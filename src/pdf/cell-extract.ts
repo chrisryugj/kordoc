@@ -47,6 +47,17 @@ export function extractCells(
   // 셀이 이미 병합된 셀에 포함되는지 추적
   const occupied = Array.from({ length: numRows }, () => Array(numCols).fill(false))
   const cells: ExtractedCell[] = []
+  // 단위 칸의 주인: 넓어지는 칸이 위 행에서 내려온 칸 자리에 닿으면(사이 세로선 없음) 내려온 칸을 이 행 앞에서 끊는다.
+  // 끊지 않으면 두 칸이 겹쳐 같은 자리 글을 둘 다 가졌다(수소정책 연구 "연안선박 수소충전 구축" 칸: 위에서 내려온 좁은 칸과 겹침)
+  const owner: Array<Array<ExtractedCell | null>> = Array.from({ length: numRows }, () => Array(numCols).fill(null))
+  const cutAbove = (r: number, c: number): boolean => {
+    const o = owner[r][c]
+    if (!o || o.row >= r) return false
+    for (let rr = r; rr < o.row + o.rowSpan; rr++) for (let cc = o.col; cc < o.col + o.colSpan; cc++) { occupied[rr][cc] = false; owner[rr][cc] = null }
+    o.rowSpan = r - o.row
+    o.bbox = { ...o.bbox, y1: rowYs[r] }
+    return true
+  }
 
   for (let r = 0; r < numRows; r++) {
     for (let c = 0; c < numCols; c++) {
@@ -56,7 +67,7 @@ export function extractCells(
       let rowSpan = 1
 
       // colSpan: 오른쪽 내부 경계에 수직선이 없으면 병합
-      while (c + colSpan < numCols && !vBorders[r][c + colSpan]) {
+      while (c + colSpan < numCols && !vBorders[r][c + colSpan] && (!occupied[r][c + colSpan] || cutAbove(r, c + colSpan))) {
         // 추가 검증: 확장하려는 영역의 모든 행에서 수직선이 없어야 함
         let canExpand = true
         for (let dr = 0; dr < rowSpan; dr++) {
@@ -73,26 +84,30 @@ export function extractCells(
           if (hBorders[r + rowSpan][c + dc]) { hasLine = true; break }
         }
         if (hasLine) break
+        let taken = false
+        for (let dc = 0; dc < colSpan; dc++) if (occupied[r + rowSpan][c + dc]) { taken = true; break }
+        if (taken) break
         // 토막 합집합으로만 선 오른쪽 경계는 그 토막이 끊긴 아래 행까지 칸을 늘리지 않는다 — 위계 들여쓰기 선이 부모 행에서만 끊긴
         // 예산서(고흥 세출예산서: 좁은 위계 칸이 부모 행 "고흥역사·문화인물조사" 까지 내려가 글을 갈랐다)
         if (c + colSpan < numCols && vKinds[r][c + colSpan] === PIECED && !vBorders[r + rowSpan][c + colSpan]) break
         rowSpan++
       }
 
-      // 병합 영역 마킹
-      for (let dr = 0; dr < rowSpan; dr++) {
-        for (let dc = 0; dc < colSpan; dc++) {
-          occupied[r + dr][c + dc] = true
-        }
-      }
-
-      cells.push({
+      const cell: ExtractedCell = {
         row: r, col: c, rowSpan, colSpan,
         bbox: {
           x1: colXs[c], y1: rowYs[r + rowSpan],
           x2: colXs[c + colSpan], y2: rowYs[r],
         },
-      })
+      }
+      // 병합 영역 마킹
+      for (let dr = 0; dr < rowSpan; dr++) {
+        for (let dc = 0; dc < colSpan; dc++) {
+          occupied[r + dr][c + dc] = true
+          owner[r + dr][c + dc] = cell
+        }
+      }
+      cells.push(cell)
     }
   }
 
