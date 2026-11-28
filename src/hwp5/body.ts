@@ -14,6 +14,7 @@ import {
 } from "./ir-assemble.js"
 import type { CellContext, IRBlock, IRTable, IRSpan, MemoNote, ParseOptions, ParseWarning, InlineStyle } from "../types.js"
 import type { Edges } from "../table/layout-frames.js"
+import { applyZoneEdges, type CellZone } from "../table/cell-zones.js"
 import { sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
@@ -777,6 +778,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
 
   // colAddr/rowAddr 절대 좌표 — builder 직접 배치로 HWPX 와 같은 표 계약(후행 빈 열 트림 등, ir-assemble.ts)
   if (cells.some(c => c.colAddr !== undefined && c.rowAddr !== undefined)) {
+    applyZoneEdges(cells, tableZones(records[tableIdx].data, ctx.docInfo?.borderEdges))
     const table = buildAddressedTable(cells, rows, cols, ctx.doc.keepTrailingEmptyCols)
     if (!table) return null
     if (caption) table.caption = caption
@@ -795,6 +797,24 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   if (sourceId && table.rows > 0) table.sourceId = sourceId
   keepUnlessPageSpanning(table, cells)
   return table.rows > 0 ? table : null
+}
+
+/** TABLE 레코드 영역 목록: 속성 u32·행 u16·열 u16·간격 i16·안 여백 i16×4·행 크기 u16×행 수·테두리 u16 뒤 영역 수 u16, 영역마다
+ *  시작 행·열·끝 행·열·테두리(1-based) u16 */
+function tableZones(data: Buffer, defs: Edges[] | undefined): CellZone[] {
+  if (!defs?.length || data.length < 22) return []
+  const rows = data.readUInt16LE(4)
+  let o = 18 + rows * 2 + 2
+  if (o + 2 > data.length) return []
+  const n = data.readUInt16LE(o)
+  o += 2
+  const out: CellZone[] = []
+  for (let k = 0; k < n && o + 10 <= data.length; k++, o += 10) {
+    const [sr, sc, er, ec, bf] = [0, 2, 4, 6, 8].map(d => data.readUInt16LE(o + d))
+    const edges = bf > 0 ? defs[bf - 1] : undefined
+    if (edges && (edges.t || edges.b || edges.l || edges.r) && er >= sr && ec >= sc) out.push({ sr, sc, er, ec, edges })
+  }
+  return out
 }
 
 /**

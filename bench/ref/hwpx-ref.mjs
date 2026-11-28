@@ -209,7 +209,10 @@ function collectShapeCaptions(node, out = [], depth = 0) {
 
 // ─── 칸 테두리 (header.xml hh:borderFill) — 보이는 표 판정용 (채점 기준 변경, v4.17.0) ───
 // 변이 보인다 = type 이 NONE 이 아니고 color 가 흰색(#FFFFFF)이 아니다. 굵기·선 모양은 보지 않는다(0.1mm 점선도 보인다).
-// 표 전체 borderFillIDRef·셀 영역(hp:cellzone)은 보지 않는다 — 칸마다 hp:tc borderFillIDRef 가 그린다
+// 표 전체 borderFillIDRef 는 보지 않는다: 칸마다 hp:tc borderFillIDRef 가 그린다.
+// 칸 영역(hp:cellzone, 채점 기준 변경 2026-11-29 사용자 승인): 영역 borderFill 의 보이는 변은 영역 둘레에 놓인 칸의 그 변을 보이게 한다
+// (안쪽 칸 사이 변은 칸 것 그대로). 끝 주소는 칸 주소라 끝 칸이 병합이면 그 span 끝까지가 영역. 근거 = 같은 문서 한/글 PDF 점선 바깥 틀
+// (156782521 모기 그림 표: 칸 테두리엔 바깥 변이 없다)
 const SIDE_TAGS = { l: "leftborder", r: "rightborder", t: "topborder", b: "bottomborder" }
 function borderVisibility(headerRoot) {
   const vis = new Map()
@@ -225,6 +228,31 @@ function borderVisibility(headerRoot) {
     vis.set(bf.attrs.id, sides)
   }
   return vis
+}
+
+/** 표(hp:tbl) 직계 cellzoneList → 칸(원 셀 객체) 별 영역이 더하는 보이는 변. 칸 주소·span 은 원본 셀 값(트림 전) */
+function cellZoneSides(tblNode, cells, borderVis) {
+  const out = new Map()
+  const list = tblNode.children.find(c => typeof c !== "string" && c.tag === "cellzonelist")
+  if (!list) return out
+  const num = v => { const n = parseInt(v ?? "", 10); return Number.isNaN(n) ? -1 : n }
+  for (const z of list.children) {
+    if (typeof z === "string" || z.tag !== "cellzone") continue
+    const vis = borderVis.get(z.attrs.borderfillidref)
+    if (!vis || !(vis.l || vis.r || vis.t || vis.b)) continue
+    const top = num(z.attrs.startrowaddr), left = num(z.attrs.startcoladdr)
+    const endCell = cells.find(c => c.rowAddr === num(z.attrs.endrowaddr) && c.colAddr === num(z.attrs.endcoladdr))
+    const bottom = num(z.attrs.endrowaddr) + (endCell?.rowSpan ?? 1), right = num(z.attrs.endcoladdr) + (endCell?.colSpan ?? 1)
+    if (top < 0 || left < 0 || bottom <= top || right <= left) continue
+    for (const c of cells) {
+      if (c.rowAddr === undefined || c.colAddr === undefined) continue
+      const r1 = c.rowAddr + c.rowSpan, c1 = c.colAddr + c.colSpan
+      if (c.rowAddr < top || c.colAddr < left || r1 > bottom || c1 > right) continue
+      const prev = out.get(c) ?? { l: false, r: false, t: false, b: false }
+      out.set(c, { t: prev.t || (vis.t && c.rowAddr === top), b: prev.b || (vis.b && r1 === bottom), l: prev.l || (vis.l && c.colAddr === left), r: prev.r || (vis.r && c1 === right) })
+    }
+  }
+  return out
 }
 
 /**
@@ -617,8 +645,13 @@ export async function extractRef(buffer) {
     // 후행 빈 열 트림은 원본 표 격자에 먼저 (builder 가 원본 표를 만들 때 트림 — 한 틀 안에서만 빈 열이라도 표 전체에서 글이 있으면
     // 그 띠의 열은 보이는 빈 열로 남는다)
     const grid = trimTrailingCols(buildRefGrid(rawRows), counters)
+    const zoneSides = cellZoneSides(tblNode, rawRows.flat(), borderVis)
     const view = visibleTables(grid, {
-      borderOf: a => borderVis.get(a.cell.bf),
+      borderOf: a => {
+        const own = borderVis.get(a.cell.bf)
+        const add = zoneSides.get(a.cell)
+        return add ? { l: !!own?.l || add.l, r: !!own?.r || add.r, t: !!own?.t || add.t, b: !!own?.b || add.b } : own
+      },
       isFracPart: a => {
         const t = a.text.trim()
         return !a.extraCells && a.cell.paraCount === 1 && !a.cell.hasObject && !a.hasIrContent &&
