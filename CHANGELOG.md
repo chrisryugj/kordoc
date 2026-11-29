@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- PDF `imagePlacement: "flow"`: 표 칸 상자 안에 놓인 그림은 표 뒤가 아니라 그 칸에 넣는다. 칸 글에 `![image](이름)` 줄, 칸 `blocks` 에 그림 블록을 두어 같은 문서 HWPX 와 같은 꼴이다(감염병 보도자료 모기 그림 표, 카드뉴스 표). 기본값 `"page-end"` 출력은 그대로다
 - `kordoc serve`: HTTP로 문서를 업로드하고 Markdown을 받는다. 단건 파싱과 SQLite에 접수 기록을 남기는 비동기 작업을 지원한다. 서버 재시작 뒤에도 대기 작업을 이어서 처리한다. Node.js 24.15 이상이 필요하다. [사용법](docs/http-api.md)
 
 ### Fixed

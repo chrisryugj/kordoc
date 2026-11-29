@@ -7,10 +7,11 @@ import { createHash } from "node:crypto"
 import { OPS, ImageKind } from "./ops.js"
 import { encodePng, encodePngAsync, pngScanlineBytes } from "../image/transcode.js"
 import { isBlankRgba } from "../image/blank.js"
-import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
+import type { ExtractedImage, IRBlock, IRCell, ParseWarning } from "../types.js"
 import type { QrReader } from "../qr.js"
 import type { WebpEncoder } from "../image/webp.js"
 import { extractImageRegions, type ImageRegion } from "./image-regions.js"
+import { IMAGE_CELL_BOXES } from "./table-meta.js"
 
 /** 디코딩된 이미지 픽셀 (pdfjs page.objs 반환 형태의 최소 부분) */
 interface PdfImgData {
@@ -402,6 +403,33 @@ export function moveImagesInFlow(blocks: IRBlock[]): void {
  * 그림 위쪽 변 이상 높이에서 시작하는 마지막 블록 뒤, 그런 블록이 없으면 그 단의 첫 블록 앞. 쪽 안 그림은 위→아래·왼→오른 순서로
  * 같은 자리에 쌓는다. 끼운 그림은 `pageImages` 에서 뺀다 — 자리 있는 블록이 없는 쪽의 그림은 그대로 남아 쪽 끝으로 간다
  */
+/**
+ * 그림 칸(표 칸 상자 안에 그림이 놓인 칸, page-blocks 가 IMAGE_CELL_BOXES 로 표시) 안의 그림은 그 칸에 넣는다. HWPX 와 같은 꼴:
+ * 칸 글에 "![image](이름)" 줄, 칸 블록에 그림 블록(감염병 보도자료 모기 그림 표: 그림 셋이 표 뒤로 따로 나왔다). 넣었으면 true
+ */
+function placeInImageCell(image: IRBlock, pageBlocks: IRBlock[]): boolean {
+  const box = image.bbox!
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2
+  const find = (bs: IRBlock[] | undefined): IRCell | undefined => {
+    for (const b of bs ?? []) {
+      if (b.type !== "table" || !b.table) continue
+      for (const row of b.table.cells) for (const cell of row) {
+        const inner = find(cell.blocks)
+        if (inner) return inner
+        const c = IMAGE_CELL_BOXES.get(cell)
+        if (c && cx > c.x1 && cx < c.x2 && cy > c.y1 && cy < c.y2) return cell
+      }
+    }
+    return undefined
+  }
+  const cell = find(pageBlocks)
+  if (!cell) return false
+  const own = cell.text.trim()
+  cell.blocks = [...(cell.blocks ?? (own ? [{ type: "paragraph" as const, text: own, pageNumber: image.pageNumber }] : [])), image]
+  cell.text = (own ? own + "\n" : "") + `![image](${image.text})`
+  return true
+}
+
 function placeImagesInFlow(blocks: IRBlock[], pageImages: Map<number, IRBlock[]>): void {
   const byPage = new Map<number, number[]>()
   for (let i = 0; i < blocks.length; i++) {
@@ -414,7 +442,8 @@ function placeImagesInFlow(blocks: IRBlock[], pageImages: Map<number, IRBlock[]>
     const placed = byPage.get(p)
     if (!placed) continue
     const top = (b: IRBlock) => b.bbox!.y + b.bbox!.height
-    const flowing = images.filter(b => b.bbox).sort((a, b) => top(b) - top(a) || a.bbox!.x - b.bbox!.x)
+    const inCell = new Set(images.filter(b => b.bbox && placeInImageCell(b, placed.map(i => blocks[i]))))
+    const flowing = images.filter(b => b.bbox && !inCell.has(b)).sort((a, b) => top(b) - top(a) || a.bbox!.x - b.bbox!.x)
     for (const image of flowing) {
       const box = image.bbox!
       const overlaps = placed.filter(i => { const b = blocks[i].bbox!; return b.x < box.x + box.width && box.x < b.x + b.width })
@@ -423,7 +452,7 @@ function placeImagesInFlow(blocks: IRBlock[], pageImages: Map<number, IRBlock[]>
       const at = above.length ? above[above.length - 1] + 1 : column[0]
       ;(before.get(at) ?? before.set(at, []).get(at)!).push(image)
     }
-    const rest = images.filter(b => !flowing.includes(b))
+    const rest = images.filter(b => !flowing.includes(b) && !inCell.has(b))
     if (rest.length) pageImages.set(p, rest)
     else pageImages.delete(p)
   }
