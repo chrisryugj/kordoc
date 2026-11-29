@@ -19,7 +19,7 @@ kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5
 <sub>Actual output for one statute annex given as HWP, HWPX, PDF and a scanned image. All four read the merged cells (`rowspan`, `colspan`) into the same table structure. OCR turns on automatically for images.</sub>
 
 - 📊 **0.965 overall on the public PDF benchmark**: opendataloader-bench, 200 documents, higher than the 12 parsers on the public leaderboard (as recorded on 2026-09-29; measured on 4.24.50). [Measurement details](docs/benchmarks-en.md#pdf--markdown--opendataloader-bench)
-- 🇰🇷 **100% Korean document table structure match**: all **10,342 visible tables** from 2,424 original HWPX documents. [Validation](#validation)
+- 🇰🇷 **100% Korean document table structure match**: all **10,344 visible tables** from 2,424 original HWPX documents. [Validation](#validation)
 - 🧩 **Published in the Claude plugin directory**: **1,700+ installs** (as of 2026-11-14). Also listed on the official MCP Registry.
 
 If this saves you time, a GitHub ⭐ helps others find it.
@@ -112,13 +112,13 @@ Results use fixed corpora and reference criteria. Measured on: default 4.22.14 (
 
 | Target | Population | Result |
 | --- | --- | --- |
+| 4.25.33 | HWPX and HWP 5.x read cell-zone (cellzone) borders, so rows inside the outer frame Hangul draws stay in the table (the visible-table reference uses the same rule). Fixes PDF ruled-grid merges that made two cells overlap and split the same text, and cell line joins across bullet or font changes. HWP patch now edits cells of tables after a table whose trailing empty column was trimmed. Adds the `kordoc serve` HTTP server (#254), images placed in their table cells with `imagePlacement: "flow"`, correct color order for `pageImages` (#251), and `watch` re-saves (#252) | HWPX visible tables 10,344 → **10,344** (100% match) · PDF tables exact +1 in 2 docs · PDF coverage .99803 → **.99806** (9 docs up) · HWP patch cell edits applied 872 → **912** (1,058 edits), table mapping failures 12 → **0** · ODL 055 .98339 → .98383 · accepted drops 2: 156775701 notes box (PDF page frame), kats UML region recall −0.00002 |
 | 4.25.32 | HWP 5.x patch adds table rows (merged tables too), new headings, and new paragraphs with emphasis. PDF frames and table cells join lines wrapped by the cell width into one paragraph, and the heavy rule ━ in annex fractions is restored. Fixes merged cells in large HWP 3.x tables, seven private HWP 3.x symbols, and shifted row addresses in HWPX | HWP table rows: 138 added, 138 removed (150 docs, all open in rhwp) · merged-table rows added 99 · PDF mid-sentence splits 612 → **104** (1,102 docs against the source) · extra line breaks in cells 4,866 → **1,627** · annex text recall 0.914 → **1** (livestock manure act annex 1) · score, formats, roundtrip, annex, gen, PDF text, tables, ODL: 0 drops |
 | 4.25.31 | HWP 5.x patch also adds and removes body paragraphs and lines in cells with forced line breaks. Large-document patch alignment is exact now (Myers). Reads DOCX comments and endnotes, XLSX and XLS cell notes, XLSX and PPTX links, and XLS/XLSX text boxes. Feeding `parse()` output back no longer skips image cells | HWP body paragraphs: 158 added, 145 removed (200 docs) · cell line edits 92 → **98** · notes 0 → **89** (XLSX 20, XLS 69, XLS 69/69 against the converted reference) · links 0 → **185** · skips on an unedited report 68 → **0** · score, formats, roundtrip, annex, gen: 0 drops |
 | 4.25.30 | HWP 5.x patch adds and removes table cell lines (paragraphs) (#249). New lines become new paragraphs with the previous paragraph's shape, and the cell paragraph count and last-paragraph mark are kept in sync | Adding lines to HWP cells: skipped → **applied in place** · 92 corpus HWP 5.x edits: reparse matches 92, opens in rhwp 92 · 5,418 tests, 0 failures |
 | 4.25.29 | patch no longer pushes a value typed into a blank bracket placeholder behind its spaces (#247) and rewrites the preview text from the edited body (#248, fill and sessions too). HWP 5.x cell edits that change the line count are reported as skipped instead of being glued onto the previous line (#249). `<br>` in body paragraphs of generate becomes a line break (#250). DOCX `--charts` also reads charts in table cells and text boxes | Blank bracket: 27 leftover spaces → **0** · deleted lines left in the preview → **gone** · `<br>` in 9 presets: literal → **line break** · roundtrip 75 and gen 5 docs, 0 drops · 5,418 tests, 0 failures |
-| 4.25.28 | `--charts` also reads Excel objects (OLE) in HWP/HWPX as sheet tables. The `charts` option is available in MCP `parse_document` and the Python and Java SDKs. Empty picture frames no longer raise a skipped-image warning | Excel objects in 2 HWP docs: 0 → **3** tables · option on vs off over 4,353 docs: 0 errors, 0 changes outside chart/Excel blocks · default output: score 5,465, formats 146, annex 544 docs, 0 drops · false warnings in 199 HWPX docs → **0** |
-| HWPX | 2,424 documents · 10,342 tables | Table structure match **10,342/10,342 · 100%** |
-| HWP 5.x ↔ HWPX | 1,130 pairs · 4,315 tables | Paired-document table structure match **100%** |
+| HWPX | 2,424 documents · 10,344 tables | Table structure match **10,344/10,344 · 100%** |
+| HWP 5.x ↔ HWPX | 1,130 pairs · 4,314 tables | Paired-document table structure match **100%** |
 | HWP 5.x → HWPX conversion | 264 pairs saved by Hangul (232 compared attribute by attribute) | Attribute match **99.21%** · exact **69/232** · text **264/264** · 80 documents checked side by side in Hangul |
 | PDF text | 744 pairs | Character recall **99.887%** · precision **99.685%** · reading order **99.398%** · word-boundary F1 **99.131%** |
 | PDF tables | 708 pairs · 2,331 tables | Detection **99.83%** · structure match **98.24%** · cell F1 **0.9919** |
@@ -135,7 +135,7 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.32](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.32)** · 2026-11-28
+Latest release: **[4.25.33](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.33)** · 2026-11-29
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
