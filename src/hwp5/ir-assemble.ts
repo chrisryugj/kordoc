@@ -185,7 +185,8 @@ export function cellTextFromBlocks(blocks: IRBlock[]): { text: string; hasStruct
         delete b.footnoteBlocks
         delete b.spans // 접은 각주 글은 span 에 없다 — 평문 경로로
       }
-      add(b.text, b)
+      // 칸 글의 탭·공백 연속은 공백 하나: HWPX 칸 문단(cleanParaText)과 같은 글(목차 상자 칸 "결과(요약)⇥ 1")
+      add(b.text.replace(/[ \t]+/g, " "), b)
       // 칸 문단은 HWPX 외래 문서처럼 혼합 가드 — 칸 전체가 굵게·기울임이면(머리 행·라벨 열의 구조 서식) 표지를 달지 않는다.
       // 남은 강조 span 이 있는 칸은 블록째 남긴다(칸 마크다운에 강조 표지)
       if (b.spans && !b.spans.some(s => s.strike || s.underline) && !b.spans.some(s => !(s.bold || s.italic))) delete b.spans

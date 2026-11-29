@@ -11,6 +11,7 @@ import type { CellContext, IRBlock, MemoNote, ParseWarning } from "../types.js"
 import type { HwpxStyleMap } from "./styles.js"
 import type { NoteNumberFormat } from "./notes.js"
 import type { Edges } from "../table/layout-frames.js"
+import type { CellZone } from "../table/cell-zones.js"
 
 // 256MB — rhwp 1만 건 실문서 서베이에서 section1.xml 단독 75.2MB(압축비 35:1) 정상
 // 문서가 확인됨 (rhwp #1917). 종전 100MB 총합 컷은 대형 실문서를 ZIP bomb 으로 오인 거부.
@@ -113,6 +114,8 @@ export interface TableState {
   inline?: boolean
   /** hp:tbl id — IRTable.sourceId (렌더 region 조인 키, #76) */
   sourceId?: string
+  /** hp:cellzone: 칸 영역 테두리. 영역 둘레 변에서 영역 쪽 선이 보이면 칸 변을 덮는다(안쪽 칸 사이 변은 그대로) */
+  zones?: CellZone[]
 }
 
 /** 섹션 간 공유 상태 — 자동번호 카운터, 머리말/꼬리말, 변경추적 */

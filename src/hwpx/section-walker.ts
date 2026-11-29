@@ -155,6 +155,15 @@ function walkSection(
         }
         break
 
+      case "cellzone":
+        if (tableCtx && !tableCtx.cell) {
+          const edges = ctx.styleMap?.borderEdges.get(el.getAttribute("borderFillIDRef") ?? "")
+          const n = (k: string) => parseInt(el.getAttribute(k) || "", 10)
+          const [sr, sc, er, ec] = [n("startRowAddr"), n("startColAddr"), n("endRowAddr"), n("endColAddr")]
+          if (edges && (edges.t || edges.b || edges.l || edges.r) && [sr, sc, er, ec].every(v => v >= 0) && er >= sr && ec >= sc) (tableCtx.zones ??= []).push({ sr, sc, er, ec, edges })
+        }
+        break
+
       case "cellAddr":
         if (tableCtx?.cell) {
           const ca = parseInt(el.getAttribute("colAddr") || "", 10)
