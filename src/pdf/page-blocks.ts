@@ -283,7 +283,7 @@ export function extractPageBlocksWithLines(
   if (detectTables && clipGrids.length === 0 && ruled.length === 0 && lineGrids.length === 0) ruled.push(...detectTextBoxTables(extracted.hiddenBoxes, items, pageNum))
   if (ruled.length > 0) {
     const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray).filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
-    return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, ruled, rawRules, verifiedRightArrows)
+    return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, ruled, rawRules, verifiedRightArrows, !!extraLines?.unrotated)
   }
 
   // Repeated dense rows with explicit captions form independent table bands.
@@ -304,7 +304,7 @@ export function extractPageBlocksWithLines(
   if (grids.length > 0) {
     // 셀 안 그림(로고·서명 등) — 8pt 미만 조각은 장식이라 제외
     const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray).filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
-    return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, [], rawRules, verifiedRightArrows)
+    return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, [], rawRules, verifiedRightArrows, !!extraLines?.unrotated)
   }
 
   // Fallback: 기존 휴리스틱 (선이 없는 PDF). 단 안의 그림은 글이 없는 자리라 거터 판정에 점유 사각형으로 넘긴다
@@ -498,6 +498,8 @@ function extractBlocksWithGrids(
   ruled: RuledTable[] = [],
   rawRules: LineSegment[] = horizontals,
   verifiedRightArrows: ImageRegion[] = [],
+  /** OCR 래스터를 돌리지 않은 쪽 — 열린 변 추정과 짝인 클러스터 후보 거르기를 더 한다 */
+  unrotated = false,
 ): IRBlock[] {
   // OCR 로 읽은 쪽(글이 모두 인식 결과) — 성긴 산문 격자 판정(isSparseProseGrid)은 이 쪽에서만
   const ocrPage = items.length > 0 && items.every(i => i.fontName === "ocr")
@@ -961,12 +963,14 @@ function extractBlocksWithGrids(
     const clusterResults = (proseColumns ? [] : detectClusterTables(clusterItems, pageNum, undefined, lex)).filter(cr => {
       const b = cr.bbox
       const overlapX = (x: BoundingBox) => Math.min(x.x + x.width, b.x + b.width) - Math.max(x.x, b.x)
+      const straddles = (c: typeof cr, g: BoundingBox) => [...c.usedItems].some(i => i.y > g.y + g.height + 2) && [...c.usedItems].some(i => i.y + i.h < g.y - 2)
       return !blocks.some(x => x.bbox && x.bbox.y >= b.y - 2 && x.bbox.y + x.bbox.height <= b.y + b.height + 2 &&
         (x.type === "paragraph" ? (x.text?.match(/\p{L}/gu)?.length ?? 0) >= 10 && overlapX(x.bbox) >= 0.8 * b.width
           : x.type === "table" && (ocrPage
             // OCR 쪽: 열 수가 다른 선 격자 표가 후보 폭을 거의 다 덮으며 행 사이에 들어 있으면 한 표가 아니다 — 격자 표 위 제목·조직도 줄과
-            // 아래 쪽 번호가 격자를 건너 한 표로 묶였다(OCR 벤치 changwon 조직도 쪽: 5×7 후보가 22×9 격자를 품음)
-            ? x.table?.cols !== cr.table.cols && overlapX(x.bbox) >= 0.8 * b.width
+            // 아래 쪽 번호가 격자를 건너 한 표로 묶였다(OCR 벤치 changwon 조직도 쪽: 5×7 후보가 22×9 격자를 품음). 열 수가 같아도 후보 글이
+            // 격자 위와 아래에 다 있으면 마찬가지다 — 같은 열 수라 격자 표와 이어 붙으며 격자 아래 줄이 격자 앞에 섰다(돌리지 않은 쪽만 — 열린 변 추정과 짝)
+            ? (x.table?.cols !== cr.table.cols || (unrotated && straddles(cr, x.bbox))) && overlapX(x.bbox) >= 0.8 * b.width
             : x.table?.cols === cr.table.cols && overlapX(x.bbox) >= 0.5 * Math.min(x.bbox.width, b.width))))
     })
     if (clusterResults.length > 0) {
