@@ -144,7 +144,8 @@ export async function parseImageDocument(
 
   const pdfW = width / scale
   const pdfH = height / scale
-  const extraLines = rulingToPdfLines(ruling, scale, pdfH)
+  // 돌려 세운 쪽(기울기 보정·사진 바로 세우기)은 짧은 세로선이 덜 잡혀 열린 변 추정이 다른 표와 붙이거나 표를 갈랐다
+  const extraLines = { ...rulingToPdfLines(ruling, scale, pdfH), ...(angle === 0 && !photo ? { unrotated: true as const } : {}) }
   return { blocks: ocrItemsToBlocks(items, page, pdfW, pdfH, scale, extraLines, options?.tables !== false), warnings, lines, ...raster }
 }
 

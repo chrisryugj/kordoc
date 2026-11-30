@@ -75,7 +75,8 @@ export function extractPageBlocksWithLines(
   opList: { fnArray: Uint32Array | number[]; argsArray: unknown[][] },
   pageWidth: number,
   pageHeight: number,
-  extraLines?: { horizontals: LineSegment[]; verticals: LineSegment[] },
+  /** unrotated: OCR 래스터를 기울기 보정으로 돌리지 않은 쪽 — 괘선 위치가 믿을 만해 열린 변 추정을 더 한다 */
+  extraLines?: { horizontals: LineSegment[]; verticals: LineSegment[]; unrotated?: true },
   detectTables = true,
   carry?: PageCarry,
   lexicon?: WrapLexicon,
@@ -176,7 +177,7 @@ export function extractPageBlocksWithLines(
   horizontals = closeOpenTableEnds(horizontals, verticals, items.every(it => it.seq !== undefined), {
     horizontals: rawRules, verticals: extracted.verticals.concat(extracted.shortV), nonRules: extracted.nonRules,
   })
-  verticals = closeOpenTableEdges(horizontals, verticals)
+  verticals = closeOpenTableEdges(horizontals, verticals, ocrPage && !!extraLines?.unrotated)
 
   // 1.65단계: 무괘선 요약행 밴드(예산서 재원구분 시/구 행 등)로 끊긴 동일 열
   // 수직선 브리지 — 표 파편화로 헤더행·부서/정책 요약행이 그리드에서 탈락하는 것 방지

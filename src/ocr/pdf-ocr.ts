@@ -372,7 +372,7 @@ export async function ocrOnePage(
     // 벡터 글자 쪽: 표 구조는 그 쪽의 실제 괘선으로 (rhwp cairo 13쌍 46표 exact: 래스터 괘선 14 → 실제 괘선 20)
     if (vectorOps) return withLines(ocrItemsToBlocks(items, pageNo, pdfW, pdfH, scale, undefined, detectTables, vectorOps), items)
     // 래스터에서 표 괘선 감지 — 스캔본 병합셀 서식도 선 기반 표 파이프라인을 탄다
-    const extraLines = rulingToPdfLines(ruling!, scale, pdfH)
+    const extraLines = { ...rulingToPdfLines(ruling!, scale, pdfH), ...(angle === 0 ? { unrotated: true as const } : {}) }
     return withLines(ocrItemsToBlocks(items, pageNo, pdfW, pdfH, scale, extraLines, detectTables), items)
   }
 
@@ -602,7 +602,7 @@ export function ocrItemsToBlocks(
   pdfW: number,
   pdfH: number,
   scale: number,
-  extraLines?: { horizontals: LineSegment[]; verticals: LineSegment[] },
+  extraLines?: { horizontals: LineSegment[]; verticals: LineSegment[]; unrotated?: true },
   detectTables = true,
   opList: PageOps = { fnArray: [], argsArray: [] },
   figureRegion = false,
