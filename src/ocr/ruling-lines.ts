@@ -23,6 +23,17 @@ import type { LineSegment } from "../pdf/line-types.js"
  * 걸려 두 픽셀로 번지면 픽셀마다 192~207 이라 190 에선 놓쳤다(ice-geomjeong 시험일정표 "구분│일자" 세로선, ktdb 목록표)
  */
 const INK_LUMA_MAX = 205
+/**
+ * 어두운 바탕 쪽(휴대폰으로 찍은 서식) — 종이가 휘도 200 안팎이고 그늘진 곳은 120 까지 내려가, 고정 문턱 205 로는 바탕 전체가 잉크가
+ * 되어 괘선이 바탕에 묻혔다(손으로 쓴 신청서 사진: 쪽 픽셀 78% 가 잉크, 서식 긴 괘선을 하나도 못 찾음). 쪽 바탕(휘도 최빈값)이
+ * DIM_PAPER_LUMA 보다 어두우면 칸(BG_BLOCK_PT)마다 바탕 밝기를 재고 그보다 INK_BG_DELTA 이상 어두운 픽셀만 잉크로 본다.
+ * 흰 종이·렌더 쪽(바탕 240+)은 그대로다
+ */
+const DIM_PAPER_LUMA = 225
+const INK_BG_DELTA = 35
+const BG_BLOCK_PT = 12
+/** 칸 바탕 밝기 — 칸 픽셀 휘도의 이 분위(글자·괘선이 칸의 절반 넘게 덮지 않는 한 종이 밝기) */
+const BG_PERCENTILE = 0.8
 /** 이보다 밝은 잉크(옅은 회색)는 넓게 칠한 면이면 잉크에서 뺀다 — 20% 회색 머리 띠(휘도 204)가 잉크 덩어리가 됐다 */
 const LIGHT_INK_MIN = 161
 /** 옅은 회색 면 판정 창 반지름 (pt) — 창의 절반 넘게 옅은 회색이면 면(안쪽·가장자리), 가는 괘선(1~3px)은 절반에 못 미친다 */
@@ -113,6 +124,36 @@ export interface RulingLines {
  * RGBA 래스터에서 수평/수직 괘선 감지.
  * @param scale 렌더 스케일 (px/pt) — 길이·두께 임계를 pt 기준으로 환산
  */
+/** 어두운 바탕 쪽의 픽셀별 잉크 휘도 상한(칸 바탕 − INK_BG_DELTA). 바탕이 밝은 쪽은 null — 고정 문턱 그대로 */
+function dimPaperInkMax(luma: Uint8Array, width: number, height: number, scale: number): Uint8Array | null {
+  const hist = new Uint32Array(256)
+  for (let p = 0; p < luma.length; p++) hist[luma[p]]++
+  let paper = 255
+  for (let v = 0; v < 256; v++) if (hist[v] > hist[paper]) paper = v
+  if (paper >= DIM_PAPER_LUMA) return null
+  const block = Math.max(8, Math.round(BG_BLOCK_PT * scale))
+  const bw = Math.ceil(width / block), bh = Math.ceil(height / block)
+  const bg = new Uint8Array(bw * bh)
+  const h = new Uint32Array(256)
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      h.fill(0)
+      const x0 = bx * block, y0 = by * block, x1 = Math.min(width, x0 + block), y1 = Math.min(height, y0 + block)
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) h[luma[y * width + x]]++
+      const want = (x1 - x0) * (y1 - y0) * BG_PERCENTILE
+      let acc = 0, v = 0
+      for (; v < 255; v++) { acc += h[v]; if (acc >= want) break }
+      bg[by * bw + bx] = v
+    }
+  }
+  const out = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) {
+    const row = ((y / block) | 0) * bw
+    for (let x = 0; x < width; x++) out[y * width + x] = Math.max(0, bg[row + ((x / block) | 0)] - INK_BG_DELTA)
+  }
+  return out
+}
+
 /** 이번 호출이 조금 기운 가는 선을 봐주는가(SLOPE_TOL 또는 0): detectRulingLines 가 정하고 detectBands 가 읽는다 */
 let slopeTol = 0
 
@@ -155,6 +196,8 @@ function detectRulingLinesAt(
     luma[p] = l
     if (l <= INK_LUMA_MAX && rgba[i + 3] >= 128) ink[p] = 1
   }
+  const inkMax = dimPaperInkMax(luma, width, height, scale)
+  if (inkMax) for (let p = 0; p < ink.length; p++) if (ink[p] && luma[p] > inkMax[p]) ink[p] = 0
   // 옅은 회색으로 칠한 표 칸은 선이 아니다 — 20% 회색 머리 띠(휘도 204)를 잉크로 보면 띠 전체가 한 덩어리라 그 안의 진한 1px 세로선과
   // 띠에 붙은 표 테두리까지 "굵은 띠"로 버려져 표 머리 칸이 뭉개졌다(관보 배출 정보 서식 두 단 머리). 후보는 창의 절반 넘게 옅은 회색인
   // 픽셀(면의 안쪽·가장자리) — 두 픽셀로 번진 옅은 괘선(192~207)은 창의 절반을 못 채운다
