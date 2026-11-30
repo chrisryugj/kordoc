@@ -49,4 +49,12 @@ describe("글 정규화", () => {
   it("합자·호환 글자를 풀고(ﬁ → fi), ﬅ 는 ſt", () => {
     assert.equal(normalizeUnicode("ﬁle ﬅ 한글"), "file ſt 한글")
   })
+
+  it("한 코드 단위의 빠른 경로는 정규식과 같은 글을 낸다", () => {
+    const unmatchedSuffix = "."
+    for (let code = 0; code <= 0xffff; code++) {
+      const unit = String.fromCharCode(code)
+      assert.equal(normalizeUnicode(unit) + unmatchedSuffix, normalizeUnicode(unit + unmatchedSuffix), `U+${code.toString(16).padStart(4, "0")}`)
+    }
+  })
 })

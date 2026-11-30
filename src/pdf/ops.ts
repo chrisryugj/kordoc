@@ -28,6 +28,10 @@ export const ImageKind = { GRAYSCALE_1BPP: 1, RGB_24BPP: 2, RGBA_32BPP: 3 } as c
 let normalizeRegex: RegExp | undefined
 /** 합자(ﬁ ﬂ)·호환 글자를 NFKC 로 풀어 쓴다 — 글 조각의 글자열을 pdf.js 와 같은 규칙으로 */
 export function normalizeUnicode(str: string): string {
+  if (str.length === 1) {
+    const codeUnit = str.charCodeAt(0)
+    if (codeUnit < 0xa0 || (codeUnit >= 0x3000 && codeUnit < 0xfb00)) return str
+  }
   normalizeRegex ??= /([ µ;ຳ -  Ωﬀ-ﬄﬆﬠ-זּטּ-לּמּנּ-סּףּ-פּצּ-ﮡﮤ-ﮩﮮ-ﮱﯓ-ﯜﯞ-ﯧﯪ-ﯸﯼ-ﯽﰀ-ﱝﱤ-ﳱﳵ-ﴽﶈﷴﷺ-ﷻﹱﹷﹹﹻﹽ]+)|(ﬅ+)/gu
   return str.replaceAll(normalizeRegex, (_, p1: string | undefined, p2: string) => p1 ? p1.normalize("NFKC") : String(p2 === "ﬅ" ? "ſt" : undefined))
 }
