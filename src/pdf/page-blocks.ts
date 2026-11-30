@@ -893,6 +893,12 @@ function extractBlocksWithGrids(
 
     // 의사 테이블 필터: 텍스트성 내용 → paragraph로 복원 (구조 보존)
     if (!grid.cells && !nestedAttached && shouldDemoteTable(irTable)) {
+      // 칸 안에 뜬 한 칸 상자(머리 칸의 단락 음영, 서식의 한 글자 네모 칸)는 부모 칸의 글이다 — 문단으로 내리면 표 뒤로 빠진다.
+      // 글을 돌려보내 나중에 처리되는 부모 격자가 제 칸에 넣게 한다
+      if (grid.lineNested && numRows === 1 && numCols === 1) {
+        for (const it of tableItems) usedItems.delete(it)
+        continue
+      }
       const paragraphs = numRows === 1 && numCols === 1 ? irTable.cells[0]?.[0]?.blocks : undefined
       if (paragraphs?.length) { blocks.push(...paragraphs); frameParagraphUnits.push(paragraphs); recordFrameReadingUnit(paragraphs, tableBbox); continue }
       const demoted = demoteTableToText(irTable)
