@@ -20,7 +20,7 @@
 import { join } from "path"
 import { readFile } from "fs/promises"
 import { type ModelSpec, type ProgressHandler, ensureModelsIn, getModelsDir } from "./pdf/formula/models.js"
-import { disableOrtTelemetry } from "./ocr/runtime-env.js"
+import { createOrtSession, disableOrtTelemetry } from "./ocr/runtime-env.js"
 
 type Ort = typeof import("onnxruntime-node")
 
@@ -116,12 +116,11 @@ export async function loadPiiModel(options?: PiiModelOptions): Promise<PiiModel>
         `\`npm install onnxruntime-node\` 후 다시 실행하세요. 원인: ${(e as Error).message}`,
     )
   }
-  const session = await ort.InferenceSession.create(join(dir, v.spec.filename), {
+  const session = await createOrtSession(o => ort.InferenceSession.create(join(dir, v.spec.filename), o), {
     graphOptimizationLevel: "all",
-    executionProviders: ["cpu"],
     logSeverityLevel: 3,
     ...(options?.threads ? { intraOpNumThreads: options.threads } : {}),
-  })
+  } as import("onnxruntime-node").InferenceSession.SessionOptions)
   const tokenizer = JSON.parse(await readFile(join(dir, PII_TOKENIZER.filename), "utf-8")) as TokenizerJson
   return createPiiModel({ ort, session, tokenizer, threshold: v.threshold, variant })
 }
