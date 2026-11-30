@@ -177,7 +177,8 @@ export function extractPageBlocksWithLines(
   horizontals = closeOpenTableEnds(horizontals, verticals, items.every(it => it.seq !== undefined), {
     horizontals: rawRules, verticals: extracted.verticals.concat(extracted.shortV), nonRules: extracted.nonRules,
   })
-  verticals = closeOpenTableEdges(horizontals, verticals, ocrPage && !!extraLines?.unrotated)
+  // 다른 상자 세로변 아래 열린 변 닫기 — OCR 쪽은 래스터를 돌리지 않았을 때만(돌린 쪽은 짧은 세로선이 덜 잡혀 표가 갈리거나 다른 상자와 붙었다)
+  verticals = closeOpenTableEdges(horizontals, verticals, !ocrPage || !!extraLines?.unrotated)
 
   // 1.65단계: 무괘선 요약행 밴드(예산서 재원구분 시/구 행 등)로 끊긴 동일 열
   // 수직선 브리지 — 표 파편화로 헤더행·부서/정책 요약행이 그리드에서 탈락하는 것 방지

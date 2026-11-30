@@ -735,7 +735,7 @@ export function chainCollinearRules(horizontals: LineSegment[]): LineSegment[] {
 export function closeOpenTableEdges(
   horizontals: LineSegment[],
   verticals: LineSegment[],
-  /** 변 근처 세로선이 다른 상자의 변일 때도 표 변을 닫는다 — OCR 래스터 괘선 쪽만(텍스트층 쪽은 기존 판정 그대로) */
+  /** 변 근처 세로선이 다른 상자의 변일 때도 표 변을 닫는다 — 텍스트층 쪽과 래스터를 돌리지 않은 OCR 쪽 */
   fillPartialEdges = false,
 ): LineSegment[] {
   if (horizontals.length < EDGE_MIN_RULES) return verticals

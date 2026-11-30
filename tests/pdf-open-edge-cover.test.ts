@@ -70,7 +70,7 @@ describe("열린 변 합성", () => {
     assert.ok(synth.some(l => Math.abs(l.x1 - 58) <= 1 && Math.min(l.y1, l.y2) <= 142 && Math.max(l.y1, l.y2) >= 364), JSON.stringify(synth))
   })
 
-  it("텍스트층 쪽은 종전대로 변 일부만 덮여도 닫힌 변으로 본다", () => {
+  it("fillPartialEdges 를 끄면 종전대로 변 일부만 덮여도 닫힌 변으로 본다", () => {
     const box = [h(734, 59, 542), v(60, 713, 734), v(541, 713, 734)]
     const vs = [...inner, ...box.slice(1)]
     assert.equal(closeOpenTableEdges([...body, box[0]], vs).length, vs.length)
@@ -81,7 +81,7 @@ describe("열린 변 합성 — 돌려 세운 OCR 쪽", () => {
   // 서식 맨 위 접수번호 상자(712~734)와 행 머리 열이 열린 본문 표(511~710). 행 머리 "전에"는 왼쪽 열린 열에 있다
   const hs = [h(511, 59, 542), h(609, 59, 542), h(710, 59, 542), h(712, 59, 542), h(734, 59, 542), h(560, 122, 542), h(660, 122, 542)]
   const vs = [v(122, 511, 710), v(300, 511, 710), v(60, 712, 734), v(541, 712, 734), v(290, 712, 734)]
-  const word = (text: string, x: number, y: number) => ({ text, x, y, w: 8 * [...text].length, h: 8, fontSize: 8, fontName: "ocr", isHidden: false })
+  const word = (text: string, x: number, y: number, fontName = "ocr") => ({ text, x, y, w: 8 * [...text].length, h: 8, fontSize: 8, fontName, isHidden: false })
   const items = [word("접수번호", 70, 720), word("신고일", 300, 720), word("전에", 80, 640), word("구분", 140, 680), word("세대주", 140, 630),
     word("주소", 140, 580), word("가", 320, 680), word("나", 320, 630), word("다", 320, 580), word("라", 140, 530), word("마", 320, 530)]
   const labelInTable = (unrotated: boolean) => {
@@ -95,5 +95,11 @@ describe("열린 변 합성 — 돌려 세운 OCR 쪽", () => {
   })
   it("기울기를 바로잡으며 돌린 쪽은 기존대로 둔다 — 세로선이 덜 잡혀 다른 표와 붙거나 표가 갈렸다", () => {
     assert.equal(labelInTable(false), false)
+  })
+  it("텍스트층 쪽도 다른 상자 세로변 아래 열린 변을 닫는다 — 서식 PDF 의 행 머리 열·첫 열이 표에 든다", () => {
+    const text = items.map(i => ({ ...i, fontName: "F" }))
+    const blocks = extractPageBlocksWithLines(text, 1, { fnArray: [], argsArray: [] }, 595, 842,
+      { horizontals: structuredClone(hs), verticals: structuredClone(vs) })
+    assert.ok(blocks.some(b => b.table?.cells.flat().some(c => c.text.includes("전에") && !!c.bbox)))
   })
 })
