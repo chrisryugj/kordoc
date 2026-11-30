@@ -52,7 +52,7 @@ import { buildFrameCellBlocks, takePendingNested, recordFrameTitle, groupFramePa
 import { CELL_SOFT_WRAPS } from "../table/layout-frames.js"
 import { groupFlowBoxUnits } from "./flow-boxes.js"
 import { extendNestedShadedHeaders } from "./nested-shaded-headers.js"
-import { isChartTable, isExamLayoutTable, isFormulaTable, isTableOfContents, tocBlock, valueAxisBeside } from "./table-roles.js"
+import { isChartTable, isExamLayoutTable, isFormulaTable, isGlyphBoxGrid, isTableOfContents, tocBlock, valueAxisBeside } from "./table-roles.js"
 import { isSideTabTable, SIDE_TAB_TABLES } from "./side-tabs.js"
 import { attachSideTabBlocks } from "./side-tab-blocks.js"
 
@@ -553,8 +553,10 @@ function extractBlocksWithGrids(
       if (usedItems.has(item)) continue
       // Y 범위 체크
       if (item.y < grid.bbox.y1 - pad || item.y > grid.bbox.y2 + pad) continue
-      // X 범위 체크 — 아이템의 시작과 끝이 모두 그리드 안에 있어야 함
-      if (item.x < grid.bbox.x1 - pad || item.x + item.w > grid.bbox.x2 + pad) continue
+      // X 범위 체크 — 아이템의 시작과 끝이 모두 그리드 안에 있어야 함. OCR 글줄은 가운데가 격자 안이면 글자 높이 절반까지 변을 넘어도 받는다 —
+      // 사진 서식에서 칸 끝까지 쓴 안내 문구 줄이 펴기 뒤 바깥 세로선을 2~3pt 넘어 표에서 빠지고 표 뒤 문단으로 나왔다
+      const overhang = ocrPage && item.x + item.w / 2 > grid.bbox.x1 && item.x + item.w / 2 < grid.bbox.x2 ? Math.max(pad, item.h * 0.5) : pad
+      if (item.x < grid.bbox.x1 - overhang || item.x + item.w > grid.bbox.x2 + overhang) continue
       // 좁은 그리드(120px 미만)에서 큰 아이템이 경계에 걸치면 제외
       // 제목 텍스트가 인접 그리드에 잡히는 것을 방지
       if (gridW < 120 && item.x + item.w > grid.bbox.x2 - 2) continue
@@ -849,6 +851,11 @@ function extractBlocksWithGrids(
     // 위→아래 줄 순서의 글로 둔다(쪽 본문과 섞으면 열 감지가 본문을 찢는다, table-roles.ts). 칸에 못 붙어 글 흐름으로 돌려보낸
     // 막대 끝 값(격자 위 끝에 걸친 "374")과 격자 옆 값 축 눈금도 차트 글이다(ODL 077 — 값이 두 번 나오고 차트가 범례·출처 뒤로 갔다)
     if (!grid.cells && !nestedAttached && isChartTable(irTable, ocrPage)) {
+      // OCR 서식의 한 글자 네모 칸(주민번호·전화번호) 조각은 숫자가 많아도 차트가 아니다 — 글을 돌려보내 둘레 표·글과 함께 제자리에서 읽는다
+      if (ocrPage && isGlyphBoxGrid(irTable)) {
+        for (const it of tableItems) usedItems.delete(it)
+        continue
+      }
       for (const it of tableItems) usedItems.add(it)
       const axis = valueAxisBeside(items.filter(it => !usedItems.has(it)), grid.bbox)
       for (const it of axis) usedItems.add(it)
@@ -893,6 +900,12 @@ function extractBlocksWithGrids(
 
     // 의사 테이블 필터: 텍스트성 내용 → paragraph로 복원 (구조 보존)
     if (!grid.cells && !nestedAttached && shouldDemoteTable(irTable)) {
+      // 칸 안에 뜬 한 칸 상자(머리 칸의 단락 음영, 서식의 한 글자 네모 칸)는 부모 칸의 글이다 — 문단으로 내리면 표 뒤로 빠진다.
+      // 글을 돌려보내 나중에 처리되는 부모 격자가 제 칸에 넣게 한다
+      if (grid.lineNested && numRows === 1 && numCols === 1) {
+        for (const it of tableItems) usedItems.delete(it)
+        continue
+      }
       const paragraphs = numRows === 1 && numCols === 1 ? irTable.cells[0]?.[0]?.blocks : undefined
       if (paragraphs?.length) { blocks.push(...paragraphs); frameParagraphUnits.push(paragraphs); recordFrameReadingUnit(paragraphs, tableBbox); continue }
       const demoted = demoteTableToText(irTable)
