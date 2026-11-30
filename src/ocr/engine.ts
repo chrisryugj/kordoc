@@ -43,7 +43,7 @@ import { restoreGlyphs, ringAsks, ringGlyph, trimInklessEnds } from "./glyph-res
 import type { RingRead } from "./glyph-restore.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
 import { bandBoxes, splitBoxAtCellRules, splitBoxAtRowRules, lineCrop, type Box, REC_HEIGHT } from "./crop.js"
-import { disableOrtTelemetry } from "./runtime-env.js"
+import { createOrtSession, disableOrtTelemetry, ortProvidersSetting } from "./runtime-env.js"
 import { findOcrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 import { ctcCandidates } from "./ctc-beam.js"
 import type { OcrChar, OcrCharAlternative, OcrLineCandidate } from "../types.js"
@@ -633,19 +633,24 @@ export class OcrEngine {
 
     const sessionOpts: import("onnxruntime-node").InferenceSession.SessionOptions = {
       graphOptimizationLevel: "all",
-      executionProviders: ["cpu"],
       logSeverityLevel: 3, // paddle2onnx 변환 잔여물 W 로그 폭주 억제
     }
     // 내장 모델은 캐시 경로에서 바로(ensureOcrModelsFor 가 검증), 로컬 파일은 한 번 읽은 바이트를 대조해 그 바이트로 연다 —
     // 대조 뒤 파일이 바뀌어도 검증하지 않은 바이트를 올리지 않는다. 로컬 파일을 모두 대조한 뒤에 세션을 만든다(하나가 틀리면 아무것도 안 올린다)
     const local = (s: OcrModelSource) => "spec" in s ? Promise.resolve(null) : verifiedBytes(s)
     const [detBytes, recBytes, dictBytes] = await Promise.all([local(models.det), local(models.rec), local(models.dict)])
+    const eps = ortProvidersSetting()
     const session = (s: OcrModelSource, bytes: Uint8Array | null) =>
       bytes
-        ? ortMod.InferenceSession.create(bytes, sessionOpts).catch(() => {
-          throw new KordocError(`OCR 모델을 열지 못했습니다: ${basename(ocrSourcePath(s))} — ONNX 모델이 아니거나 손상됐습니다`)
+        ? createOrtSession(o => ortMod.InferenceSession.create(bytes, o), sessionOpts).catch((e: unknown) => {
+          // KORDOC_ORT_PROVIDERS 로 지정한 EP 를 못 쓸 때도 여기로 온다 — 원인을 함께 보여 준다
+          throw new KordocError(`OCR 모델을 열지 못했습니다: ${basename(ocrSourcePath(s))} — ONNX 모델이 아니거나 손상됐거나 EP(${eps ?? "cpu"})를 쓸 수 없습니다: ${(e as Error).message}`)
         })
-        : ortMod.InferenceSession.create(ocrSourcePath(s), sessionOpts)
+        : createOrtSession(o => ortMod.InferenceSession.create(ocrSourcePath(s), o), sessionOpts).catch((e: unknown) => {
+          // 기본값은 기존 오류 그대로 두고, EP 를 직접 지정했을 때만 원인을 보여 준다
+          if (!eps) throw e
+          throw new KordocError(`OCR 세션을 만들지 못했습니다 — KORDOC_ORT_PROVIDERS(${eps}) 를 확인하세요: ${(e as Error).message}`)
+        })
     const [det, rec, dictYml] = await Promise.all([
       session(models.det, detBytes),
       session(models.rec, recBytes),

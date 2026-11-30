@@ -31,7 +31,7 @@ import {
 } from "./models.js"
 import type { FormulaRegion, PixelFrame } from "./types.js"
 import { join } from "path"
-import { disableOrtTelemetry } from "../../ocr/runtime-env.js"
+import { createOrtSession, disableOrtTelemetry } from "../../ocr/runtime-env.js"
 
 /** PDF 페이지 렌더 해상도 (scale=2 → 약 144 DPI). 수식 인식에는 이 이상은 과함. */
 const RENDER_SCALE = 2
@@ -148,14 +148,13 @@ export class FormulaPipeline {
 
     const sessionOpts: import("onnxruntime-node").InferenceSession.SessionOptions = {
       graphOptimizationLevel: "all",
-      executionProviders: ["cpu"],
     }
 
     // 각 세션은 I/O 바운드 아님 → 병렬 로드로 1~2초 단축
     const [mfd, encoder, decoder] = await Promise.all([
-      ortMod.InferenceSession.create(mfdPath, sessionOpts),
-      ortMod.InferenceSession.create(encPath, sessionOpts),
-      ortMod.InferenceSession.create(decPath, sessionOpts),
+      createOrtSession(o => ortMod.InferenceSession.create(mfdPath, o), sessionOpts),
+      createOrtSession(o => ortMod.InferenceSession.create(encPath, o), sessionOpts),
+      createOrtSession(o => ortMod.InferenceSession.create(decPath, o), sessionOpts),
     ])
 
     // 로컬 tokenizer.json 으로 토크나이저를 만든다(허브 접근 없음). 디코딩만 쓴다 —
