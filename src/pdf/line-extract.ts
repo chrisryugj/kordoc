@@ -878,7 +878,12 @@ export function closeOpenTableEdges(
       let open: [number, number] | null = null
       for (const [a, b] of [...spans, [Infinity, Infinity] as const]) {
         if (open && a <= open[1] + EDGE_CONNECT_TOL) { open[1] = Math.max(open[1], b); continue }
-        if (open && open[1] - open[0] >= EDGE_MIN_SPAN) synthesized.push({ x1: nearX, y1: open[0], x2: nearX, y2: open[1], lineWidth: 0.5 })
+        // 가로 괘선 셋(두 행) 이상이 있는 띠만 표 몸통으로 본다 — 한 행 띠는 아래위 다른 상자(처리 절차 띠, 조직도 연결선)와 한 격자로 붙었다.
+        // 행 사이 괘선은 행 머리 열에서 끊겨 묶음(전폭 괘선)에 안 들 수 있어 묶음 밖 괘선도 센다
+        const body = open && new Set(horizontals
+          .filter(hl => hl.y1 >= open![0] - EDGE_CONNECT_TOL && hl.y1 <= open![1] + EDGE_CONNECT_TOL && hl.x2 > x1 + EDGE_INSET && hl.x1 < x2 - EDGE_INSET)
+          .map(hl => Math.round(hl.y1 / EDGE_CONNECT_TOL))).size >= EDGE_MIN_RULES
+        if (open && body && open[1] - open[0] >= EDGE_MIN_SPAN) synthesized.push({ x1: nearX, y1: open[0], x2: nearX, y2: open[1], lineWidth: 0.5 })
         open = [a, b]
       }
     }
