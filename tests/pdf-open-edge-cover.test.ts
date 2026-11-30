@@ -1,0 +1,55 @@
+/** 열린 변 합성 — 끝점만 닿은 이웃 상자 세로변은 변을 닫지 않는다 */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import { closeOpenTableEdges } from "../src/pdf/line-extract.js"
+import type { LineSegment } from "../src/pdf/line-types.js"
+
+const h = (y: number, x1: number, x2: number): LineSegment => ({ x1, y1: y, x2, y2: y, lineWidth: 0.5 })
+const v = (x: number, y1: number, y2: number): LineSegment => ({ x1: x, y1, x2: x, y2, lineWidth: 0.5 })
+
+describe("열린 변 합성", () => {
+  // 왼쪽 행 머리 열이 바깥 세로선 없이 열린 서식 — 전폭 괘선(511·609·710·712)과 행 머리 열 경계 세로선(122)
+  const body = [h(511, 59, 543), h(609, 59, 542), h(710, 59, 542), h(712, 59, 542), h(545, 122, 542), h(577, 122, 542)]
+  const inner = [v(122, 511, 710), v(178, 511, 710)]
+  it("같은 폭 상자가 위 끝에 붙어 그 세로변이 변 일부만 덮으면, 덮이지 않은 본문 띠의 열린 변을 닫는다", () => {
+    // 서식 맨 위 접수번호 상자(712~734) — 같은 폭이라 괘선 묶음에 함께 들고, 세로변은 제 띠만 덮는다
+    const box = [h(734, 59, 542), v(60, 713, 734), v(541, 713, 734)]
+    const vs = [...inner, ...box.slice(1)]
+    const synth = closeOpenTableEdges([...body, box[0]], vs, true).slice(vs.length)
+    assert.ok(synth.some(l => Math.abs(l.x1 - 59) <= 1 && Math.min(l.y1, l.y2) <= 512 && Math.max(l.y1, l.y2) >= 709),
+      `왼쪽 변(59)을 본문 띠에 합성해야 한다: ${JSON.stringify(synth)}`)
+  })
+
+  it("세로선이 묶음 높이를 다 덮으면 종전대로 닫힌 변이다", () => {
+    const vs = [...inner, v(59, 511, 712), v(542, 511, 712)]
+    assert.equal(closeOpenTableEdges(body, vs, true).length, vs.length)
+  })
+
+  it("위아래로 따로 닫힌 두 표 사이 띠는 닫지 않는다", () => {
+    // 같은 폭 표 둘(100~160, 200~260) — 각자 바깥 세로선이 있고, 안쪽 세로선은 제 표 안에서 끝난다
+    const hs = [h(100, 59, 542), h(130, 59, 542), h(160, 59, 542), h(200, 59, 542), h(230, 59, 542), h(260, 59, 542)]
+    const vs = [v(59, 100, 160), v(542, 100, 160), v(300, 100, 160), v(59, 200, 260), v(542, 200, 260), v(300, 200, 260)]
+    assert.equal(closeOpenTableEdges(hs, vs, true).length, vs.length)
+  })
+
+  it("머리 행만 양옆 세로선이 있는 같은 폭 표 둘이 위아래로 놓여도 두 표를 잇지 않는다", () => {
+    // 표마다 머리 행(160~150, 260~250)만 양옆 세로선이 있다 — 안쪽 세로선이 머리 행 세로선과 겹쳐 그 변은 표 자기 변이다
+    const hs = [h(100, 59, 542), h(130, 59, 542), h(150, 59, 542), h(160, 59, 542), h(200, 59, 542), h(230, 59, 542), h(250, 59, 542), h(260, 59, 542)]
+    const vs = [v(59, 150, 160), v(542, 150, 160), v(59, 250, 260), v(542, 250, 260), v(300, 100, 160), v(300, 200, 260)]
+    assert.equal(closeOpenTableEdges(hs, vs, true).length, vs.length)
+  })
+
+  it("머리 행 세로변이 본문 띠 사이에 끼어 있으면(위아래로 쌓인 표) 본문 띠를 따로 닫지 않는다", () => {
+    // 본문 띠(78~114, 136~158)는 안쪽 세로선만, 그 사이 머리 행(114~136)만 양옆 세로선이 있다
+    const hs = [h(78, 57, 453), h(114, 57, 453), h(136, 57, 453), h(158, 57, 453)]
+    const vs = [v(57, 114, 136), v(453, 114, 136), v(200, 78, 114), v(200, 136, 158)]
+    assert.equal(closeOpenTableEdges(hs, vs, true).length, vs.length)
+  })
+
+  it("텍스트층 쪽은 종전대로 변 일부만 덮여도 닫힌 변으로 본다", () => {
+    const box = [h(734, 59, 542), v(60, 713, 734), v(541, 713, 734)]
+    const vs = [...inner, ...box.slice(1)]
+    assert.equal(closeOpenTableEdges([...body, box[0]], vs).length, vs.length)
+  })
+})
