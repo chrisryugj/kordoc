@@ -19,7 +19,7 @@ import { ensureOcrModelsFor } from "./models.js"
 import { applyImageFormulas } from "./image-formula.js"
 import { detectRulingLines, rulingToPdfLines } from "./ruling-lines.js"
 import { MAX_OCR_PIXELS, builtinOcrConfig, cellEdgeHorizontals, cellEdgeVerticals, ocrItemsToBlocks, pageLines, recognizeOcrPage, reportModelDownload } from "./pdf-ocr.js"
-import { deskewPage, rotateQuarter, verticalsStraightened } from "./deskew.js"
+import { deskewPage, rotateQuarter, straightenPhoto, verticalsStraightened } from "./deskew.js"
 import type { PageRaster } from "./page-images.js"
 import { imageFormat, type ImageKind } from "../detect.js"
 import { MAX_PIXELS, bmpToRgba, encodePng } from "../image/transcode.js"
@@ -90,9 +90,13 @@ export async function parseImageDocument(
   if (shrink < 1) warnings.push({ page, code: "PARTIAL_PARSE", message: "OCR 래스터 픽셀 상한으로 이미지 해상도를 축소했습니다 (작은 글자 인식 결손 가능)" })
   // 픽셀 상한으로 줄인 이미지는 같은 지면을 낮은 해상도로 본 것 — px/pt 도 같은 비율로
   // 스캔·사진 기울기 보정 — 인식과 괘선 감지가 같은(바로 선) 래스터를 본다
-  const deskewed = deskewPage(decoded, width, height)
+  // 크게 기울거나 어두운 배경 위에서 찍은 사진(영수증)은 먼저 넓힌 캔버스로 돌린다 — 좌표는 돌린 래스터 기준(눕힌 쪽 세우기와 같다)
+  const photo = straightenPhoto(decoded, width, height)
+  if (photo) ({ width, height } = photo)
+  // 돌린 사진은 쪽 기울기를 다시 재지 않는다 — 넓힌 캔버스의 흰 귀퉁이와 어두운 배경 경계를 전역 문턱이 글줄로 읽어 5° 를 더 돌렸다
+  const deskewed = photo ? { rgba: photo.rgba, angle: 0, dewarp: undefined } : deskewPage(decoded, width, height)
   // 원근을 편 쪽도 이미지 비가 종이 판형 비가 아니다 — 기울어진 쪽처럼 4·6배판으로 보지 않는다
-  const scale = imageScale(width / shrink, height / shrink, density, deskewed.angle !== 0 || !!deskewed.dewarp) * shrink
+  const scale = imageScale(width / shrink, height / shrink, density, !!photo || deskewed.angle !== 0 || !!deskewed.dewarp) * shrink
   let data = deskewed.rgba
   const angle = deskewed.angle
 
@@ -104,7 +108,7 @@ export async function parseImageDocument(
   // 괘선을 먼저 찾아 검출 상자를 표 칸·행 경계에서 가른다 — PDF OCR(ocrOnePage)과 같은 순서. 인식 뒤에 찾으면 이웃 칸 글이 한 상자로
   // 묶여 인식됐다(통계 보도자료 표 "2023 2024p ’23년대비" → "20232024p’23")
   let ruling = detectRulingLines(data, width, height, scale, { slopeTolerant: deskewed.angle === 0 && verticalsStraightened(deskewed.dewarp, height) })
-  let items = await recognizeOcrPage(engine, config, config.tuning, data, width, height, stats,
+  let items = await recognizeOcrPage(engine, config, { ...config.tuning, flipProbe: true }, data, width, height, stats,
     [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)], cellEdgeHorizontals(ruling))
   // 가로 표를 눕혀 찍은 쪽 — 래스터를 세워 괘선부터 다시 읽는다(좌표·블록 상자는 세운 쪽 기준)
   let dewarp = deskewed.dewarp
@@ -114,7 +118,7 @@ export async function parseImageDocument(
     // 편 기준점은 세우기 전 행 기준이라 세운 래스터 좌표에 맞지 않는다 — 싣지 않는다
     dewarp = undefined
     ruling = detectRulingLines(data, width, height, scale)
-    items = await recognizeOcrPage(engine, config, { ...config.tuning, orientPage: false }, data, width, height, stats,
+    items = await recognizeOcrPage(engine, config, { ...config.tuning, orientPage: false, flipProbe: false }, data, width, height, stats,
       [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)], cellEdgeHorizontals(ruling))
   }
   // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다(empty-cell-rescue)

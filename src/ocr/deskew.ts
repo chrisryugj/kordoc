@@ -249,8 +249,13 @@ function pickField(rgba: Uint8Array, width: number, height: number, step: number
 /**
  * 쪽을 4분의 1 바퀴 돌린 래스터 — 가로·세로가 바뀐다. 각은 인식 crop(lineCrop)과 같은 뜻(90 = 반시계, 270 = 시계)
  */
-export function rotateQuarter(rgba: Uint8Array, width: number, height: number, rot: 90 | 270): { rgba: Uint8Array; width: number; height: number } {
+export function rotateQuarter(rgba: Uint8Array, width: number, height: number, rot: 90 | 180 | 270): { rgba: Uint8Array; width: number; height: number } {
   const out = new Uint8Array(rgba.length)
+  if (rot === 180) {
+    // 거꾸로: 픽셀 순서를 뒤집는다(가로·세로 그대로)
+    for (let i = 0, j = rgba.length - 4; i < rgba.length; i += 4, j -= 4) { out[i] = rgba[j]; out[i + 1] = rgba[j + 1]; out[i + 2] = rgba[j + 2]; out[i + 3] = rgba[j + 3] }
+    return { rgba: out, width, height }
+  }
   // 새 래스터는 폭 height·높이 width. (u, v) 는 옛 래스터 (width-1-v, u)(90) 또는 (v, height-1-u)(270)
   for (let v = 0; v < width; v++) {
     for (let u = 0; u < height; u++) {
@@ -294,4 +299,246 @@ export function rotateRgba(rgba: Uint8Array, width: number, height: number, deg:
     }
   }
   return out
+}
+
+/**
+ * 사진 기울기 — 영수증·서류를 손에 들고 찍은 사진은 5° 를 넘게 기울거나 옆으로 눕고, 어두운 책상·조명 얼룩 위에 있다.
+ * 쪽 기울기(estimateSkew)는 ±5° 만 보고 전역 문턱(휘도 128)이라 어두운 배경을 통째로 잉크로 셌다(합성 영수증 사진: 5° 도 못 세움).
+ *
+ * 축소 회색조에서 주변 평균보다 뚜렷이 어두운 점만 잉크로 잡고(배경 밝기·조명에 따라 문턱이 바뀜), 글줄 방향을 −90°~90° 전부에서 찾는다.
+ * 쪽 기울기가 이미 보는 범위(±5°, 90° 근처는 눕힌 쪽 판정)는 건드리지 않고, 그 밖의 각이거나 전역 문턱이 각을 못 세운 쪽만 돌린다.
+ * 위아래(0°·180°)는 투영으로 못 가린다 — 인식기 신뢰도로 가린다(engine flipProbe).
+ */
+const WIDE_LONG = 640
+/** 넓은 범위 각이 쪽 기울기 범위(±OLD_RANGE) 안 최고 점수보다 이 배수 넘게 뾰족해야 돌린다 */
+const WIDE_GAIN = 1.05
+/** 0° 대비 뾰족함 하한·글줄 수 하한 */
+const WIDE_MIN_GAIN = 1.2
+/** 글줄 띠가 8개 이상이면 뾰족함 하한을 낮춘다(옆으로 눕힌 영수증 사진 94°: 띠 19개·뾰족함 1.18) */
+const WIDE_MIN_GAIN_MANY = 1.1
+const WIDE_MIN_LINES = 4
+/** 쪽 기울기 범위 — 이 안의 각은 전역 문턱이 못 세웠을 때만 */
+const OLD_RANGE = MAX_SKEW_DEG
+/** 눕힌 쪽(90°±이 안)은 눕힌 쪽 판정에 맡긴다 */
+const QUARTER_TOL = 1.5
+
+export interface WideSkew {
+  /** 쪽 기울기 (°, estimateSkew 와 같은 뜻: 이만큼 rotateRgba 하면 글줄이 가로) */
+  angle: number
+  /** 0° 대비 뾰족함 */
+  gain: number
+  /** ±OLD_RANGE 안 최고 점수 대비 뾰족함 */
+  gainNear: number
+  lines: number
+}
+
+/** 축소 회색조의 국소 문턱 잉크 점 (적분 영상 평균, 창 반지름 긴 변의 1/50) */
+function adaptiveInk(rgba: Uint8Array, width: number, height: number): { xs: Int32Array; ys: Int32Array; n: number; step: number } {
+  const step = Math.max(1, Math.ceil(Math.max(width, height) / WIDE_LONG))
+  const sw = Math.floor(width / step), sh = Math.floor(height / step)
+  const g = new Float32Array(sw * sh)
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    let sum = 0, cnt = 0
+    for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) {
+      const i = ((y * step + dy) * width + x * step + dx) * 4
+      sum += rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114; cnt++
+    }
+    g[y * sw + x] = sum / cnt
+  }
+  const W1 = sw + 1, I = new Float64Array(W1 * (sh + 1))
+  for (let y = 0; y < sh; y++) { let row = 0; for (let x = 0; x < sw; x++) { row += g[y * sw + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row } }
+  const r = Math.max(3, Math.round(Math.max(sw, sh) / 50))
+  const mask = new Uint8Array(sw * sh)
+  for (let y = 0; y < sh; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(sh, y + r + 1)
+    for (let x = 0; x < sw; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(sw, x + r + 1)
+      const mean = (I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0]) / ((y1 - y0) * (x1 - x0))
+      const v = g[y * sw + x]
+      if (v < mean - 14 && v < mean * 0.8) mask[y * sw + x] = 1
+    }
+  }
+  // 긴 덩어리(종이 테두리와 어두운 배경의 경계, 긴 괘선, 배경 무늬)는 뺀다 — 글자는 작은 덩어리다. 영수증 사진에서 종이 세로 테두리가
+  // 글줄보다 뾰족해 글줄과 직각인 각(86°)을 골랐다
+  const maxDim = Math.max(sw, sh) / 4
+  const xs = new Int32Array(sw * sh), ys = new Int32Array(sw * sh), stack = new Int32Array(sw * sh), comp = new Int32Array(sw * sh)
+  let n = 0
+  for (let start = 0; start < mask.length; start++) {
+    if (mask[start] !== 1) continue
+    let top = 0, len = 0, minX = sw, maxX = 0, minY = sh, maxY = 0
+    stack[top++] = start; mask[start] = 2
+    while (top) {
+      const i = stack[--top], x = i % sw, y = (i - x) / sw
+      comp[len++] = i
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y
+      if (x > 0 && mask[i - 1] === 1) { mask[i - 1] = 2; stack[top++] = i - 1 }
+      if (x < sw - 1 && mask[i + 1] === 1) { mask[i + 1] = 2; stack[top++] = i + 1 }
+      if (y > 0 && mask[i - sw] === 1) { mask[i - sw] = 2; stack[top++] = i - sw }
+      if (y < sh - 1 && mask[i + sw] === 1) { mask[i + sw] = 2; stack[top++] = i + sw }
+    }
+    if (maxX - minX > maxDim || maxY - minY > maxDim) continue
+    for (let k = 0; k < len; k++) { const i = comp[k], x = i % sw; xs[n] = x; ys[n] = (i - x) / sw; n++ }
+  }
+  return { xs, ys, n, step }
+}
+
+export function estimateWideSkew(rgba: Uint8Array, width: number, height: number): WideSkew {
+  const { xs, ys, n } = adaptiveInk(rgba, width, height)
+  if (n < 300) return { angle: 0, gain: 1, gainNear: 1, lines: 0 }
+  let mx = 0, my = 0
+  for (let k = 0; k < n; k++) { mx = Math.max(mx, xs[k]); my = Math.max(my, ys[k]) }
+  const diag = Math.ceil(Math.hypot(mx, my)) + 1
+  const hist = new Float64Array(2 * diag + 2)
+  const score = (deg: number): number => {
+    const t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+    hist.fill(0)
+    for (let k = 0; k < n; k++) hist[Math.round(ys[k] * c + xs[k] * s) + diag]++
+    let sum = 0
+    for (let i = 0; i < hist.length; i++) sum += hist[i] * hist[i]
+    return sum
+  }
+  const s0 = score(0)
+  let best = 0, bestS = s0, near = s0
+  for (let d = -90; d < 90; d += 1) {
+    const v = score(d)
+    if (v > bestS) { bestS = v; best = d }
+    if (Math.abs(d) <= OLD_RANGE && v > near) near = v
+  }
+  const refine = (from: number, fromS: number): [number, number] => {
+    let b = from, bs = fromS
+    for (const [span, inc] of [[1, 0.1], [0.1, 0.02]] as const) {
+      const c0 = b
+      for (let d = c0 - span; d <= c0 + span + 1e-9; d += inc) {
+        const v = score(d)
+        if (v > bs) { bs = v; b = d }
+      }
+    }
+    return [b, bs]
+  }
+  const lineCount = (deg: number): number => {
+    score(deg)
+    let max = 0
+    for (let i = 0; i < hist.length; i++) if (hist[i] > max) max = hist[i]
+    let cnt = 0, on = false
+    for (let i = 0; i < hist.length; i++) { const ink = hist[i] > max * LINE_BIN_FRAC; if (ink && !on) cnt++; on = ink }
+    return cnt
+  }
+  ;[best, bestS] = refine(best, bestS)
+  let lines = lineCount(best)
+  // 글줄과 직각인 방향(오른쪽 맞춘 금액 열·왼쪽 맞춘 줄머리)이 더 뾰족할 때가 있다 — 줄 띠가 몇 개뿐이면 직각 쪽(±10°)에서
+  // 띠가 훨씬 많은 각을 찾는다(영수증 사진 15°: 열 방향 −74° 띠 3개, 글줄 방향 16° 띠 19개)
+  let perp = best + 90 > 90 ? best - 90 : best + 90, perpS = 0
+  for (let d = perp - 10; d <= perp + 10 + 1e-9; d += 1) { const v = score(d); if (v > perpS) { perpS = v; perp = d } }
+  ;[perp, perpS] = refine(perp, perpS)
+  const perpLines = lineCount(perp)
+  // 직각 쪽으로 바꾼 각은 띠 수로 이미 글줄임을 확인했다 — 범위 안 점수(열 방향일 수 있다)와 견주지 않는다
+  let switched = false
+  if (perpLines >= Math.max(2 * lines, lines + 5) && perpS >= bestS * 0.4) { best = perp; bestS = perpS; lines = perpLines; switched = true }
+  // 투영 회전 θ 에서 줄이 가로 → 쪽은 −θ 만큼 기움. −90 과 90 은 같은 방향
+  let angle = -best
+  if (angle > 90) angle -= 180
+  if (angle <= -90) angle += 180
+  return { angle: +angle.toFixed(2), gain: s0 > 0 ? bestS / s0 : 1, gainNear: switched ? Infinity : near > 0 ? bestS / near : 1, lines }
+}
+
+/** 중심 회전 + 캔버스 넓히기 (deg 는 rotateRgba 와 같은 뜻). 귀퉁이가 잘리지 않게 돌린 상자를 다 담고, 바깥은 흰색 */
+export function rotateRgbaExpand(rgba: Uint8Array, width: number, height: number, deg: number): { rgba: Uint8Array; width: number; height: number } {
+  const t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+  const W2 = Math.ceil(Math.abs(width * c) + Math.abs(height * s)), H2 = Math.ceil(Math.abs(width * s) + Math.abs(height * c))
+  const out = new Uint8Array(W2 * H2 * 4)
+  const cx = (width - 1) / 2, cy = (height - 1) / 2, ox = (W2 - 1) / 2, oy = (H2 - 1) / 2
+  for (let y = 0; y < H2; y++) {
+    const dy = y - oy
+    for (let x = 0; x < W2; x++) {
+      const dx = x - ox
+      const sx = c * dx - s * dy + cx, sy = s * dx + c * dy + cy
+      const o = (y * W2 + x) * 4
+      const x0 = Math.floor(sx), y0 = Math.floor(sy)
+      if (x0 < 0 || y0 < 0 || x0 >= width - 1 || y0 >= height - 1) { out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 255; continue }
+      const wx = sx - x0, wy = sy - y0
+      const i00 = (y0 * width + x0) * 4, i01 = i00 + 4, i10 = i00 + width * 4, i11 = i10 + 4
+      for (let ch = 0; ch < 4; ch++) {
+        const top = rgba[i00 + ch] * (1 - wx) + rgba[i01 + ch] * wx
+        const bot = rgba[i10 + ch] * (1 - wx) + rgba[i11 + ch] * wx
+        out[o + ch] = Math.round(top * (1 - wy) + bot * wy)
+      }
+    }
+  }
+  return { rgba: out, width: W2, height: H2 }
+}
+
+/** 테두리 띠(긴 변의 3%) 평균 휘도 — 종이가 화면을 다 채운 스캔은 밝고, 책상 위에서 찍은 사진은 어둡다 */
+function borderLuma(rgba: Uint8Array, width: number, height: number): number {
+  const b = Math.max(2, Math.round(Math.max(width, height) * 0.03)), step = Math.max(1, Math.floor(Math.max(width, height) / 400))
+  let sum = 0, cnt = 0
+  for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step) {
+    if (x >= b && x < width - b && y >= b && y < height - b) continue
+    const i = (y * width + x) * 4
+    sum += rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114; cnt++
+  }
+  return cnt ? sum / cnt : 255
+}
+/** 테두리가 이보다 어두우면 배경 위에서 찍은 사진으로 본다 */
+const PHOTO_BORDER_LUMA = 150
+
+/** 글자 잉크 외곽(양끝 0.2% 를 버린 분위) + 여백. 화면의 이 비율 넘게 차면 자르지 않는다 */
+const CROP_MAX_AREA = 0.7
+/** 글자 잉크 외곽(양끝 0.2% 를 버린 분위) + 여백 — 잉크는 돌리기 전 원본에서 잡아 돌린 캔버스 좌표로 옮긴다(돌린 캔버스의 흰 귀퉁이와
+ *  배경 경계가 잉크로 잡혀 외곽이 캔버스 끝까지 늘었다). 화면의 CROP_MAX_AREA 넘게 차면 자르지 않는다 */
+function inkCrop(rgba: Uint8Array, width: number, height: number, deg: number, outW: number, outH: number): { x: number; y: number; w: number; h: number } | null {
+  const { xs, ys, n, step } = adaptiveInk(rgba, width, height)
+  if (n < 300) return null
+  const t = (deg * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t)
+  const cx = (width - 1) / 2, cy = (height - 1) / 2, ox = (outW - 1) / 2, oy = (outH - 1) / 2
+  const px = new Float64Array(n), py = new Float64Array(n)
+  for (let k = 0; k < n; k++) {
+    const sx = (xs[k] + 0.5) * step - cx, sy = (ys[k] + 0.5) * step - cy
+    px[k] = c * sx + sn * sy + ox; py[k] = -sn * sx + c * sy + oy
+  }
+  const q = (a: Float64Array) => { const v = Array.from(a).sort((p, r) => p - r); return [v[Math.floor(n * 0.002)], v[Math.min(n - 1, Math.ceil(n * 0.998))]] }
+  const [x0, x1] = q(px), [y0, y1] = q(py)
+  const mx = Math.max(16, (x1 - x0) * 0.06), my = Math.max(16, (y1 - y0) * 0.04)
+  const X0 = Math.max(0, Math.floor(x0 - mx - step)), Y0 = Math.max(0, Math.floor(y0 - my - step))
+  const X1 = Math.min(outW, Math.ceil(x1 + mx + step)), Y1 = Math.min(outH, Math.ceil(y1 + my + step))
+  if (X1 <= X0 || Y1 <= Y0 || (X1 - X0) * (Y1 - Y0) > outW * outH * CROP_MAX_AREA) return null
+  return { x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 }
+}
+
+function cropRgba(rgba: Uint8Array, width: number, c: { x: number; y: number; w: number; h: number }): Uint8Array {
+  const out = new Uint8Array(c.w * c.h * 4)
+  for (let y = 0; y < c.h; y++) out.set(rgba.subarray(((c.y + y) * width + c.x) * 4, ((c.y + y) * width + c.x + c.w) * 4), y * c.w * 4)
+  return out
+}
+
+/**
+ * 사진 바로 세우기 — 돌리거나 잘라야 하면 새 래스터, 아니면 null. 좌표는 새 래스터 기준(눕힌 쪽 세우기와 같다).
+ * 돌리는 경우: (가) 글줄 각이 쪽 기울기 범위(±5°) 밖이고 90° 근처(눕힌 쪽)가 아님, (나) 범위 안이지만 전역 문턱 추정이 각을 못 세움(어두운 배경).
+ * 돌렸거나 배경 위에서 찍은 사진이면 글자 영역만 잘라 낸다 — 넓힌 캔버스에서 영수증이 작게 남아 검출이 글자를 놓쳤다(30° 사진: 품명 열 통째로)
+ */
+export function straightenPhoto(rgba: Uint8Array, width: number, height: number): { rgba: Uint8Array; width: number; height: number; angle: number } | null {
+  const w = estimateWideSkew(rgba, width, height)
+  let turn = w.gain >= (w.lines >= 8 ? WIDE_MIN_GAIN_MANY : WIDE_MIN_GAIN) && w.lines >= WIDE_MIN_LINES && Math.abs(w.angle) >= 1
+  const a = Math.abs(w.angle)
+  if (turn && Math.abs(a - 90) <= QUARTER_TOL) turn = false
+  // 범위 밖으로 한참 먼 각은 범위 안 최고 각보다 뚜렷이 뾰족해야 — 범위 가장자리(5° 안팎)는 범위 안 점수가 거의 같다
+  if (turn && a > OLD_RANGE + 1 && w.gainNear < WIDE_GAIN) turn = false
+  const onDesk = borderLuma(rgba, width, height) < PHOTO_BORDER_LUMA
+  // 범위 안 각은 배경 위 사진에서만 — 흰 바탕 스캔은 쪽 기울기가 맡는다(수능 국어 2단 쪽을 1.06° 로 돌렸다)
+  if (turn && a <= OLD_RANGE && !onDesk) turn = false
+  if (turn) {
+    const old = estimateSkew(rgba, width, height)
+    // 흰 바탕 스캔에서 쪽 기울기가 범위 안(가장자리 제외)에서 뚜렷한 글줄 각을 찾았고 넓은 범위 각이 그와 거의 직각이면 넓은 범위 각은
+    // 열 방향이다 — 표가 많은 쪽은 열 방향(−87°)이 글줄 방향(3°)보다 띠가 많아 쪽을 옆으로 눕혔다(강건성 벤치 skew+3: 강원 정보화 계획
+    // CER .02 → .95). 직각이 아니면 넓은 범위 각을 믿는다 — 8° 기운 영수증은 쪽 기울기가 범위 안 4.1~4.6° 에서 뾰족함 1.14~1.19 로 틀렸다
+    const oldSure = old.gain >= (old.lines < MIN_LINES ? MIN_GAIN_FEW : MIN_GAIN) && Math.abs(old.angle) < OLD_RANGE - 0.3
+    const diff = Math.abs(((w.angle - old.angle) % 180 + 180) % 180)
+    const perpendicular = Math.abs(diff - 90) < 15
+    if (!onDesk && oldSure && perpendicular) turn = false
+    if (onDesk && a <= OLD_RANGE && Math.abs(old.angle - w.angle) < 0.5 && oldSure) turn = false
+  }
+  if (!turn && !onDesk) return null
+  const cur = turn ? rotateRgbaExpand(rgba, width, height, w.angle) : { rgba, width, height }
+  const c = inkCrop(rgba, width, height, turn ? w.angle : 0, cur.width, cur.height)
+  if (!c) return turn ? { ...cur, angle: w.angle } : null
+  return { rgba: cropRgba(cur.rgba, cur.width, c), width: c.w, height: c.h, angle: turn ? w.angle : 0 }
 }

@@ -69,7 +69,7 @@ export interface OcrPageStats {
   /** 주면 저신뢰로 버린 줄을 여기에 모은다 (ocrLines "all") — 없으면 세기만 */
   dropped?: OcrItem[]
   /** 가로 표를 눕혀 찍은 쪽으로 보여 인식하지 않고 돌릴 각만 적었다(orientPage) — 호출측이 래스터를 돌려(rotateQuarter) 다시 부른다 */
-  pageRotation?: 90 | 270
+  pageRotation?: 90 | 180 | 270
 }
 
 /**
@@ -103,6 +103,8 @@ export interface OcrTuning {
   splitLeaders: boolean
   /** 눕혀 찍은 쪽 판정 — 검출 상자 대부분이 세로로 길면 돌릴 각을 stats.pageRotation 에 적고 인식을 건너뛴다 */
   orientPage: boolean
+  /** 거꾸로 찍은 쪽 판정(이미지 입력) — 가로로 긴 상자 몇 개를 그대로·180° 로 읽어 돌린 쪽이 확실히 더 잘 읽히면 stats.pageRotation = 180 */
+  flipProbe?: boolean
   /** 저신뢰로 버린 줄이 많은 쪽을 큰 검출로 다시 읽기 (pdf-ocr recognizeOcrPage). 그림 영역만 읽을 때는 끈다 — 차트 글 영역은
    *  눈금·범례 조각을 늘 많이 버려 다시 읽기가 걸렸고 "single" 이 "sing le" 로 갈렸다(ODL 027) */
   redetect: boolean
@@ -193,6 +195,9 @@ const ORIENT_SAMPLE = 12
 /** 돌려 읽은 표본 평균 신뢰도 하한, 그대로 읽은 것보다 앞서야 할 차 */
 const ORIENT_MIN_CONF = 0.7
 const ORIENT_GAIN = 0.1
+/** 거꾸로 판정 — 가로로 긴(폭이 높이의 이 배수 이상) 상자가 이만큼 이상일 때만 본다 */
+const FLIP_MIN_BOXES = 4
+const FLIP_WIDE_RATIO = 2
 /** 이웃 줄 끝자락을 지운 crop 이 원본 crop 을 이기려면 넘어야 할 신뢰도 차 (recognizePage 주석) */
 const KEEP_MARGIN = 0.06
 /** 두 줄로 갈라 다시 읽은 줄(recognizePage 재시도)을 받을 신뢰도 하한 */
@@ -248,7 +253,7 @@ interface SharpChain {
 /** 인식 대상 한 줄 — rot 는 crop 회전(90=반시계, 270=시계). join: 리더로 가른 박스 번호, dotsBefore: 앞에 리더가 있었는지,
  *  trimDots: crop 이 뒤 리더 점을 물었는지(결과 끝 점을 지운다) */
 /** keep: 인식 crop 에서 남길 박스 로컬 구간 — 밖(이웃 줄 끝자락·상자 테두리)은 배경으로 칠한다 (edgeTrim) */
-interface LineJob { box: Box; rot: 0 | 90 | 270; group: number; stretch?: number; footer?: boolean; join?: number; dotsBefore?: boolean; trimDots?: boolean; keep?: { x0: number; x1: number; y0: number; y1: number; bg: number } }
+interface LineJob { box: Box; rot: 0 | 90 | 180 | 270; group: number; stretch?: number; footer?: boolean; join?: number; dotsBefore?: boolean; trimDots?: boolean; keep?: { x0: number; x1: number; y0: number; y1: number; bg: number } }
 
 /**
  * 검출기가 놓친 줄 머리 대시 — 목차 하위 항목 "–  영농지원과" 의 짧은 가로 막대는 상자 밖에 홀로 남아 빠졌다(함평 목차). 한글이 두 자
@@ -718,6 +723,20 @@ export class OcrEngine {
         const best = Math.max(m90, m270)
         if (best >= ORIENT_MIN_CONF && best >= m0 + ORIENT_GAIN) {
           stats.pageRotation = m90 >= m270 ? 90 : 270
+          return []
+        }
+      }
+    }
+    // 거꾸로 찍은 사진(영수증을 위아래 바꿔 찍음) — 검출 상자는 뒤집혀도 같은 자리에 나온다. 가로로 긴 상자 몇 개를 그대로·180° 로 읽어
+    // 뒤집은 쪽이 확실히 더 잘 읽히면 그 각을 적고 돌아간다
+    if (tuning.flipProbe && stats && detected.length >= FLIP_MIN_BOXES) {
+      const wide = detected.filter(b => b.w >= b.h * FLIP_WIDE_RATIO)
+      if (wide.length >= FLIP_MIN_BOXES) {
+        const sample = [...wide].sort((a, b) => b.w - a.w).slice(0, ORIENT_SAMPLE)
+        const probe = await this.recognizeJobs(rgba, width, sample.flatMap((box, group) => ([0, 180] as const).map(rot => ({ box, rot, group }))), tuning.recBatch)
+        const mean = (k: number) => sample.reduce((sum, _, i) => sum + (probe[i * 2 + k]?.confidence ?? 0), 0) / sample.length
+        if (mean(1) >= ORIENT_MIN_CONF && mean(1) >= mean(0) + ORIENT_GAIN) {
+          stats.pageRotation = 180
           return []
         }
       }

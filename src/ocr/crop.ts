@@ -36,10 +36,10 @@ export function bandBoxes(b: Box, bands: Array<{ y0: number; y1: number; x0: num
  * (90 = 반시계 np.rot90, 270 = 시계). 리사이즈는 bilinear(반픽셀 중심, cv2 INTER_LINEAR 등가)
  * — 공식 전처리(cv2.resize 기본)와 같은 보간.
  */
-/** keep: 박스 로컬 [x0, x1)×[y0, y1) 밖은 배경 휘도 bg 로 칠한다 (rot 0 만 — 박스 끝에 걸린 이웃 줄 조각·상자 테두리 지우기) */
-export function lineCrop(rgba: Uint8Array, pageW: number, box: Box, rot: 0 | 90 | 270, keep?: { x0: number; x1: number; y0: number; y1: number; bg: number }, stretch = 1): { rgb: Uint8Array; w: number } {
-  const srcW = rot === 0 ? box.w : box.h
-  const srcH = rot === 0 ? box.h : box.w
+/** keep: 박스 로컬 [x0, x1)×[y0, y1) 밖은 배경 휘도 bg 로 칠한다 (rot 0 만 — 박스 끝에 걸린 이웃 줄 조각·상자 테두리 지우기). 180 = 거꾸로 */
+export function lineCrop(rgba: Uint8Array, pageW: number, box: Box, rot: 0 | 90 | 180 | 270, keep?: { x0: number; x1: number; y0: number; y1: number; bg: number }, stretch = 1): { rgb: Uint8Array; w: number } {
+  const srcW = rot === 0 || rot === 180 ? box.w : box.h
+  const srcH = rot === 0 || rot === 180 ? box.h : box.w
   // stretch: 가로로 늘려 읽기 — 자간 좁은 글꼴의 같은 숫자 연속("000")을 CTC 가 한 자로 합치지 않게 (engine 숫자 자릿수 재인식)
   const rw = Math.min(REC_MAX_WIDTH, Math.max(16, Math.round((srcW * REC_HEIGHT * stretch) / srcH)))
   const rgb = new Uint8Array(rw * REC_HEIGHT * 3)
@@ -48,6 +48,7 @@ export function lineCrop(rgba: Uint8Array, pageW: number, box: Box, rot: 0 | 90 
     let px: number, py: number
     if (rot === 0) { px = u; py = v }
     else if (rot === 90) { px = box.w - 1 - v; py = u }
+    else if (rot === 180) { px = box.w - 1 - u; py = box.h - 1 - v }
     else { px = v; py = box.h - 1 - u }
     return ((box.y + py) * pageW + (box.x + px)) * 4
   }
