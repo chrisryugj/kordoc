@@ -178,6 +178,15 @@ export function isChartTable(table: IRTable, ocr = false): boolean {
   return cells - texts.length >= cells * 0.55 && values >= texts.length * 0.8 && (ocr || !hasAlignedRows(table))
 }
 
+/** 손으로 쓴 서식의 한 글자 네모 칸(주민번호·전화번호·성명 칸)이 이룬 격자 조각 — 3행 이상, 칸 절반 넘게 비었고 채운 칸 80% 이상이 낱글자뿐.
+ *  사진 서식은 긴 괘선을 못 찾아 네모 칸 테두리만 작은 격자가 되는데, 숫자가 많아 차트로 읽혀 칸 글이 표 뒤 한 문단으로 빠졌다.
+ *  차트 값은 여러 자리 수·소수·백분율이라 걸리지 않는다 */
+export function isGlyphBoxGrid(table: IRTable): boolean {
+  const texts = table.cells.flat().map(cell => cell.text.trim()).filter(Boolean)
+  if (table.rows < 3 || texts.length === 0 || texts.length > table.rows * table.cols * 0.5) return false
+  return texts.filter(text => text.split(/\s+/).every(token => [...token].length === 1)).length >= texts.length * 0.8
+}
+
 /** OCR 글줄이 우연히 열을 이룬 가짜 표 — 손글씨 편지·본문 줄이 군집 표가 되어 문장 조각이 칸마다 흩어졌다("모 실 이 아버지 가 아닌 것" |
  *  "한 달전에싸움을을 하고"). 표 칸 이름표·값은 명사·숫자로 끝나는데, 채운 칸 대부분(70%+)이 한글 글이고 30% 이상이 조사·어미·문장부호로
  *  끝나면 문장 조각이다(KoOCR 표 묶음 진짜 표 58개는 .21 이하) */

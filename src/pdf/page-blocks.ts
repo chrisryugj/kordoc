@@ -52,7 +52,7 @@ import { buildFrameCellBlocks, takePendingNested, recordFrameTitle, groupFramePa
 import { CELL_SOFT_WRAPS } from "../table/layout-frames.js"
 import { groupFlowBoxUnits } from "./flow-boxes.js"
 import { extendNestedShadedHeaders } from "./nested-shaded-headers.js"
-import { isChartTable, isExamLayoutTable, isFormulaTable, isTableOfContents, tocBlock, valueAxisBeside } from "./table-roles.js"
+import { isChartTable, isExamLayoutTable, isFormulaTable, isGlyphBoxGrid, isTableOfContents, tocBlock, valueAxisBeside } from "./table-roles.js"
 import { isSideTabTable, SIDE_TAB_TABLES } from "./side-tabs.js"
 import { attachSideTabBlocks } from "./side-tab-blocks.js"
 
@@ -849,6 +849,11 @@ function extractBlocksWithGrids(
     // 위→아래 줄 순서의 글로 둔다(쪽 본문과 섞으면 열 감지가 본문을 찢는다, table-roles.ts). 칸에 못 붙어 글 흐름으로 돌려보낸
     // 막대 끝 값(격자 위 끝에 걸친 "374")과 격자 옆 값 축 눈금도 차트 글이다(ODL 077 — 값이 두 번 나오고 차트가 범례·출처 뒤로 갔다)
     if (!grid.cells && !nestedAttached && isChartTable(irTable, ocrPage)) {
+      // OCR 서식의 한 글자 네모 칸(주민번호·전화번호) 조각은 숫자가 많아도 차트가 아니다 — 글을 돌려보내 둘레 표·글과 함께 제자리에서 읽는다
+      if (ocrPage && isGlyphBoxGrid(irTable)) {
+        for (const it of tableItems) usedItems.delete(it)
+        continue
+      }
       for (const it of tableItems) usedItems.add(it)
       const axis = valueAxisBeside(items.filter(it => !usedItems.has(it)), grid.bbox)
       for (const it of axis) usedItems.add(it)
