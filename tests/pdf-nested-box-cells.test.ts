@@ -66,3 +66,16 @@ describe("칸 안에 뜬 한 칸 상자", () => {
     assert.equal(proseText(blocks), "")
   })
 })
+
+describe("OCR 글줄이 격자 변을 조금 넘을 때", () => {
+  it("가운데가 격자 안인 글줄은 글자 높이 절반까지 바깥 세로선을 넘어도 그 칸에 든다", () => {
+    // 2행 2열 격자(100~300) — 오른쪽 칸 안내 문구 줄이 오른쪽 변을 5pt 넘는다(사진 서식 펴기 뒤)
+    const hs = [h(600, 100, 300), h(580, 100, 300), h(560, 100, 300)]
+    const vs = [v(100, 560, 600), v(180, 560, 600), v(300, 560, 600)]
+    const line = { ...word("기재하시고,뒤쪽아래의", 190, 584, "ocr", 115), h: 12 }
+    const items = [word("이름", 110, 584, "ocr"), line, word("주소", 110, 564, "ocr"), word("서울", 190, 564, "ocr")]
+    const blocks = extractPageBlocksWithLines(items, 1, noOps, 595, 842, { horizontals: hs, verticals: vs })
+    assert.deepEqual(tableOf(blocks)?.cells.map(row => row.map(c => c.text)), [["이름", "기재하시고,뒤쪽아래의"], ["주소", "서울"]])
+    assert.equal(proseText(blocks), "")
+  })
+})

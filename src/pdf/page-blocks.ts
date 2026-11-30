@@ -553,8 +553,10 @@ function extractBlocksWithGrids(
       if (usedItems.has(item)) continue
       // Y 범위 체크
       if (item.y < grid.bbox.y1 - pad || item.y > grid.bbox.y2 + pad) continue
-      // X 범위 체크 — 아이템의 시작과 끝이 모두 그리드 안에 있어야 함
-      if (item.x < grid.bbox.x1 - pad || item.x + item.w > grid.bbox.x2 + pad) continue
+      // X 범위 체크 — 아이템의 시작과 끝이 모두 그리드 안에 있어야 함. OCR 글줄은 가운데가 격자 안이면 글자 높이 절반까지 변을 넘어도 받는다 —
+      // 사진 서식에서 칸 끝까지 쓴 안내 문구 줄이 펴기 뒤 바깥 세로선을 2~3pt 넘어 표에서 빠지고 표 뒤 문단으로 나왔다
+      const overhang = ocrPage && item.x + item.w / 2 > grid.bbox.x1 && item.x + item.w / 2 < grid.bbox.x2 ? Math.max(pad, item.h * 0.5) : pad
+      if (item.x < grid.bbox.x1 - overhang || item.x + item.w > grid.bbox.x2 + overhang) continue
       // 좁은 그리드(120px 미만)에서 큰 아이템이 경계에 걸치면 제외
       // 제목 텍스트가 인접 그리드에 잡히는 것을 방지
       if (gridW < 120 && item.x + item.w > grid.bbox.x2 - 2) continue
