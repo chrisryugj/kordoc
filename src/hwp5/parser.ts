@@ -13,7 +13,7 @@ import { unframeLayoutTables } from "../table/layout-frames.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
-import { KordocError } from "../utils.js"
+import { isFormLabelLine, KordocError } from "../utils.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
@@ -371,8 +371,8 @@ function detectHwp5Headings(blocks: IRBlock[], docInfo: HwpDocInfo, tocTexts?: S
 
     let level = 0
 
-    // 폰트 크기 비율 기반 헤딩 감지 (스타일 정보가 있을 때만)
-    if (block.style?.fontSize && baseFontSize > 0) {
+    // 폰트 크기 비율 기반 헤딩 감지 (스타일 정보가 있을 때만, 서식 입력란 줄 제외)
+    if (block.style?.fontSize && baseFontSize > 0 && !isFormLabelLine(text)) {
       const ratio = block.style.fontSize / baseFontSize
       if (ratio >= HEADING_RATIO_H1) level = 1
       else if (ratio >= HEADING_RATIO_H2) level = 2

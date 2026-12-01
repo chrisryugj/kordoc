@@ -4,7 +4,7 @@
  */
 
 import type JSZip from "jszip"
-import { KordocError, stripDtd } from "../utils.js"
+import { isFormLabelLine, KordocError, stripDtd } from "../utils.js"
 import type { IRBlock, ParseWarning } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
@@ -360,8 +360,8 @@ export function detectHwpxHeadings(blocks: IRBlock[], styleMap: HwpxStyleMap, to
 
     let level = 0
 
-    // 폰트 크기 기반
-    if (baseFontSize > 0 && block.style?.fontSize) {
+    // 폰트 크기 기반 (서식 입력란 줄은 크기가 커도 제목이 아니다)
+    if (baseFontSize > 0 && block.style?.fontSize && !isFormLabelLine(text)) {
       const ratio = block.style.fontSize / baseFontSize
       if (ratio >= HEADING_RATIO_H1) level = 1
       else if (ratio >= HEADING_RATIO_H2) level = 2

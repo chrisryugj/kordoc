@@ -46,3 +46,13 @@ test("본문 크기는 문단 수가 아니라 글자 수로 정한다. 짧은 �
   assert.ok(r.success)
   assert.equal(r.blocks.filter(b => b.type === "heading").length, 3)
 })
+
+test("큰 글자라도 라벨 쌍점 줄(서식 입력란)은 제목으로 올리지 않는다", async () => {
+  const { extractFormSchema } = await import("../src/form/recognize.js")
+  const lines = [p("자문위원 성명:                    작성일자:", 1), p("Ⅲ. 정책 현황:", 1), p("Ⅳ. 추진 계획", 1)]
+  const r = await parse(await hwpx([...lines, ...body].join("")))
+  assert.ok(r.success)
+  assert.deepEqual(r.blocks.filter(b => b.type === "heading").map(b => b.text), ["Ⅲ. 정책 현황:", "Ⅳ. 추진 계획"])
+  const labels = extractFormSchema(r.blocks).fields.map(f => f.label.replace(/\s/g, ""))
+  for (const l of ["성명", "작성일자"]) assert.ok(labels.includes(l), `${l} 없음: ${labels.join(",")}`)
+})

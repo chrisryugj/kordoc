@@ -307,3 +307,14 @@ export function classifyError(err: unknown): ErrorCode {
 export function partExtension(path: string): string {
   return (/\.([A-Za-z0-9]{1,5})$/.exec(path.slice(path.lastIndexOf("/") + 1))?.[1] ?? "bin").toLowerCase()
 }
+
+/**
+ * 서식 입력란 줄("자문위원 성명:      작성일자:"): 라벨 쌍점이 둘 이상이고 빈 「라벨:」로 끝난다.
+ * 양식은 입력란 줄을 큰 글자로 쓰기도 해 글자 크기만으로 제목이 되면 양식 필드 인식(paragraph 만 봄)이 칸을 잃는다.
+ * 쌍점으로 끝나는 제목 하나("Ⅲ. 정책 현황:", "References:")는 그대로 제목이다. 시각(14:30)·주소(https://)의 쌍점은 세지 않는다.
+ */
+export function isFormLabelLine(text: string): boolean {
+  const t = text.trim()
+  if (!/[가-힣A-Za-z)\]]\s*[:：]$/.test(t)) return false
+  return (t.match(/[가-힣A-Za-z)\]]\s*[:：](?!\d|\/\/)/g)?.length ?? 0) >= 2
+}
