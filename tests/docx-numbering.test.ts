@@ -75,6 +75,49 @@ describe("DOCX numbered paragraphs", () => {
 })
 
 describe("DOCX numbering semantics", () => {
+  for (const { name, lvlRestart, secondLabel } of [
+    { name: "restarts a sublist by default", lvlRestart: "", secondLabel: "a)" },
+    { name: "continues a sublist when w:lvlRestart is 0", lvlRestart: '<w:lvlRestart w:val="0"/>', secondLabel: "b)" },
+  ]) {
+    it(name, async () => {
+      const numbering = `<w:numbering ${W}>
+        <w:abstractNum w:abstractNumId="0">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/>${lvlRestart}<w:lvlText w:val="%2)"/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`
+      const buf = await docx(para("First item", "1") + para("First subitem", "1", 1) +
+        para("Second item", "1") + para("Second subitem", "1", 1), numbering)
+      const r = await parse(buf)
+      assert.ok(r.success)
+      assert.deepEqual(r.markdown.match(/\b[a-z]\) (?:First|Second) subitem/g), ["a) First subitem", `${secondLabel} Second subitem`])
+    })
+  }
+
+  it("applies startOverride when its continuous sublist first appears", async () => {
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlRestart w:val="0"/><w:lvlText w:val="%2)"/></w:lvl>
+      </w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="5"/></w:lvlOverride></w:num>
+    </w:numbering>`
+    const buf = await docx(
+      para("First item", "1") + para("First subitem", "1", 1) +
+      para("Second item", "2") + para("Second subitem", "1", 1) +
+      para("Third item", "2") + para("Third subitem", "2", 1) +
+      para("Fourth item", "2") + para("Fourth subitem", "2", 1),
+      numbering,
+    )
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.match(/\b[a-z]\) \w+ subitem/g), [
+      "a) First subitem", "b) Second subitem", "e) Third subitem", "f) Fourth subitem",
+    ])
+  })
+
   it("continues a heading list across numIds sharing an abstractNum and reads a missing w:start as 0", async () => {
     const numbering = `<w:numbering ${W}>
       <w:abstractNum w:abstractNumId="28"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1 "/></w:lvl></w:abstractNum>
