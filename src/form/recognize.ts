@@ -30,10 +30,14 @@ const NUMERIC_VALUE_RE = /^제?\d+(?:[.,]\d+)*[십백천만억조]*(?:원|명|�
 /** 서술형 문장 어미 — 셀에 든 안내 문구를 라벨로 오인하지 않기 위한 컷 */
 const SENTENCE_ENDING_RE = /(?:입니다|합니다|습니다|하세요|십시오|시오|바랍니다|바람|할 것|할것|하며|하고|한다|된다|됨|음|임)$/
 
+/** 서식 항목 번호(원문자 ①~⑳·㉠·㉮): 이름·값 글은 이것으로 시작하지 않는다 */
+const LEADING_ITEM_NO_RE = /^[\u2460-\u2473\u3260-\u326d\u326e-\u327b]\s*/
+
 /** 라벨처럼 보이는 셀인지 판별 */
 export function isLabelCell(text: string): boolean {
   // 각주 번호/특수문자 제거 후 판별 (예: "등록기준지²" → "등록기준지")
-  const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").trim()
+  // 서식 항목 번호("③ 국 적"·"①성명")도 걷는다
+  const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").replace(LEADING_ITEM_NO_RE, "").trim()
   if (!trimmed || trimmed.length > 30) return false
   // 키워드 매칭
   for (const kw of LABEL_KEYWORDS) {
@@ -87,6 +91,12 @@ export function isBlankValue(text: string): boolean {
  * 바뀌지 않는다 (#145). 다시 채우는 "성명 | 김철수 | 빈칸" 은 행 머리(여러 행에 걸침)도 키워드 라벨도 아니라 값 자리로 둔다
  */
 export function isSubLabelBeside(labelRowSpan: number, text: string, after: string | undefined): boolean {
+  // 여러 행에 걸친 행 머리 옆 번호 붙은 항목명·키워드 라벨("신청인 | ① 성 명 | (남ㆍ여)", "신청인 (개인) | 성명 (서명 또는 인) | 주민등록번호")은
+  // 옆 칸에 인쇄 글·다음 라벨이 있어도 하위 라벨이다 (#263)
+  if (labelRowSpan > 1 && after !== undefined && isLabelCell(text)) {
+    const c = text.replace(/\s/g, "")
+    if (LEADING_ITEM_NO_RE.test(text.trim()) || (!isBlankValue(after) && c.length <= 15 && [...LABEL_KEYWORDS].some(kw => kw.length > 1 && c.includes(kw)) && isLabelCell(after))) return true // 한 글자 "계"·"반" 은 "도시계획국" 에도 든다
+  }
   if (after === undefined || isBlankValue(text) || !isBlankValue(after) || !isLabelCell(text)) return false
   const compact = text.replace(/\s/g, "")
   return labelRowSpan > 1 || (compact.length <= 15 && [...LABEL_KEYWORDS].some(kw => compact.includes(kw)))
@@ -318,7 +328,7 @@ const LABEL_TYPE_RULES: Array<[RegExp, FormFieldType]> = [
 
 /** 필드 타입 추론 — 기존 값의 패턴 우선, 없으면 라벨 키워드 */
 export function inferFieldType(label: string, value: string): FormFieldType {
-  if (/[□☑✓✔]/.test(value) || /[□☑✓✔]/.test(label)) return "checkbox"
+  if (/[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
 
   const v = value.trim()
   if (v) {
@@ -346,7 +356,8 @@ function isRequiredLabel(label: string): boolean {
 
 /** 값이 비어 있거나 플레이스홀더(밑줄·괄호 빈칸·대시)뿐인지 */
 function isEmptyValue(value: string): boolean {
-  const v = value.trim()
+  // 인쇄된 성별 고르기 표지 "(남ㆍ여)" 는 작성된 값이 아니다 (#263)
+  const v = value.replace(/[(（]\s*남\s*[ㆍ·・,/]\s*여\s*[)）]/g, "").trim()
   if (!v) return true
   return /^[\s_()（）\-—–~.·,]*$/.test(v)
 }
