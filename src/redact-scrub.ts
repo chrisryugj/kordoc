@@ -158,6 +158,36 @@ export function findPii(text: string, ctx: ScrubCtx): RedactHit[] {
   return hits.sort((a, b) => a.index - b.index)
 }
 
+/** 칸을 넘는 번호를 받으려면 그 행에 있어야 하는 번호 종류 라벨 (이름·주소·이메일은 칸을 이어 찾지 않는다) */
+const ROW_LABELS: Partial<Record<RedactRule, RegExp>> = {
+  rrn: /주민|외국인|등록\s*번호/, phone: /전화|휴대\s*(?:폰|번호)|핸드폰|연락처|팩스|tel|phone|mobile|fax/i,
+  account: /계좌|은행|입금|account/i, card: /카드|card/i, brn: /사업자/, crn: /법인/,
+  passport: /여권|passport/i, driver: /면허|driver/i,
+}
+
+/**
+ * 표 한 행의 칸 글을 공백 하나로 이어(cells.join(" ")) 칸 경계를 넘는 번호만 찾는다. 양식은 주민등록번호 앞·뒤, 전화
+ * 국번·번호를 칸을 나눠 받아("| 주민등록번호 | 900101 | - | 1234567 |") 칸마다 보면 번호 모양이 아니다. 숫자 칸이
+ * 이어진 표(예산서 "○ 휴대용무전기 | 1600 | 1600") 오탐을 막으려고 번호 종류 라벨이 번호 밖의 짧은 칸(라벨 칸)이거나
+ * 번호 첫 칸의 번호 앞 글일 때만 받는다. index 는 이어 붙인 글 기준
+ */
+export function crossCellPii(cells: readonly string[], ctx: ScrubCtx): RedactHit[] {
+  if (cells.length < 2) return []
+  const starts: number[] = []
+  let text = ""
+  for (const c of cells) { if (starts.length) text += " "; starts.push(text.length); text += c }
+  const cellOf = (i: number): number => { let k = starts.length - 1; while (starts[k] > i) k--; return k }
+  const numeric = ctx.rules.filter((r) => ROW_LABELS[r])
+  if (!numeric.length) return []
+  return findPii(text, { ...ctx, rules: numeric, literals: [] }).filter((h) => {
+    const first = cellOf(h.index), last = cellOf(h.index + h.length - 1)
+    if (first === last) return false
+    const label = ROW_LABELS[h.rule]!
+    return label.test(text.slice(starts[first], h.index)) ||
+      cells.some((c, i) => (i < first || i > last) && c.trim().length <= 15 && label.test(c))
+  })
+}
+
 /**
  * 파서가 내보내는 모양으로 본 글과 원문 자리 — table/builder.ts sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸,
  * 균등배분(30자 이하, 토큰 셋 이상, 한글 한 글자 토큰 70% 이상, 날짜·시각 단위 빈칸 "년   월   일" 은 아님)은 공백을 다 지운다.

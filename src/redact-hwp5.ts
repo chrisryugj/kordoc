@@ -23,13 +23,13 @@ import { createRequire } from "module"
 import { deflateRawSync, inflateRawSync, constants as zlibConstants } from "zlib"
 import {
   decompressStream, parseFileHeader, readRecords, isExtendedOnlyCtrlChar,
-  TAG_PARA_TEXT, TAG_CTRL_HEADER, TAG_CTRL_DATA,
+  TAG_PARA_TEXT, TAG_CTRL_HEADER, TAG_CTRL_DATA, TAG_LIST_HEADER, TAG_TABLE,
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM,
 } from "./hwp5/record.js"
 import { replaceOleStream, wipeFreeSectors } from "./roundtrip/ole-surgeon.js"
 import { compressWithTail } from "./roundtrip/hwp5-patch.js"
 import {
-  findPii, blankPreviewImage, crc32, scrubImageMeta, scrubUtf16Runs, scrubAsciiRuns,
+  findPii, crossCellPii, blankPreviewImage, crc32, scrubImageMeta, scrubUtf16Runs, scrubAsciiRuns,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
@@ -113,12 +113,68 @@ function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", wher
   return changed
 }
 
+/** 표 컨트롤 하나의 칸 — 칸 주소(LIST_HEADER)와 그 칸 문단의 PARA_TEXT 레코드 */
+interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number; paras: Buffer[] }> }
+
+/**
+ * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
+ * 각 칸 레코드 글자 자리에 덮어쓴다(crossCellPii). 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다
+ */
+function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check", report: Report): boolean {
+  let changed = false
+  const mc = ctx.maskChar.charCodeAt(0)
+  const rows = new Map<number, Hwp5TableScan["cells"]>()
+  for (const c of t.cells) rows.set(c.row, [...(rows.get(c.row) ?? []), c])
+  for (const cells of rows.values()) {
+    if (cells.length < 2) continue
+    cells.sort((a, b) => a.col - b.col)
+    const texts: string[] = []
+    const refs: Array<[Buffer, number] | null> = []
+    cells.forEach((c, i) => {
+      if (i) refs.push(null)
+      let text = ""
+      c.paras.forEach((data, j) => {
+        if (j) { text += " "; refs.push(null) }
+        const d = decodeParaText(data)
+        let n = d.pos.length
+        while (n > 0 && d.pos[n - 1] < 0) n--  // 문단 끝 표지(0x0d → "\n")는 칸 글이 아니다
+        text += d.text.slice(0, n)
+        for (const p of d.pos.slice(0, n)) refs.push(p >= 0 ? [data, p] : null)
+      })
+      texts.push(text)
+    })
+    const joined = texts.join(" ")
+    for (const h of crossCellPii(texts, ctx)) {
+      report(h.rule, h.masked, "table")
+      if (mode !== "mask") continue
+      for (let k = 0; k < h.length; k++) {
+        const r = refs[h.index + k]
+        if (r && h.masked[k] !== joined[h.index + k]) { r[0].writeUInt16LE(mc, r[1]); changed = true }
+      }
+    }
+  }
+  return changed
+}
+
 /** 레코드 스트림(BodyText 섹션·DocInfo) — data 는 압축 해제본, 제자리 수정 */
 function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", report: Report): boolean {
   let changed = false
-  const ctrlStack: Array<{ level: number; id: string }> = []
+  const ctrlStack: Array<{ level: number; id: string; table?: Hwp5TableScan }> = []
+  const pop = (): void => {
+    const t = ctrlStack.pop()?.table
+    if (t && scrubSplitCells(t, ctx, mode, report)) changed = true
+  }
   for (const rec of readRecords(data)) {
-    while (ctrlStack.length > 0 && ctrlStack[ctrlStack.length - 1].level >= rec.level) ctrlStack.pop()
+    while (ctrlStack.length > 0 && ctrlStack[ctrlStack.length - 1].level >= rec.level) pop()
+    const top = ctrlStack[ctrlStack.length - 1]
+    // 표 칸: TABLE 레코드 뒤의 LIST_HEADER 가 칸(앞의 것은 캡션) — paraCount·속성·폭 다음 colAddr(8)·rowAddr(10)
+    if (top?.table && rec.level === top.level + 1) {
+      if (rec.tagId === TAG_TABLE) top.table.body = true
+      else if (rec.tagId === TAG_LIST_HEADER && top.table.body && rec.data.length >= 12) {
+        top.table.cells.push({ col: rec.data.readUInt16LE(8), row: rec.data.readUInt16LE(10), paras: [] })
+      }
+    }
+    if (rec.tagId === TAG_PARA_TEXT && top?.table?.body) top.table.cells[top.table.cells.length - 1]?.paras.push(rec.data)
     if (rec.tagId === TAG_PARA_TEXT) {
       let where: RedactWhere = "body"
       for (let i = ctrlStack.length - 1; i >= 0; i--) {
@@ -131,12 +187,13 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     let where: RedactWhere = "other"
     if (rec.tagId === TAG_CTRL_HEADER) {
       const id = ctrlName(rec.data)
-      ctrlStack.push({ level: rec.level, id })
+      ctrlStack.push({ level: rec.level, id, ...(id === "tbl " ? { table: { body: false, cells: [] } } : {}) })
       where = id.startsWith("%") ? "field" : "attribute"
     } else if (rec.tagId === TAG_CTRL_DATA) where = "field"
     // 셀·누름틀 이름으로 쓰이는 데이터 연결 경로("./DataArea/…@code.Name")는 건너뛴다 (fill_form 이 찾는 이름)
     if (scrubUtf16Runs(rec.data, ctx, mode, (h) => report(h.rule, h.masked, where), true)) changed = true
   }
+  while (ctrlStack.length > 0) pop()
   return changed
 }
 

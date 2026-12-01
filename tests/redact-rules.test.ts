@@ -233,3 +233,18 @@ describe("마스크 문자 검증", () => {
     assert.equal(redactText("010-2345-6789", { maskChar: "#" }).text, "010-####-6789")
   })
 })
+
+describe("띄어 쓴 이메일·빈칸으로 나눈 계좌번호", () => {
+  it("@ 양옆 빈칸 한 칸 이메일", () => {
+    assert.equal(masked("메일 hong @ example.com 로", ["email"]), "메일 h●●● @ example.com 로")
+    assert.equal(masked("담당 kim@ gov.kr", ["email"]), "담당 k●●@ gov.kr")
+  })
+  it("은행 이름이나 계좌 라벨 바로 뒤 빈칸 그룹 계좌번호", () => {
+    assert.equal(masked("신한 110 123 456789", ["account"]), "신한 ●●● ●●● 456789")
+    assert.equal(masked("입금계좌: 농협 302 1234 5678 91", ["account"]), "입금계좌: 농협 ●●● ●●●● ●●●● 91")
+  })
+  it("은행·계좌 문맥 없는 빈칸 숫자 묶음은 그대로", () => {
+    assert.equal(masked("인원 110 123 456789 명", ["account"]), "인원 110 123 456789 명")
+    assert.equal(masked("우리 동네 2024 1 15 행사", ["account"]), "우리 동네 2024 1 15 행사")
+  })
+})

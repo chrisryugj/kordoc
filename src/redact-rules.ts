@@ -208,6 +208,9 @@ const EMAIL_START = "(?<![\\w%+])(?<!\\w[.\\-])(?<![A-Za-z0-9][*●○◯×#]+)"
 const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![\\w-])"
 const FILE_EXT_TLD = /^(?:png|jpe?g|gif|bmp|svg|webp|tiff?|hwpx?|hwp|pdf|docx?|xlsx?|pptx?|txt|zip|csv|json|xml|html?|js|css|mp[34]|wav|avi|exe)$/i
 
+/** 빈칸 그룹 계좌번호 바로 앞 — 계좌 라벨 또는 은행 이름(뒤 "은행"·쌍점 허용) */
+const BANK_BEFORE = /(?:계\s*좌(?:\s*번\s*호)?|입\s*금|은\s*행|뱅\s*크|신한|국민|우리|하나|기업|농협|수협|신협|새마을(?:\s*금고)?|우체국|SC\s*제일|씨티|산업|부산|대구|경남|광주|전북|제주|카카오|케이|토스)(?:\s*은\s*행)?\s*[:：]?\s*$/
+
 export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 주민·외국인등록번호 — 앞 6자리(생년월일) 유지, 뒤 7자리 마스크
   rrn: [
@@ -244,17 +247,17 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["back"],
     },
   ],
-  // 이메일 — 로컬파트 첫 글자만 남기고 마스크, 도메인 유지. 파일명(image@2x.png)은 제외
+  // 이메일 — 로컬파트 첫 글자만 남기고 마스크, 도메인 유지. 파일명(image@2x.png)은 제외. @ 양옆 빈칸 한 칸(hong @ x.kr)도
   // 이미 가린 로컬파트(j*********5@…) 뒤꼬리에서 시작하지 않는다 — 가림표 바로 뒤 매치 금지
   email: [
     {
-      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+)@${EMAIL_DOMAIN}`, "dg"),
+      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+) ?@ ?${EMAIL_DOMAIN}`, "dg"),
       ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
       mask: ["lrest"],
       maskAll: true,
     },
     { // 한 글자 로컬파트 — 첫 글자를 남기면 가린 게 없으므로 전부 가린다
-      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])@${EMAIL_DOMAIN}`, "dg"),
+      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9]) ?@ ?${EMAIL_DOMAIN}`, "dg"),
       ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
       mask: ["l1"],
     },
@@ -417,6 +420,16 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       re: /(?<![\w@.-])(?<!\d,)(?<head>\d{6,10})(?<last>\d{4})(?![\w@-])(?!,\d)/dg,
       needs: "account",
       ok: (x) => !allSameDigit(x.m[0]),
+      mask: ["head"],
+    },
+    {
+      // 빈칸으로 나눈 그룹(신한 110 123 456789) — 은행 이름·계좌 라벨 바로 뒤일 때만. 은행 이름은 흔한 말(우리·국민)과
+      // 같아 문맥 라벨로 넓히지 않고 바로 앞 글만 본다
+      re: /(?<![\w.-])(?<head>\d{2,6}(?: \d{2,6}){1,3}) (?<last>\d{1,8})(?![\w-])(?! \d)/dg,
+      ok: (x) => {
+        const d = digitsOf(x.m[0])
+        return d.length >= 10 && d.length <= 16 && !allSameDigit(d) && BANK_BEFORE.test(before(x, 24))
+      },
       mask: ["head"],
     },
   ],

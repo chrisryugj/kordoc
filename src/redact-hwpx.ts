@@ -24,7 +24,7 @@ import {
 } from "./roundtrip/source-map.js"
 import { patchZipEntries } from "./roundtrip/zip-patch.js"
 import {
-  findPii, findLiterals, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
+  findPii, findLiterals, crossCellPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
@@ -218,6 +218,55 @@ function maskMapped(m: Mapped, ctx: ScrubCtx, onHit: (h: RedactHit) => void, spl
   }
 }
 
+/** Mapped 여럿을 가상 공백 하나로 잇는다 */
+function joinMapped(parts: Mapped[]): Mapped {
+  const out: Mapped = { text: "", pos: [] }
+  parts.forEach((m, i) => {
+    if (i) { out.text += " "; out.pos.push(null) }
+    out.text += m.text
+    out.pos.push(...m.pos)
+  })
+  return out
+}
+
+/**
+ * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
+ * 각 칸 글자 자리로 되돌려 가린다(crossCellPii). 칸 안에서 이미 가린 글자(문단 단위 splice)는 건너뛴다
+ */
+function maskSplitCells(
+  xml: string, scan: ReturnType<typeof scanSectionXml>, ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
+  report: (h: RedactHit, where: RedactWhere) => void, splices: SpliceEdit[] | null,
+): void {
+  const done = splices ? [...splices].sort((a, b) => a.start - b.start) : []
+  const covered = (at: number): boolean => {
+    let lo = 0, hi = done.length - 1, k = -1
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (done[mid].start <= at) { k = mid; lo = mid + 1 } else hi = mid - 1 }
+    return k >= 0 && at < done[k].end
+  }
+  const walk = (t: ScanTable, depth: number): void => {
+    if (depth > 32) return
+    for (const row of t.rows) {
+      const cells = row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p))))
+      const found = crossCellPii(cells.map((c) => c.text), ctx)
+      if (found.length) {
+        const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
+        const where = first ? paragraphWhere(first, ranges) : "table"
+        const m = joinMapped(cells)
+        for (const h of found) {
+          report(h, where)
+          if (!splices) continue
+          for (let k = 0; k < h.length; k++) {
+            const p = m.pos[h.index + k]
+            if (p && h.masked[k] !== m.text[h.index + k] && !covered(p[0])) splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
+          }
+        }
+      }
+      for (const cell of row) for (const n of cell.tables) walk(n, depth + 1)
+    }
+  }
+  for (const t of [...scan.tables, ...scan.orphanTables]) walk(t, 0)
+}
+
 /** splice 일괄 적용 — 정렬 후 한 번에 이어 붙인다 (선형 시간). 겹치면 내부 오류 */
 function applySplicesLinear(src: string, splices: SpliceEdit[]): string {
   const sorted = [...splices].sort((a, b) => a.start - b.start || a.end - b.end)
@@ -337,6 +386,7 @@ function scrubXml(
       maskMapped(paragraphText(xml, para), ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
     }
     owned.sort((a, b) => a[0] - b[0])
+    maskSplitCells(xml, scan, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   }
   scrubLooseText(xml, owned, ctx, partWhere, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   if (!splices || splices.length === 0) return null

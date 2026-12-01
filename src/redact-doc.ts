@@ -23,7 +23,7 @@ import { parse } from "./index.js"
 import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
 import { redactMarkdown, normalizeForDetect, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
-import { literalsFromMarkdown, findLiterals, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { literalsFromMarkdown, findLiterals, crossCellPii, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
 import { scrubHwpx } from "./redact-hwpx.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
 
@@ -108,7 +108,8 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const md = redactMarkdown(parsed.markdown, { rules, maskChar, modelSpans })
   const ctx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits) }
   const lit = maskLiterals(md.text, ctx)
-  const base = { format, markdown: lit.text, markdownHits: [...md.hits, ...lit.hits].sort((a, b) => a.index - b.index) }
+  const split = maskSplitRows(lit.text, ctx)
+  const base = { format, markdown: split.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits].sort((a, b) => a.index - b.index) }
 
   if (format === "hwpx" || format === "hwp") {
     const scrub = format === "hwpx" ? scrubHwpx : scrubHwp5
@@ -140,7 +141,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
     `${format} 원본 파일은 수정하지 않습니다 — 마스킹된 마크다운만 만듭니다. 원본의 텍스트 레이어·이미지·메타데이터에는 PII 가 그대로 남습니다.`,
   ]
   if (format === "pdf") warnings.push("PDF 를 공개하려면 PDF 편집기의 가림(redaction) 기능으로 텍스트를 실제로 지우거나, 마스킹된 마크다운으로 새 문서를 만드세요.")
-  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(lit.text, ctx), unscanned: [], warnings }
+  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(split.text, ctx), unscanned: [], warnings }
 }
 
 /**
@@ -178,5 +179,60 @@ function markdownLeftovers(markdown: string, ctx: ScrubCtx): RedactFileHit[] {
   for (const { lit } of findLiterals(normalizeForDetect(markdown), ctx.literals)) {
     if (!out.some((h) => h.masked === lit.masked)) out.push({ rule: lit.rule, masked: lit.masked, part: "(결과 본문 재파싱)", where: "body" })
   }
+  for (const h of maskSplitRows(markdown, ctx).hits) out.push({ rule: h.rule, masked: h.masked, part: "(결과 본문 재파싱)", where: "table" })
   return out
+}
+
+/** 마크다운 표 행마다 칸 글 범위 [시작, 끝) — GFM 줄("| a | b |", 구분 줄 제외)과 HTML <tr> 의 <td>·<th> */
+function markdownRows(markdown: string): Array<Array<[number, number]>> {
+  const rows: Array<Array<[number, number]>> = []
+  let offset = 0
+  for (const line of markdown.split("\n")) {
+    if (/^\s*\|/.test(line) && !/^\s*\|[\s:|-]*$/.test(line)) {
+      const cells: Array<[number, number]> = []
+      let start = line.indexOf("|") + 1
+      for (let i = start; i <= line.length; i++) {
+        if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue
+        let a = start, b = i
+        while (a < b && line[a] === " ") a++
+        while (b > a && line[b - 1] === " ") b--
+        if (i < line.length || a < b) cells.push([offset + a, offset + b])
+        start = i + 1
+      }
+      rows.push(cells)
+    }
+    offset += line.length + 1
+  }
+  for (const tr of markdown.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const base = (tr.index as number) + tr[0].indexOf(">") + 1
+    const cells: Array<[number, number]> = []
+    for (const td of tr[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)) {
+      const at = base + (td.index as number) + td[0].indexOf(">") + 1
+      cells.push([at, at + td[1].length])
+    }
+    rows.push(cells)
+  }
+  return rows
+}
+
+/** 표 칸에 나눠 적은 번호 — 파일 수술(crossCellPii)과 같은 기준으로 본문 마크다운 표 행에서도 가린다 */
+function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: RedactHit[] } {
+  const chars = markdown.split("")
+  const hits: RedactHit[] = []
+  for (const cells of markdownRows(markdown)) {
+    const found = crossCellPii(cells.map(([a, b]) => markdown.slice(a, b)), ctx)
+    if (!found.length) continue
+    const at: number[] = []  // 이어 붙인 글 자리 → 마크다운 자리 (칸 사이 공백은 -1)
+    cells.forEach(([a, b], i) => { if (i) at.push(-1); for (let k = a; k < b; k++) at.push(k) })
+    for (const h of found) {
+      const span = at.slice(h.index, h.index + h.length).filter((k) => k >= 0)
+      for (let k = 0; k < h.length; k++) {
+        const j = at[h.index + k]
+        if (j >= 0 && h.masked[k] !== markdown[j]) chars[j] = ctx.maskChar
+      }
+      const start = span[0], end = span[span.length - 1] + 1
+      hits.push({ rule: h.rule, masked: chars.slice(start, end).join(""), index: start, length: end - start })
+    }
+  }
+  return hits.length ? { text: chars.join(""), hits } : { text: markdown, hits }
 }
