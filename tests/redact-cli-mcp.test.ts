@@ -45,6 +45,20 @@ describe("CLI kordoc redact", () => {
     assert.match(r.stderr, /footnote @ Contents\/section0\.xml/)
   })
 
+  it("--model 바로 뒤 파일을 모델 이름이 아닌 입력 파일로 받는다", async () => {
+    const a = join(dir, "모델a.hwpx"), b = join(dir, "모델b.hwpx")
+    writeFileSync(a, await buildPiiHwpx())
+    writeFileSync(b, await buildPiiHwpx())
+    // 빈 모델 캐시 + 폐쇄망: 모델을 받지 않고 파일마다 같은 오류를 낸다. 두 파일이 모두 입력으로 잡혔는지만 본다
+    const r = spawnSync(process.execPath, ["--import", "tsx", CLI, "redact", "--model", a, b, "--dry-run"], {
+      encoding: "utf-8", timeout: 120000,
+      env: { ...process.env, KORDOC_OFFLINE: "1", KORDOC_MODEL_CACHE: join(dir, "no-model-cache") },
+    })
+    assert.doesNotMatch(r.stderr, /알 수 없는 모델/)
+    assert.match(r.stderr, /모델a\.hwpx/)
+    assert.match(r.stderr, /모델b\.hwpx/)
+  })
+
   it("HWP5: 결과 파일의 모든 스트림에 PII 0", () => {
     const src = join(dir, "민원.hwp")
     writeFileSync(src, buildPiiHwp5())

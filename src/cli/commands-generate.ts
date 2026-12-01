@@ -1,6 +1,6 @@
 /** kordoc CLI 명령 — 생성·검수 — generate·profile·lint·redact */
 
-import { readFileSync, writeFileSync, mkdirSync, statSync } from "fs"
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import { runLintSuite } from "../hwpx/lint-suite.js"
@@ -608,6 +608,11 @@ export function registerGenerateCommands(program: Command): void {
       const rules = opts.rules
         ? String(opts.rules).split(",").map((r: string) => r.trim()).filter(Boolean)
         : [...DEFAULT_REDACT_RULES]
+      // --model 의 값은 생략할 수 있어 "redact --model a.hwpx b.hwpx" 면 첫 파일이 값으로 들어온다. 있는 파일이면 파일로 돌려놓는다
+      if (typeof opts.model === "string" && opts.model !== "int8" && opts.model !== "q4" && existsSync(opts.model)) {
+        files.unshift(opts.model)
+        opts.model = true
+      }
       const modelVariant = opts.model === undefined ? undefined : opts.model === true ? "int8" : String(opts.model)
       if (modelVariant && modelVariant !== "int8" && modelVariant !== "q4") {
         process.stderr.write(`[kordoc] 알 수 없는 모델: ${modelVariant} (허용: int8, q4)\n`)

@@ -18,6 +18,12 @@ function capacity() {
   return new HttpError(503, "CAPACITY", "The service is at capacity. Retry later.")
 }
 
+/** 요청 하나가 겪는 일시적 자원 부족(디스크·할당량·열린 파일 수). 서비스를 멈추지 않고 503 으로 답한다 */
+function isResourceLimit(error: unknown): boolean {
+  return error instanceof Error && "code" in error &&
+    (error.code === "ENOSPC" || error.code === "EDQUOT" || error.code === "EMFILE" || error.code === "ENFILE")
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown, close = false) {
   if (res.destroyed || res.writableEnded) return
   res.writeHead(status, {
@@ -340,9 +346,7 @@ class ParseService {
       this.pump()
       return id
     } catch (error) {
-      if (error instanceof Error && "code" in error && (error.code === "ENOSPC" || error.code === "EDQUOT")) {
-        throw capacity()
-      }
+      if (isResourceLimit(error)) throw capacity()
       throw error
     } finally {
       clearTimeout(timer)
@@ -379,6 +383,7 @@ class ParseService {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
         throw new HttpError(404, "NOT_FOUND", "Job result not found.")
       }
+      if (isResourceLimit(error)) throw capacity()
       throw error
     }
     try {

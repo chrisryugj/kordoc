@@ -88,7 +88,7 @@ export function parseChartXml(xml: string): ChartData | null {
   if (!plot) return null
   const kinds: string[] = []
   let categories: string[] = []
-  const series: Array<ChartData["series"][number] & { named: boolean }> = []
+  const series: Array<ChartData["series"][number] & { named: boolean; x?: string[] }> = []
   for (const group of elementChildren(plot)) {
     const kind = localName(group)
     if (!/Chart$/.test(kind)) continue
@@ -101,10 +101,30 @@ export function parseChartXml(xml: string): ChartData | null {
       if (cat.length > categories.length) categories = cat
       // c:tx 는 c:strRef(c:f 수식 + 캐시) 또는 c:v 다. textContent 로 읽으면 수식 「Sheet1!$B$1」까지 붙는다
       const name = cacheValues(findChildByLocalName(ser, "tx")).filter(Boolean).join(" ")
-      series.push({ name: name || `계열 ${series.length + 1}`, values, named: !!name })
+      series.push({ name: name || `계열 ${series.length + 1}`, values, named: !!name, ...(scatter ? { x: cat } : {}) })
     }
   }
   if (!series.length) return null
+  // 분산형 계열마다 x 가 다르면 가장 긴 계열의 x 아래에 다른 계열 값을 두면 틀린다. x 값마다 한 행에 맞춘다
+  // (한 계열에 같은 x 가 또 나오면 새 행)
+  if (series.every(s => s.x) && series.some(s => s.x!.some((v, i) => v !== categories[i]))) {
+    const rows: string[] = []
+    const rowsOf = new Map<string, number[]>()
+    const cols = series.map(() => [] as string[])
+    series.forEach((s, j) => {
+      const used = new Map<string, number>()  // 이 계열이 x 마다 쓴 행 수
+      for (let i = 0; i < Math.max(s.x!.length, s.values.length); i++) {
+        const x = s.x![i] ?? ""
+        const same = rowsOf.get(x) ?? []
+        const n = used.get(x) ?? 0
+        if (n === same.length) { same.push(rows.length); rows.push(x); rowsOf.set(x, same) }
+        used.set(x, n + 1)
+        cols[j][same[n]] = s.values[i] ?? ""
+      }
+    })
+    categories = rows
+    series.forEach((s, j) => { s.values = Array.from({ length: rows.length }, (_, k) => cols[j][k] ?? "") })
+  }
   // 글 없는 c:title 은 자동 제목이다: 계열이 하나면 그 계열 이름을 제목으로 그린다
   if (!title && titleEl && !findChildByLocalName(titleEl, "tx") && series.length === 1 && series[0].named) title = series[0].name
   return { title: title || undefined, kinds: [...new Set(kinds)], categories, series: series.map(({ name, values }) => ({ name, values })) }

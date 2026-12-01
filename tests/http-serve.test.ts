@@ -22,6 +22,7 @@ type StartOptions = {
   worker?: "hold" | "crash" | "gate-second"
   socketTimeoutMs?: number
   clock?: boolean
+  emfile?: boolean
 }
 
 async function start(dataDir: string, args: string[] = [], options: StartOptions = {}) {
@@ -39,6 +40,7 @@ async function start(dataDir: string, args: string[] = [], options: StartOptions
     preloads.push(preload)
   }
   if (options.clock) preloads.push(new URL("./helpers/serve-clock-preload.mjs", import.meta.url))
+  if (options.emfile) preloads.push(new URL("./helpers/serve-emfile-preload.mjs", import.meta.url))
   if (preloads.length) {
     env.NODE_OPTIONS = [env.NODE_OPTIONS, ...preloads.map(path => `--import=${path.href}`)].filter(Boolean).join(" ")
   }
@@ -303,6 +305,26 @@ test("serve rejects excess jobs without dropping retained jobs and admits more a
     assert.equal(admitted.status, 202)
     assert.notEqual(admitted.headers.get("location"), path)
     await admitted.body?.cancel()
+  } finally {
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve answers 503 and keeps running when an upload hits the open file limit", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    const file = await readFile(fixture)
+    server = await start(dir, [], { emfile: true })
+    await writeFile(join(dir, "emfile"), "")
+    const limited = await upload(server.url + "/v1/jobs", file)
+    assert.equal(limited.status, 503, await limited.clone().text())
+    assert.equal((await limited.json()).error.code, "CAPACITY")
+
+    await rm(join(dir, "emfile"))
+    const path = await submitJob(server.url, file)
+    assert.equal((await poll(server.url + path)).status, "succeeded")
   } finally {
     await server?.stop()
     await rm(dir, { recursive: true, force: true })
