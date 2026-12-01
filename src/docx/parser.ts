@@ -492,13 +492,14 @@ function collectInline(
       const fnRefEls = getChildElements(el, "footnoteReference")
       if (fnRefEls.length > 0) {
         const fnId = getAttr(fnRefEls[0], "id")
-        if (fnId && footnotes.has(fnId)) footnoteText = footnotes.get(fnId)
+        if (fnId && footnotes.has(fnId)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(fnId)}` : footnotes.get(fnId)
       }
-      // 미주 — 각주와 같은 자리(footnoteText)에. 종전엔 endnotes.xml 을 읽지 않아 미주 글이 빠졌다
+      // 미주 — 각주와 같은 자리(footnoteText)에. 종전엔 endnotes.xml 을 읽지 않아 미주 글이 빠졌다.
+      // 한 문단에 각주·미주가 같이 있으면 앞 주석을 덮지 않고 잇는다
       const enRefEls = getChildElements(el, "endnoteReference")
       if (enRefEls.length > 0) {
         const enId = getAttr(enRefEls[0], "id")
-        if (enId && footnotes.has(`e:${enId}`)) footnoteText = footnotes.get(`e:${enId}`)
+        if (enId && footnotes.has(`e:${enId}`)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(`e:${enId}`)}` : footnotes.get(`e:${enId}`)
       }
 
       if (rr.text) {

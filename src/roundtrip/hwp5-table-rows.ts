@@ -8,7 +8,7 @@
  * 새 문단 줄 나눔 정보는 한글이 다시 짠다. 짝지어진 행 쌍은 돌려주어 호출자가 칸 글 고치기(종전 경로)를 한다.
  */
 import { alignUnits } from "./markdown-units.js"
-import { groupEnd, newParagraph, type NewPara } from "./hwp5-cell-lines.js"
+import { groupEnd, newParagraph, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
 import type { ScanCell5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
 
 const TAG_PARA_HEADER = 0x42, TAG_LIST_HEADER = 0x48
@@ -57,6 +57,9 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[])
     if (op.kind === "del") { if (!plainRow(op.o) || crosses(op.o - 1) || crosses(op.o)) return null; prev = op.o; tpls.push(null); continue }
     const tpl = tplFor(x, prev)
     if (tpl === null || op.lines.length !== cols || (prev >= 0 && crosses(prev))) return null
+    if (op.lines.some(ls => ls.some(t => NEW_TEXT_CTRL.test(t)))) return null
+    // 끼울 자리의 앞 행에 칸이 하나도 없으면(위 행 합친 칸이 다 덮음) insertAt 이 자리를 못 정한다
+    if (!rowCells(prev >= 0 ? prev : 0).length) return null
     tpls.push(tpl)
   }
 

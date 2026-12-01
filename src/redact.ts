@@ -141,7 +141,7 @@ function detect(
 ): RedactHit[] {
   const norm = normalizeForDetect(text)
   const hits: RedactHit[] = []
-  const occupied: Array<{ start: number; end: number; ctx: () => ReadonlySet<Ctx>; rule: RedactRule }> = []
+  const occupied: Array<{ start: number; end: number; ctx: () => ReadonlySet<Ctx>; rule: RedactRule; model?: RedactHit }> = []
   for (const rule of RULE_PRIORITY) {
     if (!rules.includes(rule)) continue
     // 학습 모델 스팬 — 이 룰 자리에서 사전 룰보다 먼저 (번호형이 먼저 차지한 곳은 버린다)
@@ -154,8 +154,9 @@ function detect(
       // 가릴 글자가 없는 스팬("이○○" — 이미 가린 이름)은 PII 가 남아 있지 않다 (이미 가린 번호와 같은 취급)
       const masked = maskModelSpan(text.slice(start, end), norm.slice(start, end), s.rule, maskChar)
       if (masked === text.slice(start, end)) continue
-      occupied.push({ start, end, ctx: () => NO_CTX, rule })
-      hits.push({ rule, masked, index: start, length: end - start })
+      const hit: RedactHit = { rule, masked, index: start, length: end - start }
+      occupied.push({ start, end, ctx: () => NO_CTX, rule, model: hit })
+      hits.push(hit)
     }
     for (const v of RULES[rule]) {
       // 모듈 정규식을 그대로 lastIndex 0 부터 exec — 복제(matchAll 내부 복제 포함)는 큰 정규식에서 한 번에 수~15µs 라
@@ -169,7 +170,10 @@ function detect(
         const start = sg ? sg[0] : m.index
         const end = sg ? sg[1] : start + m[0].length
         const retry = (): void => { if (sg) re.lastIndex = Math.max(m!.index + 1, start) }
-        if (occupied.some((o) => start < o.end && end > o.start)) { retry(); continue }
+        // 같은 룰의 모델 스팬과만 겹치면 버리지 않고 합친다 (모델이 "자양로 117"까지만 잡아도 룰이 잡은 동·호수까지 가린다)
+        const over = occupied.filter((o) => start < o.end && end > o.start)
+        const withModel = over.length > 0 && over.every((o) => o.model && o.rule === rule)
+        if (over.length && !withModel) { retry(); continue }
         let cached: ReadonlySet<Ctx> | undefined
         const ctx = (): ReadonlySet<Ctx> => {
           if (!cached) {
@@ -198,8 +202,27 @@ function detect(
           },
         }
         if ((v.needs && !ctx().has(v.needs)) || (v.ok && !v.ok(x))) { retry(); continue }
-        occupied.push({ start, end, ctx, rule })
-        hits.push({ rule, masked: maskMatch(text.slice(start, end), norm, start, x, v, maskChar), index: start, length: end - start })
+        const masked = maskMatch(text.slice(start, end), norm, start, x, v, maskChar)
+        if (!withModel) {
+          occupied.push({ start, end, ctx, rule })
+          hits.push({ rule, masked, index: start, length: end - start })
+          continue
+        }
+        const from = Math.min(start, ...over.map((o) => o.start))
+        const to = Math.max(end, ...over.map((o) => o.end))
+        const chars = text.slice(from, to).split("")
+        for (const part of [...over.map((o) => o.model!), { masked, index: start }]) {
+          for (let k = 0; k < part.masked.length; k++) {
+            if (part.masked[k] !== text[part.index + k]) chars[part.index - from + k] = maskChar
+          }
+        }
+        for (const o of over) {
+          occupied.splice(occupied.indexOf(o), 1)
+          hits.splice(hits.indexOf(o.model!), 1)
+        }
+        const merged: RedactHit = { rule, masked: chars.join(""), index: from, length: to - from }
+        occupied.push({ start: from, end: to, ctx, rule, model: merged })
+        hits.push(merged)
       }
     }
   }

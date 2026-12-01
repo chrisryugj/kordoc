@@ -44,6 +44,10 @@ function findDeep(el: Element, name: string): Element | null {
 }
 const textOf = (el: Element | null): string => (el?.textContent ?? "").replace(/\s+/g, " ").trim()
 
+/** 계열 하나에서 읽는 점 상한. ptCount·idx 는 파일이 정한 값이라 그대로 배열 길이로 쓰면
+ *  400바이트 차트(ptCount 5천만, idx 42억)가 수 GB 를 잡거나 엔진을 죽인다 */
+const MAX_CHART_POINTS = 10_000
+
 /** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다 */
 function cacheValues(ref: Element | null): string[] {
   if (!ref) return []
@@ -54,10 +58,13 @@ function cacheValues(ref: Element | null): string[] {
   const count = Math.max(0, ...groups.map(g => Number(findChildByLocalName(g, "ptCount")?.getAttribute("val") ?? 0)))
   const cols: string[][] = groups.map(g => {
     const out: string[] = []
-    for (const pt of childrenByLocalName(g, "pt")) out[Number(pt.getAttribute("idx") ?? out.length)] = fmtNum(textOf(findChildByLocalName(pt, "v")))
+    for (const pt of childrenByLocalName(g, "pt")) {
+      const idx = Number(pt.getAttribute("idx") ?? out.length)
+      if (Number.isInteger(idx) && idx >= 0 && idx < MAX_CHART_POINTS) out[idx] = fmtNum(textOf(findChildByLocalName(pt, "v")))
+    }
     return out
   })
-  const n = Math.max(count, ...cols.map(c => c.length))
+  const n = Math.min(MAX_CHART_POINTS, Math.max(Number.isFinite(count) ? count : 0, ...cols.map(c => c.length)))
   // 다단 항목: 첫 lvl 이 가장 안쪽 단이다. 바깥 단 이름은 그 묶음의 첫 칸에만 있어 앞 값을 이어 쓴다
   const filled = cols.map(c => { let last = ""; return Array.from({ length: n }, (_, i) => (c[i] ? (last = c[i]) : levels.length ? last : "")) })
   return Array.from({ length: n }, (_, i) => filled.slice().reverse().map(c => c[i]).filter(Boolean).join(" / "))

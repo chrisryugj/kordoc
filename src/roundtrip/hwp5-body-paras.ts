@@ -6,7 +6,7 @@
  * 빼기: 원문의 맨 문단(컨트롤·누름틀·각주 없음, 섹션 맨 위 레벨)만 레코드를 지운다. 구역 정의가 든 첫 문단은 컨트롤이 있어 지우지 않는다.
  * 끝나면 섹션 마지막 문단 표시를 다시 맞춘다(fixTopLevelLastMark).
  */
-import { deleteParagraph, firstCharShape, groupEnd, insertParagraph, newParagraph } from "./hwp5-cell-lines.js"
+import { deleteParagraph, firstCharShape, groupEnd, insertParagraph, newParagraph, NEW_TEXT_CTRL } from "./hwp5-cell-lines.js"
 import { styledInline } from "./inline-edit.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanPara5, SectionScan5 } from "./hwp5-patch.js"
@@ -54,10 +54,12 @@ export function newBlockText(raw: string): NewText | null {
   const t = raw.trim()
   if (!t || t.includes("\n")) return null
   if (/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|!\[)/.test(t)) return null
+  // 구분선(---·***·___)은 글 문단이 아니다 (글자 "---" 문단으로 들어갔다)
+  if (/^([-*_])(\s*\1){2,}$/.test(t)) return null
   const bare = t.replace(/\\[\\`*_{}[\]()#+\-.!|<>$~]/g, "")  // 이스케이프된 글자는 서식 판정에서 뺀다
   if (/`|\$|\[[^\]]*\]\([^)]*\)|<(?!\/?(?:u|sup|sub)>)\/?[A-Za-z][^>]*>/.test(bare)) return null
   const st = styledInline(t)
-  if (!st.plain.trim() || st.plain.includes("\n")) return null
+  if (!st.plain.trim() || st.plain.includes("\n") || NEW_TEXT_CTRL.test(st.plain)) return null
   return { text: st.plain, segs: st.segs, flags: st.flags }
 }
 

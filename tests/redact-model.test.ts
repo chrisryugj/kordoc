@@ -159,6 +159,16 @@ describe("modelSpans — 룰 엔진과 같은 서식 보존 마스킹", () => {
     const r = redactText(s, { rules: TEXT, modelSpans: [span(s, "이수아", "name")] })
     assert.deepEqual(r.hits.map((h) => s.slice(h.index, h.index + h.length)), ["홍길동", "이수아"])
   })
+  it("모델 스팬이 사전 룰 매치보다 짧으면 둘을 합쳐 가린다 (동·호수·이름 끝 글자가 남지 않게)", () => {
+    const a = "주소: 서울특별시 광진구 자양로 117, 101동 1203호 입니다"
+    const rulesOnly = redactText(a, { rules: TEXT }).text
+    const withModel = redactText(a, { rules: TEXT, modelSpans: [span(a, "서울특별시 광진구 자양로 117", "address")] })
+    assert.equal(withModel.text, rulesOnly)
+    assert.equal(withModel.hits.length, 1)
+    const n = "담당 주무관 강민준 (010-1234-5678)"
+    assert.ok(redactText(n, { rules: TEXT }).text.startsWith("담당 주무관 강●● "), "사전 룰만으로 성을 남기고 가린다")
+    assert.ok(redactText(n, { rules: TEXT, modelSpans: [span(n, "강민", "name")] }).text.startsWith("담당 주무관 ●●● "))
+  })
   it("마크다운 — 문서 오프셋 스팬을 줄·인라인 표지 좌표로 옮긴다", () => {
     const md = "# 제목\n\n원고 **이수아**는 피고 김민수에게\n\n| 성명 | 주소 |\n| --- | --- |\n| 정 하 늘 | 부산광역시 해운대구 우동 1408 |"
     const spans = [span(md, "이수아", "name"), span(md, "김민수", "name"), span(md, "정 하 늘", "name"), span(md, "부산광역시 해운대구 우동 1408", "address")]

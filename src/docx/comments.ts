@@ -19,7 +19,8 @@ function paraText(p: Element): string {
       const n = localName(c as Element)
       if (n === "t") out += (c as Element).textContent ?? ""
       else if (n === "tab") out += " "
-      else if (n !== "delText" && n !== "instrText") walk(c as Element)
+      // w:pPr/w:tabs 의 w:tab 은 탭 위치 정의다 (글자가 아니다)
+      else if (n !== "delText" && n !== "instrText" && n !== "tabs") walk(c as Element)
     }
   }
   walk(p)
@@ -59,7 +60,11 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
         const t = el.textContent ?? ""
         for (const o of open.values()) o.anchor += t
         paraPos += t.length
-      } else if (n !== "delText" && n !== "instrText") walk(el)
+      } else if (n === "tab") {
+        // paraText 가 탭을 공백 하나로 적으므로 offset 도 한 글자로 센다 (안 세면 탭 뒤 메모 자리가 탭 수만큼 앞으로 밀렸다)
+        for (const o of open.values()) o.anchor += " "
+        paraPos += 1
+      } else if (n !== "delText" && n !== "instrText" && n !== "tabs") walk(el)
     }
   }
   walk(body)

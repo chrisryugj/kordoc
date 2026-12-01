@@ -13,7 +13,10 @@ import { normForMatch } from "./markdown-units.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
 import type { ScanCell5, ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
-const TAG_PARA_HEADER = 0x42, TAG_CHAR_SHAPE = 0x44, TAG_CTRL_HEADER = 0x47
+const TAG_PARA_HEADER = 0x42, TAG_CHAR_SHAPE = 0x44, TAG_CTRL_HEADER = 0x47, TAG_LIST_HEADER = 0x48
+/** newParagraph 가 못 쓰는 글자 — HWP 는 탭(0x09) 등을 8 WCHAR 인라인 컨트롤로 적는데 newParagraph 는 글자를 그대로 쓴다
+ *  (탭 뒤 7글자가 컨트롤 정보로 먹혔다). 고친 문단 경로(stageParaPatch)와 같은 범위 */
+export const NEW_TEXT_CTRL = /[\u0000-\u0009\u000b-\u001f]/
 const LAST = 0x80000000
 
 /** 문단 레코드 묶음 끝(다음 문단·칸 경계) — header 다음부터 레벨이 더 깊은 레코드까지 */
@@ -58,10 +61,13 @@ export function newParagraph(scan: SectionScan5, tpl: ScanPara5, text: string, l
   }
 }
 
-/** 문단을 records 의 at 자리 앞에 끼운다(같은 자리에 여럿이면 넣은 차례대로) */
+/** 문단을 records 의 at 자리 앞에 끼운다(같은 자리에 여럿이면 넣은 차례대로, 단 먼저 들어 있는 새 표 행보다는 앞) */
 export function insertParagraph(scan: SectionScan5, at: number, level: number, p: NewPara): void {
   const list = scan.inserts.get(at) ?? []
-  list.push({ tagId: TAG_PARA_HEADER, level, data: p.header }, ...p.recs)
+  // 같은 자리에 새 표 행(같은 수준 LIST_HEADER 부터)이 먼저 들어 있으면 이 문단은 그 앞 칸의 끝 문단이다.
+  // 뒤에 붙이면 새 행 첫 칸 문단이 되어 칸 문단 수가 어긋난다(행 더하기 + 마지막 칸 줄 더하기)
+  const row = level > 0 ? list.findIndex(r => r.tagId === TAG_LIST_HEADER && r.level === level) : -1
+  list.splice(row >= 0 ? row : list.length, 0, { tagId: TAG_PARA_HEADER, level, data: p.header }, ...p.recs)
   scan.inserts.set(at, list)
 }
 
@@ -161,6 +167,7 @@ export function stageCellLines(
     newAfter.set(cur, [...(newAfter.get(cur) ?? []), after[op.j]])
   })
   for (const k of touched) if (!lines[k].length && (hasCtrl(cell.paras[k].headerIdx) || cell.paras[k].guides.length)) return skip("지울 칸 줄에 개체·누름틀이 있어 미지원")
+  for (const texts of newAfter.values()) if (texts.some(t => NEW_TEXT_CTRL.test(t))) return skip("새 칸 줄에 제어문자(탭 등)가 있어 미지원")
 
   // 1) 고친 문단 — 줄은 강제 줄바꿈으로 잇는다
   for (const k of touched) {
