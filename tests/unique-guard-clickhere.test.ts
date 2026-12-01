@@ -51,3 +51,26 @@ describe("fillWithUniqueGuard — 누름틀", () => {
     assert.deepEqual(r.rejected, ["성명"])
   })
 })
+
+describe("fillWithUniqueGuard — 꼭 맞는 칸 우선", () => {
+  it("값 이름과 꼭 맞는 칸이 한 곳이면 그 칸만 채운다 (앞부분만 같은 칸 「주소지」는 비움, 거부하지 않음)", async () => {
+    const { markdownToHwpx, parse } = await import("../src/index.js")
+    const { fillHwpx } = await import("../src/form/filler-hwpx.js")
+    const buf = await markdownToHwpx("| 성명 | 홍길동 |\n| --- | --- |\n| 주소 |  |\n| 주소지 |  |")
+    const r = await fillWithUniqueGuard({ 주소: "서울특별시 광진구 자양로 117" }, (vals, blocked) => fillHwpx(buf, vals, blocked))
+    assert.deepEqual(r.rejected, [])
+    assert.deepEqual(r.filled.map((f) => f.label.replace(/\s/g, "")), ["주소"])
+    const md = (await parse(r.buffer)).markdown.replace(/\s+/g, " ")
+    assert.match(md, /\| 주소 \| 서울특별시 광진구 자양로 117 \|/)
+    assert.match(md, /\| 주소지 \| \|/)
+  })
+
+  it("꼭 맞는 칸이 둘 이상이면 종전대로 거부한다", async () => {
+    const run = (vals: Record<string, FillValue>) => ({
+      filled: Object.keys(vals).flatMap((label) =>
+        [0, 1].map((row) => ({ label, value: String(vals[label]), row, col: 1, key: normalizeLabel(label) })),
+      ),
+    })
+    assert.deepEqual((await fillWithUniqueGuard({ 주소: "서울" }, run)).rejected, ["주소"])
+  })
+})

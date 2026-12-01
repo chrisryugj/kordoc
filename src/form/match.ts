@@ -529,9 +529,17 @@ export async function fillWithUniqueGuard<R extends { filled: Array<{ key?: stri
   }
   const dup = new Set([...counts].filter(([k, n]) => n >= 2 && !isArrayValue(k)).map(([k]) => k))
   if (dup.size === 0) return { ...first, rejected: [] }
+  const blockedLabels = new Set<string>()
+  // 값 이름과 꼭 맞는 칸이 한 곳뿐이면 모호가 아니다 — 그 칸만 채우고 앞부분만 같은 칸("주소" 값이 들어간
+  // "주소지")은 막는다. 막지 않으면 "주소" 를 통째로 거부해 꼭 맞는 칸까지 비었다
+  for (const k of [...dup]) {
+    const fills = first.filled.filter(f => f.key === k && (f as { source?: string }).source !== "clickhere")
+    if (fills.filter(f => normalizeLabel(f.label) === k).length !== 1) continue
+    dup.delete(k)
+    for (const f of fills) if (normalizeLabel(f.label) !== k) blockedLabels.add(normalizeLabel(f.label))
+  }
   // 거부된 키에 매칭됐던 셀 라벨들 — 2차에서 이 셀이 접두사 매칭으로 남은 다른 키에
   // 재배정되어 남의 값으로 오염되는 것을 차단한다 (sfill-2).
-  const blockedLabels = new Set<string>()
   for (const f of first.filled) {
     if (f.key && dup.has(f.key)) blockedLabels.add(normalizeLabel(f.label))
   }
