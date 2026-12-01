@@ -56,3 +56,14 @@ test("큰 글자라도 라벨 쌍점 줄(서식 입력란)은 제목으로 올�
   const labels = extractFormSchema(r.blocks).fields.map(f => f.label.replace(/\s/g, ""))
   for (const l of ["성명", "작성일자"]) assert.ok(labels.includes(l), `${l} 없음: ${labels.join(",")}`)
 })
+
+test("값을 채운 입력란 줄(라벨: 값 라벨: 값)도 빈 양식과 같이 문단이다. 괄호 뒤 쌍점 제목은 그대로", async () => {
+  const lines = [
+    p("자문위원 성명: 홍길동          작성일자: 2026. 6. 12.", 1),
+    p("SQL TIPS( 5): DECODE이용사례 (1) : 월별로 집계하는 방법", 1),
+    p("Ⅳ. 추진 계획", 1),
+  ]
+  const r = await parse(await hwpx([...lines, ...body, ...body, ...body].join("")))
+  assert.ok(r.success)
+  assert.deepEqual(r.blocks.filter(b => b.type === "heading").map(b => b.text), ["SQL TIPS( 5): DECODE이용사례 (1) : 월별로 집계하는 방법", "Ⅳ. 추진 계획"])
+})
