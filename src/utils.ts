@@ -319,5 +319,8 @@ export function isFormLabelLine(text: string): boolean {
   const t = text.trim()
   const count = (re: RegExp): number => t.match(re)?.length ?? 0
   if (/[가-힣A-Za-z)\]]\s*[:：]$/.test(t) && count(/[가-힣A-Za-z)\]]\s*[:：](?!\d|\/\/)/g) >= 2) return true
-  return t.length <= 60 && count(/[가-힣]\s?[:：](?!\d|\/\/)/g) >= 2
+  if (t.length <= 60 && count(/[가-힣]\s?[:：](?!\d|\/\/)/g) >= 2) return true
+  // 라벨 하나: 번호·글머리 없이 한글 라벨(8자 이하)로 시작해 값이 비었거나 짧은 줄("성명:", "성   명 : (인)", "성명: 홍길동")
+  const one = /^([가-힣][가-힣 ]{0,10}?)\s*[:：](?!\d|\/\/)\s*(.*)$/.exec(t)
+  return !!one && one[1].replace(/ /g, "").length <= 8 && one[2].length <= 20 && !/[:：]/.test(one[2])
 }
