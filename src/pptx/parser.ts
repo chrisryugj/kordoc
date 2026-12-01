@@ -317,10 +317,15 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
   const rel = id ? ctx.rels.get(id) : undefined
   const file = rel ? ctx.zip.file(rel.target) : null
   if (!file) return []
-  const xml = await readZipEntry(file, "text")
-  if (isDiagram) return smartArtBlocks(xml, ctx.page)
-  const chart = parseChartXml(xml)
-  return chart ? [chartBlock(chart, ctx.page)] : []
+  try {
+    const xml = await readZipEntry(file, "text")
+    if (isDiagram) return smartArtBlocks(xml, ctx.page)
+    const chart = parseChartXml(xml)
+    return chart ? [chartBlock(chart, ctx.page)] : []
+  } catch {
+    // 깨진 차트 파트 하나가 문서 전체를 실패로 만들지 않게 — 부른 쪽이 미지원 경고를 남긴다 (DOCX·XLSX 와 같다)
+    return []
+  }
 }
 
 /** p:spTree 를 그리는 순서대로 — 그룹(p:grpSp)은 펼치고 mc:AlternateContent 는 Choice 쪽을 본다 */

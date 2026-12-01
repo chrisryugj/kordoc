@@ -661,4 +661,17 @@ describe("DOCX 미주", () => {
     assert.match(r.markdown, /출처: 2026 통계/)
     assert.doesNotMatch(r.markdown, /구분선/)
   })
+
+  it("한 문단에 각주와 미주가 같이 있으면 둘 다 남긴다", async () => {
+    const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+    const buffer = await createDocx(`<w:p><w:r><w:t>본문</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>`, {
+      footnotes: `<?xml version="1.0"?><w:footnotes ${W}><w:footnote w:id="1"><w:p><w:r><w:t>각주 글</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+      files: { "word/endnotes.xml": `<?xml version="1.0"?><w:endnotes ${W}><w:endnote w:id="1"><w:p><w:r><w:t>미주 글</w:t></w:r></w:p></w:endnote></w:endnotes>` },
+    })
+    const r = await parse(buffer)
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.match(r.blocks[0].footnoteText ?? "", /각주 글/)
+    assert.match(r.blocks[0].footnoteText ?? "", /미주 글/)
+  })
 })

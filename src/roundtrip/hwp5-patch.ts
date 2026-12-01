@@ -466,10 +466,12 @@ export async function patchHwp(
     }
     return undefined
   }
-  const plainTemplateNear = (i: number): ScanPara5 | undefined => {
+  /** 같은 구역의 가까운 평문 문단. 다른 구역 문단의 레코드 번호로 새 문단 머리·글자 모양을 읽으면 엉뚱한 레코드를 복사한다 */
+  const plainTemplateNear = (i: number, section: number): ScanPara5 | undefined => {
     if (i < 0 || plainBlock(i)) return undefined  // 앞 블록이 평문 문단이면 그 모양 그대로
+    const near = (k: number) => { const p = plainBlock(k); return p?.sectionIndex === section ? p : undefined }
     for (let d = 1; d <= 30; d++) {
-      const p = plainBlock(i + d) ?? plainBlock(i - d)
+      const p = near(i + d) ?? near(i - d)
       if (p) return p
     }
     return undefined
@@ -509,7 +511,7 @@ export async function patchHwp(
       const text = editedUnits[ei].kind === "text" && !hm ? newBlockText(editedUnits[ei].raw) : null
       if (text && anchor && anchor.scan.safe && !coarse) {
         // 새 문단이 앞 제목·굵은 문단 모양을 물려받으면 제목·굵은 글로 읽힌다 — 가까운 평문 문단 모양으로. 강조 조각은 서식만 다른 글자 모양
-        const missed = addBodyPara({ ...anchor, tpl: plainTemplateNear(anchorBlock) ?? anchor.tpl }, text, charBook)
+        const missed = addBodyPara({ ...anchor, tpl: plainTemplateNear(anchorBlock, scans.indexOf(anchor.scan)) ?? anchor.tpl }, text, charBook)
         if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
         applied++; bodyEdited.add(anchor.scan); continue
       }
@@ -1098,7 +1100,9 @@ function patchHtmlCells5Raw(
       const row = eds[e].cells
       if (row.length !== scanTable.cols || row.some(c => c.colSpan !== 1 || c.rowSpan !== 1)) return null
       const lines = row.map(c => htmlCellInnerToLines(c.inner))
-      return lines.some(l => l.hadNonText) ? null : lines.map(l => l.lines)
+      if (lines.some(l => l.hadNonText || l.lines.some(t => /!\[|\]\(/.test(t)))) return null
+      // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
+      return lines.map(l => l.lines.map(t => styledInline(t).plain))
     }) : null
     const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops) : null
     if (n === null || !plan) return skip("표 행 추가/삭제는 미지원 (표 구조 변경)")

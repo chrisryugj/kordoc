@@ -82,7 +82,12 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string): Promise<st
     const file = zip.file(resolvePart(sheetPath, drawingRel.target))
     if (!file) continue
     const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
-    for (const sp of [...doc.getElementsByTagName("*")].filter(e => localName(e) === "sp")) {
+    // mc:Fallback 은 Choice 의 사본이거나 옛 Excel 용 안내 도형("This shape represents a table slicer…")이라 글이 아니다
+    const inFallback = (e: Element): boolean => {
+      for (let p = e.parentNode; p; p = p.parentNode) if (p.nodeType === 1 && localName(p as Element) === "Fallback") return true
+      return false
+    }
+    for (const sp of [...doc.getElementsByTagName("*")].filter(e => localName(e) === "sp" && !inFallback(e))) {
       const body = [...sp.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "txBody") as Element | undefined
       if (!body) continue
       const paras = [...body.childNodes].filter(n => n.nodeType === 1 && localName(n as Element) === "p")

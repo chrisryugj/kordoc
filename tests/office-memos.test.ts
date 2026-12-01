@@ -3,6 +3,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
+import { docxComments } from "../src/docx/comments.js"
+import { DOMParser } from "../src/xml/dom.js"
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
@@ -31,6 +33,17 @@ async function xlsx(): Promise<ArrayBuffer> {
     + `<comment ref="C9" authorId="0"><text><t>빈 칸 메모</t></text></comment></commentList></comments>`)
   return zip.generateAsync({ type: "arraybuffer" })
 }
+
+describe("DOCX 메모 offset", () => {
+  it("범위 앞 탭은 paragraph 처럼 한 글자로 세고, 문단 탭 위치 정의(w:tabs)는 글자로 세지 않는다", () => {
+    const doc = new DOMParser().parseFromString(`<w:document ${W}><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="800"/></w:tabs></w:pPr>`
+      + `<w:r><w:t>가.</w:t><w:tab/><w:t>예산 </w:t></w:r><w:commentRangeStart w:id="0"/><w:r><w:t>3억</w:t></w:r><w:commentRangeEnd w:id="0"/></w:p></w:body></w:document>`, "text/xml")
+    const comments = new DOMParser().parseFromString(`<w:comments ${W}><w:comment w:id="0"><w:p><w:r><w:t>확인</w:t></w:r></w:p></w:comment></w:comments>`, "text/xml")
+    const [m] = docxComments(comments, doc.documentElement.firstChild as Element)
+    assert.equal(m.paragraph, "가. 예산 3억")
+    assert.equal(m.paragraph.slice(m.offset, m.offset + m.anchor.length), "3억")
+  })
+})
 
 describe("DOCX·XLSX 메모", () => {
   it("DOCX: 범위 글·문단·작성자·시각, 본문 마크다운엔 안 섞고 memos 옵션이면 끝 절", async () => {

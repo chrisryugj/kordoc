@@ -62,6 +62,15 @@ describe("차트 XML", () => {
     assert.equal(parseChartXml(chartXml(auto, `<c:pieChart>${ser("A", ["가"], ["1"])}${ser("B", ["가"], ["2"])}</c:pieChart>`))!.title, undefined)
   })
 
+  it("파일이 적은 ptCount·idx 가 터무니없이 커도 배열을 그만큼 잡지 않는다", () => {
+    const huge = chartXml("", `<c:barChart><c:barDir val="col"/><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="50000000"/>`
+      + `<c:pt idx="0"><c:v>7</c:v></c:pt><c:pt idx="4294967294"><c:v>9</c:v></c:pt><c:pt idx="1.5"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart>`)
+    const c = parseChartXml(huge)!
+    assert.ok(c.series[0].values.length <= 10_000)
+    assert.equal(c.series[0].values[0], "7")
+    assert.match(blocksToMarkdown([chartBlock(c)]), /\| 1 \| 7 \|/)
+  })
+
   it("계열이 없거나 깨진 XML 은 null", () => {
     assert.equal(parseChartXml(chartXml("", `<c:barChart/>`)), null)
     assert.equal(parseChartXml("<c:chartSpace"), null)
