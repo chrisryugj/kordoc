@@ -115,6 +115,12 @@ export function isColumnHeaderRow(heads: string[], below: Array<string | undefin
   if (hs.some(h => !h || h.length > 40 || SENTENCE_ENDING_RE.test(h))) return false
   const blanks = below.filter(b => isBlankValue(b!) || isDatePlaceholder(b!)).length // 날짜 자리표시도 빈 값 칸 (#146)
   if (blanks === below.length) return true
+  // 머리 칸이 모두 원문자 번호 항목명("① 업무명 | ② 성과목표 | ③ 추진일정")이면 아래 칸이 채워져 있어도 머리 행이다.
+  // 아래 칸도 번호 항목명이면 칸 안에 적는 서식을 쌓은 것이라 머리 행이 아니다("③ 사업자등록번호 | ④ 사업장 소재지" 위아래).
+  // 아래 칸이 라벨·빈칸뿐이면 하위 머리("⑪ 폐기물 | ⑮ 운반" 아래 "종류 | 운반자"), "② ∼ ⑥ (생 략)" 은 대비표 표기라 머리가 아니다
+  const itemHead = (h: string) => LEADING_ITEM_NO_RE.test(h) && h.length <= 20 && !/^\S\s*[∼~ㆍ·,]/.test(h)
+  if (hs.every(itemHead) && below.every(b => !LEADING_ITEM_NO_RE.test(b!.trim()))
+    && !below.every(b => isBlankValue(b!) || isLabelCell(b!))) return true
   return hs.length >= 3 && blanks >= hs.length - 1 && hs.every(h => h.length <= 20 && isLabelCell(h))
 }
 
@@ -137,10 +143,10 @@ export function extractFormFields(blocks: IRBlock[]): FormResult {
     }
   }
 
-  // 인라인 "라벨: 값" 패턴도 검사 (paragraph만 — heading/list는 양식 필드가 아님)
+  // 인라인 "라벨: 값" 패턴도 검사: 문단과, 입력란 줄 꼴의 제목(isFormLabelHeading). 목록은 양식 필드가 아님
   for (const block of blocks) {
-    if (block.type === "paragraph" && block.text) {
-      const inlineFields = extractInlineFields(block.text)
+    if (isInlineFieldBlock(block)) {
+      const inlineFields = extractInlineFields(block.text!)
       fields.push(...inlineFields)
     }
   }
@@ -285,6 +291,22 @@ function extractFromTable(table: IRTable): FormField[] {
   return fields
 }
 
+/**
+ * 제목으로 나온 입력란 줄: 문단 스타일("개요 3")로 정한 제목은 글자 크기 판정(isFormLabelLine)을 거치지 않아
+ * " 발주기관: 서울특별시 광진구청"·"□ 게재목록 : 10건" 도 제목이 된다. 글머리 기호를 걷고 번호 없이 8자 이하 한글 라벨과
+ * 쌍점으로 시작하는 40자 이하 줄만 받는다("1. 목적: …"·"Ⅲ. 정책 현황:"·"References:" 는 제목 그대로)
+ */
+export function isFormLabelHeading(text: string): boolean {
+  const t = text.trim().replace(/^[□■○●◦•▪▸※\-]\s*/, "")
+  const m = /^([가-힣][가-힣 ]{0,10}?)\s*[:：](?!\/\/)/.exec(t)
+  return t.length <= 40 && !!m && m[1].replace(/ /g, "").length <= 8
+}
+
+function isInlineFieldBlock(block: IRBlock): boolean {
+  if (!block.text) return false
+  return block.type === "paragraph" || (block.type === "heading" && isFormLabelHeading(block.text))
+}
+
 function extractInlineFields(text: string): FormField[] {
   // "라벨: 값" — 한 줄 다중 라벨("성명:  작성일자: ")은 세그먼트 단위로 분해.
   // 값이 빈 라벨은 여기선 제외 (기존 계약 유지) — extractFormSchema가 수집한다.
@@ -379,8 +401,8 @@ export function extractFormSchema(blocks: IRBlock[]): FormSchemaResult {
   // extractFormFields는 값 있는 필드만 수집하므로 여기서 보충한다
   const seen = new Set(schemaFields.map(f => normalizeLabel(f.label)))
   for (const block of blocks) {
-    if (block.type !== "paragraph" || !block.text) continue
-    for (const seg of scanInlineSegments(block.text)) {
+    if (!isInlineFieldBlock(block)) continue
+    for (const seg of scanInlineSegments(block.text!)) {
       if (seg.value) continue
       const key = normalizeLabel(seg.label)
       if (seen.has(key)) continue

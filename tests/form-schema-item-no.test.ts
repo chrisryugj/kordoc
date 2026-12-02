@@ -42,3 +42,29 @@ test("인쇄된 [ ] 선택지도 네모 칸처럼 선택형", () => {
   assert.equal(inferFieldType("[ ] 3. 가족관계증명서", ""), "checkbox")
   assert.equal(inferFieldType("근거", "제3조[1]"), "text")
 })
+
+test("원문자 번호 머리 칸만 나란한 행은 열 머리: 옆 머리 칸을 값으로 짝짓지 않는다", () => {
+  const { fields } = extractFormSchema(table([
+    [cell("① 업무명"), cell("② 성과목표"), cell("③ 추진일정"), cell("④ 업무비중(%)")],
+    [cell("소식지 발행"), cell("연 12회"), cell("매월"), cell("40")],
+  ]))
+  const pairs = fields.map(f => `${f.label}=${f.value}`)
+  for (const p of ["① 업무명=소식지 발행", "② 성과목표=연 12회", "③ 추진일정=매월", "④ 업무비중(%)=40"]) assert.ok(pairs.includes(p), pairs.join(","))
+  assert.ok(!pairs.some(p => /^[①-④].*=[②-④]/.test(p)), pairs.join(","))
+  // 칸 안에 적는 번호 항목명을 위아래로 쌓은 서식은 머리 행이 아니다
+  const stacked = extractFormSchema(table([
+    [cell("③ 사업자등록번호"), cell("④ 사업장 소재지")],
+    [cell("⑤ 전화번호"), cell("⑥ 가맹점번호")],
+  ])).fields.map(f => `${f.label}=${f.value}`)
+  assert.ok(!stacked.includes("③ 사업자등록번호=⑤ 전화번호"), stacked.join(","))
+})
+
+test("제목으로 나온 입력란 줄(문단 스타일 제목)도 필드. 번호 붙은 제목은 아님", () => {
+  const h = (text: string): IRBlock => ({ type: "heading", level: 3, text })
+  const { fields } = extractFormSchema([
+    h(" 발주기관: 서울특별시 광진구청"), h(" 사 업 명: 2026년 광진구 소식지 발행"), h(" 일 시: 2025. 12. 19.(금) 14:00"),
+    h("□ 게재목록 : 10건"), h("작성일자:"), h("1. 목적: 사업 추진"), h("Ⅲ. 정책 현황:"),
+  ])
+  assert.deepEqual(fields.map(f => `${f.label.trim()}=${f.value}`),
+    ["발주기관=서울특별시 광진구청", "사 업 명=2026년 광진구 소식지 발행", "일 시=2025. 12. 19.(금) 14:00", "게재목록=10건", "작성일자="])
+})
