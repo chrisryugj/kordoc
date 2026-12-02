@@ -650,7 +650,7 @@ function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number
   // 보였다(허용물질 "12 | 사람의 배설물(오줌만인 경우는 제외한다)" 다음 쪽 "13 | 벌레 등 자연적으로 생긴 유기체")
   const serial = (c: IRCell): number | null => { const t = flowText(c.text).trim(); return /^\d{1,3}$/.test(t) ? +t : null }
   if (pairs.some(([u, d]) => { const a = serial(cell(u)), b = serial(cell(d)); return a !== null && b === a + 1 })) return false
-  if (cut.ruled && hasNumberedRowSequence(table, owner, first)) return false
+  if ((cut.ruled || cut.open) && hasNumberedRowSequence(table, owner, first, cut.open)) return false
   if (cut.ruled && matchesIndependentRowPair(table, owner, first)) return false
   // 글 있는 열 쌍이 둘 이상이면 세로 병합 칸만 넘어가고 행은 새로 시작하는 표(규제영향분석서 "10.영향평가 여부" 옆 "기술영향평가 |
   // 경쟁영향평가 | …" / 다음 쪽 "해당없음 | 해당없음 | …")와 가려야 한다. 쪼개진 행 증거로 쓰는 경우 —
