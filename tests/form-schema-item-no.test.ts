@@ -89,3 +89,32 @@ test("기호 글꼴 글머리(사용자 정의 영역 글자)로 시작하는 �
   const { fields } = extractFormSchema([{ type: "heading", level: 3, text: " 사 업 명: 2026년 광진구 소식지 발행" }])
   assert.deepEqual(fields.map(f => `${f.label}=${f.value}`), ["사 업 명=2026년 광진구 소식지 발행"])
 })
+
+test("대괄호로 싼 제목 입력란 줄도 필드, 닫는 괄호는 값에서 뺀다", () => {
+  const h = (text: string): IRBlock => ({ type: "heading", level: 3, text })
+  const { fields } = extractFormSchema([h("[부서명: 스마트정보과]"), { type: "paragraph", text: "[담당 부서: 정보과] 붙임 참조" }, h("□ 담당자: 홍길동"), h("[별표 1]")])
+  assert.deepEqual(fields.map(f => `${f.label}=${f.value}`), ["부서명=스마트정보과", "부서=정보과", "담당자=홍길동"])
+})
+
+test("번호 항목명 옆 칸이 또 번호 항목명(그림 설명 줄)이거나 그림만 든 칸이면 값이 아니다", () => {
+  const caps = extractFormSchema(table([
+    [cell("지도 화면"), cell("결론 카드")],
+    [cell("① 다발 구역 지도"), cell("② 결론 카드")],
+    [cell("질의 화면"), cell("그래프 화면")],
+    [cell("③ AI 질의응답(근거 수치·한계 병기)"), cell("④ 근거 그래프(134개 항목·259개 연결)")],
+  ])).fields.map(f => `${f.label}=${f.value}`)
+  assert.ok(!caps.some(p => /^[①-④][^=]*=[①-④]/.test(p)), caps.join(","))
+  const pics = extractFormSchema(table([
+    [cell("① 순찰 기록 혼입"), cell("② 처리 결과"), cell("③ 비고")],
+    [cell("![image](image_006.jpg)"), cell("완료"), cell("")],
+    [cell("광 진 구"), cell("![image](logo.png)"), cell("")],
+  ])).fields.map(f => `${f.label}=${f.value}`)
+  assert.ok(!pics.some(p => p.includes("![image]")), pics.join(","))
+  assert.ok(pics.includes("② 처리 결과=완료"), pics.join(","))
+  // 번호가 여럿인 칸은 고르는 선택지라 값이다
+  const opts = extractFormSchema(table([[cell("병역"), cell("①필 ②미필 ③면제"), cell("혼인"), cell("①기혼 ②미혼 ③기타")]])).fields.map(f => `${f.label}=${f.value}`)
+  assert.ok(opts.includes("병역=①필 ②미필 ③면제") && opts.includes("혼인=①기혼 ②미혼 ③기타"), opts.join(","))
+  // 괄호 안 번호(계산식)는 선택지가 아니다
+  const sums = extractFormSchema(table([[cell("⑥ 진료비 총액 (①+②)"), cell("⑦ 공단부담 총액 (②+⑤)")], [cell("10,000"), cell("7,000")]])).fields.map(f => `${f.label}=${f.value}`)
+  assert.ok(!sums.some(p => p.startsWith("⑥") && p.includes("=⑦")), sums.join(","))
+})

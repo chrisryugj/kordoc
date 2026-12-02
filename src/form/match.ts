@@ -354,6 +354,7 @@ export interface InlineSegment {
   extStart?: number
 }
 
+const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "〕" }
 const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})\s*[:：]/g
 /** 값 끝의 날인 표시("(인)"·"(서명 또는 인)") — 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
@@ -404,6 +405,17 @@ export function scanInlineSegments(text: string): InlineSegment[] {
     const sep = text.slice(vs, ve).search(/[\n,;]/)
     if (sep !== -1) ve = vs + sep
     if (ve - vs > 100) ve = vs + 100
+    // 라벨 앞 여는 괄호("[부서명: 스마트정보과]")의 짝 닫는 괄호에서 값이 끝난다
+    const opener = (from: number): string | undefined => {
+      let ob = from - 1
+      while (ob >= 0 && text[ob] === " ") ob--
+      return BRACKET_PAIR[text[ob]]
+    }
+    const close = opener(cur.start) ?? (cur.extStart !== undefined ? opener(cur.extStart) : undefined)
+    if (close) {
+      const at = text.slice(vs, ve).indexOf(close)
+      if (at !== -1) ve = vs + at
+    }
     const seal = text.slice(vs, ve).search(SEAL_TAIL_RE)
     if (seal !== -1) ve = vs + seal
     const sealAt = ve

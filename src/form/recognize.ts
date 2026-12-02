@@ -242,6 +242,15 @@ export function columnHeaderMap(table: IRTable): { heads: Map<number, Map<number
   return { heads, tops }
 }
 
+/** 번호 하나 붙은 항목명 칸("② 결론 카드"): 값 자리가 아니다. 번호가 여럿이면 고르는 선택지("①필 ②미필 ③면제")라 값이다.
+ *  괄호 안 번호는 계산식이 가리키는 다른 항목이라 세지 않는다("⑦ 공단부담 총액 (②+⑤)") */
+function isLoneItemHead(text: string): boolean {
+  return isItemHead(text) && (text.replace(/[(（][^)）]*[)）]/g, "").match(/[\u2460-\u2473\u3260-\u327b]/g)?.length ?? 0) === 1
+}
+
+/** 그림만 든 칸 글("![image](image_006.jpg)") */
+const IMAGE_ONLY_RE = /^(?:!\[[^\]]*\]\([^)]*\)\s*)+$/
+
 function extractFromTable(table: IRTable): FormField[] {
   const fields: FormField[] = []
   const { heads, tops } = columnHeaderMap(table)
@@ -252,7 +261,9 @@ function extractFromTable(table: IRTable): FormField[] {
       const head = heads.get(r)
       if (head) {
         for (const [c, hr] of head) {
-          if (isItemHead(table.cells[r + 1]?.[c]?.text ?? "")) continue // 아래 칸이 또 다른 번호 항목명("⑦ 공단부담 총액")이면 값 자리가 아니다
+          const below = table.cells[r + 1]?.[c]?.text ?? ""
+          if (isLoneItemHead(below)) continue // 아래 칸이 또 다른 번호 항목명("⑦ 공단부담 총액")이면 값 자리가 아니다
+          if (IMAGE_ONLY_RE.test(below.trim())) continue // 그림만 든 칸은 적는 자리가 아니다(채우면 그림 옆에 글이 들어간다)
           fields.push({ label: table.cells[hr]![c].text.trim().replace(/[:：]\s*$/, ""), value: (table.cells[r + 1]?.[c]?.text ?? "").trim(), row: r + 1, col: c })
         }
         continue
@@ -264,6 +275,9 @@ function extractFromTable(table: IRTable): FormField[] {
         if (!labelCell || !valueCell) continue
         // 행 머리 옆 하위 라벨 칸("신청인 | 상호 또는 법인명칭 | 빈칸")은 값이 아니다 — 채우기도 그 칸에 쓰지 않는다 (#145)
         if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r]?.[c + 1 + valueCell.colSpan]?.text)) continue
+        // 번호 항목명 옆 칸이 또 번호 항목명("① 다발 구역 지도 | ② 결론 카드" 그림 설명 줄)이면 값이 아니다. 채우기도 그 칸을 남의 라벨로 본다(isForeignLabel)
+        if (LEADING_ITEM_NO_RE.test(labelCell.text.trim()) && isLoneItemHead(valueCell.text)) continue
+        if (IMAGE_ONLY_RE.test(valueCell.text.trim())) continue
         if (isLabelCell(labelCell.text)) {
           fields.push({
             label: labelCell.text.trim().replace(/[:：]\s*$/, ""),
@@ -288,7 +302,8 @@ function extractFromTable(table: IRTable): FormField[] {
         for (let c = 0; c < table.cols; c++) {
           const label = headerRow[c]?.text.trim() ?? ""
           const value = table.cells[r]?.[c]?.text.trim() ?? ""
-          if (label && value) {
+          // 아래 칸이 또 번호 항목명이거나 그림뿐이면 값이 아니다(전략 1과 같은 규칙, 칸 안에 적는 번호 항목을 쌓은 서식)
+          if (label && value && !(LEADING_ITEM_NO_RE.test(label) && isLoneItemHead(value)) && !IMAGE_ONLY_RE.test(value)) {
             fields.push({ label, value, row: r, col: c })
           }
         }
@@ -306,7 +321,8 @@ function extractFromTable(table: IRTable): FormField[] {
  */
 export function isFormLabelHeading(text: string): boolean {
   // 기호 글꼴 글머리는 사용자 정의 영역 글자로 온다(U+F06D 등)
-  const t = text.trim().replace(/^[□■○●◦•▪▸※\-\uE000-\uF8FF\u{F0000}-\u{10FFFF}]\s*/u, "")
+  // 대괄호로 싼 줄("[부서명: 스마트정보과]")도 입력란 줄이다. 닫는 괄호는 값에서 뺀다(scanInlineSegments)
+  const t = text.trim().replace(/^[□■○●◦•▪▸※\-\uE000-\uF8FF\u{F0000}-\u{10FFFF}[【〔]\s*/u, "")
   const m = /^([가-힣][가-힣 ]{0,10}?)\s*[:：](?!\/\/)/.exec(t)
   return t.length <= 40 && !!m && m[1].replace(/ /g, "").length <= 8
 }
