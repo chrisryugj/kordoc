@@ -33,6 +33,12 @@ const SENTENCE_ENDING_RE = /(?:입니다|합니다|습니다|하세요|십시오
 /** 서식 항목 번호(원문자 ①~⑳·㉠·㉮): 이름·값 글은 이것으로 시작하지 않는다 */
 const LEADING_ITEM_NO_RE = /^[\u2460-\u2473\u3260-\u326d\u326e-\u327b]\s*/
 
+/** 원문자 번호 항목명 머리 칸("④ 업무비중(%)"). "② ∼ ⑥ (생 략)"·"②ㆍ③" 같은 대비표 범위 표기는 아니다 */
+export function isItemHead(text: string): boolean {
+  const h = text.trim()
+  return LEADING_ITEM_NO_RE.test(h) && h.length <= 30 && !/^\S\s*[∼~ㆍ·,]/.test(h)
+}
+
 /** 라벨처럼 보이는 셀인지 판별 */
 export function isLabelCell(text: string): boolean {
   // 각주 번호/특수문자 제거 후 판별 (예: "등록기준지²" → "등록기준지")
@@ -115,11 +121,12 @@ export function isColumnHeaderRow(heads: string[], below: Array<string | undefin
   if (hs.some(h => !h || h.length > 40 || SENTENCE_ENDING_RE.test(h))) return false
   const blanks = below.filter(b => isBlankValue(b!) || isDatePlaceholder(b!)).length // 날짜 자리표시도 빈 값 칸 (#146)
   if (blanks === below.length) return true
-  // 머리 칸이 모두 원문자 번호 항목명("① 업무명 | ② 성과목표 | ③ 추진일정")이면 아래 칸이 채워져 있어도 머리 행이다.
-  // 아래 칸도 번호 항목명이면 칸 안에 적는 서식을 쌓은 것이라 머리 행이 아니다("③ 사업자등록번호 | ④ 사업장 소재지" 위아래).
-  // 아래 칸이 라벨·빈칸뿐이면 하위 머리("⑪ 폐기물 | ⑮ 운반" 아래 "종류 | 운반자"), "② ∼ ⑥ (생 략)" 은 대비표 표기라 머리가 아니다
-  const itemHead = (h: string) => LEADING_ITEM_NO_RE.test(h) && h.length <= 20 && !/^\S\s*[∼~ㆍ·,]/.test(h)
-  if (hs.every(itemHead) && below.every(b => !LEADING_ITEM_NO_RE.test(b!.trim()))
+  // 머리 칸 과반이 원문자 번호 항목명이고 나머지가 짧은 라벨(묶음 머리 "목표 달성도 평가")이면 아래 칸이 채워져 있어도 머리 행이다
+  // ("① 업무명 | ② 성과목표 | ③ 추진일정"). 아래 칸도 번호 항목명이면 칸 안에 적는 서식을 쌓은 것이라 머리 행이 아니다
+  // ("③ 사업자등록번호 | ④ 사업장 소재지" 위아래). 아래 칸이 라벨·빈칸뿐이면 하위 머리("⑪ 폐기물 | ⑮ 운반" 아래 "종류 | 운반자")
+  const items = hs.filter(isItemHead).length
+  if (items >= 2 && items * 2 > hs.length && hs.every(h => isItemHead(h) || (h.length <= 20 && isLabelCell(h)))
+    && below.every(b => !LEADING_ITEM_NO_RE.test(b!.trim()))
     && !below.every(b => isBlankValue(b!) || isLabelCell(b!))) return true
   return hs.length >= 3 && blanks >= hs.length - 1 && hs.every(h => h.length <= 20 && isLabelCell(h))
 }
@@ -226,7 +233,7 @@ export function columnHeaderMap(table: IRTable): { heads: Map<number, Map<number
       if (cell && !covered[r - 1][c]) above.push([c, cell])
     }
     if (above.length && above.some(([, a]) => a.rowSpan === 2)
-      && above.every(([, a]) => isLabelCell(a.text) && (a.rowSpan === 2 || (a.rowSpan === 1 && a.colSpan > 1)))) {
+      && above.every(([, a]) => (isLabelCell(a.text) || isItemHead(a.text)) && (a.rowSpan === 2 || (a.rowSpan === 1 && a.colSpan > 1)))) {
       for (const [c, a] of above) if (a.rowSpan === 2) cols.set(c, r - 1)
       tops.add(r - 1)
     }
@@ -245,6 +252,7 @@ function extractFromTable(table: IRTable): FormField[] {
       const head = heads.get(r)
       if (head) {
         for (const [c, hr] of head) {
+          if (isItemHead(table.cells[r + 1]?.[c]?.text ?? "")) continue // 아래 칸이 또 다른 번호 항목명("⑦ 공단부담 총액")이면 값 자리가 아니다
           fields.push({ label: table.cells[hr]![c].text.trim().replace(/[:：]\s*$/, ""), value: (table.cells[r + 1]?.[c]?.text ?? "").trim(), row: r + 1, col: c })
         }
         continue
@@ -297,7 +305,8 @@ function extractFromTable(table: IRTable): FormField[] {
  * 쌍점으로 시작하는 40자 이하 줄만 받는다("1. 목적: …"·"Ⅲ. 정책 현황:"·"References:" 는 제목 그대로)
  */
 export function isFormLabelHeading(text: string): boolean {
-  const t = text.trim().replace(/^[□■○●◦•▪▸※\-]\s*/, "")
+  // 기호 글꼴 글머리는 사용자 정의 영역 글자로 온다(U+F06D 등)
+  const t = text.trim().replace(/^[□■○●◦•▪▸※\-\uE000-\uF8FF\u{F0000}-\u{10FFFF}]\s*/u, "")
   const m = /^([가-힣][가-힣 ]{0,10}?)\s*[:：](?!\/\/)/.exec(t)
   return t.length <= 40 && !!m && m[1].replace(/ /g, "").length <= 8
 }

@@ -68,3 +68,24 @@ test("제목으로 나온 입력란 줄(문단 스타일 제목)도 필드. 번�
   assert.deepEqual(fields.map(f => `${f.label.trim()}=${f.value}`),
     ["발주기관=서울특별시 광진구청", "사 업 명=2026년 광진구 소식지 발행", "일 시=2025. 12. 19.(금) 14:00", "게재목록=10건", "작성일자="])
 })
+
+test("번호 머리가 과반이고 묶음 머리가 섞인 행·두 줄 머리도 열 머리", () => {
+  const one = extractFormSchema(table([
+    [cell("① 단위목표"), cell("② 성과측정 기준"), cell("③ 추진일정"), cell("④ 업무비중(%)"), cell("목표 달성도 평가")],
+    [cell("소식지 발행"), cell("연 12회"), cell("매월"), cell("40"), cell("")],
+  ])).fields.map(f => `${f.label}=${f.value}`)
+  for (const p of ["① 단위목표=소식지 발행", "③ 추진일정=매월", "④ 업무비중(%)=40"]) assert.ok(one.includes(p), one.join(","))
+  const E = () => cell("")
+  const two = extractFormSchema(table([
+    [cell("①단위목표", 2), cell("②성과측정\n기 준", 2), cell("③\n추진일정", 2), cell("④\n업무비중\n(%)", 2), cell("목 표 달 성 도 평 가", 1, 4), E(), E(), E()],
+    [E(), E(), E(), E(), cell("⑤본인평가(%)"), cell("⑥ 직근 업무감독자 평가(%)"), cell("⑦ 차상위 평가(%)"), cell("⑧ 최종 평가(%)")],
+    [cell("소식지 발행"), cell("연 12회"), cell("매월"), cell("40"), cell("90"), cell("85"), E(), E()],
+  ])).fields.map(f => `${f.label}=${f.value}`)
+  for (const p of ["③\n추진일정=매월", "④\n업무비중\n(%)=40", "⑤본인평가(%)=90"]) assert.ok(two.includes(p), two.join(","))
+  assert.ok(!two.some(p => /^[①-⑧][^=]*=[①-⑧]/.test(p)), two.join(","))
+})
+
+test("기호 글꼴 글머리(사용자 정의 영역 글자)로 시작하는 제목 입력란 줄", () => {
+  const { fields } = extractFormSchema([{ type: "heading", level: 3, text: " 사 업 명: 2026년 광진구 소식지 발행" }])
+  assert.deepEqual(fields.map(f => `${f.label}=${f.value}`), ["사 업 명=2026년 광진구 소식지 발행"])
+})

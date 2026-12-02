@@ -22,7 +22,7 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder, isItemHead } from "./recognize.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, ValueCursor, type FillValue , type FillInput } from "./match.js"
@@ -255,7 +255,7 @@ export async function fillHwpx(
         const above = table.rows[h - 1], at = table.rows[h][0]?.rowAddr
         if (!above?.length || at === undefined) continue
         const reaches = (c: ScanCell) => c.rowSpan > 1 && c.rowAddr !== undefined && c.rowAddr + c.rowSpan - 1 === at
-        if (!above.every(c => isLabelCell(cellLabelText(c)) && (reaches(c) || c.colSpan > 1)) || !above.some(reaches)) continue
+        if (!above.every(c => (isLabelCell(cellLabelText(c)) || isItemHead(cellLabelText(c))) && (reaches(c) || c.colSpan > 1)) || !above.some(reaches)) continue
         spanHeads.set(h, above.filter(reaches))
         skipRows.add(h - 1)
       }
