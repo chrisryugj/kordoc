@@ -7,7 +7,7 @@
 
 import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
 import JSZip from "jszip"
-import { ListCounter } from "./numbering.js"
+import { ListCounter, type LevelDef } from "./numbering.js"
 import { symbolChar } from "./symbol-font.js"
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type {
@@ -190,15 +190,8 @@ function parseStyles(xml: string, warnings?: ParseWarning[]): Map<string, StyleI
 
 // ─── 번호 매기기 파싱 ──────────────────────────────────
 
-interface NumberingInfo {
-  numFmt: string  // "decimal", "bullet", etc.
+interface NumberingInfo extends LevelDef {
   level: number
-  /** 번호 모양 "%1."·"[%1]" (numbering.ts) */
-  lvlText: string
-  /** w:start — 없으면 0 (ECMA-376 17.9.25, kats "0.1 소개") */
-  start: number
-  list?: string
-  restart?: boolean
   /** w:lvl/w:pStyle — 이 수준에 묶인 문단 스타일 (스타일 numPr 에 ilvl 이 없을 때 수준을 정한다) */
   pStyle?: string
 }
@@ -220,12 +213,15 @@ function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<string, Map
       const numFmt = numFmtEls.length > 0 ? (getAttr(numFmtEls[0], "val") ?? "bullet") : "bullet"
       const lvlTextEls = getChildElements(lvl, "lvlText")
       const startEls = getChildElements(lvl, "start")
+      const lvlRestartEls = getChildElements(lvl, "lvlRestart")
       const pStyleEls = getChildElements(lvl, "pStyle")
       levels.set(ilvl, {
         pStyle: pStyleEls.length > 0 ? (getAttr(pStyleEls[0], "val") ?? undefined) : undefined,
         numFmt, level: ilvl,
         lvlText: lvlTextEls.length > 0 ? (getAttr(lvlTextEls[0], "val") ?? "") : `%${ilvl + 1}.`,
+        // w:start — 없으면 0 (ECMA-376 17.9.25, kats "0.1 소개")
         start: startEls.length > 0 ? parseInt(getAttr(startEls[0], "val") ?? "0", 10) || 0 : 0,
+        continueAcrossHigherLevels: lvlRestartEls.length > 0 && /^[+-]?0+$/.test(getAttr(lvlRestartEls[0], "val")?.trim() ?? ""),
         list: abstractNumId,
       })
     }
