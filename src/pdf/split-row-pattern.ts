@@ -249,10 +249,10 @@ export function itemMark(line: string): { style: string; n: number } | null {
   return null
 }
 
-/** 연속된 네 완성행이 각각 항목 하나와 독립된 옆칸을 가지면, 쪽 경계도 새 항목 행이다. */
-export function hasNumberedRowSequence(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
-  if (first < 3) return false
-  const rows = [first - 3, first - 2, first - 1, first]
+/** 연속된 네 완성행은 새 항목 행의 증거다. 괘선이 없으면 경계 양쪽의 이웃 행과 서로 다른 한 줄 값 열 둘도 확인한다. */
+export function hasNumberedRowSequence(table: IRTable, owner: (Owner | null)[][], first: number, openCut = false): boolean {
+  const rows = openCut ? [first - 2, first - 1, first, first + 1] : [first - 3, first - 2, first - 1, first]
+  if (rows[0] < 0 || rows[3] >= table.rows) return false
   const separate = (c: number, cs: number): boolean => rows.every(r => {
     const a = owner[r]?.[c], cell = table.cells[r]?.[c]
     return a?.r === r && a.c === c && a.rs === 1 && a.cs === cs && !!cell && plain(cell) && !!textOf(cell)
@@ -266,9 +266,14 @@ export function hasNumberedRowSequence(table: IRTable, owner: (Owner | null)[][]
     })
     const head = marks[0]
     if (!head || marks.some((m, i) => !m || m.style !== head.style || m.n !== head.n + i)) continue
+    let valueColumns = 0
     for (let d = 0; d < table.cols; d++) {
       const side = owner[first]?.[d]
-      if (side && (d + side.cs <= c || d >= c + a.cs) && separate(d, side.cs)) return true
+      if (!side || (d + side.cs > c && d < c + a.cs) || !separate(d, side.cs)) continue
+      if (!openCut) return true
+      const cells = rows.map(r => table.cells[r][d])
+      if (cells.every(cell => CELL_LINES.get(cell)?.length === 1) && new Set(cells.map(textOf)).size === rows.length) valueColumns++
+      if (valueColumns === 2) return true
     }
   }
   return false

@@ -1143,6 +1143,40 @@ describe("쪽 넘김 3차 — 목록 이어짐·괘선 없는 쪽 경계·칸 �
     assert.equal(res2.table.rows, 4)
   })
 
+  describe("양옆 칸이 있는 번호 행의 괘선 없는 쪽 경계", () => {
+    const xs = [55, 145, 435, 540]
+    const joinRows = (last: string[], first: string[]) => {
+      const make = (rows: string[][], top: boolean): IRTable => {
+        const cells = rows.map(row => row.map(text => ({ text, colSpan: 1, rowSpan: 1 })))
+        const table = { rows: cells.length, cols: xs.length - 1, cells, hasHeader: false }
+        for (const [r, row] of cells.entries()) {
+          for (const [c, cell] of row.entries()) lines(cell, [[xs[c] + 5, xs[c] + 45, (top ? 115 : 812) - 70 * r]])
+        }
+        ROW_RULES.set(table, { top, bottom: !top, innerRuled: 1, innerOpen: 0 })
+        return table
+      }
+      const prev = make([["Zero", "8) preceding obligation", "class Z"], last], true)
+      const curr = make([first, ["Charlie", "11) following obligation", "class C"]], false)
+      return joinSplitParts(prev, xs, curr, xs)!
+    }
+
+    it("연속된 항목 번호와 각 행의 독립 값이 있으면 네 행을 유지한다", () => {
+      const last = ["Alpha", "9) first obligation", "class A"]
+      const first = ["Bravo", "10) different obligation", "class B"]
+      const result = joinRows(last, first)
+      assert.equal(result.split, false)
+      assert.equal(result.table.rows, 4)
+      assert.deepEqual(result.table.cells.slice(1, 3).map(row => row.map(cell => cell.text)), [last, first])
+    })
+
+    it("이어진 조각에는 새 항목 번호가 없으므로 세 행으로 합친다", () => {
+      const result = joinRows(["Al", "9) an obligation continues", "class"], ["pha", "on the next physical page", "A"])
+      assert.equal(result.split, true)
+      assert.equal(result.table.rows, 3)
+      assert.match(result.table.cells[1][1].text, /^9\) an obligation continues\s+on the next physical page$/)
+    })
+  })
+
   it("칸 조각 이어짐에 글 쌍이 둘 이상이면 뒤 조각 칸이 모두 여러 행을 덮거나, 괘선 없는 쪽 경계에서 줄 넘침이어야 잇는다", () => {
     // 선관위 자격증: "방송 | 통신사 | 기술사" / 다음 쪽 "통신(두 행) | (클립 없음) | (자격증종류는 …)(두 행)", 그 아래 "통신기술"
     const xs = [59.5, 100, 149, 226.9]
