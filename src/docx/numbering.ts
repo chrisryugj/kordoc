@@ -44,11 +44,14 @@ export class ListCounter {
       this.used.add(numId)
       for (const [k, l] of levels) if (l.restart && !l.continueAcrossHigherLevels) c[k] = undefined
     }
-    if (lv?.restart && lv.continueAcrossHigherLevels) {
-      const overrideKey = `${numId}:${ilvl}`
+    // 이 수준과 그 위 수준(라벨 "%2.%3" 이 가리킬 수 있다) 중 아직 적용하지 않은 연속 수준 startOverride
+    for (let k = 0; k <= ilvl; k++) {
+      const l = levels.get(k)
+      if (!l?.restart || !l.continueAcrossHigherLevels) continue
+      const overrideKey = `${numId}:${k}`
       if (!this.usedContinuousOverrides.has(overrideKey)) {
         this.usedContinuousOverrides.add(overrideKey)
-        c[ilvl] = undefined
+        c[k] = undefined
       }
     }
     c[ilvl] = (c[ilvl] ?? (lv?.start ?? 1) - 1) + 1

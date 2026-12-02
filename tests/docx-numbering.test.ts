@@ -118,6 +118,26 @@ describe("DOCX numbering semantics", () => {
     ])
   })
 
+  it("applies a continuous level's startOverride when a deeper level of that list appears first", async () => {
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlRestart w:val="0"/><w:lvlText w:val="%2)"/></w:lvl>
+        <w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2.%3"/></w:lvl>
+      </w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="5"/></w:lvlOverride></w:num>
+    </w:numbering>`
+    const buf = await docx(
+      para("First item", "1") + para("First subitem", "1", 1) + para("Second subitem", "1", 1) +
+      para("Deep entry", "2", 2),
+      numbering,
+    )
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.match(r.markdown, /e\.1 Deep entry/)
+  })
+
   it("continues a heading list across numIds sharing an abstractNum and reads a missing w:start as 0", async () => {
     const numbering = `<w:numbering ${W}>
       <w:abstractNum w:abstractNumId="28"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1 "/></w:lvl></w:abstractNum>
