@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.39](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.39)** · 2026-12-02
+En son sürüm: **[4.25.40](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.40)** · 2026-12-03
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.40 | Sayfa sonunda iki farklı numaralı maddeyi tek satırda birleştiren PDF tabloları ve `w:lvlRestart=0` olmasına rağmen her üst maddede yeniden başlayan DOCX alt listeleri düzeltildi. Karışık veya iki satırlı daire içinde numaralı başlık satırları ve sembol yazı tipi madde işaretiyle başlayan giriş satırları da form alanı sayılır | Sayfa sonundaki numaralı satırlar: 4 iken 3 → **4** · derlemde 1.911 PDF ve 88 DOCX değişmedi · 5.530 test, 0 hata |
 | 4.25.39 | 4.25.38'de daire içinde numaralı başlık hücrelerinden oluşan bir satırın ("① 업무명 | ② 성과목표") her başlığı yanındaki başlıkla eşleştirmesi düzeltildi; değer artık alttaki hücredir. Stil başlığı olarak çıkan giriş satırları ("발주기관: …") da form alanı sayılır | Talep formu "⑥ 품명=⑦ 규격" → **"⑥ 품명=경유"** · derlemde 29 belge değişti (38 yanlış eşleşme kaldırıldı) · 5.522 test, 0 hata |
 | 4.25.38 | Form alanı tanıma, daire içinde numaralı öğe etiketlerini ("③ 국 적") bulur, grup başlığının ("신청인") yanındaki etiketi değeri olarak almaz ve basılı "[ ]" işaretini onay kutusu sayar (#263). Büyük yazılı tek etiketli giriş satırları ("성명:") artık başlık olmaz | Tıbbi izin formunda uyruk ve ad alanları **bulundu** (4 HWP/PDF çalıştırması) · derlemde 15 başlık satırı değişti (hepsi giriş satırı), yeni başlık 0 · 5.520 test, 0 hata |
 | 4.25.37 | Doldurulmuş büyük yazılı form giriş satırları artık başlık olmaz ve form alanı tanımada kaybolmaz. Form doldurma, "주소" (adres) gibi bir değeri önek hücresi "주소지" ile de eşleştiği için artık reddetmez; yalnızca adı tam eşleşen hücre doldurulur | Reddedilen "주소" değeri → **dolduruldu** ("주소지" hücresi boş kalır) · derlem HWP/HWPX belgelerinde başlık satırı değişimi 0 · 5.515 test, 0 hata |
 | 4.25.36 | redact, tablo hücrelerine bölünmüş yerleşik/yabancı kayıt ve telefon numaralarını her hücrede maskeler (HWPX/HWP gövdesi ve çıktı markdown'ı); boşluklu e-postaları ve boşlukla ayrılmış hesap numaralarını da maskeler. Büyük yazılı form giriş satırları artık başlık olmaz ve form alanı tanımada kaybolmaz | Hücrelere bölünmüş numaralarda gövdede kalan → **0** (residual 0) · 4.307 derlem belgede yeni tespit 0 · 4.165 HWP/HWPX belgede başlık satırı değişimi 0 · redact kapısı geçti |
-| 4.25.35 | HWP 5.x yaması sekme içeren yeni paragraf veya satırlarda, başka bölümden kopyalanan şablonlarda ve satır ile hücre satırı birlikte eklendiğinde artık bozuk dosya yazmaz. Grafik değer önbellekleri seri başına 10.000 noktayla sınırlıdır (400 baytlık bir grafik Node'u sonlandırabiliyordu); farklı x değerli dağılım serileri hizalanır. Tablo hücresi içindeki kutulardaki PDF/OCR metni hücrede kalır (#257). DOCX dipnot/sonnot ve yorum konumları, XLSX yedek şekilleri, redact model aralıkları, `serve` dosya tanıtıcısı sınırında 503 döner (#260) | 6 HWP yaması hata durumu düzeltildi (5 regresyon testi) · grafik belleği birkaç GB → **10.000 nokta sınırı** · OCR robust 2 belge yükseldi · score 5.465 · formats 146 · roundtrip 75 · annex 544 belgede düşüş 0 · PDF glif normalleştirme FCC 512 sayfa −%5,9 (#259) |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 
