@@ -132,15 +132,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.40](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.40)** · 2026-12-03
+Latest release: **[4.25.41](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.41)** · 2026-12-03
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.41 | PDF parsing now yields to the event loop between pages, so a server reading a large PDF keeps answering other requests. Bracketed input lines become form fields, and caption rows of numbered items or image-only cells are no longer paired as values | Longest stall on a 210-page PDF: 3,419 ms → **101 ms** · 1,911 corpus PDFs unchanged · 5,533 tests, 0 failures |
 | 4.25.40 | Fixes PDF tables that merged two different numbered items across a page break, and DOCX sublists that restarted under every parent item despite `w:lvlRestart=0`. Form fields now also cover mixed or two-row circled-number header rows and input lines that start with a symbol-font bullet | Numbered rows across a page break: 4 became 3 → **4** · 1,911 corpus PDFs and 88 DOCX unchanged · 5,530 tests, 0 failures |
 | 4.25.39 | Fixes a 4.25.38 regression where a header row of circled-number labels ("① 업무명 | ② 성과목표") paired each header with the next header; the cell below is now the value. Input lines that come out as style headings ("발주기관: …") are also form fields | Requisition form "⑥ 품명=⑦ 규격" → **"⑥ 품명=경유"** · 29 corpus docs changed (38 wrong pairs removed) · 5,522 tests, 0 failures |
 | 4.25.38 | Form field recognition finds item labels with circled numbers ("③ 국 적"), no longer takes the label beside a group header ("신청인") as its value, and treats printed "[ ]" as a checkbox (#263). Large single-label input lines ("성명:") no longer become headings | Nationality and name fields in the medical permit form **found** (4 HWP/PDF runs) · 15 corpus heading lines changed (all input lines), 0 new headings · 5,520 tests, 0 failures |
 | 4.25.37 | Filled form input lines in large type no longer become headings that hid fields from form recognition. Form filling no longer rejects a value such as "주소" (address) because it also matched a prefix cell "주소지"; only the exactly named cell is filled | Rejected "주소" value → **filled** ("주소지" cell left empty) · 0 heading-line changes across corpus HWP/HWPX docs · 5,515 tests, 0 failures |
-| 4.25.36 | redact masks resident/alien registration and phone numbers split across table cells in each cell (HWPX/HWP body and output markdown), plus spaced emails and space-separated account numbers. Large-font form input lines no longer become headings that hid fields from form recognition | Split-cell numbers left in body → **0** (residual 0) · 0 new detections across 4,307 corpus docs · 0 heading-line changes across 4,165 HWP/HWPX docs · redact gate passed |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
