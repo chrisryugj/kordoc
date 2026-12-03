@@ -1,9 +1,10 @@
 import { build, context } from "esbuild"
 import { rollup, watch } from "rollup"
 import { dts } from "rollup-plugin-dts"
+import { execFileSync } from "node:child_process"
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { watchFile } from "node:fs"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const root = new URL("../", import.meta.url)
 const dist = new URL("dist/", root)
@@ -61,5 +62,17 @@ if (process.argv.includes("--watch")) {
     for (const output of declarations) await bundle.write(output)
   } finally {
     await bundle.close()
+  }
+  const builtCliVersion = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("cli.js", dist)), "--version"],
+    { encoding: "utf8" },
+  ).trim()
+  if (builtCliVersion !== pkg.version) {
+    throw new Error(`Built CLI --version (${builtCliVersion}) !== package.json version (${pkg.version})`)
+  }
+  const builtIndex = await import(pathToFileURL(fileURLToPath(new URL("index.js", dist))).href)
+  if (builtIndex.VERSION !== pkg.version) {
+    throw new Error(`Built library VERSION (${builtIndex.VERSION}) !== package.json version (${pkg.version})`)
   }
 }
