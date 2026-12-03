@@ -354,7 +354,8 @@ export interface InlineSegment {
   extStart?: number
 }
 
-const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "〕" }
+/** 라벨 앞 여는 괄호 → 값이 끝나는 짝 닫는 괄호("[부서명: …]"·"(대표자: …)") */
+const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "〕", "(": ")", "（": "）" }
 const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})\s*[:：]/g
 /** 값 끝의 날인 표시("(인)"·"(서명 또는 인)") — 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
@@ -405,16 +406,20 @@ export function scanInlineSegments(text: string): InlineSegment[] {
     const sep = text.slice(vs, ve).search(/[\n,;]/)
     if (sep !== -1) ve = vs + sep
     if (ve - vs > 100) ve = vs + 100
-    // 라벨 앞 여는 괄호("[부서명: 스마트정보과]")의 짝 닫는 괄호에서 값이 끝난다
+    // 라벨 앞 여는 괄호("[부서명: 스마트정보과]")의 짝 닫는 괄호에서 값이 끝난다. 값 안에 같은 괄호가 또 열리면 짝을 센다
+    // ("(출처: S. Nadalin et al. (2016))" → "S. Nadalin et al. (2016)")
     const opener = (from: number): string | undefined => {
       let ob = from - 1
       while (ob >= 0 && text[ob] === " ") ob--
-      return BRACKET_PAIR[text[ob]]
+      return BRACKET_PAIR[text[ob]] ? text[ob] : undefined
     }
-    const close = opener(cur.start) ?? (cur.extStart !== undefined ? opener(cur.extStart) : undefined)
-    if (close) {
-      const at = text.slice(vs, ve).indexOf(close)
-      if (at !== -1) ve = vs + at
+    const open = opener(cur.start) ?? (cur.extStart !== undefined ? opener(cur.extStart) : undefined)
+    if (open) {
+      const close = BRACKET_PAIR[open]
+      for (let i = vs, depth = 0; i < ve; i++) {
+        if (text[i] === open) depth++
+        else if (text[i] === close && depth-- === 0) { ve = i; break }
+      }
     }
     const seal = text.slice(vs, ve).search(SEAL_TAIL_RE)
     if (seal !== -1) ve = vs + seal
@@ -487,7 +492,8 @@ export function clampSegmentEnd(
 /** 빈 자리(valueStart===valueEnd) 삽입 시 콜론·다음 라벨과 붙지 않게 공백 부착 */
 export function padInsertion(text: string, pos: number, value: string): string {
   const lead = pos > 0 && !/\s/.test(text[pos - 1]) ? " " : ""
-  const trail = pos < text.length && !/\s/.test(text[pos]) ? " " : ""
+  // 닫는 괄호 앞에는 띄우지 않는다("[부서명: ]" → "[부서명: 스마트정보과]")
+  const trail = pos < text.length && !/[\s\])】〕）]/.test(text[pos]) ? " " : ""
   return lead + value + trail
 }
 
