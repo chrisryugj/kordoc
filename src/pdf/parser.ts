@@ -95,6 +95,13 @@ async function loadPdf(buffer: ArrayBuffer): Promise<HayroDoc> {
   }
 }
 
+/** 이 시간(ms)마다 쪽 사이에서 이벤트 루프에 차례를 넘긴다 */
+const YIELD_EVERY_MS = 50
+/** 대기 중인 타이머·입출력을 먼저 돌리고 돌아온다(브라우저는 setTimeout) */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise(resolve => typeof setImmediate === "function" ? setImmediate(resolve) : setTimeout(resolve, 0))
+}
+
 export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
   // The engine copies its input; both OCR paths can reuse the caller's original bytes.
   const formulaBuffer: ArrayBuffer | null = options?.formulaOcr ? buffer : null
@@ -207,8 +214,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
 
     let parsedPages = 0
+    let lastYield = Date.now()
     for (let i = 1; i <= effectivePageCount; i++) {
       if (pageFilter && !pageFilter.has(i)) continue
+      // 쪽 사이에서 이벤트 루프에 차례를 넘긴다. 쪽 처리는 대부분 동기라, 넘기지 않으면 200쪽 문서 하나가 서버를 몇 초(CPU 가 적으면
+      // 수십 초) 통째로 막아 같은 프로세스의 다른 요청·헬스체크가 응답하지 못한다
+      if (Date.now() - lastYield >= YIELD_EVERY_MS) { await yieldToEventLoop(); lastYield = Date.now() }
       try {
         const page = hayroTextPage(doc, i)
         const rotate = doc.pageRotate(i - 1)
