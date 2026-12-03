@@ -32,11 +32,16 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
           import { readFileSync } from 'node:fs';
           import { createRequire } from 'node:module';
           import * as esm from 'kordoc';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
           const cjs = createRequire(import.meta.url)('kordoc');
           assert.deepEqual(Object.keys(cjs).sort(), Object.keys(esm).sort());
+          assert.equal(esm.VERSION, pkg.version);
+          assert.equal(cjs.VERSION, pkg.version);
+          assert.equal(execFileSync(process.execPath, ['dist/cli.js', '--version'], { encoding: 'utf8' }).trim(), pkg.version);
           const pdf = readFileSync('tests/fixtures/embedded-cid-font-ucs2.pdf');
           const first = await esm.parse(pdf), second = await cjs.parse(pdf);
           assert.ok(first.success && second.success && first.markdown.trim());
