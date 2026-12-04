@@ -507,7 +507,7 @@ codex mcp add kordoc -- npx -y kordoc mcp          # Codex
 
 Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "args": ["/c", "npx", "-y", "kordoc", "mcp"]`.
 
-**22개 도구**
+**23개 도구**
 
 | 도구 | 설명 |
 |------|------|
@@ -526,6 +526,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `generate_document` | Markdown(표·수식·차트) → HWPX, 공문서 프리셋 (표 합계 행은 기본 머리행 바로 아래 — `total_row`), 부서 견본 `template_path`·기관팩 `pack_path`, 보고서 PDF 모양 `layout_path`(`preset` 과 함께) |
 | `build_agency_pack` | 기관 문서(HWPX) 몇 건 → 기관팩(.kpack) — 대표 견본 고르기·원문 비우기·작성 요령 ([기관팩](agency-pack.md)) |
 | `agency_pack_info` | 기관팩 요약·작성 요령 — 팩으로 원고를 쓰기 전에 읽는다 |
+| `writing_guide` | 글쓰기 규칙: 기관팩 견본(또는 내장 프로필 `광진구`)에서 잰 구성 순서·분량·끝맺음·표기·자주 쓰는 말. 원고를 쓰기 전에 읽고, 다 쓴 원고는 `lint_document`(`pack_path`·`writing`)로 견본과 견준다 |
 | `lint_document` | 공문서 검수 — 표기법 + 문체·윤문·구성·수치 대조·예산(산출근거 검산·표 합계·외화·증감 기준) 옵트인. 지적마다 줄·글자 위치 |
 | `place_seal` | 도장/서명 이미지를 앵커 문구 위에 부유 배치 |
 | `add_memo` | 앵커 문구에 메모(한글 메모 넣기) 달기 — 본문 글·서식은 그대로. 문서의 메모는 `parse_document` 의 `memos` 로 읽는다 |

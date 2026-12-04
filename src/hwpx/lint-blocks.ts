@@ -27,7 +27,7 @@ export interface BlockFinding {
   offset: number | null
   /** 블록 안에서 걸린 길이(UTF-16) — 지적 글이 칸 경계를 넘으면 블록 끝까지 */
   length: number
-  category: "notation" | "munche" | "slop" | "logic" | "budget"
+  category: "notation" | "munche" | "slop" | "logic" | "budget" | "writing"
   rule: string
   severity: "error" | "warning"
   match: string
@@ -155,5 +155,6 @@ export function lintBlocks(blocks: readonly LintBlock[], opts: LintSuiteOptions 
   take("slop", suite.slop)
   take("logic", suite.logic)
   take("budget", suite.budget)
+  take("writing", suite.writing)
   return { findings, ...(suite.numbers ? { numbers: suite.numbers } : {}), summary: suite.summary }
 }

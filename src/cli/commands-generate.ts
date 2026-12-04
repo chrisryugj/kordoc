@@ -5,6 +5,9 @@ import { basename, dirname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import { runLintSuite } from "../hwpx/lint-suite.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
+import { packWriting } from "../hwpx/agency-pack.js"
+import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
+import type { WritingProfile } from "../hwpx/writing-profile.js"
 import { extractLevelStyles } from "../hwpx/level-styles.js"
 import { detectFormat, markdownToHwpx, hwpxToHwp, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, hwpxToProfile, PRESET_ALIAS, unknownFontWarnings, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, usesGaejosikMunche, slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding } from "../index.js"
 import { parseFormatProfileJson } from "../hwpx/profile-io.js"
@@ -477,6 +480,9 @@ export function registerGenerateCommands(program: Command): void {
     .option("--budget", "예산 문서 검수 병행 — 산출근거 곱셈 검산·표 합계 재계산(틀리면 error, exit 1)·합계 행 위치·외화 표기(원화 먼저·환율 기준)·증감 기준(본예산/최종예산)")
     .option("--gate", "공문서 게이트 — 표기법·문체 error 와 윤문·구성 지적(경고 포함)이 하나라도 있으면 exit 1 (결재 올리기 전 최종 점검)")
     .option("--preset <name>", "게이트 범위를 프리셋에 맞춤 — 개조식 계열이면 문체, 보고서·계획서 계열이면 구성 검수를 켬")
+    .option("--pack <kpack>", "기관팩 견본과 견주기: 구성 순서·빠진 절·□·ㅇ 개수·끝맺음·(소제목) 비율·표기 (exit 코드에는 영향 없음)")
+    .option("--pack-kind <kind>", "--pack 의 문서 종류 (기본: 종류가 하나면 그것)")
+    .option("--writing <name>", "내장 글쓰기 프로필과 견주기 (예: 광진구). --pack 과 같은 검수")
     .action(async (file: string, opts) => {
       try {
         const raw = file === "-" ? readFileSync(0) : readFileSync(resolve(file))
@@ -505,8 +511,22 @@ export function registerGenerateCommands(program: Command): void {
           process.stderr.write(`[kordoc] 알 수 없는 프리셋: ${opts.preset}\n`)
           process.exit(1)
         }
+        if (opts.pack && opts.writing) {
+          process.stderr.write(`[kordoc] --pack 과 --writing 은 함께 쓸 수 없습니다\n`)
+          process.exit(1)
+        }
+        let writing: WritingProfile | undefined
+        if (opts.pack) writing = packWriting(await loadAgencyPack(readFileSync(resolve(String(opts.pack)))), opts.packKind)
+        else if (opts.writing) {
+          const b = builtinWriting(String(opts.writing))
+          if (!b) {
+            process.stderr.write(`[kordoc] 내장 글쓰기 프로필이 없습니다: ${opts.writing} (있는 것: ${builtinWritingNames().join("·")})\n`)
+            process.exit(1)
+          }
+          writing = b.profile
+        }
         const suite = runLintSuite(text, {
-          parsed: kind !== "unknown", irBlocks, preset,
+          parsed: kind !== "unknown", irBlocks, preset, writing,
           munche: opts.munche, numbers: opts.numbers, budget: opts.budget, slop: opts.slop, logic: opts.logic, gate: opts.gate,
         })
         const { findings, numbers } = suite
@@ -540,6 +560,7 @@ export function registerGenerateCommands(program: Command): void {
           if (opts.slop || opts.gate) section("윤문 검수", slop)
           if (opts.logic || opts.gate) section("구성 검수", logic)
           if (opts.budget) section("예산 검수", budget)
+          if (writing) section("견본 대비 검수", suite.writing ?? [])
           if (munche.length || opts.munche || (opts.gate && preset && usesGaejosikMunche(preset))) {
             const me = munche.filter((f) => f.severity === "error").length
             process.stderr.write(`[kordoc] 문체 검수: 위반 ${munche.length}건 (error ${me}, warning ${munche.length - me})\n`)

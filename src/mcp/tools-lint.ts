@@ -5,6 +5,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { PRESET_ALIAS } from "../hwpx/gongmun.js"
 import { runLintSuite } from "../hwpx/lint-suite.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
+import { loadAgencyPack, packWriting } from "../hwpx/agency-pack.js"
+import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
+import type { WritingProfile } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { MAX_FILE_SIZE, ALLOWED_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
 
@@ -36,17 +39,28 @@ export function registerLintTools(server: McpServer): void {
       budget: z.boolean().optional().describe("예산 문서 검수 — 산출근거 곱셈 검산, 표 합계 재계산·합계 행 위치(머리행 바로 아래), 외화(원화 먼저·환율 기준), 증감 기준(본예산/최종예산)"),
       gate: z.boolean().optional().describe("결재 전 게이트 — 표기법·문체 error 와 윤문·구성 지적이 있으면 summary.ok=false"),
       preset: z.string().optional().describe("게이트 범위를 맞출 프리셋(보고서·계획서·개조식 등, 한글 별칭 가능)"),
+      pack_path: z.string().min(1).optional().describe("기관팩(.kpack) 절대 경로: 그 팩 견본의 글쓰기 프로필과 견준다(구성 순서·빠진 절·□·ㅇ 개수·끝맺음·(소제목) 비율·표기·견본에 없는 AI 투 낱말). 결과 writing 목록, 조언용(게이트 밖)"),
+      pack_kind: z.string().optional().describe("pack_path 의 문서 종류(종류가 하나면 생략)"),
+      writing: z.string().optional().describe("내장 글쓰기 프로필 이름(예: 광진구). pack_path 대신 쓴다"),
     },
-    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset }) => {
+    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset, pack_path, pack_kind, writing }) => {
       try {
         if ([text, file_path, blocks].filter((v) => v !== undefined).length !== 1) throw new KordocError("text·file_path·blocks 중 정확히 하나를 주세요")
         // 자기 키만 — "constructor"·"__proto__" 같은 프로토타입 키가 프리셋으로 통과하지 않게
         const key = preset?.trim()
         const resolvedPreset = key !== undefined && Object.hasOwn(PRESET_ALIAS, key) ? PRESET_ALIAS[key] : undefined
         if (preset !== undefined && !resolvedPreset) throw new KordocError(`알 수 없는 프리셋: ${preset}`)
+        if (pack_path && writing) throw new KordocError("pack_path 와 writing 은 함께 쓸 수 없습니다")
+        let profile: WritingProfile | undefined
+        if (pack_path) profile = packWriting(await loadAgencyPack((await readValidatedFile(pack_path, undefined, new Set([".kpack"]))).buffer), pack_kind)
+        else if (writing) {
+          const b = builtinWriting(writing)
+          if (!b) throw new KordocError(`내장 글쓰기 프로필이 없습니다: ${writing} (있는 것: ${builtinWritingNames().join("·")})`)
+          profile = b.profile
+        }
         if (blocks !== undefined) {
           if (blocks.reduce((n, b) => n + b.text.length, 0) > MAX_TEXT_CHARS) throw new KordocError(`블록 글 합이 ${MAX_TEXT_CHARS.toLocaleString()}자를 넘습니다 — 나눠서 검수하세요`)
-          const r = lintBlocks(blocks, { preset: resolvedPreset, munche, slop, logic, numbers, budget, gate })
+          const r = lintBlocks(blocks, { preset: resolvedPreset, munche, slop, logic, numbers, budget, gate, writing: profile })
           const truncated = r.findings.length > MAX_LIST
           return { content: [{ type: "text", text: capResponseText(JSON.stringify({ summary: r.summary, ...(truncated ? { truncated } : {}), findings: r.findings.slice(0, MAX_LIST), ...(r.numbers ? { numbers: { ...r.numbers, review: r.numbers.review.slice(0, MAX_LIST) } } : {}) })) }] }
         }
@@ -64,13 +78,13 @@ export function registerLintTools(server: McpServer): void {
         }
         const result = runLintSuite(body, {
           parsed: file_path !== undefined, irBlocks, preset: resolvedPreset,
-          munche, slop, logic, numbers, budget, gate,
+          munche, slop, logic, numbers, budget, gate, writing: profile,
         })
         // 요약을 맨 앞에, 들여쓰기 없이 — 응답 상한에 걸려 잘려도 summary 는 남는다. 목록마다 상한 — JSON 을 다 만든 뒤 자르면 메모리가 먼저 부푼다. 잘랐으면 truncated 로 알린다
         let truncated = false
         const cap = <T,>(l: T[] | undefined) => (l && l.length > MAX_LIST ? ((truncated = true), l.slice(0, MAX_LIST)) : l)
         const shown = {
-          ...result, findings: cap(result.findings)!, munche: cap(result.munche), slop: cap(result.slop), logic: cap(result.logic), budget: cap(result.budget),
+          ...result, findings: cap(result.findings)!, munche: cap(result.munche), slop: cap(result.slop), logic: cap(result.logic), budget: cap(result.budget), writing: cap(result.writing),
           ...(result.numbers ? { numbers: { ...result.numbers, review: cap(result.numbers.review)! } } : {}),
         }
         return { content: [{ type: "text", text: capResponseText(JSON.stringify((({ summary, ...lists }) => ({ summary, ...(truncated ? { truncated } : {}), ...lists }))(shown))) }] }

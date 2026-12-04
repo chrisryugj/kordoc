@@ -11,6 +11,7 @@ import { lintBudgetText } from "./budget-lint.js"
 import { checkTableNumbers, numberBlocksFromIR, numberBlocksFromMarkdown, type NumberReview } from "./number-lint.js"
 import { parseMarkdownToBlocks } from "./md-runs.js"
 import type { GongmunPreset } from "./gongmun.js"
+import { lintWithProfile, type WritingProfile } from "./writing-profile.js"
 
 export interface LintSuiteOptions {
   /** 파싱한 문서 글(원고 전용 규칙 끔) */
@@ -25,6 +26,8 @@ export interface LintSuiteOptions {
   gate?: boolean
   /** 정규화된 프리셋 — 게이트 범위 */
   preset?: GongmunPreset
+  /** 견본 글쓰기 프로필(기관팩·내장): 구성 순서·분량·끝맺음·표기를 견본과 견준다. 조언용이라 게이트·exit 코드에 넣지 않는다 */
+  writing?: WritingProfile
 }
 
 export interface LintSuiteResult {
@@ -34,6 +37,8 @@ export interface LintSuiteResult {
   logic?: GongmunLintFinding[]
   budget?: GongmunLintFinding[]
   numbers?: { checked: number; review: NumberReview[] }
+  /** 견본 글쓰기 프로필 대비 지적 (writing 을 줄 때만) */
+  writing?: GongmunLintFinding[]
   summary: { total: number; errors: number; ok: boolean; gate?: boolean }
 }
 
@@ -48,6 +53,7 @@ export function runLintSuite(text: string, opts: LintSuiteOptions = {}): LintSui
   const numbers = opts.numbers
     ? checkTableNumbers(opts.irBlocks ? numberBlocksFromIR(opts.irBlocks) : numberBlocksFromMarkdown(parseMarkdownToBlocks(text)))
     : undefined
+  const writing = opts.writing ? lintWithProfile(text, opts.writing) : []
   const err = (l: { severity: string }[]) => l.filter((f) => f.severity === "error").length
   const errors = err(findings) + err(munche) + err(slop) + err(logic) + err(budget)
   // 게이트는 윤문·구성 지적을 경고까지 막는다 (gongmun-gate.ts 와 같은 기준)
@@ -59,8 +65,9 @@ export function runLintSuite(text: string, opts: LintSuiteOptions = {}): LintSui
     ...(opts.logic || opts.gate ? { logic } : {}),
     ...(opts.budget ? { budget } : {}),
     ...(numbers ? { numbers } : {}),
+    ...(opts.writing ? { writing } : {}),
     summary: {
-      total: findings.length + munche.length + slop.length + logic.length + budget.length,
+      total: findings.length + munche.length + slop.length + logic.length + budget.length + writing.length,
       errors, ok: !failed, ...(opts.gate ? { gate: !failed } : {}),
     },
   }

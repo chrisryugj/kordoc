@@ -51,3 +51,9 @@ Kind names are free-form (`report` by default, `press`, `notice`, …); they onl
 (`2026. 3. 1.`) are read as Markdown ordered lists — escape the period (`2026\. 3. 1.`); generation warns about it. Template-mode limits apply (no images, footnotes or inline math; no cover or table of contents; one body section). Documents that use only numeric
 hierarchy (1. → 1) → ①) benefit little. Single-table forms should use `fill_form`/`patch_document`. HWP 5.x samples must be saved as HWPX first.
 Packs carry no original body text, author data or approval-line names, but they do carry logos, headers and footers — check before sharing.
+
+## Writing profile
+
+Since 4.25.42 a pack also measures the samples' writing, not only their formatting. Each kind stores numbers and short phrases in `pack.json` under `kinds.<kind>.writing` (no source sentences, names or phone numbers): section roles with their share, average position and first/last section, item counts per level, line-ending mix, summary-sentence endings, "label: value" and "(heading)" ratios, notation habits (year quote, range sign, 억원) and phrases shared by several samples. Samples with two or more AI-draft signals are left out of the writing profile and reported.
+
+Use it with `kordoc pack info --guide` and the MCP tools `agency_pack_info` / `writing_guide`, and check a draft with `kordoc lint draft.md --pack pack.kpack` or MCP `lint_document` (`pack_path`). These findings are advisory and do not affect the gate. A built-in profile measured from 30 human-written Gwangjin-gu reports is available as `--writing 광진구` (MCP `writing`, `writing_guide` `agency`).

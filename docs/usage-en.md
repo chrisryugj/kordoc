@@ -522,7 +522,7 @@ codex mcp add kordoc -- npx -y kordoc mcp          # Codex
 
 On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": ["/c", "npx", "-y", "kordoc", "mcp"]`.
 
-**22 tools**
+**23 tools**
 
 | Tool | Description |
 |------|-------------|
@@ -541,6 +541,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `generate_document` | Markdown (tables/equations/charts) → HWPX, official-document presets (table total row goes right under the header by default — `total_row`), department template `template_path`, agency pack `pack_path`, report PDF look `layout_path` (needs `preset`) |
 | `build_agency_pack` | a few agency documents (HWPX) → agency pack (.kpack): picks a representative template, strips original text, writes a writing guide ([agency packs](agency-pack-en.md)) |
 | `agency_pack_info` | agency pack summary and writing guide — read it before writing a manuscript for the pack |
+| `writing_guide` | Writing rules measured from an agency pack's samples (or the built-in `광진구` profile): section order, item counts, line endings, notation and common phrases. Read it before drafting; check the draft with `lint_document` (`pack_path` or `writing`) |
 | `lint_document` | official-document review — notation always, plus opt-in style/slop/logic/number/budget checks (calculation basis, table totals, foreign currency, increase basis); each finding has line and column |
 | `place_seal` | float a stamp/signature image over an anchor phrase |
 | `add_memo` | attach a memo (Hangul "insert memo") to an anchor phrase — body text and formatting untouched. Read existing memos with `parse_document`'s `memos` |

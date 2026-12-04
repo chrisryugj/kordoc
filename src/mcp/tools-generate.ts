@@ -10,6 +10,10 @@ import { applyMeasuredLayout } from "../hwpx/layout-options.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, FONT_ROLE_KEYS, SIZE_KEYS, DOC_HEAD_KEYS, DOC_FOOT_KEYS, DOC_INFO_KEYS, NOTICE_HEAD_KEYS, PRESS_CONTACT_KEYS, BODY_PT_RANGE, LINE_SPACING_RANGE, SIZE_PT_RANGE, APPROVAL_MAX, LEVEL_STYLE_KEYS, templateConflictMessage } from "../hwpx/gongmun-surface.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { agencyNames, AGENCY_COMMON_NAME } from "../hwpx/agency.js"
+import { packWriting } from "../hwpx/agency-pack.js"
+import { builtinWritingGuide, builtinWritingNames } from "../hwpx/writing-builtin.js"
+import { writingGuide } from "../hwpx/writing-profile.js"
+import { KordocError } from "../utils.js"
 import { loadGenerationImages } from "../shared/generate-images.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { PROFILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
@@ -52,7 +56,7 @@ export function registerGenerateTools(server: McpServer): void {
       output_path: z.string().min(1).describe("출력 파일의 절대 경로 — .hwpx, 또는 .hwp(HWP 5.0 바이너리로 저장. optional peer dep @rhwp/core 필요)"),
       profile_path: z.string().optional().describe("서식 프로필 JSON 경로 (extract_profile로 추출) — 참조 문서의 표 테두리·음영·열폭·셀 글꼴을 재현. 표 행·열 수와 첫 셀 텍스트가 일치하는 표에만 적용"),
       template_path: z.string().optional().describe("부서 서식 견본 HWPX 절대 경로 — 견본의 쪽 설정·글꼴·제목표·담당 줄(☎)·요약 상자(>)·□○-·※ 문단·데이터 표·참고N 띠 서식을 그대로 쓰고 내용만 markdown 으로 새로 짠다(견본 글은 남지 않음). 견본과 내용 구조가 달라도 된다 — 견본을 고쳐 쓰는(줄·칸 그대로) 일은 patch_document. preset·서식·쪽·image_dir·profile_path 와 함께 못 씀"),
-      pack_path: z.string().optional().describe("기관팩(.kpack) 절대 경로 — build_agency_pack 으로 만든 그 기관 서식 묶음. template_path 대신 팩의 견본으로 생성(규칙·제약은 template_path 와 같음). 원고는 agency_pack_info 의 작성 요령대로 쓸 것"),
+      pack_path: z.string().optional().describe("기관팩(.kpack) 절대 경로: build_agency_pack 으로 만든 그 기관 서식 묶음. template_path 대신 팩의 견본으로 생성(규칙·제약은 template_path 와 같음). 원고는 agency_pack_info 의 작성 요령과 writing_guide 의 글쓰기 규칙(구성 순서·분량·끝맺음)대로 쓰고, 다 쓴 원고는 lint_document(pack_path)로 견본과 견줄 것"),
       pack_kind: z.string().optional().describe("기관팩 안 문서 종류 (기본: 종류가 하나면 그것, 여럿이면 report)"),
       layout_path: z.string().optional().describe("모양을 따라 할 보고서 PDF 절대 경로: 쪽 여백·줄간격·단계별(□ㅇ-※) 글꼴·크기·장 번호칸 색을 재서 preset 위에 적용(직접 준 옵션이 우선, 굵기는 프리셋 값). preset 과 함께"),
       // 값 집합·범위는 gongmun-surface SSOT에서 파생 (CLI와 드리프트 불가 — v4.0.4 영역1-1)
@@ -277,6 +281,33 @@ export function registerGenerateTools(server: McpServer): void {
         await mkdir(dirname(out), { recursive: true })
         await writeOutputFile(out, pack)
         return { content: [{ type: "text", text: `✓ 기관팩 → ${out}\n${packSummary(manifest)}\n\n${guide}` }] }
+      } catch (err) {
+        return { content: [{ type: "text", text: `오류: ${describeError(err)}` }], isError: true }
+      }
+    },
+  )
+
+  server.tool(
+    "writing_guide",
+    "글쓰기 요령 보기: 기관 보고서의 구성 순서(첫·끝 □), 분량(□·ㅇ·- 개수), 끝맺음 비율, 'ㅇ 항목: 값' 머리, 표기 버릇, 자주 쓰는 말, 쓰지 않는 말을 돌려준다. " +
+    "기관팩(pack_path, build_agency_pack 으로 만든 것) 견본에서 잰 프로필이나 내장 프로필(agency, 예: 광진구) 중 하나. " +
+    "그 기관 서식으로 보고서 원고를 쓰기 전에 이 도구를 먼저 부르고, 다 쓴 원고는 lint_document(같은 pack_path 또는 writing)로 견본과 견준다",
+    {
+      pack_path: z.string().min(1).optional().describe("기관팩(.kpack) 절대 경로"),
+      pack_kind: z.string().optional().describe("pack_path 의 문서 종류(종류가 하나면 생략)"),
+      agency: z.string().optional().describe(`내장 글쓰기 프로필 이름: ${builtinWritingNames().join("·")} (별칭 광진구)`),
+      doc_type: z.enum(["원페이퍼", "계획", "검토", "결과", "착수", "기본계획"]).optional().describe("문서 종류: 그 종류 견본이 2건 이상이면 종류별 구성을 보여 준다"),
+    },
+    async ({ pack_path, pack_kind, agency, doc_type }) => {
+      try {
+        if (!!pack_path === !!agency) throw new KordocError("pack_path 와 agency 중 하나만 주세요")
+        if (agency) {
+          const g = builtinWritingGuide(agency, doc_type)
+          if (!g) throw new KordocError(`내장 글쓰기 프로필이 없습니다: ${agency} (있는 것: ${builtinWritingNames().join("·")})`)
+          return { content: [{ type: "text", text: g }] }
+        }
+        const p = await loadAgencyPack((await readValidatedFile(pack_path!, undefined, new Set([".kpack"]))).buffer)
+        return { content: [{ type: "text", text: writingGuide(packWriting(p, pack_kind), doc_type) }] }
       } catch (err) {
         return { content: [{ type: "text", text: `오류: ${describeError(err)}` }], isError: true }
       }

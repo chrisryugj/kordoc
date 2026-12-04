@@ -97,8 +97,8 @@ const DA_ENDING = /[가-힣]다\.?$/
 const DEONTIC = /(?:해야|하여야|되어야|돼야|필요가 있)\s*(?:한다|함|합니다|하겠음)\.?$|할 것\.?$/
 /** `~것이다/것임` — 실측 1건뿐인 꼴 */
 const GEOSIDA = /것(?:이다|임)\.?$/
-/** 리드문 종결 — `~하고자 함.` 한 문장 */
-const LEAD_ENDING = /(?:하고자|하려|고자)\s*함\.?$/
+/** 리드문 종결: `~하고자 함.` 한 문장. 결과·착수 보고는 `~보고드림`·`~보고함` (광진구 보고서 실측: 결과·착수 보고 4건) */
+const LEAD_ENDING = /(?:(?:하고자|하려|고자)\s*함|보고\s*드림|보고\s*함)\.?$/
 
 /**
  * `A가 아니라 B` 대조. B 자리에 구체 명사(제도·장소·절차)가 오면 두 선택지를 가르는
@@ -150,7 +150,7 @@ export function lintMuncheText(text: string): MuncheLintFinding[] {
     if (block.length < 20) return // 짧은 인용은 리드문이 아니다
     if (!LEAD_ENDING.test(block)) {
       add(at, "lead", "warning", "LEAD_ENDING", block,
-        "리드문은 '~하고자 함.' 한 문장", "[수단]하고, [수단]하여 [목적]하고자 함.")
+        "리드문은 '~하고자 함.' 한 문장(결과·착수 보고는 '~보고드림'·'~보고함')", "[수단]하고, [수단]하여 [목적]하고자 함.")
     }
     const sentences = (block.match(/\./g) ?? []).length
     if (block.length > LEAD_MAX || sentences > 1) {

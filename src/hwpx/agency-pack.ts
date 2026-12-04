@@ -20,6 +20,7 @@ import { mapPuaText } from "../shared/pua.js"
 import { MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
 import { parseHwpxDocument } from "./parser.js"
 import { KordocError, precheckZipSize, VERSION } from "../utils.js"
+import { buildWritingProfile, writingGuide, type WritingProfile } from "./writing-profile.js"
 
 /** 역할 하나의 서식 — 비교용 요약 */
 export interface RoleStyle { font: string; pt: number; bold: boolean; align: string; lineSpacing: string }
@@ -290,6 +291,8 @@ export interface PackKindInfo {
   bareSyms: string[]
   /** 제목표가 공고문 머리 상자 — 원고 머리 줄(도입 문장·날짜·발신 명의)이 그 칸에 들어간다 */
   headBox?: boolean
+  /** 견본들의 글쓰기 프로필(구성 순서·분량·끝맺음·머리 꼴·표기·자주 쓰는 말). 수치와 짧은 구만, 원문 문장은 없다 (writing-profile.ts) */
+  writing?: WritingProfile
 }
 
 export interface PackManifest {
@@ -596,6 +599,19 @@ async function applyConsensus(data: Uint8Array, consensus: Map<RoleKey, Consensu
   return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), changed }
 }
 
+/** 견본들 → 글쓰기 프로필. 못 읽는 견본은 뺀다(서식 학습은 이미 그 견본을 읽었다) */
+async function samplesWriting(list: Uint8Array[]): Promise<WritingProfile | undefined> {
+  const docs: { markdown: string; pages?: number }[] = []
+  for (const data of list) {
+    try {
+      const r = await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+      // 쪽 수는 줄 배치 정보가 있을 때만 실제 쪽이다(없으면 구역 수). 원페이퍼 가르기에 쓴다
+      if (r.markdown.trim()) docs.push({ markdown: r.markdown, pages: r.metadata?.pageMode === "layout" ? r.metadata.pageCount : undefined })
+    } catch { /* 건너뜀 */ }
+  }
+  return docs.length ? buildWritingProfile(docs) : undefined
+}
+
 /** 작성 요령 — 에이전트가 이 팩으로 원고를 쓸 때 읽는다 */
 function guideFor(name: string, manifest: PackManifest): string {
   const ROLE_DOC: Partial<Record<RoleKey, string>> = {
@@ -625,6 +641,7 @@ function guideFor(name: string, manifest: PackManifest): string {
     if (syms.length) lines.push(`- \`${syms.join("`·`")}\` 로 시작하는 줄 — 견본의 같은 기호 문단`)
     if (k.missing.length) lines.push("", `견본에 없는 역할(가까운 서식으로 대신): ${k.missing.map(roleName).join(", ")}`)
     lines.push("", "원고 예 (이 꼴 그대로 내용만 바꿔 쓴다):", "", "```markdown", guideExample(k).trimEnd(), "```", "")
+    if (k.writing) lines.push(writingGuide(k.writing), "")
   }
   return lines.join("\n")
 }
@@ -697,6 +714,7 @@ export async function buildAgencyPack(name: string, samples: PackSample[], into?
       agreement: pick.scores.map((s) => Math.round((s / denom) * 100) / 100),
       leftover: scrub!.leftover, images: scrub!.images, bandItem: actual.bandItem, contactInTitle: actual.contactInTitle, bareSyms: actual.bareSyms, headBox: actual.headBox,
     }
+    manifest.kinds[kind].writing = await samplesWriting(list)
     templates.set(kind, scrub!.data)
     for (const data of list) manifest.sources.push({ kind, sha256: createHash("sha256").update(data).digest("hex") })
   }
@@ -746,6 +764,14 @@ export function resolvePackKind(pack: AgencyPack, kind?: string): string {
   return k
 }
 
+/** 팩 종류의 글쓰기 프로필. 4.25.42 전에 만든 팩에는 없다 */
+export function packWriting(pack: AgencyPack, kind?: string): WritingProfile {
+  const k = resolvePackKind(pack, kind)
+  const w = pack.manifest.kinds[k]?.writing
+  if (!w) throw new KordocError(`pack: ${pack.manifest.name} 팩 '${k}' 종류에 글쓰기 프로필이 없습니다. kordoc 4.25.42 이후 판으로 pack build 를 다시 하세요`)
+  return w
+}
+
 /** 팩에서 종류별 견본 */
 export function packTemplate(pack: AgencyPack, kind?: string): Uint8Array {
   return pack.templates.get(resolvePackKind(pack, kind))!
@@ -764,6 +790,11 @@ export function packSummary(m: PackManifest): string {
     if (low.length && k.samples > 2) out.push(`  ⚠ 다른 서식으로 보이는 견본(일치도 50% 미만): ${low.join("·")}번째 — 같은 종류 문서인지 확인`)
     if (k.drift.length) out.push(`  ⚠ 비운 견본이 원 견본과 다르게 읽힘(${k.drift.join(", ")}) — 이 역할은 견본과 다르게 나올 수 있다. 같은 종류 견본을 더 넣어 다시 만들 것`)
     if (k.leftover.length) out.push(`  ⚠ 비운 견본에 남은 글 ${k.leftover.length}개(머리말·꼬리말·고정 칸 글) — 남에게 주기 전에 확인: ${k.leftover.slice(0, 5).join(" / ")}`)
+    if (k.writing) {
+      const w = k.writing
+      out.push(`  글쓰기 프로필: 견본 ${w.samples}건 · □ 순서 ${w.structure.order.join(" → ") || "(견본 □ 없음)"}`)
+      if (w.excluded.length) out.push(`  ⚠ AI 초안 신호가 많아 글쓰기 학습에서 뺀 견본: ${w.excluded.map((x) => `${x.index + 1}번째(${x.signals.join(", ")})`).join(" · ")}`)
+    }
     if (k.images) out.push(`  그림 ${k.images}개(로고·쪽 배경·띠 그림 등, 새 문서에 안 보이는 것도 포함) — 남에게 줄 때 사용 허락 확인`)
   }
   return out.join("\n")
