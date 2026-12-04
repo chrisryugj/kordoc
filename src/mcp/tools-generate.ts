@@ -12,7 +12,7 @@ import { assertWithinRoot } from "../shared/offline.js"
 import { agencyNames, AGENCY_COMMON_NAME } from "../hwpx/agency.js"
 import { packWriting } from "../hwpx/agency-pack.js"
 import { builtinWritingGuide, builtinWritingNames } from "../hwpx/writing-builtin.js"
-import { writingGuide } from "../hwpx/writing-profile.js"
+import { DOC_TYPES, writingGuide } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { loadGenerationImages } from "../shared/generate-images.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -296,7 +296,7 @@ export function registerGenerateTools(server: McpServer): void {
       pack_path: z.string().min(1).optional().describe("기관팩(.kpack) 절대 경로"),
       pack_kind: z.string().optional().describe("pack_path 의 문서 종류(종류가 하나면 생략)"),
       agency: z.string().optional().describe(`내장 글쓰기 프로필 이름: ${builtinWritingNames().join("·")} (별칭 광진구)`),
-      doc_type: z.enum(["원페이퍼", "계획", "검토", "결과", "착수", "기본계획"]).optional().describe("문서 종류: 그 종류 견본이 2건 이상이면 종류별 구성을 보여 준다"),
+      doc_type: z.enum(DOC_TYPES).optional().describe("문서 종류: 그 종류 견본이 2건 이상이면 종류별 구성을 보여 준다"),
     },
     async ({ pack_path, pack_kind, agency, doc_type }) => {
       try {

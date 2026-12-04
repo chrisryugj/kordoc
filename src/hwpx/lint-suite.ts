@@ -11,7 +11,7 @@ import { lintBudgetText } from "./budget-lint.js"
 import { checkTableNumbers, numberBlocksFromIR, numberBlocksFromMarkdown, type NumberReview } from "./number-lint.js"
 import { parseMarkdownToBlocks } from "./md-runs.js"
 import type { GongmunPreset } from "./gongmun.js"
-import { lintWithProfile, type WritingProfile } from "./writing-profile.js"
+import { lintWithProfile, type DocType, type WritingProfile } from "./writing-profile.js"
 
 export interface LintSuiteOptions {
   /** 파싱한 문서 글(원고 전용 규칙 끔) */
@@ -28,6 +28,10 @@ export interface LintSuiteOptions {
   preset?: GongmunPreset
   /** 견본 글쓰기 프로필(기관팩·내장): 구성 순서·분량·끝맺음·표기를 견본과 견준다. 조언용이라 게이트·exit 코드에 넣지 않는다 */
   writing?: WritingProfile
+  /** writing 검수의 문서 종류(원페이퍼·계획 …). 없으면 제목·쪽수·□ 개수로 가른다 */
+  writingDocType?: DocType
+  /** 문서 쪽 수(HWPX 줄 배치 정보가 있을 때). 원페이퍼 가르기 */
+  pages?: number
 }
 
 export interface LintSuiteResult {
@@ -53,7 +57,7 @@ export function runLintSuite(text: string, opts: LintSuiteOptions = {}): LintSui
   const numbers = opts.numbers
     ? checkTableNumbers(opts.irBlocks ? numberBlocksFromIR(opts.irBlocks) : numberBlocksFromMarkdown(parseMarkdownToBlocks(text)))
     : undefined
-  const writing = opts.writing ? lintWithProfile(text, opts.writing) : []
+  const writing = opts.writing ? lintWithProfile(text, opts.writing, { docType: opts.writingDocType, pages: opts.pages }) : []
   const err = (l: { severity: string }[]) => l.filter((f) => f.severity === "error").length
   const errors = err(findings) + err(munche) + err(slop) + err(logic) + err(budget)
   // 게이트는 윤문·구성 지적을 경고까지 막는다 (gongmun-gate.ts 와 같은 기준)

@@ -13,10 +13,12 @@ import type { GongmunLintFinding } from "./gongmun-lint.js"
 
 /** 장·□ 제목의 역할 */
 export type SectionRole =
-  | "근거" | "배경" | "현황" | "개요" | "비교" | "세부계획" | "결과" | "예산" | "일정" | "향후계획" | "행정사항" | "효과" | "문제" | "붙임" | "기타"
+  | "근거" | "배경" | "현황" | "개요" | "비교" | "세부계획" | "결과" | "예산" | "일정" | "향후계획" | "행정사항" | "효과" | "결론" | "문제" | "붙임" | "기타"
 
 /** 문서 종류: 제목 끝말·쪽수로 가른다 */
-export type DocType = "원페이퍼" | "계획" | "검토" | "결과" | "착수" | "기본계획" | "기타"
+export type DocType = "원페이퍼" | "계획" | "검토" | "결과" | "착수" | "기본계획" | "사업별쪽" | "기타"
+/** 사용자가 고를 수 있는 문서 종류 */
+export const DOC_TYPES = ["원페이퍼", "계획", "검토", "결과", "착수", "기본계획", "사업별쪽"] as const
 
 export interface Range { min: number; p10: number; median: number; p90: number; max: number }
 
@@ -52,8 +54,8 @@ export interface WritingProfile {
   endings: { L1: EndingMix; L2: EndingMix }
   /** 요지(리드) 문장 끝말 분포: "하고자 함"·"보고드림"·"보고함"·"기타" */
   lead: Record<string, number>
-  /** ○ 줄 머리 꼴 비율: "항목: 값"·"(소제목) 내용"·두 글자 항목 띄움("기 간:") */
-  heads: { labelValue: number; paren: number; spacedLabel: number }
+  /** ○ 줄 머리 꼴 비율: "항목: 값"·"(소제목) 내용"·두 글자 항목 띄움("기 간:"). parenP90 은 문서별 "(소제목)" 비율의 90% 값(○ 5줄 이상 문서) */
+  heads: { labelValue: number; paren: number; spacedLabel: number; parenP90?: number }
   /** 표기 버릇: 문서 안 쓰임 횟수 합 */
   notation: { yearQuote: Record<string, number>; range: Record<string, number>; eok: Record<string, number> }
   /** 여러 견본에 함께 나온 어절 둘 (숫자·전화·이름 뺌) */
@@ -84,52 +86,85 @@ function body(text: string): string {
   return text.replace(/^[□■○●ㅇ◦❍\-–·ㆍ•▪▸※*\d.)]+[\s　]*/u, "").trim()
 }
 
+/** 본문 끝 표시("… 1부. 끝." · "끝.") */
+const END_MARK = /끝\.?\s*$/
+
+/** 본문 줄. "끝." 뒤(붙임 서식·참고로 실은 보도자료 원문)는 재지 않는다 */
 function docLines(markdown: string): DocLine[] {
   const out: DocLine[] = []
-  markdown.split(/\r?\n/).forEach((raw, i) => {
-    if (NON_TEXT.test(raw.trim())) return
+  const raws = markdown.split(/\r?\n/)
+  for (let i = 0; i < raws.length; i++) {
+    const raw = raws[i]
+    if (NON_TEXT.test(raw.trim())) continue
     const t = plainLine(raw)
-    if (!t) return
+    if (!t) continue
     const r = lineRole(t)
     const role = r === "L0" || r === "L1" || r === "L2" || r === "L3" || r === "ref" ? r : "other"
     out.push({ role, text: t, line: i + 1 })
-  })
+    if (END_MARK.test(t) && /(?:^|[\s.])끝\.\s*$/.test(t)) break
+  }
   return out
 }
 
 // ─── 분류 ───────────────────────────────────────────────
 
+/** 앞에서부터 처음 맞는 규칙. 순서가 뜻이다("필요성 및 산출근거"는 배경, "비용 산출 근거"는 예산, "관련 법령"은 근거) */
 const SECTION_RULES: [SectionRole, RegExp][] = [
   ["붙임", /^붙\s*임|^참\s*고(?:\s*자료)?$|용어\s*풀이/],
-  ["근거", /근\s*거/],
-  ["예산", /예\s*산|소요\s*재원|사업비|산출/],
-  ["행정사항", /행정\s*사항|협조\s*사항|협조\s*요청|부서별\s*역할/],
-  ["향후계획", /향후|추진\s*일정|일\s*정|로드맵|후속/],
+  ["결론", /^결\s*론/],
+  ["배경", /^필요성/],
+  ["예산", /산출\s*근거|예\s*산|소요\s*재원|사업비|산출|비\s*용/],
+  ["근거", /근\s*거|법\s*령|법적|관련\s*규정/],
+  ["행정사항", /행정\s*사항|협조\s*사항|협조\s*요청|부서별\s*역할|하실\s*일|할\s*일|역할\s*분담/],
+  ["향후계획", /향후|추진\s*일정|일\s*정|로드맵|후속|중점\s*관리|관리\s*사항/],
   ["효과", /효\s*과|기대/],
   ["결과", /결\s*과|실\s*적|성\s*과/],
-  ["비교", /비\s*교|방식|대안|방안\s*검토/],
-  ["문제", /문제|개선\s*(?:필요|사항)|애로/],
+  ["비교", /비\s*교|방식|대안|방안\s*검토|비싼|저렴|대비/],
+  ["문제", /문제|현\s*안|개선\s*(?:필요|사항)|애로/],
   ["배경", /배\s*경|필요성|목\s*적|취\s*지/],
-  ["현황", /현\s*황|실\s*태|동향/],
-  ["개요", /개\s*요/],
-  ["세부계획", /계\s*획|내\s*용|방\s*향|과\s*제|운영|추진|전략|방안|구성/],
+  ["현황", /현\s*황|실\s*태|동향|사\s*례/],
+  ["개요", /개\s*요|구\s*분/],
+  ["세부계획", /계\s*획|내\s*용|방\s*향|과\s*제|운영|추진|전략|방안|구성|진\s*행|순\s*서|\(안\)$/],
 ]
 
-/** □ 제목 → 역할 */
+/** "항목: 값" □ 의 항목이 개요 항목(기간·대상·일시·장소·방법·내용·규모·구분)이면 개요 */
+const OVERVIEW_LABEL = /기\s*간|대\s*상|일\s*시|장\s*소|방\s*법|내\s*용|규\s*모|구\s*분|인\s*원|참\s*석/
+
+/** □ 제목 → 역할. "항목: 값" 꼴이면 쌍점 앞 항목으로만 가른다(값 안의 "향후"·"추진"에 끌려가지 않게) */
 export function sectionRole(title: string): SectionRole {
-  const t = title.replace(/[\s　]+/g, " ").trim()
+  let t = title.replace(/[\s　]+/g, " ").trim()
+  const label = /^([^:：]{1,24})[:：]/.exec(t)?.[1]
+  if (label) {
+    if (/^결\s*론/.test(label)) return "결론"
+    if (OVERVIEW_LABEL.test(label)) return "개요"
+    t = label
+  }
   for (const [role, re] of SECTION_RULES) if (re.test(t)) return role
   return "기타"
 }
 
-/** 제목·쪽수 → 문서 종류 */
-export function docType(title: string, pages?: number): DocType {
+/** 일정·할 일 표 줄이 □ 로 읽힌 것: 날짜·시기(월중·상반기·까지)나 부서명(○○과·소관부서)으로 끝나는 두 어절 이상 줄 */
+export function isScheduleItem(text: string): boolean {
+  const t = text.replace(/[.。\s]+$/, "").trim()
+  const words = t.split(/[\s　]+/)
+  if (words.length < 2) return false
+  if (/(?:\d{4}\s*[.년]?\s*(?:\d{1,2}\s*[.월]?\s*(?:\d{1,2}\s*\.?)?)?(?:\([월화수목금토일]\))?|월\s*중|상반기|하반기|분기|연중|까지|중순|월말|월초)$/.test(t)) return true
+  const last = words[words.length - 1]
+  return /^[가-힣○]{1,10}과$/.test(last) && !/^(?:효과|결과|성과|교과|사과|역효과|기대효과)$/.test(last) || /^(?:소관\s*부서|각\s*부서|부서|전\s*부서)$/.test(last)
+}
+
+/**
+ * 제목·쪽수 → 문서 종류. 쪽수를 모르면(원고 .md, 줄 배치 정보 없는 HWPX) □ 4개 이하인 짧은 계획·기타 문서를 원페이퍼로 본다
+ */
+export function docType(title: string, pages?: number, l0?: number): DocType {
   const t = title.replace(/[\s　]+/g, "")
   if (/기본계획|종합계획|중장기/.test(t)) return "기본계획"
   if (/착수/.test(t)) return "착수"
+  if (/예산편성/.test(t)) return pages === 1 ? "원페이퍼" : "계획"
   if (/결과/.test(t)) return "결과"
   if (/검토|방향$/.test(t)) return "검토"
   if (pages === 1) return "원페이퍼"
+  if (pages === undefined && l0 !== undefined && l0 > 0 && l0 <= 4) return "원페이퍼"
   if (/계획|방침/.test(t)) return "계획"
   return "기타"
 }
@@ -148,11 +183,13 @@ export function endingKind(text: string): keyof Omit<EndingMix, "lines"> {
 }
 
 const LABEL_VALUE = /^[가-힣][가-힣 ]{0,8}[\s　]*[:：]/
-const PAREN_HEAD = /^\([^()]{1,15}\)[\s　]*\S/
+const PAREN_HEAD = /^[(（【\[][^()（）【】\[\]]{1,20}[)）】\]][\s　]*\S/
 const SPACED_LABEL = /^[가-힣](?: {1,4}[가-힣]){1,3}[\s　]*[:：]/
 
 /** AI 초안 신호 낱말: 사람이 쓴 보고서에서 드문 것 */
-export const AI_WORDS = ["판정", "소결", "리스크", "As-Is", "To-Be", "환각 차단", "온톨로지", "근거 그래프"]
+export const AI_WORDS = ["판정", "소결", "리스크", "As-Is", "To-Be", "환각 차단", "온톨로지", "근거 그래프", "자기교정"]
+/** 통계·평가 지표 용어(β 계수·F1 점수): 행정 보고서 사람 글에는 드물고 AI 초안에 나온다 */
+const STAT_JARGON = /β\s*[=+−-]?\s*[+−-]?\d|(?<![A-Za-z])F1(?![A-Za-z0-9])|자기\s*교정/
 
 /** 요지 문장 끝말 */
 function leadKind(s: string): string {
@@ -194,6 +231,8 @@ export interface DocMeasure {
   type: DocType
   /** □ 제목 역할 순서 */
   sections: SectionRole[]
+  /** 사업별 쪽 모음(근거·개요로 시작해 예산으로 끝나는 묶음이 3번 이상)이면 묶음마다의 □ 역할 순서 */
+  units?: SectionRole[][]
   l0: number
   l1PerL0: number[]
   l2PerL1: number[]
@@ -210,7 +249,7 @@ export interface DocMeasure {
 const emptyMix = (): EndingMix => ({ noun: 0, num: 0, ham: 0, da: 0, other: 0, lines: 0 })
 
 /** 파싱 마크다운(또는 원고) 하나를 잰다. title·pages 를 모르면 첫 글 줄·undefined */
-export function measureDocument(markdown: string, meta: { title?: string; pages?: number } = {}): DocMeasure {
+export function measureDocument(markdown: string, meta: { title?: string; pages?: number; type?: DocType } = {}): DocMeasure {
   const lines = docLines(markdown)
   const firstL0 = lines.findIndex((l) => l.role === "L0")
   const head = lines.slice(0, firstL0 < 0 ? Math.min(lines.length, 6) : firstL0)
@@ -219,9 +258,23 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
   const sections: SectionRole[] = [], l1PerL0: number[] = [], l2PerL1: number[] = []
   const endings = { L1: emptyMix(), L2: emptyMix() }
   const heads = { l1: 0, labelValue: 0, paren: 0, spacedLabel: 0 }
+  let parenL2 = 0, l2 = 0, prevSchedule = false
   for (const l of lines) {
-    if (l.role === "L0") { sections.push(sectionRole(body(l.text))); l1PerL0.push(0) }
-    else if (l.role === "L1") {
+    if (l.role === "L0") {
+      // 일정·할 일 표 줄이 □ 로 잇따라 읽히면 향후계획 □ 하나와 그 항목들
+      const sched = isScheduleItem(body(l.text))
+      if (sched && prevSchedule) {
+        l1PerL0[l1PerL0.length - 1]++
+        l2PerL1.push(0)
+        continue
+      }
+      prevSchedule = sched
+      sections.push(sched ? "향후계획" : sectionRole(body(l.text)))
+      l1PerL0.push(0)
+      continue
+    }
+    if (l.role === "L1" || l.role === "L2") prevSchedule = false
+    if (l.role === "L1") {
       if (l1PerL0.length) l1PerL0[l1PerL0.length - 1]++
       l2PerL1.push(0)
       const b = body(l.text)
@@ -229,7 +282,11 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
       if (LABEL_VALUE.test(b)) heads.labelValue++
       if (PAREN_HEAD.test(b)) heads.paren++
       if (SPACED_LABEL.test(b)) heads.spacedLabel++
-    } else if (l.role === "L2" && l2PerL1.length) l2PerL1[l2PerL1.length - 1]++
+    } else if (l.role === "L2") {
+      if (l2PerL1.length) l2PerL1[l2PerL1.length - 1]++
+      l2++
+      if (PAREN_HEAD.test(body(l.text))) parenL2++
+    }
     if (l.role === "L1" || l.role === "L2") {
       const mix = endings[l.role]
       mix[endingKind(l.text)]++
@@ -247,7 +304,9 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
   for (const w of AI_WORDS) if (all.includes(w)) aiSignals.push(w)
   if (notation.range["∼"] >= 3) aiSignals.push("물결표 ∼")
   if (notation.eok["억 원"] > 0) aiSignals.push("억 원 띄움")
-  if (heads.l1 >= 6 && heads.paren / heads.l1 > 0.5) aiSignals.push("(소제목) 머리 과다")
+  // (소제목) 머리는 ○·- 줄을 함께 센다: 초안마다 소제목 단계가 다르다
+  if (heads.l1 + l2 >= 6 && (heads.paren + parenL2) / (heads.l1 + l2) > 0.5) aiSignals.push("(소제목) 머리 과다")
+  if (STAT_JARGON.test(all)) aiSignals.push("통계·평가 용어")
   const bigrams = new Set<string>()
   for (const l of lines) {
     if (l.role === "other" && l !== leadLine) continue
@@ -256,10 +315,30 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
     const ok = (w: string) => /^[가-힣]{2,8}$/.test(w) && !/[의을를에은는와과로도이가]$/.test(w)
     for (let i = 0; i + 1 < words.length; i++) if (ok(words[i]) && ok(words[i + 1])) bigrams.add(`${words[i]} ${words[i + 1]}`)
   }
+  const units = businessUnits(sections)
   return {
-    title, type: docType(title, meta.pages), sections, l0: sections.length, l1PerL0, l2PerL1, endings,
+    title, type: units ? "사업별쪽" : meta.type ?? docType(title, meta.pages, sections.length), sections, ...(units ? { units } : {}),
+    l0: sections.length, l1PerL0, l2PerL1, endings,
     lead: leadLine ? leadKind(leadLine.text) : null, heads, notation, aiSignals, bigrams, lines,
   }
+}
+
+/**
+ * 사업별 쪽 모음(업무계획·추진방안): 사업마다 "추진근거 → 사업개요 → 추진계획 → 소요예산"이 되풀이된다. 근거(없으면 개요)로 시작하는
+ * 묶음이 3번 이상이고 예산 □ 도 3번 이상이면 묶음으로 나눈다. 한 문서로 재면 □ 가 백 개를 넘고 순서가 엉킨다
+ */
+function businessUnits(sections: SectionRole[]): SectionRole[][] | undefined {
+  const n = (r: SectionRole) => sections.filter((x) => x === r).length
+  if (n("예산") < 3) return undefined
+  const start: SectionRole | null = n("근거") >= 3 ? "근거" : n("개요") >= 3 ? "개요" : null
+  if (!start) return undefined
+  const units: SectionRole[][] = []
+  for (const r of sections) {
+    if (r === start || !units.length) units.push([])
+    units[units.length - 1].push(r)
+  }
+  const real = units.filter((u) => u[0] === start)
+  return real.length >= 3 ? real : undefined
 }
 
 // ─── 견본 묶어 프로필 만들기 ──────────────────────────────
@@ -273,7 +352,7 @@ function range(values: number[]): Range {
 
 const round = (x: number) => Math.round(x * 100) / 100
 
-function structure(docs: DocMeasure[]): StructureProfile {
+function structure(docs: { sections: SectionRole[] }[]): StructureProfile {
   const roles = new Map<SectionRole, { docs: number; pos: number[] }>()
   const first: Partial<Record<SectionRole, number>> = {}, last: Partial<Record<SectionRole, number>> = {}
   const withSections = docs.filter((d) => d.sections.length)
@@ -320,7 +399,9 @@ export function buildWritingProfile(samples: { markdown: string; title?: string;
   const types: Partial<Record<DocType, number>> = {}
   for (const d of docs) types[d.type] = (types[d.type] ?? 0) + 1
   const byType: Partial<Record<DocType, StructureProfile>> = {}
-  for (const [t, n] of Object.entries(types) as [DocType, number][]) if (n >= 2) byType[t] = structure(docs.filter((d) => d.type === t))
+  // 사업별 쪽 모음은 묶음 하나를 견본 하나로 센다
+  const shapes = (list: DocMeasure[]) => list.flatMap((d) => (d.units ? d.units.map((u) => ({ sections: u })) : [{ sections: d.sections }]))
+  for (const [t, n] of Object.entries(types) as [DocType, number][]) if (n >= 2 || t === "사업별쪽") byType[t] = structure(shapes(docs.filter((d) => d.type === t)))
   const lead: Record<string, number> = {}
   const leads = docs.map((d) => d.lead).filter((x): x is string => !!x)
   for (const k of leads) lead[k] = (lead[k] ?? 0) + 1
@@ -331,22 +412,23 @@ export function buildWritingProfile(samples: { markdown: string; title?: string;
     for (const d of docs) for (const [k, v] of Object.entries(pick(d))) out[k] = (out[k] ?? 0) + v
     return out
   }
-  // 자주 쓰는 말: 견본 30% 이상(최소 2건)에 함께 나온 어절 둘. 이름·고유명은 여러 문서에 겹치지 않아 걸러진다
+  // 자주 쓰는 말: 견본 3건 이상(견본 6건 미만이면 2건)에 함께 나온 어절 둘, 많이 나온 순 30개. 이름·고유명은 여러 문서에 겹치지 않아 걸러진다
   const df = new Map<string, number>()
   for (const d of docs) for (const b of d.bigrams) df.set(b, (df.get(b) ?? 0) + 1)
-  const minDf = Math.max(2, Math.ceil(docs.length * 0.3))
+  const minDf = docs.length >= 6 ? 3 : 2
+  const parenDocs = docs.filter((d) => d.heads.l1 >= 5).map((d) => d.heads.paren / d.heads.l1)
   const phrases = [...df].filter(([, n]) => n >= minDf).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 30).map(([p]) => p)
   return {
     version: 1,
     samples: docs.length,
     excluded,
     types,
-    structure: structure(docs),
+    structure: structure(shapes(docs)),
     byType,
-    counts: { L0: range(docs.map((d) => d.l0).filter((n) => n > 0)), L1PerL0: range(docs.flatMap((d) => d.l1PerL0)), L2PerL1: range(docs.flatMap((d) => d.l2PerL1)) },
+    counts: { L0: range(shapes(docs).map((d) => d.sections.length).filter((n) => n > 0)), L1PerL0: range(docs.flatMap((d) => d.l1PerL0)), L2PerL1: range(docs.flatMap((d) => d.l2PerL1)) },
     endings: { L1: mixShare(docs.map((d) => d.endings.L1)), L2: mixShare(docs.map((d) => d.endings.L2)) },
     lead,
-    heads: { labelValue: round(h.labelValue / (h.l1 || 1)), paren: round(h.paren / (h.l1 || 1)), spacedLabel: round(h.spacedLabel / (h.l1 || 1)) },
+    heads: { labelValue: round(h.labelValue / (h.l1 || 1)), paren: round(h.paren / (h.l1 || 1)), spacedLabel: round(h.spacedLabel / (h.l1 || 1)), ...(parenDocs.length ? { parenP90: round(range(parenDocs).p90) } : {}) },
     notation: { yearQuote: sumRec((d) => d.notation.yearQuote), range: sumRec((d) => d.notation.range), eok: sumRec((d) => d.notation.eok) },
     phrases,
     aiWordsAbsent: AI_WORDS.filter((w) => !docs.some((d) => d.lines.some((l) => l.text.includes(w)))),
@@ -357,49 +439,65 @@ export function buildWritingProfile(samples: { markdown: string; title?: string;
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 
-/** 표기 갈래 중 견본이 쓰는 쪽(80% 이상)이 있으면 그것 */
-function dominant(rec: Record<string, number>): string | null {
+/** 표기 갈래 중 견본이 쓰는 쪽(기본 80% 이상)이 있으면 그것 */
+function dominant(rec: Record<string, number>, share = 0.8): string | null {
   const total = Object.values(rec).reduce((a, b) => a + b, 0)
   if (total < 3) return null
   const top = Object.entries(rec).sort((a, b) => b[1] - a[1])[0]
-  return top && top[1] / total >= 0.8 ? top[0] : null
+  return top && top[1] / total >= share ? top[0] : null
 }
 
 /**
  * 원고를 견본 프로필과 견준다: 견본 범위를 벗어난 곳을 경고로. 원고는 마크다운(□·ㅇ·- 줄). 문서 종류는 첫 `# 제목` 으로 가르고,
  * 그 종류 견본이 2건 이상이면 종류별 구성과, 아니면 전체 구성과 견준다
  */
-export function lintWithProfile(markdown: string, p: WritingProfile): GongmunLintFinding[] {
+export function lintWithProfile(markdown: string, p: WritingProfile, opts: { docType?: DocType; pages?: number } = {}): GongmunLintFinding[] {
   const out: GongmunLintFinding[] = []
   const add = (line: number, rule: string, match: string, message: string, suggest?: string) =>
     out.push({ line, rule, severity: "warning", match: match.slice(0, 60), message, ...(suggest ? { suggest } : {}) })
   const title = /^#\s+(.+)$/m.exec(markdown)?.[1]
-  const m = measureDocument(markdown, title ? { title } : {})
-  const st = p.byType[m.type] ?? p.structure
-  const where = p.byType[m.type] ? `견본 '${m.type}' ${st.docs}건` : `견본 ${st.docs}건`
+  const m = measureDocument(markdown, { ...(title ? { title } : {}), pages: opts.pages, type: opts.docType })
   const l0Lines = m.lines.filter((l) => l.role === "L0")
-  // 구성: 흔한 절이 빠짐, 순서가 견본과 거꾸로, 첫·끝 절
-  if (m.sections.length) {
-    for (const s of st.sections) {
-      if (s.share >= 0.7 && s.role !== "기타" && s.role !== "붙임" && !m.sections.includes(s.role)) {
-        add(1, "WP_SECTION_MISSING", s.role, `${where} 중 ${pct(s.share)}에 있는 '${s.role}' □ 가 없음`, `견본 순서: ${st.order.join(" → ")}`)
+  // 구성: 흔한 절이 빠짐(그 종류 견본 5건 이상·출현 80% 이상), 순서가 견본과 거꾸로, 첫·끝 절.
+  // 사업별 쪽 모음은 묶음마다 사업별 쪽 견본과 견주고, 그 견본이 없으면 구성은 보지 않는다
+  const checkShape = (sections: SectionRole[], lines: DocLine[], st: StructureProfile, where: string) => {
+    if (!sections.length) return
+    if (st.docs >= 5) {
+      for (const s of st.sections) {
+        if (s.share >= 0.8 && s.role !== "기타" && s.role !== "붙임" && !sections.includes(s.role)) {
+          add(lines[0]?.line ?? 1, "WP_SECTION_MISSING", s.role, `${where} 중 ${pct(s.share)}에 있는 '${s.role}' □ 가 없음`, `견본 순서: ${st.order.join(" → ")}`)
+        }
       }
     }
-    const pos = new Map(st.sections.map((s) => [s.role, s.pos]))
-    for (let i = 0; i + 1 < m.sections.length; i++) {
-      const a = m.sections[i], b = m.sections[i + 1]
-      const pa = pos.get(a), pb = pos.get(b)
-      if (pa !== undefined && pb !== undefined && a !== b && pa - pb > 0.3) {
-        add(l0Lines[i + 1]?.line ?? 1, "WP_SECTION_ORDER", `${a} → ${b}`, `'${b}' □ 가 '${a}' □ 뒤에 옴: ${where}에서는 보통 '${b}' □ 가 앞`, `견본 순서: ${st.order.join(" → ")}`)
+    // 순서는 역할마다 처음 나온 자리로 본다: 긴 문서는 같은 역할 □ 가 여러 번 나와 짝마다 세면 경고가 쏟아진다
+    const stat = new Map(st.sections.map((s) => [s.role, s]))
+    const firsts: { role: SectionRole; i: number }[] = []
+    sections.forEach((r, i) => { if (!firsts.some((x) => x.role === r)) firsts.push({ role: r, i }) })
+    for (let k = 0; k + 1 < firsts.length; k++) {
+      const a = stat.get(firsts[k].role), b = stat.get(firsts[k + 1].role)
+      if (a && b && a.share >= 0.3 && b.share >= 0.3 && a.pos - b.pos > 0.4) {
+        add(lines[firsts[k + 1].i]?.line ?? 1, "WP_SECTION_ORDER", `${a.role} → ${b.role}`, `'${b.role}' □ 가 '${a.role}' □ 뒤에 옴: ${where}에서는 보통 '${b.role}' □ 가 앞`, `견본 순서: ${st.order.join(" → ")}`)
       }
     }
-    if (st.docs >= 3 && !st.first[m.sections[0]]) add(l0Lines[0]?.line ?? 1, "WP_SECTION_FIRST", m.sections[0], `첫 □ 가 '${m.sections[0]}': ${where}의 첫 □ 는 ${Object.keys(st.first).join("·")}`)
-    const z = m.sections[m.sections.length - 1]
-    if (st.docs >= 3 && !st.last[z]) add(l0Lines[l0Lines.length - 1]?.line ?? 1, "WP_SECTION_LAST", z, `마지막 □ 가 '${z}': ${where}의 마지막 □ 는 ${Object.keys(st.last).join("·")}`)
+    const f = sections[0], z = sections[sections.length - 1]
+    if (st.docs >= 3 && f !== "기타" && !st.first[f]) add(lines[0]?.line ?? 1, "WP_SECTION_FIRST", f, `첫 □ 가 '${f}': ${where}의 첫 □ 는 ${Object.keys(st.first).join("·")}`)
+    if (st.docs >= 3 && z !== "기타" && z !== "붙임" && !st.last[z]) add(lines[lines.length - 1]?.line ?? 1, "WP_SECTION_LAST", z, `마지막 □ 가 '${z}': ${where}의 마지막 □ 는 ${Object.keys(st.last).join("·")}`)
   }
+  const whereOf = (t: DocType) => (p.byType[t] ? `견본 '${t}' ${p.byType[t]!.docs}건` : `견본 ${p.structure.docs}건`)
+  if (m.units) {
+    const st = p.byType["사업별쪽"]
+    if (st) {
+      let at = 0
+      for (const u of m.units) {
+        const from = m.sections.indexOf(u[0], at)
+        checkShape(u, l0Lines.slice(from, from + u.length), st, whereOf("사업별쪽"))
+        at = from + u.length
+      }
+    }
+  } else checkShape(m.sections, l0Lines, p.byType[m.type] ?? p.structure, whereOf(m.type))
   // 분량
   const c = p.counts
-  if (p.samples >= 3 && m.l0 && (m.l0 < c.L0.min || m.l0 > c.L0.max)) add(l0Lines[0]?.line ?? 1, "WP_L0_COUNT", `□ ${m.l0}개`, `□ ${m.l0}개: 견본은 ${c.L0.min}~${c.L0.max}개`)
+  if (p.samples >= 3 && !m.units && m.l0 && (m.l0 < c.L0.min || m.l0 > c.L0.max)) add(l0Lines[0]?.line ?? 1, "WP_L0_COUNT", `□ ${m.l0}개`, `□ ${m.l0}개: 견본은 ${c.L0.min}~${c.L0.max}개`)
   m.l1PerL0.forEach((n, i) => {
     if (p.samples >= 3 && n > c.L1PerL0.max) add(l0Lines[i]?.line ?? 1, "WP_L1_PER_L0", `○ ${n}개`, `이 □ 아래 ○ ${n}개: 견본은 □ 하나에 ○ ${c.L1PerL0.p10}~${c.L1PerL0.p90}개(최대 ${c.L1PerL0.max})`, "○ 를 묶거나 □ 를 나눔")
   })
@@ -419,7 +517,9 @@ export function lintWithProfile(markdown: string, p: WritingProfile): GongmunLin
   // 머리 꼴: (소제목) 남발
   if (m.heads.l1 >= 6) {
     const paren = m.heads.paren / m.heads.l1
-    if (paren > Math.max(0.3, p.heads.paren * 2)) add(1, "WP_PAREN_HEAD", `(소제목) ${pct(paren)}`, `○ 줄 ${pct(paren)}가 '(소제목) 내용' 머리: 견본은 ${pct(p.heads.paren)}`, "이유·근거를 나열할 때만 쓰고 나머지는 바로 내용으로")
+    // 견본 평균이 아니라 문서별 비율의 90% 값과 견준다: 이유를 나열하는 원페이퍼는 사람 글도 20~40%
+    const limit = Math.max(0.3, (p.heads.parenP90 ?? p.heads.paren * 2) + 0.1)
+    if (paren > limit) add(1, "WP_PAREN_HEAD", `(소제목) ${pct(paren)}`, `○ 줄 ${pct(paren)}가 '(소제목) 내용' 머리: 견본은 문서 90%가 ${pct(p.heads.parenP90 ?? p.heads.paren)} 이하`, "이유·근거를 나열할 때만 쓰고 나머지는 바로 내용으로")
   }
   // 표기 버릇
   const lineOf = (re: RegExp) => m.lines.find((l) => re.test(l.text))?.line ?? 1
@@ -427,7 +527,8 @@ export function lintWithProfile(markdown: string, p: WritingProfile): GongmunLin
   if (range === "~" && m.notation.range["∼"]) add(lineOf(/∼/), "WP_NOTATION_RANGE", "∼", "범위 기호 '∼': 견본은 '~'", "~")
   const eok = dominant(p.notation.eok)
   if (eok === "억원" && m.notation.eok["억 원"]) add(lineOf(/억 원/), "WP_NOTATION_EOK", "억 원", "'억 원' 띄움: 견본은 '억원' 붙여 씀", "억원")
-  const yq = dominant(p.notation.yearQuote)
+  // 연도 약칭 따옴표는 기관 안에서도 문서마다 갈린다(문서 안에서만 한 가지): 견본이 95% 넘게 한쪽일 때만
+  const yq = dominant(p.notation.yearQuote, 0.95)
   for (const q of ["’", "'"]) if (yq && yq !== q && m.notation.yearQuote[q]) add(lineOf(new RegExp(`${q}\\d{2}`)), "WP_NOTATION_YEAR", `${q}26`, `연도 약칭 따옴표 '${q}': 견본은 '${yq}'`, yq)
   // AI 초안 신호 낱말: 견본에 없는 것만
   for (const w of p.aiWordsAbsent) {

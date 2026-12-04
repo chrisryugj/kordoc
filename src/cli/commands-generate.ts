@@ -7,7 +7,7 @@ import { runLintSuite } from "../hwpx/lint-suite.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
 import { packWriting } from "../hwpx/agency-pack.js"
 import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
-import type { WritingProfile } from "../hwpx/writing-profile.js"
+import { DOC_TYPES, type DocType, type WritingProfile } from "../hwpx/writing-profile.js"
 import { extractLevelStyles } from "../hwpx/level-styles.js"
 import { detectFormat, markdownToHwpx, hwpxToHwp, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, hwpxToProfile, PRESET_ALIAS, unknownFontWarnings, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, usesGaejosikMunche, slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding } from "../index.js"
 import { parseFormatProfileJson } from "../hwpx/profile-io.js"
@@ -483,6 +483,7 @@ export function registerGenerateCommands(program: Command): void {
     .option("--pack <kpack>", "기관팩 견본과 견주기: 구성 순서·빠진 절·□·ㅇ 개수·끝맺음·(소제목) 비율·표기 (exit 코드에는 영향 없음)")
     .option("--pack-kind <kind>", "--pack 의 문서 종류 (기본: 종류가 하나면 그것)")
     .option("--writing <name>", "내장 글쓰기 프로필과 견주기 (예: 광진구). --pack 과 같은 검수")
+    .option("--doc-type <type>", "--pack·--writing 견주기의 문서 종류: 원페이퍼·계획·검토·결과·착수·기본계획·사업별쪽 (없으면 제목·쪽수·□ 개수로 가름)")
     .action(async (file: string, opts) => {
       try {
         const raw = file === "-" ? readFileSync(0) : readFileSync(resolve(file))
@@ -492,6 +493,7 @@ export function registerGenerateCommands(program: Command): void {
         const kind = detectFormat(ab)
         let text: string
         let irBlocks: Parameters<typeof numberBlocksFromIR>[0] | undefined
+        let pages: number | undefined
         if (kind === "unknown") text = raw.toString("utf-8")
         else {
           const { parse } = await import("../index.js")
@@ -502,6 +504,8 @@ export function registerGenerateCommands(program: Command): void {
           }
           text = parsed.markdown
           irBlocks = parsed.blocks
+          // 쪽 수는 실제 쪽일 때만(HWPX 줄 배치 정보·PDF). 원페이퍼 가르기
+          if (parsed.metadata?.pageMode !== "section") pages = parsed.metadata?.pageCount
         }
         // 문체 검수는 옵트인 — 축이 다르고(표기법 vs 종결·수사), 개조식이 아닌 원고에는
         // 적용하면 안 되기 때문에 기본 동작은 종전 그대로 둔다 (판정은 MCP lint_document 와 같은 runLintSuite)
@@ -525,8 +529,12 @@ export function registerGenerateCommands(program: Command): void {
           }
           writing = b.profile
         }
+        if (opts.docType !== undefined && !(DOC_TYPES as readonly string[]).includes(String(opts.docType))) {
+          process.stderr.write(`[kordoc] 알 수 없는 문서 종류: ${opts.docType} (${DOC_TYPES.join("·")})\n`)
+          process.exit(1)
+        }
         const suite = runLintSuite(text, {
-          parsed: kind !== "unknown", irBlocks, preset, writing,
+          parsed: kind !== "unknown", irBlocks, preset, writing, writingDocType: opts.docType as DocType | undefined, pages,
           munche: opts.munche, numbers: opts.numbers, budget: opts.budget, slop: opts.slop, logic: opts.logic, gate: opts.gate,
         })
         const { findings, numbers } = suite

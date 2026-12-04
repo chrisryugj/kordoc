@@ -7,7 +7,7 @@ import { runLintSuite } from "../hwpx/lint-suite.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
 import { loadAgencyPack, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
-import type { WritingProfile } from "../hwpx/writing-profile.js"
+import { DOC_TYPES, type WritingProfile } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { MAX_FILE_SIZE, ALLOWED_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
 
@@ -42,8 +42,9 @@ export function registerLintTools(server: McpServer): void {
       pack_path: z.string().min(1).optional().describe("기관팩(.kpack) 절대 경로: 그 팩 견본의 글쓰기 프로필과 견준다(구성 순서·빠진 절·□·ㅇ 개수·끝맺음·(소제목) 비율·표기·견본에 없는 AI 투 낱말). 결과 writing 목록, 조언용(게이트 밖)"),
       pack_kind: z.string().optional().describe("pack_path 의 문서 종류(종류가 하나면 생략)"),
       writing: z.string().optional().describe("내장 글쓰기 프로필 이름(예: 광진구). pack_path 대신 쓴다"),
+      doc_type: z.enum(DOC_TYPES).optional().describe("pack_path·writing 견주기의 문서 종류. 없으면 제목·쪽수·□ 개수로 가른다(□ 4개 이하 짧은 원고는 원페이퍼)"),
     },
-    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset, pack_path, pack_kind, writing }) => {
+    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset, pack_path, pack_kind, writing, doc_type }) => {
       try {
         if ([text, file_path, blocks].filter((v) => v !== undefined).length !== 1) throw new KordocError("text·file_path·blocks 중 정확히 하나를 주세요")
         // 자기 키만 — "constructor"·"__proto__" 같은 프로토타입 키가 프리셋으로 통과하지 않게
@@ -60,12 +61,13 @@ export function registerLintTools(server: McpServer): void {
         }
         if (blocks !== undefined) {
           if (blocks.reduce((n, b) => n + b.text.length, 0) > MAX_TEXT_CHARS) throw new KordocError(`블록 글 합이 ${MAX_TEXT_CHARS.toLocaleString()}자를 넘습니다 — 나눠서 검수하세요`)
-          const r = lintBlocks(blocks, { preset: resolvedPreset, munche, slop, logic, numbers, budget, gate, writing: profile })
+          const r = lintBlocks(blocks, { preset: resolvedPreset, munche, slop, logic, numbers, budget, gate, writing: profile, writingDocType: doc_type })
           const truncated = r.findings.length > MAX_LIST
           return { content: [{ type: "text", text: capResponseText(JSON.stringify({ summary: r.summary, ...(truncated ? { truncated } : {}), findings: r.findings.slice(0, MAX_LIST), ...(r.numbers ? { numbers: { ...r.numbers, review: r.numbers.review.slice(0, MAX_LIST) } } : {}) })) }] }
         }
         let body = text ?? ""
         let irBlocks
+        let pages: number | undefined
         if (file_path !== undefined) {
           const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, ALLOWED_EXTENSIONS)
           const { parse } = await import("../index.js")
@@ -73,12 +75,13 @@ export function registerLintTools(server: McpServer): void {
           if (!parsed.success) throw new KordocError(`문서를 읽지 못했습니다 — ${parsed.error}`)
           body = parsed.markdown
           irBlocks = parsed.blocks
+          if (parsed.metadata?.pageMode !== "section") pages = parsed.metadata?.pageCount
           // 파일은 500MB 까지 받지만 검수할 글은 붙여 넣기와 같은 상한 — 정규식 검수 시간·응답 크기를 묶는다
           if (body.length > MAX_TEXT_CHARS) throw new KordocError(`문서 글이 ${MAX_TEXT_CHARS.toLocaleString()}자를 넘습니다 — 나눠서 검수하세요`)
         }
         const result = runLintSuite(body, {
           parsed: file_path !== undefined, irBlocks, preset: resolvedPreset,
-          munche, slop, logic, numbers, budget, gate, writing: profile,
+          munche, slop, logic, numbers, budget, gate, writing: profile, writingDocType: doc_type, pages,
         })
         // 요약을 맨 앞에, 들여쓰기 없이 — 응답 상한에 걸려 잘려도 summary 는 남는다. 목록마다 상한 — JSON 을 다 만든 뒤 자르면 메모리가 먼저 부푼다. 잘랐으면 truncated 로 알린다
         let truncated = false

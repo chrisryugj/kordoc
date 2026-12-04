@@ -434,6 +434,13 @@ const PHONE_RE = /(☎[\s　]*)?\(?\d{2,4}\)?(?:[\s　]?[-)][\s　]?\d{3,4}){1,2
 
 const scrubText = (t: string) => t.replace(ROLE_LABEL_RE, (_m, label: string) => `${label}○○○`).replace(PHONE_RE, (m, tel: string | undefined) => `${tel ?? (m.startsWith("☎") ? "☎" : "")}○○○○`)
 
+/** 날짜만 든 글 조각("2026. 10. 12.(월)", 머리 표 날짜 칸): 견본 문서를 쓴 날짜라 비운다. 본문 속 날짜("총 1,234명 · 2026. 3. 1.")는 둔다 */
+const LONE_DATE_RE = /(<hp:t\b(?:[^>/]|\/(?!>)){0,256}>)[\s　]*\d{4}\.[\s　]?\d{1,2}\.[\s　]?\d{1,2}\.([\s　]?\([월화수목금토일]\))?[\s　]*(<\/hp:t>)/gu
+
+export function scrubLoneDates(xml: string): string {
+  return xml.replace(LONE_DATE_RE, (_m, open: string, wd: string | undefined, close: string) => `${open}0000. 0. 0.${wd ? "(○)" : ""}${close}`)
+}
+
 export function scrubPeople(xml: string): string {
   return xml.replace(/(<hp:t\b(?:[^>/]|\/(?!>)){0,256}>)([\s\S]{0,65536}?)(<\/hp:t>)/g, (all, open: string, body: string, close: string) => {
     if (!body.includes("<")) return open + scrubText(body) + close
@@ -457,16 +464,17 @@ async function scrubbedTemplate(sample: Uint8Array, t: TemplateRoles): Promise<{
   const hpfName = Object.keys(zip.files).find((n) => /content\.hpf$/i.test(n))
   if (hpfName) zip.file(hpfName, scrubMeta(await zip.file(hpfName)!.async("string")))
   for (const n of Object.keys(zip.files)) {
-    if (/^Contents\/(section\d+|masterpage\d*)\.xml$/i.test(n)) zip.file(n, scrubPeople(await zip.file(n)!.async("string")))
+    if (/^Contents\/(section\d+|masterpage\d*)\.xml$/i.test(n)) zip.file(n, scrubLoneDates(scrubPeople(await zip.file(n)!.async("string"))))
   }
   const known = new Set(skeleton.split(/\n+/).flatMap((l) => l.replace(/^[#>\s□ㅇ○\-·※|]+/u, "").split("|")).map((x) => x.trim()).filter(Boolean))
   const leftover = new Set<string>()
   for (const n of Object.keys(zip.files)) {
     if (!/^Contents\/(section\d+|masterpage\d*)\.xml$/i.test(n)) continue
     for (const t of xmlTexts(await zip.file(n)!.async("string"))) {
-      const bare = t.replace(/^[□ㅇ○◦❍\-·ㆍ▸※*\s]+/u, "").trim()
-      // 장 번호(Ⅰ·1)·○ 자리 글은 틀 글이라 알리지 않는다
-      if (bare && ![...known].some((k) => bare.includes(k) || k.includes(bare)) && !/^[○\s☎\-:.,0-9ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]*$/.test(bare)) leftover.add(t.slice(0, 80))
+      // 기호 글꼴 글자(사용자 정의 영역, □ 장 기호 U+F03DA 등)는 부호라 알리지 않는다
+      const bare = t.replace(/^[□ㅇ○◦❍\-·ㆍ▸※*\s\uE000-\uF8FF\u{F0000}-\u{FFFFF}]+/u, "").trim()
+      // 장 번호(Ⅰ·1)·○ 자리 글·비운 날짜("0000. 0. 0.(○)")는 틀 글이라 알리지 않는다
+      if (bare && ![...known].some((k) => bare.includes(k) || k.includes(bare)) && !/^[○\s☎\-:.,()0-9ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]*$/.test(bare)) leftover.add(t.slice(0, 80))
     }
   }
   const images = Object.keys(zip.files).filter((n) => /^BinData\//i.test(n) && !zip.files[n].dir).length
