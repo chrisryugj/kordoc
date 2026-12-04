@@ -434,7 +434,8 @@ export function buildWritingProfile(samples: { markdown: string; title?: string;
     samples: docs.length,
     excluded,
     types,
-    structure: structure(shapes(docs)),
+    // 전체 구성은 사업별 쪽 모음을 빼고 문서 단위로: 묶음 수십 개가 전체 구성을 사업별 쪽으로 쏠리게 했다(기본계획 1건 → "견본 67건 중 91% 개요")
+    structure: structure(docs.some((d) => !d.units) ? docs.filter((d) => !d.units) : shapes(docs)),
     byType,
     counts: { L0: range(shapes(docs).map((d) => d.sections.length).filter((n) => n > 0)), L1PerL0: range(docs.flatMap((d) => d.l1PerL0)), L2PerL1: range(docs.flatMap((d) => d.l2PerL1)) },
     endings: { L1: mixShare(docs.map((d) => d.endings.L1)), L2: mixShare(docs.map((d) => d.endings.L2)) },
