@@ -302,7 +302,7 @@ export function registerGenerateCommands(program: Command): void {
         }
         // 공문서 표기법 검수 (편람 기준, 조언용) — 생성은 진행, stderr 경고만
         if (gongmun && !silent) {
-          for (const w of gongmunLintWarnings(md, 5)) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
+          for (const w of gongmunLintWarnings(md, 5, { refEnDash: gongmun.preset === "gwangjin" })) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
         }
         // 개조식 문체 검수 — 보고서·계획서·개조식 프리셋만. 기안문(경어)·통지·보도자료는
         // 문체 관행이 달라 적용하지 않는다 (범위를 좁히는 것이 오탐을 막는다)

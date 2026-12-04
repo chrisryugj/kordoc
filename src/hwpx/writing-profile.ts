@@ -57,7 +57,8 @@ export interface WritingProfile {
   /** ○ 줄 머리 꼴 비율: "항목: 값"·"(소제목) 내용"·두 글자 항목 띄움("기 간:"). parenP90 은 문서별 "(소제목)" 비율의 90% 값(○ 5줄 이상 문서) */
   heads: { labelValue: number; paren: number; spacedLabel: number; parenP90?: number }
   /** 표기 버릇: 문서 안 쓰임 횟수 합 */
-  notation: { yearQuote: Record<string, number>; range: Record<string, number>; eok: Record<string, number> }
+  /** refDash 는 4.25.42 에 더함. 그 전 판 kordoc 이 만든 팩에는 없다 */
+  notation: { yearQuote: Record<string, number>; range: Record<string, number>; eok: Record<string, number>; refDash?: Record<string, number> }
   /** 여러 견본에 함께 나온 어절 둘 (숫자·전화·이름 뺌) */
   phrases: string[]
   /** 견본 어디에도 없는 AI 초안 신호 낱말: 원고에 나오면 알린다 */
@@ -300,6 +301,8 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
     yearQuote: { "’": count(/’\d{2}(?=[.\s년])/g), "'": count(/'\d{2}(?=[.\s년])/g) },
     range: { "~": count(/[\d.)월일분기]\s?~\s?[\d’'(]/g), "∼": count(/∼/g) },
     eok: { 억원: count(/\d억원/g), "억 원": count(/\d\s?억 원/g) },
+    // ※ 줄을 「※ 참고 사례 – 타 자치구 …」처럼 띄어 쓴 반각 줄표로 잇는 줄 수(광진구 관행, 표기법 AI_EM_DASH 를 풀지 가름)
+    refDash: { "–": count(/^[ \t>|]*※[^\n]*?[ \t]–[ \t]/gm) },
   }
   const aiSignals: string[] = []
   for (const w of AI_WORDS) if (all.includes(w)) aiSignals.push(w)
@@ -441,7 +444,11 @@ export function buildWritingProfile(samples: { markdown: string; title?: string;
     endings: { L1: mixShare(docs.map((d) => d.endings.L1)), L2: mixShare(docs.map((d) => d.endings.L2)) },
     lead,
     heads: { labelValue: round(h.labelValue / (h.l1 || 1)), paren: round(h.paren / (h.l1 || 1)), spacedLabel: round(h.spacedLabel / (h.l1 || 1)), ...(parenDocs.length ? { parenP90: round(range(parenDocs).p90) } : {}) },
-    notation: { yearQuote: sumRec((d) => d.notation.yearQuote), range: sumRec((d) => d.notation.range), eok: sumRec((d) => d.notation.eok) },
+    notation: {
+      yearQuote: sumRec((d) => d.notation.yearQuote), range: sumRec((d) => d.notation.range), eok: sumRec((d) => d.notation.eok),
+      // 줄 수와, 그렇게 쓴 견본 수(docs). 견본 2건 이상이면 관행으로 본다
+      refDash: { ...sumRec((d) => d.notation.refDash ?? {}), docs: docs.filter((d) => (d.notation.refDash?.["–"] ?? 0) > 0).length },
+    },
     phrases,
     aiWordsAbsent: AI_WORDS.filter((w) => !docs.some((d) => d.lines.some((l) => l.text.includes(w)))),
   }

@@ -36,7 +36,7 @@ export function gongmunGate(
   const munche = opts?.munche || (preset !== undefined && usesGaejosikMunche(preset))
   const logic = preset === undefined || usesLogicStructure(preset)
   const strict = [
-    ...tag("표기법", lintGongmunText(text, { document: opts?.document, parsed: opts?.parsed })),
+    ...tag("표기법", lintGongmunText(text, { document: opts?.document, parsed: opts?.parsed, refEnDash: preset === "gwangjin" })),
     ...(munche ? tag("문체", lintMuncheText(text)) : []),
   ]
   const blocking = [

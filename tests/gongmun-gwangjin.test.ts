@@ -76,6 +76,81 @@ describe("광진구 보고서 프리셋 (gwangjin)", () => {
     assert.match(await summaryBf({ preset: "보고서", summaryFill: "#fff7cc" }), /faceColor="#FFF7CC"/)
   })
 
+  it("머리 표 둘째 줄: 날짜 칸은 표 폭의 약 18%, 담당은 장평 90(기호 포함 전 글자)·배분 정렬로 한 줄", async () => {
+    const md = "# ○○ 시스템 구축 계획\n\n2026\\. 12. 4.(금)\n\n○○과장: ○○○☎000-0000 ○○팀장: ○○○☎0001 담당: ○○○☎0002\n\n> ○○를 추진하고자 함\n\n□ 개요\n○ 항목\n"
+    const { sec, header } = await files(await markdownToHwpx(md, { gongmun: { preset: "광진구" } }))
+    const h1 = sec.indexOf('name="__kordoc_h1"')
+    const tbl = sec.slice(sec.lastIndexOf("<hp:tbl", h1), sec.indexOf("</hp:tbl>", h1))
+    const widths = [...tbl.matchAll(/<hp:cellSz width="(\d+)" height="(\d+)"/g)].map((m) => [Number(m[1]), Number(m[2])])
+    const [title, date, contact] = widths
+    assert.ok(date[0] / title[0] > 0.16 && date[0] / title[0] < 0.2, `날짜 칸 ${date[0]} / ${title[0]}`)
+    assert.equal(date[1], 1984)
+    assert.equal(date[0] + contact[0], title[0])
+    // 담당 칸 글자: 기호(○·☎) 슬롯까지 장평 90
+    const cid = /<hp:run charPrIDRef="(\d+)"><hp:t>○○과장/.exec(tbl)![1]
+    const cpr = new RegExp(`<hh:charPr id="${cid}"[\\s\\S]*?</hh:charPr>`).exec(header)![0]
+    assert.match(cpr, /<hh:ratio hangul="90" latin="90" hanja="90" japanese="90" other="90" symbol="90" user="90"\/>/)
+    const pid = /paraPrIDRef="(\d+)"[^>]*>(?:(?!<hp:p ).)*?○○과장/s.exec(tbl)![1]
+    assert.match(new RegExp(`<hh:paraPr id="${pid}"[\\s\\S]*?</hh:paraPr>`).exec(header)![0], /horizontal="DISTRIBUTE"/)
+  })
+
+  it("두 글자 항목은 네 글자 폭: 「□ 현 황」「○ 기간:」「○ 대    상:」 → 현    황 · 기    간: · 대    상:", async () => {
+    const md = "# 제목\n\n> ○○를 추진하고자 함\n\n□ 현 황\n○ 항목\n\n□ 추진개요\n○ 기간: 2027. 1.~6.\n○ 대    상: 전 부서\n○ 소요예산: 비예산\n"
+    const { sec } = await files(await markdownToHwpx(md, { gongmun: { preset: "광진구" } }))
+    assert.match(sec, /현 {4}황/)
+    assert.match(sec, /기 {4}간: 2027/)
+    assert.match(sec, /대 {4}상: 전 부서/)
+    assert.match(sec, /소요예산: 비예산/)
+    // 다른 프리셋은 그대로(한 칸으로 접힌 원고 글)
+    const other = (await files(await markdownToHwpx(md, { gongmun: { preset: "보고서" } }))).sec
+    assert.ok(!/기 {4}간/.test(other))
+  })
+
+  it("장 제목 상자 실측 치수: 번호칸 2940·사이 1131·높이 3297, 제목칸은 제목 길이에 맞춤", async () => {
+    const md = "# 제목\n\n> ○○를 추진하고자 함\n\n## 검토 개요\n\n□ 추진배경\n○ 항목\n\n## 연차별 로드맵 및 추진체계\n\n□ 일정\n○ 항목\n"
+    const { sec } = await files(await markdownToHwpx(md, { gongmun: { preset: "광진구" } }))
+    const boxes = [...sec.matchAll(/<hp:tbl\b[^>]*rowCnt="1"[^>]*colCnt="3"[\s\S]*?<\/hp:tbl>/g)].map((m) => [...m[0].matchAll(/<hp:cellSz width="(\d+)" height="(\d+)"/g)].map((c) => [Number(c[1]), Number(c[2])]))
+    assert.equal(boxes.length, 2)
+    for (const b of boxes) assert.deepEqual([b[0][0], b[1][0], b[0][1]], [2940, 1131, 3297])
+    assert.ok(boxes[1][2][0] > boxes[0][2][0], "긴 제목이 더 넓다")
+    assert.ok(boxes[0][2][0] >= 12000 && boxes[0][2][0] < 18000, `짧은 제목칸 ${boxes[0][2][0]}`)
+  })
+
+  it("※ 줄의 띄어 쓴 「 – 」는 광진구에서 AI 줄표가 아니다(긴 줄표 —는 그대로 잡는다)", async () => {
+    const { lintGongmunText } = await import("../src/hwpx/gongmun-lint.js")
+    const { runLintSuite } = await import("../src/hwpx/lint-suite.js")
+    const { builtinWriting } = await import("../src/hwpx/writing-builtin.js")
+    const text = "□ 현황\n○ 항목\n> ※ 참고 사례 – 타 자치구 2곳 운영\n○ 결론 — 추진\n"
+    const dash = (fs: { rule: string; match: string }[]) => fs.filter((f) => f.rule === "AI_EM_DASH").map((f) => f.match)
+    assert.deepEqual(dash(lintGongmunText(text)), ["–", "—"])
+    assert.deepEqual(dash(lintGongmunText(text, { refEnDash: true })), ["—"])
+    assert.deepEqual(dash(runLintSuite(text, { preset: "gwangjin" }).findings), ["—"])
+    assert.deepEqual(dash(runLintSuite(text, { writing: builtinWriting("광진구")!.profile }).findings), ["—"])
+    assert.deepEqual(dash(runLintSuite(text, { preset: "report" }).findings), ["–", "—"])
+    // ※ 줄이 아니거나 붙여 쓴 – 는 그대로 잡는다
+    assert.deepEqual(dash(lintGongmunText("○ 가–나 비교\n※ 가–나\n", { refEnDash: true })), ["–", "–"])
+  })
+
+  it("시기 열이 있는 「추진계획(안)」 표는 「어떻게」 장이다(LOGIC_NO_HOW 아님)", async () => {
+    const { lintLogicText } = await import("../src/hwpx/logic-lint.js")
+    const base = "□ 현황\n○ 월 20시간 소요\n\n□ 추진개요\n○ 내용: 자동 집계\n\n□ 추진계획(안)\n"
+    const withTable = base + "| 구 분 | 시 기 | 내 용 |\n| --- | --- | --- |\n| 시범 | 2027. 3. | 3개 부서 |\n\n□ 기대효과\n○ 집계 시간 86% 절감\n"
+    const noTable = base + "○ 단계별 확대\n\n□ 기대효과\n○ 집계 시간 86% 절감\n"
+    assert.ok(!lintLogicText(withTable).some((f) => f.rule === "LOGIC_NO_HOW"))
+    assert.ok(lintLogicText(noTable).some((f) => f.rule === "LOGIC_NO_HOW"))
+    // 머리 줄이 아니라 자료 줄에만 든 「기간제」는 일정 열이 아니다
+    const dataOnly = base + "| 구 분 | 인 원 |\n| --- | --- |\n| 기간제 | 3명 |\n\n□ 기대효과\n○ 집계 시간 86% 절감\n"
+    assert.ok(lintLogicText(dataOnly).some((f) => f.rule === "LOGIC_NO_HOW"))
+  })
+
+  it("내장 광진구 「검토」는 향후계획으로 맺어도 된다", async () => {
+    const { lintWithProfile } = await import("../src/hwpx/writing-profile.js")
+    const { builtinWriting } = await import("../src/hwpx/writing-builtin.js")
+    const md = "# ○○ 도입 방향\n\n□ 추진배경\n○ 사용량 92%\n\n□ 방식 비교\n○ 1안·2안 비교\n\n□ 소요예산\n○ 24,000천원\n\n□ 향후계획\n○ 예산 반영 2026. 12월 중\n"
+    const fs = lintWithProfile(md, builtinWriting("광진구")!.profile, { docType: "검토" })
+    assert.ok(!fs.some((f) => f.rule === "WP_SECTION_LAST"), JSON.stringify(fs))
+  })
+
   it("결론·참고 상자는 광진구 프리셋에서만: 다른 프리셋의 ⇒ 줄과 본문 인용은 그대로", () => {
     const blocks = parseMarkdownToBlocks("# 제목\n\n□ 개요\nㅇ 항목\n\n⇒ 결론 한 줄\n\n> ※ 참고 문구\n")
     const off = buildOutline(blocks, { gaejosik: true, consumeTitle: true, summaryFromQuote: true })
