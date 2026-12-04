@@ -13,7 +13,7 @@ import type { GongmunLintFinding } from "./gongmun-lint.js"
 
 /** 장·□ 제목의 역할 */
 export type SectionRole =
-  | "근거" | "배경" | "현황" | "개요" | "비교" | "세부계획" | "결과" | "예산" | "일정" | "향후계획" | "행정사항" | "효과" | "결론" | "문제" | "붙임" | "기타"
+  | "근거" | "배경" | "현황" | "개요" | "비교" | "세부계획" | "결과" | "예산" | "일정" | "향후계획" | "행정사항" | "효과" | "결론" | "문제" | "붙임" | "연계" | "기타"
 
 /** 문서 종류: 제목 끝말·쪽수로 가른다 */
 export type DocType = "원페이퍼" | "계획" | "검토" | "결과" | "착수" | "기본계획" | "사업별쪽" | "기타"
@@ -255,7 +255,7 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
   const head = lines.slice(0, firstL0 < 0 ? Math.min(lines.length, 6) : firstL0)
   const title = (meta.title ?? guessTitle(markdown)).trim()
   const leadLine = head.filter((l) => l.text.length >= 20 && /(?:함|드림)\.?$/.test(l.text)).sort((a, b) => b.text.length - a.text.length)[0]
-  const sections: SectionRole[] = [], l1PerL0: number[] = [], l2PerL1: number[] = []
+  const sections: SectionRole[] = [], titles: string[] = [], l1PerL0: number[] = [], l2PerL1: number[] = []
   const endings = { L1: emptyMix(), L2: emptyMix() }
   const heads = { l1: 0, labelValue: 0, paren: 0, spacedLabel: 0 }
   let parenL2 = 0, l2 = 0, prevSchedule = false
@@ -270,6 +270,7 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
       }
       prevSchedule = sched
       sections.push(sched ? "향후계획" : sectionRole(body(l.text)))
+      titles.push(body(l.text))
       l1PerL0.push(0)
       continue
     }
@@ -307,6 +308,8 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
   // (소제목) 머리는 ○·- 줄을 함께 센다: 초안마다 소제목 단계가 다르다
   if (heads.l1 + l2 >= 6 && (heads.paren + parenL2) / (heads.l1 + l2) > 0.5) aiSignals.push("(소제목) 머리 과다")
   if (STAT_JARGON.test(all)) aiSignals.push("통계·평가 용어")
+  // 견본 HWPX 를 읽은 글 머리에 인용 요지(">")가 있으면 kordoc 이 만든 문서(원고의 요약 상자)다. 원고(.md) 검수에는 이 신호를 쓰지 않는다
+  if (markdown.split(/\r?\n/).slice(0, 40).some((l) => /^>\s*\S.{9,}/.test(l.trim()))) aiSignals.push("인용 요지(>)")
   const bigrams = new Set<string>()
   for (const l of lines) {
     if (l.role === "other" && l !== leadLine) continue
@@ -315,7 +318,11 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
     const ok = (w: string) => /^[가-힣]{2,8}$/.test(w) && !/[의을를에은는와과로도이가]$/.test(w)
     for (let i = 0; i + 1 < words.length; i++) if (ok(words[i]) && ok(words[i + 1])) bigrams.add(`${words[i]} ${words[i + 1]}`)
   }
-  const units = businessUnits(sections)
+  // 문서 끝에서 예산·계획 뒤에 오는 근거 □("법적 근거"·"관련 법령")는 참고 성격이라 붙임으로 본다
+  for (let i = sections.length - 1; i > 0 && sections[i] === "근거"; i--) {
+    if (sections.slice(0, i).some((r) => r !== "근거")) sections[i] = "붙임"
+  }
+  const units = businessUnits(sections, titles)
   return {
     title, type: units ? "사업별쪽" : meta.type ?? docType(title, meta.pages, sections.length), sections, ...(units ? { units } : {}),
     l0: sections.length, l1PerL0, l2PerL1, endings,
@@ -327,17 +334,21 @@ export function measureDocument(markdown: string, meta: { title?: string; pages?
  * 사업별 쪽 모음(업무계획·추진방안): 사업마다 "추진근거 → 사업개요 → 추진계획 → 소요예산"이 되풀이된다. 근거(없으면 개요)로 시작하는
  * 묶음이 3번 이상이고 예산 □ 도 3번 이상이면 묶음으로 나눈다. 한 문서로 재면 □ 가 백 개를 넘고 순서가 엉킨다
  */
-function businessUnits(sections: SectionRole[]): SectionRole[][] | undefined {
+function businessUnits(sections: SectionRole[], titles: string[]): SectionRole[][] | undefined {
   const n = (r: SectionRole) => sections.filter((x) => x === r).length
   if (n("예산") < 3) return undefined
   const start: SectionRole | null = n("근거") >= 3 ? "근거" : n("개요") >= 3 ? "개요" : null
   if (!start) return undefined
   const units: SectionRole[][] = []
-  for (const r of sections) {
-    if (r === start || !units.length) units.push([])
+  sections.forEach((r0, i) => {
+    // 사업이 어느 전략·과제에 속하는지 적는 □("AI 혁신방향", "추진전략 연계")는 묶음 안 "연계"(순서 판단 밖)
+    const r: SectionRole = /혁신\s*방향|(?:추진|정책)\s*방향|전\s*략|연\s*계/.test(titles[i] ?? "") && r0 !== start ? "연계" : r0
+    const cur = units[units.length - 1]
+    // 근거 □ 없이 시작하는 사업: 예산 □ 뒤에 예산·붙임이 아닌 □ 가 오면 새 묶음
+    if (r === start || !cur || (cur.includes("예산") && r !== "예산" && r !== "붙임")) units.push([])
     units[units.length - 1].push(r)
-  }
-  const real = units.filter((u) => u[0] === start)
+  })
+  const real = units.filter((u) => u.includes("예산") && (u[0] === start || u[0] === "개요" || u[0] === "연계"))
   return real.length >= 3 ? real : undefined
 }
 
@@ -472,7 +483,7 @@ export function lintWithProfile(markdown: string, p: WritingProfile, opts: { doc
     // 순서는 역할마다 처음 나온 자리로 본다: 긴 문서는 같은 역할 □ 가 여러 번 나와 짝마다 세면 경고가 쏟아진다
     const stat = new Map(st.sections.map((s) => [s.role, s]))
     const firsts: { role: SectionRole; i: number }[] = []
-    sections.forEach((r, i) => { if (!firsts.some((x) => x.role === r)) firsts.push({ role: r, i }) })
+    sections.forEach((r, i) => { if (r !== "연계" && !firsts.some((x) => x.role === r)) firsts.push({ role: r, i }) })
     for (let k = 0; k + 1 < firsts.length; k++) {
       const a = stat.get(firsts[k].role), b = stat.get(firsts[k + 1].role)
       if (a && b && a.share >= 0.3 && b.share >= 0.3 && a.pos - b.pos > 0.4) {

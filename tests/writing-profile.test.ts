@@ -144,6 +144,20 @@ describe("글쓰기 프로필 (writing profile)", () => {
     assert.deepEqual(lintWithProfile(`# 2028년 업무계획\n\n${[5, 6, 7].map(unit).join("")}`, p), [])
   })
 
+  it("사업별 쪽: 전략 연계 □ 는 순서 밖, 근거 없이 개요로 시작하는 사업도 새 묶음, 끝의 근거 □ 는 붙임", () => {
+    const u = (n: number, withBasis: boolean) => `${withBasis ? "□ 추진근거\nㅇ 「○○법」\n" : ""}□ AI 혁신방향\nㅇ ① 빅데이터 기반 행정체계 마련\n□ 사업개요\nㅇ 기 간: 2027년\n□ 추진계획\nㅇ 사업${n} 추진\n□ 소요예산\nㅇ ${n}백만원(구비)\n`
+    const m = measureDocument(`# 2027년 추진방안\n\n${u(1, true)}${u(2, true)}${u(3, false)}${u(4, true)}`)
+    assert.equal(m.units!.length, 4)
+    assert.deepEqual(m.units![2], ["연계", "개요", "세부계획", "예산"])
+    const g = builtinWriting("광진구")!.profile
+    assert.ok(!lintWithProfile(`# 2028년 추진방안\n\n${u(5, true)}${u(6, false)}${u(7, true)}`, g).some((f) => f.rule === "WP_SECTION_ORDER"))
+    const tail = measureDocument("□ 추진배경\nㅇ 항목\n□ 소요예산\nㅇ 항목\n□ 관련 법령\nㅇ 「○○법」\n")
+    assert.deepEqual(tail.sections, ["배경", "예산", "붙임"])
+    // 견본 HWPX 를 읽은 글 머리의 인용 요지는 kordoc 생성 문서 신호. (소제목) 과다와 함께면 견본에서 뺀다
+    const gen = measureDocument(`# ○○ 정리\n\n> ○○ 보고회에서 나온 지시사항을 정리\n\n□ 회의 개요\n${Array.from({ length: 6 }, (_, i) => `ㅇ (항목${i}) 내용`).join("\n")}\n`)
+    assert.ok(gen.aiSignals.includes("인용 요지(>)") && gen.aiSignals.includes("(소제목) 머리 과다"), gen.aiSignals.join(","))
+  })
+
   it("(소제목) 남발은 문서별 비율 90% 값과 견주고, AI 신호에 - 줄과 통계 용어를 넣는다", () => {
     const reason = (k: number) => `# ○○ 운영\n\n□ 추진배경\n${Array.from({ length: 6 }, (_, i) => `ㅇ ${i < k ? "(사유) " : ""}항목 ${i} 추진`).join("\n")}\n`
     const p = buildWritingProfile([reason(2), reason(2), reason(1), reason(0), reason(2)].map((markdown) => ({ markdown })))
