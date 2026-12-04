@@ -284,8 +284,12 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   const leadLeft = (depth: number, pt: number) => (scheme.levels[Math.min(depth, 7)]?.leadTa ?? 0) * taHu(pt)
 
   const renderItem = (node0: Extract<OutlineNode, { kind: "item" }>, styleId = 0): string => {
-    // 광진구 보고서: 두 글자 □ 제목은 글자 사이를 띄운다("현    황")
-    const node = isGwangjin && node0.depth === 0 && /^[가-힣]{2}$/.test(node0.text.trim()) ? { ...node0, text: `${node0.text.trim()[0]}    ${node0.text.trim()[1]}` } : node0
+    // 광진구 보고서: 두 글자 □ 제목("현    황")과 「두 글자 항목: 값」("기    간: …")은 네 글자 폭으로 띄운다.
+    // 원고의 연속 공백은 앞 단계(outline)에서 한 칸으로 줄어 있으므로 "현 황"·"기 간:"·"기간:" 모두 여기서 다시 맞춘다
+    const t0 = node0.text.trim()
+    const two = isGwangjin ? (node0.depth === 0 ? t0.match(/^([가-힣])\s*([가-힣])$/u) : null) : null
+    const lab = isGwangjin && !two ? t0.match(/^([가-힣])\s*([가-힣])\s*([:：])\s*(.*)$/su) : null
+    const node = two ? { ...node0, text: `${two[1]}    ${two[2]}` } : lab ? { ...node0, text: `${lab[1]}    ${lab[2]}${lab[3]}${lab[4] ? ` ${lab[4]}` : ""}` } : node0
     const depth = Math.min(node.depth, 7)
     const sub = gaejosik && node.legalMarker
     const st: LevelStyle = sub ? { ...scheme.sub, leadTa: (() => { const d = node.legalMarker ? legalDepthOf(node.legalMarker) : 0; return 2 * d })() } : scheme.levels[depth]

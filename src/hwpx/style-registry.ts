@@ -19,6 +19,8 @@ export interface CharSpec {
   /** 자간 % (기본 0) */
   spacing?: number
   color?: string
+  /** 장평·자간을 기호 글자(○·☎)까지 모든 언어 슬롯에 건다 (한컴 실제 문서의 담당 줄처럼) */
+  allLangs?: boolean
 }
 
 export interface ParaSpec {
@@ -67,14 +69,14 @@ export class StyleRegistry {
   }
 
   char(spec: CharSpec): number {
-    const key = `${spec.font}|${spec.pt}|${spec.bold ? 1 : 0}|${spec.italic ? 1 : 0}|${spec.ratio ?? 100}|${spec.spacing ?? 0}|${spec.color ?? "#000000"}`
+    const key = `${spec.font}|${spec.pt}|${spec.bold ? 1 : 0}|${spec.italic ? 1 : 0}|${spec.ratio ?? 100}|${spec.spacing ?? 0}|${spec.color ?? "#000000"}${spec.allLangs ? "|A" : ""}`
     const hit = this.chars.get(key)
     if (hit !== undefined) return hit
     const id = this.charBase + this.charXmls.length
     const fontId = this.font(spec.font)
     // 한글·라틴만 지정 글꼴, 그 외 언어는 0 (HANJA 이하 fontface는 1종만 있어 append id가 없다)
     // 나머지 언어 슬롯도 같은 글꼴 — 7슬롯이 같아야 한컴 툴바가 글꼴명을 보여준다(전 언어 목록 동일, gen-header)
-    this.charXmls.push(charPrXml(id, Math.round(spec.pt * 100), !!spec.bold, !!spec.italic, fontId, spec.color ?? "#000000", spec.ratio ?? 100, fontId, spec.spacing ?? 0))
+    this.charXmls.push(charPrXml(id, Math.round(spec.pt * 100), !!spec.bold, !!spec.italic, fontId, spec.color ?? "#000000", spec.ratio ?? 100, fontId, spec.spacing ?? 0, !!spec.allLangs))
     this.chars.set(key, id)
     return id
   }

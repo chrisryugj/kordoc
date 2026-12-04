@@ -273,7 +273,7 @@ const RULES: LintRule[] = [
  * opts.document: 완성 원고 검사(문서 단위 규칙 포함). opts.parsed: HWPX·HWP 등을 파싱한 글 — 연속 공백이 접히고
  * 원문 굵게가 `**` 로 옮겨져 원고 전용 규칙("끝."·붙임 2타, 강조 남발)은 판정할 수 없다(원문 "붙임  … 1부.  끝." 이 한 칸)
  */
-export function lintGongmunText(text: string, opts?: { document?: boolean; parsed?: boolean }): GongmunLintFinding[] {
+export function lintGongmunText(text: string, opts?: { document?: boolean; parsed?: boolean; refEnDash?: boolean }): GongmunLintFinding[] {
   const findings: GongmunLintFinding[] = []
   // 펜스는 같은 마커 종류(``` 또는 ~~~)로만 닫힌다 — 다른 마커 줄이 안쪽에 있어도
   // 조기에 열리거나 닫히지 않게 여는 마커 종류를 기억한다.
@@ -296,6 +296,10 @@ export function lintGongmunText(text: string, opts?: { document?: boolean; parse
       if (r.rawSource && opts?.parsed) continue
       r.pattern.lastIndex = 0
       for (const m of line.matchAll(r.pattern)) {
+        // 광진구 보고서 관행: ※ 줄은 「※ 참고 사례 – 타 자치구 …」처럼 반각 줄표(–)로 앞뒤를 잇는다(사람이 쓴 견본 여러 건).
+        // opts.refEnDash 면 ※ 줄 안의 띄어 쓴 「 – 」만 허용하고 긴 줄표(—)는 그대로 잡는다
+        if (r.code === "AI_EM_DASH" && opts?.refEnDash && m[0] === "–" && /^[\s>|]*※/.test(line)
+          && /\s/.test(line[(m.index ?? 0) - 1] ?? "") && /\s/.test(line[(m.index ?? 0) + 1] ?? "")) continue
         const checked = r.check ? r.check(m) : undefined
         if (checked === null) continue
         const lead = m[0].trim() ? m[0].length - m[0].trimStart().length : 0
@@ -332,8 +336,8 @@ function dictSuggest(code: string, match: string): string | undefined {
 }
 
 /** 검수 결과를 사람이 읽는 경고 문자열 배열로 — generate 경고 채널(A2와 동일)용 */
-export function gongmunLintWarnings(text: string, limit: number = 10): string[] {
-  const findings = lintGongmunText(text)
+export function gongmunLintWarnings(text: string, limit: number = 10, opts?: { refEnDash?: boolean }): string[] {
+  const findings = lintGongmunText(text, opts)
   const shown = findings.slice(0, limit).map(
     (f) => `표기법 [${f.rule}] L${f.line} "${f.match}" — ${f.message}${f.suggest ? ` (${f.suggest})` : ""}`,
   )

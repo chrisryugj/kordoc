@@ -124,8 +124,12 @@ export function charPr(
   ratioPct: number = 100,
   restFont: number = fontId,
   spacingPct: number = 0,
+  /** 장평·자간을 기호(○·☎ 등)를 포함한 7개 언어 슬롯 모두에 건다. 기본은 한글·라틴·한자만 */
+  allLangs = false,
 ): string {
   const boldAttr = bold ? ` bold="1"` : ""
+  const restRatio = allLangs ? ratioPct : 100
+  const restSpacing = allLangs ? spacingPct : 0
   const italicAttr = italic ? ` italic="1"` : ""
   // 볼드여도 폰트는 치환하지 않는다 — 종전의 bold variant(HY견고딕/Arial Black) 자동
   // 참조는 v4.0.1 QA에서 "정체모를 폰트"로 확정된 결함 (실측 양식들도 원 폰트에
@@ -138,8 +142,8 @@ export function charPr(
   // orphan을 줄여 한 줄에 담는다(실제 공문서 관행). 한글·라틴만, 나머지는 100.
   return `      <hh:charPr id="${id}" height="${height}" textColor="${escapeXml(textColor)}" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="1"${boldAttr}${italicAttr}>
         <hh:fontRef hangul="${effFont}" latin="${effFont}" hanja="${restFont}" japanese="${restFont}" other="${restFont}" symbol="${restFont}" user="${restFont}"/>
-        <hh:ratio hangul="${ratioPct}" latin="${ratioPct}" hanja="${ratioPct}" japanese="100" other="100" symbol="100" user="100"/>
-        <hh:spacing hangul="${spacingPct}" latin="${spacingPct}" hanja="${spacingPct}" japanese="0" other="0" symbol="0" user="0"/>
+        <hh:ratio hangul="${ratioPct}" latin="${ratioPct}" hanja="${ratioPct}" japanese="${restRatio}" other="${restRatio}" symbol="${restRatio}" user="${restRatio}"/>
+        <hh:spacing hangul="${spacingPct}" latin="${spacingPct}" hanja="${spacingPct}" japanese="${restSpacing}" other="${restSpacing}" symbol="${restSpacing}" user="${restSpacing}"/>
         <hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
         <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${boldEl}
       </hh:charPr>`

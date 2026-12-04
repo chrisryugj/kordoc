@@ -48,7 +48,9 @@ export interface LintSuiteResult {
 
 export function runLintSuite(text: string, opts: LintSuiteOptions = {}): LintSuiteResult {
   const { preset } = opts
-  const findings = lintGongmunText(text, { document: true, parsed: opts.parsed })
+  // ※ 줄의 「 – 」: 광진구 프리셋이거나 견본(글쓰기 프로필) 2건 이상이 그렇게 쓰면 AI 줄표로 보지 않는다
+  const refEnDash = preset === "gwangjin" || (opts.writing?.notation.refDash?.docs ?? 0) >= 2
+  const findings = lintGongmunText(text, { document: true, parsed: opts.parsed, refEnDash })
   // 문체 검수는 옵트인 — 개조식이 아닌 원고에 적용하면 안 된다
   const munche = opts.munche || (opts.gate && preset && usesGaejosikMunche(preset)) ? lintMuncheText(text) : []
   const slop = opts.slop || opts.gate ? lintSlopText(text) : []
