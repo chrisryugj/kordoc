@@ -16,14 +16,18 @@ npx -y kordoc setup
 
 Pick your installed AI client (Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex) and the settings are written for you. Restart it and the [20 document tools](#-mcp-server) are on.
 
-### Claude Code plugin
+### Agent skills · Claude Code plugin
+
+The agent-agnostic listing is [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json). Claude Code:
 
 ```
 /plugin marketplace add chrisryugj/kordoc
 /plugin install kordoc@kordoc
 ```
 
-The skill turns on by itself for `.hwp`/`.hwpx` files and official-document requests (no separate install).
+Codex: `codex plugin marketplace add chrisryugj/kordoc`, then `codex plugin add kordoc@kordoc`.
+The plugin includes the `kordoc` skill and registers its MCP server (`npx -y kordoc mcp`).
+The skill turns on by itself for `.hwp`/`.hwpx` files and official-document requests.
 
 ### Library · CLI
 

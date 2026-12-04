@@ -16,14 +16,18 @@ npx -y kordoc setup
 
 설치된 AI 클라이언트(Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex)를 골라 설정을 자동으로 넣습니다. 재시작하면 [20개 문서 도구](#-mcp-서버)가 켜집니다.
 
-### Claude Code 플러그인
+### Agent skills · Claude Code 플러그인
+
+에이전트 공통 목록은 [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json). Claude Code:
 
 ```
 /plugin marketplace add chrisryugj/kordoc
 /plugin install kordoc@kordoc
 ```
 
-`.hwp`/`.hwpx` 파일이나 공문서 작성 요청에 스킬이 자동으로 켜집니다(별도 설치 불필요).
+Codex: `codex plugin marketplace add chrisryugj/kordoc` 후 `codex plugin add kordoc@kordoc`.
+플러그인에는 `kordoc` 스킬이 들어 있으며 MCP 서버(`npx -y kordoc mcp`)를 등록합니다.
+`.hwp`/`.hwpx` 파일이나 공문서 작성 요청에 스킬이 자동으로 켜집니다.
 
 ### 라이브러리 · CLI
 

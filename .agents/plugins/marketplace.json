@@ -1,0 +1,26 @@
+{
+  "name": "kordoc",
+  "owner": {
+    "name": "chrisryugj",
+    "email": "ryuseungin@naver.com"
+  },
+  "description": "Agent-agnostic marketplace for kordoc — parse, generate, fill, and edit Korean official documents (HWP/HWPX/PDF/Office) via CLI, library, and MCP.",
+  "interface": {
+    "displayName": "kordoc"
+  },
+  "plugins": [
+    {
+      "name": "kordoc",
+      "source": {
+        "source": "local",
+        "path": "./plugins/kordoc"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity",
+      "description": "Korean official-document toolkit: convert HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX to Markdown; generate/fill/patch 공문서 HWPX; MCP server io.github.chrisryugj/kordoc."
+    }
+  ]
+}
