@@ -58,7 +58,10 @@ export interface FrameSpec {
   /** 요약 박스 */
   summaryFont: string
   summaryPt: number
+  /** 요약 박스 바탕: "none" 이면 바탕 없음 */
   summaryFill: string
+  /** 요약 박스 테두리: 미지정 0.4mm */
+  summaryBorder?: "thin" | "thick"
   /** 간이기안 표지 — 없으면 서울 보고서 기본(문서정보 한컴돋움 12·단색 파랑 띠·날짜 22b·기관 24b·부서 한컴돋움 22b) */
   cover?: CoverSpec
 }
@@ -254,6 +257,49 @@ export function seoulBangchimScheme(bodyPt = 15, lineSp = 190): Scheme {
 }
 
 /**
+ * 광진구 보고서 스킴: 2026년 8~12월 광진구 보고서 가운데 사람이 쓴 HWPX 23건(스마트정보과 문서가 가장 일관) 문서별 대표 꼴의 다수값:
+ *   제목 HY헤드라인M 23~26(원페이퍼 23~24·기본계획 26) · 날짜·담당 휴먼명조 12 · 요약 상자 바탕 없음 0.12mm 실선, 한컴돋움 15 굵게
+ *   □ HY견고딕 16 보통 160~200% · ○ 신명 태명조 15 보통 180~200% 내어쓰기 · - 신명 태명조 14 180~190% · · 휴먼명조 13
+ *   ※ 맑은 고딕 13 · 표 맑은 고딕 11 머리 칸만 굵게, 머리 바탕 #F0F0F0 · 장 제목 HY헤드라인M 20 굵게(Ⅰ 네모 칸 + 밑줄 0.5mm)
+ * 서울 개조식(□ HY견고딕 17 굵게, ㅇ 한컴돋움 15 굵게)과 다른 점은 □ 16 보통, ○ 명조 15 보통.
+ */
+export const GWANGJIN_FRAME: FrameSpec = {
+  font: "휴먼명조",
+  titleFont: "HY헤드라인M", titlePt: 24,
+  contactFont: "휴먼명조", contactPt: 12,
+  summaryFont: "한컴돋움", summaryPt: 15, summaryFill: "none", summaryBorder: "thin",
+}
+
+export function gwangjinScheme(bodyPt = 15, lineSp = 180): Scheme {
+  const d = bodyPt - 15
+  const lv = (font: string, pt: number, bold: boolean, leadTa: number, extra: Partial<LevelStyle> = {}): LevelStyle =>
+    ({ font, pt: pt + d, bold, leadTa, ...extra })
+  return {
+    kind: "gaejosik",
+    lineSp,
+    body: lv("신명 태명조", 15, false, 0),
+    levels: [
+      lv("HY견고딕", 16, false, 0, { oneLine: true, keepWithNext: true, blankBefore: true, lineSp: 170 }),
+      lv("신명 태명조", 15, false, 1, { lineSp: 190 }),
+      lv("신명 태명조", 14, false, 3, { lineSp: 185 }),
+      lv("휴먼명조", 13, false, 4),
+      lv("휴먼명조", 13, false, 5),
+      lv("휴먼명조", 13, false, 6),
+      lv("휴먼명조", 13, false, 7),
+      lv("휴먼명조", 13, false, 8),
+    ],
+    ref: lv("맑은 고딕", 13, false, 0),
+    sub: lv("신명 태명조", 14, false, 2),
+    attach: lv("신명 태명조", 15, false, 0),
+    chapter: lv("HY헤드라인M", 20, true, 0, { oneLine: true, keepWithNext: true }),
+    marker: (depth) => (depth === 0 ? "□" : depth === 1 ? "○" : depth === 2 ? "-" : "·"),
+    table: { font: "맑은 고딕", pt: 11 + d, headerFill: "#F0F0F0", labelFill: "#F2F2F2" },
+    frame: GWANGJIN_FRAME,
+    blankBetweenTop: false,
+  }
+}
+
+/**
  * 방침서 숫자 위계 — 「제3차 서울 청년정책 기본계획」(35530133) 실측: 1. HY견고딕 17(50건 중 38)·1) 한컴돋움 15 굵게(123건 중 112)·
  * ① 휴먼명조 14(94건 중 76)·① 아래 - 휴먼명조 14(25건 모두). □ㅇ- 단계와 글꼴·크기가 같고 부호만 다르며, 넷째 단계는 ▸ 한컴돋움 13 이
  * 아니라 - 휴먼명조 14 다. 선두 공백 0·1·2·4칸 → 들여쓰기 0·1·2·4타.
@@ -323,6 +369,9 @@ export function pickScheme(g: ResolvedGongmun, bodyHasBoxMarkers: boolean, numbe
   if (g.preset === "bangchim") {
     const s = seoulBangchimScheme(g.bodyPtExplicit ? g.bodyHeight / 100 : 15, g.lineSpacingExplicit ? g.lineSpacing : 190)
     return applySchemeOverrides(numbered ? bangchimNumbered(s) : s, g)
+  }
+  if (g.preset === "gwangjin") {
+    return applySchemeOverrides(gwangjinScheme(g.bodyPtExplicit ? g.bodyHeight / 100 : 15, g.lineSpacingExplicit ? g.lineSpacing : 180), g)
   }
   if (g.preset === "ministry") {
     return applySchemeOverrides(ministryScheme(g.bodyPtExplicit ? g.bodyHeight / 100 : 15, g.lineSpacingExplicit ? g.lineSpacing : 145), g)

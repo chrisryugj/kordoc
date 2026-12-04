@@ -25,6 +25,8 @@ export type OutlineNode =
   | { kind: "para"; depth: number; text: string; align?: "CENTER" | "RIGHT" }
   | { kind: "attach"; text: string }
   | { kind: "summary"; text: string }
+  /** 결론 상자("⇒ …")·참고 상자(본문 인용문 "> ※ 참고 …"): callouts 옵션(광진구 보고서) */
+  | { kind: "callout"; box: "conclusion" | "ref"; text: string }
   | { kind: "block"; depth: number; block: MdBlock }
 
 // 부호 → 단계. ❑❏ㅁ(0)·◎(1)·ㅡ‣▪▫(2)는 실무 문서(교육청·학교 결재문)에 섞여 쓰이는 변형 —
@@ -144,6 +146,8 @@ export interface OutlineOptions {
   listUnderMarker?: boolean
   /** 숫자 위계 원고(numberRanks)면 숫자 부호를 보존한 항목으로 — 서울 방침서 */
   numbered?: boolean
+  /** "⇒ …" 줄은 결론 상자, 요약이 아닌 본문 인용문은 참고 상자로: 광진구 보고서 */
+  callouts?: boolean
 }
 
 export interface Outline {
@@ -215,6 +219,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
       case "list_item": {
         const text = stripLawCodes((b.text ?? "").trim())
         const lm = parseLeadingMarker(text, keep)
+        if (opts.callouts && /^⇒/.test(text)) { nodes.push({ kind: "callout", box: "conclusion", text }); seenBody = true; break }
         if (SOURCE_RE.test(lm.kind === "box" || lm.kind === "legal" ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
         if (b.marker === "*" && !/^\*/.test(text) && opts.gaejosik) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text }); break }
         if (lm.kind === "ref") { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.rest }); break }
@@ -244,6 +249,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         const rgt = /^<right>([\s\S]*)<\/right>$/i.exec(text)
         if (rgt) { nodes.push({ kind: "para", depth: 0, text: rgt[1].trim(), align: "RIGHT" }); break }
         const lm = parseLeadingMarker(text, keep)
+        if (opts.callouts && /^⇒/.test(text)) { nodes.push({ kind: "callout", box: "conclusion", text }); seenBody = true; break }
         if (lm.kind === "ref") { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.rest }); break }
         if (SOURCE_RE.test(lm.kind ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
@@ -264,6 +270,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (!lines.length) break
         // 요약박스는 줄 경계 보존(3줄 개조식 요약), 참고는 한 문단. quoteBox(업무보고)는 위치 무관 전부 박스
         if (opts.quoteBox || (opts.summaryFromQuote && !seenBody)) nodes.push({ kind: "summary", text: lines.join("\n") })
+        else if (opts.callouts) nodes.push({ kind: "callout", box: /^⇒/.test(lines[0]) ? "conclusion" : "ref", text: lines.join("\n") })
         else nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lines.join(" ").replace(/^※\s*/, "") })
         break
       }

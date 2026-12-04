@@ -50,11 +50,11 @@ describe("값 집합 상수 — 드리프트 잠금", () => {
     assert.deepEqual([...H2_MARKERS], ["band", "roman", "box", "number", "none"])
     assert.deepEqual([...BULLET2_CHARS], ["ㅇ", "○", "◦", "❍"])
   })
-  it("PRESET_ALIAS 전 별칭이 내부 9프리셋으로 해석된다 (MCP preset enum 파생원)", () => {
+  it("PRESET_ALIAS 전 별칭이 내부 10프리셋으로 해석된다 (MCP preset enum 파생원)", () => {
     const presets = new Set(Object.values(PRESET_ALIAS))
-    assert.equal(presets.size, 9)
-    // MCP zod에 빠져 있던 별칭(v4.0.4에서 PRESET_ALIAS 파생으로 회복) + 업무보고(v4.14.0) + 서울 방침서
-    for (const alias of ["시행문", "공문", "공문서", "계획", "알림", "안내", "업무보고", "부처업무보고", "중앙부처보고서", "서울방침", "방침서", "방침"]) {
+    assert.equal(presets.size, 10)
+    // MCP zod에 빠져 있던 별칭(v4.0.4에서 PRESET_ALIAS 파생으로 회복) + 업무보고(v4.14.0) + 서울 방침서 + 광진구 보고서
+    for (const alias of ["시행문", "공문", "공문서", "계획", "알림", "안내", "업무보고", "부처업무보고", "중앙부처보고서", "서울방침", "방침서", "방침", "광진구", "광진구보고서"]) {
       assert.ok(PRESET_ALIAS[alias], `별칭 누락: ${alias}`)
     }
   })

@@ -192,7 +192,7 @@ await markdownToHwpx("Pythagoras\n\n$$a^2 + b^2 = c^2$$")
 await markdownToHwpx("Body $x^2+1$ end", { inlineMath: true })
 
 // official-document mode — 8-level item numbering + hanging indent + official margins / serif fonts
-// preset: official | report | plan | notice | minutes | gaejosik | press | ministry (work report) | bangchim (Seoul policy plan)
+// preset: official | report | plan | notice | minutes | gaejosik | press | ministry (work report) | bangchim (Seoul policy plan) | gwangjin (Gwangjin-gu report)
 await markdownToHwpx("1. 추진배경\n  - 세부 항목\n2. 추진계획", { gongmun: { preset: "보고서" } })
 
 // government-standard gaejosik report — cover, TOC (banner), Roman-numeral chapter headers, body title box, page numbers ("- 1 -", not on cover/TOC)

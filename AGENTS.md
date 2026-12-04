@@ -85,7 +85,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
   원문 글자 "<sub>"·"</sup>"·"<u>" 는 IR 에 `\<sub>` 로 담는다(`escapeLiteralTags`, 리터럴 `$` → `\$` 와 같은 규약). 새 파서 진입점에도 건다.
 - 아웃바운드는 2곳뿐(`src/pdf/formula/models.ts` 모델 다운로드, `src/watch.ts` webhook), 둘 다 `assertNetworkAllowed()` 뒤. 세 번째를 만들지 않는다
   (`docs/offline-deployment.md` 가 grep 으로 주장한다).
-- 공문서 생성(v5 official·report·plan·notice·minutes·ministry·bangchim)은 `hwpx/gen-gongmun.ts` 경로, 위계·글꼴 값은 `hwpx/gongmun-scheme.ts` 한 곳에서만
+- 공문서 생성(v5 official·report·plan·notice·minutes·ministry·bangchim·gwangjin)은 `hwpx/gen-gongmun.ts` 경로, 위계·글꼴 값은 `hwpx/gongmun-scheme.ts` 한 곳에서만
   (실측 인용 필수). 항목부호 뒤는 공백이 아니라 탭(`autoTab`).
 - HWPX `breakNonLatinWord` 는 이름이 역전돼 있다: `BREAK_WORD` = 어절 유지, `KEEP_WORD` = 글자 단위.
 - 공문서 모드에서 `<hh:heading type="OUTLINE">` 금지(한글이 개요 번호를 강제로 그린다) — 명명 스타일 "개요 N" 을 쓴다.

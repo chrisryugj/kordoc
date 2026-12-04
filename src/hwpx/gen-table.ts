@@ -59,6 +59,8 @@ export interface GongmunTableStyle {
   labelFill?: string
   /** 셀 글꼴 폭 클래스(v5) — 열폭·행높이 측정에 사용. 미지정 hcr */
   faceClass?: import("./text-metrics.js").FaceClass
+  /** 본문 행 강조 바탕: 행 칸 글을 받아 바탕색(없으면 undefined). 광진구 보고서 "우리 구" 줄 */
+  highlightRow?: (cells: string[]) => string | undefined
 }
 
 /** 현재 표의 폭 측정 클래스 — generateTable/generateHtmlTableXml 진입 시 style에서 설정 */
@@ -407,6 +409,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
     const cellH = rowHeights[rowIdx]
     const baseCharPr = style ? style.charPr : CHAR_NORMAL
     const headerCharPr = isHeaderRow && useHeaderStyle ? CHAR_TABLE_HEADER : baseCharPr
+    const rowFill = !isHeaderRow && style?.highlightRow ? style.highlightRow(cells) : undefined
     const tdElements = cells.map((cell, colIdx) => {
       const k = `${rowIdx},${colIdx}`
       const isLabelCell = labelCol0 && colIdx === 0
@@ -445,7 +448,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
           ? reg.get(dataCellSpec({
               row: rowIdx, rowEnd: rowIdx, col: colIdx, colEnd: colIdx,
               rowCnt, colCnt, headerRows: 1,
-              fill: isHeaderRow ? (style!.headerFill ?? "#E6E6E6") : isLabelCell ? (style!.labelFill ?? "#E7E7E7") : undefined,
+              fill: isHeaderRow ? (style!.headerFill ?? "#E6E6E6") : rowFill ?? (isLabelCell ? (style!.labelFill ?? "#E7E7E7") : undefined),
             }))
           : style && isHeaderRow ? style.headerBf : 2)
       const h = prof?.cellH.get(k) ?? cellH

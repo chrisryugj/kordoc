@@ -38,7 +38,7 @@ export interface MuncheLintFinding {
  */
 export function usesGaejosikMunche(preset?: string): boolean {
   const p = normalizeGongmunPreset(preset)
-  return p === "gaejosik" || p === "report" || p === "plan" || p === "ministry"
+  return p === "gaejosik" || p === "report" || p === "plan" || p === "ministry" || p === "gwangjin"
 }
 
 // ─── 줄 종류 ────────────────────────────────────────

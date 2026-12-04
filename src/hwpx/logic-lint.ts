@@ -19,7 +19,7 @@ import { normalizeGongmunPreset } from "./gongmun.js"
 /** 논리 구조를 검사하는 프리셋 — 보고서·계획서 계열. 기안문·통지·회의록·보도자료는 법정·관행 서식이 따로 있다 */
 export function usesLogicStructure(preset?: string): boolean {
   const p = normalizeGongmunPreset(preset)
-  return p === "report" || p === "plan" || p === "gaejosik" || p === "ministry" || p === "bangchim"
+  return p === "report" || p === "plan" || p === "gaejosik" || p === "ministry" || p === "bangchim" || p === "gwangjin"
 }
 
 type Role = "basis" | "status" | "problem" | "plan" | "exec" | "effect"

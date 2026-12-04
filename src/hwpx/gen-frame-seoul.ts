@@ -349,12 +349,12 @@ export function buildBangchimSummary(text: string, ctx: FrameCtx): { xml: string
   let lines = 0
   for (const b of bodies) lines += simulateWrap(b, avail, avail, frame.summaryPt * 100, 100, "keep", { faceClass: faceClassForGen(frame.summaryFont) }).lines
   const h = lines * Math.round(frame.summaryPt * 100 * 1.4) + 2 * pad
-  const row = tc({ bf: bf.get({ t: "thick", b: "thick", l: "thick", r: "thick", fill: frame.summaryFill }), row: 0, col: 0, w, h, paras: bodies.map((b) => para(b, p, c)).join(""), name: "__kordoc_summary" })
+  const row = tc({ bf: bf.get({ t: "thick", b: "thick", l: "thick", r: "thick", ...(frame.summaryFill !== "none" ? { fill: frame.summaryFill } : {}) }), row: 0, col: 0, w, h, paras: bodies.map((b) => para(b, p, c)).join(""), name: "__kordoc_summary" })
     .replace('<hp:cellMargin left="141" right="141" top="141" bottom="141"/>', `<hp:cellMargin left="${pad}" right="${pad}" top="${pad}" bottom="${pad}"/>`)
   return { xml: host(ftbl([row], w, h, 1, { bottomGap: 600 }), reg.para({ align: "CENTER", lineSp: 100 }), c), lines }
 }
 
-export function buildSquareChapter(label: string, title: string, ctx: FrameCtx, st: { font: string; pt: number }, before: number): { xml: string; overflow: boolean } {
+export function buildSquareChapter(label: string, title: string, ctx: FrameCtx, st: { font: string; pt: number; bold?: boolean }, before: number, opts: { underline?: boolean } = {}): { xml: string; overflow: boolean } {
   const { reg, bf } = ctx
   const numW = 3223, gapW = 1414, h = 3014
   const maxTitle = ctx.W - numW - gapW
@@ -362,12 +362,13 @@ export function buildSquareChapter(label: string, title: string, ctx: FrameCtx, 
   const textW = measureTextWidth(title, Math.round(fit.pt * 100), fit.ratio, { faceClass: faceClassForGen(st.font), spacingPct: fit.spacing })
   const titleW = Math.min(maxTitle, Math.max(14000, Math.round(textW) + 1200))
   // 번호칸 — 로마 숫자는 HY견명조 굵게(로마 8건 중 7), 아라비아 숫자·가나다는 제목칸과 같은 글꼴·크기(7건 중 6)
-  const cNum = /^[Ⅰ-Ⅻ]+$/u.test(label) ? reg.char({ font: "HY견명조", pt: 19, bold: true }) : reg.char({ font: st.font, pt: st.pt })
-  const cTitle = reg.char({ font: st.font, pt: fit.pt, ratio: fit.ratio, spacing: fit.spacing })
+  // 광진구 장 제목(underline): 번호칸도 제목과 같은 글꼴·굵기, 제목칸은 아래 0.5mm 밑줄만
+  const cNum = opts.underline ? reg.char({ font: st.font, pt: st.pt, bold: !!st.bold }) : /^[Ⅰ-Ⅻ]+$/u.test(label) ? reg.char({ font: "HY견명조", pt: 19, bold: true }) : reg.char({ font: st.font, pt: st.pt })
+  const cTitle = reg.char({ font: st.font, pt: fit.pt, ratio: fit.ratio, spacing: fit.spacing, ...(st.bold ? { bold: true } : {}) })
   const center = reg.para({ align: "CENTER", lineSp: 150, left: 300 })
   const row = tc({ bf: bf.get({ t: MM05, b: MM05, l: MM05, r: MM05 }), row: 0, col: 0, w: numW, h, paras: para(label, center, cNum) })
     + tc({ bf: bf.get({ t: "none", b: "none", l: MM05, r: "none" }), row: 0, col: 1, w: gapW, h, paras: para("", reg.para({ align: "JUSTIFY", lineSp: 160 }), cTitle) })
-    + tc({ bf: bf.get({ t: MM05, b: MM05, l: "none", r: "none" }), row: 0, col: 2, w: titleW, h, paras: para(title, center, cTitle), name: "__kordoc_h2" })
+    + tc({ bf: bf.get({ t: opts.underline ? "none" : MM05, b: MM05, l: "none", r: "none" }), row: 0, col: 2, w: titleW, h, paras: para(title, opts.underline ? reg.para({ align: "LEFT", lineSp: 150, left: 300 }) : center, cTitle), name: "__kordoc_h2" })
   const w = numW + gapW + titleW
   return { xml: host(ftbl([row], w, h, 3, { bottomGap: 600 }), reg.para({ align: "LEFT", lineSp: 100, before, keepWithNext: true }), cTitle), overflow: fit.overflow }
 }
@@ -393,6 +394,61 @@ export function buildBangchimSubhead(n: number, title: string, ctx: FrameCtx, be
   const p = reg.para({ align: "JUSTIFY", lineSp: 200, before, keepWithNext: true })
   return `<hp:p paraPrIDRef="${p}" styleIDRef="0"><hp:run charPrIDRef="${reg.char({ font: "HY견고딕", pt: 16, bold: true })}"><hp:t>${escapeXml(mark)} </hp:t></hp:run>`
     + `<hp:run charPrIDRef="${reg.char({ font: "HY견고딕", pt: 16 })}"><hp:t>${escapeXml(title)}</hp:t></hp:run></hp:p>`
+}
+
+// ─── 광진구 보고서 골격 (gwangjin) ─────────────────
+// 사람이 쓴 23건 실측: 머리 표 2줄: 제목 칸(위 0.4mm·아래 0.15mm·옆 선 없음, 바탕 없음, HY헤드라인M 23~26)
+// / 날짜 칸 + 담당 칸(칸 사이 0.15mm, 아래 0.4mm, 휴먼명조 12). 결론 상자("⇒ …")·참고 상자("※ 참고 …")는 1칸 표 점선 0.2mm,
+// 바탕 #FFFAEB·#F2F2F2.
+
+const DOT02: BorderSide = ["0.2 mm", "#000000", "DOT"]
+
+export function buildGwangjinTitleTable(title: string, date: string | null, contact: string | null, ctx: FrameCtx): { xml: string; overflow: boolean } {
+  const { reg, bf, frame } = ctx
+  const w = ctx.W - 566
+  const fit = fitOneLine(title, frame.titleFont, frame.titlePt, w - 2 * 141 - 400, 20)
+  const cTitle = reg.char({ font: frame.titleFont, pt: fit.pt, ratio: fit.ratio, spacing: fit.spacing })
+  const titleH = Math.round(fit.pt * 100 * 1.3) + 1400
+  const second = !!(date || contact)
+  // 날짜·담당이 다 있을 때만 둘째 줄이 두 칸: 하나뿐이면 한 칸 표
+  const cols = date && contact ? 2 : 1
+  const rows = [tc({ bf: bf.get({ t: "thick", b: second ? "mid" : "thick", l: "none", r: "none" }), row: 0, col: 0, w, h: titleH, colSpan: cols, paras: para(title, reg.para({ align: "CENTER", lineSp: 130 }), cTitle), name: "__kordoc_h1" })]
+  let h = titleH
+  if (second) {
+    const c12 = reg.char({ font: frame.contactFont, pt: frame.contactPt })
+    const rowH = 1500
+    const both = !!(date && contact)
+    const dateW = both ? Math.round(w * 0.24) : 0
+    const contactPara = (cw: number, align: "RIGHT" | "CENTER") => {
+      const f = fitOneLine(contact ?? "", frame.contactFont, frame.contactPt, cw - 500, frame.contactPt - 3)
+      return para(contact ?? "", reg.para({ align, lineSp: 130, right: align === "RIGHT" ? 200 : 0 }), reg.char({ font: frame.contactFont, pt: f.pt, ratio: f.ratio, spacing: f.spacing }))
+    }
+    if (both) {
+      rows.push(tc({ bf: bf.get({ t: "mid", b: "thick", l: "none", r: "mid" }), row: 1, col: 0, w: dateW, h: rowH, paras: para(date!, reg.para({ align: "CENTER", lineSp: 130 }), c12) })
+        + tc({ bf: bf.get({ t: "mid", b: "thick", l: "mid", r: "none" }), row: 1, col: 1, w: w - dateW, h: rowH, paras: contactPara(w - dateW, "RIGHT") }))
+    } else {
+      rows.push(tc({ bf: bf.get({ t: "mid", b: "thick", l: "none", r: "none" }), row: 1, col: 0, w, h: rowH, paras: date ? para(date, reg.para({ align: "CENTER", lineSp: 130 }), c12) : contactPara(w, "CENTER") }))
+    }
+    h += rowH
+  }
+  return { xml: host(ftbl(rows, w, h, cols, { bottomGap: 600 }), reg.para({ align: "CENTER", lineSp: 100 }), cTitle), overflow: fit.overflow }
+}
+
+/** 결론 상자("⇒ …" 한 줄) · 참고 상자("※ 참고 …"): 1칸 표, 점선 0.2mm */
+export function buildCalloutBox(text: string, kind: "conclusion" | "ref", ctx: FrameCtx, st: { font: string; pt: number; bold?: boolean }): string {
+  const { reg, bf } = ctx
+  const w = ctx.W - 566
+  const pad = 600
+  const avail = w - 282 - 2 * pad
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean)
+  const c = reg.char({ font: st.font, pt: st.pt, ...(st.bold ? { bold: true } : {}) })
+  const p = reg.para({ align: "JUSTIFY", lineSp: 150, left: pad, right: pad })
+  let n = 0
+  for (const l of lines) n += simulateWrap(l, avail, avail, st.pt * 100, 100, "keep", { faceClass: faceClassForGen(st.font) }).lines
+  const h = Math.max(1, n) * Math.round(st.pt * 100 * 1.5) + 282 + 400
+  const fill = kind === "conclusion" ? "#FFFAEB" : "#F2F2F2"
+  const row = tc({ bf: bf.get({ t: DOT02, b: DOT02, l: DOT02, r: DOT02, fill }), row: 0, col: 0, w, h, paras: lines.map((l) => para(l, p, c)).join(""), name: kind === "conclusion" ? "__kordoc_conclusion" : "__kordoc_refbox" })
+  return host(ftbl([row], w, h, 1, { bottomGap: 400 }), reg.para({ align: "CENTER", lineSp: 100, before: 300 }), c)
 }
 
 // ─── 요약 박스 ─────────────────────────────────────
@@ -437,7 +493,9 @@ export function buildSummaryBox(text: string, ctx: FrameCtx): { xml: string; lin
     return para(b, p, c)
   })
   const h = lines * Math.round(frame.summaryPt * 100 * 1.6) + 280 + 600
-  const box = bf.get({ t: "thick", b: "thick", l: "thick", r: "thick", fill: frame.summaryFill })
+  // 바탕 "none" 은 바탕 없음(광진구 보고서), 테두리는 프레임 값(기본 0.4mm)
+  const edge = frame.summaryBorder ?? "thick"
+  const box = bf.get({ t: edge, b: edge, l: edge, r: edge, ...(frame.summaryFill && frame.summaryFill !== "none" ? { fill: frame.summaryFill } : {}) })
   const row = tc({ bf: box, row: 0, col: 0, w, h, paras: paras.join(""), name: "__kordoc_summary" })
   return { xml: host(ftbl([row], w, h, 1, { bottomGap: 600 }), reg.para({ align: "CENTER", lineSp: 100 }), reg.char({ font: frame.summaryFont, pt: frame.summaryPt, bold: true })), lines }
 }

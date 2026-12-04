@@ -97,6 +97,8 @@ export interface GongmunSurfaceInput {
   press?: NonNullable<GongmunOptions["press"]>
   /** 보고서 요약 박스 (v5) */
   summary?: string
+  /** 요약 박스 바탕: "#RRGGBB" 또는 "none" */
+  summaryFill?: string
   /** 보고서 표지 문서정보표 (v5) */
   docInfo?: NonNullable<GongmunOptions["docInfo"]>
   /** 서울 사전 검토항목 점검표 */
@@ -154,6 +156,7 @@ export function buildGongmunOptions(input: GongmunSurfaceInput): GongmunOptions 
   if (input.noticeHead) g.noticeHead = input.noticeHead
   if (input.press) g.press = input.press
   if (input.summary) g.summary = input.summary
+  if (input.summaryFill) g.summaryFill = input.summaryFill
   if (input.docInfo) g.docInfo = input.docInfo
   if (input.checklist !== undefined) g.checklist = input.checklist
   if (input.agency?.trim()) g.agency = input.agency.trim()

@@ -38,6 +38,7 @@ import {
   type FrameCtx, buildDocHeadTable, buildDocFootTable, buildReportTitleTable, buildSummaryBox, summaryWarnings,
   buildApprovalSeoul, buildReportCover, splitTitleName, resetFrameTableIds, buildChapterBand, CHAPTER_BAND_DEFAULT,
   buildBangchimTitleTable, buildBangchimSummary, buildSquareChapter, buildBangchimSectionBand, buildBangchimSubhead,
+  buildGwangjinTitleTable, buildCalloutBox,
 } from "./gen-frame-seoul.js"
 import { formatGaejosikDate } from "./gaejosik.js"
 import { GJ_CAPTION_RE, GJ_UNIT_RE } from "./gen-gaejosik.js"
@@ -47,7 +48,7 @@ import {
   type MinistryTocChapter,
 } from "./gen-frame-ministry.js"
 
-export const V5_PRESETS = new Set(["official", "report", "plan", "notice", "minutes", "ministry", "bangchim"])
+export const V5_PRESETS = new Set(["official", "report", "plan", "notice", "minutes", "ministry", "bangchim", "gwangjin"])
 export function usesV5Engine(preset: string): boolean { return V5_PRESETS.has(preset) }
 
 export interface GongmunEngineDeps {
@@ -84,7 +85,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   const g = gongmun
   const preset = g.preset
   const isBangchim = preset === "bangchim"
-  const isReport = preset === "report" || preset === "plan" || isBangchim
+  const isGwangjin = preset === "gwangjin"
+  const isReport = preset === "report" || preset === "plan" || isBangchim || isGwangjin
   const isMinistry = preset === "ministry"
   const W = mmToHwpunit(210 - g.margins.left - g.margins.right)
   // 서울 방침서: 제목(#) 바로 뒤 "- … -" 한 줄은 제목표 부제, ☎ 가 든 줄은 담당자 행 — 아웃라인 전에 빼야 그 뒤 인용문이 요약박스가 된다
@@ -103,17 +105,36 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     }
     if (k > h1 + 1) blocks = [...blocks.slice(0, h1 + 1), ...blocks.slice(k)]
   }
+  // 광진구 보고서: 제목(#) 바로 뒤 날짜 줄("2026. 10. 28.(수)")과 담당 줄(☎·"담당:")은 머리 표 둘째 줄: 아웃라인 전에 뺀다.
+  // 날짜 줄을 이스케이프 없이 쓰면 마크다운 번호 목록("2026." + "10. 28.(수)")으로 읽힌다
+  let gwangjinDate: string | null = null, gwangjinContact: string | null = null
+  if (isGwangjin) {
+    const h1 = blocks.findIndex((b) => b.type === "heading" && (b.level ?? 1) === 1)
+    let k = h1 + 1
+    const DATE_LINE = /^\d{4}\.\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*\([월화수목금토일]\))?$/
+    while (h1 >= 0 && k < blocks.length && k <= h1 + 2) {
+      const b = blocks[k], t = (b.text ?? "").trim()
+      if (b.type !== "paragraph" && b.type !== "list_item") break
+      const full = (b.type === "list_item" && b.ordered && b.marker && /^\d{4}\.$/.test(b.marker) ? `${b.marker} ${t}` : t).replace(/\\(?=\.)/g, "")
+      if (!gwangjinDate && DATE_LINE.test(full)) gwangjinDate = full
+      else if (!gwangjinContact && /☎|담당\s*[:：]/.test(t)) gwangjinContact = t
+      else break
+      k++
+    }
+    if (k > h1 + 1) blocks = [...blocks.slice(0, h1 + 1), ...blocks.slice(k)]
+  }
   // 1차 아웃라인(스킴 미정) — 본문 □ 부호 자동감지용. 업무보고는 h3~h6 을 서식 틀로, 인용문은 어디서나 요약박스로
   const pre = buildOutline(blocks, isMinistry
     ? { gaejosik: true, consumeTitle: true, summaryFromQuote: true, quoteBox: true, headingFrames: true, keepMarkers: true }
-    : { gaejosik: true, consumeTitle: true, summaryFromQuote: isReport, ...(isBangchim ? { headingFrames: true, keepMarkers: true, numbered: true } : {}) })
+    : { gaejosik: true, consumeTitle: true, summaryFromQuote: isReport, ...(isBangchim ? { headingFrames: true, keepMarkers: true, numbered: true } : {}), ...(isGwangjin ? { callouts: true, listUnderMarker: true } : {}) })
   const scheme = pickScheme(g, pre.hasBoxMarkers, pre.numbered)
   const gaejosik = scheme.kind === "gaejosik"
   const raw: Outline = gaejosik ? pre : buildOutline(blocks, { gaejosik: false, consumeTitle: true, summaryFromQuote: false })
   // 문자 다듬기(날짜·금액 묶음 빈칸, ‘’“”) — 폭 계산·방출이 같은 문자열을 보도록 조판 전에
   const outline: Outline = { ...raw, title: raw.title && polishGongmunText(raw.title), nodes: raw.nodes.map(polishNode) }
 
-  const frame: FrameCtx = { reg, bf: bfReg, frame: scheme.frame, W }
+  // 요약 박스 바탕 옵션(summaryFill): "none" 이면 바탕 없음
+  const frame: FrameCtx = { reg, bf: bfReg, frame: g.summaryFill ? { ...scheme.frame, summaryFill: g.summaryFill } : scheme.frame, W }
   const lineHu = (st: LevelStyle) => Math.round(st.pt * 100 * ((st.lineSp ?? scheme.lineSp) / 100))
   const paras: string[] = []
   let pendingPageBreak = false
@@ -136,6 +157,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     headerFill: scheme.table.headerFill,
     labelFill: scheme.table.labelFill,
     faceClass: faceClassForGen(scheme.table.font),
+    // 광진구 보고서: 비교 표의 "우리 구"·"광진구" 줄은 강조 바탕 #FFFAEB
+    ...(isGwangjin ? { highlightRow: (cells: string[]) => (/우리\s*구|광진/.test(cells[0] ?? "") ? "#FFFAEB" : undefined) } : {}),
   }
 
   /** 전면부가 남긴 직전 요소 — 본문 첫 □ 의 앞 간격 판정(제목표 바로 아래 첫 □ 는 반 줄) */
@@ -212,7 +235,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       pendingPageBreak = true
     }
     if (docTitle) {
-      const t = isBangchim ? buildBangchimTitleTable(docTitle, bangchimSub, reportInfo ?? bangchimContact, frame) : buildReportTitleTable(docTitle, reportInfo, frame)
+      const t = isBangchim ? buildBangchimTitleTable(docTitle, bangchimSub, reportInfo ?? bangchimContact, frame)
+        : isGwangjin ? buildGwangjinTitleTable(docTitle, gwangjinDate && polishGongmunText(gwangjinDate), reportInfo ?? (gwangjinContact && polishGongmunText(gwangjinContact)), frame)
+        : buildReportTitleTable(docTitle, reportInfo, frame)
       if (t.overflow) warnings.push(`제목이 길어 한 줄에 담지 못했습니다(20pt·장평 85%까지 축소) — 제목을 줄이세요: "${docTitle.slice(0, 30)}…"`)
       const bodyMark = tocMarks ? "<!--kordoc-toc:body-->" : ""
       if (pendingPageBreak) { paras.push(bodyMark + t.xml.replace(/^<hp:p /, `<hp:p pageBreak="1" `).replace(/<hp:run charPrIDRef="(\d+)">/, `<hp:run charPrIDRef="$1">${newPageNumCtrl(1)}`)); pendingPageBreak = false }
@@ -258,7 +283,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
 
   const leadLeft = (depth: number, pt: number) => (scheme.levels[Math.min(depth, 7)]?.leadTa ?? 0) * taHu(pt)
 
-  const renderItem = (node: Extract<OutlineNode, { kind: "item" }>, styleId = 0): string => {
+  const renderItem = (node0: Extract<OutlineNode, { kind: "item" }>, styleId = 0): string => {
+    // 광진구 보고서: 두 글자 □ 제목은 글자 사이를 띄운다("현    황")
+    const node = isGwangjin && node0.depth === 0 && /^[가-힣]{2}$/.test(node0.text.trim()) ? { ...node0, text: `${node0.text.trim()[0]}    ${node0.text.trim()[1]}` } : node0
     const depth = Math.min(node.depth, 7)
     const sub = gaejosik && node.legalMarker
     const st: LevelStyle = sub ? { ...scheme.sub, leadTa: (() => { const d = node.legalMarker ? legalDepthOf(node.legalMarker) : 0; return 2 * d })() } : scheme.levels[depth]
@@ -382,7 +409,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       const before = prevKind === "start" || prevKind === "title" ? 0 : prevKind === "summary" ? BOX_GAP_AFTER_BAND : BAND_BEFORE_HU
       // 번호칸은 작성자가 쓴 번호(Ⅰ·1·가) — 없으면 로마 숫자. "가. " 는 stripChapterNumber 가 남기므로 여기서 벗긴다
       const title = node.label ? plain(node.text).replace(CHAPTER_LABEL_RE, "") : plain(node.text)
-      const box = buildSquareChapter(node.label ?? chapterLabel(node.index, "roman").replace(/\.$/, ""), title, frame, st, before)
+      const box = buildSquareChapter(node.label ?? chapterLabel(node.index, "roman").replace(/\.$/, ""), title, frame, st, before, { underline: isGwangjin })
       if (box.overflow) warnings.push(`장 제목이 한 줄에 담기지 않아 축소했습니다 — 제목을 줄이세요: "${node.text.slice(0, 30)}…"`)
       return box.xml
     }
@@ -502,6 +529,12 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
         break
       case "item": xml = renderItem(node); lastTextNode = node; lastItemFromHeading = !!node.fromHeading; break
       case "ref": xml = renderRef(node); lastTextNode = node; break
+      case "callout": {
+        const ref = node.box === "ref"
+        const text = ref && !/^※/.test(node.text) ? `※ ${node.text}` : node.text
+        xml = buildCalloutBox(text, node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
+        break
+      }
       // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 헤딩(##/###)에서 온
       // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과")
       case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(); lastTextNode = node; break

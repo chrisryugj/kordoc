@@ -18,7 +18,7 @@ import { hangulOrdinal, circledNumber, circledHangul } from "../shared/numbering
 
 // ─── 옵션 타입 ──────────────────────────────────────
 
-export type GongmunPreset = "official" | "report" | "plan" | "notice" | "minutes" | "gaejosik" | "press" | "ministry" | "bangchim"
+export type GongmunPreset = "official" | "report" | "plan" | "notice" | "minutes" | "gaejosik" | "press" | "ministry" | "bangchim" | "gwangjin"
 export type GongmunNumbering = "standard" | "report" | "gaejosik"
 /** 2단계 항목부호 */
 export type Bullet2 = "ㅇ" | "○" | "◦" | "❍"
@@ -157,6 +157,8 @@ export interface GongmunOptions {
   }
   /** 요약 박스(제목표·개조식 본문 첫 쪽 제목 상자 아래 #DFE6F7 상자, 서울 실결재) — 마크다운 제목 직후 인용문(>)으로도 지정 가능 */
   summary?: string
+  /** 요약 박스 바탕: "#RRGGBB" 또는 "none"(바탕 없음, 광진구 보고서). 미지정이면 프리셋 값 */
+  summaryFill?: string
   /** 보고서 표지 문서정보표 — 문서번호·결재일자·공개여부·방침번호 (cover와 함께) */
   docInfo?: { docNum?: string; date?: string; disclosure?: string; policyNo?: string }
   /**
@@ -202,6 +204,8 @@ export interface ResolvedGongmun {
   bodyFontExplicit: boolean
   /** 보고서 요약 박스 텍스트 — null이면 마크다운 인용문 자동 */
   summary: string | null
+  /** 요약 박스 바탕: "#RRGGBB"·"none"(바탕 없음), null 이면 프리셋 값 */
+  summaryFill: string | null
   /** 보고서 표지 문서정보표 */
   docInfo: NonNullable<GongmunOptions["docInfo"]> | null
   /** 사전 검토항목 점검표 — 문항 번호(1부터)별 표시·비고, null 이면 없음 */
@@ -264,6 +268,10 @@ const GAEJOSIK_MARGINS = { top: 15, bottom: 15, left: 20, right: 20 }
 const SEOUL_REPORT_MARGINS = { top: 13, bottom: 13, left: 18, right: 18 }
 const SEOUL_REPORT_HEADER_FOOTER = 3600
 
+/** 광진구 보고서 여백(mm): 사람이 쓴 23건 최빈값 좌18·우18·위15·아래15, 머리말 3mm(꼬리말 0은 머리말과 한 값이라 3mm) */
+const GWANGJIN_MARGINS = { top: 15, bottom: 15, left: 18, right: 18 }
+const GWANGJIN_HEADER_FOOTER = 850
+
 /** 개조식 머리말·꼬리말 영역(HWPUNIT) — 실측 4251(15mm). 쪽번호가 이 영역에 렌더 */
 const GAEJOSIK_HEADER_FOOTER = 4251
 
@@ -292,6 +300,8 @@ const PRESET_DEFAULTS: Record<
   ministry: { bodyPt: 15, lineSpacing: 145, numbering: "report" },
   // 서울 방침서 — 실측(시장방침 「청년취업사관학교 2.0」 추진계획 외 4건): □ HY견고딕 17 · ㅇ 한컴돋움 15b · - 휴먼명조 14, 줄간격 200%
   bangchim: { bodyPt: 15, lineSpacing: 190, numbering: "report" },
+  // 광진구 보고서: 사람이 쓴 23건 실측: □ HY견고딕 16 · ○ 신명 태명조 15 · - 14, 줄간격 160~200%(gongmun-scheme.ts gwangjinScheme)
+  gwangjin: { bodyPt: 15, lineSpacing: 180, numbering: "report" },
 }
 
 /** 프리셋 별칭(한글/영문) → 내부 preset 키. CLI·라이브러리 공용 */
@@ -305,6 +315,7 @@ export const PRESET_ALIAS: Record<string, GongmunPreset> = {
   press: "press", 보도자료: "press",
   ministry: "ministry", 업무보고: "ministry", 부처업무보고: "ministry", 중앙부처보고서: "ministry",
   bangchim: "bangchim", 서울방침: "bangchim", 방침서: "bangchim", 방침: "bangchim",
+  gwangjin: "gwangjin", 광진구: "gwangjin", 광진구보고서: "gwangjin", 광진: "gwangjin",
 }
 
 /** 프리셋 입력(영문 키 또는 한글 별칭)을 내부 GongmunPreset로 정규화. 미상은 'official'.
@@ -322,7 +333,7 @@ export function normalizeGongmunPreset(preset?: string): GongmunPreset {
  * (전자결재·일반 공문 관행).
  */
 export function usesReportFonts(preset: GongmunPreset): boolean {
-  return preset === "gaejosik" || preset === "report" || preset === "plan" || preset === "bangchim"
+  return preset === "gaejosik" || preset === "report" || preset === "plan" || preset === "bangchim" || preset === "gwangjin"
 }
 
 /** 3단계 부호로 *(참고)를 쓰는 프리셋인지 — 실측: 추진계획안·보도자료 공통 □→ㅇ→* 계층.
@@ -446,7 +457,7 @@ export function incompatibleGongmunWarnings(opts: GongmunOptions): string[] {
 }
 
 /** 서울 보고서형 골격(제목표·간이기안 표지·사전 검토 점검표)을 쓰는 프리셋 */
-const SEOUL_REPORT_PRESETS = new Set<GongmunPreset>(["report", "plan", "bangchim"])
+const SEOUL_REPORT_PRESETS = new Set<GongmunPreset>(["report", "plan", "bangchim", "gwangjin"])
 
 function resolveChecklist(c: GongmunOptions["checklist"], preset: GongmunPreset): ResolvedGongmun["checklist"] {
   if (!c || !SEOUL_REPORT_PRESETS.has(preset)) return null
@@ -492,7 +503,7 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     bodyHeight: Math.round(bodyPt * 100),
     lineSpacing: opts.lineSpacing ?? d.lineSpacing,
     numbering: opts.numbering ?? d.numbering,
-    margins: opts.margins ?? (ministry ? MINISTRY_MARGINS : preset === "report" || preset === "plan" || preset === "bangchim" ? SEOUL_REPORT_MARGINS : reportFamily ? GAEJOSIK_MARGINS : OFFICIAL_MARGINS),
+    margins: opts.margins ?? (ministry ? MINISTRY_MARGINS : preset === "gwangjin" ? GWANGJIN_MARGINS : preset === "report" || preset === "plan" || preset === "bangchim" ? SEOUL_REPORT_MARGINS : reportFamily ? GAEJOSIK_MARGINS : OFFICIAL_MARGINS),
     centerTitle: opts.centerTitle ?? true,
     autoFitMinRatio,
     ...(typeof opts.autoFit === "object" && opts.autoFit.safety !== undefined ? { autoFitSafety: opts.autoFit.safety } : {}),
@@ -503,6 +514,7 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     lineSpacingExplicit: opts.lineSpacing !== undefined,
     bodyFontExplicit: opts.bodyFont !== undefined,
     summary: opts.summary?.trim() || null,
+    summaryFill: opts.summaryFill === undefined ? null : opts.summaryFill.trim().toLowerCase() === "none" ? "none" : hexColorOption("summaryFill", opts.summaryFill)!,
     docInfo: opts.docInfo ?? null,
     checklist: resolveChecklist(opts.checklist, preset),
     // 개조식 목차는 표지와 함께(표지 없는 개조식은 첫 쪽이 제목 상자 — 목차 쪽만 앞에 서지 않게)
@@ -515,6 +527,7 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     // 머리말·꼬리말 — 실측: 보고서 계열 15mm(GT3·t2·춘천·브라더), 공고·보도 10mm,
     // 기안문 0(실결재 41/60건 h0/f0)
     headerFooter: ministry ? MINISTRY_HEADER_FOOTER
+      : preset === "gwangjin" ? GWANGJIN_HEADER_FOOTER
       : preset === "report" || preset === "plan" || preset === "bangchim" ? SEOUL_REPORT_HEADER_FOOTER
       : usesReportFonts(preset) ? GAEJOSIK_HEADER_FOOTER
       : preset === "notice" || preset === "press" ? 2835 : 0,
@@ -527,13 +540,14 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     chapterFit: opts.chapterFit ?? false,
     // h2 말머리 — 실측: 보고서 양식 □ 대항목(QA-2), 공고문 아라비아("1. 사업개요", 바이오헬스 실측)
     // v5 라운드 3: 보고서·계획서 기본 band(띠 표) — 서울 plan 7/19·교육청 7/18 실측, 실무자 요청
-    h2Marker: opts.h2Marker ?? (preset === "report" || preset === "plan" ? "band" : preset === "bangchim" ? "square" : preset === "notice" ? "number" : "none"),
+    h2Marker: opts.h2Marker ?? (preset === "report" || preset === "plan" ? "band" : preset === "bangchim" || preset === "gwangjin" ? "square" : preset === "notice" ? "number" : "none"),
     // 띠 제목 색 — 실측 최다 #003366/흰 글자(계획서 띠 표 14개). 교육청형 밝은 띠는 옵션으로
     bandColor: hexColorOption("bandColor", opts.bandColor) ?? "#003366",
     bandTextColor: hexColorOption("bandTextColor", opts.bandTextColor) ?? "#FFFFFF",
     // 2단계 부호 — 실결재 기안문·공고문 ㅇ 지배(60건 중 ㅇ134:○5), 보고서 양식 계열 ○
     // v5: 서울 실결재 ㅇ(이응) 지배 — 보고서·계획서·통지·보도자료 ㅇ, 중앙부처 개조식 양식만 ○
-    bullet2: opts.bullet2 ?? (preset === "gaejosik" ? "○" : "ㅇ"),
+    // 광진구 보고서는 ○ 가 대부분(ㅇ·❍ 는 일부 부서)
+    bullet2: opts.bullet2 ?? (preset === "gaejosik" || preset === "gwangjin" ? "○" : "ㅇ"),
     // 단일 형제 부호 생략 — 규정이지만 부호 없는 계단이 실무 눈에 어색 (실무자 QA)
     suppressSingle: opts.suppressSingle ?? false,
     // 합계 행 — 공문 표는 머리행 바로 아래가 실무 관행(구청 실무자 확인 2026-10-21, gongmunseo-reference §7.4)
