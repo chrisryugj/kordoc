@@ -66,3 +66,11 @@ export async function loadGenerationImages(
   }
   return { images, warnings }
 }
+
+/**
+ * patch 그림 교체용 읽기 함수 (#271): 경로 하나씩, loadGenerationImages 와 같은 폴더 안·실경로·크기 검사로 읽는다.
+ * 바뀐 그림만 읽도록 패처가 부른다(편집본의 그림 줄 전부를 미리 읽지 않음)
+ */
+export function patchImageLoader(imageDir: string, assertPath?: (path: string) => void): (url: string) => Promise<Uint8Array | undefined> {
+  return async (url) => (await loadGenerationImages(`![](${url})`, imageDir, assertPath)).images[url]
+}

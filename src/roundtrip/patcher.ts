@@ -18,7 +18,7 @@ import JSZip from "jszip"
 import { parseHwpxDocument } from "../hwpx/parser.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { normalizedSimilarity } from "../diff/text-diff.js"
-import type { IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult, BlockDiff } from "../types.js"
+import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult, BlockDiff } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities,
   type SectionScan, type ScanParagraph, type ScanCell, type ScanTable, type SpliceEdit,
@@ -46,6 +46,8 @@ import { fallbackTextEdit, fallbackTableEdits } from "./text-fallback.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { createStructureEditor, pairTablesInGaps, charStyles } from "./structure-edit.js"
+import { takeImageSwaps } from "./image-swap.js"
+import { applyHwpxImageSwaps } from "./image-swap-hwpx.js"
 
 export type { PatchOptions, PatchResult, PatchSkip } from "../types.js"
 
@@ -79,6 +81,7 @@ export async function patchHwpx(
   //    원본 표 서수로 위치를 찾으므로 틀 표를 풀지 않은 keep 출력이 기준 — 편집본이 기본(visual) 출력이면 분명히 알린다
   //    편집본이 끝 빈 열 보존(--keep-empty-cols) 추출이면 그 IR 이 기준 — 기본 추출은 끝 빈 입력칸을 잘라 그 칸을 채울 수 없다 (#144)
   let origBlocks: IRBlock[]
+  let origParsed: { markdown: string; images?: ExtractedImage[] }
   let keepTrailingEmptyCols = false
   try {
     const trimmed = await parseHwpxDocument(u8ToArrayBuffer(original), { layoutTables: "keep" })
@@ -88,6 +91,7 @@ export async function patchHwpx(
     keepTrailingEmptyCols = editedFromWideCols(trimmed.markdown, wide.markdown, editedMarkdown)
     const parsed = keepTrailingEmptyCols ? wide : trimmed
     origBlocks = parsed.blocks
+    origParsed = parsed
     const visual = await parseHwpxDocument(u8ToArrayBuffer(original), { keepTrailingEmptyCols })
     // 기본 출력이 keep 과 달라도 글을 고치지 않았다면 위치 매핑 없이 원본을 그대로 돌려준다 (HWP5 patchHwp 와 같은 규칙)
     if (parsed.markdown !== visual.markdown && editedMarkdown === visual.markdown) {
@@ -134,6 +138,8 @@ export async function patchHwpx(
   const origUnits = buildOrigUnits(origBlocks)
   const editedUnits = splitMarkdownUnits(editedMarkdown)
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
+  // 3b) 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 6) 앞에서 바꾼다
+  const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
 
   // 4) 본문 문단 ↔ 소스맵 문단 매핑 (정규화 텍스트 + 등장 순서)
   const paraMap = resolveParagraphMappings(origBlocks, scans)
@@ -172,9 +178,12 @@ export async function patchHwpx(
     }
   }
   if (struct) scans.forEach((_, i) => sectionSplices[i].push(...struct.staleCacheSplices(i)))
+  const swapped = await applyHwpxImageSwaps({ swaps, zip, sections: scans, sectionSplices, images: origParsed.images ?? [],
+    origMarkdown: origParsed.markdown, source: options?.images, edited: editedUnits, skipped })
+  applied += swapped.applied
 
   // 6) ZIP 재조립 — 수정된 섹션만 교체, 나머지는 원본 바이트 그대로
-  const replacements = new Map<string, Uint8Array>()
+  const replacements = new Map<string, Uint8Array>(swapped.files)
   const edited: Array<{ name: string; xml: string; splices: SpliceEdit[] }> = []
   const encoder = new TextEncoder()
   try {
@@ -205,7 +214,7 @@ export async function patchHwpx(
   } else {
     try {
       // 미리보기 글(Preview/PrvText.txt) — 고친 본문으로 다시 쓴다. 고치기 전 글(지운 개인정보 포함)이 남지 않게 (#248)
-      data = await refreshHwpxPreview(zip, original, replacements, patchZipEntries(original, replacements), warnings)
+      data = await refreshHwpxPreview(zip, original, replacements, patchZipEntries(original, replacements, undefined, swapped.renames), warnings, swapped.renames)
     } catch (err) {
       return { success: false, applied: 0, skipped, error: `ZIP 재조립 실패: ${err instanceof Error ? err.message : String(err)}` }
     }
@@ -215,7 +224,7 @@ export async function patchHwpx(
   //    편집 마크다운. 무결성이 깨졌으면 패처 결함이라 깨진 파일을 내보내지 않는다
   let verification: DiffResult | undefined
   if (options?.verify !== false) {
-    const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited) : []
+    const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited, swapped.renames) : []
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
       const reparsed = await parseHwpxDocument(u8ToArrayBuffer(data), { layoutTables: "keep", keepTrailingEmptyCols })

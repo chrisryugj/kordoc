@@ -47,6 +47,17 @@ export function replaceOleStream(file: Buffer, path: string, newData: Buffer): B
 }
 
 /**
+ * 스트림 이름을 같은 길이의 새 이름으로 바꾼 새 버퍼 (patch 그림 교체: "BIN0001.bmp" → "BIN0001.png").
+ * 형제 트리는 이름 길이 → 대문자 비교 순으로 정렬돼 있어 길이가 다르면 트리가 깨진다. 길이가 같을 때만,
+ * 바뀐 글자가 형제 순서를 바꾸지 않는 경우(BIN 번호가 같은 형제 없음)는 호출부가 보장한다
+ */
+export function renameOleStream(file: Buffer, path: string, newName: string): Buffer {
+  const surgeon = new Surgeon(file)
+  surgeon.rename(path, newName)
+  return surgeon.finish()
+}
+
+/**
  * 미할당 영역 바이트를 0으로 — 어느 체인(디렉토리·FAT·DIFAT·miniFAT·미니 스트림·스트림)에도 닿지 않는
  * 섹터·미니섹터, 각 스트림 마지막 섹터의 크기 너머 꼬리. 한컴이 저장하며 남긴 옛 스트림 사본(실측:
  * PrvText 옛 사본이 FREESECT 섹터에 잔존)을 지운다 — 개인정보 마스킹(redact)용. 할당된 스트림 내용·
@@ -301,6 +312,15 @@ class Surgeon {
   }
 
   // ── 기록 ──
+
+  rename(path: string, newName: string): void {
+    const entry = this.findEntry(path)
+    if (newName.length !== entry.name.length || newName.length > 31) throw new OleSurgeonError(`이름 길이가 달라 바꿀 수 없음: ${entry.name} → ${newName}`)
+    const off = this.sectorOffset(this.dirSectors[Math.floor(entry.index / 4)]) + (entry.index % 4) * 128
+    this.buf.fill(0, off, off + 64)
+    this.buf.write(newName, off, "utf16le")
+    entry.name = newName
+  }
 
   private writeDirEntry(e: DirEntry): void {
     const sector = this.dirSectors[Math.floor(e.index / 4)]

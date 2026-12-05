@@ -62,11 +62,12 @@ const PREVIEW_TEXT = "Preview/PrvText.txt"
  */
 export async function refreshHwpxPreview(
   zip: JSZip, original: Uint8Array, replacements: Map<string, Uint8Array>, data: Uint8Array, warnings: string[],
+  renames?: Map<string, string>,
 ): Promise<Uint8Array> {
   if (zip.file(/^Preview\/PrvImage\./i).length) warnings.push(PREVIEW_IMAGE_NOTE)
   const prv = zip.file(PREVIEW_TEXT)
   if (!prv) return data
   const reparsed = await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
   replacements.set(PREVIEW_TEXT, encodePreviewLike(await readZipEntry(prv, "uint8array"), previewTextFromBlocks(reparsed.blocks)))
-  return patchZipEntries(original, replacements)
+  return patchZipEntries(original, replacements, undefined, renames)
 }

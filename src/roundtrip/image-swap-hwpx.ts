@@ -1,0 +1,91 @@
+/**
+ * HWPX 그림 교체 (#271): BinData 파트 바이트만 새 그림으로 바꾸고, 형식이 바뀌면 파트 이름 확장자와 content.hpf
+ * 항목(href·media-type)을 함께 고친다. 개체(<hp:pic>)는 틀 크기·위치를 그대로 두고 원본 그림 크기(imgDim)와
+ * 자르기(imgClip)만 새 그림 전체로 맞춘다. 옛 자르기 값을 남기면 새 그림의 일부만 보인다
+ */
+
+import type JSZip from "jszip"
+import type { ExtractedImage, PatchSkip } from "../types.js"
+import type { MdUnit } from "./markdown-units.js"
+import type { SpliceEdit } from "./source-map.js"
+import { readZipEntry } from "../hwpx/parser-shared.js"
+import { imageUseCount, readSwapImage, settleSwapName, swapImageInfo, SWAP_SKIP, type ImageSwap, type PatchImageSource } from "./image-swap.js"
+
+export interface HwpxSwapResult {
+  /** 바꾼 ZIP 엔트리 (BinData 파트·content.hpf) */
+  files: Map<string, Uint8Array>
+  /** 확장자가 바뀐 BinData 파트 (원래 이름 → 새 이름) */
+  renames: Map<string, string>
+  applied: number
+}
+
+const ATTR = (tag: string, name: string): string | undefined => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1]
+const sameExt = (a: string, b: string): boolean => a.replace(/^jpeg$/, "jpg") === b.replace(/^jpeg$/, "jpg")
+
+export async function applyHwpxImageSwaps(args: {
+  swaps: ImageSwap[]
+  zip: JSZip
+  sections: Array<{ xml: string }>
+  sectionSplices: SpliceEdit[][]
+  images: ExtractedImage[]
+  origMarkdown: string
+  source?: PatchImageSource
+  edited: MdUnit[]
+  skipped: PatchSkip[]
+}): Promise<HwpxSwapResult> {
+  const { swaps, zip, sections, sectionSplices, images, origMarkdown, edited, skipped } = args
+  const out: HwpxSwapResult = { files: new Map(), renames: new Map(), applied: 0 }
+  if (!swaps.length) return out
+  const hpfName = zip.file(/(?:^|\/)content\.hpf$/i)[0]?.name
+  let hpf = hpfName ? await readZipEntry(zip.file(hpfName)!, "text") : ""
+  // 섹션 밖에서 그림을 부르는 XML (header·바탕쪽 등). 거기서도 부르면 공유 그림
+  const others: string[] = []
+  for (const f of zip.file(/\.xml$/i)) if (!/section\d+\.xml$/i.test(f.name) && !/^META-INF\//i.test(f.name)) others.push(await readZipEntry(f, "text"))
+
+  for (const swap of swaps) {
+    const skip = (reason: string) => { skipped.push({ reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
+    const img = images.find(i => i.filename === swap.origName)
+    const item = img?.source && hpf ? [...hpf.matchAll(/<opf:item\b[^>]*>/g)].find(m => { const h = ATTR(m[0], "href"); return h !== undefined && (h === img.source || img.source!.endsWith(`/${h}`)) }) : undefined
+    const id = item && ATTR(item[0], "id")
+    if (!img?.source || !item || !id) { skip(SWAP_SKIP.notFound); continue }
+    const ref = `binaryItemIDRef="${id}"`
+    const hits = sections.flatMap((s, si) => [...s.xml.matchAll(new RegExp(ref, "g"))].map(m => ({ si, at: m.index! })))
+    const elsewhere = others.reduce((n, x) => n + x.split(ref).length - 1, 0)
+    if (imageUseCount(origMarkdown, swap.origName) !== 1 || hits.length + elsewhere !== 1) { skip(hits.length + elsewhere > 1 ? SWAP_SKIP.shared : SWAP_SKIP.notFound); continue }
+    const data = await readSwapImage(args.source, swap.url)
+    if (!data) { skip(SWAP_SKIP.noFile); continue }
+    const info = swapImageInfo(data)
+    if (!info) { skip(SWAP_SKIP.badFormat); continue }
+    const hit = hits[0]
+    if (!hit) { skip(SWAP_SKIP.notFound); continue }
+    // 그 그림 개체 안의 원본 크기·자르기
+    const xml = sections[hit.si].xml
+    const picStart = xml.lastIndexOf("<hp:pic", hit.at), picEnd = xml.indexOf("</hp:pic>", hit.at)
+    if (picStart < 0 || picEnd < 0) { skip(SWAP_SKIP.notFound); continue }
+    const splices: SpliceEdit[] = []
+    for (const [re, text] of [
+      [/<hp:imgClip\b[^>]*\/>/, `<hp:imgClip left="0" right="${info.wHU}" top="0" bottom="${info.hHU}"/>`],
+      [/<hp:imgDim\b[^>]*\/>/, `<hp:imgDim dimwidth="${info.wHU}" dimheight="${info.hHU}"/>`],
+    ] as const) {
+      const m = re.exec(xml.slice(picStart, picEnd))
+      if (m) splices.push({ start: picStart + m.index, end: picStart + m.index + m[0].length, replacement: text })
+    }
+    const path = img.source
+    const ext = path.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase() ?? ""
+    if (!sameExt(ext, info.ext)) {
+      const next = ext ? path.replace(/\.[A-Za-z0-9]+$/, `.${info.ext}`) : `${path}.${info.ext}`
+      if (zip.file(next) || [...out.renames.values()].includes(next)) { skip(SWAP_SKIP.notFound); continue }
+      const href = ATTR(item[0], "href")!
+      const tag = item[0].replace(/\bhref="[^"]*"/, `href="${href.slice(0, href.length - (ext ? ext.length + 1 : 0))}.${info.ext}"`)
+        .replace(/\bmedia-type="[^"]*"/, `media-type="${info.mime}"`)
+      hpf = hpf.replace(item[0], () => tag)
+      out.renames.set(path, next)
+    }
+    out.files.set(path, data)
+    sectionSplices[hit.si].push(...splices)
+    settleSwapName(edited, swap, sameExt(ext, info.ext) ? ext : info.ext)
+    out.applied++
+  }
+  if (hpfName && out.renames.size) out.files.set(hpfName, new TextEncoder().encode(hpf))
+  return out
+}

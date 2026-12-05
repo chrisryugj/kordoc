@@ -40,11 +40,13 @@ export function checkPatchIntegrity(
   patched: Uint8Array,
   replacements: Map<string, Uint8Array>,
   sections: Array<{ name: string; xml: string; splices: SpliceEdit[] }>,
+  /** 교체하며 이름을 바꾼 엔트리 (그림 교체로 확장자가 바뀜) */
+  renames?: Map<string, string>,
 ): string[] {
   const issues: string[] = []
   const a = readZipEntries(original), b = readZipEntries(patched)
-  const names = (m: Map<string, unknown>): string => [...m.keys()].join("\n")
-  if (names(a) !== names(b)) issues.push("ZIP 엔트리 목록·순서가 원본과 다름")
+  const names = (m: Map<string, unknown>, ren?: Map<string, string>): string => [...m.keys()].map(n => ren?.get(n) ?? n).join("\n")
+  if (names(a, renames) !== names(b)) issues.push("ZIP 엔트리 목록·순서가 원본과 다름")
   for (const [name, entry] of a) {
     if (replacements.has(name)) continue
     const out = b.get(name)

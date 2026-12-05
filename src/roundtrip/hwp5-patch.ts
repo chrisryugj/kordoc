@@ -26,7 +26,7 @@ import {
   TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_ID_MAPPINGS, TAG_DOC_CHAR_SHAPE,
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
-import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
+import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import {
   buildOrigUnits, diffUnitLists, textUnitStyled, patchHwpx, fallbackPlain, tableUnitCells, type OrigUnit,
 } from "./patcher.js"
@@ -44,7 +44,9 @@ import {
 } from "./markdown-units.js"
 import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, EMPHASIS_NOTE } from "./table-patch.js"
 import { hwpCharBook, cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
-import { replaceOleStream } from "./ole-surgeon.js"
+import { replaceOleStream, renameOleStream } from "./ole-surgeon.js"
+import { takeImageSwaps } from "./image-swap.js"
+import { applyHwp5ImageSwaps } from "./image-swap-hwp5.js"
 import { parseEmphasis, styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
 
@@ -375,6 +377,7 @@ export async function patchHwp(
   // 새로 만드는 건 DocInfo 를 바이트 그대로 다시 쓸 수 있고 ID_MAPPINGS 글자 모양 개수가 레코드 수와 맞을 때만
   let charBook: HwpCharBook | undefined
   let docInfoRecs: RawRecord[] | undefined
+  let docInfoRead: RawRecord[] = []
   try {
     const di = CFB.find(cfb, "/DocInfo")?.content
     if (di) {
@@ -384,7 +387,8 @@ export async function patchHwp(
       const writable = !!recs && !!idm && idm.data.length >= 40 && serializeRecords(recs).equals(stream)
         && idm.data.readInt32LE(36) === recs.filter(r => r.tagId === TAG_DOC_CHAR_SHAPE).length
         && recs.map(r => r.tagId).lastIndexOf(TAG_DOC_CHAR_SHAPE) < recs.length - 1
-      charBook = hwpCharBook(recs ?? readRecords(stream), writable)
+      docInfoRead = recs ?? readRecords(stream)
+      charBook = hwpCharBook(docInfoRead, writable)
       if (writable) docInfoRecs = recs!
     }
   } catch { /* 책 없이 — 서식은 run 그대로 */ }
@@ -393,6 +397,7 @@ export async function patchHwp(
   //    원본 표 서수로 위치를 찾으므로 틀 표를 풀지 않은 keep 출력이 기준 — 편집본이 기본(visual) 출력이면 분명히 알린다
   //    편집본이 끝 빈 열 보존(--keep-empty-cols) 추출이면 그 IR 이 기준 — 기본 추출은 끝 빈 입력칸을 잘라 그 칸을 채울 수 없다 (#144)
   let origBlocks: IRBlock[]
+  let origParsed: { markdown: string; images?: ExtractedImage[] }
   let keepTrailingEmptyCols = false
   try {
     const trimmed = parseHwp5Document(originalBuf, { layoutTables: "keep" })
@@ -402,6 +407,7 @@ export async function patchHwp(
     keepTrailingEmptyCols = editedFromWideCols(trimmed.markdown, wide.markdown, editedMarkdown)
     const kept = keepTrailingEmptyCols ? wide : trimmed
     origBlocks = kept.blocks
+    origParsed = kept
     const visual = parseHwp5Document(originalBuf, { keepTrailingEmptyCols }).markdown
     // 기본 출력이 keep과 달라도 글을 고치지 않았다면 위치 매핑 없이 원본을 그대로 돌려준다.
     if (kept.markdown !== visual && editedMarkdown === visual) {
@@ -439,6 +445,8 @@ export async function patchHwp(
   const editedUnits = splitMarkdownUnits(editedMarkdown)
   // 거친 정렬(대형 문서에서 편집이 너무 많음)의 추가·삭제는 실제 편집이 아닐 수 있다 — 본문 문단 더하기·빼기를 하지 않는다
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => u.raw), editedUnits.map(u => u.raw))
+  // 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 아래에서 바꾼다
+  const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
 
   const paraMap = resolveParaMappings(origBlocks, scans)
   const tableMap = resolveTableMappings(origBlocks, scans.flatMap(s => s.tables))
@@ -519,12 +527,18 @@ export async function patchHwp(
     }
   }
   for (const scan of bodyEdited) fixTopLevelLastMark(scan)
+  const swapped = await applyHwp5ImageSwaps({
+    swaps, readBin: path => { const c = CFB.find(cfb, path)?.content; return c ? Buffer.from(c) : undefined },
+    docInfo: docInfoRecs, docInfoRead, docCompressed: compressed, sections: scans, images: origParsed.images ?? [],
+    origMarkdown: origParsed.markdown, source: options?.images, edited: editedUnits, skipped,
+  })
+  applied += swapped.applied
 
   // 6) 섹션 재직렬화 + 재압축 + 섹터 레벨 in-place 교체 — 컨테이너 전체 재조립 없음
   //    (수정된 섹션의 데이터 섹터/FAT 체인/디렉토리 start·size 외에는 원본 바이트 유지)
   let data: Uint8Array
   const warnings: string[] = []
-  const dirty = scans.some(s => s.repl.size > 0 || s.inserts.size > 0)
+  const dirty = scans.some(s => s.repl.size > 0 || s.inserts.size > 0) || swapped.streams.length > 0
   if (!dirty) {
     data = new Uint8Array(original)
   } else {
@@ -537,15 +551,21 @@ export async function patchHwp(
         const content = compressed ? compressWithTail(newStream) : newStream
         out = replaceOleStream(out, sectionPaths[i], content)
       }
-      // 새로 만든 글자 모양(붙인 글을 마크다운 서식대로) — CHAR_SHAPE 끝에 덧붙이고 ID_MAPPINGS 개수를 올린다
+      // 그림 교체: BinData 스트림 내용, 형식이 바뀌면 이름(같은 길이 확장자)
+      for (const st of swapped.streams) {
+        out = replaceOleStream(out, st.path, st.content)
+        if (st.rename) out = renameOleStream(out, st.path, st.rename)
+      }
+      // 새로 만든 글자 모양(붙인 글을 마크다운 서식대로): CHAR_SHAPE 끝에 덧붙이고 ID_MAPPINGS 개수를 올린다.
+      // 그림 교체로 BIN_DATA 확장자를 고쳤어도 다시 쓴다
       const added = charBook?.added() ?? []
-      if (added.length && docInfoRecs) {
+      if ((added.length || swapped.docInfoDirty) && docInfoRecs) {
         const last = docInfoRecs.map(r => r.tagId).lastIndexOf(TAG_DOC_CHAR_SHAPE)
         const idm = docInfoRecs.findIndex(r => r.tagId === TAG_ID_MAPPINGS)
         const counts = Buffer.from(docInfoRecs[idm].data)
         counts.writeInt32LE(counts.readInt32LE(36) + added.length, 36)
-        const stream = serializeRecords(docInfoRecs, new Map([[idm, counts]]),
-          new Map([[last + 1, added.map(data => ({ tagId: TAG_DOC_CHAR_SHAPE, level: docInfoRecs![last].level, data }))]]))
+        const stream = serializeRecords(docInfoRecs, added.length ? new Map([[idm, counts]]) : new Map(),
+          added.length ? new Map([[last + 1, added.map(data => ({ tagId: TAG_DOC_CHAR_SHAPE, level: docInfoRecs![last].level, data }))]]) : new Map())
         out = replaceOleStream(out, "/DocInfo", compressed ? compressWithTail(stream) : stream)
       }
       // 변경 추적 문서는 한컴이 ViewText(고치기 전 사본)를 그려 고친 글이 화면에 안 나온다 — 추적 표시를 끄면 BodyText 를 그린다

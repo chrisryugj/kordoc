@@ -351,6 +351,9 @@ Added table rows (`<tr>` or `|` rows) clone the format and merges of a neighbour
 
 HWPX patches also apply added and deleted paragraphs (`--no-structure` turns this off). HWP 5.x patches skip them in place and also write a rewrite (`<output>.rewrite.hwpx`): the original converted to HWPX with its format intact, with these edits applied. A new paragraph clones the nearest original paragraph with the same item marker (□·ㅇ·-·※·1.·가.) and replaces only its text, so indent, font and weight match the neighbouring lines; a line whose marker changed is re-dressed in that marker's paragraph format. Deleted paragraphs are removed whole (paragraphs holding section definitions, objects or page breaks are emptied instead). Reordering blocks is not supported.
 
+To replace a picture, change only the path of its image line in the edited Markdown, including pictures inside table cells (`![image](new.png)`). The object's size, position and border stay and only the picture changes (HWPX and HWP 5.x; PNG, JPG, GIF, BMP).
+New pictures are read relative to the edited Markdown file's folder; pass `--image-dir` for another folder (MCP `patch_document`: `image_dir`). A picture used in several places in the document is skipped, since one use cannot be changed alone.
+
 Paragraphs whose text changed lose their line-break cache so Hancom re-lays them for the new text (HWPX and HWP 5.x; untouched paragraphs keep theirs).
 To keep the original line positions in HWP 5.x, pass `--keep-lineseg` — the new text then breaks where the old lines did, which can start a line with a space or a period.
 

@@ -762,6 +762,12 @@ export interface PatchOptions {
    * 남기면 원본 줄 위치에서 끊겨 줄 앞 빈칸·마침표가 생길 수 있다. HWPX 는 늘 지운다(어긋난 캐시는 한컴 변조 경고)
    */
   keepLineseg?: boolean
+  /**
+   * 그림 교체용 새 그림 (#271): 편집본에서 그림 경로만 바꾼 곳(본문 그림 줄·표 칸 그림)은 개체 틀을 그대로 두고 그림 데이터만 바꾼다.
+   * 마크다운에 쓴 경로 → 바이트, 또는 경로를 받아 바이트를 돌려주는 함수. 없으면 그림 변경은 건너뛴다.
+   * 같은 그림을 문서 여러 곳에서 쓰면 바꾸지 않는다. CLI `kordoc patch` 는 편집 마크다운 파일 폴더 기준으로 읽는다
+   */
+  images?: Record<string, Uint8Array> | ((url: string) => Promise<Uint8Array | undefined> | Uint8Array | undefined)
 }
 
 /** patchHwpx / patchBlocks 결과 */
