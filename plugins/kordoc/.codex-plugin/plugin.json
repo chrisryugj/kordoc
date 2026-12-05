@@ -34,7 +34,7 @@
       "Create Korean government documents (HWPX) from Markdown",
       "Fill HWPX forms while keeping the layout",
       "Edit documents without losing formatting",
-      "Run the kordoc MCP server (22 tools)"
+      "Run the kordoc MCP server (23 tools)"
     ],
     "websiteURL": "https://pubax.org/kordoc/",
     "defaultPrompt": [
