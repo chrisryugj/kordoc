@@ -46,13 +46,27 @@ Run the CLI without installing it globally: `npx kordoc`. PDF text is read by a 
 | --- | --- |
 | Claude Desktop, Claude Code, Cursor, Codex and others | `npx -y kordoc setup` finds installed clients and registers the MCP server |
 | VS Code, Cursor | Use the buttons below |
-| Claude Code plugin | `/plugin marketplace add chrisryugj/kordoc`, then `/plugin install kordoc@kordoc` |
+| Agent skills marketplace | [Below](#agent-skills) — agents that read `.agents/plugins`, plus Codex and Claude Code |
 | Claude apps | Find kordoc in the plugin directory and install it |
 | Other MCP clients | Official MCP Registry [`io.github.chrisryugj/kordoc`](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chrisryugj/kordoc) or [manual setup](docs/usage-en.md) |
 
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_kordoc-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=kordoc&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22kordoc%22%2C%22mcp%22%5D%7D) [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_kordoc-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=kordoc&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImtvcmRvYyIsIm1jcCJdfQ%3D%3D)
 
 Restart the client to use **23 tools** for parsing, comparison, generation, review, rendering and more. If registration fails, see [manual MCP setup and installation troubleshooting](docs/usage-en.md).
+
+### Agent skills
+
+Install the `kordoc` skill and its MCP server. The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
+
+Codex and Claude Code use the same plugin directory (`plugins/kordoc`).
+
+```sh
+codex plugin marketplace add chrisryugj/kordoc
+codex plugin add kordoc@kordoc
+
+claude plugin marketplace add chrisryugj/kordoc
+claude plugin install kordoc@kordoc
+```
 
 ## Quick start
 

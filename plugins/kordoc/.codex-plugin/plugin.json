@@ -1,0 +1,49 @@
+{
+  "name": "kordoc",
+  "description": "Parse, generate, fill, patch, compare, validate, and render Korean official documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX) — 공문서 presets, form fill, round-trip patch, layout SVG render. Powered by the kordoc npm CLI/MCP (registry id io.github.chrisryugj/kordoc).",
+  "author": {
+    "name": "chrisryugj",
+    "email": "hello@pubax.org",
+    "url": "https://github.com/chrisryugj"
+  },
+  "homepage": "https://pubax.org/kordoc/",
+  "repository": "https://github.com/chrisryugj/kordoc",
+  "license": "MIT",
+  "keywords": [
+    "hwp",
+    "hwpx",
+    "pdf",
+    "korean",
+    "document-parser",
+    "markdown",
+    "form-filling",
+    "mcp",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "kordoc",
+    "shortDescription": "Read & write Korean HWP documents",
+    "longDescription": "Read, write and fill Korean documents with the kordoc command-line tool and MCP server (npm, MIT, registry id io.github.chrisryugj/kordoc).\n\nWhat you can do:\n- Convert HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX and PPTX files, and scanned images through built-in OCR, to Markdown with merged table cells kept.\n- Write a Korean government document (HWPX) from Markdown with presets such as 기안문, 보고서, 계획서, 통지 and 회의록.\n- Fill the blanks of an HWPX form while keeping its original layout.\n- Edit a document as Markdown and write the changes back without losing formatting.\n- Convert HWP to HWPX, compare two documents, check an HWPX file's structure and render a page preview.\n\nInstall with npm or npx. Documents are processed locally; nothing is sent to the developer.",
+    "developerName": "chrisryugj",
+    "category": "Productivity",
+    "capabilities": [
+      "Convert HWP, HWPX, PDF and Office files to Markdown",
+      "Read scanned documents with built-in OCR",
+      "Create Korean government documents (HWPX) from Markdown",
+      "Fill HWPX forms while keeping the layout",
+      "Edit documents without losing formatting",
+      "Run the kordoc MCP server (22 tools)"
+    ],
+    "websiteURL": "https://pubax.org/kordoc/",
+    "defaultPrompt": [
+      "이 HWP 파일을 Markdown으로 바꿔줘",
+      "이 초안으로 보고서 양식 HWPX 만들어줘",
+      "이 신청서 서식의 빈칸을 채워줘"
+    ],
+    "brandColor": "#121212",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
+}
