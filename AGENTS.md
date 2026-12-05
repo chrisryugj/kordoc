@@ -4,6 +4,7 @@ kordoc — 한국 공문서(HWP 3.x·5.x, HWPX, HWPML, PDF, XLS·XLSX, DOCX, PPT
 npm 패키지로 배포하고 라이브러리 API·CLI(`kordoc`)·MCP 서버(`kordoc-mcp`, 도구 23개)를 낸다.
 
 이 파일이 에이전트 공통 지침의 정본이다. Codex 는 이 파일을 바로 읽고, Claude Code 는 `CLAUDE.md` 의 `@AGENTS.md` 로 읽는다.
+아래 **작업 규칙**과 **배포** 절차는 메인테이너 기준이다. 포크에서 PR 로 기여하는 외부 기여자(와 그 에이전트)는 먼저 [CONTRIBUTING.md](CONTRIBUTING.md) 를 따른다 — 0번 규칙(독자 구현)과 기술 지침(명령·아키텍처·구현 주의)은 공통으로 적용된다.
 상세 참고: [docs/architecture.md](docs/architecture.md)(모듈 구조·설계 결정·구현 주의 상세), [docs/corpus.md](docs/corpus.md)(벤치 코퍼스 이력),
 [docs/benchmarks.md](docs/benchmarks.md)(채점 기준·옵션별 수치), [docs/gongmunseo-engine-spec.md](docs/gongmunseo-engine-spec.md)(공문서 생성 엔진).
 
@@ -19,6 +20,8 @@ npm 패키지로 배포하고 라이브러리 API·CLI(`kordoc`)·MCP 서버(`ko
 
 ## 작업 규칙
 
+> 아래 작업 규칙과 명령 절의 배포 절차는 메인테이너 기준이다. 포크에서 PR 로 기여하는 외부 기여자와 에이전트는 [CONTRIBUTING.md](CONTRIBUTING.md) 를 따른다.
+
 - 사용자가 개선 완료와 반영을 요청한 작업은 검증 후 `main`에 반영하고 원격에 푸시한다. 이 저장소에서는 별도 PR이 필수 경로가 아니다. 병렬 작업과 충돌할 수 있으면 독립 worktree에서 준비한 뒤 최신 `main`을 확인하고 반영한다.
 - 배포까지 요청되었거나 사용자가 이 작업에 적용한 배포 관례를 명시했다면, 검증된 `main`에서 버전·메타·변경 내역을 맞춘 뒤 npm 게시와 GitHub 릴리스를 완료한다. 게이트 실패나 불명확한 게시 상태가 있으면 원인을 해결하고 이중 게시를 피한다.
 - 다른 작업 공간의 미커밋 파일과 코퍼스 심링크는 건드리거나 커밋하지 않는다. 관련 없는 PR의 변경은 섞지 않는다.
@@ -33,6 +36,7 @@ npm run build          # esbuild + Rollup — ESM+CJS 라이브러리 + CLI·MCP
 npm run dev            # watch 모드
 npm test               # node --import tsx --test tests/*.test.ts
 npm run typecheck      # tsc --noEmit
+npm run preflight      # 외부 PR 사전 검증 (audit·typecheck·test·build·코퍼스 확인·Test Plan 출력)
 npm run bench:gate     # 코퍼스 회귀 게이트 체인(pages·score·roundtrip·pdf-table·pdf-text·formats·fuzz·reflow·redact·ocr·hwp2hwpx)
 npm run bench:visual   # 선택 진단: 한컴 실렌더 비교 (macOS GUI 전용 — bench/visual/, 순수 로직은 hash-lib.mjs)
 npm run sync-meta      # 공문서 엔진 스펙·구성 기준 정본(docs/) → 스킬 사본(.claude/skills/gongmunseo/references/) 동기화
