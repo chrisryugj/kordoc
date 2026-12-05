@@ -70,8 +70,9 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
       continue
     }
 
-    // 이미지 단독 라인
-    if (/^!\[image\]\([^)]*\)\s*$/.test(line.trim())) {
+    // 이미지 단독 라인 — 파서가 내는 ![image](...) 뿐 아니라 사용자가
+    // 쓴 ![대체 텍스트](...) 도 그림 단위 (미지 원이라 SKIP — #272)
+    if (/^!\[[^\]]*\]\([^)]*\)\s*$/.test(line.trim())) {
       units.push({ kind: "image", raw: line.trim(), lines: [line.trim()] })
       i++
       continue
