@@ -88,6 +88,16 @@ describe("patchHwpx 구조 편집: 추가", () => {
     assert.equal(paraShape(after, "행정사항"), paraShape(before, "점검개요"))
     assert.equal(paraShape(after, "결과 공유"), paraShape(before, "점검대상 : 냉방설비"))
   })
+  it("그림 줄 추가 — 대체 텍스트가 'image'가 아니어도 그림으로 보고 SKIP (#272)", async () => {
+    const { original, markdown } = await makeReport()
+    const edited = markdown.replace("※ 참고 사항", "![시험그림](test.jpg)\n\n※ 참고 사항")
+    const res = await patchHwpx(original, edited)
+    assert.ok(res.success, res.error)
+    assert.equal(res.applied, 0, "그림 추가는 적용되지 않음")
+    assert.ok(res.skipped.some(s => s.reason === "이미지/구분선 추가는 미지원"), JSON.stringify(res.skipped))
+    const after = await sectionXml(res.data!)
+    assert.ok(!after.includes("![시험그림](test.jpg)"), "리터럴 이미지 문법이 문단으로 들어가지 않음")
+  })
 })
 
 describe("patchHwpx 구조 편집: 견본 강조 run", () => {
