@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.42] - 2026-12-06
+
+### Added
+
+- patch 그림 교체: 편집 마크다운에서 그림 줄의 경로만 새 파일로 바꾸면 그림 개체의 크기·위치·테두리는 그대로 두고 그림 데이터만 바꾼다(본문 그림·표 칸 그림, HWPX·HWP 5.x). 원본과 형식이 달라도 된다(BMP 자리에 PNG 등, PNG·JPG·GIF·BMP). 원본 그림 크기와 자르기 값은 새 그림 전체로 맞춰 새 그림이 잘리지 않는다. 같은 그림을 문서 여러 곳에서 쓰거나, 새 파일을 못 읽거나, 지원하지 않는 형식이면 원본을 두고 skipped 에 사유를 적는다. 새 그림은 편집 마크다운 파일 폴더 기준 경로로 읽고, CLI `--image-dir`·MCP `image_dir`·라이브러리 `PatchOptions.images` 로 바꿀 수 있다 (#271)
+- 기관팩 글쓰기 프로필: 기관팩이 서식과 함께 견본 글의 구성(□ 제목 역할 비율·위치·첫/끝 □)·□·ㅇ·- 개수·끝맺음·표기 버릇을 잰다(원문 문장·이름·전화는 담지 않음). AI 초안 신호가 둘 이상인 견본은 학습에서 뺀다. `kordoc lint --pack/--pack-kind/--writing/--doc-type`·MCP `lint_document` 가 견본과 비교해 빠진 절·순서·개수·표기 버릇을 조언하고(게이트·exit 코드 밖), MCP `writing_guide` 가 작성 규칙을 낸다. 내장 프로필 "서울 광진구"(사람 보고서 실측). MCP 도구 22 → 23개
+- 공문서 생성 광진구 보고서 프리셋(`gwangjin`): 머리 표(제목·날짜·담당 줄), 요지 상자, 네모 번호 장 제목, "⇒" 결론 상자, 본문 인용 ※ 참고 상자, 두 글자 □ 제목 띄움. 요약 박스 바탕 옵션 `summaryFill`(`--summary-fill`, MCP `summary_fill`). 다른 7개 프리셋 생성 결과는 4.25.41 과 바이트 같음 (#269)
+- Codex 플러그인 목록(`.agents/plugins/marketplace.json`, `plugins/kordoc/.codex-plugin/`) (#266, @GamerDubz)
+- 외부 기여 안내 CONTRIBUTING.md 와 PR 전 검사 `npm run preflight` (#244, #270, @serithemage)
+
+### Fixed
+
+- patch: 편집본에 새로 넣은 그림 줄이 그림 대신 `![..](..)` 글자 문단으로 들어가던 것. 건너뛰고 경고한다 (#272, #273, @anhnt256)
+- 양식 채우기: 괄호로 싼 빈 입력란에 값을 넣을 때 닫는 괄호 앞을 띄우던 것("[부서명: 스마트정보과 ]"), 둥근 괄호 입력란 "(부서명: )" 을 채우면 닫는 괄호가 사라지던 것. 값 안 같은 괄호는 짝을 센다. 코퍼스 HWP·HWPX 4,161문서 4.25.41 대비 181문서: 값 끝 닫는 괄호가 빠진 필드 403, ")" 만 값이던 필드 18 빠짐
+- 배포: 빌드한 CLI·라이브러리 VERSION 이 package.json 과 다르면 빌드 단계에서 멈추고, `npm pack`·`npm publish` 직전(prepack)에도 dist 버전을 확인한다. 4.25.33 은 다시 빌드하지 않은 dist 로 나가 `--version` 이 4.25.32 였다 (#267, #268)
+- Codex 플러그인 소개의 MCP 도구 수를 실제 23개로
+
 ## [4.25.41] - 2026-12-03
 
 ### Fixed
