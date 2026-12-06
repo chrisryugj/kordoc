@@ -341,6 +341,8 @@ function extractRun(r: Element): RunResult {
     else if (matchesLocal(el, "br") || matchesLocal(el, "cr")) text += "\n"
     else if (matchesLocal(el, "tab")) text += " "
     else if (matchesLocal(el, "sym")) text += symbolChar(getAttr(el, "font"), getAttr(el, "char"))
+    // 줄 나눔 없는 하이픈 — Word 는 보이는 "-" 로 그린다("02-1234-5678"·"COVID-19"). 선택 하이픈(w:softHyphen)은 줄 끝에서만 보여 내지 않는다
+    else if (matchesLocal(el, "noBreakHyphen")) text += "-"
   }
 
   let bold = false

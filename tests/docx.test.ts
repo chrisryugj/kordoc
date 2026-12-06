@@ -153,6 +153,19 @@ describe("DOCX 파서", () => {
     assert.ok(!result.markdown.includes("옮기기 전 자리"), result.markdown)
   })
 
+  it("줄 나눔 없는 하이픈(w:noBreakHyphen)은 \"-\" 로, 선택 하이픈(w:softHyphen)은 내지 않는다", async () => {
+    const buffer = await createDocx(`
+      <w:p><w:r><w:t>문의 02</w:t><w:noBreakHyphen/><w:t>1234</w:t><w:noBreakHyphen/><w:t>5678</w:t></w:r></w:p>
+      <w:p><w:r><w:t>COVID</w:t></w:r><w:r><w:noBreakHyphen/></w:r><w:r><w:t>19 대응</w:t><w:softHyphen/><w:t>계획</w:t></w:r></w:p>
+    `)
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("문의 02-1234-5678"), result.markdown)
+    assert.ok(result.markdown.includes("COVID-19 대응계획"), result.markdown)
+  })
+
   it("테이블 파싱", async () => {
     const buffer = await createDocx(`
       <w:tbl>
