@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.43](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.43)** · 2026-12-06
+En son sürüm: **[4.25.44](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.44)** · 2026-12-06
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.44 | HWP 5.x artık DocInfo'da bildirilmeyen artık resim akışlarını belge sonuna eklemiyor (#274) ve değişiklik izlemede silinen metni çıkarmıyor (#275). Dizgi, hücre içi sütun tanımı paragrafları, devam sayfalarındaki eski kayıtlı bölmeler, hücre içi nesneler ve satır içi satırlarla çakışan nesneler için Hancom PDF sayfa sonlarıyla eşleşiyor | 16 derlem HWP belgesinde artık resim → **0** (bildirilen resim kaybı yok) · 2.591 Hancom PDF çiftinde sayfa sayısı eşleşmesi 2.571 → **2.574**, yeniden dizgi 2.551 → **2.557** |
 | 4.25.43 | HWP 5.x artık dönüştürülmüş kopyanın HWPX dizgisiyle çiziliyor; iki sütunlu sınav kâğıtlarının yarı sayfa sayısıyla çıkması düzeltildi. En az satır aralığındaki nesne satırları, yeni sayfaya taşınan paragrafların sayfa bölünmesi ve üst üste binmeye izin veren nesneler düzeltildi; bir kez dizip sayfa SVG'lerini istendiğinde çizen `layoutDocument` eklendi | Hancom PDF ile sayfa sayısı eşleşen 1.172 HWP belge: 1.145 → **1.158** · 2.591 belgede kayıtlı satırlarla 2.559 → **2.571** · yeniden dizgiyle 2.547 → **2.551** |
 | 4.25.42 | patch artık bir düzenleme yalnızca resim yolunu değiştirdiğinde nesne çerçevesini koruyup yalnızca resmi değiştiriyor (HWPX ve HWP, gövde ve tablo hücreleri, biçim değişebilir, #271). Kurum paketleri örnek metinleri (yapı, madde sayıları, yazım alışkanlıkları) ölçer; lint örneklere göre öneri verir (yeni MCP writing_guide, 23 araç). Gwangjin rapor ön ayarı (gwangjin) eklendi. patch'in yeni resim satırını düz metin olarak eklemesi ve köşeli parantezli form girişlerindeki kapanış parantezi düzeltildi | Resim değiştirme: HWPX ve HWP'de 2'şer uygulandı, doğrulama kalıntısı **0** · diğer 7 resmi belge ön ayarı bayt bayt aynı · 403 alandan fazla kapanış parantezi kalktı · 5.572 test, 0 hata |
 | 4.25.41 | PDF ayrıştırma artık sayfalar arasında olay döngüsüne sıra veriyor; büyük bir PDF okunurken sunucu diğer isteklere yanıt vermeye devam ediyor. Köşeli parantezli giriş satırları form alanı olur; numaralı madde başlıklarından oluşan açıklama satırları ve yalnızca resim içeren hücreler değer olarak eşleştirilmez | 210 sayfalık PDF'te en uzun duraklama: 3.419 ms → **101 ms** · derlemde 1.911 PDF değişmedi · 5.533 test, 0 hata |
 | 4.25.40 | Sayfa sonunda iki farklı numaralı maddeyi tek satırda birleştiren PDF tabloları ve `w:lvlRestart=0` olmasına rağmen her üst maddede yeniden başlayan DOCX alt listeleri düzeltildi. Karışık veya iki satırlı daire içinde numaralı başlık satırları ve sembol yazı tipi madde işaretiyle başlayan giriş satırları da form alanı sayılır | Sayfa sonundaki numaralı satırlar: 4 iken 3 → **4** · derlemde 1.911 PDF ve 88 DOCX değişmedi · 5.530 test, 0 hata |
-| 4.25.39 | 4.25.38'de daire içinde numaralı başlık hücrelerinden oluşan bir satırın ("① 업무명 | ② 성과목표") her başlığı yanındaki başlıkla eşleştirmesi düzeltildi; değer artık alttaki hücredir. Stil başlığı olarak çıkan giriş satırları ("발주기관: …") da form alanı sayılır | Talep formu "⑥ 품명=⑦ 규격" → **"⑥ 품명=경유"** · derlemde 29 belge değişti (38 yanlış eşleşme kaldırıldı) · 5.522 test, 0 hata |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 

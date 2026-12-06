@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.43](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.43)** · 2026-12-06
+Latest release: **[4.25.44](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.44)** · 2026-12-06
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.44 | HWP 5.x no longer appends leftover image streams that DocInfo does not declare (#274) and drops text deleted under change tracking (#275). Rendering matches Hancom PDF page breaks for column-definition paragraphs in cells, stale stored splits on continued pages, objects in cells and objects overlapping inline lines | Leftover images in 16 corpus HWP docs → **0** (no declared image lost) · page count match on 2,591 Hancom PDF pairs 2,571 → **2,574**, fresh layout 2,551 → **2,557** |
 | 4.25.43 | HWP 5.x now renders through the HWPX layout of a converted copy, fixing two-column exam sheets that came out at half the page count. Fixes object lines under at-least line spacing, page breaks for paragraphs moved to a new page and overlap-allowed objects, and adds `layoutDocument` to lay out once and draw page SVGs on demand | Page count matching Hancom PDF on 1,172 HWP docs: 1,145 → **1,158** · 2,591 docs with stored lines 2,559 → **2,571** · with fresh layout 2,547 → **2,551** |
 | 4.25.42 | patch now swaps only the picture when an edit changes just an image path, keeping the object frame (HWPX and HWP, body and table cells, format may change, #271). Agency packs measure sample writing (structure, item counts, notation habits) so lint can advise against the samples (new MCP writing_guide, 23 tools), and a Gwangjin report preset (gwangjin) is added. Fixes patch inserting a new image line as literal text and closing brackets in bracketed form inputs | Image swap: 2 applied each in HWPX and HWP, verification residual **0** · other 7 official-document presets byte-identical · 403 fields lose a stray closing bracket · 5,572 tests, 0 failures |
 | 4.25.41 | PDF parsing now yields to the event loop between pages, so a server reading a large PDF keeps answering other requests. Bracketed input lines become form fields, and caption rows of numbered items or image-only cells are no longer paired as values | Longest stall on a 210-page PDF: 3,419 ms → **101 ms** · 1,911 corpus PDFs unchanged · 5,533 tests, 0 failures |
 | 4.25.40 | Fixes PDF tables that merged two different numbered items across a page break, and DOCX sublists that restarted under every parent item despite `w:lvlRestart=0`. Form fields now also cover mixed or two-row circled-number header rows and input lines that start with a symbol-font bullet | Numbered rows across a page break: 4 became 3 → **4** · 1,911 corpus PDFs and 88 DOCX unchanged · 5,530 tests, 0 failures |
-| 4.25.39 | Fixes a 4.25.38 regression where a header row of circled-number labels ("① 업무명 | ② 성과목표") paired each header with the next header; the cell below is now the value. Input lines that come out as style headings ("발주기관: …") are also form fields | Requisition form "⑥ 품명=⑦ 규격" → **"⑥ 품명=경유"** · 29 corpus docs changed (38 wrong pairs removed) · 5,522 tests, 0 failures |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
