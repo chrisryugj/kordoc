@@ -49,6 +49,9 @@ export interface ParaEmitInput {
   spans?: IRSpan[]
 }
 
+/** 문단 머리표(자동번호·글머리표) 자리의 강조 없는 span — 칸 혼합 가드가 본문 글로 셈하지 않는다 */
+const HEAD_MARKER_SPANS = new WeakSet<IRSpan>()
+
 /** 문단 1개 → [문단 블록(들), 개체 블록] */
 export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
   const { headMarker, style, footnotes, footnoteBlocks, objects, pageNumber } = p
@@ -109,7 +112,13 @@ export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
       pageNumber,
     }
     if (p.headingLevel > 0) block.level = p.headingLevel
-    else if (p.spans) block.spans = headMarker ? [{ text: `${headMarker} ` }, ...p.spans] : p.spans
+    else if (p.spans) {
+      if (headMarker) {
+        const marker: IRSpan = { text: `${headMarker} ` }
+        HEAD_MARKER_SPANS.add(marker)
+        block.spans = [marker, ...p.spans]
+      } else block.spans = p.spans
+    }
     if (p.tocEntry) TOC_ENTRY_BLOCKS.add(block)
     if (style) {
       block.style = style
@@ -189,7 +198,8 @@ export function cellTextFromBlocks(blocks: IRBlock[]): { text: string; hasStruct
       add(b.text.replace(/[ \t]+/g, " "), b)
       // 칸 문단은 HWPX 외래 문서처럼 혼합 가드 — 칸 전체가 굵게·기울임이면(머리 행·라벨 열의 구조 서식) 표지를 달지 않는다.
       // 남은 강조 span 이 있는 칸은 블록째 남긴다(칸 마크다운에 강조 표지)
-      if (b.spans && !b.spans.some(s => s.strike || s.underline) && !b.spans.some(s => !(s.bold || s.italic))) delete b.spans
+      // 문단 머리표 span 은 셈하지 않는다 — HWPX 는 자동번호·글머리표 접두를 빼고 run 만 본다(굵은 부제 "- **…**" 칸)
+      if (b.spans && !b.spans.some(s => s.strike || s.underline) && !b.spans.some(s => !(s.bold || s.italic) && !HEAD_MARKER_SPANS.has(s))) delete b.spans
       if (b.spans?.length) hasStructure = true
     }
   }

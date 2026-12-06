@@ -269,11 +269,9 @@ function walkSection(
             // 되읽는다. 자사 default 외에는 혼합 가드 — 전체 볼드 셀은 헤더행·라벨열의
             // 구조 서식이 지배적이라 마커를 억제한다
             const cellSpanMode = spanModeOf(ctx.shared.kordocLayout)
-            if (cellSpanMode && !ph?.prefix) {
+            if (cellSpanMode) {
               const spans = extractRunSpans(el, ctx, cellSpanMode, cellSpanMode !== "kordoc")
-              if (spans && spans.map(s => s.text).join("").replace(/[ \t]+/g, " ").trim() === text) {
-                cellBlock.spans = spans
-              }
+              if (spans && spansMatchText(spans, ph?.prefix, text)) cellBlock.spans = withPrefixSpan(spans, ph?.prefix)
             }
             if (!cellBlock.spans && placeholderSpans) cellBlock.spans = withPrefixSpan(placeholderSpans, ph?.prefix)
             ;(cell.blocks ??= []).push(cellBlock)
@@ -313,14 +311,11 @@ function walkSection(
             // 왕복 채널(자사 생성 파일 + 외래 실속성) — 인라인 강조 span·인용 복원
             const spanMode = spanModeOf(ctx.shared.kordocLayout)
             if (!headingLevel && spanMode) {
-              if (!ph?.prefix) {
-                const spans = extractRunSpans(el, ctx, spanMode, spanMode === "gongmun")
-                // 무결성 가드: span 연결이 블록 텍스트와 일치할 때만 (cleanText 변형과
-                // 어긋난 문단은 평문 유지 — 마커가 본문을 오염시키지 않게)
-                if (spans && spans.map(s => s.text).join("").replace(/[ \t]+/g, " ").trim() === text) {
-                  block.spans = spans
-                }
-              }
+              // 자동번호·글머리표 문단은 접두를 강조 없는 첫 span 으로 (HWP5 문단 머리표 span 과 같다)
+              const spans = extractRunSpans(el, ctx, spanMode, spanMode === "gongmun")
+              // 무결성 가드: span 연결이 블록 텍스트와 일치할 때만 (cleanText 변형과
+              // 어긋난 문단은 평문 유지 — 마커가 본문을 오염시키지 않게)
+              if (spans && spansMatchText(spans, ph?.prefix, text)) block.spans = withPrefixSpan(spans, ph?.prefix)
               // 인용 paraPr 규약은 자사 파일 한정(외래는 무규약) — gongmun도 기본
               // 0~7 paraPr 블록을 공유하므로 6번=인용 유효 (실측 프리셋 인용은 ※ 문단으로
               // 방출돼 여기 안 옴 — 글리프 재분류가 왕복 담당)
@@ -1167,4 +1162,9 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
   }
 
   return { text: cleanText, href, footnote, footnoteBlocks: noteHasTable ? noteBlocks : undefined, style, segments, placeholderSpans, ...(tocEntry ? { tocEntry } : {}) }
+}
+
+/** 강조 span(과 자동번호·글머리표 접두)을 이은 글이 블록 글과 같은가 — 공백 차이만 허용하는 무결성 가드 */
+function spansMatchText(spans: IRSpan[], prefix: string | undefined, text: string): boolean {
+  return withPrefixSpan(spans, prefix).map(s => s.text).join("").replace(/[ \t]+/g, " ").trim() === text
 }
