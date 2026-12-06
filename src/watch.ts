@@ -82,7 +82,7 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
   const log = silent ? () => {} : (msg: string) => process.stderr.write(msg + "\n")
   log(`[kordoc watch] 감시 시작: ${resolve(dir)}`)
   if (outDir) log(`[kordoc watch] 출력: ${resolve(outDir)}`)
-  if (webhook) log(`[kordoc watch] 웹훅: ${webhook}`)
+  if (webhook) log(`[kordoc watch] 웹훅: ${maskWebhookUrl(webhook)}`)
 
   // 설정 로그 뒤·감시 시작 전에 검사 — 무엇을 하려다 막혔는지 보이고,
   // 옵션 파싱 계약 테스트(plugin-5)도 Linux+Node<19.1 에서 로그를 관측할 수 있다
@@ -196,13 +196,26 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
   return new Promise(() => {})
 }
 
+/**
+ * 로그·오류용 webhook URL — Slack·Discord 웹훅은 경로·쿼리가 곧 비밀이라 그대로 찍으면 CI·로그 수집기에 남는다.
+ * 프로토콜·호스트(포트 포함)만 남기고 userinfo·경로·쿼리·해시는 가린다. URL 로 읽히지 않는 입력은 원문을 되돌려 주지 않는다.
+ */
+export function maskWebhookUrl(url: string): string {
+  try {
+    const { protocol, host } = new URL(url)
+    return `${protocol}//${host}/***`
+  } catch {
+    return "<invalid URL>"
+  }
+}
+
 /** Webhook URL 검증 — SSRF 방지: http/https만 허용, localhost/private IP 차단 */
 function validateWebhookUrl(url: string): void {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error(`유효하지 않은 webhook URL: ${url}`)
+    throw new Error("유효하지 않은 webhook URL 형식입니다 (비밀 보호를 위해 입력값은 출력하지 않습니다)")
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`허용되지 않는 webhook 프로토콜: ${parsed.protocol}`)
