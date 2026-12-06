@@ -138,10 +138,25 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
   const zip = await JSZip.loadAsync(await hwpToHwpx(new Uint8Array(buffer), password ? { password } : undefined))
   const names = Object.keys(zip.files).filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
   const xmls = await Promise.all(names.map(n => zip.file(n)!.async("string")))
-  const count = (re: RegExp) => xmls.reduce((n, x) => n + (x.match(re)?.length ?? 0), 0)
+  // 레코드에는 구역 정의 안 바탕쪽 개체도 들었다 — 변환본은 바탕쪽을 masterpageN.xml 로 따로 두므로 함께 센다
+  // (바탕쪽에 그림·표가 있는 문서 둘이 구역 XML 만 세어 모자라 어댑터로 빠졌다: 편람 389쪽·교재 끝 빈 구역 쪽 빠짐, 한컴 PDF 384·46쪽)
+  const masterNames = Object.keys(zip.files).filter(n => /^Contents\/masterpage\d+\.xml$/.test(n))
+  const masters = new Map(await Promise.all(masterNames.map(async n => [n.replace(/^Contents\/|\.xml$/g, ""), await zip.file(n)!.async("string")] as const)))
+  const count = (re: RegExp) => [...xmls, ...masters.values()].reduce((n, x) => n + (x.match(re)?.length ?? 0), 0)
   if (count(/<hp:tbl\b/g) !== tables || count(/<hp:pic\b/g) < pics) return null
+  // 레코드 순서대로 번호 — 구역마다 그 구역 정의의 바탕쪽 표가 먼저, 본문 표가 뒤(파서·어댑터 indexHwp5Tables 와 같다)
   let k = 0
-  names.forEach((n, i) => zip.file(n, xmls[i].replace(/<hp:tbl\b([^>]*)>/g, (_m, a: string) => `<hp:tbl${a.replace(/\sid="[^"]*"/, "")} id="t${++k}">`)))
+  const renumber = (xml: string): string => xml.replace(/<hp:tbl\b([^>]*)>/g, (_m, a: string) => `<hp:tbl${a.replace(/\sid="[^"]*"/, "")} id="t${++k}">`)
+  const done = new Set<string>()
+  names.forEach((n, i) => {
+    for (const m of xmls[i].matchAll(/<hp:masterPage idRef="([^"]+)"/g)) {
+      const mx = masters.get(m[1])
+      if (mx === undefined || done.has(m[1])) continue
+      done.add(m[1])
+      zip.file(`Contents/${m[1]}.xml`, renumber(mx))
+    }
+    zip.file(n, renumber(xmls[i]))
+  })
   return new Uint8Array(await zip.generateAsync({ type: "uint8array" }))
 }
 
