@@ -166,6 +166,20 @@ describe("DOCX 파서", () => {
     assert.ok(result.markdown.includes("COVID-19 대응계획"), result.markdown)
   })
 
+  it("윗주(w:ruby)는 본 글을 내고 위에 단 글은 내지 않는다", async () => {
+    const ruby = (rt: string, base: string): string =>
+      `<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>${rt}</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>${base}</w:t></w:r></w:rubyBase></w:ruby></w:r>`
+    const buffer = await createDocx(`
+      <w:p><w:r><w:t>회의 </w:t></w:r>${ruby("かん", "漢")}<w:r><w:t>字 표기와 </w:t></w:r>${ruby("한자", "漢字")}<w:r><w:t> 병기</w:t></w:r></w:p>
+    `)
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("회의 漢字 표기와 漢字 병기"), result.markdown)
+    assert.ok(!result.markdown.includes("かん"), result.markdown)
+  })
+
   it("테이블 파싱", async () => {
     const buffer = await createDocx(`
       <w:tbl>

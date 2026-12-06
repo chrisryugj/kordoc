@@ -343,6 +343,12 @@ function extractRun(r: Element): RunResult {
     else if (matchesLocal(el, "sym")) text += symbolChar(getAttr(el, "font"), getAttr(el, "char"))
     // 줄 나눔 없는 하이픈 — Word 는 보이는 "-" 로 그린다("02-1234-5678"·"COVID-19"). 선택 하이픈(w:softHyphen)은 줄 끝에서만 보여 내지 않는다
     else if (matchesLocal(el, "noBreakHyphen")) text += "-"
+    // 윗주(w:ruby) — 본 글(rubyBase)만 낸다. 위에 작게 단 글(rt)은 HWP 덧말처럼 내지 않는다
+    else if (matchesLocal(el, "ruby")) {
+      for (const base of getChildElements(el, "rubyBase")) {
+        for (const br of getChildElements(base, "r")) text += extractRun(br).text
+      }
+    }
   }
 
   let bold = false
