@@ -37,6 +37,7 @@ import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_T
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, planTableRows, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, splitSectionParts, staleTopCache } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, squareStackTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -449,57 +450,6 @@ interface RenderedSection { pages: string[][]; PW: number; pageH: number; clipId
  * 구역 하나를 렌더 → 페이지 버퍼. 공유 자원(styles/images/defs/warnings/stats)은 ctx로 넘겨
  * 이미지 심볼·통계·경고가 전 구역에 누적되게 한다(dataURI 중복·페이지 카운트 정합).
  */
-/** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하 */
-function staleTopCache(root: Element, BODY_H: number): boolean {
-  if (BODY_H <= 0) return false
-  let run = 0, sum = 0
-  for (const p of elements(root)) {
-    if (ln(p) !== "p") continue
-    const lsa = findChildByLocalName(p, "linesegarray")
-    const segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
-    if (!segs.length) continue
-    const v = num(segs[0], "vertpos")
-    if (v !== 0 || p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1") { run = 0; sum = 0; continue }
-    if (run >= 2 && sum <= BODY_H / 2) return true
-    const last = segs[segs.length - 1]
-    sum += num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing")
-    run++
-  }
-  return false
-}
-
-/** 최상위 줄이 쪽으로 되돌아가지 않고 본문 높이를 넘는 자리까지 이어지는 캐시 — 한컴 저장본은 쪽마다 0 부터 다시 센다(쪽 바닥을 넘친 줄은
- *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은 캐시 — 1쪽에 1740pt 까지 그렸다) */
-function overrunTopCache(root: Element, BODY_H: number): boolean {
-  if (BODY_H <= 0) return false
-  let over = 0
-  for (const p of elements(root)) {
-    if (ln(p) !== "p") continue
-    const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { over = num(sg, "vertpos") > BODY_H ? over + 1 : 0; if (over >= 3) return true }
-  }
-  return false
-}
-
-/**
- * 조판 캐시가 쪽 절대 좌표로 적혔는지 — 왼 여백 자리 이후에서 시작해 본문 폭을 넘는 최상위 줄이 셋 이상이고 줄의 1/5 이상.
- * 본문 기준 캐시의 줄은 본문 폭 안이다(쪽 기준으로 적은 문서: 줄 시작 7090·9185 = 왼 여백 6750 + 들여쓰기, 줄 끝 54110 > 본문 폭 47800)
- */
-function absoluteTopCache(root: Element, ML: number, BODY_W: number): boolean {
-  let tot = 0, over = 0
-  for (const p of elements(root)) {
-    if (ln(p) !== "p") continue
-    const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) {
-      if (ln(sg) !== "lineseg" || num(sg, "horzsize") <= 0) continue
-      tot++
-      const hp = num(sg, "horzpos")
-      if (hp >= ML - 500 && hp + num(sg, "horzsize") > BODY_W + 500) over++
-    }
-  }
-  return over >= 3 && over * 5 >= tot
-}
-
 function renderSectionToPages(
   root: Element,
   geom: PageGeom,
@@ -515,6 +465,7 @@ function renderSectionToPages(
   // 저장본을 프로그램 편집해 일부 문단만 캐시 없음)도 reflow 옵션이면 진입한다 —
   // 전량 캐시 문서는 전 문단 skip(Tier-1 무회귀)이라 no-op.
   if (hasDeletionMarkers) prepareDeletedRanges(root)
+  absoluteSizes(root, geom)
   // 망가진 조판 캐시 — 쪽 나누기 없는 최상위 문단이 셋 이상 잇달아 vertpos 0 인데 앞 문단들 높이 합이 쪽 절반도 안 되면 한컴 캐시일 수 없다
   // (rhwp 시험 문서: 전 문단 vertpos 0 → 문단마다 새 쪽 33쪽, 한컴 PDF 2쪽). 최상위 문단 캐시를 버리고 다시 조판한다
   const degenerate = staleTopCache(root, BODY_H) || overrunTopCache(root, BODY_H)
@@ -1151,21 +1102,23 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
       continue
     }
     const doc = createXmlParser().parseFromString(secXml, "text/xml")
-    const root = doc.documentElement as unknown as Element
-    if (!root) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
-    const secPr = findFirst(root, "secPr")
-    const referenced = secPr ? elements(secPr).filter(el => ln(el) === "masterPage").map(el => masterPages.get(el.getAttribute("idRef") || "")).filter((el): el is Element => !!el) : []
-    // 짝·홀 쪽 바탕쪽 중 한쪽만 정의한 구역은 다른 쪽을 앞 구역에서 이어받는다(한컴 PDF: 짝수·홀수를 정의한 1구역 뒤 홀수만 정의한
-    // 2~10구역의 짝수 쪽마다 1구역 짝수 바탕쪽 머리말 — 짝수를 새로 정의한 11구역부터 바뀜). 양쪽(BOTH)을 정의하면 이어받지 않는다
-    const typeOf = (m: Element): string => m.getAttribute("type") || "BOTH"
-    const has = (t: string): boolean => referenced.some(m => typeOf(m) === t)
-    if (!has("BOTH")) for (const [t, other] of [["EVEN", "ODD"], ["ODD", "EVEN"]] as const) {
-      const prev = lastParity.get(t)
-      if (prev && !has(t) && has(other)) referenced.unshift(prev)
+    const whole = doc.documentElement as unknown as Element
+    if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
+    for (const [part, root] of splitSectionParts(whole).entries()) {
+      const secPr = findFirst(root, "secPr")
+      const referenced = secPr ? elements(secPr).filter(el => ln(el) === "masterPage").map(el => masterPages.get(el.getAttribute("idRef") || "")).filter((el): el is Element => !!el) : []
+      // 짝·홀 쪽 바탕쪽 중 한쪽만 정의한 구역은 다른 쪽을 앞 구역에서 이어받는다(한컴 PDF: 짝수·홀수를 정의한 1구역 뒤 홀수만 정의한
+      // 2~10구역의 짝수 쪽마다 1구역 짝수 바탕쪽 머리말 — 짝수를 새로 정의한 11구역부터 바뀜). 양쪽(BOTH)을 정의하면 이어받지 않는다
+      const typeOf = (m: Element): string => m.getAttribute("type") || "BOTH"
+      const has = (t: string): boolean => referenced.some(m => typeOf(m) === t)
+      if (!has("BOTH")) for (const [t, other] of [["EVEN", "ODD"], ["ODD", "EVEN"]] as const) {
+        const prev = lastParity.get(t)
+        if (prev && !has(t) && has(other)) referenced.unshift(prev)
+      }
+      for (const m of referenced) if (typeOf(m) === "EVEN" || typeOf(m) === "ODD") lastParity.set(typeOf(m), m)
+      if (has("BOTH")) lastParity.clear()
+      roots.push({ root, index: part ? secXmls.length + roots.length : si, masterPages: referenced, hasDeletionMarkers: secXml.includes("deleteBegin") || secXml.includes("deleteEnd") })
     }
-    for (const m of referenced) if (typeOf(m) === "EVEN" || typeOf(m) === "ODD") lastParity.set(typeOf(m), m)
-    if (has("BOTH")) lastParity.clear()
-    roots.push({ root, index: si, masterPages: referenced, hasDeletionMarkers: secXml.includes("deleteBegin") || secXml.includes("deleteEnd") })
   }
 
   if (roots.length === 0) {
