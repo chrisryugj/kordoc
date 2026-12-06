@@ -35,9 +35,9 @@ import { RegionCollector, type PageBBox, type RenderRegion, type RenderScene } f
 import { formatHeadNumber, nextParaNumber, type NumberCounters } from "./para-number.js"
 import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, tableRowCount, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
-import { cellLineBoxes, planTableRows, type CellFloatSpan, type RowPiece } from "./table-pages.js"
+import { cellLineBoxes, planTableRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, readSectionGeom, sniffMime, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, squareStackTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -122,16 +122,6 @@ function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slack: numb
     }
     return best
   }
-}
-
-/** 칸 최상위 문단 줄 vertpos 가 앞 줄보다 작거나 같은 곳이 있나 (같은 vertpos 도 — cellLineBoxes 의 쪽 나눔 판정 앞 거르기) */
-function vertposResets(sub: Element): boolean {
-  let prev = Number.NEGATIVE_INFINITY
-  for (const p of elements(sub)) if (ln(p) === "p") {
-    const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); if (v <= prev) return true; prev = v }
-  }
-  return false
 }
 
 function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): void {
@@ -416,41 +406,7 @@ function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, 
   emit(ctx, close)
 }
 
-function sniffMime(name: string, bytes: Uint8Array): string {
-  const lower = name.toLowerCase()
-  if (lower.endsWith(".png") || (bytes.length > 4 && bytes[0] === 0x89 && bytes[1] === 0x50)) return "image/png"
-  if (lower.endsWith(".bmp") || (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d)) return "image/bmp"
-  if (lower.endsWith(".gif") || (bytes.length > 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46)) return "image/gif"
-  if (lower.endsWith(".svg")) return "image/svg+xml"
-  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
-  return "image/jpeg"
-}
-
 // ─── 엔트리 ───────────────────────────────────────
-
-/** 구역 하나의 페이지 지오메트리 (HWPUNIT) */
-function readSectionGeom(root: Element): PageGeom {
-  const pagePr = findFirst(root, "pagePr")
-  const margin = pagePr ? findChildByLocalName(pagePr, "margin") : null
-  let PW = num(pagePr, "width", 59528), PH = num(pagePr, "height", 84188)
-  // 용지 방향 — width/height는 용지 원방향(세로) 치수로 저장되고 landscape="NARROWLY"가
-  // 가로(90° 회전)를 뜻한다(WIDELY=세로). 무시하면 가로 문서의 오른쪽이 잘린다
-  // (실측: 가로 A4 문서 lineseg 줄폭 78520 = 84188 − 좌우마진, 세로폭 59528 초과).
-  if (pagePr?.getAttribute("landscape") === "NARROWLY" && PW < PH) {
-    const t = PW; PW = PH; PH = t
-  }
-  // 제본 여백(gutter) — 왼쪽(LEFT_ONLY·맞쪽 홀수 쪽) 또는 위(TOP_BOTTOM)에 더해 본문을 줄인다
-  // (한컴 PDF: 왼쪽 5669 + 제본 500 문서의 본문 그림 x 61.7pt, 저장 줄 폭 47688 = 59528 − 5669×2 − 500 을 4 단위로)
-  const gutterType = pagePr?.getAttribute("gutterType") ?? "LEFT_ONLY", gutter = num(margin, "gutter", 0)
-  const gL = gutterType === "TOP_BOTTOM" ? 0 : gutter, gT = gutterType === "TOP_BOTTOM" ? gutter : 0
-  const ML = num(margin, "left", 8504) + gL
-  const MT = num(margin, "top", 5668) + num(margin, "header", 0) + gT
-  const BODY_H = PH - MT - num(margin, "bottom", 4252) - num(margin, "footer", 0)
-  const BODY_W = PW - ML - num(margin, "right", 8504)
-  // 맞쪽 — 짝수 쪽은 좌우 여백이 바뀐다(제본 여백은 안쪽 = 짝수 쪽 오른쪽). 한컴 PDF: 왼쪽 7086·오른쪽 14173 교재의 짝수 쪽 그림이 70.9pt 오른쪽
-  const mirrorDx = gutterType === "LEFT_RIGHT" ? num(margin, "right", 8504) - ML : 0
-  return { PW, PH, ML, MT, BODY_W, BODY_H, ...(mirrorDx ? { mirrorDx } : {}) }
-}
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
 interface RenderedSection { pages: string[][]; PW: number; pageH: number; clipId: string }
@@ -560,6 +516,8 @@ function renderSectionToPages(
     let overflowBlank = -1
     /** 지역 좌표 다단 — 단을 넘는 표가 끝나는 단(쪽 × 단 수 + 단)과 그 단의 표 바닥. 뒤 문단은 그 단에서(표 끝보다 위에 저장됐으면 다음 단) */
     let pendingCol = -1, pendingColY = 0
+    /** 쪽을 넘는 어울림 표가 끝나는 쪽 — 뒤 문단은 옮기지 않고 쪽 수만 늘린다 */
+    let floatEnd = 0
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
@@ -709,11 +667,15 @@ function renderSectionToPages(
           }
           // 나누지 않는 표(NONE)는 넘치면 표째 다음 쪽으로 가고 뒤 글은 앵커 쪽에 남는다 — 다음 문단을 표 끝 쪽으로 보내지 않는다
           // (한컴 PDF: 쪽 바닥 앵커 7행 방화 등급표는 다음 쪽 맨 위, 앵커 뒤 문단 73300 은 앞 쪽 바닥)
+          // 옆에 자리가 남는 어울림 표는 뒤 글을 아래로 밀지 않는다 — 한컴은 뒤 문단을 표 옆 흐름 그대로 저장한다(한컴 PDF: 본문 51024 에 바깥 여백까지 48053 인
+          // 두 쪽 어울림 표 옆 폭 2699 빈 문단 1756·3512… 이 표 끝 쪽으로 가지 않아 빈 쪽 없이 다음 쪽 나누기 문단). 표가 이어지는 쪽 수만 센다.
+          // 본문보다 넓은 어울림 표는 위아래 배치처럼 뒤 문단을 표 아래로 민다(같은 판 PDF: 본문 39572 에 39849 표 뒤 문단이 표 끝 쪽)
+          if (!o.inline && wrapP !== "TOP_AND_BOTTOM" && BODY_W - (o.width + num(om, "left") + num(om, "right")) >= 1000) { if (span.pages > 0) floatEnd = Math.max(floatEnd, (pagesOf[0] ?? cur) + span.pages); continue }
           if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
         }
       }
-      nPages = Math.max(nPages, cur + 1, pendingEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)
-      tableEndPage = Math.max(tableEndPage, pendingEnd, pendingCol >= 0 ? Math.floor(pendingCol / nCol) : -1)
+      nPages = Math.max(nPages, cur + 1, pendingEnd + 1, floatEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)
+      tableEndPage = Math.max(tableEndPage, pendingEnd, floatEnd, pendingCol >= 0 ? Math.floor(pendingCol / nCol) : -1)
     }
   }
 

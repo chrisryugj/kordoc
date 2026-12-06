@@ -56,3 +56,22 @@ describe("render: 쪽을 넘는 표 뒤 문단의 쪽", () => {
     assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 2)
   })
 })
+
+describe("render: 옆에 자리가 남는 쪽 넘는 어울림 표", () => {
+  it("뒤 문단은 표 옆 흐름 그대로 — 표 끝 쪽으로 옮기지 않는다", async () => {
+    const secPr1 = `<hp:secPr><hp:pagePr width="20000" height="10000"><hp:margin header="0" footer="0" left="500" right="500" top="500" bottom="500"/></hp:pagePr></hp:secPr>`
+    // 본문 19000 × 9000, 표 폭 15000(옆 4000 남음) 행 1000 열둘 → 두 쪽. 뒤 문단: 표 옆 1600 → 쪽 되돌림 0(둘째 쪽 표 옆) → 쪽 나누기 문단(셋째 쪽)
+    const cellS = (r: number) => `<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>r${r}</hp:t></hp:run>${seg(0)}</hp:p></hp:subList>` +
+      `<hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="15000" height="1000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
+    const tbl = `<hp:tbl id="9" textWrap="SQUARE" pageBreak="TABLE" rowCnt="12" colCnt="1"><hp:sz width="15000" height="8000"/>` +
+      `<hp:pos treatAsChar="0" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>` +
+      Array.from({ length: 12 }, (_, r) => `<hp:tr>${cellS(r)}</hp:tr>`).join("") + `</hp:tbl>`
+    const side = (t: string, v: number, attrs = "") => `<hp:p paraPrIDRef="0" ${attrs}><hp:run charPrIDRef="0"><hp:t>${t}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="500" textheight="500" baseline="425" spacing="300" horzpos="15000" horzsize="4000"/></hp:linesegarray></hp:p>`
+    const body = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr1}${tbl}<hp:t/></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="500" textheight="500" baseline="425" spacing="300" horzpos="15000" horzsize="4000"/></hp:linesegarray></hp:p>` +
+      side("옆", 1600) + side("옆2", 0) + side("다음", 0, 'pageBreak="1"')
+    const z = new JSZip()
+    z.file("Contents/header.xml", head)
+    z.file("Contents/section0.xml", `<hs:sec ${ns}>${body}</hs:sec>`)
+    assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 3)
+  })
+})

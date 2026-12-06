@@ -444,3 +444,13 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   }
   return out
 }
+
+/** 칸 최상위 문단 줄 vertpos 가 앞 줄보다 작거나 같은 곳이 있나 (같은 vertpos 도 — cellLineBoxes 의 쪽 나눔 판정 앞 거르기) */
+export function vertposResets(sub: Element): boolean {
+  let prev = Number.NEGATIVE_INFINITY
+  for (const p of elements(sub)) if (ln(p) === "p") {
+    const lsa = findChildByLocalName(p, "linesegarray")
+    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); if (v <= prev) return true; prev = v }
+  }
+  return false
+}

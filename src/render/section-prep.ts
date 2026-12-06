@@ -147,3 +147,38 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
   }
   return nPages
 }
+
+/** 구역 하나의 페이지 지오메트리 (HWPUNIT) */
+export function readSectionGeom(root: Element): PageGeom {
+  const pagePr = findFirst(root, "pagePr")
+  const margin = pagePr ? findChildByLocalName(pagePr, "margin") : null
+  let PW = num(pagePr, "width", 59528), PH = num(pagePr, "height", 84188)
+  // 용지 방향 — width/height는 용지 원방향(세로) 치수로 저장되고 landscape="NARROWLY"가
+  // 가로(90° 회전)를 뜻한다(WIDELY=세로). 무시하면 가로 문서의 오른쪽이 잘린다
+  // (실측: 가로 A4 문서 lineseg 줄폭 78520 = 84188 − 좌우마진, 세로폭 59528 초과).
+  if (pagePr?.getAttribute("landscape") === "NARROWLY" && PW < PH) {
+    const t = PW; PW = PH; PH = t
+  }
+  // 제본 여백(gutter) — 왼쪽(LEFT_ONLY·맞쪽 홀수 쪽) 또는 위(TOP_BOTTOM)에 더해 본문을 줄인다
+  // (한컴 PDF: 왼쪽 5669 + 제본 500 문서의 본문 그림 x 61.7pt, 저장 줄 폭 47688 = 59528 − 5669×2 − 500 을 4 단위로)
+  const gutterType = pagePr?.getAttribute("gutterType") ?? "LEFT_ONLY", gutter = num(margin, "gutter", 0)
+  const gL = gutterType === "TOP_BOTTOM" ? 0 : gutter, gT = gutterType === "TOP_BOTTOM" ? gutter : 0
+  const ML = num(margin, "left", 8504) + gL
+  const MT = num(margin, "top", 5668) + num(margin, "header", 0) + gT
+  const BODY_H = PH - MT - num(margin, "bottom", 4252) - num(margin, "footer", 0)
+  const BODY_W = PW - ML - num(margin, "right", 8504)
+  // 맞쪽 — 짝수 쪽은 좌우 여백이 바뀐다(제본 여백은 안쪽 = 짝수 쪽 오른쪽). 한컴 PDF: 왼쪽 7086·오른쪽 14173 교재의 짝수 쪽 그림이 70.9pt 오른쪽
+  const mirrorDx = gutterType === "LEFT_RIGHT" ? num(margin, "right", 8504) - ML : 0
+  return { PW, PH, ML, MT, BODY_W, BODY_H, ...(mirrorDx ? { mirrorDx } : {}) }
+}
+
+/** BinData 그림의 MIME — 확장자, 없으면 머리 바이트로 */
+export function sniffMime(name: string, bytes: Uint8Array): string {
+  const lower = name.toLowerCase()
+  if (lower.endsWith(".png") || (bytes.length > 4 && bytes[0] === 0x89 && bytes[1] === 0x50)) return "image/png"
+  if (lower.endsWith(".bmp") || (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d)) return "image/bmp"
+  if (lower.endsWith(".gif") || (bytes.length > 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46)) return "image/gif"
+  if (lower.endsWith(".svg")) return "image/svg+xml"
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
+  return "image/jpeg"
+}
