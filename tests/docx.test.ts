@@ -133,6 +133,26 @@ describe("DOCX 파서", () => {
     assert.deepEqual(result.outline?.map(o => o.text), ["1. 추진 배경", "가. 현황"])
   })
 
+  it("변경 추적 이동의 새 자리(w:moveTo)와 사용자 XML(w:customXml) 안의 글을 낸다 — 옛 자리(w:moveFrom)는 내지 않는다", async () => {
+    const buffer = await createDocx(`
+      <w:p><w:r><w:t>앞 </w:t></w:r><w:customXml w:element="name"><w:r><w:t>홍길동</w:t></w:r></w:customXml><w:r><w:t> 뒤</w:t></w:r></w:p>
+      <w:customXml w:element="section"><w:p><w:r><w:t>사용자 XML 문단</w:t></w:r></w:p></w:customXml>
+      <w:p><w:moveFrom w:id="1" w:author="a"><w:r><w:t>옮기기 전 자리</w:t></w:r></w:moveFrom><w:r><w:t>남는 글</w:t></w:r></w:p>
+      <w:p><w:moveTo w:id="2" w:author="a"><w:r><w:t>옮긴 자리</w:t></w:r></w:moveTo><w:r><w:t> 다음</w:t></w:r></w:p>
+      <w:tbl><w:customXml w:element="row"><w:tr><w:tc><w:p><w:r><w:t>사용자 XML 행</w:t></w:r></w:p></w:tc></w:tr></w:customXml></w:tbl>
+    `)
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("앞 홍길동 뒤"), result.markdown)
+    assert.ok(result.markdown.includes("사용자 XML 문단"), result.markdown)
+    assert.ok(result.markdown.includes("옮긴 자리 다음"), result.markdown)
+    assert.ok(result.markdown.includes("사용자 XML 행"), result.markdown)
+    assert.ok(result.markdown.includes("남는 글"), result.markdown)
+    assert.ok(!result.markdown.includes("옮기기 전 자리"), result.markdown)
+  })
+
   it("테이블 파싱", async () => {
     const buffer = await createDocx(`
       <w:tbl>

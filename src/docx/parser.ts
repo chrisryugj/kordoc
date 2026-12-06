@@ -58,9 +58,11 @@ function effectiveChildElements(parent: Element | Document): Element[] {
           result.push(...effectiveChildElements(c as Element))
         }
       }
-    } else if (matchesLocal(el, "ins") || matchesLocal(el, "smartTag") || matchesLocal(el, "dir") || matchesLocal(el, "bdo")) {
-      // w:ins(변경추적 삽입)·w:smartTag·w:dir·w:bdo(양방향 글 조각, #107)도 자식 run을 그대로 노출 — 안 펼치면 run 전량 소실.
-      // w:del은 삭제된 텍스트이므로 계속 제외.
+    } else if (matchesLocal(el, "ins") || matchesLocal(el, "moveTo") || matchesLocal(el, "customXml") || matchesLocal(el, "smartTag")
+      || matchesLocal(el, "dir") || matchesLocal(el, "bdo")) {
+      // w:ins(변경추적 삽입)·w:moveTo(변경추적 이동의 새 자리)·w:customXml(사용자 XML, 문단 안·본문 모두)·w:smartTag·w:dir·w:bdo(양방향
+      // 글 조각, #107)도 자식 run·문단을 그대로 노출 — 안 펼치면 전량 소실.
+      // w:del·w:moveFrom(이동의 옛 자리)은 지운 글이므로 계속 제외.
       result.push(...effectiveChildElements(el))
     } else {
       result.push(el)
