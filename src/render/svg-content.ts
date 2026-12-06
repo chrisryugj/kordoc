@@ -41,6 +41,8 @@ export interface Ctx {
   escOrigin?: { x: number; y: number; w: number }
   /** 다단 구역의 단 폭·간격 — 최상위 떠 있는 개체의 단(COLUMN·PARA) 기준을 앵커 줄의 단으로 잡는다 */
   cols?: { w: number; gap: number }
+  /** 지역 좌표 다단 구역의 본문 — 쪽을 넘는 최상위 표는 다음 단으로 이어진다(단 수·폭·간격·본문 왼쪽) */
+  colFlow?: { n: number; w: number; gap: number; x0: number }
   /** 쪽에서 갈린 본문 표 칸의 문단을 그리는 중 — 그 문단의 떠 있는 표도 쪽에서 가른다 */
   splitCell?: boolean
   /** 갈린 칸 안 표가 이어지는 쪽에서 다시 시작하는 자리(바깥 표의 이어진 쪽 위 + 칸 위 여백) */
@@ -625,13 +627,15 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
   if (!o.inline && depth === 0 && ctx.paintJobs) {
     const wrap = o.el.getAttribute("textWrap")
     const layer = wrap === "BEHIND_TEXT" ? -1 : wrap === "IN_FRONT_OF_TEXT" ? 1 : 0
-    const page = ctx.page, parents = [...ctx.parentStack], esc = ctx.escOrigin
+    const page = ctx.page, parents = [...ctx.parentStack], esc = ctx.escOrigin, flow = ctx.colFlow
     ctx.paintJobs.push({ page, layer, z: num(o.el, "zOrder"), body: !!ctx.bodyDx, draw: () => {
       ctx.page = page
       const saved = ctx.parentStack
       ctx.parentStack = parents
       ctx.escOrigin = esc
+      ctx.colFlow = flow
       drawObject(o, x, y, baseV, areaW, ctx, depth)
+      ctx.colFlow = undefined
       ctx.parentStack = saved
     } })
     return

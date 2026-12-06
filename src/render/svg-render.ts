@@ -37,7 +37,7 @@ import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_T
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, planTableRows, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, splitSectionParts, staleTopCache } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, squareStackTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -180,18 +180,24 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   const plan = splitHere ? planTableRows(tbl, cells, rowH, ty, ctx.geom.MT, ctx.geom.BODY_H, slack, cellFloatSpan(ctx.geom.MT, ctx.geom.BODY_H, ctx.extentMemo, slack), depth !== 1, depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT) : rowH.map((h, r) => [{ page: 0, y: ty + rowY[r], h }] as RowPiece[])
   const splitSaved = ctx.splitCell
   ctx.splitCell = false
-  for (const pc of plan.flat()) for (const [el, py] of pc.place ?? []) (ctx.objPlace ??= new Map()).set(el, { page: startPage + pc.page, y: py })
-  const contPages = [...new Set(plan.flat().map(pc => pc.page).filter(pg => pg > 0))].map(pg => startPage + pg)
-  while (ctx.pages.length <= Math.max(startPage, ...contPages)) ctx.pages.push([])
+  // 지역 좌표 다단 구역의 최상위 표는 쪽 대신 다음 단에 잇는다 — 조각 k 는 시작 단 + k 번째 단(마지막 단 다음은 다음 쪽 첫 단).
+  // 한컴 PDF: 2단 가로 쪽의 11행 설계기준 별표가 단마다 머리 행을 되풀이하며 다섯 단(종전엔 첫 단 한 쪽에 겹쳐 그렸다)
+  const flow = depth === 1 && ctx.colFlow && plan.some(ps => ps.some(pc => pc.page > 0)) ? ctx.colFlow : undefined
+  const c0 = flow ? Math.min(flow.n - 1, Math.max(0, Math.floor((tx - flow.x0 + 1) / (flow.w + flow.gap)))) : 0
+  const pageAt = (pg: number): number => flow ? startPage + Math.floor((c0 + pg) / flow.n) : startPage + pg
+  const dxAt = (pg: number): number => flow ? ((c0 + pg) % flow.n - c0) * (flow.w + flow.gap) : 0
+  for (const pc of plan.flat()) for (const [el, py] of pc.place ?? []) (ctx.objPlace ??= new Map()).set(el, { page: pageAt(pc.page), y: py })
+  const contParts = [...new Set(plan.flat().map(pc => pc.page).filter(pg => pg > 0))]
+  while (ctx.pages.length <= Math.max(startPage, ...contParts.map(pageAt))) ctx.pages.push([])
   // 1패스: 배경 → 2패스: 콘텐츠 → 3패스: 테두리 (테두리가 배경/콘텐츠 위)
   type CellGeom = { c: typeof cells[number]; page: number; x: number; y: number; w: number; h: number; pieces?: RowPiece[] }
-  const xw = (c: typeof cells[number]) => ({ x: tx + colX[c.ca] + sp * c.ca, w: colX[Math.min(c.ca + c.cs, nCols)] - colX[c.ca] + sp * (c.cs - 1) })
+  const xw = (c: typeof cells[number], pg = 0) => ({ x: tx + dxAt(pg) + colX[c.ca] + sp * c.ca, w: colX[Math.min(c.ca + c.cs, nCols)] - colX[c.ca] + sp * (c.cs - 1) })
   const geom: CellGeom[] = []
   for (const c of cells) {
     const pcs = plan[c.ra]
     if (c.rs === 1 && pcs.length > 1) {
       // 갈린 행 — 조각마다 칸 틀, 내용은 첫 조각에서 조각별로 나눠 그린다
-      pcs.forEach((pc, k) => geom.push({ c, page: startPage + pc.page, ...xw(c), y: pc.y, h: pc.h, pieces: k === 0 ? pcs : [] }))
+      pcs.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? pcs : [] }))
       continue
     }
     // 쪽을 넘는 여러 행 칸 — 쪽마다 그 쪽에 놓인 행만큼 칸 틀, 저장 부분(칸 줄 vertpos 되돌아감)을 쪽 순서대로 나눠 그린다.
@@ -209,16 +215,16 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
           const to = k === pages.length - 1 ? Number.POSITIVE_INFINITY : partTop(k + 1)?.top ?? Number.POSITIVE_INFINITY
           return { page: pg, y: y0, h: y1 - y0, range: new Map([[c.el, [from, to] as [number, number]]]) }
         })
-        groups.forEach((pc, k) => geom.push({ c, page: startPage + pc.page, ...xw(c), y: pc.y, h: pc.h, pieces: k === 0 ? groups : [] }))
+        groups.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? groups : [] }))
         continue
       }
     }
     const h = c.rs === 1 ? pcs[0].h : rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra]
-    geom.push({ c, page: startPage + pcs[0].page, ...xw(c), y: pcs[0].y, h })
+    geom.push({ c, page: pageAt(pcs[0].page), ...xw(c, pcs[0].page), y: pcs[0].y, h })
   }
   // 반복 머리 행은 이어진 쪽 표 위에 — 갈린 칸 안 표면 그 칸 내용 위(splitContMT)에서
   const contBase = depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT
-  for (const page of contPages) for (const c of cells) if (c.ra < hdrRows) geom.push({ c, page, ...xw(c), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
+  for (const pg of contParts) for (const c of cells) if (c.ra < hdrRows) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
   // 행 높이(measureTableRowHeights)는 칸 위 간격을 품고 마지막 행은 아래 간격까지 품는다 — 칸 틀은 그 간격을 뺀 자리
   if (sp > 0) for (const g of geom) { g.y += sp; g.h -= sp + (g.c.ra + g.c.rs >= nRows ? sp : 0) }
   for (const g of geom) {
@@ -253,13 +259,16 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
       for (const p of elements(c.sub)) {
         if (ln(p) !== "p") continue
         const lsa = findChildByLocalName(p, "linesegarray"), segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
-        const saved = segs.map(sg => sg.getAttribute("vertpos"))
+        const saved = segs.map(sg => sg.getAttribute("vertpos")), savedH = segs.map(sg => sg.getAttribute("horzpos"))
         const pages = segs.map(sg => {
           const v = contV.get(sg) ?? num(sg, "vertpos")
           const k = pieceOf(v)
           const pc = g.pieces![k], from = pc.range?.get(c.el)?.[0] ?? 0
           sg.setAttribute("vertpos", String(v - from + pc.y + c.marginT + pieceOff[k] - base))
-          return startPage + pc.page
+          // 다음 단에 놓인 조각의 줄은 단만큼 오른쪽(첫 조각 칸 왼쪽 기준으로 그린다)
+          const dx = dxAt(pc.page) - dxAt(g.pieces![0].page)
+          if (dx) sg.setAttribute("horzpos", String(num(sg, "horzpos") + Math.round(dx)))
+          return pageAt(pc.page)
         })
         ctx.splitCell = splitHere
         // 이 칸 안 표가 이어지는 쪽의 시작 — 바깥 표의 이어진 쪽 위(머리 행 아래) + 칸 위 여백
@@ -269,7 +278,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
         drawPara(p, g.x + c.marginL, base, g.w - c.marginL - c.marginR, ctx, depth + 1, pages)
         ctx.splitContMT = contMTSaved
         ctx.splitCell = false
-        segs.forEach((sg, i) => sg.setAttribute("vertpos", saved[i] ?? "0"))
+        segs.forEach((sg, i) => { sg.setAttribute("vertpos", saved[i] ?? "0"); if (savedH[i] != null) sg.setAttribute("horzpos", savedH[i]!) })
       }
       continue
     }
@@ -549,18 +558,28 @@ function renderSectionToPages(
     let prevSeg: { s: Element; p: Element; pages: number[]; idx: number; vs: number; sp: number } | undefined
     /** 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단만 있는 쪽 — 바로 뒤 쪽·단 나누기 문단이 이 쪽에 선다 */
     let overflowBlank = -1
+    /** 지역 좌표 다단 — 단을 넘는 표가 끝나는 단(쪽 × 단 수 + 단)과 그 단의 표 바닥. 뒤 문단은 그 단에서(표 끝보다 위에 저장됐으면 다음 단) */
+    let pendingCol = -1, pendingColY = 0
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
       const segEls = lsa ? elements(lsa).filter(s => ln(s) === "lineseg") : []
       const pagesOf: number[] = []
+      /** 지역 좌표 다단에서 줄마다 단(쪽 × 단 수 + 단) */
+      const colsOf: number[] = []
       let paraFirst = true
       for (const s of segEls) {
         const v = num(s, "vertpos")
         const h = num(s, "horzpos")
         if (localCols) {
           // 지역 좌표 다단 — 리셋마다 다음 단, 마지막 단 다음은 새 쪽
-          if (v < prevV || (paraFirst && v === prevV && h <= prevH && v === 0 && prevEnd > v)) {
+          if (paraFirst && pendingCol > cur * nCol + col) {
+            // 앞 문단의 표가 단을 넘어 pendingCol 단에서 끝났다 — 한컴은 뒤 문단을 그 단 기준(표 끝 아래)으로 저장한다. 표 끝보다 위에 저장돼 있어도
+            // 단 아래 절반이면 다음 단 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 한컴 23684 에 저장된 뒤 문단, 잰 표 끝 25150)
+            const g = v < pendingColY - 100 && v < BODY_H / 2 ? pendingCol + 1 : pendingCol
+            cur = Math.floor(g / nCol); col = g % nCol
+            pendingCol = -1
+          } else if (v < prevV || (paraFirst && v === prevV && h <= prevH && v === 0 && prevEnd > v)) {
             // 쪽 나누기 문단은 남은 단을 건너 새 쪽
             if (paraFirst && p.getAttribute("pageBreak") === "1") { col = 0; cur++ } else if (++col >= nCol) { col = 0; cur++ }
           }
@@ -569,8 +588,9 @@ function renderSectionToPages(
           // 세로 오프셋으로 앵커 줄 아래 띄운 표 위에 저장된 문단(되돌아가지 않고 표 위보다 위)은 앵커 쪽에 남는다 — 표 끝 쪽으로는 표 아래 문단부터
           // (한컴 PDF: vertOffset 8648 로 앵커 11200 아래 띄운 세 쪽 표 위 15400·17500 문단이 앵커 쪽, 58858 문단이 표 끝 쪽)
           if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100)) {
-            // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽
-            cur = v < pendingEndY - 100 ? pendingEnd + 1 : pendingEnd
+            // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽.
+            // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
+            cur = v < pendingEndY - 100 && v < BODY_H / 2 ? pendingEnd + 1 : pendingEnd
             pendingEnd = 0
           } else {
             // 쪽 바닥을 넘친 줄 뒤에 그보다 조금 위(본문 아래 절반)로 저장된 빈 문단은 새 쪽이 아니다 — 쪽 바닥에 겹쳐 저장된 빈 줄
@@ -611,6 +631,7 @@ function renderSectionToPages(
         }
         paraFirst = false
         pagesOf.push(cur)
+        colsOf.push(cur * nCol + col)
         prevSeg = { s, p, pages: pagesOf, idx: pagesOf.length - 1, vs: num(s, "vertsize"), sp: num(s, "spacing") }
         maxTopV = Math.max(maxTopV, v + num(s, "textheight", 1000))
         prevV = v
@@ -622,7 +643,7 @@ function renderSectionToPages(
       if (segEls.length) paraTops.set(p, pagesOf[0] === lastPage ? lastEnd + lastSA : 0)
       if (segEls.length) { const ls = segEls[segEls.length - 1]; lastEnd = num(ls, "vertpos") + num(ls, "vertsize") + num(ls, "spacing"); lastPage = pagesOf[pagesOf.length - 1]; lastSA = geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0 }
       // 이 문단의 본문 표가 쪽을 넘어 이어지면, 다음 쪽 리셋은 표가 끝나는 쪽으로
-      if (!localCols && segEls.length) {
+      if (segEls.length) {
         const m0 = buildPara(p)
         let sqStack: Map<Element, number> | undefined
         for (const o of m0.objs) {
@@ -637,13 +658,13 @@ function renderSectionToPages(
           const pushed = segV - (omT + h + omB)
           // 새 쪽 첫 줄에 앵커한 위아래 표가 앵커 줄보다 높고, 앞 쪽 끝(앞 문단 끝)에서 시작해 가르면 그 끝이 앵커 줄 바로 위면 — 한컴은 표를 앞 쪽 끝에서
           // 시작해 이 쪽으로 넘기고 앵커 줄을 표 끝 아래에 저장한다(한컴 PDF: 21행 연락처 표가 앞 쪽 13행·이 쪽 8행, 앵커 줄 13086 = 8행 + 바깥 여백)
-          if (!o.inline && segK === 0 && pushed < -100 && prevPage0 >= 0 && pagesOf[0] === prevPage0 + 1 && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM") {
+          if (!localCols && !o.inline && segK === 0 && pushed < -100 && prevPage0 >= 0 && pagesOf[0] === prevPage0 + 1 && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM") {
             const back = tableContPages(o.el, MT + prevEnd0 + omT, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
             if (back.pages === 1 && Math.abs(back.endY - MT + omB - segV) <= 300) { backPlace.set(o.el, { page: prevPage0, y: MT + prevEnd0 + omT }); continue }
           }
           // 한 문단의 겹침 금지 어울림 표 둘 이상은 가로로 겹치면 앞 표 아래로 쌓인다 — 남은 자리에 표째 안 들면 다음 쪽 맨 위
           // (한컴 PDF: 같은 문단에 앵커한 14행 표(쪽 높이) 아래 6행 표가 첫 행이 앞 쪽 남은 자리에 드는데도 다음 쪽 맨 위, 같은 자리에 겹쳐 그리던 것)
-          const sqTop = !o.inline ? (sqStack ??= squareStackTops(m0, ctxBase.extentMemo)).get(o.el) : undefined
+          const sqTop = !localCols && !o.inline ? (sqStack ??= squareStackTops(m0, ctxBase.extentMemo)).get(o.el) : undefined
           if (sqTop !== undefined) {
             const anchorPage = pagesOf[segK]
             const y0 = (paraTops.get(p) ?? 0) + sqTop + num(om, "top")
@@ -668,6 +689,11 @@ function renderSectionToPages(
           const below = !o.inline && wrapP === "TOP_AND_BOTTOM" && voP + omT >= num(segEls[segK], "textheight") && !linePushedBy(o, segV, pTop)
           const ty = o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           const span = tableContPages(o.el, ty, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          // 지역 좌표 다단 — 표는 쪽 대신 다음 단으로 이어진다(그리기 drawTable 의 colFlow 와 같다)
+          if (localCols) {
+            if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && colsOf[segK] + span.pages > pendingCol) { pendingCol = colsOf[segK] + span.pages; pendingColY = span.endY - MT }
+            continue
+          }
           // 쪽을 넘는 표 아래 앵커 문단의 쪽 리셋 뒤 줄은 표가 끝나는 쪽 다음부터 — 한컴은 앵커 줄을 저장 높이(sz) 기준 표 바닥 아래에 두고,
           // 리셋 뒤 줄은 표가 다 끝난 뒤의 쪽 기준으로 저장한다(한컴 PDF: 칸 글로 세 쪽에 걸친 틀 표(sz 67886) 아래 68223 앵커 줄 뒤
           // 리셋 줄의 인라인 틀 표가 4쪽 맨 위). 리셋이 없는 문단은 다음 문단을 표 끝 쪽으로 보내는 종전 규칙. 표 위 = 앵커 줄 − sz − 바깥 아래 여백
@@ -686,52 +712,12 @@ function renderSectionToPages(
           if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
         }
       }
-      nPages = Math.max(nPages, cur + 1, pendingEnd + 1)
-      tableEndPage = Math.max(tableEndPage, pendingEnd)
+      nPages = Math.max(nPages, cur + 1, pendingEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)
+      tableEndPage = Math.max(tableEndPage, pendingEnd, pendingCol >= 0 ? Math.floor(pendingCol / nCol) : -1)
     }
   }
 
-  // 구역 끝의 빈 문단만 든 쪽은 찍지 않는다(한컴 PDF: 쪽 나누기 걸린 빈 끝 문단이 있는 서식 14개가 그 쪽 없이 끝난다). 글·개체가 있는
-  // 마지막 쪽(이어지는 표 포함)까지만 두고, 그 뒤 빈 문단은 그 쪽에 남긴다. 다만 쪽 나누기 없이 그 쪽 줄이 넘쳐 넘어간 빈 문단은 그 쪽을 찍는다 —
-  // 그 쪽 줄(글자처럼 놓은 개체 포함)이 본문 안에 들고, 줄 끝에 빈 문단 줄을 더하면 본문을 넘을 때(한컴 PDF: 본문 67918 에 든 인라인 표 66698 뒤
-  // 빈 문단 → 2쪽, 가운데 구역 끝 줄 64860 뒤 빈 문단 → 빈 쪽 다음 구역. 본문보다 큰 인라인 표 76123 뒤 → 1쪽, 쪽 높이 떠 있는 표 뒤에 저장 vertpos 0
-  // 으로 넘어간 빈 문단 → 그 쪽 없이 다음 구역: 쪽마다 표 하나인 구역 열 15 → 10쪽). 가운데 구역의 나누기 문단 쪽은 찍는다(편람 양면 간지)
-  {
-    let lastContent = -1
-    for (const p of elements(root)) {
-      if (ln(p) !== "p") continue
-      const pg = paraSegPages.get(p)
-      if (!pg?.length) continue
-      const pm = buildPara(p)
-      if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) lastContent = Math.max(lastContent, ...pg)
-    }
-    const contentOnly = lastContent
-    lastContent = Math.max(lastContent, tableEndPage)
-    const trail = elements(root).filter(p => ln(p) === "p" && (paraSegPages.get(p) ?? []).some(x => x > lastContent))
-    const breaks = trail.some(p => p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1")
-    let keepTrail = !lastSection && breaks
-    if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly && trail[0].getAttribute("pageBreak") !== "1") {
-      let fits = true, lineEnd = 0
-      for (const p of elements(root)) {
-        if (ln(p) !== "p") continue
-        const pg = paraSegPages.get(p)
-        if (!pg?.includes(lastContent)) continue
-        const pm = buildPara(p)
-        pm.segs.forEach((sg, k) => {
-          if (pg[k] !== lastContent) return
-          let h = sg.textheight
-          for (const o of pm.objs) if (o.inline) h = Math.max(h, o.height)
-          if (sg.vertpos + h > BODY_H) fits = false
-          lineEnd = Math.max(lineEnd, sg.vertpos + h + (sg.spacing ?? 0))
-        })
-      }
-      keepTrail = fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H
-    }
-    if (lastContent >= 0 && nPages - 1 > lastContent && !keepTrail) {
-      for (const p of trail) paraSegPages.set(p, paraSegPages.get(p)!.map(x => Math.min(x, lastContent)))
-      nPages = lastContent + 1
-    }
-  }
+  nPages = trimTrailingBlankPages(root, paraSegPages, nPages, tableEndPage, BODY_H, lastSection)
   // 리셋이 없는데 본문이 페이지를 넘는 파일(누적 vertpos 기록본) 방어 —
   // 한 페이지로 두되 캔버스만 내용 끝까지 늘려 잘림을 막는다. (region 클램프에 쓰므로 그리기 전에 확정)
   const pageH = nPages === 1 ? Math.max(PH, MT + maxTopV + 2000) : PH
@@ -762,6 +748,7 @@ function renderSectionToPages(
   const bodyStart = ctx.pages.map(b => b.length)
   if (geom.mirrorDx) ctx.bodyDx = mirrorDx
   ctx.cols = multiCol ? { w: colW, gap: colGap } : undefined
+  ctx.colFlow = localCols ? { n: nCol, w: colW, gap: colGap, x0: ML } : undefined
   ctx.paraTops = paraTops
   if (backPlace.size) ctx.objPlace = new Map([...(ctx.objPlace ?? []), ...backPlace])
   for (const p of elements(root)) {
@@ -769,6 +756,7 @@ function renderSectionToPages(
     drawPara(p, ML, MT, BODY_W, ctx, 0, paraSegPages.get(p))
   }
   ctx.cols = undefined
+  ctx.colFlow = undefined
   ctx.paraTops = undefined
   // 쪽 아래 각주 — 구분선과 각주 내용(본문 바닥에서 각주 영역만큼 위)
   const notes = footNoteStories(root, paraSegPages, geom)

@@ -4,7 +4,7 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 
 /**
@@ -100,4 +100,50 @@ export function absoluteTopCache(root: Element, ML: number, BODY_W: number): boo
     }
   }
   return over >= 3 && over * 5 >= tot
+}
+
+/**
+ * 구역 끝의 빈 문단만 든 쪽은 찍지 않는다(한컴 PDF: 쪽 나누기 걸린 빈 끝 문단이 있는 서식 14개가 그 쪽 없이 끝난다). 글·개체가 있는
+ * 마지막 쪽(이어지는 표 포함)까지만 두고, 그 뒤 빈 문단은 그 쪽에 남긴다. 다만 쪽 나누기 없이 그 쪽 줄이 넘쳐 넘어간 빈 문단은 그 쪽을 찍는다 —
+ * 그 쪽 줄(글자처럼 놓은 개체 포함)이 본문 안에 들고, 줄 끝에 빈 문단 줄을 더하면 본문을 넘을 때(한컴 PDF: 본문 67918 에 든 인라인 표 66698 뒤
+ * 빈 문단 → 2쪽, 가운데 구역 끝 줄 64860 뒤 빈 문단 → 빈 쪽 다음 구역. 본문보다 큰 인라인 표 76123 뒤 → 1쪽, 쪽 높이 떠 있는 표 뒤에 저장 vertpos 0
+ * 으로 넘어간 빈 문단 → 그 쪽 없이 다음 구역: 쪽마다 표 하나인 구역 열 15 → 10쪽). 가운데 구역의 나누기 문단 쪽은 찍는다(편람 양면 간지)
+ * 쪽 수를 돌려준다(줄인 쪽에 든 빈 문단은 마지막 쪽으로 옮긴다)
+ */
+export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element, number[]>, nPages: number, tableEndPage: number, BODY_H: number, lastSection: boolean): number {
+  let lastContent = -1
+  for (const p of elements(root)) {
+    if (ln(p) !== "p") continue
+    const pg = paraSegPages.get(p)
+    if (!pg?.length) continue
+    const pm = buildPara(p)
+    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) lastContent = Math.max(lastContent, ...pg)
+  }
+  const contentOnly = lastContent
+  lastContent = Math.max(lastContent, tableEndPage)
+  const trail = elements(root).filter(p => ln(p) === "p" && (paraSegPages.get(p) ?? []).some(x => x > lastContent))
+  const breaks = trail.some(p => p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1")
+  let keepTrail = !lastSection && breaks
+  if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly && trail[0].getAttribute("pageBreak") !== "1") {
+    let fits = true, lineEnd = 0
+    for (const p of elements(root)) {
+      if (ln(p) !== "p") continue
+      const pg = paraSegPages.get(p)
+      if (!pg?.includes(lastContent)) continue
+      const pm = buildPara(p)
+      pm.segs.forEach((sg, k) => {
+        if (pg[k] !== lastContent) return
+        let h = sg.textheight
+        for (const o of pm.objs) if (o.inline) h = Math.max(h, o.height)
+        if (sg.vertpos + h > BODY_H) fits = false
+        lineEnd = Math.max(lineEnd, sg.vertpos + h + (sg.spacing ?? 0))
+      })
+    }
+    keepTrail = fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H
+  }
+  if (lastContent >= 0 && nPages - 1 > lastContent && !keepTrail) {
+    for (const p of trail) paraSegPages.set(p, paraSegPages.get(p)!.map(x => Math.min(x, lastContent)))
+    nPages = lastContent + 1
+  }
+  return nPages
 }
