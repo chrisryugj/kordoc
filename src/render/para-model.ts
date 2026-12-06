@@ -429,12 +429,23 @@ function inCell(el: Element): boolean {
   return false
 }
 
-/** 한컴이 칸을 쪽에서 갈라 저장했나 — 칸 줄 vertpos 가 되돌아간다 */
+/**
+ * 단 정의(colPr)를 품은 문단 — 칸 안에서 새 단 영역을 연다. 한컴은 그 영역 줄 vertpos 를 0 부터 다시 센다:
+ * 칸 첫 문단이 아니면 되돌아감은 쪽 나눔이 아니라 앞 줄 아래에 잇는다(같은 판 한컴 PDF: 글 줄 0 뒤 단 정의 문단의 그림 줄 0 이 같은 쪽 글 아래)
+ */
+export function startsColumnZone(p: Element): boolean {
+  for (const run of elements(p)) if (ln(run) === "run") for (const c of elements(run)) if (ln(c) === "ctrl" && elements(c).some(e => ln(e) === "colPr")) return true
+  return false
+}
+
+/** 한컴이 칸을 쪽에서 갈라 저장했나 — 칸 줄 vertpos 가 되돌아간다 (단 정의 문단에서 다시 센 것은 빼고) */
 function splitSaved(c: CellModel): boolean {
   let prev = Number.NEGATIVE_INFINITY
   for (const p of c.sub ? elements(c.sub) : []) {
     if (ln(p) !== "p") continue
-    for (const s of buildPara(p).segs) { if (s.vertpos < prev) return true; prev = s.vertpos }
+    const zone = prev > Number.NEGATIVE_INFINITY && startsColumnZone(p)
+    let k = 0
+    for (const s of buildPara(p).segs) { if (s.vertpos < prev && !(zone && k === 0)) return true; prev = s.vertpos; k++ }
   }
   return false
 }

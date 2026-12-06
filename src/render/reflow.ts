@@ -464,6 +464,12 @@ function reflowPara(
   // 글 있는 문단에서 개체가 글 시작보다 아래에 놓이면(vertOffset) 글을 밀지 않고 띠가 된다 — 띠와 겹치는 줄부터 띠 아래로
   // (한컴 저장본: vertOffset 6770 표 위 두 줄은 문단 위치 그대로 25805·27885)
   let band: [number, number] | undefined
+  // 글 없이 글자처럼 취급한 개체만 든 문단(인라인 표 줄)에서 그 줄 높이 안에 겹쳐 놓인 개체는 띠가 되지 않는다 — 줄은 제자리, 개체가 문단 바닥을 민다
+  // (같은 판 한컴 PDF: 쪽 바닥 인라인 머리띠 표 4274 줄 62840 에 오프셋 2076 으로 겹쳐 둔 로고 그림 — 띠로 보면 줄이 5683 아래로 밀려 빈 쪽이 하나 생겼다.
+  // 인라인 줄 아래에서 시작하는 개체(인라인 제목 표 2831 아래 오프셋 3977 의 큰 표)는 종전대로 띠 — 한컴 저장본 줄이 그렇다)
+  const inlineH = Math.max(0, ...m.objs.filter(o => o.inline).map(o => effHOf(o)))
+  const inlineOnly = bodyFlow && floatBelow > 0 && firstFloatVo > 0 && firstFloatVo < inlineH && !spacesText && !m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") && m.objs.some(o => o.inline)
+  if (inlineOnly && areaTop + firstFloatVo > startV) { objBottom = Math.max(objBottom, areaTop + floatBelow); floatFloor = objBottom; floatBelow = 0 }
   if (floatBelow > 0 && hasText && areaTop + firstFloatVo > startV) {
     band = [areaTop + firstFloatVo, areaTop + floatBelow]; floatBelow = 0
     // 띠는 뒤 문단에도 영역으로 남는다 — 띠 위에서 끝나는 뒤 문단은 제자리, 띠에 닿는 문단부터 띠 아래로

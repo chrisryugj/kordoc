@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, cellColumns, cellContentExtent, measureTableHeight, measureTableRowHeights, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 
@@ -49,10 +49,12 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
   for (const p of c.sub ? elements(c.sub) : []) if (ln(p) === "p") {
     const lsa = findChildByLocalName(p, "linesegarray")
     let first = true, pTop = 0
+    // 칸 첫 문단이 아닌 단 정의 문단은 줄을 0 부터 다시 센다 — 되돌아가도 같은 쪽 앞 줄 아래(para-model startsColumnZone)
+    const zone = out.length > 0 && startsColumnZone(p)
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos")
       // 앞 줄이 그 자리에서 끝났으면(간격 음수로 겹친 빈 문단) 같은 vertpos 라도 쪽 나눔이 아니다
-      if ((v < prevV || (v === prevV && hz <= prevH && prevSavedEnd > v)) && !cols) { shift = prevEnd - v; part++ }
+      if ((v < prevV || (v === prevV && hz <= prevH && prevSavedEnd > v)) && !cols) { shift = prevEnd - v; if (!(zone && first)) part++ }
       // 앞 문단의 쪽을 넘는 떠 있는 표 바닥보다 위에 저장된 다음 문단 첫 줄은 그 표가 끝나는 쪽의 줄이다 — 되돌아가지 않아도 쪽 나눔
       // (같은 판 한컴 PDF: 별표 틀 칸 안 75·67·40행 표 뒤 문단 32865·63726·72077 이 각 표가 끝나는 쪽 — 같은 쪽으로 보면 6쪽이 겹쳤다)
       else if (!nestedCell && bodyH !== undefined && floatBottom > bodyH && first && !cols && v >= prevV && v < floatBottom - 1000) { shift = prevEnd - v; part++ }
@@ -245,7 +247,17 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 한컴이 이 행을 이미 쪽에서 갈라 저장했으면(칸 줄 vertpos 되돌아감) 그 자리 그대로 가른다
     const boxes = splittable ? new Map(rowCells.map(c => [c.el, cellLineBoxes(c, BODY_H)] as const)) : undefined
     const hParts = boxes ? Math.max(0, ...[...boxes.values()].flatMap(bs => bs.map(b => b.part))) : 0
-    if (boxes && hParts > 0) {
+    // 갈라 저장한 행이라도 행 글 전체가 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다 — 행을 가르지 않는다
+    // (같은 판 한컴 PDF: 두 줄 칸을 첫 줄 뒤에서 갈라 저장했는데 쪽 바닥까지 165pt 가 남아 인쇄는 그 쪽에 두 줄과 뒤 두 행까지)
+    // 글만 든 칸만 본다: 칸 안 표·그림은 줄 바닥에 높이가 잡히지 않는다(별표 틀 칸 안 13행 표가 다음 쪽으로 간 것을 "다 든다"고 봤다).
+    // 표 첫 쪽은 표 sz 에 한컴 첫 쪽 몫이 적혀 저장 갈림을 믿는다 — 이어진 쪽(page > 0)에서만 다시 본다
+    const staleParts = !!boxes && hParts > 0 && page > 0 && rowCells.every(c => {
+      const bs = boxes.get(c.el) ?? []
+      if (!bs.length) return true
+      if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(c.sub!, t))) return false
+      return y + c.marginT + Math.max(...bs.map(q => q.bottom)) + c.marginB + outB <= pageBottom
+    })
+    if (boxes && hParts > 0 && !staleParts) {
       // 첫 조각의 첫 줄도 이 쪽 남은 자리에 안 들면 행째 다음 쪽에서 가른다 — 칸 줄 나눔과 같은 판정(위 여백 + 줄 바닥 ≤ 남은 높이 − 아래 여백)
       // (같은 판이 저장·인쇄한 한컴 PDF: 쪽 바닥 858 남은 자리의 갈라 저장한 행은 다음 쪽 맨 위부터 저장 줄 0~73600)
       if (!first && rowCells.some(c => { const b = (boxes.get(c.el) ?? []).find(x => x.part === 0); return !!b && c.marginT + b.bottom - b.origin > pageBottom - y - c.marginB })) { page++; y = contTop; first = true }

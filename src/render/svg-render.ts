@@ -33,7 +33,7 @@ import { latexToPlain } from "./equation-text.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox, type RenderRegion, type RenderScene } from "./scene.js"
 import { formatHeadNumber, nextParaNumber, type NumberCounters } from "./para-number.js"
-import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, captionOf, captionExtra, cellColumns } from "./para-model.js"
+import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, planTableRows, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
@@ -121,6 +121,16 @@ function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slack: numb
     }
     return best
   }
+}
+
+/** 칸 최상위 문단 줄 vertpos 가 앞 줄보다 작거나 같은 곳이 있나 (같은 vertpos 도 — cellLineBoxes 의 쪽 나눔 판정 앞 거르기) */
+function vertposResets(sub: Element): boolean {
+  let prev = Number.NEGATIVE_INFINITY
+  for (const p of elements(sub)) if (ln(p) === "p") {
+    const lsa = findChildByLocalName(p, "linesegarray")
+    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); if (v <= prev) return true; prev = v }
+  }
+  return false
 }
 
 function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): void {
@@ -293,11 +303,20 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
         }
       }
     }
+    // 한 조각으로 그리는 칸의 되돌아간 줄은 앞 줄 아래 연속 자리로 잠시 옮겨 그린다(cellLineBoxes 의 top) — 단 정의 문단에서 0 부터 다시 센 줄,
+    // 이 쪽에 다 들어 따르지 않은 저장 갈림(같은 판 한컴 PDF: 두 줄 칸의 둘째 줄이 첫 줄 아래 — 저장 vertpos 0 그대로면 첫 줄에 겹쳤다)
+    const zoneMoved: Array<[Element, string | null]> = []
+    if (!cols) {
+      const zone = elements(c.sub).some((q, k) => k > 0 && ln(q) === "p" && startsColumnZone(q))
+      const bs = zone || vertposResets(c.sub) ? cellLineBoxes(c, ctx.geom.BODY_H) : []
+      if (zone || bs.some(b => b.part > 0)) for (const b of bs) if (b.top !== num(b.seg, "vertpos")) { zoneMoved.push([b.seg, b.seg.getAttribute("vertpos")]); b.seg.setAttribute("vertpos", String(b.top)) }
+    }
     for (const p of elements(c.sub)) {
       if (ln(p) !== "p") continue
       drawPara(p, g.x + c.marginL, g.y + c.marginT + yoff, g.w - c.marginL - c.marginR, ctx, depth + 1)
     }
     for (const [sg, hp] of moved) sg.setAttribute("horzpos", hp ?? "0")
+    for (const [sg, v] of zoneMoved) sg.setAttribute("vertpos", v ?? "0")
     if (overWide) { ctx.page = g.page; emit(ctx, "</g>") }
   }
   for (const g of geom) {

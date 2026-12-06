@@ -256,6 +256,10 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     if (carry > 0 && cutV > carryFrom) { nb -= carry; const m = carries?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, carry); carries?.set(c.sub, m) }
     cuts.push([c.el, base + lines[k][0], nb])
     rem = Math.max(rem, end + base - nb + c.marginT + c.marginB)
+    // 넘어가는 줄에 앵커한 위아래 배치 개체(칸 안 표 등)는 다음 쪽 조각 바닥까지 선다 — 그리기(planTableRows 마지막 조각)와 같다
+    // (한컴 저장본: 둘째 줄 묶음에 앵커한 6행 표 바닥 24516 이 다음 쪽 11344 + 칸 여백, 줄 바닥만 세면 표 뒤 문단이 1861 위로 올라와 빈 쪽이 생겼다)
+    // 다음 쪽에도 다 들지 않는 개체는 그 쪽에서 다시 가른다(개체째 몫으로 세지 않는다 — 칸 하나가 쪽 여럿인 표)
+    for (const f of subFloatBottoms(c.sub)) if (f.v0 >= cutV && f.v0 >= off && f.bottom - nb + c.marginT + c.marginB <= contH) rem = Math.max(rem, f.bottom - nb + c.marginT + c.marginB)
     // 가운데·아래 정렬 칸(과 칸 높이 고정 표의 모든 칸)은 글이 덜 차도 저장 높이만큼 선다 — 처음 가르는 칸은 저장 높이에서 이 쪽 조각(piece)을 뺀 만큼이 다음 쪽 몫
     // (한컴 저장본: 가운데 정렬 83,780 칸이 첫 쪽 55,937 + 다음 쪽 27,843 — 남은 글만 세면 24,176 이라 뒤 문단이 3,667 위로 올라왔다)
     if (off === 0 && (fixedRows || /^(CENTER|BOTTOM)$/.test(c.sub.getAttribute("vertAlign") ?? ""))) rem = Math.max(rem, c.h - piece)
