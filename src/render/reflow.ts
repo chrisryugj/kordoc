@@ -170,7 +170,8 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true): { 
 }
 
 /** 어울림(SQUARE·TIGHT·THROUGH) 개체가 글 흐름에서 차지하는 영역 — 그 흐름(본문·칸) 좌표 */
-interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean }
+/** paper: 용지 기준 개체의 띠 — 자리가 용지에 고정이라 앵커 줄을 따라 내려가지 않는다 */
+interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean; paper?: boolean }
 
 /** 줄 pitch(다음 줄 vertpos 증분, HWPUNIT) — lineSpacing type별 */
 function pitchFor(height: number, geom: RenderParaGeom): number {
@@ -403,7 +404,7 @@ function reflowPara(
       const xs = hAlign === "RIGHT" ? x0 - omRx : hAlign === "CENTER" ? x0 : x0 + omLx
       // 세로도 가로처럼 개체 자리 = 오프셋 + 바깥 위 — 영역 아래 = 오프셋 + 바깥 위 + 높이 + 바깥 아래
       // (한컴 저장본: 용지 위 5668(= 본문 위) 그림 26440, 바깥 852 — 27360 줄까지 좁고 28800 줄부터 온 폭)
-      zones.push({ top, bottom: top + outT + effHOf(o) + outB, left: paperBand ? -1e9 : xs - omLx, right: paperBand ? 1e9 : xs + o.width + omRx, flow: o.el.getAttribute("textFlow") ?? "BOTH_SIDES", anchor: o.index })
+      zones.push({ top, bottom: top + outT + effHOf(o) + outB, left: paperBand ? -1e9 : xs - omLx, right: paperBand ? 1e9 : xs + o.width + omRx, flow: o.el.getAttribute("textFlow") ?? "BOTH_SIDES", anchor: o.index, paper: true })
       continue
     }
     if (vertRel === "PAGE" || vertRel === "PAPER") continue
@@ -542,7 +543,9 @@ function reflowPara(
     lineBox.length = 0
     for (const z of own) {
       const k = realIdx.indexOf(z.anchor!)
-      if (k < 0) continue
+      // 용지 기준 개체는 앵커 줄과 무관하게 용지 자리 — 본문 위로 삐져나온 띠를 줄 위로 끌어내리지 않는다
+      // (한컴 저장본: 용지 위 10885 머리 표(본문 위 −5130, 높이 11058 + 바깥 아래 1132) 아래 첫 줄 7060 — 끌어내리면 12190, 시험지 네 개 쪽 수 두 배)
+      if (k < 0 || z.paper) continue
       let li = 0
       for (let j = 1; j < pre.starts.length; j++) if (pre.starts[j] <= k) li = j
       const h = z.bottom - z.top, lineTop = textStartV + li * pitch
