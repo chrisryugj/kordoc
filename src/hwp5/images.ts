@@ -64,7 +64,7 @@ const MAX_BLOCK_DEPTH = 200
 
 /** 블록 트리(셀 내부 blocks 포함)에서 image 블록 수집.
  *  hwpx 쪽과 안전장치 합집합: depth 가드 + children 순회 (둘 다 수행) */
-function collectImageBlocks(blocks: IRBlock[], out: IRBlock[], depth = 0): void {
+export function collectImageBlocks(blocks: IRBlock[], out: IRBlock[], depth = 0): void {
   if (depth > MAX_BLOCK_DEPTH) return
   for (const b of blocks) {
     if (b.type === "image") out.push(b)

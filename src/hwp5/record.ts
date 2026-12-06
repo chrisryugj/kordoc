@@ -391,7 +391,8 @@ export type InlineControlResolver = (ctrlId: string) => string | null | undefine
  * - ctrlId: u32 정규화 ID — 파일의 LE DWORD를 그대로 읽은 값 ("tbl " → 0x74626c20)
  * 인라인 컨트롤(4-9, 19-20 — CTRL_HEADER 없음)은 ctrlIdx = -1로 호출된다.
  */
-export type IndexedControlResolver = (ctrlIdx: number, ctrlId: number) => string | null | undefined
+/** deleted — 컨트롤 문자가 변경 추적으로 지운 구간(deletedAt)에 있는가 */
+export type IndexedControlResolver = (ctrlIdx: number, ctrlId: number, deleted?: boolean) => string | null | undefined
 
 /** FIELD_BEGIN(0x03)/FIELD_END(0x04) 스택 페어링으로 복원한 필드 anchor 범위 */
 export interface HwpFieldRange {
@@ -506,10 +507,11 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
   // 필드 범위는 state.text 기준 인덱스로 기록
   const base = state.text.length
 
-  const resolveAt = (byteOffset: number, extended: boolean): void => {
+  // charPos — 컨트롤 문자의 문단 WCHAR 위치 (지움 구간 판정용)
+  const resolveAt = (byteOffset: number, extended: boolean, charPos: number): void => {
     const ctrlId = data.readUInt32LE(byteOffset)
     const idx = extended ? state.ctrlIdx : -1
-    const replacement = resolveControl?.(idx, ctrlId)
+    const replacement = resolveControl?.(idx, ctrlId, state.deletedAt?.(wbase + charPos) ?? false)
     if (replacement) result += replacement
     if (extended) state.ctrlIdx++
   }
@@ -543,7 +545,7 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
       case CHAR_SECTION_BREAK: { // 강제 줄 나눔(char 2바이트). 단, 뒤에 0x000b 수식 래퍼가 오는 경우만 확장 처리
         // 일부 HWP5 문서는 수식 placeholder를 0x000a + 0x000b + ctrlId + payload + 0x000b로 저장한다.
         if (i + 16 <= data.length && data.readUInt16LE(i) === 0x000b) {
-          resolveAt(i + 2, true)
+          resolveAt(i + 2, true, (i - 2) / 2)
           i += 16
           break
         }
@@ -585,7 +587,7 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
                 state.fieldRanges.push({ start: open.start, end: base + result.length, ctrlIdx: open.ctrlIdx })
               }
             }
-            resolveAt(i, isExtended)
+            resolveAt(i, isExtended, (i - 2) / 2)
             i += 14
           }
         } else if (ch >= 0x0020) {
