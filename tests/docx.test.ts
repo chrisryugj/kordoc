@@ -108,7 +108,7 @@ describe("DOCX 파서", () => {
     assert.ok(result.outline && result.outline.length >= 2)
   })
 
-  it("문단에 직접 건 개요 수준(outlineLvl)이 스타일보다 앞선다 — 직접 수준은 제목, 본문 수준(9)은 제목 스타일이어도 본문", async () => {
+  it("문단에 직접 건 개요 수준(outlineLvl): 스타일 수준이 없는 문단은 제목, 본문 수준(9)은 제목 스타일이어도 본문", async () => {
     const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:styleId="Heading1">
@@ -131,6 +131,23 @@ describe("DOCX 파서", () => {
     assert.ok(result.markdown.includes("## 가. 현황"), result.markdown)
     assert.ok(!result.markdown.includes("# 제목 모양 본문"), result.markdown)
     assert.deepEqual(result.outline?.map(o => o.text), ["1. 추진 배경", "가. 현황"])
+  })
+
+  it("스타일이 제목 수준을 주는 문단은 직접 개요 수준 0 이 걸려도 스타일 수준을 지킨다 (위계 보존)", async () => {
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="A1"><w:name w:val="annex 1"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>
+  <w:style w:type="paragraph" w:styleId="A11"><w:name w:val="annex 1.1"/><w:pPr><w:outlineLvl w:val="2"/></w:pPr></w:style>
+</w:styles>`
+    const buffer = await createDocx(`
+      <w:p><w:pPr><w:pStyle w:val="A1"/><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>A.5 약정적 정의</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="A11"/><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>A.5.1 약정적 정의 사용</w:t></w:r></w:p>
+    `, { styles })
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("## A.5 약정적 정의"), result.markdown)
+    assert.ok(result.markdown.includes("### A.5.1 약정적 정의 사용"), result.markdown)
   })
 
   it("변경 추적 이동의 새 자리(w:moveTo)와 사용자 XML(w:customXml) 안의 글을 낸다 — 옛 자리(w:moveFrom)는 내지 않는다", async () => {

@@ -584,8 +584,11 @@ function parseParagraph(
   const label = numDef ? counterOf(numbering).next(numId, ilvl, numDef) : undefined
   if (!text) return null
 
-  // Heading 판별 — 번호 매긴 제목은 번호째("5.1 개요"). 문단에 직접 건 개요 수준이 스타일의 것보다 앞선다
-  const outlineLevel = directOutline ?? style?.outlineLevel
+  // Heading 판별 — 번호 매긴 제목은 번호째("5.1 개요"). 문단에 직접 건 개요 수준은 스타일이 제목 수준을 주지 않는 문단을 제목으로 올리거나
+  // 본문 수준(9)으로 내릴 때만 쓴다. 스타일이 수준을 주는 문단에 직접 수준 0 을 일괄로 건 서식(KS 표준안 부속서 A.1·A.5.1·조항 6.4.3.1)에서
+  // 직접 수준을 따르면 스타일 위계가 모두 1수준으로 무너진다
+  const styleOutline = style?.outlineLevel !== undefined && style.outlineLevel >= 0 && style.outlineLevel <= 5 ? style.outlineLevel : undefined
+  const outlineLevel = directOutline === 9 ? 9 : styleOutline ?? directOutline ?? style?.outlineLevel
   if (outlineLevel !== undefined && outlineLevel >= 0 && outlineLevel <= 5) {
     return {
       type: "heading",
