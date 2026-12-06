@@ -268,7 +268,15 @@ function paragraphXml(records: HwpRecord[], i: number, j: number, level: number,
       case CTRL_TBL: return tableXml(records, c, level, ctx, depth)
       case CTRL_GSO: return gsoXml(records, c, level, ctx, depth)
       case CTRL_SECD: return secPrXml(records, c)
-      case CTRL_COLD: { const a = records[c.idx].data.length >= 8 ? records[c.idx].data.readUInt32LE(4) : 0; return `<hp:colPr colCount="${Math.max(1, (a >>> 2) & 0xff)}"/>` }
+      case CTRL_COLD: {
+        // 단 정의(HWP 5.0 공개 문서 표 141): ctrl id 뒤 속성 UINT16(bit0-1 종류·bit2-9 단 수·bit12 너비 같음), 단 사이 간격 HWPUNIT16.
+        // 간격을 빼면 렌더가 단 폭을 본문 반으로 잡아 오른쪽 단 줄을 새 쪽으로 셌다(2단 시험지 20쪽이 10쪽)
+        const d = records[c.idx].data
+        const attr = d.length >= 6 ? d.readUInt16LE(4) : 0, gap = d.length >= 8 ? d.readUInt16LE(6) : 0
+        const type = ["NEWSPAPER", "BALANCED_NEWSPAPER", "PARALLEL"][attr & 3] ?? "NEWSPAPER"
+        // HWPX 처럼 ctrl 안에 둔다 (쪽 나눔·글자 자리 세기가 ctrl 안의 colPr 를 본다)
+        return `<hp:ctrl><hp:colPr type="${type}" colCount="${Math.max(1, (attr >>> 2) & 0xff)}" sameSz="${attr & 0x1000 ? 1 : 0}" sameGap="${gap}"/></hp:ctrl>`
+      }
       case CTRL_EQED: { const oc = objCommon(records[c.idx].data); return `<hp:equation textWrap="${oc.wrap}">${oc.posXml}</hp:equation>` }
       default: return "<hp:ctrl/>"
     }

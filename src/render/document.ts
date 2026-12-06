@@ -13,6 +13,12 @@ import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { renderHwpxPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
+import { hwpToHwpx } from "../hwp5/to-hwpx/index.js"
+import { openHwp5Container, readHwp5SectionRecords, readHwp5SectionStreams } from "../hwp5/parser.js"
+import { isHwp5TableCtrl } from "../hwp5/table-ids.js"
+import { TAG_SHAPE_COMPONENT_PICTURE } from "../hwp5/record.js"
+import JSZip from "jszip"
+import type { HwpxPagesResult } from "./svg-render.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
 import type { RenderScene, RenderSourceFormat } from "./scene.js"
 import { renderSceneToHtml } from "./html.js"
@@ -97,6 +103,48 @@ async function sourceFormatOf(buffer: ArrayBuffer): Promise<RenderSourceFormat> 
   throw new KordocError(`렌더 미지원 형식(${format}) — 레이아웃 렌더는 HWPX·HWP 만 지원합니다`)
 }
 
+type PageSelect = (pageCount: number) => Set<number>
+
+/**
+ * HWP5 는 HWPX 로 바꿔(hwpToHwpx) HWPX 조판으로 그린다 — 레코드 어댑터(renderHwp5Pages)보다 한컴 PDF 쪽 수에 가깝다
+ * (한컴 PDF 짝 HWP 1,172개: HWPX 로 1,158 · 어댑터 1,145. 2단 시험지 5개는 어댑터가 오른쪽 단을 새 쪽으로 못 세 절반 쪽이었다).
+ * 바꾸지 못하는 문서(손상·변환 미지원)는 어댑터로 그린다. 장면 형식은 "hwp" 그대로
+ */
+async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderHwp5Pages>[1], select?: PageSelect): Promise<HwpxPagesResult> {
+  let hwpx: Uint8Array | null = null
+  try { hwpx = await hwpxLikeAdapter(buffer, options?.password) } catch { hwpx = null }
+  if (hwpx) {
+    try {
+      const r = await renderHwpxPages(hwpx, { ...options, password: undefined }, select)
+      r.scene.format = "hwp"
+      return r
+    } catch (err) {
+      // 고른 쪽이 없다는 오류는 어댑터로도 같다 — 그대로
+      if (err instanceof KordocError && /선택한 페이지가 없습니다/.test(err.message)) throw err
+    }
+  }
+  return renderHwp5Pages(buffer, options, select)
+}
+
+/**
+ * HWP → HWPX 사본. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
+ * 표 id 는 어댑터·파서와 같은 `t{문서 순번}` 으로 바꾼다 — 표 영역 sourceId 로 파서 IRTable 과 맞추는 쪽(extractTables)이 그대로 돈다
+ */
+async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<Uint8Array | null> {
+  const c = openHwp5Container(Buffer.from(new Uint8Array(buffer)), password ? { password } : undefined)
+  const secs = readHwp5SectionRecords(c, readHwp5SectionStreams(c), [])
+  let tables = 0, pics = 0
+  for (const recs of secs) for (const r of recs ?? []) { if (isHwp5TableCtrl(r)) tables++; else if (r.tagId === TAG_SHAPE_COMPONENT_PICTURE) pics++ }
+  const zip = await JSZip.loadAsync(await hwpToHwpx(new Uint8Array(buffer), password ? { password } : undefined))
+  const names = Object.keys(zip.files).filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
+  const xmls = await Promise.all(names.map(n => zip.file(n)!.async("string")))
+  const count = (re: RegExp) => xmls.reduce((n, x) => n + (x.match(re)?.length ?? 0), 0)
+  if (count(/<hp:tbl\b/g) !== tables || count(/<hp:pic\b/g) < pics) return null
+  let k = 0
+  names.forEach((n, i) => zip.file(n, xmls[i].replace(/<hp:tbl\b([^>]*)>/g, (_m, a: string) => `<hp:tbl${a.replace(/\sid="[^"]*"/, "")} id="t${++k}">`)))
+  return new Uint8Array(await zip.generateAsync({ type: "uint8array" }))
+}
+
 /**
  * 문서 → RenderScene + 선택 페이지 SVG. 페이지 선택은 조립 단계에서 걸러 비선택 페이지의 SVG 문자열을 만들지 않는다.
  * 선택 결과가 비면(범위 밖) KordocError.
@@ -113,9 +161,29 @@ export async function renderDocumentToScene(input: RenderInput, options: SceneRe
     : undefined
   const renderOptions = { reflow: options.reflow ?? true, reflowMode: options.reflowMode, highlights: options.highlights, maxImageBytes: options.maxImageBytes }
   const { scene, pageSvgs } = source === "hwp"
-    ? renderHwp5Pages(buffer, { ...renderOptions, password: options.password }, select)
+    ? await renderHwp(buffer, { ...renderOptions, password: options.password }, select)
     : await renderHwpxPages(buffer, { ...renderOptions, password: options.password }, select)
   return { scene, pageSvgs }
+}
+
+/** 한 번 조판한 문서 — 쪽 SVG 는 부를 때 조립한다(미리보기처럼 쪽을 차례로 넘기는 쓰임) */
+export interface LaidOutDocument {
+  scene: RenderScene
+  /** 1-based 쪽의 standalone SVG. 없는 쪽은 undefined */
+  pageSvg(page: number): string | undefined
+}
+
+/**
+ * 문서를 한 번 조판해 두고 쪽 SVG 를 그때그때 꺼낸다. renderDocumentToScene 은 부를 때마다 문서 전체를 다시 조판하므로
+ * 쪽을 몇 장씩 나눠 그리는 미리보기는 이것을 들고 있는다(쪽 버퍼·그림 심볼은 이미 메모리에 있어 조립만 한다).
+ */
+export async function layoutDocument(input: RenderInput, options: Omit<SceneRenderOptions, "pages"> = {}): Promise<LaidOutDocument> {
+  const buffer = await loadBuffer(input)
+  const source = await sourceFormatOf(buffer)
+  const renderOptions = { reflow: options.reflow ?? true, reflowMode: options.reflowMode, highlights: options.highlights, maxImageBytes: options.maxImageBytes, password: options.password }
+  const none = () => new Set<number>()
+  const r = source === "hwp" ? await renderHwp(buffer, renderOptions, none) : await renderHwpxPages(buffer, renderOptions, none)
+  return { scene: r.scene, pageSvg: r.pageSvg }
 }
 
 /** 통합 렌더 — 포맷별 자산. 래스터·PDF 는 선택 페이지만 처리한다 */

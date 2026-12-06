@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 렌더 `layoutDocument(input, options)`: 문서를 한 번 조판해 두고 쪽 SVG 를 그때그때 꺼낸다. 미리보기처럼 쪽을 몇 장씩 나눠 그릴 때 `renderDocumentToScene` 은 부를 때마다 문서 전체를 다시 조판했다. `renderHwpxPages`·`renderHwp5Pages` 결과에도 `pageSvg(page)`(열거하지 않는 속성이라 결과를 통째로 견주는 쪽은 그대로)
+
+### Fixed
+
+- HWP 5.x 렌더를 HWPX 로 바꿔(`hwpToHwpx`) HWPX 조판으로 그린다. 표·그림 수가 레코드와 다르면(변환이 빠뜨린 개체) 예전 레코드 어댑터로. 표 영역 sourceId 는 파서와 같은 `t{순번}` 그대로. 한컴 PDF 짝 HWP 1,172문서 쪽 수 일치 1,145 → 1,158(2단 시험지 5개는 어댑터가 오른쪽 단을 새 쪽으로 세지 못해 절반 쪽이었다)
+- HWP 5.x 레코드 어댑터의 단 정의: 단 사이 간격·종류·너비 같음을 읽고 HWPX 처럼 ctrl 안에 둔다
+- 조판(reflow): 최소(AT_LEAST) 줄 간격 문단의 개체 줄은 개체까지 든 줄 높이로 간격을 잰다(줄이 최소보다 높으면 간격 0). 글자 높이로 재서 855·555 가 더해져 쪽 바닥에 22 남은 표가 다음 쪽으로 갔다
+- 조판: 쪽 나누기·첫 줄 넘침으로 새 쪽 맨 위에 옮긴 문단도 그 쪽 바닥을 넘는 줄부터 다시 쪽을 나눈다(쪽 크기 그림 둘이 든 쪽 나누기 문단의 둘째 그림이 쪽 밖에 그려졌다)
+- 조판: 겹침 허용(allowOverlap) 위아래 배치 개체는 쌓지 않고 제자리에 겹친다(같은 자리에 둔 글상자 둘을 두 번 더해 줄을 7472 아래로 밀었다)
+- 한컴 PDF 짝 2,591문서(korea-kr·korea-kr-pairs·pairs·rhwp·licbyl) 쪽 수 일치: 저장 줄 그대로 2,559 → 2,571, 줄 정보를 지우고 다시 짠 조판 2,547 → 2,551. 한컴 저장 줄 38만 줄과 다시 짠 줄의 일치는 문서 6개가 좋아지고 나빠진 문서 0
+
 ## [4.25.42] - 2026-12-06
 
 ### Added

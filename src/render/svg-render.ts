@@ -1188,6 +1188,8 @@ export interface HwpxPagesResult {
   scene: RenderScene
   /** 페이지 번호(1-based) → standalone SVG. 선택된 페이지만 조립 */
   pageSvgs: Map<number, string>
+  /** 아무 쪽(1-based)이나 그때 조립한다 — 조판을 다시 하지 않는다. 없는 쪽은 undefined */
+  pageSvg: (page: number) => string | undefined
 }
 
 /**
@@ -1202,28 +1204,36 @@ export function assemblePageSvgs(
 ): HwpxPagesResult {
   const pages: RenderScene["pages"] = []
   const pageSvgs = new Map<number, string>()
+  const located: Array<{ rs: RenderedSection; buf: string[] }> = []
   const pageCount = r.sections.reduce((n, rs) => n + rs.pages.length, 0)
   const chosen = typeof select === "function" ? select(pageCount) : select
+  const build = (rs: RenderedSection, buf: string[], pageNo: number) => {
+    const body = buf.join("\n")
+    const used = new Set<string>()
+    for (const m of body.matchAll(/href="#(bin\d+)"/g)) used.add(m[1])
+    const defs = r.defs.filter(d => { const m = /<symbol id="(bin\d+)"/.exec(d); return m ? used.has(m[1]) : true })
+    const clipId = `pgclip${pageNo}`
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +
+      `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${defs.join("")}</defs>\n` +
+      `<rect width="${pt(rs.PW)}" height="${pt(rs.pageH)}" fill="white"/>\n` +
+      `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`
+  }
   let pageNo = 0
   for (const rs of r.sections) {
     for (const buf of rs.pages) {
       pageNo++
+      located.push({ rs, buf })
       pages.push({ page: pageNo, width: ptNum(rs.PW), height: ptNum(rs.pageH) })
       if (chosen && !chosen.has(pageNo)) continue
-      const body = buf.join("\n")
-      const used = new Set<string>()
-      for (const m of body.matchAll(/href="#(bin\d+)"/g)) used.add(m[1])
-      const defs = r.defs.filter(d => { const m = /<symbol id="(bin\d+)"/.exec(d); return m ? used.has(m[1]) : true })
-      const clipId = `pgclip${pageNo}`
-      pageSvgs.set(pageNo,
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +
-        `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${defs.join("")}</defs>\n` +
-        `<rect width="${pt(rs.PW)}" height="${pt(rs.pageH)}" fill="white"/>\n` +
-        `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`)
+      pageSvgs.set(pageNo, build(rs, buf, pageNo))
     }
   }
+  const pageSvg = (n: number) => { const at = Number.isInteger(n) ? located[n - 1] : undefined; return at ? build(at.rs, at.buf, n) : undefined }
   const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats: { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes } }
-  return { scene, pageSvgs }
+  // 함수는 열거하지 않는다 — 결과를 통째로 견주거나(deepEqual) JSON 으로 내보내는 쪽이 그대로 돈다
+  const out = { scene, pageSvgs } as HwpxPagesResult
+  Object.defineProperty(out, "pageSvg", { value: pageSvg, enumerable: false })
+  return out
 }
 
 /** HWPX → 페이지별 독립 SVG (#75 Task 3). HWP5 는 hwp5-scene 의 renderHwp5Pages 가 같은 조립 단계를 쓴다 */

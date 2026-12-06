@@ -363,7 +363,7 @@ function reflowPara(
   let floatBelow = 0 // 텍스트 시작을 아래로 미는 float 개체 바닥 (문단 로컬)
   let firstFloatVo = 0 // 첫 위아래 배치 개체의 vertOffset — 글 시작보다 아래면 개체는 글 사이에 끼는 띠가 된다
   /** 앵커 글자가 첫 줄 뒤에 있는 위아래 배치 개체(앵커 칸 위치·높이) — 그 앵커 줄 앞에 낀다 */
-  const lineFloats: Array<{ index: number; h: number }> = []
+  const lineFloats: Array<{ index: number; h: number; overlap: boolean }> = []
   let objBottom = startV
   // 글자처럼 취급하는 글상자는 안 글이 sz 보다 길면 그 글 높이만큼 자란다(한컴 저장본: sz 1249 인 조건 상자 줄 높이 = 안 글 바닥 7629 + 안 여백 425×2)
   // 표 sz 가 칸 저장 높이로 쌓은 행 합보다 크게 남았으면(칸 내용을 지운 편집본) 한컴은 행 합으로 다시 짠다(같은 판 PDF: 칸 282 세 칸 표의 sz 11565 가 한 줄 높이)
@@ -427,9 +427,11 @@ function reflowPara(
       if (bodyFlow) {
         // 앵커 글자가 첫 줄 뒤에 있으면 개체는 그 앵커 줄 위에 끼고, 그 줄부터 개체 아래로(한컴 저장본: 연락처 문단 인라인 표 줄 56218,
         // 떠 있는 표 3764 + 566 뒤 둘째 줄 64776) — 줄을 나눈 뒤 정한다
-        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effH + outB }); continue }
+        // 겹침 허용(allowOverlap) 개체는 쌓이지 않고 제자리에 겹친다 — 띠는 가장 아래 개체 바닥까지(한컴 저장본: 같은 자리에 둔 글상자 3736 둘 → 줄이 3736 아래, 7472 아님)
+        const overlap = pos?.getAttribute("allowOverlap") === "1"
+        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effH + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
-        floatBelow = Math.max(floatBelow, voSigned) + outT + effH + outB
+        floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
       } else if (spacesOnly) cellTextBelow = Math.max(cellTextBelow, voSigned + outT + effH + outB)
       else cellFloatBottom = Math.max(cellFloatBottom, voSigned + outT + effH + outB)
       continue
@@ -674,11 +676,18 @@ function reflowPara(
     // 줄간격 100% 미만이면 음수 — 다음 줄·문단이 그만큼 겹쳐 올라온다. '줄 간격에 영향' 개체 줄은 개체까지 든 줄 높이로
     // (한컴 저장본: 140% 문단의 표 줄 60333 → spacing 24132, 그 표 아닌 개체 줄은 글자 높이 1300 → 520)
     // 고정 줄 간격은 개체 줄도 그 간격만 나아간다(한컴 저장본: 고정 1800 문단의 표 줄 20500 → spacing −18700)
-    const spBase = lineObjLs[li] || geom.lineSpacingType === "FIXED" ? lineH : textH
+    // 최소 줄 간격도 개체까지 든 줄 높이로 잰다 — 줄이 이미 최소보다 높으면 간격 0(한컴 저장본: 최소 1805 문단의 글상자 줄 6700 → spacing 0,
+    // 최소 1505 문단의 표 줄 8636 → 0. 글자 높이 950 으로 재면 855·555 가 더해져 쪽 바닥에 22 남은 표가 다음 쪽으로 갔다)
+    const spBase = lineObjLs[li] || geom.lineSpacingType === "FIXED" || geom.lineSpacingType === "AT_LEAST" ? lineH : textH
     const spacing = pitchFor(spBase, geom) - spBase
     if (band && v < band[1] && v + lineH > band[0]) v = band[1]
     // 이 줄에 앵커된(첫 줄이 아니면) 위아래 배치 개체는 줄 위에 끼고 줄은 그 아래 — 첫 줄 앵커는 종전대로 문단 위를 차지
-    for (const lf of lineFloats) if (lineOf(lf.index) === li) { if (li > 0) v += lf.h; else { firstAcc += lf.h; v = Math.max(v, areaTop + firstAcc) } }
+    let lineOverlap = 0
+    for (const lf of lineFloats) if (lineOf(lf.index) === li) {
+      if (lf.overlap) { lineOverlap = Math.max(lineOverlap, lf.h); continue }
+      if (li > 0) v += lf.h; else { firstAcc += lf.h; v = Math.max(v, areaTop + firstAcc) }
+    }
+    if (lineOverlap > 0) { if (li > 0) v += lineOverlap; else { firstAcc = Math.max(firstAcc, lineOverlap); v = Math.max(v, areaTop + firstAcc) } }
     const vertpos = v
     // 다음 줄 첫 글자가 큰 run의 시작이면 앞줄 점유 상자에도 든다. 글높이·기준선·줄 전진은 자체 높이를 유지한다.
     const nextStart = textposOf[li + 1], nextChar = m.chars[nextStart]
@@ -1033,15 +1042,25 @@ function reflowBlockFlow(
     }
     // 외톨이줄 보호로 첫 줄만 남거나, 문단 보호(keepLines)면 쪽에 걸치지 않고 문단째 넘긴다
     const orphan = (cut === 1 && !!g?.widowOrphan) || (cut > 0 && !!g?.keepLines)
-    if (cut > 0 && !orphan) {
-      for (let i = cut; i < lines.length; i++) {
-        const seg = lines[i]
-        let vp = num(seg, "vertpos") + off
+    /** cut 번째 줄부터 다음 쪽 맨 위로 — 그 뒤에도 쪽 바닥을 넘는 줄마다 또 다음 쪽. 뒤 줄들이 옮겨 간 양(음수)을 돌려준다 */
+    const splitFrom = (segs: Element[], cut: number): number => {
+      let o = 0
+      for (let i = cut; i < segs.length; i++) {
+        const seg = segs[i]
+        let vp = num(seg, "vertpos") + o
         const vs = num(seg, "vertsize")
-        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) { off -= vp; vp = 0; carryZones(zones, bodyH, areaW === counter.bodyW) }
+        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) { o -= vp; vp = 0; carryZones(zones, bodyH, areaW === counter.bodyW) }
         seg.setAttribute("vertpos", String(vp))
       }
+      return o
     }
+    /** 새 쪽 맨 위로 옮긴 문단도 그 쪽 바닥을 넘는 줄부터 다시 쪽을 나눈다 (한컴 저장본: 쪽 나누기 문단에 쪽 크기 그림 둘 → 두 줄 모두 vertpos 0) */
+    const splitMoved = (): number => {
+      const segs = elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg")
+      const c = segs.findIndex((seg, i) => i > 0 && num(seg, "vertpos") > 0 && lineBottom(seg) > bodyH && num(seg, "vertsize") <= bodyH)
+      return c > 0 ? splitFrom(segs, c) : 0
+    }
+    if (cut > 0 && !orphan) off = splitFrom(lines, cut)
     if (explicitBreak || firstOver || orphan || (bodyH > 0 && startV > 0 && lines.length === 0 && res.paraBottom > bodyH && paraH <= bodyH)) {
       // 다음 쪽으로 옮기는 문단이 옛 자리에서 넣은 제 개체 영역은 버린다 — 새 쪽에서 다시 조판하면 새 자리에 다시 생긴다(남기면 넘어간 개체로 새 쪽 위를 막는다.
       // 한컴 PDF: 쪽 나누기 빈 문단의 어울림 표 55942 가 새 쪽 맨 위, 줄도 0)
@@ -1062,7 +1081,7 @@ function reflowBlockFlow(
           p.removeChild(lsaM!); zones.length = zb
           moveRes = reflowPara(p, doc, styles, areaW, vM, mode, zones, new Map([...numsBefore].map(([k, v]) => [k, v.slice()])), true, bodyH)!
         }
-        cursorV = moveRes.paraBottom
+        cursorV = moveRes.paraBottom + splitMoved()
         // 새 쪽 맨 위로 옮긴 글 없는 문단의 어울림 표가 그 쪽보다 길면 그 쪽부터 행 단위로 나눈다
         if (bodyH > 0 && squareTableOver(p, 0, bodyH)) {
           const split2 = splitFloatTableRemainder(p, 0, bodyH, bodyH, styles)
@@ -1072,7 +1091,7 @@ function reflowBlockFlow(
         // 새 페이지 상단으로 이동 → 프리패스가 vertpos 역행 감지. 문단 위 간격은 새 쪽에서도 남는다(한컴 저장본: 새 쪽 첫 줄 vertpos = prev 1200)
         const top = g?.spaceBefore ?? 0
         shiftParaVert(p, top - startV)
-        cursorV = paraH + top
+        cursorV = paraH + top + splitMoved()
         // 새 쪽으로 옮겨서도 쪽보다 높으면(쪽 나누기 문단의 긴 떠 있는 표) 그 표를 그 쪽부터 나눈다
         if (bodyH > 0 && (top + paraH > bodyH || squareTableOver(p, top, bodyH))) {
           const split2 = splitFloatTableRemainder(p, top, bodyH, bodyH, styles)

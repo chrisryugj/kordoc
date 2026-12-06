@@ -107,7 +107,7 @@ describe("hwp5-scene: 레코드 → section DOM", () => {
     const xml = hwp5SectionToXml(recs, { tableIds: tableIdsOf(recs), imageRef: (id) => `bin${id}`, warnings: [] })
     assert.ok(xml.startsWith("<hs:sec ") && xml.endsWith("</hs:sec>"))
     assert.ok(xml.includes('<hp:pagePr landscape="WIDELY" width="59528" height="84188"><hp:margin left="5669" right="5669" top="4252" bottom="4252"'))
-    assert.ok(xml.includes('<hp:colPr colCount="1"/>'))
+    assert.ok(xml.includes('<hp:ctrl><hp:colPr type="NEWSPAPER" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>'), xml.match(/<hp:ctrl><hp:colPr[^>]*>/)?.[0])
     // 글자 모양 경계에서 run 교체
     assert.ok(xml.includes('<hp:run charPrIDRef="1"><hp:t>가나</hp:t></hp:run><hp:run charPrIDRef="2"><hp:t>다라</hp:t></hp:run>'), xml.slice(0, 900))
     assert.ok(xml.includes('<hp:lineseg textpos="0" vertpos="1000" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48190" flags="393216"/>'))

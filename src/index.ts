@@ -629,7 +629,7 @@ export type {
 } from "./roundtrip/source-map.js"
 export { renderHtml, markdownToPdf, blocksToPdf } from "./print/renderer.js"
 export type { PrintPreset, PrintOptions, PageMargin } from "./print/renderer.js"
-export { renderHwpxToSvg, renderDocument, renderDocumentToScene, extractRenderedRegions, renderSceneToHtml, renderHwp5Pages } from "./render/index.js"
+export { renderHwpxToSvg, renderDocument, renderDocumentToScene, layoutDocument, extractRenderedRegions, renderSceneToHtml, renderHwp5Pages } from "./render/index.js"
 // 표 분류·시각 추출 (#76)
 export { classifyTable, collectTableBlocks } from "./table/classifier.js"
 export type { ClassifyContext } from "./table/classifier.js"
@@ -640,7 +640,7 @@ export { extractTables } from "./table/visual.js"
 export type { ExtractTableVisualOptions, ExtractedTable, ExtractedTableCrop, TableVisualPolicy } from "./table/visual.js"
 export type {
   RenderSvgOptions, RenderSvgResult, RenderScene, ScenePage, RenderRegion, PageBBox, RenderObjectType, RenderSourceFormat,
-  RenderFormat, RenderDocumentOptions, RenderDocumentResult, RenderAsset, SceneRenderOptions, SceneRenderResult,
+  RenderFormat, RenderDocumentOptions, RenderDocumentResult, RenderAsset, SceneRenderOptions, SceneRenderResult, LaidOutDocument,
   ExtractRegionOptions, RegionAsset,
 } from "./render/index.js"
 
