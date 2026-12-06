@@ -450,10 +450,20 @@ function splitSaved(c: CellModel): boolean {
   return false
 }
 
+/** 그리고 재는 표 칸 수 상한(손상·악성 입력 막이). 한컴은 5,277행 × 10열 별표(칸 52,694)를 162쪽에 그린다 — 4,096 으로 막아 표째 빠졌다 */
+export const MAX_TABLE_CELLS = 200_000
+
+/** 칸들이 차지하는 행 수(가장 아래 칸 끝). 칸이 수만 개라 펼침 인자(Math.max(...))를 쓰지 않는다 */
+export function tableRowCount(cells: Array<{ ra: number; rs: number }>): number {
+  let n = 0
+  for (const c of cells) if (c.ra + c.rs > n) n = c.ra + c.rs
+  return n
+}
+
 export function measureTableRowHeights(tbl: Element, memo?: ExtentMemo): number[] {
   const cells = collectCells(tbl)
-  if (cells.length === 0 || cells.length > 4096) return []
-  const nRows = Math.max(...cells.map(c => c.ra + c.rs))
+  if (cells.length === 0 || cells.length > MAX_TABLE_CELLS) return []
+  const nRows = tableRowCount(cells)
   const sp = num(tbl, "cellSpacing")
   const rows = solveRowHeights(
     // 여러 행 칸은 내용(+ 칸 여백)이 저장 높이보다 크면 내용 높이로 — 솔버가 모자란 만큼 그 칸 마지막 행을 키운다

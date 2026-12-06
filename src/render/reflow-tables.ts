@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num } from "./para-model.js"
+import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -49,7 +49,7 @@ export function m0Objs(p: Element): Element | undefined {
 function contentTableHeight(tbl: Element): number {
   const cells = collectCells(tbl)
   if (!cells.length) return 0
-  const n = Math.max(...cells.map(c => c.ra + c.rs))
+  const n = tableRowCount(cells)
   return solveRowHeights(cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: c.rs === 1 ? cellContentExtent(c) + c.marginT + c.marginB : 0, contentH: c.rs === 1 ? undefined : cellContentExtent(c) + c.marginT + c.marginB })), n).reduce((a, b) => a + b, 0)
 }
 

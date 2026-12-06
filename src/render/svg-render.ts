@@ -33,7 +33,7 @@ import { latexToPlain } from "./equation-text.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox, type RenderRegion, type RenderScene } from "./scene.js"
 import { formatHeadNumber, nextParaNumber, type NumberCounters } from "./para-number.js"
-import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
+import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, tableRowCount, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, planTableRows, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
@@ -139,10 +139,10 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   ctx.stats.tables++
   const tblSz = findChildByLocalName(tbl, "sz")
   const cells = collectCells(tbl)
-  if (cells.length === 0 || cells.length > 4096) return
+  if (cells.length === 0 || cells.length > MAX_TABLE_CELLS) return
 
-  const nCols = Math.max(...cells.map(c => c.ca + c.cs))
-  const nRows = Math.max(...cells.map(c => c.ra + c.rs))
+  const nCols = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0)
+  const nRows = tableRowCount(cells)
   const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w }))
   // 행마다 칸 너비 합이 다르게 저장된 표는 칸을 이은 가장 긴 길이 표 너비에 닿으면 그 경계(tableColumnBoundaries) —
   // 모든 열을 덮는 행 중 칸 너비 합이 표 너비와 같은 행이 있는지도 넘긴다
