@@ -459,7 +459,10 @@ function reflowPara(
     // 한컴 저장본: 오프셋 3566 + 바깥 510 + 그림 25554 + 캡션 3450 인 그림이 넘어간 쪽에서 30000 줄까지 좁고 32000 줄부터 온 폭)
     // 쪽 바닥을 넘는 개체는 이 쪽에 두지 않고 통째로 다음 쪽 맨 위로 — 이 쪽 줄은 좁히지 않는다(한컴 저장본: 바닥 근처 문단의 어울림 그림 22713 이
     // 그 문단과 뒤 문단 줄을 온 폭으로 두고 다음 쪽 첫 줄부터 좁힌다)
-    const nextPage = pageH > 0 && top + effH + outB > pageH
+    // 옆에 글 들 틈(1440 이상)을 남기는 쪽보다 큰 나눔 표는 어느 쪽에도 다 들지 않아 제자리에서 갈린다 — 옮기지 않고 이 쪽 줄부터 좁힌다
+    // (다음 쪽 몫은 본문 흐름이 carry 로 잇는다). 틈 없는 온 폭 표는 종전대로 — 앵커 글은 본문 흐름이 표 나머지 아래로 옮긴다
+    const splitsHere = o.tag === "tbl" && /^(CELL|TABLE)$/.test(o.el.getAttribute("pageBreak") ?? "") && outT + effH + outB > pageH && Math.max(xs - omLx, areaW - (xs + o.width + omRx)) >= 1440
+    const nextPage = pageH > 0 && top + effH + outB > pageH && !splitsHere
     // 쪽 영역 밖으로 나갈 수 있는(flowWithText="0") 개체가 위부터 본문 바닥 아래에 놓이면 그 쪽 아래 여백에 남는다 — 다음 쪽으로 옮기지 않고 띠도 두지 않는다
     // (한컴 저장본: 쪽 바닥 문단에 오프셋 6189 로 앵커한 어울림 사각형(위 70908, 본문 70415) 뒤 다음 쪽 첫 문단이 0. 다음 쪽 맨 위로 옮겨 사각형 높이 5029 아래로 밀었다)
     if (pageH > 0 && top >= pageH && pos?.getAttribute("flowWithText") === "0") continue
@@ -1120,7 +1123,11 @@ function reflowBlockFlow(
         // 새 쪽 맨 위로 옮긴 글 없는 문단의 어울림 표가 그 쪽보다 길면 그 쪽부터 행 단위로 나눈다
         if (bodyH > 0 && squareTableOver(p, 0, bodyH)) {
           const split2 = splitFloatTableRemainder(p, 0, bodyH, bodyH, styles)
-          if (split2 !== undefined) { cursorV = 0; floatFloor = split2; zones.length = 0; splitPage = true }
+          // 표 옆에 글 들 틈(1440 이상)이 남으면 뒤 문단은 쪽마다 그 틈에 흐르고, 다음 쪽 띠는 표가 끝나는 자리까지(carry)
+          // (한컴 저장본: 폭 48053 어울림 표 옆 틈 2699 에 빈 문단이 첫 쪽 39줄·다음 쪽 36줄, 그 뒤 문단이 표 아래 63216)
+          const strip = split2 !== undefined ? zones.slice(zb).find(z => z.carry !== undefined && z.bottom > bodyH && Math.max(z.left, areaW - z.right) >= 1440) : undefined
+          if (strip) strip.carry = split2
+          else if (split2 !== undefined) { cursorV = 0; floatFloor = split2; zones.length = 0; splitPage = true }
         }
       } else {
         // 새 페이지 상단으로 이동 → 프리패스가 vertpos 역행 감지. 문단 위 간격은 새 쪽에서도 남는다(한컴 저장본: 새 쪽 첫 줄 vertpos = prev 1200)

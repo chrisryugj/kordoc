@@ -249,6 +249,10 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
       placed = true
       // 줄은 다 들어도 옮겨 간 개체가 있으면 그 개체가 다음 쪽 조각이다(한컴 저장본: 그림 칸의 빈 줄은 이 쪽에, 그림은 다음 쪽 맨 위)
       if (carry > 0) rem = Math.max(rem, c.marginT + carry + c.marginB)
+      // 줄에 앵커한 표가 쪽에서 갈리면 그 나머지 행이 다음 쪽 조각이다 — 줄이 다 들었다고 표를 이 쪽에서 끝내지 않는다
+      // (한컴 저장본: 칸 하나짜리 어울림 표 안 29행 표 124891(sz 63299 = 첫 쪽 몫)이 다음 쪽으로 이어지고 그 아래 문단이 다음 쪽 63216 —
+      // 줄만 보면 표가 첫 쪽에서 끝나 뒤 문단 자리를 표 온 높이 아래로 잡았다)
+      if (splitAt) rem = Math.max(rem, c.marginT + splitAt.rem + c.marginB)
       cuts.push([c.el, base + end + 1, base]); continue
     }
     if (k > 0) placed = true
