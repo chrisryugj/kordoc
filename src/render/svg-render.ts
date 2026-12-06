@@ -596,6 +596,8 @@ function renderSectionToPages(
     let lastSA = 0
     /** 바로 앞 줄 — 쪽 바닥을 넘친 줄을 새 쪽으로 옮길 때 */
     let prevSeg: { s: Element; p: Element; pages: number[]; idx: number; vs: number; sp: number } | undefined
+    /** 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단만 있는 쪽 — 바로 뒤 쪽·단 나누기 문단이 이 쪽에 선다 */
+    let overflowBlank = -1
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
@@ -632,7 +634,16 @@ function renderSectionToPages(
             // 쪽 위쪽에서 앞 줄 끝보다 위에 시작하는 첫 줄은, 둘을 합치면 본문 높이를 넘으면 새 쪽이다 — 한컴은 쪽마다 쪽을 채우는
             // 인라인 표를 vertpos 0·700 으로 저장한다(한컴 PDF 2쪽, 0 으로 되돌아가지 않아 1쪽에 겹쳐 그리던 것)
             const obrk = !brk && !pbrk && !multiCol && paraFirst && v > prevV && v < prevEnd - 100 && prevEnd + num(s, "vertsize") > BODY_H && v < BODY_H / 2
-            if (brk || pbrk || obrk) cur++
+            // 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단 바로 뒤의 단 나누기 문단은 그 쪽에 선다 — 한컴은 둘 다 새 쪽 0 에 저장하지만
+            // 인쇄는 빈 쪽 없이 한 쪽(같은 판 한컴 PDF: 1단 구역 단 나누기 문제 문단이 넘어간 빈 문단과 같은 쪽 맨 위, 47 → 46쪽).
+            // 쪽 나누기 문단이면 한컴도 빈 문단 쪽을 찍는다(같은 판 한컴 PDF: 넘어간 빈 문단 쪽 다음에 쪽 나누기 그림 문단이 새 쪽, 66쪽)
+            const blankKeep = brk && paraFirst && v === 0 && !multiCol && overflowBlank === cur && cur > tableEndPage &&
+              p.getAttribute("columnBreak") === "1" && p.getAttribute("pageBreak") !== "1"
+            const overflowed = brk && paraFirst && !multiCol && prevEnd + num(s, "vertsize") > BODY_H && p.getAttribute("pageBreak") !== "1" && p.getAttribute("columnBreak") !== "1" &&
+              segEls.length === 1 && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
+            if (paraFirst) overflowBlank = -1
+            if ((brk && !blankKeep) || pbrk || obrk) cur++
+            if (overflowed) overflowBlank = cur
             // 쪽 바닥을 넘친 줄 다음에서 쪽이 바뀌고 그다음 줄이 그 줄을 새 쪽 맨 위에 둔 자리면(vertpos = 앞 줄 높이 + 간격), 넘친 줄도 새 쪽 맨 위다
             // — 한컴은 그 줄 vertpos 를 앞 쪽 값(73135, 본문 높이 72852)으로 저장하고 PDF 에선 다음 쪽 맨 위에 찍는다
             if (brk && prevSeg && prevV + prevSeg.vs > BODY_H && v === prevSeg.vs + prevSeg.sp && prevSeg.pages[prevSeg.idx] === cur - 1) {
