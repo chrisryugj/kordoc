@@ -950,6 +950,9 @@ function reflowBlockFlow(
     flowCol = pageBreak || n <= 1 ? 0 : (flowCol + 1) % n
     return flowCol !== 0
   }
+  /** 본문 문단마다 앞·뒤 문단 — 떠 있는 표 뒤 빈 단 나누기 문단은 뒤가 쪽 나누기·구역 끝이면 넘기지 않는다(아래 explicitBreak) */
+  const bodyPs = bodyFlow ? elements(container).filter(e => ln(e) === "p") : []
+  const nbrBodyP = new Map(bodyPs.map((q, i) => [q, [bodyPs[i - 1], bodyPs[i + 1]]] as const))
   for (const p of elements(container)) {
     if (ln(p) !== "p") continue
     if (bodyFlow) { const colW = columnWidthIn(p, counter.bodyW!); if (colW !== undefined) areaW = colW }
@@ -1031,7 +1034,14 @@ function reflowBlockFlow(
     // 쪽 중간에서 넘치면 새 쪽 맨 위로(한컴 저장본: 쪽 높이 표 75704 뒤 쪽보다 153 높은 표 문단이 새 쪽 0, 68984 의 표 줄 71603 도 새 쪽 0).
     // 명시적 쪽 나눔(hp:p pageBreak="1" — 한컴 '쪽 나누기' 저장 속성)과 첫 줄부터 넘치는 문단은 문단째 다음 쪽으로.
     // 단 나누기(hp:p columnBreak="1")도 같다 — 새 단 맨 위(다단 문서는 단마다 본문 높이로 쪽처럼 흐른다)
-    const explicitBreak = bodyH > 0 && startV > 0 && (p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1" || !!g?.pageBreakBefore)
+    // 떠 있는 표 바로 뒤 빈 단 나누기 문단은 뒤가 쪽 나누기 문단이거나 구역 끝이면 넘기지 않는다 — 표가 끝난 쪽(단)에 남는다(한컴 저장본: 쪽을 넘는
+    // 별표 표 뒤 빈 단 나누기 문단 둘이 41288·28030 으로 같은 쪽, 하나는 구역 끝·하나는 뒤가 쪽 나누기. 단 나누기 문단 249개 중 이 꼴은 이 둘뿐이고
+    // 뒤가 쪽 나누기인 다른 둘은 글이 있거나 앞에 표가 없다. 새 쪽으로 옮겨 편람 다시 짠 판에 빈 쪽이 둘 생겼다)
+    const [prevQ, nextQ] = nbrBodyP.get(p) ?? []
+    const idleColBreak = bodyFlow && !!prevQ && buildPara(prevQ).objs.some(o => o.tag === "tbl" && !o.inline) && (!nextQ || nextQ.getAttribute("pageBreak") === "1") &&
+      !Array.from(p.getElementsByTagName("hp:t") as unknown as Element[]).some(t => (t.textContent ?? "").trim() !== "") && !elements(p).some(r => ln(r) === "run" && elements(r).some(o => OBJ_TAGS.has(ln(o))))
+    const colBreak = p.getAttribute("columnBreak") === "1" && !idleColBreak
+    const explicitBreak = bodyH > 0 && startV > 0 && (p.getAttribute("pageBreak") === "1" || colBreak || !!g?.pageBreakBefore)
     const lines = bodyH > 0 ? elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg") : []
     // 쪽 아래에 붙은 위아래 배치 개체(vertRelTo=PAGE·vertAlign=BOTTOM)는 그 쪽 바닥을 개체 몫만큼 올린다 — 앵커 문단이 그 위에 못 들어가면
     // 문단째(개체와 함께) 다음 쪽으로(한컴 저장본: 결재란 표 26793 이 붙은 끝 문단이 새 쪽 0 에서 시작)
