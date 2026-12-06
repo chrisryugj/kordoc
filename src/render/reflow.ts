@@ -326,7 +326,8 @@ function reflowPara(
   const bu = geom.bullet ?? (numText && geom.number ? { ch: numText, ...geom.number } : undefined)
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : undefined) ?? domChar
   let headW = 0
-  if (bu) for (const ch of bu.ch) headW += glyphWidth(ch, bst, bu.useInstWidth !== false).w
+  // 예약 폭(useInstWidth="0")도 소프트 하이픈은 글꼴 폭 — 한컴 PDF: 휴먼명조 14pt 글머리표 U+00AD + 간격 50% 뒤 글이 14.04pt(0.5em + 7pt), 1em 이면 21pt
+  if (bu) for (const ch of bu.ch) headW += glyphWidth(ch, bst, bu.useInstWidth !== false || ch === "\u00ad").w
   const bulletW = bu ? paraHeadAdvance(bu, height, headW) : 0
   const contBullet = bu?.autoIndent ? bulletW : 0
   // 칸 subList lineWrap="SQUEEZE"(자간 줄여 한 줄)면 글은 줄을 바꾸지 않는다 — 명시적 줄 나눔만(한컴 저장본 SQUEEZE 칸 문단 4,316개 전부 한 줄, 줄 나눔 있는 35개만 여러 줄).

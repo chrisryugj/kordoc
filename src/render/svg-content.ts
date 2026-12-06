@@ -174,7 +174,7 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
   const bu = geom?.bullet ?? (numText && geom?.number ? { ch: numText, ...geom.number } : undefined)
   const firstPr = m.chars.find(c => c.ch !== "")?.prId ?? null
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : firstPr != null ? styles.charPr.get(firstPr) : undefined) ?? DEFAULT_CHAR
-  const headW = bu?.useInstWidth === false ? [...bu.ch].reduce((w, ch) => w + glyphWidth(ch, bst, false).w, 0) : bu ? measureTextWidth(bu.ch, bst.height, bst.ratio, { spacingPct: bst.spacing, faceClass: faceClassOf(bst.face) }) : 0
+  const headW = bu?.useInstWidth === false ? [...bu.ch].reduce((w, ch) => w + glyphWidth(ch, bst, ch === "\u00ad").w, 0) : bu ? measureTextWidth(bu.ch, bst.height, bst.ratio, { spacingPct: bst.spacing, faceClass: faceClassOf(bst.face) }) : 0
   const bulletW = bu ? paraHeadAdvance(bu, bst.height, headW) : 0
   const plans: LinePlan[] = []
   // 탭 앞 x 에는 글자처럼 취급하는 개체 폭(바깥 여백 좌우 포함)도 든다 — reflow 와 같다. 빼면 내어쓰기 자동 탭이 개체 폭만큼 더 길어진다

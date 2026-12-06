@@ -48,6 +48,10 @@ describe("본문 기호 실폭과 자동 글머리표 예약 폭", () => {
     assert.deepEqual(lines('useInstWidth="0"', 1, "−", "돋움체"), [0, 2, 4])
     assert.deepEqual(lines('useInstWidth="1"', 1, "−", "돋움체"), [0, 3])
   })
+  it("예약 폭이라도 소프트 하이픈 글머리표(U+00AD)는 글꼴 폭 0.5em — 휴먼명조", () => {
+    // 폭 3500 에 1000 글자 여섯: 예약 500 이면 줄마다 세 자(0·3), 1em 예약이면 두 자씩(0·2·4)
+    assert.deepEqual(lines('useInstWidth="0"', 1, "\u00ad", "휴먼명조"), [0, 3])
+  })
   it("SVG도 본문을 고정 예약 폭 다음에 그린다", async () => {
     const f = fixture('useInstWidth="0"'), z = new JSZip()
     z.file("Contents/header.xml", f.head); z.file("Contents/section0.xml", f.xml)
