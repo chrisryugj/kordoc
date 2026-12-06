@@ -429,7 +429,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 96행 표가 바닥 70018 에 행 바닥 69901 이 드는데도 그 행을 다음 쪽 머리 행 아래로 넘긴다). 칸 안 나눔 표의 행은 위에서 칸 줄로 가른다.
     // 바닥에서 더 떨어져야 든다 — 이어진 쪽 100, 첫 쪽 20(칸 줄로 가르는 reflow 와 같은 값). 한컴 PDF: 5,277행 별표가 이어진 쪽마다
     // 행 바닥 + 바깥 아래 뒤로 84~135 가 남아야 그 행을 둔다(162쪽 모두 쪽마다 놓인 행이 같은 범위, 0 이면 40쪽부터 한 행씩 당겨 161쪽)
-    if (!first && y + h + (cellSplit ? 0 : outB + (page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
+    // 칸 간격 표는 행 높이에 간격이 들어 있어 더 두지 않는다(같은 판 한컴 PDF: 간격 198 표의 마지막 행이 바닥 215 남기고 그 쪽 — 100 을 더 두면 넘겼다)
+    if (!first && y + h + (cellSplit ? 0 : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
     // 칸을 쪼개지 않는 표(나눔 TABLE)는 여러 행 칸이 묶은 행들을 쪼갤 수 없다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽
     // (한컴 PDF: 두 행 병합 칸 "3 BOM 자동 작성 정확도" 묶음의 첫 행이 앞 쪽에 들어도 두 행을 함께 다음 쪽 맨 위로)
     else if (!first && tbl.getAttribute("pageBreak") === "TABLE" && r >= hdrRows && !cells.some(c => c.ra < r && c.ra + c.rs > r)) {

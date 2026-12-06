@@ -34,3 +34,14 @@ describe("render: 가운데 구역 끝의 빈 문단 쪽", () => {
     assert.equal(await pages(para("", 0, secPr + table) + para("", 0)), 2)
   })
 })
+
+describe("render: 쪽 바닥에 겹쳐 저장된 빈 줄", () => {
+  it("쪽 바닥을 넘친 빈 문단 뒤에 조금 위로 저장된 빈 문단은 새 쪽이 아니다 — 다음 글 문단만 새 쪽", async () => {
+    // 본문 9000: 글 줄이 8000 까지, 빈 문단 8600(바닥 넘침) 뒤 빈 문단 8100, 그다음 글이 새 쪽 0
+    const body = Array.from({ length: 5 }, (_, i) => para(`가${i + 1}`, (i + 1) * 1600)).join("") + para("", 8600) + para("", 8100) + para("나", 0)
+    const z = new JSZip()
+    z.file("Contents/header.xml", head)
+    z.file("Contents/section0.xml", `<hs:sec ${ns}>${para("가0", 0, secPr)}${body}</hs:sec>`)
+    assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 2)
+  })
+})

@@ -573,8 +573,12 @@ function renderSectionToPages(
             cur = v < pendingEndY - 100 ? pendingEnd + 1 : pendingEnd
             pendingEnd = 0
           } else {
+            // 쪽 바닥을 넘친 줄 뒤에 그보다 조금 위(본문 아래 절반)로 저장된 빈 문단은 새 쪽이 아니다 — 쪽 바닥에 겹쳐 저장된 빈 줄
+            // (한컴 PDF: 본문 55559 를 넘친 55174 빈 문단 뒤 54674 빈 문단이 같은 쪽. 새 쪽으로 읽어 편람에 빈 쪽이 넷 생겼다)
+            const tailBlank = v < prevV && paraFirst && prevEnd > BODY_H && v > BODY_H / 2 && segEls.length === 1 &&
+              !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
             const brk = v < prevV
-              ? (!multiCol || h <= prevH)
+              ? (!multiCol || h <= prevH) && !tailBlank
               : (v === prevV && h <= prevH && prevEnd > v && v < BODY_H / 2)
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —

@@ -32,3 +32,15 @@ describe("render: 행으로 나누는 표의 쪽 바닥", () => {
     assert.equal(pages[pages.length - 1], Math.ceil(420 / 8) - 1)
   })
 })
+
+describe("render: 칸 간격 표의 쪽 바닥", () => {
+  it("칸 간격이 있는 표는 행 높이에 간격이 들어 있어 바닥 여유를 더 두지 않는다 — 바닥에 꼭 맞는 행도 그 쪽", async () => {
+    const { planTableRows } = await import("../src/render/table-pages.js")
+    const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
+    const t = table(18, 1)
+    t.setAttribute("cellSpacing", "10")
+    // 행 높이 1010(간격 포함): 아홉째 행 바닥 9090 이 본문 9100 에 든다(간격 없는 표였다면 20 을 더 남겨 다음 쪽)
+    const pages = planTableRows(t, collectCells(t), measureTableRowHeights(t), 0, 0, 9100).map(ps => ps[0].page)
+    assert.equal(pages.filter(p => p === 0).length, 9)
+  })
+})
