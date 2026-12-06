@@ -1112,7 +1112,7 @@ describe("render: 문서 끝 빈 쪽", () => {
 })
 
 describe("render: 문서 끝 빈 쪽 — 쪽을 채운 개체 뒤", () => {
-  it("쪽 나누기 없이 넘어간 빈 끝 문단은 앞 쪽 개체가 본문 안에 들면 그 쪽을 찍고, 본문보다 크면 찍지 않는다", async () => {
+  it("쪽 나누기 없이 줄이 넘쳐 넘어간 빈 끝 문단은 앞 쪽 개체가 본문 안에 들면 그 쪽을 찍고, 본문보다 크면 찍지 않는다", async () => {
     const pages = async (picH: number) => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
       const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
@@ -1123,8 +1123,10 @@ describe("render: 문서 끝 빈 쪽 — 쪽을 채운 개체 뒤", () => {
       zip.file(secName, sec)
       return (await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))).pageSvgs.size
     }
-    assert.equal(await pages(60000), 2) // 본문 안에 든 그림 뒤 빈 문단 — 빈 둘째 쪽을 찍는다
+    // 본문 65762: 본문 안에 들지만 빈 문단 줄(간격 600 + 1000)을 더하면 넘치는 그림 뒤 빈 문단 — 빈 둘째 쪽을 찍는다(한컴 PDF: 본문 67918 에 인라인 표 66698)
+    assert.equal(await pages(65000), 2)
     assert.equal(await pages(90000), 1) // 본문보다 큰 그림 — 빈 쪽 없이 끝난다
+    assert.equal(await pages(60000), 1) // 빈 문단 줄이 그림 아래에 드는데 새 쪽에 저장됐으면 줄이 넘친 것이 아니다 — 찍지 않는다
   })
 })
 
