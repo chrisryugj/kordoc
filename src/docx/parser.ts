@@ -541,10 +541,17 @@ function parseParagraph(
   let styleId = ""
   let numId = ""
   let ilvl = 0
+  // 문단에 직접 건 개요 수준 — 스타일보다 앞선다(Word 탐색 창과 같다). 9 는 본문 수준
+  let directOutline: number | undefined
 
   if (pPrEls.length > 0) {
     const pStyleEls = getChildElements(pPrEls[0], "pStyle")
     if (pStyleEls.length > 0) styleId = getAttr(pStyleEls[0], "val") ?? ""
+    const outlineEls = getChildElements(pPrEls[0], "outlineLvl")
+    if (outlineEls.length > 0) {
+      const val = parseInt(getAttr(outlineEls[0], "val") ?? "", 10)
+      if (!isNaN(val)) directOutline = val
+    }
 
     const numPrEls = getChildElements(pPrEls[0], "numPr")
     if (numPrEls.length > 0) {
@@ -567,12 +574,13 @@ function parseParagraph(
   const label = numDef ? counterOf(numbering).next(numId, ilvl, numDef) : undefined
   if (!text) return null
 
-  // Heading 판별 — 번호 매긴 제목은 번호째("5.1 개요")
-  if (style?.outlineLevel !== undefined && style.outlineLevel >= 0 && style.outlineLevel <= 5) {
+  // Heading 판별 — 번호 매긴 제목은 번호째("5.1 개요"). 문단에 직접 건 개요 수준이 스타일의 것보다 앞선다
+  const outlineLevel = directOutline ?? style?.outlineLevel
+  if (outlineLevel !== undefined && outlineLevel >= 0 && outlineLevel <= 5) {
     return {
       type: "heading",
       text: label ? `${label} ${text}` : text,
-      level: style.outlineLevel + 1,
+      level: outlineLevel + 1,
     }
   }
 
