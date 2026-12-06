@@ -435,7 +435,11 @@ function reflowPara(
         // 떠 있는 표 3764 + 566 뒤 둘째 줄 64776) — 줄을 나눈 뒤 정한다
         // 겹침 허용(allowOverlap) 개체는 쌓이지 않고 제자리에 겹친다 — 띠는 가장 아래 개체 바닥까지(한컴 저장본: 같은 자리에 둔 글상자 3736 둘 → 줄이 3736 아래, 7472 아님)
         const overlap = pos?.getAttribute("allowOverlap") === "1"
-        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effH + outB, overlap }); continue }
+        // 쪽을 넘어 이어지는 표(한 쪽보다 큼) 아래로 밀리는 글 있는 앵커 줄은 저장 높이(sz = 첫 쪽 몫) 아래에 둔다 — 한컴 저장본: 칸 글로 세 쪽에 걸친
+        // 틀 표(sz 67886) 아래 앵커 줄 68223, 쪽을 되돌린 다음 줄은 표 끝 쪽(렌더 앞 패스가 표 끝 쪽으로 보낸다). 잰 높이로 밀어 앵커 줄이 203953 에 갔다.
+        // 글 없는 앵커 문단 뒤 문단은 종전대로 잰 높이 아래(한컴 저장본: 줄 7128 아래 두 쪽 표 97352 뒤 문단이 표 끝 쪽 37892)
+        const effTB = o.tag === "tbl" && (o.el.getAttribute("pageBreak") ?? "NONE") !== "NONE" && pageH > 0 && outT + effH + outB > pageH && o.height > 0 ? o.height : effH
+        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
       } else if (spacesOnly) cellTextBelow = Math.max(cellTextBelow, voSigned + outT + effH + outB)

@@ -47,3 +47,17 @@ describe("reflow: 2단 본문의 용지 기준 띠", () => {
     assert.equal(v(ps[1]), 7060)
   })
 })
+
+describe("reflow: 쪽을 넘어 이어지는 위아래 배치 표의 앵커 줄", () => {
+  it("한 쪽보다 큰 행 나눔 표는 앵커 줄을 저장 높이(sz, 첫 쪽 몫) 아래에 둔다", () => {
+    const rows = Array.from({ length: 30 }, (_, r) => `<hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸${r}</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="30000" height="2000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr>`).join("")
+    const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="CELL" rowCnt="30" colCnt="1"><hp:sz width="30000" height="9000"/><hp:pos treatAsChar="0" vertRelTo="PARA" horzRelTo="COLUMN" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="200"/>${rows}</hp:tbl>`
+    const doc = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}<hp:t>앵커</hp:t></hp:run></hp:p></hs:sec>`, "text/xml")
+    const root = doc.documentElement as unknown as Element
+    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 40000, BODY_H: 10000 })
+    const p = Array.from(root.childNodes as unknown as Element[]).find(c => c.nodeName === "hp:p")!
+    const first = Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).find(s => s.parentNode?.parentNode === p)!
+    // 잰 높이(30 × 2000)로 밀면 60200
+    assert.equal(Number(first.getAttribute("vertpos")), 9200)
+  })
+})
