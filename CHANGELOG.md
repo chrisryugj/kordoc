@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.48] - 2026-12-06
+
 ### Fixed
 
 - 다시 짜기: 한글 글꼴에 빈칸 폭이 없으면(HFT 신명 계열 등) 글꼴 빈칸(useFontSpace)은 영문 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다. 신명 중명조 + Times New Roman 106% 영어 지문 빈칸을 반각 544 로 재 줄마다 두세 낱말 일찍 끊겼다(한컴 저장본 304 = 0.25em × 1219, 시험지 해당 문단 줄 시작 일치 4 → 31 / 40)
