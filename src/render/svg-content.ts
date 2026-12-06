@@ -13,7 +13,7 @@ import { nextParaNumber, type NumberCounters } from "./para-number.js"
 import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, paraHeadAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
-import { anchorObject, linePushedBy } from "./object-anchor.js"
+import { anchorObject, linePushedBy, stackedFloatTops } from "./object-anchor.js"
 
 export function escapeXml(s: string): string {
   return s
@@ -573,24 +573,13 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       let stackTop = depth === 0 ? pTop ?? 0 : cellParaTop(p, ctx.styles.paraGeom)
       if (tbFloats >= 2 && wrapA === "TOP_AND_BOTTOM" && stackTop !== undefined) {
         if (!tbStack) {
-          // 문서 순서(앵커 글자 순)로 쌓는다 — 개체 목록은 그리는 순서일 수 있다. 겹침 허용(allowOverlap=1) 개체는 쌓지 않는다
-          // (한컴 PDF: 겹침 허용 글상자 둘은 같은 자리에 겹친다)
-          tbStack = new Map()
-          // 가로로 겹치는 앞 개체 아래로만 쌓는다 — 옆에 나란한 개체(가로 오프셋 24181, 세로 −1630)는 제 오프셋 자리
-          const placed: { x0: number; x1: number; bottom: number }[] = []
-          const stackable = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && findChildByLocalName(q.el, "pos")?.getAttribute("allowOverlap") !== "1")
-          for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
-            const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
-            const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
-            const below = Math.max(0, ...placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
-            // 칸 안에선 위로 올린 오프셋이 문단 위에서 멈춘다(anchorObject 와 같다)
-            const top = Math.max(below, depth > 0 ? Math.max(0, raw) : raw)
-            tbStack.set(q.el, top + num(omQ, "top"))
-            placed.push({ x0, x1, bottom: top + num(omQ, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, ctx.extentMemo)) : q.height) + num(omQ, "bottom") })
-          }
+          // 문서 순서로, 가로로 겹치는 앞 개체 아래로만 쌓는다(stackedFloatTops — 쪽 앞 패스와 같은 자리)
+          // (한컴 PDF: 겹침 허용 글상자 둘은 같은 자리에 겹친다, 옆에 나란한 개체(가로 오프셋 24181, 세로 −1630)는 제 오프셋 자리)
+          const st = stackedFloatTops(m, ctx.extentMemo, depth > 0)
+          tbStack = st.tops
           // 칸 안: 줄이 쌓은 개체 아래로 밀려 저장됐으면 문단 위 = 줄 − 쌓은 높이 — 앞 문단의 떠 있는 표가 칸 안 앞 문단 끝보다 아래로 뻗었다
           // (같은 판 PDF: 앞 문단 끝 1600, 줄 4532 − 쌓은 1700 = 2832 에 두 표)
-          if (depth > 0 && placed.length) tbStackTop = Math.max(stackTop, baseV - Math.max(...placed.map(r => r.bottom)))
+          if (depth > 0 && st.bottoms.length) tbStackTop = Math.max(stackTop, baseV - Math.max(...st.bottoms))
         }
         if (depth > 0 && tbStackTop !== undefined) stackTop = tbStackTop
         const st = tbStack.get(o.el)

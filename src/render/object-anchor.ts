@@ -10,6 +10,27 @@ interface AnchorContext {
 }
 
 /**
+ * 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — 개체마다 문단 위에서 잰 자리(바깥 위 여백 포함)와 바닥.
+ * 문서 순서(앵커 글자 순)로, 가로로 겹치는 앞 개체 아래로만 쌓는다(옆에 나란한 개체는 제 오프셋 자리). 겹침 허용(allowOverlap=1) 개체는 쌓지 않는다.
+ * 칸 안(cell)에선 위로 올린 오프셋이 문단 위에서 멈춘다. 쌓을 개체가 둘 미만이면 빈 목록
+ */
+export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): { tops: Map<Element, number>; bottoms: number[] } {
+  const tops = new Map<Element, number>(), bottoms: number[] = []
+  const placed: { x0: number; x1: number; bottom: number }[] = []
+  const stackable = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && findChildByLocalName(q.el, "pos")?.getAttribute("allowOverlap") !== "1")
+  for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
+    const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
+    const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
+    const below = Math.max(0, ...placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
+    const top = Math.max(below, cell ? Math.max(0, raw) : raw)
+    tops.set(q.el, top + num(omQ, "top"))
+    const bottom = top + num(omQ, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(omQ, "bottom")
+    placed.push({ x0, x1, bottom }); bottoms.push(bottom)
+  }
+  return { tops, bottoms }
+}
+
+/**
  * 글 없는 문단(위아래 개체 하나)의 줄이 개체에 밀려 저장됐는가 — 줄 = 문단 영역 위 + 바깥 위 + 저장 높이 + 바깥 아래.
  * 그런 줄은 제자리가 아니라 밀어내기 규칙을 따른다(한컴 저장본: 빈 문단 줄 68081 = 앞 문단 끝 7365 + 그림 60716)
  */

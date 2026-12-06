@@ -39,7 +39,7 @@ import { cellLineBoxes, coAnchoredFollower, planTableRows, vertposResets, type C
 import { subFloatBottoms } from "./reflow-tables.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, readSectionGeom, sniffMime, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
-import { anchorObject, linePushedBy, squareStackTops } from "./object-anchor.js"
+import { anchorObject, linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
 import { escapeXml, pt, ptNum, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type PageGeom, type Ctx, type PaintJob } from "./svg-content.js"
@@ -604,6 +604,7 @@ function renderSectionToPages(
       if (segEls.length) {
         const m0 = buildPara(p)
         let sqStack: Map<Element, number> | undefined
+        let tbStackP: Map<Element, number> | undefined
         for (const o of m0.objs) {
           if (o.tag !== "tbl") continue
           const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
@@ -652,7 +653,10 @@ function renderSectionToPages(
           const paraStart = segK === 0 && pTop !== undefined && pTop < segV ? pTop : segV
           // 오프셋이 앵커 줄 높이 이상인 개체는 줄 아래 — 그리기(anchorObject)와 같다
           const below = !o.inline && wrapP === "TOP_AND_BOTTOM" && voP + omT >= num(segEls[segK], "textheight") && !linePushedBy(o, segV, pTop)
-          const ty = o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          // 같은 문단의 위아래 배치 개체 둘 이상은 문단 위부터 쌓인 자리 — 그리기와 같다(한컴 PDF: 옆에 나란한 표 둘 중 오프셋 13322 표가 문단 위 + 오프셋 자리,
+          // 줄 아래로 보면 쪽 바닥을 넘어 다음 쪽 나누기 문단 앞에 빈 쪽이 생겼다)
+          const stackT = nTb >= 2 && !o.inline && wrapP === "TOP_AND_BOTTOM" ? (tbStackP ??= stackedFloatTops(m0, ctxBase.extentMemo).tops).get(o.el) : undefined
+          const ty = stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           const span = tableContPages(o.el, ty, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
           // 지역 좌표 다단 — 표는 쪽 대신 다음 단으로 이어진다(그리기 drawTable 의 colFlow 와 같다)
           if (localCols) {
