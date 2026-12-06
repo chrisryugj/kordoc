@@ -449,7 +449,9 @@ function reflowPara(
     const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
     const ho = num(pos, "horzOffset"), base = hRel === "PARA" ? marginL : 0, span = hRel === "PARA" ? avail : areaW
     const x0 = base + (hAlign === "RIGHT" ? span - ho - o.width : hAlign === "CENTER" ? (span - o.width) / 2 + ho : ho)
-    const top = startV - (bodyFlow && vertRel === "PARA" && wrapAttr === "SQUARE" ? geom.spaceBefore : 0) + vo
+    // 세로 오프셋은 부호 있는 값 — 위로 올린 개체(4294964178 = −3118)는 문단 위에서 멈춘다(voSigned). 부호 없는 값으로 읽어 쪽 밖 개체로 보고 다음 쪽
+    // 맨 위로 옮겨, 한컴 저장본에서 새 쪽 0 인 다음 문단을 사각형 높이 5029 아래로 밀었다
+    const top = startV - (bodyFlow && vertRel === "PARA" && wrapAttr === "SQUARE" ? geom.spaceBefore : 0) + voSigned
     // 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽) — 한컴 PDF 실측(렌더러와 같다). 영역은 바깥 여백까지
     const omLx = num(om, "left"), omRx = num(om, "right")
     const xs = hAlign === "RIGHT" ? x0 - omRx : hAlign === "CENTER" ? x0 : x0 + omLx
@@ -458,6 +460,9 @@ function reflowPara(
     // 쪽 바닥을 넘는 개체는 이 쪽에 두지 않고 통째로 다음 쪽 맨 위로 — 이 쪽 줄은 좁히지 않는다(한컴 저장본: 바닥 근처 문단의 어울림 그림 22713 이
     // 그 문단과 뒤 문단 줄을 온 폭으로 두고 다음 쪽 첫 줄부터 좁힌다)
     const nextPage = pageH > 0 && top + effH + outB > pageH
+    // 쪽 영역 밖으로 나갈 수 있는(flowWithText="0") 개체가 위부터 본문 바닥 아래에 놓이면 그 쪽 아래 여백에 남는다 — 다음 쪽으로 옮기지 않고 띠도 두지 않는다
+    // (한컴 저장본: 쪽 바닥 문단에 오프셋 6189 로 앵커한 어울림 사각형(위 70908, 본문 70415) 뒤 다음 쪽 첫 문단이 0. 다음 쪽 맨 위로 옮겨 사각형 높이 5029 아래로 밀었다)
+    if (pageH > 0 && top >= pageH && pos?.getAttribute("flowWithText") === "0") continue
     zones.push({ top: nextPage ? -1 : top, bottom: nextPage ? -1 : top + effH + outB, left: xs - omLx, right: xs + o.width + omRx, flow: o.el.getAttribute("textFlow") ?? "BOTH_SIDES", anchor: nextPage ? undefined : o.index, carry: outT + effH + outB, ...(nextPage ? { nextPage } : {}) })
   }
   // 글 없는 문단(개체·컨트롤만)은 줄이 제자리에 남고 개체가 문단 바닥을 민다 — 한컴 저장본: 두문 표만 있는 첫 문단 줄 vertpos 0, 다음 문단 17645

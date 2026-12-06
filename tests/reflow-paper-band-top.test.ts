@@ -3,6 +3,12 @@ import assert from "node:assert/strict"
 import { reflowSection } from "../src/render/reflow.js"
 import { parseRenderStyles } from "../src/render/head-styles.js"
 import { createXmlParser } from "../src/hwpx/parser-shared.js"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import JSZip from "jszip"
+import { hwpToHwpx, renderDocumentToScene } from "../src/index.js"
+
+const DOC_480 = join(import.meta.dirname, "..", "bench", "corpus", "korea-kr-pairs", "156782480_(참고자료)디지털경제통상과, 코스타리카, 디지털경제동반자협정 가입 발효.hwpx")
 
 const NS = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
 const HEAD = `<hh:head ${NS}><hh:refList><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="바탕"/></hh:fontface><hh:fontface lang="LATIN"><hh:font id="0" face="바탕"/></hh:fontface></hh:fontfaces>
@@ -59,5 +65,14 @@ describe("reflow: 쪽을 넘어 이어지는 위아래 배치 표의 앵커 줄"
     const first = Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).find(s => s.parentNode?.parentNode === p)!
     // 잰 높이(30 × 2000)로 밀면 60200
     assert.equal(Number(first.getAttribute("vertpos")), 9200)
+  })
+})
+
+describe("reflow: 본문 바닥 아래에 앵커된 어울림 개체(코퍼스)", { skip: !existsSync(DOC_480) }, () => {
+  it("쪽 영역 밖 허용(flowWithText=0) 사각형이 위부터 본문 바닥 아래면 다음 쪽으로 옮기지 않는다 — 줄을 지워 다시 짜도 한컴 PDF 6쪽", async () => {
+    const zip = await JSZip.loadAsync(await hwpToHwpx(readFileSync(DOC_480)))
+    for (const n of Object.keys(zip.files).filter(n => /^Contents\/section\d+\.xml$/.test(n))) zip.file(n, (await zip.file(n)!.async("string")).replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, ""))
+    const { scene } = await renderDocumentToScene(Buffer.from(await zip.generateAsync({ type: "uint8array" })), { pages: [1] })
+    assert.equal(scene.pages.length, 6)
   })
 })
