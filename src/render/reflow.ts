@@ -153,9 +153,13 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true): { 
   const oldEm = st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp] : !st.halfQuote && face0 === "휴먼명조" && cp === 0x2027 ? BEFORE_2024_WIDTH[face0]?.[cp] : undefined
   const fc = faceClassForReflow(boldFace ?? face0)
   // 글꼴 빈칸(useFontSpace="1"): 빈칸도 글자처럼 4·MulDiv(글꼴 빈칸 폭, ⌊크기/4⌋, 1000) — 반각이 아니다
-  const fsEm = space && st.fontSpace ? fontSpaceEm(st.face) : undefined
+  // 한글 글꼴에 빈칸 폭이 없으면(HFT 신명 계열 등) 영문 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다
+  // (한컴 저장본: 신명 중명조 + Times New Roman 106% 영어 지문의 빈칸 304 = 0.25em × 1219 — 반각 544 로 재면 줄마다 두세 낱말 일찍 끊겼다)
+  const fsLatin = space && st.fontSpace && fontSpaceEm(st.face) === undefined && st.latin?.face ? st.latin : undefined
+  const fsEm = space && st.fontSpace ? fontSpaceEm(fsLatin?.face ?? st.face) : undefined
   if (fsEm !== undefined) {
-    const q = Math.trunc(h / 4), b = ratio === 100 ? 4 * mulDiv(fsEm, q, 1000) : 4 * Math.trunc(fsEm * q * ratio / 100000)
+    const hS = fsLatin ? mulDiv(st.height, fsLatin.rel, 100) : h, rS = fsLatin ? fsLatin.ratio : ratio
+    const q = Math.trunc(hS / 4), b = rS === 100 ? 4 * mulDiv(fsEm, q, 1000) : 4 * Math.trunc(fsEm * q * rS / 100000)
     const s = spacing ? 4 * mulDiv(Math.trunc(b / 4), spacing, 100) : 0
     return { w: b + s, sp: s }
   }
