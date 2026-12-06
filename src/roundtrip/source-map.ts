@@ -83,6 +83,8 @@ export interface ScanTable {
    */
   channel?: "heading" | "quote" | "skip"
   channelCell?: ScanCell
+  /** 변경 추적 삭제 구간(deleteBegin~deleteEnd) 안의 표. 파서는 최종본처럼 이 표를 내지 않으므로 패치 표 서수에서 뺀다 (#287) */
+  deleted?: boolean
 }
 
 /** 섹션 하나의 스캔 결과 */
@@ -268,6 +270,10 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   const currentCtrlSub = (): OpenCtrlSub | null =>
     ctrlSubStack.length > 0 ? ctrlSubStack[ctrlSubStack.length - 1] : null
 
+  // 변경 추적 삭제 구간 깊이 — 파서 markDeletedObjects 와 같은 규칙: 짝 deleteEnd 가 없는 Id 의 deleteBegin 은 세지 않는다
+  const endedIds = new Set([...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]))
+  let deleteDepth = 0
+
   TAG_RE.lastIndex = 0
   let m: RegExpExecArray | null
   while ((m = TAG_RE.exec(xml)) !== null) {
@@ -275,6 +281,14 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 
     // 주석/CDATA/PI/DOCTYPE
     if (closeName === undefined && openName === undefined) continue
+
+    if (openName !== undefined) {
+      const l = localOf(openName)
+      if (l === "deleteBegin") {
+        const id = getAttr(m[3] || "", "Id")
+        if (!id || endedIds.has(id)) deleteDepth++
+      } else if (l === "deleteEnd" && deleteDepth > 0) deleteDepth--
+    }
 
     if (closeName !== undefined) {
       // ── 닫는 태그 ──
@@ -444,6 +458,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       // 자기 자신 제외하고 판별
       stack.pop()
       table.topLevel = isTableTopLevel()
+      if (deleteDepth > 0) table.deleted = true
       stack.push({ local, qname, contentStart })
       tableStack.push(table)
       rowStack.push([])

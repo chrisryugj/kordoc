@@ -143,7 +143,7 @@ export async function patchHwpx(
 
   // 4) 본문 문단 ↔ 소스맵 문단 매핑 (정규화 텍스트 + 등장 순서)
   const paraMap = resolveParagraphMappings(origBlocks, scans)
-  const scanTables = scans.flatMap(s => s.tables.filter(t => t.rows.length > 0 && !t.channel))
+  const scanTables = scans.flatMap(s => s.tables.filter(t => t.rows.length > 0 && !t.channel && !t.deleted))
   const obTableOrdinals = buildTableOrdinals(origBlocks)
 
   // 5) 변경 적용 — 문단 추가·삭제(structure)는 정확 정렬(LCS 또는 대형 문서 Myers)일 때만: 거친 정렬(coarse)은 가운데 구간을
@@ -506,6 +506,23 @@ export function tableUnitCells(u: MdUnit): string[][] | null {
   return null
 }
 
+/** 중첩표·그림이 든 칸 중 그 안이 바뀐 칸 — tableUnitCells 는 이 부분을 걷어내 글 찾기 경로에 보이지 않으므로 따로 보고한다 (#287) */
+export function hiddenCellEdits(orig: MdUnit, edited: MdUnit): Array<{ before: string; after: string }> {
+  if (orig.kind !== "html-table" || edited.kind !== "html-table") return []
+  const o = parseHtmlTable(orig.raw), e = parseHtmlTable(edited.raw)
+  if (!o || !e) return []
+  const out: Array<{ before: string; after: string }> = []
+  o.forEach((r, i) => r.cells.forEach((c, j) => {
+    const ec = e[i]?.cells[j]
+    if (!ec || c.inner === ec.inner || !/<(?:table|img)[\s>]/i.test(c.inner)) return
+    // 보이는 칸 글이 바뀐 칸은 글 찾기 경로가 이미 다루거나 보고한다
+    if (htmlCellInnerToLines(c.inner).lines.join("\n") !== htmlCellInnerToLines(ec.inner).lines.join("\n")) return
+    out.push({ before: c.inner, after: ec.inner })
+  }))
+  return out
+}
+export const HIDDEN_CELL_SKIP = "중첩표·그림이 든 칸은 이 경로로 고치지 못함. 이 칸만 미적용"
+
 /**
  * 변경 유닛 처리 — 좌표 경로(handleModifiedUnit)가 한 건도 못 고쳤으면 그 경로의 splice·건너뜀을 되돌리고
  * 원문 글을 문단에서 찾아 고친다(text-fallback). 서식은 원문 문단·칸 그대로다
@@ -521,6 +538,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   const block = ctx.origBlocks[orig.blockIdx]
   let applied = 0
   let failed: Array<{ before: string; after: string }> = []
+  let hidden: Array<{ before: string; after: string }> = []
   if (orig.kind === "text") {
     const origPlain = fallbackPlain(orig.raw, block)
     const keys = ctx.unitKeys ?? []
@@ -536,6 +554,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
       const r = fallbackTableEdits(ctx, ordinal !== undefined ? ctx.scanTables[ordinal] : undefined, o, e)
       applied = r.applied
       failed = r.failed
+      hidden = hiddenCellEdits(orig, edited)
     }
   }
   if (applied === 0) {
@@ -544,6 +563,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   }
   ctx.skipped.length = skipSnap
   for (const f of failed) ctx.skipped.push({ reason: "표 칸 위치를 찾지 못함 — 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
+  for (const f of hidden) ctx.skipped.push({ reason: HIDDEN_CELL_SKIP, before: summarize(f.before), after: summarize(f.after) })
   return applied
 }
 

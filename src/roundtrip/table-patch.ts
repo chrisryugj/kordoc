@@ -301,13 +301,15 @@ function patchNestedTables(
   const irCell = table.cells[oc.gridR!]?.[oc.gridC!]
   const scanCell = scanTable.cellByAnchor.get(`${oc.gridR},${oc.gridC}`)
   const nestedIRs = (irCell?.blocks ?? []).filter(b => b.type === "table" && b.table).map(b => b.table!)
-  if (!scanCell || nestedIRs.length !== origTables.length || scanCell.tables.length !== origTables.length) {
+  // 변경 추적으로 지운 중첩표는 IR 에 없다 (#287)
+  const scanNested = scanCell?.tables.filter(t => !t.deleted) ?? []
+  if (!scanCell || nestedIRs.length !== origTables.length || scanNested.length !== origTables.length) {
     return skip("중첩표 소스맵 매핑 실패")
   }
   let applied = 0
   for (let k = 0; k < origTables.length; k++) {
     if (origTables[k] === editedTables[k]) continue
-    applied += patchHtmlTableRaw(nestedIRs[k], scanCell.tables[k], origTables[k], editedTables[k], ctx, skip, depth + 1)
+    applied += patchHtmlTableRaw(nestedIRs[k], scanNested[k], origTables[k], editedTables[k], ctx, skip, depth + 1)
   }
   return applied
 }
