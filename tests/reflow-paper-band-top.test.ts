@@ -27,3 +27,23 @@ describe("reflow: 본문 위로 삐져나온 용지 기준 띠", () => {
     assert.equal(Number(first.getAttribute("vertpos")), 7060)
   })
 })
+
+describe("reflow: 2단 본문의 용지 기준 띠", () => {
+  it("같은 쪽 다음 단(단 나누기)도 용지 기준 띠 아래에서 시작한다", () => {
+    const secPr = `<hp:secPr><hp:pagePr width="84188" height="119052"><hp:margin header="0" footer="0" left="8788" right="8788" top="16015" bottom="8504"/></hp:pagePr></hp:secPr>` +
+      `<hp:ctrl><hp:colPr type="NEWSPAPER" layout="LEFT" colCount="2" sameSz="1" sameGap="3120"/></hp:ctrl>`
+    const cell = `<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>머리</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="66616" height="11058"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
+    const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM" rowCnt="1" colCnt="1"><hp:sz width="66616" height="11058"/>` +
+      `<hp:pos treatAsChar="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="10885" horzOffset="8787"/><hp:outMargin left="0" right="0" top="0" bottom="1132"/><hp:tr>${cell}</hp:tr></hp:tbl>`
+    const body = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr}${tbl}<hp:t>왼쪽 단</hp:t></hp:run></hp:p>` +
+      `<hp:p paraPrIDRef="0" columnBreak="1"><hp:run charPrIDRef="0"><hp:t>오른쪽 단</hp:t></hp:run></hp:p>`
+    const doc = createXmlParser().parseFromString(`<hs:sec ${NS}>${body}</hs:sec>`, "text/xml")
+    const root = doc.documentElement as unknown as Element
+    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 66612, BODY_H: 94533 })
+    const ps = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p")
+    const v = (p: Element) => Number(Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).filter(s => s.parentNode?.parentNode === p)[0].getAttribute("vertpos"))
+    assert.equal(v(ps[0]), 7060)
+    // 띠를 버리면 오른쪽 단 첫 줄이 0
+    assert.equal(v(ps[1]), 7060)
+  })
+})

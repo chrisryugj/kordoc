@@ -771,11 +771,14 @@ function paperOrigin(p: Element): [number, number, number] {
 
 /** 쪽이 넘어갈 때 — 쪽 바닥을 넘는 문단 기준 어울림 개체는 다음 쪽 위로 옮겨 그 쪽의 줄을 좁힌다(나머지 영역은 버린다).
  *  한컴 저장본: 쪽 아래 56427 문단의 그림(오프셋 3566, 높이 25554, 바깥 510)이 다음 쪽 0~30000 줄을 좁히고 32000 줄부터 온 폭 */
-function carryZones(zones: WrapZone[], bodyH: number, oneColumn: boolean): void {
+function carryZones(zones: WrapZone[], bodyH: number, oneColumn: boolean, samePage = false): void {
   // 다단(단 폭 흐름)은 개체가 다음 단으로 가므로 옮기지 않는다(시험지 2단 문서: 옮기면 손해)
   const moved = oneColumn ? zones.filter(z => z.carry !== undefined && (z.bottom > bodyH || z.nextPage)).map(z => ({ ...z, top: 0, bottom: z.carry!, carry: undefined, nextPage: undefined })) : []
+  // 같은 쪽의 다음 단으로 가면 용지 기준 띠는 그 자리에 남는다 — 한컴 저장본: 2단 시험지 1쪽 머리 표(용지 위 10885, 바닥 + 바깥 아래 = 본문 7060) 아래
+  // 오른쪽 단 첫 줄 7060. 띠를 버려 오른쪽 단이 0 에서 시작했다
+  const kept = samePage ? zones.filter(z => z.paper) : []
   zones.length = 0
-  zones.push(...moved)
+  zones.push(...kept, ...moved)
 }
 
 /** 자란 표로 볼 높이 차(HWPUNIT) — 다시 짠 칸 줄과 한컴 줄의 글꼴 근사 차이보다 크고 한 줄보다 작게 */
@@ -928,6 +931,13 @@ function reflowBlockFlow(
   let staleRest = false
   /** 앞 문단을 다시 짰다 · 뒤 캐시 문단에 줄 이동량 · 앞 캐시 문단의 저장 바닥 */
   let prevReflowed = false, cacheShift = 0, lastStored = 0
+  /** 본문 다단의 지금 단(0 부터) — 쪽 나누기면 0, 줄이 넘치거나 단 나누기면 다음 단(마지막 단 다음은 0). 같은 쪽의 다음 단이면 참 */
+  let flowCol = 0
+  const nextColumn = (pageBreak: boolean): boolean => {
+    const n = bodyFlow && areaW < counter.bodyW! ? Math.max(1, Math.round(counter.bodyW! / areaW)) : 1
+    flowCol = pageBreak || n <= 1 ? 0 : (flowCol + 1) % n
+    return flowCol !== 0
+  }
   for (const p of elements(container)) {
     if (ln(p) !== "p") continue
     if (bodyFlow) { const colW = columnWidthIn(p, counter.bodyW!); if (colW !== undefined) areaW = colW }
@@ -1064,7 +1074,7 @@ function reflowBlockFlow(
         const seg = segs[i]
         let vp = num(seg, "vertpos") + o
         const vs = num(seg, "vertsize")
-        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) { o -= vp; vp = 0; carryZones(zones, bodyH, areaW === counter.bodyW) }
+        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) { o -= vp; vp = 0; carryZones(zones, bodyH, areaW === counter.bodyW, nextColumn(false)) }
         seg.setAttribute("vertpos", String(vp))
       }
       return o
@@ -1081,9 +1091,10 @@ function reflowBlockFlow(
       // 한컴 PDF: 쪽 나누기 빈 문단의 어울림 표 55942 가 새 쪽 맨 위, 줄도 0)
       const own = zones.length > zonesBefore
       zones.length = zonesBefore
+      const samePage = nextColumn(p.getAttribute("pageBreak") === "1" || !!g?.pageBreakBefore)
       if (zones.length || own) {
         // 앞 쪽의 어울림 개체는 새 쪽 줄을 좁히지 않는다 — 비우고 새 쪽 상단에서 다시 조판(쪽 바닥을 넘어 옮겨지는 개체만 남긴다)
-        carryZones(zones, bodyH, areaW === counter.bodyW)
+        carryZones(zones, bodyH, areaW === counter.bodyW, samePage)
         const lsa = findChildByLocalName(p, "linesegarray")
         if (lsa) p.removeChild(lsa)
         const zb = zones.length
