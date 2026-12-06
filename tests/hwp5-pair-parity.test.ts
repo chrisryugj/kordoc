@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import { parseSection, createHwp5DocState } from "../src/hwp5/parser.js"
 import {
   readRecords, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_SHAPE_COMPONENT_PICTURE,
+  TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
 } from "../src/hwp5/record.js"
 import { detectImageMime, extractHwp5Images } from "../src/hwp5/images.js"
 import { blocksToMarkdown } from "../src/table/builder.js"
@@ -395,5 +396,39 @@ describe("인라인 강조 span — HWPX run-spans 와 같은 판정 (글자 모
 
   it("강조 없는 문단은 span 없이 평문", () => {
     assert.equal(parseWith(para("평문 문단", [[0, 0]]))[0].spans, undefined)
+  })
+})
+
+describe("변경 추적으로 지운 구간 — 글을 내지 않는다 (HWPX deleteBegin~deleteEnd 대칭)", () => {
+  /** 영역 태그 레코드 — [시작, 끝) WCHAR 위치 + 종류 상위 8비트 */
+  const ranges = (...tags: Array<[number, number, number]>): Buffer => {
+    const d = Buffer.alloc(12 * tags.length)
+    tags.forEach(([from, to, kind], i) => { d.writeUInt32LE(from, i * 12); d.writeUInt32LE(to, i * 12 + 4); d.writeUInt32LE(((kind << 24) | 1) >>> 0, i * 12 + 8) })
+    return rec(TAG_PARA_RANGE_TAG, 1, d)
+  }
+  // 위치(WCHAR): 지0 운1 탭2~9(16바이트) 😀10~11(서로게이트 짝) 남12 은13 글14
+  const text = Buffer.concat([utf16("지운"), tabChar(0), utf16("😀남은 글")])
+  const run = (trackChanges: boolean, ...tags: Array<[number, number, number]>) => {
+    const doc = createHwp5DocState()
+    doc.trackChanges = trackChanges
+    const warnings: ParseWarning[] = []
+    const blocks = parseSection(readRecords(Buffer.concat([rec(TAG_PARA_HEADER, 0, paraHeaderData()), rec(TAG_PARA_TEXT, 1, text), ranges(...tags)])), null, warnings, 1, doc)
+    return { text: blocks.map(b => b.text).join("|"), warnings }
+  }
+
+  it("탭·서로게이트 짝을 지나도 글자 위치가 맞는다 — 지운 구간이 여럿이어도 남은 글만", () => {
+    const { text: out, warnings } = run(true, [0, 12, RANGE_TRACK_DELETE], [13, 14, RANGE_TRACK_DELETE])
+    assert.equal(out, "남 글")
+    assert.equal(warnings.filter(w => w.code === "HIDDEN_TEXT_FILTERED").length, 1)
+  })
+
+  it("지움이 아닌 영역 태그(형광펜 2·글자 모양 바꿈 0x12)는 글을 그대로 둔다", () => {
+    const { text: out, warnings } = run(true, [0, 15, 2], [0, 15, 0x12])
+    assert.equal(out, "지운\t😀남은 글")
+    assert.equal(warnings.length, 0)
+  })
+
+  it("변경 추적 문서가 아니면 지움 종류도 읽지 않는다", () => {
+    assert.equal(run(false, [0, 12, RANGE_TRACK_DELETE]).text, "지운\t😀남은 글")
   })
 })

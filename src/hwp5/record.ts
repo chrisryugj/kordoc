@@ -14,6 +14,10 @@ export const TAG_CHAR_SHAPE = 0x0044
 export const TAG_PARA_SHAPE = 0x0045
 /** 0x45의 스펙상 정체 — 본문 문단의 줄 조판 정보(HWPTAG_BEGIN+53). TAG_PARA_SHAPE는 역사적 오명 */
 export const TAG_PARA_LINE_SEG = 0x0045
+/** 문단 영역 태그 — [시작, 끝) WCHAR 위치 + 종류(상위 8비트)·데이터(하위 24비트) 12바이트씩 (HWPTAG_BEGIN+54) */
+export const TAG_PARA_RANGE_TAG = 0x0046
+/** 영역 태그 종류 — 변경 추적의 지운 구간 (HWPX deleteBegin~deleteEnd 와 같은 자리) */
+export const RANGE_TRACK_DELETE = 0x11
 export const TAG_CTRL_HEADER = 0x0047
 export const TAG_LIST_HEADER = 0x0048
 /** 구역 끝 메모 목록 — 메모 번호 DWORD, 뒤 LIST_HEADER·문단이 메모 글 (#180) */
@@ -424,6 +428,11 @@ export interface ParaTextState {
   emphRuns?: Array<[number, number]>
   /** 앞 PARA_TEXT 레코드까지의 WCHAR 수 — 글자 모양 위치는 문단 전체 기준 */
   wpos?: number
+  /** 글자 위치(문단 WCHAR 순번)가 변경 추적으로 지운 구간인가 — 있으면 그 자리의 글자·탭·줄바꿈을 내지 않는다(최종본).
+   *  컨트롤은 짝(CTRL_HEADER) 순번이 어긋나지 않게 종전대로 푼다 */
+  deletedAt?: (pos: number) => boolean
+  /** deletedAt 로 뺀 글자가 있었는가 */
+  deletedText?: boolean
 }
 
 /** 리터럴 "$" 표지 (dollarMark) — 유니코드 비문자라 문서 글에 나오지 않는다 */
@@ -517,6 +526,16 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
     }
     if (script !== undefined) setScript(script)
     i += 2
+
+    // 변경 추적으로 지운 글자 — HWPX 의 deleteBegin~deleteEnd 처럼 최종본에서 뺀다. 짝 서로게이트·탭 확장 14바이트도 함께 넘긴다
+    // 줄바꿈은 수식 래퍼(0x000a 0x000b …)가 아닌 맨 0x000a 만
+    const lineBreak = ch === CHAR_SECTION_BREAK && !(i + 16 <= data.length && data.readUInt16LE(i) === 0x000b)
+    if (state.deletedAt && (ch >= 0x0020 || ch === CHAR_TAB || lineBreak) && state.deletedAt(wbase + (i - 2) / 2)) {
+      if (ch === CHAR_TAB && i + 14 <= data.length) i += 14
+      else if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < data.length && (data.readUInt16LE(i) & 0xfc00) === 0xdc00) i += 2
+      state.deletedText = true
+      continue
+    }
 
     switch (ch) {
       // ── char 타입 (2바이트만, 확장 데이터 없음) ──

@@ -2,7 +2,7 @@
 
 import { tidyScriptTags, type ScriptKind } from "../script-tags.js"
 import {
-  extractEquationText, createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE,
+  extractEquationText, createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
   TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_EQEDIT, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
   TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_MEMO_LIST, TAG_FOOTNOTE_SHAPE, fileTimeText, extractText, type HwpRecord, type HwpDocInfo, type IndexedControlResolver, type ParaTextState,
 } from "./record.js"
@@ -131,6 +131,10 @@ export interface Hwp5DocState {
   memos: MemoNote[]
   /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
   oleBlocks?: (storageId: number) => IRBlock[]
+  /** 변경 추적 문서(FileHeader 플래그) — 영역 태그의 지운 구간 글을 내지 않는다(HWPX deleteBegin~deleteEnd 와 같은 최종본) */
+  trackChanges?: boolean
+  /** 지운 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
+  deletedWarned?: boolean
 }
 
 export function createHwp5DocState(): Hwp5DocState {
@@ -278,6 +282,8 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   const charShapeIds: number[] = []
   /** 글자 모양 위치표 [WCHAR 위치, charShapeId] — 첨자 판정 */
   const charShapeRuns: Array<[number, number]> = []
+  /** 변경 추적으로 지운 구간 [시작, 끝) — 변경 추적 문서만 */
+  const deleted: Array<[number, number]> = []
   const ctrls: ParsedCtrl[] = []
 
   let i = start + 1
@@ -303,6 +309,12 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
         charShapeIds.push(rec.data.readUInt32LE(offset + 4))
         charShapeRuns.push([rec.data.readUInt32LE(offset), rec.data.readUInt32LE(offset + 4)])
       }
+    } else if (rec.tagId === TAG_PARA_RANGE_TAG && rec.level === baseLevel + 1 && ctx.doc.trackChanges) {
+      // 구조: [시작(u32) + 끝(u32) + 종류·데이터(u32)] * N
+      for (let offset = 0; offset + 11 < rec.data.length; offset += 12) {
+        const from = rec.data.readUInt32LE(offset), to = rec.data.readUInt32LE(offset + 4)
+        if (rec.data.readUInt32LE(offset + 8) >>> 24 === RANGE_TRACK_DELETE && to > from) deleted.push([from, to])
+      }
     }
     i++
   }
@@ -322,6 +334,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   state.tocLeaders = true
   state.scriptAt = scriptLookup(charShapeRuns, ctx.docInfo)
   state.emphAt = emphasisLookup(charShapeRuns, ctx.docInfo)
+  if (deleted.length > 0) state.deletedAt = pos => deleted.some(([from, to]) => pos >= from && pos < to)
   let inlined = false
   const resolver: IndexedControlResolver = (idx, id) => {
     let ctrl = idx >= 0 && idx < ctrls.length ? ctrls[idx] : undefined
@@ -335,6 +348,10 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   }
   for (const data of textRecords) {
     appendParaText(state, data, resolver)
+  }
+  if (state.deletedText && !ctx.doc.deletedWarned) {
+    ctx.doc.deletedWarned = true
+    ctx.warnings.push({ page: ctx.page, message: "변경추적 삭제 텍스트 출력 제외", code: "HIDDEN_TEXT_FILTERED" })
   }
 
   // FIELD_BEGIN/END 범위 — 시작 위치 내림차순으로 안전하게 치환. 하이퍼링크는 [anchor](url),

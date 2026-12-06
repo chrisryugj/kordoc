@@ -347,6 +347,27 @@ describe("hwpToHwpx — 합성 문서", () => {
       + '<hh:trackChangeAuthors itemCnt="1"><hh:trackChangeAuthor name="user" mark="1" id="1"/></hh:trackChangeAuthors></hh:refList>'), header)
   })
 
+  it("본문(BodyText)에 지움 구간이 남은 변경 추적 문서 — HWP 로 읽어도 HWPX 로 옮겨 읽은 것처럼 지운 글을 빼고 경고를 낸다", async () => {
+    const range = (s: number, e: number): Buffer => { const d = Buffer.alloc(12); d.writeUInt32LE(s, 0); d.writeUInt32LE(e, 4); d.writeUInt32LE(((0x11 << 24) | 1) >>> 0, 8); return rec(0x46, 1, d) }
+    const body = Buffer.concat([paragraph("옛 제목새 제목"), range(0, 4), paragraph("본문 글")])
+    const withFlags = (flags: number): Uint8Array => {
+      const cfb = CFB.read(Buffer.from(buildHwp(body)), { type: "buffer" })
+      const fh = CFB.find(cfb, "/FileHeader")
+      const hdr = Buffer.from(fh.content)
+      hdr.writeUInt32LE(hdr.readUInt32LE(36) | flags, 36)
+      fh.content = hdr
+      return new Uint8Array(CFB.write(cfb, { type: "buffer" }) as Buffer)
+    }
+    const tracked = withFlags(1 << 14)
+    const fromHwp = await parse(tracked)
+    const fromHwpx = await parse(await hwpToHwpx(tracked))
+    assert.equal(fromHwp.markdown.trim(), "새 제목\n\n본문 글")
+    assert.equal(fromHwp.markdown, fromHwpx.markdown)
+    assert.ok(fromHwp.warnings?.some(w => w.code === "HIDDEN_TEXT_FILTERED"), JSON.stringify(fromHwp.warnings))
+    // 변경 추적 문서가 아니면 영역 태그를 지움으로 읽지 않는다 — 종전대로 글을 모두 낸다
+    assert.equal((await parse(withFlags(0))).markdown.trim(), "옛 제목새 제목\n\n본문 글")
+  })
+
   it("형광펜 끝은 끝 앞 글자의 run 에서 닫고, 문단 끝 run 에서 닫힌 것이면 그 run 에 빈 글 마디를 둔다", async () => {
     const pen = (s: number, e: number): Buffer => {
       const d = Buffer.alloc(12)
