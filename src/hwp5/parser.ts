@@ -259,10 +259,14 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
   // 머리말은 문서 맨 앞, 꼬리말은 맨 뒤에 1회 출력
   const blocks: IRBlock[] = [...doc.headerBlocks, ...bodyBlocks, ...doc.footerBlocks]
 
-  // BinData에서 이미지 추출 — 전체 파싱 시 본문 미참조 BinData 이미지도 스윕
+  // BinData에서 이미지 추출 — 전체 파싱 시 본문 미참조 BinData 이미지도 스윕.
+  // 스윕은 DocInfo BIN_DATA 가 선언한 스토리지만 — 선언 없는 BIN 스트림은 편집으로 지운 그림이 컨테이너에 남은 것이라
+  // 문서 끝에 붙이면 지난 판 그림이 섞인다. 선언을 읽지 못했으면(DocInfo 손상) 종전대로 모두 스윕
+  const declaredBins = new Set((docInfo?.binData ?? []).filter(b => b.kind !== "link").map(b => b.storageId))
+  const sweep = !pageFilter && (declaredBins.size > 0 ? declaredBins : true)
   const images = cfb
-    ? extractHwp5Images(cfb.FileIndex, blocks, warnings, !pageFilter, encrypted ? findStream : undefined)
-    : extractHwp5ImagesLenient(lenientCfb!, blocks, warnings, !pageFilter, encrypted ? findStream : undefined)
+    ? extractHwp5Images(cfb.FileIndex, blocks, warnings, sweep, encrypted ? findStream : undefined)
+    : extractHwp5ImagesLenient(lenientCfb!, blocks, warnings, sweep, encrypted ? findStream : undefined)
 
   // 레이아웃 테이블 해체 (heading 감지 전에 수행하여 해체된 텍스트도 heading 감지 대상). 칸 테두리가 보이는 표는 풀지 않는다 —
   // 종전엔 3행 이하·글 많은 표를 테두리와 상관없이 풀어 같은 문서의 HWPX 표 118개가 사라지고 틀 안 중첩표가 바깥 단부터 풀렸다

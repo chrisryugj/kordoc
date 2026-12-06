@@ -110,12 +110,16 @@ function resolveImageSentinels(blocks: IRBlock[], renamed: Map<number, string>, 
   }
 }
 
+/** 본문 미참조 BinData 스윕 범위 — true 면 BinData 의 모든 이미지, 스토리지 ID 집합이면 그 ID 만
+ *  (HWP5: DocInfo BIN_DATA 가 선언한 스토리지. 선언 없는 스트림은 편집 뒤 남은 찌꺼기라 문서에 속하지 않는다) */
+export type BinDataSweep = boolean | ReadonlySet<number>
+
 /** binDataMap 기반 이미지 블록 해결 — strict/lenient·HWP3 공용 */
 export function resolveImageBlocks(
   binDataMap: Map<number, { data: Buffer; name: string }>,
   blocks: IRBlock[],
   warnings: ParseWarning[],
-  sweepUnreferenced?: boolean,
+  sweepUnreferenced?: BinDataSweep,
 ): ExtractedImage[] {
   const imageBlocks: IRBlock[] = []
   collectImageBlocks(blocks, imageBlocks)
@@ -168,8 +172,10 @@ export function resolveImageBlocks(
   // 본문 미참조 BinData 이미지 스윕 — pic 컨트롤이 닿지 않는 이미지(셀 배경 등)를
   // 문서 끝에 image 블록으로 보강한다. 이미지가 아닌 스트림(OLE 등)은 건너뛴다.
   if (sweepUnreferenced) {
+    const declared = sweepUnreferenced === true ? null : sweepUnreferenced
     for (const [storageId, bin] of [...binDataMap.entries()].sort((a, b) => a[0] - b[0])) {
       if (resolved.has(storageId)) continue
+      if (declared && !declared.has(storageId)) continue
       const mime = detectImageMime(bin.data)
       if (!mime) continue
       imageIndex++
@@ -227,7 +233,7 @@ export function extractHwp5Images(
   fileIndex: BinCfbEntry[] | undefined,
   blocks: IRBlock[],
   warnings: ParseWarning[],
-  sweepUnreferenced?: boolean,
+  sweepUnreferenced?: BinDataSweep,
   readStream?: (path: string) => Buffer | null,
 ): ExtractedImage[] {
   const binDataMap = collectHwp5BinData(fileIndex, readStream)
@@ -245,7 +251,7 @@ export function extractHwp5ImagesLenient(
   lcfb: LenientCfbContainer,
   blocks: IRBlock[],
   warnings: ParseWarning[],
-  sweepUnreferenced?: boolean,
+  sweepUnreferenced?: BinDataSweep,
   readStream?: (path: string) => Buffer | null,
 ): ExtractedImage[] {
   const binDataMap = collectHwp5BinDataLenient(lcfb, readStream)

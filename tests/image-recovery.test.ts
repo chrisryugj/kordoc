@@ -93,6 +93,22 @@ describe("HWP5 본문 미참조 BinData 스윕", () => {
     assert.equal(blocks.length, 0)
   })
 
+  it("DocInfo 가 선언한 스토리지만 스윕한다 — 선언 없는 스트림은 지운 그림이 남은 것", () => {
+    const blocks: IRBlock[] = []
+    const images = extractHwp5Images(
+      [
+        { name: "BIN0001.png", content: Buffer.from(PNG_STUB) }, // 편집 전 그림 — DocInfo 에 없음
+        { name: "BIN0002.png", content: Buffer.from(PNG_STUB) }, // 선언된 그림(셀 배경 등)
+      ],
+      blocks,
+      [],
+      new Set([2]),
+    )
+
+    assert.deepEqual(images.map(i => i.source), ["BIN0002.png"])
+    assert.equal(blocks.filter(b => b.type === "image").length, 1)
+  })
+
   it("스윕 비활성(부분 파싱) 시 미참조 BinData를 건드리지 않는다", () => {
     const blocks: IRBlock[] = []
     const images = extractHwp5Images([{ name: "BIN0001.png", content: Buffer.from(PNG_STUB) }], blocks, [], false)
