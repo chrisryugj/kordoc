@@ -5,11 +5,13 @@ import { measureTableHeight } from "../src/render/para-model.js"
 
 const NS = 'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"'
 const seg = (at: number, y: number, h: number) => `<hp:lineseg textpos="${at}" vertpos="${y}" vertsize="${h}" textheight="${h}" baseline="850" spacing="600" horzpos="0" horzsize="10000"/>`
-const table = (content: string, inline: boolean, height = 1000) => `<hp:tbl ${NS} rowCnt="1" colCnt="1" textWrap="TOP_AND_BOTTOM"><hp:sz width="10000" height="${height}"/><hp:pos treatAsChar="${inline ? 1 : 0}" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList>${content}</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="${height}"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
+// 한컴은 칸이 자란 표의 sz 에 키운 높이를 적는다 — 글자처럼 취급하는 표의 sz 가 칸 높이와 같으면 한컴이 키우지 않은 표다(render-table-keep-saved-rows)
+const table = (content: string, inline: boolean, height = 1000, sz = height) => `<hp:tbl ${NS} rowCnt="1" colCnt="1" textWrap="TOP_AND_BOTTOM"><hp:sz width="10000" height="${sz}"/><hp:pos treatAsChar="${inline ? 1 : 0}" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList>${content}</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="${height}"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
+// 안쪽 표 sz 는 한컴처럼 키운 높이, 바깥 표는 sz 를 비워 칸 내용으로 잰 높이만 본다
 function nested(inline: boolean, y = 2000, grown = true, firstY = 0) {
-  const inner = table(`<hp:p><hp:run><hp:t>내용</hp:t></hp:run><hp:linesegarray>${seg(0, 0, grown ? 10000 : 1000)}</hp:linesegarray></hp:p>`, inline)
+  const inner = table(`<hp:p><hp:run><hp:t>내용</hp:t></hp:run><hp:linesegarray>${seg(0, 0, grown ? 10000 : 1000)}</hp:linesegarray></hp:p>`, inline, 1000, grown ? 10000 : 1000)
   const host = `<hp:p><hp:run><hp:t>앞글</hp:t>${inner}</hp:run><hp:linesegarray>${seg(0, firstY, 1000)}${seg(2, y, 1000)}</hp:linesegarray></hp:p>`
-  return createXmlParser().parseFromString(table(host, true), "text/xml").documentElement as unknown as Element
+  return createXmlParser().parseFromString(table(host, true, 1000, 0), "text/xml").documentElement as unknown as Element
 }
 
 describe("중첩 표의 칸 높이", () => {
