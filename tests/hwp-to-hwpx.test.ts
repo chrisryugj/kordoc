@@ -701,3 +701,23 @@ describe("convertToHwpx engine — 한/글 자체 저장", () => {
     }
   })
 })
+
+describe("hwpToHwpx — 저장한 한글 판", () => {
+  /** HwpSummaryInformation — 속성 하나(9번, VT_LPWSTR) */
+  const summary = (s: string): Buffer => {
+    const str = Buffer.from(s + "\u0000", "utf16le"), val = Buffer.alloc(8 + str.length)
+    val.writeUInt32LE(31, 0); val.writeUInt32LE(s.length + 1, 4); str.copy(val, 8)
+    const set = Buffer.alloc(16); set.writeUInt32LE(16 + val.length, 0); set.writeUInt32LE(1, 4); set.writeUInt32LE(9, 8); set.writeUInt32LE(16, 12)
+    const head = Buffer.alloc(48); head.writeUInt16LE(0xfffe, 0); head.writeUInt32LE(1, 24); head.writeUInt32LE(48, 44)
+    return Buffer.concat([head, set, val])
+  }
+  it("HwpSummaryInformation 9번(한글 판)을 version.xml appVersion 에 적고, 렌더는 그 판으로 읽는다", async () => {
+    const { hwpxAppMajor } = await import("../src/render/head-styles.js")
+    const ver = async (extra: Record<string, Buffer>) => (await JSZip.loadAsync(await hwpToHwpx(buildHwp(paragraph("본문"), Buffer.alloc(0), extra)))).file("version.xml")!.async("string")
+    const v = await ver({ "/\u0005HwpSummaryInformation": summary("12, 0, 0, 4204 WIN32LEWindows_10") })
+    assert.match(v, /application="kordoc" appVersion="12, 0, 0, 4204 WIN32LEWindows_10"/)
+    assert.equal(hwpxAppMajor(v), 12)
+    // 판을 모르면 종전대로 kordoc 판 — 렌더는 판을 모르는 문서(2024 규칙)
+    assert.equal(hwpxAppMajor(await ver({})), undefined)
+  })
+})

@@ -117,6 +117,27 @@ function trackChangeSections(c: Hwp5Container): Buffer[] | null {
   return out.length ? out : null
 }
 
+/**
+ * 이 HWP 를 저장한 한글 판 — HwpSummaryInformation 9번 속성(VT_LPWSTR "12, 0, 0, 4204 WIN32LEWindows_10", HWPX version.xml appVersion 과 같은 꼴).
+ * 사본에 적어 두면 렌더가 그 판의 조판 규칙(2024 이전 판의 어울림 개체 옆 줄 폭 등)을 쓴다. 못 읽으면 undefined
+ */
+function hwpAppVersion(c: Hwp5Container): string | undefined {
+  try {
+    const d = c.findStream("/\u0005HwpSummaryInformation")
+    if (!d || d.length < 48) return undefined
+    const set = d.readUInt32LE(44), n = d.readUInt32LE(set + 4)
+    for (let i = 0; i < n && i < 100; i++) {
+      if (d.readUInt32LE(set + 8 + i * 8) !== 9) continue
+      const at = set + d.readUInt32LE(set + 12 + i * 8)
+      if (d.readUInt32LE(at) !== 31) return undefined // VT_LPWSTR
+      const len = d.readUInt32LE(at + 4)
+      const s = d.toString("utf16le", at + 8, Math.min(d.length, at + 8 + len * 2)).replace(/\u0000[\s\S]*$/, "")
+      return /^\d+, \d+, \d+, \d+/.test(s) ? s : undefined
+    }
+  } catch { /* 요약 정보가 없거나 깨짐 — 판을 모르는 사본으로 */ }
+  return undefined
+}
+
 const V13_DEFAULT_SCRIPT = "function OnDocument_New()\r\n{\r\n\t//todo : \r\n}\r\n\r\n"
 
 export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<Uint8Array> {
@@ -171,7 +192,7 @@ export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpTo
   const zip = new JSZip()
   zip.file("mimetype", "application/hwp+zip", { compression: "STORE" })
   zip.file("version.xml", XML_DECL + el("hv:HCFVersion", [["xmlns:hv", "http://www.hancom.co.kr/hwpml/2011/version"], ["tagetApplication", "WORDPROCESSOR"],
-    ["major", 5], ["minor", 1], ["micro", 1], ["buildNumber", 0], ["os", 1], ["xmlVersion", "1.5"], ["application", "kordoc"], ["appVersion", VERSION]]),
+    ["major", 5], ["minor", 1], ["micro", 1], ["buildNumber", 0], ["os", 1], ["xmlVersion", "1.5"], ["application", "kordoc"], ["appVersion", hwpAppVersion(c) ?? VERSION]]),
   { compression: "STORE" })
   const parts = new Map<string, string>([["Contents/header.xml", headerXml(docInfo, link, ctx.binRef, sections.length)]])
 

@@ -133,8 +133,9 @@ export interface RenderStyles {
   early2024?: boolean
 }
 
-/** kordoc 이 쓴 version.xml — appVersion 이 kordoc 판(4.x)이라 한글 판 번호가 아니다. 한글 판을 모르는 문서로(2024 규칙) */
-const madeByKordoc = (versionXml: string | null | undefined) => !!versionXml && /\bapplication="kordoc"/.test(versionXml)
+/** kordoc 이 쓴 version.xml — appVersion 이 kordoc 판(4.x)이라 한글 판 번호가 아니다. 한글 판을 모르는 문서로(2024 규칙).
+ *  HWP 를 바꾼 사본은 원본을 저장한 한글 판(한글 꼴 "12, 0, 0, 4204 …")을 appVersion 에 적는다 — 그 판의 조판 규칙을 쓴다 */
+const madeByKordoc = (versionXml: string | null | undefined) => !!versionXml && /\bapplication="kordoc"/.test(versionXml) && !/appVersion="\s*\d+\s*,\s*\d+\s*,/.test(versionXml)
 
 /** version.xml 의 저장 빌드(appVersion 넷째 수). 없거나 못 읽으면 undefined */
 export function hwpxAppBuild(versionXml: string | null | undefined): number | undefined {
