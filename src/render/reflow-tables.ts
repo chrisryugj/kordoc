@@ -148,6 +148,8 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   const tableCells = mode === "TABLE" ? collectCells(tbl) : []
   const record = mode === "CELL" ? new Map<Element, number[]>() : undefined
   const carries = new Map<Element, Map<number, number>>()
+  /** 칸 안 표가 갈려 넘어간 줄의 새 쪽 기준(cellRowRemainder 가 자를 때 잰 값) — 다시 적을 때 다시 재지 않는다 */
+  const cutBases = new Map<Element, Map<number, number>>()
   for (let r = 0; r < rows.length; r++) {
     let h = rows[r]
     for (const ls of rowNoteLines[r]) if (nN === 0 && ls.length) { nN = 1; nS = ls[Math.min(1, ls.length - 1)] }
@@ -164,7 +166,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
         // 조각이 남은 높이 − 101~102 인 표 52곳은 모두 고정 아님, − 2 인 표 10곳은 모두 고정. 고정 표는 칸 저장 높이를 쪽마다 나눠 가져
         // 위 정렬 칸도 저장 높이 − 조각이 다음 쪽 몫이다(위 정렬 29,198 칸 = 첫 쪽 11,058 + 다음 쪽 18,140 — 남은 글만 세면 797 모자람)
         const fixedRows = tbl.getAttribute("noAdjust") === "1"
-        const rem = cellRowRemainder(cells, r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, record, bases, carries, styles, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows)
+        const rem = cellRowRemainder(cells, r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, record, bases, carries, styles, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows, cutBases)
         // 마지막 행의 칸 줄이 이 쪽에 다 들면(넘는 것은 저장된 행의 빈 높이뿐) 표는 이 쪽에서 끝난다 — 다음 쪽에 바깥 여백만 남기지 않는다
         // (한컴 저장본: 글이 다 든 21090 행이 쪽 바닥을 넘는 3행 표 뒤 빈 문단이 다음 쪽 0, 종전 566)
         if (rem === 0 && r === rows.length - 1) break
@@ -188,7 +190,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     if (y + need + outB > fl() && !(moved && y === outT + headH)) { if (!moved && r === 0) splitWhole = true; y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0 }
     y += h
   }
-  if (record) rebaseSplitCells(record, carries, styles)
+  if (record) rebaseSplitCells(record, carries, styles, cutBases)
   // 앞 쪽들에 놓고 온 몫을 뺀 표 안 각주는 표가 끝나는 쪽 각주로 남긴다(뒤 문단의 쪽 바닥)
   if (moved) splitNotesLast = { n: allN, s: Math.max(0, allS - placed) }
   splitMovedLast = moved
@@ -199,7 +201,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
  * 칸 안 나눔(CELL) 행을 쪽에 남은 높이 avail 에서 가를 때 다음 쪽으로 넘어가는 행 높이. 칸마다 (칸 위 여백 + 줄 바닥) ≤ avail − 칸 아래 여백 인 줄까지
  * 이 쪽에 두고, 남은 줄(첫 남은 줄 위 ~ 내용 끝)에 칸 위아래 여백을 더한다. 어느 칸도 한 줄을 못 넣으면 undefined(행째 다음 쪽)
  */
-function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, avail: number, from: Map<Element, number>, record?: Map<Element, number[]>, bases?: Map<Element, number>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles, contH = 0, piece = Infinity, fixedRows = false): number | undefined {
+function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, avail: number, from: Map<Element, number>, record?: Map<Element, number[]>, bases?: Map<Element, number>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles, contH = 0, piece = Infinity, fixedRows = false, cutBases?: Map<Element, Map<number, number>>): number | undefined {
   // from: 칸마다 앞 쪽들에 이미 놓은 내용 위치 — 그 위치부터의 줄만 이 쪽에 채운다(가른 뒤 갱신)
   // bases: 그 쪽 조각의 기준 — 자르기 직전 줄의 끝(줄 위치 + 높이 + 간격). 넘어간 줄은 그만큼 올라와 0 부터 다시 적힌다(rebaseSplitCells)
   let rem = 0, any = false, placed = false
@@ -259,8 +261,21 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     let nb = k > 0 ? num(segs[k - 1], "vertpos") + num(segs[k - 1], "vertsize") + num(segs[k - 1], "spacing") + spaceAfterAt(segs[k - 1], styles) : base
     const cutV = num(segs[k], "vertpos")
     for (const f of subFloatBottoms(c.sub)) if (f.v0 >= off && f.v0 < cutV && f.bottom <= cutV) nb = Math.max(nb, f.bottom)
-    if (splitAt && cutV >= splitAt.bottom) { nb = Math.max(nb, splitAt.bottom); carry = splitAt.rem - (cutV - splitAt.bottom) }
+    // 자르는 줄이 공백 호스트 줄(앵커한 표 아래로 밀린 줄)이고 그 표가 한 쪽보다 큰 나눔 표면, 표는 다음 쪽 맨 위부터 쪽마다 갈리고 줄은 표가 끝나는
+    // 쪽의 표 나머지 아래로 간다 — 그리기(planTableRows 의 앞 표 조각)와 같다(한컴 저장본: 칸이 갈린 뒤 첫 줄 30744 = 네 쪽에 걸친 26행 표 끝 쪽 아래.
+    // 표째 앞 부분에 둔 것으로 쳐 줄을 새 쪽 0 에 두고 표 네 쪽을 잃어, 큰 칸 마지막 조각이 뒤 표와 겹쳐 그려졌다)
+    const lead = splitAt ? undefined : subFloatBottoms(c.sub).find(f => f.bottom === cutV && f.v0 >= off && !!f.rows?.length && !!f.el && f.carry > contH - c.marginT - c.marginB)
+    const leadEnd = lead && contH > 0 ? splitTableRows(lead.el!, 0, contH - c.marginT - c.marginB, contH - c.marginT - c.marginB, styles) : undefined
+    if (leadEnd !== undefined) nb = cutV - leadEnd
+    if (splitAt && cutV >= splitAt.bottom) {
+      nb = Math.max(nb, splitAt.bottom); carry = splitAt.rem - (cutV - splitAt.bottom)
+      // 표 나머지 아래에 그 줄이 안 들면 줄은 그다음 쪽 맨 위(0) — 그리기는 다음 부분 첫 줄이 표 끝보다 위면 한 쪽 더 넘긴다
+      // (한컴 저장본: 바닥 74626 에서 끝난 칸 안 부속서 표 뒤 문단이 다음 쪽 0. 74626 에 두어 빈 쪽이 생겼다)
+      // 이어진 쪽이라 바닥에서 100 넘게 떨어져야 든다(위 splitTableRows 의 이어진 쪽 칸 줄 여유)
+      if (contH > 0 && carry + lines[k][1] - lines[k][0] > contH - c.marginT - c.marginB - 100) carry = 0
+    }
     if (carry > 0 && cutV > carryFrom) { nb -= carry; const m = carries?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, carry); carries?.set(c.sub, m) }
+    if (leadEnd !== undefined || (splitAt && cutV >= splitAt.bottom)) { const m = cutBases?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, nb); cutBases?.set(c.sub, m) }
     cuts.push([c.el, base + lines[k][0], nb])
     rem = Math.max(rem, end + base - nb + c.marginT + c.marginB)
     // 넘어가는 줄에 앵커한 위아래 배치 개체(칸 안 표 등)는 다음 쪽 조각 바닥까지 선다 — 그리기(planTableRows 마지막 조각)와 같다
@@ -338,7 +353,7 @@ function spaceAfterAt(sg: Element, styles?: RenderStyles): number {
   return styles.paraGeom.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0
 }
 
-function rebaseSplitCells(record: Map<Element, number[]>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles): void {
+function rebaseSplitCells(record: Map<Element, number[]>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles, cutBases?: Map<Element, Map<number, number>>): void {
   for (const [sub, cuts] of record) {
     const segs: Element[] = []
     for (const p of elements(sub)) if (ln(p) === "p") { const lsa = findChildByLocalName(p, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") segs.push(sg) }
@@ -349,6 +364,10 @@ function rebaseSplitCells(record: Map<Element, number[]>, carries?: Map<Element,
       let base = 0
       segs.forEach((sg, i) => { if (old[i] < c) base = Math.max(base, old[i] + num(sg, "vertsize") + num(sg, "spacing") + spaceAfterAt(sg, styles)) })
       for (const f of floats) if (f.v0 < c && f.bottom <= c) base = Math.max(base, f.bottom)
+      // 갈린 칸 안 표 언저리의 자르기는 자를 때 잰 기준 그대로 — 안쪽 표가 제 칸을 다시 적고 나면 다시 잰 표 바닥이 자르기 자리를 넘어 빠진다
+      // (한컴 저장본: 다섯 쪽에 걸친 칸 안 부속서 표 뒤 문단이 표 끝 쪽 다음 쪽. 빠지면 앞 부분에 남아 큰 칸 마지막 조각이 네 쪽 높이로 겹쳐 그려졌다)
+      const fixed = cutBases?.get(sub)?.get(c)
+      if (fixed !== undefined) return fixed
       return base - (carries?.get(sub)?.get(c) ?? 0)
     })
     segs.forEach((sg, i) => {

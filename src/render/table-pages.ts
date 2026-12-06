@@ -77,8 +77,9 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
       // 한컴이 쪽에서 가른 표는 sz 에 첫 쪽 조각만 적는다 — 잰 높이가 sz 보다 크게 자란 표만 쪽을 넘는 표로 본다
       const om = findChildByLocalName(o, "outMargin"), vo = num(pos, "vertOffset"), sz = num(findChildByLocalName(o, "sz"), "height"), full = measureTableHeight(o)
       const top = pTop + (vo < 2 ** 31 ? vo : 0) + num(om, "top")
-      // 첫 행이 이 쪽에 안 들면 표째 다음 쪽으로 가고 뒤 글은 이 쪽에 남는다 — 그때는 쪽 나눔이 아니다
-      if (full > sz + 1000 && (bodyH === undefined || top + (measureTableRowHeights(o)[0] ?? 0) <= bodyH)) floatBottom = Math.max(floatBottom, top + full + num(om, "bottom"))
+      // 첫 행이 이 쪽에 안 들면 표째 다음 쪽으로 가고 뒤 글은 이 쪽에 남는다 — 그때는 쪽 나눔이 아니다. 칸 안 나눔 표는 첫 행도 칸 줄에서 갈려 표째 옮기지 않는다
+      // (한컴 저장본: 칸 하나짜리 1행 부속서 표가 다섯 쪽에 걸친 뒤 다음 문단이 표 끝 쪽 다음 쪽 — 다시 짠 줄 43882 가 앞 줄 500 보다 아래라도 쪽 나눔)
+      if (full > sz + 1000 && (bodyH === undefined || o.getAttribute("pageBreak") === "CELL" || top + (measureTableRowHeights(o)[0] ?? 0) <= bodyH)) floatBottom = Math.max(floatBottom, top + full + num(om, "bottom"))
     }
   }
   return out
