@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.51] - 2026-12-07
+
 ### Fixed
 
 - patch(HWPX): 변경 추적으로 삭제 표시된 표가 남은 문서에서 표 편집이 "표 개수 불일치"로 건너뛰던 것을 고쳤다(#287). 소스맵 스캔이 삭제 구간(deleteBegin~deleteEnd) 안의 표를 세어 파서의 표 수와 어긋났다. 이제 그 표는 표 서수와 중첩표 짝 맞추기에서 빠지고, 파일에는 그대로 남는다. 제보 재현의 네 편집(일반 칸·중첩표 안·중첩표 칸의 표 밖 글·둘을 함께)이 모두 반영된다(종전 1/4 → 4/4)
