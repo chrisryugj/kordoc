@@ -12,15 +12,16 @@ const tables = (text: string, rows: number) => createXmlParser().parseFromString
   `<hp:p ${hp}><hp:run><hp:t>${text}</hp:t>${tbl(1)}${tbl(rows)}</hp:run></hp:p>`, "text/xml").documentElement.getElementsByTagName("hp:tbl") as unknown as Element[]
 
 describe("render: 같은 문단에 앞 표와 함께 앵커한 위아래 배치 표", () => {
-  it("쪽 바닥에서 넘치면 한 쪽에 드는 표는 가르지 않고 표째 다음 쪽 맨 위 + 바깥 위 여백 — 첫 표·쪽보다 긴 표는 종전대로 행 나눔", async () => {
+  it("쪽 바닥에서 넘치면 표째 다음 쪽 맨 위 + 바깥 위 여백 — 쪽보다 긴 쌓인 표도 다음 쪽 맨 위부터 가른다, 첫 표는 종전대로 행 나눔", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const plan = (t: Element) => planTableRows(t, collectCells(t), measureTableRowHeights(t), 4000, 0, 7000).map(ps => ps.map(p => [p.page, p.y]))
     // 표 위 4000, 쪽 7000: 3행(6000)이 넘친다 — 쪽 2에 200 부터. 글 있는 문단도 같다
     assert.deepEqual(plan(tables("", 3)[1]), [[[1, 200]], [[1, 2200]], [[1, 4200]]])
     assert.deepEqual(plan(tables("■ 별표", 3)[1]), [[[1, 200]], [[1, 2200]], [[1, 4200]]])
-    // 앞 개체가 없는 첫 표, 쪽(7000)보다 긴 4행 표는 이 쪽에서 가른다
+    // 앞 개체가 없는 첫 표는 이 쪽에서 가른다
     assert.deepEqual(plan(tables("", 3)[0]).map(ps => ps[0][0]), [0])
-    assert.deepEqual(plan(tables("", 4)[1]).map(ps => ps[0][0]), [0, 1, 1, 1])
+    // 쪽(7000)보다 긴 4행 쌓인 표는 다음 쪽 맨 위부터 가른다(한컴 PDF: 칸 나눔 7행 표 아래 쌓인 3행 표 92545 가 다음 쪽 맨 위부터 두 쪽)
+    assert.deepEqual(plan(tables("", 4)[1]).map(ps => ps[0][0]), [1, 1, 1, 2])
   })
 })

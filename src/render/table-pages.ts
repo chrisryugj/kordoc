@@ -123,7 +123,7 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
 }
 
 /** 같은 문단에서 앞 위아래 배치 개체 뒤에 앵커한 문단 기준 위아래 배치 표인가 */
-function coAnchoredFollower(tbl: Element): boolean {
+export function coAnchoredFollower(tbl: Element): boolean {
   const isTb = (o: Element): boolean => {
     const pos = findChildByLocalName(o, "pos")
     return !!pos && pos.getAttribute("treatAsChar") !== "1" && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA" && (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM"
@@ -202,6 +202,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   if (!first && coAnchoredFollower(tbl)) {
     const outT = num(findChildByLocalName(tbl, "outMargin"), "top")
     if (outT + rowY[nRows] + outB <= BODY_H) return rowH.map((h, r) => [{ page: 1, y: contMT + outT + rowY[r], h }])
+    // 쪽보다 큰 쌓인 표도 다음 쪽 맨 위에서 시작해 거기서 가른다(한컴 PDF: 칸 나눔 7행 표 아래 쌓인 3행 표 92545 가 앞 쪽 남은 4만여 자리를 두고
+    // 다음 쪽 맨 위부터 두 쪽, 첫 쪽 몫 69630 = sz)
+    page = 1; y = contMT + outT; first = true
   }
   const spanStarts = cellSplit ? spanPartRows(cells, rowY, BODY_H) : new Set<number>()
   // 한컴은 행 사이에서 가른 표의 sz 에 첫 쪽 조각 높이를 적는다 — 그 높이가 첫 쪽 안쪽 행 경계와 맞으면 거기서 가른다
