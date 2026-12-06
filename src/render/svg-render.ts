@@ -618,7 +618,14 @@ function renderSectionToPages(
           // 시작해 이 쪽으로 넘기고 앵커 줄을 표 끝 아래에 저장한다(한컴 PDF: 21행 연락처 표가 앞 쪽 13행·이 쪽 8행, 앵커 줄 13086 = 8행 + 바깥 여백)
           if (!localCols && !o.inline && segK === 0 && pushed < -100 && prevPage0 >= 0 && pagesOf[0] === prevPage0 + 1 && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM") {
             const back = tableContPages(o.el, MT + prevEnd0 + omT, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
-            if (back.pages === 1 && Math.abs(back.endY - MT + omB - segV) <= 300) { backPlace.set(o.el, { page: prevPage0, y: MT + prevEnd0 + omT }); continue }
+            // 표가 앞 쪽 끝에서 두 쪽 넘게 이어지면 앵커 줄(과 뒤 줄)은 표가 끝나는 쪽이다 — 저장 리셋은 한 쪽만 넘긴 것으로 보인다
+            // (한컴 PDF: 앞 문단 끝 27633 에서 시작한 3행 표가 두 쪽 넘어 23666 + 바깥 아래 283 = 앵커 줄 23949 에서 끝나는 HWP 저장본 — 한 쪽만 보면
+            // 앵커 줄 쪽에 표를 다시 그려 한 쪽이 늘었다. 같은 내용 HWPX 저장본은 줄을 표 위에 두어 35쪽)
+            if (back.pages >= 1 && Math.abs(back.endY - MT + omB - segV) <= 300) {
+              backPlace.set(o.el, { page: prevPage0, y: MT + prevEnd0 + omT })
+              if (back.pages > 1) { for (let j = segK; j < pagesOf.length; j++) pagesOf[j] += back.pages - 1; cur += back.pages - 1; lastPage = pagesOf[pagesOf.length - 1] }
+              continue
+            }
           }
           // 한 문단의 겹침 금지 어울림 표 둘 이상은 가로로 겹치면 앞 표 아래로 쌓인다 — 남은 자리에 표째 안 들면 다음 쪽 맨 위
           // (한컴 PDF: 같은 문단에 앵커한 14행 표(쪽 높이) 아래 6행 표가 첫 행이 앞 쪽 남은 자리에 드는데도 다음 쪽 맨 위, 같은 자리에 겹쳐 그리던 것)
