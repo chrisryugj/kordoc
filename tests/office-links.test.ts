@@ -27,7 +27,7 @@ describe("오피스 링크", () => {
     assert.doesNotMatch(r.markdown, /javascript/)
   })
 
-  it("PPTX: 같은 주소가 이어진 조각은 한 링크, 링크 없는 조각은 그대로", async () => {
+  it("PPTX: 바깥 링크 관계의 XML 표기가 달라도 같은 주소가 이어진 조각은 한 링크", async (t) => {
     const zip = new JSZip()
     const P = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"`
     zip.file("[Content_Types].xml", CT("ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"))
@@ -37,10 +37,25 @@ describe("오피스 링크", () => {
     const run = (t: string, link?: string) => `<a:r><a:rPr lang="ko-KR">${link ? `<a:hlinkClick r:id="${link}"/>` : ""}</a:rPr><a:t>${t}</a:t></a:r>`
     zip.file("ppt/slides/slide1.xml", `<?xml version="1.0"?><p:sld ${P}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>`
       + `<p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p>${run("자세한 내용은 ")}${run("구청 ", "rId3")}${run("누리집", "rId3")}${run(" 참고")}</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`)
-    zip.file("ppt/slides/_rels/slide1.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="${REL}/hyperlink" Target="https://www.gwangjin.go.kr/" TargetMode="External"/></Relationships>`)
-    const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
-    assert.ok(r.success)
-    if (!r.success) return
-    assert.match(r.markdown, /자세한 내용은 \[구청 누리집\]\(https:\/\/www\.gwangjin\.go\.kr\/\) 참고/)
+    const ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    const url = "https://example.org/report?a=1&b=2"
+    const cases = [
+      { name: "기본 관계", xml: `<Relationship Id="rId3" Type="${REL}/hyperlink" Target="${url.replace("&", "&amp;")}" TargetMode="External"/>`, href: url },
+      { name: "작은따옴표 속성", xml: `<Relationship Id='rId3' Type='${REL}/hyperlink' Target='${url.replace("&", "&amp;")}' TargetMode='External'/>`, href: url },
+      { name: "관계 요소에 접두사", xml: `<pkg:Relationship Id="rId3" Type="${REL}/hyperlink" Target="${url.replace("&", "&amp;")}" TargetMode="External"/>`, href: url },
+      { name: "숫자 문자 참조", xml: `<Relationship Id="rId3" Type="${REL}/hyperlink" Target="${url.replace("&", "&#38;")}" TargetMode="External"/>`, href: url },
+      { name: "허용하지 않는 스킴", xml: `<Relationship Id="rId3" Type="${REL}/hyperlink" Target="ftp://example.org/report" TargetMode="External"/>`, href: null },
+      { name: "패키지 내부 링크", xml: `<Relationship Id="rId3" Type="${REL}/hyperlink" Target="slide2.xml"/>`, href: null },
+      { name: "다른 관계 유형", xml: `<Relationship Id="rId3" Type="${REL}/image" Target="https://example.org/logo.png" TargetMode="External"/>`, href: null },
+    ]
+    for (const { name, xml, href } of cases) {
+      await t.test(name, async () => {
+        zip.file("ppt/slides/_rels/slide1.xml.rels", `<?xml version="1.0"?><Relationships xmlns="${ns}" xmlns:pkg="${ns}">${xml}</Relationships>`)
+        const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
+        assert.ok(r.success)
+        const label = href ? `[구청 누리집](${href})` : "구청 누리집"
+        assert.equal(r.markdown, `자세한 내용은 ${label} 참고`)
+      })
+    }
   })
 })

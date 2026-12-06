@@ -99,37 +99,32 @@ function resolvePart(baseDir: string, target: string): string {
 
 interface Rel { type: string; target: string }
 
-/** 파트의 관계(.rels) — rId → { type, 절대 경로 }. 외부 링크는 뺀다 */
-async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Promise<Map<string, Rel>> {
-  const map = new Map<string, Rel>()
+interface PartRelationships {
+  rels: Map<string, Rel>
+  links: Map<string, string>
+}
+
+async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Promise<PartRelationships> {
+  const rels = new Map<string, Rel>()
+  const links = new Map<string, string>()
   const slash = part.lastIndexOf("/")
   const dir = slash >= 0 ? part.slice(0, slash) : ""
   const file = zip.file(`${dir ? dir + "/" : ""}_rels/${part.slice(slash + 1)}.rels`)
-  if (!file) return map
+  if (!file) return { rels, links }
   const doc = parseXml(await readZipEntry(file, "text"), warnings, file.name)
   for (const rel of childrenByLocalName(doc.documentElement, "Relationship")) {
     const id = getAttr(rel, "Id")
     const target = getAttr(rel, "Target")
-    if (!id || !target || getAttr(rel, "TargetMode") === "External") continue
-    map.set(id, { type: getAttr(rel, "Type") ?? "", target: resolvePart(dir, target) })
+    if (!id || !target) continue
+    const type = getAttr(rel, "Type") ?? ""
+    if (getAttr(rel, "TargetMode") === "External") {
+      const href = type.endsWith("/hyperlink") ? sanitizeHref(target) : null
+      if (href) links.set(id, href)
+    } else {
+      rels.set(id, { type, target: resolvePart(dir, target) })
+    }
   }
-  return map
-}
-
-/** 파트의 바깥 링크 관계(TargetMode External, 하이퍼링크) rId → 주소. 허용 스킴이 아니면 뺀다 */
-async function externalLinks(zip: JSZip, part: string): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  const slash = part.lastIndexOf("/")
-  const file = zip.file(`${slash >= 0 ? part.slice(0, slash + 1) : ""}_rels/${part.slice(slash + 1)}.rels`)
-  if (!file) return map
-  const xml = await readZipEntry(file, "text")
-  for (const m of xml.matchAll(/<Relationship\b[^>]*>/g)) {
-    if (!/TargetMode="External"/.test(m[0]) || !/\/hyperlink"/.test(m[0])) continue
-    const id = /\bId="([^"]+)"/.exec(m[0])?.[1], target = /\bTarget="([^"]+)"/.exec(m[0])?.[1]
-    const href = target ? sanitizeHref(target.replace(/&amp;/g, "&")) : null
-    if (id && href) map.set(id, href)
-  }
-  return map
+  return { rels, links }
 }
 
 /** 발표 순서대로 슬라이드 파트 — presentation.xml 이 없거나 비면 파일 번호 순 */
@@ -138,7 +133,7 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<string[
   const presFile = zip.file("ppt/presentation.xml")
   if (presFile) {
     const pres = parseXml(await readZipEntry(presFile, "text"), warnings, "ppt/presentation.xml")
-    const rels = await readRels(zip, "ppt/presentation.xml", warnings)
+    const { rels } = await readRels(zip, "ppt/presentation.xml", warnings)
     const list = findChildByLocalName(pres.documentElement, "sldIdLst")
     for (const sld of list ? childrenByLocalName(list, "sldId") : []) {
       const target = rels.get(getRelId(sld) ?? "")?.target
@@ -425,9 +420,9 @@ export async function parsePptxDocument(
       warnings.push({ page, code: "HIDDEN_TEXT_FILTERED", message: `PPTX 숨긴 슬라이드 ${page}쪽을 건너뜁니다` })
       continue
     }
-    const rels = await readRels(zip, slides[i], warnings)
+    const { rels, links } = await readRels(zip, slides[i], warnings)
     const tree = findPath(root, "cSld", "spTree")
-    if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links: await externalLinks(zip, slides[i]) }, blocks)
+    if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links }, blocks)
     const notes = await notesText(zip, rels, warnings)
     if (notes) blocks.push({ type: "paragraph", text: `발표자 노트: ${notes}`, quote: true, pageNumber: page })
   }
