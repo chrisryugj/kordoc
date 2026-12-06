@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.46](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.46)** · 2026-12-06
+Latest release: **[4.25.47](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.47)** · 2026-12-06
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.47 | Rendering now breaks pages like Hancom PDFs for section files with several section definitions, tables with more than 4,096 cells, page-spanning tables in multi-column sections, HWP files with pictures or tables on master pages, paper-relative object sizes and trailing blank paragraphs at section ends | Page count match on 2,591 Hancom PDF pairs: stored lines 2,574 → **2,583**, fresh layout 2,559 → **2,562** (0 docs worse) · 5,277-row annex 1 → **162 pages** (Hancom 162) · 5,610 tests, 0 failures |
 | 4.25.46 | `kordoc watch --webhook` no longer writes the webhook URL path and query (secrets) to logs or error messages (#278). HWPX table-of-contents lines get no emphasis markers (#276), and bulleted or numbered paragraphs carry the same emphasis in HWP and HWPX (#277) | Webhook line in the start log → **host only** (`/***`) · emphasis markers changed in 20 of 4,165 corpus HWP/HWPX docs · 5,596 tests, 0 failures |
 | 4.25.45 | Rendering keeps a column-break paragraph on the same page when the empty paragraph right before it was pushed off the bottom of the previous page (Hancom prints one page with no blank page). A page-break paragraph still prints the empty page as before | Fresh-layout page count match on 2,591 Hancom PDF pairs 2,557 → **2,559**, stored lines **2,574** unchanged · 5,583 tests, 0 failures |
 | 4.25.44 | HWP 5.x no longer appends leftover image streams that DocInfo does not declare (#274) and drops text deleted under change tracking (#275). Rendering matches Hancom PDF page breaks for column-definition paragraphs in cells, stale stored splits on continued pages, objects in cells and objects overlapping inline lines | Leftover images in 16 corpus HWP docs → **0** (no declared image lost) · page count match on 2,591 Hancom PDF pairs 2,571 → **2,574**, fresh layout 2,551 → **2,557** |
 | 4.25.43 | HWP 5.x now renders through the HWPX layout of a converted copy, fixing two-column exam sheets that came out at half the page count. Fixes object lines under at-least line spacing, page breaks for paragraphs moved to a new page and overlap-allowed objects, and adds `layoutDocument` to lay out once and draw page SVGs on demand | Page count matching Hancom PDF on 1,172 HWP docs: 1,145 → **1,158** · 2,591 docs with stored lines 2,559 → **2,571** · with fresh layout 2,547 → **2,551** |
-| 4.25.42 | patch now swaps only the picture when an edit changes just an image path, keeping the object frame (HWPX and HWP, body and table cells, format may change, #271). Agency packs measure sample writing (structure, item counts, notation habits) so lint can advise against the samples (new MCP writing_guide, 23 tools), and a Gwangjin report preset (gwangjin) is added. Fixes patch inserting a new image line as literal text and closing brackets in bracketed form inputs | Image swap: 2 applied each in HWPX and HWP, verification residual **0** · other 7 official-document presets byte-identical · 403 fields lose a stray closing bracket · 5,572 tests, 0 failures |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 

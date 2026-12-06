@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.47] - 2026-12-06
+
 ### Fixed
 
 - 렌더: 구역 파일 하나에 구역 정의(secPr)가 든 최상위 문단이 여럿이면 그 문단마다 새 구역(새 쪽)으로 가른다. 한 구역 스트림에 구역 나누기를 거듭한 HWP 를 HWPX 로 바꾸면 secPr 이 한 파일에 여럿 남는다(같은 판 한컴 PDF: 문단마다 구역 나누기인 수식 문서 4쪽. 첫 구역 정의만 봐 1쪽에 겹쳤다)
