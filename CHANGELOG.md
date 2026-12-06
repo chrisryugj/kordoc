@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.43] - 2026-12-06
+
 ### Added
 
 - 렌더 `layoutDocument(input, options)`: 문서를 한 번 조판해 두고 쪽 SVG 를 그때그때 꺼낸다. 미리보기처럼 쪽을 몇 장씩 나눠 그릴 때 `renderDocumentToScene` 은 부를 때마다 문서 전체를 다시 조판했다. `renderHwpxPages`·`renderHwp5Pages` 결과에도 `pageSvg(page)`(열거하지 않는 속성이라 결과를 통째로 견주는 쪽은 그대로)
