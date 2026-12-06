@@ -108,6 +108,31 @@ describe("DOCX 파서", () => {
     assert.ok(result.outline && result.outline.length >= 2)
   })
 
+  it("문단에 직접 건 개요 수준(outlineLvl)이 스타일보다 앞선다 — 직접 수준은 제목, 본문 수준(9)은 제목 스타일이어도 본문", async () => {
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+  </w:style>
+</w:styles>`
+
+    const buffer = await createDocx(`
+      <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>1. 추진 배경</w:t></w:r></w:p>
+      <w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>가. 현황</w:t></w:r></w:p>
+      <w:p><w:r><w:t>본문 텍스트</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="9"/></w:pPr><w:r><w:t>제목 모양 본문</w:t></w:r></w:p>
+    `, { styles })
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("# 1. 추진 배경"), result.markdown)
+    assert.ok(result.markdown.includes("## 가. 현황"), result.markdown)
+    assert.ok(!result.markdown.includes("# 제목 모양 본문"), result.markdown)
+    assert.deepEqual(result.outline?.map(o => o.text), ["1. 추진 배경", "가. 현황"])
+  })
+
   it("테이블 파싱", async () => {
     const buffer = await createDocx(`
       <w:tbl>
