@@ -191,9 +191,12 @@ export function buildPara(p: Element): ParaModel {
           // 돌린 도형의 sz 는 돌린 뒤 외접 크기라 sz 를 따른다(270° 글상자: sz 14585×2760·curSz 2760×14585, 줄 2760)
           const cur = findChildByLocalName(ch, "curSz")
           const rot = num(findChildByLocalName(ch, "rotationInfo"), "angle") % 360
-          const box = findChildByLocalName(ch, "drawText") && !rot && num(cur, "width") > 0 && num(cur, "height") > 0 && num(cur, "height") < 2 ** 31
-          const w = box ? num(cur, "width") : num(sz, "width") || num(cur, "width") || num(findChildByLocalName(ch, "orgSz"), "width")
-          const h = box ? num(cur, "height") : num(sz, "height") || num(cur, "height") || num(findChildByLocalName(ch, "orgSz"), "height")
+          // curSz 는 쪽마다 따로 본다 — 0 인 쪽만 sz 로(한컴 저장본: curSz 0×4066·sz 10100×2400 인 세로로 늘린 글상자 줄 높이 4066,
+          // curSz 7813×0 은 sz 높이 2400. 둘 다 있어야 curSz 를 써 4066 을 2400 으로 재 편람 질의 표가 한 쪽 일찍 끝났다)
+          const box = !!findChildByLocalName(ch, "drawText") && !rot
+          const curOk = (v: number): boolean => box && v > 0 && v < 2 ** 31
+          const w = curOk(num(cur, "width")) ? num(cur, "width") : num(sz, "width") || num(cur, "width") || num(findChildByLocalName(ch, "orgSz"), "width")
+          const h = curOk(num(cur, "height")) ? num(cur, "height") : num(sz, "height") || num(cur, "height") || num(findChildByLocalName(ch, "orgSz"), "height")
           const inline = pos?.getAttribute("treatAsChar") === "1"
           // 글자처럼 취급하는 개체는 outMargin 좌/우를 가로 배선 (ParaObj.omL 주석 — rhwp #3396 동종)
           const om = inline ? findChildByLocalName(ch, "outMargin") : null
