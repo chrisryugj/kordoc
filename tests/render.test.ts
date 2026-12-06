@@ -1098,16 +1098,21 @@ describe("render: 캐시가 섞인 문서", () => {
 })
 
 describe("render: 문서 끝 빈 쪽", () => {
-  it("문서 끝에 빈 문단만 든 쪽(쪽 나누기 걸린 빈 끝 문단)은 찍지 않는다", async () => {
-    const zip = await JSZip.loadAsync(await markdownToHwpx("본문\n\n끝"))
-    const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
-    let sec = await zip.file(secName)!.async("string")
-    let k = 0
-    sec = sec.replace(/<\/hp:p>/g, () => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${k++ === 0 ? 0 : 1600}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
-    sec = sec.replace("</hs:sec>", `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="1"><hp:run charPrIDRef="0"/><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p></hs:sec>`)
-    zip.file(secName, sec)
-    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
-    assert.equal(r.pageSvgs.size, 1)
+  it("문서 끝 쪽 나누기 빈 문단의 쪽은 앞 쪽 내용이 본문 40% 아래까지 내려왔으면 찍지 않고, 그 위에서 끝났으면 찍는다", async () => {
+    const pages = async (lastV: number) => {
+      const zip = await JSZip.loadAsync(await markdownToHwpx("본문\n\n끝"))
+      const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+      let sec = await zip.file(secName)!.async("string")
+      let k = 0
+      sec = sec.replace(/<\/hp:p>/g, () => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${k++ === 0 ? 0 : lastV}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
+      sec = sec.replace("</hs:sec>", `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="1"><hp:run charPrIDRef="0"/><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p></hs:sec>`)
+      zip.file(secName, sec)
+      return (await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))).pageSvgs.size
+    }
+    // 본문 65762: 서식 표가 쪽을 채운 법령 서식 다섯 — 한컴 PDF 에 그 쪽 없음
+    assert.equal(await pages(60000), 1)
+    // 쪽 나누기 제목 문단(15000~22508) 뒤 쪽 나누기 빈 문단 — 한컴 PDF 빈 쪽(미주 문서는 그 쪽에 미주)
+    assert.equal(await pages(1600), 2)
   })
 })
 

@@ -4,7 +4,7 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst, buildPara } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 
 /**
@@ -124,6 +124,30 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
   const trail = elements(root).filter(p => ln(p) === "p" && (paraSegPages.get(p) ?? []).some(x => x > lastContent))
   const breaks = trail.some(p => p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1")
   let keepTrail = !lastSection && breaks
+  // 쪽 나누기 빈 끝 문단도 앞 쪽 내용이 본문 위 40% 안에서 끝났으면(개체 바닥 포함) 그 쪽을 찍는다 — 한컴 PDF: 쪽 나누기 제목 문단(본문 70014 의
+  // 15000~22508, 32%) 뒤 쪽 나누기 빈 문단이 빈 쪽(미주 문서는 그 쪽에 미주). 서식 표가 47% 이상 채운 법령 서식 여섯은 그 쪽 없이 끝난다
+  if (!keepTrail && lastSection && trail.length && trail[0].getAttribute("pageBreak") === "1" && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly) {
+    let bottom = 0
+    for (const p of elements(root)) {
+      if (ln(p) !== "p") continue
+      const pg = paraSegPages.get(p)
+      if (!pg?.includes(lastContent)) continue
+      const pm = buildPara(p)
+      pm.segs.forEach((sg, k) => {
+        if (pg[k] !== lastContent) return
+        let h = sg.textheight
+        for (const o of pm.objs) {
+          const pos = findChildByLocalName(o.el, "pos"), oh = Math.max(o.height, o.tag === "tbl" ? measureTableHeight(o.el) : 0)
+          // 종이·쪽 기준 개체는 정렬대로 — 아래 정렬은 본문 바닥, 가운데는 쪽 가운데(한컴 PDF: 종이 가운데 판권 표 뒤 쪽 나누기 빈 문단 쪽 없음)
+          const rel = pos?.getAttribute("vertRelTo") ?? "PARA", va = pos?.getAttribute("vertAlign") ?? "TOP"
+          if (!o.inline && rel !== "PARA") { bottom = Math.max(bottom, va === "BOTTOM" ? BODY_H : va === "CENTER" ? (BODY_H + oh) / 2 : num(pos, "vertOffset") + oh); continue }
+          h = Math.max(h, o.inline ? o.height : num(pos, "vertOffset") + oh)
+        }
+        bottom = Math.max(bottom, sg.vertpos + h)
+      })
+    }
+    keepTrail = bottom <= BODY_H * 0.4
+  }
   if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly && trail[0].getAttribute("pageBreak") !== "1") {
     let fits = true, lineEnd = 0
     for (const p of elements(root)) {
