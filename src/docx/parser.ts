@@ -339,6 +339,12 @@ function extractRun(r: Element): RunResult {
     else if (matchesLocal(el, "br") || matchesLocal(el, "cr")) text += "\n"
     else if (matchesLocal(el, "tab")) text += " "
     else if (matchesLocal(el, "sym")) text += symbolChar(getAttr(el, "font"), getAttr(el, "char"))
+    // 윗주(w:ruby) — 본 글(rubyBase)만 낸다. 위에 작게 단 글(rt)은 HWP 덧말처럼 내지 않는다
+    else if (matchesLocal(el, "ruby")) {
+      for (const base of getChildElements(el, "rubyBase")) {
+        for (const br of getChildElements(base, "r")) text += extractRun(br).text
+      }
+    }
   }
 
   let bold = false
