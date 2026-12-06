@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.46] - 2026-12-06
+
+### Security
+
+- `kordoc watch --webhook`: 시작 로그와 URL 형식 오류 메시지에 웹훅 URL 전체를 찍어, Slack·Discord 처럼 경로·쿼리가 곧 비밀인 웹훅이 CI·컨테이너 로그에 남았다. 로그에는 프로토콜과 호스트만 남기고(`https://hooks.example.com/***`) 형식 오류 메시지에는 입력값을 싣지 않는다 (#278, @TaewookKwak)
+
+### Fixed
+
+- HWPX: 목차 항목(채움 탭 + 쪽 번호)에 강조 표지를 달지 않는다. 제목만 굵은 목차 줄이 ` **1. 제목**(부제) 66` 처럼 나왔다. HWP 목차 문단과 같이 평문 (#276, @RionHwang0)
+- HWPX·HWP 5.x: 자동번호·글머리표 문단의 강조를 두 형식이 같게 낸다. HWPX 는 머리표 문단의 부분 강조가 사라졌고, HWP 는 표 칸 안 통째로 굵은 머리표 문단에 표지를 달았다. 코퍼스 HWP·HWPX 4,165문서 중 20문서 변화(HWPX 14 강조 새로 표시, HWP 6 칸 안 전체 굵은 번호 문단 표지 빠짐) (#277, @RionHwang0)
+
 ## [4.25.45] - 2026-12-06
 
 ### Fixed
