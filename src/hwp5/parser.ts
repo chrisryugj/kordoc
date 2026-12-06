@@ -2,7 +2,7 @@
 
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
-  FLAG_DISTRIBUTION, FLAG_DRM, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
+  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
 } from "./record.js"
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
 import { inlineImagesIntoMarkdown } from "../image/transcode.js"
@@ -219,6 +219,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
   const doc = createHwp5DocState()
   doc.keepTrailingEmptyCols = options?.keepTrailingEmptyCols
   doc.includeFieldPlaceholders = options?.includeFieldPlaceholders
+  doc.trackChanges = (c.header.flags & FLAG_TRACK_CHANGES) !== 0
   // OLE 개체(차트·엑셀): BinData 는 개체를 처음 만날 때 한 번만 읽는다
   let bins: Map<number, { data: Buffer; name: string }> | undefined
   const charts = new Map<number, IRBlock[]>()
