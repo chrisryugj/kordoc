@@ -269,7 +269,7 @@ function walkSection(
             // 되읽는다. 자사 default 외에는 혼합 가드 — 전체 볼드 셀은 헤더행·라벨열의
             // 구조 서식이 지배적이라 마커를 억제한다
             const cellSpanMode = spanModeOf(ctx.shared.kordocLayout)
-            if (cellSpanMode && !ph?.prefix) {
+            if (cellSpanMode && !ph?.prefix && !tocEntry) {
               const spans = extractRunSpans(el, ctx, cellSpanMode, cellSpanMode !== "kordoc")
               if (spans && spans.map(s => s.text).join("").replace(/[ \t]+/g, " ").trim() === text) {
                 cellBlock.spans = spans
@@ -313,7 +313,8 @@ function walkSection(
             // 왕복 채널(자사 생성 파일 + 외래 실속성) — 인라인 강조 span·인용 복원
             const spanMode = spanModeOf(ctx.shared.kordocLayout)
             if (!headingLevel && spanMode) {
-              if (!ph?.prefix) {
+              // 목차 항목(채움 탭 + 쪽 번호)은 평문 — span 은 탭을 빈칸으로 읽어 제목과 쪽 번호 사이 탭이 사라진다 (HWP5 목차 문단과 같다)
+              if (!ph?.prefix && !tocEntry) {
                 const spans = extractRunSpans(el, ctx, spanMode, spanMode === "gongmun")
                 // 무결성 가드: span 연결이 블록 텍스트와 일치할 때만 (cleanText 변형과
                 // 어긋난 문단은 평문 유지 — 마커가 본문을 오염시키지 않게)
