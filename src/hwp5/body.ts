@@ -18,6 +18,7 @@ import { applyZoneEdges, type CellZone } from "../table/cell-zones.js"
 import { sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
+import { collectImageBlocks } from "./images.js"
 
 /** 중첩표/글상자 재귀 깊이 상한 — 표 "중첩 단계" 기준.
  *  실무 문서 중첩은 2~3단이라 8이면 충분하며, 바이너리 파싱 비용상
@@ -135,6 +136,8 @@ export interface Hwp5DocState {
   trackChanges?: boolean
   /** 지운 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
   deletedWarned?: boolean
+  /** 변경 추적으로 지운 그림의 BinData 스토리지 ID — 미참조 그림 스윕이 되살리지 않게 뺀다 (HWPX deletedImageRefs 대칭) */
+  deletedImageIds?: Set<number>
 }
 
 export function createHwp5DocState(): Hwp5DocState {
@@ -336,13 +339,23 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   state.emphAt = emphasisLookup(charShapeRuns, ctx.docInfo)
   if (deleted.length > 0) state.deletedAt = pos => deleted.some(([from, to]) => pos >= from && pos < to)
   let inlined = false
-  const resolver: IndexedControlResolver = (idx, id) => {
+  const resolver: IndexedControlResolver = (idx, id, deleted) => {
     let ctrl = idx >= 0 && idx < ctrls.length ? ctrls[idx] : undefined
     if (!ctrl || (ctrl.idRaw !== id && ctrl.id !== id)) {
       ctrl = ctrls.find(c => !c.resolved && (c.idRaw === id || c.id === id))
     }
     if (!ctrl) return null
     ctrl.resolved = true
+    // 변경 추적으로 지운 표·그리기 개체 — HWPX 의 DELETABLE_OBJECT_TAGS 처럼 최종본에서 뺀다. 지운 그림의 BinData 는 스윕에서도 뺀다
+    if (deleted && ctrl.afterBlocks && (ctrl.id === CTRL_TBL || ctrl.id === CTRL_GSO)) {
+      const ids = (ctx.doc.deletedImageIds ??= new Set())
+      const pics: IRBlock[] = []
+      collectImageBlocks(ctrl.afterBlocks, pics)
+      for (const pic of pics) { const sid = parseInt(pic.text ?? "", 10); if (!isNaN(sid)) ids.add(sid) }
+      ctrl.afterBlocks = undefined
+      state.deletedText = true
+      return null
+    }
     if (ctrl.inlineText) inlined = true
     return ctrl.inlineText ?? null
   }

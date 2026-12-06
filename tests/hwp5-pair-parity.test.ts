@@ -416,6 +416,31 @@ describe("변경 추적으로 지운 구간 — 글을 내지 않는다 (HWPX de
     return { text: blocks.map(b => b.text).join("|"), warnings }
   }
 
+  it("지움 구간 안의 그림은 내지 않고, 그 BinData 를 스윕 제외 목록에 둔다 — 구간 밖 그림은 그대로", () => {
+    const pic = Buffer.alloc(73)
+    pic.writeUInt16LE(1, 71) // BinData 스토리지 1
+    // 위치(WCHAR): 그림 컨트롤 0~7, 글8
+    const records = (tags: Array<[number, number, number]>): Buffer => Buffer.concat([
+      rec(TAG_PARA_HEADER, 0, paraHeaderData()),
+      rec(TAG_PARA_TEXT, 1, Buffer.concat([extCtrlChar(11, " osg"), utf16("글")])),
+      ranges(...tags),
+      rec(TAG_CTRL_HEADER, 1, Buffer.from(" osg", "ascii")),
+      rec(TAG_SHAPE_COMPONENT_PICTURE, 2, pic),
+    ])
+    const doc = createHwp5DocState()
+    doc.trackChanges = true
+    const blocks = parseSection(readRecords(records([[0, 8, RANGE_TRACK_DELETE]])), null, [], 1, doc)
+    assert.deepEqual(blocks.map(b => b.type), ["paragraph"])
+    assert.equal(blocks[0].text, "글")
+    assert.deepEqual([...doc.deletedImageIds ?? []], [1])
+
+    const keptDoc = createHwp5DocState()
+    keptDoc.trackChanges = true
+    const kept = parseSection(readRecords(records([[8, 9, RANGE_TRACK_DELETE]])), null, [], 1, keptDoc)
+    assert.ok(kept.some(b => b.type === "image"), JSON.stringify(kept))
+    assert.equal(keptDoc.deletedImageIds, undefined)
+  })
+
   it("탭·서로게이트 짝을 지나도 글자 위치가 맞는다 — 지운 구간이 여럿이어도 남은 글만", () => {
     const { text: out, warnings } = run(true, [0, 12, RANGE_TRACK_DELETE], [13, 14, RANGE_TRACK_DELETE])
     assert.equal(out, "남 글")

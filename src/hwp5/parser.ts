@@ -263,8 +263,11 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
   // BinData에서 이미지 추출 — 전체 파싱 시 본문 미참조 BinData 이미지도 스윕.
   // 스윕은 DocInfo BIN_DATA 가 선언한 스토리지만 — 선언 없는 BIN 스트림은 편집으로 지운 그림이 컨테이너에 남은 것이라
   // 문서 끝에 붙이면 지난 판 그림이 섞인다. 선언을 읽지 못했으면(DocInfo 손상) 종전대로 모두 스윕
+  // 변경 추적으로 지운 그림의 스토리지도 스윕하지 않는다 — 본문에서 뺀 그림이 문서 끝에 되살아나지 않게 (HWPX deletedImageRefs 대칭)
   const declaredBins = new Set((docInfo?.binData ?? []).filter(b => b.kind !== "link").map(b => b.storageId))
-  const sweep = !pageFilter && (declaredBins.size > 0 ? declaredBins : true)
+  const sweepAll = declaredBins.size === 0
+  for (const id of doc.deletedImageIds ?? []) declaredBins.delete(id)
+  const sweep = !pageFilter && (sweepAll ? true : declaredBins)
   const images = cfb
     ? extractHwp5Images(cfb.FileIndex, blocks, warnings, sweep, encrypted ? findStream : undefined)
     : extractHwp5ImagesLenient(lenientCfb!, blocks, warnings, sweep, encrypted ? findStream : undefined)

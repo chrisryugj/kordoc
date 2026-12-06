@@ -45,8 +45,8 @@ function paragraph(text: string, runs: Array<[number, number]> = [[0, 0]], level
     rec(0x44, level + 1, cs), rec(0x45, level + 1, seg)])
 }
 
-/** 2×2 표 앵커 문단 */
-function table2x2(cells: string[][]): Buffer {
+/** 2×2 표 앵커 문단 — extra 는 글자 모양 다음에 둘 문단 레코드(영역 태그 등) */
+function table2x2(cells: string[][], extra: Buffer = Buffer.alloc(0)): Buffer {
   const anchor = Buffer.alloc(16)
   anchor.writeUInt16LE(0x0b, 0)
   anchor.write(" lbt", 2, "ascii")
@@ -69,7 +69,7 @@ function table2x2(cells: string[][]): Buffer {
   table.writeUInt16LE(2, 18)
   table.writeUInt16LE(2, 20)
   table.writeUInt16LE(1, 22) // 테두리
-  const parts = [rec(0x42, 0, header), rec(0x43, 1, text), rec(0x44, 1, Buffer.alloc(8)), rec(0x47, 1, ctrl), rec(0x4d, 2, table)]
+  const parts = [rec(0x42, 0, header), rec(0x43, 1, text), rec(0x44, 1, Buffer.alloc(8)), extra, rec(0x47, 1, ctrl), rec(0x4d, 2, table)]
   for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
     const lh = Buffer.alloc(34)
     lh.writeUInt16LE(1, 0)
@@ -366,6 +366,28 @@ describe("hwpToHwpx — 합성 문서", () => {
     assert.ok(fromHwp.warnings?.some(w => w.code === "HIDDEN_TEXT_FILTERED"), JSON.stringify(fromHwp.warnings))
     // 변경 추적 문서가 아니면 영역 태그를 지움으로 읽지 않는다 — 종전대로 글을 모두 낸다
     assert.equal((await parse(withFlags(0))).markdown.trim(), "옛 제목새 제목\n\n본문 글")
+  })
+
+  it("변경 추적으로 지운 표 — HWP 로 읽어도 HWPX 로 옮겨 읽은 것처럼 표를 내지 않는다", async () => {
+    const range = (s: number, e: number): Buffer => { const d = Buffer.alloc(12); d.writeUInt32LE(s, 0); d.writeUInt32LE(e, 4); d.writeUInt32LE(((0x11 << 24) | 1) >>> 0, 8); return rec(0x46, 1, d) }
+    const tracked = (body: Buffer): Uint8Array => {
+      const cfb = CFB.read(Buffer.from(buildHwp(body)), { type: "buffer" })
+      const fh = CFB.find(cfb, "/FileHeader")
+      const hdr = Buffer.from(fh.content)
+      hdr.writeUInt32LE(hdr.readUInt32LE(36) | (1 << 14), 36)
+      fh.content = hdr
+      return new Uint8Array(CFB.write(cfb, { type: "buffer" }) as Buffer)
+    }
+    // 표 컨트롤 문자(위치 0~7)가 지움 구간 안 — 표째 지운 문서
+    const deleted = tracked(Buffer.concat([paragraph("남는 글"), table2x2([["가", "나"], ["다", "라"]], range(0, 8))]))
+    const fromHwp = await parse(deleted)
+    const fromHwpx = await parse(await hwpToHwpx(deleted))
+    assert.equal(fromHwp.markdown.trim(), "남는 글")
+    assert.equal(fromHwp.markdown, fromHwpx.markdown)
+    assert.ok(fromHwp.warnings?.some(w => w.code === "HIDDEN_TEXT_FILTERED"), JSON.stringify(fromHwp.warnings))
+    // 지움 구간이 표 앞 글자에서 끝나면 표는 남는다
+    const kept = await parse(tracked(Buffer.concat([paragraph("남는 글"), table2x2([["가", "나"], ["다", "라"]], range(8, 9))])))
+    assert.match(kept.markdown, /가/)
   })
 
   it("형광펜 끝은 끝 앞 글자의 run 에서 닫고, 문단 끝 run 에서 닫힌 것이면 그 run 에 빈 글 마디를 둔다", async () => {
