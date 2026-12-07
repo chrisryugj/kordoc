@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.53](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.53)** · 2026-12-07
+Latest release: **[4.25.54](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.54)** · 2026-12-07
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.54 | ODT follow-up: tag-like literal text split across spans is kept as written, and document compare and number lint read ODT sub-list text (#296) | 4,353 corpus files and 65 compare pairs: 0 changes |
 | 4.25.53 | Reads ODT (OpenDocument Text) documents (#296). The PDF image extraction cap can be raised with `maxImages`/`maxImageBytes`, and the cap warning names the skipped page range (#294). The offline bundle builds again (#292) and the offline deployment guide has an English edition (#293) | New format: ODT · image cap fixed at 200 → **configurable** · 4,353 corpus files: 0 output changes |
 | 4.25.52 | XLSX/XLS cells with elapsed-time formats (`[h]:mm:ss`) come out as durations instead of dates (#288). DOCX turns positional tabs into spaces (#289), drops hidden text with a warning (#290), and reads footnotes and endnotes like body text so paragraphs, tabs, hyphens and ruby keep their shape (#291) | Total work time 1.5 → **36:00:00** (was 1900-01-01T12:00:00) · 4,353 corpus files: 1 DOCX changed (double space in a footnote, 0 worse) |
 | 4.25.51 | patch (HWPX) no longer skips table edits in documents that still hold tables marked deleted by change tracking, and edits inside nested-table cells are no longer dropped without a skipped entry (#287). HWP omits tables and pictures deleted by change tracking (#281); DOCX reads direct paragraph outline levels, tracked moves, custom XML, non-breaking hyphens and ruby base text (#282-#285); PPTX keeps hyperlinks when relationship XML is written differently (#280) | Edits applied in the reported repro: 1/4 → **4/4** · 4,280 HWP/HWPX/DOCX/PPTX corpus files: 2 DOCX changed (3 headings and 1 hyphen restored, 0 worse) |
 | 4.25.50 | Rendering and fresh layout now match Hancom PDFs for large cells holding nested tables that span pages (fresh layout drew their text on top of each other), text-box sizes, empty column-break paragraphs after floating tables, floating tables that start at the end of a page and run two or more pages, and tables stacked in one paragraph | Page count match on 2,591 Hancom PDF pairs: stored lines 2,585 → **2,587**, fresh layout 2,573 → **2,576** (0 docs worse) · administrative handbook fresh layout also matches at **384 pages** · 5,638 tests, 0 failures |
-| 4.25.49 | Fresh layout now splits page-spanning tables, top-and-bottom tables and wrapped tables like Hancom's saved layout, starts the next column of two-column bodies below paper-anchored bands, and keeps first-page cell lines of split nested tables inside the page. The notation checker's loanword, public-language and spelling word lists gained 61 entries checked against National Institute of Korean Language sources (#279) | Fresh-layout page count match on 2,591 Hancom PDF pairs 2,565 → **2,573**, stored lines **2,585** unchanged (0 docs worse) · fresh-layout line vertical match 362,703 → **362,933** lines · 5,629 tests, 0 failures |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 

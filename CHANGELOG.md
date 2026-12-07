@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.54] - 2026-12-07
+
+### Fixed
+
+- ODT: span·CDATA 경계에서 나뉜 태그 모양 원문 글자("<sub>")도 `\<sub>` 로 담아 첨자 표기와 섞이지 않는다(#296 후속)
+- 비교(compare): 글이 없는 ODT 목록 항목은 하위 항목 글로 짝을 맞추고, 목록 구조가 같은 항목끼리 먼저 짝짓는다. 숫자 대조 검수(lint)도 하위 목록 글을 본다(#296 후속). 다른 형식은 목록 부호를 따로 담지 않아 동작이 같다
+- 코퍼스 HWP·HWPX·DOCX·PPTX·XLSX·XLS 4,353건 출력 변화 0, 문서 비교 65쌍 결과 변화 0
+
 ## [4.25.53] - 2026-12-07
 
 ### Added

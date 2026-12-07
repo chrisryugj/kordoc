@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.53](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.53)** · 2026-12-07
+En son sürüm: **[4.25.54](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.54)** · 2026-12-07
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.54 | ODT düzeltmesi: span sınırlarında bölünen etiket biçimli metin olduğu gibi korunuyor; belge karşılaştırma ve sayı denetimi ODT alt liste metnini okuyor (#296) | 4.353 derlem dosyası ve 65 karşılaştırma çifti: değişiklik 0 |
 | 4.25.53 | ODT (OpenDocument Text) belgelerini okuyor (#296). PDF görsel çıkarma sınırı `maxImages`/`maxImageBytes` ile yükseltilebiliyor ve sınır uyarısı atlanan sayfa aralığını yazıyor (#294). Çevrimdışı paket yeniden oluşturulabiliyor (#292) ve çevrimdışı dağıtım kılavuzunun İngilizce sürümü eklendi (#293) | Yeni biçim: ODT · 200 sabit görsel sınırı → **ayarlanabilir** · 4.353 derlem dosyası: çıktı değişikliği 0 |
 | 4.25.52 | XLSX/XLS'de geçen süre biçimli (`[h]:mm:ss`) hücreler artık tarih değil süre olarak çıkıyor (#288). DOCX konum sekmelerini boşluğa çeviriyor (#289), gizli metni uyarıyla atıyor (#290) ve dipnot/sonnotları gövde metni gibi okuyarak paragraf, sekme, tire ve ruby biçimini koruyor (#291) | Toplam çalışma süresi 1.5 → **36:00:00** (önceden 1900-01-01T12:00:00) · 4.353 derlem dosyasından 1 DOCX değişti (dipnotta çift boşluk, kötüleşen 0) |
 | 4.25.51 | patch (HWPX), değişiklik izlemeyle silinmiş olarak işaretli tablolar içeren belgelerde tablo düzenlemelerini artık atlamıyor ve iç tablo hücrelerindeki düzenlemeler skipped kaydı olmadan kaybolmuyor (#287). HWP, değişiklik izlemeyle silinen tablo ve resimleri çıkarmıyor (#281); DOCX doğrudan paragraf anahat düzeylerini, izlenen taşımaları, özel XML'i, bölünmez tireleri ve ruby taban metnini okuyor (#282-#285); PPTX, ilişki XML'i farklı yazılsa da köprüleri koruyor (#280) | Bildirilen örnekte uygulanan düzenleme: 1/4 → **4/4** · 4.280 HWP/HWPX/DOCX/PPTX derlem dosyasından 2 DOCX değişti (3 başlık ve 1 tire geri geldi, kötüleşen 0) |
 | 4.25.50 | Dizgi ve yeniden dizgi artık sayfalara yayılan iç tablo içeren büyük hücrelerde (yeniden dizgi metni üst üste çiziyordu), metin kutusu boyutlarında, kayan tablolardan sonraki boş sütun sonu paragraflarında, sayfa sonunda başlayıp iki veya daha fazla sayfa süren kayan tablolarda ve aynı paragrafta üst üste duran tablolarda Hancom PDF'leriyle eşleşiyor | 2.591 Hancom PDF çiftinde sayfa sayısı eşleşmesi: kayıtlı satırlar 2.585 → **2.587**, yeniden dizgi 2.573 → **2.576** (kötüleşen belge 0) · idari el kitabı yeniden dizgide de **384 sayfa** ile eşleşiyor · 5.638 test, 0 hata |
-| 4.25.49 | Yeniden dizgi; sayfayı aşan tabloları, üst-alt yerleşimli ve metin sarmalı tabloları Hancom'un kayıtlı dizgisi gibi bölüyor, iki sütunlu gövdede sonraki sütunu kâğıda bağlı bandın altından başlatıyor ve bölünen iç tabloların ilk sayfadaki hücre satırlarını sayfa içinde tutuyor. Yazım denetiminin yabancı söz, kamu dili ve imla sözcük listelerine Ulusal Kore Dili Enstitüsü kaynaklarıyla doğrulanmış 61 sözcük eklendi (#279) | 2.591 Hancom PDF çiftinde yeniden dizgi sayfa sayısı eşleşmesi 2.565 → **2.573**, kayıtlı satırlar **2.585** değişmedi (kötüleşen belge 0) · yeniden dizgi satır dikey konum eşleşmesi 362.703 → **362.933** satır · 5.629 test, 0 hata |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 
