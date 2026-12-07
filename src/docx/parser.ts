@@ -332,7 +332,21 @@ interface RunResult {
   italic: boolean
 }
 
+/** 숨긴 글(w:vanish) — Word 가 화면에도 인쇄에도 내지 않는 글. w:val 이 0·false·off 면 숨김이 아니다 (w:webHidden 은 웹 보기만이라 대상 아님) */
+function isHiddenRun(r: Element): boolean {
+  const rPr = getChildElements(r, "rPr")[0]
+  const v = rPr ? getChildElements(rPr, "vanish")[0] : undefined
+  if (!v) return false
+  const val = getAttr(v, "val")
+  return val === null || !/^(?:0|false|off)$/i.test(val)
+}
+
+/** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */
+const HIDDEN_RUN_RE = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?<w:vanish(?!\s+w:val="(?:0|false|off)")[\s/>]/i
+
 function extractRun(r: Element): RunResult {
+  // 숨긴 글은 내지 않는다 — PPTX 숨긴 슬라이드·HWPX 숨은 설명과 같은 정책(보이는 문서 그대로)
+  if (isHiddenRun(r)) return { text: "", bold: false, italic: false }
   // t/br/cr/tab/sym을 문서 순서대로 수집 — br·cr은 줄바꿈, tab은 공백 (무시하면 텍스트 융합), sym은 기호 글꼴 글자(°·×·μ, #105).
   // 위치 탭(w:ptab — 머리글·바닥글의 "왼쪽 ⇥ 가운데 ⇥ 오른쪽" 정렬에 쓰는 탭)도 tab 과 같은 공백
   let text = ""
@@ -1103,6 +1117,7 @@ export async function parseDocxDocument(
   // 5. 본문 파싱
   const docXml = await readZipEntry(docFile, "text")
   const doc = parseXml(docXml, warnings, "word/document.xml")
+  if (HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
   const body = findElements(doc, "body")
   if (body.length === 0) {
     throw new KordocError("DOCX 본문(w:body)을 찾을 수 없습니다")
