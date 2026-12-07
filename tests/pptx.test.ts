@@ -38,6 +38,8 @@ function slide(shapes: string, attrs = ""): string {
 interface SlideSpec {
   xml: string
   notes?: string
+  /** 노트 본문 개체 틀의 a:p 들(여러 문단·글머리) — notes 대신 */
+  notesXml?: string
   /** 슬라이드 rels 에 추가할 <Relationship> */
   rels?: string
 }
@@ -67,9 +69,9 @@ ${slides.map((_, i) => `<Relationship Id="rId${i + 10}" Type="${REL}/slide" Targ
     const n = nums[i]
     zip.file(`ppt/slides/slide${n}.xml`, s.xml)
     let rels = s.rels ?? ""
-    if (s.notes !== undefined) {
+    if (s.notes !== undefined || s.notesXml !== undefined) {
       rels += `<Relationship Id="rIdN" Type="${REL}/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`
-      zip.file(`ppt/notesSlides/notesSlide${n}.xml`, slide(sp("sldImg", "") + sp("body", para(s.notes))))
+      zip.file(`ppt/notesSlides/notesSlide${n}.xml`, slide(sp("sldImg", "") + sp("body", s.notesXml ?? para(s.notes!))))
     }
     zip.file(`ppt/slides/_rels/slide${n}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`)
@@ -225,6 +227,39 @@ describe("PPTX 파서", () => {
     assert.equal(note?.text, "발표자 노트: 질의응답 시간을 10분 확보")
     assert.equal(note?.pageNumber, 1)
     assert.ok(result.markdown.includes("> 발표자 노트: 질의응답 시간을 10분 확보"))
+  })
+
+  it("발표자 노트 여러 문단은 한 인용 안에서 문단을 나눈다", async () => {
+    const buffer = await createPptx([{ xml: slide(sp("title", para("1강 세포막"))), notesXml: para("시험에 나옴.") + para("그림 꼭 외우기.") }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    const notes = result.blocks.filter(b => b.quote)
+    assert.equal(notes.length, 1)
+    assert.equal(notes[0].text, "발표자 노트: 시험에 나옴.\n\n그림 꼭 외우기.")
+    assert.match(result.markdown, /> 발표자 노트: 시험에 나옴\.\n> ?\n> 그림 꼭 외우기\./)
+  })
+
+  it("발표자 노트의 글머리·번호 문단은 인용 안 목록이 된다", async () => {
+    const notesXml = para("꼭 볼 것", { bu: "none" })
+      + para("인지질 이중층", { bu: "char" }) + para("친수성 머리", { bu: "char", lvl: 1 }) + para("막단백질", { bu: "char" })
+      + para("순서", { bu: "none" })
+      + para("확산", { bu: "num" }) + para("삼투", { bu: "num" })
+    const buffer = await createPptx([{ xml: slide(sp("title", para("1강"))), notesXml }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes(
+      "> 발표자 노트: 꼭 볼 것\n> \n> - 인지질 이중층\n>   - 친수성 머리\n> - 막단백질\n> \n> 순서\n> \n> 1. 확산\n> 2. 삼투"),
+      result.markdown)
+  })
+
+  it("발표자 노트가 목록으로 시작하면 머리말은 따로 한 줄", async () => {
+    const buffer = await createPptx([{ xml: slide(sp("title", para("1강"))), notesXml: para("가", { bu: "char" }) + para("나", { bu: "char" }) }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.equal(result.blocks.find(b => b.quote)?.text, "발표자 노트:\n\n- 가\n- 나")
   })
 
   it("숨긴 슬라이드는 쪽 번호를 지키며 건너뛰고 경고한다", async () => {

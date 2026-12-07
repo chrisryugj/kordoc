@@ -328,8 +328,8 @@ const HWP_SHAPE_ALT_TEXT_RE = /^(?:모서리가 둥근 |둥근 )?(?:사각형|�
 
 /** 한컴 PUA 축만 정리 — 표시값 치환 후 매핑 안 된 Supplementary PUA 제거.
  *  span 처럼 문단 일부만 다루는 곳은 sanitizeText 의 trim·공백 접합을 쓰면 접합이
- *  깨지므로 이 축만 공유한다. */
-function sanitizePua(text: string): string {
+ *  깨지므로 이 축만 공유한다 (PPTX 발표자 노트도 — 목록 들여쓰기를 지켜야 해서). */
+export function sanitizePua(text: string): string {
   // 한컴 PUA → 표준 유니코드 매핑 (rhwp 검증 테이블) — 제거 regex보다 먼저 적용
   return mapPuaText(text)
     // Supplementary Private Use Area (U+F0000-U+FFFFD) — HWP 전용 기호 (매핑 안 된 잔여분)

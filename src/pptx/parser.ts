@@ -15,7 +15,7 @@ import type {
 } from "../types.js"
 import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH } from "../shared/xml.js"
@@ -385,18 +385,51 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
   }
 }
 
-/** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글 */
+/** 노트 문단 → 인용 한 블록에 담을 글. 문단은 빈 줄로 나누고, a:pPr 에 적힌 글머리·번호 문단은 마크다운 목록 줄로
+ *  (이어진 목록 줄은 한 목록, 수준 1 이상은 윗 항목 글 칸에 맞춰 들여씀). 노트 개체 틀의 상속 글머리는 보지 않는다.
+ *  들여쓰기를 지키려고 블록은 preserveWhitespace 로 낸다. 문단 글은 paragraphText 가 이미 공백을 줄였으므로 렌더러의 글 정리 중
+ *  NUL·PUA 만 여기서 건다 (균등배분 붙이기는 걸지 않음 — 짧은 노트 "꼭 볼 것" 이 "꼭볼것" 이 된다) */
+function notesBody(paras: Para[]): string {
+  const clean = (t: string) => sanitizePua(t.replace(/\u0000/g, "")).trim()
+  let out = ""
+  let prevList = false
+  const indents: number[] = [] // 수준별 들여쓰기(윗 항목의 글 시작 칸)
+  const counters: number[] = []
+  for (const para of paras) {
+    const listType = para.bullet === "ordered" || para.bullet === "unordered" ? para.bullet : null
+    if (!listType) {
+      if (out) out += "\n\n"
+      out += clean(para.text)
+      prevList = false
+      indents.length = 0; counters.length = 0
+      continue
+    }
+    // 앞 목록보다 두 단 이상 깊어도 한 단만 들어간다 — 마크다운 목록은 단을 건너뛸 수 없다
+    const lvl = prevList ? Math.min(para.lvl, indents.length) : 0
+    indents.length = lvl + 1; counters.length = lvl + 1
+    indents[lvl] ??= lvl === 0 ? 0 : indents[lvl - 1]
+    counters[lvl] = (counters[lvl] ?? 0) + 1
+    const marker = listType === "ordered" ? `${counters[lvl]}. ` : "- "
+    if (out) out += prevList ? "\n" : "\n\n"
+    out += " ".repeat(indents[lvl]) + marker + clean(para.text)
+    indents[lvl + 1] = indents[lvl] + marker.length
+    prevList = true
+  }
+  return out
+}
+
+/** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글. 문단·글머리는 notesBody 꼴로 (종전엔 공백 하나로 이어 붙였다) */
 async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[]): Promise<string> {
   const rel = [...rels.values()].find(r => r.type.endsWith(REL_NOTES))
   const file = rel ? zip.file(rel.target) : null
   if (!file) return ""
   const tree = findPath(parseXml(await readZipEntry(file, "text"), warnings, file.name).documentElement, "cSld", "spTree")
-  const texts: string[] = []
+  const paras: Para[] = []
   for (const sp of tree ? childrenByLocalName(tree, "sp") : []) {
     const txBody = findChildByLocalName(sp, "txBody")
-    if (placeholderType(sp) === "body" && txBody) texts.push(...bodyParagraphs(txBody).map(p => p.text))
+    if (placeholderType(sp) === "body" && txBody) paras.push(...bodyParagraphs(txBody))
   }
-  return texts.join(" ")
+  return notesBody(paras)
 }
 
 // ─── 진입점 ────────────────────────────────────────────
@@ -434,7 +467,8 @@ export async function parsePptxDocument(
     const tree = findPath(root, "cSld", "spTree")
     if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links }, blocks)
     const notes = await notesText(zip, rels, warnings)
-    if (notes) blocks.push({ type: "paragraph", text: `발표자 노트: ${notes}`, quote: true, pageNumber: page })
+    // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
+    if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
   }
 
   // 메타데이터 — DOCX 와 같은 docProps/core.xml
