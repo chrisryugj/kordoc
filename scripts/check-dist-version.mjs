@@ -18,4 +18,5 @@ if (cliVersion !== pkg.version || libVersion !== pkg.version) {
   console.error(`dist 버전이 package.json(${pkg.version})과 다릅니다: CLI ${cliVersion}, VERSION ${libVersion}. npm run build 를 다시 하세요.`)
   process.exit(1)
 }
-console.log(`dist version ${pkg.version} ✓`)
+// 표준출력은 비워 둔다 — npm 이 이 출력을 `npm pack --json` 결과 앞에 섞어 pack-offline.mjs 의 JSON.parse 가 깨진다
+console.error(`dist version ${pkg.version} ✓`)
