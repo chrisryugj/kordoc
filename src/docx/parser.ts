@@ -271,6 +271,10 @@ function parseRels(xml: string, warnings?: ParseWarning[], part?: string): Map<s
 
 // ─── 각주 파싱 ─────────────────────────────────────────
 
+/** 각주 글 안의 인라인 수집에 넘기는 빈 표 — 각주 안 각주 참조·관계(링크 주소)는 읽지 않는다(종전과 같다) */
+const NO_NOTES: Map<string, string> = new Map()
+const NO_RELS: Map<string, string> = new Map()
+
 /** 각주(footnotes.xml) 또는 미주(endnotes.xml, kind "endnote" — id 앞에 "e:" 를 붙여 같은 표에 둔다) */
 function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "footnote" | "endnote" = "footnote"): Map<string, string> {
   const doc = parseXml(xml, warnings, `word/${kind}s.xml`)
@@ -279,16 +283,14 @@ function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "footnote"
   for (const fn of fnElements) {
     const id = getAttr(fn, "id")
     if (!id || id === "0" || id === "-1") continue // 0=separator, -1=continuation
+    // 문단마다 본문과 같은 인라인 수집(collectInline → extractRun)으로 — 종전엔 w:t 만 이어 붙여 여러 문단이 한 덩어리로 붙고
+    // ("출처: 통계청.자료는 잠정치") 탭·줄 나눔 없는 하이픈·줄바꿈·기호 글꼴 글자가 빠졌으며, 윗주는 위에 단 글까지 들어갔다
     const texts: string[] = []
-    const pElements = findElements(fn, "p")
-    for (const p of pElements) {
-      const runs = findElements(p, "r")
-      for (const r of runs) {
-        const tElements = getChildElements(r, "t")
-        for (const t of tElements) texts.push(escapeLiteralTags(escapeLiteralDollar(t.textContent ?? "")))
-      }
+    for (const p of findElements(fn, "p")) {
+      const t = collectInline(p, NO_NOTES, NO_RELS).text.replace(/\s*\n\s*/g, " ")
+      if (t) texts.push(t)
     }
-    notes.set(kind === "endnote" ? `e:${id}` : id, texts.join("").trim())
+    notes.set(kind === "endnote" ? `e:${id}` : id, texts.join(" ").trim())
   }
   return notes
 }
