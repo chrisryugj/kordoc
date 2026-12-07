@@ -3,7 +3,7 @@ import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { DOMParser } from "../xml/dom.js"
@@ -239,7 +239,7 @@ class OdtReader {
         if (block.type === "paragraph") this.countText(1, copies)
         if (notes.length) {
           block.footnoteText = notes.map(note => note.text).join("\n")
-          if (notes.some(note => note.blocks.some(child => child.type === "table"))) {
+          if (notes.some(note => flattenStructuredListItems(note.blocks).some(child => child.type === "table"))) {
             block.footnoteBlocks = notes.flatMap(note => note.blocks)
           }
         }
@@ -454,7 +454,7 @@ class OdtReader {
           this.countText(text.length, copies * layout.repeat * cell.repeat)
           text ||= blocks.map(noteSuffix).filter(Boolean).join("\n")
         }
-        const structures = blocks.some(block => block.type === "table" || block.type === "heading" || block.footnoteText) ? blocks : undefined
+        const structures = flattenStructuredListItems(blocks).some(block => block.type === "table" || block.type === "heading" || block.footnoteText) ? blocks : undefined
         return { ...cell, text, blocks: structures }
       })
       for (let r = 0; r < layout.repeat; r++) {

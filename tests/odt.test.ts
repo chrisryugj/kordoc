@@ -205,6 +205,38 @@ describe("ODT", () => {
     assert.doesNotMatch(parsed.markdown, /별표/)
   })
 
+  it("표 칸 목록의 하위 항목, 주석, 중첩표를 함께 보존한다", async () => {
+    const file = await archive(document(`
+      <g:table>
+        <g:table-row><g:table-cell><t:p>첫 항목</t:p></g:table-cell><g:table-cell><t:p>두 번째 항목</t:p></g:table-cell></g:table-row>
+        <g:table-row>
+          <g:table-cell><t:list><t:list-item><t:p>상위 항목<t:note t:note-class="footnote">
+            <t:note-body><t:p>상위 주석</t:p></t:note-body></t:note></t:p>
+            <t:list><t:list-item><t:p>보존할 하위 항목</t:p></t:list-item></t:list>
+          </t:list-item></t:list></g:table-cell>
+          <g:table-cell><t:list><t:list-item><t:p>다른 상위 항목</t:p><t:list><t:list-item>
+            <t:p>하위 내용<t:note t:note-class="footnote"><t:note-body><t:p>하위 주석</t:p></t:note-body></t:note>
+              <d:frame><d:text-box><g:table><g:table-row>
+                <g:table-cell><t:p>중첩표 값</t:p></g:table-cell>
+              </g:table-row></g:table></d:text-box></d:frame>
+            </t:p>
+          </t:list-item></t:list></t:list-item></t:list></g:table-cell>
+        </g:table-row>
+      </g:table>`))
+    for (const options of [undefined, { tableFormat: "gfm" as const }, { htmlTables: true }]) {
+      const parsed = await parse(file, options)
+      if (!parsed.success) assert.fail(parsed.error)
+      assert.match(parsed.markdown, /- 상위 항목.*상위 주석/)
+      assert.match(parsed.markdown, /- 보존할 하위 항목/)
+      assert.match(parsed.markdown, /하위 주석/)
+      assert.match(parsed.markdown, /중첩표 값/)
+      const nestedItem = parsed.blocks[0]?.table?.cells[1]?.[1]?.blocks?.[0]?.children?.[0]
+      assert.equal(nestedItem?.footnoteText, "하위 주석")
+      assert.equal(nestedItem?.children?.[0]?.table?.cells[0]?.[0]?.text, "중첩표 값")
+      if (options?.tableFormat) assert.match(parsed.markdown, /parent_id="t1" child_id="t2"/)
+    }
+  })
+
   it("반복·병합·덮개 칸의 좌표와 중첩표를 함께 보존한다", async () => {
     const file = await archive(document(`
       <g:table><g:table-header-rows><g:table-row>

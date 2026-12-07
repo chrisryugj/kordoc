@@ -603,6 +603,25 @@ export interface MarkdownOptions {
   preserveWhitespace?: boolean
 }
 
+function hasStructuredListChildren(block: IRBlock): block is IRBlock & { children: IRBlock[] } {
+  return block.type === "list" && block.listMarker !== undefined && !!block.children?.length
+}
+
+export function flattenStructuredListItems(blocks: IRBlock[]): IRBlock[] {
+  if (!blocks.some(hasStructuredListChildren)) return blocks
+  return blocks.flatMap(block => hasStructuredListChildren(block)
+    ? [block, ...flattenStructuredListItems(block.children)]
+    : [block])
+}
+
+function cellFlow(cell: IRCell): IRBlock[] | undefined {
+  return cell.blocks && flattenStructuredListItems(cell.blocks)
+}
+
+function listMarkerPrefix(block: IRBlock): string {
+  return block.type === "list" && block.listMarker ? block.listMarker + " " : ""
+}
+
 /**
  * tableFormat "gfm" 관계 표지용 표 id(`t1`…, `IRTable.markdownId`) — 블록 트리 전위 순회 순번(캡션 안 표 → 표 → 셀 안 표).
  * id 가 없는 표에만 이미 붙은 최댓값 다음 번호를 붙인다 — 쪽·청크 재렌더가 문서 전체 렌더에서 붙인 번호를 그대로 쓴다
@@ -610,7 +629,7 @@ export interface MarkdownOptions {
 export function assignTableIds(blocks: IRBlock[]): void {
   const tables: IRTable[] = []
   const walk = (bs: IRBlock[] | undefined): void => {
-    for (const b of bs ?? []) {
+    for (const b of bs ? flattenStructuredListItems(bs) : []) {
       if (b.type !== "table" || !b.table) continue
       walk(b.table.captionBlocks)
       tables.push(b.table)
@@ -806,7 +825,7 @@ function hasMergedCells(table: IRTable): boolean {
 function hasNestedTables(table: IRTable): boolean {
   for (const row of table.cells) {
     for (const cell of row) {
-      if (cell.blocks?.some(b => b.type === "table" && b.table)) return true
+      if (cellFlow(cell)?.some(b => b.type === "table" && b.table)) return true
     }
   }
   return false
@@ -820,7 +839,7 @@ function hasNestedTables(table: IRTable): boolean {
 export function hasStructuredCellContent(table: IRTable): boolean {
   for (const row of table.cells) {
     for (const cell of row) {
-      if (cell.blocks?.some(b => (b.type === "table" && b.table) || b.type === "separator" || hasNoteTable(b))) return true
+      if (cellFlow(cell)?.some(b => (b.type === "table" && b.table) || b.type === "separator" || hasNoteTable(b))) return true
     }
   }
   return false
@@ -832,7 +851,8 @@ export function noteSuffix(b: IRBlock): string {
   return b.footnoteText ? ` (주: ${b.footnoteText})` : ""
 }
 
-const hasNoteTable = (b: IRBlock): boolean => !!b.footnoteText && !!b.footnoteBlocks?.some(x => x.type === "table" && x.table)
+const hasNoteTable = (b: IRBlock): boolean =>
+  !!b.footnoteText && !!b.footnoteBlocks && flattenStructuredListItems(b.footnoteBlocks).some(x => x.type === "table" && x.table)
 
 /** HTML 칸의 주석 표 — 글과 표를 따로 이스케이프해 원래 격자와 순서를 남긴다. 왕복 표 재현과 공용. */
 export function noteTableHtml(b: IRBlock): string {
@@ -848,8 +868,8 @@ export function noteTableHtml(b: IRBlock): string {
  */
 function noteTableMarkdown(b: IRBlock, gfm: boolean): string {
   if (gfm || !hasNoteTable(b)) return ""
-  const parts = b.footnoteBlocks!.map(x => {
-    if (x.type !== "table" || !x.table) return escapeGfm(sanitizeText(visibleText(x)))
+  const parts = flattenStructuredListItems(b.footnoteBlocks!).map(x => {
+    if (x.type !== "table" || !x.table) return escapeGfm(listMarkerPrefix(x) + sanitizeText(visibleText(x)))
     const cap = captionToHtml(x.table)
     return (cap ? cap + "<br>" : "") + tableToHtml(x.table).replace(/\n/g, "")
   })
@@ -874,8 +894,9 @@ export function escapeHtmlCellText(text: string): string {
 
 /** 셀 내부 콘텐츠 → HTML — blocks(중첩표/다중문단) 있으면 구조 보존 재귀 렌더링 */
 function cellInnerHtml(cell: IRCell): string {
-  if (cell.blocks?.length) {
-    return cell.blocks
+  const blocks = cellFlow(cell)
+  if (blocks?.length) {
+    return blocks
       .map(b => {
         if (b.type === "table" && b.table) {
           // 중첩표 캡션도 보존 — 표 위에 텍스트로
@@ -884,7 +905,7 @@ function cellInnerHtml(cell: IRCell): string {
         }
         if (b.type === "image" && b.text) return `<img src="${escapeHtml(b.text, true)}" alt="image">` + (b.qr ?? []).map(v => "<br>" + escapeHtmlCellText(v).replace(/\r?\n/g, "<br>")).join("")
         const note = noteTableHtml(b)
-        const t = (sanitizeText(visibleText(b)) + (note ? "" : noteSuffix(b))).trim()
+        const t = (listMarkerPrefix(b) + sanitizeText(visibleText(b)) + (note ? "" : noteSuffix(b))).trim()
         return ((t ? escapeHtmlCellText(t).replace(/\n/g, "<br>") : "") + note).trim()
       })
       .filter(Boolean)
@@ -932,8 +953,12 @@ function tableToHtml(table: IRTable): string {
 }
 
 /** 셀 문단·이미지의 공통 직렬화 — 1칸·1열로 접혀도 GFM과 같은 내용을 남긴다. */
+function hasInlineContent(b: IRBlock): boolean {
+  return !!(b.spans?.length || b.footnoteText || (b.type === "image" && b.text))
+}
+
 export function hasInlineCellBlocks(cell: IRCell): boolean {
-  return !!cell.blocks?.some(b => b.spans?.length || b.footnoteText || (b.type === "image" && b.text))
+  return !!cellFlow(cell)?.some(hasInlineContent)
 }
 
 /**
@@ -963,14 +988,18 @@ function cellBlockToMarkdown(b: IRBlock, inCell: boolean): string {
     const url = qrUrl(v)
     return "<br>" + (url ? `<${url}>` : escapeGfm(v, inCell).replace(/\r?\n/g, "<br>"))
   }).join("")
-  return b.spans?.length ? spansToMarkdown(b.spans, inCell) + escapeGfm(noteSuffix(b), inCell) : escapeGfm(sanitizeText(b.text ?? "") + noteSuffix(b), inCell)
+  const marker = escapeGfm(listMarkerPrefix(b), inCell)
+  return marker + (b.spans?.length
+    ? spansToMarkdown(b.spans, inCell) + escapeGfm(noteSuffix(b), inCell)
+    : escapeGfm(sanitizeText(b.text ?? "") + noteSuffix(b), inCell))
 }
 
 /** 칸 마크다운. 구분자 "<br>" 은 표 칸 안이고, "\n" 은 1열 표를 글 줄로 풀 때다(줄머리 표지 이스케이프가 필요한 문단 자리) */
 export function cellToMarkdown(cell: IRCell, separator: string): string {
   const inCell = separator === "<br>"
-  if (!hasInlineCellBlocks(cell)) return escapeGfm(sanitizeText(inCell ? softWrappedText(cell) : cell.text), inCell)
-  return cell.blocks!
+  const blocks = cellFlow(cell)
+  if (!blocks?.some(hasInlineContent)) return escapeGfm(sanitizeText(inCell ? softWrappedText(cell) : cell.text), inCell)
+  return blocks
     .map(b => cellBlockToMarkdown(b, inCell))
     .filter(Boolean)
     .join(separator)
@@ -998,12 +1027,13 @@ function tableToGfm(table: IRTable): string {
 /** gfm 셀 글 — 셀 안 표는 표지로 바꾸고 nested 에 모은다(셀 안 순서). 구분선은 뺀다. 표지와 글 사이는 공백, 문단 사이는 <br>.
  *  표지를 넣은 칸은 표지를 뺀 글을 markerless 에 남긴다(세로 병합 덮인 행 채움용) */
 function gfmCellText(cell: IRCell, parentId: string, nested: { table: IRTable; md: string }[], markerless: Map<IRCell, string>): string {
-  if (!cell.blocks?.some(b => (b.type === "table" && b.table) || b.type === "separator")) return cellToMarkdown(cell, "<br>")
+  const blocks = cellFlow(cell)
+  if (!blocks?.some(b => (b.type === "table" && b.table) || b.type === "separator")) return cellToMarkdown(cell, "<br>")
   let out = ""
   let text = ""
   let hasMarker = false
   let prevMarker = false
-  for (const b of cell.blocks) {
+  for (const b of blocks) {
     if (b.type === "separator") continue
     let part: string
     const marker = b.type === "table" && !!b.table
