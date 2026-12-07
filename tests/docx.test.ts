@@ -791,6 +791,22 @@ describe("DOCX 미주", () => {
     assert.doesNotMatch(r.markdown, /구분선/)
   })
 
+  it("각주·미주 글도 본문처럼 읽는다 — 문단 사이 띄움, 탭·줄바꿈·하이픈, 윗주 본 글만", async () => {
+    const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+    const ruby = `<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>한자</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase></w:ruby></w:r>`
+    const note = `<w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> 출처: 통계청.</w:t></w:r></w:p>`
+      + `<w:p><w:r><w:t>문의</w:t><w:tab/><w:t>02</w:t><w:noBreakHyphen/><w:t>1234</w:t><w:noBreakHyphen/><w:t>5678</w:t><w:br/><w:t xml:space="preserve">표기 </w:t></w:r>${ruby}</w:p>`
+    const buffer = await createDocx(`<w:p><w:r><w:t>본문</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>`, {
+      footnotes: `<?xml version="1.0"?><w:footnotes ${W}><w:footnote w:id="1">${note}</w:footnote></w:footnotes>`,
+      files: { "word/endnotes.xml": `<?xml version="1.0"?><w:endnotes ${W}><w:endnote w:id="1"><w:p><w:r><w:t>미주 첫 문단</w:t></w:r></w:p><w:p><w:r><w:t>미주 둘째 문단</w:t></w:r></w:p></w:endnote></w:endnotes>` },
+    })
+    const r = await parse(buffer)
+    assert.ok(r.success)
+    if (!r.success) return
+    // 종전: "출처: 통계청.문의0212345678표기 한자漢字 미주 첫 문단미주 둘째 문단" — 문단이 붙고 하이픈·탭·줄바꿈이 빠지고 윗주(한자)가 섞였다
+    assert.equal(r.blocks[0].footnoteText, "출처: 통계청. 문의 02-1234-5678 표기 漢字 미주 첫 문단 미주 둘째 문단")
+  })
+
   it("한 문단에 각주와 미주가 같이 있으면 둘 다 남긴다", async () => {
     const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
     const buffer = await createDocx(`<w:p><w:r><w:t>본문</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>`, {
