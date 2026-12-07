@@ -183,6 +183,19 @@ describe("DOCX 파서", () => {
     assert.ok(result.markdown.includes("COVID-19 대응계획"), result.markdown)
   })
 
+  it("위치 탭(w:ptab)은 tab 처럼 공백 — 앞뒤 글이 붙지 않는다", async () => {
+    const ptab = (alignment: string): string =>
+      `<w:r><w:ptab w:relativeTo="margin" w:alignment="${alignment}" w:leader="none"/></w:r>`
+    const buffer = await createDocx(`
+      <w:p><w:r><w:t>기획조정실</w:t></w:r>${ptab("center")}<w:r><w:t>대외비</w:t></w:r>${ptab("right")}<w:r><w:t>2026. 12. 7.</w:t></w:r></w:p>
+    `)
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("기획조정실 대외비 2026. 12. 7."), result.markdown)
+  })
+
   it("윗주(w:ruby)는 본 글을 내고 위에 단 글은 내지 않는다", async () => {
     const ruby = (rt: string, base: string): string =>
       `<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>${rt}</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>${base}</w:t></w:r></w:rubyBase></w:ruby></w:r>`
