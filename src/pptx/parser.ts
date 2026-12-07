@@ -21,6 +21,7 @@ import { detectImageMime } from "../hwp5/images.js"
 import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
+import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -176,6 +177,15 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
     } else if (name === "br") {
       flush()
       text += " "
+    } else if (name === "m") {
+      // 수식 — PowerPoint 는 a14:m 안에 OMML(m:oMath·m:oMathPara)을 둔다. DOCX 와 같은 변환기로 인라인은 $…$, 수식 단락은 $$…$$.
+      // 종전엔 a:r·a:fld 만 읽어 수식이 글도 경고도 없이 빠졌다
+      flush()
+      for (const om of elementChildren(child)) {
+        if (!isOmmlRoot(om)) continue
+        const latex = ommlElementToLatex(om)
+        if (latex) text += isDisplayMath(om) ? ` $$${latex}$$ ` : `$${latex}$`
+      }
     }
   }
   flush()

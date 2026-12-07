@@ -316,3 +316,39 @@ describe("PPTX 파서", () => {
     assert.ok(result.markdown.indexOf("두 번째") < result.markdown.indexOf("열 번째"))
   })
 })
+
+describe("PPTX 수식(a14:m → OMML)", () => {
+  // PowerPoint 2010 이상은 수식 글상자를 mc:AlternateContent 로 감싸 Choice(a14) 에 OMML, Fallback 에 수식 그림을 둔다
+  const MC = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"`
+  const M = `xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"`
+  const mr = (t: string) => `<m:r><a:rPr lang="en-US" i="1"><a:latin typeface="Cambria Math"/></a:rPr><m:t>${t}</m:t></m:r>`
+  // J = -D dC/dx (분수)
+  const FICK = `<m:oMath>${mr("J=−D")}<m:f><m:num>${mr("dC")}</m:num><m:den>${mr("dx")}</m:den></m:f></m:oMath>`
+  const mathSp = (paras: string) => `<mc:AlternateContent ${MC}><mc:Choice Requires="a14">${sp(null, paras)}</mc:Choice>`
+    + `<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="9" name="f"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
+    + `<p:spPr><a:blipFill><a:blip r:embed="rId9"/></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>그림 대체</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>`
+
+  it("수식 단락(m:oMathPara)은 $$…$$ 문단이 되고, Fallback 그림 쪽은 읽지 않는다", async () => {
+    const buf = await createPptx([{ xml: slide(sp("title", para("확산")) + mathSp(`<a:p><a14:m ${M}><m:oMathPara>${FICK}</m:oMathPara></a14:m></a:p>`)) }])
+    const result = await parsePptx(buf)
+    assert.match(result.markdown, /\$\$J=−D\\frac\{dC\}\{dx\}\$\$/)
+    assert.ok(!result.markdown.includes("그림 대체"))
+  })
+
+  it("글 사이 수식(m:oMath)은 제자리에 $…$ 로, 둘레 글의 리터럴 $ 는 그대로 이스케이프한다", async () => {
+    const p = `<a:p><a:r><a:t>Fick 법칙 </a:t></a:r><a14:m ${M}>${FICK}</a14:m><a:r><a:t> (단위 $/s)</a:t></a:r></a:p>`
+    const result = await parsePptx(await createPptx([{ xml: slide(mathSp(p)) }]))
+    assert.ok(result.markdown.includes("Fick 법칙 $J=−D\\frac{dC}{dx}$ (단위 \\$/s)"), result.markdown)
+  })
+
+  it("표 칸의 수식도 읽는다", async () => {
+    const tbl = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/>`
+      + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid>`
+      + `<a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>식</a:t></a:r></a:p></a:txBody></a:tc>`
+      + `<a:tc><a:txBody><a:bodyPr/><a:p><a14:m ${M}>${FICK}</a14:m></a:p></a:txBody></a:tc></a:tr>`
+      + `<a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>값</a:t></a:r></a:p></a:txBody></a:tc>`
+      + `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>1</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    const result = await parsePptx(await createPptx([{ xml: slide(`<mc:AlternateContent ${MC}><mc:Choice Requires="a14">${tbl}</mc:Choice></mc:AlternateContent>`) }]))
+    assert.ok(result.markdown.includes("$J=−D\\frac{dC}{dx}$"), result.markdown)
+  })
+})
