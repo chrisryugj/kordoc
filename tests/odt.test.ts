@@ -9,11 +9,13 @@ const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
 const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
 const table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 const style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+const draw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+const svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
 const link = "http://www.w3.org/1999/xlink"
 const dc = "http://purl.org/dc/elements/1.1/"
 const meta = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
 const manifest = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
-const ns = `xmlns:o="${office}" xmlns:t="${text}" xmlns:g="${table}" xmlns:s="${style}" xmlns:l="${link}"`
+const ns = `xmlns:o="${office}" xmlns:t="${text}" xmlns:g="${table}" xmlns:s="${style}" xmlns:d="${draw}" xmlns:v="${svg}" xmlns:l="${link}"`
 
 function document(body: string, styles = ""): string {
   return `<o:document-content ${ns} o:version="1.3">${styles}<o:body><o:text>${body}</o:text></o:body></o:document-content>`
@@ -129,6 +131,80 @@ describe("ODT", () => {
     assert.ok(parsed.warnings?.some(warning => warning.code === "PARTIAL_PARSE"))
   })
 
+  it("링크와 글상자 안의 표를 앵커 순서대로 보존하고 대체 표현은 한 번만 읽는다", async () => {
+    const file = await archive(document(`<t:p>앞 <t:a l:href="https://example.org">첫 링크
+      <d:frame>
+        <v:desc>그림 설명</v:desc>
+        <d:object-ole l:href="https://example.org/embedded"/>
+        <d:text-box><t:p>표 앞</t:p><g:table><g:table-row>
+          <g:table-cell><t:p>200백만원</t:p></g:table-cell>
+          <g:table-cell><t:p>50백만원</t:p></g:table-cell>
+        </g:table-row></g:table><t:p>표 뒤</t:p></d:text-box>
+        <d:text-box><t:p>대체 글상자</t:p></d:text-box>
+      </d:frame>둘째 링크</t:a> 끝</t:p>
+      <d:a l:href="https://example.org"><d:frame><g:table><g:table-row>
+        <g:table-cell><t:p>직접 표</t:p></g:table-cell>
+      </g:table-row></g:table></d:frame></d:a>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.deepEqual(parsed.blocks.map(b => b.text ?? b.table?.cells[0]?.map(c => c.text)), [
+      "앞 [첫 링크](https://example.org)", "표 앞", ["200백만원", "50백만원"], "표 뒤",
+      "[둘째 링크](https://example.org) 끝", ["직접 표"],
+    ])
+    assert.match(parsed.markdown, /표 앞[\s\S]*\| 200백만원 \| 50백만원 \|[\s\S]*표 뒤/)
+    assert.doesNotMatch(parsed.markdown, /그림 설명|embedded|대체 글상자/)
+  })
+
+  it("표 칸의 개요 제목과 글상자 속 중첩표 순서를 IR에 남긴다", async () => {
+    const file = await archive(document(`<g:table><g:table-row><g:table-cell>
+      <t:h t:outline-level="3">칸 제목</t:h>
+      <t:p>중첩 앞<d:frame><d:text-box><g:table><g:table-row>
+        <g:table-cell><t:p>중첩 값</t:p></g:table-cell>
+      </g:table-row></g:table></d:text-box></d:frame>중첩 뒤</t:p>
+    </g:table-cell></g:table-row><g:table-row><g:table-cell>
+      <t:h t:outline-level="4">다음 제목</t:h><t:p>설명</t:p>
+    </g:table-cell></g:table-row></g:table>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    const table = parsed.blocks[0]?.table
+    assert.deepEqual(table?.cells[0]?.[0]?.blocks?.map(b => [b.type, b.level, b.text ?? b.table?.cells[0]?.[0]?.text]), [
+      ["heading", 3, "칸 제목"], ["paragraph", undefined, "중첩 앞"],
+      ["table", undefined, "중첩 값"], ["paragraph", undefined, "중첩 뒤"],
+    ])
+    assert.equal(table?.cells[1]?.[0]?.blocks?.[0]?.level, 4)
+    assert.match(parsed.markdown, /칸 제목[\s\S]*중첩 앞[\s\S]*중첩 값[\s\S]*중첩 뒤/)
+  })
+
+  it("문단·목록·표 칸에서 각주와 미주 본문을 보존한다", async () => {
+    const file = await archive(document(`<t:p>본문<t:note t:note-class="footnote">
+      <t:note-citation>별표</t:note-citation><t:note-body><t:p>문단 <t:span>각주</t:span></t:p></t:note-body>
+    </t:note> 계속</t:p>
+    <t:list><t:list-item><t:p>항목<t:note t:note-class="endnote">
+      <t:note-body><t:p>목록 미주</t:p></t:note-body>
+    </t:note></t:p></t:list-item></t:list>
+    <g:table><g:table-row><g:table-cell><t:p>칸<t:note t:note-class="footnote">
+      <t:note-body><t:p>표 주석</t:p><g:table><g:table-row>
+        <g:table-cell><t:p>주석 칸</t:p></g:table-cell>
+      </g:table-row></g:table></t:note-body>
+    </t:note></t:p></g:table-cell><g:table-cell><t:p><t:note t:note-class="footnote">
+      <t:note-body><t:p>빈 칸 주석</t:p></t:note-body>
+    </t:note></t:p></g:table-cell></g:table-row></g:table>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.deepEqual(parsed.blocks.slice(0, 2).map(b => [b.text, b.footnoteText]), [
+      ["본문 계속", "문단 각주"], ["항목", "목록 미주"],
+    ])
+    const cell = parsed.blocks[2]?.table?.cells[0]?.[0]
+    assert.equal(cell?.blocks?.[0]?.footnoteText, "표 주석\n주석 칸")
+    assert.equal(cell?.blocks?.[0]?.footnoteBlocks?.[1]?.table?.cells[0]?.[0]?.text, "주석 칸")
+    assert.equal(parsed.blocks[2]?.table?.cells[0]?.[1]?.blocks?.[0]?.footnoteText, "빈 칸 주석")
+    assert.match(parsed.markdown, /본문 계속 \(주: 문단 각주\)/)
+    assert.match(parsed.markdown, /- 항목 \(주: 목록 미주\)/)
+    assert.match(parsed.markdown, /칸 \(주: 표 주석<br><table>.*주석 칸/)
+    assert.match(parsed.markdown, /빈 칸 주석/)
+    assert.doesNotMatch(parsed.markdown, /별표/)
+  })
+
   it("반복·병합·덮개 칸의 좌표와 중첩표를 함께 보존한다", async () => {
     const file = await archive(document(`
       <g:table><g:table-header-rows><g:table-row>
@@ -197,6 +273,8 @@ describe("ODT", () => {
       </g:table>`)), "CORRUPTED"],
       [await archive(document('<g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table>')), "DECOMPRESSION_BOMB"],
       [await archive(document('<t:p>앞<t:s t:c="999999999"/>뒤</t:p>')), "DECOMPRESSION_BOMB"],
+      [await archive(document('<t:p><d:frame><d:text-box><g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table></d:text-box></d:frame></t:p>')), "DECOMPRESSION_BOMB"],
+      [await archive(document("<t:p><d:frame><d:text-box>" + "<t:section>".repeat(200) + "<t:p>깊은 글</t:p>" + "</t:section>".repeat(200) + "</d:text-box></d:frame></t:p>")), "CORRUPTED"],
     ] as const) {
       const parsed = await parse(file)
       assert.equal(parsed.fileType, "odt")

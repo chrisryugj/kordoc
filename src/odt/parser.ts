@@ -3,7 +3,7 @@ import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { DOMParser } from "../xml/dom.js"
@@ -171,6 +171,16 @@ interface OdtCell extends CellContext {
   blocks?: IRBlock[]
 }
 
+interface InlineLink {
+  href: string
+  start: number
+}
+
+interface Note {
+  text: string
+  blocks: IRBlock[]
+}
+
 function* tableRows(element: Element, depth: number): Generator<Element> {
   checkDepth(depth)
   for (const el of elementChildren(element)) {
@@ -183,6 +193,7 @@ function* tableRows(element: Element, depth: number): Generator<Element> {
 class OdtReader {
   private cells = 0
   private chars = 0
+  private readingNote = false
   private readonly listIds = new Map<string, number>()
   private readonly lastListNumbers = new Map<string, number>()
 
@@ -193,9 +204,14 @@ class OdtReader {
     if (this.chars > MAX_TEXT_LENGTH) throw new KordocError("ODT 본문 글자 수 크기 초과")
   }
 
-  private text(element: Element, depth: number, copies: number): string {
+  private readParagraph(element: Element, depth: number, copies: number): IRBlock[] {
+    const blocks: IRBlock[] = []
     const parts: string[] = []
+    const notes: Note[] = []
     let pendingSpace = false
+    let headingLevel = element.localName === "h"
+      ? Math.min(6, Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1))
+      : undefined
     const add = (value: string): void => {
       if (!value) return
       if (pendingSpace && parts.length) {
@@ -206,7 +222,35 @@ class OdtReader {
       parts.push(value)
       pendingSpace = false
     }
-    const visit = (el: Element, level: number): void => {
+    const finishLink = ({ href, start }: InlineLink): void => {
+      const labelStart = parts[start] === " " ? start + 1 : start
+      if (labelStart >= parts.length) return
+      const label = parts.splice(labelStart).join("")
+      const rendered = `[${label.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
+      this.countText(rendered.length - label.length, copies)
+      parts.push(rendered)
+    }
+    const emit = (keepEmpty: boolean): void => {
+      const text = parts.join("")
+      if (text || notes.length || keepEmpty) {
+        const block: IRBlock = text && headingLevel !== undefined
+          ? { type: "heading", level: headingLevel, text }
+          : { type: "paragraph", text }
+        if (block.type === "paragraph") this.countText(1, copies)
+        if (notes.length) {
+          block.footnoteText = notes.map(note => note.text).join("\n")
+          if (notes.some(note => note.blocks.some(child => child.type === "table"))) {
+            block.footnoteBlocks = notes.flatMap(note => note.blocks)
+          }
+        }
+        blocks.push(block)
+        headingLevel = undefined
+      }
+      parts.length = 0
+      notes.length = 0
+      pendingSpace = false
+    }
+    const visit = (el: Element, level: number, link?: InlineLink): void => {
       checkDepth(level)
       for (let node = el.firstChild; node; node = node.nextSibling) {
         if (node.nodeType === 3 || node.nodeType === 4) {
@@ -219,6 +263,16 @@ class OdtReader {
         }
         if (node.nodeType !== 1) continue
         const inline = node as Element
+        if (inline.namespaceURI === DRAW) {
+          const drawing = this.drawingBlocks(inline, level + 1, copies)
+          if (drawing.length) {
+            if (link) finishLink(link)
+            emit(false)
+            for (const block of drawing) blocks.push(block)
+            if (link) link.start = 0
+          }
+          continue
+        }
         if (inline.namespaceURI !== TEXT) continue
         switch (inline.localName) {
           case "s": {
@@ -232,32 +286,69 @@ class OdtReader {
           case "a": {
             const href = sanitizeHref(inline.getAttributeNS(XLINK, "href") ?? "")
             if (!href) {
-              visit(inline, level + 1)
+              visit(inline, level + 1, link)
               break
             }
-            const start = parts.length
-            visit(inline, level + 1)
-            const leadingSpace = parts[start] === " " ? " " : ""
-            const labelStart = start + leadingSpace.length
-            if (labelStart < parts.length) {
-              const label = parts.splice(labelStart).join("")
-              const rendered = `[${label.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
-              this.countText(rendered.length - label.length, copies)
-              parts.push(rendered)
-            }
+            const activeLink = { href, start: parts.length }
+            visit(inline, level + 1, activeLink)
+            finishLink(activeLink)
             break
           }
-          case "note":
+          case "note": {
+            const note = this.readNote(inline, level + 1, copies)
+            if (note) notes.push(note)
+            break
+          }
           case "ruby-text":
           case "number":
             break
           default:
-            visit(inline, level + 1)
+            visit(inline, level + 1, link)
         }
       }
     }
     visit(element, depth)
-    return parts.join("")
+    emit(element.localName === "p" && !blocks.length && !!this.options?.keepEmptyParagraphs)
+    return blocks
+  }
+
+  private readNote(element: Element, depth: number, copies: number): Note | undefined {
+    // ODF 1.4 §6.3.4 permits consumers to skip nested notes.
+    if (this.readingNote) return undefined
+    const body = child(element, TEXT, "note-body")
+    if (!body) return undefined
+    this.readingNote = true
+    try {
+      const blocks = this.blocks(body, depth + 1, copies)
+      const text = cellText(blocks, true)
+      return text ? { text, blocks } : undefined
+    } finally {
+      this.readingNote = false
+    }
+  }
+
+  private tableBlock(element: Element, depth: number, copies: number): IRBlock[] {
+    const table = this.readTable(element, depth, copies)
+    return table.rows && table.cols ? [{ type: "table", table }] : []
+  }
+
+  private drawingBlocks(element: Element, depth: number, copies: number): IRBlock[] {
+    checkDepth(depth)
+    if (element.localName === "frame") {
+      // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
+      for (const el of elementChildren(element)) {
+        if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
+        if (el.namespaceURI === TABLE && el.localName === "table") return this.tableBlock(el, depth + 1, copies)
+      }
+    } else if (element.localName === "a" || element.localName === "g") {
+      const blocks: IRBlock[] = []
+      for (const el of elementChildren(element)) {
+        if (el.namespaceURI !== DRAW) continue
+        for (const block of this.drawingBlocks(el, depth + 1, copies)) blocks.push(block)
+      }
+      return blocks
+    }
+    return []
   }
 
   blocks(parent: Element, depth = 0, copies = 1, listName = "", listLevel = 1): IRBlock[] {
@@ -266,21 +357,10 @@ class OdtReader {
     for (const el of elementChildren(parent)) {
       if (el.namespaceURI === TEXT) {
         switch (el.localName) {
-          case "h": {
-            const text = this.text(el, depth + 1, copies)
-            if (!text) break
-            const level = Math.min(6, Math.max(1, integer(el.getAttributeNS(TEXT, "outline-level")) ?? 1))
-            blocks.push({ type: "heading", level, text })
+          case "h":
+          case "p":
+            for (const block of this.readParagraph(el, depth + 1, copies)) blocks.push(block)
             break
-          }
-          case "p": {
-            const text = this.text(el, depth + 1, copies)
-            if (text || this.options?.keepEmptyParagraphs) {
-              this.countText(1, copies)
-              blocks.push({ type: "paragraph", text })
-            }
-            break
-          }
           case "list":
             for (const item of this.readList(el, depth + 1, copies, listName, listLevel)) blocks.push(item)
             break
@@ -290,8 +370,9 @@ class OdtReader {
             }
         }
       } else if (el.namespaceURI === TABLE && el.localName === "table") {
-        const table = this.readTable(el, depth + 1, copies)
-        if (table.rows && table.cols) blocks.push({ type: "table", table })
+        for (const block of this.tableBlock(el, depth + 1, copies)) blocks.push(block)
+      } else if (el.namespaceURI === DRAW) {
+        for (const block of this.drawingBlocks(el, depth + 1, copies)) blocks.push(block)
       }
     }
     return blocks
@@ -318,12 +399,12 @@ class OdtReader {
 
       const start = integer(el.getAttributeNS(TEXT, "start-value"))
       if (start !== undefined && start <= 999_999_999) number = start
-      const first = body[0]
-      const text = first?.type === "paragraph" ? body.shift()?.text ?? "" : ""
-      if (text || body.length) {
+      const first = body[0]?.type === "paragraph" ? body.shift() : undefined
+      const text = first?.text ?? ""
+      if (text || first?.footnoteText || body.length) {
         const marker = type === "ordered" ? `${Math.min(number, 999_999_999)}.` : "-"
         this.countText(marker.length + 1, copies)
-        result.push({ type: "list", listType: type, listMarker: marker, text, ...(body.length ? { children: body } : {}) })
+        result.push({ ...first, type: "list", listType: type, listMarker: marker, text, ...(body.length ? { children: body } : {}) })
       }
       if (type === "ordered") number++
     }
@@ -371,8 +452,9 @@ class OdtReader {
         if (!text) {
           text = cellValue(cell.element)
           this.countText(text.length, copies * layout.repeat * cell.repeat)
+          text ||= blocks.map(noteSuffix).filter(Boolean).join("\n")
         }
-        const structures = blocks.some(block => block.type === "table") ? blocks : undefined
+        const structures = blocks.some(block => block.type === "table" || block.type === "heading" || block.footnoteText) ? blocks : undefined
         return { ...cell, text, blocks: structures }
       })
       for (let r = 0; r < layout.repeat; r++) {
@@ -409,11 +491,14 @@ class OdtReader {
   }
 }
 
-function cellText(blocks: IRBlock[]): string {
+function cellText(blocks: IRBlock[], includeTables = false): string {
   return blocks.flatMap(block => {
-    if (block.type === "table") return []
+    if (block.type === "table") {
+      return includeTables ? block.table?.cells.map(row => row.map(cell =>
+        cell.blocks ? cellText(cell.blocks, true) : cell.text).filter(Boolean).join(" / ")).filter(Boolean) ?? [] : []
+    }
     const text = block.listMarker ? [block.listMarker, block.text].filter(Boolean).join(" ") : block.text ?? ""
-    return block.children ? [text, cellText(block.children)] : [text]
+    return block.children ? [text, cellText(block.children, includeTables)] : [text]
   }).join("\n")
 }
 
