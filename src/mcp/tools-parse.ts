@@ -6,16 +6,17 @@ import { KordocError } from "../utils.js"
 import { extractHwp5MetadataOnly } from "../hwp5/parser.js"
 import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { PARSE_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
+import { inspectZipFormat } from "../detect.js"
+import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
 
 export function registerParseTools(server: McpServer): void {
   // ─── 도구: parse_document ────────────────────────────
 
   server.tool(
     "parse_document",
-    "한국 문서 파일(HWP, HWPX, PDF, XLSX, DOCX)과 이미지(PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)를 마크다운으로 변환합니다. 파일 경로를 입력하면 포맷을 자동 감지하여 텍스트를 추출합니다. 이미지는 OCR(내장 PP-OCRv5)이 자동 적용되고 표 괘선도 복원됩니다. 견본 서식대로 새 문서를 쓰거나(서식 베끼기) 문구를 고쳐 patch_document 로 넘길 마크다운이면 keep_layout_tables: true 로 읽으세요.",
+    "한국 문서 파일(HWP, HWPX, PDF, XLSX, DOCX, ODT)과 이미지(PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)를 마크다운으로 변환합니다. 파일 경로를 입력하면 포맷을 자동 감지하여 텍스트를 추출합니다. 이미지는 OCR(내장 PP-OCRv5)이 자동 적용되고 표 괘선도 복원됩니다. 견본 서식대로 새 문서를 쓰거나(서식 베끼기) 문구를 고쳐 patch_document 로 넘길 마크다운이면 keep_layout_tables: true 로 읽으세요.",
     {
-      file_path: z.string().min(1).describe("파싱할 문서 파일의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX, PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)"),
+      file_path: z.string().min(1).describe("파싱할 문서 파일의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX, ODT, PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX)"),
       ocr: z.union([z.boolean(), z.literal("force")]).optional()
         .describe("스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 ~18MB 자동 다운로드). true=텍스트층이 없거나 깨진 페이지만 인식하고 정상 페이지는 그대로 둡니다. \"force\"=텍스트층이 있어도 무시하고 전 페이지 강제 재인식. parse 결과에 NEEDS_OCR 경고가 있으면 이 옵션으로 재시도하세요"),
       remove_header_footer: z.boolean().optional()
@@ -147,7 +148,7 @@ export function registerParseTools(server: McpServer): void {
 
   server.tool(
     "detect_format",
-    "파일의 포맷을 매직 바이트와 컨테이너 내부 구조로 감지합니다 (hwpx, hwp, hwp3, hwpml, pdf, xls, xlsx, docx, pptx, image, unknown).",
+    "파일의 포맷을 매직 바이트와 컨테이너 내부 구조로 감지합니다 (hwpx, hwp, hwp3, hwpml, pdf, xls, xlsx, docx, pptx, odt, image, unknown).",
     {
       file_path: z.string().min(1).describe("감지할 파일의 절대 경로"),
     },
@@ -155,8 +156,6 @@ export function registerParseTools(server: McpServer): void {
       try {
         const resolved = safePath(file_path, PARSE_EXTENSIONS)
         let format: string = detectFormatFromHeader(resolved)
-        // 16바이트 헤더로는 모든 ZIP이 'hwpx'로 나온다 — 파일을 읽어 내부 구조로
-        // hwpx/xlsx/docx/pptx 세분화 (parse_metadata와 판정 일치)
         // 크기 상한은 parse_document와 동일(500MB) — 50MB 초과 ZIP 감지 실패 방지
         if (format === "hwpx") {
           const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
@@ -183,7 +182,7 @@ export function registerParseTools(server: McpServer): void {
 
   server.tool(
     "parse_metadata",
-    "문서의 메타데이터(제목, 작성자, 날짜 등)만 빠르게 추출합니다. 전체 파싱 없이 헤더/매니페스트만 읽습니다.",
+    "문서의 메타데이터(제목, 작성자, 날짜 등)를 추출합니다. 일부 포맷은 본문도 읽어야 합니다.",
     {
       file_path: z.string().min(1).describe("메타데이터를 추출할 문서 파일의 절대 경로"),
     },
@@ -203,11 +202,10 @@ export function registerParseTools(server: McpServer): void {
         const { buffer } = await readValidatedFile(file_path, MAX_METADATA_FILE_SIZE, PARSE_EXTENSIONS)
 
         let metadata
-        // ZIP(hwpx→xlsx/docx/pptx)·OLE2(hwp→xls) 모두 내부 구조로 세분화 — parse()와 판정 일치
         let effectiveFormat: ReturnType<typeof detectFormat> = format
         if (format === "hwpx") {
-          const zipFormat = await detectZipFormat(buffer)
-          if (zipFormat !== "unknown") effectiveFormat = zipFormat
+          const zipFormat = await inspectZipFormat(buffer)
+          if (zipFormat !== "unknown") effectiveFormat = zipFormat === "unsupported-odf" ? "unknown" : zipFormat
         } else if (format === "hwp") {
           if (detectOle2Format(buffer) === "xls") effectiveFormat = "xls"
         }
@@ -226,6 +224,14 @@ export function registerParseTools(server: McpServer): void {
               metadata = undefined // 열 수 없는 PDF 는 metadata 생략
             }
             break
+          case "odt": {
+            const result = await parse(buffer)
+            if (!result.success) {
+              return { content: [{ type: "text", text: `파싱 실패 (odt): ${result.error}` }], isError: true }
+            }
+            metadata = result.metadata
+            break
+          }
           case "hwp3":
           case "hwpml":
           case "xls":
@@ -377,8 +383,8 @@ export function registerParseTools(server: McpServer): void {
     },
     async ({ file_path_a, file_path_b }) => {
       try {
-        const { buffer: bufA } = await readValidatedFile(file_path_a)
-        const { buffer: bufB } = await readValidatedFile(file_path_b)
+        const { buffer: bufA } = await readValidatedFile(file_path_a, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
+        const { buffer: bufB } = await readValidatedFile(file_path_b, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
 
         const result = await compare(bufA, bufB)
         const { stats, diffs } = result
@@ -414,7 +420,7 @@ export function registerParseTools(server: McpServer): void {
     "parse_chunks",
     "문서를 RAG용 구조 청크 JSON으로 파싱합니다. 헤딩·개조식 위계(□○- / 1.·가.·1))가 breadcrumb 경로로 보존되고 표는 독립 청크로 나옵니다 — 임베딩·인덱싱 전처리용. 자르기(토큰 상한·오버랩)는 소비자 몫입니다.",
     {
-      file_path: z.string().min(1).describe("대상 문서의 절대 경로 (HWP/HWPX/PDF/XLSX/DOCX)"),
+      file_path: z.string().min(1).describe("대상 문서의 절대 경로 (HWP/HWPX/PDF/XLSX/DOCX/ODT)"),
       granularity: z.enum(["section", "block"]).default("section").describe("section=같은 breadcrumb 아래 연속 텍스트 병합(기본), block=IRBlock 1개=청크 1개"),
       include_table_cells: z.boolean().default(false).describe("표 청크에 셀 텍스트 2차원 배열 포함 여부"),
     },

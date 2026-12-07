@@ -7,7 +7,7 @@ import { parserErrorCode, type JobErrorCode, type JobOptions } from "./types.js"
 
 const fileType = z.enum({
   hwpx: "hwpx", hwp: "hwp", hwp3: "hwp3", hwpml: "hwpml", pdf: "pdf",
-  xlsx: "xlsx", xls: "xls", docx: "docx", pptx: "pptx", image: "image", unknown: "unknown",
+  xlsx: "xlsx", xls: "xls", docx: "docx", pptx: "pptx", odt: "odt", image: "image", unknown: "unknown",
 } satisfies { [Kind in FileType]: Kind })
 
 const ready = z.object({ ready: z.literal(true), protocol: z.literal(2), capabilities: z.array(z.string()) })

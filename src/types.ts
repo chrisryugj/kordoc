@@ -46,6 +46,8 @@ export interface IRBlock {
   style?: InlineStyle
   /** 리스트 타입, type="list"일 때 사용 */
   listType?: "ordered" | "unordered"
+  /** 원본 목록 부호. 지정하면 text 는 부호를 포함하지 않는다. */
+  listMarker?: string
   /** 중첩 리스트 아이템 */
   children?: IRBlock[]
   /** 하이퍼링크 URL */
@@ -488,7 +490,7 @@ export type ErrorCode =
 // ─── 파싱 결과 (discriminated union) ────────────────
 
 /** 감지된 파일 형식 */
-export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "docx" | "pptx" | "image" | "unknown"
+export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "docx" | "pptx" | "odt" | "image" | "unknown"
 
 interface ParseResultBase {
   fileType: FileType

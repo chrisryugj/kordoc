@@ -19,6 +19,7 @@ export interface BuildTableOptions {
    *  앵커 없는 유령 열(span 인플레이션)은 이 옵션과 무관하게 트림.
    *  기본 false: 종전대로 텍스트 기준 전부 트림 (마크다운 가독성·벤치 계약). */
   keepAnchoredEmptyCols?: boolean
+  keepSpannedCols?: boolean
   /** 셀 텍스트를 trim하지 않고 선/후행 개행(빈 문단 줄)을 보존한다 (#57).
    *  ParseOptions.keepEmptyParagraphs 연동 — 파서가 문단별로 이미 정돈한 텍스트를
    *  `\n` 결합해 넘기는 경로 전용. 기본 false: 종전대로 trim. */
@@ -173,8 +174,16 @@ function holdsTable(cell: CellContext): boolean {
  *  중첩표 앵커가 있는 열은 글이 없어도 남긴다 — 결재표 마지막 열이 빈 서명·체크 칸 표뿐이면 열째 잘려 중첩표가
  *  사라지거나(HWP) 칸 주소가 잘린 열을 가리켜 서수 폴백으로 엉뚱한 칸에 붙었다(HWPX) */
 function trimAndReturn(grid: IRCell[][], numRows: number, maxCols: number, anchorCols: Set<number>, tableCols: Set<number>, options?: BuildTableOptions): IRTable {
+  let minCols = 0
+  if (options?.keepSpannedCols) {
+    for (const row of grid) {
+      for (let c = 0; c < row.length; c++) {
+        if (row[c].colSpan > 1) minCols = Math.max(minCols, c + row[c].colSpan)
+      }
+    }
+  }
   let effectiveCols = maxCols
-  while (effectiveCols > 0) {
+  while (effectiveCols > minCols) {
     const colEmpty = grid.every(row => !row[effectiveCols - 1]?.text?.trim())
     if (!colEmpty || tableCols.has(effectiveCols - 1)) break
     // 실제 셀 앵커가 있는 빈 열은 서식 문서의 입력란 — 옵션 시 트림하지 않는다 (#47)
@@ -547,11 +556,51 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
   return out
 }
 
+function listToMarkdown(block: IRBlock, options: MarkdownOptions | undefined, indent = ""): string[] {
+  const text = block.text ?? ""
+  const marker = block.listMarker ?? (block.listType === "ordered" ? "1." : "-")
+  const noteTable = noteTableMarkdown(block, options?.tableFormat === "gfm")
+  const note = block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""
+  const rendered = escapeItemHead(escapeGfm(text + note)) + noteTable
+  const childIndent = indent + " ".repeat(marker.length + 1)
+  const [head, ...rest] = rendered.split("\n")
+  const indentLine = (line: string) => line ? childIndent + line : ""
+  const lines = [`${indent}${marker}${head ? " " + head : ""}`, ...rest.map(indentLine)]
+  const appendChild = (childLines: string[], startAfterBlank: boolean) => {
+    if (!head && lines.length === 1) {
+      lines[0] += " " + childLines[0].slice(childIndent.length)
+      lines.push(...childLines.slice(1))
+      return
+    }
+    if (startAfterBlank) lines.push("")
+    lines.push(...childLines)
+  }
+  let previousListType: IRBlock["listType"]
+  for (const child of block.children ?? []) {
+    if (child.type === "list") {
+      // CommonMark §5.2: 1 이 아닌 번호로 시작하는 목록은 문단과 빈 줄로 구분한다.
+      const startAfterBlank = child.listType === "ordered" && previousListType !== "ordered"
+        && child.listMarker !== undefined && child.listMarker !== "1."
+      appendChild(listToMarkdown(child, options, childIndent), startAfterBlank)
+      previousListType = child.listType
+    } else {
+      const childText = blocksToMarkdown([child], options)
+      if (childText) {
+        appendChild(childText.split("\n").map(indentLine), true)
+        previousListType = undefined
+      }
+    }
+  }
+  return lines
+}
+
 /** blocksToMarkdown 렌더 옵션 */
 export interface MarkdownOptions {
   /** 표 출력 형식 (`ParseOptions.tableFormat`). "gfm": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고
    *  부모·자식 관계를 HTML 주석 표지로 남긴다. 기본(미지정)은 병합·중첩 표를 HTML 로 */
   tableFormat?: "gfm"
+  /** 이미 원본 공백 규칙을 적용한 본문에 균등배분 휴리스틱을 다시 적용하지 않는다. */
+  preserveWhitespace?: boolean
 }
 
 /**
@@ -588,7 +637,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     // 헤딩 블록 — escapeGfm 필수: 마스킹 별표("홍**")가 볼드로 소비·삭제되는 것 방지
     if (block.type === "heading" && block.text) {
       const prefix = "#".repeat(Math.min(block.level || 2, 6))
-      const headingText = sanitizeText(block.text)
+      const headingText = options?.preserveWhitespace ? block.text : sanitizeText(block.text)
       // 헤딩 문단의 각주도 문단과 같은 " (주: …)" — 종전엔 헤딩 경로가 footnoteText 를 버려 개요 문단·
       // 헤딩 감지 문단의 주석이 마크다운에서 사라졌다 (정책연구 "2. 미국76)" 주석 76)
       const noteTable = noteTableMarkdown(block, gfm)
@@ -606,6 +655,11 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     // 구분선 블록
     if (block.type === "separator") {
       lines.push("", "---", "")
+      continue
+    }
+
+    if (block.type === "list" && block.listMarker !== undefined) {
+      for (const line of listToMarkdown(block, options)) lines.push(line)
       continue
     }
 
@@ -639,7 +693,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     }
 
     if (block.type === "paragraph" && (block.text || block.footnoteText)) {
-      let text = sanitizeText(block.text ?? "")
+      let text = options?.preserveWhitespace ? block.text ?? "" : sanitizeText(block.text ?? "")
       if (!text && !block.footnoteText) continue
       // 목록 바로 뒤 문단은 빈 줄로 띄운다 — 붙어 있으면 CommonMark 가 마지막 항목의 이어진 글(lazy continuation)로 읽는다
       if (lines.length && lines[lines.length - 1] !== "") lines.push("")

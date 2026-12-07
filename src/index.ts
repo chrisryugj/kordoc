@@ -11,7 +11,7 @@ import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
 import { memosMarkdown } from "./memo-notes.js"
 import { readFile } from "fs/promises"
-import { detectFormat, detectOle2Format, detectZipFormat, isHwpxFile, isOldHwpFile, isPdfFile, isZipFile, unsupportedImageName } from "./detect.js"
+import { detectFormat, detectOle2Format, detectZipFormat, inspectZipFormat, isHwpxFile, isOldHwpFile, isPdfFile, isZipFile, unsupportedImageName } from "./detect.js"
 import { parseHwpxDocument } from "./hwpx/parser.js"
 import { parseHwp5Document } from "./hwp5/parser.js"
 import { parseHwp3Document } from "./hwp3/parser.js"
@@ -22,6 +22,7 @@ import { isDistributionSentinel } from "./hwp5/sentinel.js"
 import { parseXlsxDocument } from "./xlsx/parser.js"
 import { parseXlsDocument } from "./xls/parser.js"
 import { parseDocxDocument } from "./docx/parser.js"
+import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
 import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage } from "./types.js"
@@ -144,11 +145,14 @@ async function dispatch(
 ): Promise<ParseResult> {
   switch (format) {
     case "hwpx": {
-      // ZIP 기반 포맷 세분화: HWPX, XLSX, DOCX, PPTX 구분
-      const zipFormat = await detectZipFormat(buffer)
+      const zipFormat = await inspectZipFormat(buffer)
       if (zipFormat === "xlsx") return parseXlsx(buffer, opts)
       if (zipFormat === "docx") return parseDocx(buffer, opts)
       if (zipFormat === "pptx") return parsePptx(buffer, opts)
+      if (zipFormat === "odt") return parseOdt(buffer, opts)
+      if (zipFormat === "unsupported-odf") {
+        return { success: false, fileType: "unknown", error: "지원하지 않는 OpenDocument 문서 형식입니다.", code: "UNSUPPORTED_FORMAT" }
+      }
       // unknown은 손상 ZIP·비표준 섹션 경로의 HWPX 복구를 위해 기존 파서로 전달
       return parseHwpx(buffer, opts)
     }
@@ -430,6 +434,15 @@ export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Pr
     return scriptsOff({ success: true, fileType: "pptx", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "pptx", error: sanitizeError(err), code: classifyError(err) }
+  }
+}
+
+/** ODT (OpenDocument Text) 파일을 Markdown으로 변환 */
+export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  try {
+    return { success: true, fileType: "odt", ...await parseOdtDocument(buffer, options) }
+  } catch (err) {
+    return { success: false, fileType: "odt", error: sanitizeError(err), code: err instanceof OdtCorruptError ? "CORRUPTED" : classifyError(err) }
   }
 }
 

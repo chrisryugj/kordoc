@@ -1,0 +1,207 @@
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import JSZip from "jszip"
+import MarkdownIt from "markdown-it"
+import { blocksToChunks, detectFormat, detectZipFormat, fillForm, parse, parseOdt } from "../src/index.js"
+
+const odtMime = "application/vnd.oasis.opendocument.text"
+const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+const table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+const style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+const link = "http://www.w3.org/1999/xlink"
+const dc = "http://purl.org/dc/elements/1.1/"
+const meta = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+const manifest = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+const ns = `xmlns:o="${office}" xmlns:t="${text}" xmlns:g="${table}" xmlns:s="${style}" xmlns:l="${link}"`
+
+function document(body: string, styles = ""): string {
+  return `<o:document-content ${ns} o:version="1.3">${styles}<o:body><o:text>${body}</o:text></o:body></o:document-content>`
+}
+
+async function archive(content?: string, parts: Record<string, string> = {}, mime = odtMime): Promise<ArrayBuffer> {
+  const zip = new JSZip()
+  zip.file("mimetype", mime, { compression: "STORE" })
+  if (content !== undefined) zip.file("content.xml", content)
+  for (const [name, data] of Object.entries(parts)) zip.file(name, data)
+  return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
+}
+
+describe("ODT", () => {
+  it("ZIP은 동기 감지 호환성을 유지하고, 비동기 감지와 parse는 ODT로 분기한다", async () => {
+    const file = await archive(document("<t:p>첫 문장</t:p>"))
+    assert.equal(detectFormat(file), "hwpx")
+    assert.equal(await detectZipFormat(file), "odt")
+    const padded = Buffer.concat([Buffer.from("prefix"), Buffer.from(file), Buffer.from("suffix")])
+    const parsed = await parse(padded.subarray(6, 6 + file.byteLength))
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.fileType, "odt")
+    assert.equal(parsed.markdown, "첫 문장")
+    assert.deepEqual(await parseOdt(file), parsed)
+    await assert.rejects(fillForm(file, {}, "hwpx-preserve"), /감지된 포맷: odt/)
+  })
+
+  it("다른 ODF MIME 형식은 ODT나 HWPX로 읽지 않는다", async () => {
+    for (const suffix of ["text-template", "spreadsheet", "presentation", "graphics"]) {
+      const file = await archive(document("<t:p>본문</t:p>"), {}, `application/vnd.oasis.opendocument.${suffix}`)
+      assert.equal(await detectZipFormat(file), "unknown")
+      const parsed = await parse(file)
+      assert.equal(parsed.success, false)
+      assert.equal(parsed.fileType, "unknown")
+      if (!parsed.success) assert.equal(parsed.code, "UNSUPPORTED_FORMAT")
+    }
+  })
+
+  it("본문 순서, Unicode, 명시 공백·탭·줄바꿈, 링크와 메타데이터를 보존한다", async () => {
+    const file = await archive(document(`
+      <t:h t:outline-level="2">제목 🧭</t:h>
+      <t:section><t:p>가<t:span>나</t:span><t:s t:c="2"/>다<t:tab/>라<t:line-break/>마<![CDATA[바]]>
+        <t:a l:href="https://example.org/(가)">링크</t:a> <t:a l:href="javascript:alert(1)">표시</t:a> &lt;sup&gt; $값
+      </t:p></t:section>
+      <other:p xmlns:other="urn:unrelated">본문 아님</other:p>
+      <t:p>끝</t:p>`), {
+      "meta.xml": `<o:document-meta xmlns:o="${office}" xmlns:d="${dc}" xmlns:m="${meta}"><o:meta>
+        <d:title>파일 제목</d:title><m:initial-creator>첫 작성자</m:initial-creator><d:creator>최근 편집자</d:creator>
+        <m:generator>작성 도구</m:generator><m:creation-date>2026-01-01T00:00:00Z</m:creation-date><d:date>2026-02-01T00:00:00Z</d:date>
+        <d:description>요약</d:description><m:keyword>한국어</m:keyword><m:keyword>문서</m:keyword>
+        <m:document-statistic m:page-count="3"/>
+      </o:meta></o:document-meta>`,
+    })
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.deepEqual(parsed.blocks.map(block => block.type), ["heading", "paragraph", "paragraph"])
+    assert.equal(parsed.blocks[1]?.text, "가나  다\t라\n마바 [링크](https://example.org/%28가%29) 표시 \\<sup> \\$값")
+    assert.deepEqual(parsed.outline, [{ level: 2, text: "제목 🧭" }])
+    assert.match(parsed.markdown, /\[링크\]\(https:\/\/example\.org\/%28가%29\)/)
+    assert.doesNotMatch(parsed.markdown, /javascript:|본문 아님/)
+    assert.deepEqual(parsed.metadata, {
+      title: "파일 제목",
+      author: "첫 작성자",
+      creator: "작성 도구",
+      createdAt: "2026-01-01T00:00:00Z",
+      modifiedAt: "2026-02-01T00:00:00Z",
+      description: "요약",
+      keywords: ["한국어", "문서"],
+      version: "1.3",
+    })
+    assert.equal(parsed.pages, undefined)
+  })
+
+  it("링크 양 끝에서 단어 사이 한 칸을 잇고 브라우저에 링크를 유지한다", async () => {
+    const file = await archive(document('<t:p>앞<t:a l:href="https://example.org"> 링크 [이름] </t:a>뒤</t:p>'))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(new MarkdownIt().render(parsed.markdown).trim(), '<p>앞 <a href="https://example.org">링크 [이름]</a> 뒤</p>')
+  })
+
+  it("styles.xml 목록 스타일의 단계별 번호·글머리와 3단계 본문을 보존한다", async () => {
+    const file = await archive(document(`<t:list t:style-name="Mixed">
+      <t:list-item><t:p>첫째</t:p><t:list>
+        <t:list-item><t:p>안쪽</t:p><t:list><t:list-item><t:p>가장 안쪽</t:p></t:list-item></t:list></t:list-item>
+      </t:list></t:list-item><t:list-item t:start-value="7"><t:h t:outline-level="2">일곱째 제목</t:h></t:list-item>
+    </t:list>`), {
+      "styles.xml": `<o:document-styles ${ns}><o:styles><t:list-style s:name="Mixed">
+        <t:list-level-style-number t:level="1" t:start-value="3" s:num-format="1"/>
+        <t:list-level-style-bullet t:level="2" t:bullet-char="•"/>
+        <t:list-level-style-number t:level="3" t:start-value="8" s:num-format="1"/>
+      </t:list-style></o:styles></o:document-styles>`,
+    })
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.blocks[0]?.listType, "ordered")
+    assert.equal(parsed.blocks[0]?.children?.[0]?.listType, "unordered")
+    assert.equal(parsed.blocks[0]?.children?.[0]?.children?.[0]?.listType, "ordered")
+    const html = new MarkdownIt().render(parsed.markdown)
+    assert.match(html, /<ol start="3">[\s\S]*<ul>[\s\S]*<ol start="8">\s*<li>가장 안쪽<\/li>/)
+    assert.match(html, /<li>\s*<h2>일곱째 제목<\/h2>\s*<\/li>/)
+    const chunkHtml = new MarkdownIt().render(blocksToChunks(parsed.blocks)[0]?.text ?? "")
+    assert.match(chunkHtml, /<ol start="8">\s*<li>가장 안쪽<\/li>/)
+  })
+
+  it("지원하지 않는 그림은 본문 파싱을 계속하고 경고를 반환한다", async () => {
+    const file = await archive(document(`<t:p>그림 앞
+      <d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">
+        <d:image l:href="Pictures/illustration.png"/>
+      </d:frame>그림 뒤</t:p>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.markdown, "그림 앞 그림 뒤")
+    assert.ok(parsed.warnings?.some(warning => warning.code === "PARTIAL_PARSE"))
+  })
+
+  it("반복·병합·덮개 칸의 좌표와 중첩표를 함께 보존한다", async () => {
+    const file = await archive(document(`
+      <g:table><g:table-header-rows><g:table-row>
+        <g:table-cell g:number-columns-spanned="2" g:number-rows-spanned="2"><t:p>병합</t:p></g:table-cell>
+        <g:covered-table-cell/><g:table-cell g:number-columns-repeated="2"><t:p>반복 열</t:p></g:table-cell>
+      </g:table-row></g:table-header-rows>
+      <g:table-row-group><g:table-row><g:covered-table-cell g:number-columns-repeated="2"/>
+        <g:table-cell><t:p>전</t:p><g:table><g:table-row><g:table-cell><t:p>내부</t:p></g:table-cell></g:table-row></g:table><t:p>후</t:p></g:table-cell>
+        <g:table-cell><t:p>오른쪽</t:p></g:table-cell>
+      </g:table-row>
+      <g:table-row g:number-rows-repeated="2"><g:table-cell g:number-columns-repeated="4"><t:p>반복 행</t:p></g:table-cell></g:table-row></g:table-row-group>
+      </g:table>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    const grid = parsed.blocks[0]?.table
+    assert.ok(grid)
+    assert.equal(grid.rows, 4)
+    assert.equal(grid.cols, 4)
+    assert.equal(grid.cells[0]?.[0]?.colSpan, 2)
+    assert.equal(grid.cells[0]?.[0]?.rowSpan, 2)
+    assert.deepEqual(grid.cells[0]?.map(cell => cell.text), ["병합", "", "반복 열", "반복 열"])
+    assert.equal(grid.cells[1]?.[3]?.text, "오른쪽")
+    assert.deepEqual(grid.cells[1]?.[2]?.blocks?.map(block => block.text ?? block.table?.cells[0]?.[0]?.text), ["전", "내부", "후"])
+    assert.deepEqual(grid.cells[2]?.map(cell => cell.text), ["반복 행", "반복 행", "반복 행", "반복 행"])
+    assert.deepEqual(grid.cells[2], grid.cells[3])
+    assert.match(parsed.markdown, /colspan="2"/)
+    assert.match(parsed.markdown, /rowspan="2"/)
+    const gfm = await parse(file, { tableFormat: "gfm" })
+    if (!gfm.success) assert.fail(gfm.error)
+    assert.match(gfm.markdown, /\| 내부 \|/)
+    assert.doesNotMatch(gfm.markdown, /<table>/)
+  })
+
+  it("마지막 열까지 덮는 병합 범위를 유지하고 덮개 칸의 글은 표시하지 않는다", async () => {
+    const file = await archive(document(`<g:table><g:table-row>
+      <g:table-cell g:number-columns-spanned="2"><t:p>보이는 글</t:p></g:table-cell>
+      <g:covered-table-cell><t:p>숨긴 글</t:p></g:covered-table-cell>
+    </g:table-row></g:table>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.blocks[0]?.table?.cols, 2)
+    assert.equal(parsed.blocks[0]?.table?.cells[0]?.[0]?.text, "보이는 글")
+    assert.match(parsed.markdown, /colspan="2"/)
+    assert.doesNotMatch(parsed.markdown, /숨긴 글/)
+  })
+
+  it("mimetype이 남아 있는 손상 ODT ZIP은 HWPX로 보내지 않는다", async () => {
+    const complete = Buffer.from(await archive(document("<t:p>본문</t:p>")))
+    const centralDirectory = complete.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+    assert.ok(centralDirectory > 0)
+    const parsed = await parse(complete.subarray(0, centralDirectory))
+    assert.equal(parsed.fileType, "odt")
+    if (parsed.success) assert.fail("ODT 파싱에 실패해야 합니다")
+    assert.equal(parsed.code, "CORRUPTED")
+  })
+
+  it("본문 손상·암호화·과대 반복은 ODT 실패로 반환한다", async () => {
+    for (const [file, code] of [
+      [await archive(), "CORRUPTED"],
+      [await archive(document("<t:p>닫히지 않음")), "CORRUPTED"],
+      [await archive(`<o:document-content ${ns}><o:body><o:spreadsheet/></o:body></o:document-content>`), "CORRUPTED"],
+      [await archive("암호문", { "META-INF/manifest.xml": `<m:manifest xmlns:m="${manifest}"><m:file-entry m:full-path="content.xml"><m:encryption-data/></m:file-entry></m:manifest>` }), "ENCRYPTED"],
+      [await archive(document(`<g:table>
+        <g:table-row><g:table-cell g:number-rows-spanned="2"><t:p>병합</t:p></g:table-cell></g:table-row>
+        <g:table-row><g:table-cell><t:p>겹치는 칸</t:p></g:table-cell></g:table-row>
+      </g:table>`)), "CORRUPTED"],
+      [await archive(document('<g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table>')), "DECOMPRESSION_BOMB"],
+      [await archive(document('<t:p>앞<t:s t:c="999999999"/>뒤</t:p>')), "DECOMPRESSION_BOMB"],
+    ] as const) {
+      const parsed = await parse(file)
+      assert.equal(parsed.fileType, "odt")
+      if (parsed.success) assert.fail("ODT 파싱에 실패해야 합니다")
+      assert.equal(parsed.code, code, parsed.error)
+    }
+  })
+})

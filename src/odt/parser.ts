@@ -1,0 +1,452 @@
+import JSZip from "jszip"
+import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
+import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
+import { escapeLiteralTags } from "../script-tags.js"
+import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS } from "../table/builder.js"
+import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
+import { KordocError, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import { DOMParser } from "../xml/dom.js"
+
+const NS = "urn:oasis:names:tc:opendocument:xmlns:"
+const OFFICE = NS + "office:1.0"
+const TEXT = NS + "text:1.0"
+const TABLE = NS + "table:1.0"
+const STYLE = NS + "style:1.0"
+const META = NS + "meta:1.0"
+const MANIFEST = NS + "manifest:1.0"
+const DRAW = NS + "drawing:1.0"
+const DC = "http://purl.org/dc/elements/1.1/"
+const XLINK = "http://www.w3.org/1999/xlink"
+const XML = "http://www.w3.org/XML/1998/namespace"
+
+const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
+const MAX_ZIP_ENTRIES = 10_000
+const MAX_TEXT_LENGTH = 16 * 1024 * 1024
+const BLOCK_WRAPPERS = new Set([
+  "section", "index-body", "index-title", "table-of-content", "alphabetical-index",
+  "illustration-index", "table-index", "object-index", "user-index", "bibliography",
+])
+const ROW_WRAPPERS = new Set(["table-header-rows", "table-rows", "table-row-group"])
+
+export class OdtCorruptError extends KordocError {}
+
+function child(parent: Element, ns: string, local: string): Element | undefined {
+  return elementChildren(parent).find(el => el.namespaceURI === ns && el.localName === local)
+}
+
+function literal(text: string): string {
+  return escapeLiteralTags(escapeLiteralDollar(text))
+}
+
+function integer(value: string | null): number | undefined {
+  const decimal = value?.trim()
+  return decimal && /^\+?\d+$/.test(decimal) ? Number(decimal) : undefined
+}
+
+function count(element: Element, ns: string, attr: string, limit: number): number {
+  const value = element.getAttributeNS(ns, attr)
+  if (value === null) return 1
+  const parsed = integer(value)
+  if (parsed === undefined || parsed < 1) throw new OdtCorruptError(`ODT의 ${attr} 값이 올바르지 않습니다`)
+  if (parsed > limit) throw new KordocError(`ODT의 ${attr} 크기 초과 (최대 ${limit})`)
+  return parsed
+}
+
+function checkDepth(depth: number): void {
+  if (depth > MAX_XML_DEPTH) throw new OdtCorruptError("ODT XML의 요소 깊이가 너무 깊습니다")
+}
+
+async function readXml(zip: JSZip, path: string, warnings?: ParseWarning[]): Promise<Element | undefined> {
+  const file = zip.file(path)
+  if (!file) return undefined
+  try {
+    const source = await readZipEntry(file, "text")
+    let malformed = false
+    const doc = new DOMParser({ onError: level => { malformed ||= level !== "warning" } })
+      .parseFromString(stripDtd(source), "text/xml")
+    if (!doc.documentElement || malformed) throw new OdtCorruptError(`ODT의 ${path} XML이 손상되었습니다`)
+    return doc.documentElement
+  } catch (err) {
+    if (err instanceof ZipBombError) throw err
+    const message = `ODT의 ${path} XML을 읽을 수 없습니다`
+    if (!warnings) throw new OdtCorruptError(message)
+    warnings.push({ code: "MALFORMED_XML", message })
+    return undefined
+  }
+}
+
+async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
+  precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(buffer)
+  } catch (err) {
+    if (err instanceof Error && /encrypted zip/i.test(err.message)) throw new KordocError("암호화된 ODT는 지원하지 않습니다")
+    throw new OdtCorruptError("ODT ZIP을 열 수 없습니다")
+  }
+  const mime = zip.file("mimetype")
+  if (!mime || await readZipMimeType(mime) !== ODT_MIME_TYPE) {
+    throw new OdtCorruptError("ODT의 mimetype이 올바르지 않습니다")
+  }
+  const manifest = await readXml(zip, "META-INF/manifest.xml")
+  if (manifest?.namespaceURI === MANIFEST && manifest.localName === "manifest") {
+    for (const entry of elementChildren(manifest)) {
+      if (entry.namespaceURI !== MANIFEST || entry.localName !== "file-entry") continue
+      const path = entry.getAttributeNS(MANIFEST, "full-path")
+      if ((path === "content.xml" || path === "encrypted-package") && child(entry, MANIFEST, "encryption-data")) {
+        throw new KordocError("암호화된 ODT는 지원하지 않습니다")
+      }
+    }
+  }
+  return zip
+}
+
+function readMetadata(root: Element | undefined, version: string | null): DocumentMetadata | undefined {
+  const meta = root?.namespaceURI === OFFICE && root.localName === "document-meta" ? child(root, OFFICE, "meta") : undefined
+  const get = (ns: string, name: string) => meta && child(meta, ns, name)?.textContent?.trim() || undefined
+  const fields: DocumentMetadata = {
+    title: get(DC, "title"),
+    author: get(META, "initial-creator") ?? get(DC, "creator"),
+    creator: get(META, "generator"),
+    createdAt: get(META, "creation-date"),
+    modifiedAt: get(DC, "date"),
+    description: get(DC, "description"),
+    version: version || undefined,
+  }
+  const keywords = meta ? elementChildren(meta)
+    .filter(el => el.namespaceURI === META && el.localName === "keyword")
+    .map(el => el.textContent?.trim() ?? "").filter(Boolean) : []
+  if (keywords.length) fields.keywords = keywords
+  const present = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+  return Object.keys(present).length ? present : undefined
+}
+
+type ListLevel = { type: "ordered"; start: number } | { type: "unordered" }
+type ListStyles = Map<string, Map<number, ListLevel>>
+
+function readListStyles(...roots: (Element | undefined)[]): ListStyles {
+  const styles: ListStyles = new Map()
+  for (const root of roots) {
+    if (!root || root.namespaceURI !== OFFICE) continue
+    for (const group of elementChildren(root)) {
+      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
+      for (const style of elementChildren(group)) {
+        if (style.namespaceURI !== TEXT || style.localName !== "list-style") continue
+        const name = style.getAttributeNS(STYLE, "name")
+        if (!name) continue
+        const levels = new Map<number, ListLevel>()
+        for (const el of elementChildren(style)) {
+          if (el.namespaceURI !== TEXT) continue
+          const level = integer(el.getAttributeNS(TEXT, "level"))
+          if (!level || !Number.isSafeInteger(level)) continue
+          if (el.localName === "list-level-style-number") {
+            const start = integer(el.getAttributeNS(TEXT, "start-value"))
+            levels.set(level, { type: "ordered", start: start !== undefined && start <= 999_999_999 ? start : 1 })
+          } else if (el.localName === "list-level-style-bullet" || el.localName === "list-level-style-image") {
+            levels.set(level, { type: "unordered" })
+          }
+        }
+        styles.set(name, levels)
+      }
+    }
+  }
+  return styles
+}
+
+interface CellLayout {
+  element: Element
+  colAddr: number
+  repeat: number
+  colSpan: number
+  rowSpan: number
+}
+
+interface RowLayout {
+  cells: CellLayout[]
+  repeat: number
+}
+
+interface OdtCell extends CellContext {
+  blocks?: IRBlock[]
+}
+
+function* tableRows(element: Element, depth: number): Generator<Element> {
+  checkDepth(depth)
+  for (const el of elementChildren(element)) {
+    if (el.namespaceURI !== TABLE) continue
+    if (el.localName === "table-row") yield el
+    else if (ROW_WRAPPERS.has(el.localName)) yield* tableRows(el, depth + 1)
+  }
+}
+
+class OdtReader {
+  private cells = 0
+  private chars = 0
+  private readonly listIds = new Map<string, number>()
+  private readonly lastListNumbers = new Map<string, number>()
+
+  constructor(private readonly styles: ListStyles, private readonly options?: ParseOptions) {}
+
+  private countText(length: number, copies: number): void {
+    this.chars += length * copies
+    if (this.chars > MAX_TEXT_LENGTH) throw new KordocError("ODT 본문 글자 수 크기 초과")
+  }
+
+  private text(element: Element, depth: number, copies: number): string {
+    const parts: string[] = []
+    let pendingSpace = false
+    const add = (value: string): void => {
+      if (!value) return
+      if (pendingSpace && parts.length) {
+        this.countText(1, copies)
+        parts.push(" ")
+      }
+      this.countText(value.length, copies)
+      parts.push(value)
+      pendingSpace = false
+    }
+    const visit = (el: Element, level: number): void => {
+      checkDepth(level)
+      for (let node = el.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 3 || node.nodeType === 4) {
+          const whitespace = /[ \t\n\r]+/g
+          const value = (node.nodeValue ?? "").replace(whitespace, " ")
+          if (value.startsWith(" ")) pendingSpace = true
+          add(literal(value.replace(/^ | $/g, "")))
+          if (value.endsWith(" ")) pendingSpace = true
+          continue
+        }
+        if (node.nodeType !== 1) continue
+        const inline = node as Element
+        if (inline.namespaceURI !== TEXT) continue
+        switch (inline.localName) {
+          case "s": {
+            const length = count(inline, TEXT, "c", MAX_TEXT_LENGTH)
+            if (this.chars + length * copies > MAX_TEXT_LENGTH) throw new KordocError("ODT 본문 공백 크기 초과")
+            add(" ".repeat(length))
+            break
+          }
+          case "tab": add("\t"); break
+          case "line-break": add("\n"); break
+          case "a": {
+            const href = sanitizeHref(inline.getAttributeNS(XLINK, "href") ?? "")
+            if (!href) {
+              visit(inline, level + 1)
+              break
+            }
+            const start = parts.length
+            visit(inline, level + 1)
+            const leadingSpace = parts[start] === " " ? " " : ""
+            const labelStart = start + leadingSpace.length
+            if (labelStart < parts.length) {
+              const label = parts.splice(labelStart).join("")
+              const rendered = `[${label.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
+              this.countText(rendered.length - label.length, copies)
+              parts.push(rendered)
+            }
+            break
+          }
+          case "note":
+          case "ruby-text":
+          case "number":
+            break
+          default:
+            visit(inline, level + 1)
+        }
+      }
+    }
+    visit(element, depth)
+    return parts.join("")
+  }
+
+  blocks(parent: Element, depth = 0, copies = 1, listName = "", listLevel = 1): IRBlock[] {
+    checkDepth(depth)
+    const blocks: IRBlock[] = []
+    for (const el of elementChildren(parent)) {
+      if (el.namespaceURI === TEXT) {
+        switch (el.localName) {
+          case "h": {
+            const text = this.text(el, depth + 1, copies)
+            if (!text) break
+            const level = Math.min(6, Math.max(1, integer(el.getAttributeNS(TEXT, "outline-level")) ?? 1))
+            blocks.push({ type: "heading", level, text })
+            break
+          }
+          case "p": {
+            const text = this.text(el, depth + 1, copies)
+            if (text || this.options?.keepEmptyParagraphs) {
+              this.countText(1, copies)
+              blocks.push({ type: "paragraph", text })
+            }
+            break
+          }
+          case "list":
+            for (const item of this.readList(el, depth + 1, copies, listName, listLevel)) blocks.push(item)
+            break
+          default:
+            if (BLOCK_WRAPPERS.has(el.localName)) {
+              for (const block of this.blocks(el, depth + 1, copies, listName, listLevel)) blocks.push(block)
+            }
+        }
+      } else if (el.namespaceURI === TABLE && el.localName === "table") {
+        const table = this.readTable(el, depth + 1, copies)
+        if (table.rows && table.cols) blocks.push({ type: "table", table })
+      }
+    }
+    return blocks
+  }
+
+  private readList(element: Element, depth: number, copies: number, inherited: string, level: number): IRBlock[] {
+    checkDepth(depth)
+    const name = element.getAttributeNS(TEXT, "style-name") || inherited
+    const style = this.styles.get(name)?.get(level)
+    const type = style?.type ?? "unordered"
+    const previous = element.getAttributeNS(TEXT, "continue-list")
+    const continued = element.getAttributeNS(TEXT, "continue-numbering")
+    const key = `${level}:${name}`
+    const last = previous ? this.listIds.get(previous) : continued === "true" || continued === "1" ? this.lastListNumbers.get(key) : undefined
+    let number = last ?? (style?.type === "ordered" ? style.start : 1)
+    const result: IRBlock[] = []
+    for (const el of elementChildren(element)) {
+      if (el.namespaceURI !== TEXT || !["list-item", "list-header"].includes(el.localName)) continue
+      const body = this.blocks(el, depth + 1, copies, name, level + 1)
+      if (el.localName === "list-header") {
+        for (const block of body) result.push(block)
+        continue
+      }
+
+      const start = integer(el.getAttributeNS(TEXT, "start-value"))
+      if (start !== undefined && start <= 999_999_999) number = start
+      const first = body[0]
+      const text = first?.type === "paragraph" ? body.shift()?.text ?? "" : ""
+      if (text || body.length) {
+        const marker = type === "ordered" ? `${Math.min(number, 999_999_999)}.` : "-"
+        this.countText(marker.length + 1, copies)
+        result.push({ type: "list", listType: type, listMarker: marker, text, ...(body.length ? { children: body } : {}) })
+      }
+      if (type === "ordered") number++
+    }
+    if (type === "ordered") {
+      const id = element.getAttributeNS(XML, "id")
+      if (id) this.listIds.set(id, number)
+      this.lastListNumbers.set(key, number)
+    }
+    return result
+  }
+
+  private readTable(element: Element, depth: number, copies: number): IRTable {
+    const layouts: RowLayout[] = []
+    let height = 0
+    let width = 0
+    for (const row of tableRows(element, depth)) {
+      const repeat = count(row, TABLE, "number-rows-repeated", MAX_ROWS)
+      height += repeat
+      if (height > MAX_ROWS) throw new KordocError("ODT 표 행 수 크기 초과")
+      const cells: CellLayout[] = []
+      let colAddr = 0
+      for (const el of elementChildren(row)) {
+        if (el.namespaceURI !== TABLE || !["table-cell", "covered-table-cell"].includes(el.localName)) continue
+        const repeat = count(el, TABLE, "number-columns-repeated", MAX_COLS)
+        const covered = el.localName === "covered-table-cell"
+        const colSpan = covered ? 1 : count(el, TABLE, "number-columns-spanned", MAX_COLS)
+        const rowSpan = covered ? 1 : count(el, TABLE, "number-rows-spanned", MAX_ROWS)
+        width = Math.max(width, colAddr + repeat - 1 + colSpan)
+        if (width > MAX_COLS) throw new KordocError("ODT 표 열 수 크기 초과")
+        if (!covered) cells.push({ element: el, colAddr, repeat, colSpan, rowSpan })
+        // ODF stores covered-table-cell at the spanned coordinates (ODF 1.4 §9.1.5).
+        colAddr += repeat
+      }
+      layouts.push({ cells, repeat })
+    }
+
+    this.cells += height * width * copies
+    if (this.cells > MAX_TABLE_CELLS) throw new KordocError("ODT 표 칸 수 크기 초과")
+    const rows: OdtCell[][] = []
+    const coveredUntil = new Array<number>(width).fill(0)
+    for (const layout of layouts) {
+      const prototypes = layout.cells.map(cell => {
+        const blocks = this.blocks(cell.element, depth + 2, copies * layout.repeat * cell.repeat)
+        let text = cellText(blocks)
+        if (!text) {
+          text = cellValue(cell.element)
+          this.countText(text.length, copies * layout.repeat * cell.repeat)
+        }
+        const structures = blocks.some(block => block.type === "table") ? blocks : undefined
+        return { ...cell, text, blocks: structures }
+      })
+      for (let r = 0; r < layout.repeat; r++) {
+        const rowAddr = rows.length
+        const row: OdtCell[] = []
+        for (const cell of prototypes) {
+          for (let c = 0; c < cell.repeat; c++) {
+            const colAddr = cell.colAddr + c
+            for (let covered = colAddr; covered < colAddr + cell.colSpan; covered++) {
+              if (coveredUntil[covered] > rowAddr) throw new OdtCorruptError("ODT 표에서 병합 칸이 겹칩니다")
+              coveredUntil[covered] = rowAddr + cell.rowSpan
+            }
+            row.push({
+              rowAddr, colAddr, rowSpan: cell.rowSpan, colSpan: cell.colSpan,
+              text: cell.text, blocks: cell.blocks && (c || r ? structuredClone(cell.blocks) : cell.blocks),
+            })
+          }
+        }
+        rows.push(row)
+      }
+    }
+    const table = buildTable(rows, {
+      keepAnchoredEmptyCols: this.options?.keepTrailingEmptyCols,
+      keepEmptyParagraphs: true,
+      keepSpannedCols: true,
+    })
+    for (let r = 0; r < rows.length; r++) {
+      for (const cell of rows[r]) {
+        const target = table.cells[r]?.[cell.colAddr ?? 0]
+        if (target && cell.blocks) target.blocks = cell.blocks
+      }
+    }
+    return table
+  }
+}
+
+function cellText(blocks: IRBlock[]): string {
+  return blocks.flatMap(block => {
+    if (block.type === "table") return []
+    const text = block.listMarker ? [block.listMarker, block.text].filter(Boolean).join(" ") : block.text ?? ""
+    return block.children ? [text, cellText(block.children)] : [text]
+  }).join("\n")
+}
+
+function cellValue(element: Element): string {
+  for (const name of ["string-value", "date-value", "time-value", "boolean-value", "value"]) {
+    const value = element.getAttributeNS(OFFICE, name)
+    if (value !== null) return literal(value)
+  }
+  return ""
+}
+
+export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
+  const zip = await openPackage(buffer)
+  const content = await readXml(zip, "content.xml")
+  const body = content?.namespaceURI === OFFICE && content.localName === "document-content" ? child(content, OFFICE, "body") : undefined
+  const text = body && child(body, OFFICE, "text")
+  if (!content || !text) throw new OdtCorruptError("ODT의 content.xml에 본문이 없습니다")
+
+  const warnings: ParseWarning[] = []
+  if (options?.images !== false && text.getElementsByTagNameNS(DRAW, "image").length) {
+    warnings.push({ code: "PARTIAL_PARSE", message: "ODT 그림은 추출하지 않습니다." })
+  }
+  const styles = await readXml(zip, "styles.xml", warnings)
+  const meta = await readXml(zip, "meta.xml", warnings)
+  const reader = new OdtReader(readListStyles(styles, content), options)
+  const blocks = reader.blocks(text)
+  const outline: OutlineItem[] = blocks.flatMap(block =>
+    block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])
+  return {
+    blocks,
+    markdown: blocksToMarkdown(blocks, { tableFormat: options?.tableFormat, preserveWhitespace: true }),
+    metadata: readMetadata(meta, content.getAttributeNS(OFFICE, "version")),
+    outline: outline.length ? outline : undefined,
+    warnings: warnings.length ? warnings : undefined,
+  }
+}

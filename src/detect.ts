@@ -3,6 +3,7 @@
 import JSZip from "jszip"
 import type { FileType } from "./types.js"
 import { parseLenientCfb } from "./hwp5/cfb-lenient.js"
+import { readZipEntry } from "./hwpx/parser-shared.js"
 
 /** 매직 바이트 뷰 생성 (복사 없이 view) */
 function magicBytes(buffer: ArrayBuffer): Uint8Array {
@@ -141,26 +142,50 @@ export function detectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "unknown"
   }
 }
 
-/**
- * ZIP 내부 구조 기반 포맷 세분화.
- * HWPX, XLSX, DOCX, PPTX 모두 ZIP이므로 내부 파일로 구분.
- */
-export async function detectZipFormat(buffer: ArrayBuffer): Promise<"hwpx" | "xlsx" | "docx" | "pptx" | "unknown"> {
+export const ODT_MIME_TYPE = "application/vnd.oasis.opendocument.text"
+const ODF_MIME_PREFIX = "application/vnd.oasis.opendocument."
+const MAX_ZIP_MIME_BYTES = 256
+
+type ZipFormat = "hwpx" | "xlsx" | "docx" | "pptx" | "odt" | "unknown"
+type ZipInspection = ZipFormat | "unsupported-odf"
+
+export function readZipMimeType(file: JSZip.JSZipObject): Promise<string> {
+  return readZipEntry(file, "text", 0, MAX_ZIP_MIME_BYTES)
+}
+
+function openDocumentFormat(mime: string): "odt" | "unsupported-odf" | "unknown" {
+  if (mime === ODT_MIME_TYPE) return "odt"
+  return mime.startsWith(ODF_MIME_PREFIX) ? "unsupported-odf" : "unknown"
+}
+
+/** ZIP 내부 구조 기반 포맷 세분화. 지원하지 않는 ODF 는 unknown 으로 반환한다. */
+export async function detectZipFormat(buffer: ArrayBuffer): Promise<ZipFormat> {
+  const format = await inspectZipFormat(buffer)
+  return format === "unsupported-odf" ? "unknown" : format
+}
+
+export async function inspectZipFormat(buffer: ArrayBuffer): Promise<ZipInspection> {
   try {
     const zip = await JSZip.loadAsync(buffer)
-    // XLSX: xl/workbook.xml
     if (zip.file("xl/workbook.xml")) return "xlsx"
-    // DOCX: word/document.xml
     if (zip.file("word/document.xml")) return "docx"
-    // PPTX: HWPX로 오인하지 않도록 presentation.xml 로 감지
     if (zip.file("ppt/presentation.xml")) return "pptx"
-    // HWPX: Contents/ 또는 content.hpf 또는 mimetype
-    if (zip.file("Contents/content.hpf") || zip.file("mimetype")) return "hwpx"
-    // 기타 ZIP 내에 section 파일이 있으면 HWPX로 추정
-    const hasSection = Object.keys(zip.files).some(f => f.startsWith("Contents/"))
-    if (hasSection) return "hwpx"
-    return "unknown"
+    const marker = zip.file("mimetype")
+    if (marker) {
+      const odf = openDocumentFormat(await readZipMimeType(marker).catch(() => ""))
+      if (odf !== "unknown") return odf
+    }
+    if (zip.file("Contents/content.hpf") || marker) return "hwpx"
+    return Object.keys(zip.files).some(f => f.startsWith("Contents/")) ? "hwpx" : "unknown"
   } catch {
-    return "unknown"
+    // ODF 1.4 §3.3: 중앙 디렉터리가 손상되어도 첫 무압축 엔트리에서 문서 종류를 읽을 수 있다.
+    if (!isZipFile(buffer) || buffer.byteLength < 38) return "unknown"
+    const header = new DataView(buffer)
+    if (header.getUint16(8, true) !== 0 || header.getUint16(26, true) !== 8 || header.getUint16(28, true) !== 0) return "unknown"
+    const size = header.getUint32(18, true)
+    if (size > MAX_ZIP_MIME_BYTES || size > buffer.byteLength - 38) return "unknown"
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+    if (decoder.decode(new Uint8Array(buffer, 30, 8)) !== "mimetype") return "unknown"
+    return openDocumentFormat(decoder.decode(new Uint8Array(buffer, 38, size)))
   }
 }
