@@ -67,7 +67,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 ```
 
 - 파서는 마크다운을 직접 만들지 않고 `IRBlock[]` 로 정규화한다. 표는 2-pass(병합 고려 격자 크기 → 칸 배치).
-- 진입점 `src/index.ts`(`parse` 가 `detectFormat` 으로 분기 — 새 포맷은 여기), IR 타입 `src/types.ts`, 표 → 마크다운 `src/table/builder.ts`.
+- 공개 API `src/index.ts`, 포맷 분기 `src/parse.ts`(`parse` 가 `detectFormat` 결과로 분기), IR 타입 `src/types.ts`, 표 → 마크다운 `src/table/builder.ts`.
 - 포맷별: `src/hwpx/`(파서·생성기), `src/hwp5/`, `src/hwp3/`, `src/pdf/`(텍스트층·표·읽기 순서), `src/ocr/`, `src/docx/`, `src/pptx/`, `src/xlsx/`, 렌더 `src/render/`, CLI `src/cli*`, MCP `src/mcp*`.
 - 모듈별 역할 표와 설계 결정은 [docs/architecture.md](docs/architecture.md).
 

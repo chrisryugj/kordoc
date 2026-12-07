@@ -9,7 +9,7 @@ import { loadAgencyPack, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, type WritingProfile } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
-import { MAX_FILE_SIZE, ALLOWED_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
+import { MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
 
 /** 붙여 넣는 글 상한 — 공문서 한 건은 수만 자를 넘지 않는다. 그보다 크면 문서 파일로 */
 const MAX_TEXT_CHARS = 1_000_000
@@ -26,7 +26,7 @@ export function registerLintTools(server: McpServer): void {
     "열린 문서를 고치는 도구는 blocks(문단·표 칸마다 id·글·표 위치)로 넘기면 지적마다 block(id)·offset(블록 안 위치, 0부터)·length 로 돌려받습니다.",
     {
       text: z.string().max(MAX_TEXT_CHARS).optional().describe("검수할 글(마크다운·평문). file_path 와 둘 중 하나"),
-      file_path: z.string().min(1).optional().describe("검수할 문서 파일의 절대 경로(HWP·HWPX·PDF·DOCX 등). text·blocks 와 셋 중 하나"),
+      file_path: z.string().min(1).optional().describe("검수할 문서 파일의 절대 경로(HWP·HWPX·PDF·DOCX·ODT 등). text·blocks 와 셋 중 하나"),
       blocks: z.array(z.object({
         id: z.string().min(1).max(200),
         text: z.string().max(100_000),
@@ -69,7 +69,7 @@ export function registerLintTools(server: McpServer): void {
         let irBlocks
         let pages: number | undefined
         if (file_path !== undefined) {
-          const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, ALLOWED_EXTENSIONS)
+          const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
           const { parse } = await import("../index.js")
           const parsed = await parse(buffer, { filePath: resolved })
           if (!parsed.success) throw new KordocError(`문서를 읽지 못했습니다 — ${parsed.error}`)

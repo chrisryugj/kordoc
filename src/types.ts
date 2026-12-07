@@ -35,6 +35,8 @@ export interface IRBlock {
   type: IRBlockType
   /** 블록 글. HWPX·HWP5·HWP3 은 원문의 리터럴 `$` 를 `\$` 로 담고 `$…$`·`$$…$$` 는 수식 스팬에만 쓴다 (v4.14.3) */
   text?: string
+  /** 원본 공백 규칙을 적용한 글. 렌더링에서 공백과 글을 다시 정리하지 않는다. */
+  preserveWhitespace?: boolean
   table?: IRTable
   /** 헤딩 레벨 (1-6), type="heading"일 때 사용 */
   level?: number
@@ -46,6 +48,8 @@ export interface IRBlock {
   style?: InlineStyle
   /** 리스트 타입, type="list"일 때 사용 */
   listType?: "ordered" | "unordered"
+  /** 원본 목록 부호. 지정하면 text 는 부호를 포함하지 않는다. */
+  listMarker?: string
   /** 중첩 리스트 아이템 */
   children?: IRBlock[]
   /** 하이퍼링크 URL */
@@ -172,6 +176,8 @@ export interface IRTable {
 
 export interface IRCell {
   text: string
+  /** 원본 공백 규칙을 적용한 칸 글. */
+  preserveWhitespace?: boolean
   colSpan: number
   rowSpan: number
   /**
@@ -488,7 +494,7 @@ export type ErrorCode =
 // ─── 파싱 결과 (discriminated union) ────────────────
 
 /** 감지된 파일 형식 */
-export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "docx" | "pptx" | "image" | "unknown"
+export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "docx" | "pptx" | "odt" | "image" | "unknown"
 
 interface ParseResultBase {
   fileType: FileType

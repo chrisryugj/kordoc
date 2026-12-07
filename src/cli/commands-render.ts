@@ -2,7 +2,6 @@
 
 import { readFileSync, writeFileSync, mkdirSync } from "fs"
 import { dirname, resolve } from "path"
-import { parse } from "../index.js"
 import { VERSION, toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import type { Command } from "commander"
 

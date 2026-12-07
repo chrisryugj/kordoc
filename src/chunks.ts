@@ -130,7 +130,10 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
       while (listStack.length && listStack[listStack.length - 1].depth >= depth) listStack.pop()
     }
     const breadcrumb = crumb()
-    if (depth !== undefined) listStack.push({ depth, text: (block.text ?? "").trim() })
+    if (depth !== undefined) {
+      const label = [block.listMarker, block.text].filter(Boolean).join(" ").trim()
+      listStack.push({ depth, text: label })
+    }
 
     if (granularity === "block") {
       push("text", breadcrumb, md, [i, i], block.pageNumber)
