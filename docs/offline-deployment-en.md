@@ -170,7 +170,7 @@ To use the engine from an SDK, point the SDK's `cli` setting at `node_modules/ko
 
 ## 7. Dependencies
 
-There are four required runtime dependencies (`@modelcontextprotocol/sdk`, `jszip`, `markdown-it`, `zod`).
+There are five required runtime dependencies (`@modelcontextprotocol/sdk`, `commander`, `jszip`, `markdown-it`, `zod`). `commander` is loaded by the CLI (`dist/cli.js`).
 `cfb` is also declared in `dependencies`, but it is inlined into the bundle at build time, so the published build has no module
 reference to it. The XML parser (quick-xml) is built to wasm and shipped in the build, so nothing extra is installed. OCR, PDF and
 print features are split into optional dependencies, so they need not be installed if you do not use them
