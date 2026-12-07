@@ -601,11 +601,17 @@ export interface MarkdownOptions {
   tableFormat?: "gfm"
 }
 
-function hasStructuredListChildren(block: IRBlock): block is IRBlock & { children: IRBlock[] } {
+interface ListBlock<T> {
+  type: string
+  listMarker?: string
+  children?: T[]
+}
+
+function hasStructuredListChildren<T extends ListBlock<T>>(block: T): block is T & { children: T[] } {
   return block.type === "list" && block.listMarker !== undefined && !!block.children?.length
 }
 
-export function flattenStructuredListItems(blocks: IRBlock[]): IRBlock[] {
+export function flattenStructuredListItems<T extends ListBlock<T>>(blocks: T[]): T[] {
   if (!blocks.some(hasStructuredListChildren)) return blocks
   return blocks.flatMap(block => hasStructuredListChildren(block)
     ? [block, ...flattenStructuredListItems(block.children)]

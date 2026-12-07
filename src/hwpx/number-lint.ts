@@ -9,6 +9,8 @@
  *    "11"처럼 흔한 수는 행 번호와 우연히 겹치므로 단위가 맞아야 한다
  */
 
+import { flattenStructuredListItems } from "../table/builder.js"
+
 /** 대조 입력 블록 — 표는 칸 글 행렬, 그 밖은 글 */
 export interface NumberCheckBlock {
   type: "table" | "text"
@@ -131,9 +133,17 @@ export function checkTableNumbers(blocks: NumberCheckBlock[]): { checked: number
   return { checked, review }
 }
 
+interface NumberLintIRBlock {
+  type: string
+  text?: string
+  table?: { cells: Array<Array<{ text: string } | undefined>> }
+  listMarker?: string
+  children?: NumberLintIRBlock[]
+}
+
 /** 파싱한 문서 IR → 대조 블록 (표는 칸 글, 문단·제목·목록은 글. 칸 안 표는 겉 표 칸 글로만 본다) */
-export function numberBlocksFromIR(blocks: Array<{ type: string; text?: string; table?: { cells: Array<Array<{ text: string } | undefined>> } }>): NumberCheckBlock[] {
-  return blocks.flatMap((b): NumberCheckBlock[] => {
+export function numberBlocksFromIR(blocks: NumberLintIRBlock[]): NumberCheckBlock[] {
+  return flattenStructuredListItems(blocks).flatMap((b): NumberCheckBlock[] => {
     if (b.type === "table" && b.table) return [{ type: "table", rows: b.table.cells.map((row) => row.map((c) => c?.text ?? "")) }]
     return b.text ? [{ type: "text", text: b.text }] : []
   })

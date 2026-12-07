@@ -231,7 +231,10 @@ class OdtReader {
       parts.push(rendered)
     }
     const emit = (keepEmpty: boolean): void => {
-      const text = parts.join("")
+      const joined = parts.join("")
+      // span·CDATA 경계에서 나뉜 태그 모양 원문 글자까지 이스케이프한다.
+      const text = escapeLiteralTags(joined)
+      this.countText(text.length - joined.length, copies)
       if (text || notes.length || keepEmpty) {
         const block: IRBlock = text && headingLevel !== undefined
           ? { type: "heading", level: headingLevel, text, preserveWhitespace: true }
@@ -257,7 +260,7 @@ class OdtReader {
           const whitespace = /[ \t\n\r]+/g
           const value = (node.nodeValue ?? "").replace(whitespace, " ")
           if (value.startsWith(" ")) pendingSpace = true
-          add(literal(value.replace(/^ | $/g, "")))
+          add(escapeLiteralDollar(value.replace(/^ | $/g, "")))
           if (value.endsWith(" ")) pendingSpace = true
           continue
         }
