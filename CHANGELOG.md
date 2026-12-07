@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.53] - 2026-12-07
+
+### Added
+
+- ODT(OpenDocument Text) 문서를 Markdown 과 구조화 블록으로 읽는다(#296). 라이브러리·CLI·HTTP API·MCP 에서 쓸 수 있다. 글상자 안 표, 사용자 정의 도형 글, 병합 칸, 중첩 목록, 각주·미주 본문을 담는다. 쪽 범위 지정·그림 추출·암호 문서는 지원하지 않는다. 다른 OpenDocument 형식은 "지원하지 않는 형식"으로 답한다
+- PDF: 문서당 그림 추출 상한을 `maxImages`·`maxImageBytes` 옵션(CLI `--max-images`·`--max-image-bytes`, SDK 워커 같은 이름)으로 바꿀 수 있다(#294). 기본값은 종전대로 200개·128MB. 상한 경고에 처음 닿은 쪽만 적던 것을 생략한 쪽 범위("355~836쪽 그림 생략")까지 적는다
+
+### Fixed
+
+- 빌드: prepack 버전 확인 줄을 표준오류로 보내, `npm pack --json` 을 읽는 폐쇄망 번들 만들기(`scripts/pack-offline.mjs`)가 다시 된다(#292)
+- 코퍼스 HWP·HWPX·DOCX·PPTX·XLSX·XLS 4,353건 출력 변화 0
+
+### Changed
+
+- CLI 변환은 렌더·생성 모듈을 그 하위 명령을 실행할 때만 불러온다(#296). 공개 라이브러리 진입점과 내보내는 이름은 그대로이고 `parseOdt` 가 더해졌다
+
+### Docs
+
+- 폐쇄망 배포 가이드 영어판(`docs/offline-deployment-en.md`)을 더하고 영어·터키어 README 링크를 옮겼다(#293). 런타임 필수 의존성 목록에 `commander` 를 적었다
+
 ## [4.25.52] - 2026-12-07
 
 ### Fixed
