@@ -240,6 +240,25 @@ describe("regress-D #6: 날짜 시리얼 → ISO (XLSX)", () => {
     assert.deepEqual(table.cells[0].map(c => c.text), ["2016-12-30", "2024-01-15", "1899-12-31T13:30:00"]) // 시각만인 값은 종전 계약대로 1900 체계 기준일 붙은 ISO
   })
 
+  it("경과 시간 서식([h]:mm:ss·내장 46)은 기준일 없이 24시간을 넘겨 센다 — 시각만인 서식은 종전대로", async () => {
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>
+  <cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="46"/><xf numFmtId="164"/><xf numFmtId="20"/></cellXfs>
+</styleSheet>`
+    const buffer = await buildXlsx({
+      sheetXml: `<sheetData><row r="1"><c r="A1" s="1"><v>1.5</v></c><c r="B1" s="2"><v>2.0104166666666665</v></c><c r="C1" s="3"><v>0.375</v></c></row></sheetData>`,
+      stylesXml,
+    })
+    const r = await parseXlsx(buffer)
+    assert.equal(r.success, true)
+    if (!r.success) return
+    const table = r.blocks.find(b => b.type === "table")?.table
+    assert.ok(table)
+    // 36시간, 48시간 15분 — 종전엔 1900-01-01T12:00:00, 1900-01-02T00:15:00 처럼 날짜로 나왔다
+    assert.deepEqual(table.cells[0].map(c => c.text), ["36:00:00", "48:15:00", "1899-12-31T09:00:00"])
+  })
+
   it("date1904 체계 반영", async () => {
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -264,12 +283,19 @@ describe("regress-D #6: 날짜 시리얼 → ISO (XLSX)", () => {
     assert.equal(dateSerialToIso(0, true, "date"), "1904-01-01")
     assert.equal(dateSerialToIso(-5, false, "date"), null)
     assert.equal(dateSerialToIso(NaN, false, "date"), null)
+    assert.equal(dateSerialToIso(1.5, false, "elapsed"), "36:00:00")
+    assert.equal(dateSerialToIso(0.0006944444444444445, true, "elapsed"), "00:01:00") // date1904 와 무관
   })
 
   it("classifyDateFormat — 리터럴·조건 제거 후 판정", () => {
     assert.equal(classifyDateFormat("yyyy-mm-dd"), "date")
     assert.equal(classifyDateFormat("yyyy-mm-dd hh:mm:ss"), "datetime")
     assert.equal(classifyDateFormat("mm:ss"), "datetime")
+    assert.equal(classifyDateFormat("[h]:mm:ss"), "elapsed")
+    assert.equal(classifyDateFormat("[mm]:ss"), "elapsed")
+    assert.equal(classifyDateFormat(`[h]"시간" mm"분"`), "elapsed")
+    assert.equal(classifyDateFormat(`[Red][h]:mm`), "elapsed")
+    assert.equal(classifyDateFormat(`"[h]"0`), null) // 따옴표 안 [h] 는 글자
     assert.equal(classifyDateFormat("General"), null)
     assert.equal(classifyDateFormat("#,##0.00"), null)
     assert.equal(classifyDateFormat(`[Red]#,##0;"입금"#,##0`), null) // [Red]의 d, 리터럴은 비날짜

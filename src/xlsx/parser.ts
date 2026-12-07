@@ -116,16 +116,17 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
 
 // ─── 날짜 서식 판정 ────────────────────────────────────
 
-export type DateKind = "date" | "datetime"
+/** 날짜 서식 셀의 종류 — "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이) */
+export type DateKind = "date" | "datetime" | "elapsed"
 
-/** ECMA-376 내장 날짜 numFmtId (14~17: 날짜, 18~22·45~47: 시각 포함).
+/** ECMA-376 내장 날짜 numFmtId (14~17: 날짜, 18~22·45·47: 시각 포함, 46: 경과 시간 [h]:mm:ss).
  *  27~36·50~58 은 동아시아 판 내장 서식(로캘마다 모양이 다르다, §18.8.30) — 한국어판 표를 따른다: 32·33 은 시각
  *  (h"시" mm"분"), 나머지는 날짜(31 = yyyy"년" mm"월" dd"일" 등). styles.xml 에 numFmt 정의 없이 번호만 쓰여 종전엔
  *  시리얼 숫자로 나왔다 (인사혁신처 고시 명단 시트의 고시일 "42734" = 2016년 12월 30일, formats xlsx 3건) */
 const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind>([
   [14, "date"], [15, "date"], [16, "date"], [17, "date"],
   [18, "datetime"], [19, "datetime"], [20, "datetime"], [21, "datetime"], [22, "datetime"],
-  [45, "datetime"], [46, "datetime"], [47, "datetime"],
+  [45, "datetime"], [46, "elapsed"], [47, "datetime"],
   ...[27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58].map(id => [id, "date"] as [number, DateKind]),
   [32, "datetime"], [33, "datetime"],
 ])
@@ -134,8 +135,10 @@ const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind
  * 커스텀 formatCode의 날짜 패턴 감지.
  * 따옴표 리터럴·[조건/색상]·\이스케이프를 제거한 뒤 y/m/d/h가 있으면 날짜,
  * 그중 h/s가 있으면 시간 포함(datetime)으로 분류. 날짜 아니면 null.
+ * [h]·[mm]·[ss] 는 24시간을 넘겨 세는 경과 시간이라 elapsed — 대괄호를 지우기 전에 본다.
  */
 export function classifyDateFormat(code: string): DateKind | null {
+  if (/\[(?:h+|m+|s+)\]/i.test(code.replace(/"[^"]*"/g, "").replace(/\\./g, ""))) return "elapsed"
   const stripped = code.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "")
   if (!/[ymdh]/i.test(stripped)) return null
   return /[hs]/i.test(stripped) ? "datetime" : "date"
@@ -156,6 +159,14 @@ export function dateKindOfFmt(fmtId: number, customFormats: Map<number, string>)
  */
 export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKind): string | null {
   if (!isFinite(serial) || serial < 0) return null
+  // 경과 시간은 날짜가 아니라 길이 — 기준일을 붙이지 않고 24시간을 넘겨 센다(1.5 → 36:00:00, 근무 시간 합계 등)
+  if (kind === "elapsed") {
+    const total = Math.round(serial * 86400)
+    const hh = Math.floor(total / 3600)
+    const mm = Math.floor((total % 3600) / 60)
+    const ss = total % 60
+    return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`
+  }
   let days = serial
   if (date1904) days += 1462
   else if (days < 60) days += 1
