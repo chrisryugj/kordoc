@@ -183,6 +183,33 @@ describe("DOCX 파서", () => {
     assert.ok(result.markdown.includes("COVID-19 대응계획"), result.markdown)
   })
 
+  it("숨긴 글(w:vanish)은 내지 않고 경고를 낸다 — w:val=\"0\" 은 보이는 글", async () => {
+    const hidden = (t: string, val = ""): string => `<w:r><w:rPr><w:vanish${val ? ` w:val="${val}"` : ""}/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`
+    const buffer = await createDocx(`
+      <w:p><w:r><w:t xml:space="preserve">보이는 글 </w:t></w:r>${hidden("작성 요령: 이 칸은 지우세요 ")}<w:r><w:t>다음 글</w:t></w:r></w:p>
+      <w:p>${hidden("문단 전체가 숨긴 글")}</w:p>
+      <w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:t xml:space="preserve">표지만 숨긴 문단 </w:t></w:r>${hidden("다시 보임", "0")}</w:p>
+    `)
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("보이는 글 다음 글"), result.markdown)
+    assert.ok(!result.markdown.includes("작성 요령"), result.markdown)
+    assert.ok(!result.markdown.includes("문단 전체가 숨긴 글"), result.markdown)
+    assert.ok(result.markdown.includes("표지만 숨긴 문단 다시 보임"), result.markdown)
+    assert.equal(result.warnings?.filter(w => w.code === "HIDDEN_TEXT_FILTERED").length, 1, JSON.stringify(result.warnings))
+  })
+
+  it("숨긴 글이 없으면 숨김 경고도 없다 — 문단 표지만 숨긴 문서", async () => {
+    const buffer = await createDocx(`<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr><w:r><w:t>보이는 글</w:t></w:r></w:p>`)
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("보이는 글"), result.markdown)
+    assert.ok(!result.warnings?.some(w => w.code === "HIDDEN_TEXT_FILTERED"), JSON.stringify(result.warnings))
+  })
+
   it("윗주(w:ruby)는 본 글을 내고 위에 단 글은 내지 않는다", async () => {
     const ruby = (rt: string, base: string): string =>
       `<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>${rt}</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>${base}</w:t></w:r></w:rubyBase></w:ruby></w:r>`
