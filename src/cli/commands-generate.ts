@@ -3,17 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
-import { runLintSuite } from "../hwpx/lint-suite.js"
-import { lintBlocks } from "../hwpx/lint-blocks.js"
-import { packWriting } from "../hwpx/agency-pack.js"
-import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
-import { DOC_TYPES, type DocType, type WritingProfile } from "../hwpx/writing-profile.js"
-import { extractLevelStyles } from "../hwpx/level-styles.js"
-import { detectFormat, markdownToHwpx, hwpxToHwp, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, hwpxToProfile, PRESET_ALIAS, unknownFontWarnings, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, usesGaejosikMunche, slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding } from "../index.js"
-import { parseFormatProfileJson } from "../hwpx/profile-io.js"
-import { loadGenerationImages } from "../shared/generate-images.js"
-import { measurePdfLayout } from "../pdf/layout-measure.js"
-import { applyMeasuredLayout } from "../hwpx/layout-options.js"
+import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
@@ -95,6 +85,12 @@ export function registerGenerateCommands(program: Command): void {
     .option("--silent", "진행 메시지 숨기기")
     .action(async (markdown: string, opts, cmd: Command) => {
       try {
+        const {
+          markdownToHwpx, hwpxToHwp, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, PRESET_ALIAS,
+          unknownFontWarnings, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, usesGaejosikMunche,
+          slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding, applyMeasuredLayout,
+          measurePdfLayout,
+        } = await import("../index.js")
         const rootOpts = program.opts()
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
@@ -199,6 +195,7 @@ export function registerGenerateCommands(program: Command): void {
           // 견본 HWPX 단계별 서식 — 대표값이 정해진 단계·속성만 (--levels 가 우선)
           let learnedLevels: Record<string, { font?: string; pt?: number; bold?: boolean }> | undefined
           if (opts.levelsFrom) {
+            const { extractLevelStyles } = await import("../hwpx/level-styles.js")
             const learned = await extractLevelStyles(toArrayBuffer(readFileSync(resolve(String(opts.levelsFrom)))))
             learnedLevels = learned.levels
             if (!silent) process.stderr.write(learned.spec
@@ -327,6 +324,7 @@ export function registerGenerateCommands(program: Command): void {
         // 서식 프로필 (이슈 #41) — 경계 zod 검증 후 라이브러리에 전달 (MCP와 공유 스키마)
         let profile: FormatProfile | undefined
         if (opts.profile) {
+          const { parseFormatProfileJson } = await import("../hwpx/profile-io.js")
           profile = parseFormatProfileJson(readFileSync(resolve(String(opts.profile)), "utf-8"))
           if (!silent) process.stderr.write(`[kordoc] 서식 프로필 적용: 표 ${profile.tables.length}개 (${opts.profile})\n`)
         }
@@ -352,6 +350,7 @@ export function registerGenerateCommands(program: Command): void {
         // MCP와 같은 Unicode·실경로 검증을 적용한다.
         let imageBytes: Record<string, Uint8Array> | undefined
         if (opts.imageDir) {
+          const { loadGenerationImages } = await import("../shared/generate-images.js")
           const dir = resolve(String(opts.imageDir))
           const loaded = await loadGenerationImages(md, dir)
           imageBytes = loaded.images
@@ -399,6 +398,7 @@ export function registerGenerateCommands(program: Command): void {
     .option("--preset <name>", "이 프리셋에 적용될 값도 보이기 (기본: 보고서)", "보고서")
     .action(async (file: string, opts) => {
       try {
+        const { applyMeasuredLayout, measurePdfLayout, PRESET_ALIAS } = await import("../index.js")
         const spec = await measurePdfLayout(readFileSync(resolve(file)))
         const presetKey = String(opts.preset).trim()
         const preset = Object.hasOwn(PRESET_ALIAS, presetKey) ? PRESET_ALIAS[presetKey] : "report"
@@ -427,6 +427,7 @@ export function registerGenerateCommands(program: Command): void {
     .option("--json", "추출 결과(levels·spec·stats·deviations)를 JSON 으로 stdout 출력")
     .action(async (file: string, opts) => {
       try {
+        const { extractLevelStyles } = await import("../hwpx/level-styles.js")
         const r = await extractLevelStyles(toArrayBuffer(readFileSync(resolve(file))))
         if (opts.json) {
           process.stdout.write(JSON.stringify(r, null, 2) + "\n")
@@ -459,6 +460,7 @@ export function registerGenerateCommands(program: Command): void {
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
         const absPath = resolve(file)
+        const { hwpxToProfile } = await import("../hwpx/extract-profile.js")
         const profile = await hwpxToProfile(readFileSync(absPath))
         const outPath = resolve(output ?? absPath.replace(/\.hwpx$/i, "") + ".profile.json")
         mkdirSync(dirname(outPath), { recursive: true })
@@ -488,6 +490,8 @@ export function registerGenerateCommands(program: Command): void {
     .option("--doc-type <type>", "--pack·--writing 견주기의 문서 종류: 원페이퍼·계획·검토·결과·착수·기본계획·사업별쪽 (없으면 제목·쪽수·□ 개수로 가름)")
     .action(async (file: string, opts) => {
       try {
+        const { detectFormat, PRESET_ALIAS, runLintSuite, usesGaejosikMunche } = await import("../index.js")
+        const { DOC_TYPES } = await import("../hwpx/writing-profile.js")
         const raw = file === "-" ? readFileSync(0) : readFileSync(resolve(file))
         // 문서 파일은 파싱한 본문 마크다운을 검사한다 — UTF-8 텍스트로 읽으면 압축 바이트가 본문으로 둔갑해
         // 위반 수백~수천 건이 쏟아졌다("보고서.hwpx" 실측 1,193건)
@@ -522,8 +526,11 @@ export function registerGenerateCommands(program: Command): void {
           process.exit(1)
         }
         let writing: WritingProfile | undefined
-        if (opts.pack) writing = packWriting(await loadAgencyPack(readFileSync(resolve(String(opts.pack)))), opts.packKind)
-        else if (opts.writing) {
+        if (opts.pack) {
+          const { loadAgencyPack, packWriting } = await import("../hwpx/agency-pack.js")
+          writing = packWriting(await loadAgencyPack(readFileSync(resolve(String(opts.pack)))), opts.packKind)
+        } else if (opts.writing) {
+          const { builtinWriting, builtinWritingNames } = await import("../hwpx/writing-builtin.js")
           const b = builtinWriting(String(opts.writing))
           if (!b) {
             process.stderr.write(`[kordoc] 내장 글쓰기 프로필이 없습니다: ${opts.writing} (있는 것: ${builtinWritingNames().join("·")})\n`)
@@ -541,6 +548,7 @@ export function registerGenerateCommands(program: Command): void {
         })
         const { findings, numbers } = suite
         const munche = suite.munche ?? [], slop = suite.slop ?? [], logic = suite.logic ?? [], budget = suite.budget ?? []
+        const { extractLevelStyles } = await import("../hwpx/level-styles.js")
         const styles = opts.styles && kind === "hwpx" ? (await extractLevelStyles(ab)).deviations : undefined
         if (opts.styles && kind !== "hwpx") process.stderr.write(`[kordoc] --styles 는 HWPX 문서만 — 건너뜀\n`)
         const failed = !suite.summary.ok
@@ -592,6 +600,7 @@ export function registerGenerateCommands(program: Command): void {
     .description("블록 단위 검수 — JSON {blocks:[{id,text,table?:{id,row,col}}], options?:{munche,slop,logic,numbers,budget,gate,preset}} 를 받아 지적마다 block·offset·length 로 (열린 문서 편집 도구용, '-'=stdin). 결과 JSON 은 stdout, error 있으면 exit 1")
     .action(async (file: string) => {
       try {
+        const { lintBlocks, PRESET_ALIAS } = await import("../index.js")
         const raw = (file === "-" ? readFileSync(0) : readFileSync(resolve(file))).toString("utf-8")
         const input = JSON.parse(raw) as { blocks?: unknown; options?: Record<string, unknown> }
         if (!Array.isArray(input.blocks)) throw new Error("blocks 배열이 없습니다")

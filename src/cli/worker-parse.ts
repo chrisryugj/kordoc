@@ -1,7 +1,6 @@
 /** parse-worker 공통 파싱 — protocol 1·2 가 같은 경로로 parse() 를 부른다 */
 
 import { readFile, stat } from "fs/promises"
-import { parse } from "../index.js"
 import type { ParseOptions, ParseResult } from "../types.js"
 import { toArrayBuffer, sanitizeError, classifyError } from "../utils.js"
 
@@ -16,6 +15,7 @@ export async function parseWorkerFile(absPath: string, options: ParseOptions): P
     if (size > MAX_FILE_BYTES) {
       return { success: false, fileType: "unknown", error: `파일이 너무 큽니다 (${(size / 1024 / 1024).toFixed(1)}MB)`, code: "PARSE_ERROR" }
     }
+    const { parse } = await import("../parse.js")
     return await parse(toArrayBuffer(await readFile(absPath)), options)
   } catch (err) {
     return { success: false, fileType: "unknown", error: sanitizeError(err), code: classifyError(err) }

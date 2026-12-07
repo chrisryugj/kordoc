@@ -3,9 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "fs"
 import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
-import { parse, detectFormat, detectZipFormat, fillFormFields, extractFormFields, blocksToMarkdown, markdownToHwpx, hwpxToHwp, fillHwpx, fillWithUniqueGuard, PRESET_ALIAS, extractClickHereFields, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate, hwpToHwpx } from "../index.js"
 import type { FillInput } from "../index.js"
-import { fillPlan } from "../form/match.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
 
 
@@ -54,6 +52,12 @@ export function registerDocCommands(program: Command): void {
     .option("--silent", "진행 메시지 숨기기")
     .action(async (file: string | undefined, opts, command: Command) => {
       try {
+        const {
+          parse, detectFormat, detectZipFormat, fillFormFields, extractFormFields, blocksToMarkdown, markdownToHwpx,
+          hwpxToHwp, fillHwpx, fillWithUniqueGuard, extractClickHereFields, BUILTIN_TEMPLATES, resolveBuiltinTemplate,
+          readBuiltinTemplate, hwpToHwpx,
+        } = await import("../index.js")
+        const { fillPlan } = await import("../form/match.js")
         // 루트 커맨드의 동명 옵션(-o/--output·--format·--silent)이 서브커맨드 뒤에서도 루트로 흡수되는 commander 동작 보완
         const rootOpts = program.opts()
         opts.output ??= rootOpts.output

@@ -2,7 +2,6 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
-import { buildAgencyPack, loadAgencyPack, packSummary } from "../hwpx/agency-pack.js"
 import { KordocError, sanitizeError } from "../utils.js"
 import type { Command } from "commander"
 
@@ -26,6 +25,7 @@ export function registerPackCommands(program: Command): void {
           if (!existsSync(resolve(f))) throw new KordocError(`견본 파일이 없습니다: ${f}`)
           return { data: readFileSync(resolve(f)), kind: opts.kind }
         })
+        const { buildAgencyPack, loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")
         const into = opts.into ? await loadAgencyPack(readFileSync(resolve(opts.into))) : undefined
         const { pack: bytes, manifest } = await buildAgencyPack(opts.name, list, into)
         const out = resolve(output ?? opts.into ?? `${opts.name.trim()}.kpack`)
@@ -50,6 +50,7 @@ export function registerPackCommands(program: Command): void {
       try {
         const path = resolve(file)
         if (!existsSync(path)) throw new KordocError(`파일이 없습니다: ${file}`)
+        const { loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")
         const p = await loadAgencyPack(readFileSync(path))
         if (opts.json) process.stdout.write(JSON.stringify(p.manifest, null, 2) + "\n")
         else process.stdout.write(`${packSummary(p.manifest)}\n${opts.guide ? `\n${p.guide}\n` : ""}`)
