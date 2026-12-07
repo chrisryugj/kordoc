@@ -10,6 +10,7 @@ import JSZip from "jszip"
 import MarkdownIt from "markdown-it"
 import { blocksToChunks, compare, detectFormat, detectZipFormat, fillForm, parse, parseOdt } from "../src/index.js"
 import { registerParseTools } from "../src/mcp/tools-parse.js"
+import { registerLintTools } from "../src/mcp/tools-lint.js"
 
 const odtMime = "application/vnd.oasis.opendocument.text"
 const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -103,6 +104,20 @@ describe("ODT", () => {
     assert.equal(new MarkdownIt().render(parsed.markdown).trim(), '<p>앞 <a href="https://example.org">링크 [이름]</a> 뒤</p>')
   })
 
+  it("ODT 리뷰: span과 CDATA로 나뉜 태그 모양 글을 그대로 읽는다", async () => {
+    const file = await archive(document(`<t:p>&lt;<t:span>sub</t:span>&gt;2&lt;/<![CDATA[sub]]>&gt;
+      <t:a l:href="https://example.org">&lt;<t:span>u</t:span>&gt;링크&lt;/<t:span>u</t:span>&gt;</t:a>
+    </t:p>`))
+    const parsed = await parse(file)
+    const plain = await parse(file, { plain: true })
+    if (!parsed.success) assert.fail(parsed.error)
+    if (!plain.success) assert.fail(plain.error)
+    assert.equal(parsed.blocks[0]?.text, "\\<sub>2\\</sub> [\\<u>링크\\</u>](https://example.org)")
+    const renderer = new MarkdownIt({ html: true })
+    assert.equal(renderer.render(parsed.markdown).trim(), '<p>&lt;sub&gt;2&lt;/sub&gt; <a href="https://example.org">&lt;u&gt;링크&lt;/u&gt;</a></p>')
+    assert.equal(renderer.render(plain.markdown).trim(), "<p>&lt;sub&gt;2&lt;/sub&gt; &lt;u&gt;링크&lt;/u&gt;</p>")
+  })
+
   it("본문·일반 표·병합 표·청크에서 ODT 원문 공백과 문장을 보존한다", async () => {
     const file = await archive(document(`<t:p>표 입니다.</t:p><g:table><g:table-row>
       <g:table-cell><t:p>표 입니다.</t:p></g:table-cell><g:table-cell><t:p>A<t:s t:c="3"/>B</t:p></g:table-cell>
@@ -185,6 +200,46 @@ describe("ODT", () => {
     assert.deepEqual(result.stats, { added: 0, removed: 0, modified: 1, unchanged: 0 })
     assert.equal(result.diffs[0]?.after?.children?.[0]?.text, "No payment permitted")
     assert.equal((await compare(before, before)).stats.unchanged, 1)
+  })
+
+  it("ODT 리뷰: 제목으로 목록 항목을 맞춰 중간 삽입만 추가로 표시한다", async () => {
+    const list = (labels: string[], prefix: string) => archive(document("<t:list>" + labels
+      .map(label => `<t:list-item>${prefix}<t:h t:outline-level="2">${label}</t:h></t:list-item>`)
+      .join("") + "</t:list>"))
+    for (const prefix of ["", "<t:p>Policy</t:p>"]) {
+      const result = await compare(await list(["Fees", "Delivery"], prefix), await list(["Fees", "Cancellation", "Delivery"], prefix))
+      assert.deepEqual(result.stats, { added: 1, removed: 0, modified: 0, unchanged: 2 })
+      assert.equal(result.diffs.find(diff => diff.type === "added")?.after?.children?.[0]?.text, "Cancellation")
+    }
+  })
+
+  it("ODT 리뷰: MCP 수치 검수에 목록 안의 표를 포함한다", async () => {
+    const row = [101, 202, 303, 404, 505].map(value => `<g:table-cell><t:p>${value}원</t:p></g:table-cell>`).join("")
+    const file = await archive(document(`<t:list><t:list-item><t:p>사업비 9999원.</t:p><t:list><t:list-item>
+      <t:p><d:frame><d:text-box><g:table><g:table-row>${row}</g:table-row></g:table></d:text-box></d:frame></t:p>
+    </t:list-item></t:list></t:list-item></t:list>`))
+    const dir = await mkdtemp(join(tmpdir(), "kordoc-odt-lint-"))
+    const server = new McpServer({ name: "kordoc", version: "1" })
+    const client = new Client({ name: "odt-test", version: "1" })
+    try {
+      const path = join(dir, "budget.odt")
+      await writeFile(path, Buffer.from(file))
+      registerLintTools(server)
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const result = await client.callTool({ name: "lint_document", arguments: { file_path: path, numbers: true } })
+      assert.equal(result.isError, undefined, JSON.stringify(result))
+      const content = Array.isArray(result.content) ? result.content[0] : undefined
+      if (content?.type !== "text") assert.fail(JSON.stringify(result))
+      assert.deepEqual(JSON.parse(content.text).numbers, {
+        checked: 1, review: [{ match: "9999원", context: "사업비 9999원." }],
+      })
+    } finally {
+      await client.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("styles.xml 목록 스타일의 단계별 번호·글머리와 3단계 본문을 보존한다", async () => {

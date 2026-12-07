@@ -1,7 +1,7 @@
 /** 문서 비교 엔진 — IR 레벨 블록 비교로 신구대조표 생성 */
 
 import { parse } from "../index.js"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, flattenStructuredListItems } from "../table/builder.js"
 import { normalizedSimilarity, textProfile, similarityUpperBound } from "./text-diff.js"
 import type { IRBlock, IRTable, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
 
@@ -30,17 +30,18 @@ export async function compare(
 
 /** IRBlock[] 간 diff — LCS 기반 정렬 */
 export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
-  const aligned = alignBlocks(blocksA, blocksB)
+  const aligned = alignBlocks(blocksA.map(prepareBlock), blocksB.map(prepareBlock))
   const stats = { added: 0, removed: 0, modified: 0, unchanged: 0 }
   const diffs: BlockDiff[] = []
 
-  for (const [a, b] of aligned) {
-    if (a && b) {
-      const sim = blockSimilarity(a, b)
+  for (const [left, right] of aligned) {
+    if (left && right) {
+      const a = left.block, b = right.block
+      const sim = blockSimilarity(left, right)
       const structuredList = a.type === "list" && b.type === "list"
-        && (a.listMarker !== undefined || b.listMarker !== undefined)
-      const before = structuredList ? blocksToMarkdown([a]) : ""
-      const after = structuredList ? blocksToMarkdown([b]) : ""
+        && (left.listMarkdown !== undefined || right.listMarkdown !== undefined)
+      const before = structuredList ? left.listMarkdown ?? blocksToMarkdown([a]) : ""
+      const after = structuredList ? right.listMarkdown ?? blocksToMarkdown([b]) : ""
       const listChanged = before !== after
       if (sim >= 0.99 && !listChanged) {
         diffs.push({ type: "unchanged", before: a, after: b, similarity: 1 })
@@ -54,11 +55,11 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
         diffs.push(diff)
         stats.modified++
       }
-    } else if (a) {
-      diffs.push({ type: "removed", before: a })
+    } else if (left) {
+      diffs.push({ type: "removed", before: left.block })
       stats.removed++
-    } else if (b) {
-      diffs.push({ type: "added", after: b })
+    } else if (right) {
+      diffs.push({ type: "added", after: right.block })
       stats.added++
     }
   }
@@ -66,18 +67,37 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
   return { stats, diffs }
 }
 
+function prepareBlock(block: IRBlock) {
+  const structuredList = block.type === "list" && block.listMarker !== undefined
+  return {
+    block,
+    text: structuredList && !block.text?.trim() ? listBodyText(block) : block.text,
+    listMarkdown: structuredList ? blocksToMarkdown([block]) : undefined,
+  }
+}
+
+function listBodyText(block: IRBlock): string {
+  const parts = [block.footnoteText ?? ""]
+  for (const child of flattenStructuredListItems(block.children ?? [])) {
+    parts.push(child.text ?? (child.table ? tableText(child.table) : ""), child.footnoteText ?? "")
+  }
+  return parts.join(" ")
+}
+
 // ─── 블록 정렬 (LCS 기반) ───────────────────────────
 
-function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | null][] {
+type ComparisonBlock = ReturnType<typeof prepareBlock>
+type BlockPair = [ComparisonBlock | null, ComparisonBlock | null]
+
+function alignBlocks(a: ComparisonBlock[], b: ComparisonBlock[]): BlockPair[] {
   const m = a.length, n = b.length
 
   // 대형 문서 보호
   if (m * n > 10_000_000) return fallbackAlign(a, b)
 
   // 블록마다 한 번: 비교 글(표는 셀 글 이음 — blockSimilarity 와 같은 글)의 정규화 길이·글자 구성
-  const textOf = (blk: IRBlock): string => blk.text !== undefined
-    ? blk.text
-    : blk.type === "table" && blk.table ? blk.table.cells.flat().map(c => c?.text ?? "").join(" ") : ""
+  const textOf = ({ block, text }: ComparisonBlock): string => text
+    ?? (block.type === "table" && block.table ? tableText(block.table) : "")
   const pa = a.map(blk => textProfile(textOf(blk)))
   const pb = b.map(blk => textProfile(textOf(blk)))
 
@@ -90,7 +110,7 @@ function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | nul
     return passCache[k] === 1
   }
   const pairReaches = (i: number, j: number): boolean => {
-    const x = a[i], y = b[j]
+    const { block: x, text: textA } = a[i], { block: y, text: textB } = b[j]
     if (x.type !== y.type) return false // blockSimilarity 0
     // 길이비 프리필터 — Levenshtein 하한(sim ≤ 1 − 길이차/max)으로 임계 미달이
     // 확정인 쌍은 계산 없이 0 (전쌍 O(len²) 캡). 표는 dimSim 0.3 가중이 있어
@@ -100,12 +120,12 @@ function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | nul
     if (mx > 0 && (mx - Math.min(pa[i].len, pb[j].len)) / mx > cut) return false
     // 글자 구성 상한(similarityUpperBound) — 값은 blockSimilarity 와 같고 계산만 건너뛴다. 상한 글이 실제 비교 글과
     // 같은 두 경우만: 둘 다 text 가 있는 블록, 둘 다 text 없는 표
-    if (x.text !== undefined && y.text !== undefined) {
+    if (textA !== undefined && textB !== undefined) {
       if (similarityUpperBound(pa[i], pb[j]) < SIMILARITY_THRESHOLD) return false
-    } else if (x.text === undefined && y.text === undefined && x.table && y.table) {
+    } else if (textA === undefined && textB === undefined && x.table && y.table) {
       if (tableDimSim(x.table, y.table) * 0.3 + similarityUpperBound(pa[i], pb[j]) * 0.7 < SIMILARITY_THRESHOLD) return false
     }
-    return blockSimilarity(x, y) >= SIMILARITY_THRESHOLD
+    return blockSimilarity(a[i], b[j]) >= SIMILARITY_THRESHOLD
   }
 
   // 짝 점수 — 짝 수가 먼저, 같으면 글이 같은 짝이 많은 정렬. 짝 수만 세면 비슷한 문단 사이에 하나가 끼었을 때
@@ -114,7 +134,11 @@ function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | nul
   const na = a.map(blk => textOf(blk).replace(/\s+/g, " ").trim()) // normalizedSimilarity 와 같은 공백 정규화
   const nb = b.map(blk => textOf(blk).replace(/\s+/g, " ").trim())
   const K = Math.min(m, n) + 1
-  const weight = (i: number, j: number): number => na[i] === nb[j] ? K + 1 : K
+  const weight = (i: number, j: number): number => {
+    const first = a[i].listMarkdown, second = b[j].listMarkdown
+    const exact = first !== undefined && second !== undefined ? first === second : na[i] === nb[j]
+    return exact ? K + 1 : K
+  }
 
   // LCS with similarity threshold
   const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1))
@@ -143,7 +167,7 @@ function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | nul
   pairs.reverse()
 
   // 정렬 결과 조립
-  const result: [IRBlock | null, IRBlock | null][] = []
+  const result: BlockPair[] = []
   let ai = 0, bi = 0
   for (const [pi, pj] of pairs) {
     while (ai < pi) result.push([a[ai++], null])
@@ -156,8 +180,8 @@ function alignBlocks(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | nul
   return result
 }
 
-function fallbackAlign(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | null][] {
-  const result: [IRBlock | null, IRBlock | null][] = []
+function fallbackAlign(a: ComparisonBlock[], b: ComparisonBlock[]): BlockPair[] {
+  const result: BlockPair[] = []
   const len = Math.max(a.length, b.length)
   for (let i = 0; i < len; i++) {
     result.push([a[i] || null, b[i] || null])
@@ -167,12 +191,13 @@ function fallbackAlign(a: IRBlock[], b: IRBlock[]): [IRBlock | null, IRBlock | n
 
 // ─── 블록 유사도 ────────────────────────────────────
 
-function blockSimilarity(a: IRBlock, b: IRBlock): number {
+function blockSimilarity(left: ComparisonBlock, right: ComparisonBlock): number {
+  const { block: a, text: textA } = left, { block: b, text: textB } = right
   if (a.type !== b.type) return 0
 
   // 텍스트 기반 블록: paragraph, heading, list, image(alt text)
-  if (a.text !== undefined && b.text !== undefined) {
-    return normalizedSimilarity(a.text || "", b.text || "")
+  if (textA !== undefined && textB !== undefined) {
+    return normalizedSimilarity(textA, textB)
   }
 
   if (a.type === "table" && a.table && b.table) {
@@ -193,12 +218,13 @@ function tableDimSim(a: IRTable, b: IRTable): number {
 function tableSimilarity(a: IRTable, b: IRTable): number {
   const dimSim = tableDimSim(a, b)
 
-  // 내용 유사도 (셀 텍스트) — ragged 입력 방어(?.)
-  const textsA = a.cells.flat().map(c => c?.text ?? "").join(" ")
-  const textsB = b.cells.flat().map(c => c?.text ?? "").join(" ")
-  const contentSim = normalizedSimilarity(textsA, textsB)
+  const contentSim = normalizedSimilarity(tableText(a), tableText(b))
 
   return dimSim * 0.3 + contentSim * 0.7
+}
+
+function tableText(table: IRTable): string {
+  return table.cells.flat().map(cell => cell?.text ?? "").join(" ")
 }
 
 // ─── 테이블 셀 diff ─────────────────────────────────
