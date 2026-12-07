@@ -421,6 +421,13 @@ export interface ParseOptions {
    */
   dropBlankImages?: boolean
   /**
+   * PDF 문서당 그림 추출 개수 상한 (기본 200). 넘는 그림은 블록·바이트 모두 내지 않고 SKIPPED_IMAGE 경고에 생략한 쪽 범위를 적는다.
+   * 그림 하나가 띠 조각 여럿으로 저장된 긴 문서에서 뒤쪽 그림까지 받으려면 올린다 (#294). PDF 전용
+   */
+  maxImages?: number
+  /** PDF 문서당 추출 그림 누적 바이트 상한 (기본 128MB = 134,217,728). PDF 전용 (#294) */
+  maxImageBytes?: number
+  /**
    * PDF 표 감지 활성화 (기본 true). false 면 선 기반 그리드·클러스터 표 감지를 모두 끄고
    * 자연 읽기순 텍스트만 뽑는다 (#64).
    *

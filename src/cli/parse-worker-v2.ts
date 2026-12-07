@@ -61,6 +61,8 @@ const optionsSchema = z.object({
   imageFormat: z.enum(["png", "webp"]),
   imagePlacement: z.enum(["page-end", "flow"]),
   dropBlankImages: z.boolean(),
+  maxImages: z.number().int().positive(),
+  maxImageBytes: z.number().int().positive(),
   ocr: z.union([z.boolean(), z.literal("force")]),
   ocrLines: z.union([z.boolean(), z.literal("all")]),
   ocrLineCandidates: z.number().int(),

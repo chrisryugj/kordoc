@@ -178,7 +178,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const wantWebp = options?.imageFormat === "webp" && options.images !== false
     const encodeWebp = wantWebp ? await loadWebpEncoder() : null
     if (wantWebp && !encodeWebp) warnings.push(WEBP_UNAVAILABLE)
-    const imageState = createPdfImageState(encodeWebp ?? undefined, options?.imagePlacement === "flow", !!options?.dropBlankImages && options?.images !== false)
+    const imageState = createPdfImageState(encodeWebp ?? undefined, options?.imagePlacement === "flow", !!options?.dropBlankImages && options?.images !== false, { maxImages: options?.maxImages, maxImageBytes: options?.maxImageBytes })
     const readQr = options?.qrCodes ? await loadQrReader() : null
     if (options?.qrCodes && !readQr) warnings.push(QR_UNAVAILABLE)
     const imageBulletShapes = new Map<string, boolean>()

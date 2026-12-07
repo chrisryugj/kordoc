@@ -63,9 +63,9 @@ function resolveImgData(page: PdfPageObjs, objId: string): Promise<PdfImgData | 
 const MIN_DIM = 8
 /** 총 픽셀 상한 — transcode.ts MAX_PIXELS와 동일 근거 (deflateSync 동기 블로킹 방지) */
 const MAX_PIXELS = 36_000_000
-/** 문서당 추출 이미지 수 상한 */
+/** 문서당 추출 이미지 수 상한 (기본값, ParseOptions.maxImages 로 바꾼다) */
 const MAX_IMAGES_PER_DOC = 200
-/** 문서당 PNG 누적 바이트 상한 (128MB) */
+/** 문서당 PNG 누적 바이트 상한 (기본 128MB, ParseOptions.maxImageBytes 로 바꾼다) */
 const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
 const MAX_PENDING_RAW_BYTES = 64 * 1024 * 1024
 const MAX_PENDING_PNG_IMAGES = 4
@@ -80,6 +80,12 @@ export interface PdfImageState {
   /** 문서 공용 객체 id("g_…") → 내용 해시 키. 같은 id 는 늘 같은 디코딩 객체(commonObjs)라 다시 훑지 않는다 */
   globalKeys: Map<string, string>
   capWarned: boolean
+  /** 문서당 개수·바이트 상한 (#294) */
+  maxImages: number
+  maxBytes: number
+  /** 상한 뒤 그림을 생략한 첫·끝 쪽. 경고에 범위로 적는다 */
+  capFirstPage: number
+  capLastPage: number
   /** imageFormat "webp" (#188) — 없으면 PNG */
   webp?: WebpEncoder
   pending: { done: Promise<void>; raw: number }[]
@@ -95,8 +101,14 @@ export interface PdfImageState {
   dropBlank: boolean
 }
 
-export function createPdfImageState(webp?: WebpEncoder, placement = false, dropBlank = false): PdfImageState {
-  return { imageIndex: 0, totalBytes: 0, seen: new Map(), globalKeys: new Map(), capWarned: false, webp, pending: [], pendingRaw: 0, renamed: new Map(), oversize: 0, failed: new Set(), placement, dropBlank }
+/** 상한 옵션: 1 이상의 유한수만 받아 내림하고, 아니면 기본값 */
+const capOption = (v: number | undefined, fallback: number) => typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : fallback
+
+export function createPdfImageState(webp?: WebpEncoder, placement = false, dropBlank = false, caps?: { maxImages?: number; maxImageBytes?: number }): PdfImageState {
+  return {
+    imageIndex: 0, totalBytes: 0, seen: new Map(), globalKeys: new Map(), capWarned: false, webp, pending: [], pendingRaw: 0, renamed: new Map(), oversize: 0, failed: new Set(), placement, dropBlank,
+    maxImages: capOption(caps?.maxImages, MAX_IMAGES_PER_DOC), maxBytes: capOption(caps?.maxImageBytes, MAX_TOTAL_IMAGE_BYTES), capFirstPage: 0, capLastPage: 0,
+  }
 }
 
 /** 픽셀 버퍼 내용 해시 — 네이티브 SHA-1. 종전 FNV-1a JS 루프는 맥미니에서 0.93GB/s(SHA-1 2.97GB/s)라, 쪽마다 같은 그림을
@@ -247,16 +259,24 @@ export async function extractPageImages(
   return { blocks, images }
 }
 
-/** 문서당 상한(개수·바이트) — 처음 닿을 때 한 번 경고 */
+/** 문서당 상한(개수·바이트). 처음 닿을 때 한 번 경고하고, 생략한 쪽 범위는 flushPdfImages 가 경고에 채운다 */
 async function capReached(state: PdfImageState, pageNumber: number, warnings: ParseWarning[]): Promise<boolean> {
   // 인코딩 중인 그림이 상한을 넘길 수 있으면(입력 ×1.1 + 1KB) 모두 기다린다 — 완료 시점에 따라 판정이 바뀌지 않게
-  if (state.pending.length && state.totalBytes + state.pendingRaw * 1.1 + 1024 * state.pending.length >= MAX_TOTAL_IMAGE_BYTES) await drain(state, 0)
-  if (state.imageIndex < MAX_IMAGES_PER_DOC && state.totalBytes < MAX_TOTAL_IMAGE_BYTES) return false
+  if (state.pending.length && state.totalBytes + state.pendingRaw * 1.1 + 1024 * state.pending.length >= state.maxBytes) await drain(state, 0)
+  if (state.imageIndex < state.maxImages && state.totalBytes < state.maxBytes) return false
   if (!state.capWarned) {
     state.capWarned = true
-    warnings.push({ page: pageNumber, message: `이미지 추출 상한 도달 (${MAX_IMAGES_PER_DOC}개/128MB) — 이후 이미지 생략`, code: "SKIPPED_IMAGE" })
+    state.capFirstPage = pageNumber
+    warnings.push({ page: pageNumber, message: capMessage(state), code: "SKIPPED_IMAGE" })
   }
+  state.capLastPage = pageNumber
   return true
+}
+
+function capMessage(state: PdfImageState): string {
+  const mb = Math.round(state.maxBytes / 1048576)
+  const range = state.capLastPage > state.capFirstPage ? `${state.capFirstPage}~${state.capLastPage}쪽` : `${state.capFirstPage}쪽`
+  return `이미지 추출 상한 도달 (${state.maxImages}개/${mb}MB): ${range} 그림 생략 (maxImages·maxImageBytes 옵션으로 올릴 수 있음)`
 }
 
 async function pushImage(state: PdfImageState, filename: string, w: number, h: number, pixels: ImagePixels, images: ExtractedImage[]): Promise<void> {
@@ -316,6 +336,11 @@ async function drain(state: PdfImageState, keepRaw: number, keepCount = Infinity
 
 export async function flushPdfImages(state: PdfImageState, warnings: ParseWarning[], pageImages: Map<number, IRBlock[]>, images: ExtractedImage[]): Promise<void> {
   await drain(state, 0)
+  // 상한 경고에 끝 쪽까지 채운다. 처음 닿은 쪽에서 낸 경고는 그 뒤 쪽을 몰랐다
+  if (state.capWarned && state.capLastPage > state.capFirstPage) {
+    const w = warnings.find(x => x.code === "SKIPPED_IMAGE" && x.page === state.capFirstPage && x.message.startsWith("이미지 추출 상한 도달"))
+    if (w) w.message = capMessage(state)
+  }
   if (state.oversize) warnings.push({ message: `WebP 한도(가로·세로 16,383px)를 넘는 그림 ${state.oversize}개를 PNG 로 냈습니다`, code: "SKIPPED_IMAGE" })
   if (state.renamed.size) {
     for (const list of pageImages.values()) for (const b of list) if (b.text) b.text = state.renamed.get(b.text) ?? b.text
