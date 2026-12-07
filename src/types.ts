@@ -35,6 +35,8 @@ export interface IRBlock {
   type: IRBlockType
   /** 블록 글. HWPX·HWP5·HWP3 은 원문의 리터럴 `$` 를 `\$` 로 담고 `$…$`·`$$…$$` 는 수식 스팬에만 쓴다 (v4.14.3) */
   text?: string
+  /** 원본 공백 규칙을 적용한 글. 렌더링에서 공백과 글을 다시 정리하지 않는다. */
+  preserveWhitespace?: boolean
   table?: IRTable
   /** 헤딩 레벨 (1-6), type="heading"일 때 사용 */
   level?: number
@@ -174,6 +176,8 @@ export interface IRTable {
 
 export interface IRCell {
   text: string
+  /** 원본 공백 규칙을 적용한 칸 글. */
+  preserveWhitespace?: boolean
   colSpan: number
   rowSpan: number
   /**

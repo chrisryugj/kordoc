@@ -1,8 +1,15 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import JSZip from "jszip"
 import MarkdownIt from "markdown-it"
-import { blocksToChunks, detectFormat, detectZipFormat, fillForm, parse, parseOdt } from "../src/index.js"
+import { blocksToChunks, compare, detectFormat, detectZipFormat, fillForm, parse, parseOdt } from "../src/index.js"
+import { registerParseTools } from "../src/mcp/tools-parse.js"
 
 const odtMime = "application/vnd.oasis.opendocument.text"
 const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -94,6 +101,90 @@ describe("ODT", () => {
     const parsed = await parse(file)
     if (!parsed.success) assert.fail(parsed.error)
     assert.equal(new MarkdownIt().render(parsed.markdown).trim(), '<p>앞 <a href="https://example.org">링크 [이름]</a> 뒤</p>')
+  })
+
+  it("본문·일반 표·병합 표·청크에서 ODT 원문 공백과 문장을 보존한다", async () => {
+    const file = await archive(document(`<t:p>표 입니다.</t:p><g:table><g:table-row>
+      <g:table-cell><t:p>표 입니다.</t:p></g:table-cell><g:table-cell><t:p>A<t:s t:c="3"/>B</t:p></g:table-cell>
+    </g:table-row></g:table><g:table><g:table-row>
+      <g:table-cell g:number-columns-spanned="2"><t:p>표 입니다. C<t:s t:c="3"/>D</t:p></g:table-cell>
+      <g:covered-table-cell/>
+    </g:table-row></g:table>`))
+    for (const tableFormat of [undefined, "gfm"] as const) {
+      const parsed = await parse(file, { tableFormat })
+      if (!parsed.success) assert.fail(parsed.error)
+      assert.match(parsed.markdown, /\| 표 입니다\. \| A   B \|/)
+      assert.match(parsed.markdown, /표 입니다\. C   D/)
+      const chunks = blocksToChunks(parsed.blocks, { tableFormat })
+      assert.deepEqual(chunks.map(chunk => chunk.type), ["text", "table", "table"])
+      assert.equal(chunks[0]?.text, "표 입니다.")
+      assert.match(chunks[1]?.text ?? "", /\| 표 입니다\. \| A   B \|/)
+    }
+  })
+
+  it("이전 ODF 번호 문단의 본문을 앞뒤 문단 사이에 보존한다", async () => {
+    const file = await archive(document(`<t:p>앞</t:p><t:numbered-paragraph t:list-id="old" t:level="1">
+      <t:p>납부 안내</t:p>
+    </t:numbered-paragraph><t:p>뒤</t:p>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.deepEqual(parsed.blocks.map(block => block.text), ["앞", "납부 안내", "뒤"])
+    assert.match(parsed.markdown, /앞[\s\S]*납부 안내[\s\S]*뒤/)
+  })
+
+  it("사용자 정의 도형의 글을 앵커 순서로 보존한다", async () => {
+    const file = await archive(document("<t:p>앞<d:custom-shape><t:p>납부 안내</t:p></d:custom-shape>뒤</t:p>"))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.deepEqual(parsed.blocks.map(block => block.text), ["앞", "납부 안내", "뒤"])
+    assert.equal(parsed.markdown, "앞\n\n납부 안내\n\n뒤")
+  })
+
+  it("ODT 쪽 범위 요청에 문서 전체를 반환하지 않는다", async () => {
+    const parsed = await parse(await archive(document("<t:p>본문</t:p>")), { pages: "99" })
+    if (parsed.success) assert.fail(`쪽 범위를 지정했지만 전체 문서를 반환했습니다: ${parsed.markdown}`)
+    assert.equal(parsed.fileType, "odt")
+    assert.match(parsed.error, /쪽 범위/)
+  })
+
+  it("MCP에서 ODT 목록 아래 표를 추출하고 쪽 범위 요청은 거부한다", async () => {
+    const file = await archive(document(`<t:list><t:list-item><t:p>사업비</t:p><t:p><d:frame><d:text-box>
+      <g:table><g:table-row><g:table-cell><t:p>예산</t:p></g:table-cell>
+      <g:table-cell><t:p>20</t:p></g:table-cell></g:table-row></g:table>
+    </d:text-box></d:frame></t:p></t:list-item></t:list>`))
+    const dir = await mkdtemp(join(tmpdir(), "kordoc-odt-mcp-"))
+    const server = new McpServer({ name: "kordoc", version: "1" })
+    const client = new Client({ name: "odt-test", version: "1" })
+    try {
+      const path = join(dir, "list-table.odt")
+      await writeFile(path, Buffer.from(file))
+      registerParseTools(server)
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const table = await client.callTool({ name: "parse_table", arguments: { file_path: path, table_index: 0 } })
+      assert.equal(table.isError, undefined, JSON.stringify(table))
+      assert.match(JSON.stringify(table.content), /\| 예산 \| 20 \|/)
+      const pages = await client.callTool({ name: "parse_pages", arguments: { file_path: path, pages: "99" } })
+      assert.equal(pages.isError, true)
+      assert.match(JSON.stringify(pages.content), /쪽 범위/)
+    } finally {
+      await client.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("문서 비교에서 상위 목록명이 같아도 하위 항목 수정을 검출한다", async () => {
+    const payment = (term: string) => archive(document(`<t:list><t:list-item><t:p>Payment terms</t:p>
+      <t:list><t:list-item><t:p>${term}</t:p></t:list-item></t:list>
+    </t:list-item></t:list>`))
+    const before = await payment("Pay in January")
+    const after = await payment("No payment permitted")
+    const result = await compare(before, after)
+    assert.deepEqual(result.stats, { added: 0, removed: 0, modified: 1, unchanged: 0 })
+    assert.equal(result.diffs[0]?.after?.children?.[0]?.text, "No payment permitted")
+    assert.equal((await compare(before, before)).stats.unchanged, 1)
   })
 
   it("styles.xml 목록 스타일의 단계별 번호·글머리와 3단계 본문을 보존한다", async () => {

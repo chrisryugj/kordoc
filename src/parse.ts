@@ -425,6 +425,7 @@ export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Pr
 
 /** ODT (OpenDocument Text) 파일을 Markdown으로 변환 */
 export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  if (options?.pages) return { success: false, fileType: "odt", error: "ODT는 쪽 범위 지정을 지원하지 않습니다." }
   try {
     return { success: true, fileType: "odt", ...await parseOdtDocument(buffer, options) }
   } catch (err) {

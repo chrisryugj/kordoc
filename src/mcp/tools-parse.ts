@@ -7,6 +7,7 @@ import { extractHwp5MetadataOnly } from "../hwp5/parser.js"
 import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectZipFormat } from "../detect.js"
+import { flattenStructuredListItems } from "../table/builder.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
 
 export function registerParseTools(server: McpServer): void {
@@ -342,7 +343,7 @@ export function registerParseTools(server: McpServer): void {
           }
         }
 
-        const tableBlocks = result.blocks.filter(b => b.type === "table" && b.table)
+        const tableBlocks = flattenStructuredListItems(result.blocks).filter(b => b.type === "table" && b.table)
         if (tableBlocks.length === 0) {
           return {
             content: [{ type: "text", text: `문서에 테이블이 없습니다.` }],
@@ -397,7 +398,10 @@ export function registerParseTools(server: McpServer): void {
 
         for (const d of diffs) {
           const prefix = d.type === "added" ? "+" : d.type === "removed" ? "-" : d.type === "modified" ? "~" : " "
-          const text = d.after?.text || d.before?.text || (d.after?.table ? "[테이블]" : d.before?.table ? "[테이블]" : "")
+          const block = d.after ?? d.before
+          const text = block?.type === "list" && block.listMarker !== undefined
+            ? blocksToMarkdown([block]).replace(/\s+/g, " ")
+            : d.after?.text || d.before?.text || (d.after?.table ? "[테이블]" : d.before?.table ? "[테이블]" : "")
           const sim = d.similarity !== undefined ? ` (${(d.similarity * 100).toFixed(0)}%)` : ""
           lines.push(`${prefix} ${text.substring(0, 200)}${sim}`)
         }

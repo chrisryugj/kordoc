@@ -1,6 +1,7 @@
 /** 문서 비교 엔진 — IR 레벨 블록 비교로 신구대조표 생성 */
 
 import { parse } from "../index.js"
+import { blocksToMarkdown } from "../table/builder.js"
 import { normalizedSimilarity, textProfile, similarityUpperBound } from "./text-diff.js"
 import type { IRBlock, IRTable, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
 
@@ -36,11 +37,17 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
   for (const [a, b] of aligned) {
     if (a && b) {
       const sim = blockSimilarity(a, b)
-      if (sim >= 0.99) {
+      const structuredList = a.type === "list" && b.type === "list"
+        && (a.listMarker !== undefined || b.listMarker !== undefined)
+      const before = structuredList ? blocksToMarkdown([a]) : ""
+      const after = structuredList ? blocksToMarkdown([b]) : ""
+      const listChanged = before !== after
+      if (sim >= 0.99 && !listChanged) {
         diffs.push({ type: "unchanged", before: a, after: b, similarity: 1 })
         stats.unchanged++
       } else {
-        const diff: BlockDiff = { type: "modified", before: a, after: b, similarity: sim }
+        const similarity = listChanged ? Math.min(sim, normalizedSimilarity(before, after), 0.99) : sim
+        const diff: BlockDiff = { type: "modified", before: a, after: b, similarity }
         if (a.type === "table" && b.type === "table" && a.table && b.table) {
           diff.cellDiffs = diffTableCells(a.table, b.table)
         }

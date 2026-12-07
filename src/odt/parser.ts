@@ -25,7 +25,7 @@ const MAX_ZIP_ENTRIES = 10_000
 const MAX_TEXT_LENGTH = 16 * 1024 * 1024
 const BLOCK_WRAPPERS = new Set([
   "section", "index-body", "index-title", "table-of-content", "alphabetical-index",
-  "illustration-index", "table-index", "object-index", "user-index", "bibliography",
+  "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph",
 ])
 const ROW_WRAPPERS = new Set(["table-header-rows", "table-rows", "table-row-group"])
 
@@ -234,8 +234,8 @@ class OdtReader {
       const text = parts.join("")
       if (text || notes.length || keepEmpty) {
         const block: IRBlock = text && headingLevel !== undefined
-          ? { type: "heading", level: headingLevel, text }
-          : { type: "paragraph", text }
+          ? { type: "heading", level: headingLevel, text, preserveWhitespace: true }
+          : { type: "paragraph", text, preserveWhitespace: true }
         if (block.type === "paragraph") this.countText(1, copies)
         if (notes.length) {
           block.footnoteText = notes.map(note => note.text).join("\n")
@@ -334,6 +334,7 @@ class OdtReader {
 
   private drawingBlocks(element: Element, depth: number, copies: number): IRBlock[] {
     checkDepth(depth)
+    if (element.localName === "custom-shape") return this.blocks(element, depth + 1, copies)
     if (element.localName === "frame") {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
@@ -484,7 +485,9 @@ class OdtReader {
     for (let r = 0; r < rows.length; r++) {
       for (const cell of rows[r]) {
         const target = table.cells[r]?.[cell.colAddr ?? 0]
-        if (target && cell.blocks) target.blocks = cell.blocks
+        if (!target) continue
+        target.preserveWhitespace = true
+        if (cell.blocks) target.blocks = cell.blocks
       }
     }
     return table
@@ -529,7 +532,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
     block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])
   return {
     blocks,
-    markdown: blocksToMarkdown(blocks, { tableFormat: options?.tableFormat, preserveWhitespace: true }),
+    markdown: blocksToMarkdown(blocks, { tableFormat: options?.tableFormat }),
     metadata: readMetadata(meta, content.getAttributeNS(OFFICE, "version")),
     outline: outline.length ? outline : undefined,
     warnings: warnings.length ? warnings : undefined,

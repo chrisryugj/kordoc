@@ -599,8 +599,6 @@ export interface MarkdownOptions {
   /** 표 출력 형식 (`ParseOptions.tableFormat`). "gfm": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고
    *  부모·자식 관계를 HTML 주석 표지로 남긴다. 기본(미지정)은 병합·중첩 표를 HTML 로 */
   tableFormat?: "gfm"
-  /** 이미 원본 공백 규칙을 적용한 본문에 균등배분 휴리스틱을 다시 적용하지 않는다. */
-  preserveWhitespace?: boolean
 }
 
 function hasStructuredListChildren(block: IRBlock): block is IRBlock & { children: IRBlock[] } {
@@ -656,7 +654,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     // 헤딩 블록 — escapeGfm 필수: 마스킹 별표("홍**")가 볼드로 소비·삭제되는 것 방지
     if (block.type === "heading" && block.text) {
       const prefix = "#".repeat(Math.min(block.level || 2, 6))
-      const headingText = options?.preserveWhitespace ? block.text : sanitizeText(block.text)
+      const headingText = block.preserveWhitespace ? block.text : sanitizeText(block.text)
       // 헤딩 문단의 각주도 문단과 같은 " (주: …)" — 종전엔 헤딩 경로가 footnoteText 를 버려 개요 문단·
       // 헤딩 감지 문단의 주석이 마크다운에서 사라졌다 (정책연구 "2. 미국76)" 주석 76)
       const noteTable = noteTableMarkdown(block, gfm)
@@ -712,7 +710,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     }
 
     if (block.type === "paragraph" && (block.text || block.footnoteText)) {
-      let text = options?.preserveWhitespace ? block.text ?? "" : sanitizeText(block.text ?? "")
+      let text = block.preserveWhitespace ? block.text ?? "" : sanitizeText(block.text ?? "")
       if (!text && !block.footnoteText) continue
       // 목록 바로 뒤 문단은 빈 줄로 띄운다 — 붙어 있으면 CommonMark 가 마지막 항목의 이어진 글(lazy continuation)로 읽는다
       if (lines.length && lines[lines.length - 1] !== "") lines.push("")
@@ -869,7 +867,7 @@ export function noteTableHtml(b: IRBlock): string {
 function noteTableMarkdown(b: IRBlock, gfm: boolean): string {
   if (gfm || !hasNoteTable(b)) return ""
   const parts = flattenStructuredListItems(b.footnoteBlocks!).map(x => {
-    if (x.type !== "table" || !x.table) return escapeGfm(listMarkerPrefix(x) + sanitizeText(visibleText(x)))
+    if (x.type !== "table" || !x.table) return escapeGfm(listMarkerPrefix(x) + visibleBlockText(x))
     const cap = captionToHtml(x.table)
     return (cap ? cap + "<br>" : "") + tableToHtml(x.table).replace(/\n/g, "")
   })
@@ -879,6 +877,16 @@ function noteTableMarkdown(b: IRBlock, gfm: boolean): string {
 /** 블록의 보이는 글 — 미기입 누름틀 안내문(placeholder span)은 뺀다 (렌더·보이는 표 판정용, IR text 는 그대로) */
 export function visibleText(b: IRBlock): string {
   return b.spans?.some(s => s.placeholder) ? b.spans.filter(s => !s.placeholder).map(s => s.text).join("") : (b.text ?? "")
+}
+
+function visibleBlockText(block: IRBlock): string {
+  const text = visibleText(block)
+  return block.preserveWhitespace ? text : sanitizeText(text)
+}
+
+function visibleCellText(cell: IRCell, softWrap = false): string {
+  if (cell.preserveWhitespace) return cell.text
+  return sanitizeText(softWrap ? softWrappedText(cell) : cell.text)
 }
 
 /**
@@ -905,13 +913,13 @@ function cellInnerHtml(cell: IRCell): string {
         }
         if (b.type === "image" && b.text) return `<img src="${escapeHtml(b.text, true)}" alt="image">` + (b.qr ?? []).map(v => "<br>" + escapeHtmlCellText(v).replace(/\r?\n/g, "<br>")).join("")
         const note = noteTableHtml(b)
-        const t = (listMarkerPrefix(b) + sanitizeText(visibleText(b)) + (note ? "" : noteSuffix(b))).trim()
+        const t = (listMarkerPrefix(b) + visibleBlockText(b) + (note ? "" : noteSuffix(b))).trim()
         return ((t ? escapeHtmlCellText(t).replace(/\n/g, "<br>") : "") + note).trim()
       })
       .filter(Boolean)
       .join("<br>")
   }
-  return escapeHtmlCellText(sanitizeText(softWrappedText(cell))).replace(/\n/g, "<br>")
+  return escapeHtmlCellText(visibleCellText(cell, true)).replace(/\n/g, "<br>")
 }
 
 /** 병합 테이블 → HTML <table> 출력 (rowspan/colspan 보존) */
@@ -991,14 +999,14 @@ function cellBlockToMarkdown(b: IRBlock, inCell: boolean): string {
   const marker = escapeGfm(listMarkerPrefix(b), inCell)
   return marker + (b.spans?.length
     ? spansToMarkdown(b.spans, inCell) + escapeGfm(noteSuffix(b), inCell)
-    : escapeGfm(sanitizeText(b.text ?? "") + noteSuffix(b), inCell))
+    : escapeGfm(visibleBlockText(b) + noteSuffix(b), inCell))
 }
 
 /** 칸 마크다운. 구분자 "<br>" 은 표 칸 안이고, "\n" 은 1열 표를 글 줄로 풀 때다(줄머리 표지 이스케이프가 필요한 문단 자리) */
 export function cellToMarkdown(cell: IRCell, separator: string): string {
   const inCell = separator === "<br>"
   const blocks = cellFlow(cell)
-  if (!blocks?.some(hasInlineContent)) return escapeGfm(sanitizeText(inCell ? softWrappedText(cell) : cell.text), inCell)
+  if (!blocks?.some(hasInlineContent)) return escapeGfm(visibleCellText(cell, inCell), inCell)
   return blocks
     .map(b => cellBlockToMarkdown(b, inCell))
     .filter(Boolean)
@@ -1083,7 +1091,7 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
 
   // 1행 1열 → 구조화된 텍스트 (빈 셀이면 스킵)
   if (numRows === 1 && numCols === 1) {
-    const content = sanitizeText(cells[0][0].text)
+    const content = visibleCellText(cells[0][0])
     if (!content) return ""
     return content
       .split(/\n/)
@@ -1103,7 +1111,7 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
   // "1. 소속 2. 성명 3. …" 한 줄로 뭉개진다 (v4.12.1)
   if (numCols === 1 && numRows >= 2) {
     return cells
-      .map(row => escapeGfm(sanitizeText(row[0].text)).split("\n").map(l => l.trim()).filter(Boolean).join("\n"))
+      .map(row => escapeGfm(visibleCellText(row[0])).split("\n").map(l => l.trim()).filter(Boolean).join("\n"))
       .filter(Boolean)
       .join("\n")
   }
