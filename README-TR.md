@@ -151,7 +151,7 @@ En son sürüm: **[4.25.52](https://github.com/chrisryugj/kordoc/releases/tag/v4
 MCP sunucusunu kaydetmek için `npx -y kordoc setup` çalıştırın. Ardından ajan bir dosya yolundan HWP, PDF ve Excel dosyalarını okuyabilir, karşılaştırabilir ve doldurabilir.
 
 **İnternete kapalı (air-gapped) bir ağda çalışır mı?**
-Evet. `KORDOC_OFFLINE=1` tüm dış ağ trafiğini engeller ve OCR, API anahtarı olmadan yerel CPU üzerinde çalışır. [Çevrimdışı dağıtım](docs/offline-deployment.md)
+Evet. `KORDOC_OFFLINE=1` tüm dış ağ trafiğini engeller ve OCR, API anahtarı olmadan yerel CPU üzerinde çalışır. [Çevrimdışı dağıtım](docs/offline-deployment-en.md)
 
 **RAG indeksleme için kullanabilir miyim?**
 `--format chunks`, başlık yollarıyla (breadcrumbs) yapı parçaları ve bağımsız tablo parçaları üretir. HTML içermeyen tablolar için `--table-format gfm` (API: `tableFormat: "gfm"`) kullanın. Python veya Java'dan [Python SDK](sdk/python/README.md) ya da [Java SDK](sdk/java/README.md) kullanabilirsiniz.
@@ -165,7 +165,7 @@ Evet. `KORDOC_OFFLINE=1` tüm dış ağ trafiğini engeller ve OCR, API anahtar�
 - [Kullanım kılavuzu](docs/usage-en.md): tam CLI, MCP araçları, API'ler ve biçim desteği
 - [Java SDK](sdk/java/README.md) · [Python SDK](sdk/python/README.md): kalıcı bir motor çalışanı üzerinden Java ve Python sistemlerinden ayrıştırma ([çalışan protokolü](docs/parse-worker-protocol.md), Korece)
 - [Resmi belge üretimi](docs/gongmunseo-engine-spec.md) · [Mimari](docs/architecture.md)
-- [Çevrimdışı dağıtım](docs/offline-deployment.md): `KORDOC_OFFLINE=1`; `KORDOC_ROOT` ile MCP dosya kapsamı
+- [Çevrimdışı dağıtım](docs/offline-deployment-en.md): `KORDOC_OFFLINE=1`; `KORDOC_ROOT` ile MCP dosya kapsamı
 - [gVisor korumalı alanı](docs/sandbox.md): ana makineyi korumak için ayrıştırıcıyı gVisor içinde çalıştırın (Linux; `KORDOC_SANDBOX=gvisor` veya `docker --runtime=runsc`, Korece)
 - [Güvenlik politikası](SECURITY.md) · [MIT lisansı](LICENSE) · [Üçüncü taraf bildirimleri](NOTICE)
 
