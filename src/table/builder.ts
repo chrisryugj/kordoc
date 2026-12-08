@@ -669,9 +669,10 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       continue
     }
 
-    // 이미지 블록 — ![alt](filename) 참조, 읽은 QR 값은 다음 줄마다(#187)
+    // 이미지 블록 — ![image](filename) 참조, 그림 설명(imageAlt)은 다음 줄 "*그림: 설명*", 읽은 QR 값은 그 뒤 줄마다(#187).
+    // 대괄호 글 "image" 는 그대로 둔다 — 그림 링크 접두사·빈 그림 빼기·형식 변환·roundtrip 이 이 꼴을 정규식으로 찾는다
     if (block.type === "image" && block.text) {
-      lines.push("", `![image](${block.text})`, ...(block.qr ?? []).flatMap(qrLines), "")
+      lines.push("", `![image](${block.text})`, ...(block.alt ? [altLine(block.alt)] : []), ...(block.qr ?? []).flatMap(qrLines), "")
       continue
     }
 
@@ -917,7 +918,8 @@ function cellInnerHtml(cell: IRCell): string {
           const cap = captionToHtml(b.table)
           return (cap ? cap + "<br>" : "") + tableToHtml(b.table)
         }
-        if (b.type === "image" && b.text) return `<img src="${escapeHtml(b.text, true)}" alt="image">` + (b.qr ?? []).map(v => "<br>" + escapeHtmlCellText(v).replace(/\r?\n/g, "<br>")).join("")
+        if (b.type === "image" && b.text) return `<img src="${escapeHtml(b.text, true)}" alt="image">`
+          + (b.alt ? `<br><em>그림: ${escapeHtmlCellText(b.alt)}</em>` : "") + (b.qr ?? []).map(v => "<br>" + escapeHtmlCellText(v).replace(/\r?\n/g, "<br>")).join("")
         const note = noteTableHtml(b)
         const t = (listMarkerPrefix(b) + visibleBlockText(b) + (note ? "" : noteSuffix(b))).trim()
         return ((t ? escapeHtmlCellText(t).replace(/\n/g, "<br>") : "") + note).trim()
@@ -997,8 +999,13 @@ function qrLines(value: string): string[] {
     .replace(/^(0{0,8}1)([.)])(?=[ \t]|$)/, "$1\\$2"))
 }
 
+/** 그림 설명 한 줄 — 기울임 "*그림: 설명*". 설명 안 * _ 등은 escapeGfm 이 글자로 둔다 */
+function altLine(alt: string, inCell = false): string {
+  return `*그림: ${escapeGfm(alt, inCell)}*`
+}
+
 function cellBlockToMarkdown(b: IRBlock, inCell: boolean): string {
-  if (b.type === "image" && b.text) return `![image](${b.text})` + (b.qr ?? []).map(v => {
+  if (b.type === "image" && b.text) return `![image](${b.text})` + (b.alt ? "<br>" + altLine(b.alt, inCell) : "") + (b.qr ?? []).map(v => {
     const url = qrUrl(v)
     return "<br>" + (url ? `<${url}>` : escapeGfm(v, inCell).replace(/\r?\n/g, "<br>"))
   }).join("")

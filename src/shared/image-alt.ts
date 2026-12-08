@@ -1,0 +1,21 @@
+/**
+ * 그림 설명(대체 텍스트) 거르기 — `imageAlt` 옵션. 문서의 설명 칸은 사람이 쓴 설명보다
+ * 원본 파일 경로·파일 이름·뜻 없는 숫자가 훨씬 많다(PPTX 말뭉치 실측). 경로는 만든 사람의
+ * 컴퓨터 사용자 이름과 폴더 구조를 드러내므로 내지 않는다. 형식(PPTX·DOCX 등)에 매이지 않는다.
+ */
+
+/** PowerPoint·Word 가 자동으로 만든 설명의 끝 문구 — 사람이 쓴 글이 아니다 */
+const AUTO_GENERATED_RE = /(?:자동 생성된 설명|Description automatically generated|AI 생성 콘텐츠는 정확하지 않을 수 있습니다|AI-generated content may be incorrect)[.\s]*$/i
+/** 경로 — 드라이브 문자(C:\ · C:/), UNC(\\server), 절대 경로(/) 로 시작 */
+const PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
+/** 그림 파일 이름 — 그림 확장자로 끝남 */
+const IMAGE_FILE_RE = /\.(?:png|jpe?g|jfif|gif|bmp|dib|emf|wmf|tiff?|svg|webp|heic|ico)$/i
+
+/** 원문 설명 → 낼 설명(공백을 하나로 줄인 글). 사람이 쓴 설명이 아니면 null */
+export function cleanImageAlt(raw: string | null | undefined): string | null {
+  const text = (raw ?? "").replace(/\s+/g, " ").trim()
+  if (!text) return null
+  if (AUTO_GENERATED_RE.test(text) || PATH_RE.test(text) || IMAGE_FILE_RE.test(text)) return null
+  if (/^\d+$/.test(text.replace(/\s/g, ""))) return null
+  return text
+}

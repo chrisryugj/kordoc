@@ -22,6 +22,7 @@ import { localName, findChildByLocalName, childrenByLocalName, elementChildren, 
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -309,7 +310,9 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
     }
     ctx.imageNames.set(rel.target, filename)
   }
-  return { type: "image", text: filename, pageNumber: ctx.page }
+  // 그림 설명(imageAlt) — p:nvPicPr > p:cNvPr@descr. 자동 생성·경로·파일 이름·숫자만인 설명은 cleanImageAlt 가 뺀다
+  const descr = ctx.options?.imageAlt ? cleanImageAlt(getAttr(findPath(pic, "nvPicPr", "cNvPr") ?? pic, "descr")) : null
+  return { type: "image", text: filename, pageNumber: ctx.page, ...(descr ? { alt: escapeLiteralTags(escapeLiteralDollar(descr)) } : {}) }
 }
 
 /** 그래픽 틀의 차트(c:chart r:id → 차트 파트)·SmartArt(dgm:relIds r:dm → 데이터 파트) → 표·목록 블록. 못 읽으면 빈 배열 */
