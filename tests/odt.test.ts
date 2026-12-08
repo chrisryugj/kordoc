@@ -266,6 +266,34 @@ describe("ODT", () => {
     assert.match(chunkHtml, /<ol start="8">\s*<li>가장 안쪽<\/li>/)
   })
 
+  it("숨긴 글(text:display=none)은 글자·문단 스타일과 부모 스타일에서 내지 않고 경고한다", async () => {
+    const file = await archive(document(`<t:p>보이는 글 <t:span t:style-name="T1">숨긴 글</t:span>끝</t:p>
+      <t:p t:style-name="P2">숨긴 문단 <t:span t:style-name="T2">보이게 한 글</t:span></t:p>
+      <t:h t:outline-level="1" t:style-name="P2">숨긴 제목</t:h>
+      <t:p>다음 <t:span t:style-name="T3">물려받아 숨긴 글</t:span>문단</t:p>`, `<o:automatic-styles>
+        <s:style s:name="T1" s:family="text"><s:text-properties t:display="none"/></s:style>
+        <s:style s:name="T2" s:family="text"><s:text-properties t:display="true"/></s:style>
+        <s:style s:name="T3" s:family="text" s:parent-style-name="Hidden"><s:text-properties/></s:style>
+        <s:style s:name="P2" s:family="paragraph" s:parent-style-name="Secret"/>
+      </o:automatic-styles>`), {
+      "styles.xml": `<o:document-styles ${ns}><o:styles>
+        <s:style s:name="Secret" s:family="paragraph"><s:text-properties t:display="none"/></s:style>
+        <s:style s:name="Hidden" s:family="text"><s:text-properties t:display="none"/></s:style>
+      </o:styles></o:document-styles>`,
+    })
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.markdown, "보이는 글 끝\n\n보이게 한 글\n\n다음 문단")
+    assert.equal(parsed.outline, undefined)
+    assert.ok(parsed.warnings?.some(warning => warning.code === "HIDDEN_TEXT_FILTERED"))
+
+    const visible = await parse(await archive(document(`<t:p>보통 <t:span t:style-name="T2">글</t:span></t:p>`, `<o:automatic-styles>
+      <s:style s:name="T2" s:family="text"><s:text-properties t:display="true"/></s:style></o:automatic-styles>`)))
+    if (!visible.success) assert.fail(visible.error)
+    assert.equal(visible.markdown, "보통 글")
+    assert.equal(visible.warnings, undefined)
+  })
+
   it("지원하지 않는 그림은 본문 파싱을 계속하고 경고를 반환한다", async () => {
     const file = await archive(document(`<t:p>그림 앞
       <d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">

@@ -154,6 +154,51 @@ function readListStyles(...roots: (Element | undefined)[]): ListStyles {
   return styles
 }
 
+/**
+ * 글자 숨김을 정하는 스타일 — style:text-properties 의 text:display, 부모 스타일에서 물려받는다.
+ * text 는 글자 스타일 이름 → 숨김(true)·보임(false), paragraph 는 숨기는 문단 스타일 이름.
+ */
+interface HiddenStyles {
+  text: Map<string, boolean>
+  paragraph: Set<string>
+}
+
+function readHiddenStyles(...roots: (Element | undefined)[]): HiddenStyles {
+  const declared = new Map<string, { display?: boolean; parent: string }>()
+  for (const root of roots) {
+    if (!root || root.namespaceURI !== OFFICE) continue
+    for (const group of elementChildren(root)) {
+      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
+      for (const el of elementChildren(group)) {
+        if (el.namespaceURI !== STYLE || el.localName !== "style") continue
+        const family = el.getAttributeNS(STYLE, "family")
+        const name = el.getAttributeNS(STYLE, "name")
+        if ((family !== "text" && family !== "paragraph") || !name) continue
+        const display = child(el, STYLE, "text-properties")?.getAttributeNS(TEXT, "display")
+        declared.set(`${family}:${name}`, {
+          display: display === "none" ? false : display === "true" ? true : undefined,
+          parent: el.getAttributeNS(STYLE, "parent-style-name") ?? "",
+        })
+      }
+    }
+  }
+  const hidden: HiddenStyles = { text: new Map(), paragraph: new Set() }
+  for (const key of declared.keys()) {
+    const [family, name] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)]
+    const seen = new Set<string>()
+    let current = declared.get(key)
+    // 부모 사슬을 따라 처음 정해진 값을 쓴다. 고리가 있으면 멈춘다.
+    while (current && current.display === undefined && current.parent && !seen.has(current.parent)) {
+      seen.add(current.parent)
+      current = declared.get(`${family}:${current.parent}`)
+    }
+    if (current?.display === undefined) continue
+    if (family === "text") hidden.text.set(name, !current.display)
+    else if (!current.display) hidden.paragraph.add(name)
+  }
+  return hidden
+}
+
 interface CellLayout {
   element: Element
   colAddr: number
@@ -196,8 +241,14 @@ class OdtReader {
   private readingNote = false
   private readonly listIds = new Map<string, number>()
   private readonly lastListNumbers = new Map<string, number>()
+  /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
+  hiddenTextSkipped = false
 
-  constructor(private readonly styles: ListStyles, private readonly options?: ParseOptions) {}
+  constructor(
+    private readonly styles: ListStyles,
+    private readonly options?: ParseOptions,
+    private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
+  ) {}
 
   private countText(length: number, copies: number): void {
     this.chars += length * copies
@@ -253,9 +304,23 @@ class OdtReader {
       notes.length = 0
       pendingSpace = false
     }
-    const visit = (el: Element, level: number, link?: InlineLink): void => {
+    // 숨긴 글은 내지 않는다 — DOCX w:vanish 와 같은 정책. 숨긴 문단 안에서도 글자 스타일이 보이게 되돌릴 수 있다.
+    const visit = (el: Element, level: number, link?: InlineLink, hidden = false): void => {
       checkDepth(level)
       for (let node = el.firstChild; node; node = node.nextSibling) {
+        if (hidden) {
+          if (node.nodeType === 3 || node.nodeType === 4) {
+            if (node.nodeValue?.trim()) this.hiddenTextSkipped = true
+            continue
+          }
+          const inline = node as Element
+          if (node.nodeType === 1 && inline.namespaceURI === TEXT && inline.localName === "span") {
+            visit(inline, level + 1, link, this.spanHidden(inline, hidden))
+          } else if (node.nodeType === 1 && inline.namespaceURI === TEXT && inline.localName !== "note") {
+            if (inline.textContent?.trim()) this.hiddenTextSkipped = true
+          }
+          continue
+        }
         if (node.nodeType === 3 || node.nodeType === 4) {
           const whitespace = /[ \t\n\r]+/g
           const value = (node.nodeValue ?? "").replace(whitespace, " ")
@@ -305,14 +370,24 @@ class OdtReader {
           case "ruby-text":
           case "number":
             break
+          case "span":
+            visit(inline, level + 1, link, this.spanHidden(inline, false))
+            break
           default:
             visit(inline, level + 1, link)
         }
       }
     }
-    visit(element, depth)
+    const paragraphStyle = element.getAttributeNS(TEXT, "style-name")
+    visit(element, depth, undefined, !!paragraphStyle && this.hiddenStyles.paragraph.has(paragraphStyle))
     emit(element.localName === "p" && !blocks.length && !!this.options?.keepEmptyParagraphs)
     return blocks
+  }
+
+  /** 글자 스타일이 숨김을 정하면 그 값, 아니면 둘레(문단·바깥 span)의 숨김을 따른다 */
+  private spanHidden(span: Element, inherited: boolean): boolean {
+    const name = span.getAttributeNS(TEXT, "style-name")
+    return (name ? this.hiddenStyles.text.get(name) : undefined) ?? inherited
   }
 
   private readNote(element: Element, depth: number, copies: number): Note | undefined {
@@ -529,8 +604,9 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   }
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options)
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content))
   const blocks = reader.blocks(text)
+  if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   const outline: OutlineItem[] = blocks.flatMap(block =>
     block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])
   return {
