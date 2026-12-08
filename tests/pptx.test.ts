@@ -454,3 +454,52 @@ describe("PPTX 구역(섹션)", () => {
     assert.ok(lines(result.markdown).startsWith("# 세포생물학\n## 1강 세포막"), result.markdown)
   })
 })
+
+describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
+  /** 설명(p:cNvPr@descr)을 단 그림 한 장짜리 슬라이드 */
+  const picSlide = (descr: string | null): SlideSpec => ({
+    xml: slide(`<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"${descr === null ? "" : ` descr="${descr}"`}/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>`
+      + `<p:blipFill><a:blip r:embed="rIdImg"/></p:blipFill><p:spPr/></p:pic>`),
+    rels: `<Relationship Id="rIdImg" Type="${REL}/image" Target="../media/image1.png"/>`,
+  })
+  const deck = (...descrs: Array<string | null>) => createPptx(descrs.map(picSlide), { files: { "ppt/media/image1.png": PNG } })
+  const altsOf = (blocks: { type: string; alt?: string }[]) => blocks.filter(b => b.type === "image").map(b => b.alt)
+
+  it("기본(끔)은 설명을 읽지 않아 출력이 종전과 같다", async () => {
+    const result = await parsePptx(await deck("인지질 이중층 그림"))
+    assert.deepEqual(altsOf(result.blocks), [undefined])
+    assert.ok(!result.markdown.includes("인지질"), result.markdown)
+  })
+
+  it("imageAlt 를 켜면 그림 블록 alt 와, 그림 다음 줄 *그림: 설명* 으로 낸다 — images:false 여도", async () => {
+    const result = await parsePptx(await deck("인지질&#10;이중층   그림"), { imageAlt: true })
+    assert.deepEqual(altsOf(result.blocks), ["인지질 이중층 그림"])
+    assert.ok(result.markdown.includes("![image](image_001.png)\n*그림: 인지질 이중층 그림*"), result.markdown)
+    const noBytes = await parsePptx(await deck("인지질 이중층 그림"), { imageAlt: true, images: false })
+    assert.ok(noBytes.markdown.includes("![image](image_001.png)\n*그림: 인지질 이중층 그림*"), noBytes.markdown)
+  })
+
+  it("자동 생성 설명·경로·그림 파일 이름·숫자만 있는 설명은 켜도 내지 않는다", async () => {
+    const result = await parsePptx(await deck(
+      "실내, 사람이(가) 표시된 사진&#10;&#10;자동 생성된 설명",
+      "A picture containing text&#10;&#10;Description automatically generated",
+      "C:\\Users\\kim\\Desktop\\자료\\008 (4).png",
+      "\\\\Server\\share\\표지배경(제조).jpg",
+      "/Users/kim/Pictures/cover",
+      "33.png",
+      "Untitled-1 copy.PNG",
+      "101",
+      "   ",
+      null,
+    ), { imageAlt: true })
+    assert.deepEqual(altsOf(result.blocks), Array(10).fill(undefined))
+    assert.ok(!result.markdown.includes("*그림:"), result.markdown)
+  })
+
+  it("설명 안 마크다운 표지·$ 는 글자로 둔다", async () => {
+    const result = await parsePptx(await deck("농도 *2배* $5"), { imageAlt: true })
+    assert.deepEqual(altsOf(result.blocks), ["농도 *2배* \\$5"])
+    assert.ok(result.markdown.includes("*그림: 농도 \\*2배\\* \\$5*"), result.markdown)
+  })
+})
+
