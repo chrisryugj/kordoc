@@ -170,6 +170,24 @@ describe("DOCX 파서", () => {
     assert.ok(!result.markdown.includes("옮기기 전 자리"), result.markdown)
   })
 
+  it("하이퍼링크·단순 필드 안의 옮기기 전 자리(w:moveFrom)·윗주 글(w:rt)은 링크 글에 섞지 않는다", async () => {
+    const buffer = await createDocx(`
+      <w:p><w:hyperlink r:id="rIdLink"><w:moveFrom w:id="1" w:author="a"><w:r><w:t>옮기기 전 자리</w:t></w:r></w:moveFrom><w:moveTo w:id="2" w:author="a"><w:r><w:t>옮긴 자리</w:t></w:r></w:moveTo><w:r><w:t> 링크</w:t></w:r></w:hyperlink></w:p>
+      <w:p><w:fldSimple w:instr=" REF bm1 \\h "><w:moveFrom w:id="4" w:author="a"><w:r><w:t>옛 참조</w:t></w:r></w:moveFrom><w:r><w:t>참조 글</w:t></w:r></w:fldSimple></w:p>
+      <w:p><w:hyperlink r:id="rIdLink"><w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>かんじ</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase></w:ruby></w:r></w:hyperlink></w:p>
+    `, { relationships: `<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>` })
+
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("[옮긴 자리 링크](https://example.com)"), result.markdown)
+    assert.ok(result.markdown.includes("참조 글"), result.markdown)
+    assert.ok(result.markdown.includes("[漢字](https://example.com)"), result.markdown)
+    assert.ok(!result.markdown.includes("옮기기 전 자리"), result.markdown)
+    assert.ok(!result.markdown.includes("옛 참조"), result.markdown)
+    assert.ok(!result.markdown.includes("かんじ"), result.markdown)
+  })
+
   it("줄 나눔 없는 하이픈(w:noBreakHyphen)은 \"-\" 로, 선택 하이픈(w:softHyphen)은 내지 않는다", async () => {
     const buffer = await createDocx(`
       <w:p><w:r><w:t>문의 02</w:t><w:noBreakHyphen/><w:t>1234</w:t><w:noBreakHyphen/><w:t>5678</w:t></w:r></w:p>
