@@ -266,6 +266,36 @@ describe("ODT", () => {
     assert.match(chunkHtml, /<ol start="8">\s*<li>가장 안쪽<\/li>/)
   })
 
+  it("목록 번호는 문서의 번호 모양(style:num-format)과 앞뒤 글(num-prefix·num-suffix)을 따른다", async () => {
+    const file = await archive(document(`<t:list t:style-name="Korean">
+        <t:list-item><t:p>첫째 항목</t:p><t:list>
+          <t:list-item><t:p>안쪽 하나</t:p></t:list-item><t:list-item><t:p>안쪽 둘</t:p></t:list-item>
+        </t:list></t:list-item>
+        <t:list-item><t:p>둘째 항목</t:p></t:list-item>
+      </t:list>
+      <t:list t:style-name="Paren"><t:list-item><t:p>괄호 번호</t:p></t:list-item></t:list>
+      <t:list t:style-name="Roman"><t:list-item t:start-value="4"><t:p>로마 숫자</t:p></t:list-item></t:list>
+      <t:list t:style-name="Plain"><t:list-item><t:p>아라비아 숫자</t:p></t:list-item></t:list>
+      <t:list t:style-name="None"><t:list-item><t:p>번호 없는 항목</t:p></t:list-item><t:list-item><t:p>다음 항목</t:p></t:list-item></t:list>`, `<o:automatic-styles>
+        <t:list-style s:name="Paren"><t:list-level-style-number t:level="1" s:num-prefix="(" s:num-suffix=")" s:num-format="1"/></t:list-style>
+        <t:list-style s:name="Roman"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="i"/></t:list-style>
+        <t:list-style s:name="Plain"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="1"/></t:list-style>
+        <t:list-style s:name="None"><t:list-level-style-number t:level="1" s:num-format=""/></t:list-style>
+      </o:automatic-styles>`), {
+      "styles.xml": `<o:document-styles ${ns}><o:styles><t:list-style s:name="Korean">
+        <t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="가, 나, 다, ..."/>
+        <t:list-level-style-number t:level="2" s:num-format="①, ②, ③, ..."/>
+      </t:list-style></o:styles></o:document-styles>`,
+    })
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.equal(parsed.markdown, [
+      "- 가. 첫째 항목", "  - ① 안쪽 하나", "  - ② 안쪽 둘", "- 나. 둘째 항목",
+      "- (1) 괄호 번호", "- iv. 로마 숫자", "1. 아라비아 숫자", "", "번호 없는 항목", "", "다음 항목",
+    ].join("\n"))
+    assert.equal(parsed.blocks.find(block => block.text === "아라비아 숫자")?.listType, "ordered")
+  })
+
   it("숨긴 글(text:display=none)은 글자·문단 스타일과 부모 스타일에서 내지 않고 경고한다", async () => {
     const file = await archive(document(`<t:p>보이는 글 <t:span t:style-name="T1">숨긴 글</t:span>끝</t:p>
       <t:p t:style-name="P2">숨긴 문단 <t:span t:style-name="T2">보이게 한 글</t:span></t:p>
