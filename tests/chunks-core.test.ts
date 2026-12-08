@@ -166,6 +166,31 @@ describe("blocksToChunks — granularity·표·옵션", () => {
     assert.deepEqual(chunks.find(c => c.text.includes("세부 항목"))!.breadcrumb, ["□ 추진 배경"])
     assert.deepEqual(chunks.find(c => c.text.includes("평문"))!.breadcrumb, ["□ 추진 배경", "○ 세부 항목"])
   })
+
+  it("자모 번호(ㄱ. ㉠ ㈀ (ㄱ)) 문단도 depth 0 항목 — 뒤 설명 문단이 그 항목 아래로", () => {
+    for (const marker of ["ㄱ.", "ㄴ)", "(ㄷ)", "㉠", "㉭", "㈀"]) {
+      const chunks = blocksToChunks([
+        { type: "heading", text: "1. 개요", level: 2 },
+        { type: "paragraph", text: `${marker} 첫째 항목` },
+        { type: "paragraph", text: "항목 설명" },
+      ])
+      assert.deepEqual(
+        chunks.find(c => c.text.includes("항목 설명"))!.breadcrumb,
+        ["1. 개요", `${marker} 첫째 항목`],
+        marker
+      )
+    }
+  })
+
+  it("자모로 시작하는 평문(부호 뒤 공백 없음)은 항목으로 보지 않는다", () => {
+    const chunks = blocksToChunks([
+      { type: "heading", text: "1. 개요", level: 2 },
+      { type: "paragraph", text: "ㄱ자 모양으로 꺾인다" },
+      { type: "paragraph", text: "다음 문단" },
+    ])
+    assert.equal(chunks.length, 2)
+    assert.deepEqual(chunks[1].breadcrumb, ["1. 개요"])
+  })
 })
 
 describe("blocksToChunks — 실파일 왕복 (markdownToHwpx → parse)", () => {
