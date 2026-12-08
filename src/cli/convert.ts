@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "fs"
 import { basename, resolve } from "path"
 import type { OptionValues } from "commander"
-import { detectFormat } from "../detect.js"
+import { detectFormat, detectOle2Format, detectZipFormat } from "../detect.js"
 import type { ParseOptions } from "../types.js"
 import { toArrayBuffer, sanitizeError, classifyError } from "../utils.js"
 import { detectImageMime } from "../hwp5/images.js"
@@ -52,7 +52,11 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       }
       const buffer = readFileSync(absPath)
       const arrayBuffer = toArrayBuffer(buffer)
-      const format = detectFormat(arrayBuffer)
+      // 진행 줄·실패 JSON 의 형식 — 동기 detectFormat 은 ZIP 을 모두 hwpx, OLE 를 모두 hwp 로 돌려주므로 내부 구조로 세분화
+      // (종전엔 DOCX·PPTX·XLSX 도 "(hwpx)", XLS 도 "(hwp)" 로 찍혔다)
+      let format = detectFormat(arrayBuffer)
+      if (format === "hwpx") { const zip = await detectZipFormat(arrayBuffer); if (zip !== "unknown") format = zip }
+      else if (format === "hwp") { const ole = detectOle2Format(arrayBuffer); if (ole !== "unknown") format = ole }
       detectedFormat = format
 
       if (!opts.silent) {
