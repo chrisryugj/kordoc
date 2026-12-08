@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /** kordoc CLI — 모두 파싱해버리겠다 (하위 명령은 cli/ 아래 명령군 모듈) */
 
-import { Command, Option } from "commander"
+import { Command, Help, Option } from "commander"
 import { VERSION, sanitizeError, routeConsoleToStderr } from "./utils.js"
 import { reexecInSandbox } from "./shared/sandbox.js"
-import { convertFiles } from "./cli/convert.js"
+import { convertFiles, ocrModes } from "./cli/convert.js"
 import { assertDistinctStems, convertParallel, registerBatchWorker } from "./cli/batch.js"
 import { registerDocCommands } from "./cli/commands-docs.js"
 import { registerConvertCommands } from "./cli/commands-convert.js"
@@ -14,6 +14,24 @@ import { registerRenderCommands } from "./cli/commands-render.js"
 import { registerSystemCommands } from "./cli/commands-system.js"
 import { registerServeCommand } from "./cli/commands-serve.js"
 import { registerWorkerCommands } from "./cli/commands-worker.js"
+
+const ocrOptions = [
+  new Option("--ocr-mode <mode>", "텍스트 OCR 모드 (내장 PP-OCRv5 korean): auto (기본, PDF 는 모델 캐시가 있을 때 자동 인식) | on (필요한 쪽·그림 인식, 첫 사용 시 모델 ~18MB 다운로드) | off (끄기) | force (PDF 전 쪽 재인식)")
+    .choices([...ocrModes.keys()]),
+  new Option("--formula-ocr", "PDF 수식 OCR 활성화 (MFD+MFR ONNX, 첫 사용 시 모델 ~155MB 자동 다운로드)"),
+  new Option("--ocr-lines", "내장 OCR 이 읽은 줄(래스터 px 상자·신뢰도)을 --format json 결과 ocrLines 로"),
+  new Option("--ocr-lines-all", "--ocr-lines 에 저신뢰로 버린 줄도 dropped 표시로 함께"),
+  new Option("--ocr-line-candidates <n>", "--ocr-lines 의 줄마다 인식 모델의 상위 읽기 후보 n 개(1~5)를 candidates 로"),
+  new Option("--ocr-chars [n]", "--ocr-lines 의 줄마다 글자별 신뢰도·상자를 chars 로 (n: 글자마다 대안 1~5 개를 함께)"),
+  new Option("--page-images <format>", "OCR 경로가 읽은 페이지를 --format json 결과 pageImages 로: png | webp (무손실, optional dependency sharp 필요)"),
+  new Option("--ocr-det <model>", "OCR 글줄 검출 모델: mobile (기본) | server (~88MB 첫 사용 시 다운로드) | medium (PP-OCRv6 ~62MB, 기울임·흐림·스캔 입력용) | 로컬 ONNX 경로 (--ocr-det-sha256 필수)"),
+  new Option("--ocr-det-sha256 <hex>", "--ocr-det 로컬 파일의 SHA-256 — 다르면 로드 거부"),
+  new Option("--ocr-det-long-side <px>", "OCR 글줄 검출 입력 긴 변 (32~4096, 기본 960) — 키우면 작은 글자를 더 잡고 느려진다"),
+  new Option("--ocr-rec <model>", "OCR 글자 인식 모델: handwriting (수기 서류용 한국어 손글씨 rec, ~15MB 첫 사용 시 다운로드) | auto (기본보다 너그러운 문턱으로 손글씨 쪽을 손글씨 rec 로 다시 읽음 — 기본도 뚜렷한 손글씨 쪽은 바꾼다) | printed (기본 rec 만) | 로컬 ONNX 경로 (--ocr-rec-sha256 필수)"),
+  new Option("--ocr-rec-sha256 <hex>", "--ocr-rec 파일의 SHA-256"),
+  new Option("--ocr-rec-dict <path>", "OCR 글자 인식 사전을 로컬 inference.yml 로 (--ocr-rec-dict-sha256 필수, 기본 내장 한국어 사전)"),
+  new Option("--ocr-rec-dict-sha256 <hex>", "--ocr-rec-dict 파일의 SHA-256"),
+]
 
 const program = new Command()
 
@@ -29,22 +47,6 @@ program
   .option("--format <type>", "출력 형식: markdown (기본), json, chunks (RAG용 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크)", "markdown")
   .option("--no-header-footer", "PDF 머리글/바닥글 자동 제거 끄기 (기본: 제거함)")
   .option("--no-tables", "PDF 표 감지 끄기 — 테두리 박스를 표로 오인해 읽기 순서가 뒤집히는 문서(2단 시험지 등)에서 자연 읽기순 텍스트만 뽑는다 (#64)")
-  .option("--formula-ocr", "PDF 수식 OCR 활성화 (MFD+MFR ONNX, 첫 사용 시 모델 ~155MB 자동 다운로드)")
-  .option("--ocr", "스캔/이미지 PDF 텍스트 OCR (내장 PP-OCRv5 korean, 첫 사용 시 모델 ~18MB 자동 다운로드 — OCR 필요 페이지만 인식)")
-  .option("--no-ocr", "텍스트 OCR 끄기 (자동 OCR 및 --ocr-force 비활성화)")
-  .option("--ocr-force", "전 페이지 강제 OCR (텍스트층이 있어도 무시하고 재인식)")
-  .option("--ocr-lines", "내장 OCR 이 읽은 줄(래스터 px 상자·신뢰도)을 --format json 결과 ocrLines 로")
-  .option("--ocr-lines-all", "--ocr-lines 에 저신뢰로 버린 줄도 dropped 표시로 함께")
-  .option("--ocr-line-candidates <n>", "--ocr-lines 의 줄마다 인식 모델의 상위 읽기 후보 n 개(1~5)를 candidates 로")
-  .option("--ocr-chars [n]", "--ocr-lines 의 줄마다 글자별 신뢰도·상자를 chars 로 (n: 글자마다 대안 1~5 개를 함께)")
-  .option("--page-images <format>", "OCR 경로가 읽은 페이지를 --format json 결과 pageImages 로: png | webp (무손실, optional dependency sharp 필요)")
-  .option("--ocr-det <model>", "OCR 글줄 검출 모델: mobile (기본) | server (~88MB 첫 사용 시 다운로드) | medium (PP-OCRv6 ~62MB, 기울임·흐림·스캔 입력용) | 로컬 ONNX 경로 (--ocr-det-sha256 필수)")
-  .option("--ocr-det-sha256 <hex>", "--ocr-det 로컬 파일의 SHA-256 — 다르면 로드 거부")
-  .option("--ocr-det-long-side <px>", "OCR 글줄 검출 입력 긴 변 (32~4096, 기본 960) — 키우면 작은 글자를 더 잡고 느려진다")
-  .option("--ocr-rec <model>", "OCR 글자 인식 모델: handwriting (수기 서류용 한국어 손글씨 rec, ~15MB 첫 사용 시 다운로드) | auto (기본보다 너그러운 문턱으로 손글씨 쪽을 손글씨 rec 로 다시 읽음 — 기본도 뚜렷한 손글씨 쪽은 바꾼다) | printed (기본 rec 만) | 로컬 ONNX 경로 (--ocr-rec-sha256 필수)")
-  .option("--ocr-rec-sha256 <hex>", "--ocr-rec 파일의 SHA-256")
-  .option("--ocr-rec-dict <path>", "OCR 글자 인식 사전을 로컬 inference.yml 로 (--ocr-rec-dict-sha256 필수, 기본 내장 한국어 사전)")
-  .option("--ocr-rec-dict-sha256 <hex>", "--ocr-rec-dict 파일의 SHA-256")
   .option("--dedupe-headers", "HWP5 레이아웃 표 페이지 반복 러닝 헤더 중복 제거 (기본 off — 붙임별 재번호 오삭제 주의)")
   .option("--keep-empty-cols", "표 오른쪽 끝 빈 열(서식 입력란) 보존 (#47, 기본 off: 후행 빈 열 트림)")
   .option("--keep-empty-paragraphs", "빈 문단 보존 — 본문은 빈 paragraph 블록, 표 셀은 빈 줄로 (#57, 기본 off: 빈 문단 제거)")
@@ -115,6 +117,8 @@ program
     }
   })
 
+for (const option of ocrOptions) program.addOption(option)
+
 registerDocCommands(program)
 registerConvertCommands(program)
 registerGenerateCommands(program)
@@ -124,6 +128,21 @@ registerSystemCommands(program)
 registerWorkerCommands(program)
 registerServeCommand(program)
 registerBatchWorker(program)
+
+// Commander 13's second option section can display the root OCR options.
+program.configureHelp({
+  formatHelp(command, helper) {
+    if (command !== program) return Help.prototype.formatHelp.call(helper, command, helper)
+    const visible = helper.visibleOptions(command)
+    const grouped = Object.assign(new Help(), helper, {
+      showGlobalOptions: true,
+      visibleOptions: () => visible.filter(option => !ocrOptions.includes(option)),
+      visibleGlobalOptions: () => visible.filter(option => ocrOptions.includes(option)),
+      styleTitle: (title: string) => helper.styleTitle(title === "Global Options:" ? "OCR options:" : title),
+    })
+    return Help.prototype.formatHelp.call(grouped, command, grouped)
+  },
+})
 
 // stdout 은 마크다운·JSON·생성 바이너리 채널 — pdfjs 등이 console 로 찍는 경고가 섞이지 않게 stderr 로
 // (parse-worker·MCP 와 같은 처리). setup 은 사람이 보는 설치 화면이라 그대로 둔다

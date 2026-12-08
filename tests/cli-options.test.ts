@@ -12,44 +12,102 @@ import { mkdtempSync, writeFileSync, existsSync, statSync, rmSync } from "node:f
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { textPdf } from "./fixtures/sdk-docs.js"
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const DUMMY = fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url))
 
-test("--no-ocr 는 이미지 자동 OCR 과 --ocr-force 를 끈다", () => {
-  const dir = mkdtempSync(join(tmpdir(), "kordoc-no-ocr-"))
+function runCli(args: string[], env = process.env) {
+  return spawnSync(process.execPath, ["--import", "tsx", CLI, ...args], {
+    encoding: "utf-8", timeout: 30000, env,
+  })
+}
+
+test("--ocr-mode off 는 이미지 입력의 자동 OCR 을 끈다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-ocr-mode-"))
   try {
     const image = join(dir, "input.png")
     writeFileSync(image, Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
       "base64",
     ))
-    const run = (...flags: string[]) => spawnSync(
-      process.execPath,
-      ["--import", "tsx", CLI, image, "--format", "json", "--silent", ...flags],
-      {
-        encoding: "utf-8", timeout: 30000,
-        env: { ...process.env, KORDOC_OFFLINE: "1", KORDOC_MODEL_CACHE: join(dir, "cache") },
-      },
-    )
-
-    const automatic = run()
+    const env = { ...process.env, KORDOC_OFFLINE: "1", KORDOC_MODEL_CACHE: join(dir, "cache") }
+    const args = [image, "--format", "json", "--silent"]
+    const automatic = runCli(args, env)
     assert.equal(automatic.status, 1, automatic.stderr)
     assert.match(automatic.stderr, /KORDOC_OFFLINE.*PP-OCR/)
 
-    for (const flags of [["--no-ocr"], ["--ocr", "--no-ocr", "--ocr-force"]]) {
-      const disabled = run(...flags)
-      assert.equal(disabled.status, 0, disabled.stderr)
-      assert.equal(JSON.parse(disabled.stdout).success, true)
-      assert.doesNotMatch(disabled.stdout + disabled.stderr, /OCR_FAILED|PP-OCR|KORDOC_OFFLINE/)
-    }
-
-    const reenabled = run("--no-ocr", "--ocr")
-    assert.equal(reenabled.status, 1, reenabled.stderr)
-    assert.match(reenabled.stderr, /KORDOC_OFFLINE.*PP-OCR/)
+    const disabled = runCli([...args, "--ocr-mode=off"], env)
+    assert.equal(disabled.status, 0, disabled.stderr)
+    assert.equal(JSON.parse(disabled.stdout).success, true)
+    assert.doesNotMatch(disabled.stdout + disabled.stderr, /OCR_FAILED|PP-OCR|KORDOC_OFFLINE/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("PDF 의 --ocr-mode auto, on, force 는 OCR 대상과 모델 사용을 구분한다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-pdf-ocr-mode-"))
+  try {
+    const sparse = join(dir, "sparse.pdf")
+    const native = join(dir, "native.pdf")
+    writeFileSync(sparse, textPdf([[300, 300]], "Scan"))
+    writeFileSync(native, textPdf([[300, 300]]))
+    const env = { ...process.env, KORDOC_OFFLINE: "1", KORDOC_MODEL_CACHE: join(dir, "cache") }
+    const run = (file: string, ...flags: string[]) => {
+      const result = runCli([file, "--format", "json", "--silent", ...flags], env)
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(JSON.parse(result.stdout).success, true)
+      return result.stdout
+    }
+
+    const automatic = run(sparse)
+    assert.match(automatic, /NEEDS_OCR/)
+    assert.doesNotMatch(automatic, /OCR_FAILED/)
+    assert.equal(run(sparse, "--ocr-mode", "auto"), automatic)
+    assert.match(run(sparse, "--ocr-mode", "on"), /OCR_FAILED/)
+
+    const normalText = run(native, "--ocr-mode", "on")
+    assert.match(normalText, /Native text layer line/)
+    assert.doesNotMatch(normalText, /OCR_FAILED/)
+    assert.match(run(native, "--ocr-mode", "force"), /OCR_FAILED/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("--ocr-mode 는 올바른 값이 필요하고 이전 OCR 모드 플래그는 거부한다", () => {
+  const invalid = runCli([DUMMY, "--ocr-mode=unknown"])
+  assert.equal(invalid.status, 1, invalid.stderr)
+  assert.match(invalid.stderr, /Allowed choices are auto, on, off, force/)
+  const missing = runCli([DUMMY, "--ocr-mode"])
+  assert.equal(missing.status, 1, missing.stderr)
+  assert.match(missing.stderr, /--ocr-mode <mode>.*argument missing/)
+  for (const flag of ["--ocr", "--no-ocr", "--ocr-force"]) {
+    const removed = runCli([DUMMY, flag])
+    assert.equal(removed.status, 1, removed.stderr)
+    assert.ok(removed.stderr.includes(`unknown option '${flag}'`), removed.stderr)
+  }
+})
+
+test("변환 도움말은 OCR 옵션을 한 곳에 표시한다", () => {
+  const rootHelp = runCli(["--help"])
+  assert.equal(rootHelp.status, 0, rootHelp.stderr)
+  const group = rootHelp.stdout.match(/^OCR options:\n([\s\S]*?)^Commands:/m)
+  assert.ok(group, rootHelp.stdout)
+  const optionNames = (help: string) => Array.from(help.matchAll(/^  (--[\w-]+)(?=\s|$)/gm), match => match[1])
+  const ocrOptionNames = (help: string) => optionNames(help).filter(name => /^--(?:ocr(?:-|$)|no-ocr$|formula-ocr$|page-images$)/.test(name))
+  assert.deepEqual(ocrOptionNames(rootHelp.stdout), ocrOptionNames(group[1]))
+  assert.deepEqual(ocrOptionNames(group[1]), [
+    "--ocr-mode", "--formula-ocr", "--ocr-lines", "--ocr-lines-all", "--ocr-line-candidates", "--ocr-chars",
+    "--page-images", "--ocr-det", "--ocr-det-sha256", "--ocr-det-long-side", "--ocr-rec", "--ocr-rec-sha256",
+    "--ocr-rec-dict", "--ocr-rec-dict-sha256",
+  ])
+
+  const serveHelp = runCli(["serve", "--help"])
+  assert.equal(serveHelp.status, 0, serveHelp.stderr)
+  assert.doesNotMatch(serveHelp.stdout, /^OCR options:/m)
+  assert.deepEqual(ocrOptionNames(serveHelp.stdout), ["--ocr-workers"])
 })
 
 test("plugin-1: fill 서브커맨드 뒤 -o 가 루트에 흡수되지 않고 파일을 쓴다", () => {

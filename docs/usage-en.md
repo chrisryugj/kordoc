@@ -85,7 +85,7 @@ if (result.success) {
 | Option | CLI | Description |
 | --- | --- | --- |
 | `pages` | `-p, --pages` | `"1-3"` · `"1,3,5-7"` · `[1, 5, 10]` — real pages for PDF and Hancom-saved files, section approximation without a typesetting cache. DOCX: the pages Word laid out (no filtering when the document has no page numbers) |
-| `ocr` | `--ocr` · `--ocr-force` · `--no-ocr` | default: scanned pages + text in large images (when the model is cached) · `true`: + small images and logos (~18MB model auto-download) · `"force"`: every page · `false`: off · function: external OCR · images embedded in HWP/HWPX are read only with `true`, `"force"` or a function (default: source text only; images in DOCX and other formats are not covered) |
+| `ocr` | `--ocr-mode <mode>` | default: scanned pages + text in large images (when the model is cached) · `true`: + small images and logos (~18MB model auto-download) · `"force"`: every page · `false`: off · function: external OCR · images embedded in HWP/HWPX are read only with `true`, `"force"` or a function (default: source text only; images in DOCX and other formats are not covered) |
 | `ocrLines` | `--ocr-lines` · `--ocr-lines-all` | built-in OCR lines (box, confidence) as `result.ocrLines` (PDF, images). `"all"` also lists lines dropped for low confidence with `dropped: true` — see [OCR lines and models](#ocr-lines-and-models) |
 | `ocrLineCandidates` | `--ocr-line-candidates <n>` | extends `ocrLines` — up to n (1–5) ranked readings from the recognizer per line as `candidates: [{ text, probability }]`. Used with `ocrLines` — see [OCR lines and models](#ocr-lines-and-models) |
 | `ocrChars` | `--ocr-chars [n]` | extends `ocrLines` — per-character confidence and box per line as `chars: [{ text, box, confidence }]`; with `n` (1–5), up to n alternatives per character as `alternatives`. Used with `ocrLines` — see [OCR lines and models](#ocr-lines-and-models) |
@@ -368,7 +368,14 @@ To keep the original line positions in HWP 5.x, pass `--keep-lineseg` — the ne
 
 [Parallel batch benchmarks and limits](parallel-batch.md)
 
-`--no-ocr` skips text OCR, including automatic OCR. If you pass both `--ocr` and `--no-ocr`, the last of those two flags wins. When `--no-ocr` wins, it also overrides `--ocr-force`. For PDFs, `--formula-ocr` can still recognize formulas. For standalone images, formula recognition runs as part of image OCR.
+Use `--ocr-mode <mode>` to control text OCR. The mode works with a space or an equals sign, as in `--ocr-mode off` or `--ocr-mode=off`.
+
+- `auto` is the default. For PDFs, kordoc uses cached OCR models to read scanned pages and text in large images. Standalone images use OCR automatically.
+- `on` enables OCR for pages and images that need it, including smaller images and logos. kordoc downloads missing models on first use.
+- `off` skips text OCR, including automatic OCR.
+- `force` runs OCR on every PDF page, including pages with a text layer.
+
+For PDFs, `--formula-ocr` controls formula recognition independently. Standalone images recognize formulas as part of image OCR.
 
 `--jobs N` runs whole-file conversions in parallel using N reusable processes (default: 1). With `--jobs > 1`, multiple inputs require `-d` and distinct filename stems, including across extensions. Per-file failures do not stop other files, and any failure sets a nonzero exit status. Completion messages and failure JSON arrive in completion order. More workers use more memory; tiny files may be slower, and OCR already uses native CPU threads. This does not parallelize pages within one document or change the JavaScript/MCP APIs.
 
@@ -381,8 +388,9 @@ npx kordoc *.pdf --jobs 4 -d ./converted/           # parallel batch (4 reusable
 npx kordoc review.hwpx --format json                # JSON (blocks + pages + metadata)
 npx kordoc review.pdf --format chunks               # RAG structure chunks (breadcrumbs + standalone tables)
 npx kordoc report.hwpx --pages 1-3                  # page range
-npx kordoc scan.pdf --ocr                           # built-in OCR (--ocr-force for every page)
-npx kordoc report.pdf --no-ocr                      # skip text OCR
+npx kordoc scan.pdf --ocr-mode on                   # built-in OCR for pages and images that need it
+npx kordoc scan.pdf --ocr-mode force                # OCR on every page
+npx kordoc report.pdf --ocr-mode off                # skip text OCR
 npx kordoc locked.hwpx --password 'secret'          # password-protected HWPX/HWP3/HWP5
 npx kordoc exam.pdf --no-tables                     # turn off PDF table detection
 npx kordoc doc.pdf --format json --no-images        # no images (also --plain, --html-tables)
@@ -482,7 +490,7 @@ Conversion failures emit the JSON below to stdout in every `--format` and exit 1
 | `DRM_PROTECTED` | Hancom document security (DRM) — cannot be opened |
 | `UNSUPPORTED_FORMAT` | unsupported format |
 | `CORRUPTED` | signature mismatch or unrecoverable damage |
-| `IMAGE_BASED_PDF` | scanned PDF without a text layer (needs `--ocr`) |
+| `IMAGE_BASED_PDF` | scanned PDF without a text layer (needs `--ocr-mode on`) |
 | `ZIP_BOMB` / `DECOMPRESSION_BOMB` | decompression-bomb guard triggered |
 | `NO_SECTIONS` | no body sections |
 | `OUTPUT_TOO_LARGE` | output serialization exceeds the runtime string limit |

@@ -60,7 +60,7 @@ Ayrıştırma, karşılaştırma, üretim, inceleme, görselleştirme ve daha fa
 npx kordoc document.hwpx -o document.md
 npx kordoc *.pdf --jobs 4 -d ./output
 npx kordoc document.pdf --format json --pages 1-3
-npx kordoc scan.pdf --ocr -o scan.md
+npx kordoc scan.pdf --ocr-mode on -o scan.md
 npx kordoc generate report.md --preset report -o report.hwpx
 npx kordoc to-hwpx document.hwp -o document.hwpx
 npx kordoc to-hwpx ./old-docs   # tüm klasör (alt klasörler dahil): her dosyanın yanına .hwpx yazar, mevcut olanları atlar
@@ -157,7 +157,7 @@ Evet. `KORDOC_OFFLINE=1` tüm dış ağ trafiğini engeller ve OCR, API anahtar�
 `--format chunks`, başlık yollarıyla (breadcrumbs) yapı parçaları ve bağımsız tablo parçaları üretir. HTML içermeyen tablolar için `--table-format gfm` (API: `tableFormat: "gfm"`) kullanın. Python veya Java'dan [Python SDK](sdk/python/README.md) ya da [Java SDK](sdk/java/README.md) kullanabilirsiniz.
 
 **OCR satır kutularını alabilir veya başka bir model kullanabilir miyim?**
-`--ocr --ocr-lines --format json` satır kutularını ve güven puanlarını dışa aktarır (ayrıca `--ocr-line-candidates 3` ile satır başına olasılıklı sıralı okumalar ve `--ocr-chars 3` ile karakter başına güven puanı, kutu ve alternatifler); `--ocr-det` ve `--ocr-det-long-side` algılayıcıyı ve çözünürlüğü, `--ocr-rec handwriting|auto` ise el yazısı tanıyıcıyı seçer. `--page-images png` ayrıca OCR yolunun okuduğu sayfayı görsel olarak döndürür. [OCR satırları ve modelleri](docs/usage-en.md#ocr-lines-and-models)
+`--ocr-mode on --ocr-lines --format json` satır kutularını ve güven puanlarını dışa aktarır (ayrıca `--ocr-line-candidates 3` ile satır başına olasılıklı sıralı okumalar ve `--ocr-chars 3` ile karakter başına güven puanı, kutu ve alternatifler); `--ocr-det` ve `--ocr-det-long-side` algılayıcıyı ve çözünürlüğü, `--ocr-rec handwriting|auto` ise el yazısı tanıyıcıyı seçer. `--page-images png` ayrıca OCR yolunun okuduğu sayfayı görsel olarak döndürür. [OCR satırları ve modelleri](docs/usage-en.md#ocr-lines-and-models)
 
 ## Dokümantasyon ve güvenlik
 
