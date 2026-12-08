@@ -50,6 +50,8 @@ async function createPptx(slides: SlideSpec[], opts?: {
   fileNumbers?: number[]
   core?: string
   files?: Record<string, string | Uint8Array>
+  /** presentation.xml 의 sldIdLst 뒤에 넣을 XML (구역 p:extLst 등) */
+  presExtra?: string
 }): Promise<ArrayBuffer> {
   const zip = new JSZip()
   zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -60,7 +62,7 @@ async function createPptx(slides: SlideSpec[], opts?: {
 </Types>`)
   const nums = opts?.fileNumbers ?? slides.map((_, i) => i + 1)
   const ids = slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 10}"/>`).join("")
-  zip.file("ppt/presentation.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation ${NS}><p:sldIdLst>${ids}</p:sldIdLst></p:presentation>`)
+  zip.file("ppt/presentation.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation ${NS}><p:sldIdLst>${ids}</p:sldIdLst>${opts?.presExtra ?? ""}</p:presentation>`)
   zip.file("ppt/_rels/presentation.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 ${slides.map((_, i) => `<Relationship Id="rId${i + 10}" Type="${REL}/slide" Target="slides/slide${nums[i]}.xml"/>`).join("\n")}
@@ -385,5 +387,70 @@ describe("PPTX 수식(a14:m → OMML)", () => {
       + `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>1</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
     const result = await parsePptx(await createPptx([{ xml: slide(`<mc:AlternateContent ${MC}><mc:Choice Requires="a14">${tbl}</mc:Choice></mc:AlternateContent>`) }]))
     assert.ok(result.markdown.includes("$J=−D\\frac{dC}{dx}$"), result.markdown)
+  })
+})
+
+/** 구역 목록(p14:sectionLst) — 슬라이드 id 는 createPptx 가 매기는 256 + 발표 순서 */
+function sections(list: Array<{ name: string; ids: number[] }>): string {
+  const body = list.map((s, i) => `<p14:section name="${s.name}" id="{00000000-0000-0000-0000-00000000000${i}}"><p14:sldIdLst>`
+    + s.ids.map(id => `<p14:sldId id="${id}"/>`).join("") + `</p14:sldIdLst></p14:section>`).join("")
+  return `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">`
+    + `<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${body}</p14:sectionLst></p:ext></p:extLst>`
+}
+
+describe("PPTX 구역(섹션)", () => {
+  const three = [
+    { xml: slide(sp("ctrTitle", para("세포생물학"))) },
+    { xml: slide(sp("title", para("1강 세포막"))) },
+    { xml: slide(sp("title", para("2강 세포골격"))) },
+  ]
+  /** 슬라이드 사이는 빈 줄이 둘이라 줄바꿈을 하나로 모아 비교한다 */
+  const lines = (md: string) => md.replace(/\n+/g, "\n")
+
+  it("구역 이름을 그 구역 첫 슬라이드 앞에 1단 제목으로 낸다", async () => {
+    const buffer = await createPptx(three, { presExtra: sections([{ name: "표지", ids: [256] }, { name: "1부 세포", ids: [257, 258] }]) })
+    const result = await parsePptx(buffer)
+    assert.ok(lines(result.markdown).includes("# 표지\n# 세포생물학\n# 1부 세포\n## 1강 세포막\n## 2강 세포골격"), result.markdown)
+    assert.deepEqual(result.outline, [
+      { level: 1, text: "표지", pageNumber: 1 },
+      { level: 1, text: "세포생물학", pageNumber: 1 },
+      { level: 1, text: "1부 세포", pageNumber: 2 },
+      { level: 2, text: "1강 세포막", pageNumber: 2 },
+      { level: 2, text: "2강 세포골격", pageNumber: 3 },
+    ])
+  })
+
+  it("구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다", async () => {
+    const extra = sections([{ name: "1부 세포", ids: [256, 257] }, { name: "2부 조직", ids: [258, 259] }])
+    const four = [...three.slice(0, 2), { xml: slide(sp("title", para("숨긴 장")), ` show="0"`) }, { xml: slide(sp("title", para("3강 상피"))) }]
+    const result = await parsePptx(await createPptx(four, { presExtra: extra }), { pages: "2-4" })
+    assert.ok(lines(result.markdown).includes("# 1부 세포\n## 1강 세포막\n# 2부 조직\n## 3강 상피"), result.markdown)
+    assert.ok(!result.markdown.includes("세포생물학"))
+  })
+
+  it("슬라이드 없는 구역·이름 없는 구역·없는 슬라이드 id 는 건너뛰고, 구역 이름의 $ 는 글자로 둔다", async () => {
+    const extra = sections([
+      { name: "빈 구역", ids: [] },
+      { name: "", ids: [256] },
+      { name: "예산 $10", ids: [999, 257] },
+      { name: "2부", ids: [258] },
+    ])
+    const result = await parsePptx(await createPptx(three, { presExtra: extra }))
+    assert.ok(!result.markdown.includes("빈 구역"))
+    assert.ok(lines(result.markdown).startsWith("# 세포생물학\n# 예산 \\$10\n## 1강 세포막\n# 2부\n## 2강 세포골격"), result.markdown)
+  })
+
+  it("슬라이드가 든 구역이 하나뿐이면 구역이 없는 파일과 같다 — 구역을 처음 더할 때 붙는 기본 구역 하나는 슬라이드를 나누지 않는다", async () => {
+    const plain = (await parsePptx(await createPptx(three))).markdown
+    const one = sections([{ name: "기본 구역", ids: [256, 257, 258] }])
+    assert.equal((await parsePptx(await createPptx(three, { presExtra: one }))).markdown, plain)
+    // 빈 구역·없는 슬라이드만 적힌 구역은 세지 않는다
+    const withEmpty = sections([{ name: "기본 구역", ids: [256, 257, 258] }, { name: "빈 구역", ids: [] }, { name: "유령", ids: [999] }])
+    assert.equal((await parsePptx(await createPptx(three, { presExtra: withEmpty }))).markdown, plain)
+  })
+
+  it("구역이 없으면 종전과 같다", async () => {
+    const result = await parsePptx(await createPptx(three))
+    assert.ok(lines(result.markdown).startsWith("# 세포생물학\n## 1강 세포막"), result.markdown)
   })
 })
