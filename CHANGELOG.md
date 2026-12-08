@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.57] - 2026-12-08
+
+### Fixed
+
+- DOCX: `w:b`·`w:i` 의 `w:val` 이 `0`·`false`·`off` 인 실행을 굵게·기울임으로 읽지 않는다(#300). 굵은 스타일 안에서 일부 글만 보통 굵기로 되돌린 글이 `style.bold` 로 잡히던 것
+- DOCX: 하이퍼링크·단순 필드(`w:fldSimple`) 안의 옮기기 전 자리(`w:moveFrom`)와 윗주 글(`w:rt`)을 링크 글에 섞지 않는다(#301)
+- CLI: 진행 줄과 실패 JSON 의 형식을 DOCX·PPTX·XLSX·ODT·XLS 로 적는다(#303). 종전엔 ZIP 문서가 모두 `(hwpx)`, XLS 가 `(hwp)` 로 찍혔다
+
 ## [4.25.56] - 2026-12-08
 
 ### Added

@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.56](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.56)** · 2026-12-08
+En son sürüm: **[4.25.57](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.57)** · 2026-12-08
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.57 | DOCX artık `w:val="0"` ile kapatılmış kalın ve italiği açık saymıyor (#300); köprü ve basit alan metnine taşınmadan önceki yer ve ruby metni karışmıyor (#301). CLI ilerleme satırı DOCX ve PPTX'i `(hwpx)` yerine gerçek biçimiyle yazıyor (#303) | 88 DOCX derlem dosyası: 2 değişti (kapatılmış 8 blokta `style.bold` kalktı, markdown değişikliği 0) |
 | 4.25.56 | Dönüştürme CLI'sine `--no-ocr` eklendi: modeller önbellekte olsa bile otomatik OCR'ı ve `--ocr-force`'u kapatıp yalnızca metin katmanını okur (#299) | OCR'ı kapatan CLI seçeneği yoktu → **`--no-ocr`** · bayrak verilmezse davranış aynı |
 | 4.25.55 | PPTX denklemleri (OMML) LaTeX olarak okunuyor: satır içi `$…$`, ayrı satır `$$…$$` (#297). Konuşmacı notları tek alıntı bloğu içinde paragraflarını ve madde/numaralı listelerini koruyor (#298) | Kaybolan PPTX denklemleri → **LaTeX** · 27 PPTX derlem dosyasından 4'ü değişti (hepsi konuşmacı notu paragraf ayrımı) |
 | 4.25.54 | ODT düzeltmesi: span sınırlarında bölünen etiket biçimli metin olduğu gibi korunuyor; belge karşılaştırma ve sayı denetimi ODT alt liste metnini okuyor (#296) | 4.353 derlem dosyası ve 65 karşılaştırma çifti: değişiklik 0 |
 | 4.25.53 | ODT (OpenDocument Text) belgelerini okuyor (#296). PDF görsel çıkarma sınırı `maxImages`/`maxImageBytes` ile yükseltilebiliyor ve sınır uyarısı atlanan sayfa aralığını yazıyor (#294). Çevrimdışı paket yeniden oluşturulabiliyor (#292) ve çevrimdışı dağıtım kılavuzunun İngilizce sürümü eklendi (#293) | Yeni biçim: ODT · 200 sabit görsel sınırı → **ayarlanabilir** · 4.353 derlem dosyası: çıktı değişikliği 0 |
-| 4.25.52 | XLSX/XLS'de geçen süre biçimli (`[h]:mm:ss`) hücreler artık tarih değil süre olarak çıkıyor (#288). DOCX konum sekmelerini boşluğa çeviriyor (#289), gizli metni uyarıyla atıyor (#290) ve dipnot/sonnotları gövde metni gibi okuyarak paragraf, sekme, tire ve ruby biçimini koruyor (#291) | Toplam çalışma süresi 1.5 → **36:00:00** (önceden 1900-01-01T12:00:00) · 4.353 derlem dosyasından 1 DOCX değişti (dipnotta çift boşluk, kötüleşen 0) |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 
