@@ -85,7 +85,7 @@ if (result.success) {
 | 옵션 | CLI | 설명 |
 | --- | --- | --- |
 | `pages` | `-p, --pages` | `"1-3"`·`"1,3,5-7"`·`[1, 5, 10]` — PDF·한컴 저장본은 실제 쪽, 조판 캐시 없으면 섹션 근사. DOCX 는 Word 조판 쪽(쪽을 매기지 않은 문서는 거르지 않음) |
-| `ocr` | `--ocr` · `--ocr-force` | 기본: 스캔 쪽 + 큰 그림 속 글(모델 캐시 있을 때) · `true`: + 작은 그림·로고까지(모델 ~18MB 자동 다운로드) · `"force"`: 전 쪽 · `false`: 끔 · 함수: 외부 OCR · HWP·HWPX 삽입 그림은 `true`·`"force"`·함수일 때만 읽음(기본은 원문 글만, DOCX 등 다른 형식 그림은 대상 아님) |
+| `ocr` | `--ocr` · `--ocr-force` · `--no-ocr` | 기본: 스캔 쪽 + 큰 그림 속 글(모델 캐시 있을 때) · `true`: + 작은 그림·로고까지(모델 ~18MB 자동 다운로드) · `"force"`: 전 쪽 · `false`: 끔 · 함수: 외부 OCR · HWP·HWPX 삽입 그림은 `true`·`"force"`·함수일 때만 읽음(기본은 원문 글만, DOCX 등 다른 형식 그림은 대상 아님) |
 | `ocrLines` | `--ocr-lines` · `--ocr-lines-all` | 내장 OCR 이 읽은 줄(상자·신뢰도)을 결과 `ocrLines` 로(PDF·이미지). `"all"` 은 저신뢰로 버린 줄도 `dropped: true` 로 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
 | `ocrLineCandidates` | `--ocr-line-candidates <n>` | `ocrLines` 의 연장 — 줄마다 인식 모델의 상위 읽기 후보 n 개(1~5)를 `candidates: [{ text, probability }]` 로. `ocrLines` 와 함께 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
 | `ocrChars` | `--ocr-chars [n]` | `ocrLines` 의 연장 — 줄마다 글자별 신뢰도·상자를 `chars: [{ text, box, confidence }]` 로. `n`(1~5)을 주면 글자마다 대안 n 개를 `alternatives` 로 함께. `ocrLines` 와 함께 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
@@ -370,6 +370,8 @@ HWP 5.x 에서 원본 줄 위치를 남기려면 `--keep-lineseg` 를 주세요 
 
 [병렬 변환 성능 측정과 제한 사항](parallel-batch.md)
 
+`--no-ocr`은 자동 OCR을 포함해 텍스트 OCR을 끕니다. `--ocr`과 `--no-ocr`을 함께 쓰면 둘 중 마지막 옵션이 적용됩니다. `--no-ocr`이 적용되면 `--ocr-force`보다 우선합니다. PDF의 수식은 `--formula-ocr`로 별도로 인식할 수 있습니다. 이미지 파일의 수식 인식은 이미지 OCR 과정에서 실행됩니다.
+
 `--jobs N`은 상주 프로세스 N개로 파일 단위 병렬 변환을 실행합니다(기본 1). `--jobs > 1`의 다중 입력은 `-d`가 필요하며, 확장자를 제외한 파일 이름이 서로 달라야 합니다. 일부 파일이 실패해도 나머지는 계속 처리하고 종료 코드는 실패로 설정합니다. 완료 로그와 실패 JSON은 완료 순서로 나옵니다. 프로세스 수만큼 메모리 사용이 늘고, 작은 파일은 오히려 느릴 수 있습니다. OCR은 자체 네이티브 스레드도 사용합니다. 단일 문서의 페이지 병렬화나 JavaScript/MCP API 변경은 포함하지 않습니다.
 
 ```bash
@@ -382,6 +384,7 @@ npx kordoc 검토서.hwpx --format json                # JSON (blocks + pages + 
 npx kordoc 검토서.pdf --format chunks               # RAG 구조 청크 JSON (breadcrumb + 표 독립 청크)
 npx kordoc 보고서.hwpx --pages 1-3                   # 쪽 범위
 npx kordoc 스캔본.pdf --ocr                          # 내장 OCR (--ocr-force 로 전 쪽)
+npx kordoc 보고서.pdf --no-ocr                       # 텍스트 OCR 끄기
 npx kordoc 잠긴문서.hwpx --password '암호'            # 열기 암호 HWPX/HWP3/HWP5
 npx kordoc 시험지.pdf --no-tables                    # PDF 표 감지 끄기
 npx kordoc 문서.pdf --format json --no-images         # 이미지 없이 (--plain·--html-tables 도 있음)

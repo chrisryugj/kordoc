@@ -64,8 +64,9 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       if (opts.headerFooter === false) parseOptions.removeHeaderFooter = false
       if (opts.tables === false) parseOptions.tables = false
       if (opts.formulaOcr) parseOptions.formulaOcr = true
-      if (opts.ocrForce) parseOptions.ocr = "force"
-      else if (opts.ocr) parseOptions.ocr = true
+      if (opts.ocr === false) parseOptions.ocr = false
+      else if (opts.ocrForce) parseOptions.ocr = "force"
+      else if (opts.ocr === true) parseOptions.ocr = true
       Object.assign(parseOptions, cliOcrEngineOptions(opts))
       if (opts.dedupeHeaders) parseOptions.dedupeRunningHeaders = true
       if (opts.keepEmptyCols) parseOptions.keepTrailingEmptyCols = true

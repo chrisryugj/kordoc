@@ -16,6 +16,42 @@ import { fileURLToPath } from "node:url"
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const DUMMY = fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url))
 
+test("--no-ocr 는 이미지 자동 OCR 과 --ocr-force 를 끈다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-no-ocr-"))
+  try {
+    const image = join(dir, "input.png")
+    writeFileSync(image, Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ))
+    const run = (...flags: string[]) => spawnSync(
+      process.execPath,
+      ["--import", "tsx", CLI, image, "--format", "json", "--silent", ...flags],
+      {
+        encoding: "utf-8", timeout: 30000,
+        env: { ...process.env, KORDOC_OFFLINE: "1", KORDOC_MODEL_CACHE: join(dir, "cache") },
+      },
+    )
+
+    const automatic = run()
+    assert.equal(automatic.status, 1, automatic.stderr)
+    assert.match(automatic.stderr, /KORDOC_OFFLINE.*PP-OCR/)
+
+    for (const flags of [["--no-ocr"], ["--ocr", "--no-ocr", "--ocr-force"]]) {
+      const disabled = run(...flags)
+      assert.equal(disabled.status, 0, disabled.stderr)
+      assert.equal(JSON.parse(disabled.stdout).success, true)
+      assert.doesNotMatch(disabled.stdout + disabled.stderr, /OCR_FAILED|PP-OCR|KORDOC_OFFLINE/)
+    }
+
+    const reenabled = run("--no-ocr", "--ocr")
+    assert.equal(reenabled.status, 1, reenabled.stderr)
+    assert.match(reenabled.stderr, /KORDOC_OFFLINE.*PP-OCR/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("plugin-1: fill 서브커맨드 뒤 -o 가 루트에 흡수되지 않고 파일을 쓴다", () => {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-fill-"))
   try {
