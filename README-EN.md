@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.58](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.58)** · 2026-12-09
+Latest release: **[4.25.59](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.59)** · 2026-12-09
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.59 | ODT drops hidden sections (#308) and writes list numbers as the document shows them, such as `가.`, `①` and `(1)` (#309). Chunking treats paragraphs starting with jamo numbers such as `ㄱ.` and `㉠` as list items in the breadcrumb (#310) | ODT numbered lists `1.` → **`가.`, `①`** · 4,165 HWP/HWPX corpus files: 244 jamo-numbered lines in 43 files now count as items (0 markdown changes) |
 | 4.25.58 | PPTX section names become headings before each section's first slide (when there are two or more sections, #302), and image descriptions come out on the line after the image with the `imageAlt` option (off by default; paths, file names and auto-generated text are dropped, #305). ODT drops hidden text with a warning (#304) | 27 PPTX corpus files: 0 default output changes · with `imageAlt`, 206 descriptions on 2,042 images |
 | 4.25.57 | DOCX no longer reads bold or italic switched off with `w:val="0"` as on (#300), and keeps moved-from and ruby text out of hyperlink and simple-field text (#301). The CLI progress line names DOCX and PPTX by their real format instead of `(hwpx)` (#303) | 88 DOCX corpus files: 2 changed (`style.bold` dropped from 8 switched-off blocks, 0 markdown changes) |
 | 4.25.56 | The conversion CLI gains `--no-ocr`: it turns off automatic OCR and `--ocr-force` even when models are cached, reading only the text layer (#299) | No CLI switch to turn OCR off → **`--no-ocr`** · unchanged when the flag is not given |
 | 4.25.55 | PPTX equations (OMML) are read as LaTeX, inline `$…$` and display `$$…$$` (#297). Speaker notes keep their paragraphs and bulleted or numbered lists inside one quote block (#298) | Dropped PPTX equations → **LaTeX** · 27 PPTX corpus files: 4 changed (all speaker-note paragraph breaks) |
-| 4.25.54 | ODT follow-up: tag-like literal text split across spans is kept as written, and document compare and number lint read ODT sub-list text (#296) | 4,353 corpus files and 65 compare pairs: 0 changes |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
