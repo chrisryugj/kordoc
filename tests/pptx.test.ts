@@ -479,7 +479,7 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
     assert.ok(noBytes.markdown.includes("![image](image_001.png)\n*그림: 인지질 이중층 그림*"), noBytes.markdown)
   })
 
-  it("자동 생성 설명·경로·그림 파일 이름·숫자만 있는 설명은 켜도 내지 않는다", async () => {
+  it("자동 생성 설명·경로·그림 파일 이름·프로그램이 매긴 개체 이름·사본 이름·홑자모·숫자만 있는 설명은 켜도 내지 않는다", async () => {
     const result = await parsePptx(await deck(
       "실내, 사람이(가) 표시된 사진&#10;&#10;자동 생성된 설명",
       "A picture containing text&#10;&#10;Description automatically generated",
@@ -491,9 +491,22 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
       "101",
       "   ",
       null,
+      "EMB00001e6801ec",
+      "DRW00000874bab0",
+      "그림1",
+      "Picture 2",
+      "Untitled-4",
+      "2총력 copy",
+      "Untitled-2 copy2",
+      "ㅁㄴ",
     ), { imageAlt: true })
-    assert.deepEqual(altsOf(result.blocks), Array(10).fill(undefined))
+    assert.deepEqual(altsOf(result.blocks), Array(18).fill(undefined))
     assert.ok(!result.markdown.includes("*그림:"), result.markdown)
+  })
+
+  it("사람이 쓴 짧은 설명은 기본 이름·사본 이름과 비슷해도 낸다", async () => {
+    const result = await parsePptx(await deck("그림 그리는 학생", "Copyright 2024", "광진구청 전경"), { imageAlt: true })
+    assert.deepEqual(altsOf(result.blocks), ["그림 그리는 학생", "Copyright 2024", "광진구청 전경"])
   })
 
   it("설명 안 마크다운 표지·$ 는 글자로 둔다", async () => {

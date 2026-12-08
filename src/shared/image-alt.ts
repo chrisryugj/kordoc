@@ -1,6 +1,6 @@
 /**
  * 그림 설명(대체 텍스트) 거르기 — `imageAlt` 옵션. 문서의 설명 칸은 사람이 쓴 설명보다
- * 원본 파일 경로·파일 이름·뜻 없는 숫자가 훨씬 많다(PPTX 말뭉치 실측). 경로는 만든 사람의
+ * 원본 파일 경로·파일 이름·프로그램이 매긴 개체 이름·뜻 없는 숫자가 훨씬 많다(PPTX 말뭉치 실측). 경로는 만든 사람의
  * 컴퓨터 사용자 이름과 폴더 구조를 드러내므로 내지 않는다. 형식(PPTX·DOCX 등)에 매이지 않는다.
  */
 
@@ -10,12 +10,19 @@ const AUTO_GENERATED_RE = /(?:자동 생성된 설명|Description automatically 
 const PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
 /** 그림 파일 이름 — 그림 확장자로 끝남 */
 const IMAGE_FILE_RE = /\.(?:png|jpe?g|jfif|gif|bmp|dib|emf|wmf|tiff?|svg|webp|heic|ico)$/i
+/** 프로그램이 매긴 개체 이름 — 한컴 변환 그림 id(EMB·DRW + 16진수), 기본 이름(그림1·Picture 2·Untitled-4) */
+const GENERATED_NAME_RE = /^(?:(?:EMB|DRW)[0-9A-F]{4,}|(?:그림|사진|이미지|Picture|Image|Untitled)[ _-]*\d*)$/i
+/** 그래픽 도구 사본 이름 끝(레이어 복제 "… copy", "… copy2") */
+const TOOL_COPY_RE = /\scopy\s*\d*$/i
+/** 홑자모만(ㅁㄴ·ㄷㄱ) — 완성되지 않은 한글은 설명이 아니다 */
+const JAMO_ONLY_RE = /^[\u3131-\u318E\s]+$/
 
 /** 원문 설명 → 낼 설명(공백을 하나로 줄인 글). 사람이 쓴 설명이 아니면 null */
 export function cleanImageAlt(raw: string | null | undefined): string | null {
   const text = (raw ?? "").replace(/\s+/g, " ").trim()
   if (!text) return null
   if (AUTO_GENERATED_RE.test(text) || PATH_RE.test(text) || IMAGE_FILE_RE.test(text)) return null
+  if (GENERATED_NAME_RE.test(text) || TOOL_COPY_RE.test(text) || JAMO_ONLY_RE.test(text)) return null
   if (/^\d+$/.test(text.replace(/\s/g, ""))) return null
   return text
 }
