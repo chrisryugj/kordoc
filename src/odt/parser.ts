@@ -444,7 +444,10 @@ class OdtReader {
             for (const item of this.readList(el, depth + 1, copies, listName, listLevel)) blocks.push(item)
             break
           default:
-            if (BLOCK_WRAPPERS.has(el.localName)) {
+            // 숨긴 구역(text:display="none")은 숨긴 글과 같이 내지 않는다. condition 은 계산하지 않고 보인 것으로 둔다.
+            if (el.localName === "section" && el.getAttributeNS(TEXT, "display") === "none") {
+              if (el.textContent?.trim()) this.hiddenTextSkipped = true
+            } else if (BLOCK_WRAPPERS.has(el.localName)) {
               for (const block of this.blocks(el, depth + 1, copies, listName, listLevel)) blocks.push(block)
             }
         }

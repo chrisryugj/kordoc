@@ -294,6 +294,31 @@ describe("ODT", () => {
     assert.equal(visible.warnings, undefined)
   })
 
+  it("숨긴 구역(text:section text:display=none)은 표 칸·목록 항목 안에서도 내지 않고 경고한다", async () => {
+    const file = await archive(document(`<t:p>앞 문단</t:p>
+      <t:section t:name="숨김1" t:display="none"><t:h t:outline-level="1">숨긴 제목</t:h><t:p>숨긴 문단</t:p>
+        <g:table><g:table-row><g:table-cell><t:p>숨긴 칸</t:p></g:table-cell></g:table-row></g:table>
+      </t:section>
+      <t:section t:name="보임" t:display="true"><t:p>보이는 구역</t:p></t:section>
+      <t:section t:name="조건" t:display="condition" t:condition="ooow:1==2"><t:p>조건 구역</t:p></t:section>
+      <g:table><g:table-row><g:table-cell><t:p>칸</t:p><t:section t:name="숨김2" t:display="none"><t:p>칸 안 숨긴 글</t:p></t:section></g:table-cell></g:table-row></g:table>
+      <t:list><t:list-item><t:p>항목</t:p><t:section t:name="숨김3" t:display="none"><t:p>항목 안 숨긴 글</t:p></t:section></t:list-item></t:list>
+      <t:p>뒤 문단</t:p>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    assert.doesNotMatch(parsed.markdown, /숨긴/)
+    assert.match(parsed.markdown, /^앞 문단\n\n보이는 구역\n\n조건 구역\n\n/)
+    assert.match(parsed.markdown, /칸/)
+    assert.match(parsed.markdown, /- 항목\n\n뒤 문단$/)
+    assert.equal(parsed.outline, undefined)
+    assert.ok(parsed.warnings?.some(warning => warning.code === "HIDDEN_TEXT_FILTERED"))
+
+    const empty = await parse(await archive(document(`<t:p>본문</t:p><t:section t:name="빈" t:display="none"><t:p/></t:section>`)))
+    if (!empty.success) assert.fail(empty.error)
+    assert.equal(empty.markdown, "본문")
+    assert.equal(empty.warnings, undefined)
+  })
+
   it("지원하지 않는 그림은 본문 파싱을 계속하고 경고를 반환한다", async () => {
     const file = await archive(document(`<t:p>그림 앞
       <d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">
