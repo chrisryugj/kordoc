@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.55](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.55)** · 2026-12-08
+Latest release: **[4.25.56](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.56)** · 2026-12-08
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.56 | The conversion CLI gains `--no-ocr`: it turns off automatic OCR and `--ocr-force` even when models are cached, reading only the text layer (#299) | No CLI switch to turn OCR off → **`--no-ocr`** · unchanged when the flag is not given |
 | 4.25.55 | PPTX equations (OMML) are read as LaTeX, inline `$…$` and display `$$…$$` (#297). Speaker notes keep their paragraphs and bulleted or numbered lists inside one quote block (#298) | Dropped PPTX equations → **LaTeX** · 27 PPTX corpus files: 4 changed (all speaker-note paragraph breaks) |
 | 4.25.54 | ODT follow-up: tag-like literal text split across spans is kept as written, and document compare and number lint read ODT sub-list text (#296) | 4,353 corpus files and 65 compare pairs: 0 changes |
 | 4.25.53 | Reads ODT (OpenDocument Text) documents (#296). The PDF image extraction cap can be raised with `maxImages`/`maxImageBytes`, and the cap warning names the skipped page range (#294). The offline bundle builds again (#292) and the offline deployment guide has an English edition (#293) | New format: ODT · image cap fixed at 200 → **configurable** · 4,353 corpus files: 0 output changes |
 | 4.25.52 | XLSX/XLS cells with elapsed-time formats (`[h]:mm:ss`) come out as durations instead of dates (#288). DOCX turns positional tabs into spaces (#289), drops hidden text with a warning (#290), and reads footnotes and endnotes like body text so paragraphs, tabs, hyphens and ruby keep their shape (#291) | Total work time 1.5 → **36:00:00** (was 1900-01-01T12:00:00) · 4,353 corpus files: 1 DOCX changed (double space in a footnote, 0 worse) |
-| 4.25.51 | patch (HWPX) no longer skips table edits in documents that still hold tables marked deleted by change tracking, and edits inside nested-table cells are no longer dropped without a skipped entry (#287). HWP omits tables and pictures deleted by change tracking (#281); DOCX reads direct paragraph outline levels, tracked moves, custom XML, non-breaking hyphens and ruby base text (#282-#285); PPTX keeps hyperlinks when relationship XML is written differently (#280) | Edits applied in the reported repro: 1/4 → **4/4** · 4,280 HWP/HWPX/DOCX/PPTX corpus files: 2 DOCX changed (3 headings and 1 hyphen restored, 0 worse) |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 

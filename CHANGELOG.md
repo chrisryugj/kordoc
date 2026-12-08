@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.56] - 2026-12-08
+
+### Added
+
+- CLI: 변환에 `--no-ocr` 를 더했다(#299). 모델이 캐시돼 있어도 자동 OCR 을 끄고, `--ocr-force` 보다 우선한다. `--ocr` 과 함께 주면 뒤에 준 것이 이긴다. 옵션을 주지 않으면 종전과 같다. PDF 수식 OCR(`--formula-ocr`)은 따로 켤 수 있다
+
 ## [4.25.55] - 2026-12-08
 
 ### Added
