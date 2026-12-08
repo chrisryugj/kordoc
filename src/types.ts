@@ -63,6 +63,9 @@ export interface IRBlock {
   imageData?: ImageData
   /** 그림 속 QR 코드 값 (type="image", `ParseOptions.qrCodes` 를 켰을 때 읽은 것만, #187) */
   qr?: string[]
+  /** 그림 설명(대체 텍스트, type="image") — `ParseOptions.imageAlt` 를 켰을 때 사람이 쓴 것만(자동 생성·경로·파일 이름·숫자만인 설명은 뺌).
+   *  형식에 매이지 않는 필드: 지금은 PPTX(p:cNvPr@descr)만 채운다 */
+  alt?: string
   /** 인라인 강조 run-span (선택 — kordoc 생성 hwpx 왕복 채널 + 외래 실속성 볼드/이탤릭).
    *  존재하면 마크다운 변환이 **·*·` 마커를 재방출한다 */
   spans?: IRSpan[]
@@ -387,6 +390,10 @@ export interface ParseOptions {
   /** 그림 속 QR 코드를 읽어 그림 블록 `qr` 과 Markdown 그림 자리 다음 줄에 값을 낸다 (#187). 기본 false — 끄면 출력 불변.
    *  모든 형식의 그림(HWP·HWPX·HWP3·DOCX·PPTX·PDF), `images: false` 여도 읽는다. optional dependency `zxing-wasm` 이 필요하다 */
   qrCodes?: boolean
+  /** 그림 설명(대체 텍스트)을 그림 블록 `alt` 와 Markdown 그림 자리 다음 줄 "*그림: 설명*" 으로 낸다. 기본 false — 끄면 출력 불변.
+   *  켜도 사람이 쓴 설명이 아닌 값은 뺀다: PowerPoint 자동 생성 설명, 경로(드라이브 문자·\\·/ 로 시작), 그림 파일 이름, 숫자만.
+   *  지금은 PPTX 만 읽는다. `images: false` 여도 낸다 */
+  imageAlt?: boolean
   /** 차트 값을 표로("차트: 제목 (종류)" 캡션, 항목 열 + 계열 열), SmartArt 를 중첩 목록으로 낸다. HWP·HWPX·DOCX·PPTX·XLSX.
    *  HWP·HWPX 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
    *  기본 false — 끄면 출력 불변(차트는 본문 글이 아니라 별도 파트의 그림 자료다). `layoutTables: "keep"` 에서는 내지 않는다 */

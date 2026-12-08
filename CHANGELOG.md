@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CLI 호환성 변경. `--ocr`는 `--ocr-mode on`, `--no-ocr`는 `--ocr-mode off`, `--ocr-force`는 `--ocr-mode force`로 바꿔 쓴다. `--ocr-mode auto`는 옵션을 생략했을 때의 동작과 같다. `--help`에서 텍스트·수식 OCR, 모델, 출력 옵션을 `OCR options:`로 모았다.
 
+## [4.25.58] - 2026-12-09
+
+### Added
+
+- PPTX: 구역(`p14:sectionLst`) 이름을 그 구역 첫 슬라이드 앞에 1단 제목으로 낸다(#302). 슬라이드가 든 구역이 둘 이상일 때만 내고, 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다. 구역이 하나뿐인 파일(PowerPoint 가 붙인 "기본 구역" 하나)은 종전과 같다
+- PPTX: 그림 설명(대체 텍스트, `p:cNvPr@descr`)을 옵션 `imageAlt`(CLI `--image-alt`, 기본 끔)로 낸다(#305). 그림 블록 `alt` 와 그림 자리 다음 줄 `*그림: 설명*` 으로 나오고, `![image](…)` 꼴은 그대로다. 자동 생성 설명, 경로, 그림 파일 이름, 프로그램이 매긴 개체 이름(EMB·DRW id, 그림1, Untitled-4), 그래픽 도구 사본 이름, 홑자모, 숫자만 있는 설명은 켜도 내지 않는다
+
+### Fixed
+
+- ODT: 숨긴 글(`text:display="none"`, 글자·문단 스타일과 부모 스타일에서 물려받은 것 포함)을 내지 않고 `HIDDEN_TEXT_FILTERED` 경고를 문서당 한 번 낸다(#304). 숨긴 문단 안에서 글자 스타일로 되살린 글은 낸다
+
 ## [4.25.57] - 2026-12-08
 
 ### Fixed

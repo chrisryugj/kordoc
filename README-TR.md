@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.57](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.57)** · 2026-12-08
+En son sürüm: **[4.25.58](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.58)** · 2026-12-09
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.58 | PPTX bölüm adları her bölümün ilk slaytının önünde başlık oluyor (iki veya daha fazla bölüm varsa, #302); görsel açıklamaları `imageAlt` seçeneğiyle görselin bir sonraki satırında çıkıyor (varsayılan kapalı; yol, dosya adı ve otomatik açıklamalar atlanır, #305). ODT gizli metni uyarıyla atlıyor (#304) | 27 PPTX derlem dosyası: varsayılan çıktıda 0 değişiklik · `imageAlt` açıkken 2.042 görselde 206 açıklama |
 | 4.25.57 | DOCX artık `w:val="0"` ile kapatılmış kalın ve italiği açık saymıyor (#300); köprü ve basit alan metnine taşınmadan önceki yer ve ruby metni karışmıyor (#301). CLI ilerleme satırı DOCX ve PPTX'i `(hwpx)` yerine gerçek biçimiyle yazıyor (#303) | 88 DOCX derlem dosyası: 2 değişti (kapatılmış 8 blokta `style.bold` kalktı, markdown değişikliği 0) |
 | 4.25.56 | Dönüştürme CLI'sine `--no-ocr` eklendi: modeller önbellekte olsa bile otomatik OCR'ı ve `--ocr-force`'u kapatıp yalnızca metin katmanını okur (#299) | OCR'ı kapatan CLI seçeneği yoktu → **`--no-ocr`** · bayrak verilmezse davranış aynı |
 | 4.25.55 | PPTX denklemleri (OMML) LaTeX olarak okunuyor: satır içi `$…$`, ayrı satır `$$…$$` (#297). Konuşmacı notları tek alıntı bloğu içinde paragraflarını ve madde/numaralı listelerini koruyor (#298) | Kaybolan PPTX denklemleri → **LaTeX** · 27 PPTX derlem dosyasından 4'ü değişti (hepsi konuşmacı notu paragraf ayrımı) |
 | 4.25.54 | ODT düzeltmesi: span sınırlarında bölünen etiket biçimli metin olduğu gibi korunuyor; belge karşılaştırma ve sayı denetimi ODT alt liste metnini okuyor (#296) | 4.353 derlem dosyası ve 65 karşılaştırma çifti: değişiklik 0 |
-| 4.25.53 | ODT (OpenDocument Text) belgelerini okuyor (#296). PDF görsel çıkarma sınırı `maxImages`/`maxImageBytes` ile yükseltilebiliyor ve sınır uyarısı atlanan sayfa aralığını yazıyor (#294). Çevrimdışı paket yeniden oluşturulabiliyor (#292) ve çevrimdışı dağıtım kılavuzunun İngilizce sürümü eklendi (#293) | Yeni biçim: ODT · 200 sabit görsel sınırı → **ayarlanabilir** · 4.353 derlem dosyası: çıktı değişikliği 0 |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 

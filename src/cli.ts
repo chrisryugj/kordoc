@@ -71,6 +71,7 @@ program
   .option("--max-image-bytes <bytes>", "PDF 문서당 추출 그림 누적 바이트 상한 (기본 134217728 = 128MB)")
   .option("--charts", "차트 값은 표로, SmartArt 는 목록으로 (HWP·HWPX·DOCX·PPTX·XLSX), HWP·HWPX 안 엑셀 개체도 표로")
   .option("--qr-codes", "그림 속 QR 코드 값을 그림 블록 qr 과 그림 자리 다음 줄에 (optional dependency zxing-wasm 필요)")
+  .option("--image-alt", "그림 설명(대체 텍스트)을 그림 블록 alt 와 그림 자리 다음 줄 \"*그림: 설명*\" 으로 (자동 생성·경로·파일 이름·숫자만인 설명은 뺌, PPTX)")
   .option("--silent", "진행 메시지 숨기기")
   .action(async (files: string[], opts) => {
     const validFormats = ["markdown", "json", "chunks"]
