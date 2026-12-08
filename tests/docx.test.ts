@@ -342,6 +342,26 @@ describe("DOCX 파서", () => {
     assert.ok(styledBlock, "스타일 정보가 있어야 함")
   })
 
+  it("w:b·w:i 의 w:val 이 0·false·off 면 굵게·기울임이 아니다", async () => {
+    const run = (rPr: string, t: string): string => `<w:r><w:rPr>${rPr}</w:rPr><w:t>${t}</w:t></w:r>`
+    const buffer = await createDocx(`
+      <w:p>${run(`<w:b w:val="0"/><w:i w:val="false"/>`, "끈 서식")}</w:p>
+      <w:p>${run(`<w:b w:val="off"/>`, "끈 굵게")}</w:p>
+      <w:p>${run(`<w:b w:val="1"/>`, "켠 굵게")}</w:p>
+      <w:p>${run(`<w:i w:val="true"/>`, "켠 기울임")}</w:p>
+      <w:p>${run(`<w:b w:val="on"/>`, "on 굵게")}</w:p>
+    `)
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    const styleOf = (t: string) => result.blocks.find(b => b.text === t)?.style
+    assert.equal(styleOf("끈 서식"), undefined)
+    assert.equal(styleOf("끈 굵게"), undefined)
+    assert.equal(styleOf("켠 굵게")?.bold, true)
+    assert.equal(styleOf("켠 기울임")?.italic, true)
+    assert.equal(styleOf("on 굵게")?.bold, true)
+  })
+
   it("포맷이 docx로 감지", async () => {
     const buffer = await createDocx(`<w:p><w:r><w:t>test</w:t></w:r></w:p>`)
     const format = await detectZipFormat(buffer)

@@ -334,13 +334,18 @@ interface RunResult {
   italic: boolean
 }
 
+/** rPr 의 켜고 끄는 속성(w:b·w:i·w:vanish, ST_OnOff)이 켜졌는가 — 요소가 있고 w:val 이 없거나 0·false·off 가 아닐 때.
+ *  `<w:b w:val="0"/>` 은 굵게를 끈다(굵은 제목 스타일 안에서 일부 글만 보통 굵기로 되돌릴 때 Word 가 쓴다) */
+function isOn(rPr: Element | undefined, name: string): boolean {
+  const el = rPr ? getChildElements(rPr, name)[0] : undefined
+  if (!el) return false
+  const val = getAttr(el, "val")
+  return val === null || !/^(?:0|false|off)$/i.test(val)
+}
+
 /** 숨긴 글(w:vanish) — Word 가 화면에도 인쇄에도 내지 않는 글. w:val 이 0·false·off 면 숨김이 아니다 (w:webHidden 은 웹 보기만이라 대상 아님) */
 function isHiddenRun(r: Element): boolean {
-  const rPr = getChildElements(r, "rPr")[0]
-  const v = rPr ? getChildElements(rPr, "vanish")[0] : undefined
-  if (!v) return false
-  const val = getAttr(v, "val")
-  return val === null || !/^(?:0|false|off)$/i.test(val)
+  return isOn(getChildElements(r, "rPr")[0], "vanish")
 }
 
 /** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */
@@ -372,8 +377,9 @@ function extractRun(r: Element): RunResult {
   let italic = false
   const rPrEls = getChildElements(r, "rPr")
   if (rPrEls.length > 0) {
-    bold = getChildElements(rPrEls[0], "b").length > 0
-    italic = getChildElements(rPrEls[0], "i").length > 0
+    // w:val="0"·"false"·"off" 는 끈 것 — 요소가 있다는 것만 보면 굵게를 끈 글이 굵게로 잡힌다
+    bold = isOn(rPrEls[0], "b")
+    italic = isOn(rPrEls[0], "i")
     // 위·아래첨자 — w:vertAlign(직접 서식). 글자 스타일(rStyle)로 건 첨자는 보지 않는다
     const va = getChildElements(rPrEls[0], "vertAlign")[0]
     const v = va ? getAttr(va, "val") : null
