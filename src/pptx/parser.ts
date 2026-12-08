@@ -4,7 +4,7 @@
  * ZIP + XML 구조를 jszip + XML 파서(src/xml/dom)로 파싱하여 IRBlock[]로 변환.
  * 슬라이드 1장 = 1쪽(pageNumber, presentation.xml 의 p:sldIdLst 순서).
  * p:sp → heading(제목 개체 틀)/list(본문 개체 틀·글머리표)/paragraph, a:tbl → table, p:pic → image,
- * 발표자 노트 → 인용(quote) 문단. 구역(p14:sectionLst) 이름 → 그 구역 첫 슬라이드 앞 1단 제목. 쪽 번호·날짜·바닥글 개체 틀은 내용이 아니라 버린다.
+ * 발표자 노트 → 인용(quote) 문단. 구역(p14:sectionLst) 이름 → 그 구역 첫 슬라이드 앞 1단 제목(슬라이드가 든 구역이 둘 이상일 때만). 쪽 번호·날짜·바닥글 개체 틀은 내용이 아니라 버린다.
  */
 
 import JSZip from "jszip"
@@ -129,7 +129,7 @@ async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Pr
 }
 
 /** 발표 순서대로 슬라이드 파트 — presentation.xml 이 없거나 비면 파일 번호 순.
- *  section[i] 는 i 번째 슬라이드가 속한 구역의 번호(sections 의 자리), 구역이 없으면 undefined */
+ *  section[i] 는 i 번째 슬라이드가 속한 구역의 번호(sections 의 자리), 구역이 없거나 슬라이드가 든 구역이 하나뿐이면 undefined */
 async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts: string[]; sections: string[]; section: (number | undefined)[] }> {
   const ordered: string[] = []
   const ids: string[] = []
@@ -156,7 +156,11 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts
     ids.length = 0
   }
   if (ordered.length > MAX_SLIDES) throw new KordocError(`PPTX 슬라이드 수 초과: ${ordered.length} (최대 ${MAX_SLIDES})`)
-  return { parts: ordered, sections, section: ordered.map((_, i) => sectionById.get(ids[i] ?? "")) }
+  const section = ordered.map((_, i) => sectionById.get(ids[i] ?? ""))
+  // 슬라이드가 든 구역이 하나뿐이면 슬라이드를 나누지 않으니 구역이 없는 파일과 같게 둔다
+  // (구역을 처음 더하면 앞 슬라이드에 "기본 구역" 하나가 붙는다 — 그것만 남은 파일이 흔하다)
+  if (new Set(section.filter(s => s !== undefined)).size < 2) section.fill(undefined)
+  return { parts: ordered, sections, section }
 }
 
 /** 구역(섹션) — p:extLst 의 p14:sectionLst(PowerPoint 2010 확장). 구역마다 이름과 슬라이드 id(p:sldId@id) 목록을 갖는다.

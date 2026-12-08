@@ -433,10 +433,20 @@ describe("PPTX 구역(섹션)", () => {
       { name: "빈 구역", ids: [] },
       { name: "", ids: [256] },
       { name: "예산 $10", ids: [999, 257] },
+      { name: "2부", ids: [258] },
     ])
-    const result = await parsePptx(await createPptx(three.slice(0, 2), { presExtra: extra }))
+    const result = await parsePptx(await createPptx(three, { presExtra: extra }))
     assert.ok(!result.markdown.includes("빈 구역"))
-    assert.ok(lines(result.markdown).startsWith("# 세포생물학\n# 예산 \\$10\n## 1강 세포막"), result.markdown)
+    assert.ok(lines(result.markdown).startsWith("# 세포생물학\n# 예산 \\$10\n## 1강 세포막\n# 2부\n## 2강 세포골격"), result.markdown)
+  })
+
+  it("슬라이드가 든 구역이 하나뿐이면 구역이 없는 파일과 같다 — 구역을 처음 더할 때 붙는 기본 구역 하나는 슬라이드를 나누지 않는다", async () => {
+    const plain = (await parsePptx(await createPptx(three))).markdown
+    const one = sections([{ name: "기본 구역", ids: [256, 257, 258] }])
+    assert.equal((await parsePptx(await createPptx(three, { presExtra: one }))).markdown, plain)
+    // 빈 구역·없는 슬라이드만 적힌 구역은 세지 않는다
+    const withEmpty = sections([{ name: "기본 구역", ids: [256, 257, 258] }, { name: "빈 구역", ids: [] }, { name: "유령", ids: [999] }])
+    assert.equal((await parsePptx(await createPptx(three, { presExtra: withEmpty }))).markdown, plain)
   })
 
   it("구역이 없으면 종전과 같다", async () => {
