@@ -76,6 +76,20 @@ function getChildElements(parent: Element | Document, localName: string): Elemen
   return effectiveChildElements(parent).filter(el => matchesLocal(el, localName))
 }
 
+/**
+ * 하이퍼링크·단순 필드(w:fldSimple) 안의 실행(w:r)을 문서 순서로 — 본문 문단과 같은 규칙으로 고른다.
+ * w:del·w:moveFrom(변경 추적으로 지운 글·옮기기 전 자리)과 mc:Fallback(mc:Choice 의 사본)은 건너뛰고, 실행 안으로는
+ * 내려가지 않는다(윗주 w:ruby 의 rt·rubyBase 실행은 extractRun 이 맡는다). findElements 로 모두 모으면 이 글들이 링크 글에 섞였다
+ */
+function inlineRuns(parent: Element): Element[] {
+  const runs: Element[] = []
+  for (const el of effectiveChildElements(parent)) {
+    if (matchesLocal(el, "r")) runs.push(el)
+    else if (!matchesLocal(el, "del") && !matchesLocal(el, "moveFrom") && !matchesLocal(el, "Fallback")) runs.push(...inlineRuns(el))
+  }
+  return runs
+}
+
 /** 재귀적으로 localName 매칭 — getElementsByTagName 대안 */
 function findElements(parent: Element | Document, localName: string): Element[] {
   const result: Element[] = []
@@ -476,7 +490,7 @@ function collectInline(
     if (matchesLocal(el, "hyperlink")) {
       const rId = getAttr(el, "id")
       const anchor = getAttr(el, "anchor")
-      const t = findElements(el, "r").map(r => extractRun(r).text).join("")
+      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
       if (!t) continue
       let raw: string | null = null
       if (rId && rels.has(rId)) raw = rels.get(rId)!
@@ -488,7 +502,7 @@ function collectInline(
     }
 
     if (matchesLocal(el, "fldSimple")) {
-      const t = findElements(el, "r").map(r => extractRun(r).text).join("")
+      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
       if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
       const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
       parts.push(url ? makeLink(t, url) : t)
