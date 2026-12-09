@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.63] - 2026-12-09
+
 ### Fixed
 
 - 가리기: 이름 가리기를 켜면 메모 작성자도 가린다(HWPX 메모 Author 칸과 명령 "MEMO/…/작성자/", HWP 메모 필드 명령의 같은 칸). 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못해 가린 사본에 남았다
