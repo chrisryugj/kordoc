@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.60] - 2026-12-09
+
 ### Changed
 
 - CLI: 텍스트 OCR 옵션을 `--ocr-mode auto|on|off|force` 하나로 모았다(#306). 기본은 `auto`(종전과 같다). 종전 `--ocr`·`--no-ocr`·`--ocr-force` 는 도움말에서 빠졌을 뿐 그대로 받고 같은 결과를 낸다(`--ocr` 와 `--no-ocr` 는 뒤에 준 것이 이긴다). `--ocr-mode` 와 종전 옵션을 함께 주면 오류로 멈춘다. OCR 이 필요하다는 경고의 안내도 `--ocr-mode on` 으로 적는다
