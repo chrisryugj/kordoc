@@ -322,6 +322,8 @@ interface SlideContext {
   /** 바깥 링크 관계 rId → 주소(sanitizeHref 통과한 것만) — 글 링크용 */
   links: Map<string, string>
   images: ExtractedImage[]
+  /** 읽는 순서(슬라이드 위 위치)로 도형을 놓을 때 개체 틀 위치를 물려받는 곳. 없으면 저장 순서(layoutTables "keep") */
+  inherited?: InheritedPlaceholders
 }
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
@@ -381,14 +383,197 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
   }
 }
 
-/** p:spTree 를 그리는 순서대로 — 그룹(p:grpSp)은 펼치고 mc:AlternateContent 는 Choice 쪽을 본다 */
+// ─── 읽는 순서 ──────────────────────────────────────────
+//
+// 슬라이드 XML 의 도형 순서는 그리는 순서(만든 순서)라 화면 위 자리와 다를 수 있다. 한 겹(슬라이드·그룹)의 도형을
+// 화면 위 상자(a:xfrm)로 재귀 XY 자르기 한다: 상자들이 가로로 갈라지는 자리에서 위·아래로, 세로로 갈라지는 자리에서
+// 왼·오른쪽으로 나누고 나뉜 묶음마다 다시 자른다(xyCut). 어느 쪽으로도 못 자르면(겹침) 그 묶음은 저장 순서.
+// 글 없는 도형(배경 사각형·선)은 자르기에 넣지 않고, 위치를 모르는 도형이 하나라도 있으면 그 겹은 저장 순서다.
+
+/** 화면 위 상자 (EMU, 회전·뒤집기는 보지 않는다) */
+interface Box { x0: number; y0: number; x1: number; y1: number }
+/** 개체 틀 하나 — 형식(type, 없으면 "obj")·번호(idx)·상자 */
+interface PlaceholderEntry { type: string; idx: string | null; box: Box | null }
+/** 슬라이드가 쓰는 레이아웃·마스터의 개체 틀 */
+interface InheritedPlaceholders { layout: PlaceholderEntry[]; master: PlaceholderEntry[] }
+
+/** 이웃한 두 상자가 이만큼(작은 쪽 길이에 대한 비율)까지 겹쳐도 갈라진 것으로 본다 — 글상자 안쪽 여백끼리 닿는 정도 */
+const CUT_OVERLAP = 0.25
+
+function xfrmBox(xfrm: Element | null): Box | null {
+  const off = xfrm ? findChildByLocalName(xfrm, "off") : null
+  const ext = xfrm ? findChildByLocalName(xfrm, "ext") : null
+  if (!off || !ext) return null
+  const [x, y, cx, cy] = [getAttr(off, "x"), getAttr(off, "y"), getAttr(ext, "cx"), getAttr(ext, "cy")].map(v => v === null ? NaN : Number(v))
+  if (![x, y, cx, cy].every(Number.isFinite) || cx < 0 || cy < 0) return null
+  return { x0: x, y0: y, x1: x + cx, y1: y + cy }
+}
+
+/** 도형 자신이 적은 상자 — 그룹은 바깥 좌표의 그룹 상자(안 도형은 그룹 좌표라 그 겹 안에서만 견준다) */
+function ownBox(el: Element): Box | null {
+  switch (localName(el)) {
+    case "sp": case "pic": case "cxnSp": return xfrmBox(findPath(el, "spPr", "xfrm"))
+    case "graphicFrame": return xfrmBox(findChildByLocalName(el, "xfrm"))
+    case "grpSp": return xfrmBox(findPath(el, "grpSpPr", "xfrm"))
+    default: return null
+  }
+}
+
+/** 도형의 개체 틀 (p:nvSpPr·p:nvPicPr·p:nvGraphicFramePr > p:nvPr > p:ph). 형식이 없으면 "obj" */
+function placeholderOf(el: Element): { type: string; idx: string | null } | null {
+  const nv = elementChildren(el).find(c => localName(c).startsWith("nv"))
+  const ph = nv ? findPath(nv, "nvPr", "ph") : null
+  return ph ? { type: getAttr(ph, "type") ?? "obj", idx: getAttr(ph, "idx") } : null
+}
+
+function placeholderEntries(root: Element): PlaceholderEntry[] {
+  const tree = findPath(root, "cSld", "spTree")
+  const out: PlaceholderEntry[] = []
+  for (const el of tree ? elementChildren(tree) : []) {
+    const ph = placeholderOf(el)
+    if (ph) out.push({ ...ph, box: ownBox(el) })
+  }
+  return out
+}
+
+/** 슬라이드 관계의 레이아웃과 그 레이아웃 관계의 마스터 개체 틀 — 파트마다 한 번만 읽는다 */
+async function inheritedPlaceholders(
+  zip: JSZip, rels: Map<string, Rel>, cache: Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>, warnings: ParseWarning[],
+): Promise<InheritedPlaceholders> {
+  const load = async (part: string | undefined) => {
+    if (!part) return undefined
+    let hit = cache.get(part)
+    if (!hit) {
+      const file = zip.file(part)
+      const entries = file ? placeholderEntries(parseXml(await readZipEntry(file, "text"), warnings, part).documentElement) : []
+      hit = { entries, rels: file ? (await readRels(zip, part, warnings)).rels : new Map() }
+      cache.set(part, hit)
+    }
+    return hit
+  }
+  const relOf = (m: Map<string, Rel>, type: string) => [...m.values()].find(r => r.type.endsWith(type))?.target
+  const layout = await load(relOf(rels, "/slideLayout"))
+  const master = layout ? await load(relOf(layout.rels, "/slideMaster")) : undefined
+  return { layout: layout?.entries ?? [], master: master?.entries ?? [] }
+}
+
+/** 마스터의 개체 틀은 제목·본문·날짜·바닥글·쪽 번호 다섯뿐 — 나머지 형식은 본문 자리를 따른다 */
+function masterPlaceholderType(type: string): string {
+  if (type === "title" || type === "ctrTitle") return "title"
+  return type === "dt" || type === "ftr" || type === "sldNum" || type === "hdr" ? type : "body"
+}
+
+/** 도형의 상자 — 자신이 적은 것, 없으면 개체 틀을 레이아웃(idx 먼저, 다음 형식)에서, 거기도 없으면 마스터(형식)에서 물려받는다.
+ *  mc:AlternateContent 는 Choice 쪽 도형들을 감싼 상자 */
+function shapeBox(el: Element, inherited: InheritedPlaceholders): Box | null {
+  if (localName(el) === "AlternateContent") {
+    const choice = findChildByLocalName(el, "Choice")
+    const boxes = choice ? elementChildren(choice).filter(c => SHAPE_KINDS.has(localName(c))).map(c => shapeBox(c, inherited)) : []
+    if (boxes.length === 0 || boxes.some(b => !b)) return null
+    return boxes.reduce((u, b) => ({ x0: Math.min(u!.x0, b!.x0), y0: Math.min(u!.y0, b!.y0), x1: Math.max(u!.x1, b!.x1), y1: Math.max(u!.y1, b!.y1) }))
+  }
+  const own = ownBox(el)
+  if (own) return own
+  const ph = placeholderOf(el)
+  if (!ph) return null
+  const fromLayout = (ph.idx !== null ? inherited.layout.find(e => e.idx === ph.idx) : undefined)
+    ?? inherited.layout.find(e => e.type === ph.type)
+  if (fromLayout?.box) return fromLayout.box
+  const type = masterPlaceholderType(fromLayout?.type ?? ph.type)
+  return inherited.master.find(e => e.type === type)?.box ?? null
+}
+
+const SHAPE_KINDS = new Set(["sp", "pic", "graphicFrame", "grpSp", "cxnSp", "AlternateContent"])
+
+/** 이 도형이 블록을 하나라도 내는가 — 글 없는 도형은 자리를 정할 때 빼서 자르기를 막지 않게 한다 */
+function hasContent(el: Element, ctx: SlideContext, depth = 0): boolean {
+  if (depth > MAX_XML_DEPTH) return false
+  switch (localName(el)) {
+    case "grpSp": return elementChildren(el).some(c => hasContent(c, ctx, depth + 1))
+    case "AlternateContent": {
+      const choice = findChildByLocalName(el, "Choice")
+      return !!choice && elementChildren(choice).some(c => hasContent(c, ctx, depth + 1))
+    }
+    case "sp": {
+      const ph = placeholderOf(el)?.type ?? null
+      const txBody = findChildByLocalName(el, "txBody")
+      return !(ph && SKIP_PLACEHOLDERS.has(ph)) && !!txBody && bodyParagraphs(txBody).length > 0
+    }
+    case "graphicFrame": {
+      const data = findPath(el, "graphic", "graphicData")
+      if (!data) return false
+      if (findChildByLocalName(data, "tbl")) return true
+      const uri = getAttr(data, "uri") ?? ""
+      return !!ctx.options?.charts && ctx.options.layoutTables !== "keep" && /chart|diagram/i.test(uri)
+    }
+    case "pic": return true
+    default: return false
+  }
+}
+
+interface Placed { el: Element; i: number; box: Box }
+
+/** 이보다 많은 도형이 든 겹은 자르지 않고 저장 순서 (자르기 비용이 도형 수의 세제곱으로 는다) */
+const MAX_ORDERED_SHAPES = 400
+
+/**
+ * 재귀 XY 자르기. 상자들이 가로(줄 사이)나 세로(단 사이)로 갈라지는 자리에서 둘로 나누고 양쪽을 다시 자른다.
+ * 갈라지는 자리가 여럿이면 저장 순서를 가장 덜 흩뜨리는 자리를 고른다: ① 저장 순서에서 이웃한 도형이 양쪽으로 갈리는 쌍이 적은 곳,
+ * ② 같으면 앞 묶음 도형이 뒤 묶음 도형보다 나중에 저장된 짝이 적은 곳, ③ 같으면 가로 자르기·앞쪽 자리.
+ * 칸이 줄·단으로 다 맞는 격자(카드 세 장, 이름표·내용 줄)는 위치만으로 줄 먼저인지 단 먼저인지 정할 수 없어, 만든 사람이 한 덩어리로
+ * 넣은 묶음(카드 하나, 줄 하나)을 갈라놓지 않는 쪽을 따른다. 저장 순서가 이미 위치로 설명되는 순서면 바뀌지 않는다. 못 자르면 저장 순서.
+ */
+function xyCut(items: Placed[]): Placed[] {
+  if (items.length < 2) return items
+  // 이 묶음 안 저장 순서의 자리 — 이웃 쌍은 자리가 하나 차이
+  const byRank = [...items].sort((a, b) => a.i - b.i)
+  const rank = new Map(byRank.map((p, r) => [p, r]))
+  let best: { breaks: number; inv: number; head: Placed[]; tail: Placed[] } | null = null
+  for (const axis of ["y", "x"] as const) {
+    const lo = axis === "y" ? "y0" : "x0", hi = axis === "y" ? "y1" : "x1"
+    const len = (p: Placed) => p.box[hi] - p.box[lo]
+    const sorted = [...items].sort((a, b) => a.box[lo] - b.box[lo] || a.i - b.i)
+    const inHead = new Set<Placed>()
+    let breaks = 0 // 양쪽으로 갈린 이웃 쌍
+    let inv = 0 // 앞 묶음 도형이 뒤 묶음 도형보다 나중에 저장된 짝
+    let reach = sorted[0] // 앞 묶음에서 가장 멀리 뻗은 도형
+    for (let k = 0; k < sorted.length - 1; k++) {
+      const p = sorted[k]
+      inv += sorted.slice(k + 1).filter(b => b.i < p.i).length - sorted.slice(0, k).filter(a => a.i > p.i).length
+      for (const n of [byRank[rank.get(p)! - 1], byRank[rank.get(p)! + 1]]) if (n) breaks += inHead.has(n) ? -1 : 1
+      inHead.add(p)
+      if (p.box[hi] > reach.box[hi]) reach = p
+      const next = sorted[k + 1]
+      if (reach.box[hi] - next.box[lo] > CUT_OVERLAP * Math.min(len(reach), len(next))) continue
+      if (!best || breaks < best.breaks || (breaks === best.breaks && inv < best.inv)) best = { breaks, inv, head: sorted.slice(0, k + 1), tail: sorted.slice(k + 1) }
+    }
+  }
+  if (!best) return byRank
+  return [...xyCut(best.head), ...xyCut(best.tail)]
+}
+
+/** 한 겹의 도형을 읽는 순서로. 제목 개체 틀은 맨 앞, 글 없는 도형은 맨 뒤(경고만 낸다) */
+function readingOrder(children: Element[], ctx: SlideContext, topLevel: boolean): Element[] {
+  const shapes = children.filter(c => SHAPE_KINDS.has(localName(c)))
+  if (!ctx.inherited || shapes.length < 2) return shapes
+  const content = shapes.filter(c => hasContent(c, ctx))
+  const empty = shapes.filter(c => !content.includes(c))
+  const isTitle = (el: Element) => topLevel && localName(el) === "sp" && /^(?:title|ctrTitle)$/.test(placeholderOf(el)?.type ?? "")
+  const titles = content.filter(isTitle)
+  const rest = content.filter(c => !isTitle(c))
+  const boxes = rest.map(c => shapeBox(c, ctx.inherited!))
+  if (boxes.some(b => !b) || rest.length > MAX_ORDERED_SHAPES) return shapes
+  return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: boxes[i]! }))).map(p => p.el), ...empty]
+}
+
+/** p:spTree 를 읽는 순서대로 — 그룹(p:grpSp)은 펼치고 mc:AlternateContent 는 Choice 쪽을 본다 */
 async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], depth = 0): Promise<void> {
   if (depth > MAX_XML_DEPTH) {
     // 더 깊은 그룹은 읽지 않는다는 것을 알린다 (그 글이 경고 없이 빠졌다)
     if (!ctx.warnings.some(w => w.page === ctx.page && w.message.startsWith("그룹이 "))) ctx.warnings.push({ page: ctx.page, code: "PARTIAL_PARSE", message: `그룹이 ${MAX_XML_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
     return
   }
-  for (const el of elementChildren(tree)) {
+  for (const el of readingOrder(elementChildren(tree), ctx, depth === 0)) {
     switch (localName(el)) {
       case "grpSp":
         await walkShapes(el, ctx, out, depth + 1)
@@ -511,6 +696,9 @@ export async function parsePptxDocument(
   const images: ExtractedImage[] = []
 
   const { parts: slides, sections, section } = await slideParts(zip, warnings)
+  // 읽는 순서 — 원본 표 구조 모드(layoutTables "keep")는 저장 순서 그대로(표 서수가 원본과 맞아야 한다)
+  const byPosition = options?.layoutTables !== "keep"
+  const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -545,7 +733,10 @@ export async function parsePptxDocument(
     const { rels, links } = await readRels(zip, slides[i], warnings)
     const first = blocks.length // 이 슬라이드의 첫 블록 — 메모의 블록 순번을 이 슬라이드 안에서 찾는다
     const tree = findPath(root, "cSld", "spTree")
-    if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links }, blocks)
+    if (tree) {
+      const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited }, blocks)
+    }
     const notes = await notesText(zip, rels, warnings, page, readNotes)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
     if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })

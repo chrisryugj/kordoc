@@ -516,3 +516,122 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
   })
 })
 
+
+describe("PPTX 읽는 순서(슬라이드 위 위치)", () => {
+  const U = 100000 // 칸 하나 = 0.1인치 남짓(EMU)
+  const xfrm = ([x, y, w, h]: number[]) => `<a:xfrm><a:off x="${x * U}" y="${y * U}"/><a:ext cx="${w * U}" cy="${h * U}"/></a:xfrm>`
+  /** 위치(xfrm)를 가진 도형 — type 은 sp() 와 같고, at 이 없으면 위치 없음 */
+  const box = (text: string, at?: number[], type: string | null = null) => {
+    const ph = type === null ? "" : type === "obj" ? `<p:ph idx="1"/>` : `<p:ph type="${type}"/>`
+    return `<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr>${at ? xfrm(at) : ""}</p:spPr>`
+      + `<p:txBody><a:bodyPr/>${para(text, { bu: "none" })}</p:txBody></p:sp>`
+  }
+  const texts = async (buffer: ArrayBuffer, opts?: Record<string, unknown>) => {
+    const r = await parse(buffer, opts)
+    assert.ok(r.success)
+    if (!r.success) throw new Error("parse 실패")
+    return r.blocks.map(b => b.type === "image" ? `[${b.text}]` : b.type === "table" ? "[표]" : b.text)
+  }
+  const one = (shapes: string, extra?: Partial<SlideSpec>, opts?: Parameters<typeof createPptx>[1]) => createPptx([{ xml: slide(shapes), ...extra }], opts)
+
+  it("저장 순서가 아니라 위→아래로 — 아래 상자를 먼저 만들었어도 위 상자부터", async () => {
+    const buf = await one(box("③ 아래쪽 상자", [10, 40, 80, 10]) + box("① 위쪽 상자", [10, 10, 80, 10]))
+    assert.deepEqual(await texts(buf), ["① 위쪽 상자", "③ 아래쪽 상자"])
+  })
+
+  it("같은 줄은 왼→오른쪽, 한쪽이 길게 내려간 두 단은 단마다 위→아래", async () => {
+    const row = await one(box("오른쪽", [50, 10, 40, 10]) + box("왼쪽", [5, 11, 40, 10]))
+    assert.deepEqual(await texts(row), ["왼쪽", "오른쪽"])
+    // 오른쪽 단 상자가 왼쪽 두 상자의 높이를 다 덮어 가로로 자를 수 없다 → 세로로 잘라 왼쪽 단부터
+    const cols = await one(box("오른쪽 단", [50, 10, 40, 50]) + box("왼쪽 둘째", [5, 40, 40, 20]) + box("왼쪽 첫째", [5, 10, 40, 20]))
+    assert.deepEqual(await texts(cols), ["왼쪽 첫째", "왼쪽 둘째", "오른쪽 단"])
+  })
+
+  it("줄·단이 다 맞는 격자는 만든 차례를 따른다 — 카드 세 장은 카드마다, 이름표·내용 줄은 줄마다", async () => {
+    // 카드 세 장(번호·제목·설명이 줄마다 맞음)을 카드 하나씩 만들었다 → 카드마다 읽는다(줄마다 섞지 않는다)
+    const cards = [0, 1, 2].flatMap(c => [
+      box(`0${c + 1}`, [5 + c * 30, 20, 25, 5]), box(`카드${c + 1} 제목`, [5 + c * 30, 27, 25, 5]), box(`카드${c + 1} 설명`, [5 + c * 30, 34, 25, 15]),
+    ])
+    const cardBuf = await one(box("머리글", [5, 2, 90, 10]) + cards.join(""))
+    assert.deepEqual(await texts(cardBuf), ["머리글", "01", "카드1 제목", "카드1 설명", "02", "카드2 제목", "카드2 설명", "03", "카드3 제목", "카드3 설명"])
+    // 이름표·내용 줄을 줄마다 만들었다 → 줄마다 읽는다(이름표만 몰아 읽지 않는다)
+    const rows = ["목적", "기간", "예산"].flatMap((k, r) => [box(k, [5, 10 + r * 15, 15, 10]), box(`${k} 내용`, [30, 10 + r * 15, 60, 10])])
+    assert.deepEqual(await texts(await one(rows.join(""))), ["목적", "목적 내용", "기간", "기간 내용", "예산", "예산 내용"])
+    // 같은 카드 격자라도 둘째 카드를 먼저 만들었으면 위치대로(왼쪽 카드부터) — 카드 안 순서는 지킨다
+    const swapped = await one(box("머리글", [5, 2, 90, 10]) + [...cards.slice(3, 6), ...cards.slice(0, 3), ...cards.slice(6)].join(""))
+    assert.deepEqual(await texts(swapped), ["머리글", "01", "카드1 제목", "카드1 설명", "02", "카드2 제목", "카드2 설명", "03", "카드3 제목", "카드3 설명"])
+  })
+
+  it("제목 개체 틀은 위치와 상관없이 맨 앞", async () => {
+    const buf = await one(box("부서명", [5, 1, 30, 5]) + box("본문", [5, 30, 80, 20], "body") + box("슬라이드 제목", [5, 8, 80, 10], "title"))
+    assert.deepEqual(await texts(buf), ["슬라이드 제목", "부서명", "본문"])
+  })
+
+  it("위치가 없는 개체 틀은 레이아웃(idx·형식)에서, 레이아웃에도 없으면 마스터에서 물려받는다", async () => {
+    const S = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"`
+    const tree = (shapes: string) => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes}</p:spTree></p:cSld>`
+    const phAt = (ph: string, at: number[]) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="ph"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(at)}</p:spPr></p:sp>`
+    const rels = (x: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${x}</Relationships>`
+    const files = {
+      // 레이아웃: idx 1 개체 틀은 위쪽(y 20). idx 2 는 없다
+      "ppt/slideLayouts/slideLayout1.xml": `<p:sldLayout ${S}>${tree(phAt(`<p:ph type="body" idx="1"/>`, [5, 20, 80, 10]))}</p:sldLayout>`,
+      "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(`<Relationship Id="rId1" Type="${REL}/slideMaster" Target="../slideMasters/slideMaster1.xml"/>`),
+      // 마스터: 본문 개체 틀은 아래쪽(y 60)
+      "ppt/slideMasters/slideMaster1.xml": `<p:sldMaster ${S}>${tree(phAt(`<p:ph type="title"/>`, [5, 2, 80, 8]) + phAt(`<p:ph type="body" idx="1"/>`, [5, 60, 80, 20]))}</p:sldMaster>`,
+    }
+    const ph = (idx: number, text: string) => `<p:sp><p:nvSpPr><p:cNvPr id="4" name="ph"/><p:cNvSpPr/><p:nvPr><p:ph idx="${idx}"/></p:nvPr></p:nvSpPr><p:spPr/>`
+      + `<p:txBody><a:bodyPr/>${para(text, { bu: "none" })}</p:txBody></p:sp>`
+    const buf = await one(
+      ph(2, "마스터 본문 자리(y 60)") + box("글상자(y 40)", [5, 40, 80, 10]) + ph(1, "레이아웃 자리(y 20)"),
+      { rels: `<Relationship Id="rIdL" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` },
+      { files },
+    )
+    assert.deepEqual(await texts(buf), ["레이아웃 자리(y 20)", "글상자(y 40)", "마스터 본문 자리(y 60)"])
+  })
+
+  it("그룹은 한 덩어리로 자리를 정하고, 안은 그룹 좌표로 다시 정한다 — 밖의 도형이 그룹 사이에 끼지 않는다", async () => {
+    const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
+      + `<p:grpSpPr><a:xfrm><a:off x="${5 * U}" y="${10 * U}"/><a:ext cx="${40 * U}" cy="${50 * U}"/><a:chOff x="0" y="0"/><a:chExt cx="${40 * U}" cy="${50 * U}"/></a:xfrm></p:grpSpPr>`
+      + box("그룹 아래", [0, 40, 40, 10]) + box("그룹 위", [0, 0, 40, 10]) + `</p:grpSp>`
+    const buf = await one(box("오른쪽 가운데", [50, 30, 40, 10]) + group)
+    assert.deepEqual(await texts(buf), ["그룹 위", "그룹 아래", "오른쪽 가운데"])
+  })
+
+  it("표·그림도 위치로 놓고, 그림 파일 번호는 읽는 순서를 따른다", async () => {
+    const pic = (id: string, at: number[]) => `<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${id}"/></p:blipFill><p:spPr>${xfrm(at)}</p:spPr></p:pic>`
+    const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>`
+      + `<p:xfrm><a:off x="${5 * U}" y="${60 * U}"/><a:ext cx="${80 * U}" cy="${10 * U}"/></p:xfrm>`
+      + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="1"/></a:tblGrid>`
+      + `<a:tr h="1"><a:tc><a:txBody><a:bodyPr/>${para("칸")}</a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    const buf = await one(
+      table + pic("rIdB", [5, 40, 30, 10]) + pic("rIdA", [5, 25, 30, 10]) + box("글", [5, 10, 80, 10]),
+      { rels: `<Relationship Id="rIdA" Type="${REL}/image" Target="../media/a.png"/><Relationship Id="rIdB" Type="${REL}/image" Target="../media/b.png"/>` },
+      { files: { "ppt/media/a.png": PNG, "ppt/media/b.png": PNG } },
+    )
+    assert.deepEqual(await texts(buf), ["글", "[image_001.png]", "[image_002.png]", "[표]"])
+    const r = await parse(buf)
+    assert.ok(r.success && r.images?.[0].source?.endsWith("a.png"), "위쪽 그림(a.png)이 image_001")
+  })
+
+  it("글 없는 도형(배경 사각형·선)은 순서를 정할 때 빼서 자르기를 막지 않는다", async () => {
+    const bg = `<p:sp><p:nvSpPr><p:cNvPr id="6" name="bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm([0, 0, 100, 75])}</p:spPr></p:sp>`
+    const buf = await one(bg + box("아래", [10, 40, 80, 10]) + box("위", [10, 10, 80, 10]))
+    assert.deepEqual(await texts(buf), ["위", "아래"])
+  })
+
+  it("가로로도 세로로도 자를 수 없게 겹치면 그 도형들은 저장 순서", async () => {
+    // 둘이 가로·세로 모두 절반씩 겹친다 — 위치만으로 앞뒤를 정하지 않는다
+    const buf = await one(box("나중 자리", [30, 30, 40, 40]) + box("앞 자리", [10, 10, 40, 40]))
+    assert.deepEqual(await texts(buf), ["나중 자리", "앞 자리"])
+  })
+
+  it("위치를 모르는 도형이 하나라도 있으면 그 겹(슬라이드·그룹)은 저장 순서", async () => {
+    const buf = await one(box("아래", [10, 40, 80, 10]) + box("위치 없음") + box("위", [10, 10, 80, 10]))
+    assert.deepEqual(await texts(buf), ["아래", "위치 없음", "위"])
+  })
+
+  it("layoutTables: \"keep\"(원본 표 구조)이면 저장 순서", async () => {
+    const buf = await one(box("아래", [10, 40, 80, 10]) + box("위", [10, 10, 80, 10]))
+    assert.deepEqual(await texts(buf, { layoutTables: "keep" }), ["아래", "위"])
+  })
+})
