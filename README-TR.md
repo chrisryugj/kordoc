@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.60](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.60)** · 2026-12-09
+En son sürüm: **[4.25.61](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.61)** · 2026-12-09
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.61 | İşleyici, sayfayı aşan metnin önünde ya da arkasında duran tablodan sonraki paragrafları artık tablonun son sayfasına taşımıyor (bu tablolar metni itmez; yalnızca sayfa sonu paragrafı tablo kuyruğundan sonraki sayfaya geçer) ve gövdeden uzun karakter gibi yerleştirilmiş resmin ardından gelen belge sonu boş sayfasını koruyor | 2.874 Hancom PDF çifti: sayfa sayısı eşleşmesi 2.861 → **2.863** (gereksinim tablolu bir belge 61 → **46 sayfa**, Hancom ile aynı) |
 | 4.25.60 | CLI metin OCR seçenekleri tek bir `--ocr-mode auto/on/off/force` altında toplandı (eski `--ocr`, `--no-ocr` ve `--ocr-force` hâlâ çalışıyor, #306). İşleyici, bölüm ortasında sütun sayısı değişen belgeleri tek sayfada sütun olarak diziyor; bölünmüş ortalı hücreler, altyazılı resimler ve sonraki sayfaya geçen satıra bağlı nesneler artık kâğıdın dışına çizilmiyor | 2.874 Hancom PDF çifti: sayfa sayısı eşleşmesi 2.859 → **2.861** · kâğıt dışına metin çizilen belgeler 4 → **0** (PDF ile metin konumu farkı 41,3 → 2,2pt vb.) |
 | 4.25.59 | ODT gizli bölümleri atlıyor (#308) ve liste numaralarını belgede göründüğü gibi (`가.`, `①`, `(1)`) yazıyor (#309). Parçalama, `ㄱ.` ve `㉠` gibi jamo numaralarıyla başlayan paragrafları breadcrumb içinde liste öğesi sayıyor (#310) | ODT numaralı listeler `1.` → **`가.`, `①`** · 4.165 HWP/HWPX derlem dosyası: 43 dosyada 244 jamo numaralı satır artık öğe (markdown değişikliği 0) |
 | 4.25.58 | PPTX bölüm adları her bölümün ilk slaytının önünde başlık oluyor (iki veya daha fazla bölüm varsa, #302); görsel açıklamaları `imageAlt` seçeneğiyle görselin bir sonraki satırında çıkıyor (varsayılan kapalı; yol, dosya adı ve otomatik açıklamalar atlanır, #305). ODT gizli metni uyarıyla atlıyor (#304) | 27 PPTX derlem dosyası: varsayılan çıktıda 0 değişiklik · `imageAlt` açıkken 2.042 görselde 206 açıklama |
 | 4.25.57 | DOCX artık `w:val="0"` ile kapatılmış kalın ve italiği açık saymıyor (#300); köprü ve basit alan metnine taşınmadan önceki yer ve ruby metni karışmıyor (#301). CLI ilerleme satırı DOCX ve PPTX'i `(hwpx)` yerine gerçek biçimiyle yazıyor (#303) | 88 DOCX derlem dosyası: 2 değişti (kapatılmış 8 blokta `style.bold` kalktı, markdown değişikliği 0) |
-| 4.25.56 | Dönüştürme CLI'sine `--no-ocr` eklendi: modeller önbellekte olsa bile otomatik OCR'ı ve `--ocr-force`'u kapatıp yalnızca metin katmanını okur (#299) | OCR'ı kapatan CLI seçeneği yoktu → **`--no-ocr`** · bayrak verilmezse davranış aynı |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 
