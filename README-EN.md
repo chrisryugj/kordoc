@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.63](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.63)** · 2026-12-09
+Latest release: **[4.25.64](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.64)** · 2026-12-09
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.64 | PDF no longer moves choice ③ of an exam answer row behind the next row, XLSX reads zero-padded number formats (000-0000-0000) as formatted, the CLI no longer cuts large piped output at 64 KB, and DOCX image descriptions come out with the imageAlt option | Spreadsheet phone cell 1023456789 → **010-2345-6789**; CLI piped output cut at 64 KB → **complete**; PDF text, table, annex and ODL: 0 documents down |
 | 4.25.63 | HWPX generation now embeds EMF and WMF pictures (previously the word "image" took their place), keeps the text of underline and sub/superscript marks inside table cells, and compresses the package. Layout gives zero-size characters no space, PDF tables split a name cell that was read together with an empty indent column, and redaction also masks memo and track-change authors | An 873 KB spreadsheet converted to HWPX: 115 MB → **1.6 MB**; a re-laid-out approval document 2 → **1 page** (Hancom: 1); PDF table cellF1 0.991757 → 0.991782 |
 | 4.25.62 | Form fill keeps an address value that continues after a comma with a building, unit or floor (101동 202호, 3층); HWP redaction now masks resident numbers split by a forced line break; rendering again moves the column regions of sections re-laid out from absolute line positions to page coordinates (4.25.60 regression) | A floating form document (18 pages in Hancom) 65 → **22 pages**, the only one of 4,165 corpus documents that changed |
 | 4.25.61 | Rendering no longer moves the paragraphs after an in-front-of-text or behind-text table that runs over a page to the table's last page (such tables do not push text; only a page-break paragraph goes after the table tail), and keeps the trailing blank page after a character-like picture taller than the body | 2,874 Hancom PDF pairs: page count matches 2,861 → **2,863** (a requirements-table document 61 → **46 pages**, same as Hancom) |
 | 4.25.60 | The CLI folds its text OCR flags into one `--ocr-mode auto/on/off/force` (the old `--ocr`, `--no-ocr` and `--ocr-force` still work, #306). Rendering lays out mid-section column changes as columns on one page and stops drawing text below the paper for split centered cells, captioned pictures and objects anchored to a line that moved to the next page | 2,874 Hancom PDF pairs: page count matches 2,859 → **2,861** · documents with text drawn off the page 4 → **0** (text position gap vs PDF 41.3 → 2.2pt and others) |
-| 4.25.59 | ODT drops hidden sections (#308) and writes list numbers as the document shows them, such as `가.`, `①` and `(1)` (#309). Chunking treats paragraphs starting with jamo numbers such as `ㄱ.` and `㉠` as list items in the breadcrumb (#310) | ODT numbered lists `1.` → **`가.`, `①`** · 4,165 HWP/HWPX corpus files: 244 jamo-numbered lines in 43 files now count as items (0 markdown changes) |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 

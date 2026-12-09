@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.64] - 2026-12-09
+
 ### Added
 
 - DOCX: 그림 설명(`wp:docPr@descr`)을 `imageAlt` 옵션(기본 끔)으로 낸다. PPTX 와 같은 `*그림: 설명*` 줄·블록 `alt`, Word 자동 생성 설명·경로·파일 이름은 거른다(#312, @billy-baek). 코퍼스 DOCX 88개 기본 출력 변화 0
