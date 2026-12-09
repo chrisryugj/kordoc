@@ -45,6 +45,15 @@ describe("scanInlineSegments", () => {
     const segs = scanInlineSegments("주소: 서울시 강남구, 기타 내용")
     assert.equal(segs[0].value, "서울시 강남구")
   })
+
+  it("주소 칸은 쉼표 뒤가 동·호·층이면 값이 이어진다 (채울 때 뒷부분이 남지 않게)", () => {
+    assert.equal(scanInlineSegments("주소: 가온시 한빛로 12, 101동 202호")[0].value, "가온시 한빛로 12, 101동 202호")
+    assert.equal(scanInlineSegments("소재지: 별빛로 7, 가온빌딩 5층")[0].value, "별빛로 7, 가온빌딩 5층")
+    const segs = scanInlineSegments("주소: 한빛로 3, 3층 성명: 홍길동")
+    assert.deepEqual(segs.map(s => [s.label, s.value]), [["주소", "한빛로 3, 3층"], ["성명", "홍길동"]])
+    // 주소 칸이 아니면 쉼표에서 끝(기존 동작)
+    assert.equal(scanInlineSegments("비고: 12, 3층")[0].value, "12")
+  })
 })
 
 // ─── extractFormFields / extractFormSchema ──────────

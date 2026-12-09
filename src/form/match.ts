@@ -356,6 +356,9 @@ export interface InlineSegment {
 
 /** 라벨 앞 여는 괄호 → 값이 끝나는 짝 닫는 괄호("[부서명: …]"·"(대표자: …)") */
 const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "〕", "(": ")", "（": "）" }
+/** 주소 칸 이름 · 쉼표 뒤 주소 이어짐(동·호·층·번지, 건물 이름 뒤 동·호) */
+const ADDRESS_LABEL_RE = /주\s*소|소재지|거주지/
+const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{0,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
 const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})\s*[:：]/g
 /** 값 끝의 날인 표시("(인)"·"(서명 또는 인)") — 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
@@ -403,7 +406,14 @@ export function scanInlineSegments(text: string): InlineSegment[] {
     while (vs < text.length && (text[vs] === " " || text[vs] === "\t")) vs++
     let ve = i + 1 < labels.length ? labels[i + 1].start : text.length
     if (ve < vs) ve = vs // 다음 라벨이 공백 스킵 구간 안에서 시작하는 경우
-    const sep = text.slice(vs, ve).search(/[\n,;]/)
+    // 주소 칸의 쉼표 뒤가 주소 이어짐("…로 12, 101동 202호"·"…, 3층")이면 그 쉼표에서 끊지 않는다: 끊으면 채울 때 뒷부분이 남아
+    // "나래시 별빛로 3, 101동 202호" 가 됐다. 그 밖의 쉼표·쌍반점·줄바꿈은 그대로 값 끝
+    const addr = ADDRESS_LABEL_RE.test(cur.label)
+    let sep = -1
+    for (let k = vs; k < ve; k++) {
+      const c = text[k]
+      if (c === "\n" || c === ";" || (c === "," && !(addr && ADDRESS_CONT_RE.test(text.slice(k + 1, ve))))) { sep = k - vs; break }
+    }
     if (sep !== -1) ve = vs + sep
     if (ve - vs > 100) ve = vs + 100
     // 라벨 앞 여는 괄호("[부서명: 스마트정보과]")의 짝 닫는 괄호에서 값이 끝난다. 값 안에 같은 괄호가 또 열리면 짝을 센다
