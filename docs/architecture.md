@@ -87,7 +87,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwp3/records.ts` | DocInfo 128B / DocSummary 1008B / 헤더 구조 정의 |
 | `src/hwp3/johab.ts` + `johab-symbols.ts` | 상용조합형 cho/jung/jong → 0xAC00 한글 음절 + 5,893개 한자/기호 lookup (rhwp 포팅) |
 | `src/hwp3/reader.ts` | LE binary cursor (Buffer 기반) |
-| `src/hwpml/parser.ts` | HWPML 2.x(XML 기반 HWP) 파싱, ParaShape HeadingType 기반 헤딩 감지 |
+| `src/hwpml/parser.ts` | HWPML 2.x(XML 기반 HWP) 파싱, ParaShape HeadingType 기반 헤딩 감지. 표 격자는 선언 RowCount·ColCount 가 아니라 실제 ROW 수·칸 주소로 재고, 열 MAX_COLS·칸 예산 밖 칸 글은 마지막 칸에 합쳐 TRUNCATED_TABLE(HWP5 와 같다). 각주·미주는 HWPX 표기(`hwpx/notes.ts`): 본문 자리 "N)", 주석 글은 머리 AUTONUM 째 footnoteText(칸·캡션은 " (주: …)"). 그림·도형 캡션(SHAPEOBJECT > CAPTION)은 개체 자리 문단 |
+| `src/odt/parser.ts` | ODT(OpenDocument Text) 파싱. 숨김 스타일은 부모 사슬 값을 스타일마다 기억해 선형 시간, 글 담는 도형(rect·ellipse·caption 등)은 앵커 자리 블록, 메모(office:annotation)는 결과 `memos`(마크다운은 `memos` 옵션일 때만), 병합 칸이 겹친 표는 겹친 칸 글을 앞 병합 칸에 잇고 TRUNCATED_TABLE |
 | `src/pdf/parser.ts` | PDF 텍스트 추출, XY-Cut 읽기 순서, 헤딩 감지, 머리글/바닥글 제거 (텍스트+y클러스터링) |
 | `src/pdf/line-detector.ts` | 선 기반 테이블 감지 엔트리 (구현은 7모듈로 분리 — 재수출 허브) |
 | `src/pdf/line-extract.ts` | 그래픽 ops → 수평/수직 선 추출 + 전처리 (음영 스택 필터, 개방 변 가상 테두리 합성). 행마다 끊어 그은 짧은 획 조각 사슬 잇기 `chainShortSegments`(칸 클립 격자 없는 쪽만, 예산서 세로선 구멍) |

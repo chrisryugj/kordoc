@@ -427,7 +427,10 @@ export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Pr
 export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   if (options?.pages) return { success: false, fileType: "odt", error: "ODT는 쪽 범위 지정을 지원하지 않습니다." }
   try {
-    return { success: true, fileType: "odt", ...await parseOdtDocument(buffer, options) }
+    const doc = await parseOdtDocument(buffer, options)
+    // 메모는 기본 마크다운에 섞지 않는다. memos 옵션일 때만 끝 절로 (다른 형식과 같다)
+    const markdown = options?.memos && doc.memos?.length ? doc.markdown + memosMarkdown(doc.memos) : doc.markdown
+    return { success: true, fileType: "odt", ...doc, markdown }
   } catch (err) {
     return { success: false, fileType: "odt", error: sanitizeError(err), code: err instanceof OdtCorruptError ? "CORRUPTED" : classifyError(err) }
   }

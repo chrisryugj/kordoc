@@ -528,10 +528,7 @@ describe("ODT", () => {
       [await archive(document("<t:p>닫히지 않음")), "CORRUPTED"],
       [await archive(`<o:document-content ${ns}><o:body><o:spreadsheet/></o:body></o:document-content>`), "CORRUPTED"],
       [await archive("암호문", { "META-INF/manifest.xml": `<m:manifest xmlns:m="${manifest}"><m:file-entry m:full-path="content.xml"><m:encryption-data/></m:file-entry></m:manifest>` }), "ENCRYPTED"],
-      [await archive(document(`<g:table>
-        <g:table-row><g:table-cell g:number-rows-spanned="2"><t:p>병합</t:p></g:table-cell></g:table-row>
-        <g:table-row><g:table-cell><t:p>겹치는 칸</t:p></g:table-cell></g:table-row>
-      </g:table>`)), "CORRUPTED"],
+      // 병합 칸이 겹치는 표는 더는 문서 실패가 아니다. 겹친 칸 글을 병합 칸에 잇고 경고한다 (tests/review51-odt.test.ts)
       [await archive(document('<g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table>')), "DECOMPRESSION_BOMB"],
       [await archive(document('<t:p>앞<t:s t:c="999999999"/>뒤</t:p>')), "DECOMPRESSION_BOMB"],
       [await archive(document('<t:p><d:frame><d:text-box><g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table></d:text-box></d:frame></t:p>')), "DECOMPRESSION_BOMB"],

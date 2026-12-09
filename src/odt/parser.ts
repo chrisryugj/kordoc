@@ -5,8 +5,9 @@ import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
-import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
+import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import { locateMemoBlocks } from "../memo-notes.js"
 import { DOMParser } from "../xml/dom.js"
 
 const NS = "urn:oasis:names:tc:opendocument:xmlns:"
@@ -29,6 +30,13 @@ const BLOCK_WRAPPERS = new Set([
   "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph",
 ])
 const ROW_WRAPPERS = new Set(["table-header-rows", "table-rows", "table-row-group"])
+/**
+ * 글(text:p·text:list)을 품을 수 있는 ODF 도형: 사각형·선·꺾은선·다각형·정다각형·패스·원·타원·연결선·말풍선·치수선·사용자 정의 도형.
+ * 종전엔 custom-shape 만 읽어 나머지 도형 안 글이 경고 없이 사라졌다
+ */
+const TEXT_SHAPES = new Set([
+  "custom-shape", "rect", "line", "polyline", "polygon", "regular-polygon", "path", "circle", "ellipse", "connector", "caption", "measure",
+])
 
 export class OdtCorruptError extends KordocError {}
 
@@ -218,18 +226,27 @@ function readHiddenStyles(...roots: (Element | undefined)[]): HiddenStyles {
     }
   }
   const hidden: HiddenStyles = { text: new Map(), paragraph: new Set() }
+  // 스타일마다 찾은 값을 기억해 사슬의 각 단을 한 번만 읽는다. 스타일마다 사슬을 처음부터 다시 읽으면 n 단 사슬이 n²/2 번이었다(2만 단 104KB 25초)
+  const resolved = new Map<string, boolean | undefined>()
   for (const key of declared.keys()) {
     const [family, name] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)]
-    const seen = new Set<string>()
-    let current = declared.get(key)
-    // 부모 사슬을 따라 처음 정해진 값을 쓴다. 고리가 있으면 멈춘다.
-    while (current && current.display === undefined && current.parent && !seen.has(current.parent)) {
-      seen.add(current.parent)
-      current = declared.get(`${family}:${current.parent}`)
+    const path: string[] = []
+    const onPath = new Set<string>()
+    let value: boolean | undefined
+    // 부모 사슬을 따라 처음 정해진 값을 쓴다. 없는 부모·고리에서 멈춘다.
+    for (let at: string | undefined = key; at !== undefined;) {
+      if (resolved.has(at)) { value = resolved.get(at); break }
+      const style = declared.get(at)
+      if (!style || onPath.has(at)) break
+      path.push(at)
+      onPath.add(at)
+      if (style.display !== undefined) { value = style.display; break }
+      at = style.parent ? `${family}:${style.parent}` : undefined
     }
-    if (current?.display === undefined) continue
-    if (family === "text") hidden.text.set(name, !current.display)
-    else if (!current.display) hidden.paragraph.add(name)
+    for (const step of path) resolved.set(step, value)
+    if (value === undefined) continue
+    if (family === "text") hidden.text.set(name, !value)
+    else if (!value) hidden.paragraph.add(name)
   }
   return hidden
 }
@@ -261,6 +278,14 @@ interface Note {
   blocks: IRBlock[]
 }
 
+/** 문단에서 연 메모. 붙은 글은 같은 이름의 office:annotation-end 까지(이름 없는 메모는 빈 글, 끝이 다른 문단이면 문단 끝까지) */
+interface OpenMemo {
+  memo: MemoNote
+  name: string | null
+  start: number
+  end?: number
+}
+
 function* tableRows(element: Element, depth: number): Generator<Element> {
   checkDepth(depth)
   for (const el of elementChildren(element)) {
@@ -274,10 +299,15 @@ class OdtReader {
   private cells = 0
   private chars = 0
   private readingNote = false
+  private readingMemo = false
   private readonly listIds = new Map<string, number>()
   private readonly lastListNumbers = new Map<string, number>()
   /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
   hiddenTextSkipped = false
+  /** 메모(office:annotation), 문서 순서. 본문에는 섞지 않는다 */
+  readonly memos: MemoNote[] = []
+  /** 병합 칸이 겹쳐 앞 칸에 글을 잇거나 병합을 줄인 칸 수(경고용) */
+  overlappedCells = 0
 
   constructor(
     private readonly styles: ListStyles,
@@ -294,18 +324,23 @@ class OdtReader {
     const blocks: IRBlock[] = []
     const parts: string[] = []
     const notes: Note[] = []
+    const openMemos: OpenMemo[] = []
+    // 메모 자리는 이스케이프·링크 표기 전 글로 센다(HWPX 메모의 붙은 글·문단과 같은 꼴). parts 는 "\$"·"[글](주소)" 가 섞여 자리가 어긋났다
+    let plain = ""
     let pendingSpace = false
     let headingLevel = element.localName === "h"
       ? Math.min(6, Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1))
       : undefined
-    const add = (value: string): void => {
+    const add = (value: string, raw = value): void => {
       if (!value) return
       if (pendingSpace && parts.length) {
         this.countText(1, copies)
         parts.push(" ")
+        plain += " "
       }
       this.countText(value.length, copies)
       parts.push(value)
+      plain += raw
       pendingSpace = false
     }
     const finishLink = ({ href, start }: InlineLink): void => {
@@ -318,6 +353,13 @@ class OdtReader {
     }
     const emit = (keepEmpty: boolean): void => {
       const joined = parts.join("")
+      for (const open of openMemos) {
+        open.memo.paragraph = plain
+        open.memo.offset = Math.min(open.start, plain.length)
+        open.memo.anchor = plain.slice(open.start, open.end ?? plain.length).trim()
+      }
+      openMemos.length = 0
+      plain = ""
       // span·CDATA 경계에서 나뉜 태그 모양 원문 글자까지 이스케이프한다.
       const text = escapeLiteralTags(joined)
       this.countText(text.length - joined.length, copies)
@@ -360,12 +402,27 @@ class OdtReader {
           const whitespace = /[ \t\n\r]+/g
           const value = (node.nodeValue ?? "").replace(whitespace, " ")
           if (value.startsWith(" ")) pendingSpace = true
-          add(escapeLiteralDollar(value.replace(/^ | $/g, "")))
+          const bare = value.replace(/^ | $/g, "")
+          add(escapeLiteralDollar(bare), bare)
           if (value.endsWith(" ")) pendingSpace = true
           continue
         }
         if (node.nodeType !== 1) continue
         const inline = node as Element
+        if (inline.namespaceURI === OFFICE) {
+          // 메모는 본문에 섞지 않고 결과 memos 로(DOCX·HWPX·HWP5·XLSX 메모와 같은 꼴). 종전엔 OFFICE 요소라 경고 없이 버렸다
+          if (inline.localName === "annotation") {
+            const memo = this.readMemo(inline, level + 1, copies)
+            const name = inline.getAttributeNS(OFFICE, "name")
+            const start = pendingSpace && parts.length ? plain.length + 1 : plain.length
+            if (memo) openMemos.push({ memo, name, start, end: name ? undefined : start })
+          } else if (inline.localName === "annotation-end") {
+            const name = inline.getAttributeNS(OFFICE, "name")
+            const open = openMemos.find(o => o.name && o.name === name && o.end === undefined)
+            if (open) open.end = plain.length
+          }
+          continue
+        }
         if (inline.namespaceURI === DRAW) {
           const drawing = this.drawingBlocks(inline, level + 1, copies)
           if (drawing.length) {
@@ -440,6 +497,23 @@ class OdtReader {
     }
   }
 
+  /** 메모 글(메모 안 문단을 줄로)·작성자·시각. 문서 순서대로 memos 에 넣는다. 붙은 글·문단은 readParagraph 가 채운다 */
+  private readMemo(element: Element, depth: number, copies: number): MemoNote | undefined {
+    if (this.readingMemo) return undefined
+    this.readingMemo = true
+    try {
+      const text = cellText(this.blocks(element, depth + 1, copies), true)
+      if (!text) return undefined
+      const author = child(element, DC, "creator")?.textContent?.trim()
+      const createdAt = child(element, DC, "date")?.textContent?.trim()
+      const memo: MemoNote = { text, anchor: "", paragraph: "", offset: 0, ...(author ? { author } : {}), ...(createdAt ? { createdAt } : {}) }
+      this.memos.push(memo)
+      return memo
+    } finally {
+      this.readingMemo = false
+    }
+  }
+
   private tableBlock(element: Element, depth: number, copies: number): IRBlock[] {
     const table = this.readTable(element, depth, copies)
     return table.rows && table.cols ? [{ type: "table", table }] : []
@@ -447,7 +521,7 @@ class OdtReader {
 
   private drawingBlocks(element: Element, depth: number, copies: number): IRBlock[] {
     checkDepth(depth)
-    if (element.localName === "custom-shape") return this.blocks(element, depth + 1, copies)
+    if (TEXT_SHAPES.has(element.localName)) return this.blocks(element, depth + 1, copies)
     if (element.localName === "frame") {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
@@ -572,6 +646,7 @@ class OdtReader {
     if (this.cells > MAX_TABLE_CELLS) throw new KordocError("ODT 표 칸 수 크기 초과")
     const rows: OdtCell[][] = []
     const coveredUntil = new Array<number>(width).fill(0)
+    const coveredBy = new Array<OdtCell | undefined>(width)
     for (const layout of layouts) {
       const prototypes = layout.cells.map(cell => {
         const blocks = this.blocks(cell.element, depth + 2, copies * layout.repeat * cell.repeat)
@@ -590,14 +665,25 @@ class OdtReader {
         for (const cell of prototypes) {
           for (let c = 0; c < cell.repeat; c++) {
             const colAddr = cell.colAddr + c
-            for (let covered = colAddr; covered < colAddr + cell.colSpan; covered++) {
-              if (coveredUntil[covered] > rowAddr) throw new OdtCorruptError("ODT 표에서 병합 칸이 겹칩니다")
-              coveredUntil[covered] = rowAddr + cell.rowSpan
+            const blocks = cell.blocks && (c || r ? structuredClone(cell.blocks) : cell.blocks)
+            // 앞 병합 칸이 덮은 자리에 놓인 칸(손상 파일)은 글·구조를 그 병합 칸에 잇고, 덮인 열에 걸친 병합은 그 앞에서 자른다.
+            // 표 빌더 직접 배치·HWP5 겹침 정리와 같은 규칙. 종전엔 이 표 하나 때문에 문서 전체가 CORRUPTED 였다
+            const owner = coveredUntil[colAddr] > rowAddr ? coveredBy[colAddr] : undefined
+            if (owner) {
+              this.overlappedCells++
+              mergeCell(owner, cell.text, blocks)
+              continue
             }
-            row.push({
-              rowAddr, colAddr, rowSpan: cell.rowSpan, colSpan: cell.colSpan,
-              text: cell.text, blocks: cell.blocks && (c || r ? structuredClone(cell.blocks) : cell.blocks),
-            })
+            let colSpan = cell.colSpan
+            for (let k = 1; k < colSpan; k++) {
+              if (coveredUntil[colAddr + k] > rowAddr) { colSpan = k; this.overlappedCells++; break }
+            }
+            const placed: OdtCell = { rowAddr, colAddr, rowSpan: cell.rowSpan, colSpan, text: cell.text, blocks }
+            for (let covered = colAddr; covered < colAddr + colSpan; covered++) {
+              coveredUntil[covered] = rowAddr + cell.rowSpan
+              coveredBy[covered] = placed
+            }
+            row.push(placed)
           }
         }
         rows.push(row)
@@ -618,6 +704,15 @@ class OdtReader {
     }
     return table
   }
+}
+
+/** 겹친 칸의 글·구조를 병합 칸에 잇는다. 어느 한쪽에 구조 블록이 있으면 다른 쪽 글도 문단 블록으로 함께 둔다 */
+function mergeCell(owner: OdtCell, text: string, blocks: IRBlock[] | undefined): void {
+  if (owner.blocks || blocks) {
+    const asBlocks = (t: string): IRBlock[] => t ? [{ type: "paragraph", text: t, preserveWhitespace: true }] : []
+    owner.blocks = [...(owner.blocks ?? asBlocks(owner.text)), ...(blocks ?? asBlocks(text))]
+  }
+  if (text) owner.text = owner.text ? `${owner.text}\n${text}` : text
 }
 
 function cellText(blocks: IRBlock[], includeTables = false): string {
@@ -655,6 +750,10 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content))
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
+  if (reader.overlappedCells) {
+    warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 병합 칸이 겹쳐 칸 ${reader.overlappedCells}개의 글을 앞 병합 칸에 잇거나 병합을 줄였습니다` })
+  }
+  const memos = locateMemoBlocks(blocks, reader.memos)
   const outline: OutlineItem[] = blocks.flatMap(block =>
     block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])
   return {
@@ -663,5 +762,6 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
     metadata: readMetadata(meta, content.getAttributeNS(OFFICE, "version")),
     outline: outline.length ? outline : undefined,
     warnings: warnings.length ? warnings : undefined,
+    ...(memos.length ? { memos } : {}),
   }
 }
