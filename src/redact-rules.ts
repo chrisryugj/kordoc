@@ -178,18 +178,19 @@ const serialBefore = (x: Match): boolean => SERIAL_BEFORE_RE.test(before(x, 20))
 const PHONE_PREFIX = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|60|50[2-8])"
 const PHONE_AREA = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|50[2-8])"
 /**
- * 전화번호 구분자 한 자리 — 하이픈(앞뒤 공백 0~2칸: "02- 3668-1330", "031- 405 -8255"), 공백 1~2칸, 온점.
- * 두 자리는 따로 고르되 온점은 온점끼리만(phoneSepsOk) — "010.1234-5678" 혼합은 미탐 계약 유지
+ * 전화번호 구분자 한 자리: 하이픈(앞뒤 공백 0~2칸: "02- 3668-1330", "031- 405 -8255"), 공백 1~3칸, 온점·가운뎃점·빗금·물결.
+ * 두 자리는 따로 고르되 기호(온점·가운뎃점·빗금·물결)는 같은 기호끼리만(phoneSepsOk). "010.1234-5678" 혼합은 미탐 계약 유지
  */
-const PHONE_SEP = "(?: {0,2}- {0,2}| {1,2}|\\.)"
+const PHONE_SEP = "(?: {0,2}- {0,2}| {1,3}|[.·/~])"
 /** 전화번호 끝 경계 — 영숫자·@·하이픈이 붙으면 더 긴 코드(예산과목 064-1100-1131-301-210) */
 const PHONE_END = "(?![\\w@-])"
 
-/** 두 구분자 조합 — 둘 다 없거나 둘 다 있고, 온점은 온점끼리. 온점 구분이면 뒤 ".숫자"(더 긴 점 코드) 거부 */
+/** 두 구분자 조합: 둘 다 없거나 둘 다 있고, 기호(온점·가운뎃점·빗금·물결)는 같은 기호끼리. 기호 구분이면 뒤 "기호+숫자"(더 긴 코드) 거부 */
 function phoneSepsOk(x: Match, s1: string, s2: string): boolean {
   if ((s1 === "") !== (s2 === "")) return false
-  if ((s1 === ".") !== (s2 === ".")) return false
-  return s1 !== "." || !/^\.\d/.test(after(x, 2))
+  const sym = (s: string) => /^[.·/~]$/.test(s)
+  if ((sym(s1) || sym(s2)) && s1 !== s2) return false
+  return !sym(s1) || !(after(x, 2)[0] === s1 && /\d/.test(after(x, 2)[1] ?? ""))
 }
 
 /**
@@ -216,7 +217,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   rrn: [
     { // 하이픈형 (앞뒤 공백 0~2칸, 유니코드 대시는 정규화로 흡수). 뒤에 "-글자"는 허용, "-숫자"는 더 긴 코드.
       // 법인 라벨만 있으면 제외
-      re: /(?<![\w-])(?<front>\d{6})(?<sep> {0,2}- {0,2})(?<back>[1-8]\d{6})(?![\w])(?!-\d)/dg,
+      re: /(?<![\w-])(?<front>\d{6})(?<sep> {0,3}- {0,3})(?<back>[1-8]\d{6})(?![\w])(?!-\d)/dg,
       ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]) && !crnOnly(x),
       mask: ["back"],
     },
@@ -229,6 +230,12 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       re: /(?<![\w@.-])(?<front>\d{6})(?<sep>[ .·/~]?)(?<back>[1-8]\d{6})(?![\w@-])/dg,
       needs: "rrn",
       ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]),
+      mask: ["back"],
+    },
+    { // 뒷자리만 적은 것 ("주민번호 뒷자리 1234568"). 주민번호 라벨과 "뒷자리" 가 바로 앞에 있을 때만
+      re: /(?<=뒷\s?(?:자리|번호)\s{0,2}[:：]?\s{0,2})(?<back>[1-8]\d{6})(?![\w@-])/dg,
+      needs: "rrn",
+      ok: () => true,
       mask: ["back"],
     },
   ],
@@ -252,6 +259,12 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   email: [
     {
       re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+) ?@ ?${EMAIL_DOMAIN}`, "dg"),
+      ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
+      mask: ["lrest"],
+      maskAll: true,
+    },
+    { // @ 를 말로 적은 것: "gaon.kim(at)example.go.kr" · "gaon.kim [at] example.go.kr" · "gaon.kim 골뱅이 example.go.kr"
+      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+) ?(?:\\(at\\)|\\[at\\]|골뱅이) ?${EMAIL_DOMAIN}`, "dgi"),
       ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
       mask: ["lrest"],
       maskAll: true,
@@ -337,6 +350,12 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
     { // 국제 표기: +82 10-1234-5678, +82-2-123-4567, +82 (0)10 1234 5678, +821012345678
       re: new RegExp(`(?<![\\w@+])(?<cc>\\+82)(?<s0>[-. ]?)(?:\\(0\\) ?)?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => phoneSepsOk(x, g(x, "s1"), g(x, "s2")) && phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), g(x, "s1") === ""),
+      mask: ["mid"],
+    },
+    { // 82 를 붙여 쓴 국제 번호(821023456789). + 없이는 다른 숫자와 같아 전화 라벨이 있을 때만
+      re: new RegExp(`(?<![\\w@+])82(?<pre>1[016789])(?<mid>\\d{3,4})(?<last>\\d{4})${PHONE_END}`, "dg"),
+      needs: "phone",
+      ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), true),
       mask: ["mid"],
     },
     { // 대표번호 15xx·16xx·18xx — 구분자 필수. 연도 범위 모양(1592-1598)·온점/공백 구분은 전화 라벨이 있을 때만.
