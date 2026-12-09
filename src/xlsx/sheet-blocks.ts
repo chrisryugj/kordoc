@@ -83,10 +83,13 @@ export function sheetToBlocks(
   // (시트 전체를 덮는 병합 하나가 칸 수만큼 키를 만들지 않게 남은 행·열만 돈다)
   const mergeMap = new Map<string, { colSpan: number; rowSpan: number; text: string }>()
   const mergeSkip = new Set<string>()
+  // 남은 행·열 목록은 오름차순이다: 병합마다 목록 전체를 거르면 행마다 병합이 있는 시트가 제곱 시간이었다(16만 행 30초) → 이분 탐색으로 범위만
+  const lower = (a: number[], v: number) => { let lo = 0, hi = a.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < v) lo = mid + 1; else hi = mid } return lo }
+  const within = (a: number[], from: number, to: number) => a.slice(lower(a, from), lower(a, to + 1))
   for (const m of merges) {
     if (m.r2 < m.r1 || m.c2 < m.c1) continue // 거꾸로 적힌 병합(손상 파일) — span 0 이하 칸은 builder 에서 글이 사라진다
-    const rr = keepRows.filter(r => r >= m.r1 && r <= m.r2)
-    const cc = keepCols.filter(c => c >= m.c1 && c <= m.c2)
+    const rr = within(keepRows, m.r1, m.r2)
+    const cc = within(keepCols, m.c1, m.c2)
     if (!rr.length || !cc.length) continue
     // 병합 글은 원래 머리 칸의 글 — 머리 행·열이 빠졌으면 병합 안 첫 글
     let text = rows.get(m.r1)?.[m.c1] ?? ""

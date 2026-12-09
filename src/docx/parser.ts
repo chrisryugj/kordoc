@@ -46,25 +46,28 @@ function matchesLocal(el: Element, localName: string): boolean {
  */
 function effectiveChildElements(parent: Element | Document): Element[] {
   const result: Element[] = []
-  const children = parent.childNodes
-  for (let i = 0; i < children.length; i++) {
-    const node = children[i]
+  // 재귀 대신 스택으로 (차례는 같다): 콘텐츠 컨트롤 4000겹쯤에서 호출 스택이 넘쳐 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: parent.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const node = top.list[top.i++]
     if (node.nodeType !== 1) continue
     const el = node as Element
     if (matchesLocal(el, "sdt")) {
-      // sdtContent 안으로 평탄화 (중첩 sdt 대비 재귀)
+      // sdtContent 안으로 평탄화 (중첩 sdt 도). 여럿이면 앞 것부터 펼치게 거꾸로 쌓는다
+      const contents: Element[] = []
       for (let j = 0; j < el.childNodes.length; j++) {
         const c = el.childNodes[j]
-        if (c.nodeType === 1 && matchesLocal(c as Element, "sdtContent")) {
-          result.push(...effectiveChildElements(c as Element))
-        }
+        if (c.nodeType === 1 && matchesLocal(c as Element, "sdtContent")) contents.push(c as Element)
       }
+      for (let k = contents.length - 1; k >= 0; k--) stack.push({ list: contents[k].childNodes as unknown as ArrayLike<Node>, i: 0 })
     } else if (matchesLocal(el, "ins") || matchesLocal(el, "moveTo") || matchesLocal(el, "customXml") || matchesLocal(el, "smartTag")
       || matchesLocal(el, "dir") || matchesLocal(el, "bdo")) {
       // w:ins(변경추적 삽입)·w:moveTo(변경추적 이동의 새 자리)·w:customXml(사용자 XML, 문단 안·본문 모두)·w:smartTag·w:dir·w:bdo(양방향
       // 글 조각, #107)도 자식 run·문단을 그대로 노출 — 안 펼치면 전량 소실.
       // w:del·w:moveFrom(이동의 옛 자리)은 지운 글이므로 계속 제외.
-      result.push(...effectiveChildElements(el))
+      stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
     } else {
       result.push(el)
     }
@@ -94,20 +97,17 @@ function inlineRuns(parent: Element): Element[] {
 /** 재귀적으로 localName 매칭 — getElementsByTagName 대안 */
 function findElements(parent: Element | Document, localName: string): Element[] {
   const result: Element[] = []
-  const walk = (node: Element | Document) => {
-    const children = node.childNodes
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]
-      if (child.nodeType === 1) {
-        const el = child as Element
-        if (el.localName === localName || el.tagName?.endsWith(`:${localName}`)) {
-          result.push(el)
-        }
-        walk(el)
-      }
-    }
+  // 문서 차례(앞 순회)를 스택으로: 재귀로 걸으면 4000겹 중첩에서 호출 스택이 넘쳐 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: parent.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const child = top.list[top.i++]
+    if (child.nodeType !== 1) continue
+    const el = child as Element
+    if (el.localName === localName || el.tagName?.endsWith(`:${localName}`)) result.push(el)
+    stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }
-  walk(parent)
   return result
 }
 
@@ -628,10 +628,12 @@ function parseParagraph(
   const styleOutline = style?.outlineLevel !== undefined && style.outlineLevel >= 0 && style.outlineLevel <= 5 ? style.outlineLevel : undefined
   const outlineLevel = directOutline === 9 ? 9 : styleOutline ?? directOutline ?? style?.outlineLevel
   if (outlineLevel !== undefined && outlineLevel >= 0 && outlineLevel <= 5) {
+    // 제목에 단 각주도 싣는다 (렌더러가 제목 각주를 낸다): 제목 각주 글이 경고 없이 빠졌다
     return {
       type: "heading",
       text: label ? `${label} ${text}` : text,
       level: outlineLevel + 1,
+      ...(footnoteText ? { footnoteText } : {}),
     }
   }
 
@@ -761,7 +763,8 @@ function parseTable(
       if (tcPrEls.length > 0) {
         const gridSpanEls = getChildElements(tcPrEls[0], "gridSpan")
         if (gridSpanEls.length > 0) {
-          colSpan = parseInt(getAttr(gridSpanEls[0], "val") ?? "1", 10) || 1
+          // 음수·0 은 1 로 (음수 gridSpan 이 뒤 칸 글을 지웠다. gridBefore 는 이미 막는다)
+          colSpan = Math.max(1, parseInt(getAttr(gridSpanEls[0], "val") ?? "1", 10) || 1)
         }
         const vMergeEls = getChildElements(tcPrEls[0], "vMerge")
         if (vMergeEls.length > 0) {
@@ -780,18 +783,19 @@ function parseTable(
 
   // 내용 있는 continue 셀 보존: 위쪽 시작 셀이 있으면 텍스트 합류, 없으면(restart
   // 없는 고아 continue) 일반 셀로 승격해 병합 흡수에서 제외
+  // 열마다 위에서 가장 가까운 시작 칸을 기억하며 내려간다: 칸마다 위 행을 거슬러 찾으면 글 든 continue 칸이 많은 표가 제곱 시간이었다(4000행 20초)
+  const lastStart = new Map<number, RawDocxCell>()
   for (let r = 0; r < rawRows.length; r++) {
     for (const cell of rawRows[r]) {
-      if (cell.vMerge !== "continue" || !cell.text) continue
-      let start: RawDocxCell | undefined
-      for (let pr = r - 1; pr >= 0 && !start; pr--) {
-        start = rawRows[pr].find(pc => pc.col === cell.col && pc.vMerge !== "continue")
-      }
+      if (cell.vMerge !== "continue") { lastStart.set(cell.col, cell); continue }
+      if (!cell.text) continue
+      const start = lastStart.get(cell.col)
       if (start) {
         start.text = start.text ? `${start.text}\n${cell.text}` : cell.text
         cell.text = ""
       } else {
         cell.vMerge = null
+        lastStart.set(cell.col, cell)
       }
     }
   }
@@ -827,11 +831,13 @@ function collectCellText(
   depth: number,
 ): string[] {
   const parts: string[] = []
-  if (depth > 20) return parts
+  // 더 깊은 표는 읽지 않는다: 그 자리에 생략 표시를 남긴다 (글이 경고 없이 빠졌다)
+  if (depth > 20) return ["…(표 중첩이 깊어 생략)"]
   for (const el of effectiveChildElements(tc)) {
     if (matchesLocal(el, "p")) {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
-      if (block?.text) parts.push(block.text)
+      // 칸 안 문단의 각주는 HWPX 와 같은 꼴 "(주: …)" 로 칸 글에 (글만 담아 각주가 경고 없이 빠졌다)
+      if (block?.text) parts.push(block.footnoteText ? `${block.text} (주: ${block.footnoteText})` : block.text)
       for (const tp of collectTextboxParagraphs(el)) {
         const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
         if (tb?.text) parts.push(tb.text)
@@ -889,6 +895,12 @@ async function buildImageMap(
 
     const imgFile = zip.file(imgPath)
     if (!imgFile) continue
+    // 그림이 아닌 미디어·OLE 파트(NEVER_READ_RE)는 ZIP 상한에서 빼고 세므로 풀지 않는다: 그림 관계가 .bin 을 가리키면
+    // 90MB 짜리 셋(합계 270MB)을 상한(100MB) 밖에서 풀었다
+    if (NEVER_READ_RE.test(imgPath)) {
+      warnings.push({ code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${imgPath}` })
+      continue
+    }
 
     try {
       // 삼항 안 await 는 CJS 빌드(sucrase)가 못 읽는다 — if 로
@@ -1219,6 +1231,10 @@ export async function parseDocxDocument(
       if (block) blocks.push(block)
       // 표 칸 안 차트·SmartArt — 칸 글은 평문이라 표 바로 뒤에 낸다(표 칸 안 그림이 문서 끝 참조로 가는 것과 같은 까닭)
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
+    } else if (localName === "altChunk") {
+      // 다른 형식 덩이(HTML·RTF·다른 문서를 그대로 넣은 것)는 읽지 않는다: 그 글이 경고 없이 빠졌다 → 알린다
+      const target = rels.get(getAttr(el, "id") ?? "")
+      warnings.push({ code: "UNSUPPORTED_ELEMENT", message: `DOCX 본문에 끼워 넣은 다른 형식 덩이(altChunk${target ? `: ${target}` : ""})의 글은 읽지 않았습니다. 원본 프로그램에서 열어 내용을 확인하세요.` })
     }
     if (breaks) {
       for (let i = first; i < blocks.length; i++) blocks[i].pageNumber ??= page
@@ -1248,6 +1264,9 @@ export async function parseDocxDocument(
   if (rendered && options?.pages) {
     const keep = parsePageRange(options.pages, page)
     blocks.splice(0, blocks.length, ...blocks.filter(b => b.pageNumber === undefined || keep.has(b.pageNumber)))
+  } else if (options?.pages) {
+    // 쪽 정보(Word 가 저장한 쪽 나눔)가 없으면 거르지 못한다는 것을 알린다: 범위를 말없이 무시해 1쪽 글이 그대로 나왔다
+    warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", message: "이 DOCX 에는 쪽 나눔 정보가 없어 쪽 범위를 적용하지 못하고 문서 전체를 읽었습니다(Word 밖에서 만든 문서)." })
   }
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)

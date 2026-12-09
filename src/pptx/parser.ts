@@ -329,6 +329,11 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
   if (!filename) {
     const file = ctx.zip.file(rel.target)
     if (!file) return null
+    // 그림이 아닌 미디어·OLE 파트는 ZIP 상한에서 빼고 세므로 풀지 않는다(그림 관계가 .bin 을 가리키면 상한 밖에서 풀었다)
+    if (NEVER_READ_RE.test(rel.target)) {
+      ctx.warnings.push({ page: ctx.page, code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${rel.target}` })
+      return null
+    }
     const ext = partExtension(rel.target)
     filename = `image_${String(ctx.imageNames.size + 1).padStart(3, "0")}.${ext}`
     try {
@@ -374,7 +379,11 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
 
 /** p:spTree 를 그리는 순서대로 — 그룹(p:grpSp)은 펼치고 mc:AlternateContent 는 Choice 쪽을 본다 */
 async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], depth = 0): Promise<void> {
-  if (depth > MAX_XML_DEPTH) return
+  if (depth > MAX_XML_DEPTH) {
+    // 더 깊은 그룹은 읽지 않는다는 것을 알린다 (그 글이 경고 없이 빠졌다)
+    if (!ctx.warnings.some(w => w.page === ctx.page && w.message.startsWith("그룹이 "))) ctx.warnings.push({ page: ctx.page, code: "PARTIAL_PARSE", message: `그룹이 ${MAX_XML_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
+    return
+  }
   for (const el of elementChildren(tree)) {
     switch (localName(el)) {
       case "grpSp":

@@ -122,20 +122,23 @@ export function precheckZipSize(
     }
     if (eocdOffset < 0) return { totalUncompressed: 0, entryCount: 0 }
 
-    const entryCount = data.getUint16(eocdOffset + 10, true)
-    if (entryCount > maxEntries) {
-      throw new KordocError(`ZIP 엔트리 수 초과: ${entryCount} (최대 ${maxEntries})`)
+    const declaredCount = data.getUint16(eocdOffset + 10, true)
+    if (declaredCount > maxEntries) {
+      throw new KordocError(`ZIP 엔트리 수 초과: ${declaredCount} (최대 ${maxEntries})`)
     }
 
-    const cdSize = data.getUint32(eocdOffset + 12, true)
     const cdOffset = data.getUint32(eocdOffset + 16, true)
-    if (cdOffset + cdSize > len) return { totalUncompressed: 0, entryCount }
+    if (cdOffset >= len) return { totalUncompressed: 0, entryCount: declaredCount }
 
     let totalUncompressed = 0
     let mediaUncompressed = 0
+    let entryCount = 0
     let pos = cdOffset
-    for (let i = 0; i < entryCount && pos + 46 <= cdOffset + cdSize; i++) {
+    // 중앙 디렉터리는 서명이 이어지는 데까지 센다(JSZip 도 그렇게 읽는다): EOCD 의 엔트리 수·크기를 1 로 고친 폭탄이
+    // 첫 엔트리만 세어 합계·엔트리 수 검사를 지나 270MB 를 풀었다
+    while (pos + 46 <= len) {
       if (data.getUint32(pos, true) !== 0x02014b50) break
+      if (++entryCount > maxEntries) throw new KordocError(`ZIP 엔트리 수 초과: ${entryCount} 넘음 (최대 ${maxEntries})`)
       // 비압축 크기는 중앙 디렉터리와 지역 헤더 중 큰 값 — JSZip 은 지역 헤더 크기로 풀고(readZipEntry 가 그 크기를 넘으면 끊는다),
       // 한쪽만 작게 속여 합계 검사를 비켜 가지 못하게 둘 다 본다
       const localOff = data.getUint32(pos + 42, true)
@@ -160,7 +163,8 @@ export function precheckZipSize(
       throw new KordocError(`ZIP 비압축 크기 초과: ${mb(totalUncompressed)}MB (최대 ${maxUncompressedSize / 1024 / 1024}MB)${mediaNote}`)
     }
 
-    return { totalUncompressed, entryCount }
+    // 센 엔트리가 없으면(중앙 디렉터리 서명이 깨짐) EOCD 값을, 속인 값보다 많이 셌으면 센 값을
+    return { totalUncompressed, entryCount: Math.max(declaredCount, entryCount) }
   } catch (err) {
     if (err instanceof KordocError) throw err
     return { totalUncompressed: 0, entryCount: 0 }

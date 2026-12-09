@@ -9,7 +9,7 @@ import { KordocError } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
-import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile } from "./shared.js"
+import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile, SAME_AS_INPUT } from "./shared.js"
 
 /** fields + formats 를 FillInput 맵으로 결합 (formats의 라벨은 fields와 동일 표기 기준) */
 export function buildFillInputs(fields: Record<string, FillValue>, formats?: Record<string, string>): Record<string, FillInput> {
@@ -65,7 +65,7 @@ export function registerFormTools(server: McpServer): void {
 
         const form = extractFormFields(result.blocks)
         return {
-          content: [{ type: "text", text: JSON.stringify(form, null, 2) }],
+          content: [{ type: "text", text: capResponseText(JSON.stringify(form, null, 2)) }],
         }
       } catch (err) {
         return {
@@ -123,7 +123,9 @@ export function registerFormTools(server: McpServer): void {
           }
           buffer = readBuiltinTemplate(t)
         } else if (file_path) {
-          buffer = (await readValidatedFile(file_path)).buffer
+          const got = await readValidatedFile(file_path)
+          if (outPath && await isSameFile(outPath, got.resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
+          buffer = got.buffer
         } else {
           return {
             content: [{ type: "text", text: "file_path 또는 template 중 하나를 지정해주세요" }],
@@ -243,7 +245,7 @@ export function registerFormTools(server: McpServer): void {
             }
           }
           return {
-            content: [{ type: "text", text: `[${summary}]\n\n⚠️ output_path를 지정하면 HWPX 파일로 저장됩니다. 미리보기:\n\n${previewMd}` }],
+            content: [{ type: "text", text: capResponseText(`[${summary}]\n\n⚠️ output_path를 지정하면 HWPX 파일로 저장됩니다. 미리보기:\n\n${previewMd}`) }],
           }
         }
 
@@ -252,11 +254,11 @@ export function registerFormTools(server: McpServer): void {
           await mkdir(dirname(outPath), { recursive: true })
           await writeOutputFile(outPath, markdown, "utf-8")
           return {
-            content: [{ type: "text", text: `[${summary}]\n\n마크다운 파일 저장: ${outPath}\n\n${previewMd}` }],
+            content: [{ type: "text", text: capResponseText(`[${summary}]\n\n마크다운 파일 저장: ${outPath}\n\n${previewMd}`) }],
           }
         }
         return {
-          content: [{ type: "text", text: `[${summary}]\n\n${previewMd}` }],
+          content: [{ type: "text", text: capResponseText(`[${summary}]\n\n${previewMd}`) }],
         }
       } catch (err) {
         return {
@@ -286,7 +288,8 @@ export function registerFormTools(server: McpServer): void {
     async ({ file_path, image_path, anchor, occurrence, size_mm, mode, dx_mm, dy_mm, output_path }) => {
       try {
         const outPath = safeOutputPath(output_path, new Set([".hwpx"]))
-        let { buffer } = await readValidatedFile(file_path)
+        let { buffer, resolved } = await readValidatedFile(file_path)
+        if (await isSameFile(outPath, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         let format: string = detectFormat(buffer)
         if (format === "hwp" && detectOle2Format(buffer) === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 찍는다
@@ -348,7 +351,8 @@ export function registerFormTools(server: McpServer): void {
     async ({ file_path, anchor, text, author, occurrence, output_path }) => {
       try {
         const outPath = safeOutputPath(output_path, new Set([".hwpx"]))
-        let { buffer } = await readValidatedFile(file_path)
+        let { buffer, resolved } = await readValidatedFile(file_path)
+        if (await isSameFile(outPath, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         let format: string = detectFormat(buffer)
         if (format === "hwp" && detectOle2Format(buffer) === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 메모를 단다
@@ -386,7 +390,8 @@ export function registerFormTools(server: McpServer): void {
     async ({ file_path, edited_markdown, output_path, structure, image_dir }) => {
       try {
         const out = safeOutputPath(output_path, new Set([".hwpx", ".hwp"]))
-        const { buffer } = await readValidatedFile(file_path)
+        const { buffer, resolved } = await readValidatedFile(file_path)
+        if (await isSameFile(out, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         // ZIP(hwpx/xlsx/docx/pptx)·OLE2(hwp/xls) 모두 내부 구조로 세분화한 포맷으로 판정·안내 (#80).
         // 다른 포맷으로 확인될 때만 거부 — 판별 불가(손상 컨테이너 등)는 종전대로 HWPX/HWP 패처가 판단한다
         let format: string = detectFormat(buffer)
@@ -411,6 +416,7 @@ export function registerFormTools(server: McpServer): void {
         const { needsRewrite, rewriteEdited, rewritePath } = await import("../roundtrip/rewrite-fallback.js")
         const rewrite = needsRewrite(result) ? await rewriteEdited(original, isHwpx, edited_markdown, result.success) : null
         const rwOut = rewrite ? safeOutputPath(rewritePath(out), new Set([".hwpx"])) : undefined
+        if (rwOut && await isSameFile(rwOut, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         if (rewrite && rwOut) {
           await mkdir(dirname(rwOut), { recursive: true })
           await writeOutputFile(rwOut, Buffer.from(rewrite.data))
@@ -445,7 +451,7 @@ export function registerFormTools(server: McpServer): void {
         ].filter(Boolean)
 
         return {
-          content: [{ type: "text", text: lines.join("\n") }],
+          content: [{ type: "text", text: capResponseText(lines.join("\n")) }],
         }
       } catch (err) {
         return {
@@ -486,7 +492,7 @@ export function registerFormTools(server: McpServer): void {
           ? safeOutputPath(output_path!, new Set(patchable ? [format === "hwp" ? ".hwp" : ".hwpx"] : [".md", ".markdown", ".txt"]))
           : undefined
         if (outPath && await isSameFile(outPath, resolved)) {
-          return { content: [{ type: "text", text: "output_path가 입력 파일과 같습니다 — 원본을 덮어쓰지 않습니다. 다른 경로를 지정하세요." }], isError: true }
+          return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         }
         const { redactDocument } = await import("../redact-doc.js")
         const r = await redactDocument(buffer, { rules, maskChar: mask_char, filePath: file_path, dryRun: dry_run, model: use_model })

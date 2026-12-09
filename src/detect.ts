@@ -178,6 +178,13 @@ export async function inspectZipFormat(buffer: ArrayBuffer): Promise<ZipInspecti
     if (zip.file("Contents/content.hpf") || marker) return "hwpx"
     return Object.keys(zip.files).some(f => f.startsWith("Contents/")) ? "hwpx" : "unknown"
   } catch {
+    // 끝이 잘려 중앙 디렉터리를 못 읽어도 지역 헤더의 파일 이름은 남는다: 잘린 DOCX·PPTX·XLSX 를 "손상된 HWPX" 로 알렸다
+    if (isZipFile(buffer)) {
+      const raw = Buffer.from(buffer)
+      if (raw.indexOf("xl/workbook.xml") >= 0) return "xlsx"
+      if (raw.indexOf("word/document.xml") >= 0) return "docx"
+      if (raw.indexOf("ppt/presentation.xml") >= 0) return "pptx"
+    }
     // ODF 1.4 §3.3: 중앙 디렉터리가 손상되어도 첫 무압축 엔트리에서 문서 종류를 읽을 수 있다.
     if (!isZipFile(buffer) || buffer.byteLength < 38) return "unknown"
     const header = new DataView(buffer)

@@ -1,7 +1,7 @@
 /** kordoc MCP 도구 — 생성 — extract_profile·generate_document */
 
 import { z } from "zod"
-import { readFile, mkdir } from "fs/promises"
+import { mkdir } from "fs/promises"
 import { dirname } from "path"
 import { markdownToHwpx, hwpxToHwp, buildAgencyPack, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, packSummary, unknownFontWarnings, usesGaejosikMunche, PRESET_ALIAS, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding } from "../index.js"
 import type { GongmunOptions } from "../index.js"
@@ -16,7 +16,7 @@ import { DOC_TYPES, writingGuide } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { loadGenerationImages } from "../shared/generate-images.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { PROFILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
+import { PROFILE_EXTENSIONS, MAX_FILE_SIZE, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
 
 export function registerGenerateTools(server: McpServer): void {
   // ─── 도구: extract_profile ───────────────────────────
@@ -177,7 +177,8 @@ export function registerGenerateTools(server: McpServer): void {
         // 보고서 PDF 에서 잰 모양 — 직접 준 옵션이 비운 자리만 채운다 (CLI --layout 과 같은 측정)
         const layoutNotes: string[] = []
         if (layout_path && gongmun) {
-          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(await readFile(safePath(layout_path, new Set([".pdf"])))))
+          // 크기를 재고 읽는다(520MB PDF 를 그대로 읽어 메모리가 1GB 올랐다)
+          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(Buffer.from((await readValidatedFile(layout_path, MAX_FILE_SIZE, new Set([".pdf"]))).buffer)))
           gongmun = measured.gongmun
           layoutNotes.push(`PDF 모양 적용: ${measured.applied.join(" · ") || "없음"}`, ...measured.warnings)
         }
@@ -185,7 +186,8 @@ export function registerGenerateTools(server: McpServer): void {
         let profile: import("../hwpx/gen-profile.js").FormatProfile | undefined
         if (profile_path) {
           const { parseFormatProfileJson } = await import("../hwpx/profile-io.js")
-          profile = parseFormatProfileJson(await readFile(safePath(profile_path, PROFILE_EXTENSIONS), "utf-8"))
+          // 서식 프로필은 작은 JSON 이다: fields_file 과 같은 10MB 상한
+          profile = parseFormatProfileJson(Buffer.from((await readValidatedFile(profile_path, 10 * 1024 * 1024, PROFILE_EXTENSIONS)).buffer).toString("utf-8"))
         }
         const out = safeOutputPath(output_path, new Set([".hwpx", ".hwp"]))
         if (gate) {

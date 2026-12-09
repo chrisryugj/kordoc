@@ -5,6 +5,7 @@ import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
 import type { FillInput } from "../index.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
+import { createOutputGuard } from "./output-path.js"
 
 
 export function registerDocCommands(program: Command): void {
@@ -440,6 +441,8 @@ export function registerDocCommands(program: Command): void {
         const result = await addMemoHwpx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer,
           [{ anchor: opts.anchor, text: String(opts.text).replace(/\\n/g, "\n"), author: opts.author, occurrence }])
         const outPath = resolve(output ?? file.replace(/\.hwpx?$/i, "") + ".memo.hwpx")
+        // 출력이 입력과 같으면 쓰지 않는다 (원본을 덮었다)
+        createOutputGuard([file])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, Buffer.from(result.buffer))
         if (!silent) {
@@ -480,11 +483,14 @@ export function registerDocCommands(program: Command): void {
           : await patchHwpx(originalBuf, editedMarkdown, { verify: opts.verify !== false, structure: opts.structure !== false, images })
         const ext = format === "hwp" ? ".hwp" : ".hwpx"
         const outPath = resolve(output ?? original.replace(/\.hwpx?$/i, "") + ".patched" + ext)
+        // 출력·대체본이 원본(또는 편집 마크다운)과 같으면 쓰지 않는다 (원본을 덮었다)
+        createOutputGuard([original, edited])([outPath])
         // 제자리 반영 못 한 편집이 있으면 편집 내용을 다 담은 대체본(원본 서식 새로쓰기)도 쓴다
         const { needsRewrite, rewriteEdited, rewritePath } = await import("../roundtrip/rewrite-fallback.js")
         const rewrite = needsRewrite(result) ? await rewriteEdited(originalBuf, format !== "hwp", editedMarkdown, result.success) : null
         const rewriteOut = rewrite ? rewritePath(outPath) : undefined
         if (rewrite && rewriteOut) {
+          createOutputGuard([original, edited])([rewriteOut])
           mkdirSync(dirname(rewriteOut), { recursive: true })
           writeFileSync(rewriteOut, rewrite.data)
           if (!silent && !opts.json) process.stderr.write(`[kordoc] 대체본(편집 내용 전부 반영, ${{ patch: "원본 서식 그대로 HWPX 로 바꿔 반영", template: "원본 서식 견본", plain: "kordoc 기본 서식" }[rewrite.how]}) → ${rewriteOut}\n`)

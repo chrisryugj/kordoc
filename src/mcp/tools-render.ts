@@ -4,7 +4,7 @@ import { z } from "zod"
 import { mkdir } from "fs/promises"
 import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText } from "./shared.js"
 
 export function registerRenderTools(server: McpServer): void {
   // ─── 도구: render_document ───────────────────────────
@@ -127,7 +127,7 @@ export function registerRenderTools(server: McpServer): void {
           manifest.push({ file: name, id: r.region.id, type: r.region.type, sourceId: r.region.sourceId, parentId: r.region.parentId, page: r.page, bbox: r.bbox, widthPx: r.widthPx, heightPx: r.heightPx })
         }
         await writeOutputFile(join(dir, "regions.json"), JSON.stringify(manifest, null, 2))
-        return { content: [{ type: "text", text: `crop ${regions.length}건 → ${dir}\n` + manifest.map(m => `${m.file}  p${m.page} (${m.bbox.x},${m.bbox.y} ${m.bbox.width}×${m.bbox.height}pt)${m.sourceId ? ` src=${m.sourceId}` : ""}`).join("\n") }] }
+        return { content: [{ type: "text", text: capResponseText(`crop ${regions.length}건 → ${dir}\n` + manifest.map(m => `${m.file}  p${m.page} (${m.bbox.x},${m.bbox.y} ${m.bbox.width}×${m.bbox.height}pt)${m.sourceId ? ` src=${m.sourceId}` : ""}`).join("\n")) }] }
       } catch (err) {
         return { content: [{ type: "text", text: `crop 실패: ${describeError(err)}` }], isError: true }
       }
@@ -178,7 +178,7 @@ export function registerRenderTools(server: McpServer): void {
         if (dir) await writeOutputFile(join(dir, "tables.json"), json + "\n")
         const kinds = report.reduce<Record<string, number>>((m, r) => { m[r.classification.kind] = (m[r.classification.kind] ?? 0) + 1; return m }, {})
         const head = `표 ${report.length}개 (${Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(", ") || "없음"}) crop ${report.reduce((n, r) => n + r.crops.length, 0)}건${dir ? ` → ${dir}` : ""}${images.length < report.reduce((n, r) => n + r.crops.length, 0) ? " (응답에는 8장까지)" : ""}`
-        return { content: [...images, { type: "text", text: `${head}\n${json}` }] }
+        return { content: [...images, { type: "text", text: capResponseText(`${head}\n${json}`) }] }
       } catch (err) {
         return { content: [{ type: "text", text: `표 추출 실패: ${describeError(err)}` }], isError: true }
       }

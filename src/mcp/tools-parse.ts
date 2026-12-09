@@ -56,8 +56,10 @@ export function registerParseTools(server: McpServer): void {
         .describe("암호로 보호된 문서의 열기 암호 (#59, HWPX·HWP3·HWP5 지원. 파싱이 ENCRYPTED로 실패하면 이 옵션으로 재시도하세요. 한컴 DRM 보호 문서는 해당 없음)"),
       tables: z.boolean().optional()
         .describe("PDF 표 감지 (기본 true — false로 끄기, CLI --no-tables 대응). 테두리 박스를 표로 오인해 읽기 순서가 뒤집히는 문서(2단 시험지 등)에서 자연 읽기순 텍스트만 뽑습니다 (#64)"),
+      char_offset: z.number().int().min(0).optional()
+        .describe("본문 마크다운을 이 글자 자리부터 (응답이 상한에서 잘렸을 때 안내된 값으로 이어 읽기. 쪽 정보 없는 문서도 끝까지 읽을 수 있음)"),
     },
-    async ({ file_path, ocr, remove_header_footer, formula_ocr, ocr_rec, ocr_det, ocr_det_long_side, dedupe_running_headers, keep_trailing_empty_cols, keep_empty_paragraphs, include_field_placeholders, charts, memos, keep_layout_tables, html_tables, table_format, script_tags, plain, password, tables }) => {
+    async ({ file_path, ocr, remove_header_footer, formula_ocr, ocr_rec, ocr_det, ocr_det_long_side, dedupe_running_headers, keep_trailing_empty_cols, keep_empty_paragraphs, include_field_placeholders, charts, memos, keep_layout_tables, html_tables, table_format, script_tags, plain, password, tables, char_offset }) => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
         const format = detectFormat(buffer)
@@ -105,7 +107,8 @@ export function registerParseTools(server: McpServer): void {
           }
         }
 
-        const markdown = result.markdown
+        const from = Math.min(char_offset ?? 0, result.markdown.length)
+        const markdown = from ? result.markdown.slice(from) : result.markdown
 
         const meta = [
           `포맷: ${result.fileType.toUpperCase()}`,
@@ -131,10 +134,13 @@ export function registerParseTools(server: McpServer): void {
           parts.push(`\n⚠️ 경고:\n${warnText}`)
         }
 
-        parts.push(`\n\n${markdown}`)
+        if (from) parts.push(`\n(본문 ${from.toLocaleString()}자 다음부터)`)
+        parts.push(`\n\n`)
+        const head = parts.join("").length
+        parts.push(markdown)
 
         return {
-          content: [{ type: "text", text: capResponseText(parts.join("")) }],
+          content: [{ type: "text", text: capResponseText(parts.join(""), undefined, { from, head }) }],
         }
       } catch (err) {
         return {
@@ -294,15 +300,18 @@ export function registerParseTools(server: McpServer): void {
           }
         }
 
+        // 쪽 나눔 정보가 없는 문서(Word 밖에서 만든 DOCX 등)는 범위를 적용하지 못하고 전체를 돌려준다: 그 사실과 이어 읽는 길을 알린다
+        const unpaged = !result.pageCount && result.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE")
         const meta = [
           `포맷: ${result.fileType.toUpperCase()}`,
           `범위: ${pages}`,
           result.pageCount ? `페이지: ${result.pageCount}` : null,
           result.metadata?.pageMode === "section" ? "기준: 섹션 근사" : null,
+          unpaged ? "쪽 정보 없음: 범위를 적용하지 못해 문서 전체 (길면 parse_document 의 char_offset 로 나눠 읽기)" : null,
         ].filter(Boolean).join(" | ")
 
         return {
-          content: [{ type: "text", text: capResponseText(`[${meta}]\n\n${result.markdown}`) }],
+          content: [{ type: "text", text: capResponseText(`[${meta}]\n\n${result.markdown}`, undefined, unpaged ? { from: 0, head: meta.length + 4 } : undefined) }],
         }
       } catch (err) {
         return {
@@ -362,7 +371,7 @@ export function registerParseTools(server: McpServer): void {
         const tableMarkdown = blocksToMarkdown([tableBlock])
 
         return {
-          content: [{ type: "text", text: `[테이블 #${table_index} / 총 ${tableBlocks.length}개]\n\n${tableMarkdown}` }],
+          content: [{ type: "text", text: capResponseText(`[테이블 #${table_index} / 총 ${tableBlocks.length}개]\n\n${tableMarkdown}`) }],
         }
       } catch (err) {
         return {
@@ -407,7 +416,7 @@ export function registerParseTools(server: McpServer): void {
         }
 
         return {
-          content: [{ type: "text", text: lines.join("\n") }],
+          content: [{ type: "text", text: capResponseText(lines.join("\n")) }],
         }
       } catch (err) {
         return {

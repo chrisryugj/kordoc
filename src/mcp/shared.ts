@@ -142,16 +142,24 @@ export function describeError(err: unknown): string {
 
 /** MCP 응답 본문 상한 — 사진 몇 장·대형 문서로 클라이언트 도구 응답 한도를 넘기지 않게 */
 export const MAX_RESPONSE_CHARS = 200_000
-export function capResponseText(text: string, maxChars = MAX_RESPONSE_CHARS): string {
+/** resume: 본문 글자 자리(char_offset)로 이어 읽는 도구면 다음 자리: 쪽 정보 없는 문서(Word 밖 DOCX)는 쪽 범위로 나눌 수 없어
+ *  parse_pages 안내로는 뒤 글을 끝내 읽지 못했다 */
+export function capResponseText(text: string, maxChars = MAX_RESPONSE_CHARS, resume?: { from: number; head: number }): string {
   if (text.length <= maxChars) return text
+  const how = resume
+    ? `parse_document 에 char_offset 을 ${resume.from + maxChars - resume.head} 로 주어 이어 읽으세요`
+    : "parse_pages로 페이지 범위를 나눠 읽으세요"
   return text.slice(0, maxChars) +
-    `\n\n… [응답이 ${maxChars.toLocaleString()}자 상한을 넘어 절단됨 (전체 ${text.length.toLocaleString()}자) — parse_pages로 페이지 범위를 나눠 읽으세요]`
+    `\n\n… [응답이 ${maxChars.toLocaleString()}자 상한을 넘어 절단됨 (전체 ${text.length.toLocaleString()}자): ${how}]`
 }
 
 /** 최대 파일 크기 — metadata 전용 (50MB, 전체 파싱보다 보수적) */
 export const MAX_METADATA_FILE_SIZE = 50 * 1024 * 1024
 
 /** 같은 파일인지 — 대소문자 무시 파일시스템·하드링크까지(출력이 입력·견본을 덮지 않게) */
+/** 출력이 입력과 같은 파일이면 쓰지 않는다: 쓰기 도구 넷(fill_form·place_seal·add_memo·patch_document)이 원본을 덮어쓰고 성공이라 답했다 */
+export const SAME_AS_INPUT = "output_path가 입력 파일과 같습니다. 원본을 덮어쓰지 않습니다. 다른 경로를 지정하세요."
+
 export async function isSameFile(a: string, b: string): Promise<boolean> {
   if (a === b) return true
   try {

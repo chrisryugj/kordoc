@@ -85,6 +85,35 @@ function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document 
 
 // ─── 공유 문자열 파싱 ──────────────────────────────────
 
+const SI_RE = /<(?:[\w.-]+:)?si\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?si>)/g
+const RPH_RE = /<(?:[\w.-]+:)?rPh\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:[\w.-]+:)?rPh>)/g
+const T_RE = /<(?:[\w.-]+:)?t\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?t>)/g
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }
+
+/** 공유 문자열의 흔한 꼴(si 안 t·r·rPh, 기본 엔티티)은 DOM 없이 읽는다: 묶음 DOM 으로도 82MB(300만 항목)에 RSS 2GB 를 썼다.
+ *  CDATA·주석·DTD·모르는 엔티티가 있으면 null (DOM 으로). 규칙은 collectRichText 와 같다: rPh(후리가나) 글은 빼고 t 글을 잇는다 */
+function sharedStringsFast(xml: string): string[] | null {
+  if (/<!\[CDATA\[|<!--|<!DOCTYPE|<!ENTITY/.test(xml)) return null
+  const out: string[] = []
+  for (const si of xml.matchAll(SI_RE)) {
+    let text = ""
+    for (const t of (si[1] ?? "").replace(RPH_RE, "").matchAll(T_RE)) text += t[1] ?? ""
+    // 글 안에 태그·엔티티 아닌 & 가 있으면 DOM 으로 (깨진 XML 은 DOM 이 경고를 낸다)
+    if (text.includes("<") || /&(?!(?:#\d+|#x[0-9a-fA-F]+|\w+);)/.test(text)) return null
+    let bad = false
+    // XML 줄 끝 정규화(\r\n·\r → \n)와 기본·숫자 엔티티 풀기
+    const decoded = text.replace(/\r\n?/g, "\n").replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|(\w+));/g, (all, dec, hex, name) => {
+      if (dec || hex) { const cp = parseInt(dec ?? hex, dec ? 10 : 16); if (cp > 0 && cp <= 0x10ffff) return String.fromCodePoint(cp) }
+      else if (NAMED[name]) return NAMED[name]
+      bad = true
+      return all
+    })
+    if (bad) return null
+    out.push(escapeLiteralTags(escapeLiteralDollar(decoded)))
+  }
+  return out
+}
+
 /** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외 */
 function collectRichText(root: Element): string {
   let out = ""
@@ -103,14 +132,31 @@ function collectRichText(root: Element): string {
   return out
 }
 
+/** 공유 문자열: 통째로 DOM 을 만들면 82MB(300만 항목)에 RSS 3.6GB 를 썼다. 시트처럼 </si> 경계에서 잘라 묶음마다 DOM 을 만들고 버린다
+ *  (루트 여는 태그를 다시 씌워 네임스페이스는 같다). CDATA·주석이 있으면 경계 문자열이 글로 끼어들 수 있어 통째로 */
 function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
-  const doc = parseXml(xml, warnings, "xl/sharedStrings.xml")
+  const fast = sharedStringsFast(xml)
+  if (fast) return fast
   const strings: string[] = []
-  const siList = getElements(doc.documentElement, "si")
-  for (const si of siList) {
+  const take = (part: string) => {
+    const doc = parseXml(part, warnings, "xl/sharedStrings.xml")
     // <si><t>text</t></si> 또는 <si><r><t>text</t></r>...</si>
-    strings.push(collectRichText(si))
+    for (const si of getElements(doc.documentElement, "si")) strings.push(collectRichText(si))
   }
+  const root = /<([\w.-]+:)?sst\b[^>]*>/.exec(xml)
+  if (!root || xml.includes("<![CDATA[") || xml.includes("<!--")) { take(xml); return strings }
+  const close = `</${root[1] ?? ""}sst>`
+  const end = xml.lastIndexOf(close)
+  if (end < 0) { take(xml); return strings }
+  const siEnd = /<\/(?:[\w.-]+:)?si>/g
+  siEnd.lastIndex = root.index + root[0].length
+  let start = siEnd.lastIndex
+  for (let m = siEnd.exec(xml); m && m.index < end; m = siEnd.exec(xml)) {
+    if (siEnd.lastIndex - start < CHUNK_CHARS) continue
+    take(root[0] + xml.slice(start, siEnd.lastIndex) + close)
+    start = siEnd.lastIndex
+  }
+  if (start < end || !strings.length) take(root[0] + xml.slice(start, end) + close)
   return strings
 }
 
@@ -213,7 +259,7 @@ export function fillDigits(raw: string, pattern: string): string | null {
 }
 
 /** styles.xml → cellXfs 인덱스별 날짜 서식 종류 (날짜 아닌 xf는 미포함). digitXfs 를 주면 0 채움 숫자 서식도 채운다 */
-function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, string>): Map<number, DateKind> {
+function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, string>, percentXfs?: Map<number, number>): Map<number, DateKind> {
   const doc = parseXml(xml, warnings, "xl/styles.xml")
   const customFormats = new Map<number, string>()
   for (const el of getElements(doc.documentElement, "numFmt")) {
@@ -232,8 +278,30 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
     if (kind) dateXfs.set(i, kind)
     const digits = digitXfs && customFormats.has(fmtId) ? digitPattern(customFormats.get(fmtId)!) : null
     if (digits) digitXfs!.set(i, digits)
+    const pct = percentXfs ? percentDecimals(fmtId, customFormats) : null
+    if (pct !== null) percentXfs!.set(i, pct)
   }
   return dateXfs
+}
+
+/** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
+function percentDecimals(fmtId: number, custom: Map<number, string>): number | null {
+  if (fmtId === 9) return 0
+  if (fmtId === 10) return 2
+  const code = custom.get(fmtId)
+  if (!code) return null
+  // 첫 구역(양수)만, 따옴표 글·역슬래시 글자는 빼고 본다
+  const first = code.split(";")[0].replace(/"[^"]*"|\\./g, "")
+  if (!first.includes("%") || /[yYmMdDhHsS]/.test(first)) return null
+  const m = /\.(0+)/.exec(first)
+  return m ? m[1].length : 0
+}
+
+/** 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null */
+export function percentText(raw: string, decimals: number): string | null {
+  const n = Number(raw.trim())
+  if (!raw.trim() || !Number.isFinite(n)) return null
+  return `${(n * 100).toFixed(decimals)}%`
 }
 
 // ─── 시트 목록 파싱 ─────────────────────────────────────
@@ -322,6 +390,7 @@ function parseWorksheet(
   warnings?: ParseWarning[],
   part?: string,
   digitXfs?: Map<number, string>,
+  percentXfs?: Map<number, number>,
 ): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number } {
   const rows = new Map<number, string[]>()
   let maxCol = -1
@@ -371,6 +440,9 @@ function parseWorksheet(
               if (kind) {
                 const iso = dateSerialToIso(parseFloat(raw), date1904, kind)
                 if (iso) value = iso
+              } else if (sAttr !== null && percentXfs?.has(parseInt(sAttr, 10))) {
+                // 백분율 서식은 화면처럼 (원시 소수 0.25 가 나갔다)
+                value = percentText(raw, percentXfs.get(parseInt(sAttr, 10))!) ?? value
               } else if (sAttr !== null && digitXfs?.size) {
                 const pattern = digitXfs.get(parseInt(sAttr, 10))
                 const filled = pattern ? fillDigits(raw.trim(), pattern) : null
@@ -456,10 +528,11 @@ export async function parseXlsxDocument(
   // 2.5 스타일 로드 — 날짜 서식 xf 판정 (실패 시 날짜 변환만 생략)
   let dateXfs = new Map<number, DateKind>()
   const digitXfs = new Map<number, string>()
+  const percentXfs = new Map<number, number>()
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {
-      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs)
+      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, percentXfs)
     } catch {
       // 날짜 판정 실패해도 파싱은 계속 — 대신 날짜 셀이 시리얼 숫자로 노출됨을 경고로 남긴다
       warnings.push({
@@ -487,6 +560,8 @@ export async function parseXlsxDocument(
   const blocks: IRBlock[] = []
   const memos: MemoNote[] = []
   const processedSheets = Math.min(sheets.length, MAX_SHEETS)
+  // 상한을 넘는 시트는 빠진다는 것을 알린다 (101번째 시트부터 글이 경고 없이 빠졌다)
+  if (sheets.length > MAX_SHEETS) warnings.push({ message: `시트 ${sheets.length}개 가운데 앞 ${MAX_SHEETS}개만 읽었습니다. 뒤 시트 ${sheets.length - MAX_SHEETS}개는 빠졌으니 파일을 나눠 다시 넣으세요.`, code: "PARTIAL_PARSE" })
 
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
@@ -519,7 +594,7 @@ export async function parseXlsxDocument(
 
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
-      const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs)
+      const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
       await applySheetLinks(zip, sheetPath, sheetXml, rows)  // 칸 하이퍼링크 → "[글](주소)"
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols)
       blocks.push(...sheetBlocks)
