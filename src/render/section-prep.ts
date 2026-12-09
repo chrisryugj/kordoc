@@ -149,7 +149,7 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     keepTrail = bottom <= BODY_H * 0.4
   }
   if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly && trail[0].getAttribute("pageBreak") !== "1") {
-    let fits = true, lineEnd = 0
+    let fits = true, lineEnd = 0, oversized = false
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const pg = paraSegPages.get(p)
@@ -162,8 +162,11 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
         if (sg.vertpos + h > BODY_H) fits = false
         lineEnd = Math.max(lineEnd, sg.vertpos + h + (sg.spacing ?? 0))
       })
+      // 글자처럼 놓은 그림 같은 개체가 본문 높이보다 크면 그 쪽을 혼자 채운다(넘친 아래는 잘린다): 뒤 빈 문단은 다음 쪽에 찍힌다
+      // (한컴 PDF: 본문 65764 보다 큰 187217 그림 문단 뒤 빈 문단이 빈 3쪽). 표는 쪽을 넘어 갈리므로 뺀다(한 쪽 법령 서식 표)
+      if (pm.objs.some(o => o.inline && o.tag !== "tbl" && o.height > BODY_H)) oversized = true
     }
-    keepTrail = fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H
+    keepTrail = (fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H) || oversized
   }
   if (lastContent >= 0 && nPages - 1 > lastContent && !keepTrail) {
     for (const p of trail) paraSegPages.set(p, paraSegPages.get(p)!.map(x => Math.min(x, lastContent)))

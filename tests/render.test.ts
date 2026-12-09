@@ -1117,12 +1117,14 @@ describe("render: 문서 끝 빈 쪽", () => {
 })
 
 describe("render: 문서 끝 빈 쪽 — 쪽을 채운 개체 뒤", () => {
-  it("쪽 나누기 없이 줄이 넘쳐 넘어간 빈 끝 문단은 앞 쪽 개체가 본문 안에 들면 그 쪽을 찍고, 본문보다 크면 찍지 않는다", async () => {
-    const pages = async (picH: number) => {
+  it("쪽 나누기 없이 줄이 넘쳐 넘어간 빈 끝 문단은 앞 쪽 개체가 본문 안에 들면 그 쪽을 찍고, 본문보다 큰 표 뒤에선 찍지 않는다(본문보다 큰 그림 뒤에선 찍는다)", async () => {
+    const pages = async (picH: number, table = false) => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
       const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
       let sec = await zip.file(secName)!.async("string")
-      const pic = `<hp:pic><hp:sz width="20000" height="${picH}"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="none"/></hp:pic>`
+      const pic = table
+        ? `<hp:tbl rowCnt="1" colCnt="1"><hp:sz width="20000" height="${picH}"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="20000" height="${picH}"/></hp:tc></hp:tr></hp:tbl>`
+        : `<hp:pic><hp:sz width="20000" height="${picH}"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="none"/></hp:pic>`
       sec = sec.replace("본문</hp:t>", `본문</hp:t>${pic}`).replace(/<\/hp:p>/, `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
       sec = sec.replace("</hs:sec>", `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="0"><hp:run charPrIDRef="0"/><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p></hs:sec>`)
       zip.file(secName, sec)
@@ -1130,7 +1132,10 @@ describe("render: 문서 끝 빈 쪽 — 쪽을 채운 개체 뒤", () => {
     }
     // 본문 65762: 본문 안에 들지만 빈 문단 줄(간격 600 + 1000)을 더하면 넘치는 그림 뒤 빈 문단 — 빈 둘째 쪽을 찍는다(한컴 PDF: 본문 67918 에 인라인 표 66698)
     assert.equal(await pages(65000), 2)
-    assert.equal(await pages(90000), 1) // 본문보다 큰 그림 — 빈 쪽 없이 끝난다
+    // 본문보다 큰 표는 쪽을 넘어 갈리므로 빈 쪽 없이 끝난다(한컴 PDF: 본문 75685 에 76123 서식 표, 1쪽).
+    // 본문보다 큰 그림은 그 쪽을 혼자 채워 뒤 빈 문단 쪽을 찍는다(한컴 PDF: 본문 65764 에 187217 그림, 그 뒤 빈 쪽)
+    assert.equal(await pages(90000, true), 1)
+    assert.equal(await pages(90000), 2)
     assert.equal(await pages(60000), 1) // 빈 문단 줄이 그림 아래에 드는데 새 쪽에 저장됐으면 줄이 넘친 것이 아니다 — 찍지 않는다
   })
 })
