@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - XLS·XLSX: 겹친 병합은 먼저 나온 병합이 칸을 갖는다. 머리 칸이 이미 덮인 병합은 버리고 앞 병합에 걸치는 병합은 그 앞까지 줄여 칸마다 한 번만 표시한다(시트 전체를 덮는 병합 1,000개 XLS 35KB 22초 → 24ms, XLSX 11KB 71초 → 82ms). 덮인 병합 머리 때문에 버려지던 나머지 칸 글도 남긴다
 - 폴더 감시(watch): 파일을 먼저 열고, 연 fd 의 dev·ino 가 실경로로 찾은 감시 폴더 안 파일과 같을 때만 그 fd 로 크기를 재고 읽는다. 종전엔 실경로 확인, 크기 안정 대기 300ms, 경로로 다시 읽기 순서라 그 사이 하위 폴더를 바깥 폴더 링크로 바꾸면 감시 폴더 밖 문서를 변환해 출력하고 웹훅으로 보냈다(재현 시험 첫 시도에 바깥 문서 유출 → 4번 모두 유출 없음). 마지막 이름이 링크인 파일과 하드링크 파일(nlink > 1)은 변환하지 않고 이유를 로그에 남긴다
 - 폴더 감시 웹훅: 연결부터 응답 상태 줄까지 전체 기한 10초를 두고, 상태 줄을 받으면 몸통은 읽지 않고 닫는다. 종전 유휴 기한은 바이트가 올 때마다 다시 세서 몸통을 3초마다 1바이트씩 흘리는 수신측에 25초 넘게 묶였고, 그동안 변환 칸 3개가 웹훅을 기다려 4번째 파일부터 변환이 멈췄다. 이제 변환 칸은 변환을 마치면 비우고 웹훅은 칸 밖에서 동시 4개까지 보낸다(응답을 끝내지 않는 수신측에 파일 6개: 3개 뒤 멈춤 → 6개 모두 2초 안 변환)
+- CLI to-hwpx: `-o` 가 입력 자신인지를 경로 글자 대신 파일 정체(dev·ino)로 본다. 대소문자 무시 파일 시스템의 `-o DOC.HWP`(입력 doc.hwp)와 입력의 하드 링크가 경로 비교를 지나 원본 HWP 를 HWPX 로 덮고 exit 0 이었다(원본 HWP → HWPX 로 바뀜 → 원본 그대로, 거절하고 exit 2). 루트 변환의 출력 보호(`createOutputGuard`)를 같이 쓴다
+- CLI: 파일을 쓰는 다른 하위 명령도 출력이 입력과 같은 파일이면(대소문자만 다른 이름·하드 링크·심볼릭 링크 포함) 쓰지 않는다. `render -o 입력`(원본 HWPX → SVG 글로 바뀜), `render -d` 쪽 파일·`crop -d` regions.json·`pack build -o` 가 입력의 하드 링크, `seal -o 입력`·`-o 도장 그림`, `profile -o 입력`·`tables -o 입력`(원본 → JSON), `generate -o 원고.md`(원고 → HWPX, 대소문자만 다른 이름·`--template` 경로 포함)·`-o 서식 프로필`, `render-worker` 요청의 out = file 이 모두 exit 0 으로 원본을 덮었다 → 거절(exit 1, render-worker 는 ok:false 응답)
 
 ### Fixed
 
@@ -36,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 문서 비교 표 칸 diff: 행 글로 행부터 맞춘 뒤 칸을 견준다(4행 표 가운데 행 하나 삽입: "uuu|mmm|mmm|mmm|aaa" → "uuu|aaa|uuu|uuu|uuu")
 - 폴더 감시 웹훅: 응답이 2xx 가 아니면 실패로 로그에 남기고(종전엔 HTTP 500 도 성공), 5xx·연결 오류는 1초·3초 뒤 두 번 더 보낸다. 실패 로그에 파일 이름·상태 코드·보낸 횟수를 적는다. 다시 보낼 때 몸통(timestamp 포함)은 처음과 같다
 - 폐쇄망 문서: 아웃바운드 감사 grep 에 `node:http`·`node:https` 모듈을 넣었다(종전 `fetch(` grep 은 watch.ts 웹훅 전송을 주석 한 줄로만 잡았다). 웹훅 차단 안내가 watch 에 없는 옵션 `--output` 대신 `-d/--out-dir` 을 가리킨다
+- CLI `--jobs`: 작업 프로세스 하나가 죽어도(메모리 부족·네이티브 오류) 그 파일만 실패 JSON(#69, `success:false`·`code`)으로 적고 새 작업 프로세스로 남은 파일을 계속 변환한다. 종전엔 일괄 전체가 멈췄다(큰 HWPX 2개 + 작은 4개, 작업 프로세스 힙 128MB: SIGABRT 하나로 exit 1·.md 0개 → .md 4개·실패 JSON 2개·exit 1)
+- CLI: 표준 출력을 받는 쪽이 먼저 닫으면(`| head -c 100`) 처리하지 않은 'error' 로 "write EPIPE" 스택을 찍고 exit 1 이었다 → 메시지 없이 끝나고 그때까지 정한 종료 코드(보통 0). 모든 하위 명령의 stdout·stderr 에 걸린다
+- CLI to-hwpx `--json`: 파일 하나가 실패하면 stdout 이 비고 exit 2 였다 → `{"success": false, "input", "error", "code"}` 를 내고 exit 2(없는 경로·인자 오류도 실패 JSON). 여러 파일 요약의 실패 항목에도 `code` 를 싣는다. 변환 경고는 `--json` 이어도 stderr 에 파일 이름과 함께 보인다(종전엔 JSON `warnings` 에만)
+- CLI: 출력 = 입력 거절 문구가 memo·patch·루트 변환 실패 JSON 에서 "문서 처리 중 오류가 발생했습니다" 로 덮였다 → "출력 경로가 입력 파일과 같습니다: 이름"
 
 ### Performance
 

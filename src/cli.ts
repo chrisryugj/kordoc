@@ -18,6 +18,16 @@ import { registerWorkerCommands } from "./cli/commands-worker.js"
 // 파이프로 받는 표준 출력·오류는 비동기라 큰 JSON 을 쓴 뒤 process.exit 하면 64KB 에서 잘렸다(맥: lint --json 이 표기법 위반 많은
 // 문서에서 깨진 JSON → 앱의 결재 전 점검 전체 실패). 막힘 쓰기로 바꿔 나가기 전에 다 쓴다 (Windows 파이프는 이미 막힘 쓰기)
 for (const s of [process.stdout, process.stderr]) (s as unknown as { _handle?: { setBlocking?: (b: boolean) => void } })._handle?.setBlocking?.(true)
+// 받는 쪽이 먼저 닫으면(| head) 쓰기가 EPIPE 로 실패한다. 처리하지 않은 'error' 로 스택을 찍고 exit 1 로 죽지 않게,
+// 더 쓸 곳이 없으니 조용히 끝낸다(그때까지 정한 종료 코드 그대로). 모든 하위 명령의 stdout·stderr 쓰기에 걸린다
+for (const s of [process.stdout, process.stderr]) {
+  s.on("error", (err: NodeJS.ErrnoException) => {
+    // 명령이 쓰기 오류를 스스로 다루면 맡긴다(parse-worker protocol 2 는 못 보낸 응답의 파일을 치우고 끝낸다)
+    if (s.listenerCount("error") > 1) return
+    if (err.code === "EPIPE") process.exit()
+    throw err
+  })
+}
 
 const ocrOptions = [
   new Option("--ocr-mode <mode>", "텍스트 OCR 모드 (내장 PP-OCRv5 korean): auto (기본, PDF 는 모델 캐시가 있을 때 자동 인식) | on (필요한 쪽·그림 인식, 첫 사용 시 모델 ~18MB 다운로드) | off (끄기) | force (PDF 전 쪽 재인식)")

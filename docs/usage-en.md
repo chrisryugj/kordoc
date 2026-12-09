@@ -381,7 +381,7 @@ The CLI still accepts `--ocr` for `on`, `--no-ocr` for `off`, and `--ocr-force` 
 
 For PDFs, `--formula-ocr` controls formula recognition independently. Standalone images recognize formulas as part of image OCR.
 
-`--jobs N` runs whole-file conversions in parallel using N reusable processes (default: 1). With `--jobs > 1`, multiple inputs require `-d` and distinct filename stems, including across extensions. Per-file failures do not stop other files, and any failure sets a nonzero exit status. Completion messages and failure JSON arrive in completion order. More workers use more memory; tiny files may be slower, and OCR already uses native CPU threads. This does not parallelize pages within one document or change the JavaScript/MCP APIs.
+`--jobs N` runs whole-file conversions in parallel using N reusable processes (default: 1). With `--jobs > 1`, multiple inputs require `-d` and distinct filename stems, including across extensions. Per-file failures do not stop other files, and any failure sets a nonzero exit status. If a worker process dies (for example, it runs out of memory), only that file fails with failure JSON and a fresh worker converts the remaining files. Completion messages and failure JSON arrive in completion order. More workers use more memory; tiny files may be slower, and OCR already uses native CPU threads. This does not parallelize pages within one document or change the JavaScript/MCP APIs.
 
 ```bash
 # convert
@@ -476,6 +476,9 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   so the 2-space "끝."/attachment rules and the bold-overuse rule only run on manuscripts (md/txt). `--numbers`/`--styles` are review lists and do not change the exit code.
 - `generate` strips chat-paste artefacts (invisible characters, `【…†…】` citation tags, escaped `\*\*bold\*\*`) and reports them as a warning.
 - HWPX `patch` also checks the result at the byte/structure level (untouched entries byte-identical, replaced XML strictly well-formed, tags preserved in text-only sections) and fails instead of writing a broken file. `--no-verify` skips it together with the re-parse check (HWP 5.x patches are not covered).
+- Commands that write files (conversion `-o`/`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `patch`, `fill`, `generate`, `profile`, `pack build` (samples), `redact`) refuse to write when the output is the same file as an input, including names that differ only in case, hard links and symbolic links.
+- `to-hwpx --json` also reports failures as JSON on stdout: one file gives `{"success": false, "input", "error", "code"}` and exit 2; several files or a folder put `error` and `code` on the failed entries of the summary JSON and exit 1. Conversion warnings still appear on stderr with `--json` and are listed in the JSON `warnings`.
+- When the reader closes the pipe early (`kordoc doc.hwpx | head`), kordoc ends without an error message. The exit status is whatever was already set (usually 0).
 
 ### Failure contract — machine-readable failure JSON
 

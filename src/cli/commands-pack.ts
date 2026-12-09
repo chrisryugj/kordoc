@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import { KordocError, sanitizeError } from "../utils.js"
 import type { Command } from "commander"
+import { createOutputGuard } from "./output-path.js"
 
 export function registerPackCommands(program: Command): void {
   const pack = program.command("pack").description("기관팩 — 기관 문서(HWPX) 몇 건으로 서식 묶음(.kpack)을 만들고, kordoc generate --pack 으로 그 서식대로 새 문서를 만든다")
@@ -31,6 +32,8 @@ export function registerPackCommands(program: Command): void {
         const out = resolve(output ?? opts.into ?? `${opts.name.trim()}.kpack`)
         if (!/\.kpack$/i.test(out)) throw new KordocError(`출력은 .kpack 이어야 합니다: ${out}`)
         if (samples.some((f) => resolve(f) === out)) throw new KordocError("출력 경로가 견본과 같습니다 — -o 로 .kpack 경로를 주세요")
+        // 경로 글자가 달라도 같은 파일(견본의 하드 링크·심볼릭 링크)이면 견본을 덮지 않는다
+        createOutputGuard(samples)([out])
         mkdirSync(dirname(out), { recursive: true })
         writeFileSync(out, bytes)
         if (opts.json) process.stdout.write(JSON.stringify({ output: out, manifest }, null, 2) + "\n")

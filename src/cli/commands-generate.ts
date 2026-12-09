@@ -8,6 +8,7 @@ import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS,
 import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
 import type { Command } from "commander"
+import { createOutputGuard } from "./output-path.js"
 
 /** --template 과 함께 못 쓰는 옵션 (commander 키) — 서식·쪽·이미지는 견본이 정한다 */
 const TEMPLATE_CLI_CONFLICTS = [
@@ -159,6 +160,8 @@ export function registerGenerateCommands(program: Command): void {
             process.stderr.write(`[kordoc] 출력 경로가 견본과 같습니다. 견본을 덮어쓰지 않습니다. -o 로 다른 경로를 지정하세요\n`)
             process.exit(1)
           }
+          // -o 가 원고 마크다운(또는 그 별칭)이면 원고를 HWPX 로 덮었다
+          createOutputGuard(markdown === "-" ? [] : [markdown])([outPath])
           const asHwp = /\.hwp$/i.test(outPath)
           const bytes = asHwp ? await hwpxToHwp(buf, { warnings }) : new Uint8Array(buf)
           if (!silent) for (const w of warnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
@@ -371,6 +374,8 @@ export function registerGenerateCommands(program: Command): void {
           }
           : undefined)
         const outPath = resolve(output ?? (markdown === "-" ? `${baseName}.hwpx` : markdown.replace(/\.(md|markdown|txt)$/i, "") + ".hwpx"))
+        // 출력이 원고·서식 프로필·견본(--levels-from)·모양 PDF(--layout) 가운데 하나(또는 그 별칭)면 쓰지 않는다: 종전엔 -o 원고.md 가 원고를 덮었다
+        createOutputGuard([...(markdown === "-" ? [] : [markdown]), ...[opts.profile, opts.levelsFrom, opts.layout].filter((p): p is string => typeof p === "string")])([outPath])
         const asHwp = /\.hwp$/i.test(outPath)
         const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings }) : new Uint8Array(buf)
         if (!silent) for (const w of genWarnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
@@ -463,6 +468,8 @@ export function registerGenerateCommands(program: Command): void {
         const { hwpxToProfile } = await import("../hwpx/extract-profile.js")
         const profile = await hwpxToProfile(readFileSync(absPath))
         const outPath = resolve(output ?? absPath.replace(/\.hwpx$/i, "") + ".profile.json")
+        // -o 가 입력 HWPX(또는 그 별칭)이면 원본을 JSON 으로 덮었다
+        createOutputGuard([absPath])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, JSON.stringify(profile, null, 2))
         if (!silent) process.stderr.write(`[kordoc] 서식 프로필 추출: 표 ${profile.tables.length}개 → ${outPath}\n`)

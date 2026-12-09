@@ -403,6 +403,8 @@ export function registerDocCommands(program: Command): void {
           }],
         )
         const outPath = resolve(output ?? file.replace(/\.hwpx?$/i, "") + ".sealed.hwpx")
+        // 출력이 입력 서식·도장 그림(또는 그 별칭)이면 쓰지 않는다: 종전엔 -o 입력이면 원본을 덮었다 (memo·patch 와 같은 규칙)
+        createOutputGuard([file, opts.image])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, Buffer.from(result.buffer))
         if (!silent) {

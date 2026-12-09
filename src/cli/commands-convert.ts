@@ -1,9 +1,10 @@
 /** kordoc CLI 명령 — 변환 — to-hwpx */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "fs"
-import { dirname, join, resolve } from "path"
+import { basename, dirname, join, resolve } from "path"
 import { Command } from "commander"
-import { sanitizeError, KordocError } from "../utils.js"
+import { sanitizeError, classifyError, KordocError } from "../utils.js"
+import { createOutputGuard } from "./output-path.js"
 
 export function registerConvertCommands(program: Command): void {
   program
@@ -29,15 +30,22 @@ export function registerConvertCommands(program: Command): void {
         if (!["kordoc", "hancom", "auto"].includes(opts.engine)) throw new KordocError(`--engine 은 kordoc·hancom·auto 입니다 (받은 값: ${opts.engine})`)
       } catch (err) {
         process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        // --json 이면 실패도 늘 JSON 으로 (루트 변환의 실패 계약 #69 과 같이). 종전엔 stdout 이 비었다
+        if (opts.json) process.stdout.write(JSON.stringify({ success: false, error: sanitizeError(err), code: classifyError(err) }, null, 2) + "\n")
         process.exit(2)
       }
       const { convertToHwpx, validateHwpx } = await import("../index.js")
       const results: Array<Record<string, unknown>> = []
       let failed = 0, skipped = 0
+      // 출력이 입력과 같은 파일인지는 경로 글자가 아니라 파일 정체(dev·ino)로 본다: 대소문자 무시 파일 시스템의
+      // -o DOC.HWP(입력 doc.hwp)·입력의 하드 링크가 경로 비교를 지나 원본 HWP 를 HWPX 로 덮었다
+      const assertSafeOutputs = createOutputGuard(files)
       for (const input of files) {
         try {
           const out = resolve(output ?? input.replace(/\.(hwp|hml)$/i, "") + ".hwpx")
-          if (out === input) throw new KordocError("출력 경로가 입력 파일과 같습니다 — -o 로 다른 경로를 지정하세요")
+          try { assertSafeOutputs([out]) } catch (err) {
+            throw err instanceof KordocError ? new KordocError(`${err.message}. -o 로 다른 경로를 지정하세요`) : err
+          }
           // 같은 이름 .hwpx 는 한글로 따로 저장해 둔 문서일 수 있다 — 기본 경로로는 덮어쓰지 않는다(여럿을 바꿀 때는 건너뛴다)
           if (!output && existsSync(out)) {
             if (!batch) throw new KordocError(`${out} 이(가) 이미 있습니다 — 덮어쓰려면 -o 로 경로를 직접 지정하세요`)
@@ -55,15 +63,19 @@ export function registerConvertCommands(program: Command): void {
             process.stderr.write(`[kordoc] ${result.mode === "preserve" ? "서식 그대로" : "글·표만"} 변환${result.engine === "hancom" ? "(한/글 저장)" : ""}: ${out} (${result.data.length.toLocaleString()} 바이트)\n`)
             for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
             if (!check.ok) for (const i of check.issues) process.stderr.write(`[kordoc] ✗ ${i.path ? `${i.path}: ` : ""}${i.message}\n`)
+          } else {
+            // 경고(글이 빠졌을 수 있는 곳 등)는 --json 이어도 stderr 에 보인다. JSON 에는 warnings 로 실린다
+            for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠️ ${basename(input)}: ${w}\n`)
           }
           if (!check.ok) failed++
         } catch (err) {
           if (!batch) {
             process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+            if (opts.json) process.stdout.write(JSON.stringify({ success: false, input, error: sanitizeError(err), code: classifyError(err) }, null, 2) + "\n")
             process.exit(2)
           }
           failed++
-          results.push({ input, error: sanitizeError(err) })
+          results.push({ input, error: sanitizeError(err), code: classifyError(err) })
           if (!opts.json) process.stderr.write(`[kordoc] 오류: ${input}: ${sanitizeError(err)}\n`)
         }
       }

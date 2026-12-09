@@ -93,7 +93,8 @@ for (const scenario of ["worker crash", "parent interruption"]) {
       if (scenario === "worker crash") process.kill(pids[0], "SIGKILL")
       else child.kill("SIGTERM")
       assert.equal(await exited, scenario === "worker crash" ? 1 : 143, stderr)
-      if (scenario === "worker crash") assert.match(stderr, /Conversion worker exited/)
+      // 죽은 작업 프로세스의 파일만 실패로 적고 일괄은 끝까지 간다 (52차 리뷰 C4)
+      if (scenario === "worker crash") assert.match(stderr, /변환 작업 프로세스가 비정상 종료했습니다\(SIGKILL\)/)
       const cleanupDeadline = Date.now() + 2000
       while (pids.some(alive) && Date.now() < cleanupDeadline) await delay()
       assert.ok(pids.every(pid => !alive(pid)), "no orphan worker processes")
