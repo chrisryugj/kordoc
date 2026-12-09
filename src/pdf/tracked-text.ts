@@ -6,6 +6,7 @@
 
 import { OPS, normalizeUnicode } from "./ops.js"
 import type { PdfTextItem } from "./text-line.js"
+import { wrapJoiner } from "./line-wrap.js"
 
 // 한글 균등배분("홍 보 지 원 반")은 normalizeItems·셀 글이 따로 다룬다 — 라틴·숫자·기호만
 const TRACKED = /^(?:[^\s\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3] ){3,}[^\s\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]$/
@@ -226,7 +227,7 @@ export function markTrailingSpaceGlyphs(items: PdfTextItem[], fnArray: ArrayLike
     }
   }
   const text = items.filter(it => typeof it.str === "string" && it.str.trim())
-  const ends: Array<[PdfTextItem, boolean]> = []
+  const ends: Array<[PdfTextItem, boolean, PdfTextItem | undefined]> = []
   let gi = 0
   for (let k = 0; k < text.length; k++) {
     const it = text[k]
@@ -239,10 +240,19 @@ export function markTrailingSpaceGlyphs(items: PdfTextItem[], fnArray: ArrayLike
     while (next < glyphs.length && glyphs[next] === "") next++
     const after = text[k + 1]
     if (after && Math.abs(after.transform[5] - it.transform[5]) < 3) continue
-    ends.push([it, next < glyphs.length && /^\s+$/.test(glyphs[next])])
+    ends.push([it, next < glyphs.length && /^\s+$/.test(glyphs[next]), after])
   }
   const spaced = ends.filter(([, s]) => s).length
-  const emits = ends.length >= EMIT_MIN_LINES && spaced >= ends.length * EMIT_MIN_RATIO
+  // 글 안 낱말 사이도 공백 글리프로 찍는 쪽이어야 줄 끝 공백 없음이 정보다. 낱말 사이를 글자 틈으로만 벌린 쪽(글 속 공백 대부분이 pdf.js 가
+  // 만든 것)은 빈칸에서 꺾인 줄 끝에도 공백 글리프가 없다(해양수산부 보도자료: 31자 줄에 공백 글리프 2개, "9월부터⏎수온이")
+  let glyphSpaces = 0, textSpaces = 0
+  for (const g of glyphs) if (/^\s+$/.test(g)) glyphSpaces++
+  for (const it of items) if (typeof it.str === "string") textSpaces += (it.str.match(/\s+/g) ?? []).length
+  // 한글 줄나눔이 "글자"인 문단은 낱말이 줄 끝에 딱 맞아 빈칸에서 꺾여도 공백 글리프를 안 찍는 일이 섞인다("…전담기관⏎설치의", 법무부 보도자료).
+  // 공백 없이 끝난 줄 가운데 형태 근거로 어절 끝이 확실한 줄(받침에 맞는 조사·연결 어미 등, wrapJoiner 가 근거로 띄우는 자리)이 있으면 그 쪽은 공백 없음을 믿지 않는다
+  const contradicts = ends.some(([it, s, next]) => !s && !!next && /[가-힣]$/.test(it.str.trimEnd()) && /^[가-힣]/.test(next.str.trimStart()) &&
+    wrapJoiner(it.str, next.str, undefined, true, true) === " ")
+  const emits = ends.length >= EMIT_MIN_LINES && spaced >= ends.length * EMIT_MIN_RATIO && glyphSpaces >= textSpaces * EMIT_GLYPH_SPACE_RATIO && !contradicts
   for (const [it, s] of ends) if (s || emits) (it as PdfTextItem & { spaceAfter?: boolean }).spaceAfter = s
 }
 /**
@@ -293,3 +303,5 @@ export function softHyphenHeads(items: PdfTextItem[], fnArray: ArrayLike<number>
 /** 줄 끝 공백 글리프를 찍는 쪽 판정 — 줄 끝 수 하한과 공백 글리프 비율 (hwpx↔pdf 744쌍 문서별 비율: 찍는 제작기 0.2 이상) */
 const EMIT_MIN_LINES = 5
 const EMIT_MIN_RATIO = 0.2
+/** 글 속 공백 가운데 공백 글리프인 몫의 하한: 넘어야 줄 끝 공백 없음(spaceAfter=false)을 단다 */
+const EMIT_GLYPH_SPACE_RATIO = 0.9

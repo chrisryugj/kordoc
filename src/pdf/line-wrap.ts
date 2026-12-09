@@ -324,8 +324,9 @@ export function softWrapPair(prevText: string, nextText: string): boolean {
 /**
  * 꺾인 자리의 이음 — "" (어절 중간, 붙임) | " " (어절 경계). prevText 는 꺾인 줄, nextText 는 이어지는 줄.
  * 판정 순서와 근거는 머리 주석. 어휘 사전이 없으면(단독 호출) 형태 규칙만 쓴다.
+ * unspaced: 줄 끝 공백 글리프를 찍는 쪽에서 이 줄은 공백 없이 끝났다(markTrailingSpaceGlyphs). 다른 근거가 하나도 없을 때만 한글끼리 붙인다
  */
-export function wrapJoiner(prevText: string, nextText: string, lex?: WrapLexicon, heads = true): "" | " " {
+export function wrapJoiner(prevText: string, nextText: string, lex?: WrapLexicon, heads = true, unspaced = false): "" | " " {
   const prev = prevText.replace(MARKUP, "").trimEnd(), next = nextText.replace(MARKUP, "").trimStart()
   const a = prev[prev.length - 1], b = next[0]
   if (!a || !b || /[,;:!?]/.test(a) || (DATE_DAY_END.test(prev) && b !== "(")) return " "
@@ -419,8 +420,14 @@ export function wrapJoiner(prevText: string, nextText: string, lex?: WrapLexicon
   // → 0.99211(시행령·부령 3,518개 더함, 54문서 오름·8문서 내림) → 0.99240(행정규칙 22,744개 더함, 68문서 오름·8문서 내림). 내린 곳은 "인명구조"·"선박안전"처럼 붙여도 띄어도 맞는 복합 명사를 원문이 띄운 곳.
   // 칸 글(heads=false)은 세로 이름표가 있어 뺀다
   if (heads && dictJoins(left, right)) return ""
+  // 근거가 없는 자리: 줄 끝 공백을 찍는 쪽에서 공백 없이 꺾인 한글 줄은 어절 가운데다("시장상⏎인회"). 받침 뒤 "이"·연결 어미처럼 형태 근거가
+  // 있는 자리는 위에서 이미 띄웠다. 한글 줄나눔이 "글자"인 문단은 빈칸에서 꺾여도 공백 글리프가 빠지기도 해 근거를 이기지 못한다
+  // 홀로 서는 음절("및⏎국가통계포털")과 어절을 끝내는 연결 어미·조사("…하도록⏎최선을", "…하면서도⏎본국의")는 공백이 없어도 띄운다
+  if (unspaced && /[가-힣]$/.test(left) && /^[가-힣]/.test(right) && !STANDALONE_SYLLABLE.test(left) && !WORD_FINAL_TAIL.test(left)) return ""
   return " "
 }
+/** 어절을 끝내는 연결 어미·조사 (줄 끝 공백 없음보다 앞선다) */
+const WORD_FINAL_TAIL = /[가-힣](?:도록|면서도?|지만|거나|부터|까지|처럼|보다)$/
 /** 어절 줄기 — 머리 따옴표·괄호 뒤 한글 덩이에서 끝 조사를 뗀 꼴(두 음절 넘게 남을 때만). "국제에너지기구(IEA)는" → 국제에너지기구, "휴머노이드를" → 휴머노이드 */
 function stemOf(token: string): string {
   const run = token.match(/^[「『‘“"'(]*([가-힣]+)/)?.[1] ?? ""
@@ -526,7 +533,7 @@ export function joinPageBreakWraps(blocks: IRBlock[], lex?: WrapLexicon): void {
     // 번호 뒤 탭(".2.3\t손상을 입은 후 … 고 ⏎ 가정한다;")은 칸 구분이 아니다
     if (/\t/.test(a.text.slice(a.text.lastIndexOf("\n") + 1).replace(/^\S{1,8}\t/, "")) && titleLike(bt.trim().split("\n")[0])) continue
     // 앞 쪽 끝줄 끝 아이템 뒤에 공백 글리프가 찍혔으면 어절 경계다 — 같은 쪽 줄 잇기(pushLineParagraphs)와 같은 거부 (markTrailingSpaceGlyphs)
-    const joined = wrapJoiner(a.text, b.text, lex)
+    const joined = wrapJoiner(a.text, b.text, lex, true, last.spaceAfter === false)
     const head = a.text, joiner = joined === "" && last.spaceAfter ? " " : joined
     a.text += joiner + b.text
     // b 가 이미 다음 쪽과 이어졌으면 그 경계는 a 글 안에서 head + 이음자만큼 뒤로 밀린다

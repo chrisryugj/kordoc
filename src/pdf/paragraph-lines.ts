@@ -71,6 +71,9 @@ export function pushLineParagraphs(out: IRBlock[], yLines: NormItem[][], pageNum
     if (joins[i] === "" && last.spaceAfter) joins[i] = " "
     else if (joins[i] === " " && last.spaceAfter === false && blockRight - geo[i].right < 0.2 * geo[i].fontSize &&
       /[가-힣]$/.test(geo[i].text.replace(/<\/?u>|~~/g, "").trimEnd()) && /^\((?:[A-Za-z/]|[’'‘])/.test(geo[i + 1].text.replace(/<\/?u>|~~/g, "").trimStart())) joins[i] = ""
+    // 근거 없이 띄운 한글 꺾임은 줄 끝 공백 없음으로 다시 본다("시장상⏎인회", wrapJoiner unspaced)
+    else if (joins[i] === " " && last.spaceAfter === false && blockRight - geo[i].right < 0.2 * geo[i].fontSize &&
+      wrapJoiner(geo[i].text, geo[i + 1].text, lex, true, true) === "") joins[i] = ""
   }
   // Completed TOC entries remain independent even inside a short-pitch leaf.
   for (const i of tocRecordBoundaries(lines.map(line => line.items))) joins[i] = "\n"

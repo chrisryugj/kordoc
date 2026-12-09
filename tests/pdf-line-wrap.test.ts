@@ -478,6 +478,24 @@ describe("extractPageBlocksFallback — 줄 끝 공백 없음과 다음 줄 괄�
   })
 })
 
+describe("extractPageBlocksFallback: 줄 끝 공백을 찍는 쪽의 공백 없는 찬 줄은 어절 가운데 꺾임 (\"시장상⏎인회\")", () => {
+  const make = (end: boolean | undefined, fullFirst = true): NormItem[] => {
+    const first = [ni("제주도,", 75, 700, 35), ni("서귀포시,", 115, 700, 45, true), ni("관광객과", 165, 700, 40, true), ni("시장상", 210, 700, fullFirst ? 30 : 15, true)]
+    if (end !== undefined) first[3] = { ...first[3], spaceAfter: end }
+    return [...first,
+      ni("인회", 75, 684, 20), ni("관계자들로부터", 100, 684, 70, true), ni("안전관리대책을", 175, 684, 65, true),
+      ni("청취했다.", 75, 668, 45)]
+  }
+  const text = (items: NormItem[]) => extractPageBlocksFallback(items, 1, false, false).map(b => b.text).join("\n")
+  it("공백 글리프 없이 한글로 끝난 찬 줄 뒤 한글은 붙인다", () => {
+    assert.ok(text(make(false)).includes("시장상인회 관계자들로부터"), text(make(false)))
+  })
+  it("공백을 찍는지 모르는 쪽(표시 없음)·덜 찬 줄은 종전 판정 (근거 없으면 띄움)", () => {
+    assert.ok(text(make(undefined)).includes("시장상 인회"), text(make(undefined)))
+    assert.ok(!text(make(false, false)).includes("시장상인회"), text(make(false, false)))
+  })
+})
+
 describe("클러스터 표 칸 글 — 같은 줄 아이템은 공백 아이템·갭으로 잇는다", () => {
   const ci = (text: string, x: number, y: number, w: number, hasSpaceBefore = false): ClusterItem =>
     ({ text, x, y, w, h: 10, fontSize: 10, fontName: "T", hasSpaceBefore })
@@ -821,5 +839,18 @@ describe("wrapJoiner: 연결 어미·조사로 끝난 줄 끝 어절", () => {
     // 이 규칙이 막지 않으니 문서 어휘 증거대로 붙는다
     assert.equal(wrapJoiner("대표 기관으로", "서 역할을", lexOf("이 기관으로서 역할을 한다")), "")
     assert.equal(wrapJoiner("조치가 취하여", "진다면 좋겠다", lexOf("조치가 취하여진다면 좋겠다")), "")
+  })
+})
+
+describe("wrapJoiner: 줄 끝 공백 없음(unspaced)은 근거 없는 자리에서만", () => {
+  it("근거 없는 한글 꺾임은 붙인다 (\"시장상⏎인회\")", () => {
+    assert.equal(wrapJoiner("서귀포시, 시장상", "인회 관계자들로부터", undefined, true, true), "")
+    assert.equal(wrapJoiner("서귀포시, 시장상", "인회 관계자들로부터"), " ")
+  })
+  it("형태 근거·홀로 서는 음절·어절 끝 어미는 띄운다 (\"반성이⏎\", \"및⏎\", \"하도록⏎\", \"하면서도⏎\")", () => {
+    assert.equal(wrapJoiner("검찰의 반성이", "선행되어야 한다", undefined, true, true), " ")
+    assert.equal(wrapJoiner("홈페이지 및", "국가통계포털을", undefined, true, true), " ")
+    assert.equal(wrapJoiner("자리매김하도록", "최선을 다하겠다", undefined, true, true), " ")
+    assert.equal(wrapJoiner("생활하면서도", "본국의 가족을", undefined, true, true), " ")
   })
 })

@@ -197,7 +197,10 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
     else if (type === GLYPH) {
       const cp = ev[i + 1]!
       // 유니코드 없음(cp 0)은 pdf.js 처럼 글자 코드를 글자로(크레이트 shadow.rs 의 폭 셈과 같게). 이 글자로 quality 가 NEEDS_OCR 을 판정한다
-      const u = cp === 0x110000 ? "\u0000" : cp > 0 ? String.fromCodePoint(cp) : cp < 0 ? strs[-cp - 1] ?? "" : String.fromCharCode(ev[i + 2]!)
+      let u = cp === 0x110000 ? "\u0000" : cp > 0 ? String.fromCodePoint(cp) : cp < 0 ? strs[-cp - 1] ?? "" : String.fromCharCode(ev[i + 2]!)
+      // Word 가 수학 글꼴의 보조 평면 글자(𝜇 U+1D707 등)를 낸 PDF 는 ToUnicode 에 글리프 하나를 같은 글자 두 번("𝜇𝜇")으로 적는다.
+      // 한 번만 낸다("10 𝜇𝜇L" → "10 𝜇L", ODL 122). pdf.js·pdftotext 는 두 번 낸다
+      if (u.length === 4 && u.codePointAt(0)! > 0xffff && u.slice(0, 2) === u.slice(2)) u = u.slice(0, 2)
       // 자리·배율은 pdf.js 셈 값(hayro 의 글 상태는 f32 라 끝자리가 다르다)
       const t = [ev[i + PJ]!, ev[i + PJ + 1]!, ev[i + PJ + 2]!, ev[i + PJ + 3]!, ev[i + PJ + 4]!, ev[i + PJ + 5]!]
       const x = t[4]!, y = t[5]!, endX = ev[i + PJ + 6]!, endY = ev[i + PJ + 7]!
