@@ -17,7 +17,11 @@ import { registerWorkerCommands } from "./cli/commands-worker.js"
 
 const ocrOptions = [
   new Option("--ocr-mode <mode>", "텍스트 OCR 모드 (내장 PP-OCRv5 korean): auto (기본, PDF 는 모델 캐시가 있을 때 자동 인식) | on (필요한 쪽·그림 인식, 첫 사용 시 모델 ~18MB 다운로드) | off (끄기) | force (PDF 전 쪽 재인식)")
-    .choices([...ocrModes.keys()]),
+    .choices([...ocrModes.keys()])
+    .conflicts(["ocr", "ocrForce"]),
+  new Option("--ocr").hideHelp(),
+  new Option("--no-ocr").hideHelp(),
+  new Option("--ocr-force").hideHelp(),
   new Option("--formula-ocr", "PDF 수식 OCR 활성화 (MFD+MFR ONNX, 첫 사용 시 모델 ~155MB 자동 다운로드)"),
   new Option("--ocr-lines", "내장 OCR 이 읽은 줄(래스터 px 상자·신뢰도)을 --format json 결과 ocrLines 로"),
   new Option("--ocr-lines-all", "--ocr-lines 에 저신뢰로 버린 줄도 dropped 표시로 함께"),

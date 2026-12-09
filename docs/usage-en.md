@@ -376,6 +376,8 @@ Use `--ocr-mode <mode>` to control text OCR. The mode works with a space or an e
 - `off` skips text OCR, including automatic OCR.
 - `force` runs OCR on every PDF page, including pages with a text layer.
 
+The CLI still accepts `--ocr` for `on`, `--no-ocr` for `off`, and `--ocr-force` for `force`. Combining `--ocr-mode` with any of these options causes an error.
+
 For PDFs, `--formula-ocr` controls formula recognition independently. Standalone images recognize formulas as part of image OCR.
 
 `--jobs N` runs whole-file conversions in parallel using N reusable processes (default: 1). With `--jobs > 1`, multiple inputs require `-d` and distinct filename stems, including across extensions. Per-file failures do not stop other files, and any failure sets a nonzero exit status. Completion messages and failure JSON arrive in completion order. More workers use more memory; tiny files may be slower, and OCR already uses native CPU threads. This does not parallelize pages within one document or change the JavaScript/MCP APIs.

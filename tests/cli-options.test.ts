@@ -41,6 +41,12 @@ test("--ocr-mode off 는 이미지 입력의 자동 OCR 을 끈다", () => {
     assert.equal(disabled.status, 0, disabled.stderr)
     assert.equal(JSON.parse(disabled.stdout).success, true)
     assert.doesNotMatch(disabled.stdout + disabled.stderr, /OCR_FAILED|PP-OCR|KORDOC_OFFLINE/)
+
+    for (const flags of [["--no-ocr"], ["--ocr", "--no-ocr"]]) {
+      const legacy = runCli([...args, ...flags], env)
+      assert.equal(legacy.status, 0, legacy.stderr)
+      assert.equal(legacy.stdout, disabled.stdout)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -65,18 +71,29 @@ test("PDF 의 --ocr-mode auto, on, force 는 OCR 대상과 모델 사용을 구�
     assert.match(automatic, /NEEDS_OCR/)
     assert.doesNotMatch(automatic, /OCR_FAILED/)
     assert.equal(run(sparse, "--ocr-mode", "auto"), automatic)
-    assert.match(run(sparse, "--ocr-mode", "on"), /OCR_FAILED/)
+    const sparseText = run(sparse, "--ocr-mode", "on")
+    assert.match(sparseText, /OCR_FAILED/)
+    assert.equal(run(sparse, "--ocr"), sparseText)
+    assert.equal(run(sparse, "--no-ocr", "--ocr"), sparseText)
 
     const normalText = run(native, "--ocr-mode", "on")
     assert.match(normalText, /Native text layer line/)
     assert.doesNotMatch(normalText, /OCR_FAILED/)
-    assert.match(run(native, "--ocr-mode", "force"), /OCR_FAILED/)
+
+    const forced = run(native, "--ocr-mode", "force")
+    assert.match(forced, /OCR_FAILED/)
+    assert.equal(run(native, "--ocr-force"), forced)
+    assert.equal(run(native, "--ocr-force", "--ocr"), forced)
+
+    const disabled = run(native, "--ocr-mode", "off")
+    assert.equal(run(native, "--no-ocr", "--ocr-force"), disabled)
+    assert.equal(run(native, "--ocr-force", "--no-ocr"), disabled)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test("--ocr-mode 는 올바른 값이 필요하고 이전 OCR 모드 플래그는 거부한다", () => {
+test("--ocr-mode 는 올바른 값이 필요하고 이전 OCR 플래그와 혼용할 수 없다", () => {
   const invalid = runCli([DUMMY, "--ocr-mode=unknown"])
   assert.equal(invalid.status, 1, invalid.stderr)
   assert.match(invalid.stderr, /Allowed choices are auto, on, off, force/)
@@ -84,9 +101,11 @@ test("--ocr-mode 는 올바른 값이 필요하고 이전 OCR 모드 플래그�
   assert.equal(missing.status, 1, missing.stderr)
   assert.match(missing.stderr, /--ocr-mode <mode>.*argument missing/)
   for (const flag of ["--ocr", "--no-ocr", "--ocr-force"]) {
-    const removed = runCli([DUMMY, flag])
-    assert.equal(removed.status, 1, removed.stderr)
-    assert.ok(removed.stderr.includes(`unknown option '${flag}'`), removed.stderr)
+    for (const flags of [["--ocr-mode=auto", flag], [flag, "--ocr-mode=auto"]]) {
+      const conflict = runCli([DUMMY, ...flags])
+      assert.equal(conflict.status, 1, conflict.stderr)
+      assert.ok(conflict.stderr.includes(`option '--ocr-mode <mode>' cannot be used with option '${flag}'`), conflict.stderr)
+    }
   }
 })
 

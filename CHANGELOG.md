@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- CLI 호환성 변경. `--ocr`는 `--ocr-mode on`, `--no-ocr`는 `--ocr-mode off`, `--ocr-force`는 `--ocr-mode force`로 바꿔 쓴다. `--ocr-mode auto`는 옵션을 생략했을 때의 동작과 같다. `--help`에서 텍스트·수식 OCR, 모델, 출력 옵션을 `OCR options:`로 모았다.
-
 ## [4.25.58] - 2026-12-09
 
 ### Added

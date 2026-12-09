@@ -21,7 +21,13 @@ export const ocrModes = new Map<string, boolean | "force" | undefined>([
 
 export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> {
   const out: Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> = {}
-  const ocr = ocrModes.get(opts.ocrMode)
+  let mode: string | undefined = opts.ocrMode
+  if (mode === undefined) {
+    if (opts.ocr === false) mode = "off"
+    else if (opts.ocrForce) mode = "force"
+    else if (opts.ocr === true) mode = "on"
+  }
+  const ocr = ocrModes.get(mode ?? "auto")
   if (ocr !== undefined) out.ocr = ocr
   const file = (path: string, sha256: unknown) => ({ path: resolve(path), sha256: typeof sha256 === "string" ? sha256 : "" })
   if (opts.ocrLinesAll) out.ocrLines = "all"
