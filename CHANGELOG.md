@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- CLI: 표준 출력이 파이프일 때 큰 JSON 을 쓴 뒤 바로 끝나면(process.exit) 64KB 에서 잘렸다(맥). `lint --json` 이 표기법 위반 많은 문서에서 깨진 JSON 을 내 이 CLI 를 부르는 앱의 점검이 통째로 실패했다. 표준 출력·오류를 막힘 쓰기로 바꿔 다 쓴 뒤 끝난다
+
 ## [4.25.63] - 2026-12-09
 
 ### Fixed
