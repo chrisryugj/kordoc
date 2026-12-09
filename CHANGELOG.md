@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- DOCX: 그림 설명(`wp:docPr@descr`)을 `imageAlt` 옵션(기본 끔)으로 낸다. PPTX 와 같은 `*그림: 설명*` 줄·블록 `alt`, Word 자동 생성 설명·경로·파일 이름은 거른다(#312, @billy-baek). 코퍼스 DOCX 88개 기본 출력 변화 0
+
 ### Fixed
 
 - XLSX: 0 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000") 칸을 서식대로 읽는다. 엑셀에 01023456789 를 치면 숫자 1023456789 와 이 서식으로 저장되는데, 원시값만 읽어 앞 0 과 줄표가 빠졌다(가리기가 전화·주민번호를 못 찾음). 0 과 구분 글자만 든 한 구역 서식, 자리 안에 드는 정수만
