@@ -201,7 +201,47 @@ export function sanitizeHref(href: string): string | null {
  * md-runs 는 강조로 읽지 않는다
  */
 export const BARE_URL = String.raw`(?:(?<![A-Za-z])https?:\/\/|(?<![^\s(])www\.)[^\s<>\\[\]\x00]+`
-const LINK_LABEL_REST = /[^[\]\n]*\]\(/y
+
+/**
+ * isGfmUrl 의 줄 문맥: 같은 글에서 앞→뒤로 부르는 호출(정규식 replace·matchAll)이 앞서 읽은 자리를 이어 쓴다. 호출마다 줄 머리까지
+ * 거슬러 "<" ">" 를 찾고 뒤로 "[" "]" 를 찾으면 한 줄에 URL 이 2만 개일 때 제곱 시간(8.1초)이었다. 판정은 종전과 같다
+ */
+const urlCtx = { text: null as string | null, pos: 0, openAngle: false, from: -1, next: -1 }
+
+/** start 앞, 같은 줄에서 마지막 "<" 가 마지막 ">" 보다 뒤인가 (닫히지 않은 <…> 안) */
+function openAngleBefore(text: string, start: number): boolean {
+  const c = urlCtx
+  if (c.text !== text || start < c.pos) {
+    c.text = text
+    c.from = -1
+    c.openAngle = false
+    for (let i = start - 1; i >= 0; i--) {
+      const ch = text[i]
+      if (ch === "\n" || ch === ">") break
+      if (ch === "<") { c.openAngle = true; break }
+    }
+  } else {
+    for (let i = c.pos; i < start; i++) {
+      const ch = text[i]
+      if (ch === "<") c.openAngle = true
+      else if (ch === ">" || ch === "\n") c.openAngle = false
+    }
+  }
+  c.pos = start
+  return c.openAngle
+}
+
+/** end 부터 처음 나오는 "[" "]" 줄바꿈이 "](" 의 "]" 인가: 링크 글 "[ … ](" 안의 URL. openAngleBefore 가 먼저 불려 같은 글이다 */
+function inLinkLabel(text: string, end: number): boolean {
+  const c = urlCtx
+  if (c.from < 0 || end < c.from || end > c.next) {
+    let k = end
+    while (k < text.length && text[k] !== "[" && text[k] !== "]" && text[k] !== "\n") k++
+    c.from = end
+    c.next = k
+  }
+  return text[c.next] === "]" && text[c.next + 1] === "("
+}
 
 /**
  * URL 후보(`text` 의 `end` 앞에서 끝남)를 GFM 이 링크로 읽는지 — 호스트에 _ 등이 섞이거나, 링크 텍스트 "[ … ](" 안이거나,
@@ -211,10 +251,9 @@ const LINK_LABEL_REST = /[^[\]\n]*\]\(/y
  */
 export function isGfmUrl(url: string, text: string, end: number): boolean {
   const start = end - url.length
-  const line = text.slice(text.lastIndexOf("\n", start - 1) + 1, start)
-  if (/["']$/.test(line) || line.lastIndexOf("<") > line.lastIndexOf(">")) return false
-  LINK_LABEL_REST.lastIndex = end
-  return !LINK_LABEL_REST.test(text) && /^(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|www\.)[A-Za-z0-9.\-\u0080-\uffff]+(?:[/?#:]|$)/.test(url.slice(0, gfmUrlEnd(url)))
+  if (start > 0 && (text[start - 1] === "\"" || text[start - 1] === "'")) return false
+  if (openAngleBefore(text, start)) return false
+  return !inLinkLabel(text, end) && /^(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|www\.)[A-Za-z0-9.\-\u0080-\uffff]+(?:[/?#:]|$)/.test(url.slice(0, gfmUrlEnd(url)))
 }
 
 /** GFM 자동 링크의 href — www. 로 시작하면 http:// 를 붙인다 (GitHub 과 같다) */
@@ -225,9 +264,14 @@ export function gfmUrlHref(url: string): string {
 /** URL 후보 중 GFM 이 링크로 잡는 길이 — 끝의 ?!.,:*_~'" 와 짝 없는 ) 는 링크 밖 (HTML 로 링크를 낼 때 같은 경계) */
 export function gfmUrlEnd(url: string): number {
   let n = url.length
+  // 괄호 수는 한 번만 센다: 끝 문자마다 앞부분을 나눠 세면 ")" 가 긴 꼬리에서 제곱 시간
+  const opens = url.split("(").length - 1
+  let closes = url.split(")").length - 1
   for (let c = url[n - 1]; `?!.,:*_~'")`.includes(c); c = url[n - 1]) {
-    const head = url.slice(0, n)
-    if (c === ")" && head.split("(").length >= head.split(")").length) break
+    if (c === ")") {
+      if (opens >= closes) break
+      closes--
+    }
     n--
   }
   return n

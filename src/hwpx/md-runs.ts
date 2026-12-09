@@ -8,8 +8,9 @@ import {
   PARA_NORMAL, PARA_CODE,
   escapeXml, escapeTextXml,
 } from "./gen-ids.js"
-import { sanitizeHref, BARE_URL, isGfmUrl } from "../utils.js"
+import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
+import { splitHtmlCaption } from "../roundtrip/markdown-units.js"
 
 // ─── 인라인 문서 컨텍스트 — 하이퍼링크·각주 (v4.5.0) ──
 //
@@ -47,12 +48,35 @@ export function endInlineDoc(): void {
 }
 
 /**
+ * 각주 표시 `[^id]` 를 개체로 만들지 않고 글자로 둔 채 fn 을 돈다: 머리말·꼬리말은 각주를 담을 수 없다
+ * (쪽마다 되풀이되는 영역이라 각주 개체가 머리말 안에 들어가 번호가 엉켰다)
+ */
+export function literalNotes<T>(fn: () => T): T {
+  const d = inlineDoc
+  if (!d || d.inNote) return fn()
+  d.inNote = true
+  try {
+    return fn()
+  } finally {
+    d.inNote = false
+  }
+}
+
+/**
  * 각주 정의 수집 — `[^id]: 본문` 줄을 걷어내고 map으로 반환.
  * 본문 마커 `[^id]`는 parseInlineMarkdown이 footNote 개체로 방출한다.
+ * 코드 블록(``` · ~~~) 안 줄은 코드 글이라 걷지 않는다: 펜스 판정은 parseMarkdownToBlocks 와 같다
  */
 export function extractFootnoteDefs(md: string): { md: string; defs: Map<string, string> } {
   const defs = new Map<string, string>()
+  let fence: string | null = null
   const out = md.replace(/\r\n?/g, "\n").split("\n").filter(line => {
+    if (fence !== null) {
+      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
+      return true
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (open) { fence = open[1]; return true }
     const m = /^\[\^([^\]\s]+)\]:\s?(.*)$/.exec(line)
     if (!m) return true
     defs.set(m[1], m[2].trim())
@@ -113,6 +137,30 @@ function findMathDelim(s: string, from: number): number {
   return i
 }
 
+/**
+ * HTML 표 닫힘 판정표: pre[k] = 0~k-1 줄의 (<table 여는 수 빼기 </table> 닫는 수) 누적, sufMin[k] = pre[k..n] 최솟값.
+ * i 줄에서 연 표가 닫히는 줄이 있다 ⇔ sufMin[i+1] <= pre[i] (아래 줄 단위 세기와 같은 판정을 한 번에)
+ */
+interface TableDepthIndex { pre: Int32Array; sufMin: Int32Array }
+
+function tableDepthIndex(lines: string[]): TableDepthIndex {
+  const n = lines.length
+  const pre = new Int32Array(n + 1)
+  for (let k = 0; k < n; k++) {
+    const l = lines[k]
+    pre[k + 1] = pre[k] + (l.match(/<table[\s>]/gi) ?? []).length - (l.match(/<\/table>/gi) ?? []).length
+  }
+  const sufMin = new Int32Array(n + 1)
+  sufMin[n] = pre[n]
+  for (let k = n - 1; k >= 0; k--) sufMin[k] = Math.min(pre[k], sufMin[k + 1])
+  return { pre, sufMin }
+}
+
+/** <caption> 안 HTML → 표 앞 문단 글 (줄바꿈 <br> 은 빈칸, 태그를 걷고 엔티티를 푼다) */
+function captionText(inner: string): string {
+  return unescapeHtml(inner.replace(/<br\s*\/?>/gi, " ").replace(/<[^<>]*>/g, "")).replace(/\s+/g, " ").trim()
+}
+
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이
   // 줄 끝에서 매치 실패해 전멸한다 (chart-3: ```chart 원문이 본문으로 인쇄되는 광역 결함)
@@ -123,6 +171,8 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
   const listStack: number[] = []
   // 붙임 블록 안인지 — 붙임 머리부터 빈 줄까지 (리스트 재해석 중지 구간)
   let inBunim = false
+  // HTML 표 닫힘 판정표: 처음 <table 줄을 만날 때 한 번 만든다
+  let tableDepth: TableDepthIndex | null = null
 
   while (i < lines.length) {
     const line = lines[i]
@@ -208,7 +258,10 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // HTML 표 (병합·중첩 — kordoc parse가 병합/중첩표를 내보내는 형식)
     // 짝이 안 맞으면(닫는 </table> 부재) 수식 블록 관례처럼 일반 파이프라인으로
     // 폴백 — 문서 잔여 전체가 EOF까지 통째로 삼켜지는 것 방지
-    if (/^<table[\s>]/i.test(line.trimStart())) {
+    // 닫힐 줄이 없는 <table 줄은 판정표로 바로 넘긴다: 줄마다 문서 끝까지 다시 세면 닫히지 않은 줄 2만 개에 9초였다
+    const htmlTableStart = /^<table[\s>]/i.test(line.trimStart())
+    if (htmlTableStart) tableDepth ??= tableDepthIndex(lines)
+    if (htmlTableStart && tableDepth!.sufMin[i + 1] <= tableDepth!.pre[i]) {
       const htmlLines: string[] = []
       let depth = 0
       let closed = false
@@ -222,7 +275,10 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
         if (depth <= 0) { closed = true; break }
       }
       if (closed) {
-        blocks.push({ type: "html_table", text: htmlLines.join("\n") })
+        // 표 제목 <caption> 은 표 앞 문단으로: 표 생성은 칸만 읽어 제목 글이 빠졌다
+        const { caption, html } = splitHtmlCaption(htmlLines.join("\n"))
+        if (captionText(caption)) blocks.push({ type: "paragraph", text: captionText(caption) })
+        blocks.push({ type: "html_table", text: html })
         i = j
         continue
       }
@@ -344,8 +400,18 @@ interface InlineSpan {
 // 인라인 수식 `$…$` (Pandoc tex_math_dollars 규칙) — 여는 $ 뒤·닫는 $ 앞은 공백 아님, 닫는 $ 뒤는 숫자 아님,
 // $$ 는 어느 쪽에도 붙지 않는다. 이스케이프 \$ 는 이미 센티널로 가려져 여닫이가 못 된다. 인라인 코드·링크 대상 `](…)` 이
 // 먼저 서면 그대로 둔다(URL 안 $a$ 보호 — 앵커 글의 수식은 `]` 앞이라 그대로 잡힌다).
-const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\([^)]*\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
-const INLINE_MATH_REGEX = /`[^`]+`|\]\([^)]*\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])/g
+//
+// 링크 대상 `(…)` 은 괄호 한 겹까지 짝을 맞춘다(CommonMark 처럼 "A_(B)" 가 대상 안에 든다). 종전 `\([^)]*\)` 는 닫는 ) 가 없는
+// 자리마다 줄 끝까지 다시 훑어 "[a](" 4만 번에 6.7초였다: 이 꼴은 ( 를 만나면 멈춰 선형이다. 앵커 글 `[…]` 도 [ 를 품지 않는다
+// ("[^" 4만 번에 4.3초). 각주 이름도 같다
+export const LINK_DEST = String.raw`[^()]*(?:\([^()]*\)[^()]*)*`
+const LINK_RE = new RegExp(String.raw`\[\^([^[\]\s]+)\]|\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
+const PLAIN_LINK_RE = new RegExp(String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
+/** 그림 참조 `![alt](대상)` 정규식 본문: 잡기 묶음 1 = alt */
+export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
+export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
+const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
+const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
 /** 수식 센티널 \x00mN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
 
@@ -379,7 +445,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
     })
   }
   // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출)
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+  text = text.replace(IMAGE_RE, "$1")
   // 전처리: ~~취소선~~ → 텍스트만
   text = text.replace(/~~([^~]+)~~/g, "$1")
   // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
@@ -392,9 +458,8 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
     // 링크·각주 채널 (v4.5.0) — [text](url)은 href span 그룹으로, [^id]는 note span으로.
     // 세그먼트 단위로 강조를 파싱하므로 링크 경계를 걸치는 강조(**a [b](u)**)는 리터럴 유지.
     spans = []
-    const re = /\[\^([^\]\s]+)\]|\[([^\]]*)\]\(([^)]*)\)/g
     let last = 0
-    for (const m of text.matchAll(re)) {
+    for (const m of text.matchAll(LINK_RE)) {
       const idx = m.index!
       if (idx > last) spans.push(...emphasisSpans(text.slice(last, idx)))
       if (m[1] !== undefined) {
@@ -403,7 +468,8 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
         else spans.push(...emphasisSpans(m[0])) // 정의 없는 마커 — 리터럴 보존
       } else {
         const anchor = m[2] || m[3]
-        const href = sanitizeHref(m[3].trim()) ?? undefined
+        // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
+        const href = sanitizeHref(m[3].replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
         const sub = emphasisSpans(anchor)
         if (href) for (const s of sub) s.href = href
         spans.push(...sub)
@@ -414,7 +480,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
-    text = text.replace(/\[([^\]]*)\]\(([^)]*)\)/g, (_, t, u) => t || u)
+    text = text.replace(PLAIN_LINK_RE, (_, t, u) => t || u)
     spans = emphasisSpans(text)
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   }

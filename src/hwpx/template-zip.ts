@@ -88,6 +88,11 @@ export interface PackInput { newSection: string; headerXml: string; title: strin
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
+/** content.hpf 의 작성자·날짜·설명 메타를 비운다: 견본 문서를 쓴 사람·만든 날짜가 새 문서에 남지 않게 (견본 모드·기관팩 공용) */
+export function scrubMeta(hpf: string): string {
+  return hpf.replace(/(<opf:meta\b[^>]{0,1024}?\bname="(?:creator|lastsaveby|CreatedDate|ModifiedDate|date|keyword|description|subject)"[^>]{0,1024}>)[^<]{0,65536}(<\/opf:meta>)/g, "$1$2")
+}
+
 /** 견본 zip 을 바탕으로 새 zip — mimetype 무압축 첫 엔트리, 바꾼 파일만 갈아 끼우고 안 쓰는 구역·그림·미리보기 그림은 뺀다 */
 export async function packTemplateZip(t: TemplateZip, p: PackInput): Promise<ArrayBuffer> {
   const { zip, sections, budget } = t
@@ -115,7 +120,8 @@ export async function packTemplateZip(t: TemplateZip, p: PackInput): Promise<Arr
       return ""
     })
     hpf = hpf.replace(/<opf:itemref\b[^>]{0,4096}?\bidref="([^"]{0,256})"[^>]{0,4096}?\/>/g, (tag, id: string) => (droppedIds.has(id) ? "" : tag))
-    if (p.title) hpf = hpf.replace(/<opf:title>[^<]{0,65536}<\/opf:title>|<opf:title\/>/, `<opf:title>${escapeXml(p.title)}</opf:title>`)
+    // 제목이 없는 원고면 견본 제목도 비운다
+    hpf = scrubMeta(hpf).replace(/<opf:title>[^<]{0,65536}<\/opf:title>|<opf:title\/>/, `<opf:title>${escapeXml(p.title ?? "")}</opf:title>`)
   }
   const replaced = new Map<string, string>([
     [sections[0], p.newSection], ["Contents/header.xml", p.headerXml], ["Preview/PrvText.txt", p.prvText],

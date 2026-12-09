@@ -12,9 +12,9 @@
 
 import JSZip from "jszip"
 import { createHash } from "crypto"
-import { loadTemplateZip, packTemplateZip } from "./template-zip.js"
+import { loadTemplateZip, packTemplateZip, scrubMeta } from "./template-zip.js"
 import { markdownToHwpxFromTemplate, pickBodySection } from "./gen-from-template.js"
-import { elementAt, isMarkerChar, lineRole, paraPlain, parsePara, removeElements, type RoleKey } from "./template-scan.js"
+import { docHeadCells, elementAt, hostTable, isMarkerChar, lineRole, paraPlain, parsePara, removeElements, tableInfo, type RoleKey } from "./template-scan.js"
 import { topLevelParagraphs } from "../roundtrip/structure-edit.js"
 import { mapPuaText } from "../shared/pua.js"
 import { MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
@@ -118,8 +118,11 @@ export async function templateRoleStyles(hwpx: Uint8Array | ArrayBuffer): Promis
   for (const k of COMPARED_ROLES) {
     const xml = scan.protos.get(k)
     if (!xml) continue
-    // 표 안 글(제목표·요약 상자)은 첫 칸 첫 문단을 본다
-    const inner = /<hp:tbl\b/.test(xml) ? /<hp:p\b[\s\S]*?<\/hp:p>/.exec(xml.slice(xml.indexOf("<hp:subList")))?.[0] ?? xml : xml
+    // 표 안 글(제목표·요약 상자)은 첫 칸 첫 문단을 본다: 기안문 두문표는 첫 칸이 표어라 제목이 들어갈 "제목" 값 칸(견본 모드와 같은 칸)
+    const host = k === "title" ? hostTable(xml) : null
+    const titleCell = host ? docHeadCells(tableInfo(xml, host, scan.heights))?.title : null
+    const inner = titleCell?.paras[0] ? xml.slice(titleCell.paras[0].start, titleCell.paras[0].end)
+      : /<hp:tbl\b/.test(xml) ? /<hp:p\b[\s\S]*?<\/hp:p>/.exec(xml.slice(xml.indexOf("<hp:subList")))?.[0] ?? xml : xml
     const st = protoStyle(inner, ix)
     if (st) roles.set(k, st)
   }
@@ -449,11 +452,6 @@ export function scrubPeople(xml: string): string {
     const out = scrubText(plain)
     return out === plain ? all : open + out.replace(/&(?!(?:amp|lt|gt|quot|apos);)/g, "&amp;").replace(/</g, "&lt;") + close
   })
-}
-
-/** content.hpf 의 작성자·날짜·설명 메타를 비운다 (opf:title 은 골격 제목으로 이미 바뀌어 있다) */
-function scrubMeta(hpf: string): string {
-  return hpf.replace(/(<opf:meta\b[^>]{0,1024}?\bname="(?:creator|lastsaveby|CreatedDate|ModifiedDate|date|keyword|description|subject)"[^>]{0,1024}>)[^<]{0,65536}(<\/opf:meta>)/g, "$1$2")
 }
 
 /** 비운 견본 — 골격 원고로 생성하고 작성자 메타를 지운다. 남은 글·그림 수를 함께 */

@@ -466,6 +466,11 @@ const TAB_PROPS_GONGMUN = `<hh:tabProperties itemCnt="2">
       <hh:tabPr id="1" autoTabLeft="1" autoTabRight="0"/>
     </hh:tabProperties>`
 
+/** 범용 탭 정의: 문단 모양이 모두 tabPrIDRef="0" 을 가리키므로 기본 탭 하나는 있어야 한다(없으면 없는 탭 정의를 가리켰다) */
+const TAB_PROPS_PLAIN = `<hh:tabProperties itemCnt="1">
+      <hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/>
+    </hh:tabProperties>`
+
 /**
  * v5 엔진(gen-gongmun.ts) 헤더 모드 — 정적 블록은 비실측 공문서 최소 세트(charPr 0~16·paraPr 0~7·
  * 정적 글꼴 3종)만 두고, 나머지는 StyleRegistry가 발급한 XML을 이어붙인다.
@@ -488,7 +493,7 @@ export function generateHeaderXml(theme: ResolvedTheme, gongmun: ResolvedGongmun
     ${buildFontFaces(gongmun, bodyFace, extraFonts, !!v5)}
     ${buildBorderFills(gongmun, extraBorderFills, !!v5)}
     ${charPropsXml}
-    ${v5 || gongmun ? TAB_PROPS_GONGMUN : `<hh:tabProperties itemCnt="0"/>`}
+    ${v5 || gongmun ? TAB_PROPS_GONGMUN : TAB_PROPS_PLAIN}
     ${buildNumberings()}
     <hh:bullets itemCnt="0"/>
     ${paraPropsXml}

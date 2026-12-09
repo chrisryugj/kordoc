@@ -623,6 +623,34 @@ export function splitCellByTopLevelTables(html: string): { texts: string[]; tabl
   return { texts, tables }
 }
 
+/**
+ * 맨 바깥 표의 <caption>…</caption> 을 떼어 낸다: 표 생성은 칸(<tr>·<td>)만 읽어 표 제목 글이 빠졌다. caption 은 안쪽 HTML
+ * 그대로(태그·엔티티 포함), 칸 안 중첩 표의 캡션은 html 에 그대로 남는다. 태그 꼴은 `[^<>]*` 라 닫히지 않은 태그가 많아도 선형
+ */
+export function splitHtmlCaption(html: string): { caption: string; html: string } {
+  const re = /<(\/?)(table|caption)\b[^<>]*>/gi
+  let depth = 0
+  let open: RegExpExecArray | null = null
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    const close = m[1] === "/"
+    if (m[2].toLowerCase() === "table") { depth += close ? -1 : 1; continue }
+    if (depth !== 1) continue
+    if (!close) { open ??= m; continue }
+    if (!open) continue
+    return { caption: html.slice(open.index + open[0].length, m.index), html: html.slice(0, open.index) + html.slice(m.index + m[0].length) }
+  }
+  return { caption: "", html }
+}
+
+/** 표 HTML → 칸 글 HTML: 표 짜임 태그만 걷고 행·캡션은 <br>, 칸 사이는 빈칸 (생성 중첩 단계 상한 아래 표를 글로 넣을 때) */
+export function htmlTablesToText(html: string): string {
+  return html
+    .replace(/<\/(?:tr|caption)\s*>/gi, "<br>")
+    .replace(/<\/t[dh]\s*>/gi, " ")
+    .replace(/<\/?(?:table|thead|tbody|tfoot|tr|t[dh]|caption|colgroup|col)\b[^<>]*>/gi, "")
+}
+
 /** 셀 inner의 최상위 <table>...</table> 부분문자열들 (문서 순서, 짝 맞는 닫힘까지) */
 export function extractTopLevelTables(html: string): string[] {
   const result: string[] = []

@@ -9,16 +9,16 @@
  * 최우선 — 프로필 미매칭 셀만 기본/공문서 문법으로 채운다.
  */
 
-import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
+import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { clampSpan } from "./parser-shared.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, parseInlineMarkdown } from "./md-runs.js"
+import { generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
-import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { ImageRegistry, splitImageRefs, MD_IMAGE_RE } from "./gen-image.js"
 
 // 표 id 네임스페이스는 geometry.ts SSOT (v4.0.5 P0-3)
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
@@ -102,7 +102,7 @@ const FLOAT_TBL_ATTRS = ` textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="
 
 /** 마크다운 셀 → 매칭 앵커. 이미지 참조는 원본 XML 텍스트에 없으므로 제거 후 정규화. */
 function anchorOfMarkdownCell(cell: string): string {
-  return normalizeAnchor(cell.replace(/!\[[^\]]*\]\([^)]*\)/g, ""))
+  return normalizeAnchor(cell.replace(IMAGE_RE, ""))
 }
 
 /** HTML 셀 inner → 매칭 앵커. 중첩표 내용은 추출기 직속 텍스트 규칙에 맞춰 제외. */
@@ -144,7 +144,7 @@ function markdownCellLines(text: string): string[] {
   return text.split(/<br\s*\/?>/i).map((seg) => {
     // 평문은 인라인 파서의 모든 전처리·강조·링크 패턴과 무관하다.
     if (!/[\\`*_!\[<~\x00]/.test(seg)) return seg.trim()
-    return parseInlineMarkdown(seg.replace(/!\[[^\]]*\]\([^)]*\)/g, "")).map((span) => span.text).join("").trim()
+    return parseInlineMarkdown(seg.replace(IMAGE_RE, "")).map((span) => span.text).join("").trim()
   })
 }
 
@@ -196,7 +196,7 @@ const CONTENT_WEIGHT = 2
 export function colRoles(headers: string[], markdown = true): ColRole[] {
   const clean = headers.map((h) => markdown
     ? markdownCellLines(h ?? "").join("").replace(/\s+/g, "")
-    : (h ?? "").replace(/!\[[^\]]*\]\([^)\s]+\)/g, "").replace(/\*\*|__|`|\s+/g, ""))
+    : (h ?? "").replace(MD_IMAGE_RE, "").replace(/\*\*|__|`|\s+/g, ""))
   const roles: ColRole[] = clean.map((h) => (REMARK_HEAD.test(h) ? "remark" : h.length <= 12 && CONTENT_HEAD.test(h) ? "content" : null))
   // 내용 열이 있는 3열+ 표의 마지막 열(근거·일정 등)은 비고처럼 좁게 — 실측 마지막 열 중앙값 26%
   const last = roles.length - 1
@@ -362,7 +362,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
 
   // 서식 프로필 매칭 (#41) — 매칭되면 셀 좌표별 실측 서식 최우선.
   // 첫 행 전체 지문(0.3.0)은 (0,0) 빈 셀일 때의 2순위 키 (이미지 참조는 앵커와 동일 규칙 제거)
-  const rowAnchor = normalizeRowAnchor((rows[0] ?? []).map(c => c.replace(/!\[[^\]]*\]\([^)]*\)/g, "")))
+  const rowAnchor = normalizeRowAnchor((rows[0] ?? []).map(c => c.replace(IMAGE_RE, "")))
   const prof = takeProfile(remap, rowCnt, colCnt, anchorOfMarkdownCell(rows[0]?.[0] ?? ""), seq, rowAnchor)
 
   // 열별 최대 내용폭 (헤더 포함 / 본문만) → 비례 열폭 + 짧은 열 가운데 정렬 판단
@@ -536,12 +536,16 @@ function layoutHtmlRows(rows: HtmlRowInfo[]): { placed: PlacedHtmlCell[]; rowCnt
   return { placed, rowCnt: rows.length, colCnt }
 }
 
+/** 칸 안 중첩 표 단계 상한: 양식 채우기·소스맵의 표 중첩 상한과 같은 16. 더 안쪽 표는 칸 글로 넣는다 */
+const MAX_HTML_TABLE_DEPTH = 16
+
 /**
  * HTML 표 원문 → <hp:tbl> XML. 병합셀은 cellSpan/cellAddr로, 셀 안 중첩표는
  * subList 안에 재귀 생성한다. 파싱 불가면 null (호출부가 문단 폴백).
  * @param totalWidth 표 전체 폭(HWPUNIT) — 중첩표는 부모 셀폭에 맞춰 축소
+ * @param depth 중첩 단계 (맨 바깥 0): MAX_HTML_TABLE_DEPTH 에 닿으면 칸 안 표를 글로 (1,500겹 표에서 호출 스택이 넘쳤다)
  */
-export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false): string | null {
+export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false, depth = 0): string | null {
   // 파서가 칸 글에 넣는 밑줄·첨자 표지(<u>·<sup>·<sub>)는 문단과 같은 정책으로 글만 남긴다: 칸에서는 "&lt;u&gt;" 글자로 찍혔다.
   // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다
   const rows = parseHtmlTable(rawHtml.replace(/(?<!\\)<\/?(?:u|sup|sub)>/g, ""))
@@ -572,7 +576,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     // 최장 어절(열 하한) — 병합 셀은 첫 열에만 기여 (분할 배분 시 하한 과대 방지)
     // HTML 경로의 어절 하한 정규화는 유지 — GFM 인라인 측정 변경을 HTML 리터럴에 확장하지 않는다.
     const mw = cell.colSpan === 1 ? cellMinWordWidth(cellLines[i].flatMap((line) =>
-      line.replace(/!\[[^\]]*\]\([^)\s]+\)/g, "").replace(/\*\*|__|`/g, "").split(/<br\s*\/?>/i)), measureH) : 0
+      line.replace(MD_IMAGE_RE, "").replace(/\*\*|__|`/g, "").split(/<br\s*\/?>/i)), measureH) : 0
     for (let dc = 0; dc < cell.colSpan; dc++) {
       const c = cell.c + dc
       if (w > colMax[c]) colMax[c] = w
@@ -610,13 +614,18 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     // texts[i]는 i번째 표 앞 텍스트 — Pass 2가 원문 배치 순서대로 방출한다 (#49).
     // 생성 실패 표는 null로 자리를 지켜 텍스트 조각과의 인덱스 정합 유지
     let nestedH = 0
-    const { texts: segTexts, tables: nestedTables } = splitCellByTopLevelTables(cell.inner)
-    const nestedXmls: (string | null)[] = nestedTables.map((nested) => {
+    const { texts: segTexts, tables: nestedTables } = depth + 1 < MAX_HTML_TABLE_DEPTH
+      ? splitCellByTopLevelTables(cell.inner)
+      : { texts: [htmlTablesToText(cell.inner)], tables: [] }
+    const nestedXmls: (string | null)[] = nestedTables.map((nestedHtml, k) => {
+      // 중첩 표 제목 <caption> 은 표 앞 칸 글로 (표 생성은 칸만 읽는다)
+      const { caption, html: nested } = splitHtmlCaption(nestedHtml)
+      if (caption.trim()) segTexts[k] += `<br>${caption}`
       // 중첩표 폭 = 부모 셀폭 − 여유(1020), 가독 하한 4000 — 단 하한이 부모 셀폭을
       // 넘으면 셀 경계를 침범하므로 상한(셀폭 − 마진 282)에 양보한다 (v4.0.5 P1-3)
       const sw = spanW(cell)
       const nestedW = Math.max(Math.min(Math.max(sw - 1020, 4000), sw - 282), 500)
-      const nestedXml = generateHtmlTableXml(nested, theme, nestedW, style ? { ...style, totalWidth: nestedW } : null, null, 0, null, true)
+      const nestedXml = generateHtmlTableXml(nested, theme, nestedW, style ? { ...style, totalWidth: nestedW } : null, null, 0, null, true, depth + 1)
       if (nestedXml) {
         // 재귀가 확정한 실높이(hp:sz — 셀 성장·줄바꿈 반영)를 재사용. 행수×cellH 추정은
         // 중첩 셀이 접히면(긴 텍스트 wrap) 과소해 호스트 행이 중첩표를 못 담았다 (v4.0.4)

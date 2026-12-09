@@ -80,11 +80,19 @@ export type ResolvedTheme = ReturnType<typeof resolveTheme>
 
 // ─── XML 생성 헬퍼 ───────────────────────────────────
 
+/**
+ * XML 1.0 Char 밖 글자: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D 제외), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
+ * 옵션 필드(두문·결문·결재란 등)나 원고에 섞이면 well-formed 가 깨져 한컴이 파일을 못 연다
+ */
+const XML_ILLEGAL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+/** XML 1.0 에 쓸 수 없는 글자를 지운다(이스케이프 전에) */
+export function stripXmlIllegal(text: string): string {
+  return text.replace(XML_ILLEGAL_RE, "")
+}
+
 export function escapeXml(text: string): string {
-  return text
-    // XML 1.0 금지 C0 제어문자 제거(탭 0x09·개행 0x0A·CR 0x0D는 유지) — 옵션 필드(두문·
-    // 결문·결재란 등)에 섞이면 well-formed가 깨져 한컴이 파일을 못 연다
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+  return stripXmlIllegal(text)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

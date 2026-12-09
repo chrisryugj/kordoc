@@ -12,7 +12,7 @@
  *   - <center>/<right> 문단은 정렬만 붙여 para.
  */
 
-import type { MdBlock } from "./md-runs.js"
+import { LINK_DEST, type MdBlock } from "./md-runs.js"
 import { stripChapterNumber } from "./gaejosik.js"
 
 export type OutlineNode =
@@ -58,22 +58,30 @@ const SOURCE_RE = /^(출처|자료|근거|참고)\s*[:：]/
 export const CHAPTER_LABEL_RE = /^([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]+|\d{1,2}|[가-하])[.)]\s+/u
 const LAW_CODE_RE = /((?:법률|기본법|특별법|법|령|규칙|조례|규정|고시|훈령|예규|지침)[」』]?)\s*\((\d{5,8})\)/gu
 
+/** 인라인 코드·링크(그림): stripLawCodes 가 손대지 않는 구간 */
+const CODE_OR_LINK_RE = new RegExp("`[^`]+`|!?\\[[^[\\]]*\\]\\(" + LINK_DEST + "\\)", "g")
+
 /**
  * 공문에 남으면 안 되는 내부 식별자·도구 흔적: 법령 코드 "(282791)", KOSIS 표 ID "DT_1YL21161",
  * "(법정동코드 11215-10700)", "…, 통계 MCP 조회"류 도구 언급. 출처는 기관·자료명만 남긴다.
  */
 export function stripLawCodes(text: string): string {
-  return text
+  // 인라인 코드·링크 안 글은 그대로 둔다: 쉼표·마침표 앞 공백 지우기가 `cp a .` 를 `cp a.` 로 바꿨다
+  const kept: string[] = []
+  const masked = text.replace(/\x01/g, "").replace(CODE_OR_LINK_RE, (m) => `\x01${kept.push(m) - 1}\x01`)
+  return masked
     .replace(LAW_CODE_RE, "$1")
     .replace(/[,，]?\s*\(?\bDT_[A-Z0-9_]+\)?/g, "")
     .replace(/\s*\((?:법정동|행정동|시군구|지역)?\s*코드\s*[\d-]+\)/g, "")
     // 도구 흔적은 쉼표 뒤 "○○ MCP 조회"로 끝나는 꼴과 괄호 "(○○ MCP 조회)"만 — 본문의 "공개 MCP 서버" 같은 낱말은 남긴다
     .replace(/[,，]\s*[가-힣A-Za-z·]*\s*MCP\s*(?:조회|호출|응답)(?=\s*(?:[),，.;]|$))/gm, "")
     .replace(/\s*\(\s*[가-힣A-Za-z·]*\s*MCP\s*(?:조회|호출|응답)\s*\)/g, "")
-    .replace(/\s+([,，.])/g, "$1")
+    // 소수 ".5" 앞 공백은 문장부호 앞 공백이 아니다
+    .replace(/\s+([,，]|\.(?!\d))/g, "$1")
     .replace(/[,，]\s*$/g, "")
     .replace(/ {2,}/g, " ")
     .trim()
+    .replace(/\x01(\d+)\x01/g, (_, k: string) => kept[+k])
 }
 
 export function legalMarkerDepth(marker: string): number {

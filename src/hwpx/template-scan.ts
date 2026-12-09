@@ -344,6 +344,38 @@ export function isHeadBox(c: CellInfo): boolean {
   return lines.length >= 3 && !isContactCell(c) && /\d{4}\.\s*\d{1,2}\.\s*\d{1,2}\./.test(c.text)
 }
 
+/** 기안문 두문표 칸: 이름표 칸("수신"·"(경유)"·"제목") 오른쪽 값 칸. 이름표는 빈칸을 빼고 본다("제  목") */
+export interface DocHeadCells { title: CellInfo; to: CellInfo | null; via: CellInfo | null }
+
+/**
+ * 기안문 두문표(행정기관명·수신·(경유)·제목 행 표, 서울 결재문서 실측)인지: "제목" 이름표 칸 바로 오른쪽에 값 칸이 있으면 두문표다.
+ * 두문표의 가장 큰 글자는 행정기관명이라 그 칸에 새 제목을 넣으면 기관명이 사라졌다: 제목은 "제목" 값 칸에
+ */
+export function docHeadCells(info: TableInfo): DocHeadCells | null {
+  const valueOf = (re: RegExp): CellInfo | null => {
+    const label = info.cells.find((c) => re.test(squash(c.text)))
+    return label ? info.cells.find((c) => c.row === label.row && c.col === label.col + label.colSpan) ?? null : null
+  }
+  const title = valueOf(/^제목$/)
+  return title ? { title, to: valueOf(/^수신자?$/), via: valueOf(/^\(?경유\)?$/) } : null
+}
+
+/** 제목표에서 새 제목이 들어갈 칸: 두문표면 "제목" 값 칸, 아니면 담당 칸이 아닌 글 있는 칸 중 글자가 가장 큰 칸 */
+export function titleCellOf(info: TableInfo): CellInfo {
+  return docHeadCells(info)?.title
+    ?? info.cells.filter((c) => !isContactCell(c) && c.text).sort((a, b) => b.maxH - a.maxH)[0]
+    ?? info.cells[0]
+}
+
+/** 문단 최상위 run 의 글(<hp:t>)만 걷는다: 표는 두고 표 밖 글을 비운다 */
+function dropRunText(xml: string): string {
+  const p = elementAt(xml, 0)
+  if (!p) return xml
+  const cut: SpliceEdit[] = []
+  for (const r of childBy(xml, p, "run")) for (const c of childElements(xml, r)) if (local(c.name) === "t") cut.push({ start: c.start, end: c.end, replacement: "" })
+  return cut.length ? applySplices(xml, cut) : xml
+}
+
 /** 참고 띠 첫 칸 — "참고1" "<참고 2>" "별첨" "붙임" */
 export const BAND_LABEL_RE = /^[<＜\[［]?(참고|별첨|붙임)\d*[>＞\]］]?$/u
 /** 장 띠 첫 칸 — "Ⅰ" "[Ⅱ]" "1." "가." */
@@ -383,6 +415,8 @@ export interface TemplateScan {
   contactInTitle: boolean
   /** 제목표 칸 하나가 제목·도입 문장·날짜·발신 명의를 담은 머리 상자다 (공고문) */
   headBox: boolean
+  /** 제목표가 기안문 두문표다 (제목은 "제목" 칸, 수신·경유 칸은 원고 머리 줄로) */
+  docHead: boolean
   /** 강조 글자 모양 — 검정 아닌 글자색 또는 음영 (fillParagraph avoid) */
   emphasis: Set<string>
   /** 참고 띠 아래 첫 항목 문단의 역할 (견본 참고 쪽 항목 서식 — ▶ 등) */
@@ -509,12 +543,19 @@ export function scanTemplate(sectionXml: string, headerXml: string): TemplateSca
   const head = infos.slice(0, bodyStart).map((x, i) => ({ x, i })).filter(({ x }) => !x.drawing && (x.tbl ? x.tbl.cells.some((c) => c.text) : x.plain.trim()))
   let titleIdx = -1
   for (const { x, i } of head) if (x.maxH > 0 && (titleIdx < 0 || x.maxH > infos[titleIdx].maxH)) titleIdx = i
-  let contactInTitle = false, headBox = false
+  let contactInTitle = false, headBox = false, docHead = false
   if (titleIdx >= 0) {
     set("title", titleIdx)
     const t = infos[titleIdx].tbl
     contactInTitle = !!t && t.cells.some(isContactCell)
     headBox = !!t && t.cells.some(isHeadBox)
+    // 표와 표 밖 글을 함께 가진 제목 원형(기안문 두문표 + 본문 첫 줄 "1. 관련: …")은 표 밖 글을 비운다: 견본 본문 글이 새 문서에 남았다
+    const proto = protos.get("title")
+    const host = proto ? hostTable(proto) : null
+    if (proto && host) {
+      if (!t && infos[titleIdx].plain.trim()) protos.set("title", dropRunText(proto))
+      docHead = !!docHeadCells(tableInfo(proto, host, heights))
+    }
   }
   const subIdx = head.find(({ x, i }) => i !== titleIdx && !x.tbl && x.objs === 0 && SUBTITLE_RE.test(mapPuaText(x.plain.trim())))?.i ?? -1
   if (subIdx >= 0) set("subtitle", subIdx)
@@ -572,5 +613,5 @@ export function scanTemplate(sectionXml: string, headerXml: string): TemplateSca
   const emphasis = new Set([...headerXml.matchAll(/<hh:charPr\b[^>]{0,4096}>/g)]
     .filter((m) => isColorEmphasis(m[0]))
     .map((m) => /\bid="(\d{1,10})"/.exec(m[0])?.[1] ?? ""))
-  return { protos, head: secPr + ctrls.join(""), headCharPr, contactInTitle, headBox, emphasis, bandItem, heights, aligns: paraAligns(headerXml) }
+  return { protos, head: secPr + ctrls.join(""), headCharPr, contactInTitle, headBox, docHead, emphasis, bandItem, heights, aligns: paraAligns(headerXml) }
 }

@@ -10,7 +10,7 @@
  * 인라인 코드(`…`)·링크 URL(](…))은 건드리지 않는다. 순수 함수 — XML 은 모른다.
  */
 
-import type { MdBlock } from "./md-runs.js"
+import { LINK_DEST, type MdBlock } from "./md-runs.js"
 
 export const NBSP = "\u00a0"
 
@@ -64,11 +64,14 @@ function curlQuotes(s: string, before = ""): string {
   return out
 }
 
+/** 코드·링크 대상 구간: 대상은 md-runs 와 같은 꼴(괄호 한 겹, 닫힘 없는 "](" 가 많아도 선형) */
+const KEEP_SEG_RE = new RegExp("(`[^`]*`|\\]\\(" + LINK_DEST + "\\))")
+
 /** 본문 문자열 다듬기 — 코드·링크 URL 구간은 그대로 */
 export function polishGongmunText(text: string): string {
   if (!text) return text
   let out = ""
-  for (const [i, seg] of text.split(/(`[^`]*`|\]\([^)]*\))/).entries()) {
+  for (const [i, seg] of text.split(KEEP_SEG_RE).entries()) {
     // "'[링크](url)'" 의 닫는 따옴표처럼 구간 첫머리 따옴표는 앞 구간 끝 글자로 판정한다
     out += i % 2 === 1 ? seg : curlQuotes(bindSpaces(seg), out.replace(/[*_~]+$/, "").slice(-1))
   }

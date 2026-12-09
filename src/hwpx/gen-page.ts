@@ -12,7 +12,7 @@
  */
 
 import { A4_W_HU, A4_H_HU } from "./geometry.js"
-import { generateRuns } from "./md-runs.js"
+import { generateRuns, literalNotes } from "./md-runs.js"
 
 /** markdownToHwpx `page` 옵션 */
 export interface PageOptions {
@@ -111,7 +111,7 @@ export function columnColPrXml(columns: number, gap = 2268, line = false): strin
 
 /**
  * 머리말/꼬리말 ctrl — rhwp render_header_footer 형상 미러.
- * 첫 문단 첫 run(secPr 옆)에 방출한다. 텍스트는 인라인 마크다운 지원.
+ * 첫 문단 첫 run(secPr 옆)에 방출한다. 텍스트는 인라인 마크다운 지원. 각주 표시 [^id] 는 글자로 둔다(머리말에 각주 개체를 넣지 않는다).
  */
 export function headerFooterCtrl(
   tag: "header" | "footer",
@@ -119,7 +119,7 @@ export function headerFooterCtrl(
   id: number,
   mapCharId?: (id: number) => number,
 ): string {
-  const runs = generateRuns(text, undefined, mapCharId)
+  const runs = literalNotes(() => generateRuns(text, undefined, mapCharId))
   return `<hp:ctrl><hp:${tag} id="${id}" applyPageType="BOTH">` +
     `<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">` +
     `<hp:p paraPrIDRef="0" styleIDRef="0">${runs}</hp:p>` +

@@ -19,9 +19,10 @@
  */
 
 import { HU_PER_MM } from "./geometry.js"
+import { stripXmlIllegal } from "./gen-ids.js"
 
 const XML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" }
-const xmlEscape = (s: string): string => s.replace(/[&<>]/g, c => XML_ESC[c])
+const xmlEscape = (s: string): string => stripXmlIllegal(s).replace(/[&<>]/g, c => XML_ESC[c])
 
 interface ChartTypeSpec {
   el: string

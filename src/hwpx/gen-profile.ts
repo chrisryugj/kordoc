@@ -200,11 +200,17 @@ export function takeProfile(
 
 // ─── 파싱 유틸 ──────────────────────────────────────
 
-/** "12750" / "1500 hwpunit" → 12750. 그 이상 단위변환은 하지 않음(스키마가 hwpunit 확정본). */
+/** 프로필 길이 상한 (HWPUNIT, 약 3.5m): 용지보다 훨씬 큰 칸·글자는 손편집 오타다 */
+const MAX_PROFILE_HU = 1_000_000
+
+/**
+ * "12750" / "1500 hwpunit" → 12750. 그 이상 단위변환은 하지 않음(스키마가 hwpunit 확정본).
+ * 0 이하·상한 초과는 없는 값으로: 손편집 프로필의 음수·거대 폭이 칸 크기로 그대로 나가 한글이 못 여는 표가 됐다
+ */
 export function parseHu(s?: string): number | undefined {
   if (s == null) return undefined
   const n = parseInt(String(s).trim(), 10)
-  return Number.isFinite(n) ? n : undefined
+  return Number.isFinite(n) && n > 0 && n <= MAX_PROFILE_HU ? n : undefined
 }
 
 // ─── XML 빌더 ──────────────────────────────────────
