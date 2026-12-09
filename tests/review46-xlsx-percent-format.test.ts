@@ -16,7 +16,10 @@ test("결함: 백분율 서식 칸이 원시 소수로 나온다", async () => {
     + `<row r="2">${inlineCell("A2", "가")}<c r="B2" s="1"><v>0.25</v></c></row>`
     + `<row r="3">${inlineCell("A3", "나")}<c r="B3" s="2"><v>0.1234</v></c></row>`
     + `<row r="4">${inlineCell("A4", "다")}<c r="B4" s="3"><v>0.056</v></c></row>`
-  const r = await parse(await makeXlsx([{ name: "S", rows }], { files: { "xl/styles.xml": STYLES } }))
+  // 옵션(기본 끔)을 켜면 화면처럼, 끄면 원래 값 그대로
+  const off = await parse(await makeXlsx([{ name: "S", rows }], { files: { "xl/styles.xml": STYLES } }))
+  assert.ok(off.success && off.markdown.includes("0.25"))
+  const r = await parse(await makeXlsx([{ name: "S", rows }], { files: { "xl/styles.xml": STYLES } }), { xlsxPercent: true })
   assert.ok(r.success)
   if (!r.success) return
   for (const want of ["25%", "12.34%", "5.6%"]) assert.ok(r.markdown.includes(want), `화면 값 ${want} 가 없다`)

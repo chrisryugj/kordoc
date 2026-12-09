@@ -532,7 +532,7 @@ export async function parseXlsxDocument(
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {
-      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, percentXfs)
+      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, options?.xlsxPercent ? percentXfs : undefined)
     } catch {
       // 날짜 판정 실패해도 파싱은 계속 — 대신 날짜 셀이 시리얼 숫자로 노출됨을 경고로 남긴다
       warnings.push({
