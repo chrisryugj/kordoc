@@ -603,7 +603,7 @@ export async function parseXlsxDocument(
       // 도형·글상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
       for (const text of await sheetShapeTexts(zip, sheetPath)) blocks.push({ type: "paragraph", text, pageNumber: i + 1 })
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)
-      memos.push(...await sheetComments(zip, sheetPath, rows))
+      for (const m of await sheetComments(zip, sheetPath, rows)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
     } catch (err) {
       warnings.push({
         page: i + 1,

@@ -845,7 +845,7 @@ function collectCellText(
     } else if (matchesLocal(el, "tbl")) {
       for (const tr of getChildElements(el, "tr")) {
         for (const nestedTc of getChildElements(tr, "tc")) {
-          parts.push(...collectCellText(nestedTc, styles, numbering, footnotes, rels, depth + 1))
+          for (const t of collectCellText(nestedTc, styles, numbering, footnotes, rels, depth + 1)) parts.push(t)
         }
       }
     }

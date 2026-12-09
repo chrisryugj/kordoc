@@ -23,6 +23,7 @@ import {
   type SectionShared,
   type TableState,
   type WalkCtx,
+  warnDepthCut,
 } from "./parser-shared.js"
 import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
@@ -78,7 +79,7 @@ function walkSection(
   tableCtx: TableState | null, tableStack: TableState[],
   ctx: WalkCtx, depth: number = 0
 ): void {
-  if (depth > MAX_XML_DEPTH) return
+  if (depth > MAX_XML_DEPTH) return warnDepthCut(node, ctx)
   const children = node.childNodes
   if (!children) return
 
@@ -120,7 +121,7 @@ function walkSection(
         if (cap.text) {
           if (tableCtx) {
             tableCtx.caption = (tableCtx.caption ? tableCtx.caption + "\n" : "") + cap.text
-            if (cap.hasStructure) (tableCtx.captionBlocks ??= []).push(...cap.blocks)
+            if (cap.hasStructure) for (const b of cap.blocks) (tableCtx.captionBlocks ??= []).push(b)
             if (el.getAttribute("side") === "BOTTOM") tableCtx.captionBelow = true
           } else {
             // 활성 표 컨텍스트 밖의 캡션 — 무음 드롭 대신 문단으로 보존 (#46)
@@ -241,7 +242,13 @@ function walkSection(
               ;(cell.blocks ??= []).push(block)
             } else blocks.push(block)
           }
-          tableCtx = walkParagraphChildren(el, blocks, tableCtx, tableStack, ctx, depth + 1, flush)
+          // 조각 k 는 글자처럼 놓인 표 k 앞 글이다(\x1E 경계는 그 표에만). 떠 있는 표는 경계가 없어 지금 조각만 앞당겨 내고 차례를
+          // 먹지 않는다. 종전엔 떠 있는 표도 조각 하나를 먹어 그 뒤 글자처럼 놓인 표가 자기 뒤 글보다 늦게 나왔다
+          let inlineSeen = 0
+          const onTbl = (inline: boolean) => {
+            if (inline) { while (segIdx <= inlineSeen) flush(); inlineSeen++ } else if (segIdx <= inlineSeen) flush()
+          }
+          tableCtx = walkParagraphChildren(el, blocks, tableCtx, tableStack, ctx, depth + 1, onTbl)
           while (segIdx < segs.length) flush()
           // 셀 각주(주석) — 세그먼트 평탄화 뒤 종전과 동일하게 보존 (희소 경로). 셀 blocks 도
           // 마지막 조각에 footnoteText 로 달아 HTML 셀 렌더가 주석을 잃지 않게 한다
@@ -534,7 +541,7 @@ function collectSubListContent(el: Node, ctx: WalkCtx, depth = 0, sep = "\n"): S
     } else {
       const sub = collectSubListContent(ch, ctx, depth + 1, sep)
       if (sub.text) parts.push(sub.text)
-      out.blocks.push(...sub.blocks)
+      for (const b of sub.blocks) out.blocks.push(b) // 글상자 문단 수십만 개도 펼침 인자 스택 넘침 없이
       if (sub.hasStructure) out.hasStructure = true
     }
   }
@@ -549,7 +556,7 @@ function collectSubListContent(el: Node, ctx: WalkCtx, depth = 0, sep = "\n"): S
 function drawTextParaTexts(para: Element, ctx: WalkCtx): string[] {
   const out: string[] = []
   const visit = (node: Node, depth: number, inDrawText: boolean) => {
-    if (depth > MAX_XML_DEPTH) return
+    if (depth > MAX_XML_DEPTH) return warnDepthCut(node, ctx)
     const kids = node.childNodes
     if (!kids) return
     for (let i = 0; i < kids.length; i++) {
@@ -597,13 +604,13 @@ function buildSubListTable(el: Element, ctx: WalkCtx, depth: number): { text: st
 function walkParagraphChildren(
   node: Node, blocks: IRBlock[],
   tableCtx: TableState | null, tableStack: TableState[],
-  ctx: WalkCtx, depth: number = 0, onTbl?: () => void
+  ctx: WalkCtx, depth: number = 0, onTbl?: (inline: boolean) => void
 ): TableState | null {
-  if (depth > MAX_XML_DEPTH) return tableCtx
+  if (depth > MAX_XML_DEPTH) { warnDepthCut(node, ctx); return tableCtx }
   const children = node.childNodes
   if (!children) return tableCtx
   const walkChildren = (parent: Node, d: number, inShape = false) => {
-    if (d > MAX_XML_DEPTH) return
+    if (d > MAX_XML_DEPTH) return warnDepthCut(parent, ctx)
     const kids = parent.childNodes
     if (!kids) return
     for (let i = 0; i < kids.length; i++) {
@@ -619,7 +626,7 @@ function walkParagraphChildren(
         // 추월하면 안 된다 (#53 — 같은 문단에 inline 표가 있을 때, 텍스트 조각이 다음
         // inline 표 직전까지 미뤄져 그 사이 float 표가 텍스트를 건너뛰던 역전 수정).
         // flush는 세그먼트 소진(빈/undefined)에 안전한 no-op이라 float가 여럿이어도 무해.
-        if (onTbl) onTbl()
+        if (onTbl) onTbl(isInlineTbl(el))
         // kordoc 왕복 채널 (v4.0.5 P2) — walkSection tbl 케이스와 동일 판독.
         // 최상위(셀 밖) 표에서만: heading 복원 또는 파생물(목차·제목반복) 스킵
         if (!tableCtx) {
@@ -649,7 +656,7 @@ function walkParagraphChildren(
           if (tableCtx?.cell) mergeBlocksIntoCell(tableCtx.cell, [{ type: "paragraph", text: cap.text, pageNumber: ctx.page }])
           else if (tableCtx) {
             tableCtx.caption = (tableCtx.caption ? tableCtx.caption + "\n" : "") + cap.text
-            if (cap.hasStructure) (tableCtx.captionBlocks ??= []).push(...cap.blocks)
+            if (cap.hasStructure) for (const b of cap.blocks) (tableCtx.captionBlocks ??= []).push(b)
             if (el.getAttribute("side") === "BOTTOM") tableCtx.captionBelow = true
           }
           else blocks.push({ type: "paragraph", text: cap.text, pageNumber: ctx.page })
@@ -841,7 +848,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
     if (noteText) footnote = (footnote ? footnote + "; " : "") + noteText
     // 주석 안 표 — 평탄화 글엔 " / " 로 섞여 원문 "/" 와 칸 구분을 가를 수 없다. 구조 블록도 남긴다 (#149)
     if (sub) {
-      (noteBlocks ??= []).push(...sub.blocks)
+      for (const b of sub.blocks) (noteBlocks ??= []).push(b)
       if (sub.hasStructure) noteHasTable = true
     }
   }
@@ -924,7 +931,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
   }
 
   const walk = (node: Node, depth: number = 0) => {
-    if (depth > MAX_XML_DEPTH) return
+    if (depth > MAX_XML_DEPTH) return warnDepthCut(node, ctx)
     const children = node.childNodes
     if (!children) return
     for (let i = 0; i < children.length; i++) {
@@ -941,9 +948,10 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
             ctx.warnings?.push({ page: ctx.page, message: "변경추적 삭제 텍스트 출력 제외", code: "HIDDEN_TEXT_FILTERED" })
           }
         } else {
-          // \x1E는 인라인 표 경계 마커로 예약 — 원문 혼입 방지 (#49/#50).
+          // \x1E는 인라인 표 경계 마커로 예약(원문 혼입 방지, #49/#50). \x1C·\x1D(누름틀 안내문 표지)·\x1F(채움 탭 표지)도
+          // 내부 표지라 원문 글자는 뺀다(보이지 않는 제어 글자). 종전엔 원문 \x1C…\x1D 사이 글이 안내문으로 읽혀 빠졌다.
           // 리터럴 $ 는 \$ — $…$ 는 아래 수식 스팬 전용 (escapeLiteralDollar), 태그 모양 글자 "<sub>" 는 \<sub> (escapeLiteralTags, #122)
-          text += escapeLiteralTags(escapeLiteralDollar(t.replace(/\x1E/g, "")))
+          text += escapeLiteralTags(escapeLiteralDollar(t.replace(/[\x1C-\x1F]/g, "")))
         }
         continue
       }
@@ -1055,6 +1063,14 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
               }
             }
           }
+          break
+        }
+
+        // 덧말(hp:dutmal): 본말(mainText)만 낸다. 위·아래에 작게 단 덧말(subText)은 DOCX 윗주(rt)처럼 내지 않는다.
+        // 종전엔 둘 다 걸어 본말과 덧말이 한 낱말로 붙었다("팀단위 훈련전술훈련 30%")
+        case "dutmal": {
+          const main = findChildByLocalName(child, "mainText")
+          if (main) walk(main, depth + 1)
           break
         }
 

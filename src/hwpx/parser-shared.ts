@@ -12,6 +12,7 @@ import type { HwpxStyleMap } from "./styles.js"
 import type { NoteNumberFormat } from "./notes.js"
 import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
+import { MAX_XML_DEPTH, extractTextFromNode } from "../shared/xml.js"
 
 // 256MB — rhwp 1만 건 실문서 서베이에서 section1.xml 단독 75.2MB(압축비 35:1) 정상
 // 문서가 확인됨 (rhwp #1917). 종전 100MB 총합 컷은 대형 실문서를 ZIP bomb 으로 오인 거부.
@@ -144,6 +145,8 @@ export interface SectionShared {
   charts?: Map<string, IRBlock[]>
   /** OLE 개체(binaryItemIDRef, 예: "ole1") → 차트·엑셀 개체 표 블록 — 차트와 같이 파서가 미리 읽어 둔다 */
   oles?: Map<string, IRBlock[]>
+  /** 깊이 상한으로 글을 버렸다고 이미 알렸나 (warnDepthCut) */
+  depthWarned?: boolean
 }
 
 export function createSectionShared(): SectionShared {
@@ -173,6 +176,13 @@ export interface WalkCtx {
   paraPage?: Map<Element, number>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
+}
+
+/** 요소 깊이 상한(MAX_XML_DEPTH)에서 안쪽을 걷지 않고 돌아갈 때, 그 안에 글이 있으면 문서마다 한 번 알린다(종전엔 말없이 버렸다) */
+export function warnDepthCut(node: Node, ctx: WalkCtx | undefined): void {
+  if (!ctx || ctx.shared.depthWarned || !extractTextFromNode(node).trim()) return
+  ctx.shared.depthWarned = true
+  ctx.warnings?.push({ page: ctx.page, message: `XML 중첩이 깊이 상한(${MAX_XML_DEPTH})을 넘어 그 안쪽 글을 읽지 못했습니다`, code: "PARTIAL_PARSE" })
 }
 
 /** XML DOMParser 생성 — onError 콜백으로 고쳐 읽은 XML 경고 수집 */

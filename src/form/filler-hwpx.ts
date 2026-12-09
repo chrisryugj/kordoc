@@ -517,7 +517,7 @@ export async function fillHwpx(
       // 글이 바뀐 문단(누름틀 채움 포함)의 줄 레이아웃 캐시(linesegarray)만 비운다: 어긋난 캐시는 한컴 변조
       // 경고·옛 줄배치 렌더를 낳고, 손대지 않은 문단까지 지우면 자체 조판이 없는 뷰어가 쪽 전체를 다시 짠다 (patchHwpx와 동일)
       const marks = (fieldAt ?? []).map(at => ({ start: at, end: at, replacement: "" }))
-      splices.push(...changedLinesegRemovalSplices(xml, [...splices, ...marks]))
+      for (const s of changedLinesegRemovalSplices(xml, [...splices, ...marks])) splices.push(s) // 바뀐 문단마다 하나라 펼침 인자는 스택 넘침
       replacements.set(sectionPaths[si], encoder.encode(applySplices(xml, splices)))
     }
   }

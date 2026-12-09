@@ -66,10 +66,11 @@ function buildTableWithCellMeta(state: TableState, keepAnchoredEmptyCols?: boole
   // 보이는 변 — cellAddr 자리의 앵커 칸에 곁정보로 (보이지 않는 틀 표 풀기, v4.17.0)
   const srcCells = state.rows.flat() as CellCtxEx[]
   applyZoneEdges(srcCells, state.zones)
+  const anchorSet = new Set(anchors) // 칸마다 앵커 목록을 훑으면 칸 수 제곱 시간(16만 칸 표 2.5초)
   for (const src of srcCells) {
     if (!src.edges || src.rowAddr === undefined || src.colAddr === undefined) continue
     const cand = table.cells[src.rowAddr]?.[src.colAddr]
-    if (cand && anchors.includes(cand)) CELL_EDGES.set(cand, src.edges)
+    if (cand && anchorSet.has(cand)) CELL_EDGES.set(cand, src.edges)
   }
 
   const claimed = new Set<IRCell>()
@@ -111,7 +112,13 @@ function buildTableWithCellMeta(state: TableState, keepAnchoredEmptyCols?: boole
       }
       if (!target) continue
       claimed.add(target)
-      if (needsBlocks) target.blocks = src.blocks
+      if (needsBlocks) {
+        target.blocks = src.blocks
+        // 같은 칸 주소를 주장한 뒤 칸 글은 builder 가 주인 칸 글 끝에 "\n" 으로 이어 붙였다. 칸 출력은 blocks 만 그리므로 그 글을 문단으로 덧붙인다
+        const extra = trimmed && target.text.startsWith(trimmed + "\n") ? target.text.slice(trimmed.length + 1) : ""
+        const page = src.blocks![0]?.pageNumber
+        if (extra.trim()) target.blocks = [...src.blocks!, ...extra.split("\n").filter(l => l.trim()).map(text => ({ type: "paragraph" as const, text, pageNumber: page }))]
+      }
       if (src.isHeader) target.isHeader = true
     }
   }

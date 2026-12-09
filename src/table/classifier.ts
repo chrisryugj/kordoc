@@ -95,7 +95,9 @@ export function classifyTable(table: IRTable, ctx: ClassifyContext = {}): TableC
       const sig = rowA.map(a => `${a.c}:${a.type === "long" ? "short" : a.type}`).join("|")
       sigs.set(sig, (sigs.get(sig) ?? 0) + 1); n++
     }
-    repeatedRowSchema = n ? Math.max(...sigs.values()) / n : 0
+    let top = 0 // 펼침 인자 Math.max(...) 는 서명 약 12만 가지부터 스택 넘침
+    for (const v of sigs.values()) if (v > top) top = v
+    repeatedRowSchema = n ? top / n : 0
     if (n < 2) repeatedRowSchema *= 0.5
   }
   // 열 타입 일관성 — 열마다 본문 비어있지 않은 셀의 지배 타입 비율 평균

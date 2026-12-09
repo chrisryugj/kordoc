@@ -448,22 +448,28 @@ const GLUE_WORDS = new Set(
 /** 아직 LaTeX 로 옮기지 않는 한컴 예약어 — 쪼개면 다른 명령이 된다("pile" → pi·le = π ≤) */
 const KEEP_WORDS = new Set(["pile", "lpile", "rpile"])
 
-/** 글자 덩어리를 명령들로만 쪼갠다("costheta" → cos·theta, "timesrmbar" → times·rm·bar). 안 되면 null */
-function splitIntoWords(w: string, has: (w: string) => boolean): string[] | null {
-  const memo = new Map<number, string[] | null>()
-  const go = (i: number): string[] | null => {
-    if (i === w.length) return []
-    if (memo.has(i)) return memo.get(i)!
-    let found: string[] | null = null
-    for (let j = w.length; j > i + 1 && !found; j--) {
-      if (!has(w.slice(i, j))) continue
-      const rest = go(j)
-      if (rest) found = [w.slice(i, j), ...rest]
+/** 사전 낱말 가운데 가장 긴 것의 길이. 쪼개기 후보 끝을 여기까지만 본다 */
+const maxWordLength = (words: Iterable<string>) => { let m = 0; for (const w of words) if (w.length > m) m = w.length; return m }
+const GLUE_MAX = maxWordLength(GLUE_WORDS)
+
+/**
+ * 글자 덩어리를 명령들로만 쪼갠다("costheta" → cos·theta, "timesrmbar" → times·rm·bar). 안 되면 null.
+ * 앞에서부터 긴 낱말을 먼저 고르되 남은 뒤가 쪼개지는 것만 고른다. 뒤에서 앞으로 채우는 표 한 벌로 같은 답을 낸다.
+ * 후보 끝은 사전 최장 낱말 길이까지만 봐서 덩어리 길이에 비례한다(종전 재귀는 세제곱 시간·긴 덩어리에서 호출 스택 넘침).
+ */
+function splitIntoWords(w: string, has: (w: string) => boolean, maxLen: number): string[] | null {
+  const n = w.length
+  const next = new Int32Array(n + 1).fill(-1) // next[i]: i 에서 시작한 낱말의 끝, -1 이면 i 부터는 못 쪼갬
+  next[n] = n
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = Math.min(n, i + maxLen); j > i + 1; j--) {
+      if (next[j] >= 0 && has(w.slice(i, j))) { next[i] = j; break }
     }
-    memo.set(i, found)
-    return found
   }
-  return go(0)
+  if (next[0] < 0) return null
+  const parts: string[] = []
+  for (let i = 0; i < n; i = next[i]) parts.push(w.slice(i, next[i]))
+  return parts
 }
 
 /**
@@ -473,13 +479,14 @@ function splitIntoWords(w: string, has: (w: string) => boolean): string[] | null
  */
 export function splitGluedWords(s: string, extra?: ReadonlySet<string>): string {
   const has = (w: string) => GLUE_WORDS.has(w) || !!extra?.has(w)
+  const maxLen = extra ? Math.max(GLUE_MAX, maxWordLength(extra)) : GLUE_MAX
   return s.replace(/"[^"]*"|(?<![\\A-Za-z])[A-Za-z]+/g, w => {
     if (w[0] === '"' || KEEP_WORDS.has(w)) return w
     if (has(w)) return ` ${w} `
     // 소문자 명령 뒤 대문자 점 이름("rmAB"·"barAR"·"itE")은 명령과 이름으로
     const tail = /^([a-z]+)([A-Z]+)$/.exec(w)
-    const head = tail ? splitIntoWords(tail[1], has) : null
-    const parts = splitIntoWords(w, has) ?? (head ? [...head, tail![2]] : null)
+    const head = tail ? splitIntoWords(tail[1], has, maxLen) : null
+    const parts = splitIntoWords(w, has, maxLen) ?? (head ? [...head, tail![2]] : null)
     return parts ? ` ${parts.join(" ")} ` : w
   })
 }

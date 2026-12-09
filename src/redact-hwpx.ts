@@ -166,7 +166,7 @@ function allParagraphs(scan: ReturnType<typeof scanSectionXml>): ScanParagraph[]
   const walk = (t: ScanTable, depth: number): void => {
     if (depth > 32) return
     for (const row of t.rows) for (const cell of row) {
-      out.push(...cell.paragraphs)
+      for (const p of cell.paragraphs) out.push(p)
       for (const n of cell.tables) walk(n, depth + 1)
     }
   }
@@ -224,7 +224,7 @@ function joinMapped(parts: Mapped[]): Mapped {
   parts.forEach((m, i) => {
     if (i) { out.text += " "; out.pos.push(null) }
     out.text += m.text
-    out.pos.push(...m.pos)
+    for (const p of m.pos) out.pos.push(p) // 글자마다 한 칸이라 긴 문단(약 12만 자)이면 펼침 인자가 스택을 넘는다
   })
   return out
 }
@@ -390,7 +390,7 @@ function scrubXml(
   }
   scrubLooseText(xml, owned, ctx, partWhere, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   if (!splices || splices.length === 0) return null
-  if (xml.includes("linesegarray")) splices.push(...allLinesegRemovalSplices(xml))
+  if (xml.includes("linesegarray")) for (const s of allLinesegRemovalSplices(xml)) splices.push(s) // 문단마다 하나라 펼침 인자는 스택 넘침
   return applySplicesLinear(xml, splices)
 }
 

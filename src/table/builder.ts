@@ -114,16 +114,20 @@ export function buildTable(rows: CellContext[][], options?: BuildTableOptions): 
 function buildTableDirect(rows: CellContext[][], numRows: number, options?: BuildTableOptions): IRTable {
   // 전체 셀에서 maxCols 계산 (MAX_COLS 상한 적용). 행은 앵커 행까지 늘리되 셀 수만큼만 — 손상 파일의
   // 거대 rowAddr 하나가 MAX_ROWS×열 격자를 만들지 않게 (넘는 앵커 글은 아래에서 마지막 행 주인에 이어 붙임)
-  let maxCols = 0
-  const rowCap = Math.min(MAX_ROWS, numRows + rows.reduce((n, r) => n + r.length, 0) + 1)
+  let maxCols = 0, lastRow = -1
   for (const row of rows) {
     for (const cell of row) {
       const end = (cell.colAddr ?? 0) + cell.colSpan
       if (end > maxCols) maxCols = end
-      if (cell.rowAddr !== undefined && cell.rowAddr >= numRows) numRows = Math.min(cell.rowAddr + 1, rowCap)
+      if (cell.rowAddr !== undefined && cell.rowAddr > lastRow) lastRow = cell.rowAddr
     }
   }
   if (maxCols > MAX_COLS) maxCols = MAX_COLS
+  // 행 상한도 칸 예산으로(buildTable 과 같은 셈). 종전 MAX_ROWS 고정은 1만 행 넘는 표의 뒤 행을 마지막 행 한 칸에 몰았다
+  const rowCap = Math.min(Math.max(MAX_ROWS, Math.floor(MAX_TABLE_CELLS / Math.max(1, maxCols))), numRows + rows.reduce((n, r) => n + r.length, 0) + 1)
+  if (lastRow >= numRows) numRows = Math.max(numRows, Math.min(lastRow + 1, rowCap))
+  // 격자도 칸 예산 안으로: 칸 하나의 큰 colAddr 가 폭을 늘리면 행 대신 열을 줄인다(넘는 칸 글은 마지막 열에 이어 붙임. 5만 행 1열 표 + colAddr 199 가 1,000만 칸이었다)
+  if (numRows * maxCols > MAX_TABLE_CELLS) maxCols = Math.max(1, Math.floor(MAX_TABLE_CELLS / numRows))
   if (maxCols === 0 || numRows === 0) return { rows: 0, cols: 0, cells: [], hasHeader: false }
 
   const grid: IRCell[][] = Array.from({ length: numRows }, () =>
@@ -137,10 +141,11 @@ function buildTableDirect(rows: CellContext[][], numRows: number, options?: Buil
   for (let ri = 0; ri < rows.length; ri++) {
     for (const cell of rows[ri]) {
       const text = options?.keepEmptyParagraphs ? cell.text : cell.text.trim()
-      const r = Math.min(cell.rowAddr ?? ri, numRows - 1)
-      let c = cell.colAddr ?? 0
-      if (r < 0 || c < 0) continue
-      if (cell.colAddr === undefined) while (c < maxCols - 1 && owner[r][c]) c++
+      // 음수 주소(손상 파일)는 주소 없는 칸처럼 자기 tr 행·첫 빈 칸에. 종전엔 칸 글을 버렸다
+      const colAddr = cell.colAddr !== undefined && cell.colAddr >= 0 ? cell.colAddr : undefined
+      const r = Math.min(cell.rowAddr !== undefined && cell.rowAddr >= 0 ? cell.rowAddr : ri, numRows - 1)
+      let c = colAddr ?? 0
+      if (colAddr === undefined) while (c < maxCols - 1 && owner[r][c]) c++
       if (c >= maxCols) c = maxCols - 1
       const own = owner[r][c]
       if (own) {
@@ -431,7 +436,7 @@ export function flattenLayoutTables(blocks: IRBlock[]): IRBlock[] {
         // 정책연구용역 중간진도보고서 "표 31. 일본 생존 간이식 실시 체제…" 같은 캡션 글이 사라졌다
         const caption: IRBlock[] = block.table.captionBlocks?.length ? block.table.captionBlocks
           : (block.table.caption ?? "").split("\n").map(l => l.trim()).filter(Boolean).map(text => ({ type: "paragraph" as const, text, pageNumber: block.pageNumber }))
-        if (!block.table.captionBelow) result.push(...caption)
+        if (!block.table.captionBelow) for (const b of caption) result.push(b)
         for (let r = 0; r < numRows; r++) {
           for (let c = 0; c < numCols; c++) {
             const cell = cells[r]?.[c]
@@ -441,7 +446,7 @@ export function flattenLayoutTables(blocks: IRBlock[]): IRBlock[] {
             // (text의 " / " 평탄화 폴백으로만 남아 유실되던 버그 수정). 셀 blocks는
             // 이미 같은 pageNumber로 생성되므로 그대로 보존된다.
             if (cell.blocks?.length) {
-              result.push(...flattenLayoutTables(cell.blocks))
+              for (const b of flattenLayoutTables(cell.blocks)) result.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
               continue
             }
             const cellText = cell.text?.trim()
@@ -454,7 +459,7 @@ export function flattenLayoutTables(blocks: IRBlock[]): IRBlock[] {
             }
           }
         }
-        if (block.table.captionBelow) result.push(...caption)
+        if (block.table.captionBelow) for (const b of caption) result.push(b)
         continue
       }
     }
@@ -573,11 +578,11 @@ function listToMarkdown(block: IRBlock, options: MarkdownOptions | undefined, in
   const appendChild = (childLines: string[], startAfterBlank: boolean) => {
     if (!head && lines.length === 1) {
       lines[0] += " " + childLines[0].slice(childIndent.length)
-      lines.push(...childLines.slice(1))
+      for (let i = 1; i < childLines.length; i++) lines.push(childLines[i]) // 줄 수십만 개 항목도 스택을 넘지 않게
       return
     }
     if (startAfterBlank) lines.push("")
-    lines.push(...childLines)
+    for (const l of childLines) lines.push(l)
   }
   let previousListType: IRBlock["listType"]
   for (const child of block.children ?? []) {
@@ -782,13 +787,13 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       }
       // 표 캡션 — 표 위에 강조 문단으로 출력 (v3.0). 원문에서 표 아래에 있던 캡션(captionBelow)은 표 뒤에
       const caption = captionToMarkdown(block.table, gfm)
-      if (!block.table.captionBelow) lines.push(...caption)
+      if (!block.table.captionBelow) for (const l of caption) lines.push(l)
       const tableMd = tableToMarkdown(block.table, gfm)
       if (tableMd) {
         lines.push(tableMd)
         lines.push("")
       }
-      if (block.table.captionBelow) lines.push(...caption)
+      if (block.table.captionBelow) for (const l of caption) lines.push(l)
     }
   }
 

@@ -53,6 +53,13 @@ function anchorsOf(t: IRTable): Anchor[] {
   return out
 }
 
+/** 시작 행별 칸 (행 안은 원래 순서). 행마다 칸 목록 전체를 거르면 큰 표에서 제곱 시간이다(16,000행×5열 11초) */
+function startsByRow(anchors: Anchor[], rows: number): Anchor[][] {
+  const out: Anchor[][] = Array.from({ length: rows }, () => [])
+  for (const a of anchors) out[a.r].push(a)
+  return out
+}
+
 /** 단위 격자의 보이는 가로선 H[r][c](행 r 윗변)·세로선 V[r][c](열 c 왼변) — 맞닿은 두 칸 가운데 하나라도 그으면 보인다 */
 function ruleGrids(t: IRTable, anchors: Anchor[]): { H: boolean[][]; V: boolean[][] } {
   const H = Array.from({ length: t.rows + 1 }, () => new Array<boolean>(t.cols).fill(false))
@@ -93,6 +100,14 @@ function fractionPart(cell: IRCell): boolean {
 function mergeFractions(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolean[][]): boolean {
   const at = new Map<number, Anchor>()
   for (const a of anchors) at.set(a.r * t.cols + a.c, a)
+  // 행마다 글 있는 칸 수(병합 칸은 덮은 행마다). 칸마다 표 전체를 훑으면 제곱 시간이라 먼저 센다. 아래 합치기는 글 유무를 바꾸지 않는다
+  const textInRow = new Array<number>(t.rows).fill(0)
+  let textCells = 0
+  for (const a of anchors) {
+    if (!a.cell.text.trim()) continue
+    textCells++
+    for (let r = a.r; r < a.r + a.rs; r++) textInRow[r]++
+  }
   let merged = false
   for (const u of anchors) {
     const d = at.get((u.r + u.rs) * t.cols + u.c)
@@ -100,8 +115,9 @@ function mergeFractions(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolea
     // 표 온 폭을 차지하는 두 칸은 칸 두 개짜리 표(2×1 분수 표)일 때만 — 서식 끝 "…귀하"·"210mm×297mm" 칸, 제목과 본문 줄이
     // 가로선 하나로 나뉜 모양이 분수로 잡혔다 (정답 그림 대조: 오탐 10건 → 0, 진짜 분수 9개 유지)
     // 옆 열이 빈 여백 칸뿐이어도 온 폭과 같다 (임금채권보장법 시행규칙 재산목록: 왼쪽 빈 열 하나 때문에 "…장 귀하"·"210mm×297mm" 가 분수로)
-    const besideText = anchors.some(a => a !== u && a !== d && a.r <= d.r && a.r + a.rs > u.r && a.cell.text.trim())
-    if (!besideText && anchors.filter(a => a.cell.text.trim()).length !== 2) continue
+    // 두 칸 행(u.r·d.r)을 덮는 다른 글 칸이 있나. u·d 는 글 있는 한 행 칸이라 각 행 수에서 하나씩 뺀다
+    const besideText = textInRow[u.r] > 1 || textInRow[d.r] > 1
+    if (!besideText && textCells !== 2) continue
     const bar = d.r, c1 = u.c, c2 = u.c + u.cs
     // 막대: 두 칸 사이 가로선이 두 칸 폭에만 — 옆 칸까지 이어지면 가로선만 긋는 표의 행 구분이다
     let ok = true
@@ -124,7 +140,7 @@ function mergeFractions(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolea
  *  병합 칸으로 묶인 여러 행(행 묶음)은 묶음 위아래에 온 폭 가로선이 있고 묶음 전체를 덮는 칸이 둘 이상이면 함께 표 띠다 — 가로선만
  *  긋는 표에서 한 열만 두 줄로 나눈 행(장비 현황 "KIMM | X | X | O⏎· Vicon 12대 | …", 나머지 열은 2행 병합)은 묶음 안 경계에 온 폭
  *  선이 없어 행마다 보면 글로 풀렸다. 덮는 칸이 하나뿐인 묶음(왼쪽 "비고" 칸 옆에 문단 줄들)은 종전대로 행마다 본다 */
-function ruledRows(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolean[][]): boolean[] {
+function ruledRows(t: IRTable, anchors: Anchor[], starts: Anchor[][], H: boolean[][], V: boolean[][]): boolean[] {
   const inRow = new Array<number>(t.rows).fill(0)
   for (const a of anchors) for (let r = a.r; r < a.r + a.rs; r++) inRow[r]++
   const ruled = Array.from({ length: t.rows }, (_, r) =>
@@ -136,7 +152,7 @@ function ruledRows(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolean[][]
     let r1 = r0
     while (r1 + 1 < t.rows && crossed[r1 + 1]) r1++
     const n = r1 - r0 + 1
-    if (n > 1 && H[r0].every(Boolean) && H[r1 + 1].every(Boolean) && anchors.filter(a => a.r === r0 && a.rs === n).length >= 2) {
+    if (n > 1 && H[r0].every(Boolean) && H[r1 + 1].every(Boolean) && starts[r0].filter(a => a.rs === n).length >= 2) {
       for (let r = r0; r <= r1; r++) ruled[r] = true
     }
     r0 = r1 + 1
@@ -145,8 +161,9 @@ function ruledRows(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolean[][]
 }
 
 /** 표 띠 [r0, r1] → 새 표. 띠 안에서 시작하는 칸만, 띠 밖으로 나가는 병합은 자른다. 선 밖 빈 칸·안 쓰는 경계는 접는다 */
-function bandTable(t: IRTable, anchors: Anchor[], V: boolean[][], H: boolean[][], r0: number, r1: number, keepEmptyCols: boolean): IRTable | null {
-  let list = anchors.filter(a => a.r >= r0 && a.r <= r1).map(a => ({ ...a, rs: Math.min(a.rs, r1 - a.r + 1) }))
+function bandTable(t: IRTable, starts: Anchor[][], V: boolean[][], H: boolean[][], r0: number, r1: number, keepEmptyCols: boolean): IRTable | null {
+  let list: Anchor[] = []
+  for (let r = r0; r <= r1; r++) for (const a of starts[r]) list.push({ ...a, rs: Math.min(a.rs, r1 - a.r + 1) })
   const blank = (a: Anchor): boolean => {
     if (CONTENT_CELLS.has(a.cell)) return false
     if (!a.cell.blocks?.length) return !a.cell.text.trim()
@@ -164,13 +181,15 @@ function bandTable(t: IRTable, anchors: Anchor[], V: boolean[][], H: boolean[][]
   // 선 없이 붙은 빈 여백 행 — 그 행에서 시작하는 칸이 모두 비었고 윗선이나 아랫선이 표 폭 어디에도 없으면 그림에서 이웃 행과
   // 한 행이다. 접는다 (양곡관리법·에너지이용 합리화법 별표 여백 행, 근로기준법 [별표 6] 여백 행 10개 — 정답 그림 대조 42→48/50.
   // 윗선·아랫선 둘 다 없을 때만 접으면 에너지이용 합리화법 두 표가 안 접힌다)
-  const drop: number[] = []
+  const drop = new Set<number>()
   const corners = new Set<Anchor>()
+  const listByRow: Anchor[][] = Array.from({ length: r1 - r0 + 1 }, () => [])
+  for (const a of list) listByRow[a.r - r0].push(a)
   for (let r = r0; r <= r1; r++) {
-    const starts = list.filter(a => a.r === r)
+    const starts = listByRow[r - r0]
     // 시작 칸이 없는 행은 위 칸의 병합 덮개다. 실제 빈 여백 칸이 있는 행만 접는다.
     if (!starts.length || H[r].some(Boolean) && H[r + 1].some(Boolean) || !starts.every(blank)) continue
-    drop.push(r)
+    drop.add(r)
     // 빈 경계는 접되 다음 행까지 덮는 모서리 칸은 남긴다(할당관세 별표의 공동 한계수량).
     for (const a of starts) {
       const e = CELL_EDGES.get(a.cell)
@@ -178,13 +197,16 @@ function bandTable(t: IRTable, anchors: Anchor[], V: boolean[][], H: boolean[][]
       if (a.rs > 1 && !placeholder && e && (e.t || e.b) && (e.l || e.r)) corners.add(a)
     }
   }
-  if (drop.length) {
-    const shift = (y: number): number => y - drop.filter(d => d < y).length
-    const kept = list.filter(a => !drop.includes(a.r))
+  if (drop.size) {
+    // before[y - r0]: y 보다 앞에서 접은 행 수 (y 는 r0…r1+1)
+    const before = new Array<number>(r1 - r0 + 2).fill(0)
+    for (let y = r0 + 1; y <= r1 + 1; y++) before[y - r0] = before[y - 1 - r0] + (drop.has(y - 1) ? 1 : 0)
+    const shift = (y: number): number => y - before[y - r0]
+    const kept = list.filter(a => !drop.has(a.r))
     const knownRows = new Set(kept.flatMap(a => [shift(a.r), shift(a.r + a.rs)]))
     const knownCols = new Set(kept.flatMap(a => [a.c, a.c + a.cs]))
     // 기존 격자의 빈 한 칸을 차지하는 모서리만 옮긴다. 넓거나 높게 남는 빈 병합틀은 새 논리 경계를 만들지 않는다.
-    list = list.filter(a => !drop.includes(a.r) || corners.has(a) && a.cs === 1 && shift(a.r + a.rs) - shift(a.r) === 1
+    list = list.filter(a => !drop.has(a.r) || corners.has(a) && a.cs === 1 && shift(a.r + a.rs) - shift(a.r) === 1
       && knownRows.has(shift(a.r)) && knownRows.has(shift(a.r + a.rs)) && knownCols.has(a.c) && knownCols.has(a.c + a.cs))
       .map(a => ({ ...a, r: shift(a.r), rs: shift(a.r + a.rs) - shift(a.r) }))
       .filter(a => a.rs > 0)
@@ -194,7 +216,9 @@ function bandTable(t: IRTable, anchors: Anchor[], V: boolean[][], H: boolean[][]
   // keepTrailingEmptyCols(#47 서식 입력란)면 builder 처럼 두고
   // 빈 띠도 HTML로 남긴다. 후행 열 정리는 마지막 앵커를 지우기 전에 멈춘다.
   const emptyBand = list.every(blank)
-  for (let right = keepEmptyCols ? 0 : Math.max(...list.map(a => a.c + a.cs)); right > 1;) {
+  let rightEnd = 0 // 펼침 인자 Math.max(...) 는 칸 약 12만 개부터 스택 넘침
+  if (!keepEmptyCols) for (const a of list) rightEnd = Math.max(rightEnd, a.c + a.cs)
+  for (let right = rightEnd; right > 1;) {
     const starts = list.filter(a => a.c === right - 1)
     if (!starts.length || !starts.every(blank) || starts.length === list.length) break
     list = list.filter(a => a.c !== right - 1).map(a => (a.c + a.cs === right ? { ...a, cs: a.cs - 1 } : a))
@@ -206,10 +230,11 @@ function bandTable(t: IRTable, anchors: Anchor[], V: boolean[][], H: boolean[][]
   const cols = cx.length - 1, rows = rx.length - 1
   if (cols < 1 || rows < 1) return null
   const cells: IRCell[][] = Array.from({ length: rows }, () => Array.from({ length: cols }, () => ({ text: "", colSpan: 1, rowSpan: 1 })))
+  const ri = new Map(rx.map((y, i) => [y, i])), ci = new Map(cx.map((x, i) => [x, i])) // 칸마다 indexOf 는 행 수 × 칸 수
   for (const a of list) {
-    const r = rx.indexOf(a.r), c = cx.indexOf(a.c)
-    a.cell.rowSpan = rx.indexOf(a.r + a.rs) - r
-    a.cell.colSpan = cx.indexOf(a.c + a.cs) - c
+    const r = ri.get(a.r)!, c = ci.get(a.c)!
+    a.cell.rowSpan = ri.get(a.r + a.rs)! - r
+    a.cell.colSpan = ci.get(a.c + a.cs)! - c
     cells[r][c] = a.cell
   }
   return { rows, cols, cells, hasHeader: t.hasHeader, ...(emptyBand ? { renderAsTable: true } : {}) }
@@ -254,7 +279,7 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
   for (const a of row) {
     if (a.cell.blocks?.length) {
       flush()
-      out.push(...unframeLayoutTables(a.cell.blocks, keepEmptyCols))
+      for (const b of unframeLayoutTables(a.cell.blocks, keepEmptyCols)) out.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
       continue
     }
     if (a.cell.text.trim()) { parts.push(a.cell.text.trim()); cells.push(a.cell) }
@@ -271,11 +296,12 @@ function unframeTable(t: IRTable, pageNumber: number | undefined, keepEmptyCols:
     anchors = anchorsOf(t)
     ;({ H, V } = ruleGrids(t, anchors))
   }
-  const ruled = ruledRows(t, anchors, H, V)
+  const starts = startsByRow(anchors, t.rows)
+  const ruled = ruledRows(t, anchors, starts, H, V)
   if (ruled.every(Boolean)) {
     // 표 전체가 표 띠여도 안 쓰는 격자선·선 밖 빈 칸·빈 여백 행은 접는다(한글 편집기 격자에만 있는 선, 86712 규제영향분석서 10×8 → 10×5).
     // 모양이 그대로면 원래 표 객체(sourceId·캡션·곁정보)를 둔다
-    const whole = bandTable(t, anchors, V, H, 0, t.rows - 1, keepEmptyCols)
+    const whole = bandTable(t, starts, V, H, 0, t.rows - 1, keepEmptyCols)
     if (!whole) return null
     if (whole.rows === t.rows && whole.cols === t.cols) {
       if (whole.renderAsTable) t.renderAsTable = true
@@ -287,25 +313,25 @@ function unframeTable(t: IRTable, pageNumber: number | undefined, keepEmptyCols:
   const out: IRBlock[] = []
   // 캡션은 원문 자리대로 — 표 아래 캡션(captionBelow)은 푼 글 뒤
   const caption: IRBlock[] = t.captionBlocks?.length ? t.captionBlocks : t.caption ? [{ type: "paragraph", text: t.caption, pageNumber }] : []
-  if (!t.captionBelow) out.push(...caption)
+  if (!t.captionBelow) for (const b of caption) out.push(b)
   // 쪽 넘김으로 이은 표는 행이 놓인 쪽을 칸 표시로 안다 (CELL_PAGES) — 풀어 낸 띠·문단도 그 쪽에
   const rowPage = (r: number): number | undefined => {
-    const marks = anchors.filter(a => a.r === r).map(a => CELL_PAGES.get(a.cell)).filter((p): p is number => p !== undefined)
+    const marks = starts[r].map(a => CELL_PAGES.get(a.cell)).filter((p): p is number => p !== undefined)
     return marks.length ? Math.max(...marks) : pageNumber
   }
   for (let r = 0; r < t.rows;) {
     if (ruled[r]) {
       let r1 = r
       while (r1 + 1 < t.rows && ruled[r1 + 1]) r1++
-      const sub = bandTable(t, anchors, V, H, r, r1, keepEmptyCols)
+      const sub = bandTable(t, starts, V, H, r, r1, keepEmptyCols)
       if (sub) out.push({ type: "table", table: sub, pageNumber: rowPage(r) })
       r = r1 + 1
       continue
     }
-    textRow(anchors.filter(a => a.r === r).sort((x, y) => x.c - y.c), out, rowPage(r), keepEmptyCols)
+    textRow([...starts[r]].sort((x, y) => x.c - y.c), out, rowPage(r), keepEmptyCols)
     r++
   }
-  if (t.captionBelow) out.push(...caption)
+  if (t.captionBelow) for (const b of caption) out.push(b)
   // 풀고 남은 표 띠가 있으면 캡션은 그 표의 캡션이다(위 캡션은 첫 띠, 아래 캡션은 마지막 띠) — 문단으로 두면 칸 안 중첩표의
   // 캡션이 부모 칸 글에 섞였다(규제영향분석서 "<장애인건강검진기관(5개소) 탈의실 및 공용면적 현황>")
   const bands = out.filter(b => b.type === "table" && b.table && !caption.includes(b))

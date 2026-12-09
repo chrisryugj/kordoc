@@ -165,7 +165,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       decompressed.total += xml.length * 2
       if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new ZipBombError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
       const start = allBlocks.length
-      allBlocks.push(...parseSectionXml(xml, styleMap, warnings, si + 1, shared))
+      // 펼침 인자(push(...))는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다. 하나씩 넣는다
+      for (const b of parseSectionXml(xml, styleMap, warnings, si + 1, shared)) allBlocks.push(b)
       sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length })
       parsedSections++
       options?.onProgress?.(parsedSections, sectionPaths.length)
