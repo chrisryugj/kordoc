@@ -48,8 +48,12 @@ export interface ImagePart {
   hHU?: number
 }
 
-/** 매직바이트 → mime/확장자 (HWPX가 소화하는 래스터 포맷만 — webp 등은 미지원 폴백) */
+/** 매직바이트 → mime/확장자 (HWPX가 소화하는 포맷만, webp 등은 미지원 폴백) */
 function sniffImage(b: Uint8Array): { mime: string; ext: string } | null {
+  // EMF·WMF 벡터 그림: 한컴 저장본의 media-type 은 image/emf·image/wmf (코퍼스 HWPX 2,465건 실측). 종전엔 버려서 PPTX 를
+  // 한글로 바꾸면 EMF 그림 자리에 대체 글 "image" 가 찍혔다
+  if (b.length >= 44 && b[0] === 1 && b[1] === 0 && b[2] === 0 && b[3] === 0 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4d && b[43] === 0x46) return { mime: "image/emf", ext: "emf" }
+  if (b.length >= 22 && b[0] === 0xd7 && b[1] === 0xcd && b[2] === 0xc6 && b[3] === 0x9a) return { mime: "image/wmf", ext: "wmf" }
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { mime: "image/png", ext: "png" }
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { mime: "image/jpeg", ext: "jpg" }
   if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return { mime: "image/gif", ext: "gif" }
@@ -87,6 +91,23 @@ export function probeImageSize(b: Uint8Array): { w: number; h: number } | null {
       return { w: dv.getUint32(18, true), h: Math.abs(dv.getInt32(22, true)) }
     }
   } catch { /* 손상 헤더 — 크기 미상 */ }
+  return null
+}
+
+/** EMF·WMF 표기 크기 (HWPUNIT): EMF 는 머리의 rclFrame(0.01mm), 꾸민 WMF 는 머리 상자를 인치당 단위로 나눈 값 */
+function probeVectorSizeHU(b: Uint8Array): { w: number; h: number } | null {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  try {
+    if (b[0] === 1 && b.length >= 40) {
+      const w = dv.getInt32(32, true) - dv.getInt32(24, true), h = dv.getInt32(36, true) - dv.getInt32(28, true)
+      return w > 0 && h > 0 ? { w: Math.round(w / 100 * 7200 / 25.4), h: Math.round(h / 100 * 7200 / 25.4) } : null
+    }
+    if (b[0] === 0xd7 && b.length >= 16) {
+      const inch = dv.getUint16(14, true)
+      const w = dv.getInt16(10, true) - dv.getInt16(6, true), h = dv.getInt16(12, true) - dv.getInt16(8, true)
+      return inch > 0 && w > 0 && h > 0 ? { w: Math.round(w / inch * 7200), h: Math.round(h / inch * 7200) } : null
+    }
+  } catch { /* 손상 머리: 크기 미상 */ }
   return null
 }
 
@@ -166,11 +187,12 @@ export class ImageRegistry {
     while (this.ids.has(itemId) || this.names.has(`BinData/${itemId}.${sniffed.ext}`)) itemId = `${base.replace(/[^A-Za-z0-9_]/g, "_")}_${n++}`
     this.ids.add(itemId)
     this.names.add(`BinData/${itemId}.${sniffed.ext}`)
-    const dim = probeImageSize(bytes)
+    const vec = sniffed.ext === "emf" || sniffed.ext === "wmf" ? probeVectorSizeHU(bytes) : null
+    const dim = vec ? null : probeImageSize(bytes)
     let wHU: number | undefined, hHU: number | undefined
-    if (dim && dim.w > 0 && dim.h > 0) {
-      wHU = dim.w * PX_TO_HU
-      hHU = dim.h * PX_TO_HU
+    if (vec || (dim && dim.w > 0 && dim.h > 0)) {
+      wHU = vec ? vec.w : dim!.w * PX_TO_HU
+      hHU = vec ? vec.h : dim!.h * PX_TO_HU
       if (wHU > MAX_IMG_W_HU) {
         hHU = Math.round(hHU * (MAX_IMG_W_HU / wHU))
         wHU = MAX_IMG_W_HU
