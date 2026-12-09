@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.69] - 2026-12-10
+
 ### Security
 
 - ODT: 숨김 스타일의 부모 사슬을 스타일마다 처음부터 다시 읽던 제곱 시간을 없앴다(사슬 5천 단 27KB 1.4초 → 0.15초, 2만 단 104KB 25.3초 → 0.4초). 스타일마다 찾은 값을 기억해 사슬의 각 단을 한 번만 읽는다
