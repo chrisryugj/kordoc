@@ -9,6 +9,7 @@ import { describe, it, before } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { createRequire } from "node:module"
+import { existsSync, readFileSync } from "node:fs"
 import { parse, redactMarkdown, patchHwpx } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import { readRecords } from "../src/hwp5/record.js"
@@ -231,5 +232,37 @@ describe("redactDocument HWPX: 메모 작성자", () => {
     assert.ok((await sec(src)).includes("이담당"), "원본 메모에 작성자가 있어야 한다")
     const r = await redactDocument(src, { rules: ["name"] })
     assert.ok(!(await sec(r.data!)).includes("이담당"))
+  })
+})
+
+describe("redactDocument HWP: 변경 추적 작성자 (코퍼스 있을 때)", () => {
+  const file = new URL("../bench/corpus/rhwp/issue5169_viewtext_changetracking.hwp", import.meta.url)
+  it("이름 가리기를 켜면 DocInfo 변경 추적 작성자 이름을 가린다", { skip: !existsSync(file) }, async () => {
+    const src = new Uint8Array(readFileSync(file))
+    const names = (b: Uint8Array) => {
+      const di = hwp5Stream(b, "/DocInfo", true)
+      const out: string[] = []
+      for (let o = 0; o + 4 <= di.length;) {
+        const h = di.readUInt32LE(o); const tag = h & 0x3ff; let size = h >>> 20; o += 4
+        if (size === 0xfff) { size = di.readUInt32LE(o); o += 4 }
+        if (tag === 0x61) { const n = di.readUInt32LE(o); out.push(di.toString("utf16le", o + 4, o + 4 + n * 2)) }
+        o += size
+      }
+      return out
+    }
+    assert.ok(names(src).some((n) => /[^●]/.test(n)), "원본에 작성자 이름이 있어야 한다")
+    const r = await redactDocument(src, { rules: ["name"] })
+    assert.deepEqual(names(r.data!).filter((n) => /[^●]/.test(n)), [])
+  })
+})
+
+describe("redactDocument HWPX: 변경 추적 작성자", () => {
+  it("이름 가리기를 켜면 header 의 trackChangeAuthor 이름을 가린다", async () => {
+    const { markdownToHwpx } = await import("../src/index.js")
+    const zip = await JSZip.loadAsync(await markdownToHwpx("# 보고\n\n본문입니다."))
+    const head = (await zip.file("Contents/header.xml")!.async("string")).replace("</hh:refList>", '<hh:trackChangeAuthors itemCnt="1"><hh:trackChangeAuthor name="이담당" mark="1" id="1"/></hh:trackChangeAuthors></hh:refList>')
+    zip.file("Contents/header.xml", head)
+    const r = await redactDocument(await zip.generateAsync({ type: "uint8array" }), { rules: ["name"] })
+    assert.ok(!(await (await JSZip.loadAsync(r.data!)).file("Contents/header.xml")!.async("string")).includes("이담당"))
   })
 })

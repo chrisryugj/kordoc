@@ -433,7 +433,7 @@ function literalLeftovers(xml: string, part: string, ctx: ScrubCtx, hits: Redact
  * 가릴 수 없는 삽입 OLE 개체·압축 메타데이터 속 PII 도 여기서 잔존으로 드러난다).
  */
 /**
- * 메모 작성자: 메모 필드의 Author 칸과 명령 "MEMO/65535/1/…/…/작성자/" 의 다섯째 칸. 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못해
+ * 메모·변경 추적 작성자: 메모 필드의 Author 칸과 명령 "MEMO/65535/1/…/…/작성자/" 의 다섯째 칸, header 의 trackChangeAuthor name. 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못해
  * 가린 사본에 남았다. 이름 가리기를 켰으면 같은 길이로 가린다(HWP 는 redact-hwp5 의 같은 칸). 바꾼 것이 없으면 null
  */
 function memoAuthors(xml: string, part: string, ctx: ScrubCtx, mode: "mask" | "check", hits: RedactFileHit[]): string | null {
@@ -448,6 +448,8 @@ function memoAuthors(xml: string, part: string, ctx: ScrubCtx, mode: "mask" | "c
   const out = xml
     .replace(/(<hp:stringParam name="Author">)([^<]*)(<\/hp:stringParam>)/g, (_m, a: string, b: string, c: string) => mask(a, b, c))
     .replace(/(<hp:stringParam name="Command">MEMO\/(?:[^/<]*\/){4})([^/<]*)(\/)/g, (_m, a: string, b: string, c: string) => mask(a, b, c))
+    // 변경 추적 작성자(header.xml)도 이름만 홀로 적힌 칸
+    .replace(/(<hh:trackChangeAuthor\b[^>]*\bname=")([^"]*)(")/g, (_m, a: string, b: string, c: string) => mask(a, b, c))
   return changed ? out : null
 }
 

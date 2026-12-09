@@ -99,6 +99,9 @@ function decodeParaText(data: Buffer): { text: string; pos: number[] } {
 
 type Report = (rule: RedactFileHit["rule"], masked: string, where: RedactWhere) => void
 
+/** DocInfo 변경 추적 작성자 레코드 (HWPTAG_BEGIN + 81) */
+const TAG_TRACK_CHANGE_AUTHOR = 0x61
+
 /**
  * 메모 필드 명령 "MEMO/65535/1/…/…/작성자/" 의 작성자 칸(다섯째). 이름만 홀로 적힌 칸이라 이름 규칙(앞에 "신청인" 같은 말이
  * 있어야 잡는다)이 보지 못해 가린 사본에 남았다. 이름 가리기를 켰으면 같은 길이로 가린다 (HWPX 는 stringParam Command 의 같은 칸)
@@ -178,7 +181,7 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
 }
 
 /** 레코드 스트림(BodyText 섹션·DocInfo) — data 는 압축 해제본, 제자리 수정 */
-function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", report: Report): boolean {
+function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", report: Report, docInfo = false): boolean {
   let changed = false
   const ctrlStack: Array<{ level: number; id: string; table?: Hwp5TableScan }> = []
   const pop = (): void => {
@@ -214,6 +217,14 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     // 셀·누름틀 이름으로 쓰이는 데이터 연결 경로("./DataArea/…@code.Name")는 건너뛴다 (fill_form 이 찾는 이름)
     if (scrubUtf16Runs(rec.data, ctx, mode, (h) => report(h.rule, h.masked, where), true)) changed = true
     if (rec.tagId === TAG_CTRL_HEADER && ctx.rules.includes("name") && memoAuthor(rec.data, ctx, mode, (h) => report(h.rule, h.masked, "field"))) changed = true
+    // 변경 추적 작성자(DocInfo TRACK_CHANGE_AUTHOR: 이름 길이 u32 · 이름): 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못한다
+    if (docInfo && rec.tagId === TAG_TRACK_CHANGE_AUTHOR && ctx.rules.includes("name") && rec.data.length >= 4) {
+      const n = Math.min(rec.data.readUInt32LE(0), (rec.data.length - 4) >> 1)
+      if (n > 0 && !/^[*●○◯×#]+$/.test(rec.data.toString("utf16le", 4, 4 + n * 2))) {
+        report("name", ctx.maskChar.repeat(n), "metadata")
+        if (mode === "mask") { for (let k = 0; k < n; k++) rec.data.writeUInt16LE(ctx.maskChar.charCodeAt(0), 4 + k * 2); changed = true }
+      }
+    }
   }
   while (ctrlStack.length > 0) pop()
   return changed
@@ -346,7 +357,7 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
     } else if (/^BodyText\/Section\d+$/.test(path) || path === "DocInfo") {
       const data = compressed ? decompressStream(content) : Buffer.from(content)
       const tail = compressed && hasHancomTail(content, data)
-      if (scrubRecords(data, ctx, mode, report)) next = compressed ? recompress(data, tail) : data
+      if (scrubRecords(data, ctx, mode, report, path === "DocInfo")) next = compressed ? recompress(data, tail) : data
     } else if (path === "PrvText") {
       const data = Buffer.from(content)
       if (scrubUtf16Runs(data, ctx, mode, (h) => report(h.rule, h.masked, "preview"))) next = data
