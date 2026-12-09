@@ -37,6 +37,7 @@ import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_T
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, coAnchoredFollower, planTableRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
+import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, readSectionGeom, sniffMime, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
@@ -477,13 +478,15 @@ function renderSectionToPages(
   // (의사일정표류: v0 문단 연속 → 뒤 페이지들이 전부 한 페이지에 겹침).
   // 문단 내부의 vertpos 동일 seg는 개체 좌우로 갈라진 같은 줄(h 우측 점프)이라 제외.
   const colPr = findFirst(root, "colPr")
+  // 구역 중간 단 영역(다단 설정 나누기)은 줄 좌표를 쪽 좌표로 옮겨 두고, 다음 단으로 넘어간 줄은 쪽 나눔으로 보지 않는다(단 오프셋이 든 horzpos 라 아래 지역 좌표 판정은 안 한다)
+  const colSwitch = globalizeColumnRegions(root, BODY_W, BODY_H)
   const multiCol = num(colPr, "colCount", 1) > 1
   // 다단 lineseg 의 horzpos 는 단 기준 지역 좌표일 수 있다(한컴 저장 2단 시험지: 오른쪽 단도 horzpos 0) — 그러면 vertpos 리셋마다 단을 세고
   // 단 오프셋을 더해 그린다. 단 오프셋이 이미 든 문서(오른쪽 단 horzpos ≥ 단 폭)는 종전대로 horzpos 가 왼쪽으로 돌아올 때 새 쪽
   const nCol = multiCol ? num(colPr, "colCount", 1) : 1, colGap = multiCol ? num(colPr, "sameGap", 0) : 0
   const colW = (BODY_W - colGap * (nCol - 1)) / nCol
-  let localCols = multiCol
-  if (multiCol) for (const p of elements(root)) {
+  let localCols = multiCol && !colSwitch
+  if (localCols) for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     const lsa = findChildByLocalName(p, "linesegarray")
     for (const s of lsa ? elements(lsa) : []) if (ln(s) === "lineseg" && num(s, "horzpos") >= colW) { localCols = false; break }
@@ -556,7 +559,7 @@ function renderSectionToPages(
             const tailBlank = v < prevV && paraFirst && prevEnd > BODY_H && v > BODY_H / 2 && segEls.length === 1 &&
               !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
             const brk = v < prevV
-              ? (!multiCol || h <= prevH) && !tailBlank
+              ? (!multiCol || h <= prevH) && !tailBlank && !colSwitch?.has(s)
               : (v === prevV && h <= prevH && prevEnd > v && v < BODY_H / 2)
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —
