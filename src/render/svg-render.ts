@@ -468,6 +468,8 @@ function renderSectionToPages(
   // 없는 문단만 흐름 위치에 채운다. 종전엔 그 문단 개체를 쪽 맨 위(문단 원점)에 그렸다(보도자료 끝 로고 표가 1쪽 위에)
   // 칸·글상자·머리말 안 문단도 본다(한컴 저장본 꼬리말 글상자 문단이 캐시 없이 남아 그 안 표가 바깥 여백 없이 그려지던 것)
   const mixed = !doReflow && !degenerate && !absolute && Array.from(root.getElementsByTagName("*") as unknown as Element[]).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
+  // 저장 줄이 없는 최상위 문단: 다시 짜기가 채운 줄은 다단 영역도 1단으로 이어 쌓여 영역 좌표가 아니다(아래 단 영역 옮기기에서 뺀다)
+  const uncachedTop = elements(root).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
   if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H }, reflowMode)
 
   // 페이지 분할 프리패스 — 최상위 lineseg vertpos는 페이지 로컬(페이지마다 0부터)이라
@@ -479,7 +481,8 @@ function renderSectionToPages(
   // 문단 내부의 vertpos 동일 seg는 개체 좌우로 갈라진 같은 줄(h 우측 점프)이라 제외.
   const colPr = findFirst(root, "colPr")
   // 구역 중간 단 영역(다단 설정 나누기)은 줄 좌표를 쪽 좌표로 옮겨 두고, 다음 단으로 넘어간 줄은 쪽 나눔으로 보지 않는다(단 오프셋이 든 horzpos 라 아래 지역 좌표 판정은 안 한다)
-  const regions = globalizeColumnRegions(root, BODY_W, BODY_H)
+  // 다시 짠 줄이 섞인 구역은 옮기지 않는다: 1단으로 쌓인 줄과 영역 좌표 줄이 섞여 단축키 표 3쪽 글 28개가 용지 밖으로 나갔다
+  const regions = uncachedTop ? null : globalizeColumnRegions(root, BODY_W, BODY_H)
   const colSwitch = regions?.colSwitch
   const multiCol = num(colPr, "colCount", 1) > 1
   // 다단 lineseg 의 horzpos 는 단 기준 지역 좌표일 수 있다(한컴 저장 2단 시험지: 오른쪽 단도 horzpos 0) — 그러면 vertpos 리셋마다 단을 세고
