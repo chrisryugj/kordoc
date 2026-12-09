@@ -13,14 +13,7 @@
  * 겹침·빈 칸 처리는 호출측(ir-assemble.buildAddressedTable)이 맡는다. 격자가 셀 수에 비해 지나치게 크면 표로 세우지 않는다(null).
  */
 
-import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
-
-/**
- * 격자 칸 수(행 × 열)가 셀 수의 이 배를 넘으면 표로 세우지 않는다(호출측이 칸 글을 문단으로 낸다). 셀마다 x·y 를 하나씩 달리한
- * 계단꼴 표(손상·악성 파일)는 셀 n 개로 n × n 격자(상한 1만 × 200)를 세웠다(셀 1만 개 표 하나가 칸 200만). 코퍼스 HWP3 표 656개는
- * 많아야 8.3배다(입학원서 셀 101개 27×31)
- */
-export const SPARSE_GRID_RATIO = 64
+import { MAX_COLS, MAX_ROWS, SPARSE_GRID_RATIO } from "../table/builder.js"
 
 /** 이웃 판정 허용치 — 이웃 셀 왼쪽 변이 이 셀 오른쪽 변보다 조금 안쪽에 있어도(저장 반올림) 이웃으로 본다 */
 const NEIGHBOR_SLACK = 10

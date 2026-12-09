@@ -15,7 +15,7 @@
  */
 
 import JSZip from "jszip"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -177,6 +177,9 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       warnings.push({ page: si + 1, message: `섹션 ${si + 1} 파싱 실패: ${secErr instanceof Error ? secErr.message : "알 수 없는 오류"}`, code: "PARTIAL_PARSE" })
     }
   }
+  // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
+  const budgetWarning = tableBudgetWarning(shared.tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // 페이지 모드 확정 — 전 섹션의 조판 캐시가 신뢰 가능할 때만 실제 페이지(layout)
   const layoutPages = shared.pageState.allUsable && parsedSections > 0

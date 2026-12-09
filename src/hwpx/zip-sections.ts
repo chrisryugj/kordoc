@@ -6,7 +6,7 @@
 import JSZip from "jszip"
 import { inflateRawSync } from "zlib"
 import { KordocError, isPathTraversal, stripDtd, normalizeSectionHref, compareSectionPaths } from "../utils.js"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import type { InternalParseResult, IRBlock, ParseOptions, ParseWarning } from "../types.js"
 import { applyPageText, createSectionShared, createXmlParser, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError } from "./parser-shared.js"
 import { parseSectionXml } from "./section-walker.js"
@@ -103,6 +103,8 @@ export function extractFromBrokenZip(buffer: ArrayBuffer, options?: ParseOptions
   }
 
   if (blocks.length === 0) throw new KordocError("손상된 HWPX에서 섹션 데이터를 복구할 수 없습니다")
+  const budgetWarning = tableBudgetWarning(shared.tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
   applyPageText(blocks, shared)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   return { markdown, blocks, warnings: warnings.length > 0 ? warnings : undefined }

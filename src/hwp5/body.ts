@@ -8,9 +8,12 @@ import {
 } from "./record.js"
 import { NumberingState, expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
 import { hwpEquationToLatex } from "./equation.js"
-import { buildTable, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS } from "../table/builder.js"
 import {
-  INLINE_TABLE_MARK, blocksPlainText, buildAddressedTable, cellTextFromBlocks, emitParagraphBlocks,
+  buildTable, claimTableCells, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget,
+  type TableCellBudget,
+} from "../table/builder.js"
+import {
+  INLINE_TABLE_MARK, addressedGridSize, blocksPlainText, buildAddressedTable, cellTextFromBlocks, emitParagraphBlocks,
 } from "./ir-assemble.js"
 import type { CellContext, IRBlock, IRTable, IRSpan, MemoNote, ParseOptions, ParseWarning, InlineStyle } from "../types.js"
 import type { Edges } from "../table/layout-frames.js"
@@ -138,6 +141,8 @@ export interface Hwp5DocState {
   deletedWarned?: boolean
   /** 변경 추적으로 지운 그림의 BinData 스토리지 ID — 미참조 그림 스윕이 되살리지 않게 뺀다 (HWPX deletedImageRefs 대칭) */
   deletedImageIds?: Set<number>
+  /** 문서 표 격자 칸 예산 (HWP3·HWPX 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */
+  tableBudget: TableCellBudget
 }
 
 export function createHwp5DocState(): Hwp5DocState {
@@ -151,6 +156,7 @@ export function createHwp5DocState(): Hwp5DocState {
     headerBlocks: [],
     footerBlocks: [],
     memos: [],
+    tableBudget: newTableCellBudget(),
   }
 }
 
@@ -516,8 +522,10 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
   }
   switch (ctrl.id) {
     case CTRL_TBL: {
-      const table = parseTableControl(ctrl, records, ctx)
-      if (table) ctrl.afterBlocks = [{ type: "table", table, pageNumber: ctx.page }]
+      // 표를 세우지 않은 표(칸 예산)는 칸 글 문단이 표 자리에 온다
+      const out = parseTableControl(ctrl, records, ctx)
+      if (Array.isArray(out)) { if (out.length) ctrl.afterBlocks = out }
+      else if (out) ctrl.afterBlocks = [{ type: "table", table: out, pageNumber: ctx.page }]
       return
     }
     case CTRL_GSO: {
@@ -794,6 +802,8 @@ interface Hwp5Cell extends CellContext {
   edges?: Edges
   /** 칸 높이가 A4 용지보다 크다 — 여러 쪽에 걸친 칸 */
   pageSpanning?: boolean
+  /** 칸 안 블록 전부. 표를 세우지 않을 때(칸 예산) 문단으로 낸다 */
+  paras?: IRBlock[]
 }
 
 /** A4 용지 높이 (HWPUNIT, 297mm) — 이보다 높은 칸은 한 쪽에 들어갈 수 없다 */
@@ -808,8 +818,9 @@ function keepUnlessPageSpanning(table: IRTable, cells: Hwp5Cell[]): void {
 /**
  * 표 컨트롤 파싱 (rhwp parse_table_control).
  * HWPTAG_TABLE 레코드 '이전'의 LIST_HEADER는 캡션, '이후'는 셀.
+ * 격자가 셀 수의 SPARSE_GRID_RATIO 배를 넘거나 문서 표 칸 예산을 넘으면 표 대신 캡션·칸 글 문단 블록을 돌려준다
  */
-function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): IRTable | null {
+function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): IRTable | IRBlock[] | null {
   if (ctx.depth >= MAX_NEST_DEPTH) return null
   const { childStart, childEnd } = ctrl
   // sourceId — CTRL_HEADER 레코드 인덱스(childStart − 1)로 프리패스 순번을 찾는다 (렌더 어댑터와 같은 키)
@@ -874,9 +885,18 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   const folded = (n: number): void => {
     ctx.warnings.push({ page: ctx.page, message: `표 칸 ${n}개가 격자 상한(행 ${rowCap}·열 ${MAX_COLS}·칸 ${MAX_TABLE_CELLS}) 밖이라 마지막 칸에 글을 합쳤습니다`, code: "TRUNCATED_TABLE" })
   }
+  // 칸 예산: 격자를 깔기 전에 묻는다. 종전엔 칸마다 행·열 자리를 엇갈리게 둔 계단꼴 셀 1만 개 표 하나가 1만×200 격자였고
+  // 문서 단위 예산이 없어 표 수만큼 곱해졌다(표 4개 107KB 가 최대 RSS 1.4GB·42.5초). 세우지 않는 표는 캡션과 칸 글을 문단으로(글 손실 금지)
+  const asParagraphs = (): IRBlock[] => {
+    const cap: IRBlock[] = caption ? [{ type: "paragraph", text: caption, pageNumber: ctx.page }] : []
+    const body = cells.flatMap(c => c.paras ?? [])
+    return captionBelow ? [...body, ...cap] : [...cap, ...body]
+  }
 
   // colAddr/rowAddr 절대 좌표 — builder 직접 배치로 HWPX 와 같은 표 계약(후행 빈 열 트림 등, ir-assemble.ts)
   if (cells.some(c => c.colAddr !== undefined && c.rowAddr !== undefined)) {
+    const size = addressedGridSize(cells, rows, cols, rowCap)
+    if (!claimTableCells(ctx.doc.tableBudget, size.rows * size.cols, cells.length)) return asParagraphs()
     applyZoneEdges(cells, tableZones(records[tableIdx].data, ctx.docInfo?.borderEdges))
     const table = buildAddressedTable(cells, rows, cols, ctx.doc.keepTrailingEmptyCols, rowCap, folded)
     if (!table) return null
@@ -890,6 +910,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   // 좌표 없는 셀 + 행·열 0 손상 레코드 — 셀마다 한 행으로 (글 손실 금지)
   if (rows === 0 || cols === 0) { rows = cells.length; cols = 1 }
   rows = Math.min(rows, rowCap, Math.floor(MAX_TABLE_CELLS / cols))
+  if (!claimTableCells(ctx.doc.tableBudget, rows * cols, cells.length)) return asParagraphs()
   const cellRows = arrangeCells(rows, cols, cells, folded)
   const table = buildTable(cellRows, { keepAnchoredEmptyCols: ctx.doc.keepTrailingEmptyCols })
   if (caption && table.rows > 0) table.caption = caption
@@ -960,7 +981,7 @@ function parseCell(records: HwpRecord[], lhIdx: number, end: number, ctx: Hwp5Ct
 
   // 하위 호환 텍스트: 문단 평탄화 + 이미지 sentinel + 중첩표 평문 (각주는 문단 글에 접힌다)
   const { text, hasStructure } = cellTextFromBlocks(blocks)
-  const cell: Hwp5Cell = { text, colSpan, rowSpan, colAddr, rowAddr }
+  const cell: Hwp5Cell = { text, colSpan, rowSpan, colAddr, rowAddr, paras: blocks }
   if (hasStructure && blocks.length > 0) cell.blocks = blocks
   if (isHeader) cell.isHeader = true
   if (rec.data.length >= 24 && rec.data.readUInt32LE(20) > A4_HEIGHT) cell.pageSpanning = true

@@ -8,7 +8,7 @@ import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collec
 import { inlineImagesIntoMarkdown } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
 import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
-import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders } from "../table/builder.js"
+import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
@@ -267,6 +267,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
       pageBase += detect.pages
     }
   }
+  // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
+  const budgetWarning = tableBudgetWarning(doc.tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // layout 모드 페이지 필터 — 실제 페이지 기준 블록 필터링
   if (pageFilter && layoutPages) {

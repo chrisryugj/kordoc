@@ -13,6 +13,7 @@ import type { NoteNumberFormat } from "./notes.js"
 import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
 import { MAX_XML_DEPTH, extractTextFromNode } from "../shared/xml.js"
+import { newTableCellBudget, type TableCellBudget } from "../table/builder.js"
 
 // 256MB — rhwp 1만 건 실문서 서베이에서 section1.xml 단독 75.2MB(압축비 35:1) 정상
 // 문서가 확인됨 (rhwp #1917). 종전 100MB 총합 컷은 대형 실문서를 ZIP bomb 으로 오인 거부.
@@ -147,6 +148,8 @@ export interface SectionShared {
   oles?: Map<string, IRBlock[]>
   /** 깊이 상한으로 글을 버렸다고 이미 알렸나 (warnDepthCut) */
   depthWarned?: boolean
+  /** 문서 표 격자 칸 예산 (HWP3·HWP5 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */
+  tableBudget: TableCellBudget
 }
 
 export function createSectionShared(): SectionShared {
@@ -157,6 +160,7 @@ export function createSectionShared(): SectionShared {
     pageState: { base: 0, allUsable: true },
     tocTexts: new Set(),
     memos: { list: [], seen: new WeakSet() },
+    tableBudget: newTableCellBudget(),
   }
 }
 

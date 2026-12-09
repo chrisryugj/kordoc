@@ -1,6 +1,6 @@
 /** 2-pass colSpan/rowSpan 테이블 빌더 및 Markdown 변환 */
 
-import type { CellContext, IRBlock, IRCell, IRSpan, IRTable } from "../types.js"
+import type { CellContext, IRBlock, IRCell, IRSpan, IRTable, ParseWarning } from "../types.js"
 import { sanitizeHref, escapeHtml, BARE_URL, isGfmUrl } from "../utils.js"
 import { mapPuaText } from "../shared/pua.js"
 import { softWrappedText } from "./soft-wraps.js"
@@ -11,6 +11,45 @@ export const MAX_COLS = 200
 export const MAX_ROWS = 10000
 /** 표 칸 수 상한 (행 상한 × 열 상한) — 열이 적은 긴 시트는 이 예산 안에서 행 상한을 늘린다 (`maxRows`) */
 export const MAX_TABLE_CELLS = MAX_ROWS * MAX_COLS
+
+/**
+ * 격자 칸 수(행 × 열)가 셀 수의 이 배를 넘는 표는 세우지 않는다(파서가 칸 글을 문단으로 낸다, HWP3·HWP5·HWPX). 셀마다 행·열 자리를
+ * 하나씩 엇갈리게 둔 계단꼴 표(손상·악성 파일)는 셀 n 개로 n × n 격자(상한 1만 × 200)를 세웠다(셀 1만 개 표 하나가 칸 200만).
+ * 코퍼스 표는 많아야 HWP3 8.3배(656개)·HWP5 14.1배(10,976개)·HWPX 15.4배(14,200개), 문서 하나의 격자 누계는 많아야 52,770칸이다
+ */
+export const SPARSE_GRID_RATIO = 64
+
+/** 문서 하나의 표 격자 칸 예산. 파서가 문서마다 하나 만든다(newTableCellBudget) */
+export interface TableCellBudget {
+  /** 지금까지 세운 표 격자 칸 수 누계 */
+  used: number
+  /** 세우지 않은 표 수 (격자가 셀 수에 비해 지나치게 크거나 누계가 MAX_TABLE_CELLS 를 넘었다) */
+  refused: number
+}
+
+export const newTableCellBudget = (): TableCellBudget => ({ used: 0, refused: 0 })
+
+/**
+ * 셀 cells 개로 격자 area 칸 표를 세워도 되나. 격자가 셀 수의 SPARSE_GRID_RATIO 배 안이고 문서 누계가 MAX_TABLE_CELLS 안이면
+ * 누계에 더하고 true, 아니면 refused 를 세고 false. 종전엔 문서 단위 예산이 없어 표마다 200만 칸이 표 수만큼 곱해졌다
+ */
+export function claimTableCells(budget: TableCellBudget, area: number, cells: number): boolean {
+  if (area > SPARSE_GRID_RATIO * Math.max(1, cells) || budget.used + area > MAX_TABLE_CELLS) {
+    budget.refused++
+    return false
+  }
+  budget.used += area
+  return true
+}
+
+/** 세우지 않은 표가 있으면 문서 경고 하나 */
+export function tableBudgetWarning(budget: TableCellBudget): ParseWarning | undefined {
+  if (!budget.refused) return undefined
+  return {
+    code: "TRUNCATED_TABLE",
+    message: `표 ${budget.refused}개는 격자 칸 수가 셀 수의 ${SPARSE_GRID_RATIO}배를 넘거나 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 칸 글을 문단으로 냈습니다`,
+  }
+}
 
 export interface BuildTableOptions {
   /** 행 수 상한 (기본 MAX_ROWS). 시트 파서가 열 수에 맞춰 칸 예산(MAX_TABLE_CELLS) 안에서 늘린다 (xlsx/sheet-blocks.ts) */
@@ -26,6 +65,8 @@ export interface BuildTableOptions {
   keepEmptyParagraphs?: boolean
   /** 열 수 상한 (기본 MAX_COLS) — 시트는 칸 예산 안에서 늘린다 (xlsx/sheet-blocks) */
   maxCols?: number
+  /** 문서 표 칸 예산. 주면 격자를 깔기 전에 claimTableCells 로 묻고, 안 되면 빈 표(rows 0)를 돌려준다(호출측이 칸 글을 문단으로) */
+  budget?: TableCellBudget
 }
 
 export function buildTable(rows: CellContext[][], options?: BuildTableOptions): IRTable {
@@ -63,6 +104,9 @@ export function buildTable(rows: CellContext[][], options?: BuildTableOptions): 
   }
 
   if (maxCols === 0) return { rows: 0, cols: 0, cells: [], hasHeader: false }
+  if (options?.budget && !claimTableCells(options.budget, numRows * maxCols, rows.reduce((n, r) => n + r.length, 0))) {
+    return { rows: 0, cols: 0, cells: [], hasHeader: false }
+  }
 
   // Pass 2: 실제 배치
   const grid: IRCell[][] = Array.from({ length: numRows }, () =>
@@ -129,6 +173,9 @@ function buildTableDirect(rows: CellContext[][], numRows: number, options?: Buil
   // 격자도 칸 예산 안으로: 칸 하나의 큰 colAddr 가 폭을 늘리면 행 대신 열을 줄인다(넘는 칸 글은 마지막 열에 이어 붙임. 5만 행 1열 표 + colAddr 199 가 1,000만 칸이었다)
   if (numRows * maxCols > MAX_TABLE_CELLS) maxCols = Math.max(1, Math.floor(MAX_TABLE_CELLS / numRows))
   if (maxCols === 0 || numRows === 0) return { rows: 0, cols: 0, cells: [], hasHeader: false }
+  if (options?.budget && !claimTableCells(options.budget, numRows * maxCols, rows.reduce((n, r) => n + r.length, 0))) {
+    return { rows: 0, cols: 0, cells: [], hasHeader: false }
+  }
 
   const grid: IRCell[][] = Array.from({ length: numRows }, () =>
     Array.from({ length: maxCols }, () => ({ text: "", colSpan: 1, rowSpan: 1 }))

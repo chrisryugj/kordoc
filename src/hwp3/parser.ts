@@ -23,7 +23,10 @@
 import { inflateRawSync } from "zlib"
 import type { DocumentMetadata, IRBlock, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError } from "../utils.js"
-import { blocksToMarkdown, escapeLiteralDollar, flattenLayoutTables, MAX_COLS, MAX_TABLE_CELLS } from "../table/builder.js"
+import {
+  blocksToMarkdown, claimTableCells, escapeLiteralDollar, flattenLayoutTables, MAX_COLS, MAX_TABLE_CELLS, newTableCellBudget,
+  tableBudgetWarning, type TableCellBudget,
+} from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
@@ -38,7 +41,7 @@ import { inlineImagesIntoMarkdown } from "../image/transcode.js"
 import { Reader } from "./reader.js"
 import { readHeader } from "./records.js"
 import { decryptHwp3Document, isEncryptedHwp3 } from "./crypto.js"
-import { hwp3CellGrid, SPARSE_GRID_RATIO } from "./table.js"
+import { hwp3CellGrid } from "./table.js"
 
 /** 압축 해제 최대 크기 (100MB) — decompression bomb 방지 (hwp5/record.ts와 동일 캡) */
 const MAX_DECOMPRESS_SIZE = 100 * 1024 * 1024
@@ -130,10 +133,8 @@ interface ParaContext {
   picIds: Map<string, number>
   /** 지금까지 만난 그림 개체(ch=11, 그리기 개체 제외) 수 — 그림 캡션 자동 번호는 이 순번이다 */
   pictures: number
-  /** 문서에서 세운 표 격자 칸 수 누계: 문서 칸 예산(MAX_TABLE_CELLS) 막이. 코퍼스 HWP3 문서는 많아야 5,770칸이다 */
-  tableCells: number
-  /** 격자가 셀 수보다 지나치게 크거나 문서 칸 예산을 넘어 표 대신 칸 글을 문단으로 낸 표 수 */
-  flatTables: number
+  /** 문서 표 격자 칸 예산 (HWP5·HWPX 와 같은 규칙, table/builder claimTableCells) */
+  tableBudget: TableCellBudget
 }
 
 /** 문단 1개의 파싱 누적 — 파싱이 중간에 깨져도 모은 만큼 방출한다 */
@@ -198,7 +199,7 @@ export function parseHwp3Document(
 
   const bodyReader = new Reader(body)
   const ctx: ParaContext = { warnings, headerBlocks: [], footerBlocks: [], headerTexts: new Set(), pageNumbers: 0, noteSeq: [0, 0], depth: 0, picIds: new Map(), pictures: 0,
-    tableCells: 0, flatTables: 0 }
+    tableBudget: newTableCellBudget() }
   const bodyBlocks: IRBlock[] = []
   let binData = new Map<number, { data: Buffer; name: string }>()
   try {
@@ -212,12 +213,8 @@ export function parseHwp3Document(
       message: `HWP3 paragraph stream 도중 파싱 중단: ${err instanceof Error ? err.message : String(err)}`,
     })
   }
-  if (ctx.flatTables > 0) {
-    warnings.push({
-      code: "TRUNCATED_TABLE",
-      message: `표 ${ctx.flatTables}개는 격자 칸 수가 셀 수의 ${SPARSE_GRID_RATIO}배를 넘거나 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 칸 글을 문단으로 냈습니다`,
-    })
-  }
+  const budgetWarning = tableBudgetWarning(ctx.tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // 그림 — 이름으로 짝지은 포함 그림 바이트를 HWP5 BinData 와 같은 경로로(image_NNN.ext). 바이트가 없는 그림은 경고만
   const allBlocks = [...ctx.headerBlocks, ...bodyBlocks, ...ctx.footerBlocks]
@@ -659,12 +656,12 @@ function parseTableLike(reader: Reader, ctx: ParaContext, para: Hwp3Para): void 
 
   /** 표를 세우지 않을 때: 셀 글·캡션을 문단으로 낸다(글 손실 금지) */
   const asParagraphs = (): void => { para.objects.push({ blocks: [...cellBlocks.flat(), ...captionBlocks], table: false, inline: false }) }
-  // 칸 예산: 격자(행 × 열)가 셀 수의 SPARSE_GRID_RATIO 배를 넘거나(grid null) 문서 누계가 MAX_TABLE_CELLS 를 넘으면 표를 세우지 않고
-  // 칸 글을 문단으로 낸다. 종전엔 계단꼴 셀 1만 개 표 하나가 1만×200 격자(칸 200만)였고 문서 단위 예산이 없어 표 수만큼 곱해졌다
-  // (표 8개 351KB 가 최대 RSS 2.5GB·13.9초)
+  // 칸 예산: 격자(행 × 열)가 셀 수의 SPARSE_GRID_RATIO 배를 넘거나(grid null, 이웃 탐색 전에 그만둔다) 문서 누계가 MAX_TABLE_CELLS 를
+  // 넘으면 표를 세우지 않고 칸 글을 문단으로 낸다. 종전엔 계단꼴 셀 1만 개 표 하나가 1만×200 격자(칸 200만)였고 문서 단위 예산이 없어
+  // 표 수만큼 곱해졌다(표 8개 351KB 가 최대 RSS 2.5GB·13.9초)
   const grid = hwp3CellGrid(cellInfo, cellCount)
   if (!grid) {
-    ctx.flatTables++
+    ctx.tableBudget.refused++
     asParagraphs()
     return
   }
@@ -678,13 +675,10 @@ function parseTableLike(reader: Reader, ctx: ParaContext, para: Hwp3Para): void 
   // 셀 스트림은 시각 배치 순서라 병합 행에서 행 우선이 깨질 수 있다 — 행 우선으로 (겹침 정리의 "먼저 나온 셀")
   cells.sort((a, b) => a.rowAddr! - b.rowAddr! || a.colAddr! - b.colAddr!)
   const size = addressedGridSize(cells, grid.rows, grid.cols)
-  const area = size.rows * size.cols
-  if (ctx.tableCells + area > MAX_TABLE_CELLS) {
-    ctx.flatTables++
+  if (!claimTableCells(ctx.tableBudget, size.rows * size.cols, cellCount)) {
     asParagraphs()
     return
   }
-  ctx.tableCells += area
   // 격자 상한(열 MAX_COLS·칸 예산) 밖 칸 글은 마지막 칸에 합쳐진다: 표 모양이 원본과 달라졌음을 알린다(HWP5 와 같은 경고)
   const folded = (n: number): void => {
     ctx.warnings.push({ message: `표 칸 ${n}개가 격자 상한(열 ${MAX_COLS}·칸 ${MAX_TABLE_CELLS}) 밖이라 마지막 칸에 글을 합쳤습니다`, code: "TRUNCATED_TABLE" })
