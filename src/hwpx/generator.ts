@@ -158,7 +158,7 @@ export async function markdownToHwpx(
       zip.file("Contents/section0.xml", sectionXml)
       for (const part of chartParts) zip.file(part.name, part.xml)
       zip.file("Preview/PrvText.txt", buildPrvText(blocks))
-      return zip.generateAsync({ type: "arraybuffer" })
+      return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
     }
     // 목차 쪽 칸 — 한 번 조판해 장 머리가 그려진 쪽을 넣는다
     return await pack(await fillTocPages(res.xml, pack, options?.warnings))
@@ -249,7 +249,8 @@ export async function markdownToHwpx(
   // Preview/ — 한글 프로그램의 일부 버전(특히 macOS)이 존재 여부를 확인함
   zip.file("Preview/PrvText.txt", buildPrvText(blocks))
 
-  return await zip.generateAsync({ type: "arraybuffer" })
+  // 압축해 싼다(mimetype·version.xml 만 STORE): 압축 없이 싸면 큰 표 문서가 XML 그대로 커졌다(엑셀 873KB → HWPX 115MB, 압축하면 1.6MB)
+  return await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
   } finally {
     endInlineDoc()
   }

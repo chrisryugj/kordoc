@@ -542,7 +542,9 @@ function layoutHtmlRows(rows: HtmlRowInfo[]): { placed: PlacedHtmlCell[]; rowCnt
  * @param totalWidth 표 전체 폭(HWPUNIT) — 중첩표는 부모 셀폭에 맞춰 축소
  */
 export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false): string | null {
-  const rows = parseHtmlTable(rawHtml)
+  // 파서가 칸 글에 넣는 밑줄·첨자 표지(<u>·<sup>·<sub>)는 문단과 같은 정책으로 글만 남긴다: 칸에서는 "&lt;u&gt;" 글자로 찍혔다.
+  // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다
+  const rows = parseHtmlTable(rawHtml.replace(/(?<!\\)<\/?(?:u|sup|sub)>/g, ""))
   if (!rows || rows.length === 0) return null
   const { placed, rowCnt, colCnt } = layoutHtmlRows(rows)
   if (rowCnt === 0 || colCnt === 0) return null

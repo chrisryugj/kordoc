@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 가리기: 이름 가리기를 켜면 메모 작성자도 가린다(HWPX 메모 Author 칸과 명령 "MEMO/…/작성자/", HWP 메모 필드 명령의 같은 칸). 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못해 가린 사본에 남았다
 - 가리기: 이름 가리기를 켜면 변경 추적 작성자도 가린다(HWP DocInfo TRACK_CHANGE_AUTHOR 이름, HWPX header 의 trackChangeAuthor name)
+- 한글 만들기: HTML 표 칸의 밑줄·첨자 표지(`<u>`·`<sup>`·`<sub>`)가 생성 HWPX 칸에 "<u>" 글자로 찍혔다(PDF·DOCX 를 한글로 바꾼 문서). 문단과 같이 글만 남긴다. 원문 꺾쇠 글자는 그대로
+- 한글 만들기: 생성 HWPX 를 압축해 싼다(mimetype·version.xml 만 압축 없이). 압축 없이 싸서 큰 표 문서가 XML 크기 그대로였다(엑셀 873KB 를 바꾼 HWPX 115MB → 압축하면 1.6MB)
 - PDF 표: 하위 항목을 들여 쓰는 좁은 빈 열과 윗 항목 이름 칸 사이에 세로선이 없으면 두 칸을 하나로 읽어 이름("벼")을 빈 열 자리에 넣었다. 글이 경계 바로 오른쪽에서 시작하고 그 열이 표 어디서도 글을 갖지 않으면 원본처럼 빈 칸과 이름 칸으로 가른다(pdf-table cellF1 0.991757 → 0.991782, 바뀐 문서 1건·나빠진 문서 0)
 
 ## [4.25.62] - 2026-12-09
