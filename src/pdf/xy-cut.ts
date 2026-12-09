@@ -325,10 +325,21 @@ function splitsLoneRowTail(items: NormItem[], x: number): boolean {
   const headBox = computeBBox(head, 0), fs = dominantStyle(tail)?.fontSize ?? 10
   const gap = tailBox.x - (headBox.x + headBox.width), fills = tailBox.x + tailBox.width >= box.x + box.width - fs
   if (gap <= fs * 3 && fills && headBox.width >= box.width / 2) return true
+  // 보기 번호 줄("① 2  ② 2√2      ③ 4")은 탭 자리 사이가 3em 을 넘는다: 꼬리가 머리의 마지막 원 번호를 이어 받으면 8em 까지 한 줄
+  // (수학 시험지: 아래 줄 "④ ⑤" 가 짧아 생긴 세로 빈틈으로 ③ 만 떼어 ④⑤ 뒤에 읽었다)
+  if (gap <= fs * 8 && fills && continuesCircled(head, tail)) return true
   // 한글 없는 중·일문 기입란 줄은 빈칸이 여럿이라 머리가 짧다("②印税率：紙の本： ___ 部販売まで図書定価の ___ %、 ___ 部以上は…") —
   // 머리가 영역 왼쪽 끝에서 시작해 꼬리까지 한 줄을 채우면 4em 빈칸까지 같은 줄로 본다
   const text = [...head, ...tail].map(i => i.text).join("")
   return !/[가-힣]/.test(text) && /[\u3040-\u30ff\u3400-\u9fff]/.test(text) && gap <= fs * 4 && fills && headBox.x <= box.x + fs
+}
+
+const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
+/** 꼬리 첫 글자가 머리 줄 마지막 원 번호의 다음 번호인가 (머리에 원 번호가 둘 이상) */
+function continuesCircled(head: NormItem[], tail: NormItem[]): boolean {
+  const text = (row: NormItem[]) => [...row].sort((a, b) => a.x - b.x).map(i => i.text).join("").trim()
+  const marks = [...text(head)].filter(c => CIRCLED.includes(c))
+  return marks.length >= 2 && text(tail)[0] === CIRCLED[CIRCLED.indexOf(marks[marks.length - 1]) + 1]
 }
 
 /**
