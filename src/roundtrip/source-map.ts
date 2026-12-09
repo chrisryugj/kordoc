@@ -47,6 +47,13 @@ export interface ScanParagraph {
    * 문단 매핑에 들지 않고, 달린 문단을 거쳐서만 고친다 (#240)
    */
   notes?: ScanParagraph[][]
+  /**
+   * 글이 모두 변경 추적 삭제 구간(deleteBegin~deleteEnd) 안인 문단. 파서는 최종본처럼 이 글을 내지 않으므로 패치·세션의 문단
+   * 매핑과 글 찾기 대상에서 뺀다 (삭제 표시된 표 deleted 와 같은 규칙, #287)
+   */
+  deleted?: boolean
+  /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
+  pageText?: "header" | "footer"
 }
 
 /** 스캔된 표 셀 — 앵커 좌표와 셀 내부 문단 */
@@ -273,11 +280,17 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   // 변경 추적 삭제 구간 깊이 — 파서 markDeletedObjects 와 같은 규칙: 짝 deleteEnd 가 없는 Id 의 deleteBegin 은 세지 않는다
   const endedIds = new Set([...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]))
   let deleteDepth = 0
+  // 문단마다 삭제 구간 밖·안 글자를 보았는지. 글이 모두 삭제 구간 안인 문단은 deleted (파서가 내지 않는 글)
+  const liveText = new Set<ScanParagraph>(), deadText = new Set<ScanParagraph>()
+  let lastTagEnd = 0
 
   TAG_RE.lastIndex = 0
   let m: RegExpExecArray | null
   while ((m = TAG_RE.exec(xml)) !== null) {
     const [full, closeName, openName, , selfClose] = m
+    // hp:t 안 글 조각(앞 태그 뒤 ~ 이 태그 앞)은 이 태그가 깊이를 바꾸기 전의 삭제 상태다
+    if (pendingT && m.index > lastTagEnd && /\S/.test(xml.slice(lastTagEnd, m.index))) (deleteDepth > 0 ? deadText : liveText).add(pendingT.para)
+    lastTagEnd = m.index + full.length
 
     // 주석/CDATA/PI/DOCTYPE
     if (closeName === undefined && openName === undefined) continue
@@ -312,6 +325,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 
       if (local === "p") {
         const para = paraStack.pop()
+        if (para && deadText.has(para) && !liveText.has(para)) para.deleted = true
         if (para && para.kind === "excluded") {
           const sub = currentCtrlSub()
           if (sub && para.text.trim()) sub.texts.push(para.text)
@@ -425,6 +439,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       const cls = classifyPara()
       para.kind = cls.kind
       if (cls.inTextbox) para.inTextbox = true
+      if (ctrlSubStack.length) para.pageText = ctrlSubStack[ctrlSubStack.length - 1].kind
       if (cls.kind === "excluded" && noteStack.length && directlyInNote()) noteStack[noteStack.length - 1].push(para)
       stack.push({ local, qname, contentStart })
       paraStack.push(para)

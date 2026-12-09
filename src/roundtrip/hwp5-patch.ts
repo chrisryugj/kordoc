@@ -28,7 +28,7 @@ import {
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import {
-  buildOrigUnits, diffUnitLists, textUnitStyled, patchHwpx, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, type OrigUnit,
+  buildOrigUnits, diffUnitLists, textUnitStyled, patchHwpx, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, pageTextBlocks, fallbackScope, type OrigUnit,
 } from "./patcher.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { stageCellLines, fixTopLevelLastMark } from "./hwp5-cell-lines.js"
@@ -37,12 +37,12 @@ import { anchorAfter, anchorAfterHost, newBlockText, deleteBodyPara, addBodyPara
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
 import { detectFormat } from "../detect.js"
 import {
-  splitMarkdownUnits, alignUnits, alignUnitsEx, alignImageNames, normForMatch, sanitizeText, parseGfmTable, unescapeGfmCell, unescapeGfm, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable,
+  splitMarkdownUnits, alignUnits, alignUnitsEx, alignImageNames, normForMatch, sanitizeText, parseGfmTable, unescapeGfmCell, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable,
   replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables,
-  stripHeadMarker, stripShownHeadMarker, noScriptTags, editedFromVisual, editedFromWideCols, LAYOUT_MODE_MISMATCH,
+  stripHeadMarker, stripShownHeadMarker, noScriptTags, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP,
   removeNoteMarks, noteMarksOf, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit,
 } from "./markdown-units.js"
-import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, EMPHASIS_NOTE } from "./table-patch.js"
+import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
 import { hwpCharBook, cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { replaceOleStream, renameOleStream } from "./ole-surgeon.js"
 import { takeImageSwaps } from "./image-swap.js"
@@ -74,6 +74,8 @@ const CTRL_TBL = cid("tbl ")
 const CTRL_GSO = cid("gso ")
 const CTRL_FN = cid("fn  ")
 const CTRL_EN = cid("en  ")
+const CTRL_HEAD = cid("head")
+const CTRL_FOOT = cid("foot")
 
 function swap32(id: number): number {
   return (((id & 0xff) << 24) | (((id >>> 8) & 0xff) << 16) | (((id >>> 16) & 0xff) << 8) | ((id >>> 24) & 0xff)) >>> 0
@@ -155,6 +157,8 @@ export interface ScanPara5 {
   guides: Array<{ start: number; end: number; ctrl: number }>
   /** 이 문단에 달린 각주·미주마다 그 본문 문단(컨트롤 순서 = 글 속 각주 순서). 각주 문단은 kind "other" 라 달린 문단을 거쳐서만 고친다 (#240) */
   notes?: ScanPara5[][]
+  /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
+  pageText?: "header" | "footer"
 }
 
 export interface ScanCell5 {
@@ -188,11 +192,14 @@ export interface SectionScan5 {
   repl: Map<number, Buffer | null>
   /** 삽입 스테이징: 레코드 인덱스 → 그 레코드 앞에 삽입할 신규 레코드들 */
   inserts: Map<number, RawRecord[]>
+  /** 머리말·꼬리말 컨트롤마다 그 글(문단을 "\n" 으로 이음, 레코드 순서). 파서가 본문 앞·뒤에 옮겨 낸 블록을 가린다 */
+  headerTexts: string[]
+  footerTexts: string[]
 }
 
 function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean): SectionScan5 {
   const records = readRecordsStrict(stream)
-  if (!records) return { records: [], safe: false, paras: [], tables: [], compressed, repl: new Map(), inserts: new Map() }
+  if (!records) return { records: [], safe: false, paras: [], tables: [], compressed, repl: new Map(), inserts: new Map(), headerTexts: [], footerTexts: [] }
   const safe = serializeRecords(records).equals(stream)
 
   // 부모 인덱스 계산 (level 기반 스택)
@@ -265,6 +272,22 @@ function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean):
     parasByHeader.set(i, para)
   }
 
+  // 머리말·꼬리말 컨트롤 안 문단 (안의 표 칸 문단까지): 파서가 컨트롤 글을 문단 "\n" 으로 이어 본문 앞·뒤 블록으로 낸다
+  const headerTexts: string[] = [], footerTexts: string[] = []
+  for (let i = 0; i < records.length; i++) {
+    const kind = isCtrl(records[i], CTRL_HEAD) ? "header" : isCtrl(records[i], CTRL_FOOT) ? "footer" : undefined
+    if (!kind) continue
+    const lines: string[] = []
+    for (let j = i + 1; j < records.length && records[j].level > records[i].level; j++) {
+      const p = parasByHeader.get(j)
+      if (!p) continue
+      p.pageText = kind
+      if (parent[j] === i) lines.push(p.rawText)
+    }
+    const text = lines.join("\n").trim()
+    if (text) (kind === "header" ? headerTexts : footerTexts).push(text)
+  }
+
   // 각주·미주 본문 문단 — 각주 컨트롤의 LIST_HEADER 아래 문단은 컨트롤 직속(칸 문단과 같은 꼴)이다. 달린 문단의 notes 로 올린다
   for (let i = 0; i < records.length; i++) {
     if (!isCtrl(records[i], CTRL_FN) && !isCtrl(records[i], CTRL_EN)) continue
@@ -332,7 +355,7 @@ function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean):
     if (t) tables.push(t)
   }
 
-  return { records, safe, paras, tables, compressed, repl: new Map(), inserts: new Map() }
+  return { records, safe, paras, tables, compressed, repl: new Map(), inserts: new Map(), headerTexts, footerTexts }
 }
 
 // ─── 메인 API ────────────────────────────────────────
@@ -403,9 +426,11 @@ export async function patchHwp(
     const trimmed = parseHwp5Document(originalBuf, { layoutTables: "keep" })
     // parse() 가 바꾼 그림 확장자(BMP → PNG 등)는 원본 이름으로 — 그림 블록이 "바뀜"으로 건너뛰지 않게
     editedMarkdown = alignImageNames(editedMarkdown, trimmed.markdown)
-    const wide = parseHwp5Document(originalBuf, { layoutTables: "keep", keepTrailingEmptyCols: true })
-    keepTrailingEmptyCols = editedFromWideCols(trimmed.markdown, wide.markdown, editedMarkdown)
-    const kept = keepTrailingEmptyCols ? wide : trimmed
+    // 편집본 표가 모두 끝 빈 열을 자른 추출의 표 모양이면 보존 추출을 따로 파싱하지 않는다 (HWPX patcher 와 같다)
+    const wide = tableShapesKnown(trimmed.markdown, editedMarkdown) ? null
+      : parseHwp5Document(originalBuf, { layoutTables: "keep", keepTrailingEmptyCols: true })
+    keepTrailingEmptyCols = !!wide && editedFromWideCols(trimmed.markdown, wide.markdown, editedMarkdown)
+    const kept = keepTrailingEmptyCols && wide ? wide : trimmed
     origBlocks = kept.blocks
     origParsed = kept
     const visual = parseHwp5Document(originalBuf, { keepTrailingEmptyCols }).markdown
@@ -448,8 +473,12 @@ export async function patchHwp(
   // 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 아래에서 바꾼다
   const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
 
-  const paraMap = resolveParaMappings(origBlocks, scans)
   const tableMap = resolveTableMappings(origBlocks, scans.flatMap(s => s.tables))
+  // IR 표로 짝지은 표의 칸 문단(중첩 표 포함)은 그 표 블록 몫이다. 문단 블록과 짝지으면 같은 글의 표 칸을 고친다 (48차 리뷰)
+  const tableParas = new Set<ScanPara5>()
+  const addTable = (t: ScanTable5): void => { for (const c of t.cells.values()) { c.paras.forEach(p => tableParas.add(p)); c.tables.forEach(addTable) } }
+  for (const t of tableMap.values()) addTable(t)
+  const paraMap = resolveParaMappings(origBlocks, scans, tableParas)
 
   // 5) 변경 적용 (스테이징)
   const ctx: PatchCtx5 = { origBlocks, paraMap, scans, tableMap, skipped, keepLineseg: options?.keepLineseg === true, charBook }
@@ -499,7 +528,12 @@ export async function patchHwp(
       const edited = editedUnits[ei]
       anchor = anchorOf(orig); anchorBlock = orig.blockIdx
       if (orig.raw === edited.raw) continue
-      applied += modifyUnit5(oi, orig, edited, ctx, unitKeys)
+      // 거친 정렬은 가운데를 자리대로 짝짓는다. 종류나 글이 크게 다른 짝은 한 칸 밀린 짝일 수 있어 건너뛴다 (HWPX 와 같다)
+      if (coarse && coarsePairDoubtful(orig, edited)) {
+        skipped.push({ reason: COARSE_PAIR_SKIP, before: summarize(orig.raw), after: summarize(edited.raw) })
+        continue
+      }
+      applied += modifyUnit5(oi, orig, edited, ctx, unitKeys, origUnits)
     } else if (oi !== null) {
       const u = origUnits[oi], p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
       anchor = anchorOf(u); anchorBlock = u.blockIdx
@@ -538,6 +572,9 @@ export async function patchHwp(
   //    (수정된 섹션의 데이터 섹터/FAT 체인/디렉토리 start·size 외에는 원본 바이트 유지)
   let data: Uint8Array
   const warnings: string[] = []
+  // 패치본 재파싱은 한 번만: 미리보기 글과 검증이 같이 쓴다(PrvText 는 파서가 읽지 않는다). 원본 구조 그대로(keep) 파싱이라
+  // 미리보기 글도 한글처럼 표를 행마다 칸 글로 쓴다 (HWPX patcher 와 같다)
+  let reparsed: ReturnType<typeof parseHwp5Document> | undefined
   const dirty = scans.some(s => s.repl.size > 0 || s.inserts.size > 0) || swapped.streams.length > 0
   if (!dirty) {
     data = new Uint8Array(original)
@@ -578,7 +615,8 @@ export async function patchHwp(
       }
       // 미리보기 글(PrvText, UTF-16LE) — 고친 본문으로 다시 쓴다. 고치기 전 글(지운 개인정보 포함)이 남지 않게 (#248)
       if (CFB.find(cfb, "/PrvText")?.content) {
-        const text = previewTextFromBlocks(parseHwp5Document(out).blocks)
+        reparsed = parseHwp5Document(out, { layoutTables: "keep", keepTrailingEmptyCols })
+        const text = previewTextFromBlocks(reparsed.blocks)
         out = replaceOleStream(out, "/PrvText", Buffer.from(text, "utf16le"))
       }
       if (CFB.find(cfb, "/PrvImage")?.content) warnings.push(PREVIEW_IMAGE_NOTE)
@@ -592,7 +630,7 @@ export async function patchHwp(
   let verification: DiffResult | undefined
   if (options?.verify !== false) {
     try {
-      const reparsed = parseHwp5Document(Buffer.from(data), { layoutTables: "keep", keepTrailingEmptyCols })
+      reparsed ??= parseHwp5Document(Buffer.from(data), { layoutTables: "keep", keepTrailingEmptyCols })
       // 본문 문단은 \n(재파싱 방출)과 <br>(편집)로 강제 줄바꿈 표기 규약이 달라 raw 비교가
       // 항상 잔차를 낸다 — 표기를 통일해 완전 적용된 패치를 '잔차'로 오보고하지 않게 한다 (hwp5-2)
       const normBr = (u: MdUnit): MdUnit => ({ ...u, raw: u.raw.replace(/<br\s*\/?\s*>/gi, "\n") })
@@ -621,6 +659,8 @@ interface ParaMapping5 {
   prefixStripped?: boolean
   /** IR 글에 파서가 끼운 각주·미주 번호 표기("1)"). 레코드 글에는 각주 제어 문자만 있다 */
   noteMarks?: string[]
+  /** 파서가 본문 앞·뒤에 옮겨 낸 머리말·꼬리말 블록. 본문 문단과 짝짓지 않는다 */
+  pageText?: "header" | "footer"
 }
 
 
@@ -630,11 +670,11 @@ interface ParaMapping5 {
  * 단, 같은 텍스트가 여러 위치에 있고 본문 문단만으로 구성되지 않으면 모호 — 매핑 포기. 다만 칸 문단 수가 IR 표 칸 등장 수와 같고
  * 본문 문단 수가 IR 문단 등장 수와 같으면 칸은 표 경로 몫이므로 본문 문단끼리 순서대로 짝짓는다("○○소장 귀하"가 본문과 서식 표에)
  */
-function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[]): Map<number, ParaMapping5> {
+function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[], tableParas: Set<ScanPara5>): Map<number, ParaMapping5> {
   const buckets = new Map<string, ScanPara5[]>()
   for (const scan of scans) {
     for (const para of scan.paras) {
-      if (para.kind === "other") continue
+      if (para.kind === "other" || tableParas.has(para)) continue
       const key = normForMatch(para.rawText)
       if (!key) continue
       let list = buckets.get(key)
@@ -657,11 +697,16 @@ function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[]): Map<numb
     return body.length && body.length === (irParas.get(key) ?? 0) && list.length - body.length === (inTables.get(key) ?? 0) ? body : null
   }
 
+  // 머리말·꼬리말 블록(파서가 본문 앞·뒤에 옮겨 냄)은 본문 문단 순번을 쓰지 않는다. 종전엔 머리말 블록이 같은 글의 본문 문단을
+  // 차지해 머리말을 고친 편집이 본문에 들어갔다 (48차 리뷰, HWPX 와 같은 규칙)
+  const pageText = pageTextBlocks(blocks, scans.flatMap(s => s.headerTexts), scans.flatMap(s => s.footerTexts))
   const counters = new Map<string, number>()
   const result = new Map<number, ParaMapping5>()
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
     if ((b.type !== "paragraph" && b.type !== "heading") || !b.text) continue
+    const page = pageText.get(i)
+    if (page) { result.set(i, { pageText: page }); continue }
     // 첨자 태그는 파서 표기(원문 PARA_TEXT 엔 없다)라 떼고 맞댄다 (HWPX resolveParagraphMappings 와 같다)
     const text = noScriptTags(b.text)
     let key = normForMatch(text)
@@ -804,7 +849,7 @@ function handleModified(orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5): number 
  * 변경 유닛 — 좌표 경로(handleModified)가 한 건도 못 고쳤으면 그 경로의 스테이징·건너뜀을 되돌리고 원문 글을 문단에서 찾아
  * 바뀐 자리만 고친다(text-fallback). 문단·글자 모양은 원문 그대로다. 빈 칸 채우기는 좌표 경로만 한다
  */
-function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5, unitKeys: string[]): number {
+function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5, unitKeys: string[], units: OrigUnit[]): number {
   const snapshot = () => ctx.scans.map(s => ({ repl: new Map(s.repl), inserts: new Map([...s.inserts].map(([k, v]): [number, RawRecord[]] => [k, [...v]])) }))
   const restore = (snap: ReturnType<typeof snapshot>) => ctx.scans.forEach((s, i) => { s.repl = snap[i].repl; s.inserts = snap[i].inserts })
   const before = snapshot()
@@ -816,10 +861,25 @@ function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
   const after = snapshot()
   restore(before)
 
-  const edit = (origLines: string, newLines: string, occ: number, total: number, scope?: ScanPara5[]): boolean => {
+  // 글로 찾을 범위: 앞뒤로 원문 자리(문단 머리·표 레코드)를 아는 블록 사이 (HWPX patcher 와 같다). 문서 전체에서 찾으면
+  // 같은 글이 든 다른 표 칸·머리말을 고쳤다 (48차 리뷰)
+  const range = fallbackScope(oi, units, unitKeys, ctx.scans.flatMap(s => s.paras), p => p.headerIdx, u => {
+    const t = ctx.origBlocks[u.blockIdx]?.type === "table" ? ctx.tableMap.get(u.blockIdx) : undefined
+    if (t) {
+      // 앞 경계로 쓸 때는 표 레코드 묶음의 끝 뒤부터 (그 표의 칸 문단은 표 블록 몫)
+      const recs = ctx.scans[t.sectionIndex].records
+      let end = t.tableIdx
+      while (end + 1 < recs.length && recs[end + 1].level >= recs[t.tableIdx].level) end++
+      return [t.sectionIndex, t.tableIdx, end]
+    }
+    const p = ctx.paraMap.get(u.blockIdx)?.para
+    return p && [p.sectionIndex, p.headerIdx]
+  }, u => ctx.paraMap.get(u.blockIdx)?.pageText)
+
+  const edit = (origLines: string, newLines: string, occ: number, total: number, scope: ScanPara5[]): boolean => {
     const { origPlain, newPlain, opt } = prepareFallback(origLines, newLines)
     if (!origPlain.trim() || origPlain === newPlain) return false
-    const groups = scope ? [scope] : ctx.scans.map(s => s.paras)
+    const groups = ctx.scans.map((_, s) => scope.filter(p => p.sectionIndex === s))
     const runs = groups.flatMap(ps => findRuns(ps.map(p => p.rawText), origPlain, opt).map(([i, j]) => ps.slice(i, j + 1)))
     const run = runs.length === 1 ? runs[0] : runs.length === total && origPlain.replace(/\s+/g, "").length >= 4 ? runs[occ] : undefined
     const plan = run && planRunEdits(run.map(p => p.rawText), origPlain, newPlain, opt)
@@ -843,15 +903,12 @@ function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
   const failed: Array<{ before: string; after: string }> = []
   const block = ctx.origBlocks[orig.blockIdx]
   if (orig.kind === "text") {
-    const k = unitKeys[oi] ?? ""
-    let occ = 0, total = 0
-    unitKeys.forEach((x, i) => { if (x === k) { total++; if (i < oi) occ++ } })
-    if (edit(fallbackPlain(orig.raw, block), fallbackPlain(edited.raw, block), occ, Math.max(total, 1))) applied = 1
+    if (edit(fallbackPlain(orig.raw, block), fallbackPlain(edited.raw, block), range.occ, Math.max(range.total, 1), range.scope)) applied = 1
   } else {
     const o = tableUnitCells(orig), e = tableUnitCells(edited)
     if (o && e && o.length === e.length && o.every((r, i) => r.length === e[i].length)) {
       const table = ctx.tableMap.get(orig.blockIdx)
-      const scope = table ? [...table.cells.values()].flatMap(c => c.paras).sort((a, b) => a.headerIdx - b.headerIdx) : undefined
+      const scope = table ? [...table.cells.values()].flatMap(c => c.paras).sort((a, b) => a.headerIdx - b.headerIdx) : range.scope
       const keys = o.flat().map(c => c.replace(/\s+/g, ""))
       o.flat().forEach((oc, f) => {
         const ec = e.flat()[f]
@@ -1200,13 +1257,9 @@ function patchTextChunk5(
     }).filter(Boolean)
     if (replicaLines.join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
     if (extractCellTokens(orig.raw) !== extractCellTokens(edited.raw)) return skip("셀 내 이미지 변경은 미지원")
-    const newLines = edited.lines.map(l => {
-      // builder는 /^\d+\.\s/ 라인에만 '**' 볼드를 부여 — 그 경우만 벗기고 리터럴 '**...**'는 보존
-      const m = l.match(/^\*\*([\s\S]*)\*\*$/)
-      const unwrap = m && /^\d+\.\s/.test(unescapeGfm(m[1]))
-      return stripCellTokens(unescapeGfm(unwrap ? m![1] : l)).trim()
-    }).filter(Boolean)
-    return applyCellEdit5(table, scanTable, 0, 0, newLines, ctx, orig.raw, edited.raw, orig.lines.length)
+    // 번호 줄의 장식 굵게(builder 표시)는 떼고 나머지 강조 표지만 서식으로 (HWPX patchTextChunkTable 과 같다)
+    const chunk = oneCellChunk(orig.lines, edited.lines)
+    return applyCellEdit5(table, scanTable, 0, 0, chunk.newLines, ctx, chunk.before, chunk.after, orig.lines.length)
   }
 
   if (table.cols === 1) {

@@ -30,7 +30,8 @@ import {
   type ParaMapping,
 } from "./patcher.js"
 import { applyCellEdit, stripCellTokens, extractCellTokens } from "./table-patch.js"
-import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker } from "./markdown-units.js"
+import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker } from "./markdown-units.js"
+import { minimalTextSplices } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 
 // ─── 공개 타입 ───────────────────────────────────────
@@ -420,11 +421,14 @@ export class HwpxSession {
 
     // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙)
     let newPlain = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" ")
+    // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 글
+    let origPlain = block.text ?? ""
 
     // 각주·미주 참조 부호 — 개체가 그리는 글이라 hp:t 에 쓰지 않는다 (patcher 와 동일 규칙)
     if (mapping.noteMarks?.length) {
       const r = removeNoteMarks(newPlain, mapping.noteMarks)
       newPlain = r.text
+      origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
       if (r.missing.length) skipped.push({ reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
     }
 
@@ -432,6 +436,7 @@ export class HwpxSession {
     if (mapping.prefixStripped) {
       const head = stripHeadMarker(block.text!, newPlain)
       newPlain = head.text
+      origPlain = stripShownHeadMarker(block.text!, origPlain)
       if (head.note) skipped.push({ reason: head.note, after: summarize(newPlain), partial: true })
     }
 
@@ -447,7 +452,11 @@ export class HwpxSession {
       return skip("공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
     }
 
-    const splices = buildParagraphSplices(mapping.para, newPlain, st.scans[mapping.para.sectionIndex]?.xml)
+    // 바뀐 자리만 고친다(patchHwpx 와 같은 minimalTextSplices): 굵은 run·hp:t 안 탭 요소를 그대로 둔다. 종전엔 문단 글을 첫 run
+    // 하나에 몰아 써 굵은 글과 보통 글이 합쳐지고 탭이 공백이 됐다(48차 리뷰). 맞대지 못하면 문단 통째 쓰기
+    const xml = st.scans[mapping.para.sectionIndex]?.xml
+    const splices = (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain) : null)
+      ?? buildParagraphSplices(mapping.para, newPlain, xml)
     if (splices === null) return skip("문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
     return 1

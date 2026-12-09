@@ -337,6 +337,33 @@ export function stripCellTokens(text: string): string {
 
 // ── 1x1 / 1열 표 (텍스트 청크 렌더) ──
 
+/**
+ * 1×1 표 번호 줄의 장식 굵게를 뗀다. builder 는 칸 글에서 "7. " 꼴로 시작하는 줄을 **…** 로 감싸 내는데 원문 글자 모양과 무관한
+ * 표시라, 줄 머리의 그 짝(안이 번호 줄 꼴)은 뒤에 글을 붙였어도 강조가 아니다. 종전엔 짝 뒤에 글을 붙인 줄의 ** 가 글자로 들어가고
+ * ("**7. 제출서류** (붙임 참조)"), 안 낱말만 고쳐도 새 낱말이 굵은 글자 모양으로 들어갔다 (48차 리뷰, HWPX·HWP 공용)
+ */
+function undecorateNumberLine(line: string): string {
+  if (!line.startsWith("**")) return line
+  for (let j = line.indexOf("**", 2); j >= 0; j = line.indexOf("**", j + 1)) {
+    let bs = 0
+    for (let q = j - 1; q >= 0 && line[q] === "\\"; q--) bs++
+    if (bs % 2) continue // 이스케이프된 별표
+    const inner = line.slice(2, j)
+    return /^\d+\.\s/.test(unescapeGfm(inner)) ? inner + line.slice(j + 2) : line
+  }
+  return line
+}
+
+/** 1×1 평문 표 유닛의 원본·편집 줄 → 장식을 뗀 칸 마크다운(줄은 "\n")과 강조 표지를 걷은 새 줄 (applyCellEdit 입력) */
+export function oneCellChunk(origLines: string[], editedLines: string[]): { before: string; after: string; newLines: string[] } {
+  const after = editedLines.map(undecorateNumberLine)
+  return {
+    before: origLines.map(undecorateNumberLine).join("\n"),
+    after: after.join("\n"),
+    newLines: after.map(l => styledInline(stripCellTokens(l)).plain.trim()).filter(Boolean),
+  }
+}
+
 export function patchTextChunkTable(
   table: IRTable, scanTable: ScanTable, orig: MdUnit, edited: MdUnit, ctx: TablePatchCtx,
   skip: (reason: string) => number,
@@ -352,14 +379,8 @@ export function patchTextChunkTable(
     }).filter(Boolean)
     if (replicaLines.join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
     if (extractCellTokens(orig.raw) !== extractCellTokens(edited.raw)) return skip("셀 내 이미지 변경은 미지원")
-    const newLines = edited.lines.map(l => {
-      // builder는 /^\d+\.\s/ 라인에만 '**' 볼드를 부여 — 그 경우만 벗기고
-      // 리터럴 '**...**' 텍스트는 보존
-      const m = l.match(/^\*\*([\s\S]*)\*\*$/)
-      const unwrap = m && /^\d+\.\s/.test(unescapeGfm(m[1]))
-      return stripCellTokens(unescapeGfm(unwrap ? m![1] : l)).trim()
-    }).filter(Boolean)
-    return applyCellEdit(table, scanTable, 0, 0, newLines, ctx, orig.raw, edited.raw, orig.lines.length)
+    const chunk = oneCellChunk(orig.lines, edited.lines)
+    return applyCellEdit(table, scanTable, 0, 0, chunk.newLines, ctx, chunk.before, chunk.after, orig.lines.length)
   }
 
   if (table.cols === 1) {

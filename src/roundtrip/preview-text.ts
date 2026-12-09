@@ -58,16 +58,18 @@ const PREVIEW_TEXT = "Preview/PrvText.txt"
 
 /**
  * HWPX 패치본(data = original + replacements)의 미리보기 글을 고친 본문으로 다시 쓴 판. 미리보기 글이 없으면 data 그대로.
- * 미리보기 그림이 있으면 warnings 에 알린다 — patch·fill 공용
+ * 미리보기 그림이 있으면 warnings 에 알린다. patch·fill 공용. blocksOf 를 주면 data 의 IR 블록을 그것으로 얻는다(호출자가 같은
+ * 재파싱을 검증에도 쓴다. 미리보기 글 엔트리는 파서가 읽지 않아 결과가 같다)
  */
 export async function refreshHwpxPreview(
   zip: JSZip, original: Uint8Array, replacements: Map<string, Uint8Array>, data: Uint8Array, warnings: string[],
-  renames?: Map<string, string>,
+  renames?: Map<string, string>, blocksOf?: (data: Uint8Array) => Promise<IRBlock[]>,
 ): Promise<Uint8Array> {
   if (zip.file(/^Preview\/PrvImage\./i).length) warnings.push(PREVIEW_IMAGE_NOTE)
   const prv = zip.file(PREVIEW_TEXT)
   if (!prv) return data
-  const reparsed = await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
-  replacements.set(PREVIEW_TEXT, encodePreviewLike(await readZipEntry(prv, "uint8array"), previewTextFromBlocks(reparsed.blocks)))
+  const blocks = blocksOf ? await blocksOf(data)
+    : (await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)).blocks
+  replacements.set(PREVIEW_TEXT, encodePreviewLike(await readZipEntry(prv, "uint8array"), previewTextFromBlocks(blocks)))
   return patchZipEntries(original, replacements, undefined, renames)
 }

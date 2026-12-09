@@ -23,14 +23,14 @@ export interface FallbackCtx {
 
 function tableParagraphs(table: ScanTable, out: ScanParagraph[]): void {
   for (const row of table.rows) for (const cell of row) {
-    out.push(...cell.paragraphs)
+    out.push(...cell.paragraphs.filter(p => !p.deleted))
     for (const t of cell.tables) tableParagraphs(t, out)
   }
 }
 
-/** 섹션의 모든 문단 (본문·표 칸·글상자·캡션 등, 문서 순서) */
+/** 섹션의 모든 문단 (본문·표 칸·글상자·캡션 등, 문서 순서). 변경 추적으로 지운 문단은 뺀다(파서가 내지 않는 글) */
 export function sectionParagraphs(scan: SectionScan): ScanParagraph[] {
-  const out: ScanParagraph[] = [...scan.bodyParagraphs, ...scan.excludedParagraphs]
+  const out: ScanParagraph[] = [...scan.bodyParagraphs, ...scan.excludedParagraphs].filter(p => !p.deleted)
   for (const t of scan.tables) tableParagraphs(t, out)
   for (const t of scan.orphanTables) tableParagraphs(t, out)
   return [...new Set(out)].sort((a, b) => a.start - b.start)
@@ -186,13 +186,14 @@ function editRun(ctx: FallbackCtx, paras: ScanParagraph[], origPlain: string, ne
 
 /**
  * 글 편집 하나를 원문에서 글로 찾아 고친다. occ = 같은 글의 IR 등장 순번(0부터), total = IR 등장 수.
- * scope 를 주면 그 문단들(한 섹션)에서만 찾는다. 고쳤으면 true
+ * scope 를 주면 그 문단들(문서 순서, 섹션마다 따로 잇는다)에서만 찾는다. 순번도 그 범위 안의 것. 고쳤으면 true
  */
 export function fallbackTextEdit(ctx: FallbackCtx, origLines: string, newLines: string, occ = 0, total = 1, scope?: ScanParagraph[]): boolean {
   const { origPlain, newPlain, opt } = prepareFallback(origLines, newLines)
   if (!key(origPlain) || origPlain === newPlain) return false
   const runsIn = (paras: ScanParagraph[]) => findRuns(paras.map(p => p.text), origPlain, opt).map(([i, j]) => paras.slice(i, j + 1))
-  const runs = scope ? runsIn(scope) : ctx.scans.flatMap(s => runsIn(sectionParagraphs(s)))
+  const runs = scope ? ctx.scans.flatMap((_, s) => runsIn(scope.filter(p => p.sectionIndex === s)))
+    : ctx.scans.flatMap(s => runsIn(sectionParagraphs(s)))
   // 같은 글이 여러 곳이면 등장 순번으로 — 짧은 글("1" "계")은 순번이 어긋나기 쉬워 하나뿐일 때만
   const run = runs.length === 1 ? runs[0] : runs.length === total && key(origPlain).length >= 4 ? runs[occ] : undefined
   return !!run && editRun(ctx, run, origPlain, newPlain, opt)
@@ -215,14 +216,14 @@ function fillEmptyCell(ctx: FallbackCtx, cell: ScanCell, text: string): boolean 
 
 /**
  * 표 칸 편집들 — grid 는 IR 표 유닛의 행별 칸 글(원본·편집, 모양 같음). 행을 칸 글로 맞대 칸을 짚고, 못 맞대면 칸 글로 찾는다.
- * 고친 칸 수와 못 고친 칸 목록을 돌려준다
+ * 표를 모르면 around(앞뒤 원문 블록 사이 문단)에서만 칸 글을 찾는다. 고친 칸 수와 못 고친 칸 목록을 돌려준다
  */
 export function fallbackTableEdits(
-  ctx: FallbackCtx, table: ScanTable | undefined, origRows: string[][], newRows: string[][],
+  ctx: FallbackCtx, table: ScanTable | undefined, origRows: string[][], newRows: string[][], around?: ScanParagraph[],
 ): { applied: number; failed: Array<{ before: string; after: string }> } {
   let applied = 0
   const failed: Array<{ before: string; after: string }> = []
-  const scope = table ? scanTableParagraphs(table) : undefined
+  const scope = table ? scanTableParagraphs(table) : around
   // 칸 글 등장 순번 (표 안에서)
   const allOrig = origRows.flat().map(key)
   const seen = new Map<string, number>()

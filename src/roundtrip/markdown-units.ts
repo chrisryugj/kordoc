@@ -177,6 +177,17 @@ export function alignUnitsEx(a: string[], b: string[]): { pairs: AlignedPair[]; 
   return { pairs: pairGaps(a, b, matches), coarse: false }
 }
 
+/**
+ * 거친 정렬(coarse)이 자리대로 짝지은 수정 쌍을 믿기 어려운가. 유닛 종류(글·표·그림)나 제목 수준이 다르거나 글이 많이 다르면 한 칸
+ * 밀린 짝일 수 있다. 종전엔 그대로 덮어써 본문 문단에 "## 제목" 이 글자째, 제목 문단에 본문 글이 들어갔다(2,200 유닛 문서, 48차 리뷰)
+ */
+export function coarsePairDoubtful(orig: MdUnit, edited: MdUnit): boolean {
+  const level = (u: MdUnit): number => (u.kind === "text" ? /^(#{1,6})\s/.exec(u.raw)?.[1].length ?? 0 : -1)
+  return orig.kind !== edited.kind || level(orig) !== level(edited) || normalizedSimilarity(orig.raw, edited.raw) < 0.4
+}
+
+export const COARSE_PAIR_SKIP = "편집이 많은 대형 문서라 바뀐 자리를 정확히 맞추지 못함, 종류나 글이 크게 다른 짝은 미적용"
+
 /** 정확 일치 짝 사이 갭 구간 페어링 — 양쪽 갭 크기가 같으면 위치 기반(전면 재작성 인정), 다르면 유사도 기반으로 수정/추가/삭제 구분 */
 function pairGaps(a: string[], b: string[], matches: [number, number][]): AlignedPair[] {
   const m = a.length, n = b.length
@@ -663,20 +674,31 @@ export const LAYOUT_MODE_MISMATCH = "편집 마크다운이 기본(보이는 대
  * 편집본이 보이는 대로(visual) 출력에서 나왔나 — 틀 표를 푼 visual 출력과 원본 구조 그대로인 keep 출력이 다를 때만 본다.
  * 편집되지 않은 단위(문단·표)는 뽑은 쪽 출력과 글자까지 같으니, 편집본 단위가 어느 쪽에 더 많이 그대로 있는지로 가른다
  */
+/** 표 유닛의 칸 글을 비운 뼈대(행·칸 수·병합). 표가 아니면 null */
+function tableSkeleton(raw: string): string | null {
+  if (raw.startsWith("<table")) return raw.replace(/<(t[dh])((?:"[^"]*"|[^>"])*)>[\s\S]*?<\/\1>/g, "<$1$2></$1>")
+  if (raw.startsWith("|")) return raw.split("\n").map(l => l.split(/(?<!\\)\|/).map(() => "").join("|")).join("\n")
+  return null
+}
+
+/**
+ * 편집본 표가 모두 끝 빈 열을 자른 추출(trimmed)의 표 뼈대와 같은가. 그렇다면 editedFromWideCols 는 늘 false 라 끝 빈 열 보존
+ * 추출을 따로 파싱하지 않아도 된다(큰 표 문서에서 패치가 같은 문서를 한 번 더 파싱하던 것)
+ */
+export function tableShapesKnown(trimmedMarkdown: string, editedMarkdown: string): boolean {
+  const known = new Set(splitMarkdownUnits(trimmedMarkdown).map(u => tableSkeleton(u.raw)))
+  return splitMarkdownUnits(editedMarkdown).every(u => { const s = tableSkeleton(u.raw); return s === null || known.has(s) })
+}
+
 /** 편집본이 끝 빈 열 보존(keepTrailingEmptyCols) 추출에서 나왔나 — 채운 표는 어느 추출 원문과도 같지 않으니 칸 글을 비운
  *  표 뼈대(행·칸 수·병합)로 견준다 (#144) */
 export function editedFromWideCols(trimmedMarkdown: string, wideMarkdown: string, editedMarkdown: string): boolean {
   if (trimmedMarkdown === wideMarkdown) return false
-  const skeleton = (raw: string): string | null => {
-    if (raw.startsWith("<table")) return raw.replace(/<(t[dh])((?:"[^"]*"|[^>"])*)>[\s\S]*?<\/\1>/g, "<$1$2></$1>")
-    if (raw.startsWith("|")) return raw.split("\n").map(l => l.split(/(?<!\\)\|/).map(() => "").join("|")).join("\n")
-    return null
-  }
-  const shapes = (md: string) => new Set(splitMarkdownUnits(md).map(u => skeleton(u.raw)).filter((s): s is string => s !== null))
+  const shapes = (md: string) => new Set(splitMarkdownUnits(md).map(u => tableSkeleton(u.raw)).filter((s): s is string => s !== null))
   const trimmed = shapes(trimmedMarkdown), wide = shapes(wideMarkdown)
   let t = 0, w = 0
   for (const u of splitMarkdownUnits(editedMarkdown)) {
-    const s = skeleton(u.raw)
+    const s = tableSkeleton(u.raw)
     if (s === null) continue
     if (trimmed.has(s)) t++
     if (wide.has(s)) w++
