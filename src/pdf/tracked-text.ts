@@ -95,11 +95,21 @@ export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<num
   const cursor = new Map<string, number>()
   const failed = new Set<string>()
   const marks: PdfTextItem[] = []
+  const glyphSpaced = items.some(it => (it as PdfTextItem & { glyphSpace?: boolean }).glyphSpace)
   for (const it of items) {
     const f = it.fontName ?? ""
     const glyphs = streams.get(f)
     if (!glyphs || failed.has(f) || typeof it.str !== "string" || !it.str) continue
     let gi = cursor.get(f) ?? 0
+    if (glyphSpaced && !it.str.trim()) {
+      // 제어 글자로 적힌 빈칸 글리프를 되살린 쪽(restoreControlSpaces): 낱말 사이는 모두 그 조각(진짜, 흐름의 공백 글리프를 지나간다),
+      // 표시 없는 공백 조각은 글자 틈이다: 흐름 순서로 맞추면 다른 자리 글자 틈이 빈칸 글리프를 가져갔다
+      if ((it as PdfTextItem & { glyphSpace?: boolean }).glyphSpace) {
+        while (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) gi++
+        cursor.set(f, gi)
+      } else marks.push(it)
+      continue
+    }
     if (!it.str.trim()) {
       if (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) {
         while (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) gi++

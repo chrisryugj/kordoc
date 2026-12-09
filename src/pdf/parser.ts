@@ -27,7 +27,7 @@ import { loadWebpEncoder, WEBP_UNAVAILABLE } from "../image/webp.js"
 import { loadQrReader, QR_UNAVAILABLE } from "../qr.js"
 import { computePageQuality, summarizeDocumentQuality, type PageQuality } from "./quality.js"
 import { scanVectorGlyphs, ocrVectorOps } from "./vector-glyphs.js"
-import { type NormItem, normalizeItems, filterHiddenText } from "./text-line.js"
+import { type NormItem, type PdfTextItem, normalizeItems, filterHiddenText } from "./text-line.js"
 import { extractPageBlocksWithLines, type PageCarry } from "./page-blocks.js"
 import { WrapLexicon, joinPageBreakWraps, splitPageBreakWraps } from "./line-wrap.js"
 import { mergeCrossPageTables } from "./table-parts.js"
@@ -41,7 +41,7 @@ import { restoreVectorBullets } from "./vector-bullets.js"
 import { detectRightArrowRegions } from "./flow-boxes.js"
 import { remapSymbolFontItems } from "./symbol-fonts.js"
 import { wrapEquationRuns } from "./equation-runs.js"
-import { remapControlGlyphs, restoreNamedGlyphs, restoreUnmappedCidSpaces, type CidFontInfo } from "./glyph-names.js"
+import { remapControlGlyphs, restoreControlSpaces, restoreNamedGlyphs, restoreUnmappedCidSpaces, type CidFontInfo } from "./glyph-names.js"
 import { occludedTextItems } from "./occluded-text.js"
 import { joinVerticalColumns } from "./vertical-text.js"
 import { restoreTrackedSpacing, markSyntheticSpaces, joinTrackedHangul, markTrailingSpaceGlyphs, softHyphenHeads } from "./tracked-text.js"
@@ -243,10 +243,31 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         restoreUnmappedGlyphs(rawItems, rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined)
         // ToUnicode 에 빠진 CID 대체 공백 글리프("堺" 로 찍히던 것)를 공백으로
         restoreUnmappedCidSpaces(rawItems, rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as CidFontInfo | null | undefined)
+        // 크롬 Type3 인쇄가 ToUnicode 에 U+0001 로 적은 빈칸 글리프를 공백으로
+        const controlSpaces = restoreControlSpaces(rawItems, rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as (CidFontInfo & { isType3Font?: boolean }) | null | undefined)
         // 자간 벌린 글("E M A I L") — 글리프 흐름의 진짜 공백으로 낱말 경계를 되살린다
         restoreTrackedSpacing(rawItems, rawOps.fnArray, rawOps.argsArray)
         // pdfjs 가 글자 틈으로 만든 공백 아이템 표시 — 균등배분 판정이 진짜 공백 글리프에서만 끊도록
         markSyntheticSpaces(rawItems, rawOps.fnArray, rawOps.argsArray)
+        // 그런 쪽은 낱말 사이를 늘 빈칸 글리프로 찍고, 글자마다 따로 찍으며 SVG 글 너비 맞춤(lengthAdjust)이 벌린 글자 틈에 pdfjs 가 합성 공백을 넣는다.
+        // 같은 줄 두 글자 사이 1em 아래 틈의 합성 공백은 글자 틈이라 빼고, 앞 글자 폭을 다음 글자까지 늘려 붙인다: 틈(0.17em 안팎, 너비 맞춤이 늘린
+        // 짧은 글은 0.4em)이 공백 문턱 근처라 좌표 반올림에 따라 공백이 생겼다("5 명"·"공간정 보"·"항 목"). 다음이 빈칸 글리프면 그대로(낱말 사이),
+        // 칸·단 사이처럼 넓은 틈은 공백 조각만 빼고 틈은 둔다
+        if (controlSpaces) {
+          const kept: PdfTextItem[] = []
+          for (let k = 0; k < rawItems.length; k++) {
+            const it = rawItems[k] as PdfTextItem & { synthetic?: boolean }
+            if (!(it.synthetic && typeof it.str === "string" && !it.str.trim())) { kept.push(it); continue }
+            const size = Math.hypot(it.transform[2], it.transform[3])
+            const prev = kept[kept.length - 1], next = rawItems[k + 1] as PdfTextItem | undefined
+            const glyphs = !!prev?.str?.trim() && !!next?.str?.trim() && Math.abs(next!.transform[5] - prev!.transform[5]) <= 1
+            const gap = glyphs ? next!.transform[4] - (prev!.transform[4] + prev!.width) : Infinity
+            if (gap > 0 && gap < size) prev!.width += gap
+            else if (it.width >= size * 0.35) kept.push(it)
+          }
+          rawItems.length = 0
+          rawItems.push(...kept)
+        }
         // 자간 넓힌 한글 줄의 pdfjs 가짜 공백("한 국 정부 가") — 친 공백을 늘 공백 글리프로 찍는 한컴 PDF 만
         if (hancomPdf) joinTrackedHangul(rawItems, rawOps.fnArray, rawOps.argsArray)
         restoreSoftHyphens()

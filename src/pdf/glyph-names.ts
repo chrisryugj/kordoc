@@ -186,6 +186,69 @@ export function restoreNamedGlyphs(
   return changed
 }
 
+const C0 = /^[\u0001-\u0008\u000B\u000C\u000E-\u001F]$/
+
+/**
+ * Type3 글꼴에서 ToUnicode 가 C0 제어 글자로 매긴 글리프를 공백으로 되돌린다 (normalizeItems 전, 제자리). 바뀐 아이템 수.
+ *
+ * 크롬은 SVG 글을 Type3 글꼴로 인쇄하면서 빈칸 글리프를 ToUnicode 에 U+0001 로 적는다(맥 인쇄). 제어 문자는 뒤에서 지워지고, 그 자리가
+ * 앞뒤 글자 틈 둘로 쪼개져 낱말 사이가 사라졌다("공간정보 시각화 기초" → "공간정보시각화기초"). ToUnicode 에 그 제어 글자가 적힌 코드만
+ * 바꾼다. ToUnicode 없이 코드값이 제어 문자로 나온 글자는 /Differences 이름 복원(remapControlGlyphs)·OCR 판정 몫이다
+ */
+export function restoreControlSpaces(
+  items: PdfTextItem[], fnArray: ArrayLike<number>, argsArray: ArrayLike<unknown>,
+  fontOf: (loadedName: string) => (CidFontInfo & { isType3Font?: boolean }) | null | undefined,
+): number {
+  const spaceChars = new Map<string, Set<string>>()
+  const saved: string[] = []
+  let font = ""
+  for (let i = 0; i < fnArray.length; i++) {
+    const fn = fnArray[i]
+    const args = (argsArray as unknown[][])[i]
+    if (fn === OPS.setFont) font = String(args[0])
+    else if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) saved.push(font)
+    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) font = saved.pop() ?? font
+    else if (fn === OPS.showText) {
+      for (const raw of args[0] as unknown[]) {
+        if (!raw || typeof raw !== "object") continue
+        const g = raw as OpGlyph
+        if (typeof g.unicode !== "string" || !C0.test(g.unicode) || g.originalCharCode === undefined) continue
+        const f = fontOf(font)
+        if (!f?.isType3Font || f.toUnicode?._map?.[g.originalCharCode] !== g.unicode) continue
+        let chars = spaceChars.get(font)
+        if (!chars) spaceChars.set(font, chars = new Set())
+        chars.add(g.unicode)
+        g.unicode = " " // 뒤의 글리프 흐름 대조(restoreTrackedSpacing·markSyntheticSpaces)가 같은 글을 보게
+      }
+    }
+  }
+  if (!spaceChars.size) return 0
+  const all = new Set([...spaceChars.values()].flatMap((s) => [...s]))
+  let changed = 0
+  const out: PdfTextItem[] = []
+  for (const it of items) {
+    if (typeof it.str !== "string" || !it.fontName || !fontOf(it.fontName)?.isType3Font) { out.push(it); continue }
+    // 이런 쪽은 낱말 사이를 늘 빈칸 글리프로 찍는다: 조각 안 공백은 pdfjs 가 글자 틈(SVG 글 너비 맞춤이 벌린 자간)에 넣은 것이라 걷는다
+    // ("수요조사서" 가 "수 요 조 사 서"). 빈칸 글리프를 공백으로 바꾸기 전에 걷어 진짜 빈칸은 남긴다
+    const stripped = it.str.trim() ? it.str.replace(/(?<=\S) +(?=\S)/g, "") : it.str
+    const str = [...stripped].map((ch) => (all.has(ch) ? " " : ch)).join("")
+    if (str === it.str) { out.push(it); continue }
+    changed++
+    const body = str.trim()
+    // 공백뿐인 조각과 조각 앞뒤의 빈칸 글리프는 글리프가 찍은 진짜 공백 조각으로 둔다: 크롬은 글자마다 글꼴을 바꿔 찍어 글꼴 흐름 순서로 짝을 맞추면
+    // 다른 자리 글자 틈이 이 공백 글리프를 가져갔고(markSyntheticSpaces 가 이 표시를 본다), 숫자와 같은 글꼴이면 "␣5" 로 묶여 앞 공백이 다듬기로 지워졌다
+    const space = (x: number): PdfTextItem => ({ ...it, str: " ", transform: [...it.transform.slice(0, 4), x, it.transform[5]], width: 0, glyphSpace: true } as PdfTextItem)
+    if (!body) { out.push(Object.assign(it, { str: " ", glyphSpace: true })); continue }
+    if (str !== str.trimStart()) out.push(space(it.transform[4]))
+    it.str = body
+    out.push(it)
+    if (str !== str.trimEnd()) out.push(space(it.transform[4] + it.width))
+  }
+  items.length = 0
+  items.push(...out)
+  return changed
+}
+
 /** CID 글꼴 — commonObjs 의 글꼴 객체(fontExtraProperties)에서 쓰는 필드만 */
 export interface CidFontInfo { composite?: boolean; toUnicode?: { _map?: ArrayLike<string | undefined> } | null }
 
