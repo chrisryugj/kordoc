@@ -591,11 +591,16 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       if (n > 0 && d.length >= 6 + 2 * n) ctrl.inlineText = composeText(d.toString("utf16le", 6, 6 + 2 * n), (d[6 + 2 * n] ?? 0) !== 0)
       return
     }
-    // 덧말: ctrl id 뒤 본말(WORD 글자 수 + WCHAR)·덧말 글. 본말은 이 컨트롤 데이터에만 있어(문단 글에는 컨트롤 자리뿐) 건너뛰면
-    // 낱말이 빠졌다("앞 뒤"). 본말만 낸다: 덧말은 본말 위·아래 작은 풀이 글이다. 리터럴 $·< 는 문단 글과 같은 표지로
+    // 덧말: ctrl id 뒤 본말(WORD 글자 수 + WCHAR)·덧말(같은 꼴) 글. 본말은 이 컨트롤 데이터에만 있어(문단 글에는 컨트롤 자리뿐) 건너뛰면
+    // 낱말이 빠졌다("앞 뒤"). HWPX 와 같게 본말 뒤에 빈칸을 두고 덧말을 낸다. 리터럴 $·< 는 문단 글과 같은 표지로
     case CTRL_TDUT: {
       const d = ctrl.data, n = d.length >= 6 ? d.readUInt16LE(4) : 0
-      if (n > 0 && d.length >= 6 + 2 * n) ctrl.inlineText = d.toString("utf16le", 6, 6 + 2 * n).replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
+      if (n > 0 && d.length >= 6 + 2 * n) {
+        const at = 6 + 2 * n, m = d.length >= at + 2 ? d.readUInt16LE(at) : 0
+        const sub = m > 0 && d.length >= at + 2 + 2 * m ? d.toString("utf16le", at + 2, at + 2 + 2 * m).trim() : ""
+        const main = d.toString("utf16le", 6, 6 + 2 * n)
+        ctrl.inlineText = (sub ? `${main} ${sub}` : main).replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
+      }
       return
     }
     // 숨은 설명/단 정의/쪽번호 위치/감추기/찾아보기/책갈피: 본문 텍스트 없음 또는 의도적 스킵

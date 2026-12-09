@@ -87,15 +87,15 @@ describe("HWP5 문단 단위 제곱 시간", () => {
 
 describe("HWP5 덧말", () => {
   const str = (s: string) => { const b = Buffer.alloc(2 + s.length * 2); b.writeUInt16LE(s.length); b.write(s, 2, "utf16le"); return b }
-  it("덧말 컨트롤의 본말을 그 자리에 낸다: 덧말(풀이 글)은 내지 않는다", () => {
+  it("덧말 컨트롤의 본말을 그 자리에 내고 빈칸 뒤 덧말을 낸다 (HWPX 와 같게)", () => {
     const tdut = rec(0x47, 1, Buffer.concat([ctrlIdBytes("tdut"), str("본말글"), str("덧말글"), Buffer.alloc(20)]))
     const md = parseHwp5Document(packHwp5([para(["앞 ", { ctrl: "tdut", ch: 0x17 }, " 뒤"], tdut)], { compressed: true })).markdown
-    assert.equal(md.trim(), "앞 본말글 뒤")
+    assert.equal(md.trim(), "앞 본말글 덧말글 뒤")
   })
   it("본말의 $ 는 수식이 아니라 글자", () => {
     const tdut = rec(0x47, 1, Buffer.concat([ctrlIdBytes("tdut"), str("$5"), str("달러"), Buffer.alloc(20)]))
     const md = parseHwp5Document(packHwp5([para(["값 ", { ctrl: "tdut", ch: 0x17 }], tdut)], { compressed: true })).markdown
-    assert.equal(md.trim(), "값 \\$5")
+    assert.equal(md.trim(), "값 \\$5 달러")
   })
 })
 

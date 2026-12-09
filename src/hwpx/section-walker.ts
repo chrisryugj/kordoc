@@ -1066,11 +1066,18 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
           break
         }
 
-        // 덧말(hp:dutmal): 본말(mainText)만 낸다. 위·아래에 작게 단 덧말(subText)은 DOCX 윗주(rt)처럼 내지 않는다.
-        // 종전엔 둘 다 걸어 본말과 덧말이 한 낱말로 붙었다("팀단위 훈련전술훈련 30%")
+        // 덧말(hp:dutmal): 본말(mainText) 뒤에 빈칸을 두고 덧말(subText)을 낸다. 종전엔 둘을 바로 이어 한 낱말로 붙었다
+        // ("팀단위 훈련전술훈련 30%"). 덧말은 문서 글이라(채점 정답도 담는다) 버리지 않는다
         case "dutmal": {
-          const main = findChildByLocalName(child, "mainText")
+          const main = findChildByLocalName(child, "mainText"), sub = findChildByLocalName(child, "subText")
           if (main) walk(main, depth + 1)
+          if (sub) {
+            const before = text.length
+            if (text && !/\s$/.test(text)) text += " "
+            const at = text.length
+            walk(sub, depth + 1)
+            if (text.length === at) text = text.slice(0, before)
+          }
           break
         }
 

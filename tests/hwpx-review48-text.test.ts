@@ -24,13 +24,13 @@ async function makeHwpx(sectionXml: string): Promise<ArrayBuffer> {
 }
 
 describe("덧말", () => {
-  it("본말만 내고 덧말을 본말에 붙이지 않는다 (DOCX 윗주와 같은 정책)", async () => {
+  it("본말 뒤에 빈칸을 두고 덧말을 낸다 (종전엔 한 낱말로 붙었다)", async () => {
     // 한컴 HWPX 덧말 꼴: run 안 hp:dutmal > hp:mainText·hp:subText
     const body = `<hp:p id="0" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>1일 훈련, </hp:t></hp:run><hp:run charPrIDRef="0">` +
       `<hp:dutmal posType="TOP" szRatio="0" option="0" styleIDRef="0" align="CENTER"><hp:mainText>팀단위 훈련</hp:mainText>` +
       `<hp:subText>전술훈련 30%</hp:subText></hp:dutmal></hp:run><hp:run charPrIDRef="0"><hp:t> 50% 이상</hp:t></hp:run></hp:p>`
     const r = await parseHwpxDocument(await makeHwpx(sec(body)))
-    assert.equal(r.markdown, "1일 훈련, 팀단위 훈련 50% 이상")
+    assert.equal(r.markdown, "1일 훈련, 팀단위 훈련 전술훈련 30% 50% 이상")
   })
 })
 
