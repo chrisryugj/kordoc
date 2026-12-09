@@ -6,7 +6,8 @@
  *   블록 트리(셀 내부 blocks 포함)의 image 블록과 매칭해 ExtractedImage로 변환한다.
  */
 
-import { decompressStream } from "./record.js"
+import { inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
+import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./record.js"
 import type { LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 
@@ -42,17 +43,68 @@ function mimeExt(mime: string): string {
   return "bin"
 }
 
+/** BinData 누적 압축 해제 상한: HWPX 그림 기본 상한(parser-shared MAX_DECOMPRESS_SIZE)과 같은 256MB. 항목 하나는 decompressStream 상한(100MB) */
+const MAX_BIN_TOTAL = 256 * 1024 * 1024
+
+/** 한 컨테이너의 BinData 해제 누적량: 상한을 넘은 항목은 풀지 않고 경고 한 번 */
+interface BinBudget { used: number; warned?: boolean; warnings?: ParseWarning[] }
+
 /**
  * BinData 페이로드 정규화 — 항목별 압축 플래그가 문서 압축 플래그와 다를 수 있으므로
- * 매직바이트가 안 보이면 압축 해제를 시도하고, 실패하면 원본 유지.
+ * 매직바이트가 안 보이면 압축 해제를 시도하고, 실패하면 원본 유지. 누적 상한을 넘는 항목도 원본 그대로(그림으로 안 읽힌다)
  */
-function normalizeBinPayload(data: Buffer): Buffer {
+function normalizeBinPayload(data: Buffer, budget: BinBudget, name: string): Buffer {
   if (detectImageMime(data)) return data
-  try {
-    const inflated = decompressStream(data)
-    if (inflated.length > 0) return inflated
-  } catch { /* 비압축 데이터 */ }
+  const left = MAX_BIN_TOTAL - budget.used
+  if (left > 0) {
+    try {
+      const inflated = decompressStream(data, Math.min(MAX_DECOMPRESS_SIZE, left))
+      budget.used += inflated.length
+      return inflated.length > 0 ? inflated : data
+    } catch (err) {
+      // 비압축 데이터·항목 하나 상한(100MB) 초과는 종전대로 원본
+      if (!isOutputLimitError(err) || left >= MAX_DECOMPRESS_SIZE) return data
+    }
+  }
+  if (!budget.warned) {
+    budget.warned = true
+    budget.warnings?.push({ message: `BinData 압축 해제 누적 상한(${Math.round(MAX_BIN_TOTAL / 1048576)}MB)을 넘어 ${name} 부터는 풀지 않았습니다`, code: "SKIPPED_IMAGE" })
+  }
   return data
+}
+
+/** 압축된 BinData 앞부분만 풀어 그림 형식을 본다: 본문이 참조하지 않는 항목(스윕)을 다 풀지 않고 거른다 */
+function sniffBinMime(raw: Buffer): string | null {
+  const mime = detectImageMime(raw)
+  if (mime) return mime
+  const head = raw.subarray(0, 1024)
+  const opts = { finishFlush: zlibConstants.Z_SYNC_FLUSH, maxOutputLength: 1 << 20 }
+  for (const inflate of raw[0] === 0x78 ? [inflateSync, inflateRawSync] : [inflateRawSync]) {
+    try { return detectImageMime(inflate(head, opts)) } catch (err) {
+      // 앞 1KB 가 1MB 넘게 풀린다: 그림이 아니라 0 따위를 눌러 담은 것
+      if (isOutputLimitError(err)) return null
+    }
+  }
+  return null
+}
+
+const BIN_RAW = Symbol("hwp5BinRaw")
+
+/** 압축 해제를 data 를 처음 읽을 때로 미룬 BinData 항목: 본문이 참조하지 않는 항목은 풀지 않는다(12개 × 95MB 폭탄이 RSS 1.4GB) */
+function lazyBin(raw: Buffer, name: string, budget: BinBudget): { data: Buffer; name: string } {
+  let data: Buffer | undefined
+  return {
+    name,
+    get data(): Buffer { return (data ??= normalizeBinPayload(raw, budget, name)) },
+    [BIN_RAW]: raw,
+  } as { data: Buffer; name: string }
+}
+
+/** 그림 형식: 늦게 푸는 항목은 앞부분만 풀어 보고, 그림일 때만 다 푼다 */
+function binMime(bin: { data: Buffer; name: string }): string | null {
+  const raw = (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]
+  if (raw && !sniffBinMime(raw)) return null
+  return detectImageMime(bin.data)
 }
 
 /** BinData 스토리지 엔트리명 — "BIN%04X.ext" (storage_id는 16진!) */
@@ -143,7 +195,7 @@ export function resolveImageBlocks(
         warnings.push({ page: block.pageNumber, message: `BinData ${storageId} 없음`, code: "SKIPPED_IMAGE" })
         resolved.set(storageId, null)
       } else {
-        const mime = detectImageMime(bin.data)
+        const mime = binMime(bin)
         if (!mime) {
           warnings.push({ page: block.pageNumber, message: `BinData ${storageId}: 알 수 없는 이미지 형식`, code: "SKIPPED_IMAGE" })
           resolved.set(storageId, null)
@@ -176,7 +228,7 @@ export function resolveImageBlocks(
     for (const [storageId, bin] of [...binDataMap.entries()].sort((a, b) => a[0] - b[0])) {
       if (resolved.has(storageId)) continue
       if (declared && !declared.has(storageId)) continue
-      const mime = detectImageMime(bin.data)
+      const mime = binMime(bin)
       if (!mime) continue
       imageIndex++
       const ext = mimeExt(mime)
@@ -194,9 +246,10 @@ export function resolveImageBlocks(
 }
 
 /** BinData 스토리지의 모든 파일을 FileIndex 순회로 수집 — 엔트리명은 "BIN%04X.ext" 16진.
- *  파서(이미지 추출)와 렌더 어댑터(#75 HWP5)가 공유한다 */
-export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStream?: (path: string) => Buffer | null): Map<number, { data: Buffer; name: string }> {
+ *  파서(이미지 추출)와 렌더 어댑터(#75 HWP5)가 공유한다. 압축 해제는 항목의 data 를 처음 읽을 때(누적 상한 안에서) */
+export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStream?: (path: string) => Buffer | null, warnings?: ParseWarning[]): Map<number, { data: Buffer; name: string }> {
   const binDataMap = new Map<number, { data: Buffer; name: string }>()
+  const budget: BinBudget = { used: 0, warnings }
   if (fileIndex) {
     for (const entry of fileIndex) {
       if (!entry?.name || !entry.content) continue
@@ -205,16 +258,16 @@ export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStr
       const idx = parseInt(match[1], 16)
       const raw = readStream ? readStream(`/BinData/${entry.name}`) : Buffer.from(entry.content)
       if (!raw) continue
-      const data = normalizeBinPayload(raw)
-      binDataMap.set(idx, { data, name: entry.name })
+      binDataMap.set(idx, lazyBin(raw, entry.name, budget))
     }
   }
   return binDataMap
 }
 
 /** Lenient CFB: BinData 엔트리 수집 — 엔트리명 "BIN%04X.ext" 16진 */
-export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream = lcfb.findStream): Map<number, { data: Buffer; name: string }> {
+export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream = lcfb.findStream, warnings?: ParseWarning[]): Map<number, { data: Buffer; name: string }> {
   const binDataMap = new Map<number, { data: Buffer; name: string }>()
+  const budget: BinBudget = { used: 0, warnings }
   const binRe = /^BIN([0-9A-Fa-f]{4,8})(?:\.|$)/
   for (const e of lcfb.entries()) {
     const match = e.name.match(binRe)
@@ -223,7 +276,7 @@ export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream 
     // 경로로 찾는다 — 맨 이름은 같은 이름이 둘이면 고르지 않는다 (cfb-lenient findEntryByPath)
     const raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name)
     if (!raw) continue
-    binDataMap.set(idx, { data: normalizeBinPayload(raw), name: e.name })
+    binDataMap.set(idx, lazyBin(raw, e.name, budget))
   }
   return binDataMap
 }
@@ -236,7 +289,7 @@ export function extractHwp5Images(
   sweepUnreferenced?: BinDataSweep,
   readStream?: (path: string) => Buffer | null,
 ): ExtractedImage[] {
-  const binDataMap = collectHwp5BinData(fileIndex, readStream)
+  const binDataMap = collectHwp5BinData(fileIndex, readStream, warnings)
 
   if (binDataMap.size === 0) {
     // 이미지 블록이 있는데 BinData가 없으면 sentinel 정리만 수행
@@ -254,7 +307,7 @@ export function extractHwp5ImagesLenient(
   sweepUnreferenced?: BinDataSweep,
   readStream?: (path: string) => Buffer | null,
 ): ExtractedImage[] {
-  const binDataMap = collectHwp5BinDataLenient(lcfb, readStream)
+  const binDataMap = collectHwp5BinDataLenient(lcfb, readStream, warnings)
   if (binDataMap.size === 0) {
     resolveImageSentinels(blocks, new Map())
     return []

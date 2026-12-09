@@ -32,6 +32,7 @@ export const TAG_CTRL_DATA = 0x0057                 // HWPTAG_BEGIN + 71
 export const TAG_EQEDIT = 0x0058
 
 // DocInfo 태그 (스타일 정보 해석용) — HWPTAG_BEGIN(0x0010) 기준
+export const TAG_DOCUMENT_PROPERTIES = 0x0010 // HWPTAG_BEGIN
 export const TAG_ID_MAPPINGS = 0x0011      // HWPTAG_BEGIN + 1
 export const TAG_BORDER_FILL = 0x0014      // HWPTAG_BEGIN + 4
 export const TAG_BIN_DATA = 0x0012         // HWPTAG_BEGIN + 2
@@ -80,14 +81,41 @@ export interface HwpFileHeader {
 
 // ─── 레코드 리더 ─────────────────────────────────────
 
-/** 최대 레코드 수 — 비정상 파일에 의한 메모리 폭주 방지 */
-const MAX_RECORDS = 500_000
+/**
+ * 문서 하나의 최대 레코드 수: 바이트는 압축 해제 상한(구역 합 100MB)이 막고, 이 값은 레코드 객체 메모리(개당 약 200바이트)를 막는다.
+ * 코퍼스에서 레코드가 가장 촘촘한 구역이 레코드당 26바이트라 100MB 를 다 채운 정상 문서도 약 400만 개다.
+ * 종전 구역당 50만은 hwp5/big_file.hwp(한 구역 638,984개) 뒤쪽 문단 22%를 경고 없이 버렸다
+ */
+export const MAX_RECORDS = 4_000_000
 
-export function readRecords(data: Buffer): HwpRecord[] {
+/** 레코드를 하나씩: 배열로 모으지 않아 개수 상한이 없다(가리기처럼 스트림을 한 번 훑고 마는 쪽) */
+export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
+  let offset = 0
+  while (offset + 4 <= data.length) {
+    const header = data.readUInt32LE(offset)
+    offset += 4
+    let size = (header >> 20) & 0xfff
+    if (size === 0xfff) {
+      if (offset + 4 > data.length) return
+      size = data.readUInt32LE(offset)
+      offset += 4
+    }
+    if (offset + size > data.length) return
+    yield { tagId: header & 0x3ff, level: (header >> 10) & 0x3ff, size, data: data.subarray(offset, offset + size) }
+    offset += size
+  }
+}
+
+/** 레코드 배열: maxRecords 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated 를 세운다 */
+export function readRecords(data: Buffer, info?: { truncated?: boolean }, maxRecords = MAX_RECORDS): HwpRecord[] {
   const records: HwpRecord[] = []
   let offset = 0
 
-  while (offset + 4 <= data.length && records.length < MAX_RECORDS) {
+  while (offset + 4 <= data.length) {
+    if (records.length >= maxRecords) {
+      if (info) info.truncated = true
+      break
+    }
     const header = data.readUInt32LE(offset)
     offset += 4
 
@@ -113,12 +141,20 @@ export function readRecords(data: Buffer): HwpRecord[] {
 // ─── 스트림 압축 해제 ────────────────────────────────
 
 /** 압축 해제 최대 크기 (100MB) — decompression bomb 방지 */
-const MAX_DECOMPRESS_SIZE = 100 * 1024 * 1024
+export const MAX_DECOMPRESS_SIZE = 100 * 1024 * 1024
 
-export function decompressStream(data: Buffer): Buffer {
-  const opts = { maxOutputLength: MAX_DECOMPRESS_SIZE }
+/** 풀린 크기가 maxBytes 를 넘어 멈춘 해제 오류 (zlib maxOutputLength): 압축이 아닌 데이터의 해제 실패와 가른다 */
+export function isOutputLimitError(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "ERR_BUFFER_TOO_LARGE"
+}
+
+export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE): Buffer {
+  const opts = { maxOutputLength: maxBytes }
   if (data.length >= 2 && data[0] === 0x78) {
-    try { return inflateSync(data, opts) } catch { /* fallback to raw */ }
+    try { return inflateSync(data, opts) } catch (err) {
+      // 상한 초과는 zlib 꼴이 맞았다는 뜻: raw 로 다시 풀면 형식 오류로 바뀌어 상한 초과를 알 수 없다
+      if (isOutputLimitError(err)) throw err
+    }
   }
   return inflateRawSync(data, opts)
 }
@@ -211,6 +247,8 @@ export interface HwpDocInfo {
   bullets: HwpBullet[]
   /** BORDER_FILL 의 보이는 변 (1-based borderFillId → borderEdges[id-1]) — 보이지 않는 틀 표 풀기 (v4.17.0) */
   borderEdges: Edges[]
+  /** 문서 속성(DOCUMENT_PROPERTIES)의 구역 개수: 구역 수 상한을 넘은 문서의 실제 구역 수 알림용 */
+  sectionCount?: number
 }
 
 /** length-prefixed UTF-16LE 문자열 읽기 (HWP WCHAR 배열) */
@@ -239,8 +277,12 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
   const numberings: HwpNumbering[] = []
   const bullets: HwpBullet[] = []
   const borderEdges: Edges[] = []
+  let sectionCount: number | undefined
 
   for (const rec of records) {
+    // DOCUMENT_PROPERTIES: 구역 개수 u16@0
+    if (rec.tagId === TAG_DOCUMENT_PROPERTIES && rec.data.length >= 2 && sectionCount === undefined) sectionCount = rec.data.readUInt16LE(0)
+
     // BORDER_FILL — 속성 u16@0 · 변 4개(왼/오/위/아래) @2+6k = 종류 u8(0 없음) · 굵기 u8 · COLORREF u32 (render/hwp5-scene 과 같은 해독).
     // 흰 선(0xFFFFFF)은 흰 바탕에 안 보인다
     if (rec.tagId === TAG_BORDER_FILL) {
@@ -378,7 +420,7 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
     }
   }
 
-  return { charShapes, paraShapes, styles, binData, numberings, bullets, borderEdges }
+  return { charShapes, paraShapes, styles, binData, numberings, bullets, borderEdges, ...(sectionCount !== undefined ? { sectionCount } : {}) }
 }
 
 // ─── UTF-16LE 텍스트 추출 (21가지 제어문자 처리) ─────
@@ -530,9 +572,7 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
     i += 2
 
     // 변경 추적으로 지운 글자 — HWPX 의 deleteBegin~deleteEnd 처럼 최종본에서 뺀다. 짝 서로게이트·탭 확장 14바이트도 함께 넘긴다
-    // 줄바꿈은 수식 래퍼(0x000a 0x000b …)가 아닌 맨 0x000a 만
-    const lineBreak = ch === CHAR_SECTION_BREAK && !(i + 16 <= data.length && data.readUInt16LE(i) === 0x000b)
-    if (state.deletedAt && (ch >= 0x0020 || ch === CHAR_TAB || lineBreak) && state.deletedAt(wbase + (i - 2) / 2)) {
+    if (state.deletedAt && (ch >= 0x0020 || ch === CHAR_TAB || ch === CHAR_SECTION_BREAK) && state.deletedAt(wbase + (i - 2) / 2)) {
       if (ch === CHAR_TAB && i + 14 <= data.length) i += 14
       else if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < data.length && (data.readUInt16LE(i) & 0xfc00) === 0xdc00) i += 2
       state.deletedText = true
@@ -542,17 +582,10 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
     switch (ch) {
       // ── char 타입 (2바이트만, 확장 데이터 없음) ──
       case CHAR_LINE: result += "\n"; break
-      case CHAR_SECTION_BREAK: { // 강제 줄 나눔(char 2바이트). 단, 뒤에 0x000b 수식 래퍼가 오는 경우만 확장 처리
-        // 일부 HWP5 문서는 수식 placeholder를 0x000a + 0x000b + ctrlId + payload + 0x000b로 저장한다.
-        if (i + 16 <= data.length && data.readUInt16LE(i) === 0x000b) {
-          resolveAt(i + 2, true, (i - 2) / 2)
-          i += 16
-          break
-        }
-        // bare 0x000a = char 타입 줄바꿈(2바이트, 확장 데이터 없음) — 뒤 14바이트 소비 금지(줄마다 7글자 증발 버그).
-        result += "\n"
-        break
-      }
+      // 강제 줄 나눔(char 2바이트, 확장 데이터 없음): 뒤 14바이트 소비 금지(줄마다 7글자 증발 버그). 바로 뒤 0x000b 는
+      // 수식·그리기 개체 컨트롤이 따로 이어지는 것이라 다음 차례에 확장 컨트롤로 읽는다. 종전엔 이 둘을 한 덩어리로 보고 줄 나눔을
+      // 버려 "극대이고,$x=b$" 가 됐다(rhwp/3-11월_실전_통합_2022 의 한글 HWPX 짝은 같은 자리에 줄바꿈)
+      case CHAR_SECTION_BREAK: result += "\n"; break
       case CHAR_PARA: break  // 문단 끝
       // 하이픈(24)은 한컴이 그리지 않는다 — 한컴 PDF·rhwp export-hwpx 모두 "60g/㎡"(licbyl2 17855137,
       // 전 코퍼스 유일 출현). 실렌더가 진실이므로 방출하지 않는다 (v4.12.3, 종전 "-")

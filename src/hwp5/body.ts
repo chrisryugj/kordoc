@@ -8,7 +8,7 @@ import {
 } from "./record.js"
 import { NumberingState, expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
 import { hwpEquationToLatex } from "./equation.js"
-import { buildTable, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS } from "../table/builder.js"
+import { buildTable, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS } from "../table/builder.js"
 import {
   INLINE_TABLE_MARK, blocksPlainText, buildAddressedTable, cellTextFromBlocks, emitParagraphBlocks,
 } from "./ir-assemble.js"
@@ -236,7 +236,8 @@ function parseParagraphList(records: HwpRecord[], start: number, end: number, ct
       }
       let j = i + 1
       while (j < end && records[j].level > baseLevel) j++
-      blocks.push(...parseParagraph(records, i, j, ctx))
+      // 하나씩: 글상자 문단 12만 개 같은 큰 배열은 push(...) 펼침에서 호출 스택이 넘쳐 구역째 빠진다
+      for (const b of parseParagraph(records, i, j, ctx)) blocks.push(b)
       i = j
     } else {
       i++
@@ -337,12 +338,29 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   state.tocLeaders = true
   state.scriptAt = scriptLookup(charShapeRuns, ctx.docInfo)
   state.emphAt = emphasisLookup(charShapeRuns, ctx.docInfo)
-  if (deleted.length > 0) state.deletedAt = pos => deleted.some(([from, to]) => pos >= from && pos < to)
+  if (deleted.length > 0) state.deletedAt = deletedLookup(deleted)
   let inlined = false
+  // 차례가 어긋난 컨트롤은 같은 ID 의 아직 안 쓴 첫 컨트롤로: ID 별 목록에 커서를 앞으로만(쓴 컨트롤은 다시 풀리지 않는다).
+  // 종전 find 는 필드 끝(0x04)마다 처음부터 훑어 링크 4만 개 문단이 제곱 시간이었다
+  let byId: Map<number, { list: ParsedCtrl[]; at: number }> | undefined
+  const firstUnresolved = (id: number): ParsedCtrl | undefined => {
+    if (!byId) {
+      byId = new Map()
+      for (const c of ctrls) for (const k of c.id === c.idRaw ? [c.id] : [c.idRaw, c.id]) {
+        const e = byId.get(k)
+        if (e) e.list.push(c)
+        else byId.set(k, { list: [c], at: 0 })
+      }
+    }
+    const e = byId.get(id)
+    if (!e) return undefined
+    while (e.at < e.list.length && e.list[e.at].resolved) e.at++
+    return e.list[e.at]
+  }
   const resolver: IndexedControlResolver = (idx, id, deleted) => {
     let ctrl = idx >= 0 && idx < ctrls.length ? ctrls[idx] : undefined
     if (!ctrl || (ctrl.idRaw !== id && ctrl.id !== id)) {
-      ctrl = ctrls.find(c => !c.resolved && (c.idRaw === id || c.id === id))
+      ctrl = firstUnresolved(id)
     }
     if (!ctrl) return null
     ctrl.resolved = true
@@ -367,27 +385,29 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     ctx.warnings.push({ page: ctx.page, message: "변경추적 삭제 텍스트 출력 제외", code: "HIDDEN_TEXT_FILTERED" })
   }
 
-  // FIELD_BEGIN/END 범위 — 시작 위치 내림차순으로 안전하게 치환. 하이퍼링크는 [anchor](url),
-  // 미기입 누름틀의 안내문 run 은 지운다(한컴은 화면에만 흐리게 보이고 인쇄하지 않는다 — PDF 실측)
+  // FIELD_BEGIN/END 범위: 시작 위치 내림차순으로 고르고(뒤에서 고른 범위와 겹치면 건너뜀) 한 번에 잇는다. 하이퍼링크는 [anchor](url),
+  // 미기입 누름틀의 안내문 run 은 지운다(한컴은 화면에만 흐리게 보이고 인쇄하지 않는다: PDF 실측).
+  // 종전엔 범위마다 문단 글을 다시 잇고 고른 범위를 다 훑어 한 문단 링크 4만 개가 11초였다
   let text = state.text
   let fieldsApplied = false
   const memoAnchors: Array<NonNullable<ParsedCtrl["memo"]> & { raw: string }> = []
   if (state.fieldRanges.length > 0) {
     const ranges = [...state.fieldRanges].sort((a, b) => b.start - a.start)
-    const applied: Array<[number, number]> = []
+    const edits: Array<{ start: number; end: number; text: string }> = []
+    let applyFrom = Infinity // 고른 범위 중 가장 앞 시작: 내림차순이라 겹침은 이것과만 견주면 된다
     for (const r of ranges) {
       const ctrl = ctrls[r.ctrlIdx]
       if (!ctrl || r.end <= r.start) continue
       // 메모 — 글은 그대로 두고 붙은 글만 적는다 (#180)
       if (ctrl.memo) { memoAnchors.push({ ...ctrl.memo, raw: text.slice(r.start, r.end) }); continue }
-      if (applied.some(([s, e]) => r.start < e && r.end > s)) continue
+      if (r.end > applyFrom) continue
       const anchor = text.slice(r.start, r.end)
       if (ctrl.guide !== undefined) {
         if (ctx.doc.includeFieldPlaceholders) continue
         const plain = anchor.replaceAll(LITERAL_DOLLAR_MARK, "$").replaceAll(LITERAL_LT_MARK, "<") // 안내문 원문과 맞댄다
         if (isClickHereGuideText(plain, ctrl.guide)) {
-          text = text.slice(0, r.start) + text.slice(r.end)
-          applied.push([r.start, r.end])
+          edits.push({ start: r.start, end: r.end, text: "" })
+          applyFrom = r.start
         }
         continue
       }
@@ -395,10 +415,17 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
       const href = sanitizeHref(ctrl.href)
       if (!href) continue
       if (!anchor.trim() || anchor.includes(INLINE_TABLE_MARK)) continue
-      text = text.slice(0, r.start) + `[${anchor}](${href})` + text.slice(r.end)
-      applied.push([r.start, r.end])
+      edits.push({ start: r.start, end: r.end, text: `[${anchor}](${href})` })
+      applyFrom = r.start
     }
-    fieldsApplied = applied.length > 0
+    if (edits.length > 0) {
+      const parts: string[] = []
+      let at = 0
+      for (let k = edits.length - 1; k >= 0; k--) { parts.push(text.slice(at, edits[k].start), edits[k].text); at = edits[k].end }
+      parts.push(text.slice(at))
+      text = parts.join("")
+      fieldsApplied = true
+    }
   }
   // 리터럴 $ → \$ (필드 위치를 다 쓴 뒤라 이제 두 글자로 늘려도 된다, escapeLiteralDollar 규약)
   if (text.includes(LITERAL_DOLLAR_MARK)) text = text.replaceAll(LITERAL_DOLLAR_MARK, "\\$")
@@ -482,6 +509,11 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
 
 /** 컨트롤 종류별 디스패치 (rhwp control.rs parse_control 대응) */
 function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): void {
+  // 중첩 상한 아래 표·그리기 개체는 구조 없이 안 글만 그 자리에 (nestedText)
+  if (ctx.depth >= MAX_NEST_DEPTH && (ctrl.id === CTRL_TBL || ctrl.id === CTRL_GSO)) {
+    ctrl.inlineText = nestedText(records, ctrl.childStart, ctrl.childEnd) || undefined
+    return
+  }
   switch (ctrl.id) {
     case CTRL_TBL: {
       const table = parseTableControl(ctrl, records, ctx)
@@ -559,14 +591,20 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       if (n > 0 && d.length >= 6 + 2 * n) ctrl.inlineText = composeText(d.toString("utf16le", 6, 6 + 2 * n), (d[6 + 2 * n] ?? 0) !== 0)
       return
     }
-    // 숨은 설명/단 정의/쪽번호 위치/감추기/찾아보기/책갈피/덧말 — 본문 텍스트 없음 또는 의도적 스킵
+    // 덧말: ctrl id 뒤 본말(WORD 글자 수 + WCHAR)·덧말 글. 본말은 이 컨트롤 데이터에만 있어(문단 글에는 컨트롤 자리뿐) 건너뛰면
+    // 낱말이 빠졌다("앞 뒤"). 본말만 낸다: 덧말은 본말 위·아래 작은 풀이 글이다. 리터럴 $·< 는 문단 글과 같은 표지로
+    case CTRL_TDUT: {
+      const d = ctrl.data, n = d.length >= 6 ? d.readUInt16LE(4) : 0
+      if (n > 0 && d.length >= 6 + 2 * n) ctrl.inlineText = d.toString("utf16le", 6, 6 + 2 * n).replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
+      return
+    }
+    // 숨은 설명/단 정의/쪽번호 위치/감추기/찾아보기/책갈피: 본문 텍스트 없음 또는 의도적 스킵
     case CTRL_TCMT:
     case CTRL_COLD:
     case CTRL_PGNP:
     case CTRL_PGHD:
     case CTRL_IDXM:
     case CTRL_BOKM:
-    case CTRL_TDUT:
     case CTRL_FORM:
       return
     default: {
@@ -587,9 +625,29 @@ function wcharAt(data: Buffer, offset: number): string {
   return code > 0 ? String.fromCharCode(code) : ""
 }
 
+/**
+ * 중첩 상한(MAX_NEST_DEPTH) 아래 개체의 글: 더 재귀하지 않고 레코드 범위의 문단 글을 줄로 잇는다(리터럴 $·< 는 문단 글과 같은 표지).
+ * 종전엔 9단 중첩표 가장 안쪽 글이 경고 없이 빠졌다(같은 문서 HWPX 는 남는다)
+ */
+function nestedText(records: HwpRecord[], start: number, end: number): string {
+  const lines: string[] = []
+  for (let i = start; i < end; i++) {
+    if (records[i].tagId !== TAG_PARA_TEXT) continue
+    const st = createParaTextState()
+    st.dollarMark = true
+    appendParaText(st, records[i].data)
+    const t = st.text.replace(/[ \t]+/g, " ").trim()
+    if (t) lines.push(t)
+  }
+  return lines.join("\n")
+}
+
 /** 컨트롤 자식에서 첫 LIST_HEADER 이후의 문단 리스트 파싱 (rhwp find_list_header_paragraphs) */
 function parseListHeaderParagraphs(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): IRBlock[] {
-  if (ctx.depth >= MAX_NEST_DEPTH) return []
+  if (ctx.depth >= MAX_NEST_DEPTH) {
+    const text = nestedText(records, ctrl.childStart, ctrl.childEnd)
+    return text ? [{ type: "paragraph", text: resolveLiteralLt(text.replaceAll(LITERAL_DOLLAR_MARK, "\\$")), pageNumber: ctx.page }] : []
+  }
   for (let i = ctrl.childStart; i < ctrl.childEnd; i++) {
     if (records[i].tagId === TAG_LIST_HEADER) {
       return parseParagraphList(records, i + 1, ctrl.childEnd, { ...ctx, depth: ctx.depth + 1 })
@@ -761,7 +819,8 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   let tableIdx = -1
   for (let i = childStart; i < childEnd; i++) {
     if (records[i].tagId === TAG_TABLE && records[i].level === directLevel && records[i].data.length >= 8) {
-      rows = Math.min(records[i].data.readUInt16LE(4), MAX_ROWS)
+      // 선언 행 수는 칸을 다 모은 뒤 tableRowCap 으로 묶는다
+      rows = records[i].data.readUInt16LE(4)
       cols = Math.min(records[i].data.readUInt16LE(6), MAX_COLS)
       tableIdx = i
       break
@@ -805,11 +864,16 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   }
 
   if (cells.length === 0) return null
+  const rowCap = tableRowCap(records[tableIdx].data, cells)
+  // 격자 상한 밖 칸은 버리지 않고 마지막 칸 글에 합친다: 표 모양이 원본과 달라졌음을 알린다
+  const folded = (n: number): void => {
+    ctx.warnings.push({ page: ctx.page, message: `표 칸 ${n}개가 격자 상한(행 ${rowCap}·열 ${MAX_COLS}·칸 ${MAX_TABLE_CELLS}) 밖이라 마지막 칸에 글을 합쳤습니다`, code: "TRUNCATED_TABLE" })
+  }
 
   // colAddr/rowAddr 절대 좌표 — builder 직접 배치로 HWPX 와 같은 표 계약(후행 빈 열 트림 등, ir-assemble.ts)
   if (cells.some(c => c.colAddr !== undefined && c.rowAddr !== undefined)) {
     applyZoneEdges(cells, tableZones(records[tableIdx].data, ctx.docInfo?.borderEdges))
-    const table = buildAddressedTable(cells, rows, cols, ctx.doc.keepTrailingEmptyCols)
+    const table = buildAddressedTable(cells, rows, cols, ctx.doc.keepTrailingEmptyCols, rowCap, folded)
     if (!table) return null
     if (caption) table.caption = caption
     if (caption && captionBelow) table.captionBelow = true
@@ -819,14 +883,28 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   }
 
   // 좌표 없는 셀 + 행·열 0 손상 레코드 — 셀마다 한 행으로 (글 손실 금지)
-  if (rows === 0 || cols === 0) { rows = Math.min(cells.length, MAX_ROWS); cols = 1 }
-  const cellRows = arrangeCells(rows, cols, cells)
+  if (rows === 0 || cols === 0) { rows = cells.length; cols = 1 }
+  rows = Math.min(rows, rowCap, Math.floor(MAX_TABLE_CELLS / cols))
+  const cellRows = arrangeCells(rows, cols, cells, folded)
   const table = buildTable(cellRows, { keepAnchoredEmptyCols: ctx.doc.keepTrailingEmptyCols })
   if (caption && table.rows > 0) table.caption = caption
   if (caption && captionBelow && table.rows > 0) table.captionBelow = true
   if (sourceId && table.rows > 0) table.sourceId = sourceId
   keepUnlessPageSpanning(table, cells)
   return table.rows > 0 ? table : null
+}
+
+/**
+ * 표 격자 행 상한. TABLE 레코드의 행 수(u16)는 그대로 믿지 않는다(칸 하나에 65535행을 적은 표 3개, 3KB 가 표마다 1만×200 격자를
+ * 그려 7.7초·마크다운 1,806만 자였다). 정상 표는 모든 행이 어느 칸에 덮이므로 행 수 ≤ 칸 rowSpan 합이고, 레코드가 실제로 담은 행
+ * (속성·행·열·간격·안 여백 18바이트 뒤 행마다 칸 수 u16, HWPX tr 자리)에 칸 수 + 1 을 더한 값을 넘지 않는다(builder rowCap 과
+ * 같은 규칙). 코퍼스 HWP5 표 11,019개 모두 선언 행 수가 두 값 안이다
+ */
+function tableRowCap(data: Buffer, cells: Hwp5Cell[]): number {
+  const listed = Math.min(data.readUInt16LE(4), Math.max(0, (data.length - 18) >> 1))
+  let spanRows = 0
+  for (const c of cells) spanRows += c.rowSpan
+  return Math.min(spanRows, listed + cells.length + 1)
 }
 
 /** TABLE 레코드 영역 목록: 속성 u32·행 u16·열 u16·간격 i16·안 여백 i16×4·행 크기 u16×행 수·테두리 u16 뒤 영역 수 u16, 영역마다
@@ -893,15 +971,18 @@ function parseCell(records: HwpRecord[], lhIdx: number, end: number, ctx: Hwp5Ct
   return cell
 }
 
-/** colAddr 없는 셀(짧은 LIST_HEADER)의 순차 배치 폴백 — 좌표가 있으면 parseTableControl 이 builder 직접 배치 */
-function arrangeCells(rows: number, cols: number, cells: Hwp5Cell[]): Hwp5Cell[][] {
+/** colAddr 없는 셀(짧은 LIST_HEADER)의 순차 배치 폴백: 좌표가 있으면 parseTableControl 이 builder 직접 배치.
+ *  격자에 다 못 들어간 칸은 마지막으로 놓은 칸 글에 잇는다(종전엔 경고 없이 버렸다) */
+function arrangeCells(rows: number, cols: number, cells: Hwp5Cell[], onFold: (n: number) => void): Hwp5Cell[][] {
   const grid: (Hwp5Cell | null)[][] = Array.from({ length: rows }, () => Array(cols).fill(null))
   let cellIdx = 0
+  let last: Hwp5Cell | undefined
   for (let r = 0; r < rows && cellIdx < cells.length; r++) {
     for (let c = 0; c < cols && cellIdx < cells.length; c++) {
       if (grid[r][c] !== null) continue
       const cell = cells[cellIdx++]
       grid[r][c] = cell
+      last = cell
 
       for (let dr = 0; dr < cell.rowSpan; dr++) {
         for (let dc = 0; dc < cell.colSpan; dc++) {
@@ -910,6 +991,13 @@ function arrangeCells(rows: number, cols: number, cells: Hwp5Cell[]): Hwp5Cell[]
             grid[r + dr][c + dc] = { text: "", colSpan: 1, rowSpan: 1 }
         }
       }
+    }
+  }
+  if (last && cellIdx < cells.length) {
+    onFold(cells.length - cellIdx)
+    for (; cellIdx < cells.length; cellIdx++) {
+      const t = cells[cellIdx].text
+      if (t.trim()) last.text = last.text.trim() ? `${last.text}\n${t}` : t
     }
   }
   return grid.map(row => row.map(c => c || { text: "", colSpan: 1, rowSpan: 1 }))
@@ -948,7 +1036,7 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       if (records[i].tagId === TAG_LIST_HEADER) {
         const cap = parseParagraphList(records, i + 1, scIdx, { ...ctx, depth: ctx.depth + 1 })
         if (picture && records[i].data.length >= 12 && (records[i].data.readUInt32LE(8) & 3) === 3) captionBlocks = cap
-        else blocks.push(...cap)
+        else for (const b of cap) blocks.push(b)
         break
       }
     }
@@ -976,14 +1064,14 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       const binId = records[i].data.readUInt16LE(12)
       const item = ctx.docInfo?.binData[binId - 1]
       const storageId = item && item.storageId > 0 ? item.storageId : binId
-      blocks.push(...ctx.doc.oleBlocks(storageId).map(b => ({ ...b, pageNumber: ctx.page })))
+      for (const b of ctx.doc.oleBlocks(storageId)) blocks.push({ ...b, pageNumber: ctx.page })
     }
   }
 
   if (textListIdx >= 0) {
-    blocks.push(...parseParagraphList(records, textListIdx + 1, childEnd, { ...ctx, depth: ctx.depth + 1, plainText: true }))
+    for (const b of parseParagraphList(records, textListIdx + 1, childEnd, { ...ctx, depth: ctx.depth + 1, plainText: true })) blocks.push(b)
   }
-  blocks.push(...captionBlocks)
+  for (const b of captionBlocks) blocks.push(b)
 
   return blocks
 }
@@ -1028,6 +1116,23 @@ function scriptLookup(runs: Array<[number, number]>, docInfo: HwpDocInfo | null)
     if (k >= 0 && runs[k][0] > pos) k = -1
     while (k + 1 < runs.length && runs[k + 1][0] <= pos) k++
     return k >= 0 ? kindOf(runs[k][1]) : null
+  }
+}
+
+/**
+ * 글자 위치 → 변경 추적으로 지운 구간 안인가. 구간을 시작 순으로 정렬하고 앞 구간들 끝의 최댓값을 두어, 늘어나는 위치에 커서를 앞으로만
+ * 옮긴다(되돌아가면 처음부터). 종전엔 글자마다 구간을 다 훑어 한 문단 구간 1만 6천 개 × 글 40만 자가 8초였다
+ */
+function deletedLookup(ranges: Array<[number, number]>): (pos: number) => boolean {
+  ranges.sort((a, b) => a[0] - b[0])
+  const reach: number[] = []
+  let far = -1
+  for (const [, to] of ranges) reach.push(far = Math.max(far, to))
+  let k = -1
+  return (pos) => {
+    if (k >= 0 && ranges[k][0] > pos) k = -1
+    while (k + 1 < ranges.length && ranges[k + 1][0] <= pos) k++
+    return k >= 0 && reach[k] > pos
   }
 }
 

@@ -2,7 +2,7 @@
 
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
-  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
+  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
 } from "./record.js"
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
 import { inlineImagesIntoMarkdown } from "../image/transcode.js"
@@ -144,17 +144,25 @@ export function readHwp5SectionStreams(c: Hwp5Container): Buffer[] {
       : (c.cfb ? findSections(c.cfb) : findSectionsLenient(c.lenientCfb!))
 }
 
-/** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고 */
-export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], warnings: ParseWarning[]): (HwpRecord[] | null)[] {
+/** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고.
+ *  레코드 수는 문서 전체로 maxRecords 까지: 넘으면 거기서 멈추고 PARTIAL_PARSE 경고(구역마다 따로 세면 구역 수만큼 메모리가 늘어난다) */
+export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], warnings: ParseWarning[], maxRecords = MAX_RECORDS): (HwpRecord[] | null)[] {
   const out: (HwpRecord[] | null)[] = []
   let totalDecompressed = 0
+  let recordsLeft = maxRecords
   for (let si = 0; si < sections.length; si++) {
     try {
       // 배포용 문서는 findViewTextSections에서 이미 복호화+압축해제 완료
       const data = (!c.distribution && c.compressed) ? decompressStream(Buffer.from(sections[si])) : Buffer.from(sections[si])
       totalDecompressed += data.length
       if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-      out.push(readRecords(data))
+      const info: { truncated?: boolean } = {}
+      const records = readRecords(data, info, recordsLeft)
+      recordsLeft -= records.length
+      out.push(records)
+      if (info.truncated) {
+        warnings.push({ page: si + 1, message: `섹션 ${si + 1}: 문서 레코드 ${maxRecords.toLocaleString("en-US")}개 상한에서 읽기를 멈춰 뒤 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
+      }
     } catch (secErr) {
       if (secErr instanceof KordocError) throw secErr
       out.push(null)
@@ -167,7 +175,7 @@ export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], war
 /** BinData 스토리지 — storageId(16진 BIN%04X) → 바이트(항목별 압축 정규화) */
 export function readHwp5BinData(c: Hwp5Container): Map<number, { data: Buffer; name: string }> {
   const readStream = c.encrypted ? c.findStream : undefined
-  return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream) : collectHwp5BinDataLenient(c.lenientCfb!, readStream)
+  return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings) : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings)
 }
 
 export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): InternalParseResult {
@@ -187,6 +195,13 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
 
   const sections = readHwp5SectionStreams(c)
   if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
+  // 구역 수 상한: 넘는 구역은 읽지 않으니 알린다. 실제 구역 수는 DocInfo 문서 속성, 없으면 상한 다음 구역 스트림이 있는지로
+  if (sections.length >= MAX_SECTIONS) {
+    const declared = docInfo?.sectionCount ?? 0
+    if (declared > MAX_SECTIONS || c.findStream(`/${c.distribution ? "ViewText" : "BodyText"}/Section${MAX_SECTIONS}`)) {
+      warnings.push({ message: `구역 ${declared > MAX_SECTIONS ? `${declared}개` : `${MAX_SECTIONS}개 넘게`} 중 앞 ${MAX_SECTIONS}개만 읽었습니다`, code: "PARTIAL_PARSE" })
+    }
+  }
 
   // (#66) 1단계: 섹션 레코드 확보 + 실제 페이지 프리패스 — 조판 캐시(PARA_LINE_SEG)가
   // 전 섹션에서 신뢰 가능하면 layout 모드(실제 페이지), 아니면 종전 섹션 근사.
@@ -241,7 +256,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
     try {
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
         layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara } : undefined, sectionTableIds[si])
-      bodyBlocks.push(...sectionBlocks)
+      // 하나씩: push(...) 펼침은 블록 12만 개쯤에서 호출 스택이 넘쳐 구역째 빠졌다
+      for (const b of sectionBlocks) bodyBlocks.push(b)
       parsedSections++
       options?.onProgress?.(parsedSections, sections.length)
     } catch (secErr) {
@@ -517,20 +533,26 @@ export function extractHwp5MetadataOnly(buffer: Buffer): DocumentMetadata {
   return metadata
 }
 
-/** 배포용 문서: ViewText/Section{N} 스트림을 복호화하여 반환 */
+/** 배포용 문서: ViewText/Section{N} 스트림을 복호화하여 반환. 푼 크기를 구역마다 누적해 상한을 넘으면 바로 멈춘다
+ *  (종전엔 모든 구역을 다 푼 뒤 readHwp5SectionRecords 가 쟀다: 95MB 구역 10개를 한꺼번에 쥐어 RSS 1.4GB) */
 function findViewTextSections(cfb: CfbContainer, compressed: boolean): Buffer[] {
   const sections: Array<{ idx: number; content: Buffer }> = []
+  let totalDecompressed = 0
 
   for (let i = 0; i < MAX_SECTIONS; i++) {
     const entry = CFB.find(cfb, `/ViewText/Section${i}`)
     if (!entry?.content) break
+    let decrypted: Buffer
     try {
-      const decrypted = decryptViewText(Buffer.from(entry.content), compressed)
-      sections.push({ idx: i, content: decrypted })
-    } catch {
+      decrypted = decryptViewText(Buffer.from(entry.content), compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed))
+    } catch (err) {
+      if (err instanceof KordocError) throw err
       // 복호화 실패 시 해당 섹션 스킵
       break
     }
+    totalDecompressed += decrypted.length
+    if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
+    sections.push({ idx: i, content: decrypted })
   }
 
   return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
@@ -606,11 +628,15 @@ function findViewTextSectionsLenient(lcfb: LenientCfbContainer, compressed: bool
     const raw = lcfb.findStream(`/ViewText/Section${i}`) ?? lcfb.findStream(`Section${i}`)
     if (!raw) break
     try {
-      const content = decryptViewText(raw, compressed)
+      const content = decryptViewText(raw, compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed))
       totalDecompressed += content.length
       if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
       sections.push({ idx: i, content })
-    } catch { break }
+    } catch (err) {
+      // 압축 폭탄은 strict 경로처럼 실패로: 조용히 멈추면 앞 구역만 읽고 성공으로 나간다
+      if (err instanceof KordocError) throw err
+      break
+    }
   }
   return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
 }

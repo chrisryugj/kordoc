@@ -70,7 +70,7 @@ describe("extractText", () => {
     assert.equal(result, "A$x+1$B")
   })
 
-  it("0x000a 래퍼가 붙은 인라인 수식 컨트롤을 치환", () => {
+  it("강제 줄 나눔(0x000a) 바로 뒤 인라인 수식 컨트롤: 줄 나눔을 내고 수식도 치환", () => {
     const buf = Buffer.alloc(2 + 2 + 16 + 2)
     buf.writeUInt16LE("A".charCodeAt(0), 0)
     buf.writeUInt16LE(0x000a, 2)
@@ -80,7 +80,7 @@ describe("extractText", () => {
     buf.writeUInt16LE("B".charCodeAt(0), 20)
 
     const result = extractTextWithControls(buf, ctrlId => ctrlId === "deqe" ? "$x^2$" : null)
-    assert.equal(result, "A$x^2$B")
+    assert.equal(result, "A\n$x^2$B")
   })
 
   it("강제 줄바꿈(0x000a)은 2바이트만 소비 — 뒤 텍스트 보존", () => {

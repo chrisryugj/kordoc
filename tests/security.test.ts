@@ -15,15 +15,17 @@ import type { CellContext } from "../src/types.js"
 // ─── readRecords: MAX_RECORDS 제한 ─────────────────────
 
 describe("readRecords — MAX_RECORDS 제한", () => {
-  it("500,000개 초과 레코드는 잘림 + 잘림 전 데이터 정합성", () => {
+  it("상한(maxRecords) 초과 레코드는 잘림 + truncated 표시 + 잘림 전 데이터 정합성", () => {
     const recordCount = 500_001
     const buf = Buffer.alloc(recordCount * 4)
     for (let i = 0; i < recordCount; i++) {
       // tagId = i의 하위 10비트, level=0, size=0
       buf.writeUInt32LE((i & 0x3ff) | (0 << 10) | (0 << 20), i * 4)
     }
-    const records = readRecords(buf)
+    const info: { truncated?: boolean } = {}
+    const records = readRecords(buf, info, 500_000)
     assert.equal(records.length, 500_000)
+    assert.equal(info.truncated, true)
     // 잘림 전 데이터 정합성 — 첫 번째와 마지막 레코드의 tagId 검증
     assert.equal(records[0].tagId, 0)
     assert.equal(records[499_999].tagId, 499_999 & 0x3ff)

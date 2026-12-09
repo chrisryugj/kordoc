@@ -22,7 +22,7 @@
 import { createRequire } from "module"
 import { deflateRawSync, inflateRawSync, constants as zlibConstants } from "zlib"
 import {
-  decompressStream, parseFileHeader, readRecords, isExtendedOnlyCtrlChar,
+  decompressStream, parseFileHeader, iterateRecords, isExtendedOnlyCtrlChar,
   TAG_PARA_TEXT, TAG_CTRL_HEADER, TAG_CTRL_DATA, TAG_LIST_HEADER, TAG_TABLE,
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM,
 } from "./hwp5/record.js"
@@ -188,7 +188,9 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     const t = ctrlStack.pop()?.table
     if (t && scrubSplitCells(t, ctx, mode, report)) changed = true
   }
-  for (const rec of readRecords(data)) {
+  // 레코드를 모으지 않고 하나씩: 파서의 레코드 수 상한(readRecords)에 걸리지 않게. 종전엔 50만 번째 뒤 문단의 개인정보가
+  // 가린 사본에 그대로 남고 잔존·미검사 보고도 없었다
+  for (const rec of iterateRecords(data)) {
     while (ctrlStack.length > 0 && ctrlStack[ctrlStack.length - 1].level >= rec.level) pop()
     const top = ctrlStack[ctrlStack.length - 1]
     // 표 칸: TABLE 레코드 뒤의 LIST_HEADER 가 칸(앞의 것은 캡션) — paraCount·속성·폭 다음 colAddr(8)·rowAddr(10)

@@ -6,7 +6,7 @@
  * 좌표 셀 → builder 직접 배치(후행 빈 열 트림 계약)와 손상 표(겹친 앵커) 정리.
  */
 
-import { buildTable, captionedText, convertTableToText, MAX_COLS, MAX_ROWS } from "../table/builder.js"
+import { buildTable, captionedText, convertTableToText, MAX_COLS, MAX_TABLE_CELLS } from "../table/builder.js"
 import type { CellContext, IRBlock, IRTable, IRSpan, InlineStyle } from "../types.js"
 import { CELL_EDGES, type Edges } from "../table/layout-frames.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
@@ -96,7 +96,7 @@ export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
         if (obj.inline && lineOpen) for (const b of obj.blocks) INLINE_JOIN.add(b)
         lineOpen = obj.inline
       }
-      blocks.push(...obj.blocks)
+      for (const b of obj.blocks) blocks.push(b) // 하나씩: 글상자 문단 12만 개면 push(...) 펼침이 호출 스택을 넘는다
     }
     while (segIdx < segments.length) flush()
     // 글 조각이 하나도 없는 각주 anchor — 각주 내용 자체를 문단으로 보존 (아래 단일 문단 경로와 같다)
@@ -133,7 +133,7 @@ export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
     // 본문 없는 각주 anchor — 각주 내용 자체를 문단으로 보존
     blocks.push({ type: "paragraph", text: `(주: ${footnotes.join("; ")})`, pageNumber })
   }
-  for (const obj of objects) blocks.push(...obj.blocks)
+  for (const obj of objects) for (const b of obj.blocks) blocks.push(b)
   return blocks
 }
 
@@ -225,7 +225,9 @@ function resolveCellOverlaps<T extends AddressedCell>(cells: T[], rows: number, 
   const owner = new Map<number, T>()
   const out: T[] = []
   for (const cell of cells) {
-    const r0 = cell.rowAddr ?? 0, c0 = cell.colAddr ?? 0
+    // 격자 밖 앵커(행·열·칸 상한)는 마지막 행·열 칸으로: 그 칸 주인이 있으면 글을 잇고, 없으면 그 자리에 놓는다
+    const r0 = Math.min(cell.rowAddr ?? 0, rows - 1), c0 = Math.min(cell.colAddr ?? 0, cols - 1)
+    const moved = r0 !== (cell.rowAddr ?? 0) || c0 !== (cell.colAddr ?? 0)
     const hit = owner.get(r0 * cols + c0)
     if (hit) {
       if (cell.blocks?.length) {
@@ -244,7 +246,8 @@ function resolveCellOverlaps<T extends AddressedCell>(cells: T[], rows: number, 
     scan: for (let r = r0 + 1; r < r0 + rsIn; r++) {
       for (let c = c0; c < c0 + Math.min(cs, csIn); c++) if (owner.has(r * cols + c)) { rs = r - r0; break scan }
     }
-    const placed = cs === cell.colSpan && rs === cell.rowSpan ? cell : { ...cell, colSpan: cs, rowSpan: rs }
+    const placed = moved ? { ...cell, rowAddr: r0, colAddr: c0, colSpan: cs, rowSpan: rs }
+      : cs === cell.colSpan && rs === cell.rowSpan ? cell : { ...cell, colSpan: cs, rowSpan: rs }
     for (let r = r0; r < Math.min(r0 + rs, rows); r++) for (let c = c0; c < Math.min(c0 + cs, cols); c++) owner.set(r * cols + c, placed)
     out.push(placed)
   }
@@ -257,12 +260,20 @@ function resolveCellOverlaps<T extends AddressedCell>(cells: T[], rows: number, 
  * 자체 그리드를 그대로 IRTable 로 내 빈 입력란 열이 남았다 — 같은 문서 HWPX 보다 1~9열 넓음(서식 표 300+ 실측).
  * 행 묶음은 rowAddr 기준(HWPX <tr> 과 같은 경계), 셀 blocks·제목 셀은 좌표로 재부착.
  * 손상 레코드(행·열 0, 표 밖 앵커)는 표를 버리지 않고 셀 좌표까지 넓힌다 — 글 손실 금지
+ * 격자는 열 MAX_COLS, 행은 칸 예산(MAX_TABLE_CELLS: 열이 적은 긴 표는 1만 행을 넘어도 담는다, builder buildTable 과 같은 예산)과
+ * 호출자 상한(rowCap) 안. 그 밖 앵커의 글은 마지막 행·열 칸에 합치고 onFold 로 그 칸 수를 알린다(종전엔 1만 행·200열 뒤 칸 글이
+ * 경고 없이 빠졌다: 같은 문서 HWPX 는 남는다)
  */
-export function buildAddressedTable(cells: AddressedCell[], rows: number, cols: number, keepAnchoredEmptyCols?: boolean): IRTable | null {
+export function buildAddressedTable(cells: AddressedCell[], rows: number, cols: number, keepAnchoredEmptyCols?: boolean,
+  rowCap = Infinity, onFold?: (cells: number) => void): IRTable | null {
   for (const c of cells) {
-    rows = Math.max(rows, Math.min((c.rowAddr ?? 0) + 1, MAX_ROWS))
-    cols = Math.max(cols, Math.min((c.colAddr ?? 0) + 1, MAX_COLS))
+    rows = Math.max(rows, (c.rowAddr ?? 0) + 1)
+    cols = Math.max(cols, (c.colAddr ?? 0) + 1)
   }
+  cols = Math.min(cols, MAX_COLS)
+  rows = Math.min(rows, rowCap, Math.floor(MAX_TABLE_CELLS / Math.max(cols, 1)))
+  const outside = cells.filter(c => (c.rowAddr ?? 0) >= rows || (c.colAddr ?? 0) >= cols).length
+  if (outside > 0) onFold?.(outside)
   const placed = resolveCellOverlaps(cells, rows, cols)
   const byRow: AddressedCell[][] = Array.from({ length: rows }, () => [])
   for (const c of placed) {
