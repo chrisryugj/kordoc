@@ -699,7 +699,7 @@ describe("CLI·parse-worker 결과 = Node parse() (모델 있을 때만)", () =>
       const want = toWire(await parse(file, options))
       assert.ok(want.success && want.ocrLines.length === 1)
 
-      const cli = await run([file, "--format", "json", "--silent", "--ocr", "--ocr-lines-all", "--ocr-det", "mobile",
+      const cli = await run([file, "--format", "json", "--silent", "--ocr-mode", "on", "--ocr-lines-all", "--ocr-det", "mobile",
         "--ocr-det-long-side", "1280", "--ocr-rec", rec, "--ocr-rec-sha256", sha256])
       assert.equal(cli.code, 0)
       assert.deepEqual(JSON.parse(cli.out), want)
@@ -732,7 +732,7 @@ describe("CLI·parse-worker 결과 = Node parse() (모델 있을 때만)", () =>
       const options: ParseOptions = { ocr: true, ocrLines: "all", ocrRec: "handwriting" }
       const want = toWire(await parse(file, options))
       assert.ok(want.success && want.ocrLines.length === 1)
-      const cli = await run([file, "--format", "json", "--silent", "--ocr", "--ocr-lines-all", "--ocr-rec", "handwriting"])
+      const cli = await run([file, "--format", "json", "--silent", "--ocr-mode", "on", "--ocr-lines-all", "--ocr-rec", "handwriting"])
       assert.equal(cli.code, 0)
       assert.deepEqual(JSON.parse(cli.out), want)
       const worker = await run(["parse-worker", "--protocol", "2"], JSON.stringify({ id: 1, cmd: "parse", file, options }) + "\n")

@@ -76,9 +76,8 @@ export function badXrefPdf(): Buffer {
   return Buffer.from(out, "latin1")
 }
 
-/** 쪽마다 글 한 줄(텍스트층)인 PDF — sizes 는 쪽별 [가로, 세로] pt. 글이 20자를 넘어 OCR 대상이 아니다 */
-export function textPdf(sizes: Array<[number, number]>): Buffer {
-  const content = "BT /F1 6 Tf 10 40 Td (Native text layer line with enough characters) Tj ET"
+export function textPdf(sizes: Array<[widthPt: number, heightPt: number]>, line = "Native text layer line with enough characters"): Buffer {
+  const content = `BT /F1 6 Tf 10 40 Td (${line}) Tj ET`
   const kids = sizes.map((_, i) => `${4 + i * 2} 0 R`).join(" ")
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",

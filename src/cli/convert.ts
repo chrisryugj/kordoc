@@ -12,9 +12,23 @@ import { toHtmlTables } from "../html-tables.js"
 import { htmlCellLinks } from "../html-cell-links.js"
 import { createOutputGuard } from "./output-path.js"
 
-/** --ocr-lines·--ocr-det·--ocr-rec… → ParseOptions. 값 검증은 parse() 가 한다(잘못이면 실패 JSON). 로컬 경로는 현재 디렉터리 기준 절대 경로로 */
-export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> {
-  const out: Pick<ParseOptions, "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> = {}
+export const ocrModes = new Map<string, boolean | "force" | undefined>([
+  ["auto", undefined],
+  ["on", true],
+  ["off", false],
+  ["force", "force"],
+])
+
+export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> {
+  const out: Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> = {}
+  let mode: string | undefined = opts.ocrMode
+  if (mode === undefined) {
+    if (opts.ocr === false) mode = "off"
+    else if (opts.ocrForce) mode = "force"
+    else if (opts.ocr === true) mode = "on"
+  }
+  const ocr = ocrModes.get(mode ?? "auto")
+  if (ocr !== undefined) out.ocr = ocr
   const file = (path: string, sha256: unknown) => ({ path: resolve(path), sha256: typeof sha256 === "string" ? sha256 : "" })
   if (opts.ocrLinesAll) out.ocrLines = "all"
   else if (opts.ocrLines) out.ocrLines = true
@@ -68,9 +82,6 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       if (opts.headerFooter === false) parseOptions.removeHeaderFooter = false
       if (opts.tables === false) parseOptions.tables = false
       if (opts.formulaOcr) parseOptions.formulaOcr = true
-      if (opts.ocr === false) parseOptions.ocr = false
-      else if (opts.ocrForce) parseOptions.ocr = "force"
-      else if (opts.ocr === true) parseOptions.ocr = true
       Object.assign(parseOptions, cliOcrEngineOptions(opts))
       if (opts.dedupeHeaders) parseOptions.dedupeRunningHeaders = true
       if (opts.keepEmptyCols) parseOptions.keepTrailingEmptyCols = true
