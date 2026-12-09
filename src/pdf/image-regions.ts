@@ -3,6 +3,7 @@
  */
 
 import { OPS } from "./ops.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 export interface ImageRegion {
   x1: number; y1: number; x2: number; y2: number
@@ -24,7 +25,7 @@ function transformedRect(ctm: number[], x: number, y: number, w: number, h: numb
   const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]
   const xs = corners.map(([u, v]) => ctm[0] * u + ctm[2] * v + ctm[4])
   const ys = corners.map(([u, v]) => ctm[1] * u + ctm[3] * v + ctm[5])
-  return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) }
+  return { x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys) }
 }
 
 function intersect(a: ImageRegion, b: ImageRegion | null): ImageRegion {

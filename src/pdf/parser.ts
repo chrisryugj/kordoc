@@ -17,7 +17,7 @@ import { unframeLayoutTables, CONTENT_CELLS, CELL_BASELINES } from "../table/lay
 import { CELL_LINES, CLIP_TABLES, IMAGE_CELLS } from "./table-meta.js"
 import { extractImageRegions, extractLines } from "./line-detector.js"
 import { mergeOcrImageRegions, type ImageRegion } from "./ocr-region-merge.js"
-import { openHayro, HayroOpenError, type HayroDoc } from "./hayro.js"
+import { openHayro, HayroOpenError, HayroLimitError, type HayroDoc } from "./hayro.js"
 import { hayroTextPage, hayroFontInfo } from "./hayro-text.js"
 import { hayroOps, hayroFontData } from "./hayro-ops.js"
 import { pdfInfo, pdfLinkAnnotations } from "./hayro-meta.js"
@@ -60,6 +60,7 @@ import { applyFormulaOcr } from "./formula-ocr.js"
 import { handwritingFallbackModels, ocrModelsCached, resolveOcrModels } from "../ocr/models.js"
 import { validateOcrOptions } from "../ocr/options.js"
 import { splitContactTables } from "./contact-table.js"
+import { pushAll } from "./large-arrays.js"
 
 // 기존 공개 API 경로 유지 — 이동된 함수의 re-export
 
@@ -208,7 +209,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           const view = doc.pageView(number - 1)
           const content = hayroTextPage(doc, number)
           pageHeights.set(number, view[3]! - view[1]!)
-          headerContext.push(...marginContextBlocks(content.items, number, view))
+          pushAll(headerContext, marginContextBlocks(content.items, number, view))
         } catch { /* unavailable context leaves selected content intact */ }
       }
     }
@@ -222,6 +223,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       if (Date.now() - lastYield >= YIELD_EVERY_MS) { await yieldToEventLoop(); lastYield = Date.now() }
       try {
         const page = hayroTextPage(doc, i)
+        if (page.cut) warnings.push({ page: i, message: `페이지 ${i} 해석이 일 상한(연산자·폼 그리기·계획 크기)에 닿아 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.
         const [viewX1, viewY1, viewX2, viewY2] = doc.pageView(i - 1) as [number, number, number, number]
@@ -266,13 +268,13 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             else if (it.width >= size * 0.35) kept.push(it)
           }
           rawItems.length = 0
-          rawItems.push(...kept)
+          pushAll(rawItems, kept)
         }
         // 자간 넓힌 한글 줄의 pdfjs 가짜 공백("한 국 정부 가") — 친 공백을 늘 공백 글리프로 찍는 한컴 PDF 만
         if (hancomPdf) joinTrackedHangul(rawItems, rawOps.fnArray, rawOps.argsArray)
         restoreSoftHyphens()
         // 공백으로 적힌 글머리 점 — 글리프 흐름을 맞대는 위 단계들이 끝난 뒤에 덧붙인다
-        rawItems.push(...spaceMappedDots(rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined))
+        pushAll(rawItems, spaceMappedDots(rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined))
         const items = normalizeItems(occluded.size ? rawItems.filter(it => !occluded.has(it)) : rawItems)
         if (!preciseGaps) for (const it of items) { delete it.fx; delete it.fw }
 
@@ -390,7 +392,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         try {
           const { blocks: imgBlocks, images: pageImages } = await extractPageImages(imagePage, opList.fnArray, opList.argsArray, i, imageState, warnings, options?.images !== false, readQr ?? undefined)
           if (imgBlocks.length > 0) pageImageBlocks.set(i, imgBlocks)
-          extractedImages.push(...pageImages)
+          pushAll(extractedImages, pageImages)
         } catch { /* 이미지 추출 실패가 텍스트 파싱을 막지 않도록 */ }
 
         // 이미지 기반 PDF 감지 + 크기 제한용 문자 수 집계 + 페이지 품질 신호
@@ -422,6 +424,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       } catch (pageErr) {
         // 크기 초과는 전체 중단
         if (pageErr instanceof KordocError) throw pageErr
+        // 문서 해석 일 상한을 다 썼으면 남은 쪽은 읽지 않는다(쪽마다 같은 경고를 쌓지 않는다)
+        if (pageErr instanceof HayroLimitError) {
+          warnings.push({ page: i, message: `PDF 해석 일 상한(연산자·폼 그리기·계획 크기)에 닿아 ${i}쪽부터 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+          break
+        }
         warnings.push({ page: i, message: `페이지 ${i} 파싱 실패: ${pageErr instanceof Error ? pageErr.message : "알 수 없는 오류"}`, code: "PARTIAL_PARSE" })
       }
     }
@@ -488,10 +495,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             }
             if (replacePages.size) {
               const merged = blocks.filter(b => !(b.pageNumber && replacePages.has(b.pageNumber)))
-              for (const [p, obs] of ocrPageBlocks) if (replacePages.has(p)) merged.push(...obs)
+              for (const [p, obs] of ocrPageBlocks) if (replacePages.has(p)) pushAll(merged, obs)
               merged.sort((a, b) => (a.pageNumber ?? 0) - (b.pageNumber ?? 0))
               blocks.length = 0
-              blocks.push(...merged)
+              pushAll(blocks, merged)
             }
             for (const pq of pageQuality) if (ocrDone.has(pq.page)) pq.ocrApplied = true
             warnings.push({
@@ -569,10 +576,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       }
       // 쪽 높이 문단·쪽 끝까지 내려온 표에 흡수된 같은 머리·바닥글
       const stripped = stripAbsorbedRunningLines(blocks, pageHeights, running)
-      if (stripped !== blocks) { blocks.length = 0; blocks.push(...stripped) }
+      if (stripped !== blocks) { blocks.length = 0; pushAll(blocks, stripped) }
       // 쪽 옆 띠의 장·절 색인 탭(좌우 바깥 띠에 되풀이되는 짧은 글)
       const kept = removeSideTabs(blocks, pageWidths)
-      if (kept !== blocks) { blocks.length = 0; blocks.push(...kept) }
+      if (kept !== blocks) { blocks.length = 0; pushAll(blocks, kept) }
     }
 
     // 쪽을 넘는 칸의 1칸 조각을 앞 쪽 표 그 칸에 붙인 뒤(행으로 갈리지 않게) 페이지 걸친 표 병합 —

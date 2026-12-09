@@ -6,6 +6,7 @@ import { cleanCellText } from "./cell-text.js"
 import type { WrapLexicon } from "./line-wrap.js"
 import { CELL_EDGES } from "../table/layout-frames.js"
 import { CLIP_TABLES, FRAME_TITLE_BLOCKS, TABLE_COLXS } from "./table-meta.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** Native frame bounds survive paragraph reflow and later OCR-region insertion. */
 export const FRAME_READING_UNITS = new WeakMap<IRBlock, { blocks: IRBlock[]; bbox: BoundingBox }>()
@@ -49,15 +50,15 @@ export function takeFrameSpanningText(items: NormItem[], cutX: number, pageNum: 
   })
   const taken = new Set<NormItem>(), blocks: IRBlock[] = []
   for (let r = 0; r < rows.length; r++) for (const run of rows[r]) {
-    if (taken.has(run[0]) || run[0].x >= cutX || Math.max(...run.map(i => i.x + i.w)) <= cutX) continue
-    const lines = [run], fs = Math.max(...run.map(i => i.fontSize))
-    const left = run[0].x, right = Math.max(...run.map(i => i.x + i.w))
+    if (taken.has(run[0]) || run[0].x >= cutX || maxOf(run.map(i => i.x + i.w)) <= cutX) continue
+    const lines = [run], fs = maxOf(run.map(i => i.fontSize))
+    const left = run[0].x, right = maxOf(run.map(i => i.x + i.w))
     if (right - left < span * 0.75) continue
     let prevY = run[0].y
     for (let next = r + 1; next < rows.length && rows[next].length === 1; next++) {
       const tail = rows[next][0], y = tail[0].y
       if (taken.has(tail[0]) || prevY - y > fs * 1.8 || tail[0].x < left - 1 || tail[0].x > left + fs * 2 ||
-          tail.some(i => Math.abs(i.fontSize - fs) > fs * 0.15) || Math.max(...tail.map(i => i.x + i.w)) > right + 1) break
+          tail.some(i => Math.abs(i.fontSize - fs) > fs * 0.15) || maxOf(tail.map(i => i.x + i.w)) > right + 1) break
       lines.push(tail)
       prevY = y
     }
@@ -104,9 +105,9 @@ export function groupFrameParagraphUnits(units: IRBlock[][], frames: IRBlock[][]
     if (unit.length < 2 || FRAME_READING_UNITS.get(unit[0])?.blocks === unit) continue
     const bs = unit.map(b => b.bbox).filter((b): b is BoundingBox => !!b)
     if (bs.length !== unit.length) continue
-    const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y))
+    const x = minOf(bs.map(b => b.x)), y = minOf(bs.map(b => b.y))
     recordFrameReadingUnit(unit, { page: bs[0].page, x, y,
-      width: Math.max(...bs.map(b => b.x + b.width)) - x, height: Math.max(...bs.map(b => b.y + b.height)) - y })
+      width: maxOf(bs.map(b => b.x + b.width)) - x, height: maxOf(bs.map(b => b.y + b.height)) - y })
   }
   return out
 }

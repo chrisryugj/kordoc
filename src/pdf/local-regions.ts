@@ -1,6 +1,7 @@
 import type { IRBlock } from "../types.js"
 import { computeBBox, dominantStyle, groupByY, mergeLineSimple, type NormItem } from "./text-line.js"
 import { noteLines } from "./page-regions.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** Attach an oversized initial to the first body line it visually starts. */
 export function attachDropCaps(lines: NormItem[][]): NormItem[][] {
@@ -28,10 +29,10 @@ export function splitSidebarTitleRegion(items: NormItem[]): NormItem[][] | null 
   if (items.length < 30) return null
   const sizes = items.map(item => item.fontSize).filter(size => size > 0).sort((a, b) => a - b)
   const bodySize = sizes[Math.floor(sizes.length / 2)]
-  const minX = Math.min(...items.map(item => item.x))
-  const maxX = Math.max(...items.map(item => item.x + item.w))
-  const minY = Math.min(...items.map(item => item.y))
-  const maxY = Math.max(...items.map(item => item.y))
+  const minX = minOf(items.map(item => item.x))
+  const maxX = maxOf(items.map(item => item.x + item.w))
+  const minY = minOf(items.map(item => item.y))
+  const maxY = maxOf(items.map(item => item.y))
   const spanX = maxX - minX
   const spanY = maxY - minY
   if (spanX < 300 || spanY < 300) return null
@@ -39,17 +40,17 @@ export function splitSidebarTitleRegion(items: NormItem[]): NormItem[][] | null 
     item.x < minX + spanX * 0.4 && item.y > minY + spanY * 0.55 &&
     item.text.trim().length >= 2)
   if (titles.length < 2 || titles.length > 4) return null
-  const titleLeft = Math.min(...titles.map(item => item.x))
-  const titleRight = Math.max(...titles.map(item => item.x + item.w))
-  const titleTop = Math.max(...titles.map(item => item.y))
-  if (Math.max(...titles.map(item => Math.abs(item.x - titleLeft))) > bodySize * 2 ||
+  const titleLeft = minOf(titles.map(item => item.x))
+  const titleRight = maxOf(titles.map(item => item.x + item.w))
+  const titleTop = maxOf(titles.map(item => item.y))
+  if (maxOf(titles.map(item => Math.abs(item.x - titleLeft))) > bodySize * 2 ||
     titleRight > minX + spanX * 0.55) return null
   const prose = items.filter(item => item.x >= titleRight + 20 && item.fontSize < bodySize * 2.2 &&
     item.y <= titleTop + bodySize && item.y >= minY + spanY * 0.08)
   if (prose.length < 20 || prose.reduce((n, item) => n + item.text.length, 0) < 500) return null
-  const proseLeft = Math.min(...prose.map(item => item.x))
-  const bodyBottom = Math.min(...prose.map(item => item.y))
-  const bodyTop = Math.max(...prose.map(item => item.y))
+  const proseLeft = minOf(prose.map(item => item.x))
+  const bodyBottom = minOf(prose.map(item => item.y))
+  const bodyTop = maxOf(prose.map(item => item.y))
   if (bodyTop < titleTop - bodySize * 3 || bodyBottom > minY + spanY * 0.4) return null
   const titleSet = new Set(titles)
   const upper: NormItem[] = [], sidebar: NormItem[] = [], body: NormItem[] = [], footer: NormItem[] = []
@@ -83,8 +84,8 @@ export function splitTrailingColumnRegion(items: NormItem[]): NormItem[][] | nul
   const lower = lowerLines.flat()
   const fontSizes = lower.map(item => item.fontSize).filter(size => size > 0).sort((a, b) => a - b)
   const bodySize = fontSizes[Math.floor(fontSizes.length / 2)] ?? 0
-  const minX = Math.min(...lower.map(item => item.x))
-  const maxX = Math.max(...lower.map(item => item.x + item.w))
+  const minX = minOf(lower.map(item => item.x))
+  const maxX = maxOf(lower.map(item => item.x + item.w))
   if (maxX - minX < 300) return null
 
   let best: { x: number; paired: number; balance: number } | null = null
@@ -100,7 +101,7 @@ export function splitTrailingColumnRegion(items: NormItem[]): NormItem[][] | nul
       if (left.length) leftRows++
       if (right.length) rightRows++
       if (!left.length || !right.length) continue
-      const gap = Math.min(...right.map(item => item.x)) - Math.max(...left.map(item => item.x + item.w))
+      const gap = minOf(right.map(item => item.x)) - maxOf(left.map(item => item.x + item.w))
       const lChars = left.reduce((n, item) => n + item.text.length, 0)
       const rChars = right.reduce((n, item) => n + item.text.length, 0)
       if (gap < Math.max(10, bodySize * 1.25) || lChars < 28 || rChars < 28) continue

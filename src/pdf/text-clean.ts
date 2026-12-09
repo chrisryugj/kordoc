@@ -11,6 +11,7 @@ import { stripControlChars } from "./quality.js"
 import { collapseEvenSpacing } from "./text-line.js"
 import { wrapJoiner } from "./line-wrap.js"
 import { FRAME_TITLE_BLOCKS } from "./table-meta.js"
+import { pushAll } from "./large-arrays.js"
 
 /**
  * 한컴 PDF 가 가운뎃점(ㆍ U+318D)을 조합형 중성 아래아(ᆞ U+119E)로 내는 것을 되돌린다.
@@ -92,7 +93,7 @@ export function splitSingleCellTables(blocks: IRBlock[]): IRBlock[] {
     const lines = (cell.text ?? "").split(/\n/).map((l) => l.trim()).filter(Boolean)
     // 표에 붙은 캡션은 푼 줄 앞 문단으로 남긴다 (표를 풀면서 캡션까지 사라지던 것)
     if (t?.caption?.trim()) out.push({ type: "paragraph", text: t.caption.trim(), pageNumber: b.pageNumber, bbox: b.bbox })
-    if (cell.blocks?.length) { out.push(...splitSingleCellTables(cell.blocks)); continue }
+    if (cell.blocks?.length) { pushAll(out, splitSingleCellTables(cell.blocks)); continue }
     for (const text of lines) out.push({ type: "paragraph", text, pageNumber: b.pageNumber, bbox: b.bbox })
   }
   return out

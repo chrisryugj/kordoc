@@ -2,6 +2,7 @@
 import { OPS, ImageKind } from "./ops.js"
 import type { NormItem } from "./text-line.js"
 import { extractImageRegions, type ImageRegion } from "./image-regions.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 export interface Pixels { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }
 export interface PageObjects {
@@ -32,8 +33,8 @@ function hollowCircle(image: Pixels | null): boolean {
     if (max < 180) dark.push({ x, y })
   }
   if (white < width * height * 0.65 || dark.length < width * height * 0.025 || dark.length > width * height * 0.3) return false
-  const x0 = Math.min(...dark.map(p => p.x)), x1 = Math.max(...dark.map(p => p.x))
-  const y0 = Math.min(...dark.map(p => p.y)), y1 = Math.max(...dark.map(p => p.y))
+  const x0 = minOf(dark.map(p => p.x)), x1 = maxOf(dark.map(p => p.x))
+  const y0 = minOf(dark.map(p => p.y)), y1 = maxOf(dark.map(p => p.y))
   const w = x1 - x0 + 1, h = y1 - y0 + 1, radius = (w + h) / 4
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
   if (Math.abs(w - h) > Math.min(w, h) * 0.15 || w < width * 0.4 || w > width * 0.85 ||

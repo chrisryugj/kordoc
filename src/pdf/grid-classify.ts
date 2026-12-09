@@ -2,6 +2,7 @@
 import type { IRTable } from "../types.js"
 import type { NormItem } from "./text-line.js"
 import type { TableGrid, LineSegment } from "./line-types.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 // ─── 프로즈 박스 감지 (라벨탭 위 전폭 프로즈) ──────────
 /** 내부 수직 구분선 없는 전폭 행이 표 높이에서 차지해야 할 최소 비율 (기하 신호) */
@@ -44,7 +45,7 @@ export function isTextRunClipStrip(grid: TableGrid, items: NormItem[]): boolean 
   return grid.cells.every(cell => {
     const b = cell.bbox
     const inside = items.filter(it => it.x + it.w / 2 > b.x1 && it.x + it.w / 2 < b.x2 && it.y + it.h / 2 > b.y1 && it.y + it.h / 2 < b.y2)
-    return inside.length > 0 && Math.abs(Math.min(...inside.map(it => it.x)) - b.x1) <= 0.5 && h <= 1.6 * Math.max(...inside.map(it => it.fontSize))
+    return inside.length > 0 && Math.abs(minOf(inside.map(it => it.x)) - b.x1) <= 0.5 && h <= 1.6 * maxOf(inside.map(it => it.fontSize))
   })
 }
 
@@ -102,7 +103,7 @@ function isLabelTabBox(grid: TableGrid, divided: boolean[], items: NormItem[], s
     return cy > bodyTop && cy < b.y2 && cx > b.x1 && cx < b.x2 && it.text.trim()
   })
   if (!label.length) return false
-  const x1 = Math.min(...label.map(it => it.x)), x2 = Math.max(...label.map(it => it.x + it.w))
+  const x1 = minOf(label.map(it => it.x)), x2 = maxOf(label.map(it => it.x + it.w))
   return label.reduce((n, it) => n + it.text.replace(/\s/g, "").length, 0) <= 12 && x2 - x1 <= 0.6 * (b.x2 - b.x1)
 }
 

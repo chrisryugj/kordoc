@@ -14,6 +14,7 @@
 import type { LineSegment } from "./line-types.js"
 import { buildTableGrids } from "./table-grid.js"
 import { type NormItem, groupByY } from "./text-line.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 목 코드 줄 ("201 일반운영비", OCR 은 띄어쓰기를 잃는다 "01사무관리비") */
 const CODE = /^\d{2,3}\s*[가-힣]/
@@ -55,7 +56,7 @@ export function splitBudgetSubRows(
           const prevCode = CODE.test(head(lines[i - 1]))
           const bullet = BULLET.test(t) || (prevCode && !code && right.some(it => Math.abs(it.y - lines[i][0].y) <= 3))
           if (code || (bullet && afterCode)) {
-            const above = Math.min(...lines[i - 1].map(it => it.y)), below = Math.max(...lines[i].map(it => it.y + it.h))
+            const above = minOf(lines[i - 1].map(it => it.y)), below = maxOf(lines[i].map(it => it.y + it.h))
             if (above > below) cuts.push((above + below) / 2)
           }
           // 글머리도 금액도 못 찾은 긴 줄은 이미 시작된 내역이다(금액이 꺾인 둘째 줄에 맞춰진 "사회적경제육성위원회 등 회의참석수당⏎

@@ -10,6 +10,7 @@
  */
 
 import type { NormItem } from "./text-line.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 격자 윗변에서 머리 줄 기준선까지 허용 거리 (글자 크기 배수) */
 const MAX_GAP_K = 2.2
@@ -25,9 +26,9 @@ export function headerLineAbove(free: NormItem[], colXs: number[], top: number):
   const above = free.filter(it => it.y > top && it.text.trim())
   if (above.length === 0) return null
   // 격자에 가장 가까운 줄
-  const baseY = Math.min(...above.map(it => it.y))
+  const baseY = minOf(above.map(it => it.y))
   const line = above.filter(it => Math.abs(it.y - baseY) <= Math.max(2, it.fontSize * 0.3))
-  const fs = Math.max(...line.map(it => it.fontSize))
+  const fs = maxOf(line.map(it => it.fontSize))
   if (baseY - top > fs * MAX_GAP_K) return null
   // 표 캡션 줄("Table 7.1. | Types of …")은 머리행이 아니다
   const text = [...line].sort((a, b) => a.x - b.x).map(it => it.text).join(" ").trim()

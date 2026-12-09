@@ -4,6 +4,7 @@ import { WrapLexicon, bodyLineJoins, wrapJoiner, startsNewItem, PARA_LAST_LINE, 
 import { computeBBox, dominantStyle, mergeLineSimple, sortLineByX, type NormItem } from "./text-line.js"
 import { tagScripts } from "./script-items.js"
 import { XY_WRAP_BANDS, tocRecordBoundaries } from "./xy-cut.js"
+import { maxOf, pushAll } from "./large-arrays.js"
 
 /** 문단 블록의 서체별 글자 수 — 앞머리만 굵은 문장("Definition 1. A universe…")은 서체 차이로 제목이 아니다 */
 export const FACE_CHARS = new WeakMap<IRBlock, Map<string, number>>()
@@ -65,7 +66,7 @@ export function pushLineParagraphs(out: IRBlock[], yLines: NormItem[][], pageNum
   // 열면 앞 낱말에 붙은 원어·풀이다("공적개발원조⏎(ODA)", "하네스⏎(safety harness)" — 약어만 든 괄호는 원문도 띄운 곳이 섞여 형태 규칙이
   // 띄운다). hwpx↔pdf 744쌍에서 이 꼴 78곳 모두 원문이 붙여 썼다. 한글·숫자로 여는 괄호("등⏎(국회의원)"·"지역⏎(2024년")는 원문도 띄운
   // 곳이 섞이고, 덜 찬 줄은 원문 줄바꿈이다(ASEAN 노동장관회의 "…역량 인증⏎(Advancing …)")
-  const blockRight = Math.max(...geo.map(g => g.right))
+  const blockRight = maxOf(geo.map(g => g.right))
   for (let i = 0; i + 1 < lines.length; i++) {
     const last = lines[i].items.reduce((a, b) => (b.x + b.w > a.x + a.w ? b : a))
     if (joins[i] === "" && last.spaceAfter) joins[i] = " "
@@ -92,7 +93,7 @@ export function pushLineParagraphs(out: IRBlock[], yLines: NormItem[][], pageNum
     const srcLines = [lines[i].items]
     for (; i + 1 < lines.length && joins[i] !== "\n"; i++) {
       text += joins[i] + lines[i + 1].text
-      items.push(...lines[i + 1].items)
+      pushAll(items, lines[i + 1].items)
       srcLines.push(lines[i + 1].items)
     }
     // 첨자 태그 — 줄 이음 판정(평문)을 다 한 뒤에

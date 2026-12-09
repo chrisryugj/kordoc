@@ -11,6 +11,7 @@
 import type { LineSegment, TableGrid } from "./line-types.js"
 import { VERTEX_MERGE_FACTOR } from "./line-types.js"
 import { hasShadedRowBands } from "./shaded-row-bands.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 선 교차점 (Vertex) — ODL의 핵심 개념 */
 interface Vertex {
@@ -296,8 +297,8 @@ export function buildTableGrids(
 
     // 좁은 표의 오른쪽 셀 안에서 같은 바깥 테두리까지 반복된 밑줄은 행 경계가
     // 아니다. 전역적으로 1교차 선을 버리면 부분 괘선인 실제 표까지 손상된다.
-    const leftEdge = Math.min(...vLines.map(v => v.x1))
-    const rightEdge = Math.max(...vLines.map(v => v.x1))
+    const leftEdge = minOf(vLines.map(v => v.x1))
+    const rightEdge = maxOf(vLines.map(v => v.x1))
     const underlines = hLines.filter(h => {
       const crossings = new Set<number>()
       for (const v of vLines) {
@@ -487,7 +488,7 @@ function headBandTiles(clips: TableGrid[], l: TableGrid, near: (a: number, b: nu
   if (band.length < 2 || !near(band[0].bbox.x1, l.bbox.x1) || !near(band[band.length - 1].bbox.x2, l.bbox.x2)) return []
   // 이웃 클립은 맞닿거나 겹친다(겹선 안쪽 클립은 3pt 남짓 겹친다)
   if (band.some((c, k) => k > 0 && c.bbox.x1 > band[k - 1].bbox.x2 + SHADE_CLIP_TOL)) return []
-  const bottom = Math.min(...band.map(c => c.bbox.y1))
+  const bottom = minOf(band.map(c => c.bbox.y1))
   const body = { ...l.bbox, y2: bottom }
   return clips.some(o => !band.includes(o) && overlaps(o.bbox, body)) ? [] : band
 }
@@ -725,8 +726,8 @@ function splitNestedBoxes(group: TypedLine[]): { outer: TypedLine[]; nested: Typ
   const boxes = comps.map(c => {
     const hs = c.filter(l => l.type === "h"), vs = c.filter(l => l.type === "v")
     if (hs.length < 2 || vs.length < 2) return null
-    const x1 = Math.min(...vs.map(v => v.x1)), x2 = Math.max(...vs.map(v => v.x1))
-    const y1 = Math.min(...hs.map(h => h.y1)), y2 = Math.max(...hs.map(h => h.y1))
+    const x1 = minOf(vs.map(v => v.x1)), x2 = maxOf(vs.map(v => v.x1))
+    const y1 = minOf(hs.map(h => h.y1)), y2 = maxOf(hs.map(h => h.y1))
     if (x2 - x1 < 1 || y2 - y1 < 1) return null
     const cover = (segs: Array<[number, number]>, a: number, b: number) =>
       segs.reduce((s, [p, q]) => s + Math.max(0, Math.min(q, b) - Math.max(p, a)), 0) >= (b - a) * NEST_EDGE_COVER
@@ -735,8 +736,8 @@ function splitNestedBoxes(group: TypedLine[]): { outer: TypedLine[]; nested: Typ
     return edgeH(y1) && edgeH(y2) && edgeV(x1) && edgeV(x2) ? { x1, y1, x2, y2 } : null
   })
   const bboxOf = (c: TypedLine[]) => ({
-    x1: Math.min(...c.map(l => Math.min(l.x1, l.x2))), x2: Math.max(...c.map(l => Math.max(l.x1, l.x2))),
-    y1: Math.min(...c.map(l => Math.min(l.y1, l.y2))), y2: Math.max(...c.map(l => Math.max(l.y1, l.y2))),
+    x1: minOf(c.map(l => Math.min(l.x1, l.x2))), x2: maxOf(c.map(l => Math.max(l.x1, l.x2))),
+    y1: minOf(c.map(l => Math.min(l.y1, l.y2))), y2: maxOf(c.map(l => Math.max(l.y1, l.y2))),
   })
   const extents = comps.map(bboxOf)
   const nestedIdx = new Set<number>()

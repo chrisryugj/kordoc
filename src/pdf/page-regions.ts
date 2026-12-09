@@ -7,6 +7,7 @@ import type { IRBlock, IRCell } from "../types.js"
 import { detectClusterTables } from "./cluster-detector.js"
 import { type NormItem, computeBBox, groupByY, mergeLineSimple } from "./text-line.js"
 import { type ColRect } from "./two-column.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /**
  * 2단 조판 본문을 읽기 순서 그룹으로 분리 — 전폭 줄(제목·목차)의 y를 경계로
@@ -62,7 +63,7 @@ export function splitTwoColumnProse(items: NormItem[], cutX: number): NormItem[]
   for (let k = 0; k <= crossLines.length; k++) {
     const L = leftRest.filter(i => bandOf(i.y) === k)
     const R = rightRest.filter(i => bandOf(i.y) === k)
-    groups.push(...columnPair(L, R))
+    pushAll(groups, columnPair(L, R))
     // 편입한 조각이 뒤에 붙어 있어 y 순으로 — groupByY 는 y 순서를 전제한다(떠 있는 첨자가 줄을 번갈아 쪼갠다)
     if (k < crossLines.length) groups.push(crossLines[k].sort((a, b) => b.y - a.y || a.x - b.x))
   }
@@ -87,10 +88,10 @@ function medianOf(values: number[]): number {
 export function noteLines(lines: NormItem[][]): number {
   // 본문 크기는 줄의 25% 이상을 차지하는 가장 큰 글자 크기 — 각주 줄이 본문보다 많은 단은 중앙값이 각주 크기가 되고,
   // 단 맨 위가 작은 캡션인 단(ODL 008 우단)은 첫 줄이 본문이 아니다
-  const sizes = lines.map(l => Math.max(...l.map(i => i.fontSize)))
-  const body = Math.max(0, ...sizes.filter(s => sizes.filter(o => Math.abs(o - s) < 0.5).length >= lines.length * 0.25))
+  const sizes = lines.map(l => maxOf(l.map(i => i.fontSize)))
+  const body = Math.max(0, maxOf(sizes.filter(s => sizes.filter(o => Math.abs(o - s) < 0.5).length >= lines.length * 0.25)))
   let n = 0
-  while (n < lines.length && Math.max(...lines[lines.length - 1 - n].map(i => i.fontSize)) <= body * 0.9) n++
+  while (n < lines.length && maxOf(lines[lines.length - 1 - n].map(i => i.fontSize)) <= body * 0.9) n++
   if (n === 0 || lines.length - n < 3) return 0
   const tail = lines.slice(lines.length - n)
   return tail.some(l => NOTE_START.test(mergeLineSimple(l))) ? n : 0
@@ -105,7 +106,7 @@ function columnPair(left: NormItem[], right: NormItem[]): NormItem[][] {
   const fs = medianOf([...left, ...right].map(i => i.fontSize)) || 10
   // 두 단 맨 위 같은 높이 줄 — 아래로 큰 틈이 있으면 쪽 머리. 틈은 그 줄 글자 크기로도 잰다: 슬라이드 두 패널 제목(11pt, 줄 간격 21pt)은
   // 쪽 글 대부분이 5pt 차트 라벨이라 중앙값 기준으로는 꺾인 제목의 줄 간격도 큰 틈이 되어 두 제목이 한 줄로 붙었다(ODL 199)
-  const headFs = (line: NormItem[]) => Math.max(fs, ...line.map(i => i.fontSize))
+  const headFs = (line: NormItem[]) => Math.max(fs, maxOf(line.map(i => i.fontSize)))
   if (L.length > 1 && R.length > 1 && Math.abs(L[0][0].y - R[0][0].y) <= 2 &&
       L[0][0].y - L[1][0].y >= headFs(L[0]) * 2 && R[0][0].y - R[1][0].y >= headFs(R[0]) * 2) {
     out.push([...L[0], ...R[0]])
@@ -184,7 +185,7 @@ export function stackedTableBands(items: NormItem[]): { tables: NormItem[][]; be
   const lines = groupByY(items)
   if (lines.length < 16) return null
   const dense = lines.map(line => line.length >= 6 &&
-    Math.max(...line.map(i => i.x + i.w)) - Math.min(...line.map(i => i.x)) >= 300)
+    maxOf(line.map(i => i.x + i.w)) - minOf(line.map(i => i.x)) >= 300)
   const runs: Array<{ start: number; end: number }> = []
   for (let i = 0; i < dense.length;) {
     if (!dense[i]) { i++; continue }
@@ -283,12 +284,12 @@ export function threeColumnInfographic(items: NormItem[]): NormItem[][] | null {
 export function figureColumnBands(items: NormItem[], figures: ColRect[]): NormItem[][] | null {
   const lines = groupByY([...items].sort((a, b) => b.y - a.y || a.x - b.x))
   if (lines.length < 10) return null
-  const minX = Math.min(...items.map(i => i.x)), maxX = Math.max(...items.map(i => i.x + i.w))
+  const minX = minOf(items.map(i => i.x)), maxX = maxOf(items.map(i => i.x + i.w))
   const span = maxX - minX
   if (span < 200) return null
   const full = (line: NormItem[]) => {
     const s = [...line].sort((a, b) => a.x - b.x)
-    const fs = Math.max(...s.map(i => i.fontSize))
+    const fs = maxOf(s.map(i => i.fontSize))
     if (s[s.length - 1].x + s[s.length - 1].w - s[0].x < span * 0.75) return false
     // 본문 줄과 옆 단 캡션 줄이 같은 높이에 나란하면 한 줄로 묶인다 — 틈 양쪽 글자 크기가 다르면 두 단의 줄이다
     const sizeOf = (part: NormItem[]) => {
@@ -311,7 +312,7 @@ export function figureColumnBands(items: NormItem[], figures: ColRect[]): NormIt
   for (const seg of segs) {
     const flat = seg.lines.flat()
     if (seg.full || seg.lines.length < 3) { out.push(flat); continue }
-    const top = Math.max(...flat.map(i => i.y + (i.h || i.fontSize))), bottom = Math.min(...flat.map(i => i.y))
+    const top = maxOf(flat.map(i => i.y + (i.h || i.fontSize))), bottom = minOf(flat.map(i => i.y))
     const rects: ColRect[] = [...flat.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h || i.fontSize })),
       ...figures.filter(f => f.y < top && f.y + f.h > bottom)]
     let best: { x: number; w: number } | null = null, run: number | null = null
@@ -343,9 +344,9 @@ export function figureColumnBands(items: NormItem[], figures: ColRect[]): NormIt
     // 한 단의 끝줄이 다른 단 맨 아래보다도 아래에 있으면(쪽 꼬리말 "312 | Grouper …") 두 단 뒤에 온다. 같은 단 줄 간격으로 이어진 줄은
     // 그 단의 글이다 — 큰 틈(글자 크기 3배 넘게) 뒤의 줄부터 꼬리(옆 단 캡션보다 아래로 내려온 문단 끝 두 줄이 캡션 뒤로 갔다, ODL 133)
     const low = (side: NormItem[], other: NormItem[]) => {
-      const floor = Math.min(...other.map(i => i.y)) - Math.max(...other.map(i => i.fontSize))
+      const floor = minOf(other.map(i => i.y)) - maxOf(other.map(i => i.fontSize))
       const ls = groupByY([...side].sort((a, b) => b.y - a.y || a.x - b.x))
-      const k = ls.findIndex((l, n) => l[0].y < floor && (n === 0 || ls[n - 1][0].y - l[0].y > 3 * Math.max(...ls[n - 1].map(i => i.fontSize))))
+      const k = ls.findIndex((l, n) => l[0].y < floor && (n === 0 || ls[n - 1][0].y - l[0].y > 3 * maxOf(ls[n - 1].map(i => i.fontSize))))
       return k < 0 ? [] : ls.slice(k).flat()
     }
     const tail = [...low(left, right), ...low(right, left)]

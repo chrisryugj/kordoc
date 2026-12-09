@@ -10,6 +10,7 @@ import type { LineSegment, TableGrid } from "./line-types.js"
 import type { NormItem } from "./text-line.js"
 import { ocrTextGaps } from "../ocr/text-gaps.js"
 import { OCR_GROUPED_NUMBER } from "./ocr-column-cuts.js"
+import { pushAll } from "./large-arrays.js"
 
 /** 값 토큰 — 수(쉼표·소수점·백분율·부호), 괄호 친 수(구성비·증감률 "(1.7)"), 빈 값 표지(-) */
 const VALUE_TOKEN = /^(?:\(?[+-]?\d+(?:[,.]\d+)*%?\)?|[-–—])$/
@@ -53,7 +54,7 @@ export function ocrGutterVerticals(grids: TableGrid[], items: NormItem[]): Map<T
         const whole = [{ left: it.x, right: it.x + it.w, text: it.text.trim() }]
         const spans = OCR_GROUPED_NUMBER.test(it.text.trim()) ? whole : itemSpans(it)
         const cover = spans.length > 1 || OCR_GROUPED_NUMBER.test(it.text.trim()) ? spans : estimatedSpans(it, size)
-        if (line) { line.spans.push(...spans); line.cover.push(...cover) } else lines.push({ y: it.y, spans, cover })
+        if (line) { pushAll(line.spans, spans); pushAll(line.cover, cover) } else lines.push({ y: it.y, spans, cover })
       }
       // 값 토큰 둘 사이 빈 구간 (글자 높이 0.3 이상)
       const gaps: Array<{ left: number; right: number; line: number }> = []

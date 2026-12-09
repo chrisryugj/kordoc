@@ -1,6 +1,7 @@
 import type { BoundingBox, IRBlock, IRCell } from "../types.js"
 import { FRAME_READING_UNITS, recordFrameReadingUnit } from "./frame-cell-blocks.js"
 import { IMAGE_CELL_BOXES, IMAGE_CELLS } from "./table-meta.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 export interface ImageRegion { x1: number; y1: number; x2: number; y2: number }
 
@@ -185,8 +186,8 @@ function rotatedAxisFragments(candidates: IRBlock[]): Set<IRBlock> {
   }
   for (const axis of axes) {
     if (axis.length < 3) continue
-    const bottom = Math.min(...axis.map(a => a.bbox!.y)), top = Math.max(...axis.map(a => a.bbox!.y + a.bbox!.height))
-    const em = Math.max(...axis.map(a => a.bbox!.height)), right = axis[0].bbox!.x + axis[0].bbox!.width
+    const bottom = minOf(axis.map(a => a.bbox!.y)), top = maxOf(axis.map(a => a.bbox!.y + a.bbox!.height))
+    const em = maxOf(axis.map(a => a.bbox!.height)), right = axis[0].bbox!.x + axis[0].bbox!.width
     if (top - bottom < em * 6) continue
     const left = paragraphs.filter(block => {
       const b = block.bbox!, text = block.text?.trim() ?? ""

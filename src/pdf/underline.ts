@@ -12,6 +12,7 @@
 
 import type { LineSegment } from "./line-types.js"
 import type { NormItem } from "./text-line.js"
+import { byY } from "./y-window.js"
 
 /** 밑줄 최대 두께 (pt) — 굵은 선은 배경 채움/테두리 */
 const UNDER_MAX_THICKNESS = 2.0
@@ -50,6 +51,13 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
   // Filled background outlines and white paint are geometry, not underline ink.
   if (nonRules?.size) horizontals = horizontals.filter(line => !nonRules.has(line))
   if (items.length === 0 || horizontals.length === 0) return underlines
+  // 선 가까운 조각·선만 본다(y-window). 높이가 수가 아닌 조각은 y 창과 상관없이 맞을 수 있어 늘 본다
+  const heightOf = (item: NormItem) => item.h > 0 ? item.h : item.fontSize
+  const nearItems = byY(items, it => it.y, it => !Number.isFinite(heightOf(it)))
+  const nearLines = byY(horizontals, l => l.y1)
+  let maxHeight = 0
+  for (const item of items) { const h = heightOf(item); if (Number.isFinite(h) && h > maxHeight) maxHeight = h }
+  const reach = Math.max(maxHeight * UNDER_BELOW_EM, UNDER_BELOW_MIN_PT)
 
   // Repeated text underlines can share a span with table rules. Require separate,
   // tightly owned lines before overriding the repetition guard. Cache ownership
@@ -58,7 +66,7 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
   const tightlyOwned = (line: LineSegment): boolean => {
     const cached = tightOwners.get(line)
     if (cached !== undefined) return cached
-    const owners = items.filter(item => {
+    const owners = nearItems(line.y1 - 1, line.y1 + 4).filter(item => {
       const below = item.y - line.y1
       return item.w > 0 && item.text.trim() && below >= 0.5 && below <= 3
         && Math.min(line.x2, item.x + item.w) > Math.max(line.x1, item.x)
@@ -76,28 +84,33 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
     tightOwners.set(line, owned)
     return owned
   }
+  // 같은 스팬 밑줄 줄들의 판정은 선의 x 범위로만 정해진다: 스팬마다 한 번
+  const textSpans = new Map<string, boolean>()
   const paragraphUnderline = (line: LineSegment): boolean => {
     if (!tightlyOwned(line)) return false
+    const key = `${line.x1},${line.x2}`
+    const known = textSpans.get(key)
+    if (known !== undefined) return known
     const width = line.x2 - line.x1
     const ys: number[] = []
+    let found = false
     for (const other of horizontals) {
       const overlap = Math.min(line.x2, other.x2) - Math.max(line.x1, other.x1)
       if (other.lineWidth > UNDER_MAX_THICKNESS || overlap / Math.max(width, other.x2 - other.x1) < UNDER_SPAN_OVERLAP_RATIO || !tightlyOwned(other)) continue
       if (!ys.some(y => Math.abs(y - other.y1) < UNDER_GRID_EPS)) ys.push(other.y1)
-      if (ys.length >= UNDER_REPEATED_SPAN_LEVELS) return true
+      if (ys.length >= UNDER_REPEATED_SPAN_LEVELS) { found = true; break }
     }
-    return false
+    textSpans.set(key, found)
+    return found
   }
 
+  // 같은 스팬 반복 판정은 선의 x 범위로만 정해진다: 칸마다 그은 가로선은 열마다 한 번만 센다
+  const repeatedSpans = new Map<string, boolean>()
   for (const line of horizontals) {
     if (line.lineWidth > UNDER_MAX_THICKNESS) continue
-    const enclosed = insideTallCell(line, verticals, 0)
-    const repeated = isRepeatedSpanRule(line, horizontals)
-    const textSeries = repeated && paragraphUnderline(line)
-    if (!enclosed && (touchesVertical(line, verticals) || (repeated && !textSeries))) continue
-
+    // 글 조각과 맞는 선만 아래 판정(가로선 수만큼 훑는다)을 한다: 맞는 조각이 없는 선은 판정과 상관없이 밑줄이 아니다
     const matches: NormItem[] = []
-    for (const item of items) {
+    for (const item of nearItems(line.y1 - UNDER_ABOVE_PT - 1, line.y1 + reach + 1)) {
       const h = item.h > 0 ? item.h : item.fontSize
       if (h <= 0 || item.w <= 0 || !item.text.trim()) continue
       const below = Math.max(h * UNDER_BELOW_EM, UNDER_BELOW_MIN_PT)
@@ -107,6 +120,12 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
       matches.push(item)
     }
     if (matches.length === 0) continue
+    const enclosed = insideTallCell(line, verticals, 0)
+    const spanKey = `${line.x1},${line.x2}`
+    let repeated = repeatedSpans.get(spanKey)
+    if (repeated === undefined) repeatedSpans.set(spanKey, repeated = isRepeatedSpanRule(line, horizontals))
+    const textSeries = repeated && paragraphUnderline(line)
+    if (!enclosed && (touchesVertical(line, verticals) || (repeated && !textSeries))) continue
 
     // 밀착 소유 검증: 선이 매칭 런 union 에 밀착해야 밑줄
     let x1 = Infinity, x2 = -Infinity, maxH = 0, covered = 0
@@ -125,7 +144,7 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
 
     // 위쪽에 같은 스팬의 수평선이 마주보면 배지/칩/제목박스의 하변 — 밑줄은 위짝이 없다.
     // 라운드 모서리 배지는 상하변이 직선으로만 나와 수직선 접촉 방어를 비껴가므로 필수.
-    if (hasBoxTopPair(line, maxH, horizontals, inset || textSeries || tightlyOwned(line) ? items : undefined)) continue
+    if (hasBoxTopPair(line, maxH, nearLines, inset || textSeries || tightlyOwned(line) ? nearItems : undefined)) continue
 
     // 매칭 런 사이 컬럼급 구멍 → 표 행 괘선 (밑줄 줄은 단어 간격 수준으로 연속)
     matches.sort((a, b) => a.x - b.x)
@@ -169,11 +188,11 @@ function touchesVertical(line: LineSegment, verticals: LineSegment[]): boolean {
   return false
 }
 
-/** 후보선 위쪽 0.5~2.2em 에 거의 같은 스팬의 수평선 존재 — 박스/배지의 상변 짝 */
-function hasBoxTopPair(line: LineSegment, maxH: number, horizontals: LineSegment[], cellItems?: NormItem[]): boolean {
+/** 후보선 위쪽 0.5~2.2em 에 거의 같은 스팬의 수평선 존재: 박스/배지의 상변 짝. 선·조각은 y 창(y-window)으로 받는다 */
+function hasBoxTopPair(line: LineSegment, maxH: number, nearLines: (lo: number, hi: number) => LineSegment[], cellItems?: (lo: number, hi: number) => NormItem[]): boolean {
   const w = line.x2 - line.x1
   if (w <= 0) return false
-  for (const o of horizontals) {
+  for (const o of nearLines(line.y1 + maxH * UNDER_BOX_PAIR_MIN_EM - 1, line.y1 + maxH * UNDER_BOX_PAIR_MAX_EM + 1)) {
     if (o === line) continue
     const dy = o.y1 - line.y1
     if (dy < maxH * UNDER_BOX_PAIR_MIN_EM || dy > maxH * UNDER_BOX_PAIR_MAX_EM) continue
@@ -182,7 +201,7 @@ function hasBoxTopPair(line: LineSegment, maxH: number, horizontals: LineSegment
     const overlap = Math.min(line.x2, o.x2) - Math.max(line.x1, o.x1)
     if (overlap / Math.max(w, ow) < UNDER_BOX_PAIR_OVERLAP) continue
     // 긴 셀의 위짝도 바로 위 본문에 밀착한 밑줄이면 박스 상변이 아니다. 텍스트 없는 배지 상변은 지킨다.
-    const covered = cellItems?.reduce((sum, item) => {
+    const covered = cellItems?.(o.y1 - 1, o.y1 + 4).reduce((sum, item) => {
       const below = item.y - o.y1
       if (below < 0.5 || below > 3 || !item.text.trim()) return sum
       return sum + Math.max(0, Math.min(o.x2, item.x + item.w) - Math.max(o.x1, item.x))
@@ -203,8 +222,10 @@ function isRepeatedSpanRule(line: LineSegment, horizontals: LineSegment[]): bool
     const overlap = Math.min(line.x2, o.x2) - Math.max(line.x1, o.x1)
     if (overlap / Math.max(w, ow) < UNDER_SPAN_OVERLAP_RATIO) continue
     if (!ys.some(y => Math.abs(y - o.y1) < 2)) ys.push(o.y1)
+    // 레벨은 늘기만 한다: 닿으면 남은 선은 결과를 바꾸지 않는다
+    if (ys.length >= UNDER_REPEATED_SPAN_LEVELS) return true
   }
-  return ys.length >= UNDER_REPEATED_SPAN_LEVELS
+  return false
 }
 
 /**

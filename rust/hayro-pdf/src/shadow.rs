@@ -269,12 +269,14 @@ struct Cx<'a> {
     clip: Option<bool>,
     vis: Vec<bool>,
     depth: u32,
+    /// 계획 Item 안에 든 글자·경로 요소의 바이트(Item 자체 크기는 빼고): 쪽 상한이 센다
+    heavy: u64,
 }
 
 impl<'a> Cx<'a> {
     fn new(ctm: Affine, bbox: Rect, lbbox: Rect, depth: u32) -> Self {
         Self { stack: vec![GState { ctm, text: TextSt::default(), mask: None, saved_clips: 0, fill_cs: None, stroke_cs: None, tr: false }], overflow: 0, clips: Vec::new(), bbox: vec![bbox], path_re: Vec::new(), lbbox: vec![lbbox],
-            path: BezPath::new(), last: Point::ZERO, sub: Point::ZERO, clip: None, vis: Vec::new(), depth }
+            path: BezPath::new(), last: Point::ZERO, sub: Point::ZERO, clip: None, vis: Vec::new(), depth, heavy: 0 }
     }
     fn st(&self) -> &GState<'a> { self.stack.last().unwrap() }
     fn st_mut(&mut self) -> &mut GState<'a> { self.stack.last_mut().unwrap() }
@@ -307,6 +309,7 @@ impl<'a> Cx<'a> {
     }
     /// context.rs push_clip_path — 쪽을 덮는 사각형 클립은 hayro 가 장치에 내지 않는다(real=false)
     fn push_clip(&mut self, path: BezPath, even_odd: bool, re: Vec<usize>, out: &mut Vec<Item<'a>>) {
+        self.heavy += path.elements().len() as u64 * PATH_EL_BYTES;
         let lb = self.lbbox().intersect(path_as_rect(&path).unwrap_or_else(|| path.bounding_box()));
         self.lbbox.push(lb);
         if let Some(r) = path_as_rect(&path) {
@@ -356,7 +359,8 @@ impl<'a> Cx<'a> {
         let st = self.st();
         let cs = if st.tr { None } else if stroke { st.stroke_cs.clone() } else { st.fill_cs.clone() };
         let form = Rc::new(PathForm { path: self.path.clone(), re: self.path_re.clone() });
-        out.push(Item::Draw(st.mask.clone(), cs, form, op))
+        out.push(Item::Draw(st.mask.clone(), cs, form, op));
+        self.heavy += self.path.elements().len() as u64 * PATH_EL_BYTES;
     }
 }
 
@@ -405,21 +409,63 @@ fn form<'a>(s: &Stream<'a>) -> Option<Form<'a>> {
     Some(Form { data, matrix, bbox, group: dict.get::<Dict<'_>>(GROUP).is_some(), dict: dict.clone(), resources })
 }
 
+/// 일의 양: 엔진은 동기라 시간으로 끊을 수 없어 일의 양으로 끊는다.
+/// ops 는 콘텐츠 연산자 수(폼·주석·소프트 마스크 포함, 내용 스트림을 풀고 훑는 일은 바이트 64개를 하나로), forms 는 폼 그리기 수,
+/// plan 은 계획이 차지한 바이트(Item·글자·경로 요소)
+#[derive(Clone, Copy, Default)]
+pub struct Work { pub ops: u64, pub forms: u64, pub plan: u64 }
+
+impl Work {
+    fn add(&mut self, w: Work) { self.ops += w.ops; self.forms += w.forms; self.plan += w.plan }
+    fn over(&self, max: &Work) -> bool { self.ops > max.ops || self.forms > max.forms || self.plan > max.plan }
+}
+
+/// 쪽을 끊은 자리: Ops(k) 는 쪽 내용의 k 번째(0부터) 연산자부터 버린다(주석도 버린다), Annots 는 쪽 내용은 다 두고 주석만 버린다
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cut { Ops(usize), Annots }
+
 pub struct Shadow<'a> {
     _xref: &'a XRef,
     settings: InterpreterSettings,
     fonts: FontCache<'a>,
     inactive: HashSet<ObjectIdentifier>,
     tounicode: HashMap<ObjectIdentifier, Option<Rc<CMap>>>,
-    /// 이 쪽에서 읽은 콘텐츠 연산자 수(폼·주석·소프트 마스크 포함)
-    ops: usize,
+    /// 이 쪽에서 한 일(주석·소프트 마스크 포함)과 앞 쪽들까지 한 일
+    page_work: Work,
+    doc_work: Work,
+    /// 이 쪽에서 다 만든 계획(쪽 계획·앞 소프트 마스크)의 바이트: 지금 만드는 계획과 함께 메모리에 있다
+    plan_base: u64,
+    /// 이 쪽에서 상한에 닿았다: 해석 고리마다 빠져나온다
+    stop: bool,
+    /// 문서 상한(doc_limit)
+    doc_max: Work,
+    /// 다음 interpret 가 쪽 내용의 맨 위 고리다
+    top_level: bool,
+    /// 맨 위 고리에서 지금 연산자의 차례와 그 앞까지의 계획 길이
+    top: (usize, usize),
 }
 
-/// 쪽 하나의 콘텐츠 연산자 상한 — 엔진은 동기라 시간으로 끊을 수 없어 일의 양으로 끊는다(실제 문서 12,336쪽에서 쪽당 연산자 목록은 최대 23만 개)
-pub const MAX_PAGE_OPS: usize = 10_000_000;
+/// 쪽 하나의 콘텐츠 연산자 상한(실제 문서 12,336쪽에서 쪽당 연산자 목록은 최대 23만 개)
+pub const MAX_PAGE_OPS: u64 = 10_000_000;
+/// 쪽 하나의 계획 바이트 상한: 폼 F(k) 가 F(k+1) 을 두 번 그리는 사슬은 연산자 상한에 닿기 전에 계획만으로 wasm 메모리 상한(2GB)을 넘는다.
+/// 실제 문서(코퍼스 PDF 1,911개)의 쪽 계획은 최대 66MB
+const PAGE_MAX: Work = Work { ops: MAX_PAGE_OPS, forms: u64::MAX, plan: 256 << 20 };
+
+/// 문서 하나의 상한: 쪽마다 끊어도 같은 내용을 쪽 수천 개가 쓰면 일이 쪽 수만큼 불어난다. 고정 몫에 파일 크기 몫을 더한다.
+/// 실제 문서는 파일 바이트마다 연산자 1.6개·계획 146바이트·폼 0.0002번을 넘지 않아(코퍼스 PDF 1,911개, 문서 합 최대 연산자 970만·계획 453MB·폼 769번)
+/// 그 10배를 파일 크기 몫으로 둔다. 작은 파일이 폼 겹침·같은 내용 공유로 일을 불리는 문서만 닿는다
+fn doc_limit(file_bytes: u64) -> Work {
+    Work { ops: 50_000_000 + file_bytes * 16, forms: 1_000_000 + file_bytes / 500, plan: (1 << 30) + file_bytes * 1500 }
+}
+
+const ITEM_BYTES: u64 = std::mem::size_of::<Item>() as u64;
+const GLYPH_BYTES: u64 = std::mem::size_of::<GlyphPlan>() as u64;
+const PATH_EL_BYTES: u64 = std::mem::size_of::<PathEl>() as u64;
+/// 내용 스트림을 풀고 훑는 일: 이 바이트 수를 연산자 하나로 센다
+const OP_BYTES: u64 = 64;
 
 impl<'a> Shadow<'a> {
-    pub fn new(xref: &'a XRef) -> Self {
+    pub fn new(xref: &'a XRef, file_bytes: usize) -> Self {
         let mut inactive = HashSet::new();
         // ocg.rs OcgState::from_catalog
         if let Some(cat) = xref.get::<Dict<'_>>(xref.root_id()) {
@@ -436,31 +482,65 @@ impl<'a> Shadow<'a> {
                 }
             }
         }
-        Self { _xref: xref, settings: InterpreterSettings::default(), fonts: FontCache::new(), inactive, tounicode: HashMap::new(), ops: 0 }
+        Self { _xref: xref, settings: InterpreterSettings::default(), fonts: FontCache::new(), inactive, tounicode: HashMap::new(),
+            page_work: Work::default(), doc_work: Work::default(), plan_base: 0, stop: false, doc_max: doc_limit(file_bytes as u64), top_level: false, top: (0, 0) }
     }
 
-    /// interpret_page — 쪽 내용과 주석 appearance
-    pub fn over(&self) -> bool { self.ops > MAX_PAGE_OPS }
+    fn over(&self) -> bool {
+        let mut doc = self.doc_work;
+        doc.add(self.page_work);
+        self.page_work.over(&PAGE_MAX) || doc.over(&self.doc_max)
+    }
+    /// 문서 상한을 다 썼다: 남은 쪽은 읽지 않는다
+    pub fn exhausted(&self) -> bool { self.doc_work.over(&self.doc_max) }
+    /// 이 쪽에서 한 일
+    pub fn page_work(&self) -> Work { self.page_work }
+    /// 쪽을 마친다: 이 쪽의 일을 문서의 일에 더한다
+    pub fn end_page(&mut self) {
+        let w = std::mem::take(&mut self.page_work);
+        self.doc_work.add(w);
+        self.plan_base = 0;
+        self.stop = false;
+    }
+    /// 쪽 밖에서 한 일(그림을 다시 디코딩하려고 쪽을 다시 해석한 일)
+    pub fn charge(&mut self, w: Work) { self.doc_work.add(w) }
 
-    pub fn page(&mut self, page: &Page<'a>) -> Vec<Item<'a>> {
-        self.ops = 0;
+    /// interpret_page: 쪽 내용과 주석 appearance. 상한에 닿으면 계획을 끊은 자리에서 자르고 그 자리를 돌려준다
+    pub fn page(&mut self, page: &Page<'a>) -> (Vec<Item<'a>>, Option<Cut>) {
+        self.page_work = Work::default();
+        self.plan_base = 0;
+        self.stop = false;
+        self.page_work.ops = page.page_stream().map_or(0, |d| d.len() as u64 / OP_BYTES);
         let mut out = Vec::new();
         let mut cx = Cx::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), Rect::new(0.0, 0.0, 1.0, 1.0), 0);
         let res = page.resources();
+        self.top_level = true;
         self.interpret(&mut cx, page.typed_operations(), res, &mut out);
+        if self.stop { return (out, Some(Cut::Ops(self.top.0))) }
+        let mark = out.len();
         if let Some(annots) = page.raw().get::<Array<'_>>(ANNOTS) {
-            for annot in annots.iter::<Dict<'_>>() { self.annotation(&mut cx, &annot, res, &mut out) }
+            for annot in annots.iter::<Dict<'_>>() {
+                self.annotation(&mut cx, &annot, res, &mut out);
+                if self.stop { out.truncate(mark); return (out, Some(Cut::Annots)) }
+            }
         }
-        out
+        self.plan_base = self.plan_bytes(&out, &cx);
+        (out, None)
     }
 
-    /// SoftMask::interpret — 마스크 묶음 폼을 새 문맥에서
-    pub fn mask(&mut self, m: &MaskRec<'a>) -> Vec<Item<'a>> {
+    /// SoftMask::interpret: 마스크 묶음 폼을 새 문맥에서. 상한에 닿아 다 읽지 못하면 None
+    pub fn mask(&mut self, m: &MaskRec<'a>) -> Option<Vec<Item<'a>>> {
+        if self.stop { return None }
         let mut out = Vec::new();
         let mut cx = Cx::new(m.ctm, m.bbox, m.lbbox, m.depth);
         if let Some(f) = form(&m.group) { self.draw_form(&mut cx, &f, &m.parent, &mut out) }
-        out
+        if self.stop { return None }
+        self.plan_base += self.plan_bytes(&out, &cx);
+        Some(out)
     }
+
+    /// 계획이 차지한 바이트: Item 과 그 안의 글자·경로 요소
+    fn plan_bytes(&self, out: &[Item<'a>], cx: &Cx<'a>) -> u64 { out.len() as u64 * ITEM_BYTES + cx.heavy }
 
     fn annotation(&mut self, cx: &mut Cx<'a>, annot: &Dict<'a>, res: &Resources<'a>, out: &mut Vec<Item<'a>>) {
         let flags = annot.get::<u32>(F).unwrap_or(0);
@@ -517,6 +597,9 @@ impl<'a> Shadow<'a> {
 
     /// form.rs FormXObject::draw
     fn draw_form(&mut self, cx: &mut Cx<'a>, f: &Form<'a>, parent: &Resources<'a>, out: &mut Vec<Item<'a>>) {
+        // 폼은 그릴 때마다 내용을 다시 풀고 훑는다(hayro 도 같다)
+        self.page_work.forms += 1;
+        self.page_work.ops += f.data.len() as u64 / OP_BYTES;
         if !cx.visible() { return }
         if cx.depth >= MAX_NESTED { return }
         cx.depth += 1;
@@ -649,6 +732,7 @@ impl<'a> Shadow<'a> {
             cx.ts().clip.extend(clip);
         }
         let mask = cx.st().mask.clone();
+        cx.heavy += glyphs.len() as u64 * GLYPH_BYTES;
         let g = Rc::new(glyphs);
         let run = |m: u8| Item::Run { mode: m, glyphs: g.clone(), mask: mask.clone() };
         match mode {
@@ -672,10 +756,16 @@ impl<'a> Shadow<'a> {
     /// interpret/mod.rs interpret
     fn interpret(&mut self, cx: &mut Cx<'a>, mut ops: TypedIter<'_>, res: &Resources<'a>, out: &mut Vec<Item<'a>>) {
         let num_states = cx.num_states();
+        let top = std::mem::take(&mut self.top_level);
+        let mut k = 0;
         cx.save();
         while let Some(op) = ops.next() {
-            self.ops += 1;
-            if self.over() { break }
+            // 안쪽 폼에서 끊겼으면 끊은 자리(self.top)를 다음 연산자로 덮어쓰기 전에 나온다
+            if self.stop { break }
+            if top { self.top = (k, out.len()); k += 1 }
+            self.page_work.ops += 1;
+            self.page_work.plan = self.plan_base + self.plan_bytes(out, cx);
+            if self.over() { self.stop = true; break }
             match op {
                 TypedInstruction::SaveState(_) => { out.push(Item::Save); cx.save() }
                 TypedInstruction::RestoreState(_) => {
@@ -872,6 +962,9 @@ impl<'a> Shadow<'a> {
                 _ => {}
             }
         }
+        // 맨 위 고리에서 끊으면 끊은 연산자(폼 사슬이면 그 Do 한 개)가 낸 계획을 버린다: hayro 는 그 연산자 앞에서 끝나는 내용만 해석한다.
+        // 폼은 들어갈 때 상태를 저장하고 나올 때 되돌리므로 여기서 상태는 그 연산자 앞과 같다
+        if top && self.stop { out.truncate(self.top.1) }
         cx.path.truncate(0);
         cx.path_re.clear();
         cx.clip = None;

@@ -12,6 +12,7 @@ import type { QrReader } from "../qr.js"
 import type { WebpEncoder } from "../image/webp.js"
 import { extractImageRegions, type ImageRegion } from "./image-regions.js"
 import { IMAGE_CELL_BOXES } from "./table-meta.js"
+import { pushAll } from "./large-arrays.js"
 
 /** 디코딩된 이미지 픽셀 (pdfjs page.objs 반환 형태의 최소 부분) */
 interface PdfImgData {
@@ -386,7 +387,7 @@ export function injectPageImageBlocks(blocks: IRBlock[], pageImages: Map<number,
     result.push(blocks[i])
     const p = pageAtIndex.get(i)
     if (p !== undefined && pageImages.has(p)) {
-      result.push(...pageImages.get(p)!)
+      pushAll(result, pageImages.get(p)!)
       injected.add(p)
     }
   }

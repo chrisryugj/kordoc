@@ -16,6 +16,7 @@ import { tagScripts } from "./script-items.js"
  *  해서(해외직접투자 보도자료 정답 "전 체") 넣지 않는다 */
 export const REGION_LABELS = new Set(["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주", "전국"])
 import { type WrapLexicon, cellLineWraps, cellLineFills, softWrapPair, startsNewItem, wrapJoiner } from "./line-wrap.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 셀 경계 내부 판별 여유 (텍스트 매핑용) */
 const CELL_PADDING = 2
@@ -52,7 +53,7 @@ export function mapTextToCells(
     result.set(cell, [])
   }
   const candidates = items.length * cells.length >= 5000 ? cellBandLookup(cells) : () => cells
-  const tableTop = Math.min(...cells.map(c => c.bbox.y1)), tableBottom = Math.max(...cells.map(c => c.bbox.y2))
+  const tableTop = minOf(cells.map(c => c.bbox.y1)), tableBottom = maxOf(cells.map(c => c.bbox.y2))
   const wide = new Set(cells.map(c => c.col)).size >= 3
 
   for (const item of items) {

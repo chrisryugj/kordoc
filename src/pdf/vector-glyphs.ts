@@ -23,6 +23,7 @@
  */
 
 import { OPS } from "./ops.js"
+import { maxOf } from "./large-arrays.js"
 
 /** 글자 모양 채움 경로 (쪽 좌표, CTM 적용) */
 export interface GlyphPath {
@@ -161,7 +162,7 @@ function isTextRun(m: GlyphPath[], em: number): boolean {
   if (overlaps > (m.length - 1) * RUN_MAX_OVERLAP) return false
   const colors = new Map<number, number>()
   for (const b of m) colors.set(b.color, (colors.get(b.color) ?? 0) + 1)
-  if (Math.max(...colors.values()) < m.length * RUN_MIN_COLOR) return false
+  if (maxOf(colors.values()) < m.length * RUN_MIN_COLOR) return false
   const shapes = new Set(m.map(b => `${Math.round((b.x2 - b.x1) * 2)}:${Math.round((b.y2 - b.y1) * 2)}:${b.segs}`))
   return shapes.size >= m.length * RUN_MIN_SHAPES
 }

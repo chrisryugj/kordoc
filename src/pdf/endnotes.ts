@@ -7,6 +7,7 @@
  */
 
 import type { IRBlock } from "../types.js"
+import { maxOf, pushAll } from "./large-arrays.js"
 
 // 한컴 미주 번호 문1）와 숫자 주석 번호 1)·(1)만 후보로 본다.
 // 표1) 같은 표 번호나 수식 f(1)은 주석 머리가 아니다.
@@ -82,7 +83,7 @@ export function relocateEndnotes(blocks: IRBlock[]): IRBlock[] {
   // 미주 묶음은 번호가 1부터 거의 빈틈없이 이어진다(선택과목마다 앞 번호로 되돌아가는 것 허용, 머리가 본문 줄에 섞여 빠진 몇 개 허용)
   // — 절마다 다시 시작하는 목록의 뒤 토막("(7)(8)(9)", RFP)·마지막 쪽 아래 각주("5)~9)")는 1에서 시작하지 않는다
   const nums = run.map(h => Number(/\d+/.exec(texts[h.idx])![0]))
-  if (nums[0] !== 1 || new Set(nums).size < Math.max(...nums) * 0.8) return blocks
+  if (nums[0] !== 1 || new Set(nums).size < maxOf(nums) * 0.8) return blocks
   const start = run[0].idx
   // 구간 안에 짝 없는 머리가 있으면(다른 번호 체계) 손대지 않는다 — 앞 미주에 이어 붙은 본문 문단은 괜찮다
   const groups = run.map((h, k) => ({ ref: h.ref, blocks: blocks.slice(h.idx, k + 1 < run.length ? run[k + 1].idx : blocks.length) }))
@@ -92,7 +93,7 @@ export function relocateEndnotes(blocks: IRBlock[]): IRBlock[] {
   for (let i = 0; i < start; i++) {
     out.push(blocks[i])
     const notes = byRef.get(i)
-    if (notes) out.push(...notes)
+    if (notes) pushAll(out, notes)
   }
   return out
 }

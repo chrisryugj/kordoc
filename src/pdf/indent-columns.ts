@@ -7,6 +7,7 @@
  * 원본 칸 둘로 가른다. 클립 격자 칸(원본 칸 그대로)은 대상이 아니다.
  */
 import type { ExtractedCell, TextItem } from "./line-types.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 들여쓰기 열 너비 상한 (pt): 재배면적 표 19.9pt */
 const INDENT_MAX = 30
@@ -27,7 +28,7 @@ export function splitIndentCells(cells: ExtractedCell[], colXs: number[], textOf
     if (!wide.length) continue
     const fits = (k: ExtractedCell): boolean => {
       const items = textOf.get(k)!
-      const x1 = Math.min(...items.map(i => i.x)), x2 = Math.max(...items.map(i => i.x + i.w))
+      const x1 = minOf(items.map(i => i.x)), x2 = maxOf(items.map(i => i.x + i.w))
       const gap = x1 - b, mid = (x1 + x2) / 2
       // 오른쪽 칸 왼쪽 맞춤(여백 안에서 시작) 또는 오른쪽 칸 가운데 맞춤("전 국" 벌려 쓰기). 합친 칸 가운데에 놓인 글은 원래 합친 칸이다
       return gap > 0 && (gap <= PAD_MAX || Math.abs(mid - (b + k.bbox.x2) / 2) <= CENTER_TOL) && Math.abs(mid - (k.bbox.x1 + k.bbox.x2) / 2) > CENTER_TOL

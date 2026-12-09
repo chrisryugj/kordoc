@@ -3,10 +3,12 @@ use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_cmap::{load_embedded, BfString, CMap, CidFamily};
 use hayro_interpret::kurbo::{Affine, BezPath, PathEl, Rect, Shape};
 use hayro_interpret::{
-    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
+    interpret, interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
     ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask,
 };
-use crate::shadow::{fast_bbox, path_as_rect, ClipShape, Item, MaskRec, Shadow, RUN_FILL, RUN_INVISIBLE, RUN_STROKE};
+use crate::shadow::{fast_bbox, path_as_rect, ClipShape, Cut, Item, MaskRec, Shadow, Work, RUN_FILL, RUN_INVISIBLE, RUN_STROKE};
+use hayro_syntax::content::{TypedIter, UntypedIter};
+use hayro_syntax::page::Page;
 use std::rc::Rc;
 use hayro_syntax::Pdf;
 use hayro_syntax::object::{Array, Dict, Name, Number, Object, Stream};
@@ -106,7 +108,9 @@ struct Events<'f, 'a> { fonts: &'f mut HashMap<String, FontEntry>, image_pages: 
     /// 그림자 해석기와 그 계획(맨 위가 지금 해석 중인 쪽 또는 소프트 마스크)
     shadow: &'f mut Shadow<'a>, plans: Vec<std::vec::IntoIter<Item<'a>>>,
     /// 콜백과 계획이 어긋난 첫 자리 — 이 쪽은 오류로 돌려준다
-    err: Option<String> }
+    err: Option<String>,
+    /// 상한에 닿아 내용을 내지 못한 소프트 마스크가 있다
+    mask_cut: bool }
 
 fn push_path(buf: &mut Vec<f64>, path: &BezPath) { push_path_form(buf, path, &[]) }
 
@@ -289,7 +293,9 @@ impl<'a> Events<'_, 'a> {
         let Some(m) = m else { return };
         let Some(rec) = rec.cloned() else { self.fail(format!("p{}: soft mask without a shadow record", self.page)); return };
         if !self.masks.insert(rec.key) { return }
-        let plan = self.shadow.mask(&rec);
+        // 상한에 닿아 계획을 다 만들지 못한 마스크는 hayro 에게 해석시키지 않는다(계획 없이 콜백만 오면 어긋나고, 그 일이 다시 불어난다).
+        // 글 추출은 마스크 내용을 읽지 않는다
+        let Some(plan) = self.shadow.mask(&rec) else { self.mask_cut = true; return };
         self.buf.push(SMASK_BEGIN);
         self.plans.push(plan.into_iter());
         m.interpret(self);
@@ -458,25 +464,47 @@ pub struct Doc {
     /// 문서는 인스턴스와 수명이 같다(JS 가 문서마다 인스턴스를 만들고 버린다) — 'static 로 두어 해석 캐시·사전 해석기를 쪽 사이에 쥔다
     pdf: &'static Pdf, cache: InterpreterCache<'static>, shadow: Shadow<'static>, strs: String, fonts: HashMap<String, FontEntry>, images: HashMap<String, ImageEntry>, image_pages: HashMap<String, usize>,
     /// 화소를 쥔 그림의 디코딩 순서와 그 바이트 합
-    held: std::collections::VecDeque<String>, held_bytes: usize }
+    held: std::collections::VecDeque<String>, held_bytes: usize,
+    /// 쪽마다 hayro 로 해석한 범위와 그 쪽을 해석한 일: 그림을 다시 디코딩할 때 같은 범위만 해석하고 그 일을 문서 상한에 더한다
+    page_cuts: HashMap<usize, (Span, Work)>,
+    /// 마지막 events 쪽: 상한에 닿아 덜 읽었는지와 그 쪽의 일
+    last: (bool, Work) }
 
 impl Doc {
     pub fn new(data: Vec<u8>) -> Result<Doc, hayro_syntax::LoadPdfError> {
+        let size = data.len();
         let pdf: &'static Pdf = Box::leak(Box::new(Pdf::new(data)?));
-        Ok(Doc { pdf, cache: InterpreterCache::new(), shadow: Shadow::new(pdf.xref()), strs: String::new(), fonts: HashMap::new(), images: HashMap::new(), image_pages: HashMap::new(), held: Default::default(), held_bytes: 0 })
+        Ok(Doc { pdf, cache: InterpreterCache::new(), shadow: Shadow::new(pdf.xref(), size), strs: String::new(), fonts: HashMap::new(), images: HashMap::new(), image_pages: HashMap::new(), held: Default::default(), held_bytes: 0,
+            page_cuts: HashMap::new(), last: (false, Work::default()) })
     }
-    /// 쪽(0부터)의 사건열. 문자열 표는 이어서 strings() 로 받는다. 쪽마다 그때 해석한다 — 글꼴·자원 캐시는 문서 하나로 쪽 사이에 쥔다
+    /// 문서 상한을 다 썼다: 남은 쪽은 읽지 않는다
+    pub fn exhausted(&self) -> bool { self.shadow.exhausted() }
+    /// 마지막 events 쪽: 상한에 닿아 덜 읽었는지와 그 쪽의 일
+    pub fn last_page(&self) -> (bool, Work) { self.last }
+    /// 쪽(0부터)의 사건열. 문자열 표는 이어서 strings() 로 받는다. 쪽마다 그때 해석한다: 글꼴·자원 캐시는 문서 하나로 쪽 사이에 쥔다.
+    /// 상한에 닿은 쪽은 계획을 끊은 자리까지만 hayro 로 해석한다(last_page 가 알린다)
     pub fn events(&mut self, index: usize) -> Result<Vec<f64>, String> {
+        self.last = (false, Work::default());
         let Some(page) = self.pdf.pages().get(index) else { return Ok(Vec::new()) };
-        let plan = self.shadow.page(page);
-        if self.shadow.over() { return Err(format!("page has more than {} content operators", crate::shadow::MAX_PAGE_OPS)) }
+        let (mut plan, cut) = self.shadow.page(page);
+        let span = match cut {
+            None => Span::All,
+            Some(Cut::Annots) => Span::Content,
+            // 자리를 못 정하면 쪽 내용을 읽지 않는다(계획도 버린다)
+            Some(Cut::Ops(k)) => Span::Bytes(cut_at(page.page_stream().unwrap_or(&[]), k).unwrap_or_else(|| { plan.clear(); 0 })),
+        };
         let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, self.pdf.xref(), InterpreterSettings::default());
         let mut ev = Events { fonts: &mut self.fonts, image_pages: &mut self.image_pages, page: index, inline_n: 0, buf: Vec::with_capacity(4096), strs: Vec::new(), last_fill: None, fill_end: 0,
-            masks: std::collections::HashSet::new(), shadow: &mut self.shadow, plans: vec![plan.into_iter()], err: None };
-        interpret_page(page, &mut ctx, &mut ev);
+            masks: std::collections::HashSet::new(), shadow: &mut self.shadow, plans: vec![plan.into_iter()], err: None, mask_cut: false };
+        run_page(page, span, &mut ctx, &mut ev);
         ev.finish();
-        match ev.err {
-            None => { self.strs = ev.strs.join("\u{1}"); Ok(ev.buf) }
+        let Events { buf, strs, err, mask_cut, .. } = ev;
+        let work = self.shadow.page_work();
+        self.shadow.end_page();
+        self.page_cuts.insert(index, (span, work));
+        self.last = (cut.is_some() || mask_cut, work);
+        match err {
+            None => { self.strs = strs.join("\u{1}"); Ok(buf) }
             Some(e) => Err(format!("hayro event alignment: {}", e)),
         }
     }
@@ -484,11 +512,15 @@ impl Doc {
     fn ensure_image(&mut self, id: &str) {
         if self.images.contains_key(id) { return }
         let Some(&page) = self.image_pages.get(id) else { return };
+        // 쪽을 다시 해석하는 일도 문서 상한에 센다: 다 썼으면 디코딩하지 않는다
+        if self.shadow.exhausted() { return }
+        let (span, work) = self.page_cuts.get(&page).copied().unwrap_or((Span::All, Work::default()));
+        self.shadow.charge(Work { plan: 0, ..work });
         let pages = self.pdf.pages();
         let Some(p) = pages.get(page) else { return };
         let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, self.pdf.xref(), InterpreterSettings::default());
         let mut dec = Decoder { images: &self.images, got: HashMap::new(), page, inline_n: 0, want: id, bytes: 0, skipped: Default::default() };
-        interpret_page(p, &mut ctx, &mut dec);
+        run_page(p, span, &mut ctx, &mut dec);
         let (got, skipped) = (dec.got, dec.skipped);
         // 상한을 넘으면 앞서 디코딩한 쪽들의 그림부터 놓는다
         let new_bytes: usize = got.iter().map(|(_, e)| e.data.len()).sum();
@@ -604,6 +636,43 @@ impl Doc {
 }
 
 
+/// hayro 로 해석할 범위: 쪽 전부(내용과 주석), 쪽 내용만, 쪽 내용 앞 n 바이트
+#[derive(Clone, Copy)]
+enum Span { All, Content, Bytes(usize) }
+
+fn run_page<'a>(page: &Page<'a>, span: Span, ctx: &mut Context<'a>, dev: &mut impl Device<'a>) {
+    match span {
+        Span::All => interpret_page(page, ctx, dev),
+        Span::Content => interpret(page.typed_operations(), page.resources(), ctx, dev),
+        Span::Bytes(n) => interpret(TypedIter::new(&page.page_stream().unwrap_or(&[])[..n]), page.resources(), ctx, dev),
+    }
+}
+
+/// 내용을 k 번째(0부터) 연산자 앞에서 자를 바이트 자리: k 번째 연산자 이름 앞(그 피연산자는 연산자 없이 끝나 버려진다), 그 이름이
+/// 풀어 쓴 사본이면(#이 든 이름) k-1 번째 연산자 이름 뒤. hayro 는 잘린 내용을 처음부터 다시 읽고, 인라인 그림 끝(EI) 판정은 뒤 바이트를
+/// 보므로 잘린 내용의 연산자가 원래 앞 k 개와 이름·피연산자·자리까지 같을 때만 자리를 준다. 못 정하면 None
+fn cut_at(data: &[u8], k: usize) -> Option<usize> {
+    if k == 0 { return Some(0) }
+    let (base, end) = (data.as_ptr() as usize, data.as_ptr() as usize + data.len());
+    let at = |name: &[u8]| { let p = name.as_ptr() as usize; (p >= base && p < end).then(|| p - base) };
+    let (mut before, mut cut) = (None, None);
+    let mut it = UntypedIter::new(data);
+    for i in 0..=k {
+        let Some(ins) = it.next() else { break };
+        let name: &[u8] = ins.operator;
+        if i == k { cut = at(name) } else if i == k - 1 { before = at(name).map(|p| p + name.len()) }
+    }
+    let cut = cut.or(before)?;
+    let (mut a, mut b) = (UntypedIter::new(data), UntypedIter::new(&data[..cut]));
+    for _ in 0..k {
+        let (Some(x), Some(y)) = (a.next(), b.next()) else { return None };
+        let (nx, ny): (&[u8], &[u8]) = (x.operator, y.operator);
+        if nx != ny || at(nx) != at(ny) || x.operands != y.operands { return None }
+    }
+    if b.next().is_some() { return None }
+    Some(cut)
+}
+
 /// 쪽 사전에서 Parent 를 따라 올라가며 키를 찾는다(물려받는 속성)
 fn inherited<'a>(d: &Dict<'a>, key: &[u8]) -> Option<Object<'a>> {
     let mut cur = d.clone();
@@ -621,4 +690,38 @@ fn bounding_box(d: &Dict<'_>, key: &[u8]) -> Option<[f64; 4]> {
     if v.len() != 4 || v.iter().any(|x| x.is_nan()) { return None }
     let b = [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])];
     (b[2] - b[0] > 0.0 && b[3] - b[1] > 0.0).then_some(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_at;
+
+    #[test]
+    fn cut_at_stops_before_the_kth_operator() {
+        let data: &[u8] = b"q 1 0 0 1 5 5 cm BT /F1 12 Tf (a) Tj ET Q";
+        assert_eq!(cut_at(data, 0), Some(0));
+        assert_eq!(&data[..cut_at(data, 1).unwrap()], b"q 1 0 0 1 5 5 ");
+        assert_eq!(&data[..cut_at(data, 4).unwrap()], b"q 1 0 0 1 5 5 cm BT /F1 12 Tf (a) ");
+        assert_eq!(cut_at(data, 6), Some(data.len() - 1));
+    }
+
+    #[test]
+    fn cut_at_never_keeps_an_escaped_kth_operator() {
+        // 이름에 #이 든 연산자(T#6a = Tj)는 자리를 모른다: 앞 연산자 뒤에서 자른다. 앞 것도 그렇다면 자리를 주지 않는다
+        let data: &[u8] = b"q T#6a Q";
+        assert_eq!(&data[..cut_at(data, 1).unwrap()], b"q");
+        assert_eq!(cut_at(b"T#6a T#6a Q", 1), None);
+    }
+
+    #[test]
+    fn cut_at_checks_inline_image_ends_against_the_whole_content() {
+        // 그림 바이트 안의 글자는 연산자가 아니다
+        let data: &[u8] = b"BI /W 1 /H 1 /CS /G /BPC 8 ID Tj EI Q";
+        assert_eq!(&data[..cut_at(data, 1).unwrap()], b"BI /W 1 /H 1 /CS /G /BPC 8 ID Tj EI ");
+        // EI 뒤에 연산자가 스무 개 넘게 이어지면 hayro 는 그 EI 를 그림 끝으로 본다. 그 앞에서 자르면 뒤가 짧아 판정이 바뀌므로 자리를 주지 않는다
+        let mut long = b"BI /W 1 /H 1 /CS /G /BPC 8 ID \x01 EI q /EI0 gs Q".to_vec();
+        for _ in 0..30 { long.extend_from_slice(b" q Q") }
+        assert_eq!(cut_at(&long, 3), None);
+        assert!(cut_at(&long, 33).is_some());
+    }
 }

@@ -22,6 +22,7 @@ import { clusterCellLines, joinClusterCellLines, type ClusterCellLine } from "./
 import type { WrapLexicon } from "./line-wrap.js"
 import { ocrTextGaps } from "../ocr/text-gaps.js"
 import { OCR_GROUPED_NUMBER, isOcrNumericPair, isOcrNumericSplit, supportedOcrColumnCuts } from "./ocr-column-cuts.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /** parser.ts의 NormItem과 동일한 인터페이스 */
 export interface ClusterItem {
@@ -156,8 +157,8 @@ export function detectClusterTables(items: ClusterItem[], pageNum: number, rejec
     }
   }
 
-  if (results.length === 0) results.push(...detectAlignedTwoColumnTables(rows, pageNum))
-  if (results.length === 0) results.push(...detectSparseTwoColumnTables(rows, pageNum))
+  if (results.length === 0) pushAll(results, detectAlignedTwoColumnTables(rows, pageNum))
+  if (results.length === 0) pushAll(results, detectSparseTwoColumnTables(rows, pageNum))
   {
     // 다른 표가 찾아진 쪽도 남은 행에서 2행 표를 찾는다 (표 사이 문장 뒤 작은 표)
     const taken = new Set(results.flatMap(r => [...r.usedItems]))
@@ -287,8 +288,8 @@ export function sideTabGlyphs<T extends Pick<ClusterItem, "text" | "x" | "y" | "
   const singles = items.filter(i => i.fontSize > 0 && [...i.text.trim()].length === 1)
   const minLen = pageWidth ? SIDE_TAB_BAND_MIN : SIDE_TAB_MIN
   if (singles.length < minLen) return found
-  const inBand = (col: T[]) => !!pageWidth && (Math.min(...col.map(i => i.x)) >= pageWidth * (1 - SIDE_TAB_BAND) ||
-    Math.max(...col.map(i => i.x + i.w)) <= pageWidth * SIDE_TAB_BAND)
+  const inBand = (col: T[]) => !!pageWidth && (minOf(col.map(i => i.x)) >= pageWidth * (1 - SIDE_TAB_BAND) ||
+    maxOf(col.map(i => i.x + i.w)) <= pageWidth * SIDE_TAB_BAND)
   const long = (col: T[]) => col.length >= SIDE_TAB_MIN || col.length >= SIDE_TAB_BAND_MIN && inBand(col)
   const cols: T[][] = []
   for (const it of [...singles].sort((a, b) => a.x - b.x)) {
@@ -313,12 +314,12 @@ export function sideTabGlyphs<T extends Pick<ClusterItem, "text" | "x" | "y" | "
   for (const c of cands.sort((a, b) => a.col[0].x - b.col[0].x)) {
     const last = bands[bands.length - 1]
     if (last) {
-      const lastRight = Math.max(...last.col.map(i => i.x + i.w))
-      const gap = Math.min(...c.col.map(i => i.x)) - lastRight
-      const lTop = Math.max(...last.col.map(i => i.y)), lBot = Math.min(...last.col.map(i => i.y))
+      const lastRight = maxOf(last.col.map(i => i.x + i.w))
+      const gap = minOf(c.col.map(i => i.x)) - lastRight
+      const lTop = maxOf(last.col.map(i => i.y)), lBot = minOf(last.col.map(i => i.y))
       const cTop = c.col[0].y, cBot = c.col[c.col.length - 1].y
       if (gap <= Math.max(last.fs, c.fs) * 1.5 && Math.min(lTop, cTop) >= Math.max(lBot, cBot)) {
-        last.col.push(...c.col)
+        pushAll(last.col, c.col)
         last.fs = Math.max(last.fs, c.fs)
         last.anchored ||= long(c.col)
         continue
@@ -335,7 +336,7 @@ export function sideTabGlyphs<T extends Pick<ClusterItem, "text" | "x" | "y" | "
     const others = items.filter(i => !members.has(i) && i.text.trim() && i.y <= top && i.y >= bottom)
     // 기둥 밖의 본문 글이 높이 안에 있어야 한다 — 표만 있거나 제목이 위에 있는 쪽은 every/alone 이 자명하게 참이 된다
     if (!others.length) continue
-    const left = Math.min(...col.map(i => i.x)), right = Math.max(...col.map(i => i.x + i.w))
+    const left = minOf(col.map(i => i.x)), right = maxOf(col.map(i => i.x + i.w))
     // 쪽의 다른 글이 모두 한쪽 바깥에 있어야 한다(높이가 겹치는 글만이 아니라) — 서식 표의 행 번호 열(1⏎2⏎…⏎9, 빈 행)·세로로 쓴
     // 칸 이름·"-" 자리표시 열도 한 글자 기둥이라, 높이 겹침만 보면 표에서 빠져 쪽 앞에 한 글자씩 나왔다(4.18.2 회귀)
     const rest = items.filter(i => !members.has(i) && i.text.trim())
@@ -409,9 +410,9 @@ function detectCompactStatisticalTables(rows: RowGroup[], pageNum: number): Clus
     }
     if (!aligned) continue
     const all = [...header, ...values]
-    const minX = Math.min(...all.map(c => c.x)), minY = Math.min(...all.map(c => c.y))
-    const maxX = Math.max(...all.map(c => c.x + c.w))
-    const maxY = Math.max(...all.map(c => c.y + (c.h || c.fontSize)))
+    const minX = minOf(all.map(c => c.x)), minY = minOf(all.map(c => c.y))
+    const maxX = maxOf(all.map(c => c.x + c.w))
+    const maxY = maxOf(all.map(c => c.y + (c.h || c.fontSize)))
     found.push({
       table: { rows: 2, cols: header.length, hasHeader: true, cells: [header, values].map(row =>
         row.map(c => ({ text: c.text, colSpan: 1, rowSpan: 1 }))) },
@@ -479,9 +480,9 @@ function detectAlignedTwoColumnTables(rows: RowGroup[], pageNum: number): Cluste
     ]
     const usedItems = new Set(tableRows.flatMap(row => row.items))
     const all = [...usedItems]
-    const minX = Math.min(...all.map(c => c.x)), minY = Math.min(...all.map(c => c.y))
-    const maxX = Math.max(...all.map(c => c.x + c.w))
-    const maxY = Math.max(...all.map(c => c.y + (c.h || c.fontSize)))
+    const minX = minOf(all.map(c => c.x)), minY = minOf(all.map(c => c.y))
+    const maxX = maxOf(all.map(c => c.x + c.w))
+    const maxY = maxOf(all.map(c => c.y + (c.h || c.fontSize)))
     found.push({ table: { rows: cells.length, cols: 2, cells, hasHeader: Boolean(title) },
       bbox: { page: pageNum, x: minX, y: minY, width: maxX - minX, height: maxY - minY }, usedItems })
     i = j
@@ -514,9 +515,9 @@ function detectSparseTwoColumnTables(rows: RowGroup[], pageNum: number): Cluster
     for (const row of data) cells.push([{ text: row.items[0].text, colSpan: 1, rowSpan: 1 }, { text: "", colSpan: 1, rowSpan: 1 }])
     const usedItems = new Set(tableRows.flatMap(row => row.items))
     const all = [...usedItems]
-    const minX = Math.min(...all.map(c => c.x)), minY = Math.min(...all.map(c => c.y))
-    const maxX = Math.max(...all.map(c => c.x + c.w))
-    const maxY = Math.max(...all.map(c => c.y + (c.h || c.fontSize)))
+    const minX = minOf(all.map(c => c.x)), minY = minOf(all.map(c => c.y))
+    const maxX = maxOf(all.map(c => c.x + c.w))
+    const maxY = maxOf(all.map(c => c.y + (c.h || c.fontSize)))
     found.push({ table: { rows: cells.length, cols: 2, cells, hasHeader: true },
       bbox: { page: pageNum, x: minX, y: minY, width: maxX - minX, height: maxY - minY }, usedItems })
     i += data.length
@@ -614,7 +615,7 @@ export function findTwoColumnProseCutX(items: ClusterItem[]): number | null {
       if (i.x + i.w <= cutX) L.push(i)
       else if (i.x >= cutX) R.push(i)
     }
-    if (L.length && R.length) { twoSide++; left.push(...L); right.push(...R) }
+    if (L.length && R.length) { twoSide++; pushAll(left, L); pushAll(right, R) }
   }
   if (twoSide / lines.length < 0.55) return null
   if (left.length < 5 || right.length < 5) return null
@@ -730,7 +731,7 @@ function mergeEvenSpacedClusters(
       const run = sorted.slice(i, e), first = run[0], last = run[run.length - 1]
       const gaps = run.slice(1).map((r, k) => r.x - (run[k].x + run[k].w))
       const tol = first.fontSize * 0.5
-      if (run.length >= 3 && Math.min(...gaps) > 0 && Math.max(...gaps) <= Math.min(...gaps) * 1.3 &&
+      if (run.length >= 3 && minOf(gaps) > 0 && maxOf(gaps) <= minOf(gaps) * 1.3 &&
           spans.some(([a, b]) => Math.abs(a - first.x) <= tol && Math.abs(b - (last.x + last.w)) <= tol)) {
         const item: ClusterItem = {
           text: run.map(r => r.text).join(""), x: first.x, y: first.y,
@@ -739,7 +740,7 @@ function mergeEvenSpacedClusters(
         }
         originMap.set(item, run)
         out.push(item)
-      } else out.push(...run)
+      } else pushAll(out, run)
       i = e
     }
   }
@@ -1063,8 +1064,8 @@ function isProseLine(row: RowGroup, columns: ColCluster[]): boolean {
   const words = text.split(/\s+/)
   const sentence = /[.!?:]$|다\.?$/.test(text) || words.filter(word => /^[a-z]/.test(word)).length >= words.length * 0.5
   if (!sentence) return false
-  const left = Math.min(...row.items.map(item => item.x))
-  const right = Math.max(...row.items.map(item => item.x + item.w))
+  const left = minOf(row.items.map(item => item.x))
+  const right = maxOf(row.items.map(item => item.x + item.w))
   return columns.filter(col => col.x > left + COL_CLUSTER_TOL && col.x < right - COL_CLUSTER_TOL).length >= 2
 }
 
@@ -1085,7 +1086,7 @@ function isWordLine(row: RowGroup): boolean {
   const fs = sorted[0].fontSize
   const gaps = sorted.slice(1).map((it, i) => it.x - (sorted[i].x + sorted[i].w)).filter(g => g > fs * WORD_GAP_JOINED_EM)
   if (gaps.length < WORD_LINE_MIN_ITEMS - 1) return false
-  const lo = Math.min(...gaps), hi = Math.max(...gaps)
+  const lo = minOf(gaps), hi = maxOf(gaps)
   return hi < fs * WORD_GAP_MAX_EM && hi - lo <= fs * WORD_GAP_SPREAD_EM
 }
 
@@ -1185,7 +1186,7 @@ function assignRowItems(
     if (prev && it.x - (prev.x + prev.w) <= Math.max(0.5, it.fontSize * 0.05) && !it.hasSpaceBefore) last.push(it)
     else runs.push([it])
   }
-  const tight = runs.slice(1).some((run, k) => run[0].x - Math.max(...runs[k].map(i => i.x + i.w)) < 12)
+  const tight = runs.slice(1).some((run, k) => run[0].x - maxOf(runs[k].map(i => i.x + i.w)) < 12)
   const shortRuns = runs.every(run => run.reduce((n, i) => n + i.text.length, 0) <= 30)
   if (headerFace && sorted.every(i => i.fontName === headerFace) && runs.length >= 2 && tight && shortRuns) {
     const anchor = runs.map(run => columns.findIndex(c => Math.abs(c.x - run[0].x) <= 2))
@@ -1263,7 +1264,7 @@ function assignRowItems(
       const v = best[g - 1][p] + cost(g, c)
       if (v < best[g][c]) { best[g][c] = v; from[g][c] = p }
     }
-    let c = best[G - 1].indexOf(Math.min(...best[G - 1]))
+    let c = best[G - 1].indexOf(minOf(best[G - 1]))
     const cols: number[] = []
     for (let g = G - 1; g >= 0; g--) { cols[g] = c; c = from[g][c] }
     return groups.map((items, g) => ({ col: cols[g], items }))
@@ -1343,13 +1344,13 @@ function buildClusterTable(
       cells[r][col].colSpan = span
       const cell = lines[r][col]
       if (cell.length) cell[cell.length - 1].spaceAfter = true // 한 행 같은 열에 무리가 여럿이면 종전대로 띄운다
-      cell.push(...clusterCellLines(items))
+      pushAll(cell, clusterCellLines(items))
       for (const item of items) usedItems.add(origins.get(item) ?? item)
     }
   }
   const boxes = Array.from({ length: numCols }, (_, c) => {
     const col = lines.flatMap(row => row[c])
-    return { x1: Math.min(...col.map(l => l.left)), x2: Math.max(...col.map(l => l.right)) }
+    return { x1: minOf(col.map(l => l.left)), x2: maxOf(col.map(l => l.right)) }
   })
   const textOf = (r: number, c: number) => joinClusterCellLines(lines[r][c], boxes[c], lex)
   for (let r = 0; r < numRows; r++) for (let c = 0; c < numCols; c++) if (lines[r][c].length) cells[r][c].text = textOf(r, c)
@@ -1383,7 +1384,7 @@ function buildClusterTable(
         if (cells[pr].some(c => c.colSpan > 1)) break
         for (let c = 0; c < numCols; c++) {
           if (!cells[r][c].text.trim()) continue
-          lines[pr][c].push(...lines[r][c])
+          pushAll(lines[pr][c], lines[r][c])
           cells[pr][c].text = textOf(pr, c)
         }
         for (let c = 0; c < numCols; c++) cells[r][c].text = ""

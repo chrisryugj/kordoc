@@ -8,6 +8,7 @@
 
 import { OPS } from "./ops.js"
 import { EV, eventLength } from "./hayro-text.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 export interface OpList { fnArray: number[]; argsArray: unknown[][] }
 
@@ -136,7 +137,7 @@ export function hayroOps(ev: ArrayLike<number>, strs: string[]): OpList {
         const [x0, y0, x1, y1] = [ev[i + 7]!, ev[i + 8]!, ev[i + 9]!, ev[i + 10]!]
         const xs: number[] = [], ys: number[] = []
         for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) { xs.push(m[0]! * px + m[2]! * py + m[4]!); ys.push(m[1]! * px + m[3]! * py + m[5]!) }
-        push(OPS.paintFormXObjectBegin, [[1, 0, 0, 1, 0, 0], [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]])
+        push(OPS.paintFormXObjectBegin, [[1, 0, 0, 1, 0, 0], [minOf(xs), minOf(ys), maxOf(xs), maxOf(ys)]])
         break
       }
       case EV.FORM_END: push(OPS.paintFormXObjectEnd, []); break

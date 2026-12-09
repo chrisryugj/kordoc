@@ -56,10 +56,12 @@ import { extendNestedShadedHeaders } from "./nested-shaded-headers.js"
 import { isChartTable, isExamLayoutTable, isFormulaTable, isGlyphBoxGrid, isTableOfContents, tocBlock, valueAxisBeside } from "./table-roles.js"
 import { isSideTabTable, SIDE_TAB_TABLES } from "./side-tabs.js"
 import { attachSideTabBlocks } from "./side-tab-blocks.js"
+import { byY } from "./y-window.js"
 
 /** 그림 클립 판정 — 클립 사각형과 그림 영역의 변이 이 안(pt)이면 그 그림만 잘라 내는 클립이다 */
 const IMAGE_CLIP_TOL = 1
 import { splitTwoColumnProse, figureColumnBands, topTableBand, tieredHeaderTable, stackedTableBands, threeColumnCards, threeColumnInfographic } from "./page-regions.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /** 쪽 사이로 넘기는 칸 이어짐 상태 — 앞 쪽 번호와 그 쪽 클립 사실 (다음 쪽 첫 클립이 앞 쪽 마지막 칸의 이어짐인지 가른다, clip-cells) */
 export interface PageCarry { page?: number; clip?: ClipPage }
@@ -101,7 +103,7 @@ export function extractPageBlocksWithLines(
       lex.addLine(mergeLineSimple(line))
       // 넓은 줄(글자 크기 12배 이상) 사이 기준선 간격 — 줄 둘뿐인 묶음의 꺾임 판정 근거(bodyLineJoins)
       const fs = dominantStyle(line)?.fontSize ?? 0
-      const left = Math.min(...line.map(i => i.x)), right = Math.max(...line.map(i => i.x + i.w))
+      const left = minOf(line.map(i => i.x)), right = maxOf(line.map(i => i.x + i.w))
       const y = line.reduce((n, i) => n + i.y, 0) / line.length
       const wide = fs > 0 && right - left >= 12 * fs
       if (wide && prev && Math.abs(prev.fs - fs) <= 0.15 * fs) lex.addPitch(fs, prev.y - y)
@@ -235,7 +237,7 @@ export function extractPageBlocksWithLines(
   // 글을 띠마다 한 단으로 읽어 오른쪽 단이 머리글·왼쪽 단보다 먼저 나오거나(수능 국어 화법과 작문) 두 단 줄을 붙였다. 본문 경로는 쪽
   // 두 단을 먼저 가른다. 상자 글은 본문 글로 읽힌다
   // 쪽 전체 OCR 만(글이 쪽 높이 절반 넘게 퍼짐) — 그림 영역 OCR 의 차트 조각 순서는 그대로 둔다(ODL 099)
-  const ocrSpan = ocrItems ? Math.max(...items.map(it => it.y + it.h)) - Math.min(...items.map(it => it.y)) : 0
+  const ocrSpan = ocrItems ? maxOf(items.map(it => it.y + it.h)) - minOf(items.map(it => it.y)) : 0
   // 쪽 전체 OCR 에서 다른 격자를 품은 큰 1칸 틀(쪽 넓이 절반 넘음)은 쪽 테두리다 — 품은 표 때문에 쪽 틀 판정을 건너뛰어 쪽 전체가
   // 1칸 표가 되고 안쪽 표가 그 칸 글로 뭉개졌다(관보 공고 쪽 테두리 안 검진단가 표)
   if (ocrItems && ocrSpan >= pageHeight * 0.5) {
@@ -280,7 +282,7 @@ export function extractPageBlocksWithLines(
   // 가로 괘선만 있는 표(booktabs)는 표를 먼저 세우고 나머지 글은 격자 경로의 두 단·밴드 순서를 따른다
   const ruled = detectTables && clipGrids.length === 0 ? detectRuledBandTables(horizontals, verticals, items, pageNum) : []
   // 괘선을 그림에 구운 슬라이드 표는 보이지 않는 글상자 틀이 칸이다 (text-box-table)
-  if (detectTables && clipGrids.length === 0 && ruled.length === 0 && lineGrids.length === 0) ruled.push(...detectTextBoxTables(extracted.hiddenBoxes, items, pageNum))
+  if (detectTables && clipGrids.length === 0 && ruled.length === 0 && lineGrids.length === 0) pushAll(ruled, detectTextBoxTables(extracted.hiddenBoxes, items, pageNum))
   if (ruled.length > 0) {
     const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray).filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
     return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, ruled, rawRules, verifiedRightArrows)
@@ -369,11 +371,16 @@ const STRIKE_MAX_LINE_TO_TEXT_RATIO = 1.5
  */
 function markStrikethroughItems(items: NormItem[], horizontals: LineSegment[]): void {
   if (items.length === 0 || horizontals.length === 0) return
+  // 선 가까운 조각만 본다(y-window): 글자 가운데가 선에 닿으려면 조각 y 는 선 아래 0.65em 안이다. 높이가 수가 아닌 조각은 늘 본다
+  const heightOf = (item: NormItem) => item.h > 0 ? item.h : item.fontSize
+  const near = byY(items, it => it.y, it => !Number.isFinite(heightOf(it)))
+  let maxHeight = 0
+  for (const item of items) { const h = heightOf(item); if (Number.isFinite(h) && h > maxHeight) maxHeight = h }
 
   for (const line of horizontals) {
     if (line.lineWidth > STRIKE_MAX_THICKNESS) continue
     const matches: NormItem[] = []
-    for (const item of items) {
+    for (const item of near(line.y1 - maxHeight * 0.65 - 1, line.y1 + 1)) {
       // OCR 글상자는 잉크 외곽 어림이라 그림 속 눈금선이 한가운데를 지나기 쉽다(차트 라벨 "Reading experience", ODL 107)
       if (item.fontName === "ocr") continue
       const h = item.h > 0 ? item.h : item.fontSize
@@ -464,7 +471,7 @@ export function openSideColumns(g: TableGrid, horizontals: LineSegment[], vertic
   const reach = (y: number, side: -1 | 1): number | null => {
     const ends = horizontals.filter(h => Math.abs(h.y1 - y) <= 3).map(h => [Math.min(h.x1, h.x2), Math.max(h.x1, h.x2)])
       .filter(([a, b]) => side < 0 ? a <= x1 - 15 && b >= x1 - 3 : b >= x2 + 15 && a <= x2 + 3).map(([a, b]) => side < 0 ? a : b)
-    return ends.length ? (side < 0 ? Math.min(...ends) : Math.max(...ends)) : null
+    return ends.length ? (side < 0 ? minOf(ends) : maxOf(ends)) : null
   }
   const textBetween = (a: number, b: number) => free(a, b) && items.some(it => it.text.trim() && it.x >= a - 2 && it.x + it.w <= b + 2 && it.y >= y1 && it.y + it.h <= y2)
   let colXs = g.colXs
@@ -570,7 +577,7 @@ function extractBlocksWithGrids(
       const turned = rotatedGridBlocks(grid, tableItems, horizontals, verticals, pageNum, pageWidth, pageHeight, lex)
       if (turned) {
         for (const it of tableItems) if (it.rotated === undefined) usedItems.delete(it)
-        blocks.push(...turned)
+        pushAll(blocks, turned)
         continue
       }
     }
@@ -862,7 +869,7 @@ function extractBlocksWithGrids(
       for (const it of tableItems) usedItems.add(it)
       const axis = valueAxisBeside(items.filter(it => !usedItems.has(it)), grid.bbox)
       for (const it of axis) usedItems.add(it)
-      const x1 = Math.min(grid.bbox.x1, ...axis.map(it => it.x)), x2 = Math.max(grid.bbox.x2, ...axis.map(it => it.x + it.w))
+      const x1 = Math.min(grid.bbox.x1, minOf(axis.map(it => it.x))), x2 = Math.max(grid.bbox.x2, maxOf(axis.map(it => it.x + it.w)))
       charts.push({ x1, x2, y1: grid.bbox.y1 })
       blocks.push(chartBlock([...tableItems, ...axis].sort((a, b) => b.y - a.y || a.x - b.x), pageNum, { page: pageNum, x: x1, y: grid.bbox.y1, width: x2 - x1, height: grid.bbox.y2 - grid.bbox.y1 }))
       continue
@@ -910,7 +917,7 @@ function extractBlocksWithGrids(
         continue
       }
       const paragraphs = numRows === 1 && numCols === 1 ? irTable.cells[0]?.[0]?.blocks : undefined
-      if (paragraphs?.length) { blocks.push(...paragraphs); frameParagraphUnits.push(paragraphs); recordFrameReadingUnit(paragraphs, tableBbox); continue }
+      if (paragraphs?.length) { pushAll(blocks, paragraphs); frameParagraphUnits.push(paragraphs); recordFrameReadingUnit(paragraphs, tableBbox); continue }
       const demoted = demoteTableToText(irTable)
       if (demoted) {
         // 텍스트 박스(1x1 또는 1행 그리드) demote 시 앞뒤 줄바꿈으로 본문과 분리
@@ -1024,7 +1031,7 @@ function extractBlocksWithGrids(
           groupSizes.push(groupBlocks.length)
         }
       }
-      finalTextBlocks.push(...detectListBlocks(textBlocks))
+      pushAll(finalTextBlocks, detectListBlocks(textBlocks))
     } else {
       // XY-Cut으로 왼쪽 본문과 오른쪽 부서명 등을 분리 후 개별 처리
       const allY = remaining.map(i => i.y)
@@ -1068,8 +1075,8 @@ function extractBlocksWithGrids(
     const unitBox = (u: IRBlock[]): ColRect => {
       const bs = u.filter(b => b.bbox).map(b => b.bbox!)
       if (!bs.length) return { x: -1e6, y: 0, w: 2e6, h: 0 }
-      const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y))
-      return { x, y, w: Math.max(...bs.map(b => b.x + b.width)) - x, h: Math.max(...bs.map(b => b.y + b.height)) - y }
+      const x = minOf(bs.map(b => b.x)), y = minOf(bs.map(b => b.y))
+      return { x, y, w: maxOf(bs.map(b => b.x + b.width)) - x, h: maxOf(bs.map(b => b.y + b.height)) - y }
     }
     const ordered: IRBlock[] = []
     for (const u of orderByPanels(units, unitBox, panels)) for (const b of u) ordered.push(b)
@@ -1146,7 +1153,7 @@ function extractBlocksWithGrids(
   const ordered: IRBlock[] = []
   for (const u of units) for (const b of u) {
     const panel = SIDEBAR_ITEMS.get(b)
-    if (panel) ordered.push(...panelBlocks(panel, b, pageNum))
+    if (panel) pushAll(ordered, panelBlocks(panel, b, pageNum))
     else ordered.push(b)
   }
   return mergeAdjacentTableBlocks(ordered)
@@ -1381,11 +1388,11 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
     if (bands) {
       const blocks: IRBlock[] = []
       for (let i = 0; i < bands.tables.length; i++) {
-        blocks.push(...extractPageBlocksFallback(bands.tables[i], pageNum, false, true, lex))
-        if (i < bands.between.length) blocks.push(...extractPageBlocksFallback(bands.between[i], pageNum, false, false, lex))
+        pushAll(blocks, extractPageBlocksFallback(bands.tables[i], pageNum, false, true, lex))
+        if (i < bands.between.length) pushAll(blocks, extractPageBlocksFallback(bands.between[i], pageNum, false, false, lex))
       }
-      blocks.push(...extractPageBlocksFallback(bands.caption, pageNum, false, false, lex))
-      blocks.push(...extractPageBlocksFallback(bands.body, pageNum, true, true, lex))
+      pushAll(blocks, extractPageBlocksFallback(bands.caption, pageNum, false, false, lex))
+      pushAll(blocks, extractPageBlocksFallback(bands.body, pageNum, true, true, lex))
       return blocks
     }
   }
@@ -1487,7 +1494,7 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
     if (columns && columns.length >= 3) {
       const tableText = extractWithColumns(allYLines, columns)
       const bbox = computeBBox(items, pageNum)
-      blocks.push(...columnTextToBlocks(tableText, pageNum, bbox, dominantStyle(items)))
+      pushAll(blocks, columnTextToBlocks(tableText, pageNum, bbox, dominantStyle(items)))
     } else {
       // 3단계: XY-Cut으로 읽기 순서 결정.
       // 2단 조판 본문은 전폭 제목/목차 줄이 X 프로젝션을 막아 XY-Cut이 단을 못
@@ -1508,7 +1515,7 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
         if (groupColumns && groupColumns.length >= 3) {
           const tableText = extractWithColumns(yLines, groupColumns)
           const bbox = computeBBox(group, pageNum)
-          blocks.push(...columnTextToBlocks(tableText, pageNum, bbox, dominantStyle(group)))
+          pushAll(blocks, columnTextToBlocks(tableText, pageNum, bbox, dominantStyle(group)))
         } else {
           pushLineParagraphs(blocks, yLines, pageNum, lex)
         }

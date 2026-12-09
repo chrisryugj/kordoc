@@ -53,6 +53,8 @@ export interface HayroTextPage {
   fonts: string[]
   /** 글꼴 열쇠 → BaseFont */
   fontNames: Map<string, string>
+  /** 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다 */
+  cut: boolean
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -90,9 +92,9 @@ function applyActualText(ev: ArrayLike<number> & { [i: number]: number }, strs: 
 
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
-  const { events, strings } = doc.events(pageNumber - 1)
+  const { events, strings, cut } = doc.events(pageNumber - 1)
   applyActualText(events, strings)
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings }
+  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut }
 }
 
 /** 글꼴 열쇠(hy_객체번호_세대)의 사전 정보 */
@@ -125,7 +127,7 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
 const PJ = 16
 
 /** @param view pdfjs page.view [x0,y0,x1,y1] — 이 상자 밖에 찍히는 글자는 pdfjs 처럼 버린다(자리만 나아가고 조각·끝자리는 그대로) */
-function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings"> {
+function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut"> {
   const items: PdfTextItem[] = []
   const fonts: string[] = []
   const fontNames = new Map<string, string>()

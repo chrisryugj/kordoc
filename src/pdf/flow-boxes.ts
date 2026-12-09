@@ -4,6 +4,7 @@ import type { TableGrid, LineSegment } from "./line-types.js"
 import type { ImageRegion } from "./image-regions.js"
 import { ImageKind } from "./ops.js"
 import { smallVisibleImagePaints, resolveImagePixels, type PageObjects, type Pixels } from "./image-bullets.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 const contains = (outer: ImageRegion, inner: ImageRegion, tolerance = 1) =>
   inner.x1 >= outer.x1 - tolerance && inner.x2 <= outer.x2 + tolerance &&
@@ -85,8 +86,8 @@ function arrowDirection(image: Pixels | null): -1 | 0 | 1 {
     if (min < 230) ink.push({ x, y })
   }
   if (white < width * height * 0.55 || !ink.length) return 0
-  const x0 = Math.min(...ink.map(p => p.x)), x1 = Math.max(...ink.map(p => p.x))
-  const y0 = Math.min(...ink.map(p => p.y)), y1 = Math.max(...ink.map(p => p.y))
+  const x0 = minOf(ink.map(p => p.x)), x1 = maxOf(ink.map(p => p.x))
+  const y0 = minOf(ink.map(p => p.y)), y1 = maxOf(ink.map(p => p.y))
   const w = x1 - x0 + 1, h = y1 - y0 + 1, centerY = (y0 + y1) / 2
   if (w < width * 0.5 || h < height * 0.5 || x0 < width * 0.04 || y0 < height * 0.04 ||
       x1 >= width * 0.96 || y1 >= height * 0.96) return 0
@@ -94,10 +95,10 @@ function arrowDirection(image: Pixels | null): -1 | 0 | 1 {
     const points = ink.map(p => ({ x: mirror ? x0 + x1 - p.x : p.x, y: p.y }))
     const tail = points.filter(p => p.x <= x0 + w * 0.25), tip = points.filter(p => p.x >= x1 - w * 0.1)
     if (!tail.length || !tip.length) return false
-    const span = (points: { y: number }[]) => Math.max(...points.map(p => p.y)) - Math.min(...points.map(p => p.y)) + 1
+    const span = (points: { y: number }[]) => maxOf(points.map(p => p.y)) - minOf(points.map(p => p.y)) + 1
     if (span(tail) > h * 0.4 || span(tip) > h * 0.45 ||
-        Math.abs((Math.max(...tail.map(p => p.y)) + Math.min(...tail.map(p => p.y))) / 2 - centerY) > h * 0.1 ||
-        Math.abs((Math.max(...tip.map(p => p.y)) + Math.min(...tip.map(p => p.y))) / 2 - centerY) > h * 0.1) return false
+        Math.abs((maxOf(tail.map(p => p.y)) + minOf(tail.map(p => p.y))) / 2 - centerY) > h * 0.1 ||
+        Math.abs((maxOf(tip.map(p => p.y)) + minOf(tip.map(p => p.y))) / 2 - centerY) > h * 0.1) return false
     // A broad arrowhead sits beyond the tail and converges to the tip.
     let head = 0
     for (let x = Math.ceil(x0 + w * 0.45); x <= x0 + w * 0.75; x++) {

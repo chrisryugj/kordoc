@@ -11,6 +11,7 @@ import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.j
 import { collapseEvenSpacing } from "./text-line.js"
 import { FACE_CHARS } from "./paragraph-lines.js"
 import type { PageNotes } from "./footnotes.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 // ═══════════════════════════════════════════════════════
 // 헤딩 감지 (폰트 크기 기반)
@@ -979,7 +980,7 @@ export function removeHeaderFooterBlocks(
       // 첫~끝 등장 쪽 구간의 40% 이상 쪽에 나와야 러닝 헤더다(홀짝 머리말 포함) — 서식마다 첫 쪽에 찍힌 절 제목은 드문드문 되풀이된다
       // (규제영향분석서 "Ⅰ. 규제의 필요성": 156쪽 중 10쪽, 약 15쪽 간격 — 원본 서식 제목을 머리글로 지웠다)
       const pages = [...(patternPages.get(p) ?? [])]
-      const span = pages.length ? Math.max(...pages) - Math.min(...pages) + 1 : 0
+      const span = pages.length ? maxOf(pages) - minOf(pages) + 1 : 0
       // 숫자가 등장마다 바뀌면(쪽 번호) 드문드문해도 러닝 머리·바닥글이다 — 일부 쪽에선 표에 흡수돼 따로 선 등장이 성기다(hwp3-sample11)
       // 표 상자는 번호만 바뀌는 드문 상자가 본문이다(안건 표지 "제2차 재정운용전략협의회 | 26-2-1", 56쪽 중 4쪽) — 밀도만 본다
       // 숫자가 바뀌는 꼴은 바뀌는 숫자가 낱말에 붙지 않았거나(쪽 번호·도장) 같은 글이 쪽마다 되풀이될 때(장 머리말 "제1장 총칙")만이다 —

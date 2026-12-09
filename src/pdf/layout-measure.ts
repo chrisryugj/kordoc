@@ -11,6 +11,7 @@ import { hayroTextPage, hayroFontInfo, EV, eventLength } from "./hayro-text.js"
 import { hayroOps, hayroFontData } from "./hayro-ops.js"
 import { restoreUnmappedGlyphs, spaceMappedDots } from "./symbol-glyphs.js"
 import { restoreNamedGlyphs } from "./glyph-names.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 // ─── 쪽 표본 ─────────────────────────────────────
 
@@ -91,7 +92,7 @@ function cp949Bytes(text: string): number[] | null {
     if (c < 0x80) { out.push(c); continue }
     const b = cp949.get(ch)
     if (!b) return null
-    out.push(...b)
+    pushAll(out, b)
   }
   return out
 }
@@ -141,7 +142,7 @@ export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 
       const ops = hayroOps(page.events, page.strings)
       restoreNamedGlyphs(items, ops.fnArray, ops.argsArray, (k) => fontObj(k)?.differences, (k) => fontObj(k)?.name)
       restoreUnmappedGlyphs(items, ops.fnArray, ops.argsArray, (k) => fontObj(k))
-      items.push(...spaceMappedDots(ops.fnArray, ops.argsArray, (k) => fontObj(k)))
+      pushAll(items, spaceMappedDots(ops.fnArray, ops.argsArray, (k) => fontObj(k)))
       const texts: LayoutTextItem[] = []
       for (const it of items) {
         if (!it.str.trim()) continue
@@ -178,7 +179,7 @@ function pageFills(ev: ArrayLike<number>, view: number[]): LayoutFill[] {
     const xs: number[] = [], ys: number[] = []
     for (let q = 0; q + 1 < pts.length; q += 2) { xs.push(t[0] * pts[q] + t[2] * pts[q + 1] + t[4]); ys.push(t[1] * pts[q] + t[3] * pts[q + 1] + t[5]) }
     const fill = { color: "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase(),
-      x1: Math.min(...xs) - view[0], y1: Math.min(...ys) - view[1], x2: Math.max(...xs) - view[0], y2: Math.max(...ys) - view[1] }
+      x1: minOf(xs) - view[0], y1: minOf(ys) - view[1], x2: maxOf(xs) - view[0], y2: maxOf(ys) - view[1] }
     if (fill.color === "#FFFFFF" || fill.x2 - fill.x1 < 1.6 || fill.y2 - fill.y1 < 1.6) continue
     out.push(fill)
   }
@@ -239,7 +240,7 @@ export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec
     const lines = pageLines(pg.items).filter((l) => !isFolio(l, pg.width))
     const own: Hit[] = []
     // 본문 왼쪽 끝 — 이보다 30mm 넘게 오른쪽인 글머리는 표 칸 안 글(중앙부처 보고서 표 안 「-」「▸」 줄이 단계로 섞였다)
-    const left = Math.min(...lines.map((l) => l.items[0].x))
+    const left = minOf(lines.map((l) => l.items[0].x))
     lines.forEach((l, k) => {
       const m = lineMarker(l)
       if (!m || m.markerX - left > 85) return
@@ -248,11 +249,11 @@ export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec
     // 글머리 줄이 셋 이상인 쪽만 본문 쪽(표지·목차·별첨 서식은 뺀다)
     if (own.length < 3) return
     measured.push(idx + 1)
-    hits.push(...own)
-    edges.top.push(pg.height - Math.max(...lines.map((l) => l.y + l.size * 0.8)))
-    edges.bottom.push(Math.min(...lines.map((l) => l.y - l.size * 0.2)))
-    edges.left.push(Math.min(...lines.map((l) => l.items[0].x)))
-    edges.right.push(pg.width - Math.max(...lines.map((l) => { const e = l.items[l.items.length - 1]; return e.x + e.w })))
+    pushAll(hits, own)
+    edges.top.push(pg.height - maxOf(lines.map((l) => l.y + l.size * 0.8)))
+    edges.bottom.push(minOf(lines.map((l) => l.y - l.size * 0.2)))
+    edges.left.push(minOf(lines.map((l) => l.items[0].x)))
+    edges.right.push(pg.width - maxOf(lines.map((l) => { const e = l.items[l.items.length - 1]; return e.x + e.w })))
   })
   const levels: PdfLayoutLevel[] = []
   const spacings: number[] = []
@@ -287,7 +288,7 @@ export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec
     pageCount: pages.length,
     measuredPages: measured,
     page: { widthMm: first ? mm(first.width) : 210, heightMm: first ? mm(first.height) : 297 },
-    edges: measured.length ? { top: mm(median(edges.top)), bottom: mm(Math.min(...edges.bottom)), left: mm(median(edges.left)), right: mm(median(edges.right)) } : null,
+    edges: measured.length ? { top: mm(median(edges.top)), bottom: mm(minOf(edges.bottom)), left: mm(median(edges.left)), right: mm(median(edges.right)) } : null,
     lineSpacing: mode(spacings) ?? null,
     levels,
     ref,

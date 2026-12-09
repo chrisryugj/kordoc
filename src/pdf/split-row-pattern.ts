@@ -1,6 +1,7 @@
 import type { IRCell, IRTable } from "../types.js"
 import { CELL_LINES, IMAGE_CELLS } from "./table-meta.js"
 import { CELL_EDGES, CELL_PAGES } from "../table/layout-frames.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 type Owner = { r: number; c: number; rs: number; cs: number; cell?: IRCell }
 const textOf = (cell: IRCell): string => cell.text.replace(/<\/?u>|~~/g, "").trim()
@@ -64,7 +65,7 @@ export function partialAlignedLabelCells(table: IRTable, owner: (Owner | null)[]
     // 다음 쪽까지 이미 이은 셀도 줄 좌표가 남은 같은 쪽 범위만 근거로 쓴다.
     const visible = CELL_LINES.get(lc)?.length ?? 0, values = CELL_LINES.get(vc)
     if (visible < 3 || visible > list.length || !values || !alignedLabels(lc, vc, visible)) continue
-    const top = Math.max(...values.map(v => v.y)), bottom = Math.min(...values.map(v => v.y))
+    const top = maxOf(values.map(v => v.y)), bottom = minOf(values.map(v => v.y))
     const contexts: string[] = []
     for (let rr = r; rr < r + l.rs && rr < table.rows; rr++) {
       const a = owner[rr]?.[context.c], cell = a ? table.cells[a.r][a.c] : undefined

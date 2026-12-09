@@ -9,6 +9,7 @@
 
 import type { LineSegment } from "./line-types.js"
 import type { NormItem } from "./text-line.js"
+import { byY } from "./y-window.js"
 
 /** 밑줄 양 끝과 이웃 글 사이 허용 틈 (pt) */
 const FILL_EDGE_GAP = 6
@@ -18,11 +19,15 @@ const FILL_MAX_THICKNESS = 2
 export function fillBlanks(items: NormItem[], horizontals: LineSegment[], verticals: LineSegment[] = []): { items: NormItem[]; horizontals: LineSegment[] } {
   const widened = new Map<NormItem, NormItem>()
   const used = new Set<LineSegment>()
+  // 선 가까운 조각만 본다(y-window). 글자 크기가 수가 아닌 조각은 늘 본다
+  const near = byY(items, i => i.y, i => !Number.isFinite(i.fontSize))
+  let maxSize = 0
+  for (const i of items) if (Number.isFinite(i.fontSize) && i.fontSize > maxSize) maxSize = i.fontSize
   for (const h of horizontals) {
     if (h.lineWidth > FILL_MAX_THICKNESS || Math.abs(h.y1 - h.y2) > 1) continue
     const x1 = Math.min(h.x1, h.x2), x2 = Math.max(h.x1, h.x2)
     // 기준선 바로 아래(글자 크기 0.5배 안) 같은 줄 글
-    const row = items.filter(i => i.y >= h.y1 && i.y - h.y1 <= Math.max(3, i.fontSize * 0.5))
+    const row = near(h.y1 - 1, h.y1 + Math.max(3, maxSize * 0.5) + 1).filter(i => i.y >= h.y1 && i.y - h.y1 <= Math.max(3, i.fontSize * 0.5))
     const left = row.find(i => i.x + i.w <= x1 + 1 && x1 - (i.x + i.w) <= FILL_EDGE_GAP)
     const right = row.find(i => i.x >= x2 - 1 && i.x - x2 <= FILL_EDGE_GAP)
     // 밑줄 위에 글이 있으면 글 밑줄이다

@@ -10,6 +10,7 @@
 
 import type { NormItem } from "./text-line.js"
 import { toTex } from "../table/layout-frames.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /** 한컴 수식 글꼴 실명 (서브셋 접두 뗀 이름) */
 const EQ_FONT_RE = /^(?:Hy)?hwpEQ/i
@@ -57,7 +58,7 @@ function layout(toks: Tok[]): string {
     const bar = rest.find(t => t.bar && t.x >= rt.x && t.x <= rt.x + rt.w + 2 && Math.abs(t.y - rt.y) <= size * 1.5)
     if (!bar) continue
     const inner = rest.filter(t => !t.bar && t !== rt && t.x + t.w / 2 > bar.x && t.x + t.w / 2 < bar.x + bar.w && bar.y - t.y > 0 && bar.y - t.y <= size * 1.4)
-    const tok: Tok = { text: `\\sqrt{${linear(inner)}}`, x: rt.x, w: bar.x + bar.w - rt.x, y: inner[0]?.y ?? rt.y, size: Math.max(rt.size, ...inner.map(t => t.size)), bar: false }
+    const tok: Tok = { text: `\\sqrt{${linear(inner)}}`, x: rt.x, w: bar.x + bar.w - rt.x, y: inner[0]?.y ?? rt.y, size: Math.max(rt.size, maxOf(inner.map(t => t.size))), bar: false }
     rest = [...rest.filter(t => t !== rt && t !== bar && !inner.includes(t)), tok]
   }
   const bars = rest.filter(t => t.bar).sort((a, b) => a.w - b.w)
@@ -65,7 +66,7 @@ function layout(toks: Tok[]): string {
     const inX = (t: Tok) => t !== bar && t.x + t.w / 2 >= bar.x - 1 && t.x + t.w / 2 <= bar.x + bar.w + 1
     const num = rest.filter(t => inX(t) && t.y > bar.y), den = rest.filter(t => inX(t) && t.y < bar.y)
     if (!num.length || !den.length) continue
-    const fsize = Math.max(...num.map(t => t.size), ...den.map(t => t.size))
+    const fsize = Math.max(maxOf(num.map(t => t.size)), maxOf(den.map(t => t.size)))
     const frac: Tok = { text: `\\frac{${linear(num)}}{${linear(den)}}`, x: bar.x, w: bar.w, y: Math.round(bar.y + fsize * 0.3), size: fsize, bar: false }
     rest = [...rest.filter(t => t !== bar && !num.includes(t) && !den.includes(t)), frac]
   }
@@ -76,7 +77,7 @@ function layout(toks: Tok[]): string {
 function linear(toks: Tok[]): string {
   const sorted = [...toks].sort((a, b) => a.x - b.x)
   if (!sorted.length) return ""
-  const size = Math.max(...sorted.map(t => t.size))
+  const size = maxOf(sorted.map(t => t.size))
   const base = sorted.find(t => t.size === size)!.y
   let out = "", scr = "", kind = ""
   const flushScr = () => { if (scr) { out += `${kind}{${scr.trim()}}`; scr = ""; kind = "" } }
@@ -130,7 +131,7 @@ export function wrapEquationRuns(items: NormItem[], faceName: (fontName: string)
       // 막대 폭 안에 가운데가 놓이고 막대 위·아래(글자 크기 1.2배 안)인 것만 — 막대 옆에 이어 쓴 글("이고")은 수식 밖
       if (barItems.some(bar => overBar(bar, it))) plain.add(i)
     })
-    if (plain.size) eqIdx.push(...plain)
+    if (plain.size) pushAll(eqIdx, plain)
     eqIdx.sort((a, b) => a - b)
   }
   // 근접 union-find — 목록은 줄 정렬이라 분자·분모·첨자가 멀리 떨어져 들어온다
@@ -159,7 +160,7 @@ export function wrapEquationRuns(items: NormItem[], faceName: (fontName: string)
     const tex = layout(toks).replace(/\}\\text\{/g, "")
     if (!tex) continue // 되살릴 글이 없는 조각(표에 없는 코드) — 종전처럼 버린다
     // 줄 위치 — 본문 크기 조각이 가장 많이 놓인 기준선. 분수뿐인 덩어리는 막대 높이(분자·분모 가운데)에 둔다
-    const size = Math.max(...cur.map(sizeOf))
+    const size = maxOf(cur.map(sizeOf))
     const mains = cur.filter(i => !isBarItem(i) && i.fontSize === size)
     const ys = new Map<number, number>()
     for (const i of mains) ys.set(i.y, (ys.get(i.y) ?? 0) + 1)
@@ -167,12 +168,12 @@ export function wrapEquationRuns(items: NormItem[], faceName: (fontName: string)
     const bar = cur.find(isBarItem)
     const lineY = bar && top.length > 1 && top[0][1] === top[1][1] ? Math.round(bar.y + size * 0.3) : top[0]?.[0] ?? cur[0].y
     const base = { ...(mains[0] ?? cur[0]), y: lineY, fontSize: size || cur[0].fontSize }
-    const x1 = Math.min(...cur.map(i => i.x)), x2 = Math.max(...cur.map(i => i.x + i.w))
+    const x1 = minOf(cur.map(i => i.x)), x2 = maxOf(cur.map(i => i.x + i.w))
     added.push({ ...base, text: `$${tex}$`, x: x1, w: x2 - x1, hasSpaceBefore: true })
   }
   const kept = items.filter((_, i) => !drop.has(i))
   items.length = 0
-  items.push(...kept, ...added)
+  pushAll(items, kept, added)
   items.sort((a, b) => b.y - a.y || a.x - b.x)
   return added.length
 }

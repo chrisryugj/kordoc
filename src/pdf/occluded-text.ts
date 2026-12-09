@@ -9,6 +9,7 @@
 
 import { OPS, normalizeUnicode } from "./ops.js"
 import type { PdfTextItem } from "./text-line.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 interface Rect { x1: number; y1: number; x2: number; y2: number }
 
@@ -31,7 +32,7 @@ export function occludedTextItems(items: PdfTextItem[], fnArray: ArrayLike<numbe
     for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
       xs.push(ctm[0] * px + ctm[2] * py + ctm[4]); ys.push(ctm[1] * px + ctm[3] * py + ctm[5])
     }
-    return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) }
+    return { x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys) }
   }
   const meet = (a: Rect, b: Rect): Rect => ({ x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) })
 

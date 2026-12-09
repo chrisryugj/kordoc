@@ -22,6 +22,7 @@
 
 import type { LineSegment } from "./line-types.js"
 import { chainCollinearRules } from "./line-extract.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 같은 논리 수직선으로 묶는 x 허용 오차 (pt) — table-grid CUT_VCHAIN_X_TOL과 동일 */
 const BRIDGE_X_TOL = 1.5
@@ -116,8 +117,8 @@ export function bridgeSplitColumnVerticals(
     //     최좌/최우 열은 표 외곽이라 단일 전폭 구분선 끝점과도 일치하므로 제외.
     const xs = cl.map(c => c.x).sort((a, b) => a - b)
     const interiorXs = xs.slice(1, -1)
-    const bandLo = Math.min(...cl.map(c => c.lo))
-    const bandHi = Math.max(...cl.map(c => c.hi))
+    const bandLo = minOf(cl.map(c => c.lo))
+    const bandHi = maxOf(cl.map(c => c.hi))
     const segmented = horizontals.some(h =>
       h.y1 > bandLo + BRIDGE_EDGE_EPS && h.y1 < bandHi - BRIDGE_EDGE_EPS &&
       interiorXs.some(ix =>
@@ -165,7 +166,7 @@ export function bridgeSkippedRowVerticals(
     for (const o of band) done.add(o)
     if (band.length < BRIDGE_MIN_COLUMNS) continue
     const xs = band.map(o => o.x)
-    const x1 = Math.min(...xs), x2 = Math.max(...xs)
+    const x1 = minOf(xs), x2 = maxOf(xs)
     const ruled = (y: number) => rules.some(h => Math.abs(h.y1 - y) <= BRIDGE_ENDPOINT_TOL && h.x1 <= x1 + BRIDGE_ENDPOINT_TOL && h.x2 >= x2 - BRIDGE_ENDPOINT_TOL)
     if (!ruled(g.lo) || !ruled(g.hi)) continue
     const rowItems = items.filter(it => { const cy = it.y + (it.h || it.fontSize) / 2; return cy > g.lo && cy < g.hi })

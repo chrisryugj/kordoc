@@ -9,6 +9,7 @@
 
 import type { TextItem } from "./line-types.js"
 import { cellTextToString } from "./cell-text.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 // ─── 과소분할 표 재구성 (ODL TableStructureNormalizer 포팅) ──
 //
@@ -114,7 +115,7 @@ function alignedSubRows(itemsByCol: TextItem[][], minLines = MIN_ALIGNED_LINES, 
   for (let i = 0; i < k; i++) {
     const ys = cols.map(lines => cy(lines[i]))
     const hs = cols.map(lines => itemHeight(lines[i][0])).sort((a, b) => a - b), h = hs[hs.length >> 1]
-    if (Math.max(...ys) - Math.min(...ys) > Math.max(h * ALIGNED_LINE_TOL, pitch * 0.4)) return null
+    if (maxOf(ys) - minOf(ys) > Math.max(h * ALIGNED_LINE_TOL, pitch * 0.4)) return null
   }
   // 줄 상자가 줄 간격보다 커(OCR) 띠 묶기는 겹친 줄을 한 띠로 합친다 — 맞춘 k 번째 줄끼리 바로 행으로
   return Array.from({ length: k }, (_, i) => byCol.map(lines => lines.length ? cellTextToString(lines[i]) : ""))
@@ -152,7 +153,7 @@ function anchoredSubRows(byCol: TextItem[][][], minLines: number, covered: boole
     // 첫 하위 행에 둔다. 숫자 줄이 섞인 열·기준 열보다 줄이 많은 열은 종전대로 맞춘다. 이름표·기준 열 밖이 모두 숫자 값 열일 때만 —
     // 글 칸 안 여러 줄("·시·도지사 … / ·시·도의원 …")은 행이 아니다(선거 일정표)
     if (c === 0 && c !== a && valueColsNumeric && byCol[c].length < k && byCol[c].every(line => !NUMERIC_LINE.test(cellTextToString(line).trim())) &&
-        byCol[c].some(line => Math.min(...ys.map(y => Math.abs(y - cy(line)))) > tol)) {
+        byCol[c].some(line => minOf(ys.map(y => Math.abs(y - cy(line)))) > tol)) {
       if (!covered[c]) rows[0][c] = byCol[c].map(line => cellTextToString(line).trim()).join(" ")
       continue
     }
@@ -205,7 +206,7 @@ export function normalizeUndersegmentedTable(
       if (r === 0 || (numRows === 3 && r === 1)) { kept?.set(rebuilt.length, r); rebuilt.push(row); continue }
       // 행 합침 칸이 아래 빈 행들을 덮는 묶음(유령 경계로 갈린 한 행)은 묶음 높이 전체의 글로 펼친다 — 첫 하위 행 글만 보면
       // "2020 예산 / 2021 예산" 두 줄이 한 칸에 남았다(관보 계속비)
-      const span = Math.min(numRows - r, Math.max(1, ...originalCells[r].map(cell => cell.rowSpan ?? 1)))
+      const span = Math.min(numRows - r, Math.max(1, maxOf(originalCells[r].map(cell => cell.rowSpan ?? 1))))
       // 글 든 칸 대부분이 묶음 끝까지 걸치면, 아래 행 글이 걸치지 않은 열에만 있어도 한 묶음이다 — 한 열에만 낀 가로선 조각이
       // 그 열만 둘로 갈랐다(연령별 혼인건수 2015 열 "0.9/9.6/67.1" | "121.2/…", 나머지 열은 10줄 걸친 칸)
       const filled = originalCells[r].filter(cell => cell.text.trim())
@@ -222,7 +223,7 @@ export function normalizeUndersegmentedTable(
           const cols = Array.from({ length: Math.max(1, cell.colSpan ?? 1) }, (_, k) => c + k)
           if (cell.text.trim() && body.every(cells => cols.every(k => !cells[k]?.trim()))) body[0][c] = cell.text
         })
-        rebuilt.push(...body); expanded++; r += band - 1
+        pushAll(rebuilt, body); expanded++; r += band - 1
       }
       else { kept?.set(rebuilt.length, r); rebuilt.push(row) }
     }

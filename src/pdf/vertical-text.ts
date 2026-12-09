@@ -6,6 +6,7 @@
  */
 
 import type { NormItem } from "./text-line.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 const CJK = /^[ㄱ-ㆎ가-힣一-鿿]$/
 const PUNCT = /^[、。，．,.·ㆍ!?]$/
@@ -58,9 +59,9 @@ export function joinVerticalColumns(items: NormItem[]): NormItem[] {
     // 문장이면 기둥 안에 낱말 틈(글자 높이 1.3배 넘는 간격)이 있다 — 지역명·직위를 한 칸에 한 글자씩 쌓은 표 열은 간격이 고르다
     const gapped = g.filter(c => c.items.slice(1).some((it, k) => c.items[k].y - it.y > fs * 1.3)).length
     if (gapped * 2 < g.length) continue
-    const x1 = Math.min(...g.map(c => c.x)), x2 = Math.max(...g.map(c => c.x)) + fs
-    const top = Math.max(...g.map(c => c.items[0].y)) + fs * 0.2
-    const bottom = Math.min(...g.map(c => c.items[c.items.length - 1].y)) - fs * 0.2
+    const x1 = minOf(g.map(c => c.x)), x2 = maxOf(g.map(c => c.x)) + fs
+    const top = maxOf(g.map(c => c.items[0].y)) + fs * 0.2
+    const bottom = minOf(g.map(c => c.items[c.items.length - 1].y)) - fs * 0.2
     const members = new Set(g.flatMap(c => c.items))
     // 세로 구두점("、")은 기둥 오른쪽으로 비켜 찍힌다 — 가장 가까운 왼쪽 기둥에 넣는다
     const inside = items.filter(i => !members.has(i) && i.x + i.w / 2 >= x1 - 1 && i.x + i.w / 2 <= x2 + 1 && i.y <= top && i.y >= bottom - fs)
@@ -121,7 +122,7 @@ function joinLoneColumns(items: NormItem[]): NormItem[] {
     const members = new Set(col.items)
     // 쪽 글 바깥 — 다른 글이 모두 기둥 한쪽에 글자 높이 다섯 배 넘게 떨어져 있다(책등은 쪽 가장자리). 표 번호 열처럼 글 사이에 선 기둥은 아니다
     const others = items.filter(i => !members.has(i))
-    const colR = Math.max(...col.items.map(it => it.x + it.w))
+    const colR = maxOf(col.items.map(it => it.x + it.w))
     if (!(others.every(i => i.x + i.w <= col.x - fs * 5) || others.every(i => i.x >= colR + fs * 5))) continue
     // 기둥 글자는 제 높이에 홀로 선다 — 표 번호 열은 행마다 같은 높이에 칸 글이 있다
     if (col.items.some(m => others.some(i => Math.abs(i.y - m.y) <= fs * 0.5))) continue

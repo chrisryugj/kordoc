@@ -13,6 +13,7 @@
 import type { LineSegment } from "./line-types.js"
 import { chainCollinearRules } from "./line-extract.js"
 import { OPEN_END_RULES, type RawCellRules } from "./cell-edges.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 끝점 정렬 괘선 묶음 허용 오차 (pt) — closeOpenTableEdges EDGE_ALIGN_TOL 과 같다 */
 const ALIGN_TOL = 3
@@ -62,7 +63,7 @@ function commonEnd(ends: number[]): number | null {
  */
 function splitBodies(g: LineSegment[], chained: LineSegment[]): LineSegment[][] {
   if (g.length < MIN_RULES * 2) return [g]
-  const x1 = Math.min(...g.map(r => r.x1)), x2 = Math.max(...g.map(r => r.x2))
+  const x1 = minOf(g.map(r => r.x1)), x2 = maxOf(g.map(r => r.x2))
   const sorted = [...g].sort((a, b) => b.y1 - a.y1)
   const parts: LineSegment[][] = [[sorted[0]]]
   for (let i = 1; i < sorted.length; i++) {
@@ -91,8 +92,8 @@ export function closeOpenTableEnds(horizontals: LineSegment[], verticals: LineSe
   const added: LineSegment[] = []
   for (const g of groups.flatMap(gr => splitBodies(gr, chained))) {
     if (g.length < MIN_RULES) continue
-    const x1 = Math.min(...g.map(r => r.x1)), x2 = Math.max(...g.map(r => r.x2))
-    const yLo = Math.min(...g.map(r => r.y1)), yHi = Math.max(...g.map(r => r.y1))
+    const x1 = minOf(g.map(r => r.x1)), x2 = maxOf(g.map(r => r.x2))
+    const yLo = minOf(g.map(r => r.y1)), yHi = maxOf(g.map(r => r.y1))
     const interior = chained.filter(v => v.x1 > x1 + INSET && v.x1 < x2 - INSET && v.y1 <= yHi + TOUCH_TOL && v.y2 >= yLo - TOUCH_TOL)
     // 위: 맨 위 괘선에 닿아 위로 뻗은 수직선의 윗끝 / 아래: 맨 아래 괘선에 닿아 아래로 뻗은 수직선의 아랫끝
     const top = commonEnd(interior.filter(v => v.y1 <= yHi + TOUCH_TOL && v.y2 >= yHi + MIN_REACH).map(v => v.y2))
@@ -102,7 +103,7 @@ export function closeOpenTableEnds(horizontals: LineSegment[], verticals: LineSe
     // 모든 열 구분선이 아직 감싸는 가장 얕은 끝점에서 닫는다. ODL 182 슬라이드 표는 마지막 "Highlight" 행 아래 괘선 없이
     // 굵은 세로선(47pt 끝)과 옅은 구분선 둘(31·28pt 끝)만 내려 그어 그 행이 표 밖으로 떨어졌다
     if (bottom === null && textLayer && below.length >= MIN_REACHING &&
-      below.length === interior.filter(v => v.y2 >= yLo - TOUCH_TOL && v.y1 <= yLo + TOUCH_TOL).length) bottom = Math.max(...below.map(v => v.y1))
+      below.length === interior.filter(v => v.y2 >= yLo - TOUCH_TOL && v.y1 <= yLo + TOUCH_TOL).length) bottom = maxOf(below.map(v => v.y1))
     for (const y of [top, bottom]) {
       if (y === null) continue
       // 그 높이에 이미 몸통 폭을 덮는 괘선이 있으면 닫힌 변이다

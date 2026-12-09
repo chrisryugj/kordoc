@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "./large-arrays.js"
 /**
  * 기하 전용 2단 레이아웃 검출 + 밴드 읽기순 정렬 (#64)
  *
@@ -334,7 +335,7 @@ export function detectPanelGutters(rects: ColRect[]): number[] | null {
   for (let c = 0; c + 1 < bounds.length; c++) {
     const col = narrow.filter(r => r.x >= bounds[c] && r.x + r.w <= bounds[c + 1])
     if (col.length < 3) return null
-    const top = Math.max(...col.map(r => r.y + r.h)), bottom = Math.min(...col.map(r => r.y))
+    const top = maxOf(col.map(r => r.y + r.h)), bottom = minOf(col.map(r => r.y))
     if (top - bottom < (maxY - minY) * 0.3) return null
   }
   return gutters

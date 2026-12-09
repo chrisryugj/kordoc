@@ -9,6 +9,7 @@
 import type { BoundingBox } from "../types.js"
 import type { TextItem } from "./line-types.js"
 import { detectEvenSpacedItems, spaceGapThreshold } from "./line-detector.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 export interface PdfTextItem {
   str: string
@@ -76,7 +77,7 @@ export function sortLineByX<T extends { x: number; seq?: number; w?: number; fon
     const run = items.slice(s, e), seqs = run.map(i => i.seq)
     // 1pt 안 이웃은 종전대로(아래첨자 "HL₂" 의 ₂ 가 HL 보다 0.4pt 앞) — 접은 수식 아이템("$…$")만 뺀다(시험지 같은 x 의 두
     // 수식을 스트림 순서로 뒤집어 정밀도가 깎였다). 1pt 넘게 덧찍은 무리는 순번이 몰리고 글자 크기가 같을 때만
-    const ok = !wide ? !run.some(i => i.text?.startsWith("$")) : Math.max(...seqs as number[]) - Math.min(...seqs as number[]) <= 2 * (e - s - 1) &&
+    const ok = !wide ? !run.some(i => i.text?.startsWith("$")) : maxOf(seqs as number[]) - minOf(seqs as number[]) <= 2 * (e - s - 1) &&
       run.every(i => Math.abs((i.fontSize ?? 0) - (run[0].fontSize ?? 0)) <= 0.5)
     if (e - s > 1 && seqs.every(q => q !== undefined) && ok) {
       run.sort((a, b) => a.seq! - b.seq!)
@@ -321,9 +322,22 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
   // (기존: 20px 윈도 내 모든 아이템 마킹 → "기관 [공백] 내부에서"의 '부'까지
   //  오마킹되어 "내 부에서" 과다 공백 발생 — 인접 아이템 1개로 제한)
   if (spacePositions.length > 0) {
+    // deduped 는 y 내림차순이라 ±3 안의 조각은 한 구간에 모여 있다: 공백마다 그 구간만 훑는다(쪽 전체를 훑으면 공백 수 × 조각 수,
+    // TJ 틈으로 띄운 낱말 8.8만 개 쪽이 16초). 구간 안 차례는 그대로라 고르는 조각도 같다. y 가 수가 아니거나 차례가 어긋나면 전부 훑는다
+    let ordered = true
+    for (let k = 0; k < deduped.length && ordered; k++) ordered = Number.isFinite(deduped[k].y) && (k === 0 || deduped[k].y <= deduped[k - 1].y)
     for (const sp of spacePositions) {
       let nearest: NormItem | null = null
-      for (const item of deduped) {
+      let from = 0, to = deduped.length
+      if (ordered && Number.isFinite(sp.y)) {
+        let lo = 0, hi = deduped.length
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (deduped[mid].y > sp.y + 3) lo = mid + 1; else hi = mid }
+        from = lo
+        to = lo
+        while (to < deduped.length && deduped[to].y >= sp.y - 3) to++
+      }
+      for (let k = from; k < to; k++) {
+        const item = deduped[k]
         if (Math.abs(sp.y - item.y) > 3) continue
         const dist = item.x - sp.x
         if (dist >= -1 && dist <= 20 && (!nearest || item.x < nearest.x)) {
@@ -383,7 +397,7 @@ function splitOverlaidRuns(items: NormItem[]): void {
   }
   if (!replaced) return
   const out: NormItem[] = []
-  for (const it of items) { const p = replaced.get(it); if (p) out.push(...p); else out.push(it) }
+  for (const it of items) { const p = replaced.get(it); if (p) pushAll(out, p); else out.push(it) }
   items.length = 0
   for (const item of out.sort((a, b) => b.y - a.y || a.x - b.x)) items.push(item)
 }
@@ -521,7 +535,7 @@ export const PREFIX_SCRIPT = /^[^A-Za-z+=×÷<>≤≥∫∑∏√∞^_{}\\/]+$/
  *  ("젖소 160두 ⁽착유 ⁷⁰두 (쿼터 ².⁵톤)⁾, 한우" — 156782262) */
 export function scriptRunFits(run: ReadonlyArray<{ fontSize?: number }>, h: { fontSize: number; text?: string }): boolean {
   const sizes = run.map(r => r.fontSize ?? Infinity)
-  return !/^[()[\]{}<>]*$/.test(h.text ?? "") && Math.max(...sizes) <= h.fontSize * 0.85 && Math.max(...sizes) <= Math.min(...sizes) * 1.15
+  return !/^[()[\]{}<>]*$/.test(h.text ?? "") && maxOf(sizes) <= h.fontSize * 0.85 && maxOf(sizes) <= minOf(sizes) * 1.15
 }
 
 export function isAttachedScripts(line: ReadonlyArray<{ text: string; x: number; w: number; fontSize?: number }>, host: ReadonlyArray<{ x: number; w: number; fontSize: number }>): boolean {

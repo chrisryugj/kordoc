@@ -9,6 +9,7 @@
 
 import type { BoundingBox, IRBlock, IRTable } from "../types.js"
 import type { NormItem } from "./text-line.js"
+import { pushAll } from "./large-arrays.js"
 
 /** Paragraph blocks made from a table of contents — a title between two of them is a TOC entry too. */
 export const TOC_BLOCKS = new WeakSet<IRBlock>()
@@ -39,7 +40,7 @@ export function isTableOfContents(table: IRTable): boolean {
     const parts = last.split(/\s+/)
     if (!parts.every(p => PAGE_LABEL.test(p))) return false
     if (/\p{L}/u.test(texts.slice(0, -1).join(""))) entries += parts.length
-    labels.push(...parts)
+    pushAll(labels, parts)
   }
   if (labels.length < 3 || entries < labels.length * 0.8) return false
   let previous: { roman: boolean; value: number } | undefined

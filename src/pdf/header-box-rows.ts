@@ -14,6 +14,7 @@
 import type { LineSegment } from "./line-types.js"
 import { buildTableGrids } from "./table-grid.js"
 import { type NormItem, groupByY } from "./text-line.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 머리 상자 최대 높이 (pt) — 세 줄 머리 */
 const MAX_BOX_H = 48
@@ -55,7 +56,7 @@ export function extendHeaderBoxRows(
     const rows: NormItem[][][] = []
     let prevY = boxBottom, pitch = 0
     for (const line of below) {
-      const y = line[0].y, h = Math.max(...line.map(it => it.h || it.fontSize))
+      const y = line[0].y, h = maxOf(line.map(it => it.h || it.fontSize))
       const gap = prevY - y
       if (rows.length === 0 ? boxBottom - (y + h) > h * FIRST_GAP_K : gap > (pitch || gap) * PITCH_BREAK_K) break
       // 줄에 표 밖 글이 있거나 칸 경계를 가로지르는 글이 있으면 표가 아니다
@@ -71,8 +72,8 @@ export function extendHeaderBoxRows(
     }
     if (rows.length < MIN_ROWS || !rows.some(r => r.flat().length >= 2)) continue
     // 행 경계: 위 행 아래 끝과 아래 행 위 끝의 가운데, 마지막은 마지막 줄 아래
-    const top = (r: NormItem[][]) => Math.max(...r.flat().map(it => it.y + (it.h || it.fontSize)))
-    const bottom = (r: NormItem[][]) => Math.min(...r.flat().map(it => it.y))
+    const top = (r: NormItem[][]) => maxOf(r.flat().map(it => it.y + (it.h || it.fontSize)))
+    const bottom = (r: NormItem[][]) => minOf(r.flat().map(it => it.y))
     const cuts: number[] = []
     for (let i = 0; i + 1 < rows.length; i++) cuts.push((bottom(rows[i]) + top(rows[i + 1])) / 2)
     const tableBottom = bottom(rows[rows.length - 1]) - Math.max(2, (pitch - (top(rows[0]) - bottom(rows[0]))) / 2)

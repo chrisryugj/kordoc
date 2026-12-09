@@ -9,6 +9,7 @@
 
 import { OPS } from "./ops.js"
 import type { LineSegment } from "./line-types.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 // ─── pdfjs-dist v5 DrawOPS ──
 const enum DrawOPS {
@@ -129,7 +130,7 @@ export function extractLines(
     // 벡터 괘선 0·틀 45개). 채움 틀은 글상자 칸 증거로 따로 모은다 (text-box-table)
     if (isStroke && (fromFill ? fillAlpha === 0 : strokeAlpha === 0 && !(filled && fillAlpha > 0))) {
       if (fromFill) {
-        if (pathRects.length) hiddenBoxes.push(...pathRects)
+        if (pathRects.length) pushAll(hiddenBoxes, pathRects)
         else captureClipRect(currentPath, hiddenBoxes)
       }
       pathRects = []
@@ -768,7 +769,7 @@ export function closeOpenTableEdges(
     // 표마다 위·머리 아래·바닥 괘선만 그은 통계표는 본문 행 간격이 표 사이 간격보다 커 중앙값으로 못 가른다(1인당 지역내총생산
     // 만원 표 / 달러 표, 사이에 제목·단위 줄). 표 바깥 테두리만 굵고 안쪽 선은 가늘다 — 다리 없는 띠 양쪽이 각각 "굵은 테두리 ·
     // 가는 안쪽 선 · 굵은 테두리" 한 벌이면 표 사이다. 굵기가 들쭉날쭉한 스캔 서식(안쪽에도 굵은 선)은 걸리지 않는다
-    const thin = Math.min(...sorted.map(l => l.lineWidth))
+    const thin = minOf(sorted.map(l => l.lineWidth))
     const frame = (l: LineSegment) => thin > 0 && l.lineWidth >= thin * EDGE_FRAME_WIDTH_K
     /** sorted[from..] 이 굵은 선으로 시작해 가는 선들 뒤 굵은 선으로 닫히면 그 끝 번호 */
     const frameEnd = (from: number, step: 1 | -1) => {
@@ -810,7 +811,7 @@ export function closeOpenTableEdges(
   if (cuts.length) {
     const parts: LineSegment[][] = []
     for (const g of splitGroups) {
-      const gx1 = Math.min(...g.map(l => l.x1)), gx2 = Math.max(...g.map(l => l.x2))
+      const gx1 = minOf(g.map(l => l.x1)), gx2 = maxOf(g.map(l => l.x2))
       const own = cuts.filter(c => Math.min(c.x2, gx2) - Math.max(c.x1, gx1) >= (gx2 - gx1) * 0.5)
       let cur: LineSegment[] = []
       for (const l of g) {
@@ -821,7 +822,7 @@ export function closeOpenTableEdges(
       if (cur.length) parts.push(cur)
     }
     splitGroups.length = 0
-    splitGroups.push(...parts)
+    pushAll(splitGroups, parts)
   }
 
   const synthesized: LineSegment[] = []

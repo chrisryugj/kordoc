@@ -1,5 +1,6 @@
 import type { ColRect } from './two-column.js'
 import type { LineSegment } from './line-types.js'
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** A long physical divider can separate columns whose prose is mostly inside tables. */
 export function findRuledColumnDivider(
@@ -14,7 +15,7 @@ export function findRuledColumnDivider(
     const left = body.filter(r => r.x + r.w <= x - 5)
     const right = body.filter(r => r.x >= x + 5)
     if (left.length < 2 || right.length < 2) continue
-    const bounds = (rs: ColRect[]) => ({ bottom: Math.min(...rs.map(r => r.y)), top: Math.max(...rs.map(r => r.y + r.h)) })
+    const bounds = (rs: ColRect[]) => ({ bottom: minOf(rs.map(r => r.y)), top: maxOf(rs.map(r => r.y + r.h)) })
     const a = bounds(left), b = bounds(right)
     const lo = Math.min(a.bottom, b.bottom), hi = Math.max(a.top, b.top)
     if (Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom) < (hi - lo) * 0.6) continue

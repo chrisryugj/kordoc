@@ -59,14 +59,23 @@ pub unsafe extern "C" fn open(p: *mut u8, len: usize) -> i32 {
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub extern "C" fn page_count() -> i32 { doc().map(|d| d.page_count() as i32).unwrap_or(0) }
 
-/// 쪽(0부터) 사건열 → F64, 문자열 표(\u{1} 구분) → BYTES. 콜백과 사전 해석이 어긋나면 −1(BYTES 에 문구)
+/// 쪽(0부터) 사건열 → F64, 문자열 표(\u{1} 구분) → BYTES. 콜백과 사전 해석이 어긋나면 −1, 문서 상한을 다 써서 읽지 않으면 −2(BYTES 에 문구)
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub extern "C" fn events(index: usize) -> i32 {
     let Some(d) = doc() else { return 0 };
+    if d.exhausted() { put_bytes(b"document work limit reached".to_vec()); return -2 }
     match d.events(index) {
         Ok(ev) => { let s = d.strings().as_bytes().to_vec(); put_bytes(s); put_f64(ev) }
         Err(e) => { put_bytes(e.into_bytes()); -1 }
     }
+}
+
+/// 마지막 events 쪽의 [덜 읽음(0·1), 연산자, 폼 그리기, 계획 바이트] → F64. 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았으면 1
+#[cfg_attr(target_family = "wasm", no_mangle)]
+pub extern "C" fn page_work() -> i32 {
+    let (cut, w) = doc().map(|d| d.last_page()).unwrap_or_default();
+    put_f64(vec![cut as i32 as f64, w.ops as f64, w.forms as f64, w.plan as f64]);
+    cut as i32
 }
 
 /// 쪽 보기 상자 [x0,y0,x1,y1] → F64

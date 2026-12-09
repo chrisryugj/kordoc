@@ -6,6 +6,7 @@
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_PAGES, carrySoftWraps } from "../table/layout-frames.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 한 칸 글 안에서 뒤 쪽 글이 시작하는 자리들 (글자 자리 오름차순) — 쪼개진 행·칸 이어짐 */
 type Split = { at: number; page: number }
@@ -64,7 +65,7 @@ const covering = (t: IRTable, r: number): IRCell[] =>
 function cellPage(cell: IRCell): number | undefined {
   const p = CELL_PAGES.get(cell)
   if (p !== undefined || !cell.blocks?.length || cell.blocks.some(b => b.pageNumber === undefined)) return p
-  return Math.min(...cell.blocks.map(b => b.pageNumber!))
+  return minOf(cell.blocks.map(b => b.pageNumber!))
 }
 
 /** 표 행마다 쪽 — 그 행에서 시작하는 칸의 쪽(여럿이면 큰 쪽). 쪽 모르는 글 칸 행은 표 블록 쪽, 덮인 자리·빈 칸뿐인 행은 윗행 쪽.
@@ -183,7 +184,7 @@ function splitCrossPageRows(t: IRTable, pageNumber: number | undefined): IRTable
       if (!("text" in patch) && CELL_SPLITS.has(cell)) CELL_SPLITS.set(out, CELL_SPLITS.get(cell)!)
       return out
     }
-    const e = Math.max(...splits.map(s => r + s.cell.rowSpan - 1))
+    const e = maxOf(splits.map(s => r + s.cell.rowSpan - 1))
     const cells = t.cells.map(row => row.slice())
     // 독립 행 경계가 이미 쪽을 나누면 새 행을 만들지 않고 그 행의 덮인 자리에 꼬리를 놓는다.
     const cut = pages.findIndex((p, rr) => rr > r && p !== pages[r])

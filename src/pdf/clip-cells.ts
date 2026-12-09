@@ -18,6 +18,7 @@
 
 import type { ClipRect } from "./line-extract.js"
 import type { ExtractedCell, LineSegment, TableGrid } from "./line-types.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 이웃 셀 판정 — 변 공유·좌표 클러스터 허용 오차 (pt) */
 const CLIP_EDGE_TOL = 1.5
@@ -458,7 +459,7 @@ export function buildClipCellGrids(
   const tops = grids.filter(g => !g.clipParent).flatMap(g => g.cells!.filter(c => !c.filler).map(c => c.bbox))
   let lastCells: ClipRect[] = []
   if (tops.length) {
-    const bottom = Math.min(...tops.map(b => b.y1))
+    const bottom = minOf(tops.map(b => b.y1))
     const footY = pageHeight * HEADER_BAND
     const below = (y: number): boolean => y < bottom - CLIP_EDGE_TOL && y > footY
     if (!textPoints.some(p => below(p.y)) && !cells.some(o => o.y2 < bottom && below((o.y1 + o.y2) / 2))) {
@@ -602,7 +603,7 @@ function closeGaps(members: ClipRect[], gaps: RuledGap[]): ClipRect[] {
       end = hi
       distinct++
     }
-    const height = Math.max(...members.map(r => r.y2)) - Math.min(...members.map(r => r.y1))
+    const height = maxOf(members.map(r => r.y2)) - minOf(members.map(r => r.y1))
     return distinct >= 3 && covered >= height * 0.65
   }
   const out = members.map(r => ({ ...r }))

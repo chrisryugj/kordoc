@@ -89,10 +89,12 @@ it("칠하기 연산은 콘텐츠 그대로 — 넓이 없는 채움은 채움, 
   assert.ok(fnArray.indexOf(OPS.eoFill) < w && w < at)
 })
 
-it("연산자가 상한(1,000만)을 넘는 쪽은 해석하지 않고 오류를 낸다", async () => {
-  // 엔진은 동기라 시간으로 끊지 못한다 — 쪽 하나가 하는 일의 양으로 끊는다
-  const doc = await openHayro(onePagePdf("n ".repeat(10_000_001), "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
-  assert.throws(() => doc.events(0), /more than 10000000 content operators/)
+it("연산자가 상한(1,000만)을 넘는 쪽은 상한 앞까지만 해석하고 덜 읽었다고 알린다", async () => {
+  // 엔진은 동기라 시간으로 끊지 못한다. 쪽 하나가 하는 일의 양으로 끊고, 끊은 자리 앞 글은 남긴다(50차 리뷰 P1)
+  const content = "BT /F1 12 Tf 72 700 Td (BEFORE) Tj ET " + "n ".repeat(10_000_001) + "BT /F1 12 Tf 72 600 Td (AFTER) Tj ET"
+  const page = hayroTextPage(await openHayro(onePagePdf(content, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")), 1)
+  assert.equal(page.cut, true)
+  assert.deepEqual(page.items.filter(it => it.str.trim()).map(it => it.str), ["BEFORE"])
 })
 
 it("주석 appearance 의 경로는 pdf.js 연산자 목록처럼 appearance 자체 좌표로 읽힌다", async () => {

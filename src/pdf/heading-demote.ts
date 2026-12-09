@@ -8,6 +8,7 @@
 
 import type { IRBlock } from "../types.js"
 import { TOC_BLOCKS } from "./table-roles.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 const PAGE_NUMBER = /^(?:\d{1,4}|[ivxlc]{1,7})$/i
 const CAPTION = /^(?:Table|Figure|Fig\.?)\s*\d+(?:\.\d+)*\s*[.:]/i
@@ -31,8 +32,8 @@ function isRunningHead(block: IRBlock, page: IRBlock[], pageHeight: number | und
   if (!text.includes("\t")) return false
   const parts = text.split(/\t+/).map(part => part.trim()).filter(Boolean)
   if (parts.length >= 2 && (PAGE_NUMBER.test(parts[0]) || PAGE_NUMBER.test(parts[parts.length - 1]))) return true
-  const left = Math.min(...page.filter(o => o.bbox).map(o => o.bbox!.x))
-  const right = Math.max(...page.filter(o => o.bbox).map(o => o.bbox!.x + o.bbox!.width))
+  const left = minOf(page.filter(o => o.bbox).map(o => o.bbox!.x))
+  const right = maxOf(page.filter(o => o.bbox).map(o => o.bbox!.x + o.bbox!.width))
   return right > left && box.width >= (right - left) * 0.6
 }
 

@@ -6,6 +6,7 @@
  */
 
 import type { IRBlock } from "../types.js"
+import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 export function orderTwoUpPage(blocks: IRBlock[], pageWidth: number, pageHeight: number): IRBlock[] {
   if (pageWidth < pageHeight * 1.2 || blocks.length < 2) return blocks
@@ -20,13 +21,13 @@ export function orderTwoUpPage(blocks: IRBlock[], pageWidth: number, pageHeight:
     if (b.bbox.x + b.bbox.width <= mid + tol) side = left
     else if (b.bbox.x >= mid - tol) side = right
     else return blocks
-    if (pending.length) side.push(...pending.splice(0))
+    if (pending.length) pushAll(side, pending.splice(0))
     side.push(b)
   }
   if (pending.length) return blocks
   const span = (bs: IRBlock[]) => {
     const boxed = bs.filter(b => b.bbox)
-    return boxed.length ? Math.max(...boxed.map(b => b.bbox!.y + b.bbox!.height)) - Math.min(...boxed.map(b => b.bbox!.y)) : 0
+    return boxed.length ? maxOf(boxed.map(b => b.bbox!.y + b.bbox!.height)) - minOf(boxed.map(b => b.bbox!.y)) : 0
   }
   if (!left.some(b => b.bbox) || !right.some(b => b.bbox) || Math.max(span(left), span(right)) < pageHeight * 0.5) return blocks
   return [...left, ...right, ...rest]

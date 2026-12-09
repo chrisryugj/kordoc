@@ -32,6 +32,7 @@ import {
 import type { FormulaRegion, PixelFrame } from "./types.js"
 import { join } from "path"
 import { createOrtSession, disableOrtTelemetry } from "../../ocr/runtime-env.js"
+import { maxOf } from "../large-arrays.js"
 
 /** PDF 페이지 렌더 해상도 (scale=2 → 약 144 DPI). 수식 인식에는 이 이상은 과함. */
 const RENDER_SCALE = 2
@@ -395,7 +396,7 @@ export function lineBands(f: PixelFrame, pxPerPt: number): Array<[number, number
     const last = bands[bands.length - 1]
     if (r[0] - last[1] < Math.max(3, med * 0.15)) last[1] = r[1]; else bands.push([r[0], r[1]])
   }
-  const tallest = () => Math.max(...bands.map(b => b[1] - b[0]))
+  const tallest = () => maxOf(bands.map(b => b[1] - b[0]))
   for (let i = 0; i < bands.length && bands.length > 1; i++) {
     const b = bands[i]
     if (b[1] - b[0] >= tallest() * 0.5) continue
@@ -405,7 +406,7 @@ export function lineBands(f: PixelFrame, pxPerPt: number): Array<[number, number
   }
   // 줄 사이 틈은 고르다 — 가장 큰 틈의 60% 가 안 되는 틈은 합 기호와 그 아래 첨자 사이다(첨자 띠가 본문 줄 높이의 절반을 넘는
   // 큰 첨자 "K∈𝒯_h" 는 높이로는 못 가른다)
-  const maxGap = Math.max(0, ...bands.slice(1).map((b, i) => b[0] - bands[i][1]))
+  const maxGap = Math.max(0, maxOf(bands.slice(1).map((b, i) => b[0] - bands[i][1])))
   for (let i = 1; i < bands.length; i++) {
     if (bands[i][0] - bands[i - 1][1] >= maxGap * 0.6) continue
     bands[i - 1][1] = bands[i][1]

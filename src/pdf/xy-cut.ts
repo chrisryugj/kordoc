@@ -13,6 +13,7 @@
 
 import { groupByY, mergeLineSimple, dominantStyle, computeBBox, type NormItem } from "./text-line.js"
 import { bodyLineJoins, type WrapLexicon } from "./line-wrap.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 재귀 깊이 제한 — 수천 아이템의 pathological 레이아웃에서 스택 오버플로 방지 */
 const MAX_XYCUT_DEPTH = 50
@@ -60,8 +61,8 @@ const leaf = (items: NormItem[], wrapped: WrapBand[]): NormItem[][] => {
  *  (쌓인 짧은 줄이 한 줄로 붙었다, 중문 계약서) */
 export function chartBandGap(group: NormItem[], gap: number, charts: { x1: number; x2: number; y1: number }[]): number {
   if (charts.length === 0 || groupByY([...group].sort((a, b) => b.y - a.y || a.x - b.x)).length > 4) return 0
-  const x1 = Math.min(...group.map(i => i.x)), x2 = Math.max(...group.map(i => i.x + i.w))
-  const top = Math.max(...group.map(i => i.y + i.fontSize)), em = Math.max(...group.map(i => i.fontSize))
+  const x1 = minOf(group.map(i => i.x)), x2 = maxOf(group.map(i => i.x + i.w))
+  const top = maxOf(group.map(i => i.y + i.fontSize)), em = maxOf(group.map(i => i.fontSize))
   return charts.some(c => x1 >= c.x1 - 2 && x2 <= c.x2 + 2 && top <= c.y1 + 2 && c.y1 - top <= 2 * em) ? gap : 0
 }
 
@@ -186,9 +187,9 @@ function gapInsideLongerColumn(items: NormItem[], cutY: number, gap: number, cut
   // 빈칸 밑줄로 갈린 한 줄("______部以上は…")·오른쪽에 놓인 제목 한 줄은 단이 아니다
   const lines = (xs: NormItem[]) => new Set(xs.map(i => Math.round(i.y / 2))).size
   if (lines(short) < 3 || lines(long) < 3) return false
-  if (Math.max(...short.map(i => i.w)) < Math.max(...long.map(i => i.w)) * 0.5) return false
+  if (maxOf(short.map(i => i.w)) < maxOf(long.map(i => i.w)) * 0.5) return false
   const fs = long.reduce((a, i) => a + i.fontSize, 0) / long.length
-  const bottom = (xs: NormItem[]) => Math.min(...xs.map(i => i.y))
+  const bottom = (xs: NormItem[]) => minOf(xs.map(i => i.y))
   return bottom(short) - bottom(long) > Math.max(gap, 3 * fs)
 }
 
@@ -295,8 +296,8 @@ export function tocRecordBoundaries(rows: NormItem[][]): Set<number> {
     const fs = nums[0].fontSize
     if (!/^\d{1,4}$/.test(nums.map(i => i.text.trim()).join("")) || fs <= 0 ||
         !label.some(i => /[\p{L}]/u.test(i.text)) ||
-        nums[0].x - Math.max(...label.map(i => i.x + i.w)) < Math.max(2 * fs, 30)) return null
-    return { right: Math.max(...nums.map(i => i.x + i.w)), fs, index }
+        nums[0].x - maxOf(label.map(i => i.x + i.w)) < Math.max(2 * fs, 30)) return null
+    return { right: maxOf(nums.map(i => i.x + i.w)), fs, index }
   }).filter(record => record !== null).sort((a, b) => a.right - b.right)
   // A wrapped label can intervene between completed entries in the same page column.
   // Protect only boundaries after completed records, leaving its own wrap intact.
@@ -468,12 +469,12 @@ function isProseGutter(items: NormItem[], x: number): boolean {
   const right = sideLines(items.filter(i => i.x + i.w / 2 >= x))
   if (left.length < 4 || right.length < 4) return false
   const prose = (lines: typeof left) => {
-    const width = Math.max(...lines.map(l => l.right)) - Math.min(...lines.map(l => l.left))
+    const width = maxOf(lines.map(l => l.right)) - minOf(lines.map(l => l.left))
     const full = lines.filter(l => l.chars >= 25 && l.right - l.left >= width * 0.6).length
     return full >= lines.length * 0.6
   }
   if (!prose(left) || !prose(right)) return false
-  const span = (lines: typeof left) => [Math.min(...lines.map(l => l.y)), Math.max(...lines.map(l => l.y))]
+  const span = (lines: typeof left) => [minOf(lines.map(l => l.y)), maxOf(lines.map(l => l.y))]
   const [l0, l1] = span(left), [r0, r1] = span(right)
   return Math.min(l1, r1) - Math.max(l0, r0) >= Math.min(l1 - l0, r1 - r0) * 0.5
 }
@@ -490,7 +491,7 @@ function splitEdgeSpannedColumns(items: NormItem[], gapThreshold: number, depth:
   if (cut.gap < PROSE_GUTTER_MIN_GAP || !isProseGutter(narrow, cut.position)) return null
   const crossing = items.filter(i => i.x < cut.position && i.x + i.w > cut.position)
   const rest = items.filter(i => !crossing.includes(i))
-  const restTop = Math.max(...rest.map(i => i.y)), restBottom = Math.min(...rest.map(i => i.y))
+  const restTop = maxOf(rest.map(i => i.y)), restBottom = minOf(rest.map(i => i.y))
   const above = crossing.filter(i => i.y > restTop), below = crossing.filter(i => i.y < restBottom)
   if (above.length + below.length !== crossing.length) return null
   const left = rest.filter(i => i.x + i.w / 2 < cut.position), right = rest.filter(i => i.x + i.w / 2 >= cut.position)

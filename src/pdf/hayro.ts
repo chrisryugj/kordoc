@@ -3,6 +3,7 @@
  * (rust/hayro-pdf/build.mjs 가 만든다. 빌드는 dist/ 로 같은 이름을 복사한다).
  *
  * 문서마다 wasm 인스턴스를 하나 만든다 — 한 문서를 읽다 멈춘(trap) 인스턴스가 다른 문서에 번지지 않고, 문서를 닫으면 메모리가 함께 풀린다.
+ * 한 쪽에서 멈추면 그 호출만 실패하고 같은 바이트로 인스턴스를 새로 열어 다음 호출부터 잇는다(MAX_REOPENS 번까지).
  * 결과는 호출마다 두 버퍼(f64·바이트)에 담긴다(rust/hayro-pdf/src/lib.rs) — 다음 호출 전에 복사해 둔다.
  */
 
@@ -17,6 +18,7 @@ interface Engine {
   open(ptr: number, len: number): number
   page_count(): number
   events(page: number): number
+  page_work(): number
   page_view(page: number): number
   page_rotate(page: number): number
   font_info(ptr: number, len: number): number
@@ -53,8 +55,9 @@ const encoder = new TextEncoder()
 /** 열린 PDF 한 개. 쪽 번호는 0부터 */
 export interface HayroDoc {
   pageCount(): number
-  /** 쪽 사건열과 문자열 표 — 사전 해석과 콜백이 어긋난 쪽은 오류 */
-  events(page: number): { events: Float64Array; strings: string[] }
+  /** 쪽 사건열과 문자열 표: 사전 해석과 콜백이 어긋난 쪽은 오류, 문서 일 상한을 다 썼으면 HayroLimitError.
+   *  cut: 쪽 일 상한(연산자·계획 크기)이나 문서 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다 */
+  events(page: number): { events: Float64Array; strings: string[]; cut: boolean }
   /** 쪽 보기 상자 [x0,y0,x1,y1] — CropBox∩MediaBox */
   pageView(page: number): number[]
   /** 쪽 회전(0·90·180·270) */
@@ -74,6 +77,15 @@ export interface HayroDoc {
 
 export interface HayroLink { rect: number[]; uri?: string; file?: string; filespec?: string; dest?: string; js?: string }
 
+/** 문서 일 상한(연산자·폼 그리기·계획 크기, rust/hayro-pdf/src/shadow.rs doc_limit)을 다 써서 남은 쪽을 읽지 않는다 */
+export class HayroLimitError extends Error {
+  constructor() { super("PDF 해석 일 상한에 닿았습니다") }
+}
+
+/** 멈춘(trap) 인스턴스 대신 새 인스턴스를 여는 횟수 상한: 쪽마다 멈추는 문서가 다시 열기를 되풀이하지 않게.
+ *  멈춘 인스턴스의 메모리는 GC 가 거둘 때까지 남는다(압축 폭탄 쪽마다 1GB 남짓). 메모리를 BIG_TRAP 넘게 쓰다 멈춘 뒤에는 한 번만 다시 연다 */
+const MAX_REOPENS = 3, MAX_BIG_REOPENS = 1, BIG_TRAP = 512 << 20
+
 /** 열지 못한 이유 — 1 읽을 수 없음, 2 암호 필요, 3 지원하지 않는 암호화 */
 export class HayroOpenError extends Error {
   constructor(readonly reason: "invalid" | "password" | "encryption") { super(`PDF 를 열 수 없습니다 (${reason})`) }
@@ -81,14 +93,20 @@ export class HayroOpenError extends Error {
 
 /** PDF 를 연다. 읽을 수 없거나 암호가 걸린 PDF 는 HayroOpenError */
 export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<HayroDoc> {
-  const w = new WebAssembly.Instance(await module()).exports as unknown as Engine
+  const mod = await module()
   const src = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
-  // 포인터·길이는 u32 — 메모리가 2GB 를 넘으면 i32 로 음수가 되므로 >>> 0 으로 읽는다
-  const p = w.alloc(src.length) >>> 0
-  new Uint8Array(w.memory.buffer, p, src.length).set(src)
-  const rc = w.open(p, src.length)
-  if (rc !== 0) throw new HayroOpenError(rc === 2 ? "password" : rc === 3 ? "encryption" : "invalid")
-  let alive = true
+  /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
+  const start = (): { w: Engine; rc: number } => {
+    const w = new WebAssembly.Instance(mod).exports as unknown as Engine
+    // 포인터·길이는 u32: 메모리가 2GB 를 넘으면 i32 로 음수가 되므로 >>> 0 으로 읽는다
+    const p = w.alloc(src.length) >>> 0
+    new Uint8Array(w.memory.buffer, p, src.length).set(src)
+    return { w, rc: w.open(p, src.length) }
+  }
+  const first = start()
+  if (first.rc !== 0) throw new HayroOpenError(first.rc === 2 ? "password" : first.rc === 3 ? "encryption" : "invalid")
+  let w: Engine = first.w
+  let alive = true, broken = false, reopens = 0, bigTraps = 0
   const bytesView = () => new Uint8Array(w.memory.buffer, w.bytes_ptr() >>> 0, w.bytes_len() >>> 0)
   const bytes = () => bytesView().slice()
   const f64 = () => { const p = w.f64_ptr() >>> 0; return new Float64Array(w.memory.buffer.slice(p, p + (w.f64_len() >>> 0) * 8)) }
@@ -101,14 +119,28 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
   }
   const call = <T>(fn: () => T): T => {
     if (!alive) throw new Error("닫힌 PDF 문서입니다")
-    // trap(panic=abort·메모리 상한) 뒤의 인스턴스 상태는 믿을 수 없다 — 문서를 닫아 다시 부르지 못하게 한다
-    try { return fn() } catch (e) { if (e instanceof WebAssembly.RuntimeError) alive = false; throw e }
+    // trap(panic=abort·메모리 상한) 뒤의 인스턴스 상태는 믿을 수 없다: 그 인스턴스는 버리고 같은 바이트로 새로 연다(쪽 하나가 문서 전체를 잃지 않게)
+    if (broken) {
+      let next: { w: Engine; rc: number } | null = null
+      if (reopens < MAX_REOPENS && bigTraps <= MAX_BIG_REOPENS) { reopens++; try { next = start() } catch { next = null } }
+      if (!next || next.rc !== 0) { alive = false; throw new Error("닫힌 PDF 문서입니다") }
+      w = next.w
+      broken = false
+    }
+    // wasm 호출 스택이 넘치면 RangeError 로 온다(그 인스턴스도 하던 일 가운데서 멈췄다)
+    try { return fn() } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) { broken = true; if (w.memory.buffer.byteLength > BIG_TRAP) bigTraps++ }
+      throw e
+    }
   }
   return {
     pageCount: () => call(() => w.page_count()),
     events: page => call(() => {
-      if (w.events(page) < 0) throw new Error(text())
-      return { events: f64(), strings: text().split("\u0001") }
+      const rc = w.events(page)
+      if (rc === -2) throw new HayroLimitError()
+      if (rc < 0) throw new Error(text())
+      const events = f64(), strings = text().split("\u0001")
+      return { events, strings, cut: w.page_work() !== 0 }
     }),
     pageView: page => call(() => { w.page_view(page); return Array.from(f64()) }),
     pageRotate: page => call(() => w.page_rotate(page)),

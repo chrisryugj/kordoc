@@ -13,6 +13,8 @@ import type { LineSegment } from "./line-types.js"
 import { sortLineByX, type NormItem } from "./text-line.js"
 import { spaceGapThreshold } from "./cell-text.js"
 import { toTex } from "../table/layout-frames.js"
+import { byY } from "./y-window.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 /** 막대 최대 굵기 (pt) */
 const BAR_MAX_WIDTH = 1
@@ -41,8 +43,8 @@ const RULE_EPS = 2
 /** 분자·분모 아이템을 x 순으로 이은 LaTeX — 틈이 공백 임계보다 크면 띄우고, 작고 올라간 조각은 ^{} */
 function partTex(group: NormItem[]): string {
   const g = sortLineByX([...group])
-  const size = Math.max(...g.map(i => i.fontSize))
-  const base = Math.min(...g.filter(i => i.fontSize >= size * SCRIPT_SIZE_RATIO).map(i => i.y))
+  const size = maxOf(g.map(i => i.fontSize))
+  const base = minOf(g.filter(i => i.fontSize >= size * SCRIPT_SIZE_RATIO).map(i => i.y))
   let s = "", run = ""
   const flush = () => { if (run) s += toTex(run); run = "" }
   g.forEach((it, k) => {
@@ -62,16 +64,19 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
   const bars = new Set<LineSegment>()
   const gone = new Set<NormItem>()
   const added: NormItem[] = []
+  // 막대 가까운 조각·선만 본다(y-window): 막대마다 쪽 전체를 훑으면 가로 획 4만 개 쪽이 수 초. 글자 크기가 수가 아닌 조각은 늘 본다
+  const sizeOf = (it: NormItem) => it.fontSize || it.h
+  const nearItems = byY(items, it => it.y, it => !Number.isFinite(sizeOf(it)))
+  const nearLines = byY(horizontals, h => h.y1)
+  let maxSize = 0
+  for (const it of items) { const f = Math.abs(sizeOf(it)); if (Number.isFinite(f) && f > maxSize) maxSize = f }
   for (const bar of horizontals) {
     if (bar.lineWidth > BAR_MAX_WIDTH || Math.abs(bar.y2 - bar.y1) > BAR_MAX_WIDTH) continue
     const x1 = Math.min(bar.x1, bar.x2), x2 = Math.max(bar.x1, bar.x2), len = x2 - x1
-    // 표 괘선이 아니다 — 세로선에 닿거나 가로지르는 선, 끝에서 다른 가로선이 이어지는 선(옆 칸 변), 같은 폭 선이 위아래에 또 있는 선(행 괘선)
     const y = bar.y1
-    if (verticals.some(v => { const vx = v.x1, lo = Math.min(v.y1, v.y2) - RULE_EPS, hi = Math.max(v.y1, v.y2) + RULE_EPS; return vx >= x1 - RULE_EPS && vx <= x2 + RULE_EPS && y >= lo && y <= hi })) continue
-    if (horizontals.some(h => h !== bar && Math.abs(h.y1 - y) <= RULE_EPS && (Math.abs(Math.min(h.x1, h.x2) - x2) <= RULE_EPS || Math.abs(Math.max(h.x1, h.x2) - x1) <= RULE_EPS))) continue
-    if (horizontals.some(h => h !== bar && Math.abs(h.y1 - y) > RULE_EPS && Math.abs(h.y1 - y) < 60 && Math.abs(Math.min(h.x1, h.x2) - x1) <= RULE_EPS && Math.abs(Math.max(h.x1, h.x2) - x2) <= RULE_EPS)) continue
+    // 분자·분모가 둘 다 있는 막대만 아래 괘선 판정을 한다(판정 차례만 바꿨다: 결과는 같다)
     const num: NormItem[] = [], den: NormItem[] = []
-    for (const it of items) {
+    for (const it of nearItems(y - maxSize * DEN_BELOW_MAX_EM - 1, y + maxSize * NUM_ABOVE_EM + 1)) {
       if (gone.has(it) || it.isHidden || !it.text.trim() || it.x < x1 - CENTER_TOL_MIN || it.x + it.w > x2 + CENTER_TOL_MIN) continue
       const fs = it.fontSize || it.h
       const d = it.y - bar.y1
@@ -79,14 +84,18 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
       else if (-d >= fs * DEN_BELOW_MIN_EM && -d <= fs * DEN_BELOW_MAX_EM) den.push(it)
     }
     if (!num.length || !den.length) continue
-    const fs = Math.max(...num.map(i => i.fontSize), ...den.map(i => i.fontSize))
+    // 표 괘선이 아니다: 세로선에 닿거나 가로지르는 선, 끝에서 다른 가로선이 이어지는 선(옆 칸 변), 같은 폭 선이 위아래에 또 있는 선(행 괘선)
+    if (verticals.some(v => { const vx = v.x1, lo = Math.min(v.y1, v.y2) - RULE_EPS, hi = Math.max(v.y1, v.y2) + RULE_EPS; return vx >= x1 - RULE_EPS && vx <= x2 + RULE_EPS && y >= lo && y <= hi })) continue
+    if (nearLines(y - RULE_EPS - 1, y + RULE_EPS + 1).some(h => h !== bar && Math.abs(h.y1 - y) <= RULE_EPS && (Math.abs(Math.min(h.x1, h.x2) - x2) <= RULE_EPS || Math.abs(Math.max(h.x1, h.x2) - x1) <= RULE_EPS))) continue
+    if (nearLines(y - 61, y + 61).some(h => h !== bar && Math.abs(h.y1 - y) > RULE_EPS && Math.abs(h.y1 - y) < 60 && Math.abs(Math.min(h.x1, h.x2) - x1) <= RULE_EPS && Math.abs(Math.max(h.x1, h.x2) - x2) <= RULE_EPS)) continue
+    const fs = Math.max(maxOf(num.map(i => i.fontSize)), maxOf(den.map(i => i.fontSize)))
     if (len < fs) continue
     // 분자 위첨자 — 작은 글자라 제 크기로 잰 창(0.45em)을 넘어 올라가 있다 ("｛(ln(배출수수질) − 변환평균｝²")
-    for (const it of items) {
+    for (const it of nearItems(y - 1, y + fs * 0.9 + 1)) {
       if (gone.has(it) || num.includes(it) || den.includes(it) || !it.text.trim() || it.fontSize >= fs * SCRIPT_SIZE_RATIO) continue
       if (it.x >= x1 - CENTER_TOL_MIN && it.x + it.w <= x2 + CENTER_TOL_MIN && it.y - bar.y1 > 0 && it.y - bar.y1 <= fs * 0.9) num.push(it)
     }
-    const lo = (g: NormItem[]) => Math.min(...g.map(i => i.x)), hi = (g: NormItem[]) => Math.max(...g.map(i => i.x + i.w))
+    const lo = (g: NormItem[]) => minOf(g.map(i => i.x)), hi = (g: NormItem[]) => maxOf(g.map(i => i.x + i.w))
     const c = (x1 + x2) / 2, tol = Math.max(CENTER_TOL_MIN, len * CENTER_TOL_RATIO)
     if (Math.abs((lo(num) + hi(num)) / 2 - c) > tol || Math.abs((lo(den) + hi(den)) / 2 - c) > tol) continue
     // 막대는 넓은 쪽 글을 덮는 길이다 — 글 몇 자 아래 그은 긴 선(서명란·빈칸 밑줄)은 분수가 아니다

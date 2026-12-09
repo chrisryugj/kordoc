@@ -12,6 +12,7 @@
 
 import type { InferenceSession, Tensor } from "onnxruntime-node"
 import type { FormulaKind, PixelFrame, FormulaRegion } from "./types.js"
+import { pushAll } from "../large-arrays.js"
 
 const MFD_IMG_SIZE = 768
 const MFD_NUM_CLASSES = 2
@@ -122,7 +123,7 @@ export async function detectFormulaRegions(
   const kept: RawDetection[] = []
   for (const kind of ["inline", "display"] as FormulaKind[]) {
     const subset = candidates.filter((c) => c.kind === kind && (kind === "inline" || c.score >= MFD_CONF_DISPLAY))
-    kept.push(...nms(subset, MFD_IOU_THRESHOLD))
+    pushAll(kept, nms(subset, MFD_IOU_THRESHOLD))
   }
   const grown = growDisplays(kept, candidates)
 
