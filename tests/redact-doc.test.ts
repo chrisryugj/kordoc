@@ -191,3 +191,20 @@ describe("redactDocument — 원본 형식 수술 대상이 아닌 포맷", () =
     assert.ok(r.warnings.some((w) => w.includes("수정하지 않습니다")))
   })
 })
+
+describe("redactDocument HWP: 강제 줄바꿈으로 끊긴 번호", () => {
+  it("문단 안 강제 줄바꿈으로 끊긴 주민번호도 가린다 (HWPX 와 같게 줄바꿈을 빈칸으로)", async () => {
+    const { markdownToHwpx, hwpxToHwp } = await import("../src/index.js")
+    const zip = await JSZip.loadAsync(await markdownToHwpx("# 확인서\n\nBODYLINE\n"))
+    const sec = (await zip.file("Contents/section0.xml")!.async("string")).replace("<hp:t>BODYLINE</hp:t>", "<hp:t>신청인 주민등록번호 900101-<hp:lineBreak/>1234567</hp:t>")
+    zip.file("Contents/section0.xml", sec)
+    const hwp = await hwpxToHwp(await zip.generateAsync({ type: "uint8array" }))
+    const bytes = (hwp as { data?: Uint8Array }).data ?? (hwp as unknown as Uint8Array)
+    const before = await parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+    assert.ok(before.success && /900101-[\s\S]{0,8}1234567/.test(before.markdown), "원본에 끊긴 번호가 있어야 한다")
+    const r = await redactDocument(bytes)
+    const after = await parse(r.data!.buffer.slice(r.data!.byteOffset, r.data!.byteOffset + r.data!.byteLength) as ArrayBuffer)
+    assert.ok(after.success)
+    assert.ok(!after.markdown.includes("1234567"), after.markdown)
+  })
+})
