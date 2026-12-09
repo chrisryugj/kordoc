@@ -11,7 +11,7 @@
  *    ("./DataArea/…@code.Name")·줄 배치 캐시 속성은 건너뛴다
  * 3) Preview/PrvText.txt(첫 쪽 텍스트 캐시)·Scripts(BOM 없는 UTF-16LE) 등 텍스트 엔트리 — 인코딩 보존
  * 4) Preview/PrvImage.*(첫 쪽 렌더 724×1024) — PII 를 가린 문서면 같은 크기 흰 이미지로 교체
- * 5) BinData — 그림 메타데이터(XMP·JPEG 주석·PNG 텍스트)는 가리고, SVG 는 XML 로, 삽입 OLE 개체(차트
+ * 5) BinData: 그림 메타데이터(EXIF·XMP·JPEG 주석·PNG 텍스트)는 가리고, SVG 는 XML 로, 삽입 OLE 개체(차트
  *    XML·삽입 문서·엑셀 포함)와 EMF 글자는 재검사에서 보고(가릴 수 없음 → 잔존), 화소는 미검사로 알린다
  * 글자를 바꾼 XML 은 linesegarray(줄 배치 캐시)를 지운다 — patchHwpx 와 같은 이유(한컴 변조 경고 방지).
  * 바꾼 엔트리만 교체하고 나머지 ZIP 엔트리는 원본 바이트 그대로 (patchZipEntries).
@@ -24,7 +24,7 @@ import {
 } from "./roundtrip/source-map.js"
 import { patchZipEntries } from "./roundtrip/zip-patch.js"
 import {
-  findPii, findLiterals, crossCellPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
+  findPii, findLiterals, crossCellPii, previewPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
@@ -160,17 +160,26 @@ function paragraphText(xml: string, para: ScanParagraph): Mapped {
   return out
 }
 
+/**
+ * 스캔 결과의 모든 표와 그 안 중첩표 (깊이 상한 없음, 재귀 대신 스택). 종전엔 32단에서 멈춰 더 깊은 칸 문단이 문단 단위로
+ * 보이지 않았고, run 이 가른 번호가 낱 텍스트 노드 검사에도 안 걸려 잔존 0 으로 남았다
+ */
+function allTables(scan: ReturnType<typeof scanSectionXml>): ScanTable[] {
+  const out: ScanTable[] = []
+  const stack = [...scan.tables, ...scan.orphanTables].reverse()
+  while (stack.length > 0) {
+    const t = stack.pop()!
+    out.push(t)
+    const nested = t.rows.flatMap((row) => row.flatMap((cell) => cell.tables))
+    for (let i = nested.length - 1; i >= 0; i--) stack.push(nested[i])
+  }
+  return out
+}
+
 /** 스캔 결과의 모든 문단 (본문·글상자·머리말류·표 셀·중첩표) */
 function allParagraphs(scan: ReturnType<typeof scanSectionXml>): ScanParagraph[] {
   const out = [...scan.bodyParagraphs, ...scan.excludedParagraphs]
-  const walk = (t: ScanTable, depth: number): void => {
-    if (depth > 32) return
-    for (const row of t.rows) for (const cell of row) {
-      for (const p of cell.paragraphs) out.push(p)
-      for (const n of cell.tables) walk(n, depth + 1)
-    }
-  }
-  for (const t of [...scan.tables, ...scan.orphanTables]) walk(t, 0)
+  for (const t of allTables(scan)) for (const row of t.rows) for (const cell of row) for (const p of cell.paragraphs) out.push(p)
   return out
 }
 
@@ -243,8 +252,7 @@ function maskSplitCells(
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (done[mid].start <= at) { k = mid; lo = mid + 1 } else hi = mid - 1 }
     return k >= 0 && at < done[k].end
   }
-  const walk = (t: ScanTable, depth: number): void => {
-    if (depth > 32) return
+  for (const t of allTables(scan)) {
     for (const row of t.rows) {
       const cells = row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p))))
       const found = crossCellPii(cells.map((c) => c.text), ctx)
@@ -261,10 +269,8 @@ function maskSplitCells(
           }
         }
       }
-      for (const cell of row) for (const n of cell.tables) walk(n, depth + 1)
     }
   }
-  for (const t of [...scan.tables, ...scan.orphanTables]) walk(t, 0)
 }
 
 /** splice 일괄 적용 — 정렬 후 한 번에 이어 붙인다 (선형 시간). 겹치면 내부 오류 */
@@ -394,7 +400,10 @@ function scrubXml(
   return applySplicesLinear(xml, splices)
 }
 
-/** 텍스트 엔트리(Preview/PrvText.txt·Scripts 등) — 줄 단위 탐지 */
+/**
+ * 텍스트 엔트리(Preview/PrvText.txt·Scripts 등)는 줄 단위 탐지. 미리보기 글은 칸마다 "<…>" 로 적힌 표 행의 칸을 넘는 번호와
+ * 한컴이 자른 글 끝의 번호 조각도 (previewPii, 줄 단위로 가린 뒤 남은 글에서)
+ */
 function scrubPlainText(text: string, part: string, ctx: ScrubCtx, mode: "mask" | "check", hits: RedactFileHit[]): string | null {
   const where: RedactWhere = /^Preview\//i.test(part) ? "preview" : "other"
   let changed = false
@@ -411,7 +420,20 @@ function scrubPlainText(text: string, part: string, ctx: ScrubCtx, mode: "mask" 
     changed = true
     return out + line.slice(cursor)
   })
-  return mode === "mask" && changed ? lines.join("\n") : null
+  let out = lines.join("\n")
+  if (where === "preview") {
+    const found = previewPii(out, ctx)
+    if (found.length > 0) {
+      const chars = out.split("")
+      for (const h of found) {
+        hits.push({ rule: h.rule, masked: h.masked, part, where })
+        for (let k = 0; k < h.length; k++) chars[h.index + k] = h.masked[k]
+      }
+      out = chars.join("")
+      changed = true
+    }
+  }
+  return mode === "mask" && changed ? out : null
 }
 
 const isXmlName = (n: string): boolean => /\.(xml|hpf|rdf)$/i.test(n)
@@ -453,6 +475,30 @@ function memoAuthors(xml: string, part: string, ctx: ScrubCtx, mode: "mask" | "c
   return changed ? out : null
 }
 
+/** 문서 정보 파트: 한컴 content.hpf, Dublin Core meta.xml·docProps/core.xml */
+const isDocInfoPart = (part: string): boolean => /(?:^|\/)(?:content\.hpf|meta\.xml|core\.xml)$/i.test(part)
+
+/**
+ * 문서 정보의 작성자·마지막 저장한 사람(content.hpf opf:meta creator·lastsaveby, dc:creator·cp:lastModifiedBy). 이름만 홀로 적힌
+ * 칸이라 이름 규칙이 못 잡고, 본문에 없는 이름이면 리터럴로도 못 가려 가린 사본에 실명이 남았다. 이름 가리기를 켰으면 통째로 같은
+ * 길이로 가린다 (HWP 는 요약 정보 4·8번 칸). 문단·속성 검사보다 먼저 해서 같은 칸을 두 번 세지 않는다. 바꾼 것이 없으면 null
+ */
+function docAuthors(xml: string, part: string, ctx: ScrubCtx, mode: "mask" | "check", hits: RedactFileHit[]): string | null {
+  let changed = false
+  const mask = (open: string, value: string): string => {
+    const len = value.replace(/&(?:#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, "_").length // 엔티티는 한 글자
+    if (!value.trim() || [...value].every((c) => c === ctx.maskChar || "*●○◯×#".includes(c))) return open + value
+    hits.push({ rule: "name", masked: ctx.maskChar.repeat(len), part, where: "metadata" })
+    if (mode !== "mask") return open + value
+    changed = true
+    return open + ctx.maskChar.repeat(len)
+  }
+  const out = xml
+    .replace(/(<(?:[\w-]+:)?meta\b[^>]*\bname="(?:creator|lastsaveby)"[^>]*(?<!\/)>)([^<]*)(?=<\/)/g, (_m, a: string, b: string) => mask(a, b))
+    .replace(/(<(?:dc:creator|cp:lastModifiedBy)\b[^>]*(?<!\/)>)([^<]*)(?=<\/)/g, (_m, a: string, b: string) => mask(a, b))
+  return changed ? out : null
+}
+
 export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask" | "check"): Promise<ScrubResult> {
   const zip = await JSZip.loadAsync(original)
   const hits: RedactFileHit[] = []
@@ -479,7 +525,8 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
     if (isXmlName(name) || /^BinData\/.*\.svg$/i.test(name)) {
       const dec = decode(bytes)
       if (!dec) { unscanned.push(name); continue }
-      const scrubbed = scrubXml(dec.text, name, ctx, mode, hits)
+      const authors = ctx.rules.includes("name") && isDocInfoPart(name) ? docAuthors(dec.text, name, ctx, mode, hits) : null
+      const scrubbed = scrubXml(authors ?? dec.text, name, ctx, mode, hits) ?? authors
       const next = ctx.rules.includes("name") ? memoAuthors(scrubbed ?? dec.text, name, ctx, mode, hits) ?? scrubbed : scrubbed
       if (next !== null) replacements.set(name, dec.encode(next))
       if (mode === "check") literalLeftovers(dec.text, name, ctx, hits)
@@ -521,7 +568,7 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
       }
       if (previews.length > 0) warnings.push(`미리보기 이미지(${previews.join(", ")})를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다`)
     }
-    if (pictures.length > 0) warnings.push(`삽입 그림 ${pictures.length}개(${nameList(pictures)})는 화소 속 글자(스캔 문서 등)를 탐지하지 못합니다 — JPEG·PNG 메타데이터만 검사했습니다`)
+    if (pictures.length > 0) warnings.push(`삽입 그림 ${pictures.length}개(${nameList(pictures)})는 화소 속 글자(스캔 문서 등)를 탐지하지 못합니다. JPEG·PNG 메타데이터(EXIF·XMP·주석·PNG 글 청크)만 검사했습니다`)
     if (embedded.length > 0) warnings.push(`삽입 개체 ${embedded.length}개(${nameList(embedded)} — OLE·EMF)는 가리지 못합니다 — 안의 글자에 PII 가 있으면 재검사 잔존으로 보고됩니다`)
     if (unscanned.length > 0) warnings.push(`인코딩을 몰라 검사하지 못한 글자 엔트리: ${unscanned.join(", ")}`)
   }

@@ -23,7 +23,7 @@ import { parse } from "./index.js"
 import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
 import { redactMarkdown, normalizeForDetect, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
-import { literalsFromMarkdown, findLiterals, crossCellPii, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { literalsFromMarkdown, findLiterals, crossCellPii, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
 import { scrubHwpx } from "./redact-hwpx.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
 
@@ -106,10 +106,13 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
     ? await model.detect(parsed.markdown.split("\n").map((l) => l.includes("data:image/") ? " ".repeat(l.length) : l).join("\n"))
     : undefined
   const md = redactMarkdown(parsed.markdown, { rules, maskChar, modelSpans })
-  const ctx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits) }
-  const lit = maskLiterals(md.text, ctx)
-  const split = maskSplitRows(lit.text, ctx)
-  const base = { format, markdown: split.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits].sort((a, b) => a.index - b.index) }
+  const mdCtx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits) }
+  const lit = maskLiterals(md.text, mdCtx)
+  const split = maskSplitRows(lit.text, mdCtx)
+  const extra = splitLiterals(lit.text, split.hits, mdCtx.literals)
+  const ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
+  const more = extra.length ? maskLiterals(split.text, { ...mdCtx, literals: extra }) : { text: split.text, hits: [] }
+  const base = { format, markdown: more.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits, ...more.hits].sort((a, b) => a.index - b.index) }
 
   if (format === "hwpx" || format === "hwp") {
     const scrub = format === "hwpx" ? scrubHwpx : scrubHwp5
@@ -141,7 +144,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
     `${format} 원본 파일은 수정하지 않습니다 — 마스킹된 마크다운만 만듭니다. 원본의 텍스트 레이어·이미지·메타데이터에는 PII 가 그대로 남습니다.`,
   ]
   if (format === "pdf") warnings.push("PDF 를 공개하려면 PDF 편집기의 가림(redaction) 기능으로 텍스트를 실제로 지우거나, 마스킹된 마크다운으로 새 문서를 만드세요.")
-  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(split.text, ctx), unscanned: [], warnings }
+  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(more.text, ctx), unscanned: [], warnings }
 }
 
 /**
@@ -213,6 +216,27 @@ function markdownRows(markdown: string): Array<Array<[number, number]>> {
     rows.push(cells)
   }
   return rows
+}
+
+/**
+ * 표 칸에 나눠 적은 번호에서 가린 칸 조각(주민등록번호 뒷자리 "1234567" 등). 리터럴로 파일 전체에 퍼뜨린다. 미리보기 글처럼 칸이
+ * 한 행으로 이어 보이지 않는 자리에서도 가리고, 재검사가 남은 조각을 잔존으로 보고한다. 영숫자 6개 이상인 조각만
+ * (literalsFromMarkdown 과 같은 기준: 짧은 조각은 흔한 숫자). markdown 은 가리기 전 글, hits 는 maskSplitRows 결과
+ */
+function splitLiterals(markdown: string, hits: readonly RedactHit[], have: readonly Literal[]): Literal[] {
+  const out = new Map<string, Literal>()
+  const known = new Set(have.map((l) => l.norm))
+  for (const h of hits) {
+    const value = markdown.slice(h.index, h.index + h.length)
+    for (const m of normalizeForDetect(value).matchAll(/[0-9A-Za-z]{6,}/g)) {
+      const at = m.index as number
+      const piece = value.slice(at, at + m[0].length)
+      const masked = h.masked.slice(at, at + m[0].length)
+      if (masked === piece || known.has(m[0]) || out.has(m[0])) continue
+      out.set(m[0], { norm: m[0], value: piece, masked, rule: h.rule })
+    }
+  }
+  return [...out.values()]
 }
 
 /** 표 칸에 나눠 적은 번호 — 파일 수술(crossCellPii)과 같은 기준으로 본문 마크다운 표 행에서도 가린다 */

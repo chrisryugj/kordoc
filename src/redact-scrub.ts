@@ -188,6 +188,71 @@ export function crossCellPii(cells: readonly string[], ctx: ScrubCtx): RedactHit
   })
 }
 
+/** 한컴이 미리보기 글을 자르는 길이(1,023자 남짓) 근처. 이보다 짧은 미리보기 글은 잘리지 않았다 */
+const PREVIEW_CUT = 1000
+
+/**
+ * 미리보기 글(한컴 PrvText)에서 줄 단위 탐지(findPii)로 못 찾는 번호. 줄 탐지와 함께 쓴다 (HWPX Preview/PrvText.txt·HWP PrvText 공용).
+ * 1) 한컴은 표 한 행을 한 줄에 칸마다 "<칸 글>" 로 적는다("<주민등록번호><900101><-><1234567>"). 줄의 <…> 묶음을 칸 목록으로
+ *    갈라 본문 표와 같은 기준(crossCellPii)으로 칸을 넘는 번호를 찾는다
+ * 2) 한컴은 미리보기 글을 1,023자 남짓에서 자른다. 글 끝에 잘린 번호 조각("<010-2345-67")이 남으면 본문의 가린 꼴
+ *    ("010-●●●●-6789")과 합쳐 번호 전체가 보인다. 본문에서 찾은 값(리터럴)의 앞부분이면 그 값의 가림 꼴대로 가린다
+ * index·length 는 text 기준, masked 는 그 구간을 가린 글(길이 같음, 칸 사이 "><" 는 그대로)
+ */
+export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
+  const out: RedactHit[] = []
+  for (const line of text.matchAll(/[^\r\n]+/g)) {
+    const groups = [...line[0].matchAll(/<([^<>]*)>/g)]
+    if (groups.length < 2) continue
+    const at: number[] = [] // 칸 글을 공백 하나로 이은 글 자리 → text 자리 (칸 사이는 -1)
+    groups.forEach((g, i) => {
+      if (i) at.push(-1)
+      const start = (line.index as number) + (g.index as number) + 1
+      for (let k = 0; k < g[1].length; k++) at.push(start + k)
+    })
+    for (const h of crossCellPii(groups.map((g) => g[1]), ctx)) {
+      const span = at.slice(h.index, h.index + h.length).filter((j) => j >= 0)
+      const start = span[0], end = span[span.length - 1] + 1
+      const chars = text.slice(start, end).split("")
+      for (let k = 0; k < h.length; k++) {
+        const j = at[h.index + k]
+        if (j >= 0 && h.masked[k] !== text[j]) chars[j - start] = ctx.maskChar
+      }
+      out.push({ rule: h.rule, masked: chars.join(""), index: start, length: end - start })
+    }
+  }
+  const tail = truncatedTail(text, ctx)
+  if (tail && !out.some((h) => tail.index < h.index + h.length && h.index < tail.index + tail.length)) out.push(tail)
+  return out.sort((a, b) => a.index - b.index)
+}
+
+/**
+ * 미리보기 글 끝(공백·">"·NUL 앞)의 잘린 값. 한컴이 잘랐을 만큼 긴 글(PREVIEW_CUT 자 이상, 코퍼스 잘린 미리보기 1,016~1,023자)에서만,
+ * 본문에서 찾은 값의 앞부분(끝까지는 아님)이고 그 값의 가림 꼴로 가릴 글자가 하나라도 있을 때. 조각은 한글로 시작하면(인명) 2자,
+ * 아니면 4자 이상("<수량><12" 같은 짧은 숫자는 값의 앞부분이어도 그대로). 앞 글자는 값과 이어지지 않아야 한다(영숫자 뒤 숫자·한글
+ * 뒤 한글이면 다른 낱말의 일부)
+ */
+function truncatedTail(text: string, ctx: ScrubCtx): RedactHit | null {
+  if (ctx.literals.length === 0 || text.length < PREVIEW_CUT) return null
+  let end = text.length
+  while (end > 0 && /[\s\0>]/.test(text[end - 1])) end--
+  let longest = 0
+  for (const l of ctx.literals) longest = Math.max(longest, l.norm.length) // 명단 수천 건이면 펼침 인자가 많다
+  const norm = normalizeForDetect(text.slice(0, end))
+  for (let i = Math.max(0, end - longest + 1); i <= end - 2; i++) {
+    const frag = norm.slice(i)
+    if (frag.length < (isHangul(frag[0]) ? 2 : 4)) continue
+    if ((isAlnum(frag[0]) && isAlnum(norm[i - 1])) || (isHangul(frag[0]) && isHangul(norm[i - 1]))) continue
+    for (const l of ctx.literals) {
+      if (l.norm.length <= frag.length || !l.norm.startsWith(frag)) continue
+      let masked = ""
+      for (let k = 0; k < frag.length; k++) masked += l.masked[k] !== l.value[k] ? ctx.maskChar : text[i + k]
+      if (masked !== text.slice(i, end)) return { rule: l.rule, masked, index: i, length: frag.length }
+    }
+  }
+  return null
+}
+
 /**
  * 파서가 내보내는 모양으로 본 글과 원문 자리 — table/builder.ts sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸,
  * 균등배분(30자 이하, 토큰 셋 이상, 한글 한 글자 토큰 70% 이상, 날짜·시각 단위 빈칸 "년   월   일" 은 아님)은 공백을 다 지운다.
@@ -463,12 +528,100 @@ function scrubTextBytes(b: Buffer, start: number, end: number, ctx: ScrubCtx, mo
   return changed
 }
 
+/** UTF-16 글 구간(바이트, le: 작은 끝) 탐지 → 가린 글자 자리에 마스크 문자 한 단위 (바이트 길이 불변) */
+function scrubUtf16Bytes(b: Buffer, start: number, end: number, le: boolean, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
+  let text = ""
+  for (let o = start; o + 1 < end; o += 2) text += String.fromCharCode(le ? b.readUInt16LE(o) : b.readUInt16BE(o))
+  let changed = false
+  for (const h of findPii(text, ctx)) {
+    onHit(h)
+    if (mode !== "mask") continue
+    for (let k = 0; k < h.length; k++) {
+      if (h.masked[k] === text[h.index + k]) continue
+      const o = start + (h.index + k) * 2
+      if (le) b.writeUInt16LE(ctx.maskChar.charCodeAt(0), o)
+      else b.writeUInt16BE(ctx.maskChar.charCodeAt(0), o)
+      changed = true
+    }
+  }
+  return changed
+}
+
 const XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0"
+const EXIF_HEADER = "Exif\0\0"
+/** EXIF 윈도 글 태그 XPTitle·XPComment·XPAuthor·XPKeywords·XPSubject: BYTE 배열에 UTF-16LE */
+const EXIF_XP_TAGS = new Set([0x9c9b, 0x9c9c, 0x9c9d, 0x9c9e, 0x9c9f])
+const EXIF_USER_COMMENT = 0x9286
+/** 하위 IFD 를 가리키는 태그: Exif IFD·GPS IFD·상호 운용 IFD */
+const EXIF_IFD_POINTERS = new Set([0x8769, 0x8825, 0xa005])
 
 /**
- * 이미지 메타데이터의 글자 — JPEG XMP(APP1, 포토샵 레이어 이름·설명 등)·JPEG 주석(COM)·PNG tEXt/iTXt.
- * 같은 길이로 가린다(ASCII 자리만 "*"). PNG 는 청크 CRC 를 다시 계산한다. 압축 텍스트(zTXt·압축 iTXt)는
- * 가리지 않고 잔존으로 보고되게 탐지만 한다. 화소 데이터는 보지 않는다(오탐·손상 방지). buf 제자리 수정.
+ * EXIF(TIFF 구조, [tiff, end)) 의 글 값. ASCII 태그(설명·작성자·저작권 등)는 ASCII 자리만 "*", XP* 태그(UTF-16LE)와 UserComment
+ * (8바이트 문자 집합 머리 "ASCII"·"UNICODE" 뒤)는 같은 길이로 가린다. IFD0·다음 IFD(섬네일)·하위 IFD 를 IFD 마다 한 번씩 본다.
+ * 값 구간은 모아서 겹친 것을 합쳐 한 번만 훑는다: 항목 수만 개가 같은 큰 구간을 가리키는 그림이면 항목마다 다시 훑어 몇 시간 걸렸다
+ */
+function scrubExif(b: Buffer, tiff: number, end: number, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
+  if (tiff + 8 > end) return false
+  const order = b.toString("latin1", tiff, tiff + 2)
+  if (order !== "II" && order !== "MM") return false
+  const le = order === "II"
+  const u16 = (o: number): number => (le ? b.readUInt16LE(o) : b.readUInt16BE(o))
+  const u32 = (o: number): number => (le ? b.readUInt32LE(o) : b.readUInt32BE(o))
+  // 글 구간: 1바이트 글("a")·UTF-16 작은 끝("l")·큰 끝("b"). UTF-16 은 시작 짝홀이 같은 것끼리만 합친다
+  const spans = new Map<string, Array<[number, number]>>()
+  const add = (kind: "a" | "l" | "b", s: number, e: number): void => {
+    const key = kind === "a" ? kind : kind + (s & 1)
+    const list = spans.get(key)
+    if (list) list.push([s, e])
+    else spans.set(key, [[s, e]])
+  }
+  const seen = new Set<number>()
+  const queue = [u32(tiff + 4)]
+  while (queue.length > 0 && seen.size < 16) {
+    const ifd = queue.shift()!
+    if (ifd < 8 || seen.has(ifd) || tiff + ifd + 2 > end) continue
+    seen.add(ifd)
+    const at = tiff + ifd
+    const n = u16(at)
+    for (let i = 0; i < n && at + 2 + i * 12 + 12 <= end; i++) {
+      const e = at + 2 + i * 12
+      const tag = u16(e), type = u16(e + 2), count = u32(e + 4)
+      if (EXIF_IFD_POINTERS.has(tag)) { queue.push(u32(e + 8)); continue }
+      if (type !== 1 && type !== 2 && type !== 7) continue // BYTE·ASCII·UNDEFINED 만 글을 담는다 (한 단위 1바이트)
+      const vs = count <= 4 ? e + 8 : tiff + u32(e + 8)
+      if (count > end - tiff || vs < tiff || vs + count > end) continue
+      const ve = vs + count
+      if (type === 2) add("a", vs, ve)
+      else if (EXIF_XP_TAGS.has(tag)) add("l", vs, ve)
+      else if (tag === EXIF_USER_COMMENT && count > 8) {
+        const code = b.toString("latin1", vs, vs + 8)
+        if (code.startsWith("ASCII")) add("a", vs + 8, ve)
+        else if (code.startsWith("UNICODE")) add(le ? "l" : "b", vs + 8, ve)
+      }
+    }
+    if (at + 2 + n * 12 + 4 <= end) queue.push(u32(at + 2 + n * 12))
+  }
+  let changed = false
+  for (const [key, list] of spans) {
+    list.sort((x, y) => x[0] - y[0])
+    const merged: Array<[number, number]> = []
+    for (const [s, e] of list) {
+      const last = merged[merged.length - 1]
+      if (last && s < last[1]) last[1] = Math.max(last[1], e)
+      else merged.push([s, e])
+    }
+    for (const [s, e] of merged) {
+      const hit = key === "a" ? scrubTextBytes(b, s, e, ctx, mode, onHit) : scrubUtf16Bytes(b, s, e, key[0] === "l", ctx, mode, onHit)
+      if (hit) changed = true
+    }
+  }
+  return changed
+}
+
+/**
+ * 이미지 메타데이터의 글자: JPEG EXIF(APP1, 설명·작성자·XP 글 태그·UserComment)·XMP(APP1, 포토샵 레이어 이름·설명 등)·
+ * JPEG 주석(COM)·PNG tEXt/iTXt/eXIf. 같은 길이로 가린다(1바이트 글은 ASCII 자리만 "*"). PNG 는 청크 CRC 를 다시 계산한다.
+ * 압축 텍스트(zTXt·압축 iTXt)는 가리지 않고 잔존으로 보고되게 탐지만 한다. 화소 데이터는 보지 않는다(오탐·손상 방지). buf 제자리 수정.
  */
 export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
   let changed = false
@@ -482,6 +635,8 @@ export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check
       const segEnd = Math.min(buf.length, o + 2 + len)
       if (m === 0xe1 && buf.toString("latin1", segStart, segStart + XMP_HEADER.length) === XMP_HEADER) {
         if (scrubTextBytes(buf, segStart + XMP_HEADER.length, segEnd, ctx, mode, onHit)) changed = true
+      } else if (m === 0xe1 && buf.toString("latin1", segStart, segStart + EXIF_HEADER.length) === EXIF_HEADER) {
+        if (scrubExif(buf, segStart + EXIF_HEADER.length, segEnd, ctx, mode, onHit)) changed = true
       } else if (m === 0xfe) {
         if (scrubTextBytes(buf, segStart, segEnd, ctx, mode, onHit)) changed = true
       }
@@ -512,6 +667,8 @@ export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check
           }
         }
         if (k >= 0 && textStart > 0 && textStart <= dEnd) chunkChanged = scrubTextBytes(buf, textStart, dEnd, ctx, mode, onHit)
+      } else if (type === "eXIf") {
+        chunkChanged = scrubExif(buf, dStart, dEnd, ctx, mode, onHit)
       } else if (type === "zTXt" && mode === "check") {
         const k = buf.indexOf(0, dStart)
         try {
@@ -520,7 +677,7 @@ export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check
       }
       if (chunkChanged) {
         changed = true
-        buf.writeUInt32BE(crc32(buf.subarray(o + 4, dEnd)), dEnd)
+        if (dEnd + 4 <= buf.length) buf.writeUInt32BE(crc32(buf.subarray(o + 4, dEnd)), dEnd) // 잘린 청크는 CRC 자리가 없다
       }
       if (type === "IEND") break
       o += 12 + len
