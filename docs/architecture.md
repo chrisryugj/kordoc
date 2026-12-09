@@ -82,7 +82,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwp5/cfb-lenient.ts` | 손상된 CFB 파일 복구 파서 (rhwp 포팅) |
 | `src/hwp5/to-hwpx/` | HWP 5.x → HWPX 서식 그대로 변환 `hwpToHwpx`(CLI `to-hwpx`, MCP `convert_to_hwpx`) — DocInfo → header.xml(글꼴·글자/문단 모양·번호·스타일·테두리), 섹션 레코드 → sectionN.xml(문단·run·줄 캐시·표·개체·필드·각주), BinData·차트·스크립트. 정답은 한글이 같은 문서를 .hwp·.hwpx 로 함께 저장한 짝(`bench/hwp2hwpx.mjs`, 다른 도구 변환본 제외) |
 | `src/hwp3/parser.ts` | HWP 3.x(1996~2002, 단일 binary stream) 파싱 — header + raw deflate + paragraph_list, 표·문단 IR 은 `hwp5/ir-assemble.ts` 공용 조립 |
-| `src/hwp3/table.ts` | HWP3 표 격자 복원: 셀 정보 기하(x·y·w·h)로 행·열 경계와 병합 (한컴 HWP3→HWP5/HWPX 변환본 표 120개 재현 규칙) |
+| `src/hwp3/table.ts` | HWP3 표 격자 복원: 셀 정보 기하(x·y·w·h)로 행·열 경계와 병합 (한컴 HWP3→HWP5/HWPX 변환본 표 120개 재현 규칙). 격자 칸 수가 셀 수의 64배(`SPARSE_GRID_RATIO`)를 넘으면 이웃 탐색 전에 null, 파서가 칸 글을 문단으로 낸다(계단꼴 셀 표) |
 | `src/hwp3/drawing.ts` | 그리기 개체 트리 워커 — ch=11 확장 블록(pic_type 3)의 도형 트리를 훑어 글상자 문단 리스트 회수 (#73). 확장 블록 슬라이스 안에서만 동작해 실패해도 본문 스트림 동기가 안 깨진다 |
 | `src/hwp3/records.ts` | DocInfo 128B / DocSummary 1008B / 헤더 구조 정의 |
 | `src/hwp3/johab.ts` + `johab-symbols.ts` | 상용조합형 cho/jung/jong → 0xAC00 한글 음절 + 5,893개 한자/기호 lookup (rhwp 포팅) |
@@ -137,7 +137,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/pdf/occluded-text.ts` | 가려진 글: 연산자 목록에서 불투명 사각형 채움마다 그때까지 찍은 글자 수·영역을 기록하고, 텍스트 아이템을 같은 글자 흐름으로 짚어 뒤에 칠한 사각형 안에 드는 아이템을 뺀다(ODL 079·080 쪽 배경 아래 머리글). 반투명·혼합 모드·사각형 아닌 클립은 판단 안 함, 흐름이 어긋나면 그 뒤는 손대지 않음. `re` 로 그린 사각형 경로만(`hayro-ops.ts`) |
 | `src/pdf/glyph-names.ts` | ToUnicode 없이 /Differences 글리프 이름만 둔 글꼴(옛 숫자 `seven.oldstyle`·작은 대문자 `c.sc`·합자 `f_l`)을 AGL 규칙으로 글자 복원 — 제어 문자로 나오는 코드를 되살린다(ToUnicode 가 U+FFFD 로 매긴 코드 포함). TeX CM 수식 글꼴을 라틴-1 이름으로 다시 매긴 하위 글꼴(TeXCMMathsSymbols thorn=+·onequarter==·eth=(·C0=−, Italic 0x3D=/)은 원래 기호로. 글꼴의 /Differences 는 `hayroFontInfo` 가 준다. `restoreNamedGlyphs` 는 normalizeItems 전에 연산자 목록 showText 글리프(originalCharCode)를 글꼴마다 텍스트 아이템 글자에 맞춰 짚어, 공백·빈 글로 사라지는 코드(9 `nine.oldstyle`·129 `F.a`, ODL 005·006)와 ToUnicode 가 소문자로 매긴 작은 대문자(`h.smcp`, ODL 001~015)를 되살린다 — 맞춤이 어긋난 글꼴은 손대지 않음(코퍼스 PDF 1,911건 중 대상 글꼴 2건·출력 변화 0) |
 | `src/xlsx/parser.ts` | XLSX(ZIP+XML) 파싱, 공유 문자열/병합 셀 처리 |
-| `src/xlsx/sheet-blocks.ts` | XLSX·XLS 공용 시트 → 표: 글 있는 행·열만 펼침(빈 행·열 제외·병합은 남은 행·열로 축소, #91), 열 수에 따른 칸 예산·절단 경고 |
+| `src/xlsx/sheet-blocks.ts` | XLSX·XLS 공용 시트 → 표: 글 있는 행·열만 펼침(빈 행·열 제외·병합은 남은 행·열로 축소, #91), 열 수에 따른 칸 예산·절단 경고. 겹친 병합은 먼저 나온 병합이 칸을 갖는다(머리가 덮인 병합은 버리고 걸치는 병합은 줄여 칸마다 한 번만 표시). 시트 수 상한(`MAX_SHEETS` 100)과 그 경고 문구도 여기 한 곳 |
 | `src/xlsx/sheet-charts.ts` | XLSX 시트의 차트·SmartArt: 시트 → 그리기 파트 → 차트·데이터 파트 관계를 따라 시트 표 뒤에 표·목록 블록 |
 | `src/docx/parser.ts` | DOCX(ZIP+XML) 파싱, 스타일/번호매기기/각주 처리 |
 | `src/pptx/parser.ts` | PPTX(ZIP+XML) 파싱 — sldIdLst 발표 순서, 슬라이드 = 쪽(pageNumber·pageMode layout), 개체 틀별 헤딩/목록/문단, a:tbl 병합(hMerge·vMerge 연속 칸 제외 + colAddr/rowAddr 직접 배치), 발표자 노트 quote 문단, 구역(p14:sectionLst) 이름 1단 헤딩(슬라이드 든 구역 2개 이상일 때), 숨긴 슬라이드 제외 |
@@ -197,6 +197,9 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 
 - **IR 패턴**: 파서가 직접 마크다운을 생성하지 않고, `IRBlock[]`로 정규화 후 `blocksToMarkdown()`에서 일괄 변환
 - **2-pass 테이블**: Pass 1에서 colSpan/rowSpan 고려한 그리드 크기 계산, Pass 2에서 셀 배치
+- **표 칸 예산**: 표 하나의 격자는 `MAX_TABLE_CELLS`(200만 칸) 안이다(열이 적으면 행 상한을 늘린다). HWP3 는 문서 전체 표 격자 누계도
+  같은 예산으로 묶고, 넘는 표와 격자가 셀 수의 64배를 넘는 표는 칸 글을 문단으로 내고 TRUNCATED_TABLE 로 알린다(계단꼴 셀 표 하나가 200만 칸,
+  표 수만큼 곱해졌다. 코퍼스 HWP3 표 656개는 많아야 8.3배, 문서 누계 5,770칸). XLS 레코드 수 상한(100만)도 문서 단위이고 닿으면 PARTIAL_PARSE
 - **깨진 ZIP 복구**: HWPX Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔
 - **PDF 엔진 wasm**: `src/pdf/hayro-pdf.wasm` 을 빌드가 `dist/` 로 복사하고 `import.meta.url` 옆에서 읽는다(재생성: `node rust/hayro-pdf/build.mjs`). cfb는 `noExternal`로 번들에 포함
 - **HWP5 레코드 구조**: 4바이트 헤더(tagId 10bit, level 10bit, size 12bit), FLAG_COMPRESSED 시 inflateRawSync

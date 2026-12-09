@@ -14,7 +14,7 @@ import type {
 import { KordocError, precheckZipSize, unzipLimitBytes, stripDtd } from "../utils.js"
 import { blocksToMarkdown, escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
-import { MAX_SHEET_COLS, sheetToBlocks, type SheetMerge } from "./sheet-blocks.js"
+import { MAX_SHEET_COLS, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { sheetChartBlocks, sheetShapeTexts } from "./sheet-charts.js"
 import { sheetComments } from "./sheet-comments.js"
@@ -23,7 +23,6 @@ import { locateMemoBlocks } from "../memo-notes.js"
 
 // ─── 상수 ────────────────────────────────────────────
 
-const MAX_SHEETS = 100
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
 /** 셀 주소 행 상한 — 엑셀 시트 최대 행(1,048,576). 표로 펼치는 행 수는 sheet-blocks 칸 예산이 따로 막는다 */
@@ -561,7 +560,8 @@ export async function parseXlsxDocument(
   const memos: MemoNote[] = []
   const processedSheets = Math.min(sheets.length, MAX_SHEETS)
   // 상한을 넘는 시트는 빠진다는 것을 알린다 (101번째 시트부터 글이 경고 없이 빠졌다)
-  if (sheets.length > MAX_SHEETS) warnings.push({ message: `시트 ${sheets.length}개 가운데 앞 ${MAX_SHEETS}개만 읽었습니다. 뒤 시트 ${sheets.length - MAX_SHEETS}개는 빠졌으니 파일을 나눠 다시 넣으세요.`, code: "PARTIAL_PARSE" })
+  const capWarning = sheetCapWarning(sheets.length)
+  if (capWarning) warnings.push(capWarning)
 
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue

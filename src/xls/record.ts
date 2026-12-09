@@ -58,18 +58,23 @@ export interface BiffRecord {
 
 // ─── 리더 ──────────────────────────────────────────
 
-/** 비정상 파일에 의한 메모리 폭주 방지 */
-const MAX_RECORDS = 1_000_000
+/** 비정상 파일에 의한 메모리 폭주 방지: 통합 문서 전체 레코드 수 (시트마다 따로 세면 시트 수만큼 메모리가 늘어난다) */
+export const MAX_RECORDS = 1_000_000
 
 /**
  * Workbook 스트림 전체에서 BIFF 레코드를 순차 읽는다.
  * CONTINUE 결합은 호출자 책임 (SST 디코딩 시점에서 처리).
+ * MAX_RECORDS 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated 를 세운다. 호출측이 경고한다(종전엔 뒤 행이 경고 없이 빠졌다)
  */
-export function readRecords(stream: Buffer): BiffRecord[] {
+export function readRecords(stream: Buffer, info?: { truncated?: boolean }): BiffRecord[] {
   const out: BiffRecord[] = []
   let offset = 0
 
-  while (offset + 4 <= stream.length && out.length < MAX_RECORDS) {
+  while (offset + 4 <= stream.length) {
+    if (out.length >= MAX_RECORDS) {
+      if (info) info.truncated = true
+      break
+    }
     const recOffset = offset
     const opcode = stream.readUInt16LE(offset)
     const length = stream.readUInt16LE(offset + 2)

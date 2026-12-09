@@ -89,7 +89,7 @@ describe("HWP3 표 — 셀 기하로 격자 복원 (종전: 셀 글을 본문 �
     // 왼쪽 큰 셀(2행 병합) 높이가 오른쪽 두 칸 합보다 조금 길다 — 아래 변은 경계를 만들지 않는다 (가짜 행 없음)
     const g = hwp3CellGrid(Buffer.concat([
       [0, 0, 100, 230], [100, 0, 100, 100], [100, 100, 100, 100], [0, 230, 200, 50],
-    ].map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), 4)
+    ].map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), 4)!
     assert.equal(g.rows, 3)
     assert.equal(g.cols, 2)
     // 경계 y = 0·100·230(+끝 280) — 오른쪽 둘째 칸은 아래 이웃(230)까지 늘어 가짜 행(200~230)이 없다
@@ -99,7 +99,7 @@ describe("HWP3 표 — 셀 기하로 격자 복원 (종전: 셀 글을 본문 �
   it("1단위 어긋난 왼쪽 변은 별도 열, 앞 셀 병합은 이웃 시작까지 (sample16 인력 투입표)", () => {
     const g = hwp3CellGrid(Buffer.concat([
       [0, 0, 1869, 50], [1869, 0, 100, 50], [0, 50, 1869, 50], [1870, 50, 99, 50],
-    ].map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), 4)
+    ].map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), 4)!
     assert.equal(g.cols, 3)
     assert.deepEqual(g.cells[2], { row: 1, col: 0, rowSpan: 1, colSpan: 2 })
   })
@@ -112,7 +112,7 @@ describe("HWP3 표 — 셀 기하로 격자 복원 (종전: 셀 글을 본문 �
     // 3열 × 2,500행. 종전엔 시작 좌표 정렬 뒤 셀 2,048개까지만 훑어 2,049번째 행부터 첫 칸이 오른쪽 이웃을 못 찾고 표 끝까지 합쳐졌다
     const rows = 2500, specs: number[][] = []
     for (let r = 0; r < rows; r++) for (let c = 0; c < 3; c++) specs.push([c * 100, r * 20, 100, 20])
-    const g = hwp3CellGrid(Buffer.concat(specs.map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), specs.length)
+    const g = hwp3CellGrid(Buffer.concat(specs.map(([x, y, w, h]) => { const b = Buffer.alloc(27); b.writeUInt16LE(x, 4); b.writeUInt16LE(y, 6); b.writeUInt16LE(w, 8); b.writeUInt16LE(h, 10); return b })), specs.length)!
     assert.equal(g.cols, 3)
     assert.equal(g.rows, rows)
     assert.ok(g.cells.every(c => c.colSpan === 1 && c.rowSpan === 1), "합쳐진 칸이 없어야 한다")

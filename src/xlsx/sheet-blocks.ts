@@ -25,6 +25,15 @@ export interface SheetMerge {
  *  버려 KOSIS 통계표(426열·365열)에서 칸 12,488개와 그 칸만 있던 행이 빠졌다 */
 export const MAX_SHEET_COLS = 16_384
 
+/** 통합 문서에서 읽는 시트 수 상한 (XLSX·XLS 공용) */
+export const MAX_SHEETS = 100
+
+/** 시트 수가 상한을 넘으면 뒤 시트가 빠졌다는 경고 (XLSX·XLS 같은 문구). 종전 XLS 는 101번째 시트부터 경고 없이 뺐다 */
+export function sheetCapWarning(total: number): ParseWarning | undefined {
+  if (total <= MAX_SHEETS) return undefined
+  return { message: `시트 ${total}개 가운데 앞 ${MAX_SHEETS}개만 읽었습니다. 뒤 시트 ${total - MAX_SHEETS}개는 빠졌으니 파일을 나눠 다시 넣으세요.`, code: "PARTIAL_PARSE" }
+}
+
 /** 열 수 cols 인 표가 칸 예산(MAX_TABLE_CELLS) 안에서 가질 수 있는 행 수 — 열이 200개면 종전 1만 행 그대로, 더 넓으면 그만큼 줄어든다 */
 export function sheetRowCap(cols: number): number {
   return Math.floor(MAX_TABLE_CELLS / Math.max(1, cols))
@@ -76,26 +85,31 @@ export function sheetToBlocks(
     })
     keepRows.length = rowCap
   }
-  const rowIdx = new Map(keepRows.map((r, i) => [r, i]))
-  const colIdx = new Map(keepCols.map((c, i) => [c, i]))
-
   // 병합 — 남은 행·열로 줄인다. 머리가 빈 행·열(빠진 줄)에 있으면 병합 안 첫 남은 칸이 머리가 되고, 남은 칸이 없으면 병합을 버린다
-  // (시트 전체를 덮는 병합 하나가 칸 수만큼 키를 만들지 않게 남은 행·열만 돈다)
-  const mergeMap = new Map<string, { colSpan: number; rowSpan: number; text: string }>()
-  const mergeSkip = new Set<string>()
+  // (시트 전체를 덮는 병합 하나가 칸 수만큼 키를 만들지 않게 남은 행·열만 돈다).
+  // 병합끼리 겹치면(손상 파일) 먼저 나온 병합이 칸을 갖는다: 머리 칸이 이미 덮인 병합은 버리고, 앞 병합 칸에 걸치는 병합은 그 앞까지
+  // 줄인다. 칸마다 한 번만 표시하니 병합 수와 무관하게 일이 칸 수에 묶인다(종전엔 시트 전체를 덮는 병합 1,000개가 병합마다
+  // 칸 20만 개 키를 만들어 22초였다)
+  const width = keepCols.length
+  const covered = new Uint8Array(keepRows.length * width) // 칸 번호 = 표 행 × width + 표 열
+  const mergeMap = new Map<number, { colSpan: number; rowSpan: number; text: string }>()
   // 남은 행·열 목록은 오름차순이다: 병합마다 목록 전체를 거르면 행마다 병합이 있는 시트가 제곱 시간이었다(16만 행 30초) → 이분 탐색으로 범위만
   const lower = (a: number[], v: number) => { let lo = 0, hi = a.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < v) lo = mid + 1; else hi = mid } return lo }
-  const within = (a: number[], from: number, to: number) => a.slice(lower(a, from), lower(a, to + 1))
   for (const m of merges) {
     if (m.r2 < m.r1 || m.c2 < m.c1) continue // 거꾸로 적힌 병합(손상 파일) — span 0 이하 칸은 builder 에서 글이 사라진다
-    const rr = within(keepRows, m.r1, m.r2)
-    const cc = within(keepCols, m.c1, m.c2)
-    if (!rr.length || !cc.length) continue
+    // 병합이 덮는 표 행 [i0, i1)·표 열 [j0, j1)
+    const i0 = lower(keepRows, m.r1), i1 = lower(keepRows, m.r2 + 1)
+    const j0 = lower(keepCols, m.c1), j1 = lower(keepCols, m.c2 + 1)
+    if (i0 >= i1 || j0 >= j1 || covered[i0 * width + j0]) continue
+    let j2 = j0 + 1
+    while (j2 < j1 && !covered[i0 * width + j2]) j2++
+    let i2 = i0 + 1
+    grow: for (; i2 < i1; i2++) for (let j = j0; j < j2; j++) if (covered[i2 * width + j]) break grow
     // 병합 글은 원래 머리 칸의 글 — 머리 행·열이 빠졌으면 병합 안 첫 글
     let text = rows.get(m.r1)?.[m.c1] ?? ""
-    for (let k = 0; !text && k < rr.length; k++) for (const c of cc) { text = rows.get(rr[k])?.[c] ?? ""; if (text) break }
-    mergeMap.set(`${rowIdx.get(rr[0])},${colIdx.get(cc[0])}`, { colSpan: cc.length, rowSpan: rr.length, text })
-    for (const r of rr) for (const c of cc) if (r !== rr[0] || c !== cc[0]) mergeSkip.add(`${rowIdx.get(r)},${colIdx.get(c)}`)
+    for (let i = i0; !text && i < i2; i++) for (let j = j0; j < j2; j++) { text = rows.get(keepRows[i])?.[keepCols[j]] ?? ""; if (text) break }
+    mergeMap.set(i0 * width + j0, { colSpan: j2 - j0, rowSpan: i2 - i0, text })
+    for (let i = i0; i < i2; i++) covered.fill(1, i * width + j0, i * width + j2)
   }
 
   // CellContext[][] → buildTable (2-pass)
@@ -104,9 +118,9 @@ export function sheetToBlocks(
     const cells = rows.get(keepRows[ri])
     const row: CellContext[] = []
     for (let ci = 0; ci < keepCols.length; ci++) {
-      const key = `${ri},${ci}`
-      if (mergeSkip.has(key)) continue
-      const merge = mergeMap.get(key)
+      const key = ri * width + ci
+      const merge = covered[key] ? mergeMap.get(key) : undefined
+      if (covered[key] && !merge) continue // 병합 머리가 아닌 덮인 칸
       row.push({ text: merge ? merge.text : cells?.[keepCols[ci]] ?? "", colSpan: merge?.colSpan ?? 1, rowSpan: merge?.rowSpan ?? 1 })
     }
     cellRows.push(row)

@@ -254,6 +254,17 @@ function resolveCellOverlaps<T extends AddressedCell>(cells: T[], rows: number, 
   return out
 }
 
+/** buildAddressedTable 이 세울 격자의 행·열 수. 호출측이 표를 세우기 전에 칸 수(행 × 열)를 잴 때도 쓴다 */
+export function addressedGridSize(cells: AddressedCell[], rows: number, cols: number, rowCap = Infinity): { rows: number; cols: number } {
+  for (const c of cells) {
+    rows = Math.max(rows, (c.rowAddr ?? 0) + 1)
+    cols = Math.max(cols, (c.colAddr ?? 0) + 1)
+  }
+  cols = Math.min(cols, MAX_COLS)
+  rows = Math.min(rows, rowCap, Math.floor(MAX_TABLE_CELLS / Math.max(cols, 1)))
+  return { rows, cols }
+}
+
 /**
  * 좌표 셀 → IRTable — HWPX(table-build.ts)와 같은 builder 직접 배치(buildTableDirect)를 태워 표 계약
  * (후행 빈 열 트림 + 잘린 열에 걸친 span 절단, keepAnchoredEmptyCols 면 앵커 열 보존)을 맞춘다. HWP5 종전 경로는
@@ -266,12 +277,7 @@ function resolveCellOverlaps<T extends AddressedCell>(cells: T[], rows: number, 
  */
 export function buildAddressedTable(cells: AddressedCell[], rows: number, cols: number, keepAnchoredEmptyCols?: boolean,
   rowCap = Infinity, onFold?: (cells: number) => void): IRTable | null {
-  for (const c of cells) {
-    rows = Math.max(rows, (c.rowAddr ?? 0) + 1)
-    cols = Math.max(cols, (c.colAddr ?? 0) + 1)
-  }
-  cols = Math.min(cols, MAX_COLS)
-  rows = Math.min(rows, rowCap, Math.floor(MAX_TABLE_CELLS / Math.max(cols, 1)))
+  ;({ rows, cols } = addressedGridSize(cells, rows, cols, rowCap))
   const outside = cells.filter(c => (c.rowAddr ?? 0) >= rows || (c.colAddr ?? 0) >= cols).length
   if (outside > 0) onFold?.(outside)
   const placed = resolveCellOverlaps(cells, rows, cols)

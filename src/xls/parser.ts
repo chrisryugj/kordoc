@@ -26,6 +26,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import {
   readRecords,
   decodeBof,
+  MAX_RECORDS,
   OP_BOF,
   OP_EOF,
   OP_BOUNDSHEET8,
@@ -42,13 +43,9 @@ import { decodeSST } from "./sst.js"
 import { extractSheetCells, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, type DateKind } from "../xlsx/parser.js"
-import { sheetToBlocks } from "../xlsx/sheet-blocks.js"
+import { MAX_SHEETS, sheetCapWarning, sheetToBlocks } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
 import { locateMemoBlocks } from "../memo-notes.js"
-
-// ─── 상수 ─────────────────────────────────────────
-
-const MAX_SHEETS = 100
 
 // ─── BoundSheet8 ─────────────────────────────────
 
@@ -282,7 +279,8 @@ export function parseXlsDocumentSync(
   }
 
   // 2. BIFF 레코드 시퀀스
-  const records = readRecords(wb)
+  const readInfo: { truncated?: boolean } = {}
+  const records = readRecords(wb, readInfo)
   if (records.length === 0) {
     throw new KordocError("XLS: 시그니처 레코드가 없음 (Workbook 스트림 손상)")
   }
@@ -317,8 +315,21 @@ export function parseXlsDocumentSync(
       }
     : undefined
 
+  // 레코드 상한에서 읽기를 멈췄으면 그 뒤가 빠졌다고 알린다. 멈춘 자리가 든 시트(시작이 마지막으로 읽은 레코드 앞인 시트 가운데
+  // 가장 뒤)를 경고에 적는다. 종전엔 65,000행 × 16열 시트(레코드 104만 개)가 62,500행에서 경고 없이 끝났다
+  if (readInfo.truncated) {
+    const last = records[records.length - 1].offset
+    let cut = -1
+    globals.sheets.forEach((s, k) => { if (s.lbPlyPos <= last && (cut < 0 || s.lbPlyPos >= globals.sheets[cut].lbPlyPos)) cut = k })
+    const later = globals.sheets.some(s => s.lbPlyPos > last)
+    const where = cut < 0 ? "뒤 내용이" : `시트 "${globals.sheets[cut].name}" 의 뒤쪽 내용${later ? "과 그 뒤 시트가" : "이"}`
+    warnings.push({ ...(cut >= 0 ? { page: cut + 1 } : {}), message: `XLS 레코드 ${MAX_RECORDS.toLocaleString("en-US")}개 상한에서 읽기를 멈춰 ${where} 빠졌습니다`, code: "PARTIAL_PARSE" })
+  }
+
   // 5. 페이지/시트 필터
   const totalSheets = Math.min(globals.sheets.length, MAX_SHEETS)
+  const capWarning = sheetCapWarning(globals.sheets.length)
+  if (capWarning) warnings.push(capWarning)
   let pageFilter: Set<number> | null = null
   if (options?.pages) {
     pageFilter = parsePageRange(options.pages, totalSheets)
