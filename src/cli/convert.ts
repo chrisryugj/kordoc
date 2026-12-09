@@ -93,6 +93,7 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       if (opts.images === false) parseOptions.images = false
       if (opts.qrCodes) parseOptions.qrCodes = true
       if (opts.imageAlt) parseOptions.imageAlt = true
+      if (opts.xlsxPercent) parseOptions.xlsxPercent = true
       if (opts.charts) parseOptions.charts = true
       if (opts.imagePlacement) parseOptions.imagePlacement = opts.imagePlacement as "page-end" | "flow"
       if (opts.dropBlankImages) parseOptions.dropBlankImages = true
