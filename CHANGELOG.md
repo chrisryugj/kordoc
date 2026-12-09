@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CLI to-hwpx: `-o` 가 입력 자신인지를 경로 글자 대신 파일 정체(dev·ino)로 본다. 대소문자 무시 파일 시스템의 `-o DOC.HWP`(입력 doc.hwp)와 입력의 하드 링크가 경로 비교를 지나 원본 HWP 를 HWPX 로 덮고 exit 0 이었다(원본 HWP → HWPX 로 바뀜 → 원본 그대로, 거절하고 exit 2). 루트 변환의 출력 보호(`createOutputGuard`)를 같이 쓴다
 - CLI: 파일을 쓰는 다른 하위 명령도 출력이 입력과 같은 파일이면(대소문자만 다른 이름·하드 링크·심볼릭 링크 포함) 쓰지 않는다. `render -o 입력`(원본 HWPX → SVG 글로 바뀜), `render -d` 쪽 파일·`crop -d` regions.json·`pack build -o` 가 입력의 하드 링크, `seal -o 입력`·`-o 도장 그림`, `profile -o 입력`·`tables -o 입력`(원본 → JSON), `generate -o 원고.md`(원고 → HWPX, 대소문자만 다른 이름·`--template` 경로 포함)·`-o 서식 프로필`, `render-worker` 요청의 out = file 이 모두 exit 0 으로 원본을 덮었다 → 거절(exit 1, render-worker 는 ok:false 응답)
+- HWP→HWPX 변환(`hwpToHwpx`·`convertToHwpx`·CLI `to-hwpx`·MCP `convert_to_hwpx`, 이 변환을 거치는 HWP 렌더·양식 채우기 hwpx-preserve·도장·메모): 그러데이션 색(테두리·도형 채우기 공용)은 레코드에 남은 색까지만, 많아야 256개 쓴다. 색 수 0x7fffffff 하나(3KB 문서)가 색 배열을 힙 끝까지 늘려 1.2초 만에 프로세스가 죽었다(힙 256MB 자식: SIGABRT → 13ms·RSS +3MB). 레코드에 적힌 색은 그대로라 한글 저장본(코퍼스 테두리 83개 모두 2색)은 변하지 않는다
+- HWP→HWPX: 개체 요소의 행렬 쌍 수(WORD)는 레코드에 걸친 쌍까지만 쓴다. 레코드 밖을 0 행렬로 채워 54바이트 레코드 하나가 section0.xml 7,473,160자, 개체 20개가 149MB 였다(→ 2,170자·26,642자, 쌍 수가 레코드보다 크면 적힌 쌍까지만: 쌍 3·적힌 2 → 3 → 2)
+- HWP→HWPX: 메모 글은 번호마다 한 번만 펼치고, 이미 펼쳤거나 펼치는 중인 번호는 빈 subList 로 쓴다. 메모마다 다음 메모를 두 번씩 가리키는 16단 사슬(3.5KB)이 section0.xml 64,419,881자였고(→ 29,265자) 제 번호를 가리키는 메모는 호출 스택을 넘겨 변환이 실패했다. 연결 글상자의 사슬 몫도 한 번만 펼친다(같은 목록 id 글상자가 다음 몫 안에 또 있으면 호출 스택을 넘겼다)
+- HWP→HWPX: CTRL_DATA 매개변수 묶음을 레코드 경계 안에서만 읽고, 값 머리가 잘린 항목과 16겹을 넘는 묶음 안 묶음에서 멈춘다. 10바이트 책갈피 묶음(ERR_OUT_OF_RANGE)과 10만 겹 묶음(호출 스택 넘침)에 변환만 통째로 실패했다(parse 는 읽었다)
+- HWP→HWPX: 문단 변환을 글자 모양 구간·글자 스타일 영역·컨트롤 수에 선형으로. 토큰마다 제 구간을 이분 탐색으로 찾고(구간마다 토큰 전체를 거르던 것), 영역 태그는 위치마다 첫 영역을 한 번씩 채우고, 컨트롤 뒤 빈 글은 모아서 한 번에 끼운다(자리마다 splice). 구간 16만 개 문단(263KB) 80.8초 → 0.27초, 글자 스타일 영역 16만 개(689KB) 42.4초 → 0.37초, 컨트롤 16만 개(압축 13KB) 10.3초 → 0.26초(부하 평균 25 안팎에서 잰 값, 같은 구역 XML). 연결 글상자 사슬은 든 id 를 배열을 다시 훑지 않고 Set 으로 본다(사슬 30만 개 895KB 7.7초 → 0.28초). 앞 구간보다 앞선 구간 시작(어긋난 기록)은 앞 구간 시작으로 본다(종전엔 구간이 겹쳐 같은 글을 두 번 썼다)
+- HWP→HWPX: BinData 항목 확장자는 영숫자 8자까지만 쓰고 아니면 bin. BIN_DATA 확장자 글 "png/../../../../evil" 이 ZIP 항목 이름 `BinData/image1.png/../../../../evil` 로 들어갔다
 
 ### Fixed
 
@@ -26,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI: 표준 출력을 받는 쪽이 먼저 닫으면(`| head -c 100`) 처리하지 않은 'error' 로 "write EPIPE" 스택을 찍고 exit 1 이었다 → 메시지 없이 끝나고 그때까지 정한 종료 코드(보통 0). 모든 하위 명령의 stdout·stderr 에 걸린다
 - CLI to-hwpx `--json`: 파일 하나가 실패하면 stdout 이 비고 exit 2 였다 → `{"success": false, "input", "error", "code"}` 를 내고 exit 2(없는 경로·인자 오류도 실패 JSON). 여러 파일 요약의 실패 항목에도 `code` 를 싣는다. 변환 경고는 `--json` 이어도 stderr 에 파일 이름과 함께 보인다(종전엔 JSON `warnings` 에만)
 - CLI: 출력 = 입력 거절 문구가 memo·patch·루트 변환 실패 JSON 에서 "문서 처리 중 오류가 발생했습니다" 로 덮였다 → "출력 경로가 입력 파일과 같습니다: 이름"
+- HWP→HWPX: 내용이 빠진 변환을 알린다. 구역을 읽지 못했거나(압축 깨짐) 구역 수(100)·레코드 수 상한에 닿았거나 BinData 압축 해제 상한을 넘으면 `convertToHwpx` 가 warnings 에 이유를 담고 `partial: true` 를 돌려주며, CLI `to-hwpx` 는 경고를 보이고 `--json` 파일 항목에 `partial` 을 싣는다. 종료 코드는 루트 변환(`kordoc <파일>`, PARTIAL_PARSE 도 성공 0)과 같은 규칙이라 경고만으로는 바뀌지 않는다(실패만 1). 종전엔 둘째 구역 압축이 깨지면 section1.xml 이 빈 채 warnings [](parse 는 PARTIAL_PARSE), 구역 101개 문서는 100개만 쓰고 경고가 없었다. DocInfo 를 읽지 못하면 글꼴·모양이 빈 header 사본 대신 오류
+- HWP 3.x·HWPML(글·표만 옮기는 변환): `convertToHwpx` 가 parse 경고를 버리던 것. 형식 안내 뒤에 parse 경고를 잇고 글이 빠졌으면(PARTIAL_PARSE) `partial: true`(문단 머리가 깨진 HWP3: 경고 1개·partial 없음 → 경고 2개·partial)
+- HWP 를 서식 그대로 HWPX 로 바꿔 쓰는 기능이 변환 경고를 제 경고로 낸다: 렌더(`renderDocument`·`renderDocumentToScene` 의 scene.warnings), patch 대체본(`rewriteEdited` 결과 warnings), CLI `seal`·`fill`(원본 서식 채우기) 경고 줄, MCP `place_seal` 결과 글. 종전엔 둘째 구역이 빠져도 모두 경고 없었다. 경고를 내는 자리가 없는 라이브러리 `fillForm`(hwpx-preserve)·MCP `fill_form`(hwpx-preserve)·`add_memo`·CLI `memo` 는 그대로다
+- HWP→HWPX: 테두리 0번 참조를 1번으로 미는 보정이 태그 속성만 고친다. 본문 글에 적힌 `borderFillIDRef="0"` 이 "1" 로 바뀌고(`"7"` 은 `"8"`) 빈 테두리가 끼워졌다
+- HWP→HWPX: 글꼴 유형 정보가 10바이트보다 짧은 FACE_NAME(한글 밖 도구가 쓴 HWP)에 변환이 TypeError 로 실패하던 것. 모자란 칸은 0 으로 읽는다(코퍼스 rhwp/20250130-hongbo_saved.hwp: 실패 → 변환)
+- 코퍼스 대조: HWP5 1,595건을 고치기 전·후로 변환해 ZIP 항목(이름·차례·내용 해시)을 견주니 1,593건 모두 같고, 위 FACE_NAME 1건만 실패 → 변환, 암호 문서 1건은 전후 같은 오류. 새 경고 0건. `bench/hwp2hwpx.mjs`(소스로 실행) 264짝 속성 0.99214·글 1·완전 69·패키지 0.84091 그대로. HWP 3.x·HWPML 114건 변환본 ZIP 항목 해시 113건 같음(1건은 전후 같은 오류), parse 경고가 새로 실린 문서 7건(그림 경고뿐, partial 0건)
 
 ## [4.25.69] - 2026-12-10
 
@@ -37,12 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - XLS·XLSX: 겹친 병합은 먼저 나온 병합이 칸을 갖는다. 머리 칸이 이미 덮인 병합은 버리고 앞 병합에 걸치는 병합은 그 앞까지 줄여 칸마다 한 번만 표시한다(시트 전체를 덮는 병합 1,000개 XLS 35KB 22초 → 24ms, XLSX 11KB 71초 → 82ms). 덮인 병합 머리 때문에 버려지던 나머지 칸 글도 남긴다
 - 폴더 감시(watch): 파일을 먼저 열고, 연 fd 의 dev·ino 가 실경로로 찾은 감시 폴더 안 파일과 같을 때만 그 fd 로 크기를 재고 읽는다. 종전엔 실경로 확인, 크기 안정 대기 300ms, 경로로 다시 읽기 순서라 그 사이 하위 폴더를 바깥 폴더 링크로 바꾸면 감시 폴더 밖 문서를 변환해 출력하고 웹훅으로 보냈다(재현 시험 첫 시도에 바깥 문서 유출 → 4번 모두 유출 없음). 마지막 이름이 링크인 파일과 하드링크 파일(nlink > 1)은 변환하지 않고 이유를 로그에 남긴다
 - 폴더 감시 웹훅: 연결부터 응답 상태 줄까지 전체 기한 10초를 두고, 상태 줄을 받으면 몸통은 읽지 않고 닫는다. 종전 유휴 기한은 바이트가 올 때마다 다시 세서 몸통을 3초마다 1바이트씩 흘리는 수신측에 25초 넘게 묶였고, 그동안 변환 칸 3개가 웹훅을 기다려 4번째 파일부터 변환이 멈췄다. 이제 변환 칸은 변환을 마치면 비우고 웹훅은 칸 밖에서 동시 4개까지 보낸다(응답을 끝내지 않는 수신측에 파일 6개: 3개 뒤 멈춤 → 6개 모두 2초 안 변환)
-- HWP→HWPX 변환(`hwpToHwpx`·`convertToHwpx`·CLI `to-hwpx`·MCP `convert_to_hwpx`, 이 변환을 거치는 HWP 렌더·양식 채우기 hwpx-preserve·도장·메모): 그러데이션 색(테두리·도형 채우기 공용)은 레코드에 남은 색까지만, 많아야 256개 쓴다. 색 수 0x7fffffff 하나(3KB 문서)가 색 배열을 힙 끝까지 늘려 1.2초 만에 프로세스가 죽었다(힙 256MB 자식: SIGABRT → 13ms·RSS +3MB). 레코드에 적힌 색은 그대로라 한글 저장본(코퍼스 테두리 83개 모두 2색)은 변하지 않는다
-- HWP→HWPX: 개체 요소의 행렬 쌍 수(WORD)는 레코드에 걸친 쌍까지만 쓴다. 레코드 밖을 0 행렬로 채워 54바이트 레코드 하나가 section0.xml 7,473,160자, 개체 20개가 149MB 였다(→ 2,170자·26,642자, 쌍 수가 레코드보다 크면 적힌 쌍까지만: 쌍 3·적힌 2 → 3 → 2)
-- HWP→HWPX: 메모 글은 번호마다 한 번만 펼치고, 이미 펼쳤거나 펼치는 중인 번호는 빈 subList 로 쓴다. 메모마다 다음 메모를 두 번씩 가리키는 16단 사슬(3.5KB)이 section0.xml 64,419,881자였고(→ 29,265자) 제 번호를 가리키는 메모는 호출 스택을 넘겨 변환이 실패했다. 연결 글상자의 사슬 몫도 한 번만 펼친다(같은 목록 id 글상자가 다음 몫 안에 또 있으면 호출 스택을 넘겼다)
-- HWP→HWPX: CTRL_DATA 매개변수 묶음을 레코드 경계 안에서만 읽고, 값 머리가 잘린 항목과 16겹을 넘는 묶음 안 묶음에서 멈춘다. 10바이트 책갈피 묶음(ERR_OUT_OF_RANGE)과 10만 겹 묶음(호출 스택 넘침)에 변환만 통째로 실패했다(parse 는 읽었다)
-- HWP→HWPX: 문단 변환을 글자 모양 구간·글자 스타일 영역·컨트롤 수에 선형으로. 토큰마다 제 구간을 이분 탐색으로 찾고(구간마다 토큰 전체를 거르던 것), 영역 태그는 위치마다 첫 영역을 한 번씩 채우고, 컨트롤 뒤 빈 글은 모아서 한 번에 끼운다(자리마다 splice). 구간 16만 개 문단(263KB) 80.8초 → 0.27초, 글자 스타일 영역 16만 개(689KB) 42.4초 → 0.37초, 컨트롤 16만 개(압축 13KB) 10.3초 → 0.26초(부하 평균 25 안팎에서 잰 값, 같은 구역 XML). 연결 글상자 사슬은 든 id 를 배열을 다시 훑지 않고 Set 으로 본다(사슬 30만 개 895KB 7.7초 → 0.28초). 앞 구간보다 앞선 구간 시작(어긋난 기록)은 앞 구간 시작으로 본다(종전엔 구간이 겹쳐 같은 글을 두 번 썼다)
-- HWP→HWPX: BinData 항목 확장자는 영숫자 8자까지만 쓰고 아니면 bin. BIN_DATA 확장자 글 "png/../../../../evil" 이 ZIP 항목 이름 `BinData/image1.png/../../../../evil` 로 들어갔다
 
 ### Fixed
 
@@ -62,12 +68,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 문서 비교 표 칸 diff: 행 글로 행부터 맞춘 뒤 칸을 견준다(4행 표 가운데 행 하나 삽입: "uuu|mmm|mmm|mmm|aaa" → "uuu|aaa|uuu|uuu|uuu")
 - 폴더 감시 웹훅: 응답이 2xx 가 아니면 실패로 로그에 남기고(종전엔 HTTP 500 도 성공), 5xx·연결 오류는 1초·3초 뒤 두 번 더 보낸다. 실패 로그에 파일 이름·상태 코드·보낸 횟수를 적는다. 다시 보낼 때 몸통(timestamp 포함)은 처음과 같다
 - 폐쇄망 문서: 아웃바운드 감사 grep 에 `node:http`·`node:https` 모듈을 넣었다(종전 `fetch(` grep 은 watch.ts 웹훅 전송을 주석 한 줄로만 잡았다). 웹훅 차단 안내가 watch 에 없는 옵션 `--output` 대신 `-d/--out-dir` 을 가리킨다
-- HWP→HWPX: 내용이 빠진 변환을 알린다. 구역을 읽지 못했거나(압축 깨짐) 구역 수(100)·레코드 수 상한에 닿았거나 BinData 압축 해제 상한을 넘으면 `convertToHwpx` 가 warnings 에 이유를 담고 `partial: true` 를 돌려주며, CLI `to-hwpx` 는 경고를 보이고 `--json` 파일 항목에 `partial` 을 싣는다. 종료 코드는 루트 변환(`kordoc <파일>`, PARTIAL_PARSE 도 성공 0)과 같은 규칙이라 경고만으로는 바뀌지 않는다(실패만 1). 종전엔 둘째 구역 압축이 깨지면 section1.xml 이 빈 채 warnings [](parse 는 PARTIAL_PARSE), 구역 101개 문서는 100개만 쓰고 경고가 없었다. DocInfo 를 읽지 못하면 글꼴·모양이 빈 header 사본 대신 오류
-- HWP 3.x·HWPML(글·표만 옮기는 변환): `convertToHwpx` 가 parse 경고를 버리던 것. 형식 안내 뒤에 parse 경고를 잇고 글이 빠졌으면(PARTIAL_PARSE) `partial: true`(문단 머리가 깨진 HWP3: 경고 1개·partial 없음 → 경고 2개·partial)
-- HWP 를 서식 그대로 HWPX 로 바꿔 쓰는 기능이 변환 경고를 제 경고로 낸다: 렌더(`renderDocument`·`renderDocumentToScene` 의 scene.warnings), patch 대체본(`rewriteEdited` 결과 warnings), CLI `seal`·`fill`(원본 서식 채우기) 경고 줄, MCP `place_seal` 결과 글. 종전엔 둘째 구역이 빠져도 모두 경고 없었다. 경고를 내는 자리가 없는 라이브러리 `fillForm`(hwpx-preserve)·MCP `fill_form`(hwpx-preserve)·`add_memo`·CLI `memo` 는 그대로다
-- HWP→HWPX: 테두리 0번 참조를 1번으로 미는 보정이 태그 속성만 고친다. 본문 글에 적힌 `borderFillIDRef="0"` 이 "1" 로 바뀌고(`"7"` 은 `"8"`) 빈 테두리가 끼워졌다
-- HWP→HWPX: 글꼴 유형 정보가 10바이트보다 짧은 FACE_NAME(한글 밖 도구가 쓴 HWP)에 변환이 TypeError 로 실패하던 것. 모자란 칸은 0 으로 읽는다(코퍼스 rhwp/20250130-hongbo_saved.hwp: 실패 → 변환)
-- 코퍼스 대조: HWP5 1,595건을 고치기 전·후로 변환해 ZIP 항목(이름·차례·내용 해시)을 견주니 1,593건 모두 같고, 위 FACE_NAME 1건만 실패 → 변환, 암호 문서 1건은 전후 같은 오류. 새 경고 0건. `bench/hwp2hwpx.mjs`(소스로 실행) 264짝 속성 0.99214·글 1·완전 69·패키지 0.84091 그대로. HWP 3.x·HWPML 114건 변환본 ZIP 항목 해시 113건 같음(1건은 전후 같은 오류), parse 경고가 새로 실린 문서 7건(그림 경고뿐, partial 0건)
 
 ### Performance
 
