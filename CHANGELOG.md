@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.68] - 2026-12-10
+
 ### Security
 
 - 렌더: 표 칸 주소·병합 수를 칸 수에 비례한 예산으로 묶는다(1KB HWPX 의 rowAddr 1,000만 칸 하나 표가 RSS 2.9GB, 5,000만이면 프로세스가 죽었다 → 5MB). PNG·JPEG·PDF 렌더는 3,600만 화소를 넘는 그림을 빼고 알린다(새 옵션 `maxImagePixels`, 20000×20000 1비트 PNG 48KB 가 RSS 3.6GB 였다). 기본 상한에서는 3억 화소 이하이면서 파일이 화소 100개당 1바이트 이상인 실제 사진은 그린다
