@@ -14,18 +14,35 @@ export function isBlankSlot(lines: string[]): boolean {
   return !!slot && !live[0].slice(slot.start, slot.end).trim()
 }
 
-/** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 아래가 값 자리인 이름표 칸의 옆 머리 */
-export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
+/** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 다른 칸의 이름인 칸, note 는 안내 글(※)만 든 칸,
+ *  choice 는 고르기 표지(□·○·[ ])만 든 칸 */
+export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "note" | "choice"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
+
+/** 고르기 항목 줄("□ 예 □ 아니오"·"[ ] 책임 [ ] 참여"·"○ 있음 ○ 없음"): 표지마다 뒤에 항목 이름이 붙는다 */
+const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯]|\[\s*\])\s*[^□☐○◯[\]☑■●✓✔]+?\s*)+$/
+const CHOICE_MARK_RE = /[□☐○◯]|\[\s*\]/g
 
 /**
- * 값 칸을 덮지 않을 자리인가 (52차, 두 채우기 경로 공용). 빈 자리면 늘 쓴다. 이름이 앞부분만 같은 칸(fuzzy)은 빈 자리에만 쓴다: 종전엔
- * "신고" 값이 "신고인" 옆 "주소 (전화번호 )" 를 덮었다. 이름표 칸 바로 아래가 빈 값 칸(belowBlank)이면 그 이름표의 값은 아래라 옆 칸의
- * 이름표 꼴 글("검침 시간대 | 항목 구분"·"계 | 부가가치세")은 다음 머리다. 다시 채우는 값("성명 | 홍길동")은 그대로 덮는다
+ * 값 칸을 덮지 않을 자리인가 (52차, 두 채우기 경로 공용). 빈 자리면 늘 쓴다.
+ * - 이름이 앞부분만 같은 칸(fuzzy)은 빈 자리에만 쓴다: 종전엔 "신고" 값이 "신고인" 옆 "주소 (전화번호 )" 를 덮었다
+ * - 칸 줄이 모두 "※" 로 시작하면 안내 글 칸, 고르기 표지 둘 이상과 항목 이름뿐이면 고르기 칸이다(종전엔 "기타" 값이 "※ 송달불능된 경우…" 를 지웠다)
+ * - 이름표 칸 바로 아래가 빈 값 칸(belowBlank)이거나 옆 칸이 아래 행에서 이름표 여럿으로 갈리는 묶음 머리(groupHead)면 옆 칸의 이름표 꼴 글은
+ *   다른 칸의 이름이다("검침 시간대 | 항목 구분"·"계 | 부가가치세"·"분 야 | 토목분야")
+ * 다시 채우는 값("성명 | 홍길동")은 그대로 덮는다
  */
-export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = false): Kept["reason"] | undefined {
+export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = false, groupHead = false): Kept["reason"] | undefined {
   if (isBlankSlot(valueLines)) return undefined
+  const live = valueLines.filter(l => l.trim())
+  if (live.every(l => /^\s*※/.test(l))) return "note"
+  if (live.every(l => CHOICE_LINE_RE.test(l)) && (live.join(" ").match(CHOICE_MARK_RE)?.length ?? 0) >= 2) return "choice"
   if (fuzzy) return "fuzzy"
-  return belowBlank && isLabelCell(valueLines.join(" ")) ? "head" : undefined
+  return (belowBlank || groupHead) && isLabelCell(valueLines.join(" ")) ? "head" : undefined
+}
+
+/** 묶음 머리 아래 칸 글: 여러 행에 걸친 이름표 옆 칸 바로 아래(이름표가 걸친 행 안) 그 칸 폭에 든 칸들. 둘 이상이고 모두 이름표 꼴이면
+ *  옆 칸은 하위 머리를 묶는 머리다("분 야 | 토목분야" 아래 "교량 및 터널 | 수리시설 | 항만"). 칸 글만으로는 다시 채운 값과 못 가른다 */
+export function isGroupHeadBelow(subTexts: string[]): boolean {
+  return subTexts.length >= 2 && subTexts.every(t => t.trim() !== "" && isLabelCell(t))
 }
 
 /** 덮지 않아 넣지 못한 키를 경고로 알린다. 그 키를 다른 칸에 넣었으면 알리지 않는다 */
@@ -44,8 +61,13 @@ export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalVal
     const text = k.text.replace(/\s+/g, " ").trim()
     const at = `${t ? `target 표 ${t.table}·행 ${t.row}·열 ${t.col}, ` : ""}글 "${text.length > 30 ? text.slice(0, 30) + "…" : text}"`
     const label = k.label.replace(/\s+/g, " ").trim()
+    const name = original.get(k.key) ?? k.key
     warnings.push(k.reason === "fuzzy"
-      ? `입력 "${original.get(k.key) ?? k.key}" 의 값은 넣지 않았습니다: 이름이 앞부분만 같은 칸 "${label}" ${k.where} 자리(${at})는 글이 든 다른 칸이라 덮지 않았습니다. 넣을 칸 이름을 문서에 적힌 그대로 주세요`
-      : `입력 "${original.get(k.key) ?? k.key}" 의 값은 넣지 않았습니다: 칸 "${label}" 옆 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다. 이 칸 바로 아래가 빈 값 칸입니다`)
+      ? `입력 "${name}" 의 값은 넣지 않았습니다: 이름이 앞부분만 같은 칸 "${label}" ${k.where} 자리(${at})는 글이 든 다른 칸이라 덮지 않았습니다. 넣을 칸 이름을 문서에 적힌 그대로 주세요`
+      : k.reason === "note"
+        ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 안내 글(※)만 든 칸이라 덮지 않았습니다`
+        : k.reason === "choice"
+          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다. 고를 항목 이름을 키로 "☑" 를 주세요`
+          : `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" 옆 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다`)
   }
 }

@@ -385,6 +385,8 @@ const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})\s*
 /** 값 끝의 날인 표시("(인)"·"(서명 또는 인)") — 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
 const SEAL_TAIL_RE = /[(（]\s*(?:인|서\s*명|날\s*인|서명\s*또는\s*인|인\s*또는\s*서명|서명\s*또는\s*날인)\s*[)）]\s*$/
+/** 값 칸 끝의 성별 고르기 표지("( 남 ㆍ 여 )"): 날인 표지처럼 두고 그 앞에 값을 적는다. 종전엔 "생년월일(성별)" 값이 표지를 지웠다 (52차) */
+const GENDER_TAIL_RE = /[(（]\s*남\s*[ㆍ·・･,/]\s*여\s*[)）]\s*$/
 /** 균등 배분 라벨("업 체 명 :"·"대 표 자 :"·"상   호:") — 한 글자씩 같은 너비(1~3칸)로 띄운 2~8자. 앞이 글자면 낱말 중간이라 보지 않는다 (#146).
  *  종전엔 한 칸 띄움만 읽어 서명란 "주   소:"·"상   호:"·"성   명:" 이 매칭되지 않았다 (#151) */
 const SPACED_INLINE_LABEL_RE = /(?<![가-힣A-Za-z]\s?)([가-힣]( {1,3})[가-힣](?:\2[가-힣]){0,6})\s*[:：]/g
@@ -545,6 +547,7 @@ export interface ValueSlot { start: number; end: number; fill(value: string): st
 export function cellValueSlot(text: string): ValueSlot | null {
   // 괄호 없는 날인 칸 "인" 하나도 날인 표지다("정신건강증진시설의 장 | 인"): 종전엔 값이 "인" 을 덮었다 (52차)
   let tail = /^\s*인\s*$/.test(text) ? text.indexOf("인") : text.search(SEAL_TAIL_RE)
+  if (tail === -1) tail = text.search(GENDER_TAIL_RE)
   /** 값 끝에 인쇄된 단위와 같은 단위가 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
   let bare = (v: string): string => v
   if (tail === -1) {

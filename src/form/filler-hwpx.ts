@@ -24,7 +24,7 @@
 import JSZip from "jszip"
 import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder, isItemHead } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
-import { keepReason, isBlankSlot, settleKept, type Kept } from "./keep.js"
+import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
@@ -348,10 +348,14 @@ export async function fillHwpx(
             continue
           }
           if (!laterOk(matchKey, valueText)) continue
-          // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리 (52차, filler 와 같다)
+          // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler 와 같다)
           const lc = cells[colIdx]
           const below = lc.rowAddr !== undefined && lc.colAddr !== undefined ? table.cellByAnchor.get(`${lc.rowAddr + lc.rowSpan},${lc.colAddr}`) : undefined
-          const reason = keepReason(cellLines(valueCell), matchKey !== normalizedCellLabel, !!below && below.colSpan === lc.colSpan && isBlankSlot(cellLines(below)))
+          const vr = valueCell.rowAddr, vcol = valueCell.colAddr
+          const subCells = lc.rowAddr !== undefined && vr !== undefined && vcol !== undefined && vr + valueCell.rowSpan < lc.rowAddr + lc.rowSpan
+            ? Array.from({ length: valueCell.colSpan }, (_, k) => table.cellByAnchor.get(`${vr + valueCell.rowSpan},${vcol + k}`)).filter((c): c is ScanCell => !!c)
+            : []
+          const reason = keepReason(cellLines(valueCell), matchKey !== normalizedCellLabel, !!below && below.colSpan === lc.colSpan && isBlankSlot(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)))
           if (reason) {
             kept.push({ key: matchKey, label: labelText, text: valueText, reason, where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
             continue
@@ -422,8 +426,9 @@ export async function fillHwpx(
             if (!cursor.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(colIdx))) continue
             if (!cursor.isArray(matchKey)) scalarSeen.add(colIdx)
             if (isForeignLabel(cellLabelText(dataCell))) continue
-            if (keepReason(cellLines(dataCell), matchKey !== headerLabel)) {
-              kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: cellLabelText(dataCell), reason: "fuzzy", where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
+            const why = keepReason(cellLines(dataCell), matchKey !== headerLabel)
+            if (why) {
+              kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: cellLabelText(dataCell), reason: why, where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
               continue
             }
 
@@ -501,8 +506,9 @@ export async function fillHwpx(
         const ve = clampSegmentEnd(text, seg, segments[i + 1], matches[i + 1]?.viaExt ?? false)
         if (!laterOk(matchKey, text.slice(seg.valueStart, ve))) continue
         const box = boxOf.get(para)
-        if (keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))) {
-          kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: "fuzzy", where: "뒤", ...(box ? { target: targetOf(box, box.rows[0][0], 0, 0) } : {}) })
+        const why = keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))
+        if (why) {
+          kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: why, where: "뒤", ...(box ? { target: targetOf(box, box.rows[0][0], 0, 0) } : {}) })
           continue
         }
         const newValue = cursor.consume(matchKey)

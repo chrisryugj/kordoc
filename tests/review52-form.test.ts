@@ -5,6 +5,11 @@
  *  G3 이름표 바로 아래가 빈 값 칸인데 옆 머리 칸("계 | 부가가치세")을 값 자리로 보고 덮었다
  *  G4 처리 절차 상자(신고·접수·통 보)와 역할 행(신고인 | 처리기관)을 빈칸 후보로 내고, 채우기도 상자 옆 화살표 자리에 값을 넣었다
  *  G5 괄호 없는 날인 칸 "인" 을 값으로 덮었다
+ *  H1 머리 "공임" 의 끝 "임" 을 문장 어미로 봐 머리 행을 놓치고 "계" 값이 옆 머리 "부가가치세" 를 덮었다
+ *  H2 "법 원 | ______ 법원 | ______ 법원" 행을 열 머리로 봐 "법원" 값이 아래 행 이름표 "요 지" 를 덮었다
+ *  H3 반각 가운뎃점 하위 이름표 "시･군･자치구" 를 이름표로 못 읽어 행 머리 "편입되는 지역" 값으로 덮었다
+ *  H4 "분 야" 옆 묶음 머리 "토목분야" 를 값 자리로 덮었다
+ *  H5 성별 고르기 표지 "(남ㆍ여)"·안내 글 "※ …"·고르기 칸 "□ 참석 □ 불참" 을 값으로 덮었다
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
@@ -101,10 +106,11 @@ describe("52차 리뷰: 양식 칸 맞추기", () => {
   })
 
   it("G3 이름표 바로 아래가 빈 값 칸이면 옆 머리 칸을 덮지 않는다. 다시 채우는 값은 그대로 덮는다 (두 경로)", async () => {
-    const md = "| 부품 | 공임 | 계 | 부가가치세 | 총액 |\n| --- | --- | --- | --- | --- |\n|  |  |  |  |  |\n\n| 성명 | 홍길동 |\n| --- | --- |\n| 주소 |  |\n"
+    // 앞 칸이 빈 행은 열 머리 행으로 잡히지 않는다: 옆 칸 채우기에서 지켜야 한다
+    const md = "|  | 계 | 부가가치세 | 총액 |\n| --- | --- | --- | --- |\n|  |  |  |  |\n\n| 성명 | 홍길동 |\n| --- | --- |\n| 주소 |  |\n"
     const { hx, ir, hxTables, irTables } = await fillBoth(md, { 계: "1,000", 성명: "김철수" })
     for (const [r, tables] of [[hx, hxTables], [ir, irTables]] as const) {
-      assert.equal(tables[0].cells[0][3].text, "부가가치세")
+      assert.equal(tables[0].cells[0][2].text, "부가가치세")
       assert.ok(r.warnings?.some(w => w.startsWith("입력 \"계\" 의 값은 넣지 않았습니다") && w.includes("다른 칸의 이름")), JSON.stringify(r.warnings))
       assert.equal(tables[1].cells[0][1].text, "김철수")
     }
@@ -143,6 +149,58 @@ describe("52차 리뷰: 양식 칸 맞추기", () => {
     for (const [r, tables] of [[hx, hxTables], [ir, irTables]] as const) {
       assert.equal(r.filled.length, 1)
       assert.equal(tables[0].cells[0][1].text, "홍길동 인")
+    }
+  })
+
+  it("H1 2~3자 명사 끝 \"임\"(공임)은 문장 어미가 아니라 머리 행을 머리로 읽고 \"계\" 값을 그 열 아래에 쓴다 (두 경로)", async () => {
+    const md = "| 부품 | 공임 | 계 | 부가가치세 | 총액 |\n| --- | --- | --- | --- | --- |\n|  |  |  |  |  |\n"
+    const labels = extractFormSchema(await blocksOf(await markdownToHwpx(md))).fields.map(f => sq(f.label))
+    assert.ok(labels.includes("공임") && labels.includes("부가가치세"), JSON.stringify(labels))
+    const { hx, ir, hxTables, irTables } = await fillBoth(md, { 계: "1,000" })
+    for (const [r, tables] of [[hx, hxTables], [ir, irTables]] as const) {
+      assert.deepEqual(r.unmatched, [])
+      assert.equal(tables[0].cells[0][3].text, "부가가치세")
+      assert.equal(tables[0].cells[1][2].text, "1,000")
+    }
+  })
+
+  it("H2 첫 칸 글을 되풀이한 값 칸 행(\"법 원 | 법원 | 법원\")은 열 머리가 아니라 아래 행 이름표(\"요 지\")를 덮지 않는다 (두 경로)", async () => {
+    const md = "| 연 월 일 | . . . | . . . |\n| --- | --- | --- |\n| 법 원 | 법원 | 법원 |\n| 요 지 |  |  |\n"
+    const { hx, ir, hxTables, irTables } = await fillBoth(md, { 법원: "서울중앙지방" })
+    for (const [, tables] of [[hx, hxTables], [ir, irTables]] as const) {
+      assert.equal(tables[0].cells[2][0].text, "요 지")
+    }
+  })
+
+  it("H3 행 머리 옆 하위 이름표 \"시･군･자치구\"(반각 가운뎃점)를 덮지 않고 머리 아래 제 칸에 쓴다 (실서식)", async () => {
+    const src = fixture("licbyl-18010101.hwpx")
+    const r = await fillWithUniqueGuard({ 편입되는지역: "가온시 나래동" }, (v, b) => fillHwpx(src, v, b))
+    const before = await markdownOf(src), after = await markdownOf(r.buffer)
+    assert.equal(count(after, "시･군･자치구"), count(before, "시･군･자치구"))
+    assert.equal(count(after, "가온시 나래동"), 1)
+    const ir = fillFormFields(await blocksOf(src), { 편입되는지역: "가온시 나래동" })
+    assert.equal(tablesOf(ir.blocks).flatMap(t => t.cells.flat()).filter(c => c?.text === "시･군･자치구").length, 2)
+  })
+
+  it("H4 묶음 머리(\"분 야 | 토목분야\" 아래 \"교량 및 터널 | 수리시설 | 항만\")는 덮지 않는다 (실서식, 두 경로)", async () => {
+    const src = fixture("licbyl-18380135.hwpx")
+    const r = await fillWithUniqueGuard({ 분야: "구조" }, (v, b) => fillHwpx(src, v, b))
+    const before = await markdownOf(src), after = await markdownOf(r.buffer)
+    assert.equal(count(after, "토목분야"), count(before, "토목분야"))
+    assert.equal(count(after, "구조"), count(before, "구조") + 1)
+    const ir = fillFormFields(await blocksOf(src), { 분야: "구조" })
+    assert.ok(tablesOf(ir.blocks).some(t => t.cells.flat().some(c => c?.text === "토목분야")))
+  })
+
+  it("H5 성별 고르기 표지·안내 글(※)·고르기 칸은 지우지 않는다 (두 경로)", async () => {
+    const md = "| 생년월일(성별) | ( 남 ㆍ 여 ) |\n| --- | --- |\n| 참석 여부 | □ 참석 □ 불참 |\n\n| 기타 | ※ 해당 사항을 적을 것 |\n| --- | --- |\n\n| 기타 |  |\n| --- | --- |\n"
+    const { hx, ir, hxTables, irTables } = await fillBoth(md, { "생년월일(성별)": "1990. 1. 1.", 참석여부: "참석", 기타: "없음" })
+    for (const [r, tables] of [[hx, hxTables], [ir, irTables]] as const) {
+      assert.equal(tables[0].cells[0][1].text, "1990. 1. 1. ( 남 ㆍ 여 )")
+      assert.equal(tables[0].cells[1][1].text, "□ 참석 □ 불참")
+      assert.ok(r.warnings?.some(w => w.startsWith("입력 \"참석여부\" 의 값은 넣지 않았습니다") && w.includes("고르기 칸")), JSON.stringify(r.warnings))
+      assert.equal(tables[1].cells[0][1].text, "※ 해당 사항을 적을 것")
+      assert.equal(tables[2].cells[0][1].text, "없음")
     }
   })
 })

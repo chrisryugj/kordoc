@@ -3,7 +3,7 @@
 import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
 import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
-import { keepReason, isBlankSlot, settleKept, type Kept } from "./keep.js"
+import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
@@ -281,9 +281,13 @@ function fillTable(
       const matchKey = findMatchingKey(normalizedCellLabel, values)
       if (matchKey === undefined) continue
       if (!values.laterOk(matchKey, valueCell.text)) continue // 스칼라 두 번째 등장은 빈 칸·같은 견본 글만 (서명란·수신자 명단 보호)
-      // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리 (52차, filler-hwpx 와 같다)
+      // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler-hwpx 와 같다)
       const below = covered.has(`${r + labelCell.rowSpan},${c}`) ? undefined : table.cells[r + labelCell.rowSpan]?.[c]
-      const reason = keepReason(valueCell.text.split("\n"), matchKey !== normalizedCellLabel, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")))
+      const sub = r + valueCell.rowSpan
+      const subTexts = sub < r + labelCell.rowSpan
+        ? Array.from({ length: valueCell.colSpan }, (_, k) => vc + k).filter(cc => !covered.has(`${sub},${cc}`) && table.cells[sub]?.[cc]).map(cc => table.cells[sub][cc].text)
+        : []
+      const reason = keepReason(valueCell.text.split("\n"), matchKey !== normalizedCellLabel, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")), isGroupHeadBelow(subTexts))
       if (reason) { kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason, where: "옆", target: { table: tableIndex, row: r, col: vc } }); continue }
 
       const newValue = values.consume(matchKey)
@@ -323,7 +327,8 @@ function fillTable(
         if (!values.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(c))) continue
         if (!values.isArray(matchKey)) scalarSeen.add(c)
         if (isForeignLabel(valueCell.text, values)) continue
-        if (keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: "fuzzy", where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
+        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)
+        if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
         values.markFirst(matchKey, valueCell.text)
@@ -360,7 +365,8 @@ function fillTable(
         // 스칼라: 첫 데이터 행만(기존 동작). 배열: 행마다 다음 값 소진(명부형 표)
         if (!values.isArray(matchKey) && matchedLabels.has(matchKey)) continue
         if (isForeignLabel(valueCell.text, values)) continue
-        if (keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: "fuzzy", where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
+        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)
+        if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
 
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
@@ -407,7 +413,8 @@ function fillInlineFields(
     const matchKey = matched.key
     const ve = clampSegmentEnd(text, seg, segments[i + 1], matches[i + 1]?.viaExt ?? false)
     if (!values.laterOk(matchKey, text.slice(seg.valueStart, ve))) continue // filler-hwpx 와 같은 규칙
-    if (keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))) { kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: "fuzzy", where: "뒤", ...(target ? { target } : {}) }); continue }
+    const why = keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))
+    if (why) { kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: why, where: "뒤", ...(target ? { target } : {}) }); continue }
 
     const newValue = values.consume(matchKey)
     if (newValue === undefined) continue // 배열 값 소진

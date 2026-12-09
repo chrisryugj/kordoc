@@ -31,6 +31,12 @@ const NUMERIC_VALUE_RE = /^제?\d+(?:[.,]\d+)*[십백천만억조]*(?:원|명|�
 /** 서술형 문장 어미 — 셀에 든 안내 문구를 라벨로 오인하지 않기 위한 컷 */
 const SENTENCE_ENDING_RE = /(?:입니다|합니다|습니다|하세요|십시오|시오|바랍니다|바람|할 것|할것|하며|하고|한다|된다|됨|음|임)$/
 
+/** 서술형 문장 어미로 끝나는가. 2~3자 명사의 끝 "임"("공임"·"운임"·"책임")은 어미가 아니다: 견적서 머리 "부품 | 공임 | 계" 가 머리 행으로
+ *  잡히지 않아 "계" 값이 옆 머리 "부가가치세" 를 덮었다 (52차). "없음"·"확인됨" 같은 짧은 값은 그대로 어미로 본다 */
+function isSentenceEnding(text: string): boolean {
+  return SENTENCE_ENDING_RE.test(text) && !/^[가-힣]{1,2}임$/.test(text.replace(/\s/g, ""))
+}
+
 /** 서식 항목 번호(원문자 ①~⑳·㉠·㉮): 이름·값 글은 이것으로 시작하지 않는다 */
 const LEADING_ITEM_NO_RE = /^[\u2460-\u2473\u3260-\u326d\u326e-\u327b]\s*/
 
@@ -60,7 +66,7 @@ export function isLabelCell(text: string): boolean {
     && (compact.match(/[가-힣]/g) ?? []).length >= 2
     && (compact.length <= 8 || trimmed.split(/\s+/).length <= 2)
     && !NUMERIC_VALUE_RE.test(compact)
-    && !SENTENCE_ENDING_RE.test(trimmed)
+    && !isSentenceEnding(trimmed)
     && !/^[(（]주[)）]|^주식회사/.test(compact)) {
     return true
   }
@@ -97,7 +103,10 @@ export function isBlankValue(text: string): boolean {
  * 값 자리가 아니다. 채우기(filler-hwpx·filler)가 같은 규칙을 쓴다. 입력 키와 무관한 구조 판정이라 배열 값 순서가 다른 키 구성에 따라
  * 바뀌지 않는다 (#145). 다시 채우는 "성명 | 김철수 | 빈칸" 은 행 머리(여러 행에 걸침)도 키워드 라벨도 아니라 값 자리로 둔다
  */
-export function isSubLabelBeside(labelRowSpan: number, text: string, after: string | undefined): boolean {
+export function isSubLabelBeside(labelRowSpan: number, raw: string, after: string | undefined): boolean {
+  // 가운뎃점 꼴(반각 "･"·"・")은 "·" 로 보고 판정한다: "편입되는 지역 | 시･군･자치구 | (빈칸)" 의 하위 이름표가 이름표로 잡히지 않아 값으로 덮였다.
+  // 이름표 글자 집합(isLabelCell)은 그대로 둔다 (52차)
+  const text = raw.replace(/[･・]/g, "·")
   // 여러 행에 걸친 행 머리 옆 번호 붙은 항목명·키워드 라벨("신청인 | ① 성 명 | (남ㆍ여)", "신청인 (개인) | 성명 (서명 또는 인) | 주민등록번호")은
   // 옆 칸에 인쇄 글·다음 라벨이 있어도 하위 라벨이다 (#263)
   if (labelRowSpan > 1 && after !== undefined && isLabelCell(text)) {
@@ -119,9 +128,12 @@ export function isSubLabelBeside(labelRowSpan: number, text: string, after: stri
 export function isColumnHeaderRow(heads: string[], below: Array<string | undefined>): boolean {
   if (heads.length < 2 || below.some(b => b === undefined)) return false
   const hs = heads.map(h => h.trim())
-  if (hs.some(h => !h || h.length > 40 || SENTENCE_ENDING_RE.test(h))) return false
+  if (hs.some(h => !h || h.length > 40 || isSentenceEnding(h))) return false
   const blanks = below.filter(b => isBlankValue(b!) || isDatePlaceholder(b!)).length // 날짜 자리표시도 빈 값 칸 (#146)
   if (blanks === below.length) return true
+  // 첫 칸 뒤 칸들이 모두 첫 칸 글을 되풀이하면("법 원 | ______ 법원 | ______ 법원") 이름표와 꼬리 글이 인쇄된 값 칸이다. 머리로 보면
+  // 이름표 값이 아래 행 이름표("요 지")를 덮었다 (52차)
+  if (hs.slice(1).every(h => h.replace(/\s/g, "") === hs[0].replace(/\s/g, ""))) return false
   // 머리 칸 과반이 원문자 번호 항목명이고 나머지가 짧은 라벨(묶음 머리 "목표 달성도 평가")이면 아래 칸이 채워져 있어도 머리 행이다
   // ("① 업무명 | ② 성과목표 | ③ 추진일정"). 아래 칸도 번호 항목명이면 칸 안에 적는 서식을 쌓은 것이라 머리 행이 아니다
   // ("③ 사업자등록번호 | ④ 사업장 소재지" 위아래). 아래 칸이 라벨·빈칸뿐이면 하위 머리("⑪ 폐기물 | ⑮ 운반" 아래 "종류 | 운반자")

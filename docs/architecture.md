@@ -154,8 +154,10 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/render/layout.ts` | 렌더 순수 계산 — uint32 음수(toInt32), 표 열 경계 전파 솔버, 행 높이(max+콘텐츠 성장) |
 | `src/render/head-styles.ts` | 렌더용 header.xml 스타일 — charPr(크기·굵기·색·장평·자간)/paraPr 정렬/borderFill |
 | `src/diff/compare.ts` · `align.ts` · `text-diff.ts` | 문서 비교 (블록 단위 diff). 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다 |
-| `src/form/recognize.ts` | 양식 서식 레이블-값 쌍 추출, 라벨 셀 판별. 처리 절차 그림 행(`processChartRows`: "처리절차" 제목 행부터 표 끝, 제목이 없으면 상자 사이 화살표 행 구역)은 칸 찾기·두 채우기 경로 모두 건너뛴다 |
-| `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만, 앞부분만 같은 칸은 빈 값 자리에만 쓰고 글이 든 자리는 덮지 않고 경고(`keepReason`·`settleKept`) |
+| `src/form/recognize.ts` | 양식 서식 레이블-값 쌍 추출, 라벨 셀 판별 |
+| `src/form/process-chart.ts` | 처리 절차 그림 행 `processChartRows`("처리절차" 제목 행부터 표 끝, 제목이 없으면 상자 사이 화살표 행 구역): 칸 찾기·두 채우기 경로 모두 건너뛴다 |
+| `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만 |
+| `src/form/keep.ts` | 값 칸을 덮지 않을 자리 `keepReason`(앞부분만 같은 칸의 글·다른 칸의 이름·묶음 머리·안내 글 ※·고르기 칸)과 경고 `settleKept` (두 채우기 경로 공용) |
 | `src/form/filler.ts` | IRBlock[] 기반 양식 필드 값 채우기 |
 | `src/form/filler-hwpx.ts` | HWPX XML 직접 조작으로 양식 채우기 (원본 서식 100% 보존) |
 | `src/ocr/engine.ts` | 내장 텍스트 OCR 엔진 — PP-OCRv5 korean det(DBNet)+rec(CTC) ONNX 추론, 모델 선택마다 세션 하나(로컬 모델 파일은 읽은 바이트를 SHA-256 대조 뒤 그 바이트로 연다). `ocrChars` 의 글자 신뢰도·대안은 greedy 디코드(`ctcDecode`)가 같은 시점에서 함께 낸다 |
