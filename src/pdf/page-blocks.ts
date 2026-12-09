@@ -36,6 +36,7 @@ import { hasCrossingFrames } from "./crossing-frames.js"
 import { joinSpreadRowLabels } from "./spread-labels.js"
 import { recordClipCellEdges, takeClipCellEdges } from "./cell-edges.js"
 import { cleanCellText, splitAcrossCells, REGION_LABELS } from "./cell-text.js"
+import { splitIndentCells } from "./indent-columns.js"
 import { rebuildUnitLine, prependUnitRow, attachUnitRow } from "./table-unit-row.js"
 import { WrapLexicon } from "./line-wrap.js"
 import { isPageFrameGrid } from "./page-frame.js"
@@ -587,6 +588,8 @@ function extractBlocksWithGrids(
       fontSize: i.fontSize, fontName: i.fontName, hasSpaceBefore: i.hasSpaceBefore, syntheticSpace: i.syntheticSpace, spaceAfter: i.spaceAfter, seq: i.seq, fx: i.fx, fw: i.fw,
     }, cells).map(t => { owners.push(i); return t }))
     const cellTextMap = mapTextToCells(textItems, cells)
+    // 선 격자 칸만: 빈 들여쓰기 열과 사이 선이 없어 합쳐 읽힌 이름 칸을 원본 칸 둘로 (indent-columns)
+    if (!grid.cells) splitIndentCells(cells, grid.colXs, cellTextMap)
 
     // 셀 미배정 아이템 수집 — mapTextToCells는 교차비율 > 0.3만 배정하므로,
     // 그리드 bbox 안에 있지만 어느 셀에도 못 붙은 아이템(세로쓰기 헤더 등)을
