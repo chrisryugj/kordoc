@@ -149,14 +149,17 @@ function hwpAppVersion(c: Hwp5Container): string | undefined {
 const V13_DEFAULT_SCRIPT = "function OnDocument_New()\r\n{\r\n\t//todo : \r\n}\r\n\r\n"
 
 export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<Uint8Array> {
-  return (await hwp5ToHwpx(input, options)).data
+  return (await hwpToHwpxWithWarnings(input, options)).data
 }
 
 /** 내용을 빠뜨린 경고: 구역 읽기 실패·구역 수/레코드 수 상한(PARTIAL_PARSE), BinData 압축 해제 상한(SKIPPED_IMAGE) */
 const LOSS_CODES = new Set(["PARTIAL_PARSE", "SKIPPED_IMAGE"])
 
-/** hwpToHwpx 본체: 변환본과 함께 읽으면서 생긴 경고(c.warnings)를 돌려준다. 경고 없이 구역 글이 빠진 사본을 내지 않게 convertToHwpx 가 알린다 */
-async function hwp5ToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<{ data: Uint8Array; warnings: ParseWarning[] }> {
+/**
+ * hwpToHwpx 본체: 변환본과 함께 읽으면서 생긴 경고(c.warnings)를 돌려준다. 경고 없이 구역 글이 빠진 사본을 내지 않게 convertToHwpx 와
+ * 변환본을 쓰는 렌더·대체본·도장·양식 채우기가 이 경고를 제 결과 경고로 옮긴다. 공개 API 는 hwpToHwpx·convertToHwpx 뿐이다
+ */
+export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<{ data: Uint8Array; warnings: ParseWarning[] }> {
   const buffer = Buffer.from(input instanceof ArrayBuffer ? new Uint8Array(input) : input)
   const c = openHwp5Container(buffer, options)
   // DocInfo 를 못 읽으면 글꼴·글자 모양·문단 모양이 빈 header 가 된다. 그런 사본은 내지 않는다
@@ -329,7 +332,7 @@ export async function convertToHwpx(input: Uint8Array | ArrayBuffer, options?: H
     }
   }
   if (format === "hwp") {
-    const r = await hwp5ToHwpx(bytes, options)
+    const r = await hwpToHwpxWithWarnings(bytes, options)
     return { data: r.data, mode: "preserve", engine: "kordoc", warnings: r.warnings.map(w => w.message), partial: r.warnings.some(w => LOSS_CODES.has(w.code ?? "")) }
   }
   const { parse } = await import("../../index.js")
@@ -340,6 +343,9 @@ export async function convertToHwpx(input: Uint8Array | ArrayBuffer, options?: H
     data: new Uint8Array(await markdownToHwpx(parsed.markdown)),
     mode: "content",
     engine: "kordoc",
-    warnings: [`${format === "hwp3" ? "HWP 3.x" : "HWPML"} 문서는 서식 그대로 옮기는 변환을 지원하지 않아 글·표만 kordoc 기본 서식으로 옮겼습니다`],
+    warnings: [`${format === "hwp3" ? "HWP 3.x" : "HWPML"} 문서는 서식 그대로 옮기는 변환을 지원하지 않아 글·표만 kordoc 기본 서식으로 옮겼습니다`,
+      ...(parsed.warnings ?? []).map(w => w.message)],
+    // 그림은 이 경로가 원래 옮기지 않으므로 글이 빠진 경우(PARTIAL_PARSE)만 partial
+    partial: (parsed.warnings ?? []).some(w => w.code === "PARTIAL_PARSE"),
   }
 }

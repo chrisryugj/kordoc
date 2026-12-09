@@ -438,8 +438,9 @@ function splitLinkedBoxes(top: RecNode[]): Map<number, RecNode[]> {
   }
   for (const [id, head] of boxes) {
     if (nexts.has(id) || !head.next) continue
-    const chain = [id]
-    for (let n = head.next; n && boxes.has(n) && !chain.includes(n); n = boxes.get(n)!.next) chain.push(n)
+    // 사슬에 든 id 는 Set 으로 본다(배열을 다시 훑으면 사슬 길이 제곱)
+    const chain = [id], inChain = new Set(chain)
+    for (let n = head.next; n && boxes.has(n) && !inChain.has(n); n = boxes.get(n)!.next) { chain.push(n); inChain.add(n) }
     let k = 0
     const parts: RecNode[][] = [[]]
     head.paras.forEach((p, i) => {

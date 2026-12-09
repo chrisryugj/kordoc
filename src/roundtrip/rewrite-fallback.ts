@@ -10,7 +10,7 @@
 
 import { markdownToHwpx } from "../hwpx/generator.js"
 import { parseHwpxDocument } from "../hwpx/parser.js"
-import { hwpToHwpx } from "../hwp5/to-hwpx/index.js"
+import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
 import { parseHwp5Document } from "../hwp5/parser.js"
 import { patchHwpx } from "./patcher.js"
 import { alignUnits, editedFromVisual, editedFromWideCols, splitMarkdownUnits } from "./markdown-units.js"
@@ -40,9 +40,12 @@ export async function rewriteEdited(
   let template: Uint8Array | null = isHwpx ? original : null
   if (!isHwpx) {
     try {
-      template = await hwpToHwpx(original)
+      const conv = await hwpToHwpxWithWarnings(original)
+      template = conv.data
+      // 변환에서 빠진 내용(읽지 못한 구역 등)은 대체본 경고로 알린다
+      warnings.push(...conv.warnings.map(w => w.message))
       const done = await patchConverted(original, template, markdown)
-      if (done) return { ...done, how: "patch" }
+      if (done) return { data: done.data, warnings: [...warnings, ...done.warnings], how: "patch" }
     } catch {
       // 바꿀 수 없는 HWP(암호·DRM 등)는 아래 기본 서식으로, 바꾼 판에 patch 가 던지면 바꾼 판을 견본으로
     }

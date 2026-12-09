@@ -64,6 +64,12 @@ describe("52차 HWP→HWPX: 레코드의 수 하나가 출력·메모리를 키�
     assert.equal(count(x, /메모 끝 글/g), 1, "메모 글은 번호마다 한 번")
   })
 
+  it("연결 글상자 사슬 30만 개(895KB)를 셀 때 사슬 길이 제곱으로 돌지 않는다", () => {
+    const r = child("chain", 300_000, 2048)
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(r.out!.ms < 3000, JSON.stringify(r.out))
+  })
+
   it("연결 글상자의 다음 몫 안에 같은 목록 id 글상자가 또 있어도 호출 스택을 넘기지 않는다", async () => {
     const x = await section(await hwpToHwpx(H.linkedCycleDoc()))
     assert.deepEqual([count(x, /첫째 몫/g), count(x, /둘째 몫/g)], [1, 1])
@@ -141,6 +147,26 @@ describe("52차 HWP→HWPX: 빠진 내용을 알린다", () => {
     assert.ok(r.warnings.some(w => w.includes("앞 100개만")), JSON.stringify(r.warnings))
     const ok = await convertToHwpx(H.manySectionsDoc(100))
     assert.deepEqual([ok.warnings, ok.partial], [[], false])
+  })
+
+  it("HWP 3.x(글·표만 옮기는 변환)도 parse 경고를 warnings 에 싣고 글이 빠지면 partial", async () => {
+    const hwp3 = H.hwp3PartialDoc()
+    const p = await parse(hwp3)
+    assert.ok(p.success && p.warnings?.some(w => w.code === "PARTIAL_PARSE"), "전제: parse 는 PARTIAL_PARSE")
+    const r = await convertToHwpx(new Uint8Array(hwp3))
+    assert.equal(r.mode, "content")
+    assert.equal(r.partial, true)
+    assert.ok(r.warnings.some(w => w.startsWith("HWP3 비정상 paragraph 헤더")), JSON.stringify(r.warnings))
+  })
+
+  it("HWP 를 HWPX 로 바꿔 그리는 렌더와 패치 대체본도 변환 경고를 제 warnings 에 싣는다", async () => {
+    const { renderDocumentToScene } = await import("../src/render/document.js")
+    const { rewriteEdited } = await import("../src/roundtrip/rewrite-fallback.js")
+    const hwp = H.brokenSecondSectionDoc()
+    const scene = (await renderDocumentToScene(hwp)).scene
+    assert.ok(scene.warnings.some(w => w.startsWith("섹션 2 파싱 실패")), JSON.stringify(scene.warnings))
+    const rw = await rewriteEdited(new Uint8Array(hwp), false, "첫 구역 글 고침\n", true)
+    assert.ok(rw?.warnings.some(w => w.startsWith("섹션 2 파싱 실패")), JSON.stringify(rw?.warnings))
   })
 
   it("DocInfo 를 읽지 못하면 빈 header 사본 대신 오류", async () => {

@@ -13,7 +13,7 @@ import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { renderHwpxPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
-import { hwpToHwpx } from "../hwp5/to-hwpx/index.js"
+import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
 import { openHwp5Container, readHwp5SectionRecords, readHwp5SectionStreams } from "../hwp5/parser.js"
 import { isHwp5TableCtrl } from "../hwp5/table-ids.js"
 import { TAG_SHAPE_COMPONENT_PICTURE } from "../hwp5/record.js"
@@ -114,12 +114,14 @@ type PageSelect = (pageCount: number) => Set<number>
  * 바꾸지 못하는 문서(손상·변환 미지원)는 어댑터로 그린다. 장면 형식은 "hwp" 그대로
  */
 async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderHwp5Pages>[1], select?: PageSelect): Promise<HwpxPagesResult> {
-  let hwpx: Uint8Array | null = null
-  try { hwpx = await hwpxLikeAdapter(buffer, options?.password) } catch { hwpx = null }
-  if (hwpx) {
+  let conv: { hwpx: Uint8Array; warnings: string[] } | null = null
+  try { conv = await hwpxLikeAdapter(buffer, options?.password) } catch { conv = null }
+  if (conv) {
     try {
-      const r = await renderHwpxPages(hwpx, { ...options, password: undefined }, select)
+      const r = await renderHwpxPages(conv.hwpx, { ...options, password: undefined }, select)
       r.scene.format = "hwp"
+      // 변환에서 빠진 내용(읽지 못한 구역 등)도 렌더 경고로 알린다
+      r.scene.warnings.unshift(...conv.warnings)
       return r
     } catch (err) {
       // 고른 쪽이 없다는 오류는 어댑터로도 같다 — 그대로
@@ -130,15 +132,16 @@ async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderH
 }
 
 /**
- * HWP → HWPX 사본. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
+ * HWP → HWPX 사본과 변환 경고. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
  * 표 id 는 어댑터·파서와 같은 `t{문서 순번}` 으로 바꾼다 — 표 영역 sourceId 로 파서 IRTable 과 맞추는 쪽(extractTables)이 그대로 돈다
  */
-async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<Uint8Array | null> {
+async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<{ hwpx: Uint8Array; warnings: string[] } | null> {
   const c = openHwp5Container(Buffer.from(new Uint8Array(buffer)), password ? { password } : undefined)
   const secs = readHwp5SectionRecords(c, readHwp5SectionStreams(c), [])
   let tables = 0, pics = 0
   for (const recs of secs) for (const r of recs ?? []) { if (isHwp5TableCtrl(r)) tables++; else if (r.tagId === TAG_SHAPE_COMPONENT_PICTURE) pics++ }
-  const zip = await JSZip.loadAsync(await hwpToHwpx(new Uint8Array(buffer), password ? { password } : undefined))
+  const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer), password ? { password } : undefined)
+  const zip = await JSZip.loadAsync(conv.data)
   const names = Object.keys(zip.files).filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
   const xmls = await Promise.all(names.map(n => zip.file(n)!.async("string")))
   // 레코드에는 구역 정의 안 바탕쪽 개체도 들었다 — 변환본은 바탕쪽을 masterpageN.xml 로 따로 두므로 함께 센다
@@ -160,7 +163,7 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
     }
     zip.file(n, renumber(xmls[i]))
   })
-  return new Uint8Array(await zip.generateAsync({ type: "uint8array" }))
+  return { hwpx: new Uint8Array(await zip.generateAsync({ type: "uint8array" })), warnings: conv.warnings.map(w => w.message) }
 }
 
 /**

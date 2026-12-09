@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HWP→HWPX: 개체 요소의 행렬 쌍 수(WORD)는 레코드에 걸친 쌍까지만 쓴다. 레코드 밖을 0 행렬로 채워 54바이트 레코드 하나가 section0.xml 7,473,160자, 개체 20개가 149MB 였다(→ 2,170자·26,642자, 쌍 수가 레코드보다 크면 적힌 쌍까지만: 쌍 3·적힌 2 → 3 → 2)
 - HWP→HWPX: 메모 글은 번호마다 한 번만 펼치고, 이미 펼쳤거나 펼치는 중인 번호는 빈 subList 로 쓴다. 메모마다 다음 메모를 두 번씩 가리키는 16단 사슬(3.5KB)이 section0.xml 64,419,881자였고(→ 29,265자) 제 번호를 가리키는 메모는 호출 스택을 넘겨 변환이 실패했다. 연결 글상자의 사슬 몫도 한 번만 펼친다(같은 목록 id 글상자가 다음 몫 안에 또 있으면 호출 스택을 넘겼다)
 - HWP→HWPX: CTRL_DATA 매개변수 묶음을 레코드 경계 안에서만 읽고, 값 머리가 잘린 항목과 16겹을 넘는 묶음 안 묶음에서 멈춘다. 10바이트 책갈피 묶음(ERR_OUT_OF_RANGE)과 10만 겹 묶음(호출 스택 넘침)에 변환만 통째로 실패했다(parse 는 읽었다)
-- HWP→HWPX: 문단 변환을 글자 모양 구간·글자 스타일 영역·컨트롤 수에 선형으로. 토큰마다 제 구간을 이분 탐색으로 찾고(구간마다 토큰 전체를 거르던 것), 영역 태그는 위치마다 첫 영역을 한 번씩 채우고, 컨트롤 뒤 빈 글은 모아서 한 번에 끼운다(자리마다 splice). 구간 16만 개 문단(263KB) 80.8초 → 0.27초, 글자 스타일 영역 16만 개(689KB) 42.4초 → 0.37초, 컨트롤 16만 개(압축 13KB) 10.3초 → 0.26초(부하 평균 25 안팎에서 잰 값, 같은 구역 XML). 앞 구간보다 앞선 구간 시작(어긋난 기록)은 앞 구간 시작으로 본다(종전엔 구간이 겹쳐 같은 글을 두 번 썼다)
+- HWP→HWPX: 문단 변환을 글자 모양 구간·글자 스타일 영역·컨트롤 수에 선형으로. 토큰마다 제 구간을 이분 탐색으로 찾고(구간마다 토큰 전체를 거르던 것), 영역 태그는 위치마다 첫 영역을 한 번씩 채우고, 컨트롤 뒤 빈 글은 모아서 한 번에 끼운다(자리마다 splice). 구간 16만 개 문단(263KB) 80.8초 → 0.27초, 글자 스타일 영역 16만 개(689KB) 42.4초 → 0.37초, 컨트롤 16만 개(압축 13KB) 10.3초 → 0.26초(부하 평균 25 안팎에서 잰 값, 같은 구역 XML). 연결 글상자 사슬은 든 id 를 배열을 다시 훑지 않고 Set 으로 본다(사슬 30만 개 895KB 7.7초 → 0.28초). 앞 구간보다 앞선 구간 시작(어긋난 기록)은 앞 구간 시작으로 본다(종전엔 구간이 겹쳐 같은 글을 두 번 썼다)
 - HWP→HWPX: BinData 항목 확장자는 영숫자 8자까지만 쓰고 아니면 bin. BIN_DATA 확장자 글 "png/../../../../evil" 이 ZIP 항목 이름 `BinData/image1.png/../../../../evil` 로 들어갔다
 
 ### Fixed
@@ -62,10 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 문서 비교 표 칸 diff: 행 글로 행부터 맞춘 뒤 칸을 견준다(4행 표 가운데 행 하나 삽입: "uuu|mmm|mmm|mmm|aaa" → "uuu|aaa|uuu|uuu|uuu")
 - 폴더 감시 웹훅: 응답이 2xx 가 아니면 실패로 로그에 남기고(종전엔 HTTP 500 도 성공), 5xx·연결 오류는 1초·3초 뒤 두 번 더 보낸다. 실패 로그에 파일 이름·상태 코드·보낸 횟수를 적는다. 다시 보낼 때 몸통(timestamp 포함)은 처음과 같다
 - 폐쇄망 문서: 아웃바운드 감사 grep 에 `node:http`·`node:https` 모듈을 넣었다(종전 `fetch(` grep 은 watch.ts 웹훅 전송을 주석 한 줄로만 잡았다). 웹훅 차단 안내가 watch 에 없는 옵션 `--output` 대신 `-d/--out-dir` 을 가리킨다
-- HWP→HWPX: 내용이 빠진 변환을 알린다. 구역을 읽지 못했거나(압축 깨짐) 구역 수(100)·레코드 수 상한에 닿았거나 BinData 압축 해제 상한을 넘으면 `convertToHwpx` 가 warnings 에 까닭을 담고 `partial: true` 를 돌려주며, CLI `to-hwpx` 는 경고를 보이고 종료 코드 2 로 끝난다(patch·redact 와 같은 부분 실패 규칙, 실패 1 이 우선. `--json` 파일 항목에 `partial`, 일괄 요약에 `partial` 수). 종전엔 둘째 구역 압축이 깨지면 section1.xml 이 빈 채 warnings [] · exit 0(parse 는 PARTIAL_PARSE), 구역 101개 문서는 100개만 쓰고 경고가 없었다. DocInfo 를 읽지 못하면 글꼴·모양이 빈 header 사본 대신 오류
+- HWP→HWPX: 내용이 빠진 변환을 알린다. 구역을 읽지 못했거나(압축 깨짐) 구역 수(100)·레코드 수 상한에 닿았거나 BinData 압축 해제 상한을 넘으면 `convertToHwpx` 가 warnings 에 이유를 담고 `partial: true` 를 돌려주며, CLI `to-hwpx` 는 경고를 보이고 `--json` 파일 항목에 `partial` 을 싣는다. 종료 코드는 루트 변환(`kordoc <파일>`, PARTIAL_PARSE 도 성공 0)과 같은 규칙이라 경고만으로는 바뀌지 않는다(실패만 1). 종전엔 둘째 구역 압축이 깨지면 section1.xml 이 빈 채 warnings [](parse 는 PARTIAL_PARSE), 구역 101개 문서는 100개만 쓰고 경고가 없었다. DocInfo 를 읽지 못하면 글꼴·모양이 빈 header 사본 대신 오류
+- HWP 3.x·HWPML(글·표만 옮기는 변환): `convertToHwpx` 가 parse 경고를 버리던 것. 형식 안내 뒤에 parse 경고를 잇고 글이 빠졌으면(PARTIAL_PARSE) `partial: true`(문단 머리가 깨진 HWP3: 경고 1개·partial 없음 → 경고 2개·partial)
+- HWP 를 서식 그대로 HWPX 로 바꿔 쓰는 기능이 변환 경고를 제 경고로 낸다: 렌더(`renderDocument`·`renderDocumentToScene` 의 scene.warnings), patch 대체본(`rewriteEdited` 결과 warnings), CLI `seal`·`fill`(원본 서식 채우기) 경고 줄, MCP `place_seal` 결과 글. 종전엔 둘째 구역이 빠져도 모두 경고 없었다. 경고를 내는 자리가 없는 라이브러리 `fillForm`(hwpx-preserve)·MCP `fill_form`(hwpx-preserve)·`add_memo`·CLI `memo` 는 그대로다
 - HWP→HWPX: 테두리 0번 참조를 1번으로 미는 보정이 태그 속성만 고친다. 본문 글에 적힌 `borderFillIDRef="0"` 이 "1" 로 바뀌고(`"7"` 은 `"8"`) 빈 테두리가 끼워졌다
 - HWP→HWPX: 글꼴 유형 정보가 10바이트보다 짧은 FACE_NAME(한글 밖 도구가 쓴 HWP)에 변환이 TypeError 로 실패하던 것. 모자란 칸은 0 으로 읽는다(코퍼스 rhwp/20250130-hongbo_saved.hwp: 실패 → 변환)
-- 코퍼스 대조: HWP5 1,595건을 고치기 전·후로 변환해 ZIP 항목(이름·차례·내용 해시)을 견주니 1,593건 모두 같고, 위 FACE_NAME 1건만 실패 → 변환, 암호 문서 1건은 전후 같은 오류. 새 경고 0건. `bench/hwp2hwpx.mjs`(소스로 실행) 264짝 속성 0.99214·글 1·완전 69·패키지 0.84091 그대로
+- 코퍼스 대조: HWP5 1,595건을 고치기 전·후로 변환해 ZIP 항목(이름·차례·내용 해시)을 견주니 1,593건 모두 같고, 위 FACE_NAME 1건만 실패 → 변환, 암호 문서 1건은 전후 같은 오류. 새 경고 0건. `bench/hwp2hwpx.mjs`(소스로 실행) 264짝 속성 0.99214·글 1·완전 69·패키지 0.84091 그대로. HWP 3.x·HWPML 114건 변환본 ZIP 항목 해시 113건 같음(1건은 전후 같은 오류), parse 경고가 새로 실린 문서 7건(그림 경고뿐, partial 0건)
 
 ### Performance
 

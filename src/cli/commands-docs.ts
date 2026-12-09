@@ -56,7 +56,7 @@ export function registerDocCommands(program: Command): void {
         const {
           parse, detectFormat, detectZipFormat, fillFormFields, extractFormFields, blocksToMarkdown, markdownToHwpx,
           hwpxToHwp, fillHwpx, fillWithUniqueGuard, extractClickHereFields, BUILTIN_TEMPLATES, resolveBuiltinTemplate,
-          readBuiltinTemplate, hwpToHwpx,
+          readBuiltinTemplate,
         } = await import("../index.js")
         const { fillPlan } = await import("../form/match.js")
         // 루트 커맨드의 동명 옵션(-o/--output·--format·--silent)이 서브커맨드 뒤에서도 루트로 흡수되는 commander 동작 보완
@@ -122,11 +122,16 @@ export function registerDocCommands(program: Command): void {
 
         if (!opts.silent) process.stderr.write(`[kordoc] ${inputName} 파싱 중...\n`)
 
-        // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 누름틀 목록·원본 서식 채우기에 쓴다 (못 바꾸면 null)
+        // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 누름틀 목록·원본 서식 채우기에 쓴다 (못 바꾸면 null).
+        // 변환에서 빠진 내용(읽지 못한 구역 등)은 convertWarnings 에 모아 원본 서식 채우기 경고와 함께 보인다
+        const convertWarnings: string[] = []
         const hwpAsHwpx = async (): Promise<ArrayBuffer | null> => {
           if (detectFormat(arrayBuffer) !== "hwp") return null
           try {
-            const hwpx = await hwpToHwpx(new Uint8Array(arrayBuffer))
+            const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
+            const conv = await hwpToHwpxWithWarnings(new Uint8Array(arrayBuffer))
+            convertWarnings.push(...conv.warnings.map(w => w.message))
+            const hwpx = conv.data
             return hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
           } catch {
             return null
@@ -255,7 +260,7 @@ export function registerDocCommands(program: Command): void {
               if (hwpxResult.unmatched.length > 0) {
                 process.stderr.write(`[kordoc] ⚠️ 매칭 실패: ${hwpxResult.unmatched.join(", ")}\n`)
               }
-              for (const w of hwpxResult.warnings ?? []) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
+              for (const w of [...convertWarnings, ...hwpxResult.warnings ?? []]) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
             }
             if (opts.output) {
               mkdirSync(dirname(resolve(opts.output)), { recursive: true })
@@ -341,7 +346,8 @@ export function registerDocCommands(program: Command): void {
     .option("--silent", "진행 메시지 숨기기")
     .action(async (file: string, opts) => {
       try {
-        const { placeSealHwpx, detectFormat, hwpToHwpx } = await import("../index.js")
+        const { placeSealHwpx, detectFormat } = await import("../index.js")
+        const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
         const rootOpts = program.opts()
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
@@ -352,9 +358,13 @@ export function registerDocCommands(program: Command): void {
         }
         let buf: Uint8Array = new Uint8Array(readFileSync(resolve(file)))
         let format = detectFormat(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
+        // 변환에서 빠진 내용(읽지 못한 구역 등)은 도장 배치 경고와 함께 보인다
+        let convertWarnings: string[] = []
         if (format === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 찍는다
-          buf = await hwpToHwpx(buf)
+          const conv = await hwpToHwpxWithWarnings(buf)
+          buf = conv.data
+          convertWarnings = conv.warnings.map(w => w.message)
           format = "hwpx"
           if (!silent) process.stderr.write(`[kordoc] HWP 를 서식 그대로 HWPX 로 바꿔 찍습니다\n`)
         }
@@ -408,6 +418,7 @@ export function registerDocCommands(program: Command): void {
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, Buffer.from(result.buffer))
         if (!silent) {
+          for (const w of convertWarnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
           for (const p of result.placed) {
             process.stderr.write(`[kordoc] 도장 배치: "${p.anchor}" #${p.occurrence} → ${p.mode} (${p.posXMm}mm, ${p.posYMm}mm, ${p.sizeMm}mm) [${p.entry}]\n`)
             for (const w of p.warnings ?? []) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)

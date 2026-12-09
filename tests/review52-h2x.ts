@@ -1,6 +1,7 @@
 /** 52차 리뷰 HWP→HWPX 변환기 재현 공용: HWP5 레코드·문단·CFB 문서를 시험 안에서 합성한다 */
 import { createRequire } from "node:module"
 import { deflateRawSync } from "node:zlib"
+import { buildHwp3, PREAMBLE, para as hwp3Para } from "./review51-hwp3.js"
 
 const CFB = createRequire(import.meta.url)("cfb")
 
@@ -161,11 +162,23 @@ export function manyRunsDoc(n: number, styles = 0): Buffer {
 }
 
 /** 구역 둘, 둘째 구역 압축 스트림이 깨짐 */
-export function brokenSecondSectionDoc(): Buffer {
-  const s0 = deflateRawSync(para(utf16("첫 구역 글")))
+export function brokenSecondSectionDoc(firstText = "첫 구역 글"): Buffer {
+  const s0 = deflateRawSync(para(utf16(firstText)))
   const good1 = deflateRawSync(para(utf16("둘째 구역 글")))
   return packHwp5([], { compressed: true, rawSections: [s0, Buffer.concat([Buffer.from([0xff, 0xff, 0xff]), good1.subarray(3)])] })
 }
+/** HWP 3.x: 문단 "첫 문단" 뒤에 글자 수 60,001 인 비정상 문단 머리(파서가 PARTIAL_PARSE 로 읽기를 멈춤) */
+export function hwp3PartialDoc(): ArrayBuffer {
+  const s = "첫 문단"
+  const bytes = Buffer.alloc(s.length * 2)
+  ;[...s].forEach((c, i) => bytes.writeUInt16LE(c.charCodeAt(0), i * 2))
+  const bad = Buffer.alloc(43)
+  bad[0] = 1
+  bad.writeUInt16LE(60_001, 1)
+  bad.writeUInt16LE(1, 3)
+  return buildHwp3(Buffer.concat([PREAMBLE, hwp3Para({ bytes, hchars: s.length }), bad]))
+}
+
 /** 구역 n 개 */
 export const manySectionsDoc = (n: number): Buffer => packHwp5(Array.from({ length: n }, (_, i) => para(utf16(`구역 ${i} 글`))), { compressed: true })
 
@@ -219,4 +232,19 @@ export function linkedCycleDoc(): Buffer {
   const inner = (text: string, vpos: number): Buffer =>
     para(Buffer.concat([utf16(text), ctrlChar(11, "gso ")]), 3, [lineSeg(4, vpos), ...textBox(3, 2, 0)], [[0, 0]], 1 << 11)
   return packHwp5([para(ctrlChar(11, "gso "), 0, textBox(0, 1, 2, [inner("첫째 몫", 1000), inner("둘째 몫", 0)]), [[0, 0]], 1 << 11)], { compressed: true })
+}
+
+/**
+ * 연결 글상자 사슬 n 개를 문단 하나의 자식 개체 요소로만 둔다(글상자를 그리지는 않고 사슬만 센다): 글상자 i 는 목록 id i+1, 다음 i+2.
+ * 개체 요소 4바이트 + 목록 머리 32바이트라 상자 하나가 36바이트
+ */
+export function linkedChainDoc(n: number): Buffer {
+  const kids: Buffer[] = []
+  for (let i = 0; i < n; i++) {
+    const head = Buffer.alloc(28)
+    head.writeUInt32LE(i + 1, 20)
+    head.writeUInt32LE(i + 1 < n ? i + 2 : 0, 24)
+    kids.push(rec(0x4c, 1, Buffer.alloc(0)), rec(0x48, 2, head))
+  }
+  return packHwp5([para(utf16("사슬"), 0, kids)], { compressed: true })
 }
