@@ -8,6 +8,7 @@ import { ln, elements, num, findFirst, buildPara, measureTableHeight } from "./p
 import type { PageGeom } from "./svg-content.js"
 import { maxOf } from "./layout.js"
 import { imagePixelCount } from "../qr.js"
+import { MAX_PIXELS } from "../image/transcode.js"
 
 /**
  * 구역 파일 하나에 구역 정의(secPr)가 든 최상위 문단이 여럿이면 그 문단마다 새 구역으로 가른다 — 한 구역 스트림에 구역 나누기를 거듭한 HWP
@@ -228,8 +229,15 @@ export function pixelLimitWarning(name: string, bytes: Uint8Array, limit: number
   const px = bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 ? le16(6) * le16(8)
     : bytes.length >= 22 && bytes[0] === 0x42 && bytes[1] === 0x4d && le16(14) === 12 && le16(16) === 0 ? le16(18) * le16(20)
     : imagePixelCount(bytes)
-  return px > limit ? `이미지 ${name} 화소 ${Math.round(px / 10_000)}만: 한도 ${Math.round(limit / 10_000)}만 초과로 생략` : undefined
+  if (px <= limit) return undefined
+  // 기본 상한에서는 압축 크기에 걸맞은 실제 사진은 그린다: 사진은 화소 100개당 1바이트를 넘게 쓰고(코퍼스 보도자료 5,937만·1억 2,402만
+  // 화소 JPEG 가 0.03·0.1바이트), 폭탄은 그보다 훨씬 작다(48KB 에 4억 화소 1비트 PNG). 직접 준 maxImagePixels 는 그대로 지킨다
+  if (limit === MAX_PIXELS && px <= DENSE_PHOTO_MAX_PIXELS && bytes.length * 100 >= px) return undefined
+  return `이미지 ${name} 화소 ${Math.round(px / 10_000)}만: 한도 ${Math.round(limit / 10_000)}만 초과로 생략`
 }
+
+/** 압축 크기가 화소 수에 걸맞은 사진이어도 넘으면 빼는 화소 수 */
+const DENSE_PHOTO_MAX_PIXELS = 300_000_000
 
 /** BinData 그림의 MIME — 확장자, 없으면 머리 바이트로 */
 export function sniffMime(name: string, bytes: Uint8Array): string {
