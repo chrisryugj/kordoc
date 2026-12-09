@@ -153,7 +153,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/table/classifier.ts` · `analyze.ts` · `visual.ts` | 표 분류(의미/비표/불확실 휴리스틱, 키워드는 구조 증거 게이트) · opt-in 트리 배선+표현 정책 · 분류↔렌더 region 조인(HWPX `hp:tbl id`·HWP5 `t{N}`)·`extractTables` (#76) |
 | `src/render/layout.ts` | 렌더 순수 계산 — uint32 음수(toInt32), 표 열 경계 전파 솔버, 행 높이(max+콘텐츠 성장) |
 | `src/render/head-styles.ts` | 렌더용 header.xml 스타일 — charPr(크기·굵기·색·장평·자간)/paraPr 정렬/borderFill |
-| `src/diff/compare.ts` | 문서 비교 (블록 단위 diff) |
+| `src/diff/compare.ts` · `align.ts` · `text-diff.ts` | 문서 비교 (블록 단위 diff). 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다 |
 | `src/form/recognize.ts` | 양식 서식 레이블-값 쌍 추출, 라벨 셀 판별 |
 | `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기) |
 | `src/form/filler.ts` | IRBlock[] 기반 양식 필드 값 채우기 |
@@ -179,7 +179,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/shared/chart-xml.ts` | DrawingML 차트(c:chartSpace) → 캡션 달린 표(항목 열 + 계열 열, 값 캐시 기준), SmartArt 데이터 → 중첩 목록. PPTX·DOCX·XLSX·HWPX(`Chart/chartN.xml`)·HWP(OLE 안 OOXML 차트, `hwp5/ole-chart.ts`) 공용. 재현율은 `bench/chart-recall.mjs` |
 | `src/page-range.ts` | 페이지 범위 문자열 파싱 (`"1-3,5"` → `Set<number>`) |
 | `src/page-markdown.ts` | 페이지별 마크다운 사영 (#68) — `IRBlock.pageNumber` 로 갈라 페이지마다 `blocksToMarkdown()`. `parse()` 가 `ParseSuccess.pages` 로 붙인다 |
-| `src/watch.ts` | 디렉토리 감시 모드 + Webhook 알림 |
+| `src/watch.ts` | 디렉토리 감시 모드 + Webhook 알림. 파일은 먼저 열고(`O_NOFOLLOW`) 연 fd 의 dev·ino 가 실경로로 찾은 감시 폴더 안 파일과 같을 때만 그 fd 로 크기 대기·읽기(하드링크는 건너뜀). 변환 칸(3)은 변환을 마치면 비우고 웹훅은 칸 밖에서 동시 4개까지, 상태 줄까지 전체 기한 10초, 2xx 아니면 실패, 5xx·연결 오류는 1초·3초 뒤 다시 |
 | `src/cli.ts` | Commander 기반 CLI 진입점(루트 파싱 명령). 하위 명령은 `src/cli/commands-{docs,generate,render,system,worker,serve}.ts` (등록 순서 = 도움말 순서) |
 | `src/serve/` | `kordoc serve` HTTP API. 서버가 업로드·작업 한도를 관리하고 SQLite와 로컬 파일에 작업을 저장한다. 상주 `parse-worker --protocol 2` 자식 프로세스가 요청한 결과 필드를 반환한다. [HTTP API](http-api.md) |
 | `src/mcp.ts` | MCP 서버 진입점 (Claude/Cursor 연동, 23개 도구). 도구는 `src/mcp/tools-{parse,form,render,generate,lint,convert}.ts`, 경로 검증·파일 읽기는 `src/mcp/shared.ts` (테스트용 헬퍼 재수출) |
@@ -241,7 +241,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
   우측 여백 침범 (v4.0.2 GAP-01, COM 실렌더 실측). 새 섹션 생성 경로 추가 시 누락 금지
 - **아웃바운드는 2곳뿐** (`src/pdf/formula/models.ts` 모델 다운로드, `src/watch.ts` webhook).
   둘 다 `assertNetworkAllowed()` 뒤에 있다 — 세 번째를 만들지 말 것. 폐쇄망 배포의 근거
-  문서(`docs/offline-deployment.md`)가 "fetch 는 2건"을 재현 가능한 grep 으로 주장한다
+  문서(`docs/offline-deployment.md`)가 요청 지점(`fetch` 와 `node:http`·`node:https` 의 `request`)을 재현 가능한 grep 으로 주장한다
 - **한컴 PDF 표는 클립이 진실**: 한컴 PDF 1.3 은 표 셀마다 `W n` 클립 사각형을 깐다(획 괘선과
   무관). 별지서식처럼 테두리 "없음" 셀이 많은 표는 획으로는 복원이 안 되고, 실선 표도 line
   경로(교차점 클러스터·MIN_COL_WIDTH 병합)보다 클립 셀이 정확하다 — pdf-table-gt cellExact

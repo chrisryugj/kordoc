@@ -19,7 +19,7 @@ export function normalizedSimilarity(a: string, b: string): number {
   return similarity(normalize(a), normalize(b))
 }
 
-function normalize(s: string): string {
+export function normalize(s: string): string {
   return s.replace(/\s+/g, " ").trim()
 }
 
@@ -31,10 +31,18 @@ export interface TextProfile { len: number; codes: Uint16Array; counts: Uint32Ar
 
 export function textProfile(text: string): TextProfile {
   const s = normalize(text)
-  const count = new Map<number, number>()
-  for (let i = 0; i < s.length; i++) count.set(s.charCodeAt(i), (count.get(s.charCodeAt(i)) ?? 0) + 1)
-  const codes = Uint16Array.from([...count.keys()].sort((x, y) => x - y))
-  return { len: s.length, codes, counts: Uint32Array.from(codes, c => count.get(c)!) }
+  // 코드 단위를 정렬해 같은 값 묶음을 센다 (문서 비교가 블록마다 부른다. Map 보다 싸다)
+  const sorted = new Uint16Array(s.length)
+  for (let i = 0; i < s.length; i++) sorted[i] = s.charCodeAt(i)
+  sorted.sort()
+  let distinct = 0
+  for (let i = 0; i < sorted.length; i++) if (i === 0 || sorted[i] !== sorted[i - 1]) distinct++
+  const codes = new Uint16Array(distinct), counts = new Uint32Array(distinct)
+  for (let i = 0, k = -1; i < sorted.length; i++) {
+    if (i === 0 || sorted[i] !== sorted[i - 1]) codes[++k] = sorted[i]
+    counts[k]++
+  }
+  return { len: s.length, codes, counts }
 }
 
 /**
@@ -76,7 +84,20 @@ function approxDistance(a: string, b: string): number {
   return Math.round(Math.max(a.length, b.length) * (1 - dice))
 }
 
-/** Levenshtein 편집 거리 — O(min(m,n)) 공간 최적화 */
+/**
+ * similarity(a, b) 한 번의 계산량 어림(비트 병렬 낱말 연산 하나 ≈ 5ns 단위). 문서 비교가 쌍마다 이만큼 예산에서 뺀다.
+ * 부를 때마다 드는 준비 비용 128, 근사 거리는 bigram 표 두 개를 만드는 값이라 글자당 100 (실측 글자당 0.3~0.6µs)
+ */
+export function similarityCost(aLen: number, bLen: number): number {
+  if (aLen + bLen > MAX_LEVENSHTEIN_LEN) return 100 * (aLen + bLen)
+  const short = Math.min(aLen, bLen)
+  return Math.ceil(short / 32) * Math.max(aLen, bLen) + short + 128
+}
+
+/**
+ * Levenshtein 편집 거리, 비트 병렬: 짧은 쪽 글자 32개를 한 낱말의 비트로 두고 긴 쪽 글자마다 세로 차이 비트열을
+ * 한꺼번에 고친다(낱말 사이는 덧셈 올림과 가로 차이 비트로 잇는다). 값은 칸을 하나씩 채우는 DP 와 같고 계산은 약 1/32
+ */
 function levenshtein(a: string, b: string): number {
   if (a.length + b.length > MAX_LEVENSHTEIN_LEN) {
     return approxDistance(a, b)
@@ -84,21 +105,95 @@ function levenshtein(a: string, b: string): number {
   if (a.length > b.length) [a, b] = [b, a]
   const m = a.length
   const n = b.length
-  let prev = Array.from({ length: m + 1 }, (_, i) => i)
-  let curr = new Array(m + 1)
-
-  for (let j = 1; j <= n; j++) {
-    curr[0] = j
-    for (let i = 1; i <= m; i++) {
-      if (a[i - 1] === b[j - 1]) {
-        curr[i] = prev[i - 1]
-      } else {
-        curr[i] = 1 + Math.min(prev[i - 1], prev[i], curr[i - 1])
-      }
-    }
-    ;[prev, curr] = [curr, prev]
+  if (m === 0) return n
+  const stamp = nextStamp()
+  if (m <= 32) return levenshteinWord(a, b, stamp)
+  const words = (m + 31) >>> 5
+  // 글자마다 낱말 words 개짜리 마스크 칸(slot). 0번 칸은 a 에 없는 글자(전부 0)
+  let slots = 0
+  for (let i = 0; i < m; i++) {
+    const code = a.charCodeAt(i)
+    if (codeStamp[code] !== stamp) { codeStamp[code] = stamp; codeSlot[code] = ++slots }
   }
-  return prev[m]
+  const size = (slots + 1) * words
+  if (peqPool.length < size) peqPool = new Int32Array(size * 2)
+  if (vertical.length < 2 * words) vertical = new Int32Array(4 * words)
+  const peq = peqPool, vert = vertical
+  peq.fill(0, 0, size)
+  for (let i = 0; i < m; i++) peq[codeSlot[a.charCodeAt(i)] * words + (i >>> 5)] |= 1 << (i & 31)
+  vert.fill(-1, 0, words) // pv: 세로 차이 +1 (첫 열 D[i][0] = i)
+  vert.fill(0, words, 2 * words) // mv: 세로 차이 −1
+  const lastBit = 1 << ((m - 1) & 31)
+  let score = m
+  for (let j = 0; j < n; j++) {
+    const code = b.charCodeAt(j)
+    const base = codeStamp[code] === stamp ? codeSlot[code] * words : 0
+    let carry = 0
+    let phIn = 1 // 첫 행 D[0][j] = j 라 가로 차이는 늘 +1
+    let mhIn = 0
+    for (let k = 0; k < words; k++) {
+      const e = peq[base + k], p = vert[k], q = vert[words + k]
+      const xv = e | q
+      const sum = ((e & p) >>> 0) + (p >>> 0) + carry
+      carry = sum > 0xffffffff ? 1 : 0
+      const xh = ((sum | 0) ^ p) | e
+      let ph = q | ~(xh | p)
+      let mh = p & xh
+      if (k === words - 1) {
+        if (ph & lastBit) score++
+        else if (mh & lastBit) score--
+      }
+      const phOut = ph >>> 31, mhOut = mh >>> 31
+      ph = (ph << 1) | phIn
+      mh = (mh << 1) | mhIn
+      phIn = phOut
+      mhIn = mhOut
+      vert[k] = mh | ~(xv | ph)
+      vert[words + k] = ph & xv
+    }
+  }
+  return score
+}
+
+/**
+ * 글자 표(재사용): UTF-16 코드 단위로 바로 찾는다. codeStamp[c] 가 이번 호출 표지와 같을 때만 codeSlot·codeMask 가 유효해
+ * 부를 때마다 비우지 않는다. 짧은 쌍을 수십만 번 재는 문서 비교에서 Map·배열을 만들지 않으려는 것
+ */
+const codeStamp = new Int32Array(65536), codeSlot = new Int32Array(65536), codeMask = new Int32Array(65536)
+let stampNow = 0
+let peqPool = new Int32Array(0)
+let vertical = new Int32Array(0)
+
+function nextStamp(): number {
+  if (stampNow === 0x7fffffff) { codeStamp.fill(0); stampNow = 0 }
+  return ++stampNow
+}
+
+/** levenshtein 의 낱말 하나 경우(짧은 쪽 1~32글자, a.length ≤ b.length) */
+function levenshteinWord(a: string, b: string, stamp: number): number {
+  const m = a.length
+  for (let i = 0; i < m; i++) {
+    const code = a.charCodeAt(i)
+    if (codeStamp[code] !== stamp) { codeStamp[code] = stamp; codeMask[code] = 0 }
+    codeMask[code] |= 1 << i
+  }
+  const lastBit = 1 << (m - 1)
+  let pv = -1, mv = 0, score = m
+  for (let j = 0; j < b.length; j++) {
+    const code = b.charCodeAt(j)
+    const e = codeStamp[code] === stamp ? codeMask[code] : 0
+    const xv = e | mv
+    const xh = ((((e & pv) + pv) | 0) ^ pv) | e
+    let ph = mv | ~(xh | pv)
+    let mh = pv & xh
+    if (ph & lastBit) score++
+    else if (mh & lastBit) score--
+    ph = (ph << 1) | 1
+    mh = mh << 1
+    pv = mh | ~(xv | ph)
+    mv = ph & xv
+  }
+  return score
 }
 
 /** 단어 단위 diff — LCS 기반 */
