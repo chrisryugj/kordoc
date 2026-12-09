@@ -396,7 +396,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft) langs[lang] = ls
         }
         styles.charPr.set(id, {
-          height: Number(el.getAttribute("height")) || 1000,
+          // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
+          height: el.getAttribute("height") === "0" ? 0 : Number(el.getAttribute("height")) || 1000,
           bold: findChildByLocalName(el, "bold") != null,
           italic: findChildByLocalName(el, "italic") != null,
           underline: underlineEl != null && (underlineEl.getAttribute("type") ?? "NONE") !== "NONE",
