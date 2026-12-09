@@ -1,8 +1,8 @@
 /** 양식 서식 필드 값 채우기 — IRBlock[] 기반 in-place 교체 */
 
 import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
-import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
+import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap, processChartMap } from "./recognize.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, keepReason, isBlankSlot, settleKept, ValueCursor, type FillInput, type Overwrite, type Kept } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -90,6 +90,11 @@ export function fillFormFields(
 
   // 표 수집 — 중첩표 포함 DFS (hwpx 경로 collectTables와 동일하게 depth 16)
   const allTables = collectIRTables(cloned, 0)
+  // 문서에 이름이 꼭 같은 칸이 있는 키는 앞부분 맞춤을 하지 않는다 (52차, filler-hwpx 와 같다)
+  for (const table of allTables) for (const row of table.cells) cursor.addDocLabels(row.flatMap(cell => (cell ? [cell.text, ...cell.text.split("\n").flatMap(inlineLabels)] : [])))
+  for (const block of cloned) if (block.type === "paragraph" && block.text) cursor.addDocLabels(inlineLabels(block.text))
+  const process = processChartMap(cloned)
+  const kept: Kept[] = []
 
   // 1) 인셀 패턴 먼저 (체크박스, 괄호 빈칸, 어노테이션) — 전략 2가 덮어쓰기 전에
   const patternFilledCells = new Set<IRCell>()
@@ -114,37 +119,43 @@ export function fillFormFields(
   const overwrites: Overwrite[] = []
   const writeCell = makeWriteCell(filled, overwrites)
   for (const [ti, table] of allTables.entries()) {
-    fillTable(table, ti, cursor, matchedLabels, writeCell, patternFilledCells, blockedLabels)
+    fillTable(table, ti, cursor, matchedLabels, writeCell, patternFilledCells, blockedLabels, process.get(table), kept)
   }
 
   // 3) 인라인 "라벨: 값" 패턴 교체 — 한 칸짜리 표(서약서 상자)의 줄도 본문처럼, 문서 순서대로 (filler-hwpx 전략 3 과 같은 범위, #146)
   for (const block of cloned) {
-    if (block.type === "table" && block.table) { fillBoxLines(block.table, allTables.indexOf(block.table), cursor, filled, matchedLabels, blockedLabels); continue }
+    if (block.type === "table" && block.table) { fillBoxLines(block.table, allTables.indexOf(block.table), cursor, filled, matchedLabels, kept, blockedLabels); continue }
     if (block.type !== "paragraph" || !block.text) continue
-    const newText = fillInlineFields(block.text, cursor, filled, matchedLabels, blockedLabels)
+    const newText = fillInlineFields(block.text, cursor, filled, matchedLabels, kept, blockedLabels)
     if (newText !== block.text) block.text = newText
   }
 
   const lost = new Set(overwrites.map(o => o.prev))
   const live = lost.size > 0 ? filled.filter(f => !lost.has(f)) : filled
   settleOverwrites(overwrites, live, cursor, matchedLabels, values, warnings)
+  settleKept(kept, matchedLabels, values, warnings)
   const unmatched = resolveUnmatched(normalizedValues, matchedLabels, values)
   return { blocks: cloned, filled: live, unmatched, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 
 /** 한 칸짜리 표의 "업 체 명 :" 줄 채우기 (#146). 칸 문단에 강조·그림이 있으면 렌더가 칸 글 대신 문단 블록을 쓰므로 건드리지 않는다 */
-function fillBoxLines(table: IRTable, tableIndex: number, cursor: ValueCursor, filled: FormField[], matchedLabels: Set<string>, blockedLabels?: Set<string>): void {
+function fillBoxLines(table: IRTable, tableIndex: number, cursor: ValueCursor, filled: FormField[], matchedLabels: Set<string>, kept: Kept[], blockedLabels?: Set<string>): void {
   if (table.rows !== 1 || table.cols !== 1) return
   const cell = table.cells[0]?.[0]
   if (!cell?.text || cell.blocks?.some(b => b.type !== "paragraph" || b.spans?.length || b.footnoteText)) return
   const lines = cell.text.split("\n")
-  const next = lines.map(l => fillInlineFields(l, cursor, filled, matchedLabels, blockedLabels, { table: tableIndex, row: 0, col: 0 }))
+  const next = lines.map(l => fillInlineFields(l, cursor, filled, matchedLabels, kept, blockedLabels, { table: tableIndex, row: 0, col: 0 }))
   if (next.every((l, i) => l === lines[i])) return
   cell.text = next.join("\n")
   if (cell.blocks) {
     const changed = new Map(lines.map((l, i) => [l.trim(), next[i]] as const).filter(([l, n]) => l !== n.trim()))
     for (const b of cell.blocks) if (b.text && changed.has(b.text.trim())) b.text = changed.get(b.text.trim())!
   }
+}
+
+/** 글의 인라인 이름표("성명:"·확장 "신청인 성명:") */
+function inlineLabels(text: string): string[] {
+  return scanInlineSegments(text).flatMap(seg => (seg.extLabel !== undefined ? [seg.label, seg.extLabel] : [seg.label]))
 }
 
 /** 중첩표 포함 표 수집 — 문서 순서 DFS (hwpx 경로 collectTables와 동일 규칙) */
@@ -219,6 +230,10 @@ function fillTable(
   writeCell: WriteCell,
   patternFilledCells?: Set<IRCell>,
   blockedLabels?: Set<string>,
+  /** 처리 절차 그림 행(processChartRows): 이름표로도 값 칸으로도 쓰지 않는다 */
+  process: Set<number> = new Set(),
+  /** 덮지 않아 넣지 못한 자리 (keepReason) */
+  kept: Kept[] = [],
 ): void {
   if (table.cols < 2) return
   const covered = coveredPositions(table)
@@ -236,7 +251,7 @@ function fillTable(
     return t.length > 0 && t.length <= 20 && isLabelCell(t)
   }) ?? false)
   for (let r = skipHeaderRow ? 1 : 0; r < table.rows; r++) {
-    if (heads.has(r) || tops.has(r)) continue
+    if (heads.has(r) || tops.has(r) || process.has(r)) continue
     const anchors = (table.cells[r] ?? []).filter((cell, c) => cell && !covered.has(`${r},${c}`))
     if (isAllLabelRow(anchors.map(cell => cell.text), (anchors[0]?.rowSpan ?? 1) > 1)) continue
     for (let c = 0; c < table.cols; c++) {
@@ -264,6 +279,10 @@ function fillTable(
       const matchKey = findMatchingKey(normalizedCellLabel, values)
       if (matchKey === undefined) continue
       if (!values.laterOk(matchKey, valueCell.text)) continue // 스칼라 두 번째 등장은 빈 칸·같은 견본 글만 (서명란·수신자 명단 보호)
+      // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리 (52차, filler-hwpx 와 같다)
+      const below = covered.has(`${r + labelCell.rowSpan},${c}`) ? undefined : table.cells[r + labelCell.rowSpan]?.[c]
+      const reason = keepReason(valueCell.text.split("\n"), matchKey !== normalizedCellLabel, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")))
+      if (reason) { kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason, where: "옆", target: { table: tableIndex, row: r, col: vc } }); continue }
 
       const newValue = values.consume(matchKey)
       if (newValue === undefined) continue // 배열 값 소진 — 이후 등장은 채우지 않음
@@ -289,6 +308,7 @@ function fillTable(
     /** 값 이름과 꼭 맞는 머리가 있으면 앞부분만 같은 머리("위원" 값의 "위원장")에는 쓰지 않는다 (filler-hwpx 와 같다) */
     const exactHeads = new Set([...cols].map(([c, hr]) => normalizeLabel(table.cells[hr]?.[c]?.text ?? "")))
     for (let r = h + 1; r < table.rows && !heads.has(r); r++) {
+      if (process.has(h) || process.has(r)) continue
       for (const [c, hr] of cols) {
         if (covered.has(`${r},${c}`)) continue
         const valueCell = table.cells[r]?.[c]
@@ -301,6 +321,7 @@ function fillTable(
         if (!values.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(c))) continue
         if (!values.isArray(matchKey)) scalarSeen.add(c)
         if (isForeignLabel(valueCell.text, values)) continue
+        if (keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: "fuzzy", where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
         values.markFirst(matchKey, valueCell.text)
@@ -323,6 +344,7 @@ function fillTable(
     const exactHeads = new Set(headerRow.map(cell => normalizeLabel(cell?.text ?? "")))
 
     for (let r = 1; r < table.rows; r++) {
+      if (process.has(0) || process.has(r)) continue
       for (let c = 0; c < table.cols; c++) {
         // 병합 플레이스홀더에 쓰면 사라지고 값만 소진됨 — 앵커만 채움
         if (covered.has(`${r},${c}`)) continue
@@ -336,6 +358,7 @@ function fillTable(
         // 스칼라: 첫 데이터 행만(기존 동작). 배열: 행마다 다음 값 소진(명부형 표)
         if (!values.isArray(matchKey) && matchedLabels.has(matchKey)) continue
         if (isForeignLabel(valueCell.text, values)) continue
+        if (keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: "fuzzy", where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
 
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
@@ -361,6 +384,7 @@ function fillInlineFields(
   values: ValueCursor,
   filled: FormField[],
   matchedLabels: Set<string>,
+  kept: Kept[],
   blockedLabels?: Set<string>,
   /** 상자 칸 줄이면 그 칸 (FormField.target) */
   target?: FormField["target"],
@@ -381,6 +405,7 @@ function fillInlineFields(
     const matchKey = matched.key
     const ve = clampSegmentEnd(text, seg, segments[i + 1], matches[i + 1]?.viaExt ?? false)
     if (!values.laterOk(matchKey, text.slice(seg.valueStart, ve))) continue // filler-hwpx 와 같은 규칙
+    if (keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))) { kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: "fuzzy", where: "뒤", ...(target ? { target } : {}) }); continue }
 
     const newValue = values.consume(matchKey)
     if (newValue === undefined) continue // 배열 값 소진

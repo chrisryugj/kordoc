@@ -172,6 +172,22 @@ export class ValueCursor {
   markFirst(key: string, current: string): void {
     if (!this.isArray(key) && !this.firstTarget.has(key)) this.firstTarget.set(key, current.trim())
   }
+
+  /** 문서에 이름(정규화)이 꼭 같은 칸·인라인 이름표가 있는 키: 앞부분 맞춤으로 다른 칸에 쓰지 않는다 (findMatchingKey) */
+  private docLabels = new Set<string>()
+
+  /** 문서의 칸 글·인라인 이름표(정규화 전)를 알린다 */
+  addDocLabels(labels: Iterable<string>): void {
+    for (const l of labels) {
+      const n = normalizeLabel(l)
+      if (n && this.values.has(n)) this.docLabels.add(n)
+    }
+  }
+
+  /** 앞부분 맞춤 허용: 이 키와 꼭 같은 이름의 칸이 문서에 없을 때만 */
+  prefixOk(key: string): boolean {
+    return !this.docLabels.has(key)
+  }
 }
 
 /** 어노테이션 빈칸 "(한자： )"·"(전화번호:  )": 라벨처럼 보여도 값을 받는 자리 */
@@ -201,11 +217,12 @@ export function normalizeLabel(label: string): string {
  *
  * 매칭 우선순위:
  * 1. 정확 매칭 (normalizedCellLabel === key)
- * 2. 접두사 기반 매칭 (60% 이상 겹침 필요)
+ * 2. 접두사 기반 매칭 (60% 이상 겹침 필요). 이름이 꼭 같은 칸이 문서에 있는 키(prefixOk 가 false)는 하지 않는다:
+ *    종전엔 "검침시간" 값이 먼저 나온 "검침 시간대" 칸 옆 머리 칸을 덮고 제 칸 "검침시간" 은 빈 채 남았다 (52차)
  */
 export function findMatchingKey(
   cellLabel: string,
-  values: { has(key: string): boolean; keys(): Iterable<string> },
+  values: { has(key: string): boolean; keys(): Iterable<string>; prefixOk?(key: string): boolean },
 ): string | undefined {
   // 1) 정확 매칭
   if (values.has(cellLabel)) return cellLabel
@@ -216,6 +233,7 @@ export function findMatchingKey(
   let bestLen = 0
 
   for (const key of values.keys()) {
+    if (values.prefixOk && !values.prefixOk(key)) continue
     if (cellLabel.startsWith(key)) {
       if (key.length >= cellLabel.length * 0.6 && key.length > bestLen) {
         bestLen = key.length
@@ -472,7 +490,7 @@ export function scanInlineSegments(text: string): InlineSegment[] {
  */
 export function matchInlineSegment(
   seg: InlineSegment,
-  values: { has(key: string): boolean; keys(): Iterable<string> },
+  values: { has(key: string): boolean; keys(): Iterable<string>; prefixOk?(key: string): boolean },
   blockedLabels?: Set<string>,
 ): { key: string; label: string; viaExt: boolean } | undefined {
   const nlabel = normalizeLabel(seg.label)
@@ -525,7 +543,8 @@ export interface ValueSlot { start: number; end: number; fill(value: string): st
  * (인라인 경로는 SEAL_TAIL_RE 로 지켰다). 칸 글 전체가 값 자리(빈칸·견본 값)면 null
  */
 export function cellValueSlot(text: string): ValueSlot | null {
-  let tail = text.search(SEAL_TAIL_RE)
+  // 괄호 없는 날인 칸 "인" 하나도 날인 표지다("정신건강증진시설의 장 | 인"): 종전엔 값이 "인" 을 덮었다 (52차)
+  let tail = /^\s*인\s*$/.test(text) ? text.indexOf("인") : text.search(SEAL_TAIL_RE)
   /** 값 끝에 인쇄된 단위와 같은 단위가 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
   let bare = (v: string): string => v
   if (tail === -1) {
@@ -563,6 +582,52 @@ export function isAllLabelRow(texts: string[], rowHead: boolean): boolean {
     const t = raw.trim()
     return t.length > 0 && t.length <= 20 && isLabelCell(t) && !isDatePlaceholder(t) && !cellValueSlot(t)
   }) && !isLabelValuePairs(texts, rowHead)
+}
+
+/** 값 칸이 빈 자리인가: 빈칸·밑줄·괄호 빈칸·날짜 자리표시, 또는 칸 끝 날인·단위·칸 안 이름표 앞 값 자리가 빈 칸. lines: 칸 문단 글 */
+export function isBlankSlot(lines: string[]): boolean {
+  const live = lines.filter(l => l.trim())
+  const text = live.join(" ")
+  if (isBlankValue(text) || isDatePlaceholder(text)) return true
+  if (live.length !== 1) return false
+  const slot = cellValueSlot(live[0])
+  return !!slot && !live[0].slice(slot.start, slot.end).trim()
+}
+
+/** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 아래가 값 자리인 이름표 칸의 옆 머리 */
+export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
+
+/**
+ * 값 칸을 덮지 않을 자리인가 (52차, 두 채우기 경로 공용). 빈 자리면 늘 쓴다. 이름이 앞부분만 같은 칸(fuzzy)은 빈 자리에만 쓴다: 종전엔
+ * "신고" 값이 "신고인" 옆 "주소 (전화번호 )" 를 덮었다. 이름표 칸 바로 아래가 빈 값 칸(belowBlank)이면 그 이름표의 값은 아래라 옆 칸의
+ * 이름표 꼴 글("검침 시간대 | 항목 구분"·"계 | 부가가치세")은 다음 머리다. 다시 채우는 값("성명 | 홍길동")은 그대로 덮는다
+ */
+export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = false): Kept["reason"] | undefined {
+  if (isBlankSlot(valueLines)) return undefined
+  if (fuzzy) return "fuzzy"
+  return belowBlank && isLabelCell(valueLines.join(" ")) ? "head" : undefined
+}
+
+/** 덮지 않아 넣지 못한 키를 경고로 알린다. 그 키를 다른 칸에 넣었으면 알리지 않는다 */
+export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalValues: Record<string, FillInput>, warnings: string[]): void {
+  if (kept.length === 0) return
+  const original = new Map<string, string>()
+  for (const o of Object.keys(originalValues)) {
+    const k = normalizeLabel(o)
+    if (!original.has(k)) original.set(k, o)
+  }
+  const told = new Set<string>()
+  for (const k of kept) {
+    if (matchedLabels.has(k.key) || told.has(k.key)) continue
+    told.add(k.key)
+    const t = k.target
+    const text = k.text.replace(/\s+/g, " ").trim()
+    const at = `${t ? `target 표 ${t.table}·행 ${t.row}·열 ${t.col}, ` : ""}글 "${text.length > 30 ? text.slice(0, 30) + "…" : text}"`
+    const label = k.label.replace(/\s+/g, " ").trim()
+    warnings.push(k.reason === "fuzzy"
+      ? `입력 "${original.get(k.key) ?? k.key}" 의 값은 넣지 않았습니다: 이름이 앞부분만 같은 칸 "${label}" ${k.where} 자리(${at})는 글이 든 다른 칸이라 덮지 않았습니다. 넣을 칸 이름을 문서에 적힌 그대로 주세요`
+      : `입력 "${original.get(k.key) ?? k.key}" 의 값은 넣지 않았습니다: 칸 "${label}" 옆 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다. 이 칸 바로 아래가 빈 값 칸입니다`)
+  }
 }
 
 /** 키워드 라벨("성 명"·"직위"·"비고")을 품은 짧은 칸. 한 글자 키워드("반"·"계")는 다른 낱말에도 들어 세지 않는다 */
