@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.62] - 2026-12-09
+
 ### Fixed
 
 - 가리기(HWP): 문단 안 강제 줄바꿈으로 끊긴 주민번호("900101-(줄바꿈)1234567")를 못 가렸다. HWPX(lineBreak)처럼 강제 줄바꿈을 빈칸으로 보아 "900101- ●●●●●●●" 로 가린다

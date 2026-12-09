@@ -146,15 +146,15 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.25.61](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.61)** · 2026-12-09
+Latest release: **[4.25.62](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.62)** · 2026-12-09
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.25.62 | Form fill keeps an address value that continues after a comma with a building, unit or floor (101동 202호, 3층); HWP redaction now masks resident numbers split by a forced line break; rendering again moves the column regions of sections re-laid out from absolute line positions to page coordinates (4.25.60 regression) | A floating form document (18 pages in Hancom) 65 → **22 pages**, the only one of 4,165 corpus documents that changed |
 | 4.25.61 | Rendering no longer moves the paragraphs after an in-front-of-text or behind-text table that runs over a page to the table's last page (such tables do not push text; only a page-break paragraph goes after the table tail), and keeps the trailing blank page after a character-like picture taller than the body | 2,874 Hancom PDF pairs: page count matches 2,861 → **2,863** (a requirements-table document 61 → **46 pages**, same as Hancom) |
 | 4.25.60 | The CLI folds its text OCR flags into one `--ocr-mode auto/on/off/force` (the old `--ocr`, `--no-ocr` and `--ocr-force` still work, #306). Rendering lays out mid-section column changes as columns on one page and stops drawing text below the paper for split centered cells, captioned pictures and objects anchored to a line that moved to the next page | 2,874 Hancom PDF pairs: page count matches 2,859 → **2,861** · documents with text drawn off the page 4 → **0** (text position gap vs PDF 41.3 → 2.2pt and others) |
 | 4.25.59 | ODT drops hidden sections (#308) and writes list numbers as the document shows them, such as `가.`, `①` and `(1)` (#309). Chunking treats paragraphs starting with jamo numbers such as `ㄱ.` and `㉠` as list items in the breadcrumb (#310) | ODT numbered lists `1.` → **`가.`, `①`** · 4,165 HWP/HWPX corpus files: 244 jamo-numbered lines in 43 files now count as items (0 markdown changes) |
 | 4.25.58 | PPTX section names become headings before each section's first slide (when there are two or more sections, #302), and image descriptions come out on the line after the image with the `imageAlt` option (off by default; paths, file names and auto-generated text are dropped, #305). ODT drops hidden text with a warning (#304) | 27 PPTX corpus files: 0 default output changes · with `imageAlt`, 206 descriptions on 2,042 images |
-| 4.25.57 | DOCX no longer reads bold or italic switched off with `w:val="0"` as on (#300), and keeps moved-from and ruby text out of hyperlink and simple-field text (#301). The CLI progress line names DOCX and PPTX by their real format instead of `(hwpx)` (#303) | 88 DOCX corpus files: 2 changed (`style.bold` dropped from 8 switched-off blocks, 0 markdown changes) |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
