@@ -1,8 +1,10 @@
 /** 양식 서식 필드 값 채우기 — IRBlock[] 기반 in-place 교체 */
 
 import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
-import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap, processChartMap } from "./recognize.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, keepReason, isBlankSlot, settleKept, ValueCursor, type FillInput, type Overwrite, type Kept } from "./match.js"
+import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
+import { processChartMap } from "./process-chart.js"
+import { keepReason, isBlankSlot, settleKept, type Kept } from "./keep.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 

@@ -12,7 +12,6 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { markdownToHwpx, parse, fillHwpx, fillFormFields, fillWithUniqueGuard, extractFormSchema } from "../src/index.js"
 import { findMatchingKey, normalizeValues, ValueCursor, type FillInput } from "../src/form/match.js"
-import * as recognize from "../src/form/recognize.js"
 import type { IRBlock, IRTable } from "../src/types.js"
 
 const KEEP = { layoutTables: "keep", keepTrailingEmptyCols: true } as const
@@ -126,9 +125,10 @@ describe("52차 리뷰: 양식 칸 맞추기", () => {
       assert.equal(tables[2].cells[0][1].text, "→")
       assert.equal(sq(tables[0].cells[0][1].text), "")
     }
-    // 화살표가 상자 사이에 없으면(증표 치수) 처리 절차가 아니다
-    assert.deepEqual([...recognize.processChartRows([["증 제 호", "▲"], ["◀", "25mm", "▶"], ["성명", ""]])], [])
-    assert.deepEqual([...recognize.processChartRows([["신청인", "처리기관"], ["", ""], ["신청서 작성", "▶", "접수"], ["▼"], ["결재"], ["성명", ""]])], [0, 1, 2, 3, 4])
+    // 화살표가 상자 사이에 없으면(증표 치수) 처리 절차가 아니다. 제목 없는 그림은 화살표 행 구역(위 역할 행·마지막 ▼ 밑 상자)까지만
+    const plain = async (m: string) => extractFormSchema(await blocksOf(await markdownToHwpx(m))).fields.map(f => sq(f.label)).sort()
+    assert.deepEqual(await plain("| ◀ | 25mm | ▶ |\n| --- | --- | --- |\n| 성명 |  |  |\n"), ["성명"])
+    assert.deepEqual(await plain("| 신청인 | 처리기관 |  |\n| --- | --- | --- |\n| 신청서 작성 | ▶ | 접수 |\n| ▼ |  |  |\n| 결재 |  |  |\n| 성명 |  |  |\n"), ["성명"])
   })
 
   it("G4 위험물 신고서(실서식): 뒤쪽 처리 절차 상자 7칸이 빈칸 후보에서 빠지고 앞쪽 칸은 그대로다", async () => {
