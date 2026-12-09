@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.65] - 2026-12-09
+
 ### Security
 
 - ZIP 사전 검사: 중앙 디렉터리를 EOCD 의 엔트리 수가 아니라 서명이 이어지는 데까지 센다. 엔트리 수를 1 로 고친 DOCX 가 첫 엔트리만 세어 비압축 합계·엔트리 수 상한을 지나 그림 270MB 를 풀었다(공용 검사라 ZIP 형식 모두)

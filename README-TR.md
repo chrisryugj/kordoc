@@ -130,15 +130,15 @@ Tablo yapısı, hücre içeriği ve görsel sadakat ayrı ölçütlerdir. İç i
 
 ## Son güncellemeler
 
-En son sürüm: **[4.25.64](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.64)** · 2026-12-09
+En son sürüm: **[4.25.65](https://github.com/chrisryugj/kordoc/releases/tag/v4.25.65)** · 2026-12-09
 
 | Sürüm | Neler değişti | Ölçülen değişim |
 | --- | --- | --- |
+| 4.25.65 | ZIP ön denetimi giriş sayısı sahte olsa da girdileri sonuna kadar sayıyor, DOCX ve PPTX resim olmayan parçaları açmıyor ve XLSX paylaşılan dizeleri DOM olmadan okunuyor. MCP yazma araçları girdinin üzerine yazmıyor ve uzun metin char_offset ile sürdürülebiliyor. Chrome ile basılmış PDF'lerde sözcük aralıkları, DOCX hücre dipnotları ve XLSX yüzde hücreleri de düzeltildi | Sahte sayılı 270 MB bomba → **reddedildi**; 82 MB paylaşılan dize RSS 3,6 GB → **0,44 GB**; 160 bin satır birleştirme 30 sn → **ikili arama**; Chrome PDF "공간정보시각화기초" → **공간정보 시각화 기초**; PDF metin, tablo, ek ve ODL: düşen belge 0 |
 | 4.25.64 | PDF artık sınav seçenek satırındaki ③ işaretini sonraki satırın arkasına taşımıyor, XLSX sıfır dolgulu sayı biçimlerini (000-0000-0000) biçimlendirilmiş okuyor, CLI borudan alınan büyük çıktıyı 64 KB'de kesmiyor ve DOCX resim açıklamaları imageAlt seçeneğiyle çıkıyor | Elektronik tablo telefon hücresi 1023456789 → **010-2345-6789**; CLI boru çıktısı 64 KB'de kesilme → **tam**; PDF metin, tablo, ek ve ODL: düşen belge 0 |
 | 4.25.63 | HWPX üretimi artık EMF ve WMF resimlerini gömüyor (önceden yerlerinde "image" yazıyordu), tablo hücrelerindeki altı çizili ve üst/alt simge işaretlerinin metnini koruyor ve paketi sıkıştırıyor. Dizgi sıfır boyutlu karakterlere yer vermiyor, PDF tabloları boş girinti sütunuyla birlikte okunan ad hücresini ayırıyor, karartma not ve değişiklik izleme yazarlarını da gizliyor | 873 KB elektronik tablodan HWPX: 115 MB → **1,6 MB**; yeniden dizilen onay belgesi 2 → **1 sayfa** (Hancom: 1); PDF tablo cellF1 0.991757 → 0.991782 |
 | 4.25.62 | Form doldurma, virgülden sonra bina, daire veya kat ile devam eden adres değerini (101동 202호, 3층) artık kesmiyor; HWP karartma, zorunlu satır sonuyla bölünmüş kimlik numaralarını da gizliyor; işleyici, mutlak satır konumlarından yeniden dizilen bölümlerin sütun bölgelerini yine sayfa koordinatlarına taşıyor (4.25.60 gerilemesi) | Yüzen form belgesi (Hancom'da 18 sayfa) 65 → **22 sayfa**, 4.165 derlem belgesinden değişen tek belge |
 | 4.25.61 | İşleyici, sayfayı aşan metnin önünde ya da arkasında duran tablodan sonraki paragrafları artık tablonun son sayfasına taşımıyor (bu tablolar metni itmez; yalnızca sayfa sonu paragrafı tablo kuyruğundan sonraki sayfaya geçer) ve gövdeden uzun karakter gibi yerleştirilmiş resmin ardından gelen belge sonu boş sayfasını koruyor | 2.874 Hancom PDF çifti: sayfa sayısı eşleşmesi 2.861 → **2.863** (gereksinim tablolu bir belge 61 → **46 sayfa**, Hancom ile aynı) |
-| 4.25.60 | CLI metin OCR seçenekleri tek bir `--ocr-mode auto/on/off/force` altında toplandı (eski `--ocr`, `--no-ocr` ve `--ocr-force` hâlâ çalışıyor, #306). İşleyici, bölüm ortasında sütun sayısı değişen belgeleri tek sayfada sütun olarak diziyor; bölünmüş ortalı hücreler, altyazılı resimler ve sonraki sayfaya geçen satıra bağlı nesneler artık kâğıdın dışına çizilmiyor | 2.874 Hancom PDF çifti: sayfa sayısı eşleşmesi 2.859 → **2.861** · kâğıt dışına metin çizilen belgeler 4 → **0** (PDF ile metin konumu farkı 41,3 → 2,2pt vb.) |
 
 Önceki sürümler ve ayrıntılar için [değişiklik günlüğüne](CHANGELOG.md) bakın.
 
