@@ -514,6 +514,8 @@ function renderSectionToPages(
     let cur = 0, col = 0
     /** 쪽을 넘는 표가 끝나는 쪽 — 그 뒤 첫 쪽 리셋은 여기로 */
     let pendingEnd = 0, pendingEndY = 0, pendingTopY = -1
+    /** pendingEnd 를 정한 표가 글 앞으로·글 뒤로 놓였다: 본문을 밀지 않는다 */
+    let pendingOver = false
     let lastEnd = 0, lastPage = -1
     /** 앞 문단 아래 간격 — 문단 영역 위는 앞 문단 끝 + 이 간격(한컴 저장본: 아래 간격 600 뒤 문단의 떠 있는 표가 그 자리 + vertOffset) */
     let lastSA = 0
@@ -552,7 +554,10 @@ function renderSectionToPages(
         } else {
           // 세로 오프셋으로 앵커 줄 아래 띄운 표 위에 저장된 문단(되돌아가지 않고 표 위보다 위)은 앵커 쪽에 남는다 — 표 끝 쪽으로는 표 아래 문단부터
           // (한컴 PDF: vertOffset 8648 로 앵커 11200 아래 띄운 세 쪽 표 위 15400·17500 문단이 앵커 쪽, 58858 문단이 표 끝 쪽)
-          if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100)) {
+          // 글 앞으로·글 뒤로 놓은 표는 본문을 밀지 않는다: 뒤 문단은 저장 위치대로 흐른다(한컴 저장: 쪽 바닥에서 다음 쪽으로 이어지는 요구사항 표
+          // 뒤 빈 문단들이 앵커 쪽에 이어지고, 넘친 문단은 다음 쪽 0 부터 표 꼬리 아래로 겹쳐 흐른다. 표 끝 쪽으로 보내면 되돌린 다음 문단이 한 쪽 더
+          // 넘어가 표마다 1쪽씩 늘어 46 → 61쪽). 쪽 나누기 문단만 표 끝 다음 쪽이다(한컴 PDF: 글 앞 표 꼬리가 채운 쪽 다음에 쪽 나누기 "Ⅱ." 문단)
+          if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
             // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽.
             // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
             cur = v < pendingEndY - 100 && v < BODY_H / 2 ? pendingEnd + 1 : pendingEnd
@@ -645,7 +650,7 @@ function renderSectionToPages(
             const place = next ? { page: anchorPage + 1, y: MT + num(om, "top") } : { page: anchorPage, y: MT + y0 }
             backPlace.set(o.el, place)
             const spanS = tableContPages(o.el, place.y, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
-            if (place.page + spanS.pages > pendingEnd) { pendingEnd = place.page + spanS.pages; pendingEndY = spanS.endY - MT; pendingTopY = -1 }
+            if (place.page + spanS.pages > pendingEnd) { pendingEnd = place.page + spanS.pages; pendingEndY = spanS.endY - MT; pendingTopY = -1; pendingOver = false }
             continue
           }
           const nTb = m0.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM").length
@@ -692,7 +697,7 @@ function renderSectionToPages(
           // 다음 쪽 맨 위로 간 쌓인 표 — 앵커 쪽의 뒤 글은 표에 밀리지 않고 앵커 쪽에 남는다(쪽을 되돌리는 문단부터 표 끝 쪽. 한컴 PDF: 다음 쪽으로 간
           // 3행 표 앞 문단 28~37 이 앵커 쪽, 되돌린 38 이 표 끝 쪽 27153)
           const movedNext = span.firstPage > 0 && coAnchoredFollower(o.el)
-          if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
+          if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT" }
         }
       }
       nPages = Math.max(nPages, cur + 1, pendingEnd + 1, floatEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)

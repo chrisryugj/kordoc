@@ -75,3 +75,31 @@ describe("render: 옆에 자리가 남는 쪽 넘는 어울림 표", () => {
     assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 3)
   })
 })
+
+describe("render: 쪽 넘는 글 앞으로 표", () => {
+  it("본문 폭이어도 뒤 문단을 표 끝 쪽으로 옮기지 않는다 (저장 위치가 되돌아가는 다음 문단이 한 쪽 더 넘어가던 것)", async () => {
+    const secPr1 = `<hp:secPr><hp:pagePr width="20000" height="10000"><hp:margin header="0" footer="0" left="500" right="500" top="500" bottom="500"/></hp:pagePr></hp:secPr>`
+    // 본문 19000 × 9000. 쪽 아래(5000)에 앵커한 본문 폭 글 앞으로 표 12행 → 다음 쪽 위쪽까지 이어진다.
+    // 한컴 저장: 앵커 뒤 빈 문단은 같은 쪽 5800, 그다음 문단은 둘째 쪽 3000(표 꼬리 아래)
+    const cellS = (r: number) => `<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>r${r}</hp:t></hp:run>${seg(0)}</hp:p></hp:subList>` +
+      `<hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="19000" height="1000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
+    const tbl = `<hp:tbl id="9" textWrap="IN_FRONT_OF_TEXT" pageBreak="CELL" rowCnt="12" colCnt="1"><hp:sz width="19000" height="12000"/>` +
+      `<hp:pos treatAsChar="0" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>` +
+      Array.from({ length: 12 }, (_, r) => `<hp:tr>${cellS(r)}</hp:tr>`).join("") + `</hp:tbl>`
+    const line = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="500" textheight="500" baseline="425" spacing="300" horzpos="0" horzsize="19000"/></hp:linesegarray>`
+    const body = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr1}<hp:t>처음</hp:t></hp:run>${line(0)}</hp:p>` +
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}<hp:t/></hp:run>${line(5000)}</hp:p>` +
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"/>${line(5800)}</hp:p>` +
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>다음</hp:t></hp:run>${line(3000)}</hp:p>`
+    const z = new JSZip()
+    z.file("Contents/header.xml", head)
+    z.file("Contents/section0.xml", `<hs:sec ${ns}>${body}</hs:sec>`)
+    assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 2)
+    // 쪽 나누기 문단은 표 꼬리 쪽 다음으로 간다 (한컴 PDF: 글 앞 표 꼬리가 채운 쪽 다음 "Ⅱ." 문단)
+    const broke = body.replace(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"/>${line(5800)}</hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>다음</hp:t></hp:run>${line(3000)}</hp:p>`,
+      `<hp:p paraPrIDRef="0" pageBreak="1"><hp:run charPrIDRef="0"><hp:t>Ⅱ.</hp:t></hp:run>${line(0)}</hp:p>`)
+    assert.notEqual(broke, body)
+    z.file("Contents/section0.xml", `<hs:sec ${ns}>${broke}</hs:sec>`)
+    assert.equal((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.size, 3)
+  })
+})
