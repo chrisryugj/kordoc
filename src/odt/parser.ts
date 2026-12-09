@@ -1,5 +1,6 @@
 import JSZip from "jszip"
 import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
+import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
@@ -122,7 +123,35 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
   return Object.keys(present).length ? present : undefined
 }
 
-type ListLevel = { type: "ordered"; start: number } | { type: "unordered" }
+type ListLevel = { type: "ordered"; start: number; format: NumFmt | "none"; prefix: string; suffix: string } | { type: "unordered" }
+type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
+
+/**
+ * style:num-format → 번호 글꼴. ODF 표준 값("1"·"a"·"A"·"i"·"I")과 LibreOffice 가 쓰는 확장 값("가, 나, 다, ..."·"①, ②, ③, ..." 등)을
+ * 첫 글자로 가린다. 모르는 형식은 DOCX 와 같이 아라비아 숫자.
+ */
+const NUM_FORMATS: Record<string, NumFmt> = {
+  "1": "digit", a: "latinLower", A: "latinUpper", i: "romanLower", I: "romanUpper",
+  "가": "ganada", "ㄱ": "jamo", "①": "circled", "일": "hangulNum", "一": "hanjaNum",
+  "㉮": "circledGanada", "㉠": "circledJamo", "Ⓐ": "circledLatinUpper", "ⓐ": "circledLatinLower",
+}
+
+function numberFormat(value: string | null): NumFmt | "none" {
+  if (value === null) return "digit"
+  const first = [...value.trim()][0]
+  return first === undefined ? "none" : NUM_FORMATS[first] ?? "digit"
+}
+
+/**
+ * 문서에 보이는 번호 라벨 — 앞뒤 글(style:num-prefix·num-suffix)과 번호 글꼴. 아라비아 숫자에 앞 글이 없고 뒤 글이 "."·없음이면
+ * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단).
+ */
+function orderedLabel(level: OrderedLevel, n: number): string {
+  if (level.format === "none") return ""
+  if (level.format === "digit" && !level.prefix && (level.suffix === "" || level.suffix === ".")) return `${n}.`
+  return (level.prefix + formatNumber(n, level.format) + level.suffix).trim()
+}
+
 type ListStyles = Map<string, Map<number, ListLevel>>
 
 function readListStyles(...roots: (Element | undefined)[]): ListStyles {
@@ -142,7 +171,13 @@ function readListStyles(...roots: (Element | undefined)[]): ListStyles {
           if (!level || !Number.isSafeInteger(level)) continue
           if (el.localName === "list-level-style-number") {
             const start = integer(el.getAttributeNS(TEXT, "start-value"))
-            levels.set(level, { type: "ordered", start: start !== undefined && start <= 999_999_999 ? start : 1 })
+            levels.set(level, {
+              type: "ordered",
+              start: start !== undefined && start <= 999_999_999 ? start : 1,
+              format: numberFormat(el.getAttributeNS(STYLE, "num-format")),
+              prefix: el.getAttributeNS(STYLE, "num-prefix") ?? "",
+              suffix: el.getAttributeNS(STYLE, "num-suffix") ?? "",
+            })
           } else if (el.localName === "list-level-style-bullet" || el.localName === "list-level-style-image") {
             levels.set(level, { type: "unordered" })
           }
@@ -444,7 +479,10 @@ class OdtReader {
             for (const item of this.readList(el, depth + 1, copies, listName, listLevel)) blocks.push(item)
             break
           default:
-            if (BLOCK_WRAPPERS.has(el.localName)) {
+            // 숨긴 구역(text:display="none")은 숨긴 글과 같이 내지 않는다. condition 은 계산하지 않고 보인 것으로 둔다.
+            if (el.localName === "section" && el.getAttributeNS(TEXT, "display") === "none") {
+              if (el.textContent?.trim()) this.hiddenTextSkipped = true
+            } else if (BLOCK_WRAPPERS.has(el.localName)) {
               for (const block of this.blocks(el, depth + 1, copies, listName, listLevel)) blocks.push(block)
             }
         }
@@ -481,9 +519,19 @@ class OdtReader {
       const first = body[0]?.type === "paragraph" ? body.shift() : undefined
       const text = first?.text ?? ""
       if (text || first?.footnoteText || body.length) {
-        const marker = type === "ordered" ? `${Math.min(number, 999_999_999)}.` : "-"
-        this.countText(marker.length + 1, copies)
-        result.push({ ...first, type: "list", listType: type, listMarker: marker, text, ...(body.length ? { children: body } : {}) })
+        const label = style?.type === "ordered" ? orderedLabel(style, Math.min(number, 999_999_999)) : "-"
+        this.countText(label.length + 1, copies)
+        if (!label) {
+          // 번호 모양이 빈 수준은 번호 없는 문단 — DOCX numFmt="none" 과 같다
+          if (first) result.push(first)
+          for (const block of body) result.push(block)
+        } else if (style?.type !== "ordered" || /^\d+\.$/.test(label)) {
+          result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
+        } else {
+          // "가."·"①"·"(1)" 같은 라벨은 DOCX 와 같이 글 앞에 붙인 목록으로 낸다
+          const labelled = text ? `${literal(label)} ${text}` : literal(label)
+          result.push({ ...first, type: "list", listType: "unordered", listMarker: "-", text: labelled, ...(body.length ? { children: body } : {}) })
+        }
       }
       if (type === "ordered") number++
     }

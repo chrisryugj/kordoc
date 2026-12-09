@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.59] - 2026-12-09
+
+### Fixed
+
+- ODT: 숨긴 구역(`text:section text:display="none"`)을 내지 않고 숨긴 글과 같은 `HIDDEN_TEXT_FILTERED` 경고를 낸다(#308). 표 칸·목록 항목 안의 숨긴 구역도 뺀다
+- ODT: 번호 목록의 번호를 문서의 번호 모양과 앞뒤 글(`style:num-format`·`num-prefix`·`num-suffix`)대로 낸다(#309). `가.`·`①`·`(1)`·`iv.` 가 모두 `1.` 로 나오던 것. DOCX 와 같이 `N.` 꼴은 순서 목록, 다른 꼴은 글 앞에 라벨을 붙인 목록, 빈 번호 모양은 번호 없는 문단이다
+- 청킹: 자모 번호(`ㄱ.`·`ㄴ)`·`(ㄷ)`·`㉠`·`㈀`)로 시작하는 문단을 개조식 항목으로 보고 breadcrumb 에 올린다(#310). markdown 출력은 바뀌지 않는다
+
 ## [4.25.58] - 2026-12-09
 
 ### Added
