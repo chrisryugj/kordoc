@@ -178,6 +178,9 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   /** 부호 항목 아래 목록의 첫 항목 들여쓰기 — 원고가 "ㅇ …" 아래 목록을 들여 써도("    - 세부") 단계는 listBase 부터 센다 */
   let listIndent = 0
   let lastExplicitDepth = -1
+  /** 마크다운 번호 목록의 갈래(1. · 가. …)·들여쓰기별 첫 항목 깊이. 사이에 "가." 같은 명시 부호 문단이 끼어도 "2." 는 "1." 과 같은
+   *  단계다: 그 문단 아래 한 단계로 시작해 견본 모드에서 1. 2. 3. 이 □ · ㅇ · - 로 계단처럼 내려갔다. 장이 바뀌면 새로 센다 */
+  const orderedDepth = new Map<string, number>()
   const pushItem = (depth: number, text: string, legalMarker?: string, fromHeading = false, marker?: string, explicit = true) => {
     nodes.push({ kind: "item", depth, text, ...(legalMarker ? { legalMarker } : {}), ...(fromHeading ? { fromHeading: true } : {}), ...(marker ? { marker } : {}) })
     lastItemDepth = depth
@@ -197,7 +200,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (lvl <= 2) {
           const label = CHAPTER_LABEL_RE.exec(raw)?.[1]
           nodes.push({ kind: "chapter", text: stripChapterNumber(raw) || raw, index: ++chapters, ...(label ? { label } : {}) })
-          lastExplicitDepth = -1; listBase = -1
+          lastExplicitDepth = -1; listBase = -1; orderedDepth.clear()
           // 법정 스킴: h2가 1단계(1.)를 차지하므로 아래 리스트는 가.부터 (개조식은 장이 별도 층)
           headingDepth = opts.gaejosik ? -1 : 0; lastItemDepth = opts.gaejosik ? -1 : 0; seenBody = true
           break
@@ -227,6 +230,9 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal" && opts.gaejosik) { pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker); break }
+        const orderedKey = b.ordered && b.marker && !lm.kind ? `${numberClass(b.marker)}|${b.indent ?? 0}` : null
+        const seenDepth = orderedKey ? orderedDepth.get(orderedKey) : undefined
+        if (seenDepth !== undefined) { pushItem(seenDepth, text, undefined, false, undefined, false); break }
         let base = headingDepth >= 0 ? headingDepth + 1 : 0
         let indent = b.indent ?? 0
         if (opts.headingFrames || opts.listUnderMarker) {
@@ -235,6 +241,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
           indent = Math.max(0, indent - listIndent)
         }
         pushItem(Math.min(base + indent, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false)
+        if (orderedKey) orderedDepth.set(orderedKey, Math.min(base + indent, 7))
         break
       }
       case "paragraph": {
