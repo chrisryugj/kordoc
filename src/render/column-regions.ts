@@ -23,8 +23,9 @@ function ownColPr(p: Element): Element | null {
   return null
 }
 
-/** 구역 중간 단 영역이 있으면 줄 좌표를 옮기고, 다음 단으로 넘어간 줄(쪽 나눔이 아닌 되돌아감)을 돌려준다. 없으면 null */
-export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: number): Set<Element> | null {
+/** 구역 중간 단 영역이 있으면 줄 좌표를 옮기고, 다음 단으로 넘어간 줄(쪽 나눔이 아닌 되돌아감)과 다단 영역 문단의 단 폭·간격을 돌려준다.
+ *  단 폭은 그리기가 개체를 앵커 줄이 든 단에 놓는 데 쓴다(줄만 옮기면 단 안 표가 첫 단 자리에 겹쳐 그려졌다). 없으면 null */
+export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: number): { colSwitch: Set<Element>; paraCols: Map<Element, { w: number; gap: number }> } | null {
   const paras = elements(root).filter(p => ln(p) === "p")
   // 구역 첫 문단 뒤에 단 정의가 있고, 그 단 수가 앞 영역과 다를 때만
   let zone = zoneOf(findFirst(root, "colPr"), BODY_W)
@@ -39,6 +40,7 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
 
   zone = zoneOf(findFirst(root, "colPr"), BODY_W)
   const colSwitch = new Set<Element>()
+  const paraCols = new Map<Element, { w: number; gap: number }>()
   /** 지금 영역의 위(쪽 좌표)와 단 */
   let top = 0, col = 0
   /** 지금 쪽에서 내려온 가장 아래(모든 단 중): 다음 영역 위 */
@@ -63,6 +65,7 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
       // 영역 첫 줄은 단을 넘기지 않는다
       prevV = Number.NEGATIVE_INFINITY
     }
+    if (zone.nCol > 1) paraCols.set(p, { w: zone.colW, gap: zone.gap })
     segs.forEach((s, k) => {
       const v = num(s, "vertpos"), h = num(s, "horzpos")
       // 단 나누기 문단은 앞 줄과 같은 높이(둘 다 단 맨 위 0)로 저장돼도 다음 단이다
@@ -78,5 +81,5 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
       pageBottom = Math.max(pageBottom, top + v + num(s, "vertsize") + num(s, "spacing"))
     })
   })
-  return colSwitch
+  return { colSwitch, paraCols }
 }

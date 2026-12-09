@@ -553,10 +553,17 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       // 앵커 줄이 다음 쪽 첫 줄로 넘어간 문단의 위아래 개체는 앞 쪽, 그 줄이 앞 쪽에 이어졌을 자리(앞 줄 끝 + 줄 간격)에 남는다
       // (한컴 PDF: 인라인 표 줄 64153 뒤 둘째 줄(저장 vertpos 0, 다음 쪽)에 앵커한 글상자가 앞 쪽 표 줄 아래 — 다음 쪽 줄 자리를 앞 쪽에 쓰면 쪽 맨 위)
       let carried: number | undefined
+      /** 앞 쪽에 들지 않아 앵커 줄 쪽에 둘 개체의 쪽 */
+      let ownPage: number | undefined
       if (segPages && anchorK > 0 && segPages[anchorK] !== segPages[0] && segPages[anchorK - 1] === segPages[0] && wrapA === "TOP_AND_BOTTOM" &&
         (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA") {
         const s0 = plans[anchorK - 1].seg
         carried = s0.vertpos + s0.textheight + (s0.spacing ?? 0)
+        // 앞 쪽 남은 자리에 개체(오프셋·바깥 여백·캡션 포함)가 들지 않으면 앞 쪽으로 끌어오지 않는다: 앵커 줄 쪽에서 그 쪽 맨 위를 문단 위로 본다
+        // (한컴 PDF: 쪽을 넘긴 문단 10째 줄에 오프셋 8400 으로 앵커한 363pt 그림이 다음 쪽 본문 위 + 84pt. 앞 쪽에 두면 캡션까지 용지 밖)
+        const posK = findChildByLocalName(o.el, "pos"), omK = findChildByLocalName(o.el, "outMargin"), rawK = num(posK, "vertOffset")
+        const need = Math.max(0, rawK >= 2 ** 31 ? rawK - 2 ** 32 : rawK) + num(omK, "top") + o.height + captionExtra(o.el) + num(omK, "bottom")
+        if (carried + need > ctx.geom.BODY_H && need <= ctx.geom.BODY_H) { carried = undefined; ownPage = segPages[anchorK] }
       }
       const firstLine = anchorLineV === undefined || anchorLineV === baseV
       let { x, y } = anchorObject(o, ax, oy, objBaseV, aw, ctx, anchorLineV, stay ? sbA : false, (firstLine || wrapA === "SQUARE") && pTop !== undefined && pTop < baseV ? pTop : undefined, anchorLineH, firstLine ? sbA : 0,
@@ -566,6 +573,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (carried !== undefined) {
         const posC = findChildByLocalName(o.el, "pos"), rawC = num(posC, "vertOffset")
         y = oy + carried + num(findChildByLocalName(o.el, "outMargin"), "top") + Math.max(0, rawC >= 2 ** 31 ? rawC - 2 ** 32 : rawC)
+      }
+      if (ownPage !== undefined) {
+        const posO = findChildByLocalName(o.el, "pos"), rawO = num(posO, "vertOffset")
+        ctx.page = ownPage
+        y = oy + num(findChildByLocalName(o.el, "outMargin"), "top") + Math.max(0, rawO >= 2 ** 31 ? rawO - 2 ** 32 : rawO)
       }
       // 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — reflow 와 같은 규칙
       // (한컴 PDF: 보도자료 머리 표 셋 3481·2797·12846 이 쪽 위부터 차례로, 첫 줄 20822 는 그 아래)

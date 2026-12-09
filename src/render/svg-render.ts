@@ -242,7 +242,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
         if (va === "TOP" || (k > 0 && k < lastK) || pc.fill) return 0
         const from = pc.range?.get(c.el)?.[0] ?? 0
         const bottoms = boxes.filter(b => pieceOf(b.top) === k).map(b => b.bottom - from)
-        if (k > 0) for (const f of subFloatBottoms(c.sub!)) { const b = boxes.find(x => x.seg === f.seg); if (b && pieceOf(b.top) === k) bottoms.push(b.top + f.bottom - f.v0 - from) }
+        for (const f of subFloatBottoms(c.sub!)) { const b = boxes.find(x => x.seg === f.seg); if (b && pieceOf(b.top) === k) bottoms.push(b.top + f.bottom - f.v0 - from) }
         if (!bottoms.length) return 0
         const free = pc.h - c.marginT - c.marginB - Math.max(...bottoms)
         return Math.max(0, va === "CENTER" ? free / 2 : free)
@@ -479,7 +479,8 @@ function renderSectionToPages(
   // 문단 내부의 vertpos 동일 seg는 개체 좌우로 갈라진 같은 줄(h 우측 점프)이라 제외.
   const colPr = findFirst(root, "colPr")
   // 구역 중간 단 영역(다단 설정 나누기)은 줄 좌표를 쪽 좌표로 옮겨 두고, 다음 단으로 넘어간 줄은 쪽 나눔으로 보지 않는다(단 오프셋이 든 horzpos 라 아래 지역 좌표 판정은 안 한다)
-  const colSwitch = globalizeColumnRegions(root, BODY_W, BODY_H)
+  const regions = globalizeColumnRegions(root, BODY_W, BODY_H)
+  const colSwitch = regions?.colSwitch
   const multiCol = num(colPr, "colCount", 1) > 1
   // 다단 lineseg 의 horzpos 는 단 기준 지역 좌표일 수 있다(한컴 저장 2단 시험지: 오른쪽 단도 horzpos 0) — 그러면 vertpos 리셋마다 단을 세고
   // 단 오프셋을 더해 그린다. 단 오프셋이 이미 든 문서(오른쪽 단 horzpos ≥ 단 폭)는 종전대로 horzpos 가 왼쪽으로 돌아올 때 새 쪽
@@ -732,6 +733,8 @@ function renderSectionToPages(
   if (backPlace.size) ctx.objPlace = new Map([...(ctx.objPlace ?? []), ...backPlace])
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
+    // 구역 중간 단 영역 문단은 그 영역의 단 폭으로 개체를 앵커 줄이 든 단에 놓는다
+    if (regions) ctx.cols = regions.paraCols.get(p) ?? (multiCol ? { w: colW, gap: colGap } : undefined)
     drawPara(p, ML, MT, BODY_W, ctx, 0, paraSegPages.get(p))
   }
   ctx.cols = undefined

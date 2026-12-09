@@ -1,6 +1,6 @@
 /** 떠 있는 개체의 기준계와 문단 원점 해석. 그리기 문맥에서 필요한 기하만 받는다. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { num, measureTableHeight, type ParaObj, type ParaModel, type ExtentMemo } from "./para-model.js"
+import { num, measureTableHeight, captionExtra, type ParaObj, type ParaModel, type ExtentMemo } from "./para-model.js"
 
 interface AnchorContext {
   geom: { PW: number; PH: number; ML: number; MT: number; BODY_W: number; BODY_H: number }
@@ -40,7 +40,10 @@ export function linePushedBy(o: ParaObj, lineV: number, paraTop: number | undefi
   // 문단 기준 아래 오프셋도 개체 몫이다(한컴 저장본: vertOffset 750 표에 밀린 빈 문단 줄 33738 = 앞 문단 끝 29540 + 750 + 바깥 여백 + 표 2882)
   const pos = findChildByLocalName(o.el, "pos")
   const raw = num(pos, "vertOffset"), vo = (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? Math.max(0, raw >= 2 ** 31 ? raw - 2 ** 32 : raw) : 0
-  return Math.abs(lineV - (vo + num(om, "top") + o.height + num(om, "bottom")) - paraTop) <= 10
+  // 그림의 위·아래 캡션도 개체 몫이다(한컴 저장본: 아래 캡션 그림에 밀린 쪽 첫 줄 39136 = 바깥 위 852 + 그림 35580 + 바깥 아래 852 + 캡션 줄 1000 + 간격 852).
+  // 표는 더하지 않는다: 캡션 달린 표에 더하면 제자리 줄 표를 밀린 줄로 보아 82pt 위로 올렸다(한컴 PDF 는 종전 자리)
+  const cap = o.tag === "pic" ? captionExtra(o.el) : 0
+  return Math.abs(lineV - (vo + num(om, "top") + o.height + cap + num(om, "bottom")) - paraTop) <= 10
 }
 
 export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, areaW: number, ctx: AnchorContext, anchorLineV?: number, stayLine: number | false = false, paraStartV?: number, lineH?: number, lineSB = 0, anchorAt: "end" | "mid" | "top" = "end"): { x: number; y: number } {
