@@ -99,6 +99,26 @@ function decodeParaText(data: Buffer): { text: string; pos: number[] } {
 
 type Report = (rule: RedactFileHit["rule"], masked: string, where: RedactWhere) => void
 
+/**
+ * 메모 필드 명령 "MEMO/65535/1/…/…/작성자/" 의 작성자 칸(다섯째). 이름만 홀로 적힌 칸이라 이름 규칙(앞에 "신청인" 같은 말이
+ * 있어야 잡는다)이 보지 못해 가린 사본에 남았다. 이름 가리기를 켰으면 같은 길이로 가린다 (HWPX 는 stringParam Command 의 같은 칸)
+ */
+function memoAuthor(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
+  let changed = false
+  for (let align = 0; align < 2; align++) {
+    const text = data.subarray(align, align + ((data.length - align) & ~1)).toString("utf16le")
+    for (const m of text.matchAll(/MEMO\/(?:[^/\u0000]*\/){4}([^/\u0000]+)\//g)) {
+      const author = m[1]
+      const start = m.index! + m[0].length - 1 - author.length
+      onHit({ rule: "name", index: start, length: author.length, masked: ctx.maskChar.repeat(author.length) })
+      if (mode !== "mask") continue
+      for (let k = 0; k < author.length; k++) data.writeUInt16LE(ctx.maskChar.charCodeAt(0), align + (start + k) * 2)
+      changed = true
+    }
+  }
+  return changed
+}
+
 function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", where: RedactWhere, report: Report): boolean {
   const { text, pos } = decodeParaText(data)
   let changed = false
@@ -193,6 +213,7 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     } else if (rec.tagId === TAG_CTRL_DATA) where = "field"
     // 셀·누름틀 이름으로 쓰이는 데이터 연결 경로("./DataArea/…@code.Name")는 건너뛴다 (fill_form 이 찾는 이름)
     if (scrubUtf16Runs(rec.data, ctx, mode, (h) => report(h.rule, h.masked, where), true)) changed = true
+    if (rec.tagId === TAG_CTRL_HEADER && ctx.rules.includes("name") && memoAuthor(rec.data, ctx, mode, (h) => report(h.rule, h.masked, "field"))) changed = true
   }
   while (ctrlStack.length > 0) pop()
   return changed

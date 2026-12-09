@@ -432,6 +432,25 @@ function literalLeftovers(xml: string, part: string, ctx: ScrubCtx, hits: Redact
  * HWPX 한 파일을 훑는다. mask: 가린 파일 + 가린 곳 목록, check: 찾은 곳만 (data 는 입력 그대로 —
  * 가릴 수 없는 삽입 OLE 개체·압축 메타데이터 속 PII 도 여기서 잔존으로 드러난다).
  */
+/**
+ * 메모 작성자: 메모 필드의 Author 칸과 명령 "MEMO/65535/1/…/…/작성자/" 의 다섯째 칸. 이름만 홀로 적힌 칸이라 이름 규칙이 보지 못해
+ * 가린 사본에 남았다. 이름 가리기를 켰으면 같은 길이로 가린다(HWP 는 redact-hwp5 의 같은 칸). 바꾼 것이 없으면 null
+ */
+function memoAuthors(xml: string, part: string, ctx: ScrubCtx, mode: "mask" | "check", hits: RedactFileHit[]): string | null {
+  let changed = false
+  const mask = (pre: string, author: string, post: string): string => {
+    if (!author || /^[*●○◯×#]+$/.test(author)) return pre + author + post
+    hits.push({ rule: "name", masked: ctx.maskChar.repeat(author.length), part, where: "field" })
+    if (mode !== "mask") return pre + author + post
+    changed = true
+    return pre + ctx.maskChar.repeat(author.length) + post
+  }
+  const out = xml
+    .replace(/(<hp:stringParam name="Author">)([^<]*)(<\/hp:stringParam>)/g, (_m, a: string, b: string, c: string) => mask(a, b, c))
+    .replace(/(<hp:stringParam name="Command">MEMO\/(?:[^/<]*\/){4})([^/<]*)(\/)/g, (_m, a: string, b: string, c: string) => mask(a, b, c))
+  return changed ? out : null
+}
+
 export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask" | "check"): Promise<ScrubResult> {
   const zip = await JSZip.loadAsync(original)
   const hits: RedactFileHit[] = []
@@ -458,7 +477,8 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
     if (isXmlName(name) || /^BinData\/.*\.svg$/i.test(name)) {
       const dec = decode(bytes)
       if (!dec) { unscanned.push(name); continue }
-      const next = scrubXml(dec.text, name, ctx, mode, hits)
+      const scrubbed = scrubXml(dec.text, name, ctx, mode, hits)
+      const next = ctx.rules.includes("name") ? memoAuthors(scrubbed ?? dec.text, name, ctx, mode, hits) ?? scrubbed : scrubbed
       if (next !== null) replacements.set(name, dec.encode(next))
       if (mode === "check") literalLeftovers(dec.text, name, ctx, hits)
       continue
