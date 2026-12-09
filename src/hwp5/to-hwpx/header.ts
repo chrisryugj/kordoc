@@ -67,6 +67,9 @@ export function imgXml(c: Cur, alpha: number, ref: BinRef): string {
     ["effect", pick(IMG_EFFECTS, effect)], ["alpha", alpha]])
 }
 
+/** 그러데이션 색 상한: 한글 저장본(코퍼스 HWP 테두리 83개)은 모두 2색이다 */
+const MAX_GRADATION_COLORS = 256
+
 /**
  * 채우기 정보(BORDER_FILL·도형 공용) → hc:fillBrush. 레코드: 채우기 종류 u32(1 면색·2 그림·4 그러데이션) 뒤에 종류별 정보,
  * 추가 정보 길이 u32 와 추가 정보(그러데이션 번짐 중심), 끝에 종류별 투명도 바이트
@@ -84,8 +87,11 @@ export function fillBrushXml(c: Cur, ref: BinRef): string {
     const gtype = c.u8(), angle = c.i32(), cx = c.i32(), cy = c.i32(), step = c.i32(), num = c.i32()
     const n = Math.max(0, num)
     if (n > 2) c.skip(4 * n)
-    for (let i = 0; i < n; i++) gradColors.push(c.u32())
-    gradAttrs = [["type", pick(GRADATIONS, gtype)], ["angle", angle], ["centerX", cx], ["centerY", cy], ["step", step], ["colorNum", n]]
+    // 색은 레코드에 남은 만큼, 많아야 MAX_GRADATION_COLORS 개. 색 수 0x7fffffff 하나가 색 배열을 힙 끝까지 늘렸다. 뒤 자리는 색 수대로 민다
+    const k = Math.min(n, Math.max(0, Math.floor(c.rest / 4)), MAX_GRADATION_COLORS)
+    for (let i = 0; i < k; i++) gradColors.push(c.u32())
+    c.skip(4 * (n - k))
+    gradAttrs = [["type", pick(GRADATIONS, gtype)], ["angle", angle], ["centerX", cx], ["centerY", cy], ["step", step], ["colorNum", k]]
   }
   let imgMode = 0, imgStart = -1
   if (type & 2) { imgMode = c.u8(); imgStart = c.o; c.skip(5) }
@@ -131,8 +137,8 @@ function fontFaces(recs: Rec[], counts: number[]): string {
         inner += el("hh:substFont", [["face", alt], ["type", pick(FONT_TYPES, t)], ["isEmbedded", 0], ["binaryItemIDRef", ""]])
       }
       if (flags & 0x40) {
-        const p = [...c.d.subarray(c.o, c.o + 10)]
-        c.skip(10)
+        // 글꼴 유형 정보 10바이트. 레코드가 그보다 짧으면(한글 밖 도구가 쓴 HWP, 4·6바이트) 모자란 칸은 0 으로 읽는다
+        const p = Array.from({ length: 10 }, () => c.u8())
         if (p[0] !== 0xff) {
           // 한글 기본 글꼴은 설치된 글꼴의 굵기로 고쳐 쓴다(옛 판 글꼴로 저장된 8 → 6)
           const weight = face === "함초롬바탕" || face === "함초롬돋움" ? 6 : p[2]

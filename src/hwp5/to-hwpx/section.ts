@@ -69,17 +69,31 @@ function paragraphXml(p: RecNode, ctx: ConvertContext): string {
   const ctrls = p.kids.filter(k => k.rec.tagId === TAG.CTRL_HEADER)
   const ranges = rangeTags(p.kids.find(k => k.rec.tagId === TAG.PARA_RANGE_TAG), crPos)
   const toks = tokenize(text, ctrls, ctx, new Set([...runs.map(r => r[0]), ...ranges.styles.flatMap(r => [r[0], r[1]])]), ranges.marks)
-  for (const k of toks) if (k.t !== "ctrl") k.cs = ranges.styles.find(r => k.pos >= r[0] && k.pos < r[1])?.[2]
+  const styled = toks.filter((k): k is Exclude<Tok, { t: "ctrl" }> => k.t !== "ctrl")
+  firstCover(ranges.styles, styled.map(k => k.pos)).forEach((v, i) => { styled[i].cs = v })
 
-  const units = text.length / 2
+  const units = text.length / 2, end = Math.max(units, nChars)
   const hasCtrl = toks.some(t => t.t === "ctrl")
+  let lastEnd = -1
+  for (const k of toks) if (k.t === "inline" && (k.end ?? -1) > lastEnd) lastEnd = k.end!
+  // 구간 [시작, 다음 구간 시작) 마다 토큰. 토큰마다 제 구간을 이분 탐색으로 찾는다(구간마다 토큰 전체를 거르면 구간 16만 개 문단이 23초).
+  // 앞 구간보다 앞선 시작(어긋난 기록)은 앞 구간 시작으로 본다. 구간이 겹치면 같은 글을 두 번 썼다
+  const starts = runs.map(r => r[0])
+  for (let i = 1; i < starts.length; i++) starts[i] = Math.max(starts[i], starts[i - 1])
+  const segs: Tok[][] = runs.map(() => [])
+  for (const k of toks) {
+    let lo = 0, hi = starts.length
+    while (lo < hi) { const m = (lo + hi) >> 1; if (starts[m] <= k.pos) lo = m + 1; else hi = m }
+    if (lo > 0 && (lo < starts.length || k.pos < end)) segs[lo - 1].push(k)
+  }
+  const charTc = firstCover(ranges.charTc, starts)
   let body = ""
   for (let i = 0; i < runs.length; i++) {
-    const from = runs[i][0], to = i + 1 < runs.length ? runs[i + 1][0] : Math.max(units, nChars)
-    let seg = toks.filter(t => t.pos >= from && t.pos < to)
+    const from = starts[i]
+    let seg = segs[i]
     // 문단 끝(CR)만 담은 run — 문단에 개체·컨트롤이 있거나 구간 끝이 이 run 자리에서 닫혔으면(앞 run 으로 옮김) 빈 글 마디를 둔다(없으면 빈 run)
-    if (!seg.length && i > 0 && from >= crPos && (hasCtrl || toks.some(k => k.t === "inline" && (k.end ?? -1) >= from))) seg = [{ pos: from, t: "text", s: "" }]
-    body += runXml(runs[i][1], seg, ranges.charTc.find(r => from >= r[0] && from < r[1])?.[2])
+    if (!seg.length && i > 0 && from >= crPos && (hasCtrl || lastEnd >= from)) seg = [{ pos: from, t: "text", s: "" }]
+    body += runXml(runs[i][1], seg, charTc[i])
   }
 
   const ls = p.kids.find(k => k.rec.tagId === TAG.PARA_LINE_SEG)
@@ -135,6 +149,24 @@ function rangeTags(node: RecNode | undefined, crPos: number): {
 }
 
 const MARKPEN_END = "<hp:markpenEnd/>"
+
+/**
+ * 위치마다 그 위치를 담은 첫 구간([시작, 끝, 값], 기록 차례)의 값. 정렬한 위치에서 아직 값이 없는 자리만 건너뛰며 채운다
+ * (구간마다 위치를 다 훑으면 구간 × 위치)
+ */
+function firstCover(ranges: Array<[number, number, number]>, positions: number[]): Array<number | undefined> {
+  if (!ranges.length) return positions.map(() => undefined)
+  const ps = [...new Set(positions)].sort((a, b) => a - b)
+  const lower = (x: number): number => { let lo = 0, hi = ps.length; while (lo < hi) { const m = (lo + hi) >> 1; if (ps[m] < x) lo = m + 1; else hi = m } return lo }
+  // 채운 자리는 다음 자리를 가리킨다(경로 반 줄임)
+  const next = Array.from({ length: ps.length + 1 }, (_, i) => i)
+  const free = (i: number): number => { while (next[i] !== i) i = next[i] = next[next[i]]; return i }
+  const vals = new Map<number, number>()
+  for (const [s, e, v] of ranges) {
+    for (let i = free(lower(s)), stop = lower(e); i < stop; i = free(i + 1)) { vals.set(ps[i], v); next[i] = i + 1 }
+  }
+  return positions.map(p => vals.get(p))
+}
 
 /**
  * 영역 표시 → 토큰. 변경 추적 구간은 시작을 쓰는 차례로 번호를 매긴다(구간 안 표·글상자 속 구간이 그 뒤 번호). 구간 끝(형광펜·변경 추적)은
@@ -210,14 +242,23 @@ function tokenize(text: Buffer, ctrls: RecNode[], ctx: ConvertContext, cuts: Set
   // 컨트롤 뒤 글 자리 — 바로 뒤(8 WCHAR 다음)에 아무것도 없으면(문단 끝) 빈 글을 둔다. 그 자리가 다음 글자 모양 구간이면 빈 hp:t 도
   // 다음 run 에 든다. 개체가 잇달아 오면(수식 둘) 사이에 빈 글이 없다. 바로 뒤가 변경 추적 표시뿐이면 표시 뒤에 따로 빈 글을 둔다
   // (한글: <hp:t><hp:deleteEnd/></hp:t><hp:t/>)
-  for (let k = toks.length - 1; k >= 0; k--) {
+  // 끼울 자리를 먼저 모아 새 배열로 한 번에 엮는다. 자리마다 splice 하면 컨트롤 수 × 토큰 수(컨트롤 16만 개, 압축 13KB 가 10초)
+  const fill = new Map<number, Tok>()
+  for (let k = 0; k < toks.length; k++) {
     const o = toks[k]
     if (o.t !== "ctrl") continue
     let j = k + 1
     while (isTrack(toks[j]) && toks[j].pos <= o.pos + 8) j++
-    if (toks[j]?.pos !== o.pos + 8) toks.splice(j, 0, { pos: o.pos + 8, t: "text", s: "", fresh: j > k + 1 })
+    if (toks[j]?.pos !== o.pos + 8) fill.set(j, { pos: o.pos + 8, t: "text", s: "", fresh: j > k + 1 })
   }
-  return toks
+  if (!fill.size) return toks
+  const out: Tok[] = []
+  for (let k = 0; k <= toks.length; k++) {
+    const f = fill.get(k)
+    if (f) out.push(f)
+    if (k < toks.length) out.push(toks[k])
+  }
+  return out
 }
 
 /**

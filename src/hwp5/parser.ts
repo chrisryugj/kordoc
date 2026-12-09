@@ -144,6 +144,14 @@ export function readHwp5SectionStreams(c: Hwp5Container): Buffer[] {
       : (c.cfb ? findSections(c.cfb) : findSectionsLenient(c.lenientCfb!))
 }
 
+/** 구역 수 상한: readHwp5SectionStreams 가 상한까지만 읽었는데 넘는 구역이 있으면 PARTIAL_PARSE 경고. 실제 구역 수는 DocInfo 문서 속성(declared),
+ *  없으면 상한 다음 구역 스트림이 있는지로 */
+export function sectionLimitWarning(c: Hwp5Container, count: number, declared: number): ParseWarning | null {
+  if (count < MAX_SECTIONS) return null
+  if (declared <= MAX_SECTIONS && !c.findStream(`/${c.distribution ? "ViewText" : "BodyText"}/Section${MAX_SECTIONS}`)) return null
+  return { message: `구역 ${declared > MAX_SECTIONS ? `${declared}개` : `${MAX_SECTIONS}개 넘게`} 중 앞 ${MAX_SECTIONS}개만 읽었습니다`, code: "PARTIAL_PARSE" }
+}
+
 /** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고.
  *  레코드 수는 문서 전체로 maxRecords 까지: 넘으면 거기서 멈추고 PARTIAL_PARSE 경고(구역마다 따로 세면 구역 수만큼 메모리가 늘어난다) */
 export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], warnings: ParseWarning[], maxRecords = MAX_RECORDS): (HwpRecord[] | null)[] {
@@ -195,13 +203,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
 
   const sections = readHwp5SectionStreams(c)
   if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
-  // 구역 수 상한: 넘는 구역은 읽지 않으니 알린다. 실제 구역 수는 DocInfo 문서 속성, 없으면 상한 다음 구역 스트림이 있는지로
-  if (sections.length >= MAX_SECTIONS) {
-    const declared = docInfo?.sectionCount ?? 0
-    if (declared > MAX_SECTIONS || c.findStream(`/${c.distribution ? "ViewText" : "BodyText"}/Section${MAX_SECTIONS}`)) {
-      warnings.push({ message: `구역 ${declared > MAX_SECTIONS ? `${declared}개` : `${MAX_SECTIONS}개 넘게`} 중 앞 ${MAX_SECTIONS}개만 읽었습니다`, code: "PARTIAL_PARSE" })
-    }
-  }
+  const sectionCap = sectionLimitWarning(c, sections.length, docInfo?.sectionCount ?? 0)
+  if (sectionCap) warnings.push(sectionCap)
 
   // (#66) 1단계: 섹션 레코드 확보 + 실제 페이지 프리패스 — 조판 캐시(PARA_LINE_SEG)가
   // 전 섹션에서 신뢰 가능하면 layout 모드(실제 페이지), 아니면 종전 섹션 근사.

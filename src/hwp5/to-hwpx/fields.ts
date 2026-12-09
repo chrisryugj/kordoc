@@ -79,9 +79,13 @@ function memoFieldXml(id: number, a: number, prop: number, command: string, ctx:
     `<hp:integerParam name="Number">${n}</hp:integerParam>`, str("Author", author), str("MemoShapeIDRef", shape),
     str("CreateDateTime", fileTime(Number(low) >>> 0, Number(high) >>> 0))]
   const g = ctx.memos.get(n)
+  // 메모 글은 번호마다 한 번만 펼친다. 이미 펼쳤거나 펼치는 중인 번호(메모 글이 제 번호를 다시 가리킴)는 빈 subList. 메모마다 다음
+  // 메모를 두 번 가리키는 16단 사슬(3.5KB)이 구역 XML 64MB 였고, 자기 참조는 호출 스택을 넘겼다
+  const fresh = g !== undefined && !g.expanded
+  if (g) g.expanded = true
   return el("hp:fieldBegin", [["id", id], ["type", "MEMO"], ["name", ""], ["editable", a & 1], ["dirty", (a >>> 15) & 1], ["zorder", n],
     ["fieldid", 0x25256d65]], `<hp:parameters cnt="${items.length}" name="">${items.join("")}</hp:parameters>`
-    + (g ? el("hp:subList", subListAttrs(g.head.rec.data), paragraphsXml(g.paras, ctx)) : ""))
+    + (g ? el("hp:subList", subListAttrs(g.head.rec.data), fresh ? paragraphsXml(g.paras, ctx) : "") : ""))
 }
 
 /** 필드 시작 컨트롤 → hp:ctrl/hp:fieldBegin, 열린 필드에 쌓는다 */

@@ -36,7 +36,7 @@ export function registerConvertCommands(program: Command): void {
       }
       const { convertToHwpx, validateHwpx } = await import("../index.js")
       const results: Array<Record<string, unknown>> = []
-      let failed = 0, skipped = 0
+      let failed = 0, skipped = 0, partial = 0
       // 출력이 입력과 같은 파일인지는 경로 글자가 아니라 파일 정체(dev·ino)로 본다: 대소문자 무시 파일 시스템의
       // -o DOC.HWP(입력 doc.hwp)·입력의 하드 링크가 경로 비교를 지나 원본 HWP 를 HWPX 로 덮었다
       const assertSafeOutputs = createOutputGuard(files)
@@ -58,7 +58,8 @@ export function registerConvertCommands(program: Command): void {
           const check = await validateHwpx(result.data)
           mkdirSync(dirname(out), { recursive: true })
           writeFileSync(out, result.data)
-          results.push({ ...(batch ? { input } : {}), output: out, mode: result.mode, engine: result.engine, bytes: result.data.length, valid: check.ok, warnings: result.warnings })
+          results.push({ ...(batch ? { input } : {}), output: out, mode: result.mode, engine: result.engine, bytes: result.data.length, valid: check.ok, warnings: result.warnings,
+            ...(result.partial ? { partial: true } : {}) })
           if (!opts.json) {
             process.stderr.write(`[kordoc] ${result.mode === "preserve" ? "서식 그대로" : "글·표만"} 변환${result.engine === "hancom" ? "(한/글 저장)" : ""}: ${out} (${result.data.length.toLocaleString()} 바이트)\n`)
             for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
@@ -68,6 +69,7 @@ export function registerConvertCommands(program: Command): void {
             for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠️ ${basename(input)}: ${w}\n`)
           }
           if (!check.ok) failed++
+          else if (result.partial) partial++
         } catch (err) {
           if (!batch) {
             process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
@@ -79,9 +81,11 @@ export function registerConvertCommands(program: Command): void {
           if (!opts.json) process.stderr.write(`[kordoc] 오류: ${input}: ${sanitizeError(err)}\n`)
         }
       }
-      if (opts.json) process.stdout.write(JSON.stringify(batch ? { converted: files.length - failed - skipped, skipped, failed, files: results } : results[0], null, 2) + "\n")
-      else if (batch) process.stderr.write(`[kordoc] ${files.length}개 중 변환 ${files.length - failed - skipped} · 건너뜀 ${skipped} · 실패 ${failed}\n`)
+      if (opts.json) process.stdout.write(JSON.stringify(batch ? { converted: files.length - failed - skipped, skipped, failed, partial, files: results } : results[0], null, 2) + "\n")
+      else if (batch) process.stderr.write(`[kordoc] ${files.length}개 중 변환 ${files.length - failed - skipped} · 건너뜀 ${skipped} · 실패 ${failed}${partial ? ` · 일부 빠짐 ${partial}` : ""}\n`)
+      // 원본 내용 일부를 옮기지 못한 변환본은 부분 실패 2(다른 하위 명령과 같은 규칙: 실패 1 이 우선)
       if (failed) process.exitCode = 1
+      else if (partial) process.exitCode = 2
     })
 }
 

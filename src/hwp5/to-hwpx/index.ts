@@ -9,13 +9,14 @@
 
 import JSZip from "jszip"
 import { createRequire } from "module"
-import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData, type Hwp5Container } from "../parser.js"
+import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData, sectionLimitWarning, type Hwp5Container } from "../parser.js"
 import { decompressStream, readRecords, FLAG_TRACK_CHANGES } from "../record.js"
 import { recordTree, Cur, el, esc, type Rec } from "./util.js"
 import { headerXml, docProps, paraShapeIds, printInfoXml, XML_DECL, NS } from "./header.js"
 import { sectionXml } from "./section.js"
 import type { ConvertContext } from "./controls.js"
 import { VERSION, KordocError } from "../../utils.js"
+import type { ParseWarning } from "../../types.js"
 import { oleChartXml } from "../ole-chart.js"
 
 export interface HwpToHwpxOptions {
@@ -46,6 +47,9 @@ function binItems(docInfo: Rec[]): Array<{ index: number; storageId: number; ext
   })
   return out
 }
+
+/** BinData 항목 확장자: 영숫자 8자까지만, 아니면 bin. BIN_DATA 확장자 글("png/../../evil")이 ZIP 항목 이름에 경로로 들어갔다 */
+const safeExt = (ext: string): string => (/^[A-Za-z0-9]{1,8}$/.test(ext) ? ext : "bin")
 
 /** 스크립트 스트림(길이 u32 + UTF-16 글이 머리·본문 순으로) → headerScripts.js · sourceScripts.js */
 function scriptParts(data: Buffer | null): [Buffer, Buffer] | null {
@@ -81,15 +85,19 @@ const EMPTY_BORDER_FILL = '<hh:borderFill id="1" threeD="0" shadow="0" centerLin
   + ["left", "right", "top", "bottom"].map(s => `<hh:${s}Border type="NONE" width="0.1 mm" color="#000000"/>`).join("")
   + '<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/></hh:borderFill>'
 
+/** 태그 안 borderFillIDRef 속성만 고친다. 글 마디는 < > 를 이스케이프하므로 < … > 는 태그뿐이다(본문 글에 적힌 같은 글은 건드리지 않는다) */
+const ZERO_BORDER_REF = /<[^<>]*\sborderFillIDRef="0"/
+const TAG_WITH_BORDER_REF = /<[^<>]*\sborderFillIDRef="\d+"[^<>]*>/g
+
 /**
  * 없는 테두리 0번(테두리는 1번부터)을 가리키는 문서 — 한글이 아닌 도구로 쓴 HWP 다. 한글처럼 빈 테두리를 1번에 끼우고 기존 번호와
  * 모든 참조를 하나씩 민다(0 → 1)
  */
 function shiftZeroBorderFill(parts: Map<string, string>): Map<string, string> {
-  if (![...parts.values()].some(x => x.includes('borderFillIDRef="0"'))) return parts
+  if (![...parts.values()].some(x => ZERO_BORDER_REF.test(x))) return parts
   const out = new Map<string, string>()
   for (const [name, xml] of parts) {
-    let x = xml.replace(/borderFillIDRef="(\d+)"/g, (_, n: string) => `borderFillIDRef="${Number(n) + 1}"`)
+    let x = xml.replace(TAG_WITH_BORDER_REF, tag => tag.replace(/(\s)borderFillIDRef="(\d+)"/g, (_, s: string, n: string) => `${s}borderFillIDRef="${Number(n) + 1}"`))
     if (name === "Contents/header.xml") {
       x = x.replace(/<hh:borderFill id="(\d+)"/g, (_, n: string) => `<hh:borderFill id="${Number(n) + 1}"`)
       x = x.includes("<hh:borderFills ")
@@ -141,11 +149,25 @@ function hwpAppVersion(c: Hwp5Container): string | undefined {
 const V13_DEFAULT_SCRIPT = "function OnDocument_New()\r\n{\r\n\t//todo : \r\n}\r\n\r\n"
 
 export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<Uint8Array> {
+  return (await hwp5ToHwpx(input, options)).data
+}
+
+/** 내용을 빠뜨린 경고: 구역 읽기 실패·구역 수/레코드 수 상한(PARTIAL_PARSE), BinData 압축 해제 상한(SKIPPED_IMAGE) */
+const LOSS_CODES = new Set(["PARTIAL_PARSE", "SKIPPED_IMAGE"])
+
+/** hwpToHwpx 본체: 변환본과 함께 읽으면서 생긴 경고(c.warnings)를 돌려준다. 경고 없이 구역 글이 빠진 사본을 내지 않게 convertToHwpx 가 알린다 */
+async function hwp5ToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions): Promise<{ data: Uint8Array; warnings: ParseWarning[] }> {
   const buffer = Buffer.from(input instanceof ArrayBuffer ? new Uint8Array(input) : input)
   const c = openHwp5Container(buffer, options)
+  // DocInfo 를 못 읽으면 글꼴·글자 모양·문단 모양이 빈 header 가 된다. 그런 사본은 내지 않는다
+  const docInfo = readHwp5DocInfoRecords(c) as Rec[] | null
+  if (!docInfo) throw new KordocError("DocInfo 스트림을 읽지 못해 HWPX 로 바꿀 수 없습니다 (스트림 없음 또는 압축 손상)")
   // 배포용 문서는 본문이 ViewText 에 암호화돼 있다 — readHwp5SectionStreams 가 복호한 섹션을 주므로 보통 문서와 같은 길로 옮긴다
-  const docInfo = (readHwp5DocInfoRecords(c) ?? []) as Rec[]
-  const sections = readHwp5SectionRecords(c, trackChangeSections(c) ?? readHwp5SectionStreams(c), c.warnings)
+  const tracked = trackChangeSections(c)
+  const streams = tracked ?? readHwp5SectionStreams(c)
+  const sections = readHwp5SectionRecords(c, streams, c.warnings)
+  const sectionCap = tracked ? null : sectionLimitWarning(c, streams.length, docProps(docInfo).secCnt)
+  if (sectionCap) c.warnings.push(sectionCap)
   const bins = readHwp5BinData(c)
 
   const linkDoc = c.findStream("/DocOptions/_LinkDoc")
@@ -223,7 +245,7 @@ export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpTo
     const b = items.find(x => x.index === binId)
     const data = b && bins.get(b.storageId)
     if (!b || !data) continue
-    const ext = r.kind === "ole" ? "ole" : (/\.([^.]+)$/.exec(data.name)?.[1] ?? b.ext)
+    const ext = r.kind === "ole" ? "ole" : safeExt(/\.([^.]+)$/.exec(data.name)?.[1] ?? b.ext)
     const name = `BinData/${r.id}.${ext}`
     zip.file(name, data.data, /^(png|jpe?g|gif)$/i.test(ext) ? { compression: "STORE" } : undefined)
     manifest.push(el("opf:item", [["id", r.id], ["href", name],
@@ -272,7 +294,7 @@ export async function hwpToHwpx(input: Uint8Array | ArrayBuffer, options?: HwpTo
     + el("opf:itemref", [["idref", "header"], ["linear", "yes"]]) + sectionNames.map((_, i) => el("opf:itemref", [["idref", `section${i}`], ["linear", "yes"]])).join("")
     + "</opf:spine></opf:package>")
 
-  return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })
+  return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), warnings: c.warnings }
 }
 
 export interface ConvertToHwpxResult {
@@ -282,6 +304,8 @@ export interface ConvertToHwpxResult {
   /** 실제로 쓴 엔진 */
   engine: "kordoc" | "hancom"
   warnings: string[]
+  /** true 면 원본 내용 일부를 옮기지 못했다(읽지 못한 구역, 구역 수·레코드 수 상한, 풀지 못한 BinData). 까닭은 warnings */
+  partial?: boolean
 }
 
 /**
@@ -304,7 +328,10 @@ export async function convertToHwpx(input: Uint8Array | ArrayBuffer, options?: H
       return { data: hwpToHwpxViaHancom(bytes, format === "hwpml" ? "hml" : "hwp"), mode: "preserve", engine: "hancom", warnings: [] }
     }
   }
-  if (format === "hwp") return { data: await hwpToHwpx(bytes, options), mode: "preserve", engine: "kordoc", warnings: [] }
+  if (format === "hwp") {
+    const r = await hwp5ToHwpx(bytes, options)
+    return { data: r.data, mode: "preserve", engine: "kordoc", warnings: r.warnings.map(w => w.message), partial: r.warnings.some(w => LOSS_CODES.has(w.code ?? "")) }
+  }
   const { parse } = await import("../../index.js")
   const { markdownToHwpx } = await import("../../hwpx/generator.js")
   const parsed = await parse(ab, { password: options?.password })

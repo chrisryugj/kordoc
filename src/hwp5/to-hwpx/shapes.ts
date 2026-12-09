@@ -51,7 +51,11 @@ function readComponent(node: RecNode): Component {
     return el(name, v.map((x, i) => [`e${i + 1}`, num6(x)]))
   }
   let rendering = matrix("hc:transMatrix")
-  for (let i = 0; i < n; i++) rendering += matrix("hc:scaMatrix") + matrix("hc:rotMatrix")
+  // 쌍(행렬 둘, 96바이트)은 레코드에 걸친 것까지만 쓰고 레코드 밖 쌍은 건너뛴다. 0 행렬로 채워 쓰면 54바이트 레코드의 쌍 수 65,535 가
+  // 구역 XML 7MB 였다. 뒤 선·채우기를 읽는 자리는 쌍 수대로 그대로 민다
+  const pairs = Math.min(n, Math.ceil(Math.max(0, c.rest) / 96))
+  for (let i = 0; i < pairs; i++) rendering += matrix("hc:scaMatrix") + matrix("hc:rotMatrix")
+  c.skip(96 * (n - pairs))
   return { kind, offsetX, offsetY, groupLevel, orgW, orgH, curW, curH, flip, angle, cx, cy, rendering: `<hp:renderingInfo>${rendering}</hp:renderingInfo>`, rest: c }
 }
 
@@ -114,7 +118,10 @@ function drawTextXml(comp: RecNode, ctx: ConvertContext): string {
   const lastWidth = c.u32()
   // 글상자 연결(제 목록 id·다음 id) — 사슬의 글은 sectionXml 이 줄 나눔 정보대로 나눠 두었다. 이름 칸은 한글 저장본에서 늘 비어 있다
   const listId = c.u32()
-  const paras = (listId && ctx.linkedParas.get(listId)) || g.paras
+  // 사슬 몫은 한 번만 펼친다. 같은 목록 id 글상자가 제 몫 문단 안에 또 있으면 끝없이 펼쳐 호출 스택을 넘겼다
+  const linked = listId ? ctx.linkedParas.get(listId) : undefined
+  if (linked) ctx.linkedParas.delete(listId)
+  const paras = linked || g.paras
   return el("hp:drawText", [["lastWidth", lastWidth], ["name", ""], ["editable", 0]],
     el("hp:subList", subListAttrs(g.head.rec.data), paragraphsXml(paras, ctx))
     + el("hp:textMargin", [["left", l], ["right", r], ["top", t], ["bottom", b]]))
