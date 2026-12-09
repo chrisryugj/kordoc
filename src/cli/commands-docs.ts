@@ -110,6 +110,16 @@ export function registerDocCommands(program: Command): void {
           return
         }
 
+        // -o 가 입력 서식(또는 값 JSON)과 같은 파일이면 쓰지 않는다: 종전엔 원본 서식을 덮었다 (patch·memo 와 같은 규칙)
+        if (opts.output && !opts.dryRun) {
+          try {
+            createOutputGuard([...(templateName ? [] : [file!]), ...(opts.json ? [String(opts.json)] : [])])([String(opts.output)])
+          } catch (err) {
+            process.stderr.write(`[kordoc] ${err instanceof Error ? err.message : String(err)}. 원본을 덮지 않습니다. -o 로 다른 경로를 지정하세요\n`)
+            process.exit(1)
+          }
+        }
+
         if (!opts.silent) process.stderr.write(`[kordoc] ${inputName} 파싱 중...\n`)
 
         // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 누름틀 목록·원본 서식 채우기에 쓴다 (못 바꾸면 null)
@@ -245,6 +255,7 @@ export function registerDocCommands(program: Command): void {
               if (hwpxResult.unmatched.length > 0) {
                 process.stderr.write(`[kordoc] ⚠️ 매칭 실패: ${hwpxResult.unmatched.join(", ")}\n`)
               }
+              for (const w of hwpxResult.warnings ?? []) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
             }
             if (opts.output) {
               mkdirSync(dirname(resolve(opts.output)), { recursive: true })
@@ -284,6 +295,7 @@ export function registerDocCommands(program: Command): void {
           if (fillResult.unmatched.length > 0) {
             process.stderr.write(`[kordoc] ⚠️ 매칭 실패: ${fillResult.unmatched.join(", ")}\n`)
           }
+          for (const w of fillResult.warnings ?? []) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
         }
 
         const markdown = blocksToMarkdown(fillResult.blocks)

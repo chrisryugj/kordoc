@@ -25,11 +25,11 @@ import JSZip from "jszip"
 import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder, isItemHead } from "./recognize.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, ValueCursor, type FillValue , type FillInput } from "./match.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
-  changedLinesegRemovalSplices,
+  changedLinesegRemovalSplices, paraTCharMap, buildMappedRangeSplices,
   type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit,
 } from "../roundtrip/source-map.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
@@ -94,6 +94,8 @@ export async function fillHwpx(
   const matchedLabels = new Set<string>()
   /** splice 실패 회수를 위해 null 자리표시 허용 — 마지막에 filter */
   const filled: Array<FormField | null> = []
+  /** 같은 칸을 뒤 키가 다시 써서 filled 에서 뺀 기록 */
+  const overwrites: Overwrite[] = []
   /** splice 실패로 회수된 키 / 성공 적용된 키 — unmatched 복원 판단용 */
   const failedKeys = new Set<string>()
   const succeededKeys = new Set<string>()
@@ -204,6 +206,39 @@ export async function fillHwpx(
       }
     }
 
+    /** 값 칸 쓰기 (전략 1·2, 나중 쓰기 우선은 v3.0 replaceCellText 와 같다). 앞서 이 칸에 쓴 값은 덮이므로 그 기록을 filled 에서 빼
+     *  overwrites 로 옮긴다. 칸 끝 날인·단위와 칸 안 이름표는 두고 값 자리만 바꾼다 (cellValueSlot) */
+    const writeCell = (cell: ScanCell, value: string, record: FormField): void => {
+      for (const p of cell.paragraphs) {
+        const l = ledger.get(p)
+        if (!l) continue
+        for (const idx of l.filledIdx) {
+          const prev = filled[idx]
+          if (prev) overwrites.push({ prev, by: record })
+          filled[idx] = null
+        }
+        l.fullText = undefined
+        l.ranges = []
+        l.filledIdx = []
+        l.matchKeys = []
+      }
+      const lines = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
+      const slot = lines.length === 1 ? cellValueSlot(matchText(lines[0])) : null
+      if (slot) {
+        const l = led(lines[0])
+        l.ranges.push({ start: slot.start, end: slot.end, replacement: slot.fill(value) })
+        l.filledIdx.push(filled.length)
+        l.matchKeys.push(record.key!)
+      } else {
+        const l0 = led(cell.paragraphs[0])
+        l0.fullText = value
+        l0.filledIdx.push(filled.length)
+        l0.matchKeys.push(record.key!)
+        for (let k = 1; k < cell.paragraphs.length; k++) led(cell.paragraphs[k]).fullText = ""
+      }
+      filled.push(record)
+    }
+
     const isForeignLabel = (text: string): boolean => isForeignLabelCell(text, cursor)
     const laterOk = (key: string, current: string): boolean => cursor.laterOk(key, current)
     const markFirst = (key: string, current: string): void => cursor.markFirst(key, current)
@@ -264,6 +299,10 @@ export async function fillHwpx(
       for (let rowIdx = 0; rowIdx < table.rows.length; rowIdx++) {
         if (skipRows.has(rowIdx)) continue
         const cells = table.rows[rowIdx]
+        // 칸이 모두 이름표인 행: 옆 칸은 다음 머리라 값 칸이 아니다(isAllLabelRow). 첫 행이면 열 머리라 아래 전략 2 가 머리 아래 칸에
+        // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
+        const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
+        if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
           const labelText = cellLabelText(cells[colIdx])
           if (!isLabelCell(labelText)) continue
@@ -279,7 +318,7 @@ export async function fillHwpx(
           // 하위 라벨 칸("성 명")은 값 자리가 아니다 — 종전엔 "성명" 키를 함께 줄 때만 남의 라벨로 봐(isForeignLabel) 배열 값이 밀렸다 (#145)
           const afterCell = cells[colIdx + 2] as ScanCell | undefined
           if (valueCell && isSubLabelBeside(cells[colIdx].rowSpan, valueText, afterCell && cellLabelText(afterCell))) continue
-          if (!valueCell || isForeignLabel(valueText)) {
+          if (!valueCell || allLabels || isForeignLabel(valueText)) {
             fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
             continue
           }
@@ -307,24 +346,12 @@ export async function fillHwpx(
               target: targetOf(table, valueCell, rowIdx, colIdx + 1),
             })
           } else {
-            const paras = valueCell.paragraphs
-            if (paras.length === 0) continue
+            if (valueCell.paragraphs.length === 0) continue
             const newValue = cursor.consume(matchKey)
             if (newValue === undefined) continue // 배열 값 소진
-            // 나중 쓰기 우선 (v3.0 replaceCellText와 동일) — 기존 원장 덮어쓰기
-            const l0 = led(paras[0])
-            l0.fullText = newValue
-            l0.ranges = []
-            l0.filledIdx.push(filled.length)
-            l0.matchKeys.push(matchKey)
-            for (let k = 1; k < paras.length; k++) {
-              const lk = led(paras[k])
-              lk.fullText = ""
-              lk.ranges = []
-            }
             matchedLabels.add(matchKey)
             markFirst(matchKey, valueText)
-            filled.push({
+            writeCell(valueCell, newValue, {
               label: labelText.trim().replace(/[:：]\s*$/, ""),
               value: newValue,
               row: rowIdx,
@@ -343,6 +370,8 @@ export async function fillHwpx(
       if (firstRowAllLabels) verticalRows.add(0)
       for (const h of [...verticalRows].sort((a, b) => a - b)) {
         const headerCells = [...(spanHeads.get(h) ?? []), ...table.rows[h]].sort((a, b) => (a.colAddr ?? 0) - (b.colAddr ?? 0))
+        /** 이 머리 행에서 값 이름과 꼭 맞는 머리: 있으면 앞부분만 같은 머리("위원" 값의 "위원장")에는 쓰지 않는다 */
+        const exactHeads = new Set(headerCells.map(c => normalizeLabel(cellLabelText(c))))
         /** 스칼라 키가 이미 첫 데이터 칸을 본 열: 그 칸이 줄 이름표("고등학교")라 못 썼어도 아래 행으로 내려가지 않는다 */
         const scalarSeen = new Set<number>()
         for (let rowIdx = h + 1; rowIdx < table.rows.length && !verticalRows.has(rowIdx); rowIdx++) {
@@ -353,7 +382,7 @@ export async function fillHwpx(
             const headerLabel = normalizeLabel(cellLabelText(headerCells[colIdx]))
             if (!headerLabel || blockedLabels?.has(headerLabel)) continue
             const matchKey = findMatchingKey(headerLabel, cursor)
-            if (matchKey === undefined) continue
+            if (matchKey === undefined || (matchKey !== headerLabel && exactHeads.has(matchKey))) continue
             // 스칼라: 첫 데이터 행만(기존 동작). 배열: 행마다 다음 값 소진(명부형 표)
             if (!cursor.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(colIdx))) continue
             if (!cursor.isArray(matchKey)) scalarSeen.add(colIdx)
@@ -387,22 +416,10 @@ export async function fillHwpx(
             const newValue = cursor.consume(matchKey)
             if (newValue === undefined) continue // 배열 값 소진
 
-            const paras = dataCell.paragraphs
-            if (paras.length === 0) continue
-            // 나중 쓰기 우선 (v3.0과 동일)
-            const l0 = led(paras[0])
-            l0.fullText = newValue
-            l0.ranges = []
-            l0.filledIdx.push(filled.length)
-            l0.matchKeys.push(matchKey)
-            for (let k = 1; k < paras.length; k++) {
-              const lk = led(paras[k])
-              lk.fullText = ""
-              lk.ranges = []
-            }
+            if (dataCell.paragraphs.length === 0) continue
             matchedLabels.add(matchKey)
             markFirst(matchKey, cellLabelText(dataCell))
-            filled.push({
+            writeCell(dataCell, newValue, {
               label: cellLabelText(headerCells[colIdx]).trim(),
               value: newValue,
               row: rowIdx,
@@ -487,6 +504,9 @@ export async function fillHwpx(
             precise.push(...sp)
           }
           paraSplices = ok ? precise : null
+        } else if ((paraSplices = mappedRangeSplices(para, xml, merged)) !== null) {
+          // 엔티티(&amp; 등) 포함 문단도 글자마다 원문 범위를 단 좌표계로 그 범위만 바꿨다(run 서식 보존). 종전엔 아래 전체 재작성으로
+          // 문단 글을 첫 run 하나에 몰아 굵게 등 글자 모양이 사라졌다
         } else if (paraTextPureT(para, xml)) {
           // 엔티티 포함 문단 — para.text 좌표로 기록했으므로 문자열 적용 후
           // 전체 재작성 폴백 (tab/br 등 비-t 기여가 없을 때만 안전)
@@ -496,10 +516,8 @@ export async function fillHwpx(
             text = text.slice(0, r.start) + r.replacement + text.slice(r.end)
           }
           paraSplices = buildParagraphSplices(para, text, xml)
-        } else {
-          // 엔티티 + tab/br 동시 포함 — 안전한 치환 경로 없음, 채우기 포기
-          paraSplices = null
         }
+        // 그 밖(엔티티 + tab/br, 좌표계를 못 맞춤)은 안전한 치환 경로 없음: paraSplices null, 채우기 포기
       }
 
       if (paraSplices === null) {
@@ -530,6 +548,7 @@ export async function fillHwpx(
   }
 
   const cleanFilled = filled.filter((f): f is FormField => f !== null)
+  settleOverwrites(overwrites, cleanFilled, cursor, matchedLabels, values, warnings)
   const unmatched = resolveUnmatched(normalizedValues, matchedLabels, values)
   // 미리보기 글(Preview/PrvText.txt)도 채운 본문으로 (patch 와 같다, #248)
   const out = replacements.size > 0 ? await refreshHwpxPreview(zip, u8, replacements, patchZipEntries(u8, replacements), warnings) : new Uint8Array(u8)
@@ -539,6 +558,19 @@ export async function fillHwpx(
     unmatched,
     ...(warnings.length > 0 ? { warnings } : {}),
   }
+}
+
+/** para.text 좌표(엔티티를 푼 글)의 범위 치환을 원문 범위로 옮긴다. 좌표계가 para.text 와 다르거나(PUA 등) 옮길 수 없으면 null */
+function mappedRangeSplices(para: ScanParagraph, xml: string, ranges: Array<{ start: number; end: number; replacement: string }>): SpliceEdit[] | null {
+  const map = paraTCharMap(para, xml)
+  if (map.text !== para.text) return null
+  const out: SpliceEdit[] = []
+  for (const r of ranges) {
+    const sp = buildMappedRangeSplices(map, r.start, r.end, r.replacement)
+    if (!sp) return null
+    out.push(...sp)
+  }
+  return out
 }
 
 /** 섹션의 표: 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함) */

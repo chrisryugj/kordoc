@@ -1,7 +1,8 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder } from "./recognize.js"
+import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell } from "./recognize.js"
 import type { FormField } from "../types.js"
+import { KordocError } from "../utils.js"
 
 /**
  * 채울 값 — 문자열이면 같은 라벨 모든 등장에 동일값(단일 양식),
@@ -264,6 +265,8 @@ export function fillInCellPatterns(
   blockedLabels?: Set<string>,
   /** 어노테이션 빈칸 "(라벨: )" 으로는 채우지 않을 키: 문서에 그 라벨의 제 칸이 따로 있는 스칼라 키 (filler-hwpx directKeys) */
   annotationSkip?: Set<string>,
+  /** 칸 글에 넣을 때 값을 바꾸는 함수: IR 글은 리터럴 "<u>"·"$" 를 IR 규약으로 담는다(filler.ts). 보고하는 값(matches)은 그대로 */
+  encode: (value: string) => string = v => v,
 ): { text: string; matches: Array<{ key: string; label: string; value: string }> } | null {
   let text = cellText
   const matches: Array<{ key: string; label: string; value: string }> = []
@@ -287,7 +290,7 @@ export function fillInCellPatterns(
       const newValue = values.consume(matchKey)!
       matchedLabels.add(matchKey)
       matches.push({ key: matchKey, label, value: newValue })
-      return `${prefix}(${newValue})${suffix}`
+      return `${prefix}(${encode(newValue)})${suffix}`
     },
   )
 
@@ -314,9 +317,10 @@ export function fillInCellPatterns(
   // 3) 어노테이션 빈칸: (keyword：\s+) → (keyword：value)
   //    예: "(한자：                  )" → "(한자：金民秀)"
   //    예: "(성명:        )" → "(성명: 홍길동)"
+  //    인쇄된 쌍점은 그대로 둔다: 종전엔 반각 ":" 를 전각 "：" 로 바꿨다
   text = text.replace(
-    /\(([가-힣A-Za-z]+)[:：]\s{1,}\)/g,
-    (match, keyword: string) => {
+    /\(([가-힣A-Za-z]+)([:：])\s{1,}\)/g,
+    (match, keyword: string, colon: string) => {
       const normalizedKw = normalizeLabel(keyword)
       const matchKey = values.available(normalizedKw) ? normalizedKw : undefined
       if (matchKey === undefined || annotationSkip?.has(matchKey)) return match
@@ -324,7 +328,7 @@ export function fillInCellPatterns(
       const newValue = values.consume(matchKey)!
       matchedLabels.add(matchKey)
       matches.push({ key: matchKey, label: keyword, value: newValue })
-      return `(${keyword}：${newValue})`
+      return `(${keyword}${colon}${colon === ":" ? " " : ""}${encode(newValue)})`
     },
   )
 
@@ -507,6 +511,87 @@ export function padInsertion(text: string, pos: number, value: string): string {
   return lead + value + trail
 }
 
+/** 값 칸 끝에 인쇄된 단위("mm"·"kg"·"원"·"%"·"개월"). 앞은 빈칸이나 숫자(다시 채우기)일 때만 단위 칸으로 본다 */
+const UNIT_TAIL_RE = /(?:^|[\s_])(mm|cm|km|m|㎜|㎝|㎞|㎡|㎥|m²|m³|㎏|kg|g|t|톤|원|천원|만원|백만원|억원|%|％|명|개|대|건|회|매|부|평|ha|cc|㏄|ℓ|kW|kWh|㎾|개월|년|일|시간|세|층)\s*$/
+/** 칸이 괄호 어노테이션 빈칸 하나("(한자:      )")뿐 */
+const ANNOTATION_ONLY_RE = /^[(（][^)）]*[:：]\s*[)）]$/
+
+/** 값 자리: 칸 글의 [start, end) 를 fill(값) 으로 바꾼다 */
+export interface ValueSlot { start: number; end: number; fill(value: string): string }
+
+/**
+ * 값 칸에서 값이 들어갈 자리. 칸 끝에 인쇄된 날인 표지("(서명 또는 인)")·단위("mm")와 칸 안 이름표("성 명:")·어노테이션 빈칸("(한자: )")은
+ * 두고 그 앞이나 이름표 뒤에 적는다. 종전엔 표 칸 채우기가 칸 글을 통째로 값으로 바꿔 "(서명 또는 인)"·"mm"·"성 명:" 이 사라졌다
+ * (인라인 경로는 SEAL_TAIL_RE 로 지켰다). 칸 글 전체가 값 자리(빈칸·견본 값)면 null
+ */
+export function cellValueSlot(text: string): ValueSlot | null {
+  let tail = text.search(SEAL_TAIL_RE)
+  /** 값 끝에 인쇄된 단위와 같은 단위가 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
+  let bare = (v: string): string => v
+  if (tail === -1) {
+    const m = UNIT_TAIL_RE.exec(text)
+    const at = m ? m.index + m[0].indexOf(m[1]) : -1
+    if (m && /^[\s_]*(?:[\d,.]+[\s_]*)?$/.test(text.slice(0, at))) {
+      tail = at
+      const unit = m[1]
+      bare = v => (v.trimEnd().endsWith(unit) && /\d\s*$/.test(v.trimEnd().slice(0, -unit.length)) ? v.trimEnd().slice(0, -unit.length).trimEnd() : v)
+    }
+  }
+  const head = tail === -1 ? text : text.slice(0, tail)
+  const lead = head.length - head.trimStart().length
+  const body = head.trim()
+  if (ANNOTATION_ONLY_RE.test(body)) return { start: lead, end: lead, fill: v => v + " " }
+  // 칸 안 이름표("성    명:     (서명 또는 인)"·"성 명:"): 쌍점 뒤가 값 자리, 다시 채우면("성 명: 김철수 (인)") 쌍점 뒤 값만 바꾼다.
+  // 꼬리 없이 쌍점 뒤에 값이 이미 있으면("담당자: 김철수") 칸 전체가 값 자리. 쌍점 앞이 글자 없는 시각 자리표시("20  .  .  .  :")는 이름표가 아니다
+  const colon = Math.max(body.lastIndexOf(":"), body.lastIndexOf("："))
+  const label = body.slice(0, colon).replace(/\s/g, "")
+  if (colon > 0 && label.length <= 12 && (label.match(/[가-힣A-Za-z]/g)?.length ?? 0) >= 2 && (tail !== -1 || colon === body.length - 1)) {
+    const at = lead + colon + 1, end = lead + body.length
+    const vs = at + (text.slice(at, end).length - text.slice(at, end).trimStart().length)
+    return vs >= end ? { start: at, end: at, fill: v => padInsertion(text, at, v) } : { start: vs, end, fill: v => v }
+  }
+  if (tail === -1) return null
+  // 꼬리 앞이 비었으면 값과 꼬리 사이에 한 칸, 이미 값이 있으면(다시 채우기) 그 값만 바꾼다
+  return body ? { start: lead, end: lead + body.length, fill: bare } : { start: 0, end: head.length, fill: v => bare(v) + " " }
+}
+
+/** 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사"): 옆 칸은 다음 머리라 값 자리가 아니다. 종전엔 "위 원" 값이 "간 사" 머리 칸을
+ *  덮었다. 칸 셋 이상만 본다(두 칸 행 "성명 | 미기재" 는 라벨-값 서식). 날짜 자리표시·날인·단위·칸 안 이름표 칸은 값 자리라 이름표로 세지 않는다.
+ *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)은 뺀다. rowHead: 첫 칸이 여러 행에 걸친 행 머리 */
+export function isAllLabelRow(texts: string[], rowHead: boolean): boolean {
+  return texts.length >= 3 && texts.every(raw => {
+    const t = raw.trim()
+    return t.length > 0 && t.length <= 20 && isLabelCell(t) && !isDatePlaceholder(t) && !cellValueSlot(t)
+  }) && !isLabelValuePairs(texts, rowHead)
+}
+
+/** 키워드 라벨("성 명"·"직위"·"비고")을 품은 짧은 칸. 한 글자 키워드("반"·"계")는 다른 낱말에도 들어 세지 않는다 */
+function hasLabelKeyword(text: string): boolean {
+  const c = text.replace(/\s/g, "")
+  return c.length <= 15 && [...LABEL_KEYWORDS].some(kw => kw.length > 1 && c.includes(kw))
+}
+
+/** "이름표 | 값" 짝 행(다시 채우기·견본 값 "성명 | 홍길동 | 직위 | 주무관", "신청인 | 성명 | 홍길동"): 짝 자리 칸(첫 칸부터, 행 머리가 있으면
+ *  둘째 칸부터 한 칸 걸러)이 모두 키워드 라벨이고 그 사이 칸에는 키워드가 없다. 열 머리("구분 | 위원장 | 위원 | 간사"·"번호 | 성명 | 소속 | 비고")는
+ *  짝 자리에 키워드 아닌 칸이 있거나 사이 칸에 키워드가 있다 */
+function isLabelValuePairs(texts: string[], rowHead: boolean): boolean {
+  const cells = texts.slice(rowHead ? 1 : 0)
+  return cells.length >= 2 && cells.every((t, i) => (i % 2 === 0) === hasLabelKeyword(t))
+}
+
+/** 입력 값 하나를 채울 글로. 숫자·참거짓은 글로 바꾼다: 종전엔 30 을 주면 칸이 있어도 "매칭 실패" 로 보고했다.
+ *  null 등은 무엇을 고치면 되는지 알리는 오류로: 종전엔 "문서 처리 중 오류" 만 났다 */
+function fillScalar(label: string, v: unknown): string {
+  if (typeof v === "string") return v
+  if (typeof v === "number" || typeof v === "bigint" || typeof v === "boolean") return String(v)
+  if (v === null || v === undefined) throw new KordocError(`입력 "${label}" 의 값이 비었습니다(${v === null ? "null" : "undefined"}). 채울 글(문자열)을 주거나 그 키를 빼세요`)
+  throw new KordocError(`입력 "${label}" 의 값은 문자열·숫자 또는 그 배열이어야 합니다`)
+}
+
+function fillValueOf(label: string, v: unknown): FillValue {
+  return Array.isArray(v) ? v.map(x => fillScalar(label, x)) : fillScalar(label, v)
+}
+
 /**
  * 입력 values 맵을 정규화된 키로 변환 — format 지정(FillInput 객체형)은 여기서 값으로 변환.
  * @param warnings 정규화 후 키가 충돌하는 라벨("성 명"과 "성명")의 무음 덮어쓰기 경고 수집
@@ -514,9 +599,9 @@ export function padInsertion(text: string, pos: number, value: string): string {
 export function normalizeValues(values: Record<string, FillInput>, warnings?: string[]): Map<string, FillValue> {
   const map = new Map<string, FillValue>()
   for (const [label, raw] of Object.entries(values)) {
-    const { value, format } = typeof raw === "object" && !Array.isArray(raw)
-      ? raw
-      : { value: raw, format: undefined }
+    const withFormat = typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    const value = fillValueOf(label, withFormat ? raw.value : raw)
+    const format = withFormat ? raw.format : undefined
     const key = normalizeLabel(label)
     if (map.has(key)) {
       warnings?.push(`입력 라벨 "${label}"이 정규화 키 "${key}"에서 다른 라벨과 충돌 — 뒤 값으로 덮어씀`)
@@ -577,20 +662,48 @@ export async function fillWithUniqueGuard<R extends { filled: Array<{ key?: stri
   return { ...second, rejected }
 }
 
+/** 같은 칸을 뒤 키가 다시 써서 앞 값(prev)이 문서에 남지 않은 기록 (두 채우기 경로 공용) */
+export interface Overwrite { prev: FormField; by: FormField }
+
+/**
+ * 덮인 기록 정리: 호출자는 prev 를 filled 에서 이미 뺐다. 그 키가 다른 칸에 남지 않았으면(배열은 하나라도 덮이면 값을 잃었다) 채운 키에서 빼
+ * unmatched 로 보내고 경고를 남긴다. 종전엔 두 키를 다 채웠다고 보고했다. 같은 키가 같은 값을 다시 쓴 것은 잃은 것이 없다
+ */
+export function settleOverwrites(
+  overwrites: Overwrite[], live: FormField[], values: ValueCursor, matchedLabels: Set<string>,
+  originalValues: Record<string, FillInput>, warnings: string[],
+): void {
+  if (overwrites.length === 0) return
+  const liveKeys = new Set(live.map(f => f.key))
+  const original = new Map<string, string>()
+  for (const o of Object.keys(originalValues)) {
+    const k = normalizeLabel(o)
+    if (!original.has(k)) original.set(k, o)
+  }
+  const name = (f: FormField): string => (f.key !== undefined ? original.get(f.key) ?? f.key : f.label)
+  for (const { prev, by } of overwrites) {
+    if (prev.key === by.key && prev.value === by.value) continue
+    if (prev.key !== undefined && (values.isArray(prev.key) || !liveKeys.has(prev.key))) matchedLabels.delete(prev.key)
+    const t = by.target
+    warnings.push(`입력 "${name(prev)}" 의 값을 쓴 칸${t ? `(target 표 ${t.table}·행 ${t.row}·열 ${t.col})` : ""}에 "${name(by)}" 값을 다시 써서 "${name(prev)}" 값은 문서에 남지 않았습니다. 두 키 가운데 하나를 빼거나 칸을 더 자세한 이름으로 가리키세요`)
+  }
+}
+
 /** 매칭 안 된 라벨을 원본 키로 복원 */
 export function resolveUnmatched(
   normalizedValues: Map<string, FillValue>,
   matchedLabels: Set<string>,
   originalValues: Record<string, FillInput>,
 ): string[] {
+  // 정규화 키 → 처음 나온 원본 키를 한 번만 만든다: 종전엔 못 맞춘 키마다 원본 키 전부를 다시 정규화해 키 16,000개에 17초
+  const original = new Map<string, string>()
+  for (const orig of Object.keys(originalValues)) {
+    const k = normalizeLabel(orig)
+    if (!original.has(k)) original.set(k, orig)
+  }
   return [...normalizedValues.keys()]
     .filter(k => !matchedLabels.has(k))
-    .map(k => {
-      for (const orig of Object.keys(originalValues)) {
-        if (normalizeLabel(orig) === k) return orig
-      }
-      return k
-    })
+    .map(k => original.get(k) ?? k)
 }
 
 /** fill --dry-run 에 값을 함께 준 결과 — 키·배열 번호별 값을 쓸 칸(target: 표·행·열). 쓰지 않고 실제 채움을 메모리에서만 돌려 낸다.
@@ -598,12 +711,22 @@ export function resolveUnmatched(
 export function fillPlan(values: Record<string, FillInput>, filled: FormField[], unmatched: string[], rejected: string[]) {
   const inputKey = new Map(Object.keys(values).map(k => [normalizeLabel(k), k]))
   const seen = new Map<string, number>()
+  // 칸마다 바로 다음에 그 칸을 쓴 기록: 뒤에서부터 한 번 훑는다. 종전엔 기록마다 뒤 기록을 다 훑어 칸 30,000개에 2초
+  const nextWrite: Array<FormField | undefined> = new Array(filled.length)
+  const lastAt = new Map<string, FormField>()
+  for (let i = filled.length - 1; i >= 0; i--) {
+    const t = filled[i].target
+    if (!t) continue
+    const at = `${t.table},${t.row},${t.col}`
+    nextWrite[i] = lastAt.get(at)
+    lastAt.set(at, filled[i])
+  }
   const targets = filled.map((f, i) => {
     const key = (f.key !== undefined && inputKey.get(f.key)) || f.key || f.label
     const index = seen.get(key) ?? 0
     seen.set(key, index + 1)
     const t = f.target
-    const later = t && filled.slice(i + 1).find(g => g.target?.table === t.table && g.target.row === t.row && g.target.col === t.col)
+    const later = nextWrite[i]
     const overwrittenBy = later ? ((later.key !== undefined && inputKey.get(later.key)) || later.key || later.label) : undefined
     return { key, index, label: f.label, value: f.value, target: t ?? null, ...(overwrittenBy ? { overwrittenBy } : {}) }
   })

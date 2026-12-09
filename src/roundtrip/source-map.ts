@@ -126,10 +126,14 @@ export interface SpliceEdit {
 
 // ─── XML 텍스트 유틸 ─────────────────────────────────
 
+/** XML 1.0 이 받지 않는 글자: C0 제어문자(\t \n \r 빼고), U+FFFE·U+FFFF, 짝 없는 대리 쌍 반쪽 */
+const XML_ILLEGAL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
 /** XML 텍스트 노드 이스케이프 (속성 아님 — & < > 만).
- *  XML 1.0 불법 C0 제어문자는 제거한다(\t \n \r 보존) — 문서를 못 여는 손상 방지 */
+ *  XML 1.0 이 받지 않는 글자는 지운다(문서를 못 여는 손상 방지). 종전엔 C0 제어문자만 지워 채운 값의 U+FFFF·짝 없는 대리 쌍이
+ *  섹션 XML 을 깨뜨렸다 */
 export function escapeXmlText(text: string): string {
-  return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+  return text.replace(XML_ILLEGAL_RE, "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 

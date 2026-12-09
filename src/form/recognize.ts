@@ -254,6 +254,7 @@ const IMAGE_ONLY_RE = /^(?:!\[[^\]]*\]\([^)]*\)\s*)+$/
 function extractFromTable(table: IRTable): FormField[] {
   const fields: FormField[] = []
   const { heads, tops } = columnHeaderMap(table)
+  const covered = coveredGrid(table)
 
   // 전략 1: 인접셀 label-value (2열 이상 테이블): 열 머리 행은 아래 칸이 값 (채우기와 같은 방향)
   if (table.cols >= 2) {
@@ -269,12 +270,21 @@ function extractFromTable(table: IRTable): FormField[] {
         continue
       }
       if (tops.has(r)) continue
+      // 값 칸은 라벨 병합 범위 뒤 같은 행의 다음 앵커(채우기 filler.ts 와 같다). 종전엔 바로 옆 격자 칸을 읽어 가로 병합 이름표("대표자" 2칸)의
+      // 값을 병합에 덮인 빈 자리로 보고 비었다고 했지만 채우기는 그 다음 칸을 썼다
+      const nextAnchor = (from: number): number => {
+        let c = from
+        while (c < table.cols && covered[r][c]) c++
+        return c
+      }
       for (let c = 0; c < table.cols - 1; c++) {
+        if (covered[r][c]) continue
         const labelCell = table.cells[r]?.[c]
-        const valueCell = table.cells[r]?.[c + 1]
+        const vc = nextAnchor(c + (labelCell?.colSpan ?? 1))
+        const valueCell = table.cells[r]?.[vc]
         if (!labelCell || !valueCell) continue
         // 행 머리 옆 하위 라벨 칸("신청인 | 상호 또는 법인명칭 | 빈칸")은 값이 아니다 — 채우기도 그 칸에 쓰지 않는다 (#145)
-        if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r]?.[c + 1 + valueCell.colSpan]?.text)) continue
+        if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r]?.[nextAnchor(vc + valueCell.colSpan)]?.text)) continue
         // 번호 항목명 옆 칸이 또 번호 항목명("① 다발 구역 지도 | ② 결론 카드" 그림 설명 줄)이면 값이 아니다. 채우기도 그 칸을 남의 라벨로 본다(isForeignLabel)
         if (LEADING_ITEM_NO_RE.test(labelCell.text.trim()) && isLoneItemHead(valueCell.text)) continue
         if (IMAGE_ONLY_RE.test(valueCell.text.trim())) continue
