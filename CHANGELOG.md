@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- XLSX: `xlsxPercent` 옵션을 CLI `--xlsx-percent`·작업자 프로토콜(parse-worker v2)에서도 쓴다
+
 ## [4.25.65] - 2026-12-09
 
 ### Security
