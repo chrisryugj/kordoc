@@ -78,7 +78,7 @@ function decodeParaText(data: Buffer): { text: string; pos: number[] } {
     if (ch >= 0x20) { text += String.fromCharCode(ch); pos.push(i); i += 2; continue }
     if (ch === 0x0d) { sep("\n"); i += 2; continue }
     if (ch === 0x0a) {
-      // 0x0a + 0x0b 수식 래퍼(확장 16바이트)는 개체 — 나머지는 강제 줄바꿈 1단위.
+      // 0x0a + 0x0b 수식 래퍼(확장 16바이트)는 개체, 나머지는 강제 줄바꿈 1단위.
       // 강제 줄바꿈은 HWPX(lineBreak)처럼 빈칸으로 본다: "\n" 으로 끊으면 "900101-(줄바꿈)1234567" 을 못 가렸다
       if (i + 18 <= data.length && data.readUInt16LE(i + 2) === 0x0b) { sep(); i += 18; continue }
       sep(); i += 2; continue
