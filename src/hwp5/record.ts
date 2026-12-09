@@ -83,10 +83,10 @@ export interface HwpFileHeader {
 
 /**
  * 문서 하나의 최대 레코드 수: 바이트는 압축 해제 상한(구역 합 100MB)이 막고, 이 값은 레코드 객체 메모리(개당 약 200바이트)를 막는다.
- * 코퍼스에서 레코드가 가장 촘촘한 구역이 레코드당 26바이트라 100MB 를 다 채운 정상 문서도 약 400만 개다.
- * 종전 구역당 50만은 hwp5/big_file.hwp(한 구역 638,984개) 뒤쪽 문단 22%를 경고 없이 버렸다
+ * 빈 레코드만 든 19KB 파일이 400만 개로 RSS 892MB 를 써서 150만(약 300MB)으로 둔다. 코퍼스에서 가장 많은 문서는 hwp5/big_file.hwp
+ * (한 구역 638,984개)다. 넘으면 PARTIAL_PARSE 로 알린다. 종전 구역당 50만은 big_file 뒤쪽 문단 22%를 경고 없이 버렸다
  */
-export const MAX_RECORDS = 4_000_000
+export const MAX_RECORDS = 1_500_000
 
 /** 레코드를 하나씩: 배열로 모으지 않아 개수 상한이 없다(가리기처럼 스트림을 한 번 훑고 마는 쪽) */
 export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
