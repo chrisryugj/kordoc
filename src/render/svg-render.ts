@@ -22,10 +22,10 @@
 
 import JSZip from "jszip"
 import { KordocError, compareSectionPaths, precheckZipSize, stripDtd } from "../utils.js"
-import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "../hwpx/parser-shared.js"
-import { toInt32, tableColumnBoundaries, type SpanConstraint } from "./layout.js"
+import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_XML_DEPTH, MAX_ZIP_ENTRIES } from "../hwpx/parser-shared.js"
+import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
-import { parseRenderStyles, hwpxAppMajor, hwpxAppBuild, DEFAULT_CHAR, type RenderStyles, type RenderBorderEdge, type RenderParaGeom } from "./head-styles.js"
+import { parseRenderStyles, hwpxAppMajor, hwpxAppBuild, DEFAULT_CHAR, docColor, type RenderStyles, type RenderBorderEdge, type RenderParaGeom } from "./head-styles.js"
 import { reflowSection, glyphWidth } from "./reflow.js"
 import { hasKoPubSubst, kopubSubstituted } from "./font-env.js"
 import { mapPuaText } from "../shared/pua.js"
@@ -33,12 +33,12 @@ import { latexToPlain } from "./equation-text.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox, type RenderRegion, type RenderScene } from "./scene.js"
 import { formatHeadNumber, nextParaNumber, type NumberCounters } from "./para-number.js"
-import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, tableRowCount, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
+import { ln, elements, num, findFirst, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, prepareDeletedRanges, tabAdvance, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, cellsByRow, tableRowCount, captionOf, captionExtra, cellColumns, startsColumnZone } from "./para-model.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { cellLineBoxes, coAnchoredFollower, planTableRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { globalizeColumnRegions } from "./column-regions.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, readSectionGeom, sniffMime, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, readSectionGeom, sniffMime, pixelLimitWarning, pruneDeepElements, splitSectionParts, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -50,6 +50,9 @@ export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, typ
 export interface RenderSvgOptions {
   /** 이미지 1장당 허용 최대 바이트 (기본 40MB) */
   maxImageBytes?: number
+  /** 이미지 1장의 머리에 적힌 화소 수 상한(넘으면 빼고 경고). 기본 없음(SVG·HTML 은 그림을 풀지 않고 싣는다).
+   *  renderDocument 는 그림을 화소대로 푸는 PNG·JPEG·PDF 형식에 MAX_PIXELS(3,600만, PDF 그림 경로와 같은 값)를 건다 */
+  maxImagePixels?: number
   /** 검색어 형광펜 — 텍스트 조각 내 매치 구간에 배경 rect (대소문자 무시).
    *  charPr(스타일) 경계에 걸친 매치는 칠하지 못한다. */
   highlights?: string[]
@@ -105,6 +108,8 @@ function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slack: numb
   return (seg, top, contMT) => {
     const lsa = seg.parentNode as Element | null, p = lsa?.parentNode as Element | null
     if (!p || ln(p) !== "p") return undefined
+    // 표를 품지 않은 문단은 바로 돌아간다. 줄마다 문단 모델을 다시 만들어 칸 줄 수의 제곱이었다(칸 하나 4,000줄이 89쪽에 7.7초)
+    if (!elements(p).some(r => ln(r) === "run" && elements(r).some(o => ln(o) === "tbl"))) return undefined
     const segs = elements(lsa!).filter(e => ln(e) === "lineseg"), k = segs.indexOf(seg)
     const m = buildPara(p)
     let best: { pages: number; endY: number; el?: Element } | undefined
@@ -131,6 +136,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   const tblSz = findChildByLocalName(tbl, "sz")
   const cells = collectCells(tbl)
   if (cells.length === 0 || cells.length > MAX_TABLE_CELLS) return
+  if (droppedCells.has(tbl)) warnOnce(ctx, "table-span-rows", `표 병합 칸 ${droppedCells.get(tbl)}개 생략: 병합이 덮는 행 수 합 한도(${MAX_TABLE_SPAN_ROWS}) 초과`)
 
   const nCols = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0)
   const nRows = tableRowCount(cells)
@@ -163,7 +169,10 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   // repeatHeader 면 머리 행(칸 header="1")을 이어진 쪽마다 다시 그린다. 쪽마다 적어도 한 행은 놓는다(행보다 낮은 쪽은 잘린다)
   const startPage = ctx.page
   let hdrRows = 0
-  if (tbl.getAttribute("repeatHeader") === "1") while (hdrRows < nRows && cells.some(c => c.ra === hdrRows) && cells.filter(c => c.ra === hdrRows).every(c => c.el.getAttribute("header") === "1")) hdrRows++
+  if (tbl.getAttribute("repeatHeader") === "1") {
+    const byRow = cellsByRow(cells, nRows)
+    while (hdrRows < nRows && byRow[hdrRows].length > 0 && byRow[hdrRows].every(c => c.el.getAttribute("header") === "1")) hdrRows++
+  }
   // 행 조각 계획 — 칸 안 나눔(CELL) 표는 행을 칸 줄 경계에서 갈라 다음 쪽에 잇는다(table-pages.ts, 쪽 프리패스와 같은 계획)
   const slack = ctx.geom.PH - ctx.geom.MT - ctx.geom.BODY_H
   // 갈린 칸 안의 떠 있는 표도 쪽에서 가른다(칸 안 중첩 표 — 그 칸 계획이 이 표가 끝나는 쪽을 셌다)
@@ -179,7 +188,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   const dxAt = (pg: number): number => flow ? ((c0 + pg) % flow.n - c0) * (flow.w + flow.gap) : 0
   for (const pc of plan.flat()) for (const [el, py] of pc.place ?? []) (ctx.objPlace ??= new Map()).set(el, { page: pageAt(pc.page), y: py })
   const contParts = [...new Set(plan.flat().map(pc => pc.page).filter(pg => pg > 0))]
-  while (ctx.pages.length <= Math.max(startPage, ...contParts.map(pageAt))) ctx.pages.push([])
+  while (ctx.pages.length <= maxOf(contParts.map(pageAt), startPage)) ctx.pages.push([])
   // 1패스: 배경 → 2패스: 콘텐츠 → 3패스: 테두리 (테두리가 배경/콘텐츠 위)
   type CellGeom = { c: typeof cells[number]; page: number; x: number; y: number; w: number; h: number; pieces?: RowPiece[] }
   const xw = (c: typeof cells[number], pg = 0) => ({ x: tx + dxAt(pg) + colX[c.ca] + sp * c.ca, w: colX[Math.min(c.ca + c.cs, nCols)] - colX[c.ca] + sp * (c.cs - 1) })
@@ -201,7 +210,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
         const partTop = (k: number) => bs.find(b => b.part === k)
         const groups: RowPiece[] = pages.map((pg, k) => {
           const on = span.filter(pc => pc.page === pg)
-          const y0 = Math.min(...on.map(pc => pc.y)), y1 = Math.max(...on.map(pc => pc.y + pc.h))
+          const y0 = minOf(on.map(pc => pc.y)), y1 = maxOf(on.map(pc => pc.y + pc.h))
           const from = k === 0 ? 0 : partTop(k)?.origin ?? Number.POSITIVE_INFINITY
           const to = k === pages.length - 1 ? Number.POSITIVE_INFINITY : partTop(k + 1)?.top ?? Number.POSITIVE_INFINITY
           return { page: pg, y: y0, h: y1 - y0, range: new Map([[c.el, [from, to] as [number, number]]]) }
@@ -215,7 +224,8 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
   }
   // 반복 머리 행은 이어진 쪽 표 위에 — 갈린 칸 안 표면 그 칸 내용 위(splitContMT)에서
   const contBase = depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT
-  for (const pg of contParts) for (const c of cells) if (c.ra < hdrRows) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
+  const hdrCells = hdrRows > 0 ? cells.filter(c => c.ra < hdrRows) : []
+  for (const pg of contParts) for (const c of hdrCells) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
   // 행 높이(measureTableRowHeights)는 칸 위 간격을 품고 마지막 행은 아래 간격까지 품는다 — 칸 틀은 그 간격을 뺀 자리
   if (sp > 0) for (const g of geom) { g.y += sp; g.h -= sp + (g.c.ra + g.c.rs >= nRows ? sp : 0) }
   for (const g of geom) {
@@ -244,7 +254,7 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
         const bottoms = boxes.filter(b => pieceOf(b.top) === k).map(b => b.bottom - from)
         for (const f of subFloatBottoms(c.sub!)) { const b = boxes.find(x => x.seg === f.seg); if (b && pieceOf(b.top) === k) bottoms.push(b.top + f.bottom - f.v0 - from) }
         if (!bottoms.length) return 0
-        const free = pc.h - c.marginT - c.marginB - Math.max(...bottoms)
+        const free = pc.h - c.marginT - c.marginB - maxOf(bottoms)
         return Math.max(0, va === "CENTER" ? free / 2 : free)
       })
       for (const p of elements(c.sub)) {
@@ -452,7 +462,7 @@ function renderSectionToPages(
     else if (paras.some(q => {
       const runs = elements(q).filter(r => ln(r) === "run")
       if (!runs.length || runs.some(r => elements(r).some(c => ln(c) !== "t"))) return false
-      const ch = Math.max(...runs.map(r => (ctxBase.styles.charPr.get(r.getAttribute("charPrIDRef") ?? "") ?? DEFAULT_CHAR).height))
+      const ch = maxOf(runs.map(r => (ctxBase.styles.charPr.get(r.getAttribute("charPrIDRef") ?? "") ?? DEFAULT_CHAR).height))
       const lsa = findChildByLocalName(q, "linesegarray")
       return (lsa ? elements(lsa) : []).some(sg => ln(sg) === "lineseg" && num(sg, "textheight") > ch * 1.5)
     })) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
@@ -843,7 +853,7 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
     }
     const bottom = pageBottoms.get(page)
     if (colLine && (colLine.getAttribute("type") ?? "NONE") !== "NONE" && bottom) {
-      const edge: RenderBorderEdge = { type: colLine.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(colLine.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: colLine.getAttribute("color") ?? "#000000" }
+      const edge: RenderBorderEdge = { type: colLine.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(colLine.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(colLine.getAttribute("color"), "#000000")! }
       for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, edgeLine(x, MT, x, MT + bottom, edge)) }
     }
   }
@@ -936,6 +946,9 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     regions: new RegionCollector(), parentStack: [], pageBase: 0, nums: new Map(),
   }
   const rendered: RenderedSection[] = []
+  let pruned = false
+  for (const s of sections) for (const r of [s.root, ...(s.masterPages ?? [])]) if (pruneDeepElements(r, MAX_XML_DEPTH)) pruned = true
+  if (pruned) input.warnings.push(`요소 깊이 ${MAX_XML_DEPTH} 넘는 개체 생략: 묶음·표·글상자가 너무 깊이 겹친 문서`)
   // 문서 끝의 빈 구역(글·개체 없는 문단만)은 찍지 않는다 — 한컴 PDF: 서식 뒤 빈 구역 둘이 붙은 문서가 서식 2쪽만으로 끝난다.
   // 내용 있는 마지막 구역이 문서의 마지막 구역 역할(끝 빈 쪽 버림)을 한다
   const hasContent = (root: Element): boolean => elements(root).some(p => {
@@ -1045,15 +1058,19 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
   const refs = new Set<string>()
   for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/binaryItemIDRef="([^"]+)"/g)) refs.add(m[1])
   let totalImgBytes = 0
+  // 개수 한도는 찾지 못한 참조까지 시도한 참조를 센다. 이름 휴리스틱이 훑는 BinData 항목 목록은 한 번만 만든다.
+  // 찾지 못한 참조 20만 개가 참조마다 정규식을 새로 만들어 ZIP 항목 전체를 훑었다(항목 490개에 8.4초)
+  const binNames = zip.file(/BinData\//i).map(f => f.name)
+  let tried = 0
   for (const ref of refs) {
-    if (images.size >= MAX_IMAGE_REFS) {
+    if (tried++ >= MAX_IMAGE_REFS) {
       warnings.push(`이미지 ${refs.size}종 중 ${MAX_IMAGE_REFS}종만 로딩 — 개수 한도 초과분 생략`)
       break
     }
     let href = binmap.get(ref)
     if (!href) {
-      const cand = zip.file(new RegExp(`BinData/.*${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i"))[0]
-      href = cand?.name
+      const re = new RegExp(`BinData/.*${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i")
+      href = binNames.find(n => re.test(n))
     }
     if (!href) continue
     const f = zip.file(href) ?? zip.file("Contents/" + href)
@@ -1063,6 +1080,8 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
       warnings.push(`이미지 ${href} ${(bytes.length / 1048576).toFixed(1)}MB — 한도 초과로 생략`)
       continue
     }
+    const overPixels = options?.maxImagePixels ? pixelLimitWarning(href, bytes, options.maxImagePixels) : undefined
+    if (overPixels) { warnings.push(overPixels); continue }
     if (totalImgBytes + bytes.length > MAX_TOTAL_IMAGE_BYTES) {
       warnings.push(`이미지 누적 ${Math.round(MAX_TOTAL_IMAGE_BYTES / 1048576)}MB 한도 초과 — 이후 생략`)
       break
@@ -1158,6 +1177,8 @@ export interface HwpxPagesResult {
   pageSvgs: Map<number, string>
   /** 아무 쪽(1-based)이나 그때 조립한다 — 조판을 다시 하지 않는다. 없는 쪽은 undefined */
   pageSvg: (page: number) => string | undefined
+  /** 한 문서에 함께 싣는 쪽 SVG(레이아웃 HTML·PDF). 쪽은 그림 심볼·defs 없이 #binN 참조만, defs 는 그 쪽들이 쓰는 것을 한 번만 */
+  sharedPageSvgs: (pages: number[]) => { svgs: Map<number, string>; defs: string }
 }
 
 /**
@@ -1175,11 +1196,13 @@ export function assemblePageSvgs(
   const located: Array<{ rs: RenderedSection; buf: string[] }> = []
   const pageCount = r.sections.reduce((n, rs) => n + rs.pages.length, 0)
   const chosen = typeof select === "function" ? select(pageCount) : select
-  const build = (rs: RenderedSection, buf: string[], pageNo: number) => {
+  const usedDefs = (used: Set<string>) => r.defs.filter(d => { const m = /<symbol id="(bin\d+)"/.exec(d); return m ? used.has(m[1]) : true })
+  /** shared 를 받으면(한 문서에 함께 싣는 쪽) 쓰는 그림 심볼을 거기 모으고 쪽에는 defs 를 싣지 않는다 */
+  const build = (rs: RenderedSection, buf: string[], pageNo: number, shared?: Set<string>) => {
     const body = buf.join("\n")
-    const used = new Set<string>()
+    const used = shared ?? new Set<string>()
     for (const m of body.matchAll(/href="#(bin\d+)"/g)) used.add(m[1])
-    const defs = r.defs.filter(d => { const m = /<symbol id="(bin\d+)"/.exec(d); return m ? used.has(m[1]) : true })
+    const defs = shared ? [] : usedDefs(used)
     const clipId = `pgclip${pageNo}`
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +
       `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${defs.join("")}</defs>\n` +
@@ -1197,10 +1220,17 @@ export function assemblePageSvgs(
     }
   }
   const pageSvg = (n: number) => { const at = Number.isInteger(n) ? located[n - 1] : undefined; return at ? build(at.rs, at.buf, n) : undefined }
+  // 쪽마다 그림 data URL 을 다시 실으면 30MB 그림을 20쪽에서 쓰는 문서의 HTML 이 문자열 상한을 넘었다(RangeError)
+  const sharedPageSvgs = (nums: number[]) => {
+    const used = new Set<string>(), svgs = new Map<number, string>()
+    for (const n of nums) { const at = Number.isInteger(n) ? located[n - 1] : undefined; if (at) svgs.set(n, build(at.rs, at.buf, n, used)) }
+    return { svgs, defs: usedDefs(used).join("") }
+  }
   const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats: { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes } }
   // 함수는 열거하지 않는다 — 결과를 통째로 견주거나(deepEqual) JSON 으로 내보내는 쪽이 그대로 돈다
   const out = { scene, pageSvgs } as HwpxPagesResult
   Object.defineProperty(out, "pageSvg", { value: pageSvg, enumerable: false })
+  Object.defineProperty(out, "sharedPageSvgs", { value: sharedPageSvgs, enumerable: false })
   return out
 }
 

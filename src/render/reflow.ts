@@ -26,7 +26,7 @@ import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
 import { fontSpaceEm, fontHasGlyph } from "../hwpx/font-metrics.js"
 import { DEFAULT_CHAR, DEFAULT_PARA_GEOM, type RenderCharStyle, type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { toInt32 } from "./layout.js"
+import { toInt32, maxOf } from "./layout.js"
 import { cachedParagraphBottom } from "./reflow-cache.js"
 import { appendNarrowLineFragments } from "./reflow-fragments.js"
 import { lineBorderBox } from "./reflow-borders.js"
@@ -227,6 +227,8 @@ function reflowPara(
   const widths: number[] = []
   const spacings: number[] = []
   let text = ""
+  /** 바로 앞에 더한 글자와 그 뒤 text 길이(옛한글 자모 잇기 판정). 글자마다 늘린 text 의 끝 글자를 읽으면 문자열을 펴느라 긴 문단이 제곱 시간이었다(40만 자 13초) */
+  let prevCp = 0, prevEnd = -1
   let x = Math.max(geom.marginIntent, 0) // 탭 정지점은 왼쪽 여백 기준 — 첫 줄 들여쓰기만큼 들어가서 시작
   // 글자처럼 취급하는 개체(treatAsChar 표·그림)는 폭(outMargin 좌우 포함)을 가진 글자 하나로 줄 채우기에 넣는다 —
   // 한컴도 개체를 그 폭의 글자로 줄에 채운다. 넓은 표 두 개는 줄을 하나씩 차지한다(정답 lineseg textpos 0·8)
@@ -286,10 +288,11 @@ function reflowPara(
     // 글자 폭은 한컴처럼 글자마다 4 단위로 양자화하고, 언어별 글꼴·장평·자간·상대크기와 첨자 크기를 따른다(glyphWidth)
     // 옛한글: 첫소리 자모 뒤의 가운뎃소리·끝소리 자모는 한 글자로 합쳐진다 — 폭은 첫소리 자리의 한 글자 몫뿐(ᄒ+ᆞ+ᆫ = 1em)
     const cp = c.ch.codePointAt(0)!
-    const joins = joinsJamo(text.codePointAt(text.length - 1) ?? 0, cp)
+    const joins = prevEnd === text.length && joinsJamo(prevCp, cp)
     const { w, sp } = joins ? { w: 0, sp: 0 } : glyphWidth(c.ch, st)
     for (let u = 0; u < c.ch.length; u++) { realIdx.push(i); widths.push(u === 0 ? w : 0); spacings.push(u === 0 ? sp : 0) }
     text += c.nb ? "\u00a0" : c.ch
+    prevCp = c.nb ? 0xa0 : cp; prevEnd = text.length
     x += w
   }
 
@@ -485,7 +488,7 @@ function reflowPara(
   // 글 없이 글자처럼 취급한 개체만 든 문단(인라인 표 줄)에서 그 줄 높이 안에 겹쳐 놓인 개체는 띠가 되지 않는다 — 줄은 제자리, 개체가 문단 바닥을 민다
   // (같은 판 한컴 PDF: 쪽 바닥 인라인 머리띠 표 4274 줄 62840 에 오프셋 2076 으로 겹쳐 둔 로고 그림 — 띠로 보면 줄이 5683 아래로 밀려 빈 쪽이 하나 생겼다.
   // 인라인 줄 아래에서 시작하는 개체(인라인 제목 표 2831 아래 오프셋 3977 의 큰 표)는 종전대로 띠 — 한컴 저장본 줄이 그렇다)
-  const inlineH = Math.max(0, ...m.objs.filter(o => o.inline).map(o => effHOf(o)))
+  const inlineH = maxOf(m.objs.filter(o => o.inline).map(o => effHOf(o)), 0)
   const inlineOnly = bodyFlow && floatBelow > 0 && firstFloatVo > 0 && firstFloatVo < inlineH && !spacesText && !m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") && m.objs.some(o => o.inline)
   if (inlineOnly && areaTop + firstFloatVo > startV) { objBottom = Math.max(objBottom, areaTop + floatBelow); floatFloor = objBottom; floatBelow = 0 }
   if (floatBelow > 0 && hasText && areaTop + firstFloatVo > startV) {

@@ -10,6 +10,8 @@ import { escapeXml } from "./svg-render.js"
 export interface SceneHtmlOptions {
   /** <title> — 기본 "kordoc" */
   title?: string
+  /** 쪽 SVG 들이 함께 쓰는 defs(그림 심볼 등). 문서에 숨긴 svg 하나로 한 번만 싣는다(쪽은 #binN 참조만, sharedPageSvgs) */
+  defs?: string
 }
 
 /**
@@ -47,7 +49,7 @@ html, body { margin: 0; background: #e9e8e6; }
 </style>
 </head>
 <body>
-<div class="kordoc-document">
+${options.defs ? `<svg class="kordoc-defs" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>${options.defs}</defs></svg>\n` : ""}<div class="kordoc-document">
 ${pages.join("\n")}
 </div>
 </body>

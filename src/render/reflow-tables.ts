@@ -1,10 +1,10 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount } from "./para-model.js"
+import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount, cellsByRow, rowGroupEnds } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { solveRowHeights } from "./layout.js"
+import { solveRowHeights, maxOf } from "./layout.js"
 
 type BlockFlow = (container: Element, doc: Document, styles: RenderStyles, areaW: number, mode: WrapMode,
   counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters }, bodyH: number) => void
@@ -144,8 +144,9 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   // 칸 간격(cellSpacing) — 쪽에서 갈린 행 조각도 위아래에 간격을 하나씩 둔다(행 높이에는 measureTableRowHeights 가 넣었다)
   // (한컴 저장본: 간격 255 표의 갈린 칸이 쪽 바닥에서 한 줄 일찍 끊긴다)
   const sp = num(tbl, "cellSpacing")
-  const cells = mode === "CELL" ? collectCells(tbl) : []
-  const tableCells = mode === "TABLE" ? collectCells(tbl) : []
+  // 행마다 칸 목록·묶음 끝은 한 번만 만든다. 행마다 모든 칸을 훑으면 행 수 × 칸 수였다
+  const cellRows = mode === "CELL" ? cellsByRow(collectCells(tbl), rows.length) : []
+  const groupEnds = mode === "TABLE" ? rowGroupEnds(collectCells(tbl), rows.length) : []
   const record = mode === "CELL" ? new Map<Element, number[]>() : undefined
   const carries = new Map<Element, Map<number, number>>()
   /** 칸 안 표가 갈려 넘어간 줄의 새 쪽 기준(cellRowRemainder 가 자를 때 잰 값) — 다시 적을 때 다시 재지 않는다 */
@@ -166,7 +167,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
         // 조각이 남은 높이 − 101~102 인 표 52곳은 모두 고정 아님, − 2 인 표 10곳은 모두 고정. 고정 표는 칸 저장 높이를 쪽마다 나눠 가져
         // 위 정렬 칸도 저장 높이 − 조각이 다음 쪽 몫이다(위 정렬 29,198 칸 = 첫 쪽 11,058 + 다음 쪽 18,140 — 남은 글만 세면 797 모자람)
         const fixedRows = tbl.getAttribute("noAdjust") === "1"
-        const rem = cellRowRemainder(cells, r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, record, bases, carries, styles, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows, cutBases)
+        const rem = cellRowRemainder(cellRows[r], r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, record, bases, carries, styles, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows, cutBases)
         // 마지막 행의 칸 줄이 이 쪽에 다 들면(넘는 것은 저장된 행의 빈 높이뿐) 표는 이 쪽에서 끝난다 — 다음 쪽에 바깥 여백만 남기지 않는다
         // (한컴 저장본: 글이 다 든 21090 행이 쪽 바닥을 넘는 3행 표 뒤 빈 문단이 다음 쪽 0, 종전 566)
         if (rem === 0 && r === rows.length - 1) break
@@ -181,9 +182,8 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     }
     // 여러 행 칸이 묶은 행들은 쪼개지 않는다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽(렌더 planTableRows 와 같다)
     let need = h
-    if (!tableCells.some(c => c.ra < r && c.ra + c.rs > r)) {
-      let end = r + 1
-      for (let grown = true; grown;) { grown = false; for (const c of tableCells) if (c.ra >= r && c.ra < end && c.ra + c.rs > end) { end = c.ra + c.rs; grown = true } }
+    if (groupEnds[r] >= 0) {
+      const end = groupEnds[r]
       const groupH = rows.slice(r, end).reduce((a, b) => a + b, 0)
       if (end > r + 1 && groupH <= bodyH - outT - outB - headH) need = groupH
     }
@@ -244,7 +244,7 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     if (segs.length === 0) continue
     any = true
     const lines = segs.map(sg => [num(sg, "vertpos") - base, num(sg, "vertpos") + num(sg, "vertsize") - base] as [number, number])
-    const end = Math.max(...lines.map(l => l[1]))
+    const end = maxOf(lines.map(l => l[1]))
     const k = lines.findIndex(l => c.marginT + l[1] > avail - c.marginB)
     if (k < 0) {
       // 모든 줄을 이 쪽에 놓았다. 저장된 행의 빈 높이는 다음 쪽 내용이 아니다.

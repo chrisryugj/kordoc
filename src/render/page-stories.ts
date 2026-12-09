@@ -1,6 +1,7 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./para-model.js"
+import { docColor } from "./head-styles.js"
 
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
@@ -92,7 +93,7 @@ export function footNoteStories(root: Element, paraPages: Map<Element, number[]>
   for (const [page, notes] of byPage) {
     const area = above + below + notes.reduce((a, n) => a + n.h, 0) + between * (notes.length - 1)
     const top = geom.MT + geom.BODY_H - area
-    if (lineType !== "NONE") rules.push({ page, x: geom.ML, y: top + above, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: line?.getAttribute("color") ?? "#000000" })
+    if (lineType !== "NONE") rules.push({ page, x: geom.ML, y: top + above, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: docColor(line?.getAttribute("color"), "#000000")! })
     let y = top + above + below
     for (const n of notes) { stories.push({ sub: n.sub, page, x: geom.ML, y, width: geom.BODY_W }); y += n.h + between }
   }
@@ -131,7 +132,7 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
   let y = num(last.seg, "vertpos") + num(last.seg, "vertsize") + above
   const rules: NoteRule[] = []
   const lenAttr = num(line, "length", -1), widthMm = Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12
-  if ((line?.getAttribute("type") ?? "SOLID") !== "NONE") rules.push({ page, x: geom.ML + col * (colW + gap), y: geom.MT + y, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: line?.getAttribute("color") ?? "#000000" })
+  if ((line?.getAttribute("type") ?? "SOLID") !== "NONE") rules.push({ page, x: geom.ML + col * (colW + gap), y: geom.MT + y, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: docColor(line?.getAttribute("color"), "#000000")! })
   y += below
   const next = (): void => { if (++col >= nCol) { col = 0; page++ } y = 0 }
   const out: Array<{ p: Element; pages: number[] }> = []

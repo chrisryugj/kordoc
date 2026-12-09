@@ -1,8 +1,9 @@
 /** 문단·글상자·그룹 개체 그리기와 페이지 출력 문맥. */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
+import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, type RenderStyles } from "./head-styles.js"
+import { DEFAULT_CHAR, docColor, type RenderStyles } from "./head-styles.js"
 import { glyphWidth, joinsJamo } from "./reflow.js"
 import { mapPuaText } from "../shared/pua.js"
 import { latexToPlain } from "./equation-text.js"
@@ -12,15 +13,15 @@ import { RegionCollector, type PageBBox } from "./scene.js"
 import { nextParaNumber, type NumberCounters } from "./para-number.js"
 import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, paraHeadAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
+import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, stackedFloatTops } from "./object-anchor.js"
 
 export function escapeXml(s: string): string {
-  return s
-    // XML 1.0 금지 C0 제어문자 제거(탭 0x09·개행 0x0A·CR 0x0D는 유지) — 남기면 산출 SVG가
-    // 불법 XML이라 뷰어·브라우저가 그 페이지 렌더를 통째로 중단한다("PCDATA invalid Char value").
-    // gen-ids.escapeXml·source-map.escapeXmlText와 같은 계약 (rhwp #3382 동종)
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+  // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
+  // 남기면 산출 SVG가 불법 XML이라 뷰어·브라우저가 그 페이지 렌더를 통째로 중단한다("PCDATA invalid Char value").
+  // 생성 경로 gen-ids.escapeXml 과 같은 글자를 지운다 (rhwp #3382 동종)
+  return stripXmlIllegal(s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }
 
@@ -592,7 +593,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           tbStack = st.tops
           // 칸 안: 줄이 쌓은 개체 아래로 밀려 저장됐으면 문단 위 = 줄 − 쌓은 높이 — 앞 문단의 떠 있는 표가 칸 안 앞 문단 끝보다 아래로 뻗었다
           // (같은 판 PDF: 앞 문단 끝 1600, 줄 4532 − 쌓은 1700 = 2832 에 두 표)
-          if (depth > 0 && st.bottoms.length) tbStackTop = Math.max(stackTop, baseV - Math.max(...st.bottoms))
+          if (depth > 0 && st.bottoms.length) tbStackTop = Math.max(stackTop, baseV - maxOf(st.bottoms))
         }
         if (depth > 0 && tbStackTop !== undefined) stackTop = tbStackTop
         const st = tbStack.get(o.el)
@@ -679,7 +680,8 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
       const k = Math.min(o.width / (frac.w * size), o.height / ((frac.a + frac.d) * size)), em = size * Math.max(0.5, Math.min(1.5, k))
       const by = y + Math.round(o.height * (Number.isFinite(bl) && bl > 0 ? bl / 100 : frac.a / (frac.a + frac.d)))
       const x0 = x + Math.max(0, (o.width - frac.w * em) / 2)
-      const color = o.el.getAttribute("textColor"), fill = color && color !== "#000000" ? escapeXml(color) : null
+      // 글색은 #RRGGBB 만(docColor). 칠 속성에 url(…) 이 그대로 나가면 쪽 SVG 를 연 브라우저가 바깥 주소를 받아 간다
+      const color = docColor(o.el.getAttribute("textColor")), fill = color && color !== "#000000" ? escapeXml(color) : null
       for (const op of frac.ops) {
         const ox = x0 + op.x * em, oy = by - op.y * em
         if (op.rule) emit(ctx, `<line x1="${pt(ox)}" y1="${pt(oy)}" x2="${pt(ox + op.rule * em)}" y2="${pt(oy)}" stroke="${fill ?? "#000"}" stroke-width="${pt(em * 0.05)}"/>`)
@@ -691,7 +693,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     } else if (text && o.width > 0) {
       const bl = Number(o.el.getAttribute("baseLine")), size = num(o.el, "baseUnit", 1000)
       const by = y + Math.round(o.height * (Number.isFinite(bl) && bl > 0 ? bl / 100 : 0.85))
-      const color = o.el.getAttribute("textColor")
+      const color = docColor(o.el.getAttribute("textColor"))
       const attrs = [`x="${pt(x)}"`, `y="${pt(by)}"`, `font-size="${pt(size)}"`, `font-family="'Times New Roman','HCR Batang','Noto Serif KR',serif"`]
       if ([...text].length > 1) attrs.push(`textLength="${pt(o.width)}"`, `lengthAdjust="spacingAndGlyphs"`)
       if (color && color !== "#000000") attrs.push(`fill="${escapeXml(color)}"`)

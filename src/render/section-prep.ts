@@ -6,6 +6,8 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { ln, elements, num, findFirst, buildPara, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
+import { maxOf } from "./layout.js"
+import { imagePixelCount } from "../qr.js"
 
 /**
  * 구역 파일 하나에 구역 정의(secPr)가 든 최상위 문단이 여럿이면 그 문단마다 새 구역으로 가른다 — 한 구역 스트림에 구역 나누기를 거듭한 HWP
@@ -62,8 +64,8 @@ export function staleTopCache(root: Element, BODY_H: number): boolean {
     if (run >= 2 && sum <= BODY_H / 2) return true
     const last = segs[segs.length - 1]
     // 글자처럼 놓은 개체가 줄보다 크면(종이 기준 크기 그림 — 줄 높이는 원래 크기로 저장된다) 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
-    const tallest = Math.max(0, ...elements(p).flatMap(r => ln(r) === "run" ? elements(r) : [])
-      .filter(o => findChildByLocalName(o, "pos")?.getAttribute("treatAsChar") === "1").map(o => num(findChildByLocalName(o, "sz"), "height")))
+    const tallest = maxOf(elements(p).flatMap(r => ln(r) === "run" ? elements(r) : [])
+      .filter(o => findChildByLocalName(o, "pos")?.getAttribute("treatAsChar") === "1").map(o => num(findChildByLocalName(o, "sz"), "height")), 0)
     sum += Math.max(num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing"), tallest)
     run++
   }
@@ -117,7 +119,7 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     const pg = paraSegPages.get(p)
     if (!pg?.length) continue
     const pm = buildPara(p)
-    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) lastContent = Math.max(lastContent, ...pg)
+    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) lastContent = maxOf(pg, lastContent)
   }
   const contentOnly = lastContent
   lastContent = Math.max(lastContent, tableEndPage)
@@ -197,6 +199,36 @@ export function readSectionGeom(root: Element): PageGeom {
   // 맞쪽 — 짝수 쪽은 좌우 여백이 바뀐다(제본 여백은 안쪽 = 짝수 쪽 오른쪽). 한컴 PDF: 왼쪽 7086·오른쪽 14173 교재의 짝수 쪽 그림이 70.9pt 오른쪽
   const mirrorDx = gutterType === "LEFT_RIGHT" ? num(margin, "right", 8504) - ML : 0
   return { PW, PH, ML, MT, BODY_W, BODY_H, ...(mirrorDx ? { mirrorDx } : {}) }
+}
+
+/**
+ * XML 요소 깊이가 maxDepth 를 넘는 요소를 뺀다(뺐으면 true). 파서(section-walker)도 같은 깊이 MAX_XML_DEPTH 에서 자른다.
+ * 묶음 개체·표·글상자가 수만 겹인 문서는 그리기·다시 짜기의 재귀(칸·글상자 안 흐름, 묶음 개체)가 호출 스택을 넘어 렌더 전체가 실패했다.
+ * 손으로 쌓는 스택으로 한 번 훑는다
+ */
+export function pruneDeepElements(root: Element, maxDepth: number): boolean {
+  let cut = false
+  const stack: Array<[Element, number]> = [[root, 0]]
+  while (stack.length) {
+    const [el, d] = stack.pop()!
+    for (const ch of elements(el)) {
+      if (d >= maxDepth) { el.removeChild(ch); cut = true }
+      else stack.push([ch, d + 1])
+    }
+  }
+  return cut
+}
+
+/**
+ * 그림 머리에 적힌 화소 수가 limit 을 넘으면 경고 글, 아니면 undefined. PNG IHDR·JPEG SOF·BMP 는 imagePixelCount,
+ * BMP 옛 머리(12바이트, 16비트 가로·세로)와 GIF 논리 화면은 여기서 읽는다
+ */
+export function pixelLimitWarning(name: string, bytes: Uint8Array, limit: number): string | undefined {
+  const le16 = (i: number) => bytes[i] | (bytes[i + 1] << 8)
+  const px = bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 ? le16(6) * le16(8)
+    : bytes.length >= 22 && bytes[0] === 0x42 && bytes[1] === 0x4d && le16(14) === 12 && le16(16) === 0 ? le16(18) * le16(20)
+    : imagePixelCount(bytes)
+  return px > limit ? `이미지 ${name} 화소 ${Math.round(px / 10_000)}만: 한도 ${Math.round(limit / 10_000)}만 초과로 생략` : undefined
 }
 
 /** BinData 그림의 MIME — 확장자, 없으면 머리 바이트로 */

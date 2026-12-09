@@ -5,9 +5,10 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
+import { maxOf, minOf } from "./layout.js"
 
 /**
  * 행 하나가 한 쪽에 놓인 조각 — page 는 표 시작 쪽에서 센 쪽 차이, y 는 절대 위치. range 는 칸마다 이 조각에 그릴 내용 vertpos [from, to).
@@ -113,7 +114,7 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
     for (let k = 0; k < parts; k++) {
       const inK = bs.filter(b => b.part === k)
       if (!inK.length) break
-      const ext = Math.max(...inK.map(b => b.bottom)) - inK[0].origin + c.marginT + c.marginB
+      const ext = maxOf(inK.map(b => b.bottom)) - inK[0].origin + c.marginT + c.marginB
       let r = s + 1
       while (r < c.ra + c.rs && rowY[r] - rowY[s] < ext - 100) r++
       if (r >= c.ra + c.rs) break
@@ -150,10 +151,11 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
   const plain = (): RowPiece[][] => rowH.map((h, r) => [{ page: 0, y: ty + rowY[r], h }])
   const pageBottom = MT + BODY_H
+  const byRow = cellsByRow(cells, nRows)
   // 첫 쪽에서 표 전체가 아래 여백 안에서 끝나면 가르지 않는다(한컴 PDF: 쪽보다 조금 큰 서식 표 하나짜리 문서가 1쪽)
   // 겹치지 않게 쌓이는 칸 안 개체가 행보다 높으면 쌓은 높이로 판정한다(아래 쌓기 조각)
   const stackOver = tbl.getAttribute("pageBreak") === "CELL" && rowH.some((h, r) => {
-    const rc = cells.filter(c => c.ra === r && c.rs === 1)
+    const rc = byRow[r].filter(c => c.rs === 1)
     if (rc.length !== 1) return false
     const st = stackedFloats(rc[0])
     return st.length >= 2 && st.reduce((a, f) => a + f.h, 0) > h
@@ -180,13 +182,22 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     return rowH.map((h, r) => [{ page: 1, y: MT + rowY[r], h }])
   }
   let hdrRows = 0
-  if (tbl.getAttribute("repeatHeader") === "1") while (hdrRows < nRows && cells.some(c => c.ra === hdrRows) && cells.filter(c => c.ra === hdrRows).every(c => c.el.getAttribute("header") === "1")) hdrRows++
+  if (tbl.getAttribute("repeatHeader") === "1") while (hdrRows < nRows && byRow[hdrRows].length > 0 && byRow[hdrRows].every(c => c.el.getAttribute("header") === "1")) hdrRows++
   // 이어진 쪽의 표는 본문 위 + 표 바깥 위 여백에서 다시 시작한다(한컴 PDF: 바깥 위 여백 283 인 표의 이어진 쪽 칸 틀이 본문 위 아래 2.8pt)
   // 갈린 칸 안의 표는 이어진 쪽에서 그 칸 내용 위(contMT)부터 — 한컴 PDF: 바깥 표 여백 141·칸 위 여백 283 아래 안쪽 표 여백 141 에서 다시 시작
   const contTop = contMT + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[hdrRows]
   const outB = num(findChildByLocalName(tbl, "outMargin"), "bottom")
   const cellSplit = tbl.getAttribute("pageBreak") === "CELL"
   const out: RowPiece[][] = []
+  /** 행마다 묶음 끝(rowGroupEnds)·그 행에서 끝나는 여러 행 칸. 처음 쓸 때 한 번만 만든다 */
+  let groupEnds: number[] | undefined, spanEnds: CellModel[][] | undefined
+  const spanEndsAt = (r: number): CellModel[] => {
+    if (!spanEnds) {
+      spanEnds = Array.from({ length: nRows }, () => [])
+      for (const c of cells) if (c.rs > 1 && c.ra + c.rs - 1 < nRows) spanEnds[c.ra + c.rs - 1].push(c)
+    }
+    return spanEnds[r]
+  }
   // 문단을 따라 흐르는 표가 쪽 위가 아닌 자리에서 첫 행을 못 놓으면(칸 첫 줄도 안 들거나 행이 넘치면) 다음 행처럼 표째 다음 쪽 맨 위로
   // (같은 판이 저장·인쇄한 한컴 PDF: 쪽 바닥 72749 에 앵커한 위아래 배치 10행 표가 통째 다음 쪽 — 저장본도 표 뒤 문단이 다음 쪽 vertpos 23096 = 표 sz)
   const flows = (findChildByLocalName(tbl, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA"
@@ -222,7 +233,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 쪽 나눔으로 저장한 별표 — 넘기면 다음 쪽에 앞 행 나머지만 두고 빈 쪽이 하나 더 생겼다, 짝 8건이 쪽 수 +1)
     if (!first && r >= hdrRows && spanStarts.has(r) && !cells.some(c => c.rs > 1 && c.ra < r && c.ra + c.rs > r && (out[c.ra]?.[0]?.page ?? page) < page)) { page++; y = contTop; first = true }
     // 칸 안 나눔은 이 행의 한 행짜리 칸 줄로 가른다(reflow 와 같다) — 여러 행에 걸친 칸은 가르지 않고 그 행 위치에 그린다
-    const rowCells = cells.filter(c => c.ra === r && c.rs === 1)
+    const rowCells = byRow[r].filter(c => c.rs === 1)
     const splittable = cellSplit && r >= hdrRows && rowCells.length > 0
     // 한 칸 행의 겹치지 않는 떠 있는 개체가 쪽을 넘게 쌓이면 개체째 다음 쪽 맨 위로 — 조각은 그 쪽 개체 바닥 + 칸 아래 여백까지
     // (한컴 PDF: 칸 하나의 쪽 높이 사진 다섯 장이 쪽마다 한 장, 둘째 쪽부터는 위 오프셋 −3360 을 버리고 칸 위 여백 아래)
@@ -250,7 +261,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     }
     // 한컴이 이 행을 이미 쪽에서 갈라 저장했으면(칸 줄 vertpos 되돌아감) 그 자리 그대로 가른다
     const boxes = splittable ? new Map(rowCells.map(c => [c.el, cellLineBoxes(c, BODY_H)] as const)) : undefined
-    const hParts = boxes ? Math.max(0, ...[...boxes.values()].flatMap(bs => bs.map(b => b.part))) : 0
+    const hParts = boxes ? maxOf([...boxes.values()].flatMap(bs => bs.map(b => b.part)), 0) : 0
     // 갈라 저장한 행이라도 행 글 전체가 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다 — 행을 가르지 않는다
     // (같은 판 한컴 PDF: 두 줄 칸을 첫 줄 뒤에서 갈라 저장했는데 쪽 바닥까지 165pt 가 남아 인쇄는 그 쪽에 두 줄과 뒤 두 행까지)
     // 글만 든 칸만 본다: 칸 안 표·그림은 줄 바닥에 높이가 잡히지 않는다(별표 틀 칸 안 13행 표가 다음 쪽으로 간 것을 "다 든다"고 봤다).
@@ -259,7 +270,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       const bs = boxes.get(c.el) ?? []
       if (!bs.length) return true
       if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(c.sub!, t))) return false
-      return y + c.marginT + Math.max(...bs.map(q => q.bottom)) + c.marginB + outB <= pageBottom
+      return y + c.marginT + maxOf(bs.map(q => q.bottom)) + c.marginB + outB <= pageBottom
     })
     if (boxes && hParts > 0 && !staleParts) {
       // 첫 조각의 첫 줄도 이 쪽 남은 자리에 안 들면 행째 다음 쪽에서 가른다 — 칸 줄 나눔과 같은 판정(위 여백 + 줄 바닥 ≤ 남은 높이 − 아래 여백)
@@ -304,8 +315,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         }
         // 이 행에서 끝나는 여러 행 칸도 갈라 저장했으면 다음 쪽 조각은 그 칸 같은 부분 내용까지 선다(같은 판 한컴 PDF: 두 행 병합 칸 둘째 부분
         // 21줄이 2쪽 위 270pt 를 차지하고 다음 행은 그 아래 — 한 행 칸 줄만 세면 다음 행이 병합 칸 글 위에 겹쳤다)
-        if (k > 0) for (const c of cells) {
-          if (c.rs < 2 || c.ra + c.rs - 1 !== r) continue
+        if (k > 0) for (const c of spanEndsAt(r)) {
           const inK = cellLineBoxes(c, BODY_H).filter(b => b.part === k)
           if (inK.length) ext = Math.max(ext, inK[inK.length - 1].bottom - inK[0].origin + c.marginT + c.marginB)
         }
@@ -313,12 +323,12 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         // 한컴은 갈라 저장한 표의 sz 높이에 첫 쪽 높이를 담는다(PDF: 첫 쪽 상자 65300, sz 65362) — 가운데 쪽은 다음 쪽 첫 줄 위까지 + 칸 여백(PDF 68820, 계산 68810)
         // (sz 가 첫 부분 내용보다 작으면 저장값이 첫 쪽 높이가 아니다 — 쪽 바닥까지). 첫 쪽 조각은 그 행 칸 저장 높이와 이 쪽 내용 중 큰 것을 넘지 않는다
         // (같은 판이 저장·인쇄한 한컴 PDF: 48행 표의 갈린 행 첫 쪽 칸 틀이 칸 높이 2116 에서 끝나고 쪽 바닥까지 17pt 가 빈다 — 가운데 칸 글도 그 안에서 맞춘다)
-        const cellH = Math.max(0, ...rowCells.map(c => num(findChildByLocalName(c.el, "cellSz"), "height")))
+        const cellH = maxOf(rowCells.map(c => num(findChildByLocalName(c.el, "cellSz"), "height")), 0)
         const firstH = Math.min(declared > 0 && ty + declared - y >= ext ? Math.min(pageBottom - y, ty + declared - y) : pageBottom - y, Math.max(ext, cellH))
         // 두 쪽에 갈린 행의 가운데·아래 정렬 칸(칸 높이 고정 표는 모든 칸)은 글이 덜 차도 저장 높이만큼 선다 — 다음 쪽 조각은 칸 저장 높이에서
         // 첫 쪽 조각을 뺀 만큼(조판과 같은 규칙. 같은 판 PDF: 가운데 정렬 63,539 칸의 다음 쪽 조각 305.58pt, 남은 글만 세면 304.26pt)
         // (몫이 다음 쪽에 다 들지 않으면 칸 저장 높이는 두 쪽 나눔과 맞지 않는다 — 한컴이라면 또 갈랐을 것이니 남은 글만 센다)
-        const share = last && k === 1 ? Math.max(0, ...rowCells.filter(c => tbl.getAttribute("noAdjust") === "1" || /^(CENTER|BOTTOM)$/.test(c.sub?.getAttribute("vertAlign") ?? "")).map(c => c.h - firstPh).filter(v => v <= pageBottom - contTop)) : 0
+        const share = last && k === 1 ? maxOf(rowCells.filter(c => tbl.getAttribute("noAdjust") === "1" || /^(CENTER|BOTTOM)$/.test(c.sub?.getAttribute("vertAlign") ?? "")).map(c => c.h - firstPh).filter(v => v <= pageBottom - contTop), 0) : 0
         const ph = last ? Math.max(ext, share) : k === 0 ? firstH : toNext > 0 ? Math.min(pageBottom - contTop, toNext) : pageBottom - contTop
         if (k === 0) firstPh = ph
         pieces.push({ page, y, h: ph, range })
@@ -331,7 +341,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
             for (const b of bs) { if (led.has(b.seg)) continue; const f = floatSpan(b.seg, y + c.marginT + b.top - from, contTop + c.marginT); if (f && f.pages > span) { span = f.pages; spanEnd = f.endY } }
           }
           if (span > 0) {
-            const nextTop = Math.min(...rowCells.map(c => { const b = (boxes.get(c.el) ?? []).find(x => x.part === k + 1); return b ? contTop + c.marginT + b.top - b.origin : Number.POSITIVE_INFINITY }))
+            const nextTop = minOf(rowCells.map(c => { const b = (boxes.get(c.el) ?? []).find(x => x.part === k + 1); return b ? contTop + c.marginT + b.top - b.origin : Number.POSITIVE_INFINITY }))
             const skip = nextTop < spanEnd - 100 ? span + 1 : span
             for (let e = 1; e < skip; e++) pieces.push({ page: page + e, y: contTop, h: pageBottom - contTop, range: new Map(rowCells.map(c => [c.el, [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]])) })
             page += skip
@@ -379,7 +389,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           const off = from.get(c.el) ?? 0
           const ls = (lines.get(c.el) ?? []).filter(l => l[0] >= off)
           if (!ls.length) { cuts.push([c.el, off, off]); continue }
-          const end = Math.max(...ls.map(l => l[1]))
+          const end = maxOf(ls.map(l => l[1]))
           const k = ls.findIndex((l, i) => c.marginT + (l[1] + (off === 0 && i === 0 && ls.length > 1 ? sp0.get(c.el) ?? 0 : 0) - off) > avail - c.marginB)
           if (k < 0) { cuts.push([c.el, off, end + 1]); continue }
           allFit = false
@@ -393,9 +403,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           // 칸 글은 다 들어가고 행 높이만 쪽을 넘는다 — 다음 쪽에 통째로 들어가는 행이면 행째 다음 쪽(한컴 PDF: 저장 높이 21905 사진 행이
           // 쪽 바닥에서 잘리지 않고 다음 쪽 맨 위에서 시작), 다음 쪽에도 안 들어가면 이 쪽 바닥까지(남는 높이는 버린다)
           // 이 행에서 시작하는 여러 행 칸의 글도 이 쪽 조각에 들어야 한다(같은 판 한컴 PDF: 두 줄 병합 칸이 쪽 바닥 남은 자리에 안 드는 연락처 표가 통째 다음 쪽)
-          const spanCells = cells.filter(c => c.ra === r && c.rs > 1)
+          const spanCells = byRow[r].filter(c => c.rs > 1)
           // 쪽 나눔으로 저장한 여러 행 칸은 첫 부분만 이 쪽에 들면 된다(같은 판 한컴 PDF: 첫 줄 뒤를 나눠 저장한 두 행 병합 칸 다섯이 쪽 바닥에 첫 줄만 두고 다음 행부터 다음 쪽)
-          const spanExt = (c: CellModel): number => { const bs = cellLineBoxes(c, BODY_H); return bs.some(b => b.part > 0) ? Math.max(...bs.filter(b => b.part === 0).map(b => b.bottom)) : cellContentExtent(c) }
+          const spanExt = (c: CellModel): number => { const bs = cellLineBoxes(c, BODY_H); return bs.some(b => b.part > 0) ? maxOf(bs.filter(b => b.part === 0).map(b => b.bottom)) : cellContentExtent(c) }
           if (!first && h <= pageBottom - contTop && [...rowCells.map(c => cellContentExtent(c) + c.marginT + c.marginB), ...spanCells.map(c => spanExt(c) + c.marginT + c.marginB)].some(e => e > avail)) { page++; y = contTop; first = true; break }
           // 갈린 칸 안의 표는 남는 행 높이를 버리지 않고 다음 쪽 맨 위에 잇는다(같은 PDF: 빈 행 조각 34pt). 본문 표는 이 쪽 바닥까지 —
           // 다만 한 쪽에 드는 행이고 칸 정렬대로 놓은 글이 이 쪽에 다 들며 남는 높이가 크면(1000 넘게) 그 몫도 다음 쪽 맨 위 빈 조각으로 잇는다
@@ -437,9 +447,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     if (!first && y + h + (cellSplit ? 0 : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
     // 칸을 쪼개지 않는 표(나눔 TABLE)는 여러 행 칸이 묶은 행들을 쪼갤 수 없다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽
     // (한컴 PDF: 두 행 병합 칸 "3 BOM 자동 작성 정확도" 묶음의 첫 행이 앞 쪽에 들어도 두 행을 함께 다음 쪽 맨 위로)
-    else if (!first && tbl.getAttribute("pageBreak") === "TABLE" && r >= hdrRows && !cells.some(c => c.ra < r && c.ra + c.rs > r)) {
-      let end = r + 1
-      for (let grown = true; grown;) { grown = false; for (const c of cells) if (c.ra >= r && c.ra < end && c.ra + c.rs > end) { end = c.ra + c.rs; grown = true } }
+    else if (!first && tbl.getAttribute("pageBreak") === "TABLE" && r >= hdrRows && (groupEnds ??= rowGroupEnds(cells, nRows))[r] >= 0) {
+      const end = groupEnds[r]
       const groupH = rowY[Math.min(end, nRows)] - rowY[r]
       if (end > r + 1 && y + groupH + outB > pageBottom && groupH <= pageBottom - contTop) { page++; y = contTop; first = true }
     }

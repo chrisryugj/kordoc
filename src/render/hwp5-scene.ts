@@ -36,6 +36,7 @@ import { createXmlParser } from "../hwpx/parser-shared.js"
 import { hwpFaceToCssStack, DEFAULT_PARA_GEOM, type RenderStyles, type RenderBorderEdge, type RenderBorderFill, type ParaAlign } from "./head-styles.js"
 import { renderSectionRoots, assemblePageSvgs, escapeXml, type RenderSvgOptions, type HwpxPagesResult, type SectionRoot, type RenderImages } from "./svg-render.js"
 import { KordocError } from "../utils.js"
+import { pixelLimitWarning } from "./section-prep.js"
 import type { ParseWarning } from "../types.js"
 
 // record.ts 미정의 태그 (HWPTAG_BEGIN = 0x10)
@@ -556,6 +557,8 @@ export function renderHwp5Records(
     const entry = binData.get(storageId)
     if (!entry) return ref // 누락은 렌더러가 placeholder + 경고
     if (entry.data.length > maxImg) { warnings.push(`이미지 ${entry.name} ${(entry.data.length / 1048576).toFixed(1)}MB — 한도 초과로 생략`); return ref }
+    const overPixels = options?.maxImagePixels ? pixelLimitWarning(entry.name, entry.data, options.maxImagePixels) : undefined
+    if (overPixels) { warnings.push(overPixels); return ref }
     if (totalImgBytes + entry.data.length > MAX_TOTAL_IMAGE_BYTES) { warnings.push(`이미지 누적 ${Math.round(MAX_TOTAL_IMAGE_BYTES / 1048576)}MB 한도 초과 — 이후 생략`); return ref }
     totalImgBytes += entry.data.length
     images.set(ref, { dataUri: `data:${detectImageMime(entry.data) ?? "image/jpeg"};base64,${entry.data.toString("base64")}` })

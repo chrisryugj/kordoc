@@ -12,6 +12,20 @@ export function toInt32(v: string | undefined, fallback = 0): number {
   return n > 0x7fffffff ? n - 0x100000000 : n
 }
 
+/** 가장 큰 값(빈 목록이면 init). 칸·줄·개체가 수십만인 문서에서 펼침 인자(Math.max(...))는 호출 스택을 넘었다 */
+export function maxOf(values: Iterable<number>, init = Number.NEGATIVE_INFINITY): number {
+  let m = init
+  for (const v of values) m = Math.max(m, v)
+  return m
+}
+
+/** 가장 작은 값(빈 목록이면 init). maxOf 와 같은 까닭 */
+export function minOf(values: Iterable<number>, init = Number.POSITIVE_INFINITY): number {
+  let m = init
+  for (const v of values) m = Math.min(m, v)
+  return m
+}
+
 /** 셀 하나가 주는 경계 제약: boundary[a] + size = boundary[b] */
 export interface SpanConstraint {
   a: number
@@ -29,23 +43,7 @@ export function solveBoundaries(constraints: SpanConstraint[], count: number, to
   const x = new Array<number | undefined>(count + 1).fill(undefined)
   x[0] = 0
   if (total != null && total > 0) x[count] = total
-  let changed = true
-  let guard = 0
-  while (changed && guard++ < count + 8) {
-    changed = false
-    for (const c of constraints) {
-      if (c.a < 0 || c.b > count || c.a >= c.b) continue
-      const xa = x[c.a]
-      const xb = x[c.b]
-      if (xa != null && xb == null) {
-        x[c.b] = xa + c.size
-        changed = true
-      } else if (xb != null && xa == null) {
-        x[c.a] = xb - c.size
-        changed = true
-      }
-    }
-  }
+  propagateBoundaries(constraints, count, x)
   // 잔여 미해결 경계 — 좌우 확정 경계 사이 균등 보간
   let i = 0
   while (i <= count) {
@@ -66,6 +64,56 @@ export function solveBoundaries(constraints: SpanConstraint[], count: number, to
   return out
 }
 
+/** 작은 수부터 꺼내는 이진 힙. 되풀이 훑기를 사건 차례(바퀴, 번호)로 바꾼 두 풀이가 쓴다 */
+function minHeap(): { push: (k: number) => void; pop: () => number; size: () => number } {
+  const a: number[] = []
+  return {
+    size: () => a.length,
+    push(k) {
+      let i = a.push(k) - 1
+      while (i > 0) { const p = (i - 1) >> 1; if (a[p] <= k) break; a[i] = a[p]; i = p }
+      a[i] = k
+    },
+    pop() {
+      const top = a[0], last = a.pop()!
+      if (a.length) {
+        let i = 0
+        for (;;) {
+          let c = 2 * i + 1
+          if (c >= a.length) break
+          if (c + 1 < a.length && a[c + 1] < a[c]) c++
+          if (a[c] >= last) break
+          a[i] = a[c]; i = c
+        }
+        a[i] = last
+      }
+      return top
+    },
+  }
+}
+
+/**
+ * 경계 전파: 제약을 문서 차례로 되풀이해 훑으며(한 바퀴 = 한 번 훑기) 한쪽 끝만 정해진 제약이 다른 끝을 정하던 것과 같은 결과를
+ * 사건 차례(바퀴, 제약 번호)로 낸다. 되풀이 훑기는 거꾸로 적힌 너비 없는 1행 64,000칸 표에서 바퀴마다 경계 하나만 풀려 10초였다.
+ * 경계가 정해지면 거기 닿은 제약은 같은 바퀴의 뒤 번호면 그 바퀴, 아니면 다음 바퀴에 볼 차례가 된다(바퀴 상한도 종전과 같다)
+ */
+function propagateBoundaries(constraints: SpanConstraint[], count: number, x: Array<number | undefined>): void {
+  const m = constraints.length
+  const touch: number[][] = Array.from({ length: count + 1 }, () => [])
+  constraints.forEach((c, i) => { if (c.a >= 0 && c.b <= count && c.a < c.b) { touch[c.a].push(i); touch[c.b].push(i) } })
+  /** 사건 = 바퀴 × m + 제약 번호 */
+  const events = minHeap()
+  const settled = (v: number, pass: number, at: number): void => { for (const i of touch[v]) events.push((i > at ? pass : pass + 1) * m + i) }
+  for (let v = 0; v <= count; v++) if (x[v] != null) settled(v, 1, -1)
+  while (events.size()) {
+    const key = events.pop(), pass = Math.floor(key / m), i = key - pass * m
+    if (pass > count + 8) break
+    const c = constraints[i], xa = x[c.a], xb = x[c.b]
+    if (xa != null && xb == null) { x[c.b] = xa + c.size; settled(c.b, pass, i) }
+    else if (xb != null && xa == null) { x[c.a] = xb - c.size; settled(c.a, pass, i) }
+  }
+}
+
 /**
  * 열 경계 = 칸을 왼쪽부터 이은 가장 긴 길(x[b] = max(x[a] + 칸 너비), 열 너비는 음수가 아니다). 행마다 칸 너비 합이 다르게 저장된
  * 표에서 한컴은 경계마다 거기서 끝나는 칸 중 가장 먼 끝을 잡는다 — 그 길의 끝이 표 sz 너비와 같다. 전체 폭 칸은 끝만 정하므로 빼고
@@ -73,11 +121,14 @@ export function solveBoundaries(constraints: SpanConstraint[], count: number, to
  * 닿지 않는 경계가 있으면 null
  */
 export function longestPathBoundaries(constraints: SpanConstraint[], count: number): { x: number[]; tight: boolean[] } | null {
-  const inner = constraints.filter(c => c.a >= 0 && c.b <= count && c.a < c.b && !(c.a === 0 && c.b === count))
+  // 경계마다 거기서 끝나는·시작하는 칸만 본다. 경계마다 모든 칸을 훑으면 1행 64,000칸 표가 8초였다
+  const byEnd: SpanConstraint[][] = Array.from({ length: count + 1 }, () => [])
+  const byStart: SpanConstraint[][] = Array.from({ length: count + 1 }, () => [])
+  for (const c of constraints) if (c.a >= 0 && c.b <= count && c.a < c.b && !(c.a === 0 && c.b === count)) { byEnd[c.b].push(c); byStart[c.a].push(c) }
   const x = new Array<number>(count + 1).fill(Number.NEGATIVE_INFINITY)
   x[0] = 0
   for (let k = 1; k <= count; k++) {
-    for (const c of inner) if (c.b === k && x[c.a] > Number.NEGATIVE_INFINITY) x[k] = Math.max(x[k], x[c.a] + c.size)
+    for (const c of byEnd[k]) if (x[c.a] > Number.NEGATIVE_INFINITY) x[k] = Math.max(x[k], x[c.a] + c.size)
     if (x[k] === Number.NEGATIVE_INFINITY) return null
     x[k] = Math.max(x[k], x[k - 1])
   }
@@ -85,7 +136,7 @@ export function longestPathBoundaries(constraints: SpanConstraint[], count: numb
   y[count] = 0
   for (let k = count - 1; k >= 0; k--) {
     y[k] = y[k + 1]
-    for (const c of inner) if (c.a === k && y[c.b] > Number.NEGATIVE_INFINITY) y[k] = Math.max(y[k], c.size + y[c.b])
+    for (const c of byStart[k]) if (y[c.b] > Number.NEGATIVE_INFINITY) y[k] = Math.max(y[k], c.size + y[c.b])
   }
   return { x, tight: x.map((v, k) => Math.abs(v + y[k] - x[count]) <= 2) }
 }
@@ -155,13 +206,30 @@ export function solveRowHeights(
   // 미확정 행은 위에서부터 — 그 행에서 끝나는 여러 행 칸의 (저장 높이 − 앞 행 합) 중 큰 값(앞 행이 다 정해진 칸만). 문서 순서로 풀면
   // 위에서 시작한 큰 병합 칸이 아래 행을 먼저 정했다(같은 판 PDF: 13행 칸 22322 가 정한 28행 1953 대신 2행 칸 1666 − 27행 1382 = 284,
   // 29행은 3행 칸 3866 에 맞춰 2200 — 칸 틀 16.5pt·22.1pt)
+  // 행마다 그 행에서 끝나는 칸만 본다. 행마다 모든 여러 행 칸을 훑으면 행 수 × 칸 수였다
+  const endsAt: Array<typeof spans> = Array.from({ length: rowCount }, () => [])
+  for (const s of spans) if (s.rows.length && s.rows[s.rows.length - 1] >= 0) endsAt[s.rows[s.rows.length - 1]].push(s)
   for (let r = 0; r < rowCount; r++) {
     if (h[r] !== 0) continue
     let need = 0
-    for (const { c, rows } of spans) if (rows[rows.length - 1] === r && rows.slice(0, -1).every(q => h[q] > 0) && c.height <= maxTotal) need = Math.max(need, c.height - rows.slice(0, -1).reduce((t, q) => t + h[q], 0))
+    for (const { c, rows } of endsAt[r]) if (rows.slice(0, -1).every(q => h[q] > 0) && c.height <= maxTotal) need = Math.max(need, c.height - rows.slice(0, -1).reduce((t, q) => t + h[q], 0))
     if (need > 0) h[r] = need
   }
-  for (let again = true; again;) { again = false; for (let k = 0; k < spans.length; k++) if (!done.has(k) && solve(k, true)) again = true }
+  // 미확정 행이 하나뿐인 칸을 문서 차례로 되풀이해 훑으며 푸는 것과 같은 결과를 사건 차례(바퀴, 칸 번호)로 낸다. 행이 정해지면 그 행이 든 칸만
+  // 같은 바퀴의 뒤 번호면 그 바퀴, 아니면 다음 바퀴에 다시 본다. 되풀이 훑기는 아래에서 위로만 풀리는 병합 칸 사슬(2만 행)이 바퀴마다 한 칸이라 7초였다
+  const missingN = spans.map(({ rows }) => rows.reduce((n, r) => n + (h[r] === 0 ? 1 : 0), 0))
+  const spansOf: number[][] = Array.from({ length: rowCount }, () => [])
+  spans.forEach(({ rows }, k) => { for (const r of rows) if (r >= 0) spansOf[r].push(k) })
+  const S = spans.length, events = minHeap()
+  for (let k = 0; k < S; k++) events.push(S + k)
+  while (events.size()) {
+    const key = events.pop(), pass = Math.floor(key / S), k = key - pass * S
+    // 미확정 행이 둘 이상인 칸은 solve 가 그대로 돌아온다
+    if (done.has(k) || missingN[k] > 1) continue
+    const row = spans[k].rows.find(r => h[r] === 0)
+    if (!solve(k, true) || row === undefined || row < 0) continue
+    for (const j of spansOf[row]) { missingN[j]--; events.push((j > k ? pass : pass + 1) * S + j) }
+  }
   for (let k = 0; k < spans.length; k++) if (!done.has(k)) solve(k, false)
   // 여러 행 칸의 저장 높이가 (한 행 칸으로 이미 정해진) 그 행들 합보다 크면 모자란 만큼 마지막 행이 자란다 — 끝 행이 위인 칸부터
   // 채워 겹친 칸이 같은 모자람을 두 번 키우지 않게 하고, 표 높이(maxTotal, 저장 sz)를 넘겨 키우지 않는다(쪽을 넘는 표의 sz 는 첫 쪽 조각).

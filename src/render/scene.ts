@@ -67,6 +67,9 @@ export function unionBBox(a: PageBBox, b: PageBBox): PageBBox {
 export class RegionCollector {
   readonly regions: RenderRegion[] = []
   private readonly counters = new Map<RenderObjectType, number>()
+  /** id → region, region 마다 쪽 → 첫 조각. 조각마다 region 목록·조각 목록을 훑으면 줄마다 새 쪽인 문단(20만 쪽)이 쪽 수의 제곱이었다 */
+  private readonly byId = new Map<string, RenderRegion>()
+  private readonly pageFrags = new Map<RenderRegion, Map<number, PageBBox>>()
 
   add(type: RenderObjectType, bbox: PageBBox, extra: { sourceId?: string; parentId?: string } = {}): string {
     const seq = (this.counters.get(type) ?? 0) + 1
@@ -76,15 +79,18 @@ export class RegionCollector {
     if (extra.sourceId) region.sourceId = extra.sourceId
     if (extra.parentId) region.parentId = extra.parentId
     this.regions.push(region)
+    this.byId.set(id, region)
+    this.pageFrags.set(region, new Map([[bbox.page, bbox]]))
     return id
   }
 
   addFragment(id: string, bbox: PageBBox): void {
-    const r = this.regions.find((x) => x.id === id)
+    const r = this.byId.get(id)
     if (!r) return
     // 같은 페이지 조각은 합집합, 다른 페이지면 새 조각
-    const same = r.regions.find((f) => f.page === bbox.page)
+    const frags = this.pageFrags.get(r)!
+    const same = frags.get(bbox.page)
     if (same) Object.assign(same, unionBBox(same, bbox))
-    else r.regions.push(bbox)
+    else { r.regions.push(bbox); frags.set(bbox.page, bbox) }
   }
 }

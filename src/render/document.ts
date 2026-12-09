@@ -24,6 +24,7 @@ import type { RenderScene, RenderSourceFormat } from "./scene.js"
 import { renderSceneToHtml } from "./html.js"
 import { rasterizePageSvg } from "./rasterize.js"
 import { renderHtmlToPdf } from "./pdf.js"
+import { MAX_PIXELS } from "../image/transcode.js"
 
 export type RenderFormat = "svg" | "html" | "png" | "jpeg" | "pdf"
 
@@ -37,6 +38,8 @@ export interface SceneRenderOptions {
   reflowMode?: WrapMode
   highlights?: string[]
   maxImageBytes?: number
+  /** 이미지 1장의 머리에 적힌 화소 수 상한(넘으면 빼고 경고). renderDocument 의 PNG·JPEG·PDF 는 기본 MAX_PIXELS(3,600만) */
+  maxImagePixels?: number
 }
 
 export interface SceneRenderResult {
@@ -165,20 +168,41 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
  * 선택 결과가 비면(범위 밖) KordocError.
  */
 export async function renderDocumentToScene(input: RenderInput, options: SceneRenderOptions = {}): Promise<SceneRenderResult> {
-  const buffer = await loadBuffer(input)
-  const source = await sourceFormatOf(buffer)
-  const select = options.pages !== undefined
+  const { scene, pageSvgs } = await renderPages(input, options, pageSelect(options))
+  return { scene, pageSvgs }
+}
+
+/** options.pages → 쪽 선택(선택 결과가 비면 KordocError). 없으면 전 쪽(undefined) */
+function pageSelect(options: SceneRenderOptions): PageSelect | undefined {
+  return options.pages !== undefined
     ? (pageCount: number) => {
       const set = parsePageRange(options.pages!, pageCount)
       if (set.size === 0) throw new KordocError(`선택한 페이지가 없습니다 — 문서는 ${pageCount}쪽 (pages: ${JSON.stringify(options.pages)})`)
       return set
     }
     : undefined
-  const renderOptions = { reflow: options.reflow ?? true, reflowMode: options.reflowMode, highlights: options.highlights, maxImageBytes: options.maxImageBytes }
-  const { scene, pageSvgs } = source === "hwp"
+}
+
+async function renderPages(input: RenderInput, options: SceneRenderOptions, select?: PageSelect): Promise<HwpxPagesResult> {
+  const buffer = await loadBuffer(input)
+  const source = await sourceFormatOf(buffer)
+  const renderOptions = { reflow: options.reflow ?? true, reflowMode: options.reflowMode, highlights: options.highlights, maxImageBytes: options.maxImageBytes, maxImagePixels: options.maxImagePixels }
+  return source === "hwp"
     ? await renderHwp(buffer, { ...renderOptions, password: options.password }, select)
     : await renderHwpxPages(buffer, { ...renderOptions, password: options.password }, select)
-  return { scene, pageSvgs }
+}
+
+/**
+ * 한 문서(레이아웃 HTML·PDF)에 함께 싣는 선택 쪽 SVG. 쪽은 그림 심볼 없이 #binN 참조만 두고 심볼·defs 는 defs 로 한 번만 싣는다.
+ * 쪽마다 독립 SVG 를 차례로 넣으면 그림 data URL 을 쪽 수만큼 되실어 30MB 그림을 20쪽에서 쓰는 문서가 RangeError(문자열 상한)였다
+ */
+async function renderSharedPages(input: RenderInput, options: SceneRenderOptions): Promise<SceneRenderResult & { defs: string }> {
+  const select = pageSelect(options)
+  let chosen: Set<number> | undefined
+  // 선택만 받아 두고 독립 쪽 SVG 는 만들지 않는다(조립은 아래에서 한 번에)
+  const r = await renderPages(input, options, pageCount => { chosen = select?.(pageCount); return new Set() })
+  const { svgs, defs } = r.sharedPageSvgs(chosen ? [...chosen].sort((a, b) => a - b) : r.scene.pages.map(p => p.page))
+  return { scene: r.scene, pageSvgs: svgs, defs }
 }
 
 /** 한 번 조판한 문서 — 쪽 SVG 는 부를 때 조립한다(미리보기처럼 쪽을 차례로 넘기는 쓰임) */
@@ -203,7 +227,11 @@ export async function layoutDocument(input: RenderInput, options: Omit<SceneRend
 
 /** 통합 렌더 — 포맷별 자산. 래스터·PDF 는 선택 페이지만 처리한다 */
 export async function renderDocument(input: RenderInput, options: RenderDocumentOptions): Promise<RenderDocumentResult> {
-  const { scene, pageSvgs } = await renderDocumentToScene(input, options)
+  // PNG·JPEG·PDF 는 그림을 화소대로 푼다(래스터는 이 프로세스, PDF 는 Chromium). 머리에 적힌 화소 수가 PDF 그림 경로와 같은 상한을 넘는 그림은 빼고 경고한다.
+  // 20000×20000 1비트 PNG(48KB) 하나로 PNG 렌더 RSS 가 3.6GB 였다. SVG·HTML 은 그림을 풀지 않고 그대로 싣는다
+  if ((options.format === "png" || options.format === "jpeg" || options.format === "pdf") && options.maxImagePixels === undefined) options = { ...options, maxImagePixels: MAX_PIXELS }
+  const shared = options.format === "html" || options.format === "pdf" ? await renderSharedPages(input, options) : undefined
+  const { scene, pageSvgs } = shared ?? await renderDocumentToScene(input, options)
   const pageNos = [...pageSvgs.keys()].sort((a, b) => a - b)
   const sizeOf = (n: number) => scene.pages.find(p => p.page === n)!
   const assets: RenderAsset[] = []
@@ -212,7 +240,7 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
       for (const n of pageNos) { const p = sizeOf(n); assets.push({ format: "svg", page: n, data: pageSvgs.get(n)!, width: p.width, height: p.height, mimeType: "image/svg+xml" }) }
       break
     case "html":
-      assets.push({ format: "html", data: renderSceneToHtml(scene, pageSvgs, { title: options.title }), mimeType: "text/html" })
+      assets.push({ format: "html", data: renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs }), mimeType: "text/html" })
       break
     case "png":
     case "jpeg":
@@ -223,7 +251,7 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
       }
       break
     case "pdf": {
-      const html = renderSceneToHtml(scene, pageSvgs, { title: options.title })
+      const html = renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs })
       assets.push({ format: "pdf", data: await renderHtmlToPdf(html, { browserExecutablePath: options.browserExecutablePath }), mimeType: "application/pdf" })
       break
     }

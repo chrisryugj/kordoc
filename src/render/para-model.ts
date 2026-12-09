@@ -421,7 +421,46 @@ export function collectCells(tbl: Element): CellModel[] {
       })
     }
   }
-  return cells
+  return budgetCells(tbl, cells)
+}
+
+/** 여러 행 칸이 덮는 행 수 합의 상한(칸 수 상한 MAX_TABLE_CELLS 의 10배). 행 높이 풀이·쪽 나눔이 칸마다 덮는 행을 훑는다 */
+export const MAX_TABLE_SPAN_ROWS = 2_000_000
+
+/** collectCells 가 병합 예산을 넘어 버린 칸 수(표마다). 표를 그리는 쪽이 경고한다 */
+export const droppedCells = new WeakMap<Element, number>()
+
+/**
+ * 표 칸 주소·병합 수 예산(손상·악성 입력 막이, 파서 table/builder.ts 칸 예산과 같은 생각). 행·열 끝(주소 + 병합 수)이 칸 수에 비례한 예산
+ * (2 × 칸 수 + 64)을 넘으면 그 축은 칸들이 실제로 쓴 경계(시작·끝)의 차례로 다시 매긴다. 칸끼리의 위아래·좌우 차례와 병합 관계는 그대로,
+ * 아무 칸도 시작·끝하지 않는 빈 주소만 접힌다. 칸 하나의 rowAddr 1,000만이 행 배열 1,000만 개를 잡아 1KB 문서가 RSS 2.6GB, 5,000만이면 프로세스가 죽었다.
+ * 여러 행 칸이 덮는 행 수 합이 MAX_TABLE_SPAN_ROWS 를 넘게 하는 칸은 버린다(droppedCells)
+ */
+function budgetCells(tbl: Element, cells: CellModel[]): CellModel[] {
+  const limit = 2 * cells.length + 64
+  let rows = 0, cols = 0
+  for (const c of cells) { if (c.ra + c.rs > rows) rows = c.ra + c.rs; if (c.ca + c.cs > cols) cols = c.ca + c.cs }
+  if (rows > limit) denseAxis(cells, "ra", "rs")
+  if (cols > limit) denseAxis(cells, "ca", "cs")
+  let spanRows = 0, dropped = 0
+  const kept: CellModel[] = []
+  for (const c of cells) {
+    if (c.rs > 1 && (spanRows += c.rs) > MAX_TABLE_SPAN_ROWS) { dropped++; continue }
+    kept.push(c)
+  }
+  if (dropped) droppedCells.set(tbl, dropped)
+  return kept
+}
+
+/** 한 축의 칸 주소·병합 수를 쓰인 경계 차례로 다시 매긴다 */
+function denseAxis(cells: CellModel[], at: "ra" | "ca", span: "rs" | "cs"): void {
+  const lines = new Set<number>()
+  for (const c of cells) { lines.add(c[at]); lines.add(c[at] + c[span]) }
+  const rank = new Map([...lines].sort((a, b) => a - b).map((v, i) => [v, i]))
+  for (const c of cells) {
+    const a = rank.get(c[at])!, b = rank.get(c[at] + c[span])!
+    c[at] = a; c[span] = b - a
+  }
 }
 
 /** 표 행마다 실효 높이(HWPUNIT) — measureTableHeight 와 같은 모델. 쪽에 걸친 표를 행 단위로 나눌 때 쓴다.
@@ -461,6 +500,35 @@ export function tableRowCount(cells: Array<{ ra: number; rs: number }>): number 
   let n = 0
   for (const c of cells) if (c.ra + c.rs > n) n = c.ra + c.rs
   return n
+}
+
+/** 칸을 시작 행마다 문서 차례대로 모은다. 행마다 cells.filter 로 훑으면 행 수 × 칸 수였다(48,000행 표 25초) */
+export function cellsByRow<T extends { ra: number }>(cells: T[], nRows: number): T[][] {
+  const out: T[][] = Array.from({ length: nRows }, () => [])
+  for (const c of cells) if (c.ra < nRows) out[c.ra].push(c)
+  return out
+}
+
+/**
+ * 행마다 그 행에서 시작하는 묶음(여러 행 칸이 이어 묶은 행들)의 끝 행(제외). 앞 행에서 시작한 여러 행 칸이 걸쳐 내려오는 행은 −1.
+ * 묶음 안 행은 모두 걸친 행이라 묶음을 재는 구간이 겹치지 않아 행 수 + 칸 수에 끝난다
+ */
+export function rowGroupEnds(cells: Array<{ ra: number; rs: number }>, nRows: number): number[] {
+  const reach = new Array<number>(nRows).fill(0), open = new Array<number>(nRows + 1).fill(0)
+  for (const c of cells) {
+    if (c.ra >= nRows) continue
+    if (c.ra + c.rs > reach[c.ra]) reach[c.ra] = c.ra + c.rs
+    if (c.rs > 1) { open[c.ra + 1]++; open[Math.min(c.ra + c.rs, nRows)]-- }
+  }
+  const out = new Array<number>(nRows).fill(-1)
+  for (let r = 0, crossing = 0; r < nRows; r++) {
+    crossing += open[r]
+    if (crossing > 0) continue
+    let end = r + 1
+    for (let k = r; k < end && k < nRows; k++) if (reach[k] > end) end = reach[k]
+    out[r] = end
+  }
+  return out
 }
 
 /** 다시 짜기(reflow)가 줄을 만들어 넣은 문단 — 한컴이 저장한 줄과 가른다(표 행 유지 판정) */

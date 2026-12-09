@@ -1,6 +1,7 @@
 /** 떠 있는 개체의 기준계와 문단 원점 해석. 그리기 문맥에서 필요한 기하만 받는다. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { num, measureTableHeight, captionExtra, type ParaObj, type ParaModel, type ExtentMemo } from "./para-model.js"
+import { maxOf } from "./layout.js"
 
 interface AnchorContext {
   geom: { PW: number; PH: number; ML: number; MT: number; BODY_W: number; BODY_H: number }
@@ -21,7 +22,7 @@ export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): 
   for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
     const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
     const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
-    const below = Math.max(0, ...placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
+    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
     const top = Math.max(below, cell ? Math.max(0, raw) : raw)
     tops.set(q.el, top + num(omQ, "top"))
     const bottom = top + num(omQ, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(omQ, "bottom")
@@ -135,7 +136,7 @@ export function squareStackTops(m: ParaModel, memo: ExtentMemo): Map<Element, nu
     const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin"), raw = num(pos, "vertOffset")
     const x0 = num(pos, "horzOffset"), x1 = x0 + num(om, "left") + q.width + num(om, "right")
     const own = Math.max(0, raw >= 2 ** 31 ? raw - 2 ** 32 : raw)
-    const below = Math.max(0, ...placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
+    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
     const top = Math.max(below, own)
     if (below > own) out.set(q.el, top)
     placed.push({ x0, x1, bottom: top + num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom") })
