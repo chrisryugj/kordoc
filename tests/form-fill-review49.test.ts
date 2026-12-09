@@ -234,3 +234,19 @@ describe("49차 리뷰: 양식 채우기", () => {
     }
   })
 })
+
+describe("49차 뒤: 인식(dry-run)도 이름표만 있는 행의 옆 칸을 필드로 내지 않는다", () => {
+  it("\"구 분 | 위원장 | 위 원 | 간 사\" 가운데 행의 옆 칸 짝이 없다", async () => {
+    const { extractFormFields } = await import("../src/form/recognize.js")
+    const cell = (text: string) => ({ text, rowSpan: 1, colSpan: 1 })
+    const table = { rows: 3, cols: 4, hasHeader: false, cells: [
+      [cell("성명"), cell(""), cell("직위"), cell("")],
+      [cell("구 분"), cell("위원장"), cell("위 원"), cell("간 사")],
+      [cell("소속"), cell(""), cell("연락처"), cell("")],
+    ] }
+    const r = extractFormFields([{ type: "table", table } as never])
+    const labels = r.fields.map(f => `${f.label}=${f.value}`)
+    assert.ok(!labels.some(l => l.startsWith("위원장=") || l.startsWith("구 분=") || l.startsWith("위 원=")), labels.join(", "))
+    assert.ok(labels.some(l => l.startsWith("성명=")), labels.join(", "))
+  })
+})

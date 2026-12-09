@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel } from "./match.js"
+import { scanInlineSegments, normalizeLabel, isAllLabelRow } from "./match.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
 export const LABEL_KEYWORDS = new Set([
@@ -277,6 +277,11 @@ function extractFromTable(table: IRTable): FormField[] {
         while (c < table.cols && covered[r][c]) c++
         return c
       }
+      // 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사")의 옆 칸은 다음 머리다. 채우기도 그 칸에 쓰지 않는다(isAllLabelRow).
+      // 종전엔 dry-run 이 "총무과장 = 서울물연구원장" 같은 짝을 내 채우기 결과와 어긋났다
+      const anchors = table.cells[r]?.filter((_, c) => !covered[r][c]) ?? []
+      // 여러 행에 걸친 행 머리가 있는 행("성명(2행) | 김철수 | 연락처", 다시 채운 서식)은 짝 판정이 갈려 종전대로 본다
+      if ((anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
       for (let c = 0; c < table.cols - 1; c++) {
         if (covered[r][c]) continue
         const labelCell = table.cells[r]?.[c]
