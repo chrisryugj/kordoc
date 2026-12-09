@@ -29,8 +29,12 @@ export interface BuildTableOptions {
 }
 
 export function buildTable(rows: CellContext[][], options?: BuildTableOptions): IRTable {
-  const maxRows = options?.maxRows ?? MAX_ROWS
   const colCap = options?.maxCols ?? MAX_COLS
+  // 줄 수 상한은 칸 예산(MAX_TABLE_CELLS)으로 잰다: 열이 적은 명부(1만 줄 + 머리 줄)의 마지막 줄이 알림 없이 빠졌다(가린 사본에 그 줄의
+  // 개인정보가 남았다). 열이 많은 표는 종전처럼 MAX_ROWS 까지
+  let width = 1
+  if (rows.length > MAX_ROWS) for (const r of rows) width = Math.min(colCap, Math.max(width, r.reduce((n, c) => n + c.colSpan, 0)))
+  const maxRows = options?.maxRows ?? Math.max(MAX_ROWS, Math.floor(MAX_TABLE_CELLS / width))
   if (rows.length > maxRows) rows = rows.slice(0, maxRows)
   const numRows = rows.length
 
