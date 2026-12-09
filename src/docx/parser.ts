@@ -23,6 +23,7 @@ import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.j
 import { docxComments } from "./comments.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { parsePageRange } from "../page-range.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -946,12 +947,30 @@ function collectNonFallbackImagedata(node: Element, out: Element[] = [], depth =
   return out
 }
 
+/**
+ * 그림 설명(imageAlt) — a:blip 을 담은 wp:inline·wp:anchor 의 wp:docPr@descr. 자동 생성·경로·파일 이름·
+ * 프로그램이 매긴 이름은 cleanImageAlt 가 뺀다. v:imagedata(VML)·설명 없는 그림은 null
+ */
+function imageAltOf(blip: Element): string | null {
+  let el = blip.parentNode as Element | null
+  for (let depth = 0; el && el.nodeType === 1 && depth < 12; depth++, el = el.parentNode as Element | null) {
+    if (matchesLocal(el, "inline") || matchesLocal(el, "anchor")) {
+      const docPr = getChildElements(el, "docPr")[0]
+      const descr = docPr ? cleanImageAlt(getAttr(docPr, "descr")) : null
+      return descr ? escapeLiteralTags(escapeLiteralDollar(descr)) : null
+    }
+    if (matchesLocal(el, "drawing") || matchesLocal(el, "p")) return null
+  }
+  return null
+}
+
 function emitParagraphImages(
   p: Element,
   imageMap: Map<string, string>,
   linked: Set<string>,
   out: IRBlock[],
   pageOf?: (blip: Element) => number,
+  withAlt = false,
 ): void {
   for (const blip of collectParagraphBlips(p)) {
     // a:blip은 r:embed, v:imagedata는 r:id
@@ -960,7 +979,8 @@ function emitParagraphImages(
     const filename = imageMap.get(embedId)
     if (!filename) continue
     linked.add(embedId)
-    out.push({ type: "image", text: filename, ...(pageOf ? { pageNumber: pageOf(blip) } : {}) })
+    const alt = withAlt ? imageAltOf(blip) : null
+    out.push({ type: "image", text: filename, ...(pageOf ? { pageNumber: pageOf(blip) } : {}), ...(alt ? { alt } : {}) })
   }
 }
 
@@ -1148,6 +1168,7 @@ export async function parseDocxDocument(
   // 6. 이미지 맵 — 본문 워크에서 문단 위치에 맞춰 인라인 방출하려면 먼저 구성
   const { imageMap, images } = await buildImageMap(zip, rels, doc, warnings, readImages)
   const linkedImages = new Set<string>()
+  const withAlt = !!options?.imageAlt
 
   const blocks: IRBlock[] = []
   const bodyEl = body[0]
@@ -1184,13 +1205,13 @@ export async function parseDocxDocument(
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
       if (block) blocks.push(block)
       // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)
-      if (imageMap.size > 0) emitParagraphImages(el, imageMap, linkedImages, blocks, pageOf)
+      if (imageMap.size > 0) emitParagraphImages(el, imageMap, linkedImages, blocks, pageOf, withAlt)
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
       // 텍스트박스(도형 안 글) 문단 — 앵커 문단 뒤에 별도 블록으로
       for (const tp of collectTextboxParagraphs(el)) {
         const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
         if (tb) blocks.push(tb)
-        if (imageMap.size > 0) emitParagraphImages(tp, imageMap, linkedImages, blocks, pageOf)
+        if (imageMap.size > 0) emitParagraphImages(tp, imageMap, linkedImages, blocks, pageOf, withAlt)
         if (graphicParts.size > 0) emitParagraphGraphics(tp, graphicParts, blocks)
       }
     } else if (localName === "tbl") {
@@ -1207,8 +1228,20 @@ export async function parseDocxDocument(
 
   // 본문 워크에서 링크되지 않은 이미지(표 셀 안 등)는 문서 끝에 참조 추가 —
   // 위치는 부정확하지만 "파일만 저장되고 본문 링크 없음"을 방지
+  // 설명은 그 그림을 가리키는 첫 a:blip 의 것
+  const trailingAlt = new Map<string, string>()
+  if (withAlt && linkedImages.size < imageMap.size) {
+    for (const blip of findElements(doc.documentElement, "blip")) {
+      const embedId = getAttr(blip, "embed")
+      if (!embedId || linkedImages.has(embedId) || trailingAlt.has(embedId)) continue
+      const alt = imageAltOf(blip)
+      if (alt) trailingAlt.set(embedId, alt)
+    }
+  }
   for (const [embedId, filename] of imageMap) {
-    if (!linkedImages.has(embedId)) blocks.push({ type: "image", text: filename, ...(imagePages.has(embedId) ? { pageNumber: imagePages.get(embedId) } : {}) })
+    if (linkedImages.has(embedId)) continue
+    const alt = trailingAlt.get(embedId)
+    blocks.push({ type: "image", text: filename, ...(imagePages.has(embedId) ? { pageNumber: imagePages.get(embedId) } : {}), ...(alt ? { alt } : {}) })
   }
 
   // 쪽 범위(-p·pages) — Word 조판 쪽으로 거른다. 표지가 없는 문서는 쪽이 없어 종전처럼 거르지 않는다

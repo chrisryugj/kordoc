@@ -858,3 +858,61 @@ describe("DOCX 미주", () => {
     assert.match(r.blocks[0].footnoteText ?? "", /미주 글/)
   })
 })
+
+describe("DOCX 그림 대체 텍스트(imageAlt)", () => {
+  const IMG_REL = `<Relationship Id="rId200" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>`
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const files = { "word/media/image1.png": PNG }
+  const WP = `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`
+  const A = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"`
+  /** wp:inline(글자처럼) 또는 wp:anchor(떠 있는) 그림 — descr 가 없으면 속성을 빼고 */
+  const pic = (descr?: string, kind: "inline" | "anchor" = "inline") =>
+    `<w:r><w:drawing><wp:${kind} ${WP}><wp:docPr id="1" name="그림 1"${descr === undefined ? "" : ` descr="${descr}"`}/>` +
+    `<a:graphic ${A}><a:graphicData><a:blip r:embed="rId200"/></a:graphicData></a:graphic></wp:${kind}></w:drawing></w:r>`
+  const doc = (body: string) => createDocx(body, { relationships: IMG_REL, files })
+  const md = async (body: string, opts?: Record<string, unknown>) => {
+    const r = await parse(await doc(body), opts)
+    assert.ok(r.success)
+    if (!r.success) throw new Error("parse 실패")
+    return r
+  }
+
+  it("켜면 wp:docPr@descr 를 그림 다음 줄 *그림: 설명* 과 블록 alt 로 낸다 — 글자처럼·떠 있는 그림 모두", async () => {
+    for (const kind of ["inline", "anchor"] as const) {
+      const r = await md(`<w:p>${pic("세포막의 인지질 이중층", kind)}</w:p>`, { imageAlt: true })
+      assert.match(r.markdown, /!\[image\]\(image_001\.png\)\n\*그림: 세포막의 인지질 이중층\*/, kind)
+      assert.equal(r.blocks.find(b => b.type === "image")?.alt, "세포막의 인지질 이중층", kind)
+    }
+  })
+
+  it("기본(끔)이면 설명이 있어도 출력이 설명 없는 문서와 같다", async () => {
+    const off = await md(`<w:p><w:r><w:t>본문</w:t></w:r>${pic("세포막 그림")}</w:p>`)
+    const none = await md(`<w:p><w:r><w:t>본문</w:t></w:r>${pic()}</w:p>`)
+    assert.equal(off.markdown, none.markdown)
+    assert.equal(off.blocks.find(b => b.type === "image")?.alt, undefined)
+  })
+
+  it("켜도 자동 생성 설명·경로·파일 이름·기본 이름은 내지 않는다", async () => {
+    for (const descr of [
+      "텍스트, 스크린샷이(가) 표시된 사진 자동 생성된 설명",
+      "C:\\Users\\kim\\Desktop\\표지.png",
+      "image3.jpeg",
+      "Picture 2",
+    ]) {
+      const r = await md(`<w:p>${pic(descr)}</w:p>`, { imageAlt: true })
+      assert.doesNotMatch(r.markdown, /\*그림:/, descr)
+      assert.equal(r.blocks.find(b => b.type === "image")?.alt, undefined, descr)
+    }
+  })
+
+  it("표 칸 안 그림(문서 끝에 붙는 그림)도 설명을 단다", async () => {
+    const r = await md(`<w:tbl><w:tr><w:tc><w:p>${pic("칸 안 그림 설명")}</w:p></w:tc></w:tr></w:tbl>`, { imageAlt: true })
+    assert.match(r.markdown, /!\[image\]\(image_001\.png\)\n\*그림: 칸 안 그림 설명\*/)
+  })
+
+  it("images: false 여도 내고, 리터럴 $ 는 \\$ 로 담는다", async () => {
+    const r = await md(`<w:p>${pic("가격 $5 안내도")}</w:p>`, { imageAlt: true, images: false })
+    assert.equal(r.blocks.find(b => b.type === "image")?.alt, "가격 \\$5 안내도")
+    assert.match(r.markdown, /\*그림: 가격 \\\$5 안내도\*/)
+  })
+})
