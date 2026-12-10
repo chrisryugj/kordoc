@@ -331,7 +331,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       warnings.push({ message: `이미지 인라인 실패 — 원본 파일 참조로 폴백: ${inlineErr instanceof Error ? inlineErr.message : "알 수 없는 오류"}`, code: "SKIPPED_IMAGE" })
     }
   }
-  const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos) : undefined
+  const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos, warnings) : undefined
   return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos }
 }
 

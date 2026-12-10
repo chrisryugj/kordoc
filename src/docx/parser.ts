@@ -365,7 +365,7 @@ export async function parseDocxDocument(
   const commentsFile = zip.file("word/comments.xml")
   if (commentsFile) {
     try {
-      memos = locateMemoBlocks(blocks, docxComments(parseXml(await readZipEntry(commentsFile, "text"), warnings, "word/comments.xml"), bodyEl))
+      memos = locateMemoBlocks(blocks, docxComments(parseXml(await readZipEntry(commentsFile, "text"), warnings, "word/comments.xml"), bodyEl), warnings)
     } catch (err) {
       warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 메모(comments.xml) 읽기 실패: ${err instanceof Error ? err.message : String(err)}` })
     }

@@ -881,7 +881,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (reader.truncatedTables) {
     warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 ${reader.truncatedTables}개가 표 크기 상한(열 ${MAX_COLS}, 칸 ${MAX_TABLE_CELLS})을 넘어 뒤 행·열을 잘랐습니다` })
   }
-  const memos = locateMemoBlocks(blocks, reader.memos)
+  const memos = locateMemoBlocks(blocks, reader.memos, warnings)
   const outline: OutlineItem[] = blocks.flatMap(block =>
     block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])
   return {

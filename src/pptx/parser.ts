@@ -24,7 +24,7 @@ import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.j
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { mathSpan } from "../math-span.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
-import { locateMemoBlocks } from "../memo-notes.js"
+import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
@@ -719,6 +719,7 @@ export async function parsePptxDocument(
   let authors: Map<string, string> | undefined // 메모가 있는 슬라이드를 처음 만날 때 읽는다
   // 읽은 메모 파트: 슬라이드 여럿이 같은 메모 파트를 가리켜도 한 번만 읽는다(슬라이드·노트 파트와 같은 까닭)
   const readComments = new Set<string>()
+  const memoBudgetLeft = memoBudget()
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
@@ -763,8 +764,8 @@ export async function parsePptxDocument(
           if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
         }
         const found = slideComments(docs, root, authors)
-        // 블록 순번은 이 슬라이드 블록 안에서 — 못 찾으면 슬라이드 첫 블록
-        for (const m of locateMemoBlocks(blocks.slice(first), found)) {
+        // 블록 순번은 이 슬라이드 블록 안에서 — 못 찾으면 슬라이드 첫 블록. 메모 수·글 상한은 문서 하나로 센다
+        for (const m of locateMemoBlocks(blocks.slice(first), found, warnings, memoBudgetLeft)) {
           if (m.blockIndex !== undefined) m.blockIndex += first
           else if (blocks.length > first) m.blockIndex = first
           memos.push(m)

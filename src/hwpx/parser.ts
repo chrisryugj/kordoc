@@ -220,7 +220,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     .map(b => ({ level: b.level!, text: b.text!, pageNumber: b.pageNumber }))
 
   const markdown = blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
-  const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list) : undefined
+  const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
   return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos }
 }
 

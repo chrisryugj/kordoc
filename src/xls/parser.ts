@@ -394,12 +394,13 @@ export function parseXlsDocumentSync(
   const metadata: DocumentMetadata = {
     pageCount: totalSheets,
   }
+  const located = memos.length ? locateMemoBlocks(allBlocks, memos, warnings) : []
 
   return {
     markdown: blocksToMarkdown(allBlocks, { tableFormat: options?.tableFormat }),
     blocks: allBlocks,
     metadata,
     warnings: warnings.length > 0 ? warnings : undefined,
-    ...(memos.length ? { memos: locateMemoBlocks(allBlocks, memos) } : {}),
+    ...(located.length ? { memos: located } : {}),
   }
 }

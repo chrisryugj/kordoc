@@ -652,6 +652,7 @@ export async function parseXlsxDocument(
   }
 
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
+  const located = memos.length ? locateMemoBlocks(blocks, memos, warnings) : []
 
-  return { markdown, blocks, metadata, warnings: warnings.length > 0 ? warnings : undefined, ...(memos.length ? { memos: locateMemoBlocks(blocks, memos) } : {}) }
+  return { markdown, blocks, metadata, warnings: warnings.length > 0 ? warnings : undefined, ...(located.length ? { memos: located } : {}) }
 }
