@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.72] - 2026-12-10
+
 ### Security
 
 - MCP 쓰기 도구: 쓸 파일마다(쪽 파일 `_page_NNN`·조각·regions.json·tables.json 포함) 파일 정체(dev·ino)로 입력과 견주고, 하나라도 같으면 아무것도 쓰기 전에 거절한다. convert_to_hwpx 는 경로 글자만, extract_profile·render_document·crop_regions·extract_tables 는 아예 견주지 않아 출력 이름이 입력의 하드 링크(다른 이름·확장자)면 원본 HWP·HWPX 를 HWPX·JSON·SVG 로 덮고 성공이라 답했다(→ 원본 그대로, 거절). 값 파일(fill_form fields_file)·도장 그림(place_seal)·generate_document 의 모양 PDF·서식 프로필·그림·patch_document 교체 그림도 입력으로 본다. build_agency_pack 의 into_path 는 종전대로 출력과 같아도 된다(팩을 다 읽은 뒤 그 자리에 갱신)
