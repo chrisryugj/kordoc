@@ -218,12 +218,13 @@ function bandTable(t: IRTable, starts: Anchor[][], V: boolean[][], H: boolean[][
   const emptyBand = list.every(blank)
   let rightEnd = 0 // 펼침 인자 Math.max(...) 는 칸 약 12만 개부터 스택 넘침
   if (!keepEmptyCols) for (const a of list) rightEnd = Math.max(rightEnd, a.c + a.cs)
-  for (let right = rightEnd; right > 1;) {
-    const starts = list.filter(a => a.c === right - 1)
-    if (!starts.length || !starts.every(blank) || starts.length === list.length) break
-    list = list.filter(a => a.c !== right - 1).map(a => (a.c + a.cs === right ? { ...a, cs: a.cs - 1 } : a))
-    right--
-  }
+  // 열마다 그 열에서 시작하는 칸 수·글 있는 칸 수를 한 번 세고 오른쪽 끝에서 한 번 훑는다. 종전엔 접는 열마다 칸 목록 전체를
+  // 걸러 열 수 × 칸 수였다(2,500×400 표 5.6초). 접는 열에서 시작한 칸은 빼고, 그 열까지 걸친 칸은 남은 폭으로 줄인다
+  const startsAt = new Array<number>(rightEnd).fill(0), filledAt = new Array<number>(rightEnd).fill(0)
+  if (rightEnd) for (const a of list) { startsAt[a.c]++; if (!blank(a)) filledAt[a.c]++ }
+  let right = rightEnd, removed = 0
+  while (right > 1 && startsAt[right - 1] && !filledAt[right - 1] && startsAt[right - 1] !== list.length - removed) removed += startsAt[--right]
+  if (right < rightEnd) list = list.filter(a => a.c < right).map(a => (a.c + a.cs > right ? { ...a, cs: right - a.c } : a))
   const colB = new Set<number>(), rowB = new Set<number>()
   for (const a of list) { colB.add(a.c); colB.add(a.c + a.cs); rowB.add(a.r); rowB.add(a.r + a.rs) }
   const cx = [...colB].sort((x, y) => x - y), rx = [...rowB].sort((x, y) => x - y)
