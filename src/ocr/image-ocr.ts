@@ -19,6 +19,7 @@ import { applyImageFormulas } from "./image-formula.js"
 import { detectRulingLines, rulingToPdfLines } from "./ruling-lines.js"
 import { MAX_OCR_PIXELS, builtinOcrConfig, cellEdgeHorizontals, cellEdgeVerticals, ocrItemsToBlocks, pageLines, recognizeOcrPage, reportModelDownload } from "./pdf-ocr.js"
 import { deskewPage, rotateQuarter, straightenPhoto, verticalsStraightened } from "./deskew.js"
+import type { ModelFetchGate } from "./fetch-gate.js"
 import type { PageRaster } from "./page-images.js"
 import { imageFormat, type ImageKind } from "../detect.js"
 import { MAX_PIXELS, bmpToRgba, encodePng } from "../image/transcode.js"
@@ -59,11 +60,13 @@ export interface ImageOcrResult {
   raster?: PageRaster
 }
 
-/** 이미지 버퍼 → OCR → IRBlock[] (표 괘선 감지 포함). page 는 1부터 — 멀티페이지 TIFF 만 2 이상 */
+/** 이미지 버퍼 → OCR → IRBlock[] (표 괘선 감지 포함). page 는 1부터 — 멀티페이지 TIFF 만 2 이상.
+ *  fetchGate 는 문서 하나(멀티페이지 이미지·삽입 그림 전체)의 손글씨 rec 받기를 한 번으로 묶는다 */
 export async function parseImageDocument(
   buffer: ArrayBuffer,
   options?: ParseOptions,
   page = 1,
+  fetchGate?: ModelFetchGate,
 ): Promise<ImageOcrResult> {
   const warnings: ParseWarning[] = []
 
@@ -99,7 +102,7 @@ export async function parseImageDocument(
   let data = deskewed.rgba
   const angle = deskewed.angle
 
-  const config = builtinOcrConfig(options)
+  const config = fetchGate ? { ...builtinOcrConfig(options), fetchGate } : builtinOcrConfig(options)
   await ensureOcrModelsFor(config.models, reportModelDownload)
   if (config.handwriting && !config.autoRec?.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
   const engine = await getOcrEngine(config.models)

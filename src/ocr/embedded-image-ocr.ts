@@ -16,6 +16,8 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
   const ocr = options?.ocr
   if (ocr !== true && ocr !== "force" && typeof ocr !== "function") return false
   const { parseImageDocument } = await import("./image-ocr.js")
+  // 손글씨 rec 받기는 문서(전체 그림)에 한 번
+  const fetchGate = (await import("./pdf-ocr.js")).newModelFetchGate()
   let inserted = false, unreadable = 0
   let failed: string | null = null
   const walk = async (list: IRBlock[], depth: number): Promise<void> => {
@@ -31,7 +33,7 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
       let found: IRBlock[]
       try {
         const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-        found = (await parseImageDocument(buf, options)).blocks
+        found = (await parseImageDocument(buf, options, 1, fetchGate)).blocks
       } catch (err) {
         // 모델·sharp 가 없으면 그림마다 같은 실패라 한 번만 알리고 멈춘다
         failed = err instanceof Error ? err.message : String(err)

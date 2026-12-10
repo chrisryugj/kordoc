@@ -276,6 +276,8 @@ export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): P
     const wanted = pageCount > 1 && options?.pages ? parsePageRange(options.pages, pageCount) : null
     const blocks: IRBlock[] = [], warnings: ParseWarning[] = [], lines: OcrPageLines[] = [], images: ExtractedImage[] = []
     let imageBytes = 0, skippedPages = 0, pixels = 0
+    // 손글씨 rec 받기는 문서(전체 페이지)에 한 번
+    const fetchGate = options?.ocr === false ? undefined : (await import("./ocr/pdf-ocr.js")).newModelFetchGate()
     for (let page = 1; page <= pageCount; page++) {
       if (wanted && !wanted.has(page)) continue
       // 작게 압축된 페이지가 수천 개거나 아주 큰 TIFF·DCX — 디코딩하기 전에 헤더 크기로 상한 확인
@@ -289,7 +291,7 @@ export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): P
       // 페이지 이미지 누적 바이트는 PDF 와 같은 상한 — 넘으면 자리 표시만 남긴다
       if (img && options?.images !== false && (imageBytes += img.data.length) <= MAX_PAGE_IMAGE_BYTES) images.push(img)
       else if (options?.images !== false) skippedPages++
-      const r = options?.ocr === false ? null : await parseImageDocument(buffer, options, page)
+      const r = options?.ocr === false ? null : await parseImageDocument(buffer, options, page, fetchGate)
       if (pageRasters?.full) pageRasters.skip(page) // 상한 뒤 페이지는 디코딩하지 않는다
       else if (pageRasters) {
         // 내장 OCR 이 읽은 래스터, 없으면(OCR 끔·OcrProvider) 디코딩한 이미지. 디코딩하지 못하면 파싱은 살리고 그 페이지만 빼고 경고한다

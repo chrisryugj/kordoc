@@ -65,6 +65,8 @@ export interface OcrItem {
 
 export interface OcrPageStats {
   droppedLowConf: number
+  /** 검출 상자 수(칸·행 경계로 가르기 전). 0 이면 글이 없는 쪽이라 손글씨 rec 로 다시 읽지 않는다(pdf-ocr withHandwritingRec) */
+  detected?: number
   truncatedBoxes?: number
   /** 주면 저신뢰로 버린 줄을 여기에 모은다 (ocrLines "all") — 없으면 세기만 */
   dropped?: OcrItem[]
@@ -717,6 +719,7 @@ export class OcrEngine {
   ): Promise<OcrItem[]> {
     if (width < DET_MIN_SIZE || height < DET_MIN_SIZE) return []
     const detected = await this.detect(rgba, width, height, tuning, stats)
+    if (stats) stats.detected = detected.length
     // 가로 표를 90° 눕혀 찍은 쪽(통계 간행물 가로 표) — 글줄 상자 대부분이 세로로 길다. 키 큰 상자 몇 개를 그대로·90°·270° 로 읽어
     // 돌린 쪽이 확실히 더 잘 읽히면 그 각을 적고 돌아간다. 상자 하나씩 돌려 읽으면(ROTATE_RATIO) 글은 나와도 표 행·열이 뒤바뀐다
     if (tuning.orientPage && stats && detected.length >= ORIENT_MIN_BOXES) {

@@ -26,6 +26,7 @@ import type { PageImageSink, PageRaster } from "./page-images.js"
 import { copyOcrTextGaps } from "./text-gaps.js"
 import { similarity } from "../diff/text-diff.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, resolveOcrModels, unreadyOcrModels, type OcrModelSelection } from "./models.js"
+import { ModelFetchGate, withPageTimeout } from "./fetch-gate.js"
 import { validateOcrOptions } from "./options.js"
 import { chartPlotItems } from "./ocr-chart-axes.js"
 import { splitOcrContactColumns } from "./ocr-contact-columns.js"
@@ -60,6 +61,8 @@ export interface BuiltinOcrConfig {
   autoRec?: { pageConf: number; gain: number; altConf?: number; sureGain?: number; minDiff?: number; minChars?: number; lazy?: true; fetch?: true }
   /** 자동 OCR(PDF 에서 ocr 을 지정하지 않음): 모델을 받지 않고 캐시 파일을 SHA-256 으로 검증만 한다. 깨졌으면 OCR 하지 않는다 */
   noFetch?: true
+  /** 문서 하나의 손글씨 rec 받기(autoRec.fetch). 없으면 부를 때마다 받아 본다 */
+  fetchGate?: ModelFetchGate
 }
 
 /** 저신뢰로 버린 줄이 많은 쪽을 큰 검출로 다시 읽는 문턱 (recognizeOcrPage) */
@@ -129,6 +132,9 @@ async function withHandwritingRec(
   cellRules?: Array<{ x1: number; y1: number; y2: number; thicknessPx: number }>, rowRules?: Array<{ x1: number; x2: number; y1: number; thicknessPx: number }>,
 ): Promise<OcrItem[]> {
   if (!config.handwriting) return items
+  // 검출 상자가 없는 쪽(빈 쪽)은 다시 읽지 않는다. 같은 검출기로 다시 읽어도 글이 없는데, 글자 수 0 이라 평균 확신도가 0 으로 잡혀
+  // 손글씨 쪽처럼 보였다(빈 쪽마다 손글씨 rec 를 받으러 갔다)
+  if (stats.detected === 0) return items
   const auto: NonNullable<BuiltinOcrConfig["autoRec"]> = config.autoRec ?? AUTO_REC
   const base = meanConfidence(items)
   if (base >= auto.pageConf) return items
@@ -137,7 +143,8 @@ async function withHandwritingRec(
   try {
     // 받지 않는 설정(자동 OCR)은 캐시 파일이 있고 SHA-256 까지 맞을 때만. 크기만 보면 깨진 파일을 받으러 나갔다
     if (auto.lazy && !auto.fetch && (await unreadyOcrModels(config.handwriting)).length) return items
-    if (auto.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
+    // 받는 설정은 문서에 한 번만 받아 본다(실패도 기억). 받는 동안은 쪽 제한 시간이 흐르지 않는다(fetch-gate.ts)
+    if (auto.lazy && auto.fetch && !await (config.fetchGate ?? newModelFetchGate()).ensure(config.handwriting)) return items
     alt = await (await getOcrEngine(config.handwriting)).recognizePage(rgba, width, height, altStats, tuning, cellRules, rowRules)
   } catch (e) {
     // 기본 설정은 손글씨 rec 를 고르지 않았다 — 받기(오프라인)·인식 실패는 기본 rec 결과로 둔다
@@ -154,6 +161,11 @@ async function withHandwritingRec(
   }
   Object.assign(stats, altStats)
   return alt
+}
+
+/** 문서 하나의 손글씨 rec 받기 문지기(fetch-gate.ts). 문서마다 하나를 만들어 설정(fetchGate)에 싣는다 */
+export function newModelFetchGate(): ModelFetchGate {
+  return new ModelFetchGate(sel => ensureOcrModelsFor(sel, reportModelDownload))
 }
 
 /** 다운로드를 알린 모델 — 진행 콜백은 받은 조각마다 오고 첫 콜백도 downloaded > 0 이라, 종전 조건(downloaded === 0)으로는 안내가 나가지 않았다 */
@@ -235,6 +247,9 @@ export async function runPdfOcr(
     if (mode === "builtin" && config.handwriting && !config.autoRec?.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
   }
   const engine = mode === "builtin" ? await getOcrEngine(config.models) : null
+  // 손글씨 rec 받기는 문서에 한 번, 받는 동안은 쪽 제한 시간 밖
+  const gate = config.fetchGate ?? newModelFetchGate()
+  config = { ...config, fetchGate: gate }
 
   const pdfium = await pdfiumMod.PDFiumLibrary.init()
   const doc = await pdfium.loadDocument(new Uint8Array(buffer))
@@ -247,10 +262,11 @@ export async function runPdfOcr(
       const page = doc.getPage(pageNo - 1)
       onProgress?.(++done, targets.size)
       try {
-        const { blocks, lines, raster } = await withTimeout(
+        const { blocks, lines, raster } = await withPageTimeout(
           ocrOnePage(page, pageNo, mode, engine, warnings, detectTables, vectorOps?.get(pageNo), imageRegions?.get(pageNo), config, !!rastersOut),
           PAGE_TIMEOUT_MS,
           `OCR 페이지 ${pageNo} 타임아웃 (${PAGE_TIMEOUT_MS / 1000}초)`,
+          gate,
         )
         result.set(pageNo, blocks)
         // 줄은 블록과 함께 받은 쪽만 — 타임아웃으로 버린 쪽이 뒤늦게 끝나도 섞이지 않는다
