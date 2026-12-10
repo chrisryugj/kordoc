@@ -6,6 +6,7 @@
  *  - 문단은 한 줄. 마크다운 구조(펜스·제목·표·인용)로 읽히는 줄은 앞에 \ 를 붙여 글자로 읽게 하고 위치를 그만큼 민다
  *  - 표는 GFM 표(앞뒤 빈 줄, 머리행 뒤 구분 줄). 칸 글의 | 는 같은 길이의 전각 막대로, 줄바꿈은 빈칸으로(길이 불변)
  *  - 칸이 하나뿐인 표(요약 상자·글 상자)는 데이터 표가 아니라 본문 — 표 줄로 쓰면 표 칸 예외(쉬운 말·쌍점)가 적용돼 놓친다
+ *  - 펼칠 칸(행 × 열)이 상한(MAX_DENSE_CELLS 또는 칸 수의 4배)을 넘는 표는 칸마다 본문 줄 — 빈 칸 수천만 개를 쓰지 않게
  * 위치는 모두 UTF-16 단위(자바스크립트 문자열 위치)다.
  */
 
@@ -74,9 +75,15 @@ export function blocksToLines(blocks: readonly LintBlock[]): Line[] {
     const range = (n: number) => Array.from({ length: n }, (_, i) => i)
     const used = (k: "row" | "col") => [...new Set(cells.map((c) => c.table![k]))].sort((a, b) => a - b)
     // 번호가 띄엄띄엄인 표(row 10000 칸 둘)는 칸이 있는 행·열만 쓴다 — 빈 칸 수천만 개로 펼쳐지지 않게. 보통 표는 빈 행·열도 그대로(열 번호 안내가 원본과 같게)
-    const dense = rows * cols <= Math.max(MAX_DENSE_CELLS, cells.length * 4)
+    const cap = Math.max(MAX_DENSE_CELLS, cells.length * 4)
+    const dense = rows * cols <= cap
     const rowNos = dense ? range(rows) : used("row")
     const colNos = dense ? range(cols) : used("col")
+    // 칸이 있는 행·열만 써도 펼칠 칸이 상한을 넘으면(대각선 칸 4천 개 = 1,600만 칸) 표로 쓰지 않고 칸마다 본문 줄로 검수한다
+    if (rowNos.length * colNos.length > cap) {
+      for (const c of cells) paragraph(c)
+      continue
+    }
     const at = new Map<string, LintBlock>()
     for (const c of cells) {
       const key = `${c.table!.row},${c.table!.col}`
@@ -109,6 +116,28 @@ export function blocksToLines(blocks: readonly LintBlock[]): Line[] {
 
 type RawFinding = { line: number; column?: number; match: string; rule: string; severity: "error" | "warning"; message: string; suggest?: string }
 
+/** pos 가 든 칸(빈 칸은 minLength 글자로 침). 칸은 줄 안 시작 자리 순이고 겹치지 않아 이분 탐색 — 지적마다 칸 목록을 처음부터 훑으면
+ *  칸 4만 개 행에서 제곱이었다 */
+function segmentAt(segments: readonly Segment[], pos: number, minLength: number): Segment | undefined {
+  let lo = 0, hi = segments.length - 1, hit = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (segments[mid].start <= pos) { hit = mid; lo = mid + 1 } else hi = mid - 1
+  }
+  const s = segments[hit]
+  return s && pos < s.start + Math.max(minLength, s.length) ? s : undefined
+}
+
+/** 지적 글이 처음으로 칸 안에서 시작하는 칸 — 첫 칸 시작부터 지적 글이 나오는 자리를 차례로 보며 그 자리가 든 칸을 찾는다 */
+function segmentOfMatch(line: Line, match: string): Segment | undefined {
+  if (!line.segments.length) return undefined
+  for (let p = line.text.indexOf(match, line.segments[0].start); p >= 0; p = line.text.indexOf(match, p + 1)) {
+    const s = segmentAt(line.segments, p, 0)
+    if (s) return s
+  }
+  return undefined
+}
+
 /** 줄·글자 위치 → 블록·블록 안 위치. 글자 위치가 없으면 그 줄의 블록이 하나뿐일 때만 블록을 정하고, 지적 글이 그 블록에 한 번뿐이면 위치까지 */
 function locate(lines: readonly Line[], f: RawFinding): { block: string | null; offset: number | null; room?: number } {
   const line = lines[f.line - 1]
@@ -116,8 +145,7 @@ function locate(lines: readonly Line[], f: RawFinding): { block: string | null; 
   if (f.column !== undefined) {
     const at = f.column - 1
     // 지적 조각이 빈칸으로 시작하면(trim 전 위치) 글이 시작하는 자리로
-    const seg = line.segments.find((s) => at >= s.start && at < s.start + Math.max(1, s.length))
-      ?? line.segments.find((s) => line.text.indexOf(f.match, s.start) >= s.start && line.text.indexOf(f.match, s.start) < s.start + s.length)
+    const seg = segmentAt(line.segments, at, 1) ?? segmentOfMatch(line, f.match)
     if (seg) {
       const found = line.text.indexOf(f.match, Math.max(seg.start, at))
       const start = found >= seg.start && found < seg.start + seg.length ? found : at
