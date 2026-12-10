@@ -619,8 +619,8 @@ const BODY_MAX_PITCH_ABS_EM = 3.5
 const LONE_RIGHT_EM = 3
 
 /**
- * 묶음 오른끝: 가장 오른쪽 끝에 닿은 줄이 하나뿐이고 그 줄이 위아래 이웃 줄과 글자 크기 3.5배 넘게 떨어졌거나 글자 크기가 15% 넘게 달라
- * 어느 이웃과도 이어질 수 없는 줄이며, 그보다 글자 크기
+ * 묶음 오른끝: 가장 오른쪽 끝에 닿은 줄이 하나뿐이고 그 줄이 묶음 첫 줄이나 끝 줄이며, 이웃 줄과 글자 크기 3.5배 넘게 떨어졌거나 글자 크기가
+ * 15% 넘게 달라 이웃과 이어질 수 없는 줄이고, 그보다 글자 크기
  * 3배 안 왼쪽 한 끝(글자 크기 0.25배 안)에 두 줄 이상이 닿았으면 그 끝. 쪽 머리 줄("수업용 소설 해설\t○○○선생")처럼 본문 흐름 밖에
  * 홀로 선 넓은 줄 하나가 묶음에 끼면 그 줄 끝이 오른끝이 되어 본문 찬 줄이 모두 덜 찬 줄로 보였고, 왼쪽 정렬로 잘못 읽어 어절 가운데
  * 꺾임("일이 무⏎엇인가를")을 띄웠다. 홀로 서지 않은 줄은 본문 줄이라 그 끝을 그대로 둔다(한 줄만 오른끝까지 찬 문단이 흔하다)
@@ -630,7 +630,8 @@ function sharedRight(lines: WrapLine[], right: number): number {
   if (lines.length - rest.length !== 1 || rest.length < 2) return right
   const k = lines.findIndex(l => right - l.right < BODY_FULL_TOL * l.fontSize), lone = lines[k]
   const far = (o?: WrapLine) => !o || Math.abs(o.y - lone.y) > BODY_MAX_PITCH_ABS_EM * lone.fontSize || Math.abs(o.fontSize - lone.fontSize) > 0.15 * lone.fontSize
-  if (!far(lines[k - 1]) || !far(lines[k + 1])) return right
+  // 묶음 첫 줄·끝 줄 자리일 때만(쪽 머리·꼬리 줄 꼴). 가운데 낀 작은 글자 줄("* 직업훈련, …" 덧붙임 줄)은 본문 줄 사이 원문 줄바꿈을 가리지 못한다
+  if ((k !== 0 && k !== lines.length - 1) || !far(lines[k - 1]) || !far(lines[k + 1])) return right
   let edge = -Infinity
   for (const l of rest) if (l.right > edge) edge = l.right
   const at = rest.filter(l => edge - l.right < BODY_FULL_TOL * l.fontSize)
