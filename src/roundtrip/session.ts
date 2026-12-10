@@ -20,7 +20,7 @@ import { detectFormat } from "../detect.js"
 import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
-  type SectionScan, type ScanTable, type SpliceEdit,
+  type SectionScan, type ScanTable, type SpliceEdit, type ScanParagraph,
 } from "./source-map.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
@@ -31,7 +31,7 @@ import {
 } from "./patcher.js"
 import { applyCellEdit, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker } from "./markdown-units.js"
-import { minimalTextSplices } from "./inline-edit.js"
+import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 
 // ─── 공개 타입 ───────────────────────────────────────
@@ -132,6 +132,57 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
 
 function u8ToArrayBuffer(u8: Uint8Array): ArrayBuffer {
   return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer
+}
+
+/**
+ * IR 글 → 평문과 서식 조각 (styledInline). IR 은 리터럴 $ 를 \$, 태그 꼴 글자 "<sub>" 를 \< 로 담고 첨자를 <sup>·<sub> 로 감싸며 그 밖
+ * 글자(* ~ ` \)는 그대로다. 그 글자들을 마크다운 이스케이프로 바꿔 넘겨 이스케이프는 원래 글자로, 표지는 서식 조각으로 걷는다.
+ * 편집 글도 같은 규칙이라 블록 글을 고쳐 넘기든 평문을 넘기든 원문 hp:t 와 같은 평문 좌표다
+ */
+function irInline(text: string): { plain: string; segs: string[]; flags: number[] } {
+  return styledInline(text.replace(/\\(?!\$|<\/?(?:u|sup|sub)>)|[*~`]/g, "\\$&"))
+}
+
+/** 다시 읽은 글 비교용 — 공백 차이(접힌 균등 띄어쓰기·탭)와 PUA 표시는 같게 본다 */
+const flatText = (s: string): string => sanitizeText(s).replace(/\s+/g, " ").trim()
+
+/** 고친 문단 — 다시 만든 상태에서 그 블록 글이 want 인지 본다 */
+interface ParaCheck { edit: number; para: ScanParagraph; want: string; before: string; after: string }
+
+const PARA_VERIFY_SKIP = "다시 읽은 글이 편집과 다름: 원문에 그대로 쓸 수 없는 글이라 원본 유지"
+
+/** 섹션의 문단 매핑 대상(본문·글상자 문단, 장식표 제목 칸 문단). 글만 고친 패치는 문단 수·차례를 바꾸지 않아 전후 같은 자리다 */
+function mappedParas(scan: SectionScan): ScanParagraph[] {
+  return [...scan.bodyParagraphs, ...scan.tables.flatMap(t => t.channelCell?.paragraphs ?? [])]
+}
+
+/** 블록 글 → 문단에 쓰는 평문: 표지·이스케이프를 걷고 각주 참조 부호·자동번호 접두를 뗀다 (patchParagraphPlain 의 원래 글과 같은 규칙) */
+function corePlain(text: string, mapping: ParaMapping): string {
+  let plain = irInline(text).plain
+  if (mapping.noteMarks?.length) plain = removeNoteMarks(plain, mapping.noteMarks).text
+  if (mapping.prefixStripped) plain = stripShownHeadMarker(text, plain)
+  return plain
+}
+
+/** 다시 만든 상태에서 고친 블록 글(블록이 없으면 그 문단 글)이 의도한 글과 다른 편집들 */
+function mismatchedParaEdits(prev: SessionState, next: SessionState, checks: ParaCheck[]): ParaCheck[] {
+  if (!checks.length) return []
+  const slots = new Map<ScanParagraph, { s: number; k: number }>()
+  for (const s of new Set(checks.map(c => c.para.sectionIndex))) mappedParas(prev.scans[s]).forEach((p, k) => slots.set(p, { s, k }))
+  const nextSlots = new Map<number, ScanParagraph[]>()
+  const blockOf = new Map<ScanParagraph, number>()
+  for (const [bi, m] of next.paraMap) if (m.para) blockOf.set(m.para, bi)
+  return checks.filter(c => {
+    const at = slots.get(c.para)
+    if (!at || !next.scans[at.s]) return true
+    let list = nextSlots.get(at.s)
+    if (!list) nextSlots.set(at.s, (list = mappedParas(next.scans[at.s])))
+    const para = list[at.k]
+    if (!para) return true
+    const bi = blockOf.get(para)
+    const got = bi !== undefined ? corePlain(next.blocks[bi].text ?? "", next.paraMap.get(bi)!) : para.text
+    return flatText(got) !== flatText(c.want)
+  })
 }
 
 /** IR 셀 텍스트 → 마크다운 렌더와 동일 규칙의 비어있지 않은 라인들 */
@@ -268,8 +319,10 @@ export class HwpxSession {
     const cellCtx = { scans: st.scans, sectionSplices, skipped }
     const seenParas = new Set<number>()
     const seenCells = new Set<string>()
+    const checks: ParaCheck[] = []
 
-    for (const edit of edits) {
+    for (let k = 0; k < edits.length; k++) {
+      const edit = edits[k]
       const i = edit.blockIndex
       const block = st.blocks[i]
       if (!block) {
@@ -329,7 +382,7 @@ export class HwpxSession {
           skipped.push({ reason: "같은 블록에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(edit.newText) })
           continue
         }
-        const n = this.patchParagraphPlain(i, block, edit.newText, sectionSplices, skipped)
+        const n = this.patchParagraphPlain(i, block, edit.newText, sectionSplices, skipped, k, checks)
         // splice가 실제 생성된 편집만 슬롯 점유 (no-op/skip은 후속 편집 허용)
         if (n > 0) seenParas.add(i)
         applied += n
@@ -383,6 +436,14 @@ export class HwpxSession {
       // 세션은 이전 상태 유지 — 깨진 바이트를 노출하지 않는다
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }
+    // 고친 블록 글이 의도한 글인지 다시 읽어 본다. 다르면 그 편집을 빼고 처음부터 다시 적용하고 건너뜀으로 알린다(세션 상태는 아직 그대로)
+    const bad = mismatchedParaEdits(st, newState, checks)
+    if (bad.length) {
+      const drop = new Set(bad.map(c => c.edit))
+      const res = await this.patchBlocksInner(edits.filter((_, k) => !drop.has(k)), options)
+      res.skipped.push(...bad.map(c => ({ reason: PARA_VERIFY_SKIP, before: summarize(c.before), after: summarize(c.after) })))
+      return res
+    }
     this.state = newState
 
     let changes: DiffResult | undefined
@@ -397,7 +458,7 @@ export class HwpxSession {
   /** 문단/헤딩 평문 편집 — patcher.patchParagraphUnit의 평문 입력 버전 */
   private patchParagraphPlain(
     blockIndex: number, block: IRBlock, newTextRaw: string,
-    sectionSplices: SpliceEdit[][], skipped: PatchSkip[],
+    sectionSplices: SpliceEdit[][], skipped: PatchSkip[], editNo: number, checks: ParaCheck[],
   ): number {
     const skip = (reason: string) => {
       skipped.push({ reason, before: summarize(block.text ?? ""), after: summarize(newTextRaw) })
@@ -405,8 +466,8 @@ export class HwpxSession {
     }
     const st = this.state
 
-    // 무변경 — 조용히 통과
-    if (newTextRaw === (block.text ?? "")) return 0
+    // 무변경은 조용히 통과. IR 이스케이프·첨자 표지를 걷은 평문으로 본다: 블록 글과 같은 평문($5)을 넘겨도 다시 쓰지 않는다
+    if (newTextRaw === (block.text ?? "") || irInline(newTextRaw).plain === irInline(block.text ?? "").plain) return 0
 
     if (st.fragmentBlocks.has(blockIndex)) {
       return skip("문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
@@ -419,10 +480,14 @@ export class HwpxSession {
       return skip("문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
     }
 
-    // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙)
-    let newPlain = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" ")
-    // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 글
-    let origPlain = block.text ?? ""
+    // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙). 원래 글·편집 글 모두 IR 이스케이프(\$·\<)를 원래 글자로, 첨자
+    // 표지를 서식 조각으로 걷어 원문 hp:t 와 같은 평문 좌표에 둔다. 종전엔 IR 글 그대로 맞대 늘 어긋나 문단을 통째로 다시 썼다
+    // (역슬래시·태그가 본문 글자로 들어가고 고친 글이 첫 run 에 몰림, 53차 리뷰)
+    const newInline = irInline(newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "))
+    const origInline = irInline(block.text ?? "")
+    let newPlain = newInline.plain
+    // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 평문
+    let origPlain = origInline.plain
 
     // 각주·미주 참조 부호 — 개체가 그리는 글이라 hp:t 에 쓰지 않는다 (patcher 와 동일 규칙)
     if (mapping.noteMarks?.length) {
@@ -446,6 +511,8 @@ export class HwpxSession {
     if (newPlain === "") {
       return skip("블록 비우기/삭제는 미지원 (v1) — 원본 유지")
     }
+    // 머리 기호·각주 부호만 바꾼 편집: 그 몫은 위에서 알렸고 쓸 글은 그대로다
+    if (newPlain === origPlain) return 0
 
     // 기록 후 재파싱 sanitize에서 변형되는 텍스트는 무손실 약속이 깨짐
     if (sanitizeText(newPlain) !== newPlain) {
@@ -454,11 +521,14 @@ export class HwpxSession {
 
     // 바뀐 자리만 고친다(patchHwpx 와 같은 minimalTextSplices): 굵은 run·hp:t 안 탭 요소를 그대로 둔다. 종전엔 문단 글을 첫 run
     // 하나에 몰아 써 굵은 글과 보통 글이 합쳐지고 탭이 공백이 됐다(48차 리뷰). 맞대지 못하면 문단 통째 쓰기
+    // 서식 조각(첨자 run 경계)이 양쪽에 같은 수면 조각마다 제 run 에 쓴다. 각주 부호·머리 기호를 뗀 글은 조각 좌표가 어긋나 문단 단위로
+    const segsUsable = !mapping.noteMarks?.length && !mapping.prefixStripped
     const xml = st.scans[mapping.para.sectionIndex]?.xml
-    const splices = (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain) : null)
+    const splices = (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
     if (splices === null) return skip("문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
+    checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1
   }
 }
