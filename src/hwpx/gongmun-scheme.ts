@@ -89,6 +89,8 @@ export interface Scheme {
   levels: LevelStyle[]
   /** ※ 참고 */
   ref: LevelStyle
+  /** * 주석 줄(원고의 "* …") 정렬 — 없으면 ref 정렬. 글꼴·크기는 ref 와 같다 */
+  noteAlign?: "LEFT" | "JUSTIFY"
   /** 개조식 문서 안의 법정 부호 소제목(가. 기술인력) — legal 스킴은 levels가 담당 */
   sub: LevelStyle
   /** 붙임 */
@@ -246,6 +248,8 @@ export function seoulBangchimScheme(bodyPt = 15, lineSp = 190): Scheme {
       lv("한컴돋움", 13, false, 8, { align: "LEFT", lineSp: 180 }),
     ],
     ref: lv("한컴돋움", 13, false, 0, { align: "LEFT" }),
+    // * 주석 줄은 양쪽: 16건 문서별 최빈값 14건 중 13(※ 는 정답지마다 갈려 정본의 왼쪽 그대로)
+    noteAlign: "JUSTIFY",
     sub: lv("한컴돋움", 13, false, 2),
     attach: lv("한컴돋움", 15, true, 0),
     chapter: lv("HY견고딕", 20, false, 0, { oneLine: true, keepWithNext: true }),
