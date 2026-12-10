@@ -39,6 +39,8 @@ function blockText(b: IRBlock): string {
 export const MAX_MEMO_CHARS = 16 * 1024 * 1024
 /** 문서 하나가 싣는 메모 수 상한. 글이 짧아도 메모마다 객체·JSON 머리가 붙는다(41KB PPTX 메모 30만 개) */
 export const MAX_MEMOS = 10_000
+/** 메모가 붙은 블록을 글 포함으로 찾을 때 훑는 블록 글 상한(자, 문서 하나). 메모가 문서 순서를 오가면 메모마다 블록을 다시 훑었다 */
+const MEMO_SCAN_BUDGET = 64 * 1024 * 1024
 
 /** 메모 예산 — 문서마다 하나. 슬라이드마다 locateMemoBlocks 를 부르는 PPTX 는 같은 것을 넘긴다 */
 export interface MemoBudget {
@@ -46,13 +48,20 @@ export interface MemoBudget {
   count: number
   /** 상한을 넘어 싣지 않은 메모 수 */
   dropped: number
+  /** 남은 찾기 예산과 그것이 모자라 블록을 못 정한 메모 수 */
+  scan: number
+  unplaced: number
   dropWarning?: ParseWarning
+  scanWarning?: ParseWarning
 }
 
-export const memoBudget = (): MemoBudget => ({ chars: 0, count: 0, dropped: 0 })
+export const memoBudget = (): MemoBudget => ({ chars: 0, count: 0, dropped: 0, scan: MEMO_SCAN_BUDGET, unplaced: 0 })
 
 /**
- * 메모마다 붙은 문단이 든 블록 순번 — 문서 순서라 앞 메모의 블록부터 찾고, 없으면 처음부터. 칸 차례는 MemoNote 순서로 맞춘다.
+ * 메모마다 붙은 문단이 든 블록 순번 — 문서 순서라 앞 메모의 블록부터 찾고, 없으면 앞쪽에서. 칸 차례는 MemoNote 순서로 맞춘다.
+ * 문단 글과 같은 글의 블록은 색인으로 찾는다: 메모가 뒤 문단부터 붙으면(PPTX 새 메모는 단 순서) 메모마다 블록을 처음부터 다시 훑어
+ * 메모 수 × 블록 수였다. 앞 메모 블록 뒤에 같은 글 블록이 있으면 그 사이만 글 포함으로 훑고(표 칸 메모는 표 블록이 먼저),
+ * 없으면 앞 메모 블록에서 가장 가까운 앞쪽 같은 글 블록. 같은 글 블록이 없는 문단(표 칸·여러 문단 제목)만 글 포함으로 훑는다.
  * 메모 수·메모 글은 budget 상한까지 싣고, 넘으면 뒤 메모를 빼고 warnings 에 PARTIAL_PARSE
  */
 export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?: ParseWarning[], budget = memoBudget()): MemoNote[] {
@@ -63,10 +72,43 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
     return out
   }
   const keys = blocks.map(b => squash(blockText(b)))
+  const exact = new Map<string, number[]>()
+  keys.forEach((t, j) => {
+    if (!t) return
+    const list = exact.get(t)
+    if (list) list.push(j)
+    else exact.set(t, [j])
+  })
+  const missing = new Set<string>()
+  // [lo, hi) 에서 k 를 품은 첫 블록. 없으면 -1, 찾기 예산이 다하면 -2
+  const scan = (lo: number, hi: number, k: string): number => {
+    for (let j = lo; j < hi; j++) {
+      if (budget.scan <= 0) return -2
+      budget.scan -= keys[j].length + 1
+      if (keys[j].includes(k)) return j
+    }
+    return -1
+  }
   let from = 0
   const find = (k: string): number => {
-    const i = keys.findIndex((t, j) => j >= from && t.includes(k))
-    return i < 0 ? keys.findIndex(t => t.includes(k)) : i
+    const same = exact.get(k)
+    if (same) {
+      // from 이상인 첫 같은 글 블록 (이분 찾기)
+      let lo = 0, hi = same.length
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (same[mid] < from) lo = mid + 1; else hi = mid }
+      if (lo < same.length) {
+        // 찾기 예산이 다하면(-2) 같은 글 블록
+        const j = scan(from, same[lo], k)
+        return j >= 0 ? j : same[lo]
+      }
+      return same[same.length - 1]
+    }
+    if (missing.has(k)) return -1
+    let j = scan(from, keys.length, k)
+    if (j === -1) j = scan(0, from, k)
+    if (j === -1) missing.add(k)
+    if (j === -2) budget.unplaced++
+    return j
   }
   // 바로 앞 메모와 같은 문단이면 찾은 블록이 같다: 한 문단 메모 N 개가 문단 글을 N 번 견주지 않게
   let prev: { paragraph: string; from: number; i: number } | undefined
@@ -95,6 +137,10 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
     out.push(note)
   }
   noteDropped(budget, warnings)
+  if (budget.unplaced && warnings) {
+    budget.scanWarning ??= pushWarning(warnings)
+    budget.scanWarning.message = `메모 ${budget.unplaced}개는 붙은 블록을 찾는 상한을 넘어 블록 순번을 정하지 않았습니다`
+  }
   return out
 }
 
