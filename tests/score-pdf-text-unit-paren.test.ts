@@ -16,6 +16,8 @@ describe("startsNewItem: 한 음절 단위 괄호", () => {
     assert.equal(startsNewItem("앞 항목 끝", "나) 다음 항목"), true)
     assert.equal(startsNewItem("앞 항목 끝", "(3) 다음 항목"), true)
     assert.equal(startsNewItem("…로 분리", "(개선) 통합사업으로 운영"), true)
+    // 법령 별표는 하 다음을 거·너·더 … 로 잇는다 (총포법 시행규칙 행정처분기준 "커."·"터.")
+    assert.equal(startsNewItem("2) 2회 이상 위반", "터. 수출하기 위한 목적으로"), true)
   })
 
   it("본문 찬 줄 뒤 단위 괄호 줄은 꺾임으로 잇는다", () => {
