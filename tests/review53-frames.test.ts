@@ -16,11 +16,16 @@ const cell = (text: string, colSpan = 1): IRCell => {
 }
 
 describe("틀 표 후행 빈 열 접기는 칸 수에 선형 (53차 M3)", () => {
-  it("2,500×400 표(첫 열만 글)의 빈 열 399개를 2초 안에 접는다 (종전 5.6초)", { timeout: 180_000 }, async () => {
-    const r = await runWatched(["frames", "2500", "400"])
-    assert.ok(!r.killed, `RSS ${r.maxRssMB}MB 에서 멈춤`)
-    assert.deepEqual([r.out.rows, r.out.cols], [2500, 1])
-    assert.ok((r.out.ms as number) < 2_000, `${r.out.ms}ms`)
+  // 절대 시간 상한은 느린 CI(특히 gVisor)에서 넘쳐 시간이 늘어나는 비율로 본다: 열 4배(칸 4배)에 선형이면 약 4배,
+  // 종전 열 수 × 칸 수 방식은 2,500×100 0.33초 → 2,500×400 5.6초로 약 17배였다
+  it("2,500×400 표(첫 열만 글)의 빈 열 399개 접기: 열 4배에 시간 10배 미만 (종전 약 17배)", { timeout: 180_000 }, async () => {
+    const small = await runWatched(["frames", "2500", "100"])
+    const big = await runWatched(["frames", "2500", "400"])
+    for (const r of [small, big]) assert.ok(!r.killed, `RSS ${r.maxRssMB}MB 에서 멈춤`)
+    assert.deepEqual([big.out.rows, big.out.cols], [2500, 1])
+    const a = Math.max(small.out.ms as number, 20), b = big.out.ms as number
+    assert.ok(b / a < 10, `2,500×100 ${a}ms → 2,500×400 ${b}ms (${(b / a).toFixed(1)}배)`)
+    assert.ok(b < 30_000, `${b}ms`)
   })
 
   it("빈 열까지 걸친 칸은 남은 폭으로 줄이고, 글 있는 칸이 시작하는 열에서 멈춘다", () => {

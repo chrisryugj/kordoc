@@ -104,12 +104,18 @@ describe("R9 렌더 호출 스택 넘침", () => {
   })
 
   it("저장 줄 20만 개가 모두 vertpos 0(줄마다 새 쪽)인 문단: 쪽 수에 비례한 시간", async () => {
-    const segs = Array.from({ length: 200_000 }, (_, i) => `<hp:lineseg textpos="${i}" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`).join("")
-    const buf = await hwpx(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(200_000)}</hp:t></hp:run><hp:linesegarray>${segs}</hp:linesegarray></hp:p>`))
-    const t0 = performance.now()
-    await ok(buf)
-    // 쪽마다 문단 영역 조각을 더할 때 영역 목록·조각 목록을 다 훑어 쪽 수의 제곱이었다(20만 쪽 24초)
-    const ms = performance.now() - t0
-    assert.ok(ms < 10_000, `${Math.round(ms)}ms`)
+    const run = async (n: number) => {
+      const segs = Array.from({ length: n }, (_, i) => `<hp:lineseg textpos="${i}" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`).join("")
+      const buf = await hwpx(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(n)}</hp:t></hp:run><hp:linesegarray>${segs}</hp:linesegarray></hp:p>`))
+      const t0 = performance.now()
+      await ok(buf)
+      return performance.now() - t0
+    }
+    // 쪽마다 문단 영역 조각을 더할 때 영역 목록·조각 목록을 다 훑어 쪽 수의 제곱이었다(20만 쪽 24초).
+    // 절대 시간 상한은 느린 CI(특히 gVisor)에서 넘쳐 쪽 4배에 시간이 늘어나는 비율로 본다: 선형이면 약 4배, 제곱이면 약 16배
+    const a = Math.max(await run(50_000), 50)
+    const b = await run(200_000)
+    assert.ok(b / a < 10, `5만 쪽 ${Math.round(a)}ms → 20만 쪽 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
+    assert.ok(b < 60_000, `${Math.round(b)}ms`)
   })
 })
