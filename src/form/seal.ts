@@ -23,15 +23,19 @@
 import JSZip from "jszip"
 import { KordocError, precheckZipSize } from "../utils.js"
 import {
-  scanSectionXml, applySplices,
-  type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit,
+  scanSectionXml, applySplices, paraTCharMap,
+  type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit, type TCharMap, type TRange,
 } from "../roundtrip/source-map.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
-import { parseRenderStyles } from "../render/head-styles.js"
+import { parseRenderStyles, type RenderParaGeom } from "../render/head-styles.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 
 const HU_PER_MM = 7200 / 25.4
 const mm2hu = (mm: number): number => Math.round(mm * HU_PER_MM)
+/** 도장 한 변 상한(mm): A4 긴 변보다 조금 크게. 넘으면 hp:sz·hp:pos 정수 속성에 범위 밖 값이 적혔다 */
+const MAX_SEAL_MM = 300
+/** dx·dy 미세조정 상한(mm) */
+const MAX_SHIFT_MM = 1000
 
 /** 도장 배치 요청 */
 export interface SealOp {
@@ -151,21 +155,13 @@ function paraOpenTag(xml: string, para: ScanParagraph): string {
   return end === -1 ? "" : xml.slice(para.start, end + 1)
 }
 
-/** 앵커가 든 run의 charPrIDRef·네임스페이스 프리픽스·run 닫는 위치 */
+/** 앵커 첫 글자가 든 hp:t(tr)의 run charPrIDRef·네임스페이스 프리픽스·run 닫는 위치. 앵커가 run 경계에 걸쳐도(부분 굵게·엔티티 분할)
+ *  첫 글자의 run 이 앵커 대표 크기다 */
 function anchorRunInfo(
   xml: string,
   para: ScanParagraph,
-  anchor: string,
+  tr: TRange | undefined,
 ): { charPr: string; prefix: string; insertAt: number } | null {
-  // 앵커 문자열이 통째로 들어있는 tRange 우선, 없으면 마지막 tRange (run 경계에 걸친 앵커)
-  let tr = para.tRanges.find(r => !r.selfClosing && xml.slice(r.contentStart, r.contentEnd).includes(anchor))
-  if (!tr) {
-    // 앵커가 run 경계에 걸침(부분 굵게·엔티티 분할) — 마지막 run 이 아니라 앵커 첫 글자가
-    // 든 run(앵커 대표 크기)으로 폴백해 글자 크기 배율 드리프트를 줄인다.
-    const head = anchor[0]
-    tr = para.tRanges.find(r => !r.selfClosing && xml.slice(r.contentStart, r.contentEnd).includes(head))
-      ?? para.tRanges[para.tRanges.length - 1]
-  }
   if (!tr) return null
 
   const before = xml.slice(Math.max(0, para.start), tr.contentStart)
@@ -241,13 +237,69 @@ function cellLeftOffsetMm(xml: string, table: ScanTable, cell: ScanCell): number
   return sum / HU_PER_MM
 }
 
-/** 본문 단 폭(mm) — secPr pagePr(용지 − 좌우 여백), 실패 시 150mm */
-function bodyColumnWidthMm(xml: string): number {
-  const page = xml.match(/<[A-Za-z0-9]+:pagePr\b[^>]*\bwidth="(\d+)"[^>]*>/)
-  const margin = xml.match(/<[A-Za-z0-9]+:margin\b[^>]*\bleft="(\d+)"[^>]*\bright="(\d+)"[^>]*>/)
-  if (!page) return 150
-  const w = Number(page[1]) - (margin ? Number(margin[1]) + Number(margin[2]) : 0)
-  return w > 0 ? w / HU_PER_MM : 150
+/**
+ * 본문 단 폭과 오른쪽 여백(mm): secPr pagePr(용지에서 좌우 여백·제본 여백을 뺀 폭), 실패 시 150mm. 렌더(section-prep readSectionGeom)와 같은 규칙:
+ * 용지 치수는 세로 방향으로 저장되고 landscape="NARROWLY" 가 가로라 폭·높이를 바꾼다(종전엔 가로 용지에서도 세로 폭을 써 오른쪽
+ * 정렬 도장이 87mm 왼쪽에 찍혔다). 제본 여백은 TOP_BOTTOM 이 아니면 왼쪽에 더한다
+ */
+function bodyColumnMm(xml: string): { width: number; right: number } {
+  const page = /<[A-Za-z0-9]+:pagePr\b[^>]*>/.exec(xml)
+  const pw = Number(page && attrOf(page[0], "width"))
+  if (!page || !(pw > 0)) return { width: 150, right: 0 }
+  const ph = Number(attrOf(page[0], "height"))
+  const paperW = attrOf(page[0], "landscape") === "NARROWLY" && ph > pw ? ph : pw
+  const margin = /<[A-Za-z0-9]+:margin\b[^>]*>/.exec(xml.slice(page.index))?.[0] ?? ""
+  const mg = (name: string): number => Number(attrOf(margin, name) ?? 0) || 0
+  const gutter = attrOf(page[0], "gutterType") === "TOP_BOTTOM" ? 0 : mg("gutter")
+  const w = paperW - mg("left") - gutter - mg("right")
+  return w > 0 ? { width: w / HU_PER_MM, right: mg("right") / HU_PER_MM } : { width: 150, right: 0 }
+}
+
+/** 줄 간격(mm): 문단 모양 줄 간격 종류별(글자 크기 대비 %·고정·여백만·최소) */
+function linePitchMm(geom: RenderParaGeom | undefined, emMm: number): number {
+  const v = geom?.lineSpacingValue ?? 160
+  switch (geom?.lineSpacingType) {
+    case "FIXED": return v / HU_PER_MM
+    case "BETWEEN_LINES": return emMm + v / HU_PER_MM
+    case "AT_LEAST": return Math.max(emMm, v / HU_PER_MM)
+    default: return (emMm * v) / 100
+  }
+}
+
+/**
+ * 줄 나눔 흉내: 글자 폭을 더해 줄 폭을 넘으면 새 줄. 공백은 줄 끝에 매달리고(넘쳐도 줄을 바꾸지 않는다), 어절 유지(keepWords)면
+ * 넘친 어절째 다음 줄로 넘기되 줄보다 긴 어절은 글자 단위로 끊는다. forced 는 강제 줄 나눔 글자 자리. 줄마다 시작 글자 위치(첫 줄 0)
+ */
+function wrapLineStarts(text: string, emMm: number, widthMm: number, keepWords: boolean, forced: Set<number>): number[] {
+  const starts = [0]
+  let x = 0, word = 0, wordX = 0
+  for (let i = 0; i < text.length; i++) {
+    if (forced.has(i)) { starts.push(i + 1); x = 0; word = i + 1; wordX = 0; continue }
+    const c = text.charCodeAt(i)
+    if (c >= 0xdc00 && c <= 0xdfff) continue // 서로게이트 뒤 단위: 폭은 앞 단위에서 셌다
+    const w = glyphEm(c) * emMm
+    if (c === 0x20) { x += w; word = i + 1; wordX = x; continue }
+    const start = starts[starts.length - 1]
+    if (x + w > widthMm + 1e-6 && i > start) {
+      if (keepWords && word > start) { starts.push(word); x -= wordX }
+      else { starts.push(i); x = 0 }
+    }
+    x += w
+  }
+  return starts
+}
+
+/** 문단 자신의 줄 배치 캐시(linesegarray) 줄마다 vertpos(HWPUNIT). 마지막 글 뒤에 다른 문단·표가 끼면 찾지 않는다(빈 배열) */
+function lineVertPos(xml: string, para: ScanParagraph): number[] {
+  const last = para.tRanges[para.tRanges.length - 1]
+  if (!last) return []
+  const re = /<([A-Za-z0-9]+):(linesegarray|p|tbl|subList)\b|<\/[A-Za-z0-9]+:p>/g
+  re.lastIndex = last.contentEnd
+  const m = re.exec(xml)
+  if (!m || m[2] !== "linesegarray") return []
+  const end = xml.indexOf(`</${m[1]}:linesegarray>`, m.index)
+  if (end < 0) return []
+  return [...xml.slice(m.index, end).matchAll(/<[A-Za-z0-9]+:lineseg\b[^>]*?\bvertpos="(-?\d+)"/g)].map(v => Number(v[1]))
 }
 
 /** 부유(글 앞) hp:pic XML — claw-hwp buildPic 폴백 템플릿의 float 변형 */
@@ -357,49 +409,42 @@ export async function placeSealHwpx(hwpxBuffer: ArrayBuffer, ops: SealOp[]): Pro
     if (!MIME[ext]) throw new KordocError(`place_seal: 지원하지 않는 이미지 확장자 .${ext} (png/jpg/bmp/gif)`)
     if (!imageMagicMatches(op.image, ext)) throw new KordocError(`place_seal: 이미지 내용이 .${ext} 형식이 아닙니다 (매직바이트 불일치)`)
     const wantOcc = op.occurrence ?? 0
+    // 큰 값은 hp:sz·hp:pos 정수 속성 범위를 넘는다(1e12mm → width="283464566929134"). NaN·음수 sizeMm 는 아래에서 기본 크기로
+    if (op.sizeMm != null && Number.isFinite(op.sizeMm) && op.sizeMm > MAX_SEAL_MM) {
+      throw new KordocError(`place_seal: 도장 크기는 ${MAX_SEAL_MM}mm 이하여야 합니다 (${op.sizeMm}mm)`)
+    }
+    for (const [name, v] of [["dxMm", op.dxMm], ["dyMm", op.dyMm]] as const) {
+      if (v != null && !(Number.isFinite(v) && Math.abs(v) <= MAX_SHIFT_MM)) {
+        throw new KordocError(`place_seal: ${name} 는 -${MAX_SHIFT_MM}~${MAX_SHIFT_MM}mm 숫자여야 합니다 (${v})`)
+      }
+    }
 
-    // 앵커 탐색 — 전 섹션 문서 순서, 문단 내 다중 등장 포함
-    let found: { si: number; site: ParaSite; idxInText: number } | null = null
+    // 앵커 탐색: 전 섹션 문서 순서, 문단 내 다중 등장 포함. 글은 메모·파싱 출력과 같은 표시값(paraTCharMap: 한컴 PUA 기호 "(인)" 을
+    // 펴서 본다). 종전엔 기호를 안 푼 글에서 찾아 법령 별지서식의 "(인)" 을 0회 등장으로 실패했다
+    let found: { si: number; site: ParaSite; at: number; map: TCharMap } | null = null
     let total = 0
     for (let si = 0; si < scans.length && !found; si++) {
       for (const site of sitesBySection[si]) {
-        let from = 0
-        for (;;) {
-          const idx = site.para.text.indexOf(op.anchor, from)
-          if (idx === -1) break
-          if (total === wantOcc) {
-            found = { si, site, idxInText: idx }
-            break
-          }
-          total++
-          from = idx + op.anchor.length
+        const map = paraTCharMap(site.para, sectionXmls[si])
+        for (let from = 0; ;) {
+          const at = map.text.indexOf(op.anchor, from)
+          if (at < 0) break
+          if (total++ === wantOcc) { found = { si, site, at, map }; break }
+          from = at + op.anchor.length
         }
         if (found) break
       }
     }
     if (!found) {
-      // 전체 등장 수를 처음부터 다시 세어 에러 메시지에 (claw-hwp와 동일한 안내)
-      total = 0
-      for (let si = 0; si < scans.length; si++) {
-        for (const site of sitesBySection[si]) {
-          let from = 0
-          for (;;) {
-            const idx = site.para.text.indexOf(op.anchor, from)
-            if (idx === -1) break
-            total++
-            from = idx + op.anchor.length
-          }
-        }
-      }
       throw new KordocError(
         `place_seal: 앵커 "${op.anchor}" ${wantOcc}번째 등장을 찾지 못했습니다 ` +
-        `(본문 내 ${total}회 등장 — occurrence 0..${Math.max(0, total - 1)})`,
+        `(본문 내 ${total}회 등장, occurrence 0..${Math.max(0, total - 1)})`,
       )
     }
 
-    const { si, site, idxInText } = found
+    const { si, site, at, map } = found
     const xml = sectionXmls[si]
-    const run = anchorRunInfo(xml, site.para, op.anchor)
+    const run = anchorRunInfo(xml, site.para, site.para.tRanges[map.seg[at]])
     if (!run) {
       throw new KordocError(`place_seal: 앵커 "${op.anchor}" 문단에서 run을 찾지 못했습니다`)
     }
@@ -409,24 +454,45 @@ export async function placeSealHwpx(hwpxBuffer: ArrayBuffer, ops: SealOp[]): Pro
     const fontPt = charPrHeight / 100
     const emMm = (fontPt * 25.4) / 72
     const lineHMm = emMm
-    const startXMm = measureMm(site.para.text.slice(0, idxInText), emMm)
     const anchorWMm = measureMm(op.anchor, emMm)
     // NaN·음수 sizeMm(CLI 비숫자·직접 호출)은 기본 크기로 폴백 — hp:sz width="NaN" 등
     // OWPML 정수 속성에 NaN 문자열이 기록되던 것 원천 차단 (seal-4)
     const sizeMm = (op.sizeMm != null && Number.isFinite(op.sizeMm) && op.sizeMm > 0)
       ? op.sizeMm
       : Math.max(7, Math.min(18, lineHMm * 1.6))
+    const warnings: string[] = []
 
-    // 사용가능 폭 + 정렬 이동
-    const availMm = (site.cell ? cellContentWidthMm(xml, site.cell) : null) ?? bodyColumnWidthMm(xml)
+    // 사용가능 폭 + 앵커가 놓인 줄 + 정렬 이동
+    const body = bodyColumnMm(xml)
+    const availMm = (site.cell ? cellContentWidthMm(xml, site.cell) : null) ?? body.width
     const paraPrId = attrOf(paraOpenTag(xml, site.para), "paraPrIDRef") ?? "0"
     const align = styles?.paraAlign.get(paraPrId)
+    const geom = styles?.paraGeom.get(paraPrId)
+    // 줄이 넘어가는 문단: 폭으로 줄 나눔을 흉내 내 앵커 줄을 찾는다(종전엔 한 줄로 보고 120자 문단 끝 도장을 425mm 에 찍었다).
+    // 한글이 남긴 줄 배치 캐시가 한 줄이면 한 줄, 여러 줄이면 그 줄의 세로 위치를 쓴다. 강제 줄 나눔(hp:lineBreak)은 새 줄
+    const forced = new Set<number>()
+    for (let i = 0; i < map.text.length; i++) {
+      if (map.text[i] === " " && /^<[A-Za-z0-9]+:lineBreak\b/.test(xml.slice(map.from[i], map.to[i]))) forced.add(i)
+    }
+    const vps = lineVertPos(xml, site.para)
+    const starts = geom?.squeeze || (vps.length === 1 && !forced.size) ? [0]
+      : wrapLineStarts(map.text, emMm, availMm, geom?.wrapMode === "keep", forced)
+    const end = at + op.anchor.length
+    let li = 0
+    while (li + 1 < starts.length && starts[li + 1] < end) li++
+    // 앵커가 줄 경계에 걸리면 앵커째 다음 줄 첫머리로 넘어간다고 본다
+    const lineStart = Math.min(starts[li], at)
+    const startXMm = measureMm(map.text.slice(lineStart, at), emMm)
+    if (li > 0) warnings.push(`여러 줄 문단: 앵커를 ${li + 1}번째 줄로 추정했습니다 (글자 폭 근사, dx/dy 로 보정)`)
     let alignShiftMm = 0
     if (align === "CENTER" || align === "RIGHT") {
-      const paraWMm = measureMm(site.para.text, emMm)
-      alignShiftMm = align === "CENTER" ? (availMm - paraWMm) / 2 : availMm - paraWMm
+      const lineWMm = measureMm(map.text.slice(lineStart, starts[li + 1] ?? map.text.length), emMm)
+      alignShiftMm = align === "CENTER" ? (availMm - lineWMm) / 2 : availMm - lineWMm
       if (!Number.isFinite(alignShiftMm) || alignShiftMm < 0) alignShiftMm = 0
     }
+    const lineYMm = li === 0 ? 0
+      : li < vps.length ? (vps[li] - vps[0]) / HU_PER_MM
+        : li * (vps.length > 1 ? (vps[vps.length - 1] - vps[0]) / HU_PER_MM / (vps.length - 1) : linePitchMm(geom, emMm))
 
     let mode = op.mode ?? "auto"
     if (mode === "auto") {
@@ -440,11 +506,18 @@ export async function placeSealHwpx(hwpxBuffer: ArrayBuffer, ops: SealOp[]): Pro
       ? cellLeftOffsetMm(xml, site.table, site.cell) +
         (site.outer ?? []).reduce((s, o) => s + cellLeftOffsetMm(xml, o.table, o.cell), 0)
       : 0
-    const posXMm =
+    let baseXMm =
       (mode === "right" ? startXMm + anchorWMm + 2 : startXMm + anchorWMm / 2 - sizeMm / 2) +
-      alignShiftMm + cellShiftMm + (op.dxMm ?? 0)
+      alignShiftMm + cellShiftMm
+    // 용지 오른쪽 끝(단 원점에서 본문 폭 + 오른쪽 여백) 밖으로는 내보내지 않는다. dx 는 그 뒤에 사용자가 준 값 그대로
+    const paperRightMm = body.width + body.right
+    if (baseXMm + sizeMm > paperRightMm) {
+      baseXMm = Math.max(0, paperRightMm - sizeMm)
+      warnings.push("도장이 용지 오른쪽 끝을 넘어 용지 안으로 당겼습니다 (dx 로 보정)")
+    }
+    const posXMm = baseXMm + (op.dxMm ?? 0)
     // 줄 세로 중앙 — PARA 프레임은 문단 위로 클램프되므로 본문 최상단 줄에선 상단 정렬로 동작
-    const posYMm = -(sizeMm - lineHMm) / 2 + (op.dyMm ?? 0)
+    const posYMm = -(sizeMm - lineHMm) / 2 + lineYMm + (op.dyMm ?? 0)
 
     // 이미지 파트 + manifest 아이템
     const n = nextImageNum()
@@ -466,7 +539,6 @@ export async function placeSealHwpx(hwpxBuffer: ArrayBuffer, ops: SealOp[]): Pro
     })
 
     // 근사 한계 경고 — 메트릭·원점 모델이 근사인 케이스를 결과에 명시(placed 소비자가 dx/dy 보정)
-    const warnings: string[] = []
     const paraSeg = xml.slice(site.para.start, run.insertAt)
     if (/<[A-Za-z0-9]+:tab\b/.test(paraSeg)) warnings.push("탭이 든 문단 — 도장 가로 위치가 근사값입니다 (dx 로 보정)")
     if (/<[A-Za-z0-9]+:(lineBreak|br)\b/.test(paraSeg)) warnings.push("줄바꿈이 든 문단 — 앵커가 2번째 줄 이하면 세로 위치가 어긋날 수 있습니다 (dy 로 보정)")
