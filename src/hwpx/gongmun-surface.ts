@@ -164,6 +164,29 @@ export function buildGongmunOptions(input: GongmunSurfaceInput): GongmunOptions 
 }
 
 /**
+ * 공문서 서식 옵션 — 중립 입력에서 preset 밖 모든 키. preset 이 있을 때만 쓰이므로 범용 생성(MCP preset 없음·CLI --plain)에
+ * 주면 말없이 버리지 않고 거절한다. 두 표면이 이 목록에서 자기 이름(MCP snake_case·CLI 플래그)을 만든다
+ */
+export const GONGMUN_ONLY_KEYS = [
+  "font", "bodyPt", "lineSpacing", "org", "date", "toc", "cover", "approval", "pageNumbers", "endMark", "bodyTitleBox",
+  "chapterFit", "h2Marker", "bandColor", "bandTextColor", "summary", "summaryFill", "docInfo", "checklist", "dept", "coverLabel",
+  "fonts", "sizes", "levels", "bullet2", "agency", "suppressSingle", "totalRow", "docHead", "docFoot", "reportInfo", "noticeHead", "press",
+] as const satisfies readonly Exclude<keyof GongmunSurfaceInput, "preset">[]
+// 중립 입력에 키가 늘면 이 목록도 갱신을 강제한다(빠진 키가 있으면 컴파일 에러)
+const _gongmunOnlyLock: Exclude<keyof GongmunSurfaceInput, "preset" | (typeof GONGMUN_ONLY_KEYS)[number]> extends never ? true : never = true
+void _gongmunOnlyLock
+
+/**
+ * 범용 생성에 준 공문서 서식 옵션 오류 문구 — 준 이름(표면 표기)을 그대로 받는다. MCP 는 preset 을 주라고, CLI 는 --plain 을 빼고
+ * --preset 을 주라고 안내한다
+ */
+export function gongmunOnlyMessage(names: string[], surface: "mcp" | "cli"): string {
+  return surface === "mcp"
+    ? `${names.join(", ")} 은(는) 공문서 서식 옵션이라 preset 과 함께 써야 합니다. preset 을 주거나(예: "보고서"·"기안문") 이 옵션을 빼고 범용으로 생성하세요`
+    : `${names.join(", ")} 은(는) 공문서 서식 옵션이라 --plain 과 함께 쓸 수 없습니다. --plain 을 빼고 --preset 을 주거나(예: 보고서·기안문) 이 옵션을 빼고 범용으로 생성하세요`
+}
+
+/**
  * 부서 서식 견본(template) 과 함께 준 서식 옵션 오류 문구 — CLI 플래그(--preset)·MCP 파라미터(preset) 이름을 그대로 받는다.
  * 견본이 쪽 설정·글꼴·문단 모양·표 서식을 정하므로 두 표면 모두 조용히 버리지 않고 멈춘다.
  */

@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync, statSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
-import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage } from "../hwpx/gongmun-surface.js"
+import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile, readInputStdin } from "../shared/input-file.js"
@@ -176,6 +176,15 @@ export function registerGenerateCommands(program: Command): void {
         if (plain && opts.layout !== undefined) {
           process.stderr.write("[kordoc] --layout 은 --plain 과 함께 쓸 수 없습니다\n")
           process.exit(1)
+        }
+        // 공문서 옵션은 프리셋이 있을 때만 쓰인다. 종전엔 --plain 이 말없이 버리고 범용으로 성공했다(MCP generate_document 와 같은 목록)
+        if (plain) {
+          const keys = ["preset", ...GONGMUN_ONLY_KEYS.flatMap((k) => k === "bodyPt" ? ["pt"] : k === "press" ? ["pressHead", "pressSub", "pressPeople"] : [k]), "levelsFrom"]
+          const clash = keys.filter((k) => cmd.getOptionValueSource(k) === "cli")
+          if (clash.length) {
+            process.stderr.write(`[kordoc] ${gongmunOnlyMessage(clash.map((k) => `--${opts[k] === false ? "no-" : ""}${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`), "cli")}\n`)
+            process.exit(1)
+          }
         }
 
         // 공문서 옵션 구성 — 값 검증(열거)과 조립은 gongmun-surface SSOT, 여기는

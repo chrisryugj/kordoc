@@ -7,7 +7,7 @@ import { markdownToHwpx, hwpxToHwp, buildAgencyPack, loadAgencyPack, packTemplat
 import type { GongmunOptions } from "../index.js"
 import { measurePdfLayout } from "../pdf/layout-measure.js"
 import { applyMeasuredLayout } from "../hwpx/layout-options.js"
-import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, FONT_ROLE_KEYS, SIZE_KEYS, DOC_HEAD_KEYS, DOC_FOOT_KEYS, DOC_INFO_KEYS, NOTICE_HEAD_KEYS, PRESS_CONTACT_KEYS, BODY_PT_RANGE, LINE_SPACING_RANGE, SIZE_PT_RANGE, APPROVAL_MAX, LEVEL_STYLE_KEYS, templateConflictMessage } from "../hwpx/gongmun-surface.js"
+import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, FONT_ROLE_KEYS, SIZE_KEYS, DOC_HEAD_KEYS, DOC_FOOT_KEYS, DOC_INFO_KEYS, NOTICE_HEAD_KEYS, PRESS_CONTACT_KEYS, BODY_PT_RANGE, LINE_SPACING_RANGE, SIZE_PT_RANGE, APPROVAL_MAX, LEVEL_STYLE_KEYS, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { agencyNames, AGENCY_COMMON_NAME } from "../hwpx/agency.js"
 import { packWriting } from "../hwpx/agency-pack.js"
@@ -129,7 +129,8 @@ export function registerGenerateTools(mcp: McpServer): void {
       inline_math: z.boolean().optional().describe("본문·표 셀의 인라인 수식 $…$ 를 한글 수식 개체로 생성 (블록 $$…$$ 는 늘 수식). 미지정 시 글자 그대로 — 가격 표기 같은 일반 $ 오인 방지. 켜도 짝이 맞는 $…$ 만(공백으로 시작·끝나거나 \\$ 이스케이프면 제외)"),
       gate: z.boolean().optional().describe("공문서 게이트 — 표기법·문체 error 와 윤문(생성형 AI 문체)·구성(왜→무엇→어떻게, 문제점↔방안 짝, 배경 사실·기대효과 목표치) 지적이 하나라도 있으면 파일을 만들지 않고 지적 목록을 돌려준다. 결재용 원고는 켜고, 지적을 고쳐 쓴 뒤 다시 호출"),
     },
-    async ({ markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate }, extra) => heavyTool(extra, async (signal) => {
+    async (args, extra) => heavyTool(extra, async (signal) => {
+      const { markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate } = args
       try {
         // 부서 서식 견본 — 서식은 견본이 정한다. 함께 준 서식 옵션은 조용히 버리지 않고 오류
         if (template_path && pack_path) return { content: [{ type: "text", text: "오류: template_path 와 pack_path 는 함께 쓸 수 없습니다 — 하나만 주세요" }], isError: true }
@@ -172,11 +173,10 @@ export function registerGenerateTools(mcp: McpServer): void {
         }
         // 공문서 옵션은 preset 이 있을 때만 쓰인다. 종전엔 preset 없이 준 값을 말없이 버리고 범용으로 성공했다(layout_path·template_path 처럼 오류)
         if (!preset) {
-          const gongmunOnly: Record<string, unknown> = { font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press }
-          const ignored = Object.keys(gongmunOnly).filter((k) => gongmunOnly[k] !== undefined)
-          if (ignored.length) {
-            return { content: [{ type: "text", text: `오류: ${ignored.join(", ")} 은(는) 공문서 서식 옵션이라 preset 과 함께 써야 합니다. preset 을 주거나(예: "보고서"·"기안문") 이 옵션을 빼고 범용으로 생성하세요` }], isError: true }
-          }
+          // 목록은 gongmun-surface 한 곳(CLI generate --plain 과 같은 목록), 파라미터 이름은 그 snake_case
+          const ignored = GONGMUN_ONLY_KEYS.map((k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`))
+            .filter((k) => (args as Record<string, unknown>)[k] !== undefined)
+          if (ignored.length) return { content: [{ type: "text", text: `오류: ${gongmunOnlyMessage(ignored, "mcp")}` }], isError: true }
         }
 
         // 조립은 gongmun-surface SSOT(buildGongmunOptions) — CLI와 의미론 공유 (v4.0.4)
