@@ -336,6 +336,8 @@ interface SlideContext {
   inherited?: InheritedPlaceholders
   /** 문서 하나의 읽는 순서 자르기 예산(ORDER_BUDGET) — 슬라이드끼리 같이 쓴다 */
   orderBudget?: { left: number }
+  /** 도형 → 블록을 내는가 (hasContent, 슬라이드 하나) */
+  content?: Map<Element, boolean>
   /** 읽은 차트·SmartArt 파트 → 블록 (문서 하나) */
   graphics: Map<string, IRBlock[]>
 }
@@ -514,6 +516,17 @@ const SHAPE_KINDS = new Set(["sp", "pic", "graphicFrame", "grpSp", "cxnSp", "Alt
 /** 이 도형이 블록을 하나라도 내는가 — 글 없는 도형은 자리를 정할 때 빼서 자르기를 막지 않게 한다 */
 function hasContent(el: Element, ctx: SlideContext, depth = 0): boolean {
   if (depth > MAX_XML_DEPTH) return false
+  // 도형마다 한 번만 판정한다: 그룹 겹마다 readingOrder 가 아래 도형(문단까지)을 다시 훑어 겹 수 × 도형 글이었다
+  ctx.content ??= new Map()
+  let found = ctx.content.get(el)
+  if (found === undefined) {
+    found = contentOf(el, ctx, depth)
+    ctx.content.set(el, found)
+  }
+  return found
+}
+
+function contentOf(el: Element, ctx: SlideContext, depth: number): boolean {
   switch (localName(el)) {
     case "grpSp": return elementChildren(el).some(c => hasContent(c, ctx, depth + 1))
     case "AlternateContent": {
@@ -523,7 +536,8 @@ function hasContent(el: Element, ctx: SlideContext, depth = 0): boolean {
     case "sp": {
       const ph = placeholderOf(el)?.type ?? null
       const txBody = findChildByLocalName(el, "txBody")
-      return !(ph && SKIP_PLACEHOLDERS.has(ph)) && !!txBody && bodyParagraphs(txBody).length > 0
+      // 글 있는 문단 하나면 된다 (bodyParagraphs 의 빈 문단 빼기와 같은 판정)
+      return !(ph && SKIP_PLACEHOLDERS.has(ph)) && !!txBody && childrenByLocalName(txBody, "p").some(p => paragraphText(p) !== "")
     }
     case "graphicFrame": {
       const data = findPath(el, "graphic", "graphicData")
@@ -587,14 +601,18 @@ function xyCut(items: Placed[], budget: { left: number }): Placed[] {
 function readingOrder(children: Element[], ctx: SlideContext, topLevel: boolean): Element[] {
   const shapes = children.filter(c => SHAPE_KINDS.has(localName(c)))
   if (!ctx.inherited || !ctx.orderBudget || shapes.length < 2) return shapes
-  const content = shapes.filter(c => hasContent(c, ctx))
-  const hasText = new Set(content)
-  const empty = shapes.filter(c => !hasText.has(c))
   const isTitle = (el: Element) => topLevel && localName(el) === "sp" && /^(?:title|ctrTitle)$/.test(placeholderOf(el)?.type ?? "")
-  const titles = content.filter(isTitle)
-  const rest = content.filter(c => !isTitle(c))
+  const titles: Element[] = [], rest: Element[] = []
+  for (const c of shapes) {
+    if (!hasContent(c, ctx)) continue
+    if (isTitle(c)) titles.push(c)
+    // 자르지 않을 겹이면 남은 도형은 판정하지 않는다
+    else if (rest.push(c) > MAX_ORDERED_SHAPES) return shapes
+  }
+  const hasText = new Set([...titles, ...rest])
+  const empty = shapes.filter(c => !hasText.has(c))
   const boxes = rest.map(c => shapeBox(c, ctx.inherited!))
-  if (boxes.some(b => !b) || rest.length > MAX_ORDERED_SHAPES) return shapes
+  if (boxes.some(b => !b)) return shapes
   return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: boxes[i]! })), ctx.orderBudget).map(p => p.el), ...empty]
 }
 
