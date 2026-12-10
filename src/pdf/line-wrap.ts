@@ -612,6 +612,27 @@ const BODY_PITCH_REL = 1.05
 /** 내어 쓴 목록 항목 글 자리 허용치(pt) */
 const HANG_TOL = 1
 const BODY_MAX_PITCH_ABS_EM = 3.5
+/** 한 줄만 닿은 오른끝과 여러 줄이 닿은 오른끝 사이 거리 상한(글자 크기 배) */
+const LONE_RIGHT_EM = 3
+
+/**
+ * 묶음 오른끝: 가장 오른쪽 끝에 닿은 줄이 하나뿐이고 그 줄이 위아래 이웃 줄과 글자 크기 3.5배 넘게 떨어졌거나 글자 크기가 15% 넘게 달라
+ * 어느 이웃과도 이어질 수 없는 줄이며, 그보다 글자 크기
+ * 3배 안 왼쪽 한 끝(글자 크기 0.25배 안)에 두 줄 이상이 닿았으면 그 끝. 쪽 머리 줄("수업용 소설 해설\t○○○선생")처럼 본문 흐름 밖에
+ * 홀로 선 넓은 줄 하나가 묶음에 끼면 그 줄 끝이 오른끝이 되어 본문 찬 줄이 모두 덜 찬 줄로 보였고, 왼쪽 정렬로 잘못 읽어 어절 가운데
+ * 꺾임("일이 무⏎엇인가를")을 띄웠다. 홀로 서지 않은 줄은 본문 줄이라 그 끝을 그대로 둔다(한 줄만 오른끝까지 찬 문단이 흔하다)
+ */
+function sharedRight(lines: WrapLine[], right: number): number {
+  const rest = lines.filter(l => right - l.right >= BODY_FULL_TOL * l.fontSize)
+  if (lines.length - rest.length !== 1 || rest.length < 2) return right
+  const k = lines.findIndex(l => right - l.right < BODY_FULL_TOL * l.fontSize), lone = lines[k]
+  const far = (o?: WrapLine) => !o || Math.abs(o.y - lone.y) > BODY_MAX_PITCH_ABS_EM * lone.fontSize || Math.abs(o.fontSize - lone.fontSize) > 0.15 * lone.fontSize
+  if (!far(lines[k - 1]) || !far(lines[k + 1])) return right
+  let edge = -Infinity
+  for (const l of rest) if (l.right > edge) edge = l.right
+  const at = rest.filter(l => edge - l.right < BODY_FULL_TOL * l.fontSize)
+  return at.length >= 2 && right - edge <= LONE_RIGHT_EM * at[0].fontSize ? edge : right
+}
 
 /**
  * 본문 줄 묶음(한 XY-Cut 그룹, 위→아래)에서 이웃한 두 줄 사이 이음자 — 반환 [i] 는 lines[i] 와 lines[i+1] 사이:
@@ -627,6 +648,7 @@ export function bodyLineJoins(lines: WrapLine[], lex?: WrapLexicon): string[] {
   })
   let right = -Infinity
   for (const l of lines) if (l.right > right) right = l.right
+  right = sharedRight(lines, right)
   // 여백 밖에 매단 줄 끝 구두점(LibreOffice 동아시아 조판 "，" "。")은 오른끝을 한 글자 남짓 끌어올린다 — 매단 줄을 뺀 오른끝도
   // 찬 줄 기준으로 인정한다(글자 크기 1.2배 안에서만). kpipa 계약서 중문 각주: 찬 줄 522, "，" 줄만 533
   let inner = -Infinity
