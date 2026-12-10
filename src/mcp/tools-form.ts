@@ -11,6 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
 import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 /** fields + formats 를 FillInput 맵으로 결합 (formats의 라벨은 fields와 동일 표기 기준) */
 export function buildFillInputs(fields: Record<string, FillValue>, formats?: Record<string, string>): Record<string, FillInput> {
@@ -51,11 +52,11 @@ export function registerFormTools(server: McpServer): void {
     {
       file_path: z.string().min(1).describe("서식 문서 파일의 절대 경로"),
     },
-    async ({ file_path }) => {
+    async ({ file_path }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer } = await readValidatedFile(file_path)
         // 서식 입력란(빈 후행 열)이 필드로 잡히도록 보존 (#47)
-        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep" })
+        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", signal })
 
         if (!result.success) {
           return {
@@ -74,7 +75,7 @@ export function registerFormTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   /** 매칭 실패가 있으면 다음 행동 안내 — "매칭 실패"만 받은 에이전트가 칸을 비우거나 체크리스트로 미루지 않게 */
@@ -98,7 +99,7 @@ export function registerFormTools(server: McpServer): void {
       output_format: z.enum(["markdown", "hwpx", "hwpx-preserve"]).default("hwpx-preserve").describe("출력 포맷: hwpx-preserve (원본 스타일 보존, HWPX·HWP 5.x — HWP 는 서식 그대로 HWPX 로 바꿔 채움), hwpx (새 HWPX 생성), markdown"),
       output_path: z.string().optional().describe("출력 파일 저장 경로 (선택). 지정 시 파일로 저장, 미지정 시 텍스트로 반환"),
     },
-    async ({ file_path, template, fields: fieldArgs, fields_file, formats, require_unique, mask_values: maskArg, output_format, output_path }) => {
+    async ({ file_path, template, fields: fieldArgs, fields_file, formats, require_unique, mask_values: maskArg, output_format, output_path }, extra) => heavyTool(extra, async (signal) => {
       try {
         if (!fieldArgs === !fields_file) {
           return {
@@ -170,7 +171,7 @@ export function registerFormTools(server: McpServer): void {
           // 마스킹 verify — 채운 결과를 재파싱해 값이 실제 문서에 있는지만 확인 (값 미노출)
           let verifyLine: string | null = null
           if (mask_values && hwpxResult.filled.length > 0) {
-            const reparsed = await parse(Buffer.from(hwpxResult.buffer), { layoutTables: "keep" })
+            const reparsed = await parse(Buffer.from(hwpxResult.buffer), { layoutTables: "keep", signal })
             // 마크다운 이스케이프(\*,\|,\~ 등)·개행/연속공백 정규화 후 비교 — rrn:masked
             // ('900315-1******')의 * 이스케이프로 생기던 결정적 false negative 방지.
             // 빈 값은 includes('')===true 로 항상 통과하던 것을 FILLED 에서 제외한다.
@@ -205,7 +206,7 @@ export function registerFormTools(server: McpServer): void {
         }
 
         // ─── 일반 경로: parse → fill → output ─── (양식 입력란 보존, #47)
-        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep" })
+        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", signal })
         if (!result.success) {
           return {
             content: [{ type: "text", text: `파싱 실패: ${result.error}` }],
@@ -270,7 +271,7 @@ export function registerFormTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: place_seal ─────────────────────────────
@@ -289,7 +290,7 @@ export function registerFormTools(server: McpServer): void {
       dy_mm: z.number().optional().describe("y 미세조정 mm"),
       output_path: z.string().min(1).describe("출력 HWPX 저장 경로"),
     },
-    async ({ file_path, image_path, anchor, occurrence, size_mm, mode, dx_mm, dy_mm, output_path }) => {
+    async ({ file_path, image_path, anchor, occurrence, size_mm, mode, dx_mm, dy_mm, output_path }, extra) => heavyTool(extra, async () => {
       try {
         const outPath = safeOutputPath(output_path, new Set([".hwpx"]))
         let { buffer, resolved } = await readValidatedFile(file_path)
@@ -342,7 +343,7 @@ export function registerFormTools(server: McpServer): void {
           isError: true,
         }
       }
-    },
+    }),
   )
 
   // ─── 도구: add_memo ───────────────────────────────
@@ -358,7 +359,7 @@ export function registerFormTools(server: McpServer): void {
       occurrence: z.number().int().min(0).default(0).describe("같은 앵커가 여럿일 때 0-based 선택"),
       output_path: z.string().min(1).describe("출력 HWPX 저장 경로"),
     },
-    async ({ file_path, anchor, text, author, occurrence, output_path }) => {
+    async ({ file_path, anchor, text, author, occurrence, output_path }, extra) => heavyTool(extra, async () => {
       try {
         const outPath = safeOutputPath(output_path, new Set([".hwpx"]))
         let { buffer, resolved } = await readValidatedFile(file_path)
@@ -388,7 +389,7 @@ export function registerFormTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `메모 달기 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 
   // ─── 도구: patch_document ────────────────────────────
@@ -403,7 +404,7 @@ export function registerFormTools(server: McpServer): void {
       structure: z.boolean().optional().describe("문단 추가·삭제 반영 (HWPX, 기본 true). false 면 추가·삭제를 건너뛰고 미적용으로 보고 — 글 수정만 하고 문서 골격을 절대 바꾸지 않을 때"),
       image_dir: z.string().optional().describe("그림 교체용 새 그림 폴더 절대 경로. edited_markdown 에서 그림 경로만 이 폴더의 파일 이름으로 바꾸면 개체 크기·위치는 그대로 두고 그림만 바뀐다(PNG·JPG·GIF·BMP, 본문 그림·표 칸 그림). 같은 그림을 여러 곳에서 쓰면 바꾸지 않음"),
     },
-    async ({ file_path, edited_markdown, output_path, structure, image_dir }) => {
+    async ({ file_path, edited_markdown, output_path, structure, image_dir }, extra) => heavyTool(extra, async () => {
       try {
         const out = safeOutputPath(output_path, new Set([".hwpx", ".hwp"]))
         const { buffer, resolved } = await readValidatedFile(file_path)
@@ -478,7 +479,7 @@ export function registerFormTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: redact_document ───────────────────────────
@@ -496,7 +497,7 @@ export function registerFormTools(server: McpServer): void {
       use_model: z.boolean().default(false)
         .describe("인명·주소를 학습 모델(schift-ko-pii-ax-v1, int8)로도 탐지 — name·address 룰을 함께 켬. 처음 한 번 151MB를 받고 onnxruntime-node 가 필요. 맨 이름·가린 이름(홍○동)·띄어 쓴 이름까지 잡는다"),
     },
-    async ({ file_path, rules, mask_char, output_path, dry_run, use_model }) => {
+    async ({ file_path, rules, mask_char, output_path, dry_run, use_model }, extra) => heavyTool(extra, async () => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path)
         // ZIP·OLE 내부 구조까지 세분화 — PPTX·XLS 를 hwpx·hwp 로 보고 확장자를 잘못 요구하지 않게 (#80)
@@ -560,6 +561,6 @@ export function registerFormTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `마스킹 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 }

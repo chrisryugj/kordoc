@@ -11,6 +11,7 @@ import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, type WritingProfile } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 /** 붙여 넣는 글 상한 — 공문서 한 건은 수만 자를 넘지 않는다. 그보다 크면 문서 파일로 */
 const MAX_TEXT_CHARS = 1_000_000
@@ -40,7 +41,7 @@ export function registerLintTools(server: McpServer): void {
       writing: z.string().optional().describe("내장 글쓰기 프로필 이름(예: 광진구). pack_path 대신 쓴다"),
       doc_type: z.enum(DOC_TYPES).optional().describe("pack_path·writing 견주기의 문서 종류. 없으면 제목·쪽수·□ 개수로 가른다(□ 4개 이하 짧은 원고는 원페이퍼)"),
     },
-    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset, pack_path, pack_kind, writing, doc_type }) => {
+    async ({ text, file_path, blocks, munche, slop, logic, numbers, budget, gate, preset, pack_path, pack_kind, writing, doc_type }, extra) => heavyTool(extra, async (signal) => {
       try {
         if ([text, file_path, blocks].filter((v) => v !== undefined).length !== 1) throw new KordocError("text·file_path·blocks 중 정확히 하나를 주세요")
         // 자기 키만 — "constructor"·"__proto__" 같은 프로토타입 키가 프리셋으로 통과하지 않게
@@ -67,7 +68,7 @@ export function registerLintTools(server: McpServer): void {
         if (file_path !== undefined) {
           const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
           const { parse } = await import("../index.js")
-          const parsed = await parse(buffer, { filePath: resolved })
+          const parsed = await parse(buffer, { filePath: resolved, signal })
           if (!parsed.success) throw new KordocError(`문서를 읽지 못했습니다 — ${parsed.error}`)
           body = parsed.markdown
           irBlocks = parsed.blocks
@@ -90,6 +91,6 @@ export function registerLintTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `오류: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 }

@@ -5,6 +5,7 @@ import { mkdir } from "fs/promises"
 import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 export function registerRenderTools(server: McpServer): void {
   // ─── 도구: render_document ───────────────────────────
@@ -22,7 +23,7 @@ export function registerRenderTools(server: McpServer): void {
       max_width_px: z.number().int().min(200).max(4000).optional().describe("래스터(png/jpeg) 최대 폭 px — 큰 문서 응답 부피 조절"),
       password: z.string().optional().describe("암호로 보호된 HWPX·HWP 의 열기 암호 (렌더가 암호 안내로 실패하면 이 옵션으로 재시도하세요. 배포용·한컴 DRM 문서는 해당 없음)"),
     },
-    async ({ file_path, format, output_path, highlights, reflow_mode, pages, max_width_px, password }) => {
+    async ({ file_path, format, output_path, highlights, reflow_mode, pages, max_width_px, password }, extra) => heavyTool(extra, async () => {
       try {
         const EXT: Record<string, string[]> = { png: [".png"], jpeg: [".jpg", ".jpeg"], svg: [".svg"], html: [".html", ".htm"], pdf: [".pdf"] }
         const needsFile = format === "svg" || format === "html" || format === "pdf"
@@ -99,7 +100,7 @@ export function registerRenderTools(server: McpServer): void {
           isError: true,
         }
       }
-    },
+    }),
   )
 
   // ─── 도구: crop_regions ──────────────────────────────
@@ -115,7 +116,7 @@ export function registerRenderTools(server: McpServer): void {
       pages: z.string().min(1).optional().describe("대상 페이지(1-based 범위)"),
       padding_pt: z.number().min(0).max(100).default(0).describe("bbox 둘레 여백 pt"),
     },
-    async ({ file_path, output_dir, target, format, pages, padding_pt }) => {
+    async ({ file_path, output_dir, target, format, pages, padding_pt }, extra) => heavyTool(extra, async () => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
         const dir = safeOutputPath(join(output_dir, "regions.json"), new Set([".json"])).replace(/[\\/]regions\.json$/, "")
@@ -136,7 +137,7 @@ export function registerRenderTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `crop 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 
   // ─── 도구: extract_tables ────────────────────────────
@@ -152,7 +153,7 @@ export function registerRenderTools(server: McpServer): void {
       padding_pt: z.number().min(0).max(100).default(0).describe("crop 둘레 여백 pt"),
       cells: z.boolean().default(false).describe("응답 JSON 에 셀 텍스트 격자 포함"),
     },
-    async ({ file_path, output_dir, visual, format, padding_pt, cells }) => {
+    async ({ file_path, output_dir, visual, format, padding_pt, cells }, extra) => heavyTool(extra, async () => {
       try {
         if (visual !== "none" && !output_dir) {
           return { content: [{ type: "text", text: "visual 이 none 이 아니면 crop 파일을 저장할 output_dir 이 필요합니다." }], isError: true }
@@ -189,6 +190,6 @@ export function registerRenderTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `표 추출 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 }

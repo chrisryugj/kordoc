@@ -17,12 +17,12 @@ registerParseTools(fake); registerFormTools(fake); registerRenderTools(fake); re
 
 export const toolNames = () => [...tools.keys()]
 
-/** 스키마(zod 기본값 포함)를 거쳐 콜백 호출 */
-export async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+/** 스키마(zod 기본값 포함)를 거쳐 콜백 호출. extra 는 SDK 가 넘기는 요청 정보(취소 signal) */
+export async function call(name: string, args: Record<string, unknown>, extra?: { signal: AbortSignal }): Promise<ToolResult> {
   const t = tools.get(name)
   if (!t) throw new Error(`no tool ${name}`)
   const parsed = z.object(t.schema).parse(args)
-  const res = await t.cb(parsed)
+  const res = await (t.cb as (a: unknown, e?: unknown) => Promise<any>)(parsed, extra)
   return { isError: res.isError, content: res.content, text: res.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n") }
 }
 

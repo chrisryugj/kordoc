@@ -9,6 +9,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 export function registerParseTools(server: McpServer): void {
   // ─── 도구: parse_document ────────────────────────────
@@ -59,7 +60,7 @@ export function registerParseTools(server: McpServer): void {
       char_offset: z.number().int().min(0).optional()
         .describe("본문 마크다운을 이 글자 자리부터 (응답이 상한에서 잘렸을 때 안내된 값으로 이어 읽기. 쪽 정보 없는 문서도 끝까지 읽을 수 있음)"),
     },
-    async ({ file_path, ocr, remove_header_footer, formula_ocr, ocr_rec, ocr_det, ocr_det_long_side, dedupe_running_headers, keep_trailing_empty_cols, keep_empty_paragraphs, include_field_placeholders, charts, memos, keep_layout_tables, html_tables, table_format, script_tags, plain, password, tables, char_offset }) => {
+    async ({ file_path, ocr, remove_header_footer, formula_ocr, ocr_rec, ocr_det, ocr_det_long_side, dedupe_running_headers, keep_trailing_empty_cols, keep_empty_paragraphs, include_field_placeholders, charts, memos, keep_layout_tables, html_tables, table_format, script_tags, plain, password, tables, char_offset }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
         const format = detectFormat(buffer)
@@ -98,6 +99,7 @@ export function registerParseTools(server: McpServer): void {
           ...(keep_layout_tables ? { layoutTables: "keep" as const } : {}),
           ...(password ? { password } : {}),
           ...(tables === false ? { tables: false } : {}),
+          signal,
         })
 
         if (!result.success) {
@@ -148,7 +150,7 @@ export function registerParseTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: detect_format ─────────────────────────────
@@ -195,7 +197,7 @@ export function registerParseTools(server: McpServer): void {
     {
       file_path: z.string().min(1).describe("메타데이터를 추출할 문서 파일의 절대 경로"),
     },
-    async ({ file_path }) => {
+    async ({ file_path }, extra) => heavyTool(extra, async (signal) => {
       try {
         const resolved = safePath(file_path, PARSE_EXTENSIONS)
         const format = detectFormatFromHeader(resolved)
@@ -234,7 +236,7 @@ export function registerParseTools(server: McpServer): void {
             }
             break
           case "odt": {
-            const result = await parse(buffer)
+            const result = await parse(buffer, { signal })
             if (!result.success) {
               return { content: [{ type: "text", text: `파싱 실패 (odt): ${result.error}` }], isError: true }
             }
@@ -248,7 +250,7 @@ export function registerParseTools(server: McpServer): void {
           case "docx":
           case "pptx": {
             // 전용 metadata 추출기가 없는 포맷은 전체 파싱 후 metadata 반환
-            const result = await parse(buffer)
+            const result = await parse(buffer, { signal })
             metadata = result.success ? result.metadata : undefined
             break
           }
@@ -267,7 +269,7 @@ export function registerParseTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: parse_pages ──────────────────────────────
@@ -279,7 +281,7 @@ export function registerParseTools(server: McpServer): void {
       file_path: z.string().min(1).describe("파싱할 문서 파일의 절대 경로"),
       pages: z.string().min(1).describe("페이지 범위 (예: '1-3', '1,3,5-7')"),
     },
-    async ({ file_path, pages }) => {
+    async ({ file_path, pages }, extra) => heavyTool(extra, async (signal) => {
       try {
         const resolved = safePath(file_path, PARSE_EXTENSIONS)
         const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
@@ -293,7 +295,7 @@ export function registerParseTools(server: McpServer): void {
         }
 
         // filePath 전달 — 배포용 HWP의 COM fallback에 필요 (parse_document·parse_chunks와 동일)
-        const result = await parse(buffer, { pages, filePath: resolved })
+        const result = await parse(buffer, { pages, filePath: resolved, signal })
 
         if (!result.success) {
           return {
@@ -321,7 +323,7 @@ export function registerParseTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: parse_table ──────────────────────────────
@@ -333,7 +335,7 @@ export function registerParseTools(server: McpServer): void {
       file_path: z.string().min(1).describe("파싱할 문서 파일의 절대 경로"),
       table_index: z.number().int().min(0).describe("추출할 테이블 인덱스 (0부터 시작)"),
     },
-    async ({ file_path, table_index }) => {
+    async ({ file_path, table_index }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
         const format = detectFormat(buffer)
@@ -345,7 +347,7 @@ export function registerParseTools(server: McpServer): void {
           }
         }
 
-        const result = await parse(buffer)
+        const result = await parse(buffer, { signal })
 
         if (!result.success) {
           return {
@@ -381,7 +383,7 @@ export function registerParseTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: compare_documents ─────────────────────────
@@ -393,7 +395,7 @@ export function registerParseTools(server: McpServer): void {
       file_path_a: z.string().min(1).describe("비교 원본 문서의 절대 경로"),
       file_path_b: z.string().min(1).describe("비교 대상 문서의 절대 경로"),
     },
-    async ({ file_path_a, file_path_b }) => {
+    async ({ file_path_a, file_path_b }, extra) => heavyTool(extra, async () => {
       try {
         const { buffer: bufA } = await readValidatedFile(file_path_a, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
         const { buffer: bufB } = await readValidatedFile(file_path_b, MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS)
@@ -426,7 +428,7 @@ export function registerParseTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: parse_chunks ──────────────────────────────
@@ -439,10 +441,10 @@ export function registerParseTools(server: McpServer): void {
       granularity: z.enum(["section", "block"]).default("section").describe("section=같은 breadcrumb 아래 연속 텍스트 병합(기본), block=IRBlock 1개=청크 1개"),
       include_table_cells: z.boolean().default(false).describe("표 청크에 셀 텍스트 2차원 배열 포함 여부"),
     },
-    async ({ file_path, granularity, include_table_cells }) => {
+    async ({ file_path, granularity, include_table_cells }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
-        const parsed = await parse(buffer, { filePath: resolved })
+        const parsed = await parse(buffer, { filePath: resolved, signal })
         if (!parsed.success) {
           return { content: [{ type: "text", text: `파싱 실패: ${parsed.error}` }], isError: true }
         }
@@ -452,6 +454,6 @@ export function registerParseTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `청크 파싱 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 }

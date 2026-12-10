@@ -7,6 +7,7 @@ import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
 import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
 import { assertWithinRoot } from "../shared/offline.js"
+import { assertToolActive } from "./limits.js"
 
 /** 허용 파일 확장자 */
 export const ALLOWED_EXTENSIONS = new Set([".hwp", ".hwpx", ".hml", ".pdf", ".xls", ".xlsx", ".docx", ".pptx"])
@@ -92,6 +93,8 @@ export function assertNotAgentConfig(real: string): void {
 
 /** Recheck the output directory after asynchronous processing, then open the leaf without following a late symlink. */
 export async function writeOutputFile(filePath: string, data: string | Uint8Array, encoding?: BufferEncoding): Promise<void> {
+  // 취소·시간 상한으로 이미 오류를 답한 호출이 뒤늦게 끝나 파일을 쓰지 않게
+  assertToolActive()
   const parent = await realpath(dirname(filePath))
   assertWithinRoot(parent)
   const target = join(parent, basename(filePath))

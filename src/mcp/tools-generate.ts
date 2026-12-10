@@ -17,6 +17,7 @@ import { KordocError } from "../utils.js"
 import { loadGenerationImages } from "../shared/generate-images.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { PROFILE_EXTENSIONS, MAX_FILE_SIZE, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 /** generate_document 원고 상한: lint_document 글 상한과 같다(원고 하나 약 300쪽). 더 긴 원고는 나눠 만든다 */
 const MAX_MARKDOWN_CHARS = 1_000_000
@@ -31,7 +32,7 @@ export function registerGenerateTools(server: McpServer): void {
       hwpx_path: z.string().min(1).describe("서식을 추출할 참조 HWPX 파일의 절대 경로"),
       output_path: z.string().min(1).describe("프로필 JSON 출력 절대 경로 (.json 권장)"),
     },
-    async ({ hwpx_path, output_path }) => {
+    async ({ hwpx_path, output_path }, extra) => heavyTool(extra, async () => {
       try {
         const out = safeOutputPath(output_path, PROFILE_EXTENSIONS)
         const { buffer, resolved } = await readValidatedFile(hwpx_path)
@@ -50,7 +51,7 @@ export function registerGenerateTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   server.tool(
@@ -125,7 +126,7 @@ export function registerGenerateTools(server: McpServer): void {
       inline_math: z.boolean().optional().describe("본문·표 셀의 인라인 수식 $…$ 를 한글 수식 개체로 생성 (블록 $$…$$ 는 늘 수식). 미지정 시 글자 그대로 — 가격 표기 같은 일반 $ 오인 방지. 켜도 짝이 맞는 $…$ 만(공백으로 시작·끝나거나 \\$ 이스케이프면 제외)"),
       gate: z.boolean().optional().describe("공문서 게이트 — 표기법·문체 error 와 윤문(생성형 AI 문체)·구성(왜→무엇→어떻게, 문제점↔방안 짝, 배경 사실·기대효과 목표치) 지적이 하나라도 있으면 파일을 만들지 않고 지적 목록을 돌려준다. 결재용 원고는 켜고, 지적을 고쳐 쓴 뒤 다시 호출"),
     },
-    async ({ markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate }) => {
+    async ({ markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate }, extra) => heavyTool(extra, async () => {
       try {
         // 부서 서식 견본 — 서식은 견본이 정한다. 함께 준 서식 옵션은 조용히 버리지 않고 오류
         if (template_path && pack_path) return { content: [{ type: "text", text: "오류: template_path 와 pack_path 는 함께 쓸 수 없습니다 — 하나만 주세요" }], isError: true }
@@ -267,7 +268,7 @@ export function registerGenerateTools(server: McpServer): void {
           isError: true,
         }
       }
-    }
+    })
   )
 
   // ─── 도구: build_agency_pack · agency_pack_info ───────────
@@ -282,7 +283,7 @@ export function registerGenerateTools(server: McpServer): void {
       output_path: z.string().min(1).describe("출력 .kpack 절대 경로"),
       into_path: z.string().optional().describe("이미 있는 .kpack 에 이 종류를 더할 때 그 경로 (같은 종류면 바꾼다)"),
     },
-    async ({ sample_paths, name, kind, output_path, into_path }) => {
+    async ({ sample_paths, name, kind, output_path, into_path }, extra) => heavyTool(extra, async () => {
       try {
         const out = safeOutputPath(output_path, new Set([".kpack"]))
         const samples = []
@@ -299,7 +300,7 @@ export function registerGenerateTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `오류: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 
   server.tool(

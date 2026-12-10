@@ -44,6 +44,8 @@ import { blocksToPages } from "./page-markdown.js"
  * ```
  */
 export async function parse(input: string | ArrayBuffer | Buffer, options?: ParseOptions): Promise<ParseResult> {
+  // 취소 신호: 읽기 전, 파서 안 쪽·구역·시트 사이(abortable), 파서가 끝난 뒤에 본다
+  options?.signal?.throwIfAborted()
   let buffer: ArrayBuffer
   // 파일 경로 입력 시 filePath를 options에 자동 설정 (DRM COM fallback에 필요)
   const opts = typeof input === "string" && !options?.filePath
@@ -77,7 +79,8 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
   }
   const format = detectFormat(buffer)
 
-  const result = await dispatch(format, buffer, opts)
+  const result = await dispatch(format, buffer, abortable(opts))
+  opts?.signal?.throwIfAborted()
   // images:false: 포맷별 파서가 풀어 둔 이미지 바이트를 결과에서 뗀다 (PDF 는 파서가 PNG 인코딩부터 건너뜀)
   if (result.success && opts?.images === false) {
     delete result.images
@@ -110,6 +113,22 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
     out = { ...out, markdown: htmlCellLinks(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: htmlCellLinks(p.markdown) })) } : {}) }
   }
   return out
+}
+
+/** 취소 신호를 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리에서 본다(파서 코드는 그대로). KordocError 라 PDF·HWP 파서가
+ *  쪽 실패 경고로 삼키지 않고 올린다. 형식별 함수가 실패 결과로 바꿔도 parse() 가 파서 뒤에서 signal.reason 으로 거부한다.
+ *  2,000쪽 PDF 를 0.3초 뒤 취소해도 CPU 9.6초를 더 썼다(55차 리뷰) */
+function abortable(opts: ParseOptions | undefined): ParseOptions | undefined {
+  const signal = opts?.signal
+  if (!signal) return opts
+  const onProgress = opts.onProgress
+  return {
+    ...opts,
+    onProgress: (current: number, total: number) => {
+      if (signal.aborted) throw new KordocError("파싱을 취소했습니다")
+      onProgress?.(current, total)
+    },
+  }
 }
 
 /** 블록 트리(자식·표 셀·캡션)에서 이미지 바이트(imageData)를 뗀다. 그림 자리 표시 블록은 남긴다 */

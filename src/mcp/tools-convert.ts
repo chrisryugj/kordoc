@@ -6,6 +6,7 @@ import { dirname } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { KordocError } from "../utils.js"
 import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
+import { heavyTool } from "./limits.js"
 
 export function registerConvertTools(server: McpServer): void {
   server.tool(
@@ -20,7 +21,7 @@ export function registerConvertTools(server: McpServer): void {
       engine: z.enum(["kordoc", "hancom", "auto"]).optional()
         .describe("변환 엔진 — \"kordoc\"(기본, 어디서나) | \"hancom\"(Windows 한/글 자체 저장, 팝업 없이 — HWP 3.x 도 서식 그대로) | \"auto\"(한/글이 있으면 hancom)"),
     },
-    async ({ file_path, output_path, password, engine }) => {
+    async ({ file_path, output_path, password, engine }, extra) => heavyTool(extra, async () => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwp", ".hml"]))
         const outPath = safeOutputPath(output_path ?? resolved.replace(/\.(hwp|hml)$/i, "") + ".hwpx", new Set([".hwpx"]))
@@ -44,6 +45,6 @@ export function registerConvertTools(server: McpServer): void {
       } catch (err) {
         return { content: [{ type: "text", text: `변환 실패: ${describeError(err)}` }], isError: true }
       }
-    },
+    }),
   )
 }
