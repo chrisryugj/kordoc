@@ -253,8 +253,10 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         let indent = b.indent ?? 0
         if (opts.headingFrames || opts.listUnderMarker) {
           if (listBase < 0) {
-            listBase = lastExplicitDepth >= 0 || !boxDoc || b.ordered || b.marker !== "-" ? lastExplicitDepth + 1 : 2
-            listIndent = lastExplicitDepth >= 0 || listBase === 2 ? indent : 0
+            // □·ㅇ 원고의 "-" 목록: 부호 항목이 없거나 더 깊은 부호(▸) 뒤면 - 단계(2)로 돌아온다
+            const dash = boxDoc && !b.ordered && b.marker === "-" && (lastExplicitDepth < 0 || lastExplicitDepth >= 2)
+            listBase = dash ? 2 : lastExplicitDepth + 1
+            listIndent = lastExplicitDepth >= 0 || dash ? indent : 0
           }
           base = listBase
           indent = Math.max(0, indent - listIndent)

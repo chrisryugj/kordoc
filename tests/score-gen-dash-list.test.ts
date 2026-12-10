@@ -26,6 +26,10 @@ describe("방침서 소제목 아래 - 목록", () => {
     assert.deepEqual(depths("□ 배경\n\n- 세부\n"), [0, 1])
   })
 
+  it("더 깊은 부호(▸) 뒤 - 목록은 - 단계로 돌아온다", () => {
+    assert.deepEqual(depths("ㅇ 현황\n\n- 세부 하나\n\n▸ 예시 과정\n\n- 세부 둘\n"), [1, 2, 3, 2])
+  })
+
   it("들여 쓴 하위 목록은 2단계에서 센다", () => {
     assert.deepEqual(depths("□ 배경\n\n#### 과제\n\n- 세부\n  - 더 세부\n"), [0, 2, 3])
   })
