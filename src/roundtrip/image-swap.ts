@@ -102,4 +102,5 @@ export const SWAP_SKIP = {
   badFormat: "그림 교체: PNG·JPG·GIF·BMP 그림만 바꿀 수 있음",
   shared: "그림 교체: 같은 그림을 문서 여러 곳에서 씀. 한 곳만 바꿀 수 없어 원본 유지",
   notFound: "그림 교체: 원본 그림 위치를 찾지 못함",
+  failed: "그림 교체: 바꾸는 중 오류라 원본 유지",
 } as const

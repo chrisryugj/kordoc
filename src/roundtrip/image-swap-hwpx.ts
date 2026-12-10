@@ -44,47 +44,57 @@ export async function applyHwpxImageSwaps(args: {
 
   for (const swap of swaps) {
     const skip = (reason: string) => { skipped.push({ reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
-    const img = images.find(i => i.filename === swap.origName)
-    const item = img?.source && hpf ? [...hpf.matchAll(/<opf:item\b[^>]*>/g)].find(m => { const h = ATTR(m[0], "href"); return h !== undefined && (h === img.source || img.source!.endsWith(`/${h}`)) }) : undefined
-    const id = item && ATTR(item[0], "id")
-    if (!img?.source || !item || !id) { skip(SWAP_SKIP.notFound); continue }
-    const ref = `binaryItemIDRef="${id}"`
-    const hits = sections.flatMap((s, si) => [...s.xml.matchAll(new RegExp(ref, "g"))].map(m => ({ si, at: m.index! })))
-    const elsewhere = others.reduce((n, x) => n + x.split(ref).length - 1, 0)
-    if (imageUseCount(origMarkdown, swap.origName) !== 1 || hits.length + elsewhere !== 1) { skip(hits.length + elsewhere > 1 ? SWAP_SKIP.shared : SWAP_SKIP.notFound); continue }
-    const data = await readSwapImage(args.source, swap.url)
-    if (!data) { skip(SWAP_SKIP.noFile); continue }
-    const info = swapImageInfo(data)
-    if (!info) { skip(SWAP_SKIP.badFormat); continue }
-    const hit = hits[0]
-    if (!hit) { skip(SWAP_SKIP.notFound); continue }
-    // 그 그림 개체 안의 원본 크기·자르기
-    const xml = sections[hit.si].xml
-    const picStart = xml.lastIndexOf("<hp:pic", hit.at), picEnd = xml.indexOf("</hp:pic>", hit.at)
-    if (picStart < 0 || picEnd < 0) { skip(SWAP_SKIP.notFound); continue }
-    const splices: SpliceEdit[] = []
-    for (const [re, text] of [
-      [/<hp:imgClip\b[^>]*\/>/, `<hp:imgClip left="0" right="${info.wHU}" top="0" bottom="${info.hHU}"/>`],
-      [/<hp:imgDim\b[^>]*\/>/, `<hp:imgDim dimwidth="${info.wHU}" dimheight="${info.hHU}"/>`],
-    ] as const) {
-      const m = re.exec(xml.slice(picStart, picEnd))
-      if (m) splices.push({ start: picStart + m.index, end: picStart + m.index + m[0].length, replacement: text })
+    // 교체 단계에서 난 예외(새 그림 값 읽기 등)는 이 그림만 건너뛴다. 패치 전체가 예외로 끝나지 않게
+    try {
+      const img = images.find(i => i.filename === swap.origName)
+      const item = img?.source && hpf ? [...hpf.matchAll(/<opf:item\b[^>]*>/g)].find(m => { const h = ATTR(m[0], "href"); return h !== undefined && (h === img.source || img.source!.endsWith(`/${h}`)) }) : undefined
+      const id = item && ATTR(item[0], "id")
+      if (!img?.source || !item || !id) { skip(SWAP_SKIP.notFound); continue }
+      // id 는 글자 그대로 찾는다. 종전엔 정규식에 그대로 넣어 "img(1" 이면 SyntaxError, "a.b*" 면 못 찾았다
+      const ref = `binaryItemIDRef="${id}"`
+      const hits = sections.flatMap((s, si) => {
+        const at: Array<{ si: number; at: number }> = []
+        for (let p = s.xml.indexOf(ref); p >= 0; p = s.xml.indexOf(ref, p + ref.length)) at.push({ si, at: p })
+        return at
+      })
+      const elsewhere = others.reduce((n, x) => n + x.split(ref).length - 1, 0)
+      if (imageUseCount(origMarkdown, swap.origName) !== 1 || hits.length + elsewhere !== 1) { skip(hits.length + elsewhere > 1 ? SWAP_SKIP.shared : SWAP_SKIP.notFound); continue }
+      const data = await readSwapImage(args.source, swap.url)
+      if (!data) { skip(SWAP_SKIP.noFile); continue }
+      const info = swapImageInfo(data)
+      if (!info) { skip(SWAP_SKIP.badFormat); continue }
+      const hit = hits[0]
+      if (!hit) { skip(SWAP_SKIP.notFound); continue }
+      // 그 그림 개체 안의 원본 크기·자르기
+      const xml = sections[hit.si].xml
+      const picStart = xml.lastIndexOf("<hp:pic", hit.at), picEnd = xml.indexOf("</hp:pic>", hit.at)
+      if (picStart < 0 || picEnd < 0) { skip(SWAP_SKIP.notFound); continue }
+      const splices: SpliceEdit[] = []
+      for (const [re, text] of [
+        [/<hp:imgClip\b[^>]*\/>/, `<hp:imgClip left="0" right="${info.wHU}" top="0" bottom="${info.hHU}"/>`],
+        [/<hp:imgDim\b[^>]*\/>/, `<hp:imgDim dimwidth="${info.wHU}" dimheight="${info.hHU}"/>`],
+      ] as const) {
+        const m = re.exec(xml.slice(picStart, picEnd))
+        if (m) splices.push({ start: picStart + m.index, end: picStart + m.index + m[0].length, replacement: text })
+      }
+      const path = img.source
+      const ext = path.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase() ?? ""
+      if (!sameExt(ext, info.ext)) {
+        const next = ext ? path.replace(/\.[A-Za-z0-9]+$/, `.${info.ext}`) : `${path}.${info.ext}`
+        if (zip.file(next) || [...out.renames.values()].includes(next)) { skip(SWAP_SKIP.notFound); continue }
+        const href = ATTR(item[0], "href")!
+        const tag = item[0].replace(/\bhref="[^"]*"/, `href="${href.slice(0, href.length - (ext ? ext.length + 1 : 0))}.${info.ext}"`)
+          .replace(/\bmedia-type="[^"]*"/, `media-type="${info.mime}"`)
+        hpf = hpf.replace(item[0], () => tag)
+        out.renames.set(path, next)
+      }
+      out.files.set(path, data)
+      sectionSplices[hit.si].push(...splices)
+      settleSwapName(edited, swap, sameExt(ext, info.ext) ? ext : info.ext)
+      out.applied++
+    } catch (err) {
+      skip(`${SWAP_SKIP.failed}: ${err instanceof Error ? err.message : String(err)}`)
     }
-    const path = img.source
-    const ext = path.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase() ?? ""
-    if (!sameExt(ext, info.ext)) {
-      const next = ext ? path.replace(/\.[A-Za-z0-9]+$/, `.${info.ext}`) : `${path}.${info.ext}`
-      if (zip.file(next) || [...out.renames.values()].includes(next)) { skip(SWAP_SKIP.notFound); continue }
-      const href = ATTR(item[0], "href")!
-      const tag = item[0].replace(/\bhref="[^"]*"/, `href="${href.slice(0, href.length - (ext ? ext.length + 1 : 0))}.${info.ext}"`)
-        .replace(/\bmedia-type="[^"]*"/, `media-type="${info.mime}"`)
-      hpf = hpf.replace(item[0], () => tag)
-      out.renames.set(path, next)
-    }
-    out.files.set(path, data)
-    sectionSplices[hit.si].push(...splices)
-    settleSwapName(edited, swap, sameExt(ext, info.ext) ? ext : info.ext)
-    out.applied++
   }
   if (hpfName && out.renames.size) out.files.set(hpfName, new TextEncoder().encode(hpf))
   return out
