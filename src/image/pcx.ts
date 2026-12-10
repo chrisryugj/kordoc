@@ -4,7 +4,7 @@
  * DCX 는 팩스 소프트웨어가 PCX 여러 장을 묶은 포맷 — dcxPages 로 페이지를 분리한다. 그 외·잘린 파일·상한 초과는 null
  */
 
-import { MAX_PIXELS } from "./transcode.js"
+import { MAX_PIXELS, spendPixels, type PixelBudget } from "./transcode.js"
 
 /** DCX 페이지(PCX 바이트) 목록 — 헤더 뒤 오프셋 표(최대 1,023개, 0 으로 끝). DCX 가 아니면 빈 배열 */
 export function dcxPages(b: Uint8Array): Uint8Array[] {
@@ -20,7 +20,11 @@ export function dcxPages(b: Uint8Array): Uint8Array[] {
   return offs.map((off, i) => b.subarray(off, offs[i + 1] > off ? offs[i + 1] : b.length))
 }
 
-export function pcxToRgba(b: Uint8Array): { data: Uint8Array; width: number; height: number; dpi: number } | null {
+/**
+ * budget 을 주면 버퍼를 잡기 전에 화소를 쓴다. RLE 반복 바이트는 63바이트까지라 압축 바이트당 화소가 본디 묶여(8비트 31.5, 1비트 252)
+ * 따로 비율 상한을 두지 않는다. 1.1MB 로 3,600만 화소인 PCX 가 여러 장이면 문서 예산이 막는다
+ */
+export function pcxToRgba(b: Uint8Array, budget?: PixelBudget): { data: Uint8Array; width: number; height: number; dpi: number } | null {
   if (b.length < 128 || b[0] !== 0x0a || b[2] !== 1) return null
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
   const bits = b[3], planes = b[65], line = v.getUint16(66, true)
@@ -29,7 +33,7 @@ export function pcxToRgba(b: Uint8Array): { data: Uint8Array; width: number; hei
   if (!(mono || gray || rgb) || width <= 0 || height <= 0 || width * height > MAX_PIXELS || line * 8 < width * bits) return null
   // 헤더의 BytesPerLine 이 너비보다 훨씬 커도 디코딩 버퍼는 RGBA 상한(MAX_PIXELS × 4) 안으로
   const stride = line * planes
-  if (stride * height > MAX_PIXELS * 4) return null
+  if (stride * height > MAX_PIXELS * 4 || !spendPixels(budget, width * height)) return null
   // RLE — 상위 두 비트가 11 인 바이트는 하위 6비트가 반복 횟수, 다음 바이트가 값
   const raw = new Uint8Array(stride * height)
   let i = 128, o = 0

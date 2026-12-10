@@ -10,6 +10,7 @@
 
 import { promisify } from "node:util"
 import { deflate, deflateSync } from "node:zlib"
+import type { ParseWarning } from "../types.js"
 
 const deflateAsync = promisify(deflate)
 
@@ -54,20 +55,73 @@ const MAX_DIM = 0x7fff
 export const MAX_PIXELS = 36_000_000
 
 /**
+ * 문서 하나에서 그림을 화소로 푸는 양의 합계 상한(빈 그림 판정·형식 변환·인라인, 같은 그림은 한 번만 센다). 코퍼스 그림 문서 743건은
+ * 많아야 6,040만 화소. 장마다 3,600만 화소로 풀리는 작은 그림 수십 장이 든 10KB 문서가 기본 parse 12.9초·767MB 를 썼다
+ */
+export const MAX_DOC_PIXELS = 200_000_000
+/**
+ * RLE BMP 압축 바이트 하나가 그릴 수 있는 화소 상한. run 으로만 적으면 바이트당 많아야 128화소인데, 줄 끝·건너뛰기·EOB escape 는
+ * 2~4바이트로 화소를 얼마든 그린다(60바이트 헤더 + EOB 하나가 6000×6000). 100만 화소 아래 그림은 보지 않는다
+ */
+export const MAX_RLE_PIXELS_PER_BYTE = 1024
+const RLE_FREE_PIXELS = 1_000_000
+
+/**
+ * 문서 하나의 그림 화소 예산. 디코더는 RGBA 를 잡기 전에 화소를 쓰고, 모자라거나 RLE 화소 상한에 걸리면 풀지 않고 over 를 켠다.
+ * paid 는 이미 예산을 쓴 그림 이름, skipped 는 상한에 걸려 풀지 않은 그림 이름(경고는 parse 가 문서마다 한 번)
+ */
+export interface PixelBudget { left: number; over: boolean; paid: Set<string>; skipped: Set<string> }
+
+export const newPixelBudget = (): PixelBudget => ({ left: MAX_DOC_PIXELS, over: false, paid: new Set(), skipped: new Set() })
+
+/** 예산에서 화소를 쓴다. 예산이 없으면 늘 통과, 모자라면 쓰지 않고 over 를 켠다 */
+export function spendPixels(budget: PixelBudget | undefined, px: number): boolean {
+  if (!budget) return true
+  if (px > budget.left) { budget.over = true; return false }
+  budget.left -= px
+  return true
+}
+
+/**
+ * 그림 하나를 예산 안에서 푼다(decode 는 동기·비동기 모두). 이미 예산을 쓴 그림(이름)은 다시 세지 않고, 상한에 걸려 못 풀었으면
+ * 이름을 skipped 에 적는다. 부르는 쪽은 한 번에 그림 하나씩(over 를 함께 쓴다)
+ */
+export function decodeInBudget<T>(budget: PixelBudget, name: string, decode: (b: PixelBudget | undefined) => T): T {
+  const paid = budget.paid.has(name)
+  budget.over = false
+  const settle = (out: unknown) => {
+    if (out && !paid) budget.paid.add(name)
+    if (budget.over) budget.skipped.add(name)
+    return out
+  }
+  const out = decode(paid ? undefined : budget)
+  return (out instanceof Promise ? out.then(settle) : settle(out)) as T
+}
+
+/** 예산 상한에 걸려 풀지 않은 그림 경고 — 문서마다 하나 */
+export function pixelBudgetWarning(budget: PixelBudget): ParseWarning | undefined {
+  if (!budget.skipped.size) return undefined
+  return {
+    code: "SKIPPED_IMAGE",
+    message: `그림 ${budget.skipped.size}개는 화소 상한(문서 그림 화소 합계 ${MAX_DOC_PIXELS / 10_000}만, RLE BMP 압축 바이트당 ${MAX_RLE_PIXELS_PER_BYTE}화소)을 넘어 풀지 않고 원본 그대로 냈습니다`,
+  }
+}
+
+/**
  * BMP → PNG(8bit RGBA). 지원 범위는 bmpToRgba 와 같다. 읽지 못하면 null 을 반환하여
  * 호출부가 원본 바이트로 폴백하게 한다.
  */
-export function bmpToPng(bmp: Uint8Array): Uint8Array | null {
-  const px = bmpToRgba(bmp)
+export function bmpToPng(bmp: Uint8Array, budget?: PixelBudget): Uint8Array | null {
+  const px = bmpToRgba(bmp, budget)
   return px && encodePng(px.width, px.height, px.data)
 }
 
 /**
  * BMP → 8bit RGBA 픽셀 (Microsoft BMP 공개 명세). 지원: OS/2 BITMAPCOREHEADER(12)·BITMAPINFOHEADER(40) 이상(V4·V5),
  * 1·4·8비트 팔레트, 16비트(555·BITFIELDS)·24·32비트(BI_RGB·BITFIELDS), BI_RLE8·BI_RLE4, bottom-up(양수 높이)/top-down(음수).
- * 그 밖(BI_JPEG·BI_PNG 등)·잘린 파일·상한을 넘는 크기는 null
+ * 그 밖(BI_JPEG·BI_PNG 등)·잘린 파일·상한을 넘는 크기는 null. budget 을 주면 RGBA 를 잡기 전에 화소를 쓴다
  */
-export function bmpToRgba(bmp: Uint8Array): { data: Uint8Array; width: number; height: number } | null {
+export function bmpToRgba(bmp: Uint8Array, budget?: PixelBudget): { data: Uint8Array; width: number; height: number } | null {
   if (bmp.length < 26 || bmp[0] !== 0x42 || bmp[1] !== 0x4d) return null // "BM"
   const dv = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength)
   const dataOffset = dv.getUint32(10, true)
@@ -114,19 +168,27 @@ export function bmpToRgba(bmp: Uint8Array): { data: Uint8Array; width: number; h
     }
   }
 
+  // 행 스트라이드 — 4바이트 경계 패딩
+  const rowStride = ((width * bitCount + 31) >>> 5) * 4
+  if (rle) {
+    if (dataOffset >= bmp.length) return null
+    // RLE 는 아래 행 크기 검사를 건너뛴다 — 남은 압축 바이트 대비 화소 상한
+    if (width * height > Math.max(RLE_FREE_PIXELS, (bmp.length - dataOffset) * MAX_RLE_PIXELS_PER_BYTE)) {
+      if (budget) budget.over = true
+      return null
+    }
+  } else if (dataOffset + rowStride * height > bmp.length) return null // 잘린 파일
+  if (!spendPixels(budget, width * height)) return null
+
   const rgba = new Uint8Array(width * height * 4)
   const putIndex = (dst: number, k: number) => {
     rgba[dst] = palette![k * 3]; rgba[dst + 1] = palette![k * 3 + 1]; rgba[dst + 2] = palette![k * 3 + 2]; rgba[dst + 3] = 255
   }
   if (rle) {
-    if (dataOffset >= bmp.length) return null
     decodeRle(bmp, dataOffset, compression === BI_RLE4, width, height, (x, y, k) => putIndex(((height - 1 - y) * width + x) * 4, k))
     return { data: rgba, width, height }
   }
 
-  // 행 스트라이드 — 4바이트 경계 패딩
-  const rowStride = ((width * bitCount + 31) >>> 5) * 4
-  if (dataOffset + rowStride * height > bmp.length) return null // 잘린 파일
   const channels = masks?.map(maskChannel)
   let anyAlpha = 0
   for (let y = 0; y < height; y++) {
@@ -298,13 +360,15 @@ interface InlineImage {
  *
  * @param opts.compress 기본 true. `image/bmp` 는 PNG 로 트랜스코딩 후 인라인하며,
  *                      트랜스코딩 실패 시 원본 바이트+원본 MIME 으로 폴백한다.
+ * @param opts.budget 문서 그림 화소 예산(parse 가 문서마다 하나). 없으면 이 호출만의 예산
  */
 export function inlineImagesIntoMarkdown(
   markdown: string,
   images: ReadonlyArray<InlineImage>,
-  opts?: { compress?: boolean },
+  opts?: { compress?: boolean; budget?: PixelBudget },
 ): string {
   const compress = opts?.compress !== false
+  const budget = opts?.budget ?? newPixelBudget()
   // 파일명 → data URI 사전 구축 후 단일 패스 치환 — 이미지 k개마다 전문 재스캔하던
   // O(k²) 제거. 맵에 없는 파일명 참조는 원문 그대로 둔다 (기존 계약 동일).
   const uris = new Map<string, string>()
@@ -312,7 +376,7 @@ export function inlineImagesIntoMarkdown(
     let bytes = img.data
     let mime = img.mimeType
     if (compress && mime === "image/bmp") {
-      const png = bmpToPng(img.data)
+      const png = decodeInBudget(budget, img.filename, b => bmpToPng(img.data, b))
       if (png) {
         bytes = png
         mime = "image/png"

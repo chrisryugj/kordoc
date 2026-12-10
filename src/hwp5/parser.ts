@@ -5,7 +5,7 @@ import {
   FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
 } from "./record.js"
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
-import { inlineImagesIntoMarkdown } from "../image/transcode.js"
+import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
 import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
@@ -186,7 +186,8 @@ export function readHwp5BinData(c: Hwp5Container): Map<number, { data: Buffer; n
   return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings) : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings)
 }
 
-export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): InternalParseResult {
+/** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나) */
+export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget?: PixelBudget): InternalParseResult {
   const c = openHwp5Container(buffer, options)
   const { cfb, lenientCfb, compressed, encrypted, findStream, warnings } = c
 
@@ -323,7 +324,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions): Inter
   // 이미지 인라인 옵션 — BMP→PNG 압축 후 base64 data URI 로 치환 (AI 에이전트 자체 완결형 마크다운)
   if (options?.inlineImages && options.images !== false && images.length > 0) {
     try {
-      markdown = inlineImagesIntoMarkdown(markdown, images, { compress: true })
+      markdown = inlineImagesIntoMarkdown(markdown, images, { compress: true, budget })
     } catch (inlineErr) {
       // 설계 계약상 bmpToPng 는 실패 시 null 을 반환하지만, 극단 입력·Node 버전차로 할당이
       // throw 하면 전체 파싱이 죽지 않도록 원본(비인라인) 마크다운을 유지하고 경고만 남긴다.

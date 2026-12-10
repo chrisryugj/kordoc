@@ -12,6 +12,7 @@ import type { ParseWarning } from "../types.js"
 export type WebpEncoder = (rgba: Uint8Array, width: number, height: number) => Promise<Uint8Array>
 
 interface SharpImage {
+  metadata(): Promise<{ width?: number; height?: number; pageHeight?: number }>
   rotate(): SharpImage
   ensureAlpha(): SharpImage
   raw(): { toBuffer(): Promise<Buffer> }
@@ -45,6 +46,12 @@ export function loadSharp(): Promise<SharpFactory | null> {
 }
 
 export const toBuffer = (b: Uint8Array) => Buffer.from(b.buffer, b.byteOffset, b.byteLength)
+
+/** sharp 가 풀 화소 수(머리만 읽는다, 여러 장 그림은 첫 장). 못 읽으면 0 — 푸는 쪽이 실패를 낸다 */
+export async function sharpPixels(sharp: SharpFactory, b: Uint8Array): Promise<number> {
+  const m = await sharp(toBuffer(b)).metadata().catch(() => null)
+  return (m?.width ?? 0) * (m?.pageHeight ?? m?.height ?? 0)
+}
 export const WEBP_OPTIONS = { lossless: true, exact: true, effort: 1, quality: 1 } as const
 
 function encoder(sharp: SharpFactory): WebpEncoder {

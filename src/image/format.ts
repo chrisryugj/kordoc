@@ -11,8 +11,8 @@
 import { imageFormat } from "../detect.js"
 import { hasLibheif, heicToRgba } from "./heic.js"
 import { dcxPages, pcxToRgba } from "./pcx.js"
-import { bmpToRgba, encodePng, MAX_PIXELS } from "./transcode.js"
-import { flushHeifCache, loadSharp, toBuffer, WEBP_OPTIONS, type SharpFactory } from "./webp.js"
+import { bmpToRgba, decodeInBudget, encodePng, MAX_PIXELS, newPixelBudget, spendPixels, type PixelBudget } from "./transcode.js"
+import { flushHeifCache, loadSharp, sharpPixels, toBuffer, WEBP_OPTIONS, type SharpFactory } from "./webp.js"
 import { wmfBitmap } from "./wmf.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 
@@ -29,15 +29,16 @@ function isFormat(b: Uint8Array, format: ImageFormat): boolean {
 /** sharp 는 Buffer 를 돌려준다 — 결과 JSON(워커 protocol)에서 Buffer 는 {type, data} 로 바뀌어 순수 Uint8Array 로 */
 const plain = (b: Buffer | null) => b && new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
 
-/** 그 형식 바이트 — 못 바꾸면 null. sharp 는 필요할 때만 읽는다(PNG·JPEG·WebP 만 든 문서는 sharp 를 띄우지 않는다) */
-async function convert(sharp: () => Promise<SharpFactory | null>, img: ExtractedImage, format: ImageFormat): Promise<Uint8Array | null> {
+/** 그 형식 바이트 — 못 바꾸면 null. sharp 는 필요할 때만 읽는다(PNG·JPEG·WebP 만 든 문서는 sharp 를 띄우지 않는다).
+ *  budget 을 주면 화소로 풀기 전에 예산을 쓴다 */
+async function convert(sharp: () => Promise<SharpFactory | null>, img: ExtractedImage, format: ImageFormat, budget: PixelBudget | undefined): Promise<Uint8Array | null> {
   if (isFormat(img.data, format)) return img.data
   const kind = imageFormat(img.data.slice(0, 128).buffer)
   // sharp 가 못 읽는 BMP·PCX·DCX·HEIC·WMF 내 비트맵은 kordoc 디코더·libheif-js 로 RGBA 디코딩
   const wmf = kind ? null : wmfBitmap(img.data)
   if (wmf || kind === "bmp" || kind === "heic" || kind === "pcx" || kind === "dcx") {
-    const px = kind === "heic" ? await heicToRgba(img.data, MAX_PIXELS).catch(() => null)
-      : kind === "pcx" ? pcxToRgba(img.data) : kind === "dcx" ? pcxToRgba(dcxPages(img.data)[0] ?? new Uint8Array(0)) : bmpToRgba(wmf ?? img.data)
+    const px = kind === "heic" ? await heicToRgba(img.data, MAX_PIXELS, budget).catch(() => null)
+      : kind === "pcx" ? pcxToRgba(img.data, budget) : kind === "dcx" ? pcxToRgba(dcxPages(img.data)[0] ?? new Uint8Array(0), budget) : bmpToRgba(wmf ?? img.data, budget)
     if (!px) return null
     if (format === "png") return encodePng(px.width, px.height, px.data)
     const s = await sharp()
@@ -46,6 +47,7 @@ async function convert(sharp: () => Promise<SharpFactory | null>, img: Extracted
   }
   const s = await sharp()
   if (!s) return null
+  if (budget && !spendPixels(budget, await sharpPixels(s, img.data))) return null
   // 경고는 무시한다 — 한글이 저장한 TIFF 는 ImageDescription 이 null 로 끝나지 않아 libtiff 경고가 뜨고, sharp 기본값(failOn "warning")은 이를 실패로 처리한다
   const out = s(toBuffer(img.data), { limitInputPixels: MAX_PIXELS, failOn: "error" }).rotate()
   const data = plain(await (format === "png" ? out.png() : out.webp(WEBP_OPTIONS)).toBuffer().catch(() => null))
@@ -58,9 +60,10 @@ const llmReadable = (b: Uint8Array) => isFormat(b, "png") || isFormat(b, "webp")
 
 /**
  * `images` 를 모두 `format` 으로 바꾼다. `format` 이 없으면 PNG·JPEG·WebP 가 아닌 그림만 PNG 로. 바꾼 그림은 파일명(`.png`·`.webp`)·바이트·MIME 과 그 이름을 쓴 그림 블록의
- * `text`·`imageData`, 글에 박힌 참조(표 칸 글·머리말·각주·캡션의 "![image](이름)")를 함께 바꾼다. 이름을 바꿨으면 true
+ * `text`·`imageData`, 글에 든 참조(표 칸 글·머리말·각주·캡션의 "![image](이름)")를 함께 바꾼다. 이름을 바꿨으면 true.
+ * 화소 예산(budget, 문서마다 하나)에 걸린 그림은 원본 그대로 두고 budget.skipped 에 적는다(경고는 parse 가 한 번)
  */
-export async function convertImages(blocks: IRBlock[], images: ExtractedImage[], format: ImageFormat | undefined, warnings: ParseWarning[]): Promise<boolean> {
+export async function convertImages(blocks: IRBlock[], images: ExtractedImage[], format: ImageFormat | undefined, warnings: ParseWarning[], budget = newPixelBudget()): Promise<boolean> {
   const sharp = loadSharp
   const names = new Set(images.map(i => i.filename))
   const renamed = new Map<string, ExtractedImage>()
@@ -69,7 +72,8 @@ export async function convertImages(blocks: IRBlock[], images: ExtractedImage[],
     const target = format ?? (llmReadable(img.data) ? null : "png")
     if (!target) continue
     const name = img.filename.replace(/\.[^./]*$/, "") + "." + target
-    const data = await convert(sharp, img, target)
+    const data = await decodeInBudget(budget, img.filename, b => convert(sharp, img, target, b))
+    if (budget.skipped.has(img.filename)) continue
     if (!data || (name !== img.filename && names.has(name))) { kept.push(img); continue }
     if (name !== img.filename) { renamed.set(img.filename, img); names.add(name) }
     Object.assign(img, { filename: name, data, mimeType: MIME[target] })

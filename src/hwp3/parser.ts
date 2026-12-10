@@ -37,7 +37,7 @@ import {
 import { collectDrawingTextBoxLists } from "./drawing.js"
 import { decodeHwp3String, decodeJohabText } from "./johab.js"
 import { resolveImageBlocks } from "../hwp5/images.js"
-import { inlineImagesIntoMarkdown } from "../image/transcode.js"
+import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { Reader } from "./reader.js"
 import { readHeader } from "./records.js"
 import { decryptHwp3Document, isEncryptedHwp3 } from "./crypto.js"
@@ -154,10 +154,12 @@ export interface Hwp3ParseOptions extends ParseOptions {
 /**
  * HWP3 buffer → InternalParseResult.
  * 암호 문서는 options.password 로 복호한다 — 없으면 ENCRYPTED 코드로 throw.
+ * budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나).
  */
 export function parseHwp3Document(
   buffer: ArrayBuffer,
   options?: Hwp3ParseOptions,
+  budget?: PixelBudget,
 ): InternalParseResult {
   let source = Buffer.from(buffer)
 
@@ -238,7 +240,7 @@ export function parseHwp3Document(
   // 이미지 인라인 옵션 — HWP5 와 같다 (BMP→PNG 압축 후 base64 data URI)
   if (options?.inlineImages && options.images !== false && images.length > 0) {
     try {
-      markdown = inlineImagesIntoMarkdown(markdown, images, { compress: true })
+      markdown = inlineImagesIntoMarkdown(markdown, images, { compress: true, budget })
     } catch (inlineErr) {
       warnings.push({ message: `이미지 인라인 실패 — 원본 파일 참조로 폴백: ${inlineErr instanceof Error ? inlineErr.message : "알 수 없는 오류"}`, code: "SKIPPED_IMAGE" })
     }

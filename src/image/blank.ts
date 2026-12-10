@@ -5,9 +5,9 @@
  * 모양을 낸 아이콘은 모양이 남아 빈 그림이 아니다.
  */
 
-import { bmpToRgba } from "./transcode.js"
+import { bmpToRgba, decodeInBudget, newPixelBudget, spendPixels } from "./transcode.js"
 import { isEmptyWmf, wmfBitmap } from "./wmf.js"
-import { loadSharp, toBuffer } from "./webp.js"
+import { loadSharp, sharpPixels, toBuffer } from "./webp.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 
 /** 채널별 허용 차 — 표본 그림 3,260개에서 이 안의 그림 184개를 눈으로 보니 모두 빈 판·단색 띠·옅은 그러데이션이었다 */
@@ -29,19 +29,23 @@ export function isBlankRgba(rgba: Uint8Array): boolean {
 
 /**
  * 원본 그림 파일(HWP·HWPX·HWP3·DOCX·PPTX)에서 빈 그림을 뺀다 — `images`, 그 이름을 쓴 그림 블록, 글에 박힌 참조("![image](이름)").
- * BMP·WMF 속 비트맵은 kordoc 디코더, 그 밖은 sharp 로 푼다. 아무것도 그리지 않는 WMF 는 빈 그림이다. 풀지 못한 그림(벡터 WMF·EMF·손상)은 남긴다. 하나라도 뺐으면 true
+ * BMP·WMF 속 비트맵은 kordoc 디코더, 그 밖은 sharp 로 푼다. 아무것도 그리지 않는 WMF 는 빈 그림이다. 풀지 못한 그림(벡터 WMF·EMF·손상)은 남긴다. 하나라도 뺐으면 true.
+ * 화소 예산(budget, 문서마다 하나)에 걸린 그림은 판정하지 않고 남긴다
  */
-export async function dropBlankImages(blocks: IRBlock[], images: ExtractedImage[], warnings: ParseWarning[]): Promise<boolean> {
+export async function dropBlankImages(blocks: IRBlock[], images: ExtractedImage[], warnings: ParseWarning[], budget = newPixelBudget()): Promise<boolean> {
   const sharp = await loadSharp()
   const blank = new Set<string>()
   let undecided = 0
   for (const img of images) {
     let rgba: Uint8Array | null = null
     const wmf = wmfBitmap(img.data)
-    if (wmf || (img.data[0] === 0x42 && img.data[1] === 0x4d)) rgba = bmpToRgba(wmf ?? img.data)?.data ?? null
+    if (wmf || (img.data[0] === 0x42 && img.data[1] === 0x4d)) rgba = decodeInBudget(budget, img.filename, b => bmpToRgba(wmf ?? img.data, b))?.data ?? null
     else if (isEmptyWmf(img.data)) { blank.add(img.filename); continue }
     else if (sharp && /^image\/(?:png|jpeg|gif|tiff|webp)$/.test(img.mimeType)) {
-      rgba = await sharp(toBuffer(img.data), { limitInputPixels: 36_000_000 }).ensureAlpha().raw().toBuffer().then((b: Buffer) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength), () => null)
+      rgba = await decodeInBudget(budget, img.filename, async b => {
+        if (b && !spendPixels(b, await sharpPixels(sharp, img.data))) return null
+        return sharp(toBuffer(img.data), { limitInputPixels: 36_000_000 }).ensureAlpha().raw().toBuffer().then((raw: Buffer) => new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), () => null)
+      })
     } else if (!sharp && /^image\/(?:png|jpeg|gif|tiff|webp)$/.test(img.mimeType)) undecided++
     if (rgba && isBlankRgba(rgba)) blank.add(img.filename)
   }

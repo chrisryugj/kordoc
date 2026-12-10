@@ -23,7 +23,7 @@ import { blocksToMarkdown } from "./table/builder.js"
 import { readImageQrCodes } from "./qr.js"
 import { ocrEmbeddedImages } from "./ocr/embedded-image-ocr.js"
 import { validateOcrOptions } from "./ocr/options.js"
-import { inlineImagesIntoMarkdown, MAX_PIXELS } from "./image/transcode.js"
+import { inlineImagesIntoMarkdown, MAX_PIXELS, newPixelBudget, pixelBudgetWarning, type PixelBudget } from "./image/transcode.js"
 import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
@@ -168,51 +168,55 @@ async function dispatch(
 /** HWP·HWPX 삽입 그림 속 글 OCR(#143, `ocr: true`·`"force"`·함수일 때만) — 그림 블록 뒤에 글을 넣었으면 마크다운을 블록에서 다시 만든다.
  *  `images` 는 그림 인라인(inlineImages, HWP 만)을 다시 걸 때만 넘긴다 */
 async function withEmbeddedImageOcr(
-  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined,
+  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, budget: PixelBudget,
 ): Promise<{ markdown: string; warnings: ParseSuccess["warnings"] }> {
   const list = [...(warnings ?? [])]
   if (!(await ocrEmbeddedImages(blocks, options, list))) return { markdown, warnings: list.length ? list : undefined }
-  return { markdown: blocksMarkdown(blocks, options, images), warnings: list.length ? list : undefined }
+  return { markdown: blocksMarkdown(blocks, options, images, budget), warnings: list.length ? list : undefined }
 }
 
 /** 그림 속 QR 값(#187, `qrCodes: true`) — 값을 붙였으면 마크다운을 블록에서 다시 만든다. PDF 는 그림 추출에서 픽셀로 읽는다.
  *  `inline` 은 그림 인라인(inlineImages)을 쓰는 형식(HWP·HWP3)만 넘긴다 */
 async function withImageQr(
-  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, inline?: ParseSuccess["images"],
+  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, budget: PixelBudget, inline?: ParseSuccess["images"],
 ): Promise<{ markdown: string; warnings: ParseSuccess["warnings"] }> {
   if (!options?.qrCodes) return { markdown, warnings }
   const list = [...(warnings ?? [])]
   const found = await readImageQrCodes(blocks, images, list)
-  return { markdown: found ? blocksMarkdown(blocks, options, inline) : markdown, warnings: list.length ? list : undefined }
+  return { markdown: found ? blocksMarkdown(blocks, options, inline, budget) : markdown, warnings: list.length ? list : undefined }
 }
 
 /** 빈 그림 빼기(`dropBlankImages`) — 원본 그림 파일 형식. 뺐으면 마크다운을 블록에서 다시 만든다.
  *  `inline` 은 그림 인라인(inlineImages)을 쓰는 형식(HWP·HWP3)만 넘긴다 */
 async function withoutBlankImages(
-  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, inline?: ParseSuccess["images"],
+  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, budget: PixelBudget, inline?: ParseSuccess["images"],
 ): Promise<{ markdown: string; warnings: ParseSuccess["warnings"] }> {
   if (!options?.dropBlankImages || options.images === false || !images?.length) return { markdown, warnings }
   const list = [...(warnings ?? [])]
-  const dropped = await dropBlankImages(blocks, images, list)
-  return { markdown: dropped ? blocksMarkdown(blocks, options, inline) : markdown, warnings: list.length ? list : undefined }
+  const dropped = await dropBlankImages(blocks, images, list, budget)
+  return { markdown: dropped ? blocksMarkdown(blocks, options, inline, budget) : markdown, warnings: list.length ? list : undefined }
 }
 
 /** 원본 그림 파일을 LLM 이 읽는 형식으로(#188) — `imageFormat` 을 명시하면 그 형식, 없으면 PNG·JPEG·WebP 가 아닌 그림만 PNG.
- *  이름을 바꿨으면 마크다운을 블록에서 다시 만든다. `inline` 은 그림 인라인(inlineImages)을 쓰는 형식(HWP·HWP3)만 넘긴다 */
+ *  이름을 바꿨으면 마크다운을 블록에서 다시 만든다. `inline` 은 그림 인라인(inlineImages)을 쓰는 형식(HWP·HWP3)만 넘긴다.
+ *  마지막 그림 단계라 문서 화소 예산에 걸린 그림 경고를 여기서 붙인다 */
 async function withImageFormat(
-  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, inline?: ParseSuccess["images"],
+  blocks: IRBlock[], markdown: string, warnings: ParseSuccess["warnings"], images: ParseSuccess["images"], options: ParseOptions | undefined, budget: PixelBudget, inline?: ParseSuccess["images"],
 ): Promise<{ markdown: string; warnings: ParseSuccess["warnings"] }> {
   if (options?.images === false || !images?.length) return { markdown, warnings }
   const list = [...(warnings ?? [])]
-  const renamed = await convertImages(blocks, images, options?.imageFormat, list)
-  return { markdown: renamed ? blocksMarkdown(blocks, options, inline) : markdown, warnings: list.length ? list : undefined }
+  const renamed = await convertImages(blocks, images, options?.imageFormat, list, budget)
+  const md = renamed ? blocksMarkdown(blocks, options, inline, budget) : markdown
+  const skipped = pixelBudgetWarning(budget)
+  if (skipped) list.push(skipped)
+  return { markdown: md, warnings: list.length ? list : undefined }
 }
 
 /** 블록에서 마크다운을 다시 만든다 — 그림 인라인은 `images` 를 넘길 때만 다시 건다 */
-function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, images: ParseSuccess["images"]): string {
+function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, images: ParseSuccess["images"], budget: PixelBudget): string {
   const md = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   if (!(options?.inlineImages && options.images !== false && images?.length)) return md
-  try { return inlineImagesIntoMarkdown(md, images, { compress: true }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
+  try { return inlineImagesIntoMarkdown(md, images, { compress: true, budget }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
 }
 
 /** 첨자 표기 끔 — 태그만 걷는다(ParseOptions.scriptTags) */
@@ -268,7 +272,7 @@ export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): P
     if (skippedPages) warnings.push({ message: `페이지 ${skippedPages}개는 이미지를 생략했습니다 — 페이지 이미지 누적 상한(128MB) 도달, ${MAX_PIXELS / 10_000}만 픽셀 초과 또는 손상`, code: "SKIPPED_IMAGE" })
     // OCR 글은 첨자를 가르지 않는다(검출 박스로는 기준선을 믿을 수 없다) — scriptTags 와 무관하게 평문
     stripScriptTags({ blocks })
-    const normalized = await withImageFormat(blocks, blocksToMarkdown(blocks, { tableFormat: options?.tableFormat }), warnings.length ? warnings : undefined, images, options)
+    const normalized = await withImageFormat(blocks, blocksToMarkdown(blocks, { tableFormat: options?.tableFormat }), warnings.length ? warnings : undefined, images, options, newPixelBudget())
     return {
       success: true,
       fileType: "image",
@@ -288,10 +292,11 @@ export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): P
 /** HWP 3.x (구버전 한컴 워드프로세서) 파일을 Markdown 으로 변환. */
 export async function parseHwp3(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   try {
-    const { markdown, blocks, metadata, outline, warnings, images } = parseHwp3Document(buffer, options)
-    const qr = await withImageQr(blocks, markdown, warnings, images, options, images)
-    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, images)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, images)
+    const budget = newPixelBudget()
+    const { markdown, blocks, metadata, outline, warnings, images } = parseHwp3Document(buffer, options, budget)
+    const qr = await withImageQr(blocks, markdown, warnings, images, options, budget, images)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget, images)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget, images)
     return { success: true, fileType: "hwp3", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images, pageCount: metadata?.pageCount }
   } catch (err) {
     // 에러 메시지 정제 — KordocError만 그대로, 내부 에러는 일반화 (MCP 노출 일관성)
@@ -306,10 +311,11 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   try {
     const doc = await parseHwpxDocument(buffer, options)
     const { blocks, metadata, outline, images, memos } = doc
-    const ocr = await withEmbeddedImageOcr(blocks, doc.markdown, doc.warnings, undefined, options)
-    const qr = await withImageQr(blocks, ocr.markdown, ocr.warnings, images, options)
-    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options)
+    const budget = newPixelBudget()
+    const ocr = await withEmbeddedImageOcr(blocks, doc.markdown, doc.warnings, undefined, options, budget)
+    const qr = await withImageQr(blocks, ocr.markdown, ocr.warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     const markdown = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
     return scriptsOff({ success: true, fileType: "hwpx", markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
@@ -320,7 +326,8 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
 /** HWP 5.x 바이너리 파일을 Markdown으로 변환 */
 export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   try {
-    const { markdown, blocks, metadata, outline, warnings, images, memos } = parseHwp5Document(Buffer.from(buffer), options)
+    const budget = newPixelBudget()
+    const { markdown, blocks, metadata, outline, warnings, images, memos } = parseHwp5Document(Buffer.from(buffer), options, budget)
 
     // 배포용 HWP 5.x 감지 — 본문이 "상위 버전의 배포용 문서입니다..." 플레이스홀더뿐이면
     // COM fallback으로 재시도 (Windows + 한컴오피스 환경에서만). 이슈 #25 대응.
@@ -344,10 +351,10 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
       }
     }
 
-    const ocred = await withEmbeddedImageOcr(blocks, markdown, warnings, images, options)
-    const qr = await withImageQr(blocks, ocred.markdown, ocred.warnings, images, options, images)
-    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, images)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, images)
+    const ocred = await withEmbeddedImageOcr(blocks, markdown, warnings, images, options, budget)
+    const qr = await withImageQr(blocks, ocred.markdown, ocred.warnings, images, options, budget, images)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget, images)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget, images)
     const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
     return scriptsOff({ success: true, fileType: "hwp", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
@@ -400,9 +407,10 @@ export async function parseXls(buffer: ArrayBuffer, options?: ParseOptions): Pro
 export async function parseDocx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   try {
     const { markdown, blocks, metadata, outline, warnings, images, memos } = await parseDocxDocument(buffer, options)
-    const qr = await withImageQr(blocks, markdown, warnings, images, options)
-    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options)
+    const budget = newPixelBudget()
+    const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
     return scriptsOff({ success: true, fileType: "docx", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
@@ -414,9 +422,10 @@ export async function parseDocx(buffer: ArrayBuffer, options?: ParseOptions): Pr
 export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   try {
     const { markdown, blocks, metadata, outline, warnings, images } = await parsePptxDocument(buffer, options)
-    const qr = await withImageQr(blocks, markdown, warnings, images, options)
-    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options)
+    const budget = newPixelBudget()
+    const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     return scriptsOff({ success: true, fileType: "pptx", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "pptx", error: sanitizeError(err), code: classifyError(err) }
