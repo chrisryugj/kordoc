@@ -345,7 +345,7 @@ export interface FormulaFailure {
   message: string
 }
 
-/** 프로세스에서 함께 쓰는 수식 파이프라인(OCR 엔진 getOcrEngine 과 같은 방식) — 세션 셋을 부를 때마다 새로 만들었다(호출당 약 250ms,
+/** 프로세스에서 함께 쓰는 수식 파이프라인(OCR 엔진 getOcrEngine 과 같은 방식). 세션 셋을 부를 때마다 새로 만들었다(호출당 약 250ms,
  *  동시 parse 4개면 세션 12개). 만들기에 실패하면 기억하지 않는다(모델을 설치한 뒤 다시) */
 let shared: Promise<FormulaPipeline> | null = null
 export function getFormulaPipeline(): Promise<FormulaPipeline> {

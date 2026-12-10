@@ -60,7 +60,7 @@ export interface ImageOcrResult {
   raster?: PageRaster
 }
 
-/** 이미지 버퍼 → OCR → IRBlock[] (표 괘선 감지 포함). page 는 1부터 — 멀티페이지 TIFF 만 2 이상.
+/** 이미지 버퍼 → OCR → IRBlock[] (표 괘선 감지 포함). page 는 1부터, 멀티페이지 TIFF 만 2 이상.
  *  fetchGate 는 문서 하나(멀티페이지 이미지·삽입 그림 전체)의 손글씨 rec 받기를 한 번으로 묶는다 */
 export async function parseImageDocument(
   buffer: ArrayBuffer,
