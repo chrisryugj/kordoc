@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - HWPML: 각주 안 표 안 각주처럼 겹친 글이 깊이 상한(각주·표 겹 약 25겹, 미주만 겹치면 수십 겹)에서 끊기면 안쪽 글을 말없이 버리고 경고 없이 성공했다. 상한에서 돌아가는 요소 안에 글이 있으면 PARTIAL_PARSE 경고를 한 번 낸다. 코퍼스 HML 9건은 경고·출력 변화 0
+- SDK(Python·Java): 파싱 옵션 허용 목록에 `imageAlt`·`xlsxPercent`·`pptxOrder`·`maxImages`·`maxImageBytes`·`memos` 가 없어 엔진 워커가 받는 옵션을 줄 수 없었다(Python `TypeError`, Java 빌더 메서드 없음). 두 SDK 에 더하고, 워커 허용 목록을 `sdk/fixtures/protocol-v2.json` 의 `options` 로 내어 엔진·Python·Java 시험이 셋이 같은지 본다. 프로토콜 문서 허용 목록에 빠진 `memos` 도 적었다
 
 ## [4.25.75] - 2026-12-11
 

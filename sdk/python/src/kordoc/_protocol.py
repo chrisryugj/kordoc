@@ -10,7 +10,8 @@ from typing import Any
 
 PROTOCOL = 2
 
-#: Python 키워드 인자 → wire(camelCase) 옵션 이름. 워커 허용 목록과 같다 (docs/parse-worker-protocol.md)
+#: Python 키워드 인자 → wire(camelCase) 옵션 이름. 워커 허용 목록과 같다 — 정본은 엔진 parse-worker 이고
+#: sdk/fixtures/protocol-v2.json 의 options 가 그 사본이다(엔진·Python·Java 계약 시험이 셋이 같은지 본다)
 OPTION_NAMES: dict[str, str] = {
     "table_format": "tableFormat",
     "html_tables": "htmlTables",
@@ -25,14 +26,20 @@ OPTION_NAMES: dict[str, str] = {
     "keep_trailing_empty_cols": "keepTrailingEmptyCols",
     "keep_empty_paragraphs": "keepEmptyParagraphs",
     "include_field_placeholders": "includeFieldPlaceholders",
+    "memos": "memos",
     "pages": "pages",
     "images": "images",
     "inline_images": "inlineImages",
     "qr_codes": "qrCodes",
+    "image_alt": "imageAlt",
+    "xlsx_percent": "xlsxPercent",
+    "pptx_order": "pptxOrder",
     "charts": "charts",
     "image_format": "imageFormat",
     "image_placement": "imagePlacement",
     "drop_blank_images": "dropBlankImages",
+    "max_images": "maxImages",
+    "max_image_bytes": "maxImageBytes",
     "ocr": "ocr",
     "ocr_lines": "ocrLines",
     "ocr_line_candidates": "ocrLineCandidates",

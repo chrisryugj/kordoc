@@ -82,6 +82,9 @@ const optionsSchema = z.object({
   password: z.string(),
 }).partial().strict()
 
+/** 워커가 받는 옵션 이름 — sdk/fixtures/protocol-v2.json 의 options 와 같아야 한다(엔진·Python·Java SDK 계약 시험) */
+export const WIRE_OPTION_KEYS: readonly string[] = Object.keys(optionsSchema.shape)
+
 const transportSchema = z.object({
   images: z.enum(["inline", "files"]).optional(),
   assetsDir: z.string().optional(),

@@ -62,6 +62,31 @@ class ContractTest {
         assertEquals(32, all.size());
     }
 
+    /** 빌더 메서드가 내는 wire 키 전체가 엔진 허용 목록의 사본(fixture options)과 같다. 58차 리뷰: imageAlt·xlsxPercent·pptxOrder·maxImages·maxImageBytes·memos 가 없었다 */
+    @Test
+    void builderOptionKeysMatchEngineAllowlist() throws Exception {
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        for (java.lang.reflect.Method m : ParseOptions.Builder.class.getMethods()) {
+            if (m.getDeclaringClass() != ParseOptions.Builder.class || m.getReturnType() != ParseOptions.Builder.class) continue;
+            Object[] args = new Object[m.getParameterCount()];
+            Class<?>[] types = m.getParameterTypes();
+            for (int i = 0; i < args.length; i++) {
+                Class<?> t = types[i];
+                args[i] = t == boolean.class ? true : t == int.class ? 1 : t == long.class ? 1L : t == String.class ? "x"
+                        : t == List.class ? List.of(1) : t == OcrModelFile.class ? new OcrModelFile(Path.of("/m/x.onnx"), "a".repeat(64))
+                        : t == Path.class ? Path.of("/tmp") : t == java.time.Duration.class ? java.time.Duration.ofSeconds(1) : null;
+            }
+            ParseOptions.Builder b = ParseOptions.builder();
+            m.invoke(b, args);
+            b.build().wireOptions().fieldNames().forEachRemaining(keys::add);
+        }
+        java.util.Set<String> want = new java.util.TreeSet<>();
+        fixture().get("options").forEach(n -> want.add(n.asText()));
+        assertEquals(want, keys);
+        ObjectNode w = ParseOptions.builder().imageAlt(true).xlsxPercent(true).pptxOrder("position").maxImages(3).maxImageBytes(5_000_000_000L).memos(true).build().wireOptions();
+        assertEquals("{\"imageAlt\":true,\"xlsxPercent\":true,\"pptxOrder\":\"position\",\"maxImages\":3,\"maxImageBytes\":5000000000,\"memos\":true}", w.toString());
+    }
+
     @Test
     void decodeResponsesKeepUnknownFields() throws IOException {
         JsonNode res = fixture().get("responses");

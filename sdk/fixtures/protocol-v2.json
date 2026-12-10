@@ -1,11 +1,18 @@
 {
-  "description": "parse-worker --protocol 2 공유 계약 fixture. Node(tests/parse-worker-v2.test.ts)·Python·Java SDK 계약 테스트가 같이 쓴다",
+  "description": "parse-worker --protocol 2 공유 계약 fixture. Node(tests/parse-worker-v2.test.ts)·Python·Java SDK 계약 테스트가 같이 쓴다. options 는 워커 옵션 허용 목록(정본은 엔진 parse-worker-v2.ts, 엔진·두 SDK 시험이 같은지 본다)",
   "ready": {
     "ready": true,
     "version": "0.0.0",
     "protocol": 2,
     "capabilities": ["parse", "options", "transport.images.inline", "transport.images.files", "lint.blocks"]
   },
+  "options": [
+    "tableFormat", "htmlTables", "htmlCellLinks", "layoutTables", "classifyTables", "tables", "plain", "scriptTags",
+    "removeHeaderFooter", "dedupeRunningHeaders", "keepTrailingEmptyCols", "keepEmptyParagraphs", "includeFieldPlaceholders", "memos",
+    "pages", "images", "inlineImages", "qrCodes", "imageAlt", "xlsxPercent", "pptxOrder", "charts", "imageFormat", "imagePlacement",
+    "dropBlankImages", "maxImages", "maxImageBytes", "ocr", "ocrLines", "ocrLineCandidates", "ocrChars", "pageImages", "ocrDet",
+    "ocrDetLongSide", "ocrRec", "ocrRecDict", "formulaOcr", "password"
+  ],
   "requests": [
     { "id": 1, "cmd": "parse", "file": "/abs/문서.hwpx" },
     { "id": 2, "cmd": "parse", "file": "/abs/문서.hwpx", "options": { "tableFormat": "gfm", "ocr": false } },

@@ -33,12 +33,12 @@ def test_requests_match_fixture() -> None:
 
 
 def test_option_names_cover_worker_allowlist() -> None:
-    # docs/parse-worker-protocol.md 허용 목록과 같은 32개
-    assert sorted(OPTION_NAMES.values()) == sorted([
-        "tableFormat", "htmlTables", "htmlCellLinks", "layoutTables", "classifyTables", "tables", "plain", "scriptTags",
-        "removeHeaderFooter", "dedupeRunningHeaders", "keepTrailingEmptyCols", "keepEmptyParagraphs",
-        "includeFieldPlaceholders", "pages", "images", "inlineImages", "qrCodes", "charts", "imageFormat", "imagePlacement", "dropBlankImages", "ocr", "formulaOcr", "password",
-        "ocrLines", "ocrDet", "ocrDetLongSide", "ocrRec", "ocrRecDict", "pageImages", "ocrLineCandidates", "ocrChars"])
+    # 엔진 워커 허용 목록의 사본(fixture options, 엔진 시험이 워커 목록과 같은지 본다)과 같다. 58차 리뷰: imageAlt·xlsxPercent·
+    # pptxOrder·maxImages·maxImageBytes·memos 가 빠져 있었다
+    assert sorted(OPTION_NAMES.values()) == sorted(FIX["options"])
+    assert len(set(OPTION_NAMES.values())) == len(OPTION_NAMES)
+    assert wire_options({"image_alt": True, "xlsx_percent": True, "pptx_order": "position", "max_images": 3, "max_image_bytes": 1024, "memos": True}) == {
+        "imageAlt": True, "xlsxPercent": True, "pptxOrder": "position", "maxImages": 3, "maxImageBytes": 1024, "memos": True}
 
 
 def test_ocr_model_files_become_absolute_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

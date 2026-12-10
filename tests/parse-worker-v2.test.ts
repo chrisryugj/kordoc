@@ -10,7 +10,7 @@ import { Readable, Writable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import { parse } from "../src/index.js"
 import { VERSION } from "../src/utils.js"
-import { toParseOptions, externalizeImages, runParseWorkerV2, WorkerProtocolError } from "../src/cli/parse-worker-v2.js"
+import { toParseOptions, externalizeImages, runParseWorkerV2, WorkerProtocolError, WIRE_OPTION_KEYS } from "../src/cli/parse-worker-v2.js"
 import type { IRBlock, ParseResult } from "../src/types.js"
 import { IMAGE_BYTES, imageDocx, gfmTablesHwpx, badXrefPdf } from "./fixtures/sdk-docs.js"
 
@@ -420,6 +420,14 @@ describe("toParseOptions — 허용 목록과 false·미지정 구분", () => {
     assert.deepEqual(toParseOptions({}, "/a/b.pdf"), { filePath: "/a/b.pdf" })
     assert.deepEqual(toParseOptions({ ocr: "force", pages: [1, 3], tableFormat: "gfm", layoutTables: "keep" }, "/x"),
       { filePath: "/x", ocr: "force", pages: [1, 3], tableFormat: "gfm", layoutTables: "keep" })
+  })
+
+  test("허용 목록이 SDK 공유 fixture options·프로토콜 문서와 같다 (58차 리뷰: SDK 목록이 낡았다)", () => {
+    const fixture = JSON.parse(readFileSync(FIXTURES, "utf8")).options as string[]
+    assert.deepEqual([...WIRE_OPTION_KEYS].sort(), [...fixture].sort())
+    const doc = readFileSync(fileURLToPath(new URL("../docs/parse-worker-protocol.md", import.meta.url)), "utf8")
+    const listed = doc.slice(doc.indexOf("### options 허용 목록"), doc.indexOf("### 응답"))
+    for (const k of WIRE_OPTION_KEYS) assert.ok(listed.includes("`" + k + "`"), `문서 허용 목록에 ${k} 없음`)
   })
 
   test("모든 허용 옵션이 지나간다", () => {
