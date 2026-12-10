@@ -959,8 +959,21 @@ export function changedLinesegRemovalSplices(xml: string, edits: SpliceEdit[]): 
       stack.push({ dirty: false })
     }
   }
-  const claimed = edits.filter(e => e.end > e.start)
-  return out.filter(ls => !claimed.some(c => ls.start >= c.start && ls.end <= c.end))
+  // 편집 범위에 통째로 든 캐시 빼기: 편집을 시작 순으로 놓고 "시작이 캐시 시작 이하인 편집들의 끝 최댓값"을 이분 탐색으로 본다.
+  // 종전엔 캐시마다 편집 목록 전체를 훑어 편집 수 제곱(문단 32,000개 고친 패치 3.1초)이었다. 판정은 같다
+  const claimed = edits.filter(e => e.end > e.start).sort((a, b) => a.start - b.start)
+  if (!claimed.length) return out
+  const maxEnd: number[] = []
+  for (const c of claimed) maxEnd.push(Math.max(c.end, maxEnd.length ? maxEnd[maxEnd.length - 1] : 0))
+  return out.filter(ls => {
+    let lo = 0, hi = claimed.length // 시작이 ls.start 보다 큰 첫 편집
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (claimed[mid].start <= ls.start) lo = mid + 1
+      else hi = mid
+    }
+    return lo === 0 || maxEnd[lo - 1] < ls.end
+  })
 }
 
 /**
