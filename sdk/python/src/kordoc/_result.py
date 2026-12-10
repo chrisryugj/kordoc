@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -13,7 +14,7 @@ from ._errors import KordocParseFailed
 class Image:
     """결과 이미지. 바이트는 ``read()`` 를 부를 때만 해독(inline)하거나 파일에서 읽는다(files)."""
 
-    __slots__ = ("filename", "mime_type", "source", "path", "byte_length", "_b64")
+    __slots__ = ("filename", "mime_type", "source", "path", "byte_length", "_b64", "_refused")
 
     def __init__(self, raw: Mapping[str, Any], assets_dir: Path | None) -> None:
         self.filename: str | None = raw.get("filename")
@@ -21,17 +22,28 @@ class Image:
         self.source: str | None = raw.get("source")
         ref = raw.get("dataRef")
         self._b64: str | None = raw.get("data") if isinstance(raw.get("data"), str) else None
-        if ref is not None and assets_dir is not None:
-            self.path: Path | None = assets_dir / ref["path"]
-            self.byte_length: int | None = int(ref["byteLength"])
-        else:
-            self.path = None
-            self.byte_length = None
+        self._refused: str | None = None
+        self.path: Path | None = None
+        self.byte_length: int | None = None
+        if isinstance(ref, Mapping) and assets_dir is not None:
+            # dataRef.path 는 자산 폴더 안 파일 이름이다. 경로(/etc/shells·../x)는 받지 않는다 — 워커가 준 값을 그대로 이으면 폴더 밖을 읽었다
+            name = ref.get("path")
+            if isinstance(name, str) and name not in ("", ".", "..") and not os.path.isabs(name) and os.path.basename(name) == name \
+                    and "/" not in name and "\\" not in name and ":" not in name:
+                self.path = assets_dir / name
+                self.byte_length = int(ref["byteLength"])
+            else:
+                self._refused = repr(name)
 
     def read(self) -> bytes:
-        """이미지 바이트. files 전송이면 파일을 읽는다."""
+        """이미지 바이트. files 전송이면 파일을 읽는다(자산 폴더 밖을 가리키는 링크는 읽지 않는다)."""
         if self.path is not None:
-            return self.path.read_bytes()
+            real = os.path.realpath(self.path)
+            if os.path.dirname(real) != os.path.realpath(self.path.parent):
+                raise ValueError(f"이미지 파일이 자산 폴더 밖을 가리킵니다: {self.path}")
+            return Path(real).read_bytes()
+        if self._refused is not None:
+            raise ValueError(f"dataRef.path 가 자산 폴더 안 파일 이름이 아닙니다: {self._refused}")
         if self._b64 is not None:
             return base64.b64decode(self._b64)
         raise ValueError("이미지 바이트가 결과에 없습니다 (options images=False)")

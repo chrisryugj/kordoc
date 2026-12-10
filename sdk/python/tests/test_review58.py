@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from kordoc import KordocClient, KordocTimeout
+from kordoc import KordocClient, KordocTimeout, KordocWorkerCrashed
 
 from conftest import alive, fault
 
@@ -74,3 +74,26 @@ def _swallow(client: KordocClient, path: Path) -> None:
         client.parse(path)
     except Exception:  # noqa: BLE001 — close 가 진행 요청을 끝낸다
         pass
+
+
+@pytest.mark.parametrize("transport", ["inline", "files"])
+def test_response_assets_dir_outside_request_is_refused(transport: str, tmp_path: Path) -> None:
+    # 워커가 준 assetsDir 를 검사 없이 믿어 inline 요청에도 /etc/hosts 를 이미지로 읽었다
+    kw = {"image_transport": "files", "assets_dir": tmp_path} if transport == "files" else {}
+    with KordocClient(**fault("assets-outside")) as client:
+        first = client.worker_pids()
+        with pytest.raises(KordocWorkerCrashed, match="assetsDir"):
+            client.parse(tmp_path / "a.docx", **kw)
+        assert client.worker_pids() != first  # 이 워커는 버린다
+
+
+@pytest.mark.skipif(os.name == "nt", reason="링크 시험")
+def test_data_ref_must_be_file_name_inside_assets_dir(tmp_path: Path) -> None:
+    with KordocClient(**fault("assets-refs")) as client:
+        r = client.parse(tmp_path / "a.docx", image_transport="files", assets_dir=tmp_path)
+    assert r.assets_dir is not None and r.assets_dir.parent == tmp_path.resolve()
+    ok, absolute, parent, link = r.images
+    assert ok.read() == b"PNG"
+    for bad in (absolute, parent, link):
+        with pytest.raises(ValueError, match="자산 폴더"):
+            bad.read()

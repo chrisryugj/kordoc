@@ -70,6 +70,18 @@ def _kill_tree(pid: int, rest: list[int] | None = None) -> None:
             pass
 
 
+def _own_assets_dir(msg: dict[str, Any], got: Any) -> bool:
+    """응답 assetsDir 가 이 요청이 files 전송으로 준 자산 폴더 바로 아래 ``kordoc-<id>-…`` 폴더인가. inline 요청에는 자산 폴더가 없다
+    — 워커가 준 경로를 그대로 믿으면 inline 요청에도 호스트 파일(/etc/hosts)을 이미지로 읽었다. 링크는 실제 경로로 따진다"""
+    transport = msg.get("transport") or {}
+    want = transport.get("assetsDir") if transport.get("images") == "files" else None
+    if want is None or not isinstance(got, str) or not os.path.isabs(got):
+        return False
+    real = os.path.realpath(got)
+    return (os.path.dirname(real) == os.path.realpath(want) and os.path.basename(real).startswith(f"kordoc-{msg['id']}-")
+            and os.path.isdir(real))
+
+
 class Worker:
     def __init__(self, config: KordocConfig) -> None:
         self._config = config
@@ -185,6 +197,8 @@ class Worker:
             raise KordocProtocolError(str(err.get("code", "UNKNOWN")), str(err.get("message", "")))
         if not isinstance(resp.get("result"), dict):
             raise KordocWorkerCrashed("응답에 result 가 없습니다", self.stderr_tail())
+        if "assetsDir" in resp and not _own_assets_dir(msg, resp["assetsDir"]):
+            raise KordocWorkerCrashed(f"응답 assetsDir 가 요청한 자산 폴더 아래 이 요청의 폴더가 아닙니다: {resp['assetsDir']!r}", self.stderr_tail())
         return resp
 
     async def _reap(self) -> None:

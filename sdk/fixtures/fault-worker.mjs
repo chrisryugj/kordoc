@@ -25,6 +25,10 @@
  *                  (node 를 감싼 샌드박스 래퍼처럼 실제 일을 자식이 하는 워커)
  *   child-ok       parse 요청을 받으면 60초 사는 자식을 띄워 그 pid 를 KORDOC_FAULT_STATE 파일에 쓰고 ok 처럼 답한다
  *                  (quit 로 워커는 끝나도 자식이 남는 워커)
+ *   assets-outside 요청과 관계없이 응답 assetsDir 를 /etc 로, 이미지 dataRef.path 를 "hosts" 로 답한다 (믿으면 호스트 파일을 읽는다)
+ *   assets-refs    요청 assetsDir 아래 kordoc-<id>-t 폴더에 ok.png 와 폴더 밖(/etc/hosts)을 가리키는 링크 link.png 를 만들고,
+ *                  이미지 dataRef.path 를 "ok.png"·"/etc/shells"·"../x"·"link.png" 로 답한다
+ *   string-error   parse 요청에 error 를 객체가 아닌 문자열로 답한다
  *
  * 모든 모드 공통:
  *   KORDOC_FAULT_READY_DELAY_MS  ready 를 이만큼 늦게 쓴다. KORDOC_FAULT_READY_STATE 를 함께 주면 그 파일이 없을 때는
@@ -32,7 +36,8 @@
  */
 
 import { spawn } from "node:child_process"
-import { existsSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 
 const mode = process.env.KORDOC_FAULT ?? "ok"
@@ -83,6 +88,18 @@ else {
         writeFileSync(process.env.KORDOC_FAULT_STATE, String(child.pid))
         return
       }
+      case "assets-outside": return out({ id: req.id, rss: 1, assetsDir: "/etc",
+        result: { success: true, fileType: "docx", markdown: "x", blocks: [], images: [{ filename: "a.png", mimeType: "image/png", dataRef: { path: "hosts", byteLength: 1 } }] } })
+      case "assets-refs": {
+        const dir = join(realpathSync(req.transport.assetsDir), `kordoc-${req.id}-t`)
+        mkdirSync(dir)
+        writeFileSync(join(dir, "ok.png"), "PNG")
+        symlinkSync("/etc/hosts", join(dir, "link.png"))
+        const ref = (path) => ({ filename: path, mimeType: "image/png", dataRef: { path, byteLength: 3 } })
+        return out({ id: req.id, rss: 1, assetsDir: dir,
+          result: { success: true, fileType: "docx", markdown: "x", blocks: [], images: ["ok.png", "/etc/shells", "../x", "link.png"].map(ref) } })
+      }
+      case "string-error": return out({ id: req.id, error: "잘못된 요청" })
       case "child-ok": {
         const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" })
         writeFileSync(process.env.KORDOC_FAULT_STATE, String(child.pid))

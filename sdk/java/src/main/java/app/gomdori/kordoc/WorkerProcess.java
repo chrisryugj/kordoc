@@ -194,7 +194,29 @@ final class WorkerProcess {
         if (!obj.path("result").isObject()) {
             throw new KordocWorkerCrashedException("응답에 result 가 없습니다", stderrTail());
         }
+        if (obj.has("assetsDir") && !ownAssetsDir(msg, obj.get("assetsDir"))) {
+            throw new KordocWorkerCrashedException("응답 assetsDir 가 요청한 자산 폴더 아래 이 요청의 폴더가 아닙니다: " + obj.get("assetsDir"), stderrTail());
+        }
         return obj;
+    }
+
+    /**
+     * 응답 assetsDir 가 이 요청이 FILES 전송으로 준 자산 폴더 바로 아래 {@code kordoc-<id>-…} 폴더인가. INLINE 요청에는 자산 폴더가 없다 —
+     * 워커가 준 경로를 그대로 믿으면 INLINE 요청에도 호스트 파일(/etc/hosts)을 이미지로 읽었다. 링크는 실제 경로로 따진다
+     */
+    static boolean ownAssetsDir(ObjectNode msg, JsonNode got) {
+        JsonNode t = msg.path("transport");
+        if (!"files".equals(t.path("images").asText()) || !t.path("assetsDir").isTextual() || !got.isTextual()) return false;
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(got.asText());
+            if (!p.isAbsolute()) return false;
+            java.nio.file.Path real = p.toRealPath();
+            java.nio.file.Path want = java.nio.file.Path.of(t.path("assetsDir").asText()).toRealPath();
+            return java.nio.file.Files.isDirectory(real) && want.equals(real.getParent())
+                    && real.getFileName().toString().startsWith("kordoc-" + msg.path("id").asLong() + "-");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /**
