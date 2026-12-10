@@ -71,8 +71,18 @@ describe("54차 lint 놓침: 파싱한 글의 마크다운 이스케이프", () 
     assert.ok(!rules("2026. 6. 1.(월) \\~ 6. 5.(목)").includes("WEEKDAY_MISMATCH"))
   })
 
-  it("글자 '\\|' 로 시작하는 문단은 이스케이프를 풀어도 표 줄로 보지 않는다(표 칸 예외 없이 쉬운 말 지적)", () => {
+  it("글자 '\\|' 로 시작하는 문단은 표 줄로 보지 않는다(표 칸 예외 없이 쉬운 말 지적)", () => {
     assert.ok(rules("\\| 금번 회의 결과", { document: true, parsed: true }).includes("PLAIN_LANGUAGE"))
+  })
+
+  it("강조 문법 글자(\\* \\_)는 풀지 않는다: 가림 글자 '연장기한:\\*\\*\\*' 의 쌍점 띄어쓰기는 예전처럼 잡는다", () => {
+    const f = lintGongmunText("마. 연장기한:\\*\\*\\*\\*", { parsed: true }).filter((x) => x.rule === "COLON_SPACE")
+    assert.deepEqual(f.map((x) => [x.match, x.column]), [["한:\\", 7]])
+  })
+
+  it("목록 머리로 이스케이프된 날짜 '2026\\. 6. 1.(목)' 도 요일을 대조하고 위치는 원래 줄", () => {
+    const f = lintGongmunText("- 2026\\. 6. 1.(목) 회의", { parsed: true }).find((x) => x.rule === "WEEKDAY_MISMATCH")
+    assert.deepEqual([f?.match, f?.column], ["2026\\. 6. 1.(목)", 3])
   })
 })
 

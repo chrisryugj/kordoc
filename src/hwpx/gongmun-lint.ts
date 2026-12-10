@@ -295,8 +295,12 @@ const RULES: LintRule[] = [
     message: "한 줄에 강조(**) 3회 이상 — 강조 남발은 생성형 AI 문체 흔적", suggest: "리드어·핵심 수치 한 곳만 강조" },
 ]
 
-/** CommonMark 백슬래시 이스케이프(역슬래시 + ASCII 구두점) — 파싱한 마크다운은 원문 글자 ~ * _ ` | # < ] 와 목록 머리 "1." 등에 단다 */
-const MD_ESCAPE = /\\([!-\/:-@\[-\x60{-~])/g
+/**
+ * 파싱한 마크다운의 백슬래시 이스케이프(역슬래시 + ASCII 구두점) 가운데 풀어 글자로 볼 것 — 물결표 ~, 목록 머리 "2026\." 의 . ) 등.
+ * 규칙이 마크다운 문법으로 가려 보는 글자(강조 * _, 표 |, 태그 < >)는 이스케이프된 채 둔다: 풀면 가림 글자로 채운 "연장기한:\*\*\*" 의
+ * * 를 굵게 닫힘으로 보고 쌍점 띄어쓰기를 놓친다(코퍼스 13건)
+ */
+const MD_ESCAPE = /\\([!-)+-\/:;=?@\[-^\x60{}~])/g
 
 /** 파싱한 마크다운 한 줄의 이스케이프를 푼 글과, 푼 글 자리 → 원래 줄 자리. 이스케이프가 없으면 null */
 function unescapeLine(raw: string): { text: string; rawAt: (at: number) => number } | null {
@@ -323,7 +327,7 @@ function unescapeLine(raw: string): { text: string; rawAt: (at: number) => numbe
  * 건너뛴다 — 코드·URL이 날짜/쌍점 규칙에 오탐되는 것 방지.
  * opts.document: 완성 원고 검사(문서 단위 규칙 포함). opts.parsed: HWPX·HWP 등을 파싱한 글 — 연속 공백이 접히고
  * 원문 굵게가 `**` 로 옮겨져 원고 전용 규칙("끝."·붙임 2타, 강조 남발)은 판정할 수 없다(원문 "붙임  … 1부.  끝." 이 한 칸).
- * parsed 글은 줄마다 마크다운 이스케이프(\~ \* \.)를 풀어 판정하고, column·match 는 원래 줄 기준으로 돌려준다
+ * parsed 글은 줄마다 마크다운 이스케이프(\~ \. 등, MD_ESCAPE)를 풀어 판정하고, column·match 는 원래 줄 기준으로 돌려준다
  */
 export function lintGongmunText(text: string, opts?: { document?: boolean; parsed?: boolean; refEnDash?: boolean }): GongmunLintFinding[] {
   const findings: GongmunLintFinding[] = []
