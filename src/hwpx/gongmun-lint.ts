@@ -136,6 +136,20 @@ function isCalcLine(line: string): boolean {
   return calcLineCache.calc
 }
 
+/**
+ * 물결표 앞뒤가 모두 숫자 없는 빈 날짜 칸(단위 글자 년·월·일·시·분이 빈칸·괄호 뒤에 홀로 선 꼴)이면 null(지적 안 함), 아니면 "".
+ * "( 년 월 일 ~ 년 월 일)"·"( 월 일 ~ 월 일)" 은 채울 칸이고, "계약체결일 ~ 정년"·"2026년 ~ 년 월 일" 처럼 한쪽이라도 낱말·숫자가 붙으면 잡는다
+ */
+function blankDateRange(m: RegExpMatchArray): string | null {
+  const at = m.index ?? 0, input = m.input ?? ""
+  const end = at + m[0].length
+  // 첫 갈래(물결표 앞 빈칸)만 이 꼴이 된다. 둘째 갈래는 뒤가 숫자다
+  if (!/[∼~～]$/.test(m[0])) return ""
+  const before = input.slice(Math.max(0, at - 2), at)
+  const after = input.slice(end, end + 8)
+  return /(?:^|[^\d가-힣A-Za-z])[년월일시분]$/.test(before) && /^[ \t]*[년월일시분](?![\d가-힣A-Za-z])/.test(after) ? null : ""
+}
+
 const WEEKDAYS = "일월화수목금토"
 /** 점 날짜의 요일 대조 — 틀리면 바른 요일을 단 표기 */
 function weekdayCheck(m: RegExpMatchArray): string | null {
@@ -259,8 +273,9 @@ const RULES: LintRule[] = [
   { code: "WEEKDAY_MISMATCH", severity: "error",
     pattern: /(?<![\d.])(\d{4})\.\s*(\d{1,2})\.\s*\d{1,2}\.?\s*\([월화수목금토일]\)\s*[∼~～\-–]\s*(?!\d{4}\.)(?:(\d{1,2})\.\s*)?(\d{1,2})\.?\s*\(([월화수목금토일])\)/g,
     check: weekdayRangeCheck, message: "기간 끝 날짜와 요일이 맞지 않음(연도는 앞 날짜)" },
+  // 서식 기입란의 빈 날짜 칸 "( 년 월 일 ~ 년 월 일)" 은 범위 표기가 아니다(blankDateRange, 서식 615건에서 이 꼴 16건)
   { code: "TILDE_SPACE", severity: "warning", pattern: /(?<=[\d.)일월년시분’'])[ \t]+[∼~～]|[∼~～][ \t]+(?=[\d'’])/g,
-    message: "물결표(∼) 앞뒤는 붙여 씀", suggest: "예) 2. 20.∼2. 24., 09:00∼18:00" },
+    check: blankDateRange, message: "물결표(∼) 앞뒤는 붙여 씀", suggest: "예) 2. 20.∼2. 24., 09:00∼18:00" },
   // 두음법칙 — 어두의 "년도·년간·년말…" 은 "연도·연간·연말" (숫자 뒤 '2026년도' 는 정상). 서식의
   // 기입란("    년도", "( 년간)", "2026 년도")과 셀 하나가 "년도" 뿐인 표 머리글은 어두가 아니라
   // 빈칸 뒤 접미라 제외한다 (v4.12.2, 별지서식 실측 28건 전부 이 꼴·기안문 0건).
