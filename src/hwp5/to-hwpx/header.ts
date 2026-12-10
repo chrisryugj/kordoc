@@ -315,7 +315,7 @@ function memoPr(r: Rec, id: number): string {
     ["lineColor", color(lineColor)], ["fillColor", color(fillColor)], ["activeColor", color(activeColor)], ["memoType", pick(MEMO_TYPES, type)]])
 }
 
-const TRACK_TYPES: Record<number, string> = { 0x11: "Delete", 0x12: "CharShape", 0x13: "ParaShape" }
+const TRACK_TYPES: Record<number, string> = { 0x10: "Insert", 0x11: "Delete", 0x12: "CharShape", 0x13: "ParaShape" }
 
 /**
  * 변경 추적 기록(TRACK_CHANGE) — 종류 u32 · 지역 시각(연·월·일·시·분 WORD) · 작성자 번호 u32 · 덧붙은 값 길이 u32 와 값(글자·문단 모양

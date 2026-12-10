@@ -109,8 +109,8 @@ function paragraphXml(p: RecNode, ctx: ConvertContext): string {
     ["columnBreak", bit(breaks, 3)], ["merged", merged], ...(ranges.paraTc ? [["paraTcId", ranges.paraTc] as [string, number]] : [])], body)
 }
 
-/** 변경 추적 영역 태그 종류 → 구간 요소 이름 (변경 추적 문서의 ViewText 에서 한글 저장본과 맞춘 값: 0x11 지움, 0x12 글자 모양, 0x13 문단 모양) */
-const TRACK_RANGES: Record<number, string> = { 0x11: "delete" }
+/** 변경 추적 영역 태그 종류 → 구간 요소 이름 (변경 추적 문서의 ViewText 에서 한글 저장본과 맞춘 값: 0x10 넣음, 0x11 지움, 0x12 글자 모양, 0x13 문단 모양) */
+const TRACK_RANGES: Record<number, string> = { 0x10: "insert", 0x11: "delete" }
 const TRACK_CHAR_SHAPE = 0x12, TRACK_PARA_SHAPE = 0x13
 
 /**
