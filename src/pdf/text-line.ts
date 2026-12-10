@@ -628,6 +628,16 @@ export function exactGap(a: Tracked, b: Tracked, rounded: number): number {
 }
 
 /**
+ * 닫는 괄호 앞 합성 공백(글리프 흐름에 공백 글리프가 없음)이 반올림 전 틈 공백 문턱 밑이면 글자 틈이다. 고정폭 글꼴(돋움체)
+ * 보도자료 머리 "27.(목)" 의 ")" 앞 틈 1.08pt(0.11em)에 엔진이 공백을 만들어 "(목 )" 이 됐다. 쉼표·마침표 앞과 한글끼리의 좁은 합성 공백은
+ * 원문이 띄어 쓴 곳이 섞여("폴리플렉스 ,", 자간 줄인 줄의 낱말 틈) 그대로 둔다
+ */
+export function tightSyntheticClose(a: Tracked, b: Tracked & { syntheticSpace?: boolean }, gap: number): boolean {
+  return b.syntheticSpace === true && /^[)\]}〉》」』’”]/.test(b.text) && precise(a) && precise(b) &&
+    exactGap(a, b, gap) < spaceGapThreshold((a.fontSize + b.fontSize) / 2)
+}
+
+/**
  * 자간을 줄인 줄의 공백 — 한컴은 자간 음수 글을 글자마다 따로 찍어(아이템 폭은 글리프 본래 폭) 이웃 글자가 같은 만큼 겹치고, 낱말 사이
  * 공백도 그만큼 줄어 문턱 밑으로 사라졌다(노인일자리 표 칸 "65세 이상": 글자 폭 11.04·간격 7.8 → 겹침 3.24, "세"·"이" 틈 0.6 = 공백 3.84 − 3.24).
  * 반올림 전 좌표로 같은 글자 크기 한글 이웃의 겹침이 셋 이상 고르면(글자 크기 5% 안) 그 겹침을 글자 간격 기준으로 보고, 이웃 사이 틈에
@@ -710,7 +720,7 @@ export function mergeLineSimple(items: TextItem[]): string {
     const ws = sorted[i].wideSpace
     const roundedSpace = sorted[i - 1].fx === undefined && sorted[i].fx === undefined && sorted[i].syntheticSpace === false && ws !== undefined
       && ws >= sorted[i - 1].x + sorted[i - 1].w - 1 && gap >= 0
-    if (sorted[i].hasSpaceBefore && (exactGap(sorted[i - 1], sorted[i], gap) >= avgFs * 0.05 || roundedSpace)) {
+    if (sorted[i].hasSpaceBefore && !tightSyntheticClose(sorted[i - 1], sorted[i], gap) && (exactGap(sorted[i - 1], sorted[i], gap) >= avgFs * 0.05 || roundedSpace)) {
       result += " "
       result += sorted[i].text
       continue

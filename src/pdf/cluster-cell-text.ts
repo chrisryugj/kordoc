@@ -3,7 +3,7 @@
  */
 
 import { spaceGapThreshold } from "./cell-text.js"
-import { isCjkLatinAutospace } from "./text-line.js"
+import { isCjkLatinAutospace, tightSyntheticClose } from "./text-line.js"
 import { cellLineWraps, startsNewItem, wrapJoiner, type WrapLexicon } from "./line-wrap.js"
 import type { ClusterItem } from "./cluster-detector.js"
 
@@ -33,7 +33,7 @@ export function clusterCellLines(items: ClusterItem[]): ClusterCellLine[] {
     for (let i = 1; i < line.length; i++) {
       const gap = line[i].x - (line[i - 1].x + line[i - 1].w)
       const fs = (line[i].fontSize + line[i - 1].fontSize) / 2
-      s += (!isCjkLatinAutospace(line[i - 1].text, line[i].text, gap, fs, hangulLine) && ((line[i].hasSpaceBefore && gap >= fs * 0.05) || gap > spaceGapThreshold(fs)) ? " " : "") + line[i].text
+      s += (!isCjkLatinAutospace(line[i - 1].text, line[i].text, gap, fs, hangulLine) && ((line[i].hasSpaceBefore && gap >= fs * 0.05 && !tightSyntheticClose(line[i - 1], line[i], gap)) || gap > spaceGapThreshold(fs)) ? " " : "") + line[i].text
     }
     const last = line.reduce((a, b) => (b.x + b.w > a.x + a.w ? b : a))
     return { text: s, left: line[0].x, right: last.x + last.w, fontSize: line[0].fontSize, spaceAfter: last.spaceAfter,
