@@ -16,6 +16,8 @@ import { toTex } from "../table/layout-frames.js"
 import { mathSpan } from "../math-span.js"
 import { byY } from "./y-window.js"
 import { maxOf, minOf } from "./large-arrays.js"
+import { extractImageRegions, type ImageRegion } from "./image-regions.js"
+import { OPS } from "./ops.js"
 
 /** 막대 최대 굵기 (pt) */
 const BAR_MAX_WIDTH = 1
@@ -41,6 +43,27 @@ const PART_MAX_GAP_EM = 6
 /** 괘선 판정 오차 (pt) */
 const RULE_EPS = 2
 
+/** 그림 마스크 막대의 최소 길이 (pt) */
+const MASK_BAR_MIN_LEN = 3
+
+/**
+ * 1비트 그림 마스크로 찍은 분수 막대 → 가로선. TeX 계열 PDF 는 분수 막대를 선이 아니라 얇고 넓은 칠 마스크 한 장으로 찍는다
+ * (수치해석 교재 "Q f (h) = (f(x+h) − f(x)) / h": 막대 114pt × 0.4pt 마스크). 선 추출은 경로만 보아 막대가 없어 분자가 식 앞
+ * 줄로, 분모가 식 뒤 줄로 흩어졌다. 막대 굵기(1pt) 이하·3pt 이상 마스크만 분수 막대 후보로 넘긴다(표 괘선·밑줄 판정에는 넣지 않는다)
+ */
+export function maskBars(fnArray: Uint32Array | number[], argsArray: unknown[][]): LineSegment[] {
+  const byOp = new Map<number, ImageRegion>()
+  extractImageRegions(fnArray, argsArray, false, byOp)
+  const bars: LineSegment[] = []
+  for (const [i, r] of byOp) {
+    const h = r.y2 - r.y1
+    if (fnArray[i] !== OPS.paintImageMaskXObject || h > BAR_MAX_WIDTH || r.x2 - r.x1 < MASK_BAR_MIN_LEN) continue
+    const y = (r.y1 + r.y2) / 2
+    bars.push({ x1: r.x1, x2: r.x2, y1: y, y2: y, lineWidth: h, fromFill: true })
+  }
+  return bars
+}
+
 /** 분자·분모 아이템을 x 순으로 이은 LaTeX — 틈이 공백 임계보다 크면 띄우고, 작고 올라간 조각은 ^{} */
 function partTex(group: NormItem[]): string {
   const g = sortLineByX([...group])
@@ -61,7 +84,7 @@ function partTex(group: NormItem[]): string {
  * 분수 막대를 찾아 분자·분모 아이템을 `$\frac{…}{…}$` 한 아이템으로 접는다.
  * @returns 접은 뒤 아이템 목록(제자리 아님)과 분수 막대로 쓴 선(밑줄·표 괘선 판정에서 뺀다)
  */
-export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], verticals: LineSegment[] = []): { items: NormItem[]; bars: Set<LineSegment> } {
+export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], verticals: LineSegment[] = [], masks: LineSegment[] = []): { items: NormItem[]; bars: Set<LineSegment> } {
   const bars = new Set<LineSegment>()
   const gone = new Set<NormItem>()
   const added: NormItem[] = []
@@ -71,7 +94,10 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
   const nearLines = byY(horizontals, h => h.y1)
   let maxSize = 0
   for (const it of items) { const f = Math.abs(sizeOf(it)); if (Number.isFinite(f) && f > maxSize) maxSize = f }
-  for (const bar of horizontals) {
+  const maskSet = new Set(masks)
+  const inPlace = new Map<NormItem, NormItem>()
+  for (const bar of masks.length ? horizontals.concat(masks) : horizontals) {
+    const mask = maskSet.has(bar)
     if (bar.lineWidth > BAR_MAX_WIDTH || Math.abs(bar.y2 - bar.y1) > BAR_MAX_WIDTH) continue
     const x1 = Math.min(bar.x1, bar.x2), x2 = Math.max(bar.x1, bar.x2), len = x2 - x1
     const y = bar.y1
@@ -90,7 +116,8 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     if (nearLines(y - RULE_EPS - 1, y + RULE_EPS + 1).some(h => h !== bar && Math.abs(h.y1 - y) <= RULE_EPS && (Math.abs(Math.min(h.x1, h.x2) - x2) <= RULE_EPS || Math.abs(Math.max(h.x1, h.x2) - x1) <= RULE_EPS))) continue
     if (nearLines(y - 61, y + 61).some(h => h !== bar && Math.abs(h.y1 - y) > RULE_EPS && Math.abs(h.y1 - y) < 60 && Math.abs(Math.min(h.x1, h.x2) - x1) <= RULE_EPS && Math.abs(Math.max(h.x1, h.x2) - x2) <= RULE_EPS)) continue
     const fs = Math.max(maxOf(num.map(i => i.fontSize)), maxOf(den.map(i => i.fontSize)))
-    if (len < fs) continue
+    // 마스크 막대는 TeX 분수라 짧은 "d/dt" 도 막대가 글자 크기보다 짧다
+    if (len < (mask ? fs * 0.5 : fs)) continue
     // 분자 위첨자 — 작은 글자라 제 크기로 잰 창(0.45em)을 넘어 올라가 있다 ("｛(ln(배출수수질) − 변환평균｝²")
     for (const it of nearItems(y - 1, y + fs * 0.9 + 1)) {
       if (gone.has(it) || num.includes(it) || den.includes(it) || !it.text.trim() || it.fontSize >= fs * SCRIPT_SIZE_RATIO) continue
@@ -116,12 +143,24 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     if (Math.max(hi(num) - lo(num), hi(den) - lo(den)) < len * 0.6) continue
     // 막대는 분자·분모 양끝 밖으로 조금 더 나간다(실측 왼쪽 4~6pt·오른쪽 2pt) — 글 끝에 딱 맞는 선은 밑줄이다(칸 안 개정 밑줄
     // "공공기록"이 다음 줄 "법령 및" 위 분수로 읽혔다)
-    if (Math.min(lo(num), lo(den)) < x1 + BAR_PAD || Math.max(hi(num), hi(den)) > x2 - BAR_PAD) continue
+    // 마스크 막대는 넓은 쪽 글 폭에 딱 맞게 찍힌다(TeX 분수) — 밑줄은 경로 선이라 이 판정을 그대로 받는다
+    if (!mask && (Math.min(lo(num), lo(den)) < x1 + BAR_PAD || Math.max(hi(num), hi(den)) > x2 - BAR_PAD)) continue
     for (const it of [...num, ...den]) gone.add(it)
     const left = Math.min(x1, lo(num), lo(den)), right = Math.max(x2, hi(num), hi(den))
     const first = sortLineByX([...num])[0]
-    added.push({ ...first, text: mathSpan(`\\frac{${partTex(num)}}{${partTex(den)}}`), x: left, w: right - left, y: Math.round(bar.y1 - fs * 0.3), h: fs, fontSize: fs, underline: false, strike: false })
+    const folded = { ...first, text: mathSpan(`\\frac{${partTex(num)}}{${partTex(den)}}`), x: left, w: right - left, y: Math.round(bar.y1 - fs * 0.3), h: fs, fontSize: fs, underline: false, strike: false }
+    // 마스크 막대 분수는 분자·분모 중 글 흐름에서 처음 나온 조각 자리에 둔다 — 끝에 붙이면 흐름 순서로 줄을 묶는 쪽(TeX PDF)에서
+    // 분수가 식 줄("Q f (h) = ⟨분수⟩, h > 0")에 못 들고 따로 떨어진 문단이 됐다
+    if (mask) inPlace.set(items[minOf([...num, ...den].map(it => items.indexOf(it)))], folded)
+    else added.push(folded)
     bars.add(bar)
   }
-  return bars.size ? { items: items.filter(it => !gone.has(it)).concat(added), bars } : { items, bars }
+  if (!bars.size) return { items, bars }
+  const out: NormItem[] = []
+  for (const it of items) {
+    const f = inPlace.get(it)
+    if (f) out.push(f)
+    else if (!gone.has(it)) out.push(it)
+  }
+  return { items: out.concat(added), bars }
 }

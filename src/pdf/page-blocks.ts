@@ -26,7 +26,7 @@ import { detectColumnGutter, detectPersistentColumnGutter, orderByGutter, detect
 import { detectColumns, extractWithColumns } from "./columns.js"
 import { shouldDemoteTable, demoteTableToText, detectListBlocks, detectSpecialKoreanTables } from "./block-detect.js"
 import { markUnderlineItems, wrapUnderlineRuns } from "./underline.js"
-import { foldFractionBars } from "./fraction-bars.js"
+import { foldFractionBars, maskBars } from "./fraction-bars.js"
 import { extractImageRegions, type ImageRegion } from "./image-regions.js"
 import { markImageCell } from "./table-trim.js"
 import { mergeSliverColumns } from "./table-trim.js"
@@ -163,7 +163,7 @@ export function extractPageBlocksWithLines(
   const ocrPage = !items.some(i => i.fontName !== "ocr")
   const onRule = (x: number, y: number) => verticals.some(v => Math.abs(v.x1 - x) <= 3 && Math.min(v.y1, v.y2) <= y + 3 && Math.max(v.y1, v.y2) >= y - 3)
   const barCandidates = ocrPage ? horizontals.filter(h => !(onRule(h.x1, h.y1) && onRule(h.x2, h.y1))) : horizontals
-  const folded = foldFractionBars(items, barCandidates, verticals)
+  const folded = foldFractionBars(items, barCandidates, verticals, maskBars(opList.fnArray, opList.argsArray))
   if (folded.bars.size) { items = folded.items; horizontals = horizontals.filter(l => !folded.bars.has(l)) }
 
   // 1.56단계: 밑줄 — 합성 테두리를 만들기 전에 원본 선으로 판정.
