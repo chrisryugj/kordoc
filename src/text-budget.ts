@@ -22,7 +22,9 @@ export function spendText(budget: TextBudget, n: number): void {
 }
 
 /** XML 의 글 조각(localName "t": a:t·w:t·m:t …) 글자 수: 글을 문자열로 다루기 전에 원문 크기로 예산을 잰다.
- *  refs 는 요소마다 더할 글자 수(DOCX 각주 참조처럼 다른 곳의 글을 끌어오는 요소) */
+ *  refs 는 요소마다 더할 글자 수(DOCX 각주 참조처럼 다른 곳의 글을 끌어오는 요소).
+ *  mc:Fallback 은 세지 않는다: DOCX·PPTX 파서는 mc:AlternateContent 의 Choice 쪽만 읽는데, 글상자를 Choice·Fallback 에 두 번 담은
+ *  문서가 실제 글의 두 배로 세여 상한의 절반에서 실패했다 */
 export function xmlTextLength(root: Node, refs?: (el: Element) => number): number {
   let n = 0
   const stack: Node[] = [root]
@@ -32,6 +34,7 @@ export function xmlTextLength(root: Node, refs?: (el: Element) => number): numbe
       if (c.nodeType !== 1) continue
       const el = c as Element
       const name = el.localName ?? el.tagName.replace(/^[^:]+:/, "")
+      if (name === "Fallback") continue
       if (name === "t") n += el.textContent?.length ?? 0
       else {
         if (refs) n += refs(el)
