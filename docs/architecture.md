@@ -18,7 +18,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리 |
 | `src/types.ts` | IR 타입 (`IRBlock`, `IRTable`, `IRCell`, `ParseResult`), 공통 상수 |
 | `src/utils.ts` | 공용 유틸 (`toArrayBuffer`, `sanitizeError`, `precheckZipSize`, `sanitizeHref`, `classifyError`, `stripDtd`, `safeMin/Max`, `unescapeHtml`, `routeConsoleToStderr`) |
-| `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분 |
+| `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 HWP·XLS 스트림 없는 OLE2 를 doc·ppt·other-ole2 로 갈라 parse 가 UNSUPPORTED_FORMAT 으로 돌려보낸다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
 | `src/hwpx/parser.ts` | HWPX 파싱 엔트리 (구현은 8모듈로 분리 — 재수출 허브) |
 | `src/hwpx/section-walker.ts` | 섹션 XML 워커 (문단/표/도형 상호재귀 클러스터) |
 | `src/hwpx/styles.ts` | head.xml 스타일/번호매기기 파싱 + 스타일 기반 헤딩 감지 |
@@ -175,6 +175,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/ocr/crop.ts` | 인식 입력 준비: 밴드 서브 박스 좌표·라인 crop 리사이즈(회전 포함) |
 | `src/ocr/deskew.ts` | 스캔 기울기 보정: 투영 프로파일 제곱합으로 각도 추정, PDF·이미지 경로 공통. 페이지를 겹치는 가로 띠로 나눠 띠마다 각을 재고, 위아래 각이 다르면(원근) 회전 대신 행마다 세로로 밀어 편다(`dewarp`) |
 | `src/shared/offline.ts` | 폐쇄망 게이트 — `KORDOC_OFFLINE` 아웃바운드 킬스위치(`assertNetworkAllowed`), `KORDOC_ROOT` 파일 접근 루트 제한(`assertWithinRoot`, realpath 기준). **새 네트워크 호출은 반드시 여기를 경유** |
+| `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI 루트 변환·`fill`·`seal`·MCP `readValidatedFile` 공용 |
 | `src/shared/generate-images.ts` | CLI·MCP 생성 이미지 로더 `loadGenerationImages` — 파일마다 실경로를 이미지 폴더(MCP 는 `KORDOC_ROOT` 도) 안인지 보고 `O_NOFOLLOW`·일반 파일만 연다. 한글·URL 인코딩·하위 폴더 이름 지원 (#101) |
 | `src/shared/symbol-fonts.ts` | Wingdings 코드표 SSOT: PDF 심볼 폰트 글리프와 HWP/HWPX 한컴 심볼 PUA(U+F021~F0FF) 공용 |
 | `src/shared/model-bundle.ts` | OCR·수식 모델 오프라인 사이드로드 (`kordoc models --export/--import`) — SHA 스펙이 SSOT, manifest 없음 |
@@ -205,6 +206,13 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
   (HWP3 파서 문맥, HWP5 `Hwp5DocState`, HWPX `SectionShared`). HWP3 는 이웃 탐색 전에, HWP5 는 겹침 정리 전에, HWPX 는 builder 에 `budget` 을
   넘겨 격자 할당 직전에 묻는다. 계단꼴 셀 표 하나가 200만 칸이었고 표 수만큼 곱해졌다. 코퍼스 표는 많아야 HWP3 8.3배·HWP5 14.1배·HWPX 15.4배,
   문서 누계 많아야 52,770칸. XLS 레코드 수 상한(100만)도 문서 단위이고 닿으면 PARTIAL_PARSE
+- **그림 화소 예산**: 원본 그림을 화소로 푸는 단계(빈 그림 빼기·형식 변환·HWP·HWP3 그림 인라인)는 문서마다 `PixelBudget`(image/transcode.ts,
+  합계 2억 화소) 하나를 쓴다. parse 가 형식마다 만들어 단계에 넘기고(HWP5·HWP3 파서의 인라인 포함), 디코더(BMP·WMF 속 DIB·PCX·DCX·HEIC)는
+  RGBA 를 잡기 전에, sharp 경로(GIF·TIFF 등)는 머리 크기(metadata)로 예산에서 뺀다. PNG·JPEG·WebP 는 기본으로 풀지 않는 형식이라 넣지 않는다
+  (빈 그림 빼기에 넣었더니 사진 많은 코퍼스 문서 3건이 2억을 넘었다, sharp 장당 상한만). 같은 그림(이름)은 단계가 여럿이어도 한 번만 뺀다(`decodeInBudget`).
+  RLE BMP 는 따로 압축 바이트당 1,024화소(100만 화소 아래 제외, 예산 없는 OCR·렌더 경로에도). 넘는 그림은 원본 그대로 두고 마지막 그림
+  단계가 SKIPPED_IMAGE 경고 하나. PCX 는 반복이 63바이트까지라 압축 바이트당 화소가 본디 묶여(8비트 31.5) 비율 상한 없이 예산만 본다.
+  코퍼스 그림 문서 743건은 많아야 6,040만 화소
 - **깨진 ZIP 복구**: HWPX Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔
 - **PDF 엔진 wasm**: `src/pdf/hayro-pdf.wasm` 을 빌드가 `dist/` 로 복사하고 `import.meta.url` 옆에서 읽는다(재생성: `node rust/hayro-pdf/build.mjs`). cfb는 `noExternal`로 번들에 포함
 - **HWP5 레코드 구조**: 4바이트 헤더(tagId 10bit, level 10bit, size 12bit), FLAG_COMPRESSED 시 inflateRawSync
