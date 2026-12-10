@@ -70,6 +70,7 @@ export function literalNotes<T>(fn: () => T): T {
 export function extractFootnoteDefs(md: string): { md: string; defs: Map<string, string> } {
   const defs = new Map<string, string>()
   let fence: string | null = null
+  let inline = 0
   const out = md.replace(/\r\n?/g, "\n").split("\n").filter(line => {
     if (fence !== null) {
       if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
@@ -81,8 +82,47 @@ export function extractFootnoteDefs(md: string): { md: string; defs: Map<string,
     if (!m) return true
     defs.set(m[1], m[2].trim())
     return false
+  }).map((line, i) => {
+    if (i === 0) fence = null
+    if (fence !== null) {
+      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
+      return line
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (open) { fence = open[1]; return line }
+    return inlineNoteRefs(line, defs, () => `kordoc-note-${++inline}`)
   }).join("\n")
   return { md: defs.size > 0 ? out : md, defs }
+}
+
+/**
+ * kordoc 파서가 마크다운에 내는 각주 표기: 본문 참조 부호는 글 사이에("양성전략회의1), …"), 주석 글은 문단 끝 " (주: 1) 주석 글)",
+ * 한 문단의 주석 여럿은 "; " 로 잇는다(section-walker addNote·table/builder). 이 꼴을 다시 각주 개체로 만든다: 글에 남으면 참조 부호와
+ * "(주: …)" 가 본문 글자가 됐다. 부호는 "숫자)" 꼴만, 본문에서 부호 자리를 모두 찾았을 때만 바꾼다(표 줄·HTML 줄은 그대로)
+ */
+function inlineNoteRefs(line: string, defs: Map<string, string>, nextId: () => string): string {
+  if (!line.endsWith(")") || /^\s*[|<]/.test(line)) return line
+  const at = line.lastIndexOf(" (주: ")
+  if (at <= 0) return line
+  const notes = line.slice(at + 5, -1).split(/; (?=\d{1,3}\) )/).map(s => /^(\d{1,3}\))\s+(\S[\s\S]*)$/.exec(s))
+  if (!notes.length || notes.some(n => !n)) return line
+  let host = line.slice(0, at)
+  const found: Array<{ pos: number; len: number }> = []
+  let from = 0
+  for (const n of notes) {
+    let pos = host.indexOf(n![1], from)
+    // 참조 부호는 앞 글자에 붙어 있다. 앞이 숫자·공백·여는 괄호면 "(1)"·"11)" 같은 본문 글이다
+    while (pos >= 0 && (pos === 0 || /[\d\s(（]/.test(host[pos - 1]))) pos = host.indexOf(n![1], pos + 1)
+    if (pos < 0) return line
+    found.push({ pos, len: n![1].length })
+    from = pos + n![1].length
+  }
+  for (let k = found.length - 1; k >= 0; k--) {
+    const id = nextId()
+    defs.set(id, notes[k]![2].trim())
+    host = host.slice(0, found[k].pos) + `[^${id}]` + host.slice(found[k].pos + found[k].len)
+  }
+  return host
 }
 
 
