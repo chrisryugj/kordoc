@@ -93,23 +93,32 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
 }
 
 /**
- * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글),
- * norm 은 유사도를 잴 정규화 글(표는 칸 글 이음), dims 는 표 칸 수
+ * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글,
+ * 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록),
+ * norm 은 유사도를 잴 정규화 글(표는 칸 글 이음, 각주 글과 하위 항목·각주 속 블록 글을 뒤에 이음), dims 는 표 칸 수
  */
-function prepareBlock(block: IRBlock) {
+function prepareBlock(block: IRBlock): ComparisonBlock {
   const structuredList = block.type === "list" && block.listMarker !== undefined
   const text = structuredList && !block.text?.trim() ? listBodyText(block) : block.text
   const listMarkdown = structuredList ? blocksToMarkdown([block]) : undefined
   const table = block.type === "table" ? block.table : undefined
-  const norm = normalize(text ?? (table ? tableText(table) : ""))
+  const own = normalize(text ?? (table ? tableText(table) : ""))
   const content = listMarkdown !== undefined ? `L${listMarkdown}`
     : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "")).join("\u0000")).join("\u0001")}`
-    : `P${norm}`
+    : `P${own}`
+  // 구조 목록 마크다운은 각주·하위 항목을 이미 담는다. 그 밖엔 글 key 에 없던 것을 따로 더한다
+  // (종전엔 각주·헤딩 단계·링크·목록 종류·부호 없는 목록 하위 항목만 바뀐 블록을 unchanged 로 냈다)
+  const nested = listMarkdown === undefined ? [...block.children ?? [], ...block.footnoteBlocks ?? []].map(prepareBlock) : []
+  const note = listMarkdown === undefined ? normalize(block.footnoteText ?? "") : ""
+  const attrs = listMarkdown === undefined
+    ? `\u0002${block.type === "heading" ? block.level ?? "" : ""}\u0002${block.href ?? ""}\u0002${block.type === "list" ? block.listType ?? "" : ""}\u0002${note}\u0002${nested.map(n => n.key).join("\u0003")}`
+    : ""
+  const norm = [own, note, ...nested.map(n => n.norm)].filter(Boolean).join(" ")
   return {
     block,
     text,
     listMarkdown,
-    key: `${block.type}\u0000${content}`,
+    key: `${block.type}\u0000${content}${attrs}`,
     norm,
     dims: table && text === undefined ? table.rows * table.cols : undefined,
     textless: text === undefined && !table,
@@ -124,7 +133,15 @@ function listBodyText(block: IRBlock): string {
   return parts.join(" ")
 }
 
-type ComparisonBlock = ReturnType<typeof prepareBlock>
+interface ComparisonBlock {
+  block: IRBlock
+  text: string | undefined
+  listMarkdown: string | undefined
+  key: string
+  norm: string
+  dims: number | undefined
+  textless: boolean
+}
 
 // ─── 쌍 유사도 ──────────────────────────────────────
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 문서 비교(`compare`·`diffBlocks`): 같은 블록 판정이 블록 글과 표 칸 글만 보아, 각주 글·헤딩 단계·링크 주소·목록 종류(번호·부호)·부호 없는 목록의 하위 항목·각주 속 표만 바뀐 블록을 unchanged(유사도 1)로 냈다(본문 각주 낱말 하나만 바꾼 HWPX 가 마크다운은 다른데 modified 0). 이 값들을 같은 블록 판정에 넣고, 각주 글과 하위 항목 글은 유사도를 재는 글에도 더한다. 결과 모양(stats·diffs)은 그대로다
+
 ## [4.25.76] - 2026-12-11
 
 ### Security
