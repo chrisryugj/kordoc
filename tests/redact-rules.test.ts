@@ -36,10 +36,10 @@ describe("rrn — 주민·외국인등록번호", () => {
     assert.deepEqual(rulesOf("000229-3123456"), ["rrn"]) // 2000년은 윤년
     assert.deepEqual(rulesOf("920229-1585869"), ["rrn"])
   })
-  it("무구분 13자리는 주민/외국인등록번호 라벨이 있을 때만", () => {
+  it("무구분 13자리는 주민 라벨, 또는 다른 번호 이름표 없는 생년월일 꼴일 때만 (58차)", () => {
     assert.deepEqual(rulesOf("주민등록번호 9001011694788"), ["rrn"])
     assert.deepEqual(rulesOf("외국인등록번호: 8807205757962"), ["rrn"])
-    assert.deepEqual(rulesOf("(예) 1310091000023 등"), []) // 기록물 등록번호 예시 — 체크섬이 맞아도 라벨 없음
+    assert.deepEqual(rulesOf("등록일련번호(6) (예) 1310091000023 등"), []) // 기록물 등록번호 예시: 일련번호 이름표
     assert.deepEqual(rulesOf("바코드 8801234567893"), [])
   })
   it("앞을 드러낸 가림형(900101-1******)은 남은 성별 자리를 가린다", () => {
@@ -203,10 +203,11 @@ describe("ip (opt-in)", () => {
 
 describe("redactMarkdown — 표 머리글 문맥·인라인 표지", () => {
   it("GFM 표: 열 머리글이 주민등록번호면 무구분 13자리도 잡는다 (다른 열은 아님)", () => {
-    const md = "| 성명 | 주민등록번호 | 비고 |\n| --- | --- | --- |\n| 홍길동 | 8503152002390 | 1310091000023 |"
+    // 비고 열 값은 생년월일 꼴이 아닌 기록물 등록번호(이름표 없는 생년월일 꼴은 58차부터 어느 열이든 가린다)
+    const md = "| 성명 | 주민등록번호 | 비고 |\n| --- | --- | --- |\n| 홍길동 | 8503152002390 | 6110000000023 |"
     const r = redactMarkdown(md)
     assert.deepEqual(r.hits.map((h) => h.rule), ["rrn"])
-    assert.ok(r.text.includes("850315●●●●●●●") && r.text.includes("1310091000023"))
+    assert.ok(r.text.includes("850315●●●●●●●") && r.text.includes("6110000000023"))
   })
   it("HTML 표: 첫 행 머리글(colspan 반영)", () => {
     const md = "<table>\n<tr><th>성명</th><th colspan=\"2\">계좌번호</th></tr>\n<tr><td>홍길동</td><td>신한</td><td>110987654321</td></tr>\n</table>"

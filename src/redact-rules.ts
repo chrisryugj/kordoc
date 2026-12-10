@@ -174,6 +174,48 @@ const otherCtx = (x: Match, own: Ctx): boolean => (has(x, "other") && !has(x, ow
 const SERIAL_BEFORE_RE = /(?:\bS\/N|\bserial(?:\s*(?:no|number))?|시\s*리\s*얼(?:\s*번\s*호)?|일\s*련\s*번\s*호|바\s*코\s*드)\s*[:.]?\s*$/i
 const serialBefore = (x: Match): boolean => SERIAL_BEFORE_RE.test(before(x, 20)) && !has(x, "phone")
 
+/** 주민번호를 가리키는 "주민"("주민 9001011234567"·"주민번호"·열 머리 "주민"). "주민센터"·"주민자치" 같은 낱말은 아님 */
+const RRN_WORD_RE = /주\s*민(?:\s*(?:등\s*록|번\s*호)|(?![가-힣]))/
+/** 주민번호가 아닌 13자리 번호의 이름표. 라벨 사전(other·crn·brn·account·card)에 없는 짧은 말까지 */
+const OTHER_NO_RE = /법\s*인|사\s*업\s*자|계\s*좌|예\s*금|은\s*행|카\s*드|문\s*서|접\s*수|관\s*리|일\s*련|고\s*유|코\s*드|주\s*문|송\s*장|운\s*송|등\s*기|과\s*제|사\s*건|등\s*록\s*번\s*호|자\s*산|물\s*품|발\s*간|ISBN|ISSN/i
+/** 매치가 든 줄 (앞뒤 n자까지, 긴 문단 전체를 보지 않게) */
+const lineAround = (x: Match, n: number): { before: string; line: string } => {
+  const s = x.m.input!
+  const start = x.m.index as number
+  const end = start + x.m[0].length
+  const from = Math.max(s.lastIndexOf("\n", start - 1) + 1, start - n)
+  const nl = s.indexOf("\n", end)
+  const to = Math.min(nl < 0 ? s.length : nl, end + n)
+  return { before: s.slice(from, start), line: s.slice(from, start) + s.slice(end, to) }
+}
+
+/**
+ * 구분자 없는·빈칸 등으로 띄운 13자리를 주민번호로 볼지. 생년월일·성별 자리 검증은 따로(ok). 뒷자리 검증 숫자는 보지 않는다
+ * (2020년 10월 뒤 발급 번호는 뒷자리가 임의 번호라 맞지 않을 수 있다).
+ * 1) 앞 문맥(라벨 사전·나열·열 머리)에 주민 라벨이 있으면 가린다. 다른 번호 라벨이 가장 가까우면 아니다
+ * 2) 같은 줄(앞뒤 200자)이나 열 머리에 "주민"이 있으면 가린다
+ * 3) 이름표가 없어도 붙여 쓴 꼴·빈칸 한 칸 꼴은, 같은 숫자 반복이 아니고 같은 줄 앞 40자·열 머리에 다른 번호 이름표가 없으면 가린다
+ */
+function rrnLooseOk(x: Match): boolean {
+  const ctx = x.ctx()
+  if (ctx.has("rrn")) return true
+  if (ctx.size > 0) return false
+  const header = x.header() ?? ""
+  const { before: near, line } = lineAround(x, 200)
+  if (RRN_WORD_RE.test(line) || RRN_WORD_RE.test(header)) return true
+  const sep = g(x, "sep")
+  if (sep !== "" && sep !== " ") return false
+  if (allSameDigit(g(x, "front") + g(x, "back"))) return false
+  if (OTHER_NO_RE.test(near.slice(-40)) || OTHER_NO_RE.test(header)) return false
+  // 같은 줄에 생년월일 꼴이 아닌 12자리 이상 숫자가 또 있으면 금액·통계 표다 (진료비 "1242198424460" 옆 칸의
+  // 기금부담금 "1207221455110": 머리 칸이 표 첫 행이 아니라 열 머리 문맥이 없었다. 코퍼스 6,269문서에서 새로 걸린 유일한 곳)
+  for (const m of line.matchAll(LONG_NO_RE)) {
+    if (m[0].length !== 13 || !birthdateValid(m[0].slice(0, 6), m[0][6])) return false
+  }
+  return true
+}
+const LONG_NO_RE = /(?<!\d)\d{12,}(?!\d)/g
+
 // 공통 경계 — 숫자·영문·@·하이픈에 붙은 번호(더 긴 코드의 일부)는 제외
 const PHONE_PREFIX = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|60|50[2-8])"
 const PHONE_AREA = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|50[2-8])"
@@ -226,10 +268,9 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       ok: (x) => /[*●○◯×xX#]/.test(g(x, "back")) && birthdateValid(g(x, "front"), g(x, "back")[0]) && !crnOnly(x),
       mask: ["back"],
     },
-    { // 구분자 없음·공백/온점/가운뎃점/빗금/물결 구분 — 주민/외국인등록번호(생년월일) 라벨이 있을 때만
+    { // 구분자 없음·공백/온점/가운뎃점/빗금/물결 구분: 주민 라벨·"주민"이 있거나, 이름표 없는 붙여 쓴·빈칸 꼴 (rrnLooseOk)
       re: /(?<![\w@.-])(?<front>\d{6})(?<sep>[ .·/~]?)(?<back>[1-8]\d{6})(?![\w@-])/dg,
-      needs: "rrn",
-      ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]),
+      ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]) && rrnLooseOk(x),
       mask: ["back"],
     },
     { // 뒷자리만 적은 것 ("주민번호 뒷자리 1234568"). 주민번호 라벨과 "뒷자리" 가 바로 앞에 있을 때만
