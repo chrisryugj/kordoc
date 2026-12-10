@@ -129,7 +129,7 @@ export function extractPageBlocksWithLines(
   const images = extractImageRegions(opList.fnArray, opList.argsArray)
   const clipRects = images.length ? withoutImageOnlyClips(extracted.clipRects, images) : extracted.clipRects
   const clipResult = detectTables
-    ? buildClipCellGrids(clipRects, horizontals, verticals, pageWidth, pageHeight, items.map(it => ({ x: it.x + it.w / 2, y: it.y + it.h / 2 })), extracted.fillRects, prevPage)
+    ? buildClipCellGrids(clipRects, horizontals, verticals, pageWidth, pageHeight, items.map(it => ({ x: it.x + it.w / 2, y: it.y + it.h / 2 })), extracted.fillRects, prevPage, { h: extracted.shortH, v: extracted.shortV })
     : { grids: [], containers: [], page: undefined }
   if (carry) { carry.page = pageNum; carry.clip = clipResult.page }
   // 글 조각마다 깐 클립(ezPDF Builder·MS Print To PDF)이 맞대어 선 한 줄은 표가 아니다 (isTextRunClipStrip)

@@ -125,6 +125,29 @@ function edgeStroked(lines: LineSegment[], dir: "h" | "v", pos: number, a1: numb
   return false
 }
 
+/** 점선 조각을 이어 보는 틈 (pt) — 한컴 점선 테두리는 0.48pt 조각을 1.2pt 간격으로 찍는다 */
+const DASH_JOIN = 3
+
+/** 변이 점선 조각으로 덮여 있는가 — 조각 사이 DASH_JOIN 안 틈은 이어 본다 */
+function edgeDashed(dashes: LineSegment[], dir: "h" | "v", pos: number, a1: number, a2: number): boolean {
+  const len = a2 - a1
+  if (len <= 0) return false
+  const spans: Array<[number, number]> = []
+  for (const l of dashes) {
+    if (Math.abs((dir === "h" ? l.y1 : l.x1) - pos) > STROKE_NEAR) continue
+    const lo = Math.max(a1, dir === "h" ? Math.min(l.x1, l.x2) : Math.min(l.y1, l.y2)), hi = Math.min(a2, dir === "h" ? Math.max(l.x1, l.x2) : Math.max(l.y1, l.y2))
+    if (hi > lo) spans.push([lo, hi])
+  }
+  if (spans.length < 2) return false
+  spans.sort((p, q) => p[0] - q[0])
+  let covered = 0, s = spans[0][0], e = spans[0][1]
+  for (const [lo, hi] of spans.slice(1)) {
+    if (lo <= e + DASH_JOIN) e = Math.max(e, hi)
+    else { covered += e - s; s = lo; e = hi }
+  }
+  return covered + e - s >= len * STROKE_COVER
+}
+
 /**
  * 클립 사각형 묶음에서 테두리 없는 표 그리드를 만든다. 셀은 `TableGrid.cells` 로 미리 확정해
  * 넘기므로 소비측은 extractCells 대신 이를 쓴다.
@@ -162,6 +185,8 @@ export function buildClipCellGrids(
   fillRects: ClipRect[] = [],
   /** 바로 앞 쪽의 클립 사실(앞 쪽 결과의 page) — 없으면 쪽 넘김 이어짐을 보지 않는다 */
   prev: ClipPage = { lastCells: [], clips: [] },
+  /** 획 괘선 길이에 못 미치는 짧은 획 조각(점선 테두리) — 칸 안 1칸 상자의 테두리 판정에만 쓴다 */
+  dashes: { h: LineSegment[]; v: LineSegment[] } = { h: [], v: [] },
 ): ClipCellResult {
   const pageArea = pageWidth * pageHeight
   const sameRect = (a: ClipRect, b: ClipRect): boolean =>
@@ -384,6 +409,11 @@ export function buildClipCellGrids(
    *  테두리 없는 틀은 본문 영역 클립과 구분이 안 돼 표로 못 삼지만, 그 안에 상자 하나만 있는 꼴은
    *  본문 영역(칩·표가 여럿)과 다르다 — 안쪽 상자만이라도 1×1 표로 낸다 */
   const onlyChild = (i: number): boolean => parent[i] >= 0 && parent.filter(p => p === parent[i]).length === 1
+  /** 네 변이 모두 점선인 사각형 — 칸 안에 점선으로 두른 1칸 상자(법령 대비표 칸 안 "* 「…법률」 제2조…" 각주 상자, HWPX 1×1 표).
+   *  표 칸 안에 든 상자만 본다(본문의 점선 글상자는 그대로) */
+  const dashFramed = (r: ClipRect): boolean =>
+    edgeDashed(dashes.h, "h", r.y1, r.x1, r.x2) && edgeDashed(dashes.h, "h", r.y2, r.x1, r.x2)
+    && edgeDashed(dashes.v, "v", r.x1, r.y1, r.y2) && edgeDashed(dashes.v, "v", r.x2, r.y1, r.y2)
   const grids: TableGrid[] = []
   for (const idxs of groups.values()) {
     const first = idxs[0]
@@ -396,7 +426,7 @@ export function buildClipCellGrids(
       // 들어 있다 — 1×1 그리드로 내서 소비측이 틀 셀의 blocks 에 안쪽 표를 넣게 한다. 앞 쪽 칸의 이어짐도 1칸 조각으로
       // 내고 표시해 둔다 — 문서 단계(mergeContinuedCells)가 앞 쪽 그 칸에 붙인다
       const from = continues(first)
-      if (!from && !loneFrame(first) && !((parentRect || onlyChild(first)) && framed(cells[first]))) continue
+      if (!from && !loneFrame(first) && !((parentRect || onlyChild(first)) && framed(cells[first])) && !(parentRect && dashFramed(cells[first]))) continue
       const r = cells[first]
       grids.push({
         rowYs: [r.y2, r.y1], colXs: [r.x1, r.x2],
