@@ -69,7 +69,9 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
   }
 
   const blocks: IRBlock[] = []
-  const pageFilter = options?.pages ? parsePageRange(options.pages, countSections(body)) : null
+  // 쪽 = 구역(SECTION). pageCount 를 내야 parse 가 문서와 겹치지 않는 쪽 범위를 PARTIAL_PARSE 로 알린다(HWPX 와 같다)
+  metadata.pageCount = countSections(body)
+  const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   let sectionIdx = 0
 
   const children = body.childNodes
