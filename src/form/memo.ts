@@ -69,7 +69,7 @@ function memoBeginXml(P: string, fid: number, num: number, author: string, text:
 }
 
 /**
- * 앵커 범위의 원문 조각에 끝이 범위 밖에 있는 필드가 있는가 — 범위 안 fieldBegin id 와 fieldEnd beginIDRef 가 짝을 다 이루지 않으면
+ * 앵커 범위의 원문 조각에 끝이 범위 밖에 있는 필드가 있는가: 범위 안 fieldBegin id 와 fieldEnd beginIDRef 가 짝을 다 이루지 않으면
  * 엇갈린다(범위 안에서 시작해 밖에서 끝나거나 그 반대). 범위에 통째로 든 필드(표 칸 안 필드 포함)는 괜찮다
  */
 function crossesField(slice: string): boolean {
