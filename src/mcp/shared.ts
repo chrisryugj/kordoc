@@ -145,19 +145,8 @@ export function describeError(err: unknown): string {
   return cls === "PARSE_ERROR" ? sanitizeError(err) : `문서 처리 중 오류가 발생했습니다 (${cls})`
 }
 
-/**
- * 고쳐 쓰는 도구(메모·도장·패치·채우기)는 HWPX 를 복호하지 않고 XML 로 읽어, 암호 HWPX 에 "header.xml 에 refList 가 없어" 같은
- * 엉뚱한 오류를 냈다. 암호 HWPX 면 파서와 같은 암호 안내로 먼저 거절한다
- */
-export async function assertNotLockedHwpx(buffer: ArrayBuffer): Promise<void> {
-  const { default: JSZip } = await import("jszip")
-  const zip = await JSZip.loadAsync(buffer).catch(() => null)
-  const manifest = zip?.file("META-INF/manifest.xml")
-  if (!zip || !manifest) return
-  const { isEncryptedManifest, lockedHwpxError } = await import("../hwpx/crypto.js")
-  const { readZipEntry } = await import("../hwpx/parser-shared.js")
-  if (isEncryptedManifest(await readZipEntry(manifest, "text"))) throw await lockedHwpxError(zip)
-}
+/** 고쳐 쓰는 도구는 암호 HWPX 를 파서와 같은 암호 안내로 먼저 거절한다 (CLI 와 같은 검사) */
+export { assertNotLockedHwpx } from "../hwpx/crypto.js"
 
 /** 라이브러리 암호 문서 안내(HWP·HWP3·HWPX 파서 공통) */
 const PASSWORD_OPTION_HINT = "password 옵션에 열기 암호를 지정하세요."

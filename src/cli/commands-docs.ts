@@ -7,6 +7,7 @@ import type { FillInput } from "../index.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import { createOutputGuard } from "./output-path.js"
+import { assertNotLockedHwpx } from "../hwpx/crypto.js"
 
 
 export function registerDocCommands(program: Command): void {
@@ -246,6 +247,7 @@ export function registerDocCommands(program: Command): void {
             if (!opts.silent) process.stderr.write(`[kordoc] HWPX가 아니므로 hwpx 모드로 전환합니다\n`)
             outputFormat = "hwpx"
           } else {
+            await assertNotLockedHwpx(arrayBuffer)
             const hwpxResult = opts.requireUnique
               ? await fillWithUniqueGuard(inputs, (vals, blocked) => fillHwpx(arrayBuffer, vals, blocked))
               : { ...(await fillHwpx(arrayBuffer, inputs)), rejected: [] as string[] }
@@ -373,6 +375,7 @@ export function registerDocCommands(program: Command): void {
           process.stderr.write(`[kordoc] seal 은 HWPX·HWP 5.x 전용입니다 (감지된 포맷: ${format})\n`)
           process.exit(1)
         }
+        await assertNotLockedHwpx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
         const imgPath = resolve(opts.image)
         const imgSize = statSync(imgPath).size
         if (imgSize > 500 * 1024 * 1024) {
@@ -464,6 +467,7 @@ export function registerDocCommands(program: Command): void {
           process.stderr.write(`[kordoc] memo 는 HWPX·HWP 5.x 전용입니다 (감지된 포맷: ${format})\n`)
           process.exit(1)
         }
+        await assertNotLockedHwpx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
         const occurrence = Number(opts.occurrence)
         if (!Number.isInteger(occurrence) || occurrence < 0) {
           process.stderr.write(`[kordoc] --occurrence 값이 잘못됐습니다: ${opts.occurrence} (0 이상 정수)\n`)
