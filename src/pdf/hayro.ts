@@ -59,7 +59,7 @@ const encoder = new TextEncoder()
  */
 const MAX_STRING_BYTES = 4096
 
-/** \u0001 로 나눈 문자열 표 — 항목마다 MAX_STRING_BYTES 까지만(UTF-8 글자 경계에서) 푼다 */
+/** \u0001 로 나눈 문자열 표. 항목마다 MAX_STRING_BYTES 까지만(UTF-8 글자 경계에서) 푼다 */
 function splitStrings(b: Uint8Array): string[] {
   const out: string[] = []
   for (let s = 0; ; ) {

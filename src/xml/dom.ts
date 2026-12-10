@@ -264,7 +264,7 @@ interface Issue { level: "warning" | "error"; count: number; msg: string }
 const ASCII = 1, RECOVER = 2
 /**
  * 문서 하나의 노드(요소·글·CDATA·주석·처리 명령) 수 상한. 코퍼스(HWPX·DOCX·XLSX·PPTX·ODT·HWPML 2,647개, 파싱 1.7만 번)에서 가장 많은
- * 것이 34.7만 개(DOCX 본문)라 그 5.8배. 빈 <hp:p/> 500만 개를 넣은 55KB HWPX 가 DOM 을 다 지어 RSS 2.3GB 였다 — 넘으면 짓기 전에 던진다
+ * 것이 34.7만 개(DOCX 본문)라 그 5.8배. 빈 <hp:p/> 500만 개를 넣은 55KB HWPX 가 DOM 을 다 지어 RSS 2.3GB 였다. 넘으면 짓기 전에 던진다
  */
 export const MAX_XML_NODES = 2_000_000
 
@@ -295,7 +295,7 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
   const owned = decoder.decode(new Uint8Array(w.memory.buffer, w.strs_ptr(), w.strs_len()))
   w.reset()
   if (w.memory.buffer.byteLength > ENGINE_MEMORY_CAP) engine = undefined
-  // 노드 수 상한 — 짓기 전에 연산 열만 세어 본다
+  // 노드 수 상한: 짓기 전에 연산 열만 세어 본다
   let nodes = 0
   for (let i = 0; i < ops.length;) {
     const op = ops[i++]

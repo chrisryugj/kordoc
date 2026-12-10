@@ -99,7 +99,7 @@ async function loadPdf(buffer: ArrayBuffer): Promise<HayroDoc> {
 /** 이 시간(ms)마다 쪽 사이에서 이벤트 루프에 차례를 넘긴다 */
 const YIELD_EVERY_MS = 50
 
-/** 블록 글의 공백(스페이스·탭·줄바꿈) 뺀 글자 수, 표는 칸 글까지 — 쪽 품질(computePageQuality)의 textChars 와 같은 셈 */
+/** 블록 글의 공백(스페이스·탭·줄바꿈) 뺀 글자 수, 표는 칸 글까지. 쪽 품질(computePageQuality)의 textChars 와 같은 셈 */
 function nonSpaceChars(blocks: IRBlock[]): number {
   let n = 0
   for (const b of blocks) {

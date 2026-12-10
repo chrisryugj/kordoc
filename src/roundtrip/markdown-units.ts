@@ -202,7 +202,7 @@ function pairGaps(a: string[], b: string[], matches: [number, number][]): { pair
   const m = a.length, n = b.length
   const result: AlignedPair[] = []
   let left = GAP_SIM_BUDGET, spent = false
-  /** 유사도 — 예산을 다 썼으면 undefined */
+  /** 유사도. 예산을 다 썼으면 undefined */
   const simOf = (x: string, y: string): number | undefined => {
     const cost = spent ? 0 : similarityCost(x.length, y.length)
     if (spent || cost > left) { spent = true; return undefined }

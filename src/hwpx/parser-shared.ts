@@ -192,7 +192,7 @@ export function warnDepthCut(node: Node, ctx: WalkCtx | undefined): void {
 }
 
 /**
- * 차트·OLE 개체 표를 이 요소 자리에 내도 되는가. 같은 개체를 요소 여럿이 가리키면 처음 요소에만 낸다(같은 요소를 다시 걸으면 그대로 낸다) —
+ * 차트·OLE 개체 표를 이 요소 자리에 내도 되는가. 같은 개체를 요소 여럿이 가리키면 처음 요소에만 낸다(같은 요소를 다시 걸으면 그대로 낸다).
  * 8KB 엑셀 개체를 200번 가리킨 HWPX 가 32초·RSS 2.8GB 였다. 뒤 요소는 개체마다 한 번 PARTIAL_PARSE 로 알린다
  */
 export function claimObject(ctx: WalkCtx, kind: string, ref: string, el: Element): boolean {

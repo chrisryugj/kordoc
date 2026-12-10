@@ -42,7 +42,7 @@ test("ToUnicode 가 글리프 하나를 200자로 매긴 1KB PDF: 글리프마�
 })
 
 test("ToUnicode 가 글리프 하나를 몇 글자(합자)로 매긴 PDF 는 그대로 읽고 경고하지 않는다", async () => {
-  // "ffi" — 합자 글리프 하나
+  // "ffi": 합자 글리프 하나
   const r = await parse(new Uint8Array(mappedPdf(3, "006600660069")), { ocr: false })
   assert.ok(r.success)
   if (!r.success) return

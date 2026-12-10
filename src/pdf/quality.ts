@@ -175,7 +175,7 @@ const HIGH_REPLACEMENT_THRESHOLD = 0.05
 const DOC_NEEDS_OCR_PAGE_RATIO = 0.3
 
 /**
- * 텍스트층에 멀쩡한 글자가 있는 쪽인가 — 글자가 하나라도 있고, 글자가 적다는 것(low_text) 말고는 깨진 신호(PUA·제어·대체 문자·
+ * 텍스트층에 멀쩡한 글자가 있는 쪽인가: 글자가 하나라도 있고, 글자가 적다는 것(low_text) 말고는 깨진 신호(PUA·제어·대체 문자·
  * 곡선 글자·한글 자소 분포)가 없다. 이런 쪽은 OCR 이 텍스트층보다 많이 읽었을 때만 OCR 글로 바꾼다
  */
 export function textLayerUsable(pq: PageQuality): boolean {

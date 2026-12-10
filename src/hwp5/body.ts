@@ -1096,7 +1096,7 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       const binId = records[i].data.readUInt16LE(12)
       const item = ctx.docInfo?.binData[binId - 1]
       const storageId = item && item.storageId > 0 ? item.storageId : binId
-      // 같은 개체를 개체 레코드 여럿이 가리키면 표를 처음 자리에만 낸다 — 8KB 개체를 200번 가리킨 문서가 31초·RSS 2.8GB 였다
+      // 같은 개체를 개체 레코드 여럿이 가리키면 표를 처음 자리에만 낸다. 8KB 개체를 200번 가리킨 문서가 31초·RSS 2.8GB 였다
       const seen = (ctx.doc.oleFirst ??= new Map()).get(storageId)
       if (!seen) ctx.doc.oleFirst.set(storageId, { first: records[i], warned: false })
       else if (seen.first !== records[i]) {
