@@ -5,6 +5,7 @@ import type { ParseOptions, ParseResult } from "../types.js"
 import { VERSION, sanitizeError, classifyError, routeConsoleToStderr } from "../utils.js"
 import type { Command } from "commander"
 import { parseWorkerFile } from "./worker-parse.js"
+import { stringifyWithBase64 } from "../shared/bytes-json.js"
 
 /** 요청·응답 필드가 바뀌면 올린다. 호스트가 ready 줄로 호환을 판단한다 */
 export const PARSE_WORKER_PROTOCOL = 1
@@ -20,10 +21,6 @@ interface ParseWorkerRequest {
   formulaOcr?: boolean
   password?: string | null
 }
-
-/** 이미지 바이트는 --format json 과 같게 base64 로 */
-const bytesToBase64 = (_key: string, value: unknown): unknown =>
-  value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value
 
 async function parseOne(req: ParseWorkerRequest & { file: string }): Promise<ParseResult> {
   const absPath = resolve(req.file)
@@ -77,7 +74,8 @@ export function registerWorkerCommands(program: Command): void {
       routeConsoleToStderr()
       const { createInterface } = await import("node:readline")
       const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
-      const write = (o: unknown): void => void process.stdout.write(JSON.stringify(o, bytesToBase64) + "\n")
+      // 이미지 바이트는 --format json 과 같게 base64 로
+      const write = (o: unknown): void => void process.stdout.write(stringifyWithBase64(o) + "\n")
       write({ ready: true, version: VERSION, protocol: PARSE_WORKER_PROTOCOL })
       for await (const line of rl) {
         const t = line.trim()

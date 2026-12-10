@@ -3,6 +3,7 @@
 import { writeFileSync, mkdirSync, statSync } from "fs"
 import { basename, resolve } from "path"
 import { readInputFile } from "../shared/input-file.js"
+import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import type { OptionValues } from "commander"
 import { detectFormat, detectZipFormat, inspectOle2Format, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import type { ParseOptions } from "../types.js"
@@ -160,9 +161,7 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         const payload = refsOnly && result.images?.length
           ? { ...result, images: result.images.map(img => ({ filename: img.filename, mimeType: img.mimeType, path: `images/${docStem}/${img.filename}` })) }
           : result
-        return JSON.stringify(payload, (_key, value) =>
-          value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value
-        , 2)
+        return stringifyWithBase64(payload, { space: 2 })
       }
       let output: string
       let refsNote = "" // OK 다음 줄에 낸다

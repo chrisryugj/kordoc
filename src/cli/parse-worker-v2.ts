@@ -15,6 +15,7 @@ import { lintBlocks } from "../hwpx/lint-blocks.js"
 import { strictLintBlockListSchema } from "../hwpx/lint-blocks-schema.js"
 import { PRESET_ALIAS } from "../hwpx/gongmun.js"
 import { insideSandbox } from "../shared/sandbox.js"
+import { stringifyWithBase64 } from "../shared/bytes-json.js"
 
 export const PARSE_WORKER_PROTOCOL_V2 = 2
 export const CAPABILITIES = ["parse", "options", "transport.images.inline", "transport.images.files", "lint.blocks"] as const
@@ -224,9 +225,6 @@ async function* readLines(input: NodeJS.ReadableStream, maxBytes: number): Async
   if (!discarding && pendingBytes) yield { line: Buffer.concat(pending).toString("utf8").replace(/\r$/, "") }
 }
 
-const bytesToBase64 = (_key: string, value: unknown): unknown =>
-  value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value
-
 const validId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0
 
 export interface ParseWorkerV2Options {
@@ -252,7 +250,8 @@ export async function runParseWorkerV2(opts: ParseWorkerV2Options = {}): Promise
     let text: string
     let sent = true
     try {
-      text = JSON.stringify(o, bytesToBase64)
+      // 그림 base64 합만으로 상한을 넘으면 이어 붙이기 전에 끊는다
+      text = stringifyWithBase64(o, { limit: maxResponseBytes })
       if (Buffer.byteLength(text) > maxResponseBytes) throw new RangeError("limit")
     } catch {
       sent = false
