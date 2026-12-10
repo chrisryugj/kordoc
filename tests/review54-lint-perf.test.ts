@@ -16,6 +16,9 @@ import { runGuarded } from "./review53-input.js"
 
 const CHILD = fileURLToPath(new URL("./review54-lint-child.ts", import.meta.url))
 interface Out { ms: number; chars: number; baseRssMB: number; maxRssMB: number; findings: number; review: number }
+// CI 기계는 이 맥보다 2~3배 느려 시간 상한에 여유를 곱한다(윤문 연도 약칭 99만 자가 CI 에서 1.5초를 넘었다).
+// 고치기 전 코드는 여기서도 상한의 몇 배라 회귀는 그대로 잡힌다(예: 윤문 6.4초, 단위 표기 3.3초, 블록 2.2초)
+const SLACK = process.env.CI ? 3 : 1
 async function child(kind: string, n: number, opts?: object): Promise<Out> {
   const r = await runGuarded(CHILD, [kind, String(n), ...(opts ? [JSON.stringify(opts)] : [])], { maxRssMB: 1536, timeoutMs: 60_000 })
   assert.equal(r.killed, undefined, `${kind} n=${n} 자식을 끊음(${r.killed}, ps 최대 ${r.psMaxRssMB}MB)`)
@@ -35,7 +38,7 @@ describe("54차 lint: 긴 공백 줄의 정규식이 제곱으로 돌지 않는�
   ] as const) {
     it(`${label}: ${n.toLocaleString()}칸이 0.3초 안`, async () => {
       const r = await child(kind, n)
-      assert.ok(r.ms < 300, `${r.chars}자에 ${r.ms}ms`)
+      assert.ok(r.ms < 300 * SLACK, `${r.chars}자에 ${r.ms}ms`)
     })
   }
 })
@@ -43,15 +46,15 @@ describe("54차 lint: 긴 공백 줄의 정규식이 제곱으로 돌지 않는�
 describe("54차 lint: 모으기·대조가 입력 크기의 제곱으로 돌지 않는다", () => {
   it("윤문 연도 약칭 줄 7.6만 개(99만 자)가 1.5초 안", async () => {
     const r = await child("slop-yq", 76_000)
-    assert.ok(r.ms < 1500, `${r.chars}자에 ${r.ms}ms`)
+    assert.ok(r.ms < 1500 * SLACK, `${r.chars}자에 ${r.ms}ms`)
   })
   it("수치 대조: 칸마다 '(억원)' 인 2만 칸 표가 0.5초 안", async () => {
     const r = await child("numbers-unit", 20_000)
-    assert.ok(r.ms < 500, `${r.chars}자에 ${r.ms}ms`)
+    assert.ok(r.ms < 500 * SLACK, `${r.chars}자에 ${r.ms}ms`)
   })
   it("블록 검수: 행마다 칸 1천 개 × 40행, 칸마다 지적 하나가 1초 안이고 지적은 칸마다", async () => {
     const r = await child("blocks-wide", 40_000)
-    assert.ok(r.ms < 1000, `${r.ms}ms`)
+    assert.ok(r.ms < 1000 * SLACK, `${r.ms}ms`)
     assert.equal(r.findings, 40_000)
   })
 })
@@ -64,7 +67,7 @@ describe("54차 lint: 메모리", () => {
   })
   it("블록 검수: 대각선 칸 4천 개(열은 1천마다 되풀이, 펼치면 400만 칸)가 RSS 300MB·1초 안", async () => {
     const r = await child("blocks-diagonal", 4_000)
-    assert.ok(r.maxRssMB < 300 && r.ms < 1000, `RSS ${r.maxRssMB}MB·${r.ms}ms`)
+    assert.ok(r.maxRssMB < 300 && r.ms < 1000 * SLACK, `RSS ${r.maxRssMB}MB·${r.ms}ms`)
   })
   it("블록 검수: MCP·워커 상한 안(블록 2만·행 1만·열 1천)이 검수를 다 켜도 RSS 400MB 안", async () => {
     const r = await child("blocks-capped", 20_000, { munche: true, slop: true, logic: true, numbers: true, budget: true })
