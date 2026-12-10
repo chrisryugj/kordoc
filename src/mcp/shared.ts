@@ -5,7 +5,7 @@ import { stat, realpath, open, lstat } from "fs/promises"
 import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
-import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
+import { toArrayBuffer, sanitizeError, classifyError, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { assertToolActive } from "./limits.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -147,9 +147,6 @@ export function describeError(err: unknown): string {
 
 /** 고쳐 쓰는 도구는 암호 HWPX 를 파서와 같은 암호 안내로 먼저 거절한다 (CLI 와 같은 검사) */
 export { assertNotLockedHwpx } from "../hwpx/crypto.js"
-
-/** 라이브러리 암호 문서 안내(HWP·HWP3·HWPX 파서 공통) */
-const PASSWORD_OPTION_HINT = "password 옵션에 열기 암호를 지정하세요."
 
 /**
  * 도구 응답의 암호 문서 안내를 그 도구에 맞게 바꾼다. 라이브러리 안내("password 옵션에 열기 암호를 지정하세요")는 password 인자가

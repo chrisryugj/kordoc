@@ -13,6 +13,7 @@ import { registerPackCommands } from "./cli/commands-pack.js"
 import { registerRenderCommands } from "./cli/commands-render.js"
 import { registerSystemCommands } from "./cli/commands-system.js"
 import { registerServeCommand } from "./cli/commands-serve.js"
+import { installPasswordHint } from "./cli/password-hint.js"
 import { registerWorkerCommands } from "./cli/commands-worker.js"
 
 // 파이프로 받는 표준 출력·오류는 비동기라 큰 JSON 을 쓴 뒤 process.exit 하면 64KB 에서 잘렸다(맥: lint --json 이 표기법 위반 많은
@@ -173,6 +174,7 @@ program.configureHelp({
 // (parse-worker·MCP 와 같은 처리). setup 은 사람이 보는 설치 화면이라 그대로 둔다
 program.hook("preAction", (_program, action) => {
   if (action.name() !== "setup") routeConsoleToStderr()
+  installPasswordHint(program, action)
 })
 
 // 출처를 node 로 고정 — 정하지 않으면 commander 가 process.versions.electron 을 보고 Electron 앱 방식(argv[1]부터)으로

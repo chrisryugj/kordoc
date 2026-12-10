@@ -29,6 +29,9 @@ export class KordocError extends Error {
   }
 }
 
+/** 라이브러리 암호 문서 안내의 꼬리(HWP·HWP3·HWPX 파서 공통). MCP·CLI 는 이 문장을 도구·명령에 맞는 안내로 바꾼다 */
+export const PASSWORD_OPTION_HINT = "password 옵션에 열기 암호를 지정하세요."
+
 /**
  * ENOENT 판별 — 입력 경로가 존재하지 않음.
  * 래핑된 KordocError 를 뚫고 올라온 경우도 있으므로 메시지까지 함께 본다.
