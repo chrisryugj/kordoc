@@ -12,6 +12,7 @@
 
 import { XML_FLAT_WASM } from "./xml-flat-wasm.js"
 import type { ParseWarning } from "../types.js"
+import { KordocError } from "../utils.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -261,6 +262,11 @@ function lookupNamespace(from: XNode | null, prefix: string | null): string | nu
 interface Issue { level: "warning" | "error"; count: number; msg: string }
 /** wasm flags: 모두 ASCII · 복구 모드 */
 const ASCII = 1, RECOVER = 2
+/**
+ * 문서 하나의 노드(요소·글·CDATA·주석·처리 명령) 수 상한. 코퍼스(HWPX·DOCX·XLSX·PPTX·ODT·HWPML 2,647개, 파싱 1.7만 번)에서 가장 많은
+ * 것이 34.7만 개(DOCX 본문)라 그 5.8배. 빈 <hp:p/> 500만 개를 넣은 55KB HWPX 가 DOM 을 다 지어 RSS 2.3GB 였다 — 넘으면 짓기 전에 던진다
+ */
+export const MAX_XML_NODES = 2_000_000
 
 /** wasm 으로 읽어 DOM 을 짓는다. issues 가 없으면 엄격 모드 — 잘 짜인 문서가 아니면 null. 있으면 복구 모드 — 늘 문서를 내고 고친 곳을 issues 에 */
 function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
@@ -289,6 +295,16 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
   const owned = decoder.decode(new Uint8Array(w.memory.buffer, w.strs_ptr(), w.strs_len()))
   w.reset()
   if (w.memory.buffer.byteLength > ENGINE_MEMORY_CAP) engine = undefined
+  // 노드 수 상한 — 짓기 전에 연산 열만 세어 본다
+  let nodes = 0
+  for (let i = 0; i < ops.length;) {
+    const op = ops[i++]
+    if (op === 0) { nodes++; i += 3 + ops[i + 2]! * 4 }
+    else if (op === 2 || op === 3 || op === 4) { nodes++; i += 2 }
+    else if (op === 5) { nodes++; i += 4 }
+    else if (op === 6) i += 4
+  }
+  if (nodes > MAX_XML_NODES) throw new KordocError(`XML 노드 수 초과 (${nodes}개, 상한 ${MAX_XML_NODES}개): 압축 해제 폭탄 의심`)
   /** 문자열 참조 (시작, 길이) — 길이 맨 위 비트가 서면 바꾼 문자열 버퍼, 아니면 원문 조각(복사하지 않는다) */
   const str = (a: number, b: number): string => b & 0x80000000 ? owned.slice(a, a + (b & 0x7fffffff)) : text.slice(a, a + b)
 
