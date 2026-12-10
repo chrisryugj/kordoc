@@ -419,6 +419,21 @@ export function sanitizeText(text: string): string {
   return result
 }
 
+/** 칸 글을 공백 하나로 이은 문단(틀을 푼 글 행, layout-frames textRow) → 이은 칸 글. 공개 IR 에 안 나가는 곁정보 */
+export const JOINED_CELL_TEXTS = new WeakMap<IRBlock, string[]>()
+
+/**
+ * 블록 글 정리(sanitizeText). 칸 글을 이은 문단은 균등배분 접기를 문단 통째로 판정하되 칸 사이 공백은 남긴다: 접기가 칸 경계까지
+ * 지워 칸 "상"·"중"·"하" 가 "상중하" 가 됐다(53차 리뷰). 칸마다 정리한 글을 이은 것이 통째로 접은 글과 같을 때만 칸 경계를 되살린다
+ */
+function sanitizeBlockText(b: IRBlock, text: string): string {
+  const out = sanitizeText(text)
+  const parts = JOINED_CELL_TEXTS.get(b)
+  if (!parts || out.includes(" ") || parts.join(" ") !== text) return out
+  const cells = parts.map(p => sanitizeText(p).replace(/ /g, ""))
+  return cells.join("") === out ? cells.filter(Boolean).join(" ") : out
+}
+
 /**
  * 레이아웃 테이블 감지 및 해체 — IRBlock 레벨에서 수행
  * 적은 행(≤3) + 셀 내 줄바꿈 다량 → table 블록을 paragraph 블록들로 분해
@@ -773,7 +788,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
     }
 
     if (block.type === "paragraph" && (block.text || block.footnoteText)) {
-      let text = block.preserveWhitespace ? block.text ?? "" : sanitizeText(block.text ?? "")
+      let text = block.preserveWhitespace ? block.text ?? "" : sanitizeBlockText(block, block.text ?? "")
       if (!text && !block.footnoteText) continue
       // 목록 바로 뒤 문단은 빈 줄로 띄운다 — 붙어 있으면 CommonMark 가 마지막 항목의 이어진 글(lazy continuation)로 읽는다
       if (lines.length && lines[lines.length - 1] !== "") lines.push("")
@@ -857,7 +872,7 @@ function captionToMarkdown(table: IRTable, gfm = false): string[] {
         return [...captionToMarkdown(b.table, gfm), ...(md ? [md, ""] : [])]
       }
       if (b.type === "image" && b.text) return [blocksToMarkdown([b]), ""]
-      const t = (sanitizeText(visibleText(b)) + noteSuffix(b)).trim()
+      const t = (sanitizeBlockText(b, visibleText(b)) + noteSuffix(b)).trim()
       return t ? [`**${escapeGfm(t)}**`, ""] : []
     })
   }
@@ -944,7 +959,7 @@ export function visibleText(b: IRBlock): string {
 
 function visibleBlockText(block: IRBlock): string {
   const text = visibleText(block)
-  return block.preserveWhitespace ? text : sanitizeText(text)
+  return block.preserveWhitespace ? text : sanitizeBlockText(block, text)
 }
 
 function visibleCellText(cell: IRCell, softWrap = false): string {

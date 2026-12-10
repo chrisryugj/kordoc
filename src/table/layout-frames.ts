@@ -14,7 +14,7 @@
  */
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
-import { visibleText } from "./builder.js"
+import { visibleText, JOINED_CELL_TEXTS } from "./builder.js"
 
 /** 칸의 보이는 변 */
 export interface Edges { t: boolean; b: boolean; l: boolean; r: boolean }
@@ -271,8 +271,11 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
     } else if (parts.length === 1) {
       for (const text of cellParagraphs(cells[0], parts[0])) out.push({ type: "paragraph", text, pageNumber })
     } else {
-      const text = parts.map(p => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean).join(" ")
-      if (text) out.push({ type: "paragraph", text, pageNumber })
+      // 칸 글은 공백 하나로 잇고 이은 칸 글을 곁에 둔다: 마크다운 균등배분 접기가 칸 사이 공백은 지우지 않게 (JOINED_CELL_TEXTS)
+      const texts = parts.map(p => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean)
+      const block: IRBlock = { type: "paragraph", text: texts.join(" "), pageNumber }
+      if (texts.length > 1) JOINED_CELL_TEXTS.set(block, texts)
+      if (block.text) out.push(block)
     }
     parts.length = 0
     cells.length = 0
