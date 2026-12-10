@@ -119,6 +119,7 @@ if (result.success) {
 | `charts` | `--charts` | chart data as tables (caption "차트: title (kind)", first column the categories or scatter x values, then one column per series) and SmartArt as nested lists. HWP, HWPX, DOCX, PPTX, XLSX. Excel objects (OLE) in HWP/HWPX become sheet tables too (caption "엑셀 개체: sheet name"). Off by default (output unchanged), not emitted with `layoutTables: "keep"` |
 | `classifyTables` | — | classify tables as data / layout / uncertain into `IRTable.classification` |
 | `onProgress` | — | progress callback `(current, total)` |
+| `signal` | — | cancellation `AbortSignal`. Checked before reading, between pages (PDF, OCR), sections (HWP, HWPX) and sheets (XLS, XLSX), and after the parser finishes; once aborted, `parse()` rejects with `signal.reason` instead of returning a result. Work that is not between pages (one page of formula OCR) stops after it finishes. `parse()` only (format-specific functions ignore it) |
 
 ### Compare documents (redline)
 
@@ -582,6 +583,8 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `crop_regions` | crop rendered regions (tables/images/paragraphs/shapes) from page images at true scale + regions.json |
 | `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure |
 
+Parsing, rendering, conversion, generation and lint tools run at most two at a time (further calls wait their turn), and one call is limited to 10 minutes. When the client cancels a call or the time limit passes, the tool answers with an error, parsing stops between pages, and the stopped call writes no files. Tools that write results refuse, before writing anything, when any file they would write (page files, crops, regions.json and tables.json included) is the same file as an input document, template, image or value file (hard links included).
+
 ---
 
 ## 📚 API
@@ -599,6 +602,8 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `detectOle2Format(buffer)` | OLE2 streams → `hwp` · `xls` · `unknown` |
 
 To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectFormat()` returns `hwpx`.
+
+<a id="format-specific-functions"></a>**Format-specific functions** (`parseHwpx`, `parsePdf`, …) apply parser options only. They ignore the post-processing options `parse()` applies to the result: stripping image bytes for `images: false`, `classifyTables`, `plain`, `htmlTables`, `htmlCellLinks`, the per-page markdown `pages` result, and `signal`. Use `parse()` when you need the same result (per-page markdown is also available via `blocksToPages(result.blocks)`). Conflicting options (`htmlTables` with `tableFormat`) and invalid OCR option values are rejected by the same rules as `parse()` (`success: false`).
 
 ### Compare · forms · editing
 

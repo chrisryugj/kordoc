@@ -119,6 +119,7 @@ if (result.success) {
 | `charts` | `--charts` | 차트 값을 표로(캡션 "차트: 제목 (종류)", 첫 열 항목·분산형은 x 값, 그 뒤 계열 열), SmartArt 를 중첩 목록으로. HWP·HWPX·DOCX·PPTX·XLSX. HWP·HWPX 안 엑셀 개체(OLE)도 시트 표로(캡션 "엑셀 개체: 시트 이름"). 기본 끔(끄면 출력 불변), `layoutTables: "keep"` 에서는 내지 않음 |
 | `classifyTables` | — | 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 |
 | `onProgress` | — | 진행률 콜백 `(current, total)` |
+| `signal` | 없음 | 취소 신호(`AbortSignal`). 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부합니다. 수식 OCR 한 쪽처럼 쪽 사이가 아닌 일은 끝난 뒤 멈춥니다. `parse()` 전용(형식별 함수는 보지 않음) |
 
 ### 문서 비교 (신구대조표)
 
@@ -563,6 +564,8 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `crop_regions` | 렌더 영역(표·이미지·문단·도형)을 쪽 이미지에서 실배율로 잘라 저장 + regions.json |
 | `extract_tables` | 표 분류(데이터표/조직도류/불확실) + 쪽·bbox + 정책별 crop — 조직도는 이미지로, 데이터표는 구조로 |
 
+파싱·렌더·변환·생성·검수 도구는 동시에 2개까지 돌고(넘는 호출은 차례를 기다림) 한 호출은 10분까지입니다. 클라이언트가 호출을 취소하거나 시간 상한을 넘으면 오류로 답하고 파싱은 다음 쪽 사이에서 멈추며, 멈춘 호출은 파일을 쓰지 않습니다. 결과를 쓰는 도구는 쓸 파일(쪽 파일·조각·regions.json·tables.json 포함)이 입력 문서·견본·그림·값 파일과 같은 파일(하드 링크 포함)이면 아무것도 쓰지 않고 거절합니다.
+
 ---
 
 ## 📚 API
@@ -580,6 +583,8 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `detectOle2Format(buffer)` | OLE2 내부 스트림으로 `hwp`·`xls`·`unknown` 구분 |
 
 ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipFormat(buffer)` 를 쓰세요.
+
+<a id="형식별-함수"></a>**형식별 함수**(`parseHwpx`·`parsePdf` 등)는 파서 옵션만 적용합니다. `parse()` 가 결과에 거는 후처리 옵션, 곧 `images: false` 의 이미지 바이트 떼기, `classifyTables`, `plain`, `htmlTables`, `htmlCellLinks`, 쪽별 마크다운 `pages` 결과, `signal` 은 보지 않습니다. 같은 결과가 필요하면 `parse()` 를 쓰세요(쪽별 마크다운은 `blocksToPages(result.blocks)` 로도 얻습니다). 함께 쓸 수 없는 옵션(`htmlTables` 와 `tableFormat`)과 틀린 OCR 옵션 값은 `parse()` 와 같은 규칙으로 거절합니다(`success: false`).
 
 ### 비교 · 양식 · 편집
 

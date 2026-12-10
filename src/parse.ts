@@ -51,12 +51,8 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
   const opts = typeof input === "string" && !options?.filePath
     ? { ...options, filePath: input }
     : options
-  // htmlTables 는 GFM 표까지 HTML 로 옮기는 후처리라 tableFormat "gfm" 과 정반대 — 한쪽을 조용히 무시하지 않는다
-  if (opts?.htmlTables && opts.tableFormat) {
-    return { success: false, fileType: "unknown", error: "htmlTables 와 tableFormat 은 함께 쓸 수 없습니다" }
-  }
-  const ocrOptionError = validateOcrOptions(opts)
-  if (ocrOptionError) return { success: false, fileType: "unknown", error: ocrOptionError }
+  const optionError = rejectedOptions(opts)
+  if (optionError) return { success: false, fileType: "unknown", error: optionError }
   if (typeof input === "string") {
     try {
       // 일반 파일만, 500MB 상한(CLI·MCP·워커와 같은 공용 함수). /dev/zero·FIFO 를 끝없이 읽었다
@@ -113,6 +109,13 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
     out = { ...out, markdown: htmlCellLinks(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: htmlCellLinks(p.markdown) })) } : {}) }
   }
   return out
+}
+
+/** 함께 쓸 수 없거나 값이 틀린 옵션: parse() 와 형식별 함수(parseHwpx 등)가 같은 규칙으로 거절한다 */
+function rejectedOptions(opts: ParseOptions | undefined): string | null {
+  // htmlTables 는 GFM 표까지 HTML 로 옮기는 후처리라 tableFormat "gfm" 과 정반대: 한쪽을 조용히 무시하지 않는다
+  if (opts?.htmlTables && opts.tableFormat) return "htmlTables 와 tableFormat 은 함께 쓸 수 없습니다"
+  return validateOcrOptions(opts)
 }
 
 /** 취소 신호를 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리에서 본다(파서 코드는 그대로). KordocError 라 PDF·HWP 파서가
@@ -260,8 +263,11 @@ const MAX_PAGE_IMAGE_BYTES = 128 * 1024 * 1024
 const MAX_MULTIPAGE_PIXELS = 1_000_000_000
 const MIN_PAGE_PIXELS = 1_000_000
 
-/** 이미지 파일(PNG·JPEG·WebP·TIFF·GIF·AVIF·HEIC·BMP·PCX·DCX) — 페이지마다 이미지 블록과 정규화한 페이지 이미지(`images`), 그리고 OCR 글(`ocr: false` 면 생략). 멀티페이지 TIFF·DCX 는 페이지마다 */
+/** 이미지 파일(PNG·JPEG·WebP·TIFF·GIF·AVIF·HEIC·BMP·PCX·DCX): 페이지마다 이미지 블록과 정규화한 페이지 이미지(`images`), 그리고 OCR 글(`ocr: false` 면 생략). 멀티페이지 TIFF·DCX 는 페이지마다.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "image", error: optionError }
   try {
     const { parseImageDocument, imagePageCount, imagePage, imagePagePixels, decodeToRgba } = await import("./ocr/image-ocr.js")
     const pageRasters = options?.pageImages ? new (await import("./ocr/page-images.js")).PageImageSink(options.pageImages) : null
@@ -319,8 +325,11 @@ export async function parseImage(buffer: ArrayBuffer, options?: ParseOptions): P
   }
 }
 
-/** HWP 3.x (구버전 한컴 워드프로세서) 파일을 Markdown 으로 변환. */
+/** HWP 3.x (구버전 한컴 워드프로세서) 파일을 Markdown 으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwp3(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "hwp3", error: optionError }
   try {
     const budget = newPixelBudget()
     const { markdown, blocks, metadata, outline, warnings, images } = parseHwp3Document(buffer, options, budget)
@@ -340,8 +349,11 @@ export async function parseHwp3(buffer: ArrayBuffer, options?: ParseOptions): Pr
 
 // ─── 포맷별 API ──────────────────────────────────────
 
-/** HWPX 파일을 Markdown으로 변환 */
+/** HWPX 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "hwpx", error: optionError }
   try {
     const doc = await parseHwpxDocument(buffer, options)
     const { blocks, metadata, outline, images, memos } = doc
@@ -357,8 +369,11 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** HWP 5.x 바이너리 파일을 Markdown으로 변환 */
+/** HWP 5.x 바이너리 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "hwp", error: optionError }
   try {
     const budget = newPixelBudget()
     const { markdown, blocks, metadata, outline, warnings, images, memos } = parseHwp5Document(Buffer.from(buffer), options, budget)
@@ -396,8 +411,11 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
   }
 }
 
-/** PDF 파일에서 텍스트를 추출하여 Markdown으로 변환 */
+/** PDF 파일에서 텍스트를 추출하여 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parsePdf(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "pdf", error: optionError }
   // 앞에 BOM·줄바꿈 등이 붙은 PDF 는 "%PDF-" 자리부터 읽는다(xref 자리 값이 그 자리부터 센 값)
   const start = pdfHeaderOffset(buffer)
   if (start > 0) buffer = buffer.slice(start)
@@ -418,8 +436,11 @@ export async function parsePdf(buffer: ArrayBuffer, options?: ParseOptions): Pro
   }
 }
 
-/** XLSX 파일을 Markdown으로 변환 */
+/** XLSX 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "xlsx", error: optionError }
   try {
     const { markdown, blocks, metadata, warnings, memos } = await parseXlsxDocument(buffer, options)
     const md = options?.memos && memos?.length ? markdown + memosMarkdown(memos) : markdown
@@ -429,8 +450,11 @@ export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** XLS (Excel 97-2003) 파일을 Markdown으로 변환 */
+/** XLS (Excel 97-2003) 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseXls(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "xls", error: optionError }
   try {
     const { markdown, blocks, metadata, warnings, memos } = await parseXlsDocument(buffer, options)
     const md = options?.memos && memos?.length ? markdown + memosMarkdown(memos) : markdown
@@ -440,8 +464,11 @@ export async function parseXls(buffer: ArrayBuffer, options?: ParseOptions): Pro
   }
 }
 
-/** DOCX 파일을 Markdown으로 변환 */
+/** DOCX 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseDocx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "docx", error: optionError }
   try {
     const { markdown, blocks, metadata, outline, warnings, images, memos } = await parseDocxDocument(buffer, options)
     const budget = newPixelBudget()
@@ -455,8 +482,11 @@ export async function parseDocx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** PPTX (PowerPoint) 파일을 Markdown으로 변환 — 슬라이드 1장 = 1쪽 */
+/** PPTX (PowerPoint) 파일을 Markdown으로 변환. 슬라이드 1장 = 1쪽.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "pptx", error: optionError }
   try {
     const { markdown, blocks, metadata, outline, warnings, images } = await parsePptxDocument(buffer, options)
     const budget = newPixelBudget()
@@ -469,8 +499,11 @@ export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** ODT (OpenDocument Text) 파일을 Markdown으로 변환 */
+/** ODT (OpenDocument Text) 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "odt", error: optionError }
   if (options?.pages) return { success: false, fileType: "odt", error: "ODT는 쪽 범위 지정을 지원하지 않습니다." }
   try {
     const doc = await parseOdtDocument(buffer, options)
@@ -482,8 +515,11 @@ export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Pro
   }
 }
 
-/** HWPML (XML 기반 한컴 문서) 파일을 Markdown으로 변환 */
+/** HWPML (XML 기반 한컴 문서) 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwpml(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "hwpml", error: optionError }
   try {
     const { markdown, blocks, metadata, outline, warnings } = parseHwpmlDocument(buffer, options)
     return { success: true, fileType: "hwpml", markdown, blocks, metadata, outline, warnings, pageCount: metadata?.pageCount }
