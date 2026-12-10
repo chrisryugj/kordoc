@@ -256,7 +256,7 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
       ["media-type", r.kind === "ole" ? "application/ole" : `image/${ext.toLowerCase()}`], ["isEmbeded", r.kind === "ole" ? 0 : 1]]))
   }
   manifest.push(...sectionItems)
-  for (const ch of charts) zip.file(ch.name, Buffer.from(ch.xml, "utf8"))
+  for (const ch of charts) zip.file(ch.name, ch.xml)
   const scripts = scriptParts((() => {
     const raw = c.findStream("/Scripts/DefaultJScript")
     if (!raw) return null
