@@ -16,7 +16,7 @@ import { DOC_TYPES, writingGuide } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
 import { loadGenerationImages } from "../shared/generate-images.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { PROFILE_EXTENSIONS, MAX_FILE_SIZE, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
+import { PROFILE_EXTENSIONS, MAX_FILE_SIZE, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT } from "./shared.js"
 
 /** generate_document 원고 상한: lint_document 글 상한과 같다(원고 하나 약 300쪽). 더 긴 원고는 나눠 만든다 */
 const MAX_MARKDOWN_CHARS = 1_000_000
@@ -34,7 +34,9 @@ export function registerGenerateTools(server: McpServer): void {
     async ({ hwpx_path, output_path }) => {
       try {
         const out = safeOutputPath(output_path, PROFILE_EXTENSIONS)
-        const { buffer } = await readValidatedFile(hwpx_path)
+        const { buffer, resolved } = await readValidatedFile(hwpx_path)
+        // 확장자가 달라도(.json) 입력의 하드 링크면 원본을 JSON 으로 덮는다
+        if (await isSameFile(out, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         const { hwpxToProfile } = await import("../index.js")
         const profile = await hwpxToProfile(buffer)
         await mkdir(dirname(out), { recursive: true })
@@ -177,11 +179,15 @@ export function registerGenerateTools(server: McpServer): void {
             checklist: checklist && typeof checklist === "object" ? { na: checklist.na, notes: checklist.notes && Object.fromEntries(Object.entries(checklist.notes).map(([k, v]) => [Number(k), v])) } : checklist,
           })
         }
+        // 읽은 입력 파일(모양 PDF·서식 프로필·그림) — 출력이 그 하드 링크면 덮지 않는다
+        const inputs: string[] = []
         // 보고서 PDF 에서 잰 모양 — 직접 준 옵션이 비운 자리만 채운다 (CLI --layout 과 같은 측정)
         const layoutNotes: string[] = []
         if (layout_path && gongmun) {
           // 크기를 재고 읽는다(520MB PDF 를 그대로 읽어 메모리가 1GB 올랐다)
-          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(Buffer.from((await readValidatedFile(layout_path, MAX_FILE_SIZE, new Set([".pdf"]))).buffer)))
+          const layout = await readValidatedFile(layout_path, MAX_FILE_SIZE, new Set([".pdf"]))
+          inputs.push(layout.resolved)
+          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(Buffer.from(layout.buffer)))
           gongmun = measured.gongmun
           layoutNotes.push(`PDF 모양 적용: ${measured.applied.join(" · ") || "없음"}`, ...measured.warnings)
         }
@@ -190,7 +196,9 @@ export function registerGenerateTools(server: McpServer): void {
         if (profile_path) {
           const { parseFormatProfileJson } = await import("../hwpx/profile-io.js")
           // 서식 프로필은 작은 JSON 이다: fields_file 과 같은 10MB 상한
-          profile = parseFormatProfileJson(Buffer.from((await readValidatedFile(profile_path, 10 * 1024 * 1024, PROFILE_EXTENSIONS)).buffer).toString("utf-8"))
+          const file = await readValidatedFile(profile_path, 10 * 1024 * 1024, PROFILE_EXTENSIONS)
+          inputs.push(file.resolved)
+          profile = parseFormatProfileJson(Buffer.from(file.buffer).toString("utf-8"))
         }
         const out = safeOutputPath(output_path, new Set([".hwpx", ".hwp"]))
         if (gate) {
@@ -217,7 +225,7 @@ export function registerGenerateTools(server: McpServer): void {
         const genWarnings: string[] = [...layoutNotes]
         let images: Record<string, Uint8Array> | undefined
         if (image_dir) {
-          const loaded = await loadGenerationImages(markdown, image_dir, assertWithinRoot)
+          const loaded = await loadGenerationImages(markdown, image_dir, (p) => { assertWithinRoot(p); inputs.push(p) })
           images = loaded.images
           genWarnings.push(...loaded.warnings)
         }
@@ -231,6 +239,7 @@ export function registerGenerateTools(server: McpServer): void {
           : undefined)
         const asHwp = /\.hwp$/i.test(out)
         const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings }) : new Uint8Array(buf)
+        await assertNotInput([out], inputs)
         await mkdir(dirname(out), { recursive: true })
         await writeOutputFile(out, Buffer.from(bytes))
 

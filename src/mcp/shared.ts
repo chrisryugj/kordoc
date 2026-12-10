@@ -169,6 +169,17 @@ export async function isSameFile(a: string, b: string): Promise<boolean> {
   } catch { return false }
 }
 
+/** 쓸 파일마다 입력(문서·견본·그림·값 파일)과 같은 파일인지 보고, 하나라도 같으면 아무것도 쓰기 전에 거절한다.
+ *  쪽마다·조각마다 이름을 짓는 도구는 지은 이름을 모두 넘긴다: 출력 폴더의 regions.json·tables.json·쪽 파일이 입력의 하드 링크면
+ *  원본 문서를 JSON·SVG 로 덮었다(55차 리뷰) */
+export async function assertNotInput(outputs: readonly string[], inputs: readonly string[]): Promise<void> {
+  for (const out of outputs) {
+    for (const input of inputs) {
+      if (await isSameFile(out, input)) throw new KordocError(`출력 파일 ${basename(out)} 이(가) 입력 파일과 같습니다. 원본을 덮어쓰지 않습니다. 다른 경로를 지정하세요.`)
+    }
+  }
+}
+
 /** 파일 읽기 + 크기 검증 공통 로직 — MCP는 장수 stdio 프로세스라 비동기 I/O (이벤트루프 블로킹 방지) */
 export async function readValidatedFile(filePath: string, maxSize = MAX_FILE_SIZE, allowedExts: ReadonlySet<string> = ALLOWED_EXTENSIONS): Promise<{ buffer: ArrayBuffer; resolved: string }> {
   const resolved = safePath(filePath, allowedExts)

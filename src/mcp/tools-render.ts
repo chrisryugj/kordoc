@@ -4,7 +4,7 @@ import { z } from "zod"
 import { mkdir } from "fs/promises"
 import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput } from "./shared.js"
 
 export function registerRenderTools(server: McpServer): void {
   // ─── 도구: render_document ───────────────────────────
@@ -31,6 +31,8 @@ export function registerRenderTools(server: McpServer): void {
         }
         const outPath = output_path ? safeOutputPath(output_path, new Set(EXT[format])) : undefined
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
+        // 확장자가 달라도(.svg·.png) 입력의 하드 링크면 원본을 덮는다 — 쪽마다 붙는 이름은 렌더 뒤에 본다
+        if (outPath) await assertNotInput([outPath], [resolved])
         const isHwp5 = resolved.toLowerCase().endsWith(".hwp")
         if (!isHwp5 && !pages && (format === "png" || format === "svg")) {
           // 종전 동작(HWPX·pages 미지정): 전 페이지 세로 스택 1장/1파일
@@ -71,11 +73,12 @@ export function registerRenderTools(server: McpServer): void {
         ]
         const suffixed = (p: string, page: number) => p.replace(/(\.[^.]+)$/, `_page_${String(page).padStart(3, "0")}$1`)
         if (outPath) {
+          const files = assets.map(a => a.page === undefined || assets.length === 1 ? outPath : suffixed(outPath, a.page))
+          await assertNotInput(files, [resolved])
           await mkdir(dirname(outPath), { recursive: true })
-          for (const a of assets) {
-            const p = a.page === undefined || assets.length === 1 ? outPath : suffixed(outPath, a.page)
-            await writeOutputFile(p, a.data as Buffer | string)
-            summary.push(`저장: ${p}`)
+          for (const [i, a] of assets.entries()) {
+            await writeOutputFile(files[i], a.data as Buffer | string)
+            summary.push(`저장: ${files[i]}`)
           }
         }
         if (format === "png" || format === "jpeg") {
@@ -114,15 +117,17 @@ export function registerRenderTools(server: McpServer): void {
     },
     async ({ file_path, output_dir, target, format, pages, padding_pt }) => {
       try {
-        const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
+        const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
         const dir = safeOutputPath(join(output_dir, "regions.json"), new Set([".json"])).replace(/[\\/]regions\.json$/, "")
         const { extractRenderedRegions } = await import("../render/index.js")
         const regions = await extractRenderedRegions(buffer, { types: target, format, pages, paddingPt: padding_pt, reflow: true })
-        await mkdir(dir, { recursive: true })
         const ext = format === "jpeg" ? "jpg" : "png"
+        const names = regions.map(r => `${r.region.id.replace("-", "_")}_page_${String(r.page).padStart(3, "0")}.${ext}`)
+        await assertNotInput([...names, "regions.json"].map(n => join(dir, n)), [resolved])
+        await mkdir(dir, { recursive: true })
         const manifest = []
-        for (const r of regions) {
-          const name = `${r.region.id.replace("-", "_")}_page_${String(r.page).padStart(3, "0")}.${ext}`
+        for (const [i, r] of regions.entries()) {
+          const name = names[i]
           await writeOutputFile(join(dir, name), r.data)
           manifest.push({ file: name, id: r.region.id, type: r.region.type, sourceId: r.region.sourceId, parentId: r.region.parentId, page: r.page, bbox: r.bbox, widthPx: r.widthPx, heightPx: r.heightPx })
         }
@@ -152,18 +157,20 @@ export function registerRenderTools(server: McpServer): void {
         if (visual !== "none" && !output_dir) {
           return { content: [{ type: "text", text: "visual 이 none 이 아니면 crop 파일을 저장할 output_dir 이 필요합니다." }], isError: true }
         }
-        const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
+        const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
         const dir = output_dir ? safeOutputPath(join(output_dir, "tables.json"), new Set([".json"])).replace(/[\\/]tables\.json$/, "") : undefined
         const { extractTables } = await import("../table/visual.js")
         const tables = await extractTables(buffer, { policy: visual, format, paddingPt: padding_pt })
-        if (dir) await mkdir(dir, { recursive: true })
         const ext = format === "jpeg" ? "jpg" : "png"
+        const names = tables.map(t => t.crops.map(c => `${t.id.replace(/[^\w.-]/g, "_")}_page_${String(c.page).padStart(3, "0")}.${ext}`))
+        if (dir) await assertNotInput([...names.flat(), "tables.json"].map(n => join(dir, n)), [resolved])
+        if (dir) await mkdir(dir, { recursive: true })
         const images: Array<{ type: "image"; data: string; mimeType: string }> = []
         const report = []
-        for (const t of tables) {
+        for (const [ti, t] of tables.entries()) {
           const crops = []
-          for (const c of t.crops) {
-            const name = `${t.id.replace(/[^\w.-]/g, "_")}_page_${String(c.page).padStart(3, "0")}.${ext}`
+          for (const [ci, c] of t.crops.entries()) {
+            const name = names[ti][ci]
             if (dir) await writeOutputFile(join(dir, name), c.data)
             if (images.length < 8) images.push({ type: "image", data: c.data.toString("base64"), mimeType: c.mimeType })
             crops.push({ file: dir ? name : undefined, page: c.page, bbox: c.bbox })

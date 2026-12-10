@@ -5,7 +5,7 @@ import { mkdir, access } from "fs/promises"
 import { dirname } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { KordocError } from "../utils.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
 
 export function registerConvertTools(server: McpServer): void {
   server.tool(
@@ -24,7 +24,8 @@ export function registerConvertTools(server: McpServer): void {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwp", ".hml"]))
         const outPath = safeOutputPath(output_path ?? resolved.replace(/\.(hwp|hml)$/i, "") + ".hwpx", new Set([".hwpx"]))
-        if (outPath === resolved) throw new KordocError("출력 경로가 입력 파일과 같습니다")
+        // 경로 글자가 달라도 같은 파일(하드 링크·대소문자만 다른 이름)이면 원본 HWP 를 HWPX 로 덮는다
+        if (await isSameFile(outPath, resolved)) throw new KordocError("출력 경로가 입력 파일과 같습니다")
         // 같은 이름 .hwpx 는 한글로 따로 저장해 둔 문서일 수 있다 — 기본 경로로는 덮어쓰지 않는다
         if (!output_path && await access(outPath).then(() => true, () => false)) {
           throw new KordocError(`${outPath} 이(가) 이미 있습니다 — 덮어쓰려면 output_path 로 경로를 직접 지정하세요`)

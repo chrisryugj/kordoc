@@ -10,7 +10,7 @@ import { KordocError } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
-import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile, SAME_AS_INPUT } from "./shared.js"
+import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT } from "./shared.js"
 
 /** fields + formats 를 FillInput 맵으로 결합 (formats의 라벨은 fields와 동일 표기 기준) */
 export function buildFillInputs(fields: Record<string, FillValue>, formats?: Record<string, string>): Record<string, FillInput> {
@@ -23,8 +23,8 @@ export function buildFillInputs(fields: Record<string, FillValue>, formats?: Rec
 }
 
 /** fill_form fields_file — {라벨: 값 | 값[]} JSON. 개인정보가 담기므로 값은 오류 문구에도 싣지 않는다 */
-async function readFieldsFile(path: string): Promise<Record<string, FillValue>> {
-  const { buffer } = await readValidatedFile(path, 10 * 1024 * 1024, FIELDS_FILE_EXTENSIONS)
+async function readFieldsFile(path: string): Promise<{ fields: Record<string, FillValue>; resolved: string }> {
+  const { buffer, resolved } = await readValidatedFile(path, 10 * 1024 * 1024, FIELDS_FILE_EXTENSIONS)
   let data: unknown
   try {
     // Windows 메모장·PowerShell 이 붙이는 UTF-8 BOM 은 JSON.parse 가 거부한다 (CLI -j 와 같음)
@@ -38,7 +38,7 @@ async function readFieldsFile(path: string): Promise<Record<string, FillValue>> 
       throw new KordocError(`fields_file 의 "${label}" 값은 문자열 또는 문자열 배열이어야 합니다`)
     }
   }
-  return data as Record<string, FillValue>
+  return { fields: data as Record<string, FillValue>, resolved }
 }
 
 /** 같은 파일인가 — 경로가 같거나(정규화 후) 대소문자 무시 파일시스템·하드링크로 같은 inode */
@@ -106,11 +106,14 @@ export function registerFormTools(server: McpServer): void {
             isError: true,
           }
         }
-        const fields = fieldArgs ?? await readFieldsFile(fields_file!)
+        const fieldsFile = fields_file ? await readFieldsFile(fields_file) : undefined
+        const fields = fieldArgs ?? fieldsFile!.fields
         const mask_values = maskArg ?? !!fields_file
         // 출력 경로 사전 검증 (포맷별 확장자 allowlist) — 채우기 전에 실패시킨다
         const outExts = output_format === "markdown" ? new Set([".md", ".markdown", ".txt"]) : new Set([".hwpx"])
         const outPath = output_path ? safeOutputPath(output_path, outExts) : undefined
+        // 값 파일(.json)의 하드 링크인 출력도 거절 — 값 파일을 결과로 덮는다
+        if (outPath && fieldsFile && await isSameFile(outPath, fieldsFile.resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
 
         // 입력 소스 — 내장 템플릿(template) 또는 파일 경로(file_path) 중 하나
         let buffer: ArrayBuffer
@@ -311,6 +314,7 @@ export function registerFormTools(server: McpServer): void {
         }
         // 이미지 경로도 문서와 동일하게 검증 (realpath + 확장자 allowlist)
         const imgResolved = safePath(image_path, IMAGE_EXTENSIONS)
+        if (await isSameFile(outPath, imgResolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         const imgSize = (await stat(imgResolved)).size
         if (imgSize > 500 * 1024 * 1024) {
           return { content: [{ type: "text", text: `도장 이미지가 너무 큽니다 (${(imgSize / 1024 / 1024).toFixed(0)}MB) — 500MB 이하여야 합니다.` }], isError: true }
@@ -418,7 +422,9 @@ export function registerFormTools(server: McpServer): void {
         }
 
         const original = new Uint8Array(buffer)
-        const images = image_dir ? patchImageLoader(image_dir, assertWithinRoot) : undefined
+        // 바꿔 넣으려고 읽은 새 그림 — 출력이 그 하드 링크면 덮지 않는다
+        const imagePaths: string[] = []
+        const images = image_dir ? patchImageLoader(image_dir, (p) => { assertWithinRoot(p); imagePaths.push(p) }) : undefined
         const result = isHwpx
           ? await patchHwpx(original, edited_markdown, { ...(structure === false ? { structure: false } : {}), ...(images ? { images } : {}) })
           : await patchHwp(original, edited_markdown, images ? { images } : undefined)
@@ -429,6 +435,7 @@ export function registerFormTools(server: McpServer): void {
         const rewrite = needsRewrite(result) ? await rewriteEdited(original, isHwpx, edited_markdown, result.success) : null
         const rwOut = rewrite ? safeOutputPath(rewritePath(out), new Set([".hwpx"])) : undefined
         if (rwOut && await isSameFile(rwOut, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
+        await assertNotInput(rwOut ? [out, rwOut] : [out], imagePaths)
         if (rewrite && rwOut) {
           await mkdir(dirname(rwOut), { recursive: true })
           await writeOutputFile(rwOut, Buffer.from(rewrite.data))
