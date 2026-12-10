@@ -115,6 +115,8 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
 function rejectedOptions(opts: ParseOptions | undefined): string | null {
   // htmlTables 는 GFM 표까지 HTML 로 옮기는 후처리라 tableFormat "gfm" 과 정반대: 한쪽을 조용히 무시하지 않는다
   if (opts?.htmlTables && opts.tableFormat) return "htmlTables 와 tableFormat 은 함께 쓸 수 없습니다"
+  // CLI 처럼 모르는 표 형식은 거절한다. 종전엔 "bogus" 를 받고 기본 표로 냈다
+  if (opts?.tableFormat != null && opts.tableFormat !== "gfm") return `지원하지 않는 표 형식: ${String(opts.tableFormat)} (gfm)`
   return validateOcrOptions(opts)
 }
 

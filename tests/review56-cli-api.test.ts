@@ -4,6 +4,7 @@
  *    to-hwpx 는 stderr 로 보인다
  *  - patchHwpx 에 ArrayBuffer 를 주면 TypeError(original.subarray). parse·openHwpxDocument 는 ArrayBuffer 를 받는다.
  *    편집본 undefined·세션 patchBlocks(null)·newText 숫자도 TypeError 로 던졌다
+ *  - parse·형식별 함수가 tableFormat "bogus" 를 받고 기본 표로 냈다(CLI 는 거절)
  *  - parse 의 pages 에 숫자(1)를 주면 "요청한 쪽 범위(1)가 문서 쪽과 겹치지 않습니다" 로 있는 쪽을 빈 결과로 냈다(배열·문자열만 봤다)
  */
 import { test } from "node:test"
@@ -13,7 +14,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parse, patchHwpx, patchHwp, openHwpxDocument } from "../src/index.js"
+import { parse, parsePptx, patchHwpx, patchHwp, openHwpxDocument } from "../src/index.js"
 import { parsePageRange, firstPages, hasRequestedPagesAfter } from "../src/page-range.js"
 import { pptx, pptxSp } from "./review56-ooxml-xls.js"
 
@@ -92,4 +93,14 @@ test("세션 patchBlocks: null·숫자 newText 는 던지지 않고 거절·건�
   assert.ok(num.skipped.some(k => k.reason.includes("편집 형식 오류")), JSON.stringify(num.skipped))
   const cells = await s.patchBlocks([{ blockIndex: at, cells: [{ row: 0, col: 0, text: 7 as unknown as string }] }])
   assert.ok(cells.skipped.some(k => k.reason.includes("편집 형식 오류")), JSON.stringify(cells.skipped))
+})
+
+test("parse·형식별 함수는 모르는 tableFormat 을 거절한다(gfm·지정 안 함은 그대로)", async () => {
+  const file = await pptx({ spTree: pptxSp("<a:p><a:r><a:t>본문</a:t></a:r></a:p>") })
+  for (const r of [await parse(file, { tableFormat: "bogus" as never }), await parsePptx(file, { tableFormat: "bogus" as never })]) {
+    assert.equal(r.success, false)
+    assert.match(r.success ? "" : r.error, /지원하지 않는 표 형식: bogus/)
+  }
+  assert.ok((await parse(file, { tableFormat: "gfm" })).success)
+  assert.ok((await parse(file, { tableFormat: undefined })).success)
 })

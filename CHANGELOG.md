@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DOCX 번호: Word `koreanDigital` 은 자리마다 한글 숫자로(10 = 일영), `koreanCounting` 은 단위를 써서(10 = 십) 낸다. 전에는 `koreanDigital` 을 십으로, `koreanCounting` 을 아라비아 숫자로 냈다 (#315, @RionHwang0).
 - XLSX 도형·글상자 글과 XLS 글상자(TXO) 글: 칸 글처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 날 글자로 나가 "가격 $10 ~ $20" 이 수식으로, 글자 "<sub>x</sub>" 가 아래첨자로 렌더됐다
 - OCR 글(PDF 스캔 쪽·그림 영역, 이미지, 삽입 그림, 내장 엔진과 `OcrProvider` 모두): 텍스트층처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 그림 "Price $10 ~ $20" 을 읽으면 날 `$` 가 나가 "10 ~ " 가 수식으로 렌더됐다. 내장 엔진은 블록을 짜기 전 글자에 걸고(픽셀 빈 구간 위치는 넣은 역슬래시만큼 민다), 수식 OCR(`formulaOcr`)이 넣은 `$LaTeX$` 는 그대로 둔다. `ocrLines` 는 평문 그대로
+- `parse`·형식별 함수가 모르는 `tableFormat`(예: "bogus")을 받고 기본 표로 냈다. CLI 처럼 `success: false`("지원하지 않는 표 형식: bogus (gfm)")로 거절한다
 - `patchHwpx`·`patchHwp` 가 ArrayBuffer 원본을 받는다(`parse`·`openHwpxDocument` 와 같다). TypeError(`original.subarray`)로 던졌다. 편집본이 문자열이 아니거나 원본이 바이트가 아니면 던지지 않고 `success: false` 로 거절하고, 세션 `patchBlocks(null)` 도 거절, 숫자 `newText`·칸 `text` 는 그 편집만 건너뛴다(skipped "편집 형식 오류")
 - `pages` 옵션이 숫자 하나(`{ pages: 5 }`)도 받는다(쪽 하나). 배열·문자열만 보아 있는 쪽인데도 "요청한 쪽 범위(5)가 문서 쪽과 겹치지 않습니다" 와 함께 빈 결과였다. 타입도 `number | number[] | string`
 - CLI 변환(`kordoc 파일`)의 마크다운 출력이 parse 경고를 어디에도 보이지 않았다(`-p 3` 이 문서와 겹치지 않아도 빈 출력·exit 0 뿐). 경고를 stderr 에 한 줄씩 `[kordoc] ⚠️ 파일 쪽: 메시지 (코드)` 로 보인다(20건까지, 나머지는 건수만). `--silent` 는 내지 않고, JSON 은 종전처럼 `warnings` 에 싣는다. 종료 코드는 그대로
