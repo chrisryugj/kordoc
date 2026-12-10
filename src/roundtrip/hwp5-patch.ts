@@ -28,7 +28,7 @@ import {
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import {
-  buildOrigUnits, diffUnitLists, textUnitStyled, patchHwpx, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, pageTextBlocks, fallbackScope, type OrigUnit,
+  buildOrigUnits, diffUnitLists, textUnitStyled, patchHwpx, patchInput, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, pageTextBlocks, fallbackScope, type OrigUnit,
 } from "./patcher.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { stageCellLines, fixTopLevelLastMark } from "./hwp5-cell-lines.js"
@@ -363,14 +363,17 @@ function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean):
 /**
  * 원본 HWP 5.x와 편집된 마크다운으로 서식 보존 패치본을 만든다.
  *
- * @param original 원본 HWP 바이트 (OLE2/CFB — 속이 HWPX(ZIP)인 문서는 patchHwpx 로 넘긴다)
+ * @param source 원본 HWP 바이트(Uint8Array·Buffer·ArrayBuffer, OLE2/CFB. 속이 HWPX(ZIP)인 문서는 patchHwpx 로 넘긴다)
  * @param editedMarkdown parse(original).markdown을 편집한 마크다운
  */
 export async function patchHwp(
-  original: Uint8Array,
+  source: Uint8Array | ArrayBuffer,
   editedMarkdown: string,
   options?: PatchOptions,
 ): Promise<PatchResult> {
+  const input = patchInput(source, editedMarkdown)
+  if (!(input instanceof Uint8Array)) return input
+  const original = input
   // .hwp 이름의 HWPX 등 속이 HWP 5.x 가 아닌 입력 — 매직 바이트 판정·거절은 patchHwpx 한 곳에서 (설명도 거기)
   if (detectFormat(new Uint8Array(original.subarray(0, 512)).buffer) !== "hwp") return patchHwpx(original, editedMarkdown, options)
   const skipped: PatchSkip[] = []

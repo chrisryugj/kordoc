@@ -312,6 +312,8 @@ export class HwpxSession {
   private opQueue: Promise<void> = Promise.resolve()
 
   private async patchBlocksInner(edits: BlockEdit[], options?: PatchOptions): Promise<PatchResult> {
+    // 편집 목록이 배열이 아니면(null 등) 던지지 않고 거절한다. 문서는 그대로
+    if (!Array.isArray(edits)) return { success: false, applied: 0, skipped: [], error: "편집 목록(edits)은 배열이어야 합니다" }
     const st = this.state
     const skipped: PatchSkip[] = []
     let applied = 0
@@ -323,6 +325,12 @@ export class HwpxSession {
 
     for (let k = 0; k < edits.length; k++) {
       const edit = edits[k]
+      // 글은 문자열만. 숫자 newText·칸 text 가 split TypeError 로 호출 전체를 던졌다
+      if (!edit || typeof edit !== "object" || (edit.newText !== undefined && typeof edit.newText !== "string") ||
+          (edit.cells !== undefined && (!Array.isArray(edit.cells) || edit.cells.some(c => !c || typeof c.text !== "string")))) {
+        skipped.push({ reason: "편집 형식 오류: newText·cells[].text 는 문자열, cells 는 배열" })
+        continue
+      }
       const i = edit.blockIndex
       const block = st.blocks[i]
       if (!block) {

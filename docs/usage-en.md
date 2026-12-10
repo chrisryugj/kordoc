@@ -616,7 +616,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | `fillHwpx(buffer, values)` | direct HWPX XML manipulation (format-preserving) |
 | `extractClickHereFields(buffer)` | inspect HWPX click-here (CLICK_HERE) fields — names and guide text |
 | `resolveBuiltinTemplate(name)` / `readBuiltinTemplate(t)` | look up / load built-in draft templates (`gian` · `gian-simple`) |
-| `patchHwpx(original, editedMarkdown, options?)` | edited Markdown → format-preserving HWPX patch |
+| `patchHwpx(original, editedMarkdown, options?)` | edited Markdown → format-preserving HWPX patch. The original may be a Uint8Array (Buffer) or ArrayBuffer; invalid input returns `success: false` instead of throwing |
 | `patchHwp(original, editedMarkdown, options?)` | edited Markdown → format-preserving HWP 5.x binary patch |
 | `openHwpxDocument(bytes, options?)` | `HwpxSession` incremental block-patch session for editors |
 | `patchHwpxBlocks(bytes, edits, options?)` | one-shot block edits without a session |

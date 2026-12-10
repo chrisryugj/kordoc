@@ -2,16 +2,18 @@
  * 56차 리뷰: CLI·API 입력
  *  - CLI 루트 변환(kordoc 파일)은 마크다운 출력에서 result.warnings 를 어디에도 보이지 않았다(쪽 범위 불일치·PARTIAL_PARSE·TRUNCATED_TABLE).
  *    to-hwpx 는 stderr 로 보인다
+ *  - patchHwpx 에 ArrayBuffer 를 주면 TypeError(original.subarray). parse·openHwpxDocument 는 ArrayBuffer 를 받는다.
+ *    편집본 undefined·세션 patchBlocks(null)·newText 숫자도 TypeError 로 던졌다
  *  - parse 의 pages 에 숫자(1)를 주면 "요청한 쪽 범위(1)가 문서 쪽과 겹치지 않습니다" 로 있는 쪽을 빈 결과로 냈다(배열·문자열만 봤다)
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parse } from "../src/index.js"
+import { parse, patchHwpx, patchHwp, openHwpxDocument } from "../src/index.js"
 import { parsePageRange, firstPages, hasRequestedPagesAfter } from "../src/page-range.js"
 import { pptx, pptxSp } from "./review56-ooxml-xls.js"
 
@@ -50,4 +52,44 @@ test("parse pages 에 숫자를 주면 그 쪽 하나", async () => {
   assert.deepEqual(firstPages(4, 2), [4])
   assert.equal(hasRequestedPagesAfter(7, 5, 10), true)
   assert.equal(hasRequestedPagesAfter(3, 5, 10), false)
+})
+
+test("patchHwpx·patchHwp 는 ArrayBuffer 를 받고, 틀린 입력은 던지지 않고 PatchResult 로 거절", async () => {
+  const buf = readFileSync(fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url)))
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
+  const md = await parse(ab, { layoutTables: "keep" })
+  assert.ok(md.success)
+  if (!md.success) return
+  const edited = md.markdown.replace(/[가-힣]{2}/, "바뀐")
+  assert.notEqual(edited, md.markdown)
+  const fromAb = await patchHwpx(ab, edited)
+  const fromU8 = await patchHwpx(new Uint8Array(buf), edited)
+  assert.ok(fromAb.success && fromU8.success, fromAb.error)
+  assert.equal(fromAb.applied, fromU8.applied)
+  assert.ok(fromAb.applied > 0)
+  assert.deepEqual(fromAb.data, fromU8.data)
+  const viaHwp = await patchHwp(ab, edited)
+  assert.ok(viaHwp.success && viaHwp.applied === fromU8.applied, viaHwp.error)
+  const noMd = await patchHwpx(ab, undefined as unknown as string)
+  assert.equal(noMd.success, false)
+  assert.match(noMd.error ?? "", /문자열/)
+  const bad = await patchHwpx("x.hwpx" as unknown as Uint8Array, edited)
+  assert.equal(bad.success, false)
+  assert.match(bad.error ?? "", /Uint8Array/)
+})
+
+test("세션 patchBlocks: null·숫자 newText 는 던지지 않고 거절·건너뜀", async () => {
+  const buf = readFileSync(fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url)))
+  const s = await openHwpxDocument(new Uint8Array(buf))
+  const nul = await s.patchBlocks(null as never)
+  assert.equal(nul.success, false)
+  assert.match(nul.error ?? "", /배열/)
+  const at = s.blocks.findIndex(b => b.type === "paragraph")
+  assert.ok(at >= 0)
+  const num = await s.patchBlocks([{ blockIndex: at, newText: 5 as unknown as string }, { blockIndex: at, newText: "바뀐 글" }])
+  assert.ok(num.success, num.error)
+  assert.equal(num.applied, 1)
+  assert.ok(num.skipped.some(k => k.reason.includes("편집 형식 오류")), JSON.stringify(num.skipped))
+  const cells = await s.patchBlocks([{ blockIndex: at, cells: [{ row: 0, col: 0, text: 7 as unknown as string }] }])
+  assert.ok(cells.skipped.some(k => k.reason.includes("편집 형식 오류")), JSON.stringify(cells.skipped))
 })

@@ -54,16 +54,31 @@ export type { PatchOptions, PatchResult, PatchSkip } from "../types.js"
 // ─── 메인 API ────────────────────────────────────────
 
 /**
+ * 패치 입구 검사(patchHwpx·patchHwp 공용): 원본은 Uint8Array(Buffer)·ArrayBuffer, 편집본은 문자열.
+ * ArrayBuffer 는 Uint8Array 로 보고, 그 밖은 던지지 않고 PatchResult 로 거절한다(ArrayBuffer 가 original.subarray TypeError 였다)
+ */
+export function patchInput(original: unknown, editedMarkdown: unknown): Uint8Array | PatchResult {
+  const fail = (error: string): PatchResult => ({ success: false, applied: 0, skipped: [], error })
+  if (typeof editedMarkdown !== "string") return fail("편집 마크다운은 문자열이어야 합니다")
+  if (original instanceof Uint8Array) return original
+  if (original instanceof ArrayBuffer) return new Uint8Array(original)
+  return fail("원본은 Uint8Array(Buffer) 또는 ArrayBuffer 여야 합니다")
+}
+
+/**
  * 원본 HWPX와 편집된 마크다운으로 서식 보존 패치본을 만든다.
  *
- * @param original 원본 HWPX 바이트 (속이 HWP 5.x 인 문서는 patchHwp 로 넘긴다)
+ * @param source 원본 HWPX 바이트(Uint8Array·Buffer·ArrayBuffer, 속이 HWP 5.x 인 문서는 patchHwp 로 넘긴다)
  * @param editedMarkdown parse(original).markdown을 편집한 마크다운
  */
 export async function patchHwpx(
-  original: Uint8Array,
+  source: Uint8Array | ArrayBuffer,
   editedMarkdown: string,
   options?: PatchOptions,
 ): Promise<PatchResult> {
+  const input = patchInput(source, editedMarkdown)
+  if (!(input instanceof Uint8Array)) return input
+  const original = input
   const skipped: PatchSkip[] = []
   let applied = 0
 
