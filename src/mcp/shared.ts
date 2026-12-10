@@ -1,7 +1,8 @@
 /** kordoc MCP 공용 — 경로·확장자 검증, 파일 읽기, 오류 문구, 응답 상한 (도구 모듈 공유) */
 
-import { realpathSync, openSync, readSync, closeSync, lstatSync, constants } from "fs"
-import { readFile, stat, realpath, open, lstat } from "fs/promises"
+import { realpathSync, openSync, readSync, closeSync, fstatSync, lstatSync, constants } from "fs"
+import { stat, realpath, open, lstat } from "fs/promises"
+import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
 import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
@@ -171,31 +172,26 @@ export async function isSameFile(a: string, b: string): Promise<boolean> {
 /** 파일 읽기 + 크기 검증 공통 로직 — MCP는 장수 stdio 프로세스라 비동기 I/O (이벤트루프 블로킹 방지) */
 export async function readValidatedFile(filePath: string, maxSize = MAX_FILE_SIZE, allowedExts: ReadonlySet<string> = ALLOWED_EXTENSIONS): Promise<{ buffer: ArrayBuffer; resolved: string }> {
   const resolved = safePath(filePath, allowedExts)
-  let fileSize: number
-  try {
-    fileSize = (await stat(resolved)).size
-  } catch (err: any) {
-    throw new KordocError(`파일 상태 읽기 실패 [${err?.code ?? "UNKNOWN"}]: ${resolved}`)
-  }
-  if (fileSize > maxSize) {
-    throw new KordocError(`파일이 너무 큽니다: ${(fileSize / 1024 / 1024).toFixed(1)}MB (최대 ${maxSize / 1024 / 1024}MB)`)
-  }
   let raw: Buffer
   try {
-    raw = await readFile(resolved)
+    // 일반 파일만, 상한 + 1 바이트에서 멈춘다(공용 함수). 확장자가 맞는 FIFO 는 stat 크기 0 이라 크기 검사를 지났다
+    raw = await readInputFile(resolved, maxSize)
   } catch (err: any) {
+    if (err instanceof KordocError) throw err
     throw new KordocError(`파일 읽기 실패 [${err?.code ?? "UNKNOWN"}]: ${resolved}`)
   }
   return { buffer: toArrayBuffer(raw), resolved }
 }
 
-/** 파일 헤더(512바이트)만 읽어 포맷 감지 — 전체 파일 로드 불필요.
- *  16바이트로는 HWP3 매직(30B)·HWPML(<?xml…<HWPML, 최대 512B 윈도)이 안 잡힌다 */
+/** 파일 헤더(1024바이트)만 읽어 포맷 감지 — 전체 파일 로드 불필요.
+ *  16바이트로는 HWP3 매직(30B)·HWPML(<?xml…<HWPML, 최대 512B 윈도)이 안 잡히고, PDF 는 앞에 붙은 바이트를 넘어 1024바이트 안에서 찾는다.
+ *  O_NONBLOCK 으로 열어 일반 파일인지 본다: FIFO 를 그냥 열면 쓰는 쪽이 올 때까지 서버 전체가 멈춘다 */
 export function detectFormatFromHeader(resolved: string): ReturnType<typeof detectFormat> {
-  const fd = openSync(resolved, "r")
+  const fd = openSync(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
   try {
-    const headerBuf = Buffer.alloc(512)
-    const bytesRead = readSync(fd, headerBuf, 0, 512, 0)
+    if (!fstatSync(fd).isFile()) throw new KordocError("일반 파일이 아닙니다(장치·FIFO·소켓·폴더). 문서를 일반 파일로 저장한 뒤 그 경로를 주세요")
+    const headerBuf = Buffer.alloc(1024)
+    const bytesRead = readSync(fd, headerBuf, 0, 1024, 0)
     return detectFormat(toArrayBuffer(headerBuf.subarray(0, bytesRead)))
   } finally {
     closeSync(fd)

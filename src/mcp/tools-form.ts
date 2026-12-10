@@ -1,7 +1,8 @@
 /** kordoc MCP 도구 — 서식·편집 — parse_form·fill_form·place_seal·add_memo·patch_document·redact_document */
 
 import { z } from "zod"
-import { readFile, mkdir, stat, realpath } from "fs/promises"
+import { mkdir, stat, realpath } from "fs/promises"
+import { readInputFile } from "../shared/input-file.js"
 import { extname, dirname } from "path"
 import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, hwpToHwpx, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, type FillInput, type FillValue } from "../form/match.js"
@@ -314,7 +315,7 @@ export function registerFormTools(server: McpServer): void {
         if (imgSize > 500 * 1024 * 1024) {
           return { content: [{ type: "text", text: `도장 이미지가 너무 큽니다 (${(imgSize / 1024 / 1024).toFixed(0)}MB) — 500MB 이하여야 합니다.` }], isError: true }
         }
-        const image = new Uint8Array(await readFile(imgResolved))
+        const image = new Uint8Array(await readInputFile(imgResolved))
         const ext = extname(imgResolved).slice(1).toLowerCase() as "png" | "jpg" | "jpeg" | "bmp" | "gif"
         const { placeSealHwpx } = await import("../form/seal.js")
         const result = await placeSealHwpx(buffer, [{

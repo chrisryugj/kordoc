@@ -4,7 +4,7 @@ import { parsePageRange } from "./page-range.js"
 import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
 import { memosMarkdown } from "./memo-notes.js"
-import { readFile } from "fs/promises"
+import { readInputFile } from "./shared/input-file.js"
 import { detectFormat, detectOle2Format, detectZipFormat, inspectZipFormat, isZipFile, unsupportedImageName } from "./detect.js"
 import { parseHwpxDocument } from "./hwpx/parser.js"
 import { parseHwp5Document } from "./hwp5/parser.js"
@@ -18,7 +18,7 @@ import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
 import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage } from "./types.js"
-import { classifyError, sanitizeError, toArrayBuffer } from "./utils.js"
+import { classifyError, KordocError, sanitizeError, toArrayBuffer } from "./utils.js"
 import { blocksToMarkdown } from "./table/builder.js"
 import { readImageQrCodes } from "./qr.js"
 import { ocrEmbeddedImages } from "./ocr/embedded-image-ocr.js"
@@ -57,12 +57,13 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
   if (ocrOptionError) return { success: false, fileType: "unknown", error: ocrOptionError }
   if (typeof input === "string") {
     try {
-      const buf = await readFile(input)
+      // 일반 파일만, 500MB 상한(CLI·MCP·워커와 같은 공용 함수). /dev/zero·FIFO 를 끝없이 읽었다
+      const buf = await readInputFile(input)
       buffer = toArrayBuffer(buf)
     } catch (err) {
       const msg = err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT"
         ? `파일을 찾을 수 없습니다: ${input}`
-        : `파일 읽기 실패: ${input}`
+        : err instanceof KordocError ? `파일 읽기 실패: ${input} (${err.message})` : `파일 읽기 실패: ${input}`
       return { success: false, fileType: "unknown", error: msg, code: classifyError(err) }
     }
   } else if (Buffer.isBuffer(input)) {

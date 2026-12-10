@@ -7,7 +7,7 @@
  *   기타 → 미지원
  */
 
-import { readFile } from "node:fs/promises"
+import { readInputFile } from "../shared/input-file.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
@@ -83,10 +83,10 @@ export type RenderInput = string | ArrayBuffer | Buffer | Uint8Array
 async function loadBuffer(input: RenderInput): Promise<ArrayBuffer> {
   if (typeof input === "string") {
     try {
-      return toArrayBuffer(await readFile(input))
+      return toArrayBuffer(await readInputFile(input))
     } catch (err) {
       const code = err instanceof Error && "code" in err ? (err as NodeJS.ErrnoException).code : undefined
-      throw new KordocError(code === "ENOENT" ? `파일을 찾을 수 없습니다: ${input}` : `파일 읽기 실패: ${input}`)
+      throw new KordocError(code === "ENOENT" ? `파일을 찾을 수 없습니다: ${input}` : err instanceof KordocError ? `파일 읽기 실패: ${input} (${err.message})` : `파일 읽기 실패: ${input}`)
     }
   }
   if (Buffer.isBuffer(input)) return toArrayBuffer(input)

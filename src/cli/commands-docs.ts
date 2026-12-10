@@ -5,6 +5,7 @@ import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
 import type { FillInput } from "../index.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
+import { readInputFile } from "../shared/input-file.js"
 import { createOutputGuard } from "./output-path.js"
 
 
@@ -102,7 +103,7 @@ export function registerDocCommands(program: Command): void {
             process.stderr.write(`[kordoc] 파일이 너무 큽니다 (${(fileSize / 1024 / 1024).toFixed(1)}MB)\n`)
             process.exit(1)
           }
-          arrayBuffer = toArrayBuffer(readFileSync(absPath))
+          arrayBuffer = toArrayBuffer(await readInputFile(absPath))
           inputName = basename(absPath)
         } else {
           process.stderr.write(`[kordoc] 서식 파일 경로 또는 --template 을 지정해주세요 (목록: kordoc fill --list-templates)\n`)
@@ -378,7 +379,7 @@ export function registerDocCommands(program: Command): void {
           process.stderr.write(`[kordoc] 도장 이미지가 너무 큽니다 (${(imgSize / 1024 / 1024).toFixed(0)}MB)\n`)
           process.exit(1)
         }
-        const image = new Uint8Array(readFileSync(imgPath))
+        const image = new Uint8Array(await readInputFile(imgPath))
         const ext = extname(opts.image).slice(1).toLowerCase() || "png"
         // 숫자 플래그 엄격 검증 — 비숫자가 NaN→0 무증상 강제, 음수 occurrence가 truthy로
         // 통과하던 것 차단 (MCP zod와 동등, v4.0.6: --size-mm만 검증하던 것을 전 숫자 플래그로)

@@ -1,7 +1,8 @@
 /** Shared sequential conversion path for the CLI and batch workers. */
 
-import { readFileSync, writeFileSync, mkdirSync, statSync } from "fs"
+import { writeFileSync, mkdirSync, statSync } from "fs"
 import { basename, resolve } from "path"
+import { readInputFile } from "../shared/input-file.js"
 import type { OptionValues } from "commander"
 import { detectFormat, detectOle2Format, detectZipFormat } from "../detect.js"
 import type { ParseOptions } from "../types.js"
@@ -64,7 +65,8 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         failed = true
         continue
       }
-      const buffer = readFileSync(absPath)
+      // 일반 파일만, 상한 + 1 바이트에서 멈춘다(공용 함수). /dev/zero·FIFO 는 stat 크기 0 이라 위 검사를 지난다
+      const buffer = await readInputFile(absPath)
       const arrayBuffer = toArrayBuffer(buffer)
       // 진행 줄·실패 JSON 의 형식 — 동기 detectFormat 은 ZIP 을 모두 hwpx, OLE 를 모두 hwp 로 돌려주므로 내부 구조로 세분화
       // (종전엔 DOCX·PPTX·XLSX 도 "(hwpx)", XLS 도 "(hwp)" 로 찍혔다)

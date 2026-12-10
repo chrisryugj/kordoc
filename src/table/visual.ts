@@ -3,7 +3,7 @@
  * (HWPX 는 `hp:tbl id`, HWP5 는 table-ids.ts 의 문서 순번 `t{N}` — 파서·렌더 어댑터가 같은 프리패스를 쓴다).
  */
 
-import { readFile } from "node:fs/promises"
+import { readInputFile } from "../shared/input-file.js"
 import { parse } from "../index.js"
 import type { IRBlock, IRTable, TableClassificationSummary } from "../types.js"
 import type { PageBBox } from "../render/scene.js"
@@ -49,7 +49,7 @@ function wantsCrop(kind: TableClassificationSummary["kind"], policy: TableVisual
 /** 문서 → 분류된 표 목록(+HWPX·HWP 는 region·crop). 정상 parse 는 래스터하지 않는다 — 이 API 만 명시적으로 */
 export async function extractTables(input: string | ArrayBuffer | Buffer, options: ExtractTableVisualOptions = {}): Promise<ExtractedTable[]> {
   const policy = options.policy ?? "non-tabular-and-uncertain"
-  const buffer = typeof input === "string" ? toArrayBuffer(await readFile(input)) : Buffer.isBuffer(input) ? toArrayBuffer(input) : input
+  const buffer = typeof input === "string" ? toArrayBuffer(await readInputFile(input)) : Buffer.isBuffer(input) ? toArrayBuffer(input) : input
   const parsed = await parse(buffer, { classifyTables: true, layoutTables: "keep" }) // region 조인 키(sourceId)가 원본 표 단위
   if (!parsed.success) throw new KordocError(`파싱 실패: ${parsed.error}`)
   const blocks: IRBlock[] = collectTableBlocks(parsed.blocks)

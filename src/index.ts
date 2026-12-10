@@ -4,7 +4,7 @@
  * HWP, HWPX, PDF → Markdown 변환 통합 라이브러리
  */
 
-import { readFile } from "fs/promises"
+import { readInputFile } from "./shared/input-file.js"
 import { detectFormat, detectOle2Format, detectZipFormat } from "./detect.js"
 import { fillFormFields } from "./form/filler.js"
 import { fillHwpx } from "./form/filler-hwpx.js"
@@ -62,7 +62,7 @@ export async function fillForm(
   // 입력 버퍼 준비
   let buffer: ArrayBuffer
   if (typeof input === "string") {
-    const buf = await readFile(input)
+    const buf = await readInputFile(input)
     buffer = toArrayBuffer(buf)
   } else if (Buffer.isBuffer(input)) {
     buffer = toArrayBuffer(input)
