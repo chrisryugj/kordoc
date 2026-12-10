@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.75] - 2026-12-11
+
 ### Fixed
 
 - XLSX: 숫자 칸에 지수 표기로 저장된 값(`7.0000000000000007E-2`, `1.2345678E7`)을 같은 값의 XLS 칸과 같은 수(`0.07`, `12345678`)로 낸다. 정수는 15자리로 자르지 않고, 수식 결과 문자열(`t="str"`)의 `1.50`·`1E5` 는 적힌 그대로 둔다. 코퍼스 XLSX 58건 중 4건에서 지수 표기 칸 290개가 소수로 바뀌고 나머지는 같다 (#317, @agerescue).
