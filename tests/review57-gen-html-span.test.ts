@@ -7,6 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx, parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const section = async (buf: ArrayBuffer) => (await JSZip.loadAsync(buf)).file("Contents/section0.xml")!.async("string")
 
@@ -15,7 +16,7 @@ test("생성: rowspan 10000·colspan 200 HTML 칸 두 개가 격자 점유 집�
   const t0 = performance.now()
   await markdownToHwpx(`<table>${row}${row}</table>`)
   // 고치기 전: 1.3초·RSS 445MB
-  assert.ok(performance.now() - t0 < 400, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(400), `${Math.round(performance.now() - t0)}ms`)
 })
 
 test("생성: 같은 칸 10개(505바이트)도 금방 끝나고, 덮인 행의 칸 글은 앞 칸에 합친다", async () => {
@@ -24,7 +25,7 @@ test("생성: 같은 칸 10개(505바이트)도 금방 끝나고, 덮인 행의 
   const t0 = performance.now()
   // 고치기 전: 7초·1.6GB 뒤 "Set maximum size exceeded" 로 생성 실패
   const sec = await section(await markdownToHwpx(md, { warnings }))
-  assert.ok(performance.now() - t0 < 400, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(400), `${Math.round(performance.now() - t0)}ms`)
   assert.match(sec, /rowCnt="10" colCnt="200"/)
   for (let i = 0; i < 10; i++) assert.ok(sec.includes(`칸${i}`), `칸${i}`)
   assert.ok(warnings.some((w) => /칸 9개는 마지막 칸에 글을 합쳤습니다/.test(w)), JSON.stringify(warnings))
@@ -34,7 +35,7 @@ test("생성: 계단꼴 rowspan(행마다 앞 행들에 덮여 한 칸씩 밀림
   const md = "<table>" + '<tr><td rowspan="10000">가</td></tr>'.repeat(3000) + "</table>"
   const t0 = performance.now()
   const buf = await markdownToHwpx(md)
-  assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(3000), `${Math.round(performance.now() - t0)}ms`)
   assert.match(await section(buf), /colCnt="200"/)
   assert.ok((await parse(buf)).success)
 })
@@ -44,7 +45,7 @@ test("생성: 1열 HTML 표 4만 행이 행마다 칸 전체를 거르지 않는
   const t0 = performance.now()
   await markdownToHwpx(md)
   // 고치기 전: 2만 행 0.98초, 행 수 × 칸 수로 늘었다
-  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(2000), `${Math.round(performance.now() - t0)}ms`)
 })
 
 test("생성: 병합 표는 종전과 같은 격자다", async () => {

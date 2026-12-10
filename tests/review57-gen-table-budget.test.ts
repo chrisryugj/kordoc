@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx, parse } from "../src/index.js"
 import { GEN_TABLE_CELLS, claimTableRows, fitGfmRows, resetTableBudget, takeTableFoldWarning } from "../src/hwpx/gen-table-budget.js"
+import { budget } from "./time-budget.js"
 
 const section = async (buf: ArrayBuffer) => (await JSZip.loadAsync(buf)).file("Contents/section0.xml")!.async("string")
 
@@ -51,7 +52,7 @@ test("생성: 첫 행만 1천 열인 6KB 원고가 문자열 상한을 넘지 �
   const t0 = performance.now()
   // 고치기 전: 1,000 × 1,001 칸을 모두 써서 "Invalid string length" 로 던졌다(1.2초·RSS 711MB). 18KB 면 RSS 3GB 를 넘었다
   const buf = await markdownToHwpx(md, { warnings })
-  assert.ok(performance.now() - t0 < 10_000)
+  assert.ok(performance.now() - t0 < budget(10_000))
   const sec = await section(buf)
   // kordoc 파서는 섹션 글을 글자 수 × 2 로 세어 256MB 까지 연다
   assert.ok(sec.length * 2 < 256 * 1024 * 1024, `섹션 ${sec.length}자`)

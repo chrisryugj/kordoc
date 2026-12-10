@@ -11,6 +11,7 @@ import { parse, markdownToHwpx } from "../src/index.js"
 import { heavyTool, runningTools, TOOL_CONCURRENCY, assertToolActive } from "../src/mcp/limits.js"
 import { call, withRoot } from "./review46-mcp.js"
 import { textPdf } from "./fixtures/sdk-docs.js"
+import { budget } from "./time-budget.js"
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 // heavyTool 의 시간 상한(AbortSignal.timeout)은 루프를 붙잡지 않는다. 서버에선 표준 입력이 붙잡지만
@@ -126,7 +127,7 @@ test("parse_document: 취소하면 다음 쪽 사이에서 파싱을 멈추고 �
     assert.ok(r.isError && /취소/.test(r.text), r.text.slice(0, 120))
     while (runningTools() > 0 && Date.now() - at < 30_000) await sleep(10)
     const ms = Date.now() - at
-    assert.ok(ms < 2000, `취소 뒤 ${ms}ms 동안 파싱이 계속 돌았다`)
+    assert.ok(ms < budget(2000), `취소 뒤 ${ms}ms 동안 파싱이 계속 돌았다`)
   })
 })
 

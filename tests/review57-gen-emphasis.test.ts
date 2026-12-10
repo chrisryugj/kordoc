@@ -6,6 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { markdownToHwpx } from "../src/index.js"
 import { inlineMatches, stripInline } from "../src/hwpx/md-emphasis.js"
+import { budget } from "./time-budget.js"
 
 // 종전 md-runs.ts INLINE_REGEX 그대로(대조 기준)
 const OLD = /(`[^`]+`|\*{3}(?=\S)(?:[^*]|\*(?!\*\*))+(?<=\S)\*{3}|\*{2}(?=\S)(?:[^*]|\*(?!\*))+(?<=\S)\*{2}|\*(?=\S)(?:[^*]|\*{2}(?:[^*]|\*(?!\*))+\*{2})+(?<=\S)\*|(?<![^\s\p{P}\p{S}\x00])(?<!_)_{2}(?=\S)[^_]+(?<=\S)_{2}(?!_)(?![^\s\p{P}\p{S}\x00])|(?<![^\s\p{P}\p{S}\x00])(?<!_)_(?=\S)[^_]+(?<=\S)_(?!_)(?![^\s\p{P}\p{S}\x00]))/gu
@@ -41,11 +42,11 @@ test("생성: 짝 없는 굵게 표지 '**가 ' 2만 번(8만 자) 문단이 제
   const t0 = performance.now()
   await markdownToHwpx("**가 ".repeat(20_000))
   // 고치기 전: 1만 번 0.64초, 2만 번 2.45초, 4만 번 11.7초
-  assert.ok(performance.now() - t0 < 500, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(500), `${Math.round(performance.now() - t0)}ms`)
 })
 
 test("생성: 홑별·밑줄·역따옴표 여는 표지 4만 개도 선형이다", async () => {
   const t0 = performance.now()
   await markdownToHwpx("*가 **나** ".repeat(20_000) + "\n\n" + "_가 ".repeat(40_000) + "\n\n" + "`가 ".repeat(40_000))
-  assert.ok(performance.now() - t0 < 1500, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(1500), `${Math.round(performance.now() - t0)}ms`)
 })

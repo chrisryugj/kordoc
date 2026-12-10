@@ -6,6 +6,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { markdownToHwpx, hwpxToHwp, parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const bigTable = async () => {
   const row = "|" + "a|".repeat(10)
@@ -41,7 +42,7 @@ test("hwpxToHwp worker: 시간 상한을 넘으면 스레드를 끝내고 알린
   const hwpx = await bigTable()
   const t0 = performance.now()
   await assert.rejects(hwpxToHwp(hwpx, { worker: true, timeoutMs: 200 }), /시간 상한\(0초\)|시간 상한/)
-  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(2000), `${Math.round(performance.now() - t0)}ms`)
 })
 
 test("hwpxToHwp worker: 취소 신호에 스레드를 끝낸다(MCP 도구 시간 상한·요청 취소)", async () => {
@@ -50,7 +51,7 @@ test("hwpxToHwp worker: 취소 신호에 스레드를 끝낸다(MCP 도구 시�
   setTimeout(() => ac.abort(), 150)
   const t0 = performance.now()
   await assert.rejects(hwpxToHwp(hwpx, { worker: true, signal: ac.signal }), /요청 취소/)
-  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(performance.now() - t0 < budget(2000), `${Math.round(performance.now() - t0)}ms`)
   const done = new AbortController()
   done.abort()
   await assert.rejects(hwpxToHwp(hwpx, { worker: true, signal: done.signal }), /요청 취소/)

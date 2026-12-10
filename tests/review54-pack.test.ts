@@ -14,6 +14,7 @@ import JSZip from "jszip"
 import { markdownToHwpx, hwpxToProfile, buildAgencyPack, loadAgencyPack, measurePdfLayout } from "../src/index.js"
 import { runParseWorkerV2 } from "../src/cli/parse-worker-v2.js"
 import { textPdf } from "./fixtures/sdk-docs.js"
+import { budget } from "./time-budget.js"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
@@ -32,14 +33,14 @@ describe("54차 서식 프로필: 표 선언 열 수가 메모리를 정하지 �
   it("1KB 아래 HWPX 의 colCnt 5천만이 열 너비 배열이 되지 않고(종전 RSS 1.67GB), 열 수는 실제 칸 주소 끝", () => {
     const r = child("colcnt", 50_000_000)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.inputBytes < 1024 && r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.inputBytes < 1024 && r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < budget(3000), JSON.stringify(r.out))
     assert.deepEqual([r.out!.rows, r.out!.cols], [1, 1])
   })
 
   it("음수 열 주소와 큰 병합 수도 병합 폭 나누기 배열을 키우지 않는다", () => {
     const r = child("colspan", 50_000_000)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < budget(3000), JSON.stringify(r.out))
   })
 
   it("보통 표의 행·열 수·열 너비는 종전 그대로", async () => {

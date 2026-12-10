@@ -16,6 +16,7 @@ import { OCR_DET_MODEL } from "../src/ocr/models.js"
 import { registerParseTools } from "../src/mcp/tools-parse.js"
 import { KordocError } from "../src/utils.js"
 import { scanPdf } from "./fixtures/scan-pdf.js"
+import { budget } from "./time-budget.js"
 
 type FetchMode = "503" | "reject" | "hang" | "silent-body"
 /** fetch 를 가로챈다: 503 응답 · 연결 실패(TypeError fetch failed, 원인 ENOTFOUND) · 응답 없음(신호로 끊으면 실제 fetch 처럼 실패) ·
@@ -72,7 +73,7 @@ describe("모델 받기 실패 문장 (55차 리뷰 L2)", () => {
       await isolated(mode, async dir => {
         const t0 = Date.now()
         await assert.rejects(ensureModelsIn(join(dir, "m"), [OCR_DET_MODEL], undefined, { stallMs: 300 }), e => assertDownloadError(e, /응답 없음/))
-        assert.ok(Date.now() - t0 < 5000)
+        assert.ok(Date.now() - t0 < budget(5000))
       })
     }
   })

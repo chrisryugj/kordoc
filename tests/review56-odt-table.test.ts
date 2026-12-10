@@ -6,6 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"'
 async function odt(body: string): Promise<ArrayBuffer> {
@@ -66,5 +67,5 @@ test("ODT 한 열 표 끝 빈 행 50만 개 반복은 펼치지 않는다", asyn
   if (!r.success) return
   assert.equal(r.blocks.find(b => b.type === "table")?.table?.rows, 1)
   assert.equal(r.warnings, undefined)
-  assert.ok(performance.now() - t0 < 2000)
+  assert.ok(performance.now() - t0 < budget(2000))
 })
