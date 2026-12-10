@@ -392,7 +392,7 @@ npx kordoc *.pdf -d ./converted/                    # batch conversion
 npx kordoc *.pdf --jobs 4 -d ./converted/           # parallel batch (4 reusable processes)
 npx kordoc review.hwpx --format json                # JSON (blocks + pages + metadata)
 npx kordoc review.pdf --format chunks               # RAG structure chunks (breadcrumbs + standalone tables)
-npx kordoc report.hwpx --pages 1-3                  # page range
+npx kordoc report.hwpx --pages 1-3                  # page range (parse warnings such as a non-overlapping range go to stderr one per line for Markdown output, JSON carries warnings)
 npx kordoc scan.pdf --ocr-mode on                   # built-in OCR for pages and images that need it
 npx kordoc scan.pdf --ocr-mode force                # OCR on every page
 npx kordoc report.pdf --ocr-mode off                # skip text OCR

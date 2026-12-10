@@ -394,7 +394,7 @@ npx kordoc *.pdf -d ./변환결과/                      # 일괄 변환
 npx kordoc *.pdf --jobs 4 -d ./변환결과/             # 병렬 변환 (상주 프로세스 4개)
 npx kordoc 검토서.hwpx --format json                # JSON (blocks + pages + metadata)
 npx kordoc 검토서.pdf --format chunks               # RAG 구조 청크 JSON (breadcrumb + 표 독립 청크)
-npx kordoc 보고서.hwpx --pages 1-3                   # 쪽 범위
+npx kordoc 보고서.hwpx --pages 1-3                   # 쪽 범위 (겹치지 않는 범위 같은 parse 경고는 마크다운 출력이면 stderr 에 한 줄씩, JSON 은 warnings)
 npx kordoc 스캔본.pdf --ocr-mode on                  # OCR이 필요한 쪽과 그림 읽기
 npx kordoc 스캔본.pdf --ocr-mode force               # 전 쪽 OCR
 npx kordoc 보고서.pdf --ocr-mode off                # 텍스트 OCR 끄기
