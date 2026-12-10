@@ -64,5 +64,5 @@ test("extractTables: XLS 는 렌더를 시도하지 않고 렌더 미지원으�
   const ts = await extractTables(await readFile(join(import.meta.dirname, "fixtures", "xls", "budget.xls")), { policy: "none" })
   assert.ok(ts.length > 0)
   const ws = [...new Set(ts.flatMap(t => t.warnings))]
-  assert.deepEqual(ws, ["xls 은 렌더 미지원 — region·crop 없음"])
+  assert.deepEqual(ws, ["xls 은 렌더 미지원: region·crop 없음"])
 })

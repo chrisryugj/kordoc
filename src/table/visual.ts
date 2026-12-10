@@ -61,7 +61,7 @@ export async function extractTables(input: string | ArrayBuffer | Buffer, option
   // 렌더를 시도하고 "렌더 실패 … FileHeader 스트림 없음" 경고를 냈다
   const format = parsed.fileType
   if (format !== "hwpx" && format !== "hwp") {
-    for (const t of out) t.warnings.push(`${format} 은 렌더 미지원 — region·crop 없음`)
+    for (const t of out) t.warnings.push(`${format} 은 렌더 미지원: region·crop 없음`)
     return out
   }
   // region 조인 — sourceId 1:1. 중복·미매칭은 경고

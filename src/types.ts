@@ -287,7 +287,7 @@ export interface ParseOptions {
   ocrRecDict?: OcrModelFile
   /** 진행률 콜백 — current: 현재 페이지/섹션, total: 전체 수 */
   onProgress?: (current: number, total: number) => void
-  /** 취소 신호 — `parse()` 가 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이와 파싱 앞뒤에 보고, 취소되면 `signal.reason` 으로
+  /** 취소 신호: `parse()` 가 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이와 파싱 앞뒤에 보고, 취소되면 `signal.reason` 으로
    *  거부한다(결과 객체를 돌려주지 않는다). 형식별 함수(`parseHwpx` 등)는 보지 않는다. 수식 OCR 한 쪽 안처럼 쪽 사이가 아닌 일은 그 일이 끝난 뒤 멈춘다 */
   signal?: AbortSignal
   /** PDF 머리글/바닥글 자동 제거 */

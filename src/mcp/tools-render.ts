@@ -33,7 +33,7 @@ export function registerRenderTools(server: McpServer): void {
         }
         const outPath = output_path ? safeOutputPath(output_path, new Set(EXT[format])) : undefined
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
-        // 확장자가 달라도(.svg·.png) 입력의 하드 링크면 원본을 덮는다 — 쪽마다 붙는 이름은 렌더 뒤에 본다
+        // 확장자가 달라도(.svg·.png) 입력의 하드 링크면 원본을 덮는다. 쪽마다 붙는 이름은 렌더 뒤에 본다
         if (outPath) await assertNotInput([outPath], [resolved])
         const isHwp5 = resolved.toLowerCase().endsWith(".hwp")
         if (!isHwp5 && !pages && (format === "png" || format === "svg")) {

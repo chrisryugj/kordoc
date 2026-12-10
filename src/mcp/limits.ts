@@ -15,7 +15,7 @@ export const TOOL_CONCURRENCY = 2
 
 let running = 0
 const waiting: Array<() => void> = []
-/** 도는 호출의 신호 — 쓰기(writeOutputFile)가 멈춘 호출인지 본다 */
+/** 도는 호출의 신호: 쓰기(writeOutputFile)가 멈춘 호출인지 본다 */
 const current = new AsyncLocalStorage<AbortSignal>()
 
 /** 지금 무거운 도구로 도는 수(시험용) */

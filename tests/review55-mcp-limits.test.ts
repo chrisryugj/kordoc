@@ -15,7 +15,7 @@ import { textPdf } from "./fixtures/sdk-docs.js"
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const ok = (text: string) => ({ content: [{ type: "text" as const, text }] })
 
-/** 쪽마다 글줄이 많은 PDF(쪽마다 내용 스트림 따로) — 파싱에 몇 초 걸린다 */
+/** 쪽마다 글줄이 많은 PDF(쪽마다 내용 스트림 따로): 파싱에 몇 초 걸린다 */
 function longPdf(pages: number, lines = 40): Buffer {
   const body = (p: number) => Array.from({ length: lines }, (_, i) => `BT /F1 10 Tf 40 ${800 - i * 18} Td (Page ${p} line ${i + 1} alpha beta gamma delta ${i * 7} epsilon zeta) Tj ET`).join("\n")
   const objs = [
@@ -36,7 +36,7 @@ function longPdf(pages: number, lines = 40): Buffer {
   return Buffer.from(out, "latin1")
 }
 
-/** 칸을 차지하고 기다리는 가짜 무거운 일 n 개 — 돌려준 함수로 끝낸다 */
+/** 칸을 차지하고 기다리는 가짜 무거운 일 n 개: 돌려준 함수로 끝낸다 */
 function holdSlots(n: number): () => Promise<void> {
   let open!: () => void
   const gate = new Promise<void>(r => { open = r })
@@ -143,7 +143,7 @@ test("build_agency_pack: 같은 견본(같은 경로·하드 링크)은 한 번�
 test("build_agency_pack: 견본 크기 합이 상한을 넘으면 읽기 전에 거절한다", async () => {
   await withRoot(async root => {
     const paths = [join(root, "큰1.hwpx"), join(root, "큰2.hwpx")]
-    // 빈 자리만 있는(sparse) 파일 — 디스크를 쓰지 않고 크기만 150MB
+    // 빈 자리만 있는(sparse) 파일: 디스크를 쓰지 않고 크기만 150MB
     for (const p of paths) { await writeFile(p, ""); await truncate(p, 150 * 1024 * 1024) }
     const rss = process.memoryUsage().rss
     const r = await call("build_agency_pack", { sample_paths: paths, name: "시험시", output_path: join(root, "팩.kpack") })

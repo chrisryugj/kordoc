@@ -113,7 +113,7 @@ export function registerFormTools(server: McpServer): void {
         // 출력 경로 사전 검증 (포맷별 확장자 allowlist) — 채우기 전에 실패시킨다
         const outExts = output_format === "markdown" ? new Set([".md", ".markdown", ".txt"]) : new Set([".hwpx"])
         const outPath = output_path ? safeOutputPath(output_path, outExts) : undefined
-        // 값 파일(.json)의 하드 링크인 출력도 거절 — 값 파일을 결과로 덮는다
+        // 값 파일(.json)의 하드 링크인 출력도 거절: 값 파일을 결과로 덮는다
         if (outPath && fieldsFile && await isSameFile(outPath, fieldsFile.resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
 
         // 입력 소스 — 내장 템플릿(template) 또는 파일 경로(file_path) 중 하나
@@ -423,7 +423,7 @@ export function registerFormTools(server: McpServer): void {
         }
 
         const original = new Uint8Array(buffer)
-        // 바꿔 넣으려고 읽은 새 그림 — 출력이 그 하드 링크면 덮지 않는다
+        // 바꿔 넣으려고 읽은 새 그림: 출력이 그 하드 링크면 덮지 않는다
         const imagePaths: string[] = []
         const images = image_dir ? patchImageLoader(image_dir, (p) => { assertWithinRoot(p); imagePaths.push(p) }) : undefined
         const result = isHwpx

@@ -182,7 +182,7 @@ export function registerGenerateTools(server: McpServer): void {
             checklist: checklist && typeof checklist === "object" ? { na: checklist.na, notes: checklist.notes && Object.fromEntries(Object.entries(checklist.notes).map(([k, v]) => [Number(k), v])) } : checklist,
           })
         }
-        // 읽은 입력 파일(모양 PDF·서식 프로필·그림) — 출력이 그 하드 링크면 덮지 않는다
+        // 읽은 입력 파일(모양 PDF·서식 프로필·그림): 출력이 그 하드 링크면 덮지 않는다
         const inputs: string[] = []
         // 보고서 PDF 에서 잰 모양 — 직접 준 옵션이 비운 자리만 채운다 (CLI --layout 과 같은 측정)
         const layoutNotes: string[] = []

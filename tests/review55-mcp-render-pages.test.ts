@@ -11,7 +11,7 @@ import { markdownToHwpx } from "../src/index.js"
 import { firstPages } from "../src/page-range.js"
 import { call, withRoot } from "./review46-mcp.js"
 
-// sharp 인코딩 횟수 — 렌더가 PNG 를 몇 장 만들었나
+// sharp 인코딩 횟수: 렌더가 PNG 를 몇 장 만들었나
 const sharp = createRequire(import.meta.url)("sharp")
 const proto = Object.getPrototypeOf(sharp(Buffer.alloc(4), { raw: { width: 1, height: 1, channels: 4 } }))
 const png = proto.png
