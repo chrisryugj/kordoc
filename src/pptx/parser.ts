@@ -468,10 +468,17 @@ function notesBody(paras: Para[]): string {
 }
 
 /** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글. 문단·글머리는 notesBody 꼴로 (종전엔 공백 하나로 이어 붙였다) */
-async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[]): Promise<string> {
+async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[], page: number, readNotes: Map<string, number>): Promise<string> {
   const rel = [...rels.values()].find(r => r.type.endsWith(REL_NOTES))
   const file = rel ? zip.file(rel.target) : null
   if (!file) return ""
+  // 슬라이드 여럿이 같은 노트 파트를 가리키면 같은 노트를 슬라이드마다 다시 냈다 — 한 번만 읽는다
+  const first = readNotes.get(file.name)
+  if (first !== undefined) {
+    warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽 발표자 노트는 ${first}쪽과 같은 파트(${file.name})라 다시 읽지 않았습니다` })
+    return ""
+  }
+  readNotes.set(file.name, page)
   const tree = findPath(parseXml(await readZipEntry(file, "text"), warnings, file.name).documentElement, "cSld", "spTree")
   const paras: Para[] = []
   for (const sp of tree ? childrenByLocalName(tree, "sp") : []) {
@@ -504,9 +511,19 @@ export async function parsePptxDocument(
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
+  // 읽은 슬라이드·노트 파트 → 처음 읽은 쪽. sldId 여럿이 같은 파트를 가리키면 같은 글을 장마다 다시 냈다(12KB 100장 2억 자) —
+  // 해제 상한도 파트마다 따로라 막지 못했다. 쪽 번호는 그대로 두고 두 번째부터는 읽지 않는다
+  const readSlides = new Map<string, number>()
+  const readNotes = new Map<string, number>()
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
+    const firstPage = readSlides.get(slides[i])
+    if (firstPage !== undefined) {
+      warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽은 ${firstPage}쪽과 같은 슬라이드 파트(${slides[i]})라 다시 읽지 않았습니다` })
+      continue
+    }
+    readSlides.set(slides[i], page)
     const root = parseXml(await readZipEntry(zip.file(slides[i])!, "text"), warnings, slides[i]).documentElement
     // 숨긴 슬라이드(show="0")는 발표에 나오지 않는다 — 쪽 번호는 유지하고 글만 뺀다
     if (getAttr(root, "show") === "0") {
@@ -521,7 +538,7 @@ export async function parsePptxDocument(
     const { rels, links } = await readRels(zip, slides[i], warnings)
     const tree = findPath(root, "cSld", "spTree")
     if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links }, blocks)
-    const notes = await notesText(zip, rels, warnings)
+    const notes = await notesText(zip, rels, warnings, page, readNotes)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
     if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
   }

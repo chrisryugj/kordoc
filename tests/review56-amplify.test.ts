@@ -4,8 +4,9 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import JSZip from "jszip"
 import { parse } from "../src/index.js"
-import { xlsx, xls, label, labelSst, sstOne } from "./review56-amp-build.js"
+import { xlsx, xls, label, labelSst, sstOne, pptx, pptxSp } from "./review56-amp-build.js"
 
 /** 통합 문서 시트 표 글자 예산(xlsx/sheet-blocks MAX_SHEET_TEXT) */
 const MAX_SHEET_TEXT = 16 * 1024 * 1024
@@ -73,4 +74,42 @@ test("XLS BoundSheet 20개가 같은 시트 자리를 가리키면 한 번만 �
   // 고치기 전: 같은 표 20벌
   assert.equal(r.blocks.filter(b => b.type === "table").length, 1)
   assert.equal(codes(r).filter(c => c === "PARTIAL_PARSE").length, 19)
+})
+
+test("PPTX 슬라이드 50장이 같은 slide1.xml 을 가리키면 한 번만 읽고 나머지 장은 경고한다", async () => {
+  const para = "<a:p><a:r><a:t>" + "가".repeat(1000) + "</a:t></a:r></a:p>"
+  const one = await parse(await pptx({ spTree: pptxSp(para.repeat(20)), slideCount: 1 }))
+  const r = await parse(await pptx({ spTree: pptxSp(para.repeat(20)), slideCount: 50 }))
+  assert.ok(one.success && r.success)
+  if (!one.success || !r.success) return
+  // 고치기 전: 같은 글 50벌
+  assert.equal(r.markdown, one.markdown)
+  assert.equal(codes(r).filter(c => c === "PARTIAL_PARSE").length, 49)
+  assert.equal(r.metadata?.pageCount, 50)
+  // 쪽 범위가 뒤 별칭 장만 고르면 그 장을 읽는다
+  const p3 = await parse(await pptx({ spTree: pptxSp(para), slideCount: 5 }), { pages: "3" })
+  assert.ok(p3.success && p3.markdown.includes("가가가") && !p3.warnings)
+})
+
+test("PPTX 서로 다른 슬라이드 여럿이 같은 노트 파트를 가리키면 노트는 한 번만 낸다", async () => {
+  const PML = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+  const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+  const rels = (body: string) => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + body + "</Relationships>"
+  const n = 30
+  const zip = new JSZip()
+  zip.file("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+  zip.file("ppt/presentation.xml", "<p:presentation " + PML + "><p:sldIdLst>" + Array.from({ length: n }, (_, i) => '<p:sldId id="' + (256 + i) + '" r:id="rId' + (i + 1) + '"/>').join("") + "</p:sldIdLst></p:presentation>")
+  zip.file("ppt/_rels/presentation.xml.rels", rels(Array.from({ length: n }, (_, i) => '<Relationship Id="rId' + (i + 1) + '" Type="' + REL + '/slide" Target="slides/slide' + (i + 1) + '.xml"/>').join("")))
+  for (let i = 1; i <= n; i++) {
+    zip.file("ppt/slides/slide" + i + ".xml", "<p:sld " + PML + "><p:cSld><p:spTree>" + pptxSp("<a:p><a:r><a:t>장" + i + "</a:t></a:r></a:p>") + "</p:spTree></p:cSld></p:sld>")
+    zip.file("ppt/slides/_rels/slide" + i + ".xml.rels", rels('<Relationship Id="rId9" Type="' + REL + '/notesSlide" Target="../notesSlides/notesSlide1.xml"/>'))
+  }
+  zip.file("ppt/notesSlides/notesSlide1.xml", "<p:notes " + PML + '><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="n"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>' + "노".repeat(5000) + "</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>")
+  const r = await parse(await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }))
+  assert.ok(r.success)
+  if (!r.success) return
+  assert.ok(r.markdown.includes("장1") && r.markdown.includes("장30"))
+  // 고치기 전: 같은 노트 30벌
+  assert.equal(r.markdown.split("발표자 노트").length - 1, 1)
+  assert.equal(codes(r).filter(c => c === "PARTIAL_PARSE").length, n - 1)
 })
