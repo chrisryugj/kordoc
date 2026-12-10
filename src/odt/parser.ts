@@ -334,6 +334,8 @@ class OdtReader {
   readonly memos: MemoNote[] = []
   /** 병합 칸이 겹쳐 앞 칸에 글을 잇거나 병합을 줄인 칸 수(경고용) */
   overlappedCells = 0
+  /** 행·열·문서 칸 상한에서 뒤를 자른 표 수(경고용) */
+  truncatedTables = 0
 
   constructor(
     private readonly styles: ListStyles,
@@ -644,37 +646,65 @@ class OdtReader {
   }
 
   private readTable(element: Element, depth: number, copies: number): IRTable {
+    // 표가 상한(열 MAX_COLS, 행은 표 빌더와 같이 칸 예산 안에서 MAX_ROWS 이상, 문서 표 칸 MAX_TABLE_CELLS)을 넘으면 뒤 행·열을 자르고
+    // TRUNCATED_TABLE 로 알린다. 종전엔 표 하나(행 10,001개, 끝 빈 칸 number-columns-repeated="1023")가 앞뒤 본문까지 문서 전체를 실패로 만들었다.
+    // 반복 값은 세기만 하고 펼치지 않는다. 글 없는 반복 칸·행(LibreOffice 가 표 끝을 채우는 꼴)은 상한을 넘을 때 표 크기에 넣지 않는다
     const layouts: RowLayout[] = []
-    let height = 0
-    let width = 0
+    let height = 0, contentHeight = 0
+    let width = 0, contentWidth = 0
     for (const row of tableRows(element, depth)) {
-      const repeat = count(row, TABLE, "number-rows-repeated", MAX_ROWS)
-      height += repeat
-      if (height > MAX_ROWS) throw new KordocError("ODT 표 행 수 크기 초과")
+      const repeat = count(row, TABLE, "number-rows-repeated", Number.MAX_SAFE_INTEGER)
       const cells: CellLayout[] = []
       let colAddr = 0
+      let rowHasContent = false
       for (const el of elementChildren(row)) {
         if (el.namespaceURI !== TABLE || !["table-cell", "covered-table-cell"].includes(el.localName)) continue
-        const repeat = count(el, TABLE, "number-columns-repeated", MAX_COLS)
+        const repeat = count(el, TABLE, "number-columns-repeated", Number.MAX_SAFE_INTEGER)
         const covered = el.localName === "covered-table-cell"
-        const colSpan = covered ? 1 : count(el, TABLE, "number-columns-spanned", MAX_COLS)
-        const rowSpan = covered ? 1 : count(el, TABLE, "number-rows-spanned", MAX_ROWS)
-        width = Math.max(width, colAddr + repeat - 1 + colSpan)
-        if (width > MAX_COLS) throw new KordocError("ODT 표 열 수 크기 초과")
-        if (!covered) cells.push({ element: el, colAddr, repeat, colSpan, rowSpan })
+        const colSpan = covered ? 1 : Math.min(count(el, TABLE, "number-columns-spanned", Number.MAX_SAFE_INTEGER), MAX_COLS)
+        const rowSpan = covered ? 1 : Math.min(count(el, TABLE, "number-rows-spanned", Number.MAX_SAFE_INTEGER), MAX_ROWS)
+        const end = colAddr + repeat - 1 + colSpan
+        width = Math.max(width, end)
+        const blank = !covered && colSpan === 1 && rowSpan === 1 && !cellValue(el) && !el.textContent?.trim()
+        if (!blank) rowHasContent = true
+        if (!(blank || covered) || repeat === 1) contentWidth = Math.max(contentWidth, end)
+        // 상한 밖 칸은 놓이지 않으니 담지 않는다
+        if (!covered && colAddr < MAX_COLS) cells.push({ element: el, colAddr, repeat, colSpan, rowSpan })
         // ODF stores covered-table-cell at the spanned coordinates (ODF 1.4 §9.1.5).
         colAddr += repeat
       }
+      height += repeat
+      if (rowHasContent || repeat === 1) contentHeight = height
       layouts.push({ cells, repeat })
     }
 
+    let cut = false
+    if (width > MAX_COLS) {
+      cut ||= contentWidth > MAX_COLS
+      width = Math.min(contentWidth, MAX_COLS)
+    }
+    if (height > MAX_ROWS) {
+      const rowCap = Math.max(MAX_ROWS, Math.floor(MAX_TABLE_CELLS / Math.max(1, width)))
+      cut ||= contentHeight > rowCap
+      height = Math.min(contentHeight, rowCap)
+    }
+    // 문서 표 칸 예산 — 앞 표들이 쓰고 남은 만큼만 행을 둔다
+    const room = Math.floor((MAX_TABLE_CELLS - this.cells) / Math.max(1, width * copies))
+    if (height > room) {
+      cut = true
+      height = Math.max(0, room)
+    }
+    if (cut) this.truncatedTables++
     this.cells += height * width * copies
-    if (this.cells > MAX_TABLE_CELLS) throw new KordocError("ODT 표 칸 수 크기 초과")
     const rows: OdtCell[][] = []
     const coveredUntil = new Array<number>(width).fill(0)
     const coveredBy = new Array<OdtCell | undefined>(width)
-    for (const layout of layouts) {
-      const prototypes = layout.cells.map(cell => {
+    for (const sourceLayout of layouts) {
+      if (rows.length >= height) break
+      // 놓일 반복 수만 센다 — 자른 뒤쪽 반복까지 copies 로 세면 글자 상한이 표 밖 칸 몫으로 찼다
+      const layout = { ...sourceLayout, repeat: Math.min(sourceLayout.repeat, height - rows.length) }
+      const prototypes = layout.cells.filter(source => source.colAddr < width).map(source => {
+        const cell = { ...source, repeat: Math.min(source.repeat, width - source.colAddr), colSpan: Math.min(source.colSpan, width - source.colAddr) }
         const blocks = this.blocks(cell.element, depth + 2, copies * layout.repeat * cell.repeat)
         let text = cellText(blocks)
         if (!text) {
@@ -778,6 +808,9 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
     warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 병합 칸이 겹쳐 칸 ${reader.overlappedCells}개의 글을 앞 병합 칸에 잇거나 병합을 줄였습니다` })
+  }
+  if (reader.truncatedTables) {
+    warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 ${reader.truncatedTables}개가 표 크기 상한(열 ${MAX_COLS}, 칸 ${MAX_TABLE_CELLS})을 넘어 뒤 행·열을 잘랐습니다` })
   }
   const memos = locateMemoBlocks(blocks, reader.memos)
   const outline: OutlineItem[] = blocks.flatMap(block =>

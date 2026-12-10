@@ -552,15 +552,26 @@ describe("ODT", () => {
       [await archive(`<o:document-content ${ns}><o:body><o:spreadsheet/></o:body></o:document-content>`), "CORRUPTED"],
       [await archive("암호문", { "META-INF/manifest.xml": `<m:manifest xmlns:m="${manifest}"><m:file-entry m:full-path="content.xml"><m:encryption-data/></m:file-entry></m:manifest>` }), "ENCRYPTED"],
       // 병합 칸이 겹치는 표는 더는 문서 실패가 아니다. 겹친 칸 글을 병합 칸에 잇고 경고한다 (tests/review51-odt.test.ts)
-      [await archive(document('<g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table>')), "DECOMPRESSION_BOMB"],
+      // 빈 행 반복(number-rows-repeated 999999999)은 펼치지 않아 실패가 아니다 (아래 시험, tests/review56-odt-table.test.ts)
       [await archive(document('<t:p>앞<t:s t:c="999999999"/>뒤</t:p>')), "DECOMPRESSION_BOMB"],
-      [await archive(document('<t:p><d:frame><d:text-box><g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table></d:text-box></d:frame></t:p>')), "DECOMPRESSION_BOMB"],
       [await archive(document("<t:p><d:frame><d:text-box>" + "<t:section>".repeat(200) + "<t:p>깊은 글</t:p>" + "</t:section>".repeat(200) + "</d:text-box></d:frame></t:p>")), "CORRUPTED"],
     ] as const) {
       const parsed = await parse(file)
       assert.equal(parsed.fileType, "odt")
       if (parsed.success) assert.fail("ODT 파싱에 실패해야 합니다")
       assert.equal(parsed.code, code, parsed.error)
+    }
+  })
+
+  it("빈 행 과대 반복은 펼치지 않고 나머지 본문을 낸다", async () => {
+    for (const body of [
+      '<g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table><t:p>뒤</t:p>',
+      '<t:p><d:frame><d:text-box><g:table><g:table-row g:number-rows-repeated="999999999"><g:table-cell/></g:table-row></g:table></d:text-box></d:frame></t:p><t:p>뒤</t:p>',
+    ]) {
+      const parsed = await parse(await archive(document(body)))
+      assert.ok(parsed.success, !parsed.success ? parsed.error : "")
+      if (!parsed.success) return
+      assert.equal(parsed.markdown.trim(), "뒤")
     }
   })
 })
