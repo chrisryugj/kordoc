@@ -39,6 +39,8 @@ interface CfbModule {
 const MAX_SECTIONS = 100
 /** 누적 압축 해제 최대 크기 (100MB) */
 const MAX_TOTAL_DECOMPRESS = 100 * 1024 * 1024
+/** 열기 암호 HWP 를 암호 없이 받았을 때 안내: 패치도 같은 문장으로 거절해 MCP·CLI 가 도구에 맞는 안내로 바꾼다 */
+export const HWP5_PASSWORD_REQUIRED = "암호로 보호된 HWP 문서입니다. password 옵션에 열기 암호를 지정하세요."
 
 /**
  * 열린 HWP5 컨테이너 — 파서와 렌더 어댑터(#75 Task 7)가 공유하는 스트림 접근 계층.
@@ -93,7 +95,7 @@ export function openHwp5Container(buffer: Buffer, options?: Pick<ParseOptions, "
   const encrypted = (header.flags & FLAG_ENCRYPTED) !== 0
   if (encrypted) {
     if (!options?.password) {
-      throw new KordocError("암호로 보호된 HWP 문서입니다. password 옵션에 열기 암호를 지정하세요.")
+      throw new KordocError(HWP5_PASSWORD_REQUIRED)
     }
     assertSupportedEncryptVersion(readEncryptVersion(headerData))
   }

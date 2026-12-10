@@ -26,6 +26,7 @@ import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-mo
 import { literalsFromMarkdown, findLiterals, crossCellPii, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
 import { scrubHwpx } from "./redact-hwpx.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
+import { KordocError } from "./utils.js"
 
 export type { RedactFileHit, RedactWhere } from "./redact-scrub.js"
 
@@ -100,7 +101,8 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const format = await preciseFormat(buffer)
 
   const parsed = await parse(buffer, options?.filePath ? { filePath: options.filePath } : undefined)
-  if (!parsed.success) throw new Error(`파싱 실패: ${parsed.error}`)
+  // KordocError 라야 MCP·CLI 가 까닭(암호 HWP·HWP3 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
+  if (!parsed.success) throw new KordocError(`파싱 실패: ${parsed.error}`)
   // 이미지 data URI 줄은 마스킹 대상이 아니라 모델에도 넣지 않는다 (같은 길이 공백으로 — 오프셋 유지)
   const modelSpans = model
     ? await model.detect(parsed.markdown.split("\n").map((l) => l.includes("data:image/") ? " ".repeat(l.length) : l).join("\n"))

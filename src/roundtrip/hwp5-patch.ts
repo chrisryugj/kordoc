@@ -19,7 +19,7 @@
 
 import { deflateRawSync } from "zlib"
 import { createRequire } from "module"
-import { parseHwp5Document } from "../hwp5/parser.js"
+import { parseHwp5Document, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
 import { unfilledClickHereGuide, isClickHereGuideText } from "../hwp5/body.js"
 import {
   decompressStream, parseFileHeader, createParaTextState, appendParaText, readRecords,
@@ -395,6 +395,8 @@ export async function patchHwp(
   } catch (err) {
     return fail(`FileHeader 파싱 실패: ${msg(err)}`)
   }
+  // 열기 암호 문서는 파서와 같은 암호 안내로(DRM 이 함께 걸렸으면 파서처럼 DRM 쪽으로): MCP 가 그 문장을 도구에 맞게 바꾼다
+  if ((flags & FLAG_ENCRYPTED) && !(flags & FLAG_DRM)) return fail(HWP5_PASSWORD_REQUIRED)
   if (flags & (FLAG_ENCRYPTED | FLAG_DISTRIBUTION | FLAG_DRM)) {
     return fail("암호화/배포용/DRM 문서는 패치를 지원하지 않습니다")
   }

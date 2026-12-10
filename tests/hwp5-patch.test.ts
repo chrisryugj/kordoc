@@ -1112,7 +1112,8 @@ describe("patchHwp — 안전 게이트", () => {
     const hwp = buildHwp([paragraph("본문")], FLAG_ENCRYPTED)
     const r = await patchHwp(hwp, "아무 마크다운")
     assert.equal(r.success, false)
-    assert.match(r.error!, /암호화|배포용|DRM/)
+    // 열기 암호 문서는 파서와 같은 암호 안내로 거절한다
+    assert.match(r.error!, /암호로 보호된 HWP 문서입니다/)
   })
 
   it("변경 추적 문서는 고친 본문이 한글에 보이도록 추적 표시를 끄고 알린다", async () => {
