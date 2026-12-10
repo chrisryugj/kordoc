@@ -25,6 +25,7 @@ import {
   type TableState,
   type WalkCtx,
   warnDepthCut,
+  claimObject,
 } from "./parser-shared.js"
 import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
@@ -685,9 +686,13 @@ function walkParagraphChildren(
         // (셀 안이면 칸 블록으로). 종전에는 둘 다 건너뛰어 차트 값·엑셀 표가 통째로 빠졌다. switch 는 한컴처럼 갈래 하나만 본다
         const branch = localTag === "ole" ? el : findChildByLocalName(el, "case") ?? findChildByLocalName(el, "default")
         const objs = !branch ? [] : localTag === "ole" ? [el] : [...branch.getElementsByTagName("*")].filter(c => /^(chart|ole)$/.test(c.localName ?? c.tagName.replace(/^[^:]+:/, "")))
-        const sink = objs.flatMap(c => ((c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "chart"
-          ? ctx.shared.charts?.get(c.getAttribute("chartIDRef") ?? "") : ctx.shared.oles?.get(c.getAttribute("binaryItemIDRef") ?? "")) ?? [])
-          .map(b => ({ ...b, pageNumber: ctx.page }))
+        // 같은 개체를 요소 여럿이 가리키면 표를 처음 자리에만 낸다 (claimObject)
+        const sink = objs.flatMap(c => {
+          const chart = (c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "chart"
+          const ref = c.getAttribute(chart ? "chartIDRef" : "binaryItemIDRef") ?? ""
+          const found = chart ? ctx.shared.charts?.get(ref) : ctx.shared.oles?.get(ref)
+          return found?.length && claimObject(ctx, chart ? "차트" : "OLE 개체", ref, c) ? found : []
+        }).map(b => ({ ...b, pageNumber: ctx.page }))
         if (sink.length) {
           if (tableCtx?.cell) mergeBlocksIntoCell(tableCtx.cell, sink)
           else blocks.push(...sink)

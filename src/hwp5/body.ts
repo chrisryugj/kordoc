@@ -134,6 +134,8 @@ export interface Hwp5DocState {
   memos: MemoNote[]
   /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
   oleBlocks?: (storageId: number) => IRBlock[]
+  /** OLE 개체 storageId → 처음 그 개체 표를 낸 개체 레코드. 다른 레코드가 같은 개체를 다시 가리키면 표를 다시 내지 않는다(경고는 개체마다 한 번) */
+  oleFirst?: Map<number, { first: unknown; warned: boolean }>
   /** 변경 추적 문서(FileHeader 플래그) — 영역 태그의 지운 구간 글을 내지 않는다(HWPX deleteBegin~deleteEnd 와 같은 최종본) */
   trackChanges?: boolean
   /** 지운 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
@@ -1094,6 +1096,16 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       const binId = records[i].data.readUInt16LE(12)
       const item = ctx.docInfo?.binData[binId - 1]
       const storageId = item && item.storageId > 0 ? item.storageId : binId
+      // 같은 개체를 개체 레코드 여럿이 가리키면 표를 처음 자리에만 낸다 — 8KB 개체를 200번 가리킨 문서가 31초·RSS 2.8GB 였다
+      const seen = (ctx.doc.oleFirst ??= new Map()).get(storageId)
+      if (!seen) ctx.doc.oleFirst.set(storageId, { first: records[i], warned: false })
+      else if (seen.first !== records[i]) {
+        if (!seen.warned) {
+          seen.warned = true
+          ctx.warnings.push({ page: ctx.page, message: `OLE 개체(BinData ${storageId})를 본문 여러 곳이 가리켜 개체 표는 처음 자리에만 냈습니다`, code: "PARTIAL_PARSE" })
+        }
+        continue
+      }
       for (const b of ctx.doc.oleBlocks(storageId)) blocks.push({ ...b, pageNumber: ctx.page })
     }
   }
