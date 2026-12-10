@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.71] - 2026-12-10
+
 ### Security
 
 - 서식 프로필(`kordoc profile`·MCP `extract_profile`·`hwpxToProfile`): 표 행·열 수를 선언값(rowCnt·colCnt)이 아니라 실제 칸 주소 끝(addr + span)까지로, 열은 파서 열 상한(200)까지 잡고 병합 칸 폭 나누기도 표 열 안에서만 한다. ZIP 을 열기 전에 파싱 경로와 같은 `precheckZipSize`. 804바이트 HWPX 의 colCnt="50000000" 이 열 너비 배열로 RSS 1.67GB 였다(→ 15ms·RSS 140MB, 프로세스 기본 크기, cols 1). 보통 표의 행·열·열 너비는 그대로
