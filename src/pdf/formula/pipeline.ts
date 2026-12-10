@@ -32,9 +32,10 @@ import {
 import type { FormulaRegion, PixelFrame } from "./types.js"
 import { join } from "path"
 import { createOrtSession, disableOrtTelemetry } from "../../ocr/runtime-env.js"
+import { MAX_OCR_PIXELS } from "../../ocr/pdf-ocr.js"
 import { maxOf } from "../large-arrays.js"
 
-/** PDF 페이지 렌더 해상도 (scale=2 → 약 144 DPI). 수식 인식에는 이 이상은 과함. */
+/** PDF 페이지 렌더 해상도 (scale=2 → 약 144 DPI). 수식 인식에는 이 이상은 과함. 큰 쪽은 화소 상한(MAX_OCR_PIXELS) 안으로 줄인다 */
 const RENDER_SCALE = 2
 
 export interface FormulaPipelineOptions {
@@ -55,6 +56,8 @@ export interface PageFormulaResult {
   pdfWidth: number
   pdfHeight: number
   regions: FormulaRegion[]
+  /** 래스터 화소 상한(MAX_OCR_PIXELS)으로 렌더 배율을 줄였다 */
+  downscaled?: true
 }
 
 /**
@@ -244,19 +247,22 @@ export class FormulaPipeline {
     page: import("@hyzyla/pdfium").PDFiumPage,
   ): Promise<PageFormulaResult | null> {
     const { originalWidth: pdfWidth, originalHeight: pdfHeight } = page.getOriginalSize()
+    // 쪽 래스터는 OCR 과 같은 화소 상한(MAX_OCR_PIXELS) 안으로 줄여 그린다. 배율을 고정하면 1KB PDF 의 6000pt 쪽 하나가
+    // 12000² = 1.44억 화소(RSS 2.24GB)가 됐다. A2(1191×1684pt)도 2배율이면 800만 화소라 공문서·논문 판형은 줄지 않는다
+    const scale = Math.min(this.opts.scale, Math.sqrt(MAX_OCR_PIXELS / Math.max(1, pdfWidth * pdfHeight)))
 
     const rendered = await page.render({
-      scale: this.opts.scale,
+      scale,
       render: async ({ data, width, height }) => {
         // 임시로 PNG 로 인코딩하지 않고 raw 그대로 반환 — 바로 쓸 거라서.
         return data
       },
     })
-    // rendered.data 는 BGRA — sharp 로 RGBA 로 변환
+    // rendered.data 는 BGRA — R·B 를 제자리에서 바꿔 RGBA 로
     const { data: bgra, width: rw, height: rh } = rendered
     const rgba = bgraToRgba(bgra)
 
-    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber)
+    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber, scale)
     return {
       pageNumber,
       renderedWidth: rw,
@@ -264,11 +270,13 @@ export class FormulaPipeline {
       pdfWidth,
       pdfHeight,
       regions,
+      ...(scale < this.opts.scale ? { downscaled: true } : {}),
     }
   }
 
-  /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀 */
-  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1): Promise<FormulaRegion[]> {
+  /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀.
+   *  pxPerPt 는 래스터 배율(여러 줄 식 줄 띠의 큰 괄호 높이 판정), 화소 상한으로 줄여 그린 쪽은 줄인 배율 */
+  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale): Promise<FormulaRegion[]> {
     const { width: rw, height: rh, data: rgba } = pageFrame
     const sharpCtor = this.sharp
     // 1) 수식 영역 검출
@@ -304,7 +312,7 @@ export class FormulaPipeline {
         // 여러 줄 정렬식은 줄마다 읽는다 — 인식기는 영역을 384×384 로 늘려 넣어 열 줄 넘는 증명식이 뭉개져 쓰레기("\displaystyle\frac{8}{4}…")가
         // 됐다(수식 벤치 500자 넘는 정답 식 106개 중 26개 놓침, 그 밖은 1~2%). 넉 줄 이하는 통째로 읽는 편이 오른쪽 조건 열
         // ("for 0≤s≤r²")·굵은 기호·정렬 기호(&)까지 맞았다(넉 줄 식을 가르면 12개 나아지고 10개 나빠짐)
-        const bands = r.kind === "display" ? lineBands(cropFrame, this.opts.scale) : []
+        const bands = r.kind === "display" ? lineBands(cropFrame, pxPerPt) : []
         if (bands.length >= MIN_SPLIT_LINES) {
           const lines: string[] = []
           for (const [b0, b1] of bands) {
@@ -355,16 +363,15 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, msg: string): Pro
   }
 }
 
-/** pdfium 의 BGRA 버퍼를 RGBA 로 변환 (Red ↔ Blue 스왑). */
+/** pdfium 의 BGRA 버퍼를 RGBA 로 (Red ↔ Blue 스왑). 제자리에서 바꾼다 — 렌더 버퍼는 pdfium 이 넘긴 사본(HEAPU8.slice)이고,
+ *  사본을 하나 더 만들면 쪽 래스터 메모리가 두 배였다 */
 function bgraToRgba(bgra: Uint8Array): Uint8Array {
-  const out = new Uint8Array(bgra.length)
   for (let i = 0; i < bgra.length; i += 4) {
-    out[i] = bgra[i + 2] // R ← B
-    out[i + 1] = bgra[i + 1] // G ← G
-    out[i + 2] = bgra[i] // B ← R
-    out[i + 3] = bgra[i + 3] // A ← A
+    const b = bgra[i]
+    bgra[i] = bgra[i + 2] // R ← B
+    bgra[i + 2] = b // B ← R
   }
-  return out
+  return bgra
 }
 
 /** 줄마다 따로 읽을 여러 줄 display 영역의 최소 줄 수 */

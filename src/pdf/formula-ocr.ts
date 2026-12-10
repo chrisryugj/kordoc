@@ -51,6 +51,9 @@ export async function applyFormulaOcr(
     const effectiveFilter = pageFilter
       ?? new Set(Array.from({ length: effectivePageCount }, (_, i) => i + 1))
     const pagesResult = await pipeline.runOnBuffer(buffer, effectiveFilter)
+    for (const page of pagesResult) {
+      if (page.downscaled) warnings.push({ page: page.pageNumber, code: "PARTIAL_PARSE", message: `페이지 ${page.pageNumber}: 수식 OCR 래스터 픽셀 상한으로 렌더 해상도를 축소했습니다 (작은 수식 인식 결손 가능)` })
+    }
 
     if (pagesResult.length === 0) return
 
