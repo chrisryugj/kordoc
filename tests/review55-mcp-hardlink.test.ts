@@ -97,22 +97,32 @@ test("extract_tables·crop_regions: 새 폴더에는 그대로 쓴다", async ()
   })
 })
 
-test("값 파일·도장 그림·생성 그림도 입력: 출력이 그 하드 링크면 거절", async () => {
+test("fill_form: 출력이 값 파일(fields_file)의 하드 링크면 거절", async () => {
   await withRoot(async root => {
     const src = await hwpx(root)
     const fields = join(root, "값.json")
     await writeFile(fields, JSON.stringify({ 성명: "김철수" }))
-    const fieldsBefore = await sha(fields)
     await link(fields, join(root, "채움.hwpx"))
-    await refused("fill_form", { file_path: src, fields_file: fields, output_path: join(root, "채움.hwpx") }, fields, fieldsBefore)
+    await refused("fill_form", { file_path: src, fields_file: fields, output_path: join(root, "채움.hwpx") }, fields, await sha(fields))
+  })
+})
 
+test("place_seal: 출력이 도장 그림의 하드 링크면 거절", async () => {
+  await withRoot(async root => {
+    const src = await hwpx(root)
     const seal = join(root, "seal.png")
     await writeFile(seal, PNG)
-    const sealBefore = await sha(seal)
+    const before = await sha(seal)
     await link(seal, join(root, "도장.hwpx"))
-    await refused("place_seal", { file_path: src, image_path: seal, output_path: join(root, "도장.hwpx") }, seal, sealBefore)
+    await refused("place_seal", { file_path: src, image_path: seal, output_path: join(root, "도장.hwpx") }, seal, before)
+  })
+})
 
+test("generate_document: 출력이 image_dir 에서 읽은 그림의 하드 링크면 거절", async () => {
+  await withRoot(async root => {
+    const seal = join(root, "seal.png")
+    await writeFile(seal, PNG)
     await link(seal, join(root, "생성.hwpx"))
-    await refused("generate_document", { markdown: "# 제목\n\n![](seal.png)\n", image_dir: root, output_path: join(root, "생성.hwpx") }, seal, sealBefore)
+    await refused("generate_document", { markdown: "# 제목\n\n![](seal.png)\n", image_dir: root, output_path: join(root, "생성.hwpx") }, seal, await sha(seal))
   })
 })
