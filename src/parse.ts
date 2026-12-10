@@ -327,7 +327,11 @@ export async function parseHwp3(buffer: ArrayBuffer, options?: ParseOptions): Pr
     const qr = await withImageQr(blocks, markdown, warnings, images, options, budget, images)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget, images)
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget, images)
-    return { success: true, fileType: "hwp3", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images, pageCount: metadata?.pageCount }
+    // HWP 3.x 파서는 쪽을 매기지 않아 pages 를 적용하지 못한다: 범위를 말없이 무시하고 문서 전체를 냈다(DOCX 쪽 정보 없음과 같은 경고)
+    const told = options?.pages
+      ? [...(webp.warnings ?? []), { code: "PAGE_BOUNDARY_APPROXIMATE" as const, message: "HWP 3.x 문서에는 쪽 정보가 없어 쪽 범위를 적용하지 못하고 문서 전체를 읽었습니다." }]
+      : webp.warnings
+    return { success: true, fileType: "hwp3", markdown: webp.markdown, blocks, metadata, outline, warnings: told, images, pageCount: metadata?.pageCount }
   } catch (err) {
     // 에러 메시지 정제 — KordocError만 그대로, 내부 에러는 일반화 (MCP 노출 일관성)
     return { success: false, fileType: "hwp3", error: sanitizeError(err), code: classifyError(err) }
