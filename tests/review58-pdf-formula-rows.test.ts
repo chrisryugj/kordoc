@@ -62,7 +62,9 @@ test("xy-cut 좁은 세로 틈 두 단 판정이 조각 수에 선형이다 (8�
   // 틈(34pt)이 절단 문턱(40)보다 좁아 두 단 판정(isProseGutter)으로 간다
   const run = (n: number) => xyCutOrder(formulas(n), 40)
   run(300) // 데우기
-  const small = Math.min(time(() => run(1000)), time(() => run(1000)), time(() => run(1000))), large = time(() => run(8000))
-  // 고치기 전: 56배
-  assert.ok(large < small * 24, `1천 묶음 ${small.toFixed(0)}ms → 8천 묶음 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 8배)`)
+  // 작은 쪽이 1ms 안팎이면 흔들림이 비율을 키워(4.25.77 게시 게이트에서 70배) 크기를 2천·1만 6천으로, 양쪽 모두 가장 빠른 값을 쓴다
+  const small = Math.min(time(() => run(2000)), time(() => run(2000)), time(() => run(2000)))
+  const large = Math.min(time(() => run(16000)), time(() => run(16000)))
+  // 고치기 전: 56배(1천 → 8천)
+  assert.ok(large < small * 24, `2천 묶음 ${small.toFixed(0)}ms → 1만 6천 묶음 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 8배)`)
 })
