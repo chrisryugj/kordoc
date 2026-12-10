@@ -13,7 +13,7 @@ import type {
   CellContext, IRBlock, DocumentMetadata, InternalParseResult,
   ParseOptions, ParseWarning, ExtractedImage,
 } from "../types.js"
-import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref } from "../utils.js"
+import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
@@ -198,7 +198,7 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
   let linkHref: string | null = null, linkText = ""
   const flush = () => {
     // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
-    if (linkHref !== null) text += linkText.trim() ? `[${linkText.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${linkHref})` : linkText
+    if (linkHref !== null) text += linkText.trim() ? `[${escapeLinkLabel(linkText)}](${linkHref})` : linkText
     linkHref = null; linkText = ""
   }
   for (const child of elementChildren(p)) {

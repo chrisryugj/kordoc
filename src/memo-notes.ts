@@ -5,6 +5,7 @@
 
 import type { IRBlock, MemoNote } from "./types.js"
 import { escapeGfm, sanitizeText } from "./table/builder.js"
+import { unescapeLinkLabel } from "./utils.js"
 
 /** 메모 하나가 싣는 붙은 글·문단 글 상한(자). 문단이 넘으면 메모 자리 앞뒤 MEMO_CONTEXT 자만 싣는다 */
 export const MEMO_TEXT_MAX = 2000
@@ -12,11 +13,10 @@ const MEMO_CONTEXT = 500
 
 /** 블록 글의 표기를 푼다: 링크 "[글](주소)" → 글, 리터럴 "\$"·"\<" → "$"·"<", 첨자·밑줄 표지는 뺀다. 메모 문단은 표기 없는 글이라
  *  블록 글과 그대로 견주면 $·링크가 든 문단의 메모가 블록을 못 찾았다 */
-const unmark = (s: string): string => s
+const unmark = (s: string): string => unescapeLinkLabel(s
   .replace(/\[([^\]]*)\]\([^)\s]*\)/g, "$1")
   .replace(/<\/?(?:u|sup|sub)>/g, "")
-  .replace(/\\([$<])/g, "$1")
-  .replace(/&#91;/g, "[").replace(/&#93;/g, "]")
+  .replace(/\\([$<])/g, "$1"))
 const squash = (s: string): string => sanitizeText(unmark(s)).replace(/\s+/g, "")
 
 /** 긴 문단은 메모 자리 둘레만, 긴 붙은 글은 앞 MEMO_TEXT_MAX 자만: 한 문단에 메모 N 개면 결과가 N × 문단 길이였다(7KB ODT 메모 500개 JSON 302MB) */

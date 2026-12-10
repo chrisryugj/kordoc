@@ -14,7 +14,7 @@ import type {
   CellContext, IRBlock, DocumentMetadata, InternalParseResult,
   ParseOptions, ParseWarning, ExtractedImage, InlineStyle, MemoNote,
 } from "../types.js"
-import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref } from "../utils.js"
+import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
@@ -433,7 +433,7 @@ function makeLink(text: string, rawHref: string | null | undefined): string {
   if (!text) return ""
   if (!rawHref) return text
   const href = sanitizeHref(rawHref)
-  return href ? `[${text}](${href})` : text
+  return href ? `[${escapeLinkLabel(text)}](${href})` : text // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
 }
 
 interface InlineResult {

@@ -4,7 +4,7 @@
  */
 import type JSZip from "jszip"
 import { readRels } from "./sheet-charts.js"
-import { sanitizeHref } from "../utils.js"
+import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 
 const cellAt = (ref: string): [number, number] | null => {
   const m = /^([A-Z]{1,3})(\d+)/.exec(ref.toUpperCase())
@@ -34,7 +34,7 @@ export async function applySheetLinks(zip: JSZip, sheetPath: string, sheetXml: s
     if (!row || !text || linked.has(`${at[0]},${at[1]}`)) continue
     linked.add(`${at[0]},${at[1]}`)
     // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
-    row[at[1]] = `[${text.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
+    row[at[1]] = `[${escapeLinkLabel(text)}](${href})`
     n++
   }
   return n

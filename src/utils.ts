@@ -195,6 +195,17 @@ export function sanitizeHref(href: string): string | null {
   return trimmed.replace(/[()<>"'`]/g, c => HREF_ESCAPE[c]).replace(/\s/g, c => encodeURIComponent(c))
 }
 
+/** 마크다운 링크 라벨의 [·] → 문자 참조 &#91;·&#93; — 라벨 안 "]" 가 링크를 일찍 닫고("[a]b](주소)"), "[" 가 안쪽 링크처럼 읽혔다.
+ *  파서가 "[라벨](주소)" 를 만드는 모든 자리가 이 함수를 쓴다 (memo-notes unmark·html-cell-links 가 되푼다) */
+export function escapeLinkLabel(label: string): string {
+  return label.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")
+}
+
+/** escapeLinkLabel 의 역 — 라벨을 글로 되돌리는 쪽(패치 평문·HTML 셀 링크·마크다운→HWPX)이 쓴다 */
+export function unescapeLinkLabel(label: string): string {
+  return label.replace(/&#91;/g, "[").replace(/&#93;/g, "]")
+}
+
 /**
  * 본문 URL 후보 — GFM 확장 자동 링크(cmark-gfm)와 같은 시작 조건: http(s):// 는 앞이 영문자가 아닐 때("xhttps:" 는 링크가 아니다),
  * www. 는 줄 맨 앞이나 공백·"(" 뒤일 때. escapeGfm 은 링크가 될 URL 을 이스케이프하지 않고(자동 링크 안의 \ 는 글자로 읽혀 주소에 섞인다),

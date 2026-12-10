@@ -4,7 +4,7 @@
  * 기본 꺼짐 — LLM·RAG 소비자에겐 주소를 두 번 싣는 표기다. 읽는 쪽 역변환은 roundtrip/markdown-units htmlCellInnerToLines
  */
 
-import { BARE_URL, escapeHtml, gfmUrlEnd, gfmUrlHref, isGfmUrl, sanitizeHref, unescapeHtml } from "./utils.js"
+import { BARE_URL, escapeHtml, gfmUrlEnd, gfmUrlHref, isGfmUrl, sanitizeHref, unescapeHtml, unescapeLinkLabel } from "./utils.js"
 
 /** 셀 텍스트 속 링크 — 파서가 텍스트에 넣는 [링크 텍스트](안전 스킴 URL)와 GFM 이 링크로 인식하는 URL. 링크 텍스트에 [ 는 없다(가장 안쪽 [ 부터) */
 const TEXT_LINK = new RegExp(String.raw`\[([^[\]\n]*)\]\(((?:https?:|mailto:|tel:|#)[^)\s<>"'\x60]*)\)|(${BARE_URL})`, "gi")
@@ -16,7 +16,7 @@ function linkText(html: string): string {
   let out = "", last = 0
   for (const m of text.matchAll(TEXT_LINK)) {
     const at = m.index!
-    let shown = m[1], href = m[2], end = at + m[0].length
+    let shown = m[1] && unescapeLinkLabel(m[1]), href = m[2], end = at + m[0].length // 라벨 &#91;·&#93; 는 [·] 로 보인다
     if (m[3]) {
       if (!isGfmUrl(m[3], text, end)) continue
       shown = m[3].slice(0, gfmUrlEnd(m[3]))

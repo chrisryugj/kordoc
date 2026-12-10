@@ -1,7 +1,7 @@
 /** 2-pass colSpan/rowSpan 테이블 빌더 및 Markdown 변환 */
 
 import type { CellContext, IRBlock, IRCell, IRSpan, IRTable, ParseWarning } from "../types.js"
-import { sanitizeHref, escapeHtml } from "../utils.js"
+import { sanitizeHref, escapeHtml, escapeLinkLabel } from "../utils.js"
 import { maskProtected } from "./gfm-protect.js"
 import { mapPuaText } from "../shared/pua.js"
 import { softWrappedText } from "./soft-wraps.js"
@@ -822,11 +822,10 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 인라인 강조 run-span (왕복 채널 — 자사 생성 파일 + 외래 실속성 복원) → 마커 재방출.
       // 마커 자체는 이스케이프 대상이 아니므로 span 내부 텍스트만 escapeGfm 후 감싼다
       if (block.spans?.length) {
-        let rendered = spansToMarkdown(block.spans)
-        if (block.href) {
-          const href = sanitizeHref(block.href)
-          if (href) rendered = `[${rendered}](${href})`
-        }
+        // 링크 라벨이 될 글의 [·] 는 문자 참조로 (escapeLinkLabel) — 코드 span 안 괄호는 링크를 닫지 못해 그대로
+        const href = block.href ? sanitizeHref(block.href) : null
+        let rendered = spansToMarkdown(href ? block.spans.map(s => s.code ? s : { ...s, text: escapeLinkLabel(s.text ?? "") }) : block.spans)
+        if (href) rendered = `[${rendered}](${href})`
         if (block.footnoteText) rendered += noteTable || escapeGfm(` (주: ${block.footnoteText})`)
         lines.push(block.quote ? "> " + escapeBlockStart(rendered) : listHead(escapeBlockStart(rendered)), "")
         continue
@@ -835,7 +834,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 하이퍼링크가 있으면 텍스트에 링크 삽입 (javascript: 등 위험 스킴 제거)
       if (block.href) {
         const href = sanitizeHref(block.href)
-        if (href) text = `[${text}](${href})`
+        if (href) text = `[${escapeLinkLabel(text)}](${href})` // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
       }
 
       // 각주가 있으면 괄호로 인라인 삽입

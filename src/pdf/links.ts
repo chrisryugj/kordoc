@@ -7,7 +7,7 @@
  * 스팬을 보호하므로 마커가 그대로 살아남는다.
  */
 
-import { sanitizeHref } from "../utils.js"
+import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import type { NormItem } from "./text-line.js"
 
 /** pdfjs getAnnotations() 반환 원소 중 이 모듈이 쓰는 필드 */
@@ -60,6 +60,7 @@ export function applyLinkAnnotations(items: NormItem[], annots: PdfAnnotation[])
     }
     for (const arr of lines.values()) {
       arr.sort((p, q) => p.x - q.x)
+      for (const m of arr) m.text = escapeLinkLabel(m.text) // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
       arr[0].text = "[" + arr[0].text
       arr[arr.length - 1].text = arr[arr.length - 1].text + `](${url})`
       for (const m of arr) wrapped.add(m)

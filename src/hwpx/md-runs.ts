@@ -8,7 +8,7 @@ import {
   PARA_NORMAL, PARA_CODE,
   escapeXml, escapeTextXml,
 } from "./gen-ids.js"
-import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml } from "../utils.js"
+import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitHtmlCaption } from "../roundtrip/markdown-units.js"
 
@@ -508,7 +508,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
         if (def !== undefined) spans.push({ text: "", bold: false, italic: false, code: false, note: def })
         else spans.push(...emphasisSpans(m[0])) // 정의 없는 마커 — 리터럴 보존
       } else {
-        const anchor = m[2] || m[3]
+        const anchor = m[2] ? unescapeLinkLabel(m[2]) : m[3] // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
         // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
         const href = sanitizeHref(m[3].replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
         const sub = emphasisSpans(anchor)
@@ -521,7 +521,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
-    text = text.replace(PLAIN_LINK_RE, (_, t, u) => t || u)
+    text = text.replace(PLAIN_LINK_RE, (_, t, u) => t ? unescapeLinkLabel(t) : u)
     spans = emphasisSpans(text)
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   }

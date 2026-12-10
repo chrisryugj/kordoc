@@ -7,7 +7,7 @@ import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
-import { KordocError, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { DOMParser } from "../xml/dom.js"
 
@@ -435,7 +435,7 @@ class OdtReader {
       const labelStart = parts[start] === " " ? start + 1 : start
       if (labelStart >= parts.length) return
       const label = parts.splice(labelStart).join("")
-      const rendered = `[${label.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
+      const rendered = `[${escapeLinkLabel(label)}](${href})`
       this.countText(rendered.length - label.length, copies)
       parts.push(rendered)
     }

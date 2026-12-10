@@ -36,6 +36,7 @@ import { appendBorderFills, createBorderVariants, type BorderVariants } from "./
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { detectFormat } from "../detect.js"
+import { unescapeLinkLabel } from "../utils.js"
 import { patchHwp } from "./hwp5-patch.js"
 import { parseEmphasis, styledInline, minimalTextSplices, flagsPerChar, restyledKept, type InsertStyle } from "./inline-edit.js"
 import { charPrBook, type CharPrBook } from "./char-pr.js"
@@ -921,10 +922,10 @@ function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
   if (block.type === "heading" || (block.text && /^\[별표\s*\d+/.test(sanitizeText(block.text)))) {
     text = text.replace(/^#{1,6}\s+/, "")
   }
-  // 링크 — 원본이 href 블록일 때 표시 텍스트만
+  // 링크 — 원본이 href 블록일 때 표시 텍스트만 (라벨의 문자 참조 &#91;·&#93; 는 [·] 로)
   if (block.href) {
     const linkMatch = text.match(/^\[([\s\S]*)\]\([^)]*\)$/)
-    if (linkMatch) text = linkMatch[1]
+    if (linkMatch) text = unescapeLinkLabel(linkMatch[1])
   }
   // *(...관련)* 이탤릭 래핑
   if (/^\*[^*][\s\S]*\*$/.test(text) && block.text && /^\([^)]*조[^)]*관련\)$/.test(sanitizeText(block.text))) {

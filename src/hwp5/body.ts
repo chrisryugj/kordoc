@@ -19,7 +19,7 @@ import {
 import type { CellContext, IRBlock, IRTable, IRSpan, MemoNote, ParseOptions, ParseWarning, InlineStyle } from "../types.js"
 import type { Edges } from "../table/layout-frames.js"
 import { applyZoneEdges, type CellZone } from "../table/cell-zones.js"
-import { sanitizeHref } from "../utils.js"
+import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
 import { collectImageBlocks } from "./images.js"
@@ -420,7 +420,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
       const href = sanitizeHref(ctrl.href)
       if (!href) continue
       if (!anchor.trim() || anchor.includes(INLINE_TABLE_MARK)) continue
-      edits.push({ start: r.start, end: r.end, text: `[${anchor}](${href})` })
+      edits.push({ start: r.start, end: r.end, text: `[${escapeLinkLabel(anchor)}](${href})` }) // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
       applyFrom = r.start
     }
     if (edits.length > 0) {
