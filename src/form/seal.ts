@@ -238,21 +238,24 @@ function cellLeftOffsetMm(xml: string, table: ScanTable, cell: ScanCell): number
 }
 
 /**
- * 본문 단 폭과 오른쪽 여백(mm): secPr pagePr(용지에서 좌우 여백·제본 여백을 뺀 폭), 실패 시 150mm. 렌더(section-prep readSectionGeom)와 같은 규칙:
- * 용지 치수는 세로 방향으로 저장되고 landscape="NARROWLY" 가 가로라 폭·높이를 바꾼다(종전엔 가로 용지에서도 세로 폭을 써 오른쪽
- * 정렬 도장이 87mm 왼쪽에 찍혔다). 제본 여백은 TOP_BOTTOM 이 아니면 왼쪽에 더한다
+ * 본문 단 폭과 오른쪽 여백(mm): secPr pagePr(용지에서 좌우 여백·제본 여백을 뺀 폭), 실패 시 150mm(오른쪽 여백은 모름 = 무한). 렌더
+ * (section-prep readSectionGeom)와 같은 규칙: 용지 치수는 세로 방향으로 저장되고 landscape="NARROWLY" 가 가로라 폭·높이를 바꾼다(종전엔
+ * 가로 용지에서도 세로 폭을 써 오른쪽 정렬 도장이 87mm 왼쪽에 찍혔다). 제본 여백은 TOP_BOTTOM 이 아니면 왼쪽에 더한다
  */
 function bodyColumnMm(xml: string): { width: number; right: number } {
+  const unknown = { width: 150, right: Infinity }
   const page = /<[A-Za-z0-9]+:pagePr\b[^>]*>/.exec(xml)
   const pw = Number(page && attrOf(page[0], "width"))
-  if (!page || !(pw > 0)) return { width: 150, right: 0 }
+  if (!page || !(pw > 0)) return unknown
   const ph = Number(attrOf(page[0], "height"))
   const paperW = attrOf(page[0], "landscape") === "NARROWLY" && ph > pw ? ph : pw
-  const margin = /<[A-Za-z0-9]+:margin\b[^>]*>/.exec(xml.slice(page.index))?.[0] ?? ""
+  const marginRe = /<[A-Za-z0-9]+:margin\b[^>]*>/g
+  marginRe.lastIndex = page.index
+  const margin = marginRe.exec(xml)?.[0] ?? ""
   const mg = (name: string): number => Number(attrOf(margin, name) ?? 0) || 0
   const gutter = attrOf(page[0], "gutterType") === "TOP_BOTTOM" ? 0 : mg("gutter")
   const w = paperW - mg("left") - gutter - mg("right")
-  return w > 0 ? { width: w / HU_PER_MM, right: mg("right") / HU_PER_MM } : { width: 150, right: 0 }
+  return w > 0 ? { width: w / HU_PER_MM, right: mg("right") / HU_PER_MM } : unknown
 }
 
 /** 줄 간격(mm): 문단 모양 줄 간격 종류별(글자 크기 대비 %·고정·여백만·최소) */
