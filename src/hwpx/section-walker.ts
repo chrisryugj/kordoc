@@ -755,26 +755,32 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
   // (문단 경계 걸침 등) 기존 문단 전체 href로 폴백.
   const linkRanges: Array<{ url: string; start: number; end?: number }> = []
   type MemoDraft = Pick<MemoNote, "text" | "author" | "createdAt" | "number">
-  const openFields: Array<{ rangeIdx?: number; guide?: string; start?: number; memo?: MemoDraft }> = []
+  const openFields: Array<{ id: string | null; rangeIdx?: number; guide?: string; start?: number; memo?: MemoDraft }> = []
   const memos: Array<MemoDraft & { raw: string }> = []
   const onFieldBegin = (el: Element) => {
+    const id = el.getAttribute("id")
     const url = extractHyperlinkHref(el)
     if (url) {
       linkRanges.push({ url, start: text.length })
-      openFields.push({ rangeIdx: linkRanges.length - 1 })
+      openFields.push({ id, rangeIdx: linkRanges.length - 1 })
       if (!href) href = url
     } else if (ctx && (el.getAttribute("type") || "").toUpperCase() === "MEMO") {
       // 메모 — 같은 문단을 두 번 읽어도 한 번만 (#180)
       const memo = ctx.shared.memos.seen.has(el) ? undefined : memoOf(el, ctx)
       ctx.shared.memos.seen.add(el)
-      openFields.push(memo ? { memo, start: text.length } : {})
+      openFields.push(memo ? { id, memo, start: text.length } : { id })
     } else {
       const guide = clickHereGuide(el)
-      openFields.push(guide ? { guide, start: text.length } : {})
+      openFields.push(guide ? { id, guide, start: text.length } : { id })
     }
   }
-  const onFieldEnd = () => {
-    const open = openFields.pop()
+  const onFieldEnd = (el: Element) => {
+    // fieldEnd 는 beginIDRef 로 제 fieldBegin 과 짝짓는다. 범위가 엇갈린 필드(앞 필드보다 먼저 끝나는 뒤 필드)를 마지막에 연 필드와
+    // 짝지으면 두 필드의 붙은 글이 서로 바뀐다. 짝이 열려 있지 않으면(참조 없음·맞는 id 없음) 종전처럼 마지막에 연 필드
+    const ref = el.getAttribute("beginIDRef")
+    let at = openFields.length - 1
+    if (ref) for (let i = openFields.length - 1; i >= 0; i--) if (openFields[i].id === ref) { at = i; break }
+    const open = at >= 0 ? openFields.splice(at, 1)[0] : undefined
     if (open?.memo && open.start !== undefined) memos.push({ ...open.memo, raw: text.slice(open.start) })
     if (open?.rangeIdx !== undefined) linkRanges[open.rangeIdx].end = text.length
     // 미기입 누름틀: 값 자리 글이 안내문 그대로면 표지로 감싼다 (글은 IR 에 남고 마크다운에서만 빠진다)
@@ -840,7 +846,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
 
         // 하이퍼링크 — fieldBegin type=HYPERLINK의 Path 파라미터 (extent 오프셋 추적)
         case "fieldBegin": onFieldBegin(k); break
-        case "fieldEnd": onFieldEnd(); break
+        case "fieldEnd": onFieldEnd(k); break
 
         // 변경추적 — 삭제 구간(deleteBegin~End)의 텍스트는 출력 제외 (최종본 상태 재현)
         case "deleteBegin":
@@ -982,7 +988,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         case "deleteEnd": if (ctx && ctx.shared.track.deleteDepth > 0) ctx.shared.track.deleteDepth--; break
         case "insertBegin": case "insertEnd": break
 
-        case "fieldEnd": onFieldEnd(); break
+        case "fieldEnd": onFieldEnd(child); break
         case "parameters": case "stringParam": case "integerParam":
         case "boolParam": case "floatParam":
         case "secPr":  // 섹션 속성 (페이지 설정 등)

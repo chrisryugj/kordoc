@@ -68,6 +68,47 @@ function memoBeginXml(P: string, fid: number, num: number, author: string, text:
     + `</${P}:fieldBegin></${P}:ctrl>`
 }
 
+/**
+ * 앵커 범위의 원문 조각에 끝이 범위 밖에 있는 필드가 있는가 — 범위 안 fieldBegin id 와 fieldEnd beginIDRef 가 짝을 다 이루지 않으면
+ * 엇갈린다(범위 안에서 시작해 밖에서 끝나거나 그 반대). 범위에 통째로 든 필드(표 칸 안 필드 포함)는 괜찮다
+ */
+function crossesField(slice: string): boolean {
+  const begins: string[] = [], ends: string[] = []
+  for (const m of slice.matchAll(/<(?:\w+:)?field(Begin|End)\b[^>]*>/g)) {
+    const id = /\b(?:id|beginIDRef)="([^"]*)"/.exec(m[0])?.[1] ?? ""
+    ;(m[1] === "Begin" ? begins : ends).push(id)
+  }
+  if (begins.length !== ends.length) return true
+  const left = [...ends]
+  for (const id of begins) {
+    const k = left.indexOf(id)
+    if (k < 0) return true
+    left.splice(k, 1)
+  }
+  return false
+}
+
+/** 이번에 단 메모 하나의 범위(구역 원문 위치)와 그 여는·닫는 끼움 */
+interface MemoRange { s: number; e: number; begin: SpliceEdit; end: SpliceEdit }
+
+/**
+ * 같은 자리에 끼우는 메모 경계를 겹침 차례로: 닫는 것이 여는 것보다 먼저(이웃한 두 메모), 닫는 것끼리는 안쪽(나중에 연 것)부터,
+ * 여는 것끼리는 바깥쪽(나중에 닫는 것)부터. applySplices 는 시작 자리로만 안정 정렬해 들어온 차례가 남는다
+ */
+function nestedOrder(splices: SpliceEdit[], ranges: MemoRange[]): SpliceEdit[] {
+  const info = new Map<SpliceEdit, { end: boolean; s: number; e: number; k: number }>()
+  ranges.forEach((r, k) => {
+    info.set(r.begin, { end: false, s: r.s, e: r.e, k })
+    info.set(r.end, { end: true, s: r.s, e: r.e, k })
+  })
+  return [...splices].sort((a, b) => {
+    if (a.start !== b.start) return a.start - b.start
+    const x = info.get(a)!, y = info.get(b)!
+    if (x.end !== y.end) return x.end ? -1 : 1
+    return x.end ? (y.s - x.s || y.k - x.k) : (y.e - x.e || x.k - y.k)
+  })
+}
+
 /** HWPX 의 앵커 문구마다 메모를 단다. 앵커는 문서 순서(본문·표 칸·글상자)로 찾고, 한 문단 안에 있어야 한다 */
 export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = new Date()): Promise<AddMemoResult> {
   if (ops.length === 0) throw new KordocError("add_memo: 달 메모가 없습니다")
@@ -98,6 +139,8 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
   if (newHeader === null) throw new KordocError("add_memo: header.xml 에 refList 가 없어 메모 모양을 넣을 수 없습니다")
 
   const splices: SpliceEdit[][] = xmls.map(() => [])
+  /** 구역마다 이번에 단 메모 범위(원문 위치)와 그 여는·닫는 끼움 */
+  const ranges: MemoRange[][] = xmls.map(() => [])
   const placed: MemoPlacement[] = []
   for (const op of ops) {
     if (!op.anchor) throw new KordocError("add_memo: anchor 문구가 필요합니다")
@@ -125,6 +168,32 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
     const inEntity = (i: number): boolean => i > 0 && i < map.text.length && map.from[i] === map.from[i - 1]
     if (inEntity(at) || inEntity(end + 1)) throw new KordocError(`add_memo: 앵커 "${op.anchor}" 경계가 한 글자 표기 가운데에 걸립니다`)
     const xml = xmls[si]
+    // 필드 범위는 겹쳐 들어가야 한다: 앵커가 기존 필드(메모·누름틀·하이퍼링크) 경계나 이번에 단 메모 경계를 가로지르면
+    // 한쪽 필드의 끝이 다른 필드 안에 들어가 두 필드가 엇갈린다(한글과 다시 읽은 붙은 글이 요청과 달라진다).
+    // 앵커 첫 글자 앞·끝 글자 뒤의 글 없는 틈(기존 필드 경계가 있는 곳)에서 끼울 자리를 앵커에 가까운 것부터 고른다
+    type Cut = { pos: number; seg: number }
+    const starts: Cut[] = [{ pos: map.from[at], seg: map.seg[at] }]
+    for (let k = map.seg[at] - 1, lo = at > 0 ? map.seg[at - 1] : 0; k >= lo; k--) {
+      const t = para.tRanges[k]
+      if (at > 0 && k === lo) starts.push({ pos: map.to[at - 1], seg: k })
+      else if (!t.selfClosing) starts.push({ pos: t.contentEnd, seg: k }, { pos: t.contentStart, seg: k })
+    }
+    const next = end + 1 < map.text.length
+    const ends: Cut[] = [{ pos: map.to[end], seg: map.seg[end] }]
+    for (let k = map.seg[end] + 1, hi = next ? map.seg[end + 1] : para.tRanges.length - 1; k <= hi; k++) {
+      const t = para.tRanges[k]
+      if (next && k === hi) ends.push({ pos: map.from[end + 1], seg: k })
+      else if (!t.selfClosing) ends.push({ pos: t.contentStart, seg: k }, { pos: t.contentEnd, seg: k })
+    }
+    const crossesPending = (s: number, e: number) => ranges[si].some(r => (r.s < s && s < r.e && r.e < e) || (s < r.s && r.s < e && e < r.e))
+    let pick: { s: Cut; e: Cut } | undefined
+    for (const sc of starts) {
+      for (const ec of ends) if (!pick && !crossesField(xml.slice(sc.pos, ec.pos)) && !crossesPending(sc.pos, ec.pos)) pick = { s: sc, e: ec }
+    }
+    if (!pick) {
+      throw new KordocError(`add_memo: 앵커 "${op.anchor}" 범위가 이미 있는 메모·필드 범위와 엇갈립니다. 그 범위를 모두 덮거나 그 안에 드는 문구를 앵커로 주세요`)
+    }
+    const s = pick.s.pos, e = pick.e.pos
     /** hp:t 를 끊고 ctrl 을 끼운다 — 끊은 뒤 여는 태그는 원래 hp:t 여는 태그 그대로 */
     const cut = (pos: number, seg: number, ctrl: string): SpliceEdit => {
       const t = para.tRanges[seg]
@@ -135,10 +204,13 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
     const P = /^<(\w+):/.exec(xml.slice(xml.lastIndexOf("<", para.tRanges[map.seg[at]].contentStart - 1)))?.[1] ?? "hp"
     num++
     const id = fid++
-    splices[si].push(
-      cut(map.from[at], map.seg[at], memoBeginXml(P, id, num, op.author || "kordoc", op.text, now)),
-      cut(map.to[end], map.seg[end], `<${P}:ctrl><${P}:fieldEnd beginIDRef="${id}" fieldid="${MEMO_FIELD_ID}"/></${P}:ctrl>`),
-    )
+    const range = {
+      s, e,
+      begin: cut(s, pick.s.seg, memoBeginXml(P, id, num, op.author || "kordoc", op.text, now)),
+      end: cut(e, pick.e.seg, `<${P}:ctrl><${P}:fieldEnd beginIDRef="${id}" fieldid="${MEMO_FIELD_ID}"/></${P}:ctrl>`),
+    }
+    ranges[si].push(range)
+    splices[si].push(range.begin, range.end)
     placed.push({ anchor: op.anchor, occurrence: want, number: num, sectionIndex: si })
   }
 
@@ -149,7 +221,7 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
     if (!splices[si].length) continue
     const xml = xmls[si]
     // 메모를 단 문단은 줄 배치 캐시를 비운다 — 구역의 메모 모양 참조(secPr memoShapeIDRef)가 0 이면 쓸 모양으로
-    const all = [...splices[si], ...changedLinesegRemovalSplices(xml, splices[si])]
+    const all = [...nestedOrder(splices[si], ranges[si]), ...changedLinesegRemovalSplices(xml, splices[si])]
     const ref = /(<(?:\w+:)?secPr\b[^>]*?\bmemoShapeIDRef=")0"/.exec(xml)
     if (ref) all.push({ start: ref.index + ref[1].length, end: ref.index + ref[0].length - 1, replacement: memoPrId })
     replacements.set(sectionPaths[si], encoder.encode(applySplices(xml, all)))
