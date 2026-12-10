@@ -6,6 +6,7 @@ import { measureTextWidth, faceClassOf } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderStyles } from "./head-styles.js"
 import { glyphWidth, joinsJamo } from "./reflow.js"
 import { mapPuaText } from "../shared/pua.js"
+import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
@@ -68,6 +69,8 @@ export interface Ctx {
   warnings: string[]
   warned: Set<string>
   stats: { texts: number; images: number; tables: number; shapes: number }
+  /** 남은 SVG 그리기 글자(MAX_SVG_CHARS 부터) — 전 구역 공유 */
+  svgBudget: { left: number }
   /** 셀/표 측정 메모 — 중첩표 지수 재계산 캡 (렌더 1회 공유) */
   extentMemo: ExtentMemo
   /** 개체 region 수집 — 그리는 순서로 결정적 id (#75). 전 구역 공유 */
@@ -107,7 +110,14 @@ export function parentId(ctx: Ctx): string | undefined {
   return ctx.parentStack.length ? ctx.parentStack[ctx.parentStack.length - 1] : undefined
 }
 
+/**
+ * 문서 하나의 쪽 SVG 그리기 글자 상한(그림 data URI 는 defs 라 빼고): 글·도형마다 요소를 쌓아 59KB HWPX 가 SVG 2.5억 바이트·RSS 1.78GB 였다.
+ * 코퍼스 표본 50건 가운데 가장 큰 384쪽 편람이 그리기 570만 자라 그 10배 남짓
+ */
+export const MAX_SVG_CHARS = 64 * 1024 * 1024
+
 export function emit(ctx: Ctx, s: string): void {
+  if ((ctx.svgBudget.left -= s.length) < 0) throw new KordocError(`SVG 그리기 총량이 문서 상한(${MAX_SVG_CHARS.toLocaleString("en-US")}자)을 넘었습니다`)
   ctx.pages[ctx.page].push(s)
 }
 
@@ -350,11 +360,26 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(plan.bullet.ch)}</text>`)
       ctx.stats.texts++
     }
+    // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
+    // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.
+    // 글자 자리는 조각마다 x 를 주던 때와 같다. 조각이 하나면 종전 그대로 낸다
+    let group: { head: string; one: string; spans: string[] } | null = null
+    /** 지금 조각이 앞 조각과 서로게이트 빈 자리로만 갈렸다 */
+    let joinable = false
+    const flush = (): void => {
+      if (!group) return
+      emit(ctx, group.spans.length === 1 ? group.one : `<text ${group.head}>${group.spans.join("")}</text>`)
+      group = null
+    }
     while (i < plan.end && i < m.chars.length) {
-      if (i >= plan.textEnd && m.chars[i].ch === " ") { i++; continue }
+      if (i >= plan.textEnd && m.chars[i].ch === " ") { i++; joinable = false; continue }
       // 필러 슬롯(컨트롤·서로게이트 자리)은 그리지 않고 건너뛴다 —
       // 인라인 개체의 폭 전진은 개체 첫 슬롯에서 1회 수행
       if (m.chars[i].ch === "") {
+        // 서로게이트 뒤 빈 자리(그리는 것·폭 없음)면 앞뒤 조각을 묶을 수 있다
+        const prevCh = i > 0 ? m.chars[i - 1].ch : ""
+        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !m.objs.some(o => o.inline && o.index === i)
+        if (!joinable) flush()
         // 글을 그리는 컨트롤(주석 머리 번호 "1)"·각주·미주 본문 참조 번호) — reflow 와 같은 폭으로 그 자리에 그린다(참조 번호는 위첨자 크기·위로)
         const ct = m.chars[i].ctrlText
         if (ct) {
@@ -410,6 +435,10 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       }
       const renderSeg = (text: string, cx: number, hit: boolean): number => {
         const sw = measure(text) * scale + (plan.spaceAdd && i >= plan.fixedTo ? plan.spaceAdd * spacesIn(text) : 0) + (plan.charAdd && i >= plan.fixedTo ? plan.charAdd * [...text].filter(ch => ch !== " ").length : 0)
+        // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
+        const join = joinable
+        joinable = false
+        if (st.shade || hit) flush()
         // 글자 음영 — 글자 상자(기준선 위 0.85·크기부터 크기만큼, 한컴 PDF 13pt 글자의 음영 상자 13.07pt)
         if (st.shade) emit(ctx, `<rect x="${pt(cx)}" y="${pt(glyphY(st.height) - Math.round(st.height * 0.85))}" width="${pt(sw)}" height="${pt(st.height)}" fill="${escapeXml(st.shade)}"/>`)
         if (hit) {
@@ -419,7 +448,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         if (text.trim().length > 0 && fh > 0) {
           const attrs: string[] = [`x="${pt(cx)}"`, `y="${pt(glyphY(st.height) - raise)}"`, `font-size="${pt(fh)}"`]
           if (st.fontFamily) attrs.push(`font-family="${escapeXml(st.fontFamily)}"`)
-          if ([...text].length > 1 && sw > 50) {
+          const fit = [...text].length > 1 && sw > 50
+          if (fit) {
             attrs.push(`textLength="${pt(sw)}"`, `lengthAdjust="${scale < 1 ? "spacingAndGlyphs" : "spacing"}"`)
           }
           if (st.bold) attrs.push(`font-weight="bold"`)
@@ -427,7 +457,16 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (st.underline) attrs.push(`text-decoration="underline"`)
           if (st.color) attrs.push(`fill="${escapeXml(st.color)}"`)
           // 한컴 기호 PUA(Wingdings 계열·보충 사용자 영역)는 파서와 같은 표로 표준 기호로 바꿔 그린다 — 폭은 원래 글자로 쟀다(뷰어에 그 글꼴이 없어 빈 상자가 되던 것)
-          emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(mapPuaText(text))}</text>`)
+          const body = escapeXml(mapPuaText(text))
+          const one = `<text ${attrs.join(" ")}>${body}</text>`
+          // 폭 맞춤(textLength)은 <text> 전체에 걸려 묶지 않는다
+          if (fit || hit) { flush(); emit(ctx, one) }
+          else {
+            const head = attrs.slice(1).join(" ")
+            const span = `<tspan ${attrs[0]}>${body}</tspan>`
+            if (group && join && group.head === head) group.spans.push(span)
+            else { flush(); group = { head, one, spans: [span] } }
+          }
           ctx.stats.texts++
         }
         return sw
@@ -465,7 +504,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         cursor = segCur
       }
       i = j
+      joinable = false
     }
+    flush()
   }
   if (gOpenOn >= 0) ctx.pages[gOpenOn].push("</g>")
 

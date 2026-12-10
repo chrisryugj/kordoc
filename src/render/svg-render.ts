@@ -43,7 +43,7 @@ import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBound
 import { anchorObject, linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
-import { escapeXml, pt, ptNum, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type PageGeom, type Ctx, type PaintJob } from "./svg-content.js"
+import { escapeXml, pt, ptNum, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, MAX_SVG_CHARS, type PageGeom, type Ctx, type PaintJob } from "./svg-content.js"
 export { escapeXml } from "./svg-content.js"
 export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, type ParaModel, type ExtentMemo } from "./para-model.js"
 
@@ -941,7 +941,7 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     draw: { table: drawTable, pic: drawPic, picFrame: drawPicFrame },
     styles: input.styles, images: input.images, defs: [],
     highlights: (input.highlights ?? []).map(s => s.trim().toLowerCase()).filter(s => s.length > 0),
-    warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 },
+    warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS },
     extentMemo: { cell: new WeakMap(), table: new WeakMap(), paraGeom: input.styles.paraGeom },
     regions: new RegionCollector(), parentStack: [], pageBase: 0, nums: new Map(),
   }

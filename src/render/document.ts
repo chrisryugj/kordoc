@@ -125,7 +125,8 @@ async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderH
       return r
     } catch (err) {
       // 고른 쪽이 없다는 오류는 어댑터로도 같다 — 그대로
-      if (err instanceof KordocError && /선택한 페이지가 없습니다/.test(err.message)) throw err
+      // SVG 그리기 상한도 어댑터로 다시 그리면 같은 양을 또 쌓는다
+      if (err instanceof KordocError && /선택한 페이지가 없습니다|SVG 그리기 총량/.test(err.message)) throw err
     }
   }
   return renderHwp5Pages(buffer, options, select)
