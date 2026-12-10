@@ -31,7 +31,7 @@ ready 는 요청을 받을 수 있다는 뜻일 뿐, 워밍업이 끝났다는 �
 
 | 필드 | 필수 | 설명 |
 | --- | --- | --- |
-| `id` | O | 양의 안전한 정수. 워커 수명 동안 다시 쓰면 `DUPLICATE_ID` |
+| `id` | O | 양의 안전한 정수. 최근 1만 개 요청의 id 를 다시 쓰면 `DUPLICATE_ID`(워커는 그보다 오래된 id 를 기억하지 않는다) |
 | `cmd` | O | `"parse"` 또는 `"quit"` |
 | `file` | O | 입력 파일의 절대 경로 |
 | `options` | | 아래 허용 목록의 `ParseOptions` |
@@ -78,7 +78,7 @@ stdout 이 닫히면(EPIPE) 남은 요청을 버리고, stdin EOF 를 기다리�
 | `INVALID_REQUEST` | 객체가 아님, `id`·`cmd`·`file`·`transport` 가 잘못됨, 모르는 최상위 필드 |
 | `INVALID_OPTIONS` | `options` 허용 목록·타입 위반, 함께 쓸 수 없는 옵션 |
 | `UNSUPPORTED_COMMAND` | 모르는 `cmd` |
-| `DUPLICATE_ID` | 이미 쓴 `id` |
+| `DUPLICATE_ID` | 최근 1만 개 요청에서 이미 쓴 `id` |
 | `REQUEST_TOO_LARGE` | 요청 줄이 상한을 넘음(기본 8MiB — lint_blocks 가 문서 글을 싣는다, `--max-request-bytes`). `id` 없이 답합니다 |
 | `RESPONSE_TOO_LARGE` | 응답 줄이 상한을 넘음(기본 256MiB, `--max-response-bytes`). 잘린 결과를 보내지 않습니다 |
 | `ASSET_WRITE_FAILED` | `files` 전송에서 이미지 파일을 쓰지 못함 |

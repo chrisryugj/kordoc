@@ -21,6 +21,8 @@ export const CAPABILITIES = ["parse", "options", "transport.images.inline", "tra
 export const DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
 /** 응답 한 줄 기본 상한 — V8 문자열 한계(약 512MB) 아래. 넘으면 transport.images "files" 로 */
 export const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+/** DUPLICATE_ID 를 가리는 최근 id 수: 요청마다 id 를 모두 쌓아 상주 워커 메모리가 요청 수만큼 늘었다. 넘으면 가장 오래된 id 부터 잊는다 */
+export const SEEN_IDS_MAX = 10_000
 
 export type WorkerErrorCode =
   | "INVALID_JSON" | "INVALID_REQUEST" | "INVALID_OPTIONS" | "UNSUPPORTED_COMMAND" | "DUPLICATE_ID"
@@ -297,6 +299,8 @@ export async function runParseWorkerV2(opts: ParseWorkerV2Options = {}): Promise
     if (msg.cmd !== undefined && msg.cmd !== "parse" && msg.cmd !== "lint_blocks") { await fail(id, "UNSUPPORTED_COMMAND", `지원하지 않는 cmd: ${String(msg.cmd).slice(0, 40)}`); continue }
     if (seen.has(id)) { await fail(id, "DUPLICATE_ID", `이미 쓴 id: ${id}`); continue }
     seen.add(id)
+    // Set 은 넣은 차례를 지킨다: 맨 앞이 가장 오래된 id
+    if (seen.size > SEEN_IDS_MAX) seen.delete(seen.values().next().value!)
     if (msg.cmd === "lint_blocks") {
       const lr = lintBlocksRequestSchema.safeParse(msg)
       if (!lr.success) { await fail(id, "INVALID_REQUEST", issueText(lr.error, "")); continue }
