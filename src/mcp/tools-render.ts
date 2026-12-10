@@ -6,6 +6,7 @@ import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput } from "./shared.js"
 import { heavyTool } from "./limits.js"
+import { firstPages, hasRequestedPagesAfter } from "../page-range.js"
 
 export function registerRenderTools(server: McpServer): void {
   // ─── 도구: render_document ───────────────────────────
@@ -19,7 +20,7 @@ export function registerRenderTools(server: McpServer): void {
       output_path: z.string().min(1).optional().describe("결과 저장 경로 (확장자는 format 과 일치 — .png/.jpg/.svg/.html/.pdf). 페이지별 산출은 _page_NNN 접미"),
       highlights: z.array(z.string().min(1)).optional().describe("형광펜 표시할 검색어 목록 — 채운 값·수정 문구 위치 확인용"),
       reflow_mode: z.enum(["keep", "charAll"]).default("keep").describe("reflow 줄바꿈: keep=어절 단위, charAll=글자 단위"),
-      pages: z.string().min(1).optional().describe("페이지 선택(1-based: '3', '1-3', '1,3,7-9') — 지정하면 페이지별 산출(이미지 응답은 최대 8쪽). HWPX png/svg 에서 미지정이면 전체를 세로 스택 1장으로"),
+      pages: z.string().min(1).optional().describe("페이지 선택(1-based: '3', '1-3', '1,3,7-9'). 지정하면 페이지별 산출(이미지 응답은 최대 8쪽, output_path 가 없으면 고른 쪽 가운데 앞 8쪽만 렌더). HWPX png/svg 에서 미지정이면 전체를 세로 스택 1장으로"),
       max_width_px: z.number().int().min(200).max(4000).optional().describe("래스터(png/jpeg) 최대 폭 px — 큰 문서 응답 부피 조절"),
       password: z.string().optional().describe("암호로 보호된 HWPX·HWP 의 열기 암호 (렌더가 암호 안내로 실패하면 이 옵션으로 재시도하세요. 배포용·한컴 DRM 문서는 해당 없음)"),
     },
@@ -66,8 +67,11 @@ export function registerRenderTools(server: McpServer): void {
           }
         }
         // 통합 렌더러(renderDocument) — 페이지별 산출. HWP5 는 항상 이 경로
+        const MAX_PAGES = 8
+        // 파일로 저장하지 않는 PNG·JPEG 는 응답에 담을 앞 8쪽만 래스터한다: 144쪽 문서 pages "1-200" 이 PNG 145장(11.2초)을 만들고 8장만 담았다
+        const imageOnly = !outPath && (format === "png" || format === "jpeg")
         const { renderDocument } = await import("../render/index.js")
-        const { scene, assets } = await renderDocument(buffer, { format, pages, highlights, reflow: true, reflowMode: reflow_mode, maxWidthPx: max_width_px, password })
+        const { scene, assets } = await renderDocument(buffer, { format, pages: imageOnly ? firstPages(pages ?? `1-${MAX_PAGES}`, MAX_PAGES) : pages, highlights, reflow: true, reflowMode: reflow_mode, maxWidthPx: max_width_px, password })
         const summary = [
           `렌더 완료: 문서 ${scene.pages.length}페이지 중 ${assets.filter(a => a.page !== undefined).length || 1}건 (텍스트 ${scene.stats.texts}·이미지 ${scene.stats.images}·표 ${scene.stats.tables}·도형 ${scene.stats.shapes})`,
           ...scene.warnings.map(w => `⚠️ ${w}`),
@@ -83,9 +87,10 @@ export function registerRenderTools(server: McpServer): void {
           }
         }
         if (format === "png" || format === "jpeg") {
-          const MAX_PAGES = 8
           const shown = assets.slice(0, MAX_PAGES)
-          if (assets.length > MAX_PAGES) summary.push(`⚠️ ${MAX_PAGES}쪽까지만 응답에 담았습니다 — pages 를 좁히세요`)
+          const total = scene.pages.length
+          const more = imageOnly ? hasRequestedPagesAfter(pages ?? `1-${total}`, shown.at(-1)?.page ?? 0, total) : assets.length > MAX_PAGES
+          if (more) summary.push(`⚠️ 앞 ${MAX_PAGES}쪽만 응답에 담았습니다. 나머지 쪽은 ${outPath ? "저장한 파일로 보세요" : "pages 로 고르거나 output_path 로 저장하세요"}`)
           return {
             content: [
               ...shown.map(a => ({ type: "image" as const, data: (a.data as Buffer).toString("base64"), mimeType: format === "jpeg" ? "image/jpeg" : "image/png" })),

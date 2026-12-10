@@ -41,6 +41,32 @@ export function parsePageRange(spec: number[] | string, maxPages: number): Set<n
 }
 
 /**
+ * 쪽 지정(parsePageRange 와 같은 문법)에서 작은 번호부터 n 쪽. 문서 쪽 수를 모를 때 쓴다(문서보다 큰 번호는 부르는 쪽이 거른다).
+ * 큰 범위("1-100000")를 다 펼치지 않는다
+ */
+export function firstPages(spec: number[] | string, n: number): number[] {
+  const got = new Set<number>()
+  const add = (start: number, end: number): void => {
+    const from = Math.max(1, start)
+    for (let p = from; p <= end && p < from + n; p++) got.add(p)
+  }
+  if (Array.isArray(spec)) {
+    for (const x of spec) add(Math.round(x), Math.round(x))
+  } else if (typeof spec === "string") {
+    for (const part of spec.split(",")) {
+      const trimmed = part.trim()
+      const rangeMatch = trimmed.match(/^(\d+)\s*-\s*(\d+)$/)
+      if (rangeMatch) add(parseInt(rangeMatch[1], 10), parseInt(rangeMatch[2], 10))
+      else if (trimmed) {
+        const page = parseInt(trimmed, 10)
+        if (!isNaN(page)) add(page, page)
+      }
+    }
+  }
+  return [...got].sort((a, b) => a - b).slice(0, n)
+}
+
+/**
  * 파싱 상한 이후에 실제 문서 범위에 속하는 요청이 있는가. 경고용으로 전체 범위를 Set에 펼치면
  * 페이지 상한을 우회해 거대한 범위만큼 메모리를 쓰므로 구간 교차만 검사한다.
  * 배열의 Math.round, 단일 문자열의 parseInt 등 parsePageRange의 기존 문법은 그대로 유지한다.
