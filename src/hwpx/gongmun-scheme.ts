@@ -89,7 +89,7 @@ export interface Scheme {
   levels: LevelStyle[]
   /** ※ 참고 */
   ref: LevelStyle
-  /** * 주석 줄(원고의 "* …") 정렬 — 없으면 ref 정렬. 글꼴·크기는 ref 와 같다 */
+  /** * 주석 줄(원고의 "* …") 정렬. 없으면 ref 정렬. 글꼴·크기는 ref 와 같다 */
   noteAlign?: "LEFT" | "JUSTIFY"
   /** 개조식 문서 안의 법정 부호 소제목(가. 기술인력) — legal 스킴은 levels가 담당 */
   sub: LevelStyle

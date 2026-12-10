@@ -560,7 +560,7 @@ const INLINE_REGEX = /(`[^`]+`|\*{3}(?=\S)(?:[^*]|\*(?!\*\*))+(?<=\S)\*{3}|\*{2}
  */
 function rewrapStrippedBold(text: string): string {
   if (!text.includes("**") || text.search(LINK_RE) >= 0 || /^[\s*]|[\s*]$/.test(text)) return text
-  // 별은 ** 와 맞붙은 **** 만 — 각주 표시 * 나 기울임이 섞이면 감싼 뒤 짝이 엉뚱하게 맺힌다
+  // 별은 ** 와 맞붙은 **** 만. 각주 표시 * 나 기울임이 섞이면 감싼 뒤 짝이 엉뚱하게 맺힌다
   if (!(text.match(/\*+/g) ?? []).every((r) => r.length === 2 || r.length === 4)) return text
   if (!text.replace(INLINE_REGEX, "").includes("**")) return text
   const wrapped = `**${text}**`
