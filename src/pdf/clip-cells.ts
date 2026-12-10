@@ -55,8 +55,8 @@ const CLIP_MIN_INVISIBLE = 0
  *  겹치고 원본에서 다른 경계는 0.5pt 차이라도 따로 선다. 원본 표 격자(HWPX colAddr)는 그 미세한 차이를 별도 열로
  *  세므로(주거 유형 표: 211.6/212.5·320.3/321.8/322.3 → 9열) 1.5pt 로 묶으면 열이 합쳐진다(9열 → 6열) */
 const CLIP_COORD_TOL = 0.3
-/** 행 경계 묶음 오차 (pt) — 같은 행 경계는 칸마다 0.05pt 안에서 겹친다. 원본에서 옆 칸 묶음끼리 행 높이가 조금 달라 0.12pt 어긋난
- *  두 경계(연락처 표 601.262/601.142, 사업계획서 745.464/745.584)는 원본 격자(HWPX rowAddr)에서 따로 선 두 행 경계다 — 0.3pt 로
+/** 행 경계 묶음 오차 (pt): 같은 행 경계는 칸마다 0.05pt 안에서 겹친다. 원본에서 옆 칸 묶음끼리 행 높이가 조금 달라 0.12pt 어긋난
+ *  두 경계(연락처 표 601.262/601.142, 사업계획서 745.464/745.584)는 원본 격자(HWPX rowAddr)에서 따로 선 두 행 경계다. 0.3pt 로
  *  묶으면 엇갈린 병합(왼쪽 칸은 위 행, 오른쪽 칸은 아래 행까지)이 한 행으로 접힌다. 열은 정답 기하 격자가 0.3pt 안 열을 접으므로 그대로 */
 const CLIP_ROW_TOL = 0.05
 
@@ -82,7 +82,7 @@ function contains(a: ClipRect, b: ClipRect): boolean {
 }
 
 
-/** 좌표 클러스터 — 오름차순 정렬 후 tol 이내는 평균으로 합침 */
+/** 좌표 클러스터: 오름차순 정렬 후 tol 이내는 평균으로 합침 */
 function clusterCoords(values: number[], tol = CLIP_COORD_TOL): number[] {
   const sorted = [...values].sort((a, b) => a - b)
   const out: number[] = []
@@ -125,10 +125,10 @@ function edgeStroked(lines: LineSegment[], dir: "h" | "v", pos: number, a1: numb
   return false
 }
 
-/** 점선 조각을 이어 보는 틈 (pt) — 한컴 점선 테두리는 0.48pt 조각을 1.2pt 간격으로 찍는다 */
+/** 점선 조각을 이어 보는 틈 (pt). 한컴 점선 테두리는 0.48pt 조각을 1.2pt 간격으로 찍는다 */
 const DASH_JOIN = 3
 
-/** 변이 점선 조각으로 덮여 있는가 — 조각 사이 DASH_JOIN 안 틈은 이어 본다 */
+/** 변이 점선 조각으로 덮여 있는가. 조각 사이 DASH_JOIN 안 틈은 이어 본다 */
 function edgeDashed(dashes: LineSegment[], dir: "h" | "v", pos: number, a1: number, a2: number): boolean {
   const len = a2 - a1
   if (len <= 0) return false
@@ -185,7 +185,7 @@ export function buildClipCellGrids(
   fillRects: ClipRect[] = [],
   /** 바로 앞 쪽의 클립 사실(앞 쪽 결과의 page) — 없으면 쪽 넘김 이어짐을 보지 않는다 */
   prev: ClipPage = { lastCells: [], clips: [] },
-  /** 획 괘선 길이에 못 미치는 짧은 획 조각(점선 테두리) — 칸 안 1칸 상자의 테두리 판정에만 쓴다 */
+  /** 획 괘선 길이에 못 미치는 짧은 획 조각(점선 테두리). 칸 안 1칸 상자의 테두리 판정에만 쓴다 */
   dashes: { h: LineSegment[]; v: LineSegment[] } = { h: [], v: [] },
 ): ClipCellResult {
   const pageArea = pageWidth * pageHeight
@@ -409,7 +409,7 @@ export function buildClipCellGrids(
    *  테두리 없는 틀은 본문 영역 클립과 구분이 안 돼 표로 못 삼지만, 그 안에 상자 하나만 있는 꼴은
    *  본문 영역(칩·표가 여럿)과 다르다 — 안쪽 상자만이라도 1×1 표로 낸다 */
   const onlyChild = (i: number): boolean => parent[i] >= 0 && parent.filter(p => p === parent[i]).length === 1
-  /** 네 변이 모두 점선인 사각형 — 칸 안에 점선으로 두른 1칸 상자(법령 대비표 칸 안 "* 「…법률」 제2조…" 각주 상자, HWPX 1×1 표).
+  /** 네 변이 모두 점선인 사각형: 칸 안에 점선으로 두른 1칸 상자(법령 대비표 칸 안 "* …법률 제2조…" 각주 상자, HWPX 1×1 표).
    *  표 칸 안에 든 상자만 본다(본문의 점선 글상자는 그대로) */
   const dashFramed = (r: ClipRect): boolean =>
     edgeDashed(dashes.h, "h", r.y1, r.x1, r.x2) && edgeDashed(dashes.h, "h", r.y2, r.x1, r.x2)

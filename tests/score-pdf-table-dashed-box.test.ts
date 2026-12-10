@@ -5,7 +5,7 @@ import type { ClipRect } from "../src/pdf/line-extract.js"
 import type { LineSegment } from "../src/pdf/line-types.js"
 
 // 법령 대비표(행정규칙 개정 대비표 PDF) 실측 좌표: 2열 표 칸(178.58~535.39 × 360.57~665.03) 안에 점선으로 두른 각주 상자
-// (187.70~527.84 × 463.77~596.83). 한컴은 점선을 0.48pt 조각으로 1.2pt 마다 찍는다 — 조각 하나하나는 획 괘선 길이에 못 미친다
+// (187.70~527.84 × 463.77~596.83). 한컴은 점선을 0.48pt 조각으로 1.2pt 마다 찍는다. 조각 하나하나는 획 괘선 길이에 못 미친다
 const row: ClipRect[] = [
   { x1: 59.49, x2: 178.58, y1: 360.57, y2: 665.03 },
   { x1: 178.58, x2: 535.39, y1: 360.57, y2: 665.03 },
@@ -17,7 +17,7 @@ function dotted(box: ClipRect): { h: LineSegment[]; v: LineSegment[] } {
   for (const x of [box.x1, box.x2]) for (let y = box.y1; y < box.y2; y += 1.2) v.push({ x1: x, y1: y, x2: x, y2: Math.min(y + 0.48, box.y2), lineWidth: 0.36 })
   return { h, v }
 }
-// 표 칸 괘선(획) — 칸 묶음은 실선 표다
+// 표 칸 괘선(획): 칸 묶음은 실선 표다
 const rulesH: LineSegment[] = [665.03, 360.57].map(y => ({ x1: 59.37, y1: y, x2: 535.63, y2: y, lineWidth: 0.36 }))
 const rulesV: LineSegment[] = [59.49, 178.58, 535.39].map(x => ({ x1: x, y1: 360.57, x2: x, y2: 665.03, lineWidth: 0.36 }))
 const childGrid = (dashes?: { h: LineSegment[]; v: LineSegment[] }) =>

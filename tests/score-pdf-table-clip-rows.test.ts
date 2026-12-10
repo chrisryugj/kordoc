@@ -4,7 +4,7 @@ import { buildClipCellGrids } from "../src/pdf/clip-cells.js"
 import type { ClipRect } from "../src/pdf/line-extract.js"
 
 // 보도자료 연락처 표 실측 좌표(여성경제활동지원센터 새 이름 공모전): 왼쪽 두 칸 묶음의 행 경계는 601.262, 오른쪽 네 칸은 601.142.
-// 원본 HWPX 는 행 3개 — 왼쪽 "고용평등정책관" 은 첫 행, 아래 "경력이음지원과" 는 둘째·셋째 행, 오른쪽 "책임자" 는 첫째·둘째 행.
+// 원본 HWPX 는 행 3개: 왼쪽 "고용평등정책관" 은 첫 행, 아래 "경력이음지원과" 는 둘째·셋째 행, 오른쪽 "책임자" 는 첫째·둘째 행.
 const xs = [59.488, 121.735, 273.333, 334.14, 390.15, 446.16, 536.112]
 const top = 613.968, bottom = 572.374
 const rects: ClipRect[] = []
@@ -14,7 +14,7 @@ for (let c = 0; c < 6; c++) {
 }
 
 describe("클립 격자 행 경계는 0.12pt 어긋남도 따로 세운다", () => {
-  it("엇갈린 행 경계 둘을 두 행으로 — 왼쪽 칸 묶음과 오른쪽 칸 묶음의 병합이 엇갈린다", () => {
+  it("엇갈린 행 경계 둘을 두 행으로: 왼쪽 칸 묶음과 오른쪽 칸 묶음의 병합이 엇갈린다", () => {
     const { grids } = buildClipCellGrids(rects, [], [], 595, 841)
     assert.equal(grids.length, 1)
     const g = grids[0]
