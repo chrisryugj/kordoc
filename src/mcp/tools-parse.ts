@@ -6,7 +6,7 @@ import { KordocError } from "../utils.js"
 import { extractHwp5MetadataOnly } from "../hwp5/parser.js"
 import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { inspectZipFormat } from "../detect.js"
+import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
 
@@ -170,8 +170,10 @@ export function registerParseTools(server: McpServer): void {
         } else if (format === "hwp") {
           // OLE2 도 동일하게 세분화 — .xls(Excel 97-2003)를 'hwp'로 보고하던 누락 (parse()와 판정 일치)
           const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
-          const ole2Format = detectOle2Format(buffer)
-          if (ole2Format !== "unknown") format = ole2Format
+          const ole2Format = inspectOle2Format(buffer)
+          // HWP·XLS 스트림 없는 OLE2(.doc·.ppt 등)는 "hwp" 대신 지원하지 않는 형식이라고 알린다
+          if (ole2Format === "hwp" || ole2Format === "xls") format = ole2Format
+          else format = UNSUPPORTED_OLE2_LABEL[ole2Format] ?? format
         }
         return {
           content: [{ type: "text", text: `${file_path}: ${format}` }],

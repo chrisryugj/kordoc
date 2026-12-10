@@ -166,6 +166,13 @@ export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | 
   }
 }
 
+/** HWP·XLS 스트림이 없는 OLE2 를 사람에게 보일 이름(CLI 진행 줄·MCP detect_format). 공개 판별 값 detectOle2Format 은 unknown 그대로 */
+export const UNSUPPORTED_OLE2_LABEL: Partial<Record<ReturnType<typeof inspectOle2Format>, string>> = {
+  doc: "지원하지 않는 형식(워드 .doc)",
+  ppt: "지원하지 않는 형식(파워포인트 .ppt)",
+  "other-ole2": "지원하지 않는 형식(HWP·XLS 아닌 OLE2)",
+}
+
 export const ODT_MIME_TYPE = "application/vnd.oasis.opendocument.text"
 const ODF_MIME_PREFIX = "application/vnd.oasis.opendocument."
 const MAX_ZIP_MIME_BYTES = 256
