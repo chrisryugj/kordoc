@@ -52,7 +52,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/md-runs.ts` | 마크다운 블록/인라인 파싱 + run/문단 XML |
 | `src/hwpx/gen-ids.ts` | 생성용 NS/charPr/paraPr id 상수·테마·XML 원자 |
 | `src/hwpx/gen-profile.ts` | 서식 프로필(#41) — 타입·표별 id 리맵(전역 재할당)·borderFill/charPr XML 빌더 + 표 매칭(`takeProfile` — 행·열 필수, anchor_text 우선, 앵커 없으면 table_index=방출순번) |
-| `src/hwpx/extract-profile.ts` | hwpx → FormatProfile 추출 (`hwpxToProfile`) — header/section 원문 파싱, top-level 표만, 첫 셀 anchor_text 포함(스키마 0.2.0) |
+| `src/hwpx/extract-profile.ts` | hwpx → FormatProfile 추출 (`hwpxToProfile`): header/section 원문 파싱, top-level 표만, 첫 셀 anchor_text 포함(스키마 0.2.0). 행·열 수는 선언값(rowCnt·colCnt)을 실제 칸 주소 끝(addr + span)까지로 줄이고 열은 파서 열 상한(MAX_COLS)까지: 열 너비 배열 길이를 선언값 하나가 정하지 않게. ZIP 은 `precheckZipSize` 뒤에 연다 |
 | `src/hwpx/equation.ts` | HWPX 수식 script(HULK) → LaTeX 변환 (hml-equation-parser 포팅). 맨 인자 감싸기는 원자 끝·괄호 짝 표로 세고 감쌀 자리를 개수로 적어 한 번에 편다(`\left…\right` 가 든 5천 토큰 이하 식은 종전 splice 차례) |
 | `src/hwpx/equation-scan.ts` | 수식 뒤 단계(over·root…of·행렬·막대·묶음 괄호) 한 번 훑기: 왼쪽부터 읽으며 열린 괄호 더미의 맨 위를 감싼 묶음으로 쓴다(over 는 결과를 연결 목록으로 쌓는다). 괄호 짝이 어긋나거나 지우는 글에 닫는 괄호·따옴표가 끼면 null, equation.ts 가 종전 단계로(2만 자 넘으면 그 단계를 건너뜀) |
 | `src/math-span.ts` | 수식 스팬 감싸기 공용 `mathSpan`(HWPX·HWP5·HWP3·DOCX·PPTX·PDF 수식 글꼴·분수 막대·수식 OCR·이미지 수식 OCR·틀 표 분수). 아래 구현 주의 |
@@ -65,7 +65,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/lint-blocks.ts` | 블록 단위 검수 `lintBlocks` — 문단·표 칸 블록(id·글·표 위치)을 검수 입력 줄로 펼치고 지적을 블록 id·블록 안 위치로 되짚는다. CLI `lint-blocks`, MCP `lint_document` `blocks`, 워커 `lint_blocks`, Python SDK `lint_blocks()` 가 함께 씀 |
 | `src/hwpx/number-lint.ts` | 본문 수치 ↔ 표 수치 대조(`lint --numbers`, v4.20.0) — 표 앞뒤 3블록 본문의 수치 가운데 그 표에 같은 단위가 있는 것만, 기준값(이상·목표 …) 제외. 찾기는 앞뒤 10블록 표, 소수·세 자리 이상 수는 단위 없는 칸과도 같은 수. 확인 목록(exit 코드 무관) |
 | `src/hwpx/level-styles.ts` | 견본 HWPX 항목부호 단계별 서식 추출(`kordoc levels`·`generate --levels-from`·`lint --styles`, v4.20.0) — 부호는 outline.parseLeadingMarker, 서식은 부호 뒤 첫 글자의 글자 모양(fontRef hangul → 글꼴 목록). 데이터 표(칸 여럿) 안 문단 제외, 대표값은 표본 3개 이상·한 값 60% 이상 |
-| `src/hwpx/agency-pack.ts` | 기관팩(.kpack) — 사용자 기관 문서(HWPX) 몇 건에서 대표 견본(역할별 다수결 후보 → 교차 재현)을 골라 원문 글·작성자·결재선 사람 정보를 비운 판 + 작성 요령을 담는 코드 없는 zip. 생성은 견본 모드(gen-from-template) 그대로. 설명서 docs/agency-pack.md, 재현 벤치 bench/pack-repro.mjs |
+| `src/hwpx/agency-pack.ts` | 기관팩(.kpack): 사용자 기관 문서(HWPX) 몇 건에서 대표 견본(역할별 다수결 후보 → 교차 재현)을 골라 원문 글·작성자·결재선 사람 정보를 비운 판 + 작성 요령을 담는 코드 없는 zip. 생성은 견본 모드(gen-from-template) 그대로. 설명서 docs/agency-pack.md, 재현 벤치 bench/pack-repro.mjs. 읽기(`loadAgencyPack`)는 pack.json·guide.md 를 풀기 전 4MB 상한, pack.json 은 `pack-manifest.ts` zod 로 값 종류·배열 길이(글쓰기 프로필 낱말 목록 포함)를 본 뒤 원래 객체를 쓴다 |
 | `src/hwpx/agency.ts` · `agency-styles.ts` | 기관 서식 `agency` — 중앙행정기관 보도자료 2,670건 실측(UpstageAI/korean-report-hwpx, MIT)을 levels·bullet2·fonts·띠 색 기본값으로 깔고 명시 옵션이 이긴다. 데이터는 scripts/build-agency-styles.mjs 생성물 (gongmunseo-engine-spec.md (m)장) |
 | `src/hwpx/paste-clean.ts` | 생성형 AI 붙여넣기 흔적 정리(generate 입구, v4.20.0) — 보이지 않는 글자·† 인용 표시·양쪽 이스케이프 굵게(별표 런·태그 낀 짝 제외)만. 숫자 각주 [1]·NBSP·【붙임】·일부러 쓴 `\*`·코드 펜스는 그대로(실문서 마크다운 454줄에 [1] 이 정상 내용) |
 | `src/roundtrip/integrity.ts` | HWPX 패치 무결성 검사(v4.20.0) — 교체 안 한 엔트리 압축 바이트 그대로·교체 XML 엄격 파싱(원본부터 오류인 엔트리 제외)·글만 고친 섹션 태그 보존. 깨지면 patchHwpx 가 실패를 돌려준다 |
@@ -118,6 +118,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/pdf/large-arrays.ts` | 큰 배열을 호출 인자로 펼치지 않는 `minOf`·`maxOf`·`pushAll`(펼칠 때와 같은 값). 원소 12만여 개에서 `Math.min(...xs)` 가 호출 스택을 넘어 쪽 글을 잃었다 |
 | `src/pdf/y-window.ts` | `byY`: 조각을 y 로 줄 세워 가로선 가까운 것만 꺼낸다(밑줄·취소선·빈칸 채우기·분수 막대 판정이 선 수 × 조각 수로 불어나던 것). 꺼낸 조각은 원래 차례, 판정 조건은 부르는 쪽이 다시 본다 |
 | `src/pdf/hayro-text.ts`·`hayro-ops.ts`·`hayro-meta.ts` | hayro 사건열 → 글 조각·연산자 목록·정보 사전·링크 (판정 모듈이 읽는 모양) |
+| `src/pdf/layout-measure.ts` | 보고서 PDF 모양 재기(`measurePdfLayout`, CLI `measure`·`generate --layout`): 앞 40쪽을 훑어 여백·줄간격·글머리 단계 글꼴·크기·들여쓰기·장 번호칸 색. `pageCount` 는 문서 전체 쪽 수, `sampledPages` 는 훑은 쪽 수 |
 | `src/pdf/quality.ts` | PDF 페이지별 텍스트 품질 신호 계산 (한글/제어문자/PUA 비율, needsOcr 판정). 사유 `vector_text`: 글자를 곡선으로 그린 쪽(vector-glyphs) |
 | `src/pdf/vector-glyphs.ts` | 벡터 글자 감지: 글자를 채운 곡선 경로로 그린 쪽(rhwp cairo·윤곽 인쇄): 음절 모양 채움 경로의 글줄 → quality `vector_text`(코퍼스 16,775쪽 한컴 PDF 오탐 0), OCR 쪽 그래픽 추림(글자 경로·클립 제외, cairo 는 음영 칸에만 클립) |
 | `src/pdf/line-wrap.ts` | PDF 줄 꺾임 이음: 본문 줄을 문단으로 복원(찬 줄·새 항목 아님), 칸 안 어절 중간 꺾임, 쪽 넘김 꺾임(`joinPageBreakWraps`). 한컴 텍스트층은 줄 끝 공백을 싣지 않아 어절 중간/경계는 기하로 못 가르고 글로 판정: 조사·어미, 문서 어휘 증거(`WrapLexicon`), 한 음절 조각, 날짜 줄(HWPX 정답 22,911곳 92.9%) |
@@ -163,6 +164,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만 |
 | `src/form/keep.ts` | 값 칸을 덮지 않을 자리 `keepReason`(앞부분만 같은 칸의 글·다른 칸의 이름·묶음 머리·안내 글 ※·고르기 칸)과 경고 `settleKept` (두 채우기 경로 공용) |
 | `src/form/filler.ts` | IRBlock[] 기반 양식 필드 값 채우기 |
+| `src/form/seal.ts` · `memo.ts` | 도장(글 앞 부유 그림)·메모(MEMO 필드). 앵커는 둘 다 `paraTCharMap` 표시값(한컴 PUA 기호 "(인)" 을 편 글)에서 문서 순서로 찾아 등장 순번이 파싱 출력과 같다. 도장 가로 자리: 본문 폭은 렌더(`readSectionGeom`)와 같은 규칙(landscape NARROWLY 면 폭·높이 바꿈, 제본 여백), 줄이 넘어가는 문단은 글자 폭으로 줄 나눔을 흉내 내 앵커 줄 안 자리(한글 줄 배치 캐시가 한 줄이면 한 줄, 세로는 캐시 vertpos 또는 줄 간격), 용지 오른쪽 끝 밖이면 안으로 당기고 경고. 크기 300mm·dx·dy ±1000mm 상한 |
 | `src/form/filler-hwpx.ts` | HWPX XML 직접 조작으로 양식 채우기 (원본 서식 100% 보존) |
 | `src/ocr/engine.ts` | 내장 텍스트 OCR 엔진 — PP-OCRv5 korean det(DBNet)+rec(CTC) ONNX 추론, 모델 선택마다 세션 하나(로컬 모델 파일은 읽은 바이트를 SHA-256 대조 뒤 그 바이트로 연다). `ocrChars` 의 글자 신뢰도·대안은 greedy 디코드(`ctcDecode`)가 같은 시점에서 함께 낸다 |
 | `src/ocr/models.ts` | OCR 모델 스펙(HF 공식 변환본, SHA 핀 — server det·v6 medium det·손글씨 rec 는 고를 때만 받는 선택 모델) + 모델 선택(`ocrDet`·`ocrRec`·`ocrRecDict`) + inference.yml 사전 파서 |

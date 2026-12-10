@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- 서식 프로필(`kordoc profile`·MCP `extract_profile`·`hwpxToProfile`): 표 행·열 수를 선언값(rowCnt·colCnt)이 아니라 실제 칸 주소 끝(addr + span)까지로, 열은 파서 열 상한(200)까지 잡고 병합 칸 폭 나누기도 표 열 안에서만 한다. ZIP 을 열기 전에 파싱 경로와 같은 `precheckZipSize`. 804바이트 HWPX 의 colCnt="50000000" 이 열 너비 배열로 RSS 1.67GB 였다(→ 15ms·RSS 140MB, 프로세스 기본 크기, cols 1). 보통 표의 행·열·열 너비는 그대로
+- 기관팩 읽기(`pack info`·`lint --pack`·`generate --pack`·MCP `lint_document` pack_path 등 `loadAgencyPack` 한 곳): pack.json·guide.md 는 풀기 전에 4MB 상한. 245KB .kpack(풀면 pack.json 240MB)을 읽기만 해도 RSS 2.84GB 였다(→ 25ms 에 "pack.json 이 너무 큽니다 (4MB 까지)", RSS 159MB). pack.json 은 zod 로 값 종류와 배열·목록 길이를 본다(`hwpx/pack-manifest.ts`): 종류 16개, 글쓰기 프로필 `aiWordsAbsent` 64개·`phrases` 100개 등. 낱말 목록 길이가 `lintWithProfile` 시간(낱말 수 × 원고 줄 수)을 정했다. 모르는 키는 두고 읽은 pack.json 그대로 돌려준다. 코퍼스 견본(서울 결재 8건·gate-fill 6건)으로 만든 팩은 `loadAgencyPack` 이 종전처럼 읽는다
+- parse-worker protocol 2: DUPLICATE_ID 를 가리는 id 를 최근 1만 개(`SEEN_IDS_MAX`)만 기억한다. 요청마다 id 를 모두 쌓아 상주 워커(Java·Python SDK·serve) 메모리가 요청 수만큼 늘었다. 그보다 오래된 id 는 다시 써도 받는다(프로토콜 문서 고침)
+
+### Fixed
+
+- 도장(`placeSealHwpx`·CLI `seal`·MCP `place_seal`): 앵커 찾기와 폭 재기를 메모·파싱 출력과 같은 표시값(paraTCharMap)으로. 법령 별지서식의 한컴 기호 "(인)"(PUA U+F012B)을 기본 앵커가 0회 등장으로 놓쳤다. licbyl 사본에서 파싱 글에 "(인)" 이 보이는 HWPX 27건 중 도장 실패 11 → 0, HWP 28건 중 12 → 0(메모는 전후 0). 55건 모두 "(인)" 등장 수가 파싱 마크다운·도장·메모에서 같다
+- 도장: 본문 폭을 렌더와 같은 규칙으로 잰다. landscape="NARROWLY" 면 용지 폭·높이를 바꾸고 제본 여백을 뺀다. 가로 A4 의 오른쪽 정렬 "(인)" 이 세로 용지 폭으로 재여 87mm 왼쪽에 찍혔다(posX 167.27 → 254.26mm)
+- 도장: 줄이 넘어가는 문단은 폭으로 줄 나눔을 흉내 내 앵커 줄과 줄 안 자리를 잡는다(강제 줄 나눔·어절 유지·한 줄 입력, 한글이 남긴 줄 배치 캐시가 한 줄이면 한 줄). 세로 자리는 캐시 vertpos, 없으면 문단 줄 간격. 120자 문단 끝 "(인)" 이 posX 425.12mm(용지 밖)·첫 줄 높이에 경고 없이 찍혔다(→ 79.4mm·셋째 줄 9.55mm, "여러 줄 문단" 경고). 용지 오른쪽 끝을 넘는 도장은 용지 안으로 당기고 경고
+- 도장: 크기 300mm·dx·dy ±1000mm 상한을 라이브러리에서 검사한다(dx·dy 는 숫자가 아니어도 거절). sizeMm 1e12 가 hp:sz width="283464566929134" 로 적혔다(→ "도장 크기는 300mm 이하여야 합니다")
+- 메모(CLI `memo`·MCP `add_memo`): HWP 를 HWPX 로 바꿀 때 변환 경고를 버렸다. 둘째 구역이 깨진 HWP 에서 구역이 빠진 HWPX 를 경고 없이 냈다(→ 도장처럼 "⚠️ 섹션 2 파싱 실패 …" 를 stderr·결과 글에)
+- 모양 재기(`measurePdfLayout`·CLI `measure`): `pageCount` 는 문서 전체 쪽 수, 새 `sampledPages` 가 앞에서부터 훑은 쪽 수(상한 40). 328쪽 창원 계획서 PDF 를 "쪽 40개 중 19개를 쟀습니다" 로 알렸다(→ "쪽 328개 중 앞 40쪽을 훑어 19개를 쟀습니다")
+- `pack build --name "서울시/교통과"` 의 기본 출력이 하위 폴더 `서울시/교통과.kpack` 이었다(폴더가 없으면 만들었다). 기본 이름의 경로 구분자·윈도 금지 글자는 `_` 로(→ 작업 폴더의 `서울시_교통과.kpack`)
+- Java SDK: 응답 안 문자열이 Jackson 기본 상한(2천만 자)을 넘으면 정상 응답을 "응답이 JSON 이 아닙니다" 로 보고 워커를 죽였다(→ 문자열 상한 int 최대, 응답 줄은 종전대로 maxResponseBytes 로 막힘). `kill()` 이 바깥 프로세스만 꺼 node 를 감싼 실행기(gVisor 래퍼 등)의 엔진 자식이 남았다(→ 자손도 끈다). 디스패처가 RuntimeException 만 잡아 Error 면 Future 가 끝나지 않고 그 자리 디스패처 스레드가 죽었다(→ Throwable 을 Future 예외로). stdout 리더 버퍼가 가장 큰 응답 크기로 남았다(→ 1MiB 넘게 자라면 줄마다 새로). Windows PATH 의 따옴표 항목에서 `Path.of` 예외로 시작이 실패했다(→ 따옴표를 걷고 경로로 못 쓰는 항목은 건너뜀). 시험 `WorkerLimitsTest`, 장애 주입 워커 모드 `big-string`·`hang-child`
+
 ## [4.25.70] - 2026-12-10
 
 ### Security
