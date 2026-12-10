@@ -20,7 +20,9 @@ proto.png = function (...a: unknown[]) { encodes++; return png.apply(this, a) }
 
 test("firstPages: 쪽 지정에서 작은 번호부터 n 쪽, 큰 범위를 펼치지 않는다", () => {
   assert.deepEqual(firstPages("1-200", 8), [1, 2, 3, 4, 5, 6, 7, 8])
-  assert.deepEqual(firstPages("9,3, 5-6 ,0,abc", 8), [3, 5, 6, 9])
+  assert.deepEqual(firstPages("9,3, 5-6 ,0", 8), [3, 5, 6, 9])
+  // 59차: 읽지 못한 조각("abc")은 말없이 버리지 않고 거절한다
+  assert.throws(() => firstPages("9,3,abc", 8), /"abc" 를 읽지 못했습니다/)
   assert.deepEqual(firstPages("7-9,1-1000000000", 4), [1, 2, 3, 4])
   assert.deepEqual(firstPages([2.4, 0, 11], 8), [2, 11])
 })
