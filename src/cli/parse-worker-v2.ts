@@ -144,13 +144,17 @@ function collectImageHolders(result: ParseResult): ImageHolder[] {
   return holders
 }
 
-/** 파일 이름으로 쓸 수 있는 글자만 — 경로 구분자·상위 경로·제어 문자를 막는다 */
+/** 파일 이름으로 쓸 수 있는 글자만 — 경로 구분자·상위 경로·제어 문자를 막는다. Windows 예약 이름(CON·NUL·COM1 …)은 앞에 "_" */
 function safeFileName(name: string | undefined, fallback: string): string {
   const base = basename((name ?? "").replace(/\\/g, "/")).replace(/[\u0000-\u001f<>:"|?*]/g, "_").replace(/^\.+/, "")
   const safe = base && base !== "." && base !== ".." ? base.slice(0, 120) : fallback
   // 확장자는 그림 형식만 — 문서가 정한 이름(payload.html·x.svg)을 그대로 쓰면 자산 폴더를 열거나 서빙할 때 스크립트가 돈다
-  return /\.(?:png|jpe?g|gif|bmp|tiff?|wmf|emf|webp|bin)$/i.test(safe) ? safe : safe.replace(/(\.[^.]*)?$/, ".bin")
+  const named = /\.(?:png|jpe?g|gif|bmp|tiff?|wmf|emf|webp|bin)$/i.test(safe) ? safe : safe.replace(/(\.[^.]*)?$/, ".bin")
+  return /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(named) ? "_" + named : named
 }
+
+/** 같은 파일로 보는 이름 — 대소문자를 가리지 않고 NFC·NFD 를 같게 보는 파일 시스템(macOS·Windows 기본) */
+const nameKey = (name: string): string => name.normalize("NFC").toLowerCase()
 
 /**
  * transport.images "files" — 이미지 바이트를 assetsDir 아래 요청별 새 디렉터리에 쓰고 data 를 dataRef {path, byteLength} 로 바꾼다.
@@ -175,9 +179,10 @@ export async function externalizeImages(result: ParseResult, assetsRoot: string,
       if (!path) {
         const name = safeFileName(h.filename, `image_${String(++n).padStart(3, "0")}.bin`)
         path = name
-        for (let k = 2; used.has(path); k++) path = name.replace(/(\.[^.]*)?$/, ext => `-${k}${ext}`)
+        // 대소문자·NFC/NFD 만 다른 이름도 같은 파일이라 배타 생성(wx)이 ASSET_WRITE_FAILED 로 끝났다 — 번호를 붙여 피한다
+        for (let k = 2; used.has(nameKey(path)); k++) path = name.replace(/(\.[^.]*)?$/, ext => `-${k}${ext}`)
         writeFileSync(join(dir, path), bytes, { flag: "wx" })
-        used.add(path)
+        used.add(nameKey(path))
         byHash.set(hash, path)
       }
       delete h.data
