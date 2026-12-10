@@ -613,13 +613,15 @@ export function registerGenerateCommands(program: Command): void {
         const raw = (file === "-" ? await readInputStdin() : await readInputFile(resolve(file))).toString("utf-8")
         const input = JSON.parse(raw) as { blocks?: unknown; options?: Record<string, unknown> }
         if (!Array.isArray(input.blocks)) throw new Error("blocks 배열이 없습니다")
-        const blocks = input.blocks.map((b, i) => {
-          const o = b as { id?: unknown; text?: unknown; table?: { id?: unknown; row?: unknown; col?: unknown } }
-          if (typeof o.id !== "string" || typeof o.text !== "string") throw new Error(`blocks[${i}] 에 문자열 id·text 가 필요합니다`)
-          const t = o.table
-          if (t !== undefined && (typeof t.id !== "string" || !Number.isInteger(t.row) || !Number.isInteger(t.col))) throw new Error(`blocks[${i}].table 은 {id, row, col}`)
-          return { id: o.id, text: o.text, ...(t ? { table: { id: t.id as string, row: t.row as number, col: t.col as number } } : {}) }
-        })
+        // MCP lint_document·워커 lint_blocks 와 같은 범위로 검사 — 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다
+        const { z } = await import("zod")
+        const checked = z.array(z.object({
+          id: z.string().min(1).max(200),
+          text: z.string().max(100_000),
+          table: z.object({ id: z.string().min(1).max(200), row: z.number().int().min(0).max(10_000), col: z.number().int().min(0).max(1_000) }).optional(),
+        })).max(20_000).safeParse(input.blocks)
+        if (!checked.success) throw new Error(checked.error.issues.map((e) => `blocks.${e.path.map(String).join(".")}: ${e.message}`).join("; "))
+        const blocks = checked.data.map((b) => ({ id: b.id, text: b.text, ...(b.table ? { table: { id: b.table.id, row: b.table.row, col: b.table.col } } : {}) }))
         const opt = input.options ?? {}
         const presetKey = typeof opt.preset === "string" ? opt.preset.trim() : undefined
         const preset = presetKey !== undefined && Object.hasOwn(PRESET_ALIAS, presetKey) ? PRESET_ALIAS[presetKey] : undefined
