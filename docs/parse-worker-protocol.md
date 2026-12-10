@@ -96,7 +96,8 @@ stdout 이 닫히면(EPIPE) 남은 요청을 버리고, stdin EOF 를 기다리�
 {"id":7,"result":{"findings":[{"block":"p1","offset":3,"length":8,"category":"notation","rule":"DATE_NO_SPACE","severity":"error","match":"2026.1.6","message":"…","suggest":"…"}],"summary":{"total":1,"errors":1,"ok":false}}}
 ```
 
-- `blocks`: 문서 순서대로. 표 칸은 `table: {id, row, col}`(0부터) — 같은 표 id 의 칸이 한 GFM 표로 묶인다. 칸이 하나뿐인 표는 본문으로 본다.
+- `blocks`: 문서 순서대로. 표 칸은 `table: {id, row, col}`(0부터). 같은 표 id 의 칸이 한 GFM 표로 묶인다. 칸이 하나뿐인 표는 본문으로 본다.
+  펼칠 칸(행 × 열)이 10만 칸과 칸 수의 4배를 함께 넘는 띄엄띄엄한 표(대각선 칸 등)도 칸마다 본문 줄로 검수한다.
 - `options`: `munche`·`slop`·`logic`·`numbers`·`budget`·`gate`(불리언), `preset`(문자열, 한글 별칭 가능). 다른 키는 `INVALID_REQUEST`, 모르는 프리셋은 `INVALID_OPTIONS`.
 - 지적: `block`(블록을 정할 수 없는 문서 단위 지적은 null)·`offset`(블록 안 0부터, UTF-16, 줄 단위 지적은 null)·`length`·`category`(notation·munche·slop·logic·budget)·`rule`·`severity`·`match`·`message`·`suggest`. `numbers` 를 켜면 `numbers`(확인 목록).
 - 상한: 블록 20,000개, 블록 글 100,000자.

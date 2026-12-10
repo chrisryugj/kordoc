@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 서식 프로필(`kordoc profile`·MCP `extract_profile`·`hwpxToProfile`): 표 행·열 수를 선언값(rowCnt·colCnt)이 아니라 실제 칸 주소 끝(addr + span)까지로, 열은 파서 열 상한(200)까지 잡고 병합 칸 폭 나누기도 표 열 안에서만 한다. ZIP 을 열기 전에 파싱 경로와 같은 `precheckZipSize`. 804바이트 HWPX 의 colCnt="50000000" 이 열 너비 배열로 RSS 1.67GB 였다(→ 15ms·RSS 140MB, 프로세스 기본 크기, cols 1). 보통 표의 행·열·열 너비는 그대로
 - 기관팩 읽기(`pack info`·`lint --pack`·`generate --pack`·MCP `lint_document` pack_path 등 `loadAgencyPack` 한 곳): pack.json·guide.md 는 풀기 전에 4MB 상한. 245KB .kpack(풀면 pack.json 240MB)을 읽기만 해도 RSS 2.84GB 였다(→ 25ms 에 "pack.json 이 너무 큽니다 (4MB 까지)", RSS 159MB). pack.json 은 zod 로 값 종류와 배열·목록 길이를 본다(`hwpx/pack-manifest.ts`): 종류 16개, 글쓰기 프로필 `aiWordsAbsent` 64개·`phrases` 100개 등. 낱말 목록 길이가 `lintWithProfile` 시간(낱말 수 × 원고 줄 수)을 정했다. 모르는 키는 두고 읽은 pack.json 그대로 돌려준다. 코퍼스 견본(서울 결재 8건·gate-fill 6건)으로 만든 팩은 `loadAgencyPack` 이 종전처럼 읽는다
 - parse-worker protocol 2: DUPLICATE_ID 를 가리는 id 를 최근 1만 개(`SEEN_IDS_MAX`)만 기억한다. 요청마다 id 를 모두 쌓아 상주 워커(Java·Python SDK·serve) 메모리가 요청 수만큼 늘었다. 그보다 오래된 id 는 다시 써도 받는다(프로토콜 문서 고침)
+- 공문서 점검 수치 대조(`lint --numbers`, MCP `lint_document` numbers): 지적 문맥을 블록마다 한 번, 원문과 떨어진 80자로 만든다. 지적마다 문단 전체를 접은 새 글을 만들고 그 80자 조각이 새 글 전체를 메모리에 남겨 표 옆 문단에 표에 없는 수치 1만 개면 RSS 1,347MB, 2만 개면 3GB 를 넘었다(→ 1만 개 110MB·16ms, 2만 개 121MB). 단위 표기("(억원)")는 단위만 적어 두고 찾을 때 표의 모든 수를 본다(칸마다 "(억원)" 인 2만 칸 표 3,254ms → 69ms). 판정은 같다
+- 블록 검수(`lintBlocks`·CLI `lint-blocks`·MCP `lint_document` blocks·워커 `lint_blocks`): 칸이 있는 행·열만 써도 펼칠 칸(행 × 열)이 상한(10만 칸 또는 칸 수의 4배)을 넘는 표는 칸마다 본문 줄로 검수한다. 대각선 칸 4천 개(26만 바이트)가 1,600만 칸으로 펼쳐져 1.7GB·5.6초, MCP·워커 상한 안(블록 2만·행 1만·열 1천)에서도 검수를 다 켜면 1.9GB 였다(→ 22ms·RSS 117MB, 129ms·126MB). 지적 위치의 칸은 줄 안 칸 시작 자리 이분 탐색으로 찾는다(한 행 칸 4만 개·칸마다 지적 2,212ms → 110ms)
+- 검수 정규식의 제곱 시간(공백 수량자가 맞닿거나 줄 끝 앵커를 자리마다 시도): 기본 표기법 MONEY_HANGUL_MISMATCH "금1원(일" + 공백 6.4만 칸 2,920ms → 5ms(MCP 상한 100만 자면 약 10분이었다), 문체 NOT_A_BUT("아니라" + 공백 6.4만 칸) 2,222ms → 6ms, 문체 링크 껍데기 걷기는 한 번 훑기로(닫히지 않은 "[](" 4만 번 3,344ms → 12ms), 구성 장 이름("Ⅰ" + 공백 6.4만 칸) 2,337ms → 10ms, 견본 견주기의 줄 앞뒤 공백(trim)·끝 마침표 걷기(뒤에서 직접)·일정 줄 날짜 정규식(공백 4만 칸 2,347·1,764·3,756ms → 7~8ms). 판정은 같다(난수 글 수천 개 대조)
+- 윤문 SLOP_YEAR_QUOTE_MIX 모으기: 매치마다 줄 목록을 통째 복사하던 것을 push 로(연도 약칭 줄 7.6만 개 99만 자 6,408ms → 616ms, 표기법 검수 포함)
 
 ### Fixed
 
@@ -23,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 모양 재기(`measurePdfLayout`·CLI `measure`): `pageCount` 는 문서 전체 쪽 수, 새 `sampledPages` 가 앞에서부터 훑은 쪽 수(상한 40). 328쪽 창원 계획서 PDF 를 "쪽 40개 중 19개를 쟀습니다" 로 알렸다(→ "쪽 328개 중 앞 40쪽을 훑어 19개를 쟀습니다")
 - `pack build --name "서울시/교통과"` 의 기본 출력이 하위 폴더 `서울시/교통과.kpack` 이었다(폴더가 없으면 만들었다). 기본 이름의 경로 구분자·윈도 금지 글자는 `_` 로(→ 작업 폴더의 `서울시_교통과.kpack`)
 - Java SDK: 응답 안 문자열이 Jackson 기본 상한(2천만 자)을 넘으면 정상 응답을 "응답이 JSON 이 아닙니다" 로 보고 워커를 죽였다(→ 문자열 상한 int 최대, 응답 줄은 종전대로 maxResponseBytes 로 막힘). `kill()` 이 바깥 프로세스만 꺼 node 를 감싼 실행기(gVisor 래퍼 등)의 엔진 자식이 남았다(→ 자손도 끈다). 디스패처가 RuntimeException 만 잡아 Error 면 Future 가 끝나지 않고 그 자리 디스패처 스레드가 죽었다(→ Throwable 을 Future 예외로). stdout 리더 버퍼가 가장 큰 응답 크기로 남았다(→ 1MiB 넘게 자라면 줄마다 새로). Windows PATH 의 따옴표 항목에서 `Path.of` 예외로 시작이 실패했다(→ 따옴표를 걷고 경로로 못 쓰는 항목은 건너뜀). 시험 `WorkerLimitsTest`, 장애 주입 워커 모드 `big-string`·`hang-child`
+- 표기법 TIME_24H: "24시간"(24시간 운영·24시간 이내 같은 기간)은 시각 24시가 아니다. 코퍼스 487건 적중 25건이 모두 "24시간"이었다(25 → 0). "24시"·"24 시" 는 그대로 잡는다
+- 표기법 DUEUM_ERROR: 앞 낱말이 수량 표현("몇 년간"·"수 년간"·"50여 년간"·"십여 년간")이거나 영문 자리표시("n년도")면 '년'은 의존 명사라 어두가 아니다(코퍼스 3 → 0, 3건 모두 이 꼴). 어두의 "년도별"·"년말" 은 그대로
+- 예산 BUDGET_TOTAL_MISMATCH: 더할 행이 없는 표(합계 행과 비율 행뿐)는 합계를 대조하지 않는다. 빈 합 0 과 견주어 보도자료 156782485 에서 error 10건("190,559 → 0", exit 1)이었다(코퍼스 10 → 0)
+- 표기법 검수(파싱한 문서: `kordoc lint 문서.hwpx`·MCP `lint_document` file_path·게이트): 줄마다 마크다운 이스케이프를 풀어 원고와 같게 판정하고 column·match 는 파싱 마크다운의 원래 줄 자리로 돌려준다. 원고 "2026. 6. 1.(월) ~ 6. 5.(목)" 은 요일 불일치인데 같은 글의 HWPX 는 "\~" 라 놓쳤고(→ 잡음), 물결표 앞만 띄운 "2026. 5. 1. \~5. 31." 의 TILDE_SPACE 와 목록 머리 "2026\. 6. 1.(목)" 의 요일도 놓쳤다. 코퍼스 487건 TILDE_SPACE 125 → 131(새 6건 모두 원고 글로 보면 걸리는 "날짜 \~ 낱말" 꼴), 서식·쌍 615건 98 → 114(날짜 범위 띄움 2·"계약체결일 \~ 정년" 10·서식 기입란 "( 년 월 일 \~ 년 월 일)" 4). 규칙이 문법으로 보는 `* _ | < >` 는 풀지 않는다(가림 글자로 채운 "연장기한:\*\*\*" 의 쌍점 띄어쓰기는 그대로 잡음)
+- 윤문 SLOP_YEAR_QUOTE_MIX: 지적 글이 늘 "’26"·"'26" 이라 원문에 없어 블록 검수가 위치를 못 찾았다 → 덜 쓴 따옴표가 처음 걸린 실제 글("'74"), 제안도 같은 연도("한 가지로: ’74"). 코퍼스 7건 가운데 2건의 지적 글이 바뀌고 블록 검수 위치가 null → 칸 안 위치
+- CLI `lint-blocks`: 블록을 MCP·워커와 같은 범위(id 1~200자·글 10만 자·행 0~1만·열 0~1천·블록 2만)로 검사한다. 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다(→ "blocks.0.table.row: …" 로 exit 2)
+- 코퍼스 대조(gate-fill·kk-pairs·korea-kr·seoul·seoul2 487건, 문체·윤문·구성·예산·수치 대조·견본 견주기(광진구)·블록 검수까지 켬): 위 오탐 3규칙 38건(블록 검수 38건)이 빠지고 TILDE_SPACE 6건이 새로 걸리고 SLOP_YEAR_QUOTE_MIX 지적 글 2건이 바뀐 것 말고 지적 차이 0(수치 대조 확인 목록 32건·견본 견주기 지적 그대로)
 
 ## [4.25.70] - 2026-12-10
 
