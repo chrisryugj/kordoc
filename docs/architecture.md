@@ -15,7 +15,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | 모듈 | 역할 |
 |------|------|
 | `src/index.ts` | 라이브러리 공개 API |
-| `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리 |
+| `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리. 후처리 옵션(images: false·classifyTables·plain·htmlTables·htmlCellLinks·쪽별 pages·signal)은 `parse()` 전용이고 형식별 함수는 파서 옵션만 쓴다. 충돌·틀린 옵션은 둘 다 `rejectedOptions` 로 거절. `signal` 은 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리(`abortable`)와 파서 앞뒤에서 본다 |
 | `src/types.ts` | IR 타입 (`IRBlock`, `IRTable`, `IRCell`, `ParseResult`), 공통 상수 |
 | `src/utils.ts` | 공용 유틸 (`toArrayBuffer`, `sanitizeError`, `precheckZipSize`, `sanitizeHref`, `classifyError`, `stripDtd`, `safeMin/Max`, `unescapeHtml`, `routeConsoleToStderr`, `stopFinder`·`charStop`: 앞에서 뒤로 부르는 "다음 멈춤 자리" 찾기, 앞 답을 이어 써 한 번만 훑는다) |
 | `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 HWP·XLS 스트림 없는 OLE2 를 doc·ppt·other-ole2 로 갈라 parse 가 UNSUPPORTED_FORMAT 으로 돌려보내고, CLI 진행 줄·MCP `detect_format` 은 `UNSUPPORTED_OLE2_LABEL`("지원하지 않는 형식(워드 .doc)" 등)로 보인다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
@@ -155,7 +155,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/render/hwp5-scene.ts` | HWP5 렌더 어댑터 (#75 Task 7) — BodyText 레코드(LINE_SEG·CTRL/TABLE/LIST_HEADER·SHAPE_COMPONENT/PICTURE)를 HWPX 동형 section DOM 으로 합성해 공용 렌더러(`renderSectionRoots`/`assemblePageSvgs`)에 전달. 레코드 오프셋 실측은 헤더 주석 |
 | `src/hwp5/table-ids.ts` | HWP5 표 순번 `t{N}` 프리패스 — 파서 `IRTable.sourceId` 와 렌더 `RenderRegion.sourceId` 공용 키 |
 | `src/render/html.ts` · `pdf.ts` · `regions.ts` | 레이아웃 HTML(`.kordoc-page[data-page]`+인쇄 CSS) · HTML→PDF(puppeteer-core optional) · region crop(`cropRect` bbox×실배율, `extractRenderedRegions`) |
-| `src/table/classifier.ts` · `analyze.ts` · `visual.ts` | 표 분류(의미/비표/불확실 휴리스틱, 키워드는 구조 증거 게이트) · opt-in 트리 배선+표현 정책 · 분류↔렌더 region 조인(HWPX `hp:tbl id`·HWP5 `t{N}`)·`extractTables` (#76) |
+| `src/table/classifier.ts` · `analyze.ts` · `visual.ts` | 표 분류(의미/비표/불확실 휴리스틱, 키워드는 구조 증거 게이트) · opt-in 트리 배선+표현 정책 · 분류↔렌더 region 조인(HWPX `hp:tbl id`·HWP5 `t{N}`)·`extractTables` (#76). 한 id 를 여러 표가 쓰면 같은 id 안에서 나온 차례로 짝짓고(파서·렌더 모두 문서 순서), 조각은 짝지은 region id 로 붙인다. 렌더 여부는 파서가 정한 형식(`fileType`)으로 가른다 |
 | `src/render/layout.ts` | 렌더 순수 계산 — uint32 음수(toInt32), 표 열 경계 전파 솔버, 행 높이(max+콘텐츠 성장) |
 | `src/render/head-styles.ts` | 렌더용 header.xml 스타일 — charPr(크기·굵기·색·장평·자간)/paraPr 정렬/borderFill |
 | `src/diff/compare.ts` · `align.ts` · `text-diff.ts` | 문서 비교 (블록 단위 diff). 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다 |
@@ -186,12 +186,12 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/shared/symbol-fonts.ts` | Wingdings 코드표 SSOT: PDF 심볼 폰트 글리프와 HWP/HWPX 한컴 심볼 PUA(U+F021~F0FF) 공용 |
 | `src/shared/model-bundle.ts` | OCR·수식 모델 오프라인 사이드로드 (`kordoc models --export/--import`) — SHA 스펙이 SSOT, manifest 없음 |
 | `src/shared/chart-xml.ts` | DrawingML 차트(c:chartSpace) → 캡션 달린 표(항목 열 + 계열 열, 값 캐시 기준), SmartArt 데이터 → 중첩 목록. PPTX·DOCX·XLSX·HWPX(`Chart/chartN.xml`)·HWP(OLE 안 OOXML 차트, `hwp5/ole-chart.ts`) 공용. 재현율은 `bench/chart-recall.mjs` |
-| `src/page-range.ts` | 페이지 범위 문자열 파싱 (`"1-3,5"` → `Set<number>`) |
+| `src/page-range.ts` | 페이지 범위 문자열 파싱 (`"1-3,5"` → `Set<number>`). `firstPages` 는 쪽 수를 모를 때 작은 번호부터 n 쪽(MCP render_document 가 응답에 담을 쪽만 렌더) |
 | `src/page-markdown.ts` | 페이지별 마크다운 사영 (#68) — `IRBlock.pageNumber` 로 갈라 페이지마다 `blocksToMarkdown()`. `parse()` 가 `ParseSuccess.pages` 로 붙인다 |
 | `src/watch.ts` | 디렉토리 감시 모드 + Webhook 알림. 파일은 먼저 열고(`O_NOFOLLOW`) 연 fd 의 dev·ino 가 실경로로 찾은 감시 폴더 안 파일과 같을 때만 그 fd 로 크기 대기·읽기(하드링크는 건너뜀). 변환 칸(3)은 변환을 마치면 비우고 웹훅은 칸 밖에서 동시 4개까지, 상태 줄까지 전체 기한 10초, 2xx 아니면 실패, 5xx·연결 오류는 1초·3초 뒤 다시 |
 | `src/cli.ts` | Commander 기반 CLI 진입점(루트 파싱 명령). 하위 명령은 `src/cli/commands-{docs,generate,render,system,worker,serve}.ts` (등록 순서 = 도움말 순서) |
 | `src/serve/` | `kordoc serve` HTTP API. 서버가 업로드·작업 한도를 관리하고 SQLite와 로컬 파일에 작업을 저장한다. 상주 `parse-worker --protocol 2` 자식 프로세스가 요청한 결과 필드를 반환한다. [HTTP API](http-api.md) |
-| `src/mcp.ts` | MCP 서버 진입점 (Claude/Cursor 연동, 23개 도구). 도구는 `src/mcp/tools-{parse,form,render,generate,lint,convert}.ts`, 경로 검증·파일 읽기는 `src/mcp/shared.ts` (테스트용 헬퍼 재수출) |
+| `src/mcp.ts` | MCP 서버 진입점 (Claude/Cursor 연동, 23개 도구). 도구는 `src/mcp/tools-{parse,form,render,generate,lint,convert}.ts`, 경로 검증·파일 읽기는 `src/mcp/shared.ts` (테스트용 헬퍼 재수출). 결과를 쓰는 도구는 쓸 파일을 모두 이름 지은 뒤 `assertNotInput` 으로 입력(문서·견본·그림·값 파일)과 파일 정체를 견주고 쓴다(55차 리뷰). 무거운 도구 20개는 `src/mcp/limits.ts` `heavyTool` 로 실행한다: 동시 2개·한 호출 10분, SDK 의 취소 신호와 시간 상한을 합친 signal 을 parse 로 넘기고, 멈춘 호출은 바로 오류로 답하되 일이 끝날 때까지 칸을 차지하며 `writeOutputFile` 이 AsyncLocalStorage 의 신호를 보고 쓰지 않는다 |
 | `src/print/renderer.ts` | 인쇄용 Chromium 공용 기동 `launchLockedPage`: JavaScript 끔·data:/about: 외 요청 차단·기동 한도 90초. 렌더 PDF도 공유 |
 | `src/render/rasterize.ts` | SVG → PNG 래스터 (sharp optional, render_document MCP용) + `rasterizePageSvg` 페이지 단위 png/jpeg(실배율 보고) |
 | `src/redact.ts` | PII 탐지·마스킹 엔진: 정규화·겹침 처리·마크다운 표 머리글 문맥(선형 시간). 룰 정의는 `redact-rules.ts`(번호형)·`redact-name-address.ts`(인명·주소) |

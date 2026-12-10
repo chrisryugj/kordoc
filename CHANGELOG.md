@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- MCP 쓰기 도구: 쓸 파일마다(쪽 파일 `_page_NNN`·조각·regions.json·tables.json 포함) 파일 정체(dev·ino)로 입력과 견주고, 하나라도 같으면 아무것도 쓰기 전에 거절한다. convert_to_hwpx 는 경로 글자만, extract_profile·render_document·crop_regions·extract_tables 는 아예 견주지 않아 출력 이름이 입력의 하드 링크(다른 이름·확장자)면 원본 HWP·HWPX 를 HWPX·JSON·SVG 로 덮고 성공이라 답했다(→ 원본 그대로, 거절). 값 파일(fill_form fields_file)·도장 그림(place_seal)·generate_document 의 모양 PDF·서식 프로필·그림·patch_document 교체 그림도 입력으로 본다. build_agency_pack 의 into_path 는 종전대로 출력과 같아도 된다(팩을 다 읽은 뒤 그 자리에 갱신)
+- MCP 무거운 도구(파싱·렌더·변환·생성·검수 20개, `src/mcp/limits.ts`): 동시 2개까지 돌고 넘는 호출은 차례를 기다리며, 한 호출은 10분(차례 포함)까지. 클라이언트 취소(notifications/cancelled)나 시간 상한이면 바로 오류로 답하고 같은 신호를 parse 의 `signal` 로 넘겨 다음 쪽 사이에서 멈춘다. 신호를 보지 않는 일(렌더·변환)은 끝날 때까지 칸을 차지하고, 멈춘 호출은 파일을 쓰지 않는다. 종전엔 모든 콜백이 `extra.signal` 을 보지 않아 0.3초 만에 취소한 2,000쪽 PDF parse_document 가 CPU 9.6초를 더 썼고(→ 0.05초, 최고 RSS 744 → 310MB) 상한이 없어 수식 OCR parse 4개를 함께 부르면 수식 모델이 4벌 올라갔다(→ 동시 2개라 많아야 2벌). detect_format·writing_guide·agency_pack_info 는 그대로
+- MCP build_agency_pack: 견본은 파일 정체로 한 번씩만(같은 경로·하드 링크·심볼릭 링크) 읽고, 읽기 전에 크기 합이 256MB 를 넘으면 거절한다. 같은 22.7MB 견본 경로 50개를 모두 메모리에 올려 RSS 1,474MB·22초였다(→ 289MB·0.5초, "같은 견본 파일 49건은 한 번만 썼습니다")
+
+### Added
+
+- `ParseOptions.signal`(`AbortSignal`): `parse()` 가 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부한다. 파서 코드는 그대로 두고 진행률 콜백 자리에서 끊는다(형식별 함수는 보지 않음). 400쪽 PDF 를 3쪽째 진행률에서 취소하면 4쪽까지만 읽는다
+
+### Fixed
+
+- MCP render_document: output_path 없는 PNG·JPEG 는 고른 쪽 가운데 앞 8쪽만 렌더한다. 응답에 8쪽만 담으면서 고른 쪽을 모두 래스터했다(144쪽 문서 pages "1-200": PNG 145장·11.2초 → 8장·1.8초). 고른 쪽이 더 있으면 "앞 8쪽만 응답에 담았습니다" 로 알리고, output_path 가 있으면 종전대로 모두 저장한다(`page-range` `firstPages`: 큰 범위를 펼치지 않고 작은 번호부터 n 쪽)
+- `extractTables`(MCP extract_tables·CLI tables): 같은 hp:tbl id 를 여러 표가 쓰는 HWPX(rhwp issue2019, id 모두 "0")는 같은 id 안에서 나온 차례로 렌더 영역과 짝짓고 조각은 짝지은 영역으로 붙인다. 16×3·3×2·4×3·1×3·1×3 표 다섯이 모두 첫 표의 영역(72,211 480×546)과 같은 PNG 를 받았다(→ 표마다 제 쪽·자리·조각). id 가 하나뿐인 표는 종전과 같다. MCP 는 조각 파일 이름이 겹치면 `_2`·`_3` 을 붙인다("0_page_007.png" 를 다섯 번 덮어썼다)
+- `extractTables`: 형식을 머리 바이트 대신 파서가 정한 형식으로 본다. XLS 를 HWP 로, DOCX·XLSX·PPTX 를 HWPX 로 렌더하려다 "렌더 실패 … FileHeader 스트림 없음" 같은 경고를 냈다(→ "xls 은 렌더 미지원", 표는 그대로)
+- HWP 3.x: `pages` 를 적용하지 못하면(파서가 쪽을 매기지 않음) PAGE_BOUNDARY_APPROXIMATE 경고. `pages: "2"` 가 문서 전체를 경고 없이 돌려주고 MCP parse_pages 는 "범위: 2" 를 달아 전체를 냈다(→ 글은 그대로, 경고와 "쪽 정보 없음" 안내)
+- 형식별 공개 함수(`parseHwpx`·`parseHwp`·`parsePdf` 등 11개): 옵션 충돌(`htmlTables` 와 `tableFormat`)과 틀린 OCR 옵션 값을 `parse()` 와 같은 규칙으로 거절한다(함께 줘도 성공했다). `parse()` 가 결과에 거는 후처리(`images: false` 바이트 떼기·`classifyTables`·`plain`·`htmlTables`·`htmlCellLinks`·쪽별 `pages`·`signal`)는 `parse()` 전용이라고 JSDoc 과 docs/usage.md 에 적는다(형식별 함수 출력은 그대로)
+- 코퍼스 전후 대조(514건: HWPX 180·HWP 180(HWP3 10 포함)·PDF 80·XLS 15·XLSX 15·DOCX 20·PPTX 15·HWPML 9): `parse()` 마크다운·블록 수·쪽·경고 차이 0, `pages: "2"` 는 HWP3 9건에 경고만 더해짐(글 그대로). `extractTables` 표 3,592개의 표 수·칸 글 차이 0. 영역이 바뀐 문서는 id 가 겹치는 2건(부모 표와 안쪽 표가 모두 id 100)뿐이고 XLS·XLSX·DOCX·PPTX 63건은 경고 문구만 바뀌었다. 조각까지 만든 61건(표 217개)은 issue2019 한 건의 표 4개 말고 영역·조각 바이트가 같다
+
 ## [4.25.71] - 2026-12-10
 
 ### Security
