@@ -35,7 +35,10 @@ export interface PdfLayoutLevel {
 }
 
 export interface PdfLayoutSpec {
+  /** 문서 전체 쪽 수 */
   pageCount: number
+  /** 앞에서부터 훑은 쪽 수(쪽 표본 상한 40) */
+  sampledPages: number
   /** 글머리 줄이 있어 잰 쪽(1부터) */
   measuredPages: number[]
   page: { widthMm: number; heightMm: number }
@@ -116,8 +119,8 @@ export function pdfFontFace(base: string): string | null {
 
 // ─── PDF → 쪽 표본 ───────────────────────────────
 
-/** PDF 의 쪽마다 글 조각(글머리표 글리프 복원 포함)·채움 사각형을 읽는다 */
-export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 40): Promise<LayoutPageSample[]> {
+/** PDF 의 앞 maxPages 쪽마다 글 조각(글머리표 글리프 복원 포함)·채움 사각형을 읽는다. pageCount 는 문서 전체 쪽 수 */
+export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 40): Promise<{ pages: LayoutPageSample[]; pageCount: number }> {
   const doc = await openHayro(buf instanceof Uint8Array ? buf : new Uint8Array(buf))
   try {
     const fontObjs = new Map<string, { name?: string; data?: Uint8Array; differences?: string[] } | null>()
@@ -152,7 +155,7 @@ export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 
       }
       pages.push({ width: view[2] - view[0], height: view[3] - view[1], items: texts, fills: pageFills(page.events, view) })
     }
-    return pages
+    return { pages, pageCount: doc.pageCount() }
   } finally { doc.close() }
 }
 
@@ -230,7 +233,8 @@ function isFolio(l: Line, pageW: number): boolean {
   return Math.abs((x1 + x2) / 2 - pageW / 2) < pageW * 0.15
 }
 
-export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec {
+/** pages 는 앞에서부터 훑은 쪽, pageCount 는 문서 전체 쪽 수(모르면 훑은 쪽 수) */
+export function measureLayoutFromPages(pages: LayoutPageSample[], pageCount = pages.length): PdfLayoutSpec {
   const warnings: string[] = []
   type Hit = { page: number; depth: number; marker: string; markerX: number; textX: number; size: number; font: string | null; pdfFont: string; next?: Line; line: Line }
   const hits: Hit[] = []
@@ -285,7 +289,9 @@ export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec
   if (!measured.length) warnings.push("글머리(□·ㅇ·-) 줄이 셋 이상인 쪽이 없어 단계·여백을 재지 못했습니다")
   const first = pages[0]
   return {
-    pageCount: pages.length,
+    // 종전엔 훑은 쪽 수(상한 40)를 문서 쪽 수로 내 408쪽 PDF 를 "쪽 40개 중" 으로 알렸다
+    pageCount: Math.max(pageCount, pages.length),
+    sampledPages: pages.length,
     measuredPages: measured,
     page: { widthMm: first ? mm(first.width) : 210, heightMm: first ? mm(first.height) : 297 },
     edges: measured.length ? { top: mm(median(edges.top)), bottom: mm(minOf(edges.bottom)), left: mm(median(edges.left)), right: mm(median(edges.right)) } : null,
@@ -299,6 +305,7 @@ export function measureLayoutFromPages(pages: LayoutPageSample[]): PdfLayoutSpec
 
 /** PDF 를 재서 모양 명세로 */
 export async function measurePdfLayout(buf: Uint8Array | ArrayBuffer): Promise<PdfLayoutSpec> {
-  return measureLayoutFromPages(await samplePdfLayout(buf))
+  const { pages, pageCount } = await samplePdfLayout(buf)
+  return measureLayoutFromPages(pages, pageCount)
 }
 

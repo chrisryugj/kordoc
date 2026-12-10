@@ -413,7 +413,8 @@ export function registerGenerateCommands(program: Command): void {
           process.stdout.write(JSON.stringify({ spec, preset, gongmun: result.gongmun, applied: result.applied, warnings: result.warnings }, null, 2) + "\n")
           return
         }
-        process.stdout.write(`쪽 ${spec.pageCount}개 중 ${spec.measuredPages.length}개를 쟀습니다 (${spec.page.widthMm}×${spec.page.heightMm}mm)\n`)
+        const sampled = spec.sampledPages < spec.pageCount ? ` 앞 ${spec.sampledPages}쪽을 훑어` : ""
+        process.stdout.write(`쪽 ${spec.pageCount}개 중${sampled} ${spec.measuredPages.length}개를 쟀습니다 (${spec.page.widthMm}×${spec.page.heightMm}mm)\n`)
         if (spec.edges) process.stdout.write(`가장자리 위 ${spec.edges.top}·아래 ${spec.edges.bottom}·왼쪽 ${spec.edges.left}·오른쪽 ${spec.edges.right}mm\n`)
         for (const lv of spec.levels) process.stdout.write(`${lv.depth}단계 ${lv.marker} ${lv.font ?? `(알 수 없는 글꼴 ${lv.pdfFont})`} ${lv.pt}pt · 부호 ${lv.markerMm}mm·글 ${lv.textMm}mm · ${lv.lines}줄\n`)
         if (spec.ref) process.stdout.write(`※ ${spec.ref.font ?? `(알 수 없는 글꼴 ${spec.ref.pdfFont})`} ${spec.ref.pt}pt\n`)
