@@ -6,7 +6,7 @@ import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
-import { toArrayBuffer, sanitizeError } from "../utils.js"
+import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
@@ -620,7 +620,7 @@ export function registerGenerateCommands(program: Command): void {
           text: z.string().max(100_000),
           table: z.object({ id: z.string().min(1).max(200), row: z.number().int().min(0).max(10_000), col: z.number().int().min(0).max(1_000) }).optional(),
         })).max(20_000).safeParse(input.blocks)
-        if (!checked.success) throw new Error(checked.error.issues.map((e) => `blocks.${e.path.map(String).join(".")}: ${e.message}`).join("; "))
+        if (!checked.success) throw new KordocError(checked.error.issues.slice(0, 5).map((e) => `blocks.${e.path.map(String).join(".")}: ${e.message}`).join("; "))
         const blocks = checked.data.map((b) => ({ id: b.id, text: b.text, ...(b.table ? { table: { id: b.table.id, row: b.table.row, col: b.table.col } } : {}) }))
         const opt = input.options ?? {}
         const presetKey = typeof opt.preset === "string" ? opt.preset.trim() : undefined
