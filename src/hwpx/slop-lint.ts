@@ -114,17 +114,23 @@ export function lintSlopText(text: string): GongmunLintFinding[] {
     if (VAGUE_END.test(body) && !CONCRETE.test(body)) vague.push({ line: i + 1, body })
   }
   // 연도 약칭 따옴표를 한 문서에서 섞어 씀("’26"과 "'26"). 한 가지로 맞춘다
-  const yq = new Map<string, number[]>()
+  // 따옴표마다 걸린 줄 번호와 처음 걸린 글("’25") — 줄 목록은 push 로 늘린다(매치마다 배열을 통째 복사하면 98만 자 5.8초)
+  const yq = new Map<string, { lines: number[]; first: string }>()
   fence = null
   lines.forEach((line, i) => {
     if (/^\s*(```+|~~~+)/.test(line)) { fence = fence === null ? "x" : null; return }
     if (fence !== null) return
-    for (const m of line.matchAll(/([’'])\d{2}(?=[.\s년])/g)) yq.set(m[1], [...(yq.get(m[1]) ?? []), i + 1])
+    for (const m of line.matchAll(/([’'])\d{2}(?=[.\s년])/g)) {
+      const e = yq.get(m[1])
+      if (e) e.lines.push(i + 1)
+      else yq.set(m[1], { lines: [i + 1], first: m[0] })
+    }
   })
   if (yq.size === 2) {
-    const [[major], [minor, at]] = [...yq].sort((a, b) => b[1].length - a[1].length)
-    findings.push({ line: at[0], match: `${minor}26`, rule: "SLOP_YEAR_QUOTE_MIX", severity: "warning",
-      message: `연도 약칭 따옴표를 섞어 씀('${major}' ${yq.get(major)!.length}곳, '${minor}' ${at.length}곳)`, suggest: `한 가지로: ${major}26` })
+    const [[major, maj], [minor, min]] = [...yq].sort((a, b) => b[1].lines.length - a[1].lines.length)
+    // 지적 글은 덜 쓴 따옴표가 처음 걸린 실제 글(원문에 있는 글이라 블록 검수가 위치를 찾는다), 제안은 같은 연도를 많이 쓴 따옴표로
+    findings.push({ line: min.lines[0], match: min.first, rule: "SLOP_YEAR_QUOTE_MIX", severity: "warning",
+      message: `연도 약칭 따옴표를 섞어 씀('${major}' ${maj.lines.length}곳, '${minor}' ${min.lines.length}곳)`, suggest: `한 가지로: ${major}${min.first.slice(1)}` })
   }
   for (const r of RULES) {
     const list = r.minCount ? pending.get(r.code) : undefined
