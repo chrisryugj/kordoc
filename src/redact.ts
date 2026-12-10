@@ -251,7 +251,7 @@ export function redactText(text: string, options?: RedactOptions): RedactTextRes
   assertMaskChar(maskChar)
   const rules = options?.rules ?? DEFAULT_REDACT_RULES
   if (text === "" || rules.length === 0) return { text, hits: [] }
-  const hits = detect(text, rules, maskChar, undefined, options?.modelSpans)
+  const hits = detectWithout(text, invisibleRanges(text), rules, maskChar, undefined, options?.modelSpans)
   return { text: applyHits(text, hits), hits }
 }
 
@@ -372,12 +372,35 @@ export function mdMarkerRanges(line: string): Array<[number, number]> {
   return out.sort((a, b) => a[0] - b[0])
 }
 
-/** 마크다운 한 줄 탐지 — 인라인 표지를 지운 사본에서 찾아 원문 오프셋·마스킹으로 되돌린다 */
+/**
+ * 폭 없는 글자: 폭 없는 빈칸·이음·끊음(U+200B~200D), 방향 표지(U+200E·200F·202A~202E·2066~2069), 낱말 잇기·보이지 않는
+ * 연산자(U+2060~2064), 줄 나눔 권고 붙임표(U+00AD), 몽골어 모음 구분(U+180E), 바이트 순서 표지(U+FEFF).
+ * 번호·전자우편 한가운데 끼면("010-1234-" + U+200B + "5678") 어느 룰에도 안 걸려서, 뺀 사본에서 찾고 자리·가림은 원문으로 되돌린다
+ */
+const INVISIBLE_RE = new RegExp("[" + [[0xad], [0x180e], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff]]
+  .map((r) => r.map((c) => String.fromCharCode(c)).join("-")).join("") + "]", "g")
+
+/** 폭 없는 글자 범위 [시작, 끝), 오름차순 */
+function invisibleRanges(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const m of text.matchAll(INVISIBLE_RE)) out.push([m.index as number, (m.index as number) + 1])
+  return out
+}
+
+/** 마크다운 한 줄 탐지: 인라인 표지·폭 없는 글자를 지운 사본에서 찾아 원문 오프셋·마스킹으로 되돌린다 */
 function detectMarkdownLine(
   line: string, rules: readonly RedactRule[], maskChar: string, headerAt?: (index: number) => string | undefined,
   modelSpans?: readonly ModelSpan[],
 ): RedactHit[] {
-  const markers = mdMarkerRanges(line)
+  const markers = [...mdMarkerRanges(line), ...invisibleRanges(line)].sort((a, b) => a[0] - b[0])
+  return detectWithout(line, markers, rules, maskChar, headerAt, modelSpans)
+}
+
+/** 범위(오름차순·겹치지 않음)를 지운 사본에서 찾아 원문 오프셋·마스킹으로 되돌린다. 지운 글자는 가린 결과에도 그대로 남는다 */
+function detectWithout(
+  line: string, markers: ReadonlyArray<[number, number]>, rules: readonly RedactRule[], maskChar: string,
+  headerAt?: (index: number) => string | undefined, modelSpans?: readonly ModelSpan[],
+): RedactHit[] {
   if (markers.length === 0) return detect(line, rules, maskChar, headerAt, modelSpans)
   let clean = ""
   const map: number[] = []

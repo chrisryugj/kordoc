@@ -61,3 +61,43 @@ describe("58차 주민등록번호: 붙여 쓴·빈칸 꼴", () => {
     assert.ok(redactMarkdown(md).text.includes("| 900101●●●●●●● | 850315●●●●●●● |"))
   })
 })
+
+describe("58차 폭 없는 글자가 낀 번호·전자우편", () => {
+  it("전화번호", () => {
+    const src = "연락처 010-1234-" + ZWSP + "5678"
+    const r = redactText(src)
+    assert.equal(r.text, "연락처 010-●●●●-" + ZWSP + "5678")
+    assert.deepEqual(r.hits.map((h) => [h.rule, h.index, h.length]), [["phone", 4, 14]])
+    assert.equal(r.hits[0].masked, r.text.slice(4, 18))
+    assert.equal(masked("010" + WJ + "-98" + SHY + "76-5432"), "010" + WJ + "-●●" + SHY + "●●-5432")
+  })
+  it("주민등록번호", () => {
+    const src = "주민등록번호 900101-" + RLM + "1234567 끝"
+    const r = redactText(src)
+    assert.equal(r.text, "주민등록번호 900101-" + RLM + "●●●●●●● 끝")
+    assert.deepEqual(r.hits.map((h) => [h.rule, h.index, h.length]), [["rrn", 7, 15]])
+    assert.equal(masked("9001" + ZWSP + "011234567"), "9001" + ZWSP + "01●●●●●●●")
+  })
+  it("전자우편", () => {
+    const src = "메일 ho" + ZWSP + "ng@exam" + BOM + "ple.com 으로"
+    const r = redactText(src)
+    assert.equal(r.text, "메일 h●" + ZWSP + "●●@exam" + BOM + "ple.com 으로")
+    assert.deepEqual(r.hits.map((h) => [h.rule, h.index, h.length]), [["email", 3, 18]])
+  })
+  it("마크다운 표·인라인 표지와 함께", () => {
+    const md = "| 성명 | 연락처 |\n| --- | --- |\n| 홍길동 | **010**-2345-" + ZWSP + "6789 |"
+    const r = redactMarkdown(md)
+    assert.ok(r.text.includes("**010**-●●●●-" + ZWSP + "6789"), r.text)
+    const h = r.hits[0]
+    assert.equal(r.text.slice(h.index, h.index + h.length), h.masked)
+    assert.equal(r.text.length, md.length)
+  })
+  it("문서 파일(HWPX) 본문에서도 가린다", async () => {
+    const hwpx = await markdownToHwpx("연락처 010-2345-" + ZWSP + "6789\n\n메일 gaon" + ZWSP + ".kim@example.go.kr")
+    const r = await redactDocument(hwpx)
+    assert.deepEqual(r.residual, [])
+    const zip = await JSZip.loadAsync(r.data!)
+    const xml = await zip.file("Contents/section0.xml")!.async("string")
+    assert.ok(!xml.includes("2345") && !xml.includes("kim@"), "본문에 원래 값이 남음")
+  })
+})
