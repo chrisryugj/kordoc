@@ -207,7 +207,8 @@ const RULES: LintRule[] = [
   // 시간 ─ 24시각제, 쌍점 붙여쓰기
   { code: "TIME_AMPM", severity: "error", pattern: /(오전|오후|아침|밤|낮)\s*\d{1,2}\s*시/g,
     message: "24시각제 숫자로 표기(오전/오후 사용 안 함)", suggest: "예) 09:00, 15:30" },
-  { code: "TIME_24H", severity: "warning", pattern: /(?<!\d)24\s*시(?!각)/g,
+  // "24시간"(기간: 24시간 운영·24시간 이내)·"24시각제"는 시각 24시가 아니다 (코퍼스 487건 적중 25건이 모두 "24시간")
+  { code: "TIME_24H", severity: "warning", pattern: /(?<!\d)24\s*시(?![각간])/g,
     message: "'24시'보다 다음 날 00:00 또는 '18:00까지' 권장", suggest: "예) 18:00" },
   { code: "TIME_COLON_SP", severity: "error", pattern: /\b\d{1,2}\s+:\s*\d{2}\b|\b\d{1,2}:\s+\d{2}\b/g,
     message: "시와 분 사이 쌍점은 양쪽을 붙여 씀", suggest: "예) 13:20" },
@@ -239,8 +240,9 @@ const RULES: LintRule[] = [
     message: "쌍점은 앞말에 붙이고 뒤는 한 칸 띄움", suggest: "예) 원장: 김갑동" },
   // ── 편람 보강 (v4.12.1) — pyhwpxlib Gongmun 검사·hwpx-skill gonmun_lint 대조로 빈 축 보충 ──
   // 금액 한글 병기 — 규정 시행규칙 제2조: 아라비아 숫자 다음 괄호 안에 한글로 적는다
-  // 한글 금액은 글자 묶음 사이에만 공백 — 공백 수량자가 겹치면 닫는 괄호 없는 긴 공백 줄에서 폭주했다(160칸 9.8초)
-  { code: "MONEY_HANGUL_MISMATCH", severity: "error", pattern: /금\s?(\d[\d,]*)원\s*[(（]\s*(?:금\s*)?([일이삼사오육칠팔구십백천만억조영]+(?:\s+[일이삼사오육칠팔구십백천만억조영]+)*)\s*원?\s*[)）]/g,
+  // 한글 금액은 글자 묶음 사이에만 공백 — 공백 수량자가 겹치면 닫는 괄호 없는 긴 공백 줄에서 폭주했다(160칸 9.8초).
+  // 끝 "원" 앞뒤 공백도 "원" 과 한 묶음으로(\s*원?\s* 는 "원" 이 없으면 공백 둘이 맞닿아 6.4만 칸 2.2초)
+  { code: "MONEY_HANGUL_MISMATCH", severity: "error", pattern: /금\s?(\d[\d,]*)원\s*[(（]\s*(?:금\s*)?([일이삼사오육칠팔구십백천만억조영]+(?:\s+[일이삼사오육칠팔구십백천만억조영]+)*)(?:\s*원)?\s*[)）]/g,
     check: moneyHangulCheck, message: "병기한 한글 금액이 숫자와 다름" },
   { code: "MONEY_NO_HANGUL", severity: "warning", pattern: /금\d[\d,]*원(?![\s]*[(（])/g,
     message: "금액은 숫자 다음 괄호 안에 한글 병기", suggest: "예) 금113,560원(금일십일만삼천오백육십원)" },
@@ -261,9 +263,11 @@ const RULES: LintRule[] = [
     message: "물결표(∼) 앞뒤는 붙여 씀", suggest: "예) 2. 20.∼2. 24., 09:00∼18:00" },
   // 두음법칙 — 어두의 "년도·년간·년말…" 은 "연도·연간·연말" (숫자 뒤 '2026년도' 는 정상). 서식의
   // 기입란("    년도", "( 년간)", "2026 년도")과 셀 하나가 "년도" 뿐인 표 머리글은 어두가 아니라
-  // 빈칸 뒤 접미라 제외한다 (v4.12.2, 별지서식 실측 28건 전부 이 꼴·기안문 0건)
+  // 빈칸 뒤 접미라 제외한다 (v4.12.2, 별지서식 실측 28건 전부 이 꼴·기안문 0건).
+  // 앞 낱말이 수량 표현("몇 년간"·"수 년간"·"50여 년간"·"십여 년간")이거나 영문 자리표시("n년도")면 '년'은 의존 명사라 어두가 아니다
+  // (코퍼스 487건 적중 3건이 모두 이 꼴)
   { code: "DUEUM_ERROR", severity: "warning",
-    pattern: /(?<![가-힣\d])(?<!\d[ \t]{1,3})(?<![(（>|][ \t]*)(?<![ \t][ \t])년(?:도별|도|간|말|초|차|세|내)(?![가-힣])(?![ \t]*(?:<\/t[dh]>|\|))/g,
+    pattern: /(?<![가-힣A-Za-z\d])(?<!\d[ \t]{1,3})(?<!(?:^|[^가-힣])(?:몇|수)[ \t]{1,3})(?<![\d십백천만]여[ \t]{1,3})(?<![(（>|][ \t]*)(?<![ \t][ \t])년(?:도별|도|간|말|초|차|세|내)(?![가-힣])(?![ \t]*(?:<\/t[dh]>|\|))/g,
     message: "어두의 '년'은 두음법칙에 따라 '연'으로 적음", suggest: "예) 연도, 연간, 연말, 연초" },
   // 외래어 표기 — 국립국어원 표기법 기준 흔한 오기 (사전 매칭)
   { code: "LOANWORD_ERROR", severity: "warning", pattern: LOANWORD_RE,
@@ -291,11 +295,35 @@ const RULES: LintRule[] = [
     message: "한 줄에 강조(**) 3회 이상 — 강조 남발은 생성형 AI 문체 흔적", suggest: "리드어·핵심 수치 한 곳만 강조" },
 ]
 
+/** CommonMark 백슬래시 이스케이프(역슬래시 + ASCII 구두점) — 파싱한 마크다운은 원문 글자 ~ * _ ` | # < ] 와 목록 머리 "1." 등에 단다 */
+const MD_ESCAPE = /\\([!-\/:-@\[-\x60{-~])/g
+
+/** 파싱한 마크다운 한 줄의 이스케이프를 푼 글과, 푼 글 자리 → 원래 줄 자리. 이스케이프가 없으면 null */
+function unescapeLine(raw: string): { text: string; rawAt: (at: number) => number } | null {
+  if (!raw.includes("\\")) return null
+  /** 지운 역슬래시마다 그 뒤 글자가 푼 글에서 놓인 자리(오름차순) */
+  const shifted: number[] = []
+  const text = raw.replace(MD_ESCAPE, (_m, ch: string, off: number) => { shifted.push(off - shifted.length); return ch })
+  if (!shifted.length) return null
+  // 푼 글 자리 at 의 원래 자리 = at + (at 자리까지 지운 역슬래시 수)
+  const rawAt = (at: number): number => {
+    let lo = 0, hi = shifted.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (shifted[mid] <= at) lo = mid + 1
+      else hi = mid
+    }
+    return at + lo
+  }
+  return { text, rawAt }
+}
+
 /**
  * 텍스트(마크다운 포함) 표기법 검수. 마크다운 펜스 코드블록(``` ~ ```) 안은
  * 건너뛴다 — 코드·URL이 날짜/쌍점 규칙에 오탐되는 것 방지.
  * opts.document: 완성 원고 검사(문서 단위 규칙 포함). opts.parsed: HWPX·HWP 등을 파싱한 글 — 연속 공백이 접히고
- * 원문 굵게가 `**` 로 옮겨져 원고 전용 규칙("끝."·붙임 2타, 강조 남발)은 판정할 수 없다(원문 "붙임  … 1부.  끝." 이 한 칸)
+ * 원문 굵게가 `**` 로 옮겨져 원고 전용 규칙("끝."·붙임 2타, 강조 남발)은 판정할 수 없다(원문 "붙임  … 1부.  끝." 이 한 칸).
+ * parsed 글은 줄마다 마크다운 이스케이프(\~ \* \.)를 풀어 판정하고, column·match 는 원래 줄 기준으로 돌려준다
  */
 export function lintGongmunText(text: string, opts?: { document?: boolean; parsed?: boolean; refEnDash?: boolean }): GongmunLintFinding[] {
   const findings: GongmunLintFinding[] = []
@@ -304,8 +332,8 @@ export function lintGongmunText(text: string, opts?: { document?: boolean; parse
   let fenceMarker: string | null = null
   const lines = text.split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const fence = line.match(/^\s*(```+|~~~+)/)
+    const raw = lines[i]
+    const fence = raw.match(/^\s*(```+|~~~+)/)
     if (fence) {
       const kind = fence[1][0]
       if (fenceMarker === null) fenceMarker = kind
@@ -313,7 +341,11 @@ export function lintGongmunText(text: string, opts?: { document?: boolean; parse
       continue
     }
     if (fenceMarker !== null) continue
-    const tableLine = /^\s*\|/.test(line) || /<t[dhr][\s>]/i.test(line)
+    const tableLine = /^\s*\|/.test(raw) || /<t[dhr][\s>]/i.test(raw)
+    // 파싱한 글은 원문 글자 ~ * _ ` 등이 마크다운 이스케이프(\~)로 와서 "2026. 6. 1.(월) \~ 6. 5.(목)" 의 요일·물결표 규칙이 안 걸렸다 —
+    // 이스케이프를 푼 글로 판정하고 위치·지적 글은 원래 줄 자리로 바꿔 돌려준다. 표 줄·펜스 판정은 원래 줄(글자 "\|" 로 시작하는 문단은 표가 아니다)
+    const esc = opts?.parsed ? unescapeLine(raw) : null
+    const line = esc ? esc.text : raw
     for (const r of RULES) {
       if (r.skipTable && tableLine) continue
       if (r.documentOnly && !opts?.document) continue
@@ -327,8 +359,11 @@ export function lintGongmunText(text: string, opts?: { document?: boolean; parse
         const checked = r.check ? r.check(m) : undefined
         if (checked === null) continue
         const lead = m[0].trim() ? m[0].length - m[0].trimStart().length : 0
+        const start = (m.index ?? 0) + lead
+        const match = m[0].trim() || m[0]
         findings.push({
-          line: i + 1, column: (m.index ?? 0) + lead + 1, match: m[0].trim() || m[0], rule: r.code,
+          line: i + 1, column: (esc ? esc.rawAt(start) : start) + 1,
+          match: esc ? raw.slice(esc.rawAt(start), esc.rawAt(start + match.length - 1) + 1) : match, rule: r.code,
           severity: r.severity, message: r.message, suggest: (checked || undefined) ?? dictSuggest(r.code, m[0]) ?? r.suggest,
         })
       }
