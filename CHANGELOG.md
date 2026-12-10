@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `validateHwpx`(CLI `validate`): 선언 해제 크기보다 큰 항목·해제 상한을 넘는 항목에서 ZipBombError 를 그대로 던져 검증 결과 없이 "오류" 로 끝났다. 그 항목의 문제("압축 해제 크기 초과")로 알리고 `ok: false`, 나머지 검사는 이어 간다. 손상된 압축으로 못 푸는 항목도 같다
 - 마크다운→HWPX(범용·공문서·견본), HWP→HWPX 변환, 기관 팩, 렌더용 HWP5→HWPX: XML 을 JSZip 에 문자열로 넘겨 16KB 조각마다 따로 UTF-8 로 바뀌었고, 조각 경계에 걸린 대리 쌍(이모지·확장 B 한자)이 U+FFFD 로 깨졌다. 바이트로 넘긴다(이모지 2만 자 문단: U+FFFD 4개 → 0, 확장 B 한자 2만 자 HWP 변환: 19,998자 → 20,000자). 코퍼스 HWP 1,700건 변환은 4바이트 글자 든 1건(U+FFFD 2 → 0) 말고 항목 바이트가 같고, hwp2hwpx 속성 0.99215·글 1·완전 70/232 그대로
 
 - 한국 공문서 PDF 표(`node bench/pdf-table-gt.mjs`, 708쌍 정답 표 2,333개, 채점기·정답·모수 그대로): exact 0.98286 → **0.98457**(40 → 36표), cellF1 0.99178 → **0.99243**, contentNED 0.98871 → **0.98962**(문서별 UP 6·DOWN 0). PDF 글·별표·점수·ODL 200문서 문서별 하락 0. 바꾼 것마다 잰 값은 아래와 같다

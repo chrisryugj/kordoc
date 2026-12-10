@@ -12,7 +12,7 @@
 
 import JSZip from "jszip"
 import { DOMParser } from "./xml/dom.js"
-import { readZipEntry } from "./hwpx/parser-shared.js"
+import { readZipEntry, ZipBombError } from "./hwpx/parser-shared.js"
 
 /** 검증에서 발견된 문제 하나 */
 export interface ValidateIssue {
@@ -67,10 +67,23 @@ export async function validateHwpx(buffer: ArrayBuffer | Uint8Array): Promise<Va
     issues.push({ message: `첫 zip 엔트리가 '${rawNames[0]}' — 'mimetype'이어야 함` })
   }
 
+  // 항목을 못 풀면(선언 크기보다 큰 항목·해제 상한 초과·손상된 압축) 던지지 않고 그 항목의 문제로 알린다.
+  // 종전엔 ZipBombError 가 그대로 올라가 검증 결과 없이 오류로 끝났다
+  const readText = async (name: string): Promise<string | null> => {
+    try {
+      return await readZipEntry(zip.files[name], "text")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      issues.push({ path: name, message: err instanceof ZipBombError ? `압축 해제 크기 초과(선언 크기와 다르거나 상한을 넘음): ${msg}` : `항목을 풀 수 없음: ${msg}` })
+      return null
+    }
+  }
+
   const nameset = new Set(names)
   if (nameset.has("mimetype")) {
-    const mt = (await readZipEntry(zip.files["mimetype"], "text")).trim()
-    if (mt !== EXPECTED_MIMETYPE) {
+    const raw = await readText("mimetype")
+    const mt = raw?.trim()
+    if (mt !== undefined && mt !== EXPECTED_MIMETYPE) {
       issues.push({ path: "mimetype", message: `내용이 '${mt}' — '${EXPECTED_MIMETYPE}'이어야 함` })
     }
   }
@@ -82,7 +95,8 @@ export async function validateHwpx(buffer: ArrayBuffer | Uint8Array): Promise<Va
   // XML 웰폼드 — warn 수준은 무시, error/fatalError만 문제로 취급
   for (const name of names) {
     if (!XML_SUFFIXES.some(s => name.endsWith(s))) continue
-    const text = await readZipEntry(zip.files[name], "text")
+    const text = await readText(name)
+    if (text === null) continue
     let firstError: string | null = null
     try {
       new DOMParser({
@@ -100,8 +114,8 @@ export async function validateHwpx(buffer: ArrayBuffer | Uint8Array): Promise<Va
   }
 
   // secCnt ↔ 실제 섹션 파일 수
-  if (nameset.has("Contents/header.xml")) {
-    const header = await readZipEntry(zip.files["Contents/header.xml"], "text")
+  const header = nameset.has("Contents/header.xml") ? await readText("Contents/header.xml") : null
+  if (header !== null) {
     const m = SECCNT_RE.exec(header)
     if (m) {
       const declared = Number(m[1])
@@ -118,8 +132,8 @@ export async function validateHwpx(buffer: ArrayBuffer | Uint8Array): Promise<Va
   // manifest href 실존 — content.hpf는 Contents/ 안에 있어 href는 그 위치 기준 상대경로("section0.xml")가
   // 표준(OCF)이지만, kordoc 생성기는 루트 기준 full path("Contents/section0.xml")로 쓴다. 두 관례 모두 유효로
   // 인정한다(한컴 원본은 상대경로 — 안 그러면 정상 파일에 오탐).
-  if (nameset.has("Contents/content.hpf")) {
-    const hpf = await readZipEntry(zip.files["Contents/content.hpf"], "text")
+  const hpf = nameset.has("Contents/content.hpf") ? await readText("Contents/content.hpf") : null
+  if (hpf !== null) {
     for (const m of hpf.matchAll(OPF_HREF_RE)) {
       const href = m[1]
       if (!nameset.has(href) && !nameset.has(`Contents/${href}`)) {
