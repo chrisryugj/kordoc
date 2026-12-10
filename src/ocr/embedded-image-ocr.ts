@@ -5,11 +5,14 @@
  * (parseImageDocument)라 OcrProvider 에도 그림 바이트를 그대로 넘긴다
  */
 
+import { createHash } from "crypto"
 import type { IRBlock, ImageData, ParseOptions, ParseWarning } from "../types.js"
 import { bmpToPng } from "../image/transcode.js"
 
 /** 이보다 좁거나 낮은 그림은 글을 담지 않는 장식으로 본다 (px) */
 const MIN_SIDE = 24
+/** 문서 하나에서 OCR 로 읽는 삽입 그림 수 상한(같은 바이트는 한 번으로 센다). 넘는 그림은 읽지 않고 PARTIAL_PARSE 경고 */
+export const MAX_EMBEDDED_OCR_IMAGES = 100
 
 /** OCR 을 돌렸나 — 블록에 그림 속 글을 하나라도 넣었으면 true (호출부가 마크다운을 다시 만든다) */
 export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions | undefined, warnings: ParseWarning[]): Promise<boolean> {
@@ -20,6 +23,11 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
   const fetchGate = (await import("./pdf-ocr.js")).newModelFetchGate()
   let inserted = false, unreadable = 0
   let failed: string | null = null
+  // 그림 바이트(SHA-256) → 읽은 블록. 같은 그림을 여러 번 참조하면 한 번만 읽는다(같은 PNG 400번 참조 13KB HWPX 가 54초)
+  const read = new Map<string, IRBlock[] | "unreadable">()
+  /** 상한에 닿아 읽지 않은 그림(서로 다른 바이트) */
+  const capped = new Set<string>()
+  let ocred = 0
   const walk = async (list: IRBlock[], depth: number): Promise<void> => {
     if (depth > 64) return
     for (let i = 0; i < list.length; i++) {
@@ -27,20 +35,31 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
       if (b.children) await walk(b.children, depth + 1)
       if (b.table) for (const row of b.table.cells) for (const cell of row) if (cell.blocks) await walk(cell.blocks, depth + 1)
       if (b.type !== "image" || !b.imageData || failed) continue
-      const bytes = ocrBytes(b.imageData)
-      if (!bytes) { unreadable++; continue }
-      if (await tooSmall(bytes)) continue
-      let found: IRBlock[]
-      try {
-        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-        found = (await parseImageDocument(buf, options, 1, fetchGate)).blocks
-      } catch (err) {
-        // 모델·sharp 가 없으면 그림마다 같은 실패라 한 번만 알리고 멈춘다
-        failed = err instanceof Error ? err.message : String(err)
-        continue
+      const key = `${b.imageData.mimeType}:${createHash("sha256").update(b.imageData.data).digest("hex")}`
+      let found = read.get(key)
+      const reused = found !== undefined
+      if (!reused) {
+        const bytes = ocrBytes(b.imageData)
+        if (!bytes) found = "unreadable"
+        else if (await tooSmall(bytes)) found = []
+        else if (ocred >= MAX_EMBEDDED_OCR_IMAGES) { capped.add(key); continue }
+        else {
+          ocred++
+          try {
+            const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+            found = (await parseImageDocument(buf, options, 1, fetchGate)).blocks
+          } catch (err) {
+            // 모델·sharp 가 없으면 그림마다 같은 실패라 한 번만 알리고 멈춘다
+            failed = err instanceof Error ? err.message : String(err)
+            continue
+          }
+        }
+        read.set(key, found)
       }
-      if (!found.length) continue
-      const placed = found.map(f => ({ ...f, pageNumber: b.pageNumber, bbox: undefined }))
+      if (found === "unreadable") { unreadable++; continue }
+      if (!found?.length) continue
+      // 두 번째 참조부터는 깊은 사본. 블록을 여러 자리에서 함께 쓰면 뒤 단계의 제자리 수정이 겹친다
+      const placed = found.map(f => ({ ...(reused ? structuredClone(f) : f), pageNumber: b.pageNumber, bbox: undefined }))
       list.splice(i + 1, 0, ...placed)
       i += placed.length
       inserted = true
@@ -48,6 +67,7 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
   }
   await walk(blocks, 0)
   if (unreadable) warnings.push({ code: "SKIPPED_IMAGE", message: `${unreadable}개 그림은 OCR 로 읽을 수 없는 형식(WMF·EMF 등)이라 건너뜀` })
+  if (capped.size) warnings.push({ code: "PARTIAL_PARSE", message: `삽입 그림 OCR 상한(문서당 ${MAX_EMBEDDED_OCR_IMAGES}개)에 닿아 그림 ${capped.size}개는 읽지 않음` })
   if (failed) warnings.push({ code: "OCR_FAILED", message: `삽입 그림 OCR 실패 — 그림 속 글 없이 계속: ${failed}` })
   return inserted
 }
