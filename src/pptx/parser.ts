@@ -472,7 +472,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
   const rel = [...rels.values()].find(r => r.type.endsWith(REL_NOTES))
   const file = rel ? zip.file(rel.target) : null
   if (!file) return ""
-  // 슬라이드 여럿이 같은 노트 파트를 가리키면 같은 노트를 슬라이드마다 다시 냈다 — 한 번만 읽는다
+  // 슬라이드 여럿이 같은 노트 파트를 가리키면 같은 노트를 슬라이드마다 다시 냈다: 한 번만 읽는다
   const first = readNotes.get(file.name)
   if (first !== undefined) {
     warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽 발표자 노트는 ${first}쪽과 같은 파트(${file.name})라 다시 읽지 않았습니다` })
@@ -511,7 +511,7 @@ export async function parsePptxDocument(
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
-  // 읽은 슬라이드·노트 파트 → 처음 읽은 쪽. sldId 여럿이 같은 파트를 가리키면 같은 글을 장마다 다시 냈다(12KB 100장 2억 자) —
+  // 읽은 슬라이드·노트 파트 → 처음 읽은 쪽. sldId 여럿이 같은 파트를 가리키면 같은 글을 장마다 다시 냈다(12KB 100장 2억 자) :
   // 해제 상한도 파트마다 따로라 막지 못했다. 쪽 번호는 그대로 두고 두 번째부터는 읽지 않는다
   const readSlides = new Map<string, number>()
   const readNotes = new Map<string, number>()

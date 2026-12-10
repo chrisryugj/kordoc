@@ -10,7 +10,7 @@ import { escapeGfm, sanitizeText } from "./table/builder.js"
 export const MEMO_TEXT_MAX = 2000
 const MEMO_CONTEXT = 500
 
-/** 블록 글의 표기를 푼다 — 링크 "[글](주소)" → 글, 리터럴 "\$"·"\<" → "$"·"<", 첨자·밑줄 표지는 뺀다. 메모 문단은 표기 없는 글이라
+/** 블록 글의 표기를 푼다: 링크 "[글](주소)" → 글, 리터럴 "\$"·"\<" → "$"·"<", 첨자·밑줄 표지는 뺀다. 메모 문단은 표기 없는 글이라
  *  블록 글과 그대로 견주면 $·링크가 든 문단의 메모가 블록을 못 찾았다 */
 const unmark = (s: string): string => s
   .replace(/\[([^\]]*)\]\([^)\s]*\)/g, "$1")
@@ -19,7 +19,7 @@ const unmark = (s: string): string => s
   .replace(/&#91;/g, "[").replace(/&#93;/g, "]")
 const squash = (s: string): string => sanitizeText(unmark(s)).replace(/\s+/g, "")
 
-/** 긴 문단은 메모 자리 둘레만, 긴 붙은 글은 앞 MEMO_TEXT_MAX 자만 — 한 문단에 메모 N 개면 결과가 N × 문단 길이였다(7KB ODT 메모 500개 JSON 302MB) */
+/** 긴 문단은 메모 자리 둘레만, 긴 붙은 글은 앞 MEMO_TEXT_MAX 자만: 한 문단에 메모 N 개면 결과가 N × 문단 길이였다(7KB ODT 메모 500개 JSON 302MB) */
 function clip(m: MemoNote): Pick<MemoNote, "anchor" | "paragraph" | "offset"> {
   const anchor = m.anchor.length > MEMO_TEXT_MAX ? m.anchor.slice(0, MEMO_TEXT_MAX) : m.anchor
   if (m.paragraph.length <= MEMO_TEXT_MAX) return { anchor, paragraph: m.paragraph, offset: m.offset }
@@ -38,7 +38,7 @@ function blockText(b: IRBlock): string {
 export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[]): MemoNote[] {
   const keys = blocks.map(b => squash(blockText(b)))
   let from = 0
-  // 바로 앞 메모와 같은 문단이면 찾은 블록이 같다 — 한 문단 메모 N 개가 문단 글을 N 번 견주지 않게
+  // 바로 앞 메모와 같은 문단이면 찾은 블록이 같다: 한 문단 메모 N 개가 문단 글을 N 번 견주지 않게
   let prev: { paragraph: string; from: number; i: number } | undefined
   return memos.map(m => {
     let i: number

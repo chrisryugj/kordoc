@@ -688,7 +688,7 @@ class OdtReader {
       cut ||= contentHeight > rowCap
       height = Math.min(contentHeight, rowCap)
     }
-    // 문서 표 칸 예산 — 앞 표들이 쓰고 남은 만큼만 행을 둔다
+    // 문서 표 칸 예산: 앞 표들이 쓰고 남은 만큼만 행을 둔다
     const room = Math.floor((MAX_TABLE_CELLS - this.cells) / Math.max(1, width * copies))
     if (height > room) {
       cut = true
@@ -701,7 +701,7 @@ class OdtReader {
     const coveredBy = new Array<OdtCell | undefined>(width)
     for (const sourceLayout of layouts) {
       if (rows.length >= height) break
-      // 놓일 반복 수만 센다 — 자른 뒤쪽 반복까지 copies 로 세면 글자 상한이 표 밖 칸 몫으로 찼다
+      // 놓일 반복 수만 센다: 자른 뒤쪽 반복까지 copies 로 세면 글자 상한이 표 밖 칸 몫으로 찼다
       const layout = { ...sourceLayout, repeat: Math.min(sourceLayout.repeat, height - rows.length) }
       const prototypes = layout.cells.filter(source => source.colAddr < width).map(source => {
         const cell = { ...source, repeat: Math.min(source.repeat, width - source.colAddr), colSpan: Math.min(source.colSpan, width - source.colAddr) }

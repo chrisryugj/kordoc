@@ -172,7 +172,7 @@ export function extractSheetCells(
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
   const bofOffset = records[bofIndex].offset
-  // 이스케이프한 SST 글 — 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
+  // 이스케이프한 SST 글: 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
   const escapedSst = new Map<number, string>()
 
   let i = bofIndex + 1

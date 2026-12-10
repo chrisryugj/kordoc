@@ -365,7 +365,7 @@ export function parseXlsDocumentSync(
       // 차트/매크로 등은 스킵
       continue
     }
-    // BoundSheet 여럿이 같은 시트 BOF 를 가리키면 같은 표를 시트 수만큼 다시 만들었다 — 한 번만 읽고 알린다
+    // BoundSheet 여럿이 같은 시트 BOF 를 가리키면 같은 표를 시트 수만큼 다시 만들었다: 한 번만 읽고 알린다
     const first = readBofs.get(bofIdx)
     if (first !== undefined) {
       warnings.push({ page: i + 1, message: `시트 "${meta.name}" 는 앞 시트 "${first}" 와 같은 시트 자리(lbPlyPos=${meta.lbPlyPos})를 가리켜 다시 읽지 않았습니다`, code: "PARTIAL_PARSE" })
