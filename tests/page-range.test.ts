@@ -7,7 +7,7 @@ import { parsePageRange, hasRequestedPagesAfter } from "../src/page-range.js"
 describe("hasRequestedPagesAfter", () => {
   it("작은 범위에서는 기존 파서의 관대한 문법·반올림·클램핑과 결과가 같다", () => {
     const specs: Array<string | number[]> = [
-      "", " ", "1-10", "0-3", "9-2", "1 - 4, 8", "3abc,5.9,6-foo", "+7,-2,foo", "99", "1,1,4",
+      "", " ", "1-10", "0-3", "9-2", "1 - 4, 8", "1~3, 6쪽", "2-4페이지", "99", "1,1,4",
       [], [0, 1, 3.4, 3.5, 11], [NaN, Infinity, -Infinity, 7.6],
     ]
     for (const spec of specs) for (const total of [0, 1, 5, 10]) for (const after of [0, 1, 3, 5, 10]) {
@@ -21,7 +21,8 @@ describe("hasRequestedPagesAfter", () => {
     assert.equal(hasRequestedPagesAfter("5001-1000000000", 5000, 5000), false)
     assert.equal(hasRequestedPagesAfter("1000000000-5001", 5000, 1_000_000_000), false)
     assert.equal(hasRequestedPagesAfter([5000.49, 5000.5], 5000, 5001), true)
-    assert.equal(hasRequestedPagesAfter("5001suffix", 5000, 5001), true)
+    assert.equal(hasRequestedPagesAfter("5001쪽", 5000, 5001), true)
+    assert.throws(() => hasRequestedPagesAfter("5001suffix", 5000, 5001), /읽지 못했습니다/)
   })
 })
 
@@ -90,9 +91,8 @@ describe("parsePageRange", () => {
       assert.equal(result.size, 0)
     })
 
-    it("잘못된 형식 무시", () => {
-      const result = parsePageRange("abc,1,xyz", 10)
-      assert.deepEqual([...result], [1])
+    it("읽지 못한 조각은 거절 (59차 리뷰: 종전엔 말없이 버리고 \"1-3쪽\" 은 1쪽만)", () => {
+      assert.throws(() => parsePageRange("abc,1,xyz", 10), /"abc" 를 읽지 못했습니다/)
     })
   })
 

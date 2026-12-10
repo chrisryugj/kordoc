@@ -1,6 +1,6 @@
 import { stripScriptTags } from "./script-tags.js"
 import { toPlainMarkdown } from "./plain-markdown.js"
-import { parsePageRange } from "./page-range.js"
+import { parsePageRange, pageRangeError } from "./page-range.js"
 import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
 import { memosMarkdown } from "./memo-notes.js"
@@ -117,7 +117,8 @@ function rejectedOptions(opts: ParseOptions | undefined): string | null {
   if (opts?.htmlTables && opts.tableFormat) return "htmlTables 와 tableFormat 은 함께 쓸 수 없습니다"
   // CLI 처럼 모르는 표 형식은 거절한다. 종전엔 "bogus" 를 받고 기본 표로 냈다
   if (opts?.tableFormat != null && opts.tableFormat !== "gfm") return `지원하지 않는 표 형식: ${String(opts.tableFormat)} (gfm)`
-  return validateOcrOptions(opts)
+  // 읽지 못한 쪽 범위 조각("1-3abc"·"첫쪽")은 거절한다. 종전엔 앞 숫자만 읽어 "1-3쪽" 이 1쪽만이었다
+  return pageRangeError(opts?.pages) ?? validateOcrOptions(opts)
 }
 
 /** 취소 신호를 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리에서 본다(파서 코드는 그대로). KordocError 라 PDF·HWP 파서가

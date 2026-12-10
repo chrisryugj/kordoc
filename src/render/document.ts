@@ -10,7 +10,7 @@
 import { readInputFile } from "../shared/input-file.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
-import { parsePageRange } from "../page-range.js"
+import { parsePageRange, pageRangeError } from "../page-range.js"
 import { renderHwpxPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
 import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
@@ -178,6 +178,9 @@ export async function renderDocumentToScene(input: RenderInput, options: SceneRe
 
 /** options.pages → 쪽 선택(선택 결과가 비면 KordocError). 없으면 전 쪽(undefined) */
 function pageSelect(options: SceneRenderOptions): PageSelect | undefined {
+  // 읽지 못한 쪽 범위 조각은 렌더 전에 거절한다
+  const bad = pageRangeError(options.pages)
+  if (bad) throw new KordocError(bad)
   return options.pages !== undefined
     ? (pageCount: number) => {
       const set = parsePageRange(options.pages!, pageCount)
