@@ -413,20 +413,21 @@ function detectWithout(
     cursor = me
   }
   keep(line.length)
-  // 모델 스팬도 표지를 지운 사본 좌표로 옮긴다 (스팬 안 표지는 빠지고 양 끝은 남은 글자로 맞춘다)
+  // 모델 스팬도 표지를 지운 사본 좌표로 옮긴다 (스팬 안 표지는 빠지고 양 끝은 남은 글자로 맞춘다).
+  // map 은 오름차순이라 양 끝을 이분 찾기로: 스팬마다 map 을 처음부터 훑으면 스팬 수 × 글 길이였다(80만 자·스팬 8천 개 7배)
   let cleanSpans: ModelSpan[] | undefined
   if (modelSpans?.length) {
     cleanSpans = []
+    // map[k] >= x 인 첫 k
+    const lowerBound = (x: number): number => {
+      let lo = 0, hi = map.length
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (map[mid] < x) lo = mid + 1; else hi = mid }
+      return lo
+    }
     for (const s of modelSpans) {
-      let a = -1
-      let b = -1
-      for (let k = 0; k < map.length; k++) {
-        if (map[k] < s.index) continue
-        if (map[k] >= s.index + s.length) break
-        if (a < 0) a = k
-        b = k + 1
-      }
-      if (a >= 0) cleanSpans.push({ ...s, index: a, length: b - a })
+      const a = lowerBound(s.index)
+      const b = lowerBound(s.index + s.length)
+      if (a < b) cleanSpans.push({ ...s, index: a, length: b - a })
     }
   }
   const hits = detect(clean, rules, maskChar, headerAt ? (i) => headerAt(map[i] ?? i) : undefined, cleanSpans)
@@ -455,6 +456,12 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
   const headers = tableHeaderContext(lines)
   const hits: RedactHit[] = []
   const spans = options?.modelSpans
+  // 스팬을 시작 자리 차례로 한 번 훑는다: 줄마다 스팬 전체를 거르면 줄 수 × 스팬 수였다.
+  // active = 이 줄 끝 앞에서 시작해 아직 안 끝난 스팬의 원래 순번. 줄 안 차례는 원래 순서 그대로(detect 는 먼저 온 스팬이 자리를 차지한다)
+  // (index 가 NaN 인 스팬은 종전에도 어느 줄에도 들지 않았다. 정렬에 넣으면 뒤 스팬의 차례를 막는다)
+  const order = spans ? spans.map((_, k) => k).filter((k) => !Number.isNaN(spans[k].index)).sort((a, b) => spans[a].index - spans[b].index) : []
+  let next = 0
+  let active: number[] = []
   let offset = 0
   const outLines = lines.map((line, i) => {
     if (line.includes("data:image/") || line === "" || rules.length === 0) {
@@ -463,11 +470,16 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
     }
     // 문서 오프셋의 모델 스팬을 이 줄 좌표로 (줄을 넘는 스팬은 줄마다 잘린 조각으로)
     const lineEnd = offset + line.length
-    const lineSpans = spans?.filter((s) => s.index < lineEnd && s.index + s.length > offset)
-      .map((s) => {
+    let lineSpans: ModelSpan[] | undefined
+    if (spans) {
+      while (next < order.length && spans[order[next]].index < lineEnd) active.push(order[next++])
+      active = active.filter((k) => spans[k].index + spans[k].length > offset)
+      lineSpans = active.slice().sort((a, b) => a - b).map((k) => {
+        const s = spans[k]
         const a = Math.max(s.index, offset)
         return { ...s, index: a - offset, length: Math.min(s.index + s.length, lineEnd) - a }
       })
+    }
     const lineHits = detectMarkdownLine(line, rules, maskChar, headers.get(i), lineSpans)
     for (const h of lineHits) hits.push({ ...h, index: h.index + offset })
     offset += line.length + 1
