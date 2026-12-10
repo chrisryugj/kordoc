@@ -456,12 +456,22 @@ function findVerticalCut(items: NormItem[]): CutInfo {
 /** A narrow vertical gap is a column gutter when both sides hold several full
  * prose lines side by side (not a label column or stacked blocks). */
 function isProseGutter(items: NormItem[], x: number): boolean {
+  // 위에서 아래로 훑어 줄은 y 내림차순으로 생기고, 조각이 드는 줄(2pt 안 첫 줄)의 자리도 내려가기만 한다 — 줄마다 찾으면
+  // 조각 × 줄이라 3줄 식 1만 6천 묶음 쪽이 수 초였다. 좌표가 수가 아닌 조각·줄은 종전처럼 어느 줄과도 안 묶인다
   const sideLines = (side: NormItem[]) => {
     const lines: { y: number; chars: number; left: number; right: number }[] = []
+    const finite: typeof lines = []
+    let p = 0
     for (const item of [...side].sort((a, b) => b.y - a.y)) {
-      const line = lines.find(l => Math.abs(l.y - item.y) <= 2)
+      const ok = Number.isFinite(item.y)
+      if (ok) while (p < finite.length && finite[p].y > item.y + 2) p++
+      const line = ok && p < finite.length ? finite[p] : undefined
       if (line) { line.chars += item.text.length; line.left = Math.min(line.left, item.x); line.right = Math.max(line.right, item.x + item.w) }
-      else lines.push({ y: item.y, chars: item.text.length, left: item.x, right: item.x + item.w })
+      else {
+        const l = { y: item.y, chars: item.text.length, left: item.x, right: item.x + item.w }
+        lines.push(l)
+        if (ok) finite.push(l)
+      }
     }
     return lines
   }

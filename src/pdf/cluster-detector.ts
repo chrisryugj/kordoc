@@ -1390,6 +1390,10 @@ function buildClusterTable(
 
   // 후처리 1: 단일 열 연속 행 → 이전 행에 역방향 병합 (multi-line 셀)
   // 조건: 1개 열만 내용 + col0 비어있음 + 리스트 마커(○-·)로 시작하지 않음
+  // 합친 칸 글은 끝에 한 번만 잇는다. 합칠 때마다 이으면 이어지는 행 수천 개가 글줄을 행마다 앞 행으로 옮기고 다시 이어 글줄 수의
+  // 제곱만큼 글이 쌓였다(3줄 식 8천 묶음 1.07GB). 판정은 칸 글이 비었는지와 머리 글자만 보고, 이은 글은 앞 글줄의 글로 시작하므로
+  // 받은 칸에는 제 글(비었으면 붙은 행 글)을 그대로 둔다
+  const mergedInto: number[][][] = cells.map(row => row.map(() => []))
   for (let r = numRows - 1; r >= 1; r--) {
     const nonEmptyCols = cells[r].filter(c => c.text.trim()).length
     if (nonEmptyCols !== 1) continue
@@ -1404,13 +1408,24 @@ function buildClusterTable(
         if (cells[pr].some(c => c.colSpan > 1)) break
         for (let c = 0; c < numCols; c++) {
           if (!cells[r][c].text.trim()) continue
-          pushAll(lines[pr][c], lines[r][c])
-          cells[pr][c].text = textOf(pr, c)
+          mergedInto[pr][c].push(r)
+          if (!cells[pr][c].text.trim()) cells[pr][c].text = cells[r][c].text
         }
         for (let c = 0; c < numCols; c++) cells[r][c].text = ""
         break
       }
     }
+  }
+  // 받은 칸 = 제 글줄 + 붙은 행마다 (그 행 글줄 + 그 행이 받은 글줄) 차례
+  for (let r = 0; r < numRows; r++) for (let c = 0; c < numCols; c++) {
+    if (!mergedInto[r][c].length || !cells[r][c].text) continue
+    const all: ClusterCellLine[] = [], stack = [r]
+    while (stack.length) {
+      const s = stack.pop()!
+      pushAll(all, lines[s][c])
+      for (let k = mergedInto[s][c].length - 1; k >= 0; k--) stack.push(mergedInto[s][c][k])
+    }
+    cells[r][c].text = joinClusterCellLines(all, boxes[c], lex)
   }
 
   // 후처리 2: 번호만 있는 행(col0+마지막열만 값) → 다음 내용 행과 순방향 병합
