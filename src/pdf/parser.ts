@@ -18,7 +18,7 @@ import { CELL_LINES, CLIP_TABLES, IMAGE_CELLS } from "./table-meta.js"
 import { extractImageRegions, extractLines } from "./line-detector.js"
 import { mergeOcrImageRegions, type ImageRegion } from "./ocr-region-merge.js"
 import { openHayro, HayroOpenError, HayroLimitError, type HayroDoc } from "./hayro.js"
-import { hayroTextPage, hayroFontInfo } from "./hayro-text.js"
+import { hayroTextPage, hayroFontInfo, MAX_GLYPH_TEXT } from "./hayro-text.js"
 import { hayroOps, hayroFontData } from "./hayro-ops.js"
 import { pdfInfo, pdfLinkAnnotations } from "./hayro-meta.js"
 import { OPS } from "./ops.js"
@@ -224,6 +224,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       try {
         const page = hayroTextPage(doc, i)
         if (page.cut) warnings.push({ page: i, message: `페이지 ${i} 해석이 일 상한(연산자·폼 그리기·계획 크기)에 닿아 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+        if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.
         const [viewX1, viewY1, viewX2, viewY2] = doc.pageView(i - 1) as [number, number, number, number]

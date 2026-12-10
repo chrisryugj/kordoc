@@ -55,6 +55,8 @@ export interface HayroTextPage {
   fontNames: Map<string, string>
   /** 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다 */
   cut: boolean
+  /** MAX_GLYPH_TEXT 자를 넘어 자른 글리프 글(문자열 표 항목) 수 */
+  clippedGlyphTexts: number
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -90,11 +92,38 @@ function applyActualText(ev: ArrayLike<number> & { [i: number]: number }, strs: 
   }
 }
 
+/**
+ * 글리프 하나가 매기는 글의 상한(글자 수). ToUnicode 는 글리프 하나를 합자·결합 글자 몇 자로 매긴다(코퍼스 PDF 1,911개, 글리프 1,193만 개에서
+ * 여러 글자 매김은 최대 2자). 글리프 하나를 아주 긴 글로 매기면 그 글리프를 찍을 때마다 글이 불어 1.4KB PDF 가 4초 만에 RSS 3GB 를 넘었다
+ */
+export const MAX_GLYPH_TEXT = 32
+
+/** 글리프가 가리키는 여러 글자 매김(문자열 표)을 앞 MAX_GLYPH_TEXT 자로 자른다(제자리). 자른 문자열 수 */
+function clipGlyphTexts(ev: ArrayLike<number>, strs: string[]): number {
+  let clipped = 0
+  const seen = new Set<number>()
+  for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
+    if (ev[i] !== GLYPH || ev[i + 1]! >= 0) continue
+    const k = -ev[i + 1]! - 1
+    if (seen.has(k)) continue
+    seen.add(k)
+    const s = strs[k]
+    if (s === undefined || s.length <= MAX_GLYPH_TEXT) continue
+    const chars = Array.from(s)
+    if (chars.length <= MAX_GLYPH_TEXT) continue
+    strs[k] = chars.slice(0, MAX_GLYPH_TEXT).join("")
+    clipped++
+  }
+  return clipped
+}
+
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
   const { events, strings, cut } = doc.events(pageNumber - 1)
+  // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서
+  const clippedGlyphTexts = clipGlyphTexts(events, strings)
   applyActualText(events, strings)
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut }
+  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts }
 }
 
 /** 글꼴 열쇠(hy_객체번호_세대)의 사전 정보 */
@@ -127,7 +156,7 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
 const PJ = 16
 
 /** @param view pdfjs page.view [x0,y0,x1,y1] — 이 상자 밖에 찍히는 글자는 pdfjs 처럼 버린다(자리만 나아가고 조각·끝자리는 그대로) */
-function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut"> {
+function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts"> {
   const items: PdfTextItem[] = []
   const fonts: string[] = []
   const fontNames = new Map<string, string>()

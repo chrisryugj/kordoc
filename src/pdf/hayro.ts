@@ -52,6 +52,30 @@ function module(): Promise<WebAssembly.Module> {
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 
+/**
+ * 문자열 표 항목 하나를 읽는 상한(UTF-8 바이트). 항목은 글꼴 이름·그림 열쇠·/ActualText·여러 글자 글리프 글인데 코퍼스 PDF 1,911개에서
+ * 가장 긴 것이 52바이트다. 엔진은 글리프마다 매긴 글을 따로 싣는다: 글리프 하나를 1만 자로 매기고 2만 번 찍은 1.4KB PDF 는 표가 600MB 라,
+ * 통째로 풀고 나누면 JS 쪽에 그만큼이 두 벌 더 들었다. 항목마다 상한까지만 푼다(글리프 글은 hayro-text 가 다시 32자로 자른다)
+ */
+const MAX_STRING_BYTES = 4096
+
+/** \u0001 로 나눈 문자열 표 — 항목마다 MAX_STRING_BYTES 까지만(UTF-8 글자 경계에서) 푼다 */
+function splitStrings(b: Uint8Array): string[] {
+  const out: string[] = []
+  for (let s = 0; ; ) {
+    let e = b.indexOf(1, s)
+    if (e < 0) e = b.length
+    let end = e
+    if (end - s > MAX_STRING_BYTES) {
+      end = s + MAX_STRING_BYTES
+      while (end > s && (b[end]! & 0xc0) === 0x80) end--
+    }
+    out.push(decoder.decode(b.subarray(s, end)))
+    if (e === b.length) return out
+    s = e + 1
+  }
+}
+
 /** 열린 PDF 한 개. 쪽 번호는 0부터 */
 export interface HayroDoc {
   pageCount(): number
@@ -139,7 +163,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
       const rc = w.events(page)
       if (rc === -2) throw new HayroLimitError()
       if (rc < 0) throw new Error(text())
-      const events = f64(), strings = text().split("\u0001")
+      const events = f64(), strings = splitStrings(bytesView())
       return { events, strings, cut: w.page_work() !== 0 }
     }),
     pageView: page => call(() => { w.page_view(page); return Array.from(f64()) }),
