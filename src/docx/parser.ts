@@ -15,6 +15,7 @@ import { blocksToMarkdown } from "../table/builder.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { docxComments } from "./comments.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { effectiveChildElements, findElements, getAttr, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
@@ -98,6 +99,7 @@ async function parseHeaderFooterBlocks(
   numbering: Map<string, Map<number, NumberingInfo>>,
   footnotes: Map<string, string>,
   warnings: ParseWarning[],
+  countText: (root: Node) => void,
 ): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   const seenParts = new Set<string>()
@@ -111,6 +113,7 @@ async function parseHeaderFooterBlocks(
     if (!file) continue
     const xml = await readZipEntry(file, "text")
     const partDoc = parseXml(xml, warnings, path)
+    countText(partDoc)
     const relsFile = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"))
     const partRels = relsFile ? parseRels(await readZipEntry(relsFile, "text"), warnings, relsFile.name) : new Map<string, string>()
     const found: IRBlock[] = []
@@ -240,6 +243,17 @@ export async function parseDocxDocument(
   // 차트·SmartArt 관계 id → 표·목록 블록 (본문 문단의 a:graphicData 가 가리킨다)
   // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
   const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels) : new Map<string, IRBlock[]>()
+  // 본문 글자 예산 — 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다)로 잰다
+  const text = textBudget("DOCX")
+  const refLength = (el: Element): number => {
+    if (matchesLocal(el, "footnoteReference")) return footnotes.get(getAttr(el, "id") ?? "")?.length ?? 0
+    if (matchesLocal(el, "endnoteReference")) return footnotes.get(`e:${getAttr(el, "id") ?? ""}`)?.length ?? 0
+    const chart = matchesLocal(el, "chart")
+    if (!chart && !matchesLocal(el, "relIds")) return 0
+    return (graphicParts.get(getAttr(el, chart ? "id" : "dm") ?? "") ?? []).reduce((n, b) => n + blockTextLength(b), 0)
+  }
+  const countText = (root: Node): void => spendText(text, xmlTextLength(root, refLength))
+  countText(bodyEl)
   // 그림 관계 id → 쪽. 본문 워크에서 링크되지 않아 문서 끝에 붙는 그림(표 칸 안 등)에 쓴다
   const imagePages = new Map<string, number>()
   let page = 1
@@ -315,8 +329,8 @@ export async function parseDocxDocument(
   }
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
-  blocks.unshift(...await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings))
-  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings)
+  blocks.unshift(...await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText))
+  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
   const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage

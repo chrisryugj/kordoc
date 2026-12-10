@@ -9,6 +9,7 @@ import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredLis
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { MAX_DOC_TEXT } from "../text-budget.js"
 import { DOMParser } from "../xml/dom.js"
 
 const NS = "urn:oasis:names:tc:opendocument:xmlns:"
@@ -25,7 +26,8 @@ const XML = "http://www.w3.org/XML/1998/namespace"
 
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
 const MAX_ZIP_ENTRIES = 10_000
-const MAX_TEXT_LENGTH = 16 * 1024 * 1024
+/** 본문 글자 상한 — 형식 공통 값(text-budget.ts) */
+const MAX_TEXT_LENGTH = MAX_DOC_TEXT
 const BLOCK_WRAPPERS = new Set([
   "section", "index-body", "index-title", "table-of-content", "alphabetical-index",
   "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph",

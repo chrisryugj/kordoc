@@ -25,6 +25,7 @@ import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.
 import { mathSpan } from "../math-span.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
+import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget } from "../text-budget.js"
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
@@ -340,6 +341,8 @@ interface SlideContext {
   content?: Map<Element, boolean>
   /** 읽은 차트·SmartArt 파트 → 블록 (문서 하나) */
   graphics: Map<string, IRBlock[]>
+  /** 문서 하나의 본문 글자 예산 — 슬라이드·노트 글은 읽기 전에 원문으로, 차트·SmartArt 글은 낼 때 센다 */
+  text: TextBudget
 }
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
@@ -391,7 +394,10 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
   // 같은 파트는 한 번만 풀고 읽는다: 그래픽 틀 여럿이 한 차트 파트를 가리키면 틀마다 다시 풀었다
   const key = `${isDiagram ? "d" : "c"}:${file.name}`
   const cached = ctx.graphics.get(key)
-  if (cached) return cached.map(b => onPage(b, ctx.page))
+  if (cached) {
+    for (const b of cached) spendText(ctx.text, blockTextLength(b))
+    return cached.map(b => onPage(b, ctx.page))
+  }
   let blocks: IRBlock[] = []
   try {
     const xml = await readZipEntry(file, "text")
@@ -404,6 +410,7 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
     // 깨진 차트 파트 하나가 문서 전체를 실패로 만들지 않게 — 부른 쪽이 미지원 경고를 남긴다 (DOCX·XLSX 와 같다)
   }
   ctx.graphics.set(key, blocks)
+  for (const b of blocks) spendText(ctx.text, blockTextLength(b))
   return blocks
 }
 
@@ -706,7 +713,7 @@ function notesBody(paras: Para[]): string {
 }
 
 /** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글. 문단·글머리는 notesBody 꼴로 (종전엔 공백 하나로 이어 붙였다) */
-async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[], page: number, readNotes: Map<string, number>): Promise<string> {
+async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[], page: number, readNotes: Map<string, number>, text: TextBudget): Promise<string> {
   const rel = [...rels.values()].find(r => r.type.endsWith(REL_NOTES))
   const file = rel ? xmlPart(zip, rel.target, warnings) : null
   if (!file) return ""
@@ -718,6 +725,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
   }
   readNotes.set(file.name, page)
   const tree = findPath(parseXml(await readZipEntry(file, "text"), warnings, file.name).documentElement, "cSld", "spTree")
+  if (tree) spendText(text, xmlTextLength(tree))
   const paras: Para[] = []
   for (const sp of tree ? childrenByLocalName(tree, "sp") : []) {
     const txBody = findChildByLocalName(sp, "txBody")
@@ -751,6 +759,7 @@ export async function parsePptxDocument(
   const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
   const orderBudget = { left: ORDER_BUDGET }
   const graphics = new Map<string, IRBlock[]>()
+  const text = textBudget("PPTX")
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -787,10 +796,11 @@ export async function parsePptxDocument(
     const first = blocks.length // 이 슬라이드의 첫 블록 — 메모의 블록 순번을 이 슬라이드 안에서 찾는다
     const tree = findPath(root, "cSld", "spTree")
     if (tree) {
+      spendText(text, xmlTextLength(tree))
       const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
-      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics }, blocks)
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics, text }, blocks)
     }
-    const notes = await notesText(zip, rels, warnings, page, readNotes)
+    const notes = await notesText(zip, rels, warnings, page, readNotes, text)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
     if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
     // 슬라이드 메모(댓글) — 본문에 섞지 않고 결과 memos 로 (DOCX·HWPX 메모와 같다)
