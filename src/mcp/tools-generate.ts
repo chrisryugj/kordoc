@@ -69,7 +69,7 @@ export function registerGenerateTools(server: McpServer): void {
       layout_path: z.string().optional().describe("모양을 따라 할 보고서 PDF 절대 경로: 쪽 여백·줄간격·단계별(□ㅇ-※) 글꼴·크기·장 번호칸 색을 재서 preset 위에 적용(직접 준 옵션이 우선, 굵기는 프리셋 값). preset 과 함께"),
       // 값 집합·범위는 gongmun-surface SSOT에서 파생 (CLI와 드리프트 불가 — v4.0.4 영역1-1)
       preset: z.enum(Object.keys(PRESET_ALIAS) as [string, ...string[]]).optional()
-        .describe("공문서 프리셋: 지정 시 한국 행정 공문서 표준 서식 적용. '개조식'=정부 표준 개조식 보고서(표지·목차·로마숫자 장 헤더 자동 + □○-※ 부호별 폰트), '업무보고'=중앙부처 업무보고(##=Ⅰ 장 띠, ###=파란 숫자칸 절, ####=남색 소제목 박스, #####=① 하늘색 항목 띠, > ▪…=연노랑 성과 요약박스, ## 별첨 …=별첨 띠, ❶⇒ 부호 보존, 함초롬바탕 15·각주 맑은 고딕 12), '서울방침'=서울시 방침서(# 제목 뒤 '- 부제 -' 줄=파랑 부제·☎ 줄=담당자 행·> =요약박스, ##=[Ⅰ] 장 상자, ###=파란 번호 절 띠, ####=❶ 과제 소제목, □ HY견고딕 17·ㅇ 한컴돋움 15 굵게·- 휴먼명조 14·▸ 13, 줄간격 200%), '광진구'=광진구 보고서(# 제목 뒤 날짜 줄 '2026\\. 10. 28.(수)'·☎ 담당 줄=머리 표 둘째 줄, > =바탕 없는 요지 상자, ##=Ⅰ 네모 칸 장 제목+밑줄, '⇒ …' 줄=결론 점선 상자, 본문의 > 인용=※ 참고 점선 회색 상자, 표 첫 칸에 '우리 구'·'광진' 이 든 줄=강조 바탕, □ HY견고딕 16·○ 신명 태명조 15·- 14, 두 글자 □ 제목은 '현    황'처럼 띄움. 글은 writing_guide(agency='광진구') 규칙대로), '보도자료'=머리박스+제목 25pt+□→ㅇ→*(각주) 체계. 미지정 시 범용 마크다운 변환"),
+        .describe("공문서 프리셋: 지정 시 한국 행정 공문서 표준 서식 적용. '개조식'=정부 표준 개조식 보고서(표지·목차·로마숫자 장 헤더 자동 + □○-※ 부호별 폰트), '업무보고'=중앙부처 업무보고(##=Ⅰ 장 띠, ###=파란 숫자칸 절, ####=남색 소제목 박스, #####=① 하늘색 항목 띠, > ▪…=연노랑 성과 요약박스, ## 별첨 …=별첨 띠, ❶⇒ 부호 보존, 함초롬바탕 15·각주 맑은 고딕 12), '서울방침'=서울시 방침서(# 제목 뒤 '- 부제 -' 줄=파랑 부제·☎ 줄=담당자 행·> =요약박스, ##=[Ⅰ] 장 상자, ###=파란 번호 절 띠, ####=❶ 과제 소제목, □ HY견고딕 17·ㅇ 한컴돋움 15 굵게·- 휴먼명조 14·▸ 13, 줄간격 200%), '광진구'=광진구 보고서(# 제목 뒤 날짜 줄 '2026\\. 10. 28.(수)'·☎ 담당 줄=머리 표 둘째 줄, > =바탕 없는 요지 상자, ##=Ⅰ 네모 칸 장 제목+밑줄, '⇒ …' 줄=결론 점선 상자, 본문의 > 인용=※ 참고 점선 회색 상자, 표 첫 칸에 '우리 구'·'광진' 이 든 줄=강조 바탕, □ HY견고딕 16·○ 신명 태명조 15·- 14, 두 글자 □ 제목은 '현    황'처럼 띄움. 글은 writing_guide(agency='광진구') 규칙대로), '보도자료'=머리박스+제목 25pt+□→ㅇ→*(각주) 체계. 미지정 시 범용 마크다운 변환(이때 font·org·toc·cover·approval 같은 공문서 서식 옵션을 주면 오류)"),
       font: z.enum(BODY_FONTS).optional().describe("본문 글꼴(공문서 모드): myeongjo=명조 계열(개조식·보고서·계획서는 실측 휴먼명조, 그 외 함초롬바탕), gothic=맑은 고딕"),
       body_pt: z.number().int().min(BODY_PT_RANGE.min).max(BODY_PT_RANGE.max).optional().describe("본문 글자 크기(pt, 공문서 모드). 기본: 기안문 12, 보고서·계획서·통지 15"),
       line_spacing: z.number().int().min(LINE_SPACING_RANGE.min).max(LINE_SPACING_RANGE.max).optional().describe("본문 줄간격(%, 공문서 모드). 기본: 프리셋별 실측값(기안문 160, 회의록 130 등)"),
@@ -168,6 +168,14 @@ export function registerGenerateTools(server: McpServer): void {
 
         if (layout_path !== undefined && !preset) {
           return { content: [{ type: "text", text: "오류: layout_path 는 preset 과 함께 지정해야 합니다" }], isError: true }
+        }
+        // 공문서 옵션은 preset 이 있을 때만 쓰인다. 종전엔 preset 없이 준 값을 말없이 버리고 범용으로 성공했다(layout_path·template_path 처럼 오류)
+        if (!preset) {
+          const gongmunOnly: Record<string, unknown> = { font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press }
+          const ignored = Object.keys(gongmunOnly).filter((k) => gongmunOnly[k] !== undefined)
+          if (ignored.length) {
+            return { content: [{ type: "text", text: `오류: ${ignored.join(", ")} 은(는) 공문서 서식 옵션이라 preset 과 함께 써야 합니다. preset 을 주거나(예: "보고서"·"기안문") 이 옵션을 빼고 범용으로 생성하세요` }], isError: true }
+          }
         }
 
         // 조립은 gongmun-surface SSOT(buildGongmunOptions) — CLI와 의미론 공유 (v4.0.4)

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 메모 넣기(`addMemoHwpx`·MCP `add_memo`): 앵커가 이미 있는 메모 범위와 엇갈리면(앞 메모 "가나다라", 새 메모 "다라마바") 필드를 엇갈려 넣어, 다시 읽으면 두 메모의 붙은 글이 "가나다라마바"·"다라" 로 바뀌었다. 앵커가 기존 필드(메모·누름틀·하이퍼링크)나 한 번에 단 다른 메모의 경계를 가로지르면 거절한다. 기존 메모 안에 들거나 통째로 덮는 앵커는 시작·끝 글자를 나눠 가져도 필드가 겹쳐 들어가게 끼울 자리를 고른다(종전엔 "가나다라" 메모에 "가나다라마바" 를 달면 XML 이 엇갈렸다)
 - HWPX 읽기: 메모·누름틀·하이퍼링크 필드 끝(fieldEnd)을 마지막에 연 필드와 짝지어, 엇갈린 필드의 붙은 글·링크 범위가 서로 바뀌었다. `beginIDRef` 로 제 fieldBegin 과 짝짓고, 참조가 없거나 맞는 필드가 없으면 종전처럼 마지막에 연 필드와 짝짓는다
 - 쪽 범위(`parse` 의 `pages`·CLI `-p`·MCP `parse_pages`·`render_document`·`crop_regions`·`renderDocument`): "a-b" 꼴이 아닌 조각을 앞 숫자만 읽어 "1~3"·반각 대시(U+2013) "1-3"·"1-3쪽" 이 경고 없이 1쪽만이었고, "abc" 같은 조각은 말없이 버렸다. 물결표(~, ～)·반각 대시도 범위로 받고 숫자 뒤 "쪽"·"페이지" 는 허용한다. 그 밖의 글자가 남는 조각("1-3abc"·"첫쪽"·"1.5")은 무엇을 고칠지 적어 거절한다(`parse` 는 `success: false`, 렌더는 렌더 전에 오류)
+- MCP `generate_document`: preset 없이 준 공문서 서식 옵션(font·org·date·approval·toc·cover·page_numbers·total_row·press 등 33개)을 말없이 버리고 범용으로 성공했다. `template_path`·`layout_path` 처럼 파일을 만들지 않고 오류로 알린다(preset 을 주거나 옵션을 빼라는 안내). CLI 는 기본 preset 이 기안문이라 이 옵션이 버려지지 않는다
 
 ## [4.25.76] - 2026-12-11
 
