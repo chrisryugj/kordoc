@@ -95,7 +95,7 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
   let maxSize = 0
   for (const it of items) { const f = Math.abs(sizeOf(it)); if (Number.isFinite(f) && f > maxSize) maxSize = f }
   const maskSet = new Set(masks)
-  const inPlace = new Map<NormItem, NormItem>()
+  const placed: NormItem[] = []
   for (const bar of masks.length ? horizontals.concat(masks) : horizontals) {
     const mask = maskSet.has(bar)
     if (bar.lineWidth > BAR_MAX_WIDTH || Math.abs(bar.y2 - bar.y1) > BAR_MAX_WIDTH) continue
@@ -149,18 +149,17 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     const left = Math.min(x1, lo(num), lo(den)), right = Math.max(x2, hi(num), hi(den))
     const first = sortLineByX([...num])[0]
     const folded = { ...first, text: mathSpan(`\\frac{${partTex(num)}}{${partTex(den)}}`), x: left, w: right - left, y: Math.round(bar.y1 - fs * 0.3), h: fs, fontSize: fs, underline: false, strike: false }
-    // 마스크 막대 분수는 분자·분모 중 글 흐름에서 처음 나온 조각 자리에 둔다 — 끝에 붙이면 흐름 순서로 줄을 묶는 쪽(TeX PDF)에서
-    // 분수가 식 줄("Q f (h) = ⟨분수⟩, h > 0")에 못 들고 따로 떨어진 문단이 됐다
-    if (mask) inPlace.set(items[minOf([...num, ...den].map(it => items.indexOf(it)))], folded)
+    if (mask) placed.push(folded)
     else added.push(folded)
     bars.add(bar)
   }
   if (!bars.size) return { items, bars }
-  const out: NormItem[] = []
-  for (const it of items) {
-    const f = inPlace.get(it)
-    if (f) out.push(f)
-    else if (!gone.has(it)) out.push(it)
+  // 마스크 막대 분수는 조각 차례(위→아래, 왼→오른)의 제자리에 넣는다 — 끝에 붙이면 식 줄("Q f (h) = ⟨분수⟩, h > 0")에 못 들고
+  // 따로 떨어진 문단이 됐고, 분자 첫 조각 자리에 두면 분자보다 낮고 식 줄보다 높은 첨자("O(h^{p+1})")와 한 줄로 묶여 "M =" 줄에서 떨어졌다
+  const out = items.filter(it => !gone.has(it))
+  for (const f of placed) {
+    const k = out.findIndex(it => it.y < f.y || (it.y === f.y && it.x > f.x))
+    out.splice(k < 0 ? out.length : k, 0, f)
   }
   return { items: out.concat(added), bars }
 }
