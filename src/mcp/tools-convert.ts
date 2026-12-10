@@ -39,6 +39,8 @@ export function registerConvertTools(mcp: McpServer): void {
         await writeOutputFile(outPath, result.data)
         const lines = [
           `${result.mode === "preserve" ? "서식 그대로" : "글·표만"} HWPX 로 변환했습니다${result.engine === "hancom" ? "(한/글 저장)" : ""}: ${outPath} (${result.data.length.toLocaleString()} 바이트)`,
+          // 일부만 옮긴 변환(읽지 못한 구역·상한·풀지 못한 그림)을 온전한 변환처럼 보고하지 않는다. 까닭은 아래 경고 줄
+          ...(result.partial ? ["⚠️ 원본 내용 일부를 옮기지 못했습니다(아래 경고). 결과를 render_document 로 원본과 견주어 빠진 곳을 확인하세요."] : []),
           ...result.warnings.map(w => `⚠️ ${w}`),
           ...(check.ok ? [] : check.issues.map(i => `✗ 구조 문제 ${i.path ? `${i.path}: ` : ""}${i.message}`)),
         ]
