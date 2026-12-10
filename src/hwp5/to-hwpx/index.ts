@@ -262,12 +262,16 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
     try { return c.compressed ? decompressStream(raw) : raw } catch { return null }
   })())
   // 한글 2024 기본 스크립트(끝 빈 줄 하나 더)는 한글이 HWPX 에 옮기지 않는다
+  const js = "application/x-javascript ;charset=utf-16"
   if (scripts && scripts[1].length && scripts[1].toString("utf16le") !== V13_DEFAULT_SCRIPT) {
     zip.file("Scripts/headerScripts.js", scripts[0])
     zip.file("Scripts/sourceScripts.js", scripts[1])
-    const js = "application/x-javascript ;charset=utf-16"
     manifest.push(el("opf:item", [["id", "headersc"], ["href", "Scripts/headerScripts.js"], ["media-type", js]]),
       el("opf:item", [["id", "sourcesc"], ["href", "Scripts/sourceScripts.js"], ["media-type", js]]))
+  } else if (scripts && scripts[0].length && !scripts[1].length && Number(/^\d+/.exec(hwpAppVersion(c) ?? "")?.[0] ?? 99) <= 9) {
+    // 본문 스크립트가 빈 문서 — 한글 2014(9.x) 이하가 저장한 HWP 는 머리 스크립트만 옮긴다(한글 2022·2024 저장본은 둘 다 뺀다)
+    zip.file("Scripts/headerScripts.js", scripts[0])
+    manifest.push(el("opf:item", [["id", "headersc"], ["href", "Scripts/headerScripts.js"], ["media-type", js]]))
   }
   manifest.push(el("opf:item", [["id", "settings"], ["href", "settings.xml"], ["media-type", "application/xml"]]))
 
