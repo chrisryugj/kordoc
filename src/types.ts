@@ -400,6 +400,10 @@ export interface ParseOptions {
   imageAlt?: boolean
   /** XLSX 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
   xlsxPercent?: boolean
+  /** PPTX 슬라이드 안 도형을 읽는 순서 (#316). 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서) 그대로.
+   *  `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저. 그룹·mc:AlternateContent 는 한 덩어리로 놓고, 위치 없는 개체 틀은
+   *  레이아웃·마스터 자리를 물려받는다. 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서. `layoutTables: "keep"` 에서는 저장 순서 */
+  pptxOrder?: "xml" | "position"
   /** 차트 값을 표로("차트: 제목 (종류)" 캡션, 항목 열 + 계열 열), SmartArt 를 중첩 목록으로 낸다. HWP·HWPX·DOCX·PPTX·XLSX.
    *  HWP·HWPX 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
    *  기본 false — 끄면 출력 불변(차트는 본문 글이 아니라 별도 파트의 그림 자료다). `layoutTables: "keep"` 에서는 내지 않는다 */
