@@ -32,7 +32,8 @@ export function registerPackCommands(program: Command): void {
         const { buildAgencyPack, loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")
         const into = opts.into ? await loadAgencyPack(await readInputFile(resolve(opts.into))) : undefined
         const { pack: bytes, manifest } = await buildAgencyPack(opts.name, list, into)
-        const out = resolve(output ?? opts.into ?? `${opts.name.trim()}.kpack`)
+        // 기본 출력 이름은 기관 이름 그대로 쓰되 경로 구분자·윈도 금지 글자는 _ 로: "서울시/교통과" 가 하위 폴더에 썼다
+        const out = resolve(output ?? opts.into ?? `${opts.name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")}.kpack`)
         if (!/\.kpack$/i.test(out)) throw new KordocError(`출력은 .kpack 이어야 합니다: ${out}`)
         if (samples.some((f) => resolve(f) === out)) throw new KordocError("출력 경로가 견본과 같습니다 — -o 로 .kpack 경로를 주세요")
         // 경로 글자가 달라도 같은 파일(견본의 하드 링크·심볼릭 링크)이면 견본을 덮지 않는다

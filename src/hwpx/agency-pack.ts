@@ -17,7 +17,8 @@ import { markdownToHwpxFromTemplate, pickBodySection } from "./gen-from-template
 import { docHeadCells, elementAt, hostTable, isMarkerChar, lineRole, paraPlain, parsePara, removeElements, tableInfo, type RoleKey } from "./template-scan.js"
 import { topLevelParagraphs } from "../roundtrip/structure-edit.js"
 import { mapPuaText } from "../shared/pua.js"
-import { MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
+import { MAX_DECOMPRESS_SIZE, readZipEntry, ZipBombError } from "./parser-shared.js"
+import { checkPackManifest } from "./pack-manifest.js"
 import { parseHwpxDocument } from "./parser.js"
 import { KordocError, precheckZipSize, VERSION } from "../utils.js"
 import { buildWritingProfile, writingGuide, type WritingProfile } from "./writing-profile.js"
@@ -265,6 +266,8 @@ export const PACK_FORMAT = 1
 const KIND_RE = /^[a-z0-9\-가-힣]{1,20}$/u
 /** 팩 한 개 상한 — 견본 HWPX 몇 개와 작성 요령이면 수 MB 이내 */
 const MAX_PACK_BYTES = 64 * 1024 * 1024
+/** pack.json·guide.md 한 개 상한: 종류 16개의 목록·작성 요령이면 수백 KB */
+const MAX_PACK_TEXT_BYTES = 4 * 1024 * 1024
 const MAX_KINDS = 16
 
 export interface PackKindInfo {
@@ -746,11 +749,23 @@ export async function loadAgencyPack(data: Uint8Array | ArrayBuffer): Promise<Ag
   if (bad) throw new KordocError(`pack: 팩에 허용하지 않는 파일이 있습니다: ${bad.slice(0, 80)} (pack.json·guide.md·kinds/*.hwpx 만)`)
   if (!zip.file("pack.json")) throw new KordocError("pack: pack.json 이 없습니다")
   let used = 0
-  const text = async (n: string) => { const s = await readZipEntry(zip.file(n)!, "text", used); used += s.length; return s }
+  // pack.json·guide.md 는 풀기 전에 작은 상한: 245KB 팩이 풀면 240MB 인 pack.json 을 JSON.parse 해 RSS 2.8GB 를 썼다
+  const text = async (n: string) => {
+    let s: string
+    try { s = await readZipEntry(zip.file(n)!, "text", used, MAX_PACK_TEXT_BYTES) } catch (e) {
+      if (e instanceof ZipBombError) throw new KordocError(`pack: ${n} 이 너무 큽니다 (${MAX_PACK_TEXT_BYTES / 1048576}MB 까지)`)
+      throw e
+    }
+    used += s.length
+    return s
+  }
+  const json = await text("pack.json")
   let manifest: PackManifest
-  try { manifest = JSON.parse(await text("pack.json")) } catch { throw new KordocError("pack: pack.json 이 올바른 JSON 이 아닙니다") }
-  if (manifest?.kordocPack !== PACK_FORMAT) throw new KordocError(`pack: 지원하지 않는 팩 형식 판 ${String(manifest?.kordocPack)} — 이 kordoc 은 ${PACK_FORMAT}판을 읽습니다`)
+  try { manifest = JSON.parse(json) } catch { throw new KordocError("pack: pack.json 이 올바른 JSON 이 아닙니다") }
+  if (manifest?.kordocPack !== PACK_FORMAT) throw new KordocError(`pack: 지원하지 않는 팩 형식 판 ${String(manifest?.kordocPack)}. 이 kordoc 은 ${PACK_FORMAT}판을 읽습니다`)
   if (typeof manifest.name !== "string" || !manifest.kinds || typeof manifest.kinds !== "object") throw new KordocError("pack: pack.json 에 name·kinds 가 없습니다")
+  // 값 종류·배열 길이: 글쓰기 프로필 낱말 목록 길이가 검수 시간(낱말 수 × 원고 줄 수)을 정했다
+  checkPackManifest(manifest)
   const templates = new Map<string, Uint8Array>()
   for (const [kind, info] of Object.entries(manifest.kinds)) {
     if (!KIND_RE.test(kind) || info?.template !== `kinds/${kind}.hwpx` || !zip.file(info.template)) throw new KordocError(`pack: 종류 ${kind.slice(0, 20)} 의 견본이 없습니다`)
