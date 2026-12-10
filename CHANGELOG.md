@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- XLSX·XLS: 공유 문자열(sharedStrings·SST) 하나를 칸 여럿이 가리키면 표 글이 칸 수만큼 곱으로 커졌다. 통합 문서마다 시트 표 글자 예산(1,600만 자, ODT 본문 상한과 같은 값)을 두고 넘는 행부터 표에서 빼며 PARTIAL_PARSE 경고를 낸다. XLS 는 이스케이프한 SST 글을 문자열마다 한 번만 만든다(4KB XLSX 10만 자 × 칸 1,000개: 1억 자·RSS 1.6GB → 1,500만 자·1.2초·RSS 412MB, 8KB 칸 3,000개: RSS 3GB 초과 → 434MB, 90KB XLS 칸 1,500개: 9,830만 자·3.2초 → 1,638만 자·0.8초)
+- PPTX: sldId 여럿이 같은 슬라이드 파트를, 서로 다른 슬라이드가 같은 노트 파트를 가리키면 같은 글을 장마다 다시 냈다(압축 해제 상한도 파트마다 따로라 못 막았다). 같은 파트는 처음 쪽에서 한 번만 읽고 뒤 쪽은 PARTIAL_PARSE 경고, 쪽 수·쪽 번호는 그대로다(12KB 100장: 2억 자 → 200만 자·0.14초, 14KB 400장: RSS 3GB 초과 → 203MB)
+- XLSX·XLS: 시트 관계 여럿이 같은 시트 파트를, BoundSheet 여럿이 같은 lbPlyPos 를 가리키면 같은 표를 시트 수만큼 다시 만들었다. 한 번만 읽고 뒤 시트는 PARTIAL_PARSE 경고(658KB XLSX 별칭 30개: 31초·RSS 1.9GB → 1.6초·RSS 394MB)
+- 메모(ODT·DOCX·HWPX·HWP5·XLSX·XLS 공통): 메모마다 붙은 문단 전체를 `paragraph` 로 실어 결과가 메모 수 × 문단 길이였다. 문단이 2,000자를 넘으면 메모 자리 앞 500자부터 붙은 글 뒤 500자까지만 싣고(`offset` 은 줄인 글 기준), 붙은 글(`anchor`)은 앞 2,000자까지다(`MemoNote` 문서에 적음). 2,000자 이하 문단의 메모는 그대로(7KB ODT 메모 500개: 2.5초·JSON 302MB → 0.05초·0.94MB, 20KB 메모 2,000개: 9.6초·1.2GB → 0.1초·2.6MB)
+
 ### Fixed
+
+- ODT: 표 하나가 행 1만·열 200 상한을 넘거나 반복·병합 값이 크면 앞뒤 본문까지 문서 전체가 DECOMPRESSION_BOMB 실패였다. 반복 값은 세기만 하고 펼치지 않으며, 상한을 넘을 때 글 없는 반복 칸·행은 표 크기에 넣지 않고, 글 있는 행·열은 상한(열 200, 행은 표 빌더와 같은 칸 예산)에서 잘라 TRUNCATED_TABLE 경고를 낸다(행 10,001개 30KB: 실패 → 10,001행 모두 성공, 끝 빈 칸 number-columns-repeated="1023": 실패 → 경고 없이 성공, 열 250개: 실패 → 앞 200열과 경고)
+- 메모 `blockIndex`: 블록 글을 링크 "[글](주소)"·리터럴 "\$"·첨자 표지를 뺀 글로 견준다. ODT 메모 문단에 $ 나 링크가 있으면 blockIndex 가 비었다
 
 - DOCX 번호: Word `koreanDigital` 은 자리마다 한글 숫자로(10 = 일영), `koreanCounting` 은 단위를 써서(10 = 십) 낸다. 전에는 `koreanDigital` 을 십으로, `koreanCounting` 을 아라비아 숫자로 냈다 (#315, @RionHwang0).
 - ODT 번호: LibreOffice 한국어 번호 "하나, 둘, 셋, ..."(고유어 수사), "일, 이, 삼, ... (ko-x-digital)"(일영), "一, 二, 三, ... (ko)"(一零)를 LibreOffice 화면과 같게 낸다. 전에는 첫 글자만 보고 십·十 꼴로 냈다 (#314, @RionHwang0).
