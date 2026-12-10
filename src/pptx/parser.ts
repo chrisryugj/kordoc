@@ -11,7 +11,7 @@ import JSZip from "jszip"
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type {
   CellContext, IRBlock, DocumentMetadata, InternalParseResult,
-  ParseOptions, ParseWarning, ExtractedImage,
+  ParseOptions, ParseWarning, ExtractedImage, MemoNote,
 } from "../types.js"
 import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
@@ -24,6 +24,8 @@ import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.j
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { mathSpan } from "../math-span.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { locateMemoBlocks } from "../memo-notes.js"
+import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -516,6 +518,8 @@ export async function parsePptxDocument(
   // 해제 상한도 파트마다 따로라 막지 못했다. 쪽 번호는 그대로 두고 두 번째부터는 읽지 않는다
   const readSlides = new Map<string, number>()
   const readNotes = new Map<string, number>()
+  const memos: MemoNote[] = []
+  let authors: Map<string, string> | undefined // 메모가 있는 슬라이드를 처음 만날 때 읽는다
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
@@ -537,11 +541,33 @@ export async function parsePptxDocument(
       lastSection = sec
     }
     const { rels, links } = await readRels(zip, slides[i], warnings)
+    const first = blocks.length // 이 슬라이드의 첫 블록 — 메모의 블록 순번을 이 슬라이드 안에서 찾는다
     const tree = findPath(root, "cSld", "spTree")
     if (tree) await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links }, blocks)
     const notes = await notesText(zip, rels, warnings, page, readNotes)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
     if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
+    // 슬라이드 메모(댓글) — 본문에 섞지 않고 결과 memos 로 (DOCX·HWPX 메모와 같다)
+    const commentRels = [...rels.values()].filter(r => r.type.endsWith(REL_COMMENTS))
+    if (commentRels.length) {
+      try {
+        authors ??= await readCommentAuthors(zip, warnings)
+        const docs: Document[] = []
+        for (const rel of commentRels) {
+          const file = zip.file(rel.target)
+          if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
+        }
+        const found = slideComments(docs, root, authors)
+        // 블록 순번은 이 슬라이드 블록 안에서 — 못 찾으면 슬라이드 첫 블록
+        for (const m of locateMemoBlocks(blocks.slice(first), found)) {
+          if (m.blockIndex !== undefined) m.blockIndex += first
+          else if (blocks.length > first) m.blockIndex = first
+          memos.push(m)
+        }
+      } catch (err) {
+        warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽 메모 읽기 실패: ${err instanceof Error ? err.message : String(err)}` })
+      }
+    }
   }
 
   // 메타데이터 — DOCX 와 같은 docProps/core.xml
@@ -581,5 +607,18 @@ export async function parsePptxDocument(
     outline: outline.length > 0 ? outline : undefined,
     warnings: warnings.length > 0 ? warnings : undefined,
     images: images.length > 0 ? images : undefined,
+    ...(memos.length ? { memos } : {}),
   }
+}
+
+/** 메모 작성자 — 발표 관계의 옛(commentAuthors)·새(authors) 작성자 파트 */
+async function readCommentAuthors(zip: JSZip, warnings: ParseWarning[]): Promise<Map<string, string>> {
+  const { rels } = await readRels(zip, "ppt/presentation.xml", warnings)
+  const docs: Document[] = []
+  for (const rel of rels.values()) {
+    if (!REL_COMMENT_AUTHORS.some(t => rel.type.endsWith(t))) continue
+    const file = zip.file(rel.target)
+    if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
+  }
+  return commentAuthors(docs)
 }
