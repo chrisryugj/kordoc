@@ -243,7 +243,7 @@ export async function parseDocxDocument(
   // 차트·SmartArt 관계 id → 표·목록 블록 (본문 문단의 a:graphicData 가 가리킨다)
   // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
   const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels) : new Map<string, IRBlock[]>()
-  // 본문 글자 예산 — 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다)로 잰다
+  // 본문 글자 예산: 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다)로 잰다
   const text = textBudget("DOCX")
   const refLength = (el: Element): number => {
     if (matchesLocal(el, "footnoteReference")) return footnotes.get(getAttr(el, "id") ?? "")?.length ?? 0

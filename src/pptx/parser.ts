@@ -341,7 +341,7 @@ interface SlideContext {
   content?: Map<Element, boolean>
   /** 읽은 차트·SmartArt 파트 → 블록 (문서 하나) */
   graphics: Map<string, IRBlock[]>
-  /** 문서 하나의 본문 글자 예산 — 슬라이드·노트 글은 읽기 전에 원문으로, 차트·SmartArt 글은 낼 때 센다 */
+  /** 문서 하나의 본문 글자 예산: 슬라이드·노트 글은 읽기 전에 원문으로, 차트·SmartArt 글은 낼 때 센다 */
   text: TextBudget
 }
 
@@ -817,7 +817,7 @@ export async function parsePptxDocument(
           if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
         }
         const found = slideComments(docs, root, authors)
-        // 블록 순번은 이 슬라이드 블록 안에서 — 못 찾으면 슬라이드 첫 블록. 메모 수·글 상한은 문서 하나로 센다
+        // 블록 순번은 이 슬라이드 블록 안에서: 못 찾으면 슬라이드 첫 블록. 메모 수·글 상한은 문서 하나로 센다
         for (const m of locateMemoBlocks(blocks.slice(first), found, warnings, memoBudgetLeft)) {
           if (m.blockIndex !== undefined) m.blockIndex += first
           else if (blocks.length > first) m.blockIndex = first

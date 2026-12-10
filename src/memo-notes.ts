@@ -42,7 +42,7 @@ export const MAX_MEMOS = 10_000
 /** 메모가 붙은 블록을 글 포함으로 찾을 때 훑는 블록 글 상한(자, 문서 하나). 메모가 문서 순서를 오가면 메모마다 블록을 다시 훑었다 */
 const MEMO_SCAN_BUDGET = 64 * 1024 * 1024
 
-/** 메모 예산 — 문서마다 하나. 슬라이드마다 locateMemoBlocks 를 부르는 PPTX 는 같은 것을 넘긴다 */
+/** 메모 예산: 문서마다 하나. 슬라이드마다 locateMemoBlocks 를 부르는 PPTX 는 같은 것을 넘긴다 */
 export interface MemoBudget {
   chars: number
   count: number
@@ -58,7 +58,7 @@ export interface MemoBudget {
 export const memoBudget = (): MemoBudget => ({ chars: 0, count: 0, dropped: 0, scan: MEMO_SCAN_BUDGET, unplaced: 0 })
 
 /**
- * 메모마다 붙은 문단이 든 블록 순번 — 문서 순서라 앞 메모의 블록부터 찾고, 없으면 앞쪽에서. 칸 차례는 MemoNote 순서로 맞춘다.
+ * 메모마다 붙은 문단이 든 블록 순번: 문서 순서라 앞 메모의 블록부터 찾고, 없으면 앞쪽에서. 칸 차례는 MemoNote 순서로 맞춘다.
  * 문단 글과 같은 글의 블록은 색인으로 찾는다: 메모가 뒤 문단부터 붙으면(PPTX 새 메모는 단 순서) 메모마다 블록을 처음부터 다시 훑어
  * 메모 수 × 블록 수였다. 앞 메모 블록 뒤에 같은 글 블록이 있으면 그 사이만 글 포함으로 훑고(표 칸 메모는 표 블록이 먼저),
  * 없으면 앞 메모 블록에서 가장 가까운 앞쪽 같은 글 블록. 같은 글 블록이 없는 문단(표 칸·여러 문단 제목)만 글 포함으로 훑는다.
@@ -150,7 +150,7 @@ function pushWarning(warnings: ParseWarning[]): ParseWarning {
   return w
 }
 
-/** 뺀 메모 경고 — 문서에 하나. 슬라이드마다 부르면 같은 경고의 수를 고친다 */
+/** 뺀 메모 경고: 문서에 하나. 슬라이드마다 부르면 같은 경고의 수를 고친다 */
 function noteDropped(budget: MemoBudget, warnings?: ParseWarning[]): void {
   if (!budget.dropped || !warnings) return
   budget.dropWarning ??= pushWarning(warnings)
