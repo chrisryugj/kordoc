@@ -70,6 +70,23 @@ export function hangulAmount(n: number | string): string {
   return out
 }
 
+const NATIVE_ONES = ["", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉"]
+const NATIVE_TENS = ["", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"]
+
+/** 1-based n → 고유어 수사 하나·둘·셋 … 열하나 … 아흔아홉 (Word koreanLegal·LibreOffice "하나, 둘, 셋, ..."). 100 이상·0 은 아라비아 숫자 */
+export function nativeKoreanNumber(n: number): string {
+  if (!Number.isInteger(n) || n < 1 || n > 99) return String(n)
+  return NATIVE_TENS[Math.floor(n / 10)] + NATIVE_ONES[n % 10]
+}
+
+export const HANGUL_DIGITS = "영일이삼사오육칠팔구"
+export const HANJA_DIGITS = "零一二三四五六七八九"
+
+/** n 의 아라비아 숫자를 자리마다 digits 의 글자로 — 자리 단위(십·十) 없이 10 은 "일영"·"一零" */
+export function digitByDigit(n: number, digits: string): string {
+  return String(n).replace(/\d/g, d => digits[Number(d)])
+}
+
 /** 1-based n → 로마 숫자 (범위 밖은 아라비아 숫자 폴백) */
 export function romanNumeral(n: number, upper: boolean): string {
   if (n <= 0 || n > 3999) return String(n)

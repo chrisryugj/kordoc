@@ -1,6 +1,7 @@
 import JSZip from "jszip"
 import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
+import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
@@ -131,7 +132,10 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
   return Object.keys(present).length ? present : undefined
 }
 
-type ListLevel = { type: "ordered"; start: number; format: NumFmt | "none"; prefix: string; suffix: string } | { type: "unordered" }
+/** NumFmt 에 없는 LibreOffice 한국어 번호 — 고유어 수사(하나·둘), 자리마다 한글·한자 숫자(일영·一零) */
+type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits"
+
+type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string } | { type: "unordered" }
 type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
 
 /**
@@ -144,10 +148,32 @@ const NUM_FORMATS: Record<string, NumFmt> = {
   "㉮": "circledGanada", "㉠": "circledJamo", "Ⓐ": "circledLatinUpper", "ⓐ": "circledLatinLower",
 }
 
-function numberFormat(value: string | null): NumFmt | "none" {
+/**
+ * LibreOffice 가 첫 글자가 같은 다른 형식으로 쓰는 한국어 번호 — 이름 전체로 가린다.
+ * "하나, 둘, 셋, ..." 은 고유어 수사, "(ko-x-digital)"·"(ko)" 가 붙은 것은 자리 단위 없이 자리마다 쓴다
+ * (LibreOffice 는 10 을 "일영"·"一零" 으로 낸다. 붙지 않은 "일, 이, 삼, ..."·"一, 二, 三, ..." 은 "십"·"十").
+ */
+const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = {
+  "하나, 둘, 셋, ...": "nativeKorean",
+  "일, 이, 삼, ... (ko-x-digital)": "hangulDigits",
+  "一, 二, 三, ... (ko)": "hanjaDigits",
+}
+
+function numberFormat(value: string | null): OdtNumFmt | "none" {
   if (value === null) return "digit"
+  const known = KOREAN_NUM_FORMATS[value.trim()]
+  if (known) return known
   const first = [...value.trim()][0]
   return first === undefined ? "none" : NUM_FORMATS[first] ?? "digit"
+}
+
+function formatOdtNumber(n: number, format: OdtNumFmt): string {
+  switch (format) {
+    case "nativeKorean": return nativeKoreanNumber(n)
+    case "hangulDigits": return digitByDigit(n, HANGUL_DIGITS)
+    case "hanjaDigits": return digitByDigit(n, HANJA_DIGITS)
+    default: return formatNumber(n, format)
+  }
 }
 
 /**
@@ -157,7 +183,7 @@ function numberFormat(value: string | null): NumFmt | "none" {
 function orderedLabel(level: OrderedLevel, n: number): string {
   if (level.format === "none") return ""
   if (level.format === "digit" && !level.prefix && (level.suffix === "" || level.suffix === ".")) return `${n}.`
-  return (level.prefix + formatNumber(n, level.format) + level.suffix).trim()
+  return (level.prefix + formatOdtNumber(n, level.format) + level.suffix).trim()
 }
 
 type ListStyles = Map<string, Map<number, ListLevel>>

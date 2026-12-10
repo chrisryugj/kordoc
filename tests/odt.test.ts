@@ -296,6 +296,29 @@ describe("ODT", () => {
     assert.equal(parsed.blocks.find(block => block.text === "아라비아 숫자")?.listType, "ordered")
   })
 
+  it("LibreOffice 한국어 번호(하나·둘, 일영, 一零)를 LibreOffice 가 보여 주는 대로 낸다", async () => {
+    // LibreOffice 24.2 가 Word 의 koreanLegal·koreanDigital·koreanDigital2 를 ODT 로 저장할 때 쓰는 style:num-format 값.
+    // 첫 글자가 같은 "일, 이, 삼, ..."(십)·"一, 二, 三, ..."(十) 과 달리 LibreOffice 는 이 셋을 하나·열하나, 일영, 一零 으로 그린다
+    const items = (n: number) => Array.from({ length: n }, (_, i) => `<t:list-item><t:p>항목${i + 1}</t:p></t:list-item>`).join("")
+    const file = await archive(document(`<t:list t:style-name="Native">${items(11)}</t:list>
+      <t:list t:style-name="HangulDigits">${items(10)}</t:list>
+      <t:list t:style-name="HanjaDigits">${items(10)}</t:list>
+      <t:list t:style-name="HangulUnits">${items(10)}</t:list>`, `<o:automatic-styles>
+        <t:list-style s:name="Native"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="하나, 둘, 셋, ..."/></t:list-style>
+        <t:list-style s:name="HangulDigits"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="일, 이, 삼, ... (ko-x-digital)"/></t:list-style>
+        <t:list-style s:name="HanjaDigits"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="一, 二, 三, ... (ko)"/></t:list-style>
+        <t:list-style s:name="HangulUnits"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="일, 이, 삼, ..."/></t:list-style>
+      </o:automatic-styles>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    const lines = parsed.markdown.split("\n")
+    const label = (nth: number) => lines[nth].replace(/^- /, "").split(" ")[0]
+    assert.deepEqual([0, 1, 9, 10].map(label), ["하나.", "둘.", "열.", "열하나."])
+    assert.deepEqual([11, 20].map(label), ["일.", "일영."])
+    assert.deepEqual([21, 30].map(label), ["一.", "一零."])
+    assert.deepEqual([31, 40].map(label), ["일.", "십."])
+  })
+
   it("숨긴 글(text:display=none)은 글자·문단 스타일과 부모 스타일에서 내지 않고 경고한다", async () => {
     const file = await archive(document(`<t:p>보이는 글 <t:span t:style-name="T1">숨긴 글</t:span>끝</t:p>
       <t:p t:style-name="P2">숨긴 문단 <t:span t:style-name="T2">보이게 한 글</t:span></t:p>
