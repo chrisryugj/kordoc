@@ -43,7 +43,7 @@ import { decodeSST } from "./sst.js"
 import { extractSheetCells, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, type DateKind } from "../xlsx/parser.js"
-import { MAX_SHEETS, sheetCapWarning, sheetToBlocks } from "../xlsx/sheet-blocks.js"
+import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 
@@ -231,6 +231,7 @@ function rawSheetToBlocks(
   sheetIndex: number,
   warnings: ParseWarning[],
   keepAnchoredEmptyCols?: boolean,
+  textBudget?: SheetTextBudget,
 ): IRBlock[] {
   const rows = new Map<number, string[]>()
   let maxCol = -1
@@ -247,7 +248,7 @@ function rawSheetToBlocks(
     .map(m => ({ r1: m.r1, c1: m.c1, r2: m.r2, c2: Math.min(m.c2, BIFF8_COLS - 1) }))
   // 종전과 같이 병합 끝 열까지 표 폭에 넣는다 (셀 없는 병합 머리 행도 열이 산다)
   for (const m of merges) if (m.c2 > maxCol) maxCol = m.c2
-  return sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols)
+  return sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols, textBudget)
 }
 
 // ─── 메인 ─────────────────────────────────────────
@@ -338,6 +339,7 @@ export function parseXlsDocumentSync(
   // 6. 각 시트 처리
   const allBlocks: IRBlock[] = []
   const memos: MemoNote[] = []
+  const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
   for (let i = 0; i < totalSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
     const meta = globals.sheets[i]
@@ -365,7 +367,7 @@ export function parseXlsDocumentSync(
 
     try {
       const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum)
-      const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols)
+      const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       allBlocks.push(...blocks)
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
       for (const text of sheetTextObjects(records, bofIdx)) allBlocks.push({ type: "paragraph", text, pageNumber: i + 1 })

@@ -34,6 +34,15 @@ export function sheetCapWarning(total: number): ParseWarning | undefined {
   return { message: `시트 ${total}개 가운데 앞 ${MAX_SHEETS}개만 읽었습니다. 뒤 시트 ${total - MAX_SHEETS}개는 빠졌으니 파일을 나눠 다시 넣으세요.`, code: "PARTIAL_PARSE" }
 }
 
+/** 통합 문서 하나의 시트 표 글자 예산(ODT 본문 글자 상한과 같은 1,600만 자). 공유 문자열 하나를 칸 여럿이 가리키면 입력은 작아도
+ *  표 글이 칸 수만큼 곱으로 커진다(4KB XLSX 칸 1,000개가 1억 자). 예산을 넘는 시트는 그 행에서 표를 자르고 PARTIAL_PARSE 경고 */
+export const MAX_SHEET_TEXT = 16 * 1024 * 1024
+
+/** 시트 표 글자 예산의 남은 양 — 통합 문서마다 하나를 만들어 시트마다 넘긴다 */
+export interface SheetTextBudget {
+  left: number
+}
+
 /** 열 수 cols 인 표가 칸 예산(MAX_TABLE_CELLS) 안에서 가질 수 있는 행 수 — 열이 200개면 종전 1만 행 그대로, 더 넓으면 그만큼 줄어든다 */
 export function sheetRowCap(cols: number): number {
   return Math.floor(MAX_TABLE_CELLS / Math.max(1, cols))
@@ -47,6 +56,7 @@ export function sheetToBlocks(
   sheetIndex: number,
   warnings: ParseWarning[],
   keepAnchoredEmptyCols?: boolean,
+  textBudget?: SheetTextBudget,
 ): IRBlock[] {
   const blocks: IRBlock[] = []
   if (sheetName) {
@@ -84,6 +94,27 @@ export function sheetToBlocks(
       code: "TRUNCATED_TABLE",
     })
     keepRows.length = rowCap
+  }
+  // 글자 예산 — 남은 행·열 칸 글 길이를 행마다 더해 예산을 넘는 행부터 뺀다. 칸 글은 공유 문자열을 가리킬 뿐이라 여기까지는 작다
+  if (textBudget) {
+    let kept = 0
+    for (; kept < keepRows.length; kept++) {
+      const cells = rows.get(keepRows[kept])!
+      let len = 0
+      for (const c of keepCols) len += cells[c]?.length ?? 0
+      if (len > textBudget.left) break
+      textBudget.left -= len
+    }
+    if (kept < keepRows.length) {
+      warnings.push({
+        page: sheetIndex + 1,
+        message: `시트 "${sheetName}": 통합 문서 표 글자 예산(${MAX_SHEET_TEXT.toLocaleString("en-US")}자)을 넘어 ${keepRows.length}행 가운데 앞 ${kept}행만 표로 냈습니다`,
+        code: "PARTIAL_PARSE",
+      })
+      textBudget.left = 0
+      keepRows.length = kept
+      if (kept === 0) return blocks
+    }
   }
   // 병합 — 남은 행·열로 줄인다. 머리가 빈 행·열(빠진 줄)에 있으면 병합 안 첫 남은 칸이 머리가 되고, 남은 칸이 없으면 병합을 버린다
   // (시트 전체를 덮는 병합 하나가 칸 수만큼 키를 만들지 않게 남은 행·열만 돈다).

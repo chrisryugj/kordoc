@@ -14,7 +14,7 @@ import type {
 import { KordocError, precheckZipSize, unzipLimitBytes, stripDtd } from "../utils.js"
 import { blocksToMarkdown, escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
-import { MAX_SHEET_COLS, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge } from "./sheet-blocks.js"
+import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { sheetChartBlocks, sheetShapeTexts } from "./sheet-charts.js"
 import { sheetComments } from "./sheet-comments.js"
@@ -562,7 +562,7 @@ export async function parseXlsxDocument(
   // 상한을 넘는 시트는 빠진다는 것을 알린다 (101번째 시트부터 글이 경고 없이 빠졌다)
   const capWarning = sheetCapWarning(sheets.length)
   if (capWarning) warnings.push(capWarning)
-
+  const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
 
@@ -591,12 +591,11 @@ export async function parseXlsxDocument(
       })
       continue
     }
-
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
       const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
       await applySheetLinks(zip, sheetPath, sheetXml, rows)  // 칸 하이퍼링크 → "[글](주소)"
-      const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols)
+      const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       blocks.push(...sheetBlocks)
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
       if (options?.charts && options.layoutTables !== "keep") blocks.push(...await sheetChartBlocks(zip, sheetPath, i + 1))

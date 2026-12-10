@@ -172,6 +172,8 @@ export function extractSheetCells(
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
   const bofOffset = records[bofIndex].offset
+  // 이스케이프한 SST 글 — 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
+  const escapedSst = new Map<number, string>()
 
   let i = bofIndex + 1
   while (i < records.length) {
@@ -215,7 +217,9 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 10) {
           const isst = rec.data.readUInt32LE(6)
-          cells.push({ row: h.row, col: h.col, value: escapeLiteralTags(escapeLiteralDollar(sst[isst] ?? "")) }) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
+          let value = escapedSst.get(isst)
+          if (value === undefined) escapedSst.set(isst, (value = escapeLiteralTags(escapeLiteralDollar(sst[isst] ?? "")))) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
+          cells.push({ row: h.row, col: h.col, value })
         }
         break
       }
