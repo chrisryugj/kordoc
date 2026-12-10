@@ -25,7 +25,7 @@ import { OPS } from "./ops.js"
 import { createPdfImageState, extractPageImages, flushPdfImages, injectPageImageBlocks, moveImagesInFlow } from "./image-extract.js"
 import { loadWebpEncoder, WEBP_UNAVAILABLE } from "../image/webp.js"
 import { loadQrReader, QR_UNAVAILABLE } from "../qr.js"
-import { computePageQuality, summarizeDocumentQuality, type PageQuality } from "./quality.js"
+import { computePageQuality, summarizeDocumentQuality, textLayerUsable, type PageQuality } from "./quality.js"
 import { scanVectorGlyphs, ocrVectorOps } from "./vector-glyphs.js"
 import { type NormItem, type PdfTextItem, normalizeItems, filterHiddenText } from "./text-line.js"
 import { extractPageBlocksWithLines, type PageCarry } from "./page-blocks.js"
@@ -98,6 +98,17 @@ async function loadPdf(buffer: ArrayBuffer): Promise<HayroDoc> {
 
 /** 이 시간(ms)마다 쪽 사이에서 이벤트 루프에 차례를 넘긴다 */
 const YIELD_EVERY_MS = 50
+
+/** 블록 글의 공백(스페이스·탭·줄바꿈) 뺀 글자 수, 표는 칸 글까지 — 쪽 품질(computePageQuality)의 textChars 와 같은 셈 */
+function nonSpaceChars(blocks: IRBlock[]): number {
+  let n = 0
+  for (const b of blocks) {
+    n += (b.text ?? "").replace(/[ \t\n\r]/g, "").length
+    if (b.type === "table" && b.table) for (const row of b.table.cells) for (const c of row) n += (c.text ?? "").replace(/[ \t\n\r]/g, "").length
+  }
+  return n
+}
+
 /** 대기 중인 타이머·입출력을 먼저 돌리고 돌아온다(브라우저는 setTimeout) */
 function yieldToEventLoop(): Promise<void> {
   return new Promise(resolve => typeof setImmediate === "function" ? setImmediate(resolve) : setTimeout(resolve, 0))
@@ -443,6 +454,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     //       그 외=품질 신호가 OCR 을 권하는 페이지만 (깨진 텍스트층 포함 — F1,
     //       혼합 문서의 스캔 페이지 포함 — F2). 정상 페이지 파싱 결과는 유지 (F3).
     const ocrDone = new Set<number>()
+    /** OCR 을 돌렸지만 텍스트층 글이 더 많아 텍스트층을 둔 쪽 */
+    const textKept = new Set<number>()
     // OCR 을 켠 호출(ocr: true·"force"·함수)은 아래 경고에 "ocr: true 로 다시 파싱" 대신 못 읽은 사유를 싣는다
     const ocrRequested = !!options?.ocr
     let ocrError: string | null = null
@@ -486,8 +499,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           if (ocrPageBlocks.size > 0) {
             const replacePages = new Set<number>()
             for (const [p, obs] of ocrPageBlocks) {
-              const needsOcr = pageQuality.find(q => q.page === p)?.needsOcr
+              const pq = pageQuality.find(q => q.page === p)
+              const needsOcr = pq?.needsOcr
               if (options?.ocr === "force" || isImageBased || needsOcr) {
+                // 텍스트층 글자가 멀쩡히 있는 쪽(글자가 적어 low_text 나 이미지 기반 문서로 잡혔다)은 OCR 이 더 많이 읽었을 때만 바꾼다.
+                // 종전엔 1쪽 "Hello" PDF 가 기본 parse 에서 OCR 이 읽은 "H" 로 바뀌었다
+                if (options?.ocr !== "force" && pq && textLayerUsable(pq) && nonSpaceChars(obs) <= pq.textChars) { textKept.add(p); continue }
                 replacePages.add(p)
                 ocrDone.add(p)
                 continue
@@ -537,7 +554,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
     const pageImages = pageRasters?.finish(warnings)
 
-    if (isImageBased && ocrDone.size === 0) {
+    if (isImageBased && ocrDone.size === 0 && textKept.size === 0) {
       // OCR 미설정/실패 — 빈 출력을 무경고로 내보내지 않고 경고 + 플래그로 가시화 (v3.0)
       warnings.push({
         message: ocrRequested
@@ -560,7 +577,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         garbled_hangul: "글꼴 매핑 실패 (한글 자소 분포 이상) — 추출 텍스트가 깨졌을 수 있음",
       }
       for (const pq of pageQuality) {
-        if (!pq.needsOcr || !pq.ocrReason || pq.ocrApplied) continue
+        if (!pq.needsOcr || !pq.ocrReason || pq.ocrApplied || textKept.has(pq.page)) continue
         if (pq.ocrReason === "low_text" && !pagesWithLargeImage.has(pq.page)) continue
         warnings.push({
           page: pq.page,
