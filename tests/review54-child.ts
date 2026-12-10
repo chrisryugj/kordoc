@@ -1,6 +1,6 @@
 /**
  * 54차 리뷰 시험의 자식 프로세스: 표 하나의 열 수·병합 값만 큰 HWPX 를 hwpxToProfile 로 읽고 시간·최대 RSS(MB)·결과를 JSON 한 줄로.
- * 부모가 힙 상한(--max-old-space-size)을 걸어 돌린다 — 고치기 전 코드는 상한에서 죽는다(기계 메모리를 다 쓰지 않는다)
+ * 부모가 힙 상한(--max-old-space-size)을 걸어 돌린다: 고치기 전 코드는 상한에서 죽는다(기계 메모리를 다 쓰지 않는다)
  * argv: 사례(colcnt 선언 열 수 | colspan 음수 열 주소 + 큰 병합), 크기
  */
 import JSZip from "jszip"

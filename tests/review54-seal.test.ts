@@ -35,7 +35,7 @@ const seal = async (doc: ArrayBuffer, extra: Partial<Parameters<typeof placeSeal
 
 describe("54차 도장: 한컴 기호 (인) 앵커", () => {
   it("별지서식의 PUA 기호(U+F012B)로 적힌 (인)도 기본 앵커로 찾고, 등장 순번은 파싱 출력·메모와 같다", async () => {
-    // 첫 문단은 글자 (인), 둘째 문단은 한컴 기호 하나 — 파싱 마크다운에는 둘 다 "(인)"
+    // 첫 문단은 글자 (인), 둘째 문단은 한컴 기호 하나: 파싱 마크다운에는 둘 다 "(인)"
     const doc = await editSection(await markdownToHwpx("신청인 홍길동 (인)\n\n보증인 김보증 표지"), (x) => x.replace("표지", "\u{F012B}"))
     const parsed = await parse(doc)
     assert.ok(parsed.success && parsed.markdown.split("(인)").length - 1 === 2, "전제: 파싱 글에 (인) 두 번")
