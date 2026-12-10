@@ -62,6 +62,7 @@ const optionsSchema = z.object({
   qrCodes: z.boolean(),
   imageAlt: z.boolean(),
   xlsxPercent: z.boolean(),
+  pptxOrder: z.enum(["xml", "position"]),
   charts: z.boolean(),
   imageFormat: z.enum(["png", "webp"]),
   imagePlacement: z.enum(["page-end", "flow"]),

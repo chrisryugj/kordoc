@@ -322,7 +322,7 @@ interface SlideContext {
   /** 바깥 링크 관계 rId → 주소(sanitizeHref 통과한 것만) — 글 링크용 */
   links: Map<string, string>
   images: ExtractedImage[]
-  /** 읽는 순서(슬라이드 위 위치)로 도형을 놓을 때 개체 틀 위치를 물려받는 곳. 없으면 저장 순서(layoutTables "keep") */
+  /** 읽는 순서(슬라이드 위 위치)로 도형을 놓을 때 개체 틀 위치를 물려받는 곳. 없으면 저장 순서(기본 pptxOrder "xml", layoutTables "keep") */
   inherited?: InheritedPlaceholders
   /** 문서 하나의 읽는 순서 자르기 예산(ORDER_BUDGET) — 슬라이드끼리 같이 쓴다 */
   orderBudget?: { left: number }
@@ -704,8 +704,8 @@ export async function parsePptxDocument(
   const images: ExtractedImage[] = []
 
   const { parts: slides, sections, section } = await slideParts(zip, warnings)
-  // 읽는 순서 — 원본 표 구조 모드(layoutTables "keep")는 저장 순서 그대로(표 서수가 원본과 맞아야 한다)
-  const byPosition = options?.layoutTables !== "keep"
+  // 읽는 순서: 기본은 저장 순서, pptxOrder "position" 이면 화면 위치. 원본 표 구조 모드(layoutTables "keep")는 저장 순서 그대로(표 서수가 원본과 맞아야 한다)
+  const byPosition = options?.pptxOrder === "position" && options?.layoutTables !== "keep"
   const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
   const orderBudget = { left: ORDER_BUDGET }
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다

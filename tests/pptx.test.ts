@@ -517,7 +517,7 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
 })
 
 
-describe("PPTX 읽는 순서(슬라이드 위 위치)", () => {
+describe("PPTX 읽는 순서(pptxOrder: \"position\", 슬라이드 위 위치)", () => {
   const U = 100000 // 칸 하나 = 0.1인치 남짓(EMU)
   const xfrm = ([x, y, w, h]: number[]) => `<a:xfrm><a:off x="${x * U}" y="${y * U}"/><a:ext cx="${w * U}" cy="${h * U}"/></a:xfrm>`
   /** 위치(xfrm)를 가진 도형 — type 은 sp() 와 같고, at 이 없으면 위치 없음 */
@@ -526,13 +526,22 @@ describe("PPTX 읽는 순서(슬라이드 위 위치)", () => {
     return `<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr>${at ? xfrm(at) : ""}</p:spPr>`
       + `<p:txBody><a:bodyPr/>${para(text, { bu: "none" })}</p:txBody></p:sp>`
   }
+  /** 읽은 블록 글 — 따로 주지 않으면 pptxOrder "position" 으로 읽는다 */
   const texts = async (buffer: ArrayBuffer, opts?: Record<string, unknown>) => {
-    const r = await parse(buffer, opts)
+    const r = await parse(buffer, { pptxOrder: "position", ...opts })
     assert.ok(r.success)
     if (!r.success) throw new Error("parse 실패")
     return r.blocks.map(b => b.type === "image" ? `[${b.text}]` : b.type === "table" ? "[표]" : b.text)
   }
   const one = (shapes: string, extra?: Partial<SlideSpec>, opts?: Parameters<typeof createPptx>[1]) => createPptx([{ xml: slide(shapes), ...extra }], opts)
+
+  it("기본값(pptxOrder 생략)과 \"xml\" 은 슬라이드 XML 저장 순서 그대로", async () => {
+    const buf = await one(box("아래", [10, 40, 80, 10]) + box("부서명", [5, 1, 30, 5]) + box("슬라이드 제목", [5, 8, 80, 10], "title") + box("위", [10, 20, 80, 10]))
+    const stored = ["아래", "부서명", "슬라이드 제목", "위"]
+    assert.deepEqual(await texts(buf, { pptxOrder: undefined }), stored)
+    assert.deepEqual(await texts(buf, { pptxOrder: "xml" }), stored)
+    assert.deepEqual(await texts(buf), ["슬라이드 제목", "부서명", "위", "아래"])
+  })
 
   it("저장 순서가 아니라 위→아래로 — 아래 상자를 먼저 만들었어도 위 상자부터", async () => {
     const buf = await one(box("③ 아래쪽 상자", [10, 40, 80, 10]) + box("① 위쪽 상자", [10, 10, 80, 10]))
@@ -609,7 +618,7 @@ describe("PPTX 읽는 순서(슬라이드 위 위치)", () => {
       { files: { "ppt/media/a.png": PNG, "ppt/media/b.png": PNG } },
     )
     assert.deepEqual(await texts(buf), ["글", "[image_001.png]", "[image_002.png]", "[표]"])
-    const r = await parse(buf)
+    const r = await parse(buf, { pptxOrder: "position" })
     assert.ok(r.success && r.images?.[0].source?.endsWith("a.png"), "위쪽 그림(a.png)이 image_001")
   })
 
