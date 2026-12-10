@@ -369,7 +369,9 @@ export function buildSquareChapter(label: string, title: string, ctx: FrameCtx, 
   const cNum = opts.underline ? reg.char({ font: st.font, pt: st.pt, bold: !!st.bold }) : /^[Ⅰ-Ⅻ]+$/u.test(label) ? reg.char({ font: "HY견명조", pt: 19, bold: true }) : reg.char({ font: st.font, pt: st.pt })
   const cTitle = reg.char({ font: st.font, pt: fit.pt, ratio: fit.ratio, spacing: fit.spacing, ...(st.bold ? { bold: true } : {}) })
   const center = reg.para({ align: "CENTER", lineSp: 150, left: 300 })
-  const row = tc({ bf: bf.get({ t: MM05, b: MM05, l: MM05, r: MM05 }), row: 0, col: 0, w: numW, h, paras: para(label, center, cNum) })
+  // 방침서 번호칸 줄간격 160%: 장 상자가 있는 방침서 15건 중 13건의 번호칸 값(150% 는 정본 34906816·33586650). 제목칸은 150%(15건 중 11)
+  const numPara = opts.underline ? center : reg.para({ align: "CENTER", lineSp: 160, left: 300 })
+  const row = tc({ bf: bf.get({ t: MM05, b: MM05, l: MM05, r: MM05 }), row: 0, col: 0, w: numW, h, paras: para(label, numPara, cNum) })
     + tc({ bf: bf.get({ t: "none", b: "none", l: MM05, r: "none" }), row: 0, col: 1, w: gapW, h, paras: para("", reg.para({ align: "JUSTIFY", lineSp: 160 }), cTitle) })
     + tc({ bf: bf.get({ t: opts.underline ? "none" : MM05, b: MM05, l: "none", r: "none" }), row: 0, col: 2, w: titleW, h, paras: para(title, opts.underline ? reg.para({ align: "LEFT", lineSp: 150, left: 300 }) : center, cTitle), name: "__kordoc_h2" })
   const w = numW + gapW + titleW
