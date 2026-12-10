@@ -474,7 +474,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           const regionPages = new Map([...ocrRegions].filter(([p]) =>
             options?.ocr !== "force" && !isImageBased && !pageQuality.find(q => q.page === p)?.needsOcr))
           const { builtinOcrConfig } = await import("../ocr/pdf-ocr.js")
-          const ocrPageBlocks = await runPdfOcr(ocrBuffer, targets, mode, warnings, options?.onProgress, options?.tables !== false, vectorPageOps, regionPages, builtinOcrConfig(options), ocrLinesOut, pageRasters ?? undefined)
+          // 자동 OCR 은 모델을 받지 않는다: 캐시 파일을 SHA-256 으로 검증만 하고 깨졌으면 OCR 실행 불가로 둔다
+          const ocrConfig = autoOcr ? { ...builtinOcrConfig(options), noFetch: true as const } : builtinOcrConfig(options)
+          const ocrPageBlocks = await runPdfOcr(ocrBuffer, targets, mode, warnings, options?.onProgress, options?.tables !== false, vectorPageOps, regionPages, ocrConfig, ocrLinesOut, pageRasters ?? undefined)
           // OCR 글은 첨자를 가르지 않는다 — 검출 박스 높이·위치로는 기준선을 믿을 수 없다(scriptTags 를 켜도)
           for (const obs of ocrPageBlocks.values()) stripScriptTags({ blocks: obs })
           if (ocrPageBlocks.size > 0) {

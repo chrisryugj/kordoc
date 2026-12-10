@@ -25,7 +25,7 @@ import { deskewPage, rotateQuarter, verticalsStraightened } from "./deskew.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
 import { copyOcrTextGaps } from "./text-gaps.js"
 import { similarity } from "../diff/text-diff.js"
-import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, ocrModelsCached, resolveOcrModels, type OcrModelSelection } from "./models.js"
+import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, resolveOcrModels, unreadyOcrModels, type OcrModelSelection } from "./models.js"
 import { validateOcrOptions } from "./options.js"
 import { chartPlotItems } from "./ocr-chart-axes.js"
 import { splitOcrContactColumns } from "./ocr-contact-columns.js"
@@ -58,6 +58,8 @@ export interface BuiltinOcrConfig {
   /** 손글씨 rec 로 바꿀 문턱 — 쪽 평균 확신도 상한·확신도 상승 하한. lazy 면 모델을 미리 받지 않고 받기·인식 실패는 기본 rec 결과로 둔다.
    *  fetch 가 없으면(OCR 을 따로 켜지 않은 자동 OCR) 캐시에 있을 때만 쓴다 — 자동 OCR 은 내려받지 않는다 */
   autoRec?: { pageConf: number; gain: number; altConf?: number; sureGain?: number; minDiff?: number; minChars?: number; lazy?: true; fetch?: true }
+  /** 자동 OCR(PDF 에서 ocr 을 지정하지 않음): 모델을 받지 않고 캐시 파일을 SHA-256 으로 검증만 한다. 깨졌으면 OCR 하지 않는다 */
+  noFetch?: true
 }
 
 /** 저신뢰로 버린 줄이 많은 쪽을 큰 검출로 다시 읽는 문턱 (recognizeOcrPage) */
@@ -111,7 +113,7 @@ export async function recognizeOcrPage(
   // 쓴다. 하늘 수채화 바탕 손편지(640×920)는 960 검출에서 글줄이 획 조각으로 갈려 124줄 중 66줄을 버려 CER .51 이었고, 1600 검출 +
   // 손글씨 rec 면 버린 줄 0·CER .15. 검출 크기를 늘 키우면 손글씨 쪽 다수가 나빠졌다(1280 일괄 반려) — KoOCR 손글씨 108쪽 중 버린 줄
   // 15+·전체 줄 15%+ 인 쪽은 둘뿐(그 밖은 7줄 이하)
-  // 큰 검출도 det 긴 변 상한(4096) 안에서 — ocrDetLongSide 4096 에 5/3 을 곱하면 6827(검출 입력 3290만 화소)이었다. 이미 상한이면 다시 읽지 않는다
+  // 큰 검출도 det 긴 변 상한(4096) 안에서. ocrDetLongSide 4096 에 5/3 을 곱하면 6827(검출 입력 3290만 화소)이었다. 이미 상한이면 다시 읽지 않는다
   if (!tuning.redetect || stats.pageRotation || tuning.detLongSide >= DET_MAX_LONG_SIDE || stats.droppedLowConf < REDETECT.minDropped || stats.droppedLowConf < (items.length + stats.droppedLowConf) * REDETECT.minShare) return items
   const bigStats: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped ? { dropped: [] } : {}) }
   const big = await read({ ...tuning, detLongSide: Math.min(DET_MAX_LONG_SIDE, Math.round(tuning.detLongSide * REDETECT.scale)) }, bigStats)
@@ -133,7 +135,8 @@ async function withHandwritingRec(
   const altStats: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped ? { dropped: [] } : {}) }
   let alt: OcrItem[]
   try {
-    if (auto.lazy && !auto.fetch && !await ocrModelsCached(config.handwriting)) return items
+    // 받지 않는 설정(자동 OCR)은 캐시 파일이 있고 SHA-256 까지 맞을 때만. 크기만 보면 깨진 파일을 받으러 나갔다
+    if (auto.lazy && !auto.fetch && (await unreadyOcrModels(config.handwriting)).length) return items
     if (auto.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
     alt = await (await getOcrEngine(config.handwriting)).recognizePage(rgba, width, height, altStats, tuning, cellRules, rowRules)
   } catch (e) {
@@ -221,8 +224,16 @@ export async function runPdfOcr(
     "@hyzyla/pdfium",
     () => import("@hyzyla/pdfium"),
   )
-  if (mode === "builtin") await ensureOcrModelsFor(config.models, reportModelDownload)
-  if (mode === "builtin" && config.handwriting && !config.autoRec?.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
+  if (mode === "builtin" && config.noFetch) {
+    // 자동 OCR 은 받지 않는다. 캐시 파일이 깨졌으면 OCR 하지 않고 알린다(호출자가 NEEDS_OCR 폴백). 종전엔 크기만 보고 들어와 SHA-256 이 다르면 받으러 나갔다
+    const bad = [...await unreadyOcrModels(config.models), ...(config.handwriting && !config.autoRec?.lazy ? await unreadyOcrModels(config.handwriting) : [])]
+    if (bad.length) {
+      throw new KordocError(`OCR 모델 캐시 손상(${[...new Set(bad)].join(", ")}): 자동 OCR 은 모델을 받지 않습니다. ocr: true(CLI --ocr-mode on)로 다시 파싱하거나 kordoc models 로 다시 받으세요`)
+    }
+  } else {
+    if (mode === "builtin") await ensureOcrModelsFor(config.models, reportModelDownload)
+    if (mode === "builtin" && config.handwriting && !config.autoRec?.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
+  }
   const engine = mode === "builtin" ? await getOcrEngine(config.models) : null
 
   const pdfium = await pdfiumMod.PDFiumLibrary.init()

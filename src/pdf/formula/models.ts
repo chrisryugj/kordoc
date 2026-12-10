@@ -203,6 +203,24 @@ export async function ensureSingleModel(spec: ModelSpec, onProgress?: ProgressHa
   await downloadToFile(spec, localPath, onProgress)
 }
 
+/** 이 프로세스에서 SHA-256 을 확인한 캐시 파일(경로 → 크기:수정 시각과 맞았나). 깨진 파일도 기억해 자동 OCR 이 파싱마다 다시 해시하지 않는다 */
+const checkedInProcess = new Map<string, { stamp: string; valid: boolean }>()
+const fileStamp = async (path: string): Promise<string | null> => {
+  try { const st = await stat(path); return st.isFile() && st.size > 0 ? `${st.size}:${st.mtimeMs}` : null } catch { return null }
+}
+
+/** 캐시의 모델 파일이 있고 SHA-256 이 맞나. 받지 않는다(자동 OCR). 같은 파일(크기·수정 시각)은 프로세스에서 한 번만 해시한다 */
+export async function cachedModelValid(dir: string, spec: ModelSpec): Promise<boolean> {
+  const path = join(dir, spec.filename)
+  const stamp = await fileStamp(path)
+  if (!stamp) return false
+  const seen = checkedInProcess.get(path)
+  if (seen?.stamp === stamp) return seen.valid
+  const valid = await isExistingValid(path, spec.sha256)
+  checkedInProcess.set(path, { stamp, valid })
+  return valid
+}
+
 async function isExistingValid(localPath: string, sha256Expected: string): Promise<boolean> {
   try {
     const s = await stat(localPath)

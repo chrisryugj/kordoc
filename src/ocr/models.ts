@@ -12,13 +12,14 @@
  * 내장 (11,945자 — 완성형 한글 11,172 음절 전량 + 자모/라틴/기호).
  */
 
-import { join } from "path"
+import { basename, join } from "path"
 import { stat } from "fs/promises"
 import type { OcrModelFile, ParseOptions } from "../types.js"
 import {
   type ModelSpec,
   type ModelStatus,
   type ProgressHandler,
+  cachedModelValid,
   ensureModelsIn,
   getModelStatusIn,
   getModelsDir,
@@ -189,6 +190,17 @@ export async function ensureOcrModelsFor(sel: OcrModelSelection, onProgress?: Pr
     const path = join(dir, spec.filename), stamp = await fileStamp(path)
     if (stamp) verifiedInProcess.set(path, stamp)
   }
+}
+
+/** 받지 않고 쓸 수 없는 모델 파일 이름. 내장 모델은 캐시에 없거나 SHA-256 이 다른 것, 로컬 파일은 없는 것(SHA-256 은 엔진 로드가 대조).
+ *  자동 OCR 은 이것만 보고 받지 않는다(깨진 캐시 파일 때문에 기본 parse 가 모델을 받으러 나갔다). 해시는 파일마다 프로세스에서 한 번 */
+export async function unreadyOcrModels(sel: OcrModelSelection): Promise<string[]> {
+  const bad: string[] = []
+  for (const s of [sel.det, sel.rec, sel.dict]) {
+    if ("spec" in s) { if (!await cachedModelValid(getOcrModelsDir(), s.spec)) bad.push(s.spec.filename) }
+    else if (!await stat(s.file.path).then(st => st.size > 0, () => false)) bad.push(basename(s.file.path))
+  }
+  return bad
 }
 
 /** 텍스트 OCR 모델 파일이 다 있나 — 해시 검증 없이 존재만(파싱마다 부르는 자동 OCR 판정용, 검증은 엔진 로드가 한다).
