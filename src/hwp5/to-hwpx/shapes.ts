@@ -282,7 +282,7 @@ function oleXml(comp: RecNode, k: Component, head: Array<[string, string | numbe
 }
 
 /**
- * 매개변수 묶음 → hp:parameterset(묶음 안 묶음은 hp:listParam, 문자열은 hp:stringParam 원문 그대로). 한글 저장본에서 본 꼴만 쓴다 —
+ * 매개변수 묶음 → hp:parameterset(묶음 안 묶음은 hp:listParam, 문자열은 hp:stringParam 원문 그대로). 한글 저장본에서 본 꼴만 쓴다 :
  * 다른 종류의 항목(수·배열)이 있으면 null
  */
 function paramSetXml(name: number, set: ParamSet, tag: "hp:parameterset" | "hp:listParam"): string | null {

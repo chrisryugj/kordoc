@@ -1,5 +1,5 @@
 /**
- * 변경 추적 넣은 구간 — ViewText 영역 태그 종류 0x10(값 = 변경 번호)은 한글 저장본에서 hp:insertBegin·insertEnd 이고,
+ * 변경 추적 넣은 구간: ViewText 영역 태그 종류 0x10(값 = 변경 번호)은 한글 저장본에서 hp:insertBegin·insertEnd 이고,
  * DocInfo 변경 기록 종류 0x10 은 trackChange type="Insert" 다(한글이 .hwp·.hwpx 로 함께 저장한 짝에서 확인)
  */
 
@@ -29,7 +29,7 @@ describe("score-h2x 변경 추적 넣은 구간", () => {
     const [section, header] = await partsOf(hwp, "Contents/section0.xml", "Contents/header.xml")
     assert.ok(section.includes('<hp:t>붙임 1. <hp:insertBegin Id="1" TcId="1"/>학술토론회 일정표<hp:insertEnd Id="1" TcId="1" paraend="0"/></hp:t>'), section)
     assert.match(header, /<hh:trackChange type="Insert" date="[^"]+" authorID="1" hide="0" id="1"\/>/)
-    // 넣은 글은 지금 내용이다 — 다시 읽어도 남는다
+    // 넣은 글은 지금 내용이다: 다시 읽어도 남는다
     assert.ok((await parse(await hwpToHwpx(hwp))).markdown.includes("붙임 1. 학술토론회 일정표"))
   })
 

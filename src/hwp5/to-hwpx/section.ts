@@ -240,7 +240,7 @@ function tokenize(text: Buffer, ctrls: RecNode[], ctx: ConvertContext, cuts: Set
   flush()
   // 글 끝 너머에서 닫히는 영역은 마지막 글자 자리에서 닫는다(짝이 깨지지 않게)
   // 글자가 없는 문단(빈 문단)은 끝 표시도 0 자리에 둔다. markTok 가 끝을 앞 글자 자리(−1)로 옮겨 run 밖으로 빠졌다(짝 없는 deleteBegin).
-  // 시작 표시(변경 추적·형광펜)는 0 자리 그대로 — 형광펜 시작을 1 자리에 두면 run 밖으로 빠져 끝 표시만 남았다
+  // 시작 표시(변경 추적·형광펜)는 0 자리 그대로: 형광펜 시작을 1 자리에 두면 run 밖으로 빠져 끝 표시만 남았다
   const opens = (m: string | TrackMark): boolean => typeof m === "string" ? m !== MARKPEN_END : m.begin
   for (const [pos, list] of marks) if (pos >= n) for (const m of list) toks.push(markTok(n > 0 || opens(m) ? n : 1, m, ctx))
   // 컨트롤 뒤 글 자리 — 바로 뒤(8 WCHAR 다음)에 아무것도 없으면(문단 끝) 빈 글을 둔다. 그 자리가 다음 글자 모양 구간이면 빈 hp:t 도

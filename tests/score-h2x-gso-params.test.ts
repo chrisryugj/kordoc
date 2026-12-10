@@ -1,5 +1,5 @@
 /**
- * 개체 컨트롤 바로 아래 매개변수 묶음(CTRL_DATA, 개체 요소 앞) — 한글 저장본은 개체 요소 끝에 hp:parameterset 으로 쓴다.
+ * 개체 컨트롤 바로 아래 매개변수 묶음(CTRL_DATA, 개체 요소 앞): 한글 저장본은 개체 요소 끝에 hp:parameterset 으로 쓴다.
  * 묶음 안 묶음은 hp:listParam, 문자열은 hp:stringParam(원문 그대로, \: 도 풀지 않는다). 개체 요소 아래 같은 묶음은 href 만 된다
  */
 

@@ -269,7 +269,7 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
     manifest.push(el("opf:item", [["id", "headersc"], ["href", "Scripts/headerScripts.js"], ["media-type", js]]),
       el("opf:item", [["id", "sourcesc"], ["href", "Scripts/sourceScripts.js"], ["media-type", js]]))
   } else if (scripts && scripts[0].length && !scripts[1].length && Number(/^\d+/.exec(hwpAppVersion(c) ?? "")?.[0] ?? 99) <= 9) {
-    // 본문 스크립트가 빈 문서 — 한글 2014(9.x) 이하가 저장한 HWP 는 머리 스크립트만 옮긴다(한글 2022·2024 저장본은 둘 다 뺀다)
+    // 본문 스크립트가 빈 문서: 한글 2014(9.x) 이하가 저장한 HWP 는 머리 스크립트만 옮긴다(한글 2022·2024 저장본은 둘 다 뺀다)
     zip.file("Scripts/headerScripts.js", scripts[0])
     manifest.push(el("opf:item", [["id", "headersc"], ["href", "Scripts/headerScripts.js"], ["media-type", js]]))
   }
