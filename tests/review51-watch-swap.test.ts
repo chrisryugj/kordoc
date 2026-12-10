@@ -18,7 +18,7 @@ const hml = (text: string) =>
   `<?xml version="1.0" encoding="UTF-8"?><HWPML Version="2.8"><HEAD/><BODY><SECTION Id="0"><P><TEXT><CHAR>${text}</CHAR></TEXT></P></SECTION></BODY></HWPML>`
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 
-test("크기 안정 대기 중 하위 폴더를 바깥 링크로 바꿔도 감시 폴더 밖 문서를 읽지 않는다", { timeout: 120_000, skip: process.platform === "win32" }, async () => {
+test("크기 안정 대기 중 하위 폴더를 바깥 링크로 바꿔도 감시 폴더 밖 문서를 읽지 않는다", { timeout: 240_000, skip: process.platform === "win32" }, async () => {
   const outcomes: string[] = []
   for (let attempt = 0; attempt < 4; attempt++) {
     const root = mkdtempSync(join(tmpdir(), "kordoc-r51-swap-"))
@@ -38,11 +38,15 @@ test("크기 안정 대기 중 하위 폴더를 바깥 링크로 바꿔도 감�
       const deadline = Date.now() + 15_000
       while (!logs.includes("[kordoc watch]") && Date.now() < deadline) await delay(50)
       await delay(300)
+      // 부하가 크면 같은 폴더 감시 이벤트가 늦거나 오지 않아 끝없이 기다렸다(게시 게이트에서 120초 초과): 3초 뒤엔 쓴 시각으로 잡는다
+      let watcher: ReturnType<typeof watch> | undefined
       const seen = new Promise<number>(resolve => {
-        const watcher = watch(inbox, { recursive: true }, () => { watcher.close(); resolve(performance.now()) })
+        watcher = watch(inbox, { recursive: true }, () => resolve(performance.now()))
       })
+      const wroteAt = performance.now()
       writeFileSync(join(inbox, "sub", "a.hml"), hml("평범한 접수 문서"))
-      const at = await seen
+      const at = await Promise.race([seen, delay(3_000).then(() => wroteAt)])
+      watcher?.close()
       await delay(Math.max(0, at + 1_000 + 120 - performance.now()))
       renameSync(join(inbox, "sub"), join(inbox, "sub-old"))
       symlinkSync(secret, join(inbox, "sub"))
@@ -55,7 +59,9 @@ test("크기 안정 대기 중 하위 폴더를 바깥 링크로 바꿔도 감�
       outcomes.push(text.includes("평범한 접수 문서") ? "원래 문서" : "출력 없음")
     } finally {
       child.kill()
-      await exited
+      // 끝내기 신호에 5초 안 끝나면 SIGKILL (자식 종료를 끝없이 기다리지 않게)
+      const gone = await Promise.race([exited.then(() => true), delay(5_000).then(() => false)])
+      if (!gone) { child.kill("SIGKILL"); await exited }
       rmSync(root, { recursive: true, force: true })
     }
   }
