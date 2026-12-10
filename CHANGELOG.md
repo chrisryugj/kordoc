@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PDF 줄 잇기: 줄 머리 새 항목 판정이 한 음절 한글 괄호를 모두 번호("(가)")로 보아, 단위 괄호로 시작하는 줄("분석대상기간⏎(년)", "담당부서⏎(과)")을 앞 줄과 잇지 않고 새 줄로 두었다. 한 음절 번호는 항목 차례 글자(가~하와 그 뒤 거~허·고~호·구~후, 법령 별표 "커."·"터.")만 본다. 두 음절 이름표("(기존)"·"(개선)")와 숫자 번호는 그대로 새 항목이다. PDF 글 744쌍 띄어쓰기 F1 +0.00008(UP 21·DOWN 0)
 - DOCX·PPTX 본문 글자 예산: `mc:AlternateContent` 의 Choice·Fallback 에 같은 글상자를 두 번 담은 문서가 글자 예산에 두 번 세였다(파서는 Choice 쪽만 읽는다). 상한의 절반 글로도 실패할 수 있었다. Fallback 은 세지 않는다
 - 암호 HWP 가리기(`redactDocument`·MCP `redact_document`·CLI `redact`): 암호 HWP(5.x·3.x)를 주면 파싱 실패를 일반 오류로 던져 "문서 처리 중 오류가 발생했습니다" 로 끝났다. 파서의 암호 안내를 그대로 담아 거절한다(MCP 는 다른 쓰기 도구처럼 그 도구가 암호를 받지 않는다는 안내로). 패치(`patchHwp`·MCP `patch_document`·CLI `patch`)도 암호 HWP 를 "암호화/배포용/DRM 문서는 패치를 지원하지 않습니다" 로 거절해 암호를 풀면 된다는 안내가 없었다. 열기 암호 문서는 같은 암호 안내로 거절한다(배포용·DRM 은 종전 문구)
+- 배포용 HWP 가리기(MCP `redact_document`·CLI `redact`): 배포용 HWP 는 파서가 읽어 파일 가리기 단계까지 가는데 그 거절이 일반 오류라 "문서 처리 중 오류가 발생했습니다" 로 끝났다(실코퍼스 8건). "배포용·암호·DRM 문서는 본문이 암호화돼 있어 마스킹할 수 없습니다" 를 그대로 보인다
 - CLI `memo`·`seal`·`fill`: 암호 HWPX 를 먼저 거절하는 검사가 MCP 쓰기 도구에만 있어, CLI 는 "header.xml 에 refList 가 없어"·"XML 파싱 실패" 같은 엉뚱한 오류를 냈고 `fill`(원본 서식 채우기)은 아무것도 채우지 않은 파일을 쓰고 성공으로 끝났다. MCP 와 같은 검사로 파서의 암호 안내를 내고 파일을 만들지 않는다
 - CLI `generate --plain`: 공문서 서식 옵션(`--org`·`--toc`·`--pt`·`--approval`·`--press-head`·`--levels-from`·`--preset` 등)을 주면 말없이 버리고 범용으로 성공했다. MCP `generate_document` 처럼 파일을 만들지 않고 준 옵션 이름과 함께 `--plain` 을 빼고 `--preset` 을 주거나 옵션을 빼라고 알린다. 공문서 옵션 목록은 `gongmun-surface` 한 곳(`GONGMUN_ONLY_KEYS`)에 두고 MCP·CLI 가 같이 쓴다
 

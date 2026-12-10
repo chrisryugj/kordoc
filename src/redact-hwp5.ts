@@ -37,6 +37,7 @@ import {
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
 import type { RedactHit } from "./redact.js"
+import { KordocError } from "./utils.js"
 
 const require = createRequire(import.meta.url)
 const CFB: CfbModule = require("cfb")
@@ -441,7 +442,8 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   if (!headerEntry?.content) throw new Error("HWP FileHeader 스트림이 없습니다")
   const header = parseFileHeader(Buffer.from(headerEntry.content))
   if (header.flags & (FLAG_ENCRYPTED | FLAG_DISTRIBUTION | FLAG_DRM)) {
-    throw new Error("배포용·암호·DRM 문서는 본문이 암호화돼 있어 마스킹할 수 없습니다")
+    // KordocError 라야 MCP·CLI 가 까닭을 보인다(배포용 HWP 는 파서가 읽어 여기까지 와서, 종전엔 "문서 처리 중 오류" 로 끝났다)
+    throw new KordocError("배포용·암호·DRM 문서는 본문이 암호화돼 있어 마스킹할 수 없습니다")
   }
   const compressed = (header.flags & FLAG_COMPRESSED) !== 0
   const track = (header.flags & FLAG_TRACK_CHANGES) !== 0
