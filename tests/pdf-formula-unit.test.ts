@@ -483,7 +483,8 @@ trailer << /Root 1 0 R >>`)
     const { FormulaPipeline } = await import("../src/pdf/formula/pipeline.js")
     const { PDFiumLibrary, PDFiumDocument } = await import("@hyzyla/pdfium")
     const p = Object.create(FormulaPipeline.prototype) as Record<string, unknown>
-    p.pdfium = await PDFiumLibrary.init()
+    // pdfium 라이브러리는 runOnBuffer 가 부를 때마다 열고 닫는다(55차 리뷰: 파이프라인을 프로세스에서 함께 씀)
+    p.pdfiumMod = { PDFiumLibrary }
     p.opts = { scale: 2, maxRegionsPerPage: 50, pageTimeoutMs: 60_000 }
     const processed: number[] = []
     p.processPage = async (n: number) => { processed.push(n); return null }
@@ -498,7 +499,6 @@ trailer << /Root 1 0 R >>`)
     } finally {
       proto.getPage = origGet
       proto.pages = origPages
-      ;(p.pdfium as { destroy(): void }).destroy()
     }
     assert.equal(iterated, false)
     assert.deepEqual(opened, [2])
