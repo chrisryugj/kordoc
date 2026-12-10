@@ -932,11 +932,26 @@ function startsNewRecord(prev: RowGroup, curr: RowGroup, columns: ColCluster[]):
     return ci
   }
   if (new Set(prev.items.map(p => colOf(p.x))).size < 2) return false
+  if (longerThanWrappedLine(prev, curr, colOf)) return true
   return curr.items.some(it => {
     const ci = colOf(it.x)
     if (ci < 0 || ci + 1 >= columns.length || it.x + it.w <= columns[ci + 1].x + COL_CLUSTER_TOL) return false
     return prev.items.some(p => colOf(p.x) === ci)
   })
+}
+
+/**
+ * OCR 글줄 하나가 위 데이터 행 같은 열 글보다 글자 두 자 넘게 오른쪽으로 길면 그 칸에서 꺾인 줄이 아니다. 칸 안에서 꺾이는 글은
+ * 첫 줄을 칸 폭만큼 채운 뒤 넘어가므로 이어진 줄이 첫 줄보다 길 수 없다. 영수증 "신용카드 | 22,050" 아래 "카드번호: 6784-…" 줄이
+ * 신용카드 칸 둘째 줄로 붙어 읽는 순서가 "신용카드 카드번호… 22,050" 이 됐다(합성 영수증 12장 모두). 텍스트층 표는 건드리지 않는다
+ */
+function longerThanWrappedLine(prev: RowGroup, curr: RowGroup, colOf: (x: number) => number): boolean {
+  if (curr.items.length !== 1 || curr.items[0].fontName !== "ocr" || prev.items.some(p => p.fontName !== "ocr")) return false
+  const it = curr.items[0], ci = colOf(it.x)
+  const above = prev.items.filter(p => colOf(p.x) === ci)
+  if (!above.length) return false
+  const right = Math.max(...above.map(p => p.x + p.w))
+  return it.x + it.w > right + 2 * Math.max(it.fontSize, ...above.map(p => p.fontSize))
 }
 
 // ─── 기본 유틸 ──────────────────────────────────────────

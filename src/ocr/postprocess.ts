@@ -44,7 +44,17 @@ export function restoreSymbols(text: string, ringDecided = false): string {
   // \uc904 "\uce74\ub4dc\ub97c\u3002\ud55c"). \uc904 \uba38\ub9ac \u3002 \ub294 \uc791\uc740 \uc6d0 \uae00\uba38\ub9ac \uc790\ub9ac\ub77c \ub454\ub2e4(\uace0\ud765 \uc608\uc0b0\uc11c "\u3002\uc0ac\ubb34\uc2e4\uc6b4\uc601", \ud14d\uc2a4\ud2b8\uce35 "\u3147")
   s = s.replace(/%\u3002/g, "\u2030")
   if (/[\uac00-\ud7a3]/.test(s)) s = s.replace(/(?<=[\uac00-\ud7a3\d)])\u3002/g, ".")
+  s = maskedNumberDashes(s)
   return smartQuotes(dateDots(dateCommas(joinDigitGroups(s))))
+}
+
+/**
+ * \uac00\ub9b0 \ubc88\ud638(\uce74\ub4dc\ubc88\ud638 "6784-13**-****-3068")\uc758 \ubd99\uc784\ud45c\ub97c \ubc11\uc904\ub85c \uc77d\uc740 \uac83 \u2014 \ubcc4\ud45c \uc904 \uc0ac\uc774 \ubd99\uc784\ud45c\uac00 \uc544\ub798\ub85c \ub0b4\ub824\uc549\uc544 \ubcf4\uc5ec "13**_****_3068"
+ * \uc774 \ub410\ub2e4(\ud569\uc131 \uc601\uc218\uc99d 12\uc7a5 \uc911 8\uc7a5). \uc22b\uc790\u00b7\ubcc4\ud45c \ubb34\ub9ac \uc14b \uc774\uc0c1\uc774 \ubc11\uc904\u00b7\ubd99\uc784\ud45c\ub85c \uc774\uc5b4\uc9c0\uace0 \ubcc4\ud45c\uac00 \ub4e0 \ubb34\ub9ac\ub9cc \uace0\uce5c\ub2e4
+ */
+export function maskedNumberDashes(s: string): string {
+  if (!s.includes("_") || !s.includes("*")) return s
+  return s.replace(/(?<![\w*])[\d*]{2,}(?:[_-][\d*]{2,}){2,}(?![\w*])/g, m => m.includes("*") ? m.replace(/_/g, "-") : m)
 }
 
 /**
