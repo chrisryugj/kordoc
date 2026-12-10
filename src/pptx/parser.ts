@@ -102,6 +102,16 @@ function resolvePart(baseDir: string, target: string): string {
   return parts.join("/")
 }
 
+/** 관계가 가리키는 XML 파트. 그림·개체 폴더(ppt/media·ppt/embeddings)는 XML 로 읽지 않는다: 압축 해제 사전 검사가 그 폴더를
+ *  빼고 세므로(동영상·OLE 는 늘, images:false 면 그림도) 슬라이드·메모·노트·레이아웃·차트·작성자 관계가 그 파트를 가리키면
+ *  상한 밖에서 풀었다(526KB PPTX 가 512MB) */
+function xmlPart(zip: JSZip, target: string, warnings?: ParseWarning[]): JSZip.JSZipObject | null {
+  const file = zip.file(target)
+  if (!file || !MEDIA_PART_RE.test(target)) return file
+  warnings?.push({ code: "PARTIAL_PARSE", message: `PPTX 그림·개체 폴더의 파트는 XML 로 읽지 않습니다: ${target}` })
+  return null
+}
+
 interface Rel { type: string; target: string }
 
 interface PartRelationships {
@@ -146,7 +156,7 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts
     const list = findChildByLocalName(pres.documentElement, "sldIdLst")
     for (const sld of list ? childrenByLocalName(list, "sldId") : []) {
       const target = rels.get(getRelId(sld) ?? "")?.target
-      if (target && zip.file(target)) {
+      if (target && xmlPart(zip, target, warnings)) {
         ordered.push(target)
         ids.push(sld.getAttribute("id") ?? "")
       }
@@ -326,6 +336,8 @@ interface SlideContext {
   inherited?: InheritedPlaceholders
   /** 문서 하나의 읽는 순서 자르기 예산(ORDER_BUDGET) — 슬라이드끼리 같이 쓴다 */
   orderBudget?: { left: number }
+  /** 읽은 차트·SmartArt 파트 → 블록 (문서 하나) */
+  graphics: Map<string, IRBlock[]>
 }
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
@@ -372,18 +384,30 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
   const ref = findChildByLocalName(data, isChart ? "chart" : "relIds")
   const id = ref ? getAttr(ref, isChart ? "id" : "dm") : null
   const rel = id ? ctx.rels.get(id) : undefined
-  const file = rel ? ctx.zip.file(rel.target) : null
+  const file = rel ? xmlPart(ctx.zip, rel.target, ctx.warnings) : null
   if (!file) return []
+  // 같은 파트는 한 번만 풀고 읽는다: 그래픽 틀 여럿이 한 차트 파트를 가리키면 틀마다 다시 풀었다
+  const key = `${isDiagram ? "d" : "c"}:${file.name}`
+  const cached = ctx.graphics.get(key)
+  if (cached) return cached.map(b => onPage(b, ctx.page))
+  let blocks: IRBlock[] = []
   try {
     const xml = await readZipEntry(file, "text")
-    if (isDiagram) return smartArtBlocks(xml, ctx.page)
-    const chart = parseChartXml(xml)
-    return chart ? [chartBlock(chart, ctx.page)] : []
+    if (isDiagram) blocks = smartArtBlocks(xml, ctx.page)
+    else {
+      const chart = parseChartXml(xml)
+      if (chart) blocks = [chartBlock(chart, ctx.page)]
+    }
   } catch {
     // 깨진 차트 파트 하나가 문서 전체를 실패로 만들지 않게 — 부른 쪽이 미지원 경고를 남긴다 (DOCX·XLSX 와 같다)
-    return []
   }
+  ctx.graphics.set(key, blocks)
+  return blocks
 }
+
+/** 다른 쪽에 다시 낼 블록 사본 (하위 목록까지 쪽 번호를 바꾼다. 표는 같은 것을 같이 쓴다) */
+const onPage = (b: IRBlock, page: number): IRBlock =>
+  ({ ...b, pageNumber: page, ...(b.children ? { children: b.children.map(c => onPage(c, page)) } : {}) })
 
 // ─── 읽는 순서 ──────────────────────────────────────────
 //
@@ -446,7 +470,7 @@ async function inheritedPlaceholders(
     if (!part) return undefined
     let hit = cache.get(part)
     if (!hit) {
-      const file = zip.file(part)
+      const file = xmlPart(zip, part, warnings)
       const entries = file ? placeholderEntries(parseXml(await readZipEntry(file, "text"), warnings, part).documentElement) : []
       hit = { entries, rels: file ? (await readRels(zip, part, warnings)).rels : new Map() }
       cache.set(part, hit)
@@ -666,7 +690,7 @@ function notesBody(paras: Para[]): string {
 /** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글. 문단·글머리는 notesBody 꼴로 (종전엔 공백 하나로 이어 붙였다) */
 async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarning[], page: number, readNotes: Map<string, number>): Promise<string> {
   const rel = [...rels.values()].find(r => r.type.endsWith(REL_NOTES))
-  const file = rel ? zip.file(rel.target) : null
+  const file = rel ? xmlPart(zip, rel.target, warnings) : null
   if (!file) return ""
   // 슬라이드 여럿이 같은 노트 파트를 가리키면 같은 노트를 슬라이드마다 다시 냈다: 한 번만 읽는다
   const first = readNotes.get(file.name)
@@ -708,6 +732,7 @@ export async function parsePptxDocument(
   const byPosition = options?.pptxOrder === "position" && options?.layoutTables !== "keep"
   const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
   const orderBudget = { left: ORDER_BUDGET }
+  const graphics = new Map<string, IRBlock[]>()
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -745,7 +770,7 @@ export async function parsePptxDocument(
     const tree = findPath(root, "cSld", "spTree")
     if (tree) {
       const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
-      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget }, blocks)
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics }, blocks)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
@@ -760,7 +785,7 @@ export async function parsePptxDocument(
         authors ??= await readCommentAuthors(zip, warnings)
         const docs: Document[] = []
         for (const rel of commentRels) {
-          const file = zip.file(rel.target)
+          const file = xmlPart(zip, rel.target, warnings)
           if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
         }
         const found = slideComments(docs, root, authors)
@@ -823,7 +848,7 @@ async function readCommentAuthors(zip: JSZip, warnings: ParseWarning[]): Promise
   const docs: Document[] = []
   for (const rel of rels.values()) {
     if (!REL_COMMENT_AUTHORS.some(t => rel.type.endsWith(t))) continue
-    const file = zip.file(rel.target)
+    const file = xmlPart(zip, rel.target, warnings)
     if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
   }
   return commentAuthors(docs)
