@@ -1,0 +1,293 @@
+/** DOCX 문단 인라인: 각주·미주, OMML 수식, 실행(w:r) 글, 하이퍼링크·필드 코드 (parser.ts 에서 나눔) */
+
+import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
+import { symbolChar } from "./symbol-font.js"
+import type { ParseWarning } from "../types.js"
+import { sanitizeHref, escapeLinkLabel } from "../utils.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { ommlElementToLatex, isDisplayMath } from "./equation.js"
+import { mathSpan } from "../math-span.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, inlineRuns, matchesLocal, parseXml } from "./xml.js"
+
+// ─── 각주 파싱 ─────────────────────────────────────────
+
+/** 각주 글 안의 인라인 수집에 넘기는 빈 표 — 각주 안 각주 참조·관계(링크 주소)는 읽지 않는다(종전과 같다) */
+const NO_NOTES: Map<string, string> = new Map()
+const NO_RELS: Map<string, string> = new Map()
+
+/** 각주(footnotes.xml) 또는 미주(endnotes.xml, kind "endnote" — id 앞에 "e:" 를 붙여 같은 표에 둔다) */
+export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "footnote" | "endnote" = "footnote"): Map<string, string> {
+  const doc = parseXml(xml, warnings, `word/${kind}s.xml`)
+  const notes = new Map<string, string>()
+  const fnElements = findElements(doc, kind)
+  for (const fn of fnElements) {
+    const id = getAttr(fn, "id")
+    if (!id || id === "0" || id === "-1") continue // 0=separator, -1=continuation
+    // 문단마다 본문과 같은 인라인 수집(collectInline → extractRun)으로 — 종전엔 w:t 만 이어 붙여 여러 문단이 한 덩어리로 붙고
+    // ("출처: 통계청.자료는 잠정치") 탭·줄 나눔 없는 하이픈·줄바꿈·기호 글꼴 글자가 빠졌으며, 윗주는 위에 단 글까지 들어갔다
+    const texts: string[] = []
+    for (const p of findElements(fn, "p")) {
+      const t = collectInline(p, NO_NOTES, NO_RELS).text.replace(/\s*\n\s*/g, " ")
+      if (t) texts.push(t)
+    }
+    notes.set(kind === "endnote" ? `e:${id}` : id, texts.join(" ").trim())
+  }
+  return notes
+}
+
+// ─── OMML 수집 ────────────────────────────────────────
+
+/**
+ * paragraph 내부의 최상위 OMML 엘리먼트(`<m:oMath>` / `<m:oMathPara>`) 수집.
+ * `<m:oMathPara>` 안의 중첩 `<m:oMath>` 는 중복 제외.
+ */
+function collectOmmlRoots(p: Element): Element[] {
+  const out: Element[] = []
+  const walk = (node: Element) => {
+    const children = node.childNodes
+    if (!children) return
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]
+      if (child.nodeType !== 1) continue
+      const el = child as Element
+      const tag = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
+      if (tag === "oMath" || tag === "oMathPara") {
+        out.push(el)
+        // 내부는 재귀하지 않음 (oMathPara 안의 oMath 중복 방지)
+      } else if (tag === "txbxContent" || tag === "Fallback") {
+        // 텍스트박스 내용은 별도 블록으로 처리되고 mc:Fallback은 mc:Choice의 사본 —
+        // 여기서 재귀하면 같은 수식이 앵커 문단 + 텍스트박스 블록으로 이중/삼중 방출
+      } else {
+        walk(el)
+      }
+    }
+  }
+  walk(p)
+  return out
+}
+
+// ─── Run 텍스트 추출 ──────────────────────────────────
+
+interface RunResult {
+  text: string
+  bold: boolean
+  italic: boolean
+}
+
+/** rPr 의 켜고 끄는 속성(w:b·w:i·w:vanish, ST_OnOff)이 켜졌는가 — 요소가 있고 w:val 이 없거나 0·false·off 가 아닐 때.
+ *  `<w:b w:val="0"/>` 은 굵게를 끈다(굵은 제목 스타일 안에서 일부 글만 보통 굵기로 되돌릴 때 Word 가 쓴다) */
+function isOn(rPr: Element | undefined, name: string): boolean {
+  const el = rPr ? getChildElements(rPr, name)[0] : undefined
+  if (!el) return false
+  const val = getAttr(el, "val")
+  return val === null || !/^(?:0|false|off)$/i.test(val)
+}
+
+/** 숨긴 글(w:vanish) — Word 가 화면에도 인쇄에도 내지 않는 글. w:val 이 0·false·off 면 숨김이 아니다 (w:webHidden 은 웹 보기만이라 대상 아님) */
+function isHiddenRun(r: Element): boolean {
+  return isOn(getChildElements(r, "rPr")[0], "vanish")
+}
+
+/** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */
+export const HIDDEN_RUN_RE = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?<w:vanish(?!\s+w:val="(?:0|false|off)")[\s/>]/i
+
+function extractRun(r: Element): RunResult {
+  // 숨긴 글은 내지 않는다 — PPTX 숨긴 슬라이드·HWPX 숨은 설명과 같은 정책(보이는 문서 그대로)
+  if (isHiddenRun(r)) return { text: "", bold: false, italic: false }
+  // t/br/cr/tab/sym을 문서 순서대로 수집 — br·cr은 줄바꿈, tab은 공백 (무시하면 텍스트 융합), sym은 기호 글꼴 글자(°·×·μ, #105).
+  // 위치 탭(w:ptab — 머리글·바닥글의 "왼쪽 ⇥ 가운데 ⇥ 오른쪽" 정렬에 쓰는 탭)도 tab 과 같은 공백
+  let text = ""
+  for (const el of effectiveChildElements(r)) {
+    // IR 규약 — 리터럴 $ 는 \$ (OMML 수식이 $…$ 라 그대로 두면 "$10 ~ $20" 이 수식이 된다), 태그 모양 글자 "<sub>" 는 \<sub> (#122)
+    if (matchesLocal(el, "t")) text += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? ""))
+    else if (matchesLocal(el, "br") || matchesLocal(el, "cr")) text += "\n"
+    else if (matchesLocal(el, "tab") || matchesLocal(el, "ptab")) text += " "
+    else if (matchesLocal(el, "sym")) text += symbolChar(getAttr(el, "font"), getAttr(el, "char"))
+    // 줄 나눔 없는 하이픈 — Word 는 보이는 "-" 로 그린다("02-1234-5678"·"COVID-19"). 선택 하이픈(w:softHyphen)은 줄 끝에서만 보여 내지 않는다
+    else if (matchesLocal(el, "noBreakHyphen")) text += "-"
+    // 윗주(w:ruby) — 본 글(rubyBase)만 낸다. 위에 작게 단 글(rt)은 HWP 덧말처럼 내지 않는다
+    else if (matchesLocal(el, "ruby")) {
+      for (const base of getChildElements(el, "rubyBase")) {
+        for (const br of getChildElements(base, "r")) text += extractRun(br).text
+      }
+    }
+  }
+
+  let bold = false
+  let italic = false
+  const rPrEls = getChildElements(r, "rPr")
+  if (rPrEls.length > 0) {
+    // w:val="0"·"false"·"off" 는 끈 것 — 요소가 있다는 것만 보면 굵게를 끈 글이 굵게로 잡힌다
+    bold = isOn(rPrEls[0], "b")
+    italic = isOn(rPrEls[0], "i")
+    // 위·아래첨자 — w:vertAlign(직접 서식). 글자 스타일(rStyle)로 건 첨자는 보지 않는다
+    const va = getChildElements(rPrEls[0], "vertAlign")[0]
+    const v = va ? getAttr(va, "val") : null
+    if (v === "superscript" || v === "subscript") text = wrapScript(text, v === "superscript" ? "sup" : "sub")
+  }
+
+  return { text, bold, italic }
+}
+
+// ─── 인라인 하이퍼링크 ─────────────────────────────────
+
+/**
+ * 필드 코드 instr 문자열에서 HYPERLINK URL 추출.
+ * ` HYPERLINK "http://..." `, ` HYPERLINK "http://..." \l "anchor" `,
+ * ` HYPERLINK \l "bookmark" ` (문서 내부 앵커) 모두 처리. HYPERLINK 필드가
+ * 아니면 null.
+ */
+function fieldUrlFromInstr(instr: string): string | null {
+  if (!/HYPERLINK\b/i.test(instr)) return null
+  const urlM = instr.match(/HYPERLINK\s+"([^"]*)"/i)
+  const anchorM = instr.match(/\\l\s+"([^"]*)"/i)
+  if (urlM && urlM[1]) {
+    return anchorM && anchorM[1] ? `${urlM[1]}#${anchorM[1]}` : urlM[1]
+  }
+  if (anchorM && anchorM[1]) return `#${anchorM[1]}`
+  return null
+}
+
+/** 쪽 번호 필드(PAGE·NUMPAGES·SECTIONPAGES) — 표시값은 마지막으로 그린 쪽의 캐시("2"·"－ii－")라 내지 않는다
+ *  (HWPX 쪽 번호 컨트롤과 같은 정책). 코퍼스 docx 머리글·바닥글 PAGE 18개, 본문 0개 — PAGEREF(목차 쪽 참조)는 대상 아님 */
+const PAGE_FIELD_RE = /^\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i
+
+/** 표시 텍스트를 안전한 href로 감싸 마크다운 인라인 링크 생성 (스킴 미허용 시 평문) */
+function makeLink(text: string, rawHref: string | null | undefined): string {
+  if (!text) return ""
+  if (!rawHref) return text
+  const href = sanitizeHref(rawHref)
+  return href ? `[${escapeLinkLabel(text)}](${href})` : text // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
+}
+
+interface InlineResult {
+  text: string
+  bold: boolean
+  italic: boolean
+  footnoteText?: string
+}
+
+/**
+ * 문단의 인라인 콘텐츠를 문서 순서대로 수집.
+ * - `w:hyperlink` (r:id 외부링크 / w:anchor 내부링크) → `[text](url)`
+ * - 필드 코드 HYPERLINK (`w:fldChar` begin/separate/end + `w:instrText`) → `[text](url)`
+ * - `w:fldSimple`(instr="HYPERLINK ...") → `[text](url)`
+ * - 일반 `w:r` → 텍스트(+ bold/italic/각주)
+ * 하나의 문단에 링크가 여러 개 있어도 각각 보존한다(문단당 1개 href 붕괴 수정).
+ */
+export function collectInline(
+  p: Element,
+  footnotes: Map<string, string>,
+  rels: Map<string, string>,
+): InlineResult {
+  const parts: string[] = []
+  let bold = false
+  let italic = false
+  let footnoteText: string | undefined
+
+  // 필드 코드 상태 머신 (fldChar begin~separate=instr, separate~end=display)
+  let fieldActive = false
+  let fieldStage: "instr" | "display" = "instr"
+  let fieldInstr = ""
+  let fieldDisplay = ""
+  const flushField = () => {
+    if (!fieldActive) return
+    if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
+      const url = fieldUrlFromInstr(fieldInstr)
+      parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
+    }
+    fieldActive = false
+    fieldStage = "instr"
+    fieldInstr = ""
+    fieldDisplay = ""
+  }
+
+  // OMML 수식 — 문단 직속(sdt·ins·dir 펼침 포함) <m:oMath>/<m:oMathPara> 는 제자리에 (#104).
+  // 인라인은 `$...$`, display 는 `$$...$$`
+  const placedMath = new Set<Element>()
+  const mathText = (om: Element): string => {
+    const latex = ommlElementToLatex(om)
+    return !latex ? "" : isDisplayMath(om) ? " " + mathSpan(latex, true) + " " : mathSpan(latex)
+  }
+
+  for (const el of effectiveChildElements(p)) {
+    if (matchesLocal(el, "oMath") || matchesLocal(el, "oMathPara")) {
+      placedMath.add(el)
+      const m = mathText(el)
+      if (fieldActive && fieldStage === "display") fieldDisplay += m
+      else parts.push(m)
+      continue
+    }
+
+    if (matchesLocal(el, "hyperlink")) {
+      const rId = getAttr(el, "id")
+      const anchor = getAttr(el, "anchor")
+      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
+      if (!t) continue
+      let raw: string | null = null
+      if (rId && rels.has(rId)) raw = rels.get(rId)!
+      else if (anchor) raw = `#${anchor}`
+      // 필드 표시 구간 안이면 평문으로 합류(중첩 링크 방지), 아니면 인라인 링크
+      if (fieldActive && fieldStage === "display") fieldDisplay += t
+      else parts.push(makeLink(t, raw))
+      continue
+    }
+
+    if (matchesLocal(el, "fldSimple")) {
+      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
+      if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
+      const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
+      parts.push(url ? makeLink(t, url) : t)
+      continue
+    }
+
+    if (matchesLocal(el, "r")) {
+      // fldChar 경계 처리
+      for (const fc of getChildElements(el, "fldChar")) {
+        const ty = getAttr(fc, "fldCharType")
+        if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr" }
+        else if (ty === "separate") { if (fieldActive) fieldStage = "display" }
+        else if (ty === "end") flushField()
+      }
+      // instr 텍스트 누적 (필드 지시부)
+      if (fieldActive && fieldStage === "instr") {
+        for (const it of getChildElements(el, "instrText")) fieldInstr += it.textContent ?? ""
+      }
+
+      const rr = extractRun(el)
+      if (rr.bold) bold = true
+      if (rr.italic) italic = true
+
+      const fnRefEls = getChildElements(el, "footnoteReference")
+      if (fnRefEls.length > 0) {
+        const fnId = getAttr(fnRefEls[0], "id")
+        if (fnId && footnotes.has(fnId)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(fnId)}` : footnotes.get(fnId)
+      }
+      // 미주 — 각주와 같은 자리(footnoteText)에. 종전엔 endnotes.xml 을 읽지 않아 미주 글이 빠졌다.
+      // 한 문단에 각주·미주가 같이 있으면 앞 주석을 덮지 않고 잇는다
+      const enRefEls = getChildElements(el, "endnoteReference")
+      if (enRefEls.length > 0) {
+        const enId = getAttr(enRefEls[0], "id")
+        if (enId && footnotes.has(`e:${enId}`)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(`e:${enId}`)}` : footnotes.get(`e:${enId}`)
+      }
+
+      if (rr.text) {
+        if (fieldActive && fieldStage === "display") fieldDisplay += rr.text
+        else if (fieldActive && fieldStage === "instr") { /* instrText로 처리됨 — 잔여 t 무시 */ }
+        else parts.push(rr.text)
+      }
+      continue
+    }
+  }
+  flushField() // 닫히지 않은 필드 방어
+
+  // 더 깊이 든 수식(mc:AlternateContent·링크 안 등)은 제자리를 모르니 종전대로 문단 끝에 덧붙인다
+  for (const om of collectOmmlRoots(p)) {
+    if (placedMath.has(om)) continue
+    const m = mathText(om)
+    if (m) parts.push(isDisplayMath(om) ? m : " " + m + " ")
+  }
+
+  const text = tidyScriptTags(parts.join("")).replace(/[ \t]{2,}/g, " ").trim()
+  return { text, bold, italic, footnoteText }
+}

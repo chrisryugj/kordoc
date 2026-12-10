@@ -1,0 +1,98 @@
+/** DOCX XML 헬퍼: 네임스페이스 무시 이름 비교, sdt 펼친 자식, 하이퍼링크 안 실행, 요소 찾기, 속성, XML 읽기 (parser.ts 에서 나눔) */
+
+import { DOMParser, warnInto } from "../xml/dom.js"
+import type { ParseWarning } from "../types.js"
+import { stripDtd } from "../utils.js"
+
+// ─── XML 헬퍼 ──────────────────────────────────────────
+
+export function matchesLocal(el: Element, localName: string): boolean {
+  return el.localName === localName || (el.tagName?.endsWith(`:${localName}`) ?? false)
+}
+
+/**
+ * sdt(콘텐츠 컨트롤)를 투명하게 평탄화한 직속 자식 엘리먼트.
+ * `<w:sdt>`는 `<w:sdtContent>`로 실제 내용을 감싸므로(Google Docs 익스포트가
+ * 본문 거의 전체를 sdt로 래핑), sdt를 만나면 sdtContent의 자식으로 펼쳐 본다.
+ * 블록 sdt(문단/표 래핑)와 인라인 sdt(run 래핑) 모두 동일하게 처리.
+ */
+export function effectiveChildElements(parent: Element | Document): Element[] {
+  const result: Element[] = []
+  // 재귀 대신 스택으로 (차례는 같다): 콘텐츠 컨트롤 4000겹쯤에서 호출 스택이 넘쳐 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: parent.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const node = top.list[top.i++]
+    if (node.nodeType !== 1) continue
+    const el = node as Element
+    if (matchesLocal(el, "sdt")) {
+      // sdtContent 안으로 평탄화 (중첩 sdt 도). 여럿이면 앞 것부터 펼치게 거꾸로 쌓는다
+      const contents: Element[] = []
+      for (let j = 0; j < el.childNodes.length; j++) {
+        const c = el.childNodes[j]
+        if (c.nodeType === 1 && matchesLocal(c as Element, "sdtContent")) contents.push(c as Element)
+      }
+      for (let k = contents.length - 1; k >= 0; k--) stack.push({ list: contents[k].childNodes as unknown as ArrayLike<Node>, i: 0 })
+    } else if (matchesLocal(el, "ins") || matchesLocal(el, "moveTo") || matchesLocal(el, "customXml") || matchesLocal(el, "smartTag")
+      || matchesLocal(el, "dir") || matchesLocal(el, "bdo")) {
+      // w:ins(변경추적 삽입)·w:moveTo(변경추적 이동의 새 자리)·w:customXml(사용자 XML, 문단 안·본문 모두)·w:smartTag·w:dir·w:bdo(양방향
+      // 글 조각, #107)도 자식 run·문단을 그대로 노출 — 안 펼치면 전량 소실.
+      // w:del·w:moveFrom(이동의 옛 자리)은 지운 글이므로 계속 제외.
+      stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
+    } else {
+      result.push(el)
+    }
+  }
+  return result
+}
+
+/** 네임스페이스 무시 + sdt 투명 처리 직속 자식 검색 — DOCX는 네임스페이스가 많음 */
+export function getChildElements(parent: Element | Document, localName: string): Element[] {
+  return effectiveChildElements(parent).filter(el => matchesLocal(el, localName))
+}
+
+/**
+ * 하이퍼링크·단순 필드(w:fldSimple) 안의 실행(w:r)을 문서 순서로 — 본문 문단과 같은 규칙으로 고른다.
+ * w:del·w:moveFrom(변경 추적으로 지운 글·옮기기 전 자리)과 mc:Fallback(mc:Choice 의 사본)은 건너뛰고, 실행 안으로는
+ * 내려가지 않는다(윗주 w:ruby 의 rt·rubyBase 실행은 extractRun 이 맡는다). findElements 로 모두 모으면 이 글들이 링크 글에 섞였다
+ */
+export function inlineRuns(parent: Element): Element[] {
+  const runs: Element[] = []
+  for (const el of effectiveChildElements(parent)) {
+    if (matchesLocal(el, "r")) runs.push(el)
+    else if (!matchesLocal(el, "del") && !matchesLocal(el, "moveFrom") && !matchesLocal(el, "Fallback")) runs.push(...inlineRuns(el))
+  }
+  return runs
+}
+
+/** 재귀적으로 localName 매칭 — getElementsByTagName 대안 */
+export function findElements(parent: Element | Document, localName: string): Element[] {
+  const result: Element[] = []
+  // 문서 차례(앞 순회)를 스택으로: 재귀로 걸으면 4000겹 중첩에서 호출 스택이 넘쳐 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: parent.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const child = top.list[top.i++]
+    if (child.nodeType !== 1) continue
+    const el = child as Element
+    if (el.localName === localName || el.tagName?.endsWith(`:${localName}`)) result.push(el)
+    stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
+  }
+  return result
+}
+
+export function getAttr(el: Element, localName: string): string | null {
+  // w:val, r:id 등 네임스페이스 포함 속성
+  const attrs = el.attributes
+  for (let i = 0; i < attrs.length; i++) {
+    const attr = attrs[i]
+    if (attr.localName === localName || attr.name === localName) return attr.value
+  }
+  return null
+}
+
+export function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document {
+  return new DOMParser(warnInto(warnings, `DOCX ${part}`)).parseFromString(stripDtd(text), "text/xml") as unknown as Document
+}

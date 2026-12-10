@@ -1,0 +1,195 @@
+/** DOCX 그림·차트·SmartArt: 그림 파트 추출, 문단 안 그림 블록, 그림 설명, 차트·SmartArt 블록 (parser.ts 에서 나눔) */
+
+import { escapeLiteralTags } from "../script-tags.js"
+import type JSZip from "jszip"
+import type { IRBlock, ParseWarning, ExtractedImage } from "../types.js"
+import { partExtension } from "../utils.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { detectImageMime } from "../hwp5/images.js"
+import { readZipEntry } from "../hwpx/parser-shared.js"
+import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
+
+/** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
+export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
+
+// ─── 이미지 추출 ────────────────────────────────────────
+
+/**
+ * 문서 전체를 훑어 embed(r:id) → 저장 파일명 맵을 구성하고 바이너리를 추출.
+ * 같은 이미지(동일 embedId)는 한 번만 저장하되, 본문 여러 위치에서 참조될 수 있다.
+ * 실제 본문 삽입은 emitParagraphImages가 문단 위치에 맞춰 수행한다(문서 순서 보존).
+ */
+export async function buildImageMap(
+  zip: JSZip,
+  rels: Map<string, string>,
+  doc: Document,
+  warnings: ParseWarning[],
+  /** false(images:false) 면 그림 바이트를 풀지 않고 자리 표시 파일명만 정한다 (#108) */
+  readBytes: boolean,
+): Promise<{ imageMap: Map<string, string>; images: ExtractedImage[] }> {
+  const imageMap = new Map<string, string>()
+  const images: ExtractedImage[] = []
+  let imgIdx = 0
+
+  // a:blip(r:embed) + Fallback 밖의 v:imagedata(r:id — w:object OLE 미리보기 등).
+  // mc:Fallback 안 imagedata는 Choice(drawing) blip과 같은 내용의 사본이라 제외한다.
+  const imageRefs: string[] = []
+  for (const blip of findElements(doc.documentElement, "blip")) {
+    const embedId = getAttr(blip, "embed")
+    if (embedId) imageRefs.push(embedId)
+  }
+  for (const imagedata of collectNonFallbackImagedata(doc.documentElement)) {
+    const embedId = getAttr(imagedata, "id")
+    if (embedId) imageRefs.push(embedId)
+  }
+
+  for (const embedId of imageRefs) {
+    if (imageMap.has(embedId)) continue
+    const target = rels.get(embedId)
+    if (!target) continue
+
+    const imgPath = target.startsWith("/") ? target.slice(1)
+      : target.startsWith("word/") ? target
+      : `word/${target}`
+
+    const imgFile = zip.file(imgPath)
+    if (!imgFile) continue
+    // 그림이 아닌 미디어·OLE 파트(NEVER_READ_RE)는 ZIP 상한에서 빼고 세므로 풀지 않는다: 그림 관계가 .bin 을 가리키면
+    // 90MB 짜리 셋(합계 270MB)을 상한(100MB) 밖에서 풀었다
+    if (NEVER_READ_RE.test(imgPath)) {
+      warnings.push({ code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${imgPath}` })
+      continue
+    }
+
+    try {
+      // 삼항 안 await 는 CJS 빌드(sucrase)가 못 읽는다 — if 로
+      let data: Uint8Array | null = null
+      if (readBytes) data = await readZipEntry(imgFile, "uint8array")
+      imgIdx++
+      const ext = partExtension(imgPath)
+      const mimeMap: Record<string, string> = {
+        png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+        gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
+        tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml",
+      }
+      const filename = `image_${String(imgIdx).padStart(3, "0")}.${ext}`
+      if (data) {
+        // 미지 확장자를 image/png 로 단정하던 폴백 제거 — 매직바이트 실측 후 그래도 모르면 octet-stream (#70)
+        const mimeType = mimeMap[ext] ?? detectImageMime(data) ?? "application/octet-stream"
+        images.push({ filename, data, mimeType, source: imgPath })
+      }
+      imageMap.set(embedId, filename)
+    } catch (err) {
+      warnings.push({
+        code: "SKIPPED_IMAGE",
+        message: `DOCX 이미지 추출 실패 (${imgPath}): ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  }
+  return { imageMap, images }
+}
+
+/**
+ * 문단 내 이미지(a:blip, Fallback 밖 v:imagedata)를 문서 순서대로 image 블록으로 방출.
+ * txbxContent(텍스트박스)는 별도 문단으로 처리되므로 하강하지 않고,
+ * mc:Fallback(pict 사본)은 blip 중복을 유발하므로 건너뛴다.
+ */
+function collectParagraphBlips(node: Element, out: Element[] = [], depth = 0): Element[] {
+  if (depth > 40) return out
+  for (const el of effectiveChildElements(node)) {
+    if (matchesLocal(el, "txbxContent") || matchesLocal(el, "Fallback")) continue
+    if (matchesLocal(el, "blip") || matchesLocal(el, "imagedata")) out.push(el)
+    else collectParagraphBlips(el, out, depth + 1)
+  }
+  return out
+}
+
+/** 문서 전체에서 mc:Fallback 서브트리 밖의 v:imagedata 수집 (w:object OLE 미리보기 등) */
+function collectNonFallbackImagedata(node: Element, out: Element[] = [], depth = 0): Element[] {
+  if (depth > 60) return out
+  const children = node.childNodes
+  for (let i = 0; i < children.length; i++) {
+    if (children[i].nodeType !== 1) continue
+    const el = children[i] as Element
+    if (matchesLocal(el, "Fallback")) continue
+    if (matchesLocal(el, "imagedata")) out.push(el)
+    else collectNonFallbackImagedata(el, out, depth + 1)
+  }
+  return out
+}
+
+/**
+ * 그림 설명(imageAlt) — a:blip 을 담은 wp:inline·wp:anchor 의 wp:docPr@descr. 자동 생성·경로·파일 이름·
+ * 프로그램이 매긴 이름은 cleanImageAlt 가 뺀다. v:imagedata(VML)·설명 없는 그림은 null
+ */
+export function imageAltOf(blip: Element): string | null {
+  let el = blip.parentNode as Element | null
+  for (let depth = 0; el && el.nodeType === 1 && depth < 12; depth++, el = el.parentNode as Element | null) {
+    if (matchesLocal(el, "inline") || matchesLocal(el, "anchor")) {
+      const docPr = getChildElements(el, "docPr")[0]
+      const descr = docPr ? cleanImageAlt(getAttr(docPr, "descr")) : null
+      return descr ? escapeLiteralTags(escapeLiteralDollar(descr)) : null
+    }
+    if (matchesLocal(el, "drawing") || matchesLocal(el, "p")) return null
+  }
+  return null
+}
+
+export function emitParagraphImages(
+  p: Element,
+  imageMap: Map<string, string>,
+  linked: Set<string>,
+  out: IRBlock[],
+  pageOf?: (blip: Element) => number,
+  withAlt = false,
+): void {
+  for (const blip of collectParagraphBlips(p)) {
+    // a:blip은 r:embed, v:imagedata는 r:id
+    const embedId = getAttr(blip, "embed") ?? getAttr(blip, "id")
+    if (!embedId) continue
+    const filename = imageMap.get(embedId)
+    if (!filename) continue
+    linked.add(embedId)
+    const alt = withAlt ? imageAltOf(blip) : null
+    out.push({ type: "image", text: filename, ...(pageOf ? { pageNumber: pageOf(blip) } : {}), ...(alt ? { alt } : {}) })
+  }
+}
+
+/**
+ * 본문 관계 중 차트(word/charts/chartN.xml)·SmartArt 데이터(word/diagrams/dataN.xml) 파트를 읽어 관계 id → 블록.
+ * 종전에는 w:drawing 의 차트·SmartArt 글을 버렸다
+ */
+export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>): Promise<Map<string, IRBlock[]>> {
+  const out = new Map<string, IRBlock[]>()
+  for (const [id, target] of rels) {
+    const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
+    if (!isChart && !isDiagram) continue
+    const file = zip.file(target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`)
+    if (!file) continue
+    try {
+      const xml = await readZipEntry(file, "text")
+      if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) out.set(id, b) }
+      else { const c = parseChartXml(xml); if (c) out.set(id, [chartBlock(c)]) }
+    } catch {
+      // 깨진 차트 파트는 건너뛴다 — 본문 파싱을 막지 않는다
+    }
+  }
+  return out
+}
+
+/** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)를 문서 순서대로. mc:Fallback 사본은 건너뛴다 */
+export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>, out: IRBlock[], depth = 0): void {
+  if (depth > 40) return
+  for (const el of effectiveChildElements(p)) {
+    if (matchesLocal(el, "Fallback") || matchesLocal(el, "txbxContent")) continue
+    if (matchesLocal(el, "chart") || matchesLocal(el, "relIds")) {
+      const id = getAttr(el, matchesLocal(el, "chart") ? "id" : "dm")
+      const blocks = id ? parts.get(id) : undefined
+      if (blocks) out.push(...blocks.map(b => ({ ...b })))
+      continue
+    }
+    emitParagraphGraphics(el, parts, out, depth + 1)
+  }
+}
