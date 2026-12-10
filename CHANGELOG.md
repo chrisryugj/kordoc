@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.74] - 2026-12-10
+
 ### Security
 
 - HWP 저장(`hwpxToHwp`, @rhwp/core 0.9.0 wasm): 변환이 동기 wasm 이고 큰 문서에서 초선형이라(원고 6만 자 17.8초, 12만 자 200초 넘음) 도는 동안 이벤트 루프를 막아 MCP 서버 전체가 멈추고 도구 10분 상한 타이머도 못 돌았다. `hwpxToHwp` 에 `worker`·`timeoutMs`·`signal` 옵션을 더해 worker 스레드에서 돌리고 시간 상한·취소 신호에 스레드를 끝낸다(wasm 은 한 번 컴파일해 스레드에 넘긴다). MCP `generate_document`(.hwp 출력)는 도구 시간 상한·요청 취소 신호로, CLI(`generate`·`fill` 의 .hwp)는 worker 에서 실행한다. 라이브러리 기본은 종전처럼 같은 스레드다. 칸 1.4만 개 표(원고 3만 자): 3.9초 동안 50ms 타이머가 한 번도 실행되지 않았다 → 제때 실행, 같은 HWP·같은 손실 경고. 시간은 거의 다 rhwp `HwpDocument` 생성(HWPX 읽기·조판, 97%)에 들고 HWP 쓰기는 1% 다
