@@ -100,6 +100,33 @@ export function unzipLimitBytes(defaultBytes: number): number {
   return Number.isFinite(mb) && mb > 0 ? Math.min(mb, MAX_UNZIP_ENV_MB) * 1024 * 1024 : defaultBytes
 }
 
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true })
+
+/**
+ * 그림·개체 파트 판정에 쓸 엔트리 이름 — JSZip 이 파일을 만드는 이름과 틀림없이 같을 때만 낸다, 아니면 null(합계에 센다).
+ * JSZip 은 지역 헤더의 이름(중앙 디렉터리 확장 0x7075 유니코드 경로가 있으면 그것)을 "."·".." 를 풀어 쓴다.
+ * 중앙 디렉터리 이름만 개체 폴더로 바꾼 그림 16개가 합계에서 빠져 1GB 를 풀었다(59차): 두 이름이 바이트로 같고,
+ * 유니코드 경로 확장이 없고, 올바른 UTF-8 이고, 풀 "."·".."·빈 마디가 없을 때만 이름을 믿는다
+ */
+function jszipSameName(data: DataView, cdPos: number, localOff: number, nameLen: number, extraLen: number): string | null {
+  const len = data.byteLength
+  if (cdPos + 46 + nameLen + extraLen > len || localOff + 30 > len) return null
+  if (data.getUint16(localOff + 26, true) !== nameLen || localOff + 30 + nameLen > len) return null
+  for (let i = 0; i < nameLen; i++) {
+    if (data.getUint8(cdPos + 46 + i) !== data.getUint8(localOff + 30 + i)) return null
+  }
+  // 중앙 디렉터리 확장 필드에 유니코드 경로(0x7075)가 있으면 JSZip 이 그 이름을 쓸 수 있다
+  for (let p = cdPos + 46 + nameLen, end = p + extraLen; p + 4 <= end;) {
+    if (data.getUint16(p, true) === 0x7075) return null
+    p += 4 + data.getUint16(p + 2, true)
+  }
+  let name: string
+  try { name = STRICT_UTF8.decode(new Uint8Array(data.buffer, data.byteOffset + cdPos + 46, nameLen)) } catch { return null }
+  const parts = name.split("/")
+  if (parts.some((s, i) => s === "." || s === ".." || (s === "" && i !== 0 && i !== parts.length - 1))) return null
+  return name
+}
+
 /**
  * ZIP bomb 사전 검사 — Central Directory에서 비압축 합계와 엔트리 수 확인.
  * HWPX/XLSX/DOCX 등 모든 ZIP 기반 포맷에서 공통 사용.
@@ -148,9 +175,9 @@ export function precheckZipSize(
       const extraLen = data.getUint16(pos + 30, true)
       const commentLen = data.getUint16(pos + 32, true)
       // 이름이 버퍼 밖이면 그림 파트로 치지 않는다(합계에서 빠지지 않게)
-      const isMedia = !!media && pos + 46 + nameLen <= len &&
-        media.re.test(new TextDecoder().decode(new Uint8Array(buffer, pos + 46, nameLen)))
-      const never = isMedia && !!media?.never && media.never.test(new TextDecoder().decode(new Uint8Array(buffer, pos + 46, nameLen)))
+      const name = media ? jszipSameName(data, pos, localOff, nameLen, extraLen) : null
+      const isMedia = name !== null && media!.re.test(name)
+      const never = isMedia && !!media?.never && media.never.test(name!)
       if (isMedia && !never) mediaUncompressed += size
       if (!(isMedia && (media?.skip || never))) totalUncompressed += size
       pos += 46 + nameLen + extraLen + commentLen
