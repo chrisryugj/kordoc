@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import itertools
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -20,6 +21,8 @@ from ._worker import Worker
 
 T = TypeVar("T")
 _DEFAULT: Any = object()
+# parse_bytes 임시 파일 확장자: 비우거나 점 하나 + 영숫자. 경로 구분자·".." 가 들어가면 Windows 는 경로를 글자로 줄여 임시 폴더 밖에 쓴다
+_SUFFIX = re.compile(r"(?:\.[A-Za-z0-9]{1,16})?")
 
 
 class _Slot:
@@ -248,6 +251,8 @@ class AsyncKordocClient:
         원본 경로가 필요한 DRM 대체 경로는 파일 입력과 같게 동작하지 않을 수 있다."""
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError("data 는 bytes 여야 합니다")
+        if not isinstance(suffix, str) or not _SUFFIX.fullmatch(suffix):
+            raise ValueError(f"suffix 는 빈 문자열이거나 점 하나와 영숫자 1~16자여야 합니다(예: \".hwpx\"): {suffix!r}")
         if self._closed:
             raise KordocClosed("닫힌 클라이언트입니다")  # 닫힌 뒤 새 임시 루트를 만들어 남기지 않게
         write = _task(asyncio.to_thread(self._write_temp, bytes(data), suffix), self._temp_jobs)
@@ -277,6 +282,9 @@ class AsyncKordocClient:
             d = tempfile.mkdtemp(dir=self._temp_root)
         path = os.path.join(d, "input" + suffix)
         try:
+            # 끝나면 dirname(path) 를 통째로 지운다: 그 폴더가 이 요청의 임시 폴더가 아니면 쓰지 않는다
+            if os.path.dirname(os.path.abspath(path)) != os.path.abspath(d):
+                raise ValueError(f"임시 파일이 임시 폴더 밖입니다: {suffix!r}")
             with open(path, "xb") as f:
                 f.write(data)
         except BaseException:
