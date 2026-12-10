@@ -295,30 +295,25 @@ async function downloadToFile(
   const partPath = modelDownloadPartialPath(localPath)
   await mkdir(dirname(localPath), { recursive: true })
 
-  // 받기가 멈추면(받은 바이트 없이 stallMs) 끊는다. 신호를 듣지 않는 fetch 도 끝나게 경쟁시킨다
+  // 받기가 멈추면(응답 전 기다림 포함, 받은 바이트 없이 stallMs) 신호로 끊는다
   const ac = new AbortController()
   const stalled = fail(`${host} ${Math.round(stallMs / 1000)}초 동안 응답 없음`)
   let timer: NodeJS.Timeout | undefined
   const arm = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(stalled), stallMs) }
-  const aborted = new Promise<never>((_, reject) => ac.signal.addEventListener("abort", () => reject(stalled), { once: true }))
-  aborted.catch(() => {})
 
   try {
     arm()
     let resp: Response
     try {
-      resp = await Promise.race([
-        fetch(spec.url, {
-          headers: {
-            // HF CDN 은 UA 없으면 가끔 403 을 뱉는다
-            "User-Agent": "kordoc-formula-ocr/1.0 (+https://github.com/chrisryugj/kordoc)",
-          },
-          signal: ac.signal,
-        }),
-        aborted,
-      ])
+      resp = await fetch(spec.url, {
+        headers: {
+          // HF CDN 은 UA 없으면 가끔 403 을 뱉는다
+          "User-Agent": "kordoc-formula-ocr/1.0 (+https://github.com/chrisryugj/kordoc)",
+        },
+        signal: ac.signal,
+      })
     } catch (e) {
-      throw e instanceof KordocError ? e : fail(`${host} 연결 실패${errCode(e)}`)
+      throw ac.signal.aborted ? stalled : fail(`${host} 연결 실패${errCode(e)}`)
     }
     if (!resp.ok || !resp.body) {
       throw fail(`${host} HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""}`)

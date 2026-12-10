@@ -18,12 +18,13 @@ import { KordocError } from "../src/utils.js"
 import { scanPdf } from "./fixtures/scan-pdf.js"
 
 type FetchMode = "503" | "reject" | "hang" | "silent-body"
-/** fetch 를 가로챈다: 503 응답 · 연결 실패(TypeError fetch failed, 원인 ENOTFOUND) · 응답 없음 · 머리만 오고 몸이 오지 않음 */
+/** fetch 를 가로챈다: 503 응답 · 연결 실패(TypeError fetch failed, 원인 ENOTFOUND) · 응답 없음(신호로 끊으면 실제 fetch 처럼 실패) ·
+ *  머리만 오고 몸이 오지 않음 */
 function fakeFetch(mode: FetchMode, fetched: string[]): typeof fetch {
-  return ((url: string | URL) => {
+  return ((url: string | URL, init?: RequestInit) => {
     fetched.push(String(url))
     if (mode === "reject") return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }))
-    if (mode === "hang") return new Promise<Response>(() => {})
+    if (mode === "hang") return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }))
     if (mode === "silent-body") return Promise.resolve(new Response(new ReadableStream({ start() {} })))
     return Promise.resolve(new Response("blocked", { status: 503, statusText: "Service Unavailable" }))
   }) as typeof fetch
