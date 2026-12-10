@@ -6,14 +6,68 @@
  */
 
 import { plainScripts } from "./script-tags.js"
+import { charStop, stopFinder } from "./utils.js"
+
+/**
+ * 정규식 replace(전역)와 같은 결과를 한 번 훑기로: open 이 찾은 여는 자리마다 end(i) 가 일치 끝(없으면 -1)을 주면 to 로 바꾸고
+ * 그 뒤부터, 없으면 다음 글자부터 다시 찾는다. 아래 네 정규식은 여는 표지마다 같은 꼬리를 줄 끝까지 다시 훑어
+ * 표지 수 × 꼬리 길이였다("[" 8만 개 6.1초). 꼬리 끝은 charStop·stopFinder 가 앞선 답을 이어 써서 한 번만 훑는다
+ */
+function replaceEach(s: string, open: RegExp, end: (i: number) => number, to: (i: number, e: number) => string): string {
+  let out = "", last = 0
+  open.lastIndex = 0
+  for (let m: RegExpExecArray | null; (m = open.exec(s));) {
+    const i = m.index, e = end(i)
+    if (e < 0) { open.lastIndex = i + 1; continue }
+    out += s.slice(last, i) + to(i, e)
+    open.lastIndex = last = e
+  }
+  return out + s.slice(last)
+}
+
+/** /!\[[^\]\n]*\]\([^)\n]*\)/g → "" */
+function dropImageRefs(s: string): string {
+  const text = charStop(s, /[\]\n]/), dest = charStop(s, /[)\n]/)
+  return replaceEach(s, /!\[/g, i => {
+    const j = text(i + 2)
+    const k = s[j] === "]" && s[j + 1] === "(" ? dest(j + 2) : -1
+    return k >= 0 && s[k] === ")" ? k + 1 : -1
+  }, () => "")
+}
+
+/** /<img\b[^>]*>/gi → "" */
+function dropImgTags(s: string): string {
+  const gt = charStop(s, />/)
+  return replaceEach(s, /<img\b/gi, i => { const k = gt(i + 4); return s[k] === ">" ? k + 1 : -1 }, () => "")
+}
+
+/** /(?<!!)\[([^\]\n]*)\]\((?:https?|mailto|ftp):[^)\s]*\)/g → "$1" */
+function unlinkUrls(s: string): string {
+  const text = charStop(s, /[\]\n]/), dest = charStop(s, /[)\s]/)
+  const scheme = /(?:https?|mailto|ftp):/y
+  return replaceEach(s, /(?<!!)\[/g, i => {
+    const j = text(i + 1)
+    if (s[j] !== "]" || s[j + 1] !== "(") return -1
+    scheme.lastIndex = j + 2
+    const sc = scheme.exec(s)
+    const k = sc ? dest(j + 2 + sc[0].length) : -1
+    return k >= 0 && s[k] === ")" ? k + 1 : -1
+  }, i => s.slice(i + 1, text(i + 1)))
+}
+
+/** /(?<!\\)\*\*(?=\S)([^\n]*?\S)(?<!\\)\*\*\/g → "$1": 여는 ** 뒤 같은 줄에서 가장 가까운, 빈칸·역슬래시 아닌 글자 뒤 ** 까지 */
+function unbold(s: string): string {
+  const newline = charStop(s, /\n/)
+  const closer = stopFinder(s.length, e => s[e] === "*" && s[e + 1] === "*" && e > 0 && s[e - 1] !== "\\" && /\S/.test(s[e - 1]))
+  return replaceEach(s, /(?<!\\)\*\*(?=\S)/g, i => {
+    const e = closer(i + 3)
+    return e < newline(i + 2) ? e + 2 : -1
+  }, (i, e) => s.slice(i + 2, e - 2))
+}
 
 export function toPlainMarkdown(md: string): string {
-  return plainScripts(md)
-    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "")
-    .replace(/<img\b[^>]*>/gi, "")
-    .replace(/(?<!!)\[([^\]\n]*)\]\((?:https?|mailto|ftp):[^)\s]*\)/g, "$1")
-    .replace(/(?<!\\)<\/?u>/g, "")
-    .replace(/(?<!\\)\*\*(?=\S)([^\n]*?\S)(?<!\\)\*\*/g, "$1")
+  const unlinked = unlinkUrls(dropImgTags(dropImageRefs(plainScripts(md))))
+  return unbold(unlinked.replace(/(?<!\\)<\/?u>/g, ""))
     .replace(/(<br>)+(?=<\/t[dh]>)/g, "")
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")

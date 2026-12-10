@@ -29,6 +29,7 @@ import {
 } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
+import { mathSpan } from "../math-span.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import {
   INLINE_TABLE_MARK, addressedGridSize, blocksPlainText, buildAddressedTable, cellTextFromBlocks, emitParagraphBlocks,
@@ -651,7 +652,7 @@ function parseTableLike(reader: Reader, ctx: ParaContext, para: Hwp3Para): void 
   if (info.readUInt16LE(78) === OBJ_EQUATION) {
     const script = (cellBlocks[0] ?? []).map(b => b.text ?? "").join("\n").trim()
     const latex = script ? hwpEquationToLatex(script) : ""
-    if (latex) para.text += `$${latex.replace(/\$/g, "\\$")}$`
+    if (latex) para.text += mathSpan(latex)
     if (caption) para.objects.push({ blocks: [{ type: "paragraph", text: caption }], table: false, inline: false })
     return
   }

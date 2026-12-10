@@ -15,6 +15,7 @@
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { visibleText, JOINED_CELL_TEXTS } from "./builder.js"
+import { mathSpan } from "../math-span.js"
 
 /** 칸의 보이는 변 */
 export interface Edges { t: boolean; b: boolean; l: boolean; r: boolean }
@@ -127,7 +128,7 @@ function mergeFractions(t: IRTable, anchors: Anchor[], H: boolean[][], V: boolea
     for (let c = c1; c < c2 && ok; c++) if (H[u.r][c] || H[d.r + d.rs][c]) ok = false
     for (let r = u.r; r < d.r + d.rs && ok; r++) if (V[r][c1] || V[r][c2]) ok = false
     if (!ok) continue
-    u.cell.text = `$\\frac{${toTex(u.cell.text)}}{${toTex(d.cell.text)}}$`
+    u.cell.text = mathSpan(`\\frac{${toTex(u.cell.text)}}{${toTex(d.cell.text)}}`)
     u.cell.rowSpan = u.rs + d.rs
     t.cells[d.r][d.c] = { text: "", colSpan: 1, rowSpan: 1 }
     at.delete(d.r * t.cols + d.c)

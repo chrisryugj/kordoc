@@ -6,6 +6,7 @@
 
 import type { OcrItem } from "./engine.js"
 import type { ParseWarning } from "../types.js"
+import { mathSpan } from "../math-span.js"
 
 export async function applyImageFormulas(items: OcrItem[], rgba: Uint8Array, width: number, height: number, warnings: ParseWarning[]): Promise<OcrItem[]> {
   let regions: FormulaBox[]
@@ -63,7 +64,7 @@ export function replaceFormulaItems(items: OcrItem[], regions: FormulaBox[]): Oc
     out.push(...pieces)
   }
   for (const f of formulas) {
-    const text = f.kind === "display" ? `$$${f.latex!.trim()}$$` : `$${f.latex!.trim()}$`
+    const text = mathSpan(f.latex!.trim(), f.kind === "display")
     out.push({ text, x: f.bbox.x1, y: f.bbox.y1, w: f.bbox.x2 - f.bbox.x1, h: f.bbox.y2 - f.bbox.y1, confidence: 1 })
   }
   return out

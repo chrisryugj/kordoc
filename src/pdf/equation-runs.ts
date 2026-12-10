@@ -10,6 +10,7 @@
 
 import type { NormItem } from "./text-line.js"
 import { toTex } from "../table/layout-frames.js"
+import { mathSpan } from "../math-span.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /** 한컴 수식 글꼴 실명 (서브셋 접두 뗀 이름) */
@@ -169,7 +170,7 @@ export function wrapEquationRuns(items: NormItem[], faceName: (fontName: string)
     const lineY = bar && top.length > 1 && top[0][1] === top[1][1] ? Math.round(bar.y + size * 0.3) : top[0]?.[0] ?? cur[0].y
     const base = { ...(mains[0] ?? cur[0]), y: lineY, fontSize: size || cur[0].fontSize }
     const x1 = minOf(cur.map(i => i.x)), x2 = maxOf(cur.map(i => i.x + i.w))
-    added.push({ ...base, text: `$${tex}$`, x: x1, w: x2 - x1, hasSpaceBefore: true })
+    added.push({ ...base, text: mathSpan(tex), x: x1, w: x2 - x1, hasSpaceBefore: true })
   }
   const kept = items.filter((_, i) => !drop.has(i))
   items.length = 0

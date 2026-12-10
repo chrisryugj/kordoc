@@ -256,6 +256,25 @@ export function isGfmUrl(url: string, text: string, end: number): boolean {
   return !inLinkLabel(text, end) && /^(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|www\.)[A-Za-z0-9.\-\u0080-\uffff]+(?:[/?#:]|$)/.test(url.slice(0, gfmUrlEnd(url)))
 }
 
+/**
+ * 앞에서 뒤로 부르는 "p 부터 처음 나오는 멈춤 자리(없으면 length)". 앞 답의 [p, 답] 안에서 다시 부르면 훑지 않는다.
+ * 여는 표지마다 같은 꼬리를 끝까지 훑는 정규식(`!\[[^\]\n]*\]` 등)은 표지 수 × 꼬리 길이였다("![" 8만 번 10초)
+ */
+export function stopFinder(length: number, stop: (i: number) => boolean): (p: number) => number {
+  let from = 0, at = -1
+  return (p: number): number => {
+    if (p < from || p > at) {
+      at = p
+      while (at < length && !stop(at)) at++
+    }
+    from = p
+    return at
+  }
+}
+
+/** 글자 묶음(정규식 한 글자 칸)에 드는 글자에서 멈추는 stopFinder */
+export const charStop = (text: string, cls: RegExp): ((p: number) => number) => stopFinder(text.length, i => cls.test(text[i]))
+
 /** GFM 자동 링크의 href — www. 로 시작하면 http:// 를 붙인다 (GitHub 과 같다) */
 export function gfmUrlHref(url: string): string {
   return /^www\./.test(url) ? "http://" + url : url

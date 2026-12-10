@@ -133,8 +133,9 @@ describe("escapeGfm — 리터럴 글의 마크다운 오해석 방지", () => {
     for (const keep of ["<개정 2012.2.14>", "<신설>", "< 요약 >", "x<3", "<u>밑줄</u>"]) assert.equal(escapeGfm(keep), keep)
   })
 
-  it("수식 스팬 안은 건드리지 않는다", () => {
-    assert.equal(escapeGfm("$a|b<c$ | d"), "$a|b<c$ \\| d")
+  it("수식 스팬 안은 이스케이프하지 않고, HTML 을 여는 < 뒤에만 빈칸(52차 리뷰: mathSpan 과 같은 끊기)", () => {
+    assert.equal(escapeGfm("$a|b<c$ | d"), "$a|b< c$ \\| d")
+    assert.equal(escapeGfm("$a|b<3$ | d"), "$a|b<3$ \\| d")
   })
 
   it("GFM 셀의 | 는 한 번만 이스케이프 (escapeGfm 뒤 셀 이스케이프와 중복 금지)", () => {

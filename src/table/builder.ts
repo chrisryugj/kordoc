@@ -1,7 +1,8 @@
 /** 2-pass colSpan/rowSpan 테이블 빌더 및 Markdown 변환 */
 
 import type { CellContext, IRBlock, IRCell, IRSpan, IRTable, ParseWarning } from "../types.js"
-import { sanitizeHref, escapeHtml, BARE_URL, isGfmUrl } from "../utils.js"
+import { sanitizeHref, escapeHtml } from "../utils.js"
+import { maskProtected } from "./gfm-protect.js"
 import { mapPuaText } from "../shared/pua.js"
 import { softWrappedText } from "./soft-wraps.js"
 
@@ -299,9 +300,6 @@ export function gfmCellMarkdown(text: string): string {
   return text.replace(/\r\n|\r|\n/g, "<br>").replace(CELL_URL, u => u.replace(/\|/g, "%7C")).replace(/(?<!\\)\|/g, "\\|")
 }
 
-/** escapeGfm 이 이스케이프하지 않는 스팬 — 그림 참조·링크 주소·수식, 맨 http(s) 주소(1번 묶음) */
-const GFM_PROTECTED = new RegExp(/!\[[^\]<>\n]*\]\([^)\s<>"'\x60:]*\)|\]\((?:https?:|mailto:|tel:|#)[^)\s<>"'\x60]*\)|(?<!\\)\$\$(?:\\[\s\S]|[^\\$])*\$\$|(?<!\\)\$(?:\\[^\n]|[^\\$\n])*\$/.source + `|(${BARE_URL})`, "gi")
-
 /**
  * 마크다운 GFM 특수문자 이스케이프 — remark-gfm 오해석 방지. 라운드트립(markdown-units)이 표 재현
  * 드리프트 검사에 같은 함수를 쓰는 SSOT — 규칙을 바꾸면 그쪽 역변환(unescapeGfm·unescapeGfmCell)도
@@ -327,11 +325,8 @@ export function escapeGfm(text: string, inCell = false): string {
   // 글 속 맨 http(s) 주소도 GFM 이 링크로 잡는 만큼 보호 — 자동 링크 안 \ 는 글자라 "https://a.kr/\~u" 가 주소에 \ 를 넣었다
   const NUL = String.fromCharCode(0) // 마크다운 본문에 없는 안전한 필러 (소스에 raw NUL 미기입)
   const spans: string[] = []
-  const masked = text.replace(GFM_PROTECTED, (m: string, url: string | undefined, at: number, s: string) => {
-    if (url && !isGfmUrl(url, s, at + url.length)) return m
-    spans.push(m)
-    return NUL + (spans.length - 1) + NUL
-  })
+  const masked = maskProtected(text, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
+  let ruleLineEnd = -1, ruleLine = false // 아래 _ 묶음이 든 줄의 끝과 그 줄이 밑줄뿐인가
   const escaped = masked
     // 원문의 리터럴 역슬래시 + ASCII 구두점은 CommonMark 가 이스케이프로 읽어 역슬래시를 지운다("C:\.Pls"·
     // "cd \!*"·"{} \;") → \\ 로. IR 규약 이스케이프 \$(escapeLiteralDollar)·\|(convertTableToText)·태그 모양 원문 글자 \<sub>
@@ -343,8 +338,15 @@ export function escapeGfm(text: string, inCell = false): string {
     .replace(/_+/g, (m: string, i: number, s: string) => {
       const before = s[i - 1] ?? "", after = s[i + m.length] ?? ""
       if (WORD_CHAR.test(before) && WORD_CHAR.test(after)) return m
-      const line = s.slice(s.lastIndexOf("\n", i - 1) + 1, s.indexOf("\n", i) < 0 ? s.length : s.indexOf("\n", i))
-      if (/^\s?$/.test(before) && /^\s?$/.test(after) && !/^[ \t]*(?:_[ \t]*){3,}$/.test(line)) return m
+      if (/^\s?$/.test(before) && /^\s?$/.test(after)) {
+        // 밑줄뿐인 줄인가는 줄마다 한 번만 잰다. 묶음마다 줄 머리·끝을 다시 찾으면 긴 줄에서 제곱이었다("가_ " 8만 번 5.9초)
+        if (i >= ruleLineEnd) {
+          const nl = s.indexOf("\n", i)
+          ruleLineEnd = nl < 0 ? s.length : nl
+          ruleLine = /^[ \t]*(?:_[ \t]*){3,}$/.test(s.slice(s.lastIndexOf("\n", i - 1) + 1, ruleLineEnd))
+        }
+        if (!ruleLine) return m
+      }
       return m.replace(/_/g, "\\_")
     })
     .replace(/(?<!\\)\|/g, "\\|")
@@ -606,12 +608,13 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
       out += escapeGfm(text, inCell)
       continue
     }
-    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!
-    const core = m[2]
+    // 앞뒤 빈칸은 trim 이 걷는 글자(정규식 \s 와 같다). 종전 /^(\s*)([\s\S]*?)(\s*)$/ 는 가운데 긴 빈칸에서 제곱으로 되짚었다
+    const core = text.trim()
     if (!core) {
       out += text
       continue
     }
+    const lead = text.slice(0, text.length - text.trimStart().length), tail = text.slice(text.trimEnd().length)
     let open = marker
     let close = [...marker].reverse().join("")
     if (s.code) {
@@ -622,7 +625,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
       close = pad + "`".repeat(run + 1)
     }
     if (uWrap) { open = "<u>" + open; close = close + "</u>" } // <u>~~**…**~~</u>
-    out += m[1] + open + (s.code ? core : escapeGfm(core, inCell)) + close + m[3]
+    out += lead + open + (s.code ? core : escapeGfm(core, inCell)) + close + tail
   }
   return out
 }

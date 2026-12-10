@@ -18,6 +18,8 @@
  *   with the same 5-pass rewrite (frac → rootOf → matrix → bar → brace).
  */
 
+import { replaceBarScan, replaceBraceScan, replaceFracScan, replaceMatrixScan, replaceRootScan } from "./equation-scan.js"
+
 interface MatrixMapping {
   begin: string
   end: string
@@ -265,8 +267,14 @@ function findKeywordToken(eqString: string, word: string, from = 0): number {
  * over n 개에 O(n²)였다(×2000 1.25초, ×4000 5.3초). 가림은 입력에서 한 번만 한다 — hmlToLatex 토큰화 뒤라
  * 치환이 따옴표를 더하거나 빼지 않고, \text{…} 안은 공백이 없어 over 토큰이 생기지 않으므로 매번 가린 것과 같다.
  * 원소는 한 글자(치환이 넣는 "\\frac" 만 한 원소 — 중괄호·공백이 없어 역방향 훑기에 글자열과 같다).
+ * 지금은 equation-scan 의 연결 목록 판(겹친 묶음에서도 한 번 훑기)이 먼저고, 이 배열 판은 그것이 못 맡는 입력에만 쓴다.
  */
 function replaceFrac(eqString: string): string {
+  if (!eqString.includes("over")) return eqString
+  return scanOr(eqString, replaceFracScan(eqString, maskLiteralSpans(eqString)), replaceFracSlow)
+}
+
+function replaceFracSlow(eqString: string): string {
   const hmlFrac = "over"
   const masked = maskLiteralSpans(eqString)
   const out: string[] = []
@@ -305,8 +313,21 @@ function replaceFrac(eqString: string): string {
   return out.join("") + eqString.slice(pos)
 }
 
+/**
+ * 한 번 훑기(equation-scan)가 못 맡는 입력(괄호 짝이 어긋남, 지우는 글에 닫는 괄호·따옴표)은 아래 종전 단계로. 종전 단계는 자리 수 × 글 길이라
+ * 이 길이를 넘으면 그 단계를 건너뛴다. 한컴 수식 글은 길어야 수백 자다(코퍼스 가장 긴 수식 352자)
+ */
+const SLOW_PASS_MAX = 20_000
+const scanOr = (s: string, scanned: string | null, slow: (s: string) => string): string =>
+  scanned ?? (s.length <= SLOW_PASS_MAX ? slow(s) : s)
+
 /** `root {1} of {2}` → `\sqrt[1]{2}` */
 function replaceRootOf(eqString: string): string {
+  if (!eqString.includes("root")) return eqString
+  return scanOr(eqString, replaceRootScan(eqString, maskLiteralSpans(eqString)), replaceRootOfSlow)
+}
+
+function replaceRootOfSlow(eqString: string): string {
   while (true) {
     const rootCursor = findKeywordToken(eqString, "root")
     if (rootCursor === -1) break
@@ -371,7 +392,9 @@ function replaceAllMatrix(eqString: string): string {
   }
 
   for (const [matKey, matElem] of Object.entries(MATRIX_CONVERT_MAP)) {
-    eqString = replaceMatrix(eqString, matKey, matElem)
+    if (!eqString.includes(matKey)) continue
+    eqString = scanOr(eqString, replaceMatrixScan(eqString, matKey, matElem.begin, matElem.end, matElem.removeOutterBrackets),
+      s => replaceMatrix(s, matKey, matElem))
   }
   return eqString
 }
@@ -402,7 +425,8 @@ function replaceAllBar(eqString: string): string {
   }
 
   for (const [barKey, barElem] of Object.entries(BAR_CONVERT_MAP)) {
-    eqString = replaceBar(eqString, barKey, barElem)
+    if (!eqString.includes(barKey)) continue
+    eqString = scanOr(eqString, replaceBarScan(eqString, barKey, barElem), s => replaceBar(s, barKey, barElem))
   }
   return eqString
 }
@@ -429,7 +453,8 @@ function replaceAllBrace(eqString: string): string {
   }
 
   for (const [braceKey, braceElem] of Object.entries(BRACE_CONVERT_MAP)) {
-    eqString = replaceBrace(eqString, braceKey, braceElem)
+    if (!eqString.includes(braceKey)) continue
+    eqString = scanOr(eqString, replaceBraceScan(eqString, braceKey, braceElem), s => replaceBrace(s, braceKey, braceElem))
   }
   return eqString
 }
@@ -512,40 +537,79 @@ function matchBackward(t: string[], j: number): number {
 const NOT_ATOM = /^(?:over|root|of|[{}^_&#]|\\right)$/
 const endsWithScript = (tok: string) => tok.length > 1 && /[\^_]$/.test(tok)
 
-/** i 에서 시작하는 원자(중괄호 묶음·\left…\right·앞 연산자+인자·토큰 하나)의 끝. 없으면 -1 */
+/**
+ * i 에서 시작하는 원자(중괄호 묶음·\left…\right·앞 연산자+인자·토큰 하나)의 끝. 없으면 -1.
+ * 앞 연산자·root 사슬("sqrt sqrt … x"·"root root … x")은 재귀 대신 반복문으로 푼다. 종전 재귀는 사슬 길이만큼 호출 스택을 쌓아
+ * "sqrt " 1만 3천 번(65KB)에서 넘쳤다. 끝은 재귀와 같다: 안쪽 root 부터 첫 인자 뒤에 of 가 오면 of 뒤 원자의 끝이 그 root 의 끝
+ */
 function atomEnd(t: string[], i: number): number {
-  const tok = t[i]
-  if (tok === "{") return matchForward(t, i)
-  if (tok === "root") {
-    // "root {5}" 또는 "root {3} of {x}" — 근호도 한 항목("2 over root5" = 2/√5)
-    const e = atomEnd(t, i + 1)
-    return e >= 0 && t[e + 1] === "of" ? atomEnd(t, e + 2) : e
+  let roots = 0 // 첫 인자를 읽는 중인 root 수
+  for (;;) {
+    const tok = t[i]
+    let e: number
+    if (tok === "{") e = matchForward(t, i)
+    else if (tok === "root") { roots++; i++; continue } // "root {5}" 또는 "root {3} of {x}": 근호도 한 항목("2 over root5" = 2/√5)
+    else if (tok === undefined || NOT_ATOM.test(tok)) e = -1
+    else if (tok === "\\left") {
+      e = -1
+      for (let d = 0, k = i; k < t.length; k++) {
+        if (t[k] === "\\left") d++
+        else if (t[k] === "\\right" && --d === 0) { e = k + 1 < t.length ? k + 1 : -1; break }
+      }
+    } else if (PREFIX_OPS.has(tok)) { i++; continue }
+    else e = i
+    while (roots > 0 && e >= 0 && t[e + 1] !== "of") roots--
+    if (roots === 0 || e < 0) return e
+    roots-- // 첫 인자 뒤 of: of 뒤 원자를 읽어 그 끝이 이 root 의 끝
+    i = e + 2
   }
-  if (tok === undefined || NOT_ATOM.test(tok)) return -1
-  if (tok === "\\left") {
-    for (let d = 0, k = i; k < t.length; k++) {
-      if (t[k] === "\\left") d++
-      else if (t[k] === "\\right" && --d === 0) return k + 1 < t.length ? k + 1 : -1
-    }
-    return -1
-  }
-  if (PREFIX_OPS.has(tok)) return atomEnd(t, i + 1)
-  return i
 }
+/**
+ * 짝 표(중괄호 짝·\left \right 짝, 짝 없으면 -1)와 원자 끝 표(atomEnd 와 같은 값, 뒤에서 앞으로 한 번에). 표가 있으면 아래 함수들이
+ * 자리마다 다시 걷지 않는다. 종전엔 "sqrt sqrt … x"·"bar bar … x"·"root root … x" 사슬에서 자리마다 사슬 끝까지 걸어 제곱이었다
+ */
+interface Tables { pair: Int32Array; end: Int32Array }
+function tokenTables(t: string[]): Tables {
+  const n = t.length
+  const pair = new Int32Array(n).fill(-1)
+  const braces: number[] = [], lefts: number[] = []
+  for (let i = 0; i < n; i++) {
+    const tok = t[i]
+    if (tok === "{") braces.push(i)
+    else if (tok === "\\left") lefts.push(i)
+    else if (tok === "}" || tok === "\\right") {
+      const st = tok === "}" ? braces : lefts
+      if (st.length) { const o = st.pop()!; pair[o] = i; pair[i] = o }
+    }
+  }
+  const end = new Int32Array(n + 2).fill(-1)
+  for (let i = n - 1; i >= 0; i--) {
+    const tok = t[i]
+    if (tok === "{") end[i] = pair[i]
+    else if (tok === "root") { const e = end[i + 1]; end[i] = e >= 0 && t[e + 1] === "of" ? end[e + 2] : e }
+    else if (NOT_ATOM.test(tok)) end[i] = -1
+    else if (tok === "\\left") end[i] = pair[i] >= 0 && pair[i] + 1 < n ? pair[i] + 1 : -1
+    else if (PREFIX_OPS.has(tok)) end[i] = end[i + 1]
+    else end[i] = i
+  }
+  return { pair, end }
+}
+
 /** j 에서 끝나는 원자의 시작. 없으면 -1 */
-function atomStart(t: string[], j: number): number {
+function atomStart(t: string[], j: number, tb?: Tables): number {
   const tok = t[j]
   if (tok === undefined) return -1
   if (tok === "}") {
-    const s = matchBackward(t, j)
+    const s = tb ? tb.pair[j] : matchBackward(t, j)
     if (s > 0 && (PREFIX_OPS.has(t[s - 1]) || t[s - 1] === "root")) return s - 1
     if (s > 1 && t[s - 1] === "of" && t[s - 2] === "}") {
-      const g = matchBackward(t, s - 2)
+      const g = tb ? tb.pair[s - 2] : matchBackward(t, s - 2)
       if (g > 0 && t[g - 1] === "root") return g - 1
     }
     return s
   }
   if (j > 0 && t[j - 1] === "\\right") {
+    if (tb) return tb.pair[j - 1]
     for (let d = 0, k = j - 1; k >= 0; k--) {
       if (t[k] === "\\right") d++
       else if (t[k] === "\\left" && --d === 0) return k
@@ -556,23 +620,23 @@ function atomStart(t: string[], j: number): number {
   return j
 }
 /** i 에서 시작하는 항목(원자 + 위·아래 첨자 사슬)의 끝 — 첨자는 over 보다 단단히 붙는다(x^2 over a^2 = x²/a²) */
-function elemEnd(t: string[], i: number): number {
-  let e = atomEnd(t, i)
+function elemEnd(t: string[], i: number, tb?: Tables): number {
+  let e = tb ? tb.end[i] : atomEnd(t, i)
   while (e >= 0) {
     const k = t[e + 1] === "^" || t[e + 1] === "_" ? e + 2 : endsWithScript(t[e]) ? e + 1 : -1
-    const e2 = k < 0 ? -1 : atomEnd(t, k)
+    const e2 = k < 0 ? -1 : tb ? tb.end[k] : atomEnd(t, k)
     if (e2 < 0) break
     e = e2
   }
   return e
 }
 /** j 에서 끝나는 항목의 시작 */
-function elemStart(t: string[], j: number): number {
-  let s = atomStart(t, j)
+function elemStart(t: string[], j: number, tb?: Tables): number {
+  let s = atomStart(t, j, tb)
   while (s > 0) {
     const p = t[s - 1]
     if (p === "^" || p === "_") {
-      const s2 = s >= 2 ? atomStart(t, s - 2) : -1
+      const s2 = s >= 2 ? atomStart(t, s - 2, tb) : -1
       if (s2 < 0) break
       s = s2
     } else if (endsWithScript(p) && !NOT_ATOM.test(p)) s = s - 1
@@ -580,7 +644,18 @@ function elemStart(t: string[], j: number): number {
   }
   return s
 }
-const isGroup = (t: string[], s: number, e: number) => t[s] === "{" && matchForward(t, s) === e
+const isGroup = (t: string[], s: number, e: number, tb?: Tables) => t[s] === "{" && (tb ? tb.pair[s] : matchForward(t, s)) === e
+
+/** 감쌀 자리 개수(open: 그 토큰 앞 {, close: 그 토큰 뒤 })를 펼친다. 넣은 괄호는 따옴표 밖 */
+function spread(t: string[], quoted: boolean[], open: Int32Array, close: Int32Array): [string[], boolean[]] {
+  const a: string[] = [], q: boolean[] = []
+  for (let i = 0; i < t.length; i++) {
+    for (let k = open[i]; k > 0; k--) { a.push("{"); q.push(false) }
+    a.push(t[i]); q.push(quoted[i])
+    for (let k = close[i]; k > 0; k--) { a.push("}"); q.push(false) }
+  }
+  return [a, q]
+}
 
 /**
  * 맨 항목을 중괄호로 감싼다 — 한컴은 over 앞뒤·sqrt·막대(bar 등)·root…of 의 인자를 중괄호 없이도 한 항목으로 읽는데
@@ -593,13 +668,67 @@ function braceBareOperands(t: string[]): string[] {
     inQuote.push(open)
     if ((t[i].match(/"/g) ?? []).length % 2) open = !open
   }
-  const quoted = (k: number) => inQuote[k]
-  const wrap = (s: number, e: number) => {
-    t.splice(e + 1, 0, "}"); t.splice(s, 0, "{")
-    inQuote.splice(e + 1, 0, false); inQuote.splice(s, 0, false)
-  }
+  // \left…\right 원자는 \right 뒤 토큰까지라(구분 기호 자리) 그 끝이 앞 연산자·여는 괄호일 수도 있다. 그 끝 뒤에 넣은 } 가
+  // 뒤 원자를 바꾸므로 표로 셀 수 없다: 짧으면 종전 차례(splice)로. 길면(제곱이라) 표로 세며, 그런 꼴의 식만 감싸기가 종전과 다를 수 있다
+  if (t.length <= SLOW_TOKENS && t.includes("\\left")) return overOperandsSlow(prefixOperandsSlow(t, inQuote), inQuote)
+  // 1) 앞 연산자·root 의 인자. 감쌀 자리는 개수로 적었다가 한 번에 편다(종전엔 감쌀 때마다 splice 로 배열을 밀었다). 감싼 묶음은
+  //    원자 하나를 덮어 그 끝을 바꾸지 않고, 뒤에서 읽는 자리 앞에는 묶음이 새로 생기지 않으므로 원래 토큰의 표로 센 값이 종전과 같다
+  const tb = tokenTables(t)
+  const open = new Int32Array(t.length), close = new Int32Array(t.length)
   for (let i = 0; i < t.length; i++) {
-    if (quoted(i)) continue
+    if (inQuote[i]) continue
+    if (PREFIX_OPS.has(t[i]) && t[i + 1] !== "{") {
+      const e = tb.end[i + 1]
+      if (e >= 0) { open[i + 1]++; close[e]++ }
+    } else if (t[i] === "root") {
+      const e = tb.end[i + 1]
+      if (e >= 0 && t[i + 1] !== "{") { open[i + 1]++; close[e]++ }
+      if (e >= 0 && t[e + 1] === "of") {
+        const e2 = tb.end[e + 2]
+        if (e2 >= 0 && t[e + 2] !== "{") { open[e + 2]++; close[e2]++ }
+      }
+    }
+  }
+  const [a, q] = spread(t, inQuote, open, close)
+  // 2) over 앞뒤 항목. 표로 셀 수 없는 입력(오른쪽 over 의 감싼 인자까지 걸치는 항목)은 종전 splice 차례로
+  return overOperands(a, q) ?? (a.length <= SLOW_TOKENS ? overOperandsSlow(a, q) : a)
+}
+
+/** over 감싸기를 종전 차례(splice)로 할 토큰 수 상한(종전 차례는 자리 수 × 토큰 수다) */
+const SLOW_TOKENS = 5_000
+
+/**
+ * over 앞뒤 맨 항목을 오른쪽 over 부터 감싼다(개수로 적고 한 번에 편다). 왼쪽 항목은 이 over 앞이라 앞서 감싼 자리가 없고,
+ * 오른쪽 항목이 바로 뒤 over 의 감싼 왼쪽 인자면 묶음이라 그대로 둔다. 오른쪽 항목이 그보다 뒤까지 걸치면 null
+ */
+function overOperands(a: string[], q: boolean[]): string[] | null {
+  if (!a.includes("over")) return a
+  const tb = tokenTables(a)
+  const open = new Int32Array(a.length + 1), close = new Int32Array(a.length)
+  let left = a.length // 앞서 감싼 왼쪽 인자 가운데 가장 왼쪽 시작
+  for (let k = a.length - 1; k > 0; k--) {
+    if (a[k] !== "over" || q[k]) continue
+    if (!open[k + 1]) {
+      const e = elemEnd(a, k + 1, tb)
+      if (e >= left) return null
+      if (e >= 0 && !isGroup(a, k + 1, e, tb)) { open[k + 1]++; close[e]++ }
+    }
+    const s = elemStart(a, k - 1, tb)
+    if (s >= 0 && !isGroup(a, s, k - 1, tb)) { open[s]++; close[k - 1]++; left = s }
+  }
+  return spread(a, q, open, close)[0]
+}
+
+/** 종전 차례: 감쌀 때마다 괄호를 끼워 넣고(splice) 그 배열에서 다시 센다 */
+function spliceWrap(t: string[], inQuote: boolean[], s: number, e: number): void {
+  t.splice(e + 1, 0, "}"); t.splice(s, 0, "{")
+  inQuote.splice(e + 1, 0, false); inQuote.splice(s, 0, false)
+}
+
+function prefixOperandsSlow(t: string[], inQuote: boolean[]): string[] {
+  const wrap = (s: number, e: number) => spliceWrap(t, inQuote, s, e)
+  for (let i = 0; i < t.length; i++) {
+    if (inQuote[i]) continue
     if (PREFIX_OPS.has(t[i]) && t[i + 1] !== "{") {
       const e = atomEnd(t, i + 1)
       if (e >= 0) wrap(i + 1, e)
@@ -612,8 +741,13 @@ function braceBareOperands(t: string[]): string[] {
       }
     }
   }
+  return t
+}
+
+function overOperandsSlow(t: string[], inQuote: boolean[]): string[] {
+  const wrap = (s: number, e: number) => spliceWrap(t, inQuote, s, e)
   for (let k = t.length - 1; k > 0; k--) {
-    if (t[k] !== "over" || quoted(k)) continue
+    if (t[k] !== "over" || inQuote[k]) continue
     const e = elemEnd(t, k + 1)
     if (e >= 0 && !isGroup(t, k + 1, e)) wrap(k + 1, e)
     const s = elemStart(t, k - 1)

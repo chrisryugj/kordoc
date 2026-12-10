@@ -17,6 +17,7 @@ import type {
 import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref } from "../utils.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
+import { mathSpan } from "../math-span.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
@@ -482,7 +483,7 @@ function collectInline(
   const placedMath = new Set<Element>()
   const mathText = (om: Element): string => {
     const latex = ommlElementToLatex(om)
-    return !latex ? "" : isDisplayMath(om) ? " $$" + latex + "$$ " : "$" + latex + "$"
+    return !latex ? "" : isDisplayMath(om) ? " " + mathSpan(latex, true) + " " : mathSpan(latex)
   }
 
   for (const el of effectiveChildElements(p)) {

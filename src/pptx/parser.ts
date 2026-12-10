@@ -22,6 +22,7 @@ import { localName, findChildByLocalName, childrenByLocalName, elementChildren, 
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
+import { mathSpan } from "../math-span.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
@@ -221,7 +222,7 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
       for (const om of elementChildren(child)) {
         if (!isOmmlRoot(om)) continue
         const latex = ommlElementToLatex(om)
-        if (latex) text += isDisplayMath(om) ? ` $$${latex}$$ ` : `$${latex}$`
+        if (latex) text += isDisplayMath(om) ? ` ${mathSpan(latex, true)} ` : mathSpan(latex)
       }
     }
   }

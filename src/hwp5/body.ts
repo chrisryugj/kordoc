@@ -8,6 +8,7 @@ import {
 } from "./record.js"
 import { NumberingState, expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
 import { hwpEquationToLatex } from "./equation.js"
+import { mathSpan } from "../math-span.js"
 import {
   buildTable, claimTableCells, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget,
   type TableCellBudget,
@@ -96,9 +97,7 @@ function normalizeCtrlId(raw: number): number {
 // ─── 수식 ────────────────────────────────────────────
 
 function formatEquationForMarkdown(equation: string): string {
-  const normalized = hwpEquationToLatex(equation)
-  if (!normalized) return ""
-  return `$${normalized.replace(/\$/g, "\\$")}$`
+  return mathSpan(hwpEquationToLatex(equation))
 }
 
 /** 컨트롤 자식 레코드 범위에서 EQEDIT 수식 추출 */
@@ -534,8 +533,13 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       return
     }
     case CTRL_EQED: {
-      const eq = extractEquationFromSlice(records, ctrl.childStart, ctrl.childEnd)
-      if (eq) ctrl.inlineText = eq
+      // 변환 실패는 그 수식만 버리고 경고(HWPX 와 같다). 종전엔 예외가 구역 읽기까지 올라가 구역 하나가 통째로 빠졌다
+      try {
+        const eq = extractEquationFromSlice(records, ctrl.childStart, ctrl.childEnd)
+        if (eq) ctrl.inlineText = eq
+      } catch {
+        ctx.warnings.push({ page: ctx.page, message: "수식 LaTeX 변환 실패: 수식 텍스트 제외", code: "PARTIAL_PARSE" })
+      }
       return
     }
     case CTRL_FN:

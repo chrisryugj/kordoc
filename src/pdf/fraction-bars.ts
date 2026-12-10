@@ -13,6 +13,7 @@ import type { LineSegment } from "./line-types.js"
 import { sortLineByX, type NormItem } from "./text-line.js"
 import { spaceGapThreshold } from "./cell-text.js"
 import { toTex } from "../table/layout-frames.js"
+import { mathSpan } from "../math-span.js"
 import { byY } from "./y-window.js"
 import { maxOf, minOf } from "./large-arrays.js"
 
@@ -119,7 +120,7 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     for (const it of [...num, ...den]) gone.add(it)
     const left = Math.min(x1, lo(num), lo(den)), right = Math.max(x2, hi(num), hi(den))
     const first = sortLineByX([...num])[0]
-    added.push({ ...first, text: `$\\frac{${partTex(num)}}{${partTex(den)}}$`, x: left, w: right - left, y: Math.round(bar.y1 - fs * 0.3), h: fs, fontSize: fs, underline: false, strike: false })
+    added.push({ ...first, text: mathSpan(`\\frac{${partTex(num)}}{${partTex(den)}}`), x: left, w: right - left, y: Math.round(bar.y1 - fs * 0.3), h: fs, fontSize: fs, underline: false, strike: false })
     bars.add(bar)
   }
   return bars.size ? { items: items.filter(it => !gone.has(it)).concat(added), bars } : { items, bars }

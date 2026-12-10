@@ -6,6 +6,7 @@
  */
 
 import type { IRBlock, ParseWarning } from "../types.js"
+import { mathSpan } from "../math-span.js"
 
 /**
  * 수식 OCR 을 적용하여 blocks 에 formula paragraph 를 삽입한다.
@@ -71,7 +72,7 @@ export async function applyFormulaOcr(
       const candidates: FormulaCandidate[] = []
       for (const r of page.regions) {
         if (!r.latex || !r.latex.trim()) continue
-        const wrapped = r.kind === "display" ? `$$${r.latex}$$` : `$${r.latex}$`
+        const wrapped = mathSpan(r.latex, r.kind === "display")
 
         const x1 = r.bbox.x1 * scaleX
         const x2 = r.bbox.x2 * scaleX
