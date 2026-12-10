@@ -12,7 +12,7 @@ import type { IRTable } from "../types.js"
 import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
 import { clampSpan } from "../hwpx/parser-shared.js"
-import { normalizedSimilarity } from "../diff/text-diff.js"
+import { normalizedSimilarity, similarityCost } from "../diff/text-diff.js"
 
 // ─── 유닛 분할 ───────────────────────────────────────
 
@@ -119,7 +119,8 @@ const MYERS_MAX_D = 1000
 /**
  * 정렬 + 거친 정렬 여부. 대형 문서(유닛 수 곱 > 4백만)는 앞뒤 공통 구간을 걷어낸 가운데를 Myers O((m+n)·D) 차이로 정확 일치 짝을
  * 찾는다. 편집이 MYERS_MAX_D 를 넘으면 종전처럼 가운데를 길이가 같으면 자리대로, 다르면 전부 추가·삭제로 내고 coarse=true —
- * 이때 추가·삭제는 실제 편집이 아닐 수 있으니 문단을 더하고 지우는 경로(HWP 5.x 본문)는 손대지 않는다
+ * 이때 추가·삭제는 실제 편집이 아닐 수 있으니 문단을 더하고 지우는 경로(HWP 5.x 본문)는 손대지 않는다. 갭 짝짓기가 계산 예산
+ * (GAP_SIM_BUDGET)을 다 써 남은 갭을 추가·삭제로 냈을 때도 coarse=true
  */
 export function alignUnitsEx(a: string[], b: string[]): { pairs: AlignedPair[]; coarse: boolean } {
   const m = a.length, n = b.length
@@ -134,7 +135,7 @@ export function alignUnitsEx(a: string[], b: string[]): { pairs: AlignedPair[]; 
       for (let k = 0; k < pre; k++) matches.push([k, k])
       matches.push(...mid)
       for (let s = suf; s > 0; s--) matches.push([m - s, n - s])
-      return { pairs: pairGaps(a, b, matches), coarse: false }
+      return pairGaps(a, b, matches)
     }
     // 대형 문서 보호 — dense LCS 불가. 공통 prefix/suffix만 정확 일치로 페어링하고
     // 가운데 구간은 길이가 같을 때만 인덱스 페어링, 다르면(블록 추가/삭제) 전부
@@ -174,7 +175,7 @@ export function alignUnitsEx(a: string[], b: string[]): { pairs: AlignedPair[]; 
     else j--
   }
   matches.reverse()
-  return { pairs: pairGaps(a, b, matches), coarse: false }
+  return pairGaps(a, b, matches)
 }
 
 /**
@@ -188,10 +189,35 @@ export function coarsePairDoubtful(orig: MdUnit, edited: MdUnit): boolean {
 
 export const COARSE_PAIR_SKIP = "편집이 많은 대형 문서라 바뀐 자리를 정확히 맞추지 못함, 종류나 글이 크게 다른 짝은 미적용"
 
+/**
+ * 갭 짝짓기 한 번(정렬 하나)이 유사도에 쓸 계산 예산(similarityCost 단위, 문서 비교와 같은 1초 안팎). 다 쓰면 남은 갭은 추가·삭제로 내고
+ * 거친 정렬(coarse)로 알린다. 비슷한 문단 1,000개를 500개로 모두 고친 편집이 갭 제곱 × 편집 거리로 2.8초(2,000 → 1,000·1,000자면 63초)였다
+ */
+const GAP_SIM_BUDGET = 200_000_000
+/** 갭이 긴 쪽에서 더 나은 짝을 찾아보는 창(항목 수). 종전엔 두 갭 길이 차 전부를 매번 훑었다 */
+const GAP_LOOKAHEAD = 64
+
 /** 정확 일치 짝 사이 갭 구간 페어링 — 양쪽 갭 크기가 같으면 위치 기반(전면 재작성 인정), 다르면 유사도 기반으로 수정/추가/삭제 구분 */
-function pairGaps(a: string[], b: string[], matches: [number, number][]): AlignedPair[] {
+function pairGaps(a: string[], b: string[], matches: [number, number][]): { pairs: AlignedPair[]; coarse: boolean } {
   const m = a.length, n = b.length
   const result: AlignedPair[] = []
+  let left = GAP_SIM_BUDGET, spent = false
+  /** 유사도 — 예산을 다 썼으면 undefined */
+  const simOf = (x: string, y: string): number | undefined => {
+    const cost = spent ? 0 : similarityCost(x.length, y.length)
+    if (spent || cost > left) { spent = true; return undefined }
+    left -= cost
+    return normalizedSimilarity(x, y)
+  }
+  /** arr[from..to] 에 target 과 유사도가 sim 보다 높은 항목이 있는가 (예산을 다 썼으면 undefined) */
+  const betterInRange = (arr: string[], from: number, to: number, target: string, sim: number): boolean | undefined => {
+    for (let k = from; k <= to && k < arr.length; k++) {
+      const s = simOf(arr[k], target)
+      if (s === undefined) return undefined
+      if (s > sim) return true
+    }
+    return false
+  }
   let ai = 0, bi = 0
   const flushGap = (aEnd: number, bEnd: number) => {
     if (aEnd - ai === bEnd - bi) {
@@ -199,17 +225,18 @@ function pairGaps(a: string[], b: string[], matches: [number, number][]): Aligne
       return
     }
     while (ai < aEnd && bi < bEnd) {
-      const sim = normalizedSimilarity(a[ai], b[bi])
+      const sim = simOf(a[ai], b[bi])
+      if (sim === undefined) break
       if (sim >= 0.4) {
         // 갭이 긴 쪽에 더 나은 후보가 있으면 현재 항목은 삭제/추가로 밀어낸다 —
         // 비슷한 두 문단 중 하나를 지운 편집에서 남은 문단이 덮어써지는 것을 방지
-        if (aEnd - ai > bEnd - bi && bestSimInRange(a, ai + 1, ai + (aEnd - ai) - (bEnd - bi), b[bi]) > sim) {
-          result.push([ai++, null])
-        } else if (bEnd - bi > aEnd - ai && bestSimInRange(b, bi + 1, bi + (bEnd - bi) - (aEnd - ai), a[ai]) > sim) {
-          result.push([null, bi++])
-        } else {
-          result.push([ai++, bi++])
-        }
+        const extra = (aEnd - ai) - (bEnd - bi)
+        const better = extra > 0 ? betterInRange(a, ai + 1, ai + Math.min(extra, GAP_LOOKAHEAD), b[bi], sim)
+          : betterInRange(b, bi + 1, bi + Math.min(-extra, GAP_LOOKAHEAD), a[ai], sim)
+        if (better === undefined) break
+        if (better && extra > 0) result.push([ai++, null])
+        else if (better) result.push([null, bi++])
+        else result.push([ai++, bi++])
       } else if (aEnd - ai >= bEnd - bi) result.push([ai++, null])
       else result.push([null, bi++])
     }
@@ -221,7 +248,7 @@ function pairGaps(a: string[], b: string[], matches: [number, number][]): Aligne
     result.push([ai++, bi++])
   }
   flushGap(m, n)
-  return result
+  return { pairs: result, coarse: spent }
 }
 
 /**
@@ -255,16 +282,6 @@ function myersMatches(a: string[], b: string[], a0: number, a1: number, b0: numb
     }
   }
   return null
-}
-
-/** [from, to] 범위에서 target과의 최고 유사도 */
-function bestSimInRange(arr: string[], from: number, to: number, target: string): number {
-  let best = 0
-  for (let k = from; k <= to && k < arr.length; k++) {
-    const s = normalizedSimilarity(arr[k], target)
-    if (s > best) best = s
-  }
-  return best
 }
 
 // ─── builder.ts 텍스트 변환 재현 (드리프트 시 자기 검증으로 skip) ─────
