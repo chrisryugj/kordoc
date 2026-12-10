@@ -32,6 +32,9 @@ describe("ListCounter", () => {
     assert.deepEqual(at(run("decimalEnclosedFullstop", "%1", 21), 1, 20, 21), ["⒈", "⒛", "21."])
     assert.deepEqual(at(run("decimalFullWidth", "%1.", 12), 1, 12), ["１.", "１２."])
     assert.deepEqual(at(run("koreanDigital2", "%1.", 12), 1, 9, 10, 12), ["一.", "九.", "一零.", "一二."])
+    // Word: koreanDigital 은 자리마다(10 = 일영), koreanCounting 은 단위를 쓴다(10 = 십) — LibreOffice tdf#143526 의 Word 비교표
+    assert.deepEqual(at(run("koreanDigital", "%1.", 12), 1, 9, 10, 11), ["일.", "구.", "일영.", "일일."])
+    assert.deepEqual(at(run("koreanCounting", "%1.", 12), 1, 9, 10, 11), ["일.", "구.", "십.", "십일."])
   })
 
   it("shares counters across numIds of one abstractNum; a startOverride num restarts on first use", () => {

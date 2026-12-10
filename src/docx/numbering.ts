@@ -7,7 +7,7 @@
  */
 
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
-import { digitByDigit, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
+import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
 
 export interface LevelDef {
   numFmt: string; lvlText: string; start: number
@@ -22,7 +22,7 @@ export interface LevelDef {
 /** w:numFmt → 번호 글꼴 (모르는 형식은 아라비아 숫자) */
 const FMT: Record<string, NumFmt> = {
   upperRoman: "romanUpper", lowerRoman: "romanLower", upperLetter: "latinUpper", lowerLetter: "latinLower",
-  ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanDigital: "hangulNum", ideographDigital: "hanjaNum",
+  ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
 }
 
 function format(n: number, numFmt: string): string {
@@ -33,7 +33,8 @@ function format(n: number, numFmt: string): string {
     case "decimalEnclosedFullstop": return n >= 1 && n <= 20 ? String.fromCodePoint(0x2487 + n) : `${n}.`
     case "decimalFullWidth": return String(n).replace(/\d/g, d => String.fromCodePoint(0xff10 + Number(d)))
     case "koreanLegal": return nativeKoreanNumber(n)
-    // Word 는 자리마다 한자 숫자를 쓴다 — 10 은 "一零"
+    // Word 는 koreanDigital·koreanDigital2 를 자리마다 쓴다 — 10 은 "일영"·"一零" (단위를 쓰는 "십" 은 koreanCounting)
+    case "koreanDigital": return digitByDigit(n, HANGUL_DIGITS)
     case "koreanDigital2": return digitByDigit(n, HANJA_DIGITS)
   }
   return formatNumber(n, FMT[numFmt] ?? ("digit" as NumFmt))
