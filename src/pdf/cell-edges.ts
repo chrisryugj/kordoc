@@ -60,6 +60,9 @@ const SOLID_END_GAP = 2
 /** 실선 한 가닥으로 보는 선 조각 이음 (pt) — 겹선·이어 그린 조각은 맞닿거나 겹친다 */
 const SOLID_JOIN = 0.3
 
+/** 부모 칸 밖으로 넘친 자식 표 테두리를 찾는 거리 (pt). 실측 4.6pt */
+const OVERFLOW_MAX = 8
+
 /** 한 방향 선 목록 — 자리(가로선 y·세로선 x) 오름차순, 변마다 EDGE_NEAR 안 선만 이분 탐색으로 본다 (칸·선이 많은 쪽에서 모든 쌍을 훑지 않게) */
 interface Rules { dir: "h" | "v"; pos: number[]; lines: LineSegment[] }
 
@@ -122,11 +125,25 @@ function childRules(r: Rules, grid: TableGrid): Rules {
   const horizontal = r.dir === "h", b = grid.bbox
   const lo = horizontal ? b.y1 : b.x1, hi = horizontal ? b.y2 : b.x2
   const parentLo = horizontal ? p.y1 : p.x1, parentHi = horizontal ? p.y2 : p.x2
+  // 자식 표가 부모 칸 밖으로 넘쳐 그려졌나. 한컴은 넘친 표를 부모 칸 클립으로 잘라, 자식 칸 클립 변은 부모 변 자리에 놓이고 자식 표의 자기
+  // 테두리는 부모 밖(클립에 가려진 자리)에 긋는다(지역보건 혁신방안 보도자료: 부모 틀 537.9, 자식 표 테두리 542.5). 그 변 자리의 선은
+  // 자식보다 길게 뻗은 부모 틀의 선이다. 자식 변으로 보면 자식 표 사이 테두리 없는 빈 행까지 보이는 변을 얻어 두 표가 한 표로 붙었다
+  const along = (l: LineSegment): [number, number] => horizontal ? [Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)] : [Math.min(l.y1, l.y2), Math.max(l.y1, l.y2)]
+  const a1 = horizontal ? b.x1 : b.y1, a2 = horizontal ? b.x2 : b.y2
+  const inside = (l: LineSegment): boolean => { const [s, e] = along(l); return s >= a1 - EDGE_NEAR && e <= a2 + EDGE_NEAR && e - s > EDGE_NEAR }
+  const overflow = (edge: number, sign: number): boolean => r.lines.some(l => {
+    if (l.fromFill || !inside(l)) return false
+    const d = ((horizontal ? l.y1 : l.x1) - edge) * sign
+    return d > EDGE_NEAR && d <= OVERFLOW_MAX
+  })
+  const clippedLo = Math.abs(lo - parentLo) <= EDGE_NEAR && overflow(parentLo, -1)
+  const clippedHi = Math.abs(hi - parentHi) <= EDGE_NEAR && overflow(parentHi, 1)
   const lines = r.lines.filter(l => {
     // 채움 선분의 lineWidth는 마지막 stroke 상태이므로 실제 잉크 폭의 근거가 아니다.
     if (l.fromFill) return true
     const at = horizontal ? l.y1 : l.x1
     const ink = Math.abs(l.lineWidth) / 2 + 0.1
+    if (((clippedLo && Math.abs(at - parentLo) <= ink) || (clippedHi && Math.abs(at - parentHi) <= ink)) && !inside(l)) return false
     return !((at < lo - ink && Math.abs(at - parentLo) <= ink)
       || (at > hi + ink && Math.abs(at - parentHi) <= ink))
   })
