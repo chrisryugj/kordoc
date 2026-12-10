@@ -191,6 +191,8 @@ final class WorkerProcess {
         if (obj.path("rss").isIntegralNumber()) lastRss = obj.path("rss").asLong();
         JsonNode err = obj.get("error");
         if (err != null && !err.isNull()) {
+            // protocol 2 의 error 는 {code, message} 다. 문자열이면 code UNKNOWN·빈 message 로 내용을 잃었다. 규약을 모르는 워커로 보고 버린다
+            if (!err.isObject()) throw new KordocWorkerCrashedException("응답 error 가 객체가 아닙니다: " + err, stderrTail());
             throw new KordocProtocolException(err.path("code").asText("UNKNOWN"), err.path("message").asText(""));
         }
         if (!obj.path("result").isObject()) {

@@ -103,6 +103,42 @@ def test_big_response_line_peaks_near_twice_its_size(tmp_path: Path) -> None:
     assert ratio < 2.5, f"응답 크기의 {ratio:.2f}배"
 
 
+def test_string_error_is_worker_crash_not_attribute_error(tmp_path: Path) -> None:
+    # error 가 객체가 아닌 응답에 err.get 이 AttributeError 로 새어 나갔다
+    with KordocClient(**fault("string-error")) as client:
+        first = client.worker_pids()
+        with pytest.raises(KordocWorkerCrashed, match="error 가 객체가 아닙니다"):
+            client.parse(tmp_path / "a.docx")
+        assert client.worker_pids() != first
+
+
+@pytest.mark.parametrize("bad", [
+    {"request_timeout": 0}, {"start_timeout": -1}, {"warmup_timeout": float("nan")}, {"close_timeout": 0},
+    {"max_request_bytes": 0}, {"max_response_bytes": -5}, {"max_response_bytes": True}, {"stderr_tail_bytes": -1},
+    {"max_worker_rss_bytes": 0}, {"max_workers": 1.5},
+])
+def test_config_rejects_bad_values(bad: dict) -> None:
+    from kordoc import KordocConfig
+    with pytest.raises(ValueError):
+        KordocConfig(**bad)
+
+
+def test_config_accepts_defaults_and_none() -> None:
+    from kordoc import KordocConfig
+    KordocConfig()
+    KordocConfig(request_timeout=None, max_worker_rss_bytes=None, stderr_tail_bytes=0, close_timeout=0.1)
+
+
+def test_timeout_tells_request_id_for_left_assets_dir(tmp_path: Path) -> None:
+    # 제한 시간으로 끝난 files 요청은 워커가 쓰던 kordoc-<id>-… 폴더를 남길 수 있는데 호출자가 id 를 몰랐다
+    with KordocClient(**fault("hang")) as client:
+        with pytest.raises(KordocTimeout) as e:
+            client.parse(tmp_path / "a.docx", timeout=0.5, image_transport="files", assets_dir=tmp_path)
+    rid = e.value.request_id
+    assert isinstance(rid, int)
+    assert f"kordoc-{rid}-" in str(e.value)
+
+
 @pytest.mark.parametrize("transport", ["inline", "files"])
 def test_response_assets_dir_outside_request_is_refused(transport: str, tmp_path: Path) -> None:
     # 워커가 준 assetsDir 를 검사 없이 믿어 inline 요청에도 /etc/hosts 를 이미지로 읽었다

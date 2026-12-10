@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 응답 `error` 가 객체가 아니면(문자열) `AttributeError` 가 새어 나갔습니다. `KordocWorkerCrashed` 로 알리고 그 워커를 버립니다.
+- **동작 변경**: `KordocConfig` 가 잘못된 값을 만들 때 `ValueError` 로 알립니다. 제한 시간(`request_timeout` 은 `None` 도 됨)은 0 보다 큰 초, `max_request_bytes`·`max_response_bytes`·`max_worker_rss_bytes` 는 1 이상 정수, `stderr_tail_bytes` 는 0 이상 정수입니다. 종전엔 검사 없이 받았습니다.
+- `KordocTimeout.request_id`: 제한 시간을 넘긴 요청의 id. `image_transport="files"` 요청이면 `assets_dir` 아래 `kordoc-<request_id>-*` 폴더가 남았을 수 있다고 메시지에도 적습니다(호출자 소유라 SDK 는 지우지 않습니다).
+
 - 큰 응답 한 줄을 조각으로 읽어 한 버퍼에 모으고, 바이트·글·객체를 차례로 하나씩 놓습니다. 종전엔 `readline` 의 읽기 버퍼와 돌려준 바이트, `json.loads` 안의 글을 함께 쥐어 응답 크기의 3배가 들었습니다(2천만 자 응답: 3.0배 → 2.1배, 결과 글과 그것을 읽어 낸 응답 글은 함께 있어야 해 2배가 바닥입니다). 응답 줄 상한은 엔진에 준 `max_response_bytes` 와 같게 셉니다(종전 64KiB 여유).
 
 - 응답의 `assetsDir` 는 `image_transport="files"` 요청이 준 `assets_dir` 바로 아래 이 요청의 `kordoc-<id>-…` 폴더일 때만 받고, 아니면 `KordocWorkerCrashed` 로 그 워커를 버립니다. 이미지 `dataRef.path` 는 그 폴더 안 파일 이름만 받고(경로·`..`·절대 경로면 `read()` 가 `ValueError`), 폴더 밖을 가리키는 링크도 읽지 않습니다. 종전엔 워커가 준 값을 그대로 이어 inline 요청에도 호스트 파일(`/etc/hosts`)을 이미지로 읽었습니다.

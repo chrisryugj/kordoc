@@ -221,7 +221,8 @@ class AsyncKordocClient:
             async with asyncio.timeout(limit):
                 resp = await self._run(msg, line)
         except TimeoutError:
-            raise KordocTimeout(f"요청 제한 시간({limit}초)을 넘었습니다") from None
+            left = f". {msg['transport']['assetsDir']} 아래 kordoc-{msg['id']}-* 폴더가 남았을 수 있습니다" if "transport" in msg else ""
+            raise KordocTimeout(f"요청 제한 시간({limit}초)을 넘었습니다{left}", msg["id"]) from None
         assets = resp.get("assetsDir")
         return ParseResult(resp["result"], Path(assets) if assets else None)
 
@@ -242,7 +243,7 @@ class AsyncKordocClient:
             async with asyncio.timeout(limit):
                 resp = await self._run(msg, line)
         except TimeoutError:
-            raise KordocTimeout(f"요청 제한 시간({limit}초)을 넘었습니다") from None
+            raise KordocTimeout(f"요청 제한 시간({limit}초)을 넘었습니다", msg["id"]) from None
         result: dict[str, Any] = resp["result"]
         return result
 

@@ -47,10 +47,31 @@ class KordocConfig:
     temp_dir: str | os.PathLike[str] | None = None
 
     def __post_init__(self) -> None:
-        if self.max_workers < 1:
-            raise ValueError("max_workers 는 1 이상이어야 합니다")
-        if self.max_queue < 0:
-            raise ValueError("max_queue 는 0 이상이어야 합니다")
+        # 잘못된 값은 만들 때 알린다. 종전엔 검사 없이 받아 0초 제한 시간·음수 상한이 워커 인자나 asyncio 에서 엉뚱하게 터졌다
+        def whole(name: str, low: int, none_ok: bool = False) -> None:
+            v = getattr(self, name)
+            if v is None and none_ok:
+                return
+            if isinstance(v, bool) or not isinstance(v, int) or v < low:
+                raise ValueError(f"{name} 는 {low} 이상 정수여야 합니다: {v!r}")
+
+        def seconds(name: str, none_ok: bool = False) -> None:
+            v = getattr(self, name)
+            if v is None and none_ok:
+                return
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+                raise ValueError(f"{name} 는 0 보다 큰 초여야 합니다: {v!r}")
+
+        whole("max_workers", 1)
+        whole("max_queue", 0)
+        whole("max_request_bytes", 1)
+        whole("max_response_bytes", 1)
+        whole("stderr_tail_bytes", 0)
+        whole("max_worker_rss_bytes", 1, none_ok=True)
+        seconds("request_timeout", none_ok=True)
+        seconds("start_timeout")
+        seconds("warmup_timeout")
+        seconds("close_timeout")
 
     def command(self) -> list[str]:
         """워커 실행 인자 배열 — shell 을 거치지 않는다."""

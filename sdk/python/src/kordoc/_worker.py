@@ -205,6 +205,9 @@ class Worker:
             self.last_rss = resp["rss"]
         err = resp.get("error")
         if err is not None:
+            if not isinstance(err, dict):
+                # protocol 2 의 error 는 {code, message} 다. 문자열이면 AttributeError 로 새어 나갔다 — 규약을 모르는 워커로 보고 버린다
+                raise KordocWorkerCrashed(f"응답 error 가 객체가 아닙니다: {str(err)[:200]!r}", self.stderr_tail())
             raise KordocProtocolError(str(err.get("code", "UNKNOWN")), str(err.get("message", "")))
         if not isinstance(resp.get("result"), dict):
             raise KordocWorkerCrashed("응답에 result 가 없습니다", self.stderr_tail())

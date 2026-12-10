@@ -149,7 +149,8 @@ public final class KordocConfig {
         private Duration warmupTimeout = Duration.ofMinutes(5);
         private Duration closeTimeout = Duration.ofSeconds(10);
         private Long maxWorkerRssBytes;
-        private int maxRequestBytes = 1024 * 1024;
+        /** 엔진 기본값·Python SDK 와 같은 8MiB (lint_blocks 가 문서 글을 싣는다). 종전 1MiB 는 엔진이 받는 요청을 SDK 가 먼저 거부했다 */
+        private int maxRequestBytes = 8 * 1024 * 1024;
         private int maxResponseBytes = 256 * 1024 * 1024;
         private int stderrTailBytes = 64 * 1024;
         private final Map<String, String> env = new HashMap<>();
@@ -207,6 +208,25 @@ public final class KordocConfig {
         /** parseBytes 임시 파일 위치(기본: java.io.tmpdir) */
         public Builder tempDir(Path dir) { this.tempDir = dir; return this; }
 
-        public KordocConfig build() { return new KordocConfig(this); }
+        /** 잘못된 값은 만들 때 알린다(IllegalArgumentException). 종전엔 0·음수 상한과 0초 제한 시간을 그대로 받아 워커 인자·대기에서 엉뚱하게 터졌다 */
+        public KordocConfig build() {
+            atLeast("maxRequestBytes", maxRequestBytes, 1);
+            atLeast("maxResponseBytes", maxResponseBytes, 1);
+            atLeast("stderrTailBytes", stderrTailBytes, 0);
+            if (maxWorkerRssBytes != null) atLeast("maxWorkerRssBytes", maxWorkerRssBytes, 1);
+            if (requestTimeout != null) positive("requestTimeout", requestTimeout);
+            positive("startTimeout", startTimeout);
+            positive("warmupTimeout", warmupTimeout);
+            positive("closeTimeout", closeTimeout);
+            return new KordocConfig(this);
+        }
+
+        private static void atLeast(String name, long v, long low) {
+            if (v < low) throw new IllegalArgumentException(name + " 는 " + low + " 이상이어야 합니다: " + v);
+        }
+
+        private static void positive(String name, Duration d) {
+            if (d.isZero() || d.isNegative()) throw new IllegalArgumentException(name + " 는 0 보다 길어야 합니다: " + d);
+        }
     }
 }

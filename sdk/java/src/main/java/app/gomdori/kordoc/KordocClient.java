@@ -138,6 +138,9 @@ public final class KordocClient implements AutoCloseable {
             return CompletableFuture.failedFuture(new KordocProtocolException("REQUEST_TOO_LARGE", "요청이 상한(" + config.maxRequestBytes + "바이트)을 넘습니다"));
         }
         Duration limit = options.timeoutSet ? options.timeout : config.requestTimeout;
+        long id = job.msg.path("id").asLong();
+        String left = options.imageTransport == ParseOptions.ImageTransport.FILES
+                ? ". " + options.assetsDir + " 아래 kordoc-" + id + "-* 폴더가 남았을 수 있습니다" : "";
         ScheduledFuture<?> timeout;
         synchronized (lock) {
             if (closed) return CompletableFuture.failedFuture(new KordocClosedException("닫힌 클라이언트입니다"));
@@ -145,7 +148,7 @@ public final class KordocClient implements AutoCloseable {
                 return CompletableFuture.failedFuture(new KordocQueueFullException("대기 큐가 가득 찼습니다 (maxQueue=" + config.maxQueue + ")"));
             }
             timeout = limit == null ? null
-                    : schedule(() -> completeLater(() -> job.future.completeExceptionally(new KordocTimeoutException("요청 제한 시간(" + limit + ")을 넘었습니다"))), limit);
+                    : schedule(() -> completeLater(() -> job.future.completeExceptionally(new KordocTimeoutException("요청 제한 시간(" + limit + ")을 넘었습니다" + left, id))), limit);
             queue.addLast(job);
             lock.notifyAll();
         }
