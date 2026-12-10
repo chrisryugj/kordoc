@@ -421,6 +421,14 @@ export function registerFormTools(server: McpServer): void {
             isError: true,
           }
         }
+        // 결과는 원본 형식 그대로라 확장자도 같아야 한다. 종전엔 HWPX 결과를 .hwp 로(그 반대도) 저장해 한글이 못 여는 파일이 됐다
+        const wantExt = isHwpx ? ".hwpx" : ".hwp"
+        if (extname(out).toLowerCase() !== wantExt) {
+          return {
+            content: [{ type: "text", text: `output_path 확장자(${extname(out)})가 원본 형식(${isHwpx ? "HWPX" : "HWP"})과 다릅니다. 결과는 원본 형식으로 나오니 ${wantExt} 로 저장하세요${isHwpx ? "" : " (HWPX 가 필요하면 저장한 뒤 convert_to_hwpx)"}` }],
+            isError: true,
+          }
+        }
 
         const original = new Uint8Array(buffer)
         // 바꿔 넣으려고 읽은 새 그림: 출력이 그 하드 링크면 덮지 않는다
