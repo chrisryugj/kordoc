@@ -183,7 +183,7 @@ export async function readValidatedFile(filePath: string, maxSize = MAX_FILE_SIZ
   return { buffer: toArrayBuffer(raw), resolved }
 }
 
-/** 파일 헤더(1024바이트)만 읽어 포맷 감지 — 전체 파일 로드 불필요.
+/** 파일 헤더(1024바이트)만 읽어 포맷 감지(전체 파일 로드 불필요).
  *  16바이트로는 HWP3 매직(30B)·HWPML(<?xml…<HWPML, 최대 512B 윈도)이 안 잡히고, PDF 는 앞에 붙은 바이트를 넘어 1024바이트 안에서 찾는다.
  *  O_NONBLOCK 으로 열어 일반 파일인지 본다: FIFO 를 그냥 열면 쓰는 쪽이 올 때까지 서버 전체가 멈춘다 */
 export function detectFormatFromHeader(resolved: string): ReturnType<typeof detectFormat> {

@@ -135,7 +135,7 @@ interface ParaContext {
   pictures: number
   /** 문서 표 격자 칸 예산 (HWP5·HWPX 와 같은 규칙, table/builder claimTableCells) */
   tableBudget: TableCellBudget
-  /** 읽은 문단 수(깊이 무관) — 본문이 있는데 0 이면 깨진 파일 */
+  /** 읽은 문단 수(깊이 무관). 본문이 있는데 0 이면 깨진 파일 */
   paragraphs: number
 }
 
@@ -219,7 +219,7 @@ export function parseHwp3Document(
   }
   const budgetWarning = tableBudgetWarning(ctx.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
-  // 한글은 빈 문서에도 문단 하나를 쓴다 — 본문 바이트가 있는데 문단이 0 이면 서명 뒤가 깨진 파일(경고 없는 빈 성공이었다)
+  // 본문 바이트가 있는데 읽은 문단이 0 이면 서명 뒤가 깨진 파일로 본다(경고 없는 빈 성공이었다. 코퍼스 HWP3 101건은 이 경고 0)
   if (!ctx.paragraphs && body.length && !warnings.some(w => w.code === "PARTIAL_PARSE")) {
     warnings.push({ code: "PARTIAL_PARSE", message: `HWP3 본문 ${body.length}바이트에서 문단을 하나도 읽지 못했습니다. 손상된 파일이거나 HWP3 문서가 아닐 수 있습니다` })
   }

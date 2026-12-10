@@ -29,8 +29,8 @@ function isFormat(b: Uint8Array, format: ImageFormat): boolean {
 /** sharp 는 Buffer 를 돌려준다 — 결과 JSON(워커 protocol)에서 Buffer 는 {type, data} 로 바뀌어 순수 Uint8Array 로 */
 const plain = (b: Buffer | null) => b && new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
 
-/** 그 형식 바이트 — 못 바꾸면 null. sharp 는 필요할 때만 읽는다(PNG·JPEG·WebP 만 든 문서는 sharp 를 띄우지 않는다).
- *  budget 을 주면 화소로 풀기 전에 예산을 쓴다 */
+/** 그 형식 바이트. 못 바꾸면 null. sharp 는 필요할 때만 읽는다(PNG·JPEG·WebP 만 든 문서는 sharp 를 띄우지 않는다).
+ *  budget 을 주면 화소로 풀기 전에 예산을 쓴다. PNG·JPEG·WebP 는 예산에 넣지 않는다(기본은 풀지 않는 형식, 사진이 많은 문서) */
 async function convert(sharp: () => Promise<SharpFactory | null>, img: ExtractedImage, format: ImageFormat, budget: PixelBudget | undefined): Promise<Uint8Array | null> {
   if (isFormat(img.data, format)) return img.data
   const kind = imageFormat(img.data.slice(0, 128).buffer)
@@ -47,7 +47,7 @@ async function convert(sharp: () => Promise<SharpFactory | null>, img: Extracted
   }
   const s = await sharp()
   if (!s) return null
-  if (budget && !spendPixels(budget, await sharpPixels(s, img.data))) return null
+  if (budget && !llmReadable(img.data) && !spendPixels(budget, await sharpPixels(s, img.data))) return null
   // 경고는 무시한다 — 한글이 저장한 TIFF 는 ImageDescription 이 null 로 끝나지 않아 libtiff 경고가 뜨고, sharp 기본값(failOn "warning")은 이를 실패로 처리한다
   const out = s(toBuffer(img.data), { limitInputPixels: MAX_PIXELS, failOn: "error" }).rotate()
   const data = plain(await (format === "png" ? out.png() : out.webp(WEBP_OPTIONS)).toBuffer().catch(() => null))
@@ -56,7 +56,7 @@ async function convert(sharp: () => Promise<SharpFactory | null>, img: Extracted
 }
 
 /** 주요 LLM API 가 모두 받는 형식(PNG·JPEG·WebP)인가 */
-const llmReadable = (b: Uint8Array) => isFormat(b, "png") || isFormat(b, "webp") || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
+export const llmReadable = (b: Uint8Array) => isFormat(b, "png") || isFormat(b, "webp") || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
 
 /**
  * `images` 를 모두 `format` 으로 바꾼다. `format` 이 없으면 PNG·JPEG·WebP 가 아닌 그림만 PNG 로. 바꾼 그림은 파일명(`.png`·`.webp`)·바이트·MIME 과 그 이름을 쓴 그림 블록의

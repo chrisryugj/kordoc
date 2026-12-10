@@ -29,7 +29,7 @@ export function pcxBomb(w: number, h: number, value = 0x80): Uint8Array {
   return out
 }
 
-/** 비트맵 하나만 그리는 WMF(STRETCHDIB) — DIB 는 rleBmp 의 BITMAPINFO + 본문(EOB) */
+/** 비트맵 하나만 그리는 WMF(STRETCHDIB). DIB 는 rleBmp 의 BITMAPINFO + 본문(EOB) */
 export function wmfRle(w: number, h: number): Uint8Array {
   const dib = rleBmp(w, h).subarray(14) // 46바이트
   const rec = new Uint8Array(6 + 22 + dib.length), rv = new DataView(rec.buffer)

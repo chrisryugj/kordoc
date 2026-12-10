@@ -98,7 +98,7 @@ export function decodeInBudget<T>(budget: PixelBudget, name: string, decode: (b:
   return (out instanceof Promise ? out.then(settle) : settle(out)) as T
 }
 
-/** 예산 상한에 걸려 풀지 않은 그림 경고 — 문서마다 하나 */
+/** 예산 상한에 걸려 풀지 않은 그림 경고(문서마다 하나) */
 export function pixelBudgetWarning(budget: PixelBudget): ParseWarning | undefined {
   if (!budget.skipped.size) return undefined
   return {
@@ -168,11 +168,11 @@ export function bmpToRgba(bmp: Uint8Array, budget?: PixelBudget): { data: Uint8A
     }
   }
 
-  // 행 스트라이드 — 4바이트 경계 패딩
+  // 행 스트라이드: 4바이트 경계 패딩
   const rowStride = ((width * bitCount + 31) >>> 5) * 4
   if (rle) {
     if (dataOffset >= bmp.length) return null
-    // RLE 는 아래 행 크기 검사를 건너뛴다 — 남은 압축 바이트 대비 화소 상한
+    // RLE 는 아래 행 크기 검사를 건너뛴다. 대신 남은 압축 바이트 대비 화소 상한
     if (width * height > Math.max(RLE_FREE_PIXELS, (bmp.length - dataOffset) * MAX_RLE_PIXELS_PER_BYTE)) {
       if (budget) budget.over = true
       return null

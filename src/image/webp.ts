@@ -47,7 +47,7 @@ export function loadSharp(): Promise<SharpFactory | null> {
 
 export const toBuffer = (b: Uint8Array) => Buffer.from(b.buffer, b.byteOffset, b.byteLength)
 
-/** sharp 가 풀 화소 수(머리만 읽는다, 여러 장 그림은 첫 장). 못 읽으면 0 — 푸는 쪽이 실패를 낸다 */
+/** sharp 가 풀 화소 수(머리만 읽는다, 여러 장 그림은 첫 장). 못 읽으면 0(푸는 쪽이 실패를 낸다) */
 export async function sharpPixels(sharp: SharpFactory, b: Uint8Array): Promise<number> {
   const m = await sharp(toBuffer(b)).metadata().catch(() => null)
   return (m?.width ?? 0) * (m?.pageHeight ?? m?.height ?? 0)

@@ -44,7 +44,7 @@ export function isHwp3File(buffer: ArrayBuffer): boolean {
   return true
 }
 
-/** PDF 머리를 찾는 앞부분 길이 — 앞에 BOM·줄바꿈·메일 머리 등이 붙은 파일 */
+/** PDF 머리를 찾는 앞부분 길이(앞에 BOM·줄바꿈·메일 머리 등이 붙은 파일) */
 const PDF_HEADER_WINDOW = 1024
 
 /** PDF 머리 자리: 0번 자리의 "%PDF", 아니면 첫 1024바이트 안의 "%PDF-". 없으면 -1 */

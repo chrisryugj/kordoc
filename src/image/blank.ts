@@ -6,6 +6,7 @@
  */
 
 import { bmpToRgba, decodeInBudget, newPixelBudget, spendPixels } from "./transcode.js"
+import { llmReadable } from "./format.js"
 import { isEmptyWmf, wmfBitmap } from "./wmf.js"
 import { loadSharp, sharpPixels, toBuffer } from "./webp.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
@@ -43,7 +44,8 @@ export async function dropBlankImages(blocks: IRBlock[], images: ExtractedImage[
     else if (isEmptyWmf(img.data)) { blank.add(img.filename); continue }
     else if (sharp && /^image\/(?:png|jpeg|gif|tiff|webp)$/.test(img.mimeType)) {
       rgba = await decodeInBudget(budget, img.filename, async b => {
-        if (b && !spendPixels(b, await sharpPixels(sharp, img.data))) return null
+        // PNG·JPEG·WebP 는 예산에 넣지 않는다(형식 변환과 같다): sharp 장당 상한만
+        if (b && !llmReadable(img.data) && !spendPixels(b, await sharpPixels(sharp, img.data))) return null
         return sharp(toBuffer(img.data), { limitInputPixels: 36_000_000 }).ensureAlpha().raw().toBuffer().then((raw: Buffer) => new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), () => null)
       })
     } else if (!sharp && /^image\/(?:png|jpeg|gif|tiff|webp)$/.test(img.mimeType)) undecided++
