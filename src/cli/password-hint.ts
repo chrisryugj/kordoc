@@ -1,4 +1,4 @@
-/** kordoc CLI 암호 문서 안내 — 라이브러리 안내를 명령에 맞게 바꾼다 (MCP withPasswordHints 와 같은 방식) */
+/** kordoc CLI 암호 문서 안내: 라이브러리 안내를 명령에 맞게 바꾼다 (MCP withPasswordHints 와 같은 방식) */
 
 import type { Command } from "commander"
 import { PASSWORD_OPTION_HINT } from "../utils.js"
