@@ -176,7 +176,8 @@ jobs:
           scan-args: |-
             --lockfile=pom.xml:sdk/java/kordoc-pom.xml
       - name: 테스트·JAR·sources JAR (실제 엔진·Node parse() 결과 동등성·장애 주입)
-        run: mvn -B -f sdk/java/kordoc-pom.xml install
+        # -U: 캐시에 남은 받기 실패 기록("present, but unavailable")을 무시하고 저장소에서 다시 받는다(12-10 두 번 실패)
+        run: mvn -B -U -f sdk/java/kordoc-pom.xml install
       - name: 별도 Maven 예제가 설치한 JAR 로 실제 파싱
         run: |
           mvn -B -q -f sdk/java/examples/consumer/consumer-pom.xml compile exec:java -Dexec.args="'$KORDOC_SDK_FIXTURES/중첩 표.hwpx' --gfm" > "$RUNNER_TEMP/java-example.md"
