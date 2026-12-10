@@ -164,7 +164,7 @@ export function buildGongmunOptions(input: GongmunSurfaceInput): GongmunOptions 
 }
 
 /**
- * 공문서 서식 옵션 — 중립 입력에서 preset 밖 모든 키. preset 이 있을 때만 쓰이므로 범용 생성(MCP preset 없음·CLI --plain)에
+ * 공문서 서식 옵션: 중립 입력에서 preset 밖 모든 키. preset 이 있을 때만 쓰이므로 범용 생성(MCP preset 없음·CLI --plain)에
  * 주면 말없이 버리지 않고 거절한다. 두 표면이 이 목록에서 자기 이름(MCP snake_case·CLI 플래그)을 만든다
  */
 export const GONGMUN_ONLY_KEYS = [
@@ -177,7 +177,7 @@ const _gongmunOnlyLock: Exclude<keyof GongmunSurfaceInput, "preset" | (typeof GO
 void _gongmunOnlyLock
 
 /**
- * 범용 생성에 준 공문서 서식 옵션 오류 문구 — 준 이름(표면 표기)을 그대로 받는다. MCP 는 preset 을 주라고, CLI 는 --plain 을 빼고
+ * 범용 생성에 준 공문서 서식 옵션 오류 문구: 준 이름(표면 표기)을 그대로 받는다. MCP 는 preset 을 주라고, CLI 는 --plain 을 빼고
  * --preset 을 주라고 안내한다
  */
 export function gongmunOnlyMessage(names: string[], surface: "mcp" | "cli"): string {
