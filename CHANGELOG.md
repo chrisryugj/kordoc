@@ -12,10 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP 쓰기 도구: 쓸 파일마다(쪽 파일 `_page_NNN`·조각·regions.json·tables.json 포함) 파일 정체(dev·ino)로 입력과 견주고, 하나라도 같으면 아무것도 쓰기 전에 거절한다. convert_to_hwpx 는 경로 글자만, extract_profile·render_document·crop_regions·extract_tables 는 아예 견주지 않아 출력 이름이 입력의 하드 링크(다른 이름·확장자)면 원본 HWP·HWPX 를 HWPX·JSON·SVG 로 덮고 성공이라 답했다(→ 원본 그대로, 거절). 값 파일(fill_form fields_file)·도장 그림(place_seal)·generate_document 의 모양 PDF·서식 프로필·그림·patch_document 교체 그림도 입력으로 본다. build_agency_pack 의 into_path 는 종전대로 출력과 같아도 된다(팩을 다 읽은 뒤 그 자리에 갱신)
 - MCP 무거운 도구(파싱·렌더·변환·생성·검수 20개, `src/mcp/limits.ts`): 동시 2개까지 돌고 넘는 호출은 차례를 기다리며, 한 호출은 10분(차례 포함)까지. 클라이언트 취소(notifications/cancelled)나 시간 상한이면 바로 오류로 답하고 같은 신호를 parse 의 `signal` 로 넘겨 다음 쪽 사이에서 멈춘다. 신호를 보지 않는 일(렌더·변환)은 끝날 때까지 칸을 차지하고, 멈춘 호출은 파일을 쓰지 않는다. 종전엔 모든 콜백이 `extra.signal` 을 보지 않아 0.3초 만에 취소한 2,000쪽 PDF parse_document 가 CPU 9.6초를 더 썼고(→ 0.05초, 최고 RSS 744 → 310MB) 상한이 없어 수식 OCR parse 4개를 함께 부르면 수식 모델이 4벌 올라갔다(→ 동시 2개라 많아야 2벌). detect_format·writing_guide·agency_pack_info 는 그대로
 - MCP build_agency_pack: 견본은 파일 정체로 한 번씩만(같은 경로·하드 링크·심볼릭 링크) 읽고, 읽기 전에 크기 합이 256MB 를 넘으면 거절한다. 같은 22.7MB 견본 경로 50개를 모두 메모리에 올려 RSS 1,474MB·22초였다(→ 289MB·0.5초, "같은 견본 파일 49건은 한 번만 썼습니다")
-
-### Added
-
-- `ParseOptions.signal`(`AbortSignal`): `parse()` 가 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부한다. 파서 코드는 그대로 두고 진행률 콜백 자리에서 끊는다(형식별 함수는 보지 않음). 400쪽 PDF 를 3쪽째 진행률에서 취소하면 4쪽까지만 읽는다
+- 수식 OCR(`formulaOcr`·MCP `formula_ocr`): 쪽을 늘 2배율로 그려 1KB PDF 의 6000pt 쪽 하나가 1.44억 화소(RSS 2.24GB)였다. 배율을 min(2, √(MAX_OCR_PIXELS / 쪽 넓이))로 줄여 OCR 과 같은 2,400만 화소 안에서 그리고, 줄인 쪽은 PARTIAL_PARSE 경고("수식 OCR 래스터 픽셀 상한으로 렌더 해상도를 축소")를 낸다(6000pt 쪽: 12000² 1.44억 화소·RSS 2.24GB → 4898² 2,399만 화소·RSS 694MB). BGRA → RGBA 는 렌더 버퍼를 제자리에서 바꿔 사본을 만들지 않는다. A4·A2 판형은 종전 2배율 그대로
+- 자동 OCR(PDF 에서 `ocr` 미지정)은 "캐시에 있을 때만, 받지 않는다"가 계약인데 캐시 판정은 크기만 보고 준비 단계는 SHA-256 이 다르면 내려받아, 깨진(잘린·옛 판) 캐시 파일이 있으면 기본 parse 마다 huggingface 로 나갔다(det·rec·사전, 손글씨 rec v1.0). 자동 OCR 은 캐시 파일을 SHA-256 으로 검증만 하고 깨졌으면 OCR 하지 않고 "OCR 모델 캐시 손상(파일 이름)" 경고(OCR_FAILED)와 NEEDS_OCR 만 낸다(요청 parse 마다 1~3번 → 0번). 검증 결과는 파일 크기·수정 시각마다 프로세스에서 한 번만 해시한다. `ocr: true` 처럼 OCR 을 켠 호출은 종전처럼 받는다
+- 다시 읽기(저신뢰 줄이 많은 쪽을 큰 검출로)가 검출 긴 변에 5/3 을 곱해 `ocrDetLongSide` 4096 이면 6827(검출 입력 3,290만 화소)로 돌았다. 4096 에서 자르고 이미 4096 이면 다시 읽지 않는다(4096 → 다시 읽기 없음, 3000 → 5000 이던 것 4096). `detInputSize` 도 긴 변을 4096 에서 자른다. 기본 960(다시 읽기 1600)은 그대로
+- HWP·HWPX 삽입 그림 OCR(`ocr: true`·`"force"`·함수)이 같은 그림을 참조마다 다시 읽고 그림 수 상한이 없었다(같은 PNG 400번 참조 13KB HWPX 54초, 인식 800번). 그림 바이트 SHA-256 으로 읽은 결과를 재사용하고(두 번째 참조부터 깊은 사본), 서로 다른 그림은 문서당 100개까지 읽고 넘으면 PARTIAL_PARSE 경고 하나(400번 참조 HWPX: 54초·인식 800번 → 0.45초·인식 2번, RSS 380MB)
 
 ### Fixed
 
@@ -25,6 +25,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HWP 3.x: `pages` 를 적용하지 못하면(파서가 쪽을 매기지 않음) PAGE_BOUNDARY_APPROXIMATE 경고. `pages: "2"` 가 문서 전체를 경고 없이 돌려주고 MCP parse_pages 는 "범위: 2" 를 달아 전체를 냈다(→ 글은 그대로, 경고와 "쪽 정보 없음" 안내)
 - 형식별 공개 함수(`parseHwpx`·`parseHwp`·`parsePdf` 등 11개): 옵션 충돌(`htmlTables` 와 `tableFormat`)과 틀린 OCR 옵션 값을 `parse()` 와 같은 규칙으로 거절한다(함께 줘도 성공했다). `parse()` 가 결과에 거는 후처리(`images: false` 바이트 떼기·`classifyTables`·`plain`·`htmlTables`·`htmlCellLinks`·쪽별 `pages`·`signal`)는 `parse()` 전용이라고 JSDoc 과 docs/usage.md 에 적는다(형식별 함수 출력은 그대로)
 - 코퍼스 전후 대조(514건: HWPX 180·HWP 180(HWP3 10 포함)·PDF 80·XLS 15·XLSX 15·DOCX 20·PPTX 15·HWPML 9): `parse()` 마크다운·블록 수·쪽·경고 차이 0, `pages: "2"` 는 HWP3 9건에 경고만 더해짐(글 그대로). `extractTables` 표 3,592개의 표 수·칸 글 차이 0. 영역이 바뀐 문서는 id 가 겹치는 2건(부모 표와 안쪽 표가 모두 id 100)뿐이고 XLS·XLSX·DOCX·PPTX 63건은 경고 문구만 바뀌었다. 조각까지 만든 61건(표 217개)은 issue2019 한 건의 표 4개 말고 영역·조각 바이트가 같다
+- OCR 손글씨 다시 읽기: 글이 없는 쪽은 평균 확신도가 0 으로 잡혀 손글씨 쪽처럼 보였다. `ocr: true` 로 빈 스캔 쪽 2개를 읽으면 손글씨 rec(약 15MB)를 쪽마다 받으러 갔다(요청 2번 → 0번). 검출 상자가 하나도 없는 쪽은 다시 읽지 않는다(같은 검출기로 다시 읽어도 글이 없어 결과는 같다)
+- OCR 손글씨 rec 받기를 문서마다 한 번만 해 보고 실패도 기억한다(PDF·멀티페이지 이미지·삽입 그림). 확신도 낮은 쪽 3개면 요청 3번 → 1번. 받기는 쪽 제한 시간(120초) 밖에서 기다린다: 종전엔 받기가 멈추면 쪽이 120초 뒤 OCR_FAILED 로 버려지며 다 읽은 기본 인식 결과까지 사라졌다(→ 받지 못하면 기본 인식 결과를 쓴다)
+- 모델 받기: 받은 바이트 없이 60초가 지나면(응답 전 기다림 포함) 끊는다. 종전엔 멈춘 받기를 끝없이 기다릴 수 있었다
+- 모델 받기 실패 문장: 일반 Error 에 전체 주소가 실리거나 fetch 의 영어 원문("OCR 실행 불가: fetch failed")이 나갔고, 이미지 입력은 원인 없이 "문서 처리 중 오류가 발생했습니다" 로 가려졌다. KordocError "<모델> 모델 받기 실패(사유)" 로 던진다(사유: 호스트 이름과 HTTP 상태, 연결 실패와 원인 코드, 응답 없음, 받는 중 중단, SHA256 불일치, 저장 실패). 전체 주소는 싣지 않는다
+- PDF 를 OCR 을 켜고(`ocr: true`·`"force"`·함수) 불렀는데 OCR 을 못 했으면 NEEDS_OCR·쪽별 NEEDS_OCR·SKIPPED_IMAGE 경고가 "ocr: true 로 다시 파싱하면 읽습니다" 로 안내했다. 못 읽은 사유를 싣는다. MCP `parse_document` 머리 줄도 "ocr: true 로 재시도 가능" 대신 경고의 사유를 보라고 한다. OCR 을 켜지 않은 호출의 종전 안내는 줄표만 쌍점·쉼표로
+- 수식 OCR: 쪽 실패(제한 시간 60초 초과·렌더·인식 예외)와 영역 인식 실패를 stderr 에만 써 결과에 없었다. PARTIAL_PARSE 경고("페이지 N 수식 OCR 실패: 사유")로 낸다(PDF·이미지 수식 경로)
+- 위 OCR 고침은 인식 결과를 바꾸지 않는다: ocr-accuracy(53문서 102쪽, 문서별 56행) 지표 전후 같음, KoOCR-Bench 손글씨 108쪽 IR 블록 전후 같음, ocr-robust 앞 12문서 11가지 열화 132판 GT·OCR 블록 전후 같음
+
+### Performance
+
+- 수식 OCR 파이프라인(ONNX 세션 셋)을 OCR 엔진처럼 프로세스에서 한 번 만들어 함께 쓴다(`getFormulaPipeline`, 만들기 실패는 기억하지 않음). 이미지 수식(`applyImageFormulas`)은 부를 때마다 세션 셋을 새로 만들었고(호출마다 약 250ms → 첫 호출만 세션 셋, 뒤 호출 약 75ms) 동시 formulaOcr parse 4개는 세션 12개·RSS 1,098MB 였다(→ 세션 3개·RSS 579MB). 수식 모델 155MB 검증도 파일마다 프로세스에서 한 번(부를 때마다 다시 해시했다)
+- 같은 모델 파일을 동시에 받으려는 호출(OCR·수식 공용 `ensureCachedModels`)은 진행 중인 받기 하나를 같이 기다린다. 빈 캐시에서 `ocr: true` parse 둘이 det 를 두 번 요청했다(→ 한 번)
+
+### Added
+
+- `ParseOptions.signal`(`AbortSignal`): `parse()` 가 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부한다. 파서 코드는 그대로 두고 진행률 콜백 자리에서 끊는다(형식별 함수는 보지 않음). 400쪽 PDF 를 3쪽째 진행률에서 취소하면 4쪽까지만 읽는다
 
 ## [4.25.71] - 2026-12-10
 

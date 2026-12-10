@@ -167,13 +167,16 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/form/seal.ts` · `memo.ts` | 도장(글 앞 부유 그림)·메모(MEMO 필드). 앵커는 둘 다 `paraTCharMap` 표시값(한컴 PUA 기호 "(인)" 을 편 글)에서 문서 순서로 찾아 등장 순번이 파싱 출력과 같다. 도장 가로 자리: 본문 폭은 렌더(`readSectionGeom`)와 같은 규칙(landscape NARROWLY 면 폭·높이 바꿈, 제본 여백), 줄이 넘어가는 문단은 글자 폭으로 줄 나눔을 흉내 내 앵커 줄 안 자리(한글 줄 배치 캐시가 한 줄이면 한 줄, 세로는 캐시 vertpos 또는 줄 간격), 용지 오른쪽 끝 밖이면 안으로 당기고 경고. 크기 300mm·dx·dy ±1000mm 상한 |
 | `src/form/filler-hwpx.ts` | HWPX XML 직접 조작으로 양식 채우기 (원본 서식 100% 보존) |
 | `src/ocr/engine.ts` | 내장 텍스트 OCR 엔진 — PP-OCRv5 korean det(DBNet)+rec(CTC) ONNX 추론, 모델 선택마다 세션 하나(로컬 모델 파일은 읽은 바이트를 SHA-256 대조 뒤 그 바이트로 연다). `ocrChars` 의 글자 신뢰도·대안은 greedy 디코드(`ctcDecode`)가 같은 시점에서 함께 낸다 |
-| `src/ocr/models.ts` | OCR 모델 스펙(HF 공식 변환본, SHA 핀 — server det·v6 medium det·손글씨 rec 는 고를 때만 받는 선택 모델) + 모델 선택(`ocrDet`·`ocrRec`·`ocrRecDict`) + inference.yml 사전 파서 |
+| `src/ocr/models.ts` | OCR 모델 스펙(HF 공식 변환본, SHA 핀. server det·v6 medium det·손글씨 rec 는 고를 때만 받는 선택 모델) + 모델 선택(`ocrDet`·`ocrRec`·`ocrRecDict`) + inference.yml 사전 파서. 준비(`ensureOcrModelsFor`)는 `formula/models.ts` `ensureCachedModels` 를 쓴다. `unreadyOcrModels` 는 받지 않고 SHA-256 까지 검증만(자동 OCR) |
+| `src/ocr/fetch-gate.ts` | 문서 하나의 손글씨 rec 받기 `ModelFetchGate`: 모델 선택마다 문서에 한 번만 받아 보고 실패도 기억, 받기를 기다린 시간을 잰다. 쪽 제한 시간 `withPageTimeout` 은 그 시간을 빼고 잰다(PDF·멀티페이지 이미지·삽입 그림 OCR 이 문서마다 하나를 만든다) |
 | `src/ocr/options.ts` | OCR 엔진 옵션 값 검증 — parse()·parse-worker 공용, 모델 모듈을 끌어오지 않는다 |
 | `src/ocr/ctc-beam.ts` | `ocrLineCandidates`: rec 출력에 CTC prefix beam search 를 돌려 줄의 상위 읽기 후보와 확률을 낸다(빔 32·시점마다 상위 8 클래스). greedy 디코드·줄 글·`confidence` 는 그대로 |
 | `src/ocr/page-images.ts` | `pageImages`: OCR 경로가 읽은 페이지 래스터를 PNG·무손실 WebP 로 모은다. 누적 128MB·래스터 픽셀 합계 10억 상한(렌더링·인코딩 전에 잡는다) |
-| `src/ocr/pdf-ocr.ts` | PDF OCR 브릿지 — pdfium 래스터 → 내장 엔진/사용자 프로바이더 → 블록 파이프라인 (좌표는 PDF pt 환산, **pdfium page.number 는 0-based — +1 환산 필수**). 벡터 글자 쪽(`vector_text`)은 기울기 보정 없이 그 쪽 실제 벡터 괘선으로 표 복원. `ocrLines` 쪽 줄은 블록과 함께 돌려준다(래스터 px) |
+| `src/ocr/pdf-ocr.ts` | PDF OCR 브릿지: pdfium 래스터 → 내장 엔진/사용자 프로바이더 → 블록 파이프라인 (좌표는 PDF pt 환산, **pdfium page.number 는 0-based, +1 환산 필수**). 벡터 글자 쪽(`vector_text`)은 기울기 보정 없이 그 쪽 실제 벡터 괘선으로 표 복원. `ocrLines` 쪽 줄은 블록과 함께 돌려준다(래스터 px). 자동 OCR 설정(`noFetch`)은 모델을 받지 않고 캐시 파일을 검증만 해 깨졌으면 "OCR 모델 캐시 손상" 으로 OCR 하지 않는다. 손글씨 다시 읽기는 검출 상자 0 인 쪽(`stats.detected`)을 건너뛰고, 큰 검출 다시 읽기는 det 긴 변 4096 안에서 |
 | `src/ocr/ruling-lines.ts` | 래스터 괘선 감지 — 페이지 픽셀 이진화+런렝스로 표 수평/수직 선 추출 → 선 기반 표 파이프라인 공급 (오탐 방어 3겹: 최소길이 20pt·두께 상한 2.5pt·양측 잉크 포위 제외). 점선 괘선·채움 사각형 변(표 괘선에 맞물린 것만)·흐린 선(잉크 상한 205) |
-| `src/ocr/embedded-image-ocr.ts` | HWP·HWPX 삽입 그림 속 글(#143): `ocr` 가 `true`·`"force"`·함수일 때만 그림 블록 뒤에 image-ocr 결과 블록을 넣음(장식 그림·WMF·EMF 건너뜀, 기본은 산출 불변) |
+| `src/ocr/embedded-image-ocr.ts` | HWP·HWPX 삽입 그림 속 글(#143): `ocr` 가 `true`·`"force"`·함수일 때만 그림 블록 뒤에 image-ocr 결과 블록을 넣음(장식 그림·WMF·EMF 건너뜀, 기본은 산출 불변). 같은 그림 바이트(SHA-256)는 한 번만 읽어 참조마다 사본을 넣고, 서로 다른 그림은 문서당 100개(`MAX_EMBEDDED_OCR_IMAGES`)까지, 넘으면 PARTIAL_PARSE |
+| `src/pdf/formula/pipeline.ts` | 수식 OCR(MFD 검출 + MFR 인식). 세션 셋은 프로세스에서 함께 쓴다(`getFormulaPipeline`, 실패는 기억하지 않음), pdfium 은 `runOnBuffer` 마다 연다. 쪽은 2배율로 그리되 OCR 래스터 상한(`MAX_OCR_PIXELS`) 안으로 줄이고(`downscaled`), 건너뛴 쪽·영역은 `failures` 로 돌려 호출자가 PARTIAL_PARSE 경고로 낸다 |
+| `src/pdf/formula/models.ts` | 모델 받기·검증(OCR·수식·개인정보 모델 공용). `ensureCachedModels`: 프로세스에서 SHA-256 을 확인한 파일(크기·수정 시각)은 다시 해시하지 않고, 같은 파일을 준비하는 호출은 진행 중인 일 하나를 같이 기다린다. 받기 실패는 KordocError "모델 받기 실패(사유)"(호스트 이름까지만, 전체 주소 없음), 받은 바이트 없이 60초면 끊는다 |
 | `src/ocr/image-ocr.ts` | 이미지(PNG/JPG/WebP·TIFF·GIF·AVIF, BMP 는 kordoc 디코더, HEIC 는 libheif-js) 직접 입력 OCR — 멀티페이지 TIFF 는 페이지마다: sharp 디코딩 → 기울기 보정 → 내장 엔진 상시 적용 + 괘선 감지 (해상도는 메타데이터·쪽 비율로 추정, 없으면 216dpi) |
 | `src/ocr/line-split.ts` | 검출 박스 픽셀 분석: 세로로 이어 붙은 키 큰 박스(세로쓰기 머리·균등배분 목차)를 행 밴드로 갈라 따로 인식, 잉크 경계(`inkBounds`)로 박스 좌표 조임. 목차 리더 점 무리(`leaderRuns`)·숫자 앞 △▲ 판정. 글리프 모양 판정(괄호 「」【】·따옴표 머리·원문자 고리·로마 숫자 세로 획·줄 머리 글머리 ◎●▪□)과 한 줄 박스에 걸린 이웃 줄 끝자락·상자 테두리(`edgeTrim` — 엔진이 그 부분을 배경으로 지운 crop 도 인식해 신뢰도 0.06 넘게 높을 때만 씀, 그림 영역 OCR 에선 끔) |
 | `src/ocr/glyph-restore.ts` | 인식 글자열 되살리기 배선(`restoreGlyphs` — CTC 글자와 1:1 배열 한 벌을 도는 단일 패스): 글자 자리(steps)를 박스 픽셀로 옮겨 line-split 모양 판정으로 [ ] → 「」【】, 곧은 따옴표 → ‘“(연도 생략·줄에 하나뿐인 자리만), 숫자 → ①~⑨, 두 글자 사이에서 빠진 · ▲ 「 」 □(`gapGlyphs`, 공백 자리 · 와 0 자리 □ 포함), I·Ⅱ → Ⅰ~Ⅲ(획 수)·"." 로 시작한 제목 줄 앞 로마 숫자, 서식 체크 칸(`checkboxFrames` — 가는 테두리 □·꺾쇠 [ ] 와 안의 표시)을 ☑·□·[√]·[] 로 |
@@ -219,6 +222,9 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
   RLE BMP 는 따로 압축 바이트당 1,024화소(100만 화소 아래 제외, 예산 없는 OCR·렌더 경로에도). 넘는 그림은 원본 그대로 두고 마지막 그림
   단계가 SKIPPED_IMAGE 경고 하나. PCX 는 반복이 63바이트까지라 압축 바이트당 화소가 본디 묶여(8비트 31.5) 비율 상한 없이 예산만 본다.
   코퍼스 그림 문서 743건은 많아야 6,040만 화소
+- **OCR·수식 모델 받기 (55차 리뷰)**: ocr 을 지정하지 않은 PDF 의 자동 OCR 은 받지 않는다. 캐시 파일을 SHA-256 으로 검증만 하고 깨졌으면
+  "OCR 모델 캐시 손상" 경고와 NEEDS_OCR 만 낸다. OCR 을 켠 호출의 손글씨 rec 받기는 문서에 한 번(실패 기억), 쪽 제한 시간 밖에서 기다린다.
+  검증은 파일마다 프로세스에서 한 번, 같은 파일을 동시에 받으면 받기 하나를 같이 기다리고, 수식 파이프라인 세션도 프로세스에서 함께 쓴다
 - **깨진 ZIP 복구**: HWPX Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔
 - **PDF 엔진 wasm**: `src/pdf/hayro-pdf.wasm` 을 빌드가 `dist/` 로 복사하고 `import.meta.url` 옆에서 읽는다(재생성: `node rust/hayro-pdf/build.mjs`). cfb는 `noExternal`로 번들에 포함
 - **HWP5 레코드 구조**: 4바이트 헤더(tagId 10bit, level 10bit, size 12bit), FLAG_COMPRESSED 시 inflateRawSync
