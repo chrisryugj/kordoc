@@ -443,15 +443,20 @@ export function registerDocCommands(program: Command): void {
     .option("--silent", "진행 메시지 숨기기")
     .action(async (file: string, opts) => {
       try {
-        const { addMemoHwpx, detectFormat, hwpToHwpx } = await import("../index.js")
+        const { addMemoHwpx, detectFormat } = await import("../index.js")
+        const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
         const rootOpts = program.opts()
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
         let buf: Uint8Array = new Uint8Array(await readInputFile(resolve(file)))
         let format = detectFormat(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
+        // 변환에서 빠진 내용(읽지 못한 구역 등)은 메모 결과와 함께 보인다 (seal 과 같은 규칙. 종전엔 구역이 빠진 HWPX 를 경고 없이 냈다)
+        let convertWarnings: string[] = []
         if (format === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 메모를 단다
-          buf = await hwpToHwpx(buf)
+          const conv = await hwpToHwpxWithWarnings(buf)
+          buf = conv.data
+          convertWarnings = conv.warnings.map(w => w.message)
           format = "hwpx"
           if (!silent) process.stderr.write(`[kordoc] HWP 를 서식 그대로 HWPX 로 바꿔 메모를 답니다\n`)
         }
@@ -472,6 +477,7 @@ export function registerDocCommands(program: Command): void {
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, Buffer.from(result.buffer))
         if (!silent) {
+          for (const w of convertWarnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
           for (const p of result.placed) process.stderr.write(`[kordoc] 메모 ${p.number}: "${p.anchor}" #${p.occurrence}\n`)
           process.stderr.write(`[kordoc] → ${outPath}\n`)
         }

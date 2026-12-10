@@ -360,9 +360,14 @@ export function registerFormTools(server: McpServer): void {
         let { buffer, resolved } = await readValidatedFile(file_path)
         if (await isSameFile(outPath, resolved)) return { content: [{ type: "text", text: SAME_AS_INPUT }], isError: true }
         let format: string = detectFormat(buffer)
+        // 변환에서 빠진 내용(읽지 못한 구역 등)은 메모 결과와 함께 알린다 (place_seal 과 같은 규칙)
+        let convertWarnings: string[] = []
         if (format === "hwp" && detectOle2Format(buffer) === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 메모를 단다
-          const hwpx = await hwpToHwpx(new Uint8Array(buffer))
+          const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
+          const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer))
+          const hwpx = conv.data
+          convertWarnings = conv.warnings.map(w => w.message)
           buffer = hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
           format = "hwpx"
         }
@@ -374,7 +379,8 @@ export function registerFormTools(server: McpServer): void {
         await mkdir(dirname(outPath), { recursive: true })
         await writeOutputFile(outPath, Buffer.from(result.buffer))
         const p0 = result.placed[0]
-        return { content: [{ type: "text", text: `메모 ${p0.number} 달기 완료: "${p0.anchor}" #${p0.occurrence}\n저장: ${outPath}` }] }
+        const warnLines = convertWarnings.map(w => `\n⚠️ ${w}`).join("")
+        return { content: [{ type: "text", text: `메모 ${p0.number} 달기 완료: "${p0.anchor}" #${p0.occurrence}\n저장: ${outPath}${warnLines}` }] }
       } catch (err) {
         return { content: [{ type: "text", text: `메모 달기 실패: ${describeError(err)}` }], isError: true }
       }
