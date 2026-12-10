@@ -3,14 +3,12 @@ package app.gomdori.kordoc;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -88,17 +86,17 @@ class WorkerLimitsTest {
     }
 
     @Test
-    void readerBufferIsReplacedAfterLargeLine() {
-        // reset 은 내부 배열을 그대로 둔다: 가장 큰 응답 크기 배열을 워커 수명 내내 쥐었다
-        ByteArrayOutputStream big = new ByteArrayOutputStream();
-        big.writeBytes(new byte[WorkerProcess.READ_BUFFER_KEEP + 1]);
-        ByteArrayOutputStream next = WorkerProcess.shrink(big);
-        assertNotSame(big, next);
-        assertEquals(0, next.size());
-        ByteArrayOutputStream small = new ByteArrayOutputStream();
-        small.writeBytes(new byte[100]);
-        assertSame(small, WorkerProcess.shrink(small));
-        assertEquals(0, small.size());
+    void lineStreamsPartsAndReleasesThem() throws IOException {
+        // 58차 리뷰: 줄을 한 배열에 이어 붙이고(두 배씩 다시 잡음) 다 읽은 뒤 또 복사해 응답 크기의 4~5배를 쥐었다.
+        // 줄은 읽은 조각 그대로 들고 파서에 스트림으로 넘기며, 파서가 지나간 조각은 놓는다
+        byte[] a = "{\"id\":1,\"result\":{\"markdown\":\"".getBytes(StandardCharsets.UTF_8);
+        byte[] b = "가나다\"}}\r".getBytes(StandardCharsets.UTF_8);
+        java.util.List<byte[]> parts = new java.util.ArrayList<>(java.util.List.of(a, b));
+        WorkerProcess.Line line = new WorkerProcess.Line(parts);
+        assertEquals("{\"id\":1", new String(line.head(7), StandardCharsets.UTF_8));
+        java.io.InputStream in = line.stream();
+        assertEquals("가나다", Json.MAPPER.readTree(in).path("result").path("markdown").asText());
+        assertEquals(-1, in.read());
     }
 
     @Test

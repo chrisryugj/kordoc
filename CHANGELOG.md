@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Python SDK: 제한 시간·close 가 워커 프로세스만 끝내 워커의 자손(node 를 감싼 샌드박스 실행기, 워커가 띄운 자식)이 남았다. 워커를 제 프로세스 그룹으로 띄우고 그룹째 끄며, 끄기 전에 잡은 자손 목록도 끈다(Windows 는 `taskkill /T`). quit 로 스스로 끝난 워커의 자식도 두 SDK 모두 quit 전에 잡은 목록으로 끈다(Java 는 제한 시간 경로는 이미 자손을 껐고 quit 경로만 고쳤다)
 - SDK(Python·Java): 응답의 `assetsDir`·이미지 `dataRef.path` 를 검사 없이 이어 inline 요청에도 워커가 준 호스트 파일(`/etc/hosts`)을 이미지로 읽었다. `assetsDir` 는 files 요청이 준 자산 폴더 바로 아래 이 요청의 `kordoc-<id>-…` 폴더(실제 경로 기준)일 때만 받고 아니면 워커 장애로 그 워커를 버린다. `dataRef.path` 는 그 폴더 안 파일 이름만 받고, 폴더 밖을 가리키는 링크는 읽지 않는다
+- SDK(Python·Java): 큰 응답 한 줄에 메모리가 응답 크기의 3배(Python)·4~5배(Java) 들었다. Python 은 조각으로 읽어 한 버퍼에 모으고 바이트·글·객체를 차례로 놓는다(2천만 자 응답 3.0배 → 2.1배). Java 는 줄을 읽은 조각 그대로 들고 JSON 파서에 스트림으로 넘기며 파서가 지나간 조각을 놓는다(배열을 두 배씩 다시 잡고 다 읽은 뒤 또 복사하던 2~3배 몫이 빠진다). 두 SDK 의 응답 줄 상한은 엔진에 준 상한과 같게 센다(종전 64KiB 여유)
 
 ### Fixed
 

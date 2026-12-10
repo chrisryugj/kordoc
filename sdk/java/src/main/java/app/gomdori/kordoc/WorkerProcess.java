@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -17,8 +19,6 @@ final class WorkerProcess {
     private static final Object EOF = new Object();
     private static final Object TOO_LARGE = new Object();
     private static final List<String> REQUIRED_CAPABILITIES = List.of("parse", "options");
-    /** 읽은 줄이 이보다 컸으면 stdout 리더 버퍼를 새로 잡는다 */
-    static final int READ_BUFFER_KEEP = 1024 * 1024;
 
     private final KordocConfig config;
     private final BlockingQueue<Object> lines = new LinkedBlockingQueue<>();
@@ -79,15 +79,16 @@ final class WorkerProcess {
         if (first == null) {
             throw new KordocStartException("워커가 " + config.startTimeout.toSeconds() + "초 안에 ready 를 보내지 않았습니다\n" + stderrTail());
         }
-        if (!(first instanceof byte[] line)) {
+        if (!(first instanceof Line line)) {
             reap();
             throw new KordocStartException("워커가 ready 전에 끝났습니다 (code " + exitCode() + ")\n" + stderrTail());
         }
+        byte[] head = line.head(PREVIEW + 1);
         JsonNode ready;
         try {
-            ready = Json.MAPPER.readTree(line);
+            ready = Json.MAPPER.readTree(line.stream());
         } catch (IOException e) {
-            throw new KordocIncompatibleEngineException("ready 줄이 JSON 이 아닙니다: " + preview(line));
+            throw new KordocIncompatibleEngineException("ready 줄이 JSON 이 아닙니다: " + preview(head));
         }
         if (!ready.path("ready").asBoolean(false) || ready.path("protocol").asInt(-1) != 2) {
             throw new KordocIncompatibleEngineException("parse-worker protocol 2 를 지원하지 않는 엔진입니다: " + ready);
@@ -173,15 +174,16 @@ final class WorkerProcess {
             reap();
             throw new KordocWorkerCrashedException("응답이 중간에 끊겼습니다 (code " + exitCode() + "): " + preview(p.bytes), stderrTail());
         }
-        byte[] line = (byte[]) next;
+        Line line = (Line) next;
+        byte[] head = line.head(PREVIEW + 1);
         JsonNode resp;
         try {
-            resp = Json.MAPPER.readTree(line);
+            resp = Json.MAPPER.readTree(line.stream());
         } catch (IOException e) {
-            throw new KordocWorkerCrashedException("응답이 JSON 이 아닙니다: " + preview(line), stderrTail());
+            throw new KordocWorkerCrashedException("응답이 JSON 이 아닙니다: " + preview(head), stderrTail());
         }
         if (!(resp instanceof ObjectNode obj)) {
-            throw new KordocWorkerCrashedException("응답이 객체가 아닙니다: " + preview(line), stderrTail());
+            throw new KordocWorkerCrashedException("응답이 객체가 아닙니다: " + preview(head), stderrTail());
         }
         if (!obj.path("id").isIntegralNumber() || obj.path("id").asLong() != msg.path("id").asLong()) {
             throw new KordocWorkerCrashedException("응답 id 가 요청과 다릅니다 (요청 " + msg.path("id") + ", 응답 " + obj.path("id") + ")", stderrTail());
@@ -278,9 +280,12 @@ final class WorkerProcess {
     }
 
     private void readStdout() {
-        long limit = (long) config.maxResponseBytes + 64 * 1024;
+        // 엔진에 준 응답 줄 상한(줄 끝 \n 뺀 바이트)과 같다 — 엔진은 그보다 긴 줄을 보내지 않는다
+        long limit = config.maxResponseBytes;
         try (InputStream in = proc.getInputStream()) {
-            ByteArrayOutputStream cur = new ByteArrayOutputStream();
+            // 줄은 읽은 조각 그대로 모은다(Line). 줄마다 새 목록이라 큰 응답 뒤에 그 크기 버퍼를 워커 수명 내내 쥐지 않는다
+            List<byte[]> parts = new ArrayList<>();
+            long len = 0;
             boolean discarding = false;
             byte[] buf = new byte[64 * 1024];
             int n;
@@ -289,25 +294,28 @@ final class WorkerProcess {
                 for (int i = 0; i < n; i++) {
                     if (buf[i] != '\n') continue;
                     if (!discarding) {
-                        cur.write(buf, start, i - start);
-                        lines.add(stripCr(cur.toByteArray()));
+                        if (i > start) parts.add(Arrays.copyOfRange(buf, start, i));
+                        len += i - start;
+                        lines.add(len > limit ? TOO_LARGE : new Line(parts));
                     }
-                    // reset 은 내부 배열을 그대로 둔다: 큰 응답 하나 뒤에 그 크기 배열을 워커 수명 내내 쥐지 않게 새로 잡는다
-                    cur = shrink(cur);
+                    parts = new ArrayList<>();
+                    len = 0;
                     discarding = false;
                     start = i + 1;
                 }
-                if (!discarding) {
-                    cur.write(buf, start, n - start);
-                    if (cur.size() > limit) {
+                if (!discarding && start < n) {
+                    parts.add(Arrays.copyOfRange(buf, start, n));
+                    len += n - start;
+                    if (len > limit) {
                         // 상한을 넘은 줄은 모으지 않는다 — 잘린 성공으로 쓰지 않고 이 워커를 버린다
-                        cur = new ByteArrayOutputStream();
+                        parts = new ArrayList<>();
+                        len = 0;
                         discarding = true;
                         lines.add(TOO_LARGE);
                     }
                 }
             }
-            if (!discarding && cur.size() > 0) lines.add(new Partial(cur.toByteArray()));
+            if (!discarding && len > 0) lines.add(new Partial(new Line(parts).head(PREVIEW + 1)));
         } catch (IOException ignored) {
             // 종료로 파이프가 닫힘
         } finally {
@@ -352,20 +360,65 @@ final class WorkerProcess {
         return proc.isAlive() ? "실행 중" : Integer.toString(proc.exitValue());
     }
 
-    /** 한 줄을 다 읽은 뒤의 리더 버퍼: READ_BUFFER_KEEP 보다 크게 자랐으면 새 버퍼, 아니면 비워서 다시 쓴다 */
-    static ByteArrayOutputStream shrink(ByteArrayOutputStream cur) {
-        if (cur.size() > READ_BUFFER_KEEP) return new ByteArrayOutputStream();
-        cur.reset();
-        return cur;
+    /**
+     * 워커 출력 한 줄. 읽은 조각을 이어 붙이지 않고 들고 있다가 JSON 파서에 스트림으로 넘기고, 파서가 지나간 조각은 바로 놓는다.
+     * 한 배열에 이어 붙이면 줄이 자라는 동안 배열을 두 배씩 다시 잡고 다 읽은 뒤 또 복사해 응답 크기의 4~5배가 들었다.
+     * 줄 끝 \r 은 JSON 공백이라 그대로 둔다. {@link #stream()} 은 한 번만 쓴다
+     */
+    static final class Line {
+        private final byte[][] parts;
+
+        Line(List<byte[]> parts) {
+            this.parts = parts.toArray(new byte[0][]);
+        }
+
+        /** 앞 max 바이트 (진단용 — stream 전에 부른다) */
+        byte[] head(int max) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (byte[] p : parts) {
+                if (p == null || out.size() >= max) break;
+                out.write(p, 0, Math.min(p.length, max - out.size()));
+            }
+            return out.toByteArray();
+        }
+
+        InputStream stream() {
+            return new InputStream() {
+                private int k;
+                private int off;
+
+                @Override
+                public int read() {
+                    byte[] one = new byte[1];
+                    return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+                }
+
+                @Override
+                public int read(byte[] b, int at, int len) {
+                    if (len == 0) return 0;
+                    while (k < parts.length) {
+                        byte[] p = parts[k];
+                        if (off < p.length) {
+                            int n = Math.min(len, p.length - off);
+                            System.arraycopy(p, off, b, at, n);
+                            off += n;
+                            return n;
+                        }
+                        parts[k++] = null;
+                        off = 0;
+                    }
+                    return -1;
+                }
+            };
+        }
     }
 
-    private static byte[] stripCr(byte[] b) {
-        return b.length > 0 && b[b.length - 1] == '\r' ? java.util.Arrays.copyOf(b, b.length - 1) : b;
-    }
+    /** 진단에 싣는 응답 앞부분 바이트 수 */
+    private static final int PREVIEW = 200;
 
     private static String preview(byte[] b) {
-        String s = new String(b, 0, Math.min(b.length, 200), StandardCharsets.UTF_8);
-        return b.length > 200 ? s + "…" : s;
+        String s = new String(b, 0, Math.min(b.length, PREVIEW), StandardCharsets.UTF_8);
+        return b.length > PREVIEW ? s + "…" : s;
     }
 
     private static Thread daemon(String name, Runnable r) {

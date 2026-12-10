@@ -14,6 +14,9 @@ from ._errors import KordocIncompatibleEngine, KordocProtocolError, KordocStartE
 from ._protocol import PROTOCOL
 from ._result import WorkerWarmup
 
+#: 응답 줄을 읽는 조각 크기
+_READ_CHUNK = 1024 * 1024
+
 #: 워커를 제 프로세스 그룹으로 띄운다 — 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지)
 _GROUP: dict[str, Any] = (
     {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
@@ -92,6 +95,8 @@ class Worker:
         self.capabilities: tuple[str, ...] = ()
         self.last_rss: int | None = None
         self.warmup: WorkerWarmup | None = None
+        #: 읽은 응답 줄 뒤에 이미 받은 바이트 (_read_line)
+        self._pending = bytearray()
 
     @property
     def pid(self) -> int | None:
@@ -107,10 +112,11 @@ class Worker:
     async def start(self) -> None:
         cmd = self._config.command()
         try:
-            # 응답 한 줄이 크다(이미지 base64 포함) — readline 상한을 워커 응답 상한에 맞춘다
+            # 응답 줄은 _read_line 이 조각으로 읽는다. 읽기 버퍼 상한(limit, 그 두 배에서 읽기를 멈춘다)은 조각 몇 개 크기로 —
+            # 응답 상한만큼 두면 응답이 읽기 버퍼에도 통째로 쌓일 수 있었다. ready 줄(readline)은 작다
             self._proc = await asyncio.create_subprocess_exec(
                 *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                env=self._config.environment(), limit=self._config.max_response_bytes + 64 * 1024, **_GROUP)
+                env=self._config.environment(), limit=_READ_CHUNK * 4, **_GROUP)
         except OSError as e:
             raise KordocStartError(f"워커를 띄우지 못했습니다: {cmd[0]} {cmd[1]} — {e}") from e
         self._stderr_task = asyncio.create_task(self._drain_stderr())
@@ -175,19 +181,24 @@ class Worker:
         except (BrokenPipeError, ConnectionResetError) as e:
             raise KordocWorkerCrashed(f"워커에 요청을 쓰지 못했습니다: {e}", self.stderr_tail()) from e
         try:
-            line = await proc.stdout.readline()
-        except (ValueError, asyncio.LimitOverrunError) as e:
+            buf = await self._read_line(proc.stdout)
+        except ValueError as e:
             raise KordocWorkerCrashed(f"응답이 SDK 상한({self._config.max_response_bytes}바이트)을 넘습니다", self.stderr_tail()) from e
-        if not line.endswith(b"\n"):
+        if not buf.endswith(b"\n"):
             await self._reap()
-            what = "응답이 중간에 끊겼습니다" if line else "응답 전에 워커가 끝났습니다"
+            what = "응답이 중간에 끊겼습니다" if buf else "응답 전에 워커가 끝났습니다"
             raise KordocWorkerCrashed(f"{what} (code {proc.returncode})", self.stderr_tail())
+        head = bytes(buf[:200])
+        # 바이트 → 글 → 객체 차례로 하나씩 놓는다(한꺼번에 쥐면 응답 크기의 3배 넘게 들었다)
         try:
-            resp = json.loads(line)
-        except json.JSONDecodeError:
-            raise KordocWorkerCrashed(f"응답이 JSON 이 아닙니다: {line[:200]!r}", self.stderr_tail()) from None
+            text = buf.decode("utf-8")
+            del buf
+            resp = json.loads(text)
+        except ValueError:  # UTF-8 아님·JSON 아님
+            raise KordocWorkerCrashed(f"응답이 JSON 이 아닙니다: {head!r}", self.stderr_tail()) from None
+        del text
         if not isinstance(resp, dict):
-            raise KordocWorkerCrashed(f"응답이 객체가 아닙니다: {line[:200]!r}", self.stderr_tail())
+            raise KordocWorkerCrashed(f"응답이 객체가 아닙니다: {head!r}", self.stderr_tail())
         if resp.get("id") != msg["id"]:
             raise KordocWorkerCrashed(f"응답 id 가 요청과 다릅니다 (요청 {msg['id']}, 응답 {resp.get('id')})", self.stderr_tail())
         if isinstance(resp.get("rss"), int):
@@ -200,6 +211,29 @@ class Worker:
         if "assetsDir" in resp and not _own_assets_dir(msg, resp["assetsDir"]):
             raise KordocWorkerCrashed(f"응답 assetsDir 가 요청한 자산 폴더 아래 이 요청의 폴더가 아닙니다: {resp['assetsDir']!r}", self.stderr_tail())
         return resp
+
+    async def _read_line(self, stdout: asyncio.StreamReader) -> bytearray:
+        """응답 한 줄(끝 줄바꿈 포함, 그 전에 끝나면 받은 데까지)을 조각으로 읽어 bytearray 하나에 모은다. readline 은 읽기 버퍼와
+        돌려줄 bytes 를 따로 쥐어 응답 크기의 두 배가 들었다. 줄(끝 줄바꿈 뺀 바이트)이 엔진에 준 응답 상한을 넘으면 ValueError —
+        엔진은 그보다 긴 줄을 보내지 않으므로 넘으면 깨진 워커다"""
+        limit = self._config.max_response_bytes
+        buf, self._pending = self._pending, bytearray()
+        start = 0
+        while True:
+            i = buf.find(b"\n", start)
+            if i > limit:
+                raise ValueError("응답 줄 상한 초과")
+            if i >= 0:
+                self._pending = buf[i + 1:]
+                del buf[i + 1:]
+                return buf
+            if len(buf) > limit:
+                raise ValueError("응답 줄 상한 초과")
+            start = len(buf)
+            chunk = await stdout.read(_READ_CHUNK)
+            if not chunk:
+                return buf
+            buf += chunk
 
     async def _reap(self) -> None:
         if self._proc and self._proc.returncode is None:
