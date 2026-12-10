@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.73] - 2026-12-10
+
 ### Security
 
 - XLSX·XLS: 공유 문자열(sharedStrings·SST) 하나를 칸 여럿이 가리키면 표 글이 칸 수만큼 곱으로 커졌다. 통합 문서마다 시트 표 글자 예산(1,600만 자, ODT 본문 상한과 같은 값)을 두고 넘는 행부터 표에서 빼며 PARTIAL_PARSE 경고를 낸다. XLS 는 이스케이프한 SST 글을 문자열마다 한 번만 만든다(4KB XLSX 10만 자 × 칸 1,000개: 1억 자·RSS 1.6GB → 1,500만 자·1.2초·RSS 412MB, 8KB 칸 3,000개: RSS 3GB 초과 → 434MB, 90KB XLS 칸 1,500개: 9,830만 자·3.2초 → 1,638만 자·0.8초)
