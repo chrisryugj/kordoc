@@ -223,7 +223,7 @@ await markdownToHwpx(md, {
 - The summary box fill is set with `summaryFill` (`--summary-fill`, MCP `summary_fill`): `#RRGGBB` or `none`.
 - With `toc: true`, report, plan and bangchim fill the TOC page column with the page each chapter starts on (body page 1 = 1) and list 붙임 (attachment) lines below the chapters. Pages come from kordoc's own layout.
 - CLI: `kordoc generate report.md -o report.hwpx --preset 개조식 --org Agency --approval 담당,팀장,과장`
-- HWP (5.0) output: `-o report.hwp` (for MCP `generate_document`, give `output_path` a `.hwp` extension). kordoc writes HWPX and converts it with the optional peer dependency `@rhwp/core` (MIT, about 32 MB unpacked), so run `npm install @rhwp/core` first. In the library: `await hwpxToHwp(await markdownToHwpx(md))`. Anything dropped in the conversion is reported in `warnings`.
+- HWP (5.0) output: `-o report.hwp` (for MCP `generate_document`, give `output_path` a `.hwp` extension). kordoc writes HWPX and converts it with the optional peer dependency `@rhwp/core` (MIT, about 32 MB unpacked), so run `npm install @rhwp/core` first. In the library: `await hwpxToHwp(await markdownToHwpx(md))`. Anything dropped in the conversion is reported in `warnings`. The conversion is synchronous wasm, so large documents take long and block the event loop meanwhile. On a server pass `{ worker: true, timeoutMs, signal }` to run it on a worker thread that stops on the time limit or abort signal (the MCP server and CLI do this).
 
 ### Layout-preserving render
 

@@ -128,7 +128,7 @@ export function registerGenerateTools(server: McpServer): void {
       inline_math: z.boolean().optional().describe("본문·표 셀의 인라인 수식 $…$ 를 한글 수식 개체로 생성 (블록 $$…$$ 는 늘 수식). 미지정 시 글자 그대로 — 가격 표기 같은 일반 $ 오인 방지. 켜도 짝이 맞는 $…$ 만(공백으로 시작·끝나거나 \\$ 이스케이프면 제외)"),
       gate: z.boolean().optional().describe("공문서 게이트 — 표기법·문체 error 와 윤문(생성형 AI 문체)·구성(왜→무엇→어떻게, 문제점↔방안 짝, 배경 사실·기대효과 목표치) 지적이 하나라도 있으면 파일을 만들지 않고 지적 목록을 돌려준다. 결재용 원고는 켜고, 지적을 고쳐 쓴 뒤 다시 호출"),
     },
-    async ({ markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate }, extra) => heavyTool(extra, async () => {
+    async ({ markdown, output_path, profile_path, template_path, pack_path, pack_kind, layout_path, preset, font, body_pt, line_spacing, org, date, toc, cover, approval, page_numbers, end_mark, body_title_box, chapter_fit, h2_marker, band_color, band_text_color, summary, summary_fill, doc_info, checklist, dept, cover_label, fonts, sizes, levels, bullet2, agency, suppress_single, total_row, doc_head, doc_foot, report_info, notice_head, press, paper, landscape, columns, column_gap_mm, column_line, header, footer, image_dir, inline_math, gate }, extra) => heavyTool(extra, async (signal) => {
       try {
         // 부서 서식 견본 — 서식은 견본이 정한다. 함께 준 서식 옵션은 조용히 버리지 않고 오류
         if (template_path && pack_path) return { content: [{ type: "text", text: "오류: template_path 와 pack_path 는 함께 쓸 수 없습니다 — 하나만 주세요" }], isError: true }
@@ -156,7 +156,8 @@ export function registerGenerateTools(server: McpServer): void {
           const warnings: string[] = pack ? packRoleWarnings(pack.manifest.kinds[kind!], markdown) : []
           const buf = await markdownToHwpx(markdown, { template: tpl, warnings, ...(total_row ? { totalRow: total_row } : {}) })
           const asHwp = /\.hwp$/i.test(out)
-          const bytes = asHwp ? await hwpxToHwp(buf, { warnings }) : new Uint8Array(buf)
+          // HWP 변환(동기 wasm)은 worker 스레드에서: 서버 이벤트 루프를 막지 않고 도구 시간 상한·취소에 스레드를 끝낸다
+          const bytes = asHwp ? await hwpxToHwp(buf, { warnings, worker: true, signal }) : new Uint8Array(buf)
           await mkdir(dirname(out), { recursive: true })
           await writeOutputFile(out, Buffer.from(bytes))
           const warns = [...gongmunLintWarnings(markdown, 5), ...muncheLintWarnings(markdown, 5), ...slopLintWarnings(markdown, 5), ...warnings]
@@ -241,7 +242,7 @@ export function registerGenerateTools(server: McpServer): void {
           }
           : undefined)
         const asHwp = /\.hwp$/i.test(out)
-        const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings }) : new Uint8Array(buf)
+        const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings, worker: true, signal }) : new Uint8Array(buf)
         await assertNotInput([out], inputs)
         await mkdir(dirname(out), { recursive: true })
         await writeOutputFile(out, Buffer.from(bytes))

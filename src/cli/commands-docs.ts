@@ -223,7 +223,7 @@ export function registerDocCommands(program: Command): void {
         const hwpxOut = async (buf: ArrayBuffer | Uint8Array): Promise<Buffer> => {
           if (!/\.hwp$/i.test(opts.output ?? "")) return Buffer.from(buf as ArrayBuffer)
           const warnings: string[] = []
-          const bytes = await hwpxToHwp(buf, { warnings })
+          const bytes = await hwpxToHwp(buf, { warnings, worker: true })
           if (!opts.silent) for (const w of warnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
           return Buffer.from(bytes)
         }

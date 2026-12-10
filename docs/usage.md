@@ -223,7 +223,7 @@ await markdownToHwpx(md, {
 - 표는 정부 문서 관행(머리행 음영·이중 하변·내용 비례 열폭)을 자동 적용합니다. 테마·참조 문서 표 서식(`hwpxToProfile`)도 받습니다.
 - 보고서·계획서·개조식·서울방침은 `#` 제목 바로 뒤 인용문(`> …하고자 함`)이 요약 상자가 됩니다. 개조식은 본문 첫 쪽 제목 상자 아래에 둡니다. `cover:false` 개조식은 맨 앞 `#` 하나가 첫 쪽 제목 상자가 되고 목차는 기본으로 꺼집니다(`#` 이 여럿이면 종전대로 장 머리). 보고 목적 한 문장(쉼표 허용) 3줄 이내로 쓰고, 넘거나 두 문장 이상이면 경고합니다. 업무보고는 `> ▪ …` 인용문이 자리와 관계없이 성과 요약 상자가 됩니다.
 - CLI: `kordoc generate 보고서.md -o 보고서.hwpx --preset 개조식 --org 기관명 --approval 담당,팀장,과장`
-- HWP(5.0) 저장: `-o 보고서.hwp`(MCP `generate_document` 는 `output_path` 를 `.hwp` 로). kordoc 이 만든 HWPX 를 optional peer dep `@rhwp/core`(MIT, 풀면 약 32MB)로 옮겨 쓰므로 `npm install @rhwp/core` 가 필요합니다. 라이브러리는 `await hwpxToHwp(await markdownToHwpx(md))`. 옮기며 빠진 내용이 있으면 경고(`warnings`)로 알립니다.
+- HWP(5.0) 저장: `-o 보고서.hwp`(MCP `generate_document` 는 `output_path` 를 `.hwp` 로). kordoc 이 만든 HWPX 를 optional peer dep `@rhwp/core`(MIT, 풀면 약 32MB)로 옮겨 쓰므로 `npm install @rhwp/core` 가 필요합니다. 라이브러리는 `await hwpxToHwp(await markdownToHwpx(md))`. 옮기며 빠진 내용이 있으면 경고(`warnings`)로 알립니다. 변환은 동기 wasm 이라 큰 문서에서 오래 걸리고 그동안 이벤트 루프를 막습니다. 서버에서는 `{ worker: true, timeoutMs, signal }` 으로 worker 스레드에서 돌리고 시간 상한·취소 신호에 멈추게 하세요(MCP·CLI 가 이렇게 씁니다).
 
 ### 레이아웃 보존 렌더
 

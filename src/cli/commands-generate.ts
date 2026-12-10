@@ -164,7 +164,7 @@ export function registerGenerateCommands(program: Command): void {
           // -o 가 원고 마크다운(또는 그 별칭)이면 원고를 HWPX 로 덮었다
           createOutputGuard(markdown === "-" ? [] : [markdown])([outPath])
           const asHwp = /\.hwp$/i.test(outPath)
-          const bytes = asHwp ? await hwpxToHwp(buf, { warnings }) : new Uint8Array(buf)
+          const bytes = asHwp ? await hwpxToHwp(buf, { warnings, worker: true }) : new Uint8Array(buf)
           if (!silent) for (const w of warnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
           mkdirSync(dirname(outPath), { recursive: true })
           writeFileSync(outPath, Buffer.from(bytes))
@@ -378,7 +378,7 @@ export function registerGenerateCommands(program: Command): void {
         // 출력이 원고·서식 프로필·견본(--levels-from)·모양 PDF(--layout) 가운데 하나(또는 그 별칭)면 쓰지 않는다: 종전엔 -o 원고.md 가 원고를 덮었다
         createOutputGuard([...(markdown === "-" ? [] : [markdown]), ...[opts.profile, opts.levelsFrom, opts.layout].filter((p): p is string => typeof p === "string")])([outPath])
         const asHwp = /\.hwp$/i.test(outPath)
-        const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings }) : new Uint8Array(buf)
+        const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings, worker: true }) : new Uint8Array(buf)
         if (!silent) for (const w of genWarnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, Buffer.from(bytes))
