@@ -87,12 +87,17 @@ function paragraphXml(p: RecNode, ctx: ConvertContext): string {
     if (lo > 0 && (lo < starts.length || k.pos < end)) segs[lo - 1].push(k)
   }
   const charTc = firstCover(ranges.charTc, starts)
+  const styleToCr = crPos > 0 && ranges.styles.some(r => r[1] === crPos)
   let body = ""
   for (let i = 0; i < runs.length; i++) {
     const from = starts[i]
     let seg = segs[i]
     // 문단 끝(CR)만 담은 run — 문단에 개체·컨트롤이 있거나 구간 끝이 이 run 자리에서 닫혔으면(앞 run 으로 옮김) 빈 글 마디를 둔다(없으면 빈 run)
     if (!seg.length && i > 0 && from >= crPos && (hasCtrl || lastEnd >= from)) seg = [{ pos: from, t: "text", s: "" }]
+    // 글자 스타일이 CR 바로 앞에서 끝나고 CR 이 이 run 이면 CR 자리에 스타일 없는 빈 글 마디(<hp:t cs>글</hp:t><hp:t/>)
+    const last = seg.at(-1)
+    if (styleToCr && from <= crPos && (i + 1 >= runs.length || starts[i + 1] > crPos) && last && last.t !== "ctrl" && last.cs !== undefined)
+      seg = [...seg, { pos: crPos, t: "text", s: "" }]
     body += runXml(runs[i][1], seg, charTc[i])
   }
 
