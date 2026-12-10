@@ -92,7 +92,7 @@ export function registerFormTools(server: McpServer): void {
     {
       file_path: z.string().min(1).optional().describe("서식 템플릿 문서의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX). template 사용 시 생략"),
       template: z.enum(["gian", "gian-simple", "일반기안문", "간이기안문"]).optional().describe("내장 정부 표준 서식 이름 — file_path 대신 사용. gian=일반기안문(별지 제1호서식), gian-simple=간이기안문(별지 제2호서식)"),
-      fields: z.record(z.string(), z.string()).optional().describe("채울 필드 맵 (라벨 → 값). 예: {\"성명\": \"홍길동\", \"전화번호\": \"010-1234-5678\"}. 개인정보는 fields_file 로"),
+      fields: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe("채울 필드 맵 (라벨 → 값, 반복 양식은 값 배열). 예: {\"성명\": \"홍길동\", \"전화번호\": \"010-1234-5678\"}, {\"성명\": [\"홍길동\", \"김철수\"]}. 개인정보는 fields_file 로"),
       fields_file: z.string().min(1).optional().describe("채울 필드 JSON 파일의 절대 경로 — fields 대신. {\"성명\": \"홍길동\"} 모양(반복 양식은 값 배열). 값이 도구 인자로 대화에 남지 않고, 응답도 값 대신 글자 수만 낸다(mask_values: false 로 끔)"),
       formats: z.record(z.string(), z.string()).optional().describe("필드별 값 서식 (라벨 → 포맷). 정준값 하나로 서식마다 다른 모양을 채울 때: date:yy.mm.dd / phone:hyphen·dot·digits / rrn:hyphen·masked / mask:###-## / 자유 패턴(yyyy년 m월 d일, ###-####-####)"),
       require_unique: z.boolean().optional().describe("한 키가 서식의 2곳 이상에 매칭되면 채우지 않고 거부 — 반복 라벨 양식에서 남의 블록 오염 방지 (배열 값은 예외)"),
@@ -107,6 +107,10 @@ export function registerFormTools(server: McpServer): void {
             content: [{ type: "text", text: "fields 또는 fields_file 중 하나만 지정해주세요" }],
             isError: true,
           }
+        }
+        // 둘 다 주면 종전엔 template 을 쓰고 file_path 를 말없이 버렸다
+        if (file_path && template) {
+          return { content: [{ type: "text", text: "file_path 와 template 중 하나만 지정해주세요 (서식 파일을 채우려면 file_path, 내장 기안문 서식이면 template)" }], isError: true }
         }
         const fieldsFile = fields_file ? await readFieldsFile(fields_file) : undefined
         const fields = fieldArgs ?? fieldsFile!.fields
