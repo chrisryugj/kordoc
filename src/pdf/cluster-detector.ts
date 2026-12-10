@@ -943,13 +943,16 @@ function startsNewRecord(prev: RowGroup, curr: RowGroup, columns: ColCluster[]):
 /**
  * OCR 글줄 하나가 위 데이터 행 같은 열 글보다 글자 두 자 넘게 오른쪽으로 길면 그 칸에서 꺾인 줄이 아니다. 칸 안에서 꺾이는 글은
  * 첫 줄을 칸 폭만큼 채운 뒤 넘어가므로 이어진 줄이 첫 줄보다 길 수 없다. 영수증 "신용카드 | 22,050" 아래 "카드번호: 6784-…" 줄이
- * 신용카드 칸 둘째 줄로 붙어 읽는 순서가 "신용카드 카드번호… 22,050" 이 됐다(합성 영수증 12장 모두). 텍스트층 표는 건드리지 않는다
+ * 신용카드 칸 둘째 줄로 붙어 읽는 순서가 "신용카드 카드번호… 22,050" 이 됐다(합성 영수증 12장 모두). 텍스트층 표는 건드리지 않는다.
+ * 위 행의 나머지 칸이 값(수)뿐인 행만 본다
  */
 function longerThanWrappedLine(prev: RowGroup, curr: RowGroup, colOf: (x: number) => number): boolean {
   if (curr.items.length !== 1 || curr.items[0].fontName !== "ocr" || prev.items.some(p => p.fontName !== "ocr")) return false
   const it = curr.items[0], ci = colOf(it.x)
   const above = prev.items.filter(p => colOf(p.x) === ci)
-  if (!above.length) return false
+  // 위 행의 다른 칸이 모두 값(금액·수)일 때만 — 글 칸이 나란한 표는 한 칸 안 글머리 줄("ㅇ(개요) …")이 앞 줄보다 길 수 있다
+  // (KoOCR tables 156768806_p003 사업 설명 칸)
+  if (!above.length || !prev.items.every(p => colOf(p.x) === ci || /^[-+−△▲]?[\d.,]+[%원]?$/.test(p.text.trim()))) return false
   const right = Math.max(...above.map(p => p.x + p.w))
   return it.x + it.w > right + 2 * Math.max(it.fontSize, ...above.map(p => p.fontSize))
 }
