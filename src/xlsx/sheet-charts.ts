@@ -11,6 +11,7 @@ import { stripDtd } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import type { IRBlock } from "../types.js"
+import type { SheetTextBudget } from "./sheet-blocks.js"
 
 /** base 파트 기준 상대 경로 → zip 경로("xl/worksheets/sheet1.xml" + "../drawings/drawing1.xml" → "xl/drawings/drawing1.xml") */
 export function resolvePart(base: string, target: string): string {
@@ -39,13 +40,34 @@ export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: st
   })).filter(r => r.id && r.target)
 }
 
+/**
+ * 통합 문서에서 읽은 도형·메모·차트 파트. 시트 관계 여럿이 같은 파트를 가리키면 관계마다 다시 풀어 냈다(3.6KB XLSX 관계 400개가
+ * 10만 자 도형 파트 하나를 가리켜 마크다운 4,000만 자). 파트 경로로 한 번만 읽고 뒤 관계는 건너뛰며 repeats 에 센다
+ */
+export interface SheetPartReads {
+  seen: Set<string>
+  repeats: number
+}
+
+export const sheetPartReads = (): SheetPartReads => ({ seen: new Set(), repeats: 0 })
+
+/** kind(쓰임)·path 를 처음 읽으면 true. reads 가 없으면(단독 호출) 늘 true. count 가 false 면 건너뛴 관계를 세지 않는다
+ *  (차트를 찾으려 그리기 파트를 읽는 것은 도형 글 읽기와 같은 관계라 한 번만 센다) */
+export function firstRead(reads: SheetPartReads | undefined, kind: string, path: string, count = true): boolean {
+  if (!reads) return true
+  const key = `${kind}:${path}`
+  if (reads.seen.has(key)) { if (count) reads.repeats++; return false }
+  reads.seen.add(key)
+  return true
+}
+
 /** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번) */
-export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number): Promise<IRBlock[]> {
+export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
     const drawingFile = zip.file(drawingPath)
-    if (!drawingFile) continue
+    if (!drawingFile || !firstRead(reads, "drawing", drawingPath, false)) continue
     const rels = new Map((await readRels(zip, drawingPath)).map(r => [r.id, resolvePart(drawingPath, r.target)]))
     const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(drawingFile, "text")), "text/xml")
     for (const el of [...doc.getElementsByTagName("*")]) {
@@ -58,7 +80,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
       }
       const part = id ? rels.get(id) : undefined
       const file = part ? zip.file(part) : null
-      if (!file) continue
+      if (!file || !firstRead(reads, "chart", part!)) continue
       try {
         const xml = await readZipEntry(file, "text")
         if (name === "relIds") out.push(...smartArtBlocks(xml, page))
@@ -76,13 +98,15 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
 
 /**
  * 시트 그리기 파트의 도형·글상자 글(xdr:sp > xdr:txBody 의 a:p) — 놓인 차례대로 문단 하나씩. 칸 밖에 띄운 안내 글도 문서 내용이다
- * (XLS 글상자·도형 글과 같다). 차트 틀(graphicFrame)은 도형이 아니라 여기에 안 든다
+ * (XLS 글상자·도형 글과 같다). 차트 틀(graphicFrame)은 도형이 아니라 여기에 안 든다.
+ * 도형 글도 시트 표 글자 예산(budget)에 든다: 넘는 글부터 빼고 budget.shapeCut 에 센다
  */
-export async function sheetShapeTexts(zip: JSZip, sheetPath: string): Promise<string[]> {
+export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget): Promise<string[]> {
   const out: string[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
-    const file = zip.file(resolvePart(sheetPath, drawingRel.target))
-    if (!file) continue
+    const drawingPath = resolvePart(sheetPath, drawingRel.target)
+    const file = zip.file(drawingPath)
+    if (!file || !firstRead(reads, "shapes", drawingPath)) continue
     const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
     // mc:Fallback 은 Choice 의 사본이거나 옛 Excel 용 안내 도형("This shape represents a table slicer…")이라 글이 아니다
     const inFallback = (e: Element): boolean => {
@@ -95,8 +119,14 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string): Promise<st
       const paras = [...body.childNodes].filter(n => n.nodeType === 1 && localName(n as Element) === "p")
         .map(p => [...(p as Element).getElementsByTagName("*")].filter(e => localName(e) === "t").map(t => t.textContent ?? "").join("").replace(/\s+/g, " ").trim())
         .filter(Boolean)
+      if (!paras.length) continue
       // IR 규약: 칸 글과 같게 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub>
-      if (paras.length) out.push(escapeLiteralTags(escapeLiteralDollar(paras.join("\n"))))
+      const text = escapeLiteralTags(escapeLiteralDollar(paras.join("\n")))
+      if (budget) {
+        if (text.length > budget.left) { budget.left = 0; budget.shapeCut = (budget.shapeCut ?? 0) + 1; continue }
+        budget.left -= text.length
+      }
+      out.push(text)
     }
   }
   return out

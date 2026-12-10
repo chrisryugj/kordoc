@@ -41,6 +41,8 @@ export const MAX_SHEET_TEXT = 16 * 1024 * 1024
 /** 시트 표 글자 예산의 남은 양: 통합 문서마다 하나를 만들어 시트마다 넘긴다 */
 export interface SheetTextBudget {
   left: number
+  /** 예산을 넘어 뺀 도형 글 수(sheetShapeTexts) */
+  shapeCut?: number
 }
 
 /** 열 수 cols 인 표가 칸 예산(MAX_TABLE_CELLS) 안에서 가질 수 있는 행 수 — 열이 200개면 종전 1만 행 그대로, 더 넓으면 그만큼 줄어든다 */

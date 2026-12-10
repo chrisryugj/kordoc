@@ -16,7 +16,7 @@ import { blocksToMarkdown, escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { sheetChartBlocks, sheetShapeTexts } from "./sheet-charts.js"
+import { sheetChartBlocks, sheetPartReads, sheetShapeTexts } from "./sheet-charts.js"
 import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks } from "./sheet-links.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -566,6 +566,7 @@ export async function parseXlsxDocument(
   const capWarning = sheetCapWarning(sheets.length)
   if (capWarning) warnings.push(capWarning)
   const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
+  const partReads = sheetPartReads()
   // 읽은 시트 파트 → 처음 읽은 시트 이름. 시트 여럿이 같은 파트를 가리키면(관계 Target 이 같다) 같은 표를 시트 수만큼 다시 만들었다(658KB 별칭 30개 31초·1.9GB)
   const readParts = new Map<string, string>()
   for (let i = 0; i < processedSheets; i++) {
@@ -614,11 +615,26 @@ export async function parseXlsxDocument(
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       blocks.push(...sheetBlocks)
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
-      if (options?.charts && options.layoutTables !== "keep") blocks.push(...await sheetChartBlocks(zip, sheetPath, i + 1))
-      // 도형·글상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
-      for (const text of await sheetShapeTexts(zip, sheetPath)) blocks.push({ type: "paragraph", text, pageNumber: i + 1 })
+      const repeats = partReads.repeats, cut = textBudget.shapeCut ?? 0
+      if (options?.charts && options.layoutTables !== "keep") blocks.push(...await sheetChartBlocks(zip, sheetPath, i + 1, partReads))
+      // 도형·글상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다). 시트 표와 같은 글자 예산에 든다
+      for (const text of await sheetShapeTexts(zip, sheetPath, partReads, textBudget)) blocks.push({ type: "paragraph", text, pageNumber: i + 1 })
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)
-      for (const m of await sheetComments(zip, sheetPath, rows)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
+      for (const m of await sheetComments(zip, sheetPath, rows, partReads)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
+      if (partReads.repeats > repeats) {
+        warnings.push({
+          page: i + 1,
+          message: `시트 "${sheet.name}": 관계 ${partReads.repeats - repeats}개가 앞에서 읽은 도형·메모·차트 파트를 다시 가리켜 다시 읽지 않았습니다`,
+          code: "PARTIAL_PARSE",
+        })
+      }
+      if ((textBudget.shapeCut ?? 0) > cut) {
+        warnings.push({
+          page: i + 1,
+          message: `시트 "${sheet.name}": 통합 문서 표 글자 예산(${MAX_SHEET_TEXT.toLocaleString("en-US")}자)을 넘어 도형 글 ${(textBudget.shapeCut ?? 0) - cut}개를 뺐습니다`,
+          code: "PARTIAL_PARSE",
+        })
+      }
     } catch (err) {
       warnings.push({
         page: i + 1,
