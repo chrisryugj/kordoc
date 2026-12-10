@@ -907,7 +907,7 @@ function mergeMultiLineRows(rows: RowGroup[], columns: ColCluster[]): RowGroup[]
     // 병합 조건: Y갭이 작고 + 아이템 수가 적음 (연속 행 = 1~2개 아이템)
     // 아이템이 많은 행(3+)은 독립적인 데이터 행 → 병합하지 않음
     if (yGap < avgFontSize * 1.8 && curr.items.length <= 2 && (matchedCols < MIN_COLS || curr.items.length === 1) &&
-      !startsNewRecord(prev, curr, columns)) {
+      !startsNewRecord(prev, curr, columns, rows)) {
       result[result.length - 1] = {
         y: prev.y,
         items: [...prev.items, ...curr.items],
@@ -925,14 +925,14 @@ function mergeMultiLineRows(rows: RowGroup[], columns: ColCluster[]): RowGroup[]
  * 다음 품명 줄이 앞 품목 바코드 행에 붙던 것(#141). 위 행이 두 열 이상 찬 데이터 행일 때만 — 위 행이 한 칸뿐인 글줄이면 산문이 꺾여 이어진
  * 것이다(ODL 039 두 단 본문·141 카드 글이 줄마다 행으로 남아 산문 표 판정을 비껴갔다)
  */
-function startsNewRecord(prev: RowGroup, curr: RowGroup, columns: ColCluster[]): boolean {
+function startsNewRecord(prev: RowGroup, curr: RowGroup, columns: ColCluster[], rows: RowGroup[]): boolean {
   const colOf = (x: number) => {
     let ci = -1
     for (let c = 0; c < columns.length; c++) if (columns[c].x <= x + COL_CLUSTER_TOL) ci = c
     return ci
   }
   if (new Set(prev.items.map(p => colOf(p.x))).size < 2) return false
-  if (longerThanWrappedLine(prev, curr, colOf)) return true
+  if (longerThanWrappedLine(rows, prev, curr, colOf)) return true
   return curr.items.some(it => {
     const ci = colOf(it.x)
     if (ci < 0 || ci + 1 >= columns.length || it.x + it.w <= columns[ci + 1].x + COL_CLUSTER_TOL) return false
@@ -941,20 +941,22 @@ function startsNewRecord(prev: RowGroup, curr: RowGroup, columns: ColCluster[]):
 }
 
 /**
- * OCR 글줄 하나가 위 데이터 행 같은 열 글보다 글자 두 자 넘게 오른쪽으로 길면 그 칸에서 꺾인 줄이 아니다. 칸 안에서 꺾이는 글은
- * 첫 줄을 칸 폭만큼 채운 뒤 넘어가므로 이어진 줄이 첫 줄보다 길 수 없다. 영수증 "신용카드 | 22,050" 아래 "카드번호: 6784-…" 줄이
- * 신용카드 칸 둘째 줄로 붙어 읽는 순서가 "신용카드 카드번호… 22,050" 이 됐다(합성 영수증 12장 모두). 텍스트층 표는 건드리지 않는다.
- * 위 행의 나머지 칸이 값(수)뿐인 행만 본다
+ * OCR 글줄 하나가 표의 같은 열 다른 모든 글보다 글자 두 자 넘게 오른쪽으로 길면 그 열의 칸 안 줄이 아니다(열 폭을 넘쳤다).
+ * 영수증 "신용카드 | 22,050" 아래 "카드번호: 6784-…" 줄이 신용카드 칸 둘째 줄로 붙어 읽는 순서가 "신용카드 카드번호… 22,050" 이
+ * 됐다(합성 영수증 12장 모두). 텍스트층 표는 건드리지 않는다. 위 행의 나머지 칸이 값(수)뿐인 행만 본다: 글 칸이 나란한 표는 한 칸
+ * 안 글머리 줄("ㅇ(개요) …")이 앞 줄보다 길 수 있다(KoOCR tables 156768806_p003). 위 행 글하고만 견주면 예산서 칸의 항목 줄
+ * ("01사무관리비" 아래 "○사회적경제육성위원회 …")까지 새 행이 돼 표 구조가 무너졌다(robust 부천 예산서 원근 판 표 F1 하락).
+ * 그 열에 더 긴 글이 있으면 칸 안 줄로 둔다
  */
-function longerThanWrappedLine(prev: RowGroup, curr: RowGroup, colOf: (x: number) => number): boolean {
+function longerThanWrappedLine(rows: RowGroup[], prev: RowGroup, curr: RowGroup, colOf: (x: number) => number): boolean {
   if (curr.items.length !== 1 || curr.items[0].fontName !== "ocr" || prev.items.some(p => p.fontName !== "ocr")) return false
   const it = curr.items[0], ci = colOf(it.x)
-  const above = prev.items.filter(p => colOf(p.x) === ci)
-  // 위 행의 다른 칸이 모두 값(금액·수)일 때만 — 글 칸이 나란한 표는 한 칸 안 글머리 줄("ㅇ(개요) …")이 앞 줄보다 길 수 있다
-  // (KoOCR tables 156768806_p003 사업 설명 칸)
-  if (!above.length || !prev.items.every(p => colOf(p.x) === ci || /^[-+−△▲]?[\d.,]+[%원]?$/.test(p.text.trim()))) return false
-  const right = Math.max(...above.map(p => p.x + p.w))
-  return it.x + it.w > right + 2 * Math.max(it.fontSize, ...above.map(p => p.fontSize))
+  const value = (p: ClusterItem) => colOf(p.x) !== ci && /^[-+−△▲]?[\d.,]+[%원]?$/.test(p.text.trim())
+  if (!prev.items.some(p => colOf(p.x) === ci) || !prev.items.every(p => colOf(p.x) === ci || value(p))) return false
+  // 견줄 글은 값이 있는 행(데이터 행)의 같은 열 글만: 표 위 머리 줄("사업자번호: …")은 데이터 칸이 아니다
+  let right = -Infinity
+  for (const r of rows) if (r !== curr && r.items.some(value)) for (const p of r.items) if (colOf(p.x) === ci) right = Math.max(right, p.x + p.w)
+  return it.x + it.w > right + 2 * it.fontSize
 }
 
 // ─── 기본 유틸 ──────────────────────────────────────────
