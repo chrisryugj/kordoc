@@ -166,7 +166,7 @@ function locate(lines: readonly Line[], f: RawFinding): { block: string | null; 
 }
 
 /**
- * 블록 단위 검수 — 검수 판정은 runLintSuite(CLI·MCP 와 같음), 위치만 블록으로.
+ * 블록 단위 검수. 검수 판정은 runLintSuite(CLI·MCP 와 같음), 위치만 블록으로.
  * 표 칸 자리는 MCP·워커·CLI 와 같은 범위(lint-blocks-schema.ts)만 받는다. 음수·범위 밖 행·열은 표로 펼칠 때 조용히 빠져
  * 그 칸 글을 검수하지 않았으므로 KordocError 로 거절한다
  */
