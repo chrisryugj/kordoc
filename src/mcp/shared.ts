@@ -8,6 +8,7 @@ import { detectFormat } from "../index.js"
 import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { assertToolActive } from "./limits.js"
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 /** 허용 파일 확장자 */
 export const ALLOWED_EXTENSIONS = new Set([".hwp", ".hwpx", ".hml", ".pdf", ".xls", ".xlsx", ".docx", ".pptx"])
@@ -142,6 +143,45 @@ export function describeError(err: unknown): string {
   }
   const cls = classifyError(err)
   return cls === "PARSE_ERROR" ? sanitizeError(err) : `문서 처리 중 오류가 발생했습니다 (${cls})`
+}
+
+/**
+ * 고쳐 쓰는 도구(메모·도장·패치·채우기)는 HWPX 를 복호하지 않고 XML 로 읽어, 암호 HWPX 에 "header.xml 에 refList 가 없어" 같은
+ * 엉뚱한 오류를 냈다. 암호 HWPX 면 파서와 같은 암호 안내로 먼저 거절한다
+ */
+export async function assertNotLockedHwpx(buffer: ArrayBuffer): Promise<void> {
+  const { default: JSZip } = await import("jszip")
+  const zip = await JSZip.loadAsync(buffer).catch(() => null)
+  const manifest = zip?.file("META-INF/manifest.xml")
+  if (!zip || !manifest) return
+  const { isEncryptedManifest, lockedHwpxError } = await import("../hwpx/crypto.js")
+  const { readZipEntry } = await import("../hwpx/parser-shared.js")
+  if (isEncryptedManifest(await readZipEntry(manifest, "text"))) throw await lockedHwpxError(zip)
+}
+
+/** 라이브러리 암호 문서 안내(HWP·HWP3·HWPX 파서 공통) */
+const PASSWORD_OPTION_HINT = "password 옵션에 열기 암호를 지정하세요."
+
+/**
+ * 도구 응답의 암호 문서 안내를 그 도구에 맞게 바꾼다. 라이브러리 안내("password 옵션에 열기 암호를 지정하세요")는 password 인자가
+ * 있는 도구(parse_document·render_document·convert_to_hwpx)에만 맞아, 다른 도구는 없는 인자를 주고 같은 오류를 되풀이했다.
+ * 쓰기 도구에 password 를 더하면 암호를 푼 사본을 남기게 되므로 인자는 더하지 않고 안내만 바꾼다
+ */
+export function withPasswordHints(server: McpServer): McpServer {
+  const tool = (name: string, ...args: unknown[]): unknown => {
+    const schema = args.find((a): a is Record<string, unknown> => !!a && typeof a === "object" && !Array.isArray(a))
+    const hint = schema && "password" in schema
+      ? "password 인자에 열기 암호를 넣어 다시 호출하세요."
+      : `${name} 은(는) 열기 암호를 받지 않습니다. 한글에서 암호를 해제해 저장한 사본으로 다시 시도하세요(읽기만 하려면 parse_document·render_document 의 password 인자).`
+    const cb = args.at(-1) as (...a: unknown[]) => Promise<{ content?: Array<{ type: string; text?: string }> }>
+    args[args.length - 1] = async (...a: unknown[]) => {
+      const res = await cb(...a)
+      for (const c of res?.content ?? []) if (c.type === "text" && c.text?.includes(PASSWORD_OPTION_HINT)) c.text = c.text.replaceAll(PASSWORD_OPTION_HINT, hint)
+      return res
+    }
+    return Reflect.apply(server.tool, server, [name, ...args])
+  }
+  return { tool } as unknown as McpServer
 }
 
 /** MCP 응답 본문 상한 — 사진 몇 장·대형 문서로 클라이언트 도구 응답 한도를 넘기지 않게 */

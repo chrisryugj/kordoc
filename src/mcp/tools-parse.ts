@@ -8,10 +8,11 @@ import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
-import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader } from "./shared.js"
+import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
 
-export function registerParseTools(server: McpServer): void {
+export function registerParseTools(mcp: McpServer): void {
+  const server = withPasswordHints(mcp)
   // ─── 도구: parse_document ────────────────────────────
 
   server.tool(

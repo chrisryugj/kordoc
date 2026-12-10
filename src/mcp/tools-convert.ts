@@ -5,10 +5,11 @@ import { mkdir, access } from "fs/promises"
 import { dirname } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { KordocError } from "../utils.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
 
-export function registerConvertTools(server: McpServer): void {
+export function registerConvertTools(mcp: McpServer): void {
+  const server = withPasswordHints(mcp)
   server.tool(
     "convert_to_hwpx",
     "HWP 문서를 HWPX 로 변환해 저장합니다. HWP 5.x 는 서식 그대로 옮깁니다 — 글꼴·글자/문단 모양·스타일·번호, 표(병합·테두리), 그림·도형·글상자, " +

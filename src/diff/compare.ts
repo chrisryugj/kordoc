@@ -4,6 +4,7 @@ import { parse } from "../index.js"
 import { blocksToMarkdown, flattenStructuredListItems } from "../table/builder.js"
 import { normalize, normalizedSimilarity, similarity, similarityCost, textProfile, similarityUpperBound, type TextProfile } from "./text-diff.js"
 import { alignSequences } from "./align.js"
+import { KordocError } from "../utils.js"
 import type { IRBlock, IRTable, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
 
 /** 유사도 임계값 — 이 이상이면 modified, 미만이면 removed+added */
@@ -28,8 +29,9 @@ export async function compare(
     parse(bufferB, options),
   ])
 
-  if (!resultA.success) throw new Error(`문서A 파싱 실패: ${resultA.error}`)
-  if (!resultB.success) throw new Error(`문서B 파싱 실패: ${resultB.error}`)
+  // KordocError 라야 MCP·CLI 가 까닭(암호 문서 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
+  if (!resultA.success) throw new KordocError(`문서A 파싱 실패: ${resultA.error}`)
+  if (!resultB.success) throw new KordocError(`문서B 파싱 실패: ${resultB.error}`)
 
   return diffBlocks(resultA.blocks, resultB.blocks)
 }

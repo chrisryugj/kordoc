@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP `redact_document`: `rules: []` 이면 아무것도 찾지 않고 "탐지 0건" 으로 끝났다. 빈 규칙은 거절한다(`use_model` 이면 인명·주소 규칙이 더해져 받는다). `mask_char` 가 "1"·"-"·"@" 처럼 라이브러리가 받지 않는 글자면 문서를 다 읽은 뒤 "문서 처리 중 오류가 발생했습니다" 로 끝났다. 파일을 읽기 전에 라이브러리 규칙으로 보고 쓸 수 있는 글자를 적어 거절한다
 - MCP `place_seal`: 스키마가 빈 `anchor` 와 상한 없는 `size_mm`·`dx_mm`·`dy_mm` 을 받아, 문서·그림을 읽은 뒤에야 라이브러리가 거절했다. `anchor` 는 1글자 이상, 크기·이동 상한은 라이브러리 값(300mm·±1000mm)을 그대로 가져다 스키마에 건다
 - MCP `fill_form`: `fields` 가 반복 양식용 문자열 배열 값을 받지 못했다(`fields_file` 은 받는다). 배열 값을 받는다. `file_path` 와 `template` 을 같이 주면 내장 서식을 채우고 `file_path` 를 말없이 버리던 것을 거절한다
+- MCP 암호 문서 안내: 모든 도구가 "password 옵션에 열기 암호를 지정하세요" 라고 했는데 password 인자가 있는 도구는 `parse_document`·`render_document`·`convert_to_hwpx` 셋뿐이라, 다른 도구는 없는 인자를 주고 같은 오류를 되풀이했다. 셋은 "password 인자에 열기 암호를 넣어 다시 호출하세요", 나머지는 그 도구가 암호를 받지 않는다는 것과 암호를 해제한 사본이나 읽기 도구의 password 인자로 안내한다. 쓰기 도구에 password 를 더하면 암호를 푼 사본이 남으므로 인자는 더하지 않았다. 고쳐 쓰는 도구(`add_memo`·`place_seal`·`patch_document`·`fill_form` 원본 보존·`redact_document`)가 암호 HWPX 를 복호 없이 XML 로 읽어 "header.xml 에 refList 가 없어" 같은 엉뚱한 오류를 내던 것도 먼저 암호 안내로 거절하고, `compare` 의 파싱 실패를 KordocError 로 내 `compare_documents` 가 "문서 처리 중 오류" 대신 까닭을 보인다
 
 ## [4.25.76] - 2026-12-11
 

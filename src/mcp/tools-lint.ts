@@ -10,7 +10,7 @@ import { loadAgencyPack, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, type WritingProfile } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
-import { MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS, readValidatedFile, describeError, capResponseText } from "./shared.js"
+import { MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS, readValidatedFile, describeError, capResponseText, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
 
 /** 붙여 넣는 글 상한 — 공문서 한 건은 수만 자를 넘지 않는다. 그보다 크면 문서 파일로 */
@@ -18,7 +18,8 @@ const MAX_TEXT_CHARS = 1_000_000
 /** 응답에 싣는 목록별 지적 상한 */
 const MAX_LIST = 500
 
-export function registerLintTools(server: McpServer): void {
+export function registerLintTools(mcp: McpServer): void {
+  const server = withPasswordHints(mcp)
   server.tool(
     "lint_document",
     "공문서 검수 — 표기법(날짜·시각·금액·붙임·외래어·쉬운 말·차별 표현)은 늘, 개조식 문체·윤문·구성·본문↔표 수치·예산(산출근거 검산·표 합계·합계 행 위치·외화 표기·증감 기준)은 골라 켭니다. " +

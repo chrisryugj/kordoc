@@ -4,11 +4,12 @@ import { z } from "zod"
 import { mkdir } from "fs/promises"
 import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
 import { firstPages, hasRequestedPagesAfter } from "../page-range.js"
 
-export function registerRenderTools(server: McpServer): void {
+export function registerRenderTools(mcp: McpServer): void {
+  const server = withPasswordHints(mcp)
   // ─── 도구: render_document ───────────────────────────
 
   server.tool(
