@@ -17,6 +17,16 @@ const MAX_TABLE_ROWS = 5000
 const MAX_TABLE_COLS = 500
 const MAX_HWPML_BYTES = 50 * 1024 * 1024  // 50MB 상한
 
+/**
+ * 깊이 상한에서 글을 버렸나. 각주 안 표 안 각주 … 가 25겹쯤에서 끊겨도 말없이 성공했다. 파싱은 동기라 진입점에서 내리고
+ * 끝에서 한 번 PARTIAL_PARSE 로 알린다
+ */
+let depthCut = false
+/** 상한에서 돌아가는 요소 안에 글이 있으면 적는다 */
+function cutDeep(node: Element): void {
+  if (!depthCut && textContent(node).trim()) depthCut = true
+}
+
 /** ParaShape 헤딩 정보 */
 interface ParaShapeInfo {
   headingLevel: number | null  // null = 일반 단락, 1-6 = 헤딩 레벨
@@ -73,6 +83,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
   metadata.pageCount = countSections(body)
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   let sectionIdx = 0
+  depthCut = false
 
   const children = body.childNodes
   for (let i = 0; i < children.length; i++) {
@@ -85,6 +96,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
 
     parseSection(el, blocks, paraShapeMap, sectionIdx, warnings, options?.keepTrailingEmptyCols ?? false)
   }
+  if (depthCut) warnings.push({ message: "중첩(각주 안 각주·표 안 표)이 깊이 상한을 넘어 그 안쪽 글 일부를 읽지 못했습니다", code: "PARTIAL_PARSE" })
 
   // ─── 헤딩 트리(outline) 구성 ──────────────────────────
   const outline: OutlineItem[] = blocks
@@ -159,7 +171,7 @@ function walkContent(
   keep: boolean,
   depth: number = 0,
 ): void {
-  if (depth > MAX_XML_DEPTH) return
+  if (depth > MAX_XML_DEPTH) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -213,7 +225,7 @@ function walkTablesInP(
   keep: boolean,
   depth: number = 0,
 ): void {
-  if (depth > MAX_XML_DEPTH) return
+  if (depth > MAX_XML_DEPTH) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -333,7 +345,7 @@ function collectNote(note: Element, parts: string[], notes: string[], depth: num
 }
 
 function collectCharText(node: Element, parts: string[], notes: string[], depth: number = 0): void {
-  if (depth > MAX_XML_DEPTH) return
+  if (depth > MAX_XML_DEPTH) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -519,7 +531,7 @@ function collectCellBlocks(
   depth: number,
   tableDepth: number,
 ): void {
-  if (depth > 20) return
+  if (depth > 20) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -547,7 +559,7 @@ function collectNestedTableBlocks(
   depth: number,
   tableDepth: number,
 ): void {
-  if (depth > 20) return
+  if (depth > 20) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -614,7 +626,7 @@ function extractCellText(cellEl: Element): string {
 
 /** noteDepth: 각주 본문에서 불렸을 때 바깥 글 깊이(각주 안 각주로 이어 넘긴다, paragraphParts). 칸 안 깊이 상한(20)과 따로 센다 */
 function collectCellText(node: Element, parts: string[], depth: number, noteDepth = 0): void {
-  if (depth > 20) return
+  if (depth > 20) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
@@ -637,7 +649,7 @@ function collectCellText(node: Element, parts: string[], depth: number, noteDept
 
 /** P 하위의 TABLE·도형 캡션만 찾아 텍스트 평탄화. 각주류는 extractParagraphText가 이미 수집 */
 function collectNestedTableText(node: Element, parts: string[], depth: number, noteDepth = 0): void {
-  if (depth > 20) return
+  if (depth > 20) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
     const el = children[i] as Element
