@@ -39,7 +39,9 @@ describe("54차 lint 오탐: 표기법", () => {
     for (const t of ["최근 몇 년간 민원이 늘었다", "지난 수 년간 이어 온 사업", "50여 년간 노사분규 없이", "십여 년간 운영", "공통 관심사 발굴(n-1년도) → 발표(n년도)"]) {
       assert.ok(!rules(t).includes("DUEUM_ERROR"), t)
     }
-    for (const t of ["년도별 실적", "사업 년말 정산", "올해 년간 계획"]) assert.ok(rules(t).includes("DUEUM_ERROR"), t)
+    // 명사 "수"(학생 수) 뒤 어두 '년'은 그대로 잡는다. 기간 꼴 "수 년간·년차·년내" 만 뺀다
+    for (const t of ["년도별 실적", "사업 년말 정산", "올해 년간 계획", "학생 수 년도별 추이", "참여자 수 년말 집계"]) assert.ok(rules(t).includes("DUEUM_ERROR"), t)
+    assert.ok(!rules("수 년차 직원").includes("DUEUM_ERROR"))
   })
 })
 

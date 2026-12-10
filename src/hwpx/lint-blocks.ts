@@ -131,7 +131,8 @@ function segmentAt(segments: readonly Segment[], pos: number, minLength: number)
 /** 지적 글이 처음으로 칸 안에서 시작하는 칸: 첫 칸 시작부터 지적 글이 나오는 자리를 차례로 보며 그 자리가 든 칸을 찾는다 */
 function segmentOfMatch(line: Line, match: string): Segment | undefined {
   if (!line.segments.length) return undefined
-  for (let p = line.text.indexOf(match, line.segments[0].start); p >= 0; p = line.text.indexOf(match, p + 1)) {
+  // 줄 끝에서 멈춘다: 빈 지적 글은 indexOf 가 줄 길이를 거듭 돌려준다
+  for (let p = line.text.indexOf(match, line.segments[0].start); p >= 0 && p < line.text.length; p = line.text.indexOf(match, p + 1)) {
     const s = segmentAt(line.segments, p, 0)
     if (s) return s
   }
