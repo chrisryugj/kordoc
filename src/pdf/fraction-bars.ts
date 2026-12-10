@@ -143,7 +143,7 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     if (Math.max(hi(num) - lo(num), hi(den) - lo(den)) < len * 0.6) continue
     // 막대는 분자·분모 양끝 밖으로 조금 더 나간다(실측 왼쪽 4~6pt·오른쪽 2pt) — 글 끝에 딱 맞는 선은 밑줄이다(칸 안 개정 밑줄
     // "공공기록"이 다음 줄 "법령 및" 위 분수로 읽혔다)
-    // 마스크 막대는 넓은 쪽 글 폭에 딱 맞게 찍힌다(TeX 분수) — 밑줄은 경로 선이라 이 판정을 그대로 받는다
+    // 마스크 막대는 넓은 쪽 글 폭에 딱 맞게 찍힌다(TeX 분수). 밑줄은 경로 선이라 이 판정을 그대로 받는다
     if (!mask && (Math.min(lo(num), lo(den)) < x1 + BAR_PAD || Math.max(hi(num), hi(den)) > x2 - BAR_PAD)) continue
     for (const it of [...num, ...den]) gone.add(it)
     const left = Math.min(x1, lo(num), lo(den)), right = Math.max(x2, hi(num), hi(den))
@@ -154,7 +154,7 @@ export function foldFractionBars(items: NormItem[], horizontals: LineSegment[], 
     bars.add(bar)
   }
   if (!bars.size) return { items, bars }
-  // 마스크 막대 분수는 조각 차례(위→아래, 왼→오른)의 제자리에 넣는다 — 끝에 붙이면 식 줄("Q f (h) = ⟨분수⟩, h > 0")에 못 들고
+  // 마스크 막대 분수는 조각 차례(위→아래, 왼→오른)의 제자리에 넣는다. 끝에 붙이면 식 줄("Q f (h) = ⟨분수⟩, h > 0")에 못 들고
   // 따로 떨어진 문단이 됐고, 분자 첫 조각 자리에 두면 분자보다 낮고 식 줄보다 높은 첨자("O(h^{p+1})")와 한 줄로 묶여 "M =" 줄에서 떨어졌다
   const out = items.filter(it => !gone.has(it))
   for (const f of placed) {

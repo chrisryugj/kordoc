@@ -352,7 +352,7 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
         nearest.hasSpaceBefore = true
         // 다음 글자와 공백 폭 절반 넘게 겹치는 공백은 거꾸로 찍은 글리프 틈이다(수식 "(" 뒤 4.87pt 공백이 "N" 을 덮음, ODL 031)
         if (sp.wide && nearest.fx !== undefined && sp.wide.end - nearest.fx <= sp.wide.w * 0.5) nearest.wideSpace = sp.wide.start
-        // 폭이 거의 없는 공백 글리프도 다음 글자까지 낱말 틈(0.07em 이상)을 두면 낱말 경계다 — 양끝 맞춘 빽빽한 줄의 틈 1pt 가
+        // 폭이 거의 없는 공백 글리프도 다음 글자까지 낱말 틈(0.07em 이상)을 두면 낱말 경계다. 양끝 맞춘 빽빽한 줄의 틈 1pt 가
         // 반올림으로 0 이 돼 "ArabianNights"·"ofmen" 이 됐다(ODL 010·011·042, 공백 0.1pt + 틈 0.9pt). 수식 글자 사이 공백("N"·"LL",
         // 공백 0.06pt + 틈 0.33pt = 0.04em)은 걸리지 않는다
         else if (sp.narrow && nearest.fx !== undefined && nearest.fx - sp.narrow.start >= sp.narrow.fs * 0.07 && sp.narrow.end <= nearest.fx + 0.05) nearest.wideSpace = sp.narrow.start
