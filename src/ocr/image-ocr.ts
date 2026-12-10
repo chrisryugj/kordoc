@@ -17,7 +17,7 @@ import { getOcrEngine, type OcrPageStats } from "./engine.js"
 import { ensureOcrModelsFor } from "./models.js"
 import { applyImageFormulas } from "./image-formula.js"
 import { detectRulingLines, rulingToPdfLines } from "./ruling-lines.js"
-import { MAX_OCR_PIXELS, builtinOcrConfig, cellEdgeHorizontals, cellEdgeVerticals, ocrItemsToBlocks, pageLines, recognizeOcrPage, reportModelDownload } from "./pdf-ocr.js"
+import { MAX_OCR_PIXELS, builtinOcrConfig, cellEdgeHorizontals, cellEdgeVerticals, ocrIrText, ocrItemsToBlocks, pageLines, recognizeOcrPage, reportModelDownload } from "./pdf-ocr.js"
 import { deskewPage, rotateQuarter, straightenPhoto, verticalsStraightened } from "./deskew.js"
 import type { ModelFetchGate } from "./fetch-gate.js"
 import type { PageRaster } from "./page-images.js"
@@ -84,7 +84,7 @@ export async function parseImageDocument(
       warnings.push({ page, message: "OCR 결과 없음", code: "OCR_FAILED" })
       return { blocks: [], warnings }
     }
-    return { blocks: [{ type: "paragraph", text: text.trim(), pageNumber: page }], warnings }
+    return { blocks: [{ type: "paragraph", text: ocrIrText(text.trim()), pageNumber: page }], warnings }
   }
 
   const { data: decoded, width: decodedW, height: decodedH, density, shrink } = await decodeToRgba(buffer, page - 1)

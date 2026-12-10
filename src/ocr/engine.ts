@@ -61,6 +61,8 @@ export interface OcrItem {
   candidates?: OcrLineCandidate[]
   /** 글자마다 신뢰도·상자 (tuning.chars 일 때, 상자 하나를 바로 세워 읽어 그대로 낸 줄만) */
   chars?: OcrChar[]
+  /** 수식 OCR 이 넣은 $LaTeX$ 상자(image-formula). 글이 이미 IR 꼴이라 이스케이프하지 않는다 */
+  math?: true
 }
 
 export interface OcrPageStats {

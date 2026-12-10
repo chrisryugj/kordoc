@@ -67,7 +67,7 @@ export function replaceFormulaItems(items: OcrItem[], regions: FormulaBox[]): Oc
   }
   for (const f of formulas) {
     const text = mathSpan(f.latex!.trim(), f.kind === "display")
-    out.push({ text, x: f.bbox.x1, y: f.bbox.y1, w: f.bbox.x2 - f.bbox.x1, h: f.bbox.y2 - f.bbox.y1, confidence: 1 })
+    out.push({ text, x: f.bbox.x1, y: f.bbox.y1, w: f.bbox.x2 - f.bbox.x1, h: f.bbox.y2 - f.bbox.y1, confidence: 1, math: true })
   }
   return out
 }

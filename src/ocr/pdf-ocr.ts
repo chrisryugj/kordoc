@@ -23,7 +23,9 @@ import { detectRulingLines, rulingToPdfLines, type RulingLines } from "./ruling-
 import { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
 import { deskewPage, rotateQuarter, verticalsStraightened } from "./deskew.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
-import { copyOcrTextGaps } from "./text-gaps.js"
+import { copyOcrTextGaps, ocrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralTags } from "../script-tags.js"
 import { similarity } from "../diff/text-diff.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, resolveOcrModels, unreadyOcrModels, type OcrModelSelection } from "./models.js"
 import { ModelFetchGate, withPageTimeout } from "./fetch-gate.js"
@@ -426,7 +428,7 @@ export async function ocrOnePage(
       const crop = cropRegion(rgba, rw, rh, pdfH, rh / pdfH, r)
       if (!crop) continue
       const text = (await mode(new Uint8Array(await encode(crop.rgba, crop.width, crop.height)), pageNo, "image/png")).trim()
-      if (text) blocks.push({ type: "paragraph", text, pageNumber: pageNo, bbox: { page: pageNo, x: r.x1, y: r.y1, width: r.x2 - r.x1, height: r.y2 - r.y1 } })
+      if (text) blocks.push({ type: "paragraph", text: ocrIrText(text), pageNumber: pageNo, bbox: { page: pageNo, x: r.x1, y: r.y1, width: r.x2 - r.x1, height: r.y2 - r.y1 } })
     }
     if (!blocks.length) warnings.push({ page: pageNo, message: `페이지 ${pageNo} 그림 영역 OCR 결과 없음`, code: "OCR_FAILED" })
     return { blocks, ...raster }
@@ -438,7 +440,7 @@ export async function ocrOnePage(
     warnings.push({ page: pageNo, message: `페이지 ${pageNo} OCR 결과 없음`, code: "OCR_FAILED" })
     return { blocks: [], ...raster }
   }
-  return { blocks: [{ type: "paragraph", text: text.trim(), pageNumber: pageNo }], ...raster }
+  return { blocks: [{ type: "paragraph", text: ocrIrText(text.trim()), pageNumber: pageNo }], ...raster }
 }
 
 /**
@@ -624,6 +626,20 @@ export function groupOcrLines(items: OcrItem[], figureRegion = false): number[][
   return lines.filter(l => l.length > 0)
 }
 
+/** OCR 글의 IR 규약: 텍스트층(pdf/parser)과 같게 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub> */
+export const ocrIrText = (text: string): string => escapeLiteralTags(escapeLiteralDollar(text))
+
+/** 아이템 글을 IR 규약으로(블록을 짜기 전, 텍스트층과 같은 자리). 픽셀 빈 구간(text-gaps)의 글자 위치는 넣은 역슬래시만큼 민다 */
+function escapeOcrItem(item: NormItem): void {
+  const from = item.text, to = ocrIrText(from)
+  if (to === from) return
+  const gaps = ocrTextGaps(item)
+  const added: number[] = []
+  for (let i = 0, j = 0; i < from.length; i++, j++) if (to[j] !== from[i]) { added.push(i); j++ }
+  item.text = to
+  rememberOcrTextGaps(item, gaps.map(g => ({ ...g, at: g.at + added.filter(p => p < g.at).length })))
+}
+
 export function ocrItemsToBlocks(
   items: OcrItem[],
   pageNumber: number,
@@ -683,6 +699,7 @@ export function ocrItemsToBlocks(
       ...(xs[i].space ? { hasSpaceBefore: true } : {}),
     }
     copyOcrTextGaps(it, normalized, 1 / scale)
+    if (!it.math) escapeOcrItem(normalized)
     return normalized
   }).filter(it => it.text)
   // 글자 획이 이은 가짜 세로 괘선 — 줄 간격 좁은 두 줄 칸에서 위아래 줄 글자의 세로 획이 이어져 최소 괘선 길이를 넘었고(60px), 그 칸 열이
