@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 
 /**
  * kordoc 상주 워커 클라이언트. 워커는 {@link #start(KordocConfig)} 에서 띄우고 {@link #close()} 까지 재사용한다(요청마다 프로세스를 만들지 않는다).
@@ -70,6 +71,8 @@ public final class KordocClient implements AutoCloseable {
     private Path tempRoot;
     /** 병렬 워밍업 자식 스레드를 만든다 — 시험이 시작 실패를 주입하거나 자식을 잡는 자리 */
     ThreadFactory warmupThreads = Thread::new;
+    /** 응답 result 를 결과로 만든다. 시험이 디스패처 안 Error 를 주입하는 자리 */
+    BiFunction<ObjectNode, Path, ParseResult> results = ParseResult::new;
 
     private KordocClient(KordocConfig config) {
         this.config = config;
@@ -515,7 +518,7 @@ public final class KordocClient implements AutoCloseable {
                 if (job.abandoned) return () -> {};
             }
             if (w == null || !w.alive()) w = spawn(slot, true);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) { // Error 도 Future 로 넘긴다: 놓치면 Future 가 끝나지 않고 이 자리 디스패처 스레드가 죽는다
             slot.worker = null; // 자리는 남겨 다음 요청이 다시 띄운다
             return () -> job.future.completeExceptionally(e);
         }
@@ -527,19 +530,19 @@ public final class KordocClient implements AutoCloseable {
         try {
             ObjectNode resp = w.request(job.msg, job.line, job);
             Path assets = resp.hasNonNull("assetsDir") ? Path.of(resp.get("assetsDir").asText()) : null;
-            ParseResult result = new ParseResult((ObjectNode) resp.get("result"), assets);
+            ParseResult result = results.apply((ObjectNode) resp.get("result"), assets);
             Long limit = config.maxWorkerRssBytes;
             if (limit != null && w.lastRss != null && w.lastRss > limit) retire(slot); // 작업 사이에서만 교체
             return () -> job.future.complete(result);
         } catch (KordocProtocolException e) {
             return () -> job.future.completeExceptionally(e); // 요청 거부 — 워커는 멀쩡하다
-        } catch (RuntimeException e) {
+        } catch (Throwable e) { // Error(큰 응답의 OutOfMemoryError 등)도: 놓치면 Future 가 끝나지 않고 이 자리 디스패처 스레드가 죽는다
             w.kill();
             slot.worker = null;
             synchronized (job) {
                 if (job.abandoned) return () -> {}; // 취소·제한 시간이 이 워커를 죽였다 — 그쪽이 Future 를 끝낸다
             }
-            RuntimeException err = isClosed() ? new KordocClosedException("클라이언트가 닫히며 진행 중 요청을 끝냈습니다", e) : e;
+            Throwable err = isClosed() ? new KordocClosedException("클라이언트가 닫히며 진행 중 요청을 끝냈습니다", e) : e;
             return () -> job.future.completeExceptionally(err);
         } finally {
             synchronized (job) {

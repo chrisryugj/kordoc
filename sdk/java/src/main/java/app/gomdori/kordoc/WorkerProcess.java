@@ -17,6 +17,8 @@ final class WorkerProcess {
     private static final Object EOF = new Object();
     private static final Object TOO_LARGE = new Object();
     private static final List<String> REQUIRED_CAPABILITIES = List.of("parse", "options");
+    /** 읽은 줄이 이보다 컸으면 stdout 리더 버퍼를 새로 잡는다 */
+    static final int READ_BUFFER_KEEP = 1024 * 1024;
 
     private final KordocConfig config;
     private final BlockingQueue<Object> lines = new LinkedBlockingQueue<>();
@@ -195,12 +197,17 @@ final class WorkerProcess {
         return obj;
     }
 
-    /** 즉시 종료하고 회수한다. 어느 스레드에서 불러도 된다 */
+    /**
+     * 즉시 종료하고 회수한다. 어느 스레드에서 불러도 된다. node 를 감싸는 실행기(gVisor 등 샌드박스 래퍼)를 node 로 주면 실제 엔진은
+     * 그 자식이라, 바깥 프로세스만 끄면 엔진이 남았다. 바깥이 끝나면 자식이 고아가 돼 자손으로 안 보이므로 먼저 자손 목록을 잡고 함께 끈다
+     */
     void kill() {
         killed = true;
         Process p = proc;
         if (p == null) return;
+        List<ProcessHandle> descendants = p.descendants().toList();
         p.destroyForcibly();
+        for (ProcessHandle d : descendants) d.destroyForcibly();
         // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 끝까지 회수한다 — 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다
         boolean interrupted = Thread.interrupted();
         while (true) {
@@ -258,7 +265,8 @@ final class WorkerProcess {
                         cur.write(buf, start, i - start);
                         lines.add(stripCr(cur.toByteArray()));
                     }
-                    cur.reset();
+                    // reset 은 내부 배열을 그대로 둔다: 큰 응답 하나 뒤에 그 크기 배열을 워커 수명 내내 쥐지 않게 새로 잡는다
+                    cur = shrink(cur);
                     discarding = false;
                     start = i + 1;
                 }
@@ -266,7 +274,7 @@ final class WorkerProcess {
                     cur.write(buf, start, n - start);
                     if (cur.size() > limit) {
                         // 상한을 넘은 줄은 모으지 않는다 — 잘린 성공으로 쓰지 않고 이 워커를 버린다
-                        cur.reset();
+                        cur = new ByteArrayOutputStream();
                         discarding = true;
                         lines.add(TOO_LARGE);
                     }
@@ -315,6 +323,13 @@ final class WorkerProcess {
 
     private String exitCode() {
         return proc.isAlive() ? "실행 중" : Integer.toString(proc.exitValue());
+    }
+
+    /** 한 줄을 다 읽은 뒤의 리더 버퍼: READ_BUFFER_KEEP 보다 크게 자랐으면 새 버퍼, 아니면 비워서 다시 쓴다 */
+    static ByteArrayOutputStream shrink(ByteArrayOutputStream cur) {
+        if (cur.size() > READ_BUFFER_KEEP) return new ByteArrayOutputStream();
+        cur.reset();
+        return cur;
     }
 
     private static byte[] stripCr(byte[] b) {

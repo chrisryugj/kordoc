@@ -2,6 +2,7 @@ package app.gomdori.kordoc;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -116,12 +117,22 @@ public final class KordocConfig {
         return which(name, System.getenv("PATH"), System.getProperty("os.name", "").toLowerCase().contains("win"));
     }
 
-    /** path(PATH 값)에서 실행 파일 name 을 찾는다. Windows 면 .exe·.cmd 를 붙여서도 찾는다(npm 전역 설치의 kordoc 은 kordoc.cmd) */
+    /**
+     * path(PATH 값)에서 실행 파일 name 을 찾는다. Windows 면 .exe·.cmd 를 붙여서도 찾는다(npm 전역 설치의 kordoc 은 kordoc.cmd).
+     * Windows PATH 항목은 따옴표로 감쌀 수 있어("C:\Program Files\nodejs") 따옴표를 걷고, 경로로 쓸 수 없는 항목은 건너뛴다
+     * (종전엔 Path.of 예외로 클라이언트 시작이 실패했다)
+     */
     static String which(String name, String path, boolean windows) {
         if (path == null) return null;
-        for (String dir : path.split(File.pathSeparator)) {
+        for (String entry : path.split(File.pathSeparator)) {
+            String dir = windows ? entry.replace("\"", "") : entry;
             for (String ext : windows ? new String[] {".exe", ".cmd", ""} : new String[] {""}) {
-                Path p = Path.of(dir, name + ext);
+                Path p;
+                try {
+                    p = Path.of(dir, name + ext);
+                } catch (InvalidPathException e) {
+                    break;
+                }
                 if (Files.isRegularFile(p) && Files.isExecutable(p)) return p.toString();
             }
         }

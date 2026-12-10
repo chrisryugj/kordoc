@@ -20,6 +20,9 @@
  *   exit-hold-stderr
  *                  parse 요청을 받으면 stderr 를 물려받은 손자 프로세스를 KORDOC_FAULT_DELAY_MS(기본 3000) 동안 남기고
  *                  종료 코드 3 으로 끝난다 (워커가 끝나도 stderr 파이프가 닫히지 않는다)
+ *   big-string     parse 마다 markdown 이 KORDOC_FAULT_SIZE(기본 21000000) 글자인 결과로 답한다 (Jackson 기본 문자열 상한 2천만 자 넘김)
+ *   hang-child     parse 요청을 받으면 60초 사는 자식 프로세스를 띄워 그 pid 를 KORDOC_FAULT_STATE 파일에 쓰고 응답하지 않는다
+ *                  (node 를 감싼 샌드박스 래퍼처럼 실제 일을 자식이 하는 워커)
  *
  * 모든 모드 공통:
  *   KORDOC_FAULT_READY_DELAY_MS  ready 를 이만큼 늦게 쓴다. KORDOC_FAULT_READY_STATE 를 함께 주면 그 파일이 없을 때는
@@ -69,6 +72,15 @@ else {
         return ok(req.id, req.file)
       }
       case "slow": return setTimeout(() => ok(req.id, req.file), Number(process.env.KORDOC_FAULT_DELAY_MS ?? 300))
+      case "big-string": {
+        const markdown = "x".repeat(Number(process.env.KORDOC_FAULT_SIZE ?? 21_000_000))
+        return out({ id: req.id, rss: process.memoryUsage.rss(), result: { success: true, fileType: "docx", markdown, blocks: [], pid: process.pid } })
+      }
+      case "hang-child": {
+        const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" })
+        writeFileSync(process.env.KORDOC_FAULT_STATE, String(child.pid))
+        return
+      }
       case "by-file": {
         const name = String(req.file).split(/[\\/]/).pop()
         if (name.includes("hang")) return
