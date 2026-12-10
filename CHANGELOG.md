@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - PPTX: 슬라이드 메모(옛 `p:cmLst`, 새 `p188:cmLst` 와 답글)를 결과 `memos` 로 낸다. 붙은 글은 글 범위(`ac:txMk`)·도형·슬라이드 제목이고 작성자·시각을 함께 싣는다. `memos` 옵션(`--memos`)을 켜면 마크다운 끝 "메모" 절에도 싣고, 기본 마크다운은 그대로다. 슬라이드 여럿이 같은 메모 파트를 가리키면 한 번만 읽고, 메모가 붙은 도형 글은 슬라이드마다 한 번만 만든다(20만 자 문단에 메모 2,000개인 25KB PPTX: RSS 1,915MB → 206MB). 코퍼스 PPTX 27건은 기본·`memos` 출력 모두 변화 0 (#318, @billy-baek).
+- PPTX: `pptxOrder: "position"`(CLI `--pptx-order position`)이면 슬라이드 안 도형을 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저 읽는다. 그룹·`mc:AlternateContent` 는 한 덩어리로 놓고, 위치 없는 개체 틀은 레이아웃·마스터 자리를 물려받으며, 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안과 `layoutTables: "keep"` 은 저장 순서다. 문서 하나에 자르기 예산을 두어 도형 400개 그룹 50개를 담은 218KB 파일이 7.2초가 아닌 1.6초에 끝난다. 기본값 `"xml"` 은 저장 순서 그대로라 코퍼스 PPTX 27건 기본 출력은 바이트까지 같다 (#316, @billy-baek).
 
 ## [4.25.74] - 2026-12-10
 
