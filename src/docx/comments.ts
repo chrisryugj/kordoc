@@ -38,35 +38,46 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
     meta.set(id, { text, ...(author ? { author } : {}), ...(date ? { createdAt: date } : {}) })
   }
   if (!meta.size) return []
-  // 본문을 문서 순서로 걸으며 열린 범위마다 글을 모은다
-  const open = new Map<string, { anchor: string; para: Element | null; offset: number }>()
-  const found = new Map<string, { anchor: string; paragraph: string; offset: number }>()
+  // 본문을 문서 순서로 걸으며 열린 범위가 있는 동안의 글을 조각으로 모은다. 범위는 시작·끝 자리만 들고 다 걸은 뒤 한 번 이은 글에서
+  // 자른다: 범위마다 글을 따로 이으면 열린 범위 수 × 글 길이였다. 문단 글도 문단마다 한 번만 만든다(메모마다 다시 만들면 메모 수 × 문단 길이)
+  const open = new Map<string, { start: number; para: Element | null; offset: number }>()
+  const found = new Map<string, { start: number; end: number; paragraph: string; offset: number }>()
   const order: string[] = []
+  const paraTexts = new Map<Element, string>()
+  const textOf = (p: Element): string => {
+    let s = paraTexts.get(p)
+    if (s === undefined) paraTexts.set(p, s = paraText(p))
+    return s
+  }
+  const pieces: string[] = []
+  let size = 0
+  const add = (t: string) => { if (open.size) { pieces.push(t); size += t.length } }
   let para: Element | null = null, paraPos = 0
   const walk = (e: Element) => {
     for (const c of Array.from(e.childNodes)) {
       if (c.nodeType !== 1) continue
       const el = c as Element, n = localName(el)
       if (n === "p") { const prev = para, prevPos = paraPos; para = el; paraPos = 0; walk(el); para = prev; paraPos = prevPos; continue }
-      if (n === "commentRangeStart") { const id = attr(el, "id"); if (id !== null && meta.has(id)) open.set(id, { anchor: "", para, offset: paraPos }) }
+      if (n === "commentRangeStart") { const id = attr(el, "id"); if (id !== null && meta.has(id)) open.set(id, { start: size, para, offset: paraPos }) }
       else if (n === "commentRangeEnd" || n === "commentReference") {
         const id = attr(el, "id")
         if (id === null || !meta.has(id) || found.has(id)) continue
         const o = open.get(id)
-        found.set(id, { anchor: (o?.anchor ?? "").trim(), paragraph: o?.para ? paraText(o.para) : para ? paraText(para) : "", offset: o?.offset ?? 0 })
+        found.set(id, { start: o?.start ?? size, end: size, paragraph: o?.para ? textOf(o.para) : para ? textOf(para) : "", offset: o?.offset ?? 0 })
         order.push(id)
         open.delete(id)
       } else if (n === "t") {
         const t = el.textContent ?? ""
-        for (const o of open.values()) o.anchor += t
+        add(t)
         paraPos += t.length
       } else if (n === "tab") {
         // paraText 가 탭을 공백 하나로 적으므로 offset 도 한 글자로 센다 (안 세면 탭 뒤 메모 자리가 탭 수만큼 앞으로 밀렸다)
-        for (const o of open.values()) o.anchor += " "
+        add(" ")
         paraPos += 1
       } else if (n !== "delText" && n !== "instrText" && n !== "tabs") walk(el)
     }
   }
   walk(body)
-  return order.map(id => ({ ...meta.get(id)!, ...found.get(id)! })).map(m => ({ text: m.text, anchor: m.anchor, paragraph: m.paragraph, offset: m.offset, ...(m.author ? { author: m.author } : {}), ...(m.createdAt ? { createdAt: m.createdAt } : {}) }))
+  const all = pieces.join("")
+  return order.map(id => ({ ...meta.get(id)!, ...found.get(id)! })).map(m => ({ text: m.text, anchor: all.slice(m.start, m.end).trim(), paragraph: m.paragraph, offset: m.offset, ...(m.author ? { author: m.author } : {}), ...(m.createdAt ? { createdAt: m.createdAt } : {}) }))
 }

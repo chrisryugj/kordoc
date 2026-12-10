@@ -110,6 +110,9 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
     if (j === -2) budget.unplaced++
     return j
   }
+  // 문단 글마다 정규화한 글: 메모가 긴 문단 둘을 번갈아 가리키면 메모마다 문단 전체를 다시 정규화해 메모 수 × 문단 길이였다
+  // (12KB PPTX 100만 자 문단 둘 × 메모 4,000개 149초)
+  const squashed = new Map<string, string>()
   // 바로 앞 메모와 같은 문단이면 찾은 블록이 같다: 한 문단 메모 N 개가 문단 글을 N 번 견주지 않게
   let prev: { paragraph: string; from: number; i: number } | undefined
   for (const m of memos) {
@@ -124,7 +127,8 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
     let i: number
     if (prev && prev.paragraph === m.paragraph && prev.from === from) i = prev.i
     else {
-      const k = squash(m.paragraph)
+      let k = squashed.get(m.paragraph)
+      if (k === undefined) squashed.set(m.paragraph, k = squash(m.paragraph))
       i = k ? find(k) : -1
     }
     if (i >= 0) from = i
