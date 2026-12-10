@@ -55,6 +55,10 @@ const CLIP_MIN_INVISIBLE = 0
  *  겹치고 원본에서 다른 경계는 0.5pt 차이라도 따로 선다. 원본 표 격자(HWPX colAddr)는 그 미세한 차이를 별도 열로
  *  세므로(주거 유형 표: 211.6/212.5·320.3/321.8/322.3 → 9열) 1.5pt 로 묶으면 열이 합쳐진다(9열 → 6열) */
 const CLIP_COORD_TOL = 0.3
+/** 행 경계 묶음 오차 (pt) — 같은 행 경계는 칸마다 0.05pt 안에서 겹친다. 원본에서 옆 칸 묶음끼리 행 높이가 조금 달라 0.12pt 어긋난
+ *  두 경계(연락처 표 601.262/601.142, 사업계획서 745.464/745.584)는 원본 격자(HWPX rowAddr)에서 따로 선 두 행 경계다 — 0.3pt 로
+ *  묶으면 엇갈린 병합(왼쪽 칸은 위 행, 오른쪽 칸은 아래 행까지)이 한 행으로 접힌다. 열은 정답 기하 격자가 0.3pt 안 열을 접으므로 그대로 */
+const CLIP_ROW_TOL = 0.05
 
 const overlap = (a1: number, a2: number, b1: number, b2: number): number => Math.min(a2, b2) - Math.max(a1, b1)
 
@@ -78,13 +82,13 @@ function contains(a: ClipRect, b: ClipRect): boolean {
 }
 
 
-/** 좌표 클러스터 — 오름차순 정렬 후 CLIP_COORD_TOL 이내는 평균으로 합침 */
-function clusterCoords(values: number[]): number[] {
+/** 좌표 클러스터 — 오름차순 정렬 후 tol 이내는 평균으로 합침 */
+function clusterCoords(values: number[], tol = CLIP_COORD_TOL): number[] {
   const sorted = [...values].sort((a, b) => a - b)
   const out: number[] = []
   let run: number[] = []
   for (const v of sorted) {
-    if (run.length > 0 && v - run[run.length - 1] > CLIP_COORD_TOL) { out.push(run.reduce((s, x) => s + x, 0) / run.length); run = [] }
+    if (run.length > 0 && v - run[run.length - 1] > tol) { out.push(run.reduce((s, x) => s + x, 0) / run.length); run = [] }
     run.push(v)
   }
   if (run.length > 0) out.push(run.reduce((s, x) => s + x, 0) / run.length)
@@ -419,7 +423,7 @@ export function buildClipCellGrids(
     if (invisible / edges < CLIP_MIN_INVISIBLE) continue
 
     const colXs = dropSliverGaps(clusterCoords(members.flatMap(r => [r.x1, r.x2])))
-    const rowYs = clusterCoords(members.flatMap(r => [r.y1, r.y2])).reverse() // 위→아래 내림차순
+    const rowYs = clusterCoords(members.flatMap(r => [r.y1, r.y2]), CLIP_ROW_TOL).reverse() // 위→아래 내림차순
     const band = parentRect ? undefined : carriedBandTop(colXs, rowYs[0], strokedH, strokedV, textPoints, cells, prev.lastCells, headY)
     if (band !== undefined) rowYs.unshift(band) // 띠 칸은 아래 채움 칸으로 들어간다
     const numRows = rowYs.length - 1, numCols = colXs.length - 1
