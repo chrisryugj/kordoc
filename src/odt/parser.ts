@@ -3,7 +3,7 @@ import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
-import { escapeLiteralTags } from "../script-tags.js"
+import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
@@ -277,6 +277,65 @@ function readHiddenStyles(...roots: (Element | undefined)[]): HiddenStyles {
   return hidden
 }
 
+/**
+ * 글자 스타일 이름 → 첨자(style:text-position "super 58%"·"sub 58%"·"33% 58%"). 숨김처럼 부모 스타일에서 물려받는다.
+ * null 은 보통 위치("0% 100%")로 바깥 span 의 첨자를 끈다
+ */
+function readScriptStyles(...roots: (Element | undefined)[]): Map<string, ScriptKind | null> {
+  const declared = new Map<string, { position?: ScriptKind | null; parent: string }>()
+  for (const root of roots) {
+    if (!root || root.namespaceURI !== OFFICE) continue
+    for (const group of elementChildren(root)) {
+      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
+      for (const el of elementChildren(group)) {
+        if (el.namespaceURI !== STYLE || el.localName !== "style" || el.getAttributeNS(STYLE, "family") !== "text") continue
+        const name = el.getAttributeNS(STYLE, "name")
+        if (!name) continue
+        const position = child(el, STYLE, "text-properties")?.getAttributeNS(STYLE, "text-position")
+        declared.set(name, { position: position ? textPosition(position) : undefined, parent: el.getAttributeNS(STYLE, "parent-style-name") ?? "" })
+      }
+    }
+  }
+  // 사슬의 각 단은 한 번만 읽는다(readHiddenStyles 와 같다)
+  const resolved = new Map<string, ScriptKind | null | undefined>()
+  const out = new Map<string, ScriptKind | null>()
+  for (const name of declared.keys()) {
+    const path: string[] = []
+    const onPath = new Set<string>()
+    let value: ScriptKind | null | undefined
+    for (let at: string | undefined = name; at !== undefined;) {
+      if (resolved.has(at)) { value = resolved.get(at); break }
+      const style = declared.get(at)
+      if (!style || onPath.has(at)) break
+      path.push(at)
+      onPath.add(at)
+      if (style.position !== undefined) { value = style.position; break }
+      at = style.parent || undefined
+    }
+    for (const step of path) resolved.set(step, value)
+    if (value !== undefined) out.set(name, value)
+  }
+  return out
+}
+
+/** style:text-position 첫 값: super·sub 또는 기준선에서 올린 비율(음수는 내림) */
+function textPosition(value: string): ScriptKind | null {
+  const head = value.trim().split(/\s+/)[0]
+  if (head === "super") return "sup"
+  if (head === "sub") return "sub"
+  const shift = parseFloat(head)
+  return shift > 0 ? "sup" : shift < 0 ? "sub" : null
+}
+
+/**
+ * 첨자 표지의 "<" 자리. 문단 끝 escapeLiteralTags(span 경계에서 나뉜 원문 글자 "<sub>" 까지)가 파서 표지를 건드리지 않게
+ * 표지에는 이 글자를 쓰고 이스케이프 뒤 "<" 로 바꾼다. U+FFFE·U+FFFF 는 XML 글자가 아니라 원문에서 걷는다
+ */
+const SCRIPT_LT = "\uFFFE"
+function markScript(text: string, kind: ScriptKind): string {
+  return wrapScript(text.replace(/</g, "\uFFFF"), kind).replace(/</g, SCRIPT_LT).replace(/\uFFFF/g, "<")
+}
+
 interface CellLayout {
   element: Element
   colAddr: number
@@ -341,6 +400,7 @@ class OdtReader {
     private readonly styles: ListStyles,
     private readonly options?: ParseOptions,
     private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
+    private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
   ) {}
 
   private countText(length: number, copies: number): void {
@@ -388,8 +448,8 @@ class OdtReader {
       }
       openMemos.length = 0
       plain = ""
-      // span·CDATA 경계에서 나뉜 태그 모양 원문 글자까지 이스케이프한다.
-      const text = escapeLiteralTags(joined)
+      // span·CDATA 경계에서 나뉜 태그 모양 원문 글자까지 이스케이프한다. 첨자 표지는 그 뒤에 "<" 로(markScript)
+      const text = joined.includes(SCRIPT_LT) ? tidyScriptTags(escapeLiteralTags(joined).replaceAll(SCRIPT_LT, "<")) : escapeLiteralTags(joined)
       this.countText(text.length - joined.length, copies)
       if (text || notes.length || keepEmpty) {
         const block: IRBlock = text && headingLevel !== undefined
@@ -410,7 +470,8 @@ class OdtReader {
       pendingSpace = false
     }
     // 숨긴 글은 내지 않는다 — DOCX w:vanish 와 같은 정책. 숨긴 문단 안에서도 글자 스타일이 보이게 되돌릴 수 있다.
-    const visit = (el: Element, level: number, link?: InlineLink, hidden = false): void => {
+    // 첨자(script)는 글자 스타일 style:text-position 으로, 바깥 span 에서 물려받는다
+    const visit = (el: Element, level: number, link?: InlineLink, hidden = false, script: ScriptKind | null = null): void => {
       checkDepth(level)
       for (let node = el.firstChild; node; node = node.nextSibling) {
         if (hidden) {
@@ -420,7 +481,7 @@ class OdtReader {
           }
           const inline = node as Element
           if (node.nodeType === 1 && inline.namespaceURI === TEXT && inline.localName === "span") {
-            visit(inline, level + 1, link, this.spanHidden(inline, hidden))
+            visit(inline, level + 1, link, this.spanHidden(inline, hidden), this.spanScript(inline, script))
           } else if (node.nodeType === 1 && inline.namespaceURI === TEXT && inline.localName !== "note") {
             if (inline.textContent?.trim()) this.hiddenTextSkipped = true
           }
@@ -431,7 +492,8 @@ class OdtReader {
           const value = (node.nodeValue ?? "").replace(whitespace, " ")
           if (value.startsWith(" ")) pendingSpace = true
           const bare = value.replace(/^ | $/g, "")
-          add(escapeLiteralDollar(bare), bare)
+          const piece = escapeLiteralDollar(bare.replace(/[\uFFFE\uFFFF]/g, ""))
+          add(script ? markScript(piece, script) : piece, bare)
           if (value.endsWith(" ")) pendingSpace = true
           continue
         }
@@ -474,11 +536,11 @@ class OdtReader {
           case "a": {
             const href = sanitizeHref(inline.getAttributeNS(XLINK, "href") ?? "")
             if (!href) {
-              visit(inline, level + 1, link)
+              visit(inline, level + 1, link, false, script)
               break
             }
             const activeLink = { href, start: parts.length }
-            visit(inline, level + 1, activeLink)
+            visit(inline, level + 1, activeLink, false, script)
             finishLink(activeLink)
             break
           }
@@ -491,10 +553,10 @@ class OdtReader {
           case "number":
             break
           case "span":
-            visit(inline, level + 1, link, this.spanHidden(inline, false))
+            visit(inline, level + 1, link, this.spanHidden(inline, false), this.spanScript(inline, script))
             break
           default:
-            visit(inline, level + 1, link)
+            visit(inline, level + 1, link, false, script)
         }
       }
     }
@@ -502,6 +564,13 @@ class OdtReader {
     visit(element, depth, undefined, !!paragraphStyle && this.hiddenStyles.paragraph.has(paragraphStyle))
     emit(element.localName === "p" && !blocks.length && !!this.options?.keepEmptyParagraphs)
     return blocks
+  }
+
+  /** 글자 스타일이 첨자 위치를 정하면 그 값, 아니면 바깥 span 의 첨자를 따른다 */
+  private spanScript(span: Element, inherited: ScriptKind | null): ScriptKind | null {
+    const name = span.getAttributeNS(TEXT, "style-name")
+    const own = name ? this.scriptStyles.get(name) : undefined
+    return own === undefined ? inherited : own
   }
 
   /** 글자 스타일이 숨김을 정하면 그 값, 아니면 둘레(문단·바깥 span)의 숨김을 따른다 */
@@ -803,7 +872,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   }
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content))
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content))
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
