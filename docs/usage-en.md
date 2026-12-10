@@ -84,7 +84,7 @@ if (result.success) {
 
 | Option | CLI | Description |
 | --- | --- | --- |
-| `pages` | `-p, --pages` | `"1-3"` · `"1,3,5-7"` · `[1, 5, 10]` — real pages for PDF and Hancom-saved files, section approximation without a typesetting cache. DOCX: the pages Word laid out (no filtering when the document has no page numbers) |
+| `pages` | `-p, --pages` | `"1-3"` · `"1,3,5-7"` · `[1, 5, 10]` · `5` (one page). Real pages for PDF and Hancom-saved files, section approximation without a typesetting cache. DOCX: the pages Word laid out (no filtering when the document has no page numbers) |
 | `ocr` | `--ocr-mode <mode>` | default: scanned pages + text in large images (when the model is cached) · `true`: + small images and logos (~18MB model auto-download) · `"force"`: every page · `false`: off · function: external OCR · images embedded in HWP/HWPX are read only with `true`, `"force"` or a function (default: source text only; images in DOCX and other formats are not covered) |
 | `ocrLines` | `--ocr-lines` · `--ocr-lines-all` | built-in OCR lines (box, confidence) as `result.ocrLines` (PDF, images). `"all"` also lists lines dropped for low confidence with `dropped: true` — see [OCR lines and models](#ocr-lines-and-models) |
 | `ocrLineCandidates` | `--ocr-line-candidates <n>` | extends `ocrLines` — up to n (1–5) ranked readings from the recognizer per line as `candidates: [{ text, probability }]`. Used with `ocrLines` — see [OCR lines and models](#ocr-lines-and-models) |

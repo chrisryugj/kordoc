@@ -238,13 +238,14 @@ export interface DocumentMetadata {
 export interface ParseOptions {
   /**
    * 파싱할 페이지/섹션 범위 (1-based).
+   * - 숫자: 5 (쪽 하나)
    * - 배열: [1, 2, 3]
    * - 문자열: "1-3", "1,3,5-7"
    *
    * PDF: 정확한 페이지 단위. HWP/HWPX: 섹션 단위 근사치.
    * DOCX: Word 가 저장한 조판 쪽 — 쪽을 매기지 않은 문서(표지 없음·app.xml Pages 와 쪽 수 다름)는 거르지 않는다.
    */
-  pages?: number[] | string
+  pages?: number | number[] | string
   /** 이미지 기반 PDF OCR (선택).
    *  - 지정 안 함(기본): 내장 모델이 이미 캐시에 있으면(`kordoc models` 로 받았거나 앞서 `ocr: true` 로 받은 경우) 텍스트층이
    *    없는 쪽(스캔·글자를 곡선으로 그린 쪽)과 글 없는 큰 그림(쪽 면적 5% 넘는) 속 글을 자동 인식한다. 모델이 없으면 다운로드하지

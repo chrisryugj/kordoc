@@ -3,13 +3,15 @@
 /**
  * 페이지 범위 지정을 1-based Set<number>로 변환.
  *
- * @param spec - [1,2,3] 또는 "1-3" 또는 "1,3,5-7"
+ * @param spec - 5 또는 [1,2,3] 또는 "1-3" 또는 "1,3,5-7"
  * @param maxPages - 최대 페이지 수 (클램핑 상한)
  * @returns 1-based 페이지 번호 Set
  */
-export function parsePageRange(spec: number[] | string, maxPages: number): Set<number> {
+export function parsePageRange(spec: number | number[] | string, maxPages: number): Set<number> {
   const result = new Set<number>()
   if (maxPages <= 0) return result
+  // 쪽 하나를 숫자로(pages: 5). 종전엔 배열·문자열만 보아 있는 쪽인데도 빈 결과였다
+  if (typeof spec === "number") spec = [spec]
 
   if (Array.isArray(spec)) {
     for (const n of spec) {
@@ -44,12 +46,13 @@ export function parsePageRange(spec: number[] | string, maxPages: number): Set<n
  * 쪽 지정(parsePageRange 와 같은 문법)에서 작은 번호부터 n 쪽. 문서 쪽 수를 모를 때 쓴다(문서보다 큰 번호는 부르는 쪽이 거른다).
  * 큰 범위("1-100000")를 다 펼치지 않는다
  */
-export function firstPages(spec: number[] | string, n: number): number[] {
+export function firstPages(spec: number | number[] | string, n: number): number[] {
   const got = new Set<number>()
   const add = (start: number, end: number): void => {
     const from = Math.max(1, start)
     for (let p = from; p <= end && p < from + n; p++) got.add(p)
   }
+  if (typeof spec === "number") spec = [spec]
   if (Array.isArray(spec)) {
     for (const x of spec) add(Math.round(x), Math.round(x))
   } else if (typeof spec === "string") {
@@ -71,8 +74,9 @@ export function firstPages(spec: number[] | string, n: number): number[] {
  * 페이지 상한을 우회해 거대한 범위만큼 메모리를 쓰므로 구간 교차만 검사한다.
  * 배열의 Math.round, 단일 문자열의 parseInt 등 parsePageRange의 기존 문법은 그대로 유지한다.
  */
-export function hasRequestedPagesAfter(spec: number[] | string, maxParsed: number, total: number): boolean {
+export function hasRequestedPagesAfter(spec: number | number[] | string, maxParsed: number, total: number): boolean {
   if (total <= 0 || total <= maxParsed) return false
+  if (typeof spec === "number") spec = [spec]
   const beyond = (page: number): boolean => page >= 1 && page <= total && page > maxParsed
   if (Array.isArray(spec)) return spec.some(n => beyond(Math.round(n)))
   if (typeof spec !== "string" || spec.trim() === "") return false
