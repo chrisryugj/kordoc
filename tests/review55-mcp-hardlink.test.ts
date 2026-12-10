@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { writeFile, readFile, link, mkdir, copyFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
-import { markdownToHwpx } from "../src/index.js"
+import { markdownToHwpx, parse } from "../src/index.js"
 import { call, withRoot } from "./review46-mcp.js"
 
 const sha = async (p: string) => createHash("sha256").update(await readFile(p)).digest("hex")
@@ -115,6 +115,20 @@ test("place_seal: 출력이 도장 그림의 하드 링크면 거절", async () 
     const before = await sha(seal)
     await link(seal, join(root, "도장.hwpx"))
     await refused("place_seal", { file_path: src, image_path: seal, output_path: join(root, "도장.hwpx") }, seal, before)
+  })
+})
+
+test("patch_document: 출력이 image_dir 에서 읽은 교체 그림의 하드 링크면 거절", async () => {
+  await withRoot(async root => {
+    const src = join(root, "원본.hwpx")
+    await writeFile(src, Buffer.from(await markdownToHwpx("# 제목\n\n![image](a.png)\n\n끝 문단\n", { images: { "a.png": new Uint8Array(PNG) } })))
+    const parsed = await parse(await readFile(src), { layoutTables: "keep" })
+    assert.ok(parsed.success)
+    const old = /!\[image\]\(([^)]+)\)/.exec(parsed.markdown)![1]
+    const fresh = join(root, "new.png")
+    await writeFile(fresh, PNG)
+    await link(fresh, join(root, "고친.hwpx"))
+    await refused("patch_document", { file_path: src, edited_markdown: parsed.markdown.replace(`(${old})`, "(new.png)"), image_dir: root, output_path: join(root, "고친.hwpx") }, fresh, await sha(fresh))
   })
 })
 
