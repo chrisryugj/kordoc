@@ -75,7 +75,7 @@ jobs:
           docker run --rm --runtime=runsc --network=none -v "$PWD":/w:ro -w /w node:24 sh tests/gvisor/assert-gvisor.sh
           if docker run --rm --runtime=runc --network=none -v "$PWD":/w:ro -w /w node:24 sh tests/gvisor/assert-gvisor.sh; then exit 1; fi
       - name: npm test (gVisor·네트워크 없음)
-        run: docker run --rm --runtime=runsc --network=none -v "$PWD":/w -w /w node:24 sh -c 'sh tests/gvisor/assert-gvisor.sh && npm test'
+        run: docker run --rm --runtime=runsc --network=none -e CI=true -v "$PWD":/w -w /w node:24 sh -c 'sh tests/gvisor/assert-gvisor.sh && npm test'
       - name: KORDOC_SANDBOX=gvisor 경로 (격리 신호·네트워크 차단·호스트 파일 보호·실패 시 멈춤)
         run: sudo env "PATH=$PATH" bash tests/gvisor/opt-in.sh
 
