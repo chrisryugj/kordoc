@@ -3,7 +3,8 @@
  */
 
 import { createRequire } from "module"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import JSZip from "jszip"
 import { hwpToHwpx } from "../src/index.js"
@@ -58,9 +59,12 @@ export async function partsOf(hwp: Uint8Array, ...names: string[]): Promise<stri
   return Promise.all(names.map(async n => (await zip.file(n)?.async("string")) ?? ""))
 }
 
-/** 코퍼스 짝(.hwp·.hwpx) — 없으면 null (코퍼스는 gitignore) */
+/** 코퍼스 짝(.hwp·.hwpx) — "폴더/이름 앞부분"으로 찾는다(이름에 든 문장 부호를 시험에 옮겨 적지 않게). 없으면 null (코퍼스는 gitignore) */
 export function corpusPair(rel: string): { hwp: Uint8Array; hwpx: Buffer } | null {
-  const base = fileURLToPath(new URL(`../bench/corpus/${rel}`, import.meta.url))
-  if (!existsSync(base + ".hwp") || !existsSync(base + ".hwpx")) return null
-  return { hwp: new Uint8Array(readFileSync(base + ".hwp")), hwpx: readFileSync(base + ".hwpx") }
+  const slash = rel.lastIndexOf("/")
+  const dir = fileURLToPath(new URL(`../bench/corpus/${rel.slice(0, slash)}/`, import.meta.url))
+  if (!existsSync(dir)) return null
+  const name = readdirSync(dir).find(f => f.startsWith(rel.slice(slash + 1)) && f.endsWith(".hwp") && existsSync(join(dir, f + "x")))
+  if (!name) return null
+  return { hwp: new Uint8Array(readFileSync(join(dir, name))), hwpx: readFileSync(join(dir, name + "x")) }
 }

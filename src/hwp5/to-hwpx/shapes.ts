@@ -7,7 +7,7 @@
  * 변환 행렬은 단정밀도로 줄여 소수 여섯째 자리까지.
  */
 
-import { Cur, type RecNode, readParamSet, subSet, el, escText, color, pick, bit, bits, BORDER_TYPES } from "./util.js"
+import { Cur, type RecNode, type ParamSet, readParamSet, subSet, el, escText, color, pick, bit, bits, BORDER_TYPES } from "./util.js"
 import { fillBrushXml } from "./header.js"
 import { TAG, paragraphsXml } from "./section.js"
 import { type ConvertContext, type ObjCommon, readObjCommon, objHeadAttrs, objPlacementXml, subListAttrs, listGroups, captionXml } from "./controls.js"
@@ -281,6 +281,25 @@ function oleXml(comp: RecNode, k: Component, head: Array<[string, string | numbe
   return `<hp:switch><hp:case hp:required-namespace="${CHART_NS}">${chartEl}</hp:case><hp:default>${ole}</hp:default></hp:switch>`
 }
 
+/**
+ * 매개변수 묶음 → hp:parameterset(묶음 안 묶음은 hp:listParam, 문자열은 hp:stringParam 원문 그대로). 한글 저장본에서 본 꼴만 쓴다 —
+ * 다른 종류의 항목(수·배열)이 있으면 null
+ */
+function paramSetXml(name: number, set: ParamSet, tag: "hp:parameterset" | "hp:listParam"): string | null {
+  const keys = Object.keys(set)
+  let inner = ""
+  for (const k of keys) {
+    const v = set[Number(k)]
+    if (typeof v === "string") inner += el("hp:stringParam", [["name", k]], escText(v))
+    else if (v && typeof v === "object" && !Array.isArray(v)) {
+      const x = paramSetXml(Number(k), v, "hp:listParam")
+      if (x === null) return null
+      inner += x
+    } else return null
+  }
+  return el(tag, [["cnt", keys.length], ["name", name]], inner)
+}
+
 /** 'gso ' 컨트롤 → 개체 요소 */
 export function gsoXml(node: RecNode, ctx: ConvertContext): string {
   const o = readObjCommon(node)
@@ -291,5 +310,8 @@ export function gsoXml(node: RecNode, ctx: ConvertContext): string {
   if (!comp) return ""
   const capIdx = node.kids.indexOf(comp)
   const cap = listGroups(node.kids.slice(0, capIdx))[0]
-  return shapeXml(comp, o, description, ctx, cap ? captionXml(cap, ctx) : "")
+  // 컨트롤 바로 아래(개체 요소 앞) 매개변수 묶음은 개체 요소 끝(설명·캡션 뒤)에 hp:parameterset 으로 둔다
+  const cd = node.kids.slice(0, capIdx).find(k => k.rec.tagId === TAG_CTRL_DATA)
+  const params = cd && cd.rec.data.length >= 2 ? paramSetXml(cd.rec.data.readUInt16LE(0), readParamSet(cd.rec.data, { o: 0 }), "hp:parameterset") ?? "" : ""
+  return shapeXml(comp, o, description, ctx, (cap ? captionXml(cap, ctx) : "") + params)
 }
