@@ -126,7 +126,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   // 1차 아웃라인(스킴 미정) — 본문 □ 부호 자동감지용. 업무보고는 h3~h6 을 서식 틀로, 인용문은 어디서나 요약박스로
   const pre = buildOutline(blocks, isMinistry
     ? { gaejosik: true, consumeTitle: true, summaryFromQuote: true, quoteBox: true, headingFrames: true, keepMarkers: true }
-    : { gaejosik: true, consumeTitle: true, summaryFromQuote: isReport, ...(isBangchim ? { headingFrames: true, keepMarkers: true, numbered: true } : {}), ...(isGwangjin ? { callouts: true, listUnderMarker: true } : {}) })
+    : { gaejosik: true, consumeTitle: true, summaryFromQuote: isReport, ...(isBangchim ? { headingFrames: true, keepMarkers: true, numbered: true, dashUnderHeading: true } : {}), ...(isGwangjin ? { callouts: true, listUnderMarker: true } : {}) })
   const scheme = pickScheme(g, pre.hasBoxMarkers, pre.numbered)
   const gaejosik = scheme.kind === "gaejosik"
   const raw: Outline = gaejosik ? pre : buildOutline(blocks, { gaejosik: false, consumeTitle: true, summaryFromQuote: false })

@@ -154,6 +154,9 @@ export interface OutlineOptions {
   listUnderMarker?: boolean
   /** 숫자 위계 원고(numberRanks)면 숫자 부호를 보존한 항목으로 — 서울 방침서 */
   numbered?: boolean
+  /** □·ㅇ 를 글자로 쓴 원고에서 앞에 부호 항목이 없는 "- …" 목록(소제목·서술 문단 바로 아래)은 - 단계(2)로: 서울 방침서.
+   *  이런 원고의 "-" 는 마크다운 목록 문법과 겹친 셋째 단계 부호다 */
+  dashUnderHeading?: boolean
   /** "⇒ …" 줄은 결론 상자, 요약이 아닌 본문 인용문은 참고 상자로: 광진구 보고서 */
   callouts?: boolean
 }
@@ -197,6 +200,11 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   }
   const keep = !!opts.keepMarkers
   const ranks = opts.numbered ? numberRanks(blocks) : null
+  const boxDoc = !!opts.dashUnderHeading && blocks.some((b) => {
+    if (b.type !== "paragraph" && b.type !== "list_item") return false
+    const lm = parseLeadingMarker((b.text ?? "").trim())
+    return lm.kind === "box" && lm.depth <= 1
+  })
 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
@@ -244,7 +252,10 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         let base = headingDepth >= 0 ? headingDepth + 1 : 0
         let indent = b.indent ?? 0
         if (opts.headingFrames || opts.listUnderMarker) {
-          if (listBase < 0) { listBase = lastExplicitDepth + 1; listIndent = lastExplicitDepth >= 0 ? indent : 0 }
+          if (listBase < 0) {
+            listBase = lastExplicitDepth >= 0 || !boxDoc || b.ordered || b.marker !== "-" ? lastExplicitDepth + 1 : 2
+            listIndent = lastExplicitDepth >= 0 || listBase === 2 ? indent : 0
+          }
           base = listBase
           indent = Math.max(0, indent - listIndent)
         }
