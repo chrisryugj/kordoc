@@ -1,184 +1,42 @@
 /** HWP 5.x 본문 파서 — 섹션 레코드 → 문단 리스트·컨트롤 디스패치(표·그리기 개체·수식·각주·머리말·필드) → IRBlock */
 
-import { tidyScriptTags, type ScriptKind } from "../script-tags.js"
+import { tidyScriptTags } from "../script-tags.js"
 import {
-  extractEquationText, createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
-  TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_EQEDIT, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
-  TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_MEMO_LIST, TAG_FOOTNOTE_SHAPE, fileTimeText, extractText, type HwpRecord, type HwpDocInfo, type IndexedControlResolver, type ParaTextState,
+  createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
+  TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
+  TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_FOOTNOTE_SHAPE, type HwpRecord, type HwpDocInfo, type IndexedControlResolver,
 } from "./record.js"
-import { NumberingState, expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
-import { hwpEquationToLatex } from "./equation.js"
-import { mathSpan } from "../math-span.js"
+import { expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
 import {
-  buildTable, claimTableCells, flattenLayoutTables, markNonLayoutTable, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget,
-  type TableCellBudget,
+  buildTable, claimTableCells, flattenLayoutTables, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS,
 } from "../table/builder.js"
 import {
   INLINE_TABLE_MARK, addressedGridSize, blocksPlainText, buildAddressedTable, cellTextFromBlocks, emitParagraphBlocks,
 } from "./ir-assemble.js"
-import type { CellContext, IRBlock, IRTable, IRSpan, MemoNote, ParseOptions, ParseWarning, InlineStyle } from "../types.js"
-import type { Edges } from "../table/layout-frames.js"
-import { applyZoneEdges, type CellZone } from "../table/cell-zones.js"
+import type { IRBlock, IRTable, ParseOptions, ParseWarning } from "../types.js"
+import { applyZoneEdges } from "../table/cell-zones.js"
 import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
 import { collectImageBlocks } from "./images.js"
+import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type ParsedCtrl } from "./body-state.js"
+import {
+  CTRL_TBL, CTRL_GSO, CTRL_PIC, CTRL_EQED, CTRL_HEAD, CTRL_FOOT, CTRL_FN, CTRL_EN, CTRL_ATNO, CTRL_NWNO, CTRL_PGNP, CTRL_PGHD,
+  CTRL_IDXM, CTRL_BOKM, CTRL_TCPS, CTRL_TDUT, CTRL_TCMT, CTRL_SECD, CTRL_COLD, CTRL_FORM, CTRL_OLE, NO_SPAN_CTRLS, TEXT_CTRLS,
+  isFieldCtrlId, normalizeCtrlId, fillMemoTexts, wcharAt, applyFieldEffect, isClickHereGuideText,
+} from "./body-ctrl.js"
+import {
+  extractEquationFromSlice, nestedText, A4_HEIGHT, keepUnlessPageSpanning, tableRowCap, tableZones, arrangeCells, pictureToImageBlock,
+  type Hwp5Cell,
+} from "./body-objects.js"
+import { scriptLookup, deletedLookup, emphasisLookup, emphasisSpans, resolveCharStyle } from "./body-style.js"
 
-/** 중첩표/글상자 재귀 깊이 상한 — 표 "중첩 단계" 기준.
- *  실무 문서 중첩은 2~3단이라 8이면 충분하며, 바이너리 파싱 비용상
- *  filler/소스맵(16)보다 보수적으로 둔다. hwpx MAX_XML_DEPTH(200)는
- *  XML 요소 깊이라 좌표계가 다름 — 상수 통일 대상 아님 */
-const MAX_NEST_DEPTH = 8
-
-// ─── 컨트롤 ID (u32 LE 정규화) ───────────────────────
-// HWP는 ctrl_id를 DWORD(LE)로 저장한다. "tbl "은 파일에 [0x20,0x6c,0x62,0x74](" lbt")로
-// 기록되므로, readUInt32LE로 읽으면 BE 문자열 상수 0x74626c20과 일치한다 (rhwp tags.rs 방식).
-
-/** 4바이트 ASCII 문자열 → u32 컨트롤 ID 상수 ("tbl " → 0x74626c20) */
-function cid(s: string): number {
-  return ((s.charCodeAt(0) << 24) | (s.charCodeAt(1) << 16) | (s.charCodeAt(2) << 8) | s.charCodeAt(3)) >>> 0
-}
-
-const CTRL_TBL = cid("tbl ")    // 표
-const CTRL_GSO = cid("gso ")    // 그리기 개체 (그림/글상자)
-const CTRL_PIC = cid("$pic")    // 그리기 개체 첫 SHAPE_COMPONENT 의 그림 표지 (묶음은 "$con")
-const CTRL_EQED = cid("eqed")   // 수식
-const CTRL_HEAD = cid("head")   // 머리말
-const CTRL_FOOT = cid("foot")   // 꼬리말
-const CTRL_FN = cid("fn  ")     // 각주
-const CTRL_EN = cid("en  ")     // 미주
-const CTRL_ATNO = cid("atno")   // 자동 번호
-const CTRL_NWNO = cid("nwno")   // 새 번호
-const CTRL_PGNP = cid("pgnp")   // 쪽 번호 위치
-const CTRL_PGHD = cid("pghd")   // 감추기
-const CTRL_IDXM = cid("idxm")   // 찾아보기 표식
-const CTRL_BOKM = cid("bokm")   // 책갈피
-const CTRL_TCPS = cid("tcps")   // 글자 겹침
-const CTRL_TDUT = cid("tdut")   // 덧말
-const CTRL_TCMT = cid("tcmt")   // 숨은 설명
-const CTRL_SECD = cid("secd")   // 구역 정의
-const CTRL_COLD = cid("cold")   // 단 정의
-const CTRL_FORM = cid("form")   // 양식 개체
-const CTRL_OLE = cid("ole ")    // OLE 개체
-const FIELD_HLK = cid("%hlk")   // 필드: 하이퍼링크
-const FIELD_CLK = cid("%clk")   // 필드: 누름틀
-const FIELD_UNK = cid("%unk")   // 필드: 그 밖(메모 "MEMO/…" 명령)
-/**
- * HWPX run-spans 가 강조를 내지 않는 문단의 컨트롤 — run 자식이 되는 개체(표·그리기·수식·양식·OLE·글자 겹침·덧말)와 글을 담은 ctrl:
- * 찾아보기 표식·필드('%' 로 시작)는 열쇠·매개변수 글을 늘 담고, 각주·미주·머리말·꼬리말·숨은 설명은 안쪽 문단에 글이 있을 때만
- */
-const NO_SPAN_CTRLS = new Set([cid("tbl "), cid("gso "), cid("eqed"), cid("form"), cid("ole "), cid("tcps"), cid("tdut"), cid("idxm")])
-const TEXT_CTRLS = new Set([cid("fn  "), cid("en  "), cid("head"), cid("foot"), cid("tcmt")])
-
-const KNOWN_CTRL_IDS = new Set([
-  CTRL_TBL, CTRL_GSO, CTRL_EQED, CTRL_HEAD, CTRL_FOOT, CTRL_FN, CTRL_EN,
-  CTRL_ATNO, CTRL_NWNO, CTRL_PGNP, CTRL_PGHD, CTRL_IDXM, CTRL_BOKM,
-  CTRL_TCPS, CTRL_TDUT, CTRL_TCMT, CTRL_SECD, CTRL_COLD, CTRL_FORM, CTRL_OLE,
-])
-
-/** 필드 컨트롤 여부 (첫 바이트 '%') */
-function isFieldCtrlId(id: number): boolean {
-  return (id >>> 24) === 0x25
-}
-
-/** 바이트 순서 뒤집기 — 비표준 작성기의 BE 저장 ctrl_id 방어 */
-function swap32(id: number): number {
-  return (((id & 0xff) << 24) | (((id >>> 8) & 0xff) << 16) | (((id >>> 16) & 0xff) << 8) | ((id >>> 24) & 0xff)) >>> 0
-}
-
-/** LE로 읽은 ctrl_id를 정규화 — 알려진 ID/필드가 아니고 스왑하면 일치할 때만 스왑 */
-function normalizeCtrlId(raw: number): number {
-  if (KNOWN_CTRL_IDS.has(raw) || isFieldCtrlId(raw)) return raw
-  const sw = swap32(raw)
-  if (KNOWN_CTRL_IDS.has(sw) || isFieldCtrlId(sw)) return sw
-  return raw
-}
-
-// ─── 수식 ────────────────────────────────────────────
-
-function formatEquationForMarkdown(equation: string): string {
-  return mathSpan(hwpEquationToLatex(equation))
-}
-
-/** 컨트롤 자식 레코드 범위에서 EQEDIT 수식 추출 */
-function extractEquationFromSlice(records: HwpRecord[], start: number, end: number): string | null {
-  for (let i = start; i < end; i++) {
-    if (records[i].tagId !== TAG_EQEDIT) continue
-    const equation = extractEquationText(records[i].data)
-    return equation ? formatEquationForMarkdown(equation) : null
-  }
-  return null
-}
+// 나눈 모듈의 이름을 이 파일에서도 그대로 내보낸다(바깥 import 줄 유지)
+export { createHwp5DocState, type Hwp5DocState } from "./body-state.js"
+export { unfilledClickHereGuide, isClickHereGuideText } from "./body-ctrl.js"
+export { hasRealStrike, hasRealUnderline } from "./body-style.js"
 
 // ─── 본문 파싱 (문단 리스트 + 컨트롤 디스패치) ───────
-
-/** 문서 전역 파싱 상태 — 섹션 간 유지 (번호 카운터, 머리말/꼬리말 등) */
-export interface Hwp5DocState {
-  numbering: NumberingState
-  /** 구역 정의(secd)의 개요 번호 ID */
-  outlineNumberingId: number
-  /** 자동 번호 종류(0=쪽,1=각주,2=미주,3=그림,4=표,5=수식)별 다음 번호 */
-  autoCounters: Map<number, number>
-  /** 구역 정의의 주석 번호 모양 코드(표 134) — 1=각주·2=미주 (secd 자식 FOOTNOTE_SHAPE 첫째·둘째) */
-  noteFormats: Map<number, number>
-  headerTexts: Set<string>
-  /** 목차 항목 글 — 표 칸에서 풀려 나온 문단도 제목 추정에서 뺀다 (#121, HWPX SectionShared.tocTexts 와 같은 구실) */
-  tocTexts: Set<string>
-  headerBlocks: IRBlock[]
-  footerBlocks: IRBlock[]
-  /** 표 후행 빈 열(앵커 있는 입력란) 보존 — ParseOptions.keepTrailingEmptyCols (#47) */
-  keepTrailingEmptyCols?: boolean
-  /** 미기입 누름틀 안내문도 본문에 — ParseOptions.includeFieldPlaceholders (#92) */
-  includeFieldPlaceholders?: boolean
-  /** 메모 (#180) — 붙은 글은 문단을 읽을 때, 메모 글은 구역 끝 메모 목록에서 채운다 */
-  memos: MemoNote[]
-  /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
-  oleBlocks?: (storageId: number) => IRBlock[]
-  /** OLE 개체 storageId → 처음 그 개체 표를 낸 개체 레코드. 다른 레코드가 같은 개체를 다시 가리키면 표를 다시 내지 않는다(경고는 개체마다 한 번) */
-  oleFirst?: Map<number, { first: unknown; warned: boolean }>
-  /** 변경 추적 문서(FileHeader 플래그) — 영역 태그의 지운 구간 글을 내지 않는다(HWPX deleteBegin~deleteEnd 와 같은 최종본) */
-  trackChanges?: boolean
-  /** 지운 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
-  deletedWarned?: boolean
-  /** 변경 추적으로 지운 그림의 BinData 스토리지 ID — 미참조 그림 스윕이 되살리지 않게 뺀다 (HWPX deletedImageRefs 대칭) */
-  deletedImageIds?: Set<number>
-  /** 문서 표 격자 칸 예산 (HWP3·HWPX 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */
-  tableBudget: TableCellBudget
-}
-
-export function createHwp5DocState(): Hwp5DocState {
-  return {
-    numbering: new NumberingState(),
-    outlineNumberingId: 0,
-    autoCounters: new Map(),
-    noteFormats: new Map(),
-    headerTexts: new Set(),
-    tocTexts: new Set(),
-    headerBlocks: [],
-    footerBlocks: [],
-    memos: [],
-    tableBudget: newTableCellBudget(),
-  }
-}
-
-interface Hwp5Ctx {
-  docInfo: HwpDocInfo | null
-  warnings: ParseWarning[]
-  sectionNum: number
-  doc: Hwp5DocState
-  depth: number
-  /** 현재 페이지 (#66) — layout 모드에서 top-level 문단마다 갱신, 셀/중첩은 호스트 상속.
-   *  섹션 근사 모드에선 sectionNum 고정 */
-  page: number
-  /** 프리패스 페이지 맵 — base: 이전 섹션 누적 페이지, pageAtPara: top-level 문단 순번별 페이지 */
-  pageMap?: { base: number; pageAtPara: number[] }
-  /** 지금까지 만난 top-level 문단 수 (pageAtPara 인덱스) */
-  topOrdinal: number
-  /** 표 CTRL_HEADER 레코드 인덱스 → sourceId (table-ids.ts 프리패스, 렌더 region 조인 키 #76) */
-  tableIds?: Map<number, string>
-  /** 글상자 바로 안 문단 — HWPX drawText 문단처럼 강조 span 없이 평문 (글상자 안 표 칸은 칸 경로라 다시 끈다) */
-  plainText?: boolean
-}
 
 /** 섹션 레코드 → IRBlock[] (테스트에서 직접 사용 가능하도록 export) */
 export function parseSection(
@@ -198,31 +56,6 @@ export function parseSection(
   const blocks = parseParagraphList(records, 0, records.length, ctx)
   if (ctx.doc.memos.length > memoStart) fillMemoTexts(records, ctx.doc.memos.slice(memoStart), ctx)
   return blocks
-}
-
-/**
- * 메모 글 — 구역 마지막 문단 밑의 메모 목록(MEMO_LIST 번호 → 크기 없는 LIST_HEADER → 문단들)에서 번호로 찾아 채운다 (#180,
- * HWP→HWPX 변환기 sectionXml 과 같은 읽기)
- */
-function fillMemoTexts(records: HwpRecord[], memos: MemoNote[], ctx: Hwp5Ctx): void {
-  const texts = new Map<number, string>()
-  for (let i = 0; i < records.length; i++) {
-    if (records[i].tagId !== TAG_MEMO_LIST || records[i].data.length < 4) continue
-    const num = records[i].data.readUInt32LE(0), level = records[i].level
-    let k = i + 1
-    if (records[k]?.tagId !== TAG_LIST_HEADER || records[k].level !== level) continue
-    // 메모 문단마다 PARA_TEXT 글만 (문단 머리 번호를 풀지 않는다: 본문 번호 카운터를 건드리지 않게)
-    const paras: string[] = []
-    for (k++; k < records.length && records[k].level >= level && records[k].tagId !== TAG_MEMO_LIST; k++) {
-      if (records[k].tagId !== TAG_PARA_HEADER || records[k].level !== level) continue
-      let t = ""
-      for (let e = k + 1; e < records.length && records[e].level > level; e++) if (records[e].tagId === TAG_PARA_TEXT) t += extractText(records[e].data)
-      t = t.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").replace(/[ \t]+/g, " ").trim()
-      if (t) paras.push(t)
-    }
-    texts.set(num, paras.join("\n"))
-  }
-  for (const m of memos) if (m.number !== undefined && texts.has(m.number)) m.text = texts.get(m.number)!
 }
 
 /**
@@ -251,36 +84,6 @@ function parseParagraphList(records: HwpRecord[], start: number, end: number, ct
     }
   }
   return blocks
-}
-
-/** 문단 내 CTRL_HEADER 1개의 파싱 상태 */
-interface ParsedCtrl {
-  /** 정규화된 컨트롤 ID (u32, BE 문자열 상수와 비교 가능) */
-  id: number
-  /** LE로 읽은 원본 ID — PARA_TEXT 인라인 컨트롤과의 대조용 */
-  idRaw: number
-  /** CTRL_HEADER 레코드 데이터 (ctrl_id 4바이트 포함) */
-  data: Buffer
-  childStart: number
-  childEnd: number
-  /** 인라인 치환 텍스트 (수식/자동번호/각주 마커) */
-  inlineText?: string
-  /** 문단 뒤에 붙는 블록 (표/이미지/글상자) */
-  afterBlocks?: IRBlock[]
-  /** 각주/미주 내용 ("1) 내용" 형식) */
-  footnote?: string
-  /** 각주/미주 본문 블록(머리 번호 포함, 그림 제외) — 주석 안 표를 IRBlock.footnoteBlocks 로 (#149) */
-  noteBlocks?: IRBlock[]
-  /** 주석 본문에 표가 있는가 */
-  noteHasTable?: boolean
-  /** 하이퍼링크 URL (%hlk) */
-  href?: string
-  /** 미기입 누름틀(%clk, 속성 bit 15 = 0)의 안내문 — 본문 run 에 같은 글이 있으면 값이 아니다 */
-  guide?: string
-  /** 메모('%unk' 필드 "MEMO/모양/번호/시각 하위/상위/작성자/") — 메모 글은 구역 끝 목록 (#180) */
-  memo?: Pick<MemoNote, "number" | "author" | "createdAt">
-  /** resolver 중복 매칭 방지 */
-  resolved?: boolean
 }
 
 /** 문단 1개 파싱 → [문단 블록?, ...컨트롤 파생 블록] */
@@ -638,29 +441,6 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
   }
 }
 
-/** WCHAR 1글자 읽기 (0이면 빈 문자열) */
-function wcharAt(data: Buffer, offset: number): string {
-  const code = data.readUInt16LE(offset)
-  return code > 0 ? String.fromCharCode(code) : ""
-}
-
-/**
- * 중첩 상한(MAX_NEST_DEPTH) 아래 개체의 글: 더 재귀하지 않고 레코드 범위의 문단 글을 줄로 잇는다(리터럴 $·< 는 문단 글과 같은 표지).
- * 종전엔 9단 중첩표 가장 안쪽 글이 경고 없이 빠졌다(같은 문서 HWPX 는 남는다)
- */
-function nestedText(records: HwpRecord[], start: number, end: number): string {
-  const lines: string[] = []
-  for (let i = start; i < end; i++) {
-    if (records[i].tagId !== TAG_PARA_TEXT) continue
-    const st = createParaTextState()
-    st.dollarMark = true
-    appendParaText(st, records[i].data)
-    const t = st.text.replace(/[ \t]+/g, " ").trim()
-    if (t) lines.push(t)
-  }
-  return lines.join("\n")
-}
-
 /** 컨트롤 자식에서 첫 LIST_HEADER 이후의 문단 리스트 파싱 (rhwp find_list_header_paragraphs) */
 function parseListHeaderParagraphs(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): IRBlock[] {
   if (ctx.depth >= MAX_NEST_DEPTH) {
@@ -722,104 +502,7 @@ function applyHeaderFooterEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hw
   else ctx.doc.footerBlocks.push(block)
 }
 
-/** 필드 컨트롤(%hlk/%clk 등) — command 파싱 (rhwp parse_field_control, 표 154) */
-function applyFieldEffect(ctrl: ParsedCtrl): void {
-  if (ctrl.id === FIELD_HLK) {
-    const command = parseFieldCommand(ctrl.data)
-    if (command) {
-      const url = hyperlinkUrlFromCommand(command)
-      if (url) ctrl.href = url
-    }
-  } else if (ctrl.id === FIELD_CLK) {
-    // 누름틀 — 속성 bit 15(내용 수정됨)가 꺼진 미기입 필드는 한컴이 안내문(command Direction)을 본문 run 으로
-    // 저장해 두고 화면에만 흐리게 그린다(인쇄·PDF 에 없음). 같은 글이면 값이 아니므로 parseParagraph 가 지운다
-    // (rhwp clear_initial_field_texts 와 같은 이중 조건 — 수정됨 비트 + 안내문 일치)
-    const guide = unfilledClickHereGuide(ctrl.data)
-    if (guide) ctrl.guide = guide
-  } else if (ctrl.id === FIELD_UNK) {
-    const command = parseFieldCommand(ctrl.data)
-    if (command?.startsWith("MEMO/")) {
-      const [, , num = "", low = "0", high = "0", author = ""] = command.split("/")
-      const memo: NonNullable<ParsedCtrl["memo"]> = {}
-      if (/^\d+$/.test(num)) memo.number = Number(num)
-      if (author) memo.author = author
-      if (Number(low) || Number(high)) memo.createdAt = fileTimeText(Number(low) >>> 0, Number(high) >>> 0)
-      ctrl.memo = memo
-    }
-  }
-  // 그 밖의 필드: anchor 텍스트는 PARA_TEXT에 있으므로 그대로 보존됨
-}
-
-/** 미기입 누름틀(%clk, 속성 bit 15 = 0)이면 그 안내문, 아니면 undefined — patch 소스맵도 이 규칙으로 안내문을 뺀다 */
-export function unfilledClickHereGuide(ctrlData: Buffer): string | undefined {
-  if (ctrlData.length < 8 || normalizeCtrlId(ctrlData.readUInt32LE(0)) !== FIELD_CLK || ctrlData.readUInt32LE(4) & (1 << 15)) return undefined
-  const command = parseFieldCommand(ctrlData)
-  return command ? clickHereGuide(command) : undefined
-}
-
-/** 누름틀 값 자리 글이 안내문 그대로인가 (끝 공백 차이는 같다고 본다) */
-export function isClickHereGuideText(text: string, guide: string): boolean {
-  return text === guide || text.trimEnd() === guide
-}
-
-/** 누름틀 command 의 안내문 — `Direction:wstring:<N>:` 뒤 N자 (UTF-16) */
-function clickHereGuide(command: string): string | undefined {
-  const m = /Direction:wstring:(\d+):/.exec(command)
-  if (!m) return undefined
-  const start = m.index + m[0].length
-  return command.slice(start, start + Number(m[1])) || undefined
-}
-
-/** 필드 CTRL_HEADER 데이터에서 command 추출 — ctrl_id(4) + 속성(4) + 기타(1) + len(u16) + UTF-16LE */
-function parseFieldCommand(data: Buffer): string | null {
-  if (data.length < 11) return null
-  const cmdLen = data.readUInt16LE(9)
-  if (cmdLen === 0) return null
-  const start = 11
-  const end = start + cmdLen * 2
-  if (end > data.length) return null
-  return data.subarray(start, end).toString("utf16le").replace(/\0+$/, "")
-}
-
-/** %hlk command에서 URL 추출 — 첫 ';' 구분 토큰 ('\;' 이스케이프 존중). mailto/책갈피(#) 포함 */
-function hyperlinkUrlFromCommand(command: string): string | null {
-  let url = ""
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === "\\" && i + 1 < command.length) {
-      url += command[i + 1]
-      i++
-      continue
-    }
-    if (c === ";") break
-    url += c
-  }
-  url = url.trim()
-  return url.length > 0 && url.length < 2000 ? url : null
-}
-
 // ─── 표 파싱 ─────────────────────────────────────────
-
-/** HWP5 셀 — CellContext + 중첩 구조 */
-interface Hwp5Cell extends CellContext {
-  blocks?: IRBlock[]
-  isHeader?: boolean
-  /** 칸의 보이는 변 (LIST_HEADER borderFillId u16@32 → DocInfo BORDER_FILL) */
-  edges?: Edges
-  /** 칸 높이가 A4 용지보다 크다 — 여러 쪽에 걸친 칸 */
-  pageSpanning?: boolean
-  /** 칸 안 블록 전부. 표를 세우지 않을 때(칸 예산) 문단으로 낸다 */
-  paras?: IRBlock[]
-}
-
-/** A4 용지 높이 (HWPUNIT, 297mm) — 이보다 높은 칸은 한 쪽에 들어갈 수 없다 */
-const A4_HEIGHT = 84188
-
-/** 레이아웃 표 해체(flattenLayoutTables)는 여러 쪽에 걸친 칸이 있는 본문 상자만 — 나머지 표는 같은 문서의 HWPX 처럼 표로 둔다.
- *  보도자료 본문 전체를 9쪽짜리 3×1 상자에 담은 문서(rhwp issue3637)는 표로 두면 문서가 거대한 HTML 칸 하나가 된다 */
-function keepUnlessPageSpanning(table: IRTable, cells: Hwp5Cell[]): void {
-  if (!cells.some(c => c.pageSpanning)) markNonLayoutTable(table)
-}
 
 /**
  * 표 컨트롤 파싱 (rhwp parse_table_control).
@@ -927,37 +610,6 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
 }
 
 /**
- * 표 격자 행 상한. TABLE 레코드의 행 수(u16)는 그대로 믿지 않는다(칸 하나에 65535행을 적은 표 3개, 3KB 가 표마다 1만×200 격자를
- * 그려 7.7초·마크다운 1,806만 자였다). 정상 표는 모든 행이 어느 칸에 덮이므로 행 수 ≤ 칸 rowSpan 합이고, 레코드가 실제로 담은 행
- * (속성·행·열·간격·안 여백 18바이트 뒤 행마다 칸 수 u16, HWPX tr 자리)에 칸 수 + 1 을 더한 값을 넘지 않는다(builder rowCap 과
- * 같은 규칙). 코퍼스 HWP5 표 11,019개 모두 선언 행 수가 두 값 안이다
- */
-function tableRowCap(data: Buffer, cells: Hwp5Cell[]): number {
-  const listed = Math.min(data.readUInt16LE(4), Math.max(0, (data.length - 18) >> 1))
-  let spanRows = 0
-  for (const c of cells) spanRows += c.rowSpan
-  return Math.min(spanRows, listed + cells.length + 1)
-}
-
-/** TABLE 레코드 영역 목록: 속성 u32·행 u16·열 u16·간격 i16·안 여백 i16×4·행 크기 u16×행 수·테두리 u16 뒤 영역 수 u16, 영역마다
- *  시작 행·열·끝 행·열·테두리(1-based) u16 */
-function tableZones(data: Buffer, defs: Edges[] | undefined): CellZone[] {
-  if (!defs?.length || data.length < 22) return []
-  const rows = data.readUInt16LE(4)
-  let o = 18 + rows * 2 + 2
-  if (o + 2 > data.length) return []
-  const n = data.readUInt16LE(o)
-  o += 2
-  const out: CellZone[] = []
-  for (let k = 0; k < n && o + 10 <= data.length; k++, o += 10) {
-    const [sr, sc, er, ec, bf] = [0, 2, 4, 6, 8].map(d => data.readUInt16LE(o + d))
-    const edges = bf > 0 ? defs[bf - 1] : undefined
-    if (edges && (edges.t || edges.b || edges.l || edges.r) && er >= sr && ec >= sc) out.push({ sr, sc, er, ec, edges })
-  }
-  return out
-}
-
-/**
  * 표 셀 파싱 (rhwp parse_cell) — LIST_HEADER 구조:
  *   paraCount(u16) + listAttr(u32) + widthRef(u16) + colAddr(u16) + rowAddr(u16) + colSpan(u16) + rowSpan(u16)
  *   offset: 0          2              6              8              10             12             14
@@ -1001,38 +653,6 @@ function parseCell(records: HwpRecord[], lhIdx: number, end: number, ctx: Hwp5Ct
     if (edges) cell.edges = edges
   }
   return cell
-}
-
-/** colAddr 없는 셀(짧은 LIST_HEADER)의 순차 배치 폴백: 좌표가 있으면 parseTableControl 이 builder 직접 배치.
- *  격자에 다 못 들어간 칸은 마지막으로 놓은 칸 글에 잇는다(종전엔 경고 없이 버렸다) */
-function arrangeCells(rows: number, cols: number, cells: Hwp5Cell[], onFold: (n: number) => void): Hwp5Cell[][] {
-  const grid: (Hwp5Cell | null)[][] = Array.from({ length: rows }, () => Array(cols).fill(null))
-  let cellIdx = 0
-  let last: Hwp5Cell | undefined
-  for (let r = 0; r < rows && cellIdx < cells.length; r++) {
-    for (let c = 0; c < cols && cellIdx < cells.length; c++) {
-      if (grid[r][c] !== null) continue
-      const cell = cells[cellIdx++]
-      grid[r][c] = cell
-      last = cell
-
-      for (let dr = 0; dr < cell.rowSpan; dr++) {
-        for (let dc = 0; dc < cell.colSpan; dc++) {
-          if (dr === 0 && dc === 0) continue
-          if (r + dr < rows && c + dc < cols)
-            grid[r + dr][c + dc] = { text: "", colSpan: 1, rowSpan: 1 }
-        }
-      }
-    }
-  }
-  if (last && cellIdx < cells.length) {
-    onFold(cells.length - cellIdx)
-    for (; cellIdx < cells.length; cellIdx++) {
-      const t = cells[cellIdx].text
-      if (t.trim()) last.text = last.text.trim() ? `${last.text}\n${t}` : t
-    }
-  }
-  return grid.map(row => row.map(c => c || { text: "", colSpan: 1, rowSpan: 1 }))
 }
 
 // ─── 그리기 개체(GSO) 파싱 ───────────────────────────
@@ -1116,164 +736,4 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
   for (const b of captionBlocks) blocks.push(b)
 
   return blocks
-}
-
-/**
- * SHAPE_COMPONENT_PICTURE → 이미지 블록.
- * rhwp parse_picture(shape.rs)의 고정 레이아웃:
- *   borderColor(4) + borderWidth(4) + borderAttr(4) + 꼭짓점 x4/y4(32) + crop(16)
- *   + padding(8) + 밝기(1)/대비(1)/효과(1) = 71 → binDataId(u16 @71)
- * binDataId는 DocInfo BIN_DATA 1-based 인덱스 → storage_id로 변환 (스트림명 BIN%04X 16진).
- */
-function pictureToImageBlock(data: Buffer, ctx: Hwp5Ctx): IRBlock | null {
-  if (data.length < 73) return null
-  const binDataId = data.readUInt16LE(71)
-  if (binDataId === 0) return null
-
-  const item = ctx.docInfo?.binData[binDataId - 1]
-  if (item?.kind === "link") {
-    ctx.warnings.push({ page: ctx.page, message: `외부 연결 이미지 (binDataId ${binDataId})`, code: "SKIPPED_IMAGE" })
-    return null
-  }
-  // DocInfo BIN_DATA가 없으면 binDataId == storageId 관례에 폴백
-  const storageId = item && item.storageId > 0 ? item.storageId : binDataId
-  return { type: "image", text: String(storageId), pageNumber: ctx.page }
-}
-
-// ─── 스타일 ──────────────────────────────────────────
-
-/**
- * 글자 위치 → 첨자 종류. CharShape attr bit 15 = 위 첨자, bit 16 = 아래 첨자(HWP5 스펙 표 35 — 계량법 별표
- * "10⁴ m²" 의 위첨자 글자 모양 id 가 HWPX supscript charPr id 와 같음을 실측). 첨자 글자 모양이 없으면 undefined
- */
-function scriptLookup(runs: Array<[number, number]>, docInfo: HwpDocInfo | null): ((pos: number) => ScriptKind | null) | undefined {
-  if (!docInfo || !runs.length) return undefined
-  const kindOf = (id: number): ScriptKind | null => {
-    const f = docInfo.charShapes[id]?.attrFlags ?? 0
-    return f & (1 << 15) ? "sup" : f & (1 << 16) ? "sub" : null
-  }
-  if (!runs.some(([, id]) => kindOf(id))) return undefined
-  let k = -1 // 글자 위치는 늘어나는 순서로 묻는다 — 커서를 앞으로만(되돌아가면 처음부터)
-  return (pos) => {
-    if (k >= 0 && runs[k][0] > pos) k = -1
-    while (k + 1 < runs.length && runs[k + 1][0] <= pos) k++
-    return k >= 0 ? kindOf(runs[k][1]) : null
-  }
-}
-
-/**
- * 글자 위치 → 변경 추적으로 지운 구간 안인가. 구간을 시작 순으로 정렬하고 앞 구간들 끝의 최댓값을 두어, 늘어나는 위치에 커서를 앞으로만
- * 옮긴다(되돌아가면 처음부터). 종전엔 글자마다 구간을 다 훑어 한 문단 구간 1만 6천 개 × 글 40만 자가 8초였다
- */
-function deletedLookup(ranges: Array<[number, number]>): (pos: number) => boolean {
-  ranges.sort((a, b) => a[0] - b[0])
-  const reach: number[] = []
-  let far = -1
-  for (const [, to] of ranges) reach.push(far = Math.max(far, to))
-  let k = -1
-  return (pos) => {
-    if (k >= 0 && ranges[k][0] > pos) k = -1
-    while (k + 1 < ranges.length && ranges[k + 1][0] <= pos) k++
-    return k >= 0 && reach[k] > pos
-  }
-}
-
-const EMPH_BOLD = 1, EMPH_ITALIC = 2, EMPH_STRIKE = 4, EMPH_UNDERLINE = 8
-
-/**
- * 글자 위치 → 강조 키(굵게·기울임·취소선·밑줄 비트). 판정은 HWPX 글자 모양(styles.ts)과 같다 — 굵게 bit 1·기울임 bit 0,
- * 취소선은 모양까지(hasRealStrike), 밑줄은 글자 아래만(hasRealUnderline). 강조 글자 모양이 없으면 undefined
- */
-function emphasisLookup(runs: Array<[number, number]>, docInfo: HwpDocInfo | null): ((pos: number) => number) | undefined {
-  if (!docInfo || !runs.length) return undefined
-  const keyOf = (id: number): number => {
-    const f = docInfo.charShapes[id]?.attrFlags ?? 0
-    return (f & 0x02 ? EMPH_BOLD : 0) | (f & 0x01 ? EMPH_ITALIC : 0) | (hasRealStrike(f) ? EMPH_STRIKE : 0) | (hasRealUnderline(f) ? EMPH_UNDERLINE : 0)
-  }
-  if (!runs.some(([, id]) => keyOf(id))) return undefined
-  let k = -1 // 글자 위치는 늘어나는 순서로 묻는다 — 커서를 앞으로만(되돌아가면 처음부터)
-  return (pos) => {
-    if (k >= 0 && runs[k][0] > pos) k = -1
-    while (k + 1 < runs.length && runs[k + 1][0] <= pos) k++
-    return k >= 0 ? keyOf(runs[k][1]) : 0
-  }
-}
-
-/**
- * 강조 키가 바뀐 자리(emphRuns)로 문단 글을 span 으로 나눈다 — 문단 글과 같은 정리(리터럴 표지·첨자 태그)를 span 마다 하고,
- * 이은 글이 문단 글과 같을 때만(HWPX run-spans 무결성 가드와 같다). 강조 span 이 없거나 첨자 태그가 span 경계에 걸리면 undefined
- */
-function emphasisSpans(state: ParaTextState, text: string): IRSpan[] | undefined {
-  const runs = state.emphRuns
-  if (!runs?.some(([, key]) => key)) return undefined
-  const spans: Array<IRSpan & { key: number }> = []
-  for (let r = 0; r < runs.length; r++) {
-    const end = r + 1 < runs.length ? runs[r + 1][0] : state.text.length
-    const raw = state.text.slice(r === 0 ? 0 : runs[r][0], end) // 첫 키 앞 글(제어 문자 자리)은 첫 span 에
-    const t = tidyScriptTags(resolveLiteralLt(raw.replaceAll(LITERAL_DOLLAR_MARK, "\\$")))
-    if (!t) continue
-    const key = runs[r][1], last = spans[spans.length - 1]
-    if (last && last.key === key) { last.text += t; continue }
-    spans.push({ text: t, key })
-  }
-  const flat = (s: string): string => s.replace(/[ \t]+/g, " ").trim()
-  if (flat(spans.map(s => s.text).join("")) !== flat(text)) return undefined
-  const tagsPaired = (s: string): boolean => ["sup", "sub"].every(t => (s.split(`<${t}>`).length) === (s.split(`</${t}>`).length))
-  if (!spans.every(s => tagsPaired(s.text))) return undefined
-  return spans.map(({ text: t, key }) => {
-    const span: IRSpan = { text: t }
-    if (key & EMPH_BOLD) span.bold = true
-    if (key & EMPH_ITALIC) span.italic = true
-    if (key & EMPH_STRIKE) span.strike = true
-    if (key & EMPH_UNDERLINE) span.underline = true
-    return span
-  })
-}
-
-/** CHAR_SHAPE ID 배열에서 대표 스타일 결정 (최빈값) */
-function resolveCharStyle(charShapeIds: number[], docInfo: HwpDocInfo): InlineStyle | undefined {
-  if (charShapeIds.length === 0 || docInfo.charShapes.length === 0) return undefined
-
-  // 가장 많이 나타나는 charShapeId 사용
-  const freq = new Map<number, number>()
-  let maxCount = 0, dominantId = charShapeIds[0]
-  for (const id of charShapeIds) {
-    const count = (freq.get(id) || 0) + 1
-    freq.set(id, count)
-    if (count > maxCount) { maxCount = count; dominantId = id }
-  }
-
-  const cs = docInfo.charShapes[dominantId]
-  if (!cs) return undefined
-
-  const style: InlineStyle = {}
-  if (cs.fontSize > 0) style.fontSize = cs.fontSize / 10  // 0.1pt → pt
-  if (cs.attrFlags & 0x01) style.italic = true
-  if (cs.attrFlags & 0x02) style.bold = true
-  if (hasRealStrike(cs.attrFlags)) style.strike = true
-  if (hasRealUnderline(cs.attrFlags)) style.underline = true
-
-  return (style.fontSize || style.bold || style.italic || style.strike || style.underline) ? style : undefined
-}
-
-/**
- * CharShape attr 의 취소선 판정 — 비트(18-20)만 믿으면 안 된다: 한컴은 취소선 없는
- * 문자에도 1을 기본값으로 넣는다. 진짜 판별자는 취소선 모양(bit 26-29)이며, 취소선이
- * 없으면 표 27 선 종류(0~12)가 아닌 placeholder(15 등)가 들어온다. 알 수 없는 값은
- * fail-closed 로 no-strike (rhwp 0a967e0d, HWPX isRealStrikeShape 와 같은 원리).
- */
-export function hasRealStrike(attrFlags: number): boolean {
-  const strikeBits = (attrFlags >> 18) & 0x07
-  const shapeId = (attrFlags >> 26) & 0x0f
-  return strikeBits !== 0 && shapeId <= 12
-}
-
-/**
- * CharShape attr 의 밑줄 판정 — bit 2-3 밑줄 종류 (0=없음, 1=글자 아래, 3=글자 위;
- * rhwp doc_info 직렬화와 동일 레이아웃). 취소선과 달리 종류 비트 자체가 판별자다
- * (HWPX 실측: 밑줄 없는 charPr 는 type="NONE"=비트 0). BOTTOM(1)만 인정 —
- * 윗줄(3)·미지 값은 fail-closed.
- */
-export function hasRealUnderline(attrFlags: number): boolean {
-  return ((attrFlags >> 2) & 0x03) === 1
 }
