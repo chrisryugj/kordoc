@@ -24,8 +24,27 @@ const FMT: Record<string, NumFmt> = {
   ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanDigital: "hangulNum", ideographDigital: "hanjaNum",
 }
 
+const NATIVE_ONES = ["", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉"]
+const NATIVE_TENS = ["", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"]
+const HANJA_DIGITS = "零一二三四五六七八九"
+
+/** koreanLegal — 고유어 수사 하나·둘·셋 … 아흔아홉 (100 이상·0 은 아라비아 숫자) */
+function koreanLegal(n: number): string {
+  if (n < 1 || n > 99) return String(n)
+  return NATIVE_TENS[Math.floor(n / 10)] + NATIVE_ONES[n % 10]
+}
+
 function format(n: number, numFmt: string): string {
-  if (numFmt === "decimalZero") return n < 10 ? `0${n}` : String(n)
+  switch (numFmt) {
+    case "decimalZero": return n < 10 ? `0${n}` : String(n)
+    // ⑴~⒇ (U+2474~), ⒈~⒛ (U+2488~) — 20 을 넘으면 같은 모양의 괄호수·마침표수
+    case "decimalEnclosedParen": return n >= 1 && n <= 20 ? String.fromCodePoint(0x2473 + n) : `(${n})`
+    case "decimalEnclosedFullstop": return n >= 1 && n <= 20 ? String.fromCodePoint(0x2487 + n) : `${n}.`
+    case "decimalFullWidth": return String(n).replace(/\d/g, d => String.fromCodePoint(0xff10 + Number(d)))
+    case "koreanLegal": return koreanLegal(n)
+    // Word 는 자리마다 한자 숫자를 쓴다 — 10 은 "一零"
+    case "koreanDigital2": return String(n).replace(/\d/g, d => HANJA_DIGITS[Number(d)])
+  }
   return formatNumber(n, FMT[numFmt] ?? ("digit" as NumFmt))
 }
 
