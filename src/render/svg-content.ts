@@ -69,7 +69,7 @@ export interface Ctx {
   warnings: string[]
   warned: Set<string>
   stats: { texts: number; images: number; tables: number; shapes: number }
-  /** 남은 SVG 그리기 글자(MAX_SVG_CHARS 부터) — 전 구역 공유 */
+  /** 남은 SVG 그리기 글자(MAX_SVG_CHARS 부터): 전 구역 공유 */
   svgBudget: { left: number }
   /** 셀/표 측정 메모 — 중첩표 지수 재계산 캡 (렌더 1회 공유) */
   extentMemo: ExtentMemo
