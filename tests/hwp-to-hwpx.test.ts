@@ -262,7 +262,7 @@ describe("hwpToHwpx — 합성 문서", () => {
     assert.equal(await config(rec(0x20, 0, track)), "60")
   })
 
-  it("같은 문단에 똑같은 쪽 번호 위치가 둘이면 한글처럼 하나만 쓴다", async () => {
+  it("같은 문단에 똑같은 쪽 번호 위치가 둘이면 한글처럼 둘 다 쓴다", async () => {
     /** 쪽 번호 위치 컨트롤(아래 가운데, 줄표) n 개 뒤 글 */
     const pageNumPara = (n: number, tail: string): Buffer => {
       const ch = Buffer.alloc(16)
@@ -281,8 +281,8 @@ describe("hwpToHwpx — 합성 문서", () => {
     }
     const xml = await sectionOf(await hwpToHwpx(buildHwp(Buffer.concat([pageNumPara(2, "첫 문단"), pageNumPara(1, "둘째 문단")]))))
     const pageNum = '<hp:ctrl><hp:pageNum pos="BOTTOM_CENTER" formatType="DIGIT" sideChar="-"/></hp:ctrl>'
-    assert.equal(xml.split(pageNum).length - 1, 2)
-    assert.ok(xml.includes(`<hp:run charPrIDRef="0">${pageNum}<hp:t>첫 문단</hp:t></hp:run>`), xml)
+    assert.equal(xml.split(pageNum).length - 1, 3)
+    assert.ok(xml.includes(`<hp:run charPrIDRef="0">${pageNum}${pageNum}<hp:t>첫 문단</hp:t></hp:run>`), xml)
     assert.ok(xml.includes(`<hp:run charPrIDRef="0">${pageNum}<hp:t>둘째 문단</hp:t></hp:run>`), xml)
   })
 
