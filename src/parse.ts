@@ -492,12 +492,14 @@ export async function parsePptx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "pptx", error: optionError }
   try {
-    const { markdown, blocks, metadata, outline, warnings, images } = await parsePptxDocument(buffer, options)
+    const { markdown, blocks, metadata, outline, warnings, images, memos } = await parsePptxDocument(buffer, options)
     const budget = newPixelBudget()
     const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
-    return scriptsOff({ success: true, fileType: "pptx", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }, options?.scriptTags === false)
+    // 슬라이드 메모는 기본 마크다운에 섞지 않는다. memos 옵션일 때만 끝 절로 (다른 형식과 같다)
+    const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
+    return scriptsOff({ success: true, fileType: "pptx", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "pptx", error: sanitizeError(err), code: classifyError(err) }
   }
