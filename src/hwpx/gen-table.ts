@@ -12,6 +12,7 @@
 import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { clampSpan } from "./parser-shared.js"
+import { resetTableBudget, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
 import { generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
@@ -24,8 +25,8 @@ import { ImageRegistry, splitImageRefs, MD_IMAGE_RE } from "./gen-image.js"
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
 let tableIdCounter = TABLE_ID_BASE
 function nextTableId(): number { return ++tableIdCounter }
-/** 문서 생성마다 표 id 카운터 리셋 — 같은 프로세스 연속 호출에도 결정적 출력 유지 */
-export function resetTableIds(): void { tableIdCounter = TABLE_ID_BASE }
+/** 문서 생성마다 표 id 카운터 리셋 — 같은 프로세스 연속 호출에도 결정적 출력 유지. 표 칸 예산도 새로 연다 */
+export function resetTableIds(): void { tableIdCounter = TABLE_ID_BASE; resetTableBudget() }
 
 /** 공문서 표 스타일 — gen-section이 ResolvedGongmun에서 해석해 전달 */
 export interface GongmunTableStyle {
@@ -315,7 +316,7 @@ function estimateRowHeight(cellWidths: number[][], widths: number[], charHeight:
 export function requiredTableWidth(rows: string[][], charHeight: number, faceClass: import("./text-metrics.js").FaceClass = "hcr"): number {
   const prev = curFace
   curFace = faceClass
-  const colCnt = Math.max(...rows.map((r) => r.length), 1)
+  const colCnt = maxRowLength(rows)
   const colMax = Array<number>(colCnt).fill(0)
   for (const row of markdownTableLines(rows)) row.forEach((cell, c) => { const w = cellContentWidth(cell, charHeight); if (w > colMax[c]) colMax[c] = w })
   curFace = prev
@@ -353,8 +354,19 @@ export function placeTotalRow(rows: string[][], position: TotalRowPosition): str
 
 export function generateTable(rows: string[][], theme: ResolvedTheme, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null): string {
   curFace = style?.faceClass ?? "hcr"
+  const fitted = fitGfmRows(rows)
+  // 문서 표 칸 예산을 다 썼다: 행마다 칸 글을 이어 문단으로 낸다
+  if (!fitted) {
+    const map = style ? (id: number) => (id === CHAR_NORMAL ? style.charPr : id === CHAR_BOLD ? style.boldCharPr : id) : undefined
+    const charPr = style ? style.charPr : CHAR_NORMAL
+    return rows.map((row) => {
+      const runs = generateRuns(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(/<br\s*\/?>/gi, " "), CHAR_NORMAL, map)
+      return `<hp:p paraPrIDRef="0" styleIDRef="0">${runs || `<hp:run charPrIDRef="${charPr}"><hp:t></hp:t></hp:run>`}</hp:p>`
+    }).join("")
+  }
+  rows = fitted
   const rowCnt = rows.length
-  const colCnt = Math.max(...rows.map(r => r.length), 1)
+  const colCnt = maxRowLength(rows)
   const reg = style?.bfRegistry ?? null
   // 실측 모드: 데이터 표는 본문폭보다 좁게 + 호스트 우측정렬 (TBL-09)
   const totalW = style ? (reg ? style.totalWidth - DATA_TABLE_INSET : style.totalWidth) : 44000

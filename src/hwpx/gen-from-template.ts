@@ -23,6 +23,7 @@ import { buildOutline, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
 import { computeColWidths, colRoles, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
+import { fitGfmRows, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { escapeTextXml } from "./gen-ids.js"
 import { parseHtmlTable, htmlCellInnerToLines } from "../roundtrip/markdown-units.js"
@@ -614,7 +615,13 @@ function emitBody(ctx: EmitCtx, blocks: MdBlock[], head: { contact: string | nul
       case "block": {
         const b = node.block
         if (b.type === "table" && b.rows?.length) {
-          const g = gridFromRows(placeTotalRow(b.rows, ctx.totalRow))
+          const fitted = fitGfmRows(placeTotalRow(b.rows, ctx.totalRow))
+          // 문서 표 칸 예산을 다 썼다: 행마다 칸 글을 이어 본문 문단으로
+          if (!fitted) {
+            for (const row of b.rows) out.push(bodyPara(ctx, plainInline(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(/<br\s*\/?>/gi, " "))))
+            break
+          }
+          const g = gridFromRows(fitted)
           const first = g.cells[0]?.lines.join("").replace(/\s+/g, "") ?? ""
           if (g.rowCnt === 1 && g.colCnt >= 2 && g.colCnt <= 4 && BAND_LABEL_RE.test(first) && (protos.get("band") ?? protos.get("chapter"))) {
             const rest = g.cells.slice(1).map((c) => c.lines.join(" ")).join(" ").trim()
@@ -767,6 +774,7 @@ export async function markdownToHwpxFromTemplate(markdown: string, template: Uin
   // 링크는 글만 넣는다: 머리 줄부터 같은 인라인 채널로 읽어 버린 링크 수를 센다
   beginInlineDoc(new Map())
   droppedLinks = 0
+  resetTableBudget()
   let blocks: MdBlock[]
   let paras: string[]
   try {
@@ -777,6 +785,8 @@ export async function markdownToHwpxFromTemplate(markdown: string, template: Uin
     endInlineDoc()
   }
   if (droppedLinks) warnings.push(`template: 링크 ${droppedLinks}곳은 견본 모드에서 주소 없이 글만 넣었습니다`)
+  const tableFold = takeTableFoldWarning()
+  if (tableFold) warnings.push(tableFold)
   if (!paras.length) paras.push(defaultPara(""))
   if (ctx.missing.size) warnings.push(`template: 견본에 ${[...ctx.missing].join("·")} 서식이 없어 가까운 서식으로 대신했습니다`)
   warnings.push(...ctx.notes)

@@ -26,6 +26,7 @@ import { generateContainerXml, generateVersionXml, generateManifest, generateHea
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
 import { blocksToSectionXml, type ChartPart } from "./gen-section.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
+import { takeTableFoldWarning } from "./gen-table-budget.js"
 import { buildProfileRemap, type FormatProfile } from "./gen-profile.js"
 import { docframeActive, docframeCharPrXmls, docframeIds } from "./gen-docframe.js"
 import { levelCharIds, levelFontFaces, levelCharPrXmls } from "./gen-levels.js"
@@ -138,6 +139,8 @@ export async function markdownToHwpx(
     const images = new ImageRegistry(supplied)
     const res = buildGongmunSectionV5(blocks, gongmun, { reg, bfReg, remap, images, page, chartParts }, theme)
     if (options?.warnings) options.warnings.push(...res.warnings)
+    const tableFold = takeTableFoldWarning()
+    if (tableFold) options?.warnings?.push(tableFold)
     if (remap && remap.tables.length > 0 && remap.tables.every(t => !t.used)) {
       // eslint-disable-next-line no-console
       console.warn(`[kordoc] format profile: 프로필 표 ${remap.tables.length}개가 문서 표와 매칭되지 않아 미적용 (행·열/첫 셀 텍스트 불일치)`)
@@ -222,6 +225,8 @@ export async function markdownToHwpx(
     : undefined
   const images = new ImageRegistry(supplied)
   const sectionXml = blocksToSectionXml(blocks, theme, gongmun, gongmunList, fit, chartParts, bfReg, remap, dfIds, images, page, lvIds, gjSummary, gjChars)
+  const tableFold = takeTableFoldWarning()
+  if (tableFold) options?.warnings?.push(tableFold)
 
   // 프로필이 있었는데 한 표에도 못 붙었으면 진단 경고 — 매칭은 보수적(불일치=미적용)이라
   // 마크다운을 크게 고쳐 쓴 경우 전멸할 수 있는데, 그걸 조용히 삼키지 않는다. 1회만.
