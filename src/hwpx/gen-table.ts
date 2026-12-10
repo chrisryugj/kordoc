@@ -25,7 +25,7 @@ import { ImageRegistry, splitImageRefs, MD_IMAGE_RE } from "./gen-image.js"
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
 let tableIdCounter = TABLE_ID_BASE
 function nextTableId(): number { return ++tableIdCounter }
-/** 문서 생성마다 표 id 카운터 리셋 — 같은 프로세스 연속 호출에도 결정적 출력 유지. 표 칸 예산도 새로 연다 */
+/** 문서 생성마다 표 id 카운터 리셋: 같은 프로세스 연속 호출에도 결정적 출력 유지. 표 칸 예산도 새로 연다 */
 export function resetTableIds(): void { tableIdCounter = TABLE_ID_BASE; resetTableBudget() }
 
 /** 공문서 표 스타일 — gen-section이 ResolvedGongmun에서 해석해 전달 */

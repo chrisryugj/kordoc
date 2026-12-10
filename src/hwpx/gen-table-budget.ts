@@ -15,7 +15,7 @@ import { MAX_COLS } from "../table/builder.js"
 
 /** 문서 하나에 까는 표 칸(격자 행 × 열, 중첩 표 포함) 상한 */
 export const GEN_TABLE_CELLS = 150_000
-/** 표 하나의 머리 XML(hp:tbl·크기·여백) 몫 — 칸 2개 */
+/** 표 하나의 머리 XML(hp:tbl·크기·여백) 몫: 칸 2개 */
 const TABLE_OVERHEAD = 2
 let cellsLeft = GEN_TABLE_CELLS
 let foldedCells = 0
