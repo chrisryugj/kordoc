@@ -136,16 +136,6 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         continue
       }
 
-      if (!opts.silent) process.stderr.write(` OK\n`)
-      // 마크다운 출력에는 경고를 실을 자리가 없어 stderr 에 한 줄씩(JSON 은 warnings 로 실린다). 쪽 범위 불일치·잘린 표가 조용한 성공이었다
-      if (!opts.silent && opts.format !== "json" && opts.format !== "chunks" && result.warnings?.length) {
-        const SHOWN = 20
-        for (const w of result.warnings.slice(0, SHOWN)) {
-          process.stderr.write(`[kordoc] ⚠️ ${fileName}${w.page ? ` ${w.page}쪽` : ""}: ${w.message.replace(/\s+/g, " ")} (${w.code})\n`)
-        }
-        if (result.warnings.length > SHOWN) process.stderr.write(`[kordoc] ⚠️ ${fileName}: 경고 ${result.warnings.length - SHOWN}건 더 (--format json 의 warnings 에 전부)\n`)
-      }
-
       let markdown = result.markdown
       // 이미지 인라인은 HWP5 경로에서만 실제로 일어난다(parser.ts). 그 외 포맷(HWPX/DOCX 등)은
       // --inline-images 를 줘도 인라인되지 않으므로, 이미지 저장/경로접두사를 생략하면 참조가
@@ -175,6 +165,7 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         , 2)
       }
       let output: string
+      let refsNote = "" // OK 다음 줄에 낸다
       if (opts.format === "json") {
         const savesImages = Boolean((opts.output && files.length === 1) || opts.outDir) && !imagesInlined
         try {
@@ -184,7 +175,7 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
           // 저장 위치가 없으면(stdout) 구제할 방법이 없으므로 실패 JSON 계약으로 넘긴다.
           if (!savesImages || !result.images?.length) throw err
           output = serializeJson(true)
-          process.stderr.write(`  ⚠️ 이미지 base64 인라인이 직렬화 한계를 넘어 파일 참조로 대체했습니다 (${result.images.length}개 → images/${docStem}/)\n`)
+          refsNote = `  ⚠️ 이미지 base64 인라인이 직렬화 한계를 넘어 파일 참조로 대체했습니다 (${result.images.length}개 → images/${docStem}/)\n`
         }
       } else if (opts.format === "chunks") {
         // 청크 글에도 본문 마크다운과 같은 후처리(평문·HTML 표·그림 경로) — 종전엔 IR 에서 바로 만들어 --plain·--html-tables 를 무시했다
@@ -199,6 +190,18 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         output = JSON.stringify(chunks, null, 2)
       } else {
         output = markdown
+      }
+
+      // OK 는 직렬화까지 된 뒤에: 결과가 커서 직렬화에서 실패하면(OUTPUT_TOO_LARGE) OK 뒤에 실패 JSON 이 나왔다
+      if (!opts.silent) process.stderr.write(` OK\n`)
+      if (refsNote) process.stderr.write(refsNote)
+      // 마크다운 출력에는 경고를 실을 자리가 없어 stderr 에 한 줄씩(JSON 은 warnings 로 실린다). 쪽 범위 불일치·잘린 표가 조용한 성공이었다
+      if (!opts.silent && opts.format !== "json" && opts.format !== "chunks" && result.warnings?.length) {
+        const SHOWN = 20
+        for (const w of result.warnings.slice(0, SHOWN)) {
+          process.stderr.write(`[kordoc] ⚠️ ${fileName}${w.page ? ` ${w.page}쪽` : ""}: ${w.message.replace(/\s+/g, " ")} (${w.code})\n`)
+        }
+        if (result.warnings.length > SHOWN) process.stderr.write(`[kordoc] ⚠️ ${fileName}: 경고 ${result.warnings.length - SHOWN}건 더 (--format json 의 warnings 에 전부)\n`)
       }
 
       // 이미지 저장 (--out-dir 또는 --output 시) — 실제 인라인된 경우(HWP5)에만 미저장, 그 외엔 저장 유지

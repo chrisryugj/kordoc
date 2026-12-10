@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HWPML: 각주 안 표 안 각주처럼 겹친 글이 깊이 상한(각주·표 겹 약 25겹, 미주만 겹치면 수십 겹)에서 끊기면 안쪽 글을 말없이 버리고 경고 없이 성공했다. 상한에서 돌아가는 요소 안에 글이 있으면 PARTIAL_PARSE 경고를 한 번 낸다. 코퍼스 HML 9건은 경고·출력 변화 0
 - SDK(Python·Java): 응답 `error` 가 문자열이면 Python 은 `AttributeError`, Java 는 code UNKNOWN·빈 message 로 내용을 잃었다. 두 SDK 모두 워커 장애로 알리고 그 워커를 버린다. 설정값 검사가 없어 0·음수 상한과 0초 제한 시간을 받던 것을 만들 때 거부한다(Python `ValueError`, Java `IllegalArgumentException`). Java 요청 한 줄 상한 기본을 엔진·Python 과 같은 8MiB 로(종전 1MiB). 제한 시간 예외에 요청 id 를 싣고(Python `request_id`, Java `requestId()`) files 전송이면 남았을 수 있는 `kordoc-<id>-*` 자산 폴더를 메시지에 적는다
 - SDK(Python·Java): 파싱 옵션 허용 목록에 `imageAlt`·`xlsxPercent`·`pptxOrder`·`maxImages`·`maxImageBytes`·`memos` 가 없어 엔진 워커가 받는 옵션을 줄 수 없었다(Python `TypeError`, Java 빌더 메서드 없음). 두 SDK 에 더하고, 워커 허용 목록을 `sdk/fixtures/protocol-v2.json` 의 `options` 로 내어 엔진·Python·Java 시험이 셋이 같은지 본다. 프로토콜 문서 허용 목록에 빠진 `memos` 도 적었다
+- CLI: stderr 에 "OK" 를 찍은 뒤 결과 직렬화에서 실패하면(OUTPUT_TOO_LARGE) OK 다음에 실패 JSON 이 나왔다. OK 와 마크다운 경고 줄은 직렬화가 된 뒤에 찍는다. 그림 base64 를 파일 참조로 바꿨다는 안내도 OK 다음 줄에 낸다
 
 ## [4.25.75] - 2026-12-11
 
