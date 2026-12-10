@@ -5,7 +5,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { writeFile, link, truncate } from "node:fs/promises"
 import { join } from "node:path"
 import { parse, markdownToHwpx } from "../src/index.js"
 import { heavyTool, runningTools, TOOL_CONCURRENCY, assertToolActive } from "../src/mcp/limits.js"
@@ -123,6 +123,32 @@ test("parse_document: 취소하면 다음 쪽 사이에서 파싱을 멈추고 �
     while (runningTools() > 0 && Date.now() - at < 30_000) await sleep(10)
     const ms = Date.now() - at
     assert.ok(ms < 2000, `취소 뒤 ${ms}ms 동안 파싱이 계속 돌았다`)
+  })
+})
+
+const PACK_SAMPLE = "# 견본 사업 추진계획\n\n일자리정책과장 : 김견본 ☎1111-1000 담당 : 이견본 ☎2222\n\n> 견본 사업을 체계적으로 추진하기 위한 계획을 수립하고자 함\n\n## 추진배경\n\n□ 견본 현황\n\nㅇ 견본 제도 시행에 따른 후속 조치 필요\n\n- 견본 지침 개정\n"
+
+test("build_agency_pack: 같은 견본(같은 경로·하드 링크)은 한 번만 읽는다", async () => {
+  await withRoot(async root => {
+    const src = join(root, "견본.hwpx")
+    await writeFile(src, Buffer.from(await markdownToHwpx(PACK_SAMPLE, { gongmun: { preset: "서울방침" } })))
+    await link(src, join(root, "견본-링크.hwpx"))
+    const r = await call("build_agency_pack", { sample_paths: [...Array(10).fill(src), join(root, "견본-링크.hwpx")], name: "시험시", output_path: join(root, "팩.kpack") })
+    assert.ok(!r.isError, r.text.slice(0, 200))
+    assert.match(r.text, /견본 1건 중 1번째/)
+    assert.match(r.text, /같은 견본 파일 10건은 한 번만/)
+  })
+})
+
+test("build_agency_pack: 견본 크기 합이 상한을 넘으면 읽기 전에 거절한다", async () => {
+  await withRoot(async root => {
+    const paths = [join(root, "큰1.hwpx"), join(root, "큰2.hwpx")]
+    // 빈 자리만 있는(sparse) 파일 — 디스크를 쓰지 않고 크기만 150MB
+    for (const p of paths) { await writeFile(p, ""); await truncate(p, 150 * 1024 * 1024) }
+    const rss = process.memoryUsage().rss
+    const r = await call("build_agency_pack", { sample_paths: paths, name: "시험시", output_path: join(root, "팩.kpack") })
+    assert.ok(r.isError && /크기 합/.test(r.text), r.text.slice(0, 200))
+    assert.ok(process.memoryUsage().rss - rss < 100 * 1024 * 1024, "견본을 읽었다")
   })
 })
 

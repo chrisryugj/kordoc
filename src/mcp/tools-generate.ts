@@ -1,7 +1,7 @@
 /** kordoc MCP 도구 — 생성 — extract_profile·generate_document */
 
 import { z } from "zod"
-import { mkdir } from "fs/promises"
+import { mkdir, stat } from "fs/promises"
 import { dirname } from "path"
 import { markdownToHwpx, hwpxToHwp, buildAgencyPack, loadAgencyPack, packTemplate, resolvePackKind, packRoleWarnings, packSummary, unknownFontWarnings, usesGaejosikMunche, PRESET_ALIAS, incompatibleGongmunWarnings, gongmunLintWarnings, muncheLintWarnings, slopLintWarnings, logicLintWarnings, usesLogicStructure, gongmunGate, formatGateFinding } from "../index.js"
 import type { GongmunOptions } from "../index.js"
@@ -21,6 +21,8 @@ import { heavyTool } from "./limits.js"
 
 /** generate_document 원고 상한: lint_document 글 상한과 같다(원고 하나 약 300쪽). 더 긴 원고는 나눠 만든다 */
 const MAX_MARKDOWN_CHARS = 1_000_000
+/** build_agency_pack 견본 크기 합 상한: 견본은 모두 메모리에 두고 다수결·교차 재현을 한다 */
+const MAX_PACK_SAMPLE_BYTES = 256 * 1024 * 1024
 
 export function registerGenerateTools(server: McpServer): void {
   // ─── 도구: extract_profile ───────────────────────────
@@ -286,17 +288,32 @@ export function registerGenerateTools(server: McpServer): void {
     async ({ sample_paths, name, kind, output_path, into_path }, extra) => heavyTool(extra, async () => {
       try {
         const out = safeOutputPath(output_path, new Set([".kpack"]))
-        const samples = []
+        // 견본은 파일 정체(dev·ino)로 한 번씩만 읽고, 읽기 전에 크기 합을 본다. 같은 22.7MB 견본 경로 50개를 모두 메모리에 올려
+        // RSS 1.47GB·22초였다(55차 리뷰)
+        const seen = new Set<string>()
+        const paths: string[] = []
+        let total = 0
         for (const p of sample_paths) {
-          const { buffer, resolved } = await readValidatedFile(p, undefined, new Set([".hwpx"]))
+          const resolved = safePath(p, new Set([".hwpx"]))
+          const st = await stat(resolved, { bigint: true })
+          if (seen.has(`${st.dev}:${st.ino}`)) continue
+          seen.add(`${st.dev}:${st.ino}`)
           if (await isSameFile(out, resolved)) return { content: [{ type: "text", text: "output_path 가 견본과 같습니다" }], isError: true }
-          samples.push({ data: new Uint8Array(buffer), kind: kind ?? "report" })
+          total += Number(st.size)
+          if (total > MAX_PACK_SAMPLE_BYTES) {
+            return { content: [{ type: "text", text: `견본 크기 합이 ${MAX_PACK_SAMPLE_BYTES / 1024 / 1024}MB 를 넘습니다. 견본 수를 줄이거나 그림이 적은 견본을 주세요` }], isError: true }
+          }
+          paths.push(resolved)
         }
+        const samples = []
+        for (const p of paths) samples.push({ data: new Uint8Array((await readValidatedFile(p, undefined, new Set([".hwpx"]))).buffer), kind: kind ?? "report" })
+        // into_path 는 출력과 같아도 된다: 팩을 다 읽은 뒤 종류를 더해 그 자리에 다시 쓰는 쓰임(CLI pack build --into 의 기본 출력과 같다)
         const into = into_path ? await loadAgencyPack((await readValidatedFile(into_path, undefined, new Set([".kpack"]))).buffer) : undefined
         const { pack, manifest, guide } = await buildAgencyPack(name, samples, into)
         await mkdir(dirname(out), { recursive: true })
         await writeOutputFile(out, pack)
-        return { content: [{ type: "text", text: `✓ 기관팩 → ${out}\n${packSummary(manifest)}\n\n${guide}` }] }
+        const dup = sample_paths.length - paths.length
+        return { content: [{ type: "text", text: `✓ 기관팩 → ${out}${dup ? ` (같은 견본 파일 ${dup}건은 한 번만 썼습니다)` : ""}\n${packSummary(manifest)}\n\n${guide}` }] }
       } catch (err) {
         return { content: [{ type: "text", text: `오류: ${describeError(err)}` }], isError: true }
       }
