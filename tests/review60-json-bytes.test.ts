@@ -32,3 +32,13 @@ test("함께 쓰는 버퍼의 base64 합이 한계를 넘으면 base64 를 하�
   }
   assert.equal(encoded, 0)
 })
+
+test("omitBlockBytes: 블록 imageData 의 바이트만 빼고 images 의 바이트와 한계 셈은 그대로", () => {
+  const img = new Uint8Array(4 * 1024 * 1024)
+  const blocks = Array.from({ length: 200 }, () => ({ type: "image", text: "image_001.png", imageData: { data: img, mimeType: "image/png", filename: "BIN0001.png" } }))
+  const json = JSON.parse(stringifyWithBase64({ blocks, images: [{ filename: "a.png", data: Uint8Array.from([1, 2, 3]) }] }, { omitBlockBytes: true }))
+  assert.deepEqual(json.blocks[0], { type: "image", text: "image_001.png", imageData: { mimeType: "image/png", filename: "BIN0001.png" } })
+  assert.equal(json.images[0].data, "AQID")
+  // 원본 블록은 그대로
+  assert.equal(blocks[0].imageData.data, img)
+})

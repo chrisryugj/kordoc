@@ -5,7 +5,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -34,6 +34,31 @@ test("CLI --format json: 그림 하나를 130 개체가 가리키는 문서가 R
     // 종전엔 한계(5억 자)까지 이어 붙여 parse 만 할 때의 몇 배였다
     const ratio = (cli.out!.maxRssMB as number) / (base.out!.maxRssMB as number)
     assert.ok(ratio < 1.5, `CLI 최고 RSS ${cli.out!.maxRssMB}MB / parse ${base.out!.maxRssMB}MB = ${ratio.toFixed(2)}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("CLI --format json -o: 한계를 넘으면 참조 모드로 내려가 블록 imageData 의 바이트도 빼고 성공한다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-r60-"))
+  try {
+    const file = join(dir, "shared.hwpx"), out = join(dir, "shared.json")
+    writeFileSync(file, await sharedImageHwpx(130))
+    const cli = await runGuarded(child, ["cli", file, out], { maxRssMB: 1500, timeoutMs: 60_000 })
+    assert.equal(cli.killed, undefined, `RSS 상한에 걸렸다: ${JSON.stringify(cli)}`)
+    assert.equal(cli.out?.success, true, JSON.stringify(cli))
+    const json = JSON.parse(readFileSync(out, "utf8")) as { images: { filename: string; path: string; data?: unknown }[]; blocks: { type: string; text?: string; imageData?: { data?: unknown; mimeType?: string } }[] }
+    assert.equal(json.images.length, 1)
+    assert.equal(json.images[0].data, undefined)
+    assert.equal(json.images[0].path, `images/shared/${json.images[0].filename}`)
+    const pics = json.blocks.filter(b => b.type === "image")
+    assert.equal(pics.length, 130)
+    for (const b of pics) {
+      assert.equal(b.text, json.images[0].filename)
+      assert.equal(b.imageData?.data, undefined)
+      assert.equal(b.imageData?.mimeType, "image/png")
+    }
+    assert.equal(statSync(join(dir, json.images[0].path)).size, 4 * 1024 * 1024)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

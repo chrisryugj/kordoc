@@ -161,7 +161,9 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
         const payload = refsOnly && result.images?.length
           ? { ...result, images: result.images.map(img => ({ filename: img.filename, mimeType: img.mimeType, path: `images/${docStem}/${img.filename}` })) }
           : result
-        return stringifyWithBase64(payload, { space: 2 })
+        // 블록 imageData 의 바이트도 뺀다(블록 text 가 images 의 파일 이름). 종전엔 images 만 참조로 바꿔
+        // 그림 하나를 블록 수천 개가 가리키는 문서는 참조 모드에서도 블록마다 base64 가 들어가 한계를 넘었다
+        return stringifyWithBase64(payload, { space: 2, omitBlockBytes: refsOnly })
       }
       let output: string
       let refsNote = "" // OK 다음 줄에 낸다

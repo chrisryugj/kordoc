@@ -13,10 +13,12 @@ export interface BytesJsonOptions {
   space?: number
   /** base64 합이 이 글자 수를 넘으면 직렬화 전에 RangeError (기본 V8 문자열 한계) */
   limit?: number
+  /** 블록 imageData 의 바이트(data)는 싣지 않는다: 그림을 파일로 내는 참조 모드. 블록 text 가 images 의 파일 이름이다 */
+  omitBlockBytes?: boolean
 }
 
 /** 값 안 Uint8Array 마다(같은 버퍼가 여러 번 나오면 나올 때마다) base64 글자 수의 합. 객체는 한 번만 걷는다(순환이 있어도 끝난다) */
-function base64Total(value: unknown): number {
+function base64Total(value: unknown, omitBlockBytes: boolean): number {
   let total = 0
   const stack: unknown[] = [value]
   const seen = new Set<object>()
@@ -25,13 +27,17 @@ function base64Total(value: unknown): number {
     if (v instanceof Uint8Array) total += 4 * Math.ceil(v.byteLength / 3)
     else if (v && typeof v === "object" && !seen.has(v)) {
       seen.add(v)
-      for (const x of Object.values(v)) stack.push(x)
+      for (const [k, x] of Object.entries(v)) if (!(omitBlockBytes && k === "imageData")) stack.push(x)
     }
   }
   return total
 }
 
 export function stringifyWithBase64(value: unknown, opts: BytesJsonOptions = {}): string {
-  if (base64Total(value) > (opts.limit ?? constants.MAX_STRING_LENGTH)) throw new RangeError("Invalid string length")
-  return JSON.stringify(value, (_key: string, v: unknown) => v instanceof Uint8Array ? Buffer.from(v).toString("base64") : v, opts.space)
+  const omit = opts.omitBlockBytes === true
+  if (base64Total(value, omit) > (opts.limit ?? constants.MAX_STRING_LENGTH)) throw new RangeError("Invalid string length")
+  return JSON.stringify(value, (key: string, v: unknown) => {
+    if (omit && key === "imageData" && v && typeof v === "object") return { ...v, data: undefined }
+    return v instanceof Uint8Array ? Buffer.from(v).toString("base64") : v
+  }, opts.space)
 }
