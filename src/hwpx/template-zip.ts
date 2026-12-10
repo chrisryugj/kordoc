@@ -133,7 +133,8 @@ export async function packTemplateZip(t: TemplateZip, p: PackInput): Promise<Arr
   for (const name of names) {
     const f = zip.files[name]
     if (f.dir || name === "mimetype" || drop.has(name)) continue
-    if (replaced.has(name)) { out.file(name, replaced.get(name)!, { compression: "DEFLATE" }); replaced.delete(name); continue }
+    // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
+    if (replaced.has(name)) { out.file(name, Buffer.from(replaced.get(name)!, "utf8"), { compression: "DEFLATE" }); replaced.delete(name); continue }
     const bytes = await readZipEntry(f, "uint8array", budget.used)
     budget.used += bytes.length
     let data: string | Uint8Array = bytes
@@ -144,8 +145,8 @@ export async function packTemplateZip(t: TemplateZip, p: PackInput): Promise<Arr
       data = new TextDecoder().decode(bytes).replace(/<rdf:Description\b[^>]{0,1024}>(?:(?!<\/rdf:Description>)[\s\S]){0,8192}<\/rdf:Description>/g,
         (block) => (dropRes.some((re) => re.test(block)) ? "" : block))
     }
-    out.file(name, data, { compression: "DEFLATE" })
+    out.file(name, typeof data === "string" ? Buffer.from(data, "utf8") : data, { compression: "DEFLATE" })
   }
-  for (const [name, data] of replaced) out.file(name, data, { compression: "DEFLATE" })
+  for (const [name, data] of replaced) out.file(name, Buffer.from(data, "utf8"), { compression: "DEFLATE" })
   return out.generateAsync({ type: "arraybuffer" })
 }

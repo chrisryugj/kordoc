@@ -159,9 +159,10 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
       const mx = masters.get(m[1])
       if (mx === undefined || done.has(m[1])) continue
       done.add(m[1])
-      zip.file(`Contents/${m[1]}.xml`, renumber(mx))
+      zip.file(`Contents/${m[1]}.xml`, Buffer.from(renumber(mx), "utf8"))
     }
-    zip.file(n, renumber(xmls[i]))
+    // 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
+    zip.file(n, Buffer.from(renumber(xmls[i]), "utf8"))
   })
   return { hwpx: new Uint8Array(await zip.generateAsync({ type: "uint8array" })), warnings: conv.warnings.map(w => w.message) }
 }

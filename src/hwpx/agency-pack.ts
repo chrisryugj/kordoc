@@ -463,9 +463,10 @@ async function scrubbedTemplate(sample: Uint8Array, t: TemplateRoles): Promise<{
   const gen = await markdownToHwpxFromTemplate(skeleton, sample, [])
   const zip = await JSZip.loadAsync(gen)
   const hpfName = Object.keys(zip.files).find((n) => /content\.hpf$/i.test(n))
-  if (hpfName) zip.file(hpfName, scrubMeta(await zip.file(hpfName)!.async("string")))
+  // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
+  if (hpfName) zip.file(hpfName, Buffer.from(scrubMeta(await zip.file(hpfName)!.async("string")), "utf8"))
   for (const n of Object.keys(zip.files)) {
-    if (/^Contents\/(section\d+|masterpage\d*)\.xml$/i.test(n)) zip.file(n, scrubLoneDates(scrubPeople(await zip.file(n)!.async("string"))))
+    if (/^Contents\/(section\d+|masterpage\d*)\.xml$/i.test(n)) zip.file(n, Buffer.from(scrubLoneDates(scrubPeople(await zip.file(n)!.async("string"))), "utf8"))
   }
   const known = new Set(skeleton.split(/\n+/).flatMap((l) => l.replace(/^[#>\s□ㅇ○\-·※|]+/u, "").split("|")).map((x) => x.trim()).filter(Boolean))
   const leftover = new Set<string>()
@@ -507,8 +508,8 @@ async function maskedTemplate(sample: Uint8Array): Promise<{ data: Uint8Array; l
   const packed = await packTemplateZip(tz, { newSection: body, headerXml: tz.headerXml, title: "○○", prvText: "" })
   const zip = await JSZip.loadAsync(packed)
   const hpfName = Object.keys(zip.files).find((n) => /content\.hpf$/i.test(n))
-  if (hpfName) zip.file(hpfName, scrubMeta(await zip.file(hpfName)!.async("string")))
-  for (const n of Object.keys(zip.files)) if (/^Contents\/masterpage\d*\.xml$/i.test(n)) zip.file(n, maskXml(await zip.file(n)!.async("string")))
+  if (hpfName) zip.file(hpfName, Buffer.from(scrubMeta(await zip.file(hpfName)!.async("string")), "utf8"))
+  for (const n of Object.keys(zip.files)) if (/^Contents\/masterpage\d*\.xml$/i.test(n)) zip.file(n, Buffer.from(maskXml(await zip.file(n)!.async("string")), "utf8"))
   const images = Object.keys(zip.files).filter((n) => /^BinData\//i.test(n) && !zip.files[n].dir).length
   return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), leftover: [], images }
 }
@@ -604,7 +605,7 @@ async function applyConsensus(data: Uint8Array, consensus: Map<RoleKey, Consensu
     sec = sec.replace(pm[0], para)
   }
   if (!changed.length) return { data, changed }
-  zip.file(secName, sec); zip.file(hdrName, header)
+  zip.file(secName, Buffer.from(sec, "utf8")); zip.file(hdrName, Buffer.from(header, "utf8"))
   return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), changed }
 }
 
@@ -730,8 +731,8 @@ export async function buildAgencyPack(name: string, samples: PackSample[], into?
   if (Object.keys(manifest.kinds).length > MAX_KINDS) throw new KordocError(`pack: 문서 종류는 ${MAX_KINDS}개까지`)
   const guide = guideFor(trimmed, manifest)
   const zip = new JSZip()
-  zip.file("pack.json", JSON.stringify(manifest, null, 2))
-  zip.file("guide.md", guide)
+  zip.file("pack.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"))
+  zip.file("guide.md", Buffer.from(guide, "utf8"))
   for (const [kind, data] of templates) zip.file(`kinds/${kind}.hwpx`, data, { compression: "STORE" })
   return { pack: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), manifest, guide }
 }

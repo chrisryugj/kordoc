@@ -154,10 +154,11 @@ export async function markdownToHwpx(
       zip.file("META-INF/container.xml", generateContainerXml())
       zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), "gongmun"))
       for (const part of images.parts) zip.file(part.name, part.data)
-      zip.file("Contents/header.xml", headerXml)
-      zip.file("Contents/section0.xml", sectionXml)
-      for (const part of chartParts) zip.file(part.name, part.xml)
-      zip.file("Preview/PrvText.txt", buildPrvText(blocks))
+      // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍(이모지·확장 한자)이 U+FFFD 로 깨졌다
+      zip.file("Contents/header.xml", Buffer.from(headerXml, "utf8"))
+      zip.file("Contents/section0.xml", Buffer.from(sectionXml, "utf8"))
+      for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
+      zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks), "utf8"))
       return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
     }
     // 목차 쪽 칸 — 한 번 조판해 장 머리가 그려진 쪽을 넣는다
@@ -241,13 +242,14 @@ export async function markdownToHwpx(
   zip.file("META-INF/container.xml", generateContainerXml())
   zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), gongmun ? "gongmun" : "default"))
   for (const part of images.parts) zip.file(part.name, part.data)
-  zip.file("Contents/header.xml", generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
+  // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍이 U+FFFD 로 깨졌다
+  zip.file("Contents/header.xml", Buffer.from(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
     [...(remap?.charPrXmls ?? []), ...dfXmls, ...lvXmls, ...sumXmls, ...gjExtraXmls],
-    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts]))
-  zip.file("Contents/section0.xml", sectionXml)
-  for (const part of chartParts) zip.file(part.name, part.xml)
+    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts]), "utf8"))
+  zip.file("Contents/section0.xml", Buffer.from(sectionXml, "utf8"))
+  for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
   // Preview/ — 한글 프로그램의 일부 버전(특히 macOS)이 존재 여부를 확인함
-  zip.file("Preview/PrvText.txt", buildPrvText(blocks))
+  zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks), "utf8"))
 
   // 압축해 싼다(mimetype·version.xml 만 STORE): 압축 없이 싸면 큰 표 문서가 XML 그대로 커졌다(엑셀 873KB → HWPX 115MB, 압축하면 1.6MB)
   return await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })

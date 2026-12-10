@@ -235,13 +235,14 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
     sectionNames.push(name)
     sectionItems.push(el("opf:item", [["id", `section${i}`], ["href", name], ["media-type", "application/xml"]]))
   })
-  for (const [name, xml] of shiftZeroBorderFill(parts)) zip.file(name, xml)
+  // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍(확장 한자·이모지)이 U+FFFD 로 깨졌다
+  for (const [name, xml] of shiftZeroBorderFill(parts)) zip.file(name, Buffer.from(xml, "utf8"))
   // 참조 차례로 BinData — 확장자는 스토리지 이름(BIN0001.jpg)을 따른다. 참조 없는 항목은 뒤에 붙인다
   for (const b of items) if (!refs.has(b.index)) refer(b.index, b.ole ? "ole" : "image")
   const manifest: string[] = [el("opf:item", [["id", "header"], ["href", "Contents/header.xml"], ["media-type", "application/xml"]])]
   const memoEx = memoExtendedXml(c.findStream("/MemoExtended"), c.compressed)
   if (memoEx) {
-    zip.file("Contents/memoExtended.xml", memoEx)
+    zip.file("Contents/memoExtended.xml", Buffer.from(memoEx, "utf8"))
     manifest.push(el("opf:item", [["id", "memoextended"], ["href", "Contents/memoExtended.xml"], ["media-type", "application/xml"]]))
   }
   for (const [binId, r] of refs) {
@@ -255,7 +256,7 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
       ["media-type", r.kind === "ole" ? "application/ole" : `image/${ext.toLowerCase()}`], ["isEmbeded", r.kind === "ole" ? 0 : 1]]))
   }
   manifest.push(...sectionItems)
-  for (const ch of charts) zip.file(ch.name, ch.xml)
+  for (const ch of charts) zip.file(ch.name, Buffer.from(ch.xml, "utf8"))
   const scripts = scriptParts((() => {
     const raw = c.findStream("/Scripts/DefaultJScript")
     if (!raw) return null
@@ -276,7 +277,7 @@ export async function hwpToHwpxWithWarnings(input: Uint8Array | ArrayBuffer, opt
   manifest.push(el("opf:item", [["id", "settings"], ["href", "settings.xml"], ["media-type", "application/xml"]]))
 
   const prvText = c.findStream("/PrvText")
-  zip.file("Preview/PrvText.txt", prvText ? prvText.toString("utf16le").replace(/\u0000+$/, "") : "")
+  zip.file("Preview/PrvText.txt", Buffer.from(prvText ? prvText.toString("utf16le").replace(/\u0000+$/, "") : "", "utf8"))
   const prvImage = c.findStream("/PrvImage")
   if (prvImage && prvImage.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) zip.file("Preview/PrvImage.png", prvImage, { compression: "STORE" })
 
