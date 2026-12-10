@@ -1,6 +1,7 @@
 /**
  * 56차 리뷰: IR 이스케이프 규약(리터럴 $ → \$, 글자 "<sub>" → \<sub>)이 빠진 자리.
  *  - XLSX 도형·글상자 글(xlsx/sheet-charts.ts sheetShapeTexts), XLS 글상자 TXO(xls/notes.ts sheetTextObjects): 칸 글은 \$ 인데 도형 글은 날 $·날 <sub>
+ *  - HWPML 본문·칸 글(hwpml/parser.ts collectCharText): escapeLiteralTags 만 걸고 escapeLiteralDollar 는 없어 "$10 ~ $20" 이 수식 스팬
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -36,4 +37,16 @@ test("XLS 글상자(TXO) 글의 $ 와 <sub> 는 \\$·\\<sub> 로 담는다", asy
   if (!r.success) return
   assert.ok(!rawDollar(r.markdown) && !rawSub(r.markdown), r.markdown)
   assert.ok(r.markdown.includes("\\$10") && r.markdown.includes("\\$20") && r.markdown.includes("\\<sub>x\\</sub>"), r.markdown)
+})
+
+test("HWPML 본문·칸 글의 리터럴 $ 는 \\$ 로 담는다", async () => {
+  const P = (t: string) => `<P ParaShape="0"><TEXT CharShape="0"><CHAR>${t}</CHAR></TEXT></P>`
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><HWPML Version="2.8"><HEAD/><BODY><SECTION Id="0">${P("가격은 $10 ~ $20 이다")}` +
+    `<P ParaShape="0"><TEXT CharShape="0"><TABLE><ROW><CELL ColAddr="0" RowAddr="0"><PARALIST>${P("칸 $5 ~ $6")}</PARALIST></CELL><CELL ColAddr="1" RowAddr="0"><PARALIST>${P("b")}</PARALIST></CELL></ROW></TABLE></TEXT></P></SECTION></BODY></HWPML>`
+  const r = await parse(new TextEncoder().encode(xml).buffer)
+  assert.ok(r.success)
+  if (!r.success) return
+  assert.equal(r.fileType, "hwpml")
+  assert.ok(!/(?<!\\)\$10/.test(r.markdown) && !/(?<!\\)\$5/.test(r.markdown), r.markdown)
+  assert.ok(r.markdown.includes("\\$10") && r.markdown.includes("\\$6"), r.markdown)
 })

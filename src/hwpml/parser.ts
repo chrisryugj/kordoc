@@ -2,13 +2,16 @@
 
 import { DOMParser } from "../xml/dom.js"
 import type { IRBlock, IRCell, IRTable, InternalParseResult, ParseOptions, ParseWarning, DocumentMetadata, OutlineItem } from "../types.js"
-import { blocksToMarkdown, buildTable, MAX_COLS, MAX_TABLE_CELLS } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_TABLE_CELLS } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { parsePageRange } from "../page-range.js"
 import { KordocError, stripDtd } from "../utils.js"
 import type { CellContext } from "../types.js"
 import { MAX_XML_DEPTH, localName, findChildByLocalName as findChild, rawTextContent as textContent } from "../shared/xml.js"
 import { isRenderedAutoNum, noteAutoNumText, type NoteNumberFormat } from "../hwpx/notes.js"
+
+/** IR 규약: 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub> (#122) */
+const irText = (t: string): string => escapeLiteralTags(escapeLiteralDollar(t))
 
 const MAX_TABLE_ROWS = 5000
 const MAX_TABLE_COLS = 500
@@ -315,7 +318,7 @@ function collectNote(note: Element, parts: string[], notes: string[]): void {
     return at
   }
   const head = Array.from(note.getElementsByTagName("AUTONUM")).find(a => a.getAttribute("NumberType") === kind && ownerNote(a) === note)
-  parts.push(escapeLiteralTags(head ? autoNumText(head) : noteAutoNumText(null, { type: "DIGIT", userChar: "", prefixChar: "", suffixChar: ")" })))
+  parts.push(irText(head ? autoNumText(head) : noteAutoNumText(null, { type: "DIGIT", userChar: "", prefixChar: "", suffixChar: ")" })))
   // 주석 본문 문단은 공백으로 잇고 안의 표는 평탄화한다(HWPX 주석 본문과 같다). 종전엔 각주 글이 번호 없이 본문·칸 글 사이에 끼어들고
   // 각주 안 표 글은 사라졌다
   const body: string[] = []
@@ -337,7 +340,7 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
       // 글에 붙는다("추진체계3", formats/hml mof-*. HWPX·HWP5 채움 탭과 같은 정책)
       for (const c of Array.from(el.childNodes)) {
         const t = c.nodeType === 1 ? charElementText(c as Element) : c.nodeType === 3 || c.nodeType === 4 ? c.nodeValue ?? "" : ""
-        if (t) parts.push(escapeLiteralTags(t)) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
+        if (t) parts.push(irText(t))
       }
     } else if (tag === "TABLE" || tag === "PICTURE" || tag === "SHAPEOBJECT") {
       // 단락 내 테이블/이미지·도형 캡션은 별도 블록으로 처리되므로 스킵
@@ -346,7 +349,7 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
     } else if (tag === "AUTONUM") {
       // 자동 번호: 주석 머리·캡션 번호만, 쪽 번호 등은 스킵
       const t = autoNumText(el)
-      if (t) parts.push(escapeLiteralTags(t))
+      if (t) parts.push(irText(t))
     } else {
       collectCharText(el, parts, notes, depth + 1)
     }
