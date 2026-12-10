@@ -26,7 +26,7 @@ class Image:
         self.path: Path | None = None
         self.byte_length: int | None = None
         if isinstance(ref, Mapping) and assets_dir is not None:
-            # dataRef.path 는 자산 폴더 안 파일 이름이다. 경로(/etc/shells·../x)는 받지 않는다 — 워커가 준 값을 그대로 이으면 폴더 밖을 읽었다
+            # dataRef.path 는 자산 폴더 안 파일 이름이다. 경로(/etc/shells·../x)는 받지 않는다. 워커가 준 값을 그대로 이으면 폴더 밖을 읽었다
             name = ref.get("path")
             if isinstance(name, str) and name not in ("", ".", "..") and not os.path.isabs(name) and os.path.basename(name) == name \
                     and "/" not in name and "\\" not in name and ":" not in name:

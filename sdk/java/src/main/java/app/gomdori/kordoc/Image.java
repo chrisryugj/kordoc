@@ -30,7 +30,7 @@ public final class Image {
         Long len = null;
         String bad = null;
         if (ref != null && assetsDir != null) {
-            // dataRef.path 는 자산 폴더 안 파일 이름이다. 경로(/etc/shells·../x)는 받지 않는다 — 그대로 이으면 폴더 밖을 읽었다
+            // dataRef.path 는 자산 폴더 안 파일 이름이다. 경로(/etc/shells·../x)는 받지 않는다. 그대로 이으면 폴더 밖을 읽었다
             JsonNode name = ref.get("path");
             if (fileName(name)) {
                 p = assetsDir.resolve(name.asText());

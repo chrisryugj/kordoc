@@ -8,7 +8,7 @@
 
 - 큰 응답 한 줄을 조각으로 읽어 한 버퍼에 모으고, 바이트·글·객체를 차례로 하나씩 놓습니다. 종전엔 `readline` 의 읽기 버퍼와 돌려준 바이트, `json.loads` 안의 글을 함께 쥐어 응답 크기의 3배가 들었습니다(2천만 자 응답: 3.0배 → 2.1배, 결과 글과 그것을 읽어 낸 응답 글은 함께 있어야 해 2배가 바닥입니다). 응답 줄 상한은 엔진에 준 `max_response_bytes` 와 같게 셉니다(종전 64KiB 여유).
 
-- 응답의 `assetsDir` 는 `image_transport="files"` 요청이 준 `assets_dir` 바로 아래 이 요청의 `kordoc-<id>-…` 폴더일 때만 받고, 아니면 `KordocWorkerCrashed` 로 그 워커를 버립니다. 이미지 `dataRef.path` 는 그 폴더 안 파일 이름만 받고(경로·`..`·절대 경로면 `read()` 가 `ValueError`), 폴더 밖을 가리키는 링크도 읽지 않습니다. 종전엔 워커가 준 값을 그대로 이어 inline 요청에도 호스트 파일(`/etc/hosts`)을 이미지로 읽었습니다.
+- 응답의 `assetsDir` 는 `image_transport="files"` 요청이 준 `assets_dir` 바로 아래 이 요청의 `kordoc-<id>-*` 폴더일 때만 받고, 아니면 `KordocWorkerCrashed` 로 그 워커를 버립니다. 이미지 `dataRef.path` 는 그 폴더 안 파일 이름만 받고(경로·`..`·절대 경로면 `read()` 가 `ValueError`), 폴더 밖을 가리키는 링크도 읽지 않습니다. 종전엔 워커가 준 값을 그대로 이어 inline 요청에도 호스트 파일(`/etc/hosts`)을 이미지로 읽었습니다.
 
 - **동작 변경**: 워커를 제 프로세스 그룹(POSIX 새 세션, Windows 새 프로세스 그룹)으로 띄우고, 제한 시간·취소·close 로 끝낼 때 워커의 자손까지 끕니다. 종전엔 워커만 끝내 node 를 감싼 샌드박스 실행기(gVisor `runsc` 등)나 워커가 띄운 자식이 남았습니다. POSIX 는 그룹째 끄고 끄기 전에 잡은 자손 목록(Linux `/proc`, 그 밖 `ps`)도 끄며, quit 로 스스로 끝난 워커도 quit 전에 잡은 자손을 끕니다. Windows 는 `taskkill /T` 로 끕니다. 새 세션이라 터미널 Ctrl-C 는 워커에 직접 가지 않고, 부모가 끝나면 워커는 stdin 이 닫혀 끝납니다.
 

@@ -1,4 +1,4 @@
-"""58차 리뷰 — 워커 자손 종료, 응답 자산 경로 검사, 큰 응답 메모리, 잘못된 error·설정값, 제한 시간 뒤 자산 폴더 id."""
+"""58차 리뷰: 워커 자손 종료, 응답 자산 경로 검사, 큰 응답 메모리, 잘못된 error·설정값, 제한 시간 뒤 자산 폴더 id."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def test_close_ends_children_of_worker_that_quits(tmp_path: Path) -> None:
 def _swallow(client: KordocClient, path: Path) -> None:
     try:
         client.parse(path)
-    except Exception:  # noqa: BLE001 — close 가 진행 요청을 끝낸다
+    except Exception:  # noqa: BLE001  close 가 진행 요청을 끝낸다
         pass
 
 
@@ -99,7 +99,7 @@ def test_big_response_line_peaks_near_twice_its_size(tmp_path: Path) -> None:
             return (peak - base) / size
 
     ratio = asyncio.run(main())
-    # 결과 글(1배)과 그것을 읽어 낸 응답 글(1배)은 함께 있어야 한다 — 고치기 전 3배 넘음
+    # 결과 글(1배)과 그것을 읽어 낸 응답 글(1배)은 함께 있어야 한다. 고치기 전 3배 넘음
     assert ratio < 2.5, f"응답 크기의 {ratio:.2f}배"
 
 
@@ -130,7 +130,7 @@ def test_config_accepts_defaults_and_none() -> None:
 
 
 def test_timeout_tells_request_id_for_left_assets_dir(tmp_path: Path) -> None:
-    # 제한 시간으로 끝난 files 요청은 워커가 쓰던 kordoc-<id>-… 폴더를 남길 수 있는데 호출자가 id 를 몰랐다
+    # 제한 시간으로 끝난 files 요청은 워커가 쓰던 kordoc-<id>-* 폴더를 남길 수 있는데 호출자가 id 를 몰랐다
     with KordocClient(**fault("hang")) as client:
         with pytest.raises(KordocTimeout) as e:
             client.parse(tmp_path / "a.docx", timeout=0.5, image_transport="files", assets_dir=tmp_path)

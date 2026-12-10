@@ -205,7 +205,7 @@ final class WorkerProcess {
     }
 
     /**
-     * 응답 assetsDir 가 이 요청이 FILES 전송으로 준 자산 폴더 바로 아래 {@code kordoc-<id>-…} 폴더인가. INLINE 요청에는 자산 폴더가 없다 —
+     * 응답 assetsDir 가 이 요청이 FILES 전송으로 준 자산 폴더 바로 아래 {@code kordoc-<id>-*} 폴더인가. INLINE 요청에는 자산 폴더가 없다.
      * 워커가 준 경로를 그대로 믿으면 INLINE 요청에도 호스트 파일(/etc/hosts)을 이미지로 읽었다. 링크는 실제 경로로 따진다
      */
     static boolean ownAssetsDir(ObjectNode msg, JsonNode got) {
@@ -250,7 +250,7 @@ final class WorkerProcess {
     }
 
     /**
-     * quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기면 강제 종료. 워커가 스스로 끝나도 워커가 띄운 자손은 끈다 — 끝나면 자손이
+     * quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기면 강제 종료. 워커가 스스로 끝나도 워커가 띄운 자손은 끈다. 끝나면 자손이
      * 고아가 되어 찾을 수 없으므로 quit 전에 목록을 잡는다(ProcessHandle 은 시작 시각을 함께 보므로 같은 pid 를 받은 다른 프로세스는 끄지 않는다)
      */
     void quit(long timeoutMillis) {
@@ -282,7 +282,7 @@ final class WorkerProcess {
     }
 
     private void readStdout() {
-        // 엔진에 준 응답 줄 상한(줄 끝 \n 뺀 바이트)과 같다 — 엔진은 그보다 긴 줄을 보내지 않는다
+        // 엔진에 준 응답 줄 상한(줄 끝 \n 뺀 바이트)과 같다. 엔진은 그보다 긴 줄을 보내지 않는다
         long limit = config.maxResponseBytes;
         try (InputStream in = proc.getInputStream()) {
             // 줄은 읽은 조각 그대로 모은다(Line). 줄마다 새 목록이라 큰 응답 뒤에 그 크기 버퍼를 워커 수명 내내 쥐지 않는다
@@ -374,7 +374,7 @@ final class WorkerProcess {
             this.parts = parts.toArray(new byte[0][]);
         }
 
-        /** 앞 max 바이트 (진단용 — stream 전에 부른다) */
+        /** 앞 max 바이트 (진단용, stream 전에 부른다) */
         byte[] head(int max) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             for (byte[] p : parts) {

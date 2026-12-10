@@ -17,13 +17,13 @@ from ._result import WorkerWarmup
 #: 응답 줄을 읽는 조각 크기
 _READ_CHUNK = 1024 * 1024
 
-#: 워커를 제 프로세스 그룹으로 띄운다 — 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지)
+#: 워커를 제 프로세스 그룹으로 띄운다. 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지)
 _GROUP: dict[str, Any] = (
     {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
 
 
 def _descendants(pid: int) -> list[int]:
-    """pid 의 자손 pid (POSIX). Linux 는 /proc, 그 밖은 ps 로 부모 관계를 읽는다. 못 읽으면 빈 목록 — 그룹 종료만 한다"""
+    """pid 의 자손 pid (POSIX). Linux 는 /proc, 그 밖은 ps 로 부모 관계를 읽는다. 못 읽으면 빈 목록(그룹 종료만 한다)"""
     children: dict[int, list[int]] = {}
     try:
         if os.path.isdir("/proc/self"):
@@ -35,7 +35,7 @@ def _descendants(pid: int) -> list[int]:
                         stat = f.read()
                 except OSError:
                     continue
-                # "pid (이름) 상태 ppid …" — 이름에 괄호·공백이 들 수 있어 마지막 ")" 뒤를 센다
+                # "pid (이름) 상태 ppid ...": 이름에 괄호·공백이 들 수 있어 마지막 ")" 뒤를 센다
                 children.setdefault(int(stat[stat.rfind(b")") + 2:].split()[1]), []).append(int(name))
         else:
             out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, timeout=5, check=False).stdout.split()
@@ -54,8 +54,8 @@ def _descendants(pid: int) -> list[int]:
 
 def _kill_tree(pid: int, rest: list[int] | None = None) -> None:
     """워커와 그 자손을 끈다. 워커 아래 실행기가 자식을 새 세션으로 띄워도(샌드박스) 남지 않게 자손 목록을 먼저 잡는다
-    (워커가 끝나면 자손이 고아가 되어 찾을 수 없다 — 그때는 끝나기 전에 잡은 rest 를 준다). 회수 전이거나 막 회수한 직후에만 부른다
-    — 오래 지나면 그 pid·그룹 id 를 다른 프로세스가 받았을 수 있다"""
+    (워커가 끝나면 자손이 고아가 되어 찾을 수 없다. 그때는 끝나기 전에 잡은 rest 를 준다). 회수 전이거나 막 회수한 직후에만 부른다.
+    오래 지나면 그 pid·그룹 id 를 다른 프로세스가 받았을 수 있다"""
     if os.name == "nt":
         if rest is None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
@@ -74,8 +74,8 @@ def _kill_tree(pid: int, rest: list[int] | None = None) -> None:
 
 
 def _own_assets_dir(msg: dict[str, Any], got: Any) -> bool:
-    """응답 assetsDir 가 이 요청이 files 전송으로 준 자산 폴더 바로 아래 ``kordoc-<id>-…`` 폴더인가. inline 요청에는 자산 폴더가 없다
-    — 워커가 준 경로를 그대로 믿으면 inline 요청에도 호스트 파일(/etc/hosts)을 이미지로 읽었다. 링크는 실제 경로로 따진다"""
+    """응답 assetsDir 가 이 요청이 files 전송으로 준 자산 폴더 바로 아래 ``kordoc-<id>-*`` 폴더인가. inline 요청에는 자산 폴더가 없다.
+    워커가 준 경로를 그대로 믿으면 inline 요청에도 호스트 파일(/etc/hosts)을 이미지로 읽었다. 링크는 실제 경로로 따진다"""
     transport = msg.get("transport") or {}
     want = transport.get("assetsDir") if transport.get("images") == "files" else None
     if want is None or not isinstance(got, str) or not os.path.isabs(got):
@@ -112,7 +112,7 @@ class Worker:
     async def start(self) -> None:
         cmd = self._config.command()
         try:
-            # 응답 줄은 _read_line 이 조각으로 읽는다. 읽기 버퍼 상한(limit, 그 두 배에서 읽기를 멈춘다)은 조각 몇 개 크기로 —
+            # 응답 줄은 _read_line 이 조각으로 읽는다. 읽기 버퍼 상한(limit, 그 두 배에서 읽기를 멈춘다)은 조각 몇 개 크기로 둔다.
             # 응답 상한만큼 두면 응답이 읽기 버퍼에도 통째로 쌓일 수 있었다. ready 줄(readline)은 작다
             self._proc = await asyncio.create_subprocess_exec(
                 *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -206,7 +206,7 @@ class Worker:
         err = resp.get("error")
         if err is not None:
             if not isinstance(err, dict):
-                # protocol 2 의 error 는 {code, message} 다. 문자열이면 AttributeError 로 새어 나갔다 — 규약을 모르는 워커로 보고 버린다
+                # protocol 2 의 error 는 {code, message} 다. 문자열이면 AttributeError 로 새어 나갔다. 규약을 모르는 워커로 보고 버린다
                 raise KordocWorkerCrashed(f"응답 error 가 객체가 아닙니다: {str(err)[:200]!r}", self.stderr_tail())
             raise KordocProtocolError(str(err.get("code", "UNKNOWN")), str(err.get("message", "")))
         if not isinstance(resp.get("result"), dict):
@@ -217,7 +217,7 @@ class Worker:
 
     async def _read_line(self, stdout: asyncio.StreamReader) -> bytearray:
         """응답 한 줄(끝 줄바꿈 포함, 그 전에 끝나면 받은 데까지)을 조각으로 읽어 bytearray 하나에 모은다. readline 은 읽기 버퍼와
-        돌려줄 bytes 를 따로 쥐어 응답 크기의 두 배가 들었다. 줄(끝 줄바꿈 뺀 바이트)이 엔진에 준 응답 상한을 넘으면 ValueError —
+        돌려줄 bytes 를 따로 쥐어 응답 크기의 두 배가 들었다. 줄(끝 줄바꿈 뺀 바이트)이 엔진에 준 응답 상한을 넘으면 ValueError.
         엔진은 그보다 긴 줄을 보내지 않으므로 넘으면 깨진 워커다"""
         limit = self._config.max_response_bytes
         buf, self._pending = self._pending, bytearray()
@@ -270,7 +270,7 @@ class Worker:
 
     async def quit(self, timeout: float) -> None:
         """quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기거나 기다리는 중에 취소되면 강제 종료.
-        워커가 스스로 끝나도 남은 자손(워커가 띄운 자식)은 끈다 — 끝나기 전에 자손 목록을 잡아 둔다."""
+        워커가 스스로 끝나도 남은 자손(워커가 띄운 자식)은 끈다. 끝나기 전에 자손 목록을 잡아 둔다."""
         proc = self._proc
         try:
             if proc is not None and proc.returncode is None and proc.stdin:
@@ -286,7 +286,7 @@ class Worker:
                 except TimeoutError:
                     pass
                 else:
-                    await asyncio.to_thread(_kill_tree, proc.pid, rest)  # 막 회수했다 — 그룹 id 는 아직 이 워커 것이다
+                    await asyncio.to_thread(_kill_tree, proc.pid, rest)  # 막 회수해 그룹 id 는 아직 이 워커 것이다
         finally:
             await self.kill()
 

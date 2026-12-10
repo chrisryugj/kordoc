@@ -10,7 +10,7 @@ from typing import Any
 
 PROTOCOL = 2
 
-#: Python 키워드 인자 → wire(camelCase) 옵션 이름. 워커 허용 목록과 같다 — 정본은 엔진 parse-worker 이고
+#: Python 키워드 인자 → wire(camelCase) 옵션 이름. 워커 허용 목록과 같다. 정본은 엔진 parse-worker 이고
 #: sdk/fixtures/protocol-v2.json 의 options 가 그 사본이다(엔진·Python·Java 계약 시험이 셋이 같은지 본다)
 OPTION_NAMES: dict[str, str] = {
     "table_format": "tableFormat",

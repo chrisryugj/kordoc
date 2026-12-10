@@ -36,7 +36,7 @@ class KordocTimeout(KordocError, TimeoutError):
     """요청 제한 시간 초과 — 대기 큐 입장부터 결과 수신까지. 실행 중이었다면 담당 워커를 종료했다.
 
     ``request_id`` 는 그 요청의 id 다. ``image_transport="files"`` 요청이면 워커가 그림을 쓰다 끝나 ``assets_dir`` 아래
-    ``kordoc-<request_id>-…`` 폴더가 남았을 수 있다 — 호출자 소유라 SDK 는 지우지 않는다.
+    ``kordoc-<request_id>-*`` 폴더가 남았을 수 있다. 호출자 소유라 SDK 는 지우지 않는다.
     """
 
     def __init__(self, message: str, request_id: int | None = None) -> None:
