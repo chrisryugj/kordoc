@@ -23,7 +23,8 @@ import { buildOutline, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
 import { computeColWidths, colRoles, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
-import { fitGfmRows, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
+import { claimTableRows, fitGfmRows, noteFoldedCells, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
+import { MAX_COLS } from "../table/builder.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { escapeTextXml } from "./gen-ids.js"
 import { parseHtmlTable, htmlCellInnerToLines } from "../roundtrip/markdown-units.js"
@@ -84,33 +85,54 @@ function gridFromRows(rows: string[][]): Grid {
   return { rowCnt: rows.length, colCnt, cells }
 }
 
-/** HTML 표(병합) → 격자. 점유 칸을 건너뛰며 놓고(위 행 rowspan 과 겹치는 colspan 은 줄인다), 빈 자리는 빈 칸으로 메운다 */
+/**
+ * HTML 표(병합) → 격자. 점유 칸을 건너뛰며 놓고(위 행 rowspan 과 겹치는 colspan 은 줄인다), 빈 자리는 빈 칸으로 메운다.
+ * 점유는 행마다 열 상한(MAX_COLS) 칸 바이트 배열(종전 "행,열" 문자열 집합은 rowspan × colspan 을 다 넣었다). 200열 밖 칸과
+ * 문서 표 칸 예산 밖 행의 글은 앞 칸에 합친다(gen-table-budget)
+ */
 function gridFromHtml(html: string): Grid | null {
   const rows = parseHtmlTable(html)
   if (!rows || rows.length === 0) return null
-  const taken = new Set<string>()
+  const taken: Uint8Array[] = []
   const cells: GCell[] = []
   let colCnt = 0
+  let folded = 0
+  const foldInto = (host: GCell | undefined, lines: string[]) => {
+    folded++
+    const text = lines.filter((l) => l.trim())
+    if (host && text.length) host.lines = host.lines.length === 1 && !host.lines[0] ? text : [...host.lines, ...text]
+  }
   rows.forEach((row, r) => {
     let c = 0
     for (const cell of row.cells) {
-      while (taken.has(`${r},${c}`)) c++
-      const rs = Math.min(Math.max(1, cell.rowSpan), rows.length - r)
-      let cs = Math.max(1, cell.colSpan)
-      for (let dc = 1; dc < cs; dc++) if (taken.has(`${r},${c + dc}`)) { cs = dc; break }
+      while (c < MAX_COLS && taken[r]?.[c]) c++
       const lines = htmlCellInnerToLines(cell.inner).lines.map(plainInline)
+      if (c >= MAX_COLS) { foldInto(cells[cells.length - 1], lines); continue }
+      const rs = Math.min(Math.max(1, cell.rowSpan), rows.length - r)
+      let cs = Math.min(Math.max(1, cell.colSpan), MAX_COLS - c)
+      for (let dc = 1; dc < cs; dc++) if (taken[r]?.[c + dc]) { cs = dc; break }
       cells.push({ r, c, rs, cs, lines: lines.length ? lines : [""] })
-      for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) taken.add(`${r + dr},${c + dc}`)
+      for (let dr = 0; dr < rs; dr++) (taken[r + dr] ??= new Uint8Array(MAX_COLS)).fill(1, c, c + cs)
       c += cs
       colCnt = Math.max(colCnt, c)
     }
   })
   if (!colCnt) return null
-  for (let r = 0; r < rows.length; r++) for (let c = 0; c < colCnt; c++) {
-    if (!taken.has(`${r},${c}`)) cells.push({ r, c, rs: 1, cs: 1, lines: [""] })
+  // 예산이 한 행도 안 남아도 첫 행은 표로 둔다(견본 표 원형을 쓰는 경로, 본문 크기는 MAX_OUTPUT 이 막는다)
+  const rowCnt = Math.max(1, claimTableRows(colCnt, rows.length))
+  let kept = cells
+  if (rowCnt < rows.length) {
+    kept = cells.filter((x) => x.r < rowCnt)
+    const host = kept[kept.length - 1]
+    for (const x of cells) if (x.r >= rowCnt) foldInto(host, x.lines)
+    for (const x of kept) x.rs = Math.min(x.rs, rowCnt - x.r)
   }
-  cells.sort((a, b) => a.r - b.r || a.c - b.c)
-  return { rowCnt: rows.length, colCnt, cells }
+  if (folded) noteFoldedCells(folded)
+  for (let r = 0; r < rowCnt; r++) for (let c = 0; c < colCnt; c++) {
+    if (!taken[r]?.[c]) kept.push({ r, c, rs: 1, cs: 1, lines: [""] })
+  }
+  kept.sort((a, b) => a.r - b.r || a.c - b.c)
+  return { rowCnt, colCnt, cells: kept }
 }
 
 /** 담당 줄 → 조각 — "|" 구분이 있으면 그것, 없으면 앞 날짜와 ☎번호 뒤 빈칸에서 나눈다 (☎번호는 한 조각에) */

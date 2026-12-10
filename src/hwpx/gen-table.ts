@@ -12,7 +12,7 @@
 import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { clampSpan } from "./parser-shared.js"
-import { resetTableBudget, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
+import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
 import { generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
@@ -515,37 +515,64 @@ interface PlacedHtmlCell {
 
 /** HTML 행 목록 → 그리드 배치 (colspan/rowspan 점유 반영) */
 function layoutHtmlRows(rows: HtmlRowInfo[]): { placed: PlacedHtmlCell[]; rowCnt: number; colCnt: number } {
-  const occupied = new Set<string>()
+  // 점유는 행마다 열 상한(MAX_COLS) 칸의 바이트 배열에 구간으로 칠한다. 종전엔 "행,열" 문자열 집합에 rowspan × colspan 을 다
+  // 넣어 rowspan 10000·colspan 200 칸 하나가 200만 개였다(505바이트 원고 7초·1.6GB 뒤 "Set maximum size exceeded").
+  // rowspan 은 실제 행 수로 먼저 줄인다(넘는 행은 그리지 않는다, 아래 meta 의 클램프와 같은 값)
+  const occ: Uint8Array[] = []
   const placed: PlacedHtmlCell[] = []
   let colCnt = 0
+  let folded = 0
   for (let r = 0; r < rows.length; r++) {
     let c = 0
     for (const cell of rows[r].cells) {
-      while (occupied.has(`${r},${c}`)) c++
-      // 파서 쪽(section-walker clampSpan)과 동일 한도 — 무클램프 시 거대 span이 점유 루프를 폭주시킨다
-      const colSpan = clampSpan(cell.colSpan, MAX_COLS)
-      const rowSpan = clampSpan(cell.rowSpan, MAX_ROWS)
-      placed.push({ r, c, colSpan, rowSpan, inner: cell.inner, isHeader: rows[r].tag === "th" })
-      for (let dr = 0; dr < rowSpan; dr++) {
-        for (let dc = 0; dc < colSpan; dc++) occupied.add(`${r + dr},${c + dc}`)
+      while (c < MAX_COLS && occ[r]?.[c]) c++
+      // 열 상한 밖 칸(파서와 같은 200열)은 글을 마지막으로 놓인 칸(이 행에 놓인 칸이 있으면 그 행의 마지막 칸)에 합친다
+      if (c >= MAX_COLS) {
+        const host = placed[placed.length - 1]
+        const text = htmlTablesToText(cell.inner).trim()
+        if (host && text) host.inner = host.inner ? `${host.inner}<br>${text}` : text
+        folded++
+        continue
       }
+      // 파서 쪽(section-walker clampSpan)과 동일 한도
+      const colSpan = Math.min(clampSpan(cell.colSpan, MAX_COLS), MAX_COLS - c)
+      const rowSpan = Math.min(clampSpan(cell.rowSpan, MAX_ROWS), rows.length - r)
+      placed.push({ r, c, colSpan, rowSpan, inner: cell.inner, isHeader: rows[r].tag === "th" })
+      for (let dr = 0; dr < rowSpan; dr++) (occ[r + dr] ??= new Uint8Array(MAX_COLS)).fill(1, c, c + colSpan)
       c += colSpan
       colCnt = Math.max(colCnt, c)
     }
   }
+  // 문서 표 칸 예산: 격자(행 × 열)가 남은 예산을 넘으면 넘는 행의 칸 글을 남은 마지막 칸에 합친다.
+  // 한 행도 못 깔면 행 0 을 돌려 호출부가 표 글을 문단으로 낸다
+  let rowCnt = rows.length
+  if (colCnt > 0) {
+    rowCnt = claimTableRows(colCnt, rows.length)
+    if (rowCnt === 0) {
+      noteFlattenedTable()
+      return { placed: [], rowCnt: 0, colCnt }
+    }
+    if (rowCnt < rows.length) {
+      const keep = placed.filter((p) => p.r < rowCnt)
+      const host = keep[keep.length - 1]
+      const texts = placed.filter((p) => p.r >= rowCnt).map((p) => htmlTablesToText(p.inner).trim()).filter(Boolean)
+      folded += placed.length - keep.length
+      if (host && texts.length) host.inner = [host.inner, ...texts].filter(Boolean).join("<br>")
+      placed.length = 0
+      placed.push(...keep)
+    }
+  }
+  if (folded) noteFoldedCells(folded)
   // 격자 구멍 충전 (v4.0.5 P1-2) — colCnt보다 짧은 <tr>(rowspan 미커버)은 tc가 누락된
   // malformed 표가 된다(행 셀폭 합 ≠ tblW → 한컴 거부/오배치). GFM 경로의 빈 셀 패딩과
   // 대칭으로, 미점유 좌표를 빈 셀로 채워 "모든 행의 tc 폭 합 == tblW"를 보장한다.
-  for (let r = 0; r < rows.length; r++) {
+  for (let r = 0; r < rowCnt; r++) {
     for (let c = 0; c < colCnt; c++) {
-      if (!occupied.has(`${r},${c}`)) {
-        placed.push({ r, c, colSpan: 1, rowSpan: 1, inner: "", isHeader: rows[r].tag === "th" })
-        occupied.add(`${r},${c}`)
-      }
+      if (!occ[r]?.[c]) placed.push({ r, c, colSpan: 1, rowSpan: 1, inner: "", isHeader: rows[r].tag === "th" })
     }
   }
   placed.sort((a, b) => a.r - b.r || a.c - b.c)
-  return { placed, rowCnt: rows.length, colCnt }
+  return { placed, rowCnt, colCnt }
 }
 
 /** 칸 안 중첩 표 단계 상한: 양식 채우기·소스맵의 표 중첩 상한과 같은 16. 더 안쪽 표는 칸 글로 넣는다 */
@@ -584,7 +611,8 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   const cellParsed = placed.map((cell) => htmlCellInnerToLines(cell.inner))
   const cellLines = cellParsed.map((p) => p.lines)
   placed.forEach((cell, i) => {
-    const w = Math.max(...cellLines[i].map((l) => measureTextWidth(l.trim(), measureH, 100, { faceClass: curFace })), 0) / cell.colSpan
+    // 줄이 수십만 개인 칸(예산 밖 행 글을 합친 칸)에서 Math.max(...배열) 이 호출 스택을 넘지 않게 reduce
+    const w = cellLines[i].reduce((m, l) => Math.max(m, measureTextWidth(l.trim(), measureH, 100, { faceClass: curFace })), 0) / cell.colSpan
     // 최장 어절(열 하한) — 병합 셀은 첫 열에만 기여 (분할 배분 시 하한 과대 방지)
     // HTML 경로의 어절 하한 정규화는 유지 — GFM 인라인 측정 변경을 HTML 리터럴에 확장하지 않는다.
     const mw = cell.colSpan === 1 ? cellMinWordWidth(cellLines[i].flatMap((line) =>
@@ -643,6 +671,10 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
         // 중첩 셀이 접히면(긴 텍스트 wrap) 과소해 호스트 행이 중첩표를 못 담았다 (v4.0.4)
         const szH = nestedXml.match(/<hp:sz [^>]*height="(\d+)"/)?.[1]
         nestedH += (szH ? Number(szH) : ((nested.match(/<tr[\s>]/gi) ?? []).length) * cellH) + 300
+      } else {
+        // 표로 못 낸 중첩 표(문서 표 칸 예산을 다 씀)는 칸 글로 남긴다. 글 없는 빈 표는 종전처럼 아무것도 안 낸다
+        const text = htmlTablesToText(nested).trim()
+        if (text) segTexts[k] += `<br>${text}`
       }
       return nestedXml
     })
@@ -726,12 +758,10 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       + `</hp:tc>`
   })
 
-  // 행별로 tr 묶기 (placed는 행 순서 유지)
-  const trXmls: string[] = []
-  for (let r = 0; r < rowCnt; r++) {
-    const rowTcs = tcXmls.filter((_, i) => placed[i].r === r)
-    trXmls.push(`<hp:tr>${rowTcs.join("")}</hp:tr>`)
-  }
+  // 행별로 tr 묶기 (placed는 행 순서 유지). 행마다 칸 전체를 거르면 행 수 × 칸 수였다
+  const rowTcs: string[][] = Array.from({ length: rowCnt }, () => [])
+  tcXmls.forEach((xml, i) => rowTcs[placed[i].r].push(xml))
+  const trXmls = rowTcs.map((tcs) => `<hp:tr>${tcs.join("")}</hp:tr>`)
 
   const tableH = tableRowHeights.reduce((sum, height) => sum + height, 0)
   // 2행 이상 최상위 표는 부유 앵커 (tablePosXml 참조) — 호스트 문단은 호출자가 감싸며
