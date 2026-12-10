@@ -223,11 +223,15 @@ final class WorkerProcess {
         if (interrupted) Thread.currentThread().interrupt();
     }
 
-    /** quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기면 강제 종료 */
+    /**
+     * quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기면 강제 종료. 워커가 스스로 끝나도 워커가 띄운 자손은 끈다 — 끝나면 자손이
+     * 고아가 되어 찾을 수 없으므로 quit 전에 목록을 잡는다(ProcessHandle 은 시작 시각을 함께 보므로 같은 pid 를 받은 다른 프로세스는 끄지 않는다)
+     */
     void quit(long timeoutMillis) {
         Process p = proc;
         if (p == null) return;
         if (p.isAlive()) {
+            List<ProcessHandle> descendants = p.descendants().toList();
             try {
                 stdin.write("{\"cmd\":\"quit\"}\n".getBytes(StandardCharsets.UTF_8));
                 stdin.flush();
@@ -246,6 +250,7 @@ final class WorkerProcess {
                 }
             }
             if (interrupted) Thread.currentThread().interrupt();
+            if (!p.isAlive()) for (ProcessHandle d : descendants) d.destroyForcibly();
         }
         kill();
     }

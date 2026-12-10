@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **동작 변경**: 워커를 제 프로세스 그룹(POSIX 새 세션, Windows 새 프로세스 그룹)으로 띄우고, 제한 시간·취소·close 로 끝낼 때 워커의 자손까지 끕니다. 종전엔 워커만 끝내 node 를 감싼 샌드박스 실행기(gVisor `runsc` 등)나 워커가 띄운 자식이 남았습니다. POSIX 는 그룹째 끄고 끄기 전에 잡은 자손 목록(Linux `/proc`, 그 밖 `ps`)도 끄며, quit 로 스스로 끝난 워커도 quit 전에 잡은 자손을 끕니다. Windows 는 `taskkill /T` 로 끕니다. 새 세션이라 터미널 Ctrl-C 는 워커에 직접 가지 않고, 부모가 끝나면 워커는 stdin 이 닫혀 끝납니다.
+
 - 파싱 옵션 `image_alt`·`xlsx_percent`·`pptx_order`(`"xml"`·`"position"`)·`max_images`·`max_image_bytes`·`memos` 를 받습니다. 엔진 워커는 받는데 SDK 허용 목록에 없어 `TypeError` 가 났습니다. 허용 목록은 엔진 워커 목록의 사본(`sdk/fixtures/protocol-v2.json` 의 `options`)과 같은지 시험이 봅니다.
 
 - **동작 변경**: `parse_bytes(suffix=...)` 의 `suffix` 는 빈 문자열이거나 점 하나와 영숫자 1~16자(`".hwpx"`)만 받고, 아니면 `ValueError` 를 냅니다. 종전엔 검사하지 않아 Windows 에서 `"\\..\\..\\x"` 꼴이면 임시 폴더 밖에 쓰고, 끝난 뒤 지우는 폴더가 그 위 폴더일 수 있었습니다. 임시 파일이 요청 임시 폴더 안인지도 확인합니다.

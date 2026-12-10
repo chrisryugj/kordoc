@@ -55,6 +55,23 @@ class WorkerLimitsTest {
     }
 
     @Test
+    void closeAlsoEndsDescendantsOfWorkerThatQuits() throws Exception {
+        // 58차 리뷰: close 가 quit 를 보내 워커가 스스로 끝나면 kill 이 자손을 못 찾아(고아) 워커가 띄운 자식이 남았다
+        Path state = tmp.resolve("child-pid");
+        long child = -1;
+        try {
+            try (KordocClient client = KordocClient.start(Support.fault("child-ok", Map.of("KORDOC_FAULT_STATE", state.toString())).build())) {
+                assertTrue(client.parse(tmp.resolve("a.docx")).success());
+                child = Long.parseLong(Files.readString(state).trim());
+                assertTrue(Support.alive(child));
+            }
+            waitDead(child);
+        } finally {
+            if (child > 0) ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    @Test
     void errorInDispatcherEndsFutureAndNextRequestRuns() throws Exception {
         // 디스패처가 RuntimeException 만 잡아 Error 면 Future 가 끝나지 않고 그 자리 디스패처 스레드가 죽었다
         try (KordocClient client = KordocClient.start(Support.fault("ok", Map.of()).build())) {

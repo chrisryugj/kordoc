@@ -4,12 +4,70 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
+import subprocess
 from typing import Any
 
 from ._config import REQUIRED_CAPABILITIES, KordocConfig
 from ._errors import KordocIncompatibleEngine, KordocProtocolError, KordocStartError, KordocWorkerCrashed
 from ._protocol import PROTOCOL
 from ._result import WorkerWarmup
+
+#: 워커를 제 프로세스 그룹으로 띄운다 — 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지)
+_GROUP: dict[str, Any] = (
+    {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
+
+
+def _descendants(pid: int) -> list[int]:
+    """pid 의 자손 pid (POSIX). Linux 는 /proc, 그 밖은 ps 로 부모 관계를 읽는다. 못 읽으면 빈 목록 — 그룹 종료만 한다"""
+    children: dict[int, list[int]] = {}
+    try:
+        if os.path.isdir("/proc/self"):
+            for name in os.listdir("/proc"):
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{name}/stat", "rb") as f:
+                        stat = f.read()
+                except OSError:
+                    continue
+                # "pid (이름) 상태 ppid …" — 이름에 괄호·공백이 들 수 있어 마지막 ")" 뒤를 센다
+                children.setdefault(int(stat[stat.rfind(b")") + 2:].split()[1]), []).append(int(name))
+        else:
+            out = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, timeout=5, check=False).stdout.split()
+            for k in range(0, len(out) - 1, 2):
+                children.setdefault(int(out[k + 1]), []).append(int(out[k]))
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return []
+    found, todo = [], [pid]
+    while todo:
+        for c in children.get(todo.pop(), ()):
+            if c not in found:
+                found.append(c)
+                todo.append(c)
+    return found
+
+
+def _kill_tree(pid: int, rest: list[int] | None = None) -> None:
+    """워커와 그 자손을 끈다. 워커 아래 실행기가 자식을 새 세션으로 띄워도(샌드박스) 남지 않게 자손 목록을 먼저 잡는다
+    (워커가 끝나면 자손이 고아가 되어 찾을 수 없다 — 그때는 끝나기 전에 잡은 rest 를 준다). 회수 전이거나 막 회수한 직후에만 부른다
+    — 오래 지나면 그 pid·그룹 id 를 다른 프로세스가 받았을 수 있다"""
+    if os.name == "nt":
+        if rest is None:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
+        return
+    if rest is None:
+        rest = _descendants(pid)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    for d in rest:
+        try:
+            os.kill(d, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 class Worker:
@@ -40,7 +98,7 @@ class Worker:
             # 응답 한 줄이 크다(이미지 base64 포함) — readline 상한을 워커 응답 상한에 맞춘다
             self._proc = await asyncio.create_subprocess_exec(
                 *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                env=self._config.environment(), limit=self._config.max_response_bytes + 64 * 1024)
+                env=self._config.environment(), limit=self._config.max_response_bytes + 64 * 1024, **_GROUP)
         except OSError as e:
             raise KordocStartError(f"워커를 띄우지 못했습니다: {cmd[0]} {cmd[1]} — {e}") from e
         self._stderr_task = asyncio.create_task(self._drain_stderr())
@@ -137,9 +195,11 @@ class Worker:
                 pass
 
     async def kill(self) -> None:
-        """즉시 종료하고 회수한다. 파이프를 물려받은 자손이 남아도 그 자손을 기다리지 않는다."""
+        """즉시 종료하고 회수한다. 워커의 자손(프로세스 그룹·자손 목록)도 함께 끈다. 파이프를 물려받은 자손이 남아도 기다리지 않는다."""
         proc = self._proc
         if proc is not None and proc.returncode is None:
+            # 그룹 id 는 워커 pid 다(start_new_session). 회수 전이라 그 pid 를 다른 프로세스가 받지 않았다
+            await asyncio.to_thread(_kill_tree, proc.pid)
             try:
                 proc.kill()
             except ProcessLookupError:
@@ -158,10 +218,12 @@ class Worker:
         await self._finish_stderr()
 
     async def quit(self, timeout: float) -> None:
-        """quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기거나 기다리는 중에 취소되면 강제 종료."""
+        """quit 를 보내고 끝나기를 기다린다. 제한 시간을 넘기거나 기다리는 중에 취소되면 강제 종료.
+        워커가 스스로 끝나도 남은 자손(워커가 띄운 자식)은 끈다 — 끝나기 전에 자손 목록을 잡아 둔다."""
         proc = self._proc
         try:
             if proc is not None and proc.returncode is None and proc.stdin:
+                rest = await asyncio.to_thread(_descendants, proc.pid) if os.name != "nt" else []
                 try:
                     proc.stdin.write(b'{"cmd":"quit"}\n')
                     await proc.stdin.drain()
@@ -172,6 +234,8 @@ class Worker:
                     await asyncio.wait_for(proc.wait(), timeout)
                 except TimeoutError:
                     pass
+                else:
+                    await asyncio.to_thread(_kill_tree, proc.pid, rest)  # 막 회수했다 — 그룹 id 는 아직 이 워커 것이다
         finally:
             await self.kill()
 
