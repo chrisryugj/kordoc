@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 메모 `blockIndex`: 블록 글을 링크 "[글](주소)"·리터럴 "\$"·첨자 표지를 뺀 글로 견준다. ODT 메모 문단에 $ 나 링크가 있으면 blockIndex 가 비었다
 
 - DOCX 번호: Word `koreanDigital` 은 자리마다 한글 숫자로(10 = 일영), `koreanCounting` 은 단위를 써서(10 = 십) 낸다. 전에는 `koreanDigital` 을 십으로, `koreanCounting` 을 아라비아 숫자로 냈다 (#315, @RionHwang0).
+- XLSX 도형·글상자 글과 XLS 글상자(TXO) 글: 칸 글처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 날 글자로 나가 "가격 $10 ~ $20" 이 수식으로, 글자 "<sub>x</sub>" 가 아래첨자로 렌더됐다
 - ODT 번호: LibreOffice 한국어 번호 "하나, 둘, 셋, ..."(고유어 수사), "일, 이, 삼, ... (ko-x-digital)"(일영), "一, 二, 三, ... (ko)"(一零)를 LibreOffice 화면과 같게 낸다. 전에는 첫 글자만 보고 십·十 꼴로 냈다 (#314, @RionHwang0).
 
 ## [4.25.72] - 2026-12-10

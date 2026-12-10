@@ -6,6 +6,8 @@
 import type { MemoNote } from "../types.js"
 import type { BiffRecord } from "./record.js"
 import type { RawCell } from "./cell.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralTags } from "../script-tags.js"
 
 const OP_NOTE = 0x001c, OP_OBJ = 0x005d, OP_TXO = 0x01b6, OP_CONTINUE = 0x003c, OP_BOF = 0x0809, OP_EOF = 0x000a
 const OT_NOTE = 0x19
@@ -51,7 +53,7 @@ export function sheetTextObjects(records: BiffRecord[], bofIndex: number): strin
     else if (r.opcode === OP_TXO && textObj && r.data.length >= 12) {
       const cch = r.data.readUInt16LE(10)
       const t = cch > 0 ? readContinuedText(records, i + 1, cch).replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim() : ""
-      if (t) out.push(t)
+      if (t) out.push(escapeLiteralTags(escapeLiteralDollar(t))) // IR 규약: 칸 글과 같게 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub>
       textObj = false
     }
   }

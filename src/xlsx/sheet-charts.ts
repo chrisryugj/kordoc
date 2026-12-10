@@ -8,6 +8,8 @@ import { localName } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
 import { stripDtd } from "../utils.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralTags } from "../script-tags.js"
 import type { IRBlock } from "../types.js"
 
 /** base 파트 기준 상대 경로 → zip 경로("xl/worksheets/sheet1.xml" + "../drawings/drawing1.xml" → "xl/drawings/drawing1.xml") */
@@ -93,7 +95,8 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string): Promise<st
       const paras = [...body.childNodes].filter(n => n.nodeType === 1 && localName(n as Element) === "p")
         .map(p => [...(p as Element).getElementsByTagName("*")].filter(e => localName(e) === "t").map(t => t.textContent ?? "").join("").replace(/\s+/g, " ").trim())
         .filter(Boolean)
-      if (paras.length) out.push(paras.join("\n"))
+      // IR 규약: 칸 글과 같게 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub>
+      if (paras.length) out.push(escapeLiteralTags(escapeLiteralDollar(paras.join("\n"))))
     }
   }
   return out
