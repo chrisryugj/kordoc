@@ -11,8 +11,9 @@
  */
 
 import JSZip from "jszip"
-import { createXmlParser, findChildByLocalName } from "./parser-shared.js"
-import { toArrayBuffer } from "../utils.js"
+import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "./parser-shared.js"
+import { precheckZipSize, toArrayBuffer } from "../utils.js"
+import { MAX_COLS } from "../table/builder.js"
 import { normalizeAnchor, normalizeRowAnchor } from "./gen-profile.js"
 import type { FormatProfile, TableProfile, CellProfile, BorderFillDef, BorderDef, CharPrDef } from "./gen-profile.js"
 import { readZipEntry } from "./parser-shared.js"
@@ -125,8 +126,20 @@ function parseTable(
   borderFills: Map<string, BorderFillDef>,
   charPrs: Map<string, CharPrDef>,
 ): TableProfile {
-  const rows = num(tbl.getAttribute("rowCnt")) ?? 0
-  const cols = num(tbl.getAttribute("colCnt")) ?? 0
+  // 중첩표 셀 제외: 이 tbl 직속 tc만
+  const tcs = elemsByLocal(tbl, "tc").filter(tc => nearestTable(tc) === tbl)
+  // 행·열 수는 선언값(rowCnt·colCnt)을 실제 칸 주소 끝(addr + span)까지로 줄이고, 열은 파서 열 상한까지. 선언값만 믿으면
+  // 804바이트 문서의 colCnt="50000000" 이 열 너비 배열로 RSS 1.67GB 를 썼다. 칸이 없는 표는 선언값(열은 상한까지)
+  let maxRow = 0, maxCol = 0
+  for (const tc of tcs) {
+    const addr = findChildByLocalName(tc, "cellAddr"), span = findChildByLocalName(tc, "cellSpan")
+    maxRow = Math.max(maxRow, (num(addr?.getAttribute("rowAddr")) ?? 0) + Math.max(1, num(span?.getAttribute("rowSpan")) ?? 1))
+    maxCol = Math.max(maxCol, (num(addr?.getAttribute("colAddr")) ?? 0) + Math.max(1, num(span?.getAttribute("colSpan")) ?? 1))
+  }
+  const declaredRows = num(tbl.getAttribute("rowCnt")) ?? 0
+  const declaredCols = num(tbl.getAttribute("colCnt")) ?? 0
+  const rows = tcs.length ? Math.min(declaredRows, maxRow) : declaredRows
+  const cols = Math.max(0, Math.min(tcs.length ? Math.min(declaredCols, maxCol) : declaredCols, MAX_COLS))
   const sz = findChildByLocalName(tbl, "sz")
   const width = sz?.getAttribute("width") || undefined
 
@@ -142,9 +155,7 @@ function parseTable(
 
   let anchorText = ""
 
-  for (const tc of elemsByLocal(tbl, "tc")) {
-    // 중첩표 셀 제외 — 이 tbl 직속 tc만
-    if (nearestTable(tc) !== tbl) continue
+  for (const tc of tcs) {
     const addr = findChildByLocalName(tc, "cellAddr")
     const span = findChildByLocalName(tc, "cellSpan")
     const csz = findChildByLocalName(tc, "cellSz")
@@ -167,7 +178,7 @@ function parseTable(
     cells.push(cell)
 
     const wNum = num(w)
-    if (wNum != null && col < cols) {
+    if (wNum != null && col >= 0 && col < cols) {
       if (colSpan === 1) { if (colWidths[col] == null) colWidths[col] = wNum }
       else spanCells.push({ col, colSpan, w: wNum })
     }
@@ -175,7 +186,7 @@ function parseTable(
 
   // 병합 셀 폭 분배 — span-1 셀로 확정 못 한 열만, 알려진 열을 뺀 잔여를 균등 분배
   for (const s of spanCells) {
-    const covered = Array.from({ length: s.colSpan }, (_, i) => s.col + i).filter(c => c < cols)
+    const covered = Array.from({ length: Math.min(s.colSpan, cols - s.col) }, (_, i) => s.col + i)
     const unknown = covered.filter(c => colWidths[c] == null)
     if (unknown.length === 0) continue
     const known = covered.reduce((sum, c) => sum + (colWidths[c] ?? 0), 0)
@@ -258,6 +269,7 @@ function pick<T>(map: Map<string, T>, keys: Set<string>): Record<string, T> {
  */
 export async function hwpxToProfile(input: ArrayBuffer | Buffer): Promise<FormatProfile> {
   const buf = input instanceof ArrayBuffer ? input : toArrayBuffer(input)
+  precheckZipSize(buf, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES) // 파싱 경로와 같은 ZIP bomb 가드
   const zip = await JSZip.loadAsync(buf)
   const parser = createXmlParser()
 
