@@ -498,8 +498,8 @@ export function registerFormTools(server: McpServer): void {
     {
       file_path: z.string().min(1).describe("대상 문서의 절대 경로"),
       rules: z.array(z.enum(["rrn", "phone", "email", "card", "account", "brn", "passport", "driver", "crn", "ip", "name", "address"])).optional()
-        .describe("적용 룰 (기본: rrn·phone·email·card·account·brn·passport·driver — crn(법인등록번호)·ip·name(인명, 문맥 게이트)·address(주소)는 opt-in)"),
-      mask_char: z.string().min(1).max(1).optional().describe("마스크 문자 1글자 (기본: ●)"),
+        .describe("적용 룰 (기본: rrn·phone·email·card·account·brn·passport·driver. crn(법인등록번호)·ip·name(인명, 문맥 게이트)·address(주소)는 opt-in). 빈 배열은 use_model 일 때만"),
+      mask_char: z.string().min(1).max(1).optional().describe("마스크 문자 1글자 (기본: ●). 영숫자·공백·구분 기호(|\\<>&\"'._-@+:/,;)는 쓸 수 없음"),
       output_path: z.string().min(1).optional().describe("출력 경로 (HWPX/HWP는 같은 확장자, 그 외는 .md) — dry_run이 아니면 필수"),
       dry_run: z.boolean().default(false).describe("탐지 리포트만 반환, 파일 미생성"),
       use_model: z.boolean().default(false)
@@ -507,6 +507,17 @@ export function registerFormTools(server: McpServer): void {
     },
     async ({ file_path, rules, mask_char, output_path, dry_run, use_model }, extra) => heavyTool(extra, async () => {
       try {
+        // 빈 규칙은 아무것도 찾지 않는데 "남은 PII 0건" 으로 끝났다. 모델을 켜면 인명·주소 규칙이 더해지므로 그때는 받는다
+        if (rules && rules.length === 0 && !use_model) {
+          return { content: [{ type: "text", text: "rules 가 비어 있어 찾을 개인정보가 없습니다. 기본 규칙으로 찾으려면 rules 를 빼고, 골라 쓰려면 규칙을 하나 이상 주세요(예: [\"rrn\", \"phone\"])." }], isError: true }
+        }
+        // 마스크 문자는 라이브러리 규칙(redactText)으로 먼저 본다. 종전엔 문서를 다 읽은 뒤 일반 오류("문서 처리 중 오류")로 끝났다
+        if (mask_char !== undefined) {
+          const { redactText } = await import("../redact.js")
+          try { redactText("", { maskChar: mask_char }) } catch {
+            return { content: [{ type: "text", text: `mask_char ${JSON.stringify(mask_char)} 는 쓸 수 없습니다. 가린 자리가 다시 번호·전자우편으로 읽히지 않게 영숫자·공백·구분 기호(| \\ < > & " ' . _ - @ + : / , ;)가 아닌 보이는 1글자를 주세요(기본 ●, 예: ■ ○ *).` }], isError: true }
+          }
+        }
         const { buffer, resolved } = await readValidatedFile(file_path)
         // ZIP·OLE 내부 구조까지 세분화 — PPTX·XLS 를 hwpx·hwp 로 보고 확장자를 잘못 요구하지 않게 (#80)
         let format: string = detectFormat(buffer)
