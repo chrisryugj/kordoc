@@ -1104,7 +1104,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
   walk(para)
 
   // 하이퍼링크 extent 인라인 적용 — 시작 내림차순 치환(HWP5와 동일), 겹침 금지.
-  // anchor가 줄바꿈·표 경계 마커를 품으면 문법이 깨지므로 그 필드는 건너뛴다. 대괄호는 문자 참조로(escapeLinkLabel) —
+  // anchor가 줄바꿈·표 경계 마커를 품으면 문법이 깨지므로 그 필드는 건너뛴다. 대괄호는 문자 참조로(escapeLinkLabel) :
   // 종전엔 대괄호 든 필드를 건너뛰어 문단 전체 href 폴백이 "[전 a]b 후](주소)" 로 문단째 깨진 링크를 냈다
   {
     const applied: Array<[number, number]> = []

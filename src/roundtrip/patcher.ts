@@ -922,7 +922,7 @@ function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
   if (block.type === "heading" || (block.text && /^\[별표\s*\d+/.test(sanitizeText(block.text)))) {
     text = text.replace(/^#{1,6}\s+/, "")
   }
-  // 링크 — 원본이 href 블록일 때 표시 텍스트만 (라벨의 문자 참조 &#91;·&#93; 는 [·] 로)
+  // 링크: 원본이 href 블록일 때 표시 텍스트만 (라벨의 문자 참조 &#91;·&#93; 는 [·] 로)
   if (block.href) {
     const linkMatch = text.match(/^\[([\s\S]*)\]\([^)]*\)$/)
     if (linkMatch) text = unescapeLinkLabel(linkMatch[1])

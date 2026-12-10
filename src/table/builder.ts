@@ -822,7 +822,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 인라인 강조 run-span (왕복 채널 — 자사 생성 파일 + 외래 실속성 복원) → 마커 재방출.
       // 마커 자체는 이스케이프 대상이 아니므로 span 내부 텍스트만 escapeGfm 후 감싼다
       if (block.spans?.length) {
-        // 링크 라벨이 될 글의 [·] 는 문자 참조로 (escapeLinkLabel) — 코드 span 안 괄호는 링크를 닫지 못해 그대로
+        // 링크 라벨이 될 글의 [·] 는 문자 참조로 (escapeLinkLabel): 코드 span 안 괄호는 링크를 닫지 못해 그대로
         const href = block.href ? sanitizeHref(block.href) : null
         let rendered = spansToMarkdown(href ? block.spans.map(s => s.code ? s : { ...s, text: escapeLinkLabel(s.text ?? "") }) : block.spans)
         if (href) rendered = `[${rendered}](${href})`
