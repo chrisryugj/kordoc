@@ -20,7 +20,7 @@ import type { LineSegment } from "../pdf/line-types.js"
 import { extractPageBlocksWithLines } from "../pdf/page-blocks.js"
 import { UNRULED_REGION_TABLES } from "../pdf/ocr-region-merge.js"
 import { detectRulingLines, rulingToPdfLines, type RulingLines } from "./ruling-lines.js"
-import { DEFAULT_OCR_TUNING, getOcrEngine, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
+import { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
 import { deskewPage, rotateQuarter, verticalsStraightened } from "./deskew.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
 import { copyOcrTextGaps } from "./text-gaps.js"
@@ -111,9 +111,10 @@ export async function recognizeOcrPage(
   // 쓴다. 하늘 수채화 바탕 손편지(640×920)는 960 검출에서 글줄이 획 조각으로 갈려 124줄 중 66줄을 버려 CER .51 이었고, 1600 검출 +
   // 손글씨 rec 면 버린 줄 0·CER .15. 검출 크기를 늘 키우면 손글씨 쪽 다수가 나빠졌다(1280 일괄 반려) — KoOCR 손글씨 108쪽 중 버린 줄
   // 15+·전체 줄 15%+ 인 쪽은 둘뿐(그 밖은 7줄 이하)
-  if (!tuning.redetect || stats.pageRotation || stats.droppedLowConf < REDETECT.minDropped || stats.droppedLowConf < (items.length + stats.droppedLowConf) * REDETECT.minShare) return items
+  // 큰 검출도 det 긴 변 상한(4096) 안에서 — ocrDetLongSide 4096 에 5/3 을 곱하면 6827(검출 입력 3290만 화소)이었다. 이미 상한이면 다시 읽지 않는다
+  if (!tuning.redetect || stats.pageRotation || tuning.detLongSide >= DET_MAX_LONG_SIDE || stats.droppedLowConf < REDETECT.minDropped || stats.droppedLowConf < (items.length + stats.droppedLowConf) * REDETECT.minShare) return items
   const bigStats: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped ? { dropped: [] } : {}) }
-  const big = await read({ ...tuning, detLongSide: Math.round(tuning.detLongSide * REDETECT.scale) }, bigStats)
+  const big = await read({ ...tuning, detLongSide: Math.min(DET_MAX_LONG_SIDE, Math.round(tuning.detLongSide * REDETECT.scale)) }, bigStats)
   if (bigStats.pageRotation || bigStats.droppedLowConf >= stats.droppedLowConf || meanConfidence(big) <= meanConfidence(items)) return items
   Object.assign(stats, bigStats)
   return big

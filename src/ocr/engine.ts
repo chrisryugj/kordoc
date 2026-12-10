@@ -220,14 +220,16 @@ const LEADER_MIN_DOTS = 4
 const LEADER_CONTEXT = 0.5
 /** det 입력 짧은 변 하한·그때 긴 변 상한 (detInputSize) */
 const DET_MIN_SHORT_SIDE = 80
-const DET_MAX_LONG_SIDE = 4096
+/** det 입력 긴 변 상한 — 옵션(ocrDetLongSide 32~4096)과 다시 읽기(pdf-ocr recognizeOcrPage)도 이 안에서 */
+export const DET_MAX_LONG_SIDE = 4096
 
 /**
  * det 입력 크기 — 긴 변을 longSide 에 맞추고 32 배수로. 아주 납작한 띠(한 줄 손글씨 3685×183)는 긴 변을 맞추면 짧은 변이 48px 로 줄어
- * 글자가 검출 크기 밑으로 사라졌다(띠 하나에 상자 여섯) — 짧은 변을 DET_MIN_SHORT_SIDE 아래로 줄이지 않는다(긴 변은 4096 까지)
+ * 글자가 검출 크기 밑으로 사라졌다(띠 하나에 상자 여섯) — 짧은 변을 DET_MIN_SHORT_SIDE 아래로 줄이지 않는다(긴 변은 4096 까지).
+ * longSide 도 4096 에서 자른다
  */
 export function detInputSize(width: number, height: number, longSide: number): { dw: number; dh: number } {
-  let ratio = longSide / Math.max(width, height)
+  let ratio = Math.min(longSide, DET_MAX_LONG_SIDE) / Math.max(width, height)
   if (Math.min(width, height) * ratio < DET_MIN_SHORT_SIDE) ratio = Math.min(DET_MIN_SHORT_SIDE / Math.min(width, height), DET_MAX_LONG_SIDE / Math.max(width, height))
   return { dw: Math.max(32, Math.round((width * ratio) / 32) * 32), dh: Math.max(32, Math.round((height * ratio) / 32) * 32) }
 }
