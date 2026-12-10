@@ -18,7 +18,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리 |
 | `src/types.ts` | IR 타입 (`IRBlock`, `IRTable`, `IRCell`, `ParseResult`), 공통 상수 |
 | `src/utils.ts` | 공용 유틸 (`toArrayBuffer`, `sanitizeError`, `precheckZipSize`, `sanitizeHref`, `classifyError`, `stripDtd`, `safeMin/Max`, `unescapeHtml`, `routeConsoleToStderr`) |
-| `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 HWP·XLS 스트림 없는 OLE2 를 doc·ppt·other-ole2 로 갈라 parse 가 UNSUPPORTED_FORMAT 으로 돌려보낸다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
+| `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 HWP·XLS 스트림 없는 OLE2 를 doc·ppt·other-ole2 로 갈라 parse 가 UNSUPPORTED_FORMAT 으로 돌려보내고, CLI 진행 줄·MCP `detect_format` 은 `UNSUPPORTED_OLE2_LABEL`("지원하지 않는 형식(워드 .doc)" 등)로 보인다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
 | `src/hwpx/parser.ts` | HWPX 파싱 엔트리 (구현은 8모듈로 분리 — 재수출 허브) |
 | `src/hwpx/section-walker.ts` | 섹션 XML 워커 (문단/표/도형 상호재귀 클러스터) |
 | `src/hwpx/styles.ts` | head.xml 스타일/번호매기기 파싱 + 스타일 기반 헤딩 감지 |
@@ -176,7 +176,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/ocr/crop.ts` | 인식 입력 준비: 밴드 서브 박스 좌표·라인 crop 리사이즈(회전 포함) |
 | `src/ocr/deskew.ts` | 스캔 기울기 보정: 투영 프로파일 제곱합으로 각도 추정, PDF·이미지 경로 공통. 페이지를 겹치는 가로 띠로 나눠 띠마다 각을 재고, 위아래 각이 다르면(원근) 회전 대신 행마다 세로로 밀어 편다(`dewarp`) |
 | `src/shared/offline.ts` | 폐쇄망 게이트 — `KORDOC_OFFLINE` 아웃바운드 킬스위치(`assertNetworkAllowed`), `KORDOC_ROOT` 파일 접근 루트 제한(`assertWithinRoot`, realpath 기준). **새 네트워크 호출은 반드시 여기를 경유** |
-| `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI 루트 변환·`fill`·`seal`·MCP `readValidatedFile` 공용 |
+| `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI(루트 변환과 사용자 파일을 읽는 모든 하위 명령)·MCP `readValidatedFile` 공용. CLI 의 표준 입력 "-" 는 `readInputStdin`(같은 상한) |
 | `src/shared/generate-images.ts` | CLI·MCP 생성 이미지 로더 `loadGenerationImages` — 파일마다 실경로를 이미지 폴더(MCP 는 `KORDOC_ROOT` 도) 안인지 보고 `O_NOFOLLOW`·일반 파일만 연다. 한글·URL 인코딩·하위 폴더 이름 지원 (#101) |
 | `src/shared/symbol-fonts.ts` | Wingdings 코드표 SSOT: PDF 심볼 폰트 글리프와 HWP/HWPX 한컴 심볼 PUA(U+F021~F0FF) 공용 |
 | `src/shared/model-bundle.ts` | OCR·수식 모델 오프라인 사이드로드 (`kordoc models --export/--import`) — SHA 스펙이 SSOT, manifest 없음 |
