@@ -1,8 +1,9 @@
 /** kordoc CLI 명령 — 기관팩 — pack build·info */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "fs"
+import { writeFileSync, mkdirSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import { KordocError, sanitizeError } from "../utils.js"
+import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
 
@@ -21,13 +22,15 @@ export function registerPackCommands(program: Command): void {
       try {
         // -o 는 최상위 명령(kordoc 파일 -o)과 겹쳐 그쪽에 잡힐 수 있다 — 둘 다 본다
         const output: string | undefined = opts.output ?? program.opts().output
-        const list = samples.map((f) => {
+        const checked = samples.map((f) => {
           if (!/\.hwpx$/i.test(f)) throw new KordocError(`견본은 HWPX 만 받습니다 — "${f}" (HWP 는 한글에서 .hwpx 로 저장, 이름에 빈칸이 있으면 따옴표로 묶기: --name "광양시 청년일자리과")`)
           if (!existsSync(resolve(f))) throw new KordocError(`견본 파일이 없습니다: ${f}`)
-          return { data: readFileSync(resolve(f)), kind: opts.kind }
+          return resolve(f)
         })
+        const list: { data: Buffer; kind: string }[] = []
+        for (const path of checked) list.push({ data: await readInputFile(path), kind: opts.kind })
         const { buildAgencyPack, loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")
-        const into = opts.into ? await loadAgencyPack(readFileSync(resolve(opts.into))) : undefined
+        const into = opts.into ? await loadAgencyPack(await readInputFile(resolve(opts.into))) : undefined
         const { pack: bytes, manifest } = await buildAgencyPack(opts.name, list, into)
         const out = resolve(output ?? opts.into ?? `${opts.name.trim()}.kpack`)
         if (!/\.kpack$/i.test(out)) throw new KordocError(`출력은 .kpack 이어야 합니다: ${out}`)
@@ -54,7 +57,7 @@ export function registerPackCommands(program: Command): void {
         const path = resolve(file)
         if (!existsSync(path)) throw new KordocError(`파일이 없습니다: ${file}`)
         const { loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")
-        const p = await loadAgencyPack(readFileSync(path))
+        const p = await loadAgencyPack(await readInputFile(path))
         if (opts.json) process.stdout.write(JSON.stringify(p.manifest, null, 2) + "\n")
         else process.stdout.write(`${packSummary(p.manifest)}\n${opts.guide ? `\n${p.guide}\n` : ""}`)
       } catch (err) {

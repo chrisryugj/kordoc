@@ -1,8 +1,9 @@
 /** kordoc CLI 명령 — 렌더 — render·crop·tables·render-worker */
 
-import { readFileSync, writeFileSync, mkdirSync } from "fs"
+import { writeFileSync, mkdirSync } from "fs"
 import { dirname, resolve } from "path"
 import { VERSION, toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
+import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
 
@@ -41,7 +42,7 @@ export function registerRenderCommands(program: Command): void {
           // -o 가 입력 자신(또는 그 별칭)이면 쓰지 않는다: 종전엔 원본 HWPX 를 SVG 글로 덮었다
           createOutputGuard([absPath])([outPath])
           const { renderHwpxToSvg } = await import("../render/index.js")
-          const buffer = readFileSync(absPath)
+          const buffer = await readInputFile(absPath)
           const result = await renderHwpxToSvg(toArrayBuffer(buffer), { highlights, reflow: opts.reflow, reflowMode: opts.reflowMode, password: rootOpts.password })
           mkdirSync(dirname(outPath), { recursive: true })
           writeFileSync(outPath, result.svg, "utf-8")
@@ -217,7 +218,7 @@ export function registerRenderCommands(program: Command): void {
           // out 이 file 자신(또는 그 별칭)이면 렌더하기 전에 거절한다: 종전엔 원본 HWPX 를 SVG 로 덮었다
           const outPath = resolve(req.out)
           createOutputGuard([req.file])([outPath])
-          const buffer = readFileSync(resolve(req.file))
+          const buffer = await readInputFile(resolve(req.file))
           const result = await renderHwpxToSvg(toArrayBuffer(buffer), {
             highlights: req.highlight, reflow: req.reflow, reflowMode: req.reflowMode as "keep" | "charAll" | undefined,
           })

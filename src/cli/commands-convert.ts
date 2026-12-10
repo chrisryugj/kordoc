@@ -1,9 +1,10 @@
 /** kordoc CLI 명령 — 변환 — to-hwpx */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "fs"
+import { writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "fs"
 import { basename, dirname, join, resolve } from "path"
 import { Command } from "commander"
 import { sanitizeError, classifyError, KordocError } from "../utils.js"
+import { readInputFile } from "../shared/input-file.js"
 import { createOutputGuard } from "./output-path.js"
 
 export function registerConvertCommands(program: Command): void {
@@ -54,7 +55,7 @@ export function registerConvertCommands(program: Command): void {
             if (!opts.json) process.stderr.write(`[kordoc] 건너뜀(이미 있음): ${out}\n`)
             continue
           }
-          const result = await convertToHwpx(new Uint8Array(readFileSync(input)), { password, engine: opts.engine })
+          const result = await convertToHwpx(new Uint8Array(await readInputFile(input)), { password, engine: opts.engine })
           const check = await validateHwpx(result.data)
           mkdirSync(dirname(out), { recursive: true })
           writeFileSync(out, result.data)

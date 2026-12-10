@@ -48,15 +48,17 @@ export function wmfRle(w: number, h: number): Uint8Array {
   return out
 }
 
-export interface Guarded { status: number | null; signal: string | null; killed?: string; psMaxRssMB: number; out?: Record<string, unknown>; stderr: string }
+export interface Guarded { status: number | null; signal: string | null; killed?: string; psMaxRssMB: number; out?: Record<string, unknown>; stdout: string; stderr: string; ms: number }
 
 /**
  * node --import tsx <script> args 를 자식으로 띄우고 마지막 stdout 줄(JSON)을 돌려준다. ps 로 0.2초마다 RSS 를 보아 maxRssMB 를 넘거나
- * timeoutMs 가 지나면 SIGKILL(killed 에 까닭)
+ * timeoutMs 가 지나면 SIGKILL(killed 에 까닭). input 을 주면 표준 입력으로 쓰고 닫는다
  */
-export function runGuarded(script: string, args: string[], { maxRssMB = 3072, timeoutMs = 120_000 } = {}): Promise<Guarded> {
+export function runGuarded(script: string, args: string[], { maxRssMB = 3072, timeoutMs = 120_000, input }: { maxRssMB?: number; timeoutMs?: number; input?: string } = {}): Promise<Guarded> {
   return new Promise(done => {
-    const child = spawn(process.execPath, ["--import", "tsx", script, ...args], { stdio: ["ignore", "pipe", "pipe"] })
+    const t0 = performance.now()
+    const child = spawn(process.execPath, ["--import", "tsx", script, ...args], { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] })
+    if (input !== undefined) { child.stdin!.on("error", () => {}); child.stdin!.end(input) }
     let stdout = "", stderr = "", psMax = 0, killed: string | undefined
     child.stdout.on("data", d => { stdout += d })
     child.stderr.on("data", d => { stderr += d })
@@ -72,7 +74,7 @@ export function runGuarded(script: string, args: string[], { maxRssMB = 3072, ti
       const last = stdout.trim().split("\n").pop()
       let out: Record<string, unknown> | undefined
       try { out = last ? JSON.parse(last) : undefined } catch { /* 끝 줄이 JSON 이 아니면 out 없음 */ }
-      done({ status, signal, killed, psMaxRssMB: Math.round(psMax / 1024), out, stderr: stderr.slice(-2000) })
+      done({ status, signal, killed, psMaxRssMB: Math.round(psMax / 1024), out, stdout: stdout.slice(-2000), stderr: stderr.slice(-2000), ms: Math.round(performance.now() - t0) })
     })
   })
 }

@@ -1,6 +1,6 @@
 /** kordoc CLI 명령 — 문서 처리 — watch·fill·seal·patch·validate */
 
-import { readFileSync, writeFileSync, mkdirSync, statSync } from "fs"
+import { writeFileSync, mkdirSync, statSync } from "fs"
 import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
 import type { FillInput } from "../index.js"
@@ -166,7 +166,7 @@ export function registerDocCommands(program: Command): void {
         if (opts.json) {
           const jsonPath = resolve(opts.json)
           // Windows 메모장·PowerShell 이 붙이는 UTF-8 BOM 은 JSON.parse 가 거부한다
-          const jsonContent = readFileSync(jsonPath, "utf-8").replace(/^﻿/, "")
+          const jsonContent = (await readInputFile(jsonPath)).toString("utf-8").replace(/^﻿/, "")
           values = JSON.parse(jsonContent)
         } else if (opts.fields) {
           const fieldsStr: string = opts.fields
@@ -357,7 +357,7 @@ export function registerDocCommands(program: Command): void {
           process.stderr.write(`[kordoc] --mode 는 overlap/right/auto 중 하나여야 합니다\n`)
           process.exit(1)
         }
-        let buf: Uint8Array = new Uint8Array(readFileSync(resolve(file)))
+        let buf: Uint8Array = new Uint8Array(await readInputFile(resolve(file)))
         let format = detectFormat(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
         // 변환에서 빠진 내용(읽지 못한 구역 등)은 도장 배치 경고와 함께 보인다
         let convertWarnings: string[] = []
@@ -447,7 +447,7 @@ export function registerDocCommands(program: Command): void {
         const rootOpts = program.opts()
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
-        let buf: Uint8Array = new Uint8Array(readFileSync(resolve(file)))
+        let buf: Uint8Array = new Uint8Array(await readInputFile(resolve(file)))
         let format = detectFormat(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
         if (format === "hwp") {
           // HWP 5.x 는 서식 그대로 HWPX 로 바꿔 메모를 단다
@@ -498,8 +498,8 @@ export function registerDocCommands(program: Command): void {
         const rootOpts = program.opts()
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
-        const originalBuf = new Uint8Array(readFileSync(resolve(original)))
-        const editedMarkdown = readFileSync(resolve(edited), "utf-8")
+        const originalBuf = new Uint8Array(await readInputFile(resolve(original)))
+        const editedMarkdown = (await readInputFile(resolve(edited))).toString("utf-8")
 
         const format = detectFormat(originalBuf.buffer as ArrayBuffer)
         const { patchImageLoader } = await import("../shared/generate-images.js")
@@ -567,8 +567,8 @@ export function registerDocCommands(program: Command): void {
     .action(async (a: string, b: string, opts) => {
       try {
         const { compare } = await import("../index.js")
-        const read = (p: string): ArrayBuffer => { const buf = readFileSync(resolve(p)); return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer }
-        const result = await compare(read(a), read(b))
+        const read = async (p: string): Promise<ArrayBuffer> => { const buf = await readInputFile(resolve(p)); return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer }
+        const result = await compare(await read(a), await read(b))
         const { stats, diffs } = result
         if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + "\n")
         else {
@@ -595,7 +595,7 @@ export function registerDocCommands(program: Command): void {
     .action(async (file: string, opts) => {
       try {
         const { validateHwpx } = await import("../index.js")
-        const buf = new Uint8Array(readFileSync(resolve(file)))
+        const buf = new Uint8Array(await readInputFile(resolve(file)))
         const result = await validateHwpx(buf)
         if (opts.json) {
           process.stdout.write(JSON.stringify(result, null, 2) + "\n")

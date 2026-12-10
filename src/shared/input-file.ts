@@ -42,3 +42,16 @@ export async function readInputFile(path: string, maxBytes = MAX_INPUT_BYTES): P
     await handle.close()
   }
 }
+
+/** 표준 입력(CLI 의 "-")을 끝까지 읽되 상한을 넘으면 그 조각에서 멈춘다. readFileSync(0) 은 끝없는 파이프를 다 받았다 */
+export async function readInputStdin(maxBytes = MAX_INPUT_BYTES, input: AsyncIterable<Buffer | string> = process.stdin): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of input) {
+    const b = typeof chunk === "string" ? Buffer.from(chunk) : chunk
+    total += b.length
+    if (total > maxBytes) throw tooLarge(total, maxBytes)
+    chunks.push(b)
+  }
+  return Buffer.concat(chunks, total)
+}

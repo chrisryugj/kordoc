@@ -1,12 +1,13 @@
 /** kordoc CLI 명령 — 생성·검수 — generate·profile·lint·redact */
 
-import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from "fs"
+import { writeFileSync, mkdirSync, statSync, existsSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
+import { readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
 
@@ -101,10 +102,10 @@ export function registerGenerateCommands(program: Command): void {
         let md: string
         let baseName = "document"
         if (markdown === "-") {
-          md = readFileSync(0, "utf-8")
+          md = (await readInputStdin()).toString("utf-8")
         } else {
           const inPath = resolve(markdown)
-          md = readFileSync(inPath, "utf-8")
+          md = (await readInputFile(inPath)).toString("utf-8")
           baseName = basename(inPath).replace(/\.(md|markdown|txt)$/i, "")
         }
 
@@ -138,11 +139,11 @@ export function registerGenerateCommands(program: Command): void {
           const warnings: string[] = []
           try {
             if (opts.pack) {
-              const p = await loadAgencyPack(readFileSync(tplPath))
+              const p = await loadAgencyPack(await readInputFile(tplPath))
               const kind = resolvePackKind(p, opts.packKind)
               tplBytes = packTemplate(p, kind)
               warnings.push(...packRoleWarnings(p.manifest.kinds[kind], md))
-            } else tplBytes = readFileSync(tplPath)
+            } else tplBytes = await readInputFile(tplPath)
           } catch (err) {
             process.stderr.write(`[kordoc] ${sanitizeError(err)}\n`)
             process.exit(1)
@@ -199,7 +200,7 @@ export function registerGenerateCommands(program: Command): void {
           let learnedLevels: Record<string, { font?: string; pt?: number; bold?: boolean }> | undefined
           if (opts.levelsFrom) {
             const { extractLevelStyles } = await import("../hwpx/level-styles.js")
-            const learned = await extractLevelStyles(toArrayBuffer(readFileSync(resolve(String(opts.levelsFrom)))))
+            const learned = await extractLevelStyles(toArrayBuffer(await readInputFile(resolve(String(opts.levelsFrom)))))
             learnedLevels = learned.levels
             if (!silent) process.stderr.write(learned.spec
               ? `[kordoc] 견본 단계별 서식: ${learned.spec}\n`
@@ -282,7 +283,7 @@ export function registerGenerateCommands(program: Command): void {
 
         // 보고서 PDF 에서 잰 모양 — 직접 준 옵션이 비운 자리만 채운다
         if (gongmun && opts.layout) {
-          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(readFileSync(resolve(String(opts.layout)))))
+          const measured = applyMeasuredLayout(gongmun, await measurePdfLayout(await readInputFile(resolve(String(opts.layout)))))
           gongmun = measured.gongmun
           if (!silent) {
             process.stderr.write(`[kordoc] PDF 모양 적용: ${measured.applied.join(" · ") || "없음"}\n`)
@@ -328,7 +329,7 @@ export function registerGenerateCommands(program: Command): void {
         let profile: FormatProfile | undefined
         if (opts.profile) {
           const { parseFormatProfileJson } = await import("../hwpx/profile-io.js")
-          profile = parseFormatProfileJson(readFileSync(resolve(String(opts.profile)), "utf-8"))
+          profile = parseFormatProfileJson((await readInputFile(resolve(String(opts.profile)))).toString("utf-8"))
           if (!silent) process.stderr.write(`[kordoc] 서식 프로필 적용: 표 ${profile.tables.length}개 (${opts.profile})\n`)
         }
 
@@ -404,7 +405,7 @@ export function registerGenerateCommands(program: Command): void {
     .action(async (file: string, opts) => {
       try {
         const { applyMeasuredLayout, measurePdfLayout, PRESET_ALIAS } = await import("../index.js")
-        const spec = await measurePdfLayout(readFileSync(resolve(file)))
+        const spec = await measurePdfLayout(await readInputFile(resolve(file)))
         const presetKey = String(opts.preset).trim()
         const preset = Object.hasOwn(PRESET_ALIAS, presetKey) ? PRESET_ALIAS[presetKey] : "report"
         const result = applyMeasuredLayout({ preset }, spec)
@@ -433,7 +434,7 @@ export function registerGenerateCommands(program: Command): void {
     .action(async (file: string, opts) => {
       try {
         const { extractLevelStyles } = await import("../hwpx/level-styles.js")
-        const r = await extractLevelStyles(toArrayBuffer(readFileSync(resolve(file))))
+        const r = await extractLevelStyles(toArrayBuffer(await readInputFile(resolve(file))))
         if (opts.json) {
           process.stdout.write(JSON.stringify(r, null, 2) + "\n")
           return
@@ -466,7 +467,7 @@ export function registerGenerateCommands(program: Command): void {
         const silent: boolean = opts.silent ?? rootOpts.silent
         const absPath = resolve(file)
         const { hwpxToProfile } = await import("../hwpx/extract-profile.js")
-        const profile = await hwpxToProfile(readFileSync(absPath))
+        const profile = await hwpxToProfile(await readInputFile(absPath))
         const outPath = resolve(output ?? absPath.replace(/\.hwpx$/i, "") + ".profile.json")
         // -o 가 입력 HWPX(또는 그 별칭)이면 원본을 JSON 으로 덮었다
         createOutputGuard([absPath])([outPath])
@@ -499,7 +500,7 @@ export function registerGenerateCommands(program: Command): void {
       try {
         const { detectFormat, PRESET_ALIAS, runLintSuite, usesGaejosikMunche } = await import("../index.js")
         const { DOC_TYPES } = await import("../hwpx/writing-profile.js")
-        const raw = file === "-" ? readFileSync(0) : readFileSync(resolve(file))
+        const raw = file === "-" ? await readInputStdin() : await readInputFile(resolve(file))
         // 문서 파일은 파싱한 본문 마크다운을 검사한다 — UTF-8 텍스트로 읽으면 압축 바이트가 본문으로 둔갑해
         // 위반 수백~수천 건이 쏟아졌다("보고서.hwpx" 실측 1,193건)
         const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
@@ -535,7 +536,7 @@ export function registerGenerateCommands(program: Command): void {
         let writing: WritingProfile | undefined
         if (opts.pack) {
           const { loadAgencyPack, packWriting } = await import("../hwpx/agency-pack.js")
-          writing = packWriting(await loadAgencyPack(readFileSync(resolve(String(opts.pack)))), opts.packKind)
+          writing = packWriting(await loadAgencyPack(await readInputFile(resolve(String(opts.pack)))), opts.packKind)
         } else if (opts.writing) {
           const { builtinWriting, builtinWritingNames } = await import("../hwpx/writing-builtin.js")
           const b = builtinWriting(String(opts.writing))
@@ -608,7 +609,7 @@ export function registerGenerateCommands(program: Command): void {
     .action(async (file: string) => {
       try {
         const { lintBlocks, PRESET_ALIAS } = await import("../index.js")
-        const raw = (file === "-" ? readFileSync(0) : readFileSync(resolve(file))).toString("utf-8")
+        const raw = (file === "-" ? await readInputStdin() : await readInputFile(resolve(file))).toString("utf-8")
         const input = JSON.parse(raw) as { blocks?: unknown; options?: Record<string, unknown> }
         if (!Array.isArray(input.blocks)) throw new Error("blocks 배열이 없습니다")
         const blocks = input.blocks.map((b, i) => {
@@ -720,7 +721,7 @@ export function registerGenerateCommands(program: Command): void {
           continue
         }
         try {
-          const buffer = readFileSync(absPath)
+          const buffer = await readInputFile(absPath)
           const r = await redactDocument(toArrayBuffer(buffer), {
             rules: rules as never, maskChar, filePath: absPath, dryRun: opts.dryRun,
             model: modelVariant ? { variant: modelVariant as "int8" | "q4" } : undefined,
