@@ -30,11 +30,13 @@ const MAX_SHEET_ROWS = 1_048_576
 
 // ─── 숫자값 정리 ──────────────────────────────────────
 
-/** 부동소수점 아티팩트 정리 (132.30000000000001 → 132.3) */
+/** 부동소수점 아티팩트 정리 (132.30000000000001 → 132.3, 지수 표기 7.0000000000000007E-2 → 0.07). 숫자 칸에만 쓴다 */
 function cleanNumericValue(raw: string): string {
-  if (!/^-?\d+\.\d+$/.test(raw)) return raw
+  if (!/^-?\d+(?:\.\d+|(?:\.\d+)?E[+-]?\d+)$/i.test(raw)) return raw
   const num = parseFloat(raw)
   if (!isFinite(num)) return raw
+  // 정수는 정리할 꼬리가 없다. 15자리로 자르면 큰 수의 끝자리를 잃는다 (XLS 경로와 같은 규칙)
+  if (Number.isInteger(num)) return num.toString()
   // toPrecision(15)로 IEEE 754 오차 제거 후 불필요한 후행 0 제거
   const cleaned = parseFloat(num.toPrecision(15)).toString()
   return cleaned
@@ -430,10 +432,11 @@ function parseWorksheet(
           } else if (type === "b") {
             value = raw === "1" ? "TRUE" : "FALSE"
           } else {
-            // 숫자값 부동소수점 아티팩트 정리 (9895607.8000000007 → 9895607.8)
-            value = cleanNumericValue(raw)
-            // 날짜 서식 셀(s → cellXfs 날짜 판정)은 시리얼 → ISO 문자열
+            value = raw
             if (type === null || type === "n") {
+              // 숫자값 부동소수점 아티팩트 정리 (9895607.8000000007 → 9895607.8). 수식 결과 문자열(t="str")의 "1E5"·"1.50" 은 글자라 그대로
+              value = cleanNumericValue(raw)
+              // 날짜 서식 셀(s → cellXfs 날짜 판정)은 시리얼 → ISO 문자열
               const sAttr = cellEl.getAttribute("s")
               const kind = sAttr !== null ? dateXfs.get(parseInt(sAttr, 10)) : undefined
               if (kind) {
