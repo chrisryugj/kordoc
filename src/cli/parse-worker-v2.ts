@@ -12,6 +12,7 @@ import { VERSION, sanitizeError } from "../utils.js"
 import { parseWorkerFile } from "./worker-parse.js"
 import { validateOcrOptions } from "../ocr/options.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
+import { strictLintBlockListSchema } from "../hwpx/lint-blocks-schema.js"
 import { PRESET_ALIAS } from "../hwpx/gongmun.js"
 import { insideSandbox } from "../shared/sandbox.js"
 
@@ -98,11 +99,8 @@ const parseRequestSchema = z.object({
 const lintBlocksRequestSchema = z.object({
   id: z.number(),
   cmd: z.literal("lint_blocks"),
-  blocks: z.array(z.object({
-    id: z.string().min(1).max(200),
-    text: z.string().max(100_000),
-    table: z.object({ id: z.string().min(1).max(200), row: z.number().int().min(0).max(10_000), col: z.number().int().min(0).max(1_000) }).strict().optional(),
-  }).strict()).max(20_000),
+  // 블록 범위는 MCP·CLI·라이브러리와 한 곳(lint-blocks-schema.ts), 워커는 모르는 키를 거절
+  blocks: strictLintBlockListSchema,
   options: z.object({
     munche: z.boolean(), slop: z.boolean(), logic: z.boolean(), numbers: z.boolean(), budget: z.boolean(), gate: z.boolean(), preset: z.string(),
   }).partial().strict().optional(),

@@ -611,21 +611,23 @@ export function registerGenerateCommands(program: Command): void {
       try {
         const { lintBlocks, PRESET_ALIAS } = await import("../index.js")
         const raw = (file === "-" ? await readInputStdin() : await readInputFile(resolve(file))).toString("utf-8")
-        const input = JSON.parse(raw) as { blocks?: unknown; options?: Record<string, unknown> }
-        if (!Array.isArray(input.blocks)) throw new Error("blocks 배열이 없습니다")
-        // MCP lint_document·워커 lint_blocks 와 같은 범위로 검사한다. 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다
-        const { z } = await import("zod")
-        const checked = z.array(z.object({
-          id: z.string().min(1).max(200),
-          text: z.string().max(100_000),
-          table: z.object({ id: z.string().min(1).max(200), row: z.number().int().min(0).max(10_000), col: z.number().int().min(0).max(1_000) }).optional(),
-        })).max(20_000).safeParse(input.blocks)
-        if (!checked.success) throw new KordocError(checked.error.issues.slice(0, 5).map((e) => `blocks.${e.path.map(String).join(".")}: ${e.message}`).join("; "))
-        const blocks = checked.data.map((b) => ({ id: b.id, text: b.text, ...(b.table ? { table: { id: b.table.id, row: b.table.row, col: b.table.col } } : {}) }))
+        // 입력 잘못은 할 일이 보이는 문구로(KordocError). 일반 Error 는 sanitizeError 가 "문서 처리 중 오류" 로 가린다
+        let input: { blocks?: unknown; options?: Record<string, unknown> } | null
+        try {
+          input = JSON.parse(raw)
+        } catch {
+          throw new KordocError(`입력이 JSON 이 아닙니다. {"blocks":[{"id":"p1","text":"검수할 글"}]} 꼴로 주세요`)
+        }
+        if (!input || !Array.isArray(input.blocks)) throw new KordocError(`blocks 배열이 없습니다. {"blocks":[{"id":"p1","text":"검수할 글"}]} 꼴로 주세요`)
+        // 블록 범위는 MCP lint_document·워커 lint_blocks·라이브러리와 한 곳(lint-blocks-schema.ts). 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다
+        const { lintBlockListSchema, lintBlockIssues } = await import("../hwpx/lint-blocks-schema.js")
+        const checked = lintBlockListSchema.safeParse(input.blocks)
+        if (!checked.success) throw new KordocError(lintBlockIssues(checked.error, "blocks"))
+        const blocks = checked.data
         const opt = input.options ?? {}
         const presetKey = typeof opt.preset === "string" ? opt.preset.trim() : undefined
         const preset = presetKey !== undefined && Object.hasOwn(PRESET_ALIAS, presetKey) ? PRESET_ALIAS[presetKey] : undefined
-        if (presetKey !== undefined && !preset) throw new Error(`알 수 없는 프리셋: ${presetKey}`)
+        if (presetKey !== undefined && !preset) throw new KordocError(`알 수 없는 프리셋: ${presetKey}`)
         const flag = (k: string) => opt[k] === true
         const result = lintBlocks(blocks, { preset, munche: flag("munche"), slop: flag("slop"), logic: flag("logic"), numbers: flag("numbers"), budget: flag("budget"), gate: flag("gate") })
         process.stdout.write(JSON.stringify(result) + "\n")

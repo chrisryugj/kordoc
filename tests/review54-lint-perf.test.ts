@@ -4,7 +4,9 @@
  *  - 문체 NOT_A_BUT·링크 껍데기, 구성 장 이름, 견본 견주기 줄 공백·일정 줄 날짜·끝맺음: 공백 4만~6.4만 칸에 1~4초
  *  - 윤문 연도 약칭 모으기: 98만 자 5.8초 (매치마다 배열 통째 복사)
  *  - 수치 대조 단위 표기 "(억원)" 2만 칸 3.6초, 표에 없는 수치 1만 개 문단 하나에 RSS 1.4GB (지적마다 문단 전체를 붙잡음)
- *  - 블록 검수 대각선 칸 4천 개 1.7GB·5.6초, MCP·워커 상한 안 1.3GB, 한 행 칸 4만 개·칸마다 지적 2.2초
+ *  - 블록 검수 대각선 칸 4천 개 1.7GB·5.6초, MCP·워커 상한 안 1.3GB, 한 행 칸 4만 개·칸마다 지적 2.2초.
+ *    지금은 라이브러리도 블록 범위(행 1만·열 1천)를 검사해 열 1천을 넘는 칸은 받지 않으므로 범위 안 입력으로 잰다
+ *    (열이 1천마다 되풀이되는 대각선 4천 칸 = 펼치면 400만 칸, 행마다 칸 1천 개 × 40행)
  * 큰 입력은 모두 자식 프로세스(RSS 1.5GB 를 넘으면 SIGKILL)에서 잰다. 시간은 자식 안에서 검수만 잰 값
  */
 import { describe, it } from "node:test"
@@ -47,7 +49,7 @@ describe("54차 lint: 모으기·대조가 입력 크기의 제곱으로 돌지 
     const r = await child("numbers-unit", 20_000)
     assert.ok(r.ms < 500, `${r.chars}자에 ${r.ms}ms`)
   })
-  it("블록 검수: 한 행 칸 4만 개, 칸마다 지적 하나가 1초 안이고 지적은 칸마다", async () => {
+  it("블록 검수: 행마다 칸 1천 개 × 40행, 칸마다 지적 하나가 1초 안이고 지적은 칸마다", async () => {
     const r = await child("blocks-wide", 40_000)
     assert.ok(r.ms < 1000, `${r.ms}ms`)
     assert.equal(r.findings, 40_000)
@@ -60,7 +62,7 @@ describe("54차 lint: 메모리", () => {
     assert.equal(r.review, 10_000)
     assert.ok(r.maxRssMB < 300, `RSS ${r.maxRssMB}MB (검수 전 ${r.baseRssMB}MB)`)
   })
-  it("블록 검수: 대각선 칸 4천 개(26만 바이트)가 RSS 300MB·1초 안", async () => {
+  it("블록 검수: 대각선 칸 4천 개(열은 1천마다 되풀이, 펼치면 400만 칸)가 RSS 300MB·1초 안", async () => {
     const r = await child("blocks-diagonal", 4_000)
     assert.ok(r.maxRssMB < 300 && r.ms < 1000, `RSS ${r.maxRssMB}MB·${r.ms}ms`)
   })

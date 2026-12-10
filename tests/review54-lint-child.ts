@@ -11,9 +11,9 @@
  *  slop-yq N         : 연도 약칭 줄 N 개 (윤문 따옴표 모으기)
  *  numbers-unit N    : 칸마다 "(억원)" 인 N 칸 표 (수치 대조 단위 표기)
  *  numbers-context N : 표 옆 문단 하나에 표에 없는 수치 N 개 (수치 대조 문맥 메모리)
- *  blocks-diagonal N : 표 칸 N 개를 대각선으로 (블록 검수 펼치기)
- *  blocks-capped N   : MCP·워커 상한 안(행 1만·열 1천)에서 칸 N 개를 흩뿌림
- *  blocks-wide N     : 한 행에 칸 N 개, 칸마다 지적 하나 (블록 검수 위치 찾기)
+ *  blocks-diagonal N : 표 칸 N 개를 대각선으로(열은 1천 칸마다 되풀이) (블록 검수 펼치기)
+ *  blocks-capped N   : 블록 범위 안(행 1만·열 1천)에서 칸 N 개를 흩뿌림
+ *  blocks-wide N     : 행마다 칸 1천 개(열 상한), 칸마다 지적 하나 (블록 검수 위치 찾기)
  */
 import { runLintSuite, type LintSuiteOptions } from "../src/hwpx/lint-suite.js"
 import { lintBlocks, type LintBlock } from "../src/hwpx/lint-blocks.js"
@@ -46,9 +46,10 @@ const cases: Record<string, () => { chars: number; run: () => unknown }> = {
     const table = "| 구분 | 인원 |\n| --- | --- |\n| 가 | 11명 |\n| 나 | 12명 |\n| 다 | 13명 |\n| 라 | 14명 |\n| 마 | 15명 |"
     return suite(table + "\n\n" + Array.from({ length: n }, (_, i) => `${1000 + i}명`).join(" ") + "\n", { numbers: true })
   },
-  "blocks-diagonal": () => blocks(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: "", table: { id: "t", row: i, col: i } }))),
+  // 행·열 번호는 블록 범위(행 1만·열 1천) 안에서만: 범위 밖은 lintBlocks 가 거절한다
+  "blocks-diagonal": () => blocks(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: "", table: { id: "t", row: i, col: i % 1_000 } }))),
   "blocks-capped": () => blocks(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: "", table: { id: "t", row: i % 10_000, col: i % 1_000 } }))),
-  "blocks-wide": () => blocks(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: "컨텐츠", table: { id: "t", row: 0, col: i } }))),
+  "blocks-wide": () => blocks(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: "컨텐츠", table: { id: "t", row: Math.floor(i / 1_000), col: i % 1_000 } }))),
 }
 
 const c = cases[kind]()

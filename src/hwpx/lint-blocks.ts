@@ -11,6 +11,8 @@
  */
 
 import { runLintSuite, type LintSuiteOptions, type LintSuiteResult } from "./lint-suite.js"
+import { lintBlockTableSchema, lintBlockIssues } from "./lint-blocks-schema.js"
+import { KordocError } from "../utils.js"
 
 export interface LintBlock {
   /** 호출 쪽이 정한 블록 id (문단·칸 위치를 되찾는 열쇠) */
@@ -163,8 +165,17 @@ function locate(lines: readonly Line[], f: RawFinding): { block: string | null; 
   return { block: seg.block, offset: unique ? first : null, ...(unique ? { room: seg.length - first } : {}) }
 }
 
-/** 블록 단위 검수 — 검수 판정은 runLintSuite(CLI·MCP 와 같음), 위치만 블록으로 */
+/**
+ * 블록 단위 검수 — 검수 판정은 runLintSuite(CLI·MCP 와 같음), 위치만 블록으로.
+ * 표 칸 자리는 MCP·워커·CLI 와 같은 범위(lint-blocks-schema.ts)만 받는다. 음수·범위 밖 행·열은 표로 펼칠 때 조용히 빠져
+ * 그 칸 글을 검수하지 않았으므로 KordocError 로 거절한다
+ */
 export function lintBlocks(blocks: readonly LintBlock[], opts: LintSuiteOptions = {}): LintBlocksResult {
+  for (const [i, b] of blocks.entries()) {
+    if (b.table === undefined) continue
+    const checked = lintBlockTableSchema.safeParse(b.table)
+    if (!checked.success) throw new KordocError(lintBlockIssues(checked.error, `blocks.${i}.table`))
+  }
   const lines = blocksToLines(blocks)
   const suite = runLintSuite(lines.map((l) => l.text).join("\n") + "\n", opts)
   const findings: BlockFinding[] = []

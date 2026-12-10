@@ -5,6 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { PRESET_ALIAS } from "../hwpx/gongmun.js"
 import { runLintSuite } from "../hwpx/lint-suite.js"
 import { lintBlocks } from "../hwpx/lint-blocks.js"
+import { lintBlockListSchema } from "../hwpx/lint-blocks-schema.js"
 import { loadAgencyPack, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWriting, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, type WritingProfile } from "../hwpx/writing-profile.js"
@@ -13,8 +14,6 @@ import { MAX_FILE_SIZE, READ_DOCUMENT_EXTENSIONS, readValidatedFile, describeErr
 
 /** 붙여 넣는 글 상한 — 공문서 한 건은 수만 자를 넘지 않는다. 그보다 크면 문서 파일로 */
 const MAX_TEXT_CHARS = 1_000_000
-/** blocks 입력 상한 — 열린 문서 한 건의 문단·칸 수 */
-const MAX_BLOCKS = 20_000
 /** 응답에 싣는 목록별 지적 상한 */
 const MAX_LIST = 500
 
@@ -27,11 +26,8 @@ export function registerLintTools(server: McpServer): void {
     {
       text: z.string().max(MAX_TEXT_CHARS).optional().describe("검수할 글(마크다운·평문). file_path 와 둘 중 하나"),
       file_path: z.string().min(1).optional().describe("검수할 문서 파일의 절대 경로(HWP·HWPX·PDF·DOCX·ODT 등). text·blocks 와 셋 중 하나"),
-      blocks: z.array(z.object({
-        id: z.string().min(1).max(200),
-        text: z.string().max(100_000),
-        table: z.object({ id: z.string().min(1).max(200), row: z.number().int().min(0).max(10_000), col: z.number().int().min(0).max(1_000) }).optional(),
-      })).max(MAX_BLOCKS).optional().describe("문서 순서대로 문단·표 칸 블록 — 표 칸은 table{id,row,col}(같은 id 칸이 한 표). 결과 지적은 block·offset·length. text·file_path 와 셋 중 하나"),
+      // 블록 범위는 워커·CLI·라이브러리와 한 곳(lint-blocks-schema.ts)
+      blocks: lintBlockListSchema.optional().describe("문서 순서대로 문단·표 칸 블록. 표 칸은 table{id,row,col}(같은 id 칸이 한 표). 결과 지적은 block·offset·length. text·file_path 와 셋 중 하나"),
       munche: z.boolean().optional().describe("개조식 문체 검수(서술형 종결·당위·수사·항목 길이)"),
       slop: z.boolean().optional().describe("윤문 검수(생성형 AI 문체 흔적)"),
       logic: z.boolean().optional().describe("구성 검수(보고서·계획서 논리 구조)"),
