@@ -741,7 +741,10 @@ export interface BlockDiff {
   before?: IRBlock
   /** 변경 후 블록 (removed이면 undefined) */
   after?: IRBlock
-  /** modified 테이블의 셀 단위 diff */
+  /**
+   * modified 테이블의 셀 단위 diff. 두 표 차원이 크게 달라 칸 diff 가 (두 표 행 수 합) × (큰 열 수) 로 두 표 칸 수 합의 2배(작은 표는 256칸)를
+   * 넘는 짝(예: 1×200 표와 2,000×1 표)은 없다 — 그때는 before·after 표와 similarity 로 본다
+   */
   cellDiffs?: CellDiff[][]
   /** 유사도 (0-1) */
   similarity?: number

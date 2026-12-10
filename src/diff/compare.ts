@@ -78,7 +78,7 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
       }
       // 글이 다른데 값이 1 인 짝(표 칸 경계만 옮김·목록 들여쓰기만 바뀜)은 1 로 적지 않는다
       const diff: BlockDiff = { type: "modified", before: a, after: b, similarity: sim < 1 ? sim : 0.99 }
-      if (a.type === "table" && b.type === "table" && a.table && b.table) {
+      if (a.type === "table" && b.type === "table" && a.table && b.table && cellDiffsFit(a.table, b.table)) {
         diff.cellDiffs = diffTableCells(a.table, b.table, budget)
       }
       diffs.push(diff)
@@ -164,6 +164,16 @@ function tableText(table: IRTable): string {
 }
 
 // ─── 테이블 셀 diff ─────────────────────────────────
+
+/**
+ * 칸 diff 를 낼 짝인가. 칸 diff 는 많아야 (두 표 행 수 합) × (큰 열 수) 칸이라, 차원이 크게 다른 짝은 입력 칸보다 훨씬 많아진다
+ * (1×200 표와 2,000×1 표: 칸 2,200개에 칸 diff 40만 개, 표 100쌍이면 4,002만 개·RSS 2.6GB). 이 크기가 두 표의 실제 칸 수 합의
+ * 2배(작은 표는 256칸)를 넘으면 칸 diff 를 내지 않는다(BlockDiff.cellDiffs 없음). 같은 차원·행이나 열 몇 개를 넣고 뺀 표는 늘 낸다
+ */
+function cellDiffsFit(a: IRTable, b: IRTable): boolean {
+  const cells = (t: IRTable) => t.cells.reduce((n, row) => n + (row?.length ?? 0), 0)
+  return (a.rows + b.rows) * Math.max(a.cols, b.cols) <= Math.max(256, 2 * (cells(a) + cells(b)))
+}
 
 /**
  * 표 칸 diff: 행 글이 같은 행을 기준점으로 행부터 맞추고(넣은·뺀 행은 added·removed 행), 짝지은 행끼리 열 자리대로 칸을 견준다.
