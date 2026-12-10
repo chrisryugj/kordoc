@@ -11,6 +11,7 @@ import {
 import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitHtmlCaption } from "../roundtrip/markdown-units.js"
+import { inlineMatches, stripInline } from "./md-emphasis.js"
 
 // ─── 인라인 문서 컨텍스트 — 하이퍼링크·각주 (v4.5.0) ──
 //
@@ -551,7 +552,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
 // \x00 은 이스케이프 센티널(마스킹된 구두점)이라 경계로 인정.
 // 별 강조도 CommonMark 처럼 여는 별 뒤·닫는 별 앞이 비공백일 때만 — 한 줄의 각주 표시 "4대* 도입, 단가** 적용"이
 // 기울임 짝으로 묶여 별이 지워지고 사이 글이 기울었다.
-const INLINE_REGEX = /(`[^`]+`|\*{3}(?=\S)(?:[^*]|\*(?!\*\*))+(?<=\S)\*{3}|\*{2}(?=\S)(?:[^*]|\*(?!\*))+(?<=\S)\*{2}|\*(?=\S)(?:[^*]|\*{2}(?:[^*]|\*(?!\*))+\*{2})+(?<=\S)\*|(?<![^\s\p{P}\p{S}\x00])(?<!_)_{2}(?=\S)[^_]+(?<=\S)_{2}(?!_)(?![^\s\p{P}\p{S}\x00])|(?<![^\s\p{P}\p{S}\x00])(?<!_)_(?=\S)[^_]+(?<=\S)_(?!_)(?![^\s\p{P}\p{S}\x00]))/gu
+// 짝 찾기(종전 정규식과 같은 규칙, 한 번 훑기)는 md-emphasis.ts
 
 /**
  * 줄 전체 굵게의 바깥 ** 가 벗겨진 원고("전담기관**(비영리법인) **지정 등", "전문가****, 공동위원장 위촉")는 짝 없는 ** 가
@@ -562,9 +563,9 @@ function rewrapStrippedBold(text: string): string {
   if (!text.includes("**") || text.search(LINK_RE) >= 0 || /^[\s*]|[\s*]$/.test(text)) return text
   // 별은 ** 와 맞붙은 **** 만. 각주 표시 * 나 기울임이 섞이면 감싼 뒤 짝이 엉뚱하게 맺힌다
   if (!(text.match(/\*+/g) ?? []).every((r) => r.length === 2 || r.length === 4)) return text
-  if (!text.replace(INLINE_REGEX, "").includes("**")) return text
+  if (!stripInline(text).includes("**")) return text
   const wrapped = `**${text}**`
-  return wrapped.replace(INLINE_REGEX, "").includes("**") ? text : wrapped
+  return stripInline(wrapped).includes("**") ? text : wrapped
 }
 
 /**
@@ -575,12 +576,11 @@ function emphasisSpans(text: string, depth = 0): InlineSpan[] {
   const spans: InlineSpan[] = []
   let lastIdx = 0
 
-  for (const match of text.matchAll(INLINE_REGEX)) {
-    const idx = match.index!
+  for (const [idx, end] of inlineMatches(text)) {
     if (idx > lastIdx) {
       spans.push({ text: text.slice(lastIdx, idx), bold: false, italic: false, code: false })
     }
-    const raw = match[0]
+    const raw = text.slice(idx, end)
     if (raw.startsWith("`")) {
       spans.push({ text: raw.slice(1, -1), bold: false, italic: false, code: true })
     } else {

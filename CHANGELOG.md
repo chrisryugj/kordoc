@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- 마크다운→HWPX 인라인 강조(`code`·***·**·*·__·_): 짝 없는 굵게 표지가 이어진 문단에서 짝 찾기 정규식이 여는 자리마다 문단 끝까지 다시 훑어 제곱 시간이었다. 같은 규칙으로 한 번 훑는 짝 찾기(`hwpx/md-emphasis.ts`)로 바꾼다("**가 " 2만 번 2.59초 → 0.03초, 4만 번 11.7초 → 선형). 무작위 글 200만 개에서 종전 정규식과 짝이 모두 같고, 생성 599사례(코퍼스 원고 114건 × 옵션 5종·재현 원고·견본)의 HWPX 항목 바이트가 같다
+
 ### Fixed
 
 - `validateHwpx`(CLI `validate`): 선언 해제 크기보다 큰 항목·해제 상한을 넘는 항목에서 ZipBombError 를 그대로 던져 검증 결과 없이 "오류" 로 끝났다. 그 항목의 문제("압축 해제 크기 초과")로 알리고 `ok: false`, 나머지 검사는 이어 간다. 손상된 압축으로 못 푸는 항목도 같다
