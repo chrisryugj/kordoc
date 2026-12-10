@@ -1,5 +1,5 @@
 /**
- * 55차 리뷰 수식 OCR 경로 — 쪽 렌더 화소 상한(H1)
+ * 55차 리뷰 수식 OCR 경로: 쪽 렌더 화소 상한(H1)
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
@@ -8,7 +8,7 @@ import { MAX_OCR_PIXELS } from "../src/ocr/pdf-ocr.js"
 
 type Frame = { width: number; height: number; data: Uint8Array; pxPerPt?: number }
 
-/** 모델 없이 쪽 렌더 단계만 보는 파이프라인 — 인식은 받은 래스터와 배율만 적는다 */
+/** 모델 없이 쪽 렌더 단계만 보는 파이프라인. 인식은 받은 래스터와 배율만 적는다 */
 function stubPipeline(frames: Frame[]): any {
   const p = Object.create(FormulaPipeline.prototype)
   p.opts = { scale: 2, maxRegionsPerPage: 50, pageTimeoutMs: 60_000 }
@@ -16,7 +16,7 @@ function stubPipeline(frames: Frame[]): any {
   return p
 }
 
-/** 쪽 크기만 있는 가짜 pdfium 쪽 — 요청 배율을 적고, 큰 래스터를 만들지 않으려고 화소 하나(BGRA 1,2,3,4)를 넘긴다 */
+/** 쪽 크기만 있는 가짜 pdfium 쪽. 요청 배율을 적고, 큰 래스터를 만들지 않으려고 화소 하나(BGRA 1,2,3,4)를 넘긴다 */
 function fakePage(w: number, h: number, scales: number[], data = new Uint8Array([1, 2, 3, 4])): any {
   return {
     getOriginalSize: () => ({ originalWidth: w, originalHeight: h }),

@@ -258,7 +258,7 @@ export class FormulaPipeline {
         return data
       },
     })
-    // rendered.data 는 BGRA — R·B 를 제자리에서 바꿔 RGBA 로
+    // rendered.data 는 BGRA: R·B 를 제자리에서 바꿔 RGBA 로
     const { data: bgra, width: rw, height: rh } = rendered
     const rgba = bgraToRgba(bgra)
 
@@ -274,8 +274,8 @@ export class FormulaPipeline {
     }
   }
 
-  /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀.
-   *  pxPerPt 는 래스터 배율(여러 줄 식 줄 띠의 큰 괄호 높이 판정), 화소 상한으로 줄여 그린 쪽은 줄인 배율 */
+  /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀 */
+  // pxPerPt 는 래스터 배율(여러 줄 식 줄 띠의 큰 괄호 높이 판정). 화소 상한으로 줄여 그린 쪽은 줄인 배율이다
   async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale): Promise<FormulaRegion[]> {
     const { width: rw, height: rh, data: rgba } = pageFrame
     const sharpCtor = this.sharp
@@ -363,7 +363,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, msg: string): Pro
   }
 }
 
-/** pdfium 의 BGRA 버퍼를 RGBA 로 (Red ↔ Blue 스왑). 제자리에서 바꾼다 — 렌더 버퍼는 pdfium 이 넘긴 사본(HEAPU8.slice)이고,
+/** pdfium 의 BGRA 버퍼를 RGBA 로 (Red ↔ Blue 스왑). 제자리에서 바꾼다: 렌더 버퍼는 pdfium 이 넘긴 사본(HEAPU8.slice)이고,
  *  사본을 하나 더 만들면 쪽 래스터 메모리가 두 배였다 */
 function bgraToRgba(bgra: Uint8Array): Uint8Array {
   for (let i = 0; i < bgra.length; i += 4) {

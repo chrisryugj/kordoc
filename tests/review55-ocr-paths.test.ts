@@ -1,5 +1,5 @@
 /**
- * 55차 리뷰 OCR 경로 — 다시 읽기 검출 긴 변 상한(M3)
+ * 55차 리뷰 OCR 경로: 다시 읽기 검출 긴 변 상한(M3)
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
@@ -7,7 +7,7 @@ import { builtinOcrConfig, recognizeOcrPage } from "../src/ocr/pdf-ocr.js"
 import { detInputSize } from "../src/ocr/engine.js"
 
 describe("다시 읽기 검출 긴 변 상한 (55차 리뷰 M3)", () => {
-  /** 저신뢰로 버린 줄이 많은 쪽(다시 읽기 조건 15줄·15% 넘김)을 내는 가짜 엔진 — 부른 검출 긴 변을 적는다 */
+  /** 저신뢰로 버린 줄이 많은 쪽(다시 읽기 조건 15줄·15% 넘김)을 내는 가짜 엔진. 부른 검출 긴 변을 적는다 */
   const engine = (seen: number[]) => ({
     async recognizePage(_d: Uint8Array, _w: number, _h: number, stats: { droppedLowConf: number }, tuning: { detLongSide: number }) {
       seen.push(tuning.detLongSide)
