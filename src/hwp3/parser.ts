@@ -135,6 +135,8 @@ interface ParaContext {
   pictures: number
   /** 문서 표 격자 칸 예산 (HWP5·HWPX 와 같은 규칙, table/builder claimTableCells) */
   tableBudget: TableCellBudget
+  /** 읽은 문단 수(깊이 무관) — 본문이 있는데 0 이면 깨진 파일 */
+  paragraphs: number
 }
 
 /** 문단 1개의 파싱 누적 — 파싱이 중간에 깨져도 모은 만큼 방출한다 */
@@ -201,7 +203,7 @@ export function parseHwp3Document(
 
   const bodyReader = new Reader(body)
   const ctx: ParaContext = { warnings, headerBlocks: [], footerBlocks: [], headerTexts: new Set(), pageNumbers: 0, noteSeq: [0, 0], depth: 0, picIds: new Map(), pictures: 0,
-    tableBudget: newTableCellBudget() }
+    tableBudget: newTableCellBudget(), paragraphs: 0 }
   const bodyBlocks: IRBlock[] = []
   let binData = new Map<number, { data: Buffer; name: string }>()
   try {
@@ -217,6 +219,10 @@ export function parseHwp3Document(
   }
   const budgetWarning = tableBudgetWarning(ctx.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
+  // 한글은 빈 문서에도 문단 하나를 쓴다 — 본문 바이트가 있는데 문단이 0 이면 서명 뒤가 깨진 파일(경고 없는 빈 성공이었다)
+  if (!ctx.paragraphs && body.length && !warnings.some(w => w.code === "PARTIAL_PARSE")) {
+    warnings.push({ code: "PARTIAL_PARSE", message: `HWP3 본문 ${body.length}바이트에서 문단을 하나도 읽지 못했습니다. 손상된 파일이거나 HWP3 문서가 아닐 수 있습니다` })
+  }
 
   // 그림 — 이름으로 짝지은 포함 그림 바이트를 HWP5 BinData 와 같은 경로로(image_NNN.ext). 바이트가 없는 그림은 경고만
   const allBlocks = [...ctx.headerBlocks, ...bodyBlocks, ...ctx.footerBlocks]
@@ -337,6 +343,7 @@ function parseParagraphs(reader: Reader, ctx: ParaContext, sink: IRBlock[]): voi
       reader.skip(40)
       return
     }
+    ctx.paragraphs++
     const lineCount = reader.readU16()
     // 방어: 한 paragraph 의 line 수가 4096 을 넘는 건 stream 어긋남으로 간주.
     if (charCount > 60000 || lineCount > 4096) {

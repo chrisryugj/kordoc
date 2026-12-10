@@ -5,7 +5,7 @@ import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
 import { memosMarkdown } from "./memo-notes.js"
 import { readInputFile } from "./shared/input-file.js"
-import { detectFormat, detectOle2Format, detectZipFormat, inspectZipFormat, isZipFile, unsupportedImageName } from "./detect.js"
+import { detectFormat, detectZipFormat, inspectOle2Format, inspectZipFormat, isZipFile, pdfHeaderOffset, unsupportedImageName } from "./detect.js"
 import { parseHwpxDocument } from "./hwpx/parser.js"
 import { parseHwp5Document } from "./hwp5/parser.js"
 import { parseHwp3Document } from "./hwp3/parser.js"
@@ -125,6 +125,13 @@ function dropImageBytes(blocks: IRBlock[] | undefined, depth = 0): void {
   }
 }
 
+/** HWP·XLS 스트림이 없는 OLE2 문서의 오류 문구 */
+const OTHER_OLE2: Partial<Record<ReturnType<typeof inspectOle2Format>, string>> = {
+  doc: "Word 97-2003 문서(.doc)는 지원하지 않습니다. Word 등에서 .docx 로 저장한 뒤 다시 시도하세요.",
+  ppt: "PowerPoint 97-2003 문서(.ppt)는 지원하지 않습니다. PowerPoint 등에서 .pptx 로 저장한 뒤 다시 시도하세요.",
+  "other-ole2": "HWP 5.x·XLS 스트림이 없는 OLE2 복합 문서라 지원하지 않습니다. 한컴오피스 등에서 HWP·HWPX·PDF 로 저장한 뒤 다시 시도하세요.",
+}
+
 async function dispatch(
   format: ReturnType<typeof detectFormat>,
   buffer: ArrayBuffer,
@@ -144,9 +151,12 @@ async function dispatch(
       return parseHwpx(buffer, opts)
     }
     case "hwp": {
-      // OLE2 기반 포맷 세분화: HWP 5.x vs XLS (Excel 97-2003)
-      const ole2Format = detectOle2Format(buffer)
+      // OLE2 기반 포맷 세분화: HWP 5.x vs XLS (Excel 97-2003). HWP 스트림이 없는 OLE2(Word·PowerPoint 97-2003 등)는
+      // HWP 파서로 보내면 "FileHeader 스트림 없음" 이 되므로 무엇인지와 할 일을 알린다
+      const ole2Format = inspectOle2Format(buffer)
       if (ole2Format === "xls") return parseXls(buffer, opts)
+      const other = OTHER_OLE2[ole2Format]
+      if (other) return { success: false, fileType: "unknown", error: other, code: "UNSUPPORTED_FORMAT" }
       return parseHwp(buffer, opts)
     }
     case "hwp3":
@@ -365,6 +375,9 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
 
 /** PDF 파일에서 텍스트를 추출하여 Markdown으로 변환 */
 export async function parsePdf(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  // 앞에 BOM·줄바꿈 등이 붙은 PDF 는 "%PDF-" 자리부터 읽는다(xref 자리 값이 그 자리부터 센 값)
+  const start = pdfHeaderOffset(buffer)
+  if (start > 0) buffer = buffer.slice(start)
   let parsePdfDocument: typeof import("./pdf/parser.js").parsePdfDocument
   try {
     const mod = await import("./pdf/parser.js")
