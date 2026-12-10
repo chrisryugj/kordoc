@@ -121,7 +121,7 @@ function checkTable(rows: Row[], out: BudgetLintFinding[]): void {
   const subs = body.filter((r) => SUBTOTAL_RE.test(label(r)))
   // 소계가 있으면 합계 = 소계들의 합, 없으면 나머지 행의 합
   const parts = subs.length ? subs : body.filter((r) => r !== total && !NON_ADDITIVE_ROW.test(label(r).replace(/\s+/g, "")))
-  // 더할 행이 없으면(합계 행과 비율 행뿐인 표) 대조할 합이 없다 — 빈 합 0 과 견주면 합계 칸마다 error 였다("190,559 → 0")
+  // 더할 행이 없으면(합계 행과 비율 행뿐인 표) 대조할 합이 없다. 빈 합 0 과 견주면 합계 칸마다 error 였다("190,559 → 0")
   if (!parts.length) return
   for (let c = 0; c < cols; c++) {
     const cell = plainCell(total.cells[c] ?? "")

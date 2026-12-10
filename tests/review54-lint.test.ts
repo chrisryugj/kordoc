@@ -19,7 +19,7 @@ import { markdownToHwpx, parse } from "../src/index.js"
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const rules = (t: string, opts: Parameters<typeof lintGongmunText>[1] = { document: true }) => lintGongmunText(t, opts).map((f) => f.rule)
 
-/** 시드 고정 난수 글 — 고친 훑기가 예전 정규식과 같은 결과인지 많이 견준다 */
+/** 시드 고정 난수 글. 고친 훑기가 예전 정규식과 같은 결과인지 많이 견준다 */
 function randomTexts(alphabet: string[], count: number, maxLen: number): string[] {
   let seed = 54
   const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
@@ -185,8 +185,9 @@ describe("54차 lint: 제곱을 고친 정규식·훑기는 예전과 같은 것
       const last = words[words.length - 1]
       return /^[가-힣○]{1,10}과$/.test(last) && !/^(?:효과|결과|성과|교과|사과|역효과|기대효과)$/.test(last) || /^(?:소관\s*부서|각\s*부서|부서|전\s*부서)$/.test(last)
     }
+    // 부호 떼기(body)는 원본에서 반각 줄표 글자만 뺐다: 아래 난수 글에 그 글자가 없어 결과는 같다
     const oldEnding = (text: string): string => {
-      const t = oldTrimEnd(text.replace(/^[□■○●ㅇ◦❍\-–·ㆍ•▪▸※*\d.)]+[\s　]*/u, "").trim())
+      const t = oldTrimEnd(text.replace(/^[□■○●ㅇ◦❍\-·ㆍ•▪▸※*\d.)]+[\s　]*/u, "").trim())
       if (!t) return "other"
       if (/다$/.test(t)) return "da"
       if (/(?:함|음|됨|임|드림|바람|요망)$/.test(t)) return "ham"

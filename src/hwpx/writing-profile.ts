@@ -74,11 +74,11 @@ export function plainLine(line: string): string {
     .replace(/\*\*/g, "")
     .replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
     .replace(/^[\s　]*#{1,6}[\s　]+/, "")
-    // 앞뒤 공백 걷기는 trim(정규식 \s 와 같은 공백, 　 포함) — [\s　]+$ 는 줄 가운데 긴 공백에서 자리마다 끝까지 훑어 제곱이었다
+    // 앞뒤 공백 걷기는 trim(정규식 \s 와 같은 공백, 　 포함). [\s　]+$ 는 줄 가운데 긴 공백에서 자리마다 끝까지 훑어 제곱이었다
     .trim()
 }
 
-/** 끝의 마침표·온점(。)·공백을 걷는다. /[.。\s]+$/ 를 지운 것과 같다 — 정규식은 줄 가운데 긴 공백에서 자리마다 끝까지 훑어 제곱이었다 */
+/** 끝의 마침표·온점(。)·공백을 걷는다. /[.。\s]+$/ 를 지운 것과 같다. 정규식은 줄 가운데 긴 공백에서 자리마다 끝까지 훑어 제곱이었다 */
 function trimEndDots(s: string): string {
   let end = s.length
   while (end > 0 && (s[end - 1] === "." || s[end - 1] === "。" || /\s/.test(s[end - 1]))) end--
@@ -157,7 +157,7 @@ export function isScheduleItem(text: string): boolean {
   const t = trimEndDots(text).trim()
   const words = t.split(/[\s　]+/)
   if (words.length < 2) return false
-  // 구분 글자(. 년 월)와 그 뒤 공백을 한 묶음으로 — 구분 글자가 없으면 공백 수량자 둘이 맞닿아 "2026" 뒤 긴 공백에서 제곱이었다
+  // 구분 글자(. 년 월)와 그 뒤 공백을 한 묶음으로. 구분 글자가 없으면 공백 수량자 둘이 맞닿아 "2026" 뒤 긴 공백에서 제곱이었다
   if (/(?:\d{4}\s*(?:[.년]\s*)?(?:\d{1,2}\s*(?:[.월]\s*)?(?:\d{1,2}\s*\.?)?)?(?:\([월화수목금토일]\))?|월\s*중|상반기|하반기|분기|연중|까지|중순|월말|월초)$/.test(t)) return true
   const last = words[words.length - 1]
   return /^[가-힣○]{1,10}과$/.test(last) && !/^(?:효과|결과|성과|교과|사과|역효과|기대효과)$/.test(last) || /^(?:소관\s*부서|각\s*부서|부서|전\s*부서)$/.test(last)

@@ -6,7 +6,7 @@
  *  - 문단은 한 줄. 마크다운 구조(펜스·제목·표·인용)로 읽히는 줄은 앞에 \ 를 붙여 글자로 읽게 하고 위치를 그만큼 민다
  *  - 표는 GFM 표(앞뒤 빈 줄, 머리행 뒤 구분 줄). 칸 글의 | 는 같은 길이의 전각 막대로, 줄바꿈은 빈칸으로(길이 불변)
  *  - 칸이 하나뿐인 표(요약 상자·글 상자)는 데이터 표가 아니라 본문 — 표 줄로 쓰면 표 칸 예외(쉬운 말·쌍점)가 적용돼 놓친다
- *  - 펼칠 칸(행 × 열)이 상한(MAX_DENSE_CELLS 또는 칸 수의 4배)을 넘는 표는 칸마다 본문 줄 — 빈 칸 수천만 개를 쓰지 않게
+ *  - 펼칠 칸(행 × 열)이 상한(MAX_DENSE_CELLS 또는 칸 수의 4배)을 넘는 표는 칸마다 본문 줄. 빈 칸 수천만 개를 쓰지 않게
  * 위치는 모두 UTF-16 단위(자바스크립트 문자열 위치)다.
  */
 
@@ -116,7 +116,7 @@ export function blocksToLines(blocks: readonly LintBlock[]): Line[] {
 
 type RawFinding = { line: number; column?: number; match: string; rule: string; severity: "error" | "warning"; message: string; suggest?: string }
 
-/** pos 가 든 칸(빈 칸은 minLength 글자로 침). 칸은 줄 안 시작 자리 순이고 겹치지 않아 이분 탐색 — 지적마다 칸 목록을 처음부터 훑으면
+/** pos 가 든 칸(빈 칸은 minLength 글자로 침). 칸은 줄 안 시작 자리 순이고 겹치지 않아 이분 탐색. 지적마다 칸 목록을 처음부터 훑으면
  *  칸 4만 개 행에서 제곱이었다 */
 function segmentAt(segments: readonly Segment[], pos: number, minLength: number): Segment | undefined {
   let lo = 0, hi = segments.length - 1, hit = -1
@@ -128,7 +128,7 @@ function segmentAt(segments: readonly Segment[], pos: number, minLength: number)
   return s && pos < s.start + Math.max(minLength, s.length) ? s : undefined
 }
 
-/** 지적 글이 처음으로 칸 안에서 시작하는 칸 — 첫 칸 시작부터 지적 글이 나오는 자리를 차례로 보며 그 자리가 든 칸을 찾는다 */
+/** 지적 글이 처음으로 칸 안에서 시작하는 칸: 첫 칸 시작부터 지적 글이 나오는 자리를 차례로 보며 그 자리가 든 칸을 찾는다 */
 function segmentOfMatch(line: Line, match: string): Segment | undefined {
   if (!line.segments.length) return undefined
   for (let p = line.text.indexOf(match, line.segments[0].start); p >= 0; p = line.text.indexOf(match, p + 1)) {

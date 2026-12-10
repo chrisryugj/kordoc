@@ -114,7 +114,7 @@ export function lintSlopText(text: string): GongmunLintFinding[] {
     if (VAGUE_END.test(body) && !CONCRETE.test(body)) vague.push({ line: i + 1, body })
   }
   // 연도 약칭 따옴표를 한 문서에서 섞어 씀("’26"과 "'26"). 한 가지로 맞춘다
-  // 따옴표마다 걸린 줄 번호와 처음 걸린 글("’25") — 줄 목록은 push 로 늘린다(매치마다 배열을 통째 복사하면 98만 자 5.8초)
+  // 따옴표마다 걸린 줄 번호와 처음 걸린 글("’25"). 줄 목록은 push 로 늘린다(매치마다 배열을 통째 복사하면 98만 자 5.8초)
   const yq = new Map<string, { lines: number[]; first: string }>()
   fence = null
   lines.forEach((line, i) => {

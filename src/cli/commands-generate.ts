@@ -613,7 +613,7 @@ export function registerGenerateCommands(program: Command): void {
         const raw = (file === "-" ? await readInputStdin() : await readInputFile(resolve(file))).toString("utf-8")
         const input = JSON.parse(raw) as { blocks?: unknown; options?: Record<string, unknown> }
         if (!Array.isArray(input.blocks)) throw new Error("blocks 배열이 없습니다")
-        // MCP lint_document·워커 lint_blocks 와 같은 범위로 검사 — 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다
+        // MCP lint_document·워커 lint_blocks 와 같은 범위로 검사한다. 음수 행 번호를 받아 그 칸 글을 검수하지 않은 채 exit 0 이었다
         const { z } = await import("zod")
         const checked = z.array(z.object({
           id: z.string().min(1).max(200),

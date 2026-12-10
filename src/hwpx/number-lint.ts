@@ -72,7 +72,7 @@ interface TableIndex {
   at: number
   /** 단위 → 칸 숫자에 그 단위가 붙은 값들 */
   valuesByUnit: Map<string, Set<string>>
-  /** 단위 표기("(억원)", "단위: 명")로 걸린 단위 — 이 단위로는 표의 모든 수(bare)를 본다 */
+  /** 단위 표기("(억원)", "단위: 명")로 걸린 단위. 이 단위로는 표의 모든 수(bare)를 본다 */
   noteUnits: Set<string>
   /** 표에 적힌 모든 수(단위 무관) */
   bare: Set<string>
@@ -95,7 +95,7 @@ function indexTable(rows: string[][], at: number): TableIndex | null {
       if (!set) valuesByUnit.set(unit, (set = new Set()))
       set.add(canonicalValue(m[1]))
     }
-    // 단위 표기는 단위만 적어 두고 찾을 때 bare 를 본다 — 표기 칸마다 표의 모든 수를 옮겨 담으면 칸 수의 제곱이었다("(억원)" 2만 칸 3.6초)
+    // 단위 표기는 단위만 적어 두고 찾을 때 bare 를 본다. 표기 칸마다 표의 모든 수를 옮겨 담으면 칸 수의 제곱이었다("(억원)" 2만 칸 3.6초)
     for (const m of cell.matchAll(UNIT_NOTE_RE)) noteUnits.add(canonicalUnit(m[1] ?? m[2]))
   }
   return { at, valuesByUnit, noteUnits, bare }
@@ -118,7 +118,7 @@ export function checkTableNumbers(blocks: NumberCheckBlock[]): { checked: number
     if (neighbours.length === 0) return
     const searchable = tables.filter((t) => Math.abs(t.at - i) <= FIND_BLOCKS)
     const done = new Set<string>()
-    // 문맥은 블록마다 한 번, 원문과 떨어진 평평한 글로 — 지적마다 문단 전체를 접어 80자를 잘라 두면 조각마다 접은 문단 전체를
+    // 문맥은 블록마다 한 번, 원문과 떨어진 평평한 글로 만든다. 지적마다 문단 전체를 접어 80자를 잘라 두면 조각마다 접은 문단 전체를
     // 붙잡았다(표에 없는 수치 1만 개 문단 하나에 1.4GB)
     let context: string | undefined
     for (const m of text.matchAll(QUANTITY_RE)) {
