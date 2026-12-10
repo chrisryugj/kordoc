@@ -119,7 +119,10 @@ export function registerParseTools(server: McpServer): void {
           result.metadata?.author ? `작성자: ${result.metadata.author}` : null,
           result.memos?.length ? `메모: ${result.memos.length}개${memos ? "" : " (memos: true 로 끝에 모아 보기)"}` : null,
           result.isImageBased
-            ? (result.warnings?.some(w => w.code === "OCR_APPLIED") ? "이미지 기반 PDF (OCR 적용)" : "이미지 기반 PDF (텍스트 추출 불가 — ocr: true 로 재시도 가능)")
+            ? (result.warnings?.some(w => w.code === "OCR_APPLIED") ? "이미지 기반 PDF (OCR 적용)"
+              // ocr 을 켜고 불렀는데 못 읽었으면 다시 켜 보라는 안내 대신 경고의 사유를 보게 한다
+              : ocr ? "이미지 기반 PDF (OCR 을 켰지만 읽지 못함: 아래 경고의 사유 참고)"
+              : "이미지 기반 PDF (텍스트 추출 불가, ocr: true 로 재시도 가능)")
             : null,
         ].filter(Boolean).join(" | ")
 

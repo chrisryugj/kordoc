@@ -442,6 +442,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     //       그 외=품질 신호가 OCR 을 권하는 페이지만 (깨진 텍스트층 포함 — F1,
     //       혼합 문서의 스캔 페이지 포함 — F2). 정상 페이지 파싱 결과는 유지 (F3).
     const ocrDone = new Set<number>()
+    // OCR 을 켠 호출(ocr: true·"force"·함수)은 아래 경고에 "ocr: true 로 다시 파싱" 대신 못 읽은 사유를 싣는다
+    const ocrRequested = !!options?.ocr
+    let ocrError: string | null = null
     /** ocrLines 옵션 — 내장 OCR 이 읽은 쪽별 줄 */
     const ocrLinesOut = new Map<number, OcrPageLines>()
     /** pageImages 옵션 — 페이지 래스터 모음 */
@@ -510,8 +513,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           }
         } catch (e) {
           // 환경 오류(의존성·모델) — 아래 NEEDS_OCR 폴백이 가시화, 원인은 별도 경고로 보존 (F6)
+          ocrError = e instanceof Error ? e.message : String(e)
           warnings.push({
-            message: `OCR 실행 불가: ${e instanceof Error ? e.message : String(e)}`,
+            message: `OCR 실행 불가: ${ocrError}`,
             code: "OCR_FAILED",
           })
         }
@@ -535,7 +539,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (isImageBased && ocrDone.size === 0) {
       // OCR 미설정/실패 — 빈 출력을 무경고로 내보내지 않고 경고 + 플래그로 가시화 (v3.0)
       warnings.push({
-        message: `이미지 기반 PDF (${pageCount}페이지, 텍스트 ${totalChars}자) — 텍스트 레이어가 없어 OCR이 필요합니다. ocr: true (CLI --ocr-mode on) 로 다시 파싱하면 읽습니다`,
+        message: ocrRequested
+          ? `이미지 기반 PDF (${pageCount}페이지, 텍스트 ${totalChars}자): OCR 을 켰지만 글을 읽지 못했습니다 (${ocrError ? `사유: ${ocrError}` : "쪽별 OCR_FAILED 경고 참고"})`
+          : `이미지 기반 PDF (${pageCount}페이지, 텍스트 ${totalChars}자): 텍스트 레이어가 없어 OCR이 필요합니다. ocr: true (CLI --ocr-mode on) 로 다시 파싱하면 읽습니다`,
         code: "NEEDS_OCR",
       })
     }
@@ -555,7 +561,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       for (const pq of pageQuality) {
         if (!pq.needsOcr || !pq.ocrReason || pq.ocrApplied) continue
         if (pq.ocrReason === "low_text" && !pagesWithLargeImage.has(pq.page)) continue
-        warnings.push({ page: pq.page, message: `${OCR_REASON_MESSAGES[pq.ocrReason]} — OCR 검토 필요 (ocr: true / CLI --ocr-mode on 로 다시 파싱)`, code: "NEEDS_OCR" })
+        warnings.push({
+          page: pq.page,
+          message: ocrRequested ? `${OCR_REASON_MESSAGES[pq.ocrReason]}: OCR 을 켰지만 이 쪽을 읽지 못했습니다 (${ocrError ? `사유: ${ocrError}` : "OCR_FAILED 경고 참고"})`
+            : `${OCR_REASON_MESSAGES[pq.ocrReason]}: OCR 검토 필요 (ocr: true / CLI --ocr-mode on 로 다시 파싱)`,
+          code: "NEEDS_OCR",
+        })
       }
     }
 
@@ -564,7 +575,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (!isImageBased) {
       for (const [page, count] of [...skippedImagePages.entries()].sort((a, b) => a[0] - b[0])) {
         if (ocrDone.has(page)) continue
-        warnings.push({ page, message: `${count}개 이미지 영역에 추출 가능한 텍스트 없음 (그림/차트/도장 내용 누락 가능 — 그림 속 글은 ocr: true / CLI --ocr-mode on 로 읽습니다)`, code: "SKIPPED_IMAGE" })
+        warnings.push({
+          page,
+          message: ocrRequested ? `${count}개 이미지 영역에 추출 가능한 텍스트 없음 (그림/차트/도장 내용 누락 가능, OCR 로 읽은 글 없음)`
+            : `${count}개 이미지 영역에 추출 가능한 텍스트 없음 (그림/차트/도장 내용 누락 가능, 그림 속 글은 ocr: true / CLI --ocr-mode on 로 읽습니다)`,
+          code: "SKIPPED_IMAGE",
+        })
       }
     }
 
