@@ -168,7 +168,15 @@ export function registerRenderTools(server: McpServer): void {
         const { extractTables } = await import("../table/visual.js")
         const tables = await extractTables(buffer, { policy: visual, format, paddingPt: padding_pt })
         const ext = format === "jpeg" ? "jpg" : "png"
-        const names = tables.map(t => t.crops.map(c => `${t.id.replace(/[^\w.-]/g, "_")}_page_${String(c.page).padStart(3, "0")}.${ext}`))
+        // 같은 id 를 여러 표가 쓰는 문서(hp:tbl id 가 모두 "0")는 이름이 겹친다: 뒤 조각에 _2·_3 을 붙인다(조각 파일을 덮어썼다)
+        const used = new Set<string>()
+        const names = tables.map(t => t.crops.map(c => {
+          const id = t.id.replace(/[^\w.-]/g, "_"), page = `_page_${String(c.page).padStart(3, "0")}.${ext}`
+          let name = `${id}${page}`
+          for (let n = 2; used.has(name); n++) name = `${id}_${n}${page}`
+          used.add(name)
+          return name
+        }))
         if (dir) await assertNotInput([...names.flat(), "tables.json"].map(n => join(dir, n)), [resolved])
         if (dir) await mkdir(dir, { recursive: true })
         const images: Array<{ type: "image"; data: string; mimeType: string }> = []

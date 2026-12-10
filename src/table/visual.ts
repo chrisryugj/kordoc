@@ -9,7 +9,6 @@ import type { IRBlock, IRTable, TableClassificationSummary } from "../types.js"
 import type { PageBBox } from "../render/scene.js"
 import { renderDocumentToScene } from "../render/document.js"
 import { extractRenderedRegions } from "../render/regions.js"
-import { detectFormat } from "../detect.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
 import { collectTableBlocks } from "./classifier.js"
 
@@ -58,7 +57,9 @@ export async function extractTables(input: string | ArrayBuffer | Buffer, option
     sourceId: b.table!.sourceId, regions: [], crops: [], warnings: [],
   }))
   if (out.length === 0) return out
-  const format = detectFormat(buffer)
+  // 형식은 파서가 컨테이너 안까지 보고 정한 것으로: 머리 바이트(detectFormat)는 XLS 를 hwp, DOCX·XLSX·PPTX 를 hwpx 로 보아
+  // 렌더를 시도하고 "렌더 실패 … FileHeader 스트림 없음" 경고를 냈다
+  const format = parsed.fileType
   if (format !== "hwpx" && format !== "hwp") {
     for (const t of out) t.warnings.push(`${format} 은 렌더 미지원 — region·crop 없음`)
     return out
@@ -71,22 +72,35 @@ export async function extractTables(input: string | ArrayBuffer | Buffer, option
   }
   const bySource = new Map<string, typeof scene.regions>()
   for (const r of scene.regions) if (r.type === "table" && r.sourceId) (bySource.get(r.sourceId) ?? bySource.set(r.sourceId, []).get(r.sourceId)!).push(r)
+  // 한 sourceId 를 여러 표가 쓰는 문서(hp:tbl id 가 모두 "0" 인 HWPX)는 파서·렌더 모두 문서 순서라 같은 id 안에서 나온 차례로 짝짓는다.
+  // 종전엔 모든 표가 첫 영역의 쪽·자리·조각을 받았다
+  const sameSource = new Map<string, number>()
+  for (const t of out) if (t.sourceId) sameSource.set(t.sourceId, (sameSource.get(t.sourceId) ?? 0) + 1)
+  const nth = new Map<string, number>()
+  const regionOf = new Map<ExtractedTable, string>()
   const cropIds = new Set<string>()
   for (const t of out) {
     if (!t.sourceId) { t.warnings.push("sourceId 없음 — region 조인 불가"); continue }
-    const hits = bySource.get(t.sourceId) ?? []
+    const all = bySource.get(t.sourceId) ?? []
+    const tables = sameSource.get(t.sourceId)!
+    const k = nth.get(t.sourceId) ?? 0
+    nth.set(t.sourceId, k + 1)
+    if (tables > 1 && all.length !== tables) t.warnings.push(`sourceId ${t.sourceId} 를 표 ${tables}개가 함께 쓰고 렌더 region 은 ${all.length}개라 나온 차례로 짝지음`)
+    const hits = tables > 1 ? all.slice(k, k + 1) : all
     if (hits.length === 0) { t.warnings.push(`렌더 region 미매칭(sourceId ${t.sourceId})`); continue }
     if (hits.length > 1) { t.warnings.push(`렌더 region 중복 매칭(sourceId ${t.sourceId}, ${hits.length}개) — 첫 개체만`) }
     t.regions = hits[0].regions.map(b => ({ ...b }))
     t.page = hits[0].page
     t.table.regions = t.regions.map(b => ({ page: b.page, x: b.x, y: b.y, width: b.width, height: b.height }))
+    regionOf.set(t, hits[0].id)
     if (wantsCrop(t.classification.kind, policy)) cropIds.add(hits[0].id)
   }
   if (cropIds.size === 0) return out
   const assets = await extractRenderedRegions(buffer, { types: ["table"], format: options.format, paddingPt: options.paddingPt, maxWidthPx: options.maxWidthPx, reflow: true, filter: r => cropIds.has(r.id) })
   for (const t of out) {
-    if (!t.sourceId) continue
-    for (const a of assets) if (a.region.sourceId === t.sourceId) t.crops.push({ page: a.page, bbox: a.bbox, mimeType: a.mimeType, data: a.data })
+    const id = regionOf.get(t)
+    if (!id) continue
+    for (const a of assets) if (a.region.id === id) t.crops.push({ page: a.page, bbox: a.bbox, mimeType: a.mimeType, data: a.data })
   }
   return out
 }
