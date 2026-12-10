@@ -174,21 +174,27 @@ export async function externalizeImages(result: ParseResult, assetsRoot: string,
   const dir = mkdtempSync(join(root, `kordoc-${id}-`))
   try {
     const byHash = new Map<string, string>()
+    // 같은 버퍼를 가리키는 holder(그림 하나를 블록 1만 6천 개가 가리키는 HWP)는 해시를 한 번만: 종전엔 holder 마다 다시 해시해 21초였다
+    const byBuffer = new Map<Uint8Array, string>()
     const used = new Set<string>()
     let n = 0
     for (const h of holders) {
       if (!(h.data instanceof Uint8Array)) throw new WorkerProtocolError("ASSET_WRITE_FAILED", "이미지 바이트가 Uint8Array 가 아닙니다")
       const bytes = h.data
-      const hash = createHash("sha256").update(bytes).digest("hex")
-      let path = byHash.get(hash)
+      let path = byBuffer.get(bytes)
       if (!path) {
-        const name = safeFileName(h.filename, `image_${String(++n).padStart(3, "0")}.bin`)
-        path = name
-        // 대소문자·NFC/NFD 만 다른 이름도 같은 파일이라 배타 생성(wx)이 ASSET_WRITE_FAILED 로 끝났다. 번호를 붙여 피한다
-        for (let k = 2; used.has(nameKey(path)); k++) path = name.replace(/(\.[^.]*)?$/, ext => `-${k}${ext}`)
-        writeFileSync(join(dir, path), bytes, { flag: "wx" })
-        used.add(nameKey(path))
-        byHash.set(hash, path)
+        const hash = createHash("sha256").update(bytes).digest("hex")
+        path = byHash.get(hash)
+        if (!path) {
+          const name = safeFileName(h.filename, `image_${String(++n).padStart(3, "0")}.bin`)
+          path = name
+          // 대소문자·NFC/NFD 만 다른 이름도 같은 파일이라 배타 생성(wx)이 ASSET_WRITE_FAILED 로 끝났다. 번호를 붙여 피한다
+          for (let k = 2; used.has(nameKey(path)); k++) path = name.replace(/(\.[^.]*)?$/, ext => `-${k}${ext}`)
+          writeFileSync(join(dir, path), bytes, { flag: "wx" })
+          used.add(nameKey(path))
+          byHash.set(hash, path)
+        }
+        byBuffer.set(bytes, path)
       }
       delete h.data
       h.dataRef = { path, byteLength: bytes.byteLength }
