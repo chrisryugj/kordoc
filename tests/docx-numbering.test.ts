@@ -21,6 +21,19 @@ describe("ListCounter", () => {
     assert.equal(c.next("10", 0, levels(["decimal", "보기"])), "보기")
   })
 
+  it("formats Korean Word number styles (하나·둘, ⑴, ⒈, 전각 숫자, 一零) instead of falling back to 1", () => {
+    const run = (numFmt: string, lvlText: string, count: number) => {
+      const c = new ListCounter(), lv = levels([numFmt, lvlText])
+      return Array.from({ length: count }, () => c.next("1", 0, lv))
+    }
+    const at = (labels: Array<string | null>, ...ns: number[]) => ns.map(n => labels[n - 1])
+    assert.deepEqual(at(run("koreanLegal", "%1.", 99), 1, 2, 3, 10, 11, 20, 25, 99), ["하나.", "둘.", "셋.", "열.", "열하나.", "스물.", "스물다섯.", "아흔아홉."])
+    assert.deepEqual(at(run("decimalEnclosedParen", "%1", 21), 1, 2, 20, 21), ["⑴", "⑵", "⒇", "(21)"])
+    assert.deepEqual(at(run("decimalEnclosedFullstop", "%1", 21), 1, 20, 21), ["⒈", "⒛", "21."])
+    assert.deepEqual(at(run("decimalFullWidth", "%1.", 12), 1, 12), ["１.", "１２."])
+    assert.deepEqual(at(run("koreanDigital2", "%1.", 12), 1, 9, 10, 12), ["一.", "九.", "一零.", "一二."])
+  })
+
   it("shares counters across numIds of one abstractNum; a startOverride num restarts on first use", () => {
     // kats: 첫 제목만 번호 28(=abstractNum 28, startOverride 1), 나머지 제목은 스타일 번호 20(같은 abstractNum) → 1·2·3 으로 잇는다
     const c = new ListCounter()
