@@ -634,4 +634,17 @@ describe("PPTX 읽는 순서(슬라이드 위 위치)", () => {
     const buf = await one(box("아래", [10, 40, 80, 10]) + box("위", [10, 10, 80, 10]))
     assert.deepEqual(await texts(buf, { layoutTables: "keep" }), ["아래", "위"])
   })
+
+  it("문서의 자르기 예산을 다 쓰면 남은 묶음은 저장 순서: 도형 400개 그룹을 겹겹이 둔 파일이 자르기로 시간을 끌지 않는다", async () => {
+    // 저장 순서와 거꾸로 놓인 계단은 한 번에 하나씩만 잘려 비용이 도형 수의 세제곱이다
+    const N = 400, G = 12
+    const group = (g: number) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${100 + g}" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
+      + `<p:grpSpPr>${xfrm([0, g * 2, 1, 1])}</p:grpSpPr>`
+      + Array.from({ length: N }, (_, i) => box(`g${g}-${i}`, [N - i, N - i, 1, 1])).join("") + `</p:grpSp>`
+    const got = await texts(await one(Array.from({ length: G }, (_, g) => group(g)).join("")))
+    const stored = (g: number) => Array.from({ length: N }, (_, i) => `g${g}-${i}`)
+    assert.equal(got.length, N * G)
+    assert.deepEqual(got.slice(0, N), stored(0).reverse(), "첫 그룹은 위치대로")
+    assert.deepEqual(got.slice(-N), stored(G - 1), "예산이 다한 뒤 그룹은 저장 순서")
+  })
 })

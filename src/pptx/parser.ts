@@ -324,6 +324,8 @@ interface SlideContext {
   images: ExtractedImage[]
   /** 읽는 순서(슬라이드 위 위치)로 도형을 놓을 때 개체 틀 위치를 물려받는 곳. 없으면 저장 순서(layoutTables "keep") */
   inherited?: InheritedPlaceholders
+  /** 문서 하나의 읽는 순서 자르기 예산(ORDER_BUDGET) — 슬라이드끼리 같이 쓴다 */
+  orderBudget?: { left: number }
 }
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
@@ -515,6 +517,9 @@ interface Placed { el: Element; i: number; box: Box }
 
 /** 이보다 많은 도형이 든 겹은 자르지 않고 저장 순서 (자르기 비용이 도형 수의 세제곱으로 는다) */
 const MAX_ORDERED_SHAPES = 400
+/** 문서 하나의 자르기 예산(묶음마다 도형 수의 제곱을 뺀다). 다 쓰면 남은 묶음은 저장 순서: 400 도형 그룹을 수백 개 겹친 작은 파일이
+ *  자르기만으로 수십 초를 쓰지 않게 (도형 400개 계단 한 겹이 약 2,100만, 보통 슬라이드는 수천) */
+const ORDER_BUDGET = 200_000_000
 
 /**
  * 재귀 XY 자르기. 상자들이 가로(줄 사이)나 세로(단 사이)로 갈라지는 자리에서 둘로 나누고 양쪽을 다시 자른다.
@@ -523,10 +528,12 @@ const MAX_ORDERED_SHAPES = 400
  * 칸이 줄·단으로 다 맞는 격자(카드 세 장, 이름표·내용 줄)는 위치만으로 줄 먼저인지 단 먼저인지 정할 수 없어, 만든 사람이 한 덩어리로
  * 넣은 묶음(카드 하나, 줄 하나)을 갈라놓지 않는 쪽을 따른다. 저장 순서가 이미 위치로 설명되는 순서면 바뀌지 않는다. 못 자르면 저장 순서.
  */
-function xyCut(items: Placed[]): Placed[] {
+function xyCut(items: Placed[], budget: { left: number }): Placed[] {
   if (items.length < 2) return items
   // 이 묶음 안 저장 순서의 자리 — 이웃 쌍은 자리가 하나 차이
   const byRank = [...items].sort((a, b) => a.i - b.i)
+  budget.left -= items.length * items.length
+  if (budget.left < 0) return byRank
   const rank = new Map(byRank.map((p, r) => [p, r]))
   let best: { breaks: number; inv: number; head: Placed[]; tail: Placed[] } | null = null
   for (const axis of ["y", "x"] as const) {
@@ -549,21 +556,22 @@ function xyCut(items: Placed[]): Placed[] {
     }
   }
   if (!best) return byRank
-  return [...xyCut(best.head), ...xyCut(best.tail)]
+  return [...xyCut(best.head, budget), ...xyCut(best.tail, budget)]
 }
 
 /** 한 겹의 도형을 읽는 순서로. 제목 개체 틀은 맨 앞, 글 없는 도형은 맨 뒤(경고만 낸다) */
 function readingOrder(children: Element[], ctx: SlideContext, topLevel: boolean): Element[] {
   const shapes = children.filter(c => SHAPE_KINDS.has(localName(c)))
-  if (!ctx.inherited || shapes.length < 2) return shapes
+  if (!ctx.inherited || !ctx.orderBudget || shapes.length < 2) return shapes
   const content = shapes.filter(c => hasContent(c, ctx))
-  const empty = shapes.filter(c => !content.includes(c))
+  const hasText = new Set(content)
+  const empty = shapes.filter(c => !hasText.has(c))
   const isTitle = (el: Element) => topLevel && localName(el) === "sp" && /^(?:title|ctrTitle)$/.test(placeholderOf(el)?.type ?? "")
   const titles = content.filter(isTitle)
   const rest = content.filter(c => !isTitle(c))
   const boxes = rest.map(c => shapeBox(c, ctx.inherited!))
   if (boxes.some(b => !b) || rest.length > MAX_ORDERED_SHAPES) return shapes
-  return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: boxes[i]! }))).map(p => p.el), ...empty]
+  return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: boxes[i]! })), ctx.orderBudget).map(p => p.el), ...empty]
 }
 
 /** p:spTree 를 읽는 순서대로 — 그룹(p:grpSp)은 펼치고 mc:AlternateContent 는 Choice 쪽을 본다 */
@@ -699,6 +707,7 @@ export async function parsePptxDocument(
   // 읽는 순서 — 원본 표 구조 모드(layoutTables "keep")는 저장 순서 그대로(표 서수가 원본과 맞아야 한다)
   const byPosition = options?.layoutTables !== "keep"
   const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
+  const orderBudget = { left: ORDER_BUDGET }
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -735,7 +744,7 @@ export async function parsePptxDocument(
     const tree = findPath(root, "cSld", "spTree")
     if (tree) {
       const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
-      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited }, blocks)
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget }, blocks)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
