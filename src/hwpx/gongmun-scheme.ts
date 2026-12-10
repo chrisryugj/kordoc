@@ -303,11 +303,17 @@ export function gwangjinScheme(bodyPt = 15, lineSp = 180): Scheme {
  * 방침서 숫자 위계 — 「제3차 서울 청년정책 기본계획」(35530133) 실측: 1. HY견고딕 17(50건 중 38)·1) 한컴돋움 15 굵게(123건 중 112)·
  * ① 휴먼명조 14(94건 중 76)·① 아래 - 휴먼명조 14(25건 모두). □ㅇ- 단계와 글꼴·크기가 같고 부호만 다르며, 넷째 단계는 ▸ 한컴돋움 13 이
  * 아니라 - 휴먼명조 14 다. 선두 공백 0·1·2·4칸 → 들여쓰기 0·1·2·4타.
+ * 줄간격·정렬도 이 문서 최빈값: 1. 170%(50건 중 11, 180% 와 같은 수)·1) 170%(123건 중 35)·① 170%(94건 중 19), 1) 왼쪽(123건 중 104).
+ * 넷째 단계 - 는 190%(25건 중 8) 그대로. 문서 기본 줄간격을 바꾸면(lineSpacing 옵션) 세 단계도 그 값을 따른다
  */
-export function bangchimNumbered(s: Scheme): Scheme {
+export function bangchimNumbered(s: Scheme, lineSpExplicit = false): Scheme {
   const levels = s.levels.map((l) => ({ ...l }))
+  const sp = lineSpExplicit ? {} : { lineSp: 170 }
+  levels[0] = { ...levels[0], ...sp }
+  levels[1] = { ...levels[1], ...sp, align: "LEFT" }
   levels[2] = { ...levels[2], leadTa: 2 }
   levels[3] = { ...levels[2], leadTa: 4 }
+  levels[2] = { ...levels[2], ...sp }
   return { ...s, levels, marker: (depth, n) => (depth >= 2 ? "-" : s.marker(depth, n)) }
 }
 
@@ -368,7 +374,7 @@ export function levelGeometry(style: LevelStyle, marker: string): { left: number
 export function pickScheme(g: ResolvedGongmun, bodyHasBoxMarkers: boolean, numbered = false): Scheme {
   if (g.preset === "bangchim") {
     const s = seoulBangchimScheme(g.bodyPtExplicit ? g.bodyHeight / 100 : 15, g.lineSpacingExplicit ? g.lineSpacing : 190)
-    return applySchemeOverrides(numbered ? bangchimNumbered(s) : s, g)
+    return applySchemeOverrides(numbered ? bangchimNumbered(s, g.lineSpacingExplicit) : s, g)
   }
   if (g.preset === "gwangjin") {
     return applySchemeOverrides(gwangjinScheme(g.bodyPtExplicit ? g.bodyHeight / 100 : 15, g.lineSpacingExplicit ? g.lineSpacing : 180), g)
