@@ -143,10 +143,10 @@ function irInline(text: string): { plain: string; segs: string[]; flags: number[
   return styledInline(text.replace(/\\(?!\$|<\/?(?:u|sup|sub)>)|[*~`]/g, "\\$&"))
 }
 
-/** 다시 읽은 글 비교용 — 공백 차이(접힌 균등 띄어쓰기·탭)와 PUA 표시는 같게 본다 */
+/** 다시 읽은 글 비교용: 공백 차이(접힌 균등 띄어쓰기·탭)와 PUA 표시는 같게 본다 */
 const flatText = (s: string): string => sanitizeText(s).replace(/\s+/g, " ").trim()
 
-/** 고친 문단 — 다시 만든 상태에서 그 블록 글이 want 인지 본다 */
+/** 고친 문단: 다시 만든 상태에서 그 블록 글이 want 인지 본다 */
 interface ParaCheck { edit: number; para: ScanParagraph; want: string; before: string; after: string }
 
 const PARA_VERIFY_SKIP = "다시 읽은 글이 편집과 다름: 원문에 그대로 쓸 수 없는 글이라 원본 유지"
