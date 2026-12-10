@@ -267,11 +267,14 @@ function charElementText(e: Element): string {
   }
 }
 
-/** <P> 글과 그 문단의 각주·미주 글. <TEXT><CHAR> 순회 */
-function paragraphParts(p: Element): { text: string; notes: string[] } {
+/**
+ * <P> 글과 그 문단의 각주·미주 글. <TEXT><CHAR> 순회. depth 는 각주 본문으로 들어온 깊이. 각주 안 각주를 따라 이어서 넘겨야
+ * 상한(MAX_XML_DEPTH)이 걸린다(각주마다 0 부터 세면 1,000겹 중첩이 호출 스택을 넘겼다)
+ */
+function paragraphParts(p: Element, depth = 0): { text: string; notes: string[] } {
   const parts: string[] = []
   const notes: string[] = []
-  collectCharText(p, parts, notes)
+  collectCharText(p, parts, notes, depth)
   return { text: parts.join("").trim(), notes }
 }
 
@@ -279,8 +282,8 @@ function paragraphParts(p: Element): { text: string; notes: string[] } {
  * <P> 에서 텍스트 추출: 표 칸·캡션처럼 평탄화하는 자리. 각주는 글 끝 " (주: …)" 로 접는다
  * (HWPX 칸 문단·HWP5 cellTextFromBlocks 와 같은 모양)
  */
-function extractParagraphText(p: Element): string {
-  const { text, notes } = paragraphParts(p)
+function extractParagraphText(p: Element, depth = 0): string {
+  const { text, notes } = paragraphParts(p, depth)
   return notes.length ? `${text} (주: ${notes.join("; ")})`.trim() : text
 }
 
@@ -309,7 +312,7 @@ function autoNumText(el: Element): string {
  * 각주·미주(FOOTNOTE·ENDNOTE)는 개체 자리에 본문 참조 부호("1)"), 주석 본문은 머리 번호째 notes 로.
  * HML 은 개체에 번호 속성이 없어 주석 본문 머리 AUTONUM 이 부호를 정한다(한컴은 주석마다 그것을 둔다). 없으면 HWPX 처럼 1
  */
-function collectNote(note: Element, parts: string[], notes: string[]): void {
+function collectNote(note: Element, parts: string[], notes: string[], depth: number): void {
   // 머리 번호는 이 주석 자신의 것(같은 종류, 안쪽 다른 주석 것 제외)
   const kind = localName(note) === "ENDNOTE" ? "Endnote" : "Footnote"
   const ownerNote = (e: Element): Element | null => {
@@ -322,7 +325,7 @@ function collectNote(note: Element, parts: string[], notes: string[]): void {
   // 주석 본문 문단은 공백으로 잇고 안의 표는 평탄화한다(HWPX 주석 본문과 같다). 종전엔 각주 글이 번호 없이 본문·칸 글 사이에 끼어들고
   // 각주 안 표 글은 사라졌다
   const body: string[] = []
-  collectCellText(note, body, 0)
+  collectCellText(note, body, 0, depth + 1)
   const text = body.filter(Boolean).join(" ").trim()
   if (text) notes.push(text)
 }
@@ -345,7 +348,7 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
     } else if (tag === "TABLE" || tag === "PICTURE" || tag === "SHAPEOBJECT") {
       // 단락 내 테이블/이미지·도형 캡션은 별도 블록으로 처리되므로 스킵
     } else if (tag === "FOOTNOTE" || tag === "ENDNOTE") {
-      collectNote(el, parts, notes)
+      collectNote(el, parts, notes, depth)
     } else if (tag === "AUTONUM") {
       // 자동 번호: 주석 머리·캡션 번호만, 쪽 번호 등은 스킵
       const t = autoNumText(el)
@@ -593,10 +596,10 @@ function extractShapeCaption(tableEl: Element): { text: string; before: boolean 
   return { text: captionText(caption), before: side === "Top" || side === "Left" }
 }
 
-/** CAPTION 글: 캡션 문단을 줄로 잇는다(안의 표는 평탄화) */
-function captionText(caption: Element): string {
+/** CAPTION 글: 캡션 문단을 줄로 잇는다(안의 표는 평탄화). noteDepth 는 collectCellText 와 같다 */
+function captionText(caption: Element, noteDepth = 0): string {
   const parts: string[] = []
-  collectCellText(caption, parts, 0)
+  collectCellText(caption, parts, 0, noteDepth)
   return parts.filter(Boolean).join("\n").trim()
 }
 
@@ -607,7 +610,8 @@ function extractCellText(cellEl: Element): string {
   return textParts.filter(Boolean).join("\n").trim()
 }
 
-function collectCellText(node: Element, parts: string[], depth: number): void {
+/** noteDepth: 각주 본문에서 불렸을 때 바깥 글 깊이(각주 안 각주로 이어 넘긴다, paragraphParts). 칸 안 깊이 상한(20)과 따로 센다 */
+function collectCellText(node: Element, parts: string[], depth: number, noteDepth = 0): void {
   if (depth > 20) return
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
@@ -616,21 +620,21 @@ function collectCellText(node: Element, parts: string[], depth: number): void {
     const tag = localName(el)
 
     if (tag === "P") {
-      const t = extractParagraphText(el)
+      const t = extractParagraphText(el, noteDepth && noteDepth + depth)
       if (t) parts.push(t)
       // P 안에 앵커된 중첩표 — 텍스트 평탄화 (안내 박스가 1×1 표로 흔함)
-      collectNestedTableText(el, parts, depth + 1)
+      collectNestedTableText(el, parts, depth + 1, noteDepth)
     } else if (tag === "TABLE") {
       // 중첩 테이블 — 셀 문단 텍스트로 평탄화 (구 "[중첩 테이블]" 마커는 내용 소실)
-      collectCellText(el, parts, depth + 1)
+      collectCellText(el, parts, depth + 1, noteDepth)
     } else {
-      collectCellText(el, parts, depth + 1)
+      collectCellText(el, parts, depth + 1, noteDepth)
     }
   }
 }
 
 /** P 하위의 TABLE·도형 캡션만 찾아 텍스트 평탄화. 각주류는 extractParagraphText가 이미 수집 */
-function collectNestedTableText(node: Element, parts: string[], depth: number): void {
+function collectNestedTableText(node: Element, parts: string[], depth: number, noteDepth = 0): void {
   if (depth > 20) return
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
@@ -638,17 +642,17 @@ function collectNestedTableText(node: Element, parts: string[], depth: number): 
     if (el.nodeType !== 1) continue
     const tag = localName(el)
     if (tag === "TABLE") {
-      collectCellText(el, parts, depth + 1)
+      collectCellText(el, parts, depth + 1, noteDepth)
       continue
     }
     if (tag === "FOOTNOTE" || tag === "ENDNOTE" || tag === "HEADER" || tag === "FOOTER") continue
     if (tag === "CAPTION") {
       // 칸 안 그림·도형 캡션. 종전엔 SHAPEOBJECT 아래라 칸 글에서 빠졌다
-      const caption = captionText(el)
+      const caption = captionText(el, noteDepth && noteDepth + depth)
       if (caption) parts.push(caption)
       continue
     }
-    collectNestedTableText(el, parts, depth + 1)
+    collectNestedTableText(el, parts, depth + 1, noteDepth)
   }
 }
 

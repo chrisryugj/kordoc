@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - DOCX 번호: Word `koreanDigital` 은 자리마다 한글 숫자로(10 = 일영), `koreanCounting` 은 단위를 써서(10 = 십) 낸다. 전에는 `koreanDigital` 을 십으로, `koreanCounting` 을 아라비아 숫자로 냈다 (#315, @RionHwang0).
 - XLSX 도형·글상자 글과 XLS 글상자(TXO) 글: 칸 글처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 날 글자로 나가 "가격 $10 ~ $20" 이 수식으로, 글자 "<sub>x</sub>" 가 아래첨자로 렌더됐다
+- HWPML 각주 안 각주가 깊게 겹친 문서(1,000겹)가 호출 스택을 넘겨 문서 전체가 PARSE_ERROR 였다. 각주 본문으로 들어갈 때 글 깊이를 이어 넘겨 깊이 상한에서 멈춘다(앞뒤 본문은 그대로 읽힌다)
 - HWPML 본문·칸·각주 글: 리터럴 `$` 를 `\$` 로 담는다. 글자 "<sub>" 만 `\<sub>` 로 바꾸고 `$` 는 그대로 내 "$10 ~ $20" 이 수식으로 렌더됐다
 - ODT 번호: LibreOffice 한국어 번호 "하나, 둘, 셋, ..."(고유어 수사), "일, 이, 삼, ... (ko-x-digital)"(일영), "一, 二, 三, ... (ko)"(一零)를 LibreOffice 화면과 같게 낸다. 전에는 첫 글자만 보고 십·十 꼴로 냈다 (#314, @RionHwang0).
 
