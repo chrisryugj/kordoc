@@ -492,6 +492,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
   text = text.replace(/<u>([^<]*)<\/u>/g, "$1")
   // 첨자 <sup>·<sub>(파서가 낸 표지)도 같은 정책 — 생성은 글만
   text = text.replace(/<(sup|sub)>([^<]*)<\/\1>/g, "$2")
+  text = rewrapStrippedBold(text)
 
   let spans: InlineSpan[]
   if (inlineDoc) {
@@ -551,6 +552,20 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
 // 별 강조도 CommonMark 처럼 여는 별 뒤·닫는 별 앞이 비공백일 때만 — 한 줄의 각주 표시 "4대* 도입, 단가** 적용"이
 // 기울임 짝으로 묶여 별이 지워지고 사이 글이 기울었다.
 const INLINE_REGEX = /(`[^`]+`|\*{3}(?=\S)(?:[^*]|\*(?!\*\*))+(?<=\S)\*{3}|\*{2}(?=\S)(?:[^*]|\*(?!\*))+(?<=\S)\*{2}|\*(?=\S)(?:[^*]|\*{2}(?:[^*]|\*(?!\*))+\*{2})+(?<=\S)\*|(?<![^\s\p{P}\p{S}\x00])(?<!_)_{2}(?=\S)[^_]+(?<=\S)_{2}(?!_)(?![^\s\p{P}\p{S}\x00])|(?<![^\s\p{P}\p{S}\x00])(?<!_)_(?=\S)[^_]+(?<=\S)_(?!_)(?![^\s\p{P}\p{S}\x00]))/gu
+
+/**
+ * 줄 전체 굵게의 바깥 ** 가 벗겨진 원고("전담기관**(비영리법인) **지정 등", "전문가****, 공동위원장 위촉")는 짝 없는 ** 가
+ * 글자로 찍혔다. 짝을 못 찾은 ** 가 남고, 문단을 ** 로 감싸면 모든 ** 가 짝을 이룰 때만 감싼다(굵게 바깥·보통 안쪽).
+ * 각주 표시 "단가** 적용" 처럼 감싸도 짝이 안 맞는 꼴과 링크·각주가 든 문단(강조가 링크 경계를 넘지 못한다)은 그대로
+ */
+function rewrapStrippedBold(text: string): string {
+  if (!text.includes("**") || text.search(LINK_RE) >= 0 || /^[\s*]|[\s*]$/.test(text)) return text
+  // 별은 ** 와 맞붙은 **** 만 — 각주 표시 * 나 기울임이 섞이면 감싼 뒤 짝이 엉뚱하게 맺힌다
+  if (!(text.match(/\*+/g) ?? []).every((r) => r.length === 2 || r.length === 4)) return text
+  if (!text.replace(INLINE_REGEX, "").includes("**")) return text
+  const wrapped = `**${text}**`
+  return wrapped.replace(INLINE_REGEX, "").includes("**") ? text : wrapped
+}
 
 /**
  * 강조(`code` ** * __ _) 토크나이즈 — 마스킹된 세그먼트 텍스트 전용.
