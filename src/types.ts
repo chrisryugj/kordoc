@@ -569,11 +569,12 @@ export interface ParseSuccess extends ParseResultBase {
 export interface MemoNote {
   /** 메모 글 — 메모 안 문단은 줄바꿈으로 잇는다 */
   text: string
-  /** 메모가 붙은 본문 글 (한글이 메모 범위로 칠한 글) */
+  /** 메모가 붙은 본문 글 (한글이 메모 범위로 칠한 글). 2,000자를 넘으면 앞 2,000자 */
   anchor: string
-  /** 메모가 붙은 문단의 글 (표 칸 안이면 그 칸 문단) */
+  /** 메모가 붙은 문단의 글 (표 칸 안이면 그 칸 문단). 문단이 2,000자를 넘으면 메모 자리 앞 500자부터 `anchor` 뒤 500자까지만 싣는다
+   *  (한 문단에 메모가 많아도 결과가 메모 수 × 문단 길이로 커지지 않게) */
   paragraph: string
-  /** `paragraph` 안에서 `anchor` 가 시작하는 글자 위치 */
+  /** `paragraph` 안에서 `anchor` 가 시작하는 글자 위치 (문단을 줄였으면 줄인 글 기준) */
   offset: number
   /** 메모가 붙은 문단이 든 블록의 `blocks` 순번 (표 칸 안이면 그 표 블록) — 못 찾으면 없음 */
   blockIndex?: number
