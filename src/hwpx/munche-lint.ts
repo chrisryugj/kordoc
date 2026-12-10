@@ -75,10 +75,33 @@ function classify(raw: string): { kind: MuncheLineKind; body: string } | null {
 
 /** 마크다운 강조·링크 껍데기를 걷어낸 알맹이 — 길이 판정과 종결 판정 모두 본문 기준 */
 function plain(s: string): string {
-  return s
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+  return stripLinks(s)
     .replace(/(\*\*|__|~~|`)/g, "")
     .trim()
+}
+
+/**
+ * 링크·그림 껍데기 `[글](주소)`·`![글](주소)` → 글. `/!?\[([^\]]*)\]\([^)]*\)/g` 를 "$1" 로 바꾼 것과 같은 결과를 한 번 훑어 낸다 —
+ * 정규식은 닫히지 않은 "[](" 가 이어지면 "[" 마다 줄 끝까지 훑어 제곱이었다(4만 번 1.8초). 다음 "]"·")" 자리는 앞으로만 옮긴다
+ */
+function stripLinks(s: string): string {
+  if (!s.includes("](")) return s
+  let out = ""
+  let from = 0
+  let close = -1
+  let paren = -1
+  for (let i = s.indexOf("["); i >= 0; i = s.indexOf("[", i + 1)) {
+    if (close <= i) close = s.indexOf("]", i + 1)
+    if (close < 0) break
+    if (s[close + 1] !== "(") continue
+    if (paren < close + 2) paren = s.indexOf(")", close + 2)
+    if (paren < 0) break
+    const start = i > from && s[i - 1] === "!" ? i - 1 : i
+    out += s.slice(from, start) + s.slice(i + 1, close)
+    from = paren + 1
+    i = paren
+  }
+  return out + s.slice(from)
 }
 
 /** 인용부호·괄호 안은 원문 인용이라 문체 판정에서 제외한다 (실측도 인용문 안에만 ?! 존재) */
@@ -104,7 +127,8 @@ const LEAD_ENDING = /(?:(?:하고자|하려|고자)\s*함|보고\s*드림|보고
  * `A가 아니라 B` 대조. B 자리에 구체 명사(제도·장소·절차)가 오면 두 선택지를 가르는
  * 정상 표현이고, 추상어·가치어가 오면 수사(修辭)다 — 실측에서 수사는 0건이다.
  */
-const NOT_A_BUT = /(?:아니라|아닌|아니고|아니며)\s*,?\s*([가-힣]{1,12})/g
+// 쉼표가 없으면 공백 수량자 둘이 맞닿는다(\s*,?\s*) — "아니라" 뒤 긴 공백 줄에서 제곱이라 쉼표와 그 뒤 공백을 한 묶음으로
+const NOT_A_BUT = /(?:아니라|아닌|아니고|아니며)\s*(?:,\s*)?([가-힣]{1,12})/g
 /** 가치어·추상어 — 이 자리에 오면 수사로 본다 */
 const ABSTRACT = [
   "사람", "마음", "본질", "전환", "태도", "문화", "철학", "가치", "정신", "관계",
