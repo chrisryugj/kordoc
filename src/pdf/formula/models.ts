@@ -185,9 +185,34 @@ export async function ensureModelsIn(dir: string, specs: ReadonlyArray<ModelSpec
   }
 }
 
-/** 필요한 모든 수식 모델을 다운로드/검증한다. */
+/** 진행 중인 캐시 모델 준비(경로 → 일). 같은 파일을 동시에 준비하는 호출은 이것을 같이 기다린다(parse 둘이 det 를 두 번 받으러 갔다) */
+const inFlight = new Map<string, Promise<void>>()
+
+/**
+ * 캐시 모델 준비(검증·받기). 이 프로세스에서 SHA-256 을 확인한 파일(크기·수정 시각이 같으면)은 다시 해시하지 않고, 같은 파일을
+ * 준비하는 중이면 그 일을 같이 기다린다. 수식 모델 155MB 를 부를 때마다 다시 해시했다
+ */
+export async function ensureCachedModels(dir: string, specs: ReadonlyArray<ModelSpec>, onProgress?: ProgressHandler): Promise<void> {
+  for (const spec of specs) {
+    const path = join(dir, spec.filename)
+    const stamp = await fileStamp(path), seen = checkedInProcess.get(path)
+    if (stamp && seen?.valid && seen.stamp === stamp) continue
+    let p = inFlight.get(path)
+    if (!p) {
+      p = (async () => {
+        await ensureModelsIn(dir, [spec], onProgress)
+        const s = await fileStamp(path)
+        if (s) checkedInProcess.set(path, { stamp: s, valid: true })
+      })().finally(() => inFlight.delete(path))
+      inFlight.set(path, p)
+    }
+    await p
+  }
+}
+
+/** 필요한 모든 수식 모델을 다운로드/검증한다(프로세스에서 확인한 파일은 다시 해시하지 않는다). */
 export async function ensureFormulaModels(onProgress?: ProgressHandler): Promise<void> {
-  return ensureModelsIn(getFormulaModelsDir(), ALL_FORMULA_MODELS, onProgress)
+  return ensureCachedModels(getFormulaModelsDir(), ALL_FORMULA_MODELS, onProgress)
 }
 
 /** 단일 모델만 확인/다운로드 (진단 UI 에서 개별 상태 새로고침용) */

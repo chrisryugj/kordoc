@@ -10,15 +10,17 @@ import { mathSpan } from "../math-span.js"
 
 export async function applyImageFormulas(items: OcrItem[], rgba: Uint8Array, width: number, height: number, warnings: ParseWarning[]): Promise<OcrItem[]> {
   let regions: FormulaBox[]
+  const failures: Array<{ page: number; message: string }> = []
   try {
-    const { FormulaPipeline, ensureFormulaModels } = await import("../pdf/formula/index.js")
+    // 모델 검증·세션은 프로세스에서 한 번(멀티페이지 TIFF·삽입 그림마다 세션 셋을 새로 만들고 155MB 를 다시 해시했다)
+    const { getFormulaPipeline, ensureFormulaModels } = await import("../pdf/formula/index.js")
     await ensureFormulaModels()
-    const pipeline = await FormulaPipeline.create()
-    try { regions = await pipeline.recognizeFrame({ width, height, data: rgba }) } finally { await pipeline.destroy() }
+    regions = await (await getFormulaPipeline()).recognizeFrame({ width, height, data: rgba }, 1, undefined, failures)
   } catch (e) {
     warnings.push({ page: 1, message: `수식 OCR 실패: ${e instanceof Error ? e.message : String(e)}`, code: "PARTIAL_PARSE" })
     return items
   }
+  for (const f of failures) warnings.push({ page: 1, message: f.message, code: "PARTIAL_PARSE" })
   return replaceFormulaItems(items, regions)
 }
 

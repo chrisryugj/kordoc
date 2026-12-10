@@ -1,10 +1,57 @@
 /**
- * 55차 리뷰 수식 OCR 경로: 쪽 렌더 화소 상한(H1)
+ * 55차 리뷰 수식 OCR 경로: 쪽 렌더 화소 상한(H1), 파이프라인 수명과 실패 보고(L1)
+ * 파이프라인 만들기(FormulaPipeline.create)는 모델을 올리지 않는 가짜로 바꾸고 만든 수만 센다. 모델 받기는 fetch 를 가로챈다(외부 네트워크 없음)
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { FormulaPipeline } from "../src/pdf/formula/pipeline.js"
+import { ALL_FORMULA_MODELS, ensureFormulaModels, getFormulaModelsDir } from "../src/pdf/formula/models.js"
 import { MAX_OCR_PIXELS } from "../src/ocr/pdf-ocr.js"
+import { applyImageFormulas } from "../src/ocr/image-formula.js"
+import { DEFAULT_OCR_MODELS, ensureOcrModelsFor } from "../src/ocr/models.js"
+import { parse } from "../src/index.js"
+import type { ParseWarning } from "../src/types.js"
+
+const pdfiumMod = await import("@hyzyla/pdfium")
+/** 가짜 파이프라인을 만든 수와 쪽 인식 동작(시험마다 바꾼다) */
+let creates = 0
+let frameImpl: () => Promise<unknown[]> = async () => []
+;(FormulaPipeline as unknown as { create: () => Promise<unknown> }).create = async () => {
+  creates++
+  const p = Object.create(FormulaPipeline.prototype)
+  p.opts = { scale: 2, maxRegionsPerPage: 50, pageTimeoutMs: 60_000 }
+  p.pdfiumMod = pdfiumMod
+  // 종전 코드는 만들 때 pdfium 을 열어 둔다
+  p.pdfium = await pdfiumMod.PDFiumLibrary.init()
+  p.recognizeFrame = () => frameImpl()
+  return p
+}
+
+/** 수식 모델이 캐시에 있나(검증은 ensureFormulaModels 가 한다) */
+const formulaModelsPresent = () => ALL_FORMULA_MODELS.every(s => existsSync(join(getFormulaModelsDir(), s.filename)))
+
+/** 글줄 한 줄짜리 쪽 n 개 PDF */
+function textPdf(pages: number): Buffer {
+  const bodies: string[] = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+  const kids: number[] = []
+  for (let i = 0; i < pages; i++) {
+    const content = `BT /F1 12 Tf 72 720 Td (x = a + b ${i}) Tj ET`
+    kids.push(bodies.length + 1)
+    bodies.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${bodies.length + 2} 0 R >>`)
+    bodies.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
+  }
+  bodies[1] = `<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(" ")}] /Count ${pages} >>`
+  let out = "%PDF-1.4\n"
+  const offsets: number[] = []
+  bodies.forEach((b, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${b}\nendobj\n` })
+  const xref = out.length
+  out += `xref\n0 ${bodies.length + 1}\n0000000000 65535 f \n${offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`
+  out += `trailer\n<< /Size ${bodies.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(out, "latin1")
+}
 
 type Frame = { width: number; height: number; data: Uint8Array; pxPerPt?: number }
 
@@ -54,5 +101,65 @@ describe("수식 OCR 쪽 렌더 화소 상한 (55차 리뷰 H1)", () => {
     await stubPipeline(frames).processPage(1, fakePage(595, 842, [], data))
     assert.deepEqual([...frames[0].data], [3, 2, 1, 4])
     assert.equal(frames[0].data, data)
+  })
+})
+
+describe("수식 OCR 파이프라인 수명과 실패 보고 (55차 리뷰 L1)", () => {
+  it("쪽 실패(시간 초과·렌더·인식 예외)를 결과 경고(PARTIAL_PARSE)로 낸다 (수식 모델 있을 때만)", async (t) => {
+    if (!formulaModelsPresent()) { t.skip("수식 모델 미설치"); return }
+    frameImpl = async () => { throw new Error("시험용 인식 실패") }
+    try {
+      const r = await parse(textPdf(2), { formulaOcr: true, ocr: false })
+      assert.ok(r.success)
+      const ws = (r.warnings ?? []).filter(w => w.code === "PARTIAL_PARSE" && /수식/.test(w.message))
+      assert.deepEqual(ws.map(w => w.page), [1, 2], JSON.stringify(r.warnings))
+      assert.match(ws[0].message, /시험용 인식 실패/)
+    } finally {
+      frameImpl = async () => []
+    }
+  })
+
+  it("파이프라인은 프로세스에서 한 번 만들어 함께 쓴다 (동시 parse 둘·이미지 수식 둘, 수식 모델 있을 때만)", async (t) => {
+    if (!formulaModelsPresent()) { t.skip("수식 모델 미설치"); return }
+    const rgba = new Uint8Array(40 * 30 * 4).fill(255), warnings: ParseWarning[] = []
+    const before = creates
+    await Promise.all([
+      parse(textPdf(1), { formulaOcr: true, ocr: false }),
+      parse(textPdf(1), { formulaOcr: true, ocr: false }),
+      applyImageFormulas([], rgba, 40, 30, warnings),
+      applyImageFormulas([], rgba, 40, 30, warnings),
+    ])
+    assert.deepEqual(warnings, [])
+    // 앞 시험이 만든 것까지 셈: 이 파일에서 한 번
+    assert.ok(creates <= 1 && creates - before <= 1, `만든 수 ${creates} (이 시험 ${creates - before})`)
+  })
+
+  it("한 번 검증한 수식 모델은 다시 검증(해시)하지 않는다 (수식 모델 있을 때만)", async (t) => {
+    if (!formulaModelsPresent()) { t.skip("수식 모델 미설치"); return }
+    await ensureFormulaModels()
+    const phases: string[] = []
+    await ensureFormulaModels(p => phases.push(p.phase))
+    assert.deepEqual(phases, [])
+  })
+
+  it("같은 모델 파일을 동시에 받으려는 호출은 받기 하나를 같이 기다린다 (요청 한 번)", async () => {
+    const cache = mkdtempSync(join(tmpdir(), "kordoc-r55-"))
+    const prevCache = process.env.KORDOC_MODEL_CACHE, prevFetch = globalThis.fetch
+    const fetched: string[] = []
+    process.env.KORDOC_MODEL_CACHE = cache
+    globalThis.fetch = ((url: string | URL) => {
+      fetched.push(String(url))
+      return new Promise<Response>(r => setTimeout(() => r(new Response("blocked", { status: 503 })), 200))
+    }) as typeof fetch
+    try {
+      const rs = await Promise.allSettled([ensureOcrModelsFor(DEFAULT_OCR_MODELS), ensureOcrModelsFor(DEFAULT_OCR_MODELS)])
+      assert.deepEqual(rs.map(r => r.status), ["rejected", "rejected"])
+      assert.equal(fetched.length, 1, fetched.join(", "))
+    } finally {
+      globalThis.fetch = prevFetch
+      if (prevCache === undefined) delete process.env.KORDOC_MODEL_CACHE
+      else process.env.KORDOC_MODEL_CACHE = prevCache
+      rmSync(cache, { recursive: true, force: true })
+    }
   })
 })

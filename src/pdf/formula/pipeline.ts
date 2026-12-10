@@ -84,7 +84,8 @@ export class FormulaPipeline {
   private tokenizer: Tokenizer
   private ort: typeof import("onnxruntime-node")
   private sharp: SharpFactory
-  private pdfium: PDFiumLibrary
+  /** pdfium 은 runOnBuffer 마다 새로 연다: 파이프라인은 프로세스에서 함께 쓰고(getFormulaPipeline) 동시에 여러 PDF 를 읽는다 */
+  private pdfiumMod: typeof import("@hyzyla/pdfium")
   private opts: Required<FormulaPipelineOptions>
 
   private constructor(parts: {
@@ -94,7 +95,7 @@ export class FormulaPipeline {
     tokenizer: Tokenizer
     ort: typeof import("onnxruntime-node")
     sharp: SharpFactory
-    pdfium: PDFiumLibrary
+    pdfiumMod: typeof import("@hyzyla/pdfium")
     opts: Required<FormulaPipelineOptions>
   }) {
     this.mfd = parts.mfd
@@ -103,7 +104,7 @@ export class FormulaPipeline {
     this.tokenizer = parts.tokenizer
     this.ort = parts.ort
     this.sharp = parts.sharp
-    this.pdfium = parts.pdfium
+    this.pdfiumMod = parts.pdfiumMod
     this.opts = parts.opts
   }
 
@@ -167,8 +168,6 @@ export class FormulaPipeline {
     const tokenizerJson = JSON.parse(await readFile(tokPath, "utf-8"))
     const tokenizer = new hfMod.Tokenizer(tokenizerJson, {})
 
-    const pdfium = await pdfiumMod.PDFiumLibrary.init()
-
     return new FormulaPipeline({
       mfd,
       encoder,
@@ -176,7 +175,7 @@ export class FormulaPipeline {
       tokenizer,
       ort: ortMod,
       sharp: sharpMod,
-      pdfium,
+      pdfiumMod,
       opts,
     })
   }
@@ -189,16 +188,11 @@ export class FormulaPipeline {
         try { await rel.call(s) } catch { /* ignore */ }
       }
     }
-    try {
-      this.pdfium.destroy()
-    } catch {
-      // ignore
-    }
   }
 
   /**
    * PDF 버퍼를 열어 페이지별 수식 영역을 인식한다.
-   * 실패한 페이지는 skip (에러 전파 없음 — 로그만).
+   * 실패한 페이지(시간 초과·렌더·인식 예외)는 건너뛰고(에러 전파 없음) failures 에 쪽 번호와 사유를 적는다.
    *
    * @param pageFilter null 이면 전체 페이지. Set 이면 1-based 페이지 번호 일치만.
    */
@@ -206,9 +200,17 @@ export class FormulaPipeline {
     buffer: ArrayBuffer | Uint8Array,
     pageFilter: Set<number> | null = null,
     onPageProgress?: (pageNumber: number, total: number) => void,
+    failures?: FormulaFailure[],
   ): Promise<PageFormulaResult[]> {
     const view = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
-    const doc: PDFiumDocument = await this.pdfium.loadDocument(view)
+    const pdfium: PDFiumLibrary = await this.pdfiumMod.PDFiumLibrary.init()
+    let doc: PDFiumDocument
+    try {
+      doc = await pdfium.loadDocument(view)
+    } catch (e) {
+      pdfium.destroy()
+      throw e
+    }
     try {
       const pages: PageFormulaResult[] = []
       // 대상 쪽만 연다 — doc.pages() 는 모든 쪽을 불러오고 render() 가 끝에서만 닫아, 필터 밖 쪽이 문서를 닫을 때까지 남았다
@@ -224,27 +226,27 @@ export class FormulaPipeline {
 
         try {
           const result = await withTimeout(
-            this.processPage(pageNo, page),
+            this.processPage(pageNo, page, failures),
             this.opts.pageTimeoutMs,
-            `formula page ${pageNo} timed out after ${this.opts.pageTimeoutMs}ms`,
+            `제한 시간 ${this.opts.pageTimeoutMs / 1000}초 초과`,
           )
           if (result) pages.push(result)
         } catch (e) {
-          // 페이지 단위 실패는 조용히 넘어간다 — 전체 PDF 파싱 실패 방지.
-          process.stderr.write(
-            `[kordoc-formula] page ${pageNo} skipped: ${(e as Error).message}\n`,
-          )
+          // 페이지 단위 실패는 넘어가되(전체 PDF 파싱 실패 방지) 결과 경고로 알린다. 종전엔 stderr 에만 써 호출자가 몰랐다
+          failures?.push({ page: pageNo, message: `페이지 ${pageNo} 수식 OCR 실패: ${(e as Error).message}` })
         }
       }
       return pages
     } finally {
       doc.destroy()
+      pdfium.destroy()
     }
   }
 
   private async processPage(
     pageNumber: number,
     page: import("@hyzyla/pdfium").PDFiumPage,
+    failures?: FormulaFailure[],
   ): Promise<PageFormulaResult | null> {
     const { originalWidth: pdfWidth, originalHeight: pdfHeight } = page.getOriginalSize()
     // 쪽 래스터는 OCR 과 같은 화소 상한(MAX_OCR_PIXELS) 안으로 줄여 그린다. 배율을 고정하면 1KB PDF 의 6000pt 쪽 하나가
@@ -262,7 +264,7 @@ export class FormulaPipeline {
     const { data: bgra, width: rw, height: rh } = rendered
     const rgba = bgraToRgba(bgra)
 
-    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber, scale)
+    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber, scale, failures)
     return {
       pageNumber,
       renderedWidth: rw,
@@ -276,7 +278,8 @@ export class FormulaPipeline {
 
   /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀 */
   // pxPerPt 는 래스터 배율(여러 줄 식 줄 띠의 큰 괄호 높이 판정). 화소 상한으로 줄여 그린 쪽은 줄인 배율이다
-  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale): Promise<FormulaRegion[]> {
+  // 영역 인식에 실패하면 그 영역은 빈 글로 두고 failures 에 적는다(쪽마다 한 줄)
+  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale, failures?: FormulaFailure[]): Promise<FormulaRegion[]> {
     const { width: rw, height: rh, data: rgba } = pageFrame
     const sharpCtor = this.sharp
     // 1) 수식 영역 검출
@@ -285,6 +288,7 @@ export class FormulaPipeline {
 
     const capped = capFormulaRegions(regions0, this.opts.maxRegionsPerPage)
     const regions: FormulaRegion[] = []
+    let failed = 0, reason = ""
 
     // 2) 각 영역 crop → 인식
     for (const r of capped) {
@@ -323,16 +327,33 @@ export class FormulaPipeline {
           latex = lines.length > 1 ? `\\begin{aligned}${lines.join(" \\\\ ")}\\end{aligned}` : lines.join("")
         } else latex = await recognizeFormula(deps, cropFrame)
       } catch (e) {
-        process.stderr.write(
-          `[kordoc-formula] recognize failed at page ${pageNumber} ${JSON.stringify(r.bbox)}: ${(e as Error).message}\n`,
-        )
+        failed++
+        reason ||= (e as Error).message
         latex = ""
       }
 
       regions.push({ ...r, latex })
     }
+    if (failed) failures?.push({ page: pageNumber, message: `페이지 ${pageNumber} 수식 영역 ${failed}개 인식 실패: ${reason}` })
     return mergeContinuationLines(dropNestedDisplays(regions))
   }
+}
+
+/** 수식 OCR 이 건너뛴 쪽·영역 (결과 경고로 옮긴다) */
+export interface FormulaFailure {
+  page: number
+  message: string
+}
+
+/** 프로세스에서 함께 쓰는 수식 파이프라인(OCR 엔진 getOcrEngine 과 같은 방식) — 세션 셋을 부를 때마다 새로 만들었다(호출당 약 250ms,
+ *  동시 parse 4개면 세션 12개). 만들기에 실패하면 기억하지 않는다(모델을 설치한 뒤 다시) */
+let shared: Promise<FormulaPipeline> | null = null
+export function getFormulaPipeline(): Promise<FormulaPipeline> {
+  if (!shared) {
+    shared = FormulaPipeline.create()
+    shared.catch(() => { shared = null })
+  }
+  return shared
 }
 
 async function tryImport<T>(name: string, loader: () => Promise<T>): Promise<T> {

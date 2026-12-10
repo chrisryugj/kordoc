@@ -15,5 +15,5 @@ export {
   type ProgressHandler,
 } from "./models.js"
 export { postProcessLatex } from "./postprocess.js"
-export { FormulaPipeline } from "./pipeline.js"
-export type { FormulaPipelineOptions, PageFormulaResult } from "./pipeline.js"
+export { FormulaPipeline, getFormulaPipeline } from "./pipeline.js"
+export type { FormulaFailure, FormulaPipelineOptions, PageFormulaResult } from "./pipeline.js"

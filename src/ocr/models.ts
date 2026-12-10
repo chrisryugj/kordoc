@@ -20,6 +20,7 @@ import {
   type ModelStatus,
   type ProgressHandler,
   cachedModelValid,
+  ensureCachedModels,
   ensureModelsIn,
   getModelStatusIn,
   getModelsDir,
@@ -166,30 +167,13 @@ export function ocrSourcePath(s: OcrModelSource): string {
   return "spec" in s ? ocrModelPath(s.spec) : s.file.path
 }
 
-/** 이 프로세스에서 SHA-256 을 확인한 캐시 파일(경로 → 크기:수정 시각) — 엔진은 첫 로드 뒤 모델을 다시 읽지 않으니 파싱마다
- *  다시 해시할 까닭이 없다(server det 88MB 를 쪽 이미지·삽입 그림마다 해시했다) */
-const verifiedInProcess = new Map<string, string>()
-const fileStamp = async (path: string): Promise<string | null> => {
-  try { const st = await stat(path); return `${st.size}:${st.mtimeMs}` } catch { return null }
-}
-
 /** 선택한 모델 가운데 내장 모델만 다운로드/검증한다 — 로컬 파일은 엔진 로드가 SHA-256 을 대조한다.
- *  내장 모델이 없으면(세 파일 모두 로컬) 캐시 디렉터리를 만들지도 않는다(읽기 전용 HOME) */
+ *  내장 모델이 없으면(세 파일 모두 로컬) 캐시 디렉터리를 만들지도 않는다(읽기 전용 HOME).
+ *  이 프로세스에서 확인한 캐시 파일은 다시 해시하지 않고(server det 88MB 를 쪽 이미지·삽입 그림마다 해시했다), 같은 파일을 받는
+ *  중이면 그 받기를 같이 기다린다(ensureCachedModels) */
 export async function ensureOcrModelsFor(sel: OcrModelSelection, onProgress?: ProgressHandler): Promise<void> {
-  const dir = getOcrModelsDir()
-  const todo: ModelSpec[] = []
-  for (const s of [sel.det, sel.rec, sel.dict]) {
-    if (!("spec" in s)) continue
-    const path = join(dir, s.spec.filename)
-    const stamp = await fileStamp(path)
-    if (!stamp || verifiedInProcess.get(path) !== stamp) todo.push(s.spec)
-  }
-  if (!todo.length) return
-  await ensureModelsIn(dir, todo, onProgress)
-  for (const spec of todo) {
-    const path = join(dir, spec.filename), stamp = await fileStamp(path)
-    if (stamp) verifiedInProcess.set(path, stamp)
-  }
+  const specs = [sel.det, sel.rec, sel.dict].flatMap(s => "spec" in s ? [s.spec] : [])
+  if (specs.length) await ensureCachedModels(getOcrModelsDir(), specs, onProgress)
 }
 
 /** 받지 않고 쓸 수 없는 모델 파일 이름. 내장 모델은 캐시에 없거나 SHA-256 이 다른 것, 로컬 파일은 없는 것(SHA-256 은 엔진 로드가 대조).

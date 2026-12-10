@@ -27,7 +27,7 @@ export async function applyFormulaOcr(
   _onProgress?: (current: number, total: number) => void,
 ): Promise<void> {
   const formulaMod = await import("./formula/index.js")
-  const { FormulaPipeline, ensureFormulaModels } = formulaMod
+  const { getFormulaPipeline, ensureFormulaModels } = formulaMod
 
   // 모델 준비 — 없으면 자동 다운로드. 진행률은 stderr 로 출력.
   await ensureFormulaModels((p) => {
@@ -44,16 +44,20 @@ export async function applyFormulaOcr(
     }
   })
 
-  const pipeline = await FormulaPipeline.create()
-  try {
+  // 세션은 프로세스에서 함께 쓴다(getFormulaPipeline). 부를 때마다 만들고 버리지 않는다
+  const pipeline = await getFormulaPipeline()
+  {
     // MAX_PAGES 상한을 수식 OCR 에도 적용 — 필터 없으면 텍스트 추출과 같은 범위만
     // (없으면 대형 PDF 에서 상한 밖 페이지까지 ONNX 추론 + 결과가 문서 끝에 오배치)
     const effectiveFilter = pageFilter
       ?? new Set(Array.from({ length: effectivePageCount }, (_, i) => i + 1))
-    const pagesResult = await pipeline.runOnBuffer(buffer, effectiveFilter)
+    const failures: Array<{ page: number; message: string }> = []
+    const pagesResult = await pipeline.runOnBuffer(buffer, effectiveFilter, undefined, failures)
     for (const page of pagesResult) {
       if (page.downscaled) warnings.push({ page: page.pageNumber, code: "PARTIAL_PARSE", message: `페이지 ${page.pageNumber}: 수식 OCR 래스터 픽셀 상한으로 렌더 해상도를 축소했습니다 (작은 수식 인식 결손 가능)` })
     }
+    // 건너뛴 쪽·영역(시간 초과·렌더·인식 예외)도 결과 경고로
+    for (const f of failures) warnings.push({ page: f.page, code: "PARTIAL_PARSE", message: f.message })
 
     if (pagesResult.length === 0) return
 
@@ -170,8 +174,6 @@ export async function applyFormulaOcr(
         `[kordoc-formula] ${insertedCount}개 수식 삽입, ${removedDupCount}개 중복 block 제거 (${pagesResult.length}개 페이지)\n`,
       )
     }
-  } finally {
-    await pipeline.destroy().catch(() => {})
   }
 }
 
