@@ -11,6 +11,7 @@
  */
 import { localName, findChildByLocalName, childrenByLocalName, elementChildren } from "../shared/xml.js"
 import type { MemoNote } from "../types.js"
+import { MEMO_TEXT_MAX } from "../memo-notes.js"
 
 /** 슬라이드 → 메모 파트 관계 (옛·새 두 꼴 모두 이 꼬리) */
 export const REL_COMMENTS = "/comments"
@@ -67,6 +68,35 @@ interface SlideShapes {
   byId: Map<string, Element>
   /** 제목 개체 틀 글 — 슬라이드에 붙은 메모의 붙은 글 */
   title: string
+  /** 도형 → 글(한 번만 만든다). 메모마다 도형 글을 새로 이으면 긴 글 하나에 메모 N 개가 메모리를 N 배로 썼다 */
+  texts?: Map<Element, ShapeText>
+}
+
+interface ShapeText {
+  /** 문단 평문("\v" 줄바꿈 그대로) */
+  paras: string[]
+  /** 문단 평문, 줄바꿈은 공백 */
+  flats: string[]
+  /** 문단을 "\r" 로 이은 글 (txMk cp·len 이 세는 글) */
+  whole: string
+  /** 빈 문단을 뺀 문단 글 */
+  texts: string[]
+  /** texts 를 줄바꿈으로 이은 도형 글 전체 */
+  joined: string
+}
+
+function shapeText(shapes: SlideShapes, shape: Element | undefined): ShapeText | null {
+  if (!shape) return null
+  shapes.texts ??= new Map()
+  let t = shapes.texts.get(shape)
+  if (!t) {
+    const paras = plainParagraphs(findChildByLocalName(shape, "txBody"))
+    const flats = paras.map(flat)
+    const texts = flats.map(p => p.trim()).filter(Boolean)
+    t = { paras, flats, whole: paras.join("\r"), texts, joined: texts.join("\n") }
+    shapes.texts.set(shape, t)
+  }
+  return t
 }
 
 function slideShapes(slideRoot: Element): SlideShapes {
@@ -101,26 +131,27 @@ function anchorOf(cm: Element, shapes: SlideShapes): Anchor {
   // 도형 모니커 = id 를 가진 마지막 모니커(앞의 pc:docMk·pc:sldMk 는 id 가 없다)
   const shapeMk = [...monikers].reverse().find(e => attr(e, "id") !== null)
   const shape = shapeMk ? shapes.byId.get(attr(shapeMk, "id")!) : undefined
-  const paras = plainParagraphs(shape ? findChildByLocalName(shape, "txBody") : null)
-  if (!paras.some(p => p.trim())) return slide
+  const st = shapeText(shapes, shape)
+  if (!st || st.texts.length === 0) return slide
+  const { paras, whole } = st
   const txMk = monikers.find(e => localName(e) === "txMk")
   const cp = txMk ? Number(attr(txMk, "cp")) : NaN
   if (txMk && Number.isInteger(cp) && cp >= 0) {
     // 글 범위 — 문단 사이는 "\r" 한 글자로 센다
     const len = Math.max(0, Number(attr(txMk, "len") ?? 0) || 0)
     let start = 0
-    for (const p of paras) {
+    for (let k = 0; k < paras.length; k++) {
+      const p = paras[k]
       if (cp <= start + p.length) {
-        const whole = paras.join("\r")
         if (cp + len > whole.length) break
-        return { anchor: whole.slice(cp, cp + len).replace(/\r/g, "\n").replace(/\v/g, " "), paragraph: flat(p), offset: cp - start }
+        // 붙은 글은 locateMemoBlocks 가 어차피 MEMO_TEXT_MAX 자로 자른다: 먼저 잘라 메모마다 긴 사본을 만들지 않는다
+        return { anchor: whole.slice(cp, cp + Math.min(len, MEMO_TEXT_MAX)).replace(/\r/g, "\n").replace(/\v/g, " "), paragraph: st.flats[k], offset: cp - start }
       }
       start += p.length + 1
     }
   }
   // 도형 통째 (또는 글 범위가 글 밖)
-  const texts = paras.map(p => flat(p).trim()).filter(Boolean)
-  return { anchor: texts.join("\n"), paragraph: texts[0], offset: 0 }
+  return { anchor: st.joined, paragraph: st.texts[0], offset: 0 }
 }
 
 /** 슬라이드 메모 파트들 → 메모 (파트 순서, 파트 안 순서, 답글은 원 메모 바로 다음) */

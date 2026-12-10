@@ -520,6 +520,8 @@ export async function parsePptxDocument(
   const readNotes = new Map<string, number>()
   const memos: MemoNote[] = []
   let authors: Map<string, string> | undefined // 메모가 있는 슬라이드를 처음 만날 때 읽는다
+  // 읽은 메모 파트: 슬라이드 여럿이 같은 메모 파트를 가리켜도 한 번만 읽는다(슬라이드·노트 파트와 같은 까닭)
+  const readComments = new Set<string>()
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
@@ -548,7 +550,10 @@ export async function parsePptxDocument(
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
     if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
     // 슬라이드 메모(댓글) — 본문에 섞지 않고 결과 memos 로 (DOCX·HWPX 메모와 같다)
-    const commentRels = [...rels.values()].filter(r => r.type.endsWith(REL_COMMENTS))
+    const commentRels: Rel[] = []
+    for (const r of rels.values()) {
+      if (r.type.endsWith(REL_COMMENTS) && !readComments.has(r.target)) { readComments.add(r.target); commentRels.push(r) }
+    }
     if (commentRels.length) {
       try {
         authors ??= await readCommentAuthors(zip, warnings)

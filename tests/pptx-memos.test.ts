@@ -184,4 +184,18 @@ describe("PPTX 슬라이드 메모(댓글)", () => {
     assert.deepEqual(r.memos!.map(m => m.text), ["멀쩡한 메모"])
     assert.ok(r.warnings?.some(w => w.page === 1 && /메모/.test(w.message)))
   })
+
+  it("슬라이드 여럿이 같은 메모 파트를 가리켜도 그 파트는 한 번만 읽는다", async () => {
+    const deck = await createPptx({ slides: [
+      { xml: slideXml(BODY), modern: modernPart(modernCm(sldMk, "첫 장 메모")) },
+      { xml: slideXml(BODY), modern: modernPart(modernCm(sldMk, "둘째 장 메모")) },
+    ] })
+    // 둘째 장의 메모 관계를 첫 장 메모 파트로 돌린다
+    const zip = await JSZip.loadAsync(deck)
+    const rels = await zip.file("ppt/slides/_rels/slide2.xml.rels")!.async("text")
+    zip.file("ppt/slides/_rels/slide2.xml.rels", rels.replace("modernComment_2.xml", "modernComment_1.xml"))
+    const r = await parsePptx((await zip.generateAsync({ type: "uint8array" })).buffer as ArrayBuffer)
+    assert.ok(r.success)
+    assert.deepEqual(r.memos!.map(m => m.text), ["첫 장 메모"])
+  })
 })
