@@ -5,7 +5,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { xlsx, xls, labelSst, sstOne } from "./review56-amp-build.js"
+import { xlsx, xls, label, labelSst, sstOne } from "./review56-amp-build.js"
 
 /** 통합 문서 시트 표 글자 예산(xlsx/sheet-blocks MAX_SHEET_TEXT) */
 const MAX_SHEET_TEXT = 16 * 1024 * 1024
@@ -42,4 +42,35 @@ test("글자 예산 안의 보통 시트는 경고 없이 그대로 낸다", asy
   if (!r.success) return
   assert.equal(r.warnings, undefined)
   assert.equal(r.blocks.find(b => b.type === "table")?.table?.rows, 50)
+})
+
+test("XLSX 시트 20개가 같은 시트 파트를 가리키면 한 번만 읽고 나머지 시트는 경고한다", async () => {
+  const rows = Array.from({ length: 500 }, (_, r) => "<row r=\"" + (r + 1) + "\"><c r=\"A" + (r + 1) + "\" t=\"inlineStr\"><is><t>v" + r + "</t></is></c></row>").join("")
+  const one = await parse(await xlsx({ sheetXml: "<sheetData>" + rows + "</sheetData>" }))
+  const r = await parse(await xlsx({ sheetXml: "<sheetData>" + rows + "</sheetData>", sheetCount: 20 }))
+  assert.ok(one.success && r.success)
+  if (!one.success || !r.success) return
+  // 고치기 전: 같은 표 20벌
+  assert.equal(r.blocks.filter(b => b.type === "table").length, 1)
+  assert.ok(r.markdown.length < one.markdown.length * 2, "시트 하나 " + one.markdown.length + "자 → 별칭 20개 " + r.markdown.length + "자")
+  assert.equal(codes(r).filter(c => c === "PARTIAL_PARSE").length, 19)
+  assert.equal(r.metadata?.pageCount, 20)
+})
+
+test("XLSX 시트 별칭에서 쪽 범위가 뒤 시트만 고르면 그 시트를 읽는다", async () => {
+  const r = await parse(await xlsx({ sheetXml: "<sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>값</t></is></c></row></sheetData>", sheetCount: 3 }), { pages: "2" })
+  assert.ok(r.success)
+  if (!r.success) return
+  assert.ok(r.markdown.includes("값"))
+  assert.equal(r.warnings, undefined)
+})
+
+test("XLS BoundSheet 20개가 같은 시트 자리를 가리키면 한 번만 읽고 나머지 시트는 경고한다", async () => {
+  const sheet = Array.from({ length: 500 }, (_, i) => label(Math.floor(i / 10), i % 10, "v" + i))
+  const r = await parse(xls({ sheet, sheetCount: 20 }))
+  assert.ok(r.success)
+  if (!r.success) return
+  // 고치기 전: 같은 표 20벌
+  assert.equal(r.blocks.filter(b => b.type === "table").length, 1)
+  assert.equal(codes(r).filter(c => c === "PARTIAL_PARSE").length, 19)
 })

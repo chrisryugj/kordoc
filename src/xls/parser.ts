@@ -340,6 +340,7 @@ export function parseXlsDocumentSync(
   const allBlocks: IRBlock[] = []
   const memos: MemoNote[] = []
   const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
+  const readBofs = new Map<number, string>() // 읽은 시트 BOF 레코드 순번 → 처음 읽은 시트 이름
   for (let i = 0; i < totalSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
     const meta = globals.sheets[i]
@@ -364,6 +365,13 @@ export function parseXlsDocumentSync(
       // 차트/매크로 등은 스킵
       continue
     }
+    // BoundSheet 여럿이 같은 시트 BOF 를 가리키면 같은 표를 시트 수만큼 다시 만들었다 — 한 번만 읽고 알린다
+    const first = readBofs.get(bofIdx)
+    if (first !== undefined) {
+      warnings.push({ page: i + 1, message: `시트 "${meta.name}" 는 앞 시트 "${first}" 와 같은 시트 자리(lbPlyPos=${meta.lbPlyPos})를 가리켜 다시 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+      continue
+    }
+    readBofs.set(bofIdx, meta.name)
 
     try {
       const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum)

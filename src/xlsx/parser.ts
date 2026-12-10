@@ -563,6 +563,8 @@ export async function parseXlsxDocument(
   const capWarning = sheetCapWarning(sheets.length)
   if (capWarning) warnings.push(capWarning)
   const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
+  // 읽은 시트 파트 → 처음 읽은 시트 이름. 시트 여럿이 같은 파트를 가리키면(관계 Target 이 같다) 같은 표를 시트 수만큼 다시 만들었다(658KB 별칭 30개 31초·1.9GB)
+  const readParts = new Map<string, string>()
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
 
@@ -591,6 +593,17 @@ export async function parseXlsxDocument(
       })
       continue
     }
+    const first = readParts.get(sheetPath)
+    if (first !== undefined) {
+      warnings.push({
+        page: i + 1,
+        message: `시트 "${sheet.name}" 는 앞 시트 "${first}" 와 같은 파일(${sheetPath})을 가리켜 다시 읽지 않았습니다`,
+        code: "PARTIAL_PARSE",
+      })
+      continue
+    }
+    readParts.set(sheetPath, sheet.name)
+
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
       const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
