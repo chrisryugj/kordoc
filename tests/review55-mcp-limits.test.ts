@@ -3,7 +3,7 @@
  * 더 썼고(응답은 버려진다), 수식 OCR parse 4개를 함께 부르면 수식 모델이 4벌 올라갔다.
  * parse() 는 signal 옵션으로 쪽 사이에서 멈추고, MCP 무거운 도구는 차례(동시 2개)·시간 상한·취소 아래에서 돈다.
  */
-import { test } from "node:test"
+import { test, after } from "node:test"
 import assert from "node:assert/strict"
 import { writeFile, link, truncate } from "node:fs/promises"
 import { join } from "node:path"
@@ -13,7 +13,11 @@ import { call, withRoot } from "./review46-mcp.js"
 import { textPdf } from "./fixtures/sdk-docs.js"
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const ok = (text: string) => ({ content: [{ type: "text" as const, text }] })
+// heavyTool 의 시간 상한(AbortSignal.timeout)은 루프를 붙잡지 않는다. 서버에선 표준 입력이 붙잡지만
+// 시험에선 상한만 기다리는 동안 루프가 비어 Node 22 가 파일째 취소했다(CI test(22)). 시험 동안만 붙잡는다.
+const keepAlive = setInterval(() => {}, 1_000)
+after(() => clearInterval(keepAlive))
+const ok =(text: string) => ({ content: [{ type: "text" as const, text }] })
 
 /** 쪽마다 글줄이 많은 PDF(쪽마다 내용 스트림 따로): 파싱에 몇 초 걸린다 */
 function longPdf(pages: number, lines = 40): Buffer {
