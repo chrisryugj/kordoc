@@ -197,7 +197,8 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
   // 글 링크(a:rPr > a:hlinkClick r:id → 슬라이드의 바깥 관계) — 같은 주소가 이어진 조각은 한 링크 "[글](주소)" 로 (DOCX 와 같은 꼴)
   let linkHref: string | null = null, linkText = ""
   const flush = () => {
-    if (linkHref !== null) text += linkText.trim() ? `[${linkText}](${linkHref})` : linkText
+    // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
+    if (linkHref !== null) text += linkText.trim() ? `[${linkText.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${linkHref})` : linkText
     linkHref = null; linkText = ""
   }
   for (const child of elementChildren(p)) {

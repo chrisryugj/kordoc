@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DOCX 번호: Word `koreanDigital` 은 자리마다 한글 숫자로(10 = 일영), `koreanCounting` 은 단위를 써서(10 = 십) 낸다. 전에는 `koreanDigital` 을 십으로, `koreanCounting` 을 아라비아 숫자로 냈다 (#315, @RionHwang0).
 - XLSX 도형·글상자 글과 XLS 글상자(TXO) 글: 칸 글처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 날 글자로 나가 "가격 $10 ~ $20" 이 수식으로, 글자 "<sub>x</sub>" 가 아래첨자로 렌더됐다
 - OCR 글(PDF 스캔 쪽·그림 영역, 이미지, 삽입 그림, 내장 엔진과 `OcrProvider` 모두): 텍스트층처럼 리터럴 `$` 는 `\$`, 글자 "<sub>" 는 `\<sub>` 로 담는다. 그림 "Price $10 ~ $20" 을 읽으면 날 `$` 가 나가 "10 ~ " 가 수식으로 렌더됐다. 내장 엔진은 블록을 짜기 전 글자에 걸고(픽셀 빈 구간 위치는 넣은 역슬래시만큼 민다), 수식 OCR(`formulaOcr`)이 넣은 `$LaTeX$` 는 그대로 둔다. `ocrLines` 는 평문 그대로
+- XLSX 칸 링크·PPTX 글 링크 라벨의 `[`·`]` 를 ODT 링크처럼 `&#91;`·`&#93;` 로 낸다. "a]b" 가 링크를 "[a]" 에서 닫아 "[a]b](주소)" 로 깨졌다. XLSX 는 "[" 로 시작하는 칸 글("[참고] 자료")에 링크를 걸지 않던 것도 고친다(같은 칸에 링크가 둘이면 첫 것만)
 - ODT 위·아래첨자(글자 스타일 `style:text-position` "super"·"sub"·비율)를 `<sup>`·`<sub>` 로 낸다. 글자로 붙어 "10⁴" 가 "104", "H₂O" 가 "H2O" 로 값이 바뀌었다. 위치는 숨김처럼 부모 스타일과 바깥 span 에서 물려받고 "0%" 는 보통 위치다. `scriptTags: false` 도 ODT 에 적용한다
 - HWPML 각주 안 각주가 깊게 겹친 문서(1,000겹)가 호출 스택을 넘겨 문서 전체가 PARSE_ERROR 였다. 각주 본문으로 들어갈 때 글 깊이를 이어 넘겨 깊이 상한에서 멈춘다(앞뒤 본문은 그대로 읽힌다)
 - HWPML 결과에 `pageCount`(구역 수)를 낸다. 없어서 `pages: "5"` 처럼 문서와 겹치지 않는 쪽 범위가 경고 없는 빈 성공이었다(→ 다른 형식처럼 PARTIAL_PARSE "요청한 쪽 범위(5)가 문서 쪽(1~1)과 겹치지 않습니다")

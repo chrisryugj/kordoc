@@ -21,6 +21,8 @@ export async function applySheetLinks(zip: JSZip, sheetPath: string, sheetXml: s
   if (!links.length) return 0
   const rels = new Map((await readRels(zip, sheetPath)).map(r => [r.id, r]))
   let n = 0
+  // 이미 링크를 입힌 칸(같은 칸에 hyperlink 가 둘이면 첫 것만). 종전엔 "[" 로 시작하는 칸 글을 입힌 칸으로 보고 링크를 버렸다
+  const linked = new Set<string>()
   for (const m of links) {
     const ref = /\bref="([^"]+)"/.exec(m[1])?.[1]
     const rid = /\br:id="([^"]+)"/.exec(m[1])?.[1] ?? /\b\w+:id="([^"]+)"/.exec(m[1])?.[1]
@@ -29,8 +31,10 @@ export async function applySheetLinks(zip: JSZip, sheetPath: string, sheetXml: s
     const at = ref ? cellAt(ref) : null
     if (!href || !at) continue
     const row = rows.get(at[0]), text = row?.[at[1]]
-    if (!row || !text || text.startsWith("[")) continue
-    row[at[1]] = `[${text}](${href})`
+    if (!row || !text || linked.has(`${at[0]},${at[1]}`)) continue
+    linked.add(`${at[0]},${at[1]}`)
+    // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
+    row[at[1]] = `[${text.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;")}](${href})`
     n++
   }
   return n
