@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP `generate_document`: preset 없이 준 공문서 서식 옵션(font·org·date·approval·toc·cover·page_numbers·total_row·press 등 33개)을 말없이 버리고 범용으로 성공했다. `template_path`·`layout_path` 처럼 파일을 만들지 않고 오류로 알린다(preset 을 주거나 옵션을 빼라는 안내). CLI 는 기본 preset 이 기안문이라 이 옵션이 버려지지 않는다
 - MCP `patch_document`: 결과는 원본 형식인데 다른 확장자로 써도(HWPX 결과를 `.hwp` 로, HWP 결과를 `.hwpx` 로) 그대로 저장해 한글이 못 여는 파일이 됐다. 원본 형식과 같은 확장자만 받고, 다르면 어느 확장자로 저장할지 적어 거절한다
 - MCP `redact_document`: `rules: []` 이면 아무것도 찾지 않고 "탐지 0건" 으로 끝났다. 빈 규칙은 거절한다(`use_model` 이면 인명·주소 규칙이 더해져 받는다). `mask_char` 가 "1"·"-"·"@" 처럼 라이브러리가 받지 않는 글자면 문서를 다 읽은 뒤 "문서 처리 중 오류가 발생했습니다" 로 끝났다. 파일을 읽기 전에 라이브러리 규칙으로 보고 쓸 수 있는 글자를 적어 거절한다
+- MCP `place_seal`: 스키마가 빈 `anchor` 와 상한 없는 `size_mm`·`dx_mm`·`dy_mm` 을 받아, 문서·그림을 읽은 뒤에야 라이브러리가 거절했다. `anchor` 는 1글자 이상, 크기·이동 상한은 라이브러리 값(300mm·±1000mm)을 그대로 가져다 스키마에 건다
 
 ## [4.25.76] - 2026-12-11
 

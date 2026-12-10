@@ -33,9 +33,9 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 const HU_PER_MM = 7200 / 25.4
 const mm2hu = (mm: number): number => Math.round(mm * HU_PER_MM)
 /** 도장 한 변 상한(mm): A4 긴 변보다 조금 크게. 넘으면 hp:sz·hp:pos 정수 속성에 범위 밖 값이 적혔다 */
-const MAX_SEAL_MM = 300
+export const MAX_SEAL_MM = 300
 /** dx·dy 미세조정 상한(mm) */
-const MAX_SHIFT_MM = 1000
+export const MAX_SHIFT_MM = 1000
 
 /** 도장 배치 요청 */
 export interface SealOp {

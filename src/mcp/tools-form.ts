@@ -6,6 +6,7 @@ import { readInputFile } from "../shared/input-file.js"
 import { extname, dirname } from "path"
 import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, hwpToHwpx, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, type FillInput, type FillValue } from "../form/match.js"
+import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
@@ -282,12 +283,13 @@ export function registerFormTools(server: McpServer): void {
     {
       file_path: z.string().min(1).describe("대상 HWPX·HWP 문서의 절대 경로"),
       image_path: z.string().min(1).describe("도장/서명 이미지 절대 경로 (투명 배경 PNG 권장)"),
-      anchor: z.string().default("(인)").describe("앵커 문구 — 이 문구 기준으로 배치"),
+      // 상한은 라이브러리(form/seal.ts)와 같은 값: 빈 앵커·상한 밖 값을 스키마에서 거절한다
+      anchor: z.string().min(1).default("(인)").describe("앵커 문구: 이 문구 기준으로 배치"),
       occurrence: z.number().int().min(0).default(0).describe("같은 앵커가 여럿일 때 0-based 선택"),
-      size_mm: z.number().positive().optional().describe("도장 한 변 크기 mm (기본: 줄높이×1.6, 7~18 클램프)"),
+      size_mm: z.number().positive().max(MAX_SEAL_MM).optional().describe(`도장 한 변 크기 mm (기본: 줄높이×1.6, 7~18 클램프, 최대 ${MAX_SEAL_MM})`),
       mode: z.enum(["overlap", "right", "auto"]).default("auto").describe("overlap=문구 위 겹침, right=문구 오른쪽 옆, auto=공간 있으면 right"),
-      dx_mm: z.number().optional().describe("x 미세조정 mm"),
-      dy_mm: z.number().optional().describe("y 미세조정 mm"),
+      dx_mm: z.number().min(-MAX_SHIFT_MM).max(MAX_SHIFT_MM).optional().describe(`x 미세조정 mm (±${MAX_SHIFT_MM})`),
+      dy_mm: z.number().min(-MAX_SHIFT_MM).max(MAX_SHIFT_MM).optional().describe(`y 미세조정 mm (±${MAX_SHIFT_MM})`),
       output_path: z.string().min(1).describe("출력 HWPX 저장 경로"),
     },
     async ({ file_path, image_path, anchor, occurrence, size_mm, mode, dx_mm, dy_mm, output_path }, extra) => heavyTool(extra, async () => {
