@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.70] - 2026-12-10
+
 ### Security
 
 - CLI to-hwpx: `-o` 가 입력 자신인지를 경로 글자 대신 파일 정체(dev·ino)로 본다. 대소문자 무시 파일 시스템의 `-o DOC.HWP`(입력 doc.hwp)와 입력의 하드 링크가 경로 비교를 지나 원본 HWP 를 HWPX 로 덮고 exit 0 이었다(원본 HWP → HWPX 로 바뀜 → 원본 그대로, 거절하고 exit 2). 루트 변환의 출력 보호(`createOutputGuard`)를 같이 쓴다
