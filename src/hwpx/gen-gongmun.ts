@@ -320,13 +320,16 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     // 첫 줄(탭 뒤)과 둘째 줄 이후 내용 폭이 같다 — 둘 다 left + hang 에서 시작
     const textW = W - lay.left - lay.hang
     let ratio = 100, spacing = 0, charBreaks = false
+    let oneLineFit = false
     if (st.oneLine) {
       // □ 는 크기를 줄이지 않는다(형제 □ 끼리 크기·굵기가 달라 보이던 결함, 라운드 3) — 장평 90·자간 -5 까지만.
-      // 그래도 넘치면 억지로 우겨넣지 않고 자연 줄바꿈(내어쓰기) + 경고: 문장을 줄이는 게 정답
+      // 그래도 넘치면 억지로 우겨넣지 않고 줄바꿈(내어쓰기) + 경고: 문장을 줄이는 게 정답. 꺾이는 □ 도 다른 항목처럼
+      // 여러 줄 맞춤(긴 어절은 글자 단위, 고아 줄·벌어진 줄 압축)을 한다: 자연 줄바꿈만 하면 공백이 42배 벌어진 줄이 났다
       const fit = fitOneLine(plain(node.text), st.font, st.pt, textW, st.pt, 90, g.autoFitSafety)
       if (fit.overflow) warnings.push(`□ 항목이 한 줄에 담기지 않아 두 줄로 꺾입니다 — 문장을 줄이세요(장평 90%·자간 -5 로도 초과): "${node.text.slice(0, 30)}…"`)
-      else { ratio = fit.ratio; spacing = fit.spacing }
-    } else {
+      else { ratio = fit.ratio; spacing = fit.spacing; oneLineFit = true }
+    }
+    if (!oneLineFit) {
       // 한 줄보다 긴 어절(가운뎃점 목록 등)이 있으면 글자 단위 + 목록 구분자 뒤에서만 끊는 압축. 그 밖엔 짧은 꼬리 줄 올리기·
       // 벌어진 줄 완화(자간 -1%씩 Shift+Alt+N 관행·장평 조합). autoFit false 면 압축 없이 줄나눔만 고른다
       const t = plain(node.text)

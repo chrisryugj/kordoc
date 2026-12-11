@@ -169,18 +169,28 @@ export function fitCharBreaks(text: string, font: string, pt: number, firstW: nu
   const faceClass = faceClassForGen(font)
   const h = pt * 100
   const k = safety(faceClass, 0.95, safetyLimit)
-  if (!text.split(/ +/).some((w) => measureTextWidth(w, h, 100, { faceClass }) > contW * k)) return null
+  // 한 줄보다 긴 어절의 [시작, 끝)
+  const longWords: Array<[number, number]> = []
+  for (const m of text.matchAll(/[^ ]+/g)) if (measureTextWidth(m[0], h, 100, { faceClass }) > contW * k) longWords.push([m.index, m.index + m[0].length])
+  if (!longWords.length) return null
   const prepared = prepareWrap(text, "charAll", { faceClass })
-  let best: { r: number; sp: number; amt: number } | null = null
-  for (const [r, sp] of [[100, 0] as [number, number], ...SQUEEZE.filter(([r]) => r >= minRatio)]) {
-    const amt = squeezeOf(r, sp)
-    if (amt > PULL_MAX + 1e-9 || (best && amt >= best.amt - 1e-9)) continue
-    const wrapAt = (s: number) => simulateWrap(text, firstW * s, contW * s, h, r, "charAll", { faceClass, spacingPct: sp, prepared }).starts
-    const starts = wrapAt(1)
-    if (wrapAt(0.99).join() !== starts.join() || wrapAt(1.01).join() !== starts.join()) continue
-    if (!starts.slice(1).every((s) => text[s - 1] === " " || LIST_BREAK.has(text[s - 1]))) continue
-    if (worstLooseness(text, starts, firstW, contW, h, r, sp, faceClass) > LOOSE_LIMIT) continue
-    best = { r, sp, amt }
+  // 먼저 모든 줄 끝이 공백·목록 구분자 뒤인 조합을 찾고, 없으면 긴 어절 안에서 끊는 것도 받는다. 한 줄보다 긴 어절은 어절 단위에서도
+  // 다음 줄로 넘어간 뒤 쪼개지므로(앞 줄은 크게 벌어진다: "□⇥市‧대학‧민간이" 공백 42배) 그 안에서 끊는 것은 잃는 것이 없다.
+  // 다른 어절은 여전히 쪼개지 않는다
+  for (const relaxed of [false, true]) {
+    const breakOk = (s: number) => text[s - 1] === " " || LIST_BREAK.has(text[s - 1]) || (relaxed && longWords.some(([a, b]) => s > a && s < b))
+    let best: { r: number; sp: number; amt: number } | null = null
+    for (const [r, sp] of [[100, 0] as [number, number], ...SQUEEZE.filter(([r]) => r >= minRatio)]) {
+      const amt = squeezeOf(r, sp)
+      if (amt > PULL_MAX + 1e-9 || (best && amt >= best.amt - 1e-9)) continue
+      const wrapAt = (s: number) => simulateWrap(text, firstW * s, contW * s, h, r, "charAll", { faceClass, spacingPct: sp, prepared }).starts
+      const starts = wrapAt(1)
+      if (wrapAt(0.99).join() !== starts.join() || wrapAt(1.01).join() !== starts.join()) continue
+      if (!starts.slice(1).every(breakOk)) continue
+      if (worstLooseness(text, starts, firstW, contW, h, r, sp, faceClass) > LOOSE_LIMIT) continue
+      best = { r, sp, amt }
+    }
+    if (best) return { ratio: best.r, spacing: best.sp }
   }
-  return best ? { ratio: best.r, spacing: best.sp } : null
+  return null
 }
