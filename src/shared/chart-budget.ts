@@ -16,13 +16,14 @@ export function budgetedChartBlocks(c: ChartData, budget: TableCellBudget | unde
   for (const v of c.categories) if (v) filled++
   for (const s of c.series) for (const v of s.values) if (v) filled++
   if (claimTableCells(budget, (n + 1) * (c.series.length + 1), filled)) return [chartBlock(c, pageNumber)]
+  // 캡션, 계열 이름 줄, 항목마다 한 줄(항목과 값을 빈칸으로 잇는다). 줄 수는 항목 상한(1만) 안이라 부른 쪽이 펼쳐 넣어도 된다
   const page = pageNumber ? { pageNumber } : {}
   const out: IRBlock[] = [{ type: "paragraph", text: `차트${c.title ? `: ${c.title}` : ""}${c.kinds.length ? ` (${c.kinds.join("·")})` : ""}`, ...page }]
-  const push = (t: string | undefined): void => { if (t) out.push({ type: "paragraph", text: t, ...page }) }
-  for (const s of c.series) push(s.name)
-  for (let i = 0; i < n; i++) {
-    push(c.categories[i])
-    for (const s of c.series) push(s.values[i])
+  const push = (parts: Array<string | undefined>): void => {
+    const text = parts.filter(Boolean).join(" ")
+    if (text) out.push({ type: "paragraph", text, ...page })
   }
+  push(c.series.map(s => s.name))
+  for (let i = 0; i < n; i++) push([c.categories[i], ...c.series.map(s => s.values[i])])
   return out
 }

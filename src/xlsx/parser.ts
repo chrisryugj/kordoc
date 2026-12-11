@@ -683,7 +683,7 @@ export async function parseXlsxDocument(
       const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
       await applySheetLinks(zip, sheetPath, sheetXml, rows)  // 칸 하이퍼링크 → "[글](주소)"
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
-      blocks.push(...sheetBlocks)
+      for (const b of sheetBlocks) blocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
       const repeats = partReads.repeats, cut = textBudget.shapeCut ?? 0
       if (options?.charts && options.layoutTables !== "keep") {

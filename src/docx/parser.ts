@@ -330,12 +330,14 @@ export async function parseDocxDocument(
   }
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
-  blocks.unshift(...await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget))
+  // 펼침 인자로 넘기지 않는다: 표 칸 예산에 걸린 머리글 표는 칸 글 문단 수십만 개일 수 있다
+  const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget)
+  if (headerBlocks.length) { const body = blocks.splice(0); for (const b of headerBlocks) blocks.push(b); for (const b of body) blocks.push(b) }
   const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
   const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage
-  blocks.push(...footerBlocks)
+  for (const b of footerBlocks) blocks.push(b)
   if (rendered && options?.pages) {
     // 걸러진 쪽의 그림은 결과 이미지에서도 뺀다
     const shown = new Set(blocks.filter(b => b.type === "image").map(b => b.text))

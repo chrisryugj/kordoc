@@ -105,7 +105,10 @@ test("차트 표(charts 옵션)도 문서 표 칸 예산에 든다: 항목 2천 
   const r = await parse(ab(await zip.generateAsync({ type: "uint8array" })), { charts: true })
   assert.ok(r.success)
   assert.equal(r.blocks.some(b => b.type === "table"), false)
-  const paras = new Set(r.blocks.filter(b => b.type === "paragraph").map(b => b.text))
-  assert.ok(paras.has("항목0") && paras.has("항목1999") && paras.has("계열 199"), "항목·계열 이름이 문단으로 남는다")
+  const paras = r.blocks.filter(b => b.type === "paragraph").map(b => b.text ?? "")
+  // 캡션, 계열 이름 한 줄, 항목마다 한 줄
+  assert.ok(paras.includes("항목0") && paras.includes("항목1999"), "항목이 줄마다 문단으로 남는다")
+  assert.ok(paras.some(t => t.startsWith("계열 1 계열 2") && t.endsWith("계열 199")), "계열 이름 줄")
+  assert.ok(paras.length <= 2002, `문단 ${paras.length}개(항목 수 + 2 안)`)
   assert.ok(budgetWarned(r.warnings), JSON.stringify(r.warnings))
 })

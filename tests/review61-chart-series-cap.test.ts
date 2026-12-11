@@ -38,8 +38,8 @@ if (process.env.REVIEW61_CHART_CHILD) {
   void (async () => {
     const r = await parse(await chartDoc(wideChart(2000, 3000)), { charts: true })
     // 빈 계열 차트는 격자가 글 있는 칸의 64배를 넘어 문서 표 칸 예산이 표 대신 글 문단으로 낸다(review61-docx-ragged-grid)
-    const names = new Set(r.blocks.flatMap(b => b.type === "table" ? b.table!.cells[0].map(c => c.text) : [b.text ?? ""]))
-    process.stdout.write(JSON.stringify({ ok: r.success, last: names.has("계열 199"), over: names.has("계열 200"), cut: r.warnings?.filter(w => w.code === "TRUNCATED_TABLE" && /차트 계열/.test(w.message)).length }) + "\n")
+    const names = r.blocks.flatMap(b => b.type === "table" ? b.table!.cells[0].map(c => c.text) : (b.text ?? "").split(/ (?=계열 \d)/))
+    process.stdout.write(JSON.stringify({ ok: r.success, last: names.includes("계열 199"), over: names.includes("계열 200"), cut: r.warnings?.filter(w => w.code === "TRUNCATED_TABLE" && /차트 계열/.test(w.message)).length }) + "\n")
     process.exit(0)
   })()
 } else {
