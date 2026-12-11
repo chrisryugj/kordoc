@@ -160,7 +160,7 @@ function noteLinesByPage(
     const pieces = [...carry, ...(order[k] === page ? byPage.get(order[k++])!.map(n => ({ ls: linesOf(n.sub), v0: 0 })) : [])].filter(pc => pc.ls.length)
     carry = []
     const bottom = bottoms.get(page) ?? 0
-    // 이 쪽에 둘 조각 — 남은 자리(구분선 위·아래 간격 뒤)에 드는 각주까지. 안 드는 각주는 빈 쪽 각주 자리에 들면 통째로 넘기고,
+    // 이 쪽에 둘 조각: 남은 자리(구분선 위·아래 간격 뒤)에 드는 각주까지. 안 드는 각주는 빈 쪽 각주 자리에 들면 통째로 넘기고,
     // 쪽보다 길면 드는 줄까지 이 쪽에 둔다. 글 없는 쪽에서 첫 줄도 안 들면 그 줄은 놓는다(쪽을 늘려도 끝나게)
     const room = bodyH - bottom - sp.above - sp.below
     const take: Piece[] = []
