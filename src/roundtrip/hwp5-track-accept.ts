@@ -59,14 +59,28 @@ function acceptPara(recs: Rec[], h: number): Map<number, Buffer | null> | null |
   const data = recs[texts[0]].data
   const toks = tokens(data)
   if (!toks) return null
-  const inDel = (pos: number): boolean => del.some(([s, e]) => pos >= s && pos < e)
+  // 지운 구간을 시작 순으로 합쳐 두고 낱자 자리 순으로 커서 하나만 민다. 종전엔 낱자마다 구간 전체를 훑어 낱자 × 구간 제곱 시간이었다
+  // (문단 13만 자·구간 6.5만 개 HWP 250KB 수락 17.4초)
+  const spans: Array<[number, number]> = []
+  for (const [s, e] of [...del].sort((a, b) => a[0] - b[0])) {
+    const last = spans[spans.length - 1]
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e)
+    else spans.push([s, e])
+  }
+  let cur = 0
+  const inDel = (pos: number): boolean => {
+    while (cur < spans.length && spans[cur][1] <= pos) cur++
+    return cur < spans.length && spans[cur][0] <= pos
+  }
   // 확장 컨트롤 차례 = 직속 CTRL_HEADER 차례
   const ctrls = kids.filter(j => recs[j].tagId === TAG_CTRL_HEADER)
   let ext = 0
   const out = new Map<number, Buffer | null>()
   const removed: Array<[number, number]> = []  // 뺀 [WCHAR 시작, 끝)
   const removedCodes = new Set<number>()
-  for (const t of toks) {
+  const gone = new Uint8Array(toks.length)  // 뺀 낱자 표시
+  for (let ti = 0; ti < toks.length; ti++) {
+    const t = toks[ti]
     const extended = t.ch < 0x20 && isExtendedOnlyCtrlChar(t.ch)
     const k = extended ? ext++ : -1
     if (!inDel(t.start / 2)) continue
@@ -76,20 +90,29 @@ function acceptPara(recs: Rec[], h: number): Map<number, Buffer | null> | null |
       if (!(DROPPABLE.has(cid) || DROPPABLE.has(swap32(cid)))) continue
       const hid = c !== undefined && recs[c].data.length >= 4 ? recs[c].data.readUInt32LE(0) : -1
       if (c === undefined || !(hid === cid || swap32(hid) === cid)) return null
-      for (let j = c; j < groupEnd(recs, c); j++) out.set(j, null)
+      // 묶음 끝은 한 번만 잰다(for 조건에서 매번 재면 묶음 레코드 수의 제곱: 50열 표 164KB 37.6초)
+      const end = groupEnd(recs, c)
+      for (let j = c; j < end; j++) out.set(j, null)
     } else if (t.ch < 0x20 && t.ch !== 0x09 && t.ch !== 0x0a) continue
     if (t.ch < 0x20) removedCodes.add(t.ch)
+    gone[ti] = 1
     const last = removed[removed.length - 1]
     if (last && last[1] === t.start / 2) last[1] = t.end / 2
     else removed.push([t.start / 2, t.end / 2])
   }
+  // 뺀 구간은 자리 순이고 겹치지 않는다: 앞 구간들의 뺀 길이 합을 두고 이분 탐색(자리마다 구간 전체를 훑지 않게)
+  const before: number[] = []
+  let sum = 0
+  for (const [s, e] of removed) { before.push(sum); sum += e - s }
   /** 옛 WCHAR 자리 → 새 자리(뺀 구간 안 자리는 구간 시작으로) */
   const map = (p: number): number => {
-    let d = 0
-    for (const [s, e] of removed) { if (p >= e) d += e - s; else { if (p > s) return s - d; break } }
-    return p - d
+    let lo = 0, hi = removed.length
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (removed[mid][0] < p) lo = mid + 1; else hi = mid }
+    if (lo === 0) return p
+    const [s, e] = removed[lo - 1]
+    return p >= e ? p - before[lo - 1] - (e - s) : s - before[lo - 1]
   }
-  const keep = toks.filter(t => !removed.some(([s, e]) => t.start / 2 >= s && t.start / 2 < e))
+  const keep = toks.filter((_, ti) => !gone[ti])
   const text = Buffer.concat(keep.map(t => data.subarray(t.start, t.end)))
   out.set(texts[0], text)
   const header = Buffer.from(recs[h].data)
