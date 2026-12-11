@@ -262,7 +262,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
 
   // ─── 본문 ─────────────────────────────────────────
   const numberer = new GongmunNumberer("standard", g.bullet2)
-  const itemDepths = outline.nodes.filter((n): n is Extract<OutlineNode, { kind: "item" }> => n.kind === "item" && !n.legalMarker).map((n) => n.depth)
+  // 형제 집계는 번호를 매기는 차례(renderItem 의 itemSeq)와 같은 순서여야 한다 — 법정 스킴은 장(##)도 1. 항목으로 번호를 받는다.
+  // 장을 빼고 세면 생략 대상이 장 수만큼 밀려 형제 둘인 항목의 부호가 빠지고 하나뿐인 항목에 부호가 붙었다
+  const itemDepths = outline.nodes.flatMap((n) => n.kind === "item" && !n.legalMarker ? [Math.min(n.depth, 7)] : n.kind === "chapter" && !gaejosik ? [0] : [])
   const suppress = !gaejosik && g.suppressSingle ? computeSuppression(itemDepths) : null
   let itemSeq = 0
   /** □ 앞 간격(HWPUNIT). 빈 문단(15pt×180%=27pt)을 두면 ㅇ→□ 기준선 55pt 로 본문 행간(30pt)의 1.8배 구멍이 난다(실렌더 캡처).

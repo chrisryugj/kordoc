@@ -34,6 +34,20 @@ test("가. 장이 없는 원고는 서술 문단 뒤 목록 번호를 다시 1. 
   assert.deepEqual(["첫째", "둘째", "새 첫째", "새 둘째"].map((n) => markerOf(list, n)), ["1.", "2.", "1.", "2."])
 })
 
+test("나. suppressSingle: 형제 둘은 부호, 하나뿐인 항목은 부호 없음(장 항목이 형제 집계를 밀지 않는다)", async () => {
+  const md = "# 기안 제목\n\n## 개요\n\n- 하나뿐인 항목\n\n## 성과\n\n- 성과 하나\n- 성과 둘\n  - 세부 하나뿐\n"
+  const list = await items(md, { preset: "official", suppressSingle: true })
+  assert.deepEqual(
+    ["개요", "하나뿐인 항목", "성과 하나", "성과 둘", "세부 하나뿐"].map((n) => markerOf(list, n)),
+    ["1.", "", "가.", "나.", ""],
+  )
+})
+
+test("나. suppressSingle: 장이 하나뿐이면 장 부호도 생략", async () => {
+  const list = await items("# 제목\n\n## 유일한 장\n\n- 항목 하나\n- 항목 둘\n", { preset: "official", suppressSingle: true })
+  assert.deepEqual(["유일한 장", "항목 하나", "항목 둘"].map((n) => markerOf(list, n)), ["", "가.", "나."])
+})
+
 test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
   const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
   assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])
