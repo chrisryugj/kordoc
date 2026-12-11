@@ -61,6 +61,16 @@ test("다. 개조식(보고서) 원고의 1) 목록은 종전처럼 단계 부�
   assert.deepEqual([markerOf(list, "첫째"), markerOf(list, "둘째")], ["ㅇ", "ㅇ"])
 })
 
+test("라. 기안문 h3 는 h2 장(1.) 아래 가. 단계, 그 아래 목록은 1)", async () => {
+  const list = await items("# 제목\n\n## 장 제목\n\n### 절 제목\n\n- 항목\n\n### 둘째 절\n\n- 항목 둘\n\n## 둘째 장\n\n### 셋째 절\n")
+  assert.deepEqual(["장 제목", "절 제목", "항목", "둘째 절", "항목 둘", "둘째 장", "셋째 절"].map((n) => markerOf(list, n)), ["1.", "가.", "1)", "나.", "1)", "2.", "가."])
+})
+
+test("라. h2 없는 기안문의 h3 는 종전처럼 1. 단계", async () => {
+  const list = await items("# 제목\n\n### 첫 절\n\n- 항목\n\n### 둘째 절\n")
+  assert.deepEqual(["첫 절", "항목", "둘째 절"].map((n) => markerOf(list, n)), ["1.", "가.", "2."])
+})
+
 test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
   const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
   assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])
