@@ -76,14 +76,16 @@ export function stripLawCodes(text: string): string {
   const masked = text.replace(/\x01/g, "").replace(CODE_OR_LINK_RE, (m) => `\x01${kept.push(m) - 1}\x01`)
   return masked
     .replace(LAW_CODE_RE, (m: string, _code: string, at: number, s: string) => (LAW_NAME_END.test(s.slice(Math.max(0, at - 40), at)) ? "" : m))
-    .replace(/[,，]?\s*\(?\bDT_[A-Z0-9_]+\)?/g, "")
+    // 공백으로 시작하는 꼴은 공백 묶음 첫 자리에서만 잰다(?<!\s): 묶음 가운데 자리마다 끝까지 다시 훑어 공백 2만 칸에 0.8초였다
+    .replace(/(?<!\s)[,，]?\s*\(?\bDT_[A-Z0-9_]+\)?/g, "")
     // 행정 구역 코드만: "업종(코드 56211)" 같은 본문 코드는 둔다
     .replace(/(?<!\s)\s*\((?:법정동|행정동|시군구|지역)\s*코드\s*[\d-]+\)/g, "")
     // 도구 흔적은 쉼표 뒤 "○○ MCP 조회"로 끝나는 꼴과 괄호 "(○○ MCP 조회)"만 — 본문의 "공개 MCP 서버" 같은 낱말은 남긴다
-    .replace(/[,，]\s*[가-힣A-Za-z·]*\s*MCP\s*(?:조회|호출|응답)(?=\s*(?:[),，.;]|$))/gm, "")
-    .replace(/\s*\(\s*[가-힣A-Za-z·]*\s*MCP\s*(?:조회|호출|응답)\s*\)/g, "")
+    // 낱말 앞뒤 공백은 낱말이 있을 때만(\s*[…]*\s* 는 긴 공백을 두 몫으로 나누는 길이 제곱이었다)
+    .replace(/[,，]\s*(?:[가-힣A-Za-z·]+\s*)?MCP\s*(?:조회|호출|응답)(?=\s*(?:[),，.;]|$))/gm, "")
+    .replace(/(?<!\s)\s*\(\s*(?:[가-힣A-Za-z·]+\s*)?MCP\s*(?:조회|호출|응답)\s*\)/g, "")
     // 쉼표·문장 끝 마침표 앞 공백만 지운다. 소수 ".5"·확장자 ".hwpx"·도메인 ".go.kr" 앞 띄어쓰기는 본문이다
-    .replace(/\s+([,，]|\.(?=\s|$|[)\]」』’”'"]))/g, "$1")
+    .replace(/(?<!\s)\s+(?=[,，]|\.(?=\s|$|[)\]」』’”'"]))/g, "")
     .replace(/[,，]\s*$/g, "")
     // 연속 공백은 한 칸으로. 끝 표시 앞 2타("…합니다.  끝.")는 둔다
     .replace(/ {2,}(?!끝\s*\.)/g, " ")
