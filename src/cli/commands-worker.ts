@@ -72,13 +72,14 @@ export function registerWorkerCommands(program: Command): void {
       //  {"cmd":"quit"} 또는 stdin 닫힘으로 종료. rss 는 호스트가 워커 교체 시점을 정하는 데 쓴다.
       // pdfjs 등이 console 로 찍는 경고가 stdout 프로토콜 줄을 깨지 않게 stderr 로 돌린다
       routeConsoleToStderr()
-      const { createInterface } = await import("node:readline")
-      const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+      // 요청 한 줄 상한은 protocol 2 와 같다: 종전 readline 은 줄바꿈 없는 입력을 끝없이 모아 워커 메모리가 입력만큼 늘었다
+      const { readLines, DEFAULT_MAX_REQUEST_BYTES } = await import("./parse-worker-v2.js")
       // 이미지 바이트는 --format json 과 같게 base64 로
       const write = (o: unknown): void => void process.stdout.write(stringifyWithBase64(o) + "\n")
       write({ ready: true, version: VERSION, protocol: PARSE_WORKER_PROTOCOL })
-      for await (const line of rl) {
-        const t = line.trim()
+      for await (const { line, tooLarge } of readLines(process.stdin, DEFAULT_MAX_REQUEST_BYTES)) {
+        if (tooLarge) { write({ error: `요청이 상한(${DEFAULT_MAX_REQUEST_BYTES}바이트)을 넘습니다` }); continue }
+        const t = line!.trim()
         if (!t) continue
         let req: ParseWorkerRequest
         // 비JSON 라인도 응답은 낸다. 무음 삼킴이면 id 를 기다리는 호스트가 영구 대기
@@ -95,7 +96,6 @@ export function registerWorkerCommands(program: Command): void {
           write({ id, rss: process.memoryUsage.rss(), result: { success: false, fileType: result.fileType, error: sanitizeError(err), code: classifyError(err) } })
         }
       }
-      rl.close()
       // 파이프 stdout 은 맥·윈도에서 비동기라 바로 exit 하면 마지막 응답이 잘린다. 다 비운 뒤 끝낸다.
       // pdfjs 등이 남긴 핸들이 있어도 워커는 끝낸다 (호스트가 죽어 stdin 이 닫힌 경우의 고아 방지)
       await new Promise<void>((done) => process.stdout.write("", () => done()))

@@ -229,19 +229,20 @@ export function registerRenderCommands(program: Command): void {
       //  요청 {"id":1,"file":"a.hwpx","out":"a.svg","reflow":true,"highlight":["term"]}
       //  응답 {"id":1,"ok":true,"out":"a.svg","width":..,"height":..,"pageCount":..,"stats":{..},"warnings":[..]}
       //  {"cmd":"quit"} 로 종료. 모듈은 최초 1회만 로드 → 이후 요청은 콜드스타트 없음.
-      const { createInterface } = await import("node:readline")
       const { renderHwpxToSvg } = await import("../render/index.js")
-      const rl = createInterface({ input: process.stdin })
+      // 요청 한 줄 상한은 parse-worker protocol 2 와 같다: 종전 readline 은 줄바꿈 없는 입력을 끝없이 모아 워커 메모리가 입력만큼 늘었다
+      const { readLines, DEFAULT_MAX_REQUEST_BYTES } = await import("./parse-worker-v2.js")
       const write = (o: unknown): void => void process.stdout.write(JSON.stringify(o) + "\n")
       write({ ready: true, version: VERSION })
-      for await (const line of rl) {
-        const t = line.trim()
+      for await (const { line, tooLarge } of readLines(process.stdin, DEFAULT_MAX_REQUEST_BYTES)) {
+        if (tooLarge) { write({ ok: false, error: `요청이 상한(${DEFAULT_MAX_REQUEST_BYTES}바이트)을 넘습니다` }); continue }
+        const t = line!.trim()
         if (!t) continue
         let req: { id?: number; cmd?: string; file?: string; out?: string; reflow?: boolean; reflowMode?: string; highlight?: string[] }
         // 비JSON 라인도 응답은 낸다 — 무음 삼킴이면 id 대기 클라이언트가 영구 행
         try { req = JSON.parse(t) } catch { write({ ok: false, error: "잘못된 JSON 라인" }); continue }
         if (req === null || typeof req !== "object") { write({ ok: false, error: "JSON 객체가 아닙니다" }); continue }
-        if (req.cmd === "quit") { rl.close(); break }
+        if (req.cmd === "quit") break
         const id = req.id
         try {
           if (!req.file || !req.out) throw new Error("file·out 필수")

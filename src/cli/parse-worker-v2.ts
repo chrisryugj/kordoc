@@ -208,8 +208,9 @@ export async function externalizeImages(result: ParseResult, assetsRoot: string,
   }
 }
 
-/** stdin 을 바이트 단위로 줄로 자른다 — 멀티바이트 글자가 read 경계에 걸려도 줄 단위로 해독. 상한을 넘은 줄은 tooLarge */
-async function* readLines(input: NodeJS.ReadableStream, maxBytes: number): AsyncGenerator<{ line?: string; tooLarge?: true }> {
+/** stdin 을 바이트 단위로 줄로 자른다 — 멀티바이트 글자가 read 경계에 걸려도 줄 단위로 해독. 상한을 넘은 줄은 tooLarge
+ *  (protocol 1 parse-worker·render-worker 도 같은 상한으로 쓴다) */
+export async function* readLines(input: NodeJS.ReadableStream, maxBytes: number): AsyncGenerator<{ line?: string; tooLarge?: true }> {
   let pending: Buffer[] = []
   let pendingBytes = 0
   let discarding = false

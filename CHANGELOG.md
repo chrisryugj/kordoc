@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI 입력 검증: `render`·`crop` 의 `--max-width` 가 숫자가 아니거나 0·음수면 래스터에서 "문서 처리 중 오류가 발생했습니다" 로만 끝났고, `crop`·`tables` 의 `--padding` 음수(-5000)는 1×1 화소 조각을 쓰고 exit 0 이었고, `--reflow-mode` 는 keep|charAll 밖의 값(오타 "charall")을 말없이 keep 으로 돌았다. 렌더 전에 옵션 이름을 적어 거절한다. `patch -o` 확장자가 원본 형식과 다르면(HWPX 결과를 .hwp 로) 한글이 못 여는 파일을 쓰고 exit 0 이었다. MCP `patch_document` 와 같이 거절한다. `redact --mask-char` 가 규칙에 맞지 않으면 옵션 이름 없이 "문서 처리 중 오류" 로만 끝났다. MCP `mask_char` 와 같은 안내로 거절한다
 - 서식 프로필 추출(`hwpxToProfile`, CLI `profile`, MCP `extract_profile`): HWPX 가 아닌 입력(XLSX·DOCX 등 ZIP, PDF)도 받아 표 0개 프로필을 쓰고 성공으로 끝났다. MCP `patch_document` 와 같은 형식 판정(ZIP 은 내부 구조로 세분화, 판별 못 하는 ZIP 은 종전대로)으로 HWPX 가 아니면 감지된 형식을 적어 거절한다
 - CLI `pack build`: MCP `build_agency_pack` 과 달리 같은 견본 파일(같은 경로·하드 링크)을 거르지 않고 경로 수만큼 메모리에 올렸고 견본 크기 합 상한(256MB)도 없었다. MCP 처럼 파일 정체(dev·ino)로 한 번씩만 읽고 읽기 전에 크기 합을 본다(상한은 두 곳이 같은 값을 쓴다)
+- CLI `render-worker`·`parse-worker`(protocol 1): 요청을 readline 으로 읽어 한 줄 상한이 없었다. 줄바꿈 없는 입력을 끝없이 모아 워커 메모리가 입력만큼 늘었다. protocol 2 와 같은 요청 한 줄 상한(8MB)으로 자르고, 넘은 줄은 오류 응답 하나를 내고 버린 뒤 다음 요청을 받는다
 
 ## [4.25.79] - 2026-12-11
 
