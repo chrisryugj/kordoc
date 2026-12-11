@@ -50,3 +50,34 @@ test("머리말·각주·표 캡션 안 숨은 설명의 표·글상자도 안 �
   assert.deepEqual(leaked, [])
   assert.deepEqual(kept, [], "숨은 설명 밖 글은 그대로 나온다")
 })
+
+// 미기입 누름틀 안내문: 본문·표 칸은 안내문 표시 span 으로 마크다운에서 빼지만(한컴은 인쇄하지 않음), 글상자·머리말·캡션·각주는
+// 안내문 표시를 버리고 글만 써서 "이름을 입력하세요" 가 그대로 나왔다
+const textbox = (inner: string) => `<hp:rect><hp:sz width="5000" height="2000"/><hp:drawText><hp:subList>${P(R(inner))}</hp:subList></hp:drawText></hp:rect>`
+let fid = 100
+const clickHere = (guide: string) => {
+  const i = ++fid
+  return `<hp:ctrl><hp:fieldBegin id="${i}" type="CLICK_HERE" name="f" editable="1" dirty="0"><hp:parameters cnt="1" name=""><hp:stringParam name="Direction">${guide}</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl>${T(guide)}<hp:ctrl><hp:fieldEnd beginIDRef="${i}"/></hp:ctrl>`
+}
+
+test("전제: 본문 문단의 미기입 누름틀 안내문은 마크다운에서 빠진다", async () => {
+  const m = await md(T("성명: ") + clickHere("이름을 입력하세요"))
+  assert.equal(m.trim(), "성명:")
+})
+
+test("글상자·머리말·캡션·각주의 미기입 누름틀 안내문도 빠진다", async () => {
+  const cases: Record<string, [string, RegExp]> = {
+    textbox: [textbox(T("성명: ") + clickHere("이름을 입력하세요")) + T("본문"), /성명:/],
+    header: [header(T("부서: ") + clickHere("부서명 입력")) + T("본문"), /부서:/],
+    caption: [captioned(T("표 1. ") + clickHere("표 제목 입력")), /표 1\./],
+    footnote: [T("글") + footnote(T("출처: ") + clickHere("출처를 입력")), /출처:/],
+  }
+  const leaked: string[] = [], lost: string[] = []
+  for (const [k, [x, keep]] of Object.entries(cases)) {
+    const m = await md(x)
+    if (/입력/.test(m)) leaked.push(`${k}: ${JSON.stringify(m.slice(0, 120))}`)
+    if (!keep.test(m)) lost.push(k)
+  }
+  assert.deepEqual(leaked, [])
+  assert.deepEqual(lost, [], "안내문 앞 글은 그대로 나온다")
+})

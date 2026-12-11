@@ -453,6 +453,14 @@ function kordocTableChannel(tblEl: Element, ctx: WalkCtx): KordocTableChannel | 
   return { kind: "heading", level: Number(m[1]), text }
 }
 
+/**
+ * 문단의 보이는 글 — 미기입 누름틀 안내문을 뺀다(한컴은 인쇄하지 않는다). 안내문 표시 span 을 달 수 없는 글 경로(머리말·꼬리말·
+ * 각주·캡션 글)용 — 본문·표 칸·글상자 문단은 span 으로 마크다운에서만 빼고 IR 글에는 남긴다
+ */
+function shownParaText(info: { text: string; placeholderSpans?: IRSpan[] }): string {
+  return info.placeholderSpans ? info.placeholderSpans.filter(s => !s.placeholder).map(s => s.text).join("").trim() : info.text
+}
+
 /** caption/header/footer 등의 subList 내부 문단 텍스트 수집 */
 function collectSubListText(el: Node, ctx: WalkCtx, depth = 0): string {
   return inIndependentDeletionStory(ctx.shared.track, () => collectSubListContent(el, ctx, depth).text)
@@ -473,7 +481,7 @@ function collectSubListContent(el: Node, ctx: WalkCtx, depth = 0, sep = "\n"): S
     if (ch.nodeType !== 1 || ctx.shared.track.deletedObjects.has(ch)) continue
     const tag = (ch.tagName || ch.localName || "").replace(/^[^:]+:/, "")
     if (tag === "p" || tag === "para") {
-      let t = extractParagraphInfo(ch, ctx.styleMap, ctx).text
+      let t = shownParaText(extractParagraphInfo(ch, ctx.styleMap, ctx))
       // 캡션·머리말·주석 문단도 글머리표·번호를 한컴이 그린다 (추진일정 캡션 "※ 상기 추진일정…",
       // 한컴 PDF 실렌더). 본문·글상자 경로와 같이 텍스트 유무와 무관하게 불러 번호 카운터를 소비
       const ph = resolveParaHeading(ch, ctx)
@@ -535,7 +543,7 @@ function drawTextParaTexts(para: Element, ctx: WalkCtx): string[] {
       if (tag === "tbl" || tag === "footNote" || tag === "endNote" || tag === "hiddenComment") continue
       if (tag === "drawText") { if (!inDrawText) visit(ch, depth + 1, true); continue }
       if (inDrawText && (tag === "p" || tag === "para")) {
-        let t = extractParagraphInfo(ch, ctx.styleMap, ctx).text.trim()
+        let t = shownParaText(extractParagraphInfo(ch, ctx.styleMap, ctx)).trim()
         const ph = resolveParaHeading(ch, ctx)
         if (t && ph?.prefix) t = ph.prefix + " " + t
         if (t) out.push(t)
@@ -707,6 +715,8 @@ function extractDrawTextStory(drawTextNode: Node, blocks: IRBlock[], ctx: WalkCt
           if (info.href) block.href = info.href
           if (info.footnote) block.footnoteText = info.footnote
           if (info.footnoteBlocks) block.footnoteBlocks = info.footnoteBlocks
+          // 미기입 누름틀 안내문은 본문 문단처럼 안내문 표시 span 으로 — 마크다운에서 빠지고 IR 글엔 남는다
+          if (info.placeholderSpans) block.spans = withPrefixSpan(info.placeholderSpans, ph?.prefix)
           blocks.push(block)
         }
         // 글상자 안 문단에 포함된 표/도형도 재귀 처리 — 조직도용 "글상자 안 표" 보존
