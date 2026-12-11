@@ -71,6 +71,19 @@ test("라. h2 없는 기안문의 h3 는 종전처럼 1. 단계", async () => {
   assert.deepEqual(["첫 절", "항목", "둘째 절"].map((n) => markerOf(list, n)), ["1.", "가.", "2."])
 })
 
+/** 마. (의심 확인) 8단계(㉮)보다 깊은 항목은 ㉮ 로 맞추면서 경고가 없었다. 시행규칙 제2조의 항목은 8단계까지라 알린다 */
+test("마. 8단계를 넘는 항목은 ㉮ 로 맞추고 경고", async () => {
+  const deep = Array.from({ length: 10 }, (_, d) => `${"  ".repeat(d)}- 단계${d + 1}\n${"  ".repeat(d)}- 단계${d + 1}둘\n`).join("")
+  const warnings: string[] = []
+  const list = await items(`# 제목\n\n${deep}`, { preset: "official" }, warnings)
+  // 9·10단계는 8단계 형제로 이어 매긴다(㉮ ㉯ | ㉰ ㉱ | ㉲ ㉳)
+  assert.deepEqual(["단계8", "단계9", "단계10"].map((n) => markerOf(list, n)), ["㉮", "㉰", "㉲"])
+  assert.ok(warnings.some((w) => /8단계/.test(w)), warnings.join(" / "))
+  const ok: string[] = []
+  await items("# 제목\n\n- 하나\n  - 둘\n", { preset: "official" }, ok)
+  assert.ok(!ok.some((w) => /8단계/.test(w)))
+})
+
 test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
   const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
   assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])

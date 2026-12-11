@@ -132,6 +132,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   const raw: Outline = gaejosik ? pre : buildOutline(blocks, { gaejosik: false, consumeTitle: true, summaryFromQuote: false })
   // 문자 다듬기(날짜·금액 묶음 빈칸, ‘’“”) — 폭 계산·방출이 같은 문자열을 보도록 조판 전에
   const outline: Outline = { ...raw, title: raw.title && polishGongmunText(raw.title), nodes: raw.nodes.map(polishNode) }
+  if (outline.overDepth) warnings.push(`항목이 8단계보다 깊어 8단계로 맞췄습니다(${outline.overDepth}개). 항목 부호는 8단계(1. 가. 1) 가) (1) (가) ① ㉮)까지입니다(시행규칙 제2조): 단계를 줄이세요`)
   // 끝 표시를 켠 문서: 원고가 직접 쓴 본문 끝 "끝." 도 앞 글과 2타(한 칸·세 칸·붙여 쓴 것). 마지막 글 노드는 아래 lastTextNode 와 같은 기준
   if (g.endMark) {
     let k = outline.nodes.length - 1

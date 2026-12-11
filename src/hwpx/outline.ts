@@ -179,6 +179,8 @@ export interface Outline {
   numbered: boolean
   /** 장(h2) 수 */
   chapters: number
+  /** 8단계보다 깊어 8단계로 맞춘 목록 항목 수 */
+  overDepth: number
 }
 
 export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
@@ -189,6 +191,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   let lastItemDepth = -1  // 마지막 항목 depth (참고·표 들여쓰기 기준)
   let seenBody = false    // 제목·요약 이후 본문(항목·장) 시작 여부
   let hasBoxMarkers = false
+  let overDepth = 0
 
   /**
    * 업무보고(headingFrames): 부호 없는 마크다운 리스트는 직전 명시 부호 항목의 한 단계 아래에서 시작한다
@@ -274,6 +277,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
           base = listBase
           indent = Math.max(0, indent - listIndent)
         }
+        if (base + indent > 7) overDepth++
         pushItem(Math.min(base + indent, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false)
         if (orderedKey) orderedDepth.set(orderedKey, Math.min(base + indent, 7))
         break
@@ -321,5 +325,5 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         seenBody = true
     }
   }
-  return { title, nodes, hasBoxMarkers, numbered: !!ranks, chapters }
+  return { title, nodes, hasBoxMarkers, numbered: !!ranks, chapters, overDepth }
 }
