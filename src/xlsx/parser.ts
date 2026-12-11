@@ -164,7 +164,7 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
 // ─── 날짜 서식 판정 ────────────────────────────────────
 
 /**
- * 날짜 서식 셀의 종류 — "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이).
+ * 날짜 서식 셀의 종류: "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이).
  * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다
  */
 export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}`

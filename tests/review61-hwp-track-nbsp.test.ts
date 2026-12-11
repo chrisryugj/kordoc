@@ -1,8 +1,8 @@
 /**
- * 61차 리뷰: HWP 5.x 변경 추적으로 지운 구간의 묶음 빈칸(0x1e)·고정폭 빈칸(0x1f)이 지움에서 빠진다.
- * 파서(record.ts appendParaText)는 지운 구간에서 0x20 이상 글자·탭·강제 줄 나눔만 숨겨, 지운 "삭제된글\u001e" 의 묶음 빈칸이
- * U+00A0 으로 남는다: "앞글 삭제된글\u001e뒷글" → "앞글  뒷글"(HWPX 는 deleteBegin~deleteEnd 사이 hp:nbSpace 도 숨긴다).
- * HWP 패치의 지움 수락(hwp5-track-accept.ts)도 같은 규칙이라 패치본에 그 빈칸이 남는다.
+ * 61차 리뷰: HWP 5.x 변경 추적으로 지운 구간의 묶음 빈칸(0x1e)·고정폭 빈칸(0x1f)이 지움에서 빠졌다.
+ * 파서(record.ts appendParaText)는 지운 구간에서 0x20 이상 글자·탭·강제 줄 나눔만 숨겨, 지운 "삭제된글 + 0x1e" 의 묶음 빈칸이
+ * U+00A0 으로 남았다: "앞글 [삭제된글 + 0x1e]뒷글" 이 빈칸 둘이 든 "앞글", "뒷글" 사이(HWPX 는 deleteBegin~deleteEnd 사이 hp:nbSpace 도 숨긴다).
+ * HWP 패치의 지움 수락(hwp5-track-accept.ts)도 같은 규칙이라 패치본에 그 빈칸이 남았다.
  * 지운 구간의 묶음·고정폭 빈칸도 글자로 숨기고(파서), 수락에서 지운다(패치). HWPX 쪽은 review61-track-del-ctrl-hwpx
  */
 import { test } from "node:test"
