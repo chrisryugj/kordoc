@@ -1030,6 +1030,10 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         // 로 래핑. 실패/빈 스크립트면 무시 (대체 텍스트 누출 방지).
         case "equation": {
           if (isInDeletedRange(ctx)) break
+          // 수식 캡션 — 차트·OLE 캡션처럼 글자 걷기로(위·왼쪽 캡션은 수식 앞, 아래·오른쪽은 뒤). 종전엔 스크립트만 읽어 캡션이 빠졌다
+          const eqCaption = findChildByLocalName(child, "caption")
+          const captionFirst = /^(?:TOP|LEFT)$/.test(eqCaption?.getAttribute("side") ?? "")
+          if (eqCaption && captionFirst) { walk(eqCaption, depth + 1); text += " " }
           const script = findChildByLocalName(child, "script")
           const raw = script ? extractTextFromNode(script) : ""
           if (raw.trim()) {
@@ -1048,6 +1052,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
               }
             }
           }
+          if (eqCaption && !captionFirst) { text += " "; walk(eqCaption, depth + 1) }
           break
         }
 

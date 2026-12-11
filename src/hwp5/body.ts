@@ -4,7 +4,7 @@ import { tidyScriptTags } from "../script-tags.js"
 import {
   createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
   TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
-  TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_FOOTNOTE_SHAPE, type HwpRecord, type HwpDocInfo, type IndexedControlResolver,
+  TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_FOOTNOTE_SHAPE, TAG_EQEDIT, type HwpRecord, type HwpDocInfo, type IndexedControlResolver,
 } from "./record.js"
 import { expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
 import {
@@ -347,7 +347,19 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       // 변환 실패는 그 수식만 버리고 경고(HWPX 와 같다). 종전엔 예외가 구역 읽기까지 올라가 구역 하나가 통째로 빠졌다
       try {
         const eq = extractEquationFromSlice(records, ctrl.childStart, ctrl.childEnd)
-        if (eq) ctrl.inlineText = eq
+        // 수식 캡션: EQEDIT 앞 LIST_HEADER 문단(HWPX hp:equation > hp:caption 과 같은 글). 캡션 방향(속성 u32@8 아래 2비트) 왼쪽·위면 수식 앞
+        let cap = ""
+        let first = false
+        for (let i = ctrl.childStart; i < ctrl.childEnd && records[i].tagId !== TAG_EQEDIT; i++) {
+          if (records[i].tagId !== TAG_LIST_HEADER) continue
+          let end = i + 1
+          while (end < ctrl.childEnd && records[end].tagId !== TAG_EQEDIT) end++
+          cap = blocksPlainText(parseParagraphList(records, i + 1, end, { ...ctx, depth: ctx.depth + 1 }), " ").trim()
+          first = records[i].data.length >= 12 && (records[i].data.readUInt32LE(8) & 3) % 2 === 0
+          break
+        }
+        const parts = cap ? (first ? [cap, eq] : [eq, cap]) : [eq]
+        if (eq || cap) ctrl.inlineText = parts.filter(Boolean).join(" ")
       } catch {
         ctx.warnings.push({ page: ctx.page, message: "수식 LaTeX 변환 실패: 수식 텍스트 제외", code: "PARTIAL_PARSE" })
       }
