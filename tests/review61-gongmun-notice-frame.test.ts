@@ -1,0 +1,66 @@
+/**
+ * 61차 리뷰: 통지(notice) 공고 두문·결문(noticeHead)이 v5 엔진에서 깨졌다.
+ *  가. 날짜·발신명의 문단이 구 생성기 정적 paraPr 번호(GONGMUN_RIGHT=17)를 썼다. v5 는 레지스트리가 paraPr 8번부터 발급해
+ *      17 은 없는 번호(작은 문서)이거나 다른 문단 서식(큰 문서)이었다. 스펙 (h): 날짜 RIGHT → 발신명의 bold RIGHT, 공고번호 본문 크기 bold.
+ *  나. endMark 를 켜면 "끝." 이 발신명의(결문) 뒤에 붙었다. 끝 표시는 본문 마지막 단락 뒤(스펙 (d)).
+ */
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import JSZip from "jszip"
+import { markdownToHwpx } from "../src/index.js"
+
+async function gen(md: string, gongmun: Record<string, unknown>): Promise<{ sec: string; head: string }> {
+  const zip = await JSZip.loadAsync(await markdownToHwpx(md, { gongmun: gongmun as never }))
+  return { sec: await zip.file("Contents/section0.xml")!.async("string"), head: await zip.file("Contents/header.xml")!.async("string") }
+}
+
+/** 글 needle 이 든 최상위 문단의 paraPrIDRef·마지막 run 의 charPrIDRef */
+function idsOf(sec: string, needle: string): { para: string; char: string } | null {
+  for (const m of sec.matchAll(/<hp:p\b([^>]*)>((?:(?!<hp:p\b)[\s\S])*?)<\/hp:p>/g)) {
+    if (!m[2].includes(needle)) continue
+    const runs = [...m[2].matchAll(/<hp:run charPrIDRef="(\d+)"/g)]
+    return { para: m[1].match(/paraPrIDRef="(\d+)"/)![1], char: runs[runs.length - 1][1] }
+  }
+  return null
+}
+const alignOf = (head: string, id: string) => head.match(new RegExp(`<hh:paraPr id="${id}"[\\s\\S]*?</hh:paraPr>`))?.[0].match(/horizontal="(\w+)"/)?.[1] ?? null
+const charOf = (head: string, id: string) => head.match(new RegExp(`<hh:charPr id="${id}"[\\s\\S]*?</hh:charPr>`))?.[0] ?? ""
+
+const NOTICE = { no: "공고 제2026-1호", date: "2026. 12. 11.", sender: "광진구청장" }
+
+test("가. 작은 통지: 발신명의 문단 paraPr 가 header 에 있고 오른쪽 정렬", async () => {
+  const { sec, head } = await gen("# 공고 제목\n\n1. 사업 개요\n2. 신청 방법\n", { preset: "notice", noticeHead: NOTICE })
+  const ids = idsOf(sec, "광진구청장")
+  assert.ok(ids, "발신명의 문단 없음")
+  assert.equal(alignOf(head, ids!.para), "RIGHT", `발신명의 paraPrIDRef=${ids!.para} 가 header 에 없거나 RIGHT 가 아님`)
+})
+
+test("가. 큰 통지: 날짜 문단이 다른 문단 서식(번호 충돌)을 빌리지 않고 오른쪽 정렬", async () => {
+  const body = Array.from({ length: 6 }, (_, i) => `## 장 ${i + 1}\n\n- 항목 ${i}\n  - 세부 ${i}\n    - 더 세부 ${i}\n\n※ 참고 ${i}\n`).join("\n")
+  const { sec, head } = await gen(`# 공고 제목\n\n${body}\n붙임  신청서 1부.\n`, { preset: "notice", noticeHead: NOTICE })
+  const ids = idsOf(sec, "2026.")
+  assert.ok(ids)
+  assert.equal(alignOf(head, ids!.para), "RIGHT", `날짜 paraPrIDRef=${ids!.para} 정렬`)
+})
+
+test("가. 공고번호·날짜·발신명의는 본문 글꼴·크기(번호·발신명의 굵게)", async () => {
+  const { sec, head } = await gen("# 공고 제목\n\n1. 사업 개요\n2. 신청 방법\n", { preset: "notice", noticeHead: NOTICE })
+  const body = charOf(head, idsOf(sec, "사업 개요")!.char)
+  const h = body.match(/height="(\d+)"/)![1]
+  const face = body.match(/<hh:fontRef hangul="(\d+)"/)![1]
+  for (const [needle, bold] of [["공고 제2026-1호", true], ["2026. 12. 11.", false], ["광진구청장", true]] as const) {
+    const c = charOf(head, idsOf(sec, needle)!.char)
+    assert.equal(c.match(/height="(\d+)"/)![1], h, `${needle} 크기`)
+    assert.equal(c.match(/<hh:fontRef hangul="(\d+)"/)![1], face, `${needle} 글꼴`)
+    assert.equal(/<hh:bold\/>/.test(c), bold, `${needle} 굵기`)
+  }
+})
+
+test("나. 통지 + endMark: 끝. 은 발신명의(결문)보다 앞", async () => {
+  const { sec } = await gen("# 공고 제목\n\n1. 사업 개요\n2. 신청 방법\n", { preset: "notice", endMark: true, noticeHead: NOTICE })
+  const end = sec.indexOf("  끝.")
+  const date = sec.indexOf("2026.")
+  const sender = sec.indexOf("광진구청장")
+  assert.ok(end >= 0 && sender >= 0 && date >= 0)
+  assert.ok(end < date && end < sender, "끝. 이 날짜·발신명의 뒤에 있다")
+})

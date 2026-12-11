@@ -61,8 +61,8 @@ export function docframeCharPrXmls(base: number, richAssets: boolean): string[] 
 
 // ─── 문단 헬퍼 ──────────────────────────────────────
 
-function blank(): string {
-  return `<hp:p paraPrIDRef="${PARA_NORMAL}" styleIDRef="0"><hp:run charPrIDRef="${CHAR_NORMAL}"><hp:t></hp:t></hp:run></hp:p>`
+function blank(paraId = PARA_NORMAL, charId = CHAR_NORMAL): string {
+  return `<hp:p paraPrIDRef="${paraId}" styleIDRef="0"><hp:run charPrIDRef="${charId}"><hp:t></hp:t></hp:run></hp:p>`
 }
 
 // 기안문 두문·결문 문단 빌더는 v5(gen-frame-seoul.ts 두문표·결문표)로 대체돼 제거됨
@@ -80,16 +80,23 @@ export function buildReportInfo(g: ResolvedGongmun, ids: DocframeIds): string {
 
 // ─── 공고문 두문·결문 (실측: 바이오헬스 공고문) ─────────
 
-export function buildNoticeHead(g: ResolvedGongmun): string[] {
+/**
+ * 공고문 두문·결문 문단 서식 번호 — 구 경로(gen-section)는 정적 블록. v5(gen-gongmun)는 정적 paraPr 가 0~7 뿐이라
+ * (GONGMUN_RIGHT=17 은 없는 번호이거나 레지스트리가 발급한 다른 서식) 레지스트리가 발급한 번호를 넘긴다
+ */
+export interface NoticeFrameIds { para: number; right: number; char: number; bold: number }
+const NOTICE_STATIC_IDS: NoticeFrameIds = { para: PARA_NORMAL, right: GONGMUN_RIGHT, char: CHAR_NORMAL, bold: CHAR_BOLD }
+
+export function buildNoticeHead(g: ResolvedGongmun, ids: NoticeFrameIds = NOTICE_STATIC_IDS): string[] {
   const n = g.noticeHead!
-  return n.no ? [para(n.no, PARA_NORMAL, CHAR_BOLD), blank()] : []
+  return n.no ? [para(n.no, ids.para, ids.bold), blank(ids.para, ids.char)] : []
 }
 
-export function buildNoticeFoot(g: ResolvedGongmun): string[] {
+export function buildNoticeFoot(g: ResolvedGongmun, ids: NoticeFrameIds = NOTICE_STATIC_IDS): string[] {
   const n = g.noticeHead!
   const out: string[] = []
-  if (n.date) out.push(blank(), para(n.date, GONGMUN_RIGHT, CHAR_NORMAL))
-  if (n.sender) out.push(blank(), para(n.sender, GONGMUN_RIGHT, CHAR_BOLD))
+  if (n.date) out.push(blank(ids.para, ids.char), para(n.date, ids.right, ids.char))
+  if (n.sender) out.push(blank(ids.para, ids.char), para(n.sender, ids.right, ids.bold))
   return out
 }
 

@@ -33,7 +33,7 @@ import { parseChartFence, buildChartSpaceXml, buildChartElementXml } from "./cha
 import { CHART_TABLE_ID_BASE } from "./geometry.js"
 import { PARA_CODE, CHAR_CODE, NS_SECTION, NS_PARA, escapeXml, newPageNumCtrl, pageHidingCtrl } from "./gen-ids.js"
 import { hasEndMark } from "./gen-gongmun-extra.js"
-import { buildNoticeHead, buildNoticeFoot, isInternalApproval } from "./gen-docframe.js"
+import { buildNoticeHead, buildNoticeFoot, isInternalApproval, type NoticeFrameIds } from "./gen-docframe.js"
 import {
   type FrameCtx, buildDocHeadTable, buildDocFootTable, buildReportTitleTable, buildSummaryBox, summaryWarnings,
   buildApprovalSeoul, buildReportCover, splitTitleName, resetFrameTableIds, buildChapterBand, CHAPTER_BAND_DEFAULT,
@@ -170,6 +170,11 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     warnings.push(...summaryWarnings(t, box.lines))
     paras.push(box.xml)
   }
+  /** 공고문 두문·결문(공고번호 좌 굵게·날짜 우·발신명의 우 굵게) — 본문 글꼴·크기(스펙 (h)), 서식 번호는 레지스트리 발급 */
+  const noticeIds = (): NoticeFrameIds => ({
+    para: reg.para({ align: "LEFT", lineSp: scheme.lineSp }), right: reg.para({ align: "RIGHT", lineSp: scheme.lineSp }),
+    char: reg.char({ font: scheme.body.font, pt: scheme.body.pt }), bold: reg.char({ font: scheme.body.font, pt: scheme.body.pt, bold: true }),
+  })
   // ─── 전면부 ───────────────────────────────────────
   const docTitle = polishGongmunText(g.docHead?.title ?? outline.title ?? "")
   const reportInfo = g.reportInfo && polishGongmunText(g.reportInfo)
@@ -250,7 +255,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     else if (!outline.nodes.some((n) => n.kind === "summary")) warnings.push("보고서 요약박스가 없습니다 — 제목 직후 인용문(>)에 보고 목적을 한 문장(쉼표 허용) 3줄 이내 \"…하고자 함\"으로 넣거나 summary 옵션을 지정하세요")
   } else {
     // 통지·회의록 — 제목 가운데 굵게, 공고번호
-    if (g.noticeHead) paras.push(...buildNoticeHead(g))
+    if (g.noticeHead) paras.push(...buildNoticeHead(g, noticeIds()))
     if (g.approval) paras.push(buildApprovalSeoul(g.approval, null, frame))
     if (outline.title) paras.push(generateParagraph(outline.title, reg.para({ align: "CENTER", lineSp: scheme.lineSp, before: 400, after: lineHu(scheme.body) }), reg.char({ font: scheme.frame.titleFont, pt: 20, bold: true }), undefined, 1))
   }
@@ -559,7 +564,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   })
 
   // ─── 후면부 ───────────────────────────────────────
-  if (g.noticeHead) paras.push(...buildNoticeFoot(g))
+  // 끝 표시는 본문 마지막 단락 뒤 — 공고문 날짜·발신명의(결문)보다 앞(스펙 (d))
   if (g.endMark && paras.length > 0) {
     const lastText = lastTextNode && (lastTextNode.kind === "item" || lastTextNode.kind === "para" || lastTextNode.kind === "attach" || lastTextNode.kind === "ref") ? lastTextNode.text : ""
     if (!hasEndMark(lastText)) {
@@ -567,6 +572,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       paras.push(generateParagraph("  끝.", reg.para({ align: "LEFT", lineSp: scheme.lineSp }), reg.char({ font: st.font, pt: st.pt })))
     }
   }
+  if (g.noticeHead) paras.push(...buildNoticeFoot(g, noticeIds()))
   if (preset === "official" && g.docFoot) {
     const f = g.docFoot
     const approvers = (f.approvers ?? [f.drafter, f.reviewer, f.approver].filter((x): x is string => !!x)).map(splitTitleName)
