@@ -67,15 +67,25 @@ function curlQuotes(s: string, before = ""): string {
 /** 코드·링크 대상 구간: 대상은 md-runs 와 같은 꼴(괄호 한 겹, 닫힘 없는 "](" 가 많아도 선형) */
 const KEEP_SEG_RE = new RegExp("(`[^`]*`|\\]\\(" + LINK_DEST + "\\))")
 
+/** 끝의 강조 부호(* _ ~)를 건너뛴 마지막 글자(없으면 "") */
+function lastRealChar(s: string): string {
+  for (let k = s.length - 1; k >= 0; k--) if (s[k] !== "*" && s[k] !== "_" && s[k] !== "~") return s[k]
+  return ""
+}
+
 /** 본문 문자열 다듬기 — 코드·링크 URL 구간은 그대로 */
 export function polishGongmunText(text: string): string {
   if (!text) return text
-  let out = ""
+  const parts: string[] = []
+  // 앞 구간들의 마지막 실글자는 조각마다 이어서 잰다. 구간마다 쌓인 글 전체를 다시 보면(정규식·글자 읽기 모두) 링크 1.6만 개 문단에 1.6초였다
+  let tail = ""
   for (const [i, seg] of text.split(KEEP_SEG_RE).entries()) {
     // "'[링크](url)'" 의 닫는 따옴표처럼 구간 첫머리 따옴표는 앞 구간 끝 글자로 판정한다
-    out += i % 2 === 1 ? seg : curlQuotes(bindSpaces(seg), out.replace(/[*_~]+$/, "").slice(-1))
+    const piece = i % 2 === 1 ? seg : curlQuotes(bindSpaces(seg), tail)
+    parts.push(piece)
+    tail = lastRealChar(piece) || tail
   }
-  return out
+  return parts.join("")
 }
 
 /** 마크다운 블록 다듬기 — 문단·헤딩·항목·인용·GFM 표 셀만(코드·수식·HTML 표 원문은 그대로). 개조식·보도자료 경로용 */
