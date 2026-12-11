@@ -374,6 +374,9 @@ export function parseXlsDocumentSync(
       if (sheet.capped) {
         warnings.push({ page: i + 1, message: `시트 "${meta.name}": 칸이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 칸은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
       }
+      if (sheet.mergesCapped) {
+        warnings.push({ page: i + 1, message: `시트 "${meta.name}": 병합이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 병합은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
+      }
       const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       allBlocks.push(...blocks)
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)

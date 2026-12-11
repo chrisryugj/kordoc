@@ -81,6 +81,27 @@ test("XLS: 시트 칸은 표 칸 상한까지만 담고(capped) 그 뒤 병합�
   assert.equal(small.sheet.capped, undefined)
 })
 
+test("XLS: 병합도 열 끝 밖은 버리고 표 칸 상한까지만 담는다(mergesCapped)", () => {
+  const r = (opcode: number, data: Buffer): BiffRecord => ({ opcode, data, offset: 0 })
+  const mergeRec = (ranges: Array<[number, number, number, number]>) => {
+    const d = Buffer.alloc(2 + ranges.length * 8); d.writeUInt16LE(ranges.length, 0)
+    ranges.forEach(([r1, r2, c1, c2], k) => { d.writeUInt16LE(r1, 2 + k * 8); d.writeUInt16LE(r2, 4 + k * 8); d.writeUInt16LE(c1, 6 + k * 8); d.writeUInt16LE(c2, 8 + k * 8) })
+    return r(0x00e5, d)
+  }
+  const head = mergeRec([[0, 1, 300, 301], [0, 1, 1, 2]]) // 열 300 병합은 버린다
+  const full = mergeRec(Array.from({ length: 1027 }, (_, k) => [k * 2, k * 2 + 1, 0, 1] as [number, number, number, number]))
+  const records: BiffRecord[] = [r(0x0809, Buffer.alloc(16)), head]
+  for (let i = 0; i < Math.ceil(MAX_TABLE_CELLS / 1027) + 2; i++) records.push(full)
+  records.push(r(0x000a, Buffer.alloc(0)))
+  const { sheet } = extractSheetCells(records, 0, [])
+  assert.equal(sheet.merges.length, MAX_TABLE_CELLS)
+  assert.equal(sheet.mergesCapped, true)
+  assert.deepEqual(sheet.merges[0], { r1: 0, c1: 1, r2: 1, c2: 2 })
+  const small = extractSheetCells([records[0], head, records.at(-1)!], 0, []).sheet
+  assert.equal(small.merges.length, 1)
+  assert.equal(small.mergesCapped, undefined)
+})
+
 test("XLS: 메모 없는 시트는 칸을 훑지 않는다(칸 Map 을 만들지 않는다)", () => {
   const records: BiffRecord[] = [{ opcode: 0x0809, data: Buffer.alloc(16), offset: 0 }, { opcode: 0x000a, data: Buffer.alloc(0), offset: 0 }]
   const untouchable = new Proxy([], { get() { throw new Error("칸을 훑었다") } })

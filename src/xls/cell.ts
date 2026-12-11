@@ -55,6 +55,8 @@ export interface RawSheet {
   merges: MergeRange[]
   /** 칸이 표 칸 상한(MAX_TABLE_CELLS)에 닿아 뒤 칸을 담지 않았다 */
   capped?: boolean
+  /** 병합이 표 칸 상한에 닿아 뒤 병합을 담지 않았다 */
+  mergesCapped?: boolean
 }
 
 /** BIFF8 열 끝(IV): 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
@@ -182,8 +184,8 @@ export function extractSheetCells(
   const escapedSst = new Map<number, string>()
   // 칸은 BIFF8 열 끝 안만, 시트마다 표 칸 상한까지만 담는다. 종전엔 밖 칸도 객체로 다 만든 뒤 표로 펼 때 버려, MULRK 레코드
   // (칸 10,920개)로 된 16.5MB XLS 가 RSS 953MB, 열 256 안 칸만 31MB 면 2.2GB 였다. 상한에 닿으면 뒤 칸은 건너뛰고 병합만 더 읽는다
-  let capped = false
-  const add = (row: number, col: number, value: CellValue): void => {
+  let capped = false, mergesCapped = false
+  const add =(row: number, col: number, value: CellValue): void => {
     if (col >= BIFF8_COLS) return
     if (cells.length >= MAX_TABLE_CELLS) { capped = true; return }
     cells.push({ row, col, value })
@@ -295,8 +297,12 @@ export function extractSheetCells(
             const r2 = rec.data.readUInt16LE(off + 2)
             const c1 = rec.data.readUInt16LE(off + 4)
             const c2 = rec.data.readUInt16LE(off + 6)
-            merges.push({ r1, c1, r2, c2 })
             off += 8
+            // 칸처럼 열 끝 밖 병합은 버리고 표 칸 상한까지만 담는다(병합 하나가 칸 하나를 머리로 가지므로 그 밖은 쓰이지 않는다).
+            // 종전엔 레코드마다 병합 1,027개를 다 객체로 만들어 8.3MB XLS(병합 102만 개)가 RSS 342MB 로, 크기에 비례해 늘었다
+            if (c1 >= BIFF8_COLS) continue
+            if (merges.length >= MAX_TABLE_CELLS) { mergesCapped = true; break }
+            merges.push({ r1, c1, r2, c2 })
           }
         }
         break
@@ -310,7 +316,7 @@ export function extractSheetCells(
   }
 
   return {
-    sheet: { bofOffset, cells, merges, ...(capped ? { capped } : {}) },
+    sheet: { bofOffset, cells, merges, ...(capped ? { capped } : {}), ...(mergesCapped ? { mergesCapped } : {}) },
     endIndex: i,
   }
 }
