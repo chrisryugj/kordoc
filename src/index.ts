@@ -117,6 +117,7 @@ export async function fillForm(
 // ─── 게임체인저 API ─────────────────────────────────
 
 export { compare, diffBlocks } from "./diff/compare.js"
+export type { DiffBlocksOptions } from "./diff/compare.js"
 export { extractFormFields, isLabelCell, extractFormSchema, inferFieldType } from "./form/recognize.js"
 export type { FormFieldType, FormFieldSchema, FormSchemaResult } from "./form/recognize.js"
 export { fillFormFields } from "./form/filler.js"

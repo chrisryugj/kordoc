@@ -33,15 +33,27 @@ export async function compare(
   if (!resultA.success) throw new KordocError(`문서A 파싱 실패: ${resultA.error}`)
   if (!resultB.success) throw new KordocError(`문서B 파싱 실패: ${resultB.error}`)
 
-  return diffBlocks(resultA.blocks, resultB.blocks)
+  // 강조·인용·그림 설명은 형식마다 읽는 정도가 달라(PDF 는 굵게를 다르게 읽고 인용·그림 설명이 없다) 형식이 같을 때만 견준다
+  return diffBlocks(resultA.blocks, resultB.blocks, { markup: resultA.fileType === resultB.fileType })
+}
+
+/** diffBlocks 옵션 */
+export interface DiffBlocksOptions {
+  /**
+   * 마크다운에 보이는 꾸밈(인라인 강조 span·인용·그림 설명)만 바뀐 블록도 바뀜으로 본다 (기본 켬).
+   * 형식이 다른 두 문서(HWP ↔ PDF 등)는 형식마다 이 값을 읽는 정도가 달라 가짜 바뀜이 나므로 끈다(compare 는 형식이 다르면 끈다)
+   */
+  markup?: boolean
 }
 
 /**
  * IRBlock[] 간 diff: 정규화한 글(표는 차원과 모든 칸 글)이 같은 블록을 기준점으로 맞추고(Myers),
  * 기준점 사이 블록만 유사도로 짝짓는다. unchanged 는 글이 같은 짝뿐이고, 나머지 짝은 modified 와 실제 유사도
  */
-export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
-  const left = blocksA.map(prepareBlock), right = blocksB.map(prepareBlock)
+export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[], options?: DiffBlocksOptions): DiffResult {
+  const markup = options?.markup ?? true
+  const prep = (b: IRBlock) => prepareBlock(b, markup)
+  const left = blocksA.map(prep), right = blocksB.map(prep)
   const ids = new Map<string, number>()
   const idOf = ({ key }: ComparisonBlock): number => {
     let id = ids.get(key)
@@ -95,27 +107,33 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
 }
 
 /**
- * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글·병합 크기,
- * 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록),
+ * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글·병합 크기·칸 안 표,
+ * 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록, markup 이면 강조 span·인용·그림 설명),
  * norm 은 유사도를 잴 정규화 글(표는 칸 글 이음, 각주 글과 하위 항목·각주 속 블록 글을 뒤에 이음), dims 는 표 칸 수
  */
-function prepareBlock(block: IRBlock): ComparisonBlock {
+function prepareBlock(block: IRBlock, markup: boolean): ComparisonBlock {
   const structuredList = block.type === "list" && block.listMarker !== undefined
   const text = structuredList && !block.text?.trim() ? listBodyText(block) : block.text
   const listMarkdown = structuredList ? blocksToMarkdown([block]) : undefined
   const table = block.type === "table" ? block.table : undefined
   const own = normalize(text ?? (table ? tableText(table) : ""))
-  // 표 칸은 글과 병합 크기(1×1 이 아닐 때만): 종전엔 병합만 바뀐 표(<td colspan="2"> ↔ 빈 칸 둘)를 unchanged 로 냈다
+  // 표 칸은 글과 병합 크기(1×1 이 아닐 때만): 종전엔 병합만 바뀐 표(<td colspan="2"> ↔ 빈 칸 둘)를 unchanged 로 냈다.
+  // 칸 안 표(cell.blocks)도 그 key 로 본다 — 칸 글은 안쪽 표 글만 담아 안쪽 병합만 바뀐 표가 unchanged 였다. markup 이면 칸 문단 강조도
   const span = (cell: IRCell | undefined): string => cell && ((cell.colSpan ?? 1) !== 1 || (cell.rowSpan ?? 1) !== 1) ? `\u0004${cell.colSpan ?? 1},${cell.rowSpan ?? 1}` : ""
+  const inner = (cell: IRCell | undefined): string => {
+    let s = ""
+    for (const b of cell?.blocks ?? []) s += b.type === "table" ? `\u0005${prepareBlock(b, markup).key}` : markup ? markupKey(b) : ""
+    return s
+  }
   const content = listMarkdown !== undefined ? `L${listMarkdown}`
-    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "") + span(cell)).join("\u0000")).join("\u0001")}`
+    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "") + span(cell) + inner(cell)).join("\u0000")).join("\u0001")}`
     : `P${own}`
   // 구조 목록 마크다운은 각주·하위 항목을 이미 담는다. 그 밖엔 글 key 에 없던 것을 따로 더한다
   // (종전엔 각주·헤딩 단계·링크·목록 종류·부호 없는 목록 하위 항목만 바뀐 블록을 unchanged 로 냈다)
-  const nested = listMarkdown === undefined ? [...block.children ?? [], ...block.footnoteBlocks ?? []].map(prepareBlock) : []
+  const nested = listMarkdown === undefined ? [...block.children ?? [], ...block.footnoteBlocks ?? []].map(b => prepareBlock(b, markup)) : []
   const note = listMarkdown === undefined ? normalize(block.footnoteText ?? "") : ""
   const attrs = listMarkdown === undefined
-    ? `\u0002${block.type === "heading" ? block.level ?? "" : ""}\u0002${block.href ?? ""}\u0002${block.type === "list" ? block.listType ?? "" : ""}\u0002${note}\u0002${nested.map(n => n.key).join("\u0003")}`
+    ? `\u0002${block.type === "heading" ? block.level ?? "" : ""}\u0002${block.href ?? ""}\u0002${block.type === "list" ? block.listType ?? "" : ""}\u0002${note}\u0002${nested.map(n => n.key).join("\u0003")}${markup ? markupKey(block) : ""}`
     : ""
   const norm = [own, note, ...nested.map(n => n.norm)].filter(Boolean).join(" ")
   return {
@@ -127,6 +145,26 @@ function prepareBlock(block: IRBlock): ComparisonBlock {
     dims: table && text === undefined ? table.rows * table.cols : undefined,
     textless: text === undefined && !table,
   }
+}
+
+/**
+ * 마크다운에 보이는 꾸밈 — 강조가 걸린 span 마다 (앞 글의 공백 아닌 글자 수, 강조 종류, 정규화 글), 그리고 인용·그림 설명.
+ * 자리를 공백 아닌 글자 수로 재서 공백만 다른 두 블록(글 key 는 같다)이 강조 자리 때문에 갈리지 않는다. 강조 없는 span 은 보지 않고,
+ * 이웃한 같은 강조 span 은 하나로 본다(run 을 어디서 갈랐는지는 보이지 않는다)
+ */
+function markupKey(block: IRBlock): string {
+  let s = "", at = 0, runAt = 0, runKind = "", runText = ""
+  const flush = () => { if (runKind && normalize(runText)) s += `\u0006${runAt}:${runKind}:${normalize(runText)}` }
+  for (const sp of block.spans ?? []) {
+    const kind = `${sp.bold ? "b" : ""}${sp.italic ? "i" : ""}${sp.strike ? "s" : ""}${sp.underline ? "u" : ""}${sp.code ? "c" : ""}${sp.placeholder ? "p" : ""}`
+    if (kind !== runKind) { flush(); runKind = kind; runAt = at; runText = "" }
+    runText += sp.text
+    at += sp.text.replace(/\s+/g, "").length
+  }
+  flush()
+  if (block.quote) s += "\u0007q"
+  if (block.alt) s += `\u0007a${normalize(block.alt)}`
+  return s
 }
 
 function listBodyText(block: IRBlock): string {
