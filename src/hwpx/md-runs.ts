@@ -394,7 +394,11 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // down, 감소=매칭 조상 레벨로 복귀. 4칸 한 단계가 depth 2로 튀거나 탭 자식이
     // 형제로 붕괴하는 것 방지, 2칸 그리드 입력의 depth는 종전과 동일 (v4.0.5)
     const listLine = line.replace(/^[\t ]+/, ws => ws.replace(/\t/g, "  "))
-    const listMatch = listLine.match(/^(\s*)([-*+]|\d+[.)]) (.+)$/)
+    const listHead = listLine.match(/^(\s*)([-*+]|\d+[.)]) (.+)$/)
+    // 날짜 줄("2026. 10. 20."·"2026. 10."·자리표시 "2026. ○. ○.")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 아웃라인이
+    // "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄)
+    const dateLine = !!listHead && /^(?:19|20)\d{2}\.$/.test(listHead[2]) && /^(?:\d{1,2}|○{1,2})\.(?=\s|$|[(（~∼])/.test(listHead[3])
+    const listMatch = dateLine ? null : listHead
     if (listMatch) {
       // 리스트 run이 끊겼으면(직전 블록이 리스트 아님) 스택 초기화 — 빈 줄은 run 유지
       if (blocks.length === 0 || blocks[blocks.length - 1].type !== "list_item") listStack.length = 0
