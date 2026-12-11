@@ -57,9 +57,46 @@ describe("61차 수식: 점 이름 OF", () => {
     assert.doesNotMatch(md, /HULK/, md)
   })
 
-  it("root 지수 묶음 바로 뒤의 OF 는 대소문자 없이 of", () => {
+  it("root 지수 묶음 바로 뒤의 OF 는 대소문자 없이 of(회귀 막이)", () => {
     assert.equal(tex("ROOT {3} OF {x}"), "\\sqrt[ 3 ]{ x }")
     assert.equal(tex("root 3 OF x"), "\\sqrt[ 3 ]{ x }")
     assert.equal(tex("root {root {2} OF {3}} OF {x}"), "\\sqrt[ \\sqrt[ 2 ]{ 3 }]{ x }")
+  })
+})
+
+// 근거: 3-11월 실전 통합 2022 한컴 PDF — "LEQm LEQ" 가 "≤ m ≤"(m 한 글자 폭), "RMN" 이 로만체 "N"(4곳), "BARX" 가 막대 X 한 글자,
+// "tanx"·"sinx"·"cosx" 가 로만체 함수 이름 + x 한 글자, "x^2 overa^2 + y^2 overb^2" 가 분수로 쌓임
+describe("61차 수식: 명령 머리에 붙은 변수", () => {
+  it("LEQm·leqb·RMN·BARX·tanx·overa 는 명령과 변수로", () => {
+    assert.equal(tex("746.1 LEQm LEQ 755.9"), "746.1 \\leq m \\leq 755.9")
+    assert.equal(tex("a leq m leqb"), "a \\leq m \\leq b")
+    assert.equal(tex("RMN LEFT ( m,~ sigma RIGHT )"), "N \\left ( m,~ \\sigma \\right )")
+    assert.equal(tex("BARX =751"), "\\overline{ X } =751")
+    assert.equal(tex("sec ^{2} x+tanx"), "\\sec ^ { 2 } x+ \\tan x")
+    assert.equal(tex("x^2 overa ^2 + y^2 overb ^2 =1"), "\\frac{ x ^ { 2 } } { a ^ { 2 } } + \\frac{ y ^ { 2 } } { b ^ { 2 } } =1")
+    assert.equal(tex("dy overdx"), "\\frac{ dy } { dx }")
+  })
+
+  it("숫자 앞 대문자 구조 예약어도 뗀다: { ROOT7} over { 4} → √7/4", () => {
+    assert.equal(tex("{ ROOT7} over { 4}"), "\\frac{ \\sqrt{ 7 } } { 4 }")
+  })
+
+  it("over 앞뒤 항목에 붙은 괄호는 따로 — \\left 뒤에 \\frac 이 오지 않는다", () => {
+    assert.equal(tex("LEFT (x overy RIGHT )"), "\\left ( \\frac{ x } { y } \\right )")
+    assert.equal(tex("a over (x+1)"), "\\frac{ a } { (x+1) }")
+  })
+
+  it("확인하지 못한 머리는 종전대로: lnx·lnt·pix·itm, 쌍곡 함수 cosh 는 떼지 않는다", () => {
+    assert.equal(tex("lnx"), "lnx")
+    assert.equal(tex("f(lnt)"), "f(lnt)")
+    assert.equal(tex("sin pix"), "\\sin pix")
+    assert.equal(tex("itm"), "itm")
+    assert.equal(tex("cosh x"), "cosh x")
+    assert.equal(tex("overline"), "overline")
+  })
+
+  it("HWPX 수식도 같은 변환", async () => {
+    const md = await mdOfEquation("746.1 LEQm LEQ 755.9")
+    assert.doesNotMatch(md, /LEQm/, md)
   })
 })

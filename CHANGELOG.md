@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HWP 양식 개체: 선택 상자·라디오 단추 컨트롤을 통째로 건너뛰어 같은 문서의 HWPX 판에 나오는 "☐ 원천기술형"·"☑ 혁신제품형" 이 HWP 에서는 하나도 안 나왔다(rhwp form-002.hwp 상자 0개). 양식 개체 레코드의 캡션·값과 개체 폭을 읽어 HWPX 와 같은 글로 낸다(form-002 상자 180개가 HWPX 판과 차례·글 모두 같다). 캡션의 리터럴 `$`·`<` 는 본문 글과 같은 표지를 거친다
 - 수식(HWPX·HWP 공용): 정본 표에 대문자로만 있는 명령을 소문자로 쓰면(cdots·leq·bullet·smallprod, 붙여 쓴 "cdotscdots"·"leq6") 글자로 흘렀다. 한컴 수식 편집기처럼 대소문자 없이 읽는다(대소문자로 뜻이 다른 alpha·ALPHA, larrow·LARROW 는 그대로). 시험지 4종의 cdots 를 대소문자 없이 센 수가 한컴 PDF "⋯" 수와 같다(21·65·26·12), smallprod 2 ↔ "∏" 2. 코퍼스 고유 수식 4,637종 중 23종(197곳)이 바뀌고 모두 이 꼴이다
 - 수식: 점 이름 "OF" 를 근호 예약어 of 로 접어 "rm bar OF" 가 `HULKBAR of`(내부 변환 표지가 마크다운에 나옴), "{bar{OF}}" 가 `\overline{ of }` 였다(한컴 PDF "OE OF"). of 는 root 지수 묶음 바로 뒤에서만 대소문자 없이 예약어로 읽는다. 코퍼스 변환 표지 누출 17곳 → 4곳(남은 4곳은 원문 괄호 짝이 맞지 않는 식)
+- 수식: 명령 뒤에 변수를 붙여 쓴 꼴("LEQm"·"leqb"·"RMN"·"BARX"·"tanx"·"sinx"·"cosx"·"x^2 overa^2"·"dy overdx")과 숫자 앞 대문자 예약어("{ ROOT7} over { 4}")를 글자로 흘렸다. 한컴 PDF 짝(3-11월 실전 통합 2022)에서 명령과 변수로 그린 것을 확인한 머리(over·LEQ·RM·BAR·tan·sin·cos)만 뗀다: "≤ m ≤"(m 한 글자 폭), 로만체 "N" 4곳, 막대 X 한 글자, 로만체 "tan"·"sin"·"cos" 뒤 x 한 글자, 분수로 쌓인 x²/a². 확인하지 못한 머리(ln·log·pi·it)는 종전대로 나누지 않는다("lnx"), 쌍곡 함수 sinh·cosh·tanh 도 그대로. over 앞뒤 항목에 붙은 괄호("LEFT (x over y RIGHT )")는 떼어 `\left` 뒤에 `\frac` 이 오지 않게 한다. 코퍼스 고유 수식 43종(363곳)이 더 바뀌고 모두 이 꼴이다
 
 ## [4.25.79] - 2026-12-11
 
