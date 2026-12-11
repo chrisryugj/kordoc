@@ -7,9 +7,43 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
-import { parse } from "../src/index.js"
+import JSZip from "jszip"
+import { markdownToHwpx, parse } from "../src/index.js"
+import { parseSection } from "../src/hwp5/body.js"
+import { TAG_CTRL_HEADER, TAG_PARA_HEADER, TAG_SHAPE_COMPONENT, type HwpRecord } from "../src/hwp5/record.js"
+import type { ParseWarning } from "../src/types.js"
 
 const ab = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer
+
+async function hwpxWithRun(runInner: string): Promise<ArrayBuffer> {
+  const zip = await JSZip.loadAsync(await markdownToHwpx("MARKERTEXT"))
+  const xml = (await zip.file("Contents/section0.xml")!.async("string")).replace("<hp:t>MARKERTEXT</hp:t>", () => runInner)
+  zip.file("Contents/section0.xml", xml)
+  return ab(await zip.generateAsync({ type: "uint8array" }))
+}
+
+// 글맵시: 글이 text 속성에만 있는데(자식은 모양·글꼴 설정) 섹션 워커에 textart 갈래가 없어 경고 없이 통째로 빠졌다. 코퍼스에 표본이 없어 합성 입력
+const textart = (text: string) => `<hp:textart id="5" zOrder="1" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="1" text="${text}">` +
+  `<hp:offset x="0" y="0"/><hp:orgSz width="10000" height="3000"/><hp:curSz width="0" height="0"/><hp:sz width="10000" widthRelTo="ABSOLUTE" height="3000" heightRelTo="ABSOLUTE" protect="0"/>` +
+  `<hp:pos treatAsChar="1"/><hp:shapeComment>글맵시입니다.</hp:shapeComment><hp:textartPr fontName="굴림" fontStyle="REGULAR" fontType="TTF" textShape="WAVE1" lineSpacing="120" charSpacing="100" align="LEFT"/><hp:outline cnt="0"/></hp:textart>`
+
+test("HWPX 글맵시 글이 나온다 (모양 설명 \"글맵시입니다.\" 는 아니다)", async () => {
+  const r = await parse(await hwpxWithRun(textart("광진구 소식") + "<hp:t>본문</hp:t>"))
+  assert.ok(r.success)
+  assert.match(r.markdown, /광진구 소식 본문/, JSON.stringify(r.markdown))
+  assert.doesNotMatch(r.markdown, /글맵시입니다/)
+  const lit = await parse(await hwpxWithRun(textart("$5 &lt;sub&gt;")))
+  assert.match(lit.markdown, /\\\$5 \\<sub>/, JSON.stringify(lit.markdown))
+})
+
+test("HWP 글맵시 개체는 글을 내지 않지만 빠졌다는 경고를 문서당 한 번 낸다", () => {
+  const rec = (tagId: number, level: number, data: Buffer): HwpRecord => ({ tagId, level, size: data.length, data })
+  const gso = () => [rec(TAG_CTRL_HEADER, 1, Buffer.concat([Buffer.from(" osg", "ascii"), Buffer.alloc(40)])),
+    rec(TAG_SHAPE_COMPONENT, 2, Buffer.concat([Buffer.from("tat$", "ascii"), Buffer.alloc(40)])), rec(0x5a, 3, Buffer.alloc(16))]
+  const warnings: ParseWarning[] = []
+  parseSection([rec(TAG_PARA_HEADER, 0, Buffer.alloc(12)), ...gso(), rec(TAG_PARA_HEADER, 0, Buffer.alloc(12)), ...gso()], null, warnings, 1)
+  assert.equal(warnings.filter(w => /글맵시/.test(w.message)).length, 1, JSON.stringify(warnings))
+})
 const TOC_DOC = new URL("../bench/corpus/korea-kr-pairs2/156775776_(★안건) 제2회 재정운용전략협의회 안건(배포).hwpx", import.meta.url)
 
 test("글상자 안 목차 줄(채움 탭 + 쪽 번호)은 제목이 아니다", { skip: !existsSync(TOC_DOC) && "코퍼스 없음" }, async () => {

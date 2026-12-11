@@ -39,6 +39,8 @@ export interface Hwp5DocState {
   trackChanges?: boolean
   /** 지운 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
   deletedWarned?: boolean
+  /** 글맵시 글을 뺐다는 경고를 이미 냈는가 (문서당 한 번) */
+  textartWarned?: boolean
   /** 변경 추적으로 지운 그림의 BinData 스토리지 ID — 미참조 그림 스윕이 되살리지 않게 뺀다 (HWPX deletedImageRefs 대칭) */
   deletedImageIds?: Set<number>
   /** 문서 표 격자 칸 예산 (HWP3·HWPX 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */

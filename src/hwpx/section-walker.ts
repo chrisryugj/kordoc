@@ -972,6 +972,13 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         // 지운 구간의 양식 단추·수식은 글처럼 내지 않는다 (최종본). 캡션의 리터럴 $·태그 모양 글자는 본문 글과 같은 표지로(수식·첨자가 되지 않게)
         case "checkBtn": case "radioBtn": if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formButtonText(child, tag === "radioBtn"))); break
 
+        // 글맵시 — 글은 text 속성(OWPML 글맵시 요소의 내용 속성)에만 있고 자식은 모양·글꼴 설정뿐이라 종전엔 경고 없이 빠졌다. 앞뒤 글과 띄운다
+        case "textart": {
+          const art = (child.getAttribute("text") ?? "").replace(/[\x1C-\x1F]/g, "").trim()
+          if (art && !isInDeletedRange(ctx)) text += (text && !/\s$/.test(text) ? " " : "") + escapeLiteralTags(escapeLiteralDollar(art)) + " "
+          break
+        }
+
         // 하이퍼링크
         case "hyperlink": {
           const url = child.getAttribute("url") || child.getAttribute("href") || ""

@@ -39,6 +39,8 @@ export { hasRealStrike, hasRealUnderline } from "./body-style.js"
 
 /** 양식 개체 레코드 (HWPTAG_BEGIN + 75) */
 const TAG_FORM_OBJECT = 0x5b
+/** 글맵시 개체 요소 레코드 (HWPTAG_BEGIN + 74) */
+const TAG_SHAPE_COMPONENT_TEXTART = 0x5a
 
 // ─── 본문 파싱 (문단 리스트 + 컨트롤 디스패치) ───────
 
@@ -692,6 +694,12 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       scIdx = i
       break
     }
+  }
+  // 글맵시(SHAPE_COMPONENT_TEXTART) — 레코드 안 글 자리를 공개 문서로 확인하지 못해 글은 내지 않고 빠졌다는 경고만 (HWPX 는 text 속성으로 낸다)
+  for (let i = childStart; i < childEnd && !ctx.doc.textartWarned; i++) {
+    if (records[i].tagId !== TAG_SHAPE_COMPONENT_TEXTART) continue
+    ctx.doc.textartWarned = true
+    ctx.warnings.push({ page: ctx.page, message: "글맵시 글 제외: HWP 글맵시 개체", code: "UNSUPPORTED_ELEMENT" })
   }
 
   // 캡션: SHAPE_COMPONENT 이전의 LIST_HEADER. 그림 하나($pic)의 캡션 방향(표 캡션과 같은 속성 비트)이 아래면 그림 뒤에 — HWPX 가
