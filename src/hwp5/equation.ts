@@ -36,11 +36,24 @@ const WORD_ALIASES: Record<string, string> = {
   rm: "", it: "",
 }
 
-/** 붙여 쓴 별칭도 뗀다("lnx" 는 아님 — 명령으로만 쪼개질 때만) — 별칭 치환보다 먼저여야 "costheta" 의 cos 도 \cos 가 된다 */
-const ALIAS_WORDS: ReadonlySet<string> = new Set(Object.keys(WORD_ALIASES).filter(w => w.length >= 2))
-
 /** 구조 예약어 — hmlToLatex가 소문자만 인식하므로 대소문자 무관 입력을 접는다 */
 const STRUCTURAL_FOLD = new Set(["over", "root", "of"])
+
+/**
+ * 대소문자를 가리지 않는 명령 — 한컴 수식 편집기는 정본 표에 대문자로만 있는 명령도 소문자로 읽는다(한컴 PDF: 3-11월 실전 통합 2022
+ * "a leq m leqb" → "a ≤ m ≤ b", 3-09월 교육 통합 2023 "cdots" → "⋯"). 대소문자가 뜻을 가르는 명령(그리스 문자 alpha·ALPHA, 화살표
+ * larrow·LARROW)과 별칭이 따로 있는 명령(rarrow·inf 등)은 두 꼴이 이미 표에 있어 빠진다. 키는 소문자, 값은 정본 키
+ */
+const CASELESS: ReadonlyMap<string, string> = new Map(
+  [...Object.keys(CONVERT_MAP), ...Object.keys(MIDDLE_CONVERT_MAP)]
+    .filter(k => /^[A-Z]{2,}$/.test(k))
+    .map(k => [k.toLowerCase(), k] as const)
+    .filter(([w]) => !Object.hasOwn(CONVERT_MAP, w) && !Object.hasOwn(MIDDLE_CONVERT_MAP, w) && !Object.hasOwn(WORD_ALIASES, w) && !STRUCTURAL_FOLD.has(w)),
+)
+
+/** 붙여 쓴 별칭도 뗀다("lnx" 는 아님 — 명령으로만 쪼개질 때만) — 별칭 치환보다 먼저여야 "costheta" 의 cos 도 \cos 가 된다.
+ *  소문자로 쓴 대문자 명령("cdotscdots")도 같다 */
+const ALIAS_WORDS: ReadonlySet<string> = new Set([...Object.keys(WORD_ALIASES), ...CASELESS.keys()].filter(w => w.length >= 2))
 
 /** 어절 단위 사전 정규화 — 정본 키 우선, 없으면 소문자 별칭/정본 키로 폴드 */
 function normalizeWords(input: string): string {
@@ -51,7 +64,7 @@ function normalizeWords(input: string): string {
     if (STRUCTURAL_FOLD.has(lower)) return lower
     if (Object.hasOwn(WORD_ALIASES, lower)) return WORD_ALIASES[lower]
     if (lower !== word && (Object.hasOwn(CONVERT_MAP, lower) || Object.hasOwn(MIDDLE_CONVERT_MAP, lower))) return lower
-    return word
+    return CASELESS.get(lower) ?? word
   })
 }
 
