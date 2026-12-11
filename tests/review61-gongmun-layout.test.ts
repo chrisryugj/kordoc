@@ -8,9 +8,11 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx } from "../src/index.js"
-import { fitCharBreaks } from "../src/hwpx/fit-line.js"
+import { fitCharBreaks, fitParagraph } from "../src/hwpx/fit-line.js"
 import { faceClassForGen, measureTextWidth, simulateWrap } from "../src/hwpx/text-metrics.js"
-import { resolveGongmun } from "../src/hwpx/gongmun.js"
+import { resolveGongmun, mmToHwpunit } from "../src/hwpx/gongmun.js"
+import { markerLayout } from "../src/hwpx/gen-marker.js"
+import { polishGongmunText } from "../src/hwpx/gongmun-typo.js"
 
 async function gen(md: string, gongmun: Record<string, unknown>): Promise<{ sec: string; head: string }> {
   const zip = await JSZip.loadAsync(await markdownToHwpx(md, { gongmun: gongmun as never }))
@@ -61,6 +63,21 @@ test("나. 통지 levels 에 준 15pt 는 프리셋 기본값과 같다고 버�
   const p = paraWith(sec, "첫째 항목")
   const run = [...p.matchAll(/<hp:run charPrIDRef="(\d+)">/g)].map((m) => m[1]).pop()!
   assert.equal(head.match(new RegExp(`<hh:charPr id="${run}" height="(\\d+)"`))?.[1], "1500")
+})
+
+/**
+ * 다. (의심 확인) 압축 판정은 가용폭 98%(여유 2%), 조판 예측 도구는 100% 로 잰다. 고아 줄 판정도 98% 에서만 해, 실폭에서 마지막 줄이
+ *     짧아지는 압축을 골랐다(광진구 □ 4줄 문단: 98% 에서 마지막 줄 24% → 실폭 7%). 고아 줄은 두 폭 모두에서 본다.
+ */
+test("다. 고아 줄은 여유 폭과 실폭 둘 다에서 판정", () => {
+  const text = polishGongmunText("개인정보 보호: 차량번호는 개인정보에 해당하므로 최소 수집, 보관기간 설정, 접근 권한 관리 등 「개인정보 보호법」에 따라 처리하고, 영상정보처리기기 설치 시 안내판 설치 등 관련 절차 이행")
+  const W = mmToHwpunit(210 - 18 - 18), lay = markerLayout("HY견고딕", 16, 0, "□"), textW = W - lay.left - lay.hang
+  const f = fitParagraph(text, "HY견고딕", 16, textW, textW, 90) ?? { ratio: 100, spacing: 0 }
+  const fc = faceClassForGen("HY견고딕")
+  for (const k of [0.98, 1]) {
+    const w = simulateWrap(text, textW * k, textW * k, 1600, f.ratio, "keep", { faceClass: fc, spacingPct: f.spacing })
+    assert.ok(w.lastLineWidth > textW * 0.22, `폭 ${k}: 마지막 줄 ${(w.lastLineWidth / textW * 100).toFixed(0)}% (${f.ratio}/${f.spacing})`)
+  }
 })
 
 test("가. 공백·목록 구분자 자리로 안 될 때만 긴 어절 안에서 끊고, 보통 어절은 쪼개지 않는다", () => {

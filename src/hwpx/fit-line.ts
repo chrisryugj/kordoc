@@ -140,11 +140,18 @@ export function fitParagraph(text: string, font: string, pt: number, firstW: num
   }
   let baseLines = 0
   let best: { r: number; sp: number; cost: number } | null = null
+  // 고아 줄은 여유 폭과 실폭(한컴이 폭표대로 짠 경우) 둘 다에서 본다. 여유 폭에서만 보면 실폭에서 마지막 줄이 짧아지는 조합
+  // (여유 폭 24% → 실폭 7%, 조판 예측 도구는 실폭으로 잰다)을 고아 줄 없는 것으로 골랐다
+  const orphanAtFull = (r: number, sp: number): boolean => {
+    if (k >= 1) return false
+    const w = simulateWrap(text, firstW, contW, h, r, "keep", { faceClass, spacingPct: sp, prepared })
+    return w.lines > 1 && w.lastLineWidth <= contW * orphanRatio
+  }
   for (const [r, sp] of ladder) {
     const w = wrap(r, sp)
     if (!best) { if (w.lines < 2) return null; baseLines = w.lines }
     if (w.lines > baseLines) continue
-    const orphan = w.lines > 1 && w.lastLineWidth <= contW * orphanRatio
+    const orphan = (w.lines > 1 && w.lastLineWidth <= contW * orphanRatio) || orphanAtFull(r, sp)
     const loose = looseAt(r, sp, w)
     const cost = Math.max(0, loose - LOOSE_LIMIT) + (orphan ? ORPHAN_COST : 0) + squeezeOf(r, sp) * COMPRESS_COST
     // 꼬리 줄 올리기보다 뒤에서만: 비용은 음수가 없으므로 무압축 비용 0은 이미 최선이다.
