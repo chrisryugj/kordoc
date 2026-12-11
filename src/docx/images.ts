@@ -4,10 +4,11 @@ import { escapeLiteralTags } from "../script-tags.js"
 import type JSZip from "jszip"
 import type { IRBlock, ParseWarning, ExtractedImage } from "../types.js"
 import { partExtension } from "../utils.js"
-import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
+import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
+import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
 
@@ -161,7 +162,7 @@ export function emitParagraphImages(
  * 본문 관계 중 차트(word/charts/chartN.xml)·SmartArt 데이터(word/diagrams/dataN.xml) 파트를 읽어 관계 id → 블록.
  * 종전에는 w:drawing 의 차트·SmartArt 글을 버렸다
  */
-export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, warnings?: ParseWarning[]): Promise<Map<string, IRBlock[]>> {
+export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, warnings?: ParseWarning[], budget?: TableCellBudget): Promise<Map<string, IRBlock[]>> {
   const out = new Map<string, IRBlock[]>()
   for (const [id, target] of rels) {
     const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
@@ -171,7 +172,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
     try {
       const xml = await readZipEntry(file, "text")
       if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) out.set(id, b) }
-      else { const c = parseChartXml(xml, warnings); if (c) out.set(id, [chartBlock(c)]) }
+      else { const c = parseChartXml(xml, warnings); if (c) out.set(id, budgetedChartBlocks(c, budget)) }
     } catch {
       // 깨진 차트 파트는 건너뛴다 — 본문 파싱을 막지 않는다
     }

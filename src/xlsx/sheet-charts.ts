@@ -6,9 +6,10 @@ import type JSZip from "jszip"
 import { DOMParser } from "../xml/dom.js"
 import { localName } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
+import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
+import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { stripDtd } from "../utils.js"
-import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import type { IRBlock, ParseWarning } from "../types.js"
 import type { SheetTextBudget } from "./sheet-blocks.js"
@@ -62,7 +63,7 @@ export function firstRead(reads: SheetPartReads | undefined, kind: string, path:
 }
 
 /** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번). warnings: 차트 계열 상한 알림 */
-export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads, warnings?: ParseWarning[]): Promise<IRBlock[]> {
+export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads, warnings?: ParseWarning[], budget?: TableCellBudget): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
@@ -86,7 +87,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
         if (name === "relIds") out.push(...smartArtBlocks(xml, page))
         else {
           const chart = parseChartXml(xml, warnings)
-          if (chart) out.push(chartBlock(chart, page))
+          if (chart) for (const b of budgetedChartBlocks(chart, budget, page)) out.push(b)
         }
       } catch {
         // 깨진 차트 파트는 건너뛴다 — 시트 표를 막지 않는다

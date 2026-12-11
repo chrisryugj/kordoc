@@ -248,7 +248,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   if (options?.charts && options.layoutTables !== "keep") doc.oleBlocks = storageId => {
     if (!charts.has(storageId)) {
       bins ??= readHwp5BinData(c)
-      charts.set(storageId, oleObjectBlocks(bins.get(storageId)?.data, warnings))
+      charts.set(storageId, oleObjectBlocks(bins.get(storageId)?.data, warnings, doc.tableBudget))
     }
     return charts.get(storageId)!
   }

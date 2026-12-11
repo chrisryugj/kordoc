@@ -2,7 +2,7 @@
 
 import { DOMParser } from "../xml/dom.js"
 import type { IRBlock, IRCell, IRTable, InternalParseResult, ParseOptions, ParseWarning, DocumentMetadata, OutlineItem } from "../types.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_TABLE_CELLS } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_TABLE_CELLS, newTableCellBudget, tableBudgetWarning } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { parsePageRange } from "../page-range.js"
 import { KordocError, stripDtd } from "../utils.js"
@@ -26,6 +26,12 @@ let depthCut = false
 function cutDeep(node: Element): void {
   if (!depthCut && textContent(node).trim()) depthCut = true
 }
+
+/**
+ * 문서 표 칸 예산(HWP·HWPX 와 같은 claimTableCells). depthCut 처럼 진입점에서 새로 만들고 끝에서 한 번 알린다. 종전엔 표마다
+ * 격자를 따로 깔아 칸 수의 수십 배 빈 격자(첫 행만 칸 200개인 1만 행 표 = 200만 칸)가 표 수만큼 곱해졌다
+ */
+let tableBudget = newTableCellBudget()
 
 /** ParaShape 헤딩 정보 */
 interface ParaShapeInfo {
@@ -84,6 +90,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   let sectionIdx = 0
   depthCut = false
+  tableBudget = newTableCellBudget()
 
   const children = body.childNodes
   for (let i = 0; i < children.length; i++) {
@@ -97,6 +104,8 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
     parseSection(el, blocks, paraShapeMap, sectionIdx, warnings, options?.keepTrailingEmptyCols ?? false)
   }
   if (depthCut) warnings.push({ message: "중첩(각주 안 각주·표 안 표)이 깊이 상한을 넘어 그 안쪽 글 일부를 읽지 못했습니다", code: "PARTIAL_PARSE" })
+  const budgetWarning = tableBudgetWarning(tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // ─── 헤딩 트리(outline) 구성 ──────────────────────────
   const outline: OutlineItem[] = blocks
@@ -383,8 +392,17 @@ function parseTable(
   warnings: ParseWarning[],
   keep: boolean,
 ): void {
+  const refused = tableBudget.refused
   const table = buildHmlTable(el, warnings, keep, 0)
-  if (!table) return
+  if (!table) {
+    // 칸 예산에 걸린 표는 표 자리에 칸 글(캡션 포함)을 문단으로(중첩 표의 평탄화 폴백과 같다)
+    if (tableBudget.refused > refused) {
+      const parts: string[] = []
+      collectCellText(el, parts, 0)
+      for (const text of parts) if (text.trim()) blocks.push({ type: "paragraph", text: text.trim(), pageNumber: sectionNum })
+    }
+    return
+  }
 
   // 표 캡션(SHAPEOBJECT > CAPTION) — 파서가 이제껏 버리던 도형 캡션 텍스트를
   // 별도 문단으로 보존한다. collectCharText가 SHAPEOBJECT를 통째로 스킵해
@@ -478,7 +496,9 @@ function buildHmlTable(
     cellRows[cell.rowAddr].push(cell)
   }
 
-  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keep, maxRows: rows })
+  const refused = tableBudget.refused
+  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keep, maxRows: rows, budget: tableBudget })
+  if (tableBudget.refused > refused) return null
 
   // 중첩표 blocks 부착 — HML CELL은 절대좌표가 항상 있으므로 좌표 우선,
   // 좌표 셀의 텍스트가 다르면(빌더 정규화 등) 텍스트+스팬 매칭 폴백.

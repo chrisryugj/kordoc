@@ -5,7 +5,7 @@ import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from ".
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, noteSuffix } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget, noteSuffix, tableBudgetWarning } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -397,6 +397,8 @@ class OdtReader {
   overlappedCells = 0
   /** 행·열·문서 칸 상한에서 뒤를 자른 표 수(경고용) */
   truncatedTables = 0
+  /** 문서 표 칸 예산(HWP·HWPX 와 같은 claimTableCells): 격자가 칸 수의 64배를 넘는 표는 세우지 않는다 */
+  readonly tableBudget = newTableCellBudget()
 
   constructor(
     private readonly styles: ListStyles,
@@ -615,6 +617,7 @@ class OdtReader {
 
   private tableBlock(element: Element, depth: number, copies: number): IRBlock[] {
     const table = this.readTable(element, depth, copies)
+    if (Array.isArray(table)) return table
     return table.rows && table.cols ? [{ type: "table", table }] : []
   }
 
@@ -716,7 +719,8 @@ class OdtReader {
     return result
   }
 
-  private readTable(element: Element, depth: number, copies: number): IRTable {
+  /** 표, 또는 칸 예산에 걸려 세우지 않은 표의 칸 블록(칸 글 문단·칸 안 구조) */
+  private readTable(element: Element, depth: number, copies: number): IRTable | IRBlock[] {
     // 표가 상한(열 MAX_COLS, 행은 표 빌더와 같이 칸 예산 안에서 MAX_ROWS 이상, 문서 표 칸 MAX_TABLE_CELLS)을 넘으면 뒤 행·열을 자르고
     // TRUNCATED_TABLE 로 알린다. 종전엔 표 하나(행 10,001개, 끝 빈 칸 number-columns-repeated="1023")가 앞뒤 본문까지 문서 전체를 실패로 만들었다.
     // 반복 값은 세기만 하고 펼치지 않는다. 글 없는 반복 칸·행(LibreOffice 가 표 끝을 채우는 꼴)은 상한을 넘을 때 표 크기에 넣지 않는다
@@ -816,11 +820,25 @@ class OdtReader {
         rows.push(row)
       }
     }
+    // 격자가 칸 수의 64배를 넘는 표(첫 행만 칸 200개, 나머지 9,999행은 칸 하나)는 세우지 않고 칸 글을 문단으로. 종전엔 표 하나가
+    // 200만 칸 격자를 깔았다(문서 칸 상한이 표 둘째부터는 막았다)
+    const refused = this.tableBudget.refused
     const table = buildTable(rows, {
       keepAnchoredEmptyCols: this.options?.keepTrailingEmptyCols,
       keepEmptyParagraphs: true,
       keepSpannedCols: true,
+      budget: this.tableBudget,
     })
+    if (this.tableBudget.refused > refused) {
+      const out: IRBlock[] = []
+      for (const row of rows) {
+        for (const cell of row) {
+          if (cell.blocks) for (const b of cell.blocks) out.push(b)
+          else if (cell.text.trim()) out.push({ type: "paragraph", text: cell.text.trim() })
+        }
+      }
+      return out
+    }
     for (let r = 0; r < rows.length; r++) {
       for (const cell of rows[r]) {
         const target = table.cells[r]?.[cell.colAddr ?? 0]
@@ -883,6 +901,8 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (reader.truncatedTables) {
     warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 ${reader.truncatedTables}개가 표 크기 상한(열 ${MAX_COLS}, 칸 ${MAX_TABLE_CELLS})을 넘어 뒤 행·열을 잘랐습니다` })
   }
+  const budgetWarning = tableBudgetWarning(reader.tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
   const memos = locateMemoBlocks(blocks, reader.memos, warnings)
   const outline: OutlineItem[] = blocks.flatMap(block =>
     block.type === "heading" && block.level !== undefined && block.text ? [{ level: block.level, text: block.text }] : [])

@@ -15,12 +15,13 @@ import type {
 } from "../types.js"
 import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.js"
+import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
+import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { mathSpan } from "../math-span.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
@@ -296,9 +297,9 @@ function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out
 // ─── 표 ────────────────────────────────────────────────
 
 /** a:tbl → 표 블록. 병합 연속 칸(hMerge·vMerge)은 원점 칸의 gridSpan·rowSpan 이 덮으므로 뺀다 */
-function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?: Map<string, string>): IRBlock | null {
+function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?: Map<string, string>, budget?: TableCellBudget): IRBlock[] {
   const rows = childrenByLocalName(tbl, "tr")
-  if (rows.length === 0) return null
+  if (rows.length === 0) return []
   const cellRows: CellContext[][] = rows.map((tr, r) => {
     const cells: CellContext[] = []
     childrenByLocalName(tr, "tc").forEach((tc, c) => {
@@ -315,9 +316,12 @@ function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?:
     })
     return cells
   })
-  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols })
-  if (table.rows === 0 || table.cols === 0) return null
-  return { type: "table", table, pageNumber: page }
+  // 문서 표 칸 예산: 격자가 칸 수의 64배를 넘거나 문서 누계가 200만 칸을 넘는 표는 칸 글을 문단으로(종전엔 표마다 200만 칸까지 깔았다)
+  const refused = budget?.refused ?? 0
+  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
+  if (budget && budget.refused > refused) return refusedTableParagraphs(cellRows, page)
+  if (table.rows === 0 || table.cols === 0) return []
+  return [{ type: "table", table, pageNumber: page }]
 }
 
 // ─── 슬라이드 ───────────────────────────────────────────
@@ -343,6 +347,8 @@ interface SlideContext {
   graphics: Map<string, IRBlock[]>
   /** 문서 하나의 본문 글자 예산: 슬라이드·노트 글은 읽기 전에 원문으로, 차트·SmartArt 글은 낼 때 센다 */
   text: TextBudget
+  /** 문서 하나의 표 칸 예산(HWP·HWPX 와 같은 claimTableCells): 표·차트 표가 함께 쓴다 */
+  tableBudget?: TableCellBudget
 }
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
@@ -404,7 +410,7 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
     if (isDiagram) blocks = smartArtBlocks(xml, ctx.page)
     else {
       const chart = parseChartXml(xml, ctx.warnings)
-      if (chart) blocks = [chartBlock(chart, ctx.page)]
+      if (chart) blocks = budgetedChartBlocks(chart, ctx.tableBudget, ctx.page)
     }
   } catch {
     // 깨진 차트 파트 하나가 문서 전체를 실패로 만들지 않게 — 부른 쪽이 미지원 경고를 남긴다 (DOCX·XLSX 와 같다)
@@ -657,8 +663,7 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
         const data = findPath(el, "graphic", "graphicData")
         const tbl = data ? findChildByLocalName(data, "tbl") : null
         if (tbl) {
-          const block = parseTable(tbl, ctx.page, ctx.options?.keepTrailingEmptyCols, ctx.links)
-          if (block) out.push(block)
+          for (const b of parseTable(tbl, ctx.page, ctx.options?.keepTrailingEmptyCols, ctx.links, ctx.tableBudget)) out.push(b)
         } else if (data) {
           const uri = getAttr(data, "uri") ?? ""
           const blocks = await graphicDataBlocks(data, uri, ctx)
@@ -758,6 +763,7 @@ export async function parsePptxDocument(
   const byPosition = options?.pptxOrder === "position" && options?.layoutTables !== "keep"
   const layoutCache = new Map<string, { entries: PlaceholderEntry[]; rels: Map<string, Rel> }>()
   const orderBudget = { left: ORDER_BUDGET }
+  const tableBudget = newTableCellBudget()
   const graphics = new Map<string, IRBlock[]>()
   const text = textBudget("PPTX")
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
@@ -798,7 +804,7 @@ export async function parsePptxDocument(
     if (tree) {
       spendText(text, xmlTextLength(tree))
       const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
-      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics, text }, blocks)
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics, text, tableBudget }, blocks)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes, text)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
@@ -858,6 +864,8 @@ export async function parsePptxDocument(
   const outline = blocks
     .filter(b => b.type === "heading")
     .map(b => ({ level: b.level ?? 2, text: b.text ?? "", pageNumber: b.pageNumber }))
+  const budgetWarning = tableBudgetWarning(tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   return {
     markdown: blocksToMarkdown(blocks, { tableFormat: options?.tableFormat }),

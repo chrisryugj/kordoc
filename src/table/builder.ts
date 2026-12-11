@@ -43,6 +43,18 @@ export function claimTableCells(budget: TableCellBudget, area: number, cells: nu
   return true
 }
 
+/** 칸 예산에 걸려 세우지 않은 표의 칸 글 → 문단(칸 차례대로, 빈 칸은 뺀다). 표 자리에 글을 남긴다(글 손실 금지) */
+export function refusedTableParagraphs(rows: CellContext[][], pageNumber?: number): IRBlock[] {
+  const out: IRBlock[] = []
+  for (const row of rows) {
+    for (const cell of row) {
+      const text = cell.text.trim()
+      if (text) out.push(pageNumber === undefined ? { type: "paragraph", text } : { type: "paragraph", text, pageNumber })
+    }
+  }
+  return out
+}
+
 /** 세우지 않은 표가 있으면 문서 경고 하나 */
 export function tableBudgetWarning(budget: TableCellBudget): ParseWarning | undefined {
   if (!budget.refused) return undefined

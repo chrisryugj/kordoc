@@ -2,7 +2,7 @@
 
 import { ListCounter } from "./numbering.js"
 import type { CellContext, IRBlock } from "../types.js"
-import { buildTable } from "../table/builder.js"
+import { buildTable, refusedTableParagraphs, type TableCellBudget } from "../table/builder.js"
 import type { NumberingInfo, StyleInfo } from "./parts.js"
 import { collectInline } from "./inline.js"
 import { effectiveChildElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
@@ -129,9 +129,10 @@ export function parseTable(
   footnotes: Map<string, string>,
   rels: Map<string, string>,
   keepEmptyCols?: boolean,
-): IRBlock | null {
+  budget?: TableCellBudget,
+): IRBlock[] {
   const trElements = getChildElements(tbl, "tr")
-  if (trElements.length === 0) return null
+  if (trElements.length === 0) return []
 
   const rawRows: RawDocxCell[][] = []
   for (const tr of trElements) {
@@ -207,9 +208,13 @@ export function parseTable(
       })
   )
 
-  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols })
-  if (table.rows === 0 || table.cols === 0) return null
-  return { type: "table", table }
+  // 문서 표 칸 예산(HWP·HWPX 와 같은 claimTableCells): 격자가 칸 수의 64배를 넘거나 문서 누계가 200만 칸을 넘는 표는 칸 글을 문단으로.
+  // 종전엔 첫 행만 칸 200개이고 나머지 9,999행이 칸 하나인 표가 칸 10,200개로 200만 칸 격자를 깔았고 표마다 되풀이됐다(59KB 표 32개 RSS 2.85GB)
+  const refused = budget?.refused ?? 0
+  const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
+  if (budget && budget.refused > refused) return refusedTableParagraphs(cellRows)
+  if (table.rows === 0 || table.cols === 0) return []
+  return [{ type: "table", table }]
 }
 
 /** 셀 내용 수집 — 문단 + 셀 안 중첩 표 텍스트 평탄화 (hml과 동일 규약, 문서 순서 유지) */

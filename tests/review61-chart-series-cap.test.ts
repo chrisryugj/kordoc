@@ -37,8 +37,9 @@ const wideChart = (cats: number, empties: number) => {
 if (process.env.REVIEW61_CHART_CHILD) {
   void (async () => {
     const r = await parse(await chartDoc(wideChart(2000, 3000)), { charts: true })
-    const table = r.blocks.find(b => b.type === "table")?.table
-    process.stdout.write(JSON.stringify({ ok: r.success, cols: table?.cols, rows: table?.rows, cut: r.warnings?.filter(w => w.code === "TRUNCATED_TABLE" && /계열/.test(w.message)).length }) + "\n")
+    // 빈 계열 차트는 격자가 글 있는 칸의 64배를 넘어 문서 표 칸 예산이 표 대신 글 문단으로 낸다(review61-docx-ragged-grid)
+    const names = new Set(r.blocks.flatMap(b => b.type === "table" ? b.table!.cells[0].map(c => c.text) : [b.text ?? ""]))
+    process.stdout.write(JSON.stringify({ ok: r.success, last: names.has("계열 199"), over: names.has("계열 200"), cut: r.warnings?.filter(w => w.code === "TRUNCATED_TABLE" && /차트 계열/.test(w.message)).length }) + "\n")
     process.exit(0)
   })()
 } else {
@@ -47,10 +48,10 @@ if (process.env.REVIEW61_CHART_CHILD) {
       env: { ...process.env, REVIEW61_CHART_CHILD: "1" }, encoding: "utf8", timeout: 120_000,
     })
     assert.equal(res.status, 0, `자식 종료 status=${res.status} signal=${res.signal} (힙 초과면 SIGABRT)`)
-    const out = JSON.parse(res.stdout.trim().split("\n").pop()!) as { ok: boolean; cols: number; rows: number; cut: number }
+    const out = JSON.parse(res.stdout.trim().split("\n").pop()!) as { ok: boolean; last: boolean; over: boolean; cut: number }
     assert.equal(out.ok, true)
-    assert.equal(out.cols, MAX_COLS, "항목 열 + 계열 199개")
-    assert.equal(out.rows, 2001, "머리 행 + 항목 2천 개")
+    assert.equal(out.last, true, `계열 ${MAX_COLS - 1}개까지 읽는다`)
+    assert.equal(out.over, false, "그 뒤 계열은 읽지 않는다")
     assert.equal(out.cut, 1, "계열을 잘랐다고 알린다")
   })
 

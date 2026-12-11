@@ -11,7 +11,7 @@ import type {
   ParseOptions, ParseWarning, InlineStyle, MemoNote,
 } from "../types.js"
 import { KordocError, precheckZipSize, unzipLimitBytes } from "../utils.js"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, newTableCellBudget, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { docxComments } from "./comments.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -100,6 +100,7 @@ async function parseHeaderFooterBlocks(
   footnotes: Map<string, string>,
   warnings: ParseWarning[],
   countText: (root: Node) => void,
+  tableBudget: TableCellBudget,
 ): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   const seenParts = new Set<string>()
@@ -124,8 +125,7 @@ async function parseHeaderFooterBlocks(
           if (b) found.push(b.type === "heading" ? { type: "paragraph", text: b.text } : b)
         }
       } else if (matchesLocal(el, "tbl")) {
-        const t = parseTable(el, styles, numbering, footnotes, partRels)
-        if (t) found.push(t)
+        for (const t of parseTable(el, styles, numbering, footnotes, partRels, undefined, tableBudget)) found.push(t)
       }
     }
     // 쪽 번호 크롬 — 쪽 번호 필드가 있고 남은 글에 문자가 없으면("－ii－"·"- 7 -" → "－－"·"- -") 통째로 뺀다 (HWPX hasPageAutoNum 과 같은 판정)
@@ -242,7 +242,9 @@ export async function parseDocxDocument(
   const rendered = breakCount > 0 && breakCount + 1 === await readSavedPageCount(zip)
   // 차트·SmartArt 관계 id → 표·목록 블록 (본문 문단의 a:graphicData 가 가리킨다)
   // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
-  const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels, warnings) : new Map<string, IRBlock[]>()
+  // 문서 표 칸 예산 하나: 본문·머리글·바닥글·각주 표와 차트 표가 함께 쓴다(HWP·HWPX 와 같은 claimTableCells)
+  const tableBudget = newTableCellBudget()
+  const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels, warnings, tableBudget) : new Map<string, IRBlock[]>()
   // 본문 글자 예산: 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다)로 잰다
   const text = textBudget("DOCX")
   const refLength = (el: Element): number => {
@@ -286,8 +288,7 @@ export async function parseDocxDocument(
         if (graphicParts.size > 0) emitParagraphGraphics(tp, graphicParts, blocks)
       }
     } else if (localName === "tbl") {
-      const block = parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols)
-      if (block) blocks.push(block)
+      for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget)) blocks.push(b)
       // 표 칸 안 차트·SmartArt — 칸 글은 평문이라 표 바로 뒤에 낸다(표 칸 안 그림이 문서 끝 참조로 가는 것과 같은 까닭)
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
     } else if (localName === "altChunk") {
@@ -329,8 +330,8 @@ export async function parseDocxDocument(
   }
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
-  blocks.unshift(...await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText))
-  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText)
+  blocks.unshift(...await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget))
+  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
   const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage
@@ -372,6 +373,8 @@ export async function parseDocxDocument(
     .filter(b => b.type === "heading")
     .map(b => ({ level: b.level ?? 2, text: b.text ?? "", pageNumber: b.pageNumber }))
 
+  const budgetWarning = tableBudgetWarning(tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
 
   // 메모(word/comments.xml) — 본문에 섞지 않고 결과 memos 로 (HWP·HWPX 메모와 같다)
