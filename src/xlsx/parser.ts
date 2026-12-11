@@ -214,6 +214,12 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
     const ss = total % 60
     return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`
   }
+  // 1900 체계 시리얼 60 은 엑셀이 있다고 치는 1900-02-29 다(엑셀 화면도 그렇게 보인다). Date 로는 만들 수 없어 글로 짓는다.
+  // 종전엔 59 와 같은 1900-02-28 로 나왔다(XLS·XLSX 공통)
+  if (!date1904 && serial >= 60) {
+    const inDay = Math.round((serial - 60) * 86400000)
+    if (inDay < 86400000) return kind === "datetime" ? `1900-02-29T${new Date(inDay).toISOString().slice(11, 19)}` : "1900-02-29"
+  }
   let days = serial
   if (date1904) days += 1462
   else if (days < 60) days += 1
