@@ -283,16 +283,33 @@ export function captionExtra(el: Element): number {
  *  (한컴 저장본: 옆 틈 502~1197 인 쪽을 넘는 표의 앵커 줄은 폭 0, 1703 부터 틈에 줄) */
 export const SIDE_GAP_MIN = 1440
 
+const originMemo = new WeakMap<object, [number, number, number]>()
+/** 본문 영역의 용지 위 원점 [왼쪽, 위]과 용지 폭 — 왼쪽 여백 + 제본(LEFT), 위 여백 + 머리말 (+ 제본 TOP_BOTTOM) */
+export function paperOrigin(p: Element): [number, number, number] {
+  const d = p.ownerDocument as unknown as object
+  const hit = originMemo.get(d)
+  if (hit) return hit
+  const pagePr = (p.ownerDocument?.getElementsByTagName("hp:pagePr")[0] ?? null) as unknown as Element | null
+  const mg = pagePr ? findChildByLocalName(pagePr, "margin") : null
+  const tb = pagePr?.getAttribute("gutterType") === "TOP_BOTTOM", gut = num(mg, "gutter")
+  const o: [number, number, number] = [num(mg, "left", 8504) + (tb ? 0 : gut), num(mg, "top", 5668) + num(mg, "header") + (tb ? gut : 0), num(pagePr, "width", 59528)]
+  originMemo.set(d, o)
+  return o
+}
+
 /**
  * 문단에 앵커한 떠 있는 개체가 흐름(폭 areaW)에서 차지하는 가로 영역 [왼쪽, 오른쪽]. 바깥 여백까지, 흐름 좌표.
  * 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽, 한컴 PDF 실측). 문단 기준(horzRelTo PARA)은 문단 왼쪽 여백과 문단 폭
- * (다시 짜기의 줄 폭과 같은 셈: 영역 폭을 4 단위로 내리고 문단 여백을 빼되 1440 보다 좁히지 않는다)에서 잰다
+ * (다시 짜기의 줄 폭과 같은 셈: 영역 폭을 4 단위로 내리고 문단 여백을 빼되 1440 보다 좁히지 않는다)에서 잰다.
+ * 용지 기준(PAPER)은 용지 왼쪽(본문 원점에서 왼쪽 여백·제본만큼 앞)과 용지 폭에서 잰다 — 그리기와 용지 기준 세로 배치 갈래(reflow)와 같은 셈.
+ * 종전엔 본문 왼쪽에서 재어 왼 여백 자리에 둔 본문 폭 표를 왼쪽에 여백만큼 틈이 있는 표로 보고 뒤 문단을 표 자리에 흘렸다
  */
 export function floatSpanX(el: Element, width: number, areaW: number, g?: { marginLeft: number; marginRight: number }): [number, number] {
   const pos = findChildByLocalName(el, "pos"), om = findChildByLocalName(el, "outMargin")
   const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
   const marginL = g?.marginLeft ?? 0, avail = Math.max(1440, Math.floor(areaW / 4) * 4 - marginL - (g?.marginRight ?? 0))
-  const ho = num(pos, "horzOffset"), base = hRel === "PARA" ? marginL : 0, span = hRel === "PARA" ? avail : areaW
+  const paper = hRel === "PAPER" ? paperOrigin(el) : null
+  const ho = num(pos, "horzOffset"), base = paper ? -paper[0] : hRel === "PARA" ? marginL : 0, span = paper ? paper[2] : hRel === "PARA" ? avail : areaW
   const x0 = base + (hAlign === "RIGHT" ? span - ho - width : hAlign === "CENTER" ? (span - width) / 2 + ho : ho)
   const omL = num(om, "left"), omR = num(om, "right")
   const xs = hAlign === "RIGHT" ? x0 - omR : hAlign === "CENTER" ? x0 : x0 + omL
