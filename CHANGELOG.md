@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- CLI `compare --json`: 결과를 그대로 `JSON.stringify` 해 블록 `imageData.data`(Uint8Array)가 바이트마다 `"0": 137` 꼴 키로 펼쳐졌다(바이트당 약 20자, 같은 그림을 가리키는 블록마다·before·after 둘 다). 생성 HWPX 6KB(256KB 그림 × 블록 20개)가 출력 2억 5,772만 바이트·RSS 2.3GB, 코퍼스 소식지 서식 2MB 가 198MB·RSS 1.5GB, 10MB 편람 HWP 는 RSS 2.8GB 뒤 실패(exit 2)였다. 블록 그림 바이트는 싣지 않는다(`imageData` 의 `mimeType`·`filename` 은 남는다, 결과 JSON 의 `--image-refs` 와 같은 꼴). 같은 세 문서: 1만 7천 바이트·RSS 109MB, 2만 8천 바이트·105MB, 378만 바이트·1.6초·613MB. MCP `compare_documents` 는 글 줄만 내고 라이브러리 `compare` 는 직렬화하지 않아 그대로
+
 ## [4.25.78] - 2026-12-11
 
 ### Fixed

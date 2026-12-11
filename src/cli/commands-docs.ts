@@ -6,6 +6,7 @@ import { Command } from "commander"
 import type { FillInput } from "../index.js"
 import { toArrayBuffer, sanitizeError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
+import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import { createOutputGuard } from "./output-path.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
 
@@ -580,7 +581,9 @@ export function registerDocCommands(program: Command): void {
         const read = async (p: string): Promise<ArrayBuffer> => { const buf = await readInputFile(resolve(p)); return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer }
         const result = await compare(await read(a), await read(b))
         const { stats, diffs } = result
-        if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+        // 블록 그림 바이트는 싣지 않는다(imageData 의 mimeType·filename 은 남는다). 그대로 JSON.stringify 하면 Uint8Array 가
+        // 바이트마다 "0": 137 키로 펼쳐져 6KB HWPX 가 257MB 였고, 그림 하나를 블록 수천 개가 가리키는 10MB 편람은 실패했다
+        if (opts.json) process.stdout.write(stringifyWithBase64(result, { space: 2, omitBlockBytes: true }) + "\n")
         else {
           process.stdout.write(`추가 ${stats.added} · 삭제 ${stats.removed} · 변경 ${stats.modified} · 동일 ${stats.unchanged}\n`)
           for (const d of diffs) {
