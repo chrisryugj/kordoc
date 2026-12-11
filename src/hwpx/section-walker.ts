@@ -953,8 +953,8 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
           break
 
         // 양식 선택 상자·라디오 단추 — 한컴이 그리는 상자 기호와 캡션 글 (종전엔 통째로 빠졌다: form-002 "원천기술형"·서울 결재 "부분공개")
-        // 지운 구간의 양식 단추·수식은 글처럼 내지 않는다 (최종본)
-        case "checkBtn": case "radioBtn": if (!isInDeletedRange(ctx)) text += formButtonText(child, tag === "radioBtn"); break
+        // 지운 구간의 양식 단추·수식은 글처럼 내지 않는다 (최종본). 캡션의 리터럴 $·태그 모양 글자는 본문 글과 같은 표지로(수식·첨자가 되지 않게)
+        case "checkBtn": case "radioBtn": if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formButtonText(child, tag === "radioBtn"))); break
 
         // 하이퍼링크
         case "hyperlink": {
