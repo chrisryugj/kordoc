@@ -531,7 +531,8 @@ function drawTextParaTexts(para: Element, ctx: WalkCtx): string[] {
       const ch = kids[i] as Element
       if (ch.nodeType !== 1 || ctx.shared.track.deletedObjects.has(ch)) continue
       const tag = (ch.tagName || ch.localName || "").replace(/^[^:]+:/, "")
-      if (tag === "tbl" || tag === "footNote" || tag === "endNote") continue
+      // 숨은 설명 안 글상자는 인쇄되지 않는 글이라 뺀다(본문 문단 경로와 같게)
+      if (tag === "tbl" || tag === "footNote" || tag === "endNote" || tag === "hiddenComment") continue
       if (tag === "drawText") { if (!inDrawText) visit(ch, depth + 1, true); continue }
       if (inDrawText && (tag === "p" || tag === "para")) {
         let t = extractParagraphInfo(ch, ctx.styleMap, ctx).text.trim()
