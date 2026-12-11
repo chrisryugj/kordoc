@@ -64,10 +64,10 @@ test("MCP parse_pages·render_document·crop_regions 도 같은 규칙", async (
     const tif = join(root, "a.tif"), hwpx = join(root, "a.hwpx")
     copyFileSync(TIF, tif)
     copyFileSync(HWPX, hwpx)
-    const ok = await call("parse_pages", { file_path: tif, pages: "1~2" })
+    const ok = await call("parse_pages", { file_path: tif, pages: "1~2", ocr: false })
     assert.ok(!ok.isError, ok.text)
     assert.match(ok.text, /범위: 1~2/)
-    const bad = await call("parse_pages", { file_path: tif, pages: "1-2쪽쪽" })
+    const bad = await call("parse_pages", { file_path: tif, pages: "1-2쪽쪽", ocr: false })
     assert.equal(bad.isError, true)
     assert.match(bad.text, /읽지 못했습니다/)
     for (const format of ["svg", "png"]) {

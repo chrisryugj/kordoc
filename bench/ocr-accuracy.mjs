@@ -85,7 +85,7 @@ const pdfDir = join(root, "corpus", "pdf")
 const modelDir = join(process.env.KORDOC_MODEL_CACHE?.trim() || join(homedir(), ".cache", "kordoc", "models"), "ppocr")
 if (!existsSync(pdfDir) || !["det.onnx", "rec_korean.onnx", "rec_korean.yml"].every(f => existsSync(join(modelDir, f)))) {
   console.warn(`⚠️  [ocr-accuracy] 코퍼스(${pdfDir}) 또는 OCR 모델(${modelDir}) 없음 — SKIP (모델: kordoc check-ocr-models)`)
-  process.exit(0)
+  process.exit(gateMode && process.env.KORDOC_REQUIRE_OCR_GATE === "1" ? 1 : 0)
 }
 /** 문서별 표본 쪽 — v4.15.7 선정(텍스트층 품질 신호·200자)을 고정. 새 문서는 동적으로 고른다 */
 const PINNED = JSON.parse(readFileSync(join(root, "ocr-pages.json"), "utf8"))

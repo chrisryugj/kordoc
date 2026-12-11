@@ -38,6 +38,7 @@ interface RenderedPageBreaks {
   /** 그림(a:blip·v:imagedata) → 그 앞 표지 수. 글 뒤 표지 다음의 그림은 문단과 다른 쪽에 있다 */
   imageBreaks: Map<Element, number>
   text: boolean
+  inside?: boolean
 }
 
 /**
@@ -57,6 +58,7 @@ function countRenderedPageBreaks(
       if (acc.text) acc.trailing++
       else acc.leading++
     } else if (matchesLocal(el, "t") && el.textContent) {
+      if (acc.trailing) acc.inside = true
       acc.text = true
     } else if (matchesLocal(el, "blip") || matchesLocal(el, "imagedata")) {
       acc.imageBreaks.set(el, acc.leading + acc.trailing)
@@ -65,6 +67,38 @@ function countRenderedPageBreaks(
     }
   }
   return acc
+}
+
+/** 쪽을 걸치는 글 문단은 실행 중간의 쪽 표지에서도 가른다. 문단 번호·제목은 첫 조각에만 둔다.
+ *  필드나 개체가 걸치는 문단은 임의로 가르지 않고 호출부에서 근사임을 알린다. */
+function splitTextParagraph(p: Element, leading: number): Element[] | undefined {
+  const pieces = [p.cloneNode(false) as Element]
+  let current = pieces[0]
+  for (const el of effectiveChildElements(p)) {
+    if (matchesLocal(el, "pPr")) { current.appendChild(el.cloneNode(true)); continue }
+    if (!matchesLocal(el, "r")) return
+    const children = effectiveChildElements(el)
+    const style = children.find(c => matchesLocal(c, "rPr"))
+    let run: Element | undefined
+    for (const child of children) {
+      if (child === style) continue
+      if (matchesLocal(child, "lastRenderedPageBreak")) {
+        if (leading > 0) { leading--; continue }
+        current = p.cloneNode(false) as Element
+        pieces.push(current)
+        run = undefined
+        continue
+      }
+      if (!["t", "tab", "br", "cr", "noBreakHyphen", "sym"].includes(child.localName)) return
+      if (!run) {
+        run = el.cloneNode(false) as Element
+        if (style) run.appendChild(style.cloneNode(true))
+        current.appendChild(run)
+      }
+      run.appendChild(child.cloneNode(true))
+    }
+  }
+  return pieces
 }
 
 /** Word 가 저장할 때 적은 쪽 수(docProps/app.xml Pages). 없거나 읽지 못하면 undefined */
@@ -274,7 +308,16 @@ export async function parseDocxDocument(
       }
     }
 
-    if (localName === "p") {
+    const pieces = breaks?.inside && localName === "p" ? splitTextParagraph(el, breaks.leading) : undefined
+    if (breaks?.inside && !pieces) {
+      warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", page, message: `DOCX ${page}쪽에서 다음 쪽으로 이어지는 표나 문단을 시작 쪽에 표시했습니다. 이어지는 쪽도 원본에서 확인하세요.` })
+    }
+    if (pieces) {
+      for (const [offset, piece] of pieces.entries()) {
+        const block = parseParagraph(piece, styles, numbering, footnotes, rels)
+        if (block) blocks.push({ ...block, pageNumber: page + offset })
+      }
+    } else if (localName === "p") {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
       if (block) blocks.push(block)
       // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)

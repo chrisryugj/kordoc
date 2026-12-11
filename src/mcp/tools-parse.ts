@@ -284,8 +284,9 @@ export function registerParseTools(mcp: McpServer): void {
     {
       file_path: z.string().min(1).describe("파싱할 문서 파일의 절대 경로"),
       pages: z.string().min(1).describe("페이지 범위 (예: '1-3', '1,3,5-7')"),
+      ocr: z.boolean().optional().describe("이미지 글자 인식 여부. false면 모델을 내려받지 않습니다."),
     },
-    async ({ file_path, pages }, extra) => heavyTool(extra, async (signal) => {
+    async ({ file_path, pages, ocr }, extra) => heavyTool(extra, async (signal) => {
       try {
         const resolved = safePath(file_path, PARSE_EXTENSIONS)
         const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
@@ -299,7 +300,7 @@ export function registerParseTools(mcp: McpServer): void {
         }
 
         // filePath 전달 — 배포용 HWP의 COM fallback에 필요 (parse_document·parse_chunks와 동일)
-        const result = await parse(buffer, { pages, filePath: resolved, signal })
+        const result = await parse(buffer, { pages, filePath: resolved, signal, ...(ocr !== undefined ? { ocr } : {}) })
 
         if (!result.success) {
           return {

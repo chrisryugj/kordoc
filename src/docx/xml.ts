@@ -10,6 +10,22 @@ export function matchesLocal(el: Element, localName: string): boolean {
   return el.localName === localName || (el.tagName?.endsWith(`:${localName}`) ?? false)
 }
 
+/** 변경 추적에서 지운 글·이동 전 자리. 행 삭제 표지는 trPr 안에 있고 칸 글은 그대로 남는다. */
+export function isRemoved(el: Element): boolean {
+  const tag = el.localName || el.tagName?.split(":").pop()
+  if (tag === "del" || tag === "moveFrom") return true
+  if (tag !== "tr") return false
+  for (let i = 0; i < el.childNodes.length; i++) {
+    const prop = el.childNodes[i] as Element
+    if (prop.nodeType !== 1 || !matchesLocal(prop, "trPr")) continue
+    for (let j = 0; j < prop.childNodes.length; j++) {
+      const op = prop.childNodes[j] as Element
+      if (op.nodeType === 1 && matchesLocal(op, "del")) return true
+    }
+  }
+  return false
+}
+
 /**
  * sdt(콘텐츠 컨트롤)를 투명하게 평탄화한 직속 자식 엘리먼트.
  * `<w:sdt>`는 `<w:sdtContent>`로 실제 내용을 감싸므로(Google Docs 익스포트가
@@ -26,6 +42,7 @@ export function effectiveChildElements(parent: Element | Document): Element[] {
     const node = top.list[top.i++]
     if (node.nodeType !== 1) continue
     const el = node as Element
+    if (isRemoved(el)) continue
     if (matchesLocal(el, "sdt")) {
       // sdtContent 안으로 평탄화 (중첩 sdt 도). 여럿이면 앞 것부터 펼치게 거꾸로 쌓는다
       const contents: Element[] = []
@@ -61,7 +78,7 @@ export function inlineRuns(parent: Element): Element[] {
   const runs: Element[] = []
   for (const el of effectiveChildElements(parent)) {
     if (matchesLocal(el, "r")) runs.push(el)
-    else if (!matchesLocal(el, "del") && !matchesLocal(el, "moveFrom") && !matchesLocal(el, "Fallback")) runs.push(...inlineRuns(el))
+    else if (!matchesLocal(el, "Fallback")) runs.push(...inlineRuns(el))
   }
   return runs
 }
@@ -77,6 +94,7 @@ export function findElements(parent: Element | Document, localName: string): Ele
     const child = top.list[top.i++]
     if (child.nodeType !== 1) continue
     const el = child as Element
+    if (isRemoved(el)) continue
     if (el.localName === localName || el.tagName?.endsWith(`:${localName}`)) result.push(el)
     stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }

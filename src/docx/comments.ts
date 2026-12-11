@@ -3,6 +3,7 @@
  * 문단 글. 범위 표시가 없는 메모(w:commentReference 만)는 붙은 글이 비고 문단만. HWP·HWPX 메모(#180)와 같은 꼴
  */
 import { localName } from "../shared/xml.js"
+import { isRemoved } from "./xml.js"
 import type { MemoNote } from "../types.js"
 
 const attr = (el: Element, name: string): string | null => {
@@ -15,7 +16,7 @@ function paraText(p: Element): string {
   let out = ""
   const walk = (e: Element) => {
     for (const c of Array.from(e.childNodes)) {
-      if (c.nodeType !== 1) continue
+      if (c.nodeType !== 1 || isRemoved(c as Element)) continue
       const n = localName(c as Element)
       if (n === "t") out += (c as Element).textContent ?? ""
       else if (n === "tab") out += " "
@@ -55,7 +56,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
   let para: Element | null = null, paraPos = 0
   const walk = (e: Element) => {
     for (const c of Array.from(e.childNodes)) {
-      if (c.nodeType !== 1) continue
+      if (c.nodeType !== 1 || isRemoved(c as Element)) continue
       const el = c as Element, n = localName(el)
       if (n === "p") { const prev = para, prevPos = paraPos; para = el; paraPos = 0; walk(el); para = prev; paraPos = prevPos; continue }
       if (n === "commentRangeStart") { const id = attr(el, "id"); if (id !== null && meta.has(id)) open.set(id, { start: size, para, offset: paraPos }) }

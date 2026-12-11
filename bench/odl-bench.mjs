@@ -8,7 +8,7 @@
 //   node bench/odl-bench.mjs <클론경로> --ocr    # 명시적 OCR 별도 측정
 //   cd <클론경로> && uv sync && uv run python src/evaluator.py --engine kordoc
 //
-// 조건: 기본 옵션(OCR off) — pdf-inspector README 측정 조건과 동일.
+// 기본값은 캐시에 따른 자동 인식. --no-ocr 는 끄기, --ocr 는 켜기.
 // 실측 2026-08-05 (kordoc v4.7.1, 200문서, 실패 0, 순차 ~7s):
 //   overall 0.669 | NID 0.822 | TEDS 0.553 | MHS 0.300
 // 대조(해당 레포 README/pdf-inspector README): opendataloader-hybrid 0.907,
@@ -21,7 +21,7 @@ import { join, basename } from "node:path"
 import { parse } from "../dist/index.js"
 
 const root = process.argv[2]
-const ocr = process.argv.includes("--ocr")
+const ocr = process.argv.includes("--no-ocr") ? false : process.argv.includes("--ocr") ? true : undefined
 if (!root) {
   console.error("사용법: node bench/odl-bench.mjs <opendataloader-bench 클론경로>")
   process.exit(1)
@@ -29,11 +29,13 @@ if (!root) {
 const outDir = join(root, "prediction/kordoc/markdown")
 await mkdir(outDir, { recursive: true })
 const files = (await readdir(join(root, "pdfs"))).filter(f => f.endsWith(".pdf")).sort()
-let ok = 0, fail = 0
+let ok = 0, fail = 0, empty = 0
 const t0 = performance.now()
 for (const f of files) {
   try {
-    const r = await parse(await readFile(join(root, "pdfs", f)), ocr ? { ocr: true } : undefined)
+    const r = await parse(await readFile(join(root, "pdfs", f)), ocr === undefined ? undefined : { ocr })
+    if (!r.success) throw new Error("parse returned success=false")
+    if (!r.markdown?.trim()) empty++
     await writeFile(join(outDir, basename(f, ".pdf") + ".md"), r.markdown ?? "")
     ok++
   } catch (e) {
@@ -42,4 +44,4 @@ for (const f of files) {
     console.error("FAIL", f, String(e).slice(0, 120))
   }
 }
-console.log(`ok=${ok} fail=${fail} ocr=${ocr} elapsed=${((performance.now() - t0) / 1000).toFixed(1)}s → ${outDir}`)
+console.log(`ok=${ok} fail=${fail} empty=${empty} ocr=${ocr ?? "auto"} elapsed=${((performance.now() - t0) / 1000).toFixed(1)}s → ${outDir}`)

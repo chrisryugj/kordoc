@@ -164,3 +164,11 @@ describe("parse-worker", () => {
     }
   })
 })
+
+test("protocol 1 OCR off disables automatic recognition without changing the omitted default", async () => {
+  const { workerOptions } = await import("../src/cli/commands-worker.js")
+  assert.equal(workerOptions({ file: "scan.pdf", ocr: "off" }).ocr, false)
+  assert.equal(workerOptions({ file: "scan.pdf" }).ocr, undefined)
+  assert.equal(workerOptions({ file: "scan.pdf", ocr: "auto" }).ocr, true)
+  assert.equal(workerOptions({ file: "scan.pdf", ocr: "force" }).ocr, "force")
+})

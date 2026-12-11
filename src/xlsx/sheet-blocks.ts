@@ -71,27 +71,24 @@ export function sheetToBlocks(
   }
   if (rows.size === 0 || maxCol < 0) return blocks
 
-  // 유효 행 범위 (앞뒤 빈 행 제거)
-  let firstRow = -1
-  let lastRow = -1
+  // 희소 배열의 some·forEach 도 마지막 열까지 빈 자리를 검사한다. XFD 한 칸짜리 행은 실재하는 열만 센다.
+  const keepRows: number[] = []
+  const used = new Set<number>()
   for (const [r, cells] of rows) {
-    if (!cells.some(v => v !== "")) continue
-    if (firstRow === -1 || r < firstRow) firstRow = r
-    if (r > lastRow) lastRow = r
+    let hasValue = false
+    for (const key of Object.keys(cells)) {
+      if (cells[+key] === "") continue
+      hasValue = true
+      if (!keepAnchoredEmptyCols) used.add(+key)
+    }
+    if (hasValue) keepRows.push(r)
   }
-  if (firstRow === -1) return blocks
+  if (!keepRows.length) return blocks
+  keepRows.sort((a, b) => a - b)
 
   // 글 있는 행·열만 표로 편다 — 범위 안의 빈 행·열까지 펼치면 셀 6개짜리 희소 시트(A1~BZ5000)가 5,000행×78열 빈 칸
   // 118만 자가 됐다(#91). keepAnchoredEmptyCols(빈 열 유지 계약)면 열은 종전대로 0 ~ maxCol
-  const keepRows: number[] = []
-  for (let r = firstRow; r <= lastRow; r++) if (rows.get(r)?.some(v => v !== "")) keepRows.push(r)
-  let keepCols: number[]
-  if (keepAnchoredEmptyCols) keepCols = Array.from({ length: maxCol + 1 }, (_, c) => c)
-  else {
-    const used = new Set<number>()
-    for (const r of keepRows) rows.get(r)!.forEach((v, c) => { if (v !== "") used.add(c) })
-    keepCols = [...used].sort((a, b) => a - b)
-  }
+  const keepCols = keepAnchoredEmptyCols ? Array.from({ length: maxCol + 1 }, (_, c) => c) : [...used].sort((a, b) => a - b)
 
   const rowCap = sheetRowCap(keepCols.length)
   // 표 칸 예산(통합 문서 하나): 펼 격자(행 상한 안의 글 있는 행 × 열)가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를
@@ -102,7 +99,10 @@ export function sheetToBlocks(
   if (textBudget) {
     const tableRows = Math.min(keepRows.length, rowCap)
     let filled = 0
-    for (let i = 0; i < tableRows; i++) rows.get(keepRows[i])!.forEach(v => { if (keepAnchoredEmptyCols || v !== "") filled++ })
+    for (let i = 0; i < tableRows; i++) {
+      const row = rows.get(keepRows[i])!
+      for (const key of Object.keys(row)) if (keepAnchoredEmptyCols || row[+key] !== "") filled++
+    }
     if (!claimTableCells(textBudget.cells ??= newTableCellBudget(), tableRows * keepCols.length, filled)) refused = { area: `${tableRows}행 × ${keepCols.length}열`, filled }
   }
   if (!refused && keepRows.length > rowCap) {
@@ -119,7 +119,8 @@ export function sheetToBlocks(
     for (; kept < keepRows.length; kept++) {
       // 행의 칸 글 길이 합(남은 열 밖 칸은 빈 글이라 행 전체로 잰다: 문단으로 낼 때는 행 상한으로 자르지 않아 행 × 열로 돌면 커진다)
       let len = 0
-      rows.get(keepRows[kept])!.forEach(v => { len += v.length })
+      const row = rows.get(keepRows[kept])!
+      for (const key of Object.keys(row)) len += row[+key].length
       if (len > textBudget.left) break
       textBudget.left -= len
     }
@@ -140,7 +141,10 @@ export function sheetToBlocks(
       message: `시트 "${sheetName}": 표 격자(${refused.area})가 글 있는 칸 ${refused.filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 ${SHEET_TABLE_REFUSED}`,
       code: "TRUNCATED_TABLE",
     })
-    for (const r of keepRows) rows.get(r)!.forEach(v => { if (v !== "") blocks.push({ type: "paragraph", text: v, pageNumber: sheetIndex + 1 }) })
+    for (const r of keepRows) {
+      const row = rows.get(r)!
+      for (const key of Object.keys(row)) if (row[+key] !== "") blocks.push({ type: "paragraph", text: row[+key], pageNumber: sheetIndex + 1 })
+    }
     return blocks
   }
   // 병합 — 남은 행·열로 줄인다. 머리가 빈 행·열(빠진 줄)에 있으면 병합 안 첫 남은 칸이 머리가 되고, 남은 칸이 없으면 병합을 버린다

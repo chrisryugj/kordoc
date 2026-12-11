@@ -14,7 +14,7 @@ import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
+import { flattenScripts, generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
@@ -585,9 +585,9 @@ const MAX_HTML_TABLE_DEPTH = 16
  * @param depth 중첩 단계 (맨 바깥 0): MAX_HTML_TABLE_DEPTH 에 닿으면 칸 안 표를 글로 (1,500겹 표에서 호출 스택이 넘쳤다)
  */
 export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false, depth = 0): string | null {
-  // 파서가 칸 글에 넣는 밑줄·첨자 표지(<u>·<sup>·<sub>)는 문단과 같은 정책으로 글만 남긴다: 칸에서는 "&lt;u&gt;" 글자로 찍혔다.
+  // 밑줄은 글만 남기고 숫자 첨자는 문단과 같이 ^·_ 로 구분한다.
   // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다
-  const rows = parseHtmlTable(rawHtml.replace(/(?<!\\)<\/?(?:u|sup|sub)>/g, ""))
+  const rows = parseHtmlTable(flattenScripts(rawHtml.replace(/(?<!\\)<\/?u>/g, "")))
   if (!rows || rows.length === 0) return null
   const { placed, rowCnt, colCnt } = layoutHtmlRows(rows)
   if (rowCnt === 0 || colCnt === 0) return null
