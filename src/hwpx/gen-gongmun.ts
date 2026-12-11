@@ -15,7 +15,7 @@
 import { type MdBlock, generateParagraph, generateRuns, parseInlineMarkdown } from "./md-runs.js"
 import { type ResolvedGongmun, GongmunNumberer, computeSuppression, mmToHwpunit } from "./gongmun.js"
 import { type Scheme, type LevelStyle, pickScheme, taHu } from "./gongmun-scheme.js"
-import { buildOutline, CHAPTER_LABEL_RE, type Outline, type OutlineNode } from "./outline.js"
+import { buildOutline, CHAPTER_LABEL_RE, legalMarkerDepth, type Outline, type OutlineNode } from "./outline.js"
 import { buildSeoulChecklist, buildBangchimToc } from "./gen-frame-seoul-front.js"
 import { StyleRegistry, inlineMapper } from "./style-registry.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
@@ -310,7 +310,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     const node = two ? { ...node0, text: `${two[1]}    ${two[2]}` } : lab ? { ...node0, text: `${lab[1]}    ${lab[2]}${lab[3]}${lab[4] ? ` ${lab[4]}` : ""}` } : node0
     const depth = Math.min(node.depth, 7)
     const sub = gaejosik && node.legalMarker
-    const st: LevelStyle = sub ? { ...scheme.sub, leadTa: (() => { const d = node.legalMarker ? legalDepthOf(node.legalMarker) : 0; return 2 * d })() } : scheme.levels[depth]
+    // 법정 부호 단계는 아웃라인과 같은 함수로 센다(㉮ = 여덟째). 따로 둔 함수가 ㉮ 를 ① 과 같은 일곱째로 보았다
+    const st: LevelStyle = sub ? { ...scheme.sub, leadTa: (() => { const d = node.legalMarker ? legalMarkerDepth(node.legalMarker) : 0; return 2 * d })() } : scheme.levels[depth]
     let marker: string
     if (sub) marker = node.legalMarker!
     else if (gaejosik) marker = scheme.marker(depth, 0)
@@ -641,14 +642,4 @@ function polishNode(n: OutlineNode): OutlineNode {
     return b.type === "table" && b.rows ? { ...n, block: { ...b, rows: b.rows.map((r) => r.map(polishGongmunText)) } } : n
   }
   return { ...n, text: polishGongmunText(n.text) }
-}
-
-function legalDepthOf(marker: string): number {
-  if (/^\d{1,2}\.$/.test(marker)) return 0
-  if (/^[가-힣]\.$/.test(marker)) return 1
-  if (/^\d{1,2}\)$/.test(marker)) return 2
-  if (/^[가-힣]\)$/.test(marker)) return 3
-  if (/^\(\d{1,2}\)$/.test(marker)) return 4
-  if (/^\([가-힣]\)$/.test(marker)) return 5
-  return 6
 }

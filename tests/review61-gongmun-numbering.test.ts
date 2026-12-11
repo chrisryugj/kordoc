@@ -84,6 +84,23 @@ test("마. 8단계를 넘는 항목은 ㉮ 로 맞추고 경고", async () => {
   assert.ok(!ok.some((w) => /8단계/.test(w)))
 })
 
+/**
+ * 바. (의심 확인) 개조식 문서 안 법정 부호 소제목의 들여쓰기 단계를 gen-gongmun 의 따로 둔 함수(legalDepthOf)로 셌는데 ㉮ 를 ① 과 같은
+ *     일곱째(6)로 보아 여덟째 ㉮ 소제목이 ① 과 같은 12타에 섰다. 아웃라인의 legalMarkerDepth(㉮ = 7) 하나로 센다
+ */
+test("바. 개조식 문서의 ㉮ 소제목은 ① 보다 2타 깊다", async () => {
+  const zip = await JSZip.loadAsync(await markdownToHwpx("# 보고\n\n> 보고하고자 함\n\n## 장\n\n- 대항목\n\n① 원숫자 소제목\n\n㉮ 원한글 소제목\n", { gongmun: { preset: "report" } }))
+  const sec = await zip.file("Contents/section0.xml")!.async("string")
+  const head = await zip.file("Contents/header.xml")!.async("string")
+  const leftOf = (needle: string) => {
+    const at = sec.indexOf(needle)
+    const pid = sec.slice(sec.lastIndexOf("<hp:p ", at)).match(/paraPrIDRef="(\d+)"/)![1]
+    return Number(head.match(new RegExp(`<hh:paraPr id="${pid}"[\\s\\S]*?<hc:left value="(-?\\d+)"`))![1])
+  }
+  const a = leftOf("원숫자 소제목"), b = leftOf("원한글 소제목")
+  assert.ok(a > 0 && b > a, `① ${a} · ㉮ ${b}`)
+})
+
 test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
   const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
   assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])
