@@ -21,7 +21,7 @@ import type {
 } from "../types.js"
 import { KordocError } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, MAX_TABLE_CELLS } from "../table/builder.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import {
   readRecords,
@@ -40,7 +40,7 @@ import {
   type BiffRecord,
 } from "./record.js"
 import { decodeSST } from "./sst.js"
-import { extractSheetCells, type RawSheet, type CellValue } from "./cell.js"
+import { extractSheetCells, BIFF8_COLS, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, type DateKind } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
@@ -221,10 +221,7 @@ function cellValueToText(v: CellValue): string {
   return v
 }
 
-/** BIFF8 열 끝(IV) — 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
-const BIFF8_COLS = 256
-
-/** RawSheet → 행별 칸 글(희소) + 병합 → 공용 시트 표 (xlsx/sheet-blocks). 열은 BIFF8 열 끝 안만 */
+/** RawSheet → 행별 칸 글(희소) + 병합 → 공용 시트 표 (xlsx/sheet-blocks). 열은 BIFF8 열 끝 안만(칸은 extractSheetCells 가 이미 거른다) */
 function rawSheetToBlocks(
   sheetName: string,
   sheet: RawSheet,
@@ -236,7 +233,6 @@ function rawSheetToBlocks(
   const rows = new Map<number, string[]>()
   let maxCol = -1
   for (const c of sheet.cells) {
-    if (c.col >= BIFF8_COLS) continue
     let row = rows.get(c.row)
     if (!row) rows.set(c.row, (row = []))
     while (row.length <= c.col) row.push("")
@@ -375,6 +371,9 @@ export function parseXlsDocumentSync(
 
     try {
       const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum)
+      if (sheet.capped) {
+        warnings.push({ page: i + 1, message: `시트 "${meta.name}": 칸이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 칸은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
+      }
       const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       allBlocks.push(...blocks)
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)

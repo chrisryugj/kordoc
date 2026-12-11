@@ -79,13 +79,17 @@ export function sheetNotes(records: BiffRecord[], bofIndex: number, cells: RawCe
       notes.push({ row: r.data.readUInt16LE(0), col: r.data.readUInt16LE(2), id: r.data.readUInt16LE(6), author: xlString(r.data, 8).replace(/\0+$/, "") })
     }
   }
-  const at = new Map(cells.map(c => [`${c.row},${c.col}`, c.value]))
+  // 칸 글은 메모가 달린 자리만 찾는다. 종전엔 메모 없는 시트도 모든 칸으로 "행,열" 키 Map 을 만들었다(256만 칸: 0.6초·힙 445MB)
+  if (!notes.length) return []
+  const key = (row: number, col: number): number => row * 65536 + col
+  const at = new Map<number, RawCell["value"]>(notes.map(n => [key(n.row, n.col), null]))
+  for (const c of cells) if (at.has(key(c.row, c.col))) at.set(key(c.row, c.col), c.value)
   const out: MemoNote[] = []
   for (const n of notes) {
     let t = text.get(n.id) ?? ""
     if (n.author && t.startsWith(n.author + ":")) t = t.slice(n.author.length + 1).trim()  // 엑셀이 글 첫 줄에 넣는 "작성자:"
     if (!t) continue
-    const v = at.get(`${n.row},${n.col}`)
+    const v = at.get(key(n.row, n.col))
     const cell = v === null || v === undefined ? "" : String(v).trim()
     out.push({ text: t, anchor: cell || `${colName(n.col)}${n.row + 1}`, paragraph: cell, offset: 0, ...(n.author ? { author: n.author } : {}) })
   }

@@ -190,8 +190,9 @@ export interface MulRkCell {
  *   rkrec = [ixfe u16][rk u32] = 6바이트
  *
  * 반환: { row, cells: [{col, ixfe, value}, ...] }
+ * colEnd 를 주면 그 열부터는 만들지 않는다(레코드 하나가 칸 10,920개를 담을 수 있다)
  */
-export function decodeMulRk(data: Buffer): { row: number; cells: MulRkCell[] } | null {
+export function decodeMulRk(data: Buffer, colEnd = Infinity): { row: number; cells: MulRkCell[] } | null {
   if (data.length < 6) return null
   const row = data.readUInt16LE(0)
   const colFirst = data.readUInt16LE(2)
@@ -201,7 +202,7 @@ export function decodeMulRk(data: Buffer): { row: number; cells: MulRkCell[] } |
 
   const cells: MulRkCell[] = []
   let off = 4
-  for (let i = 0; i < count && off + 6 <= data.length - 2; i++) {
+  for (let i = 0; i < count && colFirst + i < colEnd && off + 6 <= data.length - 2; i++) {
     const ixfe = data.readUInt16LE(off)
     const rk = data.readUInt32LE(off + 2)
     cells.push({ col: colFirst + i, ixfe, value: decodeRk(rk) })

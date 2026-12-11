@@ -8,7 +8,7 @@
  */
 
 import { escapeLiteralTags } from "../script-tags.js"
-import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralDollar, MAX_TABLE_CELLS } from "../table/builder.js"
 import {
   OP_NUMBER,
   OP_RK,
@@ -52,7 +52,12 @@ export interface RawSheet {
   bofOffset: number
   cells: RawCell[]
   merges: MergeRange[]
+  /** 칸이 표 칸 상한(MAX_TABLE_CELLS)에 닿아 뒤 칸을 담지 않았다 */
+  capped?: boolean
 }
+
+/** BIFF8 열 끝(IV) — 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
+export const BIFF8_COLS = 256
 
 /** BIFF8 표준 에러 코드 → 표시 문자열 */
 function errorCodeToText(code: number): string {
@@ -174,6 +179,14 @@ export function extractSheetCells(
   const bofOffset = records[bofIndex].offset
   // 이스케이프한 SST 글: 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
   const escapedSst = new Map<number, string>()
+  // 칸은 BIFF8 열 끝 안만, 시트마다 표 칸 상한까지만 담는다. 종전엔 밖 칸도 객체로 다 만든 뒤 표로 펼 때 버려, MULRK 레코드
+  // (칸 10,920개)로 된 16.5MB XLS 가 RSS 953MB, 열 256 안 칸만 31MB 면 2.2GB 였다. 상한에 닿으면 뒤 칸은 건너뛰고 병합만 더 읽는다
+  let capped = false
+  const add = (row: number, col: number, value: CellValue): void => {
+    if (col >= BIFF8_COLS) return
+    if (cells.length >= MAX_TABLE_CELLS) { capped = true; return }
+    cells.push({ row, col, value })
+  }
 
   let i = bofIndex + 1
   while (i < records.length) {
@@ -192,7 +205,7 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 14) {
           const n = rec.data.readDoubleLE(6)
-          cells.push({ row: h.row, col: h.col, value: convertNum ? convertNum(n, h.ixfe) : n })
+          add(h.row, h.col, convertNum ? convertNum(n, h.ixfe) : n)
         }
         break
       }
@@ -200,15 +213,15 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 10) {
           const n = decodeRk(rec.data.readInt32LE(6))
-          cells.push({ row: h.row, col: h.col, value: convertNum ? convertNum(n, h.ixfe) : n })
+          add(h.row, h.col, convertNum ? convertNum(n, h.ixfe) : n)
         }
         break
       }
       case OP_MULRK: {
-        const m = decodeMulRk(rec.data)
+        const m = decodeMulRk(rec.data, BIFF8_COLS)
         if (m) {
           for (const c of m.cells) {
-            cells.push({ row: m.row, col: c.col, value: convertNum ? convertNum(c.value, c.ixfe) : c.value })
+            add(m.row, c.col, convertNum ? convertNum(c.value, c.ixfe) : c.value)
           }
         }
         break
@@ -219,14 +232,14 @@ export function extractSheetCells(
           const isst = rec.data.readUInt32LE(6)
           let value = escapedSst.get(isst)
           if (value === undefined) escapedSst.set(isst, (value = escapeLiteralTags(escapeLiteralDollar(sst[isst] ?? "")))) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
-          cells.push({ row: h.row, col: h.col, value })
+          add(h.row, h.col, value)
         }
         break
       }
       case OP_LABEL: {
         const h = readCellHeader(rec.data)
         if (h) {
-          cells.push({ row: h.row, col: h.col, value: escapeLiteralTags(escapeLiteralDollar(decodeLabelString(rec.data))) })
+          add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(decodeLabelString(rec.data))))
         }
         break
       }
@@ -240,22 +253,14 @@ export function extractSheetCells(
             while (j < records.length && (records[j].opcode === OP_SHRFMLA || records[j].opcode === OP_ARRAY)) j++
             const next = records[j]
             if (next && next.opcode === OP_STRING) {
-              cells.push({
-                row: h.row,
-                col: h.col,
-                value: escapeLiteralTags(escapeLiteralDollar(decodeFormulaStringRecord(next.data))),
-              })
+              add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(decodeFormulaStringRecord(next.data))))
               i = j // String 레코드까지 건너뛰기
             } else {
-              cells.push({ row: h.row, col: h.col, value: "" })
+              add(h.row, h.col, "")
             }
           } else {
             const v = result.value
-            cells.push({
-              row: h.row,
-              col: h.col,
-              value: convertNum && typeof v === "number" ? convertNum(v, h.ixfe) : v,
-            })
+            add(h.row, h.col, convertNum && typeof v === "number" ? convertNum(v, h.ixfe) : v)
           }
         }
         break
@@ -266,9 +271,9 @@ export function extractSheetCells(
           const v = rec.data.readUInt8(6)
           const isErr = rec.data.readUInt8(7) === 1
           if (isErr) {
-            cells.push({ row: h.row, col: h.col, value: errorCodeToText(v) })
+            add(h.row, h.col, errorCodeToText(v))
           } else {
-            cells.push({ row: h.row, col: h.col, value: v === 1 })
+            add(h.row, h.col, v === 1)
           }
         }
         break
@@ -303,7 +308,7 @@ export function extractSheetCells(
   }
 
   return {
-    sheet: { bofOffset, cells, merges },
+    sheet: { bofOffset, cells, merges, ...(capped ? { capped } : {}) },
     endIndex: i,
   }
 }

@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Security
+
+- XLS 칸 추출: 칸마다 객체를 만들고 BIFF8 열 끝(256) 밖 칸과 표 칸 상한(200만) 밖 칸도 다 만든 뒤에야 표로 펼 때 버렸다. MULRK 한 레코드가 칸 10,920개를 6바이트씩 담아 입력의 약 50배를 써, MULRK 250개(열 0~10919) 16.5MB XLS 가 RSS 953MB, 열 256 안 MULRK 2만 개(칸 512만) 31MB 가 2.2GB 였다(파일 상한 500MB 라 60MB 남짓이면 3GB 를 넘는다). 메모 없는 시트도 모든 칸으로 "행,열" 키 Map 을 만들었다(256만 칸: 0.6초·힙 445MB). 열 256 밖 칸은 추출 단계에서 만들지 않고(MULRK 도), 시트 칸이 표 칸 상한에 닿으면 뒤 칸은 건너뛰며 TRUNCATED_TABLE 경고를 내고(병합은 끝까지 읽는다), 메모가 없으면 칸을 훑지 않고 있으면 메모 자리만 찾는다. 같은 두 파일: 0.17초·RSS 249MB(표 250행 × 256열 그대로), 4.7초·1.0GB(앞 200만 칸, 경고). 코퍼스 XLS·XLSX 결과는 같다
 
 - CLI `compare --json`: 결과를 그대로 `JSON.stringify` 해 블록 `imageData.data`(Uint8Array)가 바이트마다 `"0": 137` 꼴 키로 펼쳐졌다(바이트당 약 20자, 같은 그림을 가리키는 블록마다·before·after 둘 다). 생성 HWPX 6KB(256KB 그림 × 블록 20개)가 출력 2억 5,772만 바이트·RSS 2.3GB, 코퍼스 소식지 서식 2MB 가 198MB·RSS 1.5GB, 10MB 편람 HWP 는 RSS 2.8GB 뒤 실패(exit 2)였다. 블록 그림 바이트는 싣지 않는다(`imageData` 의 `mimeType`·`filename` 은 남는다, 결과 JSON 의 `--image-refs` 와 같은 꼴). 같은 세 문서: 1만 7천 바이트·RSS 109MB, 2만 8천 바이트·105MB, 378만 바이트·1.6초·613MB. MCP `compare_documents` 는 글 줄만 내고 라이브러리 `compare` 는 직렬화하지 않아 그대로
 
