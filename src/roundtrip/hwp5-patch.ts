@@ -49,6 +49,7 @@ import { takeImageSwaps } from "./image-swap.js"
 import { applyHwp5ImageSwaps } from "./image-swap-hwp5.js"
 import { parseEmphasis, styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
+import { acceptTrackedDeletes } from "./hwp5-track-accept.js"
 
 export { splitParaText } from "./hwp5-para-stage.js"
 
@@ -460,6 +461,11 @@ export async function patchHwp(
   if (sectionPaths.length === 0) return fail("BodyText 섹션 스트림을 찾을 수 없습니다")
 
   const scans: SectionScan5[] = []
+  // 변경 추적 문서: 고친 것이 있으면 아래(6)에서 추적 표시를 끈다. 그러면 파서는 추적으로 지운 구간을 숨기지 않아 지운 글이 되살아난다.
+  // 본문의 추적 지움을 먼저 수락해(지운 글을 실제로 지움) 그 본문을 스캔·편집하고, 고친 것이 있으면 그 구역도 다시 쓴다.
+  // 지운 글을 뺀 문단 글은 파서 글(지움을 숨긴 글)과 같아 지운 구간이 든 문단도 짝지어 고칠 수 있다
+  const accepted = new Set<number>()
+  let trackFailed = 0
   for (let i = 0; i < sectionPaths.length; i++) {
     const entry = CFB.find(cfb, sectionPaths[i])
     if (!entry?.content) return fail(`섹션 스트림 읽기 실패: ${sectionPaths[i]}`)
@@ -468,6 +474,14 @@ export async function patchHwp(
       stream = compressed ? decompressStream(Buffer.from(entry.content)) : Buffer.from(entry.content)
     } catch (err) {
       return fail(`섹션 압축 해제 실패: ${msg(err)}`)
+    }
+    if (flags & FLAG_TRACK_CHANGES) {
+      const recs = readRecordsStrict(stream)
+      const acc = recs && serializeRecords(recs).equals(stream) ? acceptTrackedDeletes(recs) : null
+      if (acc) {
+        trackFailed += acc.failed
+        if (acc.paras) { stream = serializeRecords(acc.records); accepted.add(i) }
+      }
     }
     scans.push(scanSection(stream, i, compressed))
   }
@@ -598,7 +612,7 @@ export async function patchHwp(
     try {
       let out = originalBuf
       for (let i = 0; i < scans.length; i++) {
-        if (scans[i].repl.size === 0 && scans[i].inserts.size === 0) continue
+        if (scans[i].repl.size === 0 && scans[i].inserts.size === 0 && !accepted.has(i)) continue
         dropBareParaEnds(scans[i])
         const newStream = serializeRecords(scans[i].records, scans[i].repl, scans[i].inserts)
         const content = compressed ? compressWithTail(newStream) : newStream
@@ -627,7 +641,9 @@ export async function patchHwp(
         const header = Buffer.from(fhEntry.content)
         header.writeUInt32LE((flags & ~FLAG_TRACK_CHANGES) >>> 0, 36)
         out = replaceOleStream(out, "/FileHeader", header)
-        warnings.push("변경 내용 추적 문서라 한글이 고친 본문을 그리도록 추적 표시를 껐습니다. 한글에서는 지금 내용만 보이고 누가 무엇을 바꿨는지의 기록은 보이지 않습니다(원본 파일에는 남아 있음).")
+        warnings.push("변경 내용 추적 문서라 한글이 고친 본문을 그리도록 추적 표시를 껐습니다. 한글에서는 지금 내용만 보이고 누가 무엇을 바꿨는지의 기록은 보이지 않습니다(원본 파일에는 남아 있음)." +
+          (accepted.size ? " 추적으로 지운 글은 패치본에서 실제로 지웠습니다(지움 수락)." : ""))
+        if (trackFailed) warnings.push(`추적으로 지운 구간이 든 문단 ${trackFailed}개는 문단 레코드를 맞게 고칠 수 없어 지움을 수락하지 못했습니다. 그 문단의 지운 글이 다시 보일 수 있습니다.`)
       }
       // 미리보기 글(PrvText, UTF-16LE) — 고친 본문으로 다시 쓴다. 고치기 전 글(지운 개인정보 포함)이 남지 않게 (#248)
       if (CFB.find(cfb, "/PrvText")?.content) {
