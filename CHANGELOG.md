@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.78] - 2026-12-11
+
 ### Fixed
 
 - 결과 JSON(CLI `--format json`·`watch` json·`parse-worker` protocol 1·2): 파서는 같은 그림을 가리키는 블록들이 버퍼 하나를 함께 쓰는데 JSON 은 블록마다 base64 를 다시 싣는다. 합이 V8 문자열 한계를 넘는 문서도 한계에 닿을 때까지 이어 붙인 뒤에야 실패했다(코퍼스 10MB HWP, 그림 하나를 블록 1만 6천 개가 가리킴: CLI `--format json -o` 193초·RSS 2.5GB 뒤 OUTPUT_TOO_LARGE). base64 합만으로 한계(protocol 2 는 응답 상한)를 넘으면 이어 붙이기 전에 같은 오류로 끝낸다. 한계 안이면 결과 글은 같다. 합성 HWPX(4MB 그림 × 개체 130개) CLI 최고 RSS: parse 만 할 때의 5.6배(1,370MB) → 1.5배 아래
