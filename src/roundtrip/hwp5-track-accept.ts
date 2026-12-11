@@ -84,7 +84,8 @@ function acceptPara(recs: Rec[], h: number): Map<number, Buffer | null> | null |
     const extended = t.ch < 0x20 && isExtendedOnlyCtrlChar(t.ch)
     const k = extended ? ext++ : -1
     if (!inDel(t.start / 2)) continue
-    // 파서가 지운 구간에서 숨기는 것만 뺀다(글자·탭·줄바꿈 0x0a, 표·그리기 개체). 문단 끝·필드·각주 같은 다른 제어 문자는 남긴다
+    // 파서가 지운 구간에서 숨기는 것만 뺀다(글자·탭·줄바꿈 0x0a·묶음 빈칸 0x1e·고정폭 빈칸 0x1f, 표·그리기 개체). 문단 끝·필드·각주 같은
+    // 다른 제어 문자는 남긴다
     if (extended) {
       const c = ctrls[k], cid = data.readUInt32LE(t.start + 2)
       if (!(DROPPABLE.has(cid) || DROPPABLE.has(swap32(cid)))) continue
@@ -93,7 +94,7 @@ function acceptPara(recs: Rec[], h: number): Map<number, Buffer | null> | null |
       // 묶음 끝은 한 번만 잰다(for 조건에서 매번 재면 묶음 레코드 수의 제곱: 50열 표 164KB 37.6초)
       const end = groupEnd(recs, c)
       for (let j = c; j < end; j++) out.set(j, null)
-    } else if (t.ch < 0x20 && t.ch !== 0x09 && t.ch !== 0x0a) continue
+    } else if (t.ch < 0x20 && t.ch !== 0x09 && t.ch !== 0x0a && t.ch !== 0x1e && t.ch !== 0x1f) continue
     if (t.ch < 0x20) removedCodes.add(t.ch)
     gone[ti] = 1
     const last = removed[removed.length - 1]

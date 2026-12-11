@@ -571,8 +571,9 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
     if (script !== undefined) setScript(script)
     i += 2
 
-    // 변경 추적으로 지운 글자 — HWPX 의 deleteBegin~deleteEnd 처럼 최종본에서 뺀다. 짝 서로게이트·탭 확장 14바이트도 함께 넘긴다
-    if (state.deletedAt && (ch >= 0x0020 || ch === CHAR_TAB || ch === CHAR_SECTION_BREAK) && state.deletedAt(wbase + (i - 2) / 2)) {
+    // 변경 추적으로 지운 글자 — HWPX 의 deleteBegin~deleteEnd 처럼 최종본에서 뺀다. 짝 서로게이트·탭 확장 14바이트도 함께 넘긴다.
+    // 묶음·고정폭 빈칸도 글자다(종전엔 지운 구간의 묶음 빈칸이 U+00A0 으로 남아 앞글과 뒷글 사이 빈칸이 둘이 됐다)
+    if (state.deletedAt && (ch >= 0x0020 || ch === CHAR_TAB || ch === CHAR_SECTION_BREAK || ch === CHAR_NBSP || ch === CHAR_FIXED_WIDTH) && state.deletedAt(wbase + (i - 2) / 2)) {
       if (ch === CHAR_TAB && i + 14 <= data.length) i += 14
       else if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < data.length && (data.readUInt16LE(i) & 0xfc00) === 0xdc00) i += 2
       state.deletedText = true

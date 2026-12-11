@@ -923,6 +923,9 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         collectImageRefs(child, ctx!.shared.track.deletedImageRefs)
         continue
       }
+      // 지운 구간의 탭·줄 나눔·빈칸 요소도 글자다: 최종본에 내지 않는다(HWP 5.x 지운 구간의 탭·줄 나눔·묶음 빈칸과 같다).
+      // 종전엔 hp:t 글만 숨겨 "앞글<지움>삭제<hp:tab/>글</지움>뒷글" 이 "앞글 뒷글"(줄 나눔이면 "앞글\n뒷글")이 됐다
+      if (/^(?:tab|br|lineBreak|fwSpace|hwSpace|nbSpace)$/.test(tag) && isInDeletedRange(ctx)) continue
       switch (tag) {
         case "t": walk(child, depth + 1); break  // 자식 순회 (tab 등 하위 요소 처리)
         // 탭 — 채움(leader≠0, 목차 점선) 탭도 보통 탭. 채움선은 글이 아니라 내지 않고 뒤 글은 남긴다(PDF tab-leaders 가
