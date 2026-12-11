@@ -10,6 +10,7 @@
 import { Cur, type RecNode, el, escText, color, pick, bit, bits, readParamSet, NUM_FORMATS } from "./util.js"
 import { paragraphsXml } from "./section.js"
 import { composeDigits } from "../../shared/pua.js"
+import { formProps } from "../../shared/form-object.js"
 import { type ConvertContext, type CtrlXml, readObjCommon, objHeadAttrs, objPlacementXml, subListAttrs, listGroups, captionXml } from "./controls.js"
 
 const NUM_TYPES = ["PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION", "TOTAL_PAGE"] as const
@@ -140,34 +141,6 @@ const BUTTON_VALUES = ["UNCHECKED", "CHECKED", "INDETERMINATE"] as const
 const SCROLL_BARS = ["NONE", "HORIZONTAL", "VERTICAL", "BOTH"] as const
 const TAB_KEYS = ["NEXT_OBJECT", "INSERT_TAB"] as const
 const TEXT_ALIGNS = ["LEFT", "CENTER", "RIGHT"] as const
-
-/** 양식 개체 속성 문자열 — "키:종류:값" 을 빈칸으로 잇는다. wstring 은 "키:wstring:글자 수:값", set 은 "키:set:길이:" 뒤에 안쪽 항목이 이어진다 */
-function formProps(s: string): Map<string, string> {
-  const out = new Map<string, string>()
-  let i = 0
-  const word = (): string => {
-    const j = s.indexOf(":", i)
-    const w = j < 0 ? s.slice(i) : s.slice(i, j)
-    i = j < 0 ? s.length : j + 1
-    return w
-  }
-  while (i < s.length) {
-    while (s[i] === " ") i++
-    if (i >= s.length) break
-    const key = word(), type = word()
-    if (type === "set") { word(); continue }
-    if (type === "wstring") {
-      const n = Number(word())
-      out.set(key, s.slice(i, i + n))
-      i += n
-      continue
-    }
-    const j = s.indexOf(" ", i) < 0 ? s.length : s.indexOf(" ", i)
-    out.set(key, s.slice(i, j))
-    i = j
-  }
-  return out
-}
 
 /** 'form' 양식 개체 — 개체 공통 속성(크기·배치) + FORM_OBJECT(종류 id, 글자 수 WORD@12, 속성 문자열@14). 단추·선택 상자·라디오·콤보·입력 칸 */
 function formXml(node: RecNode): CtrlXml | null {

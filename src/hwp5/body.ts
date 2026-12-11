@@ -18,6 +18,7 @@ import { applyZoneEdges } from "../table/cell-zones.js"
 import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
+import { formButtonLabel, formProps } from "../shared/form-object.js"
 import { collectImageBlocks } from "./images.js"
 import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type ParsedCtrl } from "./body-state.js"
 import {
@@ -35,6 +36,9 @@ import { scriptLookup, deletedLookup, emphasisLookup, emphasisSpans, resolveChar
 export { createHwp5DocState, type Hwp5DocState } from "./body-state.js"
 export { unfilledClickHereGuide, isClickHereGuideText } from "./body-ctrl.js"
 export { hasRealStrike, hasRealUnderline } from "./body-style.js"
+
+/** 양식 개체 레코드 (HWPTAG_BEGIN + 75) */
+const TAG_FORM_OBJECT = 0x5b
 
 // ─── 본문 파싱 (문단 리스트 + 컨트롤 디스패치) ───────
 
@@ -420,6 +424,19 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       }
       return
     }
+    // 양식 개체: 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식
+    // FORM_OBJECT(종류 id 4바이트, 글자 수 WORD@12, 속성 문자열@14)에, 개체 폭은 개체 공통 속성(u32@16)에 있다. 종전엔 통째로 건너뛰어
+    // form-002.hwp 의 선택 상자가 하나도 안 나왔다
+    case CTRL_FORM: {
+      let rec: Buffer | undefined
+      for (let k = ctrl.childStart; k < ctrl.childEnd && !rec; k++) if (records[k].tagId === TAG_FORM_OBJECT) rec = records[k].data
+      const kind = rec && rec.length >= 14 ? rec.toString("latin1", 0, 4) : ""
+      if (!rec || (kind !== "tbc+" && kind !== "tbr+") || ctrl.data.length < 20) return
+      const p = formProps(rec.toString("utf16le", 14, Math.min(rec.length, 14 + rec.readUInt16LE(12) * 2)))
+      const label = formButtonLabel(Number(p.get("Value") ?? 0) === 1, kind === "tbr+", ctrl.data.readUInt32LE(16), p.get("Caption") ?? "")
+      ctrl.inlineText = label.replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
+      return
+    }
     // 숨은 설명/단 정의/쪽번호 위치/감추기/찾아보기/책갈피: 본문 텍스트 없음 또는 의도적 스킵
     case CTRL_TCMT:
     case CTRL_COLD:
@@ -427,7 +444,6 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
     case CTRL_PGHD:
     case CTRL_IDXM:
     case CTRL_BOKM:
-    case CTRL_FORM:
       return
     default: {
       if (isFieldCtrlId(ctrl.id)) {

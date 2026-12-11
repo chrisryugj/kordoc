@@ -4,6 +4,7 @@
  */
 
 import { sanitizeHref } from "../utils.js"
+import { formButtonLabel } from "../shared/form-object.js"
 import type { IRSpan } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
 
@@ -69,17 +70,10 @@ export function isInlineTbl(tbl: Element): boolean {
   return findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1"
 }
 
-/** 양식 단추 캡션을 그리는 최소 개체 폭 (HWPUNIT) — 상자(≈1,300)에 글자 한 자 이상이 들어갈 때만 한컴이 캡션을 인쇄한다.
- *  폭 1,297 인 선택 상자는 기본 캡션 "선택 상자"가 PDF 에 안 나온다(rhwp issue2470), 폭 4,000 이상은 캡션이 나온다(form-002·서울 결재) */
-export const FORM_CAPTION_MIN_WIDTH = 2300
-
-/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글 — bench/ref/hwpx-ref.mjs 와 같은 규칙 */
+/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글 — HWP5 양식 개체와 같은 규칙(shared/form-object.ts) */
 export function formButtonText(el: Element, radio: boolean): string {
-  const checked = el.getAttribute("value") === "CHECKED"
-  const mark = radio ? (checked ? "●" : "○") : (checked ? "☑" : "☐")
   const width = Number(findChildByLocalName(el, "sz")?.getAttribute("width") ?? 0)
-  const caption = (el.getAttribute("caption") ?? "").trim()
-  return caption && width >= FORM_CAPTION_MIN_WIDTH ? `${mark} ${caption}` : mark
+  return formButtonLabel(el.getAttribute("value") === "CHECKED", radio, width, el.getAttribute("caption") ?? "")
 }
 
 /** 누름틀 안내문 구간 표지 — 문단 글 정리(공백 붕괴·링크 삽입·절단)를 거친 뒤 span 으로 가른다 */
