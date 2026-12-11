@@ -69,6 +69,22 @@ test("다. 통지는 끝 표시 기본 켬(공고 두문이 있으면 끔), 명�
   assert.equal(count((await gen(md, { preset: "minutes" })).sec), 0, "회의록은 그대로 끔")
 })
 
+/**
+ * 라. (의심 확인) 스펙 (d)·(e): 날짜 정규화는 결문·두문 같은 구조 자리에 자동. 공고 날짜·시행·접수·표지 날짜·결재일자에 "2026-12-11" 을
+ *     주면 그대로 찍혔다. 편람 표기 "2026. 12. 11." 로 맞춘다(본문 글은 그대로).
+ */
+test("라. 구조 자리 날짜 2026-12-11·2026.12.11·2026/12/11 은 2026. 12. 11.", async () => {
+  const text = (sec: string) => sec.replace(/<hp:nbSpace\/>/g, " ").replace(/<[^>]+>/g, "")
+  const n = text((await gen("# 공고\n\n1. 개요\n2. 방법\n", { preset: "notice", noticeHead: { ...NOTICE, date: "2026-12-11" } })).sec)
+  assert.ok(n.includes("2026. 12. 11."), "공고 날짜")
+  const o = text((await gen("# 기안\n\n- 본문 2026-01-05 그대로\n", { preset: "official", docHead: { org: "광진구", to: "내부결재", title: "기안" }, docFoot: { sender: "광진구청장", docNum: "스마트도시과-1(2026.12.11.)", receive: "(2026/1/5)" } })).sec)
+  assert.ok(o.includes("스마트도시과-1(2026. 12. 11.)") && o.includes("(2026. 1. 5.)"), "시행·접수")
+  assert.ok(o.includes("본문 2026-01-05 그대로"), "본문 날짜는 그대로")
+  const r = text((await gen("# 보고\n\n> 보고하고자 함\n\n- 항목\n", { preset: "report", cover: { date: "2026-12-11", org: "광진구" }, docInfo: { date: "2026-12-11" } })).sec)
+  assert.equal((r.match(/2026\. 12\. 11\./g) ?? []).length, 2, "표지 날짜·결재일자")
+  assert.ok(!r.includes("2026-12-11"))
+})
+
 test("나. 통지 + endMark: 끝. 은 발신명의(결문)보다 앞", async () => {
   const { sec } = await gen("# 공고 제목\n\n1. 사업 개요\n2. 신청 방법\n", { preset: "notice", endMark: true, noticeHead: NOTICE })
   const end = sec.indexOf("  끝.")

@@ -480,6 +480,15 @@ function hexColorOption(name: string, value: string | undefined): string | undef
   return v.toUpperCase()
 }
 
+/**
+ * 날짜 표기 맞추기(편람 "2026. 12. 11."): 숫자를 같은 구분자(- / .)로만 이은 "2026-12-11"·"2026/12/11"·"2026.12.11." 을 온점 뒤 한 칸,
+ * 월·일 앞 0 없이. 공고 날짜·시행·접수·표지 날짜·결재일자 같은 구조 자리에만 쓴다(스펙 (d): 본문 자유 글 전역 치환은 오탐 위험)
+ */
+export function normalizeDateText(s: string): string {
+  return s.replace(/(?<![\d.])(\d{4})([-./])(\d{1,2})\2(\d{1,2})\.?(?![\d.])/g, (m, y: string, _sep: string, mo: string, d: string) =>
+    (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31 ? `${y}. ${+mo}. ${+d}.` : m))
+}
+
 export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
   validateGongmunOptions(input)
   const preset = normalizeGongmunPreset(input.preset)
@@ -511,13 +520,13 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     ...(typeof opts.autoFit === "object" && opts.autoFit.safety !== undefined ? { autoFitSafety: opts.autoFit.safety } : {}),
     // 보도자료는 머리박스가 1페이지 최상단을 차지하는 서식이라 표지·목차와 양립 불가 —
     // 켜면 머리박스가 표지에 얹히고 25pt 제목·부제가 유실된다 (docHead 프리셋 게이팅과 동일 관례)
-    cover: coverOn && preset !== "press" ? { date: coverOpts.date ?? null, org: coverOpts.org ?? "", ...(coverOpts.dept ? { dept: coverOpts.dept } : {}), ...(coverOpts.label ? { label: coverOpts.label } : {}) } : null,
+    cover: coverOn && preset !== "press" ? { date: coverOpts.date != null ? normalizeDateText(coverOpts.date) : null, org: coverOpts.org ?? "", ...(coverOpts.dept ? { dept: coverOpts.dept } : {}), ...(coverOpts.label ? { label: coverOpts.label } : {}) } : null,
     bodyPtExplicit: opts.bodyPt !== undefined,
     lineSpacingExplicit: opts.lineSpacing !== undefined,
     bodyFontExplicit: opts.bodyFont !== undefined,
     summary: opts.summary?.trim() || null,
     summaryFill: opts.summaryFill === undefined ? null : opts.summaryFill.trim().toLowerCase() === "none" ? "none" : hexColorOption("summaryFill", opts.summaryFill)!,
-    docInfo: opts.docInfo ?? null,
+    docInfo: opts.docInfo ? { ...opts.docInfo, ...(opts.docInfo.date ? { date: normalizeDateText(opts.docInfo.date) } : {}) } : null,
     checklist: resolveChecklist(opts.checklist, preset),
     // 개조식 목차는 표지와 함께(표지 없는 개조식은 첫 쪽이 제목 상자 — 목차 쪽만 앞에 서지 않게)
     toc: preset !== "press" && (opts.toc ?? (gaejosik ? coverOn : ministry)),
@@ -556,9 +565,14 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
     // 합계 행 — 공문 표는 머리행 바로 아래가 실무 관행(구청 실무자 확인 2026-10-21, gongmunseo-reference §7.4)
     totalRow: opts.totalRow ?? null,
     docHead: preset === "official" && opts.docHead ? opts.docHead : null,
-    docFoot: preset === "official" && opts.docFoot ? opts.docFoot : null,
+    // 결문 시행·접수란과 공고 날짜는 날짜 표기를 맞춘다(스펙 (d) 구조 자리)
+    docFoot: preset === "official" && opts.docFoot ? {
+      ...opts.docFoot,
+      ...(opts.docFoot.docNum ? { docNum: normalizeDateText(opts.docFoot.docNum) } : {}),
+      ...(opts.docFoot.receive ? { receive: normalizeDateText(opts.docFoot.receive) } : {}),
+    } : null,
     reportInfo: opts.reportInfo?.trim() || null,
-    noticeHead: preset === "notice" && opts.noticeHead ? opts.noticeHead : null,
+    noticeHead: preset === "notice" && opts.noticeHead ? { ...opts.noticeHead, ...(opts.noticeHead.date ? { date: normalizeDateText(opts.noticeHead.date) } : {}) } : null,
     // 보도자료 머리박스는 프리셋 자체가 요구 — 옵션 미지정이어도 빈 객체
     press: preset === "press" ? (opts.press ?? {}) : null,
     agency,
