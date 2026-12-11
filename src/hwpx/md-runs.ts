@@ -157,6 +157,8 @@ export interface MdBlock {
   indent?: number
   /** 리스트 원본 마커 ("2." "3)" "-" "*" 등) — 왕복 시 번호 재시작·기호 변형 방지 */
   marker?: string
+  /** 붙임 블록(붙임 머리부터 빈 줄까지)의 줄. 들여 쓰지 않은 둘째 줄 "2. …" 도 본문 항목이 아니라 붙임 줄이다 */
+  bunim?: boolean
 }
 
 /**
@@ -384,7 +386,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       // 둘째 항목부터의 선행 공백은 지우지 않는다 — 실측 123건 중 122건(99%)이 '2.' 앞에
       // 공백을 넣어 '붙임  1.'의 번호와 세로로 맞춘다(대개 6칸: '붙임'2자+2타 ≈ 2.94em,
       // 공백 6칸 3.0em). paraPr 내어쓰기로 맞춘 사례는 사실상 없다. 후행 공백만 정리한다.
-      blocks.push({ type: "paragraph", text: line.replace(/\s+$/, "") })
+      blocks.push({ type: "paragraph", text: line.replace(/\s+$/, ""), bunim: true })
       listStack.length = 0
       i++; continue
     }

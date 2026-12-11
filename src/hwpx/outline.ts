@@ -273,7 +273,8 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         // 줄 전체를 굵게로 감싼 붙임("**붙임 운영기준 1부.  끝.**") — 붙임 서식이 굵기를 정한다
         const text = stripLawCodes((b.text ?? "").trim()).replace(/^\*\*(붙\s*임[^*]*)\*\*$/, "$1")
         if (!text) break
-        if (BUNIM_RE.test(text) || (nodes.length && nodes[nodes.length - 1].kind === "attach" && /^\s/.test(b.text ?? ""))) {
+        // 붙임 블록 둘째 줄부터: 들여 쓰지 않은 "2. 예산서 1부." 도 붙임 줄이다(선행 공백만 보면 본문 2. 항목으로 다시 읽혔다)
+        if (BUNIM_RE.test(text) || (nodes.length && nodes[nodes.length - 1].kind === "attach" && (b.bunim || /^\s/.test(b.text ?? "")))) {
           nodes.push({ kind: "attach", text: b.text ?? "" }); break
         }
         const ctr = /^<center>([\s\S]*)<\/center>$/i.exec(text)

@@ -445,7 +445,11 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     // 편람: '붙임' 뒤 쌍점 없이 2타. 둘째 줄부터의 선행 공백은 실측(99%) 그대로 보존
     let text = node.text
     if (/^\s*붙\s*임/.test(text)) text = text.replace(/^\s*붙\s*임\s*[:：]?\s*/, "붙임  ")
-    else text = text.replace(/\s+$/, "")
+    else {
+      text = text.replace(/\s+$/, "")
+      // 들여 쓰지 않은 번호 줄 "2. …" 은 "붙임  1." 의 번호에 맞춰 6칸(붙임 2자 + 2타) 들인다. 실측도 공백으로 맞춘다
+      if (/^\d{1,2}\.\s/.test(text)) text = `      ${text}`
+    }
     const paraId = reg.para({ align: "LEFT", before: first ? lineHu(scheme.body) : 0, lineSp: st.lineSp ?? scheme.lineSp })
     const base = { font: st.font, pt: st.pt, bold: st.bold }
     return generateParagraph(text, paraId, reg.char(base), inlineMapper(reg, base))
