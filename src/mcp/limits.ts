@@ -22,6 +22,8 @@ const current = new AsyncLocalStorage<AbortSignal>()
 export const runningTools = (): number => running
 
 function acquire(signal: AbortSignal): Promise<void> {
+  // 이미 멈춘 호출은 abort 사건이 다시 오지 않는다: 종전엔 칸이 빌 때까지 기다렸다가 본문을 끝까지 돌렸다
+  if (signal.aborted) return Promise.reject(signal.reason)
   if (running < TOOL_CONCURRENCY) {
     running++
     return Promise.resolve()
