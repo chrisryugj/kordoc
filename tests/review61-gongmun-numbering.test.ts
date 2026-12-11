@@ -1,0 +1,40 @@
+/**
+ * 61차 리뷰: v5 기안문(법정 8단계) 항목부호 번호 매기기.
+ *  가. 목록 뒤 서술 문단이 번호기를 통째로 지워(numberer.reset) 다음 장(h2 → 1. 항목)이 다시 "1." 이 되었다
+ *      ("1. 개요 … 1. 성과 2. 향후 계획"). 서술 문단은 목록 번호만 재시작하고 장 번호는 잇는다(스펙 (i)).
+ */
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import JSZip from "jszip"
+import { markdownToHwpx } from "../src/index.js"
+
+/** 최상위 문단마다 [부호, 내용]: 부호는 탭 앞 글(부호 run), 부호 없으면 "" */
+async function items(md: string, gongmun: Record<string, unknown> = { preset: "official" }, warnings?: string[]): Promise<Array<[string, string]>> {
+  const zip = await JSZip.loadAsync(await markdownToHwpx(md, { gongmun: gongmun as never, ...(warnings ? { warnings } : {}) }))
+  const sec = await zip.file("Contents/section0.xml")!.async("string")
+  const out: Array<[string, string]> = []
+  for (const m of sec.matchAll(/<hp:p\b[^>]*>((?:(?!<hp:p\b)[\s\S])*?)<\/hp:p>/g)) {
+    const body = m[1].replace(/<hp:secPr[\s\S]*?<\/hp:secPr>/g, "").replace(/<hp:ctrl>[\s\S]*?<\/hp:ctrl>/g, "")
+    const mk = body.match(/<hp:t>([^<]*)<hp:tab\b/)?.[1] ?? ""
+    const text = body.replace(/<hp:tab\b[^>]*\/>/g, "\t").replace(/<hp:nbSpace\/>/g, " ").replace(/<[^>]+>/g, "")
+    out.push([mk, mk ? text.slice(text.indexOf("\t") + 1) : text])
+  }
+  return out
+}
+const markerOf = (list: Array<[string, string]>, needle: string) => list.find(([, t]) => t.includes(needle))?.[0]
+
+test("가. 목록 뒤 서술 문단이 있어도 장 번호는 1. 2. 3.", async () => {
+  const md = "# 기안 제목\n\n## 개요\n\n- 첫 항목\n- 둘째 항목\n\n위와 같이 보고합니다.\n\n## 성과\n\n- 성과 항목\n\n## 향후 계획\n\n- 계획 항목\n"
+  const list = await items(md)
+  assert.deepEqual([markerOf(list, "개요"), markerOf(list, "성과"), markerOf(list, "향후 계획")], ["1.", "2.", "3."])
+})
+
+test("가. 장이 없는 원고는 서술 문단 뒤 목록 번호를 다시 1. 부터(마크다운 의미 그대로)", async () => {
+  const list = await items("# 제목\n\n1. 첫째\n2. 둘째\n\n서술 문단입니다.\n\n1. 새 첫째\n2. 새 둘째\n")
+  assert.deepEqual(["첫째", "둘째", "새 첫째", "새 둘째"].map((n) => markerOf(list, n)), ["1.", "2.", "1.", "2."])
+})
+
+test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
+  const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
+  assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])
+})

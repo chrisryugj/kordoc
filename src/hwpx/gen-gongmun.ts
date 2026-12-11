@@ -495,6 +495,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   let lastTextNode = null as OutlineNode | null
   let prevAttach = false
   let lastItemFromHeading = false
+  /** 헤딩(장 ## · 절 ###+)이 차지한 법정 단계 수 — 서술 문단의 번호 재시작은 그 아래 단계만 */
+  let headingLevels = 0
   outline.nodes.forEach((node, idx) => {
     nextNode = outline.nodes[idx + 1]
     let xml = ""
@@ -528,6 +530,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       }
       case "chapter":
         lastItemFromHeading = true
+        headingLevels = 1
         if (!gaejosik) {
           // 기안문 본문: 장 제목은 1. 항목 (법정 8단계 최상위) — 스타일 "개요 2"로 h2 왕복 보존
           xml = renderItem({ kind: "item", depth: 0, text: node.text }, 2)
@@ -536,7 +539,10 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
         } else xml = renderChapter(node)
         lastTextNode = node
         break
-      case "item": xml = renderItem(node); lastTextNode = node; lastItemFromHeading = !!node.fromHeading; break
+      case "item":
+        xml = renderItem(node); lastTextNode = node; lastItemFromHeading = !!node.fromHeading
+        if (node.fromHeading) headingLevels = Math.min(node.depth, 7) + 1
+        break
       case "ref": xml = renderRef(node); lastTextNode = node; break
       case "callout": {
         const ref = node.box === "ref"
@@ -545,8 +551,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
         break
       }
       // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 헤딩(##/###)에서 온
-      // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과")
-      case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(); lastTextNode = node; break
+      // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과").
+      // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다
+      case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
       case "attach": xml = renderAttach(node, !prevAttach); lastTextNode = node; break
       case "block": xml = renderBlock(node, idx); if (node.block.type === "table" || node.block.type === "html_table") lastTextNode = node; break
     }
