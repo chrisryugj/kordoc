@@ -279,6 +279,31 @@ export function captionExtra(el: Element): number {
   return c && (c.side === "TOP" || c.side === "BOTTOM") ? c.h + c.gap : 0
 }
 
+/** 어울림 개체 옆에 뒤 글이 들 틈의 최소 폭(HWPUNIT). 다시 짜기(줄 흘리기·나눔 표 틈 잇기)와 쪽 나눔이 같은 값으로 판정한다
+ *  (한컴 저장본: 옆 틈 502~1197 인 쪽을 넘는 표의 앵커 줄은 폭 0, 1703 부터 틈에 줄) */
+export const SIDE_GAP_MIN = 1440
+
+/**
+ * 문단에 앵커한 떠 있는 개체가 흐름(폭 areaW)에서 차지하는 가로 영역 [왼쪽, 오른쪽]. 바깥 여백까지, 흐름 좌표.
+ * 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽, 한컴 PDF 실측). 문단 기준(horzRelTo PARA)은 문단 왼쪽 여백과 문단 폭
+ * (다시 짜기의 줄 폭과 같은 셈: 영역 폭을 4 단위로 내리고 문단 여백을 빼되 1440 보다 좁히지 않는다)에서 잰다
+ */
+export function floatSpanX(el: Element, width: number, areaW: number, g?: { marginLeft: number; marginRight: number }): [number, number] {
+  const pos = findChildByLocalName(el, "pos"), om = findChildByLocalName(el, "outMargin")
+  const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
+  const marginL = g?.marginLeft ?? 0, avail = Math.max(1440, Math.floor(areaW / 4) * 4 - marginL - (g?.marginRight ?? 0))
+  const ho = num(pos, "horzOffset"), base = hRel === "PARA" ? marginL : 0, span = hRel === "PARA" ? avail : areaW
+  const x0 = base + (hAlign === "RIGHT" ? span - ho - width : hAlign === "CENTER" ? (span - width) / 2 + ho : ho)
+  const omL = num(om, "left"), omR = num(om, "right")
+  const xs = hAlign === "RIGHT" ? x0 - omR : hAlign === "CENTER" ? x0 : x0 + omL
+  return [xs - omL, xs + width + omR]
+}
+
+/** 영역 옆에 남는 틈: 왼쪽·오른쪽 중 넓은 쪽. 줄은 개체를 건너 잇지 못해 두 틈을 더하지 않는다 */
+export function sideGap(span: [number, number], areaW: number): number {
+  return Math.max(span[0], areaW - span[1])
+}
+
 /** 한컴 기본 탭 간격 40pt (실결재 secPr tabStopVal 4000) */
 export const DEFAULT_TAB_HU = 4000
 

@@ -18,7 +18,7 @@
  * (seoul 코퍼스 자기일관성 59/59 — 36264961 전 문단 d=0 실측).
  */
 
-import { buildPara, findFirst, isDeletedControl, measureTableHeight, tabAdvance, paraHeadAdvance, captionExtra, OBJ_TAGS, reflowedParas, type ExtentMemo, type ParaObj } from "./para-model.js"
+import { buildPara, findFirst, isDeletedControl, measureTableHeight, tabAdvance, paraHeadAdvance, captionExtra, OBJ_TAGS, reflowedParas, floatSpanX, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, spacesHost, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat } from "./reflow-tables.js"
 import { nextParaNumber, type NumberCounters } from "./para-number.js"
 import { simulateWrap, hancomCharWidth, hancomEmWidth, faceClassForReflow, mulDiv, syntheticBoldEm, type WrapMode } from "../hwpx/text-metrics.js"
@@ -450,27 +450,23 @@ function reflowPara(
       else cellFloatBottom = Math.max(cellFloatBottom, voSigned + outT + effH + outB)
       continue
     }
-    const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
-    const ho = num(pos, "horzOffset"), base = hRel === "PARA" ? marginL : 0, span = hRel === "PARA" ? avail : areaW
-    const x0 = base + (hAlign === "RIGHT" ? span - ho - o.width : hAlign === "CENTER" ? (span - o.width) / 2 + ho : ho)
     // 세로 오프셋은 부호 있는 값 — 위로 올린 개체(4294964178 = −3118)는 문단 위에서 멈춘다(voSigned). 부호 없는 값으로 읽어 쪽 밖 개체로 보고 다음 쪽
     // 맨 위로 옮겨, 한컴 저장본에서 새 쪽 0 인 다음 문단을 사각형 높이 5029 아래로 밀었다
     const top = startV - (bodyFlow && vertRel === "PARA" && wrapAttr === "SQUARE" ? geom.spaceBefore : 0) + voSigned
-    // 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽) — 한컴 PDF 실측(렌더러와 같다). 영역은 바깥 여백까지
-    const omLx = num(om, "left"), omRx = num(om, "right")
-    const xs = hAlign === "RIGHT" ? x0 - omRx : hAlign === "CENTER" ? x0 : x0 + omLx
+    // 영역은 바깥 여백까지(쪽 나눔의 옆 자리 판정과 같은 셈)
+    const [zoneL, zoneR] = floatSpanX(o.el, o.width, areaW, geom)
     // carry: 쪽 바닥을 넘어 다음 쪽 위로 옮겨질 때 그 쪽 위부터 막는 높이(바깥 위 + 높이 + 바깥 아래 — 세로 오프셋은 버린다, 칸 안 넘김과 같다.
     // 한컴 저장본: 오프셋 3566 + 바깥 510 + 그림 25554 + 캡션 3450 인 그림이 넘어간 쪽에서 30000 줄까지 좁고 32000 줄부터 온 폭)
     // 쪽 바닥을 넘는 개체는 이 쪽에 두지 않고 통째로 다음 쪽 맨 위로 — 이 쪽 줄은 좁히지 않는다(한컴 저장본: 바닥 근처 문단의 어울림 그림 22713 이
     // 그 문단과 뒤 문단 줄을 온 폭으로 두고 다음 쪽 첫 줄부터 좁힌다)
     // 옆에 글 들 틈(1440 이상)을 남기는 쪽보다 큰 나눔 표는 어느 쪽에도 다 들지 않아 제자리에서 갈린다 — 옮기지 않고 이 쪽 줄부터 좁힌다
     // (다음 쪽 몫은 본문 흐름이 carry 로 잇는다). 틈 없는 온 폭 표는 종전대로 — 앵커 글은 본문 흐름이 표 나머지 아래로 옮긴다
-    const splitsHere = o.tag === "tbl" && /^(CELL|TABLE)$/.test(o.el.getAttribute("pageBreak") ?? "") && outT + effH + outB > pageH && Math.max(xs - omLx, areaW - (xs + o.width + omRx)) >= 1440
+    const splitsHere = o.tag === "tbl" && /^(CELL|TABLE)$/.test(o.el.getAttribute("pageBreak") ?? "") && outT + effH + outB > pageH && sideGap([zoneL, zoneR], areaW) >= SIDE_GAP_MIN
     const nextPage = pageH > 0 && top + effH + outB > pageH && !splitsHere
     // 쪽 영역 밖으로 나갈 수 있는(flowWithText="0") 개체가 위부터 본문 바닥 아래에 놓이면 그 쪽 아래 여백에 남는다 — 다음 쪽으로 옮기지 않고 띠도 두지 않는다
     // (한컴 저장본: 쪽 바닥 문단에 오프셋 6189 로 앵커한 어울림 사각형(위 70908, 본문 70415) 뒤 다음 쪽 첫 문단이 0. 다음 쪽 맨 위로 옮겨 사각형 높이 5029 아래로 밀었다)
     if (pageH > 0 && top >= pageH && pos?.getAttribute("flowWithText") === "0") continue
-    zones.push({ top: nextPage ? -1 : top, bottom: nextPage ? -1 : top + effH + outB, left: xs - omLx, right: xs + o.width + omRx, flow: o.el.getAttribute("textFlow") ?? "BOTH_SIDES", anchor: nextPage ? undefined : o.index, carry: outT + effH + outB, ...(nextPage ? { nextPage } : {}) })
+    zones.push({ top: nextPage ? -1 : top, bottom: nextPage ? -1 : top + effH + outB, left: zoneL, right: zoneR, flow: o.el.getAttribute("textFlow") ?? "BOTH_SIDES", anchor: nextPage ? undefined : o.index, carry: outT + effH + outB, ...(nextPage ? { nextPage } : {}) })
   }
   // 글 없는 문단(개체·컨트롤만)은 줄이 제자리에 남고 개체가 문단 바닥을 민다 — 한컴 저장본: 두문 표만 있는 첫 문단 줄 vertpos 0, 다음 문단 17645
   // 글자처럼 취급하는 개체(인라인 표·그림)도 줄을 차지하는 내용이다 — 한컴 저장본: 떠 있는 머리 표(4741 + 바깥 566) 아래 인라인 표 줄 vertpos 5307
@@ -800,17 +796,19 @@ function carryZones(zones: WrapZone[], bodyH: number, oneColumn: boolean, samePa
   zones.push(...kept, ...moved)
 }
 
-/** 쪽 바닥을 넘는 어울림 개체 영역 중 옆에 글 들 틈(1440 이상)을 남긴 것. 뒤 문단은 쪽마다 그 틈에 흐른다 */
+/** 쪽 바닥을 넘는 어울림 개체 영역 중 옆에 글 들 틈(SIDE_GAP_MIN 이상, 쪽 나눔과 같은 판정)을 남긴 것. 뒤 문단은 쪽마다 그 틈에 흐른다 */
 function stripZone(zones: WrapZone[], bodyH: number, areaW: number): WrapZone | undefined {
-  return zones.find(z => z.carry !== undefined && z.bottom > bodyH && Math.max(z.left, areaW - z.right) >= 1440)
+  return zones.find(z => z.carry !== undefined && z.bottom > bodyH && sideGap([z.left, z.right], areaW) >= SIDE_GAP_MIN)
 }
 
 /** 틈 영역을 갈린 표가 끝나는 쪽까지 잇는다. turns: 표가 넘긴 쪽 수, end: 마지막 쪽 표 바닥(바깥 아래 여백 포함).
  *  이 쪽에서 짜는 문단(쪽 나눔 앞 이어진 좌표)도 표가 끝날 때까지 틈에 둔다. 표 높이까지만 두면 쪽마다 남는 바닥 자리만큼 일찍 끝나
- *  셋째 쪽 줄이 온 폭이 됐다 */
-function carryStrip(z: WrapZone, turns: number, end: number, bodyH: number): void {
+ *  셋째 쪽 줄이 온 폭이 됐다.
+ *  whole: 첫 행부터 안 들어 표째 다음 쪽으로 간 표. 이 쪽은 막지 않고 다음 쪽부터 잇는다(넘긴 쪽 수에 그 옮김이 들어 있다) */
+function carryStrip(z: WrapZone, turns: number, end: number, bodyH: number, whole = false): void {
   z.carry = end
   z.fullPages = turns - 1
+  if (whole) { z.top = -1; z.bottom = -1; z.nextPage = true; z.anchor = undefined; return }
   z.bottom = Math.max(z.bottom, bodyH * turns + end)
 }
 
@@ -971,6 +969,14 @@ function reflowBlockFlow(
     flowCol = pageBreak || n <= 1 ? 0 : (flowCol + 1) % n
     return flowCol !== 0
   }
+  /** 글 있는 앵커 문단 p 의 어울림 나눔 표가 옆에 글 들 틈을 남기면(from 뒤에 넣은 제 영역) 표를 top 에서 행 단위로 갈라 그 틈을 표가 끝나는
+   *  쪽까지 잇는다(빈 앵커 문단과 같은 carryStrip). 위아래 배치 개체가 함께 든 문단과 다단은 그대로 */
+  const textAnchorStrip = (p: Element, from: number, top: number, lim: number, notes?: Parameters<typeof splitFloatTableRemainder>[6]): void => {
+    if (bodyH <= 0 || areaW !== counter.bodyW || hasTbFloat(p) || !buildPara(p).chars.some(c => c.ch !== "")) return
+    const strip = stripZone(zones.slice(from), bodyH, areaW)
+    const end = strip ? splitFloatTableRemainder(p, top, lim, bodyH, styles, true, notes) : undefined
+    if (strip && end !== undefined && splitMovedLast) carryStrip(strip, splitTurnsLast, end, bodyH, splitWhole)
+  }
   /** 본문 문단마다 앞·뒤 문단 — 떠 있는 표 뒤 빈 단 나누기 문단은 뒤가 쪽 나누기·구역 끝이면 넘기지 않는다(아래 explicitBreak) */
   const bodyPs = bodyFlow ? elements(container).filter(e => ln(e) === "p") : []
   const nbrBodyP = new Map(bodyPs.map((q, i) => [q, [bodyPs[i - 1], bodyPs[i + 1]]] as const))
@@ -1128,6 +1134,9 @@ function reflowBlockFlow(
       const c = segs.findIndex((seg, i) => i > 0 && num(seg, "vertpos") > 0 && lineBottom(seg) > bodyH && num(seg, "vertsize") <= bodyH)
       return c > 0 ? splitFrom(segs, c) : 0
     }
+    // 글 있는 앵커 문단의 어울림 나눔 표도 옆에 글 들 틈이 남으면 빈 앵커 문단(아래)처럼 쪽마다 그 틈을 표가 끝나는 쪽까지 잇는다. 문단 줄을
+    // 쪽으로 가르기 전에 잇는다. 종전엔 틈 영역을 한 쪽만 옮겨(표 높이만큼) 셋째 쪽부터 뒤 문단이 온 폭으로 표 위에 그려졌다(60차 리뷰)
+    if (!explicitBreak && !firstOver && !orphan) textAnchorStrip(p, zonesBefore, startV - (g?.spaceBefore ?? 0), limOwn, { n0: pageNotes + fnsOwn.length, s0: pageFoot + ownSum, area: footArea })
     if (cut > 0 && !orphan) off = splitFrom(lines, cut)
     if (explicitBreak || firstOver || orphan || (bodyH > 0 && startV > 0 && lines.length === 0 && res.paraBottom > bodyH && paraH <= bodyH)) {
       // 다음 쪽으로 옮기는 문단이 옛 자리에서 넣은 제 개체 영역은 버린다 — 새 쪽에서 다시 조판하면 새 자리에 다시 생긴다(남기면 넘어간 개체로 새 쪽 위를 막는다.
@@ -1150,6 +1159,7 @@ function reflowBlockFlow(
           p.removeChild(lsaM!); zones.length = zb
           moveRes = reflowPara(p, doc, styles, areaW, vM, mode, zones, new Map([...numsBefore].map(([k, v]) => [k, v.slice()])), true, bodyH)!
         }
+        textAnchorStrip(p, zb, 0, bodyH)
         cursorV = moveRes.paraBottom + splitMoved()
         // 새 쪽 맨 위로 옮긴 글 없는 문단의 어울림 표가 그 쪽보다 길면 그 쪽부터 행 단위로 나눈다
         if (bodyH > 0 && squareTableOver(p, 0, bodyH)) {
@@ -1194,13 +1204,15 @@ function reflowBlockFlow(
       // 옆에 글 들 틈(1440 이상)이 남은 어울림 표가 이 쪽에서 갈리면 뒤 문단은 새 쪽 맨 위로 옮긴 앵커 문단(위)처럼 쪽마다 그 틈에 흐른다.
       // 셋 이상 쪽에 걸치면 가운데 쪽은 온 높이로 막는다(#319: 넷째 쪽에서 끝나는 표 뒤 문단을 넷째 쪽 표 아래 자리로 잡아, 쪽 나눔은 한 쪽만
       // 넘긴 둘째 쪽 표 위에 겹쳤다. 한컴 저장본: 옆 틈 1806 인 네 쪽 표의 빈 앵커 줄 1440 뒤 빈 문단 4660·6900 이 첫 쪽 표 옆 틈)
-      // 위아래 배치 개체가 함께 든 문단과 다단(새 단으로 영역을 옮기지 않는다)은 종전대로 뒤 문단을 마지막 쪽 표 아래로
-      const strip = split !== undefined && splitMovedLast && !tEl && areaW === counter.bodyW && !hasTbFloat(p) ? stripZone(zones.slice(zonesBefore), bodyH, areaW) : undefined
+      // 위아래 배치 개체가 함께 든 문단과 다단(새 단으로 영역을 옮기지 않는다)은 종전대로 뒤 문단을 마지막 쪽 표 아래로.
+      // 첫 행부터 안 들어 표째 다음 쪽으로 간 표도 같다: 이 쪽은 막지 않고 다음 쪽부터 틈을 잇는다(60차 리뷰: 표 끝 쪽 아래 자리로 잡은 뒤 문단을
+      // 쪽 나눔은 옆 자리가 있다고 보고 밀지 않아 둘째·셋째 쪽 표 위에 겹쳤다)
+      const strip = split !== undefined && splitMovedLast && areaW === counter.bodyW && !hasTbFloat(p) ? stripZone(zones.slice(zonesBefore), bodyH, areaW) : undefined
       if (tEl && tVo > 0 && tVo < 2 ** 31 && num(tOm, "top") + measureTableHeight(tEl) + num(tOm, "bottom") <= bodyH) {
         const tTop = startV - (g?.spaceBefore ?? 0) + tVo
         zones.push({ top: tTop, bottom: Math.max(bodyH + 1, tTop + 1), left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: split })
         floatFloor = 0; cursorV = res.textBottom
-      } else if (strip) carryStrip(strip, splitTurnsLast, split!, bodyH)
+      } else if (strip) carryStrip(strip, splitTurnsLast, split!, bodyH, !!tEl)
       else if (split !== undefined && splitMovedLast) {
         cursorV = 0; floatFloor = split; zones.length = 0; splitPage = true
         // 줄이 표 아래에 있는 호스트(글머리표 빈 문단)는 줄도 마지막 쪽의 표 나머지 아래로
@@ -1213,7 +1225,7 @@ function reflowBlockFlow(
       }
       // 글 있는 앵커 문단도 옆에 글 들 폭이 없는 어울림 나눔 표가 쪽 바닥을 넘으면 행 단위로 나뉘고, 문단 글은 마지막 쪽의 표 아래로 간다
       // (한컴 저장본: 폭 47903 표가 다음 쪽에서 끝난 뒤 앵커 글 줄이 표 바닥 아래, 다음 문단도 그 아래)
-      else if (bodyH > 0 && off === 0 && squareTableOver(p, startV, lim, true, areaW)) {
+      else if (bodyH > 0 && off === 0 && squareTableOver(p, startV, lim, true, areaW, g)) {
         const split3 = splitFloatTableRemainder(p, startV, lim, bodyH, styles, true)
         const lsa = findChildByLocalName(p, "linesegarray")
         const own = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []

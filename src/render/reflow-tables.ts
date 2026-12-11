@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount, cellsByRow, rowGroupEnds } from "./para-model.js"
+import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -15,7 +15,7 @@ type BlockFlow = (container: Element, doc: Document, styles: RenderStyles, areaW
  */
 /** 글 없는 문단의 어울림(SQUARE) 표가 쪽 바닥을 넘는지 — 위아래 배치와 달리 문단 바닥을 밀지 않아 따로 본다.
  *  넘으면 위아래 배치 표처럼 행 단위로 나뉜다(한컴 저장본: 새 쪽 맨 위의 어울림 CELL 표 칸 줄이 쪽마다 0 부터) */
-export function squareTableOver(p: Element, startV: number, lim: number, withText = false, areaW = 0): boolean {
+export function squareTableOver(p: Element, startV: number, lim: number, withText = false, areaW = 0, g?: RenderParaGeom): boolean {
   const m = buildPara(p)
   if (!withText && m.chars.some(c => c.ch !== "")) return false
   return m.objs.some(o => {
@@ -25,7 +25,8 @@ export function squareTableOver(p: Element, startV: number, lim: number, withTex
     const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
     if ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") return false
     const vo = num(pos, "vertOffset"), voS = Math.max(0, vo >= 2 ** 31 ? vo - 2 ** 32 : vo)
-    if (withText && Math.max(0, num(pos, "horzOffset")) + num(om, "left") + o.width + num(om, "right") < areaW - 1440) return false
+    // 글 있는 앵커: 옆에 글 들 틈이 남는 표는 글이 옆으로 흐른다(틈 판정은 다시 짜기의 영역·쪽 나눔과 같다)
+    if (withText && sideGap(floatSpanX(o.el, o.width, areaW, g), areaW) >= SIDE_GAP_MIN) return false
     return startV + voS + num(om, "top") + (withText ? measureTableHeight(o.el) : Math.max(o.height, measureTableHeight(o.el))) + num(om, "bottom") > lim
   })
 }
