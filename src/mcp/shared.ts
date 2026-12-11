@@ -1,7 +1,8 @@
 /** kordoc MCP 공용 — 경로·확장자 검증, 파일 읽기, 오류 문구, 응답 상한 (도구 모듈 공유) */
 
 import { realpathSync, openSync, readSync, closeSync, fstatSync, lstatSync, constants } from "fs"
-import { stat, realpath, open, lstat } from "fs/promises"
+import { stat, realpath, open, lstat, rename, unlink } from "fs/promises"
+import { randomBytes } from "crypto"
 import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
@@ -92,34 +93,34 @@ export function assertNotAgentConfig(real: string): void {
   }
 }
 
-/** Recheck the output directory after asynchronous processing, then open the leaf without following a late symlink. */
+/**
+ * Recheck the output directory after asynchronous processing, then write a temporary file beside the target and rename it over.
+ * 같은 경로에 두 호출이 함께 쓰면(무거운 도구는 동시 2개) 종전엔 한쪽이 자른 파일에 다른 쪽이 0 부터 덮어 써 어느 쪽도 아닌 섞인
+ * 파일이 남았다(8MB·64KB 를 함께 300번: 149번). 같은 폴더의 새 임시 파일(배타 생성)에 다 쓴 뒤 rename 으로 바꿔 끼워 결과는 늘
+ * 어느 한 호출의 온전한 내용이다. rename 은 대상이 링크여도 따라가지 않고 이름을 바꾸며, 대상이 다른 파일의 하드 링크여도 그 파일은
+ * 그대로 둔다. 있던 대상이 일반 파일이 아니면(폴더·심볼릭 링크) 종전처럼 거절하고, 일반 파일이면 권한 비트를 이어받는다
+ */
 export async function writeOutputFile(filePath: string, data: string | Uint8Array, encoding?: BufferEncoding): Promise<void> {
   // 취소·시간 상한으로 이미 오류를 답한 호출이 뒤늦게 끝나 파일을 쓰지 않게
   assertToolActive()
   const parent = await realpath(dirname(filePath))
   assertWithinRoot(parent)
   const target = join(parent, basename(filePath))
-  // Windows does not implement O_NOFOLLOW. Create exclusively or open an existing
-  // regular file without truncating, then confirm its identity before writing.
-  const handle = await open(target, "wx", 0o666).catch(async (err: NodeJS.ErrnoException) => {
-    if (err.code !== "EEXIST") throw err
-    const entry = await lstat(target, { bigint: true })
-    if (!entry.isFile()) throw new KordocError("일반 파일에만 쓸 수 있습니다. 폴더와 심볼릭 링크는 허용하지 않습니다.")
-    const existing = await open(target, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
-    try {
-      const opened = await existing.stat({ bigint: true })
-      if ((!constants.O_NOFOLLOW && opened.ino === 0n) || entry.dev !== opened.dev || entry.ino !== opened.ino) throw new KordocError("저장 중 대상 파일이 바뀌었습니다. 경로를 다시 확인하세요.")
-      await existing.truncate(0)
-      return existing
-    } catch (error) {
-      await existing.close()
-      throw error
-    }
-  })
+  const entry = await lstat(target).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err })
+  if (entry && !entry.isFile()) throw new KordocError("일반 파일에만 쓸 수 있습니다. 폴더와 심볼릭 링크는 허용하지 않습니다.")
+  const temp = join(parent, `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`)
+  const handle = await open(temp, "wx", 0o666)
   try {
-    await handle.writeFile(data, encoding ? { encoding } : undefined)
-  } finally {
-    await handle.close()
+    try {
+      if (entry) await handle.chmod(entry.mode & 0o777)
+      await handle.writeFile(data, encoding ? { encoding } : undefined)
+    } finally {
+      await handle.close()
+    }
+    await rename(temp, target)
+  } catch (err) {
+    await unlink(temp).catch(() => {})
+    throw err
   }
 }
 
