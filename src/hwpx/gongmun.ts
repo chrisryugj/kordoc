@@ -700,7 +700,7 @@ export class GongmunNumberer {
       : standardMarker(depth, n)
   }
 
-  /** 번호 재시작 — keep 단계 위(0..keep-1, 헤딩이 차지한 장·절 번호)의 카운터는 둔다 */
+  /** 번호 재시작: keep 단계 위(0..keep-1, 헤딩이 차지한 장·절 번호)의 카운터는 둔다 */
   reset(keep = 0): void {
     this.counts.length = Math.min(this.counts.length, keep)
   }

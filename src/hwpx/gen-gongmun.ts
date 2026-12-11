@@ -170,7 +170,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     warnings.push(...summaryWarnings(t, box.lines))
     paras.push(box.xml)
   }
-  /** 공고문 두문·결문(공고번호 좌 굵게·날짜 우·발신명의 우 굵게) — 본문 글꼴·크기(스펙 (h)), 서식 번호는 레지스트리 발급 */
+  /** 공고문 두문·결문(공고번호 좌 굵게·날짜 우·발신명의 우 굵게): 본문 글꼴·크기(스펙 (h)), 서식 번호는 레지스트리 발급 */
   const noticeIds = (): NoticeFrameIds => ({
     para: reg.para({ align: "LEFT", lineSp: scheme.lineSp }), right: reg.para({ align: "RIGHT", lineSp: scheme.lineSp }),
     char: reg.char({ font: scheme.body.font, pt: scheme.body.pt }), bold: reg.char({ font: scheme.body.font, pt: scheme.body.pt, bold: true }),
@@ -262,7 +262,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
 
   // ─── 본문 ─────────────────────────────────────────
   const numberer = new GongmunNumberer("standard", g.bullet2)
-  // 형제 집계는 번호를 매기는 차례(renderItem 의 itemSeq)와 같은 순서여야 한다 — 법정 스킴은 장(##)도 1. 항목으로 번호를 받는다.
+  // 형제 집계는 번호를 매기는 차례(renderItem 의 itemSeq)와 같은 순서여야 한다. 법정 스킴은 장(##)도 1. 항목으로 번호를 받는다.
   // 장을 빼고 세면 생략 대상이 장 수만큼 밀려 형제 둘인 항목의 부호가 빠지고 하나뿐인 항목에 부호가 붙었다
   const itemDepths = outline.nodes.flatMap((n) => n.kind === "item" && !n.legalMarker ? [Math.min(n.depth, 7)] : n.kind === "chapter" && !gaejosik ? [0] : [])
   const suppress = !gaejosik && g.suppressSingle ? computeSuppression(itemDepths) : null
@@ -501,7 +501,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   let lastTextNode = null as OutlineNode | null
   let prevAttach = false
   let lastItemFromHeading = false
-  /** 헤딩(장 ## · 절 ###+)이 차지한 법정 단계 수 — 서술 문단의 번호 재시작은 그 아래 단계만 */
+  /** 헤딩(장 ## · 절 ###+)이 차지한 법정 단계 수: 서술 문단의 번호 재시작은 그 아래 단계만 */
   let headingLevels = 0
   outline.nodes.forEach((node, idx) => {
     nextNode = outline.nodes[idx + 1]
@@ -577,7 +577,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   })
 
   // ─── 후면부 ───────────────────────────────────────
-  // 끝 표시는 본문 마지막 단락 뒤 — 공고문 날짜·발신명의(결문)보다 앞(스펙 (d))
+  // 끝 표시는 본문 마지막 단락 뒤, 공고문 날짜·발신명의(결문)보다 앞(스펙 (d))
   if (g.endMark && paras.length > 0) {
     const lastText = lastTextNode && (lastTextNode.kind === "item" || lastTextNode.kind === "para" || lastTextNode.kind === "attach" || lastTextNode.kind === "ref") ? lastTextNode.text : ""
     if (!hasEndMark(lastText)) {

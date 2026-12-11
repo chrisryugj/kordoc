@@ -228,7 +228,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
           lastItemDepth = -1; lastExplicitDepth = -1; listBase = -1; seenBody = true
           break
         }
-        // h3+ → 항목. 선두 법정 부호("가. ")는 벗긴다 — 스킴이 부호를 다시 붙인다.
+        // h3+ → 항목. 선두 법정 부호("가. ")는 벗긴다(스킴이 부호를 다시 붙인다).
         // 법정 스킴에서 장(h2)은 첫째 단계(1.) 항목이므로 그 아래 h3 는 둘째 단계(가.)부터: 형제(1. 2.)로 번호가 이어지던 것
         const depth = Math.min(lvl - 3 + (!opts.gaejosik && chapters > 0 ? 1 : 0), 7)
         const lm = parseLeadingMarker(raw)

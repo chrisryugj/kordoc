@@ -81,7 +81,7 @@ export function buildReportInfo(g: ResolvedGongmun, ids: DocframeIds): string {
 // ─── 공고문 두문·결문 (실측: 바이오헬스 공고문) ─────────
 
 /**
- * 공고문 두문·결문 문단 서식 번호 — 구 경로(gen-section)는 정적 블록. v5(gen-gongmun)는 정적 paraPr 가 0~7 뿐이라
+ * 공고문 두문·결문 문단 서식 번호: 구 경로(gen-section)는 정적 블록. v5(gen-gongmun)는 정적 paraPr 가 0~7 뿐이라
  * (GONGMUN_RIGHT=17 은 없는 번호이거나 레지스트리가 발급한 다른 서식) 레지스트리가 발급한 번호를 넘긴다
  */
 export interface NoticeFrameIds { para: number; right: number; char: number; bold: number }
