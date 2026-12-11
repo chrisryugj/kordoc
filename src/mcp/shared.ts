@@ -1,7 +1,7 @@
 /** kordoc MCP 공용 — 경로·확장자 검증, 파일 읽기, 오류 문구, 응답 상한 (도구 모듈 공유) */
 
-import { realpathSync, openSync, readSync, closeSync, fstatSync, lstatSync, constants } from "fs"
-import { stat, realpath, open, lstat, rename, unlink } from "fs/promises"
+import { realpathSync, openSync, readSync, closeSync, fstatSync, lstatSync, unlinkSync, constants } from "fs"
+import { stat, realpath, open, lstat, rename, unlink, access } from "fs/promises"
 import { randomBytes } from "crypto"
 import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
@@ -108,8 +108,25 @@ export async function writeOutputFile(filePath: string, data: string | Uint8Arra
   const target = join(parent, basename(filePath))
   const entry = await lstat(target).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err })
   if (entry && !entry.isFile()) throw new KordocError("일반 파일에만 쓸 수 있습니다. 폴더와 심볼릭 링크는 허용하지 않습니다.")
-  const temp = join(parent, `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`)
-  const handle = await open(temp, "wx", 0o666)
+  // 읽기 전용 대상은 바꿔 끼우지 않는다: rename 은 폴더 쓰기 권한만 보므로 0444 파일도 덮였다(종전 제자리 쓰기는 EACCES 로 거절)
+  if (entry) {
+    await access(target, constants.W_OK).catch(() => {
+      throw new KordocError(`쓰기 권한이 없는 파일이라 덮어쓰지 않습니다: ${basename(target)}`)
+    })
+  }
+  // 임시 이름은 짧은 고정 꼴: 대상 이름을 넣으면 이름 한 마디 상한(255바이트)에 가까운 대상이 ENAMETOOLONG 으로 실패했다
+  const temp = join(parent, `.kordoc-${randomBytes(8).toString("hex")}.tmp`)
+  // 있던 대상을 덮는 동안 임시 파일은 본인만 읽게(0600) 만들고 다 쓴 뒤 대상 권한을 준다. 종전엔 0666 & ~umask(보통 0644)라
+  // 0600 대상을 덮는 동안 같은 폴더의 다른 사용자가 임시 파일을 열 수 있었다
+  // 만들기 전에 적어 둔다: 만든 직후·적기 전에 시그널이 오면 남았다
+  trackTemp(temp)
+  let handle
+  try {
+    handle = await open(temp, "wx", entry ? 0o600 : 0o666)
+  } catch (err) {
+    untrackTemp(temp)
+    throw err
+  }
   try {
     try {
       await handle.writeFile(data, encoding ? { encoding } : undefined)
@@ -117,11 +134,44 @@ export async function writeOutputFile(filePath: string, data: string | Uint8Arra
     } finally {
       await handle.close()
     }
+    // 쓰는 동안 취소·시간 상한으로 멈춘 호출은 바꿔 끼우지 않는다(이미 "멈췄습니다" 로 답했다)
+    assertToolActive()
     await rename(temp, target)
   } catch (err) {
     await unlink(temp).catch(() => {})
     throw err
+  } finally {
+    untrackTemp(temp)
   }
+}
+
+/**
+ * 쓰는 중인 임시 파일. 프로세스가 끝나거나(exit) SIGINT·SIGTERM·SIGHUP 으로 멈추면 지운다. 듣기는 쓰는 동안만 건다.
+ * 시그널은 지운 뒤 다른 듣는 곳이 없으면 같은 시그널을 다시 보내 기본 동작(종료)을 그대로 둔다. SIGKILL 은 어쩔 수 없다
+ */
+const pendingTemps = new Set<string>()
+const TEMP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+function removeTemps(): void {
+  for (const t of pendingTemps) { try { unlinkSync(t) } catch { /* 이미 없다 */ } }
+  pendingTemps.clear()
+}
+function onTempSignal(sig: NodeJS.Signals): void {
+  removeTemps()
+  process.removeListener("exit", removeTemps)
+  for (const s of TEMP_SIGNALS) process.removeListener(s, onTempSignal)
+  if (process.listenerCount(sig) === 0) { try { process.kill(process.pid, sig) } catch { process.exit(1) } }
+}
+function trackTemp(temp: string): void {
+  if (!pendingTemps.size) {
+    process.on("exit", removeTemps)
+    for (const s of TEMP_SIGNALS) process.on(s, onTempSignal)
+  }
+  pendingTemps.add(temp)
+}
+function untrackTemp(temp: string): void {
+  if (!pendingTemps.delete(temp) || pendingTemps.size) return
+  process.removeListener("exit", removeTemps)
+  for (const s of TEMP_SIGNALS) process.removeListener(s, onTempSignal)
 }
 
 /**
