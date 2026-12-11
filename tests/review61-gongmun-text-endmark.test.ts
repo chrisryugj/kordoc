@@ -7,6 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx } from "../src/index.js"
+import { stripLawCodes } from "../src/hwpx/outline.js"
 
 /** 최상위 문단 글(탭은 \t, 묶음 빈칸은 공백) */
 async function paras(md: string, gongmun: Record<string, unknown> = { preset: "official" }): Promise<string[]> {
@@ -33,6 +34,21 @@ test("가. 끝 표시가 켜진 문서는 원고의 한 칸·세 칸 끝. 도 2�
   // 끝 표시를 켜지 않은 보고서는 원고 그대로(두 칸은 두 칸)
   const rep = await paras("# 제목\n\n> 보고하고자 함\n\n- 항목\n\n마칩니다.  끝.\n", { preset: "report" })
   assert.ok(rep.some((p) => p.endsWith("마칩니다.  끝.")), rep.filter((p) => p.includes("끝")).join(" / "))
+})
+
+test("나. 내부 식별자 지우기가 본문 글(마침표 앞 띄어쓰기·괄호 숫자)을 지우지 않는다", async () => {
+  const out = (await paras("# 제목\n\n- 파일 확장자 .hwpx 와 도메인 .go.kr 사용\n- 참여 방법(12345) 안내, 업종(코드 56211) 표기\n- 불법(20260) 행위와 시행 규정(123456) 확인\n")).join("\n")
+  assert.ok(out.includes("확장자 .hwpx 와 도메인 .go.kr"), "마침표 앞 공백 삭제")
+  assert.ok(out.includes("방법(12345)"), "법 으로 끝나는 낱말 뒤 괄호 숫자 삭제")
+  assert.ok(out.includes("업종(코드 56211)"), "(코드 …) 삭제")
+  assert.ok(out.includes("불법(20260)") && out.includes("규정(123456)"), "두 글자 낱말 뒤 괄호 숫자 삭제")
+})
+
+test("나. 법령 코드·행정 코드·문장부호 앞 공백 정리는 그대로", () => {
+  assert.equal(stripLawCodes("인공지능기본법(282791) 제2조, 같은 법 시행령 (288781) 제1조의2"), "인공지능기본법 제2조, 같은 법 시행령 제1조의2")
+  assert.equal(stripLawCodes("「고독사 예방 및 관리에 관한 법률」(254853) 제13조 · 관한 법률(254853) · 민법(123456)"), "「고독사 예방 및 관리에 관한 법률」 제13조 · 관한 법률 · 민법")
+  assert.equal(stripLawCodes("화양동(법정동코드 11215-10700) 표제부 , 집계 ."), "화양동 표제부, 집계.")
+  assert.equal(stripLawCodes("값은 0 .5 이다"), "값은 0 .5 이다")
 })
 
 test("다. 들여 쓰지 않은 붙임 둘째 줄은 붙임 번호 그대로, 붙임 번호 자리에 맞춰 들인다", async () => {
