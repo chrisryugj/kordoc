@@ -149,5 +149,33 @@ export function hwpEquationToLatex(equation: string): string {
   // 미괄호 근호 지수("root n of {x}") — 정본 replaceRootOf는 중괄호 그룹만 인식
   s = s.replace(/\broot\s+(?!\{)(\S+)\s+of(?![A-Za-z0-9])/gi, "root { $1 } of")
 
-  return hmlToLatex(s).replace(/\s+/g, " ").trim()
+  return dropUnpairedLeftRight(hmlToLatex(s)).replace(/\s+/g, " ").trim()
+}
+
+/**
+ * 짝 없는 \left·\right 를 뺀다 — KaTeX 는 짝이 하나라도 없으면 수식 전체를 못 그린다("left(2,~6)", 두 수식으로 갈라 쓴 "LEFT ( …"·"… RIGHT )").
+ * 같은 중괄호 깊이의 가장 가까운 것끼리만 짝이다. 괄호 글자는 남기고(보통 크기 괄호), 빈 구분 기호 "." 는 같이 뺀다
+ */
+function dropUnpairedLeftRight(s: string): string {
+  if (!/\\(?:left|right)(?![A-Za-z])/.test(s)) return s
+  const open: Array<{ at: number; end: number; depth: number }> = []
+  const drop: Array<[number, number]> = []
+  let depth = 0
+  for (const m of s.matchAll(/\\\\|\\[{}]|[{}]|\\(left|right)(?![A-Za-z])(\s*\.(?![0-9]))?/g)) {
+    if (m[0] === "{") depth++
+    else if (m[0] === "}") {
+      depth--
+      while (open.length && open[open.length - 1].depth > depth) { const l = open.pop()!; drop.push([l.at, l.end]) }
+    } else if (m[1] === "left") open.push({ at: m.index, end: m.index + m[0].length, depth })
+    else if (m[1] === "right") {
+      if (open.length && open[open.length - 1].depth === depth) open.pop()
+      else drop.push([m.index, m.index + m[0].length])
+    }
+  }
+  for (const l of open) drop.push([l.at, l.end])
+  if (!drop.length) return s
+  drop.sort((a, b) => a[0] - b[0])
+  let out = "", at = 0
+  for (const [a, b] of drop) { out += s.slice(at, a) + " "; at = b }
+  return out + s.slice(at)
 }

@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 수식(HWPX·HWP 공용): 정본 표에 대문자로만 있는 명령을 소문자로 쓰면(cdots·leq·bullet·smallprod, 붙여 쓴 "cdotscdots"·"leq6") 글자로 흘렀다. 한컴 수식 편집기처럼 대소문자 없이 읽는다(대소문자로 뜻이 다른 alpha·ALPHA, larrow·LARROW 는 그대로). 시험지 4종의 cdots 를 대소문자 없이 센 수가 한컴 PDF "⋯" 수와 같다(21·65·26·12), smallprod 2 ↔ "∏" 2. 코퍼스 고유 수식 4,637종 중 23종(197곳)이 바뀌고 모두 이 꼴이다
 - 수식: 점 이름 "OF" 를 근호 예약어 of 로 접어 "rm bar OF" 가 `HULKBAR of`(내부 변환 표지가 마크다운에 나옴), "{bar{OF}}" 가 `\overline{ of }` 였다(한컴 PDF "OE OF"). of 는 root 지수 묶음 바로 뒤에서만 대소문자 없이 예약어로 읽는다. 코퍼스 변환 표지 누출 17곳 → 4곳(남은 4곳은 원문 괄호 짝이 맞지 않는 식)
 - 수식: 명령 뒤에 변수를 붙여 쓴 꼴("LEQm"·"leqb"·"RMN"·"BARX"·"tanx"·"sinx"·"cosx"·"x^2 overa^2"·"dy overdx")과 숫자 앞 대문자 예약어("{ ROOT7} over { 4}")를 글자로 흘렸다. 한컴 PDF 짝(3-11월 실전 통합 2022)에서 명령과 변수로 그린 것을 확인한 머리(over·LEQ·RM·BAR·tan·sin·cos)만 뗀다: "≤ m ≤"(m 한 글자 폭), 로만체 "N" 4곳, 막대 X 한 글자, 로만체 "tan"·"sin"·"cos" 뒤 x 한 글자, 분수로 쌓인 x²/a². 확인하지 못한 머리(ln·log·pi·it)는 종전대로 나누지 않는다("lnx"), 쌍곡 함수 sinh·cosh·tanh 도 그대로. over 앞뒤 항목에 붙은 괄호("LEFT (x over y RIGHT )")는 떼어 `\left` 뒤에 `\frac` 이 오지 않게 한다. 코퍼스 고유 수식 43종(363곳)이 더 바뀌고 모두 이 꼴이다
+- 수식: 짝 없는 `\left`·`\right` 를 그대로 내 KaTeX 가 수식 전체를 못 그렸다(소문자 "left(2,~6)", 두 수식으로 갈라 쓴 "LEFT ( …"·"… RIGHT )", 중괄호 깊이가 다른 짝, 끝의 빈 구분 기호 "RIGHT ."). 같은 중괄호 깊이의 가장 가까운 것끼리만 짝으로 보고 짝 없는 쪽은 괄호 글자만 남긴다(빈 구분 기호 "." 는 같이 뺀다). 코퍼스 짝 안 맞는 수식 56곳 → 0곳(8종 57곳만 바뀜)
 
 ## [4.25.79] - 2026-12-11
 

@@ -100,3 +100,24 @@ describe("61차 수식: 명령 머리에 붙은 변수", () => {
     assert.doesNotMatch(md, /LEQm/, md)
   })
 })
+
+describe("61차 수식: 짝 없는 \\left·\\right", () => {
+  const pairs = (o: string) => [(o.match(/\\left(?![a-z])/g) ?? []).length, (o.match(/\\right(?![a-z])/g) ?? []).length]
+  it("짝 없는 소문자 left·대문자 LEFT·RIGHT 는 괄호 글자만 남긴다", () => {
+    assert.equal(tex("left(2,~6)"), "(2,~6)")
+    assert.equal(tex("= left(1,~2) + left( t,~0)"), "= (1,~2) + ( t,~0)")
+    assert.equal(tex("0 < alpha < 1 over 2 RIGHT )"), "0 < \\alpha < \\frac{ 1 } { 2 } )")
+  })
+
+  it("다른 중괄호 깊이의 \\left·\\right 는 짝이 아니다, 짝 없는 빈 구분 기호 \".\" 도 뺀다", () => {
+    const a = tex("- left(`{BOX{-2}`right)}")
+    assert.deepEqual(pairs(a), [0, 0], a)
+    const b = tex("rm P LEFT ( it A RIGHT ) = {rm P LEFT ( it B RIGHT )} RIGHT .")
+    assert.deepEqual(pairs(b), [2, 2], b)
+    assert.doesNotMatch(b, /\.\s*$/, b)
+  })
+
+  it("짝 맞는 \\left·\\right 는 그대로(회귀 막이)", () => {
+    assert.equal(tex("LEFT ( x RIGHT ) + left{ a right."), "\\left ( x \\right ) + \\left \\{ a \\right .")
+  })
+})
