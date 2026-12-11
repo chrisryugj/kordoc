@@ -243,6 +243,9 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (b.marker === "*" && !/^\*/.test(text) && opts.gaejosik) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text, star: true }); break }
         if (lm.kind === "ref") { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.rest, ...(lm.marker !== "※" ? { star: true } : {}) }); break }
         if (ranks && b.ordered && b.marker) { pushItem(Math.min(ranks.get(numberClass(b.marker)) ?? 0, 7), text, undefined, false, b.marker); break }
+        // 법정 스킴: 마크다운 번호 목록 꼴 "1) 세부" 는 셋째 단계 명시 부호다(문단 "가. 목적" 과 같다). 들여쓰기로 단계를 정하면
+        // 첫째 단계 "2." 나 넷째 단계 "가)" 가 되었다. "1." 목록은 마크다운 목록 그대로 들여쓰기·헤딩이 단계를 정한다
+        if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalMarkerDepth(b.marker), text); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal" && opts.gaejosik) { pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker); break }

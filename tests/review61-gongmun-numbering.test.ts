@@ -48,6 +48,19 @@ test("나. suppressSingle: 장이 하나뿐이면 장 부호도 생략", async (
   assert.deepEqual(["유일한 장", "항목 하나", "항목 둘"].map((n) => markerOf(list, n)), ["", "가.", "나."])
 })
 
+test("다. 마크다운 번호 목록 꼴 1) 은 셋째 단계 부호(명시 부호가 단계를 정한다)", async () => {
+  const flat = await items("# 제목\n\n1. 개요\n\n가. 목적\n\n1) 세부\n\n2. 둘째\n")
+  assert.equal(markerOf(flat, "세부"), "1)", "문단으로 쓴 1) 세부")
+  assert.equal(markerOf(flat, "둘째"), "2.", "1) 가 첫째 단계를 차지해 뒤 번호가 밀림")
+  const nested = await items("# 제목\n\n1. 개요\n   가. 목적\n      1) 세부 하나\n      2) 세부 둘\n")
+  assert.deepEqual([markerOf(nested, "세부 하나"), markerOf(nested, "세부 둘")], ["1)", "2)"])
+})
+
+test("다. 개조식(보고서) 원고의 1) 목록은 종전처럼 단계 부호(□ㅇ-)로", async () => {
+  const list = await items("# 제목\n\n> 요약하고자 함\n\n## 장\n\n- 대항목\n  1) 첫째\n  2) 둘째\n", { preset: "report" })
+  assert.deepEqual([markerOf(list, "첫째"), markerOf(list, "둘째")], ["ㅇ", "ㅇ"])
+})
+
 test("가. 장 안 목록 뒤 서술 문단 다음 목록은 가. 부터, 장 번호는 이어짐", async () => {
   const list = await items("# 제목\n\n## 개요\n\n- 하나\n- 둘\n\n설명 문단.\n\n- 셋\n- 넷\n\n## 성과\n\n- 다섯\n- 여섯\n")
   assert.deepEqual(["개요", "하나", "둘", "셋", "넷", "성과", "다섯"].map((n) => markerOf(list, n)), ["1.", "가.", "나.", "가.", "나.", "2.", "가."])
