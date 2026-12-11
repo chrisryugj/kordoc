@@ -130,7 +130,7 @@ export function toParseOptions(wire: unknown, absPath: string): ParseOptions {
 
 interface ImageHolder { data?: unknown; filename?: string; dataRef?: { path: string; byteLength: number } }
 
-/** 결과 안의 이미지 바이트(result.images[]·result.pageImages[]·블록 imageData — children·footnoteBlocks·셀 blocks·captionBlocks 까지)를 모은다 */
+/** 결과 안의 이미지 바이트(result.images[]·result.pageImages[]·블록 imageData: children·footnoteBlocks·셀 blocks·captionBlocks 까지)를 모은다 */
 function collectImageHolders(result: ParseResult): ImageHolder[] {
   if (!result.success) return []
   const holders: ImageHolder[] = [...(result.images ?? []), ...(result.pageImages ?? [])]

@@ -57,7 +57,7 @@ export interface RawSheet {
   capped?: boolean
 }
 
-/** BIFF8 열 끝(IV) — 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
+/** BIFF8 열 끝(IV): 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
 export const BIFF8_COLS = 256
 
 /** BIFF8 표준 에러 코드 → 표시 문자열 */
