@@ -10,7 +10,7 @@ import { applyMeasuredLayout } from "../hwpx/layout-options.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, FONT_ROLE_KEYS, SIZE_KEYS, DOC_HEAD_KEYS, DOC_FOOT_KEYS, DOC_INFO_KEYS, NOTICE_HEAD_KEYS, PRESS_CONTACT_KEYS, BODY_PT_RANGE, LINE_SPACING_RANGE, SIZE_PT_RANGE, APPROVAL_MAX, LEVEL_STYLE_KEYS, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { agencyNames, AGENCY_COMMON_NAME } from "../hwpx/agency.js"
-import { packWriting } from "../hwpx/agency-pack.js"
+import { MAX_PACK_SAMPLE_BYTES, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWritingGuide, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, writingGuide } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
@@ -21,8 +21,6 @@ import { heavyTool } from "./limits.js"
 
 /** generate_document 원고 상한: lint_document 글 상한과 같다(원고 하나 약 300쪽). 더 긴 원고는 나눠 만든다 */
 const MAX_MARKDOWN_CHARS = 1_000_000
-/** build_agency_pack 견본 크기 합 상한: 견본은 모두 메모리에 두고 다수결·교차 재현을 한다 */
-const MAX_PACK_SAMPLE_BYTES = 256 * 1024 * 1024
 
 export function registerGenerateTools(mcp: McpServer): void {
   const server = withPasswordHints(mcp)

@@ -1,11 +1,12 @@
 /** kordoc CLI 명령 — 기관팩 — pack build·info */
 
-import { writeFileSync, mkdirSync, existsSync } from "fs"
+import { writeFileSync, mkdirSync, existsSync, statSync } from "fs"
 import { basename, dirname, resolve } from "path"
 import { KordocError, sanitizeError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
+import { MAX_PACK_SAMPLE_BYTES } from "../hwpx/agency-pack.js"
 
 export function registerPackCommands(program: Command): void {
   const pack = program.command("pack").description("기관팩 — 기관 문서(HWPX) 몇 건으로 서식 묶음(.kpack)을 만들고, kordoc generate --pack 으로 그 서식대로 새 문서를 만든다")
@@ -22,11 +23,22 @@ export function registerPackCommands(program: Command): void {
       try {
         // -o 는 최상위 명령(kordoc 파일 -o)과 겹쳐 그쪽에 잡힐 수 있다 — 둘 다 본다
         const output: string | undefined = opts.output ?? program.opts().output
-        const checked = samples.map((f) => {
-          if (!/\.hwpx$/i.test(f)) throw new KordocError(`견본은 HWPX 만 받습니다 — "${f}" (HWP 는 한글에서 .hwpx 로 저장, 이름에 빈칸이 있으면 따옴표로 묶기: --name "광양시 청년일자리과")`)
+        // 견본은 파일 정체(dev·ino)로 한 번씩만 읽고, 읽기 전에 크기 합을 본다(MCP build_agency_pack 과 같다). 종전엔 같은 견본 경로를
+        // 몇 번이고 모두 메모리에 올렸고 크기 합 상한도 없었다
+        const seen = new Set<string>()
+        const checked: string[] = []
+        let total = 0
+        for (const f of samples) {
+          if (!/\.hwpx$/i.test(f)) throw new KordocError(`견본은 HWPX 만 받습니다: "${f}" (HWP 는 한글에서 .hwpx 로 저장, 이름에 빈칸이 있으면 따옴표로 묶기: --name "광양시 청년일자리과")`)
           if (!existsSync(resolve(f))) throw new KordocError(`견본 파일이 없습니다: ${f}`)
-          return resolve(f)
-        })
+          const st = statSync(resolve(f), { bigint: true })
+          if (seen.has(`${st.dev}:${st.ino}`)) continue
+          seen.add(`${st.dev}:${st.ino}`)
+          total += Number(st.size)
+          if (total > MAX_PACK_SAMPLE_BYTES) throw new KordocError(`견본 크기 합이 ${MAX_PACK_SAMPLE_BYTES / 1024 / 1024}MB 를 넘습니다. 견본 수를 줄이거나 그림이 적은 견본을 주세요`)
+          checked.push(resolve(f))
+        }
+        if (checked.length < samples.length) process.stderr.write(`[kordoc] 같은 견본 파일 ${samples.length - checked.length}건은 한 번만 씁니다\n`)
         const list: { data: Buffer; kind: string }[] = []
         for (const path of checked) list.push({ data: await readInputFile(path), kind: opts.kind })
         const { buildAgencyPack, loadAgencyPack, packSummary } = await import("../hwpx/agency-pack.js")

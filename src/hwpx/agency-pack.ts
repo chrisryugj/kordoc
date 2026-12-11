@@ -266,6 +266,8 @@ export const PACK_FORMAT = 1
 const KIND_RE = /^[a-z0-9\-가-힣]{1,20}$/u
 /** 팩 한 개 상한 — 견본 HWPX 몇 개와 작성 요령이면 수 MB 이내 */
 const MAX_PACK_BYTES = 64 * 1024 * 1024
+/** 견본 크기 합 상한(CLI pack build·MCP build_agency_pack): 견본은 모두 메모리에 두고 다수결·교차 재현을 한다 */
+export const MAX_PACK_SAMPLE_BYTES = 256 * 1024 * 1024
 /** pack.json·guide.md 한 개 상한: 종류 16개의 목록·작성 요령이면 수백 KB */
 const MAX_PACK_TEXT_BYTES = 4 * 1024 * 1024
 const MAX_KINDS = 16
