@@ -36,6 +36,13 @@ test("HWPX 글맵시 글이 나온다 (모양 설명 \"글맵시입니다.\" 는
   assert.match(lit.markdown, /\\\$5 \\<sub>/, JSON.stringify(lit.markdown))
 })
 
+test("HWPX 글맵시 캡션은 종전처럼 나온다 (회귀 막이)", async () => {
+  const cap = `<hp:caption side="BOTTOM" fullSz="0" width="8504" gap="850" lastWidth="8504"><hp:subList><hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>[그림 3] 글맵시 캡션</hp:t></hp:run></hp:p></hp:subList></hp:caption>`
+  const r = await parse(await hwpxWithRun(textart("광진구 소식").replace("<hp:shapeComment>", `${cap}<hp:shapeComment>`)))
+  assert.match(r.markdown, /\[그림 3\] 글맵시 캡션/, JSON.stringify(r.markdown))
+  assert.match(r.markdown, /광진구 소식/, JSON.stringify(r.markdown))
+})
+
 test("HWP 글맵시 개체는 글을 내지 않지만 빠졌다는 경고를 문서당 한 번 낸다", () => {
   const rec = (tagId: number, level: number, data: Buffer): HwpRecord => ({ tagId, level, size: data.length, data })
   const gso = () => [rec(TAG_CTRL_HEADER, 1, Buffer.concat([Buffer.from(" osg", "ascii"), Buffer.alloc(40)])),
