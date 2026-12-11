@@ -90,7 +90,7 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
   const chart = doc?.documentElement ? findDeep(doc.documentElement, "chart") : null
   if (!chart) return null
   const titleEl = findChildByLocalName(chart, "title")
-  // 제목 글은 문단(a:p)마다 run 글(a:t)을 그대로 잇고(run 끝 빈칸 포함) 문단끼리는 띄운다 — 종전엔 "2026년" + "예산 현황" 이 "2026년예산 현황"
+  // 제목 글은 문단(a:p)마다 run 글(a:t)을 그대로 잇고(run 끝 빈칸 포함) 문단끼리는 띄운다: 종전엔 "2026년" + "예산 현황" 이 "2026년예산 현황"
   // 으로 붙었다. 셀 참조 제목은 c:v
   const runText = (el: Element) => [...el.getElementsByTagName("*")].filter(e => localName(e) === "t" || localName(e) === "v").map(e => e.textContent ?? "").join("").replace(/\s+/g, " ").trim()
   const titleParas = titleEl ? [...titleEl.getElementsByTagName("*")].filter(e => localName(e) === "p") : []
@@ -141,7 +141,7 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
   }
   // 글 없는 c:title 은 자동 제목이다: 계열이 하나면 그 계열 이름을 제목으로 그린다
   if (!title && titleEl && !findChildByLocalName(titleEl, "tx") && series.length === 1 && series[0].named) title = series[0].name
-  // 차트 글(제목·항목·계열 이름·값)의 리터럴 $·태그 모양 글자는 본문 글처럼 \$·\<sub> — 그대로 두면 "$10 ~ $20" 항목이 마크다운 수식이 된다
+  // 차트 글(제목·항목·계열 이름·값)의 리터럴 $·태그 모양 글자는 본문 글처럼 \$·\<sub>: 그대로 두면 "$10 ~ $20" 항목이 마크다운 수식이 된다
   const lit = (s: string) => escapeLiteralTags(escapeLiteralDollar(s))
   return { title: title ? lit(title) : undefined, kinds: [...new Set(kinds)], categories: categories.map(lit), series: series.map(({ name, values }) => ({ name: lit(name), values: values.map(lit) })) }
 }

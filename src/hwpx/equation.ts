@@ -757,7 +757,7 @@ function overOperandsSlow(t: string[], inQuote: boolean[]): string[] {
 }
 
 /**
- * 왼쪽 첨자 LSUB·LSUP — "앞 항목 LSUB 인자" 는 인자를 앞 항목의 왼쪽 아래(위)에 단다: "P LSUB {3} _{2}" → {}_{3}P_{2}(₃P₂),
+ * 왼쪽 첨자 LSUB·LSUP: "앞 항목 LSUB 인자" 는 인자를 앞 항목의 왼쪽 아래(위)에 단다: "P LSUB {3} _{2}" → {}_{3}P_{2}(₃P₂),
  * "{C_1} LSUB {3}" → {}_{3}{C_1}, "a {} LSUB {1}" → a{}_{1}. 앞 항목은 바로 앞 토큰이나 중괄호 묶음, 인자는 바로 뒤 토큰이나 묶음
  */
 function replaceLeftScripts(t: string[]): string[] {
@@ -795,7 +795,7 @@ function replaceLeftScripts(t: string[]): string[] {
   return res
 }
 
-/** 중괄호 짝 표 — 여는 자리에 닫는 자리(짝 없으면 -1) */
+/** 중괄호 짝 표: 여는 자리에 닫는 자리(짝 없으면 -1) */
 function matchPairs(t: string[]): Int32Array {
   const pair = new Int32Array(t.length).fill(-1), st: number[] = []
   for (let i = 0; i < t.length; i++) {

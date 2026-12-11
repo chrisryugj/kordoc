@@ -707,7 +707,7 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       break
     }
   }
-  // 글맵시(SHAPE_COMPONENT_TEXTART) — 레코드 안 글 자리를 공개 문서로 확인하지 못해 글은 내지 않고 빠졌다는 경고만 (HWPX 는 text 속성으로 낸다)
+  // 글맵시(SHAPE_COMPONENT_TEXTART): 레코드 안 글 자리를 공개 문서로 확인하지 못해 글은 내지 않고 빠졌다는 경고만 (HWPX 는 text 속성으로 낸다)
   for (let i = childStart; i < childEnd && !ctx.doc.textartWarned; i++) {
     if (records[i].tagId !== TAG_SHAPE_COMPONENT_TEXTART) continue
     ctx.doc.textartWarned = true

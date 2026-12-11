@@ -117,7 +117,7 @@ export function findDescendant(node: Node, targetTag: string, depth = 0, deleted
   return null
 }
 
-/** 노드 하위의 최상위 tbl 수집 — tbl 내부 미진입 (셀 안 중첩표는 표 워커가 처리). 숨은 설명 안 표는 인쇄되지 않는 글이라 뺀다 */
+/** 노드 하위의 최상위 tbl 수집: tbl 내부 미진입 (셀 안 중첩표는 표 워커가 처리). 숨은 설명 안 표는 인쇄되지 않는 글이라 뺀다 */
 export function findTopLevelTbls(el: Node, out: Element[], deletedObjects: WeakSet<Element>, depth = 0): void {
   if (depth > MAX_XML_DEPTH) return
   const kids = el.childNodes

@@ -70,7 +70,7 @@ export function isInlineTbl(tbl: Element): boolean {
   return findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1"
 }
 
-/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글 — HWP5 양식 개체와 같은 규칙(shared/form-object.ts) */
+/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글: HWP5 양식 개체와 같은 규칙(shared/form-object.ts) */
 export function formButtonText(el: Element, radio: boolean): string {
   const width = Number(findChildByLocalName(el, "sz")?.getAttribute("width") ?? 0)
   return formButtonLabel(el.getAttribute("value") === "CHECKED", radio, width, el.getAttribute("caption") ?? "")

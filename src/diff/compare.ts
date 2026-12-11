@@ -118,7 +118,7 @@ function prepareBlock(block: IRBlock, markup: boolean): ComparisonBlock {
   const table = block.type === "table" ? block.table : undefined
   const own = normalize(text ?? (table ? tableText(table) : ""))
   // 표 칸은 글과 병합 크기(1×1 이 아닐 때만): 종전엔 병합만 바뀐 표(<td colspan="2"> ↔ 빈 칸 둘)를 unchanged 로 냈다.
-  // 칸 안 표(cell.blocks)도 그 key 로 본다 — 칸 글은 안쪽 표 글만 담아 안쪽 병합만 바뀐 표가 unchanged 였다. markup 이면 칸 문단 강조도
+  // 칸 안 표(cell.blocks)도 그 key 로 본다: 칸 글은 안쪽 표 글만 담아 안쪽 병합만 바뀐 표가 unchanged 였다. markup 이면 칸 문단 강조도
   const span = (cell: IRCell | undefined): string => cell && ((cell.colSpan ?? 1) !== 1 || (cell.rowSpan ?? 1) !== 1) ? `\u0004${cell.colSpan ?? 1},${cell.rowSpan ?? 1}` : ""
   const inner = (cell: IRCell | undefined): string => {
     let s = ""
@@ -148,7 +148,7 @@ function prepareBlock(block: IRBlock, markup: boolean): ComparisonBlock {
 }
 
 /**
- * 마크다운에 보이는 꾸밈 — 강조가 걸린 span 마다 (앞 글의 공백 아닌 글자 수, 강조 종류, 정규화 글), 그리고 인용·그림 설명.
+ * 마크다운에 보이는 꾸밈: 강조가 걸린 span 마다 (앞 글의 공백 아닌 글자 수, 강조 종류, 정규화 글), 그리고 인용·그림 설명.
  * 자리를 공백 아닌 글자 수로 재서 공백만 다른 두 블록(글 key 는 같다)이 강조 자리 때문에 갈리지 않는다. 강조 없는 span 은 보지 않고,
  * 이웃한 같은 강조 span 은 하나로 본다(run 을 어디서 갈랐는지는 보이지 않는다)
  */

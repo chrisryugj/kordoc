@@ -64,7 +64,7 @@ describe("61차 수식: 점 이름 OF", () => {
   })
 })
 
-// 근거: 3-11월 실전 통합 2022 한컴 PDF — "LEQm LEQ" 가 "≤ m ≤"(m 한 글자 폭), "RMN" 이 로만체 "N"(4곳), "BARX" 가 막대 X 한 글자,
+// 근거: 3-11월 실전 통합 2022 한컴 PDF: "LEQm LEQ" 가 "≤ m ≤"(m 한 글자 폭), "RMN" 이 로만체 "N"(4곳), "BARX" 가 막대 X 한 글자,
 // "tanx"·"sinx"·"cosx" 가 로만체 함수 이름 + x 한 글자, "x^2 overa^2 + y^2 overb^2" 가 분수로 쌓임
 describe("61차 수식: 명령 머리에 붙은 변수", () => {
   it("LEQm·leqb·RMN·BARX·tanx·overa 는 명령과 변수로", () => {
@@ -81,7 +81,7 @@ describe("61차 수식: 명령 머리에 붙은 변수", () => {
     assert.equal(tex("{ ROOT7} over { 4}"), "\\frac{ \\sqrt{ 7 } } { 4 }")
   })
 
-  it("over 앞뒤 항목에 붙은 괄호는 따로 — \\left 뒤에 \\frac 이 오지 않는다", () => {
+  it("over 앞뒤 항목에 붙은 괄호는 따로: \\left 뒤에 \\frac 이 오지 않는다", () => {
     assert.equal(tex("LEFT (x overy RIGHT )"), "\\left ( \\frac{ x } { y } \\right )")
     assert.equal(tex("a over (x+1)"), "\\frac{ a } { (x+1) }")
   })

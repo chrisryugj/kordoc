@@ -1,5 +1,5 @@
 /**
- * 61차 리뷰: 본문 문단에서는 막는 숨은 글이 subList 경로(머리말·꼬리말·각주·표 캡션 — collectSubListContent)에서는 샜다.
+ * 61차 리뷰: 본문 문단에서는 막는 숨은 글이 subList 경로(머리말·꼬리말·각주·표 캡션: collectSubListContent)에서는 샜다.
  * - 숨은 설명(hp:hiddenComment) 안 표·글상자: 문단마다 findTopLevelTbls·drawTextParaTexts 가 자손을 통째로 훑어(숨은 설명을 가리지
  *   않음) "숨은표칸"·"숨은상자글" 이 머리말·각주·캡션 글로 나왔다. 본문 문단은 안 나온다(HWP5 도 숨은 설명을 건너뛴다)
  */

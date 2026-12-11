@@ -454,8 +454,8 @@ function kordocTableChannel(tblEl: Element, ctx: WalkCtx): KordocTableChannel | 
 }
 
 /**
- * 문단의 보이는 글 — 미기입 누름틀 안내문을 뺀다(한컴은 인쇄하지 않는다). 안내문 표시 span 을 달 수 없는 글 경로(머리말·꼬리말·
- * 각주·캡션 글)용 — 본문·표 칸·글상자 문단은 span 으로 마크다운에서만 빼고 IR 글에는 남긴다
+ * 문단의 보이는 글: 미기입 누름틀 안내문을 뺀다(한컴은 인쇄하지 않는다). 안내문 표시 span 을 달 수 없는 글 경로(머리말·꼬리말·
+ * 각주·캡션 글)용: 본문·표 칸·글상자 문단은 span 으로 마크다운에서만 빼고 IR 글에는 남긴다
  */
 function shownParaText(info: { text: string; placeholderSpans?: IRSpan[] }): string {
   return info.placeholderSpans ? info.placeholderSpans.filter(s => !s.placeholder).map(s => s.text).join("").trim() : info.text
@@ -715,9 +715,9 @@ function extractDrawTextStory(drawTextNode: Node, blocks: IRBlock[], ctx: WalkCt
           if (info.href) block.href = info.href
           if (info.footnote) block.footnoteText = info.footnote
           if (info.footnoteBlocks) block.footnoteBlocks = info.footnoteBlocks
-          // 미기입 누름틀 안내문은 본문 문단처럼 안내문 표시 span 으로 — 마크다운에서 빠지고 IR 글엔 남는다
+          // 미기입 누름틀 안내문은 본문 문단처럼 안내문 표시 span 으로: 마크다운에서 빠지고 IR 글엔 남는다
           if (info.placeholderSpans) block.spans = withPrefixSpan(info.placeholderSpans, ph?.prefix)
-          // 목차 항목(채움 탭 + 쪽 번호 줄)은 본문 문단과 같게 표시 — 글자 크기 제목 판정(detectHwpxHeadings)이 "##" 으로 올리지 않는다
+          // 목차 항목(채움 탭 + 쪽 번호 줄)은 본문 문단과 같게 표시: 글자 크기 제목 판정(detectHwpxHeadings)이 "##" 으로 올리지 않는다
           if (info.tocEntry) {
             TOC_ENTRY_BLOCKS.add(block)
             for (const line of text.split("\n")) if (line.trim()) ctx.shared.tocTexts.add(line.trim())
@@ -972,7 +972,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         // 지운 구간의 양식 단추·수식은 글처럼 내지 않는다 (최종본). 캡션의 리터럴 $·태그 모양 글자는 본문 글과 같은 표지로(수식·첨자가 되지 않게)
         case "checkBtn": case "radioBtn": if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formButtonText(child, tag === "radioBtn"))); break
 
-        // 글맵시 — 글은 text 속성(OWPML 글맵시 요소의 내용 속성)에만 있고 자식은 모양·글꼴 설정뿐이라 종전엔 경고 없이 빠졌다. 앞뒤 글과 띄운다.
+        // 글맵시: 글은 text 속성(OWPML 글맵시 요소의 내용 속성)에만 있고 자식은 모양·글꼴 설정뿐이라 종전엔 경고 없이 빠졌다. 앞뒤 글과 띄운다.
         // 자식은 종전대로 걷는다(캡션 글은 나오고 모양 설명 shapeComment 는 빠진다)
         case "textart": {
           const art = (child.getAttribute("text") ?? "").replace(/[\x1C-\x1F]/g, "").trim()
@@ -1032,7 +1032,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         // 로 래핑. 실패/빈 스크립트면 무시 (대체 텍스트 누출 방지).
         case "equation": {
           if (isInDeletedRange(ctx)) break
-          // 수식 캡션 — 차트·OLE 캡션처럼 글자 걷기로(위·왼쪽 캡션은 수식 앞, 아래·오른쪽은 뒤). 종전엔 스크립트만 읽어 캡션이 빠졌다
+          // 수식 캡션: 차트·OLE 캡션처럼 글자 걷기로(위·왼쪽 캡션은 수식 앞, 아래·오른쪽은 뒤). 종전엔 스크립트만 읽어 캡션이 빠졌다
           const eqCaption = findChildByLocalName(child, "caption")
           const captionFirst = /^(?:TOP|LEFT)$/.test(eqCaption?.getAttribute("side") ?? "")
           if (eqCaption && captionFirst) { walk(eqCaption, depth + 1); text += " " }

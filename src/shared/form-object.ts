@@ -1,8 +1,8 @@
 /**
- * 양식 개체(선택 상자·라디오 단추) — HWPX hp:checkBtn·hp:radioBtn 과 HWP5 FORM_OBJECT 가 같이 쓰는 속성 판독과 보이는 글.
+ * 양식 개체(선택 상자·라디오 단추): HWPX hp:checkBtn·hp:radioBtn 과 HWP5 FORM_OBJECT 가 같이 쓰는 속성 판독과 보이는 글.
  */
 
-/** HWP5 FORM_OBJECT 속성 문자열 — "키:종류:값" 을 빈칸으로 잇는다. wstring 은 "키:wstring:글자 수:값", set 은 "키:set:길이:" 뒤에 안쪽 항목이 이어진다 */
+/** HWP5 FORM_OBJECT 속성 문자열: "키:종류:값" 을 빈칸으로 잇는다. wstring 은 "키:wstring:글자 수:값", set 은 "키:set:길이:" 뒤에 안쪽 항목이 이어진다 */
 export function formProps(s: string): Map<string, string> {
   const out = new Map<string, string>()
   let i = 0
@@ -30,11 +30,11 @@ export function formProps(s: string): Map<string, string> {
   return out
 }
 
-/** 양식 단추 캡션을 그리는 최소 개체 폭 (HWPUNIT) — 상자(≈1,300)에 글자 한 자 이상이 들어갈 때만 한컴이 캡션을 인쇄한다.
+/** 양식 단추 캡션을 그리는 최소 개체 폭 (HWPUNIT): 상자(≈1,300)에 글자 한 자 이상이 들어갈 때만 한컴이 캡션을 인쇄한다.
  *  폭 1,297 인 선택 상자는 기본 캡션 "선택 상자"가 PDF 에 안 나온다(rhwp issue2470), 폭 4,000 이상은 캡션이 나온다(form-002·서울 결재) */
 export const FORM_CAPTION_MIN_WIDTH = 2300
 
-/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글 — bench/ref/hwpx-ref.mjs 와 같은 규칙 */
+/** 양식 선택 상자(☐/☑)·라디오 단추(○/●)의 보이는 글: bench/ref/hwpx-ref.mjs 와 같은 규칙 */
 export function formButtonLabel(checked: boolean, radio: boolean, width: number, rawCaption: string): string {
   const mark = radio ? (checked ? "●" : "○") : (checked ? "☑" : "☐")
   const caption = rawCaption.trim()
