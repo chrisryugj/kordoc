@@ -112,8 +112,8 @@ export async function writeOutputFile(filePath: string, data: string | Uint8Arra
   const handle = await open(temp, "wx", 0o666)
   try {
     try {
-      if (entry) await handle.chmod(entry.mode & 0o777)
       await handle.writeFile(data, encoding ? { encoding } : undefined)
+      if (entry) await handle.chmod(entry.mode & 0o777)
     } finally {
       await handle.close()
     }
