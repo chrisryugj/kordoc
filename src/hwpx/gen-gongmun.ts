@@ -450,12 +450,15 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     return generateParagraph(text, paraId, reg.char(base), inlineMapper(reg, base), 2)
   }
 
-  const renderAttach = (node: Extract<OutlineNode, { kind: "attach" }>, first: boolean): string => {
+  /** @param single 붙임 블록에 번호 줄("2. …")이 없다. 편람: 첨부물이 하나면 번호 없이 "붙임  계획서 1부." */
+  const renderAttach = (node: Extract<OutlineNode, { kind: "attach" }>, first: boolean, single: boolean): string => {
     const st = scheme.attach
     // 편람: '붙임' 뒤 쌍점 없이 2타. 둘째 줄부터의 선행 공백은 실측(99%) 그대로 보존
     let text = node.text
-    if (/^\s*붙\s*임/.test(text)) text = text.replace(/^\s*붙\s*임\s*[:：]?\s*/, "붙임  ")
-    else {
+    if (/^\s*붙\s*임/.test(text)) {
+      text = text.replace(/^\s*붙\s*임\s*[:：]?\s*/, "붙임  ")
+      if (single) text = text.replace(/^붙임 {2}1\.\s+/, "붙임  ")
+    } else {
       text = text.replace(/\s+$/, "")
       // 들여 쓰지 않은 번호 줄 "2. …" 은 "붙임  1." 의 번호에 맞춰 6칸(붙임 2자 + 2타) 들인다. 실측도 공백으로 맞춘다
       if (/^\d{1,2}\.\s/.test(text)) text = `      ${text}`
@@ -570,7 +573,16 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과").
       // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다
       case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
-      case "attach": xml = renderAttach(node, !prevAttach); lastTextNode = node; break
+      case "attach": {
+        // 같은 붙임 블록(다음 붙임 머리 전까지)에 번호 줄 "2. …" 이 있는가
+        let more = false
+        for (let j = idx + 1; j < outline.nodes.length && !more; j++) {
+          const n = outline.nodes[j]
+          if (n.kind !== "attach" || /^\s*붙\s*임/.test(n.text)) break
+          more = /^\s*\d{1,2}\.\s/.test(n.text)
+        }
+        xml = renderAttach(node, !prevAttach, !more); lastTextNode = node; break
+      }
       case "block": xml = renderBlock(node, idx); if (node.block.type === "table" || node.block.type === "html_table") lastTextNode = node; break
     }
     prevAttach = node.kind === "attach"

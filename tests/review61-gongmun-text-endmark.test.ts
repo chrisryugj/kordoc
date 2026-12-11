@@ -59,6 +59,16 @@ test("라. 마지막 줄의 굵은 끝 표시(**끝.**)도 끝 표시로 보고 
   }
 })
 
+test("마. 붙임 한 건이면 번호 없이(스펙 (d)), 전각 쌍점 붙임도 붙임 블록", async () => {
+  const one = await paras("# 제목\n\n- 항목\n\n붙임: 1. 계획서 1부.\n")
+  assert.ok(one.some((p) => p === "붙임  계획서 1부."), one.filter((p) => p.includes("계획서")).join(" / "))
+  const fw = await paras("# 제목\n\n- 항목\n\n붙임：계획서 1부.\n")
+  assert.ok(fw.some((p) => p === "붙임  계획서 1부."), fw.filter((p) => p.includes("계획서")).join(" / "))
+  // 두 건이면 번호 그대로
+  const two = await paras("# 제목\n\n- 항목\n\n붙임  1. 계획서 1부.\n      2. 예산서 1부.  끝.\n")
+  assert.ok(two.includes("붙임  1. 계획서 1부.") && two.includes("      2. 예산서 1부.  끝."), two.join(" / "))
+})
+
 test("다. 들여 쓰지 않은 붙임 둘째 줄은 붙임 번호 그대로, 붙임 번호 자리에 맞춰 들인다", async () => {
   const md = "# 제목\n\n- 첫 항목\n- 둘째 항목\n- 셋째 항목\n\n붙임  1. 계획서 1부.\n2. 예산서 1부.\n"
   for (const preset of ["official", "report"]) {

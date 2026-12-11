@@ -164,9 +164,9 @@ export interface MdBlock {
 /**
  * 붙임 머리 — 실측 표기는 "붙임", "붙 임"(글자 사이 띄움), "붙임  :" 세 꼴이다.
  * 편람은 붙임 뒤 쌍점을 쓰지 않지만(gongmun-lint BUNIM_COLON) 실물에 존재하므로
- * 검출은 받아들이고 교정은 표기법 검수에 맡긴다.
+ * 검출은 받아들이고 교정은 표기법 검수에 맡긴다. 전각 쌍점 "붙임：" 도 같다(생성은 둘 다 벗긴다).
  */
-const BUNIM_HEAD = /^붙\s*임(?:\s|:|$)/
+const BUNIM_HEAD = /^붙\s*임(?:\s|[:：]|$)/
 
 /** 이스케이프(\$$) 아닌 "$$" 위치 탐색 — 백슬래시 홀수 개 선행이면 이스케이프로 본다 */
 function findMathDelim(s: string, from: number): number {
