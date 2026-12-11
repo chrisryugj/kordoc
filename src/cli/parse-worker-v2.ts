@@ -130,7 +130,7 @@ export function toParseOptions(wire: unknown, absPath: string): ParseOptions {
 
 interface ImageHolder { data?: unknown; filename?: string; dataRef?: { path: string; byteLength: number } }
 
-/** 결과 안의 이미지 바이트(result.images[]·result.pageImages[]·블록 imageData — children·셀 blocks·captionBlocks 까지)를 모은다 */
+/** 결과 안의 이미지 바이트(result.images[]·result.pageImages[]·블록 imageData — children·footnoteBlocks·셀 blocks·captionBlocks 까지)를 모은다 */
 function collectImageHolders(result: ParseResult): ImageHolder[] {
   if (!result.success) return []
   const holders: ImageHolder[] = [...(result.images ?? []), ...(result.pageImages ?? [])]
@@ -139,6 +139,7 @@ function collectImageHolders(result: ParseResult): ImageHolder[] {
     for (const b of blocks) {
       if (b.imageData) holders.push(b.imageData)
       walk(b.children, depth + 1)
+      walk(b.footnoteBlocks, depth + 1) // 각주 속 블록: 지금은 표만 담기지만 그림이 들면 바이트가 응답에 base64 로 남는다
       if (b.table) {
         for (const row of b.table.cells) for (const cell of row) walk(cell.blocks, depth + 1)
         walk(b.table.captionBlocks, depth + 1)
