@@ -9,9 +9,10 @@ const seg = (tp: number, v: number) => `<hp:lineseg textpos="${tp}" vertpos="${v
 
 describe("render: 쪽에 걸친 문단의 각주", () => {
   it("각주는 참조 글자가 든 줄의 쪽 아래에 놓는다", () => {
-    // 첫 줄(글자 0~3)은 1쪽 바닥, 둘째 줄(글자 4~)은 2쪽 맨 위 — 각주1 은 첫 줄, 각주2 는 둘째 줄
+    // 첫 줄(글자 0~3)은 1쪽 아래쪽, 둘째 줄(글자 4~)은 2쪽 맨 위. 각주1 은 첫 줄, 각주2 는 둘째 줄.
+    // 첫 줄 아래에 각주1 영역(2317)이 드는 자리에 둔다(안 들면 각주는 다음 쪽 각주 자리로 간다: review60-render-footnote)
     const root = createXmlParser().parseFromString(`<hs:sec ${ns}><hp:p><hp:run><hp:t>가나</hp:t>${note(1)}<hp:t>다라마</hp:t>${note(2)}<hp:t>바</hp:t></hp:run>` +
-      `<hp:linesegarray>${seg(0, 68000)}${seg(4, 0)}</hp:linesegarray></hp:p></hs:sec>`, "text/xml").documentElement as unknown as Element
+      `<hp:linesegarray>${seg(0, 60000)}${seg(4, 0)}</hp:linesegarray></hp:p></hs:sec>`, "text/xml").documentElement as unknown as Element
     const p = root.getElementsByTagName("hp:p")[0] as unknown as Element
     const { stories } = footNoteStories(root, new Map([[p, [0, 1]]]), { ML: 0, MT: 0, BODY_W: 10000, BODY_H: 70000 })
     assert.deepEqual(stories.map(s => s.page), [0, 1])

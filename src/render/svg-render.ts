@@ -729,9 +729,11 @@ function renderSectionToPages(
   const pageH = nPages === 1 ? Math.max(PH, MT + maxTopV + 2000) : PH
   // 미주 배치를 먼저 — 미주로 늘어난 쪽에도 머리말·꼬리말·바탕쪽이 붙는다
   const ens = endNoteLayout(root, paraSegPages, geom)
+  // 쪽 아래 각주도 먼저 놓는다. 쪽보다 긴 각주가 다음 쪽(들)로 이어져 늘어난 쪽에도 머리말·꼬리말이 붙는다(그리기는 본문 뒤)
+  const notes = footNoteStories(root, paraSegPages, geom)
   const ctx: Ctx = {
     ...ctxBase,
-    pages: Array.from({ length: Math.max(nPages, ens?.pageCount ?? 0) }, () => []),
+    pages: Array.from({ length: Math.max(nPages, ens?.pageCount ?? 0, notes.pageCount) }, () => []),
     page: 0,
     geom,
     pageH,
@@ -766,8 +768,7 @@ function renderSectionToPages(
   ctx.cols = undefined
   ctx.colFlow = undefined
   ctx.paraTops = undefined
-  // 쪽 아래 각주 — 구분선과 각주 내용(본문 바닥에서 각주 영역만큼 위)
-  const notes = footNoteStories(root, paraSegPages, geom)
+  // 쪽 아래 각주: 구분선과 각주 내용(본문 바닥에서 각주 영역만큼 위). 줄 단위로 쪽에 나눈 각주는 쪽 본문 좌표로 다시 적은 줄을 줄마다 쪽에
   for (const r of notes.rules) {
     ctx.page = r.page
     emit(ctx, `<line x1="${pt(r.x)}" y1="${pt(r.y)}" x2="${pt(r.x + r.length)}" y2="${pt(r.y)}" stroke="${escapeXml(r.color)}" stroke-width="${(r.widthMm * 2.834645).toFixed(2)}"/>`)
@@ -776,6 +777,7 @@ function renderSectionToPages(
     ctx.page = story.page
     for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x, story.y, story.width, ctx, 0)
   }
+  for (const e of notes.paras) drawPara(e.p, ML, MT, BODY_W, ctx, 0, e.pages)
   // 미주 — 본문 끝 뒤에 단·쪽을 넘기며 흘린다(쪽이 모자라면 늘린다 — 쪽 수는 머리말·바탕쪽 전에 정했다)
   if (ens) {
     for (const r of ens.rules) {

@@ -60,9 +60,11 @@ export interface NoteRule { page: number; x: number; y: number; length: number; 
 /**
  * 쪽 아래 각주 — 쪽마다 그 쪽에 놓인 문단의 각주를 모아 본문 바닥에서 각주 영역만큼 위에 놓는다(reflow 의 쪽 바닥 계산과 같은 모양):
  * 영역 = 구분선 위 간격(aboveLine) + 구분선 아래 간격(belowLine) + 각주 높이 합 + 각주 사이 간격(betweenNotes) × (개수 − 1).
- * 구분선은 왼쪽 여백에서 길이만큼(length −1 = 기본 5cm, 한컴 PDF 실측 14173). 각주 높이는 하위 목록 lineseg 바닥
+ * 구분선은 왼쪽 여백에서 길이만큼(length −1 = 기본 5cm, 한컴 PDF 실측 14173). 각주 높이는 하위 목록 lineseg 바닥.
+ * 영역이 그 쪽 본문 글 아래 남은 자리보다 크면 드는 각주까지 그 쪽에 두고 나머지는 다음 쪽 각주 자리로 넘긴다(쪽보다 긴 각주는 줄
+ * 단위로 가른다, noteLinesByPage: paras·pageCount). 종전엔 영역을 본문 바닥에서 위로만 잡아 구분선이 위 여백·용지 밖으로 나가고 각주가 본문 글에 겹쳤다
  */
-export function footNoteStories(root: Element, paraPages: Map<Element, number[]>, geom: { ML: number; MT: number; BODY_W: number; BODY_H: number }): { stories: PageStory[]; rules: NoteRule[] } {
+export function footNoteStories(root: Element, paraPages: Map<Element, number[]>, geom: { ML: number; MT: number; BODY_W: number; BODY_H: number }): { stories: PageStory[]; rules: NoteRule[]; paras: Array<{ p: Element; pages: number[] }>; pageCount: number } {
   const pr = findFirst(root, "footNotePr")
   const sp = pr ? findChildByLocalName(pr, "noteSpacing") : null, line = pr ? findChildByLocalName(pr, "noteLine") : null
   const above = num(sp, "aboveLine", 850), below = num(sp, "belowLine", 567), between = num(sp, "betweenNotes", 283)
@@ -90,14 +92,108 @@ export function footNoteStories(root: Element, paraPages: Map<Element, number[]>
   const stories: PageStory[] = [], rules: NoteRule[] = []
   const lenAttr = num(line, "length", -1), widthMm = Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12
   const lineType = line?.getAttribute("type") ?? "SOLID"
+  const rule = (page: number, y: number): void => {
+    if (lineType !== "NONE") rules.push({ page, x: geom.ML, y, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: docColor(line?.getAttribute("color"), "#000000")! })
+  }
+  const areaOf = (hs: number[]): number => above + below + hs.reduce((a, h) => a + h, 0) + between * (hs.length - 1)
+  const bottoms = byPage.size ? bodyBottoms(root, paraPages, geom.BODY_H) : new Map<number, number>()
+  if ([...byPage].some(([page, notes]) => areaOf(notes.map(n => n.h)) > geom.BODY_H - (bottoms.get(page) ?? 0))) {
+    return { stories, rules, ...noteLinesByPage(byPage, bottoms, geom.BODY_H, { above, below, between }, (page, y) => rule(page, geom.MT + y)) }
+  }
+  let pageCount = 0
   for (const [page, notes] of byPage) {
-    const area = above + below + notes.reduce((a, n) => a + n.h, 0) + between * (notes.length - 1)
-    const top = geom.MT + geom.BODY_H - area
-    if (lineType !== "NONE") rules.push({ page, x: geom.ML, y: top + above, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: docColor(line?.getAttribute("color"), "#000000")! })
+    const top = geom.MT + geom.BODY_H - areaOf(notes.map(n => n.h))
+    rule(page, top + above)
     let y = top + above + below
     for (const n of notes) { stories.push({ sub: n.sub, page, x: geom.ML, y, width: geom.BODY_W }); y += n.h + between }
+    pageCount = Math.max(pageCount, page + 1)
   }
-  return { stories, rules }
+  return { stories, rules, paras: [], pageCount }
+}
+
+/** 쪽마다 본문 글 바닥(줄 vertpos + vertsize 의 최대, 본문 높이까지). 글도 개체도 없는 빈 문단은 세지 않는다. 한컴은 쪽 바닥의 빈 줄을
+ *  각주 영역에 겹쳐 저장한다(한컴 PDF: 바닥 빈 줄 70512 + 1400 이 각주 영역 2620 에 걸친 쪽의 각주가 그 쪽 맨 아래) */
+function bodyBottoms(root: Element, paraPages: Map<Element, number[]>, bodyH: number): Map<number, number> {
+  const out = new Map<number, number>()
+  for (const p of elements(root)) if (ln(p) === "p") {
+    const m = buildPara(p)
+    if (!m.objs.length && !m.chars.some(c => c.ch.trim() !== "")) continue
+    const pages = paraPages.get(p) ?? []
+    const lsa = findChildByLocalName(p, "linesegarray")
+    const segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
+    segs.forEach((sg, k) => {
+      const page = pages[k] ?? pages[0] ?? 0
+      out.set(page, Math.max(out.get(page) ?? 0, Math.min(bodyH, num(sg, "vertpos") + num(sg, "vertsize"))))
+    })
+  }
+  return out
+}
+
+/**
+ * 남은 자리보다 긴 각주가 있는 구역의 각주를 쪽에 나눠 놓는다. 쪽마다 앞 쪽에서 넘어온 각주 + 그 쪽 각주를 차례로, 본문 글 아래 남은
+ * 자리에 드는 각주까지 그 쪽에 두고 그 뒤 각주는 다음 쪽 각주 자리로 넘긴다(넘어간 각주가 그 쪽 각주보다 먼저). 안 드는 각주는 통째로
+ * 넘기고, 빈 쪽 각주 자리에도 안 드는(쪽보다 긴) 각주만 줄 단위로 갈라 남은 자리를 채운다(한컴 PDF: 쪽 끝 줄이 참조한 한 줄 각주 둘과
+ * 표가 든 각주가 통째로 다음 쪽 각주 자리, 앞 각주는 제자리). 그 쪽에 놓는 각주는 종전처럼 본문 바닥에서 위로(영역만큼) 놓는다.
+ * 각주 줄 vertpos 는 쪽 본문 좌표로 다시 적고, 줄마다 쪽을 pages 로 돌려준다
+ */
+function noteLinesByPage(
+  byPage: Map<number, Array<{ sub: Element; h: number }>>, bottoms: Map<number, number>, bodyH: number,
+  sp: { above: number; below: number; between: number }, rule: (page: number, y: number) => void,
+): { paras: Array<{ p: Element; pages: number[] }>; pageCount: number } {
+  interface NoteLine { p: Element; seg: Element; i: number; v: number; vs: number }
+  const linesOf = (sub: Element): NoteLine[] => {
+    const out: NoteLine[] = []
+    for (const q of elements(sub)) if (ln(q) === "p") {
+      const lsa = findChildByLocalName(q, "linesegarray")
+      ;(lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []).forEach((seg, i) => out.push({ p: q, seg, i, v: num(seg, "vertpos"), vs: num(seg, "vertsize") }))
+    }
+    return out
+  }
+  /** 각주 조각: 줄들과 그 조각의 위(온 각주는 0 = 하위 목록 맨 위, 넘어온 조각은 첫 줄 위) */
+  interface Piece { ls: NoteLine[]; v0: number }
+  const heightOf = (pc: Piece): number => pc.ls.reduce((a, l) => Math.max(a, l.v + l.vs), 0) - pc.v0
+  const pagesOf = new Map<Element, number[]>()
+  const order = [...byPage.keys()].sort((a, b) => a - b)
+  let carry: Piece[] = [], k = 0, page = order[0] ?? 0, last = 0
+  while (k < order.length || carry.length) {
+    if (!carry.length) page = order[k]
+    const pieces = [...carry, ...(order[k] === page ? byPage.get(order[k++])!.map(n => ({ ls: linesOf(n.sub), v0: 0 })) : [])].filter(pc => pc.ls.length)
+    carry = []
+    const bottom = bottoms.get(page) ?? 0
+    // 이 쪽에 둘 조각 — 남은 자리(구분선 위·아래 간격 뒤)에 드는 각주까지. 안 드는 각주는 빈 쪽 각주 자리에 들면 통째로 넘기고,
+    // 쪽보다 길면 드는 줄까지 이 쪽에 둔다. 글 없는 쪽에서 첫 줄도 안 들면 그 줄은 놓는다(쪽을 늘려도 끝나게)
+    const room = bodyH - bottom - sp.above - sp.below
+    const take: Piece[] = []
+    let used = 0
+    for (const pc of pieces) {
+      if (carry.length) { carry.push(pc); continue }
+      const gap = take.length ? sp.between : 0, h = heightOf(pc)
+      if (used + gap + h <= room) { take.push(pc); used += gap + h; continue }
+      if (h + sp.above + sp.below <= bodyH && (take.length || bottom > 0)) { carry.push(pc); continue }
+      let j = 0
+      while (j < pc.ls.length && used + gap + pc.ls[j].v + pc.ls[j].vs - pc.v0 <= room) j++
+      if (j === 0 && !take.length && bottom === 0) j = 1
+      if (j > 0) { take.push({ ls: pc.ls.slice(0, j), v0: pc.v0 }); used += gap + heightOf({ ls: pc.ls.slice(0, j), v0: pc.v0 }) }
+      if (j < pc.ls.length) carry.push({ ls: pc.ls.slice(j), v0: pc.ls[j].v })
+    }
+    if (take.length) {
+      const top = Math.max(bottom, bodyH - (sp.above + sp.below + used))
+      let y = top + sp.above + sp.below
+      for (const pc of take) {
+        for (const l of pc.ls) {
+          l.seg.setAttribute("vertpos", String(y + l.v - pc.v0))
+          const pages = pagesOf.get(l.p) ?? []
+          pages[l.i] = page
+          pagesOf.set(l.p, pages)
+        }
+        y += heightOf(pc) + sp.between
+      }
+      rule(page, top + sp.above)
+      last = page
+    }
+    page++
+  }
+  return { paras: [...pagesOf].map(([p, pages]) => ({ p, pages })), pageCount: last + 1 }
 }
 
 /**
