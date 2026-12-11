@@ -237,10 +237,10 @@ describe("regress-D #6: 날짜 시리얼 → ISO (XLSX)", () => {
     if (!r.success) return
     const table = r.blocks.find(b => b.type === "table")?.table
     assert.ok(table)
-    assert.deepEqual(table.cells[0].map(c => c.text), ["2016-12-30", "2024-01-15", "1899-12-31T13:30:00"]) // 시각만인 값은 종전 계약대로 1900 체계 기준일 붙은 ISO
+    assert.deepEqual(table.cells[0].map(c => c.text), ["2016-12-30", "2024-01-15", "13시 30분"]) // 시각만인 내장 32 는 서식대로(61차, 종전 "1899-12-31T13:30:00")
   })
 
-  it("경과 시간 서식([h]:mm:ss·내장 46)은 기준일 없이 24시간을 넘겨 센다 — 시각만인 서식은 종전대로", async () => {
+  it("경과 시간 서식([h]:mm:ss·내장 46)은 기준일 없이 24시간을 넘겨 센다 — 시각만인 서식은 하루 안 시각", async () => {
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>
@@ -256,7 +256,7 @@ describe("regress-D #6: 날짜 시리얼 → ISO (XLSX)", () => {
     const table = r.blocks.find(b => b.type === "table")?.table
     assert.ok(table)
     // 36시간, 48시간 15분 — 종전엔 1900-01-01T12:00:00, 1900-01-02T00:15:00 처럼 날짜로 나왔다
-    assert.deepEqual(table.cells[0].map(c => c.text), ["36:00:00", "48:15:00", "1899-12-31T09:00:00"])
+    assert.deepEqual(table.cells[0].map(c => c.text), ["36:00:00", "48:15:00", "9:00"])
   })
 
   it("date1904 체계 반영", async () => {
@@ -290,7 +290,7 @@ describe("regress-D #6: 날짜 시리얼 → ISO (XLSX)", () => {
   it("classifyDateFormat — 리터럴·조건 제거 후 판정", () => {
     assert.equal(classifyDateFormat("yyyy-mm-dd"), "date")
     assert.equal(classifyDateFormat("yyyy-mm-dd hh:mm:ss"), "datetime")
-    assert.equal(classifyDateFormat("mm:ss"), "datetime")
+    assert.equal(classifyDateFormat("mm:ss"), "time:mm:ss")
     assert.equal(classifyDateFormat("[h]:mm:ss"), "elapsed")
     assert.equal(classifyDateFormat("[mm]:ss"), "elapsed")
     assert.equal(classifyDateFormat(`[h]"시간" mm"분"`), "elapsed")

@@ -163,8 +163,11 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
 
 // ─── 날짜 서식 판정 ────────────────────────────────────
 
-/** 날짜 서식 셀의 종류 — "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이) */
-export type DateKind = "date" | "datetime" | "elapsed"
+/**
+ * 날짜 서식 셀의 종류 — "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이).
+ * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다
+ */
+export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}`
 
 /** ECMA-376 내장 날짜 numFmtId (14~17: 날짜, 18~22·45·47: 시각 포함, 46: 경과 시간 [h]:mm:ss).
  *  27~36·50~58 은 동아시아 판 내장 서식(로캘마다 모양이 다르다, §18.8.30) — 한국어판 표를 따른다: 32·33 은 시각
@@ -172,10 +175,11 @@ export type DateKind = "date" | "datetime" | "elapsed"
  *  시리얼 숫자로 나왔다 (인사혁신처 고시 명단 시트의 고시일 "42734" = 2016년 12월 30일, formats xlsx 3건) */
 const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind>([
   [14, "date"], [15, "date"], [16, "date"], [17, "date"],
-  [18, "datetime"], [19, "datetime"], [20, "datetime"], [21, "datetime"], [22, "datetime"],
-  [45, "datetime"], [46, "elapsed"], [47, "datetime"],
+  // 시각만 든 내장 서식은 그 서식 문자열로(ECMA-376 §18.8.30, 32·33 은 한국어판)
+  [18, "time:h:mm AM/PM"], [19, "time:h:mm:ss AM/PM"], [20, "time:h:mm"], [21, "time:h:mm:ss"], [22, "datetime"],
+  [45, "time:mm:ss"], [46, "elapsed"], [47, "time:mm:ss.0"],
   ...[27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58].map(id => [id, "date"] as [number, DateKind]),
-  [32, "datetime"], [33, "datetime"],
+  [32, `time:h"시" mm"분"`], [33, `time:h"시" mm"분" ss"초"`],
 ])
 
 /**
@@ -183,12 +187,70 @@ const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind
  * 따옴표 리터럴·[조건/색상]·\이스케이프를 제거한 뒤 y/m/d/h가 있으면 날짜,
  * 그중 h/s가 있으면 시간 포함(datetime)으로 분류. 날짜 아니면 null.
  * [h]·[mm]·[ss] 는 24시간을 넘겨 세는 경과 시간이라 elapsed — 대괄호를 지우기 전에 본다.
+ * y·d 없이 h/s 만 있으면 시각만 든 서식이라 "time:<서식>"(종전엔 datetime 이라 "1899-12-31T09:30:00" 처럼 기준일이 붙었다).
  */
 export function classifyDateFormat(code: string): DateKind | null {
   if (/\[(?:h+|m+|s+)\]/i.test(code.replace(/"[^"]*"/g, "").replace(/\\./g, ""))) return "elapsed"
   const stripped = code.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "")
   if (!/[ymdh]/i.test(stripped)) return null
-  return /[hs]/i.test(stripped) ? "datetime" : "date"
+  if (!/[hs]/i.test(stripped)) return "date"
+  // AM/PM·A/P 의 a·p·m 은 서식 글자가 아니다
+  return /[yd]/i.test(stripped.replace(/AM\/PM|A\/P/gi, "")) ? "datetime" : `time:${code}`
+}
+
+/**
+ * 시각만 든 서식으로 시리얼의 하루 안 시각을 엑셀 화면처럼 쓴다: h·hh(시), m·mm(분), s·ss(초), 초 뒤 .0·.00(초 소수),
+ * AM/PM(오전/오후, [$-409] 같은 다른 로캘이면 AM/PM)·A/P, 따옴표 글·역슬래시 글자는 그대로, [색·로캘]·_x·*x 는 뺀다.
+ * 구역(;)이 여럿이면 첫 구역. 엑셀처럼 초 단위(초 소수 자리가 있으면 그 자리)로 반올림하고 더 큰 단위는 자른다
+ */
+function formatTimeOfDay(serial: number, code: string): string {
+  // 첫 구역(따옴표 밖 ;)
+  let section = ""
+  for (let i = 0, quoted = false; i < code.length; i++) {
+    const c = code[i]
+    if (c === '"') quoted = !quoted
+    else if (c === "\\" && !quoted) { section += c + (code[i + 1] ?? ""); i++; continue }
+    else if (c === ";" && !quoted) break
+    section += c
+  }
+  // 로캘 표지가 없거나 한국어([$-412])·시스템([$-F400]) 이면 오전/오후, 다른 로캘([$-409] 등)이면 AM/PM
+  const loc = /\[\$[^-\]]*-([^\]]*)\]/.exec(section)?.[1]?.toLowerCase()
+  const english = loc !== undefined && !/^(?:0*412|f400|f800|x-sys\w*)$/.test(loc)
+  type Tok = { t: "h" | "m" | "s" | "frac" | "ampm" | "ap" | "lit"; n: number; v?: string }
+  const toks: Tok[] = []
+  for (let i = 0; i < section.length;) {
+    const c = section[i]
+    const run = (ch: string): number => { let k = i; while (k < section.length && section[k].toLowerCase() === ch) k++; return k - i }
+    if (c === '"') { const end = section.indexOf('"', i + 1); const e = end < 0 ? section.length : end; toks.push({ t: "lit", n: 0, v: section.slice(i + 1, e) }); i = e + 1 }
+    else if (c === "\\") { toks.push({ t: "lit", n: 0, v: section[i + 1] ?? "" }); i += 2 }
+    else if (c === "[") { const end = section.indexOf("]", i); i = end < 0 ? section.length : end + 1 }
+    else if (c === "_" || c === "*") i += 2
+    else if (/^AM\/PM/i.test(section.slice(i, i + 5))) { toks.push({ t: "ampm", n: 0 }); i += 5 }
+    else if (/^A\/P/i.test(section.slice(i, i + 3))) { toks.push({ t: "ap", n: 0, v: section[i] }); i += 3 }
+    else if (/[hms]/i.test(c)) { const n = run(c.toLowerCase()); toks.push({ t: c.toLowerCase() as "h" | "m" | "s", n }); i += n }
+    else if (c === "." && section[i + 1] === "0" && toks.some(x => x.t === "s")) { let k = i + 1; while (section[k] === "0") k++; toks.push({ t: "frac", n: k - i - 1 }); i = k }
+    else { toks.push({ t: "lit", n: 0, v: c }); i++ }
+  }
+  const digits = Math.min(3, toks.find(x => x.t === "frac")?.n ?? 0)
+  const unit = 10 ** digits
+  const day = 86400 * unit
+  let units = Math.round((serial - Math.floor(serial)) * day)
+  if (units >= day) units -= day
+  const sec = Math.floor(units / unit), sub = units % unit
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60
+  const twelve = toks.some(x => x.t === "ampm" || x.t === "ap")
+  const pad = (v: number, n: number): string => (n >= 2 ? String(v).padStart(2, "0") : String(v))
+  let out = ""
+  for (const x of toks) {
+    if (x.t === "h") out += pad(twelve ? h % 12 || 12 : h, x.n)
+    else if (x.t === "m") out += pad(m, x.n)
+    else if (x.t === "s") out += pad(s, x.n)
+    else if (x.t === "frac") out += "." + String(sub).padStart(digits, "0").slice(0, x.n).padEnd(x.n, "0")
+    else if (x.t === "ampm") out += english ? (h < 12 ? "AM" : "PM") : (h < 12 ? "오전" : "오후")
+    else if (x.t === "ap") out += x.v === "a" ? (h < 12 ? "a" : "p") : (h < 12 ? "A" : "P")
+    else out += x.v
+  }
+  return out.trim()
 }
 
 /** 내장/커스텀 numFmtId → 날짜 종류 (날짜 아니면 null) */
@@ -206,6 +268,8 @@ export function dateKindOfFmt(fmtId: number, customFormats: Map<number, string>)
  */
 export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKind): string | null {
   if (!isFinite(serial) || serial < 0) return null
+  // 시각만 든 서식은 하루 안 시각만 서식대로(9:30·오후 3:05:00·9시 30분). 날짜 체계와 무관하다
+  if (kind.startsWith("time:")) return formatTimeOfDay(serial, kind.slice(5))
   // 경과 시간은 날짜가 아니라 길이 — 기준일을 붙이지 않고 24시간을 넘겨 센다(1.5 → 36:00:00, 근무 시간 합계 등)
   if (kind === "elapsed") {
     const total = Math.round(serial * 86400)
