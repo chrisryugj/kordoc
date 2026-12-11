@@ -7,7 +7,7 @@ import { sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
-import { effectiveChildElements, findElements, getAttr, getChildElements, inlineRuns, matchesLocal, parseXml } from "./xml.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
 
 // ─── 각주 파싱 ─────────────────────────────────────────
 
@@ -50,6 +50,7 @@ function collectOmmlRoots(p: Element): Element[] {
       const child = children[i]
       if (child.nodeType !== 1) continue
       const el = child as Element
+      if (isRemoved(el)) continue
       const tag = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
       if (tag === "oMath" || tag === "oMathPara") {
         out.push(el)

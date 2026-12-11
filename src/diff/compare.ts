@@ -32,6 +32,11 @@ export async function compare(
   // KordocError 라야 MCP·CLI 가 까닭(암호 문서 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
   if (!resultA.success) throw new KordocError(`문서A 파싱 실패: ${resultA.error}`)
   if (!resultB.success) throw new KordocError(`문서B 파싱 실패: ${resultB.error}`)
+  // 비교 결과에는 읽지 못한 곳을 표시할 수 없다. 빠진 부분만 다른 문서를 같다고 판정하지 않는다.
+  for (const [side, result] of [["A", resultA], ["B", resultB]] as const) {
+    const partial = result.warnings?.find(w => w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE" || w.code === "UNSUPPORTED_ELEMENT")
+    if (partial) throw new KordocError(`문서${side}의 일부를 읽지 못해 전체 비교를 중단했습니다. ${partial.message}`)
+  }
 
   // 강조·인용·그림 설명은 형식마다 읽는 정도가 달라(PDF 는 굵게를 다르게 읽고 인용·그림 설명이 없다) 형식이 같을 때만 견준다
   return diffBlocks(resultA.blocks, resultB.blocks, { markup: resultA.fileType === resultB.fileType })

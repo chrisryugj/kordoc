@@ -116,6 +116,7 @@ async function odlPredict() {
     let md = "", pages = 0
     try {
       const r = await parse(readFileSync(join(ODL, "pdfs", f)), opts)
+      if (!r.success) throw new Error("parse returned success=false")
       md = r.markdown ?? ""
       pages = r.metadata?.pageCount ?? 0
     } catch (e) { fail++; console.error("FAIL", f, String(e).slice(0, 160)) }

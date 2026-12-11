@@ -296,9 +296,9 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
 }
 
 /**
- * 0 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000") → 칸 모양(0 자리와 글자). 0 과 구분 글자(줄표·점·빈칸·괄호·빗금,
+ * 0 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000") → 칸 모양(0 자리와 글자). 0 과 구분 글자(줄표·빈칸·괄호·빗금,
  * 따옴표·역슬래시로 적은 글자)만 든 한 구역 서식만. 엑셀에 01023456789 를 치면 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면
- * 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음)
+ * 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음). 따옴표·이스케이프 밖 점은 소수점이다(0.000 서식의 1234).
  */
 export function digitPattern(code: string): string | null {
   if (!code || code.includes(";")) return null
@@ -313,7 +313,7 @@ export function digitPattern(code: string): string | null {
       if (end < 0) return null
       out += code.slice(i + 1, end).replace(/0/g, "\u0000")
       i = end
-    } else if ("-. ()/".includes(c)) out += c
+    } else if ("- ()/".includes(c)) out += c
     else return null
   }
   return zeros >= 4 ? out : null
@@ -517,7 +517,7 @@ function parseWorksheet(
                 value = percentText(raw, percentXfs.get(parseInt(sAttr, 10))!) ?? value
               } else if (sAttr !== null && digitXfs?.size) {
                 const pattern = digitXfs.get(parseInt(sAttr, 10))
-                const filled = pattern ? fillDigits(raw.trim(), pattern) : null
+                const filled = pattern ? fillDigits(value, pattern) : null
                 if (filled) value = filled
               }
             }

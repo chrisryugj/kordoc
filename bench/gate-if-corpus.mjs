@@ -39,6 +39,10 @@ const counts = await countByExt(corpusDir, { hwpx: 0, pdf: 0 })
 const hasCorpus = counts.hwpx >= MIN.hwpx && counts.pdf >= MIN.pdf
 
 if (!hasCorpus) {
+  if (process.env.npm_lifecycle_event === "prepublishOnly") {
+    console.error("발행 중단 · 문서 모음이 부족해 회귀 시험을 실행할 수 없습니다.")
+    process.exit(1)
+  }
   console.warn(
     `\n⚠️  [gate-if-corpus] bench 코퍼스 부재/부족 (hwpx ${counts.hwpx}/${MIN.hwpx}, pdf ${counts.pdf}/${MIN.pdf})` +
       `\n⚠️  bench:gate 를 SKIP 합니다 — typecheck/test/build 는 이미 통과한 상태로만 이 지점에 도달합니다.` +
@@ -46,6 +50,8 @@ if (!hasCorpus) {
   )
   process.exit(0)
 }
+
+if (process.env.npm_lifecycle_event === "prepublishOnly") process.env.KORDOC_REQUIRE_OCR_GATE = "1"
 
 const r = spawnSync("npm", ["run", "bench:gate"], { stdio: "inherit", shell: true })
 process.exit(r.status ?? 1)

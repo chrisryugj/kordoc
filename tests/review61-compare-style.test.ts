@@ -7,7 +7,8 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { markdownToHwpx, markdownToPdf, compare, diffBlocks, parse, blocksToMarkdown } from "../src/index.js"
+import { markdownToHwpx, compare, diffBlocks, parse, blocksToMarkdown } from "../src/index.js"
+import { readFileSync } from "node:fs"
 import type { IRBlock } from "../src/types.js"
 
 const ab = (u: Uint8Array | ArrayBuffer): ArrayBuffer => u instanceof Uint8Array ? u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer : u
@@ -24,7 +25,9 @@ test("HWPX 끼리: 낱말을 굵게만 바꾼 문단은 modified", async () => {
 })
 
 test("형식 간(HWPX ↔ PDF): 굵게만 다른 문단은 unchanged 그대로(60차 판단)", async () => {
-  const hwpx = ab(await markdownToHwpx(BOLD)), pdf = ab(await markdownToPdf(PLAIN))
+  // PLAIN을 markdownToPdf로 출력한 고정 예제. CI의 Chrome 설치 여부와 한글 글꼴에 좌우되지 않는다.
+  const hwpx = ab(await markdownToHwpx(BOLD))
+  const pdf = ab(readFileSync(new URL("./fixtures/compare-plain.pdf", import.meta.url)))
   const r = await compare(hwpx, pdf)
   assert.deepEqual(r.stats, { added: 0, removed: 0, modified: 0, unchanged: 3 })
 })

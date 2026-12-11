@@ -12,6 +12,7 @@ import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } fro
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
+import { plainScripts } from "../script-tags.js"
 
 // ─── 인라인 문서 컨텍스트 — 하이퍼링크·각주 (v4.5.0) ──
 //
@@ -462,6 +463,13 @@ const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\
 /** 수식 센티널 \x00mN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
 
+/** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
+export function flattenScripts(text: string): string {
+  if (!text.includes("<su")) return text
+  return text.replace(/(?<!\\)<(sup|sub)>([^<]*)<\/\1>/g, (tag, _kind, body: string) =>
+    /\p{N}/u.test(body) ? plainScripts(tag) : body)
+}
+
 export function parseInlineMarkdown(text: string): InlineSpan[] {
   // 마크다운 백슬래시 이스케이프(\* \~ \| \< \$ 등 — kordoc 파서 escapeGfm·escapeLiteralDollar 출력 포함)를
   // 센티널로 마스킹 — 강조/링크 정규식이 이스케이프된 문자를 델리미터로 오인해
@@ -497,8 +505,7 @@ export function parseInlineMarkdown(text: string): InlineSpan[] {
   text = text.replace(/~~([^~]+)~~/g, "$1")
   // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
   text = text.replace(/<u>([^<]*)<\/u>/g, "$1")
-  // 첨자 <sup>·<sub>(파서가 낸 표지)도 같은 정책 — 생성은 글만
-  text = text.replace(/<(sup|sub)>([^<]*)<\/\1>/g, "$2")
+  text = flattenScripts(text)
   text = rewrapStrippedBold(text)
 
   let spans: InlineSpan[]

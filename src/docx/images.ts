@@ -10,7 +10,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
-import { effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
@@ -114,7 +114,7 @@ function collectNonFallbackImagedata(node: Element, out: Element[] = [], depth =
   for (let i = 0; i < children.length; i++) {
     if (children[i].nodeType !== 1) continue
     const el = children[i] as Element
-    if (matchesLocal(el, "Fallback")) continue
+    if (matchesLocal(el, "Fallback") || isRemoved(el)) continue
     if (matchesLocal(el, "imagedata")) out.push(el)
     else collectNonFallbackImagedata(el, out, depth + 1)
   }

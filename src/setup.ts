@@ -137,11 +137,14 @@ function buildZedEntry(): Record<string, unknown> {
 }
 
 /** Codex의 TOML 설정을 직접 파싱하지 않고, 공식 CLI로 MCP 서버를 등록한다. */
+export function codexAddArgs(entry: Record<string, unknown>): string[] {
+  const env = (entry["env"] ?? {}) as Record<string, string>
+  const flags = Object.entries(env).flatMap(([key, value]) => ["--env", key + "=" + value])
+  return ["mcp", "add", "kordoc", ...flags, "--", entry["command"] as string, ...entry["args"] as string[]]
+}
+
 async function setupCodex(): Promise<void> {
-  const entry = buildServerEntry()
-  const command = entry["command"] as string
-  const args = entry["args"] as string[]
-  await execFileAsync("codex", ["mcp", "add", "kordoc", "--", command, ...args])
+  await execFileAsync("codex", codexAddArgs(buildServerEntry()))
 }
 
 // ─── ANSI ─────────────────────────────────────────────────────────────
@@ -210,10 +213,7 @@ async function printComplete(): Promise<void> {
   for (const line of box) { console.log(line); await sleep(40) }
   console.log()
   console.log(`  ${c.dim}클라이언트를 재시작하면 'kordoc' MCP 서버가 활성화됩니다.${c.reset}`)
-  console.log(`  ${c.dim}15개 도구: parse_document / parse_metadata / parse_pages / parse_table${c.reset}`)
-  console.log(`  ${c.dim}          detect_format / compare_documents / parse_form / fill_form${c.reset}`)
-  console.log(`  ${c.dim}          place_seal / patch_document / extract_profile / generate_document${c.reset}`)
-  console.log(`  ${c.dim}          render_document / redact_document / parse_chunks${c.reset}`)
+  console.log(`  ${c.dim}클라이언트의 도구 목록에서 parse_document, compare_documents 등을 확인하세요.${c.reset}`)
   console.log()
 }
 
@@ -255,6 +255,7 @@ export async function runSetup(): Promise<void> {
     stepHeader(2, 2, "설정 파일 업데이트")
     const entry = buildServerEntry()
 
+    let failed = 0
     for (const idx of indices) {
       const client = clients[idx]
       await sleep(150)
@@ -274,10 +275,16 @@ export async function runSetup(): Promise<void> {
         successLine(client.name, client.configPath)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
+        failed++
         failLine(client.name, msg)
       }
     }
 
+    if (failed) {
+      console.error(`등록 성공 ${indices.length - failed}건, 실패 ${failed}건`)
+      process.exitCode = 1
+      return
+    }
     await printComplete()
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === "ERR_USE_AFTER_CLOSE") return

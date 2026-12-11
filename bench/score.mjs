@@ -689,7 +689,7 @@ if (hwpxAgg) {
 }
 
 if (pdfAgg) {
-  console.log(`\n[PDF 게이트] ${pdfAgg.pass ? "PASS ✅" : "FAIL ❌"}  coverage(micro)=${fmt(pdfAgg.gates.coverage.value)} (기준 ${GATES.pdf.coverage}) | 채점=${pdfAgg.scored} ocr격리=${pdfAgg.ocrOnly} weak=${pdfAgg.weak + pdfAgg.tinyConsensus}`)
+  console.log(`\n[PDF 게이트] ${pdfAgg.pass ? "PASS ✅" : "FAIL ❌"}  coverage(micro)=${fmt(pdfAgg.gates.coverage.value)} (기준 ${GATES.pdf.coverage}) | 채점=${pdfAgg.scored} ocr격리=${pdfAgg.ocrOnly} weak=${pdfAgg.weak} tinyConsensus=${pdfAgg.tinyConsensus}`)
   for (const d of pdfAgg.docsBelow.slice(0, 10)) console.log(`  ❌ ${d.coverage} ${d.file.slice(0, 85)}`)
 }
 
