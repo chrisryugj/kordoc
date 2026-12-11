@@ -736,7 +736,7 @@ export function chainCollinearRules(horizontals: LineSegment[]): LineSegment[] {
 export function closeOpenTableEdges(
   horizontals: LineSegment[],
   verticals: LineSegment[],
-  /** 변 근처 세로선이 다른 상자의 변일 때도 표 변을 닫는다 — 텍스트층 쪽과 래스터를 돌리지 않은 OCR 쪽 */
+  /** 변 근처 세로선이 다른 상자의 변일 때도 표 변을 닫는다 — 래스터를 돌리지 않은 OCR 쪽만 */
   fillPartialEdges = false,
 ): LineSegment[] {
   if (horizontals.length < EDGE_MIN_RULES) return verticals
@@ -856,14 +856,15 @@ export function closeOpenTableEdges(
 
     // 3) 변마다 근처에 기존 수직선이 없으면 가상 테두리 합성
     for (const edgeX of [x1, x2]) {
-      const near = verticals.filter(v =>
+      const nearEdge = (v: LineSegment) =>
         Math.abs(v.x1 - edgeX) <= EDGE_NEAR &&
-        v.y1 <= yMax + EDGE_CONNECT_TOL && v.y2 >= yMin - EDGE_CONNECT_TOL)
+        v.y1 <= yMax + EDGE_CONNECT_TOL && v.y2 >= yMin - EDGE_CONNECT_TOL
+      if (!fillPartialEdges && verticals.some(nearEdge)) continue
+      const near = fillPartialEdges ? verticals.filter(nearEdge) : []
       if (!near.length) {
         synthesized.push({ x1: edgeX, y1: yMin, x2: edgeX, y2: yMax, lineWidth: 0.5 })
         continue
       }
-      if (!fillPartialEdges) continue
       // 변 근처 세로선이 안쪽 세로선과 높이가 하나도 겹치지 않으면 그 세로선은 다른 상자의 변이다 — 그 안쪽 세로선 높이만큼 변을 닫는다.
       // 서식 맨 위 "접수번호" 상자가 본문 표와 같은 폭이라 한 괘선 묶음에 들고, 그 세로변이 본문 표의 열린 왼쪽 변을 닫은 것으로 쳐져
       // 행 머리 열("전에 살던 곳")이 격자 밖 글로 빠져 표 뒤에 나왔다. 이어 그을 변은 이미 있는 세로선 자리에(괘선 끝점 평균은 조금 어긋난다)
@@ -874,8 +875,9 @@ export function closeOpenTableEdges(
         .map(v => [Math.max(yMin, v.y1), Math.min(yMax, v.y2)] as const)
         .sort((p, q) => p[0] - q[0])
       // 그 세로선이 안쪽 세로선 높이 사이에 끼어 있으면(위아래로 쌓인 표마다 머리 행만 양옆이 닫힌 묶음) 텍스트층과 같게 둔다
-      const spanLo = Math.min(...spans.map(sp => sp[0])), spanHi = Math.max(...spans.map(sp => sp[1]))
-      if (!spans.length || near.some(n => n.y1 < spanHi - EDGE_CONNECT_TOL && n.y2 > spanLo + EDGE_CONNECT_TOL)) continue
+      if (!spans.length) continue
+      const spanLo = spans[0][0], spanHi = spans.reduce((hi, sp) => Math.max(hi, sp[1]), -Infinity)
+      if (near.some(n => n.y1 < spanHi - EDGE_CONNECT_TOL && n.y2 > spanLo + EDGE_CONNECT_TOL)) continue
       let open: [number, number] | null = null
       for (const [a, b] of [...spans, [Infinity, Infinity] as const]) {
         if (open && a <= open[1] + EDGE_CONNECT_TOL) { open[1] = Math.max(open[1], b); continue }

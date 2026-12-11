@@ -49,6 +49,7 @@ describe("선 격자 표를 품은 클러스터 후보 — OCR 쪽", () => {
       .map(([t, x]) => ocr(t as string, x as number, 88, 60, 6.3))
     const blocks = extractPageBlocksWithLines([...heads, ...titles, ...body, ...dates], 2, { fnArray: [], argsArray: [] }, 595, 842, { horizontals, verticals, unrotated: true })
     const order = blocks.map(b => b.type === "table" ? (b.table!.cells.flat().some(c => c.text.includes("′24")) ? "X" : "T") : (b.text ?? "").includes("′24") ? "D" : "P").join("")
-    assert.ok(!order.includes("X") && order.indexOf("T") < order.indexOf("D"), order)
+    assert.ok(order.includes("T") && order.includes("D") && !order.includes("X"), order)
+    assert.ok(order.indexOf("T") < order.indexOf("D"), order)
   })
 })

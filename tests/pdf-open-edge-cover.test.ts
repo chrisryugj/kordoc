@@ -96,10 +96,13 @@ describe("열린 변 합성 — 돌려 세운 OCR 쪽", () => {
   it("기울기를 바로잡으며 돌린 쪽은 기존대로 둔다 — 세로선이 덜 잡혀 다른 표와 붙거나 표가 갈렸다", () => {
     assert.equal(labelInTable(false), false)
   })
-  it("텍스트층 쪽도 다른 상자 세로변 아래 열린 변을 닫는다 — 서식 PDF 의 행 머리 열·첫 열이 표에 든다", () => {
-    const text = items.map(i => ({ ...i, fontName: "F" }))
-    const blocks = extractPageBlocksWithLines(text, 1, { fnArray: [], argsArray: [] }, 595, 842,
-      { horizontals: structuredClone(hs), verticals: structuredClone(vs) })
-    assert.ok(blocks.some(b => b.table?.cells.flat().some(c => c.text.includes("전에") && !!c.bbox)))
+  it("텍스트층은 OCR용 보정 표시가 있어도 원래 격자를 유지한다", () => {
+    const read = (unrotated: boolean) => extractPageBlocksWithLines(
+      items.map(i => ({ ...i, fontName: "F" })), 1, { fnArray: [], argsArray: [] }, 595, 842,
+      { horizontals: structuredClone(hs), verticals: structuredClone(vs), ...(unrotated ? { unrotated: true as const } : {}) })
+    const original = read(false)
+    assert.ok(original.some(b => b.type === "table"))
+    assert.ok(!original.some(b => b.table?.cells.flat().some(c => c.text.includes("전에") && !!c.bbox)))
+    assert.deepEqual(read(true), original)
   })
 })
