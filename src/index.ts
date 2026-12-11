@@ -14,7 +14,7 @@ import { parse } from "./parse.js"
 import { blocksToMarkdown } from "./table/builder.js"
 import { toArrayBuffer } from "./utils.js"
 
-export { parse, parseImage, parseHwp3, parseHwpx, parseHwp, parsePdf, parseXlsx, parseXls, parseDocx, parsePptx, parseOdt, parseHwpml } from "./parse.js"
+export { parse, parseImage, parseHwp3, parseHwpx, parseHwp, parsePdf, parseXlsx, parseXls, parseDocx, parsePptx, parsePpt, parseOdt, parseHwpml } from "./parse.js"
 
 // ─── 서식 채우기 API ────────────────────────────────
 

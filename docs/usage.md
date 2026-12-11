@@ -77,7 +77,7 @@ if (result.success) {
 }
 ```
 
-- `pages` 는 블록에 쪽 번호가 붙는 포맷(HWP·HWPX·PDF, XLS(X)는 시트 = 한 쪽, PPTX 는 슬라이드 = 한 쪽, DOCX 는 Word 가 저장한 조판 쪽)에서만 나옵니다. DOCX 는 조판 쪽 나눔 표지(`w:lastRenderedPageBreak`)로 센 쪽 수가 `docProps/app.xml` 의 `Pages` 와 같을 때만 쪽을 매기고, 표지가 없거나(Word 밖에서 만든 문서) 쪽 수가 다르면 필드를 생략합니다.
+- `pages` 는 블록에 쪽 번호가 붙는 포맷(HWP·HWPX·PDF, XLS(X)는 시트 = 한 쪽, PPT·PPTX 는 슬라이드 = 한 쪽, DOCX 는 Word 가 저장한 조판 쪽)에서만 나옵니다. DOCX 는 조판 쪽 나눔 표지(`w:lastRenderedPageBreak`)로 센 쪽 수가 `docProps/app.xml` 의 `Pages` 와 같을 때만 쪽을 매기고, 표지가 없거나(Word 밖에서 만든 문서) 쪽 수가 다르면 필드를 생략합니다.
 - 쪽 경계 신뢰도는 `metadata.pageMode` — `"layout"`(조판 캐시 기반 실제 쪽) / `"section"`(섹션 근사).
 
 **파싱 옵션** (`parse(buffer, options)` · CLI 플래그)
@@ -541,7 +541,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 
 | 도구 | 설명 |
 |------|------|
-| `parse_document` | HWP/HWPX/PDF/XLSX/DOCX/PPTX/ODT → Markdown (메타데이터 포함) |
+| `parse_document` | HWP/HWPX/PDF/XLSX/DOCX/PPTX/PPT/ODT → Markdown (메타데이터 포함) |
 | `detect_format` | 매직 바이트로 포맷 감지 |
 | `parse_metadata` | 메타데이터만 빠르게 |
 | `parse_pages` | 특정 쪽 범위만 |
@@ -577,7 +577,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 |------|------|
 | `parse(buffer, options?)` | 포맷 자동 감지 → Markdown + `IRBlock[]` (파일 경로 문자열도 받음) |
 | `parseHwpx` · `parseHwp` · `parseHwp3` · `parseHwpml` | HWPX · HWP 5.x · HWP 3.x(1996~2002) · HWPML 전용 — 모두 `(buffer, options?)` |
-| `parsePdf` · `parseDocx` · `parsePptx` · `parseXlsx` · `parseXls` · `parseOdt` | PDF · DOCX · PPTX · XLSX · XLS(Excel 97~2003, BIFF8) · ODT 전용 |
+| `parsePdf` · `parseDocx` · `parsePptx` · `parsePpt` · `parseXlsx` · `parseXls` · `parseOdt` | PDF · DOCX · PPTX · PPT(PowerPoint 97~2003) · XLSX · XLS(Excel 97~2003, BIFF8) · ODT 전용 |
 | `parseImage(buffer, options?)` | 이미지(PNG/JPG/WebP·TIFF·GIF·BMP·AVIF·HEIC·PCX) 전용 — 내장 OCR 상시 적용 |
 | `detectFormat(buffer)` | 동기 매직 바이트 감지 — 하위 호환을 위해 ZIP 은 `hwpx`, OLE2 는 `hwp` 반환 |
 | `await detectZipFormat(buffer)` | ZIP 내부 구조로 `hwpx`·`xlsx`·`docx`·`pptx`·`odt`·`unknown` 구분 |
@@ -670,6 +670,7 @@ import type {
 | **DOCX** (Word) | ZIP + XML DOM | 스타일 헤딩, 번호 매기기(실제 번호 라벨), 각주, 하이퍼링크, 이미지 추출 |
 | **ODT** (OpenDocument Text) | ZIP + XML DOM | 문단, 제목, 중첩 목록, 링크, 위·아래첨자, 병합·반복 표, 메타데이터. 글상자와 사용자 정의 도형의 글은 본문 앵커 순서로 읽고 각주와 미주 본문도 추출. 쪽 범위·이미지 추출·암호 문서는 지원 범위 밖 |
 | **PPTX** (PowerPoint) | ZIP + XML DOM | 발표 순서(sldIdLst), 슬라이드 = 쪽, 도형은 저장 순서(`pptxOrder: "position"` 이면 화면 위치 순서: 위→아래·왼→오른쪽, 제목 먼저), 구역(섹션) 이름·제목 개체 틀 헤딩, 본문 글머리 목록(2단), 병합 표, 발표자 노트(인용), 수식(OMML → LaTeX, 인라인 `$…$`·단락 `$$…$$`), 이미지 추출, 숨긴 슬라이드 제외. 차트·SmartArt 글은 경고만 |
+| **PPT** (PowerPoint 97~2003) | OLE2 + 레코드 ([MS-PPT]) | 편집 기록·persist 표로 살아 있는 레코드만, 슬라이드 = 쪽, 도형은 그리는 순서, 제목 개체 틀 헤딩, 본문 개체 틀 글머리 목록, 글상자 문단, 발표자 노트(인용), 숨긴 슬라이드 건너뜀, 쪽 번호·날짜·바닥글 개체 틀 버림, 문서 요약 정보(제목·지은이·날짜). 글머리 수준·번호·표·그림·메모·암호 문서는 아직 범위 밖 |
 | **이미지** (PNG/JPG/WebP·TIFF·GIF·BMP·AVIF·HEIC·PCX) | sharp + 내장 OCR (BMP·PCX 는 내장 디코더, HEIC 는 `npm install libheif-js`) | 스크린샷·스캔·팩스·휴대폰 사진 직접 입력, 멀티페이지 TIFF·DCX 는 페이지마다, 래스터 괘선으로 표 복원. JPEG 2000·PSD 등은 형식 이름을 담아 거절 |
 
 ---

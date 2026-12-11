@@ -246,12 +246,12 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
   return tidyScriptTags(text.replace(/\s+/g, " ").trim())
 }
 
-type Bullet = "none" | "ordered" | "unordered" | undefined
+export type Bullet = "none" | "ordered" | "unordered" | undefined
 
 /** a:buAutoNum: 번호 체계(type)와 시작 번호(startAt) */
 interface AutoNum { scheme: string; startAt: number }
 
-interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum }
+export interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum }
 
 /** a:txBody 의 문단들 — 빈 문단은 뺀다. 글머리표는 a:pPr 에 적힌 것만(없으면 상속 = undefined) */
 function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
@@ -304,7 +304,7 @@ function placeholderType(sp: Element): string | null {
 }
 
 /** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 바로 앞 list 의 children 으로 (blocksToMarkdown 의 2단 목록) */
-function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
+export function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
   let lastList: IRBlock | null = null
   // 수준별 자동 번호: 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 더 얕은 문단이 오면 깊은 수준은 새로 센다(PowerPoint 와 같이)
   const counters = new Map<number, { key: string; n: number }>()
@@ -732,7 +732,7 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
  *  (이어진 목록 줄은 한 목록, 수준 1 이상은 윗 항목 글 칸에 맞춰 들여씀). 노트 개체 틀의 상속 글머리는 보지 않는다.
  *  들여쓰기를 지키려고 블록은 preserveWhitespace 로 낸다. 문단 글은 paragraphText 가 이미 공백을 줄였으므로 렌더러의 글 정리 중
  *  NUL·PUA 만 여기서 건다 (균등배분 붙이기는 걸지 않음 — 짧은 노트 "꼭 볼 것" 이 "꼭볼것" 이 된다) */
-function notesBody(paras: Para[]): string {
+export function notesBody(paras: Para[]): string {
   const clean = (t: string) => sanitizePua(t.replace(/\u0000/g, "")).trim()
   let out = ""
   let prevList = false

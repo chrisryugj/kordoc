@@ -1,7 +1,7 @@
 /** kordoc MCP 도구 — 문서 읽기 — parse_document·detect_format·parse_metadata·parse_pages·parse_table·compare_documents·parse_chunks */
 
 import { z } from "zod"
-import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, compare } from "../index.js"
+import { parse, detectFormat, detectZipFormat, blocksToMarkdown, compare } from "../index.js"
 import { KordocError } from "../utils.js"
 import { extractHwp5MetadataOnly } from "../hwp5/parser.js"
 import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
@@ -177,8 +177,8 @@ export function registerParseTools(mcp: McpServer): void {
           // OLE2 도 동일하게 세분화 — .xls(Excel 97-2003)를 'hwp'로 보고하던 누락 (parse()와 판정 일치)
           const { buffer } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
           const ole2Format = inspectOle2Format(buffer)
-          // HWP·XLS 스트림 없는 OLE2(.doc·.ppt 등)는 "hwp" 대신 지원하지 않는 형식이라고 알린다
-          if (ole2Format === "hwp" || ole2Format === "xls") format = ole2Format
+          // HWP·XLS·PPT 스트림 없는 OLE2(.doc 등)는 "hwp" 대신 지원하지 않는 형식이라고 알린다
+          if (ole2Format === "hwp" || ole2Format === "xls" || ole2Format === "ppt") format = ole2Format
           else format = UNSUPPORTED_OLE2_LABEL[ole2Format] ?? format
         }
         return {
@@ -222,7 +222,8 @@ export function registerParseTools(mcp: McpServer): void {
           const zipFormat = await inspectZipFormat(buffer)
           if (zipFormat !== "unknown") effectiveFormat = zipFormat === "unsupported-odf" ? "unknown" : zipFormat
         } else if (format === "hwp") {
-          if (detectOle2Format(buffer) === "xls") effectiveFormat = "xls"
+          const ole2Format = inspectOle2Format(buffer)
+          if (ole2Format === "xls" || ole2Format === "ppt") effectiveFormat = ole2Format
         }
         switch (effectiveFormat) {
           case "hwp":
@@ -252,7 +253,8 @@ export function registerParseTools(mcp: McpServer): void {
           case "xls":
           case "xlsx":
           case "docx":
-          case "pptx": {
+          case "pptx":
+          case "ppt": {
             // 전용 metadata 추출기가 없는 포맷은 전체 파싱 후 metadata 반환
             const result = await parse(buffer, { signal })
             metadata = result.success ? result.metadata : undefined

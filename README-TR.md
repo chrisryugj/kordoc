@@ -10,7 +10,7 @@
 
 > *Kore'nin belge cehennemi eşsizdir. Orada yedi yıl hayatta kalan bir kamu görevlisi tarafından geliştirildi.*
 
-kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, DOCX, PPTX ve görselleri (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) Markdown ve yapılandırılmış veriye dönüştürür; Markdown'dan HWPX veya HWP resmi belgeleri üretir. Kütüphane, CLI, HTTP API veya MCP sunucusu olarak kullanılabilir.
+kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, DOCX, PPT/PPTX ve görselleri (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) Markdown ve yapılandırılmış veriye dönüştürür; Markdown'dan HWPX veya HWP resmi belgeleri üretir. Kütüphane, CLI, HTTP API veya MCP sunucusu olarak kullanılabilir.
 
 [한국어](README.md) · [English](README-EN.md) · [Kullanım kılavuzu](docs/usage-en.md) · [Kıyaslamalar](docs/benchmarks-en.md) · [Değişiklik günlüğü](CHANGELOG.md)
 

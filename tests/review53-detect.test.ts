@@ -48,8 +48,7 @@ function ole2(streams: Record<string, string>): Uint8Array {
 describe("L4 HWP 스트림이 없는 OLE2", () => {
   const cases = [
     ["Word 97-2003", { WordDocument: "w".repeat(600), "1Table": "t" }, /Word 97-2003 문서\(\.doc\)는 지원하지 않습니다.*\.docx/],
-    ["PowerPoint 97-2003", { "PowerPoint Document": "p".repeat(600), "Current User": "u" }, /PowerPoint 97-2003 문서\(\.ppt\)는 지원하지 않습니다.*\.pptx/],
-    ["그 밖 OLE2", { Foo: "f".repeat(600) }, /HWP 5\.x·XLS 스트림이 없는 OLE2 복합 문서/],
+    ["그 밖 OLE2", { Foo: "f".repeat(600) }, /HWP 5\.x·XLS·PowerPoint 스트림이 없는 OLE2 복합 문서/],
   ] as const
   for (const [name, streams, message] of cases) {
     it(`${name}: UNSUPPORTED_FORMAT 과 할 일 (HWP 파서로 보내지 않는다)`, async () => {
@@ -63,6 +62,18 @@ describe("L4 HWP 스트림이 없는 OLE2", () => {
       assert.match(r.error, message)
     })
   }
+})
+
+describe("L4 PowerPoint 97-2003 은 PPT 파서로", () => {
+  it("본문 스트림이 깨진 .ppt 는 HWP 파서로 가지 않고 PPT 로 CORRUPTED", async () => {
+    const buf = ole2({ "PowerPoint Document": "p".repeat(600), "Current User": "u" })
+    assert.equal(detectOle2Format(ab(buf)), "unknown", "공개 판별 값은 그대로")
+    const r = await parse(ab(buf))
+    assert.equal(r.success, false)
+    if (r.success) return
+    assert.equal(r.fileType, "ppt")
+    assert.equal(r.code, "CORRUPTED", r.error)
+  })
 })
 
 const SIGNATURE = "HWP Document File V3.00 \x1a\x01\x02\x03\x04\x05"
