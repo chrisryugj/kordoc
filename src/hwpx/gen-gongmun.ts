@@ -32,7 +32,7 @@ import { generateEquationParagraph } from "./equation-generate.js"
 import { parseChartFence, buildChartSpaceXml, buildChartElementXml } from "./chart-gen.js"
 import { CHART_TABLE_ID_BASE } from "./geometry.js"
 import { PARA_CODE, CHAR_CODE, NS_SECTION, NS_PARA, escapeXml, newPageNumCtrl, pageHidingCtrl } from "./gen-ids.js"
-import { hasEndMark } from "./gen-gongmun-extra.js"
+import { hasEndMark, normalizeEndMark } from "./gen-gongmun-extra.js"
 import { buildNoticeHead, buildNoticeFoot, isInternalApproval, type NoticeFrameIds } from "./gen-docframe.js"
 import {
   type FrameCtx, buildDocHeadTable, buildDocFootTable, buildReportTitleTable, buildSummaryBox, summaryWarnings,
@@ -132,6 +132,16 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   const raw: Outline = gaejosik ? pre : buildOutline(blocks, { gaejosik: false, consumeTitle: true, summaryFromQuote: false })
   // 문자 다듬기(날짜·금액 묶음 빈칸, ‘’“”) — 폭 계산·방출이 같은 문자열을 보도록 조판 전에
   const outline: Outline = { ...raw, title: raw.title && polishGongmunText(raw.title), nodes: raw.nodes.map(polishNode) }
+  // 끝 표시를 켠 문서: 원고가 직접 쓴 본문 끝 "끝." 도 앞 글과 2타(한 칸·세 칸·붙여 쓴 것). 마지막 글 노드는 아래 lastTextNode 와 같은 기준
+  if (g.endMark) {
+    let k = outline.nodes.length - 1
+    for (; k >= 0; k--) {
+      const n = outline.nodes[k]
+      if (n.kind !== "title" && n.kind !== "summary" && n.kind !== "callout" && (n.kind !== "block" || n.block.type === "table" || n.block.type === "html_table")) break
+    }
+    const last = outline.nodes[k]
+    if (last && (last.kind === "item" || last.kind === "para" || last.kind === "attach" || last.kind === "ref")) outline.nodes[k] = { ...last, text: normalizeEndMark(last.text) }
+  }
 
   // 요약 박스 바탕 옵션(summaryFill): "none" 이면 바탕 없음
   const frame: FrameCtx = { reg, bf: bfReg, frame: g.summaryFill ? { ...scheme.frame, summaryFill: g.summaryFill } : scheme.frame, W }

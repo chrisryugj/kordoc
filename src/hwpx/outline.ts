@@ -79,7 +79,8 @@ export function stripLawCodes(text: string): string {
     // 소수 ".5" 앞 공백은 문장부호 앞 공백이 아니다
     .replace(/\s+([,，]|\.(?!\d))/g, "$1")
     .replace(/[,，]\s*$/g, "")
-    .replace(/ {2,}/g, " ")
+    // 연속 공백은 한 칸으로. 끝 표시 앞 2타("…합니다.  끝.")는 둔다
+    .replace(/ {2,}(?!끝\s*\.)/g, " ")
     .trim()
     .replace(/\x01(\d+)\x01/g, (_, k: string) => kept[+k])
 }

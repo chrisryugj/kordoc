@@ -18,6 +18,23 @@ async function paras(md: string, gongmun: Record<string, unknown> = { preset: "o
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
 }
 
+test("가. 원고의 본문 끝 2타 끝. 이 그대로, 끝 표시를 더 붙이지 않는다", async () => {
+  const out = await paras("# 제목\n\n- 첫 항목\n\n위와 같이 보고합니다.  끝.\n")
+  assert.ok(out.some((p) => p.endsWith("보고합니다.  끝.")), out.filter((p) => p.includes("끝")).join(" / "))
+  assert.equal(out.filter((p) => p.includes("끝.")).length, 1)
+})
+
+test("가. 끝 표시가 켜진 문서는 원고의 한 칸·세 칸 끝. 도 2타로", async () => {
+  for (const md of ["# 제목\n\n- 첫 항목\n\n위와 같이 보고합니다. 끝.\n", "# 제목\n\n- 첫 항목\n\n위와 같이 보고합니다.   끝.\n", "# 제목\n\n- 첫 항목\n- 마지막 항목입니다.끝.\n"]) {
+    const out = await paras(md)
+    assert.equal(out.filter((p) => p.includes("끝.")).length, 1, out.join(" / "))
+    assert.ok(out.some((p) => /\.  끝\.$/.test(p)), out.filter((p) => p.includes("끝")).join(" / "))
+  }
+  // 끝 표시를 켜지 않은 보고서는 원고 그대로(두 칸은 두 칸)
+  const rep = await paras("# 제목\n\n> 보고하고자 함\n\n- 항목\n\n마칩니다.  끝.\n", { preset: "report" })
+  assert.ok(rep.some((p) => p.endsWith("마칩니다.  끝.")), rep.filter((p) => p.includes("끝")).join(" / "))
+})
+
 test("다. 들여 쓰지 않은 붙임 둘째 줄은 붙임 번호 그대로, 붙임 번호 자리에 맞춰 들인다", async () => {
   const md = "# 제목\n\n- 첫 항목\n- 둘째 항목\n- 셋째 항목\n\n붙임  1. 계획서 1부.\n2. 예산서 1부.\n"
   for (const preset of ["official", "report"]) {
