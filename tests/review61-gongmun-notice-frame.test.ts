@@ -56,6 +56,19 @@ test("가. 공고번호·날짜·발신명의는 본문 글꼴·크기(번호·�
   }
 })
 
+/**
+ * 다. (의심 확인) 스펙 (e) 는 통지 끝 표시 자동(✅)인데 코드는 기안문만 켰다. 통지 꼴 실결재(알림·안내·통지 시행문 21건)는 20건이
+ *     본문 끝에 "끝." 을 쓴다(19건이 2타). 공고문 꼴(noticeHead, 코퍼스 공고·공모안내 2건)은 쓰지 않는다 → 통지는 공고 두문이 없으면 기본 켬.
+ */
+test("다. 통지는 끝 표시 기본 켬(공고 두문이 있으면 끔), 명시 옵션이 이긴다", async () => {
+  const md = "# 알림 제목\n\n1. 관련: 행정업무규정\n2. 아래와 같이 알려 드립니다.\n"
+  const count = (sec: string) => (sec.match(/끝\./g) ?? []).length
+  assert.equal(count((await gen(md, { preset: "notice" })).sec), 1, "통지 기본")
+  assert.equal(count((await gen(md, { preset: "notice", noticeHead: NOTICE })).sec), 0, "공고문 꼴")
+  assert.equal(count((await gen(md, { preset: "notice", endMark: false })).sec), 0, "명시 끔")
+  assert.equal(count((await gen(md, { preset: "minutes" })).sec), 0, "회의록은 그대로 끔")
+})
+
 test("나. 통지 + endMark: 끝. 은 발신명의(결문)보다 앞", async () => {
   const { sec } = await gen("# 공고 제목\n\n1. 사업 개요\n2. 신청 방법\n", { preset: "notice", endMark: true, noticeHead: NOTICE })
   const end = sec.indexOf("  끝.")

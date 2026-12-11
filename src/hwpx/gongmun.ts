@@ -533,8 +533,9 @@ export function resolveGongmun(input: GongmunOptions): ResolvedGongmun {
       : preset === "report" || preset === "plan" || preset === "bangchim" ? SEOUL_REPORT_HEADER_FOOTER
       : usesReportFonts(preset) ? GAEJOSIK_HEADER_FOOTER
       : preset === "notice" || preset === "press" ? 2835 : 0,
-    // "끝." — 기안문 규정(본문 끝 2타+"끝."). 그 외는 opt-in
-    endMark: opts.endMark ?? preset === "official",
+    // "끝." — 기안문 규정(본문 끝 2타+"끝."). 통지(시행문)도 기본: 알림·안내·통지 실결재 21건 중 20건이 끝 표시(19건 2타).
+    // 공고 두문(noticeHead)이 있는 공고문 꼴은 날짜·발신명의로 끝나 쓰지 않는다(코퍼스 공고·공모안내 2건). 그 외는 opt-in
+    endMark: opts.endMark ?? (preset === "official" || (preset === "notice" && !opts.noticeHead)),
     approval: opts.approval && opts.approval.length > 0 ? opts.approval : null,
     // 본문 제목박스 — 실측(GT3·GT12): 목차 뒤 본문 시작에 제목 반복. 표지 켜진 개조식 기본
     // 표지 없는 개조식은 맨 앞 h1 하나를 이 상자로 그린다(실측: 표지 없는 □ 문서 139건 중 73건이 제목을 상자 표에)
