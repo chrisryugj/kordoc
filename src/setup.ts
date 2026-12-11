@@ -218,11 +218,10 @@ async function printComplete(): Promise<void> {
 }
 
 export async function runSetup(): Promise<void> {
+  // 안내를 출력하는 동안 파이프 입력이 먼저 끝나지 않도록 질문 직전에 읽기 시작한다.
+  await printBanner()
   const rl = createInterface({ input: stdin, output: stdout })
-
   try {
-    await printBanner()
-
     stepHeader(1, 2, "MCP 클라이언트 선택")
     const clients = detectClients()
     clients.forEach((cl, i) => {
