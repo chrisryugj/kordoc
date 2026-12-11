@@ -51,6 +51,14 @@ test("나. 법령 코드·행정 코드·문장부호 앞 공백 정리는 그�
   assert.equal(stripLawCodes("값은 0 .5 이다"), "값은 0 .5 이다")
 })
 
+test("라. 마지막 줄의 굵은 끝 표시(**끝.**)도 끝 표시로 보고 더 붙이지 않는다", async () => {
+  for (const md of ["# 제목\n\n- 항목 하나\n- 마지막 항목입니다.  **끝.**\n", "# 제목\n\n- 항목 하나\n- **마지막 항목입니다. 끝.**\n", "# 제목\n\n- 항목 하나\n- 마지막 항목입니다. __끝.__\n"]) {
+    const out = await paras(md)
+    assert.equal(out.filter((p) => p.includes("끝.")).length, 1, out.join(" / "))
+    assert.ok(out.some((p) => /\.  끝\.$/.test(p)), out.filter((p) => p.includes("끝")).join(" / "))
+  }
+})
+
 test("다. 들여 쓰지 않은 붙임 둘째 줄은 붙임 번호 그대로, 붙임 번호 자리에 맞춰 들인다", async () => {
   const md = "# 제목\n\n- 첫 항목\n- 둘째 항목\n- 셋째 항목\n\n붙임  1. 계획서 1부.\n2. 예산서 1부.\n"
   for (const preset of ["official", "report"]) {

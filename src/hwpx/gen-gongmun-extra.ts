@@ -79,16 +79,16 @@ export function buildApprovalTable(labels: string[], reg: TableBfRegistry, appro
  * 본문이 이미 "끝."으로 마감되었는지 — 중복 방지.
  * 규정 관용구는 마침표를 동반한 "끝."이다 — 마침표 없는 "…성황리에 끝" 같은 정상
  * 본문 꼬리를 끝표시로 오인해 필수 "끝." 방출이 무음 누락되던 결함 수정 (v4.0.5).
- * 독립 토큰(문두·공백 뒤·마침표 바로 뒤 "…입니다.끝.") "끝." / "끝 ."만 인정한다.
+ * 독립 토큰(문두·공백 뒤·마침표 바로 뒤 "…입니다.끝.") "끝." / "끝 ."만 인정한다. 강조로 감싼 "**끝.**" 도 끝 표시다.
  */
 export function hasEndMark(lastText: string): boolean {
-  return /(^|\s|\.)끝\s*\.\s*$/.test(lastText.trim())
+  return /(^|\s|\.)[*_~]*끝\s*\.\s*[*_~]*$/.test(lastText.trim())
 }
 
-/** 글 끝 "끝." 앞을 2타로(규칙 제2조제2항·편람 "…합니다.  끝.") — 원고가 한 칸·세 칸·붙여 쓴 끝 표시. 끝 표시가 없으면 그대로 */
+/** 글 끝 "끝." 앞을 2타로(규칙 제2조제2항·편람 "…합니다.  끝."): 원고가 한 칸·세 칸·붙여 쓴 끝 표시. 강조 부호는 그대로, 끝 표시가 없으면 그대로 */
 export function normalizeEndMark(text: string): string {
   // 공백 묶음의 첫 자리에서만 시작한다(묶음 가운데 자리마다 끝까지 다시 훑지 않게)
-  return hasEndMark(text) ? text.replace(/(?<![ \t 　])[ \t 　]*끝\s*\.\s*$/, "  끝.") : text
+  return hasEndMark(text) ? text.replace(/(?<![ \t 　])[ \t 　]*([*_~]*)끝\s*\.\s*([*_~]*)$/, "  $1끝.$2") : text
 }
 
 /** "끝." 문단 — 규정(2타 공백 후 "끝.") 반영, 단독 문단(실측 GT12 변형) */
