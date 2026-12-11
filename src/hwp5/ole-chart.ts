@@ -7,6 +7,7 @@ import { parseChartXml } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import type { TableCellBudget } from "../table/builder.js"
 import { parseXlsDocumentSync } from "../xls/parser.js"
+import { SHEET_TABLE_REFUSED } from "../xlsx/sheet-blocks.js"
 import type { IRBlock, ParseWarning } from "../types.js"
 
 const require = createRequire(import.meta.url)
@@ -39,10 +40,27 @@ export function oleObjectBlocks(data: Buffer | undefined, warnings?: ParseWarnin
   try {
     const out: IRBlock[] = []
     let sheet = ""
-    for (const b of parseXlsDocumentSync(data!.subarray(4)).blocks) {
+    const r = parseXlsDocumentSync(data!.subarray(4))
+    // 표 칸 예산에 걸려 표 대신 칸 글 문단을 낸 시트는 캡션 줄과 칸 글 줄을 문단 하나로 낸다(표만 고르면 그 시트 글이 빠진다.
+    // 칸 글이 수십만 줄이어도 블록은 시트마다 하나라 부른 쪽이 펼쳐 넣어도 된다)
+    const refused = new Set((r.warnings ?? []).filter(w => w.code === "TRUNCATED_TABLE" && w.message.endsWith(SHEET_TABLE_REFUSED)).map(w => w.page))
+    const texts = new Map<IRBlock, string[]>()
+    let lines: string[] | null = null
+    for (const b of r.blocks) {
       if (b.type === "heading") sheet = b.text ?? ""
       else if (b.type === "table" && b.table) out.push({ ...b, table: { ...b.table, caption: `엑셀 개체${sheet ? `: ${sheet}` : ""}` } })
+      else if (b.type === "paragraph" && b.pageNumber !== undefined && refused.has(b.pageNumber) && b.text) {
+        if (!lines) {
+          const p: IRBlock = { type: "paragraph", text: "" }
+          texts.set(p, (lines = [`엑셀 개체${sheet ? `: ${sheet}` : ""}`]))
+          out.push(p)
+        }
+        lines.push(b.text)
+        continue
+      }
+      lines = null
     }
+    for (const [p, l] of texts) p.text = l.join("\n")
     return out
   } catch {
     // BIFF8 이 아닌 통합 문서(한셀 등)·손상 — 개체를 건너뛴다

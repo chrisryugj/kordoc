@@ -47,6 +47,9 @@ export interface SheetTextBudget {
   cells?: TableCellBudget
 }
 
+/** 표 칸 예산에 걸린 시트 경고의 끝 글. 그 시트의 칸 글 문단을 골라 쓰는 곳(OLE 엑셀 개체)이 이 글로 찾는다 */
+export const SHEET_TABLE_REFUSED = "표 대신 칸 글을 문단으로 냈습니다"
+
 /** 열 수 cols 인 표가 칸 예산(MAX_TABLE_CELLS) 안에서 가질 수 있는 행 수 — 열이 200개면 종전 1만 행 그대로, 더 넓으면 그만큼 줄어든다 */
 export function sheetRowCap(cols: number): number {
   return Math.floor(MAX_TABLE_CELLS / Math.max(1, cols))
@@ -127,7 +130,7 @@ export function sheetToBlocks(
     if (!claimTableCells(textBudget.cells ??= newTableCellBudget(), keepRows.length * keepCols.length, filled)) {
       warnings.push({
         page: sheetIndex + 1,
-        message: `시트 "${sheetName}": 표 격자(${keepRows.length}행 × ${keepCols.length}열)가 글 있는 칸 ${filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 칸 글을 문단으로 냈습니다`,
+        message: `시트 "${sheetName}": 표 격자(${keepRows.length}행 × ${keepCols.length}열)가 글 있는 칸 ${filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 ${SHEET_TABLE_REFUSED}`,
         code: "TRUNCATED_TABLE",
       })
       for (const r of keepRows) rows.get(r)!.forEach(v => { if (v !== "") blocks.push({ type: "paragraph", text: v, pageNumber: sheetIndex + 1 }) })

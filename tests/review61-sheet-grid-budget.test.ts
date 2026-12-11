@@ -7,8 +7,10 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
-import { parse } from "../src/index.js"
+import { createRequire } from "node:module"
+import { parse, parseXls } from "../src/index.js"
 import { sheetToBlocks, MAX_SHEET_TEXT } from "../src/xlsx/sheet-blocks.js"
+import { oleObjectBlocks } from "../src/hwp5/ole-chart.js"
 import { MAX_TABLE_CELLS } from "../src/table/builder.js"
 import type { IRBlock, ParseWarning } from "../src/types.js"
 import { budget } from "./time-budget.js"
@@ -51,6 +53,38 @@ test("빈 칸이 거의 전부인 시트 둘(칸 7,812개씩): 통합 문서 표
   assert.ok(cells <= MAX_TABLE_CELLS, `표 칸 합 ${cells.toLocaleString("en-US")} (실제 글 칸 15,624개), 마크다운 ${r.markdown.length.toLocaleString("en-US")}자`)
   assert.equal(r.blocks.filter(b => b.type === "paragraph").length, 15624)
   assert.ok(ms < budget(3000), `${ms.toFixed(0)}ms (고치기 전 10.3초)`)
+})
+
+/** 행 r 에 칸 하나(열 r % 256, 숫자 r + 1)만 둔 시트 하나짜리 BIFF8 XLS */
+function diagXls(rows: number): Buffer {
+  const CFB = createRequire(import.meta.url)("cfb")
+  const rec = (op: number, data = Buffer.alloc(0)) => { const h = Buffer.alloc(4); h.writeUInt16LE(op, 0); h.writeUInt16LE(data.length, 2); return Buffer.concat([h, data]) }
+  const bof = (dt: number) => { const d = Buffer.alloc(16); d.writeUInt16LE(0x0600, 0); d.writeUInt16LE(dt, 2); return rec(0x0809, d) }
+  const EOF = rec(0x000a)
+  const boundSheet = (name: string, pos: number) => { const d = Buffer.alloc(8); d.writeUInt32LE(pos, 0); d[6] = name.length; d[7] = 1; return rec(0x0085, Buffer.concat([d, Buffer.from(name, "utf16le")])) }
+  const rk = (row: number, col: number) => { const d = Buffer.alloc(10); d.writeUInt16LE(row, 0); d.writeUInt16LE(col, 2); d.writeInt32LE(((row + 1) << 2) | 2, 6); return rec(0x027e, d) }
+  const body = Buffer.concat([bof(0x0010), ...Array.from({ length: rows }, (_, r) => rk(r, r % 256)), EOF])
+  const head = bof(0x0005)
+  const bs = boundSheet("S1", head.length + boundSheet("S1", 0).length + EOF.length)
+  const cfb = CFB.utils.cfb_new()
+  CFB.utils.cfb_add(cfb, "/Workbook", Buffer.concat([head, bs, EOF, body]))
+  return CFB.write(cfb, { type: "buffer" }) as Buffer
+}
+
+test("XLS 도 같은 예산: 행마다 칸 하나인 시트는 표 대신 칸 글 문단, OLE 엑셀 개체는 캡션 줄 + 칸 글 줄 문단 하나", async () => {
+  const xls = diagXls(1000)
+  const r = await parseXls(xls.buffer.slice(xls.byteOffset, xls.byteOffset + xls.byteLength) as ArrayBuffer)
+  assert.ok(r.success)
+  if (!r.success) return
+  assert.ok(tableCells(r.blocks) <= 64 * 1000, `표 칸 ${tableCells(r.blocks)}`)
+  assert.equal(r.blocks.filter(b => b.type === "paragraph").length, 1000)
+  const head = Buffer.alloc(4); head.writeUInt32LE(xls.length)
+  const ole = oleObjectBlocks(Buffer.concat([head, xls]))
+  assert.equal(ole.length, 1, "시트 글은 문단 하나로(표만 고르던 개체 경로에서 빠지지 않는다)")
+  const lines = (ole[0].text ?? "").split("\n")
+  assert.equal(lines[0], "엑셀 개체: S1")
+  assert.equal(lines.length, 1001)
+  assert.equal(lines[1000], "1000")
 })
 
 test("통합 문서 표 칸 누계가 상한에 닿으면 다음 시트 표는 문단으로 낸다(누계 예산은 시트끼리 함께 쓴다)", () => {
