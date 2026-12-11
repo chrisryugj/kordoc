@@ -19,7 +19,7 @@
  */
 
 import { buildPara, findFirst, isDeletedControl, measureTableHeight, tabAdvance, paraHeadAdvance, captionExtra, OBJ_TAGS, reflowedParas, type ExtentMemo, type ParaObj } from "./para-model.js"
-import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, spacesHost, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, type SubFloat } from "./reflow-tables.js"
+import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, spacesHost, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat } from "./reflow-tables.js"
 import { nextParaNumber, type NumberCounters } from "./para-number.js"
 import { simulateWrap, hancomCharWidth, hancomEmWidth, faceClassForReflow, mulDiv, syntheticBoldEm, type WrapMode } from "../hwpx/text-metrics.js"
 import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
@@ -175,7 +175,8 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true): { 
 
 /** 어울림(SQUARE·TIGHT·THROUGH) 개체가 글 흐름에서 차지하는 영역 — 그 흐름(본문·칸) 좌표 */
 /** paper: 용지 기준 개체의 띠 — 자리가 용지에 고정이라 앵커 줄을 따라 내려가지 않는다 */
-interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean; paper?: boolean }
+/** fullPages: 쪽 바닥을 넘어 다음 쪽으로 옮길 때 carry 높이 앞에 온 쪽으로 막는 쪽 수(셋 이상 쪽에 걸친 나눔 표의 가운데 쪽) */
+interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean; paper?: boolean; fullPages?: number }
 
 /** 줄 pitch(다음 줄 vertpos 증분, HWPUNIT) — lineSpacing type별 */
 function pitchFor(height: number, geom: RenderParaGeom): number {
@@ -788,12 +789,29 @@ function paperOrigin(p: Element): [number, number, number] {
  *  한컴 저장본: 쪽 아래 56427 문단의 그림(오프셋 3566, 높이 25554, 바깥 510)이 다음 쪽 0~30000 줄을 좁히고 32000 줄부터 온 폭 */
 function carryZones(zones: WrapZone[], bodyH: number, oneColumn: boolean, samePage = false): void {
   // 다단(단 폭 흐름)은 개체가 다음 단으로 가므로 옮기지 않는다(시험지 2단 문서: 옮기면 손해)
-  const moved = oneColumn ? zones.filter(z => z.carry !== undefined && (z.bottom > bodyH || z.nextPage)).map(z => ({ ...z, top: 0, bottom: z.carry!, carry: undefined, nextPage: undefined })) : []
+  // 가운데 쪽이 남은 나눔 표는 새 쪽도 온 높이로 막고(이어진 좌표로는 표가 끝나는 쪽까지) 다음 쪽으로 다시 옮긴다
+  const moved = oneColumn ? zones.filter(z => z.carry !== undefined && (z.bottom > bodyH || z.nextPage)).map(z => (z.fullPages ?? 0) > 0
+    ? { ...z, top: 0, bottom: bodyH * z.fullPages! + z.carry!, nextPage: undefined, fullPages: z.fullPages! - 1 }
+    : { ...z, top: 0, bottom: z.carry!, carry: undefined, nextPage: undefined, fullPages: undefined }) : []
   // 같은 쪽의 다음 단으로 가면 용지 기준 띠는 그 자리에 남는다 — 한컴 저장본: 2단 시험지 1쪽 머리 표(용지 위 10885, 바닥 + 바깥 아래 = 본문 7060) 아래
   // 오른쪽 단 첫 줄 7060. 띠를 버려 오른쪽 단이 0 에서 시작했다
   const kept = samePage ? zones.filter(z => z.paper) : []
   zones.length = 0
   zones.push(...kept, ...moved)
+}
+
+/** 쪽 바닥을 넘는 어울림 개체 영역 중 옆에 글 들 틈(1440 이상)을 남긴 것. 뒤 문단은 쪽마다 그 틈에 흐른다 */
+function stripZone(zones: WrapZone[], bodyH: number, areaW: number): WrapZone | undefined {
+  return zones.find(z => z.carry !== undefined && z.bottom > bodyH && Math.max(z.left, areaW - z.right) >= 1440)
+}
+
+/** 틈 영역을 갈린 표가 끝나는 쪽까지 잇는다. turns: 표가 넘긴 쪽 수, end: 마지막 쪽 표 바닥(바깥 아래 여백 포함).
+ *  이 쪽에서 짜는 문단(쪽 나눔 앞 이어진 좌표)도 표가 끝날 때까지 틈에 둔다. 표 높이까지만 두면 쪽마다 남는 바닥 자리만큼 일찍 끝나
+ *  셋째 쪽 줄이 온 폭이 됐다 */
+function carryStrip(z: WrapZone, turns: number, end: number, bodyH: number): void {
+  z.carry = end
+  z.fullPages = turns - 1
+  z.bottom = Math.max(z.bottom, bodyH * turns + end)
 }
 
 /** 자란 표로 볼 높이 차(HWPUNIT) — 다시 짠 칸 줄과 한컴 줄의 글꼴 근사 차이보다 크고 한 줄보다 작게 */
@@ -1138,8 +1156,8 @@ function reflowBlockFlow(
           const split2 = splitFloatTableRemainder(p, 0, bodyH, bodyH, styles)
           // 표 옆에 글 들 틈(1440 이상)이 남으면 뒤 문단은 쪽마다 그 틈에 흐르고, 다음 쪽 띠는 표가 끝나는 자리까지(carry)
           // (한컴 저장본: 폭 48053 어울림 표 옆 틈 2699 에 빈 문단이 첫 쪽 39줄·다음 쪽 36줄, 그 뒤 문단이 표 아래 63216)
-          const strip = split2 !== undefined ? zones.slice(zb).find(z => z.carry !== undefined && z.bottom > bodyH && Math.max(z.left, areaW - z.right) >= 1440) : undefined
-          if (strip) strip.carry = split2
+          const strip = split2 !== undefined ? stripZone(zones.slice(zb), bodyH, areaW) : undefined
+          if (strip) carryStrip(strip, splitTurnsLast, split2!, bodyH)
           else if (split2 !== undefined) { cursorV = 0; floatFloor = split2; zones.length = 0; splitPage = true }
         }
       } else {
@@ -1173,11 +1191,17 @@ function reflowBlockFlow(
       const tEl = split !== undefined && splitWhole ? m0Objs(p) : undefined
       const tVo = tEl ? num(findChildByLocalName(tEl, "pos"), "vertOffset") : 0
       const tOm = tEl ? findChildByLocalName(tEl, "outMargin") : null
+      // 옆에 글 들 틈(1440 이상)이 남은 어울림 표가 이 쪽에서 갈리면 뒤 문단은 새 쪽 맨 위로 옮긴 앵커 문단(위)처럼 쪽마다 그 틈에 흐른다.
+      // 셋 이상 쪽에 걸치면 가운데 쪽은 온 높이로 막는다(#319: 넷째 쪽에서 끝나는 표 뒤 문단을 넷째 쪽 표 아래 자리로 잡아, 쪽 나눔은 한 쪽만
+      // 넘긴 둘째 쪽 표 위에 겹쳤다. 한컴 저장본: 옆 틈 1806 인 네 쪽 표의 빈 앵커 줄 1440 뒤 빈 문단 4660·6900 이 첫 쪽 표 옆 틈)
+      // 위아래 배치 개체가 함께 든 문단과 다단(새 단으로 영역을 옮기지 않는다)은 종전대로 뒤 문단을 마지막 쪽 표 아래로
+      const strip = split !== undefined && splitMovedLast && !tEl && areaW === counter.bodyW && !hasTbFloat(p) ? stripZone(zones.slice(zonesBefore), bodyH, areaW) : undefined
       if (tEl && tVo > 0 && tVo < 2 ** 31 && num(tOm, "top") + measureTableHeight(tEl) + num(tOm, "bottom") <= bodyH) {
         const tTop = startV - (g?.spaceBefore ?? 0) + tVo
         zones.push({ top: tTop, bottom: Math.max(bodyH + 1, tTop + 1), left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: split })
         floatFloor = 0; cursorV = res.textBottom
-      } else if (split !== undefined && splitMovedLast) {
+      } else if (strip) carryStrip(strip, splitTurnsLast, split!, bodyH)
+      else if (split !== undefined && splitMovedLast) {
         cursorV = 0; floatFloor = split; zones.length = 0; splitPage = true
         // 줄이 표 아래에 있는 호스트(글머리표 빈 문단)는 줄도 마지막 쪽의 표 나머지 아래로
         const own = BUH ? elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg") : []

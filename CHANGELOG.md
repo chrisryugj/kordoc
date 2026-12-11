@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 결과 JSON(CLI `--format json`·`watch` json·`parse-worker` protocol 1·2): 파서는 같은 그림을 가리키는 블록들이 버퍼 하나를 함께 쓰는데 JSON 은 블록마다 base64 를 다시 싣는다. 합이 V8 문자열 한계를 넘는 문서도 한계에 닿을 때까지 이어 붙인 뒤에야 실패했다(코퍼스 10MB HWP, 그림 하나를 블록 1만 6천 개가 가리킴: CLI `--format json -o` 193초·RSS 2.5GB 뒤 OUTPUT_TOO_LARGE). base64 합만으로 한계(protocol 2 는 응답 상한)를 넘으면 이어 붙이기 전에 같은 오류로 끝낸다. 한계 안이면 결과 글은 같다. 합성 HWPX(4MB 그림 × 개체 130개) CLI 최고 RSS: parse 만 할 때의 5.6배(1,370MB) → 1.5배 아래
 - CLI `--format json --image-refs`(와 `-o`·`-d` 에서 한계를 넘을 때 내려가는 참조 모드): `images` 만 파일 참조로 바꾸고 블록 `imageData` 의 바이트는 base64 로 남겨, 그림 하나를 블록 수천 개가 가리키는 문서는 참조 모드에서도 한계를 넘어 실패했다(위 10MB HWP, 합성 HWPX 4MB 그림 × 개체 130개: OUTPUT_TOO_LARGE). 참조 모드에서는 블록 `imageData` 에서 `data` 를 뺀다(블록 `text` 가 `images` 의 파일 이름). 위 두 문서가 성공한다. 참조 모드가 아닌 JSON 은 그대로
 - `parse-worker --protocol 2` 의 `transport.images: "files"`: 그림 바이트를 블록마다 sha256 해, 그림 하나를 블록 1만 6천 개가 가리키는 위 10MB HWP 에서 21.3초였다. 같은 버퍼는 한 번만 해시한다: 7ms. 쓰는 파일과 `dataRef` 는 같다
+- 렌더: 여러 쪽에 걸친 어울림(SQUARE) 나눔 표 뒤 문단이 표 둘째 쪽 위에 겹쳐 그려졌다(넷째 쪽에서 끝나는 7행 표 뒤 문단이 둘째 쪽 맨 위). 조판 캐시 없이 다시 짠 문서에서 빈 앵커 문단의 표 옆에 글 들 자리(폭 1440 이상)가 남아도 뒤 문단을 마지막 쪽 표 아래로 잡았는데, 쪽 나눔은 옆 자리가 있다고 보고 뒤 문단을 한 쪽만 넘겼다. 이제 뒤 문단은 표가 끝나는 쪽까지 쪽마다 표 옆 자리에 흐르고(한컴 저장본과 같다), 옆 자리가 1440 보다 좁은 표(종전 기준 1000)는 뒤 문단을 표가 끝난 뒤로 보낸다 (#319)
 
 ## [4.25.77] - 2026-12-11
 

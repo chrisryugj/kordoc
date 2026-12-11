@@ -704,7 +704,10 @@ function renderSectionToPages(
           // 옆에 자리가 남는 어울림 표는 뒤 글을 아래로 밀지 않는다 — 한컴은 뒤 문단을 표 옆 흐름 그대로 저장한다(한컴 PDF: 본문 51024 에 바깥 여백까지 48053 인
           // 두 쪽 어울림 표 옆 폭 2699 빈 문단 1756·3512… 이 표 끝 쪽으로 가지 않아 빈 쪽 없이 다음 쪽 나누기 문단). 표가 이어지는 쪽 수만 센다.
           // 본문보다 넓은 어울림 표는 위아래 배치처럼 뒤 문단을 표 아래로 민다(같은 판 PDF: 본문 39572 에 39849 표 뒤 문단이 표 끝 쪽)
-          if (!o.inline && wrapP !== "TOP_AND_BOTTOM" && BODY_W - (o.width + num(om, "left") + num(om, "right")) >= 1000) { if (span.pages > 0) floatEnd = Math.max(floatEnd, (pagesOf[0] ?? cur) + span.pages); continue }
+          // 글이 둘레로 흐르는 표의 옆 자리는 글 들 틈(1440, 다시 짜기의 틈 규칙과 같다)부터다. 그보다 좁으면 뒤 문단은 표 옆에 못 들어 표가 끝난 뒤에 온다
+          // (한컴 저장본: 옆 틈 502~1197 인 쪽을 넘는 표의 앵커 줄은 폭 0, 1703 부터는 틈에 줄. #319: 틈 1200 표 뒤 문단을 둘째 쪽 표 위에 겹쳤다)
+          const sideMin = wrapP === "BEHIND_TEXT" || wrapP === "IN_FRONT_OF_TEXT" ? 1000 : 1440
+          if (!o.inline && wrapP !== "TOP_AND_BOTTOM" && BODY_W - (o.width + num(om, "left") + num(om, "right")) >= sideMin) { if (span.pages > 0) floatEnd = Math.max(floatEnd, (pagesOf[0] ?? cur) + span.pages); continue }
           // 다음 쪽 맨 위로 간 쌓인 표 — 앵커 쪽의 뒤 글은 표에 밀리지 않고 앵커 쪽에 남는다(쪽을 되돌리는 문단부터 표 끝 쪽. 한컴 PDF: 다음 쪽으로 간
           // 3행 표 앞 문단 28~37 이 앵커 쪽, 되돌린 38 이 표 끝 쪽 27153)
           const movedNext = span.firstPage > 0 && coAnchoredFollower(o.el)

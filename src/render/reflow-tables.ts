@@ -72,15 +72,16 @@ export function bandTableOver(p: Element, top: number, lim: number): boolean {
 export function splitFloatTableRemainder(p: Element, startV: number, lim: number, bodyH: number, styles?: RenderStyles, withText = false, notes?: SplitNotes): number | undefined {
   const m = buildPara(p)
   if (!withText && m.chars.some(c => c.ch !== "")) return undefined
-  let best: number | undefined, whole = true
+  let best: number | undefined, whole = true, turns = 0
   for (const o of m.objs) {
     if (o.inline || o.tag !== "tbl" || !(o.el.getAttribute("textWrap") === "TOP_AND_BOTTOM" || o.el.getAttribute("textWrap") === "SQUARE")) continue
     const pos = findChildByLocalName(o.el, "pos")
     if ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
     const b = splitTableRows(o.el, startV + Math.max(0, num(pos, "vertOffset")), lim, bodyH, styles, notes)
-    if (b !== undefined) { best = Math.max(best ?? 0, b); whole &&= splitWhole }
+    if (b !== undefined) { best = Math.max(best ?? 0, b); whole &&= splitWhole; turns = Math.max(turns, splitTurns) }
   }
   splitWhole = best !== undefined && whole
+  splitTurnsLast = best !== undefined ? turns : 0
   return best
 }
 
@@ -97,6 +98,9 @@ interface SplitNotes { n0: number; s0: number; area: (n: number, sum: number) =>
 export let splitNotesLast = { n: 0, s: 0 }
 /** 마지막 splitTableRows 가 행을 다음 쪽으로 넘겼는가(아니면 표가 그 쪽에 다 든다) */
 export let splitMovedLast = false
+/** 마지막 splitTableRows 가 쪽을 넘긴 횟수 · 마지막 splitFloatTableRemainder 가 고른 표의 그 횟수(1 이면 다음 쪽에서 끝난다) */
+let splitTurns = 0
+export let splitTurnsLast = 0
 function noteBottom(fn: Element): number {
   const sub = findChildByLocalName(fn, "subList")
   let bottom = 0
@@ -110,6 +114,7 @@ function noteBottom(fn: Element): number {
 function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, styles?: RenderStyles, notes?: SplitNotes): number | undefined {
   splitWhole = false
   splitNotesLast = { n: 0, s: 0 }
+  splitTurns = 0
   const mode = tbl.getAttribute("pageBreak")
   if (mode !== "TABLE" && mode !== "CELL") return undefined
   const om = findChildByLocalName(tbl, "outMargin")
@@ -138,8 +143,8 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     rowNoteLines[Math.min(c.ra, rows.length - 1)].push(Array.from(fn.getElementsByTagName("hp:lineseg") as unknown as Element[]).map(sg => num(sg, "vertpos") + num(sg, "vertsize")))
     allN++; allS += noteBottom(fn)
   }
-  /** 이 쪽 바닥을 올리는 표 안 각주(쪽의 첫 각주 앞 두 줄) · 앞 쪽들에 놓고 온 몫 */
-  let nN = 0, nS = 0, placed = 0
+  /** 이 쪽 바닥을 올리는 표 안 각주(쪽의 첫 각주 앞 두 줄) · 앞 쪽들에 놓고 온 몫 · 쪽을 넘긴 횟수(칸 안 표를 가르는 안쪽 호출과 섞이지 않게 끝에 적는다) */
+  let nN = 0, nS = 0, placed = 0, turns = 0
   const fl = (): number => (notes && nN > 0 ? Math.min(floor, bodyH - notes.area((moved ? 0 : notes.n0) + nN, (moved ? 0 : notes.s0) + nS)) : floor)
   // 칸 간격(cellSpacing) — 쪽에서 갈린 행 조각도 위아래에 간격을 하나씩 둔다(행 높이에는 measureTableRowHeights 가 넣었다)
   // (한컴 저장본: 간격 255 표의 갈린 칸이 쪽 바닥에서 한 줄 일찍 끊긴다)
@@ -175,7 +180,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
           if (moved && y === outT + headH) break
           if (!moved && r === 0) splitWhole = true
         } else h = rem + sp + (r === rows.length - 1 ? sp : 0)
-        y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0
+        y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0; turns++
       }
       y += h
       continue
@@ -187,13 +192,14 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
       const groupH = rows.slice(r, end).reduce((a, b) => a + b, 0)
       if (end > r + 1 && groupH <= bodyH - outT - outB - headH) need = groupH
     }
-    if (y + need + outB > fl() && !(moved && y === outT + headH)) { if (!moved && r === 0) splitWhole = true; y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0 }
+    if (y + need + outB > fl() && !(moved && y === outT + headH)) { if (!moved && r === 0) splitWhole = true; y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0; turns++ }
     y += h
   }
   if (record) rebaseSplitCells(record, carries, styles, cutBases)
   // 앞 쪽들에 놓고 온 몫을 뺀 표 안 각주는 표가 끝나는 쪽 각주로 남긴다(뒤 문단의 쪽 바닥)
   if (moved) splitNotesLast = { n: allN, s: Math.max(0, allS - placed) }
   splitMovedLast = moved
+  splitTurns = turns
   return y + capBottom + outB
 }
 
