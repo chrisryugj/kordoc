@@ -117,7 +117,26 @@ describe("61차 수식: 짝 없는 \\left·\\right", () => {
     assert.doesNotMatch(b, /\.\s*$/, b)
   })
 
-  it("짝 맞는 \\left·\\right 는 그대로(회귀 막이)", () => {
+  it("짝 맞는 \\left·\\right 는 그대로 (회귀 막이)", () => {
     assert.equal(tex("LEFT ( x RIGHT ) + left{ a right."), "\\left ( x \\right ) + \\left \\{ a \\right .")
+  })
+})
+
+describe("61차 수식: 왼쪽 첨자 LSUB·LSUP", () => {
+  it("앞 항목의 왼쪽 아래·위 첨자 {}_{n}X 꼴 (₃P₂·₃C₁)", () => {
+    assert.equal(tex("P LSUB {3} _{2}"), "{ } _ { 3 } P _ { 2 }")
+    assert.equal(tex("rm C LSUB {3} _{1} TIMES 3"), "{ } _ { 3 } C _ { 1 } \\times 3")
+    assert.equal(tex("rm {C_1} LSUB {3}"), "{ } _ { 3 } { C _ { 1 } }")
+    assert.equal(tex("X LSUP 14 LSUB 6"), "{ } ^ { 14 } { } _ { 6 } X")
+  })
+
+  it("앞 항목이 닫는 괄호·빈 묶음이어도 예약어째 남지 않는다", () => {
+    assert.equal(tex("(S _{1} -a ) LSUB {1}"), "(S _ { 1 } -a { } _ { 1 } )")
+    assert.equal(tex("-a {} LSUB {1}"), "-a { } _ { 1 } { }")
+  })
+
+  it("HWPX 수식도 같은 변환", async () => {
+    const md = await mdOfEquation("P LSUB {3} _{2}")
+    assert.doesNotMatch(md, /LSUB/, md)
   })
 })

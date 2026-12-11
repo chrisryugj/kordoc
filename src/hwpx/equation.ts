@@ -756,6 +756,55 @@ function overOperandsSlow(t: string[], inQuote: boolean[]): string[] {
   return t
 }
 
+/**
+ * 왼쪽 첨자 LSUB·LSUP — "앞 항목 LSUB 인자" 는 인자를 앞 항목의 왼쪽 아래(위)에 단다: "P LSUB {3} _{2}" → {}_{3}P_{2}(₃P₂),
+ * "{C_1} LSUB {3}" → {}_{3}{C_1}, "a {} LSUB {1}" → a{}_{1}. 앞 항목은 바로 앞 토큰이나 중괄호 묶음, 인자는 바로 뒤 토큰이나 묶음
+ */
+function replaceLeftScripts(t: string[]): string[] {
+  if (!t.some(tok => /^ls(?:ub|up)$/i.test(tok))) return t
+  // 앞 항목은 옮기지 않고 그 앞에 넣을 글을 적어 두었다가 끝에 한 번에 편다(묶음을 옮기거나 거꾸로 걸으면 LSUB 사슬에서 제곱이다)
+  const pair = matchPairs(t)
+  const out: string[] = [], openAt: number[] = [], opens: number[] = []
+  const inserts = new Map<number, string[]>()
+  for (let i = 0; i < t.length; i++) {
+    const kind = /^ls(ub|up)$/i.exec(t[i])?.[1].toLowerCase()
+    if (!kind) {
+      openAt.push(t[i] === "}" && opens.length ? opens.pop()! : -1)
+      if (t[i] === "{") opens.push(out.length)
+      out.push(t[i])
+      continue
+    }
+    // 앞 항목: 지금까지 낸 것의 끝 토큰 하나 또는 } 로 끝나는 묶음. 없으면 빈 묶음 자리(맨 앞)
+    const last = out.length - 1
+    const s = last >= 0 && out[last] === "}" && openAt[last] >= 0 ? openAt[last] : Math.max(last, 0)
+    // 인자: 바로 뒤 토큰 하나 또는 { 로 여는 묶음(안쪽만)
+    let arg: string[] = []
+    if (t[i + 1] === "{" && pair[i + 1] > i + 1) { arg = t.slice(i + 2, pair[i + 1]); i = pair[i + 1] }
+    else if (i + 1 < t.length && t[i + 1] !== "{") { arg = [t[i + 1]]; i++ }
+    const ins = ["{", "}", kind === "ub" ? "_" : "^", "{", ...arg, "}"]
+    const at = last >= 0 ? s : out.length
+    inserts.set(at, [...(inserts.get(at) ?? []), ...ins])
+  }
+  if (!inserts.size) return out
+  const res: string[] = []
+  for (let k = 0; k <= out.length; k++) {
+    const ins = inserts.get(k)
+    if (ins) for (const tok of ins) res.push(tok)
+    if (k < out.length) res.push(out[k])
+  }
+  return res
+}
+
+/** 중괄호 짝 표 — 여는 자리에 닫는 자리(짝 없으면 -1) */
+function matchPairs(t: string[]): Int32Array {
+  const pair = new Int32Array(t.length).fill(-1), st: number[] = []
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "{") st.push(i)
+    else if (t[i] === "}" && st.length) pair[st.pop()!] = i
+  }
+  return pair
+}
+
 /** After single-token pass, fix `\left {` → `\left \{` and `\right }` → `\right \}`. */
 function replaceBracket(strList: string[]): string[] {
   for (let i = 0; i < strList.length; i++) {
@@ -794,7 +843,7 @@ export function hmlToLatex(hmlEqStr: string): string {
     }
   }
   tokens = tokens.filter(tok => tok.length !== 0)
-  tokens = braceBareOperands(replaceBracket(tokens))
+  tokens = braceBareOperands(replaceBracket(replaceLeftScripts(tokens)))
 
   let out = tokens.join(" ")
   out = replaceFrac(out)
