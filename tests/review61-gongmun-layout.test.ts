@@ -10,6 +10,7 @@ import JSZip from "jszip"
 import { markdownToHwpx } from "../src/index.js"
 import { fitCharBreaks } from "../src/hwpx/fit-line.js"
 import { faceClassForGen, measureTextWidth, simulateWrap } from "../src/hwpx/text-metrics.js"
+import { resolveGongmun } from "../src/hwpx/gongmun.js"
 
 async function gen(md: string, gongmun: Record<string, unknown>): Promise<{ sec: string; head: string }> {
   const zip = await JSZip.loadAsync(await markdownToHwpx(md, { gongmun: gongmun as never }))
@@ -29,6 +30,37 @@ test("가. 한 줄보다 긴 어절이 있는 넘치는 □ 항목은 글자 단
     const id = p.match(/paraPrIDRef="(\d+)"/)![1]
     assert.ok(/breakNonLatinWord="KEEP_WORD"/.test(paraPrOf(head, id)), `${preset}: □ 문단이 어절 단위: 첫 줄이 크게 벌어진다`)
   }
+})
+
+/**
+ * 나. 통지·회의록 본문: 스펙 (e) 표(통지 15pt·회의록 14pt/130%)는 v5 이전 계획값이었고 실측과 다르다. 통지 꼴 실결재(알림·안내·통지
+ *     시행문 23건) 본문 최빈은 12pt 16건·13pt 6건·15pt 1건, 줄간격 160% 12건 → 법정형 스킴(굴림체 12pt 160%)이 맞다. 회의록은 코퍼스
+ *     원본이 없어 기안문 법정형(484건) 값을 따른다. 프리셋 기본값(resolveGongmun)도 스킴과 같게 둔다(통지 15·회의록 14/130 은 정적
+ *     글자 모양·levels 크기 판정만 흔들었다).
+ */
+test("나. 통지·회의록 본문은 법정형 실측(굴림체 12pt 160%), 프리셋 기본값도 같다. 명시 옵션은 그대로 적용", async () => {
+  const md = "# 회의 제목\n\n- 안건 하나\n- 안건 둘\n"
+  for (const preset of ["notice", "minutes"]) {
+    const { sec, head } = await gen(md, { preset })
+    const p = paraWith(sec, "안건 하나")
+    const run = [...p.matchAll(/<hp:run charPrIDRef="(\d+)">/g)].map((m) => m[1]).pop()!
+    assert.equal(head.match(new RegExp(`<hh:charPr id="${run}" height="(\\d+)"`))?.[1], "1200", `${preset} 본문 크기`)
+    assert.ok(/lineSpacing type="PERCENT" value="160"/.test(paraPrOf(head, p.match(/paraPrIDRef="(\d+)"/)![1])), `${preset} 줄간격`)
+    const r = resolveGongmun({ preset })
+    assert.deepEqual([r.bodyHeight, r.lineSpacing], [1200, 160], `${preset} 프리셋 기본값`)
+  }
+  const { sec, head } = await gen(md, { preset: "minutes", bodyPt: 14, lineSpacing: 130 })
+  const p = paraWith(sec, "안건 하나")
+  const run = [...p.matchAll(/<hp:run charPrIDRef="(\d+)">/g)].map((m) => m[1]).pop()!
+  assert.equal(head.match(new RegExp(`<hh:charPr id="${run}" height="(\\d+)"`))?.[1], "1400")
+  assert.ok(/lineSpacing type="PERCENT" value="130"/.test(paraPrOf(head, p.match(/paraPrIDRef="(\d+)"/)![1])))
+})
+
+test("나. 통지 levels 에 준 15pt 는 프리셋 기본값과 같다고 버려지지 않는다", async () => {
+  const { sec, head } = await gen("# 제목\n\n- 첫째 항목\n- 둘째 항목\n", { preset: "notice", levels: { 0: { pt: 15 } } })
+  const p = paraWith(sec, "첫째 항목")
+  const run = [...p.matchAll(/<hp:run charPrIDRef="(\d+)">/g)].map((m) => m[1]).pop()!
+  assert.equal(head.match(new RegExp(`<hh:charPr id="${run}" height="(\\d+)"`))?.[1], "1500")
 })
 
 test("가. 공백·목록 구분자 자리로 안 될 때만 긴 어절 안에서 끊고, 보통 어절은 쪼개지 않는다", () => {

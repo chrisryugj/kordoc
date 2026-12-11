@@ -127,9 +127,10 @@ describe("gongmun 순수 로직", () => {
     // v5: 서울 보고서형 기안 여백 = 실결재 개조식 문서 지배값 13/13/18/18 (머리·꼬리 13)
     assert.deepEqual(rep.margins, { top: 13, bottom: 13, left: 18, right: 18 })
     assert.equal(rep.headerFooter, 3600)
+    // 회의록은 기안문과 같은 법정형 스킴(굴림체 12pt 160%). 61차 리뷰: 종전 14pt/130% 는 v5 스킴과 달랐다
     const min = resolveGongmun({ preset: "minutes" })
-    assert.equal(min.bodyHeight, 1400)
-    assert.equal(min.lineSpacing, 130)
+    assert.equal(min.bodyHeight, 1200)
+    assert.equal(min.lineSpacing, 160)
   })
 
   it("공문서 수치 옵션 — NaN·무한대·비정상 범위를 거부", () => {

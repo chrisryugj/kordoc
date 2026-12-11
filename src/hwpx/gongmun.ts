@@ -60,9 +60,9 @@ export interface GongmunOptions {
   preset?: GongmunPresetInput
   /** 본문 글꼴. 'myeongjo'=함초롬바탕(명조, 보고서·대외공문 관행) / 'gothic'=맑은 고딕(전자결재 기본) */
   bodyFont?: GongmunFont
-  /** 본문 글자 크기(pt). 기본: 기안문 12, 보고서·계획서·통지 15 */
+  /** 본문 글자 크기(pt). 기본: 기안문·통지·회의록 12, 보고서·계획서 15 */
   bodyPt?: number
-  /** 본문 줄간격(%). 기본 160 (회의록 130) */
+  /** 본문 줄간격(%). 기본: 기안문·통지·회의록 160 */
   lineSpacing?: number
   /** 항목부호 체계. 'standard'=법정 8단계(1. 가. 1) …) / 'report'=보고서 불릿(□ ○ - ㆍ) / 'gaejosik'=개조식(□ ○ - ㆍ + 부호별 폰트) */
   numbering?: GongmunNumbering
@@ -291,8 +291,10 @@ const PRESET_DEFAULTS: Record<
   report: { bodyPt: 15, lineSpacing: 160, numbering: "report" },
   // 실측 추진계획안: □ → ㅇ → * 계층.
   plan: { bodyPt: 15, lineSpacing: 160, numbering: "report" },
-  notice: { bodyPt: 15, lineSpacing: 160, numbering: "standard" },
-  minutes: { bodyPt: 14, lineSpacing: 130, numbering: "standard" },
+  // 통지·회의록은 기안문과 같은 법정형 스킴(굴림체 12pt 160%). 통지 꼴 실결재(알림·안내·통지) 23건 본문 최빈 12pt 16건·13pt 6건·15pt 1건,
+  // 줄간격 160% 12건. 회의록은 코퍼스 원본이 없어 법정형 값. 종전 15pt·14pt/130% 는 v5 이전 계획값(스펙 (e))이라 스킴과 달랐다
+  notice: { bodyPt: 12, lineSpacing: 160, numbering: "standard" },
+  minutes: { bodyPt: 12, lineSpacing: 160, numbering: "standard" },
   gaejosik: { bodyPt: 15, lineSpacing: 160, numbering: "gaejosik" },
   // 보도자료 — 실측(국토부 실물): 본문 바탕 14pt 160%, □→ㅇ→*(각주) 부호
   press: { bodyPt: 14, lineSpacing: 160, numbering: "report" },
