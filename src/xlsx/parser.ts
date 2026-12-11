@@ -622,7 +622,7 @@ export async function parseXlsxDocument(
       blocks.push(...sheetBlocks)
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
       const repeats = partReads.repeats, cut = textBudget.shapeCut ?? 0
-      if (options?.charts && options.layoutTables !== "keep") blocks.push(...await sheetChartBlocks(zip, sheetPath, i + 1, partReads))
+      if (options?.charts && options.layoutTables !== "keep") blocks.push(...await sheetChartBlocks(zip, sheetPath, i + 1, partReads, warnings))
       // 도형·글상자 글: 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다). 시트 표와 같은 글자 예산에 든다
       for (const text of await sheetShapeTexts(zip, sheetPath, partReads, textBudget)) blocks.push({ type: "paragraph", text, pageNumber: i + 1 })
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)

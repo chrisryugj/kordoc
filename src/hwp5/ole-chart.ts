@@ -5,7 +5,7 @@
 import { createRequire } from "module"
 import { parseChartXml, chartBlock } from "../shared/chart-xml.js"
 import { parseXlsDocumentSync } from "../xls/parser.js"
-import type { IRBlock } from "../types.js"
+import type { IRBlock, ParseWarning } from "../types.js"
 
 const require = createRequire(import.meta.url)
 const CFB: { read(d: Buffer, o: { type: "buffer" }): { FileIndex: Array<{ name: string }> }; find(c: unknown, p: string): { content?: Buffer | Uint8Array } | null } = require("cfb")
@@ -26,10 +26,10 @@ export function oleChartXml(data: Buffer | undefined): Buffer | null {
 }
 
 /** OLE 개체 → 블록: 차트면 차트 표, 엑셀 개체면 시트 표(캡션 "엑셀 개체: 시트 이름"). 못 읽는 개체는 빈 배열 */
-export function oleObjectBlocks(data: Buffer | undefined): IRBlock[] {
+export function oleObjectBlocks(data: Buffer | undefined, warnings?: ParseWarning[]): IRBlock[] {
   const xml = oleChartXml(data)
   if (xml) {
-    const chart = parseChartXml(xml.toString("utf8"))
+    const chart = parseChartXml(xml.toString("utf8"), warnings)
     return chart ? [chartBlock(chart)] : []
   }
   const cfb = storageOf(data)

@@ -161,7 +161,7 @@ export function emitParagraphImages(
  * 본문 관계 중 차트(word/charts/chartN.xml)·SmartArt 데이터(word/diagrams/dataN.xml) 파트를 읽어 관계 id → 블록.
  * 종전에는 w:drawing 의 차트·SmartArt 글을 버렸다
  */
-export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>): Promise<Map<string, IRBlock[]>> {
+export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, warnings?: ParseWarning[]): Promise<Map<string, IRBlock[]>> {
   const out = new Map<string, IRBlock[]>()
   for (const [id, target] of rels) {
     const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
@@ -171,7 +171,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>): P
     try {
       const xml = await readZipEntry(file, "text")
       if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) out.set(id, b) }
-      else { const c = parseChartXml(xml); if (c) out.set(id, [chartBlock(c)]) }
+      else { const c = parseChartXml(xml, warnings); if (c) out.set(id, [chartBlock(c)]) }
     } catch {
       // 깨진 차트 파트는 건너뛴다 — 본문 파싱을 막지 않는다
     }

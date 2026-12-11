@@ -403,7 +403,7 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
     const xml = await readZipEntry(file, "text")
     if (isDiagram) blocks = smartArtBlocks(xml, ctx.page)
     else {
-      const chart = parseChartXml(xml)
+      const chart = parseChartXml(xml, ctx.warnings)
       if (chart) blocks = [chartBlock(chart, ctx.page)]
     }
   } catch {

@@ -10,6 +10,8 @@ import { localName, elementChildren, findChildByLocalName, childrenByLocalName }
 import { buildTable } from "../table/builder.js"
 import { stripDtd } from "../utils.js"
 import type { IRBlock } from "../types.js"
+import { MAX_COLS } from "../table/builder.js"
+import type { ParseWarning } from "../types.js"
 
 export interface ChartData {
   title?: string
@@ -48,6 +50,10 @@ const textOf = (el: Element | null): string => (el?.textContent ?? "").replace(/
  *  400바이트 차트(ptCount 5천만, idx 42억)가 수 GB 를 잡거나 엔진을 죽인다 */
 const MAX_CHART_POINTS = 10_000
 
+/** 차트 하나에서 읽는 계열 상한: 표 열 상한(MAX_COLS)에서 항목 열 하나를 뺀 수. 종전엔 상한이 없어 빈 계열 "<c:ser/>" 3천 개 +
+ *  항목 1만 개 차트(HWPX 53KB)가 항목 × 계열 칸을 다 만들어 RSS 2.5GB 를 넘었다(표 빌더는 그 뒤에야 200열로 자른다) */
+const MAX_CHART_SERIES = MAX_COLS - 1
+
 /** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다 */
 function cacheValues(ref: Element | null): string[] {
   if (!ref) return []
@@ -77,8 +83,8 @@ function fmtNum(v: string): string {
   return Number.isFinite(n) ? String(Number(n.toPrecision(12))) : v
 }
 
-/** c:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null */
-export function parseChartXml(xml: string): ChartData | null {
+/** c:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null. 계열이 상한(MAX_CHART_SERIES)을 넘으면 앞 계열만 읽고 warnings 에 알린다 */
+export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
   const doc = parse(xml)
   const chart = doc?.documentElement ? findDeep(doc.documentElement, "chart") : null
   if (!chart) return null
@@ -89,12 +95,14 @@ export function parseChartXml(xml: string): ChartData | null {
   const kinds: string[] = []
   let categories: string[] = []
   const series: Array<ChartData["series"][number] & { named: boolean; x?: string[] }> = []
+  let seriesCut = 0
   for (const group of elementChildren(plot)) {
     const kind = localName(group)
     if (!/Chart$/.test(kind)) continue
     const barDir = findChildByLocalName(group, "barDir")?.getAttribute("val")
     kinds.push(kind === "barChart" || kind === "bar3DChart" ? `${barDir === "bar" ? "가로" : "세로"} ${KIND_LABEL[kind]}` : KIND_LABEL[kind] ?? kind)
     for (const ser of childrenByLocalName(group, "ser")) {
+      if (series.length >= MAX_CHART_SERIES) { seriesCut++; continue }
       const scatter = kind === "scatterChart" || kind === "bubbleChart"
       const cat = cacheValues(findChildByLocalName(ser, scatter ? "xVal" : "cat"))
       const values = cacheValues(findChildByLocalName(ser, scatter ? "yVal" : "val"))
@@ -104,6 +112,7 @@ export function parseChartXml(xml: string): ChartData | null {
       series.push({ name: name || `계열 ${series.length + 1}`, values, named: !!name, ...(scatter ? { x: cat } : {}) })
     }
   }
+  if (seriesCut) warnings?.push({ code: "TRUNCATED_TABLE", message: `차트 계열 ${series.length + seriesCut}개 가운데 앞 ${series.length}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
   if (!series.length) return null
   // 분산형 계열마다 x 가 다르면 가장 긴 계열의 x 아래에 다른 계열 값을 두면 틀린다. x 값마다 한 행에 맞춘다
   // (한 계열에 같은 x 가 또 나오면 새 행)

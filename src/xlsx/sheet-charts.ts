@@ -10,7 +10,7 @@ import { parseChartXml, chartBlock, smartArtBlocks } from "../shared/chart-xml.j
 import { stripDtd } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
-import type { IRBlock } from "../types.js"
+import type { IRBlock, ParseWarning } from "../types.js"
 import type { SheetTextBudget } from "./sheet-blocks.js"
 
 /** base 파트 기준 상대 경로 → zip 경로("xl/worksheets/sheet1.xml" + "../drawings/drawing1.xml" → "xl/drawings/drawing1.xml") */
@@ -61,8 +61,8 @@ export function firstRead(reads: SheetPartReads | undefined, kind: string, path:
   return true
 }
 
-/** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번) */
-export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads): Promise<IRBlock[]> {
+/** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번). warnings: 차트 계열 상한 알림 */
+export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads, warnings?: ParseWarning[]): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
@@ -85,7 +85,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
         const xml = await readZipEntry(file, "text")
         if (name === "relIds") out.push(...smartArtBlocks(xml, page))
         else {
-          const chart = parseChartXml(xml)
+          const chart = parseChartXml(xml, warnings)
           if (chart) out.push(chartBlock(chart, page))
         }
       } catch {
