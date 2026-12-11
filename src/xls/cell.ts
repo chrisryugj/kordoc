@@ -25,12 +25,13 @@ import {
   OP_ARRAY,
   OP_BOF,
   OP_EOF,
+  OP_CONTINUE,
   decodeMulRk,
   decodeRk,
   readCellHeader,
   type BiffRecord,
 } from "./record.js"
-import { decodeUtf16Le } from "./encoding.js"
+import { decodeUtf16Le, decodeCompressed } from "./encoding.js"
 
 export type CellValue = string | number | boolean | null
 
@@ -137,27 +138,27 @@ function decodeFormulaResult(val: Buffer): FormulaResult {
   return { kind: "value", value: val.readDoubleLE(0) }
 }
 
-/**
- * Formula 직후의 String 레코드에서 결과 문자열 디코딩.
- * 구조: cch(2) flags(1) rgb(...)
- */
-function decodeFormulaStringRecord(data: Buffer): string {
-  if (data.length < 3) return ""
-  const cch = data.readUInt16LE(0)
-  const flags = data.readUInt8(2)
-  const highByte = (flags & 0x01) !== 0
-  const start = 3
+/** 글자 폭(wide = UTF-16LE, 아니면 1바이트)대로 많아야 n 글자 */
+function readChars(body: Buffer, wide: boolean, n: number): string {
+  return wide ? decodeUtf16Le(body.subarray(0, Math.min(body.length, n * 2))) : decodeCompressed(body.subarray(0, Math.min(body.length, n)))
+}
 
-  if (highByte) {
-    const end = Math.min(start + cch * 2, data.length)
-    return decodeUtf16Le(data.subarray(start, end))
-  } else {
-    const end = Math.min(start + cch, data.length)
-    const slice = data.subarray(start, end)
-    const padded = Buffer.alloc(slice.length * 2)
-    for (let i = 0; i < slice.length; i++) padded[i * 2] = slice[i]
-    return decodeUtf16Le(padded)
+/**
+ * Formula 직후의 String 레코드(records[at])에서 결과 문자열 디코딩. last 는 읽은 마지막 레코드(뒤 CONTINUE 까지).
+ * 구조: cch(2) flags(1) rgb(...). 글이 레코드 한도(8,224바이트)를 넘으면 뒤 CONTINUE 에 이어지고, 조각마다 첫 바이트가
+ * 그 조각의 글자 폭이다. 종전엔 첫 레코드만 읽어 20,000자 결과가 경고 없이 4,110자로 잘렸다
+ */
+function decodeFormulaString(records: BiffRecord[], at: number): { text: string; last: number } {
+  const data = records[at].data
+  if (data.length < 3) return { text: "", last: at }
+  const cch = data.readUInt16LE(0)
+  let text = readChars(data.subarray(3), (data[2] & 0x01) !== 0, cch)
+  let last = at
+  while (text.length < cch && records[last + 1]?.opcode === OP_CONTINUE && records[last + 1].data.length > 0) {
+    const d = records[++last].data
+    text += readChars(d.subarray(1), (d[0] & 0x01) !== 0, cch - text.length)
   }
+  return { text, last }
 }
 
 /**
@@ -253,8 +254,9 @@ export function extractSheetCells(
             while (j < records.length && (records[j].opcode === OP_SHRFMLA || records[j].opcode === OP_ARRAY)) j++
             const next = records[j]
             if (next && next.opcode === OP_STRING) {
-              add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(decodeFormulaStringRecord(next.data))))
-              i = j // String 레코드까지 건너뛰기
+              const { text, last } = decodeFormulaString(records, j)
+              add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(text)))
+              i = last // String 레코드(와 이어진 CONTINUE)까지 건너뛰기
             } else {
               add(h.row, h.col, "")
             }
