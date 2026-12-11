@@ -34,7 +34,7 @@ export async function compare(
   if (!resultB.success) throw new KordocError(`문서B 파싱 실패: ${resultB.error}`)
   // 비교 결과에는 읽지 못한 곳을 표시할 수 없다. 빠진 부분만 다른 문서를 같다고 판정하지 않는다.
   for (const [side, result] of [["A", resultA], ["B", resultB]] as const) {
-    const partial = result.warnings?.find(w => w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE" || w.code === "UNSUPPORTED_ELEMENT")
+    const partial = result.warnings?.find(w => w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE" || w.code === "UNSUPPORTED_ELEMENT" || w.code === "NEEDS_OCR" || w.code === "OCR_FAILED")
     if (partial) throw new KordocError(`문서${side}의 일부를 읽지 못해 전체 비교를 중단했습니다. ${partial.message}`)
   }
 

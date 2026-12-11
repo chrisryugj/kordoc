@@ -83,3 +83,8 @@ test("DOCX를 HWPX로 바꿔도 위첨자 10의 4제곱이 104가 되지 않는�
   assert.ok(out.success)
   assert.match(out.markdown, /상한 10(?:<sup>4<\/sup>|\^4)원/)
 })
+
+test("OCR을 끄고 스캔한 두 문서를 읽지 못했으면 빈 본문을 같다고 보지 않는다", async () => {
+  const { scanPdf } = await import("./fixtures/scan-pdf.js")
+  await assert.rejects(compare(scanPdf(1), scanPdf(2), { ocr: false }), /비교를 중단.*OCR/)
+})
