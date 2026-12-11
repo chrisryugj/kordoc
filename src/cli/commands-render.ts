@@ -161,14 +161,23 @@ export function registerRenderCommands(program: Command): void {
         const tables = await extractTables(resolve(file), { policy: policy as "none" | "non-tabular" | "non-tabular-and-uncertain" | "all", format: cropFmt as "png" | "jpeg", paddingPt: Number(opts.padding) || 0 })
         const dir = outDir ? resolve(outDir) : undefined
         const ext = cropFmt === "jpeg" ? "jpg" : "png"
-        const cropName = (t: typeof tables[number], c: typeof tables[number]["crops"][number]): string => `${t.id.replace(/[^\w.-]/g, "_")}_page_${String(c.page).padStart(3, "0")}.${ext}`
+        // 같은 id 를 여러 표가 쓰는 문서(hp:tbl id 가 모두 "0")는 이름이 겹친다: 뒤 조각에 _2·_3 을 붙인다(MCP extract_tables 와 같은 규칙).
+        // 종전엔 같은 쪽 표 셋이 한 파일에 차례로 덮어써져 tables.json 의 두 표가 남의 조각을 가리켰다
+        const used = new Set<string>()
+        const names = tables.map(t => t.crops.map(c => {
+          const id = t.id.replace(/[^\w.-]/g, "_"), page = `_page_${String(c.page).padStart(3, "0")}.${ext}`
+          let name = `${id}${page}`
+          for (let n = 2; used.has(name); n++) name = `${id}_${n}${page}`
+          used.add(name)
+          return name
+        }))
         const jsonPath = output ? resolve(output) : dir ? resolve(dir, "tables.json") : undefined
         // JSON·자른 그림이 입력(또는 그 별칭)이면 아무것도 쓰지 않는다: 종전엔 -o 입력이면 원본을 JSON 으로 덮었다
-        createOutputGuard([file])([...(jsonPath ? [jsonPath] : []), ...(dir ? tables.flatMap(t => t.crops.map(c => resolve(dir, cropName(t, c)))) : [])])
+        createOutputGuard([file])([...(jsonPath ? [jsonPath] : []), ...(dir ? names.flat().map(n => resolve(dir, n)) : [])])
         if (dir) mkdirSync(dir, { recursive: true })
-        const report = tables.map(t => {
-          const crops = t.crops.map(c => {
-            const name = cropName(t, c)
+        const report = tables.map((t, ti) => {
+          const crops = t.crops.map((c, ci) => {
+            const name = names[ti][ci]
             if (dir) writeFileSync(resolve(dir, name), c.data)
             return { file: dir ? name : undefined, page: c.page, bbox: c.bbox }
           })
