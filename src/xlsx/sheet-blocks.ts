@@ -11,7 +11,7 @@
  */
 
 import type { CellContext, IRBlock, ParseWarning } from "../types.js"
-import { buildTable, MAX_TABLE_CELLS } from "../table/builder.js"
+import { buildTable, claimTableCells, MAX_TABLE_CELLS, newTableCellBudget, SPARSE_GRID_RATIO, type TableCellBudget } from "../table/builder.js"
 
 /** 병합 범위 (0부터, 양끝 포함) */
 export interface SheetMerge {
@@ -43,6 +43,8 @@ export interface SheetTextBudget {
   left: number
   /** 예산을 넘어 뺀 도형 글 수(sheetShapeTexts) */
   shapeCut?: number
+  /** 통합 문서 표 격자 칸 예산(HWP·HWPX 와 같은 claimTableCells). 처음 쓰는 시트가 만든다 */
+  cells?: TableCellBudget
 }
 
 /** 열 수 cols 인 표가 칸 예산(MAX_TABLE_CELLS) 안에서 가질 수 있는 행 수 — 열이 200개면 종전 1만 행 그대로, 더 넓으면 그만큼 줄어든다 */
@@ -116,6 +118,20 @@ export function sheetToBlocks(
       textBudget.left = 0
       keepRows.length = kept
       if (kept === 0) return blocks
+    }
+    // 표 칸 예산(통합 문서 하나): 글 있는 행 × 열 격자가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를 넘으면
+    // 표를 세우지 않고 칸 글을 문단으로 낸다(HWP·HWPX 표와 같은 규칙, 글 손실 없음). 종전엔 행마다 칸 하나를 열 r % 256 에 둔 시트
+    // (칸 7,812개)가 7,812행 × 256열 빈 칸 격자가 됐고 시트마다 곱해졌다(XLSX 163KB 시트 4개 20.5초·RSS 1.7GB). 칸 행을 만들기 전에 묻는다
+    let filled = 0
+    for (const r of keepRows) rows.get(r)!.forEach(v => { if (keepAnchoredEmptyCols || v !== "") filled++ })
+    if (!claimTableCells(textBudget.cells ??= newTableCellBudget(), keepRows.length * keepCols.length, filled)) {
+      warnings.push({
+        page: sheetIndex + 1,
+        message: `시트 "${sheetName}": 표 격자(${keepRows.length}행 × ${keepCols.length}열)가 글 있는 칸 ${filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 칸 글을 문단으로 냈습니다`,
+        code: "TRUNCATED_TABLE",
+      })
+      for (const r of keepRows) rows.get(r)!.forEach(v => { if (v !== "") blocks.push({ type: "paragraph", text: v, pageNumber: sheetIndex + 1 }) })
+      return blocks
     }
   }
   // 병합 — 남은 행·열로 줄인다. 머리가 빈 행·열(빠진 줄)에 있으면 병합 안 첫 남은 칸이 머리가 되고, 남은 칸이 없으면 병합을 버린다
