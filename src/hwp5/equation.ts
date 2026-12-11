@@ -36,8 +36,9 @@ const WORD_ALIASES: Record<string, string> = {
   rm: "", it: "",
 }
 
-/** 구조 예약어 — hmlToLatex가 소문자만 인식하므로 대소문자 무관 입력을 접는다 */
-const STRUCTURAL_FOLD = new Set(["over", "root", "of"])
+/** 구조 예약어 — hmlToLatex가 소문자만 인식하므로 대소문자 무관 입력을 접는다. of 는 root 지수 묶음 바로 뒤에서만 예약어라
+ *  여기서 접지 않는다(foldRootOf). 점 이름 "OF"(한컴 PDF 3-09월 교육 통합 2022 "OE OF")를 of 로 접으면 막대 표지가 샜다 */
+const STRUCTURAL_FOLD = new Set(["over", "root"])
 
 /**
  * 대소문자를 가리지 않는 명령 — 한컴 수식 편집기는 정본 표에 대문자로만 있는 명령도 소문자로 읽는다(한컴 PDF: 3-11월 실전 통합 2022
@@ -48,7 +49,7 @@ const CASELESS: ReadonlyMap<string, string> = new Map(
   [...Object.keys(CONVERT_MAP), ...Object.keys(MIDDLE_CONVERT_MAP)]
     .filter(k => /^[A-Z]{2,}$/.test(k))
     .map(k => [k.toLowerCase(), k] as const)
-    .filter(([w]) => !Object.hasOwn(CONVERT_MAP, w) && !Object.hasOwn(MIDDLE_CONVERT_MAP, w) && !Object.hasOwn(WORD_ALIASES, w) && !STRUCTURAL_FOLD.has(w)),
+    .filter(([w]) => !Object.hasOwn(CONVERT_MAP, w) && !Object.hasOwn(MIDDLE_CONVERT_MAP, w) && !Object.hasOwn(WORD_ALIASES, w) && !STRUCTURAL_FOLD.has(w) && w !== "of"),
 )
 
 /** 붙여 쓴 별칭도 뗀다("lnx" 는 아님 — 명령으로만 쪼개질 때만) — 별칭 치환보다 먼저여야 "costheta" 의 cos 도 \cos 가 된다.
@@ -62,10 +63,33 @@ function normalizeWords(input: string): string {
     if (Object.hasOwn(CONVERT_MAP, word) || Object.hasOwn(MIDDLE_CONVERT_MAP, word)) return word
     const lower = word.toLowerCase()
     if (STRUCTURAL_FOLD.has(lower)) return lower
+    if (lower === "of") return word
     if (Object.hasOwn(WORD_ALIASES, lower)) return WORD_ALIASES[lower]
     if (lower !== word && (Object.hasOwn(CONVERT_MAP, lower) || Object.hasOwn(MIDDLE_CONVERT_MAP, lower))) return lower
     return CASELESS.get(lower) ?? word
   })
+}
+
+/** root 지수 묶음 바로 뒤의 of(대소문자 무관)만 예약어 of 로 접는다 — "root {3} OF {x}" 는 세제곱근, "bar OF" 의 OF 는 점 이름 */
+function foldRootOf(s: string): string {
+  if (!/(?<![A-Za-z])(?!of)[oO][fF](?![A-Za-z0-9])/.test(s) || !s.includes("root")) return s
+  // 짝 } 자리를 한 번에 — root 사슬마다 묶음 끝까지 걸으면 제곱이다
+  const close = new Int32Array(s.length).fill(-1), open: number[] = []
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "{") open.push(i)
+    else if (s[i] === "}" && open.length) close[open.pop()!] = i
+  }
+  const folds: number[] = []
+  for (const m of s.matchAll(/(?<![\\A-Za-z])root\s*\{/g)) {
+    const e = close[m.index + m[0].length - 1]
+    const of = e < 0 ? null : /^\s*(of)(?![A-Za-z0-9])/i.exec(s.slice(e + 1, e + 17))
+    if (of && of[1] !== "of") folds.push(e + 1 + of[0].length - 2)
+  }
+  if (!folds.length) return s
+  folds.sort((a, b) => a - b)
+  let out = "", at = 0
+  for (const p of folds) { out += s.slice(at, p) + "of"; at = p + 2 }
+  return out + s.slice(at)
 }
 
 /** 첨자 정규화 — 공백 제거 후 미괄호 인자를 중괄호로 감싸고, 정본 토큰화용으로 분리 */
@@ -101,7 +125,7 @@ export function hwpEquationToLatex(equation: string): string {
   s = splitGluedWords(s.replace(/`/g, " "), ALIAS_WORDS).replace(/\s+/g, " ").trim()
   s = normalizeScripts(s)
   s = normalizeOperators(s)
-  s = normalizeWords(s)
+  s = foldRootOf(normalizeWords(s))
   // 미괄호 근호 지수("root n of {x}") — 정본 replaceRootOf는 중괄호 그룹만 인식
   s = s.replace(/\broot\s+(?!\{)(\S+)\s+of(?![A-Za-z0-9])/gi, "root { $1 } of")
 

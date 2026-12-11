@@ -47,3 +47,19 @@ describe("61차 수식: 대소문자를 가리지 않는 명령", () => {
     assert.match(md, /\\cdots/, md)
   })
 })
+
+describe("61차 수식: 점 이름 OF", () => {
+  it("of 예약어가 아니라 글자 OF (변환 표지가 새지 않는다)", async () => {
+    assert.equal(tex("rm bar OF = 3"), "\\overline{ OF } = 3")
+    assert.equal(tex("{bar{OF}}"), "\\overline{ OF }")
+    assert.equal(tex("=rm bar OE +rm bar OF"), "= \\overline{ OE } + \\overline{ OF }")
+    const md = await mdOfEquation("rm bar OF = 3")
+    assert.doesNotMatch(md, /HULK/, md)
+  })
+
+  it("root 지수 묶음 바로 뒤의 OF 는 대소문자 없이 of", () => {
+    assert.equal(tex("ROOT {3} OF {x}"), "\\sqrt[ 3 ]{ x }")
+    assert.equal(tex("root 3 OF x"), "\\sqrt[ 3 ]{ x }")
+    assert.equal(tex("root {root {2} OF {3}} OF {x}"), "\\sqrt[ \\sqrt[ 2 ]{ 3 }]{ x }")
+  })
+})
