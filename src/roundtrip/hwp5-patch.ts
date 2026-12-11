@@ -22,7 +22,7 @@ import { createRequire } from "module"
 import { parseHwp5Document, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
 import { unfilledClickHereGuide, isClickHereGuideText } from "../hwp5/body.js"
 import {
-  decompressStream, parseFileHeader, createParaTextState, appendParaText, readRecords,
+  decompressStream, parseFileHeader, createParaTextState, appendParaText, readRecords, parseDocInfo,
   TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_ID_MAPPINGS, TAG_DOC_CHAR_SHAPE,
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
@@ -65,6 +65,8 @@ interface CfbModule {
 
 // 본문 레코드 태그 — record.ts의 TAG_PARA_SHAPE(0x45)는 본문 맥락에선 LINE_SEG
 const TAG_PARA_LINE_SEG = 0x0045
+/** 새 평문 문단이 본뜰 문단 모양이 모두 문단 머리(개요·번호·글머리표) 있는 모양일 때의 건너뜀 사유 */
+export const NEW_PARA_HEADED = "블록 추가: 본뜰 문단 모양에 문단 번호·글머리표가 있어 미지원 (새 평문이 번호 문단이 되고 뒤 번호가 밀림)"
 
 /** 4바이트 ASCII → u32 컨트롤 ID ("tbl " → 0x74626c20) — parser.ts cid와 동일 */
 function cid(s: string): number {
@@ -491,9 +493,16 @@ export async function patchHwp(
   // 본문 문단 더하기·빼기 — 바로 앞 원문 블록(문단·표 담은 문단) 뒤가 새 문단 자리다
   let anchor: BodyAnchor | null = null, anchorBlock = -1
   const bodyEdited = new Set<SectionScan5>()
+  // 문단 모양의 문단 머리(개요·번호·글머리표): 새 문단은 문단 모양을 본뜨므로 머리 있는 모양을 본뜨면 새 평문이 번호 문단이 되고 뒤 번호가 밀린다
+  // (HWPX 구조 편집이 자동 번호 문단을 견본에서 빼는 것과 같다). DocInfo 를 못 읽으면 머리 없음으로 본다
+  const paraHeads = parseDocInfo(docInfoRead.map(r => ({ ...r, size: r.data.length }))).paraShapes.map(s => s.headType)
+  const headed = (p: ScanPara5): boolean => {
+    const d = scans[p.sectionIndex].records[p.headerIdx].data
+    return d.length >= 10 && (paraHeads[d.readUInt16LE(8)] ?? 0) > 0
+  }
   const plainBlock = (i: number): ScanPara5 | undefined => {
     const b = origBlocks[i], p = paraMap.get(i)?.para
-    return b?.type === "paragraph" && b.text && !b.style?.bold && p && p.kind === "body" && scans[p.sectionIndex].records[p.headerIdx].level === 0 ? p : undefined
+    return b?.type === "paragraph" && b.text && !b.style?.bold && p && p.kind === "body" && scans[p.sectionIndex].records[p.headerIdx].level === 0 && !headed(p) ? p : undefined
   }
   /** 같은 수준 제목 문단(컨트롤 없는 본문 맨 위) — 가까운 것부터 */
   const headingTemplateNear = (i: number, level: number): ScanPara5 | undefined => {
@@ -556,13 +565,15 @@ export async function patchHwp(
         }
       }
       const text = editedUnits[ei].kind === "text" && !hm ? newBlockText(editedUnits[ei].raw) : null
-      if (text && anchor && anchor.scan.safe && !coarse) {
-        // 새 문단이 앞 제목·굵은 문단 모양을 물려받으면 제목·굵은 글로 읽힌다 — 가까운 평문 문단 모양으로. 강조 조각은 서식만 다른 글자 모양
-        const missed = addBodyPara({ ...anchor, tpl: plainTemplateNear(anchorBlock, scans.indexOf(anchor.scan)) ?? anchor.tpl }, text, charBook)
+      // 새 문단이 앞 제목·굵은 문단 모양을 물려받으면 제목·굵은 글로 읽힌다. 가까운 평문 문단 모양으로. 강조 조각은 서식만 다른 글자 모양.
+      // 문단 머리(번호·글머리표) 있는 모양만 남으면 넣지 않는다. 새 평문이 "2." 번호 문단이 되어 뒤 번호를 민다
+      const tpl = text && anchor ? plainTemplateNear(anchorBlock, scans.indexOf(anchor.scan)) ?? anchor.tpl : undefined
+      if (text && anchor && tpl && !headed(tpl) && anchor.scan.safe && !coarse) {
+        const missed = addBodyPara({ ...anchor, tpl }, text, charBook)
         if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
         applied++; bodyEdited.add(anchor.scan); continue
       }
-      skipped.push({ reason: text ? "블록 추가: 앞 원문 블록을 못 찾아 미지원" : "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)", after: summarize(editedUnits[ei].raw) })
+      skipped.push({ reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
     }
   }
   for (const scan of bodyEdited) fixTopLevelLastMark(scan)
