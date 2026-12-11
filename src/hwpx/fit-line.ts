@@ -161,8 +161,11 @@ export function fitParagraph(text: string, font: string, pt: number, firstW: num
   return best && (best.r !== 100 || best.sp !== 0) ? { ratio: best.r, spacing: best.sp } : null
 }
 
-/** 글자 단위에서 줄을 끊어도 되는 자리 — 공백 뒤, 또는 목록 구분자(· , 、 /) 뒤. 낱말 가운데는 안 된다 */
-const LIST_BREAK = new Set([..."·,、/"])
+/**
+ * 글자 단위에서 줄을 끊어도 되는 자리 — 공백 뒤, 또는 목록 구분자(· , 、 /) 뒤. 낱말 가운데는 안 된다.
+ * 가운뎃점은 원고마다 글자가 달라 ㆍ(U+318D, 시행규칙 넷째 특수기호)·‧(U+2027)·․(U+2024)·∙(U+2219)도 같이 본다
+ */
+const LIST_BREAK = new Set([..."·,、/ㆍ‧․∙"])
 
 /**
  * 한 줄보다 긴 어절(공백 없는 가운뎃점 목록 "구(강남·강서·…·종로)가" 등)이 있는 문단 — 어절 단위면 한컴이 그 어절을 다음 줄로

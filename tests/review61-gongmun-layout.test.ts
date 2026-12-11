@@ -80,6 +80,22 @@ test("다. 고아 줄은 여유 폭과 실폭 둘 다에서 판정", () => {
   }
 })
 
+/**
+ * 라. (의심 확인) 글자 단위 줄 끝 허용 자리(목록 구분자)가 "· , 、 /" 뿐이라 가운뎃점으로 흔히 쓰는 ㆍ(U+318D, 시행규칙 넷째 특수기호)·
+ *     ‧(U+2027)·․(U+2024)·∙(U+2219) 목록은 구분자 뒤에서 끊지 못했다(같은 목록을 · 로 쓰면 끊음).
+ */
+test("라. ㆍ‧․∙ 가운뎃점 목록도 구분자 뒤에서 끊는다", () => {
+  const W = 32500, fc = faceClassForGen("휴먼명조")
+  const gu = ["강남", "강서", "광진", "금천", "동작", "서초", "성동", "성북", "영등포", "은평", "종로"]
+  for (const dot of ["ㆍ", "․", "‧", "∙"]) {
+    const text = `서대문구 계획서 기준 서울시와 11개 구(${gu.join(dot)})가 ChatGPT 기반 플랫폼을 SaaS로 사용`
+    const f = fitCharBreaks(text, "휴먼명조", 14, W, W, 90)
+    assert.ok(f, `${dot}: 글자 단위`)
+    const starts = simulateWrap(text, W, W, 1400, f!.ratio, "charAll", { faceClass: fc, spacingPct: f!.spacing }).starts.slice(1)
+    assert.ok(starts.every((i) => text[i - 1] === " " || text[i - 1] === dot), `${dot}: ${starts.map((i) => text.slice(i - 2, i + 2)).join(" ")}`)
+  }
+})
+
 test("가. 공백·목록 구분자 자리로 안 될 때만 긴 어절 안에서 끊고, 보통 어절은 쪼개지 않는다", () => {
   const W = 45000, fc = faceClassForGen("HY견고딕")
   const text = "市‧대학‧민간이 함께하는‘서울RISE위원회(서울혁신대학지원위원회)’구성 및 운영 계획을 올해 안에 수립하여 추진"
