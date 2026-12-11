@@ -5,7 +5,7 @@ import { blocksToMarkdown, flattenStructuredListItems } from "../table/builder.j
 import { normalize, normalizedSimilarity, similarity, similarityCost, textProfile, similarityUpperBound, type TextProfile } from "./text-diff.js"
 import { alignSequences } from "./align.js"
 import { KordocError } from "../utils.js"
-import type { IRBlock, IRTable, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
+import type { IRBlock, IRTable, IRCell, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
 
 /** 유사도 임계값 — 이 이상이면 modified, 미만이면 removed+added */
 const SIMILARITY_THRESHOLD = 0.4
@@ -95,7 +95,7 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[]): DiffResult {
 }
 
 /**
- * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글,
+ * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글·병합 크기,
  * 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록),
  * norm 은 유사도를 잴 정규화 글(표는 칸 글 이음, 각주 글과 하위 항목·각주 속 블록 글을 뒤에 이음), dims 는 표 칸 수
  */
@@ -105,8 +105,10 @@ function prepareBlock(block: IRBlock): ComparisonBlock {
   const listMarkdown = structuredList ? blocksToMarkdown([block]) : undefined
   const table = block.type === "table" ? block.table : undefined
   const own = normalize(text ?? (table ? tableText(table) : ""))
+  // 표 칸은 글과 병합 크기(1×1 이 아닐 때만): 종전엔 병합만 바뀐 표(<td colspan="2"> ↔ 빈 칸 둘)를 unchanged 로 냈다
+  const span = (cell: IRCell | undefined): string => cell && ((cell.colSpan ?? 1) !== 1 || (cell.rowSpan ?? 1) !== 1) ? `\u0004${cell.colSpan ?? 1},${cell.rowSpan ?? 1}` : ""
   const content = listMarkdown !== undefined ? `L${listMarkdown}`
-    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "")).join("\u0000")).join("\u0001")}`
+    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "") + span(cell)).join("\u0000")).join("\u0001")}`
     : `P${own}`
   // 구조 목록 마크다운은 각주·하위 항목을 이미 담는다. 그 밖엔 글 key 에 없던 것을 따로 더한다
   // (종전엔 각주·헤딩 단계·링크·목록 종류·부호 없는 목록 하위 항목만 바뀐 블록을 unchanged 로 냈다)
