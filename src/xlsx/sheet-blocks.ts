@@ -94,7 +94,18 @@ export function sheetToBlocks(
   }
 
   const rowCap = sheetRowCap(keepCols.length)
-  if (keepRows.length > rowCap) {
+  // 표 칸 예산(통합 문서 하나): 펼 격자(행 상한 안의 글 있는 행 × 열)가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를
+  // 넘으면 표를 세우지 않고 칸 글을 문단으로 낸다(HWP·HWPX 표와 같은 규칙). 종전엔 행마다 칸 하나를 열 r % 256 에 둔 시트(칸 7,812개)가
+  // 7,812행 × 256열 빈 칸 격자가 됐고 시트마다 곱해졌다(XLSX 163KB 시트 4개 20.5초·RSS 1.7GB). 칸 행을 만들기 전에 묻고, 문단으로 낼 때는
+  // 격자 행 상한으로 자르지 않는다(글자 예산 안에서 모든 행)
+  let refused: { area: string; filled: number } | undefined
+  if (textBudget) {
+    const tableRows = Math.min(keepRows.length, rowCap)
+    let filled = 0
+    for (let i = 0; i < tableRows; i++) rows.get(keepRows[i])!.forEach(v => { if (keepAnchoredEmptyCols || v !== "") filled++ })
+    if (!claimTableCells(textBudget.cells ??= newTableCellBudget(), tableRows * keepCols.length, filled)) refused = { area: `${tableRows}행 × ${keepCols.length}열`, filled }
+  }
+  if (!refused && keepRows.length > rowCap) {
     warnings.push({
       page: sheetIndex + 1,
       message: `시트 "${sheetName}": ${keepRows.length}행 × ${keepCols.length}열 중 앞 ${rowCap}행만 표로 냈습니다 (표 칸 상한 ${MAX_TABLE_CELLS})`,
@@ -106,9 +117,9 @@ export function sheetToBlocks(
   if (textBudget) {
     let kept = 0
     for (; kept < keepRows.length; kept++) {
-      const cells = rows.get(keepRows[kept])!
+      // 행의 칸 글 길이 합(남은 열 밖 칸은 빈 글이라 행 전체로 잰다: 문단으로 낼 때는 행 상한으로 자르지 않아 행 × 열로 돌면 커진다)
       let len = 0
-      for (const c of keepCols) len += cells[c]?.length ?? 0
+      rows.get(keepRows[kept])!.forEach(v => { len += v.length })
       if (len > textBudget.left) break
       textBudget.left -= len
     }
@@ -122,20 +133,15 @@ export function sheetToBlocks(
       keepRows.length = kept
       if (kept === 0) return blocks
     }
-    // 표 칸 예산(통합 문서 하나): 글 있는 행 × 열 격자가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를 넘으면
-    // 표를 세우지 않고 칸 글을 문단으로 낸다(HWP·HWPX 표와 같은 규칙, 글 손실 없음). 종전엔 행마다 칸 하나를 열 r % 256 에 둔 시트
-    // (칸 7,812개)가 7,812행 × 256열 빈 칸 격자가 됐고 시트마다 곱해졌다(XLSX 163KB 시트 4개 20.5초·RSS 1.7GB). 칸 행을 만들기 전에 묻는다
-    let filled = 0
-    for (const r of keepRows) rows.get(r)!.forEach(v => { if (keepAnchoredEmptyCols || v !== "") filled++ })
-    if (!claimTableCells(textBudget.cells ??= newTableCellBudget(), keepRows.length * keepCols.length, filled)) {
-      warnings.push({
-        page: sheetIndex + 1,
-        message: `시트 "${sheetName}": 표 격자(${keepRows.length}행 × ${keepCols.length}열)가 글 있는 칸 ${filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 ${SHEET_TABLE_REFUSED}`,
-        code: "TRUNCATED_TABLE",
-      })
-      for (const r of keepRows) rows.get(r)!.forEach(v => { if (v !== "") blocks.push({ type: "paragraph", text: v, pageNumber: sheetIndex + 1 }) })
-      return blocks
-    }
+  }
+  if (refused) {
+    warnings.push({
+      page: sheetIndex + 1,
+      message: `시트 "${sheetName}": 표 격자(${refused.area})가 글 있는 칸 ${refused.filled}개의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 ${SHEET_TABLE_REFUSED}`,
+      code: "TRUNCATED_TABLE",
+    })
+    for (const r of keepRows) rows.get(r)!.forEach(v => { if (v !== "") blocks.push({ type: "paragraph", text: v, pageNumber: sheetIndex + 1 }) })
+    return blocks
   }
   // 병합 — 남은 행·열로 줄인다. 머리가 빈 행·열(빠진 줄)에 있으면 병합 안 첫 남은 칸이 머리가 되고, 남은 칸이 없으면 병합을 버린다
   // (시트 전체를 덮는 병합 하나가 칸 수만큼 키를 만들지 않게 남은 행·열만 돈다).

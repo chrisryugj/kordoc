@@ -87,6 +87,21 @@ test("XLS 도 같은 예산: 행마다 칸 하나인 시트는 표 대신 칸 �
   assert.equal(lines[1000], "1000")
 })
 
+test("예산에 걸려 문단으로 낼 때는 격자 행 상한(칸 200만 ÷ 열 수)으로 행을 자르지 않는다", () => {
+  // 먼 열(16,381)에 빈 칸이 있는 시트를 빈 열 유지(keepTrailingEmptyCols)로 읽으면 열 16,382개 격자라 행 상한이 122행이다
+  // (코퍼스 web006_cts820_file.xlsx 꼴: 종전엔 122행 × 16,382열 표, 마크다운 1,799만 자, 뒤 147행은 잘림)
+  const rows = new Map<number, string[]>()
+  for (let r = 0; r < 300; r++) rows.set(r, [`행${r + 1}`])
+  rows.get(0)![16381] = ""
+  const warnings: ParseWarning[] = []
+  const blocks = sheetToBlocks("넓은 시트", rows, 16381, [], 0, warnings, true, { left: MAX_SHEET_TEXT })
+  assert.equal(blocks.some(b => b.type === "table"), false)
+  const paras = blocks.filter(b => b.type === "paragraph").map(b => b.text)
+  assert.equal(paras.length, 300, "300행 모두")
+  assert.equal(paras[299], "행300")
+  assert.equal(warnings.some(w => /앞 122행만/.test(w.message)), false, "행 상한 잘림 경고 없음")
+})
+
 test("통합 문서 표 칸 누계가 상한에 닿으면 다음 시트 표는 문단으로 낸다(누계 예산은 시트끼리 함께 쓴다)", () => {
   const rows = new Map<number, string[]>([[0, ["가", "나"]], [1, ["다", "라"]]])
   const warnings: ParseWarning[] = []
