@@ -717,6 +717,11 @@ function extractDrawTextStory(drawTextNode: Node, blocks: IRBlock[], ctx: WalkCt
           if (info.footnoteBlocks) block.footnoteBlocks = info.footnoteBlocks
           // 미기입 누름틀 안내문은 본문 문단처럼 안내문 표시 span 으로 — 마크다운에서 빠지고 IR 글엔 남는다
           if (info.placeholderSpans) block.spans = withPrefixSpan(info.placeholderSpans, ph?.prefix)
+          // 목차 항목(채움 탭 + 쪽 번호 줄)은 본문 문단과 같게 표시 — 글자 크기 제목 판정(detectHwpxHeadings)이 "##" 으로 올리지 않는다
+          if (info.tocEntry) {
+            TOC_ENTRY_BLOCKS.add(block)
+            for (const line of text.split("\n")) if (line.trim()) ctx.shared.tocTexts.add(line.trim())
+          }
           blocks.push(block)
         }
         // 글상자 안 문단에 포함된 표/도형도 재귀 처리 — 조직도용 "글상자 안 표" 보존
