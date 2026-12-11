@@ -66,6 +66,8 @@ interface CfbModule {
 
 // 본문 레코드 태그 — record.ts의 TAG_PARA_SHAPE(0x45)는 본문 맥락에선 LINE_SEG
 const TAG_PARA_LINE_SEG = 0x0045
+/** 표를 띄운 문단의 글 바로 뒤(표 앞)에 넣은 새 문단이 레코드로는 그 문단 뒤(표 뒤)에 들어갔을 때의 부분 적용 사유 */
+export const NEW_PARA_AFTER_TABLE = "블록 추가: 표를 띄운 문단의 글 뒤에 넣은 문단은 그 문단의 표 뒤에 들어갑니다 (표는 앞 문단에 붙은 개체라 그 앞에 넣을 수 없음)"
 /** 새 평문 문단이 본뜰 문단 모양이 모두 문단 머리(개요·번호·글머리표) 있는 모양일 때의 건너뜀 사유 */
 export const NEW_PARA_HEADED = "블록 추가: 본뜰 문단 모양에 문단 번호·글머리표가 있어 미지원 (새 평문이 번호 문단이 되고 뒤 번호가 밀림)"
 
@@ -550,11 +552,21 @@ export async function patchHwp(
     const t = tableMap.get(u.blockIdx)
     return t ? anchorAfterHost(scans[t.sectionIndex], t.hostIdx, scans[t.sectionIndex].paras) : null
   }
+  // 표를 띄운 문단: 파서는 그 문단 글 뒤에 표 블록을 낸다. 문단 글 바로 뒤(표 블록 앞)에 넣은 새 문단도 레코드로는 그 문단(표 컨트롤
+  // 포함) 뒤에만 들어가 다시 읽으면 표 뒤에 온다. 자리가 다르다고 부분 적용으로 알린다
+  const hostLastTable = new Map<string, number>()
+  for (const [bi, t] of tableMap) { const k = `${t.sectionIndex}:${t.hostIdx}`; hostLastTable.set(k, Math.max(hostLastTable.get(k) ?? -1, bi)) }
+  const pastTables = (u: OrigUnit): boolean => {
+    const p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
+    return !!p && (hostLastTable.get(`${p.sectionIndex}:${p.headerIdx}`) ?? -1) > u.blockIdx
+  }
+  let anchorPast = false
+  const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reason: NEW_PARA_AFTER_TABLE, after: summarize(raw), partial: true }) }
   for (const [oi, ei] of pairs) {
     if (oi !== null && ei !== null) {
       const orig = origUnits[oi]
       const edited = editedUnits[ei]
-      anchor = anchorOf(orig); anchorBlock = orig.blockIdx
+      anchor = anchorOf(orig); anchorBlock = orig.blockIdx; anchorPast = pastTables(orig)
       if (orig.raw === edited.raw) continue
       // 거친 정렬은 가운데를 자리대로 짝짓는다. 종류나 글이 크게 다른 짝은 한 칸 밀린 짝일 수 있어 건너뛴다 (HWPX 와 같다)
       if (coarse && coarsePairDoubtful(orig, edited)) {
@@ -564,7 +576,7 @@ export async function patchHwp(
       applied += modifyUnit5(oi, orig, edited, ctx, unitKeys, origUnits)
     } else if (oi !== null) {
       const u = origUnits[oi], p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
-      anchor = anchorOf(u); anchorBlock = u.blockIdx
+      anchor = anchorOf(u); anchorBlock = u.blockIdx; anchorPast = pastTables(u)
       if (p && !coarse && deleteBodyPara(scans[p.sectionIndex], p)) { applied++; bodyEdited.add(scans[p.sectionIndex]); continue }
       skipped.push({ reason: "블록 삭제는 미지원 (v1), 원본 유지", before: summarize(u.raw) })
     } else if (ei !== null) {
@@ -575,6 +587,7 @@ export async function patchHwp(
         if (nt && tpl && tpl.sectionIndex === scans.indexOf(anchor.scan)) {
           const missed = addBodyPara({ ...anchor, tpl }, nt, charBook)
           if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
+          notePast(editedUnits[ei].raw)
           applied++; bodyEdited.add(anchor.scan); continue
         }
       }
@@ -585,6 +598,7 @@ export async function patchHwp(
       if (text && anchor && tpl && !headed(tpl) && anchor.scan.safe && !coarse) {
         const missed = addBodyPara({ ...anchor, tpl }, text, charBook)
         if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
+        notePast(editedUnits[ei].raw)
         applied++; bodyEdited.add(anchor.scan); continue
       }
       skipped.push({ reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
