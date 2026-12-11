@@ -7,6 +7,24 @@ import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
 
+// 옵션 값은 렌더 전에 옵션 이름을 적어 거절한다. 종전엔 --max-width abc·0·-100 이 래스터에서 "문서 처리 중 오류" 로만 끝났고,
+// --padding -5000 은 1×1 화소 조각을 썼고, --reflow-mode charall(오타)은 말없이 keep 으로 돌았다
+function maxWidthOption(v: unknown): number | undefined {
+  if (v === undefined) return undefined
+  const n = Number(v)
+  if (!/^\d+$/.test(String(v)) || !Number.isSafeInteger(n) || n < 1) throw new KordocError(`--max-width 는 1 이상의 정수(px)여야 합니다: ${v}`)
+  return n
+}
+function paddingOption(v: unknown): number {
+  const n = Number(v)
+  if (String(v).trim() === "" || !Number.isFinite(n) || n < 0) throw new KordocError(`--padding 은 0 이상의 수(pt)여야 합니다: ${v}`)
+  return n
+}
+function reflowModeOption(v: unknown): "keep" | "charAll" {
+  if (v !== "keep" && v !== "charAll") throw new KordocError(`--reflow-mode 는 keep|charAll 중 하나: ${v}`)
+  return v
+}
+
 export function registerRenderCommands(program: Command): void {
   program
     .command("render <file>")
@@ -33,6 +51,7 @@ export function registerRenderCommands(program: Command): void {
         const fmt: string = opts.format ?? (rootOpts.format && rootOpts.format !== "markdown" ? rootOpts.format : "svg")
         const pages: string | undefined = opts.pages ?? rootOpts.pages
         if (!["svg", "html", "png", "jpeg", "pdf"].includes(fmt)) throw new KordocError(`--format 은 svg|html|png|jpeg|pdf 중 하나: ${fmt}`)
+        const maxWidthPx = maxWidthOption(opts.maxWidth), reflowMode = reflowModeOption(opts.reflowMode)
         const highlights = opts.highlight ? String(opts.highlight).split(",") : undefined
         const absPath = resolve(file)
         const stem = file.replace(/\.hwpx?$/i, "")
@@ -43,7 +62,7 @@ export function registerRenderCommands(program: Command): void {
           createOutputGuard([absPath])([outPath])
           const { renderHwpxToSvg } = await import("../render/index.js")
           const buffer = await readInputFile(absPath)
-          const result = await renderHwpxToSvg(toArrayBuffer(buffer), { highlights, reflow: opts.reflow, reflowMode: opts.reflowMode, password: rootOpts.password })
+          const result = await renderHwpxToSvg(toArrayBuffer(buffer), { highlights, reflow: opts.reflow, reflowMode, password: rootOpts.password })
           mkdirSync(dirname(outPath), { recursive: true })
           writeFileSync(outPath, result.svg, "utf-8")
           if (!silent) {
@@ -54,8 +73,8 @@ export function registerRenderCommands(program: Command): void {
         }
         const { renderDocument } = await import("../render/index.js")
         const { scene, assets } = await renderDocument(absPath, {
-          format: fmt as "svg" | "html" | "png" | "jpeg" | "pdf", pages, highlights, reflow: opts.reflow, reflowMode: opts.reflowMode,
-          maxWidthPx: opts.maxWidth ? Number(opts.maxWidth) : undefined, title: opts.title, browserExecutablePath: opts.browser, password: rootOpts.password,
+          format: fmt as "svg" | "html" | "png" | "jpeg" | "pdf", pages, highlights, reflow: opts.reflow, reflowMode,
+          maxWidthPx, title: opts.title, browserExecutablePath: opts.browser, password: rootOpts.password,
         })
         const ext = fmt === "jpeg" ? "jpg" : fmt
         const written: string[] = []
@@ -111,10 +130,11 @@ export function registerRenderCommands(program: Command): void {
         if (!outDir) throw new KordocError("--out-dir 이 필요합니다 (crop 은 파일 여러 개를 냅니다)")
         const types = String(opts.target).split(",").map((t: string) => t.trim()).filter(Boolean)
         for (const t of types) if (!["table", "image", "paragraph", "shape"].includes(t)) throw new KordocError(`--target 유형 오류: ${t}`)
+        const paddingPt = paddingOption(opts.padding), maxWidthPx = maxWidthOption(opts.maxWidth), reflowMode = reflowModeOption(opts.reflowMode)
         const { extractRenderedRegions } = await import("../render/index.js")
         const regions = await extractRenderedRegions(resolve(file), {
           types: types as Array<"table" | "image" | "paragraph" | "shape">, format: fmt as "png" | "jpeg", pages,
-          paddingPt: Number(opts.padding) || 0, maxWidthPx: opts.maxWidth ? Number(opts.maxWidth) : undefined, reflow: opts.reflow, reflowMode: opts.reflowMode,
+          paddingPt, maxWidthPx, reflow: opts.reflow, reflowMode,
         })
         const dir = resolve(outDir)
         const ext = fmt === "jpeg" ? "jpg" : "png"
@@ -157,8 +177,9 @@ export function registerRenderCommands(program: Command): void {
         if (policy !== "none" && !outDir) throw new KordocError("--visual 은 crop 파일을 내므로 --out-dir 이 필요합니다")
         const cropFmt = String(opts.cropFormat)
         if (!["png", "jpeg"].includes(cropFmt)) throw new KordocError(`--crop-format 은 png|jpeg: ${cropFmt}`)
+        const paddingPt = paddingOption(opts.padding)
         const { extractTables } = await import("../table/visual.js")
-        const tables = await extractTables(resolve(file), { policy: policy as "none" | "non-tabular" | "non-tabular-and-uncertain" | "all", format: cropFmt as "png" | "jpeg", paddingPt: Number(opts.padding) || 0 })
+        const tables = await extractTables(resolve(file), { policy: policy as "none" | "non-tabular" | "non-tabular-and-uncertain" | "all", format: cropFmt as "png" | "jpeg", paddingPt })
         const dir = outDir ? resolve(outDir) : undefined
         const ext = cropFmt === "jpeg" ? "jpg" : "png"
         // 같은 id 를 여러 표가 쓰는 문서(hp:tbl id 가 모두 "0")는 이름이 겹친다: 뒤 조각에 _2·_3 을 붙인다(MCP extract_tables 와 같은 규칙).

@@ -687,8 +687,9 @@ export function registerGenerateCommands(program: Command): void {
         process.exit(1)
       }
       const maskChar: string = opts.maskChar ?? "●"
-      try { redactText("", { maskChar }) } catch (err) {
-        process.stderr.write(`[kordoc] ${sanitizeError(err)}\n`)
+      // 라이브러리 규칙으로 보고 옵션 이름을 적어 거절한다(MCP mask_char 와 같은 안내). 종전엔 "문서 처리 중 오류가 발생했습니다" 로만 끝났다
+      try { redactText("", { maskChar }) } catch {
+        process.stderr.write(`[kordoc] --mask-char ${JSON.stringify(maskChar)} 는 쓸 수 없습니다. 가린 자리가 다시 번호·전자우편으로 읽히지 않게 영숫자·공백·구분 기호(| \\ < > & " ' . _ - @ + : / , ;)가 아닌 보이는 1글자를 주세요(기본 ●, 예: ■ ○ *)\n`)
         process.exit(1)
       }
       if (output && files.length > 1) {

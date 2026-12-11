@@ -12,7 +12,8 @@
 
 import JSZip from "jszip"
 import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "./parser-shared.js"
-import { precheckZipSize, toArrayBuffer } from "../utils.js"
+import { KordocError, precheckZipSize, toArrayBuffer } from "../utils.js"
+import { detectFormat, detectZipFormat } from "../detect.js"
 import { MAX_COLS } from "../table/builder.js"
 import { normalizeAnchor, normalizeRowAnchor } from "./gen-profile.js"
 import type { FormatProfile, TableProfile, CellProfile, BorderFillDef, BorderDef, CharPrDef } from "./gen-profile.js"
@@ -269,6 +270,11 @@ function pick<T>(map: Map<string, T>, keys: Set<string>): Record<string, T> {
  */
 export async function hwpxToProfile(input: ArrayBuffer | Buffer): Promise<FormatProfile> {
   const buf = input instanceof ArrayBuffer ? input : toArrayBuffer(input)
+  // HWPX 가 아닌 입력(XLSX·DOCX·PDF·HWP 등)은 형식을 알려 거절한다(MCP patch_document 와 같은 판정: ZIP 은 내부 구조로 세분화,
+  // 판별 못 하는 ZIP 은 종전대로 읽는다). 종전엔 표 0개 프로필을 써 성공으로 끝났다(CLI profile·MCP extract_profile)
+  let format: string = detectFormat(buf)
+  if (format === "hwpx") { const z = await detectZipFormat(buf); if (z !== "unknown") format = z }
+  if (format !== "hwpx") throw new KordocError(`서식 프로필은 HWPX 견본에서만 뽑습니다 (감지된 포맷: ${format}). 한글에서 HWPX 로 저장해 넘기세요`)
   precheckZipSize(buf, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES) // 파싱 경로와 같은 ZIP bomb 가드
   const zip = await JSZip.loadAsync(buf)
   const parser = createXmlParser()
