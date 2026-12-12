@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- HWP·HWPX 안 OLE 엑셀 개체(`charts` 옵션): 4.25.80 의 시트 표 칸 예산을 개체마다 자기 통합 문서 것으로 새로 만들어 바깥 문서의 표 칸 예산(문서 하나 200만 칸)에 들지 않았다. 엑셀 개체가 여럿이면 표 칸이 개체 수만큼 곱해져, 4,000행 × 256열 격자 시트(글 있는 칸 16,000개) 개체 넷을 단 HWPX 284KB 가 표 4개·409만 6천 칸·11.0초·RSS 1.26GB 였다(HWP 1.9MB 도 같다). 바깥 문서 예산을 OLE 엑셀 파싱(`parseXlsDocumentSync`)에 넘겨 같이 쓴다: 표 1개(102만 4천 칸)와 개체마다 캡션 줄 + 칸 글 줄 문단 셋(글은 그대로), 3.0초·RSS 648MB, 문서 TRUNCATED_TABLE 경고 "표 3개는". 코퍼스 HWP·HWPX 4,165건 parse(`charts` 켬) 결과는 같다
+
 ### Docs
 
 - 문체 검수 적용 범위 문서에 업무보고(`ministry`)를 적었다. 코드(`usesGaejosikMunche`)는 업무보고에도 문체 검수를 켜는데 문서는 보고서·계획서·개조식만 적었다(#334)

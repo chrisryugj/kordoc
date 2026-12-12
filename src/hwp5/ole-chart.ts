@@ -40,7 +40,8 @@ export function oleObjectBlocks(data: Buffer | undefined, warnings?: ParseWarnin
   try {
     const out: IRBlock[] = []
     let sheet = ""
-    const r = parseXlsDocumentSync(data!.subarray(4))
+    // 시트 표는 바깥 문서의 표 칸 예산을 함께 쓴다: 개체마다 새 예산이면 엑셀 개체 수만큼 곱해졌다
+    const r = parseXlsDocumentSync(data!.subarray(4), undefined, budget)
     // 표 칸 예산에 걸려 표 대신 칸 글 문단을 낸 시트는 캡션 줄과 칸 글 줄을 문단 하나로 낸다(표만 고르면 그 시트 글이 빠진다.
     // 칸 글이 수십만 줄이어도 블록은 시트마다 하나라 부른 쪽이 펼쳐 넣어도 된다)
     const refused = new Set((r.warnings ?? []).filter(w => w.code === "TRUNCATED_TABLE" && w.message.endsWith(SHEET_TABLE_REFUSED)).map(w => w.page))
