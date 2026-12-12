@@ -185,7 +185,10 @@ export function smartArtBlocks(xml: string, pageNumber?: number): IRBlock[] {
   for (const cxn of cxnList ? childrenByLocalName(cxnList, "cxn") : []) {
     if ((cxn.getAttribute("type") ?? "parOf") !== "parOf") continue
     const src = cxn.getAttribute("srcId") ?? ""
-    kids.set(src, [...(kids.get(src) ?? []), { id: cxn.getAttribute("destId") ?? "", ord: Number(cxn.getAttribute("srcOrd") ?? 0) }])
+    // 제자리에 더한다: 연결마다 배열을 펼쳐 복사하면 한 부모를 가리키는 연결 32만 개가 118초였다(제곱)
+    let list = kids.get(src)
+    if (!list) kids.set(src, (list = []))
+    list.push({ id: cxn.getAttribute("destId") ?? "", ord: Number(cxn.getAttribute("srcOrd") ?? 0) })
   }
   const seen = new Set<string>()
   const build = (id: string, depth: number): IRBlock[] => {
