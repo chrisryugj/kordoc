@@ -532,7 +532,7 @@ export interface RenderHwp5Options extends RenderSvgOptions {
 
 /**
  * 레코드 단위 렌더 — 컨테이너를 이미 연 호출자(테스트·재사용)용. `secRecords` 의 null 구역은 생략.
- * 이미지는 참조된 BinData 만 dataURI 로 싣는다(HWPX 경로와 같은 장당·누적 한도).
+ * 이미지는 참조된 BinData 만 원본 바이트로 싣는다(HWPX 경로와 같은 장당·누적 한도, data URI 는 쪽 조립 때).
  */
 export function renderHwp5Records(
   docInfo: HwpDocInfo | null,
@@ -561,7 +561,9 @@ export function renderHwp5Records(
     if (overPixels) { warnings.push(overPixels); return ref }
     if (totalImgBytes + entry.data.length > MAX_TOTAL_IMAGE_BYTES) { warnings.push(`이미지 누적 ${Math.round(MAX_TOTAL_IMAGE_BYTES / 1048576)}MB 한도 초과 — 이후 생략`); return ref }
     totalImgBytes += entry.data.length
-    images.set(ref, { dataUri: `data:${detectImageMime(entry.data) ?? "image/jpeg"};base64,${entry.data.toString("base64")}` })
+    // 원본 바이트만 든다(data URI 는 쪽 조립 때). 더 큰 버퍼의 조각이면 떼어 들어 장면이 문서 파일 버퍼를 붙잡지 않게 한다
+    const bytes = entry.data.byteLength < entry.data.buffer.byteLength ? new Uint8Array(entry.data) : entry.data
+    images.set(ref, { bytes, mime: detectImageMime(entry.data) ?? "image/jpeg" })
     return ref
   }
   const roots: SectionRoot[] = []

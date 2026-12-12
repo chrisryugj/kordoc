@@ -222,7 +222,8 @@ export interface LaidOutDocument {
 
 /**
  * 문서를 한 번 조판해 두고 쪽 SVG 를 그때그때 꺼낸다. renderDocumentToScene 은 부를 때마다 문서 전체를 다시 조판하므로
- * 쪽을 몇 장씩 나눠 그리는 미리보기는 이것을 들고 있는다(쪽 버퍼·그림 심볼은 이미 메모리에 있어 조립만 한다).
+ * 쪽을 몇 장씩 나눠 그리는 미리보기는 이것을 들고 있는다(쪽 버퍼·그림 원본은 이미 메모리에 있어 조립만 한다. 그림 data URI 는
+ * 꺼내는 쪽이 쓰는 그림만 그때 만든다).
  */
 export async function layoutDocument(input: RenderInput, options: Omit<SceneRenderOptions, "pages"> = {}): Promise<LaidOutDocument> {
   const buffer = await loadBuffer(input)

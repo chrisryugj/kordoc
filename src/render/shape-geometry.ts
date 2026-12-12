@@ -2,6 +2,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { elements, ln, num, type ParaObj } from "./para-model.js"
 import { docColor } from "./head-styles.js"
+import type { RenderImage, SvgDef } from "./svg-content.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 const esc = (s: string): string => s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
@@ -77,8 +78,8 @@ export function objectGeometry(el: Element, x: number, y: number, w: number, h: 
   return { x: fx, y: fy, w, h, bbox: rotatedBounds({ x: fx, y: fy, w, h }, [rotation]), rotation, transform: `rotate(${angle} ${pt(cx)} ${pt(cy)})` }
 }
 
-interface PaintImage { dataUri: string; paintId?: string }
-function shapeFill(el: Element, defs: string[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void): string {
+interface PaintImage extends RenderImage { paintId?: string }
+function shapeFill(el: Element, defs: SvgDef[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void): string {
   const brush = findChildByLocalName(el, "fillBrush")
   const win = brush && findChildByLocalName(brush, "winBrush")
   const face = win?.getAttribute("faceColor")
@@ -114,7 +115,8 @@ function shapeFill(el: Element, defs: string[], images: Map<string, PaintImage>,
     const id = `paint${defs.length}`
     // Embed in the paint definition; standalone page assembly can discard unused
     // image symbols without accidentally removing a pattern's referenced image.
-    defs.push(`<pattern id="${id}" width="1" height="1" patternContentUnits="objectBoundingBox"><image href="${esc(loaded.dataUri)}" width="1" height="1" preserveAspectRatio="none"/></pattern>`)
+    // 무늬도 그림 원본만 가리키고 data URI 는 쪽 조립 때 만든다(svgDefText. data URI 글자는 XML 이스케이프할 것이 없다)
+    defs.push({ image: loaded, head: `<pattern id="${id}" width="1" height="1" patternContentUnits="objectBoundingBox"><image href="`, tail: `" width="1" height="1" preserveAspectRatio="none"/></pattern>` })
     loaded.paintId = id
     return `url(#${id})`
   }
@@ -122,7 +124,7 @@ function shapeFill(el: Element, defs: string[], images: Map<string, PaintImage>,
 }
 
 /** local — 묶음 안 개체를 원본(orgSz) 좌표로 그린다(배율·회전은 바깥 renderingInfo 행렬 그룹이 맡는다) */
-export function shapeGeometry(o: ParaObj, boxX: number, boxY: number, defs: string[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void, local = false): ObjectGeometry & { svg: string } {
+export function shapeGeometry(o: ParaObj, boxX: number, boxY: number, defs: SvgDef[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void, local = false): ObjectGeometry & { svg: string } {
   const el = o.el, org = findChildByLocalName(el, "orgSz"), cur = findChildByLocalName(el, "curSz")
   const ow = num(org, "width"), oh = num(org, "height")
   const w = (local ? ow : num(cur, "width")) || ow || num(cur, "width") || o.width

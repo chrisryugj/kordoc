@@ -59,9 +59,10 @@ export interface Ctx {
   page: number
   geom: PageGeom
   styles: RenderStyles
-  images: Map<string, { dataUri: string; symId?: string; orgW?: number; orgH?: number }>
-  /** 이미지 심볼 defs — dataURI는 여기 1회만, 본문은 <use> 참조 (occurrence당 재emit 금지) */
-  defs: string[]
+  images: Map<string, RenderImage>
+  /** defs(칸 잘라 내기·그라데이션·그림 심볼·그림 채움). 그림은 심볼 하나로 두고 본문은 <use> 참조 (occurrence당 재emit 금지).
+   *  그림 항목은 원본 바이트만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
+  defs: SvgDef[]
   /** 검색어 형광펜 (소문자 정규화, 빈 문자열 제거) */
   highlights: string[]
   /** 문단 번호 카운터 — 그리는 순서(문서 순서)로 센다. 전 구역 공유 */
@@ -86,6 +87,27 @@ export interface Ctx {
   regionRotations: Array<RegionRotation | Affine>
 }
 export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean }
+
+/** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다 */
+export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number }
+
+/**
+ * 그림을 싣는 defs 항목(그림 심볼·그림 채움 무늬): 조립할 때 head + data URI + tail 로 푼다.
+ * symbol 은 그림 심볼 id(binN)로, 쪽 조립이 그 쪽 본문이 쓰는 심볼만 고른다. 그림 채움 무늬는 없다(종전처럼 쪽마다 싣는다)
+ */
+export interface ImageDef { head: string; image: RenderImage; tail: string; symbol?: string }
+export type SvgDef = string | ImageDef
+
+/** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
+export function imageDataUri(img: RenderImage): string {
+  const b = img.bytes
+  return `data:${img.mime};base64,${Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64")}`
+}
+
+/** defs 항목 → SVG 글. 그림 항목은 여기서 data URI 를 만든다(uri 를 주면 그 글) */
+export function svgDefText(d: SvgDef, uri?: (img: RenderImage) => string): string {
+  return typeof d === "string" ? d : d.head + (uri ?? imageDataUri)(d.image) + d.tail
+}
 
 export const pt = (u: number): string => String(Math.round(u) / 100)
 /** HWPUNIT → pt (소수 둘째 자리) */

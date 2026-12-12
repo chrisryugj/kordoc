@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 구성 검수 적용 범위 문서(`docs/gongmun-logic.md`)에 광진구 보고서를 적었다(#336)
 - `htmlTables` 와 `tableFormat` 충돌은 `htmlTables: true` 일 때만이라고 고쳐 적었다(워커 프로토콜·사용법 한·영·타입 주석). `htmlTables: false` 와 `tableFormat: "gfm"` 은 원래 함께 된다(#337)
 
+### Performance
+
+- 렌더 조판 장면(`layoutDocument`, `renderDocumentToScene`·`renderDocument` 도 같은 단계): 그림을 읽자마자 base64 data URI 로 풀어 그림 심볼에 넣고 장면이 그 글(그림 바이트의 1.33배)을 들고 있었다. 쪽 SVG 를 처음 꺼낼 때는 쓰는 심볼을 고르는 정규식이 쓰지 않는 심볼까지 모두 힙으로 펼쳐 한 벌을 더 들었다. 장면은 그림 원본 바이트만 들고, data URI 는 쪽 SVG·세로 스택 SVG·한 문서 HTML 을 조립할 때 그 쪽이 쓰는 그림만 만든다(그림 채움 무늬는 종전처럼 쪽마다). 바로 앞에 조립한 쪽의 data URI 만 들어 두어 모든 쪽에 같은 그림이 있는 문서도 쪽마다 base64 를 다시 만들지 않는다. 그림 많은 96MB HWP(5쪽, 그림 21장, 세 번 잰 값): `layoutDocument` 뒤 남은 메모리(힙 + 바깥) 117MB → 97MB·RSS 약 800MB → 725MB, 첫 쪽 SVG 뒤 RSS 약 890MB → 745MB, 첫 쪽 SVG(1,067만 자) 9~14ms → 2ms, 전 쪽 SVG 91~114ms → 94~106ms. 조판 중 최고 RSS(약 1.46GB)는 HWP → HWPX 변환 단계가 차지해 그대로다. 16,384쪽 모두 3.9MB 그림인 HWP 10MB 의 전 쪽 SVG 65.7초 → 69.2초. 출력은 바이트까지 같다: 코퍼스 HWP·HWPX 4,165건(그림 든 문서 1,569건, 21,558쪽)의 `layoutDocument` 쪽 SVG, 그림 든 문서의 `renderDocumentToScene`·세로 스택 SVG(HWPX)·HWP 레코드 어댑터·한 문서 HTML 해시가 모두 같다
+
 ## [4.25.81] - 2026-12-12
 
 ### Fixed

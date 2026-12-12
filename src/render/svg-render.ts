@@ -43,7 +43,7 @@ import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBound
 import { anchorObject, linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
-import { escapeXml, pt, ptNum, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, MAX_SVG_CHARS, type PageGeom, type Ctx, type PaintJob } from "./svg-content.js"
+import { escapeXml, pt, ptNum, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, MAX_SVG_CHARS, svgDefText, imageDataUri, type PageGeom, type Ctx, type PaintJob, type RenderImage, type SvgDef } from "./svg-content.js"
 export { escapeXml } from "./svg-content.js"
 export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, type ParaModel, type ExtentMemo } from "./para-model.js"
 
@@ -352,14 +352,17 @@ function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number
  * occurrence마다 dataURI를 재emit하면 반복 참조 문서에서 SVG 문자열이 기하급수로
  * 커져 RangeError/OOM (소형 입력 DoS). viewBox 100×100 + preserveAspectRatio none
  * 이라 <use width/height>가 기존 <image width/height> stretch와 동일하게 스케일된다.
+ * 심볼은 그림 원본만 가리키고 data URI 는 쪽 조립 때 만든다(svgDefText): 장면이 그림을 base64 로 풀어 들면
+ * 그림 많은 96MB HWP 하나를 짜 두기만 해도 그림 바이트의 1.33배를 쥐었다
  */
-function imageSymbol(loaded: { dataUri: string; symId?: string }, ctx: Ctx): string {
+function imageSymbol(loaded: RenderImage, ctx: Ctx): string {
   if (!loaded.symId) {
     loaded.symId = `bin${ctx.defs.length}`
-    ctx.defs.push(
-      `<symbol id="${loaded.symId}" viewBox="0 0 100 100" preserveAspectRatio="none">` +
-      `<image width="100" height="100" preserveAspectRatio="none" href="${loaded.dataUri}"/></symbol>`,
-    )
+    ctx.defs.push({
+      symbol: loaded.symId, image: loaded,
+      head: `<symbol id="${loaded.symId}" viewBox="0 0 100 100" preserveAspectRatio="none"><image width="100" height="100" preserveAspectRatio="none" href="`,
+      tail: `"/></symbol>`,
+    })
   }
   return loaded.symId
 }
@@ -913,13 +916,13 @@ function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: 
 /** 내부 렌더 산출 — 구역별 페이지 버퍼 + 공유 defs·region. 세로 스택/페이지별 SVG 조립의 공통 입력 */
 export interface InternalRender {
   sections: RenderedSection[]
-  defs: string[]
+  defs: SvgDef[]
   warnings: string[]
   stats: Ctx["stats"]
   regions: RenderRegion[]
 }
 
-/** 이미지 참조(binaryItemIDRef) → dataURI (심볼 id 는 렌더 중 발급) */
+/** 이미지 참조(binaryItemIDRef) → 그림 원본(바이트·MIME). 심볼 id 는 렌더 중 발급, data URI 는 쪽 조립 때 */
 export type RenderImages = Ctx["images"]
 
 /** 렌더할 구역 DOM — HWPX section*.xml 또는 HWP5 어댑터가 합성한 동형 DOM (hwp5-scene) */
@@ -1096,7 +1099,7 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
       break
     }
     totalImgBytes += bytes.length
-    images.set(ref, { dataUri: `data:${sniffMime(href, bytes)};base64,${Buffer.from(bytes).toString("base64")}` })
+    images.set(ref, { bytes, mime: sniffMime(href, bytes) })
   }
 
   // 구역 XML → DOM. 조판 캐시 없는 구역은 reflow 옵션이 없으면 생략
@@ -1174,7 +1177,7 @@ export async function renderHwpxToSvg(input: ArrayBuffer | Uint8Array, options?:
 
   // width/height는 pt 단위 명시 — 단위 없는 px로 두면 A4 실물(96dpi 기준)보다 25% 작게 보인다 (v3.10.1)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(maxPW)} ${pt(totalH)}" width="${pt(maxPW)}pt" height="${pt(totalH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve">\n` +
-    `<defs>${clipDefs.join("")}${r.defs.join("")}</defs>\n` +
+    `<defs>${clipDefs.join("")}${r.defs.map(d => svgDefText(d)).join("")}</defs>\n` +
     `${groups.join("\n")}\n</svg>`
   return { svg, width: Math.round(maxPW) / 100, height: Math.round(totalH) / 100, pageCount: pageNo, warnings: r.warnings, stats: r.stats, regions: r.regions }
 }
@@ -1205,7 +1208,16 @@ export function assemblePageSvgs(
   const located: Array<{ rs: RenderedSection; buf: string[] }> = []
   const pageCount = r.sections.reduce((n, rs) => n + rs.pages.length, 0)
   const chosen = typeof select === "function" ? select(pageCount) : select
-  const usedDefs = (used: Set<string>) => r.defs.filter(d => { const m = /<symbol id="(bin\d+)"/.exec(d); return m ? used.has(m[1]) : true })
+  // 그림 심볼은 본문이 쓰는 것만 골라 그때 data URI 로 푼다(장면은 그림 원본만 든다). 바로 앞에 조립한 쪽의 data URI 만 들어 두어
+  // 모든 쪽에 같은 그림이 있는 문서가 쪽마다 base64 를 다시 만들지 않게 한다(16,384쪽 모두 3.9MB 그림: 전 쪽 SVG 65.7초 → 102.5초였다)
+  let lastUris = new Map<RenderImage, string>()
+  const usedDefs = (used: Set<string>) => {
+    const uris = new Map<RenderImage, string>()
+    const uri = (img: RenderImage) => { let s = uris.get(img) ?? lastUris.get(img); if (s === undefined) s = imageDataUri(img); uris.set(img, s); return s }
+    const out = r.defs.filter(d => typeof d === "string" || d.symbol === undefined || used.has(d.symbol)).map(d => svgDefText(d, uri))
+    lastUris = uris
+    return out
+  }
   /** shared 를 받으면(한 문서에 함께 싣는 쪽) 쓰는 그림 심볼을 거기 모으고 쪽에는 defs 를 싣지 않는다 */
   const build = (rs: RenderedSection, buf: string[], pageNo: number, shared?: Set<string>) => {
     const body = buf.join("\n")
