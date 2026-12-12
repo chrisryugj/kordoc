@@ -33,8 +33,10 @@ import { readZipEntry } from "./hwpx/parser-shared.js"
 
 type Pos = [number, number] | null
 
-/** 글자별 XML 위치가 붙은 텍스트 — pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null */
-interface Mapped { text: string; pos: Pos[] }
+/** 글자별 XML 위치가 붙은 텍스트 — pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null.
+ *  pos 가 null 이면 글만 모은 것: 글자마다 위치 배열을 만들면 걸린 곳이 없는 문단·속성값(대부분)에도 글자 수만큼 배열을 지었다.
+ *  걸린 곳이 있을 때만 같은 길로 위치까지 다시 모은다 */
+interface Mapped { text: string; pos: Pos[] | null }
 
 /** 공백처럼 읽히는 인라인 요소 (파서도 공백으로 본다) */
 const WS_TAGS = new Set(["tab", "lineBreak", "br", "fwSpace", "hwSpace", "nbSpace"])
@@ -89,11 +91,19 @@ function appendDecoded(xml: string, start: number, end: number, out: Mapped): vo
         const dec = decodeEntity(m[0])
         for (let k = 0; k < dec.length; k++) {
           out.text += dec[k]
-          out.pos.push(k === 0 && dec.length === 1 ? [i, i + m[0].length] : null)
+          out.pos?.push(k === 0 && dec.length === 1 ? [i, i + m[0].length] : null)
         }
         i += m[0].length
         continue
       }
+    }
+    if (!out.pos) {
+      // 글만: 다음 엔티티(없으면 끝)까지 한 번에. indexOf 는 끝을 받지 않아 구간 밖 긴 XML 까지 훑지 않게 글자를 직접 본다
+      let stop = i + 1
+      while (stop < end && xml.charCodeAt(stop) !== 0x26) stop++
+      out.text += xml.slice(i, stop)
+      i = stop
+      continue
     }
     out.text += xml[i]
     out.pos.push([i, i + 1])
@@ -103,6 +113,7 @@ function appendDecoded(xml: string, start: number, end: number, out: Mapped): vo
 
 /** 원문 [start,end) 를 엔티티 해석 없이 글자 그대로 (주석·처리 지시·CDATA) */
 function appendRaw(xml: string, start: number, end: number, out: Mapped): void {
+  if (!out.pos) { out.text += xml.slice(start, end); return }
   for (let i = start; i < end; i++) {
     out.text += xml[i]
     out.pos.push([i, i + 1])
@@ -123,7 +134,7 @@ function appendTContent(xml: string, start: number, end: number, out: Mapped): v
   while ((m = tokRe.exec(xml)) !== null && m.index < end) {
     appendDecoded(xml, cursor, m.index, out)
     if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
-    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) { out.text += " "; out.pos.push(null) }
+    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) { out.text += " "; out.pos?.push(null) }
     cursor = m.index + m[0].length
   }
   appendDecoded(xml, cursor, end, out)
@@ -149,11 +160,11 @@ function gapSeparates(gap: string): boolean {
   return false
 }
 
-function paragraphText(xml: string, para: ScanParagraph): Mapped {
-  const out: Mapped = { text: "", pos: [] }
+function paragraphText(xml: string, para: ScanParagraph, withPos = true): Mapped {
+  const out: Mapped = { text: "", pos: withPos ? [] : null }
   let prevEnd = -1
   for (const t of para.tRanges) {
-    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) { out.text += " "; out.pos.push(null) }
+    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) { out.text += " "; out.pos?.push(null) }
     if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out)
     prevEnd = t.contentEnd
   }
@@ -209,31 +220,53 @@ function paragraphWhere(para: ScanParagraph, ranges: ReturnType<typeof container
   return best?.where ?? "other"
 }
 
+/** 짧은 글 탐지 결과를 맥락(ScrubCtx)마다 기억한다. 속성값("HORIZONTAL"·"141")과 칸 글은 같은 글이 수없이 되풀이된다:
+ *  인명 규칙을 켜면 두 글자 넘는 속성값을 모두 탐지해 1만 5천 줄 명부에서 속성 90만 개를 가리기·재검사 두 번 다 훑었다.
+ *  findPii 는 글과 맥락만 보므로 같은 글이면 결과가 같다 */
+const MEMO_TEXT_MAX = 128
+const MEMO_MAX = 100_000
+const piiMemo = new WeakMap<ScrubCtx, Map<string, RedactHit[]>>()
+function findPiiMemo(text: string, ctx: ScrubCtx): RedactHit[] {
+  if (text.length > MEMO_TEXT_MAX) return findPii(text, ctx)
+  let memo = piiMemo.get(ctx)
+  if (!memo) piiMemo.set(ctx, (memo = new Map()))
+  let found = memo.get(text)
+  if (!found) {
+    found = findPii(text, ctx)
+    if (memo.size < MEMO_MAX) memo.set(text, found)
+  }
+  return found
+}
+
 /**
  * 텍스트 한 단위 탐지 → 리포트 + splice. 한 번호 안에서 원문이 이어진 글자들은 splice 하나로 묶는다
  * (명단 2,000행에서 글자마다 splice 하던 것이 이차 시간이었다).
  */
-function maskMapped(m: Mapped, ctx: ScrubCtx, onHit: (h: RedactHit) => void, splices: SpliceEdit[] | null): void {
-  for (const h of findPii(m.text, ctx)) {
+function maskMapped(m: Mapped, ctx: ScrubCtx, onHit: (h: RedactHit) => void, splices: SpliceEdit[] | null, withPos?: () => Mapped): void {
+  const found = findPiiMemo(m.text, ctx)
+  if (found.length === 0) return
+  // 글만 모았으면 걸린 곳이 있을 때 위치까지 다시 모은다 (같은 길이라 글이 같다)
+  const pos = splices ? (m.pos ?? withPos!().pos!) : null
+  for (const h of found) {
     onHit(h)
-    if (!splices) continue
+    if (!pos) continue
     let run: SpliceEdit | null = null
     for (let k = 0; k < h.length; k++) {
-      const p = m.pos[h.index + k]
+      const p = pos[h.index + k]
       if (!p || h.masked[k] === m.text[h.index + k]) { run = null; continue }
       if (run && run.end === p[0]) { run.end = p[1]; run.replacement += ctx.maskChar }
-      else { run = { start: p[0], end: p[1], replacement: ctx.maskChar }; splices.push(run) }
+      else { run = { start: p[0], end: p[1], replacement: ctx.maskChar }; splices!.push(run) }
     }
   }
 }
 
-/** Mapped 여럿을 가상 공백 하나로 잇는다 */
+/** Mapped 여럿을 가상 공백 하나로 잇는다 (하나라도 글만이면 글만) */
 function joinMapped(parts: Mapped[]): Mapped {
-  const out: Mapped = { text: "", pos: [] }
+  const out: Mapped = { text: "", pos: parts.every((m) => m.pos) ? [] : null }
   parts.forEach((m, i) => {
-    if (i) { out.text += " "; out.pos.push(null) }
+    if (i) { out.text += " "; out.pos?.push(null) }
     out.text += m.text
-    for (const p of m.pos) out.pos.push(p) // 글자마다 한 칸이라 긴 문단(약 12만 자)이면 펼침 인자가 스택을 넘는다
+    if (out.pos) for (const p of m.pos!) out.pos.push(p) // 글자마다 한 칸이라 긴 문단(약 12만 자)이면 펼침 인자가 스택을 넘는다
   })
   return out
 }
@@ -254,17 +287,18 @@ function maskSplitCells(
   }
   for (const t of allTables(scan)) {
     for (const row of t.rows) {
-      const cells = row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p))))
+      const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos))))
+      const cells = cellText(false)
       const found = crossCellPii(cells.map((c) => c.text), ctx)
       if (found.length) {
         const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
         const where = first ? paragraphWhere(first, ranges) : "table"
-        const m = joinMapped(cells)
+        const m = splices ? joinMapped(cellText(true)) : null
         for (const h of found) {
           report(h, where)
-          if (!splices) continue
+          if (!m || !splices) continue
           for (let k = 0; k < h.length; k++) {
-            const p = m.pos[h.index + k]
+            const p = m.pos![h.index + k]
             if (p && h.masked[k] !== m.text[h.index + k] && !covered(p[0])) splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
           }
         }
@@ -306,6 +340,9 @@ function scrubLooseText(
   const shortLits = ctx.literals.some((l) => l.norm.length < 6)
   const minText = shortLits ? 2 : 5
   let oi = 0
+  /** 걸린 곳이 없던 속성 글 묶음(태그 이름 뒤 전부). 같은 속성 줄이 수없이 되풀이된다(표 칸마다 같은 칸 속성):
+   *  속성값마다 나눠 보는 일을 되풀이하지 않는다. 걸린 곳은 글만으로 정해지므로 같은 글이면 또 없다 */
+  const cleanAttrs = new Set<string>()
   let pending: Mapped | null = null
   let pendingWhere: RedactWhere = "other"
   const whereOf = (fallback: RedactWhere): RedactWhere => {
@@ -360,16 +397,21 @@ function scrubLooseText(
     }
     // 속성값 — 정수만인 값도 본다(누름틀 이름 "01023456789"). 데이터 연결 경로·줄 배치 캐시는 건너뜀
     const attrs = m[7] ?? ""
-    if (attrs.includes("=") && !STRUCTURAL_ELEMENTS.has(local)) {
+    if (attrs.includes("=") && !STRUCTURAL_ELEMENTS.has(local) && !cleanAttrs.has(attrs)) {
       const attrBase = at + 1 + m[6].length
+      let hit = false
       for (const a of attrs.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
         const val = a[2] ?? a[3] ?? ""
         if (val.length < minText || (!shortLits && !/[0-9A-Za-z]/.test(val)) || isBindingPath(val)) continue
         const valStart = attrBase + (a.index as number) + a[0].length - val.length - 1
-        const mapped: Mapped = { text: "", pos: [] }
-        appendDecoded(xml, valStart, valStart + val.length, mapped)
-        maskMapped(mapped, ctx, (h) => report(h, partWhere ?? "attribute"), splices)
+        const decoded = (withPos: boolean): Mapped => {
+          const mapped: Mapped = { text: "", pos: withPos ? [] : null }
+          appendDecoded(xml, valStart, valStart + val.length, mapped)
+          return mapped
+        }
+        maskMapped(decoded(false), ctx, (h) => { hit = true; report(h, partWhere ?? "attribute") }, splices, () => decoded(true))
       }
+      if (!hit && cleanAttrs.size < MEMO_MAX) cleanAttrs.add(attrs)
     }
     if (m[8] !== "/") stack.push(local)
   }
@@ -389,7 +431,7 @@ function scrubXml(
     for (const para of allParagraphs(scan)) {
       for (const t of para.tRanges) owned.push([t.contentStart, t.contentEnd])
       const where = paragraphWhere(para, ranges)
-      maskMapped(paragraphText(xml, para), ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
+      maskMapped(paragraphText(xml, para, false), ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
     }
     owned.sort((a, b) => a[0] - b[0])
     maskSplitCells(xml, scan, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
