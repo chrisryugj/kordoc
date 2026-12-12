@@ -109,12 +109,21 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: She
     const file = zip.file(drawingPath)
     if (!file || !firstRead(reads, "shapes", drawingPath)) continue
     const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
-    // mc:Fallback 은 Choice 의 사본이거나 옛 Excel 용 안내 도형("This shape represents a table slicer…")이라 글이 아니다
-    const inFallback = (e: Element): boolean => {
-      for (let p = e.parentNode; p; p = p.parentNode) if (p.nodeType === 1 && localName(p as Element) === "Fallback") return true
-      return false
+    // mc:Fallback 은 Choice 의 사본이거나 옛 Excel 용 안내 도형("This shape represents a table slicer…")이라 글이 아니다.
+    // 문서 차례로 한 번 걸으며 Fallback 아래로는 내려가지 않는다: 도형마다 조상을 거슬러 Fallback 을 찾으면 그룹 2만 겹(21KB)이 23초였다
+    const shapes: Element[] = []
+    const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: doc.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+    while (stack.length) {
+      const top = stack[stack.length - 1]
+      if (top.i >= top.list.length) { stack.pop(); continue }
+      const node = top.list[top.i++]
+      if (node.nodeType !== 1) continue
+      const name = localName(node as Element)
+      if (name === "Fallback") continue
+      if (name === "sp") shapes.push(node as Element)
+      stack.push({ list: node.childNodes as unknown as ArrayLike<Node>, i: 0 })
     }
-    for (const sp of [...doc.getElementsByTagName("*")].filter(e => localName(e) === "sp" && !inFallback(e))) {
+    for (const sp of shapes) {
       const body = [...sp.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "txBody") as Element | undefined
       if (!body) continue
       const paras = [...body.childNodes].filter(n => n.nodeType === 1 && localName(n as Element) === "p")

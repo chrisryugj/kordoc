@@ -27,6 +27,23 @@ test("XLSX 공유 문자열: 닫히지 않는 t 가 많은 si 도 제곱 시간�
   assert.ok(ms < budget(1500), `${Math.round(ms)}ms`)
 })
 
+test("XLSX 그리기 파트 그룹 2만 겹(겹마다 글 도형): 제곱 시간이 아니다", async () => {
+  // 종전: 도형마다 조상을 거슬러 mc:Fallback 을 찾았다(리뷰 실측 2만 겹 4.8초, 4만 겹 21KB 23초)
+  let s = ""
+  for (let k = 0; k < 20000; k++) s += `<xdr:grpSp><xdr:sp><xdr:txBody><a:p><a:r><a:t>${k % 10}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`
+  const buf = await xlsx(s + "</xdr:grpSp>".repeat(20000))
+  const [r, ms] = await timed(() => parse(buf))
+  assert.equal(r.success, true)
+  assert.ok(ms < budget(1500), `${Math.round(ms)}ms`)
+})
+
+test("XLSX 도형 글: mc:Fallback 안 도형은 빼고 Choice 쪽은 낸다", async () => {
+  const shape = (t: string) => `<xdr:sp><xdr:txBody><a:p><a:r><a:t>${t}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`
+  const r = await parse(await xlsx(`<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a14">${shape("선택 글")}</mc:Choice><mc:Fallback>${shape("대체 글")}</mc:Fallback></mc:AlternateContent>`))
+  const md = r.markdown ?? ""
+  assert.ok(md.includes("선택 글") && !md.includes("대체 글"), md)
+})
+
 test("XLSX 공유 문자열 빠른 길: 서식 글(r)·후리가나(rPh)·자기 닫는 si·엔티티는 종전대로", async () => {
   const sst = SST(`<si><r><rPr><b/><rFont val="맑은 고딕"/></rPr><t xml:space="preserve">굵은 </t></r><r><t>글</t></r><rPh sb="0" eb="1"><t>ふり</t></rPh></si><si/><si><x:t xmlns:x="urn:x">a &amp; b &#xAC00;</x:t></si><si><t>$10 ~ $20</t></si>`)
   const r = await parse(await xlsx("", { "xl/sharedStrings.xml": sst, "xl/worksheets/sheet1.xml": SHEET_S(4) }))
