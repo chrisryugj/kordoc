@@ -8,6 +8,7 @@
  * 그대로 따르므로 자동 보존된다.
  */
 
+import * as zlib from "zlib"
 import { deflateRawSync } from "zlib"
 import { KordocError } from "../utils.js"
 
@@ -125,7 +126,10 @@ const CRC_TABLE = (() => {
   return table
 })()
 
+/** zlib.crc32 는 Node 20.15·22.2 부터: 없으면 표로 (33MB 구역에서 표 계산이 약 60ms) */
+const nodeCrc = (zlib as unknown as { crc32?: (d: Uint8Array) => number }).crc32
 function crc32(data: Uint8Array): number {
+  if (nodeCrc) return nodeCrc(data) >>> 0
   let crc = 0xffffffff
   for (let i = 0; i < data.length; i++) {
     crc = CRC_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8)
@@ -150,6 +154,15 @@ function renamedRecord(buf: Uint8Array, start: number, fixed: number, nameLenAt:
   out.set(nameBytes, fixed)
   out.set(buf.subarray(start + fixed + oldLen, tailEnd), fixed + nameBytes.length)
   return out
+}
+
+/** 같은 교체 데이터(같은 배열)를 다시 묶을 때 압축을 되풀이하지 않는다. 패치는 미리보기 글을 고치려고 같은 교체로 두 번 묶어
+ *  1만 5천 줄 명부의 33MB 구역을 두 번 압축했다. deflateRawSync 는 같은 입력에 같은 바이트를 내므로 결과가 같다 */
+const deflateMemo = new WeakMap<Uint8Array, { compData: Uint8Array; crc: number }>()
+function deflated(data: Uint8Array): { compData: Uint8Array; crc: number } {
+  let m = deflateMemo.get(data)
+  if (!m) deflateMemo.set(data, (m = { compData: new Uint8Array(deflateRawSync(data)), crc: crc32(data) }))
+  return m
 }
 
 /**
@@ -218,8 +231,7 @@ export function patchZipEntries(
     if (method !== 0 && method !== 8) {
       throw new KordocError(`지원하지 않는 ZIP 압축 방식(method=${method}): ${e.name} — STORE(0)/DEFLATE(8)만 교체 가능`)
     }
-    const compData = method === 0 ? newData : new Uint8Array(deflateRawSync(newData))
-    const crc = crc32(newData)
+    const { compData, crc } = method === 0 ? { compData: newData, crc: crc32(newData) } : deflated(newData)
     const flags = e.flags & ~0x0008 // 데이터 디스크립터 비트 해제 (사이즈를 헤더에 기록)
 
     hview.setUint16(6, flags, true)
