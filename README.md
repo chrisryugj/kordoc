@@ -44,7 +44,7 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 | --- | --- |
 | Claude Desktop·Claude Code·Cursor·Codex 등 | `npx -y kordoc setup`: 설치된 클라이언트를 찾아 MCP를 등록합니다 |
 | VS Code·Cursor | 아래 단추로 등록합니다 |
-| Agent skills 마켓플레이스 | [아래](#agent-skills) — `.agents/plugins` 지원 에이전트, Codex, Claude Code |
+| Agent skills 마켓플레이스 | [아래](#agent-skills) · `.agents/plugins` 지원 에이전트, Codex, Claude Code |
 | Claude 앱 | 플러그인 디렉터리에서 kordoc을 찾아 설치합니다 |
 | 그 밖의 MCP 클라이언트 | 공식 MCP 레지스트리 [`io.github.chrisryugj/kordoc`](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chrisryugj/kordoc) 또는 [수동 등록](docs/usage.md) |
 
@@ -54,9 +54,9 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 
 ### Agent skills
 
-`kordoc` 스킬과 MCP 서버를 설치합니다. Codex 목록은 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)에서 확인할 수 있습니다.
+Codex 목록은 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)에서 확인할 수 있습니다.
 
-Codex·Claude Code 도 같은 플러그인 디렉터리(`plugins/kordoc`)를 씁니다.
+Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. MCP 서버도 필요하면 터미널에서 `npx -y kordoc setup`을 실행하세요.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc

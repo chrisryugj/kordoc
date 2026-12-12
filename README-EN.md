@@ -56,9 +56,9 @@ Restart the client to use **23 tools** for parsing, comparison, generation, revi
 
 ### Agent skills
 
-Install the `kordoc` skill and its MCP server. The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
+The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
 
-Codex and Claude Code use the same plugin directory (`plugins/kordoc`).
+Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. To add the optional MCP server, run `npx -y kordoc setup` in your terminal.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
