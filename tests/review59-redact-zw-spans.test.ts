@@ -9,6 +9,15 @@ import { redactMarkdown, redactText } from "../src/index.js"
 
 const UNIT = "가나다 홍길동 라마바 "
 
+function assertMedianRatio(measure: () => [number, number], limit: number) {
+  measure() // 데우기
+  const ratios = Array.from({ length: 3 }, () => {
+    const [base, target] = measure()
+    return target / base
+  }).sort((a, b) => a - b)
+  assert.ok(ratios[1] < limit, `실행 시간 배율: ${ratios.map(r => r.toFixed(2)).join(", ")} (중앙값 ${limit} 미만)`)
+}
+
 function input(n: number, s: number, zw: boolean) {
   let text = UNIT.repeat(Math.ceil(n / UNIT.length)).slice(0, n)
   if (zw) text = "​" + text
@@ -25,10 +34,8 @@ test("redactText: 폭 없는 글자가 있어도 모델 스팬 옮기기가 스�
     assert.equal(r.hits.length, 8_000)
     return performance.now() - t
   }
-  run(false); run(true) // 데우기
-  const plain = run(false), withZw = run(true)
   // 고치기 전: 80만 자·스팬 8천 개에서 약 7배
-  assert.ok(withZw < plain * 3, `폭 없는 글자 없음 ${plain.toFixed(0)}ms → 있음 ${withZw.toFixed(0)}ms (${(withZw / plain).toFixed(1)}배)`)
+  assertMedianRatio(() => [run(false), run(true)], 3)
 })
 
 test("redactText: 폭 없는 글자 사이 스팬도 같은 자리를 가린다", () => {
@@ -55,10 +62,8 @@ test("redactMarkdown: 줄마다 스팬 전체를 거르지 않는다 (줄·스�
     assert.equal(r.hits.length, lines)
     return performance.now() - t
   }
-  run(5_000); run(20_000) // 데우기
-  const small = run(5_000), large = run(20_000)
   // 고치기 전: 줄 × 스팬이라 4배에 16배 남짓
-  assert.ok(large < small * 6, `5천 줄 ${small.toFixed(0)}ms → 2만 줄 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배)`)
+  assertMedianRatio(() => [run(5_000), run(20_000)], 6)
 })
 
 test("redactMarkdown: 여러 줄에 걸친 스팬은 줄마다 잘린 조각으로, 스팬 차례가 뒤섞여도 같은 결과", () => {

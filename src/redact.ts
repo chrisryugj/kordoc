@@ -406,7 +406,8 @@ function detectWithout(
   const map: number[] = []
   let cursor = 0
   const keep = (to: number): void => {
-    for (let i = cursor; i < to; i++) { clean += line[i]; map.push(i) }
+    clean += line.slice(cursor, to)
+    for (let i = cursor; i < to; i++) map.push(i)
   }
   for (const [ms, me] of markers) {
     keep(ms)
