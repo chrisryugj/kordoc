@@ -788,8 +788,9 @@ export async function parsePptxDocument(
     }
     readSlides.set(slides[i], page)
     const root = parseXml(await readZipEntry(zip.file(slides[i])!, "text"), warnings, slides[i]).documentElement
-    // 숨긴 슬라이드(show="0")는 발표에 나오지 않는다 — 쪽 번호는 유지하고 글만 뺀다
-    if (getAttr(root, "show") === "0") {
+    // 숨긴 슬라이드는 쪽 번호를 유지하고 글만 뺀다. XML boolean은 0과 false 모두 허용한다.
+    const show = root.getAttribute("show")?.trim()
+    if (show === "0" || show === "false") {
       warnings.push({ page, code: "HIDDEN_TEXT_FILTERED", message: `PPTX 숨긴 슬라이드 ${page}쪽을 건너뜁니다` })
       continue
     }
