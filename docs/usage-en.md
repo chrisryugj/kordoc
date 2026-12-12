@@ -77,7 +77,7 @@ if (result.success) {
 }
 ```
 
-- `pages` appears only for formats whose blocks carry page numbers (HWP · HWPX · PDF; XLS(X): one sheet = one page; PPTX: one slide = one page; DOCX: the pages Word laid out when it saved the file). A DOCX gets page numbers only when the page count from its rendered page break markers (`w:lastRenderedPageBreak`) equals `Pages` in `docProps/app.xml`; without markers (files not saved by Word) or on a mismatch it omits the field.
+- `pages` appears only for formats whose blocks carry page numbers (HWP · HWPX · PDF; XLS(X): one sheet = one page; PPT · PPTX: one slide = one page; DOCX: the pages Word laid out when it saved the file). A DOCX gets page numbers only when the page count from its rendered page break markers (`w:lastRenderedPageBreak`) equals `Pages` in `docProps/app.xml`; without markers (files not saved by Word) or on a mismatch it omits the field.
 - Page-boundary reliability is `metadata.pageMode` — `"layout"` (real pages from the typesetting cache) / `"section"` (section approximation).
 
 **Parse options** (`parse(buffer, options)` · CLI flag)
@@ -560,7 +560,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 
 | Tool | Description |
 |------|-------------|
-| `parse_document` | HWP/HWPX/PDF/XLSX/DOCX/PPTX/ODT → Markdown (with metadata) |
+| `parse_document` | HWP/HWPX/PDF/XLSX/DOCX/PPTX/PPT/ODT → Markdown (with metadata) |
 | `detect_format` | format detection via magic bytes |
 | `parse_metadata` | fast metadata only |
 | `parse_pages` | a page range only |
@@ -596,7 +596,7 @@ Parsing, rendering, conversion, generation and lint tools run at most two at a t
 |----------|-------------|
 | `parse(buffer, options?)` | auto format detection → Markdown + `IRBlock[]` (a file path string works too) |
 | `parseHwpx` · `parseHwp` · `parseHwp3` · `parseHwpml` | HWPX · HWP 5.x · HWP 3.x (1996–2002) · HWPML only — all `(buffer, options?)` |
-| `parsePdf` · `parseDocx` · `parsePptx` · `parseXlsx` · `parseXls` · `parseOdt` | PDF · DOCX · PPTX · XLSX · XLS (Excel 97–2003, BIFF8) · ODT only |
+| `parsePdf` · `parseDocx` · `parsePptx` · `parsePpt` · `parseXlsx` · `parseXls` · `parseOdt` | PDF · DOCX · PPTX · PPT (PowerPoint 97–2003) · XLSX · XLS (Excel 97–2003, BIFF8) · ODT only |
 | `parseImage(buffer, options?)` | images (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) only — built-in OCR always on |
 | `detectFormat(buffer)` | synchronous magic-byte detection — returns `hwpx` for ZIP and `hwp` for OLE2 for backward compatibility |
 | `await detectZipFormat(buffer)` | ZIP entries → `hwpx` · `xlsx` · `docx` · `pptx` · `odt` · `unknown` |
@@ -689,6 +689,7 @@ import type {
 | **DOCX** (Word) | ZIP + XML DOM | style-based headings, numbering (real number labels), footnotes, hyperlinks, image extraction |
 | **ODT** (OpenDocument Text) | ZIP + XML DOM | Paragraphs, headings, superscripts/subscripts, nested lists, links, merged and repeated table cells, and metadata. Reads text box and custom shape content in anchor order and extracts footnote and endnote text. Page ranges, image extraction, and encrypted documents are unsupported. |
 | **PPTX** (PowerPoint) | ZIP + XML DOM | presentation order (sldIdLst), one slide = one page, shapes in stored order (on-screen reading order with `pptxOrder: "position"`: top to bottom, left to right, title first), section names and title placeholders as headings, two-level body bullet lists, merged tables, speaker notes (as quotes), equations (OMML → LaTeX, inline `$…$`, display `$$…$$`), image extraction, hidden slides skipped. Chart/SmartArt text: warning only |
+| **PPT** (PowerPoint 97–2003) | OLE2 + records ([MS-PPT]) | live records only via the user-edit chain and persist directory, one slide = one page, shapes in drawing order, title placeholder headings, body placeholder bullet lists, text-box paragraphs, speaker notes (quote), hidden slides skipped, slide number/date/footer placeholders dropped, summary information (title, author, dates). Bullet levels and numbering, tables, images, comments and encrypted files are not covered yet |
 | **Images** (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) | sharp + built-in OCR (BMP and PCX via the built-in decoder, HEIC via `npm install libheif-js`) | screenshots, scans, faxes and phone photos as direct input, multi-page TIFF and DCX page by page, tables recovered from raster rules. JPEG 2000, PSD etc. are rejected with the format name |
 
 ---

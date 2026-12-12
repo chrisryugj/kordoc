@@ -13,6 +13,7 @@ import { isComFallbackAvailable, extractTextViaCom, comResultToParseResult } fro
 import { isDistributionSentinel } from "./hwp5/sentinel.js"
 import { parseXlsxDocument } from "./xlsx/parser.js"
 import { parseXlsDocument } from "./xls/parser.js"
+import { parsePptDocument } from "./ppt/parser.js"
 import { parseDocxDocument } from "./docx/parser.js"
 import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
@@ -150,11 +151,10 @@ function dropImageBytes(blocks: IRBlock[] | undefined, depth = 0): void {
   }
 }
 
-/** HWP·XLS 스트림이 없는 OLE2 문서의 오류 문구 */
+/** HWP·XLS·PPT 스트림이 없는 OLE2 문서의 오류 문구 */
 const OTHER_OLE2: Partial<Record<ReturnType<typeof inspectOle2Format>, string>> = {
   doc: "Word 97-2003 문서(.doc)는 지원하지 않습니다. Word 등에서 .docx 로 저장한 뒤 다시 시도하세요.",
-  ppt: "PowerPoint 97-2003 문서(.ppt)는 지원하지 않습니다. PowerPoint 등에서 .pptx 로 저장한 뒤 다시 시도하세요.",
-  "other-ole2": "HWP 5.x·XLS 스트림이 없는 OLE2 복합 문서라 지원하지 않습니다. 한컴오피스 등에서 HWP·HWPX·PDF 로 저장한 뒤 다시 시도하세요.",
+  "other-ole2": "HWP 5.x·XLS·PowerPoint 스트림이 없는 OLE2 복합 문서라 지원하지 않습니다. 한컴오피스 등에서 HWP·HWPX·PDF 로 저장한 뒤 다시 시도하세요.",
 }
 
 async function dispatch(
@@ -176,10 +176,11 @@ async function dispatch(
       return parseHwpx(buffer, opts)
     }
     case "hwp": {
-      // OLE2 기반 포맷 세분화: HWP 5.x vs XLS (Excel 97-2003). HWP 스트림이 없는 OLE2(Word·PowerPoint 97-2003 등)는
+      // OLE2 기반 포맷 세분화: HWP 5.x vs XLS (Excel 97-2003) vs PPT (PowerPoint 97-2003). 그 밖 OLE2(Word 97-2003 등)는
       // HWP 파서로 보내면 "FileHeader 스트림 없음" 이 되므로 무엇인지와 할 일을 알린다
       const ole2Format = inspectOle2Format(buffer)
       if (ole2Format === "xls") return parseXls(buffer, opts)
+      if (ole2Format === "ppt") return parsePpt(buffer, opts)
       const other = OTHER_OLE2[ole2Format]
       if (other) return { success: false, fileType: "unknown", error: other, code: "UNSUPPORTED_FORMAT" }
       return parseHwp(buffer, opts)
@@ -452,6 +453,19 @@ export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Pr
     return { success: true, fileType: "xlsx", markdown: md, blocks, metadata, warnings, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
   } catch (err) {
     return { success: false, fileType: "xlsx", error: sanitizeError(err), code: classifyError(err) }
+  }
+}
+
+/** PPT (PowerPoint 97-2003) 파일을 Markdown으로 변환 — 슬라이드 구조·글·발표자 노트.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
+export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "ppt", error: optionError }
+  try {
+    const { markdown, blocks, metadata, outline, warnings } = await parsePptDocument(buffer, options)
+    return { success: true, fileType: "ppt", markdown, blocks, metadata, outline, warnings, pageCount: metadata?.pageCount }
+  } catch (err) {
+    return { success: false, fileType: "ppt", error: sanitizeError(err), code: classifyError(err) }
   }
 }
 

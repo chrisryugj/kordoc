@@ -446,9 +446,15 @@ function extractHwp5Metadata(cfb: CfbContainer, metadata: DocumentMetadata): voi
     const summaryEntry =
       CFB.find(cfb, "/\x05HwpSummaryInformation") ||
       CFB.find(cfb, "/\x05SummaryInformation")
-    if (!summaryEntry?.content) return
+    if (summaryEntry?.content) summaryInfoMetadata(Buffer.from(summaryEntry.content), metadata)
+  } catch {
+    // best-effort — 실패 시 조용히 무시
+  }
+}
 
-    const data = Buffer.from(summaryEntry.content)
+/** OLE2 SummaryInformation 속성 집합 바이트 → 제목·지은이·설명·키워드·날짜 (HWP5·PPT 공통). 실패 시 조용히 무시 */
+export function summaryInfoMetadata(data: Buffer, metadata: DocumentMetadata): void {
+  try {
     if (data.length < 48) return
 
     // OLE2 Property Set Header: byte order(2) + version(2) + OS(4) + CLSID(16) + numSets(4) = 28
