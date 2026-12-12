@@ -443,6 +443,9 @@ pub struct Shadow<'a> {
     top_level: bool,
     /// 맨 위 고리에서 지금 연산자의 차례와 그 앞까지의 계획 길이
     top: (usize, usize),
+    /// 이 쪽에서 읽은 내용 스트림(쪽·폼·주석) 하나가 읽을 수 없는 피연산자·연산자에서 멈춰 뒷부분을 읽지 않았다.
+    /// 잘못된 경로 연산자는 그 연산자만 건너뛰므로 여기에 들지 않는다
+    aborted: bool,
 }
 
 /// 쪽 하나의 콘텐츠 연산자 상한(실제 문서 12,336쪽에서 쪽당 연산자 목록은 최대 23만 개)
@@ -483,7 +486,7 @@ impl<'a> Shadow<'a> {
             }
         }
         Self { _xref: xref, settings: InterpreterSettings::default(), fonts: FontCache::new(), inactive, tounicode: HashMap::new(),
-            page_work: Work::default(), doc_work: Work::default(), plan_base: 0, stop: false, doc_max: doc_limit(file_bytes as u64), top_level: false, top: (0, 0) }
+            page_work: Work::default(), doc_work: Work::default(), plan_base: 0, stop: false, doc_max: doc_limit(file_bytes as u64), top_level: false, top: (0, 0), aborted: false }
     }
 
     fn over(&self) -> bool {
@@ -495,6 +498,8 @@ impl<'a> Shadow<'a> {
     pub fn exhausted(&self) -> bool { self.doc_work.over(&self.doc_max) }
     /// 이 쪽에서 한 일
     pub fn page_work(&self) -> Work { self.page_work }
+    /// 이 쪽 내용 스트림 하나를 끝까지 읽지 못하고 멈췄다
+    pub fn aborted(&self) -> bool { self.aborted }
     /// 쪽을 마친다: 이 쪽의 일을 문서의 일에 더한다
     pub fn end_page(&mut self) {
         let w = std::mem::take(&mut self.page_work);
@@ -510,6 +515,7 @@ impl<'a> Shadow<'a> {
         self.page_work = Work::default();
         self.plan_base = 0;
         self.stop = false;
+        self.aborted = false;
         self.page_work.ops = page.page_stream().map_or(0, |d| d.len() as u64 / OP_BYTES);
         let mut out = Vec::new();
         let mut cx = Cx::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), Rect::new(0.0, 0.0, 1.0, 1.0), 0);
@@ -965,6 +971,7 @@ impl<'a> Shadow<'a> {
         // 맨 위 고리에서 끊으면 끊은 연산자(폼 사슬이면 그 Do 한 개)가 낸 계획을 버린다: hayro 는 그 연산자 앞에서 끝나는 내용만 해석한다.
         // 폼은 들어갈 때 상태를 저장하고 나올 때 되돌리므로 여기서 상태는 그 연산자 앞과 같다
         if top && self.stop { out.truncate(self.top.1) }
+        if ops.stopped_early() { self.aborted = true }
         cx.path.truncate(0);
         cx.path_re.clear();
         cx.clip = None;

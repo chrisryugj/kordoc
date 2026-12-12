@@ -4,7 +4,7 @@
  * - 쪽 사전의 쓰지 않는 키에 깊이 1,000 배열: 쪽 사전째 못 읽어 "PDF에 페이지가 없습니다"
  * - 내용 스트림 압축 폭탄: 0.9MB PDF(풀면 256MB) RSS 2.0GB. 풀린 내용 스트림 하나 64MB 상한
  * - 잘못된 경로 연산자 하나 뒤 쪽 글이 말없이 사라지고 "OCR 이 필요합니다" 틀린 경고만 남던 것: 쪽에 읽은 것이 없으면 읽지 못한 내용으로 알린다.
- *   글이 앞에 있는 쪽(뒤 글만 빠짐)은 엔진이 알려야 한다(rust/hayro-pdf 고침, wasm 다시 빌드 뒤)
+ *   63차에 엔진이 잘못된 경로 연산자만 건너뛰게 고쳤다(tests/review63-pdf-bad-path-op.test.ts). 그 밖의 자리에서 멈추면 엔진이 알린다
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -68,14 +68,15 @@ test("내용 스트림 압축 폭탄: 풀린 크기 상한을 넘는 내용 스�
   assert.ok(!(r.warnings ?? []).some(w => w.code === "NEEDS_OCR"), "그림이 없는 쪽에 OCR 이 필요하다고 하지 않는다")
 })
 
-test("잘못된 경로 연산자에서 쪽 해석이 멈춰 쪽 글이 없으면 OCR 경고 대신 읽지 못한 내용으로 알린다", async () => {
-  const r = await parse(ab(pdf("", "", stream(Buffer.from("0 0 m 1 l S\n" + HELLO), true))), { ocr: false })
+test("내용 스트림 해석이 멈춰 쪽 글이 없으면 OCR 경고 대신 읽지 못한 내용으로 알린다", async () => {
+  // 63차부터 잘못된 경로 연산자는 그 연산자만 건너뛴다: 엔진이 멈추는 닫히지 않은 글로 본다
+  const r = await parse(ab(pdf("", "", stream(Buffer.from("BT (unclosed Tj ET\n" + HELLO), true))), { ocr: false })
   assert.ok(r.success, r.success ? "" : r.error)
   assert.ok(partial(r, /읽은 내용이 없습니다/), JSON.stringify(r.warnings))
   assert.ok(!(r.warnings ?? []).some(w => w.code === "NEEDS_OCR"), JSON.stringify(r.warnings))
 })
 
-test("잘못된 경로 연산자 뒤 글이 말없이 사라지지 않는다", { todo: "엔진이 멈춘 자리를 알려야 한다: rust/hayro-pdf 고침(page_work 다섯째 값) 뒤 wasm 다시 빌드" }, async () => {
+test("잘못된 경로 연산자 뒤 글이 말없이 사라지지 않는다", async () => {
   for (const bad of ["0 0 m 1 l S", "0 0 m 1.5.5 0 l S", "0 0 m 1e4 0 l S"]) {
     const r = await parse(ab(pdf("", "", stream(Buffer.from(`BT /F1 12 Tf 72 760 Td (Before line) Tj ET\n${bad}\n${HELLO}`), true))), { ocr: false })
     assert.ok(r.success)

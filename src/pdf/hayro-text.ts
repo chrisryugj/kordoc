@@ -61,6 +61,8 @@ export interface HayroTextPage {
   unread: boolean
   /** 내용 스트림이 비었다(없거나, 압축 폭탄이라 풀지 않았거나) */
   emptyContent: boolean
+  /** 엔진이 내용 스트림 하나(쪽·폼·주석)를 읽을 수 없는 피연산자·연산자에서 멈춰 뒷부분을 읽지 않았다 */
+  aborted: boolean
 }
 
 /** 사건열에 글자·경로·그림·폼 그리기가 하나라도 있는가 */
@@ -132,11 +134,13 @@ function clipGlyphTexts(ev: ArrayLike<number>, strs: string[]): number {
 
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
-  const { events, strings, cut, ops } = doc.events(pageNumber - 1)
+  const { events, strings, cut, ops, aborted } = doc.events(pageNumber - 1)
   // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서
   const clippedGlyphTexts = clipGlyphTexts(events, strings)
   applyActualText(events, strings)
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: ops > 0 && !drawsAnything(events), emptyContent: ops === 0 }
+  // 첫 연산자에서 멈춘 쪽은 센 일이 0 이어도 내용 스트림이 있다
+  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !drawsAnything(events),
+    emptyContent: ops === 0 && !aborted, aborted }
 }
 
 /** 글꼴 열쇠(hy_객체번호_세대)의 사전 정보 */
@@ -169,7 +173,7 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
 const PJ = 16
 
 /** @param view pdfjs page.view [x0,y0,x1,y1] — 이 상자 밖에 찍히는 글자는 pdfjs 처럼 버린다(자리만 나아가고 조각·끝자리는 그대로) */
-function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts" | "unread" | "emptyContent"> {
+function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts" | "unread" | "emptyContent" | "aborted"> {
   const items: PdfTextItem[] = []
   const fonts: string[] = []
   const fontNames = new Map<string, string>()

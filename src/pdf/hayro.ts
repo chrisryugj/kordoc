@@ -83,8 +83,8 @@ export interface HayroDoc {
   pageCount(): number
   /** 쪽 사건열과 문자열 표: 사전 해석과 콜백이 어긋난 쪽은 오류, 문서 일 상한을 다 썼으면 HayroLimitError.
    *  cut: 쪽 일 상한(연산자·계획 크기)이나 문서 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다.
-   *  ops: 그 쪽 연산자 일(0 이면 내용 스트림이 비었다) */
-  events(page: number): { events: Float64Array; strings: string[]; cut: boolean; ops: number }
+   *  ops: 그 쪽 연산자 일(0 이면 내용 스트림이 비었다). aborted: 내용 스트림 하나를 읽을 수 없는 피연산자·연산자에서 멈춰 뒷부분을 읽지 않았다 */
+  events(page: number): { events: Float64Array; strings: string[]; cut: boolean; ops: number; aborted: boolean }
   /** 쪽 보기 상자 [x0,y0,x1,y1] — CropBox∩MediaBox */
   pageView(page: number): number[]
   /** 쪽 회전(0·90·180·270) */
@@ -175,8 +175,10 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
       if (rc < 0) throw new Error(text())
       const events = f64(), strings = splitStrings(bytesView())
       const cut = w.page_work() !== 0
-      // page_work 의 둘째 값: 그 쪽에서 센 연산자 일(내용 스트림 길이 몫 포함). 0 이면 내용 스트림이 비었다
-      return { events, strings, cut, ops: f64()[1] ?? 0 }
+      // page_work 의 둘째 값: 그 쪽에서 센 연산자 일(내용 스트림 길이 몫 포함). 0 이면 내용 스트림이 비었다.
+      // 다섯째: 내용 스트림이 읽을 수 없는 자리에서 멈췄다
+      const work = f64()
+      return { events, strings, cut, ops: work[1] ?? 0, aborted: work[4] === 1 }
     }),
     pageView: page => call(() => { w.page_view(page); return Array.from(f64()) }),
     pageRotate: page => call(() => w.page_rotate(page)),

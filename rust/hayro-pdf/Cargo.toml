@@ -16,6 +16,10 @@ hayro-interpret = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7
 hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
 hayro-font = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
 
+# hayro-syntax 는 같은 커밋의 사본(rust/vendor/hayro-syntax)을 쓴다. 고친 곳과 이유는 그 폴더의 KORDOC-CHANGES.md
+[patch."https://github.com/LaurenzV/hayro"]
+hayro-syntax = { path = "../vendor/hayro-syntax" }
+
 [profile.release]
 opt-level = 3
 lto = true

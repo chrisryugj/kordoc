@@ -198,7 +198,6 @@ source = "git+https://github.com/LaurenzV/hayro?rev=61f50b42a7f7b15764780b9ba534
 [[package]]
 name = "hayro-syntax"
 version = "0.9.0"
-source = "git+https://github.com/LaurenzV/hayro?rev=61f50b42a7f7b15764780b9ba534cba91488bb28#61f50b42a7f7b15764780b9ba534cba91488bb28"
 dependencies = [
  "hayro-ccitt",
  "hayro-jbig2",

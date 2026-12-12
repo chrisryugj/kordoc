@@ -70,11 +70,13 @@ pub extern "C" fn events(index: usize) -> i32 {
     }
 }
 
-/// 마지막 events 쪽의 [덜 읽음(0·1), 연산자, 폼 그리기, 계획 바이트] → F64. 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았으면 1
+/// 마지막 events 쪽의 [덜 읽음(0·1), 연산자, 폼 그리기, 계획 바이트, 멈춤(0·1)] → F64. 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을
+/// 읽지 않았으면 1. 멈춤은 내용 스트림 하나가 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않은 것
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub extern "C" fn page_work() -> i32 {
     let (cut, w) = doc().map(|d| d.last_page()).unwrap_or_default();
-    put_f64(vec![cut as i32 as f64, w.ops as f64, w.forms as f64, w.plan as f64]);
+    let aborted = doc().map(|d| d.last_aborted()).unwrap_or(false);
+    put_f64(vec![cut as i32 as f64, w.ops as f64, w.forms as f64, w.plan as f64, aborted as i32 as f64]);
     cut as i32
 }
 
