@@ -1,0 +1,597 @@
+/**
+ * HWP5 패치의 수정 단위 적용(hwp5-patch.ts 에서 나눔): 바뀐 문단·헤딩 글 고치기, 각주 편집 준비,
+ * GFM·HTML 표 칸 글과 칸 덩이 편집을 PARA_TEXT 패치로 바꾸기(`modifyUnit5`)
+ * slop-gate: off (옮긴 줄의 원래 표기를 그대로 둔다)
+ */
+
+import type { IRBlock, IRTable, PatchSkip } from "../types.js"
+import { textUnitStyled, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, fallbackScope, type OrigUnit } from "./patcher.js"
+import { stageCellLines } from "./hwp5-cell-lines.js"
+import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
+import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
+import { alignUnits, normForMatch, sanitizeText, parseGfmTable, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
+import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
+import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
+import { stageParaPatch } from "./hwp5-para-stage.js"
+import type { RawRecord, ScanPara5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
+import type { ParaMapping5 } from "./hwp5-edit-map.js"
+
+export interface PatchCtx5 {
+  origBlocks: IRBlock[]
+  paraMap: Map<number, ParaMapping5>
+  scans: SectionScan5[]
+  tableMap: Map<number, ScanTable5>
+  skipped: PatchSkip[]
+  keepLineseg: boolean
+  /** DocInfo 글자 모양 책 — 새 글을 마크다운 서식대로 (hwp5-char-shape) */
+  charBook?: HwpCharBook
+}
+
+function handleModified(orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5): number {
+  const block = ctx.origBlocks[orig.blockIdx]
+  const skip = (reason: string) => {
+    ctx.skipped.push({ reason, before: summarize(orig.raw), after: summarize(edited.raw) })
+    return 0
+  }
+
+  if (orig.role === "caption") return skip("표 캡션 수정은 미지원 (v1)")
+  if (orig.kind === "separator" || orig.kind === "image") return skip("이미지/구분선 변경은 미지원")
+  if (!block) return skip("블록 매핑 실패")
+  if (orig.fragment) return skip("문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
+
+  if (block.type === "table" && block.table) {
+    if (orig.kind !== edited.kind) return skip("표 ↔ 비표 변경은 미지원 (표 구조 변경)")
+    const scanTable = ctx.tableMap.get(orig.blockIdx)
+    if (!scanTable) return skip("표 소스맵 매핑 실패 — 표 개수/구조 불일치로 신뢰 불가")
+    if (orig.kind === "gfm-table") return patchGfmCells(scanTable, orig, edited, ctx, skip)
+    if (orig.kind === "html-table") return patchHtmlCells5(block.table, scanTable, orig, edited, ctx, skip)
+    return patchTextChunk5(block.table, scanTable, orig, edited, ctx, skip)
+  }
+
+  if ((block.type === "paragraph" || block.type === "heading") && orig.kind === "text") {
+    if (edited.kind === "text") return patchParagraph(block, orig, edited, ctx, skip)
+    // 문단→표 인플레이스 변환은 HWPX만 지원. HWP5 바이너리는 표 레코드 트리(+DocInfo
+    // borderFill) 삽입이 무손실 게이트와 충돌하므로 미지원 — 대안을 안내하고 skip.
+    if (edited.kind === "gfm-table" || edited.kind === "html-table") {
+      return skip("HWP5(.hwp) 바이너리는 문단→표 인플레이스 변환 미지원 — generate로 새 문서를 만들거나, HWPX(.hwpx)로 저장 후 patch하세요")
+    }
+  }
+
+  return skip("지원하지 않는 블록 유형 변경")
+}
+
+/**
+ * 변경 유닛 — 좌표 경로(handleModified)가 한 건도 못 고쳤으면 그 경로의 스테이징·건너뜀을 되돌리고 원문 글을 문단에서 찾아
+ * 바뀐 자리만 고친다(text-fallback). 문단·글자 모양은 원문 그대로다. 빈 칸 채우기는 좌표 경로만 한다
+ */
+export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5, unitKeys: string[], units: OrigUnit[]): number {
+  const snapshot = () => ctx.scans.map(s => ({ repl: new Map(s.repl), inserts: new Map([...s.inserts].map(([k, v]): [number, RawRecord[]] => [k, [...v]])) }))
+  const restore = (snap: ReturnType<typeof snapshot>) => ctx.scans.forEach((s, i) => { s.repl = snap[i].repl; s.inserts = snap[i].inserts })
+  const before = snapshot()
+  const skipSnap = ctx.skipped.length
+  const n = handleModified(orig, edited, ctx)
+  const fresh = ctx.skipped.slice(skipSnap)
+  if (n > 0 || fresh.length === 0 || fresh.every(s => s.partial)) return n
+  if (orig.kind !== edited.kind || orig.kind === "separator" || orig.kind === "image") return n
+  // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다
+  if (scriptSpans(orig.raw) !== scriptSpans(edited.raw)) return n
+  const after = snapshot()
+  restore(before)
+
+  // 글로 찾을 범위: 앞뒤로 원문 자리(문단 머리·표 레코드)를 아는 블록 사이 (HWPX patcher 와 같다). 문서 전체에서 찾으면
+  // 같은 글이 든 다른 표 칸·머리말을 고쳤다 (48차 리뷰)
+  const range = fallbackScope(oi, units, unitKeys, ctx.scans.flatMap(s => s.paras), p => p.headerIdx, u => {
+    const t = ctx.origBlocks[u.blockIdx]?.type === "table" ? ctx.tableMap.get(u.blockIdx) : undefined
+    if (t) {
+      // 앞 경계로 쓸 때는 표 레코드 묶음의 끝 뒤부터 (그 표의 칸 문단은 표 블록 몫)
+      const recs = ctx.scans[t.sectionIndex].records
+      let end = t.tableIdx
+      while (end + 1 < recs.length && recs[end + 1].level >= recs[t.tableIdx].level) end++
+      return [t.sectionIndex, t.tableIdx, end]
+    }
+    const p = ctx.paraMap.get(u.blockIdx)?.para
+    return p && [p.sectionIndex, p.headerIdx]
+  }, u => ctx.paraMap.get(u.blockIdx)?.pageText)
+
+  const edit = (origLines: string, newLines: string, occ: number, total: number, scope: ScanPara5[]): boolean => {
+    const { origPlain, newPlain, opt } = prepareFallback(origLines, newLines)
+    if (!origPlain.trim() || origPlain === newPlain) return false
+    const groups = ctx.scans.map((_, s) => scope.filter(p => p.sectionIndex === s))
+    const runs = groups.flatMap(ps => findRuns(ps.map(p => p.rawText), origPlain, opt).map(([i, j]) => ps.slice(i, j + 1)))
+    const run = runs.length === 1 ? runs[0] : runs.length === total && origPlain.replace(/\s+/g, "").length >= 4 ? runs[occ] : undefined
+    const plan = run && planRunEdits(run.map(p => p.rawText), origPlain, newPlain, opt)
+    if (!run || !plan) return false
+    const mark = snapshot()
+    for (let k = 0; k < run.length; k++) {
+      if (!plan[k].length) continue
+      const raw = run[k].rawText
+      let next = raw
+      for (const e of [...plan[k]].sort((a, b) => b.start - a.start)) next = next.slice(0, e.start) + e.text + next.slice(e.end)
+      // 줄바꿈 든 새 글은 통째 쓰기 경로라 앞뒤 공백을 그쪽이 붙인다
+      if (!stageParaPatch(ctx.scans[run[k].sectionIndex], run[k], next.includes("\n") ? next.trim() : next, () => 0, ctx.keepLineseg, raw)) {
+        restore(mark)
+        return false
+      }
+    }
+    return true
+  }
+
+  let applied = 0
+  const failed: Array<{ before: string; after: string }> = []
+  const block = ctx.origBlocks[orig.blockIdx]
+  if (orig.kind === "text") {
+    if (edit(fallbackPlain(orig.raw, block), fallbackPlain(edited.raw, block), range.occ, Math.max(range.total, 1), range.scope)) applied = 1
+  } else {
+    const o = tableUnitCells(orig), e = tableUnitCells(edited)
+    if (o && e && o.length === e.length && o.every((r, i) => r.length === e[i].length)) {
+      const table = ctx.tableMap.get(orig.blockIdx)
+      const scope = table ? [...table.cells.values()].flatMap(c => c.paras).sort((a, b) => a.headerIdx - b.headerIdx) : range.scope
+      const keys = o.flat().map(c => c.replace(/\s+/g, ""))
+      o.flat().forEach((oc, f) => {
+        const ec = e.flat()[f]
+        if (oc === ec || keys[f] === ec.replace(/\s+/g, "")) return
+        const occ = keys.slice(0, f).filter(x => x === keys[f]).length
+        // 칸 줄 수가 바뀐 편집은 문단 추가·삭제다 — 글 찾기로 남은 문단에 나눠 넣으면 새 줄이 앞 줄 끝에 공백으로 붙고
+        // 손대지 않은 줄이 다른 문단으로 밀린다. 좌표 경로의 건너뜀(문단 수 변경)을 그대로 남겨 대체본(.rewrite.hwpx)이 맡게 한다 (#249)
+        const lines = (x: string) => x.replace(/^\u0000/, "").split("\n").length  // tableUnitCells 가 <br> 을 "\n" 으로 편다
+        if (lines(oc) !== lines(ec)) { failed.push({ before: oc.replace("\u0000", ""), after: ec.replace("\u0000", "") }); return }
+        if (!oc.startsWith("\u0000") && keys[f] && edit(oc, ec, occ, keys.filter(x => x === keys[f]).length, scope)) applied++
+        else failed.push({ before: oc.replace("\u0000", ""), after: ec.replace("\u0000", "") })
+      })
+    }
+  }
+  if (applied === 0) {
+    restore(after)
+    return n
+  }
+  ctx.skipped.length = skipSnap
+  for (const f of failed) ctx.skipped.push({ reason: "표 칸 위치를 찾지 못함 — 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
+  for (const f of hiddenCellEdits(orig, edited)) ctx.skipped.push({ reason: HIDDEN_CELL_SKIP, before: summarize(f.before), after: summarize(f.after) })
+  return applied
+}
+
+// ── 문단 ──
+
+function patchParagraph(
+  block: IRBlock, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
+  skip: (reason: string) => number,
+): number {
+  const mapping = ctx.paraMap.get(orig.blockIdx)
+  if (!mapping?.para) return skip("문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
+
+  // <br> 명시 줄바꿈 → \n 복원 (셀 규약과 동일). md의 bare 개행은 soft-wrap이라
+  // textUnitToPlain이 공백으로 접으므로, 본문 문단의 강제 줄바꿈은 <br>로만 표현·수정한다.
+  // 연속 <br> 는 단일 \n 으로 접는다 — <br><br>(빈 줄)이 \n\n 으로 기록되면 재파싱 시
+  // 한 문단이 둘로 분열돼 이후 영구 수정불가(fragment)가 되는 것을 방지 (hwp5-4)
+  const restoreBr = (s: string): string => s.replace(/(?:\s*<br\s*\/?\s*>\s*)+/gi, "\n")
+  // 강조 표지·첨자 태그는 걷는다(원문 PARA_TEXT 엔 없다) — 서식 비트는 새 글을 마크다운 서식대로 넣는 데 쓴다.
+  // 강제 줄바꿈 문단은 마크다운이 줄바꿈을 맨 줄바꿈으로 내므로 줄을 "\n" 으로 잇는다 (HWPX patchLineBreakParagraph 와 같다)
+  const sep = block.text?.includes("\n") ? "\n" : " "
+  const editedStyled = textUnitStyled(edited.raw, block, sep)
+  const origStyled = textUnitStyled(orig.raw, block, sep)
+  let newPlain = restoreBr(editedStyled.plain)
+  // 원본이 다중줄인데 새 값에 줄바꿈 표기가 없으면 — soft-wrap 접힘과 줄바꿈 제거 의도를
+  // 구분할 수 없어 줄바꿈 위치 보존 불가 (기존 v1 전면 가드의 정밀화)
+  if (block.text && block.text.includes("\n") && !newPlain.includes("\n")) {
+    return skip("다중줄 문단 수정에 <br> 없음 — 줄바꿈 위치 보존 불가로 미지원 (줄바꿈은 <br>로 표기)")
+  }
+
+  // 각주 표기 — 본문이 아닌 각주 컨트롤에 있으므로 분리
+  let noteEdited = false
+  let noteApplied = false
+  if (block.footnoteText) {
+    const noteMatch = newPlain.match(/\s*\(주: ([\s\S]*)\)$/)
+    if (noteMatch) {
+      newPlain = newPlain.slice(0, noteMatch.index).trimEnd()
+      if (normForMatch(noteMatch[1]) !== normForMatch(block.footnoteText)) {
+        // 각주 글을 고친 편집 — 각주 본문 문단에 싣는다(주석 안 표는 격자 표기라 미지원). 못 실으면 알리고 본문만
+        noteApplied = !block.footnoteBlocks && stageNoteEdit(mapping.para, block.footnoteText, noteMatch[1], ctx)
+        if (block.footnoteBlocks) ctx.skipped.push({ reason: NOTE_TEXT_UNSUPPORTED, before: block.footnoteText, after: noteMatch[1] })
+        noteEdited = true
+      }
+    } else {
+      ctx.skipped.push({ reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: `(주: ${block.footnoteText})` })
+    }
+  }
+
+  // 각주·미주 번호 표기: 레코드 글에는 각주 제어 문자만 있어(번호는 파서가 끼움) 떼고 맞댄다. 제어 문자는 바이트째 둔다
+  if (mapping.noteMarks?.length) {
+    const r = removeNoteMarks(newPlain, mapping.noteMarks)
+    newPlain = r.text
+    if (r.missing.length) ctx.skipped.push({ reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+  }
+
+  // 자동번호·글머리표 접두 — 레코드에 없는 텍스트이므로 떼고 기록
+  if (mapping.prefixStripped) {
+    const head = stripHeadMarker(block.text!, newPlain)
+    newPlain = head.text
+    if (head.note) ctx.skipped.push({ reason: head.note, after: summarize(newPlain), partial: true })
+  }
+
+  // 원본 비교는 block.text(강제 줄바꿈 \n 보존) 기준 — textUnitToPlain 은 \n 을 공백으로
+  // 접어 <br>→\n 복원본과 절대 같아질 수 없어, 표기만 바꾼(\n↔<br>) no-op 편집을 수정으로
+  // 오판하고 문단을 재기록해 중간 서식(CHAR_SHAPE 다중 런)을 파괴했다 (hwp5-1)
+  let origPlain = block.text != null ? noScriptTags(block.text) : restoreBr(origStyled.plain)
+  if (mapping.noteMarks?.length) origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
+  // 각주 글만 고친 편집 — 각주 문단에 실었으면 적용, 못 실었으면 위에서 알렸다
+  if (newPlain === origPlain) return noteEdited ? (noteApplied ? 1 : 0) : skip("텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
+  // 재파싱 정리에서 바뀌는 글(이중 공백 등)은 미지원 — 단 원문 문단이 이미 그 꼴(마크다운에 이중 공백이 그대로 보이는 문단)이면
+  // 같은 렌더 경로라 허용한다: 바뀐 자리만 고쳐 원문 띄어쓰기는 그대로 남는다 (HWPX patcher 와 같다)
+  if (sanitizeText(newPlain) !== newPlain && sanitizeText(origPlain) === origPlain) {
+    return Math.max(skip("공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원"), noteApplied ? 1 : 0)
+  }
+
+  // 바뀐 자리 계산용 원문 평문: 편집본과 같은 마크다운 경로(공백 접힘·표지 걷기)를 거쳐야 diff 가 고친 자리만 잡는다
+  let origMd = restoreBr(origStyled.plain)
+  if (block.footnoteText) origMd = origMd.replace(/\s*\(주: [\s\S]*\)$/, "")
+  if (mapping.noteMarks?.length) origMd = removeNoteMarks(origMd, mapping.noteMarks).text
+  if (mapping.prefixStripped) origMd = stripShownHeadMarker(block.text!, origMd)
+  // 서식 비트는 평문 좌표를 맞댈 수 있을 때만 — 앞의 머리 기호만 뗀 글은 그만큼 민다(줄바꿈·각주를 걷은 문단은 끈다)
+  const off = editedStyled.plain.length - newPlain.length
+  const style: HwpInsertStyle | undefined = ctx.charBook && off >= 0 && editedStyled.plain.endsWith(newPlain) && origStyled.plain.endsWith(origMd)
+    ? { flags: flagsPerChar(editedStyled.segs, editedStyled.flags).slice(off), known: origStyled.flags.reduce((a, b) => a | b, 0), book: ctx.charBook }
+    : undefined
+  const n = stageParaPatch(ctx.scans[mapping.para.sectionIndex], mapping.para, newPlain, skip, ctx.keepLineseg, origMd, style)
+  // 맞는 글자 모양을 못 구했거나, 바뀐 자리 밖 글의 강조를 바꾼 편집(그 글자 모양은 안 고친다) — HWPX 와 같다
+  if (n && (style?.missed || (style && restyledKept(origStyled, editedStyled, origStyled.plain, editedStyled.plain)))) {
+    ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(orig.raw), after: summarize(edited.raw), partial: true })
+  }
+  return Math.max(n, noteApplied ? 1 : 0)
+}
+
+/**
+ * 각주 글 편집을 각주 본문 문단에 싣는다 (HWPX note-edit.ts 와 같은 규칙). 고친 각주의 문단만 본문 문단과 같은 치환(stageParaPatch,
+ * 바뀐 자리만)으로 고치고 각주 컨트롤·번호는 그대로 둔다. 하나라도 실었으면 true. 못 실은 것은 이유를 알린다
+ */
+function stageNoteEdit(host: ScanPara5, origNote: string, newNote: string, ctx: PatchCtx5): boolean {
+  const note = (reason: string): number => {
+    ctx.skipped.push({ reason, before: summarize(origNote), after: summarize(newNote) })
+    return 0
+  }
+  if (!host.notes?.length) return note(NOTE_TEXT_UNSUPPORTED) > 0
+  const plan = planNoteEdits(origNote, newNote, host.notes.map(paras => paras.map(p => p.rawText).join(" ")))
+  if (typeof plan === "string") return note(plan) > 0
+  let staged = 0
+  for (const edit of plan) {
+    const paras = host.notes[edit.index].filter(p => normForMatch(p.rawText) !== "")
+    const one = noteParaEdit(paras.map(p => normForMatch(p.rawText)), edit.before, edit.after)
+    if (!one) { note("각주의 여러 문단에 걸친 수정은 미지원 — 각주 글 수정 미적용"); continue }
+    const para = paras[one.index]
+    staged += stageParaPatch(ctx.scans[para.sectionIndex], para, one.after, note, ctx.keepLineseg, one.before)
+  }
+  return staged > 0
+}
+
+// ── GFM 표 셀 ──
+
+function patchGfmCells(
+  scanTable: ScanTable5, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
+  skip: (reason: string) => number,
+): number {
+  let origRows = parseGfmTable(orig.lines)
+  let editedRows = parseGfmTable(edited.lines)
+  // 행 번호(소스맵 행) — 행 더하기·빼기 뒤에는 짝지어진 행만 칸 글을 고친다
+  let rowOf = origRows.map((_, r) => r)
+  let applied = 0
+  if (origRows.length !== editedRows.length || origRows.some((r, i) => r.length !== editedRows[i].length)) {
+    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook) : null
+    if (!rows) return skip("표 구조 변경(행/열 수)은 미지원 (v1)")
+    applied += rows.applied
+    rowOf = rows.pairs.map(([o]) => o)
+    editedRows = rows.pairs.map(([, e]) => editedRows[e])
+    origRows = rows.pairs.map(([o]) => origRows[o])
+  }
+
+  for (let r = 0; r < origRows.length; r++) {
+    for (let c = 0; c < origRows[r].length; c++) {
+      if (origRows[r][c] === editedRows[r][c]) continue
+      const cellSkip = (reason: string) => {
+        ctx.skipped.push({ reason, before: summarize(origRows[r][c]), after: summarize(editedRows[r][c]) })
+        return 0
+      }
+      const cell = scanTable.cells.get(`${rowOf[r]},${c}`)
+      if (!cell) { cellSkip("병합 영역 셀 — 앵커 셀이 아니므로 미지원"); continue }
+
+      // 셀 내 여러 문단은 GFM에서 <br>로 이어진다 — 분할해 각 문단과 1:1 매핑한다.
+      // (단일 문단 셀도 분할 1개로 동일 경로. 문단 수가 다르면 추가/삭제이므로 미지원.)
+      const beforeParts = origRows[r][c].split(/<br\s*\/?>/i)
+      const afterParts = editedRows[r][c].split(/<br\s*\/?>/i)
+      // 단일 문단 셀: <br>로 나뉜 여러 줄을 문단 추가 없이 한 문단 안 강제 줄바꿈(\n)으로 채운다.
+      // (다중 문단 셀은 아래 1:1 매핑 유지 — 문단 구조를 보존해야 하므로.)
+      if (cell.paras.length === 1) {
+        const beforeEach = beforeParts.map(gfmCellToPlain)
+        const afterEach = afterParts.map(gfmCellToPlain)
+        if (beforeEach.some(p => p === null) || afterEach.some(p => p === null)) { cellSkip("서식/링크/이미지 포함 셀 수정은 미지원 (v1)"); continue }
+        if (beforeEach.join("\n") === afterEach.join("\n")) continue
+        const para = cell.paras[0]
+        // 각주 글을 고친 칸 — 각주 문단에 싣는다. 본문도 함께 고친 칸은 한 건으로 센다
+        let noteDone = 0
+        const { before, after, noted } = splitCellNote(beforeEach.join("\n"), afterEach.join("\n"), ctx.skipped, (o, n) => {
+          if (stageNoteEdit(para, o, n, ctx)) noteDone = 1
+          return true
+        })
+        if (before === after) { applied += noteDone; continue }
+        if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; continue }
+        if (afterEach.some(l => sanitizeText(l!) !== l)) { cellSkip("공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; continue }
+        applied += Math.max(noteDone, stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, // 바뀐 자리만 — 굵은 조각 등 run 유지
+          noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(0, after)))
+        continue
+      }
+      // 줄(문단) 더하기·빼기, 강제 줄바꿈 든 칸 문단 (#249) — 칸 문단을 줄로 편 것이 옛 줄과 맞을 때 (stageCellLines 가 확인)
+      if (afterParts.length !== cell.paras.length || beforeParts.length !== cell.paras.length) {
+        const b = beforeParts.map(gfmCellToPlain), a = afterParts.map(gfmCellToPlain)
+        if (b.every(l => l !== null) && a.every(l => l !== null && !l.includes("\n") && sanitizeText(l) === l)) {
+          const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, b as string[], a as string[], cellSkip, ctx.keepLineseg)
+          if (n !== null) { applied += n; continue }
+        }
+      }
+      if (beforeParts.length !== cell.paras.length || afterParts.length !== cell.paras.length) {
+        cellSkip("셀 문단 수 변경 — 미지원 (문단 추가/삭제)"); continue
+      }
+      for (let k = 0; k < cell.paras.length; k++) {
+        const rawBefore = gfmCellToPlain(beforeParts[k])
+        const rawAfter = gfmCellToPlain(afterParts[k])
+        if (rawBefore === null || rawAfter === null) { cellSkip("서식/링크/이미지 포함 셀 수정은 미지원 (v1)"); break }
+        if (rawBefore === rawAfter) continue
+        const para = cell.paras[k]
+        let noteDone = 0
+        const { before, after, noted } = splitCellNote(rawBefore, rawAfter, ctx.skipped, (o, n) => {
+          if (stageNoteEdit(para, o, n, ctx)) noteDone = 1
+          return true
+        })
+        if (before === after) { applied += noteDone; continue }
+        if (after.includes("\n")) { cellSkip("셀 내 줄바꿈 추가는 미지원 (v1)"); applied += noteDone; break }
+        if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; break }
+        if (sanitizeText(after) !== after) { cellSkip("공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; break }
+        applied += Math.max(noteDone, stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, // 바뀐 자리만 — 굵은 조각 등 run 유지
+          noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(k, after)))
+      }
+    }
+  }
+  return applied
+}
+
+// ── HTML 표 (병합셀/줄바꿈 셀) — HWPX patchHtmlTableRaw 미러 ──
+
+/**
+ * 병합셀/줄바꿈 셀 표 패치. builder의 tableToHtml 렌더를 좌표 추적 버전으로 재현해
+ * 편집된 셀의 격자 좌표(=앵커 좌표)를 역산, scanTable.cells 앵커로 셀 문단을 치환한다.
+ * 자기검증(replicateTableToHtml===원문) + 셀 경계 되읽기 대칭 검증으로 오매핑을 차단.
+ * 중첩표 셀은 HWP5 스캔이 중첩표를 수집하지 않으므로 미지원(skip).
+ */
+function patchHtmlCells5(
+  table: IRTable, scanTable: ScanTable5, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
+  skip: (reason: string) => number,
+): number {
+  return patchHtmlCells5Raw(table, scanTable, orig.raw, edited.raw, ctx, skip, 0)
+}
+
+/** HTML 표 칸 패치 본체 — 칸 안 중첩 표는 소스맵 칸의 표와 짝지어 재귀 (HWPX patchHtmlTableRaw 와 같다) */
+function patchHtmlCells5Raw(
+  table: IRTable, scanTable: ScanTable5, origRaw: string, editedRaw: string, ctx: PatchCtx5,
+  skip: (reason: string) => number, depth: number,
+): number {
+  if (depth > 8) return skip("중첩표 깊이 초과")
+  // 자기검증 — builder 렌더와 동일해야 좌표 신뢰 가능
+  if (replicateTableToHtml(table) !== origRaw) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
+  let replica = replicateHtmlTable(table)
+  // 되읽기 대칭 검증 — 셀 텍스트에 리터럴 '</td>' 등이 있으면 셀 경계가 어긋나 미편집 셀이
+  // 잘려 저장될 수 있음. 원문을 되읽어 replica와 대조한다.
+  const origRows = parseHtmlTable(origRaw)
+  if (!origRows || origRows.length !== replica.length
+    || origRows.some((r, i) => r.cells.length !== replica[i].cells.length
+      || r.cells.some((c, j) => c.inner !== replica[i].cells[j].inner))) {
+    return skip("셀 경계 모호 (리터럴 태그 의심) — 매핑 신뢰 불가")
+  }
+  let editedRows = parseHtmlTable(editedRaw)
+  if (!editedRows) return skip("편집된 HTML 표 파싱 실패")
+  let applied = 0
+  if (editedRows.length !== replica.length) {
+    // 행 더하기·빼기 — 사본 행 번호가 소스맵 행 번호와 같은 표만. 새 행은 합친 칸 없이 열 수만큼 글 칸
+    const eds = editedRows
+    const sameRows = replica.length === scanTable.rows && replica.every((row, r) => row.cells.every(c => c.gridR === r))
+    const key = (cells: Array<{ inner: string }>) => cells.map(c => c.inner).join("\u0001")
+    const plan = sameRows ? rowOpsFromPairs(alignUnits(replica.map(r => key(r.cells)), eds.map(r => key(r.cells))), e => {
+      const row = eds[e].cells
+      if (row.length !== scanTable.cols || row.some(c => c.colSpan !== 1 || c.rowSpan !== 1)) return null
+      const lines = row.map(c => htmlCellInnerToLines(c.inner))
+      if (lines.some(l => l.hadNonText || l.lines.some(t => /!\[|\]\(/.test(t)))) return null
+      // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
+      return lines.map(l => l.lines.map(t => styledInline(t).plain))
+    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner).lines))) : null
+    // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
+    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook) : null
+    if (n === null || !plan) return skip("표 행 추가/삭제는 미지원 (표 구조 변경)")
+    applied += n
+    replica = plan.matched.map(([o]) => replica[o])
+    editedRows = plan.matched.map(([, e]) => eds[e])
+  }
+
+  for (let r = 0; r < replica.length; r++) {
+    if (editedRows[r].cells.length !== replica[r].cells.length) {
+      skip(`표 ${r + 1}행 셀 수 변경은 미지원`)
+      continue
+    }
+    for (let c = 0; c < replica[r].cells.length; c++) {
+      const oc = replica[r].cells[c]
+      const ec = editedRows[r].cells[c]
+      if (oc.colSpan !== ec.colSpan || oc.rowSpan !== ec.rowSpan) {
+        skip("셀 병합(colspan/rowspan) 변경은 미지원")
+        continue
+      }
+      if (oc.inner === ec.inner) continue
+
+      const origContent = htmlCellInnerToLines(oc.inner)
+      const editedContent = htmlCellInnerToLines(ec.inner)
+      if (origContent.hadNonText || editedContent.hadNonText) {
+        if (extractImgTags(oc.inner) !== extractImgTags(ec.inner)) {
+          skip("셀 내 이미지 변경은 미지원")
+          continue
+        }
+        // 중첩 표 변경 → IR 칸의 표 블록·소스맵 칸의 표와 짝지어 재귀
+        const origTables = extractTopLevelTables(oc.inner)
+        const editedTables = extractTopLevelTables(ec.inner)
+        if (origTables.length !== editedTables.length) {
+          skip("셀 내 중첩표 추가/삭제는 미지원")
+          continue
+        }
+        if (origTables.join("\n") !== editedTables.join("\n")) {
+          const nestedIRs = (table.cells[oc.gridR!]?.[oc.gridC!]?.blocks ?? []).filter(b => b.type === "table" && b.table).map(b => b.table!)
+          const scanCell = scanTable.cells.get(`${oc.gridR},${oc.gridC}`)
+          if (!scanCell || nestedIRs.length !== origTables.length || scanCell.tables.length !== origTables.length) {
+            skip("중첩표 소스맵 매핑 실패")
+          } else {
+            for (let k = 0; k < origTables.length; k++) {
+              if (origTables[k] === editedTables[k]) continue
+              applied += patchHtmlCells5Raw(nestedIRs[k], scanCell.tables[k], origTables[k], editedTables[k], ctx, skip, depth + 1)
+            }
+          }
+        }
+      }
+      // 텍스트 라인 변경 (중첩표/이미지 제외분) — 강조 표지는 걷는다(글자로 박히지 않게, 서식은 applyCellEdit5 가 줄마다 맞춘다)
+      if (origContent.lines.join("\n") !== editedContent.lines.join("\n")) {
+        const newLines = editedContent.lines.map(l => styledInline(l).plain)
+        applied += applyCellEdit5(table, scanTable, oc.gridR!, oc.gridC!, newLines, ctx, oc.inner, ec.inner, origContent.lines.length)
+      }
+    }
+  }
+  return applied
+}
+
+// ── 1x1 / 1열 표 (텍스트 청크 렌더) — HWPX patchTextChunkTable 미러 ──
+
+function patchTextChunk5(
+  table: IRTable, scanTable: ScanTable5, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
+  skip: (reason: string) => number,
+): number {
+  if (table.rows === 1 && table.cols === 1 && !isInlineColumnTable(table)) {
+    // builder 1x1 경로 재현 (라인별 장식 포함, 유닛 분할 시 트림됨)
+    const content = sanitizeText(table.cells[0][0].text)
+    const replicaLines = content.split(/\n/).map(line => {
+      const t = line.trim()
+      if (!t) return ""
+      if (/^\d+\.\s/.test(t)) return `**${escapeGfm(t)}**`
+      return escapeGfm(t)
+    }).filter(Boolean)
+    if (replicaLines.join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
+    if (extractCellTokens(orig.raw) !== extractCellTokens(edited.raw)) return skip("셀 내 이미지 변경은 미지원")
+    // 번호 줄의 장식 굵게(builder 표시)는 떼고 나머지 강조 표지만 서식으로 (HWPX patchTextChunkTable 과 같다)
+    const chunk = oneCellChunk(orig.lines, edited.lines)
+    return applyCellEdit5(table, scanTable, 0, 0, chunk.newLines, ctx, chunk.before, chunk.after, orig.lines.length)
+  }
+
+  if (table.cols === 1) {
+    // builder 1열 경로 재현 — HWPX patchTextChunkTable 과 같다 (칸 줄마다 격자 행, 강조 span 칸은 칸 블록 마크다운)
+    const replica = replicateColumnTable(table)
+    if (replica.map(x => x.line).join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
+    if (edited.lines.length !== replica.length) return skip("표 행 추가/삭제는 미지원 (표 구조 변경)")
+    let applied = 0
+    for (let r = 0; r < table.rows; r++) {
+      const idx = replica.flatMap((x, i) => (x.gridR === r ? [i] : []))
+      if (idx.every(i => replica[i].line === edited.lines[i])) continue
+      const before = idx.map(i => replica[i].line), after = idx.map(i => edited.lines[i])
+      if (extractCellTokens(before.join(" ")) !== extractCellTokens(after.join(" "))) {
+        skip("셀 내 이미지 변경은 미지원")
+        continue
+      }
+      const newLines = after.map(l => styledInline(stripCellTokens(l)).plain.trim()).filter(Boolean)
+      applied += applyCellEdit5(table, scanTable, r, 0, newLines, ctx, before.join("<br>"), after.join("<br>"), before.length)
+    }
+    return applied
+  }
+
+  return skip("표 렌더 경로 식별 실패")
+}
+
+/**
+ * 격자 좌표 (gridR, gridC) 셀에 새 텍스트 라인 적용 — 라인 ↔ 셀 내 비어있지 않은
+ * 문단 순서 매핑 (HWPX applyCellEdit과 동일 정책, 바이너리 스테이징판).
+ */
+function applyCellEdit5(
+  table: IRTable, scanTable: ScanTable5, gridR: number, gridC: number,
+  newLines: string[], ctx: PatchCtx5, before: string, after: string,
+  origLineCount?: number,
+): number {
+  const skip = (reason: string) => {
+    ctx.skipped.push({ reason, before: summarize(before), after: summarize(after) })
+    return 0
+  }
+  const cell = scanTable.cells.get(`${gridR},${gridC}`)
+  if (!cell) return skip("셀 좌표 매핑 실패 (병합 영역의 빈 칸이거나 좌표 불일치)")
+
+  // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
+  const irCell = table.cells[gridR]?.[gridC]
+  const scanJoined = cell.paras.map(p => p.rawText).filter(t => normForMatch(t)).join("\n")
+  if (irCell && normForMatch(scanJoined) !== normForMatch(noScriptTags(stripCellTokens(irCell.text)))) {
+    if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
+      const flatBlocks = (irCell.blocks ?? []).filter(b => b.type === "paragraph" || b.type === "heading")
+      const flatJoined = noScriptTags(flatBlocks.map(b => b.text ?? "").join("\n"))
+      if (normForMatch(scanJoined) !== normForMatch(flatJoined)) {
+        return skip("셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
+      }
+    }
+  }
+
+  const nonEmpty = cell.paras.filter(p => normForMatch(p.rawText) !== "")
+  // 줄(문단) 더하기·빼기, 강제 줄바꿈 든 칸 문단 (#249) — 칸 문단이 모두 글 있는 줄이고 강조 표지가 없을 때. 그 밖은 아래 종전 처리
+  if (nonEmpty.length === cell.paras.length && newLines.length > 0 && (newLines.length !== nonEmpty.length || (origLineCount !== undefined && origLineCount !== nonEmpty.length))
+    && newLines.every(l => !l.includes("\n") && sanitizeText(l) === l) && !/\*\*|<\/?(?:u|sup|sub)>/.test(before + after)) {
+    const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, cell.paras.flatMap(p => p.rawText.split("\n")), newLines, skip, ctx.keepLineseg)
+    if (n !== null) return n
+  }
+  if (origLineCount !== undefined && nonEmpty.length > 0 && origLineCount !== nonEmpty.length) {
+    return skip("셀 줄 경계 매핑 모호 (문단 내 줄바꿈) — 미지원")
+  }
+  const unstable = newLines.find(l => sanitizeText(l) !== l)
+  if (unstable !== undefined) return skip("공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+
+  // 빈 셀(모든 문단이 빈)은 빈 문단들 자체가 채움 대상 — stageParaPatch가 빈 문단 채우기를 지원
+  const targets = nonEmpty.length > 0 ? nonEmpty : cell.paras
+  if (targets.length === 0) return skip("셀에 문단이 없음 — 미지원")
+
+  // 라인 → 문단 순서 매핑 (넘치는 줄은 마지막 문단에 강제 줄바꿈으로 병합, 줄어든 줄은 비움)
+  const assigned: string[] = []
+  for (let i = 0; i < targets.length; i++) {
+    if (i < newLines.length) {
+      assigned.push(i === targets.length - 1 && newLines.length > targets.length
+        ? newLines.slice(i).join("\n")
+        : newLines[i])
+    } else {
+      assigned.push("")
+    }
+  }
+  if (newLines.length > targets.length) {
+    ctx.skipped.push({ reason: "셀 내 추가 줄을 마지막 문단에 강제 줄바꿈으로 병합(문단 생성 대신)", after: summarize(after), partial: true })
+  } else if (newLines.length < nonEmpty.length && nonEmpty.length > 1) {
+    ctx.skipped.push({ reason: "셀 내 줄 삭제는 문단 제거 미지원 — 빈 문단 잔존(뷰어에 빈 줄 표시 가능)", before: summarize(before), after: summarize(after), partial: true })
+  }
+  // 바뀐 자리만 고친다(칸 안 굵은 조각 등 글자 모양 run 유지) — 새 글은 그 줄 마크다운 서식대로
+  const styleFor = cellLineStyles(before, after, ctx.charBook)
+  const beforeStyled = cellStyledLines(before), afterStyled = cellStyledLines(after)
+  let staged = 0, emphMissed = false
+  for (let i = 0; i < targets.length; i++) {
+    if (assigned[i] === targets[i].rawText || normForMatch(assigned[i]) === normForMatch(targets[i].rawText)) continue
+    const style = styleFor(i, assigned[i])
+    const n = stageParaPatch(ctx.scans[targets[i].sectionIndex], targets[i], assigned[i], skip, ctx.keepLineseg,
+      normForMatch(targets[i].rawText), style)
+    staged += n
+    if (n && cellEmphasisMissed(beforeStyled[i], afterStyled[i], style, true)) emphMissed = true
+  }
+  if (staged && emphMissed) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+  return staged > 0 ? 1 : 0
+}
+
+/** GFM 셀 마크다운 → 평문. 굵게 래핑(**…**)은 벗기되 내부 서식은 미지원(null) */
+function gfmCellToPlain(md: string): string | null {
+  const t = md.trim()
+  if (/!\[|\]\(/.test(t)) return null
+  // '<'는 HTML 태그/autolink 시작(뒤에 영문자·'/')일 때만 서식으로 간주 — 밑줄 <u> 는 강조 표지다.
+  // 통계표의 부등호 셀("<0.01", "≤5") 등 평문 '<'는 허용. ('<br>'은 줄바꿈 셀로 별도 게이트가 처리). 첨자 <sup>·<sub> 도 표지다:
+  // 서식으로 못 받아 글 찾기(text-fallback)로 넘어가 "10<sup>4</sup>" 가 평문 "104" 로 들어갔다
+  if (/<(?!br\s*\/?>|\/?(?:u|sup|sub)>)[a-zA-Z/]/i.test(t)) return null
+  // 강조 표지(파서가 칸 글자 모양으로 단 ** · * · ~~ · <u>)는 걷고 역이스케이프한다 — PARA_TEXT 에 없는 표기
+  return t.split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain).join("\n")
+}
+
+// ─── 한컴 압축 스트림 꼬리 ───────────────────────────
