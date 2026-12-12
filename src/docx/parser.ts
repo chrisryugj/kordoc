@@ -153,7 +153,7 @@ async function parseHeaderFooterBlocks(
     const found: IRBlock[] = []
     for (const el of partDoc.documentElement ? effectiveChildElements(partDoc.documentElement) : []) {
       if (matchesLocal(el, "p")) {
-        for (const p of [el, ...collectTextboxParagraphs(el)]) {
+        for (const p of [el].concat(collectTextboxParagraphs(el))) {
           const b = parseParagraph(p, styles, numbering, footnotes, partRels)
           if (b) found.push(b.type === "heading" ? { type: "paragraph", text: b.text } : b)
         }

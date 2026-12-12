@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DOCX 그림: 관계 여럿이 같은 그림 파트를 가리키면 관계마다 바이트를 새로 풀어 따로 담았다(33KB DOCX, 30MB 그림 1개·관계 80개 RSS 2.66GB). 그림 파트마다 한 번만 풀고 같은 파일명으로 가리킨다(PPTX 와 같다)
 - DOCX 차트·SmartArt(`charts`): 관계 여럿이 같은 차트 파트를 가리키면 관계마다 다시 풀고 읽었다(94KB DOCX, 90MB 주석 차트 파트 1개·관계 40개 11.6초, 해제 합계 3.6GB). 파트마다 한 번만 읽고 뒤 관계는 그 블록을 같이 쓴다(10MB 파트·관계 60개 2.1초 → 관계 1개와 같은 시간)
 - DOCX·XLSX 차트·SmartArt(`charts`): XML 로 읽히지 않거나 풀다가 실패한 파트를 경고 없이 버렸다. 건너뛰되 파트 경로와 까닭을 PARTIAL_PARSE 로 알린다(PPTX 는 이미 미지원 경고를 냈다)
+- DOCX 글상자: 글상자 문단을 찾는 걸음이 요소 40단에서 멈춰 그룹 도형 30겹 안 글상자, 글상자 안 글상자 열몇 겹 아래 글이 경고 없이 빠졌다. 깊이 상한 없이 스택으로 걷는다(차례는 같다)
 
 ### Changed
 
