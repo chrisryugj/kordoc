@@ -1,7 +1,7 @@
 /**
  * 63차 리뷰: 엔진이 512단 넘게 겹친 값을 만나면 그 값을 담은 객체째 못 읽었다. 쪽 사전의 쓰지 않는 키(/Foo)가 깊으면 쪽이 사라지고
  * ("PDF에 페이지가 없습니다"), Catalog 가 깊으면 문서를 못 열었다. 62차 입력 훑기(src/pdf/input-guard.ts)는 압축된 객체 스트림 안을 못 본다.
- * 엔진(rust/vendor/hayro-syntax object)이 깊은 값은 되부르지 않고 괄호를 세어 건너뛴다
+ * 엔진(rust/hayro-pdf/vendor/hayro-syntax object)이 깊은 값은 되부르지 않고 괄호를 세어 건너뛴다
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"

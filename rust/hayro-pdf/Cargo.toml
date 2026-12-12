@@ -16,9 +16,10 @@ hayro-interpret = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7
 hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
 hayro-font = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
 
-# hayro-syntax 는 같은 커밋의 사본(rust/vendor/hayro-syntax)을 쓴다. 고친 곳과 이유는 그 폴더의 KORDOC-CHANGES.md
+# hayro-syntax 는 같은 커밋의 사본(vendor/hayro-syntax)을 쓴다. 고친 곳과 이유는 그 폴더의 KORDOC-CHANGES.md.
+# 사본은 이 크레이트 폴더 안에 둔다: 밖에 두면 Cargo 가 그 절대 경로로 크레이트 해시를 매겨 체크아웃 자리마다 wasm 바이트가 달라진다
 [patch."https://github.com/LaurenzV/hayro"]
-hayro-syntax = { path = "../vendor/hayro-syntax" }
+hayro-syntax = { path = "vendor/hayro-syntax" }
 
 [profile.release]
 opt-level = 3

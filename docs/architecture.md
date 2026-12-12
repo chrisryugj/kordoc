@@ -227,7 +227,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
   "OCR 모델 캐시 손상" 경고와 NEEDS_OCR 만 낸다. OCR 을 켠 호출의 손글씨 rec 받기는 문서에 한 번(실패 기억), 쪽 제한 시간 밖에서 기다린다.
   검증은 파일마다 프로세스에서 한 번, 같은 파일을 동시에 받으면 받기 하나를 같이 기다리고, 수식 파이프라인 세션도 프로세스에서 함께 쓴다
 - **깨진 ZIP 복구**: HWPX Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔
-- **PDF 엔진 wasm**: `src/pdf/hayro-pdf.wasm` 을 빌드가 `dist/` 로 복사하고 `import.meta.url` 옆에서 읽는다(재생성: `node rust/hayro-pdf/build.mjs`, hayro-syntax 는 저장소 사본 `rust/vendor/hayro-syntax` 를 쓴다: 고친 곳은 그 폴더의 KORDOC-CHANGES.md). cfb는 `noExternal`로 번들에 포함
+- **PDF 엔진 wasm**: `src/pdf/hayro-pdf.wasm` 을 빌드가 `dist/` 로 복사하고 `import.meta.url` 옆에서 읽는다(재생성: `node rust/hayro-pdf/build.mjs`, hayro-syntax 는 저장소 사본 `rust/hayro-pdf/vendor/hayro-syntax` 를 쓴다: 고친 곳은 그 폴더의 KORDOC-CHANGES.md). cfb는 `noExternal`로 번들에 포함
 - **HWP5 레코드 구조**: 4바이트 헤더(tagId 10bit, level 10bit, size 12bit), FLAG_COMPRESSED 시 inflateRawSync
 - **공문서 항목부호 뒤는 탭**: 부호 run(부호 + `<hp:tab/>`) + 내용 run, 문단은 `tabPrIDRef="1"`(autoTabLeft). 공백을 쓰면
   양쪽 정렬이 부호 뒤 공백을 늘려 첫 줄 내용이 둘째 줄보다 오른쪽에 선다(실결재 99%가 가진 결함). 헤더는 공문서 모드에서

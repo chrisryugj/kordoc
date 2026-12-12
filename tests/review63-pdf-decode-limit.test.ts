@@ -1,6 +1,6 @@
 /**
  * 63차 리뷰: 62차 입력 훑기(src/pdf/input-guard.ts)는 FlateDecode 하나만 건 내용 스트림의 압축 폭탄만 본다. LZW·필터 여러 개(Flate 두 번,
- * ASCIIHex + Flate)·객체 스트림 폭탄은 엔진이 통째로 풀었다(Flate 는 버퍼를 두 배씩 늘려 담는다). 엔진(rust/vendor/hayro-syntax filter·stream)이
+ * ASCIIHex + Flate)·객체 스트림 폭탄은 엔진이 통째로 풀었다(Flate 는 버퍼를 두 배씩 늘려 담는다). 엔진(rust/hayro-pdf/vendor/hayro-syntax filter·stream)이
  * 필터마다 풀린 크기를 64MB(그림은 그 크기만큼, 512MB 까지)에서 멈추고, 쪽 내용 스트림 여럿을 이어 붙인 것도 64MB 에서 멈춘다. 멈춘 스트림은 알린다
  */
 import { test } from "node:test"

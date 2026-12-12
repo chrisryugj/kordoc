@@ -1,4 +1,4 @@
-// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
+// kordoc 이 고친 파일: 이 크레이트의 KORDOC-CHANGES.md
 //! Reading and querying the xref table of a PDF file.
 
 use crate::crypto::{DecryptionError, DecryptionTarget, Decryptor, get};

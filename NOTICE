@@ -99,9 +99,9 @@ Used in:
 
 Modifications:
 - Built from a pinned git commit (rust/hayro-pdf/Cargo.toml): upstream main 61f50b42.
-- hayro-syntax is a modified copy of that commit in rust/vendor/hayro-syntax (license files
-  kept; each changed file says so in its first line; the changes are listed in
-  rust/vendor/hayro-syntax/KORDOC-CHANGES.md):
+- hayro-syntax is a modified copy of that commit in rust/hayro-pdf/vendor/hayro-syntax (license
+  files kept; each changed file says so in its first line; the changes are listed in
+  rust/hayro-pdf/vendor/hayro-syntax/KORDOC-CHANGES.md):
   - an invalid path operator is skipped instead of ending the content stream, and numbers in
     exponent notation are read
   - the xref repair scan does not probe dictionaries nested deep inside ones that failed to parse

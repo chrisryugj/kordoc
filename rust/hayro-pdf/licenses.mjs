@@ -35,7 +35,7 @@ const textOf = new Map()
 for (const p of crates) {
   const chosen = pick(p.license ?? "")
   // 저장소 사본(경로 의존성)은 고친 판이다: 고친 곳은 그 폴더의 KORDOC-CHANGES.md
-  const copy = p.source ? "" : ` (kordoc 수정본 rust/vendor/${p.name}, 고친 곳은 그 폴더의 KORDOC-CHANGES.md)`
+  const copy = p.source ? "" : ` (kordoc 수정본 rust/hayro-pdf/vendor/${p.name}, 고친 곳은 그 폴더의 KORDOC-CHANGES.md)`
   out += `${p.name} | ${p.version} | ${p.license} | ${chosen} | ${p.repository ?? ""}${copy}\n`
   if (chosen === "Apache-2.0") continue
   const dir = dirname(p.manifest_path)

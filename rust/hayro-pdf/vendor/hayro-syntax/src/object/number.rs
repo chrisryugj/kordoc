@@ -1,4 +1,4 @@
-// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
+// kordoc 이 고친 파일: 이 크레이트의 KORDOC-CHANGES.md
 use crate::object::macros::object;
 use crate::object::{Object, ObjectLike};
 use crate::reader::Reader;
