@@ -2,7 +2,7 @@
  * PDF 엔진 — hayro(Rust PDF 해석기)를 wasm 으로 부른다. 크레이트는 rust/hayro-pdf, 만든 wasm 은 이 파일 옆 hayro-pdf.wasm
  * (rust/hayro-pdf/build.mjs 가 만든다. 빌드는 dist/ 로 같은 이름을 복사한다).
  *
- * 문서 하나가 wasm 인스턴스 하나를 쓴다. 닫은 문서의 인스턴스는 멈춘(trap) 적이 없으면 다음 문서가 이어 쓴다(idle, 하나만, 큰 것은 5초까지):
+ * 문서 하나가 wasm 인스턴스 하나를 쓴다. 닫은 문서의 인스턴스는 멈춘(trap) 적이 없으면 다음 문서가 이어 쓴다(하나만, 큰 것은 GC 가 거두기 전까지):
  * 버린 인스턴스의 메모리는 GC 가 그 인스턴스를 거둘 때까지 남는데, JS 힙을 거의 쓰지 않는 PDF 는 GC 를 부르지 않아
  * 폼 사슬 PDF(인스턴스 하나 740MB)를 넷 잇달아 읽으면 RSS 가 3.2GB 였다. 엔진이 문서마다 따로 두는 것은 문서(open 이 바꿔 넣는다)와
  * 결과 버퍼뿐이고 그 밖의 전역은 상수 표와 풀린 크기 상한 횟수(열 때의 값을 빼서 쓴다)라 이어 써도 결과가 같다.
@@ -132,20 +132,15 @@ export class HayroLimitError extends Error {
  *  멈춘 인스턴스의 메모리는 GC 가 거둘 때까지 남는다(압축 폭탄 쪽마다 1GB 남짓). 메모리를 BIG_TRAP 넘게 쓰다 멈춘 뒤에는 한 번만 다시 연다 */
 const MAX_REOPENS = 3, MAX_BIG_REOPENS = 1, BIG_TRAP = 512 << 20
 
-/** 닫은 문서의 인스턴스(다음 문서가 이어 쓴다). 메모리가 MAX_IDLE_MEMORY 를 넘게 자란 인스턴스는 두지 않는다
- *  (wasm 메모리는 줄지 않는다: 쪽 계획 상한까지 쓴 폼 사슬 문서도 740MB 라 이어 쓰고, 상한 2GB 가까이 자란 것만 버린다) */
+/** 닫은 문서의 인스턴스(다음 문서가 이어 쓴다). 64MB 아래로 쓴 것은 붙들어 두고, 그보다 큰 것은 약한 참조로만 둔다:
+ *  GC 가 아직 거두지 않았으면(그 메모리가 아직 남아 있으면) 이어 쓰고, 거뒀으면 새로 만든다. 큰 인스턴스를 붙들면 오래 도는
+ *  프로세스가 큰 PDF 하나 뒤로 그 메모리를 계속 쥐었다(벤치 최고 RSS 1.8 → 2.4GB). 메모리가 MAX_IDLE_MEMORY 를 넘게 자란 것은 두지 않는다 */
 let idle: Engine | undefined
-const MAX_IDLE_MEMORY = 1 << 30
-/** 64MB 넘게 자란 인스턴스는 IDLE_MS 동안 아무 문서도 열지 않으면 버린다(오래 도는 프로세스가 큰 PDF 하나 뒤에 메모리를 계속 쥐지 않게) */
-const BIG_IDLE = 64 << 20, IDLE_MS = 5000
-let idleTimer: ReturnType<typeof setTimeout> | undefined
+let lingering: WeakRef<Engine> | undefined
+const BIG_IDLE = 64 << 20, MAX_IDLE_MEMORY = 1 << 30
 function keepIdle(w: Engine): void {
-  idle = w
-  if (idleTimer !== undefined) clearTimeout(idleTimer)
-  idleTimer = undefined
-  if (w.memory.buffer.byteLength <= BIG_IDLE) return
-  idleTimer = setTimeout(() => { idleTimer = undefined; if (idle === w) idle = undefined }, IDLE_MS)
-  ;(idleTimer as { unref?: () => void }).unref?.()
+  if (w.memory.buffer.byteLength <= BIG_IDLE) idle = w
+  else lingering = new WeakRef(w)
 }
 
 /** 열지 못한 이유 — 1 읽을 수 없음, 2 암호 필요, 3 지원하지 않는 암호화 */
@@ -159,8 +154,9 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
   const src = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
   /** 인스턴스(닫은 문서의 것이 있으면 그것)에 입력 사본을 싣는다. limitsBefore: 싣기 전 풀린 크기 상한 횟수(이어 쓴 인스턴스의 앞 문서 몫) */
   const load = (): { w: Engine; p: number; copy: Uint8Array; limitsBefore: number } => {
-    const w = idle ?? new WebAssembly.Instance(mod).exports as unknown as Engine
-    idle = undefined
+    const w = idle ?? lingering?.deref() ?? new WebAssembly.Instance(mod).exports as unknown as Engine
+    if (w === idle) idle = undefined
+    else lingering = undefined
     const limitsBefore = w.decode_limits()
     // 포인터·길이는 u32: 메모리가 2GB 를 넘으면 i32 로 음수가 되므로 >>> 0 으로 읽는다
     const p = w.alloc(src.length) >>> 0

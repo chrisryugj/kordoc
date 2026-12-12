@@ -31,23 +31,22 @@ interface Engine {
 let compiled: WebAssembly.Module | null | undefined
 let engine: Engine | null | undefined
 /** wasm 메모리가 이보다 커지면(큰 입력) 인스턴스를 버린다 — wasm 메모리는 줄지 않는다. 버린 인스턴스의 메모리는 GC 가 거둘 때까지
- *  남아서, 곧바로 다시 파싱하면(가리기가 원본과 결과를 읽는다) 33MB 구역에서 새 인스턴스가 140MB 를 더 잡았다.
- *  그래서 큰 인스턴스는 마지막 파싱 뒤 ENGINE_IDLE_MS 동안 두어 잇단 파싱이 이어 쓰게 하고, 그동안 쓰지 않으면 버린다 */
+ *  남아서, 곧바로 다시 파싱하면(가리기가 원본과 결과를 읽는다) 33MB 구역에서 새 인스턴스가 메모리를 또 잡았다.
+ *  그래서 버린 큰 인스턴스는 약한 참조로 두어, GC 가 아직 거두지 않았으면(메모리가 아직 남아 있으면) 다음 파싱이 이어 쓴다 */
 const ENGINE_MEMORY_CAP = 32 * 1024 * 1024
-const ENGINE_IDLE_MS = 5000
-let dropTimer: ReturnType<typeof setTimeout> | undefined
+let lingering: WeakRef<Engine> | undefined
 function releaseBigEngine(w: Engine): void {
   if (w.memory.buffer.byteLength <= ENGINE_MEMORY_CAP) return
-  if (dropTimer !== undefined) clearTimeout(dropTimer)
-  dropTimer = setTimeout(() => { dropTimer = undefined; if (engine === w) engine = undefined }, ENGINE_IDLE_MS)
-  ;(dropTimer as { unref?: () => void }).unref?.()
+  engine = undefined
+  lingering = new WeakRef(w)
 }
 function wasm(): Engine | null {
   if (engine === undefined) {
     try {
       // 동기 컴파일 — Chrome 은 메인 스레드에서 8MB 까지(2023-05 V8), Firefox·Safari 는 제한 없음. 이 모듈은 100KB 아래
       compiled ??= new WebAssembly.Module(Uint8Array.from(atob(XML_FLAT_WASM), c => c.charCodeAt(0)))
-      engine = new WebAssembly.Instance(compiled).exports as unknown as Engine
+      engine = lingering?.deref() ?? new WebAssembly.Instance(compiled).exports as unknown as Engine
+      lingering = undefined
     } catch {
       compiled = null
       engine = null
