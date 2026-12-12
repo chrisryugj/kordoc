@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import concurrent.futures
 import itertools
 import os
@@ -40,6 +41,49 @@ class _Slot:
         self.warmed: tuple[tuple[str, dict[str, Any]], WorkerWarmup | None] | None = None
 
 
+class _Slots:
+    """빈 자리 대기열. 먼저 기다린 요청이 먼저 받는다. asyncio.Queue 는 돌려준 자리를 깨운 대기자가 받기 전에, 같은 루프 차례에
+    get() 을 부른 작업이 가져가 기다리던 요청이 끝없이 밀렸다(앞 요청을 잇달아 보내는 작업 하나에 3초 내내 자리를 못 받음).
+    돌려준 자리는 기다리는 요청에게 바로 넘긴다. None 은 닫힘 알림이다"""
+
+    def __init__(self) -> None:
+        self._queue: collections.deque[_Slot | None] = collections.deque()  # 아무도 기다리지 않을 때 돌려받은 자리
+        self._getters: collections.deque[asyncio.Future[_Slot | None]] = collections.deque()
+
+    def qsize(self) -> int:
+        return len(self._queue)
+
+    def must_wait(self) -> bool:
+        # 남은 자리가 있으면 기다리는 요청이 없다: put_nowait 가 기다리는 요청에게 먼저 넘긴다
+        return not self._queue
+
+    def put_nowait(self, slot: _Slot | None) -> None:
+        while self._getters:
+            getter = self._getters.popleft()
+            if not getter.done():
+                getter.set_result(slot)
+                return
+        self._queue.append(slot)
+
+    async def get(self) -> _Slot | None:
+        if not self.must_wait():
+            return self._queue.popleft()
+        getter: asyncio.Future[_Slot | None] = asyncio.get_running_loop().create_future()
+        self._getters.append(getter)
+        try:
+            return await getter
+        except BaseException:
+            if getter.done() and not getter.cancelled():
+                self.put_nowait(getter.result())  # 넘겨받은 뒤 취소됐다: 그 자리를 다음 대기자에게
+            else:
+                getter.cancel()
+                try:
+                    self._getters.remove(getter)
+                except ValueError:
+                    pass
+            raise
+
+
 def _consume(task: asyncio.Future[Any]) -> None:
     # 아무도 기다리지 않은 채 끝난 작업의 예외를 "never retrieved" 경고로 남기지 않는다 (기다린 쪽은 그대로 받는다)
     if not task.cancelled():
@@ -66,7 +110,7 @@ class AsyncKordocClient:
             raise TypeError("config 와 키워드 설정을 함께 줄 수 없습니다")
         self.config = config or KordocConfig(**kwargs)
         self._ids = itertools.count(1)
-        self._slots: asyncio.Queue[_Slot | None] | None = None
+        self._slots: _Slots | None = None
         self._workers: set[Worker] = set()
         self._busy: set[Worker] = set()
         self._retiring: set[asyncio.Task[None]] = set()  # 워커를 끝내는 작업(quit·kill) — aclose 가 모두 기다린다
@@ -134,7 +178,7 @@ class AsyncKordocClient:
             if isinstance(e, asyncio.CancelledError) and self._closed:
                 raise KordocClosed("시작하는 동안 클라이언트가 닫혔습니다") from None
             raise
-        self._slots = asyncio.Queue()
+        self._slots = _Slots()
         for w in workers:
             self._workers.add(w)
             self._slots.put_nowait(_Slot(w))
@@ -379,7 +423,7 @@ class AsyncKordocClient:
             raise KordocClosed("닫힌 클라이언트입니다")
         await self._ensure_started(owner=False)
         assert self._slots is not None
-        if self._slots.empty() and self._waiting >= self.config.max_queue:
+        if self._slots.must_wait() and self._waiting >= self.config.max_queue:
             raise KordocQueueFull(f"대기 큐가 가득 찼습니다 (max_queue={self.config.max_queue})")
         self._waiting += 1
         try:

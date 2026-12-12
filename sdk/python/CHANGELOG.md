@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 비동기 클라이언트가 먼저 기다린 요청에게 먼저 자리를 줍니다. 종전엔 돌려받은 자리를 같은 루프 차례에 다음 요청을 보낸 작업이 먼저 가져가, 요청을 잇달아 보내는 작업 옆에서 기다리던 요청이 밀렸습니다(0.1초짜리 요청 20개를 잇달아 보내는 작업 옆에서 3초 동안 한 번도 자리를 못 받고 `KordocTimeout` → 앞 요청 하나 뒤에 끝남).
 - 응답 `error` 가 객체가 아니면(문자열) `AttributeError` 가 새어 나갔습니다. `KordocWorkerCrashed` 로 알리고 그 워커를 버립니다.
 - **동작 변경**: `KordocConfig` 가 잘못된 값을 만들 때 `ValueError` 로 알립니다. 제한 시간(`request_timeout` 은 `None` 도 됨)은 0 보다 큰 초, `max_request_bytes`·`max_response_bytes`·`max_worker_rss_bytes` 는 1 이상 정수, `stderr_tail_bytes` 는 0 이상 정수입니다. 종전엔 검사 없이 받았습니다.
 - `KordocTimeout.request_id`: 제한 시간을 넘긴 요청의 id. `image_transport="files"` 요청이면 `assets_dir` 아래 `kordoc-<request_id>-*` 폴더가 남았을 수 있다고 메시지에도 적습니다(호출자 소유라 SDK 는 지우지 않습니다).
