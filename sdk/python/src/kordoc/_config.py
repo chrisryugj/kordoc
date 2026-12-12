@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
-import shutil
+import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
@@ -19,7 +20,7 @@ REQUIRED_CAPABILITIES = ("parse", "options")
 class KordocConfig:
     """``KordocClient``·``AsyncKordocClient`` 설정.
 
-    node: Node 실행 파일. 없으면 ``KORDOC_NODE`` → PATH 의 ``node``.
+    node: Node 실행 파일. 없으면 ``KORDOC_NODE`` → PATH 의 ``node``. 이름만 주면 PATH 의 절대 경로 항목에서만 찾는다(현재 폴더는 보지 않는다).
     cli: kordoc 엔진 진입점(``dist/cli.js`` 또는 npm 이 깐 ``kordoc`` 링크). 없으면 ``KORDOC_CLI`` → PATH 의 ``kordoc``.
         상대 경로는 설정을 만들 때(``KORDOC_CLI`` 는 클라이언트가 처음 워커를 띄울 때)의 현재 폴더 기준이다.
     max_workers: 상주 워커 수(기본 1). 코어 수로 자동으로 늘리지 않는다.
@@ -91,8 +92,10 @@ class KordocConfig:
 
     def command(self) -> list[str]:
         """워커 실행 인자 배열 — shell 을 거치지 않는다."""
-        node = str(self.node) if self.node else os.environ.get("KORDOC_NODE") or shutil.which("node")
-        cli = str(self.cli) if self.cli else os.environ.get("KORDOC_CLI") or shutil.which("kordoc")
+        node = str(self.node) if self.node else os.environ.get("KORDOC_NODE") or "node"
+        cli = str(self.cli) if self.cli else os.environ.get("KORDOC_CLI") or _which("kordoc")
+        if os.path.basename(node) == node:
+            node = _which(node)  # 이름만 주면 PATH 에서만 찾는다 — 실행할 때 OS 가 현재 폴더를 먼저 보지 않게
         if not node:
             raise KordocStartError("Node 실행 파일을 찾지 못했습니다 — KordocConfig(node=...) 또는 KORDOC_NODE 를 지정하세요")
         if not cli:
@@ -108,6 +111,27 @@ class KordocConfig:
         env = dict(os.environ)
         env.update(self.env)
         return env
+
+
+def _path_candidates(name: str, path: str | None, windows: bool) -> list[str]:
+    """PATH 값에서 name 을 찾을 후보 경로(차례대로). 현재 폴더는 넣지 않는다: shutil.which 는 Windows 에서 현재 폴더를 PATH 보다 먼저
+    보아 그 폴더의 node.exe 를 실행할 수 있었다. 빈 항목·상대 항목도 현재 폴더 기준이라 건너뛴다. Windows 는 항목을 감싼 따옴표를
+    걷고 .exe·.cmd 를 붙여서도 찾는다(npm 전역 설치의 kordoc 은 kordoc.cmd)"""
+    mod = ntpath if windows else posixpath
+    exts = (".exe", ".cmd", "") if windows else ("",)
+    out: list[str] = []
+    for entry in (path or "").split(";" if windows else ":"):
+        d = entry.replace('"', "") if windows else entry
+        if d and mod.isabs(d):
+            out.extend(mod.join(d, name + ext) for ext in exts)
+    return out
+
+
+def _which(name: str) -> str | None:
+    for p in _path_candidates(name, os.environ.get("PATH"), os.name == "nt"):
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
 
 
 def _engine_entry(cli: Path) -> Path:

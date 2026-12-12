@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python·Java SDK: 워커가 자식을 띄우고 스스로 끝나면(요청 중 장애, 요청 사이 종료) 자식은 고아가 되어 자손으로 안 보여 끄지 않았다(60초 사는 자식이 그대로 남음, Java 는 이번에 실행으로 확인). Python 은 끝난 워커의 프로세스 그룹을 한 번 끄고, Java 는 워커 환경에 넣은 무작위 표지(`KORDOC_SDK_WORKER_TAG`)를 물려받은 프로세스를 찾아 끈다(Linux `/proc/<pid>/environ`, macOS 등 `ps -E`). 요청 사이에 끝난 워커도 교체할 때 같은 정리를 한다. 시험 `test_review63.py`·`Review63Test`, 장애 주입 워커 모드 `crash-child`
 - Python·Java SDK: 요청 id 가 클라이언트마다 1 부터라 같은 assetsDir 를 쓰는 두 클라이언트의 자산 폴더 이름 앞부분이 `kordoc-1-` 로 겹쳤다(제한 시간 메시지가 안내하는 `kordoc-<id>-*` 정리가 남의 폴더까지 가리킴). 클라이언트마다 2^32 개씩 다른 묶음에서 id 를 쓴다(묶음 시작은 프로세스마다 무작위, JSON 안전 정수 안)
 - Python·Java SDK: 워커 env 를 설정할 때 검사하지 않아 `{"KORDOC_OFFLINE": 1}`·`"A=B"`·NUL 든 값이 워커를 띄울 때 `TypeError`·`ValueError`(Python), `IllegalArgumentException`·`NullPointerException`(Java `ProcessBuilder`)로 샜다. 만들 때 꼴을 본다(Python `KordocConfig`, Java `Builder.env`)
+- Python·Java SDK: PATH 에서 `node`·`kordoc` 를 찾을 때 현재 폴더를 봤다. Python `shutil.which` 는 Windows 에서 현재 폴더를 PATH 보다 먼저 보아 그 폴더의 `node.exe` 를 실행할 수 있었고(코드상), 두 SDK 모두 PATH 의 빈 항목·상대 항목을 현재 폴더 기준으로 찾았다. PATH 의 절대 경로 항목만 본다(Python 은 이름만 준 `node` 도 같은 방식으로 찾아 절대 경로로 실행)
 
 ### Changed
 

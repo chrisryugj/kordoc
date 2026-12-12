@@ -3,11 +3,13 @@ package app.gomdori.kordoc;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -18,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사 */
+/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사, PATH 의 상대 항목 */
 class Review63Test {
     @TempDir
     Path tmp;
@@ -79,5 +81,25 @@ class Review63Test {
         assertThrows(NullPointerException.class, () -> KordocConfig.builder().env("X", null));
         assertThrows(NullPointerException.class, () -> KordocConfig.builder().env(null, "1"));
         assertEquals("1", KordocConfig.builder().env("KORDOC_OFFLINE", "1").build().env.get("KORDOC_OFFLINE"));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void whichSkipsRelativePathEntries() throws Exception {
+        // PATH 의 빈 항목·상대 항목은 현재 폴더 기준이라 그 폴더의 같은 이름 실행 파일을 골랐다
+        Path rel = Path.of("target", "which-" + ProcessHandle.current().pid());
+        Files.createDirectories(rel);
+        Path exe = Files.createFile(rel.resolve("kordoc-which-test"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")));
+        Path here = Files.createFile(Path.of("kordoc-which-test-" + ProcessHandle.current().pid()),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")));
+        try {
+            assertNull(KordocConfig.which("kordoc-which-test", rel.toString(), false));
+            assertNull(KordocConfig.which(here.toString(), ":.", false)); // 빈 항목·"." = 현재 폴더
+            assertEquals(exe.toAbsolutePath().toString(), KordocConfig.which("kordoc-which-test", "bin:" + rel.toAbsolutePath(), false));
+        } finally {
+            Files.delete(here);
+            Files.delete(exe);
+            Files.delete(rel);
+        }
     }
 }

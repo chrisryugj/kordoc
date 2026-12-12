@@ -1,4 +1,4 @@
-"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로, 상대 경로 cli, 스스로 끝난 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사."""
+"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로, 상대 경로 cli, 스스로 끝난 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사, PATH 찾기."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kordoc import AsyncKordocClient, KordocClient, KordocConfig, KordocTimeout, KordocWorkerCrashed
+from kordoc import AsyncKordocClient, KordocClient, KordocConfig, KordocStartError, KordocTimeout, KordocWorkerCrashed
 
 from conftest import alive, fault, node_path, FAULT_WORKER
 
@@ -182,3 +182,29 @@ def test_env_is_checked_when_config_is_made(bad: object) -> None:
     with pytest.raises((TypeError, ValueError)):
         KordocConfig(node=node_path(), cli=str(FAULT_WORKER), env=bad)  # type: ignore[arg-type]
     assert KordocConfig(node=node_path(), cli=str(FAULT_WORKER), env={"KORDOC_OFFLINE": "1"}).env == {"KORDOC_OFFLINE": "1"}
+
+
+def test_windows_path_lookup_never_tries_current_folder() -> None:
+    # shutil.which 는 Windows 에서 현재 폴더를 PATH 보다 먼저 보아, 문서 폴더에 놓인 node.exe 를 실행할 수 있었다
+    from kordoc._config import _path_candidates
+
+    got = _path_candidates("node", '.;"C:\\Program Files\\nodejs";relative\\bin;;C:\\tools', windows=True)
+    assert got == ["C:\\Program Files\\nodejs\\node.exe", "C:\\Program Files\\nodejs\\node.cmd", "C:\\Program Files\\nodejs\\node",
+                   "C:\\tools\\node.exe", "C:\\tools\\node.cmd", "C:\\tools\\node"]
+    assert _path_candidates("node", ":.:bin:/usr/bin", windows=False) == ["/usr/bin/node"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="실행 권한 시험")
+def test_bare_node_name_is_found_only_on_absolute_path_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # PATH 의 빈 항목·"." 은 현재 폴더라 그 폴더의 같은 이름 실행 파일을 골랐다
+    real = os.path.dirname(os.path.abspath(node_path()))
+    fake = tmp_path / "node"
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KORDOC_NODE", raising=False)
+    monkeypatch.setenv("PATH", ":.")
+    with pytest.raises(KordocStartError):
+        KordocConfig(cli=str(FAULT_WORKER)).command()
+    monkeypatch.setenv("PATH", f".:{real}")
+    assert KordocConfig(node="node", cli=str(FAULT_WORKER)).command()[0] == os.path.join(real, "node")
