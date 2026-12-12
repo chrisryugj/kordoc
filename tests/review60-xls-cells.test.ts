@@ -11,14 +11,13 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createRequire } from "node:module"
-import { fileURLToPath } from "node:url"
 import { extractSheetCells } from "../src/xls/cell.js"
 import { sheetNotes } from "../src/xls/notes.js"
 import { MAX_TABLE_CELLS } from "../src/table/builder.js"
 import type { BiffRecord } from "../src/xls/record.js"
 
 const CFB = createRequire(import.meta.url)("cfb")
-const INDEX = fileURLToPath(new URL("../src/index.ts", import.meta.url))
+const INDEX = new URL("../src/index.ts", import.meta.url).href
 
 const rec = (op: number, data: Buffer = Buffer.alloc(0)) => { const h = Buffer.alloc(4); h.writeUInt16LE(op, 0); h.writeUInt16LE(data.length, 2); return Buffer.concat([h, data]) }
 const bof = (dt: number) => { const d = Buffer.alloc(16); d.writeUInt16LE(0x0600, 0); d.writeUInt16LE(dt, 2); return rec(0x0809, d) }

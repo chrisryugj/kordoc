@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
-const preload = fileURLToPath(new URL("./helpers/serve-clock-preload.mjs", import.meta.url))
+const preload = new URL("./helpers/serve-clock-preload.mjs", import.meta.url).href
 const fixture = new URL("./fixtures/dummy.hwpx", import.meta.url)
 const [major, minor] = process.versions.node.split(".").map(Number)
 const supported = major > 24 || (major === 24 && minor >= 15)
