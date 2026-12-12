@@ -700,7 +700,7 @@ describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 
   /** 수준별 글머리: "none" | "char" | 번호 체계 이름(arabicPeriod 등) */
   const bu = (b: string) => b === "none" ? "<a:buNone/>" : b === "char" ? `<a:buChar char="•"/>` : `<a:buAutoNum type="${b}"/>`
   const levels = (tag: string, list: string[]) => `<${tag}>${list.map((b, i) => `<a:lvl${i + 1}pPr>${bu(b)}</a:lvl${i + 1}pPr>`).join("")}</${tag}>`
-  /** 개체 틀 도형 — lst 가 있으면 txBody 에 a:lstStyle */
+  /** 개체 틀 도형: lst 가 있으면 txBody 에 a:lstStyle */
   const phShape = (ph: string, paras = "", lst?: string[]) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="ph"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr/>`
     + `<p:txBody><a:bodyPr/>${lst ? levels("a:lstStyle", lst) : ""}${paras}</p:txBody></p:sp>`
   /** 글머리를 적지 않은 문단(a:pPr 에 lvl 만) */
@@ -727,7 +727,7 @@ describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 
     return { r, kind }
   }
 
-  it("마스터 p:bodyStyle 이 1수준 buNone 이면 본문 개체 틀 문단은 목록이 아니라 문단 — 2수준 buChar 는 목록", async () => {
+  it("마스터 p:bodyStyle 이 1수준 buNone 이면 본문 개체 틀 문단은 목록이 아니라 문단, 2수준 buChar 는 목록", async () => {
     const { kind, r } = await read(await deck(
       phShape(`<p:ph type="body" idx="1"/>`, plain("개요 문장") + plain("세부 항목", 1)),
       { bodyStyle: ["none", "char"] },
@@ -736,7 +736,7 @@ describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 
     assert.equal(kind("세부 항목"), "글머리", r.markdown)
   })
 
-  it("레이아웃 개체 틀(idx 로 찾음)의 a:lstStyle 이 마스터 p:bodyStyle 을 덮는다 — 번호 체계까지", async () => {
+  it("레이아웃 개체 틀(idx 로 찾음)의 a:lstStyle 이 마스터 p:bodyStyle 을 덮는다: 번호 체계까지", async () => {
     const { kind, r } = await read(await deck(
       phShape(`<p:ph idx="1"/>`, plain("첫째 안건") + plain("둘째 안건")),
       { layout: phShape(`<p:ph type="body" idx="1"/>`, "", ["alphaLcParenR"]), bodyStyle: ["none"] },
@@ -762,7 +762,7 @@ describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 
     assert.equal(kind("직접 켬"), "글머리", r.markdown)
   })
 
-  it("부제 개체 틀도 같은 사슬을 따른다 — 레이아웃이 buNone 이면 문단, 레이아웃이 비워 두면 마스터 본문 글머리", async () => {
+  it("부제 개체 틀도 같은 사슬을 따른다: 레이아웃이 buNone 이면 문단, 레이아웃이 비워 두면 마스터 본문 글머리", async () => {
     const off = await read(await deck(phShape(`<p:ph type="subTitle" idx="1"/>`, plain("부제 문장")),
       { layout: phShape(`<p:ph type="subTitle" idx="1"/>`, "", ["none"]), bodyStyle: ["char"] }))
     assert.equal(off.kind("부제 문장"), "paragraph", off.r.markdown)
@@ -778,7 +778,7 @@ describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 
     assert.equal(kind("글머리 글상자"), "글머리", r.markdown)
   })
 
-  it("레이아웃·마스터에 글머리 정보가 없으면 종전과 같다 — 본문 개체 틀은 글머리, 부제는 문단", async () => {
+  it("레이아웃·마스터에 글머리 정보가 없으면 종전과 같다: 본문 개체 틀은 글머리, 부제는 문단", async () => {
     const { kind, r } = await read(await deck(
       phShape(`<p:ph type="body" idx="1"/>`, plain("본문 문장")) + phShape(`<p:ph type="subTitle" idx="2"/>`, plain("부제 문장")),
       {},

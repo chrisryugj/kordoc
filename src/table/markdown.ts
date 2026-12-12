@@ -48,7 +48,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
 }
 
 function listToMarkdown(block: IRBlock, options: MarkdownOptions | undefined, indent = ""): string[] {
-  // 문단·1단 목록과 같은 PUA 정리 — 항목 안 줄 나눔·들여쓰기를 지켜야 해서 sanitizeText 의 trim·공백 접합은 쓰지 않는다
+  // 문단·1단 목록과 같은 PUA 정리. 항목 안 줄 나눔·들여쓰기를 지켜야 해서 sanitizeText 의 trim·공백 접합은 쓰지 않는다
   const text = sanitizePua(block.text ?? "")
   const marker = block.listMarker ?? (block.listType === "ordered" ? "1." : "-")
   const noteTable = noteTableMarkdown(block, options?.tableFormat === "gfm")
@@ -198,14 +198,14 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       lines.push(`${prefix}${own}${escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : "")))}${noteTable}`)
       if (block.children) {
         for (const child of block.children) {
-          // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로 — listType 만 보면 모두 "1." 이 됐다
+          // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로. listType 만 보면 모두 "1." 이 됐다
           if (child.type === "list" && child.listMarker !== undefined) {
             for (const line of listToMarkdown(child, options, "  ")) lines.push(line)
             continue
           }
           const childPrefix = child.listType === "ordered" ? "1." : "-"
           // 글이 이미 제 번호·부호로 시작하면 그것을 표지로 쓴다(부모 항목과 같은 규칙) — "1. 1\\. 出版社无法…" 처럼 번호가 두 번 찍혔다(중문 계약서)
-          // 2단 항목도 1단 항목과 같은 PUA 정리 — 종전엔 이 경로만 건너뛰어 글꼴 기호 코드가 그대로 실렸다
+          // 2단 항목도 1단 항목과 같은 PUA 정리. 종전엔 이 경로만 건너뛰어 글꼴 기호 코드가 그대로 실렸다
           const ct = sanitizePua(child.text || ""), own = /^(\d{1,3}\.|-)\s+/.exec(ct)
           const mine = own && (child.listType === "ordered") === (own[1] !== "-")
           lines.push(mine ? `  ${own![0]}${escapeItemHead(escapeGfm(ct.slice(own![0].length)))}` : `  ${childPrefix} ${escapeItemHead(escapeGfm(ct))}`)

@@ -1,5 +1,5 @@
 /**
- * PowerPoint 97-2003 (.ppt) 파서 — 슬라이드 구조·글·발표자 노트.
+ * PowerPoint 97-2003 (.ppt) 파서:슬라이드 구조·글·발표자 노트.
  *
  * 흐름 ([MS-PPT] 2.1.2 "live record" 찾기):
  *   1. OLE2(cfb-lenient) → "Current User"·"PowerPoint Document" 스트림
@@ -36,20 +36,20 @@ import {
   type PptRecord, type RecordBudget,
 } from "./record.js"
 
-/** 슬라이드 수 상한 — PPTX 와 같은 값 */
+/** 슬라이드 수 상한:PPTX 와 같은 값 */
 const MAX_SLIDES = 2000
-/** 편집 사슬(UserEditAtom) 길이 상한 — 오프셋이 줄어야만 이어지니 끝나긴 하지만, 사슬마다 persist 표를 읽는다 */
+/** 편집 사슬(UserEditAtom) 길이 상한:오프셋이 줄어야만 이어지니 끝나긴 하지만, 사슬마다 persist 표를 읽는다 */
 const MAX_EDITS = 10_000
-/** persist 표 항목 수 상한(문서 하나, 모든 편집 합) — 슬라이드·노트·마스터·개체마다 하나라 보통 문서는 수백 개 */
+/** persist 표 항목 수 상한(문서 하나, 모든 편집 합):슬라이드·노트·마스터·개체마다 하나라 보통 문서는 수백 개 */
 const MAX_PERSIST_ENTRIES = 1_000_000
 
-/** CurrentUserAtom.headerToken — 암호화 문서 ([MS-PPT] 2.3.2) */
+/** CurrentUserAtom.headerToken:암호화 문서 ([MS-PPT] 2.3.2) */
 const ENCRYPTED_TOKEN = 0xf3d1c4df
 
 // TextTypeEnum ([MS-PPT] 2.13.33)
 const TX_TITLE = 0, TX_BODY = 1, TX_NOTES = 2, TX_CENTER_BODY = 5, TX_CENTER_TITLE = 6, TX_HALF_BODY = 7, TX_QUARTER_BODY = 8
 
-// PlaceholderEnum ([MS-PPT] 2.13.21) — 내용이 아닌 개체 틀: 노트의 슬라이드 그림, 날짜·쪽 번호·바닥글·머리글
+// PlaceholderEnum ([MS-PPT] 2.13.21):내용이 아닌 개체 틀: 노트의 슬라이드 그림, 날짜·쪽 번호·바닥글·머리글
 const PT_MASTER_NOTES_BODY = 0x06, PT_NOTES_BODY = 0x0c
 const SKIP_PLACEHOLDERS = new Set([0x05, 0x07, 0x08, 0x09, 0x0a, 0x0b])
 
@@ -59,7 +59,7 @@ interface OutlineText { textType: number; text: string }
 interface SlideEntry {
   persistId: number
   slideId: number
-  /** 슬라이드 목록에서 이 슬라이드 뒤에 온 글 — OutlineTextRefAtom.index 가 가리킨다 */
+  /** 슬라이드 목록에서 이 슬라이드 뒤에 온 글:OutlineTextRefAtom.index 가 가리킨다 */
   outline: OutlineText[]
 }
 
@@ -115,7 +115,7 @@ function currentEditOffset(user: Buffer | null): number | undefined {
   return user.readUInt32LE(rec.start + 8)
 }
 
-/** 맨 윗단 레코드를 차례로 훑어 마지막 UserEditAtom — Current User 스트림이 없거나 가리키는 곳이 틀린 파일 */
+/** 맨 윗단 레코드를 차례로 훑어 마지막 UserEditAtom:Current User 스트림이 없거나 가리키는 곳이 틀린 파일 */
 function lastUserEdit(ctx: Ctx): number | undefined {
   let found: number | undefined
   let at = 0
@@ -163,7 +163,7 @@ function readPersistDirectory(stream: Buffer, offset: number, into: [number, num
 function persistDirectory(ctx: Ctx, start: number): { persist: Map<number, number>; newest: Edit } {
   const edits: Edit[] = []
   const dirs: [number, number][][] = []
-  // 편집 여럿이 한 persist 표를 가리키면 한 번만 읽는다 — 큰 표 하나를 편집 수만큼 다시 읽지 않게
+  // 편집 여럿이 한 persist 표를 가리키면 한 번만 읽는다:큰 표 하나를 편집 수만큼 다시 읽지 않게
   const readDirs = new Set<number>()
   const left = { n: MAX_PERSIST_ENTRIES }
   let offset = start
@@ -177,7 +177,7 @@ function persistDirectory(ctx: Ctx, start: number): { persist: Map<number, numbe
       readPersistDirectory(ctx.stream, edit.offsetPersistDirectory, entries, left)
     }
     dirs.push(entries)
-    // 앞 편집은 이 편집보다 앞에 있어야 한다 — 거꾸로·제자리를 가리키는 사슬(손상·악성)은 여기서 끊는다
+    // 앞 편집은 이 편집보다 앞에 있어야 한다:거꾸로·제자리를 가리키는 사슬(손상·악성)은 여기서 끊는다
     if (edit.offsetLastEdit === 0 || edit.offsetLastEdit >= offset) break
     offset = edit.offsetLastEdit
   }
@@ -187,7 +187,7 @@ function persistDirectory(ctx: Ctx, start: number): { persist: Map<number, numbe
   return { persist, newest: edits[0] }
 }
 
-/** persist 번호의 레코드 — 없거나 종류가 다르면 undefined */
+/** persist 번호의 레코드:없거나 종류가 다르면 undefined */
 function persistRecord(ctx: Ctx, persist: Map<number, number>, id: number, type: number): PptRecord | undefined {
   const at = persist.get(id)
   const rec = at === undefined ? null : readRecord(ctx.stream, at)
@@ -235,7 +235,7 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
   return out
 }
 
-/** 도형 하나 — 지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
+/** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
 function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText | null {
   let placement: number | undefined
   let textType: number | undefined
@@ -250,7 +250,7 @@ function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText |
       for (const t of children(ctx.stream, rec, ctx.budget)) {
         if (t.type === RT_OUTLINE_TEXT_REF_ATOM && t.end - t.start >= 4) {
           const ref = outline[ctx.stream.readInt32LE(t.start)]
-          // 도형 여럿이 같은 목록 글을 가리켜도 낼 때마다 센다 — 큰 글 하나를 도형 수만큼 내는 파일을 글자 상한이 막는다
+          // 도형 여럿이 같은 목록 글을 가리켜도 낼 때마다 센다:큰 글 하나를 도형 수만큼 내는 파일을 글자 상한이 막는다
           if (ref) { spendText(ctx.text, ref.text.length); textType = ref.textType; text = ref.text }
         } else if (t.type === RT_TEXT_HEADER_ATOM && t.end - t.start >= 4) {
           textType = ctx.stream.readUInt32LE(t.start)
@@ -349,7 +349,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (offset !== undefined) readSlides.set(offset, page)
     const slide = persistRecord(ctx, persist, entry.persistId, RT_SLIDE)
     const kids = slide ? children(stream, slide, ctx.budget) : []
-    // 숨긴 슬라이드 — SlideShowSlideInfoAtom 의 fHidden(플래그 u16 의 셋째 비트, 데이터 10바이트째)
+    // 숨긴 슬라이드:SlideShowSlideInfoAtom 의 fHidden(플래그 u16 의 셋째 비트, 데이터 10바이트째)
     const show = kids.find(r => r.type === RT_SLIDE_SHOW_SLIDE_INFO_ATOM)
     if (show && show.end - show.start >= 12 && stream.readUInt16LE(show.start + 10) & 0x4) {
       warnings.push({ page, code: "HIDDEN_TEXT_FILTERED", message: `PPT 숨긴 슬라이드 ${page}쪽을 건너뜁니다` })
@@ -372,7 +372,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   }
   if (ctx.budget.exhausted) warnings.push({ code: "PARTIAL_PARSE", message: `PPT 레코드 수 상한에 걸려 뒤쪽 글을 읽지 않았습니다` })
 
-  // 메타데이터 — OLE2 SummaryInformation (HWP5 와 같은 속성 집합). 슬라이드는 실제 표시 쪽이라 pageMode "layout"
+  // 메타데이터:OLE2 SummaryInformation (HWP5 와 같은 속성 집합). 슬라이드는 실제 표시 쪽이라 pageMode "layout"
   const metadata: DocumentMetadata = { pageCount: slides.length, pageMode: "layout" }
   const summary = cfb.findStream("\x05SummaryInformation")
   if (summary) summaryInfoMetadata(summary, metadata)

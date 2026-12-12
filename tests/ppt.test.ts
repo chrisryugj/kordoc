@@ -1,5 +1,5 @@
 /**
- * PowerPoint 97-2003 (.ppt) 파서 시험 — 슬라이드 구조·글·발표자 노트.
+ * PowerPoint 97-2003 (.ppt) 파서 시험:슬라이드 구조·글·발표자 노트.
  *
  * 픽스처는 [MS-PPT]·[MS-ODRAW] 레코드 꼴로 이 파일에서 직접 짠다(OLE2 는 cfb 패키지로 감싼다).
  */
@@ -31,7 +31,7 @@ const outlineRef = (i: number) => rec(0x0f9e, u32(i))
 interface Shape {
   /** PlaceholderAtom.placementId */
   ph?: number
-  /** 글상자 안 글: [textType, 글] — 글 atom 은 bytes 가 true 면 TextBytesAtom */
+  /** 글상자 안 글: [textType, 글]:글 atom 은 bytes 가 true 면 TextBytesAtom */
   text?: [number, string]
   bytes?: boolean
   /** 슬라이드 목록 글 번호(OutlineTextRefAtom) */
@@ -49,13 +49,13 @@ function shape(s: Shape): Buffer {
   else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1])]))
   return box(0xf004, kids)
 }
-/** 그룹 — 첫 도형은 그룹 자신 */
+/** 그룹:첫 도형은 그룹 자신 */
 const group = (items: Buffer[]) => box(0xf003, [box(0xf004, [rec(0xf009, Buffer.alloc(16), 1), rec(0xf00a, u32(1, 0x5), 2)]), ...items])
 const drawing = (items: Buffer[]) => box(0x040c, [box(0xf002, [group(items)])])
 
 interface Slide {
   shapes: Buffer[]
-  /** 슬라이드 목록 글 [textType, 글] — 도형의 ref 가 가리킨다 */
+  /** 슬라이드 목록 글 [textType, 글]:도형의 ref 가 가리킨다 */
   outline?: [number, string][]
   notes?: string
   hidden?: boolean
@@ -281,7 +281,7 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
     const t0 = Date.now()
     for (let i = 0; i < 400; i++) {
       const buf = Buffer.from(good)
-      // 문서 스트림 안을 주로 흔든다 — 레코드 길이·종류·오프셋 자리
+      // 문서 스트림 안을 주로 흔든다:레코드 길이·종류·오프셋 자리
       for (let k = 0, n = 1 + rand(8); k < n; k++) buf[docAt + rand(built.doc.length)] = rand(256)
       const cut = i % 5 === 0 ? buf.subarray(0, 512 + rand(buf.length - 512)) : buf
       const r = await parse(cut.buffer.slice(cut.byteOffset, cut.byteOffset + cut.byteLength))

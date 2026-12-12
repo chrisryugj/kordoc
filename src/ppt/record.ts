@@ -38,15 +38,15 @@ export const OFFICE_ART_CLIENT_DATA = 0xf011
 
 // ─── 상한 ──────────────────────────────────────────
 
-/** 문서 하나에서 걷는 레코드 수 — 작은 그릇을 잔뜩 겹친 파일이 시간·메모리를 먹지 않게 (XLS MAX_RECORDS 와 같은 값) */
+/** 문서 하나에서 걷는 레코드 수:작은 그릇을 잔뜩 겹친 파일이 시간·메모리를 먹지 않게 (XLS MAX_RECORDS 와 같은 값) */
 export const MAX_RECORDS = 1_000_000
-/** 그릇 중첩 깊이 — 보통 문서는 슬라이드 → 그림 → 그룹 → 도형 → 글상자로 열 겹 안팎 */
+/** 그릇 중첩 깊이:보통 문서는 슬라이드 → 그림 → 그룹 → 도형 → 글상자로 열 겹 안팎 */
 export const MAX_DEPTH = 64
 
 // ─── 타입 ──────────────────────────────────────────
 
 export interface PptRecord {
-  /** recVer — 0xF 면 그릇 */
+  /** recVer:0xF 면 그릇 */
   ver: number
   instance: number
   type: number
@@ -58,10 +58,10 @@ export interface PptRecord {
   end: number
 }
 
-/** 레코드를 몇 개 걸었는지 — 문서 하나에 하나를 두고 모든 걷기가 함께 쓴다 */
+/** 레코드를 몇 개 걸었는지:문서 하나에 하나를 두고 모든 걷기가 함께 쓴다 */
 export interface RecordBudget {
   left: number
-  /** 상한에 걸려 멈춘 적이 있으면 true — 호출측이 경고한다 */
+  /** 상한에 걸려 멈춘 적이 있으면 true:호출측이 경고한다 */
   exhausted: boolean
 }
 
@@ -78,7 +78,7 @@ export function readRecord(stream: Buffer, offset: number): PptRecord | null {
   return { ver: verInst & 0x0f, instance: verInst >>> 4, type, offset, start, end: start + len }
 }
 
-/** 그릇의 자식 레코드 — 잘린 자식에서 멈춘다. 예산을 다 쓰면 멈추고 exhausted 를 세운다 */
+/** 그릇의 자식 레코드:잘린 자식에서 멈춘다. 예산을 다 쓰면 멈추고 exhausted 를 세운다 */
 export function children(stream: Buffer, parent: PptRecord, budget: RecordBudget): PptRecord[] {
   const out: PptRecord[] = []
   if (parent.ver !== 0x0f) return out

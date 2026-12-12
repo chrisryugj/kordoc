@@ -255,10 +255,10 @@ export interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: Aut
 
 /** 글머리 속성 하나 (a:pPr·a:lvlNpPr 의 buNone·buAutoNum·buChar·buBlip) */
 interface BulletProp { bullet: Exclude<Bullet, undefined>; autoNum?: AutoNum }
-/** 수준(0~8)별 글머리 — a:lstStyle·p:bodyStyle 의 a:lvl1pPr~a:lvl9pPr. 적지 않은 수준은 undefined(더 위에서 물려받음) */
+/** 수준(0~8)별 글머리: a:lstStyle·p:bodyStyle 의 a:lvl1pPr~a:lvl9pPr. 적지 않은 수준은 undefined(더 위에서 물려받음) */
 type LevelBullets = Array<BulletProp | undefined>
 
-/** 문단 속성에 적힌 글머리 — 아무것도 적지 않았으면 undefined */
+/** 문단 속성에 적힌 글머리. 아무것도 적지 않았으면 undefined */
 function bulletProp(pPr: Element | null): BulletProp | undefined {
   if (!pPr) return undefined
   if (findChildByLocalName(pPr, "buNone")) return { bullet: "none" }
@@ -498,7 +498,7 @@ const onPage = (b: IRBlock, page: number): IRBlock =>
 
 /** 화면 위 상자 (EMU, 회전·뒤집기는 보지 않는다) */
 interface Box { x0: number; y0: number; x1: number; y1: number }
-/** 개체 틀 하나 — 형식(type, 없으면 "obj")·번호(idx)·상자·글 상자의 a:lstStyle 글머리 */
+/** 개체 틀 하나: 형식(type, 없으면 "obj")·번호(idx)·상자·글 상자의 a:lstStyle 글머리 */
 interface PlaceholderEntry { type: string; idx: string | null; box: Box | null; bullets: LevelBullets | null }
 /** 슬라이드가 쓰는 레이아웃·마스터의 개체 틀, 마스터 본문 글 양식(p:txStyles/p:bodyStyle)의 글머리 */
 interface InheritedPlaceholders { layout: PlaceholderEntry[]; master: PlaceholderEntry[]; bodyStyle: LevelBullets | null }

@@ -456,7 +456,7 @@ export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** PPT (PowerPoint 97-2003) 파일을 Markdown으로 변환 — 슬라이드 구조·글·발표자 노트.
+/** PPT (PowerPoint 97-2003) 파일을 Markdown으로 변환: 슬라이드 구조·글·발표자 노트.
  *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   const optionError = rejectedOptions(options)
