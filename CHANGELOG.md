@@ -13,9 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kordoc serve`: 파싱 워커에 `KORDOC_ORT_PROVIDERS` 를 넘긴다. 서버가 워커 환경 변수를 고를 때 빠져 OCR 실행 제공자 설정이 워커에서 무시되었다(워커는 그대로 오프라인) (#326, @LimePencil)
 - `kordoc serve`: 조회 주소를 받기 전에 연결이 끊긴 동기 요청의 결과와 작업 기록을 처리가 끝나면 지워 결과·기록 보관 한도를 차지하지 않는다. 재시작해도 504 로 받은 조회 주소와 비동기 작업은 남긴다 (#327, @LimePencil)
 - `kordoc serve`: `--ocr-workers 0` 으로 재시작해 대기 중인 OCR 작업을 `OCR_DISABLED` 로 실패 처리하면 그 건수를 표준 오류에 알린다. 워커 두 개 이상이면 일반 작업에 한 자리를 남기는 규칙을 `--ocr-workers` 도움말과 HTTP API 문서에 적었다 (#328, @LimePencil)
+- `kordoc serve`: 끝난 비동기 기록이 `--max-retained-jobs` 를 채우면 동기 요청까지 503 이었다(1바이트 작업 2,048건이면 24시간). 동기 요청은 기록 수 한도를 보지 않고, 기록 수 한도의 503 은 `Retry-After` 를 1초가 아니라 가장 오래된 기록이 풀리는 때까지 남은 초로 준다. 받아 간 작업은 `DELETE /v1/jobs/<jobId>` 로 보관 기간 전에 지운다(204, 대기·처리 중이면 409 `JOB_NOT_FINISHED`)
+- `kordoc serve`: 대기열에 있는 동안 연결이 끊긴 동기 작업은 파싱하지 않고 바로 지운다(종전엔 끝까지 파싱한 뒤 버려 뒤 작업을 늦췄다). 처리 중이면 종전처럼 끝난 뒤 지운다
+- `kordoc serve`: 결과 파일 저장이 열린 파일 수·디스크 부족에 걸리면 1초 간격으로 세 번까지 다시 쓴다(종전엔 바로 `RESULT_STORAGE_FAILED`). `--max-upload-bytes` 가 `--max-pending-bytes` 보다, `--max-result-bytes` 가 `--max-retained-bytes` 보다 크면 시작할 때 경고하고 합계 상한으로 줄여 413·`RESULT_TOO_LARGE` 로 답한다(종전엔 늘 503)
 
 ### Security
 
+- `kordoc serve`: 요청 헤더를 보내지 않은 빈 연결 140개로 최대 연결 수(작은 설정 128)를 채우면 정상 요청이 10초 동안 ECONNRESET 이었다. 첫 요청 헤더를 받기 전 연결은 최대 연결 수의 4분의 1까지만 두고(넘치면 오래된 것부터 닫음) 5초 안에 헤더가 오지 않으면 닫는다
+- `kordoc serve`: 본문 달린 GET 을 조금씩 흘려 연결을 75초 넘게 잡을 수 있었다. POST 가 아닌 요청의 본문은 400 으로 닫고 요청 받기 시간 상한(`--upload-timeout-ms` + 5초, 최소 10초)을 둔다. chunked 1바이트 조각마다 SQL 집계·파일 쓰기를 하던 업로드(512KiB 에 CPU 8초)는 64KiB 씩 모아 쓰고 대기 용량을 1 MiB 단위로 잡는다(0.56초)
+- `kordoc serve`: 인증 실패를 1초 늦게 답하고, 한 주소에서 늦추는 중인 실패가 4건이면 토큰을 보지 않고 429 로 답한다(루프백에서 초당 9천 번 맞혀 보던 것이 초당 4번 남짓). 16자보다 짧은 `KORDOC_SERVE_TOKEN` 은 시작할 때 경고한다. 작업 DB 와 WAL(멱등성 키 원문이 든다)을 0600 으로 만들고, 다른 사용자가 여는 데이터 폴더를 경고한다
 - HWP·HWPX 안 OLE 엑셀 개체(`charts` 옵션): 4.25.80 의 시트 표 칸 예산을 개체마다 자기 통합 문서 것으로 새로 만들어 바깥 문서의 표 칸 예산(문서 하나 200만 칸)에 들지 않았다. 엑셀 개체가 여럿이면 표 칸이 개체 수만큼 곱해져, 4,000행 × 256열 격자 시트(글 있는 칸 16,000개) 개체 넷을 단 HWPX 284KB 가 표 4개·409만 6천 칸·11.0초·RSS 1.26GB 였다(HWP 1.9MB 도 같다). 바깥 문서 예산을 OLE 엑셀 파싱(`parseXlsDocumentSync`)에 넘겨 같이 쓴다: 표 1개(102만 4천 칸)와 개체마다 캡션 줄 + 칸 글 줄 문단 셋(글은 그대로), 3.0초·RSS 648MB, 문서 TRUNCATED_TABLE 경고 "표 3개는". 코퍼스 HWP·HWPX 4,165건 parse(`charts` 켬) 결과는 같다
 
 ### Docs
