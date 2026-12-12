@@ -38,6 +38,7 @@ import {
 } from "./redact-scrub.js"
 import type { RedactHit } from "./redact.js"
 import { KordocError } from "./utils.js"
+import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
 
 const require = createRequire(import.meta.url)
 const CFB: CfbModule = require("cfb")
@@ -437,6 +438,8 @@ const nameList = (names: string[]): string => names.length <= 5 ? names.join(", 
  */
 export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask" | "check"): Promise<ScrubResult> {
   const file = Buffer.from(original.buffer, original.byteOffset, original.byteLength)
+  // 라이브러리가 끝없이 돌거나 제곱으로 부푸는 컨테이너(순환 사슬·깊은 디렉터리)는 부르기 전에 거른다
+  try { assertCfbLibraryInput(file) } catch (err) { throw new KordocError(`HWP 컨테이너를 읽을 수 없습니다: ${err instanceof Error ? err.message : String(err)}`) }
   const cfb = CFB.parse(file)
   const headerEntry = CFB.find(cfb, "/FileHeader")
   if (!headerEntry?.content) throw new Error("HWP FileHeader 스트림이 없습니다")

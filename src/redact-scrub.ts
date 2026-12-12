@@ -13,6 +13,7 @@ import { deflateSync, inflateSync } from "zlib"
 /** PNG 압축 텍스트 청크(zTXt·iTXt) 해제 상한 — 작은 청크가 수 GB 로 풀리는 폭탄으로 개인정보 지우기가 죽지 않게 */
 const PNG_TEXT_MAX = 16 * 1024 * 1024
 import { readZipEntry } from "./hwpx/parser-shared.js"
+import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
 
 const require = createRequire(import.meta.url)
 const CFB: { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } } = require("cfb")
@@ -745,7 +746,12 @@ function checkXmlText(xml: string, ctx: ScrubCtx, onHit: (h: RedactHit) => void)
  */
 export async function checkEmbeddedOle(data: Buffer, ctx: ScrubCtx, onHit: (h: RedactHit) => void): Promise<void> {
   let inner: ReturnType<typeof CFB.parse>
-  try { inner = CFB.parse(data.subarray(data.indexOf(OLE_SIG))) } catch { scrubUtf16Runs(Buffer.from(data), ctx, "check", onHit); return }
+  try {
+    const ole = data.subarray(data.indexOf(OLE_SIG))
+    // 순환 사슬·깊은 디렉터리 개체는 라이브러리에 넘기지 않고 원시 조각만 본다 (라이브러리가 끝없이 돌았다)
+    assertCfbLibraryInput(ole)
+    inner = CFB.parse(ole)
+  } catch { scrubUtf16Runs(Buffer.from(data), ctx, "check", onHit); return }
   for (let i = 0; i < inner.FullPaths.length; i++) {
     const e = inner.FileIndex[i]
     if (e.type !== 2 || !e.content) continue
