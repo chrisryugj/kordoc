@@ -135,6 +135,28 @@ describe("PPTX 파서", () => {
     assert.ok(result.markdown.includes("- 장비 점검\n  - 담당 부서 확인"))
   })
 
+  it("buAutoNum 의 번호 체계·꾸밈·시작 번호를 라벨로 살리고 같은 수준에서 번호를 잇는다", async () => {
+    const num = (text: string, type: string, extra = "", lvl = 0) =>
+      `<a:p><a:pPr${lvl ? ` lvl="${lvl}"` : ""}><a:buAutoNum type="${type}"${extra}/></a:pPr><a:r><a:rPr lang="ko-KR"/><a:t>${text}</a:t></a:r></a:p>`
+    const buffer = await createPptx([{ xml: slide(sp("body",
+      num("가방", "alphaLcParenR") + num("공책", "alphaLcParenR")
+      + para("중간 안내", { bu: "none" })
+      + num("첫째", "romanUcPeriod") + num("세부", "arabicParenBoth", "", 1) + num("둘째", "romanUcPeriod")
+      + para("다음 묶음", { bu: "none" })
+      + num("셋째 단계", "arabicPeriod", ` startAt="3"`) + num("넷째 단계", "arabicPeriod", ` startAt="3"`),
+    )) }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    const marker = (text: string) => result.blocks.flatMap(b => [b, ...(b.children ?? [])]).find(b => b.text === text)?.listMarker
+    assert.deepEqual(
+      ["가방", "공책", "첫째", "세부", "둘째", "셋째 단계", "넷째 단계"].map(marker),
+      ["a)", "b)", "I.", "(1)", "II.", "3.", "4."],
+    )
+    assert.ok(result.markdown.includes("a) 가방\nb) 공책"), result.markdown)
+    assert.ok(result.markdown.includes("3. 셋째 단계\n4. 넷째 단계"), result.markdown)
+  })
+
   it("글상자는 문단이고, 명시한 글머리표만 목록이 된다", async () => {
     const buffer = await createPptx([{ xml: slide(sp(null, para("자유 글상자") + para("글머리 항목", { bu: "char" }))) }])
     const result = await parse(buffer)

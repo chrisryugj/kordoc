@@ -24,6 +24,7 @@ import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { mathSpan } from "../math-span.js"
+import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget } from "../text-budget.js"
@@ -247,7 +248,10 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
 
 type Bullet = "none" | "ordered" | "unordered" | undefined
 
-interface Para { text: string; lvl: number; bullet: Bullet }
+/** a:buAutoNum — 번호 체계(type)와 시작 번호(startAt) */
+interface AutoNum { scheme: string; startAt: number }
+
+interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum }
 
 /** a:txBody 의 문단들 — 빈 문단은 뺀다. 글머리표는 a:pPr 에 적힌 것만(없으면 상속 = undefined) */
 function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
@@ -257,15 +261,40 @@ function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
     if (!text) continue
     const pPr = findChildByLocalName(p, "pPr")
     let bullet: Bullet
+    let autoNum: AutoNum | undefined
     if (pPr) {
+      const buAutoNum = findChildByLocalName(pPr, "buAutoNum")
       if (findChildByLocalName(pPr, "buNone")) bullet = "none"
-      else if (findChildByLocalName(pPr, "buAutoNum")) bullet = "ordered"
+      else if (buAutoNum) {
+        bullet = "ordered"
+        const startAt = parseInt(getAttr(buAutoNum, "startAt") ?? "1", 10)
+        autoNum = { scheme: getAttr(buAutoNum, "type") ?? "arabicPeriod", startAt: startAt >= 1 ? startAt : 1 }
+      }
       else if (findChildByLocalName(pPr, "buChar") || findChildByLocalName(pPr, "buBlip")) bullet = "unordered"
     }
     const lvl = Math.max(0, parseInt(pPr ? getAttr(pPr, "lvl") ?? "0" : "0", 10) || 0)
-    out.push({ text, lvl, bullet })
+    out.push({ text, lvl, bullet, ...(autoNum ? { autoNum } : {}) })
   }
   return out
+}
+
+/**
+ * a:buAutoNum 번호 라벨 — 번호 글꼴(alphaLc·alphaUc·romanLc·romanUc·arabic·circleNum…)과 꾸밈(ParenBoth "(1)"·ParenR "1)"·
+ * Period "1."·Plain "1"). 아라비아 숫자에 마침표면 마크다운 순서 목록이 되도록 "N." 그대로. 모르는 체계는 아라비아 숫자.
+ */
+function autoNumLabel(scheme: string, n: number): string {
+  const fmt: NumFmt = scheme.startsWith("alphaLc") ? "latinLower"
+    : scheme.startsWith("alphaUc") ? "latinUpper"
+    : scheme.startsWith("romanLc") ? "romanLower"
+    : scheme.startsWith("romanUc") ? "romanUpper"
+    : scheme.startsWith("circleNum") ? "circled"
+    : "digit"
+  const num = formatNumber(n, fmt)
+  if (scheme.endsWith("ParenBoth")) return `(${num})`
+  if (scheme.endsWith("ParenR")) return `${num})`
+  if (scheme.endsWith("Period")) return `${num}.`
+  if (scheme.endsWith("Minus")) return `${num} -`
+  return fmt === "digit" && !scheme.endsWith("Plain") ? `${num}.` : num
 }
 
 /** 개체 틀 종류 — 개체 틀이 아니면 null, type 이 없으면 "obj" (OOXML 기본값) */
@@ -277,14 +306,29 @@ function placeholderType(sp: Element): string | null {
 /** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 바로 앞 list 의 children 으로 (blocksToMarkdown 의 2단 목록) */
 function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
   let lastList: IRBlock | null = null
+  // 수준별 자동 번호 — 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 더 얕은 문단이 오면 깊은 수준은 새로 센다(PowerPoint 와 같이)
+  const counters = new Map<number, { key: string; n: number }>()
+  const resetFrom = (lvl: number) => { for (const k of [...counters.keys()]) if (k >= lvl) counters.delete(k) }
   for (const para of paras) {
     const bullet = para.bullet ?? (bulletDefault ? "unordered" : "none")
     if (bullet === "none") {
       out.push({ type: "paragraph", text: para.text, pageNumber: page })
       lastList = null
+      resetFrom(0)
       continue
     }
-    const item: IRBlock = { type: "list", text: para.text, listType: bullet, pageNumber: page }
+    let listMarker: string | undefined
+    if (bullet === "ordered" && para.autoNum) {
+      const key = `${para.autoNum.scheme}:${para.autoNum.startAt}`
+      const prev = counters.get(para.lvl)
+      const n = prev && prev.key === key ? prev.n + 1 : para.autoNum.startAt
+      resetFrom(para.lvl)
+      counters.set(para.lvl, { key, n })
+      listMarker = autoNumLabel(para.autoNum.scheme, n)
+    } else {
+      resetFrom(para.lvl)
+    }
+    const item: IRBlock = { type: "list", text: para.text, listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
     if (para.lvl > 0 && lastList) {
       ;(lastList.children ??= []).push(item)
     } else {
