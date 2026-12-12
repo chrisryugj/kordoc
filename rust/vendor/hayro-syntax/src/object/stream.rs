@@ -1,3 +1,4 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 //! Streams.
 
 use crate::crypto::DecryptionTarget;
@@ -14,6 +15,7 @@ use crate::util::find_needle;
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::fmt::{Debug, Display, Formatter};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use smallvec::SmallVec;
 
 struct FiltersAndParams<'a> {
@@ -185,6 +187,15 @@ impl<'a> Stream<'a> {
             return Err(DecodeFailure::StreamDecode);
         }
 
+        let limit = decode_limit(image_params);
+        // A stream that went over the limit fails at once the next time (a form drawn many
+        // times would otherwise be decompressed up to the limit for every draw).
+        let key = (self.data.as_ptr() as usize, self.data.len(), limit);
+        let xref = self.dict.ctx().xref();
+        if xref.decode_too_large(key) {
+            return Err(DecodeFailure::TooLarge);
+        }
+
         let data = self.raw_data();
         let filters_and_params = self.filters_and_params();
 
@@ -200,11 +211,19 @@ impl<'a> Stream<'a> {
                 continue;
             }
 
-            let new = filter.apply(
-                current.as_ref().map(|c| c.data.as_ref()).unwrap_or(&data),
-                params,
-                image_params,
-            )?;
+            let new = filter
+                .apply(
+                    current.as_ref().map(|c| c.data.as_ref()).unwrap_or(&data),
+                    params,
+                    image_params,
+                    limit,
+                )
+                .inspect_err(|e| {
+                    if matches!(e, DecodeFailure::TooLarge) {
+                        note_decode_limit();
+                        xref.set_decode_too_large(key);
+                    }
+                })?;
             current = Some(new);
         }
 
@@ -261,6 +280,45 @@ impl<'a> Readable<'a> for Stream<'a> {
     }
 }
 
+/// Upper bound for the decoded length of a stream that is not image data, after each filter
+/// (and for the joined content streams of a page). A few hundred bytes of nested deflate or
+/// LZW can expand to gigabytes.
+pub const MAX_DECODED_LEN: usize = 64 << 20;
+/// Upper bound for image data, used when the image's own size needs more than `MAX_DECODED_LEN`.
+const MAX_IMAGE_DECODED_LEN: usize = 512 << 20;
+
+static DECODE_LIMIT_HITS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many times decoding stopped at the length limit (`MAX_DECODED_LEN`) in this process: a
+/// stream read as undecodable (once per stream of a document), or a page's content streams
+/// were cut. Lets a caller tell that from an empty stream.
+pub fn decode_limit_hits() -> usize {
+    DECODE_LIMIT_HITS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn note_decode_limit() {
+    DECODE_LIMIT_HITS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The output limit for one filter: an image may need its full size (rows of samples, plus a
+/// predictor byte per row).
+fn decode_limit(image_params: &ImageDecodeParams) -> usize {
+    if image_params.width == 0 || image_params.height == 0 {
+        return MAX_DECODED_LEN;
+    }
+
+    let components = if image_params.is_indexed {
+        1
+    } else {
+        image_params.num_components.unwrap_or(4).max(1) as u64
+    };
+    let bits = image_params.bpc.unwrap_or(16).max(1) as u64;
+    let row = (image_params.width as u64 * components * bits).div_ceil(8) + 1;
+    let size = row.saturating_mul(image_params.height as u64);
+
+    size.clamp(MAX_DECODED_LEN as u64, MAX_IMAGE_DECODED_LEN as u64) as usize
+}
+
 #[derive(Debug, Copy, Clone)]
 /// A failure that can occur during decoding a data stream.
 pub enum DecodeFailure {
@@ -270,6 +328,8 @@ pub enum DecodeFailure {
     StreamDecode,
     /// A failure occurred while decrypting a file.
     Decryption,
+    /// The decoded data would be longer than `MAX_DECODED_LEN` (for images, than the image).
+    TooLarge,
     /// An unknown failure occurred.
     Unknown,
 }

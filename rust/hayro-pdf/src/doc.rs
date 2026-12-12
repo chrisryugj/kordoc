@@ -8,6 +8,7 @@ use hayro_interpret::{
 };
 use crate::shadow::{fast_bbox, path_as_rect, ClipShape, Cut, Item, MaskRec, Shadow, Work, RUN_FILL, RUN_INVISIBLE, RUN_STROKE};
 use hayro_syntax::content::{TypedIter, UntypedIter};
+use hayro_syntax::object::stream::decode_limit_hits;
 use hayro_syntax::page::Page;
 use std::rc::Rc;
 use hayro_syntax::Pdf;
@@ -470,14 +471,16 @@ pub struct Doc {
     /// 마지막 events 쪽: 상한에 닿아 덜 읽었는지와 그 쪽의 일
     last: (bool, Work),
     /// 마지막 events 쪽: 내용 스트림 하나를 읽을 수 없는 자리에서 멈춰 끝까지 읽지 못했는지
-    last_aborted: bool }
+    last_aborted: bool,
+    /// 마지막 events 쪽: 풀면 크기 상한을 넘어 읽지 않은 스트림 수
+    last_limits: usize }
 
 impl Doc {
     pub fn new(data: Vec<u8>) -> Result<Doc, hayro_syntax::LoadPdfError> {
         let size = data.len();
         let pdf: &'static Pdf = Box::leak(Box::new(Pdf::new(data)?));
         Ok(Doc { pdf, cache: InterpreterCache::new(), shadow: Shadow::new(pdf.xref(), size), strs: String::new(), fonts: HashMap::new(), images: HashMap::new(), image_pages: HashMap::new(), held: Default::default(), held_bytes: 0,
-            page_cuts: HashMap::new(), last: (false, Work::default()), last_aborted: false })
+            page_cuts: HashMap::new(), last: (false, Work::default()), last_aborted: false, last_limits: 0 })
     }
     /// 문서 상한을 다 썼다: 남은 쪽은 읽지 않는다
     pub fn exhausted(&self) -> bool { self.shadow.exhausted() }
@@ -485,11 +488,16 @@ impl Doc {
     pub fn last_page(&self) -> (bool, Work) { self.last }
     /// 마지막 events 쪽 내용 스트림 하나(쪽·폼·주석)를 읽을 수 없는 자리에서 멈춰 끝까지 읽지 못했다
     pub fn last_aborted(&self) -> bool { self.last_aborted }
+    /// 마지막 events 쪽에서 처음 푼 스트림 가운데 풀면 크기 상한을 넘어 읽지 않은 것의 수
+    pub fn last_limits(&self) -> usize { self.last_limits }
     /// 쪽(0부터)의 사건열. 문자열 표는 이어서 strings() 로 받는다. 쪽마다 그때 해석한다: 글꼴·자원 캐시는 문서 하나로 쪽 사이에 쥔다.
     /// 상한에 닿은 쪽은 계획을 끊은 자리까지만 hayro 로 해석한다(last_page 가 알린다)
     pub fn events(&mut self, index: usize) -> Result<Vec<f64>, String> {
         self.last = (false, Work::default());
         self.last_aborted = false;
+        self.last_limits = 0;
+        // 풀린 스트림은 문서가 쥐므로(쪽 내용·글꼴·객체 스트림) 상한에 닿은 스트림은 처음 푼 쪽에서 센다
+        let hits = decode_limit_hits();
         let Some(page) = self.pdf.pages().get(index) else { return Ok(Vec::new()) };
         let (mut plan, cut) = self.shadow.page(page);
         let span = match cut {
@@ -509,6 +517,7 @@ impl Doc {
         self.page_cuts.insert(index, (span, work));
         self.last = (cut.is_some() || mask_cut, work);
         self.last_aborted = self.shadow.aborted();
+        self.last_limits = decode_limit_hits() - hits;
         match err {
             None => { self.strs = strs.join("\u{1}"); Ok(buf) }
             Some(e) => Err(format!("hayro event alignment: {}", e)),

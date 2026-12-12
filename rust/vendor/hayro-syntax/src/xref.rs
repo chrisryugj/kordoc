@@ -516,6 +516,21 @@ impl XRef {
         }
     }
 
+    /// Whether decoding the stream with this key (see `Stream::decoded_image`) went over the
+    /// length limit before.
+    pub(crate) fn decode_too_large(&self, key: (usize, usize, usize)) -> bool {
+        match &self.0 {
+            Inner::Dummy => false,
+            Inner::Some(r) => r.data.too_large(key),
+        }
+    }
+
+    pub(crate) fn set_decode_too_large(&self, key: (usize, usize, usize)) {
+        if let Inner::Some(r) = &self.0 {
+            r.data.set_too_large(key);
+        }
+    }
+
     /// Return the object with the given identifier.
     #[allow(private_bounds)]
     pub fn get<'a, T>(&'a self, id: ObjectIdentifier) -> Option<T>

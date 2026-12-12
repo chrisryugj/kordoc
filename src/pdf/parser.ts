@@ -160,6 +160,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
 
     const blocks: IRBlock[] = []
     const warnings: ParseWarning[] = []
+    if (doc.openDecodeLimits) warnings.push({ message: `PDF 를 여는 동안 스트림 ${doc.openDecodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
     if (doc.inputGuard.deepValues) warnings.push({ message: `PDF 객체 값 ${doc.inputGuard.deepValues}곳이 ${MAX_NESTING}단 넘게 겹쳐 있어 빈 값(null)으로 읽었습니다`, code: "PARTIAL_PARSE" })
     const pageQuality: PageQuality[] = []
     let totalChars = 0
@@ -242,6 +243,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.unread) unreadPages.push(i)
         if (page.emptyContent) emptyPages.push(i)
         if (page.aborted) warnings.push({ page: i, message: `페이지 ${i} 내용 스트림이 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+        if (page.decodeLimits) warnings.push({ page: i, message: `페이지 ${i}: 스트림 ${page.decodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.

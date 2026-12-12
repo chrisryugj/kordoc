@@ -1,8 +1,9 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 use crate::object::ObjectIdentifier;
 use crate::object::Stream;
 use crate::reader::ReaderContext;
-use crate::sync::FxHashMap;
 use crate::sync::{Arc, Mutex, MutexExt};
+use crate::sync::{FxHashMap, FxHashSet};
 use crate::util::SegmentList;
 use crate::xref::ObjectStream;
 use alloc::vec::Vec;
@@ -57,6 +58,9 @@ pub(crate) struct Data {
     // 32 segments are more than enough as we can't have more objects than this.
     object_streams: SegmentList<ObjectStream, 32>,
     map: Mutex<FxHashMap<ObjectIdentifier, usize>>,
+    // Streams (address and length of their data, output limit) whose decoded data went over
+    // the limit.
+    too_large: Mutex<FxHashSet<(usize, usize, usize)>>,
 }
 
 impl Debug for Data {
@@ -71,11 +75,20 @@ impl Data {
             data,
             object_streams: SegmentList::new(),
             map: Mutex::new(FxHashMap::default()),
+            too_large: Mutex::new(FxHashSet::default()),
         }
     }
 
     pub(crate) fn get(&self) -> &PdfData {
         &self.data
+    }
+
+    pub(crate) fn too_large(&self, key: (usize, usize, usize)) -> bool {
+        self.too_large.get().contains(&key)
+    }
+
+    pub(crate) fn set_too_large(&self, key: (usize, usize, usize)) {
+        self.too_large.get().insert(key);
     }
 
     pub(crate) fn object_stream(

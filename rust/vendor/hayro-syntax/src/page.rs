@@ -1,3 +1,4 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 //! Reading the pages of a PDF document.
 
 use crate::content::{TypedIter, UntypedIter};
@@ -8,6 +9,7 @@ use crate::object::Rect;
 use crate::object::Stream;
 use crate::object::array::ArrayIter;
 use crate::object::dict::keys::*;
+use crate::object::stream::{MAX_DECODED_LEN, note_decode_limit};
 use crate::object::{MaybeRef, Object};
 use crate::reader::ReaderContext;
 use crate::sync::{FxHashSet, OnceLock};
@@ -263,6 +265,12 @@ impl<'a> Page<'a> {
                     let mut collected = vec![];
 
                     for stream in streams {
+                        // The joined streams get the same limit as one stream: a page listing
+                        // one large stream many times would otherwise multiply it.
+                        if collected.len() + stream.len() > MAX_DECODED_LEN {
+                            note_decode_limit();
+                            break;
+                        }
                         collected.extend(stream);
                         // Streams must have at least one whitespace in-between.
                         collected.push(b' ');

@@ -1,12 +1,26 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
+use crate::object::stream::DecodeFailure;
 use crate::reader::Reader;
 use alloc::vec;
 use alloc::vec::Vec;
 
-pub(crate) fn decode(data: &[u8]) -> Option<Vec<u8>> {
+/// `TooLarge` when the output would be longer than `limit` bytes (a run expands 2 bytes to 128).
+pub(crate) fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, DecodeFailure> {
+    let decoded = decode_runs(data, limit).ok_or(DecodeFailure::StreamDecode)?;
+
+    if decoded.len() > limit {
+        return Err(DecodeFailure::TooLarge);
+    }
+
+    Ok(decoded)
+}
+
+fn decode_runs(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let mut reader = Reader::new(data);
     let mut decoded = vec![];
 
-    loop {
+    // Each run adds at most 128 bytes.
+    while decoded.len() <= limit {
         let length = reader.read_byte()?;
 
         match length {
@@ -37,7 +51,13 @@ mod tests {
     fn run_length() {
         let input = vec![4, 10, 11, 12, 13, 14, 253, 3, 128];
         assert_eq!(
-            decode(&input).unwrap(),
+            decode(&input, usize::MAX).unwrap(),
+            vec![10, 11, 12, 13, 14, 3, 3, 3, 3]
+        );
+        assert_eq!(decode(&input, 9).unwrap().len(), 9);
+        assert!(decode(&input, 8).is_err());
+        assert_eq!(
+            decode(&input, usize::MAX).unwrap(),
             vec![10, 11, 12, 13, 14, 3, 3, 3, 3]
         );
     }

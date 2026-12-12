@@ -106,6 +106,7 @@ Modifications:
     exponent notation are read
   - the xref repair scan does not probe dictionaries nested deep inside ones that failed to parse
   - values nested past the depth limit are skipped without recursion
+  - decompression filters stop at a decoded-size limit
   The other hayro crates are used without changes.
 
 Crate list, licenses and non-Apache license texts: THIRD_PARTY/hayro-pdf.txt
