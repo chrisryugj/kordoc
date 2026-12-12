@@ -11,7 +11,8 @@ const attr = (el: Element, name: string): string | null => {
   return null
 }
 
-/** w:p 글(w:t 이음, w:tab 은 공백) */
+/** w:p 글(w:t 이음, w:tab 은 공백). 글상자 문단(w:txbxContent)은 따로 세는 문단이고 mc:Fallback 은 mc:Choice 의 사본이라 들지 않는다
+ *  (들면 글상자 글이 바깥 문단 글에 Choice·Fallback 두 벌, 글상자 문단으로 또 한 벌 나왔다) */
 function paraText(p: Element): string {
   let out = ""
   const walk = (e: Element) => {
@@ -21,10 +22,26 @@ function paraText(p: Element): string {
       if (n === "t") out += (c as Element).textContent ?? ""
       else if (n === "tab") out += " "
       // w:pPr/w:tabs 의 w:tab 은 탭 위치 정의다 (글자가 아니다)
-      else if (n !== "delText" && n !== "instrText" && n !== "tabs") walk(c as Element)
+      else if (n !== "delText" && n !== "instrText" && n !== "tabs" && n !== "txbxContent" && n !== "Fallback") walk(c as Element)
     }
   }
   walk(p)
+  return out
+}
+
+/** 메모 안 문단(글상자 문단 포함, mc:Fallback 사본 아래는 빼고) 문서 차례 */
+function commentParagraphs(c: Element): Element[] {
+  const out: Element[] = []
+  const walk = (e: Element) => {
+    for (const k of Array.from(e.childNodes)) {
+      if (k.nodeType !== 1) continue
+      const n = localName(k as Element)
+      if (n === "Fallback") continue
+      if (n === "p") out.push(k as Element)
+      walk(k as Element)
+    }
+  }
+  walk(c)
   return out
 }
 
@@ -33,7 +50,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
   for (const c of [...commentsXml.getElementsByTagName("*")].filter(e => localName(e) === "comment")) {
     const id = attr(c, "id")
     if (id === null) continue
-    const text = [...c.getElementsByTagName("*")].filter(e => localName(e) === "p").map(paraText).map(s => s.trim()).filter(Boolean).join("\n")
+    const text = commentParagraphs(c).map(paraText).map(s => s.trim()).filter(Boolean).join("\n")
     if (!text) continue
     const author = attr(c, "author") ?? undefined, date = attr(c, "date") ?? undefined
     meta.set(id, { text, ...(author ? { author } : {}), ...(date ? { createdAt: date } : {}) })
@@ -75,7 +92,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
         // paraText 가 탭을 공백 하나로 적으므로 offset 도 한 글자로 센다 (안 세면 탭 뒤 메모 자리가 탭 수만큼 앞으로 밀렸다)
         add(" ")
         paraPos += 1
-      } else if (n !== "delText" && n !== "instrText" && n !== "tabs") walk(el)
+      } else if (n !== "delText" && n !== "instrText" && n !== "tabs" && n !== "Fallback") walk(el) // Fallback 은 Choice 의 사본
     }
   }
   walk(body)

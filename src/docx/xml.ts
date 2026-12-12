@@ -88,8 +88,8 @@ export function inlineRuns(parent: Element): Element[] {
   return runs
 }
 
-/** 재귀적으로 localName 매칭 — getElementsByTagName 대안 */
-export function findElements(parent: Element | Document, localName: string): Element[] {
+/** 재귀적으로 localName 매칭 — getElementsByTagName 대안. skipFallback 이면 mc:Fallback(mc:Choice 의 사본) 아래로 내려가지 않는다 */
+export function findElements(parent: Element | Document, localName: string, skipFallback = false): Element[] {
   const result: Element[] = []
   // 문서 차례(앞 순회)를 스택으로: 재귀로 걸으면 4000겹 중첩에서 호출 스택이 넘쳐 문서 전체가 실패했다
   const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: parent.childNodes as unknown as ArrayLike<Node>, i: 0 }]
@@ -99,7 +99,7 @@ export function findElements(parent: Element | Document, localName: string): Ele
     const child = top.list[top.i++]
     if (child.nodeType !== 1) continue
     const el = child as Element
-    if (isRemoved(el)) continue
+    if (isRemoved(el) || (skipFallback && matchesLocal(el, "Fallback"))) continue
     if (el.localName === localName || el.tagName?.endsWith(`:${localName}`)) result.push(el)
     stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }

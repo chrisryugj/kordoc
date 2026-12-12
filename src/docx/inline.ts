@@ -27,7 +27,8 @@ export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "fo
     // 문단마다 본문과 같은 인라인 수집(collectInline → extractRun)으로 — 종전엔 w:t 만 이어 붙여 여러 문단이 한 덩어리로 붙고
     // ("출처: 통계청.자료는 잠정치") 탭·줄 나눔 없는 하이픈·줄바꿈·기호 글꼴 글자가 빠졌으며, 윗주는 위에 단 글까지 들어갔다
     const texts: string[] = []
-    for (const p of findElements(fn, "p")) {
+    // mc:Fallback 은 mc:Choice 글상자의 사본이라 건너뛴다: 각주 안 글상자 글이 두 번 나왔다
+    for (const p of findElements(fn, "p", true)) {
       const t = collectInline(p, NO_NOTES, NO_RELS).text.replace(/\s*\n\s*/g, " ")
       if (t) texts.push(t)
     }

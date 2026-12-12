@@ -4,7 +4,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { P, R, docx } from "./review63k-ooxml-fixtures.js"
+import { P, R, WPART, docx } from "./review63k-ooxml-fixtures.js"
 
 const count = (s: string, t: string) => s.split(t).length - 1
 
@@ -14,6 +14,21 @@ test("DOCX 그룹 도형 30겹 안 글상자 글이 빠지지 않는다", async 
   const r = await parse(await docx(P(R("본문") + run)))
   const md = r.markdown ?? ""
   assert.ok(md.includes("본문") && count(md, "그룹 속 글") === 1, md)
+})
+
+test("DOCX 각주·메모 안 글상자 글(Choice + Fallback 사본)은 한 번씩만", async () => {
+  const box = (t: string) => `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:docPr id="1" name="t"/><a:graphic><a:graphicData uri="x"><wps:wsp><wps:txbx><w:txbxContent>${P(R(t))}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox><w:txbxContent>${P(R(t))}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>`
+  const r = await parse(await docx(P(R("본문") + '<w:r><w:footnoteReference w:id="2"/></w:r>' + '<w:commentRangeStart w:id="1"/>' + R("붙은") + box("본문상자") + '<w:commentRangeEnd w:id="1"/>'), "", {
+    "word/footnotes.xml": WPART("footnotes", `<w:footnote w:id="2"><w:p>${R("각주글")}${box("각주상자")}</w:p></w:footnote>`),
+    "word/comments.xml": WPART("comments", `<w:comment w:id="1" w:author="a"><w:p>${R("메모글")}${box("메모상자")}</w:p></w:comment>`),
+  }))
+  const md = r.markdown ?? ""
+  assert.equal(count(md, "각주상자"), 1, md)
+  assert.equal(count(md, "본문상자"), 1, md)
+  const memo = r.memos?.[0]
+  assert.ok(memo, "메모가 없다")
+  assert.equal(count(memo.text, "메모상자"), 1, memo.text)
+  assert.equal(count(memo.anchor ?? "", "본문상자"), 1, memo.anchor)
 })
 
 test("DOCX 글상자 안 글상자 50겹: 층마다 글이 한 번씩 나온다", async () => {
