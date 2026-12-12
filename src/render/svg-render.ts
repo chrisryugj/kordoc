@@ -148,6 +148,9 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
 
 const SVG_FONT_FAMILY = `'HCR Batang','함초롬바탕','Hancom Batang',AppleMyungjo,'Noto Serif CJK KR',serif`
 
+/** 쪽을 꺼낸 뒤에도 들고 있는 그림 data URI 글자 수 상한(6M 자, 그림 4.5MB 남짓). 넘으면 놓는다 */
+const KEEP_URI_CHARS = 6 * 1024 * 1024
+
 /**
  * HWPX(한컴 저장본) → 구역별 페이지 버퍼. 조판 캐시(linesegarray)가 없는 구역은 reflow 옵션으로
  * 합성 조판(없으면 그 구역 생략); 렌더 가능한 구역이 하나도 없으면 KordocError.
@@ -438,13 +441,20 @@ export function assemblePageSvgs(
       pageSvgs.set(pageNo, build(rs, buf, pageNo))
     }
   }
-  // 조립을 마치면 data URI 를 놓는다: 장면을 들고 쪽을 그때그때 꺼내는 쪽(layoutDocument)이 마지막 쪽 그림의 base64 를 계속 쥐었다
-  lastUris = new Map()
+  // 조립을 마치면 큰 data URI 는 놓는다: 장면을 들고 쪽을 그때그때 꺼내는 쪽(layoutDocument)이 마지막 쪽 그림의 base64 를 계속 들고 있었다
+  // (그림 64MB 쪽을 꺼낸 뒤 85MB). 작은 것(KEEP_URI_CHARS 이하)은 두어 다음 쪽이 같은 그림을 다시 base64 로 만들지 않게 한다
+  // (모든 쪽에 3.9MB 그림이 든 16,384쪽 문서를 쪽마다 꺼내면 쪽마다 5.2M 자를 다시 만들었다)
+  const settle = (): void => {
+    let n = 0
+    for (const s of lastUris.values()) n += s.length
+    if (n > KEEP_URI_CHARS) lastUris = new Map()
+  }
+  settle()
   const pageSvg = (n: number) => {
     const at = Number.isInteger(n) ? located[n - 1] : undefined
     if (!at) return undefined
     const svg = build(at.rs, at.buf, n)
-    lastUris = new Map()
+    settle()
     return svg
   }
   // 쪽마다 그림 data URL 을 다시 실으면 30MB 그림을 20쪽에서 쓰는 문서의 HTML 이 문자열 상한을 넘었다(RangeError)
@@ -452,7 +462,7 @@ export function assemblePageSvgs(
     const used = new Set<string>(), svgs = new Map<number, string>()
     for (const n of nums) { const at = Number.isInteger(n) ? located[n - 1] : undefined; if (at) svgs.set(n, build(at.rs, at.buf, n, used)) }
     const defs = usedDefs(used).join("")
-    lastUris = new Map()
+    settle()
     return { svgs, defs }
   }
   const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats: { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes } }
