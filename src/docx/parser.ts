@@ -373,7 +373,10 @@ export async function parseDocxDocument(
   // 쪽 범위(-p·pages) — Word 조판 쪽으로 거른다. 표지가 없는 문서는 쪽이 없어 종전처럼 거르지 않는다
   if (rendered && options?.pages) {
     const keep = parsePageRange(options.pages, page)
-    blocks.splice(0, blocks.length, ...blocks.filter(b => b.pageNumber === undefined || keep.has(b.pageNumber)))
+    // 펼침 인자로 넘기지 않는다(블록 수십만 개에서 호출 스택이 넘친다)
+    const kept = blocks.filter(b => b.pageNumber === undefined || keep.has(b.pageNumber))
+    blocks.length = 0
+    for (const b of kept) blocks.push(b)
   } else if (options?.pages) {
     // 쪽 정보(Word 가 저장한 쪽 나눔)가 없으면 거르지 못한다는 것을 알린다: 범위를 말없이 무시해 1쪽 글이 그대로 나왔다
     warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", message: "이 DOCX 에는 쪽 나눔 정보가 없어 쪽 범위를 적용하지 못하고 문서 전체를 읽었습니다(Word 밖에서 만든 문서)." })
@@ -391,7 +394,9 @@ export async function parseDocxDocument(
   if (rendered && options?.pages) {
     // 걸러진 쪽의 그림은 결과 이미지에서도 뺀다
     const shown = new Set(blocks.filter(b => b.type === "image").map(b => b.text))
-    images.splice(0, images.length, ...images.filter(img => shown.has(img.filename)))
+    const shownImages = images.filter(img => shown.has(img.filename))
+    images.length = 0
+    for (const img of shownImages) images.push(img)
   }
 
   // 7. 메타데이터

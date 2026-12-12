@@ -5,7 +5,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { MR, P, PSP, R, docx, pptx, xlsx } from "./review63k-ooxml-fixtures.js"
+import { DOCX_SA_REL, DOCX_SA_RUN, MR, P, PNOTES, PSP, R, REL, docx, pptx, smartArtData, xlsx } from "./review63k-ooxml-fixtures.js"
 
 const partial = (r: { warnings?: Array<{ code: string }> }) => (r.warnings ?? []).some(w => w.code === "PARTIAL_PARSE")
 
@@ -61,6 +61,33 @@ test("DOCX 윗주 두 겹은 본 글 그대로", async () => {
   const r = await parse(await docx(P(x)))
   assert.equal(r.markdown?.trim(), "밑글")
   assert.ok(!partial(r))
+})
+
+const MANY_NODES = (n: number) => {
+  let nodes = ""
+  for (let i = 0; i < n; i++) nodes += `<dgm:pt modelId="${i}"><dgm:t><a:p><a:r><a:t>${i % 10}</a:t></a:r></a:p></dgm:t></dgm:pt>`
+  return smartArtData(nodes, "")
+}
+
+test("DOCX SmartArt 노드 20만 개(charts): 펼침 인자로 문서 전체가 실패하지 않는다", async () => {
+  const r = await parse(await docx(P(R("앞") + DOCX_SA_RUN) + P(R("뒤 문단")), DOCX_SA_REL, { "word/diagrams/data1.xml": MANY_NODES(200000) }), { charts: true })
+  assert.equal(r.success, true, String(r.error))
+  assert.equal(r.blocks?.filter(b => b.type === "list").length, 200000)
+})
+
+test("PPTX SmartArt 노드 20만 개(charts)도 같다", async () => {
+  const frame = '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="d"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rId5"/></a:graphicData></a:graphic></p:graphicFrame>'
+  const r = await parse(await pptx(frame, `<Relationship Id="rId5" Type="${REL}/diagramData" Target="../diagrams/data1.xml"/>`, { "ppt/diagrams/data1.xml": MANY_NODES(200000) }), { charts: true })
+  assert.equal(r.success, true, String(r.error))
+  assert.equal(r.blocks?.filter(b => b.type === "list").length, 200000)
+})
+
+test("PPTX 발표자 노트 문단 20만 개: 문서 전체가 실패하지 않는다", async () => {
+  const r = await parse(await pptx(PSP("<a:p><a:r><a:t>슬라이드 글</a:t></a:r></a:p>"), `<Relationship Id="rId9" Type="${REL}/notesSlide" Target="../notesSlides/notesSlide1.xml"/>`, {
+    "ppt/notesSlides/notesSlide1.xml": PNOTES("<a:p><a:r><a:t>n</a:t></a:r></a:p>".repeat(200000)),
+  }))
+  assert.equal(r.success, true, String(r.error))
+  assert.ok((r.markdown ?? "").includes("발표자 노트"))
 })
 
 test("XLSX 공유 문자열 si 안 8,000겹(DOM 길): 문서는 읽히고 글도 남는다", async () => {

@@ -169,7 +169,7 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts
   if (ordered.length === 0) {
     const names = Object.keys(zip.files).filter(n => SLIDE_PART_RE.test(n))
     names.sort((a, b) => Number(SLIDE_PART_RE.exec(a)![1]) - Number(SLIDE_PART_RE.exec(b)![1]))
-    ordered.push(...names)
+    for (const n of names) ordered.push(n)
     ids.length = 0
   }
   if (ordered.length > MAX_SLIDES) throw new KordocError(`PPTX 슬라이드 수 초과: ${ordered.length} (최대 ${MAX_SLIDES})`)
@@ -711,7 +711,8 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
         } else if (data) {
           const uri = getAttr(data, "uri") ?? ""
           const blocks = await graphicDataBlocks(data, uri, ctx)
-          if (blocks.length) out.push(...blocks)
+          // 펼침 인자로 넘기지 않는다: SmartArt 노드 20만 개면 블록 20만 개라 호출 스택이 넘쳤다
+          if (blocks.length) for (const b of blocks) out.push(b)
           else {
             const kind = /chart/i.test(uri) ? "차트" : /diagram/i.test(uri) ? "SmartArt" : "개체"
             ctx.warnings.push({ page: ctx.page, code: "UNSUPPORTED_ELEMENT", message: `PPTX ${kind}의 글은 읽지 않습니다 (${ctx.page}쪽${ctx.options?.charts ? "" : ", charts 옵션으로 표·목록"})` })
@@ -778,7 +779,8 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
   const paras: Para[] = []
   for (const sp of tree ? childrenByLocalName(tree, "sp") : []) {
     const txBody = findChildByLocalName(sp, "txBody")
-    if (placeholderType(sp) === "body" && txBody) paras.push(...bodyParagraphs(txBody))
+    // 펼침 인자로 넘기지 않는다: 노트 문단 20만 개가 호출 스택을 넘겨 문서 전체가 실패했다
+    if (placeholderType(sp) === "body" && txBody) for (const p of bodyParagraphs(txBody)) paras.push(p)
   }
   if (tree) depthCutWarning(tree, `PPTX ${file.name}`, warnings)
   return notesBody(paras)

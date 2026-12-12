@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 연결(`dgm:cxn`)마다 부모의 자식 배열을 펼쳐 새로 만들어, 한 부모를 가리키는 연결 32만 개(750KB DOCX)가 117.7초였다. 제자리에 더한다(8만 개 7.5초 → 0.19초)
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 조직도 셋째 단부터 글이 빠졌다(원장 → 기획실 → 예산팀 의 "예산팀"). 블록 트리에는 있었으나 부호 없는 목록은 마크다운이 둘째 단까지만 그렸다. SmartArt 항목에 목록 부호(`listMarker` "-")를 달아 단마다 두 칸씩 들여 끝까지 낸다(둘째 단까지의 꼴은 같다)
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 노드 글의 리터럴 `$` 와 태그 모양 글자를 그대로 내 "가격 $10 ~ $20" 이 마크다운 수식이 됐다. 차트 글·본문 글처럼 `\$`·`\<sub>` 로 담는다
+- DOCX·PPTX·XLSX: 큰 배열을 펼침 인자로 넘겨(`push(...블록)`) SmartArt 노드 20만 개, PPTX 발표자 노트 문단 20만 개가 RangeError(호출 스택 넘침)로 문서 전체가 실패했다. 하나씩 더한다(SmartArt 목록 블록, DOCX 쪽 범위 거르기, PPTX 슬라이드 이름 목록, 차트 다단 항목 수 세기도 같이)
 
 ### Changed
 

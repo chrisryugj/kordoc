@@ -62,7 +62,8 @@ function cacheValues(ref: Element | null): string[] {
   if (direct && !findDeep(ref, "pt")) return [textOf(direct)]
   const levels = childrenByLocalName(findDeep(ref, "multiLvlStrCache") ?? ref, "lvl")
   const groups = levels.length ? levels : [findDeep(ref, "strCache") ?? findDeep(ref, "numCache") ?? findDeep(ref, "strLit") ?? findDeep(ref, "numLit") ?? ref]
-  const count = Math.max(0, ...groups.map(g => Number(findChildByLocalName(g, "ptCount")?.getAttribute("val") ?? 0)))
+  // 펼침 인자 대신 reduce: 단(c:lvl) 수십만 개에서 호출 스택이 넘쳤다
+  const count = groups.reduce((m, g) => Math.max(m, Number(findChildByLocalName(g, "ptCount")?.getAttribute("val") ?? 0)), 0)
   const cols: string[][] = groups.map(g => {
     const out: string[] = []
     for (const pt of childrenByLocalName(g, "pt")) {
@@ -71,7 +72,7 @@ function cacheValues(ref: Element | null): string[] {
     }
     return out
   })
-  const n = Math.min(MAX_CHART_POINTS, Math.max(Number.isFinite(count) ? count : 0, ...cols.map(c => c.length)))
+  const n = Math.min(MAX_CHART_POINTS, cols.reduce((m, c) => Math.max(m, c.length), Number.isFinite(count) ? count : 0))
   // 다단 항목: 첫 lvl 이 가장 안쪽 단이다. 바깥 단 이름은 그 묶음의 첫 칸에만 있어 앞 값을 이어 쓴다
   const filled = cols.map(c => { let last = ""; return Array.from({ length: n }, (_, i) => (c[i] ? (last = c[i]) : levels.length ? last : "")) })
   return Array.from({ length: n }, (_, i) => filled.slice().reverse().map(c => c[i]).filter(Boolean).join(" / "))
@@ -202,7 +203,7 @@ export function smartArtBlocks(xml: string, pageNumber?: number): IRBlock[] {
       const t = text.get(k.id)
       // 부호(listMarker "-")를 단다: 부호 없는 목록은 마크다운이 둘째 단까지만 그려 조직도 셋째 단(팀)부터 글이 빠졌다
       if (t) out.push({ type: "list", text: t, listType: "unordered", listMarker: "-", ...(children.length ? { children } : {}), ...(pageNumber ? { pageNumber } : {}) })
-      else out.push(...children)
+      else for (const c of children) out.push(c) // 펼침 인자로 넘기면 자식 수십만 개에서 호출 스택이 넘친다
     }
     return out
   }

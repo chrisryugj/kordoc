@@ -188,7 +188,8 @@ export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>,
     if (matchesLocal(el, "chart") || matchesLocal(el, "relIds")) {
       const id = getAttr(el, matchesLocal(el, "chart") ? "id" : "dm")
       const blocks = id ? parts.get(id) : undefined
-      if (blocks) out.push(...blocks.map(b => ({ ...b })))
+      // 펼침 인자로 넘기지 않는다: SmartArt 노드 20만 개면 블록 20만 개라 호출 스택이 넘쳐 문서 전체가 실패했다
+      if (blocks) for (const b of blocks) out.push({ ...b })
       continue
     }
     emitParagraphGraphics(el, parts, out, depth + 1)

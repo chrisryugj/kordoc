@@ -84,7 +84,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
       if (!file || !firstRead(reads, "chart", part!)) continue
       try {
         const xml = await readZipEntry(file, "text")
-        if (name === "relIds") out.push(...smartArtBlocks(xml, page))
+        if (name === "relIds") { for (const b of smartArtBlocks(xml, page)) out.push(b) } // 펼침 인자는 노드 수십만 개에서 스택을 넘긴다
         else {
           const chart = parseChartXml(xml, warnings)
           if (chart) for (const b of budgetedChartBlocks(chart, budget, page)) out.push(b)
