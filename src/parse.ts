@@ -48,7 +48,7 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
   return parseWith(input, options, true)
 }
 
-/** parse 와 같되 쪽별 마크다운(pages)을 짓지 않는다 — markdown 만 쓰는 내부 호출(서식 보존 가리기)용.
+/** parse 와 같되 쪽별 마크다운(pages)을 짓지 않는다: markdown 만 쓰는 내부 호출(서식 보존 가리기)용.
  *  pages 는 블록을 쪽마다 다시 마크다운으로 짓는 일이라 1만 5천 줄 명부에서 0.1초와 마크다운 한 벌이 더 들었다 */
 export async function parseWithoutPages(input: string | ArrayBuffer | Buffer, options?: ParseOptions): Promise<ParseResult> {
   return parseWith(input, options, false)

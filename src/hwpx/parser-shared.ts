@@ -40,7 +40,7 @@ export class ZipBombError extends KordocError {
 export function readZipEntry(file: JSZip.JSZipObject, type: "text", used?: number, maxEntryBytes?: number): Promise<string>
 export function readZipEntry(file: JSZip.JSZipObject, type: "uint8array", used?: number, maxEntryBytes?: number): Promise<Uint8Array>
 export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array", used = 0, maxEntryBytes = MAX_DECOMPRESS_SIZE): Promise<string | Uint8Array> {
-  // 중앙 디렉터리가 선언한 크기 — JSZip 도 다 푼 뒤 실제 크기와 다르면 오류를 낸다. 넘는 순간 끊으면 선언 크기 합을 보는
+  // 중앙 디렉터리가 선언한 크기: JSZip 도 다 푼 뒤 실제 크기와 다르면 오류를 낸다. 넘는 순간 끊으면 선언 크기 합을 보는
   // 사전 검사(precheckZipSize)가 실제 해제량의 상한이 된다(엔트리마다 작게 속여 여럿 담은 폭탄)
   const data = (file as unknown as { _data?: { uncompressedSize?: unknown; compressedContent?: unknown; compression?: { magic?: unknown } } })._data
   const declared = data?.uncompressedSize

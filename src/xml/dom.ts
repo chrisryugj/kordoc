@@ -30,7 +30,7 @@ interface Engine {
 
 let compiled: WebAssembly.Module | null | undefined
 let engine: Engine | null | undefined
-/** wasm 메모리가 이보다 커지면(큰 입력) 인스턴스를 버린다 — wasm 메모리는 줄지 않는다. 버린 인스턴스의 메모리는 GC 가 거둘 때까지
+/** wasm 메모리가 이보다 커지면(큰 입력) 인스턴스를 버린다: wasm 메모리는 줄지 않는다. 버린 인스턴스의 메모리는 GC 가 거둘 때까지
  *  남아서, 곧바로 다시 파싱하면(가리기가 원본과 결과를 읽는다) 33MB 구역에서 새 인스턴스가 메모리를 또 잡았다.
  *  그래서 버린 큰 인스턴스는 약한 참조로 두어, GC 가 아직 거두지 않았으면(메모리가 아직 남아 있으면) 다음 파싱이 이어 쓴다 */
 const ENGINE_MEMORY_CAP = 32 * 1024 * 1024
@@ -184,7 +184,7 @@ type NamedNodeMap = XAttr[] & { getNamedItem(name: string): XAttr | null; getNam
 /** 파싱한 문서의 연산 열과 문자열: 요소 속성을 문자열로 짓지 않고 여기서 바로 읽는다 */
 interface AttrSource { ops: Uint32Array; text: string; owned: string }
 
-/** 문자열 참조 (시작, 길이) — 길이 맨 위 비트가 서면 바꾼 문자열 버퍼, 아니면 원문 조각 */
+/** 문자열 참조 (시작, 길이): 길이 맨 위 비트가 서면 바꾼 문자열 버퍼, 아니면 원문 조각 */
 const refStr = (s: AttrSource, a: number, b: number): string => own(b & 0x80000000 ? s.owned.slice(a, a + (b & 0x7fffffff)) : s.text.slice(a, a + b))
 /** 원문을 가리키지 않는 사본. V8 은 13자 이상 slice 를 원문 조각(원문 참조)으로 만든다: 파싱 결과 블록에 든 칸 글 조각 1만 5천 개가
  *  DOM 을 버린 뒤에도 33MB 구역 원문(66MB)을 쥐고 있었다. 앞에 한 글자를 붙여(이은 문자열) 자르면 slice 가 이은 문자열을 새로 펴므로 원문과 끊긴다 */

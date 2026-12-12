@@ -316,7 +316,7 @@ fn settle(out: &mut Out, t: &Tree<'_>) {
 
 /// 시작 태그. 엄격 모드는 @xmldom 이 경고·오류를 낼 것을 모두 거절 코드로, 복구 모드는 고쳐 읽고 기록한다
 /// src_name: 원문을 빌린 이름 (e 가 고쳐 이은 태그라 이름이 원문 밖에 있을 때)
-/// 한 요소의 속성 이름들 — 처음 보는 이름이면 넣고 참
+/// 한 요소의 속성 이름들: 처음 보는 이름이면 넣고 참
 struct Keys<'k> { few: Vec<&'k [u8]>, many: Option<std::collections::HashSet<&'k [u8]>> }
 impl<'k> Keys<'k> {
     fn insert(&mut self, k: &'k [u8]) -> bool {

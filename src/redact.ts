@@ -429,7 +429,7 @@ function withoutKept(line: string, markers: ReadonlyArray<[number, number]>, hit
   })
 }
 
-/** 글 한 단위(redactText 와 같은 탐지)에서 걸린 곳 가운데 남길 글을 뺀다 — 파일 안 글 단위 탐지(redact-scrub findPii)용 */
+/** 글 한 단위(redactText 와 같은 탐지)에서 걸린 곳 가운데 남길 글을 뺀다: 파일 안 글 단위 탐지(redact-scrub findPii)용 */
 export function dropKeptHits(text: string, hits: RedactHit[], keep: RedactKeep): RedactHit[] {
   return withoutKept(text, invisibleRanges(text), hits, keep)
 }
