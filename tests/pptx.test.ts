@@ -692,3 +692,98 @@ describe("PPTX 읽는 순서(pptxOrder: \"position\", 슬라이드 위 위치)",
     assert.deepEqual(got.slice(-N), stored(G - 1), "예산이 다한 뒤 그룹은 저장 순서")
   })
 })
+
+describe("PPTX 글머리표 물려받기(도형 a:lstStyle → 레이아웃 → 마스터 개체 틀 → 마스터 p:bodyStyle)", () => {
+  const S = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"`
+  const tree = (shapes: string) => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes}</p:spTree></p:cSld>`
+  const rels = (x: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${x}</Relationships>`
+  /** 수준별 글머리: "none" | "char" | 번호 체계 이름(arabicPeriod 등) */
+  const bu = (b: string) => b === "none" ? "<a:buNone/>" : b === "char" ? `<a:buChar char="•"/>` : `<a:buAutoNum type="${b}"/>`
+  const levels = (tag: string, list: string[]) => `<${tag}>${list.map((b, i) => `<a:lvl${i + 1}pPr>${bu(b)}</a:lvl${i + 1}pPr>`).join("")}</${tag}>`
+  /** 개체 틀 도형 — lst 가 있으면 txBody 에 a:lstStyle */
+  const phShape = (ph: string, paras = "", lst?: string[]) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="ph"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr/>`
+    + `<p:txBody><a:bodyPr/>${lst ? levels("a:lstStyle", lst) : ""}${paras}</p:txBody></p:sp>`
+  /** 글머리를 적지 않은 문단(a:pPr 에 lvl 만) */
+  const plain = (text: string, lvl = 0) => para(text, { lvl })
+  /** 레이아웃 1개·마스터 1개를 쓰는 슬라이드 */
+  const deck = (shapes: string, o: { layout?: string; master?: string; bodyStyle?: string[] }) => createPptx(
+    [{ xml: slide(shapes), rels: `<Relationship Id="rIdL" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` }],
+    { files: {
+      "ppt/slideLayouts/slideLayout1.xml": `<p:sldLayout ${S}>${tree(o.layout ?? "")}</p:sldLayout>`,
+      "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(`<Relationship Id="rId1" Type="${REL}/slideMaster" Target="../slideMasters/slideMaster1.xml"/>`),
+      "ppt/slideMasters/slideMaster1.xml": `<p:sldMaster ${S}>${tree(o.master ?? "")}`
+        + `<p:txStyles><p:titleStyle><a:lvl1pPr><a:buNone/></a:lvl1pPr></p:titleStyle>${o.bodyStyle ? levels("p:bodyStyle", o.bodyStyle) : ""}<p:otherStyle/></p:txStyles></p:sldMaster>`,
+    } },
+  )
+  const read = async (buf: ArrayBuffer) => {
+    const r = await parse(buf)
+    assert.ok(r.success)
+    if (!r.success) throw new Error("parse 실패")
+    const all = r.blocks.flatMap(b => [b, ...(b.children ?? [])])
+    const kind = (text: string) => {
+      const b = all.find(x => x.text === text)
+      return !b ? "없음" : b.type === "list" ? (b.listType === "ordered" ? `번호 ${b.listMarker ?? ""}`.trim() : "글머리") : b.type
+    }
+    return { r, kind }
+  }
+
+  it("마스터 p:bodyStyle 이 1수준 buNone 이면 본문 개체 틀 문단은 목록이 아니라 문단 — 2수준 buChar 는 목록", async () => {
+    const { kind, r } = await read(await deck(
+      phShape(`<p:ph type="body" idx="1"/>`, plain("개요 문장") + plain("세부 항목", 1)),
+      { bodyStyle: ["none", "char"] },
+    ))
+    assert.equal(kind("개요 문장"), "paragraph", r.markdown)
+    assert.equal(kind("세부 항목"), "글머리", r.markdown)
+  })
+
+  it("레이아웃 개체 틀(idx 로 찾음)의 a:lstStyle 이 마스터 p:bodyStyle 을 덮는다 — 번호 체계까지", async () => {
+    const { kind, r } = await read(await deck(
+      phShape(`<p:ph idx="1"/>`, plain("첫째 안건") + plain("둘째 안건")),
+      { layout: phShape(`<p:ph type="body" idx="1"/>`, "", ["alphaLcParenR"]), bodyStyle: ["none"] },
+    ))
+    assert.equal(kind("첫째 안건"), "번호 a)", r.markdown)
+    assert.equal(kind("둘째 안건"), "번호 b)", r.markdown)
+  })
+
+  it("마스터 개체 틀의 a:lstStyle 은 레이아웃에 없을 때 쓰고, 도형 자신의 a:lstStyle 이 그 모두를 덮는다", async () => {
+    const master = phShape(`<p:ph type="body" idx="1"/>`, "", ["none"])
+    const fromMaster = await read(await deck(phShape(`<p:ph type="body" idx="1"/>`, plain("마스터 따름")), { master, bodyStyle: ["char"] }))
+    assert.equal(fromMaster.kind("마스터 따름"), "paragraph", fromMaster.r.markdown)
+    const own = await read(await deck(phShape(`<p:ph type="body" idx="1"/>`, plain("도형 따름"), ["char"]), { master, bodyStyle: ["none"] }))
+    assert.equal(own.kind("도형 따름"), "글머리", own.r.markdown)
+  })
+
+  it("문단에 직접 적은 글머리표가 언제나 먼저다", async () => {
+    const { kind, r } = await read(await deck(
+      phShape(`<p:ph type="body" idx="1"/>`, para("직접 끔", { bu: "none" }) + para("직접 켬", { bu: "char" }), ["arabicPeriod"]),
+      { bodyStyle: ["none"] },
+    ))
+    assert.equal(kind("직접 끔"), "paragraph", r.markdown)
+    assert.equal(kind("직접 켬"), "글머리", r.markdown)
+  })
+
+  it("부제 개체 틀도 같은 사슬을 따른다 — 레이아웃이 buNone 이면 문단, 레이아웃이 비워 두면 마스터 본문 글머리", async () => {
+    const off = await read(await deck(phShape(`<p:ph type="subTitle" idx="1"/>`, plain("부제 문장")),
+      { layout: phShape(`<p:ph type="subTitle" idx="1"/>`, "", ["none"]), bodyStyle: ["char"] }))
+    assert.equal(off.kind("부제 문장"), "paragraph", off.r.markdown)
+    const on = await read(await deck(phShape(`<p:ph type="subTitle" idx="1"/>`, plain("부제 문장")), { bodyStyle: ["char"] }))
+    assert.equal(on.kind("부제 문장"), "글머리", on.r.markdown)
+  })
+
+  it("글상자는 자기 a:lstStyle 에 적은 글머리만 따르고 마스터 본문 글머리는 물려받지 않는다", async () => {
+    const box = (text: string, lst?: string[]) => `<p:sp><p:nvSpPr><p:cNvPr id="5" name="t"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/>`
+      + `<p:txBody><a:bodyPr/>${lst ? levels("a:lstStyle", lst) : ""}${plain(text)}</p:txBody></p:sp>`
+    const { kind, r } = await read(await deck(box("그냥 글상자") + box("글머리 글상자", ["char"]), { bodyStyle: ["char"] }))
+    assert.equal(kind("그냥 글상자"), "paragraph", r.markdown)
+    assert.equal(kind("글머리 글상자"), "글머리", r.markdown)
+  })
+
+  it("레이아웃·마스터에 글머리 정보가 없으면 종전과 같다 — 본문 개체 틀은 글머리, 부제는 문단", async () => {
+    const { kind, r } = await read(await deck(
+      phShape(`<p:ph type="body" idx="1"/>`, plain("본문 문장")) + phShape(`<p:ph type="subTitle" idx="2"/>`, plain("부제 문장")),
+      {},
+    ))
+    assert.equal(kind("본문 문장"), "글머리", r.markdown)
+    assert.equal(kind("부제 문장"), "paragraph", r.markdown)
+  })
+})
