@@ -194,6 +194,7 @@ Used in:
   box_thresh/unclip per official inference.yml; DB unclip approximated with
   axis-aligned component boxes) + CTC greedy decoding, following the PaddleOCR
   inference operator specifications. Original TypeScript implementation.
+- src/ocr/engine-params.ts, src/ocr/engine-decode.ts (split out of engine.ts)
 - src/ocr/models.ts — model specs + inference.yml character_dict parser
 
 You may obtain a copy of the Apache License 2.0 at:

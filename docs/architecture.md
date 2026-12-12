@@ -171,6 +171,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/form/seal.ts` · `memo.ts` | 도장(글 앞 부유 그림)·메모(MEMO 필드). 앵커는 둘 다 `paraTCharMap` 표시값(한컴 PUA 기호 "(인)" 을 편 글)에서 문서 순서로 찾아 등장 순번이 파싱 출력과 같다. 도장 가로 자리: 본문 폭은 렌더(`readSectionGeom`)와 같은 규칙(landscape NARROWLY 면 폭·높이 바꿈, 제본 여백), 줄이 넘어가는 문단은 글자 폭으로 줄 나눔을 흉내 내 앵커 줄 안 자리(한글 줄 배치 캐시가 한 줄이면 한 줄, 세로는 캐시 vertpos 또는 줄 간격), 용지 오른쪽 끝 밖이면 안으로 당기고 경고. 크기 300mm·dx·dy ±1000mm 상한 |
 | `src/form/filler-hwpx.ts` | HWPX XML 직접 조작으로 양식 채우기 (원본 서식 100% 보존) |
 | `src/ocr/engine.ts` | 내장 텍스트 OCR 엔진 — PP-OCRv5 korean det(DBNet)+rec(CTC) ONNX 추론, 모델 선택마다 세션 하나(로컬 모델 파일은 읽은 바이트를 SHA-256 대조 뒤 그 바이트로 연다). `ocrChars` 의 글자 신뢰도·대안은 greedy 디코드(`ctcDecode`)가 같은 시점에서 함께 낸다 |
+| `src/ocr/engine-params.ts` · `engine-decode.ts` · `row-marks.ts` · `number-reread.ts` · `engine-load.ts` | engine.ts 에서 나눔(engine.ts 가 공개 이름을 다시 내보냄): 결과 타입·조율 값·문턱값 · CTC 디코드(`ctcDecode`)·연결 성분 박스 · 줄과 행 가장자리 표지 · 숫자 다시 읽기 판정 · optional dependency·모델 파일 읽기 |
 | `src/ocr/models.ts` | OCR 모델 스펙(HF 공식 변환본, SHA 핀. server det·v6 medium det·손글씨 rec 는 고를 때만 받는 선택 모델) + 모델 선택(`ocrDet`·`ocrRec`·`ocrRecDict`) + inference.yml 사전 파서. 준비(`ensureOcrModelsFor`)는 `formula/models.ts` `ensureCachedModels` 를 쓴다. `unreadyOcrModels` 는 받지 않고 SHA-256 까지 검증만(자동 OCR) |
 | `src/ocr/fetch-gate.ts` | 문서 하나의 손글씨 rec 받기 `ModelFetchGate`: 모델 선택마다 문서에 한 번만 받아 보고 실패도 기억, 받기를 기다린 시간을 잰다. 쪽 제한 시간 `withPageTimeout` 은 그 시간을 빼고 잰다(PDF·멀티페이지 이미지·삽입 그림 OCR 이 문서마다 하나를 만든다) |
 | `src/ocr/options.ts` | OCR 엔진 옵션 값 검증 — parse()·parse-worker 공용, 모델 모듈을 끌어오지 않는다 |
