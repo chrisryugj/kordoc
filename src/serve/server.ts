@@ -130,7 +130,12 @@ class ParseService {
       })
       this.store.recover()
       this.store.prune(this.options.jobTtlMs)
-      if (!this.ocrLimit) this.store.disableOcr()
+      if (!this.ocrLimit) {
+        const count = this.store.disableOcr()
+        if (count > 0) {
+          process.stderr.write(`[kordoc] OCR disabled: ${count} pending OCR job${count === 1 ? "" : "s"} failed and the input files were removed.\n`)
+        }
+      }
       this.server.on("request", this.receive)
       this.server.on("checkContinue", this.receive)
       process.on("SIGINT", onSignal)
