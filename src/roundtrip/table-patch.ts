@@ -22,7 +22,7 @@ import {
 } from "./markdown-units.js"
 import { patchTableRows, type InsertCell } from "./table-rows.js"
 import { buildEmbeddedLineSplices } from "./embedded-line-patch.js"
-import { minimalTextSplices, styledInline, flagsPerChar, restyledKept, type InsertStyle } from "./inline-edit.js"
+import { minimalTextSplices, styledInline, trimStyled, flagsPerChar, restyledKept, type InsertStyle } from "./inline-edit.js"
 import type { CharPrBook } from "./char-pr.js"
 import { isDatePlaceholder } from "../form/recognize.js"
 import { hasInlineCellBlocks } from "../table/builder.js"
@@ -110,6 +110,12 @@ function gfmCellLines(md: string): string[] {
   return stripCellTokens(md).split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain.trim()).filter(Boolean)
 }
 
+/** 새 행 칸 줄 — gfmCellLines 와 같은 평문 줄과 줄마다 서식 조각 (styledInline) */
+function styledCellLines(lines: string[]): Pick<InsertCell, "lines" | "styles"> {
+  const st = lines.map(l => trimStyled(styledInline(l))).filter(s => s.plain)
+  return { lines: st.map(s => s.plain), styles: st.map(s => ({ segs: s.segs, flags: s.flags })) }
+}
+
 /** 칸 마크다운 → 줄(<br>·줄바꿈)마다 강조 표지·첨자 태그를 걷은 평문과 서식 비트 (빈 줄 제외) — 새 글 서식과 강조 변경 알림의 줄 단위 */
 export function cellStyledLines(md: string): Array<{ plain: string; segs: string[]; flags: number[] }> {
   return md.split(/\n|(?<!\\)<br\s*\/?>/i).map(l => styledInline(stripCellTokens(l))).filter(l => l.plain.trim())
@@ -152,8 +158,7 @@ function patchGfmTableRows(
       const cells: InsertCell[] = []
       for (const cellMd of editedRows[ei]) {
         if (extractCellTokens(cellMd)) return null
-        const lines = gfmCellLines(cellMd)
-        cells.push({ lines, colSpan: 1, rowSpan: 1 })
+        cells.push({ ...styledCellLines(stripCellTokens(cellMd).split(/(?<!\\)<br\s*\/?>/i)), colSpan: 1, rowSpan: 1 })
       }
       return cells
     },
@@ -284,7 +289,8 @@ function patchHtmlTableRows(
       for (const cell of editedRows[ei].cells) {
         const content = htmlCellInnerToLines(cell.inner)
         if (content.hadNonText) return null
-        cells.push({ lines: content.lines.map(l => unescapeGfm(l)), colSpan: cell.colSpan, rowSpan: cell.rowSpan })
+        // 강조·첨자 표지는 걷어 조각 서식으로 (글자로 쓰면 "<sup>" 가 칸 글에 남았다)
+        cells.push({ ...styledCellLines(content.lines), colSpan: cell.colSpan, rowSpan: cell.rowSpan })
       }
       return cells
     },
@@ -514,7 +520,10 @@ export function applyCellEdit(
   if (unstable) return skip("공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
 
   if (ctx.structure && newLines.length > Math.max(nonEmpty.length, 1) || ctx.structure && nonEmpty.length > 1 && newLines.length < nonEmpty.length) {
-    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, ctx.sectionSplices, normForMatch)
+    // 새 줄의 첨자·강조는 그 줄 마크다운 조각대로 (평문이 같은 줄만)
+    const st = cellStyledLines(after).map(trimStyled)
+    const styles = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)) }
+    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, ctx.sectionSplices, normForMatch, styles)
     if (done !== null) return done
   }
 

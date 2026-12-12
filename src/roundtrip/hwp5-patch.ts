@@ -39,7 +39,7 @@ import { detectFormat } from "../detect.js"
 import {
   splitMarkdownUnits, alignUnits, alignUnitsEx, alignImageNames, normForMatch, sanitizeText, parseGfmTable, unescapeGfmCell, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable,
   replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables,
-  stripHeadMarker, stripShownHeadMarker, noScriptTags, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP,
+  stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP,
   removeNoteMarks, noteMarksOf, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit,
 } from "./markdown-units.js"
 import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
@@ -904,6 +904,8 @@ function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
   const fresh = ctx.skipped.slice(skipSnap)
   if (n > 0 || fresh.length === 0 || fresh.every(s => s.partial)) return n
   if (orig.kind !== edited.kind || orig.kind === "separator" || orig.kind === "image") return n
+  // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다
+  if (scriptSpans(orig.raw) !== scriptSpans(edited.raw)) return n
   const after = snapshot()
   restore(before)
 
@@ -1103,7 +1105,7 @@ function patchGfmCells(
   let rowOf = origRows.map((_, r) => r)
   let applied = 0
   if (origRows.length !== editedRows.length || origRows.some((r, i) => r.length !== editedRows[i].length)) {
-    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain) : null
+    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook) : null
     if (!rows) return skip("표 구조 변경(행/열 수)은 미지원 (v1)")
     applied += rows.applied
     rowOf = rows.pairs.map(([o]) => o)
@@ -1227,8 +1229,9 @@ function patchHtmlCells5Raw(
       if (lines.some(l => l.hadNonText || l.lines.some(t => /!\[|\]\(/.test(t)))) return null
       // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
       return lines.map(l => l.lines.map(t => styledInline(t).plain))
-    }) : null
-    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops) : null
+    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner).lines))) : null
+    // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
+    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook) : null
     if (n === null || !plan) return skip("표 행 추가/삭제는 미지원 (표 구조 변경)")
     applied += n
     replica = plan.matched.map(([o]) => replica[o])
@@ -1414,8 +1417,9 @@ function gfmCellToPlain(md: string): string | null {
   const t = md.trim()
   if (/!\[|\]\(/.test(t)) return null
   // '<'는 HTML 태그/autolink 시작(뒤에 영문자·'/')일 때만 서식으로 간주 — 밑줄 <u> 는 강조 표지다.
-  // 통계표의 부등호 셀("<0.01", "≤5") 등 평문 '<'는 허용. ('<br>'은 줄바꿈 셀로 별도 게이트가 처리)
-  if (/<(?!br\s*\/?>|\/?u>)[a-zA-Z/]/i.test(t)) return null
+  // 통계표의 부등호 셀("<0.01", "≤5") 등 평문 '<'는 허용. ('<br>'은 줄바꿈 셀로 별도 게이트가 처리). 첨자 <sup>·<sub> 도 표지다:
+  // 서식으로 못 받아 글 찾기(text-fallback)로 넘어가 "10<sup>4</sup>" 가 평문 "104" 로 들어갔다
+  if (/<(?!br\s*\/?>|\/?(?:u|sup|sub)>)[a-zA-Z/]/i.test(t)) return null
   // 강조 표지(파서가 칸 글자 모양으로 단 ** · * · ~~ · <u>)는 걷고 역이스케이프한다 — PARA_TEXT 에 없는 표기
   return t.split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain).join("\n")
 }

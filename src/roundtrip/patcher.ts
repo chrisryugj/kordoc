@@ -26,7 +26,7 @@ import {
 import { noteFormatFrom, noteRefMark, type NoteNumberFormat } from "../hwpx/notes.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { checkPatchIntegrity } from "./integrity.js"
-import { stripHeadMarker, stripShownHeadMarker, noScriptTags,
+import { stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans,
   splitMarkdownUnits, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, type MdUnit,
@@ -174,8 +174,9 @@ export async function patchHwpx(
   const struct = structural ? createStructureEditor({
     origUnits, origBlocks, paraMap, scans, scanTables, obTableOrdinals, sectionSplices, skipped,
     inlineOf: oi => textUnitInline(origUnits[oi].raw, origBlocks[origUnits[oi].blockIdx]),
-    tableXml: (edited, outerParaPrId) => newTableParagraph(edited, outerParaPrId, tableInsert),
+    tableXml: (edited, outerParaPrId) => newTableParagraph(edited, outerParaPrId, tableInsert, charBook),
     chars: tableInsert && charStyles(tableInsert.headerXml, scans.map(s => s.xml)),
+    book: charBook,
   }) : null
   let lastOi: number | null = null
   for (const [oi, ei] of struct ? pairTablesInGaps(pairs, origUnits, editedUnits) : pairs) {
@@ -635,6 +636,8 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   const fresh = ctx.skipped.slice(skipSnap)
   if (n > 0 || fresh.length === 0 || fresh.every(s => s.partial)) return n
   if (orig.kind === "separator" || orig.kind === "image" || orig.kind !== edited.kind) return n
+  // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다
+  if (scriptSpans(orig.raw) !== scriptSpans(edited.raw)) return n
   const removed = ctx.sectionSplices.map((s, i) => s.splice(snap[i]))
   const block = ctx.origBlocks[orig.blockIdx]
   let applied = 0
@@ -754,6 +757,7 @@ function convertParagraphToTable(
     cellParaPrId: 0,
     cellCharPrId: 0,
     tableId: ti.nextId++,
+    charPrFor: cellCharPrFor(ctx.charBook),
   })
 
   ctx.sectionSplices[para.sectionIndex].push({ start: para.start, end: pEnd, replacement: tableXml })
@@ -761,7 +765,12 @@ function convertParagraphToTable(
 }
 
 /** 추가된 GFM 표 → 표 문단 XML (문단→표 변환과 같은 빌더·셀 테두리) — 못 만들면 사유 */
-function newTableParagraph(edited: MdUnit, outerParaPrId: number, ti: TableInsertState | undefined): string | { reason: string } {
+/** 새 표 칸 글의 서식 비트 → 칸 기본 글자 모양(0)에서 그 비트만 다른 글자 모양 (header 책이 없으면 표지만 걷고 평문) */
+function cellCharPrFor(book: CharPrBook | undefined): (flags: number) => string | undefined {
+  return flags => book?.variant("0", flags)
+}
+
+function newTableParagraph(edited: MdUnit, outerParaPrId: number, ti: TableInsertState | undefined, book?: CharPrBook): string | { reason: string } {
   if (!ti) return { reason: "표 추가 불가 — header 엔트리(borderFills) 해석 실패" }
   const rows = parseGfmTable(edited.lines)
   if (rows.length === 0 || rows.every(r => r.length === 0)) return { reason: "표 내용이 비어 있음" }
@@ -771,7 +780,7 @@ function newTableParagraph(edited: MdUnit, outerParaPrId: number, ti: TableInser
     ti.borderFillId = inj.borderFillId
     ti.headerSplices.push(...inj.headerSplices)
   }
-  return buildTableParagraphXml(rows, { borderFillId: ti.borderFillId, outerParaPrId, cellParaPrId: 0, cellCharPrId: 0, tableId: ti.nextId++ })
+  return buildTableParagraphXml(rows, { borderFillId: ti.borderFillId, outerParaPrId, cellParaPrId: 0, cellCharPrId: 0, tableId: ti.nextId++, charPrFor: cellCharPrFor(book) })
 }
 
 // ── 문단 ──

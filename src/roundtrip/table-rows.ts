@@ -19,10 +19,13 @@ import {
 import { alignUnits, sanitizeText, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
+import { styleParagraphRuns, EMPH_SCRIPT } from "./inline-edit.js"
 
 /** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처 */
 export interface InsertCell {
   lines: string[]
+  /** 줄마다 서식 조각(styledInline segs·flags, 평문은 lines 와 같다) — 주면 첨자·강조 조각을 그 비트의 글자 모양 run 으로 쓴다 */
+  styles?: Array<{ segs: string[]; flags: number[] }>
   colSpan: number
   rowSpan: number
 }
@@ -323,9 +326,27 @@ function buildRowFragment(
       if (sp) splices.push(sp)
     }
   }
-  const patched = applySplices(wrapped, splices)
+  let patched = applySplices(wrapped, splices)
+  // 칸 글의 첨자·강조 조각은 그 비트의 글자 모양 run 으로 — 견본 행 run 에 평문으로 쓰면 "30m<sup>2</sup>" 가 "30m2" 가 됐다.
+  // 뒤 칸부터 고쳐 앞 칸 좌표를 지킨다
+  const book = ctx.charBook
+  if (book && cells.some(c => c.styles)) {
+    const prow = scanSectionXml(patched, 0).tables[0]?.rows[0]
+    for (let i = cells.length - 1; prow && i >= 0; i--) {
+      const st = cells[i].styles
+      const paras = prow[i]?.paragraphs ?? []
+      if (!st || cells[i].lines.length > paras.length) continue
+      for (let p = Math.min(paras.length, st.length) - 1; p >= 0; p--) {
+        const r = styleParagraphRuns(patched, paras[p], cells[i].lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT, book)
+        if (r) patched = r.xml
+        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(cells[i].lines[p]), partial: true })
+      }
+    }
+  }
   return patched.slice(FRAG_OPEN.length, patched.length - FRAG_CLOSE.length)
 }
+
+const EMPHASIS_ROW_NOTE = "삽입 행 칸의 첨자·강조 서식을 글자 모양으로 만들지 못함: 글만 적용, 기준 행 글자 모양 유지"
 
 /** 셀의 <hp:cellAddr> 태그에서 rowAddr 값만 교체하는 splice */
 function rowAddrRewrite(xml: string, cell: ScanCell, newRow: number): SpliceEdit | null {

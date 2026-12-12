@@ -8,7 +8,9 @@
  * 새 문단 줄 나눔 정보는 한글이 다시 짠다. 짝지어진 행 쌍은 돌려주어 호출자가 칸 글 고치기(종전 경로)를 한다.
  */
 import { alignUnits } from "./markdown-units.js"
-import { groupEnd, newParagraph, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
+import { groupEnd, newParagraph, firstCharShape, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
+import { EMPH_SCRIPT, styledInline, trimStyled } from "./inline-edit.js"
+import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanCell5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
 
 const TAG_PARA_HEADER = 0x42, TAG_LIST_HEADER = 0x48
@@ -22,11 +24,32 @@ function cellEnd(scan: SectionScan5, cell: ScanCell5): number {
 
 export interface RowsResult { applied: number; pairs: Array<[number, number]> }
 
-/** 행 작업 — keep: 원래 행 o 유지, del: 원래 행 o 지움, add: 새 행(칸마다 줄 글) */
-export type RowOp = { kind: "keep"; o: number } | { kind: "del"; o: number } | { kind: "add"; lines: string[][] }
+/** 새 행 칸 줄의 서식 조각 (styledInline segs·flags, 이으면 앞뒤 빈칸을 깎은 줄 글) */
+export interface RowLineStyle { segs: string[]; flags: number[] }
+
+/**
+ * 행 작업 — keep: 원래 행 o 유지, del: 원래 행 o 지움, add: 새 행(칸마다 줄 글). styles 는 칸·줄마다 서식 조각(주면 첨자·강조 조각을
+ * 그 비트의 글자 모양 구간으로 쓴다)
+ */
+export type RowOp = { kind: "keep"; o: number } | { kind: "del"; o: number } | { kind: "add"; lines: string[][]; styles?: Array<Array<RowLineStyle | undefined>> }
+
+/** 새 행 칸 문단의 글자 모양 구간 — 본뜬 칸 첫 글자 모양에서 첨자 비트는 조각대로, 그 밖 비트는 더하기만 (못 구하면 본뜬 모양) */
+function styledRuns(base: number, st: RowLineStyle | undefined, book: HwpCharBook | undefined): Array<[number, number]> | undefined {
+  const bf = book?.flagsOf(base)
+  if (!st || !book || bf === undefined) return undefined
+  const runs: Array<[number, number]> = []
+  let pos = 0
+  st.segs.forEach((seg, k) => {
+    const want = (bf & ~EMPH_SCRIPT) | st.flags[k]
+    const id = want === bf ? base : book.variant(base, want) ?? base
+    if (seg && (!runs.length || runs[runs.length - 1][1] !== id)) runs.push([pos, id])
+    pos += seg.length
+  })
+  return runs
+}
 
 /** 행 작업을 스테이징한다. 못 하는 표·행이면 null(아무것도 바꾸지 않는다) */
-export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[]): number | null {
+export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[], book?: HwpCharBook): number | null {
   const { rows, cols, tableIdx } = table
   if (!scan.safe || tableIdx < 0 || !ops.some(op => op.kind !== "keep")) return null
   const records = scan.records
@@ -79,7 +102,8 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[])
     const tplRow = rowCells(tpls[x]!)
     const cells = tplRow.map((x, c) => {
       const lines = op.lines[c].length ? op.lines[c] : [""]
-      const paras = lines.map(t => newParagraph(scan, x.cell.paras[0], t.trim(), level))
+      const tpl = x.cell.paras[0]
+      const paras = lines.map((t, li) => newParagraph(scan, tpl, t.trim(), level, styledRuns(firstCharShape(scan, tpl), op.styles?.[c]?.[li], book)))
       paras.forEach((p, k) => p.header.writeUInt32LE(((p.header.readUInt32LE(0) & ~LAST) | (k === paras.length - 1 ? LAST : 0)) >>> 0, 0))
       const head = Buffer.from(records[x.cell.listHeaderIdx].data)
       head.writeUInt16LE(paras.length, 0)
@@ -120,7 +144,9 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[])
 }
 
 /** 행 키로 맞댄 짝 → 행 작업과 짝지어진 행 */
-export function rowOpsFromPairs(pairs: Array<[number | null, number | null]>, addLines: (e: number) => string[][] | null): { ops: RowOp[]; matched: Array<[number, number]> } | null {
+export function rowOpsFromPairs(
+  pairs: Array<[number | null, number | null]>, addLines: (e: number) => string[][] | null, addMd?: (e: number) => string[][],
+): { ops: RowOp[]; matched: Array<[number, number]> } | null {
   const ops: RowOp[] = [], matched: Array<[number, number]> = []
   for (const [o, e] of pairs) {
     if (o !== null && e !== null) { ops.push({ kind: "keep", o }); matched.push([o, e]) }
@@ -128,10 +154,19 @@ export function rowOpsFromPairs(pairs: Array<[number | null, number | null]>, ad
     else if (e !== null) {
       const lines = addLines(e)
       if (!lines) return null
-      ops.push({ kind: "add", lines })
+      ops.push({ kind: "add", lines, ...(addMd ? { styles: rowLineStyles(addMd(e), lines) } : {}) })
     }
   }
   return { ops, matched }
+}
+
+/** 새 행 칸 줄 마크다운 → 줄마다 서식 조각 (평문 줄과 글이 같을 때만) */
+export function rowLineStyles(md: string[][], lines: string[][]): Array<Array<RowLineStyle | undefined>> {
+  return lines.map((ls, c) => ls.map((l, i) => {
+    const raw = md[c]?.[i]
+    const st = raw === undefined ? undefined : trimStyled(styledInline(raw))
+    return st && st.plain === l.trim() ? { segs: st.segs, flags: st.flags } : undefined
+  }))
 }
 
 /**
@@ -140,14 +175,16 @@ export function rowOpsFromPairs(pairs: Array<[number | null, number | null]>, ad
  */
 export function stageTableRows(
   scan: SectionScan5, table: ScanTable5, origRows: string[][], editedRows: string[][], toPlain: (md: string) => string | null,
+  book?: HwpCharBook,
 ): RowsResult | null {
   if (origRows.length !== table.rows || origRows.some(r => r.length !== table.cols) || editedRows.some(r => r.length !== table.cols)) return null
   const key = (r: string[]) => r.join("\u0001")
+  const mdLines = (e: number) => editedRows[e].map(c => c.split(/<br\s*\/?>/i))
   const plan = rowOpsFromPairs(alignUnits(origRows.map(key), editedRows.map(key)), e => {
-    const lines = editedRows[e].map(c => c.split(/<br\s*\/?>/i).map(l => toPlain(l)))
+    const lines = mdLines(e).map(ls => ls.map(l => toPlain(l)))
     return lines.some(ls => ls.some(l => l === null)) ? null : lines as string[][]
-  })
+  }, book && mdLines)
   if (!plan) return null
-  const applied = stageRowOps(scan, table, plan.ops)
+  const applied = stageRowOps(scan, table, plan.ops, book)
   return applied === null ? null : { applied, pairs: plan.matched }
 }
