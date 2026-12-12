@@ -33,6 +33,10 @@ export interface ServeOptions {
   jobTimeoutMs: number
   syncTimeoutMs: number
   uploadTimeoutMs: number
+  /** 파싱 워커 V8 힙 상한(MiB, --max-old-space-size) */
+  workerHeapMb: number
+  /** 파싱 워커 상주 메모리 상한(MiB). 넘으면 그 작업을 WORKER_MEMORY_LIMIT 로 실패시키고 워커를 새로 띄운다. 0 이면 감시하지 않음 */
+  workerRssMb: number
 }
 
 export const jobId = z.uuidv4()
@@ -44,7 +48,7 @@ const parserErrors = [
 ] satisfies ErrorCode[]
 export const parserErrorCode = z.enum(parserErrors)
 export const jobErrorCode = z.enum([
-  ...parserErrors, "WORKER_FAILED", "WORKER_TIMEOUT", "WORKER_INTERRUPTED",
+  ...parserErrors, "WORKER_FAILED", "WORKER_TIMEOUT", "WORKER_MEMORY_LIMIT", "WORKER_INTERRUPTED",
   "RESULT_TOO_LARGE", "RESULT_CAPACITY", "RESULT_STORAGE_FAILED", "OCR_DISABLED",
 ])
 export type JobErrorCode = z.infer<typeof jobErrorCode>
@@ -66,6 +70,7 @@ const jobErrors = {
   FILE_NOT_FOUND: "The uploaded document is unavailable.",
   WORKER_FAILED: "The parser process exited or produced an invalid response.",
   WORKER_TIMEOUT: "The parser attempt exceeded its time limit.",
+  WORKER_MEMORY_LIMIT: "The parser exceeded its memory limit.",
   WORKER_INTERRUPTED: "The parser attempt was interrupted by a service restart.",
   RESULT_TOO_LARGE: "The parse result exceeds its size limit.",
   RESULT_CAPACITY: "There is no room to retain the parse result.",

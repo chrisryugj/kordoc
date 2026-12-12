@@ -140,7 +140,7 @@ class ParseService {
   constructor(private readonly options: ServeOptions, private readonly loopback: boolean, private readonly tokenHash?: Buffer) {
     this.store = new JobStore(options.dataDir)
     this.slots = Array.from({ length: options.workers }, () => ({
-      worker: new ParseWorker(options.jobTimeoutMs, options.maxResultBytes),
+      worker: new ParseWorker(options.jobTimeoutMs, options.maxResultBytes, { heapMb: options.workerHeapMb, rssMb: options.workerRssMb }),
     }))
     this.ocrLimit = Math.min(options.ocrWorkers, Math.max(1, options.workers - 1))
     // 요청 하나를 다 받는 시간 상한. 업로드는 --upload-timeout-ms 가 먼저 408 로 끊고, 이 상한은 그 밖의 느린 요청을 끊는다.
@@ -322,6 +322,7 @@ class ParseService {
         } else if (job.status === "failed") {
           let status = 500
           if (job.error === "WORKER_TIMEOUT") status = 504
+          else if (job.error === "WORKER_MEMORY_LIMIT") status = 422
           else if (parserErrorCode.safeParse(job.error).success && job.error !== "FILE_NOT_FOUND") status = 422
           sendJson(res, status, { error: jobError(job.error) })
         } else await this.sendResult(res, job, false)

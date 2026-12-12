@@ -29,6 +29,8 @@ export function registerServeCommand(program: Command): void {
     .option("--job-timeout-ms <ms>", "Time limit for each parser attempt", int(1), 120_000)
     .option("--sync-timeout-ms <ms>", "Time limit for a synchronous request to wait for a result", int(1), 15_000)
     .option("--upload-timeout-ms <ms>", "Time limit to receive a document", int(1), 30_000)
+    .option("--worker-heap-mb <mb>", "V8 heap limit for each parser worker (--max-old-space-size)", int(64, 65_536), 2048)
+    .option("--worker-rss-mb <mb>", "Resident memory limit for each parser worker. A job that exceeds it fails with WORKER_MEMORY_LIMIT and the worker restarts. 0 disables the check.", int(0, 1_048_576), 3072)
     .action(async (options: ServeOptions) => {
       try {
         const { serve } = await import("../serve/server.js")

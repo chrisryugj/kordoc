@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `kordoc serve`: 파싱 워커 자식에 메모리 상한이 없어 무거운 문서 하나가 호스트 메모리를 다 쓸 수 있었다(시험 워커가 576MB 를 잡아도 그대로 성공). 워커를 V8 힙 상한(`--worker-heap-mb`, 기본 2048 → `--max-old-space-size`)으로 띄우고, 작업 중 워커 RSS 를 0.25초마다 재어(Linux `/proc`, macOS `ps`, Windows `tasklist`) `--worker-rss-mb`(기본 3072, 0 이면 끔)를 넘으면 워커를 끄고 그 작업을 새 오류 코드 `WORKER_MEMORY_LIMIT` 로 실패시킨다(동기 요청 HTTP 422). 힙 상한을 넘어 워커가 죽은 작업도 같은 코드로 낸다. 같은 문서는 다시 해도 같으므로 재시도하지 않고, 다음 작업은 새 워커가 받는다. 작업을 마친 워커 RSS 가 상한의 절반을 넘으면 다음 작업 전에 새 워커로 바꾼다. 시험: RSS 상한 256MB 에서 576MB 를 잡는 작업, 힙 상한 96MB 에서 힙을 500MB 쓰는 작업이 모두 WORKER_MEMORY_LIMIT(시도 1번). 설정은 `docs/http-api.md`
 - `kordoc serve`: 요청 헤더를 보내지 않은 빈 연결 140개로 최대 연결 수(작은 설정 128)를 채우면 정상 요청이 10초 동안 ECONNRESET 이었다. 첫 요청 헤더를 받기 전 연결은 최대 연결 수의 4분의 1까지만 두고(넘치면 오래된 것부터 닫음) 5초 안에 헤더가 오지 않으면 닫는다
 - `kordoc serve`: 본문 달린 GET 을 조금씩 흘려 연결을 75초 넘게 잡을 수 있었다. POST 가 아닌 요청의 본문은 400 으로 닫고 요청 받기 시간 상한(`--upload-timeout-ms` + 5초, 최소 10초)을 둔다. chunked 1바이트 조각마다 SQL 집계·파일 쓰기를 하던 업로드(512KiB 에 CPU 8초)는 64KiB 씩 모아 쓰고 대기 용량을 1 MiB 단위로 잡는다(0.56초)
 - `kordoc serve`: 인증 실패를 1초 늦게 답하고, 한 주소에서 늦추는 중인 실패가 4건이면 토큰을 보지 않고 429 로 답한다(루프백에서 초당 9천 번 맞혀 보던 것이 초당 4번 남짓). 16자보다 짧은 `KORDOC_SERVE_TOKEN` 은 시작할 때 경고한다. 작업 DB 와 WAL(멱등성 키 원문이 든다)을 0600 으로 만들고, 다른 사용자가 여는 데이터 폴더를 경고한다

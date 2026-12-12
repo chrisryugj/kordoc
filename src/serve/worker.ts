@@ -4,6 +4,7 @@ import type { Writable } from "node:stream"
 import { z } from "zod"
 import type { FileType } from "../types.js"
 import { parserErrorCode, type JobErrorCode, type JobOptions } from "./types.js"
+import { processRss } from "./rss.js"
 
 const fileType = z.enum({
   hwpx: "hwpx", hwp: "hwp", hwp3: "hwp3", hwpml: "hwpml", pdf: "pdf",
@@ -33,7 +34,26 @@ type WorkerConnection = {
   closed: Promise<void>
   lines: AsyncIterator<string>
   lastId: number
+  /** RSS 상한을 넘어 서버가 끈 워커 */
+  overMemory: boolean
+  /** 표준 오류에 V8 힙 상한 초과("heap out of memory")가 찍혔다 */
+  heapOom: boolean
+  /** 표준 오류 끝 조각(조각 경계에 걸친 문구를 찾으려고) */
+  stderrTail: string
 }
+
+/** 파싱 워커 메모리 상한. heapMb 는 V8 힙(--max-old-space-size), rssMb 는 상주 메모리(0 이면 감시하지 않음) */
+export interface WorkerMemory {
+  heapMb: number
+  rssMb: number
+}
+
+const MiB = 1024 * 1024
+/** 작업 중 워커 RSS 를 재는 간격 */
+const RSS_SAMPLE_MS = 250
+/** 작업을 마친 워커의 RSS 가 상한의 이 비율을 넘으면 다음 작업 전에 새 워커로 바꾼다(앞 작업이 남긴 메모리로 다음 작업이 상한에 걸리지 않게) */
+const RSS_RECYCLE_RATIO = 0.5
+const HEAP_OOM = /heap out of memory|Reached heap limit/i
 
 const inherited = new Set([
   "PATH", "SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
@@ -47,27 +67,60 @@ export class ParseWorker {
   private connection?: WorkerConnection
   private readonly wireLimit: number
 
-  constructor(private readonly timeoutMs: number, resultLimit: number) {
+  constructor(private readonly timeoutMs: number, resultLimit: number, private readonly memory: WorkerMemory) {
     // Leave room for the protocol envelope and control frames. The server checks the exact public JSON size.
     this.wireLimit = resultLimit + 4 * 1024
   }
 
   async run(file: string, options: JobOptions): Promise<Outcome> {
     let timer: NodeJS.Timeout | undefined
+    let watch: NodeJS.Timeout | undefined
+    let connection: WorkerConnection | undefined
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new WorkerTimeout()), this.timeoutMs)
     })
     try {
-      const outcome = await Promise.race([this.exchange(file, options), timeout])
+      connection = this.connection ?? this.start()
+      watch = this.watchMemory(connection)
+      const outcome = await Promise.race([this.exchange(connection, file, options), timeout])
+      clearInterval(watch)
       // Protocol 2 tracks seen IDs, so recycle workers after a bounded number of requests.
       if (this.connection?.lastId === 4_096) await this.retire()
+      else if (this.memory.rssMb && ((await processRss(connection.child.pid!)) ?? 0) > this.memory.rssMb * MiB * RSS_RECYCLE_RATIO) await this.retire()
       return outcome
     } catch (error) {
+      clearInterval(watch)
+      if (connection) {
+        connection.child.kill("SIGKILL")
+        await connection.closed
+      }
       await this.retire()
+      // 메모리 상한(RSS 감시가 끈 워커·V8 힙 상한 초과)은 다시 시도해도 같다: 그 작업을 실패로
+      if (connection && (connection.overMemory || connection.heapOom)) return { kind: "failure", error: "WORKER_MEMORY_LIMIT" }
       return { kind: "retry", error: error instanceof WorkerTimeout ? "WORKER_TIMEOUT" : "WORKER_FAILED" }
     } finally {
       clearTimeout(timer)
+      clearInterval(watch)
     }
+  }
+
+  /** 작업 중 워커 RSS 를 일정 간격으로 재고 상한을 넘으면 워커를 끈다(응답을 기다리던 exchange 가 끊겨 run 이 실패로 낸다) */
+  private watchMemory(connection: WorkerConnection): NodeJS.Timeout | undefined {
+    if (!this.memory.rssMb) return undefined
+    let sampling = false
+    const timer = setInterval(() => {
+      if (sampling) return
+      sampling = true
+      void processRss(connection.child.pid!).then(rss => {
+        sampling = false
+        if (rss !== undefined && rss > this.memory.rssMb * MiB && !connection.overMemory) {
+          connection.overMemory = true
+          connection.child.kill("SIGKILL")
+        }
+      })
+    }, RSS_SAMPLE_MS)
+    timer.unref()
+    return timer
   }
 
   async retire() {
@@ -79,16 +132,19 @@ export class ParseWorker {
 
   private start(): WorkerConnection {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => inherited.has(key.toUpperCase())))
+    // 힙 상한은 서버 실행 인자·NODE_OPTIONS 의 값보다 뒤에 두어 이 값이 쓰인다
     const child = spawn(process.execPath, [
-      ...process.execArgv, process.argv[1], "parse-worker", "--protocol", "2", "--max-response-bytes", String(this.wireLimit),
-    ], { stdio: ["pipe", "pipe", "ignore", "ipc"], env: { ...env, KORDOC_OFFLINE: "1", KORDOC_NO_HANCOM: "1" }, windowsHide: true })
+      ...process.execArgv, `--max-old-space-size=${this.memory.heapMb}`,
+      process.argv[1], "parse-worker", "--protocol", "2", "--max-response-bytes", String(this.wireLimit),
+    ], { stdio: ["pipe", "pipe", "pipe", "ipc"], env: { ...env, KORDOC_OFFLINE: "1", KORDOC_NO_HANCOM: "1" }, windowsHide: true })
     child.on("error", () => {})
-    const { stdin, stdout } = child
-    if (!stdin || !stdout) {
+    const { stdin, stdout, stderr } = child
+    if (!stdin || !stdout || !stderr) {
       child.kill("SIGKILL")
       throw new Error("Could not open worker pipes")
     }
     stdin.on("error", () => {})
+    stderr.on("error", () => {})
     const reader = createInterface({ input: stdout, crlfDelay: Infinity })
     stdout.on("error", () => reader.close())
     const closed = new Promise<void>(resolve => child.once("close", () => {
@@ -102,13 +158,18 @@ export class ParseWorker {
       if (bytes + (newline === -1 ? chunk.length : newline) > this.wireLimit) child.kill("SIGKILL")
       bytes = newline === -1 ? bytes + chunk.length : chunk.length - chunk.lastIndexOf(10) - 1
     })
-    const connection = { child, stdin, closed, lines: reader[Symbol.asyncIterator](), lastId: 0 }
+    const connection: WorkerConnection = { child, stdin, closed, lines: reader[Symbol.asyncIterator](), lastId: 0, overMemory: false, heapOom: false, stderrTail: "" }
+    // 표준 오류는 버리고 힙 상한 초과 문구만 찾는다(그 뒤에 수 KB 의 스택이 찍힌다)
+    stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      const text = connection.stderrTail + chunk
+      if (HEAP_OOM.test(text)) connection.heapOom = true
+      connection.stderrTail = text.slice(-64)
+    })
     this.connection = connection
     return connection
   }
 
-  private async exchange(file: string, options: JobOptions): Promise<Outcome> {
-    const connection = this.connection ?? this.start()
+  private async exchange(connection: WorkerConnection, file: string, options: JobOptions): Promise<Outcome> {
     const next = async () => {
       const frame = await connection.lines.next()
       if (frame.done || Buffer.byteLength(frame.value) > this.wireLimit) throw new Error("Invalid worker frame")
