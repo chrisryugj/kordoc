@@ -134,14 +134,24 @@ export function isInDeletedRange(ctx?: WalkCtx): boolean {
   return (ctx?.shared.track.deleteDepth ?? 0) > 0
 }
 
-/** run 의 자식이 글(hp:t)·조판 캐시뿐인지 — 첨자 감싸기 대상 */
+/** 글을 내지 않는 제어 요소(단 정의·쪽 번호 위치·책갈피 등). 구역 첫 run 이 구역 정의와 함께 나른다 */
+const SILENT_CTRL = new Set(["colPr", "pageNum", "pageNumCtrl", "pageHiding", "newNum", "bookmark", "indexmark"])
+
+/** run 의 자식이 글(hp:t)·조판 캐시뿐인지 — 첨자 감싸기 대상. 구역 정의(secPr)와 글 없는 제어(단 정의 등)만 든 ctrl 은 글 자리를
+ *  바꾸지 않아 함께 둔다: 종전엔 첫 문단 첫 run 이 구역 정의와 첨자 글을 함께 나르면 "<sup>1)</sup> 주석" 이 "1) 주석" 이었다 */
 export function runHasOnlyText(run: Element): boolean {
   const kids = run.childNodes
   for (let i = 0; i < (kids?.length ?? 0); i++) {
     const k = kids![i] as Element
     if (k.nodeType !== 1) continue
     const t = (k.tagName || k.localName || "").replace(/^[^:]+:/, "")
-    if (t !== "t" && t !== "linesegarray") return false
+    if (t === "t" || t === "linesegarray" || t === "secPr") continue
+    if (t !== "ctrl") return false
+    const ck = k.childNodes
+    for (let j = 0; j < (ck?.length ?? 0); j++) {
+      const c = ck![j] as Element
+      if (c.nodeType === 1 && !SILENT_CTRL.has((c.tagName || c.localName || "").replace(/^[^:]+:/, ""))) return false
+    }
   }
   return true
 }

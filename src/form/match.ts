@@ -312,9 +312,10 @@ export function fillInCellPatterns(
     },
   )
 
-  // 2) 체크박스: □keyword → ☑keyword (값이 truthy). □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다
+  // 2) 체크박스: □keyword → ☑keyword (값이 truthy). □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다.
+  //    □·첨자 주석 뒤 줄 안 빈칸("□ 신규"·"□<sup>주2)</sup> 신규")도 두고 맞춘다: 종전엔 빈칸 든 꼴의 체크 칸을 못 채웠다
   text = text.replace(
-    /□((?:<(su[bp])>[^<]{1,10}<\/\2>)?)([가-힣A-Za-z]+)/g,
+    /□([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\2>[ \t ]*)?)([가-힣A-Za-z]+)/g,
     (match, script: string, _kind: string | undefined, keyword: string) => {
       const normalizedKw = normalizeLabel(keyword)
       const matchKey = values.available(normalizedKw) ? normalizedKw : undefined
