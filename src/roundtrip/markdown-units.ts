@@ -400,14 +400,20 @@ export function replicateColumnTable(table: IRTable): Array<{ line: string; grid
   return out
 }
 
+/** 첫 파이프로 시작하는 표 행. 끝 파이프가 있을 때만 그 뒤의 빈 조각을 버린다. */
+export function splitGfmRow(line: string): string[] {
+  const cells = line.trim().split(/(?<!\\)\|/).slice(1)
+  if (cells.at(-1) === "") cells.pop()
+  return cells.map(c => c.trim())
+}
+
 /** GFM 표 유닛 파싱 — 구분 행 제거, 이스케이프된 파이프 보존 분할 */
 export function parseGfmTable(lines: string[]): string[][] {
   const rows: string[][] = []
   for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed.startsWith("|")) continue
-    // 이스케이프되지 않은 | 로만 분할
-    const cells = trimmed.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim())
+    const cells = splitGfmRow(trimmed)
     if (cells.length === 0) continue
     // 구분 행 — builder는 셀당 '---'만 방출. '| - | - |' 같은 단일 대시 데이터 행
     // ('해당없음' 표기)을 구분 행으로 오인하지 않도록 셀 패턴으로 판정
@@ -722,7 +728,7 @@ export const LAYOUT_MODE_MISMATCH = "편집 마크다운이 기본(보이는 대
 /** 표 유닛의 칸 글을 비운 뼈대(행·칸 수·병합). 표가 아니면 null */
 function tableSkeleton(raw: string): string | null {
   if (raw.startsWith("<table")) return raw.replace(/<(t[dh])((?:"[^"]*"|[^>"])*)>[\s\S]*?<\/\1>/g, "<$1$2></$1>")
-  if (raw.startsWith("|")) return raw.split("\n").map(l => l.split(/(?<!\\)\|/).map(() => "").join("|")).join("\n")
+  if (raw.startsWith("|")) return raw.split("\n").map(l => "|".repeat(splitGfmRow(l).length)).join("\n")
   return null
 }
 

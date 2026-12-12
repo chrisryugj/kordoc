@@ -10,7 +10,7 @@ import {
 } from "./gen-ids.js"
 import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
-import { splitHtmlCaption } from "../roundtrip/markdown-units.js"
+import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 
@@ -342,8 +342,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
           const sepCells = row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|")
           if (sepCells.every(c => /^\s*:?-+:?\s*$/.test(c))) { sepSeen = true; i++; continue }
         }
-        // 이스케이프되지 않은 | 로만 분할 + 셀 내 \| → | 복원 (parseGfmTable과 동일)
-        const cells = row.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim().replace(/\\\|/g, "|"))
+        const cells = splitGfmRow(row).map(c => c.replace(/\\\|/g, "|"))
         if (cells.length > 0) tableRows.push(cells)
         i++
       }

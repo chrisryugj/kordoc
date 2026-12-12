@@ -938,12 +938,18 @@ function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
 
 /** 유닛 목록 diff → DiffResult (검증 리포트용) */
 export function diffUnitLists(a: MdUnit[], b: MdUnit[]): DiffResult {
-  const pairs = alignUnits(a.map(u => looseRaw(u.raw)), b.map(u => looseRaw(u.raw)))
+  // 다시 읽은 표에는 생략했던 끝 파이프가 붙는다. 셀 안의 이스케이프한 파이프는 그대로 비교한다.
+  const comparable = (u: MdUnit) => {
+    const raw = looseRaw(u.raw)
+    return u.kind === "gfm-table" ? raw.split("\n").map(l => l.trimEnd().replace(/(?<!\\)\|$/, "").trimEnd()).join("\n") : raw
+  }
+  const left = a.map(comparable), right = b.map(comparable)
+  const pairs = alignUnits(left, right)
   const stats = { added: 0, removed: 0, modified: 0, unchanged: 0 }
   const diffs: BlockDiff[] = []
   for (const [ai, bi] of pairs) {
     if (ai !== null && bi !== null) {
-      if (looseRaw(a[ai].raw) === looseRaw(b[bi].raw)) { stats.unchanged++; continue }
+      if (left[ai] === right[bi]) { stats.unchanged++; continue }
       stats.modified++
       diffs.push({ type: "modified", before: unitToBlock(a[ai]), after: unitToBlock(b[bi]), similarity: normalizedSimilarity(a[ai].raw, b[bi].raw) })
     } else if (ai !== null) {
