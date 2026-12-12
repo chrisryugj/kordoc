@@ -65,6 +65,10 @@ function checkedOptions(url: URL) {
 
 /** 연결한 뒤 첫 요청 머리를 다 보내야 하는 시간 */
 const FIRST_REQUEST_TIMEOUT_MS = 5_000
+/** 길이를 모르는 업로드가 한 번에 잡는 대기 용량 */
+const RESERVE_STEP_BYTES = 1024 * 1024
+/** 업로드 조각을 모아 파일에 쓰는 크기 */
+const WRITE_BATCH_BYTES = 64 * 1024
 const sha256 = (value: string) => createHash("sha256").update(value).digest()
 const jobUrl = (id: string) => `/v1/jobs/${id}`
 
@@ -339,10 +343,13 @@ class ParseService {
     const existing = rawKey ? this.store.findKey(rawKey) : undefined
     const id = existing?.id ?? randomUUID()
     let reserved = 0
-    const reserveBytes = (bytes: number) => {
-      if (this.store.counts().pendingBytes + this.reservedInputBytes + bytes > this.options.maxPendingBytes) throw capacity()
-      this.reservedInputBytes += bytes
-      reserved += bytes
+    // step 이 있으면 남은 자리가 허락하는 만큼 step 단위로 넉넉히 잡아, 길이를 모르는 업로드가 조각마다 SQL 로 집계하지 않게 한다
+    const reserveBytes = (bytes: number, step = 0) => {
+      const free = this.options.maxPendingBytes - this.store.counts().pendingBytes - this.reservedInputBytes
+      if (bytes > free) throw capacity()
+      const grant = Math.min(free, Math.max(bytes, step), this.options.maxUploadBytes - reserved)
+      this.reservedInputBytes += grant
+      reserved += grant
     }
     if (!existing) {
       const { jobs, pending } = this.store.counts()
@@ -369,6 +376,16 @@ class ParseService {
       ownsFile = file !== undefined
       const hash = createHash("sha256").update(JSON.stringify(options)).update("\0")
       let size = 0
+      // 작은 조각은 모아서 해시하고 파일에 쓴다
+      let batch: Buffer[] = []
+      let batchBytes = 0
+      const flush = async () => {
+        const data = Buffer.concat(batch, batchBytes)
+        batch = []
+        batchBytes = 0
+        hash.update(data)
+        await file?.writeFile(data)
+      }
       try {
         if (req.headers.expect?.toLowerCase() === "100-continue" && !res.writableEnded) res.writeContinue()
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -376,15 +393,17 @@ class ParseService {
           if (res.writableEnded) throw new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit.")
           size += chunk.length
           if (size > this.options.maxUploadBytes) throw tooLarge()
-          if (file && size > reserved) reserveBytes(size - reserved)
-          hash.update(chunk)
-          await file?.writeFile(chunk)
+          if (file && size > reserved) reserveBytes(size - reserved, RESERVE_STEP_BYTES)
+          batch.push(chunk)
+          batchBytes += chunk.length
+          if (batchBytes >= WRITE_BATCH_BYTES) await flush()
         }
         if (!req.complete || res.writableEnded || this.stopping) {
           throw new HttpError(400, "INCOMPLETE_UPLOAD", "The upload did not complete.")
         }
         clearTimeout(timer)
         if (size === 0) throw new HttpError(400, "EMPTY_UPLOAD", "Send a document in the request body.")
+        if (batchBytes) await flush()
         await file?.sync()
       } catch (error) {
         if (req.aborted || req.destroyed && !req.complete) {
