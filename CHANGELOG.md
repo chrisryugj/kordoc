@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- 내부 정리(동작 같음): 1,200줄 넘는 소스를 역할별로 나눴다. `src/table/builder.ts` 1,276줄 → 표 빌더(`builder.ts`)·마크다운 변환(`markdown.ts`)·출력 글 이스케이프(`md-escape.ts`). 옮긴 코드는 글자 그대로이고 원래 경로에서 같은 이름을 다시 내보낸다
+- 내부 정리(동작 같음): 1,200줄 넘는 소스를 역할별로 나눴다. `src/table/builder.ts` 1,276줄 → 표 빌더(`builder.ts`)·마크다운 변환(`markdown.ts`)·출력 글 이스케이프(`md-escape.ts`). `src/pdf/table-parts.ts` 1,274줄 → 쪽 넘김 판정(`table-parts.ts`)·두 조각 잇기(`part-join.ts`)·글 이어짐 판정(`part-continuation.ts`). 옮긴 코드는 글자 그대로이고 원래 경로에서 같은 이름을 다시 내보낸다
 
 ### Performance
 
