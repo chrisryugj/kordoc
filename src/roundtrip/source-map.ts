@@ -282,7 +282,8 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
     ctrlSubStack.length > 0 ? ctrlSubStack[ctrlSubStack.length - 1] : null
 
   // 변경 추적 삭제 구간 깊이 — 파서 markDeletedObjects 와 같은 규칙: 짝 deleteEnd 가 없는 Id 의 deleteBegin 은 세지 않는다
-  const endedIds = new Set([...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]))
+  // 삭제 끝 표지가 없는 구역은 훑지 않는다
+  const endedIds = new Set(xml.includes("deleteEnd") ? [...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]) : [])
   let deleteDepth = 0
   // 문단마다 삭제 구간 밖·안 글자를 보았는지. 글이 모두 삭제 구간 안인 문단은 deleted (파서가 내지 않는 글)
   const liveText = new Set<ScanParagraph>(), deadText = new Set<ScanParagraph>()
@@ -536,8 +537,11 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 }
 
 /** 속성 문자열에서 값 추출 */
+/** 속성 이름마다 정규식 하나 (칸마다 새로 지으면 6만 칸 구역에서 0.03초) */
+const ATTR_RE = new Map<string, RegExp>()
 function getAttr(attrsRaw: string, name: string): string | undefined {
-  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)
+  let re = ATTR_RE.get(name)
+  if (!re) ATTR_RE.set(name, (re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)))
   const m = attrsRaw.match(re)
   return m ? (m[1] ?? m[2]) : undefined
 }

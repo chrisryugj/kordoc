@@ -30,8 +30,18 @@ interface Engine {
 
 let compiled: WebAssembly.Module | null | undefined
 let engine: Engine | null | undefined
-/** wasm 메모리가 이보다 커지면(큰 입력) 다음 파싱 전에 인스턴스를 새로 만든다 — wasm 메모리는 줄지 않는다 */
+/** wasm 메모리가 이보다 커지면(큰 입력) 인스턴스를 버린다 — wasm 메모리는 줄지 않는다. 버린 인스턴스의 메모리는 GC 가 거둘 때까지
+ *  남아서, 곧바로 다시 파싱하면(가리기가 원본과 결과를 읽는다) 33MB 구역에서 새 인스턴스가 140MB 를 더 잡았다.
+ *  그래서 큰 인스턴스는 마지막 파싱 뒤 ENGINE_IDLE_MS 동안 두어 잇단 파싱이 이어 쓰게 하고, 그동안 쓰지 않으면 버린다 */
 const ENGINE_MEMORY_CAP = 32 * 1024 * 1024
+const ENGINE_IDLE_MS = 5000
+let dropTimer: ReturnType<typeof setTimeout> | undefined
+function releaseBigEngine(w: Engine): void {
+  if (w.memory.buffer.byteLength <= ENGINE_MEMORY_CAP) return
+  if (dropTimer !== undefined) clearTimeout(dropTimer)
+  dropTimer = setTimeout(() => { dropTimer = undefined; if (engine === w) engine = undefined }, ENGINE_IDLE_MS)
+  ;(dropTimer as { unref?: () => void }).unref?.()
+}
 function wasm(): Engine | null {
   if (engine === undefined) {
     try {
@@ -52,16 +62,20 @@ const EMPTY: XNode[] = []
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** 문서 순서 자손 (자기 자신 빼고) — 반복문이라 깊은 중첩에서도 호출 스택이 넘치지 않는다 */
-function* descendants(root: XNode): Generator<XNode> {
-  const stack: Array<[XNode[], number]> = [[root.childNodes, 0]]
-  while (stack.length) {
-    const top = stack[stack.length - 1]!
-    const kids = top[0]
-    if (top[1] >= kids.length) { stack.pop(); continue }
-    const c = kids[top[1]++]!
-    yield c
-    if (c.childNodes.length) stack.push([c.childNodes, 0])
+/** 문서 순서로 자손(자기 자신 빼고)마다 visit 을 부른다. 반복문이라 깊은 중첩에서도 호출 스택이 넘치지 않는다.
+ *  발생기(function*)로 돌면 55만 요소 구역에서 getElementsByTagName 한 번이 0.1초였다 */
+function eachDescendant(root: XNode, visit: (n: XNode) => void): void {
+  const lists: XNode[][] = [root.childNodes]
+  const at: number[] = [0]
+  while (lists.length) {
+    const top = lists.length - 1
+    const kids = lists[top]!
+    const i = at[top]!
+    if (i >= kids.length) { lists.pop(); at.pop(); continue }
+    at[top] = i + 1
+    const c = kids[i]!
+    visit(c)
+    if (c.childNodes.length) { lists.push(c.childNodes); at.push(0) }
   }
 }
 
@@ -79,7 +93,7 @@ abstract class XNode {
   hasChildNodes(): boolean { return this.childNodes.length > 0 }
   get textContent(): string | null {
     let s = ""
-    for (const c of descendants(this)) if (c.nodeType === 3 || c.nodeType === 4) s += (c as XCharacterData).data
+    eachDescendant(this, c => { if (c.nodeType === 3 || c.nodeType === 4) s += (c as XCharacterData).data })
     return s
   }
   /** @xmldom Node.toString 과 같은 XML 직렬화 */
@@ -113,16 +127,16 @@ abstract class XNode {
   }
   getElementsByTagName(name: string): XElement[] {
     const out: XElement[] = []
-    for (const c of descendants(this)) if (c.nodeType === 1 && (name === "*" || (c as XElement).tagName === name)) out.push(c as XElement)
+    eachDescendant(this, c => { if (c.nodeType === 1 && (name === "*" || (c as XElement).tagName === name)) out.push(c as XElement) })
     return out
   }
   getElementsByTagNameNS(ns: string | null, local: string): XElement[] {
     const out: XElement[] = []
-    for (const c of descendants(this)) {
-      if (c.nodeType !== 1) continue
+    eachDescendant(this, c => {
+      if (c.nodeType !== 1) return
       const e = c as XElement
       if ((local === "*" || e.localName === local) && (ns === "*" || e.namespaceURI === (ns || null))) out.push(e)
-    }
+    })
     return out
   }
 }
@@ -168,12 +182,42 @@ class XAttr {
 
 type NamedNodeMap = XAttr[] & { getNamedItem(name: string): XAttr | null; getNamedItemNS(ns: string | null, local: string): XAttr | null; item(i: number): XAttr | null }
 
+/** 파싱한 문서의 연산 열과 문자열: 요소 속성을 문자열로 짓지 않고 여기서 바로 읽는다 */
+interface AttrSource { ops: Uint32Array; text: string; owned: string }
+
+/** 문자열 참조 (시작, 길이) — 길이 맨 위 비트가 서면 바꾼 문자열 버퍼, 아니면 원문 조각 */
+const refStr = (s: AttrSource, a: number, b: number): string => own(b & 0x80000000 ? s.owned.slice(a, a + (b & 0x7fffffff)) : s.text.slice(a, a + b))
+/** 원문을 가리키지 않는 사본. V8 은 13자 이상 slice 를 원문 조각(원문 참조)으로 만든다: 파싱 결과 블록에 든 칸 글 조각 1만 5천 개가
+ *  DOM 을 버린 뒤에도 33MB 구역 원문(66MB)을 쥐고 있었다. 앞에 한 글자를 붙여(이은 문자열) 자르면 slice 가 이은 문자열을 새로 펴므로 원문과 끊긴다 */
+const own = (s: string): string => s.length < 13 ? s : (" " + s).slice(1)
+/** 문자열 참조가 name 과 같은가 (새 문자열을 만들지 않는다) */
+const refIs = (s: AttrSource, a: number, b: number, name: string): boolean =>
+  b & 0x80000000 ? (b & 0x7fffffff) === name.length && s.owned.startsWith(name, a) : b === name.length && s.text.startsWith(name, a)
+
 class XElement extends XNode {
-  /** 속성 [이름, 값, 이름, 값, …] */
-  _a: string[]
-  private _ns: string | null | undefined
-  private _attrs: NamedNodeMap | undefined
-  constructor(doc: XDocument | null, public tagName: string, attrs: string[]) { super(doc); this._a = attrs }
+  /** 속성 [이름, 값, 이름, 값, …]. 파싱한 요소는 읽기만 하는 동안 짓지 않는다(_at): 33MB 구역(요소 55만·속성 180만)에서
+   *  속성 문자열과 배열이 힙 315MB 가운데 절반을 넘었다. 고치거나 목록을 달라면 그때 짓는다 */
+  declare private _list: string[] | undefined
+  /** 파싱한 요소: 연산 열(ownerDocument._src.ops)에서 속성 수가 있는 자리. 속성을 지었으면 -1 */
+  private _at: number
+  declare private _ns: string | null | undefined
+  declare private _attrs: NamedNodeMap | undefined
+  constructor(doc: XDocument | null, public tagName: string, attrs: string[] | null, at = -1) {
+    super(doc)
+    this._at = at
+    if (attrs) this._list = attrs
+  }
+  get _a(): string[] {
+    if (this._list) return this._list
+    const list: string[] = []
+    const s = this.ownerDocument?._src
+    if (s && this._at >= 0) {
+      const ops = s.ops, n = ops[this._at]!
+      for (let k = 0, i = this._at + 1; k < n; k++, i += 4) list.push(refStr(s, ops[i]!, ops[i + 1]!), refStr(s, ops[i + 2]!, ops[i + 3]!))
+    }
+    this._at = -1
+    return (this._list = list)
+  }
   get nodeType() { return 1 }
   get nodeName() { return this.tagName }
   get localName() { const i = this.tagName.indexOf(":"); return i < 0 ? this.tagName : this.tagName.slice(i + 1) }
@@ -183,6 +227,11 @@ class XElement extends XNode {
     return this._ns
   }
   getAttribute(name: string): string | null {
+    if (!this._list && this._at >= 0) {
+      const s = this.ownerDocument!._src!, ops = s.ops, n = ops[this._at]!
+      for (let k = 0, i = this._at + 1; k < n; k++, i += 4) if (refIs(s, ops[i]!, ops[i + 1]!, name)) return refStr(s, ops[i + 2]!, ops[i + 3]!)
+      return null
+    }
     const a = this._a
     for (let i = 0; i < a.length; i += 2) if (a[i] === name) return a[i + 1]!
     return null
@@ -234,6 +283,8 @@ class XElement extends XNode {
 }
 
 class XDocument extends XNode {
+  /** 파싱한 문서: 요소 속성을 읽을 연산 열과 문자열 */
+  declare _src: AttrSource | undefined
   constructor() { super(null) }
   get nodeType() { return 9 }
   get nodeName() { return "#document" }
@@ -268,34 +319,42 @@ const ASCII = 1, RECOVER = 2
  */
 export const MAX_XML_NODES = 2_000_000
 
+/** TextEncoder 가 쓸 UTF-8 바이트 수 (짝 없는 대리 글자는 U+FFFD 3바이트). Node 는 Buffer.byteLength(같은 셈, 33MB 구역에서 JS 로 세면 0.1초) */
+function utf8Length(s: string): number {
+  const B = (globalThis as { Buffer?: { byteLength(s: string, enc: string): number } }).Buffer
+  if (B) return B.byteLength(s, "utf8")
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n++
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+
 /** wasm 으로 읽어 DOM 을 짓는다. issues 가 없으면 엄격 모드 — 잘 짜인 문서가 아니면 null. 있으면 복구 모드 — 늘 문서를 내고 고친 곳을 issues 에 */
 function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
-  // 원문을 wasm 메모리에 바로 UTF-8 로 쓴다 (중간 사본 없이). 먼저 문자열 길이만큼만 잡고(ASCII 면 딱 맞다), 모자라면 3배로 늘려
-  // 나머지를 잇는다 — UTF-16 한 단위는 UTF-8 로 3바이트를 넘지 않는다. 처음부터 3배를 잡으면 wasm 메모리가 그만큼 커졌다
-  let cap = text.length
-  let p = w.alloc(cap)
-  let { read, written } = encoder.encodeInto(text, new Uint8Array(w.memory.buffer, p, cap))
-  if (read < text.length) {
-    const big = text.length * 3
-    const q = w.alloc(big)
-    new Uint8Array(w.memory.buffer).copyWithin(q, p, p + written)
-    w.dealloc(p, cap)
-    p = q; cap = big
-    written += encoder.encodeInto(text.slice(read), new Uint8Array(w.memory.buffer, p + written, cap - written)).written
-  }
+  // 원문을 wasm 메모리에 바로 UTF-8 로 쓴다 (중간 사본 없이). UTF-8 길이를 먼저 세어 딱 그만큼 잡는다: 문자열 길이만큼 잡고
+  // 모자라면 3배로 늘리던 것은 한글 섞인 33MB 구역에서 wasm 메모리를 140MB 로 키웠다(UTF-8 은 40MB)
+  const cap = utf8Length(text)
+  const p = w.alloc(cap)
+  const { written } = encoder.encodeInto(text, new Uint8Array(w.memory.buffer, p, cap))
   // 모두 ASCII 면(바이트 수 = 문자열 길이) wasm 이 UTF-16 위치를 세지 않는다
   const code = w.parse(p, written, (written === text.length ? ASCII : 0) | (issues ? RECOVER : 0))
   w.dealloc(p, cap)
   if (code !== 0) {
     w.reset()
-    if (w.memory.buffer.byteLength > ENGINE_MEMORY_CAP) engine = undefined
+    releaseBigEngine(w)
     return null
   }
   const ops = new Uint32Array(w.memory.buffer, w.ops_ptr(), w.ops_len()).slice()
   const owned = decoder.decode(new Uint8Array(w.memory.buffer, w.strs_ptr(), w.strs_len()))
   w.reset()
-  if (w.memory.buffer.byteLength > ENGINE_MEMORY_CAP) engine = undefined
-  // 노드 수 상한: 짓기 전에 연산 열만 세어 본다
+  releaseBigEngine(w)
+  // 노드 수 상한: 짓기 전에 연산 열만 세어 본다. 요소마다 자식 수도 센다(자식 배열을 딱 맞게 잡으려고: 빈 배열에 넣으면 V8 이
+  // 자식 하나에도 17칸을 잡아 55만 요소 구역에서 자식 배열만 50MB 였다)
   let nodes = 0
   for (let i = 0; i < ops.length;) {
     const op = ops[i++]
@@ -305,45 +364,98 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
     else if (op === 6) i += 4
   }
   if (nodes > MAX_XML_NODES) throw new KordocError(`XML 노드 수 초과 (${nodes}개, 상한 ${MAX_XML_NODES}개): 압축 해제 폭탄 의심`)
+  // 상한 안이면 요소마다 자식 수를 센다
+  let elements = 0
+  const counts: number[] = []
+  const open: number[] = []
+  for (let i = 0; i < ops.length;) {
+    const op = ops[i++]
+    if (op === 1) { open.pop(); continue }
+    if (op === 6) { i += 4; continue }
+    if (open.length) counts[open[open.length - 1]!]!++
+    if (op === 0) { i += 3 + ops[i + 2]! * 4; counts.push(0); open.push(elements++) }
+    else if (op === 5) i += 4
+    else i += 2
+  }
+  const src: AttrSource = { ops, text, owned }
   /** 문자열 참조 (시작, 길이) — 길이 맨 위 비트가 서면 바꾼 문자열 버퍼, 아니면 원문 조각(복사하지 않는다) */
-  const str = (a: number, b: number): string => b & 0x80000000 ? owned.slice(a, a + (b & 0x7fffffff)) : text.slice(a, a + b)
+  const str = (a: number, b: number): string => refStr(src, a, b)
+  /** 요소 이름은 같은 문자열 하나를 함께 쓴다 (요소마다 짧은 이름 사본이 남지 않게). 길이별로 이미 본 이름과 원문 자리를 바로
+   *  맞대어 요소마다 이름 문자열을 새로 만들지 않는다. 같은 길이 이름이 아주 많으면(만든 XML) 64개 넘게는 기억하지 않는다 */
+  const names = new Map<number, string[]>()
+  const nameAt = (a: number, b: number): string => {
+    const len = b & 0x7fffffff
+    const seen = names.get(len)
+    if (seen) for (const s of seen) if (refIs(src, a, b, s)) return s
+    const s = str(a, b)
+    if (!seen) names.set(len, [s])
+    else if (seen.length < 64) seen.push(s)
+    return s
+  }
+  /** 이름의 접두사 (없으면 null) */
+  const prefixes = new Map<string, string | null>()
+  const prefixOf = (q: string): string | null => {
+    let p = prefixes.get(q)
+    if (p === undefined) { const c = q.indexOf(":"); p = c < 0 ? null : q.slice(0, c); prefixes.set(q, p) }
+    return p
+  }
 
   const doc = new XDocument()
+  doc._src = src
   let cur: XNode = doc
   // 선언된 접두사 — 선언 안 된 접두사는 엄격 모드면 거절, 복구 모드면 네임스페이스 없이 두고 알린다
   let unboundSeen = false
   const bound = new Map<string, number>()
   const declared: string[][] = []
+  /** 열린 요소마다 채운 자식 수 (문서 자식은 넣기만 한다: 루트 뒤 글을 버리므로 센 수와 다를 수 있다) */
+  const fill: number[] = []
+  let element = 0
   const add = (parent: XNode, node: XNode) => {
     if (parent.childNodes === EMPTY) parent.childNodes = []
     const kids = parent.childNodes
-    const last = kids[kids.length - 1]
+    const k = parent === doc ? kids.length : fill[fill.length - 1]!++
+    const last = k > 0 ? kids[k - 1] : undefined
     if (last) { last.nextSibling = node; node.previousSibling = last }
     node.parentNode = parent
-    kids.push(node)
+    if (k < kids.length) kids[k] = node
+    else kids.push(node)
   }
   for (let i = 0; i < ops.length;) {
     const op = ops[i++]
     if (op === 0) {
-      const name = str(ops[i++]!, ops[i++]!)
+      const name = nameAt(ops[i]!, ops[i + 1]!)
+      i += 2
+      const at = i
       const n = ops[i++]!
-      const attrs: string[] = new Array(n * 2)
       const decl: string[] = []
-      for (let k = 0; k < n; k++) {
-        const key = str(ops[i++]!, ops[i++]!), value = str(ops[i++]!, ops[i++]!)
-        attrs[2 * k] = key; attrs[2 * k + 1] = value
+      const unbound = (pf: string | null) => pf !== null && pf !== "xml" && pf !== "xmlns" && !bound.get(pf)
+      // 속성 이름은 xmlns: 선언이거나 접두사가 있을 때만 문자열로 꺼낸다
+      const keys: string[] = []
+      for (let k = 0; k < n; k++, i += 4) {
+        const ka = ops[i]!, kb = ops[i + 1]!
+        const len = kb & 0x7fffffff
+        const s = kb & 0x80000000 ? owned : text
+        let colon = false
+        for (let j = ka; j < ka + len && !colon; j++) colon = s.charCodeAt(j) === 58
+        if (!colon) continue
+        const key = str(ka, kb)
+        keys.push(key)
         if (key.startsWith("xmlns:")) { const pf = key.slice(6); decl.push(pf); bound.set(pf, (bound.get(pf) ?? 0) + 1) }
       }
-      const unbound = (q: string) => { const c = q.indexOf(":"); if (c < 0) return false; const pf = q.slice(0, c); return pf !== "xml" && pf !== "xmlns" && !bound.get(pf) }
-      let bad = unbound(name)
-      for (let k = 0; k < n && !bad; k++) bad = unbound(attrs[2 * k]!)
+      let bad = unbound(prefixOf(name))
+      for (let k = 0; k < keys.length && !bad; k++) bad = unbound(prefixOf(keys[k]!))
       if (bad) { if (!issues) return null; unboundSeen = true }
       declared.push(decl)
-      const el = new XElement(doc, name, attrs)
+      const el = new XElement(doc, name, null, at)
       add(cur, el)
+      // 자식 수만큼 잡은 배열 (아주 많으면 V8 이 느린 사전 배열로 만들므로 넣으며 늘린다)
+      const c = counts[element++]!
+      if (c > 0 && c <= 32768) el.childNodes = new Array(c)
+      fill.push(0)
       cur = el
     } else if (op === 1) {
       for (const pf of declared.pop() ?? []) bound.set(pf, bound.get(pf)! - 1)
+      fill.pop()
       cur = cur.parentNode!
     } else if (op === 2) {
       const t = str(ops[i++]!, ops[i++]!)

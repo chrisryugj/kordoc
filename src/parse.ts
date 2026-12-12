@@ -45,6 +45,16 @@ import { blocksToPages } from "./page-markdown.js"
  * ```
  */
 export async function parse(input: string | ArrayBuffer | Buffer, options?: ParseOptions): Promise<ParseResult> {
+  return parseWith(input, options, true)
+}
+
+/** parse 와 같되 쪽별 마크다운(pages)을 짓지 않는다 — markdown 만 쓰는 내부 호출(서식 보존 가리기)용.
+ *  pages 는 블록을 쪽마다 다시 마크다운으로 짓는 일이라 1만 5천 줄 명부에서 0.1초와 마크다운 한 벌이 더 들었다 */
+export async function parseWithoutPages(input: string | ArrayBuffer | Buffer, options?: ParseOptions): Promise<ParseResult> {
+  return parseWith(input, options, false)
+}
+
+async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOptions | undefined, withPages: boolean): Promise<ParseResult> {
   // 취소 신호: 읽기 전, 파서 안 쪽·구역·시트 사이(abortable), 파서가 끝난 뒤에 본다
   options?.signal?.throwIfAborted()
   let buffer: ArrayBuffer
@@ -93,7 +103,7 @@ export async function parse(input: string | ArrayBuffer | Buffer, options?: Pars
   if (result.success && opts?.pages && result.pageCount && parsePageRange(opts.pages, result.pageCount).size === 0) {
     out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
   }
-  if (out.success && !out.pages) {
+  if (withPages && out.success && !out.pages) {
     const pages = blocksToPages(out.blocks, bs => blocksToMarkdown(bs, { tableFormat: opts?.tableFormat }))
     if (pages) out = { ...out, pages }
   }

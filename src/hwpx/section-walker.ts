@@ -48,7 +48,8 @@ export function parseSectionXml(xml: string, styleMap?: HwpxStyleMap, warnings?:
   const ctx: WalkCtx = { styleMap, warnings, sectionNum, shared: shared ?? createSectionShared() }
   // 변경추적 삭제 구간은 섹션 경계를 넘지 않음 — 비정상 파일에서 본문 전체 소실 방지
   ctx.shared.track.deleteDepth = 0
-  ctx.shared.track.orphanBegins = orphanDeleteBegins(doc.documentElement as unknown as Element)
+  // 삭제 시작 표지가 없는 구역은 짝을 찾지 않는다 (트리 전체를 네 번 훑었다: 55만 요소 구역에서 0.07초)
+  ctx.shared.track.orphanBegins = xml.includes("deleteBegin") ? orphanDeleteBegins(doc.documentElement as unknown as Element) : new WeakSet()
 
   // 실제 페이지 프리패스 (#66) — 조판 캐시로 top-level 문단별 페이지 배정.
   // 신뢰 불가(usable=false) 섹션이 하나라도 있으면 호출자(parser.ts)가 섹션 근사로 되돌린다.

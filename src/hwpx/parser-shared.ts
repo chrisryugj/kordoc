@@ -3,6 +3,7 @@
  * ZIP 한도, 섹션 공유 상태(SectionShared), walk 컨텍스트(WalkCtx), XML 유틸.
  */
 
+import { inflateRawSync } from "zlib"
 import { DOMParser } from "../xml/dom.js"
 import type JSZip from "jszip"
 import { KordocError, unzipLimitBytes } from "../utils.js"
@@ -39,13 +40,29 @@ export class ZipBombError extends KordocError {
 export function readZipEntry(file: JSZip.JSZipObject, type: "text", used?: number, maxEntryBytes?: number): Promise<string>
 export function readZipEntry(file: JSZip.JSZipObject, type: "uint8array", used?: number, maxEntryBytes?: number): Promise<Uint8Array>
 export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array", used = 0, maxEntryBytes = MAX_DECOMPRESS_SIZE): Promise<string | Uint8Array> {
+  // 중앙 디렉터리가 선언한 크기 — JSZip 도 다 푼 뒤 실제 크기와 다르면 오류를 낸다. 넘는 순간 끊으면 선언 크기 합을 보는
+  // 사전 검사(precheckZipSize)가 실제 해제량의 상한이 된다(엔트리마다 작게 속여 여럿 담은 폭탄)
+  const data = (file as unknown as { _data?: { uncompressedSize?: unknown; compressedContent?: unknown; compression?: { magic?: unknown } } })._data
+  const declared = data?.uncompressedSize
+  const limit = typeof declared === "number" && declared >= 0 ? Math.min(declared, maxEntryBytes) : maxEntryBytes
+  // Deflate 엔트리는 zlib 으로 한 번에 푼다: JSZip 의 JS 풀기(64KB 조각)는 33MB 구역 하나에 0.1초였다(가리기는 네 번 푼다).
+  // 선언 크기와 딱 맞게 풀렸을 때만 쓰고, 상한을 넘거나 깨졌거나 크기가 다르면 아래 JSZip 길로 다시 풀어 종전과 같은 결과·오류를 낸다
+  if (data?.compression?.magic === "\x08\x00" && data.compressedContent instanceof Uint8Array && typeof declared === "number" && declared <= limit && used + declared <= MAX_DECOMPRESS_SIZE) {
+    let out: Buffer | null = null
+    // 출력 조각을 선언 크기 하나로 잡는다(16KB 조각 수천 개를 이어 붙이지 않게). 깨진 엔트리가 큰 크기를 선언해도 먼저 잡는 것은 64MB 까지
+    try { out = inflateRawSync(data.compressedContent, { maxOutputLength: Math.max(1, declared), chunkSize: Math.max(64, Math.min(declared, 64 << 20)) }) } catch { out = null }
+    if (out && out.length === declared) {
+      if (type === "text") return Promise.resolve(utf8Text(out))
+      // 바이트는 단독 버퍼로 (작은 결과는 공유 풀의 조각일 수 있다)
+      if (out.byteOffset === 0 && out.buffer.byteLength === out.length) return Promise.resolve(new Uint8Array(out.buffer, 0, out.length))
+      const own = new Uint8Array(out.length)
+      own.set(out)
+      return Promise.resolve(own)
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
-    // 중앙 디렉터리가 선언한 크기 — JSZip 도 다 푼 뒤 실제 크기와 다르면 오류를 낸다. 넘는 순간 끊으면 선언 크기 합을 보는
-    // 사전 검사(precheckZipSize)가 실제 해제량의 상한이 된다(엔트리마다 작게 속여 여럿 담은 폭탄)
-    const declared = (file as unknown as { _data?: { uncompressedSize?: unknown } })._data?.uncompressedSize
-    const limit = typeof declared === "number" && declared >= 0 ? Math.min(declared, maxEntryBytes) : maxEntryBytes
     const stream = file.nodeStream("nodebuffer")
     stream.on("data", (chunk: Buffer) => {
       size += chunk.length
@@ -58,7 +75,7 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
     })
     stream.on("error", reject)
     stream.on("end", () => {
-      if (type === "text") return resolve(Buffer.concat(chunks, size).toString("utf-8"))
+      if (type === "text") return resolve(utf8Text(Buffer.concat(chunks, size)))
       // 바이트는 단독 버퍼로 — Buffer.concat 은 작은 크기를 공유 풀에서 잘라 줘 data.buffer 가 남의 64KB 가 된다
       const out = new Uint8Array(size)
       let at = 0
@@ -66,6 +83,24 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
       resolve(out)
     })
   })
+}
+
+const UTF8_PIECE = 512 * 1024
+const utf8Pieces = new TextDecoder("utf-8", { ignoreBOM: true })
+
+/**
+ * Buffer.toString("utf-8") 과 같은 글. 큰 바이트(4MB 넘게)는 조각마다 풀어 잇는다: Node 는 큰 글을 V8 힙 밖(malloc)의 외부 문자열로
+ * 만드는데, 맥은 놓은 큰 malloc 자리를 프로세스에 둔 채 RSS 로 센다(33MB 구역 글 하나가 66MB). 조각 글을 이은 글은 V8 힙에 있어
+ * GC 가 거두면 OS 에 돌아간다. 맨 앞 BOM 은 남긴다(ignoreBOM), 깨진 바이트는 둘 다 U+FFFD
+ */
+export function utf8Text(bytes: Uint8Array): string {
+  if (bytes.length <= 4 * 1024 * 1024) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("utf-8")
+  const parts: string[] = []
+  for (let i = 0; i < bytes.length; i += UTF8_PIECE) {
+    const end = Math.min(bytes.length, i + UTF8_PIECE)
+    parts.push(utf8Pieces.decode(bytes.subarray(i, end), { stream: end < bytes.length }))
+  }
+  return parts.join("")
 }
 
 /** colSpan/rowSpan을 안전한 범위로 클램핑 */

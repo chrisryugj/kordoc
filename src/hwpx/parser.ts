@@ -112,7 +112,16 @@ function hwpxObjects(zip: JSZip, warnings: ParseWarning[], budget: TableCellBudg
   }
 }
 
+/** 이 ZIP 바이트의 엔트리 글을 이미 갖고 있다(엔트리 이름 → UTF-8 로 읽은 글). 가리기가 방금 써서 바로 다시 읽는 결과 파일의
+ *  구역을 다시 풀고 읽지 않게 한다(33MB 구역이면 0.07초와 100MB). 글은 그 엔트리를 UTF-8 로 읽은 것과 같아야 한다 */
+const knownEntryTexts = new WeakMap<ArrayBuffer, ReadonlyMap<string, string>>()
+export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<string, string>): ArrayBuffer {
+  knownEntryTexts.set(buffer, texts)
+  return buffer
+}
+
 export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
+  const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
 
@@ -190,7 +199,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     const file = zip.file(sectionPaths[si])
     if (!file) continue
     try {
-      const xml = await readZipEntry(file, "text", decompressed.total)
+      const xml = known?.get(sectionPaths[si]) ?? await readZipEntry(file, "text", decompressed.total)
       decompressed.total += xml.length * 2
       if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new ZipBombError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
       if (objects) await objects.preload(xml)

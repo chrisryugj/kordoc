@@ -146,7 +146,9 @@ pub unsafe extern "C" fn parse(p: *const u8, len: usize, flags: u32) -> u32 {
     let bytes = std::slice::from_raw_parts(p, len);
     // 입력은 JS TextEncoder 가 쓴 UTF-8 이라 늘 올바르다 — 다시 검증하지 않는다(큰 입력에서 한 번 더 훑는 비용)
     let xml = std::str::from_utf8_unchecked(bytes);
-    let mut out = Out { src: xml, ascii: flags & ASCII != 0, ops: Vec::with_capacity(len / 16), strs: String::new(), strs_u16: 0, cur_b: 0, cur_u: 0, text: Pending::None, issues: [(0, ""); 2] };
+    // ops 는 입력 바이트마다 0.3개 남짓(속성 많은 HWPX 구역)이다. len/16 으로 잡으면 세 번 두 배로 늘리며 옮겨 33MB 구역에서
+    // wasm 메모리가 140MB 를 넘었다. len/3 을 미리 잡는다: 쓰지 않은 자리는 건드리지 않아 상주 메모리가 되지 않는다
+    let mut out = Out { src: xml, ascii: flags & ASCII != 0, ops: Vec::with_capacity(len / 3), strs: String::new(), strs_u16: 0, cur_b: 0, cur_u: 0, text: Pending::None, issues: [(0, ""); 2] };
     let recover = flags & RECOVER != 0;
     let code = run(xml, &mut out, recover);
     if recover {
@@ -314,6 +316,18 @@ fn settle(out: &mut Out, t: &Tree<'_>) {
 
 /// 시작 태그. 엄격 모드는 @xmldom 이 경고·오류를 낼 것을 모두 거절 코드로, 복구 모드는 고쳐 읽고 기록한다
 /// src_name: 원문을 빌린 이름 (e 가 고쳐 이은 태그라 이름이 원문 밖에 있을 때)
+/// 한 요소의 속성 이름들 — 처음 보는 이름이면 넣고 참
+struct Keys<'k> { few: Vec<&'k [u8]>, many: Option<std::collections::HashSet<&'k [u8]>> }
+impl<'k> Keys<'k> {
+    fn insert(&mut self, k: &'k [u8]) -> bool {
+        if let Some(set) = &mut self.many { return set.insert(k) }
+        if self.few.iter().any(|x| *x == k) { return false }
+        self.few.push(k);
+        if self.few.len() > 16 { self.many = Some(self.few.drain(..).collect()) }
+        true
+    }
+}
+
 fn start<'a>(out: &mut Out<'a>, t: &mut Tree<'a>, e: &BytesStart, empty: bool, recover: bool, src_name: Option<&'a str>) -> u32 {
     let qn = e.name();
     let name = unsafe { std::str::from_utf8_unchecked(qn.as_ref()) };
@@ -332,7 +346,9 @@ fn start<'a>(out: &mut Out<'a>, t: &mut Tree<'a>, e: &BytesStart, empty: bool, r
     out.ops.push(0); out.piece(name);
     let at = out.ops.len(); out.ops.push(0);
     let mut c = 0;
-    let mut keys: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    // 같은 속성 찾기: 속성이 몇 개 안 되는 요소가 대부분이라 앞의 것과 차례로 맞대고, 많으면 해시 집합으로 (요소마다 해시 집합을
+    // 지으면 55만 요소 구역에서 해시만 0.05초였다)
+    let mut keys = Keys { few: Vec::new(), many: None };
     // 원문 속성 구간을 한 번만 훑는다(속성마다 다시 훑으면 속성 수의 제곱)
     let raw = e.attributes_raw();
     let mut fixed: Option<BytesStart> = None;
