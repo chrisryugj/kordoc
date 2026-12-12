@@ -169,8 +169,9 @@ class ParseService {
       expiry = setInterval(() => {
         try { this.store.prune(this.options.jobTtlMs) } catch (error) { this.halt(error) }
       }, Math.min(60_000, Math.max(1_000, this.options.jobTtlMs)))
+      // 앞 실행에서 조회 주소를 받지 못한 동기 작업은 받을 사람이 없다. recover() 가 도는 작업을 대기열로 돌려 두었다.
       for (const job of this.store.unpublishedJobs()) {
-        if (job.status === "queued" || job.status === "running") this.discardWhenFinished(job.id)
+        if (job.status === "queued" || job.status === "running") this.store.cancelQueued(job.id)
         else this.store.remove(job.id)
       }
       this.pump()
@@ -250,8 +251,9 @@ class ParseService {
 
       const job = await this.waitForJob(id, res)
       if (res.destroyed) {
+        // 대기열에 있으면 아무도 받지 않을 파싱을 하지 않게 바로 지우고, 이미 도는 작업은 끝난 뒤 지운다.
         if (job) this.store.remove(id)
-        else this.discardWhenFinished(id)
+        else if (!this.store.cancelQueued(id)) this.discardWhenFinished(id)
         return
       }
       if (!job) {

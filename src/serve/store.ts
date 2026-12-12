@@ -182,6 +182,13 @@ export class JobStore {
     rmSync(this.resultPath(id), { force: true })
   }
 
+  /** 아직 워커가 잡지 않은 작업을 원본과 함께 지운다. 지웠으면 true */
+  cancelQueued(id: string): boolean {
+    const removed = this.db.prepare("DELETE FROM jobs WHERE id = ? AND status = 'queued' RETURNING id").all(id)
+    if (removed.length) this.removeInput(id)
+    return removed.length > 0
+  }
+
   prune(ttl: number) {
     const expired = this.db.prepare("DELETE FROM jobs WHERE finished <= ? RETURNING id, status").all(Date.now() - ttl)
     for (const job of expired) {
