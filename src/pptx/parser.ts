@@ -248,7 +248,7 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
 
 type Bullet = "none" | "ordered" | "unordered" | undefined
 
-/** a:buAutoNum — 번호 체계(type)와 시작 번호(startAt) */
+/** a:buAutoNum: 번호 체계(type)와 시작 번호(startAt) */
 interface AutoNum { scheme: string; startAt: number }
 
 interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum }
@@ -279,7 +279,7 @@ function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
 }
 
 /**
- * a:buAutoNum 번호 라벨 — 번호 글꼴(alphaLc·alphaUc·romanLc·romanUc·arabic·circleNum…)과 꾸밈(ParenBoth "(1)"·ParenR "1)"·
+ * a:buAutoNum 번호 라벨: 번호 글꼴(alphaLc·alphaUc·romanLc·romanUc·arabic·circleNum…)과 꾸밈(ParenBoth "(1)"·ParenR "1)"·
  * Period "1."·Plain "1"). 아라비아 숫자에 마침표면 마크다운 순서 목록이 되도록 "N." 그대로. 모르는 체계는 아라비아 숫자.
  */
 function autoNumLabel(scheme: string, n: number): string {
@@ -306,7 +306,7 @@ function placeholderType(sp: Element): string | null {
 /** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 바로 앞 list 의 children 으로 (blocksToMarkdown 의 2단 목록) */
 function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
   let lastList: IRBlock | null = null
-  // 수준별 자동 번호 — 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 더 얕은 문단이 오면 깊은 수준은 새로 센다(PowerPoint 와 같이)
+  // 수준별 자동 번호: 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 더 얕은 문단이 오면 깊은 수준은 새로 센다(PowerPoint 와 같이)
   const counters = new Map<number, { key: string; n: number }>()
   const resetFrom = (lvl: number) => { for (const k of [...counters.keys()]) if (k >= lvl) counters.delete(k) }
   for (const para of paras) {

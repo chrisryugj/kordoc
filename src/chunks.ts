@@ -51,15 +51,15 @@ export interface ChunkOptions {
  * 한/글 문단 번호의 자모 모양(ㄱ. ㄱ) (ㄱ) ㉠ ㈀ — numbering.ts 의 HANGUL_JAMO·CIRCLED_HANGUL_JAMO).
  * 파서는 md 문법과 충돌하는 부호('- '·'1) ')에만 listDepth(1~)를 채우므로,
  * depth 0 항목은 부호 텍스트로만 식별 가능하다 (승격이 동작하기 위한 최소 휴리스틱).
- * "※" 는 앞 항목에 딸린 참고·주석 줄이라 항목으로 보지 않는다 — 항목으로 보면 ※ 줄이
+ * "※" 는 앞 항목에 딸린 참고·주석 줄이라 항목으로 보지 않는다: 항목으로 보면 ※ 줄이
  * 앞 항목을 팝하고 상위로 올라가, 뒤따르는 본문·표·그림이 모두 그 주석 아래로 들어간다
  */
 const LIST_MARKER_RE =
   /^(?:[□■◇◆○◎●◦ㅇ•▪▸▶-]|\d{1,3}[.)]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ][.)]|\([가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ0-9]{1,3}\)|[①-⑳㉠-㉭㉮-㉻㈀-㈍㈎-㈛])\s/
 
 /**
- * 공문서 본문 끝 표시 — 마지막 줄(붙임 목록이면 마지막 붙임 줄) 끝에 띄어 쓴 "끝."
- * 띄어 쓴 낱말 "끝." 으로 줄이 끝날 때만 — "끝났다."·"…의끝." 처럼 붙은 글은 보지 않는다
+ * 공문서 본문 끝 표시: 마지막 줄(붙임 목록이면 마지막 붙임 줄) 끝에 띄어 쓴 "끝."
+ * 띄어 쓴 낱말 "끝." 으로 줄이 끝날 때만: "끝났다."·"…의끝." 처럼 붙은 글은 보지 않는다
  */
 const END_MARK_RE = /(?:^|\s)끝\.$/
 
@@ -143,7 +143,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
       const label = [block.listMarker, block.text].filter(Boolean).join(" ").trim()
       listStack.push({ depth, text: label })
     }
-    // 공문서 본문 끝 표시("… 1부.  끝.") — 뒤따르는 담당 부서 표·붙임은 마지막 항목의 하위가 아니다
+    // 공문서 본문 끝 표시("… 1부.  끝."): 뒤따르는 담당 부서 표·붙임은 마지막 항목의 하위가 아니다
     if (block.text && END_MARK_RE.test(block.text.trim())) listStack.length = 0
 
     if (granularity === "block") {
