@@ -22,6 +22,12 @@ if (process.argv[2] === "parse-worker") {
     appendFileSync(searchParams.get("attempts"), "parse\n")
     const mode = searchParams.get("mode")
     if (mode === "crash") process.exit(1)
+    if (mode === "provider") {
+      const { KORDOC_ORT_PROVIDERS, KORDOC_OFFLINE, KORDOC_NO_HANCOM } = process.env
+      const markdown = JSON.stringify([KORDOC_ORT_PROVIDERS, KORDOC_OFFLINE, KORDOC_NO_HANCOM])
+      const result = { success: true, fileType: "hwpx", markdown, warnings: [] }
+      process.stdout.write(JSON.stringify({ id, result }) + "\n")
+    }
     if (mode === "gate-second") {
       if (id === 2) {
         while (!existsSync(searchParams.get("release"))) await delay(10)

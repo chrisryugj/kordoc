@@ -19,7 +19,8 @@ const testOptions = { skip: supported ? false : "serve requires Node.js 24.15+",
 
 type StartOptions = {
   token?: string
-  worker?: "hold" | "crash" | "gate-second"
+  worker?: "hold" | "crash" | "gate-second" | "provider"
+  providers?: string
   socketTimeoutMs?: number
   clock?: boolean
   emfile?: boolean
@@ -30,6 +31,13 @@ async function start(dataDir: string, args: string[] = [], options: StartOptions
   delete env.KORDOC_SANDBOX
   delete env.KORDOC_SERVE_TOKEN
   if (options.token) env.KORDOC_SERVE_TOKEN = options.token
+  if (options.worker === "provider") {
+    // Spreading process.env loses case-insensitive lookup on Windows.
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === "KORDOC_ORT_PROVIDERS") delete env[key]
+    }
+    if (options.providers !== undefined) env.KORDOC_ORT_PROVIDERS = options.providers
+  }
   const preloads: URL[] = []
   if (options.worker) {
     const preload = new URL("./fixtures/serve-worker.mjs", import.meta.url)
@@ -164,6 +172,22 @@ test("serve parses bytes, reuses a job on retry, and persists its result across 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+for (const providers of [undefined, "auto", "cuda,cpu"]) {
+  test(`serve forwards OCR providers (${providers ?? "unset"}) while keeping the parser offline`, testOptions, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+    let server: Awaited<ReturnType<typeof start>> | undefined
+    try {
+      server = await start(dir, [], { worker: "provider", providers })
+      const response = await upload(server.url + "/v1/parse?ocr=true", await readFile(fixture))
+      assert.equal(response.status, 200)
+      assert.deepEqual(JSON.parse((await response.json()).markdown), [providers ?? null, "1", "1"])
+    } finally {
+      await server?.stop()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+}
 
 test("serve enforces authentication, body and query limits, and reports parse errors", testOptions, async () => {
   const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
