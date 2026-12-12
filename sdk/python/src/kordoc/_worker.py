@@ -91,7 +91,7 @@ _PROCESS_SET_QUOTA_AND_TERMINATE = 0x0100 | 0x0001
 @functools.cache
 def _kernel32() -> Any:
     k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-    handle = ctypes.c_void_p  # 핸들은 포인터 크기 — 기본 int 반환형이면 64비트에서 잘린다
+    handle = ctypes.c_void_p  # 핸들은 포인터 크기. 기본 int 반환형이면 64비트에서 잘린다
     k.CreateJobObjectW.restype, k.CreateJobObjectW.argtypes = handle, (ctypes.c_void_p, ctypes.c_wchar_p)
     k.OpenProcess.restype, k.OpenProcess.argtypes = handle, (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
     k.SetInformationJobObject.argtypes = (handle, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
@@ -102,7 +102,7 @@ def _kernel32() -> Any:
 
 
 def _job_for(pid: int, k: Any = None) -> Any:
-    """Windows: pid 를 새 작업 개체에 넣고 그 핸들을 돌려준다(못 하면 None — taskkill 로 끈다). 워커가 띄운 자식도 작업에 따라
+    """Windows: pid 를 새 작업 개체에 넣고 그 핸들을 돌려준다(못 하면 None, 그때는 taskkill 로 끈다). 워커가 띄운 자식도 작업에 따라
     들어와, 워커가 quit 로 스스로 끝난 뒤에도 남은 자식을 끌 수 있다(taskkill /T 는 끝난 워커의 자식을 찾지 못해 종전엔 남았다).
     핸들이 닫히면(이 프로세스가 끝날 때 포함) 작업 안 프로세스가 모두 끝난다(KILL_ON_JOB_CLOSE)"""
     k = k or _kernel32()
@@ -180,7 +180,7 @@ class Worker:
         self.warmup: WorkerWarmup | None = None
         #: 읽은 응답 줄 뒤에 이미 받은 바이트 (_read_line)
         self._pending = bytearray()
-        #: 워커의 프로세스 그룹을 이미 껐다 — 오래 지나 그 id 를 다른 프로세스가 받았을 수 있어 되풀이하지 않는다
+        #: 워커의 프로세스 그룹을 이미 껐다. 오래 지나 그 id 를 다른 프로세스가 받았을 수 있어 되풀이하지 않는다
         self._group_ended = False
         #: Windows 작업 개체 핸들(_job_for). 워커와 그 자손을 담는다
         self._job: Any = None

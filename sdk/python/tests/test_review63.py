@@ -211,7 +211,7 @@ def test_bare_node_name_is_found_only_on_absolute_path_entries(tmp_path: Path, m
 
 
 class _FakeKernel32:
-    """Windows kernel32 의 작업 개체 함수 흉내 — 부른 차례와 인자를 남긴다"""
+    """Windows kernel32 의 작업 개체 함수 흉내. 부른 차례와 인자를 남긴다"""
 
     def __init__(self, fail: str = "") -> None:
         self.calls: list[tuple] = []

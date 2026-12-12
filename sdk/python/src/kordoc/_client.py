@@ -172,7 +172,7 @@ class AsyncKordocClient:
                     self._start_task = None  # 실패 — 다음 호출이 다시 시도한다
 
     def _command(self) -> list[str]:
-        # 처음 띄울 때 한 번 푼다 — 상대 경로 KORDOC_CLI 를 교체 워커마다 그때의 현재 폴더로 다시 풀지 않게
+        # 처음 띄울 때 한 번 푼다. 상대 경로 KORDOC_CLI 를 교체 워커마다 그때의 현재 폴더로 다시 풀지 않게
         if self._cmd is None:
             self._cmd = self.config.command()
         return self._cmd
@@ -467,7 +467,7 @@ class AsyncKordocClient:
             # 회수가 예외·취소로 끝나 이전 워커가 살아 있으면 다시 끝낸다 — 끝나기 전에는 교체 워커를 띄우지 않는다(생존 상한)
             slot.retiring = (old, _task(self._retire(old, False), self._retiring)) if old.alive else None
         if slot.worker is not None:
-            # 쉬는 사이 스스로 끝난 워커 — 그룹에 남은 자식까지 끄고 집합에서 뺀다(죽은 워커 객체를 쌓아 두지 않는다)
+            # 쉬는 사이 스스로 끝난 워커: 그룹에 남은 자식까지 끄고 집합에서 뺀다(죽은 워커 객체를 쌓아 두지 않는다)
             dead, slot.worker = slot.worker, None
             await asyncio.shield(_task(self._retire(dead, False), self._retiring))
         slot.want = spec  # 띄우는 중인 작업도 워커를 띄운 뒤 이 문서를 읽는다
@@ -477,7 +477,7 @@ class AsyncKordocClient:
                 raise KordocClosed("클라이언트가 닫혔습니다")
             task = slot.starting
             if task is not None and task.done() and (task.cancelled() or task.exception() is not None or not task.result().alive):
-                # 아무도 기다리지 않는 동안 실패했거나, 띄운 뒤 쉬는 사이 끝난 교체 — 남은 자식까지 끄고 다시 띄운다
+                # 아무도 기다리지 않는 동안 실패했거나, 띄운 뒤 쉬는 사이 끝난 교체: 남은 자식까지 끄고 다시 띄운다
                 if not task.cancelled() and task.exception() is None:
                     await asyncio.shield(_task(self._retire(task.result(), False), self._retiring))
                 task = None

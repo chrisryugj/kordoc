@@ -19,7 +19,7 @@ final class WorkerProcess {
     private static final Object EOF = new Object();
     private static final Object TOO_LARGE = new Object();
     private static final List<String> REQUIRED_CAPABILITIES = List.of("parse", "options");
-    /** 워커 환경에 넣는 표지 이름 — 워커가 띄운 자식이 물려받아, 워커가 끝난 뒤에도 그 자식을 찾는다({@link #endTagged}) */
+    /** 워커 환경에 넣는 표지 이름. 워커가 띄운 자식이 물려받아, 워커가 끝난 뒤에도 그 자식을 찾는다({@link #endTagged}) */
     static final String TAG_ENV = "KORDOC_SDK_WORKER_TAG";
     /** kill 이 강제 종료한 프로세스의 회수를 기다리는 상한 */
     static final java.time.Duration KILL_WAIT = java.time.Duration.ofSeconds(3);
@@ -29,7 +29,7 @@ final class WorkerProcess {
     private final BlockingQueue<Object> lines = new LinkedBlockingQueue<>();
     private final byte[] stderrTail;
     private int stderrLen;
-    /** kill 은 다른 스레드(close·취소)에서도 부른다 — 시작 중에 부르면 띄운 뒤의 값을 봐야 한다. 시험이 끝나지 않는 프로세스를 넣는 자리 */
+    /** kill 은 다른 스레드(close·취소)에서도 부른다. 시작 중에 부르면 띄운 뒤의 값을 봐야 한다. 시험이 끝나지 않는 프로세스를 넣는 자리 */
     volatile Process proc;
     /** kill 을 불렀다 — 프로세스가 생기기 전에 불렀으면 start 가 띄운 직후 이것을 보고 종료한다 */
     private volatile boolean killed;
@@ -244,7 +244,7 @@ final class WorkerProcess {
         p.destroyForcibly();
         for (ProcessHandle d : descendants) d.destroyForcibly();
         endTagged();
-        // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 회수를 기다린다 — 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다.
+        // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 회수를 기다린다. 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다.
         // 기다림은 KILL_WAIT 까지: 강제 종료에도 끝나지 않는 프로세스(디스크 대기 등)면 종전엔 끝없이 기다려 close·제한 시간 정리가 멈췄다.
         // 넘기면 alive() 가 참인 채 돌아온다(자리는 그 워커를 버리고 새 워커를 띄운다)
         boolean interrupted = Thread.interrupted();
@@ -300,7 +300,7 @@ final class WorkerProcess {
      */
     private void endTagged() {
         if (tagEnded || WINDOWS) return;
-        tagEnded = true; // 한 번만 — 워커를 끝낼 때마다 프로세스 목록을 훑지 않는다
+        tagEnded = true; // 한 번만: 워커를 끝낼 때마다 프로세스 목록을 훑지 않는다
         String mark = TAG_ENV + "=" + tag;
         long self = ProcessHandle.current().pid();
         for (long pid : tagged(mark)) {
@@ -348,7 +348,7 @@ final class WorkerProcess {
                 if (sp > 0) found.add(Long.parseLong(l.substring(0, sp)));
             }
         } catch (IOException | RuntimeException e) {
-            // ps 가 없음 등 — 자손 목록으로만 끈다
+            // ps 가 없음 등: 자손 목록으로만 끈다
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

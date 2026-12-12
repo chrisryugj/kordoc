@@ -95,7 +95,7 @@ class KordocConfig:
         node = str(self.node) if self.node else os.environ.get("KORDOC_NODE") or "node"
         cli = str(self.cli) if self.cli else os.environ.get("KORDOC_CLI") or _which("kordoc")
         if os.path.basename(node) == node:
-            node = _which(node)  # 이름만 주면 PATH 에서만 찾는다 — 실행할 때 OS 가 현재 폴더를 먼저 보지 않게
+            node = _which(node)  # 이름만 주면 PATH 에서만 찾는다(실행할 때 OS 가 현재 폴더를 먼저 보지 않게)
         if not node:
             raise KordocStartError("Node 실행 파일을 찾지 못했습니다 — KordocConfig(node=...) 또는 KORDOC_NODE 를 지정하세요")
         if not cli:
