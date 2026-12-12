@@ -51,7 +51,12 @@ public final class KordocClient implements AutoCloseable {
     private final Slot[] slots;
     private final Deque<Job> queue = new ArrayDeque<>();
     private final Object lock = new Object();
-    private final AtomicLong ids = new AtomicLong();
+    /**
+     * 요청 id 묶음. 클라이언트마다 2^32 개씩 다른 묶음에서 id 를 쓴다(묶음 시작은 프로세스마다 무작위, id 는 JSON 안전 정수 2^53 안).
+     * 종전엔 클라이언트마다 1 부터라 같은 assetsDir 를 쓰는 두 클라이언트의 자산 폴더 이름(kordoc-&lt;id&gt;-*) 앞부분이 겹쳤다
+     */
+    private static final AtomicLong ID_BLOCKS = new AtomicLong(java.util.concurrent.ThreadLocalRandom.current().nextInt(1 << 20));
+    private final AtomicLong ids = new AtomicLong((ID_BLOCKS.getAndIncrement() % (1L << 20)) << 32);
     private final ScheduledThreadPoolExecutor timer;
     /** Future 완료(사용자 콜백)를 돌리는 스레드 — 콜백이 자리 잠금을 쥔 디스패처나 하나뿐인 타이머를 붙잡지 않게 */
     private final ExecutorService completer;

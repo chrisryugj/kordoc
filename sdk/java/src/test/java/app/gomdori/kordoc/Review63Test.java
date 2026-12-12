@@ -1,19 +1,23 @@
 package app.gomdori.kordoc;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 63차 리뷰: 스스로 죽은 워커의 자식 */
+/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id */
 class Review63Test {
     @TempDir
     Path tmp;
@@ -43,6 +47,24 @@ class Review63Test {
             assertFalse(Support.alive(child), "죽은 워커의 자식 " + child + " 이 남았다");
         } finally {
             if (child > 0) ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    @Test
+    void requestIdsOfTwoClientsDiffer() throws Exception {
+        // 요청 id 가 클라이언트마다 1 부터라 같은 assetsDir 를 쓰는 두 클라이언트의 자산 폴더 이름 앞부분(kordoc-1-)이 겹쳤다
+        Path doc = Support.fixtures().resolve("이미지 문서.docx");
+        ParseOptions files = ParseOptions.builder().fileImageTransport(tmp).build();
+        try (KordocClient a = KordocClient.start(Support.engine().build()); KordocClient b = KordocClient.start(Support.engine().build())) {
+            String da = a.parse(doc, files).assetsDir().orElseThrow().getFileName().toString();
+            String db = b.parse(doc, files).assetsDir().orElseThrow().getFileName().toString();
+            assertNotEquals(da.substring(0, da.lastIndexOf('-')), db.substring(0, db.lastIndexOf('-')), da + " " + db);
+        }
+        try (KordocClient c = KordocClient.start(Support.fault("hang", Map.of()).build())) {
+            KordocTimeoutException e = assertThrows(KordocTimeoutException.class,
+                    () -> c.parse(tmp.resolve("a.docx"), ParseOptions.builder().timeout(Duration.ofMillis(300)).build()));
+            long id = e.requestId().orElseThrow();
+            assertTrue(id > 0 && id <= (1L << 53) - 1, "JSON 안전 정수 밖 id: " + id);
         }
     }
 }

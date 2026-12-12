@@ -8,6 +8,7 @@ import concurrent.futures
 import itertools
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -24,6 +25,13 @@ T = TypeVar("T")
 _DEFAULT: Any = object()
 # parse_bytes 임시 파일 확장자: 비우거나 점 하나 + 영숫자. 경로 구분자·".." 가 들어가면 Windows 는 경로를 글자로 줄여 임시 폴더 밖에 쓴다
 _SUFFIX = re.compile(r"(?:\.[A-Za-z0-9]{1,16})?")
+#: 요청 id 묶음. 클라이언트마다 2^32 개씩 다른 묶음에서 id 를 쓴다(묶음 시작은 프로세스마다 무작위, id 는 JSON 안전 정수 2^53 안).
+#: 종전엔 클라이언트마다 1 부터라 같은 assets_dir 를 쓰는 두 클라이언트의 자산 폴더 이름(kordoc-<id>-*) 앞부분이 겹쳤다
+_ID_BLOCKS = itertools.count(secrets.randbelow(1 << 20))
+
+
+def _first_id() -> int:
+    return ((next(_ID_BLOCKS) % (1 << 20)) << 32) + 1
 
 
 class _Slot:
@@ -109,7 +117,7 @@ class AsyncKordocClient:
         if config is not None and kwargs:
             raise TypeError("config 와 키워드 설정을 함께 줄 수 없습니다")
         self.config = config or KordocConfig(**kwargs)
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(_first_id())
         self._slots: _Slots | None = None
         self._workers: set[Worker] = set()
         self._busy: set[Worker] = set()

@@ -1,4 +1,4 @@
-"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로."""
+"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로, 상대 경로 cli, 스스로 끝난 워커의 자식, 클라이언트끼리 겹친 요청 id."""
 
 from __future__ import annotations
 
@@ -160,3 +160,17 @@ def test_children_of_worker_that_died_by_itself_are_ended(when: str, tmp_path: P
     finally:
         if child and alive(child):
             os.kill(child, signal.SIGKILL)
+
+
+def test_assets_dirs_of_two_clients_do_not_share_an_id_prefix(engine: dict, sdk_fixtures: Path, tmp_path: Path) -> None:
+    # 요청 id 가 클라이언트마다 1 부터라 같은 assets_dir 를 쓰는 두 클라이언트의 자산 폴더 이름이 kordoc-1-* 로 겹쳤다
+    doc = sdk_fixtures / "이미지 문서.docx"
+    with KordocClient(**engine) as a, KordocClient(**engine) as b:
+        da = a.parse(doc, image_transport="files", assets_dir=tmp_path).assets_dir
+        db = b.parse(doc, image_transport="files", assets_dir=tmp_path).assets_dir
+    assert da is not None and db is not None
+    assert da.name.rsplit("-", 1)[0] != db.name.rsplit("-", 1)[0], (da.name, db.name)
+    with KordocClient(**fault("hang")) as c:
+        with pytest.raises(KordocTimeout) as e:
+            c.parse(tmp_path / "a.docx", timeout=0.3)
+    assert 0 < e.value.request_id < 2 ** 53  # JSON 안전 정수
