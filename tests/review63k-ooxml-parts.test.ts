@@ -4,7 +4,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { CHART_XML, DOCX_CHART_RUN, P, R, REL, WPART, docx } from "./review63k-ooxml-fixtures.js"
+import { CHART_XML, DOCX_CHART_RUN, P, R, REL, WPART, docx, timed } from "./review63k-ooxml-fixtures.js"
 
 const HDR = (t: string) => WPART("hdr", P(R(t)))
 
@@ -37,6 +37,23 @@ test("DOCX 그림 관계 5개가 같은 그림 파트를 가리키면 그림은 
   assert.equal(r.images?.length ?? 0, 1, `같은 파트가 그림 ${r.images?.length}벌로 나왔다`)
   const refs = (r.blocks ?? []).filter(b => b.type === "image").map(b => b.text)
   assert.deepEqual(refs, Array(5).fill(r.images![0].filename))
+})
+
+test("DOCX 관계 60개가 같은 차트 파트를 가리켜도 그 파트는 한 번만 푼다(charts)", async () => {
+  // 종전: 관계마다 다시 풀었다(리뷰 실측 94KB DOCX, 90MB 주석 차트 파트 1개·관계 40개 11.6초, 해제 합계 3.6GB)
+  const pad = "<!--" + "A".repeat(10 * 1024 * 1024) + "-->"
+  const make = (n: number) => {
+    let rels = ""
+    for (let k = 0; k < n; k++) rels += `<Relationship Id="rC${k}" Type="${REL}/chart" Target="charts/chart1.xml"/>`
+    return docx(P(R("본문") + DOCX_CHART_RUN("rC0") + DOCX_CHART_RUN(`rC${n - 1}`)), rels, { "word/charts/chart1.xml": CHART_XML("같은차트", pad) })
+  }
+  const one = await make(1), many = await make(60)
+  const [r1, ms1] = await timed(() => parse(one, { charts: true }))
+  const [r, ms] = await timed(() => parse(many, { charts: true }))
+  assert.equal(r.success, true)
+  assert.equal(((r1.markdown ?? "").match(/같은차트/g) ?? []).length, 2)
+  assert.equal(((r.markdown ?? "").match(/같은차트/g) ?? []).length, 2)
+  assert.ok(ms < ms1 * 3 + 300, `관계 60개 ${Math.round(ms)}ms, 관계 1개 ${Math.round(ms1)}ms: 관계마다 같은 파트를 다시 풀었다`)
 })
 
 test("제자리(word/charts·word/header) 파트는 종전대로 읽는다", async () => {

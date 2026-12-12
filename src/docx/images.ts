@@ -193,15 +193,28 @@ export function emitParagraphImages(
  */
 export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, warnings?: ParseWarning[], budget?: TableCellBudget): Promise<Map<string, IRBlock[]>> {
   const out = new Map<string, IRBlock[]>()
+  // 같은 파트는 한 번만 풀고 읽는다: 관계 여럿이 한 차트 파트를 가리키면 관계마다 다시 풀어 94KB DOCX(90MB 주석 차트 파트 1개,
+  // 관계 40개)가 11.6초·해제 합계 3.6GB 였다. 뒤 관계는 처음 읽은 블록을 같이 쓴다(본문에 낼 때 블록마다 사본을 만든다)
+  const read = new Map<string, IRBlock[] | undefined>()
   for (const [id, target] of rels) {
     const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
     if (!isChart && !isDiagram) continue
-    const file = xmlPartFile(zip, target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`, warnings)
+    const path = target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`
+    const key = `${isDiagram ? "d" : "c"}:${normalizePartPath(path)}`
+    if (read.has(key)) {
+      const blocks = read.get(key)
+      if (blocks) out.set(id, blocks)
+      continue
+    }
+    read.set(key, undefined)
+    const file = xmlPartFile(zip, path, warnings)
     if (!file) continue
     try {
       const xml = await readZipEntry(file, "text")
-      if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) out.set(id, b) }
-      else { const c = parseChartXml(xml, warnings); if (c) out.set(id, budgetedChartBlocks(c, budget)) }
+      let blocks: IRBlock[] | undefined
+      if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) blocks = b }
+      else { const c = parseChartXml(xml, warnings); if (c) blocks = budgetedChartBlocks(c, budget) }
+      if (blocks) { out.set(id, blocks); read.set(key, blocks) }
     } catch {
       // 깨진 차트 파트는 건너뛴다 — 본문 파싱을 막지 않는다
     }
