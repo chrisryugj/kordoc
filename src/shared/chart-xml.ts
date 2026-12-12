@@ -199,13 +199,14 @@ export function smartArtBlocks(xml: string, pageNumber?: number): IRBlock[] {
       seen.add(k.id)
       const children = build(k.id, depth + 1)
       const t = text.get(k.id)
-      if (t) out.push({ type: "list", text: t, listType: "unordered", ...(children.length ? { children } : {}), ...(pageNumber ? { pageNumber } : {}) })
+      // 부호(listMarker "-")를 단다: 부호 없는 목록은 마크다운이 둘째 단까지만 그려 조직도 셋째 단(팀)부터 글이 빠졌다
+      if (t) out.push({ type: "list", text: t, listType: "unordered", listMarker: "-", ...(children.length ? { children } : {}), ...(pageNumber ? { pageNumber } : {}) })
       else out.push(...children)
     }
     return out
   }
   const tree = docId ? build(docId, 0) : []
   // 연결이 없거나 끊긴 노드는 나온 차례대로 덧붙인다
-  for (const [id, t] of text) if (!seen.has(id)) tree.push({ type: "list", text: t, listType: "unordered", ...(pageNumber ? { pageNumber } : {}) })
+  for (const [id, t] of text) if (!seen.has(id)) tree.push({ type: "list", text: t, listType: "unordered", listMarker: "-", ...(pageNumber ? { pageNumber } : {}) })
   return tree
 }
