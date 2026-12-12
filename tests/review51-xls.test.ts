@@ -11,6 +11,7 @@ import { sheetToBlocks, type SheetMerge } from "../src/xlsx/sheet-blocks.js"
 import type { IRTable } from "../src/types.js"
 import { blank, label, makeXls, mergeCells } from "./review51-xls.js"
 import { inlineCell, makeXlsx } from "./review46-ooxml.js"
+import { budget } from "./time-budget.js"
 
 const ROWS = 1_000, COLS = 200
 /** 엑셀 열 이름 (0 → A, 199 → GR) */
@@ -42,14 +43,14 @@ describe("겹친 병합: 칸마다 한 번만 표시 (XLS·XLSX 공용 sheet-blo
     const one = await timed(xlsMerged(1))
     const many = await timed(xlsMerged(1_000))
     assert.equal(many.md, one.md)
-    assert.ok(many.ms < 3_000, `병합 1,000개 ${Math.round(many.ms)}ms`)
+    assert.ok(many.ms < budget(3_000), `병합 1,000개 ${Math.round(many.ms)}ms`)
   })
 
   it("XLSX: 같은 병합 1,000개도 병합 하나와 같은 표를 3초 안에 낸다", async () => {
     const one = await timed(await xlsxMerged(1))
     const many = await timed(await xlsxMerged(1_000))
     assert.equal(many.md, one.md)
-    assert.ok(many.ms < 3_000, `병합 1,000개 ${Math.round(many.ms)}ms`)
+    assert.ok(many.ms < budget(3_000), `병합 1,000개 ${Math.round(many.ms)}ms`)
   })
 
   it("먼저 나온 병합이 칸을 갖는다: 머리 칸이 덮인 병합은 버리고, 앞 병합에 걸치는 병합은 그 앞까지 줄이고, 덮이지 않은 칸 글은 남긴다", () => {

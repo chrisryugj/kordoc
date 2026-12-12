@@ -12,6 +12,7 @@ import JSZip from "jszip"
 import { parseXls, parseXlsx } from "../src/index.js"
 import { sheetRowCap, sheetToBlocks } from "../src/xlsx/sheet-blocks.js"
 import type { ParseWarning } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 interface CfbDoc { [key: string]: unknown }
 const require = createRequire(import.meta.url)
@@ -82,7 +83,7 @@ describe("XLS — 먼 좌표 셀 하나로 밀집 격자를 깔지 않는다", (
     const ms = performance.now() - t0
     assert.equal(r.success, true)
     if (!r.success) return
-    assert.ok(ms < 1000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1000), `${ms.toFixed(0)}ms`)
     assert.ok(process.memoryUsage().heapUsed - before < 100 * 1024 * 1024, "힙 100MB 이상 증가")
     assert.ok(r.markdown.includes("머리"))
   })
