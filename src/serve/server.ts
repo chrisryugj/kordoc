@@ -97,7 +97,19 @@ export async function serve(options: ServeOptions) {
     process.stderr.write(`[kordoc] Warning: KORDOC_SERVE_TOKEN is shorter than ${MIN_TOKEN_LENGTH} characters. Use a long random value such as the output of "openssl rand -base64 32".\n`)
   }
 
-  const service = new ParseService({ ...options, host }, loopback, token ? sha256(token) : undefined)
+  // 한 건 상한이 합계 상한보다 크면 그 사이 크기는 언제 다시 보내도 503 이다. 합계 상한으로 줄여 413·RESULT_TOO_LARGE 로 답한다.
+  // 이미 쓰는 설정이 재시작에서 멈추지 않게 거부하지 않고 경고한다.
+  const limits = { ...options, host }
+  for (const [one, total, oneFlag, totalFlag] of [
+    ["maxUploadBytes", "maxPendingBytes", "--max-upload-bytes", "--max-pending-bytes"],
+    ["maxResultBytes", "maxRetainedBytes", "--max-result-bytes", "--max-retained-bytes"],
+  ] as const) {
+    if (limits[one] <= limits[total]) continue
+    process.stderr.write(`[kordoc] Warning: ${oneFlag} (${limits[one]}) is larger than ${totalFlag} (${limits[total]}). Using ${limits[total]}.\n`)
+    limits[one] = limits[total]
+  }
+
+  const service = new ParseService(limits, loopback, token ? sha256(token) : undefined)
   await service.run()
 }
 
