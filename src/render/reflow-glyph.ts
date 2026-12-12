@@ -1,0 +1,78 @@
+/** reflow 글자 폭(reflow.ts 에서 나눔): 조합형 자모 잇기, 한컴 언어 분류, 글자 하나의 폭(`glyphWidth`) */
+
+import { hancomCharWidth, hancomEmWidth, faceClassForReflow, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
+import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
+import { fontSpaceEm, fontHasGlyph } from "../hwpx/font-metrics.js"
+import type { RenderCharStyle } from "./head-styles.js"
+
+/** 조합형 자모 — 첫소리(L)·가운뎃소리(V)·끝소리(T) */
+const isJamoL = (cp: number): boolean => (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0xa960 && cp <= 0xa97c)
+const isJamoV = (cp: number): boolean => (cp >= 0x1160 && cp <= 0x11a7) || (cp >= 0xd7b0 && cp <= 0xd7c6)
+const isJamoT = (cp: number): boolean => (cp >= 0x11a8 && cp <= 0x11ff) || (cp >= 0xd7cb && cp <= 0xd7fb)
+const isJamoLV = (cp: number): boolean => isJamoL(cp) || isJamoV(cp)
+const isJamoVT = (cp: number): boolean => isJamoV(cp) || isJamoT(cp)
+/** 옛한글 자모 잇기 — 첫소리·가운뎃소리 뒤의 가운뎃소리·끝소리 자모는 앞 글자에 합쳐져 폭이 없다(ᄒ+ᆞ+ᆫ = 1em) */
+export const joinsJamo = (prevCp: number, cp: number): boolean => isJamoVT(cp) && isJamoLV(prevCp)
+
+/** 한컴 언어 분류 '영문'(U+0250 미만·U+1E00~1FFF·‘’“” 등 U+2018~201F) — 그 글자는 영문 글꼴·장평·자간·상대크기로 잰다 */
+export const isLatinCp = (cp: number): boolean => cp < 0x250 || (cp >= 0x1e00 && cp < 0x2000) || (cp >= 0x2018 && cp < 0x2020)
+
+/**
+ * 한컴 언어 분류 — 글자는 제 언어 칸(fontRef)의 글꼴·장평·자간·상대크기로 잰다(한글 2022 줄 나눔: 칸마다 장평을 달리 준 글자 129종).
+ * 한글(자모·음절) · 영문 · 한자(CJK 한자) · 일어(가나·〒) · 기호(나머지 — 문장부호·화살표·도형·「」、。·원문자·단위·전각·그리스·키릴).
+ * 사용자 영역(PUA)은 한글 칸 그대로 둔다(미측정)
+ */
+export function hancomLangOf(cp: number): "latin" | "hangul" | "hanja" | "japanese" | "symbol" {
+  if (isLatinCp(cp)) return "latin"
+  if ((cp >= 0x1100 && cp < 0x1200) || (cp >= 0x3130 && cp < 0x3190) || (cp >= 0xa960 && cp < 0xa980) || (cp >= 0xac00 && cp < 0xd800)) return "hangul"
+  if ((cp >= 0x3400 && cp < 0x4dc0) || (cp >= 0x4e00 && cp < 0xa000) || (cp >= 0xf900 && cp < 0xfb00) || (cp >= 0x20000 && cp < 0x30000)) return "hanja"
+  if ((cp >= 0x3040 && cp < 0x3100) || (cp >= 0x31f0 && cp < 0x3200) || cp === 0x3012) return "japanese"
+  if ((cp >= 0xe000 && cp < 0xf900) || cp >= 0xf0000) return "hangul"
+  return "symbol"
+}
+
+/**
+ * 한컴 조판의 글자 폭과 그 중 자간 몫(HWPUNIT). 글자는 제 언어(한글/영문)의 글꼴·장평·상대크기로, 첨자는 크기 16/25 로 잰다.
+ * 공백은 한글 크기·장평으로 재고 자간만 영문 값을 쓴다(한컴 저장본과 같은 규칙)
+ */
+export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true): { w: number; sp: number } {
+  const cp = ch.codePointAt(0)!
+  const space = cp === 0x20 || cp === 0xa0
+  const lang = space ? "hangul" : hancomLangOf(cp)
+  const L = space || lang === "hangul" ? undefined : st[lang]
+  const rel = space ? st.rel ?? 100 : L ? L.rel : st.rel ?? 100
+  let h = rel !== 100 ? mulDiv(st.height, rel, 100) : st.height
+  if (!space && st.script) h = mulDiv(h, 16, 25)
+  const ratio = L ? L.ratio : st.ratio
+  const spacing = space ? st.latin?.spacing ?? st.spacing : L ? L.spacing : st.spacing
+  // 진하게 HFT 글자는 굵은 글꼴 폭표(HCI Tulip Bold 등)에 그 글자가 있으면 그것으로 잰다(획 넓히기 없이)
+  // Batang(영문 이름)은 2024 이전 판에선 바탕 — 한글 2022 는 Batang 으로 적힌 문서를 다시 저장하면 바탕으로 적고 줄 나눔도 바탕과 같다.
+  // 2024 판은 한컴바탕으로 잰다(2024 저장본 Batang 문단 두 줄+ 1,342 → 1,384 / 1,451)
+  const face1 = L?.face ?? st.face
+  const face0 = face1 === "Batang" ? st.before2024 ? "바탕" : "한컴바탕" : face1
+  const boldFace = !space && st.bold && (L ? L.hft : st.hft) && face0 && fontHasGlyph(`${face0} Bold`, cp) ? `${face0} Bold` : undefined
+  // 한글 2024 이전 판은 일부 기호 폭이 2024 와 다르다(BEFORE_2024_WIDTH) — 그 폭(em×1000)으로 잰다
+  // 2024 새 빌드는 휴먼명조 ‘ ’ 도 같은 폭 312(한컴 저장본: 2024 3901 저장 휴먼명조 문단 — 종전 216·588 이면 ‘강력’ 줄이 한 글자 일찍 끊긴다)
+  // 휴먼명조 ‧(U+2027)은 2024 초기 빌드(“ ” 반각 전, 3901 미만)도 옛 폭 0.173em(한컴 저장본: 2024 빌드 2725 문단이 그 폭으로 한 줄)
+  const oldEm = st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp] : !st.halfQuote && face0 === "휴먼명조" && cp === 0x2027 ? BEFORE_2024_WIDTH[face0]?.[cp] : undefined
+  const fc = faceClassForReflow(boldFace ?? face0)
+  // 글꼴 빈칸(useFontSpace="1"): 빈칸도 글자처럼 4·MulDiv(글꼴 빈칸 폭, ⌊크기/4⌋, 1000) — 반각이 아니다
+  // 한글 글꼴에 빈칸 폭이 없으면(HFT 신명 계열 등) 영문 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다
+  // (한컴 저장본: 신명 중명조 + Times New Roman 106% 영어 지문의 빈칸 304 = 0.25em × 1219 — 반각 544 로 재면 줄마다 두세 낱말 일찍 끊겼다)
+  const fsLatin = space && st.fontSpace && fontSpaceEm(st.face) === undefined && st.latin?.face ? st.latin : undefined
+  const fsEm = space && st.fontSpace ? fontSpaceEm(fsLatin?.face ?? st.face) : undefined
+  if (fsEm !== undefined) {
+    const hS = fsLatin ? mulDiv(st.height, fsLatin.rel, 100) : h, rS = fsLatin ? fsLatin.ratio : ratio
+    const q = Math.trunc(hS / 4), b = rS === 100 ? 4 * mulDiv(fsEm, q, 1000) : 4 * Math.trunc(fsEm * q * rS / 100000)
+    const s = spacing ? 4 * mulDiv(Math.trunc(b / 4), spacing, 100) : 0
+    return { w: b + s, sp: s }
+  }
+  const bAdd = !space && st.bold && !boldFace ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
+  if (oldEm !== undefined) {
+    const b0 = hancomEmWidth(oldEm + bAdd, h, ratio, 0), w0 = spacing ? hancomEmWidth(oldEm + bAdd, h, ratio, spacing) : b0
+    return { w: w0, sp: w0 - b0 }
+  }
+  const base = hancomCharWidth(ch, h, ratio, 0, fc, bAdd, fallback)
+  const w = spacing ? hancomCharWidth(ch, h, ratio, spacing, fc, bAdd, fallback) : base
+  return { w, sp: w - base }
+}
