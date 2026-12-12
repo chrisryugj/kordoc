@@ -33,7 +33,7 @@ import { readZipEntry } from "./hwpx/parser-shared.js"
 
 type Pos = [number, number] | null
 
-/** 글자별 XML 위치가 붙은 텍스트 — pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null.
+/** 글자별 XML 위치가 붙은 텍스트: pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null.
  *  pos 가 null 이면 글만 모은 것: 글자마다 위치 배열을 만들면 걸린 곳이 없는 문단·속성값(대부분)에도 글자 수만큼 배열을 지었다.
  *  걸린 곳이 있을 때만 같은 길로 위치까지 다시 모은다 */
 interface Mapped { text: string; pos: Pos[] | null }
