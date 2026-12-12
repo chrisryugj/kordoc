@@ -17,28 +17,38 @@ import { heavyTool } from "./limits.js"
  * text_truncated 를 단다
  */
 export function chunkPage<T extends { text: string }>(chunks: T[], offset: number | undefined, maxChars = MAX_RESPONSE_CHARS): string {
+  // 청크마다 객체 안 배열 자리 크기(들여쓰기 4칸 + 쉼표·줄바꿈, 경로·칸 포함). 전체를 한 번에 글로 만들지 않는다: 청크가 많으면
+  // 문자열 상한을 넘어 "Invalid string length" 로 실패했다. 다 합쳐 상한 안일 때만 배열 그대로 낸다
+  const sizeOf = (c: T, indent = 4): number => {
+    const s = JSON.stringify(c, null, 2)
+    return s.length + indent * (s.split("\n").length) + 2
+  }
   if (offset === undefined) {
-    const whole = JSON.stringify(chunks, null, 2)
-    if (whole.length <= maxChars) return whole
+    // 배열 그대로(들여쓰기 2칸)의 길이: "[\n" + 청크마다 (글 + 줄마다 2칸 + ",\n" 또는 "\n]")
+    let sum = 2
+    for (let k = 0; k < chunks.length && sum <= maxChars; k++) sum += sizeOf(chunks[k], 2)
+    if (sum <= maxChars) return JSON.stringify(chunks, null, 2)
   }
   const from = Math.min(offset ?? 0, chunks.length)
   const page = (list: unknown[], next?: number) =>
     JSON.stringify({ total: chunks.length, offset: from, ...(next !== undefined ? { next_offset: next } : {}), chunks: list }, null, 2)
-  // 청크마다 객체 안 배열 자리 크기(들여쓰기 4칸 + 쉼표·줄바꿈)를 더해 상한 안까지
   const budget = maxChars - page([], chunks.length).length - 16
   let used = 0, end = from
   while (end < chunks.length) {
-    const s = JSON.stringify(chunks[end], null, 2)
-    const size = s.length + 4 * (s.split("\n").length) + 2
+    const size = sizeOf(chunks[end])
     if (used + size > budget) break
     used += size
     end++
   }
   if (end === from && from < chunks.length) {
-    // 한 청크가 상한보다 크다: 글을 줄여 싣는다
+    // 한 청크가 상한보다 크다: 글을 줄여 싣는다. 칸 행렬(includeTableCells)만으로도 넘으면 칸 행렬을 빼고 cells_truncated 를 단다
     const c = chunks[from]
-    const over = page([c], from + 1 < chunks.length ? from + 1 : undefined).length - maxChars
-    return page([{ ...c, text: c.text.slice(0, Math.max(0, c.text.length - over - 64)), text_truncated: true }], from + 1 < chunks.length ? from + 1 : undefined)
+    const next = from + 1 < chunks.length ? from + 1 : undefined
+    let one: T & Record<string, unknown> = { ...c }
+    const table = (c as { table?: { rows: number; cols: number; cells?: unknown } }).table
+    if (table?.cells && page([one], next).length - maxChars > c.text.length) one = { ...one, table: { rows: table.rows, cols: table.cols }, cells_truncated: true }
+    const over = page([one], next).length - maxChars
+    return over > 0 ? page([{ ...one, text: c.text.slice(0, Math.max(0, c.text.length - over - 64)), text_truncated: true }], next) : page([one], next)
   }
   let out = page(chunks.slice(from, end), end < chunks.length ? end : undefined)
   while (out.length > maxChars && end > from + 1) out = page(chunks.slice(from, --end), end)

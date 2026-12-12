@@ -16,6 +16,7 @@
  * - 본문 끝 표시("… 끝."·"- 끝 -")에서 항목 위계와 항목 부호로 시작하는 헤딩("□ 행정사항")을 닫는다
  * - 목록 블록의 자식(ODT 목록 항목 안 제목·문단·표)은 펴서 각각 청크로 본다(표는 표 청크)
  * - breadcrumb 글은 평문: IR 이스케이프(\$·\<sup>)를 풀고 첨자는 "^"·"_" 표기(--plain 과 같다), 밑줄 표지는 걷는다
+ * - breadcrumb 항목 글은 200자, 청크 하나의 경로 글 합은 1,000자까지(넘으면 앞부분 + "…")
  * - 청크의 breadcrumb은 자기 자신을 제외한 상위 경로다
  */
 
@@ -109,9 +110,33 @@ function notBelow(a: Marker, b: Marker): boolean {
   return b.fam === "roman" || (a.fam === b.fam && a.fam !== "other" && b.rank <= a.rank)
 }
 
-/** breadcrumb 글은 평문으로: 첨자는 "^"·"_" 표기, 밑줄 표지는 걷고, IR 이스케이프(\$·\<sup>)를 푼다 */
+/**
+ * breadcrumb 항목 글 상한과 청크 하나의 경로 글 합 상한. 경로는 청크마다 실리니 긴 항목(문단 하나가 수만 자인 개조식 항목) 아래
+ * 청크가 많으면 경로 글이 청크 수만큼 곱해졌다(40만 자 입력에 경로 합 7.8억 자). 넘으면 앞부분과 "…" 만
+ */
+const MAX_CRUMB_CHARS = 200, MAX_CRUMB_TOTAL = 1000
+
+/** 글을 max 자 안으로(넘으면 앞 max−1 자 + "…", 서로게이트 짝을 가르지 않는다) */
+function clipText(s: string, max: number): string {
+  if (s.length <= max) return s
+  let end = max - 1
+  const c = s.charCodeAt(end - 1)
+  if (c >= 0xd800 && c <= 0xdbff) end--
+  return s.slice(0, end) + "…"
+}
+
+/** breadcrumb 글은 평문으로: 첨자는 "^"·"_" 표기, 밑줄 표지는 걷고, IR 이스케이프(\$·\<sup>)를 푼다. 길면 MAX_CRUMB_CHARS 자로 */
 function crumbText(text: string): string {
-  return plainScripts(text).replace(/(?<!\\)<\/?u>/g, "").replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
+  return clipText(plainScripts(text).replace(/(?<!\\)<\/?u>/g, "").replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, ""), MAX_CRUMB_CHARS)
+}
+
+/** 청크 하나의 경로: 글 합이 MAX_CRUMB_TOTAL 을 넘으면 항목마다 같은 몫(최소 16자)으로 줄인다(단계 수는 그대로) */
+function fitCrumb(path: string[]): string[] {
+  let total = 0
+  for (const s of path) total += s.length
+  if (total <= MAX_CRUMB_TOTAL) return path
+  const each = Math.max(16, Math.floor(MAX_CRUMB_TOTAL / path.length))
+  return path.map(s => clipText(s, each))
 }
 
 /** 헤딩 단계: 마크다운 렌더와 같은 단계(1~6 정수, 없거나 0·NaN 이면 2) */
@@ -150,7 +175,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
   const headingStack: { level: number; text: string }[] = []
   /** 항목 스택: level 은 깊이(listDepth 또는 부호로 정한 자리), marker 는 부호로 정한 항목의 부호 */
   const listStack: { level: number; text: string; marker?: Marker }[] = []
-  const crumb = () => [...headingStack.map(h => h.text), ...listStack.map(l => l.text)]
+  const crumb = () => fitCrumb([...headingStack.map(h => h.text), ...listStack.map(l => l.text)])
 
   const push = (
     type: DocChunk["type"],
