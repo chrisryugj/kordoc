@@ -75,6 +75,9 @@ const MIN_TOKEN_LENGTH = 16
 /** 인증 실패 응답을 늦추는 시간과, 한 주소에서 늦추는 중인 실패가 이만큼이면 토큰을 보지 않고 429 */
 const AUTH_FAILURE_DELAY_MS = 1_000
 const AUTH_FAILURES_PER_ADDRESS = 4
+/** 결과 파일 쓰기가 일시적 자원 부족에 걸렸을 때 시도 횟수와 간격 */
+const RESULT_WRITE_ATTEMPTS = 3
+const RESULT_WRITE_RETRY_MS = 1_000
 const sha256 = (value: string) => createHash("sha256").update(value).digest()
 const jobUrl = (id: string) => `/v1/jobs/${id}`
 
@@ -570,7 +573,7 @@ class ParseService {
     if (terminal) this.waiters.get(job.id)?.(terminal)
   }
 
-  private async saveResult(id: string, json: string): Promise<TerminalJob> {
+  private async saveResult(id: string, json: string): Promise<TerminalJob | undefined> {
     const size = Buffer.byteLength(json)
     if (size > this.options.maxResultBytes) return this.store.fail(id, "RESULT_TOO_LARGE")
     this.store.prune(this.options.jobTtlMs)
@@ -579,10 +582,18 @@ class ParseService {
     }
     this.reservedResultBytes += size
     try {
-      try {
-        await this.store.writeResult(id, json)
-      } catch {
-        return this.store.fail(id, "RESULT_STORAGE_FAILED")
+      // 열린 파일 수·디스크 같은 일시적 자원 부족은 잠시 뒤 다시 써 본다. 멈추는 중이면 작업을 도는 상태로 두어
+      // 종료 처리가 대기열로 돌려놓게 한다.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.store.writeResult(id, json)
+          break
+        } catch (error) {
+          if (!isResourceLimit(error) || attempt === RESULT_WRITE_ATTEMPTS) return this.store.fail(id, "RESULT_STORAGE_FAILED")
+        }
+        if (this.stopping) return
+        await delay(RESULT_WRITE_RETRY_MS)
+        if (this.stopping) return
       }
       return this.store.succeed(id, size)
     } finally {
