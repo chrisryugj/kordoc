@@ -6,16 +6,22 @@
  * "구조 트리 제공"까지가 이 모듈의 몫이고 실제 분할은 소비자(RAG 파이프라인)가 한다.
  *
  * breadcrumb 규칙:
- * - 헤딩(level 1~6)은 스택 구조 — 같거나 깊은 level을 팝하고 push, 리스트 위계 리셋
+ * - 헤딩(level 1~6)은 스택 구조 — 같거나 깊은 level을 팝하고 push, 리스트 위계 리셋. "[별표 N]" 문단도 2단계 헤딩(마크다운과 같다)
  * - 리스트 항목은 깊이 d 등장 시 depth>=d를 팝하고 push — 하위 항목이 뒤따르면
  *   그 breadcrumb으로 승격되고, 자식이 없으면 다음 형제/헤딩이 팝해 자연 소멸
- * - 깊이는 IR의 listDepth 그대로. listDepth가 없는 개조식 선두 부호 문단
- *   (□·○·- / 1.·가.·1) 등)은 depth 0 항목으로 취급 — IR에 없는 깊이는 지어내지 않는다
+ * - 깊이는 IR의 listDepth(목록 블록·생성 공문서 문단). listDepth가 없는 개조식 선두 부호 문단은 부호로 정한다:
+ *   같은 부류 부호가 스택에 있으면 그 형제, 같은 계열(기호 □ > ○ > - > ㆍ, 번호 1. > 가. > 1) > 가) > (1) > (가) > ① > ㉮)에서
+ *   같거나 아래 순위 부호가 있으면 그 자리부터 팝, 아니면 한 단계 아래. 보고서 장 번호(Ⅰ. Ⅱ.)는 맨 위
+ *   (파서는 실문서 HWP·HWPX 에 listDepth 를 채우지 않아 모든 부호가 depth 0 이던 것: □ 뒤 ○ 가 □ 를 팝했다)
+ * - 본문 끝 표시("… 끝."·"- 끝 -")에서 항목 위계와 항목 부호로 시작하는 헤딩("□ 행정사항")을 닫는다
+ * - 목록 블록의 자식(ODT 목록 항목 안 제목·문단·표)은 펴서 각각 청크로 본다(표는 표 청크)
+ * - breadcrumb 글은 평문: IR 이스케이프(\$·\<sup>)를 풀고 첨자는 "^"·"_" 표기(--plain 과 같다), 밑줄 표지는 걷는다
  * - 청크의 breadcrumb은 자기 자신을 제외한 상위 경로다
  */
 
 import type { IRBlock } from "./types.js"
 import { assignTableIds, blocksToMarkdown } from "./table/builder.js"
+import { plainScripts } from "./script-tags.js"
 
 export interface DocChunk {
   /** "c0001" 순번 id — 같은 입력이면 같은 출력 (결정적) */
@@ -27,14 +33,20 @@ export interface DocChunk {
   text: string
   /** 원본 페이지/섹션 번호 (1-based) — IR에 없으면 생략 */
   page?: number
-  /** 원본 IRBlock 인덱스 범위 [start, end] (양끝 포함) — 출처 앵커 */
+  /** 원본 IRBlock 인덱스 범위 [start, end] (양끝 포함) — 출처 앵커. 목록 자식 청크는 그 목록 블록 인덱스 */
   blockRange: [number, number]
-  /** 표 청크 전용 구조 요약 — cells는 includeTableCells 옵션 시에만 */
-  table?: { rows: number; cols: number; cells?: string[][] }
+  /** 표 청크 전용 구조 요약 — cells·merges는 includeTableCells 옵션 시에만 */
+  table?: {
+    rows: number
+    cols: number
+    cells?: string[][]
+    /** 합친 칸(행·열 합치기) 앵커 — 합친 칸이 있는 표만. cells 의 덮인 자리는 앵커 칸이 차지한다 */
+    merges?: Array<{ row: number; col: number; rowSpan: number; colSpan: number }>
+  }
 }
 
 export interface ChunkOptions {
-  /** 표 청크에 셀 텍스트 행렬 포함 여부 (기본 false) */
+  /** 표 청크에 셀 텍스트 행렬(과 합친 칸) 포함 여부 (기본 false) */
   includeTableCells?: boolean
   /**
    * "section"(기본): 같은 breadcrumb 아래 연속 텍스트 블록을 하나로 병합,
@@ -46,29 +58,75 @@ export interface ChunkOptions {
 }
 
 /**
- * 개조식/항목부호 선두 마커 — listDepth 미기재 리스트 항목의 depth 0 식별용.
- * gongmun 8단계 부호(1. 가. 1) 가) (1) (가) ① ㉮)와 개조식 글머리(□ ○ - 등),
+ * 개조식/항목부호 선두 마커 — listDepth 미기재 리스트 항목 식별용.
+ * gongmun 8단계 부호(1. 가. 1) 가) (1) (가) ① ㉮)와 개조식 글머리(□ ○ - 등), 보고서 장 번호(Ⅰ. Ⅱ.),
  * 한/글 문단 번호의 자모 모양(ㄱ. ㄱ) (ㄱ) ㉠ ㈀ — numbering.ts 의 HANGUL_JAMO·CIRCLED_HANGUL_JAMO).
- * 파서는 md 문법과 충돌하는 부호('- '·'1) ')에만 listDepth(1~)를 채우므로,
- * depth 0 항목은 부호 텍스트로만 식별 가능하다 (승격이 동작하기 위한 최소 휴리스틱).
  * "※" 는 앞 항목에 딸린 참고·주석 줄이라 항목으로 보지 않는다: 항목으로 보면 ※ 줄이
  * 앞 항목을 팝하고 상위로 올라가, 뒤따르는 본문·표·그림이 모두 그 주석 아래로 들어간다
  */
 const LIST_MARKER_RE =
-  /^(?:[□■◇◆○◎●◦ㅇ•▪▸▶-]|\d{1,3}[.)]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ][.)]|\([가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ0-9]{1,3}\)|[①-⑳㉠-㉭㉮-㉻㈀-㈍㈎-㈛])\s/
+  /^(?:[□■◇◆○◎●◦ㅇ•▪ㆍ·▸▶-]|[Ⅰ-Ⅻ][.)]|\d{1,3}[.)]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ][.)]|\([가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ0-9]{1,3}\)|[①-⑳㉠-㉭㉮-㉻㈀-㈍㈎-㈛])\s/
 
 /**
- * 공문서 본문 끝 표시: 마지막 줄(붙임 목록이면 마지막 붙임 줄) 끝에 띄어 쓴 "끝."
+ * 공문서 본문 끝 표시: 마지막 줄(붙임 목록이면 마지막 붙임 줄) 끝에 띄어 쓴 "끝." 또는 줄 하나 "- 끝 -".
  * 띄어 쓴 낱말 "끝." 으로 줄이 끝날 때만: "끝났다."·"…의끝." 처럼 붙은 글은 보지 않는다
  */
-const END_MARK_RE = /(?:^|\s)끝\.$/
+const END_MARK_RE = /(?:^|\s)끝\.$|^-\s*끝\s*-$/
 
-/** 블록의 리스트 깊이 — 리스트 항목이 아니면 undefined */
-function listDepthOf(block: IRBlock): number | undefined {
-  if (block.listDepth !== undefined) return block.listDepth
-  if (block.type === "list") return 0
-  if (block.type === "paragraph" && block.text && LIST_MARKER_RE.test(block.text.trim())) return 0
-  return undefined
+/** 부호 계열과 순위 — 같은 계열 안에서만 순위로 견준다 (작을수록 위) */
+const SYMBOL_RANK: Record<string, [string, number]> = {
+  "□": ["□", 1], "■": ["□", 1],
+  "○": ["○", 2], "◎": ["○", 2], "●": ["○", 2], "◦": ["○", 2], "ㅇ": ["○", 2],
+  "-": ["-", 3],
+  "ㆍ": ["ㆍ", 4], "·": ["ㆍ", 4], "•": ["ㆍ", 4], "▪": ["ㆍ", 4],
+}
+
+interface Marker { cls: string; fam: "roman" | "sym" | "num" | "other"; rank: number }
+
+/** 항목 부호 문단의 부류·계열·순위 (LIST_MARKER_RE 로 항목인 글) */
+function markerOf(text: string): Marker {
+  const c = text[0]
+  if (/[Ⅰ-Ⅻ]/.test(c)) return { cls: "Ⅰ.", fam: "roman", rank: 0 }
+  const sym = SYMBOL_RANK[c]
+  if (sym) return { cls: sym[0], fam: "sym", rank: sym[1] }
+  const num: Array<[RegExp, string, number]> = [
+    [/^\d{1,3}\./, "1.", 1], [/^[가-하]\./, "가.", 2], [/^\d{1,3}\)/, "1)", 3], [/^[가-하]\)/, "가)", 4],
+    [/^\(\d{1,3}\)/, "(1)", 5], [/^\([가-하]\)/, "(가)", 6], [/^[①-⑳]/, "①", 7], [/^[㉮-㉻]/, "㉮", 8],
+  ]
+  for (const [re, cls, rank] of num) if (re.test(text)) return { cls, fam: "num", rank }
+  // 자모 번호·◇·▶ 등: 모양이 같은 부호끼리만 형제
+  return { cls: text.replace(/^(\(?)[ㄱ-ㅎ]/, "$1ㄱ").replace(/^[㉠-㉭]/, "㉠").replace(/^[㈀-㈍]/, "㈀").replace(/\s[\s\S]*$/, ""), fam: "other", rank: 0 }
+}
+
+/** b 가 a 의 위계 아래에 설 수 없는가 — 같은 계열에서 순위가 같거나 높으면(작으면) 형제·윗단계. 장 번호는 무엇의 아래도 아니다 */
+function notBelow(a: Marker, b: Marker): boolean {
+  return b.fam === "roman" || (a.fam === b.fam && a.fam !== "other" && b.rank <= a.rank)
+}
+
+/** breadcrumb 글: 평문으로 — 첨자는 "^"·"_" 표기, 밑줄 표지는 걷고, IR 이스케이프(\$·\<sup>)를 푼다 */
+function crumbText(text: string): string {
+  return plainScripts(text).replace(/(?<!\\)<\/?u>/g, "").replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
+}
+
+/** 헤딩 단계 — 마크다운 렌더와 같은 단계(1~6 정수, 없거나 0·NaN 이면 2) */
+function headingLevel(level: number | undefined): number {
+  return Math.max(1, Math.min(Math.floor(level || 2), 6))
+}
+
+/** 목록 스택 깊이 상한 — listDepth 가 끝없이 깊어지는 입력에서 청크마다 경로를 복사해 블록 수의 제곱이 되지 않게 */
+const MAX_LIST_DEPTH = 32
+
+/** 목록 블록의 자식을 펴 문서 순서로 (자식은 그 목록 블록 인덱스로 센다) */
+function flatten(blocks: IRBlock[]): Array<{ block: IRBlock; idx: number }> {
+  const out: Array<{ block: IRBlock; idx: number }> = []
+  const walk = (b: IRBlock, idx: number): void => {
+    if (b.type !== "list" || !b.children?.length) { out.push({ block: b, idx }); return }
+    // 글이 빈 목록 항목(첫 자식이 제목·표)은 항목이 아니다 — 부호 "-" 만 breadcrumb 에 남았다
+    if (b.text?.trim()) out.push({ block: { ...b, children: undefined }, idx })
+    for (const c of b.children) walk(c, idx)
+  }
+  blocks.forEach((b, i) => walk(b, i))
+  return out
 }
 
 function sameBreadcrumb(a: string[], b: string[]): boolean {
@@ -84,7 +142,8 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
 
   const chunks: DocChunk[] = []
   const headingStack: { level: number; text: string }[] = []
-  const listStack: { depth: number; text: string }[] = []
+  /** 항목 스택 — level 은 깊이(listDepth 또는 부호로 정한 자리), marker 는 부호로 정한 항목의 부호 */
+  const listStack: { level: number; text: string; marker?: Marker }[] = []
   const crumb = () => [...headingStack.map(h => h.text), ...listStack.map(l => l.text)]
 
   const push = (
@@ -109,42 +168,91 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     run = null
   }
 
-  for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i]
-    const md = blocksToMarkdown([block], mdOptions)
-    if (!md) continue // 빈 블록 스킵 — 스택에도 불참
+  /** 헤딩 청크 — 같거나 깊은 단계를 팝한 경로가 그 청크의 breadcrumb, 그 뒤 자기를 push */
+  const pushHeading = (level: number, text: string, md: string, range: [number, number], page?: number): void => {
+    flushRun()
+    while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
+    listStack.length = 0 // 새 헤딩 = 리스트 위계 리셋
+    push("heading", crumb(), md, range, page)
+    headingStack.push({ level, text })
+  }
+
+  const items = flatten(blocks)
+  for (let k = 0; k < items.length; k++) {
+    const { block, idx: i } = items[k]
+    const trimmed = (block.text ?? "").trim()
 
     if (block.type === "heading") {
-      flushRun()
-      const level = Math.min(block.level || 2, 6) // blocksToMarkdown과 동일한 기본값
-      while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
-      listStack.length = 0 // 새 헤딩 = 리스트 위계 리셋
-      push("heading", crumb(), md, [i, i], block.pageNumber)
-      headingStack.push({ level, text: (block.text ?? "").trim() })
+      const level = headingLevel(block.level)
+      const md = blocksToMarkdown([{ ...block, level }], mdOptions)
+      if (!md) continue // 빈 블록 스킵 — 스택에도 불참
+      pushHeading(level, crumbText(trimmed), md, [i, i], block.pageNumber)
       continue
     }
+
+    // "[별표 N]" 문단 — 마크다운이 "## [별표 N] (제N조 관련)" 2단계 제목으로 낸다: 뒤 본문의 breadcrumb 이 된다
+    if (block.type === "paragraph" && /^\[별표\s*\d+/.test(trimmed)) {
+      const next = items[k + 1]
+      const withNext = next && next.idx !== i && next.block.type === "paragraph" && next.block.text && /관련\)?$/.test(next.block.text)
+      const md = blocksToMarkdown(withNext ? [block, next.block] : [block], mdOptions)
+      if (!md) continue
+      pushHeading(2, crumbText(withNext ? `${trimmed} ${next.block.text!.trim()}` : trimmed), md, [i, withNext ? next.idx : i], block.pageNumber)
+      if (withNext) k++
+      continue
+    }
+
+    const md = blocksToMarkdown([block], mdOptions)
+    if (!md) continue // 빈 블록 스킵 — 스택에도 불참
 
     if (block.type === "table" && block.table) {
       // 표는 항상 독립 청크 — 병합 금지
       flushRun()
-      const summary: NonNullable<DocChunk["table"]> = { rows: block.table.rows, cols: block.table.cols }
-      if (includeCells) summary.cells = block.table.cells.map(row => row.map(c => c.text))
+      const t = block.table
+      const summary: NonNullable<DocChunk["table"]> = { rows: t.rows, cols: t.cols }
+      if (includeCells) {
+        summary.cells = t.cells.map(row => row.map(c => c.text))
+        const merges: NonNullable<NonNullable<DocChunk["table"]>["merges"]> = []
+        const seen = new Set<object>()
+        t.cells.forEach((row, r) => row.forEach((c, col) => {
+          if (!c || seen.has(c) || (c.colSpan <= 1 && c.rowSpan <= 1)) return
+          seen.add(c)
+          merges.push({ row: r, col, rowSpan: c.rowSpan, colSpan: c.colSpan })
+        }))
+        if (merges.length) summary.merges = merges
+      }
       push("table", crumb(), md, [i, i], block.pageNumber, summary)
       continue
     }
 
     // 텍스트 계열 (paragraph·list·image·separator)
-    const depth = listDepthOf(block)
-    if (depth !== undefined) {
-      while (listStack.length && listStack[listStack.length - 1].depth >= depth) listStack.pop()
+    const end = END_MARK_RE.test(trimmed)
+    const item = !end && (block.listDepth !== undefined || block.type === "list" || (block.type === "paragraph" && LIST_MARKER_RE.test(trimmed)))
+    let level = 0
+    let marker: Marker | undefined
+    if (item) {
+      if (block.listDepth !== undefined || block.type === "list") {
+        level = block.listDepth ?? 0
+        while (listStack.length && listStack[listStack.length - 1].level >= level) listStack.pop()
+      } else {
+        marker = markerOf(trimmed)
+        const m = marker
+        const at = listStack.findIndex(e => e.marker && (e.marker.cls === m.cls || notBelow(e.marker, m)))
+        if (at >= 0) listStack.length = at
+        level = listStack.length ? listStack[listStack.length - 1].level + 1 : 0
+      }
     }
     const breadcrumb = crumb()
-    if (depth !== undefined) {
-      const label = [block.listMarker, block.text].filter(Boolean).join(" ").trim()
-      listStack.push({ depth, text: label })
+    if (item) {
+      const label = crumbText([block.listMarker, block.text].filter(Boolean).join(" ").trim())
+      if (listStack.length >= MAX_LIST_DEPTH) listStack.length = MAX_LIST_DEPTH - 1
+      listStack.push({ level, text: label, ...(marker ? { marker } : {}) })
     }
-    // 공문서 본문 끝 표시("… 1부.  끝."): 뒤따르는 담당 부서 표·붙임은 마지막 항목의 하위가 아니다
-    if (block.text && END_MARK_RE.test(block.text.trim())) listStack.length = 0
+    // 공문서 본문 끝 표시("… 1부.  끝."·"- 끝 -"): 뒤따르는 담당 부서 표·붙임은 마지막 항목의 하위가 아니다. 개조식 절 제목이
+    // 헤딩으로 잡힌 문서("□ 행정사항")는 그 헤딩도 닫는다
+    if (end) {
+      listStack.length = 0
+      while (headingStack.length && LIST_MARKER_RE.test(headingStack[headingStack.length - 1].text)) headingStack.pop()
+    }
 
     if (granularity === "block") {
       push("text", breadcrumb, md, [i, i], block.pageNumber)

@@ -224,7 +224,8 @@ describe("blocksToChunks — granularity·표·옵션", () => {
       { type: "paragraph", text: "ㅇ 1단계는 시범 운영의끝." },
       { type: "paragraph", text: "세부 설명" },
     ])
-    assert.deepEqual(chunks.find(c => c.text.includes("세부 설명"))!.breadcrumb, ["ㅇ 1단계는 시범 운영의끝."])
+    // ㅇ 는 □ 아래 항목이다(부호 위계, 62차) — 끝 표시로 보았다면 둘 다 닫혀 빈 경로
+    assert.deepEqual(chunks.find(c => c.text.includes("세부 설명"))!.breadcrumb, ["□ 추진 경과", "ㅇ 1단계는 시범 운영의끝."])
   })
 })
 
