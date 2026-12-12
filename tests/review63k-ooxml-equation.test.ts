@@ -5,7 +5,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { MR, OM, P, PSP, R, docx, pptx } from "./review63k-ooxml-fixtures.js"
+import { budget } from "./time-budget.js"
+import { MR, OM, P, PSP, R, docx, pptx, timed } from "./review63k-ooxml-fixtures.js"
 
 const md = async (buf: Buffer) => (await parse(buf)).markdown ?? ""
 
@@ -29,6 +30,19 @@ test("PPTX 수식 구분자도 같다", async () => {
   const r = await parse(await pptx(PSP(`<a:p><a14:m><m:oMath><m:d><m:dPr><m:sepChr m:val="${"A".repeat(1000)}"/></m:dPr>${"<m:e/>".repeat(50)}</m:d></m:oMath></a14:m></a:p>`)))
   const len = (r.markdown ?? "").length
   assert.ok(len < 2000, `마크다운 ${len}자`)
+})
+
+test("OMML 한 수식의 m:r 3만 개(명령 \\alpha): 이어 붙이기가 제곱 시간이 아니다", async () => {
+  // 종전: 이어 붙일 때마다 앞 글 전체를 정규식으로 훑었다(리뷰 실측 5만 개 15.6초, 10만 개 59.7초)
+  const buf = await docx(P(OM(MR("\\alpha").repeat(30000))))
+  const [r, ms] = await timed(() => parse(buf))
+  assert.equal(r.success, true)
+  assert.ok(ms < budget(1500), `${Math.round(ms)}ms`)
+})
+
+test("글자로 끝나는 명령 뒤 글자는 그대로 띄운다(\\langle x)", async () => {
+  const out = await md(await docx(P(OM(`<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="⟩"/></m:dPr><m:e>${MR("x")}</m:e></m:d>`))))
+  assert.ok(out.includes("\\langle x"), out)
 })
 
 test("한 글자 구분자는 그대로(쉼표 대신 세로줄)", async () => {

@@ -36,6 +36,20 @@ function join(a: string, b: string): string {
   return /\\[A-Za-z]+$/.test(a) && /^[A-Za-z]/.test(b) ? a + " " + b : a + b
 }
 
+const isLetter = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+/** 이어 붙인 글 끝의 꼴: 명령(`\` + 영문자)·역슬래시·그 밖 */
+type Tail = "cmd" | "slash" | "other"
+
+/** 앞 글 끝 꼴이 prev 일 때 s(빈 글 아님)를 붙인 뒤의 끝 꼴 — s 의 끝 영문자만 거슬러 본다 */
+function tailAfter(prev: Tail, s: string): Tail {
+  let i = s.length - 1
+  while (i >= 0 && isLetter(s.charCodeAt(i))) i--
+  if (i < 0) return prev === "other" ? "other" : "cmd"
+  if (i < s.length - 1) return s.charCodeAt(i) === 0x5c ? "cmd" : "other"
+  return s.charCodeAt(i) === 0x5c ? "slash" : "other"
+}
+
 /** Word 수식 번호 "식#(43)" — 수식 배열 줄 끝의 `#` 와 괄호 번호 (runToLatex 가 `#` 를 `\#` 로 바꾼 뒤) */
 const EQ_NUMBER_RE = /\s*\\#\s*(?:\\left\((.+)\\right\)|\(([^()]*)\))\s*$/
 
@@ -139,11 +153,17 @@ function grp(body: string): string {
 
 /** 엘리먼트 리스트를 연결한 LaTeX 문자열로 변환 */
 function childrenToLatex(parent: Element): string {
-  let out = ""
+  // join 과 같은 띄움을 조각 배열로: 앞 글 전체를 조각마다 정규식으로 훑으면 m:r 10만 개 수식이 60초였다(제곱)
+  const parts: string[] = []
+  let tail: Tail = "other"
   for (const ch of eachChild(parent)) {
-    out = join(out, nodeToLatex(ch))
+    const s = nodeToLatex(ch)
+    if (!s) continue
+    if (tail === "cmd" && isLetter(s.charCodeAt(0))) { parts.push(" "); tail = "other" }
+    parts.push(s)
+    tail = tailAfter(tail, s)
   }
-  return out
+  return parts.join("")
 }
 
 /** 노드(Element) 하나 → LaTeX */
