@@ -304,6 +304,22 @@ describe("리터럴 — 본문에서 찾은 값을 문맥 없는 자리까지", 
     assert.deepEqual(at("김홍길동은"), []) // 앞이 한글 — 다른 낱말 한가운데
     assert.deepEqual(at("홍길동전 독후감"), []) // 뒤가 조사 아닌 한글
   })
+  it("앞 글자가 같은 리터럴이 많아도 긴 값 먼저, 경계가 틀리면 다음 길이로 고른다 (명부 1만 5천 줄의 \"김가…\" 이름)", () => {
+    const lit = (norm: string, rule: RedactRule = "name") => ({ norm, value: norm, masked: norm[0] + "●".repeat(norm.length - 1), rule })
+    // 같은 앞 두 글자 "김가" 이름 3천 개 + 같은 앞 여섯 글자 주소
+    const lits = [
+      ...Array.from({ length: 3000 }, (_, i) => lit(`김가${String.fromCharCode(0xac00 + i)}`)),
+      lit("김가"), lit("서울특별시 광진구 자양로 1", "address"), lit("서울특별시 광진구 자양로 12", "address"),
+    ]
+    const at = (s: string) => findLiterals(s, lits).map((x) => [x.index, x.lit.norm])
+    assert.deepEqual(at("담당 김가나 주무관"), [[3, "김가나"]])
+    // 뒤가 조사 아닌 한글이면 세 글자 값은 경계가 틀려 짧은 값으로 넘어가지만 그것도 뒤가 한글이다
+    assert.deepEqual(at("김가나다라"), [])
+    assert.deepEqual(at("김가 씨"), [[0, "김가"]])
+    assert.deepEqual(at("주소 서울특별시 광진구 자양로 12 (2층)"), [[3, "서울특별시 광진구 자양로 12"]])
+    assert.deepEqual(at("주소 서울특별시 광진구 자양로 123"), []) // 숫자가 이어지면 더 긴 번호의 일부
+    assert.deepEqual(at("주소 서울특별시 광진구 자양로 1 앞"), [[3, "서울특별시 광진구 자양로 1"]])
+  })
   it("파서가 내보내는 모양(균등배분 \"홍 길 동\" → 붙임, 두 칸 공백 → 한 칸)으로 본 글에도 리터럴을 입힌다", () => {
     const lits = literalsFromMarkdown("성명: 홍길동", redactMarkdown("성명: 홍길동", { rules: ["name"] }).hits)
     const ctx = { rules: ["name"] as RedactRule[], maskChar: "●", literals: lits }

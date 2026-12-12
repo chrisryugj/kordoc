@@ -59,12 +59,16 @@ function cannotContainPii(text: string): boolean {
 
 /**
  * 리터럴 색인 — 정규화 값 앞 6글자 → 후보 (긴 값 우선), 6글자보다 짧은 값(인명 "홍길동")은 앞 2글자로 따로.
- * 목록마다 1회. 수천 개(대형 명단)여도 본문 길이에 선형
+ * 후보는 길이별 값 사전으로 둔다: 앞 글자가 같은 값이 많으면(명부 1만 5천 줄의 "김가…" 이름 3천 개, "서울특별시 …" 주소)
+ * 자리마다 후보를 하나씩 맞대 보던 것이 본문 길이 × 후보 수였다. 이제 자리마다 후보 길이 가짓수만큼만 본다.
+ * 목록마다 1회
  */
 const LIT_KEY = 6
 const LIT_KEY_SHORT = 2
-const literalIndex = new WeakMap<readonly Literal[], { long: Map<string, Literal[]>; short: Map<string, Literal[]> }>()
-function literalBuckets(lits: readonly Literal[]): { long: Map<string, Literal[]>; short: Map<string, Literal[]> } {
+/** 앞 글자가 같은 후보: 길이(긴 것부터)와 값 → 리터럴 (같은 값이 둘이면 앞의 것) */
+interface LitBucket { lens: number[]; byNorm: Map<string, Literal> }
+const literalIndex = new WeakMap<readonly Literal[], { long: Map<string, LitBucket>; short: Map<string, LitBucket> }>()
+function literalBuckets(lits: readonly Literal[]): { long: Map<string, LitBucket>; short: Map<string, LitBucket> } {
   let m = literalIndex.get(lits)
   if (!m) {
     m = { long: new Map(), short: new Map() }
@@ -72,9 +76,11 @@ function literalBuckets(lits: readonly Literal[]): { long: Map<string, Literal[]
       const short = l.norm.length < LIT_KEY
       const k = l.norm.slice(0, short ? LIT_KEY_SHORT : LIT_KEY)
       const map = short ? m.short : m.long
-      const list = map.get(k)
-      if (list) list.push(l)
-      else map.set(k, [l])
+      let b = map.get(k)
+      if (!b) map.set(k, (b = { lens: [], byNorm: new Map() }))
+      if (b.byNorm.has(l.norm)) continue
+      b.byNorm.set(l.norm, l)
+      if (b.lens[b.lens.length - 1] !== l.norm.length) b.lens.push(l.norm.length)
     }
     literalIndex.set(lits, m)
   }
@@ -100,8 +106,14 @@ export function findLiterals(norm: string, lits: readonly Literal[]): Array<{ in
   const out: Array<{ index: number; lit: Literal }> = []
   if (lits.length === 0) return out
   const { long, short } = literalBuckets(lits)
-  const hit = (cand: Literal[] | undefined, i: number): Literal | undefined =>
-    cand?.find((l) => norm.startsWith(l.norm, i) && literalBoundaryOk(norm, i, l))
+  const hit = (cand: LitBucket | undefined, i: number): Literal | undefined => {
+    if (!cand) return undefined
+    for (const len of cand.lens) {
+      const l = cand.byNorm.get(norm.slice(i, i + len))
+      if (l && literalBoundaryOk(norm, i, l)) return l
+    }
+    return undefined
+  }
   for (let i = 0; i + LIT_KEY_SHORT <= norm.length; i++) {
     if (isAlnum(norm[i - 1]) && isAlnum(norm[i])) continue
     const lit = (long.size > 0 ? hit(long.get(norm.slice(i, i + LIT_KEY)), i) : undefined)
