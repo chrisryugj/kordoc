@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - DOCX 문단 안 쪽 표지에서 문단을 나누는 동작은 쪽 범위(`pages`)를 요청했을 때만 합니다. 4.25.81 부터 문서 전체를 읽을 때도 Word 조판의 쪽 끝에서 문단을 나눠 "국외 문헌(알" / "파벳 순)" 처럼 낱말이 끊겼습니다. 쪽 범위로 읽을 때 요청한 쪽의 글만 내는 동작은 그대로입니다. 이 DOCX 를 정답으로 쓰는 PDF 글 벤치(lo-pairs): web006 order 0.91026 → 0.92208, web056 spaceF1 0.99539 → 0.99677·order 0.97917 → 0.97872(4.25.80 값. 갈린 조각 한 줄이 순서 모수에 더해져 오른 값이 빠짐). 전체 order 0.99469 → 0.99470, spaceF1 0.99321 → 0.99322
+- `kordoc serve`: 파싱 워커에 `KORDOC_ORT_PROVIDERS` 를 넘긴다. 서버가 워커 환경 변수를 고를 때 빠져 OCR 실행 제공자 설정이 워커에서 무시되었다(워커는 그대로 오프라인) (#326, @LimePencil)
+- `kordoc serve`: 조회 주소를 받기 전에 연결이 끊긴 동기 요청의 결과와 작업 기록을 처리가 끝나면 지워 결과·기록 보관 한도를 차지하지 않는다. 재시작해도 504 로 받은 조회 주소와 비동기 작업은 남긴다 (#327, @LimePencil)
+- `kordoc serve`: `--ocr-workers 0` 으로 재시작해 대기 중인 OCR 작업을 `OCR_DISABLED` 로 실패 처리하면 그 건수를 표준 오류에 알린다. 워커 두 개 이상이면 일반 작업에 한 자리를 남기는 규칙을 `--ocr-workers` 도움말과 HTTP API 문서에 적었다 (#328, @LimePencil)
 
 ### Security
 
