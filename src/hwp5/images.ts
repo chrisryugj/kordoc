@@ -256,7 +256,9 @@ export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStr
       const match = entry.name.match(BIN_ENTRY_RE)
       if (!match) continue
       const idx = parseInt(match[1], 16)
-      const raw = readStream ? readStream(`/BinData/${entry.name}`) : Buffer.from(entry.content)
+      // 컨테이너 항목 바이트는 복사하지 않고 보기로 둔다(읽기만 한다. 96MB HWP 에서 한 벌 96MB)
+      const c = entry.content
+      const raw = readStream ? readStream(`/BinData/${entry.name}`) : Buffer.from(c.buffer, c.byteOffset, c.byteLength)
       if (!raw) continue
       binDataMap.set(idx, lazyBin(raw, entry.name, budget))
     }

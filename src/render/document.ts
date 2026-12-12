@@ -11,12 +11,10 @@ import { readInputFile } from "../shared/input-file.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange, pageRangeError } from "../page-range.js"
-import { renderHwpxPages } from "./svg-render.js"
+import { renderHwpxPages, renderHwpxZipPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
-import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
-import { openHwp5Container, readHwp5SectionRecords, readHwp5SectionStreams } from "../hwp5/parser.js"
-import { isHwp5TableCtrl } from "../hwp5/table-ids.js"
-import { TAG_SHAPE_COMPONENT_PICTURE } from "../hwp5/record.js"
+import { hwpToHwpxParts } from "../hwp5/to-hwpx/index.js"
+import { MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "../hwpx/parser-shared.js"
 import JSZip from "jszip"
 import type { HwpxPagesResult } from "./svg-render.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
@@ -114,11 +112,11 @@ type PageSelect = (pageCount: number) => Set<number>
  * 바꾸지 못하는 문서(손상·변환 미지원)는 어댑터로 그린다. 장면 형식은 "hwp" 그대로
  */
 async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderHwp5Pages>[1], select?: PageSelect): Promise<HwpxPagesResult> {
-  let conv: { hwpx: Uint8Array; warnings: string[] } | null = null
+  let conv: { hwpx: JSZip; warnings: string[] } | null = null
   try { conv = await hwpxLikeAdapter(buffer, options?.password) } catch { conv = null }
   if (conv) {
     try {
-      const r = await renderHwpxPages(conv.hwpx, { ...options, password: undefined }, select)
+      const r = await renderHwpxZipPages(conv.hwpx, { ...options, password: undefined }, select)
       r.scene.format = "hwp"
       // 변환에서 빠진 내용(읽지 못한 구역 등)도 렌더 경고로 알린다
       r.scene.warnings.unshift(...conv.warnings)
@@ -136,19 +134,17 @@ async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderH
  * HWP → HWPX 사본과 변환 경고. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
  * 표 id 는 어댑터·파서와 같은 `t{문서 순번}` 으로 바꾼다 — 표 영역 sourceId 로 파서 IRTable 과 맞추는 쪽(extractTables)이 그대로 돈다
  */
-async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<{ hwpx: Uint8Array; warnings: string[] } | null> {
-  const c = openHwp5Container(Buffer.from(new Uint8Array(buffer)), password ? { password } : undefined)
-  const secs = readHwp5SectionRecords(c, readHwp5SectionStreams(c), [])
-  let tables = 0, pics = 0
-  for (const recs of secs) for (const r of recs ?? []) { if (isHwp5TableCtrl(r)) tables++; else if (r.tagId === TAG_SHAPE_COMPONENT_PICTURE) pics++ }
-  const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer), password ? { password } : undefined)
-  const zip = await JSZip.loadAsync(conv.data)
-  const names = Object.keys(zip.files).filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
-  const xmls = await Promise.all(names.map(n => zip.file(n)!.async("string")))
+async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<{ hwpx: JSZip; warnings: string[] } | null> {
+  // 변환본은 ZIP 으로 묶지 않고 파트로 받는다. 레코드의 표·그림 수도 변환이 센다(컨테이너를 한 번 더 열지 않는다)
+  const conv = hwpToHwpxParts(new Uint8Array(buffer), password ? { password } : undefined, true)
+  const { tables, pictures: pics } = conv.objects!
+  const xmlOf = (n: string): string => conv.parts.get(n)!.data as string
+  const names = [...conv.parts.keys()].filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
+  const xmls = names.map(xmlOf)
   // 레코드에는 구역 정의 안 바탕쪽 개체도 들었다 — 변환본은 바탕쪽을 masterpageN.xml 로 따로 두므로 함께 센다
   // (바탕쪽에 그림·표가 있는 문서 둘이 구역 XML 만 세어 모자라 어댑터로 빠졌다: 편람 389쪽·교재 끝 빈 구역 쪽 빠짐, 한컴 PDF 384·46쪽)
-  const masterNames = Object.keys(zip.files).filter(n => /^Contents\/masterpage\d+\.xml$/.test(n))
-  const masters = new Map(await Promise.all(masterNames.map(async n => [n.replace(/^Contents\/|\.xml$/g, ""), await zip.file(n)!.async("string")] as const)))
+  const masterNames = [...conv.parts.keys()].filter(n => /^Contents\/masterpage\d+\.xml$/.test(n))
+  const masters = new Map(masterNames.map(n => [n.replace(/^Contents\/|\.xml$/g, ""), xmlOf(n)] as const))
   const count = (re: RegExp) => [...xmls, ...masters.values()].reduce((n, x) => n + (x.match(re)?.length ?? 0), 0)
   if (count(/<hp:tbl\b/g) !== tables || count(/<hp:pic\b/g) < pics) return null
   // 레코드 순서대로 번호 — 구역마다 그 구역 정의의 바탕쪽 표가 먼저, 본문 표가 뒤(파서·어댑터 indexHwp5Tables 와 같다)
@@ -160,12 +156,21 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
       const mx = masters.get(m[1])
       if (mx === undefined || done.has(m[1])) continue
       done.add(m[1])
-      zip.file(`Contents/${m[1]}.xml`, Buffer.from(renumber(mx), "utf8"))
+      conv.parts.set(`Contents/${m[1]}.xml`, { data: renumber(mx) })
     }
-    // 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
-    zip.file(n, Buffer.from(renumber(xmls[i]), "utf8"))
+    conv.parts.set(n, { data: renumber(xmls[i]) })
   })
-  return { hwpx: new Uint8Array(await zip.generateAsync({ type: "uint8array" })), warnings: conv.warnings.map(w => w.message) }
+  // 묶지 않은 ZIP 객체로 렌더에 넘긴다. 글은 바이트로 넣는다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
+  const zip = new JSZip()
+  let total = 0
+  for (const [name, p] of conv.parts) {
+    const data = typeof p.data === "string" ? Buffer.from(p.data, "utf8") : p.data
+    total += data.length
+    zip.file(name, data)
+  }
+  // 묶은 사본을 렌더가 열 때 걸던 ZIP 상한(항목 수·풀린 크기)을 그대로 건다: 넘으면 레코드 어댑터로
+  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES || total > MAX_DECOMPRESS_SIZE) return null
+  return { hwpx: zip, warnings: conv.warnings.map(w => w.message) }
 }
 
 /**

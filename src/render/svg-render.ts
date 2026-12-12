@@ -990,7 +990,6 @@ const SVG_FONT_FAMILY = `'HCR Batang','함초롬바탕','Hancom Batang',AppleMyu
  * 합성 조판(없으면 그 구역 생략); 렌더 가능한 구역이 하나도 없으면 KordocError.
  */
 async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: RenderSvgOptions): Promise<InternalRender> {
-  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
   // 압축폭탄 가드 — 파서 진입점과 동일하게 압축해제 전 central directory 선언 크기를 검사한다.
   // 렌더 이미지 캡은 f.async 로 엔트리를 전량 압축해제한 뒤에야 크기를 보므로, 단일 BinData
   // 압축폭탄(수 GB 선언)이 캡을 우회해 OOM 을 유발하던 것을 원천 차단한다 (reflow-1).
@@ -1004,6 +1003,12 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
   } catch {
     throw new KordocError("HWPX(ZIP) 형식이 아닙니다 — 렌더는 HWPX만 지원")
   }
+  return renderHwpxZip(zip, options)
+}
+
+/** 연 HWPX ZIP(또는 묶지 않은 HWP 변환본 파트, 상한은 만든 쪽이 건다) → 구역 조판 */
+async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<InternalRender> {
+  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
   // 암호 HWPX — 구역이 AES 로 암호화돼 있어 그대로 읽으면 XML 파싱 오류가 났다. 암호가 있으면 파서처럼 제자리 복호, 없으면 안내
   const manifestFile = zip.file("META-INF/manifest.xml")
   const manifestXml = manifestFile ? await readZipEntry(manifestFile, "text") : ""
@@ -1263,4 +1268,9 @@ export async function renderHwpxPages(
 ): Promise<HwpxPagesResult> {
   const r = await renderHwpxInternal(input, options)
   return assemblePageSvgs(r, "hwpx", select)
+}
+
+/** 묶지 않은 HWPX 파트(HWP 변환본)를 renderHwpxPages 처럼 그린다 */
+export async function renderHwpxZipPages(zip: JSZip, options?: RenderSvgOptions, select?: Set<number> | ((pageCount: number) => Set<number>)): Promise<HwpxPagesResult> {
+  return assemblePageSvgs(await renderHwpxZip(zip, options), "hwpx", select)
 }
