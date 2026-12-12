@@ -262,7 +262,7 @@ export function registerGenerateTools(mcp: McpServer): void {
         const fontWarns = gongmun?.fonts ? unknownFontWarnings(gongmun.fonts) : []
         if (gongmun) fontWarns.push(...incompatibleGongmunWarnings(gongmun))
         if (gongmun) fontWarns.push(...gongmunLintWarnings(markdown, 5, { refEnDash: gongmun.preset === "gwangjin" }))
-        // 개조식 문체 검수 — 보고서·계획서·개조식 프리셋만 (기안문 경어체 등에는 미적용)
+        // 개조식 문체 검수: 보고서·계획서·개조식·업무보고 프리셋만 (기안문 경어체 등에는 미적용)
         if (gongmun && usesGaejosikMunche(gongmun.preset)) fontWarns.push(...muncheLintWarnings(markdown, 5))
         // 윤문(AI 문체)·구성(논리 구조) — 구성은 보고서·계획서 계열만
         if (gongmun) fontWarns.push(...slopLintWarnings(markdown, 5))

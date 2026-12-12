@@ -73,7 +73,7 @@ describe("개조식 문체 검수 — 길이·리드문", () => {
 
 describe("개조식 문체 검수 — 적용 범위·오탐 가드", () => {
   it("개조식 문체를 쓰는 프리셋만 대상", () => {
-    for (const p of ["gaejosik", "report", "plan", "개조식", "보고서", "계획서"]) {
+    for (const p of ["gaejosik", "report", "plan", "개조식", "보고서", "계획서", "ministry", "업무보고"]) {
       assert.equal(usesGaejosikMunche(p), true, p)
     }
     // 기안문·시행문은 경어 종결, 통지·회의록·보도자료는 문체 관행이 다르다
