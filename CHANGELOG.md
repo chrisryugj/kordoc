@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 서식 보존 가리기에 남길 글(`keep`): CLI `redact --keep <글>`(여러 번), MCP `redact_document` 의 `keep`, 라이브러리 `redactText`·`redactMarkdown` 의 `keep`(결과 `kept`)과 비교 함수 `redactKeepMatcher`. 걸린 글이 남길 글과 같거나(띄어쓰기·하이픈·점·괄호·영문 대소문자 무시, 탐지와 같은 정규화, 마크다운 표지·폭 없는 글자는 빼고) 그 안에 낱말째 들어 있으면 처음부터 가리지 않고, 글자 일부만 겹치면 가린다(전자우편·IP 모양은 구분 글자도 값으로 본다). 본문·표·머리말·미리보기 글·재검사가 같은 기준이고, 문서 정보·메모의 작성자 칸은 남길 글이어도 가린다. `--json` 리포트의 `kept` 는 본문에서 남긴 곳 수. 1만 5천 줄 명부 + 남길 번호에서 "다 가린 뒤 `patch` 로 되살린 것"과 본문이 같다(기본·서식 그대로 parse 마크다운, section0.xml 바이트 같음. 다른 것은 패치가 다시 쓴 미리보기 글 꼴과 ZIP 폴더 항목). kordoc-ai 한글 가리기(남길 번호 있는 같은 명부)는 이것을 써서 14.8초·엔진과 자식 트리 최고 RSS 1,847~1,882MB → 5.8~6.0초·866~874MB(가린 뒤 다시 읽고 patch 로 되살리던 CLI 자식 셋이 빠짐)
+
 ### Fixed
 
 - HWP 읽기(`parse`·`layoutDocument`): cfb 라이브러리가 컨테이너를 열 때 섹터 사슬마다 바이트를 이어 붙여 파일 전체를 한 벌 더 복사했다(96MB HWP 에 약 96MB, 읽지 않는 스트림까지). 같은 디렉터리·경로·검사·실패를 만드는 읽기 전용 열기(`src/hwp5/cfb-read.ts`)로 바꿔 스트림 바이트는 읽을 때 만들고, 섹터가 이어진 스트림은 입력의 보기로 준다(쓰기가 필요한 패치·가리기 경로는 라이브러리 그대로). 96MB HWP(입력은 파일 Buffer + ArrayBuffer 사본, 3번): `layoutDocument` 최고 RSS 554~560 → 462~480MB·끝난 뒤 566~575 → 457~459MB, `parse` 최고 1,007~1,039 → 914~924MB·끝난 뒤 1,022~1,053 → 925~936MB. 코퍼스 CFB 1,722건에서 라이브러리와 항목·경로·바이트·오류가 같고(머리·FAT·디렉터리 쪽 바이트를 바꾼 변형 17,217건 포함. 라이브러리도 메모리가 끝없이 느는 변형 1건은 양쪽 같게 멈추지 않음), 코퍼스 parse·렌더 해시가 같다
@@ -49,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python SDK Windows: quit 로 스스로 끝난 워커의 자식을 끄지 않았다(`taskkill /T` 는 끝난 워커의 자식을 찾지 못한다, 코드상). 워커를 작업 개체에 넣어 그 자식까지 작업째 끄고, 핸들이 닫히면(SDK 프로세스가 끝날 때 포함) 작업 안 프로세스가 끝나게 둔다(KILL_ON_JOB_CLOSE). 못 쓰면 종전처럼 `taskkill /T`
 - Java SDK: `kill()` 이 강제 종료한 프로세스의 회수를 상한 없이 기다려, 강제 종료에도 끝나지 않는 프로세스(디스크 대기 등)면 close·제한 시간 정리가 멈췄다(코드상). 3초까지만 기다리고 돌아온다(그 워커는 살아 있는 채 버리고 자리는 새 워커를 띄운다). 시험은 끝나지 않는 가짜 프로세스로
 
+- PDF 엔진: 문서마다 wasm 인스턴스를 새로 만들고 버렸는데, 버린 인스턴스의 메모리는 GC 가 거둘 때까지 남고 JS 힙을 거의 쓰지 않는 PDF 는 GC 를 부르지 않았다. 폼 사슬 PDF(인스턴스 하나 740MB) 넷을 잇달아 읽으면 RSS 956 → 1,694 → 2,432 → 3,169MB, 시험 파일 `pdf-review50-limits` 가 혼자 3.46초에 3,257MB 를 넘었다(엔진 일 상한은 문서마다 걸렸다). 닫은 문서의 인스턴스를 다음 문서가 이어 쓴다: 64MB 아래로 쓴 것은 두고, 그보다 큰 것은 약한 참조로 GC 가 거두기 전까지만(큰 것을 계속 두면 쉬지 않고 읽는 벤치의 최고 RSS 가 1.8 → 2.4GB 로 올랐다). 같은 PDF 넷은 959MB 그대로, 시험 파일은 최고 1,165MB. 풀린 크기 상한 횟수는 열 때 값을 빼서 계산해 앞 문서 몫을 물려받지 않는다. XML 엔진(xml-flat)도 버린 큰 인스턴스를 같은 방식으로 이어 쓴다
+- 서식 보존 가리기: HWP 가리기와 삽입 OLE 개체 재검사가 컨테이너를 cfb 라이브러리로 그대로 열어, 섹터 사슬이 순환하는 입력이면 끝없이 돌았다. 라이브러리 전에 `assertCfbLibraryInput` 으로 거른다(HWP 는 이유를 적은 오류, OLE 개체는 원시 글 조각만 훑기)
+
 ### Changed
 
 - 내부 정리(동작 같음): 1,200줄 넘는 소스를 역할별로 나눴다. `src/table/builder.ts` 1,276줄 → 표 빌더(`builder.ts`)·마크다운 변환(`markdown.ts`)·출력 글 이스케이프(`md-escape.ts`). `src/pdf/table-parts.ts` 1,274줄 → 쪽 넘김 판정(`table-parts.ts`)·두 조각 잇기(`part-join.ts`)·글 이어짐 판정(`part-continuation.ts`). `src/pdf/cluster-detector.ts` 1,481줄 → 감지 흐름(`cluster-detector.ts`)·행과 열 판정(`cluster-rows.ts`)·표 세우기(`cluster-build.ts`). `src/ocr/line-split.ts` 1,368줄 → 행 밴드·잉크 경계(`line-split.ts`)·잉크 통계(`ink.ts`)·글리프 모양(`glyph-shapes.ts`)·체크 칸(`checkbox-frames.ts`). `src/render/reflow.ts` 1,377줄 → 세로 흐름(`reflow.ts`)·문단 줄 나눔(`reflow-para.ts`)·글자 폭(`reflow-glyph.ts`). `src/roundtrip/hwp5-patch.ts` 1,456줄 → 스캔·패치 흐름(`hwp5-patch.ts`)·편집 대응(`hwp5-edit-map.ts`)·수정 적용(`hwp5-edit-apply.ts`). `src/pdf/page-blocks.ts` 1,563줄 → 쪽 흐름(`page-blocks.ts`)·격자 쪽 블록(`page-grid-blocks.ts`)·표 블록 도우미(`page-table-blocks.ts`)·fallback(`page-fallback.ts`). `src/ocr/engine.ts` 1,533줄 → 엔진 클래스(`engine.ts`)·타입과 문턱값(`engine-params.ts`)·CTC 디코드(`engine-decode.ts`)·행 표지(`row-marks.ts`)·숫자 다시 읽기(`number-reread.ts`)·모델 읽기(`engine-load.ts`). `src/pdf/parser.ts` 843줄은 PDF 열기·메타데이터를 `document-info.ts` 로 옮겨 791줄. 옮긴 코드는 글자 그대로이고 원래 경로에서 같은 이름을 다시 내보낸다
@@ -61,6 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 패치: 같은 교체 구역을 두 번 압축하던 것을 한 번으로, CRC-32 는 `zlib.crc32` 로. 글만 고친 섹션의 무결성 검사는 태그가 그대로이고 고친 글이 올바른 글자 데이터면 DOM 엄격 파싱을 건너뜀(의심스러우면 예전처럼 엄격 파싱).
   - 1만 5천 줄 명부(가림 3만 건) CLI `redact --rules=phone,name,address`: 5.75초 → 4.2초, 최고 RSS 1,260MB → 1,110~1,210MB. 남길 번호 하나를 되살리는 CLI `patch`: 4.4초 → 3.9초, 1,495MB → 1,325MB. 코퍼스 4,157개 `redactDocument` 합계 577초 → 453초.
   - 남은 몫은 파서다: 33MB 구역 하나의 HWPX 파싱이 0.8초·최고 RSS 885MB(DOM)라, 가리기는 원본·결과 두 번(결과 재파싱 교차 검증), 패치는 원본 keep·visual·결과 세 번 파싱한다.
+- 큰 HWPX 구역 파싱과 가리기의 메모리·시간. 출력은 그대로다: 코퍼스 HWPX·HWP·PDF·DOCX·XLSX·PPTX·XLS·HWPML 6,273개 parse 결과(마크다운·블록·경고·그림) 지문 같음, HWPX·HWP 4,157개 × 규칙 10종 `redactDocument` 지문 같음, suite score·formats·roundtrip·text·table 문서별 하락 0.
+  - DOM: 속성은 연산 열 자리만 두고 읽을 때 원문에서 바로 꺼낸다(고치거나 목록을 달라면 그때 짓는다). 요소 이름은 원문 자리를 맞대어 한 문자열을 함께 쓰고, 자식 배열은 미리 센 수만큼 잡는다(빈 배열에 넣으면 자식 하나에 17칸). 13자 넘는 글은 원문과 끊은 사본으로 둬서, 블록에 든 칸 글 조각이 DOM 을 버린 뒤에도 구역 원문(66MB)을 놓지 못하던 것이 없다. 1만 5천 줄 명부 구역: DOM 짓기 0.58초·힙 +240MB → 0.42초·+70MB.
+  - wasm XML 파서: 원문의 UTF-8 길이를 먼저 세어 한 번만 잡고(3배를 다시 잡던 것), 연산 열을 입력 길이의 1/3 로 미리 잡아 두 배로 늘리며 옮기지 않으며, 같은 속성 찾기는 짧은 목록으로(요소마다 해시 집합).
+  - ZIP: Deflate 엔트리는 zlib 으로 한 번에 풀고(선언 크기와 다르거나 깨지면 예전 JSZip 길), 4MB 넘는 글은 조각마다 풀어 V8 힙 문자열로 만든다(맥은 놓은 큰 malloc 자리도 RSS 에 넣는다).
+  - 삭제 표지 없는 구역은 삭제 구간 짝 찾기를 건너뛰고, source-map 은 속성 이름마다 정규식을 한 번만 짓는다.
+  - 가리기: 원본·결과 parse 는 쪽별 마크다운을 짓지 않고, 재검사는 결과 파일에서 푼 엔트리가 가리기가 쓴 바이트와 크기·CRC 로 맞으면 가리기가 적어 둔 글을 쓴다(다시 UTF-8 로 읽지 않음, 결과 재파싱도 맞춰 본 글만). 재검사 리터럴 훑기는 태그 걷기·엔티티 풀기를 한 번에(66MB 글 여섯 벌), `normalizeForDetect` 는 바꿀 글자가 없으면 글자마다 잇지 않는다.
+  - CLI `parse`(명부): 1.37초·824MB → 1.13초·565MB. CLI `redact --rules=phone,name,address`(명부, 부하 4~5 인 같은 기계에서 번갈아 3번): 4.48~4.53초·1,191~1,201MB → 3.37~3.52초·886~956MB. 코퍼스 4,157개 `redactDocument` 합계 503.6초 → 489.7초. `node --optimize-for-size` 로 띄우면 602~649MB·4.2초(kordoc-ai 가 가리기 자식을 이렇게 띄운다).
 
 ## [4.25.82] - 2026-12-13
 
