@@ -1083,7 +1083,8 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
           walk(child, depth + 1)
           if (script && linkRanges.length === nLinks && openFields.length === nOpen && runHasOnlyText(child)) {
             const added = text.slice(start)
-            if (added && !/[\x1E\n$]/.test(added)) text = text.slice(0, start) + wrapScript(added, script)
+            // 글만 든 run 의 $ 는 리터럴(\$)이라 감싸도 된다(수식은 글만 든 run 이 아니다). 종전엔 $ 가 든 첨자 글을 감싸지 않아 "x<sup>\$a\$</sup>" 가 "x\$a\$"
+            if (added && !/[\x1E\n]/.test(added)) text = text.slice(0, start) + wrapScript(added, script)
           }
           break
         }

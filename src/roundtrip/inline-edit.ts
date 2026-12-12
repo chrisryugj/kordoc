@@ -117,8 +117,21 @@ const SUP_OPEN = "\uFDD0", SUP_CLOSE = "\uFDD1", SUB_OPEN = "\uFDD2", SUB_CLOSE 
  * 모양이라 원문 글에 태그가 없다(파서가 IR 글에 넣는 표기)
  */
 export function styledInline(text: string): { plain: string; segs: string[]; flags: number[] } {
-  const marked = text.replace(/(\\*)<(\/?)(sup|sub)>/g, (m, bs: string, close: string, tag: string) =>
-    bs.length % 2 ? m : bs + (tag === "sup" ? (close ? SUP_CLOSE : SUP_OPEN) : (close ? SUB_CLOSE : SUB_OPEN)))
+  // 짝이 맞는 표지만 첨자로: 닫는 표지는 가장 가까운 같은 이름의 여는 표지와 짝짓고, 짝 없는 표지는 글자로 둔다(생성기와 같다).
+  // 종전엔 닫히지 않은 <sup> 이 문단 끝까지 위첨자였다
+  const tags = [...text.matchAll(/(\\*)<(\/?)(sup|sub)>/g)].filter(m => m[1].length % 2 === 0)
+  const paired = new Set<number>(), open: number[] = []
+  tags.forEach((m, k) => {
+    if (!m[2]) { open.push(k); return }
+    let at = open.length - 1
+    while (at >= 0 && tags[open[at]][3] !== m[3]) at--
+    if (at < 0) return
+    paired.add(open[at]).add(k)
+    open.splice(at, 1)
+  })
+  const pairedAt = new Set([...paired].map(k => tags[k].index! + tags[k][1].length))
+  const marked = text.replace(/(\\*)<(\/?)(sup|sub)>/g, (m, bs: string, close: string, tag: string, at: number) =>
+    bs.length % 2 || !pairedAt.has(at + bs.length) ? m : bs + (tag === "sup" ? (close ? SUP_CLOSE : SUP_OPEN) : (close ? SUB_CLOSE : SUB_OPEN)))
   const em = parseEmphasis(marked)
   const segs: string[] = [], flags: number[] = []
   let script = 0
