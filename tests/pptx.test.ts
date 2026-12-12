@@ -264,6 +264,19 @@ describe("PPTX 파서", () => {
     assert.equal(result.blocks.find(b => b.quote)?.text, "발표자 노트:\n\n- 가\n- 나")
   })
 
+  it('show="false"인 슬라이드의 제목과 노트는 제외하고 원래 쪽 번호는 유지한다', async () => {
+    const result = await parse(await createPptx([
+      { xml: slide(sp("title", para("첫 장")), ' show="true"') },
+      { xml: slide(sp("title", para("숨긴 장")), ' show="false"'), notesXml: para("숨긴 노트") },
+      { xml: slide(sp("title", para("끝 장")), ' show="1"') },
+    ]))
+    assert.ok(result.success)
+    assert.doesNotMatch(result.markdown, /숨긴/)
+    assert.deepEqual(result.outline?.map(h => [h.text, h.pageNumber]), [["첫 장", 1], ["끝 장", 3]])
+    assert.equal(result.pageCount, 3)
+    assert.deepEqual(result.warnings?.filter(w => w.code === "HIDDEN_TEXT_FILTERED").map(w => w.page), [2])
+  })
+
   it("숨긴 슬라이드는 쪽 번호를 지키며 건너뛰고 경고한다", async () => {
     const buffer = await createPptx([
       { xml: slide(sp("title", para("공개 장"))) },
