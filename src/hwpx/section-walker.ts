@@ -665,7 +665,7 @@ function walkParagraphChildren(
         const sink = objs.flatMap(c => {
           const chart = (c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "chart"
           const ref = c.getAttribute(chart ? "chartIDRef" : "binaryItemIDRef") ?? ""
-          const found = chart ? ctx.shared.charts?.get(ref) : ctx.shared.oles?.get(ref)
+          const found = ctx.shared.objectBlocks?.(chart, ref)
           return found?.length && claimObject(ctx, chart ? "차트" : "OLE 개체", ref, c) ? found : []
         }).map(b => ({ ...b, pageNumber: ctx.page }))
         if (sink.length) {

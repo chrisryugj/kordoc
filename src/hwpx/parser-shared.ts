@@ -142,10 +142,9 @@ export interface SectionShared {
   tocTexts: Set<string>
   /** 메모(fieldBegin type=MEMO) — 문서 순서 (#180). seen 은 같은 문단을 두 번 읽을 때 겹치지 않게 */
   memos: { list: MemoNote[]; seen: WeakSet<Element> }
-  /** 차트 파트(chartIDRef, 예: "Chart/chart1.xml") → 표 블록 — 파서가 섹션을 걷기 전에 읽어 둔다(탐색기는 zip 에 닿지 않는다) */
-  charts?: Map<string, IRBlock[]>
-  /** OLE 개체(binaryItemIDRef, 예: "ole1") → 차트·엑셀 개체 표 블록 — 차트와 같이 파서가 미리 읽어 둔다 */
-  oles?: Map<string, IRBlock[]>
+  /** 차트 파트(chart, chartIDRef 예: "Chart/chart1.xml")·OLE 개체(binaryItemIDRef 예: "ole1") → 차트·엑셀 개체 표 블록. 원본은 파서가
+   *  섹션을 걷기 전에 읽어 두고(탐색기는 zip 에 닿지 않는다) 표는 탐색기가 개체를 만난 차례에 만든다(예산을 본문 차례대로) */
+  objectBlocks?: (chart: boolean, ref: string) => IRBlock[] | undefined
   /** 차트·OLE 개체 참조(종류 + chartIDRef·binaryItemIDRef) → 처음 그 표를 낸 요소 (claimObject) */
   objFirst?: Map<string, { first: Element; warned: boolean }>
   /** 깊이 상한으로 글을 버렸다고 이미 알렸나 (warnDepthCut) */

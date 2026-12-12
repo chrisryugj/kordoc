@@ -47,6 +47,9 @@ export interface SheetTextBudget {
   cells?: TableCellBudget
 }
 
+/** 시트 글자 예산에 걸린 시트 경고에 드는 글. OLE 엑셀 개체가 이 경고를 바깥 문서로 옮길 때 찾는다 */
+export const SHEET_TEXT_CUT = "통합 문서 표 글자 예산"
+
 /** 표 칸 예산에 걸린 시트 경고의 끝 글. 그 시트의 칸 글 문단을 골라 쓰는 곳(OLE 엑셀 개체)이 이 글로 찾는다 */
 export const SHEET_TABLE_REFUSED = "표 대신 칸 글을 문단으로 냈습니다"
 
@@ -127,7 +130,7 @@ export function sheetToBlocks(
     if (kept < keepRows.length) {
       warnings.push({
         page: sheetIndex + 1,
-        message: `시트 "${sheetName}": 통합 문서 표 글자 예산(${MAX_SHEET_TEXT.toLocaleString("en-US")}자)을 넘어 ${keepRows.length}행 가운데 앞 ${kept}행만 표로 냈습니다`,
+        message: `시트 "${sheetName}": ${SHEET_TEXT_CUT}(${MAX_SHEET_TEXT.toLocaleString("en-US")}자)을 넘어 ${keepRows.length}행 가운데 앞 ${kept}행만 표로 냈습니다`,
         code: "PARTIAL_PARSE",
       })
       textBudget.left = 0

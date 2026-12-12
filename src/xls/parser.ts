@@ -255,12 +255,14 @@ export async function parseXlsDocument(buffer: ArrayBuffer, options?: ParseOptio
 
 /**
  * 동기판: HWP 문서 안 엑셀 개체(OLE)처럼 동기 파서 안에서 읽을 때.
- * tableCells 는 바깥 문서의 표 칸 예산: 주면 시트 표가 그 예산을 함께 쓴다(없으면 통합 문서마다 새 예산)
+ * tableCells 는 바깥 문서의 표 칸 예산: 주면 시트 표가 그 예산을 함께 쓴다(없으면 통합 문서마다 새 예산).
+ * sheetText 는 바깥 문서의 시트 글자 예산: 주면 그 남은 양을 함께 쓴다(없으면 통합 문서마다 1,600만 자)
  */
 export function parseXlsDocumentSync(
   buffer: ArrayBuffer | Uint8Array,
   options?: ParseOptions,
   tableCells?: TableCellBudget,
+  sheetText?: SheetTextBudget,
 ): InternalParseResult {
   const buf = buffer instanceof Uint8Array ? Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength) : Buffer.from(buffer)
 
@@ -339,7 +341,9 @@ export function parseXlsDocumentSync(
   // 6. 각 시트 처리
   const allBlocks: IRBlock[] = []
   const memos: MemoNote[] = []
-  const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT, cells: tableCells }
+  // 바깥 문서가 준 글자 예산(OLE 엑셀 개체)이 있으면 그것을 같이 쓴다
+  const textBudget: SheetTextBudget = sheetText ?? { left: MAX_SHEET_TEXT }
+  textBudget.cells ??= tableCells
   const readBofs = new Map<number, string>() // 읽은 시트 BOF 레코드 순번 → 처음 읽은 시트 이름
   for (let i = 0; i < totalSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue

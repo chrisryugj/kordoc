@@ -20,6 +20,7 @@ import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-bound
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
 import { oleObjectBlocks } from "./ole-chart.js"
+import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 
 export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type Hwp5DocState } from "./body.js"
 
@@ -245,10 +246,12 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   let bins: Map<number, { data: Buffer; name: string }> | undefined
   const charts = new Map<number, IRBlock[]>()
   // charts 옵션을 켰을 때만(차트·엑셀 개체). 원본 표 구조 모드(layoutTables "keep", 패치·양식)는 내지 않는다 — 표 서수가 원본 표와 어긋난다
+  // 엑셀 개체 시트 글자 예산은 문서 하나에 하나(개체마다 새로 잡으면 개체 수만큼 곱해진다)
+  const sheetText: SheetTextBudget = { left: MAX_SHEET_TEXT, cells: doc.tableBudget }
   if (options?.charts && options.layoutTables !== "keep") doc.oleBlocks = storageId => {
     if (!charts.has(storageId)) {
       bins ??= readHwp5BinData(c)
-      charts.set(storageId, oleObjectBlocks(bins.get(storageId)?.data, warnings, doc.tableBudget))
+      charts.set(storageId, oleObjectBlocks(bins.get(storageId)?.data, warnings, doc.tableBudget, sheetText))
     }
     return charts.get(storageId)!
   }
