@@ -28,6 +28,9 @@ test("Claude ships the skill alone and Codex keeps its local MCP server", () => 
   assert.notEqual(join(root, claude), join(root, codex))
   assert.equal(existsSync(join(root, claude, ".mcp.json")), false)
   assert.equal(json(claude + "/.claude-plugin/plugin.json").mcpServers, undefined)
+  const instructions = readFileSync(join(root, claude, "skills/kordoc/SKILL.md"), "utf8")
+  assert.doesNotMatch(instructions, /kordoc@[^\s]+\s+(?:setup|mcp)\b|\bMCP\b/i)
+  assert.doesNotMatch(json(claude + "/.claude-plugin/plugin.json").description, /\bMCP\b/i)
   const manifest = json(codex + "/.codex-plugin/plugin.json")
   const server = json(join(codex, manifest.mcpServers)).mcpServers.kordoc
   assert.equal(server.command, "npx")
