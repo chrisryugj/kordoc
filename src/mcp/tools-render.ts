@@ -54,6 +54,7 @@ export function registerRenderTools(mcp: McpServer): void {
           }
           const { rasterizeSvg } = await import("../render/rasterize.js")
           const raster = await rasterizeSvg(result.svg, result.width, result.height, max_width_px ? { maxWidthPx: max_width_px } : undefined)
+          for (const w of raster.warnings ?? []) summary.push(`⚠️ ${w}`)
           if (outPath) {
             await mkdir(dirname(outPath), { recursive: true })
             await writeOutputFile(outPath, raster.png)

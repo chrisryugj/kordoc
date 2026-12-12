@@ -280,13 +280,17 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
       assets.push({ format: "html", data: renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs }), mimeType: "text/html" })
       break
     case "png":
-    case "jpeg":
+    case "jpeg": {
+      // 쪽 안 SVG 그림은 문서에 한 번 미리 래스터한다(못 그린 그림은 빼고 장면 경고로)
+      const svgImages = new Map<string, string>()
       for (const n of pageNos) {
         const p = sizeOf(n)
-        const r = await rasterizePageSvg(pageSvgs.get(n)!, p.width, p.height, { format: options.format, maxWidthPx: options.maxWidthPx, quality: options.quality })
+        const r = await rasterizePageSvg(pageSvgs.get(n)!, p.width, p.height, { format: options.format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
+        if (r.warnings) scene.warnings.push(...r.warnings.map(w => `${n}쪽: ${w}`))
         assets.push({ format: options.format, page: n, data: r.data, width: r.widthPx, height: r.heightPx, scale: r.scale, mimeType: r.mimeType })
       }
       break
+    }
     case "pdf": {
       const html = renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs })
       assets.push({ format: "pdf", data: await renderHtmlToPdf(html, { browserExecutablePath: options.browserExecutablePath }), mimeType: "application/pdf" })

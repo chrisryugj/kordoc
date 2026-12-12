@@ -62,10 +62,12 @@ export async function extractRenderedRegions(input: RenderInput, options: Extrac
   if (byPage.size === 0) return []
   const sharp = await loadSharp()
   const out: RegionAsset[] = []
+  // 쪽 안 SVG 그림은 문서에 한 번 미리 래스터한다(시간 상한에 걸린 그림은 빼고 그린다)
+  const svgImages = new Map<string, string>()
   for (const [page, items] of [...byPage.entries()].sort((a, b) => a[0] - b[0])) {
     const meta = scene.pages.find(p => p.page === page)
     if (!meta) throw new KordocError(`페이지 ${page} 메타 없음`)
-    const raster = await rasterizePageSvg(pageSvgs.get(page)!, meta.width, meta.height, { format, maxWidthPx: options.maxWidthPx, quality: options.quality })
+    const raster = await rasterizePageSvg(pageSvgs.get(page)!, meta.width, meta.height, { format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
     for (const { region, bbox } of items) {
       const rect = cropRect(bbox, raster.scale, raster.widthPx, raster.heightPx, options.paddingPt ?? 0)
       const pipeline = sharp(raster.data).extract(rect)
