@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import functools
 import json
 import os
 import signal
@@ -67,12 +69,77 @@ def _descendants(pid: int) -> list[int]:
     return found
 
 
-def _kill_tree(pid: int, rest: list[int] | None = None) -> None:
+class _JobLimits(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION (Windows). 64비트 144바이트, 32비트 112바이트"""
+
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32), ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+        ("IoCounters", ctypes.c_uint64 * 6),
+        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_PROCESS_SET_QUOTA_AND_TERMINATE = 0x0100 | 0x0001
+
+
+@functools.cache
+def _kernel32() -> Any:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    handle = ctypes.c_void_p  # 핸들은 포인터 크기 — 기본 int 반환형이면 64비트에서 잘린다
+    k.CreateJobObjectW.restype, k.CreateJobObjectW.argtypes = handle, (ctypes.c_void_p, ctypes.c_wchar_p)
+    k.OpenProcess.restype, k.OpenProcess.argtypes = handle, (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+    k.SetInformationJobObject.argtypes = (handle, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+    k.AssignProcessToJobObject.argtypes = (handle, handle)
+    k.TerminateJobObject.argtypes = (handle, ctypes.c_uint)
+    k.CloseHandle.argtypes = (handle,)
+    return k
+
+
+def _job_for(pid: int, k: Any = None) -> Any:
+    """Windows: pid 를 새 작업 개체에 넣고 그 핸들을 돌려준다(못 하면 None — taskkill 로 끈다). 워커가 띄운 자식도 작업에 따라
+    들어와, 워커가 quit 로 스스로 끝난 뒤에도 남은 자식을 끌 수 있다(taskkill /T 는 끝난 워커의 자식을 찾지 못해 종전엔 남았다).
+    핸들이 닫히면(이 프로세스가 끝날 때 포함) 작업 안 프로세스가 모두 끝난다(KILL_ON_JOB_CLOSE)"""
+    k = k or _kernel32()
+    job = k.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    limits = _JobLimits()
+    limits.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    proc = None
+    try:
+        proc = k.OpenProcess(_PROCESS_SET_QUOTA_AND_TERMINATE, False, pid)
+        if (k.SetInformationJobObject(job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits))
+                and proc and k.AssignProcessToJobObject(job, proc)):
+            return job
+    finally:
+        if proc:
+            k.CloseHandle(proc)
+    k.CloseHandle(job)
+    return None
+
+
+def _end_job(job: Any, k: Any = None) -> None:
+    """작업 안 프로세스(워커와 그 자손)를 모두 끄고 핸들을 닫는다"""
+    k = k or _kernel32()
+    k.TerminateJobObject(job, 1)
+    k.CloseHandle(job)
+
+
+def _kill_tree(pid: int, rest: list[int] | None = None, job: Any = None) -> None:
     """워커와 그 자손을 끈다. 워커 아래 실행기가 자식을 새 세션으로 띄워도(샌드박스) 남지 않게 자손 목록을 먼저 잡는다
     (워커가 끝나면 자손이 고아가 되어 찾을 수 없다. 그때는 끝나기 전에 잡은 rest 를 준다). 회수 전이거나 막 회수한 직후에만 부른다.
-    오래 지나면 그 pid·그룹 id 를 다른 프로세스가 받았을 수 있다"""
+    오래 지나면 그 pid·그룹 id 를 다른 프로세스가 받았을 수 있다. Windows 는 작업 개체(job)째 끄고, 없으면 살아 있는 워커만
+    taskkill /T 로 끈다"""
     if os.name == "nt":
-        if rest is None:
+        if job is not None:
+            _end_job(job)
+        elif rest is None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
         return
     if rest is None:
@@ -115,6 +182,8 @@ class Worker:
         self._pending = bytearray()
         #: 워커의 프로세스 그룹을 이미 껐다 — 오래 지나 그 id 를 다른 프로세스가 받았을 수 있어 되풀이하지 않는다
         self._group_ended = False
+        #: Windows 작업 개체 핸들(_job_for). 워커와 그 자손을 담는다
+        self._job: Any = None
 
     @property
     def pid(self) -> int | None:
@@ -137,6 +206,11 @@ class Worker:
                 env=_watch_env(self._config.environment()), limit=_READ_CHUNK * 4, **_GROUP)
         except OSError as e:
             raise KordocStartError(f"워커를 띄우지 못했습니다: {cmd[0]} {cmd[1]} — {e}") from e
+        if os.name == "nt":
+            try:
+                self._job = _job_for(self._proc.pid)  # 워커는 ready 전에 자식을 띄우지 않는다
+            except OSError:
+                self._job = None  # 작업 개체를 못 쓰면 taskkill /T 로 끈다
         self._stderr_task = asyncio.create_task(self._drain_stderr())
         try:
             await self._handshake()
@@ -270,7 +344,8 @@ class Worker:
         if proc is not None and proc.returncode is None:
             # 그룹 id 는 워커 pid 다(start_new_session). 회수 전이라 그 pid 를 다른 프로세스가 받지 않았다
             self._group_ended = True
-            await asyncio.to_thread(_kill_tree, proc.pid)
+            job, self._job = self._job, None
+            await asyncio.to_thread(_kill_tree, proc.pid, None, job)
             try:
                 proc.kill()
             except ProcessLookupError:
@@ -290,7 +365,8 @@ class Worker:
             # 스스로 끝난 워커(장애·quit): 워커가 띄운 자식은 고아가 되어 자손으로 안 보이고 그룹에만 남는다. 종전엔 아무것도 하지 않아
             # 자식이 남았다. 그룹에 프로세스가 남아 있는 동안 그 id(워커 pid)는 다른 프로세스가 받지 못해 그룹째 끄면 된다
             self._group_ended = True
-            await asyncio.to_thread(_kill_tree, proc.pid, [])
+            job, self._job = self._job, None
+            await asyncio.to_thread(_kill_tree, proc.pid, [], job)
         await self._finish_stderr()
 
     async def quit(self, timeout: float) -> None:
@@ -312,7 +388,8 @@ class Worker:
                     pass
                 else:
                     self._group_ended = True
-                    await asyncio.to_thread(_kill_tree, proc.pid, rest)  # 막 회수해 그룹 id 는 아직 이 워커 것이다
+                    job, self._job = self._job, None  # Windows: 워커가 끝난 뒤에도 작업에 남은 자식을 끈다
+                    await asyncio.to_thread(_kill_tree, proc.pid, rest, job)  # 막 회수해 그룹 id 는 아직 이 워커 것이다
         finally:
             await self.kill()
 

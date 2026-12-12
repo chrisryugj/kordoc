@@ -208,3 +208,57 @@ def test_bare_node_name_is_found_only_on_absolute_path_entries(tmp_path: Path, m
         KordocConfig(cli=str(FAULT_WORKER)).command()
     monkeypatch.setenv("PATH", f".:{real}")
     assert KordocConfig(node="node", cli=str(FAULT_WORKER)).command()[0] == os.path.join(real, "node")
+
+
+class _FakeKernel32:
+    """Windows kernel32 의 작업 개체 함수 흉내 — 부른 차례와 인자를 남긴다"""
+
+    def __init__(self, fail: str = "") -> None:
+        self.calls: list[tuple] = []
+        self.fail = fail
+
+    def __getattr__(self, name: str):
+        def call(*args):
+            self.calls.append((name, *args))
+            if name == self.fail:
+                return 0
+            return {"CreateJobObjectW": 11, "OpenProcess": 22}.get(name, 1)
+        return call
+
+
+def test_windows_job_holds_worker_and_its_children() -> None:
+    # Windows 는 quit 로 스스로 끝난 워커의 자식을 끄지 않았다(taskkill /T 는 끝난 워커의 자식을 찾지 못한다).
+    # 워커를 작업 개체에 넣으면 그 자식도 들어와, 워커가 끝난 뒤에도 작업째 끈다
+    import ctypes
+
+    from kordoc import _worker
+
+    assert ctypes.sizeof(_worker._JobLimits) == (144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112)
+    k = _FakeKernel32()
+    assert _worker._job_for(1234, k) == 11
+    names = [c[0] for c in k.calls]
+    assert names == ["CreateJobObjectW", "OpenProcess", "SetInformationJobObject", "AssignProcessToJobObject", "CloseHandle"]
+    assert k.calls[1][1:] == (0x0101, False, 1234)
+    assert k.calls[2][1:3] == (11, 9) and k.calls[2][4] == ctypes.sizeof(_worker._JobLimits)
+    assert k.calls[2][3]._obj.LimitFlags == 0x2000  # 핸들이 닫히면(부모가 끝날 때 포함) 작업 안 프로세스를 끈다
+    assert k.calls[4] == ("CloseHandle", 22)  # 프로세스 핸들만 닫는다
+    k = _FakeKernel32(fail="AssignProcessToJobObject")
+    assert _worker._job_for(1234, k) is None
+    assert ("CloseHandle", 11) in k.calls and ("CloseHandle", 22) in k.calls
+    k = _FakeKernel32()
+    _worker._end_job(11, k)
+    assert k.calls == [("TerminateJobObject", 11, 1), ("CloseHandle", 11)]
+
+
+def test_windows_kill_tree_ends_job_even_after_worker_quit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # quit 로 끝난 워커(rest=[])도 작업이 있으면 작업째 끈다. 종전 Windows 경로는 rest 가 있으면 아무것도 하지 않았다
+    from kordoc import _worker
+
+    ended: list[object] = []
+    monkeypatch.setattr(_worker, "_end_job", lambda job, k=None: ended.append(job))
+    monkeypatch.setattr(_worker.subprocess, "run", lambda *a, **kw: pytest.fail("작업이 있으면 taskkill 을 쓰지 않는다"))
+    monkeypatch.setattr(_worker.os, "name", "nt")
+    _worker._kill_tree(1234, [], job=11)
+    _worker._kill_tree(1234, None, job=12)
+    monkeypatch.undo()
+    assert ended == [11, 12]
