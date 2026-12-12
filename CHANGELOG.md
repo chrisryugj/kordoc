@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 래스터 렌더(`renderDocument` PNG·JPEG, `extractRenderedRegions`, MCP 렌더 PNG)의 SVG 그림: HWPX 안 SVG 그림(BinData/*.svg) 하나가 use 를 백만 번 펼치면(2KB) 쪽 래스터 전체가 "svgload_buffer: SVG rendering failed" 로 실패했고, 그리는 데 오래 걸리는 그림은 쪽마다 다시 그렸다(그림 하나 0.5초 안팎). 이제 쪽 SVG 안 SVG 그림(MIME 과 상관없이 바이트가 XML 인 그림)을 문서에 한 번 미리 PNG(긴 변 1,600px 안팎)로 바꾸고, 3초 안에 못 그리거나 그리기 오류면 그 그림만 빼고 장면 경고 "SVG 그림 하나를 그리지 못해 … 빼고 그렸습니다"로 알린다. 문서 하나의 SVG 그림 래스터 시간 합은 20초까지. SVG·HTML·PDF 출력은 그대로(그림을 SVG 로 싣는다). 코퍼스의 SVG 그림 문서(rhwp svg_picture_repro) PNG 는 눈으로 같다
 - `patchHwpx` 새 행: 칸에 `<br>` 이 있어 넘치는 줄을 견본 칸의 마지막 문단에 합치면 그 칸의 서식 조각을 버려 "30m<sup>2</sup><br>10<sub>3</sub>" 가 "30m2 103" 이 됐다(→ "30m<sup>2</sup> 10<sub>3</sub>"). 합친 문단에도 줄마다 서식 조각을 빈칸으로 이어 입히고, 못 입히면 "삽입 행 칸의 첨자·강조 서식을 글자 모양으로 만들지 못함" 으로 알린다
 - 패치 첨자 표지: 닫히지 않은 `<sup>`·`<sub>` 이 문단 끝까지 첨자였다("새 10<sup>4 원" → "새 10<sup>4 원</sup>"). 짝이 맞는 표지만 첨자로 보고 짝 없는 표지는 글자로 둔다(생성기와 같다 → "새 10\<sup>4 원"). HWPX 파서는 리터럴 `$` 가 든 첨자 글을 감싸지 않아 "x<sup>$a$</sup>" 를 넣은 패치·생성 결과를 다시 읽으면 첨자째 빠진 "x\$a\$" 였다. 글만 든 run 의 `$` 는 리터럴(`\$`)이라 감싼다(→ "x<sup>\$a\$</sup>", 수식 개체가 든 run 은 그대로 감싸지 않는다)
+- PDF 입력 훑기: 내용 스트림 꼴(FlateDecode 하나)이면 쓰지 않는 스트림까지 하나씩 64MB 까지 다 풀었다(`inflateSync`). 풀면 63MB 인 쓰지 않는 스트림 160개 든 9.8MB PDF 가 parse 3.76초·최고 RSS 543MB, 40개 든 2.5MB PDF 가 1.0초·607MB. 이제 훑기는 후보만 모으고 zlib 스트림으로 흘려 풀며 크기만 세고(풀린 바이트를 들지 않는다), 문서 하나에서 세는 양은 256MB 까지다(넘은 뒤 후보는 엔진의 풀린 크기 상한 64MB 에 맡긴다) → 0.27초·279MB, 0.31초·288MB. 이름 "/stream" 뒤 줄바꿈을 스트림 낱말로 보아 그 뒤를 스트림 본문으로 건너뛰던 것도 고쳐 그 뒤 깊은 사전을 덮는다
 
 ### Changed
 

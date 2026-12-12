@@ -7,7 +7,7 @@
  * 결과는 호출마다 두 버퍼(f64·바이트)에 담긴다(rust/hayro-pdf/src/lib.rs) — 다음 호출 전에 복사해 둔다.
  */
 
-import { guardPdfInput, type PdfInputGuard } from "./input-guard.js"
+import { guardPdfInput, checkContentBombs, type PdfInputGuard } from "./input-guard.js"
 
 interface Engine {
   memory: WebAssembly.Memory
@@ -138,20 +138,27 @@ export class HayroOpenError extends Error {
 export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<HayroDoc> {
   const mod = await module()
   const src = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
-  let guard: PdfInputGuard | undefined
-  /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
-  const start = (): { w: Engine; rc: number } => {
+  /** 새 인스턴스에 입력 사본을 싣는다 */
+  const load = (): { w: Engine; p: number; copy: Uint8Array } => {
     const w = new WebAssembly.Instance(mod).exports as unknown as Engine
     // 포인터·길이는 u32: 메모리가 2GB 를 넘으면 i32 로 음수가 되므로 >>> 0 으로 읽는다
     const p = w.alloc(src.length) >>> 0
     const copy = new Uint8Array(w.memory.buffer, p, src.length)
     copy.set(src)
-    // 엔진 사본을 제자리에서 고친다(너무 깊은 겹침·내용 스트림 압축 폭탄). 다시 열 때는 고친 자리만 다시 쓴다
-    if (!guard) guard = guardPdfInput(copy)
-    else for (const [at, bytes] of guard.edits) copy.set(bytes, at)
+    return { w, p, copy }
+  }
+  // 엔진 사본을 제자리에서 고친다(너무 깊은 겹침·내용 스트림 압축 폭탄). 폭탄 후보는 zlib 스레드에서 흘려 풀며 센다(그동안 이
+  // 인스턴스는 부르지 않아 메모리가 그대로다). 다시 열 때는 고친 자리만 다시 쓴다
+  const loaded = load()
+  const guard: PdfInputGuard = guardPdfInput(loaded.copy)
+  await checkContentBombs(loaded.copy, guard)
+  /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
+  const start = (): { w: Engine; rc: number } => {
+    const { w, p, copy } = load()
+    for (const [at, bytes] of guard.edits) copy.set(bytes, at)
     return { w, rc: w.open(p, src.length) }
   }
-  const first = start()
+  const first = { w: loaded.w, rc: loaded.w.open(loaded.p, src.length) }
   if (first.rc !== 0) throw new HayroOpenError(first.rc === 2 ? "password" : first.rc === 3 ? "encryption" : "invalid")
   let w: Engine = first.w
   let alive = true, broken = false, reopens = 0, bigTraps = 0
@@ -205,7 +212,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     }),
     info: () => call(() => { w.info(); return JSON.parse(text() || "{}") as Record<string, string> }),
     links: page => call(() => { w.links(page); return JSON.parse(text() || "[]") as HayroLink[] }),
-    inputGuard: { deepValues: guard!.deepValues, contentBombs: guard!.contentBombs, edits: guard!.edits },
+    inputGuard: { deepValues: guard.deepValues, contentBombs: guard.contentBombs, edits: guard.edits },
     openDecodeLimits: first.w.decode_limits(),
     close: () => { alive = false },
   }

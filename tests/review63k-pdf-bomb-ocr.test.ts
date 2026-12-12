@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
 import { createDeflate, deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { guardedCopy } from "../src/pdf/hayro.js"
-import { guardPdfInput } from "../src/pdf/input-guard.js"
+import { guardPdfInput, checkContentBombs } from "../src/pdf/input-guard.js"
 
 function build(objs: Array<[number, string | Buffer]>): Buffer {
   const parts = [Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1")]
@@ -88,6 +88,7 @@ if (process.env.REVIEW63K_PDF_CHILD) {
     const pdf = await pageBomb(65)
     const engineCopy = new Uint8Array(pdf)
     const g = guardPdfInput(engineCopy)
+    await checkContentBombs(engineCopy, g)
     assert.equal(g.contentBombs, 1)
     const copy = new Uint8Array(guardedCopy(ab(pdf), g.edits))
     assert.equal(Buffer.compare(copy, engineCopy), 0)
