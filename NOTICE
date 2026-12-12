@@ -104,6 +104,7 @@ Modifications:
   rust/vendor/hayro-syntax/KORDOC-CHANGES.md):
   - an invalid path operator is skipped instead of ending the content stream, and numbers in
     exponent notation are read
+  - the xref repair scan does not probe dictionaries nested deep inside ones that failed to parse
   The other hayro crates are used without changes.
 
 Crate list, licenses and non-Apache license texts: THIRD_PARTY/hayro-pdf.txt

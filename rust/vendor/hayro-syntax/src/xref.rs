@@ -1,3 +1,4 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 //! Reading and querying the xref table of a PDF file.
 
 use crate::crypto::{DecryptionError, DecryptionTarget, Decryptor, get};
@@ -81,6 +82,23 @@ fn fallback_xref_map_inner<'a>(
 
     let mut last_obj_num = None;
 
+    // How many dictionaries that failed to parse the scan is inside (`<<` it stepped into, less
+    // `>>` it passed), counted again from zero at each object. Each failed probe can read up to
+    // the end of its object, so probing every `<<` of a long run of unclosed or broken
+    // dictionaries took quadratic time. Trailer, catalog and object stream dictionaries are not
+    // nested that deep, so dictionaries further in are not probed.
+    const MAX_PROBE_NESTING: usize = 16;
+    let mut nesting = 0usize;
+    let count_brackets = |run: &[u8], nesting: &mut usize| {
+        for w in run.windows(2) {
+            if w == b"<<" {
+                *nesting += 1;
+            } else if w == b">>" {
+                *nesting = nesting.saturating_sub(1);
+            }
+        }
+    };
+
     loop {
         let cur_pos = r.offset();
 
@@ -88,6 +106,7 @@ fn fallback_xref_map_inner<'a>(
 
         if r.peek_byte().is_some_and(|b: u8| b.is_ascii_digit()) {
             if let Some(obj_id) = r.read::<ObjectIdentifier>(&dummy_ctx) {
+                nesting = 0;
                 let mut cloned = r.clone();
                 cloned.skip_white_spaces_and_comments();
                 if cloned.skip::<Object<'_>>(false).is_some() {
@@ -97,10 +116,15 @@ fn fallback_xref_map_inner<'a>(
                 }
             } else {
                 r.forward_while(|b| !is_white_space_character(b));
+                count_brackets(
+                    r.range(cur_pos..r.offset()).unwrap_or_default(),
+                    &mut nesting,
+                );
             }
         } else {
             let mut probe_reader = r.clone();
             if r.peek_bytes(2).is_some_and(|b| b == b"<<")
+                && nesting < MAX_PROBE_NESTING
                 && let Some(probe) =
                     { probe_dict(&mut probe_reader, &dummy_ctx, Some(b"<<"), b">>") }
             {
@@ -151,6 +175,15 @@ fn fallback_xref_map_inner<'a>(
             } else {
                 let old_pos = r.offset;
                 r.forward_while(|b| !is_white_space_character(b));
+                let run = r.range(old_pos..r.offset).unwrap_or_default();
+                if matches!(
+                    run,
+                    b"endobj" | b"stream" | b"endstream" | b"trailer" | b"xref"
+                ) {
+                    nesting = 0;
+                } else {
+                    count_brackets(run, &mut nesting);
+                }
                 if r.offset == old_pos {
                     r.read_byte();
                 }
