@@ -8,7 +8,7 @@ import { escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
 import { depthCutWarning, markDepthCut } from "../shared/xml.js"
-import { effectiveChildElements, findElements, getAttr, getChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, inlineChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
 
 // ─── 각주 파싱 ─────────────────────────────────────────
 
@@ -217,7 +217,7 @@ export function collectInline(
     return !latex ? "" : isDisplayMath(om) ? " " + mathSpan(latex, true) + " " : mathSpan(latex)
   }
 
-  for (const el of effectiveChildElements(p)) {
+  for (const el of inlineChildElements(p)) {
     if (matchesLocal(el, "oMath") || matchesLocal(el, "oMathPara")) {
       placedMath.add(el)
       const m = mathText(el)

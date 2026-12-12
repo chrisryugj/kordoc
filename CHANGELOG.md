@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DOCX·XLSX 차트·SmartArt(`charts`): XML 로 읽히지 않거나 풀다가 실패한 파트를 경고 없이 버렸다. 건너뛰되 파트 경로와 까닭을 PARTIAL_PARSE 로 알린다(PPTX 는 이미 미지원 경고를 냈다)
 - DOCX 글상자: 글상자 문단을 찾는 걸음이 요소 40단에서 멈춰 그룹 도형 30겹 안 글상자, 글상자 안 글상자 열몇 겹 아래 글이 경고 없이 빠졌다. 깊이 상한 없이 스택으로 걷는다(차례는 같다)
 - DOCX 각주·미주·메모 안 글상자: Word 가 글상자를 `mc:Choice`(DrawingML)와 `mc:Fallback`(VML 사본) 두 벌로 적는데 각주·메모 문단을 찾을 때 Fallback 도 들어가 글상자 글이 두 번(메모는 바깥 문단 글에 섞여 세 번) 나왔다. Fallback 은 건너뛰고 메모 문단 글에는 글상자 글을 넣지 않는다(글상자 문단으로 한 번). 메모가 붙은 글도 Fallback 사본을 빼고 센다
+- DOCX 문단 안 `mc:AlternateContent`: 문단 자식으로 놓인 대체 묶음은 펼치지 않아 `mc:Choice` 에 든 실행 글이 경고 없이 빠졌다(수식만 문단 끝에 붙었다). 그림·글상자·수식을 읽는 다른 걸음과 같이 첫 Choice(없으면 Fallback) 자식을 제자리에 읽는다. 2,000겹 겹친 묶음도 스택으로 편다
 
 ### Changed
 

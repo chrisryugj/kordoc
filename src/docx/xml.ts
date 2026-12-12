@@ -64,6 +64,30 @@ export function effectiveChildElements(parent: Element | Document): Element[] {
   return result
 }
 
+/**
+ * 문단의 인라인 자식: effectiveChildElements 에 더해 mc:AlternateContent 는 첫 mc:Choice(없으면 mc:Fallback)의 자식으로 펼친다
+ * (그림·글상자·수식을 읽는 다른 걸음과 같이 Choice 쪽). 펼치지 않으면 문단 안 Choice 에 든 실행 글이 빠졌다. 겹쳐도 스택으로
+ */
+export function inlineChildElements(p: Element): Element[] {
+  const out: Element[] = []
+  const stack: Array<{ list: Element[]; i: number }> = [{ list: effectiveChildElements(p), i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const el = top.list[top.i++]
+    if (!matchesLocal(el, "AlternateContent")) { out.push(el); continue }
+    let branch: Element | undefined
+    for (let j = 0; j < el.childNodes.length; j++) {
+      const c = el.childNodes[j] as Element
+      if (c.nodeType !== 1) continue
+      if (matchesLocal(c, "Choice")) { branch = c; break }
+      if (!branch && matchesLocal(c, "Fallback")) branch = c
+    }
+    if (branch) stack.push({ list: effectiveChildElements(branch), i: 0 })
+  }
+  return out
+}
+
 /** 네임스페이스 무시 + sdt 투명 처리 직속 자식 검색 — DOCX는 네임스페이스가 많음 */
 export function getChildElements(parent: Element | Document, localName: string): Element[] {
   return effectiveChildElements(parent).filter(el => matchesLocal(el, localName))

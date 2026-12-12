@@ -31,6 +31,20 @@ test("DOCX 각주·메모 안 글상자 글(Choice + Fallback 사본)은 한 번
   assert.equal(count(memo.anchor ?? "", "본문상자"), 1, memo.anchor)
 })
 
+test("DOCX 문단 안 mc:AlternateContent 의 Choice 실행 글은 제자리에 나오고 Fallback 사본은 뺀다", async () => {
+  const alt = `<mc:AlternateContent><mc:Choice Requires="w14">${R("선택글")}</mc:Choice><mc:Fallback>${R("대체글")}</mc:Fallback></mc:AlternateContent>`
+  const md = (await parse(await docx(P(R("앞 ") + alt + R(" 뒤"))))).markdown ?? ""
+  assert.ok(md.includes("앞 선택글 뒤"), md)
+  assert.ok(!md.includes("대체글"), md)
+})
+
+test("DOCX 문단 안 mc:AlternateContent 2,000겹 안 실행 글·수식도 제자리에", async () => {
+  const open = '<mc:AlternateContent><mc:Choice Requires="w14">'.repeat(2000), close = "</mc:Choice></mc:AlternateContent>".repeat(2000)
+  const r = await parse(await docx(P(R("앞")) + P(R("본") + open + R("안쪽") + "<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>" + close + R("끝")) + P(R("뒤 문단"))))
+  assert.equal(r.success, true, String(r.error))
+  assert.ok((r.markdown ?? "").includes("본안쪽$z$끝"), r.markdown)
+})
+
 test("DOCX 글상자 안 글상자 50겹: 층마다 글이 한 번씩 나온다", async () => {
   let inner = ""
   for (let k = 50; k >= 1; k--) {
