@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 내부 정리(동작 같음): 1,200줄 넘는 소스를 역할별로 나눴다. `src/table/builder.ts` 1,276줄 → 표 빌더(`builder.ts`)·마크다운 변환(`markdown.ts`)·출력 글 이스케이프(`md-escape.ts`). 옮긴 코드는 글자 그대로이고 원래 경로에서 같은 이름을 다시 내보낸다
+
 ### Performance
 
 - 서식 보존 가리기(`redact`, `redactDocument`)와 패치(`patch`, `patchHwpx`)가 큰 명부에서 같은 일을 되풀이하던 것을 줄였습니다. 결과 파일 바이트·JSON 은 그대로입니다(1만 5천 줄 명부, 코퍼스 HWPX·HWP 4,157개 규칙 10종 결과 지문 모두 같음).

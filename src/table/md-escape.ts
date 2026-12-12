@@ -1,0 +1,162 @@
+/** 마크다운 출력 글 이스케이프·정리(GFM 표지·블록 첫머리·PUA·도형 대체 글). builder.ts 에서 나눔 */
+
+import type { IRBlock } from "../types.js"
+import { maskProtected } from "./gfm-protect.js"
+import { mapPuaText } from "../shared/pua.js"
+
+const WORD_CHAR = /[\p{L}\p{N}]/u
+
+/**
+ * 목록 항목 글 첫머리의 블록 표지 — 항목 표지 뒤에 다시 목록 표지("1. "·"- "·"+ ")나 인용(">")이 오면 마크다운이 항목 안에
+ * 중첩 목록·인용을 연다("- 1. 번호로 시작" 이 번호 목록 안 항목). 글자 그대로 읽히게 그 표지만 이스케이프한다. "# " 는 escapeGfm 몫
+ */
+export function escapeItemHead(text: string): string {
+  return text.replace(/^([-+*])(?=\s|$)/, "\\$1").replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2").replace(/^>/, "\\>")
+}
+
+/** GFM 표 셀 안의 URL·링크 주소 — | 를 %7C 로 쓸 범위 */
+const CELL_URL = new RegExp(String.raw`(?:(?<![A-Za-z])https?:\/\/|(?<![^\s(])www\.)[^\s<>\\[\]()]+`, "gi")
+
+/**
+ * GFM 표 셀 마크다운 — 줄바꿈은 <br>, 파이프는 \| (코드 span 등 escapeGfm 밖의 파이프만, 이중 이스케이프 방지).
+ * URL 속 | 는 %7C — 링크 안의 \| 를 remark(micromark)는 풀지 않아 주소에 \ 가 남는다. 라운드트립 GFM 표 재현과 공용
+ */
+export function gfmCellMarkdown(text: string): string {
+  return text.replace(/\r\n|\r|\n/g, "<br>").replace(CELL_URL, u => u.replace(/\|/g, "%7C")).replace(/(?<!\\)\|/g, "\\|")
+}
+
+/**
+ * 마크다운 GFM 특수문자 이스케이프 — remark-gfm 오해석 방지. 라운드트립(markdown-units)이 표 재현
+ * 드리프트 검사에 같은 함수를 쓰는 SSOT — 규칙을 바꾸면 그쪽 역변환(unescapeGfm·unescapeGfmCell)도
+ * 같이 바꾼다.
+ */
+export function escapeGfm(text: string, inCell = false): string {
+  // ~ → \~ (GFM strikethrough 방지), * → \* (emphasis/HR·마스킹 별표 "******" 방지),
+  // _ → \_ (emphasis 방지, 단어 안 _ 는 그대로), ` → \` (inline code 방지).
+  // | → \| — 문단 글의 리터럴 파이프는 GFM 표 구분자와 구별이 안 된다(줄 안 "| 이형식 |").
+  //   이미 이스케이프된 \| (평탄화 표 텍스트 convertTableToText) 는 건드리지 않는다.
+  // 줄 첫 ATX "# " → \# — 본문 "# arch -k"(유닉스 프롬프트)가 헤딩이 되던 것 (hwp3-sample11).
+  // < → \< — 원시 HTML 로 읽히는 모양(< 뒤 영문자·/·!·?)만. 캡션 "<Table 18-4: …>" 가 모든
+  //   렌더러에서 <table> 여는 태그가 되고 "<br>" 글이 줄바꿈이 되던 것. kordoc 자신의 밑줄 마커
+  //   <u>·</u>(HWP5·PDF 가 block.text 에 넣음)와 첨자 <sup>·<sub>(script-tags)는 제외, "<개정 2012.2.14>"·"<신설>"·"< 요약 >"
+  //   같은 한글·숫자·공백 뒤따름은 HTML 이 아니라 그대로 둔다.
+  // 단 $...$ / $$...$$ 수식 스팬은 KaTeX 문법이라 이스케이프하면 파스 에러가 나므로 보호한다
+  // (스팬을 임시 필러로 가린 뒤 escape → 복원). NUL 필러는 마크다운 본문에 등장하지 않는다.
+  // 리터럴 달러는 파서가 \$ 로 담으므로(escapeLiteralDollar) 이스케이프된 $ 에서는 스팬을 열지 않는다.
+  // ![image](image_001.png) 이미지 참조 스팬과 링크 URL부 `](스킴...)`(sanitizeHref 허용
+  // 스킴 한정 — 우연한 "[라벨](식별자)" 평문은 제외)도 동일 보호 — _ 이스케이프 시 문법 파괴.
+  // 보호는 공백·<>"'` 없는 목적지만 (sanitizeHref 가 인코딩해 내는 모양) — 종전 [^)\n]* 는 문서 글
+  // "](https://a <img src=x onerror=…>)" 의 날 태그까지 통째 보호해 이스케이프를 비켜 갔다 (v4.14.4 리뷰 재현)
+  // 글 속 맨 http(s) 주소도 GFM 이 링크로 잡는 만큼 보호 — 자동 링크 안 \ 는 글자라 "https://a.kr/\~u" 가 주소에 \ 를 넣었다
+  const NUL = String.fromCharCode(0) // 마크다운 본문에 없는 안전한 필러 (소스에 raw NUL 미기입)
+  const spans: string[] = []
+  const masked = maskProtected(text, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
+  let ruleLineEnd = -1, ruleLine = false // 아래 _ 묶음이 든 줄의 끝과 그 줄이 밑줄뿐인가
+  const escaped = masked
+    // 원문의 리터럴 역슬래시 + ASCII 구두점은 CommonMark 가 이스케이프로 읽어 역슬래시를 지운다("C:\.Pls"·
+    // "cd \!*"·"{} \;") → \\ 로. IR 규약 이스케이프 \$(escapeLiteralDollar)·\|(convertTableToText)·태그 모양 원문 글자 \<sub>
+    // (script-tags escapeLiteralTags)는 그대로 (v4.14.3, #122)
+    .replace(/\\(?=[!-#%-\/:-@\[-\x60{}~])(?!<\/?(?:u|sup|sub)>)/g, "\\\\")
+    .replace(/([~*`])/g, "\\$1")
+    // _ 묶음은 양옆이 글자·숫자(단어 안)거나 양옆이 공백·줄 끝(빈칸 선 "성명: ______")이면 CommonMark 에서 강조를 열지도 닫지도
+    // 못해 그대로 둔다("snake_case"·"MY_VAR") — 단어 끝에 붙은 "_강조_"·"__init__" 와 밑줄뿐인 줄(가로줄이 된다)은 이스케이프한다
+    .replace(/_+/g, (m: string, i: number, s: string) => {
+      const before = s[i - 1] ?? "", after = s[i + m.length] ?? ""
+      if (WORD_CHAR.test(before) && WORD_CHAR.test(after)) return m
+      if (/^\s?$/.test(before) && /^\s?$/.test(after)) {
+        // 밑줄뿐인 줄인가는 줄마다 한 번만 잰다. 묶음마다 줄 머리·끝을 다시 찾으면 긴 줄에서 제곱이었다("가_ " 8만 번 5.9초)
+        if (i >= ruleLineEnd) {
+          const nl = s.indexOf("\n", i)
+          ruleLineEnd = nl < 0 ? s.length : nl
+          ruleLine = /^[ \t]*(?:_[ \t]*){3,}$/.test(s.slice(s.lastIndexOf("\n", i - 1) + 1, ruleLineEnd))
+        }
+        if (!ruleLine) return m
+      }
+      return m.replace(/_/g, "\\_")
+    })
+    .replace(/(?<!\\)\|/g, "\\|")
+    // 줄머리 # 는 ATX 제목이 된다. 표 칸 안(GFM·HTML)에는 제목이 없어 그대로 둔다("# 염색체 수" 머리 칸)
+    .replace(inCell ? /(?!)/ : /^([ \t]*)(?=#{1,6}(?:[ \t]|$))/gm, "$1\\")
+    .replace(/<(?!\/?(?:u|sup|sub)>)(?=[A-Za-z/!?])/g, "\\<")
+    // 링크 문법 — 보호 스팬(안전 스킴 링크·그림 참조)은 가려졌으니 남은 "](" 는 문서 글이다: "[클릭](javascript:…)" 가
+    // 살아 있는 링크가 되지 않게 \] 로. 줄머리 "[이름]: 주소" 참조 정의도 같은 이유로 \[
+    // (앞 역슬래시가 짝수 개면 그 역슬래시들은 글자라 ] 는 살아 있다 — 원문 "\](" 는 위에서 "\\](" 가 된다)
+    .replace(/(\\*)\](?=\()/g, (m, bs: string) => bs.length % 2 ? m : bs + "\\]")
+    .replace(/^([ \t]{0,3})\[(?=[^\]\n]*\]:)/gm, "$1\\[")
+  return escaped.replace(new RegExp(NUL + "(\\d+)" + NUL, "g"), (_, n) => spans[Number(n)])
+}
+
+/**
+ * 문단 줄 첫 블록 표지: 줄 첫 ">"(인용문)·하이픈 3개 이상만 든 줄(가로줄 "---")·윗줄 아래 "="·"-" 만 든 줄(setext 밑줄)의
+ * 첫 글자를 \ 로. 일반 문단 "> 50% 이상"·"---" 가 렌더·markdownToHwpx 왕복에서 인용문·가로줄이 되어 글자가 사라지던 것 (#212).
+ * 홀로 선 "====" 문단은 마크다운에서도 글자라 두고, 표 칸(GFM·HTML)에는 블록 문법이 없어 escapeGfm 에 두지 않고 문단 자리에서만 건다 (escapeGfm 뒤에)
+ */
+export function escapeBlockStart(md: string): string {
+  return md.replace(/^([ \t]*)(?=>|(?:-[ \t]*){3,}$)|(?<=\S[ \t]*\n)([ \t]*)(?=(?:=+|-+)[ \t]*$)/gm,
+    (_m, a: string | undefined, b: string | undefined) => (a ?? b ?? "") + "\\")
+}
+
+/**
+ * IR 글 규약: 원문의 리터럴 `$` 는 `\$` 로 담는다. `$…$`·`$$…$$` 는 파서가 넣은 수식 스팬에만 쓴다
+ * (HWPX·HWP5·HWP3). 둘이 같은 글자면 셸 변수 "echo $HOME $PATH" 가 마크다운 렌더러·채점에서
+ * 수식으로 읽혔다 (v4.14.3). `\$` 는 CommonMark 백슬래시 이스케이프라 렌더 결과는 `$` 그대로다.
+ */
+export function escapeLiteralDollar(text: string): string {
+  return text.includes("$") ? text.replace(/\$/g, "\\$") : text
+}
+
+/** HWP 자동생성 도형/개체 대체텍스트 정규식 — 한컴오피스가 삽입하는 모든 알려진 패턴.
+ *  행 전체 일치(^…$m)로 한정 — 무앵커면 "붙임 문서는 표 입니다." 같은 본문 중간을 오삭제한다 */
+const HWP_SHAPE_ALT_TEXT_RE = /^(?:모서리가 둥근 |둥근 )?(?:사각형|직사각형|정사각형|원|타원|삼각형|이등변 삼각형|직각 삼각형|선|직선|곡선|화살표|굵은 화살표|이중 화살표|오각형|육각형|팔각형|별|[4-8]점별|십자|십자형|구름|구름형|마름모|도넛|평행사변형|사다리꼴|부채꼴|호|반원|물결|번개|하트|빗금|블록 화살표|수식|표|그림|개체|그리기\s?개체|묶음\s?개체|글상자|수식\s?개체|OLE\s?개체)\s?입니다\.?$/gm
+
+/** 한컴 PUA 축만 정리 — 표시값 치환 후 매핑 안 된 Supplementary PUA 제거.
+ *  span 처럼 문단 일부만 다루는 곳은 sanitizeText 의 trim·공백 접합을 쓰면 접합이
+ *  깨지므로 이 축만 공유한다 (PPTX 발표자 노트도 — 목록 들여쓰기를 지켜야 해서). */
+export function sanitizePua(text: string): string {
+  // 한컴 PUA → 표준 유니코드 매핑 (rhwp 검증 테이블) — 제거 regex보다 먼저 적용
+  return mapPuaText(text)
+    // Supplementary Private Use Area (U+F0000-U+FFFFD) — HWP 전용 기호 (매핑 안 된 잔여분)
+    .replace(/[\u{F0000}-\u{FFFFD}]/gu, "")
+    // 소프트 하이픈 U+00AD — 한컴은 보이는 붙임표로 그린다(글머리 "­ 3D 프린터로…", 증감 칸 "­7,445" = −7,445; 한컴 PDF 도 폭 있는
+    // 붙임표 글리프). 글자 사이(낱말 안 꺾임 표시 "infor­mation")만 두고 "-" 로
+    .replace(/(?<!\p{L})\u00ad|\u00ad(?!\p{L})/gu, "-")
+}
+
+/** HWP PUA 특수문자 및 도형 대체텍스트 제거 — 모든 포맷 공통 (roundtrip 재현도 이 함수를 쓴다) */
+export function sanitizeText(text: string): string {
+  // NUL 은 글이 아니다 — 일부 PDF 글꼴이 글리프를 U+0000 에 매겨 마크다운·JSON 소비자가 끊기고 escapeGfm 의 NUL 필러와 겹친다
+  let result = sanitizePua(text.replace(/\u0000/g, ""))
+    // HWP 도형/개체 자동생성 대체텍스트 제거
+    .replace(HWP_SHAPE_ALT_TEXT_RE, "")
+    .replace(/  +/g, " ")
+    .trim()
+  // 균등배분 스페이스 정리 ("현 장 대 응 단 장" → "현장대응단장")
+  // 짧은 텍스트(30자 이하)에서 70%+ 토큰이 한글 1글자면 균등배분으로 판단
+  if (result.length <= 30 && result.includes(" ")) {
+    const tokens = result.split(" ")
+    // 한글 1글자 토큰만 카운트 — ASCII 특수문자(< > & 등)는 균등배분이 아님
+    const koreanSingleCharCount = tokens.filter(t => t.length === 1 && /[\uAC00-\uD7AF\u3131-\u318E]/.test(t)).length
+    // 법령 별지서식의 기입 빈칸("년   월   일", "시   분")은 균등배분이 아니라 날짜·시각
+    // 단위 사이를 비워 둔 것 — 한 글자 토큰이 전부 단위 글자면 붙이지 않는다 (v4.12.1)
+    const allDateUnits = tokens.every(t => t.length !== 1 || !/[\uAC00-\uD7AF\u3131-\u318E]/.test(t) || /[년월일시분초]/.test(t))
+    if (tokens.length >= 3 && koreanSingleCharCount / tokens.length >= 0.7 && !allDateUnits) {
+      result = tokens.join("")
+    }
+  }
+  return result
+}
+
+/** 칸 글을 공백 하나로 이은 문단(틀을 푼 글 행, layout-frames textRow) → 이은 칸 글. 공개 IR 에 안 나가는 곁정보 */
+export const JOINED_CELL_TEXTS = new WeakMap<IRBlock, string[]>()
+
+/**
+ * 블록 글 정리(sanitizeText). 칸 글을 이은 문단은 균등배분 접기를 문단 통째로 판정하되 칸 사이 공백은 남긴다: 접기가 칸 경계까지
+ * 지워 칸 "상"·"중"·"하" 가 "상중하" 가 됐다(53차 리뷰). 칸마다 정리한 글을 이은 것이 통째로 접은 글과 같을 때만 칸 경계를 되살린다
+ */
+export function sanitizeBlockText(b: IRBlock, text: string): string {
+  const out = sanitizeText(text)
+  const parts = JOINED_CELL_TEXTS.get(b)
+  if (!parts || out.includes(" ") || parts.join(" ") !== text) return out
+  const cells = parts.map(p => sanitizeText(p).replace(/ /g, ""))
+  return cells.join("") === out ? cells.filter(Boolean).join(" ") : out
+}
