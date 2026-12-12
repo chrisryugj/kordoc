@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { isIP, type Socket } from "node:net"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
+import { setTimeout as delay } from "node:timers/promises"
 import { JobStore, type SucceededJob, type TerminalJob } from "./store.js"
 import { jobError, jobId, parserErrorCode, queryOptions, type JobOptions, type ServeOptions } from "./types.js"
 import { ParseWorker } from "./worker.js"
@@ -37,7 +38,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, close = fa
 
 function sendError(res: ServerResponse, error: HttpError) {
   if (res.destroyed || res.writableEnded) return
-  if (error.status === 503) res.setHeader("Retry-After", String(error.retryAfter))
+  if (error.status === 503 || error.status === 429) res.setHeader("Retry-After", String(error.retryAfter))
   sendJson(res, error.status, { error: { code: error.code, message: error.message } }, true)
 }
 
@@ -69,6 +70,11 @@ const FIRST_REQUEST_TIMEOUT_MS = 5_000
 const RESERVE_STEP_BYTES = 1024 * 1024
 /** 업로드 조각을 모아 파일에 쓰는 크기 */
 const WRITE_BATCH_BYTES = 64 * 1024
+/** 이보다 짧은 토큰은 시작할 때 경고한다 */
+const MIN_TOKEN_LENGTH = 16
+/** 인증 실패 응답을 늦추는 시간과, 한 주소에서 늦추는 중인 실패가 이만큼이면 토큰을 보지 않고 429 */
+const AUTH_FAILURE_DELAY_MS = 1_000
+const AUTH_FAILURES_PER_ADDRESS = 4
 const sha256 = (value: string) => createHash("sha256").update(value).digest()
 const jobUrl = (id: string) => `/v1/jobs/${id}`
 
@@ -85,6 +91,10 @@ export async function serve(options: ServeOptions) {
   if (!token && !loopback) throw new Error("Set KORDOC_SERVE_TOKEN before binding to a non-loopback address.")
   if (token && (token.length > 4096 || !/^[A-Za-z\d._~+/-]+=*$/.test(token))) {
     throw new Error("KORDOC_SERVE_TOKEN must be a valid bearer token.")
+  }
+  // 이미 쓰는 짧은 토큰을 막으면 재시작이 깨지므로 경고만 한다
+  if (token && token.length < MIN_TOKEN_LENGTH) {
+    process.stderr.write(`[kordoc] Warning: KORDOC_SERVE_TOKEN is shorter than ${MIN_TOKEN_LENGTH} characters. Use a long random value such as the output of "openssl rand -base64 32".\n`)
   }
 
   const service = new ParseService({ ...options, host }, loopback, token ? sha256(token) : undefined)
@@ -110,6 +120,7 @@ class ParseService {
   private reservedInputBytes = 0
   private reservedResultBytes = 0
   private runningOcr = 0
+  private readonly authFailures = new Map<string, number>()
 
   constructor(private readonly options: ServeOptions, private readonly loopback: boolean, private readonly tokenHash?: Buffer) {
     this.store = new JobStore(options.dataDir)
@@ -225,20 +236,35 @@ class ParseService {
     this.requests.add(task)
   }
 
-  private authorize(req: IncomingMessage, res: ServerResponse) {
+  private async authorize(req: IncomingMessage, res: ServerResponse) {
     if (req.headers.origin !== undefined || this.loopback && !isLoopbackHeader(req.headers.host)) {
       throw new HttpError(403, "FORBIDDEN", "Browser origins and non-loopback Host headers on a loopback listener are forbidden.")
     }
     if (!this.tokenHash) return
+    // 토큰 맞히기를 늦춘다: 실패는 1초 뒤에 답하고, 한 주소가 늦추는 중인 실패를 다 채우면 토큰을 보지 않고 429.
+    // 연결을 많이 열어도 주소마다 초당 시도 수가 묶이고, 늦추는 연결도 주소마다 몇 개뿐이다.
+    const address = req.socket.remoteAddress ?? ""
+    const failures = this.authFailures.get(address) ?? 0
+    if (failures >= AUTH_FAILURES_PER_ADDRESS) {
+      throw new HttpError(429, "TOO_MANY_REQUESTS", "Too many failed authentication attempts. Retry later.")
+    }
     const token = /^Bearer (\S{1,4096})$/i.exec(req.headers.authorization ?? "")?.[1]
     if (!token || !timingSafeEqual(this.tokenHash, sha256(token))) {
+      this.authFailures.set(address, failures + 1)
+      try {
+        await delay(AUTH_FAILURE_DELAY_MS)
+      } finally {
+        const left = this.authFailures.get(address)! - 1
+        if (left) this.authFailures.set(address, left)
+        else this.authFailures.delete(address)
+      }
       res.setHeader("WWW-Authenticate", "Bearer")
       throw new HttpError(401, "UNAUTHORIZED", "A valid bearer token is required.")
     }
   }
 
   private async route(req: IncomingMessage, res: ServerResponse) {
-    this.authorize(req, res)
+    await this.authorize(req, res)
     // 본문은 POST 만 읽는다. 읽지 않는 본문을 받아 두면 keep-alive 연결이 그 본문을 버리는 동안 묶인다.
     if (req.method !== "POST" && (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] ?? "0") !== "0")) {
       throw new HttpError(400, "INVALID_REQUEST", "Only POST requests may carry a body.")
