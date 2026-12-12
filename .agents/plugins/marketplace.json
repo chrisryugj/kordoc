@@ -13,7 +13,7 @@
       "name": "kordoc",
       "source": {
         "source": "local",
-        "path": "./plugins/kordoc"
+        "path": "./plugins/codex/kordoc"
       },
       "policy": {
         "installation": "AVAILABLE",

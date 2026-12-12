@@ -92,15 +92,23 @@ if (gptPlugin.version !== pkg.version) {
     console.log(`✓ ChatGPT plugin.json version ${gptPlugin.version} → ${pkg.version}`)
   }
 }
-const gptSkillPath = join(root, "plugins/chatgpt/kordoc/skills/kordoc/SKILL.md")
-if (readFileSync(gptSkillPath, "utf8") !== pinned) {
+// Claude ships only the skill. Keep the local MCP launcher in the Codex bundle.
+for (const target of ["chatgpt", "codex"]) {
+  const copy = join(root, "plugins", target, "kordoc/skills/kordoc/SKILL.md")
+  if (existsSync(copy) && readFileSync(copy, "utf8") === pinned) continue
   drift++
-  if (checkOnly) {
-    console.error("✗ plugins/chatgpt/kordoc/skills/kordoc/SKILL.md ≠ plugins/kordoc/skills/kordoc/SKILL.md")
-  } else {
-    writeFileSync(gptSkillPath, pinned)
-    console.log("✓ ChatGPT SKILL.md 사본 동기화")
-  }
+  if (checkOnly) console.error(`✗ ${target} SKILL.md ≠ Claude SKILL.md`)
+  else writeFileSync(copy, pinned)
+}
+
+const mcpPath = join(root, "plugins/codex/kordoc/.mcp.json")
+const mcpRaw = readFileSync(mcpPath, "utf8")
+const launcher = JSON.parse(mcpRaw).mcpServers.kordoc
+const expected = `kordoc@${pkg.version}`
+if (launcher.args[1] !== expected) {
+  drift++
+  if (checkOnly) console.error(`✗ Codex MCP version ≠ ${expected}`)
+  else writeFileSync(mcpPath, mcpRaw.replace(JSON.stringify(launcher.args[1]), JSON.stringify(expected)))
 }
 
 if (drift === 0) console.log("✓ 메타 동기화 상태 양호 (드리프트 없음)")
