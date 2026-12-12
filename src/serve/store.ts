@@ -73,6 +73,9 @@ export class JobStore {
         CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(finished) WHERE finished IS NOT NULL;
         COMMIT;
       `)
+      if (!this.db.prepare("PRAGMA table_info(jobs)").all().some(column => column.name === "sync_only")) {
+        this.db.exec("ALTER TABLE jobs ADD COLUMN sync_only INTEGER NOT NULL DEFAULT 0")
+      }
       mkdirSync(this.files, { mode: 0o700, recursive: true })
       if (!lstatSync(this.files).isDirectory()) throw new Error("The service files directory must be a local directory.")
     } catch (error) {
@@ -88,6 +91,15 @@ export class JobStore {
     `).run(Date.now(), maxAttempts)
     this.db.exec("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
     this.cleanOrphans()
+  }
+
+  unpublishedJobs() {
+    return this.db.prepare("SELECT id, status, error FROM jobs WHERE sync_only = 1").all()
+      .map(job => row.parse(job))
+  }
+
+  publish(id: string) {
+    this.db.prepare("UPDATE jobs SET sync_only = 0 WHERE id = ?").run(id)
   }
 
   releaseRunning() {
@@ -111,11 +123,11 @@ export class JobStore {
     `).get())
   }
 
-  insert(id: string, options: JobOptions, bytes: number, key: string | undefined, digest: string) {
+  insert(id: string, options: JobOptions, bytes: number, key: string | undefined, digest: string, syncOnly = false) {
     this.db.prepare(`
-      INSERT INTO jobs (id, options, status, ocr, input_bytes, request_key, digest)
-      VALUES (?, ?, 'queued', ?, ?, ?, ?)
-    `).run(id, JSON.stringify(options), Number(options.ocr !== "false"), bytes, key ?? null, digest)
+      INSERT INTO jobs (id, options, status, ocr, input_bytes, request_key, digest, sync_only)
+      VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)
+    `).run(id, JSON.stringify(options), Number(options.ocr !== "false"), bytes, key ?? null, digest, Number(syncOnly))
   }
 
   claim(allowOcr: boolean) {

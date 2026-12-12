@@ -376,6 +376,143 @@ test("serve returns a pollable 504 after the socket goes idle during a synchrono
   }
 })
 
+async function waitForSecondAttempt(dir: string) {
+  const attempts = join(dir, "worker-attempts.log")
+  for (let i = 0; (await readFile(attempts, "utf8")) !== "parse\nparse\n"; i++) {
+    assert.ok(i < 500, "worker did not start")
+    await delay(10)
+  }
+}
+
+test("serve frees a disconnected synchronous job after the worker finishes", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  const controller = new AbortController()
+  try {
+    server = await start(dir, ["--workers", "1", "--max-retained-jobs", "2"], { worker: "gate-second" })
+    const bytes = await readFile(fixture)
+    const url = server.url + "/v1/parse"
+    const first = await submitJob(server.url, bytes)
+    assert.equal((await poll(server.url + first)).result.markdown, "result 1")
+    const pending = fetch(url, {
+      method: "POST", body: bytes, headers: { "content-type": "application/octet-stream" },
+      signal: controller.signal,
+    })
+    await waitForSecondAttempt(dir)
+    controller.abort()
+    await assert.rejects(pending, { name: "AbortError" })
+    await writeFile(join(dir, "release-worker"), "")
+    for (let i = 0; ; i++) {
+      const next = await upload(url, bytes)
+      const result = await next.json()
+      if (next.status === 200) {
+        assert.equal(result.markdown, "result 3")
+        assert.equal((await poll(server.url + first)).result.markdown, "result 1")
+        break
+      }
+      assert.equal(result.error.code, "CAPACITY")
+      assert.ok(i < 100, "disconnected job still occupies the last slot")
+      await delay(20)
+    }
+  } finally {
+    controller.abort()
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve frees abandoned results across restart but preserves async jobs and 504 locations", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  const controller = new AbortController()
+  const args = ["--workers", "1", "--max-retained-jobs", "4"]
+  try {
+    server = await start(dir, [...args, "--sync-timeout-ms", "5000"], { worker: "gate-second" })
+    const bytes = await readFile(fixture)
+    const retained = await submitJob(server.url, bytes)
+    assert.equal((await poll(server.url + retained)).result.markdown, "result 1")
+    const abandoned = fetch(server.url + "/v1/parse", {
+      method: "POST", body: bytes, headers: { "content-type": "application/octet-stream" },
+      signal: controller.signal,
+    })
+    await waitForSecondAttempt(dir)
+    controller.abort()
+    await assert.rejects(abandoned, { name: "AbortError" })
+    const queued = await submitJob(server.url, bytes)
+    const timeout = await upload(server.url + "/v1/parse", bytes)
+    assert.equal(timeout.status, 504)
+    const location = timeout.headers.get("location")
+    assert.ok(location)
+    assert.equal((await timeout.json()).error.code, "WAIT_TIMEOUT")
+    await server.stop()
+
+    server = await start(dir, args)
+    assert.equal((await poll(server.url + queued)).status, "succeeded")
+    assert.equal((await poll(server.url + location)).status, "succeeded")
+    assert.equal((await poll(server.url + retained)).result.markdown, "result 1")
+    const next = await submitJob(server.url, bytes)
+    assert.equal((await poll(server.url + next)).status, "succeeded")
+  } finally {
+    controller.abort()
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve keeps the completed result when the synchronous client received a 504 location", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    server = await start(dir, ["--workers", "1", "--sync-timeout-ms", "250"], { worker: "gate-second" })
+    const bytes = await readFile(fixture)
+    const first = await submitJob(server.url, bytes)
+    assert.equal((await poll(server.url + first)).status, "succeeded")
+    const reply = await upload(server.url + "/v1/parse", bytes)
+    assert.equal(reply.status, 504)
+    const location = reply.headers.get("location")
+    assert.ok(location)
+    assert.equal((await reply.json()).error.code, "WAIT_TIMEOUT")
+    await writeFile(join(dir, "release-worker"), "")
+    assert.equal((await poll(server.url + location)).result.markdown, "result 2")
+  } finally {
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve preserves polling URLs issued before the sync_only migration", testOptions, async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    server = await start(dir, ["--workers", "1", "--sync-timeout-ms", "250"], { worker: "hold" })
+    const bytes = await readFile(fixture)
+    const reply = await upload(server.url + "/v1/parse", bytes)
+    assert.equal(reply.status, 504)
+    const location = reply.headers.get("location")
+    assert.ok(location)
+    assert.equal((await reply.json()).error.code, "WAIT_TIMEOUT")
+    const queued = await submitJob(server.url, bytes)
+    await server.stop()
+
+    const db = new DatabaseSync(join(dir, "jobs.sqlite"))
+    try {
+      db.exec("ALTER TABLE jobs DROP COLUMN sync_only")
+    } finally {
+      db.close()
+    }
+    server = await start(dir)
+    for (const path of [location, queued]) {
+      const job = await poll(server.url + path)
+      assert.equal(job.status, "succeeded")
+      assert.match(job.result.markdown, /서면자문 의견서/)
+    }
+  } finally {
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("serve frees expired output capacity when a running job finishes", testOptions, async () => {
   const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
   let server: Awaited<ReturnType<typeof start>> | undefined
