@@ -7,6 +7,8 @@
  * 결과는 호출마다 두 버퍼(f64·바이트)에 담긴다(rust/hayro-pdf/src/lib.rs) — 다음 호출 전에 복사해 둔다.
  */
 
+import { guardPdfInput, type PdfInputGuard } from "./input-guard.js"
+
 interface Engine {
   memory: WebAssembly.Memory
   alloc(len: number): number
@@ -80,8 +82,9 @@ function splitStrings(b: Uint8Array): string[] {
 export interface HayroDoc {
   pageCount(): number
   /** 쪽 사건열과 문자열 표: 사전 해석과 콜백이 어긋난 쪽은 오류, 문서 일 상한을 다 썼으면 HayroLimitError.
-   *  cut: 쪽 일 상한(연산자·계획 크기)이나 문서 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다 */
-  events(page: number): { events: Float64Array; strings: string[]; cut: boolean }
+   *  cut: 쪽 일 상한(연산자·계획 크기)이나 문서 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다.
+   *  ops: 그 쪽 연산자 일(0 이면 내용 스트림이 비었다) */
+  events(page: number): { events: Float64Array; strings: string[]; cut: boolean; ops: number }
   /** 쪽 보기 상자 [x0,y0,x1,y1] — CropBox∩MediaBox */
   pageView(page: number): number[]
   /** 쪽 회전(0·90·180·270) */
@@ -96,6 +99,8 @@ export interface HayroDoc {
   info(): Record<string, string>
   /** 링크 주석 재료 */
   links(page: number): HayroLink[]
+  /** 엔진에 넘기기 전에 고친 입력(src/pdf/input-guard.ts): 너무 깊어 null 로 읽은 값 수, 풀면 상한을 넘어 읽지 않은 내용 스트림 수 */
+  inputGuard: { deepValues: number; contentBombs: number }
   close(): void
 }
 
@@ -119,12 +124,17 @@ export class HayroOpenError extends Error {
 export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<HayroDoc> {
   const mod = await module()
   const src = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
+  let guard: PdfInputGuard | undefined
   /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
   const start = (): { w: Engine; rc: number } => {
     const w = new WebAssembly.Instance(mod).exports as unknown as Engine
     // 포인터·길이는 u32: 메모리가 2GB 를 넘으면 i32 로 음수가 되므로 >>> 0 으로 읽는다
     const p = w.alloc(src.length) >>> 0
-    new Uint8Array(w.memory.buffer, p, src.length).set(src)
+    const copy = new Uint8Array(w.memory.buffer, p, src.length)
+    copy.set(src)
+    // 엔진 사본을 제자리에서 고친다(너무 깊은 겹침·내용 스트림 압축 폭탄). 다시 열 때는 고친 자리만 다시 쓴다
+    if (!guard) guard = guardPdfInput(copy)
+    else for (const [at, bytes] of guard.edits) copy.set(bytes, at)
     return { w, rc: w.open(p, src.length) }
   }
   const first = start()
@@ -164,7 +174,9 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
       if (rc === -2) throw new HayroLimitError()
       if (rc < 0) throw new Error(text())
       const events = f64(), strings = splitStrings(bytesView())
-      return { events, strings, cut: w.page_work() !== 0 }
+      const cut = w.page_work() !== 0
+      // page_work 의 둘째 값: 그 쪽에서 센 연산자 일(내용 스트림 길이 몫 포함). 0 이면 내용 스트림이 비었다
+      return { events, strings, cut, ops: f64()[1] ?? 0 }
     }),
     pageView: page => call(() => { w.page_view(page); return Array.from(f64()) }),
     pageRotate: page => call(() => w.page_rotate(page)),
@@ -177,6 +189,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     }),
     info: () => call(() => { w.info(); return JSON.parse(text() || "{}") as Record<string, string> }),
     links: page => call(() => { w.links(page); return JSON.parse(text() || "[]") as HayroLink[] }),
+    inputGuard: { deepValues: guard!.deepValues, contentBombs: guard!.contentBombs },
     close: () => { alive = false },
   }
 }

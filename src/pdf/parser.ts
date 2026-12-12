@@ -18,6 +18,7 @@ import { CELL_LINES, CLIP_TABLES, IMAGE_CELLS } from "./table-meta.js"
 import { extractImageRegions, extractLines } from "./line-detector.js"
 import { mergeOcrImageRegions, type ImageRegion } from "./ocr-region-merge.js"
 import { openHayro, HayroOpenError, HayroLimitError, type HayroDoc } from "./hayro.js"
+import { MAX_NESTING, MAX_CONTENT_BYTES } from "./input-guard.js"
 import { hayroTextPage, hayroFontInfo, MAX_GLYPH_TEXT } from "./hayro-text.js"
 import { hayroOps, hayroFontData } from "./hayro-ops.js"
 import { pdfInfo, pdfLinkAnnotations } from "./hayro-meta.js"
@@ -159,6 +160,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
 
     const blocks: IRBlock[] = []
     const warnings: ParseWarning[] = []
+    if (doc.inputGuard.deepValues) warnings.push({ message: `PDF 객체 값 ${doc.inputGuard.deepValues}곳이 ${MAX_NESTING}단 넘게 겹쳐 있어 빈 값(null)으로 읽었습니다`, code: "PARTIAL_PARSE" })
     const pageQuality: PageQuality[] = []
     let totalChars = 0
     let totalTextBytes = 0
@@ -226,6 +228,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
 
     let parsedPages = 0
+    /** 내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽, 내용 스트림이 빈 쪽 */
+    const unreadPages: number[] = [], emptyPages: number[] = []
     let lastYield = Date.now()
     for (let i = 1; i <= effectivePageCount; i++) {
       if (pageFilter && !pageFilter.has(i)) continue
@@ -235,6 +239,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       try {
         const page = hayroTextPage(doc, i)
         if (page.cut) warnings.push({ page: i, message: `페이지 ${i} 해석이 일 상한(연산자·폼 그리기·계획 크기)에 닿아 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+        if (page.unread) unreadPages.push(i)
+        if (page.emptyContent) emptyPages.push(i)
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.
@@ -445,6 +451,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       }
     }
 
+    // 압축 폭탄으로 풀지 않은 내용 스트림: 내용이 빈 쪽이 그 쪽이다(빈 쪽이 없으면 문서 단위로)
+    if (doc.inputGuard.contentBombs) {
+      const bomb = `풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`
+      if (emptyPages.length) for (const p of emptyPages) warnings.push({ page: p, message: `페이지 ${p} 내용 스트림이 ${bomb}`, code: "PARTIAL_PARSE" })
+      else warnings.push({ message: `내용 스트림 ${doc.inputGuard.contentBombs}개가 ${bomb}`, code: "PARTIAL_PARSE" })
+    }
     const parsedPageCount = parsedPages || (pageFilter ? pageFilter.size : effectivePageCount)
     // 문서 단위 이미지 기반 판정 (평균 10자/페이지 미만 = 텍스트층 부재)
     const isImageBased = pageFilter?.size !== 0 && totalChars / Math.max(parsedPageCount, 1) < 10
@@ -554,7 +566,13 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
     const pageImages = pageRasters?.finish(warnings)
 
-    if (isImageBased && ocrDone.size === 0 && textKept.size === 0) {
+    // 그림도 글자 경로도 없고, 내용 스트림이 있는데 그린 것이 없는 쪽(엔진이 잘못된 연산자에서 해석을 멈춘 쪽 등)이나 압축 폭탄으로 건너뛴
+    // 내용 스트림뿐이면 OCR 로도 읽을 것이 없다: "OCR 이 필요합니다" 대신 읽지 못한 내용으로 알린다
+    const nothingToOcr = pagesWithLargeImage.size === 0 && uncoveredImageRegions.size === 0 && !pageQuality.some(q => q.ocrReason === "vector_text")
+    if (isImageBased && ocrDone.size === 0 && textKept.size === 0 && nothingToOcr && (doc.inputGuard.contentBombs > 0 || unreadPages.length > 0)) {
+      const where = unreadPages.length ? `내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽 ${unreadPages.slice(0, 10).join(", ")}${unreadPages.length > 10 ? " …" : ""}` : "압축 폭탄으로 건너뛴 내용 스트림"
+      warnings.push({ message: `PDF (${pageCount}페이지, 텍스트 ${totalChars}자): ${totalChars ? "읽지 못한 내용이 있습니다" : "읽은 내용이 없습니다"}(${where}). 빈 쪽이거나 내용 스트림 해석이 중간에 멈췄습니다. 그림이 없어 OCR 로도 읽을 수 없습니다`, code: "PARTIAL_PARSE" })
+    } else if (isImageBased && ocrDone.size === 0 && textKept.size === 0) {
       // OCR 미설정/실패 — 빈 출력을 무경고로 내보내지 않고 경고 + 플래그로 가시화 (v3.0)
       warnings.push({
         message: ocrRequested

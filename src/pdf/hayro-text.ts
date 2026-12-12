@@ -57,6 +57,19 @@ export interface HayroTextPage {
   cut: boolean
   /** MAX_GLYPH_TEXT 자를 넘어 자른 글리프 글(문자열 표 항목) 수 */
   clippedGlyphTexts: number
+  /** 내용 스트림이 있는데 글자·경로·그림·폼을 하나도 얻지 못했다(엔진이 잘못된 연산자에서 해석을 멈춘 쪽 등) */
+  unread: boolean
+  /** 내용 스트림이 비었다(없거나, 압축 폭탄이라 풀지 않았거나) */
+  emptyContent: boolean
+}
+
+/** 사건열에 글자·경로·그림·폼 그리기가 하나라도 있는가 */
+function drawsAnything(ev: ArrayLike<number>): boolean {
+  for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
+    const t = ev[i]!
+    if (t === EV.GLYPH || t === EV.PATH || t === EV.IMAGE || t === EV.XOBJECT || t === EV.FORM_BEGIN) return true
+  }
+  return false
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -119,11 +132,11 @@ function clipGlyphTexts(ev: ArrayLike<number>, strs: string[]): number {
 
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
-  const { events, strings, cut } = doc.events(pageNumber - 1)
+  const { events, strings, cut, ops } = doc.events(pageNumber - 1)
   // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서
   const clippedGlyphTexts = clipGlyphTexts(events, strings)
   applyActualText(events, strings)
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts }
+  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: ops > 0 && !drawsAnything(events), emptyContent: ops === 0 }
 }
 
 /** 글꼴 열쇠(hy_객체번호_세대)의 사전 정보 */
@@ -156,7 +169,7 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
 const PJ = 16
 
 /** @param view pdfjs page.view [x0,y0,x1,y1] — 이 상자 밖에 찍히는 글자는 pdfjs 처럼 버린다(자리만 나아가고 조각·끝자리는 그대로) */
-function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts"> {
+function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts" | "unread" | "emptyContent"> {
   const items: PdfTextItem[] = []
   const fonts: string[] = []
   const fontNames = new Map<string, string>()
