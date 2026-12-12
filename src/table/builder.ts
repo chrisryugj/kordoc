@@ -792,6 +792,11 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       lines.push(`${prefix}${own}${escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : "")))}${noteTable}`)
       if (block.children) {
         for (const child of block.children) {
+          // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로 — listType 만 보면 모두 "1." 이 됐다
+          if (child.type === "list" && child.listMarker !== undefined) {
+            for (const line of listToMarkdown(child, options, "  ")) lines.push(line)
+            continue
+          }
           const childPrefix = child.listType === "ordered" ? "1." : "-"
           // 글이 이미 제 번호·부호로 시작하면 그것을 표지로 쓴다(부모 항목과 같은 규칙) — "1. 1\\. 出版社无法…" 처럼 번호가 두 번 찍혔다(중문 계약서)
           const ct = child.text || "", own = /^(\d{1,3}\.|-)\s+/.exec(ct)
