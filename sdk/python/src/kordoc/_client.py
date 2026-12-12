@@ -16,7 +16,7 @@ from typing import Any, Coroutine, TypeVar
 
 from ._config import KordocConfig
 from ._errors import KordocClosed, KordocError, KordocProtocolError, KordocQueueFull, KordocTimeout
-from ._protocol import encode_request, parse_request
+from ._protocol import abs_path, encode_request, parse_request
 from ._result import ParseResult, WarmupReport, WorkerWarmup
 from ._worker import Worker
 
@@ -340,7 +340,7 @@ class AsyncKordocClient:
     async def warmup(self, file: str | os.PathLike[str], **options: Any) -> WarmupReport:
         """대표 문서를 모든 워커에서 실제로 파싱한다. 한 워커에서라도 성공하면 교체 워커도 요청을 받기 전에 같은 문서로 워밍업한다.
         워밍업은 처리 경로를 한 번 지나게 할 뿐 JIT 최적화 완료를 보장하지 않는다. 실패도 예외 대신 결과로 돌려준다."""
-        path = os.path.abspath(os.fspath(file))
+        path = abs_path(file)
         spec = (path, dict(options))
         encode_request(parse_request(0, path, options), self.config.max_request_bytes)  # 옵션·크기 검증만
         # 시작한 뒤에 잠근다 — 실패한 시작을 기다리며 경합한 잠금은 그 루프에 묶여, 새 루프에서 다시 시작하면 쓸 수 없다

@@ -1,4 +1,4 @@
-"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커."""
+"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로."""
 
 from __future__ import annotations
 
@@ -97,3 +97,22 @@ def test_worker_keeps_user_node_options(tmp_path: Path) -> None:
         options = client.worker_info()[0]["version"]
     assert options.startswith("--max-old-space-size=512 --require "), options
     assert "_watch.cjs" in options
+
+
+@pytest.mark.skipif(os.name == "nt", reason="링크 시험")
+@pytest.mark.parametrize("relative", [True, False])
+def test_dotdot_after_symlink_names_the_file_the_os_opens(relative: bool, tmp_path: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    # "링크/../문서" 를 os.path.abspath 가 글자로 줄여 OS 가 여는 파일(링크가 가리키는 폴더의 위)과 다른 파일을 보냈다
+    (tmp_path / "real" / "sub").mkdir(parents=True)
+    (tmp_path / "real" / "doc.txt").write_text("a")
+    (tmp_path / "doc.txt").write_text("b")
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "sub")
+    monkeypatch.chdir(tmp_path)
+    given = os.path.join("link", "..", "doc.txt")
+    if not relative:
+        given = os.path.join(str(tmp_path), given)
+    with KordocClient(**fault("ok")) as client:
+        sent = client.parse(given).markdown.removeprefix("ok:")
+    assert os.path.samefile(sent, tmp_path / "real" / "doc.txt"), sent
+    assert Path(given).read_text() == "a"  # 이 프로세스가 여는 파일과 같다

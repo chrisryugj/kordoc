@@ -66,6 +66,18 @@ class OcrModelFile:
     sha256: str
 
 
+def abs_path(file: str | os.PathLike[str]) -> str:
+    """워커에 넘길 절대 경로. os.path.abspath 는 ".." 를 글자로 줄여 "링크/../문서" 가 OS 가 여는 파일(링크가 가리키는 폴더의 위)과
+    다른 파일이 됐다. ".." 가 있으면 그 앞 폴더를 실제 경로로 푼 뒤 붙인다. 마지막 이름은 링크여도 그대로 둔다"""
+    path = os.path.join(os.getcwd(), os.fspath(file))  # 절대 경로면 그대로
+    if ".." not in path.replace("\\", "/").split("/"):
+        return os.path.abspath(path)  # "." 와 겹친 구분자만 줄인다
+    head, tail = os.path.split(path)
+    if tail in ("", ".", ".."):
+        return os.path.realpath(path)
+    return os.path.join(os.path.realpath(head), tail)
+
+
 #: {path, sha256} 를 받는 옵션 — ocr_det 은 "mobile"·"server", ocr_rec 은 "handwriting" 문자열도 받는다
 _MODEL_FILE_OPTIONS = ("ocr_det", "ocr_rec", "ocr_rec_dict")
 
@@ -82,7 +94,7 @@ def _model_file(key: str, value: Any) -> Any:
         return value
     if not isinstance(path, (str, os.PathLike)):
         raise TypeError(f"{key} 의 path 는 경로여야 합니다")
-    return {"path": os.path.abspath(os.fspath(path)), "sha256": sha}
+    return {"path": abs_path(path), "sha256": sha}
 
 
 def wire_options(options: dict[str, Any]) -> dict[str, Any]:
@@ -105,14 +117,14 @@ def parse_request(request_id: int, file: str | os.PathLike[str], options: dict[s
                   image_transport: str = "inline", assets_dir: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     if image_transport not in ("inline", "files"):
         raise ValueError('image_transport 는 "inline" 또는 "files" 입니다')
-    msg: dict[str, Any] = {"id": request_id, "cmd": "parse", "file": os.path.abspath(os.fspath(file))}
+    msg: dict[str, Any] = {"id": request_id, "cmd": "parse", "file": abs_path(file)}
     wire = wire_options(options)
     if wire:
         msg["options"] = wire
     if image_transport == "files":
         if assets_dir is None:
             raise ValueError('image_transport="files" 는 assets_dir 가 필요합니다')
-        msg["transport"] = {"images": "files", "assetsDir": os.path.abspath(os.fspath(assets_dir))}
+        msg["transport"] = {"images": "files", "assetsDir": abs_path(assets_dir)}
     return msg
 
 
