@@ -191,6 +191,28 @@ describe("blocksToChunks — granularity·표·옵션", () => {
     assert.equal(chunks.length, 2)
     assert.deepEqual(chunks[1].breadcrumb, ["1. 개요"])
   })
+
+  it("본문 끝 표시(띄어 쓴 \"끝.\") 뒤 담당 부서 표·붙임은 마지막 항목 아래가 아니다", () => {
+    const chunks = blocksToChunks([
+      { type: "heading", text: "설명회 개최 알림", level: 1 },
+      { type: "paragraph", text: "붙임  1. 설명회 일정 1부." },
+      { type: "paragraph", text: "2. 참가 신청서 1부.  끝." },
+      { type: "table", table: TABLE },
+      { type: "paragraph", text: "붙임 1 설명회 일정" },
+    ])
+    assert.deepEqual(chunks.find(c => c.text.includes("참가 신청서"))!.breadcrumb, ["설명회 개최 알림"])
+    assert.deepEqual(chunks.find(c => c.type === "table")!.breadcrumb, ["설명회 개최 알림"])
+    assert.deepEqual(chunks.find(c => c.text.includes("붙임 1 설명회"))!.breadcrumb, ["설명회 개최 알림"])
+  })
+
+  it("붙여 쓴 \"끝.\"(…의끝.)은 끝 표시로 보지 않는다", () => {
+    const chunks = blocksToChunks([
+      { type: "paragraph", text: "□ 추진 경과" },
+      { type: "paragraph", text: "ㅇ 1단계는 시범 운영의끝." },
+      { type: "paragraph", text: "세부 설명" },
+    ])
+    assert.deepEqual(chunks.find(c => c.text.includes("세부 설명"))!.breadcrumb, ["ㅇ 1단계는 시범 운영의끝."])
+  })
 })
 
 describe("blocksToChunks — 실파일 왕복 (markdownToHwpx → parse)", () => {
