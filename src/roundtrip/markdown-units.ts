@@ -300,7 +300,7 @@ export function noScriptTags(text: string): string {
   return text.replace(/(?<!\\)<\/?su[bp]>/g, "")
 }
 
-/** 첨자 조각 목록(태그·글) — 고치기 전후가 다르면 첨자를 바꾼 편집이다. 글로 찾아 고치기(text-fallback)는 글자 모양을 못 바꿔 값이 바뀐다 */
+/** 첨자 조각 목록(태그·글): 고치기 전후가 다르면 첨자를 바꾼 편집이다. 글로 찾아 고치기(text-fallback)는 글자 모양을 못 바꿔 값이 바뀐다 */
 export function scriptSpans(text: string): string {
   return [...text.matchAll(/(?<!\\)<(su[bp])>([\s\S]*?)(?<!\\)<\/\1>/g)].map(m => `${m[1]}:${m[2]}`).join("\u0001")
 }

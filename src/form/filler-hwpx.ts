@@ -95,7 +95,7 @@ export async function fillHwpx(
   const warnings: string[] = []
   const normalizedValues = normalizeValues(values, warnings)
   const cursor = new ValueCursor(normalizedValues)
-  // 글자 모양 책 — 첨자 run 을 읽어 체크 상자·이름표 옆 첨자 주석을 IR 처럼 태그로 보고, 첨자 run 자리에 쓴 값은 첨자 아닌 글자 모양으로
+  // 글자 모양 책: 첨자 run 을 읽어 체크 상자·이름표 옆 첨자 주석을 IR 처럼 태그로 보고, 첨자 run 자리에 쓴 값은 첨자 아닌 글자 모양으로
   const headerName = zip.file("Contents/header.xml") ? "Contents/header.xml" : Object.keys(zip.files).find(n => /header\.xml$/i.test(n))
   const headerXml = headerName ? await readZipEntry(zip.file(headerName)!, "text") : undefined
   const book = headerXml !== undefined ? charPrBook(headerXml) : undefined

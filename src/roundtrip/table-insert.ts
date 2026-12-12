@@ -129,7 +129,7 @@ export interface BuildTableOptions {
   /** 표 instId (문서 전역 유니크) */
   tableId: number
   /**
-   * 서식 비트(inline-edit EMPH_*)의 칸 글자 모양 id — 주면 칸 글의 강조·첨자 표지를 걷어 그 글자 모양 run 으로 쓴다(못 구하면
+   * 서식 비트(inline-edit EMPH_*)의 칸 글자 모양 id: 주면 칸 글의 강조·첨자 표지를 걷어 그 글자 모양 run 으로 쓴다(못 구하면
    * cellCharPrId). 없으면 표지를 지우지 않던 평문 그대로
    */
   charPrFor?: (flags: number) => string | undefined

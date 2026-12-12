@@ -15,6 +15,22 @@ test("markdownToHwpx: 첨자 표지는 첨자 글자 모양 run 으로 (^ 글로
   assert.ok(!md.includes("^"), md)
 })
 
+test("markdownToHwpx: 첫 문단이 첨자로 시작해도 구역 정의가 첫 run 에 들고 임시 표시가 남지 않는다", async () => {
+  const JSZip = (await import("jszip")).default
+  for (const opts of [{}, { gongmun: { preset: "report" as const } }]) {
+    const buf = new Uint8Array(await markdownToHwpx("<sup>주</sup> 주석으로 시작하는 문단\n\n본문 H<sub>2</sub>O\n", opts))
+    const z = await JSZip.loadAsync(buf)
+    const sec = await z.file("Contents/section0.xml")!.async("string")
+    const head = await z.file("Contents/header.xml")!.async("string")
+    assert.ok(!sec.includes("kordocScript"), JSON.stringify(opts))
+    // 첫 run 에 구역 정의와 첨자 글이 함께 든다: 그 run 글자 모양이 위첨자
+    const run = /<hp:run charPrIDRef="(\d+)"><hp:secPr[\s\S]*?<hp:t>주<\/hp:t><\/hp:run>/.exec(sec)
+    assert.ok(run, JSON.stringify(opts))
+    assert.ok(new RegExp(`<hh:charPr id="${run[1]}"[^>]*>(?:(?!</hh:charPr>)[\\s\\S])*<hh:supscript/>`).test(head), JSON.stringify(opts))
+    assert.ok((await keepMd(buf)).includes("H<sub>2</sub>O"))
+  }
+})
+
 test("fillForm hwpx: 칸 이름표 첨자는 첨자로, 채운 목록 이름표는 태그 없는 글", async () => {
   const form = await makeSupHwpx("| 성명⟦1)⟧ | |\n|---|---|\n| 주소 | |\n")
   for (const fmt of ["hwpx", "hwpx-preserve"] as const) {

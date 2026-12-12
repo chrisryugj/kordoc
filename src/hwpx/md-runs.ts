@@ -450,7 +450,10 @@ interface InlineSpan {
   script?: "sup" | "sub"
 }
 
-/** generateRuns 가 첨자 run 에 다는 임시 속성 — 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾸고 지운다 */
+/**
+ * generateRuns 가 첨자 run 의 hp:t 에 다는 임시 속성: 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾸고 지운다. run 여는 태그는
+ * 그대로 두어 첫 run 에 구역 정의·쪽 번호 제어를 넣는 정규식(<hp:run charPrIDRef="N">)이 첨자 run 도 찾는다
+ */
 const SCRIPT_RUN_ATTR = "kordocScript"
 
 /**
@@ -460,11 +463,12 @@ const SCRIPT_RUN_ATTR = "kordocScript"
 export function resolveScriptRuns(headerXml: string, sectionXml: string): { headerXml: string; sectionXml: string } {
   if (!sectionXml.includes(` ${SCRIPT_RUN_ATTR}="`)) return { headerXml, sectionXml }
   const book = charPrBook(headerXml)
-  const out = sectionXml.replace(new RegExp(`(<hp:run charPrIDRef=")(\\d+)" ${SCRIPT_RUN_ATTR}="(sup|sub)">`, "g"), (_, open: string, id: string, kind: string) => {
+  const re = new RegExp(`<hp:run charPrIDRef="(\\d+)">((?:(?!</?hp:run\\b)[\\s\\S])*?)<hp:t ${SCRIPT_RUN_ATTR}="(sup|sub)">`, "g")
+  const out = sectionXml.replace(re, (_, id: string, mid: string, kind: string) => {
     const f = book.flagsOf(id)
     const v = f === undefined ? undefined : book.variant(id, (f & ~EMPH_SCRIPT) | (kind === "sup" ? EMPH_SUP : EMPH_SUB))
-    return `${open}${v ?? id}">`
-  })
+    return `<hp:run charPrIDRef="${v ?? id}">${mid}<hp:t>`
+  }).replace(new RegExp(`<hp:t ${SCRIPT_RUN_ATTR}="(?:sup|sub)">`, "g"), "<hp:t>") // 못 찾은 표시는 지운다(첨자 없이 글만)
   return { headerXml: book.apply(headerXml), sectionXml: out }
 }
 
@@ -758,8 +762,8 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
     }
     // 문단 안 <br> 은 한 문단 안 줄바꿈(hp:lineBreak)이다. 종전엔 "&lt;br&gt;" 글자로 들어갔다 (#250). 표 칸은 gen-table 이 먼저 문단으로 가른다
     const body = span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")
-    // 첨자 run 은 표시만 단다 — 첨자 글자 모양은 header 가 다 모인 뒤 resolveScriptRuns 가 만든다
-    out.push(`<hp:run charPrIDRef="${mapped(charId)}"${span.script ? ` ${SCRIPT_RUN_ATTR}="${span.script}"` : ""}><hp:t>${body}</hp:t></hp:run>`)
+    // 첨자 run 은 표시만 단다. 첨자 글자 모양은 header 가 다 모인 뒤 resolveScriptRuns 가 만든다
+    out.push(`<hp:run charPrIDRef="${mapped(charId)}"><hp:t${span.script ? ` ${SCRIPT_RUN_ATTR}="${span.script}"` : ""}>${body}</hp:t></hp:run>`)
   }
   closeField()
   return out.join("")

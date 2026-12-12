@@ -28,12 +28,12 @@ export interface RowsResult { applied: number; pairs: Array<[number, number]> }
 export interface RowLineStyle { segs: string[]; flags: number[] }
 
 /**
- * 행 작업 — keep: 원래 행 o 유지, del: 원래 행 o 지움, add: 새 행(칸마다 줄 글). styles 는 칸·줄마다 서식 조각(주면 첨자·강조 조각을
+ * 행 작업. keep: 원래 행 o 유지, del: 원래 행 o 지움, add: 새 행(칸마다 줄 글). styles 는 칸·줄마다 서식 조각(주면 첨자·강조 조각을
  * 그 비트의 글자 모양 구간으로 쓴다)
  */
 export type RowOp = { kind: "keep"; o: number } | { kind: "del"; o: number } | { kind: "add"; lines: string[][]; styles?: Array<Array<RowLineStyle | undefined>> }
 
-/** 새 행 칸 문단의 글자 모양 구간 — 본뜬 칸 첫 글자 모양에서 첨자 비트는 조각대로, 그 밖 비트는 더하기만 (못 구하면 본뜬 모양) */
+/** 새 행 칸 문단의 글자 모양 구간: 본뜬 칸 첫 글자 모양에서 첨자 비트는 조각대로, 그 밖 비트는 더하기만 (못 구하면 본뜬 모양) */
 function styledRuns(base: number, st: RowLineStyle | undefined, book: HwpCharBook | undefined): Array<[number, number]> | undefined {
   const bf = book?.flagsOf(base)
   if (!st || !book || bf === undefined) return undefined

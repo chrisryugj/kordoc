@@ -110,7 +110,7 @@ function gfmCellLines(md: string): string[] {
   return stripCellTokens(md).split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain.trim()).filter(Boolean)
 }
 
-/** 새 행 칸 줄 — gfmCellLines 와 같은 평문 줄과 줄마다 서식 조각 (styledInline) */
+/** 새 행 칸 줄: gfmCellLines 와 같은 평문 줄과 줄마다 서식 조각 (styledInline) */
 function styledCellLines(lines: string[]): Pick<InsertCell, "lines" | "styles"> {
   const st = lines.map(l => trimStyled(styledInline(l))).filter(s => s.plain)
   return { lines: st.map(s => s.plain), styles: st.map(s => ({ segs: s.segs, flags: s.flags })) }

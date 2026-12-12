@@ -428,7 +428,7 @@ export function styleParagraphRuns(
   }
   if (!splices.length) return { xml, missed }
   const out = applySplices(xml, splices)
-  // 가른 자리가 hp:t 처음·끝이면 빈 run 이 남는다 — 이 문단 안에서만 지운다
+  // 가른 자리가 hp:t 처음·끝이면 빈 run 이 남는다. 이 문단 안에서만 지운다
   const end = findElementEnd(out, para.start)
   if (end < 0) return { xml: out, missed }
   const body = out.slice(para.start, end).replace(/<(\w+:)?run\b[^>]{0,512}><\1t><\/\1t><\/\1run>/g, "")

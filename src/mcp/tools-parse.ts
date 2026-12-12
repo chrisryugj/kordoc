@@ -12,7 +12,7 @@ import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, de
 import { heavyTool } from "./limits.js"
 
 /**
- * parse_chunks 응답 — 상한 안이면 청크 배열 그대로, 넘거나 offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks }.
+ * parse_chunks 응답: 상한 안이면 청크 배열 그대로, 넘거나 offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks }.
  * 종전엔 JSON 글을 상한에서 그냥 잘라 파싱할 수 없는 JSON 을 냈고 상한 뒤 청크를 받을 길이 없었다. 청크 하나가 상한을 넘으면 그 글을 잘라
  * text_truncated 를 단다
  */

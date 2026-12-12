@@ -24,7 +24,7 @@ import { styleParagraphRuns, EMPH_SCRIPT } from "./inline-edit.js"
 /** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처 */
 export interface InsertCell {
   lines: string[]
-  /** 줄마다 서식 조각(styledInline segs·flags, 평문은 lines 와 같다) — 주면 첨자·강조 조각을 그 비트의 글자 모양 run 으로 쓴다 */
+  /** 줄마다 서식 조각(styledInline segs·flags, 평문은 lines 와 같다). 주면 첨자·강조 조각을 그 비트의 글자 모양 run 으로 쓴다 */
   styles?: Array<{ segs: string[]; flags: number[] }>
   colSpan: number
   rowSpan: number
@@ -327,7 +327,7 @@ function buildRowFragment(
     }
   }
   let patched = applySplices(wrapped, splices)
-  // 칸 글의 첨자·강조 조각은 그 비트의 글자 모양 run 으로 — 견본 행 run 에 평문으로 쓰면 "30m<sup>2</sup>" 가 "30m2" 가 됐다.
+  // 칸 글의 첨자·강조 조각은 그 비트의 글자 모양 run 으로. 견본 행 run 에 평문으로 쓰면 "30m<sup>2</sup>" 가 "30m2" 가 됐다.
   // 뒤 칸부터 고쳐 앞 칸 좌표를 지킨다
   const book = ctx.charBook
   if (book && cells.some(c => c.styles)) {

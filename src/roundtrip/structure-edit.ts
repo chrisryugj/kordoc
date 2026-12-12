@@ -114,14 +114,14 @@ export interface Donor {
   flags?: number[]
 }
 
-/** 새 글 서식 — 조각마다 서식 비트와 header 글자 모양 책 (char-pr.ts). missed 는 맞는 글자 모양을 못 구한 조각 수 */
+/** 새 글 서식: 조각마다 서식 비트와 header 글자 모양 책 (char-pr.ts). missed 는 맞는 글자 모양을 못 구한 조각 수 */
 export interface CloneStyle {
   flags: number[]
   book: Pick<InsertStyle, "flagsOf" | "variant">
   missed?: number
 }
 
-/** 조각 강조 여부를 이어진 같은 값끼리 접은 꼴 — 첨자로만 갈린 조각은 강조 배치가 같다 */
+/** 조각 강조 여부를 이어진 같은 값끼리 접은 꼴. 첨자로만 갈린 조각은 강조 배치가 같다 */
 function markPattern(segs: string[], marks: boolean[]): string {
   let out = ""
   segs.forEach((s, i) => { const c = marks[i] ? "1" : "0"; if (s && !out.endsWith(c)) out += c })
@@ -297,7 +297,7 @@ export interface StructureEnv {
   tableXml: (edited: MdUnit, outerParaPrId: number) => string | { reason: string }
   /** 견본 복제의 강조 글자 모양 (header 를 못 읽으면 없음 — 견본 run 그대로) */
   chars?: CharStyles
-  /** header 글자 모양 책 — 새 글의 첨자·강조 조각을 그 비트의 글자 모양으로 (patcher PatchCtx.charBook) */
+  /** header 글자 모양 책: 새 글의 첨자·강조 조각을 그 비트의 글자 모양으로 (patcher PatchCtx.charBook) */
   book?: CloneStyle["book"]
 }
 
@@ -561,7 +561,7 @@ function ownCacheSplice(xml: string, start: number, end: number): SpliceEdit | n
 export function restructureCellLines(
   cellParas: ScanParagraph[], newLines: string[], scans: SectionScan[], sectionSplices: SpliceEdit[][],
   norm: (t: string) => string,
-  /** 새 줄마다 서식 조각(평문이 그 줄과 같을 때만)과 header 글자 모양 책 — 첨자·강조 조각을 그 비트의 글자 모양으로 */
+  /** 새 줄마다 서식 조각(평문이 그 줄과 같을 때만)과 header 글자 모양 책. 첨자·강조 조각을 그 비트의 글자 모양으로 */
   styles?: { lines: Array<{ segs: string[]; flags: number[] } | undefined>; book: CloneStyle["book"] },
 ): number | null {
   const lineStyle = (k: number): { segs: string[]; style: CloneStyle } | undefined => {

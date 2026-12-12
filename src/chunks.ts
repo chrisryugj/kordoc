@@ -6,7 +6,7 @@
  * "구조 트리 제공"까지가 이 모듈의 몫이고 실제 분할은 소비자(RAG 파이프라인)가 한다.
  *
  * breadcrumb 규칙:
- * - 헤딩(level 1~6)은 스택 구조 — 같거나 깊은 level을 팝하고 push, 리스트 위계 리셋. "[별표 N]" 문단도 2단계 헤딩(마크다운과 같다)
+ * - 헤딩(level 1~6)은 스택 구조: 같거나 깊은 level을 팝하고 push, 리스트 위계 리셋. "[별표 N]" 문단도 2단계 헤딩(마크다운과 같다)
  * - 리스트 항목은 깊이 d 등장 시 depth>=d를 팝하고 push — 하위 항목이 뒤따르면
  *   그 breadcrumb으로 승격되고, 자식이 없으면 다음 형제/헤딩이 팝해 자연 소멸
  * - 깊이는 IR의 listDepth(목록 블록·생성 공문서 문단). listDepth가 없는 개조식 선두 부호 문단은 부호로 정한다:
@@ -33,14 +33,14 @@ export interface DocChunk {
   text: string
   /** 원본 페이지/섹션 번호 (1-based) — IR에 없으면 생략 */
   page?: number
-  /** 원본 IRBlock 인덱스 범위 [start, end] (양끝 포함) — 출처 앵커. 목록 자식 청크는 그 목록 블록 인덱스 */
+  /** 원본 IRBlock 인덱스 범위 [start, end] (양끝 포함), 출처 앵커. 목록 자식 청크는 그 목록 블록 인덱스 */
   blockRange: [number, number]
-  /** 표 청크 전용 구조 요약 — cells·merges는 includeTableCells 옵션 시에만 */
+  /** 표 청크 전용 구조 요약: cells·merges는 includeTableCells 옵션 시에만 */
   table?: {
     rows: number
     cols: number
     cells?: string[][]
-    /** 합친 칸(행·열 합치기) 앵커 — 합친 칸이 있는 표만. cells 의 덮인 자리는 앵커 칸이 차지한다 */
+    /** 합친 칸(행·열 합치기) 앵커: 합친 칸이 있는 표만. cells 의 덮인 자리는 앵커 칸이 차지한다 */
     merges?: Array<{ row: number; col: number; rowSpan: number; colSpan: number }>
   }
 }
@@ -58,7 +58,7 @@ export interface ChunkOptions {
 }
 
 /**
- * 개조식/항목부호 선두 마커 — listDepth 미기재 리스트 항목 식별용.
+ * 개조식/항목부호 선두 마커: listDepth 미기재 리스트 항목 식별용.
  * gongmun 8단계 부호(1. 가. 1) 가) (1) (가) ① ㉮)와 개조식 글머리(□ ○ - 등), 보고서 장 번호(Ⅰ. Ⅱ.),
  * 한/글 문단 번호의 자모 모양(ㄱ. ㄱ) (ㄱ) ㉠ ㈀ — numbering.ts 의 HANGUL_JAMO·CIRCLED_HANGUL_JAMO).
  * "※" 는 앞 항목에 딸린 참고·주석 줄이라 항목으로 보지 않는다: 항목으로 보면 ※ 줄이
@@ -73,7 +73,7 @@ const LIST_MARKER_RE =
  */
 const END_MARK_RE = /(?:^|\s)끝\.$|^-\s*끝\s*-$/
 
-/** 부호 계열과 순위 — 같은 계열 안에서만 순위로 견준다 (작을수록 위) */
+/** 부호 계열과 순위: 같은 계열 안에서만 순위로 견준다 (작을수록 위) */
 const SYMBOL_RANK: Record<string, [string, number]> = {
   "□": ["□", 1], "■": ["□", 1],
   "○": ["○", 2], "◎": ["○", 2], "●": ["○", 2], "◦": ["○", 2], "ㅇ": ["○", 2],
@@ -98,22 +98,22 @@ function markerOf(text: string): Marker {
   return { cls: text.replace(/^(\(?)[ㄱ-ㅎ]/, "$1ㄱ").replace(/^[㉠-㉭]/, "㉠").replace(/^[㈀-㈍]/, "㈀").replace(/\s[\s\S]*$/, ""), fam: "other", rank: 0 }
 }
 
-/** b 가 a 의 위계 아래에 설 수 없는가 — 같은 계열에서 순위가 같거나 높으면(작으면) 형제·윗단계. 장 번호는 무엇의 아래도 아니다 */
+/** b 가 a 의 위계 아래에 설 수 없는가: 같은 계열에서 순위가 같거나 높으면(작으면) 형제·윗단계. 장 번호는 무엇의 아래도 아니다 */
 function notBelow(a: Marker, b: Marker): boolean {
   return b.fam === "roman" || (a.fam === b.fam && a.fam !== "other" && b.rank <= a.rank)
 }
 
-/** breadcrumb 글: 평문으로 — 첨자는 "^"·"_" 표기, 밑줄 표지는 걷고, IR 이스케이프(\$·\<sup>)를 푼다 */
+/** breadcrumb 글은 평문으로: 첨자는 "^"·"_" 표기, 밑줄 표지는 걷고, IR 이스케이프(\$·\<sup>)를 푼다 */
 function crumbText(text: string): string {
   return plainScripts(text).replace(/(?<!\\)<\/?u>/g, "").replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
 }
 
-/** 헤딩 단계 — 마크다운 렌더와 같은 단계(1~6 정수, 없거나 0·NaN 이면 2) */
+/** 헤딩 단계: 마크다운 렌더와 같은 단계(1~6 정수, 없거나 0·NaN 이면 2) */
 function headingLevel(level: number | undefined): number {
   return Math.max(1, Math.min(Math.floor(level || 2), 6))
 }
 
-/** 목록 스택 깊이 상한 — listDepth 가 끝없이 깊어지는 입력에서 청크마다 경로를 복사해 블록 수의 제곱이 되지 않게 */
+/** 목록 스택 깊이 상한: listDepth 가 끝없이 깊어지는 입력에서 청크마다 경로를 복사해 블록 수의 제곱이 되지 않게 */
 const MAX_LIST_DEPTH = 32
 
 /** 목록 블록의 자식을 펴 문서 순서로 (자식은 그 목록 블록 인덱스로 센다) */
@@ -121,7 +121,7 @@ function flatten(blocks: IRBlock[]): Array<{ block: IRBlock; idx: number }> {
   const out: Array<{ block: IRBlock; idx: number }> = []
   const walk = (b: IRBlock, idx: number): void => {
     if (b.type !== "list" || !b.children?.length) { out.push({ block: b, idx }); return }
-    // 글이 빈 목록 항목(첫 자식이 제목·표)은 항목이 아니다 — 부호 "-" 만 breadcrumb 에 남았다
+    // 글이 빈 목록 항목(첫 자식이 제목·표)은 항목이 아니다(부호 "-" 만 breadcrumb 에 남았다)
     if (b.text?.trim()) out.push({ block: { ...b, children: undefined }, idx })
     for (const c of b.children) walk(c, idx)
   }
@@ -142,7 +142,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
 
   const chunks: DocChunk[] = []
   const headingStack: { level: number; text: string }[] = []
-  /** 항목 스택 — level 은 깊이(listDepth 또는 부호로 정한 자리), marker 는 부호로 정한 항목의 부호 */
+  /** 항목 스택: level 은 깊이(listDepth 또는 부호로 정한 자리), marker 는 부호로 정한 항목의 부호 */
   const listStack: { level: number; text: string; marker?: Marker }[] = []
   const crumb = () => [...headingStack.map(h => h.text), ...listStack.map(l => l.text)]
 
@@ -168,7 +168,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     run = null
   }
 
-  /** 헤딩 청크 — 같거나 깊은 단계를 팝한 경로가 그 청크의 breadcrumb, 그 뒤 자기를 push */
+  /** 헤딩 청크: 같거나 깊은 단계를 팝한 경로가 그 청크의 breadcrumb, 그 뒤 자기를 push */
   const pushHeading = (level: number, text: string, md: string, range: [number, number], page?: number): void => {
     flushRun()
     while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
@@ -185,12 +185,12 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     if (block.type === "heading") {
       const level = headingLevel(block.level)
       const md = blocksToMarkdown([{ ...block, level }], mdOptions)
-      if (!md) continue // 빈 블록 스킵 — 스택에도 불참
+      if (!md) continue // 빈 블록 스킵, 스택에도 불참
       pushHeading(level, crumbText(trimmed), md, [i, i], block.pageNumber)
       continue
     }
 
-    // "[별표 N]" 문단 — 마크다운이 "## [별표 N] (제N조 관련)" 2단계 제목으로 낸다: 뒤 본문의 breadcrumb 이 된다
+    // "[별표 N]" 문단: 마크다운이 "## [별표 N] (제N조 관련)" 2단계 제목으로 낸다: 뒤 본문의 breadcrumb 이 된다
     if (block.type === "paragraph" && /^\[별표\s*\d+/.test(trimmed)) {
       const next = items[k + 1]
       const withNext = next && next.idx !== i && next.block.type === "paragraph" && next.block.text && /관련\)?$/.test(next.block.text)
@@ -202,7 +202,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     }
 
     const md = blocksToMarkdown([block], mdOptions)
-    if (!md) continue // 빈 블록 스킵 — 스택에도 불참
+    if (!md) continue // 빈 블록 스킵, 스택에도 불참
 
     if (block.type === "table" && block.table) {
       // 표는 항상 독립 청크 — 병합 금지
