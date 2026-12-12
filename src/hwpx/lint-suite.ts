@@ -10,7 +10,7 @@ import { lintLogicText, usesLogicStructure } from "./logic-lint.js"
 import { lintBudgetText } from "./budget-lint.js"
 import { checkTableNumbers, numberBlocksFromIR, numberBlocksFromMarkdown, type NumberReview } from "./number-lint.js"
 import { parseMarkdownToBlocks } from "./md-runs.js"
-import type { GongmunPreset } from "./gongmun.js"
+import { normalizeGongmunPreset, type GongmunPreset } from "./gongmun.js"
 import { lintWithProfile, type DocType, type WritingProfile } from "./writing-profile.js"
 
 export interface LintSuiteOptions {
@@ -49,7 +49,8 @@ export interface LintSuiteResult {
 export function runLintSuite(text: string, opts: LintSuiteOptions = {}): LintSuiteResult {
   const { preset } = opts
   // ※ 줄의 「 – 」: 광진구 프리셋이거나 견본(글쓰기 프로필) 2건 이상이 그렇게 쓰면 AI 줄표로 보지 않는다
-  const refEnDash = preset === "gwangjin" || (opts.writing?.notation.refDash?.docs ?? 0) >= 2
+  // JS 호출자는 타입과 달리 별칭("광진구")을 넘긴다: 문체·구성 판정과 같게 정규화해 본다
+  const refEnDash = normalizeGongmunPreset(preset) === "gwangjin" || (opts.writing?.notation.refDash?.docs ?? 0) >= 2
   const findings = lintGongmunText(text, { document: true, parsed: opts.parsed, refEnDash })
   // 문체 검수는 옵트인 — 개조식이 아닌 원고에 적용하면 안 된다
   const munche = opts.munche || (opts.gate && preset && usesGaejosikMunche(preset)) ? lintMuncheText(text) : []
