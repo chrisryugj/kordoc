@@ -1,7 +1,7 @@
 /**
  * PDF 텍스트 추출 — PDF 엔진은 hayro(wasm, hayro.ts). 글 조각·연산자 목록·글꼴·그림은 hayro 어댑터(hayro-text·hayro-ops)가 만든다.
  *
- * 이 파일은 엔트리(파이프라인 오케스트레이션)와 메타데이터 추출만 담당한다.
+ * 이 파일은 엔트리(파이프라인 오케스트레이션)만 담당한다. PDF 열기·메타데이터 추출은 document-info.ts.
  * 세부 단계는 모듈로 분리: text-line(아이템/줄), xy-cut(읽기 순서),
  * columns(열 감지), page-blocks(블록 추출), block-detect(후처리 감지),
  * text-clean(마크다운 정리), formula-ocr(수식).
@@ -17,7 +17,7 @@ import { unframeLayoutTables, CONTENT_CELLS, CELL_BASELINES } from "../table/lay
 import { CELL_LINES, CLIP_TABLES, IMAGE_CELLS } from "./table-meta.js"
 import { extractImageRegions, extractLines } from "./line-detector.js"
 import { mergeOcrImageRegions, type ImageRegion } from "./ocr-region-merge.js"
-import { openHayro, HayroOpenError, HayroLimitError, type HayroDoc } from "./hayro.js"
+import { HayroLimitError } from "./hayro.js"
 import { MAX_NESTING, MAX_CONTENT_BYTES } from "./input-guard.js"
 import { hayroTextPage, hayroFontInfo, MAX_GLYPH_TEXT } from "./hayro-text.js"
 import { hayroOps, hayroFontData } from "./hayro-ops.js"
@@ -62,6 +62,8 @@ import { handwritingFallbackModels, ocrModelsCached, resolveOcrModels } from "..
 import { validateOcrOptions } from "../ocr/options.js"
 import { splitContactTables } from "./contact-table.js"
 import { pushAll } from "./large-arrays.js"
+import { loadPdf, extractPdfMetadata, isHancomPdf, isPreciseGapProducer } from "./document-info.js"
+export { isPreciseGapProducer, extractPdfMetadataOnly } from "./document-info.js"
 
 // 기존 공개 API 경로 유지 — 이동된 함수의 re-export
 
@@ -86,17 +88,6 @@ export { detectTableCaptions, detectKoreanListBlocks, removeHeaderFooterBlocks }
 // ─── 안전 한계값 (구조적 파싱과 무관) ────────────────
 const MAX_PAGES = 5000
 const MAX_TOTAL_TEXT = 100 * 1024 * 1024 // 100MB
-/** PDF 를 연다 — 읽을 수 없거나 암호가 걸린 PDF 는 KordocError */
-async function loadPdf(buffer: ArrayBuffer): Promise<HayroDoc> {
-  try {
-    return await openHayro(new Uint8Array(buffer))
-  } catch (e) {
-    if (!(e instanceof HayroOpenError)) throw e
-    throw new KordocError(e.reason === "password" ? "암호로 보호된 PDF 파일입니다 (PDF 열기 암호는 지원하지 않습니다)"
-      : e.reason === "encryption" ? "지원하지 않는 PDF 암호화입니다" : "PDF 파일을 읽을 수 없습니다")
-  }
-}
-
 /** 이 시간(ms)마다 쪽 사이에서 이벤트 루프에 차례를 넘긴다 */
 const YIELD_EVERY_MS = 50
 
@@ -783,50 +774,6 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
 }
 
 // ─── PDF 메타데이터 추출 ────────────────────────────
-
-function extractPdfMetadata(info: Record<string, string>, metadata: DocumentMetadata): void {
-  if (info.Title?.trim()) metadata.title = info.Title.trim()
-  if (info.Author?.trim()) metadata.author = info.Author.trim()
-  if (info.Creator?.trim()) metadata.creator = info.Creator.trim()
-  if (info.Subject?.trim()) metadata.description = info.Subject.trim()
-  if (info.Keywords?.trim()) {
-    metadata.keywords = info.Keywords.split(/[,;]/).map((k: string) => k.trim()).filter(Boolean)
-  }
-  if (typeof info.CreationDate === "string") metadata.createdAt = parsePdfDate(info.CreationDate)
-  if (typeof info.ModDate === "string") metadata.modifiedAt = parsePdfDate(info.ModDate)
-}
-
-/** 한컴 PDF — Producer "Hancom PDF 1.3.0.xxx" 또는 Creator "Hwp 2018·2020 …" (법령 별표 273건 271건·표 정답 세트 한컴 산출물 실측).
- *  정보 사전이 없거나 다른 제작기면 아니다 */
-function isHancomPdf(info: Record<string, string>): boolean {
-  return [info.Producer, info.Creator].some(v => typeof v === "string" && /^\s*(?:hancom\b|hwp\b)/i.test(v))
-}
-
-/** 반올림 전 좌표 공백 규칙을 같이 쓰는 제작기 — 한글 문서를 Windows "Microsoft: Print To PDF" 로 찍은 PDF(글 자리는 한컴 조판 그대로),
- *  LibreOffice PDF(낱말 사이 공백 글리프를 따로 찍고 글 아이템 폭이 정확하다 — lo-pairs 5문서 어절 F1 상승·하락 0) */
-export function isPreciseGapProducer(info: Record<string, string>): boolean {
-  return [info.Producer, info.Creator].some(v => typeof v === "string" && /^\s*(?:microsoft: print to pdf|libreoffice)\b/i.test(v))
-}
-
-/** PDF 날짜 형식 (D:YYYYMMDDHHmmSS) → ISO 8601 변환 */
-function parsePdfDate(dateStr: string): string | undefined {
-  const m = dateStr.match(/D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/)
-  if (!m) return undefined
-  const [, year, month = "01", day = "01", hour = "00", min = "00", sec = "00"] = m
-  return `${year}-${month}-${day}T${hour}:${min}:${sec}`
-}
-
-/** 메타데이터만 추출 (전체 파싱 없이) — MCP parse_metadata용 */
-export async function extractPdfMetadataOnly(buffer: ArrayBuffer): Promise<DocumentMetadata> {
-  const doc = await loadPdf(buffer)
-  try {
-    const metadata: DocumentMetadata = { pageCount: doc.pageCount() }
-    extractPdfMetadata(pdfInfo(doc), metadata)
-    return metadata
-  } finally {
-    doc.close()
-  }
-}
 
 /** 쪽 여백의 세로 글 — 돌린 글 띠(시계 반대 90°는 기준점 왼쪽으로 글자 높이만큼)의 높이 범위에 놓인 가로 글이 모두 한쪽에만 있을 때 */
 function marginStamp(items: NormItem[]): NormItem[] {
