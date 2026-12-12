@@ -444,6 +444,8 @@ describe("toParseOptions — 허용 목록과 false·미지정 구분", () => {
     const det = { path: "/m/det.onnx", sha256: "c".repeat(64) }
     assert.deepEqual(toParseOptions({ ocrDet: det, ocrLines: true }, "/x"), { filePath: "/x", ocrDet: det, ocrLines: true })
     assert.deepEqual(toParseOptions({ htmlTables: true }, "/x"), { filePath: "/x", htmlTables: true })
+    // 충돌은 htmlTables 가 참일 때만: 기본값 false 를 명시해도 tableFormat 과 함께 된다 (#337)
+    assert.deepEqual(toParseOptions({ htmlTables: false, tableFormat: "gfm" }, "/x"), { filePath: "/x", htmlTables: false, tableFormat: "gfm" })
     assert.deepEqual(toParseOptions({ ocr: true, ocrRec: "handwriting" }, "/x"), { filePath: "/x", ocr: true, ocrRec: "handwriting" })
     assert.deepEqual(toParseOptions({ ocr: true, ocrRec: "auto" }, "/x"), { filePath: "/x", ocr: true, ocrRec: "auto" })
   })

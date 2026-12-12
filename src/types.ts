@@ -309,7 +309,7 @@ export interface ParseOptions {
    *  눌리지 않는다. 안전한 스킴(http·https·mailto·tel, `#`)만. 기본 false — LLM·RAG 에는 주소를 두 번 싣는 표기라서 */
   htmlCellLinks?: boolean
   /** `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로 — 세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값, 셀 안 표는 부모 표 뒤 독립 표로 꺼내고
-   *  부모·자식 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남긴다(RAG 색인용). `htmlTables` 와 함께 쓸 수 없다. 기본: 병합·중첩 표는 HTML */
+   *  부모·자식 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남긴다(RAG 색인용). `htmlTables: true` 와 함께 쓸 수 없다(`htmlTables: false` 는 된다). 기본: 병합·중첩 표는 HTML */
   tableFormat?: "gfm"
   /** 표 오른쪽 끝의 빈 열(서식 문서의 입력란) 보존 (#47).
    *  기본 false: 마크다운 가독성을 위해 후행 빈 열을 트림.

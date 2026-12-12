@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 문체 검수 적용 범위 문서에 업무보고(`ministry`)를 적었다. 코드(`usesGaejosikMunche`)는 업무보고에도 문체 검수를 켜는데 문서는 보고서·계획서·개조식만 적었다(#334)
 - 문체 검수 적용 범위 문서에 광진구 보고서(`gwangjin`)를 적었다. 4.25.42 에서 코드 범위에 넣고 문서는 고치지 않았다(#335)
 - 구성 검수 적용 범위 문서(`docs/gongmun-logic.md`)에 광진구 보고서를 적었다(#336)
+- `htmlTables` 와 `tableFormat` 충돌은 `htmlTables: true` 일 때만이라고 고쳐 적었다(워커 프로토콜·사용법 한·영·타입 주석). `htmlTables: false` 와 `tableFormat: "gfm"` 은 원래 함께 된다(#337)
 
 ## [4.25.81] - 2026-12-12
 
