@@ -459,8 +459,9 @@ class AsyncKordocClient:
             # 회수가 예외·취소로 끝나 이전 워커가 살아 있으면 다시 끝낸다 — 끝나기 전에는 교체 워커를 띄우지 않는다(생존 상한)
             slot.retiring = (old, _task(self._retire(old, False), self._retiring)) if old.alive else None
         if slot.worker is not None:
-            self._workers.discard(slot.worker)  # 죽은 워커 객체를 쌓아 두지 않는다
-            slot.worker = None
+            # 쉬는 사이 스스로 끝난 워커 — 그룹에 남은 자식까지 끄고 집합에서 뺀다(죽은 워커 객체를 쌓아 두지 않는다)
+            dead, slot.worker = slot.worker, None
+            await asyncio.shield(_task(self._retire(dead, False), self._retiring))
         slot.want = spec  # 띄우는 중인 작업도 워커를 띄운 뒤 이 문서를 읽는다
         while True:
             if self._closed:
@@ -468,9 +469,9 @@ class AsyncKordocClient:
                 raise KordocClosed("클라이언트가 닫혔습니다")
             task = slot.starting
             if task is not None and task.done() and (task.cancelled() or task.exception() is not None or not task.result().alive):
-                # 아무도 기다리지 않는 동안 실패했거나, 띄운 뒤 쉬는 사이 끝난 교체 — 다시 띄운다
+                # 아무도 기다리지 않는 동안 실패했거나, 띄운 뒤 쉬는 사이 끝난 교체 — 남은 자식까지 끄고 다시 띄운다
                 if not task.cancelled() and task.exception() is None:
-                    self._workers.discard(task.result())
+                    await asyncio.shield(_task(self._retire(task.result(), False), self._retiring))
                 task = None
             if task is None:
                 slot.warmed = None
@@ -499,7 +500,7 @@ class AsyncKordocClient:
                 report = w.warmup
                 if not w.alive:
                     # 워밍업이 워커를 끝냈다(장애·제한 시간) — 요청은 막지 않고 워밍업 없는 새 워커가 받는다
-                    self._workers.discard(w)
+                    await asyncio.shield(_task(self._retire(w, False), self._retiring))
                     w = await self._start_worker()
                 slot.warmed = (spec, report)  # 실패했어도 같은 문서로 되풀이하지 않는다
             return w

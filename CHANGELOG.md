@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python SDK: SDK 프로세스가 `close()` 없이 끝나면(SIGHUP·SIGKILL) 파싱 중인 워커가 파싱이 끝날 때까지 고아로 돌았다(워커는 제 세션이라 터미널 그룹 신호가 닿지 않고, 엔진은 파싱하는 동안 stdin 을 읽지 않는다. 10초 파싱 중 SIGHUP: 부모 뒤 9.7초). 워커 안 감시 스레드(`NODE_OPTIONS` 의 `--require`)가 0.5초마다 부모를 보고 끝났으면 워커를 그룹째 끝낸다(0.5초 안팎, 워커 RSS 8MB 쯤 늘어남)
 - Python SDK: 링크 뒤 `..` 가 든 경로(`link/../doc.hwpx`)를 `os.path.abspath` 가 글자로 줄여, OS 가 여는 파일(링크가 가리키는 폴더의 위)이 아닌 다른 파일을 파싱했다. `..` 가 있으면 앞 폴더를 실제 경로로 푼 뒤 이름을 붙인다(Java 는 `toAbsolutePath` 라 그대로 보내 문제 없음)
 - Python SDK: 상대 경로 `cli` 를 워커를 띄울 때마다 그때의 현재 폴더로 다시 풀어, 시작 뒤 `os.chdir` 하면 교체 워커가 뜨지 않아 그 뒤 요청이 모두 실패했다. 설정을 만들 때(`KORDOC_CLI` 는 처음 띄울 때) 한 번 절대 경로로 푼다
+- Python·Java SDK: 워커가 자식을 띄우고 스스로 끝나면(요청 중 장애, 요청 사이 종료) 자식은 고아가 되어 자손으로 안 보여 끄지 않았다(60초 사는 자식이 그대로 남음, Java 는 이번에 실행으로 확인). Python 은 끝난 워커의 프로세스 그룹을 한 번 끄고, Java 는 워커 환경에 넣은 무작위 표지(`KORDOC_SDK_WORKER_TAG`)를 물려받은 프로세스를 찾아 끈다(Linux `/proc/<pid>/environ`, macOS 등 `ps -E`). 요청 사이에 끝난 워커도 교체할 때 같은 정리를 한다. 시험 `test_review63.py`·`Review63Test`, 장애 주입 워커 모드 `crash-child`
 
 ### Changed
 

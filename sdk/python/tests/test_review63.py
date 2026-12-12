@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kordoc import AsyncKordocClient, KordocClient, KordocTimeout
+from kordoc import AsyncKordocClient, KordocClient, KordocTimeout, KordocWorkerCrashed
 
 from conftest import alive, fault, node_path, FAULT_WORKER
 
@@ -135,3 +135,28 @@ def test_relative_cli_survives_chdir_for_replacement_worker(given: str, tmp_path
         with pytest.raises(KordocTimeout):
             client.parse(tmp_path / "hang.docx", timeout=0.5)  # 워커를 버려 다음 요청이 교체 워커를 띄운다
         assert client.parse(tmp_path / "a.docx").markdown == f"ok:{tmp_path / 'a.docx'}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 프로세스 그룹 시험")
+@pytest.mark.parametrize("when", ["during-request", "while-idle"])
+def test_children_of_worker_that_died_by_itself_are_ended(when: str, tmp_path: Path) -> None:
+    # 워커가 자식을 남기고 스스로 끝나면 kill() 이 returncode 를 보고 아무것도 하지 않아 자식이 60초 남았다
+    state = tmp_path / "child.pid"
+    child = 0
+    try:
+        mode = "crash-child" if when == "during-request" else "child-ok"
+        with KordocClient(**fault(mode, KORDOC_FAULT_STATE=str(state))) as client:
+            if when == "during-request":
+                with pytest.raises(KordocWorkerCrashed):
+                    client.parse(tmp_path / "a.docx")
+                child = int(state.read_text())
+            else:
+                client.parse(tmp_path / "a.docx")
+                child = int(state.read_text())
+                os.kill(client.worker_pids()[0], signal.SIGKILL)  # 요청 사이에 워커만 끝난다
+                time.sleep(0.3)
+                client.parse(tmp_path / "b.docx")  # 교체하며 죽은 워커의 그룹을 끈다
+            assert _gone(child, 3.0), f"죽은 워커의 자식 {child} 가 남았다"
+    finally:
+        if child and alive(child):
+            os.kill(child, signal.SIGKILL)

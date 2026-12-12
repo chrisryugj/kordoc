@@ -19,6 +19,9 @@ final class WorkerProcess {
     private static final Object EOF = new Object();
     private static final Object TOO_LARGE = new Object();
     private static final List<String> REQUIRED_CAPABILITIES = List.of("parse", "options");
+    /** 워커 환경에 넣는 표지 이름 — 워커가 띄운 자식이 물려받아, 워커가 끝난 뒤에도 그 자식을 찾는다({@link #endTagged}) */
+    static final String TAG_ENV = "KORDOC_SDK_WORKER_TAG";
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 
     private final KordocConfig config;
     private final BlockingQueue<Object> lines = new LinkedBlockingQueue<>();
@@ -28,6 +31,9 @@ final class WorkerProcess {
     private volatile Process proc;
     /** kill 을 불렀다 — 프로세스가 생기기 전에 불렀으면 start 가 띄운 직후 이것을 보고 종료한다 */
     private volatile boolean killed;
+    private final String tag = java.util.UUID.randomUUID().toString();
+    /** 표지로 남은 자식을 이미 껐다 */
+    private volatile boolean tagEnded;
     private OutputStream stdin;
     private Thread stdoutThread;
     private Thread stderrThread;
@@ -51,6 +57,7 @@ final class WorkerProcess {
         List<String> cmd = config.command();
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.environment().putAll(config.env);
+        pb.environment().put(TAG_ENV, tag);
         try {
             proc = pb.start();
         } catch (IOException e) {
@@ -234,6 +241,7 @@ final class WorkerProcess {
         List<ProcessHandle> descendants = p.descendants().toList();
         p.destroyForcibly();
         for (ProcessHandle d : descendants) d.destroyForcibly();
+        endTagged();
         // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 끝까지 회수한다 — 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다
         boolean interrupted = Thread.interrupted();
         while (true) {
@@ -279,6 +287,77 @@ final class WorkerProcess {
             if (!p.isAlive()) for (ProcessHandle d : descendants) d.destroyForcibly();
         }
         kill();
+    }
+
+    /**
+     * 워커 환경의 표지(TAG_ENV=tag)를 물려받은 프로세스를 끈다. 워커가 스스로 끝나면(장애·quit) 그 자식은 고아가 되어 자손으로 안 보여
+     * 종전엔 남았다(Java 는 워커를 제 프로세스 그룹으로 띄울 수 없어 그룹째 끌 수도 없다). 표지는 워커마다 무작위라 다른 프로세스는
+     * 끄지 않는다. Linux 는 /proc/[pid]/environ, macOS 등 그 밖 POSIX 는 ps -E 로 본다. 환경을 지운 자식과 Windows 는 찾지 못한다
+     */
+    private void endTagged() {
+        if (tagEnded || WINDOWS) return;
+        tagEnded = true; // 한 번만 — 워커를 끝낼 때마다 프로세스 목록을 훑지 않는다
+        String mark = TAG_ENV + "=" + tag;
+        long self = ProcessHandle.current().pid();
+        for (long pid : tagged(mark)) {
+            if (pid != self) ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /** 환경(또는 ps -E 줄)에 mark 가 든 프로세스 pid. 못 읽으면 빈 목록 */
+    static List<Long> tagged(String mark) {
+        List<Long> found = new ArrayList<>();
+        java.nio.file.Path procfs = java.nio.file.Path.of("/proc");
+        try {
+            if (java.nio.file.Files.isDirectory(procfs.resolve("self"))) {
+                byte[] want = ("\0" + mark + "\0").getBytes(StandardCharsets.UTF_8);
+                try (var dirs = java.nio.file.Files.newDirectoryStream(procfs, "[0-9]*")) {
+                    for (java.nio.file.Path d : dirs) {
+                        byte[] env;
+                        try {
+                            env = java.nio.file.Files.readAllBytes(d.resolve("environ"));
+                        } catch (IOException | RuntimeException e) {
+                            continue; // 끝났거나 남의 프로세스
+                        }
+                        byte[] padded = new byte[env.length + 1]; // 첫 변수 앞에도 \0 을 둬 이름 앞부분만 같은 변수와 헷갈리지 않게
+                        System.arraycopy(env, 0, padded, 1, env.length);
+                        if (indexOf(padded, want) >= 0) found.add(Long.parseLong(d.getFileName().toString()));
+                    }
+                }
+                return found;
+            }
+            Process ps = new ProcessBuilder("ps", "-A", "-E", "-ww", "-o", "pid=,command=").redirectErrorStream(false).start();
+            ps.getOutputStream().close();
+            daemon("kordoc-sdk-ps-stderr", () -> {
+                try (InputStream err = ps.getErrorStream()) {
+                    err.transferTo(OutputStream.nullOutputStream());
+                } catch (IOException ignored) {
+                    // 끝남
+                }
+            });
+            String out = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (!ps.waitFor(5, TimeUnit.SECONDS)) ps.destroyForcibly();
+            for (String line : out.split("\n")) {
+                String l = line.strip();
+                if (!l.contains(mark)) continue;
+                int sp = l.indexOf(' ');
+                if (sp > 0) found.add(Long.parseLong(l.substring(0, sp)));
+            }
+        } catch (IOException | RuntimeException e) {
+            // ps 가 없음 등 — 자손 목록으로만 끈다
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return found;
+    }
+
+    private static int indexOf(byte[] hay, byte[] needle) {
+        outer:
+        for (int i = 0; i + needle.length <= hay.length; i++) {
+            for (int j = 0; j < needle.length; j++) if (hay[i + j] != needle[j]) continue outer;
+            return i;
+        }
+        return -1;
     }
 
     private void readStdout() {

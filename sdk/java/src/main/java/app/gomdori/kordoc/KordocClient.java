@@ -312,6 +312,7 @@ public final class KordocClient implements AutoCloseable {
         try {
             checkOpen();
             WorkerProcess w = s.worker;
+            if (w != null && !w.alive()) w.kill(); // 쉬는 사이 스스로 끝난 워커 — 남은 자식을 끈다
             if (w == null || !w.alive()) w = spawn(s, false);
             WarmupReport.Worker result = warm(w, spec);
             if (Thread.currentThread().isInterrupted()) throw new KordocException("워밍업을 기다리다 중단됐습니다");
@@ -520,6 +521,7 @@ public final class KordocClient implements AutoCloseable {
             synchronized (job) {
                 if (job.abandoned) return () -> {};
             }
+            if (w != null && !w.alive()) w.kill(); // 쉬는 사이 스스로 끝난 워커 — 남은 자식을 끈다
             if (w == null || !w.alive()) w = spawn(slot, true);
         } catch (Throwable e) { // Error 도 Future 로 넘긴다: 놓치면 Future 가 끝나지 않고 이 자리 디스패처 스레드가 죽는다
             slot.worker = null; // 자리는 남겨 다음 요청이 다시 띄운다

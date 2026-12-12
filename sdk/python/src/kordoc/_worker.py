@@ -113,6 +113,8 @@ class Worker:
         self.warmup: WorkerWarmup | None = None
         #: 읽은 응답 줄 뒤에 이미 받은 바이트 (_read_line)
         self._pending = bytearray()
+        #: 워커의 프로세스 그룹을 이미 껐다 — 오래 지나 그 id 를 다른 프로세스가 받았을 수 있어 되풀이하지 않는다
+        self._group_ended = False
 
     @property
     def pid(self) -> int | None:
@@ -262,10 +264,12 @@ class Worker:
                 pass
 
     async def kill(self) -> None:
-        """즉시 종료하고 회수한다. 워커의 자손(프로세스 그룹·자손 목록)도 함께 끈다. 파이프를 물려받은 자손이 남아도 기다리지 않는다."""
+        """즉시 종료하고 회수한다. 워커의 자손(프로세스 그룹·자손 목록)도 함께 끈다. 파이프를 물려받은 자손이 남아도 기다리지 않는다.
+        스스로 끝난 워커도 그룹에 남은 자식을 한 번 끈다."""
         proc = self._proc
         if proc is not None and proc.returncode is None:
             # 그룹 id 는 워커 pid 다(start_new_session). 회수 전이라 그 pid 를 다른 프로세스가 받지 않았다
+            self._group_ended = True
             await asyncio.to_thread(_kill_tree, proc.pid)
             try:
                 proc.kill()
@@ -282,6 +286,11 @@ class Worker:
                     await asyncio.wait_for(proc.wait(), 1.0)
                 except TimeoutError:
                     pass  # 아직 회수되지 않았다 — alive 로 남아 소유를 유지하고, 교체 전에 다시 끝낸다
+        elif proc is not None and not self._group_ended:
+            # 스스로 끝난 워커(장애·quit): 워커가 띄운 자식은 고아가 되어 자손으로 안 보이고 그룹에만 남는다. 종전엔 아무것도 하지 않아
+            # 자식이 남았다. 그룹에 프로세스가 남아 있는 동안 그 id(워커 pid)는 다른 프로세스가 받지 못해 그룹째 끄면 된다
+            self._group_ended = True
+            await asyncio.to_thread(_kill_tree, proc.pid, [])
         await self._finish_stderr()
 
     async def quit(self, timeout: float) -> None:
@@ -302,6 +311,7 @@ class Worker:
                 except TimeoutError:
                     pass
                 else:
+                    self._group_ended = True
                     await asyncio.to_thread(_kill_tree, proc.pid, rest)  # 막 회수해 그룹 id 는 아직 이 워커 것이다
         finally:
             await self.kill()
