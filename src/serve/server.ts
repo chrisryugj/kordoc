@@ -97,7 +97,7 @@ class ParseService {
   private readonly waiters = new Map<string, (job: TerminalJob) => void>()
   private readonly requests = new Set<Promise<void>>()
   private readonly unsent = new Map<Socket, NodeJS.Timeout>()
-  private readonly server = createServer({ headersTimeout: 10_000, requestTimeout: 0, connectionsCheckingInterval: 1_000 })
+  private readonly server
   private stop = () => {}
   private stopping = false
   private failure?: Error
@@ -113,6 +113,10 @@ class ParseService {
       worker: new ParseWorker(options.jobTimeoutMs, options.maxResultBytes),
     }))
     this.ocrLimit = Math.min(options.ocrWorkers, Math.max(1, options.workers - 1))
+    // 요청 하나를 다 받는 시간 상한. 업로드는 --upload-timeout-ms 가 먼저 408 로 끊고, 이 상한은 그 밖의 느린 요청을 끊는다.
+    this.server = createServer({
+      headersTimeout: 10_000, requestTimeout: Math.max(10_000, options.uploadTimeoutMs + 5_000), connectionsCheckingInterval: 1_000,
+    })
     this.server.maxConnections = Math.max(128, options.maxUploads + options.maxJobs + 32)
     this.server.setTimeout(60_000)
     // 요청 머리를 하나도 다 보내지 않은 연결은 인증 전이라 누구나 열 수 있다. 수와 시간을 따로 묶어
@@ -231,6 +235,10 @@ class ParseService {
 
   private async route(req: IncomingMessage, res: ServerResponse) {
     this.authorize(req, res)
+    // 본문은 POST 만 읽는다. 읽지 않는 본문을 받아 두면 keep-alive 연결이 그 본문을 버리는 동안 묶인다.
+    if (req.method !== "POST" && (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] ?? "0") !== "0")) {
+      throw new HttpError(400, "INVALID_REQUEST", "Only POST requests may carry a body.")
+    }
     if (this.stopping) throw capacity()
     if (!req.url?.startsWith("/") || req.url.startsWith("//") || req.url.includes("\\")) {
       throw new HttpError(400, "INVALID_REQUEST", "The request target must be a local path.")
