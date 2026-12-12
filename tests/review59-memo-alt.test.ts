@@ -37,7 +37,9 @@ async function pptx(L: number, n: number): Promise<ArrayBuffer> {
 const ratio = async (few: () => Promise<unknown> | unknown, many: () => Promise<unknown> | unknown) => {
   const time = async (f: () => Promise<unknown> | unknown) => { const t = performance.now(); await f(); return performance.now() - t }
   await time(few); await time(many) // 데우기
-  const small = await time(few), large = await time(many)
+  // 다섯 번 번갈아 재고 가장 빠른 값: 한 번만 재면 작은 쪽(수 ms)이 다른 일에 흔들려 비율이 두 배 넘게 튀었다
+  let small = Infinity, large = Infinity
+  for (let i = 0; i < 5; i++) { small = Math.min(small, await time(few)); large = Math.min(large, await time(many)) }
   return { small, large }
 }
 
