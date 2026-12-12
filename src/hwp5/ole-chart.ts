@@ -2,7 +2,7 @@
  * HWP·HWPX 의 OLE 개체(4바이트 길이 머리 + 복합 문서) 읽기.
  * 차트 개체는 한글이 함께 넣는 OOXML 차트 스트림을, 엑셀 개체는 Workbook 스트림(BIFF8)을 표로 낸다.
  */
-import { createRequire } from "module"
+import { readCfb, findCfb } from "./cfb-read.js"
 import { parseChartXml } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import type { TableCellBudget } from "../table/builder.js"
@@ -10,13 +10,11 @@ import { parseXlsDocumentSync } from "../xls/parser.js"
 import { SHEET_TABLE_REFUSED, SHEET_TEXT_CUT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import type { IRBlock, ParseWarning } from "../types.js"
 
-const require = createRequire(import.meta.url)
-const CFB: { read(d: Buffer, o: { type: "buffer" }): { FileIndex: Array<{ name: string }> }; find(c: unknown, p: string): { content?: Buffer | Uint8Array } | null } = require("cfb")
-
+// 개체 안 복합 문서는 우리 읽기로 연다: 라이브러리는 순환 사슬에서 끝없이 돌고 깊은 디렉터리에서 경로가 제곱으로 분다(readCfb 가 상한에서 던진다)
 const storageOf = (data: Buffer | undefined) => {
   if (!data || data.length < 12) return null
   try {
-    return CFB.read(data.subarray(4), { type: "buffer" })
+    return readCfb(data.subarray(4))
   } catch {
     return null
   }
@@ -24,7 +22,7 @@ const storageOf = (data: Buffer | undefined) => {
 
 export function oleChartXml(data: Buffer | undefined): Buffer | null {
   const cfb = storageOf(data)
-  const e = cfb ? CFB.find(cfb, "OOXMLChartContents") : null
+  const e = cfb ? findCfb(cfb, "OOXMLChartContents") : null
   return e?.content?.length ? Buffer.from(e.content) : null
 }
 

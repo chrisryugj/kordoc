@@ -39,6 +39,7 @@ import { splitMarkdownUnits, alignUnitsEx, alignImageNames, summarize, editedFro
 import { EMPHASIS_NOTE } from "./table-patch.js"
 import { hwpCharBook, type HwpCharBook } from "./hwp5-char-shape.js"
 import { replaceOleStream, renameOleStream } from "./ole-surgeon.js"
+import { assertCfbLibraryInput, findCfb } from "../hwp5/cfb-read.js"
 import { takeImageSwaps } from "./image-swap.js"
 import { applyHwp5ImageSwaps } from "./image-swap-hwp5.js"
 import { acceptTrackedDeletes } from "./hwp5-track-accept.js"
@@ -48,14 +49,14 @@ import { type PatchCtx5, modifyUnit5 } from "./hwp5-edit-apply.js"
 export { splitParaText } from "./hwp5-para-stage.js"
 
 const require = createRequire(import.meta.url)
-const CFB: CfbModule = require("cfb")
+// 찾기는 경로 사전을 한 번 만드는 findCfb(라이브러리 찾기는 부를 때마다 전체 경로를 대문자로 다시 만든다)
+const CFB: CfbModule = { parse: require("cfb").parse, find: findCfb }
 
 interface CfbEntry { name?: string; content?: Buffer | Uint8Array; size?: number }
 interface CfbContainer { FileIndex: CfbEntry[]; FullPaths: string[] }
 interface CfbModule {
   parse(data: Buffer): CfbContainer
   find(cfb: CfbContainer, path: string): CfbEntry | null
-  write(cfb: CfbContainer, opts: { type: "buffer" }): Buffer
 }
 
 // 본문 레코드 태그 — record.ts의 TAG_PARA_SHAPE(0x45)는 본문 맥락에선 LINE_SEG
@@ -382,6 +383,8 @@ export async function patchHwp(
   // 1) CFB + FileHeader — 배포용/암호화 거부
   let cfb: CfbContainer
   try {
+    // 라이브러리가 끝없이 돌거나 제곱으로 부푸는 컨테이너(순환 사슬·깊은 디렉터리)는 부르기 전에 거른다
+    assertCfbLibraryInput(originalBuf)
     cfb = CFB.parse(originalBuf)
   } catch (err) {
     return fail(`CFB 컨테이너 파싱 실패: ${msg(err)}`)

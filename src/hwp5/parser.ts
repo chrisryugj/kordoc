@@ -8,7 +8,7 @@ import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collec
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
 import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
-import { readCfb } from "./cfb-read.js"
+import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
@@ -25,17 +25,10 @@ import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 
 export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type Hwp5DocState } from "./body.js"
 
-import { createRequire } from "module"
 import { locateMemoBlocks } from "../memo-notes.js"
-const require = createRequire(import.meta.url)
-const CFB: CfbModule = require("cfb")
 
-interface CfbEntry { name?: string; content?: Buffer | Uint8Array }
-interface CfbContainer { FileIndex?: CfbEntry[] }
-interface CfbModule {
-  parse(data: Buffer): CfbContainer
-  find(cfb: CfbContainer, path: string): CfbEntry | null
-}
+/** 찾기는 컨테이너마다 경로 사전을 한 번 만드는 findCfb(라이브러리 찾기는 부를 때마다 전체 경로를 대문자로 다시 만든다) */
+type CfbContainer = ReadCfbContainer
 
 /** 최대 섹션 수 — 비정상 파일에 의한 무한 루프 방지 */
 const MAX_SECTIONS = 100
@@ -81,7 +74,7 @@ export function openHwp5Container(buffer: Buffer, options?: Pick<ParseOptions, "
   // CFB 래퍼: strict/lenient 통합 인터페이스
   const readRawStream = (path: string): Buffer | null => {
     if (cfb) {
-      const entry = CFB.find(cfb, path)
+      const entry = findCfb(cfb, path)
       return entry?.content ? Buffer.from(entry.content) : null
     }
     return lenientCfb!.findStream(path)
@@ -346,7 +339,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
 /** DocInfo 스트림 파싱 (best-effort) */
 function parseDocInfoStream(cfb: CfbContainer, compressed: boolean): HwpDocInfo | null {
   try {
-    const entry = CFB.find(cfb, "/DocInfo")
+    const entry = findCfb(cfb, "/DocInfo")
     if (!entry?.content) return null
     const data = compressed ? decompressStream(Buffer.from(entry.content)) : Buffer.from(entry.content)
     const records = readRecords(data)
@@ -450,8 +443,8 @@ function extractHwp5Metadata(cfb: CfbContainer, metadata: DocumentMetadata): voi
   try {
     // HWP 전용 SummaryInformation 먼저, 없으면 표준 OLE2
     const summaryEntry =
-      CFB.find(cfb, "/\x05HwpSummaryInformation") ||
-      CFB.find(cfb, "/\x05SummaryInformation")
+      findCfb(cfb, "/\x05HwpSummaryInformation") ||
+      findCfb(cfb, "/\x05SummaryInformation")
     if (!summaryEntry?.content) return
 
     const data = Buffer.from(summaryEntry.content)
@@ -532,7 +525,7 @@ function readPropFileTime(data: Buffer, at: number): string | undefined {
 /** 메타데이터만 추출 (전체 파싱 없이) — MCP parse_metadata용 */
 export function extractHwp5MetadataOnly(buffer: Buffer): DocumentMetadata {
   const cfb = readCfb(buffer)
-  const headerEntry = CFB.find(cfb, "/FileHeader")
+  const headerEntry = findCfb(cfb, "/FileHeader")
   if (!headerEntry?.content) throw new KordocError("FileHeader 스트림 없음")
   const header = parseFileHeader(Buffer.from(headerEntry.content))
   if (header.signature !== "HWP Document File") throw new KordocError("HWP 시그니처 불일치")
@@ -555,7 +548,7 @@ function findViewTextSections(cfb: CfbContainer, compressed: boolean): Buffer[] 
   let totalDecompressed = 0
 
   for (let i = 0; i < MAX_SECTIONS; i++) {
-    const entry = CFB.find(cfb, `/ViewText/Section${i}`)
+    const entry = findCfb(cfb, `/ViewText/Section${i}`)
     if (!entry?.content) break
     let decrypted: Buffer
     try {
@@ -588,7 +581,7 @@ function findSections(cfb: CfbContainer): Buffer[] {
   const sections: Array<{ idx: number; content: Buffer }> = []
 
   for (let i = 0; i < MAX_SECTIONS; i++) {
-    const entry = CFB.find(cfb, `/BodyText/Section${i}`)
+    const entry = findCfb(cfb, `/BodyText/Section${i}`)
     if (!entry?.content) break
     sections.push({ idx: i, content: Buffer.from(entry.content) })
   }
