@@ -1,4 +1,4 @@
-import { closeSync, createReadStream, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
+import { chmodSync, closeSync, createReadStream, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
 import { open } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
@@ -43,10 +43,24 @@ export class JobStore {
     this.files = join(directory, "files")
     // Built-in SQLite is loaded only when the service is requested. Other CLI paths run on Node 20.
     const { DatabaseSync }: { DatabaseSync: new (filename: string) => Database } = createRequire(import.meta.url)("node:sqlite")
-    if (process.platform !== "win32" && (statSync(directory).mode & 0o022) !== 0) {
-      throw new Error("The service data directory must not be writable by other users.")
+    const database = join(directory, "jobs.sqlite")
+    if (process.platform !== "win32") {
+      const mode = statSync(directory).mode
+      if ((mode & 0o022) !== 0) throw new Error("The service data directory must not be writable by other users.")
+      if ((mode & 0o077) !== 0) {
+        process.stderr.write(`[kordoc] Warning: other users can open the service data directory. Run chmod 700 on ${directory}.\n`)
+      }
+      // DB 와 WAL 에는 멱등성 키 원문이 든다. SQLite 는 WAL 을 DB 파일과 같은 권한으로 만드니 DB 를 0600 으로 먼저 만든다
+      closeSync(openSync(database, "a", 0o600))
+      for (const file of [database, database + "-wal", database + "-shm"]) {
+        try {
+          chmodSync(file, 0o600)
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+        }
+      }
     }
-    this.db = new DatabaseSync(join(directory, "jobs.sqlite"))
+    this.db = new DatabaseSync(database)
     try {
       // In WAL mode an exclusive connection holds the SQLite lock until close, including between jobs.
       this.db.exec(`
