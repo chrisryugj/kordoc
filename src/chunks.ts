@@ -68,6 +68,12 @@ const LIST_MARKER_RE =
   /^(?:[□■◇◆○◎●◦ㅇ•▪ㆍ·▸▶-]|[Ⅰ-Ⅻ][.)]|\d{1,3}[.)]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ][.)]|\([가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ0-9]{1,3}\)|[①-⑳㉠-㉭㉮-㉻㈀-㈍㈎-㈛])\s/
 
 /**
+ * 월·일 날짜로 시작하는 줄("12. 31.(목)까지 제출"·"3. 15. 부터"·"1. 5.(월) ~ 1. 9.(금)"): 첫 "12. " 가 번호 부호 꼴이지만 항목이 아니다.
+ * 날 뒤 마침표 다음이 빈칸·괄호(요일)·물결표·줄 끝일 때만: "2. 3개 기관" 같은 번호 항목은 그대로
+ */
+const DATE_LEAD_RE = /^(?:0?[1-9]|1[0-2])\.\s*(?:0?[1-9]|[12]\d|3[01])\.(?=[\s(~～]|$)/
+
+/**
  * 공문서 본문 끝 표시: 마지막 줄(붙임 목록이면 마지막 붙임 줄) 끝에 띄어 쓴 "끝." 또는 줄 하나 "- 끝 -".
  * 띄어 쓴 낱말 "끝." 으로 줄이 끝날 때만: "끝났다."·"…의끝." 처럼 붙은 글은 보지 않는다
  */
@@ -226,7 +232,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
 
     // 텍스트 계열 (paragraph·list·image·separator)
     const end = END_MARK_RE.test(trimmed)
-    const item = !end && (block.listDepth !== undefined || block.type === "list" || (block.type === "paragraph" && LIST_MARKER_RE.test(trimmed)))
+    const item = !end && (block.listDepth !== undefined || block.type === "list" || (block.type === "paragraph" && LIST_MARKER_RE.test(trimmed) && !DATE_LEAD_RE.test(trimmed)))
     let level = 0
     let marker: Marker | undefined
     if (item) {
