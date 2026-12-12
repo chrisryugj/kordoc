@@ -5,14 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -20,7 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사, PATH 의 상대 항목 */
+/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사, PATH 의 상대 항목, kill 대기 상한 */
 class Review63Test {
     @TempDir
     Path tmp;
@@ -101,5 +105,25 @@ class Review63Test {
             Files.delete(exe);
             Files.delete(rel);
         }
+    }
+
+    @Test
+    void killReturnsWhenProcessDoesNotEnd() {
+        // 강제 종료에도 끝나지 않는 프로세스(디스크 대기 등)면 kill 이 끝없이 기다려 close·제한 시간 정리가 멈췄다
+        WorkerProcess w = new WorkerProcess(KordocConfig.builder().build());
+        w.proc = new Process() {
+            @Override public OutputStream getOutputStream() { return OutputStream.nullOutputStream(); }
+            @Override public InputStream getInputStream() { return InputStream.nullInputStream(); }
+            @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
+            @Override public int waitFor() throws InterruptedException { Thread.sleep(Long.MAX_VALUE); return 0; }
+            @Override public boolean waitFor(long t, TimeUnit u) throws InterruptedException { u.sleep(t); return false; }
+            @Override public int exitValue() { throw new IllegalThreadStateException(); }
+            @Override public void destroy() {}
+            @Override public Process destroyForcibly() { return this; }
+            @Override public boolean isAlive() { return true; }
+            @Override public Stream<ProcessHandle> descendants() { return Stream.empty(); }
+        };
+        assertTimeoutPreemptively(WorkerProcess.KILL_WAIT.plusSeconds(5), w::kill);
+        assertTrue(w.alive(), "끝나지 않은 프로세스는 살아 있는 것으로 남는다");
     }
 }

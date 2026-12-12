@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python·Java SDK: 워커 env 를 설정할 때 검사하지 않아 `{"KORDOC_OFFLINE": 1}`·`"A=B"`·NUL 든 값이 워커를 띄울 때 `TypeError`·`ValueError`(Python), `IllegalArgumentException`·`NullPointerException`(Java `ProcessBuilder`)로 샜다. 만들 때 꼴을 본다(Python `KordocConfig`, Java `Builder.env`)
 - Python·Java SDK: PATH 에서 `node`·`kordoc` 를 찾을 때 현재 폴더를 봤다. Python `shutil.which` 는 Windows 에서 현재 폴더를 PATH 보다 먼저 보아 그 폴더의 `node.exe` 를 실행할 수 있었고(코드상), 두 SDK 모두 PATH 의 빈 항목·상대 항목을 현재 폴더 기준으로 찾았다. PATH 의 절대 경로 항목만 본다(Python 은 이름만 준 `node` 도 같은 방식으로 찾아 절대 경로로 실행)
 - Python SDK Windows: quit 로 스스로 끝난 워커의 자식을 끄지 않았다(`taskkill /T` 는 끝난 워커의 자식을 찾지 못한다, 코드상). 워커를 작업 개체에 넣어 그 자식까지 작업째 끄고, 핸들이 닫히면(SDK 프로세스가 끝날 때 포함) 작업 안 프로세스가 끝나게 둔다(KILL_ON_JOB_CLOSE). 못 쓰면 종전처럼 `taskkill /T`
+- Java SDK: `kill()` 이 강제 종료한 프로세스의 회수를 상한 없이 기다려, 강제 종료에도 끝나지 않는 프로세스(디스크 대기 등)면 close·제한 시간 정리가 멈췄다(코드상). 3초까지만 기다리고 돌아온다(그 워커는 살아 있는 채 버리고 자리는 새 워커를 띄운다). 시험은 끝나지 않는 가짜 프로세스로
 
 ### Changed
 

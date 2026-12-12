@@ -21,14 +21,16 @@ final class WorkerProcess {
     private static final List<String> REQUIRED_CAPABILITIES = List.of("parse", "options");
     /** 워커 환경에 넣는 표지 이름 — 워커가 띄운 자식이 물려받아, 워커가 끝난 뒤에도 그 자식을 찾는다({@link #endTagged}) */
     static final String TAG_ENV = "KORDOC_SDK_WORKER_TAG";
-    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+    /** kill 이 강제 종료한 프로세스의 회수를 기다리는 상한 */
+    static final java.time.Duration KILL_WAIT = java.time.Duration.ofSeconds(3);
+    private static final boolean WINDOWS =System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 
     private final KordocConfig config;
     private final BlockingQueue<Object> lines = new LinkedBlockingQueue<>();
     private final byte[] stderrTail;
     private int stderrLen;
-    /** kill 은 다른 스레드(close·취소)에서도 부른다 — 시작 중에 부르면 띄운 뒤의 값을 봐야 한다 */
-    private volatile Process proc;
+    /** kill 은 다른 스레드(close·취소)에서도 부른다 — 시작 중에 부르면 띄운 뒤의 값을 봐야 한다. 시험이 끝나지 않는 프로세스를 넣는 자리 */
+    volatile Process proc;
     /** kill 을 불렀다 — 프로세스가 생기기 전에 불렀으면 start 가 띄운 직후 이것을 보고 종료한다 */
     private volatile boolean killed;
     private final String tag = java.util.UUID.randomUUID().toString();
@@ -242,12 +244,14 @@ final class WorkerProcess {
         p.destroyForcibly();
         for (ProcessHandle d : descendants) d.destroyForcibly();
         endTagged();
-        // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 끝까지 회수한다 — 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다
+        // interrupt 된 스레드(중단된 warmup·parse)에서 불러도 회수를 기다린다 — 돌아온 뒤 alive() 가 참이면 다음 요청이 죽어 가는 워커에 쓴다.
+        // 기다림은 KILL_WAIT 까지: 강제 종료에도 끝나지 않는 프로세스(디스크 대기 등)면 종전엔 끝없이 기다려 close·제한 시간 정리가 멈췄다.
+        // 넘기면 alive() 가 참인 채 돌아온다(자리는 그 워커를 버리고 새 워커를 띄운다)
         boolean interrupted = Thread.interrupted();
-        while (true) {
+        long until = System.nanoTime() + KILL_WAIT.toNanos();
+        for (long left; (left = until - System.nanoTime()) > 0; ) {
             try {
-                p.waitFor();
-                break;
+                if (p.waitFor(left, TimeUnit.NANOSECONDS)) break;
             } catch (InterruptedException e) {
                 interrupted = true;
             }
