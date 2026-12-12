@@ -425,6 +425,14 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       i++; continue
     }
 
+    // setext 제목: 글 줄 바로 다음 줄이 "===" 이면 1단계, "---" 이면 2단계 제목(CommonMark). 종전엔 "제목\n===" 를 문단 두 개로,
+    // "제목\n---" 를 문단과 가로줄로 읽었다
+    const setext = i + 1 < lines.length ? /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[i + 1]) : null
+    if (setext) {
+      blocks.push({ type: "heading", text: line.trim(), level: setext[1][0] === "=" ? 1 : 2 })
+      i += 2; continue
+    }
+
     // 일반 단락
     blocks.push({ type: "paragraph", text: line.trim() })
     i++
