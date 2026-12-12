@@ -101,14 +101,24 @@ export interface HayroDoc {
   info(): Record<string, string>
   /** 링크 주석 재료 */
   links(page: number): HayroLink[]
-  /** 엔진에 넘기기 전에 고친 입력(src/pdf/input-guard.ts): 너무 깊어 null 로 읽은 값 수, 풀면 상한을 넘어 읽지 않은 내용 스트림 수 */
-  inputGuard: { deepValues: number; contentBombs: number }
+  /** 엔진에 넘기기 전에 고친 입력(src/pdf/input-guard.ts): 너무 깊어 null 로 읽은 값 수, 풀면 상한을 넘어 읽지 않은 내용 스트림 수,
+   *  고친 자리(다른 엔진(OCR 의 pdfium)에 넘길 사본에도 같은 자리를 고친다: guardedCopy) */
+  inputGuard: { deepValues: number; contentBombs: number; edits: ReadonlyArray<[number, Uint8Array]> }
   /** 문서를 여는 동안(상호 참조·객체 스트림) 풀면 상한을 넘어 읽지 않은 스트림 수 */
   openDecodeLimits: number
   close(): void
 }
 
 export interface HayroLink { rect: number[]; uri?: string; file?: string; filespec?: string; dest?: string; js?: string }
+
+/** 입력 훑기가 엔진 사본에 고친 자리를 원본의 사본에 그대로 고쳐 준다(고친 데가 없으면 원본 그대로) */
+export function guardedCopy(buffer: ArrayBuffer, edits: ReadonlyArray<[number, Uint8Array]>): ArrayBuffer {
+  if (!edits.length) return buffer
+  const copy = new Uint8Array(buffer.byteLength)
+  copy.set(new Uint8Array(buffer))
+  for (const [at, bytes] of edits) copy.set(bytes, at)
+  return copy.buffer
+}
 
 /** 문서 일 상한(연산자·폼 그리기·계획 크기, rust/hayro-pdf/src/shadow.rs doc_limit)을 다 써서 남은 쪽을 읽지 않는다 */
 export class HayroLimitError extends Error {
@@ -195,7 +205,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     }),
     info: () => call(() => { w.info(); return JSON.parse(text() || "{}") as Record<string, string> }),
     links: page => call(() => { w.links(page); return JSON.parse(text() || "[]") as HayroLink[] }),
-    inputGuard: { deepValues: guard!.deepValues, contentBombs: guard!.contentBombs },
+    inputGuard: { deepValues: guard!.deepValues, contentBombs: guard!.contentBombs, edits: guard!.edits },
     openDecodeLimits: first.w.decode_limits(),
     close: () => { alive = false },
   }
