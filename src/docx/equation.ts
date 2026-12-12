@@ -397,9 +397,15 @@ function nodeToLatex(el: Element): string {
     case "groupChr":
       return childrenToLatex(firstKid(el, "e") ?? el)
 
-    // 수식 배열 — 한 줄짜리 끝의 수식 번호 `#(43)` 는 \tag{43} (#106). 여러 줄은 종전대로 이어 붙인다
+    // 수식 배열: 한 줄짜리 끝의 수식 번호 `#(43)` 는 \tag{43} (#106).
+    // 여러 줄은 줄마다 `\\` 로 나눈다(이어 붙이면 "x=1" 과 "y=2" 가 x=1y=2 가 됐다). Word 정렬 표지 & 가 있으면 aligned, 없으면 가운데 맞춤 gathered
     case "eqArr": {
       const rows = kids(el, "e")
+      if (rows.length > 1) {
+        const lines = rows.map(childrenToLatex)
+        const env = lines.some(l => /(^|[^\\])&/.test(l)) ? "aligned" : "gathered"
+        return "\\begin{" + env + "}" + lines.join(" \\\\ ") + "\\end{" + env + "}"
+      }
       const one = rows.length === 1 ? childrenToLatex(rows[0]) : ""
       const m = one.match(EQ_NUMBER_RE)
       return m ? one.slice(0, m.index) + " \\tag{" + (m[1] ?? m[2]).trim() + "}" : childrenToLatex(el)

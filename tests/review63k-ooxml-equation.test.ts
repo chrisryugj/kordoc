@@ -52,6 +52,22 @@ test("DOCX 수식 안 변경 추적으로 지운 m:r 글은 내지 않는다(본
   assert.ok(!out.includes("OLD") && !out.includes("MOVED"), `지운 수식 글이 나왔다: ${JSON.stringify(out)}`)
 })
 
+test("DOCX 수식 배열 여러 줄은 줄을 나눈다(x=1y=2 로 붙지 않는다)", async () => {
+  const out = await md(await docx(P(`<m:oMathPara>${OM(`<m:eqArr><m:e>${MR("x=1")}</m:e><m:e>${MR("y=2")}</m:e></m:eqArr>`)}</m:oMathPara>`)))
+  assert.ok(!/x=1\s*y=2/.test(out), `줄이 붙었다: ${JSON.stringify(out)}`)
+  assert.ok(out.includes("\\begin{gathered}x=1 \\\\ y=2\\end{gathered}"), out)
+})
+
+test("Word 정렬 표지 & 가 든 수식 배열은 aligned 로", async () => {
+  const out = await md(await docx(P(`<m:oMathPara>${OM(`<m:eqArr><m:e>${MR("x&amp;=1")}</m:e><m:e>${MR("y&amp;=2")}</m:e></m:eqArr>`)}</m:oMathPara>`)))
+  assert.ok(out.includes("\\begin{aligned}x&=1 \\\\ y&=2\\end{aligned}"), out)
+})
+
+test("한 줄 수식 배열의 번호는 종전대로 \\tag", async () => {
+  const out = await md(await docx(P(`<m:oMathPara>${OM(`<m:eqArr><m:e>${MR("E=mc^2#(3)")}</m:e></m:eqArr>`)}</m:oMathPara>`)))
+  assert.ok(out.includes("\\tag{3}"), out)
+})
+
 test("한 글자 구분자는 그대로(쉼표 대신 세로줄)", async () => {
   const out = await md(await docx(P(OM(`<m:d><m:dPr><m:sepChr m:val="|"/></m:dPr><m:e>${MR("a")}</m:e><m:e>${MR("b")}</m:e></m:d>`))))
   assert.ok(out.includes("a|b"), out)
