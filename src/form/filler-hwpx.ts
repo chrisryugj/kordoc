@@ -37,6 +37,8 @@ import {
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
 import { refreshHwpxPreview } from "../roundtrip/preview-text.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
+import { charPrBook } from "../roundtrip/char-pr.js"
+import { styleSplice, runOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, type InsertStyle } from "../roundtrip/inline-edit.js"
 
 /** 채우기 결과 */
 export interface HwpxFillResult {
@@ -93,6 +95,14 @@ export async function fillHwpx(
   const warnings: string[] = []
   const normalizedValues = normalizeValues(values, warnings)
   const cursor = new ValueCursor(normalizedValues)
+  // 글자 모양 책 — 첨자 run 을 읽어 체크 상자·이름표 옆 첨자 주석을 IR 처럼 태그로 보고, 첨자 run 자리에 쓴 값은 첨자 아닌 글자 모양으로
+  const headerName = zip.file("Contents/header.xml") ? "Contents/header.xml" : Object.keys(zip.files).find(n => /header\.xml$/i.test(n))
+  const headerXml = headerName ? await readZipEntry(zip.file(headerName)!, "text") : undefined
+  const book = headerXml !== undefined ? charPrBook(headerXml) : undefined
+  /** 새 값은 첨자 비트만 끈 글자 모양으로 (그 밖 run 서식은 그대로) */
+  const plainValue = (n: number): InsertStyle | undefined => book && {
+    flags: new Array<number>(n).fill(0), known: EMPH_SCRIPT, flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
+  }
   const matchedLabels = new Set<string>()
   /** splice 실패 회수를 위해 null 자리표시 허용 — 마지막에 filter */
   const filled: Array<FormField | null> = []
@@ -188,6 +198,26 @@ export async function fillHwpx(
       cell.paragraphs.filter(p => !p.inTextbox).map(p => matchText(p)).join("")
     /** 값 자리 판정용 칸 문단 글 (keepReason) */
     const cellLines = (cell: ScanCell): string[] => cell.paragraphs.filter(p => !p.inTextbox).map(p => matchText(p))
+    /**
+     * 첨자 run 글을 <sup>·<sub> 로 감싼 글(IR 글과 같은 표기)과 그 좌표 → t-도메인 좌표. 인셀 패턴·인라인 이름표가 "□<sup>주</sup>신규"·
+     * "신청인<sup>1)</sup>:" 의 첨자 주석을 가린다(종전엔 "□주신규"·"신청인1):" 로 읽어 못 채웠다). 첨자 run 이 없거나 엔티티 문단이면 null
+     */
+    const scripted = (p: ScanParagraph): { text: string; raw: (i: number) => number } | null => {
+      if (!book || paraTText(p, xml) === null) return null
+      let text = "", n = 0, any = false
+      const at: number[] = []
+      for (const t of p.tRanges) {
+        if (t.selfClosing || t.contentEnd <= t.contentStart) continue
+        const id = /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p.start, t.contentStart)?.tag ?? "")?.[1]
+        const f = id !== undefined ? book.flagsOf(id) ?? 0 : 0
+        const kind = f & EMPH_SUP ? "sup" : f & EMPH_SUB ? "sub" : ""
+        const put = (s: string, raw: boolean): void => { for (let i = 0; i < s.length; i++) { at.push(n); text += s[i]; if (raw) n++ } }
+        if (kind) { any = true; put(`<${kind}>`, false) }
+        put(xml.slice(t.contentStart, t.contentEnd), true)
+        if (kind) put(`</${kind}>`, false)
+      }
+      return any ? { text, raw: i => (i < at.length ? at[i] : n) } : null
+    }
 
     // 표 수집 — 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함)
     const allTables = collectAllTables(scan)
@@ -204,7 +234,8 @@ export async function fillHwpx(
       for (const [ri, row] of table.rows.entries()) {
         for (const [ci, cell] of row.entries()) {
           for (const para of cell.paragraphs) {
-            const text = matchText(para)
+            const tagged = scripted(para)
+            const text = tagged?.text ?? matchText(para)
             const result = fillInCellPatterns(text, cursor, matchedLabels, blockedLabels, annotationSkip)
             if (!result) continue
             const l = led(para)
@@ -216,7 +247,9 @@ export async function fillHwpx(
             let eo = text.length
             let en = newT.length
             while (eo > s && en > s && text[eo - 1] === newT[en - 1]) { eo--; en-- }
-            l.ranges.push({ start: s, end: eo, replacement: newT.slice(s, en) })
+            l.ranges.push(tagged
+              ? { start: tagged.raw(s), end: tagged.raw(eo), replacement: newT.slice(s, en).replace(/<\/?su[bp]>/g, "") }
+              : { start: s, end: eo, replacement: newT.slice(s, en) })
             patternApplied.add(cell)
             for (const m of result.matches) {
               l.filledIdx.push(filled.length)
@@ -493,7 +526,9 @@ export async function fillHwpx(
     for (const para of [...inlineParagraphs, ...scan.excludedParagraphs]) {
       const existing = ledger.get(para)
       if (existing?.fullText !== undefined) continue
-      const text = matchText(para)
+      const tagged = scripted(para)
+      const text = tagged?.text ?? matchText(para)
+      const toRaw = (i: number): number => (tagged ? tagged.raw(i) : i)
       // 확장 라벨("신청인 성명") 정확 매칭 우선 — "성명" 붕괴 방지 (blockedLabels 포함 판정).
       // 매칭을 선계산해 다음 세그먼트가 확장 매칭이면 이전 값 끝을 그 어절 앞으로 당긴다.
       const segments = scanInlineSegments(text)
@@ -519,7 +554,7 @@ export async function fillHwpx(
           ? padInsertion(text, seg.valueStart, newValue)
           : newValue
         const l = led(para)
-        l.ranges.push({ start: seg.valueStart, end: ve, replacement })
+        l.ranges.push({ start: toRaw(seg.valueStart), end: toRaw(ve), replacement })
         matchedLabels.add(matchKey)
         l.filledIdx.push(filled.length)
         l.matchKeys.push(matchKey)
@@ -550,7 +585,9 @@ export async function fillHwpx(
           for (const r of merged) {
             const sp = buildRangeSplices(para, xml, r.start, r.end, r.replacement)
             if (!sp) { ok = false; break }
-            precise.push(...sp)
+            // 값 자리가 첨자 run(각주 표시 "1)" 등)이면 값이 위첨자로 들어갔다: 첨자 비트만 끈 글자 모양 run 으로
+            const style = r.replacement ? plainValue(r.replacement.length) : undefined
+            precise.push(...((style && styleSplice(sp[0], r.replacement, 0, para, xml, style)) ?? [sp[0]]), ...sp.slice(1))
           }
           paraSplices = ok ? precise : null
         } else if ((paraSplices = mappedRangeSplices(para, xml, merged)) !== null) {
@@ -596,6 +633,8 @@ export async function fillHwpx(
     if (!succeededKeys.has(k) || cursor.isArray(k)) matchedLabels.delete(k)
   }
 
+  // 첨자 아닌 짝 글자 모양을 새로 만들었으면 header 끝에 덧붙인다
+  if (book?.added() && headerName && headerXml !== undefined) replacements.set(headerName, encoder.encode(book.apply(headerXml)))
   const cleanFilled = filled.filter((f): f is FormField => f !== null)
   settleOverwrites(overwrites, cleanFilled, cursor, matchedLabels, values, warnings)
   settleKept(kept, matchedLabels, values, warnings)

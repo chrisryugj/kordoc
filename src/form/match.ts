@@ -312,10 +312,10 @@ export function fillInCellPatterns(
     },
   )
 
-  // 2) 체크박스: □keyword → ☑keyword (값이 truthy)
+  // 2) 체크박스: □keyword → ☑keyword (값이 truthy). □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다
   text = text.replace(
-    /□([가-힣A-Za-z]+)/g,
-    (match, keyword: string) => {
+    /□((?:<(su[bp])>[^<]{1,10}<\/\2>)?)([가-힣A-Za-z]+)/g,
+    (match, script: string, _kind: string | undefined, keyword: string) => {
       const normalizedKw = normalizeLabel(keyword)
       const matchKey = values.available(normalizedKw) ? normalizedKw : undefined
       if (matchKey === undefined) return match
@@ -328,7 +328,7 @@ export function fillInCellPatterns(
       values.consume(matchKey)
       matchedLabels.add(matchKey)
       matches.push({ key: matchKey, label: `□${keyword}`, value: "☑" })
-      return `☑${keyword}`
+      return `☑${script}${keyword}`
     },
   )
 
@@ -381,7 +381,8 @@ const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "�
 /** 주소 칸 이름 · 쉼표 뒤 주소 이어짐(동·호·층·번지, 건물 이름 뒤 동·호) */
 const ADDRESS_LABEL_RE = /주\s*소|소재지|거주지/
 const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{0,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
-const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})\s*[:：]/g
+/** 이름표 바로 뒤 첨자 주석("신청인<sup>1)</sup>:")은 이름표 밖이다 — 종전엔 쌍점 앞이 글자가 아니라 이름표로 못 읽었다 */
+const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})(?:<(su[bp])>[^<]{1,10}<\/\3>)?\s*[:：]/g
 /** 값 끝의 날인 표시("(인)"·"(서명 또는 인)") — 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
 const SEAL_TAIL_RE = /[(（]\s*(?:인|서\s*명|날\s*인|서명\s*또는\s*인|인\s*또는\s*서명|서명\s*또는\s*날인)\s*[)）]\s*$/

@@ -137,6 +137,8 @@ export function fillFormFields(
   settleOverwrites(overwrites, live, cursor, matchedLabels, values, warnings)
   settleKept(kept, matchedLabels, values, warnings)
   const unmatched = resolveUnmatched(normalizedValues, matchedLabels, values)
+  // 채운 목록 이름표는 글로 — IR 칸 글의 첨자 태그를 걷는다("성명<sup>1)</sup>" → "성명1)", hwpx-preserve 와 같다)
+  for (const f of live) f.label = f.label.replace(/(?<!\\)<\/?su[bp]>/g, "")
   return { blocks: cloned, filled: live, unmatched, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 

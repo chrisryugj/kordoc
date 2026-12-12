@@ -20,7 +20,7 @@ import JSZip from "jszip"
 import { type GongmunOptions, needsGaejosikAssets, resolveGongmun, usesReportFonts } from "./gongmun.js"
 import { gaejosikBodyWidth, gaejosikSizes } from "./gaejosik.js"
 import { type HwpxTheme, resolveTheme, charVariantBase, charPr } from "./gen-ids.js"
-import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs } from "./md-runs.js"
+import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveScriptRuns } from "./md-runs.js"
 import { type PageOptions, resolvePage } from "./gen-page.js"
 import { generateContainerXml, generateVersionXml, generateManifest, generateHeaderXml, staticBorderFillNext, staticFontNext } from "./gen-header.js"
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
@@ -121,7 +121,7 @@ export async function markdownToHwpx(
   const pasted = cleanPastedMarkdown(markdown)
   if (pasted.removed > 0) options?.warnings?.push(`붙여넣기 흔적 ${pasted.removed}개 정리 (보이지 않는 글자·인용 표시·이스케이프된 굵게)`)
   const { md, defs } = extractFootnoteDefs(pasted.md)
-  beginInlineDoc(defs, options?.inlineMath === true)
+  beginInlineDoc(defs, options?.inlineMath === true, true)
   try {
   // ─── v5 엔진 (기안문·보고서·계획서·통지·회의록) — outline + scheme + StyleRegistry ───
   if (gongmun && usesV5Engine(gongmun.preset)) {
@@ -158,8 +158,9 @@ export async function markdownToHwpx(
       zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), "gongmun"))
       for (const part of images.parts) zip.file(part.name, part.data)
       // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍(이모지·확장 한자)이 U+FFFD 로 깨졌다
-      zip.file("Contents/header.xml", Buffer.from(headerXml, "utf8"))
-      zip.file("Contents/section0.xml", Buffer.from(sectionXml, "utf8"))
+      const scripted = resolveScriptRuns(headerXml, sectionXml)
+      zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
+      zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
       for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
       zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks), "utf8"))
       return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
@@ -248,10 +249,11 @@ export async function markdownToHwpx(
   zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), gongmun ? "gongmun" : "default"))
   for (const part of images.parts) zip.file(part.name, part.data)
   // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍이 U+FFFD 로 깨졌다
-  zip.file("Contents/header.xml", Buffer.from(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
+  const scripted = resolveScriptRuns(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
     [...(remap?.charPrXmls ?? []), ...dfXmls, ...lvXmls, ...sumXmls, ...gjExtraXmls],
-    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts]), "utf8"))
-  zip.file("Contents/section0.xml", Buffer.from(sectionXml, "utf8"))
+    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts]), sectionXml)
+  zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
+  zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
   for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
   // Preview/ — 한글 프로그램의 일부 버전(특히 macOS)이 존재 여부를 확인함
   zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks), "utf8"))

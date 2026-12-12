@@ -325,7 +325,7 @@ export function flagsPerChar(segs: string[], flags: number[]): number[] {
 }
 
 /** 원문 위치 pos 를 감싸는 run 여는 태그 — 문단 시작부터 run 여닫음을 세어 가장 안쪽 (못 찾으면 undefined) */
-function runOpenAt(xml: string, from: number, pos: number): { start: number; tag: string; prefix: string } | undefined {
+export function runOpenAt(xml: string, from: number, pos: number): { start: number; tag: string; prefix: string } | undefined {
   const stack: Array<{ start: number; tag: string; prefix: string }> = []
   for (const m of xml.slice(from, pos).matchAll(/<(\/?)(?:(\w+):)?run\b[^>]*?(\/?)>/g)) {
     if (m[3]) continue
@@ -339,7 +339,7 @@ function runOpenAt(xml: string, from: number, pos: number): { start: number; tag
  * 글을 싣는 splice 하나를 서식대로 가른다 — 새 글 조각마다 바라는 비트((run 비트 − 보이는 비트) + 조각 비트)가 run 과 다르면
  * 그 비트의 글자 모양 run 으로. 다를 게 없으면 null (원래 splice 그대로)
  */
-function styleSplice(sp: SpliceEdit, text: string, at: number, para: ScanParagraph, xml: string, style: InsertStyle): SpliceEdit[] | null {
+export function styleSplice(sp: SpliceEdit, text: string, at: number, para: ScanParagraph, xml: string, style: InsertStyle): SpliceEdit[] | null {
   const run = runOpenAt(xml, para.start, sp.start)
   const charPr: string | undefined = run ? /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1] : undefined
   const runFlags: number | undefined = charPr !== undefined ? style.flagsOf(charPr) : undefined
