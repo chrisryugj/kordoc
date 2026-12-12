@@ -45,6 +45,38 @@ describe("checkPatchIntegrity", () => {
     assert.match(checkPatchIntegrity(orig, patchZipEntries(orig, replacements), replacements, []).join(), /교체한 XML 이 올바르지 않음/)
   })
 
+  // 글만 고친 섹션은 태그가 그대로이고 고친 글이 올바른 글자 데이터면 엄격 파싱(DOM)을 건너뛴다. 고친 글이 의심스러우면
+  // 엄격 파싱으로 넘겨 예전과 같은 판정을 낸다 (섹션 정보 없이 늘 엄격 파싱하는 판정과 견준다)
+  for (const [what, bad, flagged] of [
+    ["맨 &", "고친 & 글", false], ["모르는 엔티티", "고친 &nbsp; 글", true], ["쓸 수 없는 글자", "고친 \u0001 글", false],
+    ["쓸 수 없는 문자 참조", "고친 &#0; 글", true], ["CDATA 끝 표지", "고친 ]]> 글", false], ["올바른 엔티티", "고친 &amp; 글", false],
+  ] as const) {
+    it(`글만 고친 섹션의 고친 글 판정이 엄격 파싱과 같다: ${what}`, async () => {
+      const orig = await original()
+      const splice = { start: at, end: at + 4, replacement: bad }
+      const fixed = XML.replace("원래 글", bad)
+      const replacements = new Map([[SECTION, enc(fixed)]])
+      const patched = patchZipEntries(orig, replacements)
+      const fast = checkPatchIntegrity(orig, patched, replacements, [{ name: SECTION, xml: XML, splices: [splice] }])
+      assert.deepEqual(fast, checkPatchIntegrity(orig, patched, replacements, []))
+      assert.equal(/교체한 XML 이 올바르지 않음/.test(fast.join()), flagged)
+    })
+  }
+
+  it("글만 고친 섹션의 엔티티·문자 참조·여러 곳 고침은 올바른 글로 본다", async () => {
+    const orig = await original()
+    const xml = XML.replace("원래 글", "원래 글 둘")
+    const a = xml.indexOf("원래"), b = xml.indexOf("둘")
+    const splices = [{ start: b, end: b + 1, replacement: "&amp;&#x41;&lt;" }, { start: a, end: a + 2, replacement: "고친" }]
+    const fixed = xml.slice(0, a) + "고친" + xml.slice(a + 2, b) + "&amp;&#x41;&lt;" + xml.slice(b + 1)
+    const z = new JSZip()
+    z.file("mimetype", "application/hwp+zip", { compression: "STORE" })
+    z.file(SECTION, xml, { compression: "DEFLATE" })
+    const o = await z.generateAsync({ type: "uint8array" })
+    const replacements = new Map([[SECTION, enc(fixed)]])
+    assert.deepEqual(checkPatchIntegrity(o, patchZipEntries(o, replacements), replacements, [{ name: SECTION, xml, splices }]), [])
+  })
+
   it("글만 고친 섹션에서 태그·속성이 바뀌면 잡는다", async () => {
     const orig = await original()
     const replacements = new Map([[SECTION, enc(XML.replace("원래 글", "고친 글").replace('charPrIDRef="0"', 'charPrIDRef="7"'))]])

@@ -17,6 +17,19 @@ const TAG_RE = /<[^>]+>/g
 
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => Buffer.compare(a, b) === 0
 
+/** 줄 레이아웃 캐시를 뺀 두 XML 의 태그가 차례대로 같은가. 태그 목록을 배열로 모아 이어 붙여 견주던 것과 같은 판정이다
+ *  (태그는 '>' 에서 끝나 이어 붙인 글의 '>' 자리가 목록을 정한다). 1만 5천 줄 명부의 33MB 구역은 태그 300만 개라
+ *  배열 둘과 이어 붙인 글 둘이 수백 MB 였다 */
+function sameTags(a: string, b: string): boolean {
+  const x = a.replace(LINESEG_RE, ""), y = b.replace(LINESEG_RE, "")
+  const ra = new RegExp(TAG_RE.source, "g"), rb = new RegExp(TAG_RE.source, "g")
+  for (;;) {
+    const ma = ra.exec(x), mb = rb.exec(y)
+    if (!ma || !mb) return !ma && !mb
+    if (ma[0] !== mb[0]) return false
+  }
+}
+
 /** 엄격 XML 파싱 — 경고 말고 오류·치명 오류가 하나라도 있으면 그 메시지 (치명 오류는 파서가 알린 뒤 던진다) */
 function xmlError(xml: string): string | null {
   let error: string | null = null
@@ -58,18 +71,71 @@ export function checkPatchIntegrity(
     if (!e) return null
     try { return decoder.decode(e.method === 8 ? inflateRawSync(e.compData, { maxOutputLength: 256 * 1024 * 1024 }) : e.compData) } catch { return null }
   }
-  for (const [name, data] of replacements) {
-    if (!/\.xml$/i.test(name)) continue
-    const err = xmlError(decoder.decode(data))
-    const before = originalText(name)
-    if (err && before !== null && !xmlError(before)) issues.push(`교체한 XML 이 올바르지 않음: ${name} — ${err.split("\n")[0]}`)
-  }
+  // 글만 고친 섹션: 줄 레이아웃 캐시를 뺀 태그가 원본과 같은가 (이름 → 같음)
+  const textEdits = new Map<string, { xml: string; splices: SpliceEdit[]; text: string; tags: boolean }>()
   for (const { name, xml, splices } of sections) {
     if (!splices.every(s => textOnly(xml, s))) continue
     const data = replacements.get(name)
     if (!data) continue
-    const tags = (x: string): string => (x.replace(LINESEG_RE, "").match(TAG_RE) ?? []).join("")
-    if (tags(xml) !== tags(decoder.decode(data))) issues.push(`글만 고친 섹션의 태그·속성이 바뀜: ${name}`)
+    const text = decoder.decode(data)
+    textEdits.set(name, { xml, splices, text, tags: sameTags(xml, text) })
+  }
+  for (const [name, data] of replacements) {
+    if (!/\.xml$/i.test(name)) continue
+    // 태그가 그대로이고 고친 글이 올바른 글자 데이터면 엄격 파싱을 건너뛴다: 원본이 올바르면 결과도 올바르다
+    // (원본이 틀렸으면 아래 판정도 문제로 보지 않는다). 33MB 구역을 DOM 으로 다시 지어 패치 RSS 가 340MB 더 올랐다
+    const edit = textEdits.get(name)
+    if (edit?.tags && editsKeepWellFormed(edit.xml, edit.text, edit.splices)) continue
+    const err = xmlError(edit?.text ?? decoder.decode(data))
+    const before = originalText(name)
+    if (err && before !== null && !xmlError(before)) issues.push(`교체한 XML 이 올바르지 않음: ${name} — ${err.split("\n")[0]}`)
+  }
+  for (const { name } of sections) {
+    const edit = textEdits.get(name)
+    if (edit && !edit.tags) issues.push(`글만 고친 섹션의 태그·속성이 바뀜: ${name}`)
   }
   return issues
+}
+
+/** 원문 XML 의 글자 데이터 토막(태그·주석·CDATA·처리 지시 밖)을 앞에서부터 */
+const TOKEN_RE = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!(?:"[^"]*"|'[^']*'|[^>"'])*>|<(?:"[^"]*"|'[^']*'|[^>"'])*>|([^<]+)/g
+/** 올바른 글자 데이터: '<' 없음, '&' 는 미리 정해진 엔티티·문자 참조로만 */
+const CHAR_DATA_RE = /^(?:[^<&]|&(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9a-fA-F]+);)*$/
+/** XML 1.0 에서 쓸 수 없는 글자 (짝 없는 대리 쌍 포함) */
+const BAD_CHAR_RE = /[^\t\n\r -퟿-�\uD800-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const okCodePoint = (c: number): boolean => c === 0x9 || c === 0xa || c === 0xd || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff)
+
+/**
+ * 글 편집 splice 가 모두 원문의 글자 데이터 토막 하나 안에 있고, 고친 토막이 올바른 글자 데이터인가.
+ * 태그가 원본과 같은(sameTags) 결과에서 이것이 참이면, 원본이 올바른 XML 일 때 결과도 올바르다. 모르겠으면 false (엄격 파싱으로)
+ */
+function editsKeepWellFormed(xml: string, patched: string, splices: SpliceEdit[]): boolean {
+  // "]]>" 는 글자 데이터에 올 수 없다: 줄 레이아웃 캐시를 지운 자리에서 앞뒤 글이 붙어 생길 수도 있어 결과 전체에서 본다
+  if (patched.includes("]]>")) return false
+  const sorted = [...splices].sort((p, q) => p.start - q.start || p.end - q.end)
+  const re = new RegExp(TOKEN_RE.source, "g")
+  let tok: RegExpExecArray | null = null
+  let i = 0
+  while (i < sorted.length) {
+    const s = sorted[i]
+    while (!tok || tok.index + tok[0].length <= s.start) {
+      tok = re.exec(xml)
+      if (!tok) return false
+    }
+    // 글자 데이터 토막 안이어야 한다 (토막 끝자리에 넣기만 하는 splice 는 다음 토막으로 보아 엄격 파싱으로 넘긴다)
+    const from = tok.index, to = tok.index + tok[0].length
+    if (tok[1] === undefined || s.start < from || s.end > to) return false
+    let text = ""
+    let cursor = from
+    for (; i < sorted.length && sorted[i].start >= from && sorted[i].end <= to && sorted[i].start <= to; i++) {
+      const e = sorted[i]
+      if (e.start < cursor) return false
+      text += xml.slice(cursor, e.start) + e.replacement
+      cursor = e.end
+    }
+    text += xml.slice(cursor, to)
+    if (!CHAR_DATA_RE.test(text) || BAD_CHAR_RE.test(text)) return false
+    for (const m of text.matchAll(/&#(x?)([0-9a-fA-F]+);/g)) if (!okCodePoint(parseInt(m[2], m[1] ? 16 : 10))) return false
+  }
+  return true
 }
