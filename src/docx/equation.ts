@@ -165,6 +165,9 @@ function childrenToLatex(parent: Element): string {
     const parts: string[] = []
     let tail: Tail = "other"
     for (const ch of eachChild(parent)) {
+      // 변경 추적으로 지운 수식 글(w:del)·옮기기 전 자리(w:moveFrom)는 본문 글처럼 내지 않는다. 넣은 글(w:ins)은 아래 기본 갈래가 펼친다
+      const tag = lname(ch)
+      if (tag === "del" || tag === "moveFrom") continue
       const s = nodeToLatex(ch)
       if (!s) continue
       if (tail === "cmd" && isLetter(s.charCodeAt(0))) { parts.push(" "); tail = "other" }

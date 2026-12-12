@@ -45,6 +45,13 @@ test("글자로 끝나는 명령 뒤 글자는 그대로 띄운다(\\langle x)",
   assert.ok(out.includes("\\langle x"), out)
 })
 
+test("DOCX 수식 안 변경 추적으로 지운 m:r 글은 내지 않는다(본문 w:del 과 같다)", async () => {
+  const body = P(R("식 ") + OM(`${MR("a=")}<w:del w:id="1" w:author="x"><m:r><m:t>OLD</m:t></m:r></w:del><w:moveFrom w:id="3" w:author="x">${MR("MOVED")}</w:moveFrom><w:ins w:id="2" w:author="x">${MR("NEW")}</w:ins>`))
+  const out = await md(await docx(body))
+  assert.ok(out.includes("a=NEW"), out)
+  assert.ok(!out.includes("OLD") && !out.includes("MOVED"), `지운 수식 글이 나왔다: ${JSON.stringify(out)}`)
+})
+
 test("한 글자 구분자는 그대로(쉼표 대신 세로줄)", async () => {
   const out = await md(await docx(P(OM(`<m:d><m:dPr><m:sepChr m:val="|"/></m:dPr><m:e>${MR("a")}</m:e><m:e>${MR("b")}</m:e></m:d>`))))
   assert.ok(out.includes("a|b"), out)
