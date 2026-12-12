@@ -1,5 +1,6 @@
 package app.gomdori.kordoc;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -17,7 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id */
+/** 63차 리뷰: 스스로 죽은 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사 */
 class Review63Test {
     @TempDir
     Path tmp;
@@ -66,5 +67,17 @@ class Review63Test {
             long id = e.requestId().orElseThrow();
             assertTrue(id > 0 && id <= (1L << 53) - 1, "JSON 안전 정수 밖 id: " + id);
         }
+    }
+
+    @Test
+    void envIsCheckedWhenSet() {
+        // 이름·값 꼴을 보지 않아 워커를 띄울 때 ProcessBuilder 의 IllegalArgumentException·NullPointerException 이 그대로 샜다
+        assertThrows(IllegalArgumentException.class, () -> KordocConfig.builder().env("A=B", "1"));
+        assertThrows(IllegalArgumentException.class, () -> KordocConfig.builder().env("", "1"));
+        assertThrows(IllegalArgumentException.class, () -> KordocConfig.builder().env("X\0", "1"));
+        assertThrows(IllegalArgumentException.class, () -> KordocConfig.builder().env("X", "a\0b"));
+        assertThrows(NullPointerException.class, () -> KordocConfig.builder().env("X", null));
+        assertThrows(NullPointerException.class, () -> KordocConfig.builder().env(null, "1"));
+        assertEquals("1", KordocConfig.builder().env("KORDOC_OFFLINE", "1").build().env.get("KORDOC_OFFLINE"));
     }
 }

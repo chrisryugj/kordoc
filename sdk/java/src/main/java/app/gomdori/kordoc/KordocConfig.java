@@ -202,8 +202,20 @@ public final class KordocConfig {
         /** 예외에 붙일 워커 stderr 끝부분 크기 */
         public Builder stderrTailBytes(int n) { this.stderrTailBytes = n; return this; }
 
-        /** 워커 환경에 덧붙일 변수(KORDOC_OFFLINE, KORDOC_MODEL_CACHE 등). 나머지는 현재 환경을 물려받는다 */
-        public Builder env(String name, String value) { this.env.put(name, value); return this; }
+        /**
+         * 워커 환경에 덧붙일 변수(KORDOC_OFFLINE, KORDOC_MODEL_CACHE 등). 나머지는 현재 환경을 물려받는다. 이름은 비지 않고 '=' 와 NUL 이
+         * 없어야 하며 값에는 NUL 이 없어야 한다(아니면 IllegalArgumentException, null 은 NullPointerException). 종전엔 검사 없이 받아
+         * 워커를 띄울 때 ProcessBuilder 의 예외가 그대로 샜다
+         */
+        public Builder env(String name, String value) {
+            Objects.requireNonNull(name, "env 이름");
+            Objects.requireNonNull(value, "env 값");
+            if (name.isEmpty() || name.indexOf('=') >= 0 || name.indexOf('\0') >= 0 || value.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("env 이름은 비지 않고 '=' 와 NUL 이 없어야 하며, 값에는 NUL 이 없어야 합니다: " + name);
+            }
+            this.env.put(name, value);
+            return this;
+        }
 
         /** parseBytes 임시 파일 위치(기본: java.io.tmpdir) */
         public Builder tempDir(Path dir) { this.tempDir = dir; return this; }

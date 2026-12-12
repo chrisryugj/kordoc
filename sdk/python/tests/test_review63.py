@@ -1,4 +1,4 @@
-"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로, 상대 경로 cli, 스스로 끝난 워커의 자식, 클라이언트끼리 겹친 요청 id."""
+"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커, 링크 뒤 ".." 경로, 상대 경로 cli, 스스로 끝난 워커의 자식, 클라이언트끼리 겹친 요청 id, env 검사."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kordoc import AsyncKordocClient, KordocClient, KordocTimeout, KordocWorkerCrashed
+from kordoc import AsyncKordocClient, KordocClient, KordocConfig, KordocTimeout, KordocWorkerCrashed
 
 from conftest import alive, fault, node_path, FAULT_WORKER
 
@@ -174,3 +174,11 @@ def test_assets_dirs_of_two_clients_do_not_share_an_id_prefix(engine: dict, sdk_
         with pytest.raises(KordocTimeout) as e:
             c.parse(tmp_path / "a.docx", timeout=0.3)
     assert 0 < e.value.request_id < 2 ** 53  # JSON 안전 정수
+
+
+@pytest.mark.parametrize("bad", [{"KORDOC_OFFLINE": 1}, {1: "x"}, {"A=B": "1"}, {"": "1"}, {"X\x00": "1"}, {"X": "a\x00b"}, ["X"]])
+def test_env_is_checked_when_config_is_made(bad: object) -> None:
+    # env 를 만들 때 보지 않아 워커를 띄울 때 TypeError·ValueError 가 그대로 샜다
+    with pytest.raises((TypeError, ValueError)):
+        KordocConfig(node=node_path(), cli=str(FAULT_WORKER), env=bad)  # type: ignore[arg-type]
+    assert KordocConfig(node=node_path(), cli=str(FAULT_WORKER), env={"KORDOC_OFFLINE": "1"}).env == {"KORDOC_OFFLINE": "1"}

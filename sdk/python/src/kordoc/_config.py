@@ -80,6 +80,14 @@ class KordocConfig:
         seconds("start_timeout")
         seconds("warmup_timeout")
         seconds("close_timeout")
+        # env 도 만들 때 본다. 종전엔 워커를 띄울 때 asyncio 의 TypeError·ValueError 가 그대로 샜다
+        if not isinstance(self.env, Mapping):
+            raise TypeError(f"env 는 이름→값 매핑이어야 합니다: {self.env!r}")
+        for k, v in self.env.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                raise TypeError(f"env 의 이름·값은 문자열이어야 합니다: {k!r}={v!r}")
+            if not k or "=" in k or "\0" in k or "\0" in v:
+                raise ValueError(f"env 이름은 비지 않고 '=' 와 NUL 이 없어야 하며, 값에는 NUL 이 없어야 합니다: {k!r}={v!r}")
 
     def command(self) -> list[str]:
         """워커 실행 인자 배열 — shell 을 거치지 않는다."""
