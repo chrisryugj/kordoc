@@ -8,6 +8,7 @@ import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collec
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
 import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
+import { readCfb } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
@@ -66,7 +67,8 @@ export function openHwp5Container(buffer: Buffer, options?: Pick<ParseOptions, "
   const warnings: ParseWarning[] = []
 
   try {
-    cfb = CFB.parse(buffer)
+    // 라이브러리 parse 와 같은 결과를 스트림 사본 없이(컨테이너 전체를 한 번 더 복사하지 않는다)
+    cfb = readCfb(buffer)
   } catch {
     try {
       lenientCfb = parseLenientCfb(buffer)
@@ -529,7 +531,7 @@ function readPropFileTime(data: Buffer, at: number): string | undefined {
 
 /** 메타데이터만 추출 (전체 파싱 없이) — MCP parse_metadata용 */
 export function extractHwp5MetadataOnly(buffer: Buffer): DocumentMetadata {
-  const cfb = CFB.parse(buffer)
+  const cfb = readCfb(buffer)
   const headerEntry = CFB.find(cfb, "/FileHeader")
   if (!headerEntry?.content) throw new KordocError("FileHeader 스트림 없음")
   const header = parseFileHeader(Buffer.from(headerEntry.content))

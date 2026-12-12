@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- HWP 읽기(`parse`·`layoutDocument`): cfb 라이브러리가 컨테이너를 열 때 섹터 사슬마다 바이트를 이어 붙여 파일 전체를 한 벌 더 복사했다(96MB HWP 에 약 96MB, 읽지 않는 스트림까지). 같은 디렉터리·경로·검사·실패를 만드는 읽기 전용 열기(`src/hwp5/cfb-read.ts`)로 바꿔 스트림 바이트는 읽을 때 만들고, 섹터가 이어진 스트림은 입력의 보기로 준다(쓰기가 필요한 패치·가리기 경로는 라이브러리 그대로). 96MB HWP(입력은 파일 Buffer + ArrayBuffer 사본, 3번): `layoutDocument` 최고 RSS 554~560 → 462~480MB·끝난 뒤 566~575 → 457~459MB, `parse` 최고 1,007~1,039 → 914~924MB·끝난 뒤 1,022~1,053 → 925~936MB. 코퍼스 CFB 1,722건에서 라이브러리와 항목·경로·바이트·오류가 같고(머리·FAT·디렉터리 쪽 바이트를 바꾼 변형 17,217건 포함. 라이브러리도 메모리가 끝없이 느는 변형 1건은 양쪽 같게 멈추지 않음), 코퍼스 parse·렌더 해시가 같다
+
 ### Changed
 
 - 내부 정리(동작 같음): 1,200줄 넘는 소스를 역할별로 나눴다. `src/table/builder.ts` 1,276줄 → 표 빌더(`builder.ts`)·마크다운 변환(`markdown.ts`)·출력 글 이스케이프(`md-escape.ts`). `src/pdf/table-parts.ts` 1,274줄 → 쪽 넘김 판정(`table-parts.ts`)·두 조각 잇기(`part-join.ts`)·글 이어짐 판정(`part-continuation.ts`). `src/pdf/cluster-detector.ts` 1,481줄 → 감지 흐름(`cluster-detector.ts`)·행과 열 판정(`cluster-rows.ts`)·표 세우기(`cluster-build.ts`). `src/ocr/line-split.ts` 1,368줄 → 행 밴드·잉크 경계(`line-split.ts`)·잉크 통계(`ink.ts`)·글리프 모양(`glyph-shapes.ts`)·체크 칸(`checkbox-frames.ts`). `src/render/reflow.ts` 1,377줄 → 세로 흐름(`reflow.ts`)·문단 줄 나눔(`reflow-para.ts`)·글자 폭(`reflow-glyph.ts`). `src/roundtrip/hwp5-patch.ts` 1,456줄 → 스캔·패치 흐름(`hwp5-patch.ts`)·편집 대응(`hwp5-edit-map.ts`)·수정 적용(`hwp5-edit-apply.ts`). `src/pdf/page-blocks.ts` 1,563줄 → 쪽 흐름(`page-blocks.ts`)·격자 쪽 블록(`page-grid-blocks.ts`)·표 블록 도우미(`page-table-blocks.ts`)·fallback(`page-fallback.ts`). `src/ocr/engine.ts` 1,533줄 → 엔진 클래스(`engine.ts`)·타입과 문턱값(`engine-params.ts`)·CTC 디코드(`engine-decode.ts`)·행 표지(`row-marks.ts`)·숫자 다시 읽기(`number-reread.ts`)·모델 읽기(`engine-load.ts`). `src/pdf/parser.ts` 843줄은 PDF 열기·메타데이터를 `document-info.ts` 로 옮겨 791줄. 옮긴 코드는 글자 그대로이고 원래 경로에서 같은 이름을 다시 내보낸다

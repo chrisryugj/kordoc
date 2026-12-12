@@ -83,6 +83,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwp5/aes.ts` | AES-128 ECB 순수 JS 구현 (배포용 복호화용) |
 | `src/hwp5/crypto.ts` | HWP 배포용 문서 복호화 (MSVC LCG + AES) |
 | `src/hwp5/cfb-lenient.ts` | 손상된 CFB 파일 복구 파서 (rhwp 포팅) |
+| `src/hwp5/cfb-read.ts` | HWP 컨테이너 읽기(`readCfb`): cfb 라이브러리 parse 와 같은 FileIndex·FullPaths·검사·실패를 만들되 스트림 바이트를 미리 잇지 않는다. 항목 바이트는 읽을 때, 섹터가 이어진 스트림은 입력의 보기(읽기만). 찾기는 라이브러리 `CFB.find`. 쓰기가 필요한 패치·가리기 경로는 라이브러리 그대로 |
 | `src/hwp5/to-hwpx/` | HWP 5.x → HWPX 서식 그대로 변환 `hwpToHwpx`(CLI `to-hwpx`, MCP `convert_to_hwpx`): DocInfo → header.xml(글꼴·글자/문단 모양·번호·스타일·테두리), 섹션 레코드 → sectionN.xml(문단·run·줄 캐시·표·개체·필드·각주), BinData·차트·스크립트. 정답은 한글이 같은 문서를 .hwp·.hwpx 로 함께 저장한 짝(`bench/hwp2hwpx.mjs`, 다른 도구 변환본 제외). 레코드에 적힌 개수(그러데이션 색·행렬 쌍)는 레코드에 남은 바이트까지만 쓰고(뒤 필드 자리는 개수대로 민다), 메모 글·연결 글상자 몫은 한 번만 펼친다. CTRL_DATA 매개변수 묶음은 잘린 항목·16겹 넘는 묶음에서 읽기를 멈춘다. 문단은 토큰마다 제 글자 모양 구간을 이분 탐색으로, 영역 태그는 위치마다 첫 영역을 한 번씩 채워 구간·토큰·영역 수에 선형. 구역 읽기 실패·구역 수/레코드 수 상한·BinData 상한은 `convertToHwpx` 의 warnings 와 `partial` 로 알리고(HWP 3.x·HWPML 은 parse 경고, CLI `to-hwpx` 종료 코드는 루트 변환처럼 경고로 바뀌지 않음), DocInfo 를 못 읽으면 오류. 변환본을 쓰는 렌더·patch 대체본·`seal`·`fill`·MCP `place_seal` 은 내부 `hwpToHwpxWithWarnings` 로 받은 변환 경고를 제 경고에 싣는다 |
 | `src/hwp3/parser.ts` | HWP 3.x(1996~2002, 단일 binary stream) 파싱 — header + raw deflate + paragraph_list, 표·문단 IR 은 `hwp5/ir-assemble.ts` 공용 조립 |
 | `src/hwp3/table.ts` | HWP3 표 격자 복원: 셀 정보 기하(x·y·w·h)로 행·열 경계와 병합 (한컴 HWP3→HWP5/HWPX 변환본 표 120개 재현 규칙). 격자 칸 수가 셀 수의 64배(`SPARSE_GRID_RATIO`)를 넘으면 이웃 탐색 전에 null, 파서가 칸 글을 문단으로 낸다(계단꼴 셀 표) |
