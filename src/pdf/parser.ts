@@ -231,6 +231,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     let parsedPages = 0
     /** 내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽, 내용 스트림이 빈 쪽 */
     const unreadPages: number[] = [], emptyPages: number[] = []
+    /** 글자를 그렸는데 모두 쪽 밖에 찍힌 쪽(되돌리지 않은 큰 cm·Tc 뒤의 글) */
+    const offPagePages: number[] = []
     let lastYield = Date.now()
     for (let i = 1; i <= effectivePageCount; i++) {
       if (pageFilter && !pageFilter.has(i)) continue
@@ -242,6 +244,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.cut) warnings.push({ page: i, message: `페이지 ${i} 해석이 일 상한(연산자·폼 그리기·계획 크기)에 닿아 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
         if (page.unread) unreadPages.push(i)
         if (page.emptyContent) emptyPages.push(i)
+        if (page.offPage && !page.items.length) offPagePages.push(i)
         if (page.aborted) warnings.push({ page: i, message: `페이지 ${i} 내용 스트림이 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
         if (page.decodeLimits) warnings.push({ page: i, message: `페이지 ${i}: 스트림 ${page.decodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
@@ -572,8 +575,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 그림도 글자 경로도 없고, 내용 스트림이 있는데 그린 것이 없는 쪽(엔진이 잘못된 연산자에서 해석을 멈춘 쪽 등)이나 압축 폭탄으로 건너뛴
     // 내용 스트림뿐이면 OCR 로도 읽을 것이 없다: "OCR 이 필요합니다" 대신 읽지 못한 내용으로 알린다
     const nothingToOcr = pagesWithLargeImage.size === 0 && uncoveredImageRegions.size === 0 && !pageQuality.some(q => q.ocrReason === "vector_text")
-    if (isImageBased && ocrDone.size === 0 && textKept.size === 0 && nothingToOcr && (doc.inputGuard.contentBombs > 0 || unreadPages.length > 0)) {
-      const where = unreadPages.length ? `내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽 ${unreadPages.slice(0, 10).join(", ")}${unreadPages.length > 10 ? " …" : ""}` : "압축 폭탄으로 건너뛴 내용 스트림"
+    if (isImageBased && ocrDone.size === 0 && textKept.size === 0 && nothingToOcr && (doc.inputGuard.contentBombs > 0 || unreadPages.length > 0 || offPagePages.length > 0)) {
+      const list = (p: number[]) => `${p.slice(0, 10).join(", ")}${p.length > 10 ? " …" : ""}`
+      const where = unreadPages.length ? `내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽 ${list(unreadPages)}`
+        : offPagePages.length ? `글자를 모두 쪽 밖에 찍은 쪽 ${list(offPagePages)}` : "압축 폭탄으로 건너뛴 내용 스트림"
       warnings.push({ message: `PDF (${pageCount}페이지, 텍스트 ${totalChars}자): ${totalChars ? "읽지 못한 내용이 있습니다" : "읽은 내용이 없습니다"}(${where}). 빈 쪽이거나 내용 스트림 해석이 중간에 멈췄습니다. 그림이 없어 OCR 로도 읽을 수 없습니다`, code: "PARTIAL_PARSE" })
     } else if (isImageBased && ocrDone.size === 0 && textKept.size === 0) {
       // OCR 미설정/실패 — 빈 출력을 무경고로 내보내지 않고 경고 + 플래그로 가시화 (v3.0)
