@@ -45,6 +45,15 @@ test("DOCX 문단 안 mc:AlternateContent 2,000겹 안 실행 글·수식도 제
   assert.ok((r.markdown ?? "").includes("본안쪽$z$끝"), r.markdown)
 })
 
+test("DOCX 표 칸 지움 표시(w:cellDel)가 있는 칸은 빼고 넣은 칸(w:cellIns)은 둔다", async () => {
+  const tc = (t: string, pr = "") => `<w:tc>${pr ? `<w:tcPr>${pr}</w:tcPr>` : ""}<w:p>${R(t)}</w:p></w:tc>`
+  const r = await parse(await docx(`<w:tbl><w:tr>${tc("A")}${tc("지운칸", '<w:cellDel w:id="1" w:author="x"/>')}${tc("넣은칸", '<w:cellIns w:id="2" w:author="x"/>')}</w:tr><w:tr>${tc("B")}${tc("C")}</w:tr></w:tbl>`))
+  const table = r.blocks?.find(b => b.type === "table")?.table
+  assert.ok(table, r.markdown)
+  assert.deepEqual(table.cells.map(row => row.map(c => c.text)), [["A", "넣은칸"], ["B", "C"]])
+  assert.ok(!(r.markdown ?? "").includes("지운칸"), r.markdown)
+})
+
 test("DOCX 글상자 안 글상자 50겹: 층마다 글이 한 번씩 나온다", async () => {
   let inner = ""
   for (let k = 50; k >= 1; k--) {

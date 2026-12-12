@@ -157,6 +157,8 @@ export function parseTable(
       let colSpan = 1
       let vMerge: RawDocxCell["vMerge"] = null
       const tcPrEls = getChildElements(tc, "tcPr")
+      // 변경 추적으로 지운 칸(w:tcPr/w:cellDel)은 지운 행(w:trPr/w:del)처럼 뺀다. 뒤 칸은 그 자리로 당겨진다(모든 변경을 받아들인 표와 같다)
+      if (tcPrEls.length > 0 && getChildElements(tcPrEls[0], "cellDel").length > 0) continue
       if (tcPrEls.length > 0) {
         const gridSpanEls = getChildElements(tcPrEls[0], "gridSpan")
         if (gridSpanEls.length > 0) {
