@@ -308,8 +308,11 @@ export async function parseDocxDocument(
       }
     }
 
-    const pieces = breaks?.inside && localName === "p" ? splitTextParagraph(el, breaks.leading) : undefined
-    if (breaks?.inside && !pieces) {
+    const split = breaks?.inside && localName === "p" ? splitTextParagraph(el, breaks.leading) : undefined
+    // 문단을 실제로 가르는 것은 쪽 범위를 요청했을 때만이다. 문서 전체를 읽을 때 가르면 Word 조판의 쪽 끝에서
+    // 문단이 두 문단이 되고 낱말까지 끊긴다("국외 문헌(알" / "파벳 순)"). 그때는 종전처럼 시작 쪽 한 문단으로 둔다
+    const pieces = options?.pages ? split : undefined
+    if (breaks?.inside && !split) {
       warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", page, message: `DOCX ${page}쪽에서 다음 쪽으로 이어지는 표나 문단을 시작 쪽에 표시했습니다. 이어지는 쪽도 원본에서 확인하세요.` })
     }
     if (pieces) {
