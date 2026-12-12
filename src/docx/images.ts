@@ -69,6 +69,9 @@ export async function buildImageMap(
     if (embedId) imageRefs.push(embedId)
   }
 
+  // 그림 파트 → 파일명: 관계 여럿이 같은 파트를 가리키면 한 번만 풀고 같은 파일명을 쓴다(PPTX imageNames 와 같다).
+  // 관계마다 바이트를 새로 풀어 따로 담아 33KB DOCX(30MB 그림 1개, 관계 80개)가 RSS 2.66GB 였다
+  const byPart = new Map<string, string>()
   for (const embedId of imageRefs) {
     if (imageMap.has(embedId)) continue
     const target = rels.get(embedId)
@@ -77,6 +80,8 @@ export async function buildImageMap(
     const imgPath = target.startsWith("/") ? target.slice(1)
       : target.startsWith("word/") ? target
       : `word/${target}`
+    const known = byPart.get(imgPath)
+    if (known) { imageMap.set(embedId, known); continue }
 
     const imgFile = zip.file(imgPath)
     if (!imgFile) continue
@@ -105,6 +110,7 @@ export async function buildImageMap(
         images.push({ filename, data, mimeType, source: imgPath })
       }
       imageMap.set(embedId, filename)
+      byPart.set(imgPath, filename)
     } catch (err) {
       warnings.push({
         code: "SKIPPED_IMAGE",
