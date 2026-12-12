@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.82] - 2026-12-13
+
 ### Fixed
 
 - DOCX 문단 안 쪽 표지에서 문단을 나누는 동작은 쪽 범위(`pages`)를 요청했을 때만 합니다. 4.25.81 부터 문서 전체를 읽을 때도 Word 조판의 쪽 끝에서 문단을 나눠 "국외 문헌(알" / "파벳 순)" 처럼 낱말이 끊겼습니다. 쪽 범위로 읽을 때 요청한 쪽의 글만 내는 동작은 그대로입니다. 이 DOCX 를 정답으로 쓰는 PDF 글 벤치(lo-pairs): web006 order 0.91026 → 0.92208, web056 spaceF1 0.99539 → 0.99677·order 0.97917 → 0.97872(4.25.80 값. 갈린 조각 한 줄이 순서 모수에 더해져 오른 값이 빠짐). 전체 order 0.99469 → 0.99470, spaceF1 0.99321 → 0.99322
