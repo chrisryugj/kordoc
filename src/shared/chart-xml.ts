@@ -36,6 +36,9 @@ const parse = (xml: string): Document | null => {
   }
 }
 
+/** 파트 글이 XML 로 읽히는가(루트 요소가 있는가). 차트·SmartArt 블록이 비었을 때 깨진 파트인지 가려 알리는 데 쓴다 */
+export const readsAsXml = (xml: string): boolean => parse(xml)?.documentElement != null
+
 /** 하위에서 이름이 name 인 첫 요소(깊이 우선) */
 function findDeep(el: Element, name: string): Element | null {
   for (const c of elementChildren(el)) {

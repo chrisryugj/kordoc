@@ -7,7 +7,7 @@ import { partExtension } from "../utils.js"
 import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
+import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
@@ -215,11 +215,17 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
       if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) blocks = b }
       else { const c = parseChartXml(xml, warnings); if (c) blocks = budgetedChartBlocks(c, budget) }
       if (blocks) { out.set(id, blocks); read.set(key, blocks) }
-    } catch {
-      // 깨진 차트 파트는 건너뛴다 — 본문 파싱을 막지 않는다
+      else if (!readsAsXml(xml)) brokenGraphicPart(warnings, path, "XML 이 아닙니다")
+    } catch (err) {
+      // 깨진 차트 파트는 건너뛰고 알린다(본문 파싱은 막지 않는다). 종전엔 경고 없이 버렸다
+      brokenGraphicPart(warnings, path, err instanceof Error ? err.message : String(err))
     }
   }
   return out
+}
+
+function brokenGraphicPart(warnings: ParseWarning[] | undefined, path: string, reason: string): void {
+  warnings?.push({ code: "PARTIAL_PARSE", message: `DOCX 차트·SmartArt 파트를 읽지 못해 건너뜁니다(${path}): ${reason}` })
 }
 
 /** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)를 문서 순서대로. mc:Fallback 사본은 건너뛴다 */

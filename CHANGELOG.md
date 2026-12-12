@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DOCX 압축 해제 상한 우회: 머리글·바닥글·차트·SmartArt 관계가 압축 해제 사전 검사가 합계에서 빼는 그림·개체 폴더(`word/embeddings`, `images: false` 면 `word/media`)의 파트를 가리켜도 XML 로 풀어, 1.9MB DOCX 가 상한(100MB) 밖에서 1.9GB 를 풀었다. 그 폴더 파트는 XML 로 읽지 않고 PARTIAL_PARSE 로 알린다(PPTX 와 같다)
 - DOCX 그림: 관계 여럿이 같은 그림 파트를 가리키면 관계마다 바이트를 새로 풀어 따로 담았다(33KB DOCX, 30MB 그림 1개·관계 80개 RSS 2.66GB). 그림 파트마다 한 번만 풀고 같은 파일명으로 가리킨다(PPTX 와 같다)
 - DOCX 차트·SmartArt(`charts`): 관계 여럿이 같은 차트 파트를 가리키면 관계마다 다시 풀고 읽었다(94KB DOCX, 90MB 주석 차트 파트 1개·관계 40개 11.6초, 해제 합계 3.6GB). 파트마다 한 번만 읽고 뒤 관계는 그 블록을 같이 쓴다(10MB 파트·관계 60개 2.1초 → 관계 1개와 같은 시간)
+- DOCX·XLSX 차트·SmartArt(`charts`): XML 로 읽히지 않거나 풀다가 실패한 파트를 경고 없이 버렸다. 건너뛰되 파트 경로와 까닭을 PARTIAL_PARSE 로 알린다(PPTX 는 이미 미지원 경고를 냈다)
 
 ### Changed
 

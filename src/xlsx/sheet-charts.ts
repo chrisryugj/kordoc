@@ -6,7 +6,7 @@ import type JSZip from "jszip"
 import { DOMParser } from "../xml/dom.js"
 import { localName } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
+import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { stripDtd } from "../utils.js"
 import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
@@ -82,15 +82,19 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
       const part = id ? rels.get(id) : undefined
       const file = part ? zip.file(part) : null
       if (!file || !firstRead(reads, "chart", part!)) continue
+      // 깨진 차트 파트는 건너뛰고 알린다(시트 표는 막지 않는다). 종전엔 경고 없이 버렸다
+      const broken = (reason: string) => warnings?.push({ code: "PARTIAL_PARSE", page, message: `XLSX 차트·SmartArt 파트를 읽지 못해 건너뜁니다(${part}): ${reason}` })
       try {
         const xml = await readZipEntry(file, "text")
+        const before = out.length
         if (name === "relIds") { for (const b of smartArtBlocks(xml, page)) out.push(b) } // 펼침 인자는 노드 수십만 개에서 스택을 넘긴다
         else {
           const chart = parseChartXml(xml, warnings)
           if (chart) for (const b of budgetedChartBlocks(chart, budget, page)) out.push(b)
         }
-      } catch {
-        // 깨진 차트 파트는 건너뛴다 — 시트 표를 막지 않는다
+        if (out.length === before && !readsAsXml(xml)) broken("XML 이 아닙니다")
+      } catch (err) {
+        broken(err instanceof Error ? err.message : String(err))
       }
     }
   }

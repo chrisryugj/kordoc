@@ -4,7 +4,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { CHART_XML, DOCX_CHART_RUN, P, R, REL, WPART, docx, timed } from "./review63k-ooxml-fixtures.js"
+import { CHART_XML, DOCX_CHART_RUN, P, R, REL, RELS, WPART, docx, timed, xlsx } from "./review63k-ooxml-fixtures.js"
 
 const HDR = (t: string) => WPART("hdr", P(R(t)))
 
@@ -54,6 +54,25 @@ test("DOCX 관계 60개가 같은 차트 파트를 가리켜도 그 파트는 �
   assert.equal(((r1.markdown ?? "").match(/같은차트/g) ?? []).length, 2)
   assert.equal(((r.markdown ?? "").match(/같은차트/g) ?? []).length, 2)
   assert.ok(ms < ms1 * 3 + 300, `관계 60개 ${Math.round(ms)}ms, 관계 1개 ${Math.round(ms1)}ms: 관계마다 같은 파트를 다시 풀었다`)
+})
+
+test("DOCX 깨진 차트 파트는 건너뛰고 알린다(본문은 그대로)", async () => {
+  const r = await parse(await docx(P(R("본문") + DOCX_CHART_RUN("rC0")), `<Relationship Id="rC0" Type="${REL}/chart" Target="charts/chart1.xml"/>`,
+    { "word/charts/chart1.xml": "이건 XML 이 아니다" }), { charts: true })
+  assert.equal(r.success, true)
+  assert.ok((r.markdown ?? "").includes("본문"))
+  assert.ok((r.warnings ?? []).some(w => w.code === "PARTIAL_PARSE" && w.message.includes("word/charts/chart1.xml")), JSON.stringify(r.warnings))
+})
+
+test("XLSX 깨진 차트 파트도 알린다(시트 표는 그대로)", async () => {
+  const frame = `<xdr:graphicFrame xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}"><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId5"/></a:graphicData></a:graphic></xdr:graphicFrame>`
+  const r = await parse(await xlsx(frame, {
+    "xl/drawings/_rels/drawing1.xml.rels": RELS(`<Relationship Id="rId5" Type="${REL}/chart" Target="../charts/chart1.xml"/>`),
+    "xl/charts/chart1.xml": "이건 XML 이 아니다",
+  }), { charts: true })
+  assert.equal(r.success, true)
+  assert.ok((r.markdown ?? "").includes("칸 글"))
+  assert.ok((r.warnings ?? []).some(w => w.code === "PARTIAL_PARSE" && w.message.includes("xl/charts/chart1.xml")), JSON.stringify(r.warnings))
 })
 
 test("제자리(word/charts·word/header) 파트는 종전대로 읽는다", async () => {
