@@ -13,7 +13,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 /** 허용 파일 확장자 */
 export const ALLOWED_EXTENSIONS = new Set([".hwp", ".hwpx", ".hml", ".pdf", ".xls", ".xlsx", ".docx", ".pptx"])
-export const READ_DOCUMENT_EXTENSIONS = new Set([...ALLOWED_EXTENSIONS, ".odt"])
+export const READ_DOCUMENT_EXTENSIONS = new Set([...ALLOWED_EXTENSIONS, ".odt", ".ppt"])
 export const PARSE_EXTENSIONS = new Set([...READ_DOCUMENT_EXTENSIONS, ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".gif", ".avif", ".heic", ".heif", ".pcx", ".dcx", ".bmp"])
 /** 도장/서명 이미지 허용 확장자 (place_seal image_path) */
 export const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".bmp"])

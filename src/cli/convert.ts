@@ -72,12 +72,12 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       // 진행 줄·실패 JSON 의 형식 — 동기 detectFormat 은 ZIP 을 모두 hwpx, OLE 를 모두 hwp 로 돌려주므로 내부 구조로 세분화
       // (종전엔 DOCX·PPTX·XLSX 도 "(hwpx)", XLS 도 "(hwp)" 로 찍혔다)
       let format = detectFormat(arrayBuffer)
-      // HWP·XLS 스트림 없는 OLE2(.doc·.ppt 등)는 진행 줄에 "hwp" 대신 지원하지 않는 형식이라고 보인다
+      // HWP·XLS·PPT 스트림 없는 OLE2(.doc 등)는 진행 줄에 "hwp" 대신 지원하지 않는 형식이라고 보인다
       let shown: string | undefined
       if (format === "hwpx") { const zip = await detectZipFormat(arrayBuffer); if (zip !== "unknown") format = zip }
       else if (format === "hwp") {
         const ole = inspectOle2Format(arrayBuffer)
-        if (ole === "hwp" || ole === "xls") format = ole
+        if (ole === "hwp" || ole === "xls" || ole === "ppt") format = ole
         else shown = UNSUPPORTED_OLE2_LABEL[ole]
       }
       detectedFormat = format
