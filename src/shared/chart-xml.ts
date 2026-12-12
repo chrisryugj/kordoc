@@ -178,7 +178,8 @@ export function smartArtBlocks(xml: string, pageNumber?: number): IRBlock[] {
     if (type !== "node" && type !== "asst") continue
     const t = findChildByLocalName(pt, "t")
     const body = t ? childrenByLocalName(t, "p").map(textOf).filter(Boolean).join(" ") : ""
-    if (body) text.set(id, body)
+    // 노드 글도 차트 글·본문 글처럼 리터럴 $ 는 \$, 태그 모양 글자는 \<sub>: 그대로 두면 "$10 ~ $20" 이 마크다운 수식이 됐다
+    if (body) text.set(id, escapeLiteralTags(escapeLiteralDollar(body)))
   }
   const kids = new Map<string, Array<{ id: string; ord: number }>>()
   const cxnList = findDeep(root, "cxnLst")

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - XLSX 도형 글: 도형마다 조상을 거슬러 올라가 `mc:Fallback` 안인지 봐서 그룹이 깊으면 제곱 시간이었다(21KB 4만 겹 23초). 그리기 파트를 한 번 걸으며 Fallback 아래로는 내려가지 않는다(2만 겹 6.7초 → 0.2초, 결과 같음)
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 연결(`dgm:cxn`)마다 부모의 자식 배열을 펼쳐 새로 만들어, 한 부모를 가리키는 연결 32만 개(750KB DOCX)가 117.7초였다. 제자리에 더한다(8만 개 7.5초 → 0.19초)
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 조직도 셋째 단부터 글이 빠졌다(원장 → 기획실 → 예산팀 의 "예산팀"). 블록 트리에는 있었으나 부호 없는 목록은 마크다운이 둘째 단까지만 그렸다. SmartArt 항목에 목록 부호(`listMarker` "-")를 달아 단마다 두 칸씩 들여 끝까지 낸다(둘째 단까지의 꼴은 같다)
+- SmartArt(DOCX·PPTX·XLSX, `charts`): 노드 글의 리터럴 `$` 와 태그 모양 글자를 그대로 내 "가격 $10 ~ $20" 이 마크다운 수식이 됐다. 차트 글·본문 글처럼 `\$`·`\<sub>` 로 담는다
 
 ### Changed
 
