@@ -123,6 +123,12 @@ export class JobStore {
     `).get())
   }
 
+  /** 가장 오래된 끝난 기록의 완료 시각. 끝난 기록이 없으면 undefined */
+  oldestFinished(): number | undefined {
+    const finished = this.db.prepare("SELECT MIN(finished) AS finished FROM jobs").get()?.finished
+    return finished === null ? undefined : z.number().parse(finished)
+  }
+
   insert(id: string, options: JobOptions, bytes: number, key: string | undefined, digest: string, syncOnly = false) {
     this.db.prepare(`
       INSERT INTO jobs (id, options, status, ocr, input_bytes, request_key, digest, sync_only)

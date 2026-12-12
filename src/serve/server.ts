@@ -9,13 +9,13 @@ import { jobError, jobId, parserErrorCode, queryOptions, type JobOptions, type S
 import { ParseWorker } from "./worker.js"
 
 class HttpError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly retryAfter = 1) {
     super(message)
   }
 }
 
-function capacity() {
-  return new HttpError(503, "CAPACITY", "The service is at capacity. Retry later.")
+function capacity(retryAfter?: number) {
+  return new HttpError(503, "CAPACITY", "The service is at capacity. Retry later.", retryAfter)
 }
 
 /** 요청 하나가 겪는 일시적 자원 부족(디스크·할당량·열린 파일 수). 서비스를 멈추지 않고 503 으로 답한다 */
@@ -37,7 +37,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, close = fa
 
 function sendError(res: ServerResponse, error: HttpError) {
   if (res.destroyed || res.writableEnded) return
-  if (error.status === 503) res.setHeader("Retry-After", "1")
+  if (error.status === 503) res.setHeader("Retry-After", String(error.retryAfter))
   sendJson(res, error.status, { error: { code: error.code, message: error.message } }, true)
 }
 
@@ -267,9 +267,23 @@ class ParseService {
       } else throw new HttpError(404, "NOT_FOUND", "Job not found.")
       return
     }
+    if (req.method === "DELETE" && id?.success) {
+      if (url.search) throw new HttpError(400, "INVALID_OPTIONS", "Job deletions do not accept query options.")
+      this.store.prune(this.options.jobTtlMs)
+      const job = this.store.get(id.data)
+      if (!job) throw new HttpError(404, "NOT_FOUND", "Job not found.")
+      if (job.status !== "succeeded" && job.status !== "failed") {
+        throw new HttpError(409, "JOB_NOT_FINISHED", "Only finished jobs can be deleted.")
+      }
+      // 받아 간 결과를 보관 기간 전에 지워 기록·결과 보관 한도를 비운다. 멱등성 키도 함께 지워진다.
+      this.store.remove(id.data)
+      res.writeHead(204, { "Cache-Control": "no-store" })
+      res.end()
+      return
+    }
 
     if (sync || url.pathname === "/v1/jobs" || id?.success) {
-      res.setHeader("Allow", id?.success ? "GET" : "POST")
+      res.setHeader("Allow", id?.success ? "GET, DELETE" : "POST")
       throw new HttpError(405, "METHOD_NOT_ALLOWED", "Method not allowed for this endpoint.")
     }
     throw new HttpError(404, "NOT_FOUND", "Endpoint not found.")
@@ -299,8 +313,13 @@ class ParseService {
     }
     if (!existing) {
       const { jobs, pending } = this.store.counts()
-      if (jobs + this.reservedInputs >= this.options.maxRetainedJobs ||
-          pending + this.reservedInputs >= this.options.maxJobs) throw capacity()
+      if (pending + this.reservedInputs >= this.options.maxJobs) throw capacity()
+      // 동기 요청은 응답과 함께 기록을 지우므로 끝난 기록 수 한도에 묶지 않는다.
+      // 비동기 요청은 가장 오래된 끝난 기록이 보관 기간을 다 채울 때까지 기다리라고 알린다.
+      if (!sync && jobs + this.reservedInputs >= this.options.maxRetainedJobs) {
+        const oldest = this.store.oldestFinished()
+        throw capacity(oldest === undefined ? 1 : Math.max(1, Math.ceil((oldest + this.options.jobTtlMs - Date.now()) / 1000)))
+      }
       if (length !== undefined) reserveBytes(length)
       this.reservedInputs++
     }
