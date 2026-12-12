@@ -23,13 +23,11 @@ import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleI
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, parseParagraph, parseTable } from "./blocks.js"
 import {
-  NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts,
+  MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
 } from "./images.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
-/** 그림·개체 파트 — images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (#108) */
-const MEDIA_PART_RE = /^word\/(?:media|embeddings)\//
 
 interface RenderedPageBreaks {
   /** 첫 글자 앞 표지 수 — 요소가 새 쪽에서 시작한다 */
@@ -144,7 +142,7 @@ async function parseHeaderFooterBlocks(
     const target = rels.get(getAttr(ref, "id") ?? "")
     if (!target) continue
     const path = target.startsWith("/") ? target.slice(1) : `word/${target}`
-    const file = seenParts.has(path) ? null : zip.file(path)
+    const file = seenParts.has(path) ? null : xmlPartFile(zip, path, warnings)
     seenParts.add(path)
     if (!file) continue
     const xml = await readZipEntry(file, "text")

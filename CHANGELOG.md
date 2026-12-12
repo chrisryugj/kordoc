@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 조직도 셋째 단부터 글이 빠졌다(원장 → 기획실 → 예산팀 의 "예산팀"). 블록 트리에는 있었으나 부호 없는 목록은 마크다운이 둘째 단까지만 그렸다. SmartArt 항목에 목록 부호(`listMarker` "-")를 달아 단마다 두 칸씩 들여 끝까지 낸다(둘째 단까지의 꼴은 같다)
 - SmartArt(DOCX·PPTX·XLSX, `charts`): 노드 글의 리터럴 `$` 와 태그 모양 글자를 그대로 내 "가격 $10 ~ $20" 이 마크다운 수식이 됐다. 차트 글·본문 글처럼 `\$`·`\<sub>` 로 담는다
 - DOCX·PPTX·XLSX: 큰 배열을 펼침 인자로 넘겨(`push(...블록)`) SmartArt 노드 20만 개, PPTX 발표자 노트 문단 20만 개가 RangeError(호출 스택 넘침)로 문서 전체가 실패했다. 하나씩 더한다(SmartArt 목록 블록, DOCX 쪽 범위 거르기, PPTX 슬라이드 이름 목록, 차트 다단 항목 수 세기도 같이)
+- DOCX 압축 해제 상한 우회: 머리글·바닥글·차트·SmartArt 관계가 압축 해제 사전 검사가 합계에서 빼는 그림·개체 폴더(`word/embeddings`, `images: false` 면 `word/media`)의 파트를 가리켜도 XML 로 풀어, 1.9MB DOCX 가 상한(100MB) 밖에서 1.9GB 를 풀었다. 그 폴더 파트는 XML 로 읽지 않고 PARTIAL_PARSE 로 알린다(PPTX 와 같다)
 
 ### Changed
 

@@ -14,6 +14,29 @@ import { effectiveChildElements, findElements, getAttr, getChildElements, isRemo
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
+/** 그림·개체 파트 — images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (#108) */
+export const MEDIA_PART_RE = /^word\/(?:media|embeddings)\//
+
+/** "."·".." 를 푼 ZIP 경로 (압축 해제 사전 검사가 이름을 견주는 꼴) */
+function normalizePartPath(path: string): string {
+  const out: string[] = []
+  for (const seg of path.split("/")) {
+    if (seg === "..") out.pop()
+    else if (seg && seg !== ".") out.push(seg)
+  }
+  return out.join("/")
+}
+
+/**
+ * 관계가 가리키는 XML 파트(머리글·바닥글·차트·SmartArt). 그림·개체 폴더(word/media·word/embeddings) 파트는 압축 해제 사전 검사가
+ * 합계에서 빼고 세므로 XML 로 풀지 않는다: 머리글·차트 관계가 그 폴더를 가리키면 1.9MB DOCX 가 상한(100MB) 밖에서 1.9GB 를 풀었다
+ */
+export function xmlPartFile(zip: JSZip, path: string, warnings?: ParseWarning[]): JSZip.JSZipObject | null {
+  const file = zip.file(path)
+  if (!file || !MEDIA_PART_RE.test(normalizePartPath(path))) return file
+  warnings?.push({ code: "PARTIAL_PARSE", message: `DOCX 그림·개체 폴더의 파트는 XML 로 읽지 않습니다: ${path}` })
+  return null
+}
 
 // ─── 이미지 추출 ────────────────────────────────────────
 
@@ -167,7 +190,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
   for (const [id, target] of rels) {
     const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
     if (!isChart && !isDiagram) continue
-    const file = zip.file(target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`)
+    const file = xmlPartFile(zip, target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`, warnings)
     if (!file) continue
     try {
       const xml = await readZipEntry(file, "text")
