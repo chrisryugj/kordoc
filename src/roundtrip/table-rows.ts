@@ -307,15 +307,30 @@ function buildRowFragment(
   if (!row || row.length !== cells.length) return null
 
   const splices: SpliceEdit[] = allLinesegRemovalSplices(wrapped)
+  /** 칸마다 문단에 쓸 줄과 줄마다 서식 조각(넘치는 줄을 마지막 문단에 합쳤으면 합친 것) */
+  const cellLines: string[][] = [], cellStyles: Array<InsertCell["styles"]> = []
   for (let i = 0; i < cells.length; i++) {
     const paras = row[i].paragraphs
     let lines = cells[i].lines
+    let styles = cells[i].styles
     if (lines.length > 0 && paras.length === 0) return null
     if (lines.length > paras.length) {
-      // 넘치는 줄은 마지막 문단에 병합 (applyCellEdit와 동일한 관행)
-      lines = [...lines.slice(0, paras.length - 1), lines.slice(paras.length - 1).join(" ")]
+      // 넘치는 줄은 마지막 문단에 병합 (applyCellEdit와 동일한 관행). 서식 조각도 같은 빈칸으로 이어 합친다:
+      // 종전엔 합친 문단의 첨자·강조를 버려 "30m<sup>2</sup><br>10<sub>3</sub>" 가 "30m2 103" 이 됐다
+      const keep = paras.length - 1
+      lines = [...lines.slice(0, keep), lines.slice(keep).join(" ")]
+      if (styles && styles.length === cells[i].lines.length) {
+        const rest = styles.slice(keep)
+        styles = [...styles.slice(0, keep), {
+          segs: rest.flatMap((s, k) => k ? [" ", ...s.segs] : s.segs),
+          flags: rest.flatMap((s, k) => k ? [0, ...s.flags] : s.flags),
+        }]
+      } else styles = undefined
       ctx.skipped.push({ reason: "삽입 행 셀의 줄 수가 문단 수 초과 — 마지막 문단에 병합 적용", after: summarize(cells[i].lines.join(" ")), partial: true })
+      if (!styles && cells[i].styles?.some(s => s.flags.some(Boolean))) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(lines[lines.length - 1]), partial: true })
     }
+    cellLines[i] = lines
+    cellStyles[i] = styles
     for (let p = 0; p < paras.length; p++) {
       const sp = buildParagraphSplices(paras[p], lines[p] ?? "", wrapped)
       if (sp === null) return null
@@ -330,16 +345,16 @@ function buildRowFragment(
   // 칸 글의 첨자·강조 조각은 그 비트의 글자 모양 run 으로. 견본 행 run 에 평문으로 쓰면 "30m<sup>2</sup>" 가 "30m2" 가 됐다.
   // 뒤 칸부터 고쳐 앞 칸 좌표를 지킨다
   const book = ctx.charBook
-  if (book && cells.some(c => c.styles)) {
+  if (book && cellStyles.some(Boolean)) {
     const prow = scanSectionXml(patched, 0).tables[0]?.rows[0]
     for (let i = cells.length - 1; prow && i >= 0; i--) {
-      const st = cells[i].styles
+      const st = cellStyles[i], lines = cellLines[i]
       const paras = prow[i]?.paragraphs ?? []
-      if (!st || cells[i].lines.length > paras.length) continue
+      if (!st || lines.length > paras.length) continue
       for (let p = Math.min(paras.length, st.length) - 1; p >= 0; p--) {
-        const r = styleParagraphRuns(patched, paras[p], cells[i].lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT, book)
+        const r = styleParagraphRuns(patched, paras[p], lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT, book)
         if (r) patched = r.xml
-        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(cells[i].lines[p]), partial: true })
+        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
       }
     }
   }
