@@ -138,6 +138,7 @@ export class JobStore {
       WHERE status = 'queued' AND ocr = 1 RETURNING id
     `).all(Date.now())
     for (const job of failed) this.removeInput(jobId.parse(job.id))
+    return failed.length
   }
 
   retainedBytes(): number {

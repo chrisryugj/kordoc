@@ -77,7 +77,7 @@ async function start(dataDir: string, args: string[] = [], options: StartOptions
   try {
     for (let i = 0; i < 1_000 && !done; i++) {
       const url = /http:\/\/(?:127\.0\.0\.1|\[::1\]):\d+/.exec(stderr)?.[0]
-      if (url) return { url, stop, advanceClock }
+      if (url) return { url, stop, advanceClock, stderr: () => stderr }
       await delay(10)
     }
     assert.fail(`serve did not start: ${stderr}`)
@@ -275,6 +275,56 @@ test("serve preserves a queued OCR job when startup cannot bind its port", posix
     assert.match(job.result.markdown, /서면자문 의견서/)
   } finally {
     occupied.close()
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve reserves a non-OCR slot and warns when restarting with OCR disabled", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    const bytes = await readFile(fixture)
+    server = await start(dir, ["--workers", "2", "--ocr-workers", "2"], { worker: "hold" })
+    const first = await submitJob(server.url, bytes, "?ocr=true")
+    const second = await submitJob(server.url, bytes, "?ocr=force")
+    const plain = await submitJob(server.url, bytes)
+    await poll(server.url + first, ["running"])
+    await poll(server.url + plain, ["running"])
+    await poll(server.url + second, ["queued"])
+    await server.stop()
+
+    server = await start(dir, ["--ocr-workers", "0"], { worker: "hold" })
+    assert.match(server.stderr(), /OCR disabled: 2 pending OCR jobs failed/)
+    for (const path of [first, second]) {
+      const job = await poll(server.url + path)
+      assert.equal(job.status, "failed")
+      assert.equal(job.error.code, "OCR_DISABLED")
+      const id = path.slice("/v1/jobs/".length)
+      await assert.rejects(access(join(dir, "files", id + ".upload")), { code: "ENOENT" })
+    }
+    await poll(server.url + plain, ["running"])
+    const response = await upload(server.url + "/v1/jobs?ocr=true", bytes)
+    assert.equal(response.status, 400)
+    assert.equal((await response.json()).error.code, "OCR_DISABLED")
+    await server.stop()
+
+    server = await start(dir, ["--ocr-workers", "0"], { worker: "hold" })
+    assert.doesNotMatch(server.stderr(), /OCR disabled:/)
+  } finally {
+    await server?.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("serve lets a single worker run OCR", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-http-"))
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    server = await start(dir, ["--workers", "1"], { worker: "hold" })
+    const path = await submitJob(server.url, await readFile(fixture), "?ocr=true")
+    await poll(server.url + path, ["running"])
+  } finally {
     await server?.stop()
     await rm(dir, { recursive: true, force: true })
   }
