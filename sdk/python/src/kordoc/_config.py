@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ._errors import KordocStartError
+from ._protocol import abs_path
 
 #: SDK 가 요구하는 워커 기능
 REQUIRED_CAPABILITIES = ("parse", "options")
@@ -20,6 +21,7 @@ class KordocConfig:
 
     node: Node 실행 파일. 없으면 ``KORDOC_NODE`` → PATH 의 ``node``.
     cli: kordoc 엔진 진입점(``dist/cli.js`` 또는 npm 이 깐 ``kordoc`` 링크). 없으면 ``KORDOC_CLI`` → PATH 의 ``kordoc``.
+        상대 경로는 설정을 만들 때(``KORDOC_CLI`` 는 클라이언트가 처음 워커를 띄울 때)의 현재 폴더 기준이다.
     max_workers: 상주 워커 수(기본 1). 코어 수로 자동으로 늘리지 않는다.
     max_queue: 워커를 기다리는 요청 수 상한. 넘으면 ``KordocQueueFull``.
     request_timeout: 요청 기본 제한 시간(초, 대기 포함). None 이면 무제한.
@@ -62,6 +64,12 @@ class KordocConfig:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
                 raise ValueError(f"{name} 는 0 보다 큰 초여야 합니다: {v!r}")
 
+        # 상대 경로는 만들 때의 현재 폴더로 푼다. 종전엔 워커를 띄울 때마다 그때의 현재 폴더로 풀어, 시작 뒤 os.chdir 하면
+        # 교체 워커가 뜨지 않아 그 뒤 요청이 모두 실패했다. node 는 폴더가 붙은 경로만(이름만이면 PATH 에서 찾는다)
+        for name in ("node", "cli"):
+            v = getattr(self, name)
+            if v and (name == "cli" or os.sep in os.fspath(v) or (os.altsep and os.altsep in os.fspath(v))):
+                object.__setattr__(self, name, abs_path(v))
         whole("max_workers", 1)
         whole("max_queue", 0)
         whole("max_request_bytes", 1)

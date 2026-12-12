@@ -126,6 +126,7 @@ class AsyncKordocClient:
         self._warmup_lock = asyncio.Lock()
         self._temp_root: str | None = None
         self._temp_lock = threading.Lock()
+        self._cmd: list[str] | None = None
 
     # ─── 수명 ───────────────────────────────────────────
 
@@ -162,8 +163,14 @@ class AsyncKordocClient:
                 if task.done() and self._start_task is task and not self._started:
                     self._start_task = None  # 실패 — 다음 호출이 다시 시도한다
 
+    def _command(self) -> list[str]:
+        # 처음 띄울 때 한 번 푼다 — 상대 경로 KORDOC_CLI 를 교체 워커마다 그때의 현재 폴더로 다시 풀지 않게
+        if self._cmd is None:
+            self._cmd = self.config.command()
+        return self._cmd
+
     async def _start(self) -> None:
-        workers = [Worker(self.config) for _ in range(self.config.max_workers)]
+        workers = [Worker(self.config, self._command()) for _ in range(self.config.max_workers)]
         self._workers.update(workers)
         try:
             results = await asyncio.gather(*(w.start() for w in workers), return_exceptions=True)
@@ -505,7 +512,7 @@ class AsyncKordocClient:
             raise
 
     async def _start_worker(self) -> Worker:
-        w = Worker(self.config)
+        w = Worker(self.config, self._command())
         self._workers.add(w)
         try:
             await w.start()  # ready 전에도 살아 있는 소유 워커는 관측한다

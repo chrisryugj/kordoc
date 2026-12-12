@@ -101,8 +101,9 @@ def _own_assets_dir(msg: dict[str, Any], got: Any) -> bool:
 
 
 class Worker:
-    def __init__(self, config: KordocConfig) -> None:
+    def __init__(self, config: KordocConfig, command: list[str] | None = None) -> None:
         self._config = config
+        self._command = command  # 클라이언트가 처음 띄울 때 한 번 푼 실행 인자. 없으면 띄울 때 config.command()
         self._proc: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stderr_tail = bytearray()
@@ -125,7 +126,7 @@ class Worker:
         return self._stderr_tail.decode("utf-8", "replace")
 
     async def start(self) -> None:
-        cmd = self._config.command()
+        cmd = self._command or self._config.command()
         try:
             # 응답 줄은 _read_line 이 조각으로 읽는다. 읽기 버퍼 상한(limit, 그 두 배에서 읽기를 멈춘다)은 조각 몇 개 크기로 둔다.
             # 응답 상한만큼 두면 응답이 읽기 버퍼에도 통째로 쌓일 수 있었다. ready 줄(readline)은 작다

@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python SDK 비동기 클라이언트: 돌려받은 자리를 같은 루프 차례에 다음 요청을 보낸 작업이 먼저 가져가 먼저 기다리던 요청이 밀렸다(0.1초 요청 20개를 잇달아 보내는 작업 옆에서 3초 동안 자리를 못 받고 시간 초과). 돌려받은 자리를 기다린 차례대로 넘긴다(앞 요청 하나 뒤에 끝남)
 - Python SDK: SDK 프로세스가 `close()` 없이 끝나면(SIGHUP·SIGKILL) 파싱 중인 워커가 파싱이 끝날 때까지 고아로 돌았다(워커는 제 세션이라 터미널 그룹 신호가 닿지 않고, 엔진은 파싱하는 동안 stdin 을 읽지 않는다. 10초 파싱 중 SIGHUP: 부모 뒤 9.7초). 워커 안 감시 스레드(`NODE_OPTIONS` 의 `--require`)가 0.5초마다 부모를 보고 끝났으면 워커를 그룹째 끝낸다(0.5초 안팎, 워커 RSS 8MB 쯤 늘어남)
 - Python SDK: 링크 뒤 `..` 가 든 경로(`link/../doc.hwpx`)를 `os.path.abspath` 가 글자로 줄여, OS 가 여는 파일(링크가 가리키는 폴더의 위)이 아닌 다른 파일을 파싱했다. `..` 가 있으면 앞 폴더를 실제 경로로 푼 뒤 이름을 붙인다(Java 는 `toAbsolutePath` 라 그대로 보내 문제 없음)
+- Python SDK: 상대 경로 `cli` 를 워커를 띄울 때마다 그때의 현재 폴더로 다시 풀어, 시작 뒤 `os.chdir` 하면 교체 워커가 뜨지 않아 그 뒤 요청이 모두 실패했다. 설정을 만들 때(`KORDOC_CLI` 는 처음 띄울 때) 한 번 절대 경로로 푼다
 
 ### Changed
 

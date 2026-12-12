@@ -116,3 +116,22 @@ def test_dotdot_after_symlink_names_the_file_the_os_opens(relative: bool, tmp_pa
         sent = client.parse(given).markdown.removeprefix("ok:")
     assert os.path.samefile(sent, tmp_path / "real" / "doc.txt"), sent
     assert Path(given).read_text() == "a"  # 이 프로세스가 여는 파일과 같다
+
+
+@pytest.mark.parametrize("given", ["config", "env"])
+def test_relative_cli_survives_chdir_for_replacement_worker(given: str, tmp_path: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    # 상대 경로 cli 를 워커를 띄울 때마다 그때의 현재 폴더로 풀어, 시작 뒤 chdir 하면 교체 워커가 뜨지 않아 모든 요청이 실패했다
+    monkeypatch.chdir(FAULT_WORKER.parent)
+    rel = FAULT_WORKER.name
+    if given == "env":
+        monkeypatch.setenv("KORDOC_CLI", rel)
+    client = KordocClient(node=node_path(), cli=rel if given == "config" else None, env={"KORDOC_FAULT": "by-file"})
+    monkeypatch.chdir(tmp_path)  # 만든 뒤 시작 전에 옮겨도 만들 때의 폴더 기준
+    if given == "env":
+        monkeypatch.chdir(FAULT_WORKER.parent)  # 환경변수는 처음 띄울 때의 폴더 기준
+    with client:
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(KordocTimeout):
+            client.parse(tmp_path / "hang.docx", timeout=0.5)  # 워커를 버려 다음 요청이 교체 워커를 띄운다
+        assert client.parse(tmp_path / "a.docx").markdown == f"ok:{tmp_path / 'a.docx'}"
