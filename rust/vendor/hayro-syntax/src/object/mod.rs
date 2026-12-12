@@ -1,3 +1,4 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 //! Parsing and reading from PDF objects.
 
 pub use crate::object::array::Array;
@@ -16,6 +17,65 @@ use crate::reader::{Readable, ReaderContext, ReaderExt, Skippable};
 use core::fmt::{Debug, Display, Formatter};
 
 const MAX_OBJECT_NESTING_DEPTH: usize = 512;
+
+/// Skip a dictionary or array (the reader is at its `<<` or `[`) that is nested deeper than
+/// `MAX_OBJECT_NESTING_DEPTH`, without recursing: brackets are counted on a stack and every
+/// other token is skipped like a value at the same place.
+///
+/// Failing at the depth limit made the whole enclosing object unreadable, so a deep value under
+/// a key nobody reads (`/Foo [[[...]]]` in a page dictionary) dropped the page, and a deep value
+/// in the catalog sent the file to the repair scan.
+///
+/// A keyword that ends an object (`endobj`, `stream`, ...) fails the skip, so an unclosed deep
+/// value costs no more than the rest of its object.
+pub(crate) fn skip_deep(r: &mut Reader<'_>, is_content_stream: bool) -> Option<()> {
+    const ENDS: [&[u8]; 7] = [
+        b"obj",
+        b"endobj",
+        b"stream",
+        b"endstream",
+        b"xref",
+        b"trailer",
+        b"startxref",
+    ];
+
+    if r.peek_tag(b"<<").is_none() && r.peek_byte() != Some(b'[') {
+        return None;
+    }
+
+    // `true` for a dictionary, `false` for an array.
+    let mut open = alloc::vec::Vec::new();
+
+    loop {
+        r.skip_white_spaces_and_comments();
+
+        if r.forward_tag(b"<<").is_some() {
+            open.push(true);
+        } else if r.forward_tag(b"[").is_some() {
+            open.push(false);
+        } else if r.forward_tag(b">>").is_some() {
+            if !open.pop()? {
+                return None;
+            }
+        } else if r.forward_tag(b"]").is_some() {
+            if open.pop()? {
+                return None;
+            }
+        } else {
+            let mut word = r.clone();
+            word.forward_while(crate::trivia::is_regular_character);
+            if ENDS.contains(&r.range(r.offset()..word.offset())?) {
+                return None;
+            }
+
+            r.skip_with_depth::<Object<'_>>(is_content_stream, 0)?;
+        }
+
+        if open.is_empty() {
+            return Some(());
+        }
+    }
+}
 
 mod bool;
 mod date;
@@ -347,14 +407,43 @@ mod tests {
 
     #[test]
     fn deeply_nested_arrays() {
+        // Read without recursing past the depth limit (no stack overflow).
         let data = format!("{}0{}", "[".repeat(5000), "]".repeat(5000));
-        assert!(object_impl(data.as_bytes()).is_none());
+        assert!(matches!(
+            object_impl(data.as_bytes()),
+            Some(Object::Array(_))
+        ));
+        let unclosed = format!("{}0{}", "[".repeat(5000), "]".repeat(4999));
+        assert!(object_impl(unclosed.as_bytes()).is_none());
+        let mismatched = format!("{}0>>{}", "[".repeat(5000), "]".repeat(4999));
+        assert!(object_impl(mismatched.as_bytes()).is_none());
     }
 
     #[test]
     fn deeply_nested_dictionaries() {
         let data = format!("{}0{}", "<< /X ".repeat(5000), " >>".repeat(5000));
-        assert!(object_impl(data.as_bytes()).is_none());
+        assert!(matches!(
+            object_impl(data.as_bytes()),
+            Some(Object::Dict(_))
+        ));
+    }
+
+    #[test]
+    fn deep_value_keeps_its_dictionary() {
+        // A value nested past the depth limit under a key nobody reads keeps the other keys.
+        let data = format!(
+            "<< /Type /Page /Foo {}1{} /Count 3 >>",
+            "[".repeat(1000),
+            "]".repeat(1000)
+        );
+        let dict = Reader::new(data.as_bytes())
+            .read_with_context::<Dict<'_>>(&ReaderContext::dummy())
+            .unwrap();
+        assert_eq!(
+            dict.get::<Name<'_>>(b"Type".as_ref()).unwrap().as_ref(),
+            b"Page"
+        );
+        assert_eq!(dict.get::<i32>(b"Count".as_ref()), Some(3));
     }
 
     #[test]

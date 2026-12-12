@@ -1,3 +1,4 @@
+// kordoc 이 고친 파일: rust/vendor/hayro-syntax/KORDOC-CHANGES.md
 //! Arrays.
 
 use crate::object::macros::object;
@@ -87,7 +88,7 @@ impl Skippable for Array<'_> {
 
     fn skip_with_depth(r: &mut Reader<'_>, is_content_stream: bool, depth: usize) -> Option<()> {
         if depth >= super::MAX_OBJECT_NESTING_DEPTH {
-            return None;
+            return super::skip_deep(r, is_content_stream);
         }
 
         r.forward_tag(b"[")?;
