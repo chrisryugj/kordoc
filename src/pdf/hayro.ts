@@ -2,7 +2,7 @@
  * PDF 엔진 — hayro(Rust PDF 해석기)를 wasm 으로 부른다. 크레이트는 rust/hayro-pdf, 만든 wasm 은 이 파일 옆 hayro-pdf.wasm
  * (rust/hayro-pdf/build.mjs 가 만든다. 빌드는 dist/ 로 같은 이름을 복사한다).
  *
- * 문서 하나가 wasm 인스턴스 하나를 쓴다. 닫은 문서의 인스턴스는 멈춘(trap) 적이 없으면 다음 문서가 이어 쓴다(idle, 하나만):
+ * 문서 하나가 wasm 인스턴스 하나를 쓴다. 닫은 문서의 인스턴스는 멈춘(trap) 적이 없으면 다음 문서가 이어 쓴다(idle, 하나만, 큰 것은 5초까지):
  * 버린 인스턴스의 메모리는 GC 가 그 인스턴스를 거둘 때까지 남는데, JS 힙을 거의 쓰지 않는 PDF 는 GC 를 부르지 않아
  * 폼 사슬 PDF(인스턴스 하나 740MB)를 넷 잇달아 읽으면 RSS 가 3.2GB 였다. 엔진이 문서마다 따로 두는 것은 문서(open 이 바꿔 넣는다)와
  * 결과 버퍼뿐이고 그 밖의 전역은 상수 표와 풀린 크기 상한 횟수(열 때의 값을 빼서 쓴다)라 이어 써도 결과가 같다.
@@ -136,6 +136,17 @@ const MAX_REOPENS = 3, MAX_BIG_REOPENS = 1, BIG_TRAP = 512 << 20
  *  (wasm 메모리는 줄지 않는다: 쪽 계획 상한까지 쓴 폼 사슬 문서도 740MB 라 이어 쓰고, 상한 2GB 가까이 자란 것만 버린다) */
 let idle: Engine | undefined
 const MAX_IDLE_MEMORY = 1 << 30
+/** 64MB 넘게 자란 인스턴스는 IDLE_MS 동안 아무 문서도 열지 않으면 버린다(오래 도는 프로세스가 큰 PDF 하나 뒤에 메모리를 계속 쥐지 않게) */
+const BIG_IDLE = 64 << 20, IDLE_MS = 5000
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+function keepIdle(w: Engine): void {
+  idle = w
+  if (idleTimer !== undefined) clearTimeout(idleTimer)
+  idleTimer = undefined
+  if (w.memory.buffer.byteLength <= BIG_IDLE) return
+  idleTimer = setTimeout(() => { idleTimer = undefined; if (idle === w) idle = undefined }, IDLE_MS)
+  ;(idleTimer as { unref?: () => void }).unref?.()
+}
 
 /** 열지 못한 이유 — 1 읽을 수 없음, 2 암호 필요, 3 지원하지 않는 암호화 */
 export class HayroOpenError extends Error {
@@ -227,7 +238,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     openDecodeLimits,
     close: () => {
       // 멈추지 않은 인스턴스는 다음 문서가 이어 쓴다 (두 번 닫아도 한 번만)
-      if (alive && !broken && !idle && w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) idle = w
+      if (alive && !broken && !idle && w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(w)
       alive = false
     },
   }
