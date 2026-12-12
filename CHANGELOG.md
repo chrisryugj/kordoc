@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - HWP 읽기(`parse`·`layoutDocument`): cfb 라이브러리가 컨테이너를 열 때 섹터 사슬마다 바이트를 이어 붙여 파일 전체를 한 벌 더 복사했다(96MB HWP 에 약 96MB, 읽지 않는 스트림까지). 같은 디렉터리·경로·검사·실패를 만드는 읽기 전용 열기(`src/hwp5/cfb-read.ts`)로 바꿔 스트림 바이트는 읽을 때 만들고, 섹터가 이어진 스트림은 입력의 보기로 준다(쓰기가 필요한 패치·가리기 경로는 라이브러리 그대로). 96MB HWP(입력은 파일 Buffer + ArrayBuffer 사본, 3번): `layoutDocument` 최고 RSS 554~560 → 462~480MB·끝난 뒤 566~575 → 457~459MB, `parse` 최고 1,007~1,039 → 914~924MB·끝난 뒤 1,022~1,053 → 925~936MB. 코퍼스 CFB 1,722건에서 라이브러리와 항목·경로·바이트·오류가 같고(머리·FAT·디렉터리 쪽 바이트를 바꾼 변형 17,217건 포함. 라이브러리도 메모리가 끝없이 느는 변형 1건은 양쪽 같게 멈추지 않음), 코퍼스 parse·렌더 해시가 같다
+- DOCX·PPTX 수식(OMML): 한 글자 자리(괄호 `m:begChr`·`m:endChr`, 구분자 `m:sepChr`, 큰 연산자 `m:chr`)의 속성 값을 길이 제한 없이 그대로 써, 구분자가 항목 수만큼 되풀이됐다(1.7KB DOCX 가 마크다운 990만 자, 2.6KB 가 3GB 초과). 첫 글자만 쓴다(구분자 1,000자 × 항목 50개: 49,017자 → 66자)
 
 ### Changed
 

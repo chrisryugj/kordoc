@@ -82,6 +82,16 @@ const NARY_MAP: Record<string, string> = {
   "⨀": "\\bigodot",
 }
 
+/** 한 글자 속성(ST_Char: m:begChr·m:endChr·m:sepChr·m:chr 의 m:val) — 첫 글자만 쓴다. 속성이 없으면 null.
+ *  긴 글을 그대로 쓰면 구분자가 항목마다 되풀이돼 1.7KB DOCX 가 990만 자, 2.6KB 가 3GB 를 넘었다 */
+function charVal(el: Element | null): string | null {
+  if (!el) return null
+  const v = el.getAttribute("m:val") ?? el.getAttribute("val")
+  if (v === null) return null
+  const cp = v.codePointAt(0)
+  return cp === undefined ? "" : String.fromCodePoint(cp)
+}
+
 /** OOXML on/off 값 — "0"/"false"/"off"는 false, 그 외(속성 생략 포함)는 true */
 function onOffVal(v: string | null): boolean {
   return v !== "0" && v !== "false" && v !== "off"
@@ -220,7 +230,7 @@ function nodeToLatex(el: Element): string {
       if (naryPr) {
         const chr = firstKid(naryPr, "chr")
         if (chr) {
-          const v = chr.getAttribute("m:val") ?? chr.getAttribute("val") ?? ""
+          const v = charVal(chr) ?? ""
           if (v && NARY_MAP[v]) op = NARY_MAP[v]
           else if (v) op = v
         } else {
@@ -263,9 +273,9 @@ function nodeToLatex(el: Element): string {
         const begChr = firstKid(dPr, "begChr")
         const endChr = firstKid(dPr, "endChr")
         const sepChr = firstKid(dPr, "sepChr")
-        if (begChr) beg = begChr.getAttribute("m:val") ?? begChr.getAttribute("val") ?? beg
-        if (endChr) end = endChr.getAttribute("m:val") ?? endChr.getAttribute("val") ?? end
-        if (sepChr) sep = sepChr.getAttribute("m:val") ?? sepChr.getAttribute("val") ?? sep
+        beg = charVal(begChr) ?? beg
+        end = charVal(endChr) ?? end
+        sep = charVal(sepChr) ?? sep
       }
       const items = kids(el, "e").map(childrenToLatex)
       const body = items.join(sep)
