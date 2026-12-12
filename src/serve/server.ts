@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
 import { open } from "node:fs/promises"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
-import { isIP } from "node:net"
+import { isIP, type Socket } from "node:net"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { JobStore, type SucceededJob, type TerminalJob } from "./store.js"
@@ -63,6 +63,8 @@ function checkedOptions(url: URL) {
   return result.data
 }
 
+/** 연결한 뒤 첫 요청 머리를 다 보내야 하는 시간 */
+const FIRST_REQUEST_TIMEOUT_MS = 5_000
 const sha256 = (value: string) => createHash("sha256").update(value).digest()
 const jobUrl = (id: string) => `/v1/jobs/${id}`
 
@@ -94,6 +96,7 @@ class ParseService {
   private readonly ocrLimit: number
   private readonly waiters = new Map<string, (job: TerminalJob) => void>()
   private readonly requests = new Set<Promise<void>>()
+  private readonly unsent = new Map<Socket, NodeJS.Timeout>()
   private readonly server = createServer({ headersTimeout: 10_000, requestTimeout: 0, connectionsCheckingInterval: 1_000 })
   private stop = () => {}
   private stopping = false
@@ -112,6 +115,25 @@ class ParseService {
     this.ocrLimit = Math.min(options.ocrWorkers, Math.max(1, options.workers - 1))
     this.server.maxConnections = Math.max(128, options.maxUploads + options.maxJobs + 32)
     this.server.setTimeout(60_000)
+    // 요청 머리를 하나도 다 보내지 않은 연결은 인증 전이라 누구나 열 수 있다. 수와 시간을 따로 묶어
+    // 빈 연결로 maxConnections 를 채워 정상 요청을 끊지 못하게 한다. 넘치면 가장 오래 기다린 연결부터 닫는다.
+    const limit = Math.max(16, Math.floor(this.server.maxConnections / 4))
+    this.server.on("connection", (socket: Socket) => {
+      this.unsent.set(socket, setTimeout(() => this.dropUnsent(socket), FIRST_REQUEST_TIMEOUT_MS))
+      socket.once("close", () => this.sent(socket))
+      if (this.unsent.size > limit) this.dropUnsent(this.unsent.keys().next().value!)
+    })
+  }
+
+  /** 요청 머리를 다 받은 연결은 빈 연결 상한에서 뺀다 */
+  private sent(socket: Socket) {
+    clearTimeout(this.unsent.get(socket))
+    this.unsent.delete(socket)
+  }
+
+  private dropUnsent(socket: Socket) {
+    this.sent(socket)
+    socket.destroy()
   }
 
   async run() {
@@ -181,6 +203,7 @@ class ParseService {
   }
 
   private receive = (req: IncomingMessage, res: ServerResponse) => {
+    this.sent(req.socket)
     res.on("timeout", () => {
       if (res.headersSent) res.destroy()
     })
