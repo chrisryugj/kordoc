@@ -128,7 +128,7 @@ const CRC_TABLE = (() => {
 
 /** zlib.crc32 는 Node 20.15·22.2 부터: 없으면 표로 (33MB 구역에서 표 계산이 약 60ms) */
 const nodeCrc = (zlib as unknown as { crc32?: (d: Uint8Array) => number }).crc32
-function crc32(data: Uint8Array): number {
+export function crc32(data: Uint8Array): number {
   if (nodeCrc) return nodeCrc(data) >>> 0
   let crc = 0xffffffff
   for (let i = 0; i < data.length; i++) {

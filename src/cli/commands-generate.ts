@@ -653,6 +653,8 @@ export function registerGenerateCommands(program: Command): void {
     .option("--rules <csv>", "적용 룰 (기본: rrn,phone,email,card,account,brn,passport,driver — crn(법인등록번호),ip,name(인명),address(주소)는 opt-in)")
     .option("--model [variant]", "인명·주소를 학습 모델(schift-ko-pii-ax-v1)로도 탐지 — name·address 룰을 함께 켬. variant: int8(기본, 처음 151MB 받음)·q4(81MB). onnxruntime-node 필요, 모델은 Schift License v2.0")
     .option("--mask-char <ch>", "마스크 문자 1글자 (기본: ●)")
+    .option("--keep <text>", "가리지 않고 남길 글 (기관 대표번호·담당자 이름 등, 여러 번 줄 수 있음). 걸린 글이 이 글과 같거나(띄어쓰기·하이픈 무시) 이 글 안에 낱말째 들어 있으면 남긴다",
+      (v: string, prev: string[]) => [...prev, v], [] as string[])
     .option("-o, --output <path>", "출력 경로 (단일 파일 시)")
     .option("-d, --out-dir <dir>", "출력 디렉토리 (다중 파일 시)")
     .option("--dry-run", "탐지 리포트만 출력, 파일 미생성")
@@ -687,6 +689,7 @@ export function registerGenerateCommands(program: Command): void {
         process.exit(1)
       }
       const maskChar: string = opts.maskChar ?? "●"
+      const keepList: string[] = opts.keep ?? []
       // 라이브러리 규칙으로 보고 옵션 이름을 적어 거절한다(MCP mask_char 와 같은 안내). 종전엔 "문서 처리 중 오류가 발생했습니다" 로만 끝났다
       try { redactText("", { maskChar }) } catch {
         process.stderr.write(`[kordoc] --mask-char ${JSON.stringify(maskChar)} 는 쓸 수 없습니다. 가린 자리가 다시 번호·전자우편으로 읽히지 않게 영숫자·공백·구분 기호(| \\ < > & " ' . _ - @ + : / , ;)가 아닌 보이는 1글자를 주세요(기본 ●, 예: ■ ○ *)\n`)
@@ -702,7 +705,7 @@ export function registerGenerateCommands(program: Command): void {
         // 파일 이름은 _ 로 낱말을 잇는다("민원_010-2345-6789") — 탐지만 공백으로 보고 같은 자리를 가린다
         const probe = name.replace(/_/g, " ")
         const out = [...name]
-        for (const h of redactText(probe, { rules: rules as never, maskChar: nameMask }).hits) {
+        for (const h of redactText(probe, { rules: rules as never, maskChar: nameMask, ...(keepList.length ? { keep: keepList } : {}) }).hits) {
           for (let k = 0; k < h.length; k++) if (h.masked[k] !== probe[h.index + k]) out[h.index + k] = nameMask
         }
         return out.join("")
@@ -740,6 +743,7 @@ export function registerGenerateCommands(program: Command): void {
           const r = await redactDocument(toArrayBuffer(buffer), {
             rules: rules as never, maskChar, filePath: absPath, dryRun: opts.dryRun,
             model: modelVariant ? { variant: modelVariant as "int8" | "q4" } : undefined,
+            ...(keepList.length ? { keep: keepList } : {}),
           })
           // 리포트 기준: HWPX/HWP 는 파일 안 위치(본문·머리말·미리보기 …), 그 외 포맷은 본문 마크다운
           const listed = r.fileHits.length > 0
@@ -773,10 +777,11 @@ export function registerGenerateCommands(program: Command): void {
             jsonReports.push({
               file: shown(absPath), format: r.format, rules, hits: r.markdownHits, fileHits: r.fileHits,
               residual: r.residual, unscanned: r.unscanned, warnings: r.warnings, output: outPath,
+              ...(r.kept !== undefined ? { kept: r.kept } : {}),
             })
           }
           if (!silent) {
-            process.stderr.write(`[kordoc] ${fileName}: ${ruleSummary}${outPath ? ` → ${outPath}` : opts.dryRun ? " (dry-run)" : ""}${note}\n`)
+            process.stderr.write(`[kordoc] ${fileName}: ${ruleSummary}${r.kept ? ` (남긴 곳 ${r.kept}건)` : ""}${outPath ? ` → ${outPath}` : opts.dryRun ? " (dry-run)" : ""}${note}\n`)
             // 같은 값·같은 위치는 한 줄로 (미리보기·메타데이터에 같은 번호가 반복되는 경우), 너무 길면 자른다
             const grouped = new Map<string, number>()
             for (const h of listed) {

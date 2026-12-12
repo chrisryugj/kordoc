@@ -446,6 +446,7 @@ npx kordoc redact complaint.hwpx --mask-char '*' -o redacted.hwpx   # mask chara
 npx kordoc redact contract.hwp --rules rrn,phone,crn --json --dry-run  # pick rules + per-location report only (crn, IP are opt-in)
 npx kordoc redact complaint.hwpx --rules rrn,phone,email,name,address -o redacted.hwpx  # names and addresses too (opt-in)
 npx kordoc redact complaint.hwpx --model -o redacted.hwpx            # names and addresses with a learned model too (see below)
+npx kordoc redact roster.hwpx --rules phone,name --keep 02-450-1234 --keep 김민수 -o redacted.hwpx  # text to keep (see below)
 npx kordoc redact notice.pdf                                        # PDF/DOCX/etc.: masked .redacted.md only
 
 # render
@@ -462,6 +463,12 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
 ```
 
 - A human must check PII-masking results before publication. Text inside images is outside automatic detection.
+- `redact --keep <text>` (repeatable; MCP `redact_document` `keep`; library `redactText`/`redactMarkdown` `keep`) leaves text you want to keep,
+  such as an office phone number or the official in charge, unmasked from the start. A hit is kept when it equals a keep entry (ignoring
+  spaces, hyphens, dots, brackets and letter case) or appears as a whole word inside one (the number in "가온시청 031-123-4567"); a hit
+  that only shares some characters is masked. The same rule applies in the body, tables, headers and preview text, and the re-scan does
+  not count kept text as residual. Author fields in document info and memos are masked even when listed. `kept` in the `--json` report is
+  the number of body hits left unmasked. The comparison is exported as `redactKeepMatcher(keep)`.
 - `redact --model` also finds names and addresses with the learned model
   [schift-io/schift-ko-pii-ax-v1](https://huggingface.co/schift-io/schift-ko-pii-ax-v1), next to the dictionary and context rules
   (it turns the name and address rules on). It catches the shapes the rules skip on purpose — bare names without context
@@ -580,7 +587,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `place_seal` | float a stamp/signature image over an anchor phrase |
 | `add_memo` | attach a memo (Hangul "insert memo") to an anchor phrase — body text and formatting untouched. Read existing memos with `parse_document`'s `memos` |
 | `render_document` | render HWPX/HWP as typeset to PNG/JPEG (inline) or SVG/HTML/PDF files — lets the AI visually check generated/edited output |
-| `redact_document` | PII detection + format-preserving masking (HWPX/HWP incl. headers, footnotes, previews and document info, with a re-scan; other formats: masked Markdown) |
+| `redact_document` | PII detection + format-preserving masking (HWPX/HWP incl. headers, footnotes, previews and document info, with a re-scan; other formats: masked Markdown). `keep` lists text to leave unmasked |
 | `crop_regions` | crop rendered regions (tables/images/paragraphs/shapes) from page images at true scale + regions.json |
 | `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure |
 
@@ -644,7 +651,8 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | Function | Description |
 |----------|-------------|
 | `lintGongmunText(text, { document?, parsed? })` | 27 official-notation rules + 2 AI-slop rules (`document: true` adds document-level attachment / "끝." checks; `parsed: true` for text parsed from a document skips manuscript-only rules) |
-| `redactMarkdown(text, options?)` / `redactText(...)` | PII detection + masking — text level (file level: CLI `redact`, MCP `redact_document`). Pass learned-model spans as `modelSpans` to merge them into names and addresses |
+| `redactMarkdown(text, options?)` / `redactText(...)` | PII detection + masking at text level (file level: CLI `redact`, MCP `redact_document`). Pass learned-model spans as `modelSpans` to merge them into names and addresses. `keep` leaves listed text unmasked and reports the count as `kept` |
+| `redactKeepMatcher(keep)` | The keep comparison used by masking, `(hit, text containing it, offset) => keep?`; `undefined` when no entry has two or more characters |
 | `loadPiiModel({ variant? })` | Person-name and address model (schift-ko-pii-ax-v1, int8 or q4) — feed `await m.detect(text)` to `redactMarkdown(text, { rules, modelSpans })` on the same `text` |
 | `blocksToChunks(blocks, options?)` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
 | `blocksToMarkdown(blocks)` | IRBlock[] → Markdown |

@@ -513,10 +513,12 @@ export function registerFormTools(mcp: McpServer): void {
       mask_char: z.string().min(1).max(1).optional().describe("마스크 문자 1글자 (기본: ●). 영숫자·공백·구분 기호(|\\<>&\"'._-@+:/,;)는 쓸 수 없음"),
       output_path: z.string().min(1).optional().describe("출력 경로 (HWPX/HWP는 같은 확장자, 그 외는 .md) — dry_run이 아니면 필수"),
       dry_run: z.boolean().default(false).describe("탐지 리포트만 반환, 파일 미생성"),
+      keep: z.array(z.string().min(1)).max(1000).optional()
+        .describe("가리지 않고 남길 글 (기관 대표번호·담당자 이름 등). 걸린 글이 이 글과 같거나(띄어쓰기·하이픈 무시) 이 글 안에 낱말째 들어 있으면 남긴다"),
       use_model: z.boolean().default(false)
         .describe("인명·주소를 학습 모델(schift-ko-pii-ax-v1, int8)로도 탐지 — name·address 룰을 함께 켬. 처음 한 번 151MB를 받고 onnxruntime-node 가 필요. 맨 이름·가린 이름(홍○동)·띄어 쓴 이름까지 잡는다"),
     },
-    async ({ file_path, rules, mask_char, output_path, dry_run, use_model }, extra) => heavyTool(extra, async () => {
+    async ({ file_path, rules, mask_char, output_path, dry_run, keep, use_model }, extra) => heavyTool(extra, async () => {
       try {
         // 빈 규칙은 아무것도 찾지 않는데 "남은 PII 0건" 으로 끝났다. 모델을 켜면 인명·주소 규칙이 더해지므로 그때는 받는다
         if (rules && rules.length === 0 && !use_model) {
@@ -546,7 +548,7 @@ export function registerFormTools(mcp: McpServer): void {
         }
         if (format === "hwpx") await assertNotLockedHwpx(buffer)
         const { redactDocument } = await import("../redact-doc.js")
-        const r = await redactDocument(buffer, { rules, maskChar: mask_char, filePath: file_path, dryRun: dry_run, model: use_model })
+        const r = await redactDocument(buffer, { rules, maskChar: mask_char, filePath: file_path, dryRun: dry_run, model: use_model, ...(keep?.length ? { keep } : {}) })
         // HWPX/HWP 는 파일 안 위치 기준, 그 외는 본문 마크다운 기준. 명단 수천 행이면 응답이 넘치므로 자른다
         const MAX_LINES = 50
         const listed = r.fileHits.length > 0
@@ -558,7 +560,7 @@ export function registerFormTools(mcp: McpServer): void {
         for (const l of listed) grouped.set(l, (grouped.get(l) ?? 0) + 1)
         const groupedLines = [...grouped].map(([l, n]) => n > 1 ? `${l} ×${n}` : l)
         const lines = [
-          `탐지: ${[...byRule.values()].reduce((a, b) => a + b, 0)}건 (${[...byRule.entries()].map(([k, v]) => `${k} ${v}`).join(", ") || "없음"})`,
+          `탐지: ${[...byRule.values()].reduce((a, b) => a + b, 0)}건 (${[...byRule.entries()].map(([k, v]) => `${k} ${v}`).join(", ") || "없음"})${r.kept ? `, 남길 글이라 가리지 않은 곳 ${r.kept}건` : ""}`,
           ...groupedLines.slice(0, MAX_LINES),
           ...(groupedLines.length > MAX_LINES ? [`  … 외 ${groupedLines.length - MAX_LINES}줄`] : []),
         ]

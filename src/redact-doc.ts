@@ -19,13 +19,16 @@
  * 독립된 경로라 문단 조립·마스킹 splice 의 결함도 드러난다. 리포트에는 원본 PII 를 담지 않는다(masked 만).
  */
 
-import { parse } from "./index.js"
+// 본문 마크다운만 쓴다: 쪽별 마크다운은 짓지 않는다 (markdown 은 parse 와 같다)
+import { parseWithoutPages as parse } from "./parse.js"
 import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
 import { redactMarkdown, normalizeForDetect, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
 import { literalsFromMarkdown, findLiterals, crossCellPii, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
-import { scrubHwpx } from "./redact-hwpx.js"
+import { scrubHwpx, type KnownEntryText } from "./redact-hwpx.js"
+import { withKnownEntryTexts } from "./hwpx/parser.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
+import { redactKeepMatcher } from "./redact-keep.js"
 import { KordocError } from "./utils.js"
 
 export type { RedactFileHit, RedactWhere } from "./redact-scrub.js"
@@ -62,6 +65,8 @@ export interface RedactDocumentResult {
   unscanned: string[]
   /** 검사하지 못한 부분·주의 사항 (이미지 속 글자 등) */
   warnings: string[]
+  /** keep 을 줬을 때: 본문 마크다운에서 걸렸지만 남길 글이라 가리지 않은 곳 수 */
+  kept?: number
 }
 
 // ─── 진입점 ──────────────────────────────────────────
@@ -107,27 +112,39 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const modelSpans = model
     ? await model.detect(parsed.markdown.split("\n").map((l) => l.includes("data:image/") ? " ".repeat(l.length) : l).join("\n"))
     : undefined
-  const md = redactMarkdown(parsed.markdown, { rules, maskChar, modelSpans })
-  const mdCtx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits) }
+  // 남길 글은 본문 탐지·파일 수술·재검사 모두에서 뺀다 (가린 뒤 되살리지 않는다: 미리보기·머리말 같은 곳까지 같은 기준)
+  const keep = redactKeepMatcher(options?.keep)
+  const md = redactMarkdown(parsed.markdown, { rules, maskChar, modelSpans, keep: options?.keep })
+  const mdCtx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits), ...(keep ? { keep, keepList: options!.keep } : {}) }
   const lit = maskLiterals(md.text, mdCtx)
   const split = maskSplitRows(lit.text, mdCtx)
   const extra = splitLiterals(lit.text, split.hits, mdCtx.literals)
   const ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
   const more = extra.length ? maskLiterals(split.text, { ...mdCtx, literals: extra }) : { text: split.text, hits: [] }
-  const base = { format, markdown: more.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits, ...more.hits].sort((a, b) => a.index - b.index) }
+  const base = {
+    format, markdown: more.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits, ...more.hits].sort((a, b) => a.index - b.index),
+    ...(keep ? { kept: md.kept ?? 0 } : {}),
+  }
 
   if (format === "hwpx" || format === "hwp") {
-    const scrub = format === "hwpx" ? scrubHwpx : scrubHwp5
-    const r = await scrub(bytes, ctx, "mask")
+    // HWPX 는 가리기가 결과 XML 글을 적어 두고 재검사가 그 글을 쓴다 (같은 엔트리를 다시 풀고 읽지 않게)
+    const texts = new Map<string, KnownEntryText>()
+    const scrub = (data: Uint8Array, mode: "mask" | "check") => format === "hwpx" ? scrubHwpx(data, ctx, mode, texts) : scrubHwp5(data, ctx, mode)
+    const r = await scrub(bytes, "mask")
     // 마스킹 결과를 같은 탐지기로 다시 훑는다 — 손대지 못한 파트가 있으면 여기서 드러난다
-    const check = await scrub(r.data, ctx, "check")
+    const check = await scrub(r.data, "check")
     const residual = [...check.hits]
     const unscanned = [...r.unscanned]
     // 파서 경로 교차 검증 — 결과 파일을 다시 읽은 본문. 바뀐 게 없으면 원본 본문 그대로라 다시 읽지
     // 않는다 (본문에서 찾은 PII 를 파일에서 하나도 못 가렸다면 여기서 전부 잔존으로 드러난다)
     if (r.data === bytes) residual.push(...markdownLeftovers(parsed.markdown, ctx))
     else {
-      const re = await parse(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength) as ArrayBuffer)
+      // HWPX 구역은 가리기가 적어 둔 결과 글을 쓴다 (다시 풀고 읽지 않게, 글은 같다)
+      const copy = r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength) as ArrayBuffer
+      // 재검사가 결과 파일 바이트와 맞춰 본(verified) 글만 쓴다
+      const verified = new Map([...texts].flatMap(([name, t]): Array<[string, string]> => (t.verified ? [[name, t.text]] : [])))
+      const re = await parse(format === "hwpx" ? withKnownEntryTexts(copy, verified) : copy)
+      texts.clear()
       if (re.success) residual.push(...markdownLeftovers(re.markdown, ctx))
       else unscanned.push(`결과 파일 재파싱 실패 (${re.error}) — 결과 본문을 검증하지 못했습니다`)
     }
@@ -166,6 +183,8 @@ function maskLiterals(markdown: string, ctx: ScrubCtx): { text: string; hits: Re
     let out = ""
     let cursor = 0
     for (const { index, lit } of found) {
+      // 남길 글이 덮는 자리의 리터럴은 둔다 (파일 쪽 findPii 와 같은 기준)
+      if (ctx.keep?.(line.slice(index, index + lit.norm.length), line, index)) continue
       let masked = ""
       for (let k = 0; k < lit.norm.length; k++) masked += lit.masked[k] !== lit.value[k] ? ctx.maskChar : line[index + k]
       out += line.slice(cursor, index) + masked
@@ -179,9 +198,11 @@ function maskLiterals(markdown: string, ctx: ScrubCtx): { text: string; hits: Re
 
 /** 마스킹 결과 본문에 남은 PII — 탐지 룰 + 원본 본문에서 찾은 값(리터럴) 그대로 */
 function markdownLeftovers(markdown: string, ctx: ScrubCtx): RedactFileHit[] {
-  const out: RedactFileHit[] = redactMarkdown(markdown, { rules: ctx.rules, maskChar: ctx.maskChar }).hits
+  // 남길 글은 본문 탐지와 같이 뺀다
+  const out: RedactFileHit[] = redactMarkdown(markdown, { rules: ctx.rules, maskChar: ctx.maskChar, ...(ctx.keepList ? { keep: ctx.keepList } : {}) }).hits
     .map((h) => ({ rule: h.rule, masked: h.masked, part: "(결과 본문 재파싱)", where: "body" as const }))
-  for (const { lit } of findLiterals(normalizeForDetect(markdown), ctx.literals)) {
+  for (const { index, lit } of findLiterals(normalizeForDetect(markdown), ctx.literals)) {
+    if (ctx.keep?.(markdown.slice(index, index + lit.norm.length), markdown, index)) continue
     if (!out.some((h) => h.masked === lit.masked)) out.push({ rule: lit.rule, masked: lit.masked, part: "(결과 본문 재파싱)", where: "body" })
   }
   for (const h of maskSplitRows(markdown, ctx).hits) out.push({ rule: h.rule, masked: h.masked, part: "(결과 본문 재파싱)", where: "table" })
