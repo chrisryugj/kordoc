@@ -1006,9 +1006,29 @@ async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: Ren
   return renderHwpxZip(zip, options)
 }
 
-/** 연 HWPX ZIP(또는 묶지 않은 HWP 변환본 파트, 상한은 만든 쪽이 건다) → 구역 조판 */
+/**
+ * 렌더가 읽는 HWPX 파트 묶음: 연 HWPX ZIP, 또는 묶지 않은 HWP 변환본 파트(상한은 만든 쪽이 건다).
+ * 변환본을 ZIP 객체에 넣고 다시 읽으면 구역 글(UTF-8 사본)과 그림(읽을 때 사본)을 한 벌씩 더 쥐었다
+ */
+export interface HwpxPartReader {
+  /** 파트 이름(폴더 항목 빼고, ZIP 항목 차례) */
+  names: string[]
+  text(name: string): Promise<string>
+  bytes(name: string): Promise<Uint8Array>
+  /** bytes 와 같되 풀린 크기가 max 를 넘으면 바이트를 쥐지 않고 그 크기만 낸다(그림 한 장 상한에 걸릴 그림) */
+  bytesUpTo?(name: string, max: number): Promise<Uint8Array | number>
+}
+
+function zipPartReader(zip: JSZip): HwpxPartReader {
+  return {
+    names: Object.keys(zip.files).filter(n => !zip.files[n].dir),
+    text: name => readZipEntry(zip.file(name)!, "text"),
+    bytes: name => readZipEntry(zip.file(name)!, "uint8array"),
+  }
+}
+
+/** 연 HWPX ZIP → 구역 조판 */
 async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<InternalRender> {
-  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
   // 암호 HWPX — 구역이 AES 로 암호화돼 있어 그대로 읽으면 XML 파싱 오류가 났다. 암호가 있으면 파서처럼 제자리 복호, 없으면 안내
   const manifestFile = zip.file("META-INF/manifest.xml")
   const manifestXml = manifestFile ? await readZipEntry(manifestFile, "text") : ""
@@ -1016,17 +1036,24 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
     if (!options?.password) throw await lockedHwpxError(zip)
     await decryptHwpxInPlace(zip, manifestXml, options.password)
   }
+  return renderHwpxParts(zipPartReader(zip), options)
+}
+
+/** HWPX 파트 → 구역 조판 */
+async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions): Promise<InternalRender> {
+  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
+  const has = new Set(src.names)
+  const named = (re: RegExp): string[] => src.names.filter(n => re.test(n))
   // 모든 구역 파일 (section0, section1, … — 파서와 같은 번호 순. 이름 정렬이면 section10 이 section2 앞에 온다)
-  const secFiles = zip.file(/Contents\/section\d+\.xml$/i).sort((a, b) => compareSectionPaths(a.name, b.name))
+  const secFiles = named(/Contents\/section\d+\.xml$/i).sort(compareSectionPaths)
   if (secFiles.length === 0) throw new KordocError("Contents/section0.xml 없음 — HWPX가 아니거나 손상됨")
 
   const warnings: string[] = []
-  const headFile = zip.file("Contents/header.xml") ?? zip.file("Contents/head.xml")
-  const verFile = zip.file("version.xml")
-  const verXml = verFile ? await readZipEntry(verFile, "text") : undefined
+  const headFile = has.has("Contents/header.xml") ? "Contents/header.xml" : has.has("Contents/head.xml") ? "Contents/head.xml" : undefined
+  const verXml = has.has("version.xml") ? await src.text("version.xml") : undefined
   const appMajor = hwpxAppMajor(verXml), appBuild = hwpxAppBuild(verXml)
   // 파서와 같게 UTF-8 BOM·DOCTYPE 을 걷는다(BOM 붙은 header·구역 XML 은 "xml 선언이 1번째 자리" 로 파싱이 죽었다)
-  const headXml = headFile ? stripDtd(await readZipEntry(headFile, "text")) : undefined
+  const headXml = headFile ? stripDtd(await src.text(headFile)) : undefined
   let styles: RenderStyles = headXml
     ? parseRenderStyles(headXml, { appMajor, appBuild })
     : { charPr: new Map(), paraAlign: new Map(), paraGeom: new Map(), borderFill: new Map() }
@@ -1035,7 +1062,7 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
   // 구역 XML 선로딩 + 크기 가드
   const secXmls: string[] = []
   for (const f of secFiles) {
-    const xml = stripDtd(await readZipEntry(f, "text"))
+    const xml = stripDtd(await src.text(f))
     if (xml.length > MAX_DECOMPRESS_SIZE) throw new KordocError("섹션 XML이 허용 크기를 초과")
     secXmls.push(xml)
   }
@@ -1048,21 +1075,21 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
 
   const masterPages = new Map<string, Element>()
   const masterXmls: string[] = []
-  for (const file of zip.file(/Contents\/masterpage[^/]*\.xml$/i)) {
-    const xml = stripDtd(await readZipEntry(file, "text"))
+  for (const file of named(/Contents\/masterpage[^/]*\.xml$/i)) {
+    const xml = stripDtd(await src.text(file))
     if (xml.length > MAX_DECOMPRESS_SIZE) throw new KordocError("바탕쪽 XML이 허용 크기를 초과")
     const root = createXmlParser().parseFromString(xml, "text/xml").documentElement as unknown as Element
     if (root && ln(root) === "masterPage") {
-      masterPages.set(root.getAttribute("id") || file.name.replace(/^.*\/|\.xml$/g, ""), root)
+      masterPages.set(root.getAttribute("id") || file.replace(/^.*\/|\.xml$/g, ""), root)
       masterXmls.push(xml)
     }
   }
 
   // BinData 매니페스트 (id → href) — content.hpf 우선, 파일명 휴리스틱 폴백
   const binmap = new Map<string, string>()
-  const hpf = zip.file(/content\.hpf$/i)[0]
+  const hpf = named(/content\.hpf$/i)[0]
   if (hpf) {
-    const man = await readZipEntry(hpf, "text")
+    const man = await src.text(hpf)
     for (const m of man.matchAll(/<[^>]*\bid="([^"]+)"[^>]*\bhref="(BinData\/[^"]+)"[^>]*>/g)) binmap.set(m[1], m[2])
     for (const m of man.matchAll(/<[^>]*\bhref="(BinData\/[^"]+)"[^>]*\bid="([^"]+)"[^>]*>/g)) binmap.set(m[2], m[1])
   }
@@ -1077,7 +1104,7 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
   let totalImgBytes = 0
   // 개수 한도는 찾지 못한 참조까지 시도한 참조를 센다. 이름 휴리스틱이 훑는 BinData 항목 목록은 한 번만 만든다.
   // 찾지 못한 참조 20만 개가 참조마다 정규식을 새로 만들어 ZIP 항목 전체를 훑었다(항목 490개에 8.4초)
-  const binNames = zip.file(/BinData\//i).map(f => f.name)
+  const binNames = named(/BinData\//i)
   let tried = 0
   for (const ref of refs) {
     if (tried++ >= MAX_IMAGE_REFS) {
@@ -1090,13 +1117,16 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
       href = binNames.find(n => re.test(n))
     }
     if (!href) continue
-    const f = zip.file(href) ?? zip.file("Contents/" + href)
+    const f = has.has(href) ? href : has.has("Contents/" + href) ? "Contents/" + href : undefined
     if (!f) continue
-    const bytes = await readZipEntry(f, "uint8array")
+    // 한 장 상한을 넘는 그림은 바이트 없이 풀린 크기만 온다(bytesUpTo)
+    const got = src.bytesUpTo ? await src.bytesUpTo(f, maxImg) : await src.bytes(f)
+    const bytes = typeof got === "number" ? { length: got } : got
     if (bytes.length > maxImg) {
       warnings.push(`이미지 ${href} ${(bytes.length / 1048576).toFixed(1)}MB — 한도 초과로 생략`)
       continue
     }
+    if (!(bytes instanceof Uint8Array)) continue
     const overPixels = options?.maxImagePixels ? pixelLimitWarning(href, bytes, options.maxImagePixels) : undefined
     if (overPixels) { warnings.push(overPixels); continue }
     if (totalImgBytes + bytes.length > MAX_TOTAL_IMAGE_BYTES) {
@@ -1245,12 +1275,22 @@ export function assemblePageSvgs(
       pageSvgs.set(pageNo, build(rs, buf, pageNo))
     }
   }
-  const pageSvg = (n: number) => { const at = Number.isInteger(n) ? located[n - 1] : undefined; return at ? build(at.rs, at.buf, n) : undefined }
+  // 조립을 마치면 data URI 를 놓는다: 장면을 들고 쪽을 그때그때 꺼내는 쪽(layoutDocument)이 마지막 쪽 그림의 base64 를 계속 쥐었다
+  lastUris = new Map()
+  const pageSvg = (n: number) => {
+    const at = Number.isInteger(n) ? located[n - 1] : undefined
+    if (!at) return undefined
+    const svg = build(at.rs, at.buf, n)
+    lastUris = new Map()
+    return svg
+  }
   // 쪽마다 그림 data URL 을 다시 실으면 30MB 그림을 20쪽에서 쓰는 문서의 HTML 이 문자열 상한을 넘었다(RangeError)
   const sharedPageSvgs = (nums: number[]) => {
     const used = new Set<string>(), svgs = new Map<number, string>()
     for (const n of nums) { const at = Number.isInteger(n) ? located[n - 1] : undefined; if (at) svgs.set(n, build(at.rs, at.buf, n, used)) }
-    return { svgs, defs: usedDefs(used).join("") }
+    const defs = usedDefs(used).join("")
+    lastUris = new Map()
+    return { svgs, defs }
   }
   const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats: { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes } }
   // 함수는 열거하지 않는다 — 결과를 통째로 견주거나(deepEqual) JSON 으로 내보내는 쪽이 그대로 돈다
@@ -1271,6 +1311,6 @@ export async function renderHwpxPages(
 }
 
 /** 묶지 않은 HWPX 파트(HWP 변환본)를 renderHwpxPages 처럼 그린다 */
-export async function renderHwpxZipPages(zip: JSZip, options?: RenderSvgOptions, select?: Set<number> | ((pageCount: number) => Set<number>)): Promise<HwpxPagesResult> {
-  return assemblePageSvgs(await renderHwpxZip(zip, options), "hwpx", select)
+export async function renderHwpxPartsPages(src: HwpxPartReader, options?: RenderSvgOptions, select?: Set<number> | ((pageCount: number) => Set<number>)): Promise<HwpxPagesResult> {
+  return assemblePageSvgs(await renderHwpxParts(src, options), "hwpx", select)
 }

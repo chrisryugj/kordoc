@@ -19,6 +19,7 @@ import type { ConvertContext } from "./controls.js"
 import { VERSION, KordocError } from "../../utils.js"
 import type { ParseWarning } from "../../types.js"
 import { oleChartXml } from "../ole-chart.js"
+import { binDataUpTo, binPackedSize } from "../images.js"
 
 export interface HwpToHwpxOptions {
   /** 암호 문서의 열기 암호 */
@@ -174,9 +175,10 @@ export interface HwpxParts {
 
 /**
  * hwpToHwpxWithWarnings 의 파트 단계. 렌더는 이 파트를 ZIP 으로 묶지 않고 바로 받는다(묶고 다시 열어 표 id 를 바꾸고 또 묶던 일을 뺀다).
- * countObjects 면 렌더 어댑터가 변환이 빠뜨린 개체를 보려고 세던 레코드의 표·그림 수도 낸다(BodyText 구역 레코드 기준)
+ * countObjects 면 렌더 어댑터가 변환이 빠뜨린 개체를 보려고 세던 레코드의 표·그림 수도 낸다(BodyText 구역 레코드 기준).
+ * lazyBins 면 BinData 파트는 data 를 처음 읽을 때 푼다(packed 는 압축 바이트 수): 렌더는 쓰는 그림만 읽는다
  */
-export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions, countObjects = false): HwpxParts {
+export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToHwpxOptions, countObjects = false, lazyBins = false): HwpxParts {
   // 입력은 복사하지 않고 보기로 연다(96MB HWP 에서 한 벌 96MB). 컨테이너는 입력을 읽기만 한다
   const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -197,7 +199,8 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
     objects = { tables: 0, pictures: 0 }
     for (const rs of recs) for (const r of rs ?? []) { if (isHwp5TableCtrl(r)) objects.tables++; else if (r.tagId === TAG_SHAPE_COMPONENT_PICTURE) objects.pictures++ }
   }
-  const bins = readHwp5BinData(c)
+  // 푼 BinData 의 압축 바이트(컨테이너가 쥔 스트림 사본)는 놓는다: 이 변환은 같은 항목을 다시 읽지 않는다
+  const bins = readHwp5BinData(c, true)
 
   const linkDoc = c.findStream("/DocOptions/_LinkDoc")
   const link = { path: "", pageInherit: 0, footnoteInherit: 0 }
@@ -279,7 +282,10 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
     const ext = r.kind === "ole" ? "ole" : safeExt(/\.([^.]+)$/.exec(data.name)?.[1] ?? b.ext)
     const name = `BinData/${r.id}.${ext}`
     // 이미 눌린 그림은 누르지 않는다
-    put(name, data.data, /^(png|jpe?g|gif)$/i.test(ext))
+    const store = /^(png|jpe?g|gif)$/i.test(ext)
+    const packed = lazyBins ? binPackedSize(data) : undefined
+    if (packed !== undefined) out.set(name, { get data() { return data.data }, packed, upTo: max => binDataUpTo(data, max), ...(store ? { store } : {}) })
+    else put(name, data.data, store)
     manifest.push(el("opf:item", [["id", r.id], ["href", name],
       ["media-type", r.kind === "ole" ? "application/ole" : `image/${ext.toLowerCase()}`], ["isEmbeded", r.kind === "ole" ? 0 : 1]]))
   }

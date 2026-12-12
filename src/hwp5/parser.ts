@@ -184,9 +184,10 @@ export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], war
 }
 
 /** BinData 스토리지 — storageId(16진 BIN%04X) → 바이트(항목별 압축 정규화) */
-export function readHwp5BinData(c: Hwp5Container): Map<number, { data: Buffer; name: string }> {
+/** releaseRaw: 항목을 푼 뒤 압축 바이트(컨테이너 스트림 포함)를 놓는다. 같은 컨테이너로 BinData 를 다시 읽지 않는 쪽만 */
+export function readHwp5BinData(c: Hwp5Container, releaseRaw = false): Map<number, { data: Buffer; name: string }> {
   const readStream = c.encrypted ? c.findStream : undefined
-  return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings) : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings)
+  return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings, releaseRaw) : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings, releaseRaw)
 }
 
 /** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나) */

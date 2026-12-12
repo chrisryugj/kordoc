@@ -8,7 +8,14 @@ import * as zlib from "zlib"
 import { promisify } from "util"
 
 /** 변환본 파트 하나: XML 은 글로 두고 쓸 때 UTF-8 로 바꾼다. store 면 누르지 않는다(이미 눌린 그림·mimetype) */
-export interface HwpxPart { data: Uint8Array | string; store?: boolean }
+export interface HwpxPart {
+  data: Uint8Array | string
+  store?: boolean
+  /** data 를 처음 읽을 때 푸는 그림 파트의 압축 바이트 수(렌더용 변환본, hwpToHwpxParts lazyBins) */
+  packed?: number
+  /** 그 파트를 max 바이트까지만 쥐고 푼다: 넘으면 풀린 크기 */
+  upTo?: (max: number) => Promise<Uint8Array | number>
+}
 
 const deflateRawAsync = promisify(zlib.deflateRaw)
 /** 이보다 큰 항목은 비동기로 누른다 */

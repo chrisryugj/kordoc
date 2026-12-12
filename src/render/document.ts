@@ -11,12 +11,12 @@ import { readInputFile } from "../shared/input-file.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange, pageRangeError } from "../page-range.js"
-import { renderHwpxPages, renderHwpxZipPages } from "./svg-render.js"
+import { renderHwpxPages, renderHwpxPartsPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
 import { hwpToHwpxParts } from "../hwp5/to-hwpx/index.js"
+import type { HwpxPart } from "../hwp5/to-hwpx/zip-out.js"
 import { MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "../hwpx/parser-shared.js"
-import JSZip from "jszip"
-import type { HwpxPagesResult } from "./svg-render.js"
+import type { HwpxPagesResult, HwpxPartReader } from "./svg-render.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
 import type { RenderScene, RenderSourceFormat } from "./scene.js"
 import { renderSceneToHtml } from "./html.js"
@@ -112,11 +112,11 @@ type PageSelect = (pageCount: number) => Set<number>
  * 바꾸지 못하는 문서(손상·변환 미지원)는 어댑터로 그린다. 장면 형식은 "hwp" 그대로
  */
 async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderHwp5Pages>[1], select?: PageSelect): Promise<HwpxPagesResult> {
-  let conv: { hwpx: JSZip; warnings: string[] } | null = null
+  let conv: { src: HwpxPartReader; warnings: string[] } | null = null
   try { conv = await hwpxLikeAdapter(buffer, options?.password) } catch { conv = null }
   if (conv) {
     try {
-      const r = await renderHwpxZipPages(conv.hwpx, { ...options, password: undefined }, select)
+      const r = await renderHwpxPartsPages(conv.src, { ...options, password: undefined }, select)
       r.scene.format = "hwp"
       // 변환에서 빠진 내용(읽지 못한 구역 등)도 렌더 경고로 알린다
       r.scene.warnings.unshift(...conv.warnings)
@@ -134,9 +134,10 @@ async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderH
  * HWP → HWPX 사본과 변환 경고. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
  * 표 id 는 어댑터·파서와 같은 `t{문서 순번}` 으로 바꾼다 — 표 영역 sourceId 로 파서 IRTable 과 맞추는 쪽(extractTables)이 그대로 돈다
  */
-async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<{ hwpx: JSZip; warnings: string[] } | null> {
+async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<{ src: HwpxPartReader; warnings: string[] } | null> {
   // 변환본은 ZIP 으로 묶지 않고 파트로 받는다. 레코드의 표·그림 수도 변환이 센다(컨테이너를 한 번 더 열지 않는다)
-  const conv = hwpToHwpxParts(new Uint8Array(buffer), password ? { password } : undefined, true)
+  // 그림 파트는 렌더가 읽을 때 푼다(쓰지 않는 그림은 풀지 않는다)
+  const conv = hwpToHwpxParts(new Uint8Array(buffer), password ? { password } : undefined, true, true)
   const { tables, pictures: pics } = conv.objects!
   const xmlOf = (n: string): string => conv.parts.get(n)!.data as string
   const names = [...conv.parts.keys()].filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
@@ -160,17 +161,39 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
     }
     conv.parts.set(n, { data: renumber(xmls[i]) })
   })
-  // 묶지 않은 ZIP 객체로 렌더에 넘긴다. 글은 바이트로 넣는다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계의 대리 쌍이 U+FFFD 로 깨졌다
-  const zip = new JSZip()
+  // 파트를 ZIP 객체에 넣지 않고 그대로 렌더에 넘긴다. 묶은 사본을 렌더가 열 때 걸던 ZIP 상한(항목 수: 폴더 항목 포함·크기)을 건다:
+  // 넘으면 레코드 어댑터로. 그림 파트는 렌더가 쓰는 것만 푸므로 압축 크기로 센다(렌더가 그림마다·합계 상한을 따로 건다)
+  const folders = new Set<string>()
   let total = 0
   for (const [name, p] of conv.parts) {
-    const data = typeof p.data === "string" ? Buffer.from(p.data, "utf8") : p.data
-    total += data.length
-    zip.file(name, data)
+    for (let at = name.indexOf("/"); at >= 0; at = name.indexOf("/", at + 1)) folders.add(name.slice(0, at + 1))
+    total += p.packed ?? (typeof p.data === "string" ? Buffer.byteLength(p.data, "utf8") : p.data.length)
   }
-  // 묶은 사본을 렌더가 열 때 걸던 ZIP 상한(항목 수·풀린 크기)을 그대로 건다: 넘으면 레코드 어댑터로
-  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES || total > MAX_DECOMPRESS_SIZE) return null
-  return { hwpx: zip, warnings: conv.warnings.map(w => w.message) }
+  if (conv.parts.size + folders.size > MAX_ZIP_ENTRIES || total > MAX_DECOMPRESS_SIZE) return null
+  return { src: partsReader(conv.parts), warnings: conv.warnings.map(w => w.message) }
+}
+
+/**
+ * HWP 변환본 파트 → 렌더 파트 읽기. 글은 문자열 그대로, 그림은 렌더가 읽을 때 푼 바이트 그대로 준다(ZIP 객체에 넣고 다시 읽으면 한 벌씩
+ * 더 쥐었다). 그림 한 장 상한을 넘는 그림은 다 풀어 들지 않고 크기만 낸다(bytesUpTo)
+ */
+function partsReader(parts: Map<string, HwpxPart>): HwpxPartReader {
+  // 더 큰 버퍼의 조각이면 떼어 준다(장면이 그림을 들 때 문서 버퍼를 붙잡지 않게)
+  const bytesOf = (d: Uint8Array | string): Uint8Array => typeof d === "string" ? Buffer.from(d, "utf8") : d.byteLength < d.buffer.byteLength ? new Uint8Array(d) : d
+  return {
+    names: [...parts.keys()],
+    // 묶은 사본은 글을 UTF-8 로 담았다 읽어 짝 없는 대리 문자가 U+FFFD 였다: 같게
+    text: async name => {
+      const d = parts.get(name)!.data
+      return typeof d === "string" ? (d as string & { toWellFormed(): string }).toWellFormed() : Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString("utf8")
+    },
+    bytes: async name => bytesOf(parts.get(name)!.data),
+    bytesUpTo: async (name, max) => {
+      const p = parts.get(name)!
+      const r = p.upTo ? await p.upTo(max) : p.data
+      return typeof r === "number" ? r : bytesOf(r)
+    },
+  }
 }
 
 /**

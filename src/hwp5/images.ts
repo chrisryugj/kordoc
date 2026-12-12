@@ -6,7 +6,8 @@
  *   블록 트리(셀 내부 blocks 포함)의 image 블록과 매칭해 ExtractedImage로 변환한다.
  */
 
-import { inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
+import { createInflate, createInflateRaw, inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
+import type { Transform } from "stream"
 import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./record.js"
 import type { LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
@@ -90,14 +91,90 @@ function sniffBinMime(raw: Buffer): string | null {
 
 const BIN_RAW = Symbol("hwp5BinRaw")
 
-/** 압축 해제를 data 를 처음 읽을 때로 미룬 BinData 항목: 본문이 참조하지 않는 항목은 풀지 않는다(12개 × 95MB 폭탄이 RSS 1.4GB) */
-function lazyBin(raw: Buffer, name: string, budget: BinBudget): { data: Buffer; name: string } {
+/**
+ * 압축 해제를 data 를 처음 읽을 때로 미룬 BinData 항목: 본문이 참조하지 않는 항목은 풀지 않는다(12개 × 95MB 폭탄이 RSS 1.4GB).
+ * release 를 주면 푼 뒤 원본 압축 바이트를 놓고 release 를 부른다(컨테이너가 쥔 스트림 바이트도 놓게)
+ */
+function lazyBin(raw: Buffer, name: string, budget: BinBudget, release?: () => void): { data: Buffer; name: string } {
   let data: Buffer | undefined
-  return {
+  let src: Buffer | undefined = raw
+  /** BIN_UPTO 가 상한을 넘었다고 센 풀린 크기(누적 예산에 이미 더했다) */
+  let over: number | undefined
+  const keep = (d: Buffer): Buffer => {
+    data = d
+    if (release) {
+      src = undefined
+      delete (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]
+      release()
+    }
+    return d
+  }
+  const bin = {
     name,
-    get data(): Buffer { return (data ??= normalizeBinPayload(raw, budget, name)) },
+    get data(): Buffer {
+      if (data !== undefined) return data
+      if (over !== undefined) { budget.used -= over; over = undefined }
+      return keep(normalizeBinPayload(src!, budget, name))
+    },
+    /** data 와 같되 풀린 크기가 max 를 넘으면 바이트를 쥐지 않고 그 크기만 낸다(그림 한 장 상한에 걸릴 그림을 다 풀어 들지 않게) */
+    async [BIN_UPTO](max: number): Promise<Buffer | number> {
+      if (over !== undefined) return over
+      if (data !== undefined || detectImageMime(src!)) return bin.data
+      const left = MAX_BIN_TOTAL - budget.used
+      const cap = Math.min(MAX_DECOMPRESS_SIZE, left)
+      // 누적·항목 상한이 더 좁으면 종전 길(normalizeBinPayload)이 원본을 낸다. 풀 수 없거나 항목 상한을 넘어도 종전 길로
+      if (left <= 0 || max >= cap) return bin.data
+      const r = await inflateUpTo(src!, max, cap)
+      if (r === undefined) return bin.data
+      budget.used += typeof r === "number" ? r : r.length
+      if (typeof r === "number") return (over = r)
+      return keep(r.length > 0 ? r : src!)
+    },
     [BIN_RAW]: raw,
-  } as { data: Buffer; name: string }
+  }
+  return bin as { data: Buffer; name: string }
+}
+
+const BIN_UPTO = Symbol("hwp5BinUpTo")
+
+/** 늦게 푸는 BinData 항목을 max 바이트까지만 쥐고 푼다: 넘으면 풀린 크기(number). 늦게 푸는 항목이 아니면 data */
+export function binDataUpTo(bin: { data: Buffer; name: string }, max: number): Promise<Buffer | number> {
+  const upTo = (bin as { [BIN_UPTO]?: (max: number) => Promise<Buffer | number> })[BIN_UPTO]
+  return upTo ? upTo(max) : Promise.resolve(bin.data)
+}
+
+/**
+ * decompressStream(data, cap) 과 같은 바이트를 풀되 max 바이트까지만 모은다: 넘으면 모은 조각을 버리고 풀린 크기만 센다(number).
+ * cap 을 넘거나 풀 수 없으면 undefined
+ */
+async function inflateUpTo(data: Buffer, max: number, cap: number): Promise<Buffer | number | undefined> {
+  const run = (z: Transform) => new Promise<Buffer | number | undefined | "error">(resolve => {
+    let chunks: Buffer[] = []
+    let n = 0
+    z.on("data", (c: Buffer) => {
+      n += c.length
+      if (n > cap) { resolve(undefined); z.destroy(); return }
+      if (n <= max) chunks.push(c)
+      else chunks = []
+    })
+    z.on("error", () => resolve("error"))
+    z.on("end", () => resolve(n > max ? n : Buffer.concat(chunks, n)))
+    z.end(data)
+  })
+  // 조각은 크게(1MB): 기본 16KB 조각이면 72MB 그림 하나에 조각 4,600개
+  const chunkSize = 1 << 20
+  // decompressStream 과 같은 차례: zlib 머리면 zlib 으로, 상한 초과가 아닌 실패면 raw deflate 로
+  if (data.length >= 2 && data[0] === 0x78) {
+    const r = await run(createInflate({ chunkSize }))
+    if (r !== "error") return r
+  }
+  const r = await run(createInflateRaw({ chunkSize }))
+  return r === "error" ? undefined : r
+}
+
+/** 아직 풀지 않은 BinData 항목의 압축 바이트 수. 이미 풀었거나 늦게 푸는 항목이 아니면 undefined */
+export function binPackedSize(bin: { data: Buffer; name: string }): number | undefined {
+  return (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]?.length
 }
 
 /** 그림 형식: 늦게 푸는 항목은 앞부분만 풀어 보고, 그림일 때만 다 푼다 */
@@ -247,7 +324,7 @@ export function resolveImageBlocks(
 
 /** BinData 스토리지의 모든 파일을 FileIndex 순회로 수집 — 엔트리명은 "BIN%04X.ext" 16진.
  *  파서(이미지 추출)와 렌더 어댑터(#75 HWP5)가 공유한다. 압축 해제는 항목의 data 를 처음 읽을 때(누적 상한 안에서) */
-export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStream?: (path: string) => Buffer | null, warnings?: ParseWarning[]): Map<number, { data: Buffer; name: string }> {
+export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStream?: (path: string) => Buffer | null, warnings?: ParseWarning[], releaseRaw = false): Map<number, { data: Buffer; name: string }> {
   const binDataMap = new Map<number, { data: Buffer; name: string }>()
   const budget: BinBudget = { used: 0, warnings }
   if (fileIndex) {
@@ -260,14 +337,15 @@ export function collectHwp5BinData(fileIndex: BinCfbEntry[] | undefined, readStr
       const c = entry.content
       const raw = readStream ? readStream(`/BinData/${entry.name}`) : Buffer.from(c.buffer, c.byteOffset, c.byteLength)
       if (!raw) continue
-      binDataMap.set(idx, lazyBin(raw, entry.name, budget))
+      // releaseRaw: 푼 항목의 컨테이너 스트림 바이트도 놓는다(그 컨테이너로 이 항목을 다시 읽지 않는 쪽만)
+      binDataMap.set(idx, lazyBin(raw, entry.name, budget, releaseRaw ? () => { entry.content = undefined } : undefined))
     }
   }
   return binDataMap
 }
 
 /** Lenient CFB: BinData 엔트리 수집 — 엔트리명 "BIN%04X.ext" 16진 */
-export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream = lcfb.findStream, warnings?: ParseWarning[]): Map<number, { data: Buffer; name: string }> {
+export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream = lcfb.findStream, warnings?: ParseWarning[], releaseRaw = false): Map<number, { data: Buffer; name: string }> {
   const binDataMap = new Map<number, { data: Buffer; name: string }>()
   const budget: BinBudget = { used: 0, warnings }
   const binRe = /^BIN([0-9A-Fa-f]{4,8})(?:\.|$)/
@@ -278,7 +356,7 @@ export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream 
     // 경로로 찾는다 — 맨 이름은 같은 이름이 둘이면 고르지 않는다 (cfb-lenient findEntryByPath)
     const raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name)
     if (!raw) continue
-    binDataMap.set(idx, lazyBin(raw, e.name, budget))
+    binDataMap.set(idx, lazyBin(raw, e.name, budget, releaseRaw ? () => {} : undefined))
   }
   return binDataMap
 }
