@@ -14,7 +14,7 @@ import { effectiveChildElements, findElements, getAttr, getChildElements, isRemo
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
-/** 그림·개체 파트 — images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (#108) */
+/** 그림·개체 파트: images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (#108) */
 export const MEDIA_PART_RE = /^word\/(?:media|embeddings)\//
 
 /** "."·".." 를 푼 ZIP 경로 (압축 해제 사전 검사가 이름을 견주는 꼴) */

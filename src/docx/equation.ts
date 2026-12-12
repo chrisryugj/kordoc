@@ -56,7 +56,7 @@ const isLetter = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 /** 이어 붙인 글 끝의 꼴: 명령(`\` + 영문자)·역슬래시·그 밖 */
 type Tail = "cmd" | "slash" | "other"
 
-/** 앞 글 끝 꼴이 prev 일 때 s(빈 글 아님)를 붙인 뒤의 끝 꼴 — s 의 끝 영문자만 거슬러 본다 */
+/** 앞 글 끝 꼴이 prev 일 때 s(빈 글 아님)를 붙인 뒤의 끝 꼴. s 의 끝 영문자만 거슬러 본다 */
 function tailAfter(prev: Tail, s: string): Tail {
   let i = s.length - 1
   while (i >= 0 && isLetter(s.charCodeAt(i))) i--
@@ -111,7 +111,7 @@ const NARY_MAP: Record<string, string> = {
   "⨀": "\\bigodot",
 }
 
-/** 한 글자 속성(ST_Char: m:begChr·m:endChr·m:sepChr·m:chr 의 m:val) — 첫 글자만 쓴다. 속성이 없으면 null.
+/** 한 글자 속성(ST_Char: m:begChr·m:endChr·m:sepChr·m:chr 의 m:val): 첫 글자만 쓴다. 속성이 없으면 null.
  *  긴 글을 그대로 쓰면 구분자가 항목마다 되풀이돼 1.7KB DOCX 가 990만 자, 2.6KB 가 3GB 를 넘었다 */
 function charVal(el: Element | null): string | null {
   if (!el) return null
@@ -196,7 +196,7 @@ function childrenToLatex(parent: Element): string {
 
 /** 수식 요소 깊이 상한(childrenToLatex 겹). 분수 하나가 두 겹(m:f·m:num)이라 분수 약 30겹 */
 const MAX_OMML_DEPTH = 64
-/** 지금 변환 중인 겹 — 변환은 동기라 모듈 변수로 센다 */
+/** 지금 변환 중인 겹. 변환은 동기라 모듈 변수로 센다 */
 let depth = 0
 
 /** 노드(Element) 하나 → LaTeX */

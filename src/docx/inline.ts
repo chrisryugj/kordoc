@@ -94,7 +94,7 @@ function isHiddenRun(r: Element): boolean {
 /** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */
 export const HIDDEN_RUN_RE = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?<w:vanish(?!\s+w:val="(?:0|false|off)")[\s/>]/i
 
-/** 윗주 안 윗주 겹 상한 — 더 안쪽 본 글은 읽지 않고 문서에 표시한다(파서가 경고). 2,000겹이 호출 스택을 넘겨 문서 전체가 실패했다 */
+/** 윗주 안 윗주 겹 상한. 더 안쪽 본 글은 읽지 않고 문서에 표시한다(파서가 경고). 2,000겹이 호출 스택을 넘겨 문서 전체가 실패했다 */
 const MAX_RUBY_DEPTH = 16
 
 function extractRun(r: Element, depth = 0): RunResult {
