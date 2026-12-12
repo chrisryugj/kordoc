@@ -86,19 +86,51 @@ function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document 
 
 // ─── 공유 문자열 파싱 ──────────────────────────────────
 
-const SI_RE = /<(?:[\w.-]+:)?si\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?si>)/g
-const RPH_RE = /<(?:[\w.-]+:)?rPh\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:[\w.-]+:)?rPh>)/g
-const T_RE = /<(?:[\w.-]+:)?t\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?t>)/g
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }
+const TAG_RE: Record<string, RegExp> = {}
+
+/** xml 에서 이름이 name 인 요소(접두사 무관)마다 [여는 태그 시작, 안쪽 시작, 안쪽 끝, 닫는 태그 끝]. 자기 닫는 요소는 안쪽이 빈 구간.
+ *  같은 이름이 겹치거나 닫히지 않거나 짝 없는 닫는 태그가 있으면 null (DOM 으로).
+ *  여는 태그마다 정규식 [\s\S]*? 로 닫는 태그를 찾으면, 닫히지 않는 여는 태그(이름이 si 로 시작하는 si.a 포함)마다 끝까지 훑어
+ *  제곱 시간이었다(6KB XLSX, 12만 개 64.8초). 태그를 한 번만 앞에서 뒤로 짝짓는다 */
+function elementSpans(xml: string, name: string): Array<[number, number, number, number]> | null {
+  const re = (TAG_RE[name] ??= new RegExp(`<(/?)(?:[\\w.-]+:)?${name}(?=[\\s/>])[^>]*?(/?)>`, "g"))
+  re.lastIndex = 0
+  const out: Array<[number, number, number, number]> = []
+  let start = -1, body = -1
+  for (let m = re.exec(xml); m; m = re.exec(xml)) {
+    const end = m.index + m[0].length
+    if (m[1]) {
+      if (body < 0) return null
+      out.push([start, body, m.index, end])
+      start = body = -1
+    } else if (body >= 0) return null
+    else if (m[2]) out.push([m.index, end, end, end])
+    else { start = m.index; body = end }
+  }
+  return body >= 0 ? null : out
+}
 
 /** 공유 문자열의 흔한 꼴(si 안 t·r·rPh, 기본 엔티티)은 DOM 없이 읽는다: 묶음 DOM 으로도 82MB(300만 항목)에 RSS 2GB 를 썼다.
- *  CDATA·주석·DTD·모르는 엔티티가 있으면 null (DOM 으로). 규칙은 collectRichText 와 같다: rPh(후리가나) 글은 빼고 t 글을 잇는다 */
+ *  CDATA·주석·DTD·모르는 엔티티·짝이 맞지 않는 태그가 있으면 null (DOM 으로). 규칙은 collectRichText 와 같다: rPh(후리가나) 글은 빼고 t 글을 잇는다 */
 function sharedStringsFast(xml: string): string[] | null {
   if (/<!\[CDATA\[|<!--|<!DOCTYPE|<!ENTITY/.test(xml)) return null
   const out: string[] = []
-  for (const si of xml.matchAll(SI_RE)) {
+  const sis = elementSpans(xml, "si")
+  if (!sis) return null
+  for (const [, from, to] of sis) {
+    let body = xml.slice(from, to)
+    const rph = elementSpans(body, "rPh")
+    if (!rph) return null
+    if (rph.length) {
+      let kept = "", at = 0
+      for (const [s, , , e] of rph) { kept += body.slice(at, s); at = e }
+      body = kept + body.slice(at)
+    }
+    const ts = elementSpans(body, "t")
+    if (!ts) return null
     let text = ""
-    for (const t of (si[1] ?? "").replace(RPH_RE, "").matchAll(T_RE)) text += t[1] ?? ""
+    for (const [, a, b] of ts) text += body.slice(a, b)
     // 글 안에 태그·엔티티 아닌 & 가 있으면 DOM 으로 (깨진 XML 은 DOM 이 경고를 낸다)
     if (text.includes("<") || /&(?!(?:#\d+|#x[0-9a-fA-F]+|\w+);)/.test(text)) return null
     let bad = false
