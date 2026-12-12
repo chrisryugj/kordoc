@@ -147,6 +147,10 @@ class ParseService {
       expiry = setInterval(() => {
         try { this.store.prune(this.options.jobTtlMs) } catch (error) { this.halt(error) }
       }, Math.min(60_000, Math.max(1_000, this.options.jobTtlMs)))
+      for (const job of this.store.unpublishedJobs()) {
+        if (job.status === "queued" || job.status === "running") this.discardWhenFinished(job.id)
+        else this.store.remove(job.id)
+      }
       this.pump()
       await stop
       shutdownRequested = true
@@ -222,8 +226,13 @@ class ParseService {
       }
 
       const job = await this.waitForJob(id, res)
-      if (res.destroyed) return
+      if (res.destroyed) {
+        if (job) this.store.remove(id)
+        else this.discardWhenFinished(id)
+        return
+      }
       if (!job) {
+        this.store.publish(id)
         res.setHeader("Location", jobUrl(id))
         sendJson(res, 504, { jobId: id, error: { code: "WAIT_TIMEOUT", message: "The job is still processing." } })
         return
@@ -346,7 +355,7 @@ class ParseService {
       }
       if (this.stopping) throw capacity()
       this.store.syncFiles()
-      this.store.insert(id, options, size, rawKey, digest)
+      this.store.insert(id, options, size, rawKey, digest, sync)
       inserted = true
       this.pump()
       return id
@@ -360,6 +369,13 @@ class ParseService {
       this.reservedInputBytes -= reserved
       if (!existing) this.reservedInputs--
     }
+  }
+
+  private discardWhenFinished(id: string) {
+    this.waiters.set(id, () => {
+      this.waiters.delete(id)
+      this.store.remove(id)
+    })
   }
 
   private waitForJob(id: string, res: ServerResponse): Promise<TerminalJob | undefined> {
