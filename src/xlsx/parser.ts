@@ -383,6 +383,9 @@ interface SheetInfo {
   rId: string
 }
 
+const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const NS_REL_STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships"
+
 function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetInfo[]; date1904: boolean } {
   const doc = parseXml(xml, warnings, "xl/workbook.xml")
   const sheets: SheetInfo[] = []
@@ -391,7 +394,7 @@ function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetI
     sheets.push({
       name: el.getAttribute("name") ?? `Sheet${sheets.length + 1}`,
       sheetId: el.getAttribute("sheetId") ?? "",
-      rId: el.getAttribute("r:id") ?? "",
+      rId: el.getAttributeNS(NS_REL, "id") ?? el.getAttributeNS(NS_REL_STRICT, "id") ?? el.getAttribute("r:id") ?? "",
     })
   }
   // workbookPr date1904 — 날짜 시리얼 기준 체계

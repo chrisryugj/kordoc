@@ -8,6 +8,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, detectZipFormat } from "../src/index.js"
+import { inlineCell, makeXlsx } from "./review46-ooxml.js"
 
 /** 최소 XLSX 파일 생성 */
 async function createXlsx(opts?: {
@@ -93,6 +94,30 @@ async function createXlsx(opts?: {
 }
 
 describe("XLSX 파서", () => {
+  it("관계 접두사와 시트 파일 순서가 달라도 탭 이름에 맞는 내용을 읽는다", async () => {
+    const workbook = `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+      xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:ext="urn:other">
+      <sheets>
+        <sheet name="지출" sheetId="19" ext:id="rId1" rel:id="rId2"/>
+        <sheet name="수입" sheetId="7" ext:id="rId2" rel:id="rId1"/>
+      </sheets>
+    </workbook>`
+    const sheets = [
+      { name: "수입", rows: `<row r="1">${inlineCell("A1", "150")}</row>` },
+      { name: "지출", rows: `<row r="1">${inlineCell("A1", "60")}</row>` },
+    ]
+    const strict = workbook.replace("schemas.openxmlformats.org/officeDocument/2006", "purl.oclc.org/ooxml/officeDocument")
+    for (const xml of [workbook, strict]) {
+      const bytes = await makeXlsx(sheets, { files: { "xl/workbook.xml": xml } })
+      const all = await parse(bytes)
+      assert.ok(all.success)
+      assert.match(all.markdown, /^## 지출\s+60\s+## 수입\s+150\s*$/)
+      const first = await parse(bytes, { pages: "1" })
+      assert.ok(first.success)
+      assert.match(first.markdown, /^## 지출\s+60\s*$/)
+    }
+  })
+
   it("기본 2x2 시트 파싱", async () => {
     const buffer = await createXlsx()
     const result = await parse(buffer)
