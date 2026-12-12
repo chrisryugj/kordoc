@@ -17,6 +17,7 @@ Used in:
   detection via PDF graphics commands, grid construction from line intersections)
 - src/pdf/cluster-detector.ts — ClusterTableConsumer algorithm (cluster-based
   borderless table detection via text alignment patterns)
+- src/pdf/cluster-rows.ts, src/pdf/cluster-build.ts (split out of cluster-detector.ts)
 
 Modifications:
 - TypeScript rewrite from Java/Kotlin

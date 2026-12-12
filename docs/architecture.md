@@ -114,7 +114,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/pdf/table-trim.ts` | PDF 표 후행 빈 열 정리: HWP 계열 builder 와 같은 규칙(칸 단위 빈 열, 걸친 병합 칸은 폭 안으로), 그림만 든 칸은 빈 칸 아님 |
 | `src/pdf/text-clean.ts` | PDF 마크다운 최종 정리 — 쪽번호 제거·균등배분·`mergeKoreanLines`(한글 줄 병합). v4.12.3: `normalizeAraea`(한컴 PDF 의 ㆍ→U+119E 되돌림, 셀 blocks 포함)·`splitSingleCellTables`(중첩 없는 1×1 표는 줄마다 문단 — 1×1 줄 결합의 원인은 builder 가 아니라 mergeKoreanLines). v4.14.4: 본문 줄 이음은 line-wrap(블록 조립 단계)으로 옮겨 `mergeKoreanLines` 는 블록 안 `\n`(강등 표 글·글상자)만 |
 | `src/pdf/symbol-fonts.ts` | Wingdings 글리프 코드 → 유니코드 복원 (v4.12.1) — 심볼 폰트 코드가 Latin-1 글자로 나오는 것(`è`=0xE8 ➔)을 폰트 실명(`hayroFontInfo`)으로 판별해 되돌림. Windows 양식 선택 상자(Marlett g·f·e·d·c 겹침 + 체크 b)는 ☐·☑ 한 글자로 |
-| `src/pdf/cluster-detector.ts` | 클러스터 기반 테이블 감지 (선 없는 PDF용). 칸 글은 선 표와 같은 공백 규칙(`joinCellItems`, 글자 단위 제작기의 "2 0 , 7 7 5" 방지) |
+| `src/pdf/cluster-detector.ts` · `cluster-rows.ts` · `cluster-build.ts` | 클러스터 기반 테이블 감지 (선 없는 PDF용). 행·열 판정과 표 세우기를 두 파일로 나눔. 칸 글은 선 표와 같은 공백 규칙(`joinCellItems`, 글자 단위 제작기의 "2 0 , 7 7 5" 방지) |
 | `src/pdf/hayro.ts` | PDF 엔진: hayro wasm(`rust/hayro-pdf`, `src/pdf/hayro-pdf.wasm`) 로더, 문서마다 인스턴스. 쪽 일 상한(연산자·계획 크기)에 닿으면 그 앞까지 읽고 PARTIAL_PARSE, 문서 일 상한(고정 몫 + 파일 크기 몫)을 다 쓰면 남은 쪽은 읽지 않음. 한 쪽에서 엔진이 멈추면(trap) 같은 바이트로 새 인스턴스를 열어 다음 쪽부터(3번까지, 메모리를 많이 쓰다 멈췄으면 1번) |
 | `src/pdf/large-arrays.ts` | 큰 배열을 호출 인자로 펼치지 않는 `minOf`·`maxOf`·`pushAll`(펼칠 때와 같은 값). 원소 12만여 개에서 `Math.min(...xs)` 가 호출 스택을 넘어 쪽 글을 잃었다 |
 | `src/pdf/y-window.ts` | `byY`: 조각을 y 로 줄 세워 가로선 가까운 것만 꺼낸다(밑줄·취소선·빈칸 채우기·분수 막대 판정이 선 수 × 조각 수로 불어나던 것). 꺼낸 조각은 원래 차례, 판정 조건은 부르는 쪽이 다시 본다 |
