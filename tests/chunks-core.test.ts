@@ -191,6 +191,19 @@ describe("blocksToChunks — granularity·표·옵션", () => {
     assert.equal(chunks.length, 2)
     assert.deepEqual(chunks[1].breadcrumb, ["1. 개요"])
   })
+
+  it("※ 참고 줄은 항목이 아니다 — 앞 항목 아래에 남고, 뒤 본문·표의 상위가 되지 않는다", () => {
+    const chunks = blocksToChunks([
+      { type: "heading", text: "1. 개요", level: 2 },
+      { type: "paragraph", text: "□ 설명회 개최" },
+      { type: "paragraph", text: "※ 참석 대상: 신청 기관 담당자" },
+      { type: "paragraph", text: "설명회는 오후 2시에 시작한다" },
+      { type: "table", table: TABLE },
+    ])
+    assert.deepEqual(chunks.find(c => c.text.includes("※ 참석 대상"))!.breadcrumb, ["1. 개요", "□ 설명회 개최"])
+    assert.deepEqual(chunks.find(c => c.text.includes("오후 2시"))!.breadcrumb, ["1. 개요", "□ 설명회 개최"])
+    assert.deepEqual(chunks.find(c => c.type === "table")!.breadcrumb, ["1. 개요", "□ 설명회 개최"])
+  })
 })
 
 describe("blocksToChunks — 실파일 왕복 (markdownToHwpx → parse)", () => {
