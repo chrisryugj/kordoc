@@ -7,6 +7,7 @@ import { sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
+import { depthCutWarning, markDepthCut } from "../shared/xml.js"
 import { effectiveChildElements, findElements, getAttr, getChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
 
 // ─── 각주 파싱 ─────────────────────────────────────────
@@ -32,6 +33,7 @@ export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "fo
     }
     notes.set(kind === "endnote" ? `e:${id}` : id, texts.join(" ").trim())
   }
+  depthCutWarning(doc, `DOCX word/${kind}s.xml`, warnings)
   return notes
 }
 
@@ -43,27 +45,26 @@ export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "fo
  */
 function collectOmmlRoots(p: Element): Element[] {
   const out: Element[] = []
-  const walk = (node: Element) => {
-    const children = node.childNodes
-    if (!children) return
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]
-      if (child.nodeType !== 1) continue
-      const el = child as Element
-      if (isRemoved(el)) continue
-      const tag = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
-      if (tag === "oMath" || tag === "oMathPara") {
-        out.push(el)
-        // 내부는 재귀하지 않음 (oMathPara 안의 oMath 중복 방지)
-      } else if (tag === "txbxContent" || tag === "Fallback") {
-        // 텍스트박스 내용은 별도 블록으로 처리되고 mc:Fallback은 mc:Choice의 사본 —
-        // 여기서 재귀하면 같은 수식이 앵커 문단 + 텍스트박스 블록으로 이중/삼중 방출
-      } else {
-        walk(el)
-      }
+  // 재귀 대신 스택으로(차례는 같다): 콘텐츠 컨트롤 6,000겹 문단이 호출 스택을 넘겨 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: p.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const child = top.list[top.i++]
+    if (child.nodeType !== 1) continue
+    const el = child as Element
+    if (isRemoved(el)) continue
+    const tag = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
+    if (tag === "oMath" || tag === "oMathPara") {
+      out.push(el)
+      // 내부는 재귀하지 않음 (oMathPara 안의 oMath 중복 방지)
+    } else if (tag === "txbxContent" || tag === "Fallback") {
+      // 텍스트박스 내용은 별도 블록으로 처리되고 mc:Fallback은 mc:Choice의 사본이다.
+      // 여기서 재귀하면 같은 수식이 앵커 문단 + 텍스트박스 블록으로 이중/삼중 방출
+    } else {
+      stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
     }
   }
-  walk(p)
   return out
 }
 
@@ -92,7 +93,10 @@ function isHiddenRun(r: Element): boolean {
 /** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */
 export const HIDDEN_RUN_RE = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?<w:vanish(?!\s+w:val="(?:0|false|off)")[\s/>]/i
 
-function extractRun(r: Element): RunResult {
+/** 윗주 안 윗주 겹 상한 — 더 안쪽 본 글은 읽지 않고 문서에 표시한다(파서가 경고). 2,000겹이 호출 스택을 넘겨 문서 전체가 실패했다 */
+const MAX_RUBY_DEPTH = 16
+
+function extractRun(r: Element, depth = 0): RunResult {
   // 숨긴 글은 내지 않는다 — PPTX 숨긴 슬라이드·HWPX 숨은 설명과 같은 정책(보이는 문서 그대로)
   if (isHiddenRun(r)) return { text: "", bold: false, italic: false }
   // t/br/cr/tab/sym을 문서 순서대로 수집 — br·cr은 줄바꿈, tab은 공백 (무시하면 텍스트 융합), sym은 기호 글꼴 글자(°·×·μ, #105).
@@ -108,8 +112,9 @@ function extractRun(r: Element): RunResult {
     else if (matchesLocal(el, "noBreakHyphen")) text += "-"
     // 윗주(w:ruby) — 본 글(rubyBase)만 낸다. 위에 작게 단 글(rt)은 HWP 덧말처럼 내지 않는다
     else if (matchesLocal(el, "ruby")) {
+      if (depth >= MAX_RUBY_DEPTH) { markDepthCut(el); continue }
       for (const base of getChildElements(el, "rubyBase")) {
-        for (const br of getChildElements(base, "r")) text += extractRun(br).text
+        for (const br of getChildElements(base, "r")) text += extractRun(br, depth + 1).text
       }
     }
   }

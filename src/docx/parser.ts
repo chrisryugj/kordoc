@@ -17,6 +17,7 @@ import { docxComments } from "./comments.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
+import { depthCutWarning } from "../shared/xml.js"
 import { effectiveChildElements, findElements, getAttr, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
@@ -162,6 +163,7 @@ async function parseHeaderFooterBlocks(
         for (const t of parseTable(el, styles, numbering, footnotes, partRels, undefined, tableBudget)) found.push(t)
       }
     }
+    depthCutWarning(partDoc, `DOCX ${path}`, warnings)
     // 쪽 번호 크롬 — 쪽 번호 필드가 있고 남은 글에 문자가 없으면("－ii－"·"- 7 -" → "－－"·"- -") 통째로 뺀다 (HWPX hasPageAutoNum 과 같은 판정)
     const hasPageField = /(?:w:instr="|<w:instrText[^>]*>)\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(xml)
     if (hasPageField && !found.some(b => /\p{L}/u.test(b.text ?? "") || b.table)) continue
@@ -347,6 +349,8 @@ export async function parseDocxDocument(
       page += breaks.trailing
     }
   }
+
+  depthCutWarning(doc, "DOCX word/document.xml", warnings)
 
   // 본문 워크에서 링크되지 않은 이미지(표 셀 안 등)는 문서 끝에 참조 추가 —
   // 위치는 부정확하지만 "파일만 저장되고 본문 링크 없음"을 방지

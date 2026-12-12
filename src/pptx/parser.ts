@@ -18,7 +18,7 @@ import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import { detectImageMime } from "../hwp5/images.js"
-import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH } from "../shared/xml.js"
+import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH, depthCutWarning } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
@@ -780,6 +780,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
     const txBody = findChildByLocalName(sp, "txBody")
     if (placeholderType(sp) === "body" && txBody) paras.push(...bodyParagraphs(txBody))
   }
+  if (tree) depthCutWarning(tree, `PPTX ${file.name}`, warnings)
   return notesBody(paras)
 }
 
@@ -850,6 +851,7 @@ export async function parsePptxDocument(
       spendText(text, xmlTextLength(tree))
       const inherited = byPosition ? await inheritedPlaceholders(zip, rels, layoutCache, warnings) : undefined
       await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, orderBudget, graphics, text, tableBudget }, blocks)
+      depthCutWarning(root, `PPTX ${slides[i]}`, warnings)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes, text)
     // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다

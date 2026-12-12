@@ -22,6 +22,7 @@ import {
   childrenByLocalName as kids,
   findChildByLocalName as firstKid,
   elementChildren as eachChild,
+  markDepthCut,
 } from "../shared/xml.js"
 
 /** <m:r> 내부 <m:t> 텍스트 집계. `#`·`%` 는 LaTeX 특수문자(매개변수·주석)라 이스케이프 (#106) */
@@ -153,18 +154,33 @@ function grp(body: string): string {
 
 /** 엘리먼트 리스트를 연결한 LaTeX 문자열로 변환 */
 function childrenToLatex(parent: Element): string {
-  // join 과 같은 띄움을 조각 배열로: 앞 글 전체를 조각마다 정규식으로 훑으면 m:r 10만 개 수식이 60초였다(제곱)
-  const parts: string[] = []
-  let tail: Tail = "other"
-  for (const ch of eachChild(parent)) {
-    const s = nodeToLatex(ch)
-    if (!s) continue
-    if (tail === "cmd" && isLetter(s.charCodeAt(0))) { parts.push(" "); tail = "other" }
-    parts.push(s)
-    tail = tailAfter(tail, s)
+  // 깊이 상한: 더 안쪽은 읽지 않고 문서에 표시한다(파서가 경고). 분수 1,000겹이 호출 스택을 넘겨 문서 전체가 실패했다
+  if (depth >= MAX_OMML_DEPTH) {
+    if (eachChild(parent).length) markDepthCut(parent)
+    return ""
   }
-  return parts.join("")
+  depth++
+  try {
+    // join 과 같은 띄움을 조각 배열로: 앞 글 전체를 조각마다 정규식으로 훑으면 m:r 10만 개 수식이 60초였다(제곱)
+    const parts: string[] = []
+    let tail: Tail = "other"
+    for (const ch of eachChild(parent)) {
+      const s = nodeToLatex(ch)
+      if (!s) continue
+      if (tail === "cmd" && isLetter(s.charCodeAt(0))) { parts.push(" "); tail = "other" }
+      parts.push(s)
+      tail = tailAfter(tail, s)
+    }
+    return parts.join("")
+  } finally {
+    depth--
+  }
 }
+
+/** 수식 요소 깊이 상한(childrenToLatex 겹). 분수 하나가 두 겹(m:f·m:num)이라 분수 약 30겹 */
+const MAX_OMML_DEPTH = 64
+/** 지금 변환 중인 겹 — 변환은 동기라 모듈 변수로 센다 */
+let depth = 0
 
 /** 노드(Element) 하나 → LaTeX */
 function nodeToLatex(el: Element): string {

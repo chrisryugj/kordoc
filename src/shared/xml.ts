@@ -5,11 +5,30 @@
  * 정본은 이 모듈 — hwpx/parser-shared.ts는 하위호환 재수출만 유지한다.
  */
 
+import type { ParseWarning } from "../types.js"
+
 /** XML DOM 재귀 최대 깊이 — 악성 파일의 스택 오버플로 방지.
  *  좌표계가 다른 hwp5 MAX_NEST_DEPTH(8, 표 중첩 단계)·filler/소스맵 16
  *  (표 중첩 단계)과 달리 이건 "XML 요소" 깊이라 표 1단이 여러 depth를
  *  소모한다 — 상수 통일 금지 (의미가 다름) */
 export const MAX_XML_DEPTH = 200
+
+/** 깊이 상한에서 안쪽 글을 버린 XML 문서. 재귀 변환기(수식·윗주)마다 경고 목록을 넘기지 않고 문서에 표시해 두면
+ *  파서가 그 파트를 다 읽은 뒤 depthCutWarning 으로 한 번 알린다 */
+const DEPTH_CUT = new WeakSet<object>()
+
+/** node 가 든 문서에 "깊이 상한에서 글을 버렸다" 표시 */
+export function markDepthCut(node: Node): void {
+  DEPTH_CUT.add(node.ownerDocument ?? node)
+}
+
+/** 문서(또는 그 안 노드)에 깊이 상한 표시가 있었으면 경고 하나를 넣고 표시를 지운다. where 는 "DOCX word/document.xml" 꼴 */
+export function depthCutWarning(node: Node, where: string, warnings?: ParseWarning[]): void {
+  const doc = node.ownerDocument ?? node
+  if (!DEPTH_CUT.has(doc)) return
+  DEPTH_CUT.delete(doc)
+  warnings?.push({ code: "PARTIAL_PARSE", message: `${where}: 너무 깊게 겹친 수식·글의 안쪽은 읽지 않았습니다` })
+}
 
 /** 요소의 localName (네임스페이스 접두사 제거) */
 export function localName(el: Element): string {

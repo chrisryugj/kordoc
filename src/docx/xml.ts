@@ -76,9 +76,14 @@ export function getChildElements(parent: Element | Document, localName: string):
  */
 export function inlineRuns(parent: Element): Element[] {
   const runs: Element[] = []
-  for (const el of effectiveChildElements(parent)) {
+  // 재귀 대신 스택으로(차례는 같다): 하이퍼링크 5,000겹 문단이 호출 스택을 넘겨 문서 전체가 실패했다
+  const stack: Array<{ list: Element[]; i: number }> = [{ list: effectiveChildElements(parent), i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const el = top.list[top.i++]
     if (matchesLocal(el, "r")) runs.push(el)
-    else if (!matchesLocal(el, "Fallback")) runs.push(...inlineRuns(el))
+    else if (!matchesLocal(el, "Fallback")) stack.push({ list: effectiveChildElements(el), i: 0 })
   }
   return runs
 }

@@ -118,18 +118,19 @@ function sharedStringsFast(xml: string): string[] | null {
 /** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외 */
 function collectRichText(root: Element): string {
   let out = ""
-  const walk = (node: Element) => {
-    const children = node.childNodes
-    for (let i = 0; i < children.length; i++) {
-      if (children[i].nodeType !== 1) continue
-      const el = children[i] as Element
-      const local = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
-      if (local === "rPh") continue
-      if (local === "t") out += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? "")) // IR 규약 — 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122)
-      else walk(el)
-    }
+  // 재귀 대신 스택으로(차례는 같다): si 안 8,000겹이 호출 스택을 넘겨 문서 전체가 실패했다
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: root.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const child = top.list[top.i++]
+    if (child.nodeType !== 1) continue
+    const el = child as Element
+    const local = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
+    if (local === "rPh") continue
+    if (local === "t") out += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? "")) // IR 규약: 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122)
+    else stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }
-  walk(root)
   return out
 }
 
