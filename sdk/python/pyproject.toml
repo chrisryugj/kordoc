@@ -31,7 +31,7 @@ test = ["pytest>=9.0.3", "build>=1.2"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-kordoc = ["py.typed"]
+kordoc = ["py.typed", "_watch.cjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

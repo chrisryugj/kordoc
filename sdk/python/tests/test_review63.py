@@ -1,13 +1,29 @@
-"""63차 리뷰: 대기 순서."""
+"""63차 리뷰: 대기 순서, 부모가 끝난 뒤 남는 워커."""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 
-from kordoc import AsyncKordocClient, KordocTimeout
+import pytest
 
-from conftest import fault
+from kordoc import AsyncKordocClient, KordocClient, KordocTimeout
+
+from conftest import alive, fault, node_path, FAULT_WORKER
+
+
+def _gone(pid: int, within: float) -> bool:
+    end = time.monotonic() + within
+    while time.monotonic() < end:
+        if not alive(pid):
+            return True
+        time.sleep(0.05)
+    return not alive(pid)
 
 
 def test_waiting_request_is_served_in_arrival_order(tmp_path: Path) -> None:
@@ -35,3 +51,49 @@ def test_waiting_request_is_served_in_arrival_order(tmp_path: Path) -> None:
     asyncio.run(main())
     assert "B" in order, order
     assert order.index("B") <= 2, order
+
+
+_PARENT = """
+import sys
+from kordoc import KordocClient
+c = KordocClient(node=sys.argv[1], cli=sys.argv[2], env={"KORDOC_FAULT": "busy", "KORDOC_FAULT_DELAY_MS": "15000",
+                 "NODE_OPTIONS": "--max-old-space-size=512"}).start()
+print(c.worker_pids()[0], flush=True)
+c.parse(sys.argv[3])
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 신호 시험")
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGKILL])
+def test_busy_worker_ends_soon_after_parent(sig: int, tmp_path: Path) -> None:
+    # 워커는 제 세션이라 터미널 그룹 신호가 닿지 않고, 파싱하는 동안 stdin 을 읽지 않아 부모가 끝난 것을 몰랐다.
+    # 고치기 전에는 부모가 정리 없이 끝난 뒤 워커가 파싱이 끝날 때까지(여기서 15초) 고아로 돌았다
+    script = tmp_path / "parent.py"
+    script.write_text(_PARENT, "utf-8")
+    parent = subprocess.Popen([sys.executable, str(script), node_path(), str(FAULT_WORKER), str(tmp_path / "a.docx")],
+                              stdout=subprocess.PIPE, text=True, start_new_session=True)
+    worker = 0
+    try:
+        worker = int(parent.stdout.readline())  # type: ignore[union-attr]
+        time.sleep(0.5)  # 워커가 파싱(동기 루프)에 들어간 뒤
+        os.killpg(parent.pid, sig)  # 터미널이 닫힐 때처럼 부모의 프로세스 그룹에
+        parent.wait(10)
+        assert _gone(worker, 2.5), f"부모가 끝난 뒤 워커 {worker} 가 남았다"
+    finally:
+        parent.kill()
+        parent.wait()
+        parent.stdout.close()  # type: ignore[union-attr]
+        if worker and alive(worker):
+            os.killpg(worker, signal.SIGKILL)
+
+
+def test_worker_keeps_user_node_options(tmp_path: Path) -> None:
+    # 부모 감시는 NODE_OPTIONS 에 덧붙인다. 사용자가 준 NODE_OPTIONS 를 지우지 않는다
+    probe = tmp_path / "probe.mjs"
+    probe.write_text(
+        "process.stdout.write(JSON.stringify({ready: true, protocol: 2, version: process.env.NODE_OPTIONS,"
+        " capabilities: ['parse', 'options']}) + '\\n')\nprocess.stdin.resume()\n", "utf-8")
+    with KordocClient(node=node_path(), cli=str(probe), env={"NODE_OPTIONS": "--max-old-space-size=512"}) as client:
+        options = client.worker_info()[0]["version"]
+    assert options.startswith("--max-old-space-size=512 --require "), options
+    assert "_watch.cjs" in options

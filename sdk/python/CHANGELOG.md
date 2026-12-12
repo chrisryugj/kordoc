@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 부모 감시: 이 프로세스가 `close()` 없이 끝나면(터미널 닫힘 SIGHUP, SIGKILL) 파싱 중인 워커도 0.5초 안팎에 그룹째 끝납니다. 종전엔 워커가 제 세션이라 터미널 그룹 신호가 닿지 않고 파싱하는 동안 stdin 을 읽지 않아, 파싱이 끝날 때까지 고아로 돌았습니다(10초 파싱 중 SIGHUP: 부모 뒤 9.7초 → 0.5초 안팎, 멈춘 문서면 끝없이 → 같음). 워커 안 감시 스레드(`_watch.cjs`, `NODE_OPTIONS` 의 `--require` 로 덧붙임)가 0.5초마다 부모를 봅니다. 워커마다 RSS 가 8MB 쯤 늘어납니다.
 - 비동기 클라이언트가 먼저 기다린 요청에게 먼저 자리를 줍니다. 종전엔 돌려받은 자리를 같은 루프 차례에 다음 요청을 보낸 작업이 먼저 가져가, 요청을 잇달아 보내는 작업 옆에서 기다리던 요청이 밀렸습니다(0.1초짜리 요청 20개를 잇달아 보내는 작업 옆에서 3초 동안 한 번도 자리를 못 받고 `KordocTimeout` → 앞 요청 하나 뒤에 끝남).
 - 응답 `error` 가 객체가 아니면(문자열) `AttributeError` 가 새어 나갔습니다. `KordocWorkerCrashed` 로 알리고 그 워커를 버립니다.
 - **동작 변경**: `KordocConfig` 가 잘못된 값을 만들 때 `ValueError` 로 알립니다. 제한 시간(`request_timeout` 은 `None` 도 됨)은 0 보다 큰 초, `max_request_bytes`·`max_response_bytes`·`max_worker_rss_bytes` 는 1 이상 정수, `stderr_tail_bytes` 는 0 이상 정수입니다. 종전엔 검사 없이 받았습니다.
@@ -11,7 +12,7 @@
 
 - 응답의 `assetsDir` 는 `image_transport="files"` 요청이 준 `assets_dir` 바로 아래 이 요청의 `kordoc-<id>-*` 폴더일 때만 받고, 아니면 `KordocWorkerCrashed` 로 그 워커를 버립니다. 이미지 `dataRef.path` 는 그 폴더 안 파일 이름만 받고(경로·`..`·절대 경로면 `read()` 가 `ValueError`), 폴더 밖을 가리키는 링크도 읽지 않습니다. 종전엔 워커가 준 값을 그대로 이어 inline 요청에도 호스트 파일(`/etc/hosts`)을 이미지로 읽었습니다.
 
-- **동작 변경**: 워커를 제 프로세스 그룹(POSIX 새 세션, Windows 새 프로세스 그룹)으로 띄우고, 제한 시간·취소·close 로 끝낼 때 워커의 자손까지 끕니다. 종전엔 워커만 끝내 node 를 감싼 샌드박스 실행기(gVisor `runsc` 등)나 워커가 띄운 자식이 남았습니다. POSIX 는 그룹째 끄고 끄기 전에 잡은 자손 목록(Linux `/proc`, 그 밖 `ps`)도 끄며, quit 로 스스로 끝난 워커도 quit 전에 잡은 자손을 끕니다. Windows 는 `taskkill /T` 로 끕니다. 새 세션이라 터미널 Ctrl-C 는 워커에 직접 가지 않고, 부모가 끝나면 워커는 stdin 이 닫혀 끝납니다.
+- **동작 변경**: 워커를 제 프로세스 그룹(POSIX 새 세션, Windows 새 프로세스 그룹)으로 띄우고, 제한 시간·취소·close 로 끝낼 때 워커의 자손까지 끕니다. 종전엔 워커만 끝내 node 를 감싼 샌드박스 실행기(gVisor `runsc` 등)나 워커가 띄운 자식이 남았습니다. POSIX 는 그룹째 끄고 끄기 전에 잡은 자손 목록(Linux `/proc`, 그 밖 `ps`)도 끄며, quit 로 스스로 끝난 워커도 quit 전에 잡은 자손을 끕니다. Windows 는 `taskkill /T` 로 끕니다. 새 세션이라 터미널의 그룹 신호(SIGHUP·Ctrl-C)는 워커에 닿지 않습니다. 부모가 끝났을 때는 아래 부모 감시가 워커를 끝냅니다(엔진은 파싱하는 동안 stdin 을 읽지 않아, stdin 이 닫히는 것만으로는 요청 사이에서만 끝납니다).
 
 - 파싱 옵션 `image_alt`·`xlsx_percent`·`pptx_order`(`"xml"`·`"position"`)·`max_images`·`max_image_bytes`·`memos` 를 받습니다. 엔진 워커는 받는데 SDK 허용 목록에 없어 `TypeError` 가 났습니다. 허용 목록은 엔진 워커 목록의 사본(`sdk/fixtures/protocol-v2.json` 의 `options`)과 같은지 시험이 봅니다.
 

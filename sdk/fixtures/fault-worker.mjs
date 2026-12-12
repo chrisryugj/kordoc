@@ -29,6 +29,8 @@
  *   assets-refs    요청 assetsDir 아래 kordoc-<id>-t 폴더에 ok.png 와 폴더 밖(/etc/hosts)을 가리키는 링크 link.png 를 만들고,
  *                  이미지 dataRef.path 를 "ok.png"·"/etc/shells"·"../x"·"link.png" 로 답한다
  *   string-error   parse 요청에 error 를 객체가 아닌 문자열로 답한다
+ *   busy           parse 요청을 받으면 KORDOC_FAULT_DELAY_MS(기본 10000) 동안 동기로 돈 뒤 답한다
+ *                  (실제 엔진처럼 파싱하는 동안 stdin 을 보지 않는다)
  *
  * 모든 모드 공통:
  *   KORDOC_FAULT_READY_DELAY_MS  ready 를 이만큼 늦게 쓴다. KORDOC_FAULT_READY_STATE 를 함께 주면 그 파일이 없을 때는
@@ -103,6 +105,11 @@ else {
       case "child-ok": {
         const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" })
         writeFileSync(process.env.KORDOC_FAULT_STATE, String(child.pid))
+        return ok(req.id, req.file)
+      }
+      case "busy": {
+        const until = Date.now() + Number(process.env.KORDOC_FAULT_DELAY_MS ?? 10000)
+        while (Date.now() < until) { /* 동기 파싱 흉내 */ }
         return ok(req.id, req.file)
       }
       case "by-file": {

@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from ._config import REQUIRED_CAPABILITIES, KordocConfig
@@ -17,9 +18,23 @@ from ._result import WorkerWarmup
 #: 응답 줄을 읽는 조각 크기
 _READ_CHUNK = 1024 * 1024
 
-#: 워커를 제 프로세스 그룹으로 띄운다. 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지)
+#: 워커를 제 프로세스 그룹으로 띄운다. 끝낼 때 그룹째 끈다(node 를 감싼 샌드박스 실행기·워커가 띄운 자식까지).
+#: 새 세션이라 터미널의 그룹 신호(SIGHUP·Ctrl-C)는 워커에 닿지 않는다. 부모가 끝나면 워커 안 감시 스레드(_watch.cjs)가 끝낸다
 _GROUP: dict[str, Any] = (
     {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
+
+#: 워커 안에서 부모(이 프로세스)를 0.5초마다 보는 감시 스크립트. 엔진은 파싱하는 동안 stdin 을 읽지 않아, 부모가 정리 없이
+#: 끝나면(SIGHUP·SIGKILL) 파싱이 끝날 때까지 고아로 돌았다
+_WATCH = Path(__file__).with_name("_watch.cjs")
+
+
+def _watch_env(env: dict[str, str]) -> dict[str, str]:
+    """워커 환경에 부모 감시를 넣는다. NODE_OPTIONS 는 겹따옴표 안에서 \\ 와 " 만 이스케이프로 읽는다(공백 든 경로)"""
+    quoted = '"' + str(_WATCH).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    env = dict(env)
+    env["NODE_OPTIONS"] = f"{env.get('NODE_OPTIONS', '')} --require {quoted}".lstrip()
+    env["KORDOC_SDK_PARENT_PID"] = str(os.getpid())
+    return env
 
 
 def _descendants(pid: int) -> list[int]:
@@ -116,7 +131,7 @@ class Worker:
             # 응답 상한만큼 두면 응답이 읽기 버퍼에도 통째로 쌓일 수 있었다. ready 줄(readline)은 작다
             self._proc = await asyncio.create_subprocess_exec(
                 *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                env=self._config.environment(), limit=_READ_CHUNK * 4, **_GROUP)
+                env=_watch_env(self._config.environment()), limit=_READ_CHUNK * 4, **_GROUP)
         except OSError as e:
             raise KordocStartError(f"워커를 띄우지 못했습니다: {cmd[0]} {cmd[1]} — {e}") from e
         self._stderr_task = asyncio.create_task(self._drain_stderr())
