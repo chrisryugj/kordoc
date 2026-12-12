@@ -68,6 +68,20 @@ test("한 줄 수식 배열의 번호는 종전대로 \\tag", async () => {
   assert.ok(out.includes("\\tag{3}"), out)
 })
 
+test("수식 원문 글자 \\·{·}·& 는 LaTeX 문법이 아니라 글자로", async () => {
+  const out = await md(await docx(P(R("집합 ") + OM(MR("A\\B") + MR(" &amp; ") + MR("{") + MR("x")) + R(" 뒤"))))
+  assert.ok(out.includes("A\\backslash B"), out)
+  assert.ok(out.includes("\\&") && out.includes("\\{x"), out)
+  assert.ok(!/(^|[^\\])[{&]/.test(out.replace(/\$/g, "")), `날 { 나 & 가 남았다: ${out}`)
+})
+
+test("한 줄 수식 배열의 정렬 표지 & 는 뺀다, 행렬 칸 글의 & 는 글자", async () => {
+  const one = await md(await docx(P(OM(`<m:eqArr><m:e>${MR("x&amp;=1")}</m:e></m:eqArr>`))))
+  assert.ok(one.includes("x=1") && !one.includes("&"), one)
+  const mat = await md(await docx(P(OM(`<m:m><m:mr><m:e>${MR("a&amp;b")}</m:e><m:e>${MR("c")}</m:e></m:mr></m:m>`))))
+  assert.ok(mat.includes("a\\&b & c"), mat)
+})
+
 test("한 글자 구분자는 그대로(쉼표 대신 세로줄)", async () => {
   const out = await md(await docx(P(OM(`<m:d><m:dPr><m:sepChr m:val="|"/></m:dPr><m:e>${MR("a")}</m:e><m:e>${MR("b")}</m:e></m:d>`))))
   assert.ok(out.includes("a|b"), out)

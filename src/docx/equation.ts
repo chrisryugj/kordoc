@@ -25,11 +25,25 @@ import {
   markDepthCut,
 } from "../shared/xml.js"
 
-/** <m:r> 내부 <m:t> 텍스트 집계. `#`·`%` 는 LaTeX 특수문자(매개변수·주석)라 이스케이프 (#106) */
+/** <m:r> 내부 <m:t> 텍스트 집계. 원문 글자는 LaTeX 문법이 아니라 글자다 */
 function runToLatex(r: Element): string {
   let out = ""
   for (const t of kids(r, "t")) out += t.textContent ?? ""
-  return out.replace(/[#%]/g, "\\$&")
+  return literalLatex(out)
+}
+
+/** 수식 배열 안 & 의 뜻: 여러 줄 배열에서는 Word 정렬 표지(keep), 한 줄 배열에서는 맞출 줄이 없어 뺀다(drop), 그 밖은 글자(escape) */
+let amp: "escape" | "keep" | "drop" = "escape"
+function withAmp<T>(mode: typeof amp, fn: () => T): T {
+  const prev = amp
+  amp = mode
+  try { return fn() } finally { amp = prev }
+}
+
+/** 원문 글자 → LaTeX 글자. `#`·`%` 는 매개변수·주석(#106), `{`·`}` 는 묶음, `\` 는 명령 시작, `&` 는 칸 나눔이라 이스케이프.
+ *  그대로 두면 "A\B" 가 없는 명령 \B, 짝 없는 "{" 가 수식 전체를 깨뜨렸다 */
+function literalLatex(s: string): string {
+  return s.replace(/[#%{}&\\]/g, c => c === "\\" ? "\\backslash " : c === "&" ? (amp === "keep" ? "&" : amp === "drop" ? "" : "\\&") : "\\" + c)
 }
 
 /** 이어 붙이기 — 글자로 끝나는 명령(`\langle`) 뒤에 글자가 오면 한 칸 띄운다. `\langlex` 는 없는 명령 (#106) */
@@ -117,12 +131,12 @@ function mapDelim(ch: string, isLeft: boolean): string {
   const l: Record<string, string> = {
     "(": "(", "[": "[", "{": "\\{", "⟨": "\\langle",
     "|": "|", "‖": "\\|", "⌊": "\\lfloor", "⌈": "\\lceil",
-    "": ".",
+    "\\": "\\backslash", "": ".",
   }
   const r: Record<string, string> = {
     ")": ")", "]": "]", "}": "\\}", "⟩": "\\rangle",
     "|": "|", "‖": "\\|", "⌋": "\\rfloor", "⌉": "\\rceil",
-    "": ".",
+    "\\": "\\backslash", "": ".",
   }
   const map = isLeft ? l : r
   return map[ch] ?? ch
@@ -271,7 +285,7 @@ function nodeToLatex(el: Element): string {
         if (chr) {
           const v = charVal(chr) ?? ""
           if (v && NARY_MAP[v]) op = NARY_MAP[v]
-          else if (v) op = v
+          else if (v) op = literalLatex(v)
         } else {
           // chr 생략 시 기본값은 integral (OMML 스펙)
           op = "\\int"
@@ -317,7 +331,7 @@ function nodeToLatex(el: Element): string {
         sep = charVal(sepChr) ?? sep
       }
       const items = kids(el, "e").map(childrenToLatex)
-      const body = items.join(sep)
+      const body = items.join(withAmp("escape", () => literalLatex(sep)))
       return join("\\left" + mapDelim(beg, true), body) + "\\right" + mapDelim(end, false)
     }
 
@@ -325,7 +339,7 @@ function nodeToLatex(el: Element): string {
     case "m": {
       const rows: string[] = []
       for (const mr of kids(el, "mr")) {
-        const cells = kids(mr, "e").map(childrenToLatex)
+        const cells = withAmp("escape", () => kids(mr, "e").map(childrenToLatex))
         rows.push(cells.join(" & "))
       }
       return "\\begin{matrix}" + rows.join(" \\\\ ") + "\\end{matrix}"
@@ -402,13 +416,14 @@ function nodeToLatex(el: Element): string {
     case "eqArr": {
       const rows = kids(el, "e")
       if (rows.length > 1) {
-        const lines = rows.map(childrenToLatex)
+        const lines = withAmp("keep", () => rows.map(childrenToLatex))
         const env = lines.some(l => /(^|[^\\])&/.test(l)) ? "aligned" : "gathered"
         return "\\begin{" + env + "}" + lines.join(" \\\\ ") + "\\end{" + env + "}"
       }
-      const one = rows.length === 1 ? childrenToLatex(rows[0]) : ""
+      if (rows.length === 0) return childrenToLatex(el)
+      const one = withAmp("drop", () => childrenToLatex(rows[0]))
       const m = one.match(EQ_NUMBER_RE)
-      return m ? one.slice(0, m.index) + " \\tag{" + (m[1] ?? m[2]).trim() + "}" : childrenToLatex(el)
+      return m ? one.slice(0, m.index) + " \\tag{" + (m[1] ?? m[2]).trim() + "}" : one
     }
 
     // box/borderBox/phantom/… 는 자식 본문만 유지
