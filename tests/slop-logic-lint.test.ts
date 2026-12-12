@@ -136,6 +136,7 @@ describe("구성 검수 — 왜 → 무엇 → 어떻게", () => {
 
   it("보고서·계획서 계열 프리셋만 구성 검수 대상", () => {
     assert.ok(usesLogicStructure("보고서") && usesLogicStructure("계획서") && usesLogicStructure("서울방침"))
+    assert.ok(usesLogicStructure("업무보고") && usesLogicStructure("광진구") && usesLogicStructure("gwangjin"))
     assert.ok(!usesLogicStructure("기안문") && !usesLogicStructure("보도자료") && !usesLogicStructure("회의록"))
   })
 })
@@ -152,6 +153,11 @@ describe("공문서 게이트", () => {
     const date = gongmunGate(GOOD.replace("2026. 11. 장비", "2026-11-02 장비"), { preset: "보고서" })
     assert.equal(date.pass, true, "하이픈 날짜(DATE_HYPHEN)는 표기법 경고 — 막지 않음")
     assert.ok(date.advisory.some((f) => f.rule === "DATE_HYPHEN"))
+  })
+
+  it("광진구 보고서 프리셋은 구성 검수를 돌린다 (#336)", () => {
+    const md = "## 추진개요\n## 세부 추진계획\n## 향후계획"
+    assert.ok(gongmunGate(md, { preset: "gwangjin" }).blocking.some((f) => f.rule === "LOGIC_NO_WHY"))
   })
 
   it("기안문 프리셋은 구성 검수를 돌리지 않는다", () => {
