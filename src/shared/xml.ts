@@ -60,32 +60,6 @@ export function childrenByLocalName(parent: Element, name: string): Element[] {
   return out
 }
 
-/** 그림 a:blip 이 가리키는 그림 관계 id (r:embed). a:blip 에 없으면 확장 a:extLst > a:ext > asvg:svgBlip 의 r:embed —
- *  SVG 그림은 a:blip 의 r:embed 에 대신 그림(PNG)을 두고 svgBlip 에 SVG 를 두는데([MS-ODRAWXML] 의 Office 2016 SVG 확장 svgBlip),
- *  대신 그림 없이 svgBlip 만 있는 파일도 있다(실측). 대신 그림이 있으면 종전처럼 그것을 쓴다 */
-export function blipEmbedId(blip: Element): string | null {
-  const own = attrByLocalName(blip, "embed")
-  if (own) return own
-  const extLst = findChildByLocalName(blip, "extLst")
-  if (!extLst) return null
-  for (const ext of childrenByLocalName(extLst, "ext")) {
-    const svg = findChildByLocalName(ext, "svgBlip")
-    const id = svg ? attrByLocalName(svg, "embed") : null
-    if (id) return id
-  }
-  return null
-}
-
-function attrByLocalName(el: Element, name: string): string | null {
-  const attrs = el.attributes
-  if (!attrs) return null
-  for (let i = 0; i < attrs.length; i++) {
-    const a = attrs[i]
-    if ((a.localName || a.name.replace(/^[^:]+:/, "")) === name) return a.value
-  }
-  return null
-}
-
 /** 직계 자식 Element 전부 (텍스트/주석 노드 제외) */
 export function elementChildren(parent: Element): Element[] {
   const out: Element[] = []
