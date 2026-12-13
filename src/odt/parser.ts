@@ -135,7 +135,7 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
 }
 
 /** NumFmt 에 없는 LibreOffice 한국어 번호 — 고유어 수사(하나·둘), 자리마다 한글·한자 숫자(일영·一零) */
-type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits"
+type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits" | "tianGan" | "diZi"
 
 type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string } | { type: "unordered" }
 type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
@@ -161,12 +161,19 @@ const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = {
   "一, 二, 三, ... (ko)": "hanjaDigits",
 }
 
+/**
+ * LibreOffice 의 천간 "甲, 乙, 丙, ..."(TIAN_GAN_ZH)·지지 "子, 丑, 寅, ..."(DI_ZI_ZH) — 표(10·12자)를 넘는 번호는
+ * LibreOffice 처럼 아라비아 숫자로 낸다(되풀이하지 않는다)
+ */
+const STEM_BRANCH_TABLES = { tianGan: "甲乙丙丁戊己庚辛壬癸", diZi: "子丑寅卯辰巳午未申酉戌亥" } as const
+const STEM_BRANCH_FORMATS: Record<string, OdtNumFmt> = { "甲": "tianGan", "子": "diZi" }
+
 function numberFormat(value: string | null): OdtNumFmt | "none" {
   if (value === null) return "digit"
   const known = KOREAN_NUM_FORMATS[value.trim()]
   if (known) return known
   const first = [...value.trim()][0]
-  return first === undefined ? "none" : NUM_FORMATS[first] ?? "digit"
+  return first === undefined ? "none" : STEM_BRANCH_FORMATS[first] ?? NUM_FORMATS[first] ?? "digit"
 }
 
 function formatOdtNumber(n: number, format: OdtNumFmt): string {
@@ -174,6 +181,11 @@ function formatOdtNumber(n: number, format: OdtNumFmt): string {
     case "nativeKorean": return nativeKoreanNumber(n)
     case "hangulDigits": return digitByDigit(n, HANGUL_DIGITS)
     case "hanjaDigits": return digitByDigit(n, HANJA_DIGITS)
+    case "tianGan":
+    case "diZi": {
+      const table = STEM_BRANCH_TABLES[format]
+      return n >= 1 && n <= table.length ? table[n - 1] : String(n)
+    }
     default: return formatNumber(n, format)
   }
 }
