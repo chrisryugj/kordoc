@@ -26,9 +26,37 @@ const FMT: Record<string, NumFmt> = {
   upperRoman: "romanUpper", lowerRoman: "romanLower", upperLetter: "latinUpper", lowerLetter: "latinLower",
   ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
   // ECMA-376 ST_NumberFormat 의 한자로 세는 형식(chineseCounting·japaneseCounting·taiwaneseCounting 류)은 一·十·十一 로 낸다.
-  // decimalEnclosedCircleChinese 는 명세에서 decimalEnclosedCircle 과 같다
+  // 100 이상과 ...Thousand 형식은 아래 countingFormat. decimalEnclosedCircleChinese 는 명세에서 decimalEnclosedCircle 과 같다
   chineseCounting: "hanjaNum", chineseCountingThousand: "hanjaNum", japaneseCounting: "hanjaNum",
   taiwaneseCounting: "hanjaNum", taiwaneseCountingThousand: "hanjaNum", decimalEnclosedCircleChinese: "circled",
+}
+
+const HANJA_ONES = "零一二三四五六七八九"
+
+/**
+ * ECMA-376 ST_NumberFormat 의 규칙·예시:
+ *  - chineseCounting·taiwaneseCounting: 99 까지 一·十·十一·九十九, 100 부터 자리마다(一〇〇·一〇一). 영은 〇(U+3007)·○(U+25CB)
+ *  - chineseCountingThousand·taiwaneseCountingThousand: 단위(十·百·千·万/萬)로 세고 빈 자리는 零 하나(一百零五·一千零五·一万零五).
+ *    10~19 는 一十·一十一(chinese)·十·十一(taiwanese)
+ * japaneseCounting 은 명세 예시가 二十一 까지라 종전 한자 숫자(hanjaNum) 그대로. 0 이하·99999 넘는 번호도 hanjaNum
+ */
+function countingFormat(n: number, numFmt: string): string | undefined {
+  if (n < 100 && (numFmt === "chineseCounting" || numFmt === "taiwaneseCounting")) return undefined
+  if (numFmt === "chineseCounting") return digitByDigit(n, "〇" + HANJA_ONES.slice(1))
+  if (numFmt === "taiwaneseCounting") return digitByDigit(n, "○" + HANJA_ONES.slice(1))
+  if (numFmt !== "chineseCountingThousand" && numFmt !== "taiwaneseCountingThousand") return undefined
+  if (n < 10 || n > 99999) return undefined
+  const taiwanese = numFmt === "taiwaneseCountingThousand"
+  const units = ["", "十", "百", "千", taiwanese ? "萬" : "万"]
+  const digits = String(n).split("").map(Number)
+  let out = "", gap = false
+  digits.forEach((d, i) => {
+    const unit = digits.length - 1 - i
+    if (d === 0) { gap = out !== ""; return }
+    if (gap) { out += "零"; gap = false }
+    out += (taiwanese && unit === 1 && d === 1 && i === 0 ? "" : HANJA_ONES[d]) + units[unit]
+  })
+  return out
 }
 
 // ECMA-376 ST_NumberFormat: ideographTraditional = 천간(甲乙丙…), ideographZodiac = 지지(子丑寅…),
@@ -53,6 +81,8 @@ function format(n: number, numFmt: string): string {
   if (table) return tableOrDigits(n, table)
   const kana = KANA_TABLES[numFmt]
   if (kana) return cycleTable(n, kana)
+  const counted = countingFormat(n, numFmt)
+  if (counted !== undefined) return counted
   switch (numFmt) {
     case "decimalZero": return n < 10 ? `0${n}` : String(n)
     // ⑴~⒇ (U+2474~), ⒈~⒛ (U+2488~) — 20 을 넘으면 같은 모양의 괄호수·마침표수

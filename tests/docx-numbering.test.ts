@@ -47,9 +47,24 @@ describe("ListCounter", () => {
     assert.deepEqual(at(run("ideographZodiac", 13), 1, 3, 12, 13), ["子.", "寅.", "亥.", "13."])
     assert.deepEqual(at(run("ideographEnclosedCircle", 11), 1, 10, 11), ["㊀.", "㊉.", "11."])
     assert.deepEqual(at(run("decimalEnclosedCircleChinese", 3), 1, 3), ["①.", "③."])
-    for (const numFmt of ["chineseCounting", "chineseCountingThousand", "japaneseCounting", "taiwaneseCounting", "taiwaneseCountingThousand"]) {
+    for (const numFmt of ["chineseCounting", "japaneseCounting", "taiwaneseCounting", "taiwaneseCountingThousand"]) {
       assert.deepEqual(at(run(numFmt, 12), 1, 10, 12), ["一.", "十.", "十二."], numFmt)
     }
+  })
+
+  it("한자로 세는 형식은 ECMA-376 ST_NumberFormat 의 규칙·예시대로 (100 = 一〇〇·一百, 101 = 一〇一·一百零一)", () => {
+    const label = (numFmt: string, n: number) => new ListCounter().next("1", 0, levels([numFmt, "%1", n]))
+    const all = (numFmt: string, ...ns: number[]) => ns.map(n => label(numFmt, n))
+    // chineseCounting·taiwaneseCounting: 99 까지 단위로 세고, 100 부터 자리마다(영은 〇 U+3007·○ U+25CB)
+    assert.deepEqual(all("chineseCounting", 10, 11, 99, 100, 101), ["十", "十一", "九十九", "一〇〇", "一〇一"])
+    assert.deepEqual(all("taiwaneseCounting", 10, 21, 99, 100, 101), ["十", "二十一", "九十九", "一○○", "一○一"])
+    // chineseCountingThousand: 10 = 一十, 빈 자리는 零 하나, 만 = 万
+    assert.deepEqual(all("chineseCountingThousand", 10, 11, 20, 100, 105, 110, 1005, 10000, 10005),
+      ["一十", "一十一", "二十", "一百", "一百零五", "一百一十", "一千零五", "一万", "一万零五"])
+    // taiwaneseCountingThousand: 10 = 十, 만 = 萬
+    assert.deepEqual(all("taiwaneseCountingThousand", 10, 11, 100, 101, 105, 10005), ["十", "十一", "一百", "一百零一", "一百零五", "一萬零五"])
+    // japaneseCounting: 명세 예시(一 … 十, 十一 … 二十一)까지만 확인, 그 뒤는 종전 한자 숫자
+    assert.deepEqual(all("japaneseCounting", 10, 11, 21), ["十", "十一", "二十一"])
   })
 
   it("formats Japanese kana Word number styles (ｱｲｳ, アイウ, ｲﾛﾊ, イロハ), starting over after the last kana", () => {
