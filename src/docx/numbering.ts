@@ -7,7 +7,9 @@
  */
 
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
-import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
+import {
+  digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, cycleTable, tableOrDigits, CIRCLED_HANJA_DIGITS, GAPEUL_HANJA, ZODIAC_HANJA,
+} from "../shared/numbering.js"
 
 export interface LevelDef {
   numFmt: string; lvlText: string; start: number
@@ -32,9 +34,9 @@ const FMT: Record<string, NumFmt> = {
 // ECMA-376 ST_NumberFormat: ideographTraditional = 천간(甲乙丙…), ideographZodiac = 지지(子丑寅…),
 // ideographEnclosedCircle = 한자 숫자 열 개(여기서는 ㊀㊁…, 명세의 글자 목록은 ㈠㈡… U+3220~). 표를 넘는 번호는 아라비아 숫자
 const IDEOGRAPH_TABLES: Record<string, string> = {
-  ideographTraditional: "甲乙丙丁戊己庚辛壬癸",
-  ideographZodiac: "子丑寅卯辰巳午未申酉戌亥",
-  ideographEnclosedCircle: "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉",
+  ideographTraditional: GAPEUL_HANJA,
+  ideographZodiac: ZODIAC_HANJA,
+  ideographEnclosedCircle: CIRCLED_HANJA_DIGITS,
 }
 
 // 가나 번호(ECMA-376 ST_NumberFormat 의 aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각). 표를 다 쓰면 처음 글자로 돌아간다
@@ -48,9 +50,9 @@ const KANA_TABLES: Record<string, string> = {
 
 function format(n: number, numFmt: string): string {
   const table = IDEOGRAPH_TABLES[numFmt]
-  if (table) return n >= 1 && n <= table.length ? table[n - 1] : String(n)
+  if (table) return tableOrDigits(n, table)
   const kana = KANA_TABLES[numFmt]
-  if (kana) return n >= 1 ? [...kana][(n - 1) % [...kana].length] : String(n)
+  if (kana) return cycleTable(n, kana)
   switch (numFmt) {
     case "decimalZero": return n < 10 ? `0${n}` : String(n)
     // ⑴~⒇ (U+2474~), ⒈~⒛ (U+2488~) — 20 을 넘으면 같은 모양의 괄호수·마침표수

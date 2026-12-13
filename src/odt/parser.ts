@@ -1,7 +1,9 @@
 import JSZip from "jszip"
 import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
-import { digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber } from "../shared/numbering.js"
+import {
+  digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
+} from "../shared/numbering.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
@@ -165,7 +167,7 @@ const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = {
  * style:num-format 값 "甲, 乙, 丙, ..."(천간)·"子, 丑, 寅, ..."(지지). 표(10·12자)를 넘는 번호는
  * 다른 표 형식(fromTable)처럼 아라비아 숫자로 낸다(되풀이하지 않는다)
  */
-const STEM_BRANCH_TABLES = { tianGan: "甲乙丙丁戊己庚辛壬癸", diZi: "子丑寅卯辰巳午未申酉戌亥" } as const
+const STEM_BRANCH_TABLES = { tianGan: GAPEUL_HANJA, diZi: ZODIAC_HANJA } as const
 const STEM_BRANCH_FORMATS: Record<string, OdtNumFmt> = { "甲": "tianGan", "子": "diZi" }
 
 function numberFormat(value: string | null): OdtNumFmt | "none" {
@@ -182,10 +184,7 @@ function formatOdtNumber(n: number, format: OdtNumFmt): string {
     case "hangulDigits": return digitByDigit(n, HANGUL_DIGITS)
     case "hanjaDigits": return digitByDigit(n, HANJA_DIGITS)
     case "tianGan":
-    case "diZi": {
-      const table = STEM_BRANCH_TABLES[format]
-      return n >= 1 && n <= table.length ? table[n - 1] : String(n)
-    }
+    case "diZi": return tableOrDigits(n, STEM_BRANCH_TABLES[format])
     default: return formatNumber(n, format)
   }
 }

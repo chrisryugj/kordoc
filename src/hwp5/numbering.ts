@@ -6,7 +6,9 @@
  */
 
 import type { HwpNumbering } from "./record.js"
-import { hangulOrdinal, circledNumber, circledHangul, romanNumeral } from "../shared/numbering.js"
+import {
+  hangulOrdinal, circledNumber, circledHangul, romanNumeral, cycleTable, tableOrDigits, CIRCLED_HANJA_DIGITS, GAPEUL_HANGUL, GAPEUL_HANJA,
+} from "../shared/numbering.js"
 
 // ─── 7수준 카운터 상태기계 ───────────────────────────
 
@@ -83,10 +85,6 @@ export function shapeFormatToNumFmt(code: number): NumFmt {
 }
 
 const JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
-// 표 43 의 14 원 한자 숫자(㊀)·15 갑을병·16 甲乙丙. 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
-const CIRCLED_HANJA = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
-const GAPEUL = "갑을병정무기경신임계"
-const GAPEUL_HANJA = "甲乙丙丁戊己庚辛壬癸"
 
 // 표 134 의 0x80 "4가지 문자 차례로 반복": 1 *, 2 †, 3 ‡, 4 §, 5 **, 6 †† … (네 개를 다 쓸 때마다 하나씩 겹친다)
 const FOUR_SYMBOLS = "*†‡§"
@@ -95,14 +93,7 @@ function fourSymbol(n: number): string {
   return n >= 1 ? FOUR_SYMBOLS[(n - 1) % 4].repeat(Math.floor((n - 1) / 4) + 1) : String(n)
 }
 
-function cycle(n: number, table: string): string {
-  return n >= 1 ? table[(n - 1) % table.length] : String(n)
-}
 const CIRCLED_JAMO = "㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭"
-
-function fromTable(n: number, table: string): string {
-  return n >= 1 && n <= table.length ? table[n - 1] : String(n)
-}
 
 function formatLatin(n: number, upper: boolean): string {
   if (n <= 0) return ""
@@ -150,15 +141,16 @@ export function formatNumber(n: number, fmt: NumFmt): string {
     case "latinLower": return formatLatin(n, false) || String(n)
     case "ganada": return n >= 1 ? hangulOrdinal(n - 1) : String(n)
     case "circledGanada": return n >= 1 ? circledHangul(n - 1) : String(n)
-    case "jamo": return fromTable(n, JAMO)
-    case "circledJamo": return fromTable(n, CIRCLED_JAMO)
+    case "jamo": return tableOrDigits(n, JAMO)
+    case "circledJamo": return tableOrDigits(n, CIRCLED_JAMO)
     case "circledLatinUpper": return n >= 1 && n <= 26 ? String.fromCodePoint(0x24b6 + n - 1) : formatLatin(n, true) || String(n)
     case "circledLatinLower": return n >= 1 && n <= 26 ? String.fromCodePoint(0x24d0 + n - 1) : formatLatin(n, false) || String(n)
     case "hangulNum": return formatEastAsianNumber(n, HANGUL_DIGITS, HANGUL_UNITS, "영")
     case "hanjaNum": return formatEastAsianNumber(n, HANJA_DIGITS, HANJA_UNITS, "零")
-    case "circledHanjaNum": return cycle(n, CIRCLED_HANJA)
-    case "gapeul": return cycle(n, GAPEUL)
-    case "gapeulHanja": return cycle(n, GAPEUL_HANJA)
+    // 표 43 의 14 원 한자 숫자(㊀)·15 갑을병·16 甲乙丙. 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
+    case "circledHanjaNum": return cycleTable(n, CIRCLED_HANJA_DIGITS)
+    case "gapeul": return cycleTable(n, GAPEUL_HANGUL)
+    case "gapeulHanja": return cycleTable(n, GAPEUL_HANJA)
     case "fourSymbol": return fourSymbol(n)
     default: return String(n)
   }

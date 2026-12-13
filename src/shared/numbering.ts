@@ -79,6 +79,27 @@ export function nativeKoreanNumber(n: number): string {
   return NATIVE_TENS[Math.floor(n / 10)] + NATIVE_ONES[n % 10]
 }
 
+/** 원 한자 숫자 ㊀~㊉ (HWP 번호 모양 14·HWPX CIRCLED_IDEOGRAPH·DOCX ideographEnclosedCircle) */
+export const CIRCLED_HANJA_DIGITS = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
+/** 천간 한글 갑~계 (HWP 번호 모양 15·HWPX DECAGON_CIRCLE) */
+export const GAPEUL_HANGUL = "갑을병정무기경신임계"
+/** 천간 한자 甲~癸 (HWP 번호 모양 16·HWPX DECAGON_CIRCLE_HANJA·DOCX ideographTraditional·ODT "甲, 乙, 丙, ...") */
+export const GAPEUL_HANJA = "甲乙丙丁戊己庚辛壬癸"
+/** 지지 한자 子~亥 (DOCX ideographZodiac·ODT "子, 丑, 寅, ...") */
+export const ZODIAC_HANJA = "子丑寅卯辰巳午未申酉戌亥"
+
+/** 1-based n → 표 글자. 표를 다 쓰면 처음 글자로 돌아간다. 0 이하는 아라비아 숫자 */
+export function cycleTable(n: number, table: string): string {
+  const chars = [...table]
+  return n >= 1 ? chars[(n - 1) % chars.length] : String(n)
+}
+
+/** 1-based n → 표 글자. 표를 넘거나 0 이하면 아라비아 숫자 */
+export function tableOrDigits(n: number, table: string): string {
+  const chars = [...table]
+  return n >= 1 && n <= chars.length ? chars[n - 1] : String(n)
+}
+
 export const HANGUL_DIGITS = "영일이삼사오육칠팔구"
 export const HANJA_DIGITS = "零一二三四五六七八九"
 
