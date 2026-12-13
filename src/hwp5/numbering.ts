@@ -50,7 +50,7 @@ export class NumberingState {
 export type NumFmt =
   | "digit" | "circled" | "romanUpper" | "romanLower" | "latinUpper" | "latinLower"
   | "ganada" | "circledGanada" | "jamo" | "circledJamo" | "hangulNum" | "hanjaNum" | "circledLatinUpper" | "circledLatinLower"
-  | "circledHanjaNum" | "gapeul" | "gapeulHanja"
+  | "circledHanjaNum" | "gapeul" | "gapeulHanja" | "fourSymbol"
 
 /** HWP 표 43 (문단 머리 번호 형식 코드) → NumFmt */
 function headFormatToNumFmt(code: number): NumFmt {
@@ -71,6 +71,7 @@ function headFormatToNumFmt(code: number): NumFmt {
     case 14: return "circledHanjaNum"
     case 15: return "gapeul"
     case 16: return "gapeulHanja"
+    case 0x80: return "fourSymbol"
     default: return "digit"
   }
 }
@@ -86,6 +87,13 @@ const JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
 const CIRCLED_HANJA = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
 const GAPEUL = "갑을병정무기경신임계"
 const GAPEUL_HANJA = "甲乙丙丁戊己庚辛壬癸"
+
+// 표 134 의 0x80 "4가지 문자 차례로 반복" — 1 *, 2 †, 3 ‡, 4 §, 5 **, 6 †† … (네 개를 다 쓸 때마다 하나씩 겹친다)
+const FOUR_SYMBOLS = "*†‡§"
+
+function fourSymbol(n: number): string {
+  return n >= 1 ? FOUR_SYMBOLS[(n - 1) % 4].repeat(Math.floor((n - 1) / 4) + 1) : String(n)
+}
 
 function cycle(n: number, table: string): string {
   return n >= 1 ? table[(n - 1) % table.length] : String(n)
@@ -151,6 +159,7 @@ export function formatNumber(n: number, fmt: NumFmt): string {
     case "circledHanjaNum": return cycle(n, CIRCLED_HANJA)
     case "gapeul": return cycle(n, GAPEUL)
     case "gapeulHanja": return cycle(n, GAPEUL_HANJA)
+    case "fourSymbol": return fourSymbol(n)
     default: return String(n)
   }
 }
