@@ -321,16 +321,24 @@ export function gfmUrlHref(url: string): string {
   return /^www\./.test(url) ? "http://" + url : url
 }
 
-/** URL 후보 중 GFM 이 링크로 잡는 길이 — 끝의 ?!.,:*_~'" 와 짝 없는 ) 는 링크 밖 (HTML 로 링크를 낼 때 같은 경계) */
+/** URL 후보 중 GFM 이 링크로 잡는 길이 — 끝의 ?!.,:*_~'" 와 짝 없는 ) 는 링크 밖 (HTML 로 링크를 낼 때 같은 경계).
+ *  끝 ";" 도 밖이고, "&hl;" 처럼 & 와 영문자 뒤의 ";" 면 엔티티 꼴째 밖이다 (cmark-gfm autolink_delim) */
 export function gfmUrlEnd(url: string): number {
   let n = url.length
   // 괄호 수는 한 번만 센다: 끝 문자마다 앞부분을 나눠 세면 ")" 가 긴 꼬리에서 제곱 시간
   const opens = url.split("(").length - 1
   let closes = url.split(")").length - 1
-  for (let c = url[n - 1]; `?!.,:*_~'")`.includes(c); c = url[n - 1]) {
+  for (let c = url[n - 1]; `?!.,:*_~'");`.includes(c); c = url[n - 1]) {
     if (c === ")") {
       if (opens >= closes) break
       closes--
+    } else if (c === ";") {
+      let k = n - 2
+      while (k > 0 && /[A-Za-z]/.test(url[k])) k--
+      if (k < n - 2 && url[k] === "&") {
+        n = k
+        continue
+      }
     }
     n--
   }

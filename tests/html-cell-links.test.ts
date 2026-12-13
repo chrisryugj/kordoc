@@ -25,6 +25,14 @@ describe("htmlCellLinks", () => {
     assert.deepEqual(htmlCellInnerToLines(`<a href="http://www.iris.go.kr%29">www.iris.go.kr)</a>`).lines, ["[www.iris.go.kr)](http://www.iris.go.kr%29)"])
   })
 
+  it("URL 끝 ';' 와 엔티티 꼴 '&영문자;' 는 링크 밖 (cmark-gfm 자동 링크와 같다)", () => {
+    const t = "주소 https://a.kr/x; 와 www.a.kr/s?q=1&hl; 끝"
+    const out = htmlCellLinks(row(escapeHtmlCellText(t)))
+    assert.ok(out.includes(`주소 <a href="https://a.kr/x">https://a.kr/x</a>; 와 <a href="http://www.a.kr/s?q=1">www.a.kr/s?q=1</a>&amp;hl; 끝`), out)
+    const cell = out.match(/<td>칸<\/td><td>([\s\S]*)<\/td><\/tr>/)![1]
+    assert.deepEqual(htmlCellInnerToLines(cell).lines, [t])
+  })
+
   it("가장 안쪽 [텍스트](URL) 만 링크 — 바깥 [ 는 텍스트 (CommonMark 와 같다)", () => {
     const t = "온라인접수 [LH청약플러스 홈페이지([https://a.kr](https://a.kr/)) 또는 앱]"
     assert.ok(htmlCellLinks(row(escapeHtmlCellText(t))).includes(`온라인접수 [LH청약플러스 홈페이지(<a href="https://a.kr/">https://a.kr</a>) 또는 앱]`))
