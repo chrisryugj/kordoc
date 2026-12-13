@@ -36,9 +36,20 @@ const IDEOGRAPH_TABLES: Record<string, string> = {
   ideographEnclosedCircle: "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉",
 }
 
+// 가나 번호(aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각) — LibreOffice 가 Word 문서에서 읽는 표와 같고,
+// 표를 다 쓰면 처음으로 돌아간다(LibreOffice AIU·IROHA 의 bRecycleSymbol)
+const KANA_TABLES: Record<string, string> = {
+  aiueo: "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ",
+  aiueoFullWidth: "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン",
+  iroha: "ｲﾛﾊﾆﾎﾍﾄﾁﾘﾇﾙｦﾜｶﾖﾀﾚｿﾂﾈﾅﾗﾑｳヰﾉｵｸﾔﾏｹﾌｺｴﾃｱｻｷﾕﾒﾐｼヱﾋﾓｾｽﾝ",
+  irohaFullWidth: "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン",
+}
+
 function format(n: number, numFmt: string): string {
   const table = IDEOGRAPH_TABLES[numFmt]
   if (table) return n >= 1 && n <= table.length ? table[n - 1] : String(n)
+  const kana = KANA_TABLES[numFmt]
+  if (kana) return n >= 1 ? [...kana][(n - 1) % [...kana].length] : String(n)
   switch (numFmt) {
     case "decimalZero": return n < 10 ? `0${n}` : String(n)
     // ⑴~⒇ (U+2474~), ⒈~⒛ (U+2488~) — 20 을 넘으면 같은 모양의 괄호수·마침표수
