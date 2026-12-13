@@ -16,7 +16,8 @@
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
- * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 그림, 메모, 차트·OLE 개체.
+ * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로(pictures.ts).
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 그림 설명·채우기 그림, 메모, 차트·OLE 개체.
  *
  * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
  *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
@@ -31,6 +32,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
+import { OFFICE_ART_FOPT, pictureBlock, pictureStore, shapePib } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
@@ -71,6 +73,9 @@ interface SlideEntry {
 
 /** 도형 하나의 글 */
 interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[] }
+
+/** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib) */
+type Drawn = ShapeText | { pib: number }
 
 /** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호. bullet 이 undefined 면 물려받는다 */
 interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber }
@@ -486,14 +491,16 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
 
 /** 그림 그릇(Drawing → OfficeArtDgContainer → 그룹 OfficeArtSpgrContainer → 도형 OfficeArtSpContainer)을 그리는 순서대로 걸어 도형 글을 모은다.
  *  그룹 안의 그룹도 SpgrContainer 라 같은 걸음으로 들어간다 */
-function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number): ShapeText[] {
-  const out: ShapeText[] = []
+function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number): Drawn[] {
+  const out: Drawn[] = []
   let deep = false
   const walk = (rec: PptRecord, depth: number) => {
     if (depth > MAX_DEPTH) { deep = true; return }
     for (const child of children(ctx.stream, rec, ctx.budget)) {
       if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(child, depth + 1)
       else if (child.type === OFFICE_ART_SP_CONTAINER) {
+        const pib = shapePicture(ctx, child)
+        if (pib !== undefined) out.push({ pib })
         const shape = shapeText(ctx, child, outline)
         if (shape) out.push(shape)
       }
@@ -502,6 +509,19 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
   walk(drawing, 0)
   if (deep) ctx.warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽: 그룹이 ${MAX_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
   return out
+}
+
+/** 도형의 그림 번호:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면 */
+function shapePicture(ctx: Ctx, sp: PptRecord): number | undefined {
+  let pib: number | undefined
+  for (const rec of children(ctx.stream, sp, ctx.budget)) {
+    if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
+      if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return undefined
+    } else if (rec.type === OFFICE_ART_FOPT) {
+      pib = shapePib(ctx.stream, rec)
+    }
+  }
+  return pib
 }
 
 /** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
@@ -605,6 +625,7 @@ function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number
     if (!slideId || out.has(slideId)) continue
     const paras: Para[] = []
     for (const s of drawingTexts(ctx, drawing, [], 0)) {
+      if ("pib" in s) continue
       if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) paras.push(...paragraphs(s.text))
     }
     if (paras.length) out.set(slideId, paras)
@@ -653,6 +674,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const environment = children(stream, doc, ctx.budget).find(r => r.type === RT_ENVIRONMENT)
   const docStyles = environment ? textStyles(ctx, environment) : undefined
   const masterCache = new Map<number, TextStyles | undefined>()
+  // 그림: QR(qrCodes)은 images:false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, PPTX 와 같음)
+  const pictures = pictureStore(stream, doc, cfb.findStream("Pictures"), ctx.budget, options?.images !== false || options?.qrCodes === true)
 
   // 4~5. 슬라이드마다 도형 글 + 노트
   const blocks: IRBlock[] = []
@@ -678,15 +701,20 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
       continue
     }
     const drawing = kids.find(r => r.type === RT_DRAWING)
-    let shapes: ShapeText[]
+    let shapes: Drawn[]
     if (drawing) shapes = drawingTexts(ctx, drawing, entry.outline, page)
     else {
       // 슬라이드 레코드나 그림을 못 읽으면 슬라이드 목록의 개체 틀 글만이라도
       shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}) }))
-      if (shapes.some(s => s.text.trim())) warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 개체 틀 글만 냈습니다` })
+      if (entry.outline.some(o => o.text.trim())) warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 개체 틀 글만 냈습니다` })
     }
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
-    for (const s of shapes) pushShape(s, page, blocks, inherited)
+    for (const s of shapes) {
+      if ("pib" in s) {
+        const image = pictureBlock(pictures, s.pib, page, warnings)
+        if (image) blocks.push(image)
+      } else pushShape(s, page, blocks, inherited)
+    }
     const body = notes.get(entry.slideId)
     if (body) {
       const text = notesBody(body)
@@ -710,5 +738,6 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     metadata,
     outline: outline.length > 0 ? outline : undefined,
     warnings: warnings.length > 0 ? warnings : undefined,
+    images: pictures.images.length > 0 ? pictures.images : undefined,
   }
 }

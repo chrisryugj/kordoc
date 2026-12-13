@@ -7,10 +7,13 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import CFB from "cfb"
+import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
+import { parsePptDocument } from "../src/ppt/parser.js"
 
 // ─── 레코드 짜기 ─────────────────────────────────────
 
+const u16 = (...vs: number[]) => { const b = Buffer.alloc(2 * vs.length); vs.forEach((v, i) => b.writeUInt16LE(v & 0xffff, i * 2)); return b }
 const u32 = (...vs: number[]) => { const b = Buffer.alloc(4 * vs.length); vs.forEach((v, i) => b.writeUInt32LE(v >>> 0, i * 4)); return b }
 
 /** 레코드 머리(ver 4비트 + instance 12비트, type, len) + 데이터 */
@@ -43,10 +46,14 @@ interface Shape {
   style?: Buffer
   /** 도형 꼬리표 "___PPT9" 에 담을 StyleTextProp9Atom */
   prop9?: Buffer
+  /** 그림 도형: 주 속성표(OfficeArtFOPT)의 pib (BStore 1부터 센 번호) */
+  pib?: number
 }
 
 function shape(s: Shape): Buffer {
-  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, 1)]
+  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.pib !== undefined ? 75 : 1)]
+  // 속성표: 앞에 다른 속성(회전·선 색)을 두어 pib 를 찾아 읽는지 본다
+  if (s.pib !== undefined) kids.push(rec(0xf00b, Buffer.concat([u16(0x0004), u32(0), u16(0x01c0), u32(0x00ff00), u16(0x4104), u32(s.pib)]), 3, 3))
   const clientData: Buffer[] = []
   if (s.ph !== undefined) {
     const ph = Buffer.alloc(8); ph.writeInt32LE(0, 0); ph[4] = s.ph
@@ -70,7 +77,7 @@ interface Slide {
   hidden?: boolean
 }
 
-interface Built { doc: Buffer; user: Buffer }
+interface Built { doc: Buffer; user: Buffer; pictures?: Buffer }
 
 /**
  * 문서 스트림 짜기: [문서][슬라이드…][노트…][persist 표][편집]. persist 1 = 문서, 2.. = 슬라이드, 그 뒤 노트.
@@ -87,6 +94,10 @@ interface StreamOpts {
   docStyles?: Buffer[]
   /** 문서 꼬리표의 OutlineTextProps9Container 항목: 슬라이드 번호(0부터)·그 슬라이드의 글 번호·StyleTextProp9Atom */
   outline9?: { slide: number; index: number; prop9: Buffer }[]
+  /** 그림 저장소(OfficeArtBStoreContainer)의 rgfb: FBSE 나 BLIP 레코드들 */
+  bstore?: Buffer[]
+  /** "Pictures" 스트림 */
+  pictures?: Buffer
 }
 
 function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
@@ -109,7 +120,8 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const docAtom = rec(0x03e9, Buffer.alloc(40), 1)
   const environment = opts.docStyles ? [box(0x03f2, opts.docStyles)] : []
   const docInfo = opts.outline9 ? [box(0x07d0, [pp9Tags([box(0x0fae, opts.outline9.flatMap(o => [rec(0x0faf, u32(slideIds[o.slide], 1), 0, o.index), o.prop9]))])])] : []
-  const document = box(0x03e8, [docAtom, ...environment, ...docInfo, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
+  const drawingGroup = opts.bstore ? [box(0x040b, [box(0xf000, [box(0xf001, opts.bstore, opts.bstore.length)])])] : []
+  const document = box(0x03e8, [docAtom, ...environment, ...drawingGroup, ...docInfo, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
   const slideRec = (s: Slide, i: number) => {
     const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
@@ -147,13 +159,14 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   }
   const name = Buffer.from("kordoc", "latin1")
   const user = rec(0x0ff6, Buffer.concat([u32(0x14, 0xe391c05f, editAt), Buffer.from([name.length, 0, 0xf4, 0x03, 3, 0, 0, 0]), name, u32(8)]))
-  return { doc: Buffer.concat(parts), user }
+  return { doc: Buffer.concat(parts), user, ...(opts.pictures ? { pictures: opts.pictures } : {}) }
 }
 
 function pptFile(b: Built, opts: { noUser?: boolean; user?: Buffer } = {}): ArrayBuffer {
   const cfb = CFB.utils.cfb_new()
   CFB.utils.cfb_add(cfb, "/PowerPoint Document", b.doc)
   if (!opts.noUser) CFB.utils.cfb_add(cfb, "/Current User", opts.user ?? b.user)
+  if (b.pictures) CFB.utils.cfb_add(cfb, "/Pictures", b.pictures)
   const out = Buffer.from(CFB.write(cfb, { type: "buffer" }) as Uint8Array)
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)
 }
@@ -326,7 +339,6 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
 
 // ─── 글머리·수준 (StyleTextPropAtom·TextMasterStyleAtom) ───────────
 
-const u16 = (...vs: number[]) => { const b = Buffer.alloc(2 * vs.length); vs.forEach((v, i) => b.writeUInt16LE(v & 0xffff, i * 2)); return b }
 /** TextPFException:bullet 이 있으면 masks.hasBullet + bulletFlags.fHasBullet 만 */
 const pf = (bullet?: boolean) => bullet === undefined ? u32(0) : Buffer.concat([u32(0x1), u16(bullet ? 1 : 0)])
 /** 필드를 다 채운 pf:bulletFlags(hasBullet·bulletHasFont)·bulletChar·bulletFontRef·bulletSize·bulletColor·textAlignment·lineSpacing·spaceBefore·spaceAfter·
@@ -444,5 +456,106 @@ describe("PPT 자동 번호 (StyleTextProp9Atom)", () => {
       shapes: [shape({ text: [BODY, text], style: styleOf(text, [[0, true], [0, true]], [[3, 0], [3, 1]]), prop9: prop9([prop9Item([ANM_ARABIC_PAREN_BOTH, 1]), cut]) })],
     }])
     assert.equal(r.markdown, "(1) 하나\n- 둘")
+  })
+})
+
+// ─── 그림 (BStore · Pictures 스트림) ───────────────────
+
+const uid = (n: number) => Buffer.alloc(16, n)
+/** 비트맵 BLIP: UID 하나(recInstance 짝수) 또는 둘(홀수) + tag 1바이트 + 파일 데이터 */
+const bitmapBlip = (type: number, instance: number, data: Buffer) => rec(type, Buffer.concat([uid(1), ...(instance & 1 ? [uid(2)] : []), Buffer.from([0xff]), data]), 0, instance)
+/** EMF BLIP: UID + 34바이트 OfficeArtMetafileHeader(cbSize·rcBounds·ptSize·cbSave·압축·filter) + 데이터. cbSize 를 바꿔 풀린 크기 상한을 시험한다 */
+function emfBlip(raw: Buffer, opts: { deflate?: boolean; cbSize?: number } = {}): Buffer {
+  const body = opts.deflate === false ? raw : deflateSync(raw)
+  const header = Buffer.concat([u32(opts.cbSize ?? raw.length), Buffer.alloc(16), Buffer.alloc(8), u32(body.length), Buffer.from([opts.deflate === false ? 0xfe : 0x00, 0xfe])])
+  return rec(0xf01a, Buffer.concat([uid(3), header, body]), 0, 0x3d4)
+}
+/** FBSE: foDelay(Pictures 스트림 오프셋, 0xFFFFFFFF 면 이름 뒤 embeddedBlip) */
+function fbse(bt: number, foDelay: number, opts: { name?: string; embedded?: Buffer } = {}): Buffer {
+  const name = opts.name ? Buffer.from(opts.name + "\0", "utf16le") : Buffer.alloc(0)
+  const head = Buffer.concat([Buffer.from([bt, bt]), uid(9), u16(0xff), u32(opts.embedded?.length ?? 0, 1, foDelay), Buffer.from([0, name.length, 0, 0])])
+  return rec(0xf007, Buffer.concat([head, name, opts.embedded ?? Buffer.alloc(0)]), 2, bt)
+}
+// MSOBLIPTYPE
+const BT_EMF = 2, BT_JPEG = 5, BT_PNG = 6, BT_DIB = 7
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("가짜 PNG 본문")])
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("가짜 JPEG 본문")])
+const EMF = Buffer.concat([u32(1, 108), Buffer.alloc(32), Buffer.from(" EMF"), Buffer.alloc(200, 7)])
+/** 2×2 8비트 DIB: BITMAPINFOHEADER(40) + 색표 2칸(clrUsed 2) + 화소 4바이트씩 2줄 */
+const DIB = Buffer.concat([u32(40, 2, 2), u16(1, 8), u32(0, 8, 2835, 2835, 2, 0), u32(0x000000, 0xffffff), Buffer.from([0, 1, 0, 0, 1, 0, 0, 0])])
+
+describe("PPT 그림 (BStore·Pictures 스트림)", () => {
+  /** Pictures 스트림에 BLIP 들을 잇고, FBSE 가 그 오프셋을 가리킨다 */
+  function store(blips: [number, Buffer][]): Pick<StreamOpts, "bstore" | "pictures"> {
+    let at = 0
+    const bstore = blips.map(([bt, blip]) => { const f = fbse(bt, at); at += blip.length; return f })
+    return { bstore, pictures: Buffer.concat(blips.map(([, b]) => b)) }
+  }
+
+  it("그림 도형은 그리는 차례 그대로 image 블록, PNG·JPEG 바이트는 그대로, 같은 그림을 다시 쓰면 이름 하나", async () => {
+    const slides: Slide[] = [
+      { outline: [[TITLE, "구조도"]], shapes: [shape({ ph: PT_TITLE, ref: 0 }), shape({ pib: 2 }), shape({ text: [OTHER, "설명"] }), shape({ pib: 1 })] },
+      { shapes: [shape({ pib: 2 }), shape({ pib: 1, deleted: true })] },
+    ]
+    const r = await md(slides, undefined, store([[BT_PNG, bitmapBlip(0xf01e, 0x6e0, PNG)], [BT_JPEG, bitmapBlip(0xf01d, 0x46b, JPEG)]]))
+    assert.equal(r.markdown, "## 구조도\n\n\n![image](image_001.jpg)\n\n설명\n\n\n![image](image_002.png)\n\n\n![image](image_001.jpg)")
+    assert.deepEqual(r.blocks.filter(b => b.type === "image").map(b => [b.text, b.pageNumber]), [["image_001.jpg", 1], ["image_002.png", 1], ["image_001.jpg", 2]])
+    assert.deepEqual(r.images?.map(i => [i.filename, i.mimeType, Buffer.from(i.data).equals(i.filename.endsWith("jpg") ? JPEG : PNG)]), [["image_001.jpg", "image/jpeg", true], ["image_002.png", "image/png", true]])
+    assert.equal(r.warnings, undefined)
+    // images:false 면 블록만 내고 바이트는 없다(PPTX 와 같다)
+    const off = await md(slides, { images: false }, store([[BT_PNG, bitmapBlip(0xf01e, 0x6e0, PNG)], [BT_JPEG, bitmapBlip(0xf01d, 0x46b, JPEG)]]))
+    assert.equal(off.markdown, r.markdown)
+    assert.equal(off.images, undefined)
+  })
+
+  it("FBSE 안 embeddedBlip(이름 뒤)·DEFLATE 로 줄인 EMF 는 풀고, 머리 없는 DIB 에는 BMP 파일 머리를 붙인다", async () => {
+    const bstore = [fbse(BT_EMF, 0xffffffff, { name: "그림.emf", embedded: emfBlip(EMF) }), fbse(BT_DIB, 0xffffffff, { embedded: bitmapBlip(0xf01f, 0x7a8, DIB) })]
+    const built = buildStream([{ shapes: [shape({ pib: 1 }), shape({ pib: 2 })] }], { bstore })
+    const raw = await parsePptDocument(pptFile(built))
+    assert.deepEqual(raw.images?.map(i => [i.filename, i.mimeType]), [["image_001.emf", "image/emf"], ["image_002.bmp", "image/bmp"]])
+    assert.ok(Buffer.from(raw.images![0].data).equals(EMF))
+    const bmp = Buffer.from(raw.images![1].data)
+    // BITMAPFILEHEADER: "BM"·파일 크기·화소 시작 = 14 + 40 + 색표 2칸×4
+    assert.equal(bmp.toString("latin1", 0, 2), "BM")
+    assert.equal(bmp.readUInt32LE(2), 14 + DIB.length)
+    assert.equal(bmp.readUInt32LE(10), 14 + 40 + 8)
+    assert.ok(bmp.subarray(14).equals(DIB))
+  })
+
+  it("무압축 메타파일은 그대로, 읽을 수 없는 그림(없는 번호·스트림 밖 오프셋·풀린 크기가 cbSize 를 넘는 EMF)은 경고하고 건너뛴다", async () => {
+    const ok = emfBlip(EMF, { deflate: false })
+    const bomb = emfBlip(Buffer.alloc(100_000), { cbSize: 1000 })
+    const r = await md([{ shapes: [shape({ pib: 1 }), shape({ pib: 9 }), shape({ pib: 2 }), shape({ pib: 3 }), shape({ text: [OTHER, "끝"] })] }], undefined, {
+      bstore: [fbse(BT_EMF, 0), fbse(BT_PNG, 1 << 20), fbse(BT_EMF, ok.length)],
+      pictures: Buffer.concat([ok, bomb]),
+    })
+    assert.equal(r.markdown, "![image](image_001.emf)\n\n끝")
+    assert.ok(Buffer.from(r.images![0].data).equals(EMF))
+    const skipped = r.warnings?.filter(w => w.code === "SKIPPED_IMAGE" && w.message.startsWith("PPT")) ?? []
+    assert.deepEqual(skipped.map(w => w.message.match(/그림 (\d+)번/)?.[1]), ["9", "2", "3"])
+  })
+
+  it("깨진 그림 퍼징: 그림 저장소·Pictures 스트림을 바꾸고 자른 파일 300개가 예외 없이 빨리 끝난다", async () => {
+    const pictures = Buffer.concat([emfBlip(EMF), bitmapBlip(0xf01f, 0x7a8, DIB)])
+    const bstore = [fbse(BT_EMF, 0), fbse(BT_DIB, emfBlip(EMF).length), fbse(BT_PNG, 0xffffffff, { name: "a", embedded: bitmapBlip(0xf01e, 0x6e1, PNG) })]
+    const built = buildStream([{ shapes: [shape({ pib: 1 }), shape({ pib: 2 }), shape({ pib: 3 }), shape({ pib: 1 })] }], { bstore, pictures })
+    const good = Buffer.from(pptFile(built))
+    let seed = 777
+    const rand = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const docAt = good.indexOf(built.doc.subarray(0, 32)), picAt = good.indexOf(pictures.subarray(0, 32))
+    assert.ok(docAt > 0 && picAt > 0)
+    const t0 = Date.now()
+    for (let i = 0; i < 300; i++) {
+      const buf = Buffer.from(good)
+      for (let k = 0, n = 1 + rand(6); k < n; k++) {
+        if (rand(2)) buf[picAt + rand(pictures.length)] = rand(256)
+        else buf[docAt + rand(built.doc.length)] = rand(256)
+      }
+      const cut = i % 5 === 0 ? buf.subarray(0, 512 + rand(buf.length - 512)) : buf
+      const r = await parse(cut.buffer.slice(cut.byteOffset, cut.byteOffset + cut.byteLength))
+      assert.equal(typeof r.success, "boolean")
+    }
+    assert.ok(Date.now() - t0 < 20_000, `퍼징 ${Date.now() - t0}ms`)
   })
 })
