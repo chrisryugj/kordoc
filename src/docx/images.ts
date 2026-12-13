@@ -3,7 +3,7 @@
 import { escapeLiteralTags } from "../script-tags.js"
 import type JSZip from "jszip"
 import type { IRBlock, ParseWarning, ExtractedImage } from "../types.js"
-import { partExtension } from "../utils.js"
+import { isScriptedSvg, partExtension } from "../utils.js"
 import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -103,10 +103,12 @@ export async function buildImageMap(
         gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
         tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml",
       }
-      const filename = `image_${String(imgIdx).padStart(3, "0")}.${ext}`
+      // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(HWPX 와 같다): 이름도 .bin
+      const scripted = !!data && ext === "svg" && isScriptedSvg(data)
+      const filename = `image_${String(imgIdx).padStart(3, "0")}.${scripted ? "bin" : ext}`
       if (data) {
         // 미지 확장자를 image/png 로 단정하던 폴백 제거 — 매직바이트 실측 후 그래도 모르면 octet-stream (#70)
-        const mimeType = mimeMap[ext] ?? detectImageMime(data) ?? "application/octet-stream"
+        const mimeType = scripted ? "application/octet-stream" : mimeMap[ext] ?? detectImageMime(data) ?? "application/octet-stream"
         images.push({ filename, data, mimeType, source: imgPath })
       }
       imageMap.set(embedId, filename)

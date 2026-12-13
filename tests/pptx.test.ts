@@ -8,6 +8,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, parsePptx } from "../src/index.js"
+import { parsePptxDocument } from "../src/pptx/parser.js"
 
 const NS = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" `
   + `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" `
@@ -345,6 +346,19 @@ describe("PPTX 파서", () => {
     assert.equal(result.success, true)
     if (!result.success) return
     assert.deepEqual(result.blocks.filter(b => b.type === "image").map(b => [b.text, b.pageNumber]), [["image_001.svg", 1], ["image_002.png", 2]])
+  })
+
+  it("svgBlip 만 있는 그림도 스크립트·이벤트 속성이 든 SVG 는 image/svg+xml 로 내지 않는다(HWPX 와 같다)", async () => {
+    const ext = (id: string) => `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="${id}"/></a:ext></a:extLst>`
+    const pic = (id: string) => `<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip>${ext(id)}</a:blip></p:blipFill><p:spPr/></p:pic>`
+    const rels = `<Relationship Id="rIdA" Type="${REL}/image" Target="../media/a.svg"/><Relationship Id="rIdB" Type="${REL}/image" Target="../media/b.svg"/>`
+    const buffer = await createPptx([{ xml: slide(pic("rIdA") + pic("rIdB") + pic("rIdA")), rels }], { files: {
+      "ppt/media/a.svg": `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+      "ppt/media/b.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>`,
+    } })
+    const r = await parsePptxDocument(buffer)
+    assert.deepEqual(r.blocks.filter(b => b.type === "image").map(b => b.text), ["image_001.bin", "image_002.svg", "image_001.bin"])
+    assert.deepEqual(r.images?.map(i => [i.filename, i.mimeType]), [["image_001.bin", "application/octet-stream"], ["image_002.svg", "image/svg+xml"]])
   })
 
   it("차트·SmartArt 는 글을 읽지 않고 경고한다", async () => {
