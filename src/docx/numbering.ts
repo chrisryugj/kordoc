@@ -23,9 +23,22 @@ export interface LevelDef {
 const FMT: Record<string, NumFmt> = {
   upperRoman: "romanUpper", lowerRoman: "romanLower", upperLetter: "latinUpper", lowerLetter: "latinLower",
   ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
+  // 한자로 세는 형식(一·十·十一) — LibreOffice 도 Word 문서의 이 형식들을 같은 한자 숫자(NUMBER_LOWER_ZH)로 읽는다
+  chineseCounting: "hanjaNum", chineseCountingThousand: "hanjaNum", japaneseCounting: "hanjaNum",
+  taiwaneseCounting: "hanjaNum", taiwaneseCountingThousand: "hanjaNum", decimalEnclosedCircleChinese: "circled",
+}
+
+// ECMA-376 ST_NumberFormat: ideographTraditional = 천간(甲乙丙…), ideographZodiac = 지지(子丑寅…),
+// ideographEnclosedCircle = 원 안 한자 숫자(㊀㊁…). 표를 넘는 번호는 종전처럼 아라비아 숫자
+const IDEOGRAPH_TABLES: Record<string, string> = {
+  ideographTraditional: "甲乙丙丁戊己庚辛壬癸",
+  ideographZodiac: "子丑寅卯辰巳午未申酉戌亥",
+  ideographEnclosedCircle: "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉",
 }
 
 function format(n: number, numFmt: string): string {
+  const table = IDEOGRAPH_TABLES[numFmt]
+  if (table) return n >= 1 && n <= table.length ? table[n - 1] : String(n)
   switch (numFmt) {
     case "decimalZero": return n < 10 ? `0${n}` : String(n)
     // ⑴~⒇ (U+2474~), ⒈~⒛ (U+2488~) — 20 을 넘으면 같은 모양의 괄호수·마침표수

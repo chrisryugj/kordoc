@@ -37,6 +37,21 @@ describe("ListCounter", () => {
     assert.deepEqual(at(run("koreanCounting", "%1.", 12), 1, 9, 10, 11), ["일.", "구.", "십.", "십일."])
   })
 
+  it("formats ideographic Word number styles (甲乙丙, 子丑寅, ㊀, 一·十·十一) instead of falling back to 1", () => {
+    const run = (numFmt: string, count: number) => {
+      const c = new ListCounter(), lv = levels([numFmt, "%1."])
+      return Array.from({ length: count }, () => c.next("1", 0, lv))
+    }
+    const at = (labels: Array<string | null>, ...ns: number[]) => ns.map(n => labels[n - 1])
+    assert.deepEqual(at(run("ideographTraditional", 11), 1, 2, 10, 11), ["甲.", "乙.", "癸.", "11."])
+    assert.deepEqual(at(run("ideographZodiac", 13), 1, 3, 12, 13), ["子.", "寅.", "亥.", "13."])
+    assert.deepEqual(at(run("ideographEnclosedCircle", 11), 1, 10, 11), ["㊀.", "㊉.", "11."])
+    assert.deepEqual(at(run("decimalEnclosedCircleChinese", 3), 1, 3), ["①.", "③."])
+    for (const numFmt of ["chineseCounting", "chineseCountingThousand", "japaneseCounting", "taiwaneseCounting", "taiwaneseCountingThousand"]) {
+      assert.deepEqual(at(run(numFmt, 12), 1, 10, 12), ["一.", "十.", "十二."], numFmt)
+    }
+  })
+
   it("shares counters across numIds of one abstractNum; a startOverride num restarts on first use", () => {
     // kats: 첫 제목만 번호 28(=abstractNum 28, startOverride 1), 나머지 제목은 스타일 번호 20(같은 abstractNum) → 1·2·3 으로 잇는다
     const c = new ListCounter()
