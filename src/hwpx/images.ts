@@ -4,7 +4,7 @@
  */
 
 import type JSZip from "jszip"
-import { KordocError, isPathTraversal } from "../utils.js"
+import { KordocError, isPathTraversal, isScriptedSvg } from "../utils.js"
 import type { ExtractedImage, IRBlock, IRCell, ParseWarning } from "../types.js"
 import { MAX_DECOMPRESS_SIZE, MAX_XML_DEPTH, readZipEntry } from "./parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
@@ -124,7 +124,7 @@ export async function extractImagesFromZip(
           const ext = path.includes(".") ? (path.split(".").pop() || "png") : "png"
           // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내보내지 않는다 — 추출 파일을 브라우저로 열면 그 스크립트가 돈다
           const extMime = imageExtToMime(ext)
-          const mimeType = extMime === "image/svg+xml" && /<script|\son[a-z]+\s*=|javascript:|<foreignObject/i.test(Buffer.from(data).toString("utf8")) ? "application/octet-stream" : extMime
+          const mimeType = extMime === "image/svg+xml" && isScriptedSvg(data) ? "application/octet-stream" : extMime
           imageIndex++
           const filename = `image_${String(imageIndex).padStart(3, "0")}.${mimeToExt(mimeType)}`
 

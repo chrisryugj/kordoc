@@ -3,6 +3,7 @@
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type { ParseWarning } from "../types.js"
 import { stripDtd } from "../utils.js"
+import { childrenByLocalName, findChildByLocalName } from "../shared/xml.js"
 
 // ─── XML 헬퍼 ──────────────────────────────────────────
 
@@ -136,6 +137,22 @@ export function getAttr(el: Element, localName: string): string | null {
   for (let i = 0; i < attrs.length; i++) {
     const attr = attrs[i]
     if (attr.localName === localName || attr.name === localName) return attr.value
+  }
+  return null
+}
+
+/** 그림 a:blip 이 가리키는 그림 관계 id (r:embed). a:blip 에 없으면 확장 a:extLst > a:ext > asvg:svgBlip 의 r:embed:
+ *  SVG 그림은 a:blip 의 r:embed 에 대신 그림(PNG)을 두고 svgBlip 에 SVG 를 두는데([MS-ODRAWXML] 의 Office 2016 SVG 확장 svgBlip),
+ *  대신 그림 없이 svgBlip 만 있는 파일도 있다(실측). 대신 그림이 있으면 종전처럼 그것을 쓴다. DOCX·PPTX 가 같이 쓴다 */
+export function blipEmbedId(blip: Element): string | null {
+  const own = getAttr(blip, "embed")
+  if (own) return own
+  const extLst = findChildByLocalName(blip, "extLst")
+  if (!extLst) return null
+  for (const ext of childrenByLocalName(extLst, "ext")) {
+    const svg = findChildByLocalName(ext, "svgBlip")
+    const id = svg ? getAttr(svg, "embed") : null
+    if (id) return id
   }
   return null
 }

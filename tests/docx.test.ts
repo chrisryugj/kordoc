@@ -8,6 +8,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, detectZipFormat } from "../src/index.js"
+import { parseDocxDocument } from "../src/docx/parser.js"
 
 /** 최소 DOCX 파일 생성 */
 async function createDocx(bodyXml: string, opts?: {
@@ -731,6 +732,37 @@ describe("DOCX 과학 문서 보충자료 (#104·#105·#107·#108)", () => {
     assert.equal(on.success, false)
     if (on.success) return
     assert.ok(on.error.includes("그림·개체 파트가 101.0MB"), on.error)
+  })
+})
+
+describe("DOCX SVG 그림", () => {
+  it("a:blip 에 r:embed 가 없으면 확장의 asvg:svgBlip r:embed 로 읽고, 대신 그림(PNG)이 있으면 종전처럼 그것", async () => {
+    const SVG_EXT = `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/></a:ext></a:extLst>`
+    const pic = (blip: string) => `<w:p><w:r><w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData>${blip}</a:graphicData></a:graphic></w:drawing></w:r></w:p>`
+    const IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    const zip = await JSZip.loadAsync(await createDocx(`${pic(`<a:blip>${SVG_EXT}</a:blip>`)}<w:p><w:r><w:t>사이</w:t></w:r></w:p>${pic(`<a:blip r:embed="rIdImg">${SVG_EXT}</a:blip>`)}`, {
+      relationships: `<Relationship Id="rIdSvg" Type="${IMG}" Target="media/image1.svg"/><Relationship Id="rIdImg" Type="${IMG}" Target="media/image2.png"/>`,
+    }))
+    zip.file("word/media/image1.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>`)
+    zip.file("word/media/image2.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    const r = await parse(await zip.generateAsync({ type: "arraybuffer" }), { images: false })
+    assert.equal(r.success, true)
+    if (!r.success) return
+    assert.deepEqual(r.blocks.map(b => [b.type, b.text]), [["image", "image_001.svg"], ["paragraph", "사이"], ["image", "image_002.png"]])
+  })
+
+  it("svgBlip 만 있는 그림도 스크립트·이벤트 속성이 든 SVG 는 image/svg+xml 로 내지 않는다(HWPX 와 같다)", async () => {
+    const ext = (id: string) => `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="${id}"/></a:ext></a:extLst>`
+    const pic = (id: string) => `<w:p><w:r><w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><a:blip>${ext(id)}</a:blip></a:graphicData></a:graphic></w:drawing></w:r></w:p>`
+    const IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    const zip = await JSZip.loadAsync(await createDocx(pic("rIdA") + pic("rIdB"), {
+      relationships: `<Relationship Id="rIdA" Type="${IMG}" Target="media/a.svg"/><Relationship Id="rIdB" Type="${IMG}" Target="media/b.svg"/>`,
+    }))
+    zip.file("word/media/a.svg", `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`)
+    zip.file("word/media/b.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>`)
+    const r = await parseDocxDocument(await zip.generateAsync({ type: "arraybuffer" }))
+    assert.deepEqual(r.blocks.filter(b => b.type === "image").map(b => b.text), ["image_001.bin", "image_002.svg"])
+    assert.deepEqual(r.images?.map(i => [i.filename, i.mimeType]), [["image_001.bin", "application/octet-stream"], ["image_002.svg", "image/svg+xml"]])
   })
 })
 

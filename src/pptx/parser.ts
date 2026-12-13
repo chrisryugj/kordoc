@@ -13,7 +13,7 @@ import type {
   CellContext, IRBlock, DocumentMetadata, InternalParseResult,
   ParseOptions, ParseWarning, ExtractedImage, MemoNote,
 } from "../types.js"
-import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel } from "../utils.js"
+import { KordocError, partExtension, precheckZipSize, unzipLimitBytes, stripDtd, sanitizeHref, escapeLinkLabel, isScriptedSvg } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
@@ -23,6 +23,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
+import { blipEmbedId } from "../docx/xml.js"
 import { mathSpan } from "../math-span.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
@@ -418,7 +419,7 @@ interface SlideContext {
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
   const blip = findPath(pic, "blipFill", "blip")
-  const embed = blip ? getAttr(blip, "embed") : null
+  const embed = blip ? blipEmbedId(blip) : null
   const rel = embed ? ctx.rels.get(embed) : undefined
   if (!rel || !rel.type.endsWith(REL_IMAGE)) return null
   let filename = ctx.imageNames.get(rel.target)
@@ -436,7 +437,10 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
       // 삼항 안 await 는 CJS 빌드(sucrase)가 못 읽는다 — if 로
       if (ctx.options?.images !== false || ctx.options?.qrCodes) {
         const data = await readZipEntry(file, "uint8array")
-        ctx.images.push({ filename, data, mimeType: IMAGE_MIME[ext] ?? detectImageMime(data) ?? "application/octet-stream", source: rel.target })
+        // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(HWPX 와 같다): 이름도 .bin
+        const scripted = ext === "svg" && isScriptedSvg(data)
+        if (scripted) filename = filename.replace(/\.svg$/, ".bin")
+        ctx.images.push({ filename, data, mimeType: scripted ? "application/octet-stream" : IMAGE_MIME[ext] ?? detectImageMime(data) ?? "application/octet-stream", source: rel.target })
       }
     } catch (err) {
       ctx.warnings.push({

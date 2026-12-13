@@ -18,7 +18,7 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
-import { effectiveChildElements, findElements, getAttr, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, effectiveChildElements, findElements, getAttr, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, parseParagraph, parseTable } from "./blocks.js"
@@ -303,7 +303,7 @@ export async function parseDocxDocument(
     if (breaks) {
       page += breaks.leading
       for (const blip of breaks.imageBreaks.keys()) {
-        const embedId = getAttr(blip, "embed") ?? getAttr(blip, "id")
+        const embedId = blipEmbedId(blip) ?? getAttr(blip, "id")
         if (embedId && !imagePages.has(embedId)) imagePages.set(embedId, pageOf!(blip))
       }
     }
@@ -356,7 +356,7 @@ export async function parseDocxDocument(
   const trailingAlt = new Map<string, string>()
   if (withAlt && linkedImages.size < imageMap.size) {
     for (const blip of findElements(doc.documentElement, "blip")) {
-      const embedId = getAttr(blip, "embed")
+      const embedId = blipEmbedId(blip)
       if (!embedId || linkedImages.has(embedId) || trailingAlt.has(embedId)) continue
       const alt = imageAltOf(blip)
       if (alt) trailingAlt.set(embedId, alt)

@@ -3,14 +3,14 @@
 import { escapeLiteralTags } from "../script-tags.js"
 import type JSZip from "jszip"
 import type { IRBlock, ParseWarning, ExtractedImage } from "../types.js"
-import { partExtension } from "../utils.js"
+import { isScriptedSvg, partExtension } from "../utils.js"
 import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
-import { effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
+import { blipEmbedId, effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
@@ -61,7 +61,7 @@ export async function buildImageMap(
   // mc:Fallback 안 imagedata는 Choice(drawing) blip과 같은 내용의 사본이라 제외한다.
   const imageRefs: string[] = []
   for (const blip of findElements(doc.documentElement, "blip")) {
-    const embedId = getAttr(blip, "embed")
+    const embedId = blipEmbedId(blip)
     if (embedId) imageRefs.push(embedId)
   }
   for (const imagedata of collectNonFallbackImagedata(doc.documentElement)) {
@@ -103,10 +103,12 @@ export async function buildImageMap(
         gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
         tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml",
       }
-      const filename = `image_${String(imgIdx).padStart(3, "0")}.${ext}`
+      // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(HWPX 와 같다): 이름도 .bin
+      const scripted = !!data && ext === "svg" && isScriptedSvg(data)
+      const filename = `image_${String(imgIdx).padStart(3, "0")}.${scripted ? "bin" : ext}`
       if (data) {
         // 미지 확장자를 image/png 로 단정하던 폴백 제거 — 매직바이트 실측 후 그래도 모르면 octet-stream (#70)
-        const mimeType = mimeMap[ext] ?? detectImageMime(data) ?? "application/octet-stream"
+        const mimeType = scripted ? "application/octet-stream" : mimeMap[ext] ?? detectImageMime(data) ?? "application/octet-stream"
         images.push({ filename, data, mimeType, source: imgPath })
       }
       imageMap.set(embedId, filename)
@@ -176,8 +178,8 @@ export function emitParagraphImages(
   withAlt = false,
 ): void {
   for (const blip of collectParagraphBlips(p)) {
-    // a:blip은 r:embed, v:imagedata는 r:id
-    const embedId = getAttr(blip, "embed") ?? getAttr(blip, "id")
+    // a:blip은 r:embed(없으면 svgBlip 의 r:embed), v:imagedata는 r:id
+    const embedId = blipEmbedId(blip) ?? getAttr(blip, "id")
     if (!embedId) continue
     const filename = imageMap.get(embedId)
     if (!filename) continue

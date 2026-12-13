@@ -225,6 +225,11 @@ export function sanitizeHref(href: string): string | null {
   return trimmed.replace(/[()<>"'`]/g, c => HREF_ESCAPE[c]).replace(/\s/g, c => encodeURIComponent(c))
 }
 
+/** 스크립트·이벤트 속성이 든 SVG 인가. 그런 SVG 는 그림(image/svg+xml)으로 내보내지 않는다: 추출 파일을 브라우저로 열면 그 스크립트가 돈다 */
+export function isScriptedSvg(data: Uint8Array): boolean {
+  return /<script|\son[a-z]+\s*=|javascript:|<foreignObject/i.test(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8"))
+}
+
 /** 마크다운 링크 라벨의 [·] → 문자 참조 &#91;·&#93;: 라벨 안 "]" 가 링크를 일찍 닫고("[a]b](주소)"), "[" 가 안쪽 링크처럼 읽혔다.
  *  파서가 "[라벨](주소)" 를 만드는 모든 자리가 이 함수를 쓴다 (memo-notes unmark·html-cell-links 가 되푼다) */
 export function escapeLinkLabel(label: string): string {
