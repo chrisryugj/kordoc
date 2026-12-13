@@ -131,7 +131,22 @@ export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 
           const info = hayroFontInfo(doc, key)
           const differences: string[] = []
           if (info) for (const [c, n] of info.differences) differences[c] = n
-          fontObjs.set(key, info ? { name: info.name, differences, data: hayroFontData(doc.fontFile(key)) } : null)
+          if (!info) fontObjs.set(key, null)
+          else {
+            let dataLoaded = false
+            let dataValue: Uint8Array | undefined
+            fontObjs.set(key, {
+              name: info.name,
+              differences,
+              get data() {
+                if (!dataLoaded) {
+                  dataLoaded = true
+                  dataValue = hayroFontData(doc.fontFile(key))
+                }
+                return dataValue
+              },
+            })
+          }
         } catch { fontObjs.set(key, null) }
       }
       return fontObjs.get(key)

@@ -47,13 +47,25 @@ pub extern "C" fn bytes_len() -> usize { state().2.len() }
 /// 입력 바이트(alloc 으로 받은 자리, 소유권을 넘긴다)로 문서를 연다 — 0 성공, 1 읽을 수 없음, 2 암호 필요, 3 그 밖의 암호화 오류
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub unsafe extern "C" fn open(p: *mut u8, len: usize) -> i32 {
+    let (d, f, b) = state();
+    *d = None;
+    *f = Vec::new();
+    *b = Vec::new();
     let data = Vec::from_raw_parts(p, len, len);
     match Doc::new(data) {
-        Ok(d) => { *state().0 = Some(d); 0 }
+        Ok(doc) => { *d = Some(doc); 0 }
         Err(hayro_syntax::LoadPdfError::Invalid) => 1,
         Err(hayro_syntax::LoadPdfError::Decryption(hayro_syntax::DecryptionError::PasswordProtected)) => 2,
         Err(_) => 3,
     }
+}
+
+#[cfg_attr(target_family = "wasm", no_mangle)]
+pub extern "C" fn close() {
+    let (d, f, b) = state();
+    *d = None;
+    *f = Vec::new();
+    *b = Vec::new();
 }
 
 #[cfg_attr(target_family = "wasm", no_mangle)]
@@ -101,8 +113,24 @@ pub unsafe extern "C" fn font_file(p: *const u8, len: usize) -> i32 { let v = do
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub unsafe extern "C" fn image(p: *const u8, len: usize) -> i32 {
     let Some(d) = doc() else { return 0 };
-    match d.image(arg(p, len)) {
+    match d.image(arg(p, len), true) {
         Some((w, h, kind, data)) => { put_bytes(data); put_f64(vec![w as f64, h as f64, kind as f64]) }
+        None => put_f64(Vec::new()),
+    }
+}
+#[cfg_attr(target_family = "wasm", no_mangle)]
+pub unsafe extern "C" fn image_single(p: *const u8, len: usize) -> i32 {
+    let Some(d) = doc() else { return 0 };
+    match d.image(arg(p, len), false) {
+        Some((w, h, kind, data)) => { put_bytes(data); put_f64(vec![w as f64, h as f64, kind as f64]) }
+        None => put_f64(Vec::new()),
+    }
+}
+#[cfg_attr(target_family = "wasm", no_mangle)]
+pub unsafe extern "C" fn image_digest(p: *const u8, len: usize) -> i32 {
+    let Some(d) = doc() else { return 0 };
+    match d.image_digest(arg(p, len)) {
+        Some((w, h, digest)) => { put_bytes(digest.into_bytes()); put_f64(vec![w as f64, h as f64]) }
         None => put_f64(Vec::new()),
     }
 }

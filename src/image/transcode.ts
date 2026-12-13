@@ -9,10 +9,12 @@
  */
 
 import { promisify } from "node:util"
+import * as zlib from "node:zlib"
 import { deflate, deflateSync } from "node:zlib"
 import type { ParseWarning } from "../types.js"
 
 const deflateAsync = promisify(deflate)
+const nativeCrc32 = (zlib as unknown as { crc32?: (data: Uint8Array, value?: number) => number }).crc32
 
 // ─── CRC32 (PNG 청크용) ──────────────────────────────
 
@@ -28,9 +30,9 @@ const CRC_TABLE = (() => {
   return table
 })()
 
-/** 표준 PNG CRC32 (다항식 0xEDB88320) */
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff
+function crc32(bytes: Uint8Array, seed?: number): number {
+  if (nativeCrc32) return nativeCrc32(bytes, seed) >>> 0
+  let c = seed !== undefined ? (seed ^ 0xffffffff) : 0xffffffff
   for (let i = 0; i < bytes.length; i++) {
     c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
   }
@@ -267,22 +269,18 @@ function decodeRle(b: Uint8Array, start: number, four: boolean, width: number, h
 // ─── PNG 인코드 (8bit RGBA, color type 6) ────────────
 
 const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+const TYPE_IHDR = Uint8Array.of(0x49, 0x48, 0x44, 0x52)
+const TYPE_IDAT = Uint8Array.of(0x49, 0x44, 0x41, 0x54)
+const TYPE_IEND = Uint8Array.of(0x49, 0x45, 0x4e, 0x44)
+const EMPTY_BYTES = new Uint8Array(0)
 
-/** [4B 길이][4B 타입][데이터][4B CRC] 청크 조립. CRC 는 (타입+데이터) 기준. */
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const body = new Uint8Array(4 + data.length)
-  body[0] = type.charCodeAt(0)
-  body[1] = type.charCodeAt(1)
-  body[2] = type.charCodeAt(2)
-  body[3] = type.charCodeAt(3)
-  body.set(data, 4)
-
-  const out = new Uint8Array(8 + data.length + 4)
-  const dv = new DataView(out.buffer)
-  dv.setUint32(0, data.length, false) // 길이(데이터만, big-endian)
-  out.set(body, 4)
-  dv.setUint32(8 + data.length, crc32(body), false)
-  return out
+function writeChunk(out: Uint8Array, dv: DataView, offset: number, type: Uint8Array, data: Uint8Array): number {
+  dv.setUint32(offset, data.length, false)
+  out.set(type, offset + 4)
+  if (data.length > 0) out.set(data, offset + 8)
+  const crc = crc32(data, crc32(type))
+  dv.setUint32(offset + 8 + data.length, crc, false)
+  return offset + 12 + data.length
 }
 
 /** 8bit RGBA 픽셀 버퍼 → PNG (PDF 이미지 XObject 추출에서도 사용) */
@@ -321,7 +319,6 @@ function pngScanlines(width: number, height: number, pixels: Uint8Array | Uint8C
 }
 
 function assemblePng(width: number, height: number, idat: Uint8Array): Uint8Array {
-  // IHDR: width, height, bit depth 8, color type 6(RGBA), compression 0, filter 0, interlace 0
   const ihdr = new Uint8Array(13)
   const iv = new DataView(ihdr.buffer)
   iv.setUint32(0, width, false)
@@ -329,16 +326,13 @@ function assemblePng(width: number, height: number, idat: Uint8Array): Uint8Arra
   ihdr[8] = 8
   ihdr[9] = 6
 
-  const ihdrChunk = chunk("IHDR", ihdr)
-  const idatChunk = chunk("IDAT", idat)
-  const iendChunk = chunk("IEND", new Uint8Array(0))
-
-  const out = new Uint8Array(PNG_SIGNATURE.length + ihdrChunk.length + idatChunk.length + iendChunk.length)
+  const out = new Uint8Array(PNG_SIGNATURE.length + (12 + 13) + (12 + idat.length) + 12)
+  const dv = new DataView(out.buffer)
   let o = 0
   out.set(PNG_SIGNATURE, o); o += PNG_SIGNATURE.length
-  out.set(ihdrChunk, o); o += ihdrChunk.length
-  out.set(idatChunk, o); o += idatChunk.length
-  out.set(iendChunk, o)
+  o = writeChunk(out, dv, o, TYPE_IHDR, ihdr)
+  o = writeChunk(out, dv, o, TYPE_IDAT, idat)
+  writeChunk(out, dv, o, TYPE_IEND, EMPTY_BYTES)
   return out
 }
 

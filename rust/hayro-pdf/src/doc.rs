@@ -12,13 +12,104 @@ use hayro_syntax::object::stream::decode_limit_hits;
 use hayro_syntax::page::Page;
 use std::rc::Rc;
 use hayro_syntax::Pdf;
-use hayro_syntax::object::{Array, Dict, Name, Number, Object, Stream};
+use hayro_syntax::object::{Array, Dict, Name, Number, Object, ObjectIdentifier, Stream};
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 
 /// 글꼴 정보(JSON)와 TrueType 글꼴 파일 — 문서 전체에서 글꼴 사전 객체마다 한 번
-pub struct FontEntry { pub info: String, pub file: Vec<u8> }
+pub struct FontEntry { pub info: String, pub file_oid: Option<ObjectIdentifier>, pub inline_file: Vec<u8> }
 /// 디코딩한 작은 그림 — pdfjs ImageKind(2 RGB, 3 RGBA)와 화소
 pub struct ImageEntry { pub width: u32, pub height: u32, pub kind: u8, pub data: Vec<u8> }
+#[derive(Clone, Copy)]
+pub struct ImageDigest { pub width: u32, pub height: u32, pub hash_lo: u64, pub hash_hi: u64 }
+
+struct Digest128 { a: u64, b: u64 }
+
+impl Digest128 {
+    fn new() -> Self { Self { a: 0xcbf29ce484222325, b: 0x84222325cbf29ce4 } }
+    fn byte(&mut self, v: u8) {
+        self.a = (self.a ^ v as u64).wrapping_mul(0x100000001b3);
+        self.b = (self.b ^ (v as u64).wrapping_add(0x9e)).wrapping_mul(0x100000001b3).rotate_left(7);
+    }
+    fn update(&mut self, data: &[u8]) {
+        self.u64(data.len() as u64);
+        let mut chunks = data.chunks_exact(8);
+        for c in &mut chunks {
+            let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+            self.a = (self.a ^ w).wrapping_mul(0x100000001b3);
+            self.b = (self.b ^ w.rotate_left(31)).wrapping_mul(0x9e3779b97f4a7c15).rotate_left(13);
+        }
+        for &v in chunks.remainder() { self.byte(v); }
+    }
+    fn u32(&mut self, v: u32) { self.update(&v.to_le_bytes()); }
+    fn u64(&mut self, v: u64) {
+        self.a = (self.a ^ v).wrapping_mul(0x100000001b3);
+        self.b = (self.b ^ v.rotate_left(29)).wrapping_mul(0x9e3779b97f4a7c15).rotate_left(11);
+    }
+}
+
+fn hash_dict_key(h: &mut Digest128, d: &Dict<'_>, key: &[u8]) {
+    h.update(key);
+    match d.get::<Object<'_>>(key) {
+        Some(Object::Name(n)) => { h.byte(1); h.update(n.as_ref()); }
+        Some(Object::Number(n)) => { h.byte(2); h.update(&n.as_f64().to_le_bytes()); }
+        Some(Object::Boolean(b)) => { h.byte(3); h.byte(b as u8); }
+        Some(Object::Array(a)) => {
+            h.byte(4);
+            for o in a.iter::<Object<'_>>() {
+                match o {
+                    Object::Name(n) => { h.byte(1); h.update(n.as_ref()); }
+                    Object::Number(n) => { h.byte(2); h.update(&n.as_f64().to_le_bytes()); }
+                    Object::Stream(s) => { h.byte(5); h.update(&s.raw_data()); }
+                    Object::String(s) => { h.byte(6); h.update(s.as_bytes()); }
+                    _ => h.byte(7),
+                }
+            }
+        }
+        Some(Object::Stream(s)) => { h.byte(5); h.update(&s.raw_data()); }
+        Some(_) => h.byte(8),
+        None => h.byte(0),
+    }
+}
+
+fn stream_image_digest(stream: &Stream<'_>, iw: u32, ih: u32) -> Option<ImageDigest> {
+    if iw == 0 || ih == 0 || (iw as f64) * (ih as f64) > 36_000_000.0 { return None }
+    let dict = stream.dict();
+    let smask = dict.get::<Stream<'_>>(b"SMask");
+    let (w, h, mw_out, mh_out) = match &smask {
+        Some(sm) => {
+            let mw = sm.dict().get::<f64>(b"Width").unwrap_or(0.0);
+            let mh = sm.dict().get::<f64>(b"Height").unwrap_or(0.0);
+            if mw * mh > 36_000_000.0 { return None }
+            if mw > 0.0 && mh > 0.0 {
+                let (mwu, mhu) = (mw as u32, mh as u32);
+                let (ow, oh) = (iw.max(mwu), ih.max(mhu));
+                if (ow as f64) * (oh as f64) > 36_000_000.0
+                    || ow as u64 * oh as u64 > 4 * (iw as u64 * ih as u64 + mwu as u64 * mhu as u64)
+                {
+                    return None
+                }
+                (ow, oh, mwu, mhu)
+            } else {
+                (iw, ih, 0, 0)
+            }
+        }
+        None => (iw, ih, 0, 0),
+    };
+    let mut d = Digest128::new();
+    d.u32(w); d.u32(h); d.u32(iw); d.u32(ih); d.u32(mw_out); d.u32(mh_out);
+    for key in [b"BitsPerComponent".as_ref(), b"ColorSpace", b"Filter", b"Decode", b"DecodeParms", b"ImageMask"] {
+        hash_dict_key(&mut d, dict, key);
+    }
+    d.update(&stream.raw_data());
+    if let Some(sm) = &smask {
+        for key in [b"BitsPerComponent".as_ref(), b"Filter", b"Decode", b"DecodeParms"] {
+            hash_dict_key(&mut d, sm.dict(), key);
+        }
+        d.update(&sm.raw_data());
+    }
+    Some(ImageDigest { width: w, height: h, hash_lo: d.a, hash_hi: d.b })
+}
 
 fn json_str(v: &str) -> String {
     let mut o = String::from("\"");
@@ -62,15 +153,21 @@ fn font_entry(fd: &Dict<'_>) -> FontEntry {
         let family = CidFamily::from_registry_ordering(&field(b"Registry"), &field(b"Ordering"));
         if let Some(cmap) = family.ucs2_cmap().and_then(load_embedded).and_then(|d| CMap::parse(d, load_embedded)) { fill(&mut tu, &cmap, 0xffff) }
     }
-    // TrueType 글꼴 파일(FontFile2) — 복합 글꼴은 자손 글꼴의 서술자
-    let file = desc_font.as_ref().and_then(|d| d.get::<Dict<'_>>(b"FontDescriptor")).and_then(|fdesc| fdesc.get::<Stream<'_>>(b"FontFile2")).and_then(|s| s.decoded().ok()).map(|c| c.to_vec()).unwrap_or_default();
+    let (file_oid, inline_file) = match desc_font.as_ref().and_then(|d| d.get::<Dict<'_>>(b"FontDescriptor")).and_then(|fdesc| fdesc.get::<Stream<'_>>(b"FontFile2")) {
+        Some(s) => {
+            let oid = s.obj_id();
+            if oid.obj_number > 0 { (Some(oid), Vec::new()) }
+            else { (None, s.decoded().ok().map(|c| c.to_vec()).unwrap_or_default()) }
+        }
+        None => (None, Vec::new()),
+    };
     let mut info = format!("{{\"name\":{},\"subtype\":{},\"composite\":{},\"differences\":[", json_str(&base), json_str(&subtype), composite);
     for (k, (c, n)) in diffs.iter().enumerate() { if k > 0 { info.push(',') } info.push_str(&format!("[{},{}]", c, json_str(n))) }
     info.push_str("],\"toUnicode\":[");
     for (k, (c, u)) in tu.iter().enumerate() { if k > 0 { info.push(',') } info.push_str(&format!("[{},{}]", c, json_str(u))) }
     info.push_str("]}");
     let _ = Number::ZERO;
-    FontEntry { info, file }
+    FontEntry { info, file_oid, inline_file }
 }
 
 pub const GLYPH: f64 = 1.0;
@@ -101,7 +198,7 @@ pub const LINE_WIDTH: f64 = 28.0;
 /// [CTM, a, b, c, d, e, f] — 소비 쪽 CTM 에 곱할 행렬
 pub const CTM: f64 = 29.0;
 
-struct Events<'f, 'a> { fonts: &'f mut HashMap<String, FontEntry>, image_pages: &'f mut HashMap<String, usize>, page: usize, inline_n: usize, buf: Vec<f64>, strs: Vec<String>, last_fill: Option<(usize, f64, f64)>,
+struct Events<'f, 'a> { fonts: &'f mut HashMap<String, FontEntry>, image_pages: &'f mut HashMap<String, usize>, image_objs: &'f mut HashMap<String, (ObjectIdentifier, u32, u32)>, image_digests: &'f mut HashMap<String, Option<ImageDigest>>, page: usize, inline_n: usize, buf: Vec<f64>, strs: Vec<String>, last_fill: Option<(usize, f64, f64)>,
     /// 방금 낸 채움 경로 사건의 끝 자리 — 바로 뒤에 딸린 긋기(B)가 오면 한 연산(fillStroke)으로 묶게 표시한다
     fill_end: usize,
     /// 이미 내용을 낸 소프트 마스크 — pdfjs 는 같은 ExtGState 를 다시 써도 한 번만 낸다
@@ -173,7 +270,7 @@ fn decode_raster(r: &hayro_interpret::RasterImage<'_>) -> Option<ImageEntry> {
 
 /// 그림만 디코딩하는 Device — kordoc 이 그림을 요청할 때 그 쪽을 다시 해석한다
 /// 물은 그림(want)은 늘 디코딩하고, 같은 쪽의 다른 그림은 IMAGE_BUDGET 안에서만 미리 디코딩한다 — 넘친 그림(skipped)은 물을 때 다시 해석한다
-struct Decoder<'f> { images: &'f HashMap<String, ImageEntry>, got: HashMap<String, ImageEntry>, page: usize, inline_n: usize, want: &'f str, bytes: usize, skipped: std::collections::HashSet<String> }
+struct Decoder<'f> { images: &'f HashMap<String, ImageEntry>, got: HashMap<String, ImageEntry>, page: usize, inline_n: usize, want: &'f str, prefetch: bool, bytes: usize, skipped: std::collections::HashSet<String> }
 
 impl Device<'_> for Decoder<'_> {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
@@ -183,7 +280,8 @@ impl Device<'_> for Decoder<'_> {
     fn draw_image(&mut self, img: Image<'_, '_>, _: ImageDrawProps<'_>) {
         if let Image::Raster(r) = &img {
             let id = image_id(r, self.page, &mut self.inline_n);
-            // 화소 3,600만 이하(image-extract MAX_PIXELS). hayro 는 /SMask 까지 함께 디코딩하므로 마스크 크기도 디코딩 전에 사전으로 잰다
+            if id != self.want && !self.prefetch { return }
+            if id != self.want && (r.width() < 8 || r.height() < 8) { self.skipped.insert(id); return }
             let mask = r.stream().dict().get::<Stream<'_>>(b"SMask").map(|s| s.dict().get::<f64>(b"Width").unwrap_or(0.0) * s.dict().get::<f64>(b"Height").unwrap_or(0.0)).unwrap_or(0.0);
             if !self.images.contains_key(&id) && !self.got.contains_key(&id) && (r.width() as f64) * (r.height() as f64) <= 36_000_000.0 && mask <= 36_000_000.0 {
                 if id != self.want && self.bytes as u64 + r.width() as u64 * r.height() as u64 * 4 > IMAGE_BUDGET as u64 { self.skipped.insert(id); return }
@@ -445,6 +543,14 @@ impl<'a> Device<'a> for Events<'_, 'a> {
         if let Image::Raster(r) = &img {
             id = image_id(r, self.page, &mut self.inline_n);
             self.image_pages.entry(id.clone()).or_insert(self.page);
+            if self.plans.len() == 1 {
+                let oid = r.stream().obj_id();
+                if oid.obj_number > 0 {
+                    self.image_objs.entry(id.clone()).or_insert((oid, r.width(), r.height()));
+                } else {
+                    self.image_digests.entry(id.clone()).or_insert_with(|| stream_image_digest(r.stream(), r.width(), r.height()));
+                }
+            }
         }
         let k = self.s(id);
         self.buf.extend_from_slice(&[IMAGE, w, h, t[0], t[1], t[2], t[3], t[4], t[5], mask, k]);
@@ -477,24 +583,47 @@ impl<'a> Device<'a> for Events<'_, 'a> {
 const IMAGE_BUDGET: usize = 128 << 20;
 
 pub struct Doc {
-    /// 문서는 인스턴스와 수명이 같다(JS 가 문서마다 인스턴스를 만들고 버린다) — 'static 로 두어 해석 캐시·사전 해석기를 쪽 사이에 쥔다
-    pdf: &'static Pdf, cache: InterpreterCache<'static>, shadow: Shadow<'static>, strs: String, fonts: HashMap<String, FontEntry>, images: HashMap<String, ImageEntry>, image_pages: HashMap<String, usize>,
-    /// 화소를 쥔 그림의 디코딩 순서와 그 바이트 합
-    held: std::collections::VecDeque<String>, held_bytes: usize,
-    /// 쪽마다 hayro 로 해석한 범위와 그 쪽을 해석한 일: 그림을 다시 디코딩할 때 같은 범위만 해석하고 그 일을 문서 상한에 더한다
+    cache: ManuallyDrop<InterpreterCache<'static>>,
+    shadow: ManuallyDrop<Shadow<'static>>,
+    pdf: *mut Pdf,
+    strs: String,
+    fonts: HashMap<String, FontEntry>,
+    images: HashMap<String, ImageEntry>,
+    image_pages: HashMap<String, usize>,
+    image_objs: HashMap<String, (ObjectIdentifier, u32, u32)>,
+    image_digests: HashMap<String, Option<ImageDigest>>,
+    held: std::collections::VecDeque<String>,
+    held_bytes: usize,
     page_cuts: HashMap<usize, (Span, Work)>,
-    /// 마지막 events 쪽: 상한에 닿아 덜 읽었는지와 그 쪽의 일
     last: (bool, Work),
-    /// 마지막 events 쪽: 내용 스트림 하나를 읽을 수 없는 자리에서 멈춰 끝까지 읽지 못했는지
     last_aborted: bool,
-    /// 마지막 events 쪽: 풀면 크기 상한을 넘어 읽지 않은 스트림 수
-    last_limits: usize }
+    last_limits: usize,
+}
+
+impl Drop for Doc {
+    fn drop(&mut self) {
+        // SAFETY: cache and shadow borrow from self.pdf; drop both before reclaiming the boxed Pdf.
+        unsafe {
+            ManuallyDrop::drop(&mut self.cache);
+            ManuallyDrop::drop(&mut self.shadow);
+            drop(Box::from_raw(self.pdf));
+        }
+    }
+}
 
 impl Doc {
+    fn pdf(&self) -> &'static Pdf {
+        // SAFETY: self.pdf stays valid and pinned on the heap until Doc::drop runs after cache and shadow drop.
+        unsafe { &*self.pdf }
+    }
     pub fn new(data: Vec<u8>) -> Result<Doc, hayro_syntax::LoadPdfError> {
         let size = data.len();
-        let pdf: &'static Pdf = Box::leak(Box::new(Pdf::new(data)?));
-        Ok(Doc { pdf, cache: InterpreterCache::new(), shadow: Shadow::new(pdf.xref(), size), strs: String::new(), fonts: HashMap::new(), images: HashMap::new(), image_pages: HashMap::new(), held: Default::default(), held_bytes: 0,
+        let pdf_ptr = Box::into_raw(Box::new(Pdf::new(data)?));
+        // SAFETY: pdf_ptr is non-null, properly aligned, and lives as long as Doc.
+        let pdf_ref: &'static Pdf = unsafe { &*pdf_ptr };
+        let cache = ManuallyDrop::new(InterpreterCache::new());
+        let shadow = ManuallyDrop::new(Shadow::new(pdf_ref.xref(), size));
+        Ok(Doc { cache, shadow, pdf: pdf_ptr, strs: String::new(), fonts: HashMap::new(), images: HashMap::new(), image_pages: HashMap::new(), image_objs: HashMap::new(), image_digests: HashMap::new(), held: Default::default(), held_bytes: 0,
             page_cuts: HashMap::new(), last: (false, Work::default()), last_aborted: false, last_limits: 0 })
     }
     /// 문서 상한을 다 썼다: 남은 쪽은 읽지 않는다
@@ -513,16 +642,16 @@ impl Doc {
         self.last_limits = 0;
         // 풀린 스트림은 문서가 쥐므로(쪽 내용·글꼴·객체 스트림) 상한에 닿은 스트림은 처음 푼 쪽에서 센다
         let hits = decode_limit_hits();
-        let Some(page) = self.pdf.pages().get(index) else { return Ok(Vec::new()) };
+        let pdf = self.pdf();
+        let Some(page) = pdf.pages().get(index) else { return Ok(Vec::new()) };
         let (mut plan, cut) = self.shadow.page(page);
         let span = match cut {
             None => Span::All,
             Some(Cut::Annots) => Span::Content,
-            // 자리를 못 정하면 쪽 내용을 읽지 않는다(계획도 버린다)
             Some(Cut::Ops(k)) => Span::Bytes(cut_at(page.page_stream().unwrap_or(&[]), k).unwrap_or_else(|| { plan.clear(); 0 })),
         };
-        let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, self.pdf.xref(), InterpreterSettings::default());
-        let mut ev = Events { fonts: &mut self.fonts, image_pages: &mut self.image_pages, page: index, inline_n: 0, buf: Vec::with_capacity(4096), strs: Vec::new(), last_fill: None, fill_end: 0,
+        let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, pdf.xref(), InterpreterSettings::default());
+        let mut ev = Events { fonts: &mut self.fonts, image_pages: &mut self.image_pages, image_objs: &mut self.image_objs, image_digests: &mut self.image_digests, page: index, inline_n: 0, buf: Vec::with_capacity(4096), strs: Vec::new(), last_fill: None, fill_end: 0,
             masks: std::collections::HashSet::new(), shadow: &mut self.shadow, plans: vec![plan.into_iter()], err: None, mask_cut: false };
         run_page(page, span, &mut ctx, &mut ev);
         ev.finish();
@@ -539,34 +668,34 @@ impl Doc {
         }
     }
     pub fn strings(&self) -> &str { &self.strs }
-    fn ensure_image(&mut self, id: &str) {
+    fn ensure_image(&mut self, id: &str, prefetch: bool) {
         if self.images.contains_key(id) { return }
         let Some(&page) = self.image_pages.get(id) else { return };
-        // 쪽을 다시 해석하는 일도 문서 상한에 센다: 다 썼으면 디코딩하지 않는다
         if self.shadow.exhausted() { return }
         let (span, work) = self.page_cuts.get(&page).copied().unwrap_or((Span::All, Work::default()));
         self.shadow.charge(Work { plan: 0, ..work });
-        let pages = self.pdf.pages();
+        let pdf = self.pdf();
+        let pages = pdf.pages();
         let Some(p) = pages.get(page) else { return };
-        let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, self.pdf.xref(), InterpreterSettings::default());
-        let mut dec = Decoder { images: &self.images, got: HashMap::new(), page, inline_n: 0, want: id, bytes: 0, skipped: Default::default() };
+        let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, pdf.xref(), InterpreterSettings::default());
+        let mut dec = Decoder { images: &self.images, got: HashMap::new(), page, inline_n: 0, want: id, prefetch, bytes: 0, skipped: Default::default() };
         run_page(p, span, &mut ctx, &mut dec);
         let (got, skipped) = (dec.got, dec.skipped);
-        // 상한을 넘으면 앞서 디코딩한 쪽들의 그림부터 놓는다
         let new_bytes: usize = got.iter().map(|(_, e)| e.data.len()).sum();
         while self.held_bytes + new_bytes > IMAGE_BUDGET {
             let Some(k) = self.held.pop_front() else { break };
             if let Some(e) = self.images.remove(&k) { self.held_bytes -= e.data.len() }
         }
         for (k, e) in got { self.held_bytes += e.data.len(); self.held.push_back(k.clone()); self.images.insert(k, e); }
-        // 이 쪽 그림을 다시 해석하지 않게, 못 그린 그림도 빈 자리로 기록
-        let ids: Vec<String> = self.image_pages.iter().filter(|(k, &pg)| pg == page && !skipped.contains(*k)).map(|(k, _)| k.clone()).collect();
-        for k in ids { self.images.entry(k).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() }); }
+        if prefetch {
+            let ids: Vec<String> = self.image_pages.iter().filter(|(k, &pg)| pg == page && !skipped.contains(*k)).map(|(k, _)| k.clone()).collect();
+            for k in ids { self.images.entry(k).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() }); }
+        } else {
+            self.images.entry(id.to_string()).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() });
+        }
     }
-    /// 쪽 보기 상자 [x0,y0,x1,y1] — CropBox∩MediaBox, 겹침이 비면 MediaBox. 상자는 Parent 를 따라 물려받고, 없거나 넓이가 0 이면
-    /// MediaBox 는 레터(612×792), CropBox 는 MediaBox. 글 추출이 쪽 밖 글자를 거르고 표·머리글 기하가 쓰는 쪽 크기다
     pub fn page_view(&self, index: usize) -> Vec<f64> {
-        let Some(p) = self.pdf.pages().get(index) else { return vec![] };
+        let Some(p) = self.pdf().pages().get(index) else { return vec![] };
         let media = bounding_box(p.raw(), b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
         let crop = bounding_box(p.raw(), b"CropBox").unwrap_or(media);
         if crop != media {
@@ -577,13 +706,12 @@ impl Doc {
     }
     /// 쪽 회전(0·90·180·270) — 물려받는 /Rotate, 90 의 배수가 아니면 0
     pub fn page_rotate(&self, index: usize) -> i32 {
-        let Some(p) = self.pdf.pages().get(index) else { return 0 };
+        let Some(p) = self.pdf().pages().get(index) else { return 0 };
         let r = inherited(p.raw(), b"Rotate").and_then(|o| match o { Object::Number(n) => Some(n.as_f64()), _ => None }).unwrap_or(0.0);
         if r % 90.0 != 0.0 { 0 } else { (((r % 360.0) + 360.0) % 360.0) as i32 }
     }
-    /// 문서 정보 사전 JSON — 글은 바이트를 그대로 한 글자씩(라틴1), 날짜는 "D:YYYYMMDDHHmmSS"
     pub fn info(&self) -> String {
-        let m = self.pdf.metadata();
+        let m = self.pdf().metadata();
         let mut o = String::from("{");
         let mut put = |k: &str, v: String| { if o.len() > 1 { o.push(',') } o.push_str(&json_str(k)); o.push(':'); o.push_str(&json_str(&v)) };
         let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
@@ -598,7 +726,7 @@ impl Doc {
     }
     /// 쪽의 링크 주석 JSON — 숨김·보기 없음 표시가 없는 /Link 의 Rect 와 동작 재료(URI·파일·자바스크립트, 글은 라틴1)
     pub fn links(&self, index: usize) -> String {
-        let Some(p) = self.pdf.pages().get(index) else { return "[]".into() };
+        let Some(p) = self.pdf().pages().get(index) else { return "[]".into() };
         let mut o = String::from("[");
         let Some(annots) = p.raw().get::<Array<'_>>(b"Annots") else { return "[]".into() };
         let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
@@ -655,14 +783,27 @@ impl Doc {
     }
     /// 글꼴 열쇠(FONT_KEY 사건의 문자열)의 정보 JSON
     pub fn font_info(&self, key: &str) -> String { self.fonts.get(key).map(|e| e.info.clone()).unwrap_or_default() }
-    pub fn page_count(&self) -> usize { self.pdf.pages().len() }
-    /// 디코딩한 그림 (가로, 세로, kind, 화소) — 못 그린 그림은 None
-    pub fn image(&mut self, id: &str) -> Option<(u32, u32, u8, Vec<u8>)> {
-        self.ensure_image(id);
+    pub fn page_count(&self) -> usize { self.pdf().pages().len() }
+    pub fn image(&mut self, id: &str, prefetch: bool) -> Option<(u32, u32, u8, Vec<u8>)> {
+        self.ensure_image(id, prefetch);
         self.images.get(id).filter(|e| e.kind > 0).map(|e| (e.width, e.height, e.kind, e.data.clone()))
     }
-    /// 글꼴 열쇠의 TrueType 글꼴 파일(없으면 빈 배열)
-    pub fn font_file(&self, key: &str) -> Vec<u8> { self.fonts.get(key).map(|e| e.file.clone()).unwrap_or_default() }
+    pub fn image_digest(&mut self, id: &str) -> Option<(u32, u32, String)> {
+        if !self.image_digests.contains_key(id) {
+            let entry = self.image_objs.get(id).copied().and_then(|(oid, iw, ih)| {
+                self.pdf().xref().get::<Stream<'_>>(oid).and_then(|s| stream_image_digest(&s, iw, ih))
+            });
+            self.image_digests.insert(id.to_string(), entry);
+        }
+        self.image_digests.get(id).and_then(|d| *d).map(|d| (d.width, d.height, format!("{:016x}{:016x}", d.hash_lo, d.hash_hi)))
+    }
+    pub fn font_file(&self, key: &str) -> Vec<u8> {
+        let Some(e) = self.fonts.get(key) else { return Vec::new() };
+        if let Some(oid) = e.file_oid {
+            return self.pdf().xref().get::<Stream<'_>>(oid).and_then(|s| s.decoded().ok()).map(|c| c.to_vec()).unwrap_or_default();
+        }
+        e.inline_file.clone()
+    }
 }
 
 
@@ -810,5 +951,43 @@ mod tests {
         for _ in 0..30 { long.extend_from_slice(b" q Q") }
         assert_eq!(cut_at(&long, 3), None);
         assert!(cut_at(&long, 33).is_some());
+    }
+
+    #[test]
+    fn image_digest_matches_identical_streams_without_decoding() {
+        let px_a = vec![42u8; 16 * 16 * 3];
+        let px_b = vec![99u8; 16 * 16 * 3];
+        let img = |px: &[u8]| format!(
+            "<< /Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {} >>\nstream\n{}\nendstream",
+            px.len(),
+            px.iter().map(|&b| b as char).collect::<String>(),
+        );
+        let content = "q 16 0 0 16 0 0 cm /I1 Do Q q 16 0 0 16 20 0 cm /I2 Do Q q 16 0 0 16 40 0 cm /I3 Do Q";
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /I1 5 0 R /I2 6 0 R /I3 7 0 R >> >> /Contents 4 0 R >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{}\nendstream", content.len(), content),
+            img(&px_a),
+            img(&px_a),
+            img(&px_b),
+        ];
+        let mut out = String::from("%PDF-1.7\n");
+        let mut offs = vec![];
+        for (i, o) in objs.iter().enumerate() { offs.push(out.len()); out.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, o)); }
+        let x = out.len();
+        out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1));
+        for o in offs { out.push_str(&format!("{:010} 00000 n \n", o)); }
+        out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, x));
+        let bytes: Vec<u8> = out.chars().map(|c| c as u8).collect();
+        let mut d = super::Doc::new(bytes).unwrap();
+        d.events(0).unwrap();
+        let d1 = d.image_digest("g_hy_5_0").unwrap();
+        let d2 = d.image_digest("g_hy_6_0").unwrap();
+        let d3 = d.image_digest("g_hy_7_0").unwrap();
+        assert_eq!((d1.0, d1.1), (16, 16));
+        assert_eq!(d1, d2);
+        assert_ne!(d1.2, d3.2);
+        assert!(d.images.is_empty());
     }
 }

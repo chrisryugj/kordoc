@@ -120,9 +120,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
   const doc = await loadPdf(buffer)
   let guarded: ArrayBuffer | undefined
   const pdfiumBuffer = (): ArrayBuffer => guarded ??= guardedCopy(buffer, doc.inputGuard.edits)
-  // 그림 화소는 hayro 가 디코딩한다 — 그림을 읽는 판정 모듈(글머리 그림·화살표·그림 추출)은 쪽 객체의 objs 로 받는다
-  const imageObjs = { get(id: string, cb?: (data: unknown) => void) { const v = doc.image(id); cb?.(v); return v } }
-  const imagePage = { objs: imageObjs, commonObjs: imageObjs }
+  const prefetchImages = options?.images !== false
+  const imageObjs = { get(id: string, cb?: (data: unknown) => void) { const v = doc.image(id, prefetchImages); cb?.(v); return v } }
+  const imagePage = { objs: imageObjs, commonObjs: imageObjs, imageDigest: (id: string) => doc.imageDigest(id) }
   // 글꼴 객체 — 판정 모듈이 쓰는 필드(이름·Type3·복합·/Differences·ToUnicode·글리프 윤곽 글꼴)만
   const fontObjs = new Map<string, Record<string, unknown> | null>()
   const fontObj = (key: string) => {
@@ -136,7 +136,22 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           const differences: string[] = [], map: string[] = []
           for (const [c, n] of info.differences) differences[c] = n
           for (const [c, u] of info.toUnicode) map[c] = u
-          fontObjs.set(key, { name: info.name, isType3Font: info.subtype === "Type3", composite: info.composite, differences, toUnicode: { _map: map }, data: hayroFontData(doc.fontFile(key)) })
+          let dataLoaded = false
+          let dataValue: Uint8Array | undefined
+          fontObjs.set(key, {
+            name: info.name,
+            isType3Font: info.subtype === "Type3",
+            composite: info.composite,
+            differences,
+            toUnicode: { _map: map },
+            get data() {
+              if (!dataLoaded) {
+                dataLoaded = true
+                dataValue = hayroFontData(doc.fontFile(key))
+              }
+              return dataValue
+            },
+          })
         }
       } catch { fontObjs.set(key, null) }
     }

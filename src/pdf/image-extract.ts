@@ -30,9 +30,15 @@ type ImagePixels =
 interface PdfObjects {
   get(id: string, callback?: (data: unknown) => void): unknown
 }
+export interface PdfImageDigest {
+  width: number
+  height: number
+  digest: string
+}
 interface PdfPageObjs {
   objs: PdfObjects
   commonObjs: PdfObjects
+  imageDigest?: (id: string) => PdfImageDigest | null
 }
 
 /** 개별 이미지 디코딩 대기 상한 — 실패 시에도 null 로 resolve 되므로 안전망 성격 */
@@ -45,18 +51,22 @@ const IMAGE_RESOLVE_TIMEOUT_MS = 5_000
  * 디코딩 실패는 pdfjs 가 null 로 resolve 하므로 무한 대기는 없다.
  */
 function resolveImgData(page: PdfPageObjs, objId: string): Promise<PdfImgData | null> {
-  // canvas.js 규약과 동일 — "g_" 접두사는 문서 공용 객체
   const store = objId.startsWith("g_") ? page.commonObjs : page.objs
   return new Promise(resolve => {
     let done = false
-    const timer = setTimeout(() => { if (!done) { done = true; resolve(null) } }, IMAGE_RESOLVE_TIMEOUT_MS)
-    try {
-      store.get(objId, (data: unknown) => {
-        if (!done) { done = true; clearTimeout(timer); resolve((data ?? null) as PdfImgData | null) }
-      })
-    } catch {
-      if (!done) { done = true; clearTimeout(timer); resolve(null) }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = (data: unknown) => {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      resolve((data ?? null) as PdfImgData | null)
     }
+    try {
+      store.get(objId, finish)
+    } catch {
+      finish(null)
+    }
+    if (!done) timer = setTimeout(() => finish(null), IMAGE_RESOLVE_TIMEOUT_MS)
   })
 }
 
@@ -209,9 +219,32 @@ export async function extractPageImages(
       continue
     }
 
-    // 상한 도달 검사 — resolveImgData(이미지당 최대 5초 대기) 앞에서 중단해야
-    // 상한 이후 이미지들이 페이지마다 디코딩 대기 시간만 소모하지 않는다
     if (await capReached(state, pageNumber, warnings)) continue
+
+    const globalId = dedupeId?.startsWith("g_") ? dedupeId : undefined
+    if (globalId) {
+      const knownHash = state.globalKeys.get(globalId)
+      if (knownHash !== undefined && state.seen.has(knownHash)) continue
+    }
+
+    if (!withBytes && !readQr && dedupeId && page.imageDigest) {
+      const meta = page.imageDigest(dedupeId)
+      if (!meta || !meta.width || !meta.height) continue
+      const { width: w, height: h, digest } = meta
+      if (w < MIN_DIM || h < MIN_DIM) continue
+      if (w * h > MAX_PIXELS) {
+        warnings.push({ page: pageNumber, message: `이미지 크기 초과로 추출 생략 (${w}×${h})`, code: "SKIPPED_IMAGE" })
+        continue
+      }
+      const hash = `${w}x${h}d${digest}`
+      if (globalId) state.globalKeys.set(globalId, hash)
+      if (state.seen.has(hash)) continue
+      state.imageIndex++
+      const filename = imageFilename(state, w, h)
+      state.seen.set(hash, filename)
+      blocks.push(placed({ type: "image", text: filename, pageNumber }, i))
+      continue
+    }
 
     if (dedupeId) {
       imgData = await resolveImgData(page, dedupeId)
@@ -221,14 +254,12 @@ export async function extractPageImages(
 
     if (!imgData?.data || !imgData.width || !imgData.height) continue
     const { width: w, height: h, kind, data } = imgData
-    if (w < MIN_DIM || h < MIN_DIM) continue // 괘선/불릿 장식
+    if (w < MIN_DIM || h < MIN_DIM) continue
     if (w * h > MAX_PIXELS) {
       warnings.push({ page: pageNumber, message: `이미지 크기 초과로 추출 생략 (${w}×${h})`, code: "SKIPPED_IMAGE" })
       continue
     }
 
-    // 페이지 간 내용 중복 — 로고·워터마크 재추출 방지
-    const globalId = dedupeId?.startsWith("g_") ? dedupeId : undefined
     let hash = globalId ? state.globalKeys.get(globalId) : undefined
     if (hash === undefined) {
       hash = `${w}x${h}k${kind ?? "?"}h${contentHash(data)}${dedupeId ? "" : "inline"}`
