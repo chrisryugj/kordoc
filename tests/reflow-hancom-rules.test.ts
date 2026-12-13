@@ -1025,7 +1025,8 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
   it("문단 번호 — 수준별로 문서 순서대로 세고, 머리 글 폭 + 간격만큼 좁게 채운다", async () => {
     const { nextParaNumber, formatHeadNumber } = await import("../src/render/para-number.js")
     const { DEFAULT_PARA_GEOM: DEFAULT_GEOM } = await import("../src/render/head-styles.js")
-    assert.deepEqual([1, 2, 14, 15].map(n => formatHeadNumber(n, "HANGUL_SYLLABLE")), ["가", "나", "하", "가"])
+    // 하 다음은 거(가~하를 ㅏ·ㅓ·ㅗ… 차례로, rhwp format_hangul_ganada 와 파서 hangulOrdinal 과 같다. 종전 렌더는 가로 되풀이)
+    assert.deepEqual([1, 2, 14, 15, 29].map(n => formatHeadNumber(n, "HANGUL_SYLLABLE")), ["가", "나", "하", "거", "고"])
     assert.equal(formatHeadNumber(3, "CIRCLED_DIGIT"), "③")
     assert.equal(formatHeadNumber(4, "ROMAN_CAPITAL"), "IV")
     // 원 라틴·한글/한자 숫자·원 한자 숫자·갑을병·甲乙丙 (종전: 아라비아 숫자, IDEOGRAPH 는 11부터 "11")

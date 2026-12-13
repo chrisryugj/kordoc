@@ -462,6 +462,9 @@ describe("번호 포맷터 (rhwp format_number 포팅)", () => {
     assert.equal(formatNumber(21, "circled"), "㉑") // 정본(shared/numbering)은 ㊿(50)까지
     assert.equal(formatNumber(51, "circled"), "(51)") // 50 초과 → 괄호수 폴백 (gongmun 규칙)
     assert.equal(formatNumber(15, "ganada"), "거") // 14 초과 → 단모음 연속 (편람 규칙)
+    // 원 라틴은 26자를 다 쓰면 처음으로(rhwp format_number 와 렌더가 같다. 종전 27번째는 "AA"·"aa")
+    assert.deepEqual([26, 27, 28].map(n => formatNumber(n, "circledLatinUpper")), ["Ⓩ", "Ⓐ", "Ⓑ"])
+    assert.deepEqual([26, 27].map(n => formatNumber(n, "circledLatinLower")), ["ⓩ", "ⓐ"])
   })
 
   it("표 43 의 14~16: 원 한자 숫자·갑을병·甲乙丙 (열 개 다음은 처음으로)", () => {

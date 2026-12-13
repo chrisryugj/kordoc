@@ -26,8 +26,8 @@ export function formatHeadNumber(n: number, numFormat: string): string {
     case "CIRCLED_HANGUL_JAMO": return n <= 14 ? String.fromCodePoint(0x3260 + n - 1) : HANGUL_JAMO_SEQ[(n - 1) % 14]
     case "LATIN_CAPITAL": return String.fromCharCode(0x41 + ((n - 1) % 26))
     case "LATIN_SMALL": return String.fromCharCode(0x61 + ((n - 1) % 26))
-    case "CIRCLED_LATIN_CAPITAL": return n <= 26 ? String.fromCodePoint(0x24b6 + n - 1) : String.fromCharCode(0x41 + ((n - 1) % 26))
-    case "CIRCLED_LATIN_SMALL": return n <= 26 ? String.fromCodePoint(0x24d0 + n - 1) : String.fromCharCode(0x61 + ((n - 1) % 26))
+    case "CIRCLED_LATIN_CAPITAL": return formatNumber(n, "circledLatinUpper")
+    case "CIRCLED_LATIN_SMALL": return formatNumber(n, "circledLatinLower")
     case "ROMAN_CAPITAL": return romanNumeral(n, true)
     case "ROMAN_SMALL": return romanNumeral(n, false)
     // 한글 숫자(일이삼)·한자 숫자(一二三)·원 한자 숫자(㊀)·갑을병·甲乙丙: HWP 번호 모양 12~16 과 같은 형식
