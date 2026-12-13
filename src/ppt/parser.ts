@@ -16,8 +16,8 @@
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
- * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로(pictures.ts).
- * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 그림 설명·채우기 그림, 메모, 차트·OLE 개체.
+ * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
  *
  * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
  *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
@@ -32,7 +32,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
-import { OFFICE_ART_FOPT, pictureBlock, pictureStore, shapePib } from "./pictures.js"
+import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, shapeDescription, shapePib } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
@@ -74,8 +74,8 @@ interface SlideEntry {
 /** 도형 하나의 글 */
 interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[] }
 
-/** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib) */
-type Drawn = ShapeText | { pib: number }
+/** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
+type Drawn = ShapeText | { pib: number; description?: string }
 
 /** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호. bullet 이 undefined 면 물려받는다 */
 interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber }
@@ -104,6 +104,8 @@ interface Ctx {
   budget: RecordBudget
   text: TextBudget
   warnings: ParseWarning[]
+  /** 그림 설명을 읽을지(ParseOptions.imageAlt) */
+  imageAlt?: boolean
 }
 
 // ─── 글 ────────────────────────────────────────────────
@@ -499,8 +501,8 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
     for (const child of children(ctx.stream, rec, ctx.budget)) {
       if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(child, depth + 1)
       else if (child.type === OFFICE_ART_SP_CONTAINER) {
-        const pib = shapePicture(ctx, child)
-        if (pib !== undefined) out.push({ pib })
+        const picture = shapePicture(ctx, child)
+        if (picture) out.push(picture)
         const shape = shapeText(ctx, child, outline)
         if (shape) out.push(shape)
       }
@@ -511,17 +513,21 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
   return out
 }
 
-/** 도형의 그림 번호:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면 */
-function shapePicture(ctx: Ctx, sp: PptRecord): number | undefined {
+/** 도형의 그림:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면. 설명은 imageAlt 일 때만 주·제3 속성표의 wzDescription(주 속성표 먼저) */
+function shapePicture(ctx: Ctx, sp: PptRecord): { pib: number; description?: string } | undefined {
   let pib: number | undefined
+  let description: string | undefined
   for (const rec of children(ctx.stream, sp, ctx.budget)) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return undefined
     } else if (rec.type === OFFICE_ART_FOPT) {
       pib = shapePib(ctx.stream, rec)
+      if (ctx.imageAlt) description ??= shapeDescription(ctx.stream, rec)
+    } else if (rec.type === OFFICE_ART_TERTIARY_FOPT && ctx.imageAlt) {
+      description ??= shapeDescription(ctx.stream, rec)
     }
   }
-  return pib
+  return pib === undefined ? undefined : { pib, ...(description ? { description } : {}) }
 }
 
 /** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
@@ -646,7 +652,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
-  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings }
+  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
   let start = currentEditOffset(cfb.findStream("Current User"))
@@ -711,7 +717,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
     for (const s of shapes) {
       if ("pib" in s) {
-        const image = pictureBlock(pictures, s.pib, page, warnings)
+        const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
         if (image) blocks.push(image)
       } else pushShape(s, page, blocks, inherited)
     }

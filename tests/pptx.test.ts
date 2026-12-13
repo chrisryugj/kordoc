@@ -514,7 +514,7 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
     assert.ok(noBytes.markdown.includes("![image](image_001.png)\n*그림: 인지질 이중층 그림*"), noBytes.markdown)
   })
 
-  it("자동 생성 설명·경로·그림 파일 이름·프로그램이 매긴 개체 이름·사본 이름·홑자모·숫자만 있는 설명은 켜도 내지 않는다", async () => {
+  it("자동 생성 설명·경로·그림 파일 이름·프로그램이 매긴 개체 이름·사본 이름·홑자모·숫자만·문장 부호만 있는 설명은 켜도 내지 않는다", async () => {
     const result = await parsePptx(await deck(
       "실내, 사람이(가) 표시된 사진&#10;&#10;자동 생성된 설명",
       "A picture containing text&#10;&#10;Description automatically generated",
@@ -534,8 +534,10 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
       "2총력 copy",
       "Untitled-2 copy2",
       "ㅁㄴ",
+      "&quot;&quot;",
+      "- · …",
     ), { imageAlt: true })
-    assert.deepEqual(altsOf(result.blocks), Array(18).fill(undefined))
+    assert.deepEqual(altsOf(result.blocks), Array(20).fill(undefined))
     assert.ok(!result.markdown.includes("*그림:"), result.markdown)
   })
 

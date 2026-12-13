@@ -9,10 +9,17 @@
  * - DIB 는 파일 머리가 없는 BITMAPINFO + 화소라, 바로 열리는 .bmp 가 되도록 14바이트 BITMAPFILEHEADER 를 붙인다
  *
  * 출력 꼴은 PPTX 와 같다: 처음 쓰인 차례로 image_001.png …, 같은 그림을 여러 도형이 쓰면 이름 하나. images:false 면 블록만 내고 바이트는 풀지 않는다.
+ * 그림 설명(imageAlt):도형 속성표의 wzDescription(0x0381, 복합 속성:값은 바이트 수, 글은 항목 배열 뒤 complexData 에 복합 속성 차례대로)
+ * ([MS-ODRAW] 2.3.1, 2.3.4.3~2.3.4.4). 거르기는 PPTX 와 같은 cleanImageAlt.
+ * 옛 PowerPoint 는 그림을 넣을 때 설명 칸에 파일 이름을 채우기도 한다:확장자가 있으면 cleanImageAlt 가 빼지만, 확장자 없는 이름은 사람이 쓴 설명과
+ * 가를 근거가 없다(원본 이름 pibName 도 설명을 그대로 옮겨 적는다, 실측). PPTX 의 descr 와 같은 한계다.
  */
 
 import { inflateSync } from "zlib"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
+import { escapeLiteralDollar } from "../table/builder.js"
+import { escapeLiteralTags } from "../script-tags.js"
 import { readRecord, children, childOf, type PptRecord, type RecordBudget } from "./record.js"
 
 const RT_DRAWING_GROUP = 0x040b
@@ -20,6 +27,7 @@ const OFFICE_ART_DGG_CONTAINER = 0xf000
 const OFFICE_ART_BSTORE_CONTAINER = 0xf001
 const OFFICE_ART_FBSE = 0xf007
 export const OFFICE_ART_FOPT = 0xf00b
+export const OFFICE_ART_TERTIARY_FOPT = 0xf122
 const BLIP_FIRST = 0xf018, BLIP_LAST = 0xf117
 
 /** 문서 하나의 그림 바이트 합계 상한:PDF 그림 추출·이미지 입력과 같은 128MB */
@@ -89,14 +97,34 @@ export function shapePib(stream: Buffer, fopt: PptRecord): number | undefined {
   return undefined
 }
 
-/** 그림 도형 → image 블록. 읽지 못하면 경고하고 null */
-export function pictureBlock(store: PictureStore, pib: number, page: number, warnings: ParseWarning[]): IRBlock | null {
+/** 속성표(주·제3)의 그림 설명 wzDescription. 복합 속성의 글은 항목 배열 뒤에 복합 속성 차례대로 붙어 있어, 앞 복합 속성 크기만큼 건너뛴다.
+ *  크기가 속성표를 넘는 복합 속성을 만나면 거기서 멈춘다 */
+export function shapeDescription(stream: Buffer, fopt: PptRecord): string | undefined {
+  const count = fopt.instance
+  let complex = fopt.start + count * 6
+  if (complex > fopt.end) return undefined
+  for (let i = 0; i < count; i++) {
+    const at = fopt.start + i * 6
+    const opid = stream.readUInt16LE(at)
+    if (!(opid & 0x8000)) continue
+    const size = stream.readUInt32LE(at + 2)
+    if (size > fopt.end - complex) return undefined
+    if ((opid & 0x3fff) === 0x0381) return stream.toString("utf16le", complex, complex + (size & ~1)).replace(/\0[\s\S]*$/, "")
+    complex += size
+  }
+  return undefined
+}
+
+/** 그림 도형 → image 블록. 읽지 못하면 경고하고 null. 설명(alt)은 원문 그대로 받아 거른다(imageAlt 를 켰을 때만 넘긴다) */
+export function pictureBlock(store: PictureStore, pib: number, page: number, warnings: ParseWarning[], description?: string): IRBlock | null {
   let filename = store.names.get(pib)
   if (filename === undefined) {
     filename = readPicture(store, pib, page, warnings)
     store.names.set(pib, filename)
   }
-  return filename ? { type: "image", text: filename, pageNumber: page } : null
+  if (!filename) return null
+  const alt = cleanImageAlt(description)
+  return { type: "image", text: filename, pageNumber: page, ...(alt ? { alt: escapeLiteralTags(escapeLiteralDollar(alt)) } : {}) }
 }
 
 function readPicture(store: PictureStore, pib: number, page: number, warnings: ParseWarning[]): string | null {

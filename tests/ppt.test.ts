@@ -48,12 +48,17 @@ interface Shape {
   prop9?: Buffer
   /** 그림 도형: 주 속성표(OfficeArtFOPT)의 pib (BStore 1부터 센 번호) */
   pib?: number
+  /** 주 속성표를 통째로 바꿈 / 제3 속성표(OfficeArtTertiaryFOPT) */
+  fopt?: Buffer
+  tertiary?: Buffer
 }
 
 function shape(s: Shape): Buffer {
   const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.pib !== undefined ? 75 : 1)]
   // 속성표: 앞에 다른 속성(회전·선 색)을 두어 pib 를 찾아 읽는지 본다
-  if (s.pib !== undefined) kids.push(rec(0xf00b, Buffer.concat([u16(0x0004), u32(0), u16(0x01c0), u32(0x00ff00), u16(0x4104), u32(s.pib)]), 3, 3))
+  if (s.fopt) kids.push(s.fopt)
+  else if (s.pib !== undefined) kids.push(rec(0xf00b, Buffer.concat([u16(0x0004), u32(0), u16(0x01c0), u32(0x00ff00), u16(0x4104), u32(s.pib)]), 3, 3))
+  if (s.tertiary) kids.push(s.tertiary)
   const clientData: Buffer[] = []
   if (s.ph !== undefined) {
     const ph = Buffer.alloc(8); ph.writeInt32LE(0, 0); ph[4] = s.ph
@@ -557,5 +562,48 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
       assert.equal(typeof r.success, "boolean")
     }
     assert.ok(Date.now() - t0 < 20_000, `퍼징 ${Date.now() - t0}ms`)
+  })
+})
+
+// ─── 그림 설명 (imageAlt, wzDescription) ─────────────────
+
+/** 속성표: [opid, 값] — 값이 글이면 복합 속성(fComplex, 값 = 바이트 수, 글은 항목 배열 뒤에 차례대로 NUL 끝 UTF-16) */
+function fopt(type: number, props: [number, number | string][]): Buffer {
+  const entries: Buffer[] = [], complex: Buffer[] = []
+  for (const [opid, v] of props) {
+    if (typeof v === "number") { entries.push(Buffer.concat([u16(opid), u32(v)])); continue }
+    const data = Buffer.from(v + "\0", "utf16le")
+    entries.push(Buffer.concat([u16(opid | 0x8000), u32(data.length)]))
+    complex.push(data)
+  }
+  return rec(type, Buffer.concat([...entries, ...complex]), 3, props.length)
+}
+const PIB = 0x4104, PIB_NAME = 0x4105, WZ_NAME = 0x0380, WZ_DESCRIPTION = 0x0381
+
+describe("PPT 그림 설명 (imageAlt)", () => {
+  const pictures = () => {
+    const blip = bitmapBlip(0xf01e, 0x6e0, PNG)
+    return { bstore: [fbse(BT_PNG, 0)], pictures: blip }
+  }
+  const alts = (r: { blocks: { type: string; alt?: string }[] }) => r.blocks.filter(b => b.type === "image").map(b => b.alt)
+
+  it("주 속성표의 wzDescription: 앞 복합 속성(원본 이름·도형 이름)의 글을 건너뛰어 읽고, 제3 속성표에 있어도 읽는다. 끄면 출력 불변", async () => {
+    const slides: Slide[] = [{ shapes: [
+      shape({ fopt: fopt(0xf00b, [[PIB, 1], [PIB_NAME, "C:\\사진\\원본.png"], [WZ_NAME, "Picture 3"], [WZ_DESCRIPTION, "세포막의 인지질 이중층 $5"]]) }),
+      shape({ pib: 1, tertiary: fopt(0xf122, [[WZ_NAME, "그림 4"], [WZ_DESCRIPTION, "혈구 <sub> 모식도"]]) }),
+    ] }]
+    const r = await md(slides, { imageAlt: true }, pictures())
+    assert.deepEqual(alts(r), ["세포막의 인지질 이중층 \\$5", "혈구 \\<sub> 모식도"])
+    assert.ok(r.markdown.includes("![image](image_001.png)\n*그림: 세포막의 인지질 이중층 \\$5*"), r.markdown)
+    const off = await md(slides, undefined, pictures())
+    assert.deepEqual(alts(off), [undefined, undefined])
+    assert.ok(!off.markdown.includes("*그림:"))
+  })
+
+  it("사람이 쓴 설명이 아니면 켜도 내지 않는다: 경로·그림 파일 이름·기본 이름·빈 따옴표, 크기가 속성표를 넘는 복합 속성", async () => {
+    const pic = (description: string) => shape({ fopt: fopt(0xf00b, [[PIB, 1], [WZ_DESCRIPTION, description]]) })
+    const broken = rec(0xf00b, Buffer.concat([u16(PIB), u32(1), u16(WZ_DESCRIPTION | 0x8000), u32(1000), Buffer.from("짧음", "utf16le")]), 3, 2)
+    const r = await md([{ shapes: [pic("C:\\Users\\kim\\a.png"), pic("scan.jpg"), pic("그림 7"), pic("\"\""), shape({ fopt: broken }), pic("간 소엽 구조")] }], { imageAlt: true }, pictures())
+    assert.deepEqual(alts(r), [undefined, undefined, undefined, undefined, undefined, "간 소엽 구조"])
   })
 })
