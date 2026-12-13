@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.83] - 2026-12-13
+
 ### Added
 
 - 서식 보존 가리기에 남길 글(`keep`): CLI `redact --keep <글>`(여러 번), MCP `redact_document` 의 `keep`, 라이브러리 `redactText`·`redactMarkdown` 의 `keep`(결과 `kept`)과 비교 함수 `redactKeepMatcher`. 걸린 글이 남길 글과 같거나(띄어쓰기·하이픈·점·괄호·영문 대소문자 무시, 탐지와 같은 정규화, 마크다운 표지·폭 없는 글자는 빼고) 그 안에 낱말째 들어 있으면 처음부터 가리지 않고, 글자 일부만 겹치면 가린다(전자우편·IP 모양은 구분 글자도 값으로 본다). 본문·표·머리말·미리보기 글·재검사가 같은 기준이고, 문서 정보·메모의 작성자 칸은 남길 글이어도 가린다. `--json` 리포트의 `kept` 는 본문에서 남긴 곳 수. 1만 5천 줄 명부 + 남길 번호에서 "다 가린 뒤 `patch` 로 되살린 것"과 본문이 같다(기본·서식 그대로 parse 마크다운, section0.xml 바이트 같음. 다른 것은 패치가 다시 쓴 미리보기 글 꼴과 ZIP 폴더 항목). kordoc-ai 한글 가리기(남길 번호 있는 같은 명부)는 이것을 써서 14.8초·엔진과 자식 트리 최고 RSS 1,847~1,882MB → 5.8~6.0초·866~874MB(가린 뒤 다시 읽고 patch 로 되살리던 CLI 자식 셋이 빠짐)
