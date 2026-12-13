@@ -5,13 +5,17 @@
  */
 
 import type { NumberHead, RenderParaGeom } from "./head-styles.js"
+import { formatNumber } from "../hwp5/numbering.js"
 
 /** 번호 정의 id → 수준별 현재 번호(1부터 수준 인덱스) */
 export type NumberCounters = Map<string, number[]>
 
 const HANGUL_SYLLABLE = "가나다라마바사아자차카타파하"
 const HANGUL_JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
-const IDEOGRAPH = "一二三四五六七八九十"
+// 원 한자 숫자·갑을병·甲乙丙 — 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
+const CIRCLED_IDEOGRAPH = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
+const DECAGON = "갑을병정무기경신임계"
+const DECAGON_HANJA = "甲乙丙丁戊己庚辛壬癸"
 
 function roman(n: number): string {
   const t: Array<[number, string]> = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]]
@@ -33,7 +37,14 @@ export function formatHeadNumber(n: number, format: string): string {
     case "LATIN_CAPITAL": return String.fromCharCode(0x41 + (n - 1) % 26)
     case "ROMAN_SMALL": return roman(n).toLowerCase()
     case "ROMAN_CAPITAL": return roman(n)
-    case "IDEOGRAPH": return n >= 1 && n <= 10 ? IDEOGRAPH[n - 1] : String(n)
+    case "CIRCLED_LATIN_CAPITAL": return String.fromCodePoint(0x24b6 + (n - 1) % 26)
+    case "CIRCLED_LATIN_SMALL": return String.fromCodePoint(0x24d0 + (n - 1) % 26)
+    // 한글 숫자(일·십·십일)·한자 숫자(一·十·十一) — 열을 넘어도 단위로 센다(종전 IDEOGRAPH 는 11부터 "11")
+    case "HANGUL_PHONETIC": return formatNumber(n, "hangulNum")
+    case "IDEOGRAPH": return formatNumber(n, "hanjaNum")
+    case "CIRCLED_IDEOGRAPH": return cyc(CIRCLED_IDEOGRAPH)
+    case "DECAGON_CIRCLE": return cyc(DECAGON)
+    case "DECAGON_CIRCLE_HANJA": return cyc(DECAGON_HANJA)
     default: return String(n)
   }
 }
