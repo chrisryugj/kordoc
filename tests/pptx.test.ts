@@ -546,6 +546,11 @@ describe("PPTX 그림 대체 텍스트(imageAlt)", () => {
     assert.deepEqual(altsOf(result.blocks), ["그림 그리는 학생", "Copyright 2024", "광진구청 전경"])
   })
 
+  it("기호로 쓴 설명(별점·화살표·이모지·저작권 표시)은 문장 부호만이 아니라 낸다", async () => {
+    const result = await parsePptx(await deck("★★★☆☆", "→", "😀", "©"), { imageAlt: true })
+    assert.deepEqual(altsOf(result.blocks), ["★★★☆☆", "→", "😀", "©"])
+  })
+
   it("설명 안 마크다운 표지·$ 는 글자로 둔다", async () => {
     const result = await parsePptx(await deck("농도 *2배* $5"), { imageAlt: true })
     assert.deepEqual(altsOf(result.blocks), ["농도 *2배* \\$5"])

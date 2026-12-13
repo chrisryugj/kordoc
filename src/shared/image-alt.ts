@@ -16,8 +16,9 @@ const GENERATED_NAME_RE = /^(?:(?:EMB|DRW)[0-9A-F]{4,}|(?:그림|사진|이미�
 const TOOL_COPY_RE = /\scopy\s*\d*$/i
 /** 홑자모만(ㅁㄴ·ㄷㄱ) — 완성되지 않은 한글은 설명이 아니다 */
 const JAMO_ONLY_RE = /^[\u3131-\u318E\s]+$/
-/** 문장 부호·기호만(빈 따옴표 "" 등): PowerPoint 가 .ppt 로 저장하며 그림으로 바꾼 도형에 "" 를 적는다(실측) */
-const PUNCT_ONLY_RE = /^[\p{P}\p{S}\s]+$/u
+/** 문장 부호만(빈 따옴표 "" 등): PowerPoint 가 .ppt 로 저장하며 그림으로 바꾼 도형에 "" 를 적는다(실측).
+ *  기호(★·→·©·이모지)는 별점·방향처럼 뜻이 있어 남긴다 */
+const PUNCT_ONLY_RE = /^[\p{P}\s]+$/u
 
 /** 원문 설명 → 낼 설명(공백을 하나로 줄인 글). 사람이 쓴 설명이 아니면 null */
 export function cleanImageAlt(raw: string | null | undefined): string | null {
