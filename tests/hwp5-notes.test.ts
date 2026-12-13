@@ -114,4 +114,8 @@ describe("HWP5 각주 번호 — 한/글이 저장한 번호와 구역 주석 �
   it("번호 모양은 구역의 각주 모양(표 134 — 1 = 원숫자)", async () => {
     assert.deepEqual(await marks([...secd(1), ...note(3)]), ["③) 주"])
   })
+
+  it("번호 모양 0x80 은 4가지 문자 차례로 반복(*·†·‡·§, 다섯째부터 **)", async () => {
+    assert.deepEqual(await marks([...secd(0x80), ...note(1), ...note(2), ...note(4), ...note(5)]), ["*) 주", "†) 주", "§) 주", "**) 주"])
+  })
 })

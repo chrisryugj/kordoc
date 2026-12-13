@@ -36,6 +36,8 @@ export function formatHeadNumber(n: number, numFormat: string): string {
     case "CIRCLED_IDEOGRAPH": return formatNumber(n, "circledHanjaNum")
     case "DECAGON_CIRCLE": return formatNumber(n, "gapeul")
     case "DECAGON_CIRCLE_HANJA": return formatNumber(n, "gapeulHanja")
+    // 4가지 문자 차례로 반복(*·†·‡·§, 다섯째부터 ** …) — 각주·미주 번호 모양
+    case "SYMBOL": return formatNumber(n, "fourSymbol")
     default: return String(n)
   }
 }
