@@ -466,14 +466,19 @@ export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
-/** PPT (PowerPoint 97-2003) 파일을 Markdown으로 변환: 슬라이드 구조·글·발표자 노트.
+/** PPT (PowerPoint 97-2003) 파일을 Markdown으로 변환: 슬라이드 구조·글·그림·발표자 노트.
  *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "ppt", error: optionError }
   try {
-    const { markdown, blocks, metadata, outline, warnings } = await parsePptDocument(buffer, options)
-    return { success: true, fileType: "ppt", markdown, blocks, metadata, outline, warnings, pageCount: metadata?.pageCount }
+    const { markdown, blocks, metadata, outline, warnings, images } = await parsePptDocument(buffer, options)
+    // 그림 후처리(QR·빈 그림·형식 바꾸기)는 PPTX 와 같다
+    const budget = newPixelBudget()
+    const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
+    return { success: true, fileType: "ppt", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }
   } catch (err) {
     return { success: false, fileType: "ppt", error: sanitizeError(err), code: classifyError(err) }
   }
