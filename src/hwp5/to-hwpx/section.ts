@@ -6,7 +6,7 @@
  * 하이픈)은 hp:t 안 요소, 개체(표·그림·도형·수식)는 hp:t 와 같은 run 의 형제다. 줄 나눔 정보(PARA_LINE_SEG)는 hp:linesegarray.
  */
 
-import { Cur, type RecNode, el, attrs, escText, color, bit, bits, pick, readParamSet, subSet, type Param, BORDER_TYPES, BORDER_WIDTHS, NUM_FORMATS } from "./util.js"
+import { Cur, type RecNode, el, attrs, escText, color, bit, bits, pick, readParamSet, subSet, type Param, BORDER_TYPES, BORDER_WIDTHS, noteNumFormat } from "./util.js"
 import { XML_DECL, NS, GRADATIONS } from "./header.js"
 import { controlXml, listGroups, subListAttrs, type ConvertContext } from "./controls.js"
 import { fieldEndXml } from "./fields.js"
@@ -337,7 +337,7 @@ function notePrXml(name: string, data: Buffer, endNote: boolean): string {
   const length = c.i32()
   const above = c.i16(), below = c.i16(), between = c.i16()
   const lineType = c.u8(), lineWidth = c.u8(), lineColor = c.u32()
-  return el(name, [], el("hp:autoNumFormat", [["type", pick(NUM_FORMATS, bits(a, 0, 8))], ["userChar", ch(user)], ["prefixChar", ch(prefix)],
+  return el(name, [], el("hp:autoNumFormat", [["type", noteNumFormat(bits(a, 0, 8))], ["userChar", ch(user)], ["prefixChar", ch(prefix)],
     ["suffixChar", ch(suffix)], ["supscript", bit(a, 12)]])
     + el("hp:noteLine", [["length", length], ["type", pick(BORDER_TYPES, lineType)], ["width", pick(BORDER_WIDTHS, lineWidth)], ["color", color(lineColor)]])
     + el("hp:noteSpacing", [["betweenNotes", between], ["belowLine", below], ["aboveLine", above]])

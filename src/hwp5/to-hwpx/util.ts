@@ -98,6 +98,8 @@ export const BORDER_WIDTHS = ["0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm
 export const NUM_FORMATS = ["DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL", "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL",
   "CIRCLED_LATIN_SMALL", "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO", "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC",
   "IDEOGRAPH", "CIRCLED_IDEOGRAPH", "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"] as const
+/** 각주·미주·자동 번호 모양(autoNumFormat). 표 134 의 주석 전용 0x80(4가지 문자 차례로 반복)·0x81(사용자 지정 문자 반복)은 SYMBOL·USER_CHAR */
+export const noteNumFormat = (code: number): string => (code === 0x80 ? "SYMBOL" : code === 0x81 ? "USER_CHAR" : pick(NUM_FORMATS, code))
 
 export type Param = number | string | number[] | ParamSet
 export interface ParamSet { [id: number]: Param }

@@ -7,7 +7,7 @@
  * 형제 문단을 hp:subList 로 쓴다.
  */
 
-import { Cur, type RecNode, el, escText, color, pick, bit, bits, readParamSet, NUM_FORMATS } from "./util.js"
+import { Cur, type RecNode, el, escText, color, pick, bit, bits, readParamSet, NUM_FORMATS, noteNumFormat } from "./util.js"
 import { paragraphsXml } from "./section.js"
 import { composeDigits } from "../../shared/pua.js"
 import { formProps } from "../../shared/form-object.js"
@@ -71,7 +71,7 @@ export function otherControlXml(id: string, node: RecNode, ctx: ConvertContext):
       const c = data(node)
       const a = c.u32(), num = c.u16(), user = c.u16(), prefix = c.u16(), suffix = c.u16()
       return ctrl(el("hp:autoNum", [["num", num], ["numType", pick(NUM_TYPES, bits(a, 0, 4))]],
-        el("hp:autoNumFormat", [["type", pick(NUM_FORMATS, bits(a, 4, 8))], ["userChar", ch(user)], ["prefixChar", ch(prefix)],
+        el("hp:autoNumFormat", [["type", noteNumFormat(bits(a, 4, 8))], ["userChar", ch(user)], ["prefixChar", ch(prefix)],
           ["suffixChar", ch(suffix)], ["supscript", bit(a, 12)]])))
     }
     case "nwno": {
