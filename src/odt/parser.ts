@@ -162,8 +162,8 @@ const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = {
 }
 
 /**
- * LibreOffice 의 천간 "甲, 乙, 丙, ..."(TIAN_GAN_ZH)·지지 "子, 丑, 寅, ..."(DI_ZI_ZH). 표(10·12자)를 넘는 번호는
- * LibreOffice 처럼 아라비아 숫자로 낸다(되풀이하지 않는다)
+ * style:num-format 값 "甲, 乙, 丙, ..."(천간)·"子, 丑, 寅, ..."(지지). 표(10·12자)를 넘는 번호는
+ * 다른 표 형식(fromTable)처럼 아라비아 숫자로 낸다(되풀이하지 않는다)
  */
 const STEM_BRANCH_TABLES = { tianGan: "甲乙丙丁戊己庚辛壬癸", diZi: "子丑寅卯辰巳午未申酉戌亥" } as const
 const STEM_BRANCH_FORMATS: Record<string, OdtNumFmt> = { "甲": "tianGan", "子": "diZi" }

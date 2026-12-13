@@ -23,21 +23,22 @@ export interface LevelDef {
 const FMT: Record<string, NumFmt> = {
   upperRoman: "romanUpper", lowerRoman: "romanLower", upperLetter: "latinUpper", lowerLetter: "latinLower",
   ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
-  // 한자로 세는 형식(一·十·十一): LibreOffice 도 Word 문서의 이 형식들을 같은 한자 숫자(NUMBER_LOWER_ZH)로 읽는다
+  // ECMA-376 ST_NumberFormat 의 한자로 세는 형식(chineseCounting·japaneseCounting·taiwaneseCounting 류)은 一·十·十一 로 낸다.
+  // decimalEnclosedCircleChinese 는 명세에서 decimalEnclosedCircle 과 같다
   chineseCounting: "hanjaNum", chineseCountingThousand: "hanjaNum", japaneseCounting: "hanjaNum",
   taiwaneseCounting: "hanjaNum", taiwaneseCountingThousand: "hanjaNum", decimalEnclosedCircleChinese: "circled",
 }
 
 // ECMA-376 ST_NumberFormat: ideographTraditional = 천간(甲乙丙…), ideographZodiac = 지지(子丑寅…),
-// ideographEnclosedCircle = 원 안 한자 숫자(㊀㊁…). 표를 넘는 번호는 종전처럼 아라비아 숫자
+// ideographEnclosedCircle = 한자 숫자 열 개(여기서는 ㊀㊁…, 명세의 글자 목록은 ㈠㈡… U+3220~). 표를 넘는 번호는 아라비아 숫자
 const IDEOGRAPH_TABLES: Record<string, string> = {
   ideographTraditional: "甲乙丙丁戊己庚辛壬癸",
   ideographZodiac: "子丑寅卯辰巳午未申酉戌亥",
   ideographEnclosedCircle: "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉",
 }
 
-// 가나 번호(aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각): LibreOffice 가 Word 문서에서 읽는 표와 같고,
-// 표를 다 쓰면 처음으로 돌아간다(LibreOffice AIU·IROHA 의 bRecycleSymbol)
+// 가나 번호(ECMA-376 ST_NumberFormat 의 aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각). 표를 다 쓰면 처음 글자로 돌아간다
+// (명세 예시는 iroha 를 되풀이하고, aiueo 는 47번째를 ｱｱ 로 겹쳐 쓴다)
 const KANA_TABLES: Record<string, string> = {
   aiueo: "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ",
   aiueoFullWidth: "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン",
