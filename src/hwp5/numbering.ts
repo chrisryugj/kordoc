@@ -50,6 +50,7 @@ export class NumberingState {
 export type NumFmt =
   | "digit" | "circled" | "romanUpper" | "romanLower" | "latinUpper" | "latinLower"
   | "ganada" | "circledGanada" | "jamo" | "circledJamo" | "hangulNum" | "hanjaNum" | "circledLatinUpper" | "circledLatinLower"
+  | "circledHanjaNum" | "gapeul" | "gapeulHanja"
 
 /** HWP 표 43 (문단 머리 번호 형식 코드) → NumFmt */
 function headFormatToNumFmt(code: number): NumFmt {
@@ -67,6 +68,9 @@ function headFormatToNumFmt(code: number): NumFmt {
     case 11: return "circledJamo"
     case 12: return "hangulNum"
     case 13: return "hanjaNum"
+    case 14: return "circledHanjaNum"
+    case 15: return "gapeul"
+    case 16: return "gapeulHanja"
     default: return "digit"
   }
 }
@@ -78,6 +82,14 @@ export function shapeFormatToNumFmt(code: number): NumFmt {
 }
 
 const JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
+// 표 43 의 14 원 한자 숫자(㊀)·15 갑을병·16 甲乙丙 — 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
+const CIRCLED_HANJA = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
+const GAPEUL = "갑을병정무기경신임계"
+const GAPEUL_HANJA = "甲乙丙丁戊己庚辛壬癸"
+
+function cycle(n: number, table: string): string {
+  return n >= 1 ? table[(n - 1) % table.length] : String(n)
+}
 const CIRCLED_JAMO = "㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭"
 
 function fromTable(n: number, table: string): string {
@@ -136,6 +148,9 @@ export function formatNumber(n: number, fmt: NumFmt): string {
     case "circledLatinLower": return n >= 1 && n <= 26 ? String.fromCodePoint(0x24d0 + n - 1) : formatLatin(n, false) || String(n)
     case "hangulNum": return formatEastAsianNumber(n, HANGUL_DIGITS, HANGUL_UNITS, "영")
     case "hanjaNum": return formatEastAsianNumber(n, HANJA_DIGITS, HANJA_UNITS, "零")
+    case "circledHanjaNum": return cycle(n, CIRCLED_HANJA)
+    case "gapeul": return cycle(n, GAPEUL)
+    case "gapeulHanja": return cycle(n, GAPEUL_HANJA)
     default: return String(n)
   }
 }
