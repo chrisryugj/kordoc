@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.85] - 2026-12-13
+
+### Fixed
+
+- 글 속 URL 을 자동 링크로 볼 때(표 칸 HTML 링크·마크다운 보호 등 `gfmUrlEnd` 를 쓰는 곳) 끝의 `;` 와 `&영문자;` 꼴(`&hl;`)을 링크에 넣던 것(#352). GFM 자동 링크 규칙(명세 Example 627)대로 링크 밖으로 뺀다. URL 안쪽의 `;`·`&` 는 그대로 링크다. 기여: @sarankumar1325
+
 ## [4.25.84] - 2026-12-13
 
 ### Fixed
