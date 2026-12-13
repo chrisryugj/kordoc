@@ -319,6 +319,21 @@ describe("ODT", () => {
     assert.deepEqual([31, 40].map(label), ["일.", "십."])
   })
 
+  it("LibreOffice 천간(甲, 乙, 丙, ...)·지지(子, 丑, 寅, ...) 번호는 표를 넘으면 LibreOffice 처럼 아라비아 숫자로 낸다", async () => {
+    const items = (n: number) => Array.from({ length: n }, (_, i) => `<t:list-item><t:p>항목${i + 1}</t:p></t:list-item>`).join("")
+    const file = await archive(document(`<t:list t:style-name="Stem">${items(11)}</t:list>
+      <t:list t:style-name="Branch">${items(13)}</t:list>`, `<o:automatic-styles>
+        <t:list-style s:name="Stem"><t:list-level-style-number t:level="1" s:num-suffix="." s:num-format="甲, 乙, 丙, ..."/></t:list-style>
+        <t:list-style s:name="Branch"><t:list-level-style-number t:level="1" s:num-prefix="(" s:num-suffix=")" s:num-format="子, 丑, 寅, ..."/></t:list-style>
+      </o:automatic-styles>`))
+    const parsed = await parse(file)
+    if (!parsed.success) assert.fail(parsed.error)
+    const lines = parsed.markdown.split("\n")
+    const label = (nth: number) => lines[nth].replace(/^- /, "").split(" ")[0]
+    assert.deepEqual([0, 1, 9, 10].map(label), ["甲.", "乙.", "癸.", "11."])
+    assert.deepEqual([11, 13, 22, 23].map(label), ["(子)", "(寅)", "(亥)", "(13)"])
+  })
+
   it("숨긴 글(text:display=none)은 글자·문단 스타일과 부모 스타일에서 내지 않고 경고한다", async () => {
     const file = await archive(document(`<t:p>보이는 글 <t:span t:style-name="T1">숨긴 글</t:span>끝</t:p>
       <t:p t:style-name="P2">숨긴 문단 <t:span t:style-name="T2">보이게 한 글</t:span></t:p>
