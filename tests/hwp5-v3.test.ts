@@ -16,7 +16,7 @@ import {
   TAG_BIN_DATA, TAG_NUMBERING, TAG_BULLET, TAG_DOC_PARA_SHAPE, TAG_DOC_STYLE,
   type HwpDocInfo,
 } from "../src/hwp5/record.js"
-import { NumberingState, formatNumber, expandNumberingFormat } from "../src/hwp5/numbering.js"
+import { NumberingState, formatNumber, expandNumberingFormat, shapeFormatToNumFmt } from "../src/hwp5/numbering.js"
 import { extractHwp5Images } from "../src/hwp5/images.js"
 import { blocksToMarkdown } from "../src/table/builder.js"
 import type { IRBlock, ParseWarning } from "../src/types.js"
@@ -462,6 +462,16 @@ describe("번호 포맷터 (rhwp format_number 포팅)", () => {
     assert.equal(formatNumber(21, "circled"), "㉑") // 정본(shared/numbering)은 ㊿(50)까지
     assert.equal(formatNumber(51, "circled"), "(51)") // 50 초과 → 괄호수 폴백 (gongmun 규칙)
     assert.equal(formatNumber(15, "ganada"), "거") // 14 초과 → 단모음 연속 (편람 규칙)
+  })
+
+  it("표 43 의 14~16: 원 한자 숫자·갑을병·甲乙丙 (열 개 다음은 처음으로)", () => {
+    assert.deepEqual([1, 2, 10, 11].map(n => formatNumber(n, shapeFormatToNumFmt(14))), ["㊀", "㊁", "㊉", "㊀"])
+    assert.deepEqual([1, 3, 10, 11].map(n => formatNumber(n, shapeFormatToNumFmt(15))), ["갑", "병", "계", "갑"])
+    assert.deepEqual([1, 3, 10, 11].map(n => formatNumber(n, shapeFormatToNumFmt(16))), ["甲", "丙", "癸", "甲"])
+    // 문단 번호 머리 "^1." · "(^2)" 에서도 같은 형식으로 낸다 (종전: "2." · "(1)")
+    const numbering = { levelFormats: ["", "", "", "", "", "", ""], numberFormats: [15, 16, 0, 0, 0, 0, 0], startNumbers: [1, 1, 1, 1, 1, 1, 1] }
+    assert.equal(expandNumberingFormat("^1.", [2, 0, 0, 0, 0, 0, 0], numbering), "을.")
+    assert.equal(expandNumberingFormat("(^2)", [2, 1, 0, 0, 0, 0, 0], numbering), "(甲)")
   })
 
   it("NumberingState: 하위 수준 리셋 + numberingId 히스토리 복원", () => {
