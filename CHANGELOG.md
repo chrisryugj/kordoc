@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.84] - 2026-12-13
+
+### Fixed
+
+- 2단 PDF 에서 두 단 맨 위 줄이 같은 높이이고 본문 줄 간격이 글자 크기 두 배 이상이면, 두 첫 줄을 쪽 머리 한 줄로 묶어 오른쪽 첫 줄이 왼쪽 첫 줄 뒤에 탭으로 붙어 먼저 나오던 것(#351). 이제 첫 줄 아래 간격이 그 단 보통 줄 간격의 1.2배 이상일 때만 쪽 머리로 보고, 세로선 유무·`--no-tables` 와 관계없이 왼쪽 단 다음 오른쪽 단 순서로 읽는다
+- 번호 모양을 아라비아 숫자로 바꾸던 형식을 그 글자로 낸다: HWP5 번호 모양 14~16(원 한자 숫자·갑을병·甲乙丙, #344), HWPX 한글·한자 숫자·원 한자 숫자·갑을병·甲乙丙(#345), DOCX 한자 계열(甲乙丙·子丑寅·㈠·一十, #346)과 가나(ｱｲｳ·アイウ·ｲﾛﾊ·イロハ, #350), ODT 천간·지지(#347), 렌더 문단·쪽 번호(#348), 각주·미주 "4가지 문자 차례로 반복"(*·†·‡·§, #349). 기여: @RionHwang0
+- 렌더 문단 번호 0 이 "undefined"·빈 글로 나오던 것. 파서와 같은 값(아라비아 숫자, 한글·한자 숫자는 영·零)을 낸다
+- 표를 넘는 HWP·HWPX 번호가 렌더·HWP5 파서·HWPX 파서마다 달랐던 것(원 숫자 21번째 ㉑·21, 라틴 27번째 AA·A, 가나다 15번째 거·가, 85번째 기 등). 이제 세 경로가 같은 함수를 쓰고 표를 다 쓰면 처음 글자로 돌아간다(⑳ 다음 ①, Z 다음 A, 히 다음 가). 공문서 생성기의 항목 부호는 문단 글이라 그대로다
+- HWP→HWPX 변환이 각주·미주 번호 모양 0x80·0x81 을 DIGIT 으로 쓰던 것. SYMBOL·USER_CHAR 로 쓴다
+- DOCX 번호를 ECMA-376 ST_NumberFormat 대로 낸다: chineseCounting·taiwaneseCounting 100 이상은 자리마다(100 一〇〇), chineseCountingThousand 10 은 一十·1005 는 一千零五, ideographEnclosedCircle 은 ㈠~㈩ 뒤 아라비아 숫자, decimalEnclosedCircle ⑳ 다음은 21, aiueo 47번째 ｱｱ, upperLetter·lowerLetter 27번째 AA·BB 꼴, ganada·chosung 은 표를 넘으면 같은 글자를 겹쳐 쓴다
+- 같은 글자 표(甲乙丙·갑을병·㊀·子丑寅)를 `shared/numbering` 한 곳에 둔다
+
 ## [4.25.83] - 2026-12-13
 
 ### Added

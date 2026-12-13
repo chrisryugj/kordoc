@@ -2,7 +2,7 @@
   "mcpServers": {
     "kordoc": {
       "command": "npx",
-      "args": ["-y", "kordoc@4.25.83", "mcp"]
+      "args": ["-y", "kordoc@4.25.84", "mcp"]
     }
   }
 }
