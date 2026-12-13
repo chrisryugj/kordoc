@@ -44,7 +44,7 @@ Run the CLI without installing it globally: `npx kordoc`. PDF text is read by a 
 
 | Where | How |
 | --- | --- |
-| Claude Desktop, Claude Code, Cursor, Codex and others | `npx -y kordoc setup` finds installed clients and registers the MCP server |
+| Claude Desktop, Claude Code, Cursor, Codex and others | `npx -y kordoc@latest setup` finds installed clients and registers the MCP server |
 | VS Code, Cursor | Use the buttons below |
 | Agent skills marketplace | [Below](#agent-skills) — agents that read `.agents/plugins`, plus Codex and Claude Code |
 | Claude apps | Find kordoc in the plugin directory and install it |
@@ -58,7 +58,7 @@ Restart the client to use **23 tools** for parsing, comparison, generation, revi
 
 The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
 
-Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. To add the optional MCP server, run `npx -y kordoc setup` in your terminal.
+Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. To add the optional MCP server, run `npx -y kordoc@latest setup` in your terminal.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
@@ -164,7 +164,7 @@ See the [changelog](CHANGELOG.md) for earlier releases and details.
 Run `npx kordoc document.hwp -o document.md`. It reads the file directly, without Hancom Office. Convert many files at once with `npx kordoc *.hwpx -d ./output`.
 
 **How do I let Claude, Cursor or another AI agent read Korean documents?**
-Run `npx -y kordoc setup` to register the MCP server. The agent can then read, compare and fill HWP, PDF and Excel files from a file path.
+Run `npx -y kordoc@latest setup` to register the MCP server. The agent can then read, compare and fill HWP, PDF and Excel files from a file path.
 
 **Does it work on an air-gapped network?**
 Yes. `KORDOC_OFFLINE=1` blocks all outbound traffic, and OCR runs on the local CPU with no API key. [Offline deployment](docs/offline-deployment-en.md)

@@ -42,7 +42,7 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 
 | 쓰는 곳 | 방법 |
 | --- | --- |
-| Claude Desktop·Claude Code·Cursor·Codex 등 | `npx -y kordoc setup`: 설치된 클라이언트를 찾아 MCP를 등록합니다 |
+| Claude Desktop·Claude Code·Cursor·Codex 등 | `npx -y kordoc@latest setup`: 설치된 클라이언트를 찾아 MCP를 등록합니다 |
 | VS Code·Cursor | 아래 단추로 등록합니다 |
 | Agent skills 마켓플레이스 | [아래](#agent-skills) · `.agents/plugins` 지원 에이전트, Codex, Claude Code |
 | Claude 앱 | 플러그인 디렉터리에서 kordoc을 찾아 설치합니다 |
@@ -56,7 +56,7 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 
 Codex 목록은 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)에서 확인할 수 있습니다.
 
-Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. MCP 서버도 필요하면 터미널에서 `npx -y kordoc setup`을 실행하세요.
+Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. MCP 서버도 필요하면 터미널에서 `npx -y kordoc@latest setup`을 실행하세요.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
@@ -162,7 +162,7 @@ await writeFile("보고서.hwpx", Buffer.from(hwpx))
 `npx kordoc 문서.hwp -o 문서.md`를 실행합니다. 한컴오피스 없이 파일을 직접 읽으며, 여러 파일은 `npx kordoc *.hwpx -d ./output`으로 함께 바꿉니다.
 
 **Q. Claude·Cursor 같은 AI가 한글 문서를 읽게 하려면?**
-`npx -y kordoc setup`으로 MCP를 등록하면 AI가 파일 경로만 받아 HWP·PDF·엑셀을 읽고, 비교하고, 양식을 채웁니다.
+`npx -y kordoc@latest setup`으로 MCP를 등록하면 AI가 파일 경로만 받아 HWP·PDF·엑셀을 읽고, 비교하고, 양식을 채웁니다.
 
 **Q. 인터넷이 막힌 폐쇄망에서도 되나요?**
 됩니다. `KORDOC_OFFLINE=1`이 외부 통신을 모두 막고, OCR도 API 키 없이 로컬 CPU에서 돕니다. [폐쇄망 설치](docs/offline-deployment.md)

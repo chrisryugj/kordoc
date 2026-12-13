@@ -42,7 +42,7 @@ CLI'yi genel (global) olarak kurmadan çalıştırın: `npx kordoc`. PDF metinle
 
 | Nerede | Nasıl |
 | --- | --- |
-| Claude Desktop, Claude Code, Cursor, Codex ve diğerleri | `npx -y kordoc setup` kurulu istemcileri bulur ve MCP sunucusunu kaydeder |
+| Claude Desktop, Claude Code, Cursor, Codex ve diğerleri | `npx -y kordoc@latest setup` kurulu istemcileri bulur ve MCP sunucusunu kaydeder |
 | VS Code, Cursor | Aşağıdaki düğmeleri kullanın |
 | Claude Code eklentisi | `/plugin marketplace add chrisryugj/kordoc`, ardından `/plugin install kordoc@kordoc` |
 | Claude uygulamaları | Eklenti dizininde kordoc'u bulun ve kurun |
@@ -148,7 +148,7 @@ En son sürüm: **[4.25.65](https://github.com/chrisryugj/kordoc/releases/tag/v4
 `npx kordoc document.hwp -o document.md` komutunu çalıştırın. Dosyayı Hancom Office olmadan doğrudan okur. Birden fazla dosyayı tek seferde dönüştürmek için `npx kordoc *.hwpx -d ./output` kullanın.
 
 **Claude, Cursor veya başka bir yapay zeka ajanının Korece belgeleri okumasını nasıl sağlarım?**
-MCP sunucusunu kaydetmek için `npx -y kordoc setup` çalıştırın. Ardından ajan bir dosya yolundan HWP, PDF ve Excel dosyalarını okuyabilir, karşılaştırabilir ve doldurabilir.
+MCP sunucusunu kaydetmek için `npx -y kordoc@latest setup` çalıştırın. Ardından ajan bir dosya yolundan HWP, PDF ve Excel dosyalarını okuyabilir, karşılaştırabilir ve doldurabilir.
 
 **İnternete kapalı (air-gapped) bir ağda çalışır mı?**
 Evet. `KORDOC_OFFLINE=1` tüm dış ağ trafiğini engeller ve OCR, API anahtarı olmadan yerel CPU üzerinde çalışır. [Çevrimdışı dağıtım](docs/offline-deployment-en.md)
