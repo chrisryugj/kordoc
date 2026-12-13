@@ -11,6 +11,7 @@ import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.j
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
+import { blipEmbedId } from "../shared/xml.js"
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
@@ -61,7 +62,7 @@ export async function buildImageMap(
   // mc:Fallback 안 imagedata는 Choice(drawing) blip과 같은 내용의 사본이라 제외한다.
   const imageRefs: string[] = []
   for (const blip of findElements(doc.documentElement, "blip")) {
-    const embedId = getAttr(blip, "embed")
+    const embedId = blipEmbedId(blip)
     if (embedId) imageRefs.push(embedId)
   }
   for (const imagedata of collectNonFallbackImagedata(doc.documentElement)) {
@@ -176,8 +177,8 @@ export function emitParagraphImages(
   withAlt = false,
 ): void {
   for (const blip of collectParagraphBlips(p)) {
-    // a:blip은 r:embed, v:imagedata는 r:id
-    const embedId = getAttr(blip, "embed") ?? getAttr(blip, "id")
+    // a:blip은 r:embed(없으면 svgBlip 의 r:embed), v:imagedata는 r:id
+    const embedId = blipEmbedId(blip) ?? getAttr(blip, "id")
     if (!embedId) continue
     const filename = imageMap.get(embedId)
     if (!filename) continue

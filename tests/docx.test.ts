@@ -734,6 +734,23 @@ describe("DOCX 과학 문서 보충자료 (#104·#105·#107·#108)", () => {
   })
 })
 
+describe("DOCX SVG 그림", () => {
+  it("a:blip 에 r:embed 가 없으면 확장의 asvg:svgBlip r:embed 로 읽고, 대신 그림(PNG)이 있으면 종전처럼 그것", async () => {
+    const SVG_EXT = `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/></a:ext></a:extLst>`
+    const pic = (blip: string) => `<w:p><w:r><w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData>${blip}</a:graphicData></a:graphic></w:drawing></w:r></w:p>`
+    const IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    const zip = await JSZip.loadAsync(await createDocx(`${pic(`<a:blip>${SVG_EXT}</a:blip>`)}<w:p><w:r><w:t>사이</w:t></w:r></w:p>${pic(`<a:blip r:embed="rIdImg">${SVG_EXT}</a:blip>`)}`, {
+      relationships: `<Relationship Id="rIdSvg" Type="${IMG}" Target="media/image1.svg"/><Relationship Id="rIdImg" Type="${IMG}" Target="media/image2.png"/>`,
+    }))
+    zip.file("word/media/image1.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>`)
+    zip.file("word/media/image2.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    const r = await parse(await zip.generateAsync({ type: "arraybuffer" }), { images: false })
+    assert.equal(r.success, true)
+    if (!r.success) return
+    assert.deepEqual(r.blocks.map(b => [b.type, b.text]), [["image", "image_001.svg"], ["paragraph", "사이"], ["image", "image_002.png"]])
+  })
+})
+
 describe("DOCX 쪽 번호 — Word 조판 표지(w:lastRenderedPageBreak)", () => {
   const IMG_REL = `<Relationship Id="rId200" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>`
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

@@ -18,7 +18,7 @@ import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import { detectImageMime } from "../hwp5/images.js"
-import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH, depthCutWarning } from "../shared/xml.js"
+import { localName, findChildByLocalName, childrenByLocalName, elementChildren, rawTextContent, MAX_XML_DEPTH, depthCutWarning, blipEmbedId } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
@@ -418,7 +418,7 @@ interface SlideContext {
 
 async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
   const blip = findPath(pic, "blipFill", "blip")
-  const embed = blip ? getAttr(blip, "embed") : null
+  const embed = blip ? blipEmbedId(blip) : null
   const rel = embed ? ctx.rels.get(embed) : undefined
   if (!rel || !rel.type.endsWith(REL_IMAGE)) return null
   let filename = ctx.imageNames.get(rel.target)

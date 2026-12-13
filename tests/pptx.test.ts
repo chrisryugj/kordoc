@@ -333,6 +333,20 @@ describe("PPTX 파서", () => {
     assert.ok(noBytes.markdown.includes("![image](image_001.png)"))
   })
 
+  it("SVG 그림: a:blip 에 r:embed 가 없으면 확장의 asvg:svgBlip r:embed 로 읽고, 대신 그림(PNG)이 있으면 종전처럼 그것", async () => {
+    const SVG_EXT = `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/></a:ext></a:extLst>`
+    const pic = (blip: string) => `<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill>${blip}</p:blipFill><p:spPr/></p:pic>`
+    const rels = `<Relationship Id="rIdSvg" Type="${REL}/image" Target="../media/image1.svg"/><Relationship Id="rIdImg" Type="${REL}/image" Target="../media/image2.png"/>`
+    const buffer = await createPptx([
+      { xml: slide(pic(`<a:blip>${SVG_EXT}</a:blip>`)), rels },
+      { xml: slide(pic(`<a:blip r:embed="rIdImg">${SVG_EXT}</a:blip>`)), rels },
+    ], { files: { "ppt/media/image1.svg": new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>`), "ppt/media/image2.png": PNG } })
+    const result = await parse(buffer, { images: false })
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.deepEqual(result.blocks.filter(b => b.type === "image").map(b => [b.text, b.pageNumber]), [["image_001.svg", 1], ["image_002.png", 2]])
+  })
+
   it("차트·SmartArt 는 글을 읽지 않고 경고한다", async () => {
     const chart = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="6" name="c"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/>`
       + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="x" r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame>`
