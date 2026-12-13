@@ -581,7 +581,7 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
 
 // ─── 그림 설명 (imageAlt, wzDescription) ─────────────────
 
-/** 속성표: [opid, 값] — 값이 글이면 복합 속성(fComplex, 값 = 바이트 수, 글은 항목 배열 뒤에 차례대로 NUL 끝 UTF-16) */
+/** 속성표 [opid, 값]: 값이 글이면 복합 속성(fComplex, 값 = 바이트 수, 글은 항목 배열 뒤에 차례대로 NUL 끝 UTF-16) */
 function fopt(type: number, props: [number, number | string][]): Buffer {
   const entries: Buffer[] = [], complex: Buffer[] = []
   for (const [opid, v] of props) {
