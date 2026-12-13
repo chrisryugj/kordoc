@@ -107,8 +107,10 @@ function columnPair(left: NormItem[], right: NormItem[]): NormItem[][] {
   // 두 단 맨 위 같은 높이 줄 — 아래로 큰 틈이 있으면 쪽 머리. 틈은 그 줄 글자 크기로도 잰다: 슬라이드 두 패널 제목(11pt, 줄 간격 21pt)은
   // 쪽 글 대부분이 5pt 차트 라벨이라 중앙값 기준으로는 꺾인 제목의 줄 간격도 큰 틈이 되어 두 제목이 한 줄로 붙었다(ODL 199)
   const headFs = (line: NormItem[]) => Math.max(fs, maxOf(line.map(i => i.fontSize)))
-  if (L.length > 1 && R.length > 1 && Math.abs(L[0][0].y - R[0][0].y) <= 2 &&
-      L[0][0].y - L[1][0].y >= headFs(L[0]) * 2 && R[0][0].y - R[1][0].y >= headFs(R[0]) * 2) {
+  // 틈은 그 단의 보통 줄 간격보다도 커야 한다: 12pt 글을 24pt 간격으로 쓴 두 단은 첫 줄 아래 틈이 글자 크기 두 배지만
+  // 본문 줄 간격 그대로라, 두 단 첫 줄이 쪽 머리 한 줄로 묶여 오른 단 첫 줄이 왼 단 앞에 나왔다(이슈 #351)
+  const headGap = (A: NormItem[][]) => A[0][0].y - A[1][0].y >= Math.max(headFs(A[0]) * 2, pitch(A.slice(1)) * 1.2)
+  if (L.length > 1 && R.length > 1 && Math.abs(L[0][0].y - R[0][0].y) <= 2 && headGap(L) && headGap(R)) {
     out.push([...L[0], ...R[0]])
     L = L.slice(1); R = R.slice(1)
   }
