@@ -16,7 +16,7 @@ import {
   TAG_BIN_DATA, TAG_NUMBERING, TAG_BULLET, TAG_DOC_PARA_SHAPE, TAG_DOC_STYLE,
   type HwpDocInfo,
 } from "../src/hwp5/record.js"
-import { NumberingState, formatNumber, expandNumberingFormat, shapeFormatToNumFmt } from "../src/hwp5/numbering.js"
+import { NumberingState, formatNumber, formatHwpNumber, expandNumberingFormat, shapeFormatToNumFmt } from "../src/hwp5/numbering.js"
 import { extractHwp5Images } from "../src/hwp5/images.js"
 import { blocksToMarkdown } from "../src/table/builder.js"
 import type { IRBlock, ParseWarning } from "../src/types.js"
@@ -465,6 +465,14 @@ describe("번호 포맷터 (rhwp format_number 포팅)", () => {
     // 원 라틴은 26자를 다 쓰면 처음으로(rhwp format_number 와 렌더가 같다. 종전 27번째는 "AA"·"aa")
     assert.deepEqual([26, 27, 28].map(n => formatNumber(n, "circledLatinUpper")), ["Ⓩ", "Ⓐ", "Ⓑ"])
     assert.deepEqual([26, 27].map(n => formatNumber(n, "circledLatinLower")), ["ⓩ", "ⓐ"])
+    // 한/글 문서(번호 머리·자동 번호·각주 번호)는 formatHwpNumber: 차례를 넘으면 처음 글자로(한/글 12.30 인쇄 ⑳ 다음 ①, Z 다음 A, 히 다음 가)
+    assert.deepEqual([20, 21, 51].map(n => formatHwpNumber(n, "circled")), ["⑳", "①", "⑪"])
+    assert.deepEqual([26, 27, 28].map(n => formatHwpNumber(n, "latinUpper")), ["Z", "A", "B"])
+    assert.deepEqual([15, 84, 85].map(n => formatHwpNumber(n, "ganada")), ["거", "히", "가"])
+    assert.deepEqual([14, 15].map(n => formatHwpNumber(n, "circledGanada")), ["㉻", "㉮"])
+    assert.deepEqual([15].map(n => formatHwpNumber(n, "jamo")), ["ㄱ"])
+    assert.deepEqual([15].map(n => formatHwpNumber(n, "circledJamo")), ["㉠"])
+    assert.deepEqual([0, 3].map(n => formatHwpNumber(n, "circled")), ["0", "③"])
   })
 
   it("표 43 의 14~16: 원 한자 숫자·갑을병·甲乙丙 (열 개 다음은 처음으로)", () => {

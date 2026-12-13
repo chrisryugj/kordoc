@@ -4,12 +4,10 @@
  */
 
 import type { WalkCtx } from "./parser-shared.js"
-import { hangulOrdinal, circledNumber, circledHangul, romanNumeral } from "../shared/numbering.js"
-import { formatNumber } from "../hwp5/numbering.js"
+import { romanNumeral } from "../shared/numbering.js"
+import { formatNumber, formatHwpNumber } from "../hwp5/numbering.js"
 
 // ─── 자동번호 포맷 ───────────────────────────────────
-
-const HANGUL_JAMO_SEQ = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
 
 /** 자동번호 카운터 값 → numFormat에 따른 표시 문자열 (각주·미주 번호 notes.ts 공용) */
 export function formatHeadNumber(n: number, numFormat: string): string {
@@ -17,15 +15,15 @@ export function formatHeadNumber(n: number, numFormat: string): string {
   if (n <= 0) n = 1
   switch (numFormat) {
     case "DIGIT": return String(n)
-    // 서수 시퀀스는 생성기(gongmun.ts)와 단일 소스 (v4.0.5) — 종전 mod-14 순환은
-    // 15번째 형제를 다시 '가'로 만들어 한글 실렌더(가→하→거→너 단모음 연속)와 어긋났다
-    case "CIRCLED_DIGIT": return n <= 50 ? circledNumber(n - 1) : `(${n})`
-    case "HANGUL_SYLLABLE": return hangulOrdinal(n - 1)
-    case "CIRCLED_HANGUL_SYLLABLE": return n <= 14 ? circledHangul(n - 1) : hangulOrdinal(n - 1)
-    case "HANGUL_JAMO": return HANGUL_JAMO_SEQ[(n - 1) % HANGUL_JAMO_SEQ.length]
-    case "CIRCLED_HANGUL_JAMO": return n <= 14 ? String.fromCodePoint(0x3260 + n - 1) : HANGUL_JAMO_SEQ[(n - 1) % 14]
-    case "LATIN_CAPITAL": return String.fromCharCode(0x41 + ((n - 1) % 26))
-    case "LATIN_SMALL": return String.fromCharCode(0x61 + ((n - 1) % 26))
+    // 글자 차례가 있는 모양은 HWP5 파서·렌더와 같은 formatHwpNumber: 차례를 넘으면 처음 글자로 돌아간다(⑳ 다음 ①, Z 다음 A,
+    // ㉻ 다음 ㉮). 가나다는 가→하→거→너 단모음 차례로 84개(히 다음 가)
+    case "CIRCLED_DIGIT": return formatHwpNumber(n, "circled")
+    case "HANGUL_SYLLABLE": return formatHwpNumber(n, "ganada")
+    case "CIRCLED_HANGUL_SYLLABLE": return formatHwpNumber(n, "circledGanada")
+    case "HANGUL_JAMO": return formatHwpNumber(n, "jamo")
+    case "CIRCLED_HANGUL_JAMO": return formatHwpNumber(n, "circledJamo")
+    case "LATIN_CAPITAL": return formatHwpNumber(n, "latinUpper")
+    case "LATIN_SMALL": return formatHwpNumber(n, "latinLower")
     case "CIRCLED_LATIN_CAPITAL": return formatNumber(n, "circledLatinUpper")
     case "CIRCLED_LATIN_SMALL": return formatNumber(n, "circledLatinLower")
     case "ROMAN_CAPITAL": return romanNumeral(n, true)

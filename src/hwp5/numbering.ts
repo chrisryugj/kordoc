@@ -131,7 +131,7 @@ const HANGUL_UNITS = ["", "십", "백", "천", "만"]
 const HANJA_DIGITS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
 const HANJA_UNITS = ["", "十", "百", "千", "萬"]
 
-/** 번호 → 문자열 (rhwp format_number 포팅 — 시퀀스 폴백은 shared/numbering 정본 규칙) */
+/** 번호 → 문자열 (rhwp format_number 포팅, 시퀀스 폴백은 shared/numbering 정본 규칙). ODT·PPTX·DOCX 가 쓰고, 한/글 문서의 번호는 아래 formatHwpNumber 를 쓴다 */
 export function formatNumber(n: number, fmt: NumFmt): string {
   switch (fmt) {
     case "circled": return n >= 1 ? circledNumber(n - 1) : String(n)
@@ -157,6 +157,34 @@ export function formatNumber(n: number, fmt: NumFmt): string {
   }
 }
 
+const CIRCLED_DIGITS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+const LATIN_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const LATIN_LOWER = "abcdefghijklmnopqrstuvwxyz"
+const CIRCLED_GANADA = "㉮㉯㉰㉱㉲㉳㉴㉵㉶㉷㉸㉹㉺㉻"
+/** 가나다 차례 길이: 가~하 14자 × ㅏ·ㅓ·ㅗ·ㅜ·ㅡ·ㅣ 6모음 */
+const GANADA_CYCLE = 84
+
+/**
+ * 한/글 번호 모양(HWP 표 43·134, HWPX numFormat)의 번호 글. 글자 차례가 있는 모양은 차례를 넘으면 처음 글자로 돌아간다:
+ * ⑳ 다음 ①, Z 다음 A, ㅎ 다음 ㄱ, ㉻ 다음 ㉮, 가나다는 84번째 히 다음 가. rhwp format_number 와 같고, rhwp 시험 문서
+ * numbering·numbering-wrap 의 한/글 12.30 인쇄 PDF 가 근거다(HWP 공개 문서는 표를 넘는 번호를 정하지 않는다).
+ * 그 밖의 모양은 formatNumber. HWP5·HWPX 파서와 렌더가 이 함수 하나를 쓴다
+ */
+export function formatHwpNumber(n: number, fmt: NumFmt): string {
+  if (n >= 1) {
+    switch (fmt) {
+      case "circled": return cycleTable(n, CIRCLED_DIGITS)
+      case "latinUpper": return cycleTable(n, LATIN_UPPER)
+      case "latinLower": return cycleTable(n, LATIN_LOWER)
+      case "ganada": return hangulOrdinal((n - 1) % GANADA_CYCLE)
+      case "circledGanada": return cycleTable(n, CIRCLED_GANADA)
+      case "jamo": return cycleTable(n, JAMO)
+      case "circledJamo": return cycleTable(n, CIRCLED_JAMO)
+    }
+  }
+  return formatNumber(n, fmt)
+}
+
 // ─── ^N 형식 치환 ────────────────────────────────────
 
 /**
@@ -174,7 +202,7 @@ export function expandNumberingFormat(formatStr: string, counters: number[], num
       const counterVal = counters[idx] ?? 0
       const start = numbering.startNumbers[idx] ?? 1
       const num = counterVal > 0 ? start - 1 + counterVal : start
-      result += formatNumber(num, headFormatToNumFmt(numbering.numberFormats[idx] ?? 0))
+      result += formatHwpNumber(num, headFormatToNumFmt(numbering.numberFormats[idx] ?? 0))
       i += 2
       continue
     }

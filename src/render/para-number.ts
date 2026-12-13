@@ -5,7 +5,7 @@
  */
 
 import type { NumberHead, RenderParaGeom } from "./head-styles.js"
-import { formatNumber } from "../hwp5/numbering.js"
+import { formatNumber, formatHwpNumber } from "../hwp5/numbering.js"
 import { CIRCLED_HANJA_DIGITS, GAPEUL_HANGUL, GAPEUL_HANJA } from "../shared/numbering.js"
 
 /** 번호 정의 id → 수준별 현재 번호(1부터 수준 인덱스) */
@@ -26,10 +26,10 @@ export function formatHeadNumber(n: number, format: string): string {
   // 번호 0 이하(시작 번호 0): 파서 formatNumber 처럼 아라비아 숫자, 한글·한자 숫자는 "영"·"零"
   if (n < 1 && format !== "HANGUL_PHONETIC" && format !== "IDEOGRAPH") return String(n)
   switch (format) {
-    // 하 다음은 거(가~하를 ㅏ·ㅓ·ㅗ… 차례로, 파서와 같다)
-    case "HANGUL_SYLLABLE": return formatNumber(n, "ganada")
+    // 하 다음은 거(가~하를 ㅏ·ㅓ·ㅗ… 차례로), 84번째 히 다음은 가, ⑳ 다음은 ①(파서와 같은 formatHwpNumber)
+    case "HANGUL_SYLLABLE": return formatHwpNumber(n, "ganada")
     case "HANGUL_JAMO": return cyc(HANGUL_JAMO)
-    case "CIRCLED_DIGIT": return n >= 1 && n <= 20 ? String.fromCodePoint(0x245f + n) : String(n)
+    case "CIRCLED_DIGIT": return formatHwpNumber(n, "circled")
     case "CIRCLED_HANGUL_SYLLABLE": return String.fromCodePoint(0x326e + (n - 1) % 14)
     case "CIRCLED_HANGUL_JAMO": return String.fromCodePoint(0x3260 + (n - 1) % 14)
     case "LATIN_SMALL": return String.fromCharCode(0x61 + (n - 1) % 26)

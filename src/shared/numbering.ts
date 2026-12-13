@@ -4,7 +4,8 @@
  * 정본 규칙은 공문서 생성기(구 gongmun.ts) 기준:
  *  - 원숫자는 50까지(① ~ ㊿), 초과는 순환 대신 "(51)" 괄호수
  *  - 원문자 가나다는 14자(㉮~㉻), 초과는 가나다 서수로 폴백
- * 파서 자동번호 폴백과 같은 규칙이라 왕복 시 마커가 어긋나지 않는다 (v4.0.4).
+ * 생성기는 항목부호를 자동 번호가 아니라 문단 글로 쓴다. 한/글 문서의 자동 번호(HWP5·HWPX 파서·렌더)는
+ * 표를 넘으면 처음 글자로 돌아가는 hwp5/numbering formatHwpNumber 를 쓴다(⑳ 다음 ①).
  */
 
 // 가나다 초성 14자(쌍자음 제외) — 0xAC00 음절 조합용 초성 인덱스
@@ -22,8 +23,7 @@ export function hangulOrdinal(n: number): string {
 
 /**
  * 0-based n → ① ② … ⑳ ㉑ … ㊿ (U+2460~ / U+3251~ / U+32B1~, 50까지).
- * 초과(실무 도달 불가)는 순환 대신 '(51)' 괄호수 — 파서 자동번호 폴백
- * (para-heading CIRCLED_DIGIT)과 같은 규칙이라 왕복 시 마커가 어긋나지 않는다 (v4.0.4)
+ * 초과(실무 도달 불가)는 순환 대신 '(51)' 괄호수 (v4.0.4). 생성기 항목부호·글자 겹치기(PUA) 원 숫자용
  */
 export function circledNumber(n: number): string {
   if (n < 20) return String.fromCodePoint(0x2460 + n)        // ①~⑳
@@ -33,8 +33,7 @@ export function circledNumber(n: number): string {
 }
 
 /**
- * 0-based n → ㉮ ㉯ ㉰ … ㉻ (U+326E~, 14자). 15번째+는 순환 대신 가나다 서수 —
- * 파서 자동번호 폴백(para-heading CIRCLED_HANGUL_SYLLABLE)과 동일 규칙 (v4.0.4).
+ * 0-based n → ㉮ ㉯ ㉰ … ㉻ (U+326E~, 14자). 15번째+는 순환 대신 가나다 서수 (v4.0.4, 생성기 항목부호).
  * 순환(mod 14)이면 15번째가 ㉮로 되돌아가 형제 순번 재유도가 모호해진다
  */
 export function circledHangul(n: number): string {

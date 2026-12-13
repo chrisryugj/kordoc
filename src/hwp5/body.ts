@@ -6,7 +6,7 @@ import {
   TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
   TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_FOOTNOTE_SHAPE, TAG_EQEDIT, type HwpRecord, type HwpDocInfo, type IndexedControlResolver,
 } from "./record.js"
-import { expandNumberingFormat, formatNumber, shapeFormatToNumFmt } from "./numbering.js"
+import { expandNumberingFormat, formatHwpNumber, shapeFormatToNumFmt } from "./numbering.js"
 import {
   buildTable, claimTableCells, flattenLayoutTables, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS,
 } from "../table/builder.js"
@@ -389,7 +389,7 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
         ctx.doc.autoCounters.set(type, num + 1)
         const prefix = ctrl.data.length >= 14 ? wcharAt(ctrl.data, 12) : ""
         const suffix = ctrl.data.length >= 16 ? wcharAt(ctrl.data, 14) : ""
-        ctrl.inlineText = `${prefix}${formatNumber(num, shapeFormatToNumFmt(format))}${suffix}`
+        ctrl.inlineText = `${prefix}${formatHwpNumber(num, shapeFormatToNumFmt(format))}${suffix}`
       }
       return
     }
@@ -501,7 +501,7 @@ function applyNoteEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, a
     before = wcharAt(ctrl.data, 8)
     after = wcharAt(ctrl.data, 10)
   }
-  const formatted = formatNumber(num, shapeFormatToNumFmt(ctx.doc.noteFormats.get(autoType) ?? 0))
+  const formatted = formatHwpNumber(num, shapeFormatToNumFmt(ctx.doc.noteFormats.get(autoType) ?? 0))
   const marker = before || after ? `${before}${formatted}${after}` : `${formatted})`
 
   const blocks = parseListHeaderParagraphs(ctrl, records, ctx)
