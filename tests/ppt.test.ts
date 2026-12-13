@@ -37,6 +37,8 @@ interface Shape {
   /** 슬라이드 목록 글 번호(OutlineTextRefAtom) */
   ref?: number
   deleted?: boolean
+  /** 글상자 글 뒤 StyleTextPropAtom */
+  style?: Buffer
 }
 
 function shape(s: Shape): Buffer {
@@ -46,7 +48,7 @@ function shape(s: Shape): Buffer {
     kids.push(box(0xf011, [rec(0x0bc3, ph)]))
   }
   if (s.ref !== undefined) kids.push(box(0xf00d, [outlineRef(s.ref)]))
-  else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1])]))
+  else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1]), ...(s.style ? [s.style] : [])]))
   return box(0xf004, kids)
 }
 /** 그룹:첫 도형은 그룹 자신 */
@@ -55,8 +57,8 @@ const drawing = (items: Buffer[]) => box(0x040c, [box(0xf002, [group(items)])])
 
 interface Slide {
   shapes: Buffer[]
-  /** 슬라이드 목록 글 [textType, 글]:도형의 ref 가 가리킨다 */
-  outline?: [number, string][]
+  /** 슬라이드 목록 글 [textType, 글, StyleTextPropAtom]:도형의 ref 가 가리킨다 */
+  outline?: [number, string, Buffer?][]
   notes?: string
   hidden?: boolean
 }
@@ -67,20 +69,39 @@ interface Built { doc: Buffer; user: Buffer }
  * 문서 스트림 짜기: [문서][슬라이드…][노트…][persist 표][편집]. persist 1 = 문서, 2.. = 슬라이드, 그 뒤 노트.
  * extraEdit 이 있으면 그 뒤에 새 편집(덮어쓴 슬라이드 + persist 표 + 편집)을 더 붙인다(빠른 저장)
  */
-function buildStream(slides: Slide[], opts: { extraEdit?: { slide: number; shapes: Buffer[] }; badLastEdit?: boolean } = {}): Built {
+interface StreamOpts {
+  extraEdit?: { slide: number; shapes: Buffer[] }
+  badLastEdit?: boolean
+  /** 주 마스터의 TextMasterStyleAtom 들:슬라이드가 마스터 목록으로 가리키는 MainMasterContainer 에 담는다 */
+  master?: Buffer[]
+  /** 슬라이드가 제목 마스터를 가리키고, 제목 마스터가 주 마스터를 가리킨다 */
+  titleMaster?: boolean
+  /** 문서 기본 TextMasterStyleAtom 들(DocumentTextInfoContainer) */
+  docStyles?: Buffer[]
+}
+
+function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const slideIds = slides.map((_, i) => 256 + i)
   const notesSlides = slides.map((s, i) => (s.notes ? i : -1)).filter(i => i >= 0)
   const slidePersist = (i: number) => 2 + i
   const notesPersist = (k: number) => 2 + slides.length + k
   const slideList = box(0x0ff0, slides.flatMap((s, i) => [
     rec(0x03f3, u32(slidePersist(i), 0, s.outline?.length ?? 0, slideIds[i], 0)),
-    ...(s.outline ?? []).flatMap(([t, txt]) => [textHeader(t), chars(txt)]),
+    ...(s.outline ?? []).flatMap(([t, txt, style]) => [textHeader(t), chars(txt), ...(style ? [style] : [])]),
   ]), 0)
+  const MAIN_ID = 0x80000000, TITLE_ID = 0x80000001
+  const mainPersist = 2 + slides.length + notesSlides.length, titlePersist = mainPersist + 1
+  const masterList = opts.master ? [box(0x0ff0, [
+    rec(0x03f3, u32(mainPersist, 0, 0, MAIN_ID, 0)),
+    ...(opts.titleMaster ? [rec(0x03f3, u32(titlePersist, 0, 0, TITLE_ID, 0))] : []),
+  ], 1)] : []
+  const slideAtom = (masterId: number, notesId = 0) => rec(0x03ef, Buffer.concat([u32(0), Buffer.alloc(8), u32(masterId, notesId), Buffer.alloc(4)]), 2)
   const notesList = box(0x0ff0, notesSlides.map((_, k) => rec(0x03f3, u32(notesPersist(k), 0, 0, 512 + k, 0))), 2)
   const docAtom = rec(0x03e9, Buffer.alloc(40), 1)
-  const document = box(0x03e8, [docAtom, slideList, ...(notesSlides.length ? [notesList] : [])])
+  const environment = opts.docStyles ? [box(0x03f2, opts.docStyles)] : []
+  const document = box(0x03e8, [docAtom, ...environment, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
   const slideRec = (s: Slide, i: number) => {
-    const atom = rec(0x03ef, Buffer.concat([u32(0), Buffer.alloc(8), u32(0x80000000, s.notes ? 512 + notesSlides.indexOf(i) : 0), Buffer.alloc(4)]), 2)
+    const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
     return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), drawing(s.shapes)])
   }
@@ -96,6 +117,8 @@ function buildStream(slides: Slide[], opts: { extraEdit?: { slide: number; shape
   put(1, document)
   slides.forEach((s, i) => put(slidePersist(i), slideRec(s, i)))
   notesSlides.forEach((i, k) => put(notesPersist(k), notesRec(i)))
+  if (opts.master) put(mainPersist, box(0x03f8, [slideAtom(0), ...opts.master]))
+  if (opts.master && opts.titleMaster) put(titlePersist, box(0x03ee, [slideAtom(MAIN_ID)]))
   const dir = (ids: number[]) => rec(0x1772, Buffer.concat(ids.map(id => u32(id | (1 << 20), offsets.get(id)!))))
   const edit = (lastEdit: number, dirAt: number) => rec(0x0ff5, Buffer.concat([u32(0), Buffer.from([0, 0, 0, 3]), u32(lastEdit, dirAt, 1, 100), Buffer.alloc(4)]))
   const dirAt = at
@@ -148,8 +171,8 @@ const basic = (): Slide[] => [
   },
 ]
 
-async function md(slides: Slide[], parseOpts?: Parameters<typeof parse>[1]) {
-  const r = await parse(pptFile(buildStream(slides)), parseOpts)
+async function md(slides: Slide[], parseOpts?: Parameters<typeof parse>[1], streamOpts?: StreamOpts) {
+  const r = await parse(pptFile(buildStream(slides, streamOpts)), parseOpts)
   assert.equal(r.success, true, r.success ? "" : r.error)
   if (!r.success) throw new Error()
   return r
@@ -288,5 +311,77 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
       assert.equal(typeof r.success, "boolean")
     }
     assert.ok(Date.now() - t0 < 20_000, `퍼징 ${Date.now() - t0}ms`)
+  })
+})
+
+// ─── 글머리·수준 (StyleTextPropAtom·TextMasterStyleAtom) ───────────
+
+const u16 = (...vs: number[]) => { const b = Buffer.alloc(2 * vs.length); vs.forEach((v, i) => b.writeUInt16LE(v & 0xffff, i * 2)); return b }
+/** TextPFException:bullet 이 있으면 masks.hasBullet + bulletFlags.fHasBullet 만 */
+const pf = (bullet?: boolean) => bullet === undefined ? u32(0) : Buffer.concat([u32(0x1), u16(bullet ? 1 : 0)])
+/** 필드를 다 채운 pf:bulletFlags(hasBullet·bulletHasFont)·bulletChar·bulletFontRef·bulletSize·bulletColor·textAlignment·lineSpacing·spaceBefore·spaceAfter·
+ *  leftMargin·indent·defaultTabSize·tabStops(2개)·fontAlign·wrapFlags·textDirection */
+const fullPf = (bullet: boolean) => Buffer.concat([
+  u32(0x1 | 0x2 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000 | 0x100000 | 0x200000),
+  u16(bullet ? 0x3 : 0x2, 0x2022, 1, 100), u32(0xfe000000), u16(0, 100, 0, 0, 360, 0, 576), u16(2), u32(720, 1440), u16(0, 1, 0),
+])
+/** 필드를 다 채운 TextCFException:fontStyle·fontRef·oldEAFontRef·ansiFontRef·symbolFontRef·fontSize·color·position */
+const fullCf = () => Buffer.concat([u32(0x1 | 0x2 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x200000 | 0x400000 | 0x800000), u16(0x3, 0, 1, 2, 3, 24), u32(0xfe000000), u16(0)])
+const emptyCf = () => u32(0)
+/** StyleTextPropAtom:CR 로 나눈 문단마다 [수준, 글머리] run(끝 문단은 보이지 않는 문단 끝까지) + 글자 run 하나 */
+function styleOf(text: string, specs: [number, boolean?][]): Buffer {
+  const counts = text.split("\r").map(line => line.length + 1)
+  return rec(0x0fa1, Buffer.concat([...counts.map((n, i) => Buffer.concat([u32(n), u16(specs[i][0]), pf(specs[i][1])])), u32(text.length + 1), emptyCf()]))
+}
+/** TextMasterStyleAtom:수준마다 [pf, cf], 글 종류 5 이상은 수준 번호가 앞에 붙는다 */
+const masterStyle = (textType: number, levels: Buffer[][]) =>
+  rec(0x0fa3, Buffer.concat([u16(levels.length), ...levels.flatMap(([p, c], i) => [...(textType >= 5 ? [u16(i)] : []), p, c])]), 0, textType)
+
+describe("PPT 글머리·수준 (StyleTextPropAtom·TextMasterStyleAtom)", () => {
+  it("본문 개체 틀 문단의 수준: 수준 1 은 앞 항목의 2단 목록", async () => {
+    const body = "흡수\r위장관\r간 초회 통과\r분포"
+    const r = await md([{
+      outline: [[TITLE, "약동학"], [BODY, body, styleOf(body, [[0], [1], [1], [0]])]],
+      shapes: [shape({ ph: PT_TITLE, ref: 0 }), shape({ ph: PT_BODY, ref: 1 })],
+    }])
+    assert.equal(r.markdown, "## 약동학\n\n- 흡수\n  - 위장관\n  - 간 초회 통과\n- 분포")
+  })
+
+  it("문단이 정한 글머리: 본문 개체 틀이라도 끈 문단은 문단, 글상자라도 켠 문단은 목록", async () => {
+    const body = "요약\r핵심 하나\r핵심 둘", box = "주의\r금기 확인"
+    const r = await md([{
+      outline: [[BODY, body, styleOf(body, [[0, false], [0, true], [0, true]])]],
+      shapes: [shape({ ph: PT_BODY, ref: 0 }), shape({ text: [OTHER, box], style: styleOf(box, [[0, false], [0, true]]) })],
+    }])
+    assert.equal(r.markdown, "요약\n\n- 핵심 하나\n- 핵심 둘\n\n주의\n\n- 금기 확인")
+  })
+
+  it("문단이 정하지 않은 글머리는 글 종류별 주 마스터 수준 양식에서: 앞 수준의 필드 많은 pf·cf 를 건너뛰고, 개체 틀 아닌 본문 종류 글상자도 따른다", async () => {
+    const body = "개요\r세부"
+    const r = await md([{
+      outline: [[BODY, body, styleOf(body, [[0], [1]])]],
+      shapes: [
+        shape({ ph: PT_BODY, ref: 0 }),
+        shape({ text: [OTHER, "글상자"] }),
+        shape({ text: [BODY, "본문 종류 글상자"], style: styleOf("본문 종류 글상자", [[1]]) }),
+      ],
+    }], undefined, { master: [masterStyle(TITLE, [[fullPf(false), fullCf()]]), masterStyle(BODY, [[fullPf(false), fullCf()], [pf(true), emptyCf()]])] })
+    assert.equal(r.markdown, "개요\n\n- 세부\n\n글상자\n\n- 본문 종류 글상자")
+  })
+
+  it("제목 마스터는 그 주 마스터로, 마스터에 없는 글 종류는 문서 기본 양식으로", async () => {
+    const r = await md([{
+      outline: [[BODY, "하나", styleOf("하나", [[0]])]],
+      shapes: [shape({ ph: PT_BODY, ref: 0 }), shape({ text: [OTHER, "둘"] })],
+    }], undefined, { master: [masterStyle(BODY, [[pf(false), emptyCf()]])], titleMaster: true, docStyles: [masterStyle(OTHER, [[pf(true), emptyCf()]])] })
+    assert.equal(r.markdown, "하나\n\n- 둘")
+  })
+
+  it("레코드를 넘는 run 은 버리고 앞 run 까지만 쓴다: 나머지 문단은 종전 기본값", async () => {
+    const text = "가\r나"
+    const good = Buffer.concat([u32(2), u16(0), pf(false)])
+    const cut = Buffer.concat([u32(2), u16(1), u32(0x1)]) // masks.hasBullet 인데 bulletFlags 가 없다
+    const r = await md([{ outline: [[BODY, text, rec(0x0fa1, Buffer.concat([good, cut]))]], shapes: [shape({ ph: PT_BODY, ref: 0 })] }])
+    assert.equal(r.markdown, "가\n\n- 나")
   })
 })
