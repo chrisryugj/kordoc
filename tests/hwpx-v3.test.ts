@@ -368,6 +368,22 @@ describe("hwpx v3 — 글머리표/자동번호 (numbering/bullet)", () => {
 
     assert.deepEqual(result.blocks.map(b => b.text), ["□ 상위", "ㅇ 하위"])
   })
+
+  it("한글·한자 숫자, 원 한자 숫자, 갑을병, 甲乙丙 번호 형식", async () => {
+    for (const [numFormat, expected] of [
+      ["HANGUL_PHONETIC", ["일.", "이.", "십일."]],
+      ["IDEOGRAPH", ["一.", "二.", "十一."]],
+      ["CIRCLED_IDEOGRAPH", ["㊀.", "㊁.", "㊀."]],
+      ["DECAGON_CIRCLE", ["갑.", "을.", "갑."]],
+      ["DECAGON_CIRCLE_HANJA", ["甲.", "乙.", "甲."]],
+    ] as const) {
+      const header = HEADER_WITH_NUMBERING.replace(`level="1" numFormat="DIGIT">^1.`, `level="1" numFormat="${numFormat}">^1.`)
+      const body = Array.from({ length: 11 }, (_, i) => para(`항목${i + 1}`, `paraPrIDRef="10"`)).join("")
+      const result = await parseHwpxDocument(await makeHwpx(sec(body), { headerXml: header }))
+      const heads = result.blocks.map(b => b.text?.split(" ")[0])
+      assert.deepEqual([heads[0], heads[1], heads[10]], expected, numFormat)
+    }
+  })
 })
 
 describe("hwpx v3 — outline 헤딩", () => {

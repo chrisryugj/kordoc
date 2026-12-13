@@ -5,6 +5,7 @@
 
 import type { WalkCtx } from "./parser-shared.js"
 import { hangulOrdinal, circledNumber, circledHangul, romanNumeral } from "../shared/numbering.js"
+import { formatNumber } from "../hwp5/numbering.js"
 
 // ─── 자동번호 포맷 ───────────────────────────────────
 
@@ -29,6 +30,12 @@ export function formatHeadNumber(n: number, numFormat: string): string {
     case "CIRCLED_LATIN_SMALL": return n <= 26 ? String.fromCodePoint(0x24d0 + n - 1) : String.fromCharCode(0x61 + ((n - 1) % 26))
     case "ROMAN_CAPITAL": return romanNumeral(n, true)
     case "ROMAN_SMALL": return romanNumeral(n, false)
+    // 한글 숫자(일이삼)·한자 숫자(一二三)·원 한자 숫자(㊀)·갑을병·甲乙丙 — HWP 번호 모양 12~16 과 같은 형식
+    case "HANGUL_PHONETIC": return formatNumber(n, "hangulNum")
+    case "IDEOGRAPH": return formatNumber(n, "hanjaNum")
+    case "CIRCLED_IDEOGRAPH": return formatNumber(n, "circledHanjaNum")
+    case "DECAGON_CIRCLE": return formatNumber(n, "gapeul")
+    case "DECAGON_CIRCLE_HANJA": return formatNumber(n, "gapeulHanja")
     default: return String(n)
   }
 }
