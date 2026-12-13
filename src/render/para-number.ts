@@ -24,6 +24,8 @@ function roman(n: number): string {
 /** 번호 n(1부터)을 한컴 번호 형식으로 */
 export function formatHeadNumber(n: number, format: string): string {
   const cyc = (set: string): string => set[(n - 1) % set.length]
+  // 번호 0 이하(시작 번호 0): 파서 formatNumber 처럼 아라비아 숫자, 한글·한자 숫자는 "영"·"零"
+  if (n < 1 && format !== "HANGUL_PHONETIC" && format !== "IDEOGRAPH") return String(n)
   switch (format) {
     case "HANGUL_SYLLABLE": return cyc(HANGUL_SYLLABLE)
     case "HANGUL_JAMO": return cyc(HANGUL_JAMO)
