@@ -54,6 +54,8 @@ export interface PictureStore {
   blips: Array<BlipRef | undefined>
   /** pib → 낸 파일 이름(못 읽은 그림은 null, 다시 경고하지 않는다) */
   names: Map<number, string | null>
+  /** 낸 그림 수:파일 번호는 이것으로 매겨 읽지 못한 그림이 번호를 차지하지 않는다 */
+  named: number
   images: ExtractedImage[]
   bytes: number
   /** 바이트를 풀지(images 가 false 가 아니거나 qrCodes) */
@@ -79,7 +81,7 @@ export function pictureStore(stream: Buffer, doc: PptRecord, pictures: Buffer | 
       blips.push(undefined)
     }
   }
-  return { blips, names: new Map(), images: [], bytes: 0, keep }
+  return { blips, names: new Map(), named: 0, images: [], bytes: 0, keep }
 }
 
 /** 도형의 pib:주 속성표(OfficeArtFOPT)의 0x0104, fComplex 가 0 일 때만 (0 은 무시) */
@@ -134,8 +136,8 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
   const rec = readRecord(ref.stream, ref.offset)
   const kind = rec ? BLIP_KINDS[rec.type] : undefined
   if (!rec || !kind) return skip(rec ? `모르는 그림 종류(0x${rec.type.toString(16)})` : "그림 레코드가 잘림")
-  const filename = `image_${String(store.names.size + 1).padStart(3, "0")}.${kind.ext}`
-  if (!store.keep) return filename
+  const filename = `image_${String(store.named + 1).padStart(3, "0")}.${kind.ext}`
+  if (!store.keep) { store.named++; return filename }
   let data: Buffer
   try {
     data = blipData(rec, ref.stream, kind.metafile === true, store)
@@ -146,6 +148,7 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
   if (store.bytes + data.length > MAX_TOTAL_IMAGE_BYTES) return skip(`그림 바이트 합계가 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 를 넘음`)
   store.bytes += data.length
   store.images.push({ filename, data: new Uint8Array(data.buffer, data.byteOffset, data.length), mimeType: kind.mimeType, source: `Pictures#${pib}` })
+  store.named++
   return filename
 }
 

@@ -551,6 +551,19 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
     assert.deepEqual(skipped.map(w => w.message.match(/그림 (\d+)번/)?.[1]), ["9", "2", "3"])
   })
 
+  it("읽지 못한 그림은 파일 번호를 차지하지 않는다: 낸 그림만 image_001 부터 차례대로", async () => {
+    const ok = emfBlip(EMF, { deflate: false })
+    const bomb = emfBlip(Buffer.alloc(100_000), { cbSize: 1000 })
+    const png = bitmapBlip(0xf01e, 0x6e0, PNG)
+    const opts = {
+      bstore: [fbse(BT_EMF, 0), fbse(BT_EMF, ok.length), fbse(BT_PNG, ok.length + bomb.length)],
+      pictures: Buffer.concat([ok, bomb, png]),
+    }
+    const r = await md([{ shapes: [shape({ pib: 2 }), shape({ pib: 1 }), shape({ pib: 9 }), shape({ pib: 3 }), shape({ pib: 1 })] }], undefined, opts)
+    assert.equal(r.markdown, "![image](image_001.emf)\n\n\n![image](image_002.png)\n\n\n![image](image_001.emf)")
+    assert.deepEqual(r.images?.map(i => i.filename), ["image_001.emf", "image_002.png"])
+  })
+
   it("풀다 cbSize 에 걸려 멈춘 메타파일도 푼 만큼 그림 예산을 쓴다: 같은 폭탄을 가리키는 그림 여럿이 상한까지 되풀이해 풀지 못한다", async () => {
     const MB = 1 << 20
     const bomb = emfBlip(Buffer.alloc(64 * MB + 16), { cbSize: 64 * MB })
