@@ -541,6 +541,20 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
     assert.deepEqual(skipped.map(w => w.message.match(/그림 (\d+)번/)?.[1]), ["9", "2", "3"])
   })
 
+  it("풀다 cbSize 에 걸려 멈춘 메타파일도 푼 만큼 그림 예산을 쓴다: 같은 폭탄을 가리키는 그림 여럿이 상한까지 되풀이해 풀지 못한다", async () => {
+    const MB = 1 << 20
+    const bomb = emfBlip(Buffer.alloc(64 * MB + 16), { cbSize: 64 * MB })
+    const n = 6
+    const r = await md([{ shapes: [...Array.from({ length: n }, (_, i) => shape({ pib: i + 1 })), shape({ text: [OTHER, "끝"] })] }], undefined, {
+      bstore: Array.from({ length: n }, () => fbse(BT_EMF, 0)),
+      pictures: bomb,
+    })
+    assert.equal(r.markdown, "끝")
+    const skipped = r.warnings?.filter(w => w.code === "SKIPPED_IMAGE") ?? []
+    // 앞 둘이 64MB 씩 풀다 멈춰 문서 예산 128MB 를 다 썼다: 나머지는 풀지 않고 상한으로 건너뛴다
+    assert.deepEqual(skipped.map(w => w.message.includes("상한")), [false, false, true, true, true, true])
+  })
+
   it("깨진 그림 퍼징: 그림 저장소·Pictures 스트림을 바꾸고 자른 파일 300개가 예외 없이 빨리 끝난다", async () => {
     const pictures = Buffer.concat([emfBlip(EMF), bitmapBlip(0xf01f, 0x7a8, DIB)])
     const bstore = [fbse(BT_EMF, 0), fbse(BT_DIB, emfBlip(EMF).length), fbse(BT_PNG, 0xffffffff, { name: "a", embedded: bitmapBlip(0xf01e, 0x6e1, PNG) })]

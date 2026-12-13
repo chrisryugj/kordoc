@@ -138,7 +138,7 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
   if (!store.keep) return filename
   let data: Buffer
   try {
-    data = blipData(rec, ref.stream, kind.metafile === true, MAX_TOTAL_IMAGE_BYTES - store.bytes)
+    data = blipData(rec, ref.stream, kind.metafile === true, store)
     if (rec.type === 0xf01f) data = dibToBmp(data)
   } catch (err) {
     return skip(err instanceof Error ? err.message : String(err))
@@ -149,8 +149,9 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
   return filename
 }
 
-/** BLIP 레코드 → 파일 데이터. 메타파일은 머리의 압축 방식대로 풀고, 풀린 크기는 cbSize·남은 예산을 넘지 못한다 */
-function blipData(rec: PptRecord, stream: Buffer, metafile: boolean, left: number): Buffer {
+/** BLIP 레코드 → 파일 데이터. 메타파일은 머리의 압축 방식대로 풀고, 풀린 크기는 cbSize·남은 예산을 넘지 못한다.
+ *  풀다 실패하면 그 상한만큼 예산을 쓴 것으로 친다:같은 폭탄을 가리키는 그림 여럿이 상한까지 되풀이해 풀지 못하게 */
+function blipData(rec: PptRecord, stream: Buffer, metafile: boolean, store: PictureStore): Buffer {
   const at = rec.start + (rec.instance & 1 ? 32 : 16)
   if (!metafile) {
     if (at + 1 >= rec.end) throw new Error("그림 데이터가 비었음")
@@ -163,9 +164,14 @@ function blipData(rec: PptRecord, stream: Buffer, metafile: boolean, left: numbe
   const body = stream.subarray(at + 34, Math.min(rec.end, at + 34 + cbSave))
   if (compression === 0xfe) return body
   if (compression !== 0) throw new Error(`모르는 메타파일 압축(0x${compression.toString(16)})`)
-  const max = Math.min(cbSize, left)
+  const max = Math.min(cbSize, MAX_TOTAL_IMAGE_BYTES - store.bytes)
   if (max <= 0) throw new Error("메타파일 크기가 0 이거나 그림 바이트 합계 상한을 넘음")
-  return inflateSync(body, { maxOutputLength: max })
+  try {
+    return inflateSync(body, { maxOutputLength: max })
+  } catch (err) {
+    store.bytes += max
+    throw err
+  }
 }
 
 /** 머리 없는 DIB(BITMAPINFO + 화소) 앞에 BITMAPFILEHEADER(14바이트):화소 시작 = 머리 + 색 마스크 + 색표 */
