@@ -27,6 +27,8 @@ const textHeader = (textType: number) => rec(0x0f9f, u32(textType))
 const chars = (s: string) => rec(0x0fa0, Buffer.from(s, "utf16le"))
 const bytes = (s: string) => rec(0x0fa8, Buffer.from(s, "latin1"))
 const outlineRef = (i: number) => rec(0x0f9e, u32(i))
+/** 꼬리표 그릇: ProgTags → ProgBinaryTag(이름 "___PPT9" + BinaryTagDataBlob 안에 레코드들) */
+const pp9Tags = (records: Buffer[]) => box(0x1388, [box(0x138a, [rec(0x0fba, Buffer.from("___PPT9", "utf16le")), rec(0x138b, Buffer.concat(records))])])
 
 interface Shape {
   /** PlaceholderAtom.placementId */
@@ -39,14 +41,19 @@ interface Shape {
   deleted?: boolean
   /** 글상자 글 뒤 StyleTextPropAtom */
   style?: Buffer
+  /** 도형 꼬리표 "___PPT9" 에 담을 StyleTextProp9Atom */
+  prop9?: Buffer
 }
 
 function shape(s: Shape): Buffer {
   const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, 1)]
+  const clientData: Buffer[] = []
   if (s.ph !== undefined) {
     const ph = Buffer.alloc(8); ph.writeInt32LE(0, 0); ph[4] = s.ph
-    kids.push(box(0xf011, [rec(0x0bc3, ph)]))
+    clientData.push(rec(0x0bc3, ph))
   }
+  if (s.prop9) clientData.push(pp9Tags([s.prop9]))
+  if (clientData.length) kids.push(box(0xf011, clientData))
   if (s.ref !== undefined) kids.push(box(0xf00d, [outlineRef(s.ref)]))
   else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1]), ...(s.style ? [s.style] : [])]))
   return box(0xf004, kids)
@@ -78,6 +85,8 @@ interface StreamOpts {
   titleMaster?: boolean
   /** 문서 기본 TextMasterStyleAtom 들(DocumentTextInfoContainer) */
   docStyles?: Buffer[]
+  /** 문서 꼬리표의 OutlineTextProps9Container 항목: 슬라이드 번호(0부터)·그 슬라이드의 글 번호·StyleTextProp9Atom */
+  outline9?: { slide: number; index: number; prop9: Buffer }[]
 }
 
 function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
@@ -99,7 +108,8 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const notesList = box(0x0ff0, notesSlides.map((_, k) => rec(0x03f3, u32(notesPersist(k), 0, 0, 512 + k, 0))), 2)
   const docAtom = rec(0x03e9, Buffer.alloc(40), 1)
   const environment = opts.docStyles ? [box(0x03f2, opts.docStyles)] : []
-  const document = box(0x03e8, [docAtom, ...environment, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
+  const docInfo = opts.outline9 ? [box(0x07d0, [pp9Tags([box(0x0fae, opts.outline9.flatMap(o => [rec(0x0faf, u32(slideIds[o.slide], 1), 0, o.index), o.prop9]))])])] : []
+  const document = box(0x03e8, [docAtom, ...environment, ...docInfo, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
   const slideRec = (s: Slide, i: number) => {
     const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
@@ -328,10 +338,12 @@ const fullPf = (bullet: boolean) => Buffer.concat([
 /** 필드를 다 채운 TextCFException:fontStyle·fontRef·oldEAFontRef·ansiFontRef·symbolFontRef·fontSize·color·position */
 const fullCf = () => Buffer.concat([u32(0x1 | 0x2 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x200000 | 0x400000 | 0x800000), u16(0x3, 0, 1, 2, 3, 24), u32(0xfe000000), u16(0)])
 const emptyCf = () => u32(0)
-/** StyleTextPropAtom:CR 로 나눈 문단마다 [수준, 글머리] run(끝 문단은 보이지 않는 문단 끝까지) + 글자 run 하나 */
-function styleOf(text: string, specs: [number, boolean?][]): Buffer {
+/** StyleTextPropAtom:CR 로 나눈 문단마다 [수준, 글머리] run(끝 문단은 보이지 않는 문단 끝까지) + 글자 run.
+ *  글자 run 은 [글자 수, pp9rt] 들(pp9rt 가 0 이 아니면 masks.fHasStyle 로 fontStyle 을 넣는다), 없으면 글 전체 하나 */
+function styleOf(text: string, specs: [number, boolean?][], cf?: [number, number][]): Buffer {
   const counts = text.split("\r").map(line => line.length + 1)
-  return rec(0x0fa1, Buffer.concat([...counts.map((n, i) => Buffer.concat([u32(n), u16(specs[i][0]), pf(specs[i][1])])), u32(text.length + 1), emptyCf()]))
+  const cfRuns = (cf ?? [[text.length + 1, 0]]).map(([n, rt]) => Buffer.concat([u32(n), rt ? Buffer.concat([u32(0x400), u16(rt << 10)]) : emptyCf()]))
+  return rec(0x0fa1, Buffer.concat([...counts.map((n, i) => Buffer.concat([u32(n), u16(specs[i][0]), pf(specs[i][1])])), ...cfRuns]))
 }
 /** TextMasterStyleAtom:수준마다 [pf, cf], 글 종류 5 이상은 수준 번호가 앞에 붙는다 */
 const masterStyle = (textType: number, levels: Buffer[][]) =>
@@ -383,5 +395,54 @@ describe("PPT 글머리·수준 (StyleTextPropAtom·TextMasterStyleAtom)", () =>
     const cut = Buffer.concat([u32(2), u16(1), u32(0x1)]) // masks.hasBullet 인데 bulletFlags 가 없다
     const r = await md([{ outline: [[BODY, text, rec(0x0fa1, Buffer.concat([good, cut]))]], shapes: [shape({ ph: PT_BODY, ref: 0 })] }])
     assert.equal(r.markdown, "가\n\n- 나")
+  })
+})
+
+// ─── 자동 번호 (PP9 확장 StyleTextProp9Atom) ───────────────────
+
+/** StyleTextProp9 항목 하나: num 이 [체계, 시작 번호] 면 fBulletHasAutoNumber 1 + bulletAutoNumberScheme. full 이면 cf9(pp10ext)·si 필드를 다 채운다 */
+function prop9Item(num?: [number, number], full = false): Buffer {
+  const pf9 = num ? Buffer.concat([u32(0x2000000 | 0x1000000), u16(1), u16(num[0], num[1])]) : u32(0)
+  const cf9 = full ? u32(0x100000, 0) : u32(0)
+  // si: spellInfo·lid·altLid·bidi·(pp10runid…4바이트)·smartTags(2개)
+  const si = full ? Buffer.concat([u32(0x1 | 0x2 | 0x4 | 0x20 | 0x40 | 0x200), u16(0, 0x412, 0x409, 0), u32(0), u32(2, 0, 1)]) : u32(0)
+  return Buffer.concat([pf9, cf9, si])
+}
+const prop9 = (items: Buffer[]) => rec(0x0fac, Buffer.concat(items))
+// TextAutoNumberSchemeEnum
+const ANM_ALPHA_UC_PERIOD = 0x1, ANM_ALPHA_LC_PAREN_R = 0x9, ANM_ARABIC_PAREN_BOTH = 0xc
+
+describe("PPT 자동 번호 (StyleTextProp9Atom)", () => {
+  it("글상자: 도형 꼬리표 ___PPT9 의 번호 체계·시작 번호로 번호 목록, 글머리를 끈 문단은 번호가 있어도 문단", async () => {
+    const text = "준비물\r시약\r장갑"
+    const r = await md([{
+      shapes: [shape({ text: [OTHER, text], style: styleOf(text, [[0, false], [0, true], [0, true]]), prop9: prop9([prop9Item([ANM_ALPHA_LC_PAREN_R, 1])]) })],
+    }])
+    assert.equal(r.markdown, "준비물\n\na) 시약\nb) 장갑")
+  })
+
+  it("개체 틀 글: 문서 꼬리표의 OutlineTextProps9(슬라이드·글 번호), 글자 run 의 pp9rt 묶음이 항목을 고르고 i % 16 이 맞지 않는 항목은 건너뛴다", async () => {
+    const body = "순서\r첫째\r둘째"
+    const r = await md([{
+      outline: [[TITLE, "실험 절차"], [BODY, body, styleOf(body, [[0], [0], [0]], [[3, 1], [body.length - 2, 2]])]],
+      shapes: [shape({ ph: PT_TITLE, ref: 0 }), shape({ ph: PT_BODY, ref: 1 })],
+    }], undefined, {
+      outline9: [
+        // 다른 글(제목)의 항목은 이 본문에 붙지 않는다
+        { slide: 0, index: 0, prop9: prop9([prop9Item([ANM_ALPHA_UC_PERIOD, 1])]) },
+        // 항목 0 은 묶음 pp9rt 1 과 맞지 않아 건너뛰고, 1 은 "순서"(번호 없음), 2 는 "첫째"·"둘째"
+        { slide: 0, index: 1, prop9: prop9([prop9Item([ANM_ALPHA_UC_PERIOD, 1]), prop9Item(undefined, true), prop9Item([ANM_ARABIC_PAREN_BOTH, 3], true)]) },
+      ],
+    })
+    assert.equal(r.markdown, "## 실험 절차\n\n- 순서\n(3) 첫째\n(4) 둘째")
+  })
+
+  it("잘린 StyleTextProp9Atom 은 읽은 항목까지만: 나머지 문단은 글머리", async () => {
+    const text = "하나\r둘"
+    const cut = prop9Item([ANM_ARABIC_PAREN_BOTH, 1]).subarray(0, 6)
+    const r = await md([{
+      shapes: [shape({ text: [BODY, text], style: styleOf(text, [[0, true], [0, true]], [[3, 0], [3, 1]]), prop9: prop9([prop9Item([ANM_ARABIC_PAREN_BOTH, 1]), cut]) })],
+    }])
+    assert.equal(r.markdown, "(1) 하나\n- 둘")
   })
 })

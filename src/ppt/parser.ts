@@ -14,10 +14,12 @@
  * 글머리·수준: 글 뒤 StyleTextPropAtom 의 문단 run(수준·hasBullet). 문단이 정하지 않은 글머리는 글 종류(TextHeaderAtom)·수준별로 슬라이드
  * 주 마스터의 TextMasterStyleAtom, 그다음 문서 기본(DocumentTextInfoContainer)에서 물려받고, 다 없으면 종전처럼 본문 글만 글머리.
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
- * 이 단계에서 읽지 않는 것: 자동 번호(PP9 확장 StyleTextProp9Atom, 글머리로 냄), 표(도형 묶음), 그림, 메모, 차트·OLE 개체.
+ * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
+ * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 그림, 메모, 차트·OLE 개체.
  *
  * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
- *       2.7.8 PlaceholderAtom, 2.9.1, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
+ *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
  */
 
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
@@ -31,6 +33,7 @@ import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
+  RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
@@ -69,8 +72,21 @@ interface SlideEntry {
 /** 도형 하나의 글 */
 interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[] }
 
-/** 문단 하나의 수준(IndentLevel 0~4)·글머리. bullet 이 undefined 면 물려받는다 */
-interface ParaStyle { lvl: number; bullet?: boolean }
+/** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호. bullet 이 undefined 면 물려받는다 */
+interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber }
+
+/** 자동 번호: 체계 이름(PPTX a:buAutoNum@type 과 같은 이름, autoNumLabel 이 읽는다)·시작 번호 */
+interface AutoNumber { scheme: string; startAt: number }
+
+/** TextAutoNumberSchemeEnum ([MS-PPT] 2.13.2) 값 순서대로의 체계 이름: ECMA-376 ST_TextAutonumberScheme 의 같은 체계 */
+const AUTO_NUMBER_SCHEMES = [
+  "alphaLcPeriod", "alphaUcPeriod", "arabicParenR", "arabicPeriod", "romanLcParenBoth", "romanLcParenR", "romanLcPeriod", "romanUcPeriod",
+  "alphaLcParenBoth", "alphaLcParenR", "alphaUcParenBoth", "alphaUcParenR", "arabicParenBoth", "arabicPlain", "romanUcParenBoth", "romanUcParenR",
+  "ea1ChsPlain", "ea1ChsPeriod", "circleNumDbPlain", "circleNumWdWhitePlain", "circleNumWdBlackPlain", "ea1ChtPlain", "ea1ChtPeriod",
+  "arabic1Minus", "arabic2Minus", "hebrew2Minus", "ea1JpnKorPlain", "ea1JpnKorPeriod", "arabicDbPlain", "arabicDbPeriod",
+  "thaiAlphaPeriod", "thaiAlphaParenR", "thaiAlphaParenBoth", "thaiNumPeriod", "thaiNumParenR", "thaiNumParenBoth",
+  "hindiAlphaPeriod", "hindiNumPeriod", "ea1JpnChsDbPeriod", "hindiNumParenR", "hindiAlpha1Period",
+]
 
 /** 글 양식(TextMasterStyleAtom 묶음): 글 종류(TextTypeEnum) → 수준별 글머리 켜짐(undefined = 정하지 않음) */
 type TextStyles = Map<number, Array<boolean | undefined>>
@@ -103,7 +119,7 @@ function paragraphs(text: string, styles?: ParaStyle[]): Para[] {
     if (!clean) return
     const style = styles?.[i]
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
-    out.push({ text: clean, lvl: style?.lvl ?? 0, bullet })
+    out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}) })
   })
   return out
 }
@@ -147,7 +163,7 @@ function skipCf(b: Buffer, at: number, end: number): number | null {
 
 /** StyleTextPropAtom 의 문단 run(rgTextPFRun) → CR 로 나눈 문단마다 수준·글머리. 문단은 첫 글자가 든 run 을 따른다.
  *  text 는 NUL 을 지우기 전 글:run 의 글자 수와 맞춘다. 끝 문단 뒤 보이지 않는 문단 끝 한 글자까지 run 이 덮는다 */
-function paraStyles(ctx: Ctx, rec: PptRecord, text: string): ParaStyle[] {
+function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): ParaStyle[] {
   const b = ctx.stream
   const runs: { start: number; end: number; lvl: number; bullet?: boolean }[] = []
   const total = text.length + 1
@@ -161,14 +177,135 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string): ParaStyle[] {
     pos += count
     at = pf.at
   }
+  // 자동 번호:문단 run 이 글을 다 덮었을 때만 그 뒤 글자 run 을 믿는다
+  const numbers = prop9 && pos >= total ? autoNumberRuns(ctx, at, rec.end, total, prop9) : []
   const out: ParaStyle[] = []
   let start = 0
   let r = 0
+  let n = 0
   for (const line of text.split("\r")) {
     while (r < runs.length && runs[r].end <= start) r++
-    const run = runs[r]
-    out.push(run && run.start <= start ? { lvl: run.lvl, ...(run.bullet === undefined ? {} : { bullet: run.bullet }) } : { lvl: 0 })
+    while (n < numbers.length && numbers[n].end <= start) n++
+    const run = runs[r] && runs[r].start <= start ? runs[r] : undefined
+    const num = numbers[n] && numbers[n].start <= start ? numbers[n].autoNum : undefined
+    out.push({
+      lvl: run ? run.lvl : 0,
+      ...(run && run.bullet !== undefined ? { bullet: run.bullet } : {}),
+      ...(num ? { autoNum: num } : {}),
+    })
     start += line.length + 1
+  }
+  return out
+}
+
+/** 글자 run(rgTextCFRun)을 fontStyle.pp9rt 가 같은 것끼리 이은 묶음마다 StyleTextProp9 항목을 붙인다 ([MS-PPT] 2.9.67):
+ *  항목 i 는 i % 16 이 다음 묶음의 pp9rt 와 같을 때만 그 묶음 것이고, 아니면 건너뛴다. 묶음마다 글자 범위와 자동 번호 */
+function autoNumberRuns(ctx: Ctx, at: number, end: number, total: number, prop9: PptRecord): { start: number; end: number; autoNum?: AutoNumber }[] {
+  const b = ctx.stream
+  const groups: { start: number; end: number; rt: number }[] = []
+  let pos = 0
+  while (pos < total && at + 8 <= end) {
+    const count = b.readUInt32LE(at)
+    const m = b.readUInt32LE(at + 4)
+    // fontStyle 이 있으면 그 10~13비트가 pp9rt (2.9.16), 없으면 0
+    const rt = m & 0x3cb7 && at + 10 <= end ? (b.readUInt16LE(at + 8) >>> 10) & 0xf : 0
+    const next = skipCf(b, at + 4, end)
+    if (next === null) break
+    const last = groups[groups.length - 1]
+    if (last && last.rt === rt) last.end = pos + count
+    else groups.push({ start: pos, end: pos + count, rt })
+    pos += count
+    at = next
+  }
+  const items = styleProp9Items(ctx, prop9)
+  const out: { start: number; end: number; autoNum?: AutoNumber }[] = []
+  let i = 0
+  for (const g of groups) {
+    while (i < items.length && i % 16 !== g.rt) i++
+    if (i >= items.length) break
+    const autoNum = items[i]
+    out.push({ start: g.start, end: g.end, ...(autoNum ? { autoNum } : {}) })
+    i++
+  }
+  return out
+}
+
+/** StyleTextProp9Atom → 항목마다 자동 번호(fBulletHasAutoNumber 가 1 일 때만, 체계가 없으면 "1." 1부터). 항목은 pf9·cf9·si 가 차례로 온다 */
+function styleProp9Items(ctx: Ctx, rec: PptRecord): Array<AutoNumber | undefined> {
+  const b = ctx.stream
+  const out: Array<AutoNumber | undefined> = []
+  let at = rec.start
+  while (at + 12 <= rec.end) {
+    // pf9 (2.9.26):bulletBlipRef(masks.bulletBlip)·fBulletHasAutoNumber(bulletHasScheme)·bulletAutoNumberScheme(bulletScheme, 체계 u16 + 시작 번호 i16)
+    const m = b.readUInt32LE(at)
+    let p = at + 4 + (m & 0x800000 ? 2 : 0)
+    let has = 0
+    if (m & 0x2000000) {
+      if (p + 2 > rec.end) break
+      has = b.readInt16LE(p)
+      p += 2
+    }
+    let scheme = 3
+    let startAt = 1
+    if (m & 0x1000000) {
+      if (p + 4 > rec.end) break
+      scheme = b.readUInt16LE(p)
+      startAt = Math.max(1, b.readInt16LE(p + 2))
+      p += 4
+    }
+    // cf9 (2.9.17):masks.pp10ext 면 pp10runid·unused 4바이트
+    if (p + 4 > rec.end) break
+    p += 4 + (b.readUInt32LE(p) & 0x100000 ? 4 : 0)
+    // si (2.9.32):spellInfo·lid·altLid·bidi·(pp10runid·reserved3·grammarError 4바이트)·smartTags(개수 u32 + 4바이트씩)
+    if (p + 4 > rec.end) break
+    const si = b.readUInt32LE(p)
+    p += 4 + (si & 0x1 ? 2 : 0) + (si & 0x2 ? 2 : 0) + (si & 0x4 ? 2 : 0) + (si & 0x40 ? 2 : 0) + (si & 0x20 ? 4 : 0)
+    if (si & 0x200) {
+      if (p + 4 > rec.end) break
+      p += 4 + b.readUInt32LE(p) * 4
+    }
+    if (p > rec.end) break
+    out.push(has === 1 ? { scheme: AUTO_NUMBER_SCHEMES[scheme] ?? "arabicPeriod", startAt } : undefined)
+    at = p
+  }
+  return out
+}
+
+/** 꼬리표 그릇(RT_ProgTags)에서 이름이 "___PPT9" 인 꼬리표의 데이터(BinaryTagDataBlob) ([MS-PPT] 2.7.16~2.7.18) */
+function pp9Blob(ctx: Ctx, progTags: PptRecord): PptRecord | undefined {
+  for (const tag of children(ctx.stream, progTags, ctx.budget)) {
+    if (tag.type !== RT_PROG_BINARY_TAG) continue
+    const kids = children(ctx.stream, tag, ctx.budget)
+    const name = kids.find(r => r.type === RT_CSTRING)
+    if (!name || dataOf(ctx.stream, name).toString("utf16le") !== "___PPT9") continue
+    return kids.find(r => r.type === RT_BINARY_TAG_DATA_BLOB)
+  }
+  return undefined
+}
+
+/** BinaryTagDataBlob 안에 이어 붙은 레코드들:그릇 표지(recVer 0xF)가 없어도 레코드를 담는다 */
+function recordsIn(ctx: Ctx, rec: PptRecord): PptRecord[] {
+  return children(ctx.stream, { ...rec, ver: 0x0f }, ctx.budget)
+}
+
+/** 문서 꼬리표(DocInfoList → ProgTags → "___PPT9")의 OutlineTextProps9Container → "슬라이드 번호:글 번호" → StyleTextProp9Atom.
+ *  글 번호는 OutlineTextPropsHeaderExAtom 의 recInstance:슬라이드 목록에서 그 슬라이드 뒤 몇 번째 TextHeaderAtom 인지 ([MS-PPT] 2.9.60~2.9.62) */
+function outlineProps9(ctx: Ctx, doc: PptRecord): Map<string, PptRecord> {
+  const out = new Map<string, PptRecord>()
+  const list = childOf(ctx.stream, doc, RT_LIST, ctx.budget)
+  const tags = list ? childOf(ctx.stream, list, RT_PROG_TAGS, ctx.budget) : undefined
+  const blob = tags ? pp9Blob(ctx, tags) : undefined
+  if (!blob) return out
+  for (const box of recordsIn(ctx, blob)) {
+    if (box.type !== RT_OUTLINE_TEXT_PROPS9) continue
+    let key: string | undefined
+    for (const rec of children(ctx.stream, box, ctx.budget)) {
+      if (rec.type === RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM && rec.end - rec.start >= 4) key = `${ctx.stream.readUInt32LE(rec.start)}:${rec.instance}`
+      else if (rec.type === RT_STYLE_TEXT_PROP9_ATOM && key !== undefined) {
+        if (!out.has(key)) out.set(key, rec)
+        key = undefined
+      }
+    }
   }
   return out
 }
@@ -229,6 +366,8 @@ function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: Inher
     const inherited = inheritedBullet(t, p.lvl, styles)
     if (inherited !== undefined) p.bullet = inherited ? "unordered" : "none"
   }
+  // 자동 번호는 글머리가 켜진 문단에만 그려진다
+  for (const p of paras) if (p.autoNum && (p.bullet ?? (body ? "unordered" : "none")) === "unordered") p.bullet = "ordered"
   pushParagraphs(paras, body, page, out)
 }
 
@@ -322,7 +461,7 @@ function persistRecord(ctx: Ctx, persist: Map<number, number>, id: number, type:
 }
 
 /** 슬라이드 목록: SlidePersistAtom 마다 슬라이드 하나, 그 뒤 TextHeaderAtom·글 atom 이 그 슬라이드의 개체 틀 글 */
-function slideList(ctx: Ctx, list: PptRecord): SlideEntry[] {
+function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): SlideEntry[] {
   const slides: SlideEntry[] = []
   let cur: SlideEntry | undefined
   for (const rec of children(ctx.stream, list, ctx.budget)) {
@@ -337,7 +476,7 @@ function slideList(ctx: Ctx, list: PptRecord): SlideEntry[] {
       cur.outline[cur.outline.length - 1].text = atomText(ctx, rec)
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
       const last = cur.outline[cur.outline.length - 1]
-      last.styles = paraStyles(ctx, rec, last.text)
+      last.styles = paraStyles(ctx, rec, last.text, props9.get(`${cur.slideId}:${cur.outline.length - 1}`))
     }
   }
   return slides
@@ -371,13 +510,20 @@ function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText |
   let textType: number | undefined
   let text: string | undefined
   let styles: ParaStyle[] | undefined
+  let styleRec: PptRecord | undefined
+  let prop9: PptRecord | undefined
   let fromOutline = false
   for (const rec of children(ctx.stream, sp, ctx.budget)) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
     } else if (rec.type === OFFICE_ART_CLIENT_DATA) {
-      const ph = childOf(ctx.stream, rec, RT_PLACEHOLDER_ATOM, ctx.budget)
+      const kids = children(ctx.stream, rec, ctx.budget)
+      const ph = kids.find(r => r.type === RT_PLACEHOLDER_ATOM)
       if (ph && ph.end - ph.start >= 5) placement = ctx.stream[ph.start + 4]
+      // 글상자의 자동 번호:도형 꼬리표 "___PPT9" 의 StyleTextProp9Atom
+      const tags = kids.find(r => r.type === RT_PROG_TAGS)
+      const blob = tags ? pp9Blob(ctx, tags) : undefined
+      if (blob) prop9 = recordsIn(ctx, blob).find(r => r.type === RT_STYLE_TEXT_PROP9_ATOM)
     } else if (rec.type === OFFICE_ART_CLIENT_TEXTBOX) {
       for (const t of children(ctx.stream, rec, ctx.budget)) {
         if (t.type === RT_OUTLINE_TEXT_REF_ATOM && t.end - t.start >= 4) {
@@ -388,14 +534,15 @@ function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText |
           textType = ctx.stream.readUInt32LE(t.start)
         } else if (t.type === RT_TEXT_CHARS_ATOM || t.type === RT_TEXT_BYTES_ATOM) {
           text = atomText(ctx, t)
-          styles = undefined
+          styleRec = undefined
         } else if (t.type === RT_STYLE_TEXT_PROP_ATOM && text !== undefined && !fromOutline) {
-          styles = paraStyles(ctx, t, text)
+          styleRec = t
         }
       }
     }
   }
   if (text === undefined || (placement !== undefined && SKIP_PLACEHOLDERS.has(placement))) return null
+  if (styleRec && !fromOutline) styles = paraStyles(ctx, styleRec, text, prop9)
   return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}) }
 }
 
@@ -498,7 +645,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!doc) throw new KordocError("PPT 문서 레코드(DocumentContainer)를 찾지 못해 복구할 수 없습니다")
   const lists = children(stream, doc, ctx.budget).filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
   const slideListRec = lists.find(r => r.instance === 0)
-  const slides = slideListRec ? slideList(ctx, slideListRec) : []
+  const slides = slideListRec ? slideList(ctx, slideListRec, outlineProps9(ctx, doc)) : []
   if (slides.length > MAX_SLIDES) throw new KordocError(`PPT 슬라이드 수 초과: ${slides.length} (최대 ${MAX_SLIDES})`)
   const notes = notesBySlide(ctx, lists.find(r => r.instance === 2), persist)
   const masterListRec = lists.find(r => r.instance === 1)
