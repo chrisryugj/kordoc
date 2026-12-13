@@ -322,6 +322,16 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
     if (!r.success) assert.match(r.error, /글자 수 크기 초과/)
   })
 
+  it("레코드 수 상한: 도형의 자식 레코드는 그림·글을 함께 읽어도 한 번만 세어, 그림을 읽기 전과 같은 도형에서 멈춘다", async () => {
+    // 도형마다 빈 자식 레코드 999개 + FSP + 글상자(안에 2개): 도형 하나가 상한 100만에서 1003개를 쓴다
+    const filler = Buffer.alloc(8 * 999)
+    for (let i = 0; i < 999; i++) filler.writeUInt16LE(0x0bad, i * 8 + 2)
+    const shapes = Array.from({ length: 1100 }, (_, i) => box(0xf004, [rec(0xf00a, u32(1024 + i, 0), 2, 1), filler, box(0xf00d, [textHeader(OTHER), chars(`도형${i}`)])]))
+    const r = await md([{ shapes }])
+    assert.equal(r.blocks.filter(b => b.type === "paragraph").length, 995)
+    assert.ok(r.warnings?.some(w => w.code === "PARTIAL_PARSE" && /레코드 수 상한/.test(w.message)))
+  })
+
   it("깨진 파일 퍼징: 바이트를 바꾸고 자른 파일 400개가 예외 없이 빨리 끝난다", async () => {
     const built = buildStream(basic())
     const good = Buffer.from(pptFile(built))

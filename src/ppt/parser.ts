@@ -501,9 +501,11 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
     for (const child of children(ctx.stream, rec, ctx.budget)) {
       if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(child, depth + 1)
       else if (child.type === OFFICE_ART_SP_CONTAINER) {
-        const picture = shapePicture(ctx, child)
+        // 도형의 자식은 한 번만 걷는다:그림·글이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
+        const kids = children(ctx.stream, child, ctx.budget)
+        const picture = shapePicture(ctx, kids)
         if (picture) out.push(picture)
-        const shape = shapeText(ctx, child, outline)
+        const shape = shapeText(ctx, kids, outline)
         if (shape) out.push(shape)
       }
     }
@@ -514,10 +516,10 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
 }
 
 /** 도형의 그림:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면. 설명은 imageAlt 일 때만 주·제3 속성표의 wzDescription(주 속성표 먼저) */
-function shapePicture(ctx: Ctx, sp: PptRecord): { pib: number; description?: string } | undefined {
+function shapePicture(ctx: Ctx, kids: PptRecord[]): { pib: number; description?: string } | undefined {
   let pib: number | undefined
   let description: string | undefined
-  for (const rec of children(ctx.stream, sp, ctx.budget)) {
+  for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return undefined
     } else if (rec.type === OFFICE_ART_FOPT) {
@@ -531,7 +533,7 @@ function shapePicture(ctx: Ctx, sp: PptRecord): { pib: number; description?: str
 }
 
 /** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
-function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText | null {
+function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeText | null {
   let placement: number | undefined
   let textType: number | undefined
   let text: string | undefined
@@ -539,7 +541,7 @@ function shapeText(ctx: Ctx, sp: PptRecord, outline: OutlineText[]): ShapeText |
   let styleRec: PptRecord | undefined
   let prop9: PptRecord | undefined
   let fromOutline = false
-  for (const rec of children(ctx.stream, sp, ctx.budget)) {
+  for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
     } else if (rec.type === OFFICE_ART_CLIENT_DATA) {
