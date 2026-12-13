@@ -30,13 +30,13 @@ export function formatHeadNumber(n: number, numFormat: string): string {
     case "CIRCLED_LATIN_SMALL": return n <= 26 ? String.fromCodePoint(0x24d0 + n - 1) : String.fromCharCode(0x61 + ((n - 1) % 26))
     case "ROMAN_CAPITAL": return romanNumeral(n, true)
     case "ROMAN_SMALL": return romanNumeral(n, false)
-    // 한글 숫자(일이삼)·한자 숫자(一二三)·원 한자 숫자(㊀)·갑을병·甲乙丙 — HWP 번호 모양 12~16 과 같은 형식
+    // 한글 숫자(일이삼)·한자 숫자(一二三)·원 한자 숫자(㊀)·갑을병·甲乙丙: HWP 번호 모양 12~16 과 같은 형식
     case "HANGUL_PHONETIC": return formatNumber(n, "hangulNum")
     case "IDEOGRAPH": return formatNumber(n, "hanjaNum")
     case "CIRCLED_IDEOGRAPH": return formatNumber(n, "circledHanjaNum")
     case "DECAGON_CIRCLE": return formatNumber(n, "gapeul")
     case "DECAGON_CIRCLE_HANJA": return formatNumber(n, "gapeulHanja")
-    // 4가지 문자 차례로 반복(*·†·‡·§, 다섯째부터 ** …) — 각주·미주 번호 모양
+    // 4가지 문자 차례로 반복(*·†·‡·§, 다섯째부터 ** …), 각주·미주 번호 모양
     case "SYMBOL": return formatNumber(n, "fourSymbol")
     default: return String(n)
   }

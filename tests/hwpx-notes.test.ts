@@ -167,7 +167,7 @@ describe("HWPX 각주·미주 — 참조 부호와 주석 본문", () => {
     assert.equal(noteRefMark({ number: "2", prefixChar: "47928", suffixChar: "65289" }), "문2）")
     assert.equal(noteRefMark({ number: "5" }, { type: "DIGIT", userChar: "", prefixChar: "[", suffixChar: "]" }), "[5]")
     assert.equal(noteRefMark({ number: "3" }, { type: "CIRCLED_DIGIT", userChar: "", prefixChar: "", suffixChar: "" }), "③")
-    // SYMBOL = 4가지 문자 차례로 반복 — 1 *, 2 †, 3 ‡, 4 §, 5 ** (종전: 숫자)
+    // SYMBOL = 4가지 문자 차례로 반복: 1 *, 2 †, 3 ‡, 4 §, 5 ** (종전: 숫자)
     const symbol = { type: "SYMBOL", userChar: "", prefixChar: "", suffixChar: "" }
     assert.deepEqual(["1", "2", "3", "4", "5", "6"].map(number => noteRefMark({ number }, symbol)), ["*", "†", "‡", "§", "**", "††"])
     assert.equal(noteAutoNumText("12", { type: "DIGIT", userChar: "", prefixChar: "문", suffixChar: "）" }), "문12）")

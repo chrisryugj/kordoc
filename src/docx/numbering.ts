@@ -23,7 +23,7 @@ export interface LevelDef {
 const FMT: Record<string, NumFmt> = {
   upperRoman: "romanUpper", lowerRoman: "romanLower", upperLetter: "latinUpper", lowerLetter: "latinLower",
   ganada: "ganada", chosung: "jamo", decimalEnclosedCircle: "circled", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
-  // 한자로 세는 형식(一·十·十一) — LibreOffice 도 Word 문서의 이 형식들을 같은 한자 숫자(NUMBER_LOWER_ZH)로 읽는다
+  // 한자로 세는 형식(一·十·十一): LibreOffice 도 Word 문서의 이 형식들을 같은 한자 숫자(NUMBER_LOWER_ZH)로 읽는다
   chineseCounting: "hanjaNum", chineseCountingThousand: "hanjaNum", japaneseCounting: "hanjaNum",
   taiwaneseCounting: "hanjaNum", taiwaneseCountingThousand: "hanjaNum", decimalEnclosedCircleChinese: "circled",
 }
@@ -36,7 +36,7 @@ const IDEOGRAPH_TABLES: Record<string, string> = {
   ideographEnclosedCircle: "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉",
 }
 
-// 가나 번호(aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각) — LibreOffice 가 Word 문서에서 읽는 표와 같고,
+// 가나 번호(aiueo = ｱｲｳ…, iroha = ｲﾛﾊ…, FullWidth 는 전각): LibreOffice 가 Word 문서에서 읽는 표와 같고,
 // 표를 다 쓰면 처음으로 돌아간다(LibreOffice AIU·IROHA 의 bRecycleSymbol)
 const KANA_TABLES: Record<string, string> = {
   aiueo: "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ",

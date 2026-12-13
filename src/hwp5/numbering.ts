@@ -83,12 +83,12 @@ export function shapeFormatToNumFmt(code: number): NumFmt {
 }
 
 const JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
-// 표 43 의 14 원 한자 숫자(㊀)·15 갑을병·16 甲乙丙 — 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
+// 표 43 의 14 원 한자 숫자(㊀)·15 갑을병·16 甲乙丙. 열 개를 다 쓰면 처음으로 돌아간다(계 다음 갑)
 const CIRCLED_HANJA = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
 const GAPEUL = "갑을병정무기경신임계"
 const GAPEUL_HANJA = "甲乙丙丁戊己庚辛壬癸"
 
-// 표 134 의 0x80 "4가지 문자 차례로 반복" — 1 *, 2 †, 3 ‡, 4 §, 5 **, 6 †† … (네 개를 다 쓸 때마다 하나씩 겹친다)
+// 표 134 의 0x80 "4가지 문자 차례로 반복": 1 *, 2 †, 3 ‡, 4 §, 5 **, 6 †† … (네 개를 다 쓸 때마다 하나씩 겹친다)
 const FOUR_SYMBOLS = "*†‡§"
 
 function fourSymbol(n: number): string {
