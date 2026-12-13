@@ -37,7 +37,7 @@ describe("ListCounter", () => {
     assert.deepEqual(at(run("koreanCounting", "%1.", 12), 1, 9, 10, 11), ["일.", "구.", "십.", "십일."])
   })
 
-  it("formats ideographic Word number styles (甲乙丙, 子丑寅, ㊀, 一·十·十一) instead of falling back to 1", () => {
+  it("formats ideographic Word number styles (甲乙丙, 子丑寅, ㈠, 一·十·十一) instead of falling back to 1", () => {
     const run = (numFmt: string, count: number) => {
       const c = new ListCounter(), lv = levels([numFmt, "%1."])
       return Array.from({ length: count }, () => c.next("1", 0, lv))
@@ -45,7 +45,8 @@ describe("ListCounter", () => {
     const at = (labels: Array<string | null>, ...ns: number[]) => ns.map(n => labels[n - 1])
     assert.deepEqual(at(run("ideographTraditional", 11), 1, 2, 10, 11), ["甲.", "乙.", "癸.", "11."])
     assert.deepEqual(at(run("ideographZodiac", 13), 1, 3, 12, 13), ["子.", "寅.", "亥.", "13."])
-    assert.deepEqual(at(run("ideographEnclosedCircle", 11), 1, 10, 11), ["㊀.", "㊉.", "11."])
+    // ECMA-376 ST_NumberFormat: ideographEnclosedCircle 은 U+3220~U+3229(㈠~㈩), 열한째부터 아라비아 숫자
+    assert.deepEqual(at(run("ideographEnclosedCircle", 11), 1, 10, 11), ["㈠.", "㈩.", "11."])
     assert.deepEqual(at(run("decimalEnclosedCircleChinese", 3), 1, 3), ["①.", "③."])
     for (const numFmt of ["chineseCounting", "japaneseCounting", "taiwaneseCounting", "taiwaneseCountingThousand"]) {
       assert.deepEqual(at(run(numFmt, 12), 1, 10, 12), ["一.", "十.", "十二."], numFmt)
@@ -67,16 +68,33 @@ describe("ListCounter", () => {
     assert.deepEqual(all("japaneseCounting", 10, 11, 21), ["十", "十一", "二十一"])
   })
 
-  it("formats Japanese kana Word number styles (ｱｲｳ, アイウ, ｲﾛﾊ, イロハ), starting over after the last kana", () => {
+  it("formats Japanese kana Word number styles (ｱｲｳ, アイウ, ｲﾛﾊ, イロハ) past the last kana as ECMA-376 says", () => {
     const run = (numFmt: string, count: number) => {
       const c = new ListCounter(), lv = levels([numFmt, "%1."])
       return Array.from({ length: count }, () => c.next("1", 0, lv))
     }
     const at = (labels: Array<string | null>, ...ns: number[]) => ns.map(n => labels[n - 1])
-    assert.deepEqual(at(run("aiueo", 47), 1, 2, 46, 47), ["ｱ.", "ｲ.", "ﾝ.", "ｱ."])
-    assert.deepEqual(at(run("aiueoFullWidth", 47), 1, 2, 46, 47), ["ア.", "イ.", "ン.", "ア."])
+    // aiueo 류는 46자를 다 쓰면 같은 글자를 겹쳐 쓴다(명세 예시 ｦ, ﾝ, ｱｱ, ｲｲ)
+    assert.deepEqual(at(run("aiueo", 93), 1, 2, 46, 47, 48, 93), ["ｱ.", "ｲ.", "ﾝ.", "ｱｱ.", "ｲｲ.", "ｱｱｱ."])
+    assert.deepEqual(at(run("aiueoFullWidth", 48), 1, 2, 45, 46, 47, 48), ["ア.", "イ.", "ヲ.", "ン.", "アア.", "イイ."])
+    // iroha 류는 48자를 다 쓰면 처음 글자로 돌아간다(명세: 48 을 빼고 남은 값의 글자, 예시 ｽ, ﾝ, ｲ, ﾛ)
     assert.deepEqual(at(run("iroha", 49), 1, 2, 48, 49), ["ｲ.", "ﾛ.", "ﾝ.", "ｲ."])
     assert.deepEqual(at(run("irohaFullWidth", 49), 1, 3, 48, 49), ["イ.", "ハ.", "ン.", "イ."])
+  })
+
+  it("표를 넘는 번호는 ECMA-376 ST_NumberFormat 대로: 같은 글자 겹쳐 쓰기(AA·BB, 가가, ㄱㄱ)·아라비아 숫자(①~⑳ 다음 21)", () => {
+    const label = (numFmt: string, n: number) => new ListCounter().next("1", 0, levels([numFmt, "%1", n]))
+    const all = (numFmt: string, ...ns: number[]) => ns.map(n => label(numFmt, n))
+    // upperLetter·lowerLetter: 예시 Y, Z, AA, BB, CC, …, ZZ, AAA
+    assert.deepEqual(all("upperLetter", 1, 26, 27, 28, 52, 53), ["A", "Z", "AA", "BB", "ZZ", "AAA"])
+    assert.deepEqual(all("lowerLetter", 26, 27, 28), ["z", "aa", "bb"])
+    // ganada: 예시 파, 하, 가가, 나나, 다다 / chosung: 같은 방식으로 ㄱㄱ
+    assert.deepEqual(all("ganada", 1, 14, 15, 16, 29), ["가", "하", "가가", "나나", "가가가"])
+    assert.deepEqual(all("chosung", 1, 14, 15, 16), ["ㄱ", "ㅎ", "ㄱㄱ", "ㄴㄴ"])
+    // decimalEnclosedCircle(Chinese 도 같다): 예시 ⑲, ⑳, 21
+    for (const numFmt of ["decimalEnclosedCircle", "decimalEnclosedCircleChinese"]) {
+      assert.deepEqual(all(numFmt, 1, 20, 21, 50, 51), ["①", "⑳", "21", "50", "51"], numFmt)
+    }
   })
 
   it("shares counters across numIds of one abstractNum; a startOverride num restarts on first use", () => {

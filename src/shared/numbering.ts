@@ -79,7 +79,7 @@ export function nativeKoreanNumber(n: number): string {
   return NATIVE_TENS[Math.floor(n / 10)] + NATIVE_ONES[n % 10]
 }
 
-/** 원 한자 숫자 ㊀~㊉ (HWP 번호 모양 14·HWPX CIRCLED_IDEOGRAPH·DOCX ideographEnclosedCircle) */
+/** 원 한자 숫자 ㊀~㊉ (HWP 번호 모양 14·HWPX CIRCLED_IDEOGRAPH) */
 export const CIRCLED_HANJA_DIGITS = "㊀㊁㊂㊃㊄㊅㊆㊇㊈㊉"
 /** 천간 한글 갑~계 (HWP 번호 모양 15·HWPX DECAGON_CIRCLE) */
 export const GAPEUL_HANGUL = "갑을병정무기경신임계"
@@ -92,6 +92,12 @@ export const ZODIAC_HANJA = "子丑寅卯辰巳午未申酉戌亥"
 export function cycleTable(n: number, table: string): string {
   const chars = [...table]
   return n >= 1 ? chars[(n - 1) % chars.length] : String(n)
+}
+
+/** 1-based n → 표 글자. 표를 다 쓸 때마다 같은 글자를 하나씩 더 겹쳐 쓴다(ECMA-376 ST_NumberFormat: Z 다음 AA·BB, 하 다음 가가). 0 이하는 아라비아 숫자 */
+export function repeatTable(n: number, table: string): string {
+  const chars = [...table]
+  return n >= 1 ? chars[(n - 1) % chars.length].repeat(Math.floor((n - 1) / chars.length) + 1) : String(n)
 }
 
 /** 1-based n → 표 글자. 표를 넘거나 0 이하면 아라비아 숫자 */
