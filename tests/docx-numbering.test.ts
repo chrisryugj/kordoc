@@ -52,6 +52,18 @@ describe("ListCounter", () => {
     }
   })
 
+  it("formats Japanese kana Word number styles (ｱｲｳ, アイウ, ｲﾛﾊ, イロハ), starting over after the last kana", () => {
+    const run = (numFmt: string, count: number) => {
+      const c = new ListCounter(), lv = levels([numFmt, "%1."])
+      return Array.from({ length: count }, () => c.next("1", 0, lv))
+    }
+    const at = (labels: Array<string | null>, ...ns: number[]) => ns.map(n => labels[n - 1])
+    assert.deepEqual(at(run("aiueo", 47), 1, 2, 46, 47), ["ｱ.", "ｲ.", "ﾝ.", "ｱ."])
+    assert.deepEqual(at(run("aiueoFullWidth", 47), 1, 2, 46, 47), ["ア.", "イ.", "ン.", "ア."])
+    assert.deepEqual(at(run("iroha", 49), 1, 2, 48, 49), ["ｲ.", "ﾛ.", "ﾝ.", "ｲ."])
+    assert.deepEqual(at(run("irohaFullWidth", 49), 1, 3, 48, 49), ["イ.", "ハ.", "ン.", "イ."])
+  })
+
   it("shares counters across numIds of one abstractNum; a startOverride num restarts on first use", () => {
     // kats: 첫 제목만 번호 28(=abstractNum 28, startOverride 1), 나머지 제목은 스타일 번호 20(같은 abstractNum) → 1·2·3 으로 잇는다
     const c = new ListCounter()
