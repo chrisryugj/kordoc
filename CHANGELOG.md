@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.86] - 2026-12-13
+
+### Added
+
+- .ppt 글머리 수준·켜짐을 읽어 수준 1 이상은 2단 목록, 글머리를 끈 문단은 문단으로 낸다. 문단이 정하지 않은 글머리는 마스터 글 양식(제목 마스터·주 마스터·문서 기본값)에서 물려받는다(#353)
+- .ppt 자동 번호 문단(PP9 확장 번호 체계·시작 번호)을 PPTX 와 같은 번호 목록으로 낸다(#354)
+- .ppt 그림 도형을 그림 블록과 `images` 로 낸다. 메타파일은 cbSize·문서 그림 예산 안에서만 풀고, 머리 없는 DIB 에는 BMP 파일 머리를 붙인다(#355)
+- .ppt `imageAlt` 옵션으로 그림 설명(wzDescription)을 읽는다(#356). 기여: @billy-baek
+
+### Fixed
+
+- DOCX·PPTX 에서 대신 그림(PNG) 없이 svgBlip 만 있는 SVG 그림이 빠지던 것(#357). 기여: @billy-baek
+- DOCX·PPTX 에서 스크립트·이벤트 속성이 든 SVG 그림은 HWPX 처럼 `application/octet-stream`(.bin)으로 낸다
+- 그림 설명이 문장 부호만이면(빈 따옴표 등) 거르고, ★★★☆☆·→ 같은 기호 설명은 그대로 둔다
+
 ## [4.25.85] - 2026-12-13
 
 ### Fixed
