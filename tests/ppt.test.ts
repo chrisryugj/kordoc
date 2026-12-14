@@ -10,6 +10,7 @@ import CFB from "cfb"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { parsePptDocument } from "../src/ppt/parser.js"
+import { budget } from "./time-budget.js"
 
 // ─── 레코드 짜기 ─────────────────────────────────────
 
@@ -794,5 +795,33 @@ describe("PPT 메모", () => {
     const r = await parse(pptFile(buildStream([{ shapes: [shape({ text: [OTHER, "본문"] })], tags: pp9Tags([comment({ text: "아님" })]) }])), { memos: true })
     assert.ok(r.success)
     assert.equal(r.memos, undefined)
+  })
+})
+
+// ─── 링크·표·메모 검토 (r69) ─────────────────────────
+
+describe("PPT 글 링크 상한", () => {
+  const hyperlinks = [{ id: 1, target: "https://a.example/" }, { id: 2, target: "https://b.example/" }]
+
+  it("문단 6만 개에 링크 6만 개여도 문단마다 링크 목록을 다시 거르지 않는다", async () => {
+    const n = 60_000
+    const after = Array.from({ length: n }, (_, i) => [interactive(1), textRange(i * 2, i * 2 + 1)]).flat()
+    const t0 = performance.now()
+    const r = await md([{ shapes: [shape({ text: [OTHER, "가\r".repeat(n)], after })] }], undefined, { hyperlinks })
+    const ms = performance.now() - t0
+    assert.equal(r.blocks.length, n)
+    assert.equal(r.blocks[n - 1].text, "[가](https://a.example/)")
+    assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
+  })
+
+  it("긴 문단 하나를 다 덮는 링크 범위 1만 개는 앞 범위가 이기고 글자마다 다시 칠하지 않는다", async () => {
+    const len = 200_000, n = 10_000
+    const after = Array.from({ length: n }, (_, i) => [interactive(i % 2 ? 2 : 1), textRange(0, len)]).flat()
+    const t0 = performance.now()
+    const r = await md([{ shapes: [shape({ text: [OTHER, "나".repeat(len)], after })] }], undefined, { hyperlinks })
+    const ms = performance.now() - t0
+    assert.equal(r.blocks.length, 1)
+    assert.equal(r.blocks[0].text, `[${"나".repeat(len)}](https://a.example/)`)
+    assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
   })
 })

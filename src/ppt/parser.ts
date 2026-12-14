@@ -170,40 +170,42 @@ function markMetas(ctx: Ctx, text: string, metas: PptRecord[] | undefined): stri
 function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: string, links?: TextLink[]): Para[] {
   const out: Para[] = []
   const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/[\u0000\ufdd0]/g, "").replace(/\ufdd1/g, slideNumber).replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
-  // 문단 안 [from, to) 글: 첨자·Symbol 글꼴 범위는 그 안으로 잘라 표지를 단다
-  const styled = (line: string, spans: CharSpan[], from: number, to: number): string => {
-    let joined = ""
-    let at = from
-    for (const s of spans) {
-      const a = Math.max(s.from, at), b = Math.min(s.to, to)
-      if (b <= a) continue
-      const own = line.slice(a, b)
-      joined += piece(line.slice(at, a)) + wrapScript(piece(s.symbol ? symbolText(own) : own), s.script)
-      at = b
-    }
-    return joined + piece(line.slice(at, to))
-  }
+  const ranges = linkRanges(links)
+  let li = 0
   let start = 0
   text.split("\r").forEach((line, i) => {
     const style = styles?.[i]
     const spans = style?.spans ?? []
-    const inLine = links?.filter(l => l.begin < start + line.length && l.end > start)
-    let joined: string
-    if (!inLine?.length) joined = styled(line, spans, 0, line.length)
-    else {
-      const hrefs: Array<string | undefined> = new Array(line.length)
-      for (const l of inLine) for (let k = Math.max(l.begin, start); k < Math.min(l.end, start + line.length); k++) hrefs[k - start] = l.href
-      joined = ""
-      for (let a = 0; a < line.length;) {
-        let b = a + 1
-        while (b < line.length && hrefs[b] === hrefs[a]) b++
-        const inner = styled(line, spans, a, b)
-        // 라벨의 [·] 는 문자 참조로(escapeLinkLabel). 빈 라벨은 링크로 만들지 않는다
-        joined += hrefs[a] && inner.trim() ? `[${escapeLinkLabel(inner)}](${hrefs[a]})` : inner
-        a = b
+    // 문단 안 [from, to) 글: 첨자·Symbol 글꼴 범위는 그 안으로 잘라 표지를 단다. 조각은 앞에서 뒤로 오니 지난 범위는 다시 보지 않는다
+    let si = 0
+    const styled = (from: number, to: number): string => {
+      let joined = ""
+      let at = from
+      while (si < spans.length && spans[si].to <= from) si++
+      for (let k = si; k < spans.length && spans[k].from < to; k++) {
+        const a = Math.max(spans[k].from, at), b = Math.min(spans[k].to, to)
+        if (b <= a) continue
+        const own = line.slice(a, b)
+        joined += piece(line.slice(at, a)) + wrapScript(piece(spans[k].symbol ? symbolText(own) : own), spans[k].script)
+        at = b
       }
+      return joined + piece(line.slice(at, to))
     }
-    start += line.length + 1
+    // 링크 범위도 한 번 훑는다: 종전엔 문단마다 링크 목록 전체를 거르고 글자마다 주소를 칠해, 문단 6만 개 × 링크 6만 개가 십수 초였다
+    const end = start + line.length
+    while (li < ranges.length && ranges[li].end <= start) li++
+    let joined = ""
+    let at = 0
+    for (let k = li; k < ranges.length && ranges[k].begin < end; k++) {
+      const a = Math.max(ranges[k].begin, start) - start, b = Math.min(ranges[k].end, end) - start
+      if (a > at) joined += styled(at, a)
+      const inner = styled(a, b)
+      // 라벨의 [·] 는 문자 참조로(escapeLinkLabel). 빈 라벨은 링크로 만들지 않는다
+      joined += inner.trim() ? `[${escapeLinkLabel(inner)}](${ranges[k].href})` : inner
+      at = b
+    }
+    joined += styled(at, line.length)
+    start = end + 1
     const clean = tidyScriptTags(joined.replace(/\s+/g, " ").trim())
     if (!clean) return
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
@@ -232,6 +234,19 @@ function hyperlinks(ctx: Ctx, docKids: PptRecord[]): Map<number, string> {
     }
     const href = target === undefined ? null : sanitizeHref(target.replace(/\0[\s\S]*$/, ""))
     if (id !== undefined && href) out.set(id, href)
+  }
+  return out
+}
+
+/** 글 링크 범위를 앞에서부터 겹치지 않게: 겹친 범위(손상·악성)는 앞 범위가 이기고, 같은 주소가 맞닿은 범위는 한 링크로 잇는다 */
+function linkRanges(links: TextLink[] | undefined): TextLink[] {
+  const out: TextLink[] = []
+  for (const l of [...(links ?? [])].sort((a, b) => a.begin - b.begin)) {
+    const last = out[out.length - 1]
+    const begin = last ? Math.max(l.begin, last.end) : l.begin
+    if (l.end <= begin) continue
+    if (last && last.end === begin && last.href === l.href) last.end = l.end
+    else out.push({ begin, end: l.end, href: l.href })
   }
   return out
 }
