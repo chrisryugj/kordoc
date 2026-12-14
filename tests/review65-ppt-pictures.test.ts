@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
-import { BODY, cat, cf, deck, fbse, fopt, outlineRef, pf, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
+import { BODY, cat, cf, deck, drawing, fbse, fopt, OTHER, outlineRef, overlapped, pf, pp9Tags, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
 
 /** pib(1부터)를 보이는 그림 도형 */
 const picture = (pib: number) => shape({ fopt: fopt([0x4104, pib]) })
@@ -76,6 +76,22 @@ describe("PPT 되풀이 예산", () => {
     await elapsed([]) // 데우기
     const none = await elapsed([]), many = await elapsed(empty)
     assert.ok(many < none * 5 + 500, `빈 run 0개 ${none.toFixed(0)}ms, 5,000개 ${many.toFixed(0)}ms`)
+  })
+
+  it("글자 수로 세어지지 않는 빈 run·번호 항목은 레코드 예산에서 뺀다: 슬라이드 2,000장이 그림 하나를 겹쳐 가리키는 1MB 파일이 16초였다", async () => {
+    const n = 400, k = 4000
+    const repeat = (b: Buffer, times: number) => Buffer.alloc(b.length * times, b)
+    const runs = {
+      글자: textBox("ab", style(pf(3), repeat(cf(0, cat(u32(0x80000), u16(30))), k), cf(3))),
+      문단: textBox("ab", style(repeat(pf(0, 1), k), pf(3), cf(3))),
+      번호: shape({ data: [pp9Tags([rec(0x0fac, Buffer.alloc(12 * k))])], box: text(OTHER, "ab", style(pf(3), cf(3))) }),
+    }
+    for (const [name, box] of Object.entries(runs)) {
+      const r = await parse(overlapped(n, drawing([box])))
+      assert.ok(r.success)
+      assert.equal(r.blocks[0].text, "ab")
+      assert.ok(r.warnings?.some(w => w.code === "PARTIAL_PARSE" && w.message.includes("레코드 수 상한")), name)
+    }
   })
 
   it("풀어도 거의 나오지 않는 메타파일은 압축 글 크기를 센다(문서 하나 16MB): 한 레코드를 가리키는 항목이 많아도 거기서 멈춘다", async () => {

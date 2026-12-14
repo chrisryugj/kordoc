@@ -171,6 +171,14 @@ function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: 
 
 // ─── 글머리 ([MS-PPT] 2.9.14~2.9.23, 2.9.35~2.9.36, 2.9.44~2.9.45) ─────
 
+/** 글 양식 안 되풀이 항목 하나를 레코드 예산에서 뺀다(다 썼으면 false): 길이 0 인 run 과 자동 번호 항목은 글자 수로 세어지지 않아,
+ *  슬라이드 2,000장이 그림 하나를 겹쳐 가리키는 1MB 파일이 장마다 다시 읽느라 16초였다 */
+function spendItem(budget: RecordBudget): boolean {
+  if (budget.left <= 0) { budget.exhausted = true; return false }
+  budget.left--
+  return true
+}
+
 /** TextPFException:mask 비트가 있는 필드만 정해진 순서로 온다. 글머리 켜짐(masks.hasBullet 이 있을 때만)과 다음 오프셋, 넘치면 null */
 function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: boolean } | null {
   if (at + 4 > end) return null
@@ -222,6 +230,7 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
   let pos = 0
   while (pos < total && at + 6 <= rec.end) {
     const count = b.readUInt32LE(at)
+    if (!count && !spendItem(ctx.budget)) break
     const pf = readPf(b, at + 6, rec.end)
     if (!pf) break
     runs.push({ start: pos, end: pos + count, lvl: Math.min(b.readUInt16LE(at + 4), 4), bullet: pf.bullet })
@@ -266,6 +275,7 @@ function charRuns(ctx: Ctx, at: number, end: number, total: number): CharRun[] {
   let pos = 0
   while (pos < total && at + 8 <= end) {
     const count = b.readUInt32LE(at)
+    if (!count && !spendItem(ctx.budget)) break
     const cf = readCf(b, at + 4, end)
     if (!cf) break
     const script = cf.position > 0 ? "sup" : cf.position < 0 ? "sub" : undefined
@@ -306,7 +316,7 @@ function styleProp9Items(ctx: Ctx, rec: PptRecord): Array<AutoNumber | undefined
   const b = ctx.stream
   const out: Array<AutoNumber | undefined> = []
   let at = rec.start
-  while (at + 12 <= rec.end) {
+  while (at + 12 <= rec.end && spendItem(ctx.budget)) {
     // pf9 (2.9.26):bulletBlipRef(masks.bulletBlip)·fBulletHasAutoNumber(bulletHasScheme)·bulletAutoNumberScheme(bulletScheme, 체계 u16 + 시작 번호 i16)
     const m = b.readUInt32LE(at)
     let p = at + 4 + (m & 0x800000 ? 2 : 0)

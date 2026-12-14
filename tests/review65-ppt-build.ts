@@ -101,6 +101,16 @@ export function deck(slides: Slide[], o: DeckOptions = {}): ArrayBuffer {
   return cfbFile(cat(...parts), editAt, o.pictures)
 }
 
+/** 슬라이드 레코드 n 개가 서로 겹쳐 끝의 그림 그릇 하나를 함께 가리키는 파일 */
+export function overlapped(n: number, draw: Buffer): ArrayBuffer {
+  const doc = box(0x03e8, [rec(0x03e9, Buffer.alloc(40), 1), box(0x0ff0, Array.from({ length: n }, (_, i) => rec(0x03f3, u32(2 + i, 0, 0, 256 + i, 0))), 0)])
+  // 슬라이드 머리 8바이트 + 다음 머리들을 덮는 모르는 레코드의 머리 8바이트
+  const heads = Array.from({ length: n }, (_, i) => cat(u16(0xf, 0x03ee), u32(16 * (n - i) - 8 + draw.length), u16(0, 0x0bad), u32(16 * (n - i - 1))))
+  const dirAt = doc.length + 16 * n + draw.length
+  const dir = rec(0x1772, cat(u32(1 | (1 << 20), 0), ...heads.map((_, i) => u32((2 + i) | (1 << 20), doc.length + i * 16))))
+  return cfbFile(cat(doc, ...heads, draw, dir, rec(0x0ff5, cat(u32(0), u8(0, 0, 0, 3), u32(0, dirAt, 1, 100), Buffer.alloc(4)))), dirAt + dir.length)
+}
+
 export function cfbFile(doc: Buffer, editAt: number, pictures?: Buffer): ArrayBuffer {
   const cfb = CFB.utils.cfb_new()
   CFB.utils.cfb_add(cfb, "/PowerPoint Document", doc)
