@@ -528,7 +528,8 @@ function brokenPerCharacter(lines: string[], i: number, room?: number[]): boolea
   // 쉼표 없이 다섯 자리 넘게 칸을 다 채운 줄 뒤의 짧은 숫자 줄("123456" / "78")도 한 번호다
   if (head >= 5 && left < 2 && /^\d+$/.test(lines[i].trim()) && lines[i].trim().length < head) return true
   if (!digit(i)) return false
-  if (head >= 2 && left < (head >= 3 ? 10 : 2)) return true
+  // 두 자리 줄 뒤에 넘어온 한 자리는 코퍼스 130곳이 모두 "0" 이다. 다른 숫자("35" / "7")는 쌓아 적은 두 값으로 둔다
+  if (head >= 3 ? left < 10 : head === 2 && left < 2 && lines[i].trim() === "0") return true
   let from = i, to = i
   while (digit(from - 1)) from--
   while (digit(to + 1)) to++

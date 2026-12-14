@@ -50,6 +50,13 @@ describe("한 칸에 쌓인 온전한 수 두 줄은 잇지 않는다", () => {
     assert.equal(cellTextToString(lines(["10", "5"], 222, 10), { box: { x1: 210, x2: 235 } }), "10\n5")
   })
 
+  it("두 자리 값 아래 한 자리 값은 아주 좁은 칸에서도 두 값이다 (\"35\" / \"7\")", async () => {
+    for (const [w, vals] of [[15, ["35", "7"]], [14, ["10", "5"]], [17, ["35", "7", "4"]]] as Array<[number, string[]]>) {
+      const body = grid(60, 760, [150, w], [[l("평가 항목"), c("점")], [l(...vals.map((_, i) => `항목 ${"가나다"[i]}`)), c(...vals)]], { size: 9, pad: 3 })[0]
+      assert.deepEqual(await column(body, 1), [vals.join("\n")])
+    }
+  })
+
   it("번호 조각은 종전대로 잇는다", () => {
     const lex = new WrapLexicon()
     lex.addLine("문의 02-120-7000")
