@@ -14,6 +14,7 @@ import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
 
@@ -41,9 +42,26 @@ interface InlineDocCtx {
   mathSeq: number
   /** 첨자 <sup>·<sub> 를 첨자 run 으로 (generateRuns 가 kordocScript 표시를 달고 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾼다) */
   scripts: boolean
+  /** 글 속 그림 참조 → <hp:pic> (바이트를 받은 그림만, 아니면 null 로 대체 글). maxW = withPicWidth 로 좁힌 폭 */
+  pic?: (url: string, maxW?: number) => string | null
+  picW?: number
 }
 
 let inlineDoc: InlineDocCtx | null = null
+
+/** 글 속 그림 방출 창구를 연다 (generator 가 ImageRegistry 를 만든 뒤) */
+export function setInlinePics(pic: InlineDocCtx["pic"]): void {
+  if (inlineDoc) inlineDoc.pic = pic
+}
+
+/** fn 안에서 만드는 글 속 그림의 폭 상한 (표 칸 안쪽 폭) */
+export function withPicWidth<T>(w: number, fn: () => T): T {
+  const d = inlineDoc
+  if (!d) return fn()
+  const prev = d.picW
+  d.picW = w
+  try { return fn() } finally { d.picW = prev }
+}
 
 /** 문서 단위 인라인 채널 시작 — 각주 정의 주입 + 필드/각주/수식 카운터 리셋 */
 export function beginInlineDoc(footnotes: Map<string, string>, inlineMath = false, scripts = false): void {
@@ -455,6 +473,8 @@ interface InlineSpan {
   note?: string
   /** 인라인 수식 — text 는 `$` 를 벗긴 LaTeX 원문, 이 위치에 equation 개체 방출 */
   math?: boolean
+  /** 그림 개체 — 이 위치에 <hp:pic> 방출 (text 는 빈 문자열) */
+  pic?: string
   /** 첨자 글 (parseInlineMarkdown scripts 옵션) */
   script?: "sup" | "sub"
 }
@@ -525,8 +545,9 @@ export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
 export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
-/** 수식 센티널 \x00mN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
+/** 수식·그림 센티널 \x00mN\x00·\x00pN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
+const PIC_SENTINEL = /(?<!\x00\d+)\x00p(\d+)\x00/
 
 /** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
 export function flattenScripts(text: string): string {
@@ -535,7 +556,7 @@ export function flattenScripts(text: string): string {
     /\p{N}/u.test(body) ? plainScripts(tag) : body)
 }
 
-export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }): InlineSpan[] {
+export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pics?: boolean }): InlineSpan[] {
   // 마크다운 백슬래시 이스케이프(\* \~ \| \< \$ 등 — kordoc 파서 escapeGfm·escapeLiteralDollar 출력 포함)를
   // 센티널로 마스킹 — 강조/링크 정규식이 이스케이프된 문자를 델리미터로 오인해
   // 소비하는 것을 차단. span 조립 후 리터럴로 복원한다.
@@ -564,8 +585,14 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }):
       return `\x00m${maths.length - 1}\x00`
     })
   }
-  // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출)
-  text = text.replace(IMAGE_RE, "$1")
+  // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출). run 을 만드는 쪽(pics)은 바이트를 받은 그림을
+  // 글자 자리의 개체로: 종전엔 "- ![현장](a.png)" 의 사진이 말없이 글 "현장" 이 됐다
+  const pics: string[] = []
+  text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
+    const url = imageRefUrl(dest.replace(/\x00(\d+)\x00/g, (_m, k: string) => literals[+k] ?? ""))
+    const xml = opts?.pics ? inlineDoc?.pic?.(url, inlineDoc.picW) : null
+    return xml ? `\x00p${pics.push(xml) - 1}\x00` : alt
+  })
   // 전처리: ~~취소선~~ → 텍스트만
   text = text.replace(/~~([^~]+)~~/g, "$1")
   // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
@@ -611,6 +638,10 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }):
   if (maths.length > 0) {
     spans = spans.flatMap(span => !MATH_SENTINEL.test(span.text) ? [span] : span.text.split(MATH_SENTINEL).flatMap((part, k): InlineSpan[] =>
       k % 2 ? [{ ...span, text: maths[+part], math: true }] : part ? [{ ...span, text: part }] : []))
+  }
+  if (pics.length > 0) {
+    spans = spans.flatMap(span => !PIC_SENTINEL.test(span.text) ? [span] : span.text.split(PIC_SENTINEL).flatMap((part, k): InlineSpan[] =>
+      k % 2 ? [{ ...span, text: "", pic: pics[+part] }] : part ? [{ ...span, text: part }] : []))
   }
   // 센티널 → 리터럴 복원. 인라인 코드·수식 안은 CommonMark처럼 이스케이프 처리가
   // 없으므로 백슬래시까지 원문 그대로 되살린다.
@@ -737,7 +768,7 @@ function footnoteXml(note: string, mapCharId?: (id: number) => number): string {
 }
 
 export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, mapCharId?: (id: number) => number): string {
-  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts })
+  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts, pics: true })
   const mapped = (id: number) => (mapCharId ? mapCharId(id) : id)
   const out: string[] = []
   // 연속 동일 href span 묶음을 fieldBegin/fieldEnd ctrl-run으로 감싼다 (extent = anchor)
@@ -764,6 +795,10 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
       }
     }
     const charId = span.code || span.bold || span.italic ? spanToCharPrId(span) : defaultCharPr
+    if (span.pic) {
+      out.push(`<hp:run charPrIDRef="${mapped(charId)}">${span.pic}</hp:run>`)
+      continue
+    }
     if (span.math) {
       // 블록 수식과 같은 개체(treatAsChar) — 글 흐름 안 글자처럼 놓인다
       out.push(`<hp:run charPrIDRef="${mapped(charId)}">${generateEquationXml(latexLikeToEqEdit(span.text), 0, INLINE_EQ_ID_BASE + ++inlineDoc!.mathSeq)}</hp:run>`)
