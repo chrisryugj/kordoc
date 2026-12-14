@@ -23,6 +23,12 @@ describe("모양 없는 양식 값", () => {
     assert.ok(!w[0].message.includes("홍길동"), "채운 값은 경고에 싣지 않는다")
     assert.match(r.markdown, /지원금 신청서/)
   })
+  it("아주 긴 칸 이름은 잘라 싣는다", async () => {
+    const r = await parse(form((_l, v, i) => `${base("가".repeat(5000) + i, i)} /V ${u16(v)} /F 4 >>`), { ocr: false })
+    assert.ok(r.success)
+    const w = r.warnings?.find(x => x.message.includes("양식 칸"))
+    assert.ok(w && w.message.length < 400, String(w?.message.length))
+  })
   it("빈 칸, 숨긴 칸, 모양이 있는 칸은 세지 않는다", () => {
     const count = (f: Parameters<typeof form>[0]) => fieldsWithoutAppearance(new Uint8Array(form(f))).length
     assert.equal(count((l, _v, i) => `${base(l, i)} /V () /F 4 >>`), 0)

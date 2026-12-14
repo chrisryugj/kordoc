@@ -179,7 +179,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (doc.inputGuard.deepValues) warnings.push({ message: `PDF 객체 값 ${doc.inputGuard.deepValues}곳이 ${MAX_NESTING}단 넘게 겹쳐 있어 빈 값(null)으로 읽었습니다`, code: "PARTIAL_PARSE" })
     const bare = fieldsWithoutAppearance(new Uint8Array(buffer))
     if (bare.length) {
-      const names = [...new Set(bare.filter(Boolean))], shown = names.slice(0, 10).join(", ")
+      const names = [...new Set(bare.filter(Boolean))], shown = names.slice(0, 10).map(n => n.length > 40 ? n.slice(0, 40) + "…" : n).join(", ")
       warnings.push({ message: `양식 칸 ${bare.length}개의 채운 값을 읽지 않았습니다${shown ? `(${shown}${names.length > 10 ? " …" : ""})` : ""}. 값만 있고 화면 모양(appearance)이 없는 양식입니다. 뷰어에서 열어 PDF 로 다시 인쇄하면 값까지 읽습니다`, code: "PARTIAL_PARSE" })
     }
     const pageQuality: PageQuality[] = []
