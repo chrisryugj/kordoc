@@ -67,6 +67,14 @@ describe("쪽과 함께 느는 번호와 되풀이 글은 종전대로 뺀다", 
     assert.equal(run(p => ["접수번호", `${1000 + p}`, "접수일", `2026. 12. ${p}.`]), 0)
     assert.equal(removed([1, 2, 3, 4].map(p => `접수번호 : 2026-${1000 + p}`)), 0)
   })
+  it("붙임마다 1 부터 다시 매긴 바닥 쪽 번호", () => {
+    const again = (f: (n: number) => string) => Array.from({ length: 30 }, (_, i) => f(i % 3 + 1))
+    for (const f of [(n: number) => `${n}`, (n: number) => `- ${n} -`, (n: number) => `${n} / 3`]) assert.equal(removed(again(f), { y: 30 }), 30, f(1))
+    assert.equal(removed(["1-1", "1-2", "1-3", "2-1", "2-2", "2-3"], { y: 30 }), 6)
+    // 머리 띠의 절 번호와, 쪽과 상관없는 바닥 숫자는 남긴다
+    assert.equal(removed(again(n => `${n}`)), 0)
+    assert.equal(removed(["1204", "88", "317", "52", "940", "61"], { y: 30 }), 0)
+  })
   it("바닥 띠의 드문 본문 줄은 남기고, 글자까지 같은 줄이 잇단 쪽마다 있으면 뺀다", () => {
     assert.equal(removed([": '26. 10.", ": '27. 1.", ": '26. 12."], { pages: [10, 24, 50], y: 30 }), 0)
     assert.equal(removed(["담당 총무과(☏1234)", "담당 복지과(☏5678)", "담당 총무과(☏1234)"].map(t => t.replace(/총무과|복지과/, "총무과")), { pages: [10, 24, 50], y: 30 }), 0)

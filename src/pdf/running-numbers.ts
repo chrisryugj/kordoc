@@ -20,6 +20,19 @@ function trackShare(occ: RunningLine[], nums: string[][], j: number): number {
   return best / pages
 }
 
+/**
+ * 쪽마다 하나씩 늘다가 1 로 돌아가나. 붙임마다 번호를 새로 매긴 문서는 쪽과의 차이가 붙임마다 달라 반을 넘는 차이가 없다
+ * (세 쪽짜리 붙임 열 개를 묶은 문서의 쪽 번호 30개가 글로 남았다). 바닥 띠에서만 본다: 머리 띠의 절 번호도 과마다 1 부터 한 쪽에 하나씩 는다(고흥 업무계획)
+ */
+function restarts(occ: RunningLine[], nums: string[][], j: number): boolean {
+  const at = new Map<number, number>()
+  occ.forEach((o, i) => { if (!at.has(o.page)) at.set(o.page, +nums[i][j]) })
+  const seq = [...at].sort((a, b) => a[0] - b[0])
+  let up = 0, back = 0
+  for (let k = 1; k < seq.length; k++) if (seq[k][1] - seq[k - 1][1] === seq[k][0] - seq[k - 1][0]) up++; else if (seq[k][1] === 1) back++
+  return up * 3 >= seq.length - 1 && (up + back) * 4 >= (seq.length - 1) * 3
+}
+
 /** 쪽 번호가 아닌 번호 이름표: "붙임 1"·"사례 2", "접수번호 : 1001"·"의안번호 107", 홀로 선 날짜. 쪽마다 하나씩 늘어도 본문이다 */
 const ANNEX_LABEL = /^(?:붙\s*임|첨\s*부|별\s*첨|별\s*지|별\s*표|참\s*고|부\s*록|서\s*식|양\s*식|사\s*례|예\s*시|예\s*제|안\s*건|과\s*제|강\s*의|문\s*제)\s*(?:제\s*)?\d+(?:[-.]\d+)*\s*[.호)]?$/
 const DATE_LINE = /^\d{4}\s*[.년/-]\s*\d{1,2}\s*[.월/-]\s*\d{1,2}\s*[.일]?\s*(?:\([월화수목금토일]\))?$/
@@ -50,7 +63,7 @@ export function runningNumbers(occ: RunningLine[], kind: "top" | "bottom" | "tab
   const distinct = (xs: string[]) => new Set(xs).size
   // 바뀌는 자리마다: 쪽과 함께 느나, 같은 값이 쪽마다 되풀이되나(장 번호)
   const varying = nums[0].map((_, j) => j).filter(j => distinct(nums.map(n => n[j])) > 1)
-  const tracks = varying.filter(j => trackShare(occ, nums, j) > 0.5)
+  const tracks = varying.filter(j => trackShare(occ, nums, j) > 0.5 || (kind === "bottom" && restarts(occ, nums, j)))
   if (varying.some(j => (distinct(nums.map(n => n[j])) * 2 > occ.length || !tracks.length) && occ.every(o => labelledNumber(o, j, kind === "table")))) return false
   // 내려받기 도장("김유진 / 20260917160358769 /")의 시각은 쪽마다 다르다
   const stamp = dense && varying.every(j => nums.every(n => n[j].length >= 14))
