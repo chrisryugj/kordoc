@@ -7,8 +7,14 @@ const { Worker } = require("node:worker_threads")
 
 const parent = Number(process.env.KORDOC_SDK_PARENT_PID)
 delete process.env.KORDOC_SDK_PARENT_PID // 엔진이 띄우는 node 자식은 감시하지 않는다
-if (Number.isSafeInteger(parent) && parent > 0) {
-  // direct: SDK 가 바로 띄운 워커(그룹 대표). 아니면 node 를 감싼 실행기 아래라 그룹은 실행기 것이다
+// direct: SDK 가 바로 띄운 워커(그룹 대표). 아니면 node 를 감싼 실행기 아래라 그룹은 실행기 것이다
+const direct = process.ppid === parent
+/** 시작할 때 SDK 프로세스가 보이는가. PID 네임스페이스를 나누는 실행기(runsc do, bwrap --unshare-pid) 안에서는 멀쩡한 부모도 없는
+ *  pid(ESRCH)라, 그대로 감시하면 0.5초 넘게 걸리는 문서마다 워커를 죽였다. 보이지 않으면 감시하지 않는다(stdin 이 닫히면 요청 사이에서 끝난다) */
+const visible = () => {
+  try { process.kill(parent, 0); return true } catch (e) { return e.code !== "ESRCH" }
+}
+if (Number.isSafeInteger(parent) && parent > 0 && (direct || visible())) {
   const watcher = new Worker(
     "const { workerData: d } = require('node:worker_threads')\n" +
     "const gone = () => {\n" +
@@ -20,7 +26,7 @@ if (Number.isSafeInteger(parent) && parent > 0) {
     "  if (d.direct && process.platform !== 'win32') { try { process.kill(-process.pid, 'SIGKILL') } catch {} }\n" +
     "  process.kill(process.pid, 'SIGKILL')\n" +
     "}, 500)\n",
-    { eval: true, workerData: { parent, direct: process.ppid === parent } })
+    { eval: true, workerData: { parent, direct } })
   watcher.on("error", () => {}) // 감시를 못 해도 엔진은 그대로 돈다
   watcher.unref() // 감시 스레드가 워커 종료를 막지 않는다
 }
