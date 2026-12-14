@@ -26,11 +26,12 @@ import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import {
-  resolveParagraphMappings, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
+  resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
   type ParaMapping,
 } from "./patcher.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker } from "./markdown-units.js"
+import { charPrBook } from "./char-pr.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 
@@ -73,7 +74,8 @@ export interface BlockEdit {
    */
   newText?: string
   /** 표 블록의 셀 편집 (IRTable 격자 좌표 기준). 이미지가 든 셀은 이미지
-   *  토큰(`![image](...)`/`[이미지: ...]`)을 유지한 채 텍스트만 수정해야 한다. */
+   *  토큰(`![image](...)`/`[이미지: ...]`)을 유지한 채 텍스트만 수정해야 한다. 글은 블록 글 표기(`<sup>`·`\$`)나 평문.
+   *  중첩 표가 든 셀은 편집하지 않는다 (capability 가 editable: false). */
   cells?: Array<{ row: number; col: number; text: string }>
 }
 
@@ -90,6 +92,8 @@ interface SessionState {
   tableOrdinals: Map<number, number>
   /** 여러 마크다운 유닛으로 갈라지는 블록 (부분 수정 불가) */
   fragmentBlocks: Set<number>
+  /** header.xml 엔트리 (글자 모양 책용, 못 찾으면 없음) */
+  header?: { name: string; xml: string }
 }
 
 async function buildState(bytes: Uint8Array): Promise<SessionState> {
@@ -107,6 +111,8 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
     const xml = await readZipEntry(zip.file(sectionPaths[i])!, "text")
     scans.push(scanSectionXml(xml, i))
   }
+  const headerName = await resolveHeaderEntryName(zip)
+  const header = headerName ? { name: headerName, xml: await readZipEntry(zip.file(headerName)!, "text") } : undefined
   const paraMap = resolveParagraphMappings(parsed.blocks, scans)
   const scanTables = scans.flatMap(s => s.tables.filter(t => t.rows.length > 0 && !t.channel && !t.deleted))
   const tableOrdinals = buildTableOrdinals(parsed.blocks)
@@ -126,7 +132,7 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
   }
   return {
     bytes, blocks: parsed.blocks, markdown: parsed.markdown,
-    sectionPaths, scans, paraMap, scanTables, tableOrdinals, fragmentBlocks,
+    sectionPaths, scans, paraMap, scanTables, tableOrdinals, fragmentBlocks, header,
   }
 }
 
@@ -140,7 +146,12 @@ function u8ToArrayBuffer(u8: Uint8Array): ArrayBuffer {
  * 편집 글도 같은 규칙이라 블록 글을 고쳐 넘기든 평문을 넘기든 원문 hp:t 와 같은 평문 좌표다
  */
 function irInline(text: string): { plain: string; segs: string[]; flags: number[] } {
-  return styledInline(text.replace(/\\(?!\$|<\/?(?:u|sup|sub)>)|[*~`]/g, "\\$&"))
+  return styledInline(irToMarkdown(text))
+}
+
+/** IR 글 → 같은 글의 마크다운 표기 (칸 편집기 applyCellEdit 는 마크다운을 받는다: 글자 "<br>" 도 줄바꿈이 되지 않게 이스케이프) */
+function irToMarkdown(text: string): string {
+  return text.replace(/\\(?!\$|<\/?(?:u|sup|sub)>)|[*~`]|<(?=br\s*\/?>)/gi, "\\$&")
 }
 
 /** 다시 읽은 글 비교용: 공백 차이(접힌 균등 띄어쓰기·탭)와 PUA 표시는 같게 본다 */
@@ -185,9 +196,9 @@ function mismatchedParaEdits(prev: SessionState, next: SessionState, checks: Par
   })
 }
 
-/** IR 셀 텍스트 → 마크다운 렌더와 동일 규칙의 비어있지 않은 라인들 */
+/** IR 셀 텍스트 → 마크다운 렌더와 동일 규칙의 비어있지 않은 라인들. 첨자 표지·\$ 는 걷은 평문 (문단 편집과 같은 irInline) */
 function irCellLines(text: string): string[] {
-  return stripCellTokens(sanitizeText(text)).split("\n").map(s => s.trim()).filter(Boolean)
+  return stripCellTokens(text).split("\n").map(s => irInline(s).plain.trim()).filter(Boolean)
 }
 
 // ─── 세션 ────────────────────────────────────────────
@@ -318,7 +329,9 @@ export class HwpxSession {
     const skipped: PatchSkip[] = []
     let applied = 0
     const sectionSplices: SpliceEdit[][] = st.scans.map(() => [])
-    const cellCtx = { scans: st.scans, sectionSplices, skipped }
+    // 칸에 넣는 첨자는 patchHwpx 처럼 글자 모양으로 (없는 짝은 만들어 header 에 덧붙인다)
+    const charBook = st.header && edits.some(e => Array.isArray(e?.cells)) ? charPrBook(st.header.xml) : undefined
+    const cellCtx = { scans: st.scans, sectionSplices, skipped, charBook }
     const seenParas = new Set<number>()
     const seenCells = new Set<string>()
     const checks: ParaCheck[] = []
@@ -370,8 +383,8 @@ export class HwpxSession {
             skipped.push({ reason: "셀 내 이미지 변경은 미지원", before: summarize(irCell.text), after: summarize(cellEdit.text) })
             continue
           }
-          const newLines = stripCellTokens(cellEdit.text).split("\n").map(s => s.trim()).filter(Boolean)
-          const origLines = irCellLines(irCell.text)
+          const newLines = irCellLines(cellEdit.text)
+          const origLines = irCellLines(sanitizeText(irCell.text))
           if (newLines.join("\n") === origLines.join("\n")) continue // 무변경
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
@@ -381,7 +394,7 @@ export class HwpxSession {
           }
           const n = applyCellEdit(
             block.table, scanTable, cellEdit.row, cellEdit.col, newLines, cellCtx,
-            irCell.text, cellEdit.text, origLines.length,
+            irToMarkdown(irCell.text), irToMarkdown(cellEdit.text), origLines.length,
           )
           // splice가 실제 생성된 편집만 슬롯 점유 (no-op/skip은 후속 편집 허용)
           if (n > 0) seenCells.add(key)
@@ -419,6 +432,7 @@ export class HwpxSession {
         sectionSplices[s].push(...changedLinesegRemovalSplices(st.scans[s].xml, sectionSplices[s]))
         replacements.set(st.sectionPaths[s], encoder.encode(applySplices(st.scans[s].xml, sectionSplices[s])))
       }
+      if (charBook?.added()) replacements.set(st.header!.name, encoder.encode(charBook.apply(st.header!.xml)))
     } catch (err) {
       return { success: false, applied: 0, skipped, error: `소스맵 splice 실패: ${err instanceof Error ? err.message : String(err)}` }
     }
@@ -567,7 +581,7 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
     }
     return { editable: true }
   }
-  const lines = irCellLines(irCell.text)
+  const lines = irCellLines(sanitizeText(irCell.text))
   if (lines.length !== nonEmpty.length) {
     return { editable: false, reason: "셀 줄 경계 매핑 모호 (리터럴 <br>/문단 내 줄바꿈) — 미지원" }
   }

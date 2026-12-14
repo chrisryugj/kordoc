@@ -988,7 +988,7 @@ function u8ToArrayBuffer(u8: Uint8Array): ArrayBuffer {
 }
 
 /** header.xml ZIP 엔트리 경로 해석 — 대부분 Contents/header.xml, manifest/스캔 fallback */
-async function resolveHeaderEntryName(zip: JSZip): Promise<string | null> {
+export async function resolveHeaderEntryName(zip: JSZip): Promise<string | null> {
   for (const p of ["Contents/header.xml", "header.xml"]) {
     if (zip.file(p)) return p
   }
