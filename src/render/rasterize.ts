@@ -22,7 +22,7 @@ export interface RasterizeResult {
 }
 
 /** sharp 최소 타입 — optional 의존이라 정적 import 없이 동적 로드 */
-export type SharpLike = (input: Buffer, opts?: { density?: number; limitInputPixels?: number }) => {
+export type SharpLike = (input: Buffer, opts?: { density?: number; limitInputPixels?: number; unlimited?: boolean }) => {
   png(): { toBuffer(): Promise<Buffer> }
   jpeg(opts?: { quality?: number }): { toBuffer(): Promise<Buffer> }
   extract(region: { left: number; top: number; width: number; height: number }): ReturnType<SharpLike>
@@ -56,6 +56,13 @@ async function probeDensityExponent(sharp: SharpLike): Promise<number> {
   }
   return densityExponent
 }
+
+/**
+ * 쪽 SVG 를 읽을 때 XML 기본 한도(속성 하나 10MB)를 끈다: 그림을 data URI 로 싣기 때문에 7.5MB 넘는 그림이 하나만 있어도 쪽
+ * 전체가 실패했다(1.5MB 넘는 실문서 HWPX 133건 가운데 21건). DOCTYPE 이 있으면(우리가 만든 쪽 SVG 에는 없다) 엔티티 확장
+ * 공격을 막는 한도라 그대로 둔다
+ */
+const isUnlimited = (svg: string): boolean => !svg.includes("<!DOCTYPE")
 
 /** 요청 배율(px/pt) → sharp density */
 function densityFor(scale: number, exponent: number): number {
@@ -103,7 +110,7 @@ export async function rasterizeSvg(
   svg = await rasterSvgImages(svg, new Map(), warnings)
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
-    const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689 })
+    const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
       .png()
       .toBuffer()
     const { w, h } = await actualSize(sharp, png, Math.round(widthPt * scale), Math.round(heightPt * scale))
@@ -233,7 +240,7 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
   svg = await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)
-  const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689 })
+  const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))
   return { data, mimeType: format === "jpeg" ? "image/jpeg" : "image/png", widthPx: w, heightPx: h, scale: w / widthPt, ...(warnings.length ? { warnings } : {}) }
