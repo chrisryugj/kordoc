@@ -193,7 +193,7 @@ function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: 
       }
       return joined + piece(line.slice(at, to))
     }
-    // 링크 범위도 한 번 훑는다: 종전엔 문단마다 링크 목록 전체를 거르고 글자마다 주소를 칠해, 문단 6만 개 × 링크 6만 개가 십수 초였다
+    // 링크 범위도 한 번 훑는다: 종전엔 문단마다 링크 목록 전체를 거르고 글자마다 주소를 칠해, 문단 6만 개 × 링크 6만 개가 9.5초였다
     const end = start + line.length
     while (li < ranges.length && ranges[li].end <= start) li++
     let joined = ""
