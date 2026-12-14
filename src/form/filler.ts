@@ -1,7 +1,7 @@
 /** 양식 서식 필드 값 채우기 — IRBlock[] 기반 in-place 교체 */
 
 import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
-import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
+import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
@@ -275,6 +275,7 @@ function fillTable(
       let ac = vc + valueCell.colSpan
       while (ac < table.cols && covered.has(`${r},${ac}`)) ac++
       if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r][ac]?.text)) continue // 하위 라벨 칸 "성 명" (#145)
+      if (isNameSubLabel(labelCell.rowSpan, valueCell.text)) continue
 
       const normalizedCellLabel = normalizeLabel(labelCell.text)
       if (!normalizedCellLabel) continue

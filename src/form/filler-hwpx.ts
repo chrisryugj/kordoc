@@ -22,7 +22,7 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder, isItemHead } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
@@ -383,6 +383,7 @@ export async function fillHwpx(
             fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
             continue
           }
+          if (isNameSubLabel(cells[colIdx].rowSpan, valueText)) continue
           const boxes = formBoxes(valueCell)
           if (boxes.length) {
             kept.push({ key: matchKey, label: labelText, text: boxes.join(" "), reason: "box", where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
