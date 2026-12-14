@@ -142,7 +142,7 @@ export function detectClusterTables(items: ClusterItem[], pageNum: number, rejec
   // 산문 역할의 후보도 표가 아니다 (table-roles.ts). 목차·차트는 호출 측이 그 영역의 글로 바꾼다
   return results.filter(r => {
     const twoColumns = isTwoColumnProse(r)
-    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) ||
+    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) || isNumberedList(r) ||
       [...r.usedItems].every(it => it.fontName === "ocr") && isProseFragmentTable(r.table)
     if (prose && rejected) rejected.prose++
     // OCR 두 단 본문은 단 경계(군집 상자들 사이 빈 x 띠 가운데 양쪽 글이 고른 가장 넓은 것)를 알린다 — 호출 측이 글 판정으로 못 찾은
@@ -177,6 +177,20 @@ function isFootnoteList(r: ClusterTableResult, items: ClusterItem[]): boolean {
   const refs = new Set(items.filter(i => !r.usedItems.has(i) && i.fontSize <= small)
     .map(i => /^\(?(\d{1,3})\)?$/.exec(i.text.trim())).filter(m => m !== null).map(m => Number(m![1])))
   return marks.filter(m => refs.has(m)).length * 2 >= marks.length
+}
+
+/**
+ * 번호 목록 — 머리 행 없이 첫 행부터 "1)" "2)" "3)" … 차례 번호와 글 한 칸뿐이고 그 틈이 목록 들여쓰기(글자 크기 3배 안)면 표가 아니다.
+ * 들여쓰기 0.5pt 차이로 목록이 2열 표가 되고 첫 항목이 머리글 자리에 놓였다(#359). 번호 열과 값 열이 멀리 떨어진 것은 표다(#214, 약 10배)
+ */
+function isNumberedList(r: ClusterTableResult): boolean {
+  if (r.table.cols !== 2) return false
+  const filled = r.table.cells.filter(row => row.some(cell => cell.text.trim()))
+  if (filled.length < 3 || !filled.every((row, i) => row[0].text.trim() === `${i + 1})` && row[1].text.trim())) return false
+  const marks = [...r.usedItems].filter(i => /^\d{1,3}\)$/.test(i.text.trim()))
+  if (marks.length !== filled.length) return false
+  const text = minOf([...r.usedItems].filter(i => !marks.includes(i)).map(i => i.x))
+  return text - maxOf(marks.map(i => i.x + i.w)) <= 3 * maxOf(marks.map(i => i.fontSize))
 }
 
 /**
