@@ -264,6 +264,9 @@ const EMAIL_START = "(?=[A-Za-z0-9])(?<![0-9A-Za-z%+])(?<![0-9A-Za-z][._\\-])(?<
 const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![0-9A-Za-z-])"
 const FILE_EXT_TLD = /^(?:png|jpe?g|gif|bmp|svg|webp|tiff?|hwpx?|hwp|pdf|docx?|xlsx?|pptx?|txt|zip|csv|json|xml|html?|js|css|mp[34]|wav|avi|exe)$/i
 
+/** 여권번호 이름표 (바로 앞 글 또는 열 머리 글 전체) */
+const PASSPORT_NO_RE = /(?:여\s*권\s*번\s*호|passport\s*(?:no|number))[^0-9가-힣]{0,8}$/i
+
 /** 빈칸 그룹 계좌번호 바로 앞 — 계좌 라벨 또는 은행 이름(뒤 "은행"·쌍점 허용) */
 const BANK_BEFORE = /(?:계\s*좌(?:\s*번\s*호)?|입\s*금|은\s*행|뱅\s*크|신한|국민|우리|하나|기업|농협|수협|신협|새마을(?:\s*금고)?|우체국|SC\s*제일|씨티|산업|부산|대구|경남|광주|전북|제주|카카오|케이|토스)(?:\s*은\s*행)?\s*[:：]?\s*$/
 
@@ -489,6 +492,18 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
     { // 소문자로 친 여권번호(m123a4567) — 여권 라벨이 있을 때만
       re: /(?<![A-Za-z0-9])(?<l>[msrodg])(?<num>\d{3}[a-z]\d{4}|\d{8})(?![A-Za-z0-9])/dg,
       needs: "passport",
+      mask: ["num"],
+    },
+    { // 외국 여권: 중국 E12345678·EA1234567, 일본 TR1234567, 베트남 B1234567, 필리핀 P1234567A, 캐나다 AB123456. 여권 라벨이 있을 때만
+      re: /(?<![A-Za-z0-9-])(?<l>[A-Za-z])(?<num>[A-Za-z]\d{6,7}|\d{7,8}[A-Za-z]?)(?![A-Za-z0-9]|-\d)/dg,
+      needs: "passport",
+      ok: (x) => !otherCtx(x, "passport"),
+      mask: ["num"],
+    },
+    { // 숫자 아홉 자리뿐인 여권(미국·영국·러시아). 흔한 숫자 모양이라 "여권번호" 가 바로 앞이나 열 머리에 있을 때만
+      re: /(?<![0-9A-Za-z@.,-])(?<l>\d)(?<num>\d{8})(?![0-9A-Za-z@-])(?![.,]\d)/dg,
+      needs: "passport",
+      ok: (x) => !allSameDigit(x.m[0]) && (PASSPORT_NO_RE.test(before(x, 24)) || PASSPORT_NO_RE.test(x.header() ?? "")),
       mask: ["num"],
     },
   ],

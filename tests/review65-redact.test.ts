@@ -389,3 +389,17 @@ describe("65차 나: 변경 추적에서 번호 가운데를 고친 곳 (HWPX)",
     assert.ok(!xml.includes("1234") && !xml.includes("5678"))
   })
 })
+
+describe("65차 다: 여권 이름표 뒤 외국 여권번호", () => {
+  const hit = (s: string): string[] => redactMarkdown(s).hits.map((h) => `${h.rule} ${h.masked}`)
+  it("글자·자릿수가 다른 외국 여권도 가린다", () => {
+    for (const v of ["E12345678", "EA1234567", "B1234567", "P1234567A", "TR1234567", "AB123456", "123456789"]) {
+      const want = [`passport ${v[0]}${"●".repeat(v.length - 1)}`]
+      assert.deepEqual(hit(`여권번호: ${v} (외국)`), want)
+      assert.deepEqual(hit(`| 성명 | 국적 | 여권번호 |\n| --- | --- | --- |\n| 가온 | 외국 | ${v} |`), want)
+    }
+  })
+  it("이름표가 없거나 다른 번호면 그대로", () => {
+    for (const s of ["모델 EA1234567", "부품 P1234567A", "여권 발급 123456789건", "여권 발급 건수 123456789", "여권과 문서 ABC1234567", "접수 E12345678"]) assert.deepEqual(hit(s), [], s)
+  })
+})
