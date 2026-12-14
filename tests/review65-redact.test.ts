@@ -352,3 +352,40 @@ describe("65차 가: 가림표·밑줄이 길게 이어진 글은 글자 수에 
     assert.equal(redactText("●●hong@example.com").text, "●●h●●●@example.com")
   })
 })
+
+describe("65차 나: 변경 추적에서 번호 가운데를 고친 곳 (HWPX)", () => {
+  const del = (s: string): string => `<hp:deleteBegin Id="1" TcId="1" paraend="0"/>${s}<hp:deleteEnd Id="1" TcId="1" paraend="0"/>`
+  const ins = (s: string): string => `<hp:insertBegin Id="2" TcId="2" paraend="0"/>${s}<hp:insertEnd Id="2" TcId="2" paraend="0"/>`
+  const run = (s: string): string => `<hp:run charPrIDRef="0">${s}</hp:run>`
+  const para = (s: string): string => `<hp:p paraPrIDRef="0" styleIDRef="0">${s}</hp:p>`
+  const hidden = (s: string): string => run(`<hp:ctrl><hp:hiddenComment><hp:subList id="">${para(run(s))}</hp:subList></hp:hiddenComment></hp:ctrl>`)
+  const redact = async (inner: string): Promise<{ xml: string; r: Awaited<ReturnType<typeof redactDocument>> }> => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("시험"))
+    zip.file("Contents/section0.xml", (await zip.file("Contents/section0.xml")!.async("string")).replace("</hs:sec>", para(inner) + "</hs:sec>"))
+    const r = await redactDocument(new Uint8Array(await zip.generateAsync({ type: "uint8array" })))
+    return { r, xml: await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string") }
+  }
+  const views = (xml: string): string[] => ["delete", "insert"].map((k) => xml.replace(new RegExp(`<hp:${k}Begin[^>]*>[\\s\\S]*?<hp:${k}End[^>]*>`, "g"), "").replace(/<[^>]*>/g, ""))
+  const CASES: Array<[string, string, string[]]> = [
+    ["전화 가운데를 고침", `연락처 010-${del("1234")}${ins("5678")}-9012`, ["1234", "5678"]],
+    ["가운데 일부만 고침", `연락처 010-12${del("34")}${ins("56")}-9012`, ["1234", "1256"]],
+    ["끝을 고침", `연락처 010-1234-${del("5678")}${ins("9012")}`, ["1234"]],
+    ["주민번호 뒷자리 일부", `주민등록번호 900101-12${del("34")}${ins("43")}568`, ["1234568", "1243568"]],
+    ["전자우편 일부", `메일 gil${del("dong")}${ins("sun")}.hong@example.kr`, ["gildong", "gilsun"]],
+    ["글자 하나를 끼움", `연락처 010-234${ins("5")}-6789`, ["2345"]],
+  ]
+  for (const [what, text, values] of CASES) {
+    it(`${what}: 최종본과 고치기 전 글 모두 가리고 잔존 0`, async () => {
+      for (const inner of [run(`<hp:t>${text}</hp:t>`), hidden(`<hp:t>${text}</hp:t>`)]) {
+        const { xml, r } = await redact(inner)
+        assert.deepEqual(r.residual, [], what)
+        for (const v of values) for (const s of views(xml)) assert.ok(!s.includes(v), `${what}: ${v} → ${s.slice(-60)}`)
+      }
+    })
+  }
+  it("표지가 run 사이에 있거나 칸에 나눠 적은 번호", async () => {
+    const { xml, r } = await redact(run("<hp:t>연락처 010-</hp:t>") + run(`<hp:t>${del("1234")}</hp:t>`) + run(`<hp:t>${ins("5678")}-9012</hp:t>`))
+    assert.deepEqual(r.residual, [])
+    assert.ok(!xml.includes("1234") && !xml.includes("5678"))
+  })
+})

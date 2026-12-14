@@ -111,18 +111,19 @@ function decodeParaText(data: Buffer, view?: TrackView): { text: string; pos: nu
 
 /** 변경 추적 영역 태그 종류: 넣은 구간 (지운 구간은 RANGE_TRACK_DELETE, HWPX insertBegin~insertEnd·deleteBegin~deleteEnd 와 같은 자리) */
 const TRACK_INSERT = 0x10
-/** PARA_TEXT 레코드 하나의 변경 추적 구간 (레코드 기준 WCHAR 위치): 넣음·지움 경계, 지운 구간 */
-interface Track { cuts: Set<number>; deleted: Array<[number, number]> }
+/** PARA_TEXT 레코드 하나의 변경 추적 구간 (레코드 기준 WCHAR 위치): 넣음·지움 경계, 지운 구간, 넣은 구간 */
+interface Track { cuts: Set<number>; deleted: Array<[number, number]>; inserted: Array<[number, number]> }
 /** 탐지할 글 꼴 하나 */
 interface TrackView { cuts?: ReadonlySet<number>; deleted?: ReadonlyArray<[number, number]> }
 
 /**
- * 변경 추적 문서에서 문단 글을 두 꼴로 본다. (1) 넣음·지움 경계를 끊은 꼴: 지운 글은 저장본(BodyText·ViewText)에 그대로 있어 함께
+ * 변경 추적 문서에서 문단 글을 세 꼴로 본다. (1) 넣음·지움 경계를 끊은 꼴: 지운 글은 저장본(BodyText·ViewText)에 그대로 있어 함께
  * 가리는데, 바로 뒤에 넣은 글과 붙으면 번호 모양이 깨져 둘 다 못 찾았다("010-2345-6789" 를 지우고 "1588-0000" 을 넣으면
  * "010-2345-67891588-0000"). HWPX 처럼 경계에 가상 구분자를 둔다. (2) 지운 글을 뺀 최종본 꼴(파서가 내는 글): 번호 가운데를
- * 고쳐 넣은 경우처럼 경계가 번호 안에 있으면 (1)에서 번호가 갈린다. 추적 구간이 없으면 한 꼴(그대로)만
+ * 고쳐 넣은 경우처럼 경계가 번호 안에 있으면 (1)에서 번호가 갈린다. (3) 넣은 글을 뺀 고치기 전 글: 지운 번호 조각도 파일에 남아
+ * 있어 앞뒤와 이으면 고치기 전 번호가 보인다. 추적 구간이 없으면 한 꼴(그대로)만
  */
-const trackViews = (t?: Track): TrackView[] => (t ? [{ cuts: t.cuts }, { deleted: t.deleted }] : [{}])
+const trackViews = (t?: Track): TrackView[] => (t ? [{ cuts: t.cuts }, { deleted: t.deleted }, { deleted: t.inserted }] : [{}])
 
 /**
  * 변경 추적 문서의 넣음·지움 구간: PARA_TEXT 레코드(데이터 시작 바이트) → 그 레코드 기준 경계·지운 구간.
@@ -134,7 +135,7 @@ function trackRanges(data: Buffer): Map<number, Track> {
   let texts: Array<{ at: number; base: number; len: number }> = []
   const of = (at: number): Track => {
     let t = out.get(at)
-    if (!t) { t = { cuts: new Set(), deleted: [] }; out.set(at, t) }
+    if (!t) { t = { cuts: new Set(), deleted: [], inserted: [] }; out.set(at, t) }
     return t
   }
   for (const rec of iterateRecords(data)) {
@@ -152,7 +153,7 @@ function trackRanges(data: Buffer): Map<number, Track> {
           if (to <= t.base || from >= t.base + t.len) continue
           const tr = of(t.at)
           for (const p of [from, to]) if (p > t.base && p < t.base + t.len) tr.cuts.add(p - t.base)
-          if (kind === RANGE_TRACK_DELETE) tr.deleted.push([Math.max(0, from - t.base), to - t.base])
+          ;(kind === RANGE_TRACK_DELETE ? tr.deleted : tr.inserted).push([Math.max(0, from - t.base), to - t.base])
         }
       }
     }
@@ -326,7 +327,7 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
 
 /**
  * 레코드 스트림(BodyText·ViewText 섹션·DocInfo). data 는 압축 해제본, 제자리 수정.
- * track: 변경 추적 문서(FileHeader 비트)면 문단을 두 꼴로 본다(trackViews). 파서처럼 이 비트가 있을 때만 영역 태그를 변경 추적으로 읽는다
+ * track: 변경 추적 문서(FileHeader 비트)면 문단을 세 꼴로 본다(trackViews). 파서처럼 이 비트가 있을 때만 영역 태그를 변경 추적으로 읽는다
  */
 function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", report: Report, docInfo = false, track = false): boolean {
   let changed = false
@@ -336,7 +337,9 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     const t = ctrlStack.pop()?.table
     if (!t) return
     if (scrubSplitCells(t, ctx, mode, report, (d) => ({ cuts: tracks.get(d.byteOffset)?.cuts }))) changed = true
-    if (tracks.size > 0 && scrubSplitCells(t, ctx, mode, report, (d) => ({ deleted: tracks.get(d.byteOffset)?.deleted }))) changed = true
+    if (tracks.size > 0) {
+      for (const drop of ["deleted", "inserted"] as const) if (scrubSplitCells(t, ctx, mode, report, (d) => ({ deleted: tracks.get(d.byteOffset)?.[drop] }))) changed = true
+    }
   }
   // 레코드를 모으지 않고 하나씩: 파서의 레코드 수 상한(readRecords)에 걸리지 않게. 종전엔 50만 번째 뒤 문단의 개인정보가
   // 가린 사본에 그대로 남고 잔존·미검사 보고도 없었다

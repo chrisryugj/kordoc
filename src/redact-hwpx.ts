@@ -129,52 +129,86 @@ function appendRaw(xml: string, start: number, end: number, out: Mapped): void {
   }
 }
 
+/**
+ * 변경 추적 문단을 보는 꼴. 경계를 끊은 꼴(기본)은 지운 글과 넣은 글을 따로 가리지만 번호 가운데를 고친 곳("010-1[지움 234][넣음 567]8-9012")은
+ * 번호가 갈려 못 찾는다. final 은 지운 글을 뺀 최종본(파서가 내는 글), before 는 넣은 글을 뺀 고치기 전 글: 지운 글도 파일에 남아 있다.
+ * skip 은 지금 빼는 구간 안인가
+ */
+interface TrackView { view: "final" | "before"; skip: boolean }
+const TRACK_MARKS = new Set(["deleteBegin", "deleteEnd", "insertBegin", "insertEnd"])
+const TRACKED_RE = /<(?:\w+:)?(?:delete|insert)(?:Begin|End)\b/
+/** 변경 추적 표지 하나를 지나며 빼는 구간을 갱신 */
+function passMark(track: TrackView, name: string): void {
+  if (name === (track.view === "final" ? "deleteBegin" : "insertBegin")) track.skip = true
+  else if (name === (track.view === "final" ? "deleteEnd" : "insertEnd")) track.skip = false
+}
+
 const localName = (qname: string): string => qname.slice(qname.indexOf(":") + 1)
 
 /**
  * <hp:t> 콘텐츠(내부 태그 가능) → 글자별 위치. 공백류·변경 추적 등은 가상 공백, 형광펜·하이픈은 투명,
  * CDATA 는 글자 그대로, 주석·처리 지시는 글자가 아니라 투명 (안쪽 글자는 느슨한 검사가 따로 본다)
  */
-function appendTContent(xml: string, start: number, end: number, out: Mapped): void {
+function appendTContent(xml: string, start: number, end: number, out: Mapped, track?: TrackView): void {
   const tokRe = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<\/?([^\s/>!?]+)[^>]*>/g
   tokRe.lastIndex = start
   let cursor = start
   let m: RegExpExecArray | null
   while ((m = tokRe.exec(xml)) !== null && m.index < end) {
-    appendDecoded(xml, cursor, m.index, out)
-    if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
-    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) addGap(out)
+    if (!track?.skip) appendDecoded(xml, cursor, m.index, out)
+    const name = m[2] === undefined ? "" : localName(m[2])
+    if (track && TRACK_MARKS.has(name)) { if (m[0][1] !== "/") passMark(track, name) }
+    else if (track?.skip) { /* 빼는 구간 안의 탭·CDATA */ }
+    else if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
+    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(name)) addGap(out)
     cursor = m.index + m[0].length
   }
-  appendDecoded(xml, cursor, end, out)
+  if (!track?.skip) appendDecoded(xml, cursor, end, out)
 }
 
 /** 같은 문단 두 t 조각 사이 원문에 글자를 끊는 요소(탭·줄바꿈·글자처럼 취급한 표·수식·변경 추적)가 있는가 */
-function gapSeparates(gap: string): boolean {
+function gapSeparates(gap: string, track?: TrackView): boolean {
   const tagRe = /<(\/?)([^\s/>!?]+)(?:"[^"]*"|'[^']*'|[^>"'])*>/g
   let m: RegExpExecArray | null
+  let cut = false
   while ((m = tagRe.exec(gap)) !== null) {
     const l = localName(m[2])
+    if (track) {
+      if (TRACK_MARKS.has(l)) { if (m[1] === "") passMark(track, l); continue }
+      if (track.skip) continue
+    }
     if (m[1] === "" && FLOW_OBJECTS.has(l) && !m[0].endsWith("/>")) {
-      if (l === "equation" || l === "footNote" || l === "endNote") return true
+      if (l === "equation" || l === "footNote" || l === "endNote") cut = true
       const end = findElementEnd(gap, m.index)
       if (end < 0) return true
       const pos = l === "tbl" ? /<(?:[\w]+:)?pos\b[^>]*>/.exec(gap.slice(m.index, end))?.[0] : undefined
-      if (pos && /\btreatAsChar="1"/.test(pos)) return true
+      if (pos && /\btreatAsChar="1"/.test(pos)) cut = true
+      if (cut && !track) return true
       tagRe.lastIndex = end // 개체 속(셀·글상자·각주 문단)은 건너뛴다
       continue
     }
-    if (GAP_SEPARATORS.has(l)) return true
+    if (GAP_SEPARATORS.has(l)) cut = true
+    if (cut && !track) return true // 추적 꼴은 끝까지 훑어 빼는 구간을 맞춘다
   }
-  return false
+  return cut
 }
 
-function paragraphText(xml: string, para: ScanParagraph, withPos = true): Mapped {
+/** 문단 시작부터 마지막 글까지의 원문 (변경 추적 표지를 찾을 범위) */
+const trackedSource = (xml: string, para: ScanParagraph): string => xml.slice(para.start, para.tRanges[para.tRanges.length - 1]?.contentEnd ?? para.start)
+
+function paragraphText(xml: string, para: ScanParagraph, withPos = true, view?: TrackView["view"]): Mapped {
   const out: Mapped = { text: "", pos: withPos ? [] : null }
   let prevEnd = -1
+  let track: TrackView | undefined
+  if (view) {
+    // 앞 문단에서 이어진 구간: 이 문단의 첫 표지가 끝 표지다
+    const first = new RegExp(`<(?:\\w+:)?${view === "final" ? "delete" : "insert"}(Begin|End)\\b`).exec(trackedSource(xml, para))
+    track = { view, skip: first?.[1] === "End" }
+    if (para.tRanges.length) gapSeparates(xml.slice(para.start, para.tRanges[0].contentStart), track)
+  }
   for (const t of para.tRanges) {
-    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) addGap(out)
-    if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out)
+    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart), track)) addGap(out)
+    if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out, track)
     prevEnd = t.contentEnd
   }
   return out
@@ -285,8 +319,11 @@ function joinMapped(parts: Mapped[]): Mapped {
  * 문단 단위로는 안 보이는 번호: 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |", crossCellPii)와 한 칸·한 문단 안에서
  * 줄이 바뀐 번호("900101-⏎1234568", brokenPii). 각 칸 글자 자리로 되돌려 가린다. 이미 가린 글자(문단 단위 splice)는 건너뛴다
  */
+/** 문단 단위 탐지 뒤에 한 번 더 볼 문단: 줄이 바뀐 번호(gaps), 변경 추적 문단의 최종본·고치기 전 글(view) */
+interface LoosePara { para: ScanParagraph; m: Mapped; view?: TrackView["view"] }
+
 function maskSplitCells(
-  xml: string, scan: ReturnType<typeof scanSectionXml>, broken: Array<{ para: ScanParagraph; m: Mapped }>, ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
+  xml: string, scan: ReturnType<typeof scanSectionXml>, broken: readonly LoosePara[], ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
   report: (h: RedactHit, where: RedactWhere) => void, splices: SpliceEdit[] | null,
 ): void {
   const done = splices ? [...splices].sort((a, b) => a.start - b.start) : []
@@ -312,20 +349,30 @@ function maskSplitCells(
       if (fresh) report(h, where)
     }
   }
-  for (const { para, m } of broken) apply(brokenPii(m, "", ctx), paragraphWhere(para, ranges), () => paragraphText(xml, para))
+  const trackedParas = new Set<ScanParagraph>()
+  for (const { para, m, view } of broken) {
+    const where = paragraphWhere(para, ranges)
+    const withPos = (): Mapped => paragraphText(xml, para, true, view)
+    if (view) { trackedParas.add(para); apply(findPii(m.text, ctx), where, withPos) }
+    if (m.gaps && para.kind !== "cell") apply(brokenPii(m, "", ctx), where, withPos) // 칸 문단은 칸 단위로 본다
+  }
   for (const t of allTables(scan)) {
     const heads = headingTracker()
     for (const row of t.rows) {
-      const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos))))
-      const texts = cellText(false)
-      const header = heads(row.map((c, i) => ({ col: c.colAddr ?? i, span: c.colSpan, down: c.rowSpan, text: texts[i].text })))
-      const cells: RowCell[] = texts.map((m, i) => ({ text: m.text, gaps: m.gaps, header: header[i] }))
       const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
       const where = first ? paragraphWhere(first, ranges) : "table"
-      let mapped: Mapped[] | undefined
-      const withPos = (): Mapped[] => (mapped ??= cellText(true))
-      apply(crossCellPii(cells, ctx), where, () => joinMapped(withPos()))
-      cells.forEach((c, i) => apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]))
+      let header: Array<string | undefined> | undefined
+      const views = trackedParas.size > 0 && row.some((c) => c.paragraphs.some((p) => trackedParas.has(p))) ? [undefined, "final", "before"] as const : [undefined]
+      for (const view of views) {
+        const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos, view))))
+        const texts = cellText(false)
+        header ??= heads(row.map((c, i) => ({ col: c.colAddr ?? i, span: c.colSpan, down: c.rowSpan, text: texts[i].text })))
+        const cells: RowCell[] = texts.map((m, i) => ({ text: m.text, gaps: m.gaps, header: header![i] }))
+        let mapped: Mapped[] | undefined
+        const withPos = (): Mapped[] => (mapped ??= cellText(true))
+        apply(crossCellPii(cells, ctx), where, () => joinMapped(withPos()))
+        cells.forEach((c, i) => apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]))
+      }
     }
   }
 }
@@ -451,12 +498,16 @@ function scrubXml(
   if (/<(?:[\w]+:)?p[\s>]/.test(xml) && /<(?:[\w]+:)?t[\s>/]/.test(xml)) {
     const scan = scanSectionXml(xml, 0)
     const ranges = containerRanges(xml)
-    const broken: Array<{ para: ScanParagraph; m: Mapped }> = []
+    const broken: LoosePara[] = []
+    const tracked = TRACKED_RE.test(xml)
     for (const para of allParagraphs(scan)) {
       for (const t of para.tRanges) owned.push([t.contentStart, t.contentEnd])
       const where = paragraphWhere(para, ranges)
       const m = paragraphText(xml, para, false)
-      if (m.gaps && para.kind !== "cell") broken.push({ para, m }) // 칸 문단은 칸 단위로 본다
+      if (m.gaps && para.kind !== "cell") broken.push({ para, m })
+      if (tracked && TRACKED_RE.test(trackedSource(xml, para))) {
+        for (const view of ["final", "before"] as const) broken.push({ para, m: paragraphText(xml, para, false, view), view })
+      }
       maskMapped(m, ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
     }
     owned.sort((a, b) => a[0] - b[0])

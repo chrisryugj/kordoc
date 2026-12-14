@@ -194,6 +194,14 @@ describe("R49-M2 HWP 5.x 변경 추적: 지운 글과 넣은 글이 붙은 번�
     assert.deepEqual(r.residual, [])
   })
 
+  it("번호 가운데를 고치면 최종본 번호만이 아니라 지운 조각(고치기 전 번호)도 가린다 (65차)", async () => {
+    const at = "연락처 010-".length
+    const doc = tracked({ "/BodyText/Section0": Buffer.concat([paragraph(0, ["연락처 010-12345678-9012 대표"]), rec(0x46, 1, Buffer.concat([range(at, at + 4, 0x11), range(at + 4, at + 8, 0x10)]))]) })
+    const r = await redactDocument(doc)
+    assert.deepEqual(hwp5Leaks(r.data ?? doc, { old: "1234", new: "5678" }), [])
+    assert.deepEqual(r.residual, [])
+  })
+
   it("ViewText(한컴이 그리는 지운 글까지 둔 사본)도 문단 단위로 넣음·지움 경계를 끊어 가린다", async () => {
     const doc = tracked({
       "/BodyText/Section0": paragraph(0, ["연락처 1588-0000 대표"]),
