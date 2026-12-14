@@ -71,6 +71,16 @@ describe("개체 글만 든 표 칸은 고치지 않고 알린다 (65차)", () =
     assert.ok(r.skipped.some(s => /개체/.test(s.reason)), JSON.stringify(r.skipped))
   })
 
+  it("덧말이 든 행도 본뜨지 않는다 (새 행에 본말·덧말이 함께 복제됐다)", async () => {
+    const doc = await withObject(GFM, `<hp:dutmal posType="TOP" szRatio="0" option="0" styleIDRef="0" align="CENTER"><hp:mainText>본말</hp:mainText><hp:subText>덧말</hp:subText></hp:dutmal>`)
+    const md = await keepMd(doc)
+    assert.ok(md.includes("| 점검 | 본말 덧말 |"), md)
+    const r = await patchHwpx(doc, md.replace("| 점검 | 본말 덧말 |", "| 점검 | 본말 덧말 |\n| 보완 | 없음 |"))
+    assert.ok(r.success, r.error)
+    assert.equal(r.applied, 0, await keepMd(r.data!))
+    assert.ok(r.skipped.some(s => /개체/.test(s.reason)), JSON.stringify(r.skipped))
+  })
+
   it("글과 빈칸만 든 이웃 칸은 전처럼 고친다", async () => {
     const doc = await withObject(GFM.replace("점검 |", " |"), box("안전대책"))
     const md = await keepMd(doc)
