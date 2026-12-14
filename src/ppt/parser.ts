@@ -16,6 +16,7 @@
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
+ * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
  * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
  *
@@ -32,7 +33,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
-import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, shapeDescription, shapePib } from "./pictures.js"
+import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
@@ -524,15 +525,16 @@ function shapePicture(ctx: Ctx, kids: PptRecord[]): { pib: number; description?:
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return undefined
     } else if (rec.type === OFFICE_ART_FOPT) {
       pib = shapePib(ctx.stream, rec)
-      if (ctx.imageAlt) description ??= shapeDescription(ctx.stream, rec)
+      if (ctx.imageAlt) description ??= shapeTextProp(ctx.stream, rec, PROP_DESCRIPTION)
     } else if (rec.type === OFFICE_ART_TERTIARY_FOPT && ctx.imageAlt) {
-      description ??= shapeDescription(ctx.stream, rec)
+      description ??= shapeTextProp(ctx.stream, rec, PROP_DESCRIPTION)
     }
   }
   return pib === undefined ? undefined : { pib, ...(description ? { description } : {}) }
 }
 
-/** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글 */
+/** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글,
+ *  글상자 글이 없으면 워드아트 글(주 속성표의 gtextUNICODE):종전엔 글상자만 봐 워드아트 제목이 경고 없이 빠졌다 */
 function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeText | null {
   let placement: number | undefined
   let textType: number | undefined
@@ -541,9 +543,12 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let styleRec: PptRecord | undefined
   let prop9: PptRecord | undefined
   let fromOutline = false
+  let wordArt: string | undefined
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
+    } else if (rec.type === OFFICE_ART_FOPT) {
+      wordArt ??= shapeTextProp(ctx.stream, rec, PROP_GTEXT)
     } else if (rec.type === OFFICE_ART_CLIENT_DATA) {
       const kids = children(ctx.stream, rec, ctx.budget)
       const ph = kids.find(r => r.type === RT_PLACEHOLDER_ATOM)
@@ -569,7 +574,14 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
       }
     }
   }
-  if (text === undefined || (placement !== undefined && SKIP_PLACEHOLDERS.has(placement))) return null
+  if (placement !== undefined && SKIP_PLACEHOLDERS.has(placement)) return null
+  if (!text?.trim() && wordArt?.trim()) {
+    spendText(ctx.text, wordArt.length)
+    // 워드아트에는 글머리가 없다: 마스터 양식에서 물려받지 않게 문단마다 꺼 둔다
+    text = wordArt.replace(/\r?\n/g, "\r")
+    return { textType: -1, placement, text, styles: text.split("\r").map(() => ({ lvl: 0, bullet: false })) }
+  }
+  if (text === undefined) return null
   if (styleRec && !fromOutline) styles = paraStyles(ctx, styleRec, text, prop9)
   return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}) }
 }

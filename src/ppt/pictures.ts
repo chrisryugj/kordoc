@@ -99,9 +99,12 @@ export function shapePib(stream: Buffer, fopt: PptRecord): number | undefined {
   return undefined
 }
 
-/** 속성표(주·제3)의 그림 설명 wzDescription. 복합 속성의 글은 항목 배열 뒤에 복합 속성 차례대로 붙어 있어, 앞 복합 속성 크기만큼 건너뛴다.
+/** 속성표의 글 속성: 그림 설명 wzDescription(주·제3)·워드아트 글 gtextUNICODE(주, [MS-ODRAW] 2.3.22) */
+export const PROP_DESCRIPTION = 0x0381, PROP_GTEXT = 0x00c0
+
+/** 속성표의 글 속성 하나. 복합 속성의 글은 항목 배열 뒤에 복합 속성 차례대로 붙어 있어, 앞 복합 속성 크기만큼 건너뛴다.
  *  크기가 속성표를 넘는 복합 속성을 만나면 거기서 멈춘다 */
-export function shapeDescription(stream: Buffer, fopt: PptRecord): string | undefined {
+export function shapeTextProp(stream: Buffer, fopt: PptRecord, prop: number): string | undefined {
   const count = fopt.instance
   let complex = fopt.start + count * 6
   if (complex > fopt.end) return undefined
@@ -111,7 +114,7 @@ export function shapeDescription(stream: Buffer, fopt: PptRecord): string | unde
     if (!(opid & 0x8000)) continue
     const size = stream.readUInt32LE(at + 2)
     if (size > fopt.end - complex) return undefined
-    if ((opid & 0x3fff) === 0x0381) return stream.toString("utf16le", complex, complex + (size & ~1)).replace(/\0[\s\S]*$/, "")
+    if ((opid & 0x3fff) === prop) return stream.toString("utf16le", complex, complex + (size & ~1)).replace(/\0[\s\S]*$/, "")
     complex += size
   }
   return undefined
