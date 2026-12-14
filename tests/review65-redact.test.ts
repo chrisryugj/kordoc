@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { deflateRawSync, inflateRawSync, inflateSync } from "node:zlib"
 import JSZip from "jszip"
-import { hwpxToHwp, markdownToHwpx, parse, redactMarkdown, redactText } from "../src/index.js"
+import { hwpxToHwp, markdownToHwpx, parse, redactKeepMatcher, redactMarkdown, redactText } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import type { RedactRule } from "../src/redact.js"
 
@@ -313,5 +313,25 @@ describe("65차 8: 문서 이력(DocHistory)이 든 HWP", () => {
     const r = await redactDocument(await doc({ HistoryLastDoc: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 200, 201]) }), { rules: RULES })
     assert.equal(r.unscanned.length, 1)
     assert.match(r.unscanned[0], /문서 이력/)
+  })
+})
+
+describe("65차 9: 남길 글(keep)이 다른 사람 값을 남기지 않는다", () => {
+  const keep = ["서울특별시 광진구 자양로 117", "김민수", "가온시청 031-123-4567", "시청로 12-3, 101동 202호"]
+  const text = (s: string): string => redactText(s, { rules: ["name", "address", "phone"], keep }).text
+  it("부번·번지가 다른 주소는 가린다", () => {
+    assert.equal(text("접수처 주소: 서울특별시 광진구 자양로 117"), "접수처 주소: 서울특별시 광진구 자양로 117")
+    assert.equal(text("신청인 주소: 서울특별시 광진구 자양로 11-7"), "신청인 주소: 서울특별시 광진구 ●●● ●●-●")
+    const m = redactKeepMatcher(keep)!
+    assert.equal(m("시청로 12-3 101동 202호", "시청로 12-3 101동 202호", 0), true)
+    assert.equal(m("시청로 123, 101동 202호", "시청로 123, 101동 202호", 0), false)
+    assert.equal(m("시청로 12", "주소 시청로 123", 3), false)
+  })
+  it("남길 이름의 앞부분이 다른 낱말에 이어져도 다른 사람이다", () => {
+    assert.equal(text("담당자 성명: 김민수"), "담당자 성명: 김민수")
+    assert.equal(text("신청인 성명: 김민 수령일 2026. 12. 1."), "신청인 성명: 김● 수령일 2026. 12. 1.")
+  })
+  it("번호는 종전처럼 구분 글자를 무시한다", () => {
+    assert.equal(text("문의 031 123 4567"), "문의 031 123 4567")
   })
 })
