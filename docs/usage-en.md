@@ -480,7 +480,7 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   under the Schift License v2.0 (Apache 2.0 plus a revenue threshold: entities above USD 10M annual revenue need a commercial
   license for revenue-generating use; research, evaluation and non-profit use are always allowed), so it is not in the npm
   package and is downloaded only when turned on.
-- `watch -d` keeps the subfolder structure.
+- `watch -d` keeps the subfolder structure. When two documents share a name and differ only in extension (`report.hwpx`, `report.pdf`), the first one converted is saved as `report.md`, the next as `report.pdf.md`, and the log says so.
 - `check-ocr-models` and `check-formula-models` download missing models — pass `--status-only` to inspect only.
 - `lint` parses documents (HWPX, HWP, PDF, …) and checks the body. Parsed text collapses repeated spaces and turns bold into `**`,
   so the 2-space "끝."/attachment rules and the bold-overuse rule only run on manuscripts (md/txt). `--numbers`/`--styles` are review lists and do not change the exit code.
