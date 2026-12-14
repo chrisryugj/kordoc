@@ -136,7 +136,10 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
     const left = items.filter(i => i.x + i.w / 2 < vCut.position)
     const right = items.filter(i => i.x + i.w / 2 >= vCut.position)
     if (left.length > 0 && right.length > 0 && left.length < items.length) {
-      return [...xyCutOrder(left, gapThreshold, depth + 1, undefined, columnGap, lex), ...xyCutOrder(right, gapThreshold, depth + 1, undefined, columnGap, lex)]
+      // 오른쪽 글이 모두 왼쪽 글보다 위에 있으면 나란한 두 단이 아니라 위아래로 쌓인 글이다. 왼쪽을 먼저 읽으면 가운데 제목이 그 왼끝에 닿지 않는
+      // 짧은 본문 줄 뒤로 갔다("12월 25일 휴관 / 1월 1일 휴관 / 휴관 안내", 선박 코드 "17.1 일반 / 제17장 …"). 가르는 자리는 그대로 두고 순서만 바꾼다
+      const sides = minOf(right.map(i => i.y)) >= maxOf(left.map(i => i.y + (i.h || i.fontSize))) - 1 ? [right, left] : [left, right]
+      return sides.flatMap(side => xyCutOrder(side, gapThreshold, depth + 1, undefined, columnGap, lex))
     }
   }
 

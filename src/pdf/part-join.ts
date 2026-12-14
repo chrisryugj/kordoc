@@ -337,6 +337,8 @@ function joinNestedParts(u: IRCell, d: IRCell): IRBlock | null {
 
 /** 쪽 경계 괘선과 목록 번호 증거 범위 — joinSplitParts 가 두 조각 곁정보로 정한다 */
 interface Cut { open: boolean; ruled: boolean; list: "any" | "multi" | "none" }
+/** 칸 글 전체가 온전한 값 하나: 부호·천 단위·소수·백분율·금액과 수량 단위, 값 없음 줄표("-" / "1,030") */
+const WHOLE_VALUE = /^(?:[(]?[-−△▲▽+]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|(?:[천만억]|백만|십억)?원|명|건|개소?|대|회)?[)]?|[-−–—])$/
 const NO_CUT: Cut = { open: false, ruled: false, list: "any" }
 
 function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number, colXs: number[], textOnly = false, cut: Cut = NO_CUT, lex?: WrapLexicon): boolean {
@@ -404,6 +406,10 @@ function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number
     // (직무교육기관 기준 "안전 | 9) 안전검사기관의 종사자 | 안전검사" 다음 쪽 "검사 | 10) 자율안전검사기관의 종사자": 이름표 "안전 / 검사")
     const openCut = cut.open && !newCell
     if (!openCut && pairs.some(([u, d]) => hasContent(d.cell) && norm(cell(d)) !== norm(cell(u)) && lineEnded(cell(u), colXs[u.c], colXs[u.c + u.cs], cell(d)))) return false
+    // 같은 열에 두 조각 모두 온전한 수 하나씩 들었으면 새 행이다. 쪽을 넘은 칸의 수는 한쪽에만 있다. 머리 행을 되풀이하는 사업 목록에서 앞 쪽 끝
+    // 사업명이 칸을 거의 채우면 글이 이어지는 것으로 보여 다음 쪽 첫 사업과 부서·금액까지 한 행이 됐다("45,300" / "1,030". 엑셀 PDF 24개 쪽 경계
+    // 60곳 중 8곳). 가운데·오른쪽 정렬 금액 칸은 끝난 이름표 판정(lineEnded)에 안 걸린다
+    if (!openCut && pairs.some(([u, d]) => WHOLE_VALUE.test(flowText(cell(u).text).trim()) && WHOLE_VALUE.test(flowText(cell(d).text).trim()))) return false
     // 한 칸은 앞 조각 머리 항목의 바로 다음 항목으로 시작하고("커. …" / "터. …"), 다른 칸은 두 조각 모두 서로 다른 한 줄 값이면("법 제47조" /
     // "법 제45조") 새 행이다 — 좁은 칸 끝줄 "2) 2회 이상 위반" 이 꽉 차 보여 다음 쪽 새 행을 앞 행에 잇고 ○ 표시까지 섞었다(총포화약법
     // 행정처분기준, 4.17.0 회귀). 칸 안 목록이 "가. …" / "나. …" 로 이어지는 대비표는 다른 칸 값이 같거나(<신 설>) 비어 있다

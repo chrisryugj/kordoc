@@ -58,6 +58,9 @@ export interface TextItem {
   wideSpace?: number
   /** 줄 끝 공백 글리프 (NormItem.spaceAfter 전파 — 칸 줄 꺾임이 어절 경계) */
   spaceAfter?: boolean
+  /** 글자 틈만으로 띄운 자리와, 공백을 지우기 전 숫자 글 (NormItem.gaps·spaced 전파: splitAcrossCells) */
+  gaps?: { words: number; at: number[]; tight: number }
+  spaced?: string
   /** 콘텐츠 스트림 순번 (NormItem.seq 전파 — 겹친 글자 순서 복원) */
   seq?: number
   /** 반올림 전 x·폭 (NormItem.fx·fw 전파 — 자간 보정 공백 trackedSpaces) */

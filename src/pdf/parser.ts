@@ -54,6 +54,9 @@ import { removeSideTabs } from "./side-tabs.js"
 import { superscriptNoteMarks, inlineFootnotes, footnoteSeparators, type PageNotes } from "./footnotes.js"
 import { demoteNonHeadingRoles } from "./heading-demote.js"
 import { computeMedianFontSizeFromFreq, detectHeadings, mergeStackedHeadingLines, detectTypographyHeadings, detectDocumentStyleHeadings, detectSiblingStyleHeadings, detectRepeatedPageLabels, detectPageLeadHeadings, refineDocumentStyleHeadings, detectMarkerHeadings, detectTableCaptions, detectKoreanListBlocks, removeHeaderFooterBlocks, runningLinePatterns, stripAbsorbedRunningLines } from "./block-detect.js"
+import { uprightTurn, turnItems, turnRect } from "./page-rotation.js"
+import { fieldsWithoutAppearance } from "./form-values.js"
+import { dropPageNumberLines } from "./page-number-lines.js"
 import { collectPdfOutline } from "./outline.js"
 import { sanitizeBlockControlChars, cleanPdfText, splitSingleCellTables, joinLatinCellWraps } from "./text-clean.js"
 import { applyLinkAnnotations, mergeLinkRuns } from "./links.js"
@@ -174,6 +177,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const warnings: ParseWarning[] = []
     if (doc.openDecodeLimits) warnings.push({ message: `PDF 를 여는 동안 스트림 ${doc.openDecodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
     if (doc.inputGuard.deepValues) warnings.push({ message: `PDF 객체 값 ${doc.inputGuard.deepValues}곳이 ${MAX_NESTING}단 넘게 겹쳐 있어 빈 값(null)으로 읽었습니다`, code: "PARTIAL_PARSE" })
+    const bare = fieldsWithoutAppearance(new Uint8Array(buffer))
+    if (bare.length) {
+      const names = [...new Set(bare.filter(Boolean))], shown = names.slice(0, 10).map(n => n.length > 40 ? n.slice(0, 40) + "…" : n).join(", ")
+      warnings.push({ message: `양식 칸 ${bare.length}개의 채운 값을 읽지 않았습니다${shown ? `(${shown}${names.length > 10 ? " …" : ""})` : ""}. 값만 있고 화면 모양(appearance)이 없는 양식입니다. 뷰어에서 열어 PDF 로 다시 인쇄하면 값까지 읽습니다`, code: "PARTIAL_PARSE" })
+    }
     const pageQuality: PageQuality[] = []
     let totalChars = 0
     let totalTextBytes = 0
@@ -232,8 +240,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (pageFilter && options?.removeHeaderFooter !== false && pageFilter.size < effectivePageCount) {
       for (const number of selectionContextPages(pageFilter, effectivePageCount)) {
         try {
-          const view = doc.pageView(number - 1)
           const content = hayroTextPage(doc, number)
+          let view = doc.pageView(number - 1)
+          const turn = uprightTurn(content.items, ((doc.pageRotate(number - 1) % 360) + 360) % 360, view)
+          if (turn) { turnItems(content.items, turn); view = [0, 0, turn.width, turn.height] }
           pageHeights.set(number, view[3]! - view[1]!)
           pushAll(headerContext, marginContextBlocks(content.items, number, view))
         } catch { /* unavailable context leaves selected content intact */ }
@@ -265,7 +275,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.
-        const [viewX1, viewY1, viewX2, viewY2] = doc.pageView(i - 1) as [number, number, number, number]
+        const view = doc.pageView(i - 1) as [number, number, number, number]
+        // /Rotate 쪽은 글과 선을 보이는 방향으로 세운다: 글리프 흐름을 맞대는 복원 단계가 끝난 뒤 조각을 옮기고, 연산자 목록은 앞에 행렬을 더한다
+        const turn = uprightTurn(page.items, ((rotate % 360) + 360) % 360, view)
+        const [viewX1, viewY1, viewX2, viewY2] = turn ? [0, 0, turn.width, turn.height] : view
         const pageW = viewX2 - viewX1, pageH = viewY2 - viewY1
         pageHeights.set(i, pageH)
         pageWidths.set(i, pageW)
@@ -294,8 +307,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // 같은 줄 두 글자 사이 1em 아래 틈의 합성 공백은 글자 틈이라 빼고, 앞 글자 폭을 다음 글자까지 늘려 붙인다: 틈(0.17em 안팎, 너비 맞춤이 늘린
         // 짧은 글은 0.4em)이 공백 문턱 근처라 좌표 반올림에 따라 공백이 생겼다("5 명"·"공간정 보"·"항 목"). 다음이 빈칸 글리프면 그대로(낱말 사이),
         // 칸·단 사이처럼 넓은 틈은 공백 조각만 빼고 틈은 둔다
+        // 글자 틈은 양쪽이 한 글자이거나 안에서도 벌어진 조각일 때, 0.45em 아래, 세로 괘선이 지나지 않는 자리만이다: 칸 여백 6px 아래인 보통 웹 표는 칸
+        // 사이 틈이 1em 안이라 "건설과12,345,678", "111,111,110110,000,250" 으로 붙었다(맥 크롬 인쇄, Apple SD Gothic Neo)
         if (controlSpaces) {
           const kept: PdfTextItem[] = []
+          const letterSpaced = (it: PdfTextItem) => !!it.gaps || [...it.str.trim()].length === 1
+          const rules = extractLines(rawOps.fnArray, rawOps.argsArray).verticals
           for (let k = 0; k < rawItems.length; k++) {
             const it = rawItems[k] as PdfTextItem & { synthetic?: boolean }
             if (!(it.synthetic && typeof it.str === "string" && !it.str.trim())) { kept.push(it); continue }
@@ -303,7 +320,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             const prev = kept[kept.length - 1], next = rawItems[k + 1] as PdfTextItem | undefined
             const glyphs = !!prev?.str?.trim() && !!next?.str?.trim() && Math.abs(next!.transform[5] - prev!.transform[5]) <= 1
             const gap = glyphs ? next!.transform[4] - (prev!.transform[4] + prev!.width) : Infinity
-            if (gap > 0 && gap < size) prev!.width += gap
+            const x = glyphs ? next!.transform[4] : 0, y = glyphs ? next!.transform[5] + size * 0.3 : 0
+            if (gap > 0 && gap < size * 0.45 && letterSpaced(prev!) && letterSpaced(next!) &&
+              !rules.some(v => v.x1 >= x - gap - 1 && v.x1 <= x + 1 && Math.min(v.y1, v.y2) <= y && Math.max(v.y1, v.y2) >= y)) prev!.width += gap
             else if (it.width >= size * 0.35) kept.push(it)
           }
           rawItems.length = 0
@@ -314,6 +333,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         restoreSoftHyphens()
         // 공백으로 적힌 글머리 점 — 글리프 흐름을 맞대는 위 단계들이 끝난 뒤에 덧붙인다
         pushAll(rawItems, spaceMappedDots(rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined))
+        if (turn) turnItems(rawItems, turn)
         const items = normalizeItems(occluded.size ? rawItems.filter(it => !occluded.has(it)) : rawItems)
         if (!preciseGaps) for (const it of items) { delete it.fx; delete it.fw }
 
@@ -338,7 +358,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
 
         // 링크 어노테이션(/Annots /URI) → [text](url) 래핑 — 실패해도 텍스트 파싱 진행
         try {
-          applyLinkAnnotations(visible, pdfLinkAnnotations(doc, i - 1))
+          const links = pdfLinkAnnotations(doc, i - 1)
+          applyLinkAnnotations(visible, turn ? links.map(l => l.rect ? { ...l, rect: turnRect(l.rect, turn) } : l) : links)
         } catch { /* 어노테이션 파싱 실패 무시 */ }
 
         // Downstream table/header/page-break geometry assumes an origin of (0,0).
@@ -346,9 +367,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // Filtering alone would retain text but misclassify a repeated body as a header.
         const shifted = viewX1 !== 0 || viewY1 !== 0
         if (shifted) for (const item of visible) { item.x -= viewX1; item.y -= viewY1 }
-        const opList = shifted ? {
+        const opList = shifted || turn ? {
           fnArray: [OPS.transform, ...rawOps.fnArray],
-          argsArray: [[1, 0, 0, 1, -viewX1, -viewY1], ...rawOps.argsArray],
+          argsArray: [turn ? turn.matrix : [1, 0, 0, 1, -viewX1, -viewY1], ...rawOps.argsArray],
         } : rawOps
 
         // 심볼 폰트(Wingdings) 글리프 복원
@@ -746,14 +767,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 쪽 아래 각주를 참조 문단 끝 " (주: …)" 로 — HWPX·HWP5 출력과 같은 자리
     outBlocks = inlineFootnotes(outBlocks, noteMarks)
     outBlocks = relocateEndnotes(outBlocks)
-    // 쪽번호는 쪽 위·아래 가장자리 띠의 숫자 문단뿐이다 — 본문 한가운데 홀로 선 숫자(차트 축 눈금 "0"·"500", 장 번호 "2")는 글이다
+    // 쪽번호는 쪽 위·아래 가장자리 띠에서 쪽과 함께 느는 숫자 문단뿐이다. 본문 한가운데 홀로 선 숫자(차트 축 눈금 "0"·"500", 장 번호 "2")는 글이다
     // removeHeaderFooter: false 면 쪽번호도 글로 남긴다(머리글·바닥글과 같은 쪽 가장자리 띠)
-    if (options?.removeHeaderFooter !== false) outBlocks = outBlocks.filter(b => {
-      if (b.type !== "paragraph" || !/^\s*\d{1,4}\s*$/.test(b.text ?? "")) return true
-      const h = pageHeights.get(b.pageNumber ?? 0)
-      if (!b.bbox || !h) return false
-      return b.bbox.y > h * 0.1 && b.bbox.y + b.bbox.height < h * 0.9
-    })
+    if (options?.removeHeaderFooter !== false) outBlocks = dropPageNumberLines(outBlocks, pageHeights, pageCount)
     joinLatinCellWraps(outBlocks)
     // 보이지 않는 틀 표 풀기 (v4.17.0, table/layout-frames) — 표 잇기(쪽 넘김·칸 이어짐)가 끝나 칸마다 보이는 변(cell-edges)이 제자리에
     // 있고 쪽번호 거르기(bbox 없는 문단을 버린다)도 지난 뒤. 새로 짠 표에는 PDF 표 곁정보(table-meta)가 없지만 여기서부터는 그 곁정보를
@@ -787,7 +803,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
 
     // blocksToMarkdown로 통일 — 헤딩 마크다운 반영 (HWP5/HWPX와 일관성)
-    const finishMarkdown = (bs: IRBlock[]): string => mergeLinkRuns(cleanPdfText(blocksToMarkdown(bs, { tableFormat: options?.tableFormat }), { keepLoneNumbers: true }))
+    const finishMarkdown = (bs: IRBlock[]): string => mergeLinkRuns(cleanPdfText(blocksToMarkdown(bs, { tableFormat: options?.tableFormat }), { keepLoneNumbers: true, keepPageNumbers: options?.removeHeaderFooter === false }))
     // gfm 표 id 는 반환 blocks(IR) 순서로 먼저 — 마크다운용 outBlocks 는 같은 표 객체를 공유하므로 청크·쪽 렌더와 id 가 맞는다
     if (options?.tableFormat === "gfm") assignTableIds(blocks)
     let markdown = finishMarkdown(outBlocks)

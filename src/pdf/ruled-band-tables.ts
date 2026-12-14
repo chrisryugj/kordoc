@@ -18,6 +18,7 @@ import { chainCollinearRules } from "./line-extract.js"
 import { cellTextToString } from "./cell-text.js"
 import { type NormItem, groupByY } from "./text-line.js"
 import { isTableOfContents } from "./table-roles.js"
+import { splitProseColumns } from "./prose-columns.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
 
 /** 끝점 정렬 괘선 묶음 허용 오차 (pt) */
@@ -166,6 +167,8 @@ export function detectRuledBandTables(
     if (bodyRows.filter(r => r.filter(c => c.text.trim()).length >= 2).length < bodyRows.length * MIN_FILLED_ROWS) return
     if (isTableOfContents(table)) return
     const used = bands.flatMap(b => b.lines.flat())
+    // 쪽 위아래에 괘선을 그은 소식지의 세 단 본문은 표가 아니다
+    if (splitProseColumns(used)) return
     found.push({
       block: { type: "table", table, pageNumber: pageNum, bbox: { page: pageNum, x: x1, y: bottom, width: x2 - x1, height: top - bottom } },
       items: used,
