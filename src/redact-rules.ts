@@ -264,6 +264,15 @@ const EMAIL_START = "(?=[A-Za-z0-9])(?<![0-9A-Za-z%+])(?<![0-9A-Za-z][._\\-])(?<
 const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![0-9A-Za-z-])"
 const FILE_EXT_TLD = /^(?:png|jpe?g|gif|bmp|svg|webp|tiff?|hwpx?|hwp|pdf|docx?|xlsx?|pptx?|txt|zip|csv|json|xml|html?|js|css|mp[34]|wav|avi|exe)$/i
 
+/**
+ * 번호 이름표가 값 바로 앞(칸 경계·괄호 설명 건너)이나 열 머리 끝에 있나. 라벨 사전은 "콜센터"·"상담"·"주민등록" 처럼 번호 이름이 아닌 말도 담아,
+ * 이름표만 믿는 모양(앞 0 이 빠진 번호)에 쓰면 "콜센터 예산 | 1120000000" 같은 금액이 지워진다
+ */
+const namedBy = (x: Match, re: RegExp): boolean => [before(x, 80).replace(/<[^>]*>/g, " "), x.header() ?? ""]
+  .some((t) => re.test(t) || re.test(t.replace(/\s*[(（][^()（）]*[)）][\s:：|]*$/, "")))
+const PHONE_NO_RE = /(?:전\s*화(?:\s*번\s*호)?|연\s*락\s*처|(?:휴\s*대|핸\s*드)\s*폰(?:\s*번\s*호)?|휴\s*대\s*번\s*호|(?<![A-Za-z])(?:h\.?p|tel|mobile|phone))[^0-9A-Za-z가-힣]{0,8}$/i
+const RRN_NO_RE = /(?:주\s*민(?:\s*등\s*록)?(?:\s*번\s*호)?|외\s*국\s*인(?:\s*등\s*록)?\s*번\s*호|거\s*소\s*신\s*고\s*번\s*호|생\s*년\s*월\s*일)[^0-9A-Za-z가-힣]{0,8}$/
+
 /** 여권번호 이름표 (바로 앞 글 또는 열 머리 글 전체) */
 const PASSPORT_NO_RE = /(?:여\s*권\s*번\s*호|passport\s*(?:no|number))[^0-9가-힣]{0,8}$/i
 
@@ -292,7 +301,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
     { // 엑셀 숫자 칸에서 앞 0 이 빠진 2000년대생 번호(0101013234567 → 101013234567, 2000년생은 셋까지). 주민번호 이름표가 있을 때만
       re: /(?<![0-9A-Za-z@.-])(?<front>\d{3,5})(?<back>[3478]\d{6})(?![0-9A-Za-z@-])/dg,
       needs: "rrn",
-      ok: (x) => birthdateValid(g(x, "front").padStart(6, "0"), g(x, "back")[0]),
+      ok: (x) => birthdateValid(g(x, "front").padStart(6, "0"), g(x, "back")[0]) && namedBy(x, RRN_NO_RE),
       mask: ["back"],
     },
     { // 뒷자리만 적은 것 ("주민번호 뒷자리 1234568"). 주민번호 라벨과 "뒷자리" 가 바로 앞에 있을 때만
@@ -434,9 +443,9 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["mid"],
     },
     { // 엑셀 숫자 칸에서 앞 0 이 빠진 휴대전화(1023456789). 전화 이름표가 있을 때만
-      re: /(?<![0-9A-Za-z@+.-])(?<!\d,)(?<pre>1[016789])(?<mid>\d{3,4})(?<last>\d{4})(?![0-9A-Za-z@-])(?![.,]\d)/dg,
+      re: /(?<![0-9A-Za-z@+.-])(?<!\d,)(?<pre>1[016789])(?<mid>\d{3,4})(?<last>\d{4})(?![0-9A-Za-z@-])(?![.,]\d|\s*원)/dg,
       needs: "phone",
-      ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), true),
+      ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), true) && namedBy(x, PHONE_NO_RE),
       mask: ["mid"],
     },
     { // 대표번호 15xx·16xx·18xx — 구분자 필수. 연도 범위 모양(1592-1598)·온점/공백 구분은 전화 라벨이 있을 때만.
@@ -539,7 +548,10 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       needs: "account",
       ok: (x) => {
         const d = digitsOf(x.m[0])
-        return d.length >= 10 && d.length <= 16 && !allSameDigit(d) && !/^\d+(?:[ -]+0+)+$/.test(x.m[0]) && !SPACED_DATE_RE.test(x.m[0])
+        if (d.length < 10 || d.length > 16 || allSameDigit(d) || /^\d+(?:[ -]+0+)+$/.test(x.m[0]) || SPACED_DATE_RE.test(x.m[0])) return false
+        // 은행 이름만 있으면 값 바로 앞일 때만, 연도 나열은 빼고 ("농협 구간 1000 - 2000 - 3000", "국민은행 2023 - 2024 - 2025")
+        return /계\s*좌|account/i.test(`${before(x, 40)} ${x.header() ?? ""}`)
+          || (BANK_BEFORE.test(before(x, 24)) && x.m[0].split(/ *- */).filter((p) => /^(?:19|20)\d\d$/.test(p)).length < 2)
       },
       mask: ["head"],
     },
