@@ -755,7 +755,7 @@ export function registerGenerateCommands(program: Command): void {
           if (output && files.length === 1 && !opts.dryRun) {
             const allowed = r.format === "hwp" ? [".hwp"] : r.format === "hwpx" ? [".hwpx"] : [".md", ".markdown", ".txt"]
             if (!allowed.includes(extname(output).toLowerCase())) {
-              process.stderr.write(`[kordoc] ERROR: ${fileName} — -o 확장자(${extname(output) || "없음"})가 결과 형식과 다릅니다. ${r.data ? "결과는 원본 형식으로 나오니" : `${r.format} 는 가린 마크다운으로 나오니`} ${allowed.join("·")} 로 저장하세요\n`)
+              process.stderr.write(`[kordoc] ERROR: ${fileName}: -o 확장자(${extname(output) || "없음"})가 결과 형식과 다릅니다. ${r.data ? "결과는 원본 형식으로 나오니" : `${r.format} 는 가린 마크다운으로 나오니`} ${allowed.join("·")} 로 저장하세요\n`)
               process.exitCode = 1
               continue
             }

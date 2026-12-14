@@ -64,7 +64,7 @@ export interface RedactDocumentResult {
   fileHits: RedactFileHit[]
   /** 마스킹 결과를 다시 훑어 남은 PII (결과 파일 컨테이너 + 재파싱 본문) — 비어 있어야 정상 */
   residual: RedactFileHit[]
-  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패, PDF 등에서 글을 읽지 못한 쪽 — 비어 있어야 정상 (잔존과 같은 실패) */
+  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패, PDF 등에서 글을 읽지 못한 쪽. 비어 있어야 정상 (잔존과 같은 실패) */
   unscanned: string[]
   /** 검사하지 못한 부분·주의 사항 (이미지 속 글자 등) */
   warnings: string[]
@@ -325,7 +325,7 @@ function splitLiterals(markdown: string, hits: readonly RedactHit[], have: reado
   return [...out.values()]
 }
 
-/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호 — 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다 */
+/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호. 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다 */
 function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: RedactHit[] } {
   const chars = markdown.split("")
   const hits: RedactHit[] = []

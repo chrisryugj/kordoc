@@ -275,7 +275,7 @@ function parserView(text: string): { text: string; pos: number[] } | null {
   return { text: pos.map((i) => text[i]).join(""), pos }
 }
 
-/** 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상 — 표 칸 이름("| 성명 |" 열)은
+/** 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상. 표 칸 이름("| 성명 |" 열)은
  *  파일 문단에 머리글 문맥이 없어 리터럴로만 가려진다 */
 const tooShortLiteral = (rule: RedactRule, norm: string): boolean =>
   TEXT_RULES.has(rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6

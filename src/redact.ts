@@ -83,7 +83,7 @@ export const ALL_REDACT_RULES: readonly RedactRule[] = [...DEFAULT_REDACT_RULES,
 const DASHES = new Set([0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212, 0xfe58, 0xfe63, 0xff0d, 0x2500, 0x2501, 0x3161, 0x30fc])
 const SPACES = new Set([0x00a0, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x3000])
 
-// 가운뎃점 모양 — 한글 자판의 아래아(ㆍ)와 일본어·유니코드 가운뎃점. 전화 구분자로 쓴다(010ㆍ2345ㆍ6789)
+// 가운뎃점 모양: 한글 자판의 아래아(ㆍ)와 일본어·유니코드 가운뎃점. 전화 구분자로 쓴다(010ㆍ2345ㆍ6789)
 const DOTS = new Set([0x318d, 0x30fb, 0x2027, 0xff65, 0x22c5])
 
 /** 탐지용 그림자 문자열 — 모든 치환이 UTF-16 1단위 → 1단위라 오프셋이 원문과 같다 */
