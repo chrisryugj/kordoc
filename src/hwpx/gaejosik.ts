@@ -15,6 +15,7 @@
 
 import { markerWidth, type Bullet2 } from "./gongmun.js"
 import { BODY_WIDTH_20MM, COVER_MEASURED_W, mmToHwpunit } from "./geometry.js"
+import { leadsWithDate } from "../shared/numbering.js"
 
 // ─── 부호 ───────────────────────────────────────────
 
@@ -132,14 +133,19 @@ export function formatGaejosikDate(d: Date): string {
  * 자체 부여하므로 이중 번호 방지 (헤딩 자동번호 함정의 개조식 해법).
  */
 export function stripChapterNumber(title: string): string {
-  // 로마숫자는 Ⅰ~Ⅻ(U+2160~216B, chapterRoman 생성 범위) 전체. 소절형 선번호("1.5.")는
+  // 로마숫자는 Ⅰ~Ⅻ(U+2160~216B, chapterRoman 생성 범위) 전체. 소절형 선번호("1.5.1.")는
   // 한 덩어리로 보아 뒤에 마침표가 있을 때만 제거 — "1.5 개요"가 "5 개요"로 잘리지 않게.
+  // 마침표 뒤가 바로 숫자면 되짚어 첫 숫자만 벗기지 않는다("5.18 민주화운동" → "18 민주화운동" 이 되던 것).
+  // 번호는 두 자리까지("2026. 하반기" 는 연도), 월·일("12. 31. 종무식")도 번호가 아니다.
   // h2 말머리 문자(□·○·ㅇ·-·ㆍ)도 함께 벗긴다 (v4.0.5 P2) — box 모드 왕복 시
   // '□ 제목'이 '□ □ 제목'으로 단조 누적되던 비가역 열화 방지 (idempotency).
-  return title
-    .replace(/^\s*[□○ㅇㆍ-]\s+/u, "")
-    .replace(/^\s*(?:\d+(?:\.\d+)*|[Ⅰ-Ⅻ]+)\s*[.)]\s*/u, "")
-    .trim()
+  const t = stripTitleBullet(title)
+  return leadsWithDate(t) ? t : t.replace(/^(?:\d{1,2}(?:\.\d{1,2})*|[Ⅰ-Ⅻ]+)\s*[.)](?!\d)\s*/u, "")
+}
+
+/** 제목 앞 말머리 문자(□·○·ㅇ·-·ㆍ)만 제거. 문서 제목은 번호가 다시 붙지 않으므로 원고 번호("3) 부문별 계획")를 둔다 */
+export function stripTitleBullet(title: string): string {
+  return title.replace(/^\s*[□○ㅇㆍ-]\s+/u, "").trim()
 }
 
 // ─── 실측 색상/기하 상수 (gen-gaejosik XML 조립용) ────

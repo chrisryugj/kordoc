@@ -118,7 +118,7 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     highlights: (input.highlights ?? []).map(s => s.trim().toLowerCase()).filter(s => s.length > 0),
     warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS },
     extentMemo: { cell: new WeakMap(), table: new WeakMap(), paraGeom: input.styles.paraGeom },
-    regions: new RegionCollector(), parentStack: [], pageBase: 0, nums: new Map(),
+    regions: new RegionCollector(), parentStack: [], pageBase: 0, pageNumBase: 0, nums: new Map(),
   }
   const rendered: RenderedSection[] = []
   let pruned = false

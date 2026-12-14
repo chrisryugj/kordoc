@@ -9,7 +9,7 @@
 
 import { type ResolvedGongmun, levelIndent, mmToHwpunit, needsGaejosikAssets, usesReportFonts } from "./gongmun.js"
 import { stripChapterNumber, gaejosikSizes, gaejosikBodyWidth, GAEJOSIK_BASE_WIDTH } from "./gaejosik.js"
-import { type GaejosikSummaryPlan, buildGaejosikSummary, buildGaejosikCover, coverMetaBlocks, buildGaejosikToc, buildGaejosikChapter, buildGaejosikBodyTitle, gaejosikTitleH1, resetGjTableIds, buildGaejosikSection, GJ_SECTION_RE, GJ_CAPTION_RE, GJ_UNIT_RE, GJ_SOURCE_RE, type GaejosikExtraChars } from "./gen-gaejosik.js"
+import { type GaejosikSummaryPlan, buildGaejosikSummary, buildGaejosikCover, coverMetaBlocks, buildGaejosikToc, buildGaejosikChapter, buildGaejosikBodyTitle, gaejosikTitleH1, resetGjTableIds, buildGaejosikSection, gjSection, GJ_CAPTION_RE, GJ_UNIT_RE, GJ_SOURCE_RE, type GaejosikExtraChars } from "./gen-gaejosik.js"
 import {
   NS_SECTION, NS_PARA,
   CHAR_NORMAL, CHAR_BOLD, CHAR_QUOTE, CHAR_H1, PARA_NORMAL, PARA_QUOTE, PARA_CODE, PARA_LIST,
@@ -48,7 +48,8 @@ export interface ChartPart {
 
 // ─── 섹션 속성 (공문서 표준 여백) ────────────────────
 
-export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPage | null = null): string {
+/** 구역 여백 HWPUNIT */
+function secMargins(gongmun: ResolvedGongmun | null): { top: number; bottom: number; left: number; right: number; header: number; footer: number } {
   // A4: 210mm × 297mm → 59528 × 84188 HWPUNIT (1mm ≈ 283.46 HWPUNIT)
   // 비공문서(기존): 위 30 / 아래 15 / 좌 20 / 우 15mm, 머리말·꼬리말 10mm.
   // 공문서 표준(편람 서식 작성방법 해설·시행규칙 별표4): 위 20 / 아래 10 / 좌 20 / 우 20mm,
@@ -65,6 +66,23 @@ export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPag
     : { top: 8504, bottom: 4252, left: 5670, right: 4252, header: 2835, footer: 2835 }
   // 개조식 실측(GT3): 머리말·꼬리말 영역 15mm — 쪽번호가 이 영역에 렌더
   if (gongmun) { m.header = gongmun.headerFooter; m.footer = gongmun.headerFooter }
+  return m
+}
+
+/** 쪽 본문(단) 폭·높이 HWPUNIT: 그림이 쪽 밖으로 나가지 않게 하는 상한. 가로 용지는 용지 치수가 그대로라(gen-page) 폭과 높이를 바꿔 본다 */
+export function pageBodyBox(gongmun: ResolvedGongmun | null, page: ResolvedPage | null): { w: number; h: number } {
+  const m = secMargins(gongmun)
+  const paperW = page?.widthHU ?? A4_W_HU, paperH = page?.heightHU ?? A4_H_HU
+  const [W, H] = page?.landscape === "NARROWLY" ? [paperH, paperW] : [paperW, paperH]
+  const cols = page?.columns ?? 1
+  return {
+    w: Math.max(Math.floor((W - m.left - m.right - (cols - 1) * (page?.columnGap ?? 0)) / cols), 1000),
+    h: Math.max(H - m.top - m.bottom - m.header - m.footer, 1000),
+  }
+}
+
+export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPage | null = null): string {
+  const m = secMargins(gongmun)
   // outlineShapeIDRef="1" — 헤딩 paraPr(OUTLINE)이 쓰는 빈 서식 numbering (gen-header buildNumberings)
   const secPr = `<hp:secPr textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">` +
     `<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>` +
@@ -325,8 +343,8 @@ function renderHeading(block: MdBlock, blockIdx: number, ctx: SectionCtx): strin
       return buildGaejosikChapter(ctx.chapterNo, stripChapterNumber(block.text || ""), gongmun!, gjBodyW, lvl)
     } else if (lvl === 3) {
       // h3 "1. 제목" → 절 띠(번호칸·제목 밑줄), 번호 없는 h3 → □ 대항목 (HY헤드라인M 16pt)
-      const sec = GJ_SECTION_RE.exec((block.text || "").trim())
-      if (sec && ctx.gjChars && bfReg) return buildGaejosikSection(sec[1], sec[2], gjBodyW, bfReg, ctx.gjChars.sectionNum, GJ_CHAR_DAE)
+      const sec = gjSection((block.text || "").trim())
+      if (sec && ctx.gjChars && bfReg) return buildGaejosikSection(sec[0], sec[1], gjBodyW, bfReg, ctx.gjChars.sectionNum, GJ_CHAR_DAE)
       return markedParagraph("□", block.text || "", GONGMUN_LIST_BASE, GJ_CHAR_DAE, gongmun!.bodyHeight / 2,
         (id) => (id === CHAR_BOLD ? GJ_CHAR_DAE_BOLD : id))
     }

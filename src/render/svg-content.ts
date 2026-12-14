@@ -80,12 +80,18 @@ export interface Ctx {
   parentStack: string[]
   /** 앞선 구역들의 페이지 수 누계 — 전역 1-based 페이지 = pageBase + page + 1 */
   pageBase: number
+  /** 앞선 구역에서 이어지는 찍는 쪽 번호 누계: 새 번호(newNum)로 다시 센 구역 뒤는 쪽 수 누계(pageBase)와 다르다 */
+  pageNumBase: number
+  /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
+  pageNumDecl?: PageNumDecl
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null
   /** Same ancestor rotations as the SVG groups containing this object's paint. */
   regionRotations: Array<RegionRotation | Affine>
 }
+/** 쪽 번호 위치 컨트롤과 그것이 든 쪽(구역 안 0부터)·run 글자 모양 */
+export interface PageNumDecl { el: Element; page: number; prId: string | null }
 export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean }
 
 /** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다 */

@@ -127,3 +127,17 @@ export function romanNumeral(n: number, upper: boolean): string {
   }
   return result
 }
+
+const MONTH = String.raw`(?:0?[1-9]|1[0-2])`
+const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`
+/**
+ * 월·일로 시작하는 글: "12. 31.(목)까지"·"9. 1. 기준"·"12. 30.까지"·"10. 28(수)"·"10. 28 ~ 11. 3", 두 자리 연도 "26. 10. 28.".
+ * "1. 10. 28.(수) 회의"·"1. 10. 28(수) 회의" 는 1번 항목 안의 날짜라 아니고, "2. 3.5% 인상"·"2. 3 ~ 5명" 처럼 뒤가 날 자리가 아닌 글도 번호 항목이다
+ */
+const DATE_LEAD_RE = new RegExp(
+  String.raw`^(?:[23]\d\.\s*${MONTH}\.\s*${DAY}\.(?!\d)|${MONTH}\.\s*${DAY}(?:\.(?!\d|\s*\d{1,2}(?:\.(?!\d)|\.?\s*\([월화수목금토일]\)|\s*[~∼～]\s*${MONTH}\.\s*\d))|\.?\s*\([월화수목금토일]\)|\s*[~∼～]\s*${MONTH}\.\s*\d))`, "u")
+
+/** 첫 "12. " 가 번호 부호 꼴이지만 항목이 아니라 날짜인 글: 생성기가 이 자리를 부호로 벗기면 월이 사라진다 */
+export function leadsWithDate(text: string): boolean {
+  return DATE_LEAD_RE.test(text)
+}

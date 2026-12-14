@@ -3,8 +3,9 @@
  * 자동장평(orphan 줄 축소) 계획과 리스트 항목부호/깊이 사전 산출.
  */
 
-import { type ResolvedGongmun, GongmunNumberer, computeSuppression, levelMarkerHeight, hangulOrdinal, levelIndent, markerWidth, mmToHwpunit, usesAsteriskThird, usesReportFonts } from "./gongmun.js"
+import { type ResolvedGongmun, GongmunNumberer, computeSuppression, levelMarkerHeight, levelIndent, markerWidth, mmToHwpunit, usesAsteriskThird, usesReportFonts } from "./gongmun.js"
 import { fitRatioForFewerLines } from "./text-metrics.js"
+import { legalHangulMarkers } from "./hangul-marker.js"
 import { type MdBlock, parseInlineMarkdown } from "./md-runs.js"
 import { CHAR_VARIANT_BASE, GONGMUN_BODY_RATIO, GONGMUN_LIST_LEVELS } from "./gen-ids.js"
 import { A4_W_HU } from "./geometry.js"
@@ -107,20 +108,18 @@ export function variantMapper(fit: GongmunFitPlan, blockIdx: number, base: numbe
   return (id) => (id >= 0 && id <= 3 ? base + vi * 4 + id : id)
 }
 
-// 법정 8단계·보고서 불릿의 리터럴 부호 → depth 역산 테이블 (P2 재분류용).
-// 한글 서수는 hangulOrdinal 정규 시퀀스(초성14×단모음6 조합 84자)만 인정 —
-// '는.'·'를.' 같은 일반 음절 문두 오검출 방지.
-const ORDINAL_SYLLABLES = new Set(Array.from({ length: 84 }, (_, i) => hangulOrdinal(i)))
-
-/** 문단 선두 리터럴 부호 판독 — {depth, 부호 제거한 내용} 또는 null */
-function literalMarkerDepth(text: string): { depth: number; content: string } | null {
+/**
+ * 문단 선두 리터럴 부호 판독(법정 8단계·보고서 불릿 → depth, P2 재분류용): {depth, 부호 제거한 내용} 또는 null.
+ * 한글 부호는 원고에서 인정한 것(legalHangulMarkers)만: '는.'·'(주)' 같은 글 오검출 방지
+ */
+function literalMarkerDepth(text: string, hangul: ReadonlySet<string>): { depth: number; content: string } | null {
   const t = text.trimStart()
   let m: RegExpExecArray | null
-  if ((m = /^([가-힣])\.\s+(.*)$/s.exec(t)) && ORDINAL_SYLLABLES.has(m[1])) return { depth: 1, content: m[2] }
+  if ((m = /^([가-힣]\.)\s+(.*)$/s.exec(t)) && hangul.has(m[1])) return { depth: 1, content: m[2] }
   if ((m = /^(\d{1,3})\\?\)\s+(.*)$/s.exec(t))) return { depth: 2, content: m[2] }
-  if ((m = /^([가-힣])\)\s+(.*)$/s.exec(t)) && ORDINAL_SYLLABLES.has(m[1])) return { depth: 3, content: m[2] }
+  if ((m = /^([가-힣]\))\s+(.*)$/s.exec(t)) && hangul.has(m[1])) return { depth: 3, content: m[2] }
   if ((m = /^\((\d{1,3})\)\s+(.*)$/s.exec(t))) return { depth: 4, content: m[2] }
-  if ((m = /^\(([가-힣])\)\s+(.*)$/s.exec(t)) && ORDINAL_SYLLABLES.has(m[1])) return { depth: 5, content: m[2] }
+  if ((m = /^(\([가-힣]\))\s+(.*)$/s.exec(t)) && hangul.has(m[1])) return { depth: 5, content: m[2] }
   if ((m = /^([①-⑳㉑-㉟㊱-㊿])\s+(.*)$/s.exec(t))) return { depth: 6, content: m[2] }
   if ((m = /^([㉮-㉻])\s+(.*)$/s.exec(t))) return { depth: 7, content: m[2] }
   if ((m = /^□\s+(.*)$/s.exec(t))) return { depth: 0, content: m[1] }
@@ -137,15 +136,17 @@ function literalMarkerDepth(text: string): { depth: number; content: string } | 
  * 되돌려 최종 depth == 부호 종류의 법정 depth가 되게 한다.
  */
 function reclassifyLiteralItems(blocks: MdBlock[], depthOffset: number): void {
+  const hangul = legalHangulMarkers(blocks.map((b) => b.text ?? ""))
   for (const b of blocks) {
     if (b.type !== "paragraph") continue
     const raw = (b.text || "").trimStart()
     if (!raw || raw.startsWith("※") || /^\*\s/.test(raw) || /^<(center|right)>/i.test(raw)) continue
-    const lit = literalMarkerDepth(raw)
+    const lit = literalMarkerDepth(raw, hangul)
     if (!lit || !lit.content.trim()) continue
     b.type = "list_item"
     b.text = lit.content
     b.indent = Math.max(lit.depth - depthOffset, 0)
+    b.marker = raw.slice(0, raw.length - lit.content.length).trim() // 원고 번호(GongmunNumberer.next written)
     b.ordered = lit.depth !== 0 // □만 불릿 취급 (renumber는 depth 기반이라 영향 없음)
   }
 }
@@ -234,7 +235,9 @@ export function precomputeGongmunList(
     // 참고 항목은 번호 없이 depth만 기록(fit 계획용), 비참고 항목만 순번 부여
     run.forEach((bi, k) => { if (isRef(run[k])) result.set(bi, { marker: "", depth: depths[k] }) })
     activeK.forEach((k, j) => {
-      const marker = numberer.next(activeDepths[j], suppress[j])
+      // 원고 번호("2."·리터럴 "다)")로 run 사이 문단을 지나도 잇는다 (v5 와 같은 규칙)
+      const b = blocks[run[k]]
+      const marker = numberer.next(activeDepths[j], suppress[j], b.ordered ? b.marker : undefined)
       result.set(run[k], { marker, depth: depths[k], indentVariant: variantOf(marker, depths[k]) })
     })
   }
