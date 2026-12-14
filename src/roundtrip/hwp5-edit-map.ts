@@ -4,7 +4,7 @@ import type { IRBlock, IRTable } from "../types.js"
 import { pageTextBlocks } from "./patcher.js"
 import { normForMatch, noScriptTags, removeNoteMarks, noteMarksOf } from "./markdown-units.js"
 import { stripCellTokens } from "./table-patch.js"
-import type { ScanPara5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
+import type { ScanCell5, ScanPara5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
 
 export interface ParaMapping5 {
   para?: ScanPara5
@@ -94,24 +94,26 @@ export function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[], ta
  * IR 표 블록 ↔ 스캔 표 매핑. flattenLayoutTables가 일부 표를 문단으로 해체하면
  * IR 표 수 < 바이너리 표 수가 되어 단순 서수 인덱싱이 밀린다(엉뚱한 표 수정 위험).
  * 문서 순서를 보존한 채 rows×cols 시그니처로 매칭하고, 같은 시그니처 표가 여러 개면
- * 셀 텍스트 정합 점수로 택일한다. 매핑 못 한 표는 누락(조회 시 skip → 안전).
+ * 셀 텍스트 정합 점수로 택일한다. 칸 글이 안 맞는 후보는 뺀다(tableTextFits). 매핑 못 한 표는 누락(조회 시 skip → 안전).
  */
 export function resolveTableMappings(blocks: IRBlock[], scanTables: ScanTable5[]): Map<number, ScanTable5> {
   const result = new Map<number, ScanTable5>()
+  const textOf = new Map<ScanCell5, string[]>()
   let si = 0
   for (let i = 0; i < blocks.length; i++) {
     const table = blocks[i].table
     if (blocks[i].type !== "table" || !table) continue
+    const fits = tableTextFits(table, textOf)
     // IR 은 후행 빈 열을 자른다(#47 기본 계약) — 넘는 열이 모두 빈 칸인 더 넓은 스캔 표도 같은 줄의 후보. 잘린 열은 항상 뒤쪽이라
     // (행, 열) 좌표가 그대로다. 같은 크기 표를 먼저 찾으면 앞의 빈 열 잘린 짝을 건너뛰어 뒤 표들이 줄줄이 짝을 잃는다
     const cands: number[] = []
     for (let k = si; k < scanTables.length; k++) {
       const t = scanTables[k]
-      if (t.rows === table.rows && (t.cols === table.cols || (t.cols > table.cols && trailingColsEmpty(t, table.cols)))) cands.push(k)
+      if (t.rows === table.rows && (t.cols === table.cols || (t.cols > table.cols && trailingColsEmpty(t, table.cols))) && fits(t) !== "no") cands.push(k)
     }
     if (cands.length === 0) {
       for (let k = si; k < scanTables.length; k++) {
-        if (scanTables[k].rows === table.rows && scanTables[k].cols > table.cols) cands.push(k)
+        if (scanTables[k].rows === table.rows && scanTables[k].cols > table.cols && fits(scanTables[k]) === "text") cands.push(k)
       }
     }
     if (cands.length === 0) continue
@@ -135,6 +137,40 @@ function trailingColsEmpty(t: ScanTable5, from: number): boolean {
     if (Number(key.slice(key.indexOf(",") + 1)) >= from && normForMatch(cell.paras.map(p => p.rawText).join(" "))) return false
   }
   return true
+}
+
+/** 공백을 뺀 a 의 글자가 b 에 차례대로 모두 있는가 */
+function isSubsequence(a: string, b: string): boolean {
+  let at = -1
+  for (let i = 0; i < a.length; i++) if ((at = b.indexOf(a[i], at + 1)) < 0) return false
+  return true
+}
+
+/**
+ * IR 표와 스캔 표의 칸 글이 맞는가: "text" 맞는 칸 글이 있음, "bare" 견줄 글이 없음(개체만 든 칸·빈 표), "no" 다른 표. IR 칸 글은 레코드 글에
+ * 파서 표기(각주 번호·수식·중첩 표 글)를 더한 것이라 칸 문단마다 그 글자가 차례대로 들어 있으면 맞는 칸이다. 어긋난 칸(글이 안 들었거나,
+ * IR 에만 글이 있고 그 글을 낼 개체도 없는 칸)이 맞는 칸보다 많으면 다른 표다. 종전엔 크기만 같으면 짝지어, 최상위 목록에 짝이 없는 표(다른
+ * 표 안 제목 상자)가 뒤쪽 표를 차지하고 그 사이 표들의 짝을 잃거나 밀었다(코퍼스 HWP 1,580건 중 6건, 65차 리뷰)
+ */
+function tableTextFits(table: IRTable, textOf: Map<ScanCell5, string[]>): (t: ScanTable5) => "text" | "bare" | "no" {
+  const squeeze = (s: string): string => normForMatch(s).replace(/\s+/g, "")
+  const irText = new Map<string, string>()
+  return t => {
+    let hit = 0, miss = 0
+    for (const [key, cell] of t.cells) {
+      const comma = key.indexOf(",")
+      const irCell = table.cells[Number(key.slice(0, comma))]?.[Number(key.slice(comma + 1))]
+      if (!irCell) continue
+      let ir = irText.get(key)
+      if (ir === undefined) irText.set(key, (ir = squeeze(noScriptTags(stripCellTokens(irCell.text)))))
+      let own = textOf.get(cell)
+      if (!own) textOf.set(cell, (own = cell.paras.map(p => squeeze(p.rawText)).filter(Boolean)))
+      const whole = ir
+      if (own.length) own.every(x => isSubsequence(x, whole)) ? hit++ : miss++
+      else if (ir && !cell.tables.length && cell.paras.every(p => p.ctrlMask === 0)) miss++
+    }
+    return miss > hit ? "no" : hit ? "text" : "bare"
+  }
 }
 
 /** 앵커 셀 좌표가 겹치는 셀들의 정규화 텍스트 일치 개수 (표 디스앰비규에이션용) */
