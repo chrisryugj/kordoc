@@ -76,6 +76,7 @@ export function docInfo(o: { shapes?: Shape[]; numberings?: Numbering[]; section
     const d = Buffer.alloc(58)
     d.writeUInt32LE((((s.head ?? 0) << 23) | ((s.level ?? 0) << 25)) >>> 0, 0)
     d.writeUInt16LE(s.num ?? 0, 30)
+    d.writeUInt32LE(s.level ?? 0, 54) // 5.1 판부터 수준을 따로도 적는다(HWPX 변환이 읽는 자리)
     out.push(rec(0x19, 1, d))
   }
   return Buffer.concat(out)

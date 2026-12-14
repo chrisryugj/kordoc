@@ -509,7 +509,7 @@ describe("번호 포맷터 (rhwp format_number 포팅)", () => {
     const numbering = { levelFormats: ["", "", "", "", "", "", ""], numberFormats: [0, 0, 0, 0, 0, 0, 0], startNumbers: [1, 1, 1, 1, 1, 1, 1] }
     assert.equal(expandNumberingFormat("^  □", [1, 0, 0, 0, 0, 0, 0], numbering).trim(), "□")
     assert.equal(expandNumberingFormat("^-", [1, 0, 0, 0, 0, 0, 0], numbering), "-")
-    assert.equal(expandNumberingFormat("^N", [1, 0, 0, 0, 0, 0, 0], numbering), "^N") // 문자 앞은 근거 없음 — 그대로
+    assert.equal(expandNumberingFormat("^a", [1, 0, 0, 0, 0, 0, 0], numbering), "^a") // 문자 앞은 근거 없음 — 그대로(^n·^N 은 수준 경로)
   })
 })
 
