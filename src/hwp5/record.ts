@@ -516,6 +516,11 @@ const HANCOM_FOLDED_PUA_START = 0xa000
 const HANCOM_FOLDED_PUA_END = 0xa48c
 const HANCOM_FOLDED_PUA_SHIFT = 0xf0000 - 0xa000
 
+/** 접힌 한컴 기호 WCHAR 를 본디 코드로 편 글자. 접힘 영역 밖은 그대로 (파서와 HWPX 변환이 같이 쓴다) */
+export function unfoldHancomPua(ch: number): string {
+  return ch >= HANCOM_FOLDED_PUA_START && ch <= HANCOM_FOLDED_PUA_END ? String.fromCodePoint(ch + HANCOM_FOLDED_PUA_SHIFT) : String.fromCharCode(ch)
+}
+
 /** 확장 전용 컨트롤 문자 (CTRL_HEADER 자식 레코드 1개와 대응) — rhwp is_extended_only_ctrl_char */
 export function isExtendedOnlyCtrlChar(ch: number): boolean {
   return (ch >= 1 && ch <= 3) || (ch >= 11 && ch <= 12) || (ch >= 14 && ch <= 18) || (ch >= 21 && ch <= 23)
@@ -631,7 +636,7 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
           // 도 같은 자리를 F012B→"(인)" 으로 복원한다. 펴서 mapPuaText(pua.ts) 표에 넘기고, 매핑 없는
           // 코드는 종전 PUA-A 정책(sanitizeText 제거)을 따른다 (v4.12.2)
           if (ch >= HANCOM_FOLDED_PUA_START && ch <= HANCOM_FOLDED_PUA_END) {
-            result += String.fromCodePoint(ch + HANCOM_FOLDED_PUA_SHIFT)
+            result += unfoldHancomPua(ch)
             break
           }
           // UTF-16 surrogate pair 처리 (BMP 외 문자: 이모지, CJK 확장 등)
