@@ -381,10 +381,12 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
         const attr = ctrl.data.readUInt32LE(4)
         const type = attr & 0x0f
         const format = (attr >>> 4) & 0xff
+        // 쪽 번호(0)·전체 쪽수(6)는 조판 때 정해지는 값이라 저장값도 나온 차례도 그 쪽 번호가 아니다(편람 본문 "－346－"). HWPX
+        // (isRenderedAutoNum)처럼 글로 내지 않는다. 종전엔 차례대로 1, 2, 3 을 찍어 목차에 12쪽인 장의 머리말이 "제Ⅱ장 … 4" 였다
+        if (type === 0 || type === 6) return
         // 각주·미주·그림·표·수식 번호는 한/글이 저장해 둔 값(u16@8, HWPX hp:autoNum num 과 같은 값)을 쓴다 — 문서 차례로 세면 세는
-        // 경로를 타지 않는 앞 캡션만큼 모자랐다(tac-img-02 "<그림 5> 싱크홀 맵" 이 그림 3). 0 이면(저장 안 한 파일) 센다.
-        // 쪽 번호(0)는 조판 때 정해지는 값이라 저장값이 그 쪽 번호가 아니다(편람 본문 "－346－")
-        const stored = type !== 0 && ctrl.data.length >= 10 ? ctrl.data.readUInt16LE(8) : 0
+        // 경로를 타지 않는 앞 캡션만큼 모자랐다(tac-img-02 "<그림 5> 싱크홀 맵" 이 그림 3). 0 이면(저장 안 한 파일) 센다
+        const stored = ctrl.data.length >= 10 ? ctrl.data.readUInt16LE(8) : 0
         const num = stored || (ctx.doc.autoCounters.get(type) ?? 1)
         ctx.doc.autoCounters.set(type, num + 1)
         const prefix = ctrl.data.length >= 14 ? wcharAt(ctrl.data, 12) : ""
@@ -520,10 +522,16 @@ function applyNoteEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, a
   }
 }
 
+/** 쪽 번호 자리(atno 종류 0) 컨트롤인가 */
+const isPageNumberCtrl = (r: HwpRecord): boolean =>
+  r.tagId === TAG_CTRL_HEADER && r.data.length >= 8 && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ATNO && (r.data[4] & 0x0f) === 0
+
 /** 머리말('head')/꼬리말('foot') — 문서당 1회, 동일 텍스트 중복 제거 */
 function applyHeaderFooterEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, isHeader: boolean): void {
   const text = blocksPlainText(parseListHeaderParagraphs(ctrl, records, ctx), "\n")
   if (!text) return
+  // 쪽 번호와 장식뿐인 머리말·꼬리말("- 1 -" 에서 번호가 빠진 "- -")은 본문 정보가 아니다 (HWPX section-walker 와 같은 판정)
+  if (!/\p{L}/u.test(text) && records.slice(ctrl.childStart, ctrl.childEnd).some(isPageNumberCtrl)) return
   const key = (isHeader ? "h:" : "f:") + text
   if (ctx.doc.headerTexts.has(key)) return
   ctx.doc.headerTexts.add(key)
