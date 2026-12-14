@@ -847,6 +847,14 @@ describe("PPT 링크·표·메모 검토", () => {
     assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup([numbered, cell([10, 0, 20, 10], "옆")])] }])), [[[["준비물\na) 시약\nb) 장갑", 1, 1], ["옆", 1, 1]]]])
   })
 
+  it("메모가 붙은 제목의 쪽 번호 자리는 제목 블록처럼 슬라이드 번호로", async () => {
+    const title = shape({ ph: PT_TITLE, text: [TITLE, "1부 *"], after: [rec(0x0fd8, u32(3))] })
+    const r = await md([{ shapes: [title], tags: pp10Tags([comment({ text: "확인" })]) }])
+    // 이 픽스처의 DocumentAtom.firstSlideNumber 는 0
+    assert.equal(r.markdown.trim(), "## 1부 0")
+    assert.deepEqual(r.memos?.map(m => [m.anchor, m.blockIndex]), [["1부 0", 0]])
+  })
+
   it("슬라이드 그림을 못 읽어 슬라이드 목록 글만 낼 때도 링크를 낸다", async () => {
     const r = await md([{ shapes: [], noDrawing: true, outline: [[BODY, "참고 사이트", undefined, [interactive(1), textRange(3, 6)]]] }], undefined, { hyperlinks })
     assert.ok(r.markdown.includes("참고 [사이트](https://a.example/)"), r.markdown)

@@ -40,7 +40,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { autoNumCounter, notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
-import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
+import { locateMemoBlocks, memoBudget, MAX_MEMO_CHARS } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
@@ -139,6 +139,8 @@ interface Ctx {
   imageAlt?: boolean
   /** 이름이 Symbol 인 글꼴 번호(FontEntityAtom 의 recInstance) */
   symbolFonts: Set<number>
+  /** 지금까지 푼 슬라이드 메모 글자 수(메모 글 상한에 견준다) */
+  memoRead: number
   /** 문서의 바깥 링크:ExHyperlinkAtom 의 번호 → 살균한 주소 */
   hyperlinks?: Map<number, string>
 
@@ -883,14 +885,21 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
 function slideComments(ctx: Ctx, slideKids: PptRecord[], title: string): MemoNote[] {
   const tags = slideKids.find(r => r.type === RT_PROG_TAGS)
   const blob = tags ? progBlob(ctx, tags, "___PPT10") : undefined
-  if (!blob) return []
+  if (!blob || ctx.memoRead > MAX_MEMO_CHARS) return []
   const out: MemoNote[] = []
   for (const rec of recordsIn(ctx, blob)) {
     if (rec.type !== RT_COMMENT10) continue
     let author: string | undefined, text = "", createdAt: string | undefined
     for (const k of children(ctx.stream, rec, ctx.budget)) {
       if (k.type === RT_CSTRING && k.instance <= 1) {
-        const s = ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1)).replace(/\0[\s\S]*$/, "")
+        // 푼 메모 글(작성자 포함)은 문서 하나에 메모 글 상한까지: 겹친 슬라이드 레코드가 큰 메모 꼬리표 하나를 함께 가리키면 장마다 다시 풀었다
+        // (공백뿐인 100만 자 메모를 2,000장이 가리키는 2MB 파일이 2.8초). 실은 메모 예산이 글을 세지만, 버리는 공백 메모는 세지 않는다
+        ctx.memoRead += (k.end - k.start) >>> 1
+        if (ctx.memoRead > MAX_MEMO_CHARS) {
+          ctx.warnings.push({ code: "PARTIAL_PARSE", message: `PPT 메모 글이 문서 상한(${MAX_MEMO_CHARS.toLocaleString("en-US")}자)을 넘어 뒤 메모는 읽지 않았습니다` })
+          return out
+        }
+        const s =ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1)).replace(/\0[\s\S]*$/, "")
         if (k.instance === 0) author = s.trim() || undefined
         else text = s.replace(/\r\n?/g, "\n").trim()
       } else if (k.type === RT_COMMENT10_ATOM && k.end - k.start >= 20) {
@@ -905,10 +914,11 @@ function slideComments(ctx: Ctx, slideKids: PptRecord[], title: string): MemoNot
 }
 
 /** 슬라이드 제목(제목·가운데 제목 개체 틀)의 평문:문단은 공백으로 잇는다(PPTX 메모의 제목과 같은 꼴) */
-function slideTitle(shapes: Drawn[]): string {
+function slideTitle(shapes: Drawn[], slideNumber: string): string {
   for (const s of shapes) {
     if ("pib" in s || "cells" in s || (s.textType !== TX_TITLE && s.textType !== TX_CENTER_TITLE)) continue
-    return s.text.split("\r").map(l => l.replace(/\u0000/g, "").replace(/[\u0001-\u001f]/g, " ").trim()).filter(Boolean).join(" ")
+    // 쪽 번호·날짜 자리 표시 글자(markMetas)는 제목 블록처럼 슬라이드 번호·빈 글로: 그대로 두면 유니코드 비문자가 붙은 글에 남았다
+    return s.text.split(META_BLANK).join("").split(META_SLIDE_NUMBER).join(slideNumber).split("\r").map(l => l.replace(/\u0000/g, "").replace(/[\u0001-\u001f]/g, " ").trim()).filter(Boolean).join(" ")
   }
   return ""
 }
@@ -998,7 +1008,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
-  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set() }
+  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set(), memoRead: 0 }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
   let start = currentEditOffset(streamOf("Current User"))
@@ -1086,8 +1096,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     for (const p of body) if (p.autoNum && p.bullet === "unordered") p.bullet = "ordered"
     const text = notesBody(body)
     if (text) blocks.push({ type: "paragraph", text, quote: true, preserveWhitespace: true, pageNumber: page })
-    // 슬라이드 메모 — 본문에 섞지 않고 결과 memos 로(PPTX 와 같다). 블록 순번은 이 슬라이드 블록 안에서, 못 찾으면 슬라이드 첫 블록
-    const found = slideComments(ctx, kids, slideTitle(shapes))
+    // 슬라이드 메모: 본문에 섞지 않고 결과 memos 로(PPTX 와 같다). 블록 순번은 이 슬라이드 블록 안에서, 못 찾으면 슬라이드 첫 블록
+    const found = slideComments(ctx, kids, slideTitle(shapes, slideNumber))
     if (found.length) {
       for (const m of locateMemoBlocks(blocks.slice(first), found, warnings, memoBudgetLeft)) {
         if (m.blockIndex !== undefined) m.blockIndex += first
