@@ -248,21 +248,20 @@ function scrubSummaryInfo(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", r
 function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", where: RedactWhere, report: Report, track?: Track): boolean {
   let changed = false
   const mc = ctx.maskChar.charCodeAt(0)
-  // 꼴마다 앞 꼴에서 가린 뒤 다시 읽는다 (가린 글자는 마스크 문자라 다시 세지 않는다)
-  for (const view of trackViews(track)) {
-    const { text, pos } = decodeParaText(data, view)
+  // 모든 꼴을 가리기 전에 읽는다: 최종본에서 가린 뒤 고치기 전 글을 읽으면 "010-●●34-9012" 라 번호가 아니어서 지운 "34" 가 남았다
+  for (const { text, pos } of trackViews(track).map((view) => decodeParaText(data, view))) {
     const gaps: number[] = []
     pos.forEach((p, k) => { if (p < 0 && text[k] === " ") gaps.push(k) }) // 문단 끝 표지("\n")는 뺀다
     const found = findPii(text, ctx)
     // 강제 줄바꿈이 숫자 사이를 가른 번호 (이미 걸린 곳 안이면 같은 번호다)
     for (const h of brokenPii({ text, gaps }, "", ctx)) if (!found.some((o) => h.index >= o.index && h.index + h.length <= o.index + o.length)) found.push(h)
     for (const h of found) {
-      report(h.rule, h.masked, where)
-      if (mode !== "mask") continue
-      for (let k = 0; k < h.length; k++) {
+      let fresh = mode !== "mask" // 앞 꼴에서 이미 가린 번호는 다시 세지 않는다
+      if (mode === "mask") for (let k = 0; k < h.length; k++) {
         const p = pos[h.index + k]
-        if (p >= 0 && h.masked[k] !== text[h.index + k]) { data.writeUInt16LE(mc, p); changed = true }
+        if (p >= 0 && h.masked[k] !== text[h.index + k] && data.readUInt16LE(p) !== mc) { data.writeUInt16LE(mc, p); fresh = changed = true }
       }
+      if (fresh) report(h.rule, h.masked, where)
     }
   }
   return changed
@@ -278,48 +277,51 @@ const spans = (d: Buffer): { span: number; down: number } =>
 /**
  * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
  * 각 칸 레코드 글자 자리에 덮어쓴다(crossCellPii). 한 칸 안에서 줄이 바뀐 번호도 칸 문단을 이어 찾는다(brokenPii).
- * 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다
+ * 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다. views: 변경 추적 문서면 세 꼴(trackViews), 행마다 모두 읽은 뒤 가린다
  */
-function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check", report: Report, view: (data: Buffer) => TrackView): boolean {
+function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check", report: Report, views: ReadonlyArray<(data: Buffer) => TrackView>): boolean {
   let changed = false
   const mc = ctx.maskChar.charCodeAt(0)
   const rows = new Map<number, Hwp5TableScan["cells"]>()
   for (const c of t.cells) rows.set(c.row, [...(rows.get(c.row) ?? []), c])
-  const heads = headingTracker()
+  const heads = views.map(() => headingTracker())
   for (const [, cells] of [...rows].sort((a, b) => a[0] - b[0])) {
     cells.sort((a, b) => a.col - b.col)
-    const texts: string[] = []
-    const refs: Array<[Buffer, number] | null> = []
-    const starts: number[] = []
-    cells.forEach((c, i) => {
-      if (i) refs.push(null)
-      starts.push(refs.length)
-      let text = ""
-      c.paras.forEach((data, j) => {
-        if (j) { text += " "; refs.push(null) }
-        const d = decodeParaText(data, view(data))
-        let n = d.pos.length
-        while (n > 0 && d.pos[n - 1] < 0) n--  // 문단 끝 표지(0x0d → "\n")는 칸 글이 아니다
-        text += d.text.slice(0, n)
-        for (const p of d.pos.slice(0, n)) refs.push(p >= 0 ? [data, p] : null)
+    const passes = views.map((view, v) => {
+      const texts: string[] = []
+      const refs: Array<[Buffer, number] | null> = []
+      const starts: number[] = []
+      cells.forEach((c, i) => {
+        if (i) refs.push(null)
+        starts.push(refs.length)
+        let text = ""
+        c.paras.forEach((data, j) => {
+          if (j) { text += " "; refs.push(null) }
+          const d = decodeParaText(data, view(data))
+          let n = d.pos.length
+          while (n > 0 && d.pos[n - 1] < 0) n--  // 문단 끝 표지(0x0d → "\n")는 칸 글이 아니다
+          text += d.text.slice(0, n)
+          for (const p of d.pos.slice(0, n)) refs.push(p >= 0 ? [data, p] : null)
+        })
+        texts.push(text)
       })
-      texts.push(text)
+      const joined = texts.join(" ")
+      const header = heads[v](cells.map((c, i) => ({ col: c.col, span: c.span, down: c.down, text: texts[i] })))
+      const found = crossCellPii(texts.map((text, i) => ({ text, header: header[i] })), ctx)
+      texts.forEach((text, i) => {
+        const gaps: number[] = []
+        for (let k = 0; k < text.length; k++) if (refs[starts[i] + k] === null) gaps.push(k)
+        for (const h of brokenPii({ text, gaps, header: header[i] }, texts[i - 1] ?? "", ctx)) found.push({ ...h, index: h.index + starts[i] })
+      })
+      return { found, refs, joined }
     })
-    const joined = texts.join(" ")
-    const header = heads(cells.map((c, i) => ({ col: c.col, span: c.span, down: c.down, text: texts[i] })))
-    const found = crossCellPii(texts.map((text, i) => ({ text, header: header[i] })), ctx)
-    texts.forEach((text, i) => {
-      const gaps: number[] = []
-      for (let k = 0; k < text.length; k++) if (refs[starts[i] + k] === null) gaps.push(k)
-      for (const h of brokenPii({ text, gaps, header: header[i] }, texts[i - 1] ?? "", ctx)) found.push({ ...h, index: h.index + starts[i] })
-    })
-    for (const h of found) {
-      report(h.rule, h.masked, "table")
-      if (mode !== "mask") continue
-      for (let k = 0; k < h.length; k++) {
+    for (const { found, refs, joined } of passes) for (const h of found) {
+      let fresh = mode !== "mask"
+      if (mode === "mask") for (let k = 0; k < h.length; k++) {
         const r = refs[h.index + k]
-        if (r && h.masked[k] !== joined[h.index + k]) { r[0].writeUInt16LE(mc, r[1]); changed = true }
+        if (r && h.masked[k] !== joined[h.index + k] && r[0].readUInt16LE(r[1]) !== mc) { r[0].writeUInt16LE(mc, r[1]); fresh = changed = true }
       }
+      if (fresh) report(h.rule, h.masked, "table")
     }
   }
   return changed
@@ -336,10 +338,9 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
   const pop = (): void => {
     const t = ctrlStack.pop()?.table
     if (!t) return
-    if (scrubSplitCells(t, ctx, mode, report, (d) => ({ cuts: tracks.get(d.byteOffset)?.cuts }))) changed = true
-    if (tracks.size > 0) {
-      for (const drop of ["deleted", "inserted"] as const) if (scrubSplitCells(t, ctx, mode, report, (d) => ({ deleted: tracks.get(d.byteOffset)?.[drop] }))) changed = true
-    }
+    const views: Array<(d: Buffer) => TrackView> = [(d) => ({ cuts: tracks.get(d.byteOffset)?.cuts })]
+    if (tracks.size > 0) for (const drop of ["deleted", "inserted"] as const) views.push((d) => ({ deleted: tracks.get(d.byteOffset)?.[drop] }))
+    if (scrubSplitCells(t, ctx, mode, report, views)) changed = true
   }
   // 레코드를 모으지 않고 하나씩: 파서의 레코드 수 상한(readRecords)에 걸리지 않게. 종전엔 50만 번째 뒤 문단의 개인정보가
   // 가린 사본에 그대로 남고 잔존·미검사 보고도 없었다
