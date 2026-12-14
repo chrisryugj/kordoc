@@ -40,3 +40,14 @@ test("맨 앞 가로줄 사이 글은 머리말이 아니면 남긴다", () => {
   assert.ok(kinds("---\n공고문\n\n모집 기간: 2026. 12. 1.\n---\n본문\n").some(([, t]) => t === "공고문"))
   assert.ok(kinds("---\n일시: 12. 1.\n장소: 대강당\n---\n").some(([, t]) => t === "장소: 대강당"))
 })
+
+test("맨 앞 가로줄 사이가 제목·목록·들여 쓴 글뿐이면 머리말이 아니라 본문이다", () => {
+  for (const body of ["# 2026년 업무계획", "- 첫째 사항\n- 둘째 사항", "  안내 말씀", "Date: 2026\n# 제목"]) {
+    const got = kinds(`---\n${body}\n---\n\n본문\n`).map(([, t]) => t).join(" ")
+    for (const w of body.replace(/^(?:[-#]| )+/gm, "").split("\n")) assert.ok(got.includes(w.trim()), `${body}: ${got}`)
+  }
+})
+
+test("날짜 줄 아래 --- 는 가로줄", () => {
+  for (const d of ["2026. 12. 14.", "2026. 12. 14.(월)"]) assert.deepEqual(kinds(`# 보고서\n\n${d}\n---\n본문\n`), [["heading", "보고서"], ["paragraph", d], ["hr", ""], ["paragraph", "본문"]])
+})
