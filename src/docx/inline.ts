@@ -197,6 +197,10 @@ export function collectInline(
   let fieldStage: "instr" | "display" = "instr"
   let fieldInstr = ""
   let fieldDisplay = ""
+  // 지시부 안에 겹친 필드({ IF { MERGEFIELD 구분 } = "면제" … })의 깊이와, 첫 겹친 필드부터의 글. 화면에는 바깥 결과만 보이니 버린다
+  // (종전엔 안쪽 값이 본문에 나와 "귀하는 면제납부 대상이 아님 입니다." 가 됐다)
+  let nested = 0
+  let nestedText: string | null = null
   const flushField = () => {
     if (!fieldActive) return
     if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
@@ -207,6 +211,8 @@ export function collectInline(
     fieldStage = "instr"
     fieldInstr = ""
     fieldDisplay = ""
+    nested = 0
+    nestedText = null
   }
 
   // OMML 수식 — 문단 직속(sdt·ins·dir 펼침 포함) <m:oMath>/<m:oMathPara> 는 제자리에 (#104).
@@ -243,6 +249,7 @@ export function collectInline(
     if (matchesLocal(el, "fldSimple")) {
       const t = inlineRuns(el).map(r => extractRun(r).text).join("")
       if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
+      if (fieldActive && fieldStage === "instr") { nestedText = (nestedText ?? "") + t; continue }
       const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
       parts.push(url ? makeLink(t, url) : t)
       continue
@@ -252,12 +259,13 @@ export function collectInline(
       // fldChar 경계 처리
       for (const fc of getChildElements(el, "fldChar")) {
         const ty = getAttr(fc, "fldCharType")
-        if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr" }
-        else if (ty === "separate") { if (fieldActive) fieldStage = "display" }
-        else if (ty === "end") flushField()
+        if (ty === "begin" && fieldActive && fieldStage === "instr") { nested++; nestedText ??= "" }
+        else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr" }
+        else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
+        else if (ty === "end") { if (nested) nested--; else flushField() }
       }
       // instr 텍스트 누적 (필드 지시부)
-      if (fieldActive && fieldStage === "instr") {
+      if (fieldActive && fieldStage === "instr" && !nested) {
         for (const it of getChildElements(el, "instrText")) fieldInstr += it.textContent ?? ""
       }
 
@@ -280,13 +288,15 @@ export function collectInline(
 
       if (rr.text) {
         if (fieldActive && fieldStage === "display") fieldDisplay += rr.text
-        else if (fieldActive && fieldStage === "instr") { /* instrText로 처리됨 — 잔여 t 무시 */ }
+        else if (fieldActive && fieldStage === "instr") { if (nestedText !== null) nestedText += rr.text /* 그 밖은 instrText로 처리됨 — 잔여 t 무시 */ }
         else parts.push(rr.text)
       }
       continue
     }
   }
-  flushField() // 닫히지 않은 필드 방어
+  // 닫히지 않은 필드 방어. 이 문단에서 지시부가 끝나지 않았으면(깨진 필드) 겹친 필드부터의 글을 종전대로 남긴다
+  if (fieldActive && fieldStage === "instr" && nestedText) parts.push(nestedText)
+  flushField()
 
   // 더 깊이 든 수식(mc:AlternateContent·링크 안 등)은 제자리를 모르니 종전대로 문단 끝에 덧붙인다
   for (const om of collectOmmlRoots(p)) {
