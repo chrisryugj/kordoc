@@ -35,6 +35,7 @@ OPTION_NAMES: dict[str, str] = {
     "xlsx_percent": "xlsxPercent",
     "pptx_order": "pptxOrder",
     "charts": "charts",
+    "chart_images": "chartImages",
     "image_format": "imageFormat",
     "image_placement": "imagePlacement",
     "drop_blank_images": "dropBlankImages",
