@@ -5,7 +5,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
-import { inflateSync } from "node:zlib"
+import { deflateRawSync, inflateRawSync, inflateSync } from "node:zlib"
 import JSZip from "jszip"
 import { hwpxToHwp, markdownToHwpx, parse, redactMarkdown, redactText } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
@@ -275,5 +275,43 @@ describe("65차 6: 연도로 시작하는 관리번호는 계좌가 아니다", 
     assert.equal(masked(md), md)
     assert.equal(masked("계좌번호 2019-141-000212"), "계좌번호 ●●●●-●●●-000212")
     assert.equal(masked("110-234-567890"), "●●●-●●●-567890")
+  })
+})
+
+describe("65차 8: 문서 이력(DocHistory)이 든 HWP", () => {
+  const T = (s: string, cs: number): string => `<TEXT CharShape="${cs}"><CHAR>${s}</CHAR></TEXT>`
+  const u16 = (s: string): Buffer => Buffer.from(s, "utf16le")
+  const rec = (type: number, data: Buffer): Buffer => { const h = Buffer.alloc(5); h[0] = type; h.writeUInt32LE(data.length, 1); return Buffer.concat([h, data]) }
+  const cell = (c: number, s: string): string => `<CELL ColAddr="${c}" ColSpan="1" RowAddr="0" RowSpan="1"><PARALIST><P>${T(s, 0)}</P></PARALIST></CELL>`
+  const last = `<HWPML Version="2.5"><HEAD SecCnt="1"><DOCSUMMARY><AUTHOR>박지난</AUTHOR></DOCSUMMARY></HEAD><BODY><SECTION Id="0"><P>${T("성명: 김가온 연락처 010-", 0)}${T("2345", 1)}${T("-6789 주민등록번호 900101-", 0)}${T("1234568", 1)}</P>`
+    + `<P><TEXT><TABLE><ROW>${cell(0, "주민등록번호")}${cell(1, "850315")}${cell(2, "-")}${cell(3, "2002390")}</ROW></TABLE><CHAR/></TEXT></P></SECTION></BODY></HWPML>`
+  const diff = `<HMLDIFF><INSERT PATH="P[3]"><P>${T("성명: 이지운 주소: 서울특별시 광진구 자양로 117, 101동 1203호 연락처 010-9876-5432", 0)}</P></INSERT><UPDATE OLD="성명: 오하람 010-5555-6666" PATH="CHAR[1]"/></HMLDIFF>`
+  const doc = async (streams: Record<string, Buffer>): Promise<Uint8Array> => {
+    const cfb = CFB.parse(Buffer.from(await hwpxToHwp(await markdownToHwpx("본문 글") as ArrayBuffer)))
+    for (const [name, data] of Object.entries(streams)) CFB.utils.cfb_add(cfb, `/DocHistory/${name}`, deflateRawSync(data))
+    return new Uint8Array(CFB.write(cfb, { type: "buffer" }) as Buffer)
+  }
+  const stream = (d: Uint8Array, name: string): Buffer => inflateRawSync(Buffer.from(CFB.find(CFB.parse(Buffer.from(d)), `/DocHistory/${name}`).content))
+  const RULES: RedactRule[] = [...ROSTER_RULES, "address"]
+
+  for (const [what, wrap] of [["레코드", (type: number, s: string) => Buffer.concat([rec(0x10, Buffer.alloc(6)), rec(0x22, u16("최기록")), rec(type, u16(s)), rec(0x11, Buffer.alloc(0))])], ["글뿐인 스트림", (_: number, s: string) => u16(s)]] as const) {
+    it(`지난 판의 갈린 번호·이름·주소·작성자를 가린다 (${what})`, async () => {
+      const src = { HistoryLastDoc: wrap(0x31, last), VersionLog0: wrap(0x30, diff) }
+      const r = await redactDocument(await doc(src), { rules: RULES })
+      assert.deepEqual([r.residual, r.unscanned], [[], []])
+      for (const [name, data] of Object.entries(src)) {
+        const out = stream(r.data!, name)
+        assert.equal(out.length, data.length, "같은 길이")
+        const text = out.toString("latin1").replace(/\0/g, "") + out.toString("utf16le") + out.subarray(1, out.length - 1 + (out.length % 2)).toString("utf16le")
+        const flat = text.replace(/<[^>]*>/g, "")
+        for (const v of ["2345", "1234568", "2002390", "9876", "5555", "박지난", "김가온", "이지운", "자양로", "최기록", "오하람"]) assert.ok(!flat.includes(v) && !text.includes(v), `${name}: ${v}`)
+        assert.ok(text.includes("<P>"), "태그는 그대로")
+      }
+    })
+  }
+  it("읽지 못한 이력은 미검사로 알린다", async () => {
+    const r = await redactDocument(await doc({ HistoryLastDoc: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 200, 201]) }), { rules: RULES })
+    assert.equal(r.unscanned.length, 1)
+    assert.match(r.unscanned[0], /문서 이력/)
   })
 })

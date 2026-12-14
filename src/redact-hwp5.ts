@@ -6,7 +6,8 @@
  *   표 셀·글상자·숨은 설명 문단도 전부 PARA_TEXT 라 같은 경로다. 그 밖의 레코드(필드 명령 문자열·
  *   개체 설명문 등)는 UTF-16 문자열 조각 단위로 훑는다(서식 데이터 연결 경로는 건너뜀). 레코드 크기·
  *   nChars·글자모양 위치·LINE_SEG 는 그대로 — 길이가 같아 연쇄 갱신이 필요 없다
- * - DocInfo·Scripts·DocHistory 등 압축 스트림: 풀어서 문자열 조각 단위. 다시 압축할 때 한컴 꼬리
+ * - DocHistory(문서 이력): 지난 판의 HWPML 글을 문단 단위로 (redact-history.ts)
+ * - DocInfo·Scripts 등 압축 스트림: 풀어서 문자열 조각 단위. 다시 압축할 때 한컴 꼬리
  *   (CRC32+크기 8바이트)가 있던 스트림은 꼬리도 붙인다
  * - PrvText(첫 쪽 텍스트 캐시)·\x05HwpSummaryInformation(제목 = 흔히 본문 첫 줄, 작성자, 설명):
  *   UTF-16 문자열 조각 (+ VT_LPSTR 대비 1바이트 조각). PrvText 는 칸을 넘는 번호·잘린 끝 조각도(previewPii),
@@ -38,6 +39,7 @@ import {
 } from "./redact-scrub.js"
 import { crossCellPii, brokenPii } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
+import { scrubDocHistory } from "./redact-history.js"
 import type { RedactHit } from "./redact.js"
 import { KordocError } from "./utils.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
@@ -540,8 +542,11 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
       // 변경 추적 문서의 ViewText(지운 글까지 둔 사본, 한컴이 화면에 그리는 쪽)는 BodyText 와 같은 레코드 스트림이라 문단 단위로도
       // 본다. 조각 단위로만 보면 지운 글과 넣은 글이 붙은 번호, 컨트롤이 가른 번호를 못 찾았다
       const view = /^ViewText\/Section\d+$/.test(path) && (inflated !== null || !compressed) && scrubRecords(data, ctx, mode, report, false, track)
-      if (scrubRaw(data, ctx, mode, "other", report, path.startsWith("Scripts/")) || view) next = inflated ? recompress(data, tail) : data
-      if (path.startsWith("DocHistory/")) warnings.push(`문서 이력(${path})이 들어 있습니다 — 이전 판의 글자는 문자열 조각 단위로만 검사했습니다`)
+      // 문서 이력은 지난 판의 글 전체다: 문단 단위로 모든 규칙을 돌린 뒤 속성값 등을 조각 단위로 더 본다
+      const history = path.startsWith("DocHistory/") ? scrubDocHistory(data, ctx, mode, report) : null
+      const memo = history && ctx.rules.includes("name") && memoAuthor(data, ctx, mode, (h) => report(h.rule, h.masked, "field"))
+      if (scrubRaw(data, ctx, mode, "other", report, path.startsWith("Scripts/")) || view || history?.changed || memo) next = inflated ? recompress(data, tail) : data
+      if (history && !history.known) unscanned.push(`${part} (읽지 못한 문서 이력: 지난 판의 글이 남아 있을 수 있음)`)
     }
     if (next) replaced.set(path, next)
   }
