@@ -122,8 +122,9 @@ export function splitAcrossCells(item: TextItem, cells: ExtractedCell[]): TextIt
   })
 }
 
-/** 칸 경계가 글자 틈에서 이만큼(글자 크기 배) 벗어나도 그 틈을 지나는 것으로 본다 (괘선 굵기·반올림) */
-const EDGE_GAP_TOL = 0.1
+/** 칸 경계가 글자 틈에서 이만큼(글자 크기 배) 벗어나도 그 틈을 지나는 것으로 본다. 칸에 꽉 찬 오른쪽 정렬 금액은 왼 변을 1pt 남짓 넘는다
+ *  (ReportLab 55pt 칸의 "11,900,000"). 틈 양쪽 글의 가운데가 경계 양쪽에 있을 때만이다 */
+const EDGE_GAP_TOL = 0.35
 
 /**
  * 글자 틈을 지나는 칸 경계에서 조각을 가른다. 칸마다 글 상태를 감싸지 않는 제작기(BT … ET 만)의 촘촘한 표는 이웃 칸 글 사이가 0.6em 아래면 한
@@ -144,6 +145,8 @@ function cutAtCellEdges(item: TextItem, spanned: ExtractedCell[]): TextItem[] | 
     const l = Math.min(spanned[k - 1].bbox.x2, spanned[k].bbox.x1), r = Math.max(spanned[k - 1].bbox.x2, spanned[k].bbox.x1)
     let best = -1, bestD = tol
     for (let g = 0; g < at.length; g += 3) {
+      const before = item.x + ((g ? at[g - 1] : 0) + at[g + 1]) / 2, after = item.x + (at[g + 2] + (at[g + 4] ?? item.w)) / 2
+      if (before > r || after < l) continue
       const d = Math.max(item.x + at[g + 1] - r, l - (item.x + at[g + 2]), 0)
       if (d <= bestD) { if (d < bestD || best < 0) best = g; bestD = d }
     }
@@ -217,6 +220,9 @@ function keepWordsInOneCell(result: Map<ExtractedCell, TextItem[]>): void {
   // 시각 값도 같다("0:34"·"0:32" → "0:340:32", 생활시간 표)
   const value = /^[-+−]?[\d.,:]+%?$/
   const ocrValues = (a: TextItem, b: TextItem): boolean => a.fontName === "ocr" && b.fontName === "ocr" && value.test(a.text.trim()) && value.test(b.text.trim())
+  // 천 단위 쉼표나 소수점까지 갖춘 수 둘도 한 낱말이 아니다. 칸보다 넓은 금액이 왼 변을 넘어 옆 칸 금액과 닿으면 "111,111,110110,000,250" 이 됐다
+  const amount = /^[-−+△▲▽]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)%?$/
+  const amounts = (a: TextItem, b: TextItem): boolean => amount.test(a.text.trim()) && amount.test(b.text.trim())
   const all = [...owner.keys()].sort((a, b) => b.y - a.y || a.x - b.x)
   for (let i = 0; i < all.length;) {
     let j = i + 1
@@ -224,7 +230,7 @@ function keepWordsInOneCell(result: Map<ExtractedCell, TextItem[]>): void {
     const line = all.slice(i, j).sort((a, b) => a.x - b.x)
     for (let k = 0; k < line.length;) {
       let e = k + 1
-      while (e < line.length && !line[e].hasSpaceBefore && !separateMarker(line[e - 1], line[e]) && !ocrValues(line[e - 1], line[e])
+      while (e < line.length && !line[e].hasSpaceBefore && !separateMarker(line[e - 1], line[e]) && !ocrValues(line[e - 1], line[e]) && !amounts(line[e - 1], line[e])
         && line[e].x - (line[e - 1].x + line[e - 1].w) <= spaceGapThreshold((line[e].fontSize + line[e - 1].fontSize) / 2)) e++
       const word = line.slice(k, e)
       const width = new Map<ExtractedCell, number>()
@@ -354,7 +360,7 @@ export function cellTextToString(items: TextItem[], wrap?: { box: { x1: number; 
   const wide = lineEnds.slice(0, -1).map((a, i) => a.right - a.left + 1.5 * lineEnds[i + 1].firstCharW > inner)
   // 다음 줄 첫 글자를 이 줄에 붙였을 때 칸에 남는 폭
   const room = lineEnds.slice(0, -1).map((a, i) => wrap.box.x2 - wrap.box.x1 - (a.right - a.left) - lineEnds[i + 1].firstCharW)
-  // 이름표와 금액을 좌우 끝에 나눠 적은 줄이 잇달면 줄마다 따로 선 값이다 — 재원 이름표 "시"(시비)를 시각 단위로 보고 "국 200" / "시 400" 을
+  // 이름표와 금액을 좌우 끝에 나눠 적은 줄이 잇달면 줄마다 따로 선 값이다. 재원 이름표 "시"(시비)를 시각 단위로 보고 "국 200" / "시 400" 을
   // "국 200시 400" 으로 이었다(금천·속초 예산서)
   const split = merged.map(s => s.some((it, k) => k > 0 && it.x - (s[k - 1].x + s[k - 1].w) > 1.5 * it.fontSize) && /\d$/.test(s[s.length - 1].text))
   const labeled = split.slice(0, -1).map((v, i) => v && split[i + 1])
@@ -511,7 +517,7 @@ function wholeNumberPair(prev: string, curr: string): boolean {
 }
 
 /**
- * 글자마다 꺾인 좁은 칸의 한 수인가 — 좌우 여백을 1pt 로 쳐도 다음 글자가 못 들어가는 두 자리 줄이나 한컴 기본 여백(1.8mm)으로 못 들어가는 세 자리
+ * 글자마다 꺾인 좁은 칸의 한 수인가: 좌우 여백을 1pt 로 쳐도 다음 글자가 못 들어가는 두 자리 줄이나 한컴 기본 여백(1.8mm)으로 못 들어가는 세 자리
  * 줄 뒤에 한 자리만 넘어왔거나("25" / "0" / "만원" 석유사업법 과태료 21pt 칸 132곳, "105" / "0" 29pt 칸), 한 자리 줄만 늘어선 뒤 한글 한 글자 줄이 온다("2" / "0" / "1" / "9" / "계", 결산서 14pt 칸). 그 밖의 온전한 수 두 줄은
  * 폭으로 못 가른다: 가운데 맞춘 배점 "10" / "5" 는 칸 여백이 부풀어 꽉 찬 줄로 보여 "105" 가 됐고(도로교통법 별표 24), 이름표가 왼쪽에 있는 "구 640"
  * 은 줄 폭이 칸을 채워 다음 줄과 "구 6401,500" 이 됐다(금천 예산서 69쪽). 코퍼스 PDF 2,070개에서 이렇게 붙던 390곳 가운데 한 수는 이 두 꼴뿐이다
