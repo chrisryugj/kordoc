@@ -237,6 +237,7 @@ function joinParts(markdown: string, parts: ReadonlyArray<[number, number]>): { 
   parts.forEach(([a, b], i) => {
     if (i) { gaps.push(text.length); text += " "; at.push(-1) }
     const part = markdown.slice(a, b)
+    if (!/[*_~<\\]/.test(part)) { for (let k = a; k < b; k++) at.push(k); text += part; return }
     let from = 0
     const keep = (to: number): void => { for (let k = from; k < to; k++) at.push(a + k); text += part.slice(from, Math.max(from, to)) }
     for (const [s, e] of mdMarkerRanges(part)) { keep(s); from = Math.max(from, e) }

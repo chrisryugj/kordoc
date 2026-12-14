@@ -18,6 +18,9 @@ const ID_NOUN_RE = /(?:주민(?:등록)?(?:번호)?|외국인(?:등록)?번호|�
 const HEAD_NOUN_RE = /(?:번호|코드|금액|액|수량|개수|건수|일자|일시|날짜|기간|시간|부서|소속|기관|직위|직급|직책|[성명]명|이름|성함|주소|소재지|비고|구분|분류|내용|항목|단위|합계|소계|계|연번|순번|순위|no\.?|여부|사유|목적|제목|은행|예금주|담당자|서명|나이|연령|성별|금리|비율|율|과목|전자우편|이메일|e-?mail)$/i
 const HEAD_MAX = 30
 
+/** 글자(한글·영문)가 없는 칸은 머리가 아니다: 숫자뿐인 통계표에서 칸마다 아래 정규식을 돌리지 않는다 */
+const LETTER_RE = /[A-Za-z가-힣]/
+
 /** 칸 글이 값(다섯 자리 넘는 숫자 묶음·전자우편)을 담고 있나: 머리 칸이 아니다 */
 const VALUE_RE = /\d[\d\-.\s]{3,}\d|@/
 
@@ -26,10 +29,10 @@ const headParts = (text: string): string[] => text.replace(/\s+/g, "").split(/[(
 
 /** 번호 종류를 이름으로 가리키는 머리 칸인가 */
 export function isIdHead(text: string): boolean {
-  return text.length <= HEAD_MAX && !VALUE_RE.test(text) && headParts(text).some((p) => ID_NOUN_RE.test(p))
+  return text.length <= HEAD_MAX && LETTER_RE.test(text) && !VALUE_RE.test(text) && headParts(text).some((p) => ID_NOUN_RE.test(p))
 }
 const isPlainHead = (text: string): boolean =>
-  text.length <= HEAD_MAX && !VALUE_RE.test(text) && (NAME_HEADER_RE.test(text) || headParts(text).some((p) => HEAD_NOUN_RE.test(p)))
+  text.length <= HEAD_MAX && LETTER_RE.test(text) && !VALUE_RE.test(text) && (NAME_HEADER_RE.test(text) || headParts(text).some((p) => HEAD_NOUN_RE.test(p)))
 
 /**
  * 표를 위에서부터 한 행씩 넣으면 칸마다 머리 글을 낸다 (행 수에 비례).
@@ -41,21 +44,25 @@ const isPlainHead = (text: string): boolean =>
  * 첫 머리 행과 그 위는 undefined
  */
 export function headingTracker(): (row: readonly GridCell[]) => Array<string | undefined> {
+  /** 열 번호 → 머리 글과, 그 글이 종류를 말하는지(말하지 않으면 왼쪽 머리 칸을 찾는다) */
   const heads: string[] = []
+  const known: boolean[] = []
   let started = false
   let prevHeadRow = false
   let carried: Array<{ col: number; left: number; text: string }> = [] // 세로 병합으로 아래 행까지 내려오는 머리 칸
   return (row) => {
-    const texts = row.map((c) => c.text.replace(/\s+/g, " ").trim())
-    const filled = texts.filter(Boolean)
+    const texts = row.map((c) => (LETTER_RE.test(c.text) ? c.text.replace(/\s+/g, " ").trim() : c.text))
+    const filled = texts.filter((t) => t.trim() !== "")
     const ids = texts.map(isIdHead)
     const plain = texts.map((t, i) => ids[i] || isPlainHead(t))
+    let last = -1 // 왼쪽에서 가장 가까운 머리 칸
     const out = row.map((c, i): string | undefined => {
+      const near = last
+      if (plain[i]) last = i
       if (!started) return undefined
       const head = heads[c.col]
-      if (head !== undefined && (NAME_HEADER_RE.test(head) || isPlainHead(head) || isIdHead(head) || labelsIn(head).size > 0)) return head
-      let label: { col: number; text: string } | undefined
-      for (let k = i - 1; k >= 0 && !label; k--) if (plain[k]) label = { col: row[k].col, text: texts[k] }
+      if (known[c.col]) return head
+      let label = near >= 0 ? { col: row[near].col, text: texts[near] } : undefined
       for (const h of carried) if (h.col < c.col && (!label || h.col > label.col)) label = h
       return label && isIdHead(label.text) ? label.text : head
     })
@@ -67,12 +74,13 @@ export function headingTracker(): (row: readonly GridCell[]) => Array<string | u
       : filled.length > 1 || (filled.length === 1 && (width === 1 || row.some((c, i) => ids[i] || (plain[i] && c.span === 1))))
     for (let i = 0; i < row.length; i++) {
       const t = texts[i]
-      if (started && !ids[i] && !(heading && t)) continue
+      if (started && !ids[i] && !(heading && t.trim())) continue
       if (!heading && !ids[i]) continue
       for (let c = row[i].col; c < row[i].col + Math.min(row[i].span, 1000); c++) {
         const above = started && prevHeadRow ? heads[c] : undefined
         const join = above && !NAME_HEADER_RE.test(t) && labelsIn(t).size === 0 && labelsIn(above).size > 0 && (/번호$/.test(t) || !plain[i])
         heads[c] = join ? `${above} ${t}` : t
+        known[c] = join || plain[i] || labelsIn(t).size > 0
       }
     }
     if (heading) started = true
@@ -96,17 +104,20 @@ const BR_RE = /<br\s*\/?>/gi
 /** [a, b) 를 <br> 에서 나눈 조각 (양끝 공백 빼고. 빈 조각은 뺀다) */
 function brParts(md: string, a: number, b: number): Array<[number, number]> {
   const out: Array<[number, number]> = []
-  const add = (s: number, e: number): void => {
-    while (s < e && md[s] === " ") s++
-    while (e > s && md[e - 1] === " ") e--
-    if (s < e) out.push([s, e])
-  }
   let from = a
   const text = md.slice(a, b)
-  if (text.includes("<")) for (const m of text.matchAll(BR_RE)) { add(from, a + m.index); from = a + m.index + m[0].length }
-  add(from, b)
+  if (text.includes("<")) for (const m of text.matchAll(BR_RE)) { addPart(md, out, from, a + m.index); from = a + m.index + m[0].length }
+  addPart(md, out, from, b)
   return out
 }
+function addPart(md: string, out: Array<[number, number]>, s: number, e: number): void {
+  while (s < e && md[s] === " ") s++
+  while (e > s && md[e - 1] === " ") e--
+  if (s < e) out.push([s, e])
+}
+const COLSPAN_RE = /colspan="?(\d+)/i
+const ROWSPAN_RE = /rowspan="?(\d+)/i
+const spanOf = (attrs: string, re: RegExp): number => (attrs ? Math.min(1000, Math.max(1, Number(re.exec(attrs)?.[1] ?? 1))) : 1)
 
 /** 마크다운의 모든 표 행: GFM 줄("| a | b |", 구분 줄 제외)과 HTML <tr>(칸 안 표는 따로, 병합을 센 실제 열 번호로) */
 export function markdownTableRows(markdown: string): MdCell[][] {
@@ -151,8 +162,7 @@ export function markdownTableRows(markdown: string): MdCell[][] {
       t.row.forEach((c, k) => { c.header = heads[k] })
       if (t.row.length) rows.push(t.row)
     } else if (open) {
-      const num = (name: string): number => Math.min(1000, Math.max(1, Number(new RegExp(`${name}="?(\\d+)`, "i").exec(m[3])?.[1] ?? 1)))
-      const span = num("colspan"), down = num("rowspan")
+      const span = spanOf(m[3], COLSPAN_RE), down = spanOf(m[3], ROWSPAN_RE)
       while (t.busy[t.col] > 0) t.col++
       for (let c = t.col; c < t.col + span; c++) t.busy[c] = down
       t.cell = { parts: [] }
@@ -162,7 +172,9 @@ export function markdownTableRows(markdown: string): MdCell[][] {
       t.col += span
     } else if (t.cell) {
       close(t, at)
-      t.grid[t.grid.length - 1].text = t.cell.parts.map(([a, b]) => markdown.slice(a, b)).join(" ").replace(/<[^>]*>/g, " ")
+      const p = t.cell.parts
+      const text = p.length === 1 ? markdown.slice(p[0][0], p[0][1]) : p.map(([a, b]) => markdown.slice(a, b)).join(" ")
+      t.grid[t.grid.length - 1].text = text.includes("<") ? text.replace(/<[^>]*>/g, " ") : text
       t.cell = null
     }
   }

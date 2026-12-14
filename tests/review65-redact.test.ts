@@ -64,6 +64,12 @@ describe("65차 1: 명단 표의 열 머리 (제목 행·두 줄 머리·세로 
   it("왼쪽 칸 글에 다른 라벨(은행)이 있어도 열 머리가 말하는 번호를 가린다", () => {
     assert.ok(masked("| 은행 | 여권번호 |\n| --- | --- |\n| 국민은행 | M12345678 |").includes("M●●●●●●●●"))
   })
+  it("결재란: 직함 열 머리 아래 이름 (제목 행·병합이 있어도)", () => {
+    const md = table([`<tr><th colspan="2">대시민공개</th><th rowspan="2">결재</th><th>담당자</th><th>진압2팀장</th></tr>`, tr(["가온센터", "", "홍길동", "김영희"])])
+    const text = masked(md, ["name"])
+    assert.ok(text.includes("홍●●") && text.includes("김●●"), text)
+    assert.ok(text.includes("가온센터"))
+  })
   it("관리번호·금액 열은 그대로", () => {
     const md = table([`<tr><th colspan="3">등록 현황</th></tr>`, tr(["연번", "관리번호", "금액"]), tr(["1", "110234567890", "8503152002390"])])
     assert.equal(masked(md, ROSTER_RULES), md)

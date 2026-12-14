@@ -28,10 +28,11 @@ const BOX_RUN = 5
  */
 export function crossCellPii(row: ReadonlyArray<string | RowCell>, ctx: ScrubCtx): RedactHit[] {
   if (row.length < 2) return []
-  const numeric = ctx.rules.filter((r) => ROW_LABELS[r])
-  if (!numeric.length) return []
   const cells = row.map((c) => (typeof c === "string" ? c : c.text))
   const headers = row.map((c) => (typeof c === "string" ? undefined : c.header))
+  // 라벨이 행에도 열 머리에도 없는 종류는 찾아도 버린다: 숫자뿐인 통계표 행은 탐지를 돌리지 않는다
+  const numeric = ctx.rules.filter((r) => ROW_LABELS[r] && (cells.some((c) => ROW_LABELS[r]!.test(c)) || headers.some((h) => h && ROW_LABELS[r]!.test(h))))
+  if (!numeric.length) return []
   const starts: number[] = []
   let text = ""
   for (const c of cells) { if (starts.length) text += " "; starts.push(text.length); text += c }
