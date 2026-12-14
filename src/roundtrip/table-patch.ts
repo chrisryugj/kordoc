@@ -135,6 +135,24 @@ export function cellLineRestyled(b: { plain: string; segs: string[]; flags: numb
   return !!b && !!a && b.plain === a.plain && restyledKept(b, a, b.plain, a.plain)
 }
 
+/**
+ * 줄 수가 바뀐 칸 편집(restructureCellLines·stageCellLines)에서 못 옮긴 강조·첨자가 있는가. 남은 줄(같은 글)은 글자 모양이 그대로라 표지가 바뀌었으면
+ * 못 옮긴 것이다. 글을 고친 줄은 옛 줄의 글자 모양을 물려받는다: 없어진 옛 줄과 서식 꼴이 같으면 맞게 들어갔다. plainNew 는 새 줄을 평문으로 넣는
+ * 경로(HWP)라 짝 없는 강조 줄도 못 옮긴 것으로 본다
+ */
+export function cellLinesRestyled(before: ReturnType<typeof cellStyledLines>, after: ReturnType<typeof cellStyledLines>, plainNew: boolean): boolean {
+  const text = (l: { plain: string }): string => l.plain.trim()
+  const kept = new Set(after.map(text)), gone = before.filter(l => !kept.has(text(l)))
+  return after.some(a => {
+    const same = before.filter(b => text(b) === text(a))
+    if (same.length) return same.every(b => restyledKept(b, a, b.plain, a.plain))
+    if (!plainNew || !a.flags.some(Boolean)) return false
+    const k = gone.findIndex(b => b.flags.join() === a.flags.join() && !restyledKept(b, a, b.plain, a.plain))
+    if (k >= 0) gone.splice(k, 1)
+    return k < 0
+  })
+}
+
 export const STYLE_ONLY_SKIP = "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원"
 export const EMPHASIS_NOTE = "강조(굵게·밑줄 등) 추가·삭제는 미지원: 글만 적용, 원문 글자 모양 유지"
 
@@ -550,6 +568,7 @@ export function applyCellEdit(
     const st = cellStyledLines(after).map(trimStyled)
     const styles = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)) }
     const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, ctx.sectionSplices, normForMatch, styles)
+    if (done && cellLinesRestyled(cellStyledLines(before), st, false)) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
     if (done !== null) return done
   }
 

@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { HwpxSession, hwpxToHwp, markdownToHwpx, parse, patchHwp, patchHwpx } from "../src/index.js"
 
 const ab = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
-const SRC = "본문\n\n| 가 | 나 | 다 |\n| --- | --- | --- |\n| 30m2 이하 | 첫 줄<br>둘째 줄 |  |\n\n<table><tr><td colspan=\"2\">병합</td></tr><tr><td>면적 이하</td><td>40m2</td></tr></table>\n"
+const SRC = "본문\n\n| 가 | 나 | 다 |\n| --- | --- | --- |\n| 30m2 이하 | 첫 줄<br>둘째 줄 |  |\n| 라 | **가 제목** 글<br>나 글 | 마 |\n\n<table><tr><td colspan=\"2\">병합</td></tr><tr><td>면적 이하</td><td>40m2</td></tr></table>\n"
 
 const hwpx = new Uint8Array(await markdownToHwpx(SRC))
 for (const [name, doc, patch] of [["HWPX", hwpx, patchHwpx], ["HWP", await hwpxToHwp(hwpx), patchHwp]] as const) {
@@ -41,6 +41,22 @@ for (const [name, doc, patch] of [["HWPX", hwpx, patchHwpx], ["HWP", await hwpxT
       assert.equal(out, md.replace(from, got))
     })
   }
+  // 줄 수가 함께 바뀐 편집은 줄 단위 경로로 간다
+  for (const [to, got] of [["**가 제목** 글<br>나 **글**<br>새 줄", "**가 제목** 글<br>나 글<br>새 줄"], ["가 제목 글<br>나 글<br>새 줄", "**가 제목** 글<br>나 글<br>새 줄"]]) {
+    test(`${name}: 줄을 더하면서 남은 줄의 강조를 바꾸면 부분 적용으로 알린다 (${to})`, async () => {
+      const { r, md, out } = await run("**가 제목** 글<br>나 글", to)
+      assert.equal(r.applied, 1)
+      assert.ok(r.skipped.length === 1 && r.skipped[0].partial && /강조/.test(r.skipped[0].reason), JSON.stringify(r.skipped))
+      assert.equal(out, md.replace("**가 제목** 글<br>나 글", got))
+    })
+  }
+  test(`${name}: 줄을 더하거나 빼면서 굵은 줄의 글을 고친 편집은 그대로 들어가고 알리지 않는다`, async () => {
+    for (const to of ["**다 제목** 글<br>나 글<br>새 줄", "**가 제목** 글<br>나 글<br>새 줄", "**다 제목** 글"]) {
+      const { r, md, out } = await run("**가 제목** 글<br>나 글", to)
+      assert.equal(out, md.replace("**가 제목** 글<br>나 글", to))
+      assert.deepEqual(r.skipped, [], to)
+    }
+  })
   test(`${name}: 글만 고친 칸·빈칸 채우기·표기만 다른 칸은 알리지 않는다`, async () => {
     for (const [from, to] of [["30m2 이하", "31m2 이하"], ["첫 줄<br>둘째 줄", "첫 줄<br>둘째 행"], ["둘째 줄 |  |", "둘째 줄 | 새 글 |"], ["40m2", "41m2"], ["첫 줄<br>둘째 줄", "첫 줄<br/>둘째 줄"]]) {
       const { r, out, md } = await run(from, to)

@@ -10,7 +10,7 @@ import { stageCellLines } from "./hwp5-cell-lines.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
 import { alignUnits, normForMatch, sanitizeText, parseGfmTable, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
-import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
+import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
@@ -332,10 +332,7 @@ function patchGfmCells(
         if (b.every(l => l !== null) && a.every(l => l !== null && !l.includes("\n") && sanitizeText(l) === l)) {
           const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, b as string[], a as string[], cellSkip, ctx.keepLineseg)
           if (n !== null) {
-            // 줄 단위로 넣은 글은 평문이다: 원래 없던 꼴의 강조 줄이 있으면 알린다
-            const key = (l: { segs: string[]; flags: number[] }) => JSON.stringify([l.segs, l.flags])
-            const had = new Set(beforeStyled.map(key))
-            if (n && afterStyled.some(l => l.flags.some(Boolean) && !had.has(key(l)))) noteEmphasis()
+            if (n && cellLinesRestyled(beforeStyled, afterStyled, true)) noteEmphasis()
             applied += n
             continue
           }
