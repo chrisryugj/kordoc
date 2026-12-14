@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { createInterface } from "node:readline"
+import { on } from "node:events"
 import type { Writable } from "node:stream"
 import { z } from "zod"
 import type { FileType } from "../types.js"
 import { parserErrorCode, type JobErrorCode, type JobOptions } from "./types.js"
 import { processRss } from "./rss.js"
+import { readLines } from "../shared/read-lines.js"
 
 const fileType = z.enum({
   hwpx: "hwpx", hwp: "hwp", hwp3: "hwp3", hwpml: "hwpml", pdf: "pdf",
@@ -32,7 +33,7 @@ type WorkerConnection = {
   child: ChildProcess
   stdin: Writable
   closed: Promise<void>
-  lines: AsyncIterator<string>
+  lines: ReturnType<typeof readLines>
   lastId: number
   /** RSS 상한을 넘어 서버가 끈 워커 */
   overMemory: boolean
@@ -145,10 +146,11 @@ export class ParseWorker {
     }
     stdin.on("error", () => {})
     stderr.on("error", () => {})
-    const reader = createInterface({ input: stdout, crlfDelay: Infinity })
-    stdout.on("error", () => reader.close())
+    // 응답 한 줄은 \n 으로만 끝난다. 종전 node:readline 은 본문의 U+2028·U+2029 에서도 줄을 나눠, 그 글자가 든 문서가 늘 WORKER_FAILED 였다.
+    // stdout 을 바로 for await 로 읽지 않는다: 읽다 만 바이트가 남으면 끝난 워커의 close 가 오지 않아 closed 를 끝없이 기다린다
+    const chunks = on(stdout, "data", { close: ["end", "close"] } as { signal?: AbortSignal })
+    const lines = readLines((async function* () { for await (const [chunk] of chunks) yield chunk as Buffer })(), this.wireLimit)
     const closed = new Promise<void>(resolve => child.once("close", () => {
-      reader.close()
       if (this.connection?.child === child) this.connection = undefined
       resolve()
     }))
@@ -158,7 +160,7 @@ export class ParseWorker {
       if (bytes + (newline === -1 ? chunk.length : newline) > this.wireLimit) child.kill("SIGKILL")
       bytes = newline === -1 ? bytes + chunk.length : chunk.length - chunk.lastIndexOf(10) - 1
     })
-    const connection: WorkerConnection = { child, stdin, closed, lines: reader[Symbol.asyncIterator](), lastId: 0, overMemory: false, heapOom: false, stderrTail: "" }
+    const connection: WorkerConnection = { child, stdin, closed, lines, lastId: 0, overMemory: false, heapOom: false, stderrTail: "" }
     // 표준 오류는 버리고 힙 상한 초과 문구만 찾는다(그 뒤에 수 KB 의 스택이 찍힌다)
     stderr.setEncoding("utf8").on("data", (chunk: string) => {
       const text = connection.stderrTail + chunk
@@ -172,8 +174,8 @@ export class ParseWorker {
   private async exchange(connection: WorkerConnection, file: string, options: JobOptions): Promise<Outcome> {
     const next = async () => {
       const frame = await connection.lines.next()
-      if (frame.done || Buffer.byteLength(frame.value) > this.wireLimit) throw new Error("Invalid worker frame")
-      const value: unknown = JSON.parse(frame.value)
+      if (frame.done || frame.value.line === undefined) throw new Error("Invalid worker frame")
+      const value: unknown = JSON.parse(frame.value.line)
       return value
     }
 
