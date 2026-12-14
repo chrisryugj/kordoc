@@ -24,6 +24,7 @@ import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { blipEmbedId } from "../docx/xml.js"
+import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { mathSpan } from "../math-span.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
@@ -224,7 +225,10 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
       // 위·아래첨자 — a:rPr baseline(1/1000 %, 양수 위·음수 아래). 펴면 "10⁴" 가 "104" 로 값이 바뀐다 (DOCX·HWPX 와 같은 표지)
       const rPr = findChildByLocalName(child, "rPr")
       const baseline = Number(rPr ? getAttr(rPr, "baseline") ?? 0 : 0)
-      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(rawTextContent(t))), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
+      // 기호 글자(U+F0xx)의 글꼴은 a:sym, 없으면 a:latin
+      const font = rPr ? findChildByLocalName(rPr, "sym") ?? findChildByLocalName(rPr, "latin") : null
+      const raw = t ? rawTextContent(t) : ""
+      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(font && isSymbolFont(getAttr(font, "typeface")) ? symbolText(raw) : raw)), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
       const hl = rPr && links ? findChildByLocalName(rPr, "hlinkClick") : null
       const href = hl ? links!.get(getRelId(hl) ?? "") ?? null : null
       if (href !== linkHref) flush()

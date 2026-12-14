@@ -2,7 +2,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { bullet, cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, pp9Tags, prop9, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
+import { box, bullet, cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, pp9Tags, prop9, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
 
 async function read(file: ArrayBuffer, options?: Parameters<typeof parse>[1]) {
   const r = await parse(file, options)
@@ -89,5 +89,17 @@ describe("PPT 발표자 노트의 글머리·번호", () => {
     const note = shape({ data: [placeholder(0x0c), pp9Tags([prop9(null, [3, 5], null)])], box: text(NOTES, s, runs) })
     const r = await read(deck([{ shapes: [textBox("본문")], notes: [note] }]))
     assert.equal(r.markdown, "본문\n\n> 발표자 노트: 머리말 m<sup>2</sup>\n> \n> 5. 작성\n> 6. 제출\n>    - 붙임")
+  })
+})
+
+describe("PPT Symbol 글꼴 글자", () => {
+  it("글자 run 의 symbolFontRef(없으면 fontRef)가 Symbol 인 U+F0xx 는 Symbol 글꼴표로: 첨자와 함께 있어도", async () => {
+    const font = (index: number, name: string) => rec(0x0fb7, cat(utf16(name.padEnd(32, "\0")), u8(0, 0, 4, 0)), 0, index)
+    const environment = [box(0x07d5, [font(0, "맑은 고딕"), font(1, "Symbol"), font(2, "Wingdings")])]
+    const s = "pH \uf0a3 7 \uf06dm \uf0e0 \uf0b0"
+    const symbolRef = cat(u32(0x810000), u16(0, 1)), fontRef = cat(u32(0x10000), u16(1)), wingdings = cat(u32(0x800000), u16(2))
+    const runs = style(pf(s.length + 1), cf(3), cf(1, symbolRef), cf(3), cf(1, fontRef), cf(2), cf(1, wingdings), cf(1), cf(1, cat(u32(0x890000), u16(0, 1, 30))), cf(1))
+    const r = await read(deck([{ shapes: [textBox(s, runs)] }], { environment }))
+    assert.equal(r.markdown, "pH ≤ 7 μm → <sup>°</sup>")
   })
 })

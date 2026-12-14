@@ -42,3 +42,13 @@ describe("PPTX 자동 번호 세기", () => {
     assert.match(await markdown(await pptx(slide(table))), /\| 신청 \| 3\. 작성<br>4\. 제출<br>붙임 \|/)
   })
 })
+
+describe("PPTX Symbol 글꼴 글자", () => {
+  it("a:sym(없으면 a:latin)이 Symbol 인 U+F0xx 는 Symbol 글꼴표로, 다른 글꼴은 종전대로 Wingdings 로", async () => {
+    const run = (text: string, font = "") => `<a:r><a:rPr>${font}</a:rPr><a:t>${text}</a:t></a:r>`
+    const symbol = '<a:latin typeface="맑은 고딕"/><a:sym typeface="Symbol" pitchFamily="18"/>'
+    const body = run("pH ") + run("\uf0a3", symbol) + run(" 7, 25") + run("\uf0b0C \uf0b1", symbol) + run(" 2, ") + run("\uf06d", '<a:latin typeface="Symbol"/>')
+      + run("m, ") + run("\uf0b3", symbol) + run(" 95% ") + run("\uf0e0", '<a:sym typeface="Wingdings"/>') + run(" ") + run("\uf0fc")
+    assert.equal(await markdown(await pptx(slide(shape(2, `<a:p>${body}</a:p>`)))), "pH ≤ 7, 25°C ± 2, μm, ≥ 95% → ✔")
+  })
+})

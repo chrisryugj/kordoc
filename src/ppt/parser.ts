@@ -18,6 +18,7 @@
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
  * 쪽 번호·날짜·바닥글: 개체 틀은 PlaceholderAtom 이나 RoundTripHFPlaceholder12Atom 으로 알아보고, 글 속 자리("*")는 쪽 번호면 슬라이드 번호, 그 밖은 빈 글.
  * 첨자: 글자 run 의 position(기준선 위치, 양수 위·음수 아래) → <sup>·<sub> (scriptTags 로 끈다).
+ * Symbol 글꼴: 글자 run 의 symbolFontRef(없으면 fontRef) → FontCollection 이름이 Symbol 이면 U+F0xx 를 Symbol 글꼴표로.
  * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
  * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
@@ -30,6 +31,7 @@ import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, Pars
 import { KordocError } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
+import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
@@ -40,7 +42,7 @@ import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
-  RT_DOCUMENT_ATOM, RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM, RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM,
+  RT_DOCUMENT_ATOM, RT_FONT_COLLECTION, RT_FONT_ENTITY_ATOM, RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM, RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
@@ -86,14 +88,14 @@ interface ShapeText { textType: number; placement: number | undefined; text: str
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
 type Drawn = ShapeText | { pib: number; description?: string }
 
-/** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호·첨자 범위. bullet 이 undefined 면 물려받는다 */
-interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; scripts?: ScriptSpan[] }
+/** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호·첨자와 Symbol 글꼴 범위. bullet 이 undefined 면 물려받는다 */
+interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; spans?: CharSpan[] }
 
-/** 문단 안 첨자 글의 글자 범위(문단 첫 글자부터) */
-interface ScriptSpan { from: number; to: number; kind: ScriptKind }
+/** 문단 안 첨자·Symbol 글꼴 글의 글자 범위(문단 첫 글자부터) */
+interface CharSpan { from: number; to: number; script?: ScriptKind; symbol?: boolean }
 
-/** 글자 run 하나(모양이 같은 이웃 run 은 이어 붙인 것): 글 처음부터 센 범위, fontStyle.pp9rt, 첨자 */
-interface CharRun { start: number; end: number; rt: number; script?: ScriptKind }
+/** 글자 run 하나(모양이 같은 이웃 run 은 이어 붙인 것): 글 처음부터 센 범위, fontStyle.pp9rt, 첨자, Symbol 글꼴 */
+interface CharRun { start: number; end: number; rt: number; script?: ScriptKind; symbol?: boolean }
 
 /** 자동 번호: 체계 이름(PPTX a:buAutoNum@type 과 같은 이름, autoNumLabel 이 읽는다)·시작 번호 */
 interface AutoNumber { scheme: string; startAt: number }
@@ -121,6 +123,8 @@ interface Ctx {
   warnings: ParseWarning[]
   /** 그림 설명을 읽을지(ParseOptions.imageAlt) */
   imageAlt?: boolean
+  /** 이름이 Symbol 인 글꼴 번호(FontEntityAtom 의 recInstance) */
+  symbolFonts: Set<number>
 }
 
 // ─── 글 ────────────────────────────────────────────────
@@ -144,7 +148,7 @@ function markMetas(ctx: Ctx, text: string, metas: PptRecord[] | undefined): stri
 }
 
 /** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백. IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub>.
- *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다. 쪽 번호 자리는 slideNumber 로 */
+ *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자·Symbol 글꼴: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다. 쪽 번호 자리는 slideNumber 로 */
 function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: string): Para[] {
   const out: Para[] = []
   const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/[\u0000\ufdd0]/g, "").replace(/\ufdd1/g, slideNumber).replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
@@ -152,8 +156,9 @@ function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: 
     const style = styles?.[i]
     let joined = ""
     let at = 0
-    for (const s of style?.scripts ?? []) {
-      joined += piece(line.slice(at, s.from)) + wrapScript(piece(line.slice(s.from, s.to)), s.kind)
+    for (const s of style?.spans ?? []) {
+      const own = line.slice(s.from, s.to)
+      joined += piece(line.slice(at, s.from)) + wrapScript(piece(s.symbol ? symbolText(own) : own), s.script)
       at = s.to
     }
     const clean = tidyScriptTags((joined + piece(line.slice(at))).replace(/\s+/g, " ").trim())
@@ -191,19 +196,23 @@ function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: bool
   return at <= end ? { at, bullet } : null
 }
 
-/** TextCFException 하나: 다음 오프셋과 fontStyle 의 pp9rt(10~13비트, 2.9.16)·기준선 위치 position(맨 끝 필드). 넘치면 null.
+/** TextCFException 하나: 다음 오프셋과 fontStyle 의 pp9rt(10~13비트, 2.9.16)·기호 글자의 글꼴(symbolFontRef, 없으면 fontRef)·
+ *  기준선 위치 position(맨 끝 필드). 넘치면 null.
  *  마스터 양식은 수준마다 pf 뒤에 cf 가 붙는다 */
-function readCf(b: Buffer, at: number, end: number): { at: number; rt: number; position: number } | null {
+function readCf(b: Buffer, at: number, end: number): { at: number; rt: number; font?: number; position: number } | null {
   if (at + 4 > end) return null
   const m = b.readUInt32LE(at)
   const rt = m & 0x3cb7 && at + 6 <= end ? (b.readUInt16LE(at + 4) >>> 10) & 0xf : 0
   // fontStyle(bold·italic·underline·shadow·fehint·kumi·emboss·fHasStyle)·fontRef·oldEAFontRef·ansiFontRef·symbolFontRef·fontSize·color(4)·position
-  at += 4 + (m & 0x3cb7 ? 2 : 0) + (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) + (m & 0x800000 ? 2 : 0)
+  at += 4 + (m & 0x3cb7 ? 2 : 0)
+  const fontAt = at + (m & 0x800000 ? (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) : 0)
+  const font = m & 0x810000 && fontAt + 2 <= end ? b.readUInt16LE(fontAt) : undefined
+  at += (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) + (m & 0x800000 ? 2 : 0)
     + (m & 0x20000 ? 2 : 0) + (m & 0x40000 ? 4 : 0) + (m & 0x80000 ? 2 : 0)
-  return at <= end ? { at, rt, position: m & 0x80000 ? b.readInt16LE(at - 2) : 0 } : null
+  return at <= end ? { at, rt, font, position: m & 0x80000 ? b.readInt16LE(at - 2) : 0 } : null
 }
 
-/** StyleTextPropAtom 의 문단 run(rgTextPFRun) → CR 로 나눈 문단마다 수준·글머리(문단은 첫 글자가 든 run 을 따른다)·첨자 범위.
+/** StyleTextPropAtom 의 문단 run(rgTextPFRun) → CR 로 나눈 문단마다 수준·글머리(문단은 첫 글자가 든 run 을 따른다)·첨자와 Symbol 글꼴 범위.
  *  text 는 NUL 을 지우기 전 글:run 의 글자 수와 맞춘다. 끝 문단 뒤 보이지 않는 문단 끝 한 글자까지 run 이 덮는다 */
 function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): ParaStyle[] {
   const b = ctx.stream
@@ -219,8 +228,8 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     pos += count
     at = pf.at
   }
-  // 자동 번호·첨자:문단 run 이 글을 다 덮었을 때만 그 뒤 글자 run 을 믿는다
-  const chars = pos >= total ? charRuns(b, at, rec.end, total) : []
+  // 자동 번호·첨자·글꼴:문단 run 이 글을 다 덮었을 때만 그 뒤 글자 run 을 믿는다
+  const chars = pos >= total ? charRuns(ctx, at, rec.end, total) : []
   const numbers = prop9 ? autoNumberRuns(ctx, chars, prop9) : []
   const out: ParaStyle[] = []
   let start = 0
@@ -232,17 +241,17 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     while (n < numbers.length && numbers[n].end <= start) n++
     const run = runs[r] && runs[r].start <= start ? runs[r] : undefined
     while (c < chars.length && chars[c].end <= start) c++
-    const scripts: ScriptSpan[] = []
+    const spans: CharSpan[] = []
     for (let k = c; k < chars.length && chars[k].start < start + line.length; k++) {
-      const { start: from, end: to, script } = chars[k]
-      if (script) scripts.push({ from: Math.max(0, from - start), to: Math.min(line.length, to - start), kind: script })
+      const { start: from, end: to, script, symbol } = chars[k]
+      if (script || symbol) spans.push({ from: Math.max(0, from - start), to: Math.min(line.length, to - start), script, symbol })
     }
     const num = numbers[n] && numbers[n].start <= start ? numbers[n].autoNum : undefined
     out.push({
       lvl: run ? run.lvl : 0,
       ...(run && run.bullet !== undefined ? { bullet: run.bullet } : {}),
       ...(num ? { autoNum: num } : {}),
-      ...(scripts.length ? { scripts } : {}),
+      ...(spans.length ? { spans } : {}),
     })
     start += line.length + 1
   }
@@ -250,7 +259,8 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
 }
 
 /** 글자 run(rgTextCFRun)들: 첨자는 position 의 부호(양수 위·음수 아래). 펴면 "10⁴" 가 "104" 로 값이 바뀐다 (PPTX a:rPr baseline 과 같은 표지) */
-function charRuns(b: Buffer, at: number, end: number, total: number): CharRun[] {
+function charRuns(ctx: Ctx, at: number, end: number, total: number): CharRun[] {
+  const b = ctx.stream
   const out: CharRun[] = []
   let pos = 0
   while (pos < total && at + 8 <= end) {
@@ -258,9 +268,10 @@ function charRuns(b: Buffer, at: number, end: number, total: number): CharRun[] 
     const cf = readCf(b, at + 4, end)
     if (!cf) break
     const script = cf.position > 0 ? "sup" : cf.position < 0 ? "sub" : undefined
+    const symbol = cf.font !== undefined && ctx.symbolFonts.has(cf.font)
     const last = out[out.length - 1]
-    if (last && last.rt === cf.rt && last.script === script) last.end = pos + count
-    else out.push({ start: pos, end: pos + count, rt: cf.rt, ...(script ? { script } : {}) })
+    if (last && last.rt === cf.rt && last.script === script && last.symbol === symbol) last.end = pos + count
+    else out.push({ start: pos, end: pos + count, rt: cf.rt, script, symbol })
     pos += count
     at = cf.at
   }
@@ -365,6 +376,16 @@ function outlineProps9(ctx: Ctx, doc: PptRecord): Map<string, PptRecord> {
         key = undefined
       }
     }
+  }
+  return out
+}
+
+/** 문서 글꼴 목록(DocumentTextInfoContainer → FontCollectionContainer)에서 이름(lfFaceName, UTF-16 32자)이 Symbol 인 번호 */
+function symbolFonts(ctx: Ctx, environment: PptRecord): Set<number> {
+  const out = new Set<number>()
+  const list = childOf(ctx.stream, environment, RT_FONT_COLLECTION, ctx.budget)
+  for (const rec of list ? children(ctx.stream, list, ctx.budget) : []) {
+    if (rec.type === RT_FONT_ENTITY_ATOM && isSymbolFont(dataOf(ctx.stream, rec).toString("utf16le", 0, 64).replace(/\0[\s\S]*$/, ""))) out.add(rec.instance)
   }
   return out
 }
@@ -735,7 +756,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
-  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true }
+  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set() }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
   let start = currentEditOffset(streamOf("Current User"))
@@ -754,13 +775,14 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const doc = persistRecord(ctx, persist, newest.docPersistIdRef, RT_DOCUMENT)
   if (!doc) throw new KordocError("PPT 문서 레코드(DocumentContainer)를 찾지 못해 복구할 수 없습니다")
   const lists = children(stream, doc, ctx.budget).filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
+  const environment = children(stream, doc, ctx.budget).find(r => r.type === RT_ENVIRONMENT)
+  if (environment) ctx.symbolFonts = symbolFonts(ctx, environment)
   const slideListRec = lists.find(r => r.instance === 0)
   const slides = slideListRec ? slideList(ctx, slideListRec, outlineProps9(ctx, doc)) : []
   if (slides.length > MAX_SLIDES) throw new KordocError(`PPT 슬라이드 수 초과: ${slides.length} (최대 ${MAX_SLIDES})`)
   const notes = notesBySlide(ctx, lists.find(r => r.instance === 2), persist)
   const masterListRec = lists.find(r => r.instance === 1)
   const masters = masterListRec ? masterList(ctx, masterListRec) : new Map<number, number>()
-  const environment = children(stream, doc, ctx.budget).find(r => r.type === RT_ENVIRONMENT)
   const docStyles = environment ? textStyles(ctx, environment) : undefined
   const masterCache = new Map<number, TextStyles | undefined>()
   // 그림: QR(qrCodes)은 images:false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, PPTX 와 같음)
