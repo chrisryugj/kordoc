@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
 import { parseChartFence, buildChartSpaceXml } from "../src/hwpx/chart-gen.js"
+import { loadRhwp } from "../src/hwpx/rhwp.js"
 import { validateHwpx } from "../src/validate.js"
 import { parse } from "../src/index.js"
 import { parseMarkdownToBlocks } from "../src/hwpx/md-runs.js"
@@ -139,6 +140,159 @@ describe("markdownToHwpx 차트 통합", () => {
     assert.equal(v.ok, true)
     const reparsed = await parse(buf)
     assert.equal(reparsed.success, true, "생성 문서 재파싱 성공")
+  })
+
+  it("차트 그림은 opt-in이고 쪽 범위와 그림 형식을 따른다", async () => {
+    const file = await markdownToHwpx(COLUMN_MD)
+    const baseline = await parse(file, { charts: true })
+    const rendered = await parse(file, { charts: true, chartImages: true, imageFormat: "webp", pages: [1] })
+    const noImages = await parse(file, { charts: true, chartImages: true, images: false })
+    const otherPage = await parse(file, { chartImages: true, pages: [2] })
+    assert.ok(baseline.success && rendered.success && noImages.success && otherPage.success)
+    assert.equal(baseline.images, undefined)
+    assert.equal(noImages.markdown, baseline.markdown)
+    assert.equal(otherPage.images, undefined)
+    const asset = rendered.images?.[0]
+    assert.ok(asset)
+    assert.match(asset.filename, /^image_chart_.*\.webp$/)
+    assert.equal(asset.mimeType, "image/webp")
+    assert.equal(Buffer.from(asset.data.subarray(8, 12)).toString(), "WEBP")
+    const link = `![image](${asset.filename})`
+    assert.ok(rendered.markdown.startsWith(baseline.markdown))
+    assert.ok(rendered.markdown.endsWith(link))
+    assert.ok(rendered.pages?.[0].markdown.endsWith(link))
+    assert.equal(rendered.blocks.at(-1)?.pageNumber, 1)
+  })
+
+  it("삭제된 표·직접 삭제·대체 표현의 차트만 빼고 동일 파트를 가리키는 차트는 그린다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(`${COLUMN_MD}\n| Nested |\n| --- |\n| Cell |\n\n${COLUMN_MD}`))
+    const file = zip.file("Contents/section0.xml")
+    assert.ok(file)
+    const section = await file.async("string")
+    const chart = section.match(/<hp:chart\b[\s\S]*?<\/hp:chart>/)?.[0]
+    const table = section.match(/<hp:tbl\b[\s\S]*?<\/hp:tbl>/)?.[0]
+    assert.ok(chart && table && table.includes("<hp:t>Cell</hp:t>"))
+    const deleted = (id: number, markup: string) => `<hp:ctrl><hp:deleteBegin Id="${id}" TcId="${id}"/></hp:ctrl>${markup}<hp:ctrl><hp:deleteEnd Id="${id}"/></hp:ctrl>`
+    const nested = table.replace("<hp:t>Cell</hp:t>", `<hp:t>Cell</hp:t>${chart}`)
+    const alternate = (primary: string) => `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/ooxmlchart">${primary}</hp:case><hp:default>${chart}</hp:default></hp:switch>`
+    const inRun = `${chart}${deleted(202, chart)}${deleted(203, alternate(chart))}${alternate(deleted(205, chart))}`
+    zip.file(file.name, section.replace(chart, inRun).replace(table, deleted(204, nested)))
+    const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { chartImages: true, charts: true })
+    assert.ok(result.success)
+    assert.doesNotMatch(result.markdown, /Nested|Cell/)
+    assert.deepEqual(result.images?.map(image => image.filename), ["image_chart_1_1.png", "image_chart_1_2.png"])
+  })
+
+  it("삭제된 차트 표를 대체 표현에서 되살리지 않고 살아있는 차트 표를 보존한다", async () => {
+    const source = `${COLUMN_MD.replace("예산", "삭제계열")}\n${COLUMN_MD.replace("예산", "유지계열")}`
+    const zip = await JSZip.loadAsync(await markdownToHwpx(source))
+    const file = zip.file("Contents/section0.xml")
+    assert.ok(file)
+    const section = await file.async("string")
+    const [hidden, live] = section.match(/<hp:chart\b[\s\S]*?<\/hp:chart>/g) ?? []
+    assert.ok(hidden && live)
+    const wrap = (chart: string, fallback = "") => `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/ooxmlchart">${chart}</hp:case><hp:default>${fallback}</hp:default></hp:switch>`
+    const deleted = (id: number, object: string) => `<hp:ctrl><hp:deleteBegin Id="${id}" TcId="${id}"/></hp:ctrl>${object}<hp:ctrl><hp:deleteEnd Id="${id}"/></hp:ctrl>`
+    const deletedSwitches = deleted(202, wrap(hidden)) + wrap(deleted(203, hidden)) +
+      wrap(deleted(204, `<hp:container>${hidden}</hp:container>`)) + wrap(wrap(deleted(207, hidden), hidden))
+    zip.file(file.name, section.replace(hidden, deletedSwitches).replace(live, wrap(wrap(live, live))))
+    const fileBytes = await zip.generateAsync({ type: "nodebuffer" })
+    for (const chartImages of [false, true]) {
+      const result = await parse(fileBytes, { charts: true, chartImages })
+      assert.ok(result.success)
+      assert.doesNotMatch(result.markdown, /삭제계열/)
+      assert.match(result.markdown, /유지계열/)
+      assert.equal(result.blocks.filter(block => block.type === "table").length, 1)
+      assert.equal(result.images?.length ?? 0, chartImages ? 1 : 0)
+    }
+  })
+
+  it("차트 case에서 삭제 범위가 끝나면 그 뒤 본문을 보존한다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(COLUMN_MD))
+    const file = zip.file("Contents/section0.xml")
+    assert.ok(file)
+    const section = await file.async("string")
+    const start = '<hp:ctrl><hp:deleteBegin Id="206" TcId="206"/></hp:ctrl>'
+    const end = '<hp:ctrl><hp:deleteEnd Id="206"/></hp:ctrl>'
+    zip.file(file.name, section.replace(/<hp:chart\b[\s\S]*?<\/hp:chart>/, chart =>
+      `${start}<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/ooxmlchart">${chart}${end}</hp:case><hp:default>${chart}</hp:default></hp:switch><hp:t>남는 본문</hp:t>`))
+    const bytes = await zip.generateAsync({ type: "nodebuffer" })
+    for (const options of [{}, { charts: true, chartImages: true }]) {
+      const result = await parse(bytes, options)
+      assert.ok(result.success)
+      assert.match(result.markdown, /남는 본문/)
+      assert.equal(result.blocks.some(block => block.type === "table" || block.type === "image"), false)
+    }
+  })
+
+  it("참조한 차트 파트가 없거나 XML이 손상되면 경고하고 본문과 다른 차트를 보존한다", async () => {
+    const source = await markdownToHwpx(`${COLUMN_MD}\n본문 유지\n\n${COLUMN_MD}`)
+    const opening = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>'
+    const closing = "</c:chart></c:chartSpace>"
+    for (const damaged of [undefined, opening, opening + closing, opening + "<c:plotArea/>" + closing,
+      opening + "<c:plotArea><c:barChart/></c:plotArea>" + closing]) {
+      const zip = await JSZip.loadAsync(source)
+      const part = "Chart/chart1.xml"
+      if (damaged === undefined) zip.remove(part)
+      else zip.file(part, damaged)
+      const input = await zip.generateAsync({ type: "nodebuffer" })
+      const result = await parse(input, { chartImages: true })
+      assert.ok(result.success)
+      assert.match(result.markdown, /본문 유지/)
+      assert.equal(result.images?.length, 1)
+      assert.deepEqual(result.warnings?.filter(warning => warning.code === "SKIPPED_IMAGE").map(warning => [warning.page, warning.message.includes(part)]), [[1, true]])
+      const regular = await parse(input, { images: false, chartImages: true })
+      assert.ok(regular.success)
+      assert.ok(!regular.warnings?.some(warning => warning.code === "SKIPPED_IMAGE"))
+    }
+  })
+
+  it("쓰이지 않는 차트 번호가 비어도 뒤 차트 그림을 내보낸다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(`${COLUMN_MD}\n${COLUMN_MD}`))
+    const file = zip.file("Contents/section0.xml")
+    assert.ok(file)
+    const section = await file.async("string")
+    zip.remove("Chart/chart1.xml")
+    zip.file(file.name, section.replace(/<hp:chart\b[\s\S]*?<\/hp:chart>/, ""))
+    const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { chartImages: true })
+    assert.ok(result.success)
+    assert.equal(result.images?.length, 1)
+    assert.ok(!result.warnings?.some(warning => warning.code === "SKIPPED_IMAGE"))
+  })
+
+  it("차트 그룹이나 계열이 OOXML 호환성 갈래에 있어도 그림을 내보낸다", async () => {
+    const source = await markdownToHwpx(COLUMN_MD)
+    const alternate = (xml: string) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c">${xml}</mc:Choice><mc:Fallback>${xml}</mc:Fallback></mc:AlternateContent>`
+    for (const tag of ["barChart", "ser"]) {
+      const zip = await JSZip.loadAsync(source)
+      const part = "Chart/chart1.xml"
+      const chart = await zip.file(part)!.async("string")
+      const xml = chart.replace(new RegExp(`<c:${tag}\\b[\\s\\S]*?<\\/c:${tag}>`, "g"), alternate)
+      assert.notEqual(xml, chart)
+      zip.file(part, xml)
+      const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { chartImages: true })
+      assert.ok(result.success)
+      assert.equal(result.images?.length, 1, tag)
+      assert.ok(!result.warnings?.some(warning => warning.code === "SKIPPED_IMAGE"), tag)
+    }
+  })
+
+  it("열기 암호로 보호한 HWPX의 차트도 올바른 암호로 내보낸다", async () => {
+    const rhwp = await loadRhwp()
+    assert.ok(rhwp)
+    const doc = new rhwp.HwpDocument(new Uint8Array(await markdownToHwpx(COLUMN_MD)))
+    const password = "chart-test"
+    let file: Buffer
+    try {
+      file = Buffer.from(doc.exportHwpxWithPassword(password))
+    } finally {
+      doc.free()
+    }
+    assert.equal((await parse(file, { chartImages: true })).success, false)
+    const result = await parse(file, { chartImages: true, password })
+    assert.ok(result.success)
+    assert.equal(result.images?.[0]?.mimeType, "image/png")
+    assert.match(result.markdown, /!\[image\]\(image_chart_.*\.png\)/)
   })
 })
 
