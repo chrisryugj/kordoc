@@ -26,7 +26,7 @@ function chartDestination(markdown: string): string {
   return match[1]
 }
 
-test("inline HWP chart JSON carries the same PNG in document and page Markdown", () => {
+test("inline HWP charts carry the same PNG in JSON, page Markdown and chunks", () => {
   const file = fileURLToPath(new URL("./fixtures/chart-hwp5/legacy-show.hwp", import.meta.url))
   const result = run([file, "--format", "json", "--inline-images", "--silent"])
   assert.equal(result.status, 0, result.stderr)
@@ -34,7 +34,10 @@ test("inline HWP chart JSON carries the same PNG in document and page Markdown",
   const chart = json.images[0]
   assert.equal(typeof chart.data, "string")
   assert.equal(Buffer.from(chart.data, "base64").toString("hex", 0, 8), "89504e470d0a1a0a")
-  for (const markdown of [json.markdown, json.pages[0].markdown]) {
+  const chunks = run([file, "--format", "chunks", "--inline-images", "--silent"])
+  assert.equal(chunks.status, 0, chunks.stderr)
+  const text = JSON.parse(chunks.stdout).map((chunk: { text: string }) => chunk.text).join("\n")
+  for (const markdown of [json.markdown, json.pages[0].markdown, text]) {
     assert.equal(chartDestination(markdown), `data:image/png;base64,${chart.data}`)
   }
 })

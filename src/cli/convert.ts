@@ -149,7 +149,7 @@ export async function convertFiles(
       // HWP5만 그림을 인라인한다. 청크는 IR에서 만들기 때문에 아래에서 직접 인라인한다.
       const hasImageRef = (md: string) => /(!\[image\]\(|<img\b[^>]*\bsrc=")image_/.test(md)
       const imagesInlined = opts.inlineImages && result.fileType === "hwp"
-        && !hasImageRef(result.markdown) && !result.pages?.some(page => hasImageRef(page.markdown))
+        && (opts.format === "chunks" || (!hasImageRef(result.markdown) && !result.pages?.some(page => hasImageRef(page.markdown))))
       // 그림을 파일로 저장하는 실행(--out-dir 또는 단일 파일 --output, 아래 saveImages)이면 이미지 참조 경로에 images/ 접두사 추가
       // (인라인 모드에선 이미지가 마크다운에 임베드되므로 건너뜀). 종전엔 --out-dir 만 봐서 -o 결과의 그림 링크가 전부 깨졌다(#94).
       // <img src> 는 병합/중첩 표 셀 경로(table/builder.ts) — 마크다운 문법과 함께 둘 다 바꿔야 참조가 안 깨진다
