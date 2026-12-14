@@ -46,7 +46,7 @@ import { lineBreakTextSplices } from "./line-break-edit.js"
 import { fallbackTextEdit, fallbackTableEdits, sectionParagraphs } from "./text-fallback.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
-import { createStructureEditor, pairTablesInGaps, charStyles } from "./structure-edit.js"
+import { createStructureEditor, dropPlacementNotes, pairTablesInGaps, charStyles } from "./structure-edit.js"
 import { takeImageSwaps } from "./image-swap.js"
 import { applyHwpxImageSwaps } from "./image-swap-hwpx.js"
 
@@ -171,7 +171,9 @@ export async function patchHwpx(
   const charBook = tableInsert && charPrBook(tableInsert.headerXml)
   const ctx: PatchCtx = { origBlocks, paraMap, scans, scanTables, obTableOrdinals, sectionSplices, skipped, tableInsert, structure: structural, borders, charBook,
     unitKeys: origUnits.map(u => (u.kind === "text" ? fallbackPlain(u.raw, origBlocks[u.blockIdx]).replace(/\s+/g, "") : "")), origUnits }
+  const ordered = structural ? pairTablesInGaps(pairs, origUnits, editedUnits) : pairs
   const struct = structural ? createStructureEditor({
+    keptUnits: new Set(ordered.flatMap(([oi, ei]) => (oi !== null && ei !== null ? [oi] : []))),
     origUnits, origBlocks, paraMap, scans, scanTables, obTableOrdinals, sectionSplices, skipped,
     inlineOf: oi => textUnitInline(origUnits[oi].raw, origBlocks[origUnits[oi].blockIdx]),
     tableXml: (edited, outerParaPrId) => newTableParagraph(edited, outerParaPrId, tableInsert, charBook),
@@ -179,7 +181,7 @@ export async function patchHwpx(
     book: charBook,
   }) : null
   let lastOi: number | null = null
-  for (const [oi, ei] of struct ? pairTablesInGaps(pairs, origUnits, editedUnits) : pairs) {
+  for (const [oi, ei] of ordered) {
     if (oi !== null && ei !== null) {
       lastOi = oi
       const orig = origUnits[oi]
@@ -257,6 +259,7 @@ export async function patchHwpx(
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
       verification = diffUnitLists(splitMarkdownUnits((await reparse(data)).markdown), editedUnits)
+      dropPlacementNotes(skipped, verification)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }

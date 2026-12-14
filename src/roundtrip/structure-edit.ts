@@ -11,7 +11,7 @@ import { scanSectionXml, findElementEnd, applySplices, buildParagraphSplices, ma
 import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flagsPerChar, EMPH_SCRIPT, EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, type InsertStyle } from "./inline-edit.js"
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
 import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
-import type { IRBlock, PatchSkip } from "../types.js"
+import type { DiffResult, IRBlock, PatchSkip } from "../types.js"
 
 const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarray>)/g
 
@@ -285,7 +285,7 @@ interface UnitLike { raw: string; kind: MdUnit["kind"]; blockIdx: number; fragme
 export interface StructureEnv {
   origUnits: UnitLike[]
   origBlocks: IRBlock[]
-  paraMap: Map<number, { para?: ScanParagraph; prefixStripped?: boolean; noteMarks?: string[] }>
+  paraMap: Map<number, { para?: ScanParagraph; prefixStripped?: boolean; noteMarks?: string[]; pageText?: "header" | "footer" }>
   scans: SectionScan[]
   scanTables: ScanTable[]
   obTableOrdinals: Map<number, number>
@@ -295,10 +295,32 @@ export interface StructureEnv {
   inlineOf: (oi: number) => string
   /** 새 표 문단 XML (문단→표 변환과 같은 빌더) — 못 만들면 사유 */
   tableXml: (edited: MdUnit, outerParaPrId: number) => string | { reason: string }
+  /** 편집본에 남은(짝지은) 원본 유닛 */
+  keptUnits: Set<number>
   /** 견본 복제의 강조 글자 모양 (header 를 못 읽으면 없음 — 견본 run 그대로) */
   chars?: CharStyles
   /** header 글자 모양 책: 새 글의 첨자·강조 조각을 그 비트의 글자 모양으로 (patcher PatchCtx.charBook) */
   book?: CloneStyle["book"]
+}
+
+/** 개체를 담은 문단의 글 바로 뒤(개체 블록 앞)에 넣은 새 문단이 그 개체 뒤에 들어갔을 때의 부분 적용 사유 (HWPX·HWP 공용) */
+export const newParaAfterObject = (what: "표" | "그림" | "글상자"): string =>
+  `블록 추가: ${what === "표" ? "표를" : `${what}${what === "그림" ? "을" : "를"}`} 띄운 문단의 글 뒤에 넣은 문단은 그 문단의 ${what} 뒤에 들어갑니다 (${what === "그림" ? "그림은" : `${what}는`} 앞 문단에 붙은 개체라 그 앞에 넣을 수 없음)`
+
+/** 앞뒤 원본 블록의 자리를 모두 몰라 더 앞 문단 뒤에 넣은 새 문단 */
+export const NEW_PARA_EARLY = "블록 추가: 앞 블록(링크 글·그림 등)의 원문 자리를 몰라 새 문단이 그보다 앞에 들어갔습니다"
+
+/** 강제 줄바꿈으로 여러 블록이 된 한 문단의 줄 사이에 넣은 새 문단 */
+export const NEW_PARA_IN_LINES = "블록 추가: 한 문단의 줄 사이에 넣은 문단은 그 문단 뒤에 들어갑니다"
+
+/**
+ * 새 문단 자리 알림을 거둔다: 패치본을 다시 읽은 글이 편집본과 똑같으면 자리가 맞다. 파서가 뒤로 미뤄 내는 떠 있는 그림은 같은 문단에 있어도 새
+ * 문단 뒤에 나온다(hwpctl_Action_Table)
+ */
+export function dropPlacementNotes(skipped: PatchSkip[], diff: DiffResult): void {
+  if (diff.stats.added || diff.stats.removed || diff.stats.modified) return
+  const notes = new Set([NEW_PARA_IN_LINES, NEW_PARA_EARLY, ...(["표", "그림", "글상자"] as const).map(newParaAfterObject)])
+  skipped.splice(0, skipped.length, ...skipped.filter(s => !notes.has(s.reason)))
 }
 
 const EMPH_MARKS = EMPH_BOLD | EMPH_ITALIC | EMPH_STRIKE | EMPH_UNDERLINE
@@ -348,6 +370,32 @@ export function createStructureEditor(env: StructureEnv) {
   const isRemoved = (sectionIndex: number, pos: number): boolean => removed[sectionIndex].some(r => pos >= r.start && pos < r.end)
   const touched = (sectionIndex: number, start: number, end: number): boolean =>
     env.sectionSplices[sectionIndex].some(s => s.start < end && s.end > start && !(s.start === s.end && (s.start === start || s.start === end)))
+
+  /**
+   * 최상위 문단마다 그 문단이 낸 마지막 원본 유닛(편집본에 남은 것)과 그 종류. 파서는 개체를 담은 문단의 글 뒤에 그 표·그림·글상자 블록을
+   * 내는데 새 문단은 최상위 문단 뒤에만 들어가므로, 글 바로 뒤에 넣은 문단은 개체 뒤에 온다. 그림 블록은 원본 자리를 몰라 바로 앞 유닛의
+   * 문단에 든 그림 수만큼만 그 문단 것으로 센다
+   */
+  let lastUnits: Map<string, { oi: number; what: "표" | "그림" | "글상자" }> | undefined
+  const lastUnitOf = (sectionIndex: number, start: number): { oi: number; what: "표" | "그림" | "글상자" } | undefined => {
+    if (!lastUnits) {
+      const map = (lastUnits = new Map())
+      let cur = "", pics = 0
+      env.origUnits.forEach((u, oi) => {
+        if (u.kind === "image") {
+          if (pics > 0) { pics--; if (env.keptUnits.has(oi)) map.set(cur, { oi, what: "그림" }) }
+          return
+        }
+        const top = topOf(oi)
+        const key = top ? `${top.sectionIndex}:${top.start}` : ""
+        if (key && key !== cur) pics = (env.scans[top!.sectionIndex].xml.slice(top!.start, top!.end).replace(/<(\w+:)?tbl\b[\s\S]*<\/\1tbl>/g, "").match(/<(?:\w+:)?pic\b/g)?.length ?? 0)
+        else if (!key) pics = 0
+        cur = key
+        if (key && env.keptUnits.has(oi)) map.set(key, { oi, what: env.origBlocks[u.blockIdx]?.type === "table" ? "표" : "글상자" })
+      })
+    }
+    return lastUnits.get(`${sectionIndex}:${start}`)
+  }
 
   // 서식을 빌려 줄 원본 문단: 홑문단(분절·각주·자동번호·강제 줄바꿈 없음)이고 그대로 복제해도 되는 최상위 본문 문단
   const donors: Donor[] = []
@@ -470,9 +518,21 @@ export function createStructureEditor(env: StructureEnv) {
       if (edited.kind === "html-table") return skip("병합표(HTML) 추가는 미지원 — GFM 표(| 헤더 | … |)로 쓰거나 원본 표를 고쳐 쓰세요", undefined, edited.raw)
       // 자리: 바로 앞 원본 유닛(위치를 아는 것)이 든 최상위 문단 뒤. 앞이 없으면 첫 원본 문단 앞(구역 정의 문단이면 불가)
       let at: { sectionIndex: number; pos: number; near: number } | undefined
+      let past: ReturnType<typeof lastUnitOf>, early = false
       for (let k = lastOi ?? -1; k >= 0 && !at; k--) {
         const top = topOf(k)
-        if (top) at = { sectionIndex: top.sectionIndex, pos: top.end, near: k + 0.5 }
+        if (!top) continue
+        at = { sectionIndex: top.sectionIndex, pos: top.end, near: k + 0.5 }
+        past = lastUnitOf(top.sectionIndex, top.start)
+        if (k === lastOi || past && past.oi >= lastOi!) break
+        // 바로 앞 유닛이 자리를 모르는 문단(링크·덧말 글 등)이면 더 앞 문단 뒤는 그 문단보다 앞이다. 다음 유닛이 든 문단 앞(문서 끝이면 마지막
+        // 문단 뒤)이 제자리다. 그것도 모르면 더 앞에 두고 알린다
+        const next = lastOi! + 1 < env.origUnits.length ? topOf(lastOi! + 1) : undefined
+        const tail = tops[tops.length - 1], end = tail[tail.length - 1]
+        past = undefined
+        if (next && (next.sectionIndex !== top.sectionIndex || next.start !== top.start)) at = { sectionIndex: next.sectionIndex, pos: next.start, near: lastOi! + 0.5 }
+        else if (lastOi! + 1 === env.origUnits.length && end && !env.paraMap.get(env.origUnits[lastOi!].blockIdx)?.pageText) at = { sectionIndex: tops.length - 1, pos: end.end, near: lastOi! + 0.5 }
+        else early = true
       }
       if (!at) {
         for (let k = 0; k < env.origUnits.length && !at; k++) {
@@ -503,6 +563,11 @@ export function createStructureEditor(env: StructureEnv) {
       }
       env.sectionSplices[at.sectionIndex].push({ start: at.pos, end: at.pos, replacement: fragment })
       mark(at.sectionIndex, at.pos)
+      if (early) env.skipped.push({ reason: NEW_PARA_EARLY, after: summarize(edited.raw), partial: true })
+      if (past && past.oi > lastOi!) {
+        const split = past.what === "글상자" && env.origUnits[past.oi].blockIdx === env.origUnits[lastOi!].blockIdx
+        env.skipped.push({ reason: split ? NEW_PARA_IN_LINES : newParaAfterObject(past.what), after: summarize(edited.raw), partial: true })
+      }
       return 1
     },
   }
