@@ -13,6 +13,7 @@ import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
+import { leadsWithDate } from "../shared/numbering.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
 
@@ -401,9 +402,9 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // 형제로 붕괴하는 것 방지, 2칸 그리드 입력의 depth는 종전과 동일 (v4.0.5)
     const listLine = line.replace(/^[\t ]+/, ws => ws.replace(/\t/g, "  "))
     const listHead = listLine.match(/^(\s*)([-*+]|\d+[.)]) (.+)$/)
-    // 날짜 줄("2026. 10. 20."·"2026. 10."·자리표시 "2026. ○. ○.")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 아웃라인이
-    // "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄)
-    const dateLine = !!listHead && /^(?:19|20)\d{2}\.$/.test(listHead[2]) && /^(?:\d{1,2}|○{1,2})\.(?=\s|$|[(（~∼])/.test(listHead[3])
+    // 연도로 시작하는 줄("2026. 10. 20."·"2026. ○. ○."·"2026. 하반기 채용")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 연도가
+    // 부호로 빠지고, 아웃라인이 "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄). 월·일 줄("12. 31.(목)까지")도 같다
+    const dateLine = !!listHead && (/^(?:19|20)\d{2}\.$/.test(listHead[2]) || leadsWithDate(`${listHead[2]} ${listHead[3]}`))
     const listMatch = dateLine ? null : listHead
     if (listMatch) {
       // 리스트 run이 끊겼으면(직전 블록이 리스트 아님) 스택 초기화 — 빈 줄은 run 유지

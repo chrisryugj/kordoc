@@ -14,6 +14,7 @@
 
 import { LINK_DEST, type MdBlock } from "./md-runs.js"
 import { stripChapterNumber } from "./gaejosik.js"
+import { leadsWithDate } from "../shared/numbering.js"
 
 export type OutlineNode =
   | { kind: "title"; text: string }
@@ -119,7 +120,8 @@ export function parseLeadingMarker(text: string, keepMarkers = false): { kind: "
   }
   const box = BOX_RE.exec(t) ?? BOX_TIGHT_RE.exec(t)
   if (box) return { kind: "box", depth: BOX_MARKERS[box[1]] ?? 3, marker: box[1], rest: t.slice(box[0].length).trim() }
-  const legal = LEGAL_RE.exec(t)
+  // "10. 28.(수) 14:00" 의 "10." 은 부호가 아니라 월이다
+  const legal = leadsWithDate(t) ? null : LEGAL_RE.exec(t)
   if (legal) return { kind: "legal", depth: legalMarkerDepth(legal[1]), marker: legal[1], rest: t.slice(legal[0].length).trim() }
   return { kind: null, depth: 0, marker: "", rest: t }
 }
