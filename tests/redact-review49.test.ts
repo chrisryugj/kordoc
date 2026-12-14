@@ -194,6 +194,19 @@ describe("R49-M2 HWP 5.x 변경 추적: 지운 글과 넣은 글이 붙은 번�
     assert.deepEqual(r.residual, [])
   })
 
+  it("번호 가운데를 고치면 최종본 번호만이 아니라 지운 조각(고치기 전 번호)도 가린다 (65차)", async () => {
+    // 네 자리를 통째로 고친 것은 경계를 끊은 글 "010- 1234 5678" 이 우연히 전화 모양이라 종전에도 걸렸다: 두 자리만 고친다
+    for (const [line, cut, add, want] of [["연락처 010-123456-9012 대표", "34", "56", "연락처 010-●●●●●●-9012 대표"], ["주민등록번호 900101-123443568 끝", "34", "43", "주민등록번호 900101-●●●●●●●●● 끝"],
+      ["메일 gildongsun@example.kr 끝", "dong", "sun", "메일 g●●●●●●●●●@example.kr 끝"], ["연락처 010-12345678-9012 대표", "1234", "5678", "연락처 010-●●●●●●●●-9012 대표"]]) {
+      const at = line.indexOf(cut + add), mid = at + cut.length
+      const doc = tracked({ "/BodyText/Section0": Buffer.concat([paragraph(0, [line]), rec(0x46, 1, Buffer.concat([range(at, mid, 0x11), range(mid, mid + add.length, 0x10)]))]) })
+      const r = await redactDocument(doc)
+      const data = hwp5Stream(r.data ?? doc, "/BodyText/Section0", true)
+      assert.ok(data.includes(Buffer.from(want, "utf16le")), line)
+      assert.deepEqual(r.residual, [])
+    }
+  })
+
   it("ViewText(한컴이 그리는 지운 글까지 둔 사본)도 문단 단위로 넣음·지움 경계를 끊어 가린다", async () => {
     const doc = tracked({
       "/BodyText/Section0": paragraph(0, ["연락처 1588-0000 대표"]),

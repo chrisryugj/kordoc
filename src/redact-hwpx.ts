@@ -24,10 +24,12 @@ import {
 } from "./roundtrip/source-map.js"
 import { patchZipEntries, crc32 } from "./roundtrip/zip-patch.js"
 import {
-  findPii, findLiterals, crossCellPii, previewPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
+  findPii, findLiterals, previewPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
+import { crossCellPii, brokenPii, type RowCell } from "./redact-cells.js"
+import { headingTracker } from "./redact-table.js"
 import { normalizeForDetect, type RedactHit } from "./redact.js"
 import { readZipEntry, utf8Text } from "./hwpx/parser-shared.js"
 
@@ -36,7 +38,14 @@ type Pos = [number, number] | null
 /** 글자별 XML 위치가 붙은 텍스트: pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null.
  *  pos 가 null 이면 글만 모은 것: 글자마다 위치 배열을 만들면 걸린 곳이 없는 문단·속성값(대부분)에도 글자 수만큼 배열을 지었다.
  *  걸린 곳이 있을 때만 같은 길로 위치까지 다시 모은다 */
-interface Mapped { text: string; pos: Pos[] | null }
+interface Mapped { text: string; pos: Pos[] | null; gaps?: number[] }
+
+/** 원문에 없는 가상 공백 하나 (탭·줄바꿈·문단 사이·변경 추적 경계). gaps 는 그 자리: 줄이 바뀐 번호를 이어 볼 때 쓴다 (brokenPii) */
+function addGap(out: Mapped): void {
+  (out.gaps ??= []).push(out.text.length)
+  out.text += " "
+  out.pos?.push(null)
+}
 
 /** 공백처럼 읽히는 인라인 요소 (파서도 공백으로 본다) */
 const WS_TAGS = new Set(["tab", "lineBreak", "br", "fwSpace", "hwSpace", "nbSpace"])
@@ -120,52 +129,86 @@ function appendRaw(xml: string, start: number, end: number, out: Mapped): void {
   }
 }
 
+/**
+ * 변경 추적 문단을 보는 꼴. 경계를 끊은 꼴(기본)은 지운 글과 넣은 글을 따로 가리지만 번호 가운데를 고친 곳("010-1[지움 234][넣음 567]8-9012")은
+ * 번호가 갈려 못 찾는다. final 은 지운 글을 뺀 최종본(파서가 내는 글), before 는 넣은 글을 뺀 고치기 전 글: 지운 글도 파일에 남아 있다.
+ * skip 은 지금 빼는 구간 안인가
+ */
+interface TrackView { view: "final" | "before"; skip: boolean }
+const TRACK_MARKS = new Set(["deleteBegin", "deleteEnd", "insertBegin", "insertEnd"])
+const TRACKED_RE = /<(?:\w+:)?(?:delete|insert)(?:Begin|End)\b/
+/** 변경 추적 표지 하나를 지나며 빼는 구간을 갱신 */
+function passMark(track: TrackView, name: string): void {
+  if (name === (track.view === "final" ? "deleteBegin" : "insertBegin")) track.skip = true
+  else if (name === (track.view === "final" ? "deleteEnd" : "insertEnd")) track.skip = false
+}
+
 const localName = (qname: string): string => qname.slice(qname.indexOf(":") + 1)
 
 /**
  * <hp:t> 콘텐츠(내부 태그 가능) → 글자별 위치. 공백류·변경 추적 등은 가상 공백, 형광펜·하이픈은 투명,
  * CDATA 는 글자 그대로, 주석·처리 지시는 글자가 아니라 투명 (안쪽 글자는 느슨한 검사가 따로 본다)
  */
-function appendTContent(xml: string, start: number, end: number, out: Mapped): void {
+function appendTContent(xml: string, start: number, end: number, out: Mapped, track?: TrackView): void {
   const tokRe = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<\/?([^\s/>!?]+)[^>]*>/g
   tokRe.lastIndex = start
   let cursor = start
   let m: RegExpExecArray | null
   while ((m = tokRe.exec(xml)) !== null && m.index < end) {
-    appendDecoded(xml, cursor, m.index, out)
-    if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
-    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) { out.text += " "; out.pos?.push(null) }
+    if (!track?.skip) appendDecoded(xml, cursor, m.index, out)
+    const name = m[2] === undefined ? "" : localName(m[2])
+    if (track && TRACK_MARKS.has(name)) { if (m[0][1] !== "/") passMark(track, name) }
+    else if (track?.skip) { /* 빼는 구간 안의 탭·CDATA */ }
+    else if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
+    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(name)) addGap(out)
     cursor = m.index + m[0].length
   }
-  appendDecoded(xml, cursor, end, out)
+  if (!track?.skip) appendDecoded(xml, cursor, end, out)
 }
 
 /** 같은 문단 두 t 조각 사이 원문에 글자를 끊는 요소(탭·줄바꿈·글자처럼 취급한 표·수식·변경 추적)가 있는가 */
-function gapSeparates(gap: string): boolean {
+function gapSeparates(gap: string, track?: TrackView): boolean {
   const tagRe = /<(\/?)([^\s/>!?]+)(?:"[^"]*"|'[^']*'|[^>"'])*>/g
   let m: RegExpExecArray | null
+  let cut = false
   while ((m = tagRe.exec(gap)) !== null) {
     const l = localName(m[2])
+    if (track) {
+      if (TRACK_MARKS.has(l)) { if (m[1] === "") passMark(track, l); continue }
+      if (track.skip) continue
+    }
     if (m[1] === "" && FLOW_OBJECTS.has(l) && !m[0].endsWith("/>")) {
-      if (l === "equation" || l === "footNote" || l === "endNote") return true
+      if (l === "equation" || l === "footNote" || l === "endNote") cut = true
       const end = findElementEnd(gap, m.index)
       if (end < 0) return true
       const pos = l === "tbl" ? /<(?:[\w]+:)?pos\b[^>]*>/.exec(gap.slice(m.index, end))?.[0] : undefined
-      if (pos && /\btreatAsChar="1"/.test(pos)) return true
+      if (pos && /\btreatAsChar="1"/.test(pos)) cut = true
+      if (cut && !track) return true
       tagRe.lastIndex = end // 개체 속(셀·글상자·각주 문단)은 건너뛴다
       continue
     }
-    if (GAP_SEPARATORS.has(l)) return true
+    if (GAP_SEPARATORS.has(l)) cut = true
+    if (cut && !track) return true // 추적 꼴은 끝까지 훑어 빼는 구간을 맞춘다
   }
-  return false
+  return cut
 }
 
-function paragraphText(xml: string, para: ScanParagraph, withPos = true): Mapped {
+/** 문단 시작부터 마지막 글까지의 원문 (변경 추적 표지를 찾을 범위) */
+const trackedSource = (xml: string, para: ScanParagraph): string => xml.slice(para.start, para.tRanges[para.tRanges.length - 1]?.contentEnd ?? para.start)
+
+function paragraphText(xml: string, para: ScanParagraph, withPos = true, view?: TrackView["view"]): Mapped {
   const out: Mapped = { text: "", pos: withPos ? [] : null }
   let prevEnd = -1
+  let track: TrackView | undefined
+  if (view) {
+    // 앞 문단에서 이어진 구간: 이 문단의 첫 표지가 끝 표지다
+    const first = new RegExp(`<(?:\\w+:)?${view === "final" ? "delete" : "insert"}(Begin|End)\\b`).exec(trackedSource(xml, para))
+    track = { view, skip: first?.[1] === "End" }
+    if (para.tRanges.length) gapSeparates(xml.slice(para.start, para.tRanges[0].contentStart), track)
+  }
   for (const t of para.tRanges) {
-    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) { out.text += " "; out.pos?.push(null) }
-    if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out)
+    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart), track)) addGap(out)
+    if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out, track)
     prevEnd = t.contentEnd
   }
   return out
@@ -264,7 +307,8 @@ function maskMapped(m: Mapped, ctx: ScrubCtx, onHit: (h: RedactHit) => void, spl
 function joinMapped(parts: Mapped[]): Mapped {
   const out: Mapped = { text: "", pos: parts.every((m) => m.pos) ? [] : null }
   parts.forEach((m, i) => {
-    if (i) { out.text += " "; out.pos?.push(null) }
+    if (i) addGap(out)
+    if (m.gaps) (out.gaps ??= []).push(...m.gaps.map((g) => g + out.text.length))
     out.text += m.text
     if (out.pos) for (const p of m.pos!) out.pos.push(p) // 글자마다 한 칸이라 긴 문단(약 12만 자)이면 펼침 인자가 스택을 넘는다
   })
@@ -272,36 +316,62 @@ function joinMapped(parts: Mapped[]): Mapped {
 }
 
 /**
- * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
- * 각 칸 글자 자리로 되돌려 가린다(crossCellPii). 칸 안에서 이미 가린 글자(문단 단위 splice)는 건너뛴다
+ * 문단 단위로는 안 보이는 번호: 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |", crossCellPii)와 한 칸·한 문단 안에서
+ * 줄이 바뀐 번호("900101-⏎1234568", brokenPii). 각 칸 글자 자리로 되돌려 가린다. 이미 가린 글자(문단 단위 splice)는 건너뛴다
  */
+/** 문단 단위 탐지 뒤에 한 번 더 볼 문단: 줄이 바뀐 번호(gaps), 변경 추적 문단의 최종본·고치기 전 글(view) */
+interface LoosePara { para: ScanParagraph; m: Mapped; view?: TrackView["view"] }
+
 function maskSplitCells(
-  xml: string, scan: ReturnType<typeof scanSectionXml>, ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
+  xml: string, scan: ReturnType<typeof scanSectionXml>, broken: readonly LoosePara[], ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
   report: (h: RedactHit, where: RedactWhere) => void, splices: SpliceEdit[] | null,
 ): void {
   const done = splices ? [...splices].sort((a, b) => a.start - b.start) : []
+  const added = new Set<number>()
   const covered = (at: number): boolean => {
+    if (added.has(at)) return true
     let lo = 0, hi = done.length - 1, k = -1
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (done[mid].start <= at) { k = mid; lo = mid + 1 } else hi = mid - 1 }
     return k >= 0 && at < done[k].end
   }
+  const apply = (found: RedactHit[], where: RedactWhere, withPos: () => Mapped): void => {
+    if (!found.length) return
+    const m = splices ? withPos() : null
+    for (const h of found) {
+      let fresh = !m
+      if (m && splices) for (let k = 0; k < h.length; k++) {
+        const p = m.pos![h.index + k]
+        if (!p || h.masked[k] === m.text[h.index + k] || covered(p[0])) continue
+        splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
+        added.add(p[0])
+        fresh = true
+      }
+      if (fresh) report(h, where)
+    }
+  }
+  const trackedParas = new Set<ScanParagraph>()
+  for (const { para, m, view } of broken) {
+    const where = paragraphWhere(para, ranges)
+    const withPos = (): Mapped => paragraphText(xml, para, true, view)
+    if (view) { trackedParas.add(para); apply(findPii(m.text, ctx), where, withPos) }
+    if (m.gaps && para.kind !== "cell") apply(brokenPii(m, "", ctx), where, withPos) // 칸 문단은 칸 단위로 본다
+  }
   for (const t of allTables(scan)) {
+    const heads = headingTracker()
     for (const row of t.rows) {
-      const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos))))
-      const cells = cellText(false)
-      const found = crossCellPii(cells.map((c) => c.text), ctx)
-      if (found.length) {
-        const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
-        const where = first ? paragraphWhere(first, ranges) : "table"
-        const m = splices ? joinMapped(cellText(true)) : null
-        for (const h of found) {
-          report(h, where)
-          if (!m || !splices) continue
-          for (let k = 0; k < h.length; k++) {
-            const p = m.pos![h.index + k]
-            if (p && h.masked[k] !== m.text[h.index + k] && !covered(p[0])) splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
-          }
-        }
+      const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
+      const where = first ? paragraphWhere(first, ranges) : "table"
+      let header: Array<string | undefined> | undefined
+      const views = trackedParas.size > 0 && row.some((c) => c.paragraphs.some((p) => trackedParas.has(p))) ? [undefined, "final", "before"] as const : [undefined]
+      for (const view of views) {
+        const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos, view))))
+        const texts = cellText(false)
+        header ??= heads(row.map((c, i) => ({ col: c.colAddr ?? i, span: c.colSpan, down: c.rowSpan, text: texts[i].text })))
+        const cells: RowCell[] = texts.map((m, i) => ({ text: m.text, gaps: m.gaps, header: header![i] }))
+        let mapped: Mapped[] | undefined
+        const withPos = (): Mapped[] => (mapped ??= cellText(true))
+        apply(crossCellPii(cells, ctx), where, () => joinMapped(withPos()))
+        cells.forEach((c, i) => apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]))
       }
     }
   }
@@ -428,13 +498,20 @@ function scrubXml(
   if (/<(?:[\w]+:)?p[\s>]/.test(xml) && /<(?:[\w]+:)?t[\s>/]/.test(xml)) {
     const scan = scanSectionXml(xml, 0)
     const ranges = containerRanges(xml)
+    const broken: LoosePara[] = []
+    const tracked = TRACKED_RE.test(xml)
     for (const para of allParagraphs(scan)) {
       for (const t of para.tRanges) owned.push([t.contentStart, t.contentEnd])
       const where = paragraphWhere(para, ranges)
-      maskMapped(paragraphText(xml, para, false), ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
+      const m = paragraphText(xml, para, false)
+      if (m.gaps && para.kind !== "cell") broken.push({ para, m })
+      if (tracked && TRACKED_RE.test(trackedSource(xml, para))) {
+        for (const view of ["final", "before"] as const) broken.push({ para, m: paragraphText(xml, para, false, view), view })
+      }
+      maskMapped(m, ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
     }
     owned.sort((a, b) => a[0] - b[0])
-    maskSplitCells(xml, scan, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
+    maskSplitCells(xml, scan, broken, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   }
   scrubLooseText(xml, owned, ctx, partWhere, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   if (!splices || splices.length === 0) return null
@@ -561,6 +638,7 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   const replacements = new Map<string, Uint8Array>()
   const encoder = new TextEncoder()
   const previews: string[] = []
+  const blanked: string[] = []
   const pictures: string[] = []
   const embedded: string[] = []
 
@@ -624,17 +702,19 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   }
 
   if (mode === "mask") {
+    if (unscanned.length > 0) warnings.push(`인코딩을 몰라 검사하지 못한 글자 엔트리: ${unscanned.join(", ")}`)
     if (hits.length > 0 || ctx.literals.length > 0) {
       for (const name of previews) {
-        const blank = blankPreviewImage(await readZipEntry(zip.file(name)!, "uint8array"))
-        if (blank) replacements.set(name, blank)
-        else warnings.push(`${name}: 형식을 몰라 미리보기 이미지를 지우지 못했습니다 — 첫 쪽 렌더에 PII 가 보일 수 있습니다`)
+        const img = await readZipEntry(zip.file(name)!, "uint8array")
+        if (img.length === 0) continue
+        const blank = blankPreviewImage(img)
+        if (blank) { replacements.set(name, blank); blanked.push(name) }
+        else unscanned.push(`${name} (형식을 몰라 지우지 못한 미리보기 이미지: 첫 쪽 그림에 PII 가 보일 수 있음)`)
       }
-      if (previews.length > 0) warnings.push(`미리보기 이미지(${previews.join(", ")})를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다`)
+      if (blanked.length > 0) warnings.push(`미리보기 이미지(${blanked.join(", ")})를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다`)
     }
     if (pictures.length > 0) warnings.push(`삽입 그림 ${pictures.length}개(${nameList(pictures)})는 화소 속 글자(스캔 문서 등)를 탐지하지 못합니다. JPEG·PNG 메타데이터(EXIF·XMP·주석·PNG 글 청크)만 검사했습니다`)
     if (embedded.length > 0) warnings.push(`삽입 개체 ${embedded.length}개(${nameList(embedded)} — OLE·EMF)는 가리지 못합니다 — 안의 글자에 PII 가 있으면 재검사 잔존으로 보고됩니다`)
-    if (unscanned.length > 0) warnings.push(`인코딩을 몰라 검사하지 못한 글자 엔트리: ${unscanned.join(", ")}`)
   }
 
   // ZIP 원시 바이트는 따로 훑지 않는다 — 엔트리는 전부 압축 해제본으로 봤고, 압축 데이터를 1바이트

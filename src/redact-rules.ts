@@ -216,7 +216,8 @@ function rrnLooseOk(x: Match): boolean {
 }
 const LONG_NO_RE = /(?<!\d)\d{12,}(?!\d)/g
 
-// 공통 경계 — 숫자·영문·@·하이픈에 붙은 번호(더 긴 코드의 일부)는 제외
+// 공통 경계 — 숫자·영문·@·하이픈에 붙은 번호(더 긴 코드의 일부)는 제외. 밑줄은 경계다: 기입란("연락처: ____010-…____")과 첨부 이름
+// ("동의서_홍길동_010-….pdf")이 그렇다. 밑줄로 영숫자와 이은 구분자 없는 번호(NCS "0212340201_20v1")는 detect 가 이름표 있을 때만 받는다
 const PHONE_PREFIX = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|60|50[2-8])"
 const PHONE_AREA = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|50[2-8])"
 /**
@@ -225,11 +226,17 @@ const PHONE_AREA = "0(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80|50[2-8])"
  */
 const PHONE_SEP = "(?: {0,2}- {0,2}| {1,3}|[.·/~])"
 /** 전화번호 끝 경계 — 영숫자·@·하이픈이 붙으면 더 긴 코드(예산과목 064-1100-1131-301-210) */
-const PHONE_END = "(?![\\w@-])"
+const PHONE_END = "(?![0-9A-Za-z@-])"
 
-/** 두 구분자 조합: 둘 다 없거나 둘 다 있고, 기호(온점·가운뎃점·빗금·물결)는 같은 기호끼리. 기호 구분이면 뒤 "기호+숫자"(더 긴 코드) 거부 */
-function phoneSepsOk(x: Match, s1: string, s2: string): boolean {
-  if ((s1 === "") !== (s2 === "")) return false
+/** 영문 전화 이름표에 바로 붙은 번호의 앞 경계 ("TEL02-450-1234", "H.P010-…") */
+const PHONE_LABEL_BEFORE = "(?<=(?<![A-Za-z])(?:[Tt]el|TEL|[Ff]ax|FAX|[Hh]\\.?[Pp]|[Mm]obile|[Pp]hone)\\.?)"
+
+/**
+ * 두 구분자 조합: 둘 다 없거나 둘 다 있고, 기호(온점·가운뎃점·빗금·물결)는 같은 기호끼리. 기호 구분이면 뒤 "기호+숫자"(더 긴 코드) 거부.
+ * 하나만 친 것("010-34567891", "010 45678912", "02-4501299")은 하이픈으로 나눈 휴대전화이거나 전화 이름표가 있을 때
+ */
+function phoneSepsOk(x: Match, s1: string, s2: string, mobile: boolean): boolean {
+  if ((s1 === "") !== (s2 === "")) return has(x, "phone") || (mobile && (s1 + s2).trim() === "-")
   const sym = (s: string) => /^[.·/~]$/.test(s)
   if ((sym(s1) || sym(s2)) && s1 !== s2) return false
   return !sym(s1) || !(after(x, 2)[0] === s1 && /\d/.test(after(x, 2)[1] ?? ""))
@@ -245,11 +252,31 @@ function phoneDigitsOk(pre: string, mid: string, last: string, bare: boolean): b
   return !bare || !/^0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4])$/.test(pre) || mid[0] !== "0"
 }
 
+/** 손으로 친 하이픈 (앞뒤 빈칸 0~2칸). 주민번호·전화 규칙과 같은 폭 */
+const HYPHEN = " {0,2}- {0,2}"
+/** 띄운 하이픈 계좌 모양 안의 연-월-일 */
+const SPACED_DATE_RE = /(?<!\d)(?:19|20)\d\d *- *(?:0?[1-9]|1[0-2]) *- *(?:0?[1-9]|[12]\d|3[01])(?!\d)/
+
 /** 이메일 시작 경계 — 로컬파트 한가운데(gd.hong 의 hong)·이미 가린 로컬파트 꼬리(j*********5@…)에서는 시작하지
- *  않는다. 글머리·강조 가림표 뒤(*hong@…, ●hong@…)와 문장 부호 뒤(.hong@…)는 허용 */
-const EMAIL_START = "(?<![\\w%+])(?<!\\w[.\\-])(?<![A-Za-z0-9][*●○◯×#]+)"
-const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![\\w-])"
+ *  않는다. 글머리·강조 가림표 뒤(*hong@…, ●hong@…)와 문장 부호 뒤(.hong@…)는 허용. 첫 글자가 영숫자인 자리에서만 뒤를 본다: 가림표가
+ *  길게 이어진 글에서 별표 자리마다 앞쪽 별표를 다 되짚어 글자 수의 제곱이었다(별표 4만 자 3.7초). 로컬파트 길이(100자)도 같은 까닭의 상한 */
+const EMAIL_START = "(?=[A-Za-z0-9])(?<![0-9A-Za-z%+])(?<![0-9A-Za-z][._\\-])(?<![A-Za-z0-9][*●○◯×#]+)"
+const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![0-9A-Za-z-])"
 const FILE_EXT_TLD = /^(?:png|jpe?g|gif|bmp|svg|webp|tiff?|hwpx?|hwp|pdf|docx?|xlsx?|pptx?|txt|zip|csv|json|xml|html?|js|css|mp[34]|wav|avi|exe)$/i
+
+/**
+ * 번호 이름표가 값 바로 앞(칸 경계·괄호 설명 건너)이나 열 머리 끝에 있나. 라벨 사전은 "콜센터"·"상담"·"주민등록" 처럼 번호 이름이 아닌 말도 담아,
+ * 이름표만 믿는 모양(앞 0 이 빠진 번호)에 쓰면 "콜센터 예산 | 1120000000" 같은 금액이 지워진다
+ */
+const namedBy = (x: Match, re: RegExp): boolean => [before(x, 80).replace(/<[^>]*>/g, " "), x.header() ?? ""]
+  .some((t) => re.test(t) || re.test(t.replace(/\s*[(（][^()（）]*[)）][\s:：|]*$/, "")))
+const PHONE_NO_RE = /(?:전\s*화(?:\s*번\s*호)?|연\s*락\s*처|(?:휴\s*대|핸\s*드)\s*폰(?:\s*번\s*호)?|휴\s*대\s*번\s*호|(?<![A-Za-z])(?:h\.?p|tel|mobile|phone))[^0-9A-Za-z가-힣]{0,8}$/i
+const RRN_NO_RE = /(?:주\s*민(?:\s*등\s*록)?(?:\s*번\s*호)?|외\s*국\s*인(?:\s*등\s*록)?\s*번\s*호|거\s*소\s*신\s*고\s*번\s*호|생\s*년\s*월\s*일)[^0-9A-Za-z가-힣]{0,8}$/
+
+/** 여권번호 이름표 (바로 앞 글 또는 열 머리 글 전체) */
+const PASSPORT_NO_RE = /(?:여\s*권\s*번\s*호|passport\s*(?:no|number))[^0-9가-힣]{0,8}$/i
+/** 여권을 말하는 글. 부서 이름("민원여권과 관리번호 AB1234567"·"여권팀")은 아니다 */
+const PASSPORT_WORD_RE = /여\s*권(?!\s*(?:과|팀|계|민\s*원|업\s*무)(?![가-힣]))|passport/i
 
 /** 빈칸 그룹 계좌번호 바로 앞 — 계좌 라벨 또는 은행 이름(뒤 "은행"·쌍점 허용) */
 const BANK_BEFORE = /(?:계\s*좌(?:\s*번\s*호)?|입\s*금|은\s*행|뱅\s*크|신한|국민|우리|하나|기업|농협|수협|신협|새마을(?:\s*금고)?|우체국|SC\s*제일|씨티|산업|부산|대구|경남|광주|전북|제주|카카오|케이|토스)(?:\s*은\s*행)?\s*[:：]?\s*$/
@@ -259,22 +286,28 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   rrn: [
     { // 하이픈형 (앞뒤 공백 0~2칸, 유니코드 대시는 정규화로 흡수). 뒤에 "-글자"는 허용, "-숫자"는 더 긴 코드.
       // 법인 라벨만 있으면 제외
-      re: /(?<![\w-])(?<front>\d{6})(?<sep> {0,3}- {0,3})(?<back>[1-8]\d{6})(?![\w])(?!-\d)/dg,
+      re: /(?<![0-9A-Za-z-])(?<front>\d{6})(?<sep> {0,3}- {0,3})(?<back>[1-8]\d{6})(?![0-9A-Za-z])(?!-\d)/dg,
       ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]) && !crnOnly(x),
       mask: ["back"],
     },
     { // 뒷자리 일부만 가린 형태 (900101-1******, 900101-1694***) — 남은 숫자를 가린다
-      re: /(?<![\w-])(?<front>\d{6})(?<sep> {0,2}- {0,2})(?<back>[1-8][0-9*●○◯×xX#]{6})(?![\w*●○◯×#])(?!-\d)/dg,
+      re: /(?<![0-9A-Za-z-])(?<front>\d{6})(?<sep> {0,2}- {0,2})(?<back>[1-8][0-9*●○◯×xX#]{6})(?![0-9A-Za-z*●○◯×#])(?!-\d)/dg,
       ok: (x) => /[*●○◯×xX#]/.test(g(x, "back")) && birthdateValid(g(x, "front"), g(x, "back")[0]) && !crnOnly(x),
       mask: ["back"],
     },
     { // 구분자 없음·공백/온점/가운뎃점/빗금/물결 구분: 주민 라벨·"주민"이 있거나, 이름표 없는 붙여 쓴·빈칸 꼴 (rrnLooseOk)
-      re: /(?<![\w@.-])(?<front>\d{6})(?<sep>[ .·/~]?)(?<back>[1-8]\d{6})(?![\w@-])/dg,
+      re: /(?<![0-9A-Za-z@.-])(?<front>\d{6})(?<sep>[ .·/~]?)(?<back>[1-8]\d{6})(?![0-9A-Za-z@-])/dg,
       ok: (x) => birthdateValid(g(x, "front"), g(x, "back")[0]) && rrnLooseOk(x),
       mask: ["back"],
     },
+    { // 엑셀 숫자 칸에서 앞 0 이 빠진 2000년대생 번호(0101013234567 → 101013234567, 2000년생은 셋까지). 주민번호 이름표가 있을 때만
+      re: /(?<![0-9A-Za-z@.-])(?<front>\d{3,5})(?<back>[3478]\d{6})(?![0-9A-Za-z@-])/dg,
+      needs: "rrn",
+      ok: (x) => birthdateValid(g(x, "front").padStart(6, "0"), g(x, "back")[0]) && namedBy(x, RRN_NO_RE),
+      mask: ["back"],
+    },
     { // 뒷자리만 적은 것 ("주민번호 뒷자리 1234568"). 주민번호 라벨과 "뒷자리" 가 바로 앞에 있을 때만
-      re: /(?<=뒷\s?(?:자리|번호)\s{0,2}[:：]?\s{0,2})(?<back>[1-8]\d{6})(?![\w@-])/dg,
+      re: /(?<=뒷\s?(?:자리|번호)\s{0,2}[:：]?\s{0,2})(?<back>[1-8]\d{6})(?![0-9A-Za-z@-])/dg,
       needs: "rrn",
       ok: () => true,
       mask: ["back"],
@@ -283,13 +316,13 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 법인등록번호 (opt-in) — 법인 라벨이 있거나, 뒷자리가 0으로 시작(주민번호 불가)하고 체크섬 유효
   crn: [
     {
-      re: /(?<![\w-])(?<front>\d{6})(?<sep> {0,2}- {0,2})(?<back>\d{7})(?![\w-])/dg,
+      re: /(?<![0-9A-Za-z-])(?<front>\d{6})(?<sep> {0,2}- {0,2})(?<back>\d{7})(?![0-9A-Za-z-])/dg,
       ok: (x) => !allSameDigit(g(x, "front") + g(x, "back")) && (crnOnly(x)
         || (g(x, "back")[0] === "0" && crnChecksumValid(g(x, "front") + g(x, "back")))),
       mask: ["back"],
     },
     {
-      re: /(?<![\w@.-])(?<front>\d{6})(?<back>\d{7})(?![\w@-])/dg,
+      re: /(?<![0-9A-Za-z@.-])(?<front>\d{6})(?<back>\d{7})(?![0-9A-Za-z@-])/dg,
       needs: "crn",
       ok: (x) => !allSameDigit(g(x, "front") + g(x, "back")) && !has(x, "rrn"),
       mask: ["back"],
@@ -299,13 +332,13 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 이미 가린 로컬파트(j*********5@…) 뒤꼬리에서 시작하지 않는다 — 가림표 바로 뒤 매치 금지
   email: [
     {
-      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+) ?@ ?${EMAIL_DOMAIN}`, "dg"),
+      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]{1,100}) ?@ ?${EMAIL_DOMAIN}`, "dg"),
       ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
       mask: ["lrest"],
       maskAll: true,
     },
     { // @ 를 말로 적은 것: "gaon.kim(at)example.go.kr" · "gaon.kim [at] example.go.kr" · "gaon.kim 골뱅이 example.go.kr"
-      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]+) ?(?:\\(at\\)|\\[at\\]|골뱅이) ?${EMAIL_DOMAIN}`, "dgi"),
+      re: new RegExp(`${EMAIL_START}(?<l1>[A-Za-z0-9])(?<lrest>[A-Za-z0-9._%+-]{1,100}) ?(?:\\(at\\)|\\[at\\]|골뱅이) ?${EMAIL_DOMAIN}`, "dgi"),
       ok: (x) => !FILE_EXT_TLD.test(g(x, "tld")),
       mask: ["lrest"],
       maskAll: true,
@@ -319,23 +352,29 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 카드번호 — 가운데 마스크 + Luhn. 구분자 없는 15~16자리는 카드 라벨이 있을 때만
   card: [
     { // 4-4-4-4 (같은 구분자 강제)
-      re: /(?<![\w-])(?<g1>\d{4})(?<sep>[- ])(?<g2>\d{4})\k<sep>(?<g3>\d{4})\k<sep>(?<g4>\d{4})(?![\w-])(?![- ]\d)/dg,
+      re: /(?<![0-9A-Za-z-])(?<g1>\d{4})(?<sep>[- ])(?<g2>\d{4})\k<sep>(?<g3>\d{4})\k<sep>(?<g4>\d{4})(?![0-9A-Za-z-])(?![- ]\d)/dg,
       ok: (x) => { const d = digitsOf(x.m[0]); return luhnValid(d) && !allSameDigit(d) },
       mask: ["g2", "g3"],
     },
     { // AMEX 4-6-5
-      re: /(?<![\w-])(?<g1>3[47]\d{2})(?<sep>[- ])(?<g2>\d{6})\k<sep>(?<g3a>\d)(?<g3b>\d{4})(?![\w-])(?![- ]\d)/dg,
+      re: /(?<![0-9A-Za-z-])(?<g1>3[47]\d{2})(?<sep>[- ])(?<g2>\d{6})\k<sep>(?<g3a>\d)(?<g3b>\d{4})(?![0-9A-Za-z-])(?![- ]\d)/dg,
       ok: (x) => luhnValid(digitsOf(x.m[0])),
       mask: ["g2", "g3a"],
     },
+    { // 하이픈 앞뒤를 띄운 것("5312 - 9275 - 9487 - 3511"). 범위·빼기 표기와 같은 모양이라 카드 라벨이 있을 때만 (아래 사업자·면허·계좌도)
+      re: new RegExp(`(?<![0-9A-Za-z-])(?<g1>\\d{4})${HYPHEN}(?<mid>\\d{4}${HYPHEN}\\d{4}${HYPHEN}|\\d{6}${HYPHEN}\\d)(?<g4>\\d{4})(?![0-9A-Za-z-])(?! {0,2}- {0,2}\\d)`, "dg"),
+      needs: "card",
+      ok: (x) => { const d = digitsOf(x.m[0]); return luhnValid(d) && !allSameDigit(d) },
+      mask: ["mid"],
+    },
     { // 온점 구분 4.4.4.4 — 카드 라벨 필요 (버전·좌표 모양과 겹침)
-      re: /(?<![\w.-])(?<g1>\d{4})\.(?<g2>\d{4})\.(?<g3>\d{4})\.(?<g4>\d{4})(?![\w-])(?!\.\d)/dg,
+      re: /(?<![0-9A-Za-z.-])(?<g1>\d{4})\.(?<g2>\d{4})\.(?<g3>\d{4})\.(?<g4>\d{4})(?![0-9A-Za-z-])(?!\.\d)/dg,
       needs: "card",
       ok: (x) => { const d = digitsOf(x.m[0]); return luhnValid(d) && !allSameDigit(d) },
       mask: ["g2", "g3"],
     },
     { // 무구분 15~16자리 — 카드 라벨 필요
-      re: /(?<![\w@.-])(?<g1>\d{4})(?<mid>\d{7,8})(?<g4>\d{4})(?![\w@-])/dg,
+      re: /(?<![0-9A-Za-z@.-])(?<g1>\d{4})(?<mid>\d{7,8})(?<g4>\d{4})(?![0-9A-Za-z@-])/dg,
       needs: "card",
       ok: (x) => { const d = digitsOf(x.m[0]); return luhnValid(d) && !allSameDigit(d) },
       mask: ["mid"],
@@ -344,7 +383,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 사업자등록번호 3-2-5 — 체크섬 유효 또는 사업자 라벨. 뒤 5자리(일련·검증번호) 마스크
   brn: [
     {
-      re: /(?<![\w-])(?<a>\d{3})-(?<b>\d{2})-(?<c>\d{5})(?![\w-])/dg,
+      re: /(?<![0-9A-Za-z-])(?<a>\d{3})-(?<b>\d{2})-(?<c>\d{5})(?![0-9A-Za-z-])/dg,
       ok: (x) => {
         const d = digitsOf(x.m[0])
         if (allSameDigit(d)) return false
@@ -353,7 +392,13 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["c"],
     },
     {
-      re: /(?<![\w@.-])(?<a>\d{3})(?<b>\d{2})(?<c>\d{5})(?![\w@-])/dg,
+      re: new RegExp(`(?<![0-9A-Za-z-])(?<a>\\d{3})${HYPHEN}(?<b>\\d{2})${HYPHEN}(?<c>\\d{5})(?![0-9A-Za-z-])`, "dg"),
+      needs: "brn",
+      ok: (x) => !allSameDigit(digitsOf(x.m[0])),
+      mask: ["c"],
+    },
+    {
+      re: /(?<![0-9A-Za-z@.-])(?<a>\d{3})(?<b>\d{2})(?<c>\d{5})(?![0-9A-Za-z@-])/dg,
       needs: "brn",
       ok: (x) => !allSameDigit(digitsOf(x.m[0])),
       mask: ["c"],
@@ -363,11 +408,11 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 뒤에 "-"가 붙으면 더 긴 코드(예산과목 064-1100-1131-301-210)의 일부라 제외.
   phone: [
     { // 국내 일반: 휴대폰·지역·070/080/060·050x 안심번호. 구분자 -·공백·온점(PHONE_SEP) 또는 무구분
-      re: new RegExp(`(?<![\\w@+-])(?<pre>${PHONE_PREFIX})(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?:(?<![0-9A-Za-z@+-])|${PHONE_LABEL_BEFORE})(?<pre>${PHONE_PREFIX})(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => {
         const pre = g(x, "pre")
         const bare = g(x, "s1") === ""
-        if (!phoneSepsOk(x, g(x, "s1"), g(x, "s2"))) return false
+        if (!phoneSepsOk(x, g(x, "s1"), g(x, "s2"), pre.startsWith("01"))) return false
         if (!phoneDigitsOk(pre, g(x, "mid"), g(x, "last"), bare)) return false
         if (serialBefore(x)) return false
         if (!bare) return true // 구분자 있는 번호는 쉼표·온점 목록 안에서도 번호 ("02-…,010-…")
@@ -379,29 +424,35 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["mid"],
     },
     { // 괄호 지역번호: (02) 123-4567, (042)481-6300
-      re: new RegExp(`(?<![\\w@])\\((?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?<![0-9A-Za-z@])\\((?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2))),
       mask: ["mid"],
     },
     { // 지역번호 뒤 닫는 괄호: 02)450-1234
-      re: new RegExp(`(?<![\\w@(+-])(?<!\\d\\.)(?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP})(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?<![0-9A-Za-z@(+-])(?<!\\d\\.)(?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP})(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2))),
       mask: ["mid"],
     },
     { // 국제 표기: +82 10-1234-5678, +82-2-123-4567, +82 (0)10 1234 5678, +821012345678
-      re: new RegExp(`(?<![\\w@+])(?<cc>\\+82)(?<s0>[-. ]?)(?:\\(0\\) ?)?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
-      ok: (x) => phoneSepsOk(x, g(x, "s1"), g(x, "s2")) && phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), g(x, "s1") === ""),
+      re: new RegExp(`(?<![0-9A-Za-z@+])(?<cc>\\+82|\\(\\+82\\))(?<s0>[-. ]?)(?:\\(0\\) ?)?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
+      ok: (x) => phoneSepsOk(x, g(x, "s1"), g(x, "s2"), g(x, "pre")[0] === "1") && phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), g(x, "s1") === ""),
       mask: ["mid"],
     },
     { // 82 를 붙여 쓴 국제 번호(821023456789). + 없이는 다른 숫자와 같아 전화 라벨이 있을 때만
-      re: new RegExp(`(?<![\\w@+])82(?<pre>1[016789])(?<mid>\\d{3,4})(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?<![0-9A-Za-z@+])82(?<pre>1[016789])(?<mid>\\d{3,4})(?<last>\\d{4})${PHONE_END}`, "dg"),
       needs: "phone",
       ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), true),
       mask: ["mid"],
     },
+    { // 엑셀 숫자 칸에서 앞 0 이 빠진 휴대전화(1023456789). 전화 이름표가 있을 때만
+      re: /(?<![0-9A-Za-z@+.-])(?<!\d,)(?<pre>1[016789])(?<mid>\d{3,4})(?<last>\d{4})(?![0-9A-Za-z@-])(?![.,]\d|\s*원)/dg,
+      needs: "phone",
+      ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), true) && namedBy(x, PHONE_NO_RE),
+      mask: ["mid"],
+    },
     { // 대표번호 15xx·16xx·18xx — 구분자 필수. 연도 범위 모양(1592-1598)·온점/공백 구분은 전화 라벨이 있을 때만.
       // 뒤 4자리 0000 은 자리표시자
-      re: new RegExp(`(?<![\\w@+-])(?<!\\d\\.)(?<pre>1(?:5[2-9]\\d|6\\d\\d|8\\d\\d))(?<sep> {0,2}- {0,2}| {1,2}|\\.)(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?<![0-9A-Za-z@+-])(?<!\\d\\.)(?<pre>1(?:5[2-9]\\d|6\\d\\d|8\\d\\d))(?<sep> {0,2}- {0,2}| {1,2}|\\.)(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => {
         if (g(x, "last") === "0000" || serialBefore(x)) return false
         if (g(x, "sep") === "." && /^\.\d/.test(after(x, 2))) return false
@@ -417,16 +468,21 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 운전면허번호 — 지역코드(11~28)-연도-일련6-검증2 / 구형 지역명 + 2-6-2. 뒤 8자리 마스크
   driver: [
     { // 신형 — 무문맥이지만 비개인 식별번호 문맥("(접수)" 등)이면 아님
-      re: /(?<![\w-])(?<r>1[1-9]|2[0-8])-(?<y>\d{2})-(?<s>\d{6})-(?<c>\d{2})(?![\w-])/dg,
+      re: /(?<![0-9A-Za-z-])(?<r>1[1-9]|2[0-8])-(?<y>\d{2})-(?<s>\d{6})-(?<c>\d{2})(?![0-9A-Za-z-])/dg,
       ok: (x) => has(x, "driver") || !otherCtx(x, "driver"),
       mask: ["s", "c"],
     },
     {
-      re: /(?<rn>서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산) ?(?<y>\d{2})-(?<s>\d{6})-(?<c>\d{2})(?![\w-])/dg,
+      re: new RegExp(`(?<![0-9A-Za-z-])(?<r>1[1-9]|2[0-8])${HYPHEN}(?<y>\\d{2})${HYPHEN}(?<s>\\d{6})${HYPHEN}(?<c>\\d{2})(?![0-9A-Za-z-])`, "dg"),
+      needs: "driver",
       mask: ["s", "c"],
     },
     {
-      re: /(?<![\w@.-])(?<r>1[1-9]|2[0-8])(?<y>\d{2})(?<s>\d{6})(?<c>\d{2})(?![\w@-])/dg,
+      re: /(?<rn>서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산) ?(?<y>\d{2}) {0,2}- {0,2}(?<s>\d{6}) {0,2}- {0,2}(?<c>\d{2})(?![0-9A-Za-z-])/dg,
+      mask: ["s", "c"],
+    },
+    {
+      re: /(?<![0-9A-Za-z@.-])(?<r>1[1-9]|2[0-8])(?<y>\d{2})(?<s>\d{6})(?<c>\d{2})(?![0-9A-Za-z@-])/dg,
       needs: "driver",
       mask: ["s", "c"],
     },
@@ -449,13 +505,25 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       needs: "passport",
       mask: ["num"],
     },
+    { // 외국 여권: 중국 E12345678·EA1234567, 일본 TR1234567, 베트남 B1234567, 필리핀 P1234567A, 캐나다 AB123456. 여권 라벨이 있을 때만
+      re: /(?<![A-Za-z0-9-])(?<l>[A-Za-z])(?<num>[A-Za-z]\d{6,7}|\d{7,8}[A-Za-z]?)(?![A-Za-z0-9]|-\d)/dg,
+      needs: "passport",
+      ok: (x) => !otherCtx(x, "passport") && (namedBy(x, PASSPORT_NO_RE) || (!has(x, "other") && PASSPORT_WORD_RE.test(`${before(x, 60)} ${x.header() ?? ""}`))),
+      mask: ["num"],
+    },
+    { // 숫자 아홉 자리뿐인 여권(미국·영국·러시아). 흔한 숫자 모양이라 "여권번호" 가 바로 앞이나 열 머리에 있을 때만
+      re: /(?<![0-9A-Za-z@.,-])(?<l>\d)(?<num>\d{8})(?![0-9A-Za-z@-])(?![.,]\d)/dg,
+      needs: "passport",
+      ok: (x) => !allSameDigit(x.m[0]) && namedBy(x, PASSPORT_NO_RE),
+      mask: ["num"],
+    },
   ],
   // 계좌번호 — 하이픈 3~4그룹, 총 11~16자리 (10자리는 계좌 라벨 필요). 마지막 그룹 빼고 마스크.
   // 무구분 10~14자리는 계좌·은행 라벨이 있을 때만 (뒤 4자리 유지)
   account: [
     {
       // 마지막 그룹 1자리 허용 — 새마을금고 9002-1234-5678-9, 3-2-6-1·3-3-6-1 형식
-      re: /(?<![\w-])(?<!\d\.)(?<head>\d{2,6}(?:-\d{2,6}){1,2})-(?<last>\d{1,8})(?![\w-])(?!\.\d)/dg,
+      re: /(?<![0-9A-Za-z-])(?<!\d\.)(?<head>\d{2,6}(?:-\d{2,6}){1,2})-(?<last>\d{1,8})(?![0-9A-Za-z-])(?!\.\d)/dg,
       ok: (x) => {
         const s = x.m[0]
         const d = digitsOf(s)
@@ -468,16 +536,29 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
         if (/^\s*원/.test(after(x, 3))) return false // 금액 표기 뒤 "원"
         if (acct) return true
         if (/^(?:10|20|30|40)-(?:19|20)\d\d-\d{6,7}$/.test(s)) return false // 특허·상표·디자인 출원번호
-        // 연도로 시작하는 날짜 부호 일련번호(2024-01-15-1234, 2024-0115-123456, 2023-10-123456)
-        if (/^(?:19|20)\d\d-(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?-/.test(s)) return false
+        // 연도로 시작하는 일련번호: 날짜 부호(2024-0115-123456)만이 아니라 관리번호·지정번호(2019-141-0002)도. 이름표 없는 값에만 적용한다
+        if (/^(?:19|20)\d\d-/.test(s)) return false
+        if (/제\s?$/.test(before(x)) && /^\s?호/.test(after(x, 2))) return false // "제12-345-67890호"
         if (s.split("-").filter((p) => /^(?:19|20)\d\d$/.test(p)).length >= 2) return false // 연도 나열 2019-2020-2021
         if (/^\d{3}-\d{2}-\d{5}$/.test(s) && brnChecksumValid(d)) return false // 사업자번호 몫
         return true
       },
       mask: ["head"],
     },
+    { // 하이픈 앞뒤를 띄운 것 ("국민은행 123456 - 04 - 123457"). 기간("2026-01-15 - 2026-01-20")은 아님
+      re: new RegExp(`(?<![0-9A-Za-z-])(?<!\\d\\.)(?<head>\\d{2,6}(?:${HYPHEN}\\d{2,6}){1,2})${HYPHEN}(?<last>\\d{1,8})(?![0-9A-Za-z-])(?!\\.\\d| {0,2}- {0,2}\\d)`, "dg"),
+      needs: "account",
+      ok: (x) => {
+        const d = digitsOf(x.m[0])
+        if (d.length < 10 || d.length > 16 || allSameDigit(d) || /^\d+(?:[ -]+0+)+$/.test(x.m[0]) || SPACED_DATE_RE.test(x.m[0])) return false
+        // 은행 이름만 있으면 값 바로 앞일 때만, 연도 나열은 빼고 ("농협 구간 1000 - 2000 - 3000", "국민은행 2023 - 2024 - 2025")
+        return /계\s*좌|account/i.test(`${before(x, 40)} ${x.header() ?? ""}`)
+          || (BANK_BEFORE.test(before(x, 24)) && x.m[0].split(/ *- */).filter((p) => /^(?:19|20)\d\d$/.test(p)).length < 2)
+      },
+      mask: ["head"],
+    },
     {
-      re: /(?<![\w@.-])(?<!\d,)(?<head>\d{6,10})(?<last>\d{4})(?![\w@-])(?!,\d)/dg,
+      re: /(?<![0-9A-Za-z@.-])(?<!\d,)(?<head>\d{6,10})(?<last>\d{4})(?![0-9A-Za-z@-])(?!,\d)/dg,
       needs: "account",
       ok: (x) => !allSameDigit(x.m[0]),
       mask: ["head"],
@@ -485,7 +566,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
     {
       // 빈칸으로 나눈 그룹(신한 110 123 456789) — 은행 이름·계좌 라벨 바로 뒤일 때만. 은행 이름은 흔한 말(우리·국민)과
       // 같아 문맥 라벨로 넓히지 않고 바로 앞 글만 본다
-      re: /(?<![\w.-])(?<head>\d{2,6}(?: \d{2,6}){1,3}) (?<last>\d{1,8})(?![\w-])(?! \d)/dg,
+      re: /(?<![0-9A-Za-z.-])(?<head>\d{2,6}(?: \d{2,6}){1,3}) (?<last>\d{1,8})(?![0-9A-Za-z-])(?! \d)/dg,
       ok: (x) => {
         const d = digitsOf(x.m[0])
         return d.length >= 10 && d.length <= 16 && !allSameDigit(d) && BANK_BEFORE.test(before(x, 24))
@@ -496,7 +577,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // IPv4 (opt-in) — 옥텟 0~255, 첫 옥텟 10 이상(1.2.3.4 절 번호·버전 제외) 또는 IP 라벨. 뒤 두 옥텟 마스크
   ip: [
     {
-      re: /(?<![\w.])(?<a>\d{1,3})\.(?<b>\d{1,3})\.(?<c>\d{1,3})\.(?<d>\d{1,3})(?![\w])(?!\.\d)/dg,
+      re: /(?<![0-9A-Za-z.])(?<a>\d{1,3})\.(?<b>\d{1,3})\.(?<c>\d{1,3})\.(?<d>\d{1,3})(?![0-9A-Za-z])(?!\.\d)/dg,
       ok: (x) => {
         const oct = [g(x, "a"), g(x, "b"), g(x, "c"), g(x, "d")]
         if (oct.some((o) => Number(o) > 255 || (o.length > 1 && o[0] === "0"))) return false

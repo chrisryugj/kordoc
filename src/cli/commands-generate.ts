@@ -1,7 +1,7 @@
 /** kordoc CLI 명령 — 생성·검수 — generate·profile·lint·redact */
 
 import { writeFileSync, mkdirSync, statSync, existsSync } from "fs"
-import { basename, dirname, resolve } from "path"
+import { basename, dirname, extname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
@@ -669,7 +669,7 @@ export function registerGenerateCommands(program: Command): void {
       const outDir: string | undefined = opts.outDir ?? rootOpts.outDir
       const silent: boolean = opts.silent ?? rootOpts.silent
       const KNOWN_RULES = new Set<string>(ALL_REDACT_RULES)
-      const rules = opts.rules
+      const rules = opts.rules !== undefined
         ? String(opts.rules).split(",").map((r: string) => r.trim()).filter(Boolean)
         : [...DEFAULT_REDACT_RULES]
       // --model 의 값은 생략할 수 있어 "redact --model a.hwpx b.hwpx" 면 첫 파일이 값으로 들어온다. 있는 파일이면 파일로 돌려놓는다
@@ -683,6 +683,11 @@ export function registerGenerateCommands(program: Command): void {
         process.exit(1)
       }
       if (modelVariant) for (const r of ["name", "address"]) if (!rules.includes(r)) rules.push(r)
+      // 빈 규칙("," 나 빈 변수)은 아무것도 찾지 않는데 "0건"·exit 0 으로 끝났다 (MCP rules: [] 와 같은 거절)
+      if (rules.length === 0) {
+        process.stderr.write(`[kordoc] --rules ${JSON.stringify(opts.rules)} 에 규칙이 없어 찾을 개인정보가 없습니다. 기본 규칙으로 찾으려면 --rules 를 빼고, 골라 쓰려면 하나 이상 주세요 (허용: ${[...KNOWN_RULES].join(", ")})\n`)
+        process.exit(1)
+      }
       const badRule = rules.find((r: string) => !KNOWN_RULES.has(r))
       if (badRule) {
         process.stderr.write(`[kordoc] 알 수 없는 룰: ${badRule} (허용: ${[...KNOWN_RULES].join(", ")})\n`)
@@ -745,6 +750,16 @@ export function registerGenerateCommands(program: Command): void {
             model: modelVariant ? { variant: modelVariant as "int8" | "q4" } : undefined,
             ...(keepList.length ? { keep: keepList } : {}),
           })
+          // 결과 형식은 정해져 있다: HWPX/HWP 는 원본 형식, 그 외는 마크다운 (MCP redact_document·patch -o 와 같은 검사). 종전엔 "-o 공문.pdf" 에
+          // 마크다운 글을, "-o 공문.hwp" 에 HWPX 를 써서 열리지 않는 파일을 만들고 exit 0 이었다
+          if (output && files.length === 1 && !opts.dryRun) {
+            const allowed = r.format === "hwp" ? [".hwp"] : r.format === "hwpx" ? [".hwpx"] : [".md", ".markdown", ".txt"]
+            if (!allowed.includes(extname(output).toLowerCase())) {
+              process.stderr.write(`[kordoc] ERROR: ${fileName}: -o 확장자(${extname(output) || "없음"})가 결과 형식과 다릅니다. ${r.data ? "결과는 원본 형식으로 나오니" : `${r.format} 는 가린 마크다운으로 나오니`} ${allowed.join("·")} 로 저장하세요\n`)
+              process.exitCode = 1
+              continue
+            }
+          }
           // 리포트 기준: HWPX/HWP 는 파일 안 위치(본문·머리말·미리보기 …), 그 외 포맷은 본문 마크다운
           const listed = r.fileHits.length > 0
             ? r.fileHits.map((h) => ({ rule: h.rule, masked: h.masked, at: `${h.where} @ ${h.part}` }))

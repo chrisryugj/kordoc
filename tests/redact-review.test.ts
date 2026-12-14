@@ -112,14 +112,15 @@ describe("MED-3 — 변경 추적 표지는 글자를 끊는다", () => {
   })
 
   it("파일 수술이 놓친 값은 결과를 다시 읽은 본문 검사가 잔존으로 잡는다 (안전망)", async () => {
-    // 비어 있는 수식 컨트롤이 번호 가운데 끼면 파서는 글자를 잇고(수식 글자 없음) 수술기는 끊는다
+    // 비어 있는 수식 컨트롤이 번호 가운데 끼면 파서는 글자를 잇고(수식 글자 없음) 수술기는 끊는다. 이름표 없는 계좌 모양은 끊긴 글을
+    // 이어 본 것(brokenPii)으로도 받지 않는다
     const doc = buildHwp5(Buffer.concat([
-      paragraph(0, ["주민등록번호 9001011", ctrlChar(0x0b, "eqed"), "694788 끝"], 1 << 11),
+      paragraph(0, ["가온 110-234", ctrlChar(0x0b, "eqed"), "-567890 끝"], 1 << 11),
       rec(0x47, 1, Buffer.concat([ctrlIdLE("eqed"), Buffer.alloc(42)])),
     ]))
     const r = await redactDocument(doc)
     assert.equal(r.markdownHits.length, 1)
-    assert.deepEqual(r.residual.map((h) => `${h.masked}@${h.part}`), ["900101●●●●●●●@(결과 본문 재파싱)"])
+    assert.deepEqual(r.residual.map((h) => `${h.masked}@${h.part}`), ["●●●-●●●-567890@(결과 본문 재파싱)"])
     assert.equal(r.changed, false)
   })
 })
