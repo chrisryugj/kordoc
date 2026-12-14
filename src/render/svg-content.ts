@@ -80,6 +80,8 @@ export interface Ctx {
   parentStack: string[]
   /** 앞선 구역들의 페이지 수 누계 — 전역 1-based 페이지 = pageBase + page + 1 */
   pageBase: number
+  /** 앞선 구역에서 이어지는 찍는 쪽 번호 누계 — 새 번호(newNum)로 다시 센 구역 뒤는 쪽 수 누계(pageBase)와 다르다 */
+  pageNumBase: number
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null

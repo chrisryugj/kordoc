@@ -404,7 +404,7 @@ export function renderSectionToPages(
   const allPages = new Map(paraSegPages)
   for (const e of ens?.paras ?? []) allPages.set(e.p, e.pages)
   drawPageDecor(root, allPages, ctx, localCols ? nCol : 1, colW, colGap)
-  drawPageNumbers(root, paraSegPages, ctx)
+  const pageNumber = drawPageNumbers(root, paraSegPages, ctx)
   ctx.page = 0
   const normal = ctx.pages
   const jobs = ctx.paintJobs!
@@ -422,6 +422,8 @@ export function renderSectionToPages(
   // 떠 있는 표가 쪽을 넘겨 이어지면 behind/front 쪽 버퍼가 늘어난다 — 세 버퍼 중 가장 긴 쪽 수로 맞춘다
   const total = Math.max(normal.length, behind.length, front.length)
   ctx.pages = Array.from({ length: total }, (_, page) => [...(behind[page] ?? []), ...(normal[page] ?? []), ...(front[page] ?? [])])
+  // 다음 구역은 이 구역 마지막 쪽 번호 다음부터 센다(새 번호 컨트롤이 없으면)
+  ctxBase.pageNumBase = pageNumber(total - 1)
   return { pages: ctx.pages, pageH }
 }
 
@@ -468,7 +470,8 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   }
 }
 
-function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx): void {
+/** 쪽 번호를 찍고, 구역 안 쪽(0부터) → 쪽 번호를 돌려준다. 쪽 번호 위치(pageNum)가 없는 구역도 새 번호는 센다 */
+function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx): (page: number) => number {
   let decl: { el: Element; page: number; prId: string | null } | undefined
   const hidden = new Set<number>()
   // 새 번호로 시작(hp:newNum numType="PAGE") — 그 컨트롤이 든 쪽부터 번호를 num 으로 다시 센다(표지·목차 뒤 본문 "- 1 -")
@@ -482,9 +485,15 @@ function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: 
       if (nn && (nn.getAttribute("numType") ?? "PAGE") === "PAGE") restarts.push({ page, num: num(nn, "num", 1) })
     }
   }
-  if (!decl) return
+  // 새 번호가 없으면 앞 구역 번호를 잇는다. 쪽 수 누계로 세면 표지 뒤 1 부터 다시 센 본문 다음 구역이 2 대신 3 이 됐다(한컴 PDF 는 잇는다)
+  const base = ctx.pageNumBase
+  const numberOf = (page: number): number => {
+    const restart = restarts.filter(r => r.page <= page).pop()
+    return restart ? restart.num + page - restart.page : base + page + 1
+  }
+  if (!decl) return numberOf
   const pos = decl.el.getAttribute("pos") ?? "BOTTOM_CENTER"
-  if (pos === "NONE") return
+  if (pos === "NONE") return numberOf
   const side = decl.el.getAttribute("sideChar") ?? ""
   // 글꼴·크기는 "쪽 번호" 스타일의 글자 모양(한컴 PDF: 그 스타일이 굴림이면 굴림, 함초롬돋움이면 함초롬돋움 — 컨트롤이 든 글자 모양과 무관).
   // 크기도 그 스타일 것이다(같은 판 짝: 12pt 스타일 두 문서 모두 PDF 12pt, 10pt 스타일 291문서 10pt). 스타일이 없으면 10pt
@@ -495,8 +504,7 @@ function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: 
   const h = ctx.styles.pageNumCharPr != null ? st.height : 1000
   for (let page = decl.page; page < ctx.pages.length; page++) {
     if (hidden.has(page)) continue
-    const restart = restarts.filter(r => r.page <= page).pop()
-    const n = restart ? restart.num + page - restart.page : ctx.pageBase + page + 1
+    const n = numberOf(page)
     const text = side ? `${side} ${formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")} ${side}` : formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")
     const w = measureTextWidth(text, h, 100, { faceClass: faceClassOf(st.face) })
     // 가운데는 본문 영역 가운데(같은 판 한컴 PDF: 왼 5669·오른 6028 여백 쪽의 "- 1 -" 이 용지 가운데보다 1.8pt 왼쪽)
@@ -508,4 +516,5 @@ function drawPageNumbers(root: Element, paraPages: Map<Element, number[]>, ctx: 
     ctx.page = page
     emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(text)}</text>`)
   }
+  return numberOf
 }
