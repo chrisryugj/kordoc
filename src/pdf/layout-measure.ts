@@ -141,7 +141,7 @@ export async function samplePdfLayout(buf: Uint8Array | ArrayBuffer, maxPages = 
               get data() {
                 if (!dataLoaded) {
                   dataLoaded = true
-                  dataValue = hayroFontData(doc.fontFile(key))
+                  try { dataValue = hayroFontData(doc.fontFile(key)) } catch { /* 글꼴 파일을 못 풀면 파일 없는 글꼴로 본다 */ }
                 }
                 return dataValue
               },

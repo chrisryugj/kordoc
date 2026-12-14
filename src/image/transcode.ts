@@ -30,6 +30,7 @@ const CRC_TABLE = (() => {
   return table
 })()
 
+/** 표준 PNG CRC32 (다항식 0xEDB88320). seed 는 앞 바이트들의 CRC(이어 계산). Node 22.2·20.15 부터 있는 zlib.crc32 를 쓰고 없으면 표로 센다 */
 function crc32(bytes: Uint8Array, seed?: number): number {
   if (nativeCrc32) return nativeCrc32(bytes, seed) >>> 0
   let c = seed !== undefined ? (seed ^ 0xffffffff) : 0xffffffff
@@ -274,6 +275,7 @@ const TYPE_IDAT = Uint8Array.of(0x49, 0x44, 0x41, 0x54)
 const TYPE_IEND = Uint8Array.of(0x49, 0x45, 0x4e, 0x44)
 const EMPTY_BYTES = new Uint8Array(0)
 
+/** [4B 길이][4B 타입][데이터][4B CRC] 청크를 출력 버퍼에 바로 쓰고 다음 자리를 돌려준다. CRC 는 (타입+데이터) 기준 */
 function writeChunk(out: Uint8Array, dv: DataView, offset: number, type: Uint8Array, data: Uint8Array): number {
   dv.setUint32(offset, data.length, false)
   out.set(type, offset + 4)
@@ -319,6 +321,7 @@ function pngScanlines(width: number, height: number, pixels: Uint8Array | Uint8C
 }
 
 function assemblePng(width: number, height: number, idat: Uint8Array): Uint8Array {
+  // IHDR: width, height, bit depth 8, color type 6(RGBA), compression 0, filter 0, interlace 0
   const ihdr = new Uint8Array(13)
   const iv = new DataView(ihdr.buffer)
   iv.setUint32(0, width, false)

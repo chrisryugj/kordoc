@@ -51,6 +51,7 @@ const IMAGE_RESOLVE_TIMEOUT_MS = 5_000
  * 디코딩 실패는 pdfjs 가 null 로 resolve 하므로 무한 대기는 없다.
  */
 function resolveImgData(page: PdfPageObjs, objId: string): Promise<PdfImgData | null> {
+  // canvas.js 규약과 동일 — "g_" 접두사는 문서 공용 객체
   const store = objId.startsWith("g_") ? page.commonObjs : page.objs
   return new Promise(resolve => {
     let done = false
@@ -177,8 +178,9 @@ function toRgba(img: PdfImgData, convert = true): Uint8Array | null {
  * 워터마크)은 블록·바이너리 모두 재방출하지 않는다.
  *
  * `withBytes` 가 false(images:false)면 PNG 인코딩을 건너뛰고 image 블록만 낸다.
- * 거르기·중복 판정은 같아서 자리 표시가 바이트를 뽑을 때와 같다. 바이트 누적 상한은
- * 메모리 보호용이라 이때는 걸리지 않는다. `readQr`(qrCodes, #187)가 있으면 디코딩한 픽셀로 QR 을 읽어 블록 `qr` 에 붙인다.
+ * 이때는 화소 대신 원본 바이트 지문(imageDigest)으로 중복을 가려 큰 그림을 디코딩하지 않는다. 자리 표시는 바이트를 뽑을 때와 같고,
+ * 풀어 봐야 아는 둘만 다르다: 깨진 그림도 자리 표시를 내고, 화소가 같아도 압축이 다르면 다른 그림이다(코퍼스 PDF 2,070개에는 없었다).
+ * 바이트 누적 상한은 메모리 보호용이라 이때는 걸리지 않는다. `readQr`(qrCodes, #187)가 있으면 디코딩한 픽셀로 QR 을 읽어 블록 `qr` 에 붙인다.
  */
 export async function extractPageImages(
   page: PdfPageObjs,
@@ -219,8 +221,11 @@ export async function extractPageImages(
       continue
     }
 
+    // 상한 도달 검사 — resolveImgData(이미지당 최대 5초 대기) 앞에서 중단해야
+    // 상한 이후 이미지들이 페이지마다 디코딩 대기 시간만 소모하지 않는다
     if (await capReached(state, pageNumber, warnings)) continue
 
+    // 이미 본 문서 공용 그림(로고·워터마크)은 디코딩 전에 거른다
     const globalId = dedupeId?.startsWith("g_") ? dedupeId : undefined
     if (globalId) {
       const knownHash = state.globalKeys.get(globalId)
@@ -254,12 +259,13 @@ export async function extractPageImages(
 
     if (!imgData?.data || !imgData.width || !imgData.height) continue
     const { width: w, height: h, kind, data } = imgData
-    if (w < MIN_DIM || h < MIN_DIM) continue
+    if (w < MIN_DIM || h < MIN_DIM) continue // 괘선/불릿 장식
     if (w * h > MAX_PIXELS) {
       warnings.push({ page: pageNumber, message: `이미지 크기 초과로 추출 생략 (${w}×${h})`, code: "SKIPPED_IMAGE" })
       continue
     }
 
+    // 페이지 간 내용 중복 — 로고·워터마크 재추출 방지
     let hash = globalId ? state.globalKeys.get(globalId) : undefined
     if (hash === undefined) {
       hash = `${w}x${h}k${kind ?? "?"}h${contentHash(data)}${dedupeId ? "" : "inline"}`

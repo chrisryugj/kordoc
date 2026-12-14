@@ -101,8 +101,9 @@ export interface HayroDoc {
   fontInfo(key: string): string
   /** 글꼴의 TrueType 파일(없으면 빈 배열) */
   fontFile(key: string): Uint8Array
-  /** 디코딩한 그림 (kind 2 RGB, 3 RGBA) — 못 그린 그림은 null */
+  /** 디코딩한 그림 (kind 2 RGB, 3 RGBA) — 못 그린 그림은 null. prefetch=false 면 같은 쪽의 작은 그림만 함께 디코딩한다 */
   image(id: string, prefetch?: boolean): { width: number; height: number; kind: number; data: Uint8Array } | null
+  /** 디코딩하지 않은 그림 지문(원본 바이트·색·필터 기준, 크기는 디코딩했을 때의 것) */
   imageDigest(id: string): { width: number; height: number; digest: string } | null
   /** 정보 사전(글은 라틴1 한 글자 = 한 바이트, 날짜는 "D:…") */
   info(): Record<string, string>
@@ -176,12 +177,14 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     guard = guardPdfInput(loaded.copy)
     await checkContentBombs(loaded.copy, guard)
   } catch (e) {
+    // 훑다 실패해도 실었던 사본을 돌려주고 인스턴스를 이어 쓴다
     try {
       loaded.w.dealloc(loaded.p, src.length)
       if (!idle && loaded.w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(loaded.w)
     } catch {}
     throw e
   }
+  /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
   const start = (): { w: Engine; rc: number } => {
     const { w, p, copy } = load()
     for (const [at, bytes] of guard.edits) copy.set(bytes, at)
@@ -256,6 +259,7 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     inputGuard: { deepValues: guard.deepValues, contentBombs: guard.contentBombs, edits: guard.edits },
     openDecodeLimits,
     close: () => {
+      // 멈추지 않은 인스턴스는 문서를 놓고 다음 문서가 이어 쓴다 (두 번 닫아도 한 번만)
       if (alive) {
         alive = false
         if (!broken) {

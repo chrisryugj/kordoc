@@ -1,7 +1,7 @@
 //! hayro(Rust PDF 해석기)로 kordoc 이 쓰는 PDF 재료를 낸다 — 쪽 사건열(글자·경로·클립·그림·구조), 글꼴·그림 화소,
 //! 쪽 상자·회전, 정보 사전, 링크 주석. src/pdf/hayro.ts 가 이 wasm 을 부른다.
 //!
-//! 인스턴스 하나가 문서 하나를 연다(JS 가 문서마다 인스턴스를 만든다). 결과는 두 버퍼에 담는다: F64(수 배열)·BYTES(바이트·UTF-8 글).
+//! 인스턴스 하나가 문서 하나를 연다. 닫은(close) 인스턴스는 다음 문서가 이어 쓴다. 결과는 두 버퍼에 담는다: F64(수 배열)·BYTES(바이트·UTF-8 글).
 //! JS 는 f64_ptr·f64_len·bytes_ptr·bytes_len 으로 읽는다. 오류는 음수를 돌려주고 BYTES 에 문구를 담는다.
 //! 내보내기 이름(no_mangle)은 wasm 에서만 — 호스트 cargo test 에서 libc open 과 부딪히지 않게.
 mod doc;
@@ -60,6 +60,7 @@ pub unsafe extern "C" fn open(p: *mut u8, len: usize) -> i32 {
     }
 }
 
+/// 문서와 결과 버퍼를 놓는다
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub extern "C" fn close() {
     let (d, f, b) = state();
@@ -118,6 +119,7 @@ pub unsafe extern "C" fn image(p: *const u8, len: usize) -> i32 {
         None => put_f64(Vec::new()),
     }
 }
+/// image 와 같되 쪽의 다른 그림은 작은 것만 미리 디코딩한다(그림 바이트를 뽑지 않을 때)
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub unsafe extern "C" fn image_single(p: *const u8, len: usize) -> i32 {
     let Some(d) = doc() else { return 0 };
@@ -126,6 +128,7 @@ pub unsafe extern "C" fn image_single(p: *const u8, len: usize) -> i32 {
         None => put_f64(Vec::new()),
     }
 }
+/// 디코딩하지 않은 그림 지문 → F64(가로, 세로)·BYTES(16진수 해시)
 #[cfg_attr(target_family = "wasm", no_mangle)]
 pub unsafe extern "C" fn image_digest(p: *const u8, len: usize) -> i32 {
     let Some(d) = doc() else { return 0 };

@@ -5,6 +5,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { budget } from "./time-budget.js"
 import { hasCrossingFrames } from "../src/pdf/crossing-frames.js"
 import type { LineSegment, TableGrid } from "../src/pdf/line-types.js"
 
@@ -36,6 +37,6 @@ describe("hasCrossingFrames", () => {
     assert.equal(hasCrossingFrames(g, hs, vs), false)
     const [ch, cv] = box(25, 25, 95, 95)
     assert.equal(hasCrossingFrames(g, [...hs, ...ch], [...vs, ...cv]), true)
-    assert.ok(performance.now() - t0 < 500)
+    assert.ok(performance.now() - t0 < budget(500))
   })
 })

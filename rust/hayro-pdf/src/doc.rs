@@ -20,6 +20,7 @@ use std::mem::ManuallyDrop;
 pub struct FontEntry { pub info: String, pub file_oid: Option<ObjectIdentifier>, pub inline_file: Vec<u8> }
 /// 디코딩한 작은 그림 — pdfjs ImageKind(2 RGB, 3 RGBA)와 화소
 pub struct ImageEntry { pub width: u32, pub height: u32, pub kind: u8, pub data: Vec<u8> }
+/// 디코딩하지 않고 낸 그림 지문 — 디코딩했을 때의 크기와 원본 바이트·색·필터 사전의 128비트 해시(중복 판정에만 쓴다)
 #[derive(Clone, Copy)]
 pub struct ImageDigest { pub width: u32, pub height: u32, pub hash_lo: u64, pub hash_hi: u64 }
 
@@ -72,10 +73,16 @@ fn hash_dict_key(h: &mut Digest128, d: &Dict<'_>, key: &[u8]) {
     }
 }
 
+/// 그림과 함께 디코딩하는 마스크 — hayro 처럼 /SMask 가 먼저, 없으면 스트림 /Mask(색 열쇠 배열은 스트림이 아니다)
+fn mask_stream<'a>(dict: &Dict<'a>) -> Option<Stream<'a>> { dict.get::<Stream<'_>>(b"SMask").or_else(|| dict.get::<Stream<'_>>(b"Mask")) }
+
+/// 그림 스트림의 지문. 크기 상한은 decode_raster 와 같은 조건으로 거른다(거기서 못 내는 그림은 여기서도 None).
+/// 바이트만 보므로 깨진 그림인지는 모르고, 화소가 같아도 압축이 다르면 다른 지문이다
 fn stream_image_digest(stream: &Stream<'_>, iw: u32, ih: u32) -> Option<ImageDigest> {
     if iw == 0 || ih == 0 || (iw as f64) * (ih as f64) > 36_000_000.0 { return None }
     let dict = stream.dict();
-    let smask = dict.get::<Stream<'_>>(b"SMask");
+    // /Mask 를 빼면 마스크만 다른 두 그림(예산서 270쪽의 글자 조각 그림)이 같은 그림이 된다
+    let smask = mask_stream(dict);
     let (w, h, mw_out, mh_out) = match &smask {
         Some(sm) => {
             let mw = sm.dict().get::<f64>(b"Width").unwrap_or(0.0);
@@ -98,12 +105,13 @@ fn stream_image_digest(stream: &Stream<'_>, iw: u32, ih: u32) -> Option<ImageDig
     };
     let mut d = Digest128::new();
     d.u32(w); d.u32(h); d.u32(iw); d.u32(ih); d.u32(mw_out); d.u32(mh_out);
-    for key in [b"BitsPerComponent".as_ref(), b"ColorSpace", b"Filter", b"Decode", b"DecodeParms", b"ImageMask"] {
+    for key in [b"BitsPerComponent".as_ref(), b"ColorSpace", b"Filter", b"Decode", b"DecodeParms", b"ImageMask", b"SMaskInData"] {
         hash_dict_key(&mut d, dict, key);
     }
+    if let Some(a) = dict.get::<Array<'_>>(b"Mask") { for n in a.iter::<f64>() { d.u64(n.to_bits()) } }
     d.update(&stream.raw_data());
     if let Some(sm) = &smask {
-        for key in [b"BitsPerComponent".as_ref(), b"Filter", b"Decode", b"DecodeParms"] {
+        for key in [b"BitsPerComponent".as_ref(), b"Filter", b"Decode", b"DecodeParms", b"Matte"] {
             hash_dict_key(&mut d, sm.dict(), key);
         }
         d.update(&sm.raw_data());
@@ -153,6 +161,7 @@ fn font_entry(fd: &Dict<'_>) -> FontEntry {
         let family = CidFamily::from_registry_ordering(&field(b"Registry"), &field(b"Ordering"));
         if let Some(cmap) = family.ucs2_cmap().and_then(load_embedded).and_then(|d| CMap::parse(d, load_embedded)) { fill(&mut tu, &cmap, 0xffff) }
     }
+    // TrueType 글꼴 파일(FontFile2) — 복합 글꼴은 자손 글꼴의 서술자. 큰 한글 글꼴이 많아 객체 번호만 적어 두고 물을 때 푼다(font_file)
     let (file_oid, inline_file) = match desc_font.as_ref().and_then(|d| d.get::<Dict<'_>>(b"FontDescriptor")).and_then(|fdesc| fdesc.get::<Stream<'_>>(b"FontFile2")) {
         Some(s) => {
             let oid = s.obj_id();
@@ -280,9 +289,11 @@ impl Device<'_> for Decoder<'_> {
     fn draw_image(&mut self, img: Image<'_, '_>, _: ImageDrawProps<'_>) {
         if let Image::Raster(r) = &img {
             let id = image_id(r, self.page, &mut self.inline_n);
-            if id != self.want && !self.prefetch { return }
-            if id != self.want && (r.width() < 8 || r.height() < 8) { self.skipped.insert(id); return }
-            let mask = r.stream().dict().get::<Stream<'_>>(b"SMask").map(|s| s.dict().get::<f64>(b"Width").unwrap_or(0.0) * s.dict().get::<f64>(b"Height").unwrap_or(0.0)).unwrap_or(0.0);
+            // 건너뛴 그림은 물을 때마다 쪽 전체를 다시 해석하고 그 일이 문서 상한에 쌓인다: 작은 그림까지 미루면 작은 그림 3,000개 든 지도 쪽 뒤의
+            // 쪽들을 읽지 못했다. 그림 바이트를 뽑지 않을 때도 글머리·화살표 판정이 묻는 작은 그림은 한 번에 함께 디코딩한다
+            if id != self.want && !self.prefetch && (r.width() > SMALL_IMAGE || r.height() > SMALL_IMAGE) { self.skipped.insert(id); return }
+            // 화소 3,600만 이하(image-extract MAX_PIXELS). hayro 는 마스크까지 함께 디코딩하므로 마스크 크기도 디코딩 전에 사전으로 잰다
+            let mask = mask_stream(r.stream().dict()).map(|s| s.dict().get::<f64>(b"Width").unwrap_or(0.0) * s.dict().get::<f64>(b"Height").unwrap_or(0.0)).unwrap_or(0.0);
             if !self.images.contains_key(&id) && !self.got.contains_key(&id) && (r.width() as f64) * (r.height() as f64) <= 36_000_000.0 && mask <= 36_000_000.0 {
                 if id != self.want && self.bytes as u64 + r.width() as u64 * r.height() as u64 * 4 > IMAGE_BUDGET as u64 { self.skipped.insert(id); return }
                 if let Some(e) = decode_raster(r) { self.bytes += e.data.len(); self.got.insert(id, e); }
@@ -543,6 +554,7 @@ impl<'a> Device<'a> for Events<'_, 'a> {
         if let Image::Raster(r) = &img {
             id = image_id(r, self.page, &mut self.inline_n);
             self.image_pages.entry(id.clone()).or_insert(self.page);
+            // 지문 재료는 쪽·폼 내용의 그림만 — 소프트 마스크 안 그림은 Decoder 도 만나지 않는다
             if self.plans.len() == 1 {
                 let oid = r.stream().obj_id();
                 if oid.obj_number > 0 {
@@ -581,8 +593,11 @@ impl<'a> Device<'a> for Events<'_, 'a> {
 
 /// 디코딩한 그림을 쥐는 상한(바이트) — 넘으면 앞 쪽들의 그림부터 놓는다(다시 물으면 그 쪽을 다시 해석한다). 방금 디코딩한 쪽은 모두 둔다
 const IMAGE_BUDGET: usize = 128 << 20;
+/// 글머리 그림·화살표 판정(src/pdf/image-bullets.ts)이 보는 그림의 최대 변 — 그림 바이트를 뽑지 않을 때 미리 디코딩하는 상한
+const SMALL_IMAGE: u32 = 128;
 
 pub struct Doc {
+    /// 해석 캐시와 사전 해석기는 pdf 를 빌려 쪽 사이에 쥔다. 빌린 것부터 버리고 pdf 를 거둔다(Drop): 인스턴스를 다음 문서가 이어 쓰므로 새면 쌓인다
     cache: ManuallyDrop<InterpreterCache<'static>>,
     shadow: ManuallyDrop<Shadow<'static>>,
     pdf: *mut Pdf,
@@ -592,11 +607,16 @@ pub struct Doc {
     image_pages: HashMap<String, usize>,
     image_objs: HashMap<String, (ObjectIdentifier, u32, u32)>,
     image_digests: HashMap<String, Option<ImageDigest>>,
+    /// 화소를 쥔 그림의 디코딩 순서와 그 바이트 합
     held: std::collections::VecDeque<String>,
     held_bytes: usize,
+    /// 쪽마다 hayro 로 해석한 범위와 그 쪽을 해석한 일: 그림을 다시 디코딩할 때 같은 범위만 해석하고 그 일을 문서 상한에 더한다
     page_cuts: HashMap<usize, (Span, Work)>,
+    /// 마지막 events 쪽: 상한에 닿아 덜 읽었는지와 그 쪽의 일
     last: (bool, Work),
+    /// 마지막 events 쪽: 내용 스트림 하나를 읽을 수 없는 자리에서 멈춰 끝까지 읽지 못했는지
     last_aborted: bool,
+    /// 마지막 events 쪽: 풀면 크기 상한을 넘어 읽지 않은 스트림 수
     last_limits: usize,
 }
 
@@ -648,6 +668,7 @@ impl Doc {
         let span = match cut {
             None => Span::All,
             Some(Cut::Annots) => Span::Content,
+            // 자리를 못 정하면 쪽 내용을 읽지 않는다(계획도 버린다)
             Some(Cut::Ops(k)) => Span::Bytes(cut_at(page.page_stream().unwrap_or(&[]), k).unwrap_or_else(|| { plan.clear(); 0 })),
         };
         let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, pdf.xref(), InterpreterSettings::default());
@@ -671,6 +692,7 @@ impl Doc {
     fn ensure_image(&mut self, id: &str, prefetch: bool) {
         if self.images.contains_key(id) { return }
         let Some(&page) = self.image_pages.get(id) else { return };
+        // 쪽을 다시 해석하는 일도 문서 상한에 센다: 다 썼으면 디코딩하지 않는다
         if self.shadow.exhausted() { return }
         let (span, work) = self.page_cuts.get(&page).copied().unwrap_or((Span::All, Work::default()));
         self.shadow.charge(Work { plan: 0, ..work });
@@ -681,19 +703,19 @@ impl Doc {
         let mut dec = Decoder { images: &self.images, got: HashMap::new(), page, inline_n: 0, want: id, prefetch, bytes: 0, skipped: Default::default() };
         run_page(p, span, &mut ctx, &mut dec);
         let (got, skipped) = (dec.got, dec.skipped);
+        // 상한을 넘으면 앞서 디코딩한 쪽들의 그림부터 놓는다
         let new_bytes: usize = got.iter().map(|(_, e)| e.data.len()).sum();
         while self.held_bytes + new_bytes > IMAGE_BUDGET {
             let Some(k) = self.held.pop_front() else { break };
             if let Some(e) = self.images.remove(&k) { self.held_bytes -= e.data.len() }
         }
         for (k, e) in got { self.held_bytes += e.data.len(); self.held.push_back(k.clone()); self.images.insert(k, e); }
-        if prefetch {
-            let ids: Vec<String> = self.image_pages.iter().filter(|(k, &pg)| pg == page && !skipped.contains(*k)).map(|(k, _)| k.clone()).collect();
-            for k in ids { self.images.entry(k).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() }); }
-        } else {
-            self.images.entry(id.to_string()).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() });
-        }
+        // 이 쪽 그림을 다시 해석하지 않게, 못 그린 그림도 빈 자리로 기록
+        let ids: Vec<String> = self.image_pages.iter().filter(|(k, &pg)| pg == page && !skipped.contains(*k)).map(|(k, _)| k.clone()).collect();
+        for k in ids { self.images.entry(k).or_insert(ImageEntry { width: 0, height: 0, kind: 0, data: Vec::new() }); }
     }
+    /// 쪽 보기 상자 [x0,y0,x1,y1] — CropBox∩MediaBox, 겹침이 비면 MediaBox. 상자는 Parent 를 따라 물려받고, 없거나 넓이가 0 이면
+    /// MediaBox 는 레터(612×792), CropBox 는 MediaBox. 글 추출이 쪽 밖 글자를 거르고 표·머리글 기하가 쓰는 쪽 크기다
     pub fn page_view(&self, index: usize) -> Vec<f64> {
         let Some(p) = self.pdf().pages().get(index) else { return vec![] };
         let media = bounding_box(p.raw(), b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
@@ -710,6 +732,7 @@ impl Doc {
         let r = inherited(p.raw(), b"Rotate").and_then(|o| match o { Object::Number(n) => Some(n.as_f64()), _ => None }).unwrap_or(0.0);
         if r % 90.0 != 0.0 { 0 } else { (((r % 360.0) + 360.0) % 360.0) as i32 }
     }
+    /// 문서 정보 사전 JSON — 글은 바이트를 그대로 한 글자씩(라틴1), 날짜는 "D:YYYYMMDDHHmmSS"
     pub fn info(&self) -> String {
         let m = self.pdf().metadata();
         let mut o = String::from("{");
@@ -784,10 +807,12 @@ impl Doc {
     /// 글꼴 열쇠(FONT_KEY 사건의 문자열)의 정보 JSON
     pub fn font_info(&self, key: &str) -> String { self.fonts.get(key).map(|e| e.info.clone()).unwrap_or_default() }
     pub fn page_count(&self) -> usize { self.pdf().pages().len() }
+    /// 디코딩한 그림 (가로, 세로, kind, 화소) — 못 그린 그림은 None
     pub fn image(&mut self, id: &str, prefetch: bool) -> Option<(u32, u32, u8, Vec<u8>)> {
         self.ensure_image(id, prefetch);
         self.images.get(id).filter(|e| e.kind > 0).map(|e| (e.width, e.height, e.kind, e.data.clone()))
     }
+    /// 디코딩하지 않은 그림 지문 (가로, 세로, 해시) — 쪽을 다시 해석하지 않는다
     pub fn image_digest(&mut self, id: &str) -> Option<(u32, u32, String)> {
         if !self.image_digests.contains_key(id) {
             let entry = self.image_objs.get(id).copied().and_then(|(oid, iw, ih)| {
@@ -797,6 +822,7 @@ impl Doc {
         }
         self.image_digests.get(id).and_then(|d| *d).map(|d| (d.width, d.height, format!("{:016x}{:016x}", d.hash_lo, d.hash_hi)))
     }
+    /// 글꼴 열쇠의 TrueType 글꼴 파일(없으면 빈 배열)
     pub fn font_file(&self, key: &str) -> Vec<u8> {
         let Some(e) = self.fonts.get(key) else { return Vec::new() };
         if let Some(oid) = e.file_oid {
