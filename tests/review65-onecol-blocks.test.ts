@@ -33,6 +33,11 @@ test("줄 나눔이 든 제목·목록 항목의 둘째 줄", () => {
   assert.equal(html({ type: "list", listType: "ordered", listMarker: "1.", text: "가나\n---" }), "<ol>\n<li>가나\n---</li>\n</ol>")
 })
 
+test("표지 없는 하위 항목(PDF 목록)의 둘째 줄과 --- 뿐인 글도 가로줄·인용문이 되지 않는다", () => {
+  const item = (text: string, children?: IRBlock[]): IRBlock => ({ type: "list", listType: "unordered", text, ...(children ? { children } : {}) })
+  assert.equal(html(item("위", [item("가\n---\n> 나"), item("---")])), "<ul>\n<li>위\n<ul>\n<li>가\n---\n&gt; 나</li>\n<li>---</li>\n</ul>\n</li>\n</ul>")
+})
+
 test("무손실 패치: 이스케이프한 1열 표·1칸 표 줄을 그대로 맞대고 고친다", async () => {
   for (const [source, from, to, want] of [
     ["<table><tr><td>비고</td></tr><tr><td>-</td></tr><tr><td>해당 없음</td></tr></table>", "해당 없음", "있음", ["비고", "-", "있음"]],

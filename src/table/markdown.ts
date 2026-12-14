@@ -208,7 +208,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
           // 2단 항목도 1단 항목과 같은 PUA 정리. 종전엔 이 경로만 건너뛰어 글꼴 기호 코드가 그대로 실렸다
           const ct = sanitizePua(child.text || ""), own = /^(\d{1,3}\.|-)\s+/.exec(ct)
           const mine = own && (child.listType === "ordered") === (own[1] !== "-")
-          lines.push(mine ? `  ${own![0]}${escapeItemHead(escapeGfm(ct.slice(own![0].length)))}` : `  ${childPrefix} ${escapeItemHead(escapeGfm(ct))}`)
+          lines.push(mine ? `  ${own![0]}${escapeBlockStart(escapeItemHead(escapeGfm(ct.slice(own![0].length))))}` : `  ${childPrefix} ${escapeBlockStart(escapeItemHead(escapeGfm(ct)))}`)
         }
       }
       continue
