@@ -228,12 +228,26 @@ function captionText(inner: string): string {
   return unescapeHtml(inner.replace(/<br\s*\/?>/gi, " ").replace(/<[^<>]*>/g, "")).replace(/\s+/g, " ").trim()
 }
 
+/** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")으로 끝나는 줄 */
+const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣)\]][.。]$/
+
+/** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(모든 줄이 영문 키: 값·들여 쓴 줄·목록·주석)이면 그 다음 줄 번호, 아니면 0.
+ * 한글 키("일시: …")는 구분선 사이에 쓴 본문일 수 있어 남긴다 */
+function frontMatterEnd(lines: string[]): number {
+  if (!/^---\s*$/.test(lines[0])) return 0
+  for (let k = 1; k < lines.length; k++) {
+    if (/^(?:---|\.\.\.)\s*$/.test(lines[k])) return k > 1 ? k + 1 : 0
+    if (!/^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s|#)/.test(lines[k])) return 0
+  }
+  return 0
+}
+
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이
   // 줄 끝에서 매치 실패해 전멸한다 (chart-3: ```chart 원문이 본문으로 인쇄되는 광역 결함)
   const lines = md.replace(/\r\n?/g, "\n").split("\n")
   const blocks: MdBlock[] = []
-  let i = 0
+  let i = frontMatterEnd(lines)
   // 리스트 들여쓰기 스택 — depth별 물리 들여쓰기(칸 수)를 보관. 리스트 run이 끊기면 초기화 (v4.0.5)
   const listStack: number[] = []
   // 붙임 블록 안인지 — 붙임 머리부터 빈 줄까지 (리스트 재해석 중지 구간)
@@ -445,9 +459,11 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     }
 
     // setext 제목: 글 줄 바로 다음 줄이 "===" 이면 1단계, "---" 이면 2단계 제목(CommonMark). 종전엔 "제목\n===" 를 문단 두 개로,
-    // "제목\n---" 를 문단과 가로줄로 읽었다
+    // "제목\n---" 를 문단과 가로줄로 읽었다. "---" 는 구분선으로도 쓰이므로 제목일 수 없는 줄 아래면 가로줄로 둔다: 장 제목으로 읽으면
+    // 보고서에 "Ⅰ" 장 띠, 기안문에 "1." 이 새로 생긴다
     const setext = i + 1 < lines.length ? /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[i + 1]) : null
-    if (setext) {
+    const rule = !!setext && setext[1].startsWith("---") && (NOT_TITLE_RE.test(line.trim()) || (i > 0 && !!lines[i - 1].trim() && blocks[blocks.length - 1]?.type === "paragraph"))
+    if (setext && !rule) {
       blocks.push({ type: "heading", text: line.trim(), level: setext[1][0] === "=" ? 1 : 2 })
       i += 2; continue
     }
