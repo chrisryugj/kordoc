@@ -198,11 +198,13 @@ export function collectInline(
   let fieldInstr = ""
   let fieldDisplay = ""
   // 지시부 안에 겹친 필드({ IF { MERGEFIELD 구분 } = "면제" … })의 깊이와, 첫 겹친 필드부터의 글. 화면에는 바깥 결과만 보이니 버린다
-  // (종전엔 안쪽 값이 본문에 나와 "귀하는 면제납부 대상이 아님 입니다." 가 됐다)
+  // (종전엔 안쪽 값이 본문에 나와 "귀하는 면제납부 대상이 아님 입니다." 가 됐다). 표시부 없이 끝나는 필드는 겹친 글이 곧 보이는 글이라 남긴다:
+  // 수식 번호 { MACROBUTTON … ({ SEQ MTEqn }) }, 식 참조 { GOTOBUTTON … { REF … } }. 이 문단에서 끝나지 않은 깨진 필드도 같다
   let nested = 0
   let nestedText: string | null = null
   const flushField = () => {
     if (!fieldActive) return
+    if (fieldStage === "instr" && nestedText) parts.push(nestedText)
     if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
       const url = fieldUrlFromInstr(fieldInstr)
       parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
@@ -294,9 +296,7 @@ export function collectInline(
       continue
     }
   }
-  // 닫히지 않은 필드 방어. 이 문단에서 지시부가 끝나지 않았으면(깨진 필드) 겹친 필드부터의 글을 종전대로 남긴다
-  if (fieldActive && fieldStage === "instr" && nestedText) parts.push(nestedText)
-  flushField()
+  flushField() // 닫히지 않은 필드 방어
 
   // 더 깊이 든 수식(mc:AlternateContent·링크 안 등)은 제자리를 모르니 종전대로 문단 끝에 덧붙인다
   for (const om of collectOmmlRoots(p)) {

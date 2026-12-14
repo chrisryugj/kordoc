@@ -32,3 +32,11 @@ test("표시부에 든 필드(목차의 쪽 번호)와 끝나지 않은 지시�
   assert.deepEqual(await lines(P(toc)), ["[제1장 ](#_Toc1)3"])
   assert.deepEqual(await lines(P(R("앞글 ") + chr("begin") + code(" IF ") + field(code(" MERGEFIELD 가 "), R("안쪽 값")) + R(" 뒷글"))), ["앞글 안쪽 값 뒷글"])
 })
+
+test("표시부 없이 끝나는 필드(수식 번호 MACROBUTTON·식 참조 GOTOBUTTON)는 겹친 필드의 글이 보이는 글이라 남는다", async () => {
+  const bare = (instr: string) => chr("begin") + instr + chr("end")
+  const goto = bare(code(" GOTOBUTTON ZEqnNum1 \\* MERGEFORMAT ") + field(code(" REF ZEqnNum1 "), R("(3.12)")))
+  assert.deepEqual(await lines(P(R("식 ") + goto + R(" 에 따라 산정한다"))), ["식 (3.12) 에 따라 산정한다"])
+  const number = bare(code(" MACROBUTTON MTPlaceRef \\* MERGEFORMAT ") + bare(code(" SEQ MTEqn \\h ")) + field(code(" SEQ MTEqn \\c "), R("12")))
+  assert.deepEqual(await lines(P(R("산식 ") + number + R(" / ") + field(code(" MERGEFIELD 가 "), R("값")))), ["산식 12 / 값"])
+})
