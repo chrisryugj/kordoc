@@ -97,3 +97,15 @@ describe("65차 10: CLI redact -o 확장자", () => {
     }
   })
 })
+
+describe("65차 라: 빈 --rules", () => {
+  it("규칙이 하나도 없으면 0건 성공이 아니라 exit 1", () => {
+    const f = join(dir, "공문.hwpx")
+    for (const v of [",", "", " , "]) {
+      const r = cli(f, "--rules", v, "--dry-run")
+      assert.equal(r.status, 1, JSON.stringify(v) + r.stderr)
+      assert.match(r.stderr, /--rules/)
+    }
+    assert.equal(cli(f, "--rules", "phone,", "--dry-run").status, 0)
+  })
+})

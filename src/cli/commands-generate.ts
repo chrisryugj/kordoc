@@ -669,7 +669,7 @@ export function registerGenerateCommands(program: Command): void {
       const outDir: string | undefined = opts.outDir ?? rootOpts.outDir
       const silent: boolean = opts.silent ?? rootOpts.silent
       const KNOWN_RULES = new Set<string>(ALL_REDACT_RULES)
-      const rules = opts.rules
+      const rules = opts.rules !== undefined
         ? String(opts.rules).split(",").map((r: string) => r.trim()).filter(Boolean)
         : [...DEFAULT_REDACT_RULES]
       // --model 의 값은 생략할 수 있어 "redact --model a.hwpx b.hwpx" 면 첫 파일이 값으로 들어온다. 있는 파일이면 파일로 돌려놓는다
@@ -683,6 +683,11 @@ export function registerGenerateCommands(program: Command): void {
         process.exit(1)
       }
       if (modelVariant) for (const r of ["name", "address"]) if (!rules.includes(r)) rules.push(r)
+      // 빈 규칙("," 나 빈 변수)은 아무것도 찾지 않는데 "0건"·exit 0 으로 끝났다 (MCP rules: [] 와 같은 거절)
+      if (rules.length === 0) {
+        process.stderr.write(`[kordoc] --rules ${JSON.stringify(opts.rules)} 에 규칙이 없어 찾을 개인정보가 없습니다. 기본 규칙으로 찾으려면 --rules 를 빼고, 골라 쓰려면 하나 이상 주세요 (허용: ${[...KNOWN_RULES].join(", ")})\n`)
+        process.exit(1)
+      }
       const badRule = rules.find((r: string) => !KNOWN_RULES.has(r))
       if (badRule) {
         process.stderr.write(`[kordoc] 알 수 없는 룰: ${badRule} (허용: ${[...KNOWN_RULES].join(", ")})\n`)
