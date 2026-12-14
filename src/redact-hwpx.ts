@@ -28,7 +28,8 @@ import {
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
-import { crossCellPii, brokenPii } from "./redact-cells.js"
+import { crossCellPii, brokenPii, type RowCell } from "./redact-cells.js"
+import { headingTracker } from "./redact-table.js"
 import { normalizeForDetect, type RedactHit } from "./redact.js"
 import { readZipEntry, utf8Text } from "./hwpx/parser-shared.js"
 
@@ -313,15 +314,18 @@ function maskSplitCells(
   }
   for (const { para, m } of broken) apply(brokenPii(m, "", ctx), paragraphWhere(para, ranges), () => paragraphText(xml, para))
   for (const t of allTables(scan)) {
+    const heads = headingTracker()
     for (const row of t.rows) {
       const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos))))
-      const cells = cellText(false)
+      const texts = cellText(false)
+      const header = heads(row.map((c, i) => ({ col: c.colAddr ?? i, span: c.colSpan, down: c.rowSpan, text: texts[i].text })))
+      const cells: RowCell[] = texts.map((m, i) => ({ text: m.text, gaps: m.gaps, header: header[i] }))
       const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
       const where = first ? paragraphWhere(first, ranges) : "table"
       let mapped: Mapped[] | undefined
       const withPos = (): Mapped[] => (mapped ??= cellText(true))
-      apply(crossCellPii(cells.map((c) => c.text), ctx), where, () => joinMapped(withPos()))
-      cells.forEach((c, i) => { if (c.gaps) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]) })
+      apply(crossCellPii(cells, ctx), where, () => joinMapped(withPos()))
+      cells.forEach((c, i) => apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]))
     }
   }
 }

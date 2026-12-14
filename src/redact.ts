@@ -241,6 +241,11 @@ function detect(
   return hits.sort((a, b) => a.index - b.index)
 }
 
+/** 글 한 단위 탐지(redactText 와 같음). headerAt: 글 자리 → 그 칸의 열 머리 글 (칸 글을 이어 볼 때, redact-cells.ts) */
+export function detectPlain(text: string, rules: readonly RedactRule[], maskChar: string, headerAt?: (index: number) => string | undefined): RedactHit[] {
+  return detectWithout(text, invisibleRanges(text), rules, maskChar, headerAt)
+}
+
 function applyHits(text: string, hits: readonly RedactHit[]): string {
   let out = ""
   let cursor = 0

@@ -9,8 +9,8 @@
 import { NAME_HEADER_RE } from "./redact-name-address.js"
 import { labelsIn } from "./redact-rules.js"
 
-/** 격자 위의 칸 하나 */
-export interface GridCell { col: number; span: number; text: string }
+/** 격자 위의 칸 하나 (down: 세로로 덮는 행 수) */
+export interface GridCell { col: number; span: number; down?: number; text: string }
 
 /** 번호 종류 이름으로 끝나는 짧은 글: 어느 행에 있든 그 열의 머리로 본다 ("주민등록번호(앞)", "환급계좌", "은행·계좌번호") */
 const ID_NOUN_RE = /(?:주민(?:등록)?(?:번호)?|외국인(?:등록)?번호|거소신고번호|계좌(?:번호)?|여권(?:번호)?|면허(?:번호)?|카드(?:번호)?|전화(?:번호)?|연락처|휴대(?:전화|폰)(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|사업자(?:등록)?번호|고유번호|법인(?:등록)?번호|fax|tel|phone|mobile|h\.?p|passport(?:no)?)\.?$/i
@@ -36,13 +36,15 @@ const isPlainHead = (text: string): boolean =>
  * - 머리 행: 제목 행(글이 한 칸에만 있고 머리 낱말이 아님)을 건너뛴 첫 행, 그 아래에서는 칸의 반 넘게 머리 낱말인 행
  * - 번호 종류 이름만 적힌 칸은 머리 행이 아니어도 그 열의 머리가 된다
  * - 두 줄 머리에서 아래 줄이 종류를 말하지 않으면("계좌" 아래 "번호") 윗줄 글과 잇는다
- * - 열 머리가 종류를 말하지 않으면 같은 행 왼쪽에서 가장 가까운 머리 칸의 번호 종류를 쓴다 ("계좌번호 | 국민은행 | 홍길동 | 110…")
+ * - 열 머리가 종류를 말하지 않으면 같은 행 왼쪽에서 가장 가까운 머리 칸(위에서 세로로 병합해 내려온 칸 포함)의 번호 종류를 쓴다
+ *   ("계좌번호 | 국민은행 | 홍길동 | 110…")
  * 첫 머리 행과 그 위는 undefined
  */
 export function headingTracker(): (row: readonly GridCell[]) => Array<string | undefined> {
   const heads: string[] = []
   let started = false
   let prevHeadRow = false
+  let carried: Array<{ col: number; left: number; text: string }> = [] // 세로 병합으로 아래 행까지 내려오는 머리 칸
   return (row) => {
     const texts = row.map((c) => c.text.replace(/\s+/g, " ").trim())
     const filled = texts.filter(Boolean)
@@ -51,14 +53,18 @@ export function headingTracker(): (row: readonly GridCell[]) => Array<string | u
     const out = row.map((c, i): string | undefined => {
       if (!started) return undefined
       const head = heads[c.col]
-      if (head === undefined || NAME_HEADER_RE.test(head) || isPlainHead(head) || isIdHead(head) || labelsIn(head).size > 0) return head
-      for (let k = i - 1; k >= 0; k--) if (plain[k]) return ids[k] ? texts[k] : head
-      return head
+      if (head !== undefined && (NAME_HEADER_RE.test(head) || isPlainHead(head) || isIdHead(head) || labelsIn(head).size > 0)) return head
+      let label: { col: number; text: string } | undefined
+      for (let k = i - 1; k >= 0 && !label; k--) if (plain[k]) label = { col: row[k].col, text: texts[k] }
+      for (const h of carried) if (h.col < c.col && (!label || h.col > label.col)) label = h
+      return label && isIdHead(label.text) ? label.text : head
     })
+    carried = carried.filter((h) => --h.left > 0)
+    row.forEach((c, i) => { if (plain[i] && (c.down ?? 1) > 1) carried.push({ col: c.col, left: c.down! - 1, text: texts[i] }) })
     const width = row.reduce((n, c) => Math.max(n, c.col + c.span), 0)
     const heading = started
       ? filled.length > 1 && plain.filter(Boolean).length * 2 > filled.length && !texts.some((t) => VALUE_RE.test(t))
-      : filled.length > 1 || (filled.length === 1 && (width === 1 || plain.some(Boolean)))
+      : filled.length > 1 || (filled.length === 1 && (width === 1 || row.some((c, i) => ids[i] || (plain[i] && c.span === 1))))
     for (let i = 0; i < row.length; i++) {
       const t = texts[i]
       if (started && !ids[i] && !(heading && t)) continue
@@ -152,7 +158,7 @@ export function markdownTableRows(markdown: string): MdCell[][] {
       t.cell = { parts: [] }
       t.from = end
       t.row.push(t.cell)
-      t.grid.push({ col: t.col, span, text: "" })
+      t.grid.push({ col: t.col, span, down, text: "" })
       t.col += span
     } else if (t.cell) {
       close(t, at)

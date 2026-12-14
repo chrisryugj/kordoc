@@ -138,3 +138,48 @@ describe("65차 2: 한 칸 안에서 줄이 바뀐 번호", () => {
     assert.deepEqual(r.fileHits.filter((h) => h.part.includes("section0")).length, 1, "한 번만 센다")
   })
 })
+
+describe("65차 3: 칸에 나눠 적은 번호 두 꼴", () => {
+  const row = (c: string[]): string => `| ${c.join(" | ")} |`
+  const sep = (n: number): string => row(Array(n).fill("---"))
+  it("한 칸에 한 글자씩 적는 서식 (주민등록번호 14칸, 사업자등록번호 12칸)", async () => {
+    const md = ["서식", "", row(["항목", ...Array.from("123456789012345".slice(1), () => " ")]), sep(15),
+      row(["주민등록번호", ..."900101-1234568"]), row(["사업자등록번호", ..."123-45-56040", " ", " "]), row(["문항 점수", ..."90010112345682"])].join("\n")
+    await bothFiles(md, ["rrn", "brn", "phone", "account"], (text, what) => {
+      const flat = text.split("\n").map((l) => l.replace(/[\s|]/g, ""))
+      assert.ok(flat.includes("주민등록번호900101-●●●●●●●"), `${what}\n${text}`)
+      assert.ok(flat.includes("사업자등록번호123-45-●●●●●"), `${what}\n${text}`)
+      assert.ok(flat.includes("문항점수90010112345682"), `${what}: 이름표 없는 한 자리 숫자 칸은 그대로\n${text}`)
+    })
+  })
+  it("세로로 병합한 라벨 칸 아래 줄의 한 글자 칸", () => {
+    const boxes = (s: string): string => [...s].map((c) => `<td>${c}</td>`).join("")
+    const md = `<table>\n<tr><th colspan="15">신청인</th></tr>\n<tr><td rowspan="2">주민등록번호</td>${boxes("900101-1234568")}</tr>\n<tr>${boxes("850315-2002390")}</tr>\n</table>`
+    return bothFiles("서식\n\n" + md, ["rrn"], (text, what) => {
+      const flat = text.replace(/<[^>]*>/g, "")
+      assert.ok(!flat.includes("1234568") && !flat.includes("2002390"), `${what}\n${text}`)
+    })
+  })
+  it("앞·뒤를 다른 열에 적고 라벨은 열 머리에만", async () => {
+    const md = ["참가자", "", row(["연번", "성명", "주민등록번호(앞)", "주민등록번호(뒤)"]), sep(4), row(["1", "홍길동", "900101", "1234568"]), row(["2", "김영희", "850315", "2002390"])].join("\n")
+    await bothFiles(md, ["rrn"], (text, what) => {
+      for (const v of ["1234568", "2002390"]) assert.ok(!text.includes(v), `${what}\n${text}`)
+      assert.ok(text.includes("900101"))
+    })
+  })
+  it("열 머리가 번호 종류를 말하지 않는 숫자 칸은 이어 읽지 않는다", () => {
+    const md = [row(["연도", "접수", "처리"]), sep(3), row(["1", "900101", "1234568"]), row(["2", "010", "23456789"])].join("\n")
+    return bothFiles("통계\n\n" + md, ["rrn", "phone"], (text, what) => assert.ok(text.includes("1234568") && text.includes("23456789"), what))
+  })
+  it("본문 마크다운에 안 나오는 표(머리말)의 열 머리 값", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("본문\n\n| 성명 | 계좌번호 |\n| --- | --- |\n| 홍길동 | 110234567890 |"))
+    let sec = await zip.file("Contents/section0.xml")!.async("string")
+    sec = sec.replace(/<hp:tbl\b[\s\S]*<\/hp:tbl>/, (t) => `<hp:ctrl><hp:header id="1" applyPageType="BOTH"><hp:subList id=""><hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${t}</hp:run></hp:p></hp:subList></hp:header></hp:ctrl>`)
+    zip.file("Contents/section0.xml", sec)
+    zip.remove("Preview/PrvText.txt")
+    const r = await redactDocument(new Uint8Array(await zip.generateAsync({ type: "uint8array" })))
+    const xml = await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string")
+    assert.ok(!xml.includes("110234567890"))
+    assert.deepEqual(r.residual, [])
+  })
+})

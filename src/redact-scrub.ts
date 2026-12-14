@@ -5,10 +5,11 @@
 
 import { createRequire } from "module"
 import JSZip from "jszip"
-import { redactText, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
+import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
 import { nameParticleAt } from "./redact-name-address.js"
 import type { RedactKeep } from "./redact-keep.js"
 import { crossCellPii } from "./redact-cells.js"
+import { headingTracker } from "./redact-table.js"
 import { deflateSync, inflateSync } from "zlib"
 
 /** PNG 압축 텍스트 청크(zTXt·iTXt) 해제 상한 — 작은 청크가 수 GB 로 풀리는 폭탄으로 개인정보 지우기가 죽지 않게 */
@@ -147,13 +148,13 @@ function binaryCtx(ctx: ScrubCtx): ScrubCtx {
 
 /**
  * 텍스트 한 단위(문단·텍스트 노드·줄)에서 PII 위치 — 룰 탐지 + 리터럴 일치.
- * 반환 hit 의 masked 는 text 원문 글자에 마스킹을 입힌 것 (길이 동일).
+ * 반환 hit 의 masked 는 text 원문 글자에 마스킹을 입힌 것 (길이 동일). headerAt 은 자리 → 열 머리 글 (표 칸 글을 볼 때).
  */
-export function findPii(text: string, ctx: ScrubCtx): RedactHit[] {
+export function findPii(text: string, ctx: ScrubCtx, headerAt?: (index: number) => string | undefined): RedactHit[] {
   // 빠른 배제는 번호형 룰에만 — 리터럴(짧은 이름 포함)은 따로 본다
   const textRules = ctx.rules.some((r) => TEXT_RULES.has(r))
-  const found = textRules ? redactText(text, { rules: ctx.rules, maskChar: ctx.maskChar }).hits
-    : text.length < 5 || cannotContainPii(text) ? [] : redactText(text, { rules: ctx.rules, maskChar: ctx.maskChar }).hits
+  const found = !text || ctx.rules.length === 0 || (!textRules && (text.length < 5 || cannotContainPii(text))) ? []
+    : detectPlain(text, ctx.rules, ctx.maskChar, headerAt)
   const keep = ctx.keep
   /** 남길 글이면 뺀다 (자리는 text 기준. 폭 없는 글자는 탐지처럼 빼고 맞댄다) */
   const kept = (index: number, length: number): boolean => keep !== undefined && dropKeptHits(text, [{ rule: "name", masked: "", index, length }], keep).length === 0
@@ -200,16 +201,18 @@ const PREVIEW_CUT = 1000
  */
 export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
   const out: RedactHit[] = []
+  let heads: ReturnType<typeof headingTracker> | null = null
   for (const line of text.matchAll(/[^\r\n]+/g)) {
     const groups = [...line[0].matchAll(/<([^<>]*)>/g)]
-    if (groups.length < 2) continue
+    if (groups.length < 2) { heads = null; continue }
+    const header = (heads ??= headingTracker())(groups.map((g, col) => ({ col, span: 1, text: g[1] })))
     const at: number[] = [] // 칸 글을 공백 하나로 이은 글 자리 → text 자리 (칸 사이는 -1)
     groups.forEach((g, i) => {
       if (i) at.push(-1)
       const start = (line.index as number) + (g.index as number) + 1
       for (let k = 0; k < g[1].length; k++) at.push(start + k)
     })
-    for (const h of crossCellPii(groups.map((g) => g[1]), ctx)) {
+    for (const h of crossCellPii(groups.map((g, i) => ({ text: g[1], header: header[i] })), ctx)) {
       const span = at.slice(h.index, h.index + h.length).filter((j) => j >= 0)
       const start = span[0], end = span[span.length - 1] + 1
       const chars = text.slice(start, end).split("")

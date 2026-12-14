@@ -37,6 +37,7 @@ import {
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
 import { crossCellPii, brokenPii } from "./redact-cells.js"
+import { headingTracker } from "./redact-table.js"
 import type { RedactHit } from "./redact.js"
 import { KordocError } from "./utils.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
@@ -265,7 +266,11 @@ function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", wher
 }
 
 /** 표 컨트롤 하나의 칸 — 칸 주소(LIST_HEADER)와 그 칸 문단의 PARA_TEXT 레코드 */
-interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number; paras: Buffer[] }> }
+interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number; span: number; down: number; paras: Buffer[] }> }
+
+/** 칸 LIST_HEADER 의 병합 폭·높이(colSpan 12·rowSpan 14). 짧은 레코드·0 은 1 */
+const spans = (d: Buffer): { span: number; down: number } =>
+  ({ span: (d.length >= 14 && d.readUInt16LE(12)) || 1, down: (d.length >= 16 && d.readUInt16LE(14)) || 1 })
 
 /**
  * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
@@ -277,7 +282,8 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
   const mc = ctx.maskChar.charCodeAt(0)
   const rows = new Map<number, Hwp5TableScan["cells"]>()
   for (const c of t.cells) rows.set(c.row, [...(rows.get(c.row) ?? []), c])
-  for (const cells of rows.values()) {
+  const heads = headingTracker()
+  for (const [, cells] of [...rows].sort((a, b) => a[0] - b[0])) {
     cells.sort((a, b) => a.col - b.col)
     const texts: string[] = []
     const refs: Array<[Buffer, number] | null> = []
@@ -297,11 +303,12 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
       texts.push(text)
     })
     const joined = texts.join(" ")
-    const found = crossCellPii(texts, ctx)
+    const header = heads(cells.map((c, i) => ({ col: c.col, span: c.span, down: c.down, text: texts[i] })))
+    const found = crossCellPii(texts.map((text, i) => ({ text, header: header[i] })), ctx)
     texts.forEach((text, i) => {
       const gaps: number[] = []
       for (let k = 0; k < text.length; k++) if (refs[starts[i] + k] === null) gaps.push(k)
-      for (const h of brokenPii({ text, gaps }, texts[i - 1] ?? "", ctx)) found.push({ ...h, index: h.index + starts[i] })
+      for (const h of brokenPii({ text, gaps, header: header[i] }, texts[i - 1] ?? "", ctx)) found.push({ ...h, index: h.index + starts[i] })
     })
     for (const h of found) {
       report(h.rule, h.masked, "table")
@@ -338,7 +345,7 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
     if (top?.table && rec.level === top.level + 1) {
       if (rec.tagId === TAG_TABLE) top.table.body = true
       else if (rec.tagId === TAG_LIST_HEADER && top.table.body && rec.data.length >= 12) {
-        top.table.cells.push({ col: rec.data.readUInt16LE(8), row: rec.data.readUInt16LE(10), paras: [] })
+        top.table.cells.push({ col: rec.data.readUInt16LE(8), row: rec.data.readUInt16LE(10), ...spans(rec.data), paras: [] })
       }
     }
     if (rec.tagId === TAG_PARA_TEXT && top?.table?.body) top.table.cells[top.table.cells.length - 1]?.paras.push(rec.data)

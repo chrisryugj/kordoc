@@ -307,8 +307,8 @@ function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: R
     }
   }
   for (const row of markdownTableRows(markdown)) {
-    const cells = row.map((c) => joinParts(markdown, c.parts))
-    const found = crossCellPii(cells.map((c) => c.text), ctx)
+    const cells = row.map((c) => ({ ...joinParts(markdown, c.parts), header: c.header }))
+    const found = crossCellPii(cells, ctx)
     if (found.length) apply(found, cells.flatMap((c, i) => (i ? [-1, ...c.at] : c.at)))
     cells.forEach((c, i) => { if (c.gaps.length) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), c.at) })
   }
