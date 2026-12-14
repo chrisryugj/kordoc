@@ -74,3 +74,12 @@ test("(4) 변경 추적으로 지운 구간의 각주·수식·글자 겹침·�
     assert.notEqual((await read(doc(false))).hwp.markdown, "앞글 지운글뒷글\n\n끝", `${name}: 지우지 않은 판에는 있다`)
   }
 })
+
+test("(4) 지운 구간에 든 메모는 되살아나지 않는다", async () => {
+  const head: Piece[] = [secd(), "앞 "], gone: Piece[] = [memoBegin(3), "지운글", fieldEnd], from = width(head)
+  const doc = (deleted: boolean): Buffer => pack([para([...head, ...gone, "뒤"], { tail: memoList(3, "내부 의견"), ...(deleted ? { deleted: [[from, from + width(gone)]] } : {}) })], { flags: TRACK, info: docInfo() })
+  const r = (await parse(doc(true), { memos: true })) as Read
+  assert.equal(r.markdown, "앞 뒤")
+  assert.equal(r.memos?.length ?? 0, 0)
+  assert.equal(((await parse(doc(false), { memos: true })) as Read).memos?.length, 1)
+})

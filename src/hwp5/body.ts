@@ -192,7 +192,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
         for (const pic of pics) { const sid = parseInt(pic.text ?? "", 10); if (!isNaN(sid)) ids.add(sid) }
       }
       if (ctrl.afterBlocks || ctrl.inlineText || ctrl.footnote || ctrl.running) state.deletedText = true
-      ctrl.afterBlocks = ctrl.inlineText = ctrl.footnote = ctrl.noteBlocks = ctrl.noteHasTable = ctrl.running = undefined
+      ctrl.afterBlocks = ctrl.inlineText = ctrl.footnote = ctrl.noteBlocks = ctrl.noteHasTable = ctrl.running = ctrl.memo = undefined
       return null
     }
     if (ctrl.inlineText) inlined = true
