@@ -198,9 +198,10 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
 
 /**
  * 날짜 서식 셀의 종류: "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이).
- * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다
+ * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다.
+ * "weekday:<서식>" 은 한국어 요일만 든 서식(aaa "월"·aaaa "월요일")
  */
-export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}`
+export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}` | `weekday:${string}`
 
 /** ECMA-376 내장 날짜 numFmtId (14~17: 날짜, 18~22·45·47: 시각 포함, 46: 경과 시간 [h]:mm:ss).
  *  27~36·50~58 은 동아시아 판 내장 서식(로캘마다 모양이 다르다, §18.8.30) — 한국어판 표를 따른다: 32·33 은 시각
@@ -220,12 +221,13 @@ const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind
  * 따옴표 리터럴·[조건/색상]·\이스케이프를 제거한 뒤 y/m/d/h가 있으면 날짜,
  * 그중 h/s가 있으면 시간 포함(datetime)으로 분류. 날짜 아니면 null.
  * [h]·[mm]·[ss] 는 24시간을 넘겨 세는 경과 시간이라 elapsed — 대괄호를 지우기 전에 본다.
+ * aaa·aaaa 만 있으면 요일(근무표에서 날짜 칸을 한 번 더 참조해 "월" 로 보인다). 종전엔 날짜로 보지 않아 일련번호 46370 이 나왔다.
  * y·d 없이 h/s 만 있으면 시각만 든 서식이라 "time:<서식>"(종전엔 datetime 이라 "1899-12-31T09:30:00" 처럼 기준일이 붙었다).
  */
 export function classifyDateFormat(code: string): DateKind | null {
   if (/\[(?:h+|m+|s+)\]/i.test(code.replace(/"[^"]*"/g, "").replace(/\\./g, ""))) return "elapsed"
   const stripped = code.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "")
-  if (!/[ymdh]/i.test(stripped)) return null
+  if (!/[ymdh]/i.test(stripped)) return /a{3}/i.test(stripped) ? `weekday:${code}` : null
   if (!/[hs]/i.test(stripped)) return "date"
   // AM/PM·A/P 의 a·p·m 은 서식 글자가 아니다
   return /[yd]/i.test(stripped.replace(/AM\/PM|A\/P/gi, "")) ? "datetime" : `time:${code}`
@@ -318,6 +320,12 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
     if (inDay < 86400000) return kind === "datetime" ? `1900-02-29T${new Date(inDay).toISOString().slice(11, 19)}` : "1900-02-29"
   }
   let days = serial
+  if (kind.startsWith("weekday:")) {
+    // 엑셀 요일은 시리얼을 7로 나눈 나머지(1 = 일요일)
+    const day = "토일월화수목금"[Math.floor(serial + (date1904 ? 1462 : 0)) % 7]
+    return kind.slice(8).split(";")[0].replace(/"([^"]*)"|\\(.)|\[[^\]]*\]|[_*].|a{3,4}/gi,
+      (m, quoted?: string, escaped?: string) => quoted ?? escaped ?? (/^a/i.test(m) ? day + (m.length > 3 ? "요일" : "") : "")).trim()
+  }
   if (date1904) days += 1462
   else if (days < 60) days += 1
   // 기준일 1899-12-30 — epoch(1970-01-01)의 시리얼은 25569

@@ -5,6 +5,7 @@ import { parse } from "../src/index.js"
 import { percentText } from "../src/xlsx/parser.js"
 import type { ParseOptions } from "../src/types.js"
 import { inlineCell, makeXlsx } from "./review46-ooxml.js"
+import { formats, label, makeXls, number } from "./review51-xls.js"
 
 /** 사용자 서식 codes(칸 s 는 1부터)와 행 XML 로 시트 하나를 읽어 칸 글 행렬로 */
 async function cells(rows: string, codes: string[] = [], options?: ParseOptions): Promise<string[][]> {
@@ -43,4 +44,15 @@ test("percentText: 끝자리 5 는 늘 올린다(0.5%~99.5%, 0.005%~99.995% 전�
     if (percentText(String(k / 100000), { min: 2, max: 2 }) !== `${up.slice(0, -2)}.${up.slice(-2)}%`) bad.push(String(k / 100000))
   }
   assert.deepEqual(bad, [])
+})
+
+test("요일 서식(aaa·aaaa) 칸은 일련번호가 아니라 요일로 읽는다 (XLSX·XLS)", async () => {
+  // 46370 = 2026-12-14(월), 46376 = 12-20(일). 날짜와 섞인 서식·ddd·오전/오후는 종전대로
+  const codes = ["aaa", "aaaa", '[$-412]"("aaa")";@', "m/d(aaa)", "ddd", "AM/PM h:mm"]
+  const want = [["월", "일"], ["월요일", "일요일"], ["(월)", "(일)"], ["2026-12-14", "2026-12-20"], ["2026-12-14", "2026-12-20"], ["오전 12:00", "오전 12:00"]]
+  const rows = codes.map((_, i) => `<row r="${i + 1}"><c r="A${i + 1}" s="${i + 1}"><v>46370</v></c><c r="B${i + 1}" s="${i + 1}"><v>46376</v></c></row>`).join("")
+  assert.deepEqual(await cells(rows, codes), want)
+  const xls = await parse(makeXls([{ name: "근무표", records: [label(0, 0, "날"), label(0, 1, "요일"), number(1, 0, 46370, 1), number(1, 1, 46370, 2)] }], formats(["yyyy-mm-dd", "aaa"])))
+  assert.ok(xls.success)
+  assert.deepEqual(xls.blocks.find(b => b.type === "table")!.table!.cells[1].map(c => c.text), ["2026-12-14", "월"])
 })
