@@ -509,8 +509,9 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
         if (/^\s*원/.test(after(x, 3))) return false // 금액 표기 뒤 "원"
         if (acct) return true
         if (/^(?:10|20|30|40)-(?:19|20)\d\d-\d{6,7}$/.test(s)) return false // 특허·상표·디자인 출원번호
-        // 연도로 시작하는 날짜 부호 일련번호(2024-01-15-1234, 2024-0115-123456, 2023-10-123456)
-        if (/^(?:19|20)\d\d-(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?-/.test(s)) return false
+        // 연도로 시작하는 일련번호: 날짜 부호(2024-0115-123456)만이 아니라 관리번호·지정번호(2019-141-0002)도. 이름표 없는 값에만 적용한다
+        if (/^(?:19|20)\d\d-/.test(s)) return false
+        if (/제\s?$/.test(before(x)) && /^\s?호/.test(after(x, 2))) return false // "제12-345-67890호"
         if (s.split("-").filter((p) => /^(?:19|20)\d\d$/.test(p)).length >= 2) return false // 연도 나열 2019-2020-2021
         if (/^\d{3}-\d{2}-\d{5}$/.test(s) && brnChecksumValid(d)) return false // 사업자번호 몫
         return true
