@@ -80,6 +80,11 @@ function getTextContent(el: Element): string {
   return el.textContent?.trim() ?? ""
 }
 
+/** 칸 글 → IR 글: 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122) */
+function cellText(raw: string): string {
+  return escapeLiteralTags(escapeLiteralDollar(raw))
+}
+
 function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document {
   return new DOMParser(warnInto(warnings, `XLSX ${part}`)).parseFromString(stripDtd(text), "text/xml") as unknown as Document
 }
@@ -142,7 +147,7 @@ function sharedStringsFast(xml: string): string[] | null {
       return all
     })
     if (bad) return null
-    out.push(escapeLiteralTags(escapeLiteralDollar(decoded)))
+    out.push(cellText(decoded))
   }
   return out
 }
@@ -160,7 +165,7 @@ function collectRichText(root: Element): string {
     const el = child as Element
     const local = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
     if (local === "rPh") continue
-    if (local === "t") out += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? "")) // IR 규약: 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122)
+    if (local === "t") out += cellText(el.textContent ?? "")
     else stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }
   return out
@@ -557,6 +562,9 @@ function parseWorksheet(
             value = sharedStrings[idx] ?? ""
           } else if (type === "b") {
             value = raw === "1" ? "TRUE" : "FALSE"
+          } else if (type === "str") {
+            // 수식 결과 글도 공유 문자열·XLS 와 같은 글이다(종전엔 원문 그대로라 "$10 ~ $20" 이 수식으로 읽혔다)
+            value = cellText(raw)
           } else {
             value = raw
             if (type === null || type === "n") {
@@ -589,7 +597,7 @@ function parseWorksheet(
         // 계산한 적 없는 수식만 수식으로 보인다. t="str" 의 빈 값은 =IF(B3="","",…) 가 낸 빈칸이다(종전엔 빈칸 자리에 수식 글이 나갔다).
         // 공유 수식은 둘째 칸부터 <f/> 에 글이 없다("=" 하나만 나갔다)
         const formula = !value && type !== "str" && fElements.length > 0 ? getTextContent(fElements[0]) : ""
-        if (formula) value = `=${formula}`
+        if (formula) value = `=${cellText(formula)}`
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
         let row = rows.get(pos.row)

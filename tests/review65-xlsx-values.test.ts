@@ -56,3 +56,10 @@ test("요일 서식(aaa·aaaa) 칸은 일련번호가 아니라 요일로 읽는
   assert.ok(xls.success)
   assert.deepEqual(xls.blocks.find(b => b.type === "table")!.table!.cells[1].map(c => c.text), ["2026-12-14", "월"])
 })
+
+test("XLSX 수식 결과 글·수식 글의 $ 와 <sub> 는 공유 문자열처럼 이스케이프한다", async () => {
+  const str = (ref: string, v: string) => `<c r="${ref}" t="str"><f>A9</f><v>${v}</v></c>`
+  const rows = `<row r="1">${str("A1", "$10 ~ $20")}${inlineCell("B1", "$10 ~ $20")}</row><row r="2">${str("A2", "H&lt;sub&gt;2&lt;/sub&gt;O")}${inlineCell("B2", "H&lt;sub&gt;2&lt;/sub&gt;O")}</row>`
+    + `<row r="3"><c r="A3"><f>SUM($B$1:$B$2)</f></c>${inlineCell("B3", "끝")}</row>`
+  assert.deepEqual(await cells(rows), [["\\$10 ~ \\$20", "\\$10 ~ \\$20"], ["H\\<sub>2\\</sub>O", "H\\<sub>2\\</sub>O"], ["=SUM(\\$B\\$1:\\$B\\$2)", "끝"]])
+})
