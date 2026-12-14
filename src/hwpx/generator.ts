@@ -24,7 +24,7 @@ import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extr
 import { type PageOptions, resolvePage } from "./gen-page.js"
 import { generateContainerXml, generateVersionXml, generateManifest, generateHeaderXml, staticBorderFillNext, staticFontNext } from "./gen-header.js"
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
-import { blocksToSectionXml, type ChartPart } from "./gen-section.js"
+import { blocksToSectionXml, pageBodyBox, type ChartPart } from "./gen-section.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
 import { takeTableFoldWarning } from "./gen-table-budget.js"
 import { buildProfileRemap, type FormatProfile } from "./gen-profile.js"
@@ -68,7 +68,7 @@ export interface MarkdownToHwpxOptions {
   page?: PageOptions
   /**
    * 이미지 실데이터 (v4.5.0) — `![alt](url)`의 url을 키로 바이트를 넘기면 BinData에
-   * 실제로 임베드한다 (PNG/JPEG/GIF/BMP, 크기는 96dpi 환산·본문폭 캡). `data:image/...`
+   * 실제로 임베드한다 (PNG/JPEG/GIF/BMP, 크기는 96dpi 환산, 표 칸·본문 폭과 쪽 높이를 넘으면 비례 축소). `data:image/...`
    * URI는 이 맵 없이도 임베드. 바이트가 없는 url은 종전 placeholder 참조 보존.
    */
   images?: Record<string, Uint8Array | ArrayBuffer>
@@ -136,7 +136,7 @@ export async function markdownToHwpx(
     const supplied = options?.images
       ? new Map(Object.entries(options.images).map(([k, v]) => [k, v instanceof Uint8Array ? v : new Uint8Array(v)] as const))
       : undefined
-    const images = new ImageRegistry(supplied)
+    const images = new ImageRegistry(supplied, pageBodyBox(gongmun, page))
     const res = buildGongmunSectionV5(blocks, gongmun, { reg, bfReg, remap, images, page, chartParts }, theme)
     if (options?.warnings) options.warnings.push(...res.warnings)
     const tableFold = takeTableFoldWarning()
@@ -224,7 +224,7 @@ export async function markdownToHwpx(
     ? new Map(Object.entries(options.images).map(([k, v]) =>
         [k, v instanceof Uint8Array ? v : new Uint8Array(v)] as const))
     : undefined
-  const images = new ImageRegistry(supplied)
+  const images = new ImageRegistry(supplied, pageBodyBox(gongmun, page))
   const sectionXml = blocksToSectionXml(blocks, theme, gongmun, gongmunList, fit, chartParts, bfReg, remap, dfIds, images, page, lvIds, gjSummary, gjChars)
   const tableFold = takeTableFoldWarning()
   if (tableFold) options?.warnings?.push(tableFold)

@@ -128,6 +128,8 @@ function profileColWidths(tp: TableRemap | null, colCnt: number): number[] | nul
 // + 여유 180. 종전 582는 실패딩(1020)보다 작아 짧은 열("구분"·"단기")이 필요폭보다
 // 좁게 배분돼 한 글자씩 세로로 갈라졌다 (v4.0.2 실렌더 QA 확인)
 const CELL_PAD = 1200
+/** 칸 그림 폭 상한 = 칸 폭 - 표 안쪽 여백 좌우(inMargin 510 × 2, 칸 hasMargin="0") */
+const cellPicW = (cellW: number): number => Math.max(cellW - 1020, 100)
 
 /** GFM 셀 표시문자 — XML 방출과 같은 인라인 파서. 이미지는 별도 pic run이라 폭에서 제외. */
 /** HTML 칸 줄의 링크 [글](주소) — 파서가 칸 글에 넣는 꼴, htmlCellInnerToLines 가 <a href> 를 되돌린 꼴 */
@@ -443,7 +445,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
         if (images) {
           const { text: rest, urls } = splitImageRefs(seg)
           if (urls.length > 0) {
-            const pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part) : null })
+            const pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(colWidths[colIdx])) : null })
             if (pics.every(Boolean)) {
               seg = rest
               picRuns = `<hp:run charPrIDRef="${cellCharPr}">${pics.join("")}</hp:run>`
@@ -728,7 +730,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       }
     })
     if (images && picUrls.length > 0) {
-      const pics = picUrls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part) : null }).filter(Boolean)
+      const pics = picUrls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(spanW(cell))) : null }).filter(Boolean)
       if (pics.length > 0) {
         paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0"><hp:run charPrIDRef="${charPrId}">${pics.join("")}</hp:run></hp:p>`)
       }

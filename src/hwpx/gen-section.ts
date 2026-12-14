@@ -48,7 +48,8 @@ export interface ChartPart {
 
 // ─── 섹션 속성 (공문서 표준 여백) ────────────────────
 
-export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPage | null = null): string {
+/** 구역 여백 HWPUNIT */
+function secMargins(gongmun: ResolvedGongmun | null): { top: number; bottom: number; left: number; right: number; header: number; footer: number } {
   // A4: 210mm × 297mm → 59528 × 84188 HWPUNIT (1mm ≈ 283.46 HWPUNIT)
   // 비공문서(기존): 위 30 / 아래 15 / 좌 20 / 우 15mm, 머리말·꼬리말 10mm.
   // 공문서 표준(편람 서식 작성방법 해설·시행규칙 별표4): 위 20 / 아래 10 / 좌 20 / 우 20mm,
@@ -65,6 +66,23 @@ export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPag
     : { top: 8504, bottom: 4252, left: 5670, right: 4252, header: 2835, footer: 2835 }
   // 개조식 실측(GT3): 머리말·꼬리말 영역 15mm — 쪽번호가 이 영역에 렌더
   if (gongmun) { m.header = gongmun.headerFooter; m.footer = gongmun.headerFooter }
+  return m
+}
+
+/** 쪽 본문(단) 폭·높이 HWPUNIT — 그림이 쪽 밖으로 나가지 않게 하는 상한. 가로 용지는 용지 치수가 그대로라(gen-page) 폭과 높이를 바꿔 본다 */
+export function pageBodyBox(gongmun: ResolvedGongmun | null, page: ResolvedPage | null): { w: number; h: number } {
+  const m = secMargins(gongmun)
+  const paperW = page?.widthHU ?? A4_W_HU, paperH = page?.heightHU ?? A4_H_HU
+  const [W, H] = page?.landscape === "NARROWLY" ? [paperH, paperW] : [paperW, paperH]
+  const cols = page?.columns ?? 1
+  return {
+    w: Math.max(Math.floor((W - m.left - m.right - (cols - 1) * (page?.columnGap ?? 0)) / cols), 1000),
+    h: Math.max(H - m.top - m.bottom - m.header - m.footer, 1000),
+  }
+}
+
+export function generateSecPr(gongmun: ResolvedGongmun | null, page: ResolvedPage | null = null): string {
+  const m = secMargins(gongmun)
   // outlineShapeIDRef="1" — 헤딩 paraPr(OUTLINE)이 쓰는 빈 서식 numbering (gen-header buildNumberings)
   const secPr = `<hp:secPr textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">` +
     `<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>` +
