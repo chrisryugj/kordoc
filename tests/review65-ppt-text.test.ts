@@ -45,6 +45,7 @@ describe("PPT 위·아래첨자 (TextCFException.position)", () => {
   })
   it("scriptTags: false 면 평문, plain 이면 ^·_ 로", async () => {
     assert.equal((await read(file(), { scriptTags: false })).markdown, "## 면적 102 제목\n\n세균 수 104 CFU/m2\n\n물 H2O 5001)억원")
+    assert.deepEqual((await read(file(), { scriptTags: false })).outline?.map(o => o.text), ["면적 102 제목"])
     assert.match((await read(file(), { plain: true })).markdown, /세균 수 10\^4 CFU\/m\^2/)
   })
   it("문단 run 이 글을 다 덮지 못한 양식은 글자 run 을 믿지 않고 평문", async () => {
