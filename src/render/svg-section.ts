@@ -352,8 +352,14 @@ export function renderSectionToPages(
       setPageFields(story.sub, numbering.numberOf(story.page)) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
       for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x + mirrorDx(story.page), story.y, story.width, ctx, 0)
     }
-    if (story.layer !== undefined) ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw })
-    else draw()
+    if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
+    const from = ctx.paintJobs!.length
+    draw()
+    // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
+    for (const job of ctx.paintJobs!.slice(from)) {
+      const late = job.draw
+      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page)); late() }
+    }
   }
   ctx.page = 0
   const bodyStart = ctx.pages.map(b => b.length)

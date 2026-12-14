@@ -80,3 +80,15 @@ test("쪽 번호 위치가 여럿이면 그 쪽까지 나온 마지막 것", asy
   const none = PN.replace("BOTTOM_CENTER", "NONE")
   assert.deepEqual(labels(await pagesOf(para(SEC + none + PN + t("본문")) + para(t("둘째"), 1) + para(none + t("셋째"), 1))), ["- 1 -", "- 2 -", "."])
 })
+
+test("머리말의 떠 있는 글상자 안 쪽 번호 필드도 쪽마다 그 번호", async () => {
+  // 떠 있는 개체는 본문 뒤에 그려, 모든 쪽이 구역 마지막 쪽 번호로 찍혔다(홀짝 머리말이 2쪽에 "8", 3쪽에 "7")
+  const field = `<hp:ctrl><hp:autoNum num="1" numType="PAGE"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl>`
+  const box = `<hp:rect id="9" zOrder="3" textWrap="IN_FRONT_OF_TEXT"><hp:sz width="5000" height="2000" widthRelTo="ABSOLUTE" heightRelTo="ABSOLUTE"/>` +
+    `<hp:pos treatAsChar="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="3000" horzOffset="3000"/>` +
+    `<hp:drawText lastWidth="5000"><hp:subList>${para(t("쪽 ") + field + t(" 번"))}</hp:subList></hp:drawText></hp:rect>`
+  const header = `<hp:ctrl><hp:header id="1" applyPageType="BOTH"><hp:subList>${para(box + t("머리"))}</hp:subList></hp:header></hp:ctrl>`
+  const pages = await pagesOf(para(SEC + header + t("하나")) + para(t("둘"), 1) + para(t("셋"), 1))
+  const got = pages.map((s) => [...s.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, "")).join("").match(/쪽\s*(\d+)\s*번/)?.[1])
+  assert.deepEqual(got, ["1", "2", "3"])
+})
