@@ -86,8 +86,10 @@ const MAIL_LABEL_RE = /(?:tel|fax|mail|mobile|hp)\.$/i
 /**
  * 한 칸(또는 한 문단) 안에서 줄이 바뀐 번호. 좁은 칸에 Enter 나 강제 줄바꿈으로 나눠 적은 "900101-⏎1234568"·"gildong@⏎korea.kr" 은
  * 문단마다 보면 번호가 아니고, 이어 보고도 한 칸 안이라는 까닭으로 버려서 그대로 남았다.
- * 1) 가상 구분자를 빈칸으로 본 글에서 구분자를 넘는 것: 한 줄에 적은 "900101- 1234568" 과 같은 기준이라 라벨 조건이 없다
- * 2) 구분자를 뺀 글("010-23⏎45-6789"): 이름표가 있거나 하이픈·@ 가 든 값일 때만. 줄마다 따로 적은 숫자가 붙어 번호로 보이지 않게
+ * 1) 가상 구분자를 빈칸으로 본 글에서 구분자를 넘는 것: 한 줄에 적은 "900101- 1234568" 과 같은 기준이다. 하이픈 없이 줄만 바뀐 주민번호·카드
+ *    모양은 이름표가 있을 때만: 연도 네 줄("2010⏎2011⏎2012⏎2013")이 열에 하나꼴로 카드 검사식을 통과하고, 금액 두 줄도 생년월일 꼴이 된다
+ * 2) 구분자를 뺀 글("010-23⏎45-6789"): 이름표가 있거나 하이픈·@ 가 든 값일 때만. 줄마다 따로 적은 숫자가 붙어 번호로 보이지 않게.
+ *    은행·입금은 번호 이름이 아니다("국민은행 | 12345⏎67890" 은 두 줄로 적은 건수)
  * 3) 열 머리가 번호 종류를 말하는 칸은 줄이 바뀌지 않았어도 머리 문맥으로 다시 본다. 본문 마크다운에 안 나오는 표(머리말·숨은 설명)의
  *    값은 리터럴로 오지 않는다
  * left 는 왼쪽 칸 글(라벨), index 는 cell.text 기준
@@ -111,7 +113,13 @@ export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit
     return { rule: h.rule, masked: chars.join(""), index: start, length: end - start }
   })
   const crossing = (h: RedactHit): number | undefined => gaps.find((g) => g >= h.index && g < h.index + h.length)
-  const spaced = look(cell.text)
+  const valueOf = (h: RedactHit): string => normalizeForDetect(cell.text.slice(h.index, h.index + h.length))
+  /** 열 머리·왼쪽 칸이 그 번호의 이름이거나 같은 칸 앞말에 이름표가 있나 */
+  const labelled = (h: RedactHit): boolean => {
+    const label = h.rule === "account" ? /계\s*좌|account/i : ROW_LABELS[h.rule]
+    return !!label && ([header ?? "", left].some((t) => label.test(t) && (h.rule === "rrn" || isIdHead(t))) || label.test(cell.text.slice(0, h.index)))
+  }
+  const spaced = look(cell.text).filter((h) => (h.rule !== "card" && h.rule !== "rrn") || crossing(h) === undefined || valueOf(h).includes("-") || labelled(h))
   const out = spaced.filter((h) => headed || crossing(h) !== undefined)
   if (!gaps.length) return out
   const drop = new Set(gaps)
@@ -120,13 +128,12 @@ export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit
   for (const h of look(at.map((i) => cell.text[i]).join(""), at)) {
     const g = crossing(h)
     if (g === undefined) continue
-    const value = normalizeForDetect(cell.text.slice(h.index, h.index + h.length))
     const overlap = spaced.filter((o) => h.index < o.index + o.length && o.index < h.index + h.length)
     if (overlap.length > 0) {
       // 한 줄 안에서 이미 찾은 전자우편은 앞줄이 그 주소의 앞부분일 때만 늘린다 ("E-mail⏎hong@…" 의 앞줄은 이름표)
       const before = cell.text.slice(Math.max(0, g - 8), g)
       if (h.rule !== "email" || overlap.some((o) => crossing(o) !== undefined) || !MAIL_JOINT_RE.test(before) || MAIL_LABEL_RE.test(before)) continue
-    } else if (!(h.rule !== "account" && /[-@]/.test(value)) && !ROW_LABELS[h.rule]?.test(`${header ?? ""} ${left} ${cell.text.slice(0, h.index)}`)) continue
+    } else if (!(h.rule !== "account" && /[-@]/.test(valueOf(h))) && !labelled(h)) continue
     out.push(h)
   }
   return out.sort((a, b) => a.index - b.index)

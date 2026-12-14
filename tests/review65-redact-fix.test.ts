@@ -3,6 +3,7 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import JSZip from "jszip"
 import { hwpxToHwp, markdownToHwpx, parse, redactMarkdown } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import type { RedactRule } from "../src/redact.js"
@@ -10,6 +11,14 @@ import type { RedactRule } from "../src/redact.js"
 const RULES: RedactRule[] = ["rrn", "phone", "email", "card", "account", "brn", "passport", "driver", "name"]
 const ab = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 const gfm = (...rows: string[][]): string => rows.map((r, i) => `| ${r.join(" | ")} |` + (i ? "" : `\n|${r.map(() => " --- |").join("")}`)).join("\n")
+/** 한 문단을 강제 줄바꿈으로 나눈 DOCX */
+async function docx(...lines: string[]): Promise<Uint8Array> {
+  const zip = new JSZip()
+  zip.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
+  zip.file("_rels/.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>${lines.map((s) => `<w:t>${s}</w:t>`).join("<w:br/>")}</w:r></w:p></w:body></w:document>`)
+  return new Uint8Array(await zip.generateAsync({ type: "uint8array" }))
+}
 /** 같은 글을 HWPX·HWP 로 만들어 가린 결과 본문과 결과 마크다운 */
 async function files(md: string, rules: RedactRule[] = RULES): Promise<Array<[string, string]>> {
   const hwpx = new Uint8Array(await markdownToHwpx(md))
@@ -58,6 +67,27 @@ describe("65차 다시 보기: 칸을 이어 읽을 때 통계표 숫자를 지�
       const flat = text.split("\n").map((l) => l.replace(/[\s|]/g, ""))
       for (const v of ["계좌번호●●●●●●●●7890", "운전면허번호1124●●●●●●●●"]) assert.ok(flat.includes(v), `${where}: ${v}\n${text}`)
       assert.ok(flat.some((l) => /^계좌번호(?:110|●●●)-●●●●●●-89012$/.test(l)) && flat.some((l) => /^국민은행계좌●●●●●●-(?:04|●●)-123457$/.test(l)), `${where}\n${text}`)
+    }
+  })
+})
+
+describe("65차 다시 보기: 한 칸에 여러 줄로 적은 숫자를 번호로 잇지 않는다", () => {
+  const br = (...lines: string[]): string => lines.join("<br>")
+  it("이름표 없는 줄(연도 네 줄, 생년월일 꼴 금액 두 줄)과 은행·입금 옆 두 줄 숫자는 그대로", async () => {
+    const md = [gfm(["구분", "내역"], ["연도", br("2010", "2011", "2012", "2013")], ["실적", br("1203", "3456", "7812", "9034")], ["금액", br("350607", "1250000")]),
+      gfm(["기관", "건수"], ["국민은행", br("12345", "67890")], ["입금", br("123456", "789012")]), gfm(["구분", "은행"], ["건수", br("12345", "67890")])].join("\n\n")
+    assert.equal(redactMarkdown(md).text, md)
+    for (const [where, text] of await files("통계\n\n" + md)) for (const row of md.split("\n").filter((l) => /\d/.test(l))) assert.ok(text.includes(row), `${where}: ${row}\n${text}`)
+  })
+  it("줄이 이어진 본문의 입금 합계도 그대로", async () => {
+    const zip = await docx("입금 합계 123456", "7890123 원")
+    const r = await redactDocument(zip)
+    assert.deepEqual([r.markdownHits, r.residual], [[], []])
+  })
+  it("이름표가 있으면 같은 꼴도 가린다", async () => {
+    const md = gfm(["성명", "주민등록번호", "계좌번호", "카드번호"], ["가온", br("850315", "2002390"), br("110234", "567890"), br("5312", "9275", "9487", "3511")])
+    for (const [where, text] of await files("명단\n\n" + md)) {
+      for (const v of ["2002390", "110234", "9275", "9487"]) assert.ok(!text.includes(v), `${where}: ${v}\n${text}`)
     }
   })
 })
