@@ -120,6 +120,43 @@ describe("개체를 담은 문단 글 뒤에 넣은 문단은 부분 적용으�
     assert.ok(r.skipped.length === 1 && r.skipped[0].partial && /보다 앞에/.test(r.skipped[0].reason), JSON.stringify(r.skipped))
   })
 
+  const LINK_A = "자세한 내용은 [안내 누리집](https://example.kr/a) 참고"
+  const moved = (r: Awaited<ReturnType<typeof patchHwpx>>): void => {
+    assert.equal(r.applied, 1)
+    assert.ok(r.skipped.length === 1 && r.skipped[0].partial && r.skipped[0].after === NEW && /다른 자리에 들어갔습니다/.test(r.skipped[0].reason), JSON.stringify(r.skipped))
+  }
+
+  it("HWPX: 자리를 모르는 글과 표가 한 문단이면 그 글 뒤에 넣은 문단이 밀린 것을 알린다", async () => {
+    const z = await JSZip.loadAsync(await hostDoc(["표"]))
+    const sec = await z.file("Contents/section0.xml")!.async("text")
+    const link = (await (await JSZip.loadAsync(await markdownToHwpx(`첫 문단입니다.\n\n${LINK_A}`))).file("Contents/section0.xml")!.async("text"))
+    const p = link.slice(link.lastIndexOf("<hp:p ", link.indexOf("안내 누리집")))
+    const runs = p.slice(p.indexOf(">") + 1, p.indexOf("</hp:p>")).replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/, "")
+    const at = sec.lastIndexOf("<hp:run ", sec.indexOf(HOST))
+    z.file("Contents/section0.xml", sec.slice(0, at) + runs + sec.slice(sec.indexOf("</hp:run>", at) + "</hp:run>".length))
+    const { r, want, out } = await insertAfter(new Uint8Array(await z.generateAsync({ type: "uint8array" })), patchHwpx, LINK_A)
+    assert.notEqual(out, want)
+    moved(r)
+  })
+
+  it("HWPX: 문서 첫머리의 자리 모르는 문단 둘 사이에 넣은 문단이 밀린 것을 알린다", async () => {
+    const doc = new Uint8Array(await markdownToHwpx(`${LINK_A}\n\n신청은 [접수 누리집](https://example.kr/b) 에서\n\n셋째 문단입니다.\n\n끝 문단입니다.`))
+    const { r, want, out } = await insertAfter(doc, patchHwpx, LINK_A)
+    assert.notEqual(out, want)
+    moved(r)
+  })
+
+  for (const [name, patch, conv] of [["HWPX", patchHwpx, async (d: Uint8Array) => d], ["HWP", patchHwp, (d: Uint8Array) => hwpxToHwp(d)]] as const) {
+    it(`${name}: 같은 글 문단이 여럿이어도, 여러 문단을 넣어도 제자리면 알리지 않는다`, async () => {
+      const doc = await conv(new Uint8Array(await markdownToHwpx("같은 문단입니다.\n\n가 문단입니다.\n\n같은 문단입니다.\n\n나 문단입니다.\n\n다 문단입니다.")))
+      const want = (await keepMd(doc)).replace("가 문단입니다.", "가 문단입니다.\n\n같은 문단입니다.\n\n새 문단 하나").replace("다 문단입니다.", "다 문단을 고침.\n\n같은 문단입니다.")
+      const r = await patch(doc, want)
+      assert.equal(r.applied, 4, JSON.stringify(r.skipped))
+      assert.deepEqual(r.skipped, [])
+      assert.equal(await keepMd(r.data!), want)
+    })
+  }
+
   it("HWPX: 뒤 표를 지우면서 넣은 문단은 알리지 않는다", async () => {
     const doc = await hostDoc(["표"])
     const md = await keepMd(doc)

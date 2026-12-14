@@ -46,7 +46,7 @@ import { lineBreakTextSplices } from "./line-break-edit.js"
 import { fallbackTextEdit, fallbackTableEdits, sectionParagraphs } from "./text-fallback.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
-import { createStructureEditor, dropPlacementNotes, pairTablesInGaps, charStyles } from "./structure-edit.js"
+import { createStructureEditor, dropPlacementNotes, noteMovedParas, pairTablesInGaps, charStyles } from "./structure-edit.js"
 import { takeImageSwaps } from "./image-swap.js"
 import { applyHwpxImageSwaps } from "./image-swap-hwpx.js"
 
@@ -181,6 +181,7 @@ export async function patchHwpx(
     book: charBook,
   }) : null
   let lastOi: number | null = null
+  const added: number[] = []
   for (const [oi, ei] of ordered) {
     if (oi !== null && ei !== null) {
       lastOi = oi
@@ -199,7 +200,11 @@ export async function patchHwpx(
       if (struct) applied += struct.remove(oi)
       else skipped.push({ reason: "블록 삭제는 미지원 (structure: false) — 원본 유지", before: summarize(origUnits[oi].raw) })
     } else if (ei !== null) {
-      if (struct) applied += struct.insert(editedUnits[ei], lastOi)
+      if (struct) {
+        const n = struct.insert(editedUnits[ei], lastOi)
+        if (n) added.push(ei)
+        applied += n
+      }
       else skipped.push({ reason: "블록 추가는 미지원 (structure: false)", after: summarize(editedUnits[ei].raw) })
     }
   }
@@ -258,8 +263,10 @@ export async function patchHwpx(
     const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited, swapped.renames) : []
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
-      verification = diffUnitLists(splitMarkdownUnits((await reparse(data)).markdown), editedUnits)
+      const got = splitMarkdownUnits((await reparse(data)).markdown)
+      verification = diffUnitLists(got, editedUnits)
       dropPlacementNotes(skipped, verification)
+      noteMovedParas(skipped, got, editedUnits, added)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }

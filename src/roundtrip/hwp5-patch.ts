@@ -33,7 +33,7 @@ import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, Dif
 import { buildOrigUnits, diffUnitLists, patchHwpx, patchInput, fallbackPlain, type OrigUnit } from "./patcher.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
-import { dropPlacementNotes, newParaAfterObject } from "./structure-edit.js"
+import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
 import { anchorAfter, anchorAfterHost, topParaOf, ownPictures, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
 import { detectFormat } from "../detect.js"
 import { splitMarkdownUnits, alignUnitsEx, alignImageNames, summarize, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP, type MdUnit } from "./markdown-units.js"
@@ -576,6 +576,7 @@ export async function patchHwp(
     return last && last.bi > u.blockIdx ? last.what : undefined
   }
   let anchorPast: ReturnType<typeof pastObject>
+  const added: number[] = []
   const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reason: newParaAfterObject(anchorPast), after: summarize(raw), partial: true }) }
   for (const [oi, ei] of pairs) {
     if (oi !== null && ei !== null) {
@@ -603,7 +604,7 @@ export async function patchHwp(
           const missed = addBodyPara({ ...anchor, tpl }, nt, charBook)
           if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
           notePast(editedUnits[ei].raw)
-          applied++; bodyEdited.add(anchor.scan); continue
+          applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
         }
       }
       const text = editedUnits[ei].kind === "text" && !hm ? newBlockText(editedUnits[ei].raw) : null
@@ -614,7 +615,7 @@ export async function patchHwp(
         const missed = addBodyPara({ ...anchor, tpl }, text, charBook)
         if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
         notePast(editedUnits[ei].raw)
-        applied++; bodyEdited.add(anchor.scan); continue
+        applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
       }
       skipped.push({ reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
     }
@@ -695,8 +696,10 @@ export async function patchHwp(
       // 본문 문단은 \n(재파싱 방출)과 <br>(편집)로 강제 줄바꿈 표기 규약이 달라 raw 비교가
       // 항상 잔차를 낸다 — 표기를 통일해 완전 적용된 패치를 '잔차'로 오보고하지 않게 한다 (hwp5-2)
       const normBr = (u: MdUnit): MdUnit => ({ ...u, raw: u.raw.replace(/<br\s*\/?\s*>/gi, "\n") })
-      verification = diffUnitLists(splitMarkdownUnits(reparsed.markdown).map(normBr), editedUnits.map(normBr))
+      const got = splitMarkdownUnits(reparsed.markdown).map(normBr), want = editedUnits.map(normBr)
+      verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
+      noteMovedParas(skipped, got, want, added)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${msg(err)}` }
     }

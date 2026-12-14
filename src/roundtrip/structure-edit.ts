@@ -319,8 +319,41 @@ export const NEW_PARA_IN_LINES = "블록 추가: 한 문단의 줄 사이에 넣
  */
 export function dropPlacementNotes(skipped: PatchSkip[], diff: DiffResult): void {
   if (diff.stats.added || diff.stats.removed || diff.stats.modified) return
-  const notes = new Set([NEW_PARA_IN_LINES, NEW_PARA_EARLY, ...(["표", "그림", "글상자"] as const).map(newParaAfterObject)])
-  skipped.splice(0, skipped.length, ...skipped.filter(s => !notes.has(s.reason)))
+  skipped.splice(0, skipped.length, ...skipped.filter(s => !PLACEMENT_NOTES.has(s.reason)))
+}
+
+/** 패치본을 다시 읽어 보니 새 문단의 자리가 편집본과 다르다 */
+export const NEW_PARA_MOVED = "블록 추가: 새 문단이 편집본과 다른 자리에 들어갔습니다 (앞뒤 블록이 다른 문단에 붙은 개체이거나 원문 자리를 모름)"
+
+const PLACEMENT_NOTES = new Set([NEW_PARA_IN_LINES, NEW_PARA_EARLY, ...(["표", "그림", "글상자"] as const).map(newParaAfterObject)])
+
+/**
+ * 미리 알리지 못한 자리 밀림을 다시 읽은 차례로 찾아 알린다: 편집본에서 새 문단 앞(뒤)에 있던 원본 유닛이 패치본에서는 뒤(앞)에 있다. 파서가
+ * 문서 끝으로 미뤄 내는 떠 있는 그림 뒤, 자리를 모르는 글과 표가 한 문단인 글 뒤처럼 원문 자리만으로는 알 수 없는 것이 남는다 (코퍼스 HWPX
+ * 350건 중 조용한 밀림 10건, 65차 리뷰). got 은 패치본, want 는 편집본 유닛, added 는 넣었다고 센 편집본 유닛 번호
+ */
+export function noteMovedParas(skipped: PatchSkip[], got: MdUnit[], want: MdUnit[], added: number[]): void {
+  if (added.length === 0) return
+  const slots = (units: MdUnit[]): { key: string[]; at: Map<string, number[]> } => {
+    const key = units.map(u => u.raw.replace(/[\s*#\\]/g, "")), at = new Map<string, number[]>()
+    key.forEach((k, i) => { const l = at.get(k); if (l) l.push(i); else at.set(k, [i]) })
+    return { key, at }
+  }
+  const g = slots(got), w = slots(want), seen = new Map<string, number>()
+  // 편집본 유닛 → 패치본 자리. 같은 글이 여럿이면 개수가 같을 때만 나온 차례로
+  const pos = w.key.map(k => {
+    const n = seen.get(k) ?? 0, l = g.at.get(k)
+    seen.set(k, n + 1)
+    return k && l?.length === w.at.get(k)!.length ? l[n] : undefined
+  })
+  const isNew = new Set(added), max: number[] = [], min: number[] = []
+  for (let i = 0, m = -1; i < pos.length; i++) { max.push(m); if (!isNew.has(i)) m = Math.max(m, pos[i] ?? -1) }
+  for (let i = pos.length - 1, m = Infinity; i >= 0; i--) { min[i] = m; if (!isNew.has(i)) m = Math.min(m, pos[i] ?? Infinity) }
+  for (const i of added) {
+    const p = pos[i], after = summarize(want[i].raw)
+    if (p === undefined || max[i] < p && min[i] > p || skipped.some(s => s.after === after && PLACEMENT_NOTES.has(s.reason))) continue
+    skipped.push({ reason: NEW_PARA_MOVED, after, partial: true })
+  }
 }
 
 const EMPH_MARKS = EMPH_BOLD | EMPH_ITALIC | EMPH_STRIKE | EMPH_UNDERLINE
