@@ -47,6 +47,9 @@ export interface LenientCfbContainer {
 
 // ── 구현 ──
 
+/** 읽은 바이트 누계 상한(claim)을 넘었다: 그 컨테이너에서는 더 읽지 못한다 */
+export class CfbReadLimitError extends Error {}
+
 export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   if (data.length < 512) throw new Error("CFB 파일이 너무 짧습니다 (최소 512바이트)")
   if (!data.subarray(0, 8).equals(CFB_MAGIC)) throw new Error("CFB 매직 바이트 불일치")
@@ -139,7 +142,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // 같은 스트림을 몇 번 다시 읽는 것은 정상이라 파일 크기의 8배 + 64MB 까지
   let copied = 0
   const claim = (bytes: number): void => {
-    if ((copied += bytes) > 8 * data.length + 64 * 1024 * 1024) throw new Error("CFB 스트림 여럿이 같은 섹터를 가리켜 읽은 크기가 파일의 몇 배를 넘습니다")
+    if ((copied += bytes) > 8 * data.length + 64 * 1024 * 1024) throw new CfbReadLimitError("CFB 스트림 여럿이 같은 섹터를 가리켜 읽은 크기가 파일의 몇 배를 넘습니다")
   }
 
   function readChain(startSector: number, maxBytes: number): Buffer {

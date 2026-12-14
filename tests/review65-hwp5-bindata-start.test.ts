@@ -47,3 +47,14 @@ for (const [name, start] of [["사슬 끝(-2)", () => -2], ["파일 밖", (n: nu
     assert.ok(await layoutDocument(hwp))
   })
 }
+
+test("느슨한 읽기: 크기가 깨진 그림 하나만 빼고 뒤 그림은 읽는다", async () => {
+  const decl = [1, 2, 3].map(n => rec(0x12, 1, Buffer.concat([u16(1, n, 3), wstr("png")])))
+  const hwp = pack([para(["본문"])], { info: docInfo({ extra: decl }), extra: Object.fromEntries([1, 2, 3].map(n => [`/BinData/BIN000${n}.png`, png])) })
+  hwp.writeUInt32LE(0x7fffffff, hwp.indexOf(wstr("BIN0001.png\0")) + 120)
+  hwp.writeUInt16LE(9, 26) // 엄격 읽기가 거절하는 판 번호
+  const r = await parse(hwp)
+  assert.ok(r.success && r.markdown.includes("본문"))
+  assert.equal(r.images?.length, 2)
+  assert.deepEqual(r.warnings?.filter(w => w.code === "SKIPPED_IMAGE").map(w => w.message), ["BIN0001.png 을(를) 읽지 못했습니다: 스트림이 너무 큽니다"])
+})

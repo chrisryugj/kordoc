@@ -9,7 +9,7 @@
 import { createInflate, createInflateRaw, inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
 import type { Transform } from "stream"
 import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./record.js"
-import type { LenientCfbContainer } from "./cfb-lenient.js"
+import { CfbReadLimitError, type LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 
 /** CFB FileIndex 엔트리 (cfb 모듈 호환 최소 형태) */
@@ -356,9 +356,11 @@ export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream 
     // 경로로 찾는다 — 맨 이름은 같은 이름이 둘이면 고르지 않는다 (cfb-lenient findEntryByPath)
     let raw: Buffer | null
     try { raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name) } catch (err) {
-      // 같은 섹터를 여럿이 가리키는 컨테이너: 읽기 상한에서 멈추고 본문은 낸다
-      warnings?.push({ message: `${e.name} 부터 BinData 를 읽지 않았습니다: ${err instanceof Error ? err.message : "알 수 없는 오류"}`, code: "SKIPPED_IMAGE" })
-      break
+      // 같은 섹터를 여럿이 가리키는 컨테이너는 읽기 상한에서 멈추고 본문은 낸다. 항목 하나의 크기가 깨진 것은 그 그림만 뺀다
+      const stop = err instanceof CfbReadLimitError, why = err instanceof Error ? err.message : "알 수 없는 오류"
+      warnings?.push({ message: stop ? `${e.name} 부터 BinData 를 읽지 않았습니다: ${why}` : `${e.name} 을(를) 읽지 못했습니다: ${why}`, code: "SKIPPED_IMAGE" })
+      if (stop) break
+      continue
     }
     if (!raw) continue
     binDataMap.set(idx, lazyBin(raw, e.name, budget, releaseRaw ? () => {} : undefined))
