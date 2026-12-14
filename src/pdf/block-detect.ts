@@ -461,7 +461,8 @@ export function demoteTableToText(table: IRTable): string {
     const cells = table.cells[r].map(c => c.text.trim()).filter(Boolean)
     if (cells.length === 0) continue
     if (table.cols === 2 && cells.length === 2) {
-      lines.push(`${cells[0]} : ${cells[1]}`)
+      // 마침표까지 찍은 장 번호 칸("Ⅱ." | "2025년 주요업무 평가")은 이름표·값이 아니라 한 제목이다
+      lines.push(`${cells[0]}${/^(?:[Ⅰ-Ⅻ]+|\d{1,2})\.$/.test(cells[0]) ? "" : " :"} ${cells[1]}`)
     } else {
       // 각 셀 텍스트를 공백으로 합침 (br 태그는 줄바꿈으로 유지)
       lines.push(cells.join(" "))

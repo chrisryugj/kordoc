@@ -9,7 +9,7 @@
  */
 
 import type { ExtractedCell, TextItem } from "./line-types.js"
-import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, exactGap, tightSyntheticClose } from "./text-line.js"
+import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, exactGap, tightSyntheticClose, joinTrackedDigits } from "./text-line.js"
 import { tagScripts } from "./script-items.js"
 
 /** 시도·전국 이름표 — 두 음절 배분 칸을 문서 어휘 증거 없이도 붙이는 닫힌 목록. "전 체"·"구 분" 같은 표 머리글은 원고에서 띄어 쓰기도
@@ -105,12 +105,14 @@ export function mapTextToCells(
  */
 export function splitAcrossCells(item: TextItem, cells: ExtractedCell[]): TextItem[] {
   const words = item.text.trim().split(/\s+/)
-  if (words.length < 2) return [item]
+  if (words.length < 2 && !item.gaps) return [item]
   const ih = item.h || item.fontSize
   const spanned = cells.filter(c => Math.min(item.y + ih, c.bbox.y2) - Math.max(item.y, c.bbox.y1) >= ih * 0.5 &&
     Math.min(item.x + item.w, c.bbox.x2) - Math.max(item.x, c.bbox.x1) > 1).sort((a, b) => a.bbox.x1 - b.bbox.x1)
-  if (spanned.length !== words.length) return [item]
   for (let k = 1; k < spanned.length; k++) if (spanned[k].bbox.x1 < spanned[k - 1].bbox.x2 - 1) return [item]
+  const pieces = item.gaps ? cutAtCellEdges(item, spanned) : null
+  if (pieces) return pieces
+  if (spanned.length !== words.length || words.length < 2) return [item]
   // 한 칸에 30% 넘게 겹치면 종전대로 그 칸 글이다
   const itemArea = Math.max(item.w, 1) * Math.max(ih, 1)
   if (spanned.some(c => (Math.min(item.x + item.w, c.bbox.x2) - Math.max(item.x, c.bbox.x1)) * ih / itemArea > 0.3)) return [item]
@@ -118,6 +120,48 @@ export function splitAcrossCells(item: TextItem, cells: ExtractedCell[]): TextIt
     const b = spanned[k].bbox
     return { ...item, text, x: b.x1 + 1, w: Math.max(1, b.x2 - b.x1 - 2), hasSpaceBefore: false }
   })
+}
+
+/** 칸 경계가 글자 틈에서 이만큼(글자 크기 배) 벗어나도 그 틈을 지나는 것으로 본다 (괘선 굵기·반올림) */
+const EDGE_GAP_TOL = 0.1
+
+/**
+ * 글자 틈을 지나는 칸 경계에서 조각을 가른다. 칸마다 글 상태를 감싸지 않는 제작기(BT … ET 만)의 촘촘한 표는 이웃 칸 글 사이가 0.6em 아래면 한
+ * 조각으로 와서, 앞 칸은 비고 뒤 칸에 두 수가 몰렸다("든든하고 활기찬 … | | 109,73190,176", 고흥 업무계획). 친 공백(공백 글리프)은 틈으로
+ * 적히지 않으므로 칸을 넘쳐 이웃 칸까지 나온 글은 가르지 않는다. 경계마다 가장 가까운 틈 하나, 지나는 틈이 없으면 그 경계는 그대로 둔다
+ */
+function cutAtCellEdges(item: TextItem, spanned: ExtractedCell[]): TextItem[] | null {
+  const { words: count, at, tight } = item.gaps!
+  // 밑줄·취소선으로 통째 감싼 조각은 가른 조각마다 다시 감싼다. 표지가 글 가운데 있으면 가르지 않는다
+  const wrapped = /^(<u>|~~)(.*)(<\/u>|~~)$/.exec(item.text)
+  const body = wrapped ? wrapped[2] : item.text
+  const source = item.spaced !== undefined && item.spaced.replace(/ /g, "") === body.replace(/ /g, "") ? item.spaced : body
+  const words = source.trim().split(/\s+/)
+  if (words.length !== count || /<\/?u>|~~|\]\(/.test(body)) return null
+  const tol = item.fontSize * EDGE_GAP_TOL
+  const cuts = new Map<number, [number, number]>()
+  for (let k = 1; k < spanned.length; k++) {
+    const l = Math.min(spanned[k - 1].bbox.x2, spanned[k].bbox.x1), r = Math.max(spanned[k - 1].bbox.x2, spanned[k].bbox.x1)
+    let best = -1, bestD = tol
+    for (let g = 0; g < at.length; g += 3) {
+      const d = Math.max(item.x + at[g + 1] - r, l - (item.x + at[g + 2]), 0)
+      if (d <= bestD) { if (d < bestD || best < 0) best = g; bestD = d }
+    }
+    if (best >= 0) cuts.set(at[best], [at[best + 1], at[best + 2]])
+  }
+  if (!cuts.size) return null
+  const out: TextItem[] = []
+  let from = 0, left = 0
+  for (const [to, gap] of [...[...cuts].sort((a, b) => a[0] - b[0]), [words.length, [item.w, item.w]] as [number, number[]]]) {
+    const text = words.slice(from, to).join(" ")
+    const x = Math.round(item.x + left), w = Math.max(1, Math.round(gap[0] - left))
+    const t = source === item.spaced ? joinTrackedDigits(text, tight) : text
+    const { gaps: _g, spaced: _s, fx: _x, fw: _w, spaceAfter, ...rest } = item
+    out.push({ ...rest, text: wrapped ? wrapped[1] + t + wrapped[3] : t, x, w, ...(from ? { hasSpaceBefore: true, syntheticSpace: undefined } : {}),
+      ...(to === words.length && spaceAfter !== undefined ? { spaceAfter } : {}) })
+    from = to; left = gap[1]
+  }
+  return out
 }
 
 /** 세로 범위로 칸 후보를 좁힌다. 병합 칸도 포함하고, 동률 배정은 원래 칸 순서를 그대로 따른다. */

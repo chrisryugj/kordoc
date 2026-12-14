@@ -159,7 +159,7 @@ export function extractBlocksWithGrids(
     const owners: NormItem[] = []
     const textItems: TextItem[] = tableItems.flatMap(i => splitAcrossCells({
       text: i.text, x: i.x, y: i.y, w: i.w, h: i.h,
-      fontSize: i.fontSize, fontName: i.fontName, hasSpaceBefore: i.hasSpaceBefore, syntheticSpace: i.syntheticSpace, spaceAfter: i.spaceAfter, seq: i.seq, fx: i.fx, fw: i.fw,
+      fontSize: i.fontSize, fontName: i.fontName, hasSpaceBefore: i.hasSpaceBefore, syntheticSpace: i.syntheticSpace, spaceAfter: i.spaceAfter, seq: i.seq, fx: i.fx, fw: i.fw, gaps: i.gaps, spaced: i.spaced,
     }, cells).map(t => { owners.push(i); return t }))
     const cellTextMap = mapTextToCells(textItems, cells)
     // 선 격자 칸만: 빈 들여쓰기 열과 사이 선이 없어 합쳐 읽힌 이름 칸을 원본 칸 둘로 (indent-columns)
