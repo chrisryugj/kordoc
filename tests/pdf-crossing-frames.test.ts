@@ -5,6 +5,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { budget } from "./time-budget.js"
 import { hasCrossingFrames } from "../src/pdf/crossing-frames.js"
 import type { LineSegment, TableGrid } from "../src/pdf/line-types.js"
 
@@ -24,5 +25,18 @@ describe("hasCrossingFrames", () => {
     assert.equal(hasCrossingFrames(grid(50, 100, 250, 160), hs, vs), false)
     const [ho, vo] = box(50, 100, 300, 300), [hi, vi] = box(80, 150, 200, 250)
     assert.equal(hasCrossingFrames(grid(50, 100, 300, 300), [...ho, ...hi], [...vo, ...vi]), false)
+  })
+  it("dense grid completes well within time budget for both non-crossing and crossing cases", () => {
+    const rows = 40, cols = 20, step = 10
+    const hs: LineSegment[] = []
+    const vs: LineSegment[] = []
+    for (let r = 0; r <= rows; r++) hs.push(h(0, cols * step, r * step))
+    for (let c = 0; c <= cols; c++) vs.push(v(c * step, 0, rows * step))
+    const g = grid(0, 0, cols * step, rows * step)
+    const t0 = performance.now()
+    assert.equal(hasCrossingFrames(g, hs, vs), false)
+    const [ch, cv] = box(25, 25, 95, 95)
+    assert.equal(hasCrossingFrames(g, [...hs, ...ch], [...vs, ...cv]), true)
+    assert.ok(performance.now() - t0 < budget(500))
   })
 })
