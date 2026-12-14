@@ -44,7 +44,7 @@ export interface ImagePart {
   itemId: string
   mime: string
   data: Uint8Array
-  /** 실데이터 제 크기 (HWPUNIT) — 없으면 placeholder 크기(1130). 놓이는 자리에 맞춘 축소는 inlinePicXml */
+  /** 실데이터 제 크기 (HWPUNIT). 없으면 placeholder 크기(1130). 놓이는 자리에 맞춘 축소는 inlinePicXml */
   wHU?: number
   hHU?: number
 }
@@ -133,7 +133,7 @@ export class ImageRegistry {
 
   /**
    * @param supplied url → 실데이터 바이트 (markdownToHwpx images 옵션)
-   * @param body 쪽 본문(단) 폭·높이 HWPUNIT — 그림 크기 상한 (gen-section pageBodyBox)
+   * @param body 쪽 본문(단) 폭·높이 HWPUNIT: 그림 크기 상한 (gen-section pageBodyBox)
    */
   constructor(private readonly supplied?: Map<string, Uint8Array>, private readonly body: { w: number; h: number } = { w: MAX_IMG_W_HU, h: Infinity }) {}
 

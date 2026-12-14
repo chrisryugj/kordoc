@@ -20,7 +20,7 @@ import { leadsWithDate } from "../shared/numbering.js"
 export type OutlineNode =
   | { kind: "title"; text: string }
   | { kind: "chapter"; text: string; index: number; /** 작성자가 쓴 장 번호("Ⅰ"·"1"·"가") — 서울 방침서 장 상자 번호칸 */ label?: string }
-  | { kind: "item"; depth: number; text: string; /** 명시 법정 부호(개조식 문서 안 소제목) */ legalMarker?: string; /** 헤딩(h3+)에서 온 항목 — 사이 문단이 번호를 끊지 않는다 */ fromHeading?: boolean; /** 보존할 선두 부호(❶➊⇒↳ — 업무보고 9대 과제·결론 줄) */ marker?: string; /** 원고에 적힌 번호 부호("2."·"(다)") — 법정 번호를 원고대로 잇는다 */ written?: string }
+  | { kind: "item"; depth: number; text: string; /** 명시 법정 부호(개조식 문서 안 소제목) */ legalMarker?: string; /** 헤딩(h3+)에서 온 항목 — 사이 문단이 번호를 끊지 않는다 */ fromHeading?: boolean; /** 보존할 선두 부호(❶➊⇒↳ — 업무보고 9대 과제·결론 줄) */ marker?: string; /** 원고에 적힌 번호 부호("2."·"(다)"): 법정 번호를 원고대로 잇는다 */ written?: string }
   /** h3~h6 헤딩을 항목이 아니라 서식 틀(절 띠·소제목 박스·항목 띠)로 남긴 것 — headingFrames 옵션 */
   | { kind: "heading"; level: number; text: string }
   | { kind: "ref"; depth: number; text: string; /** 원고 부호가 * (주석 줄) */ star?: boolean }
@@ -108,7 +108,7 @@ export function legalMarkerDepth(marker: string): number {
 
 /**
  * 선두 명시 부호 해석 — {kind, depth, marker, rest}. keep = ❶⇒↳ 등 글리프 보존 부호(keepMarkers 옵션일 때만).
- * hangul = 원고에서 부호로 인정한 한글 부호(legalHangulMarkers) — 주면 그 밖의 "(주) "·"월) "·"네. " 는 글로 둔다
+ * hangul = 원고에서 부호로 인정한 한글 부호(legalHangulMarkers): 주면 그 밖의 "(주) "·"월) "·"네. " 는 글로 둔다
  */
 export function parseLeadingMarker(text: string, keepMarkers = false, hangul?: ReadonlySet<string>): { kind: "box" | "legal" | "ref" | "keep" | null; depth: number; marker: string; rest: string } {
   // 굵게가 부호를 감싼 줄("**ㅇ 전문가 자문회의** (4회)") — 부호를 굵게 밖으로 꺼낸다(항목 굵기는 스킴이 정한다)

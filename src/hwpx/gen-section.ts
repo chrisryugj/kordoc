@@ -69,7 +69,7 @@ function secMargins(gongmun: ResolvedGongmun | null): { top: number; bottom: num
   return m
 }
 
-/** 쪽 본문(단) 폭·높이 HWPUNIT — 그림이 쪽 밖으로 나가지 않게 하는 상한. 가로 용지는 용지 치수가 그대로라(gen-page) 폭과 높이를 바꿔 본다 */
+/** 쪽 본문(단) 폭·높이 HWPUNIT: 그림이 쪽 밖으로 나가지 않게 하는 상한. 가로 용지는 용지 치수가 그대로라(gen-page) 폭과 높이를 바꿔 본다 */
 export function pageBodyBox(gongmun: ResolvedGongmun | null, page: ResolvedPage | null): { w: number; h: number } {
   const m = secMargins(gongmun)
   const paperW = page?.widthHU ?? A4_W_HU, paperH = page?.heightHU ?? A4_H_HU

@@ -109,8 +109,8 @@ export function variantMapper(fit: GongmunFitPlan, blockIdx: number, base: numbe
 }
 
 /**
- * 문단 선두 리터럴 부호 판독(법정 8단계·보고서 불릿 → depth, P2 재분류용) — {depth, 부호 제거한 내용} 또는 null.
- * 한글 부호는 원고에서 인정한 것(legalHangulMarkers)만 — '는.'·'(주)' 같은 글 오검출 방지
+ * 문단 선두 리터럴 부호 판독(법정 8단계·보고서 불릿 → depth, P2 재분류용): {depth, 부호 제거한 내용} 또는 null.
+ * 한글 부호는 원고에서 인정한 것(legalHangulMarkers)만: '는.'·'(주)' 같은 글 오검출 방지
  */
 function literalMarkerDepth(text: string, hangul: ReadonlySet<string>): { depth: number; content: string } | null {
   const t = text.trimStart()

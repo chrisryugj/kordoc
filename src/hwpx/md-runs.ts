@@ -489,7 +489,7 @@ interface InlineSpan {
   note?: string
   /** 인라인 수식 — text 는 `$` 를 벗긴 LaTeX 원문, 이 위치에 equation 개체 방출 */
   math?: boolean
-  /** 그림 개체 — 이 위치에 <hp:pic> 방출 (text 는 빈 문자열) */
+  /** 그림 개체: 이 위치에 <hp:pic> 방출 (text 는 빈 문자열) */
   pic?: string
   /** 첨자 글 (parseInlineMarkdown scripts 옵션) */
   script?: "sup" | "sub"

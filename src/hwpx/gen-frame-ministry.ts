@@ -77,7 +77,7 @@ export function ministryRuns(marker: string, text: string, ctx: FrameCtx, base: 
   return out + generateRuns(text, baseId, mapper)
 }
 
-/** 렌더 텍스트(강조 문법 제거) — 폭 계산·띠 제목용. 띠 안 그림은 대체 글(원문 "![로고](a.png)" 이 찍히던 것) */
+/** 렌더 텍스트(강조 문법 제거): 폭 계산·띠 제목용. 띠 안 그림은 대체 글(원문 "![로고](a.png)" 이 찍히던 것) */
 function plain(text: string): string {
   return text.replace(MD_IMAGE_REF_RE, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
 }
