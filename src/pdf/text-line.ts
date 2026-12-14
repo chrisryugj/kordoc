@@ -324,18 +324,20 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
   const deduped: NormItem[] = []
   for (let i = 0; i < sorted.length; i++) {
     let isDup = false
+    // 쪽을 채우는 큰 글자(장 표지의 580pt "1")는 4pt 어긋나게 덧찍어도 크기의 0.7% 다 — "11" 로 남았다(편람)
+    const big = sorted[i].fontSize * 0.02, yTol = Math.max(3, big)
     // Y 정렬(desc)이므로 역순 스캔 — Y 차이가 tolerance를 넘으면 중단
     for (let j = deduped.length - 1; j >= 0; j--) {
       const prev = deduped[j]
-      if (prev.y - sorted[i].y > 3) break // 이전 아이템이 너무 높음 → 중단
+      if (prev.y - sorted[i].y > yTol) break // 이전 아이템이 너무 높음 → 중단
       // x 허용치는 글리프 폭 비례 — 고정 ±3px는 좁은 글리프(괄호 w≈3)에서 나란히
       // 놓인 진짜 두 글자("경북))")까지 삼킨다. 가짜 볼드 오프셋은 폭의 절반 미만.
-      const xTol = Math.min(3, Math.max(0.5, sorted[i].w * 0.5))
+      const xTol = Math.max(Math.min(3, Math.max(0.5, sorted[i].w * 0.5)), big)
       // 숫자 한 글자는 반올림 전 자리로 — 자간을 줄인 수치("129.9")의 같은 숫자 둘이 반올림으로 3 안에 들었다. 도해 이름표 그림자
       // (LibreOffice 표준안 "마"·"=" 를 2~3pt 밀어 두 번 찍음)는 종전대로 반올림 자리로 지운다
       const ra = /^\d$/.test(prev.text) ? rawX.get(prev) : undefined, rb = ra ? rawX.get(sorted[i]) : undefined
       const dx = ra && rb ? Math.abs(ra[0] - rb[0]) : Math.abs(prev.x - sorted[i].x)
-      if (Math.abs(prev.y - sorted[i].y) <= 3 &&
+      if (Math.abs(prev.y - sorted[i].y) <= yTol &&
           prev.text === sorted[i].text && dx <= xTol) {
         isDup = true
         break

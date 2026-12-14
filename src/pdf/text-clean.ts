@@ -123,9 +123,11 @@ export function joinLatinCellWraps(blocks: IRBlock[]): void {
 }
 
 /**
- * @param opts.keepLoneNumbers 홀로 선 숫자 줄을 남긴다 — 파서가 쪽 가장자리 띠의 쪽번호 문단을 이미 뺐을 때(본문 한가운데 차트 축 눈금·장 번호는 글이다)
+ * @param opts.keepLoneNumbers 홀로 선 숫자 줄("- 10023"·"9/15" 까지)을 남긴다 — 파서가 쪽 가장자리 띠의 쪽번호 문단을 이미 뺐을 때(본문 한가운데 차트 축
+ *  눈금·장 번호·수험번호·날짜는 글이다, page-number-lines.ts). 양쪽에 줄표를 두른 "- 2 -" 는 본문에 쓰는 일이 없어 어디서든 뺀다
+ * @param opts.keepPageNumbers "- 2 -" 도 남긴다 (removeHeaderFooter: false)
  */
-export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean }): string {
+export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; keepPageNumbers?: boolean }): string {
   let clean = normalizeAraea(stripControlChars(text))
   if (!opts?.keepLoneNumbers) {
     clean = clean
@@ -138,12 +140,17 @@ export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean })
   }
   // 단독 숫자 헤딩 제거 ("# 6\n재무과" → "\n재무과") — 파서 경로(keepLoneNumbers)는 글자 없는 제목을 이미 강등했고 남은 것은 장 번호다
   if (!opts?.keepLoneNumbers) clean = clean.replace(/^#{1,6}\s*\d{1,4}\s*$/gm, "")
-  return mergeKoreanLines(
-    clean
-      // "- 2 -" 스타일 페이지 번호 (독립 라인 및 목록 항목 형태 포함)
+  // "- 2 -" 스타일 페이지 번호 (독립 라인 및 목록 항목 형태 포함)
+  if (opts?.keepLoneNumbers) {
+    if (!opts.keepPageNumbers) clean = clean.replace(/^\s*(?:[-–—]\s*)?[-–—]\s*\d{1,4}\s*[-–—]\s*$/gm, "")
+  } else {
+    clean = clean
       .replace(/^[\s]*[-–—]\s*[-–—]?\d+[-–—]?[\s]*[-–—]?[\s]*$/gm, "")
       // "1 / 5" 스타일 페이지 번호
       .replace(/^\s*\d+\s*\/\s*\d+\s*$/gm, "")
+  }
+  return mergeKoreanLines(
+    clean
       // 띄어 찍은 점 리더(". . . . .")는 목차 채움선 — 점만 잇는다 (글자 사이 공백은 조판이 넣은 간격일 뿐)
       .replace(/\.(?: \.){3,}/g, m => ".".repeat((m.length + 1) >> 1))
   )
