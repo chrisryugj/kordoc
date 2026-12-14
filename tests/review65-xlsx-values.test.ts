@@ -52,6 +52,8 @@ test("요일 서식(aaa·aaaa) 칸은 일련번호가 아니라 요일로 읽는
   const want = [["월", "일"], ["월요일", "일요일"], ["(월)", "(일)"], ["2026-12-14", "2026-12-20"], ["2026-12-14", "2026-12-20"], ["오전 12:00", "오전 12:00"]]
   const rows = codes.map((_, i) => `<row r="${i + 1}"><c r="A${i + 1}" s="${i + 1}"><v>46370</v></c><c r="B${i + 1}" s="${i + 1}"><v>46376</v></c></row>`).join("")
   assert.deepEqual(await cells(rows, codes), want)
+  // 작은 값도 요일이다: 0 은 토요일, 60 은 엑셀이 있다고 치는 1900-02-29(수). 종전엔 60 만 요일 자리에 "1900-02-29" 가 나왔다
+  assert.deepEqual(await cells(`<row r="1">${[0, 1, 60, 61].map((v, i) => `<c r="${"ABCD"[i]}1" s="1"><v>${v}</v></c>`).join("")}</row><row r="2">${inlineCell("A2", "끝")}</row>`, ["aaa"]).then(t => t[0]), ["토", "일", "수", "목"])
   const xls = await parse(makeXls([{ name: "근무표", records: [label(0, 0, "날"), label(0, 1, "요일"), number(1, 0, 46370, 1), number(1, 1, 46370, 2)] }], formats(["yyyy-mm-dd", "aaa"])))
   assert.ok(xls.success)
   assert.deepEqual(xls.blocks.find(b => b.type === "table")!.table!.cells[1].map(c => c.text), ["2026-12-14", "월"])
