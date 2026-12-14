@@ -16,7 +16,7 @@ const DINGBAT_FONT_RE = /^\s*(?:wingdings|webdings|marlett|zapf\s*dingbats)/i
 export function symbolChar(font: string | null, char: string | null): string {
   const code = parseInt(char ?? "", 16)
   if (!(code >= 0x20 && code <= 0xffff) || DINGBAT_FONT_RE.test(font ?? "")) return ""
-  if (/^\s*symbol\s*$/i.test(font ?? "")) {
+  if (isSymbolFont(font)) {
     const lo = code & 0xff
     const c = lo >= 0x20 && lo <= 0x7e ? SYMBOL_LO[lo - 0x20] : lo >= 0xa0 && lo <= 0xfe ? SYMBOL_HI[lo - 0xa0] : ""
     return c === "\0" ? "" : c
@@ -24,3 +24,12 @@ export function symbolChar(font: string | null, char: string | null): string {
   // 그 밖의 글꼴: F000–F0FF 는 기호 글꼴 글리프 자리(뜻을 모른다), 나머지는 유니코드 코드 포인트
   return code >= 0xf000 && code <= 0xf0ff ? "" : String.fromCharCode(code)
 }
+
+/** Symbol 글꼴로 적은 글의 U+F020~F0FF 를 Symbol 글꼴표로(모르는 글리프는 그대로). 글꼴을 보지 않는 공통 규칙(shared/pua.ts)은 한컴 문서
+ *  실측대로 이 구간을 Wingdings 로 바꾸므로, 글꼴을 아는 PPTX·PPT 는 그 전에 건다: 종전엔 "pH ≤ 7, 25°C" 가 "pH ○ 7, 25⯐C" 였다 */
+export function symbolText(text: string): string {
+  return text.replace(/[\uf020-\uf0ff]/g, c => symbolChar("Symbol", c.charCodeAt(0).toString(16)) || c)
+}
+
+/** 글꼴 이름이 Symbol 인지 */
+export const isSymbolFont = (name: string | null | undefined): boolean => /^\s*symbol\s*$/i.test(name ?? "")

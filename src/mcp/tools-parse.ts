@@ -205,7 +205,7 @@ export function registerParseTools(mcp: McpServer): void {
 
   server.tool(
     "detect_format",
-    "파일의 포맷을 매직 바이트와 컨테이너 내부 구조로 감지합니다 (hwpx, hwp, hwp3, hwpml, pdf, xls, xlsx, docx, pptx, odt, image, unknown).",
+    "파일의 포맷을 매직 바이트와 컨테이너 내부 구조로 감지합니다 (hwpx, hwp, hwp3, hwpml, pdf, xls, xlsx, docx, pptx, ppt, odt, image, unknown).",
     {
       file_path: z.string().min(1).describe("감지할 파일의 절대 경로"),
     },
