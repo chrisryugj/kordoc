@@ -42,7 +42,7 @@ import {
 import { decodeSST } from "./sst.js"
 import { extractSheetCells, BIFF8_COLS, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
-import { dateKindOfFmt, dateSerialToIso, type DateKind } from "../xlsx/parser.js"
+import { dateKindOfFmt, dateSerialToIso, digitPattern, fillDigits, type DateKind } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -96,6 +96,8 @@ interface GlobalsResult {
   encrypted: boolean
   /** XF 인덱스(ixfe) → 날짜 서식 종류 (날짜 아닌 xf는 미포함) */
   dateXfs: Map<number, DateKind>
+  /** XF 인덱스(ixfe) → 0 채움 숫자 서식 모양 (xlsx digitPattern) */
+  digitXfs: Map<number, string>
   /** DATE1904 레코드 — 1904 날짜 체계 */
   date1904: boolean
   /** Globals 서브스트림이 끝난 records 인덱스 */
@@ -169,18 +171,21 @@ function processGlobals(records: BiffRecord[]): GlobalsResult {
     i++
   }
 
-  // XF 인덱스별 날짜 서식 판정 (내장 + 커스텀 Format)
+  // XF 인덱스별 날짜·0 채움 서식 판정 (내장 + 커스텀 Format)
   const dateXfs = new Map<number, DateKind>()
+  const digitXfs = new Map<number, string>()
   for (let k = 0; k < xfFmtIds.length; k++) {
     const kind = dateKindOfFmt(xfFmtIds[k], customFormats)
     if (kind) dateXfs.set(k, kind)
+    const digits = digitPattern(customFormats.get(xfFmtIds[k]) ?? "")
+    if (digits) digitXfs.set(k, digits)
   }
 
   // SST는 Globals 내부 어딘가 — 전체 records 검색하되 첫 EOF 이전만
   const globalsRecords = records.slice(0, i)
   const sst = decodeSST(globalsRecords)
 
-  return { sheets, sst, codePage, encrypted, dateXfs, date1904, endIndex: i }
+  return { sheets, sst, codePage, encrypted, dateXfs, digitXfs, date1904, endIndex: i }
 }
 
 // ─── 시트 BOF 인덱스 찾기 ─────────────────────────
@@ -306,15 +311,17 @@ export function parseXlsDocumentSync(
     throw new KordocError("XLS 파일이 암호화되어 있어 파싱할 수 없습니다")
   }
 
-  // 날짜 서식 셀 변환 훅 — 숫자 시리얼 → ISO 문자열
-  const convertNum = globals.dateXfs.size > 0
+  // 날짜·0 채움 서식 셀 변환 훅: 숫자 시리얼 → ISO 문자열, 1023456789(서식 000-0000-0000) → 010-2345-6789.
+  // 0 채움을 XLSX 에만 걸어 둬, .xls 명단의 주민·전화번호가 앞 0 과 줄표 없이 나와 가리기가 놓쳤다
+  const convertNum = globals.dateXfs.size > 0 || globals.digitXfs.size > 0
     ? (n: number, ixfe: number): CellValue => {
         const kind = globals.dateXfs.get(ixfe)
         if (kind) {
           const iso = dateSerialToIso(n, globals.date1904, kind)
           if (iso) return iso
         }
-        return n
+        const digits = globals.digitXfs.get(ixfe)
+        return (digits && fillDigits(String(n), digits)) ?? n
       }
     : undefined
 
