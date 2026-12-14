@@ -530,7 +530,11 @@ export function createStructureEditor(env: StructureEnv) {
         const next = lastOi! + 1 < env.origUnits.length ? topOf(lastOi! + 1) : undefined
         const tail = tops[tops.length - 1], end = tail[tail.length - 1]
         past = undefined
-        if (next && (next.sectionIndex !== top.sectionIndex || next.start !== top.start)) at = { sectionIndex: next.sectionIndex, pos: next.start, near: lastOi! + 0.5 }
+        if (next && (next.sectionIndex > top.sectionIndex || next.sectionIndex === top.sectionIndex && next.start > top.start)) {
+          // 다음 유닛이 든 문단이 제 구역의 첫 문단이면 앞 구역 끝에: 그 앞에 넣으면 구역 정의(secPr)가 둘째 문단으로 밀린다
+          const prev = next.sectionIndex > top.sectionIndex && next.start === tops[next.sectionIndex][0].start ? tops[next.sectionIndex - 1].at(-1) : undefined
+          at = prev ? { sectionIndex: next.sectionIndex - 1, pos: prev.end, near: lastOi! + 0.5 } : { sectionIndex: next.sectionIndex, pos: next.start, near: lastOi! + 0.5 }
+        }
         else if (lastOi! + 1 === env.origUnits.length && end && !env.paraMap.get(env.origUnits[lastOi!].blockIdx)?.pageText) at = { sectionIndex: tops.length - 1, pos: end.end, near: lastOi! + 0.5 }
         else early = true
       }

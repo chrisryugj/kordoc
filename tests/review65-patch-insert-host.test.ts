@@ -93,6 +93,25 @@ describe("개체를 담은 문단 글 뒤에 넣은 문단은 부분 적용으�
     assert.deepEqual(r.skipped, [])
   })
 
+  it("HWPX: 자리를 모르는 문단이 구역 끝이면 앞 구역 끝에 들어간다. 다음 구역의 구역 정의(secPr)는 첫 문단에 남는다", async () => {
+    const link = "자세한 내용은 [안내 누리집](https://example.kr/a) 참고"
+    const z = await JSZip.loadAsync(await markdownToHwpx(`첫 문단입니다.\n\n${link}`))
+    const second = await JSZip.loadAsync(await markdownToHwpx("둘째 구역 첫 문단입니다.\n\n둘째 구역 끝입니다."))
+    z.file("Contents/section1.xml", await second.file("Contents/section0.xml")!.async("text"))
+    const hpf = await z.file("Contents/content.hpf")!.async("text")
+    const twice = (m: string): string => m + m.replaceAll("section0", "section1")
+    z.file("Contents/content.hpf", hpf.replace(/<opf:item [^>]*section0\.xml"[^>]*>/, twice).replace(/<opf:itemref [^>]*idref="section0"[^>]*>/, twice))
+    const doc = new Uint8Array(await z.generateAsync({ type: "uint8array" }))
+    const { r, want, out } = await insertAfter(doc, patchHwpx, link)
+    assert.equal(r.applied, 1)
+    assert.equal(out, want)
+    assert.deepEqual(r.skipped, [])
+    const patched = await JSZip.loadAsync(r.data!)
+    const [sec0, sec1] = await Promise.all([0, 1].map(i => patched.file(`Contents/section${i}.xml`)!.async("text")))
+    assert.ok(sec0.includes(NEW) && !sec1.includes(NEW), "새 문단은 앞 구역에 든다")
+    assert.match(sec1.slice(0, sec1.indexOf("</hp:p>")), /<hp:secPr\b/)
+  })
+
   it("HWPX: 앞뒤 문단 자리를 모두 모르면 앞에 들어갔다고 알린다", async () => {
     const doc = new Uint8Array(await markdownToHwpx("첫 문단입니다.\n\n자세한 내용은 [안내 누리집](https://example.kr/a) 참고\n\n신청은 [접수 누리집](https://example.kr/b) 에서\n\n끝 문단입니다."))
     const { r, want, out } = await insertAfter(doc, patchHwpx, "자세한 내용은 [안내 누리집](https://example.kr/a) 참고")
