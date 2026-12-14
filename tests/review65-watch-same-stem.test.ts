@@ -3,7 +3,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -81,5 +81,32 @@ test("createOutputNamer: 감시를 다시 시작해도 다른 문서의 결과�
     writeFileSync(join(output, "보고서.pdf.md"), "앞 실행의 결과")
     assert.equal(createOutputNamer(input, output, ".md")("보고서.pdf"), join(output, "보고서.pdf.md"))
     assert.equal(createOutputNamer(input, output, ".md")("보고서.hwpx"), join(output, "보고서.md"))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("createOutputNamer: 정규화(NFD·NFC)나 대소문자만 바꿔 다시 저장한 같은 문서는 제 결과를 갱신한다", () => {
+  const root = mkdtempSync(join(tmpdir(), "kordoc-watch-renorm-"))
+  try {
+    const input = join(root, "in"), output = join(root, "out")
+    mkdirSync(input)
+    const name = createOutputNamer(input, output, ".md")
+    for (const [before, after] of [["보고서.hwpx".normalize("NFD"), "보고서.hwpx"], ["Report.hwpx", "report.hwpx"]]) {
+      writeFileSync(join(input, before), "첫 판")
+      const first = name(before)
+      rmSync(join(input, before))
+      writeFileSync(join(input, after), "고친 판")
+      // 두 이름을 가르는 파일 시스템(Linux)에서는 다른 문서다: 앞 문서의 결과를 덮지 않는다
+      assert.equal(name(after), existsSync(join(input, before)) ? first : join(output, after + ".md"))
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("createOutputNamer: 변환하는 사이 감시 폴더의 하위 폴더가 치워져도 결과 이름을 낸다", () => {
+  const root = mkdtempSync(join(tmpdir(), "kordoc-watch-moved-"))
+  try {
+    const input = join(root, "in"), output = join(root, "out")
+    mkdirSync(input); mkdirSync(join(output, "하위"), { recursive: true })
+    writeFileSync(join(output, "하위", "보고서.md"), "앞 실행의 결과")
+    assert.equal(createOutputNamer(input, output, ".md")(join("하위", "보고서.hwpx")), join(output, "하위", "보고서.hwpx.md"))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

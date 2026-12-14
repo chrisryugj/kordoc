@@ -137,26 +137,46 @@ export function openWatchedFile(dir: string, filePath: string): { fd: number; re
 /** 이름 비교 꼴: 일괄 변환(cli/batch.ts assertDistinctStems)과 같이 NFC·소문자 */
 const foldName = (name: string): string => name.normalize("NFC").toLowerCase()
 
+/** 두 경로가 지금 같은 파일인가(정규화·대소문자를 가리지 않는 파일 시스템의 두 표기) */
+const sameFile = (a: string, b: string): boolean => {
+  try {
+    const x = statSync(a, { bigint: true }), y = statSync(b, { bigint: true })
+    return x.dev === y.dev && x.ino === y.ino
+  } catch { return false }
+}
+
 /**
  * @internal 입력 경로(감시 폴더 기준) → 결과 파일 경로. 보통 "보고서.md", 다른 문서가 이미 그 이름을 쓰면 확장자를 넣은 "보고서.pdf.md".
  * 종전엔 늘 "보고서.md" 라 보고서.hwpx·보고서.pdf 를 함께 넣으면 나중에 끝난 쪽만 남고 로그는 둘 다 완료였다.
- * 한 번 정한 이름은 그 입력이 계속 쓴다. 감시를 다시 시작하면 있던 "보고서.md" 가 누구 결과인지 모르므로, 이름이 같은 다른 문서가
- * 감시 폴더에 있고 그 문서의 확장자 넣은 결과가 아직 없으면 덮지 않는다
+ * 한 번 정한 이름은 그 입력이 계속 쓴다. NFD 로 온 문서를 지우고 NFC 이름으로 다시 저장하면(macOS, 대소문자만 바꾼 저장도) 같은 문서라
+ * 앞 이름을 그대로 쓴다: 새 문서로 보면 고친 글이 "보고서.hwpx.md" 로 가고 "보고서.md" 에는 옛 글이 남는다.
+ * 감시를 다시 시작하면 있던 "보고서.md" 가 누구 결과인지 모르므로, 이름이 같은 다른 문서가 감시 폴더에 있고 그 문서의 확장자 넣은
+ * 결과가 아직 없으면(또는 폴더가 그사이 치워져 볼 수 없으면) 덮지 않는다
  */
 export function createOutputNamer(dir: string, outDir: string, outExt: string): (filePath: string) => string {
   const assigned = new Map<string, string>()
+  const spelled = new Map<string, string>() // 비교 꼴 → 마지막으로 온 표기
   const taken = new Set<string>()
   return (filePath) => {
-    const known = assigned.get(filePath)
-    if (known) return known
+    const last = spelled.get(foldName(filePath))
+    const known = assigned.get(filePath) ?? (last !== undefined && sameFile(resolve(dir, last), resolve(dir, filePath)) ? assigned.get(last) : undefined)
+    spelled.set(foldName(filePath), filePath)
+    if (known) {
+      assigned.set(filePath, known)
+      return known
+    }
     const folder = resolve(outDir, dirname(filePath))
     const name = basename(filePath)
     const stemOf = (f: string) => f.replace(/\.[^.]+$/, "")
     const plain = resolve(folder, stemOf(name) + outExt)
     const full = resolve(folder, name + outExt)
-    const ownedByOther = (): boolean => existsSync(full) || readdirSync(resolve(dir, dirname(filePath))).some(f =>
-      SUPPORTED_EXTENSIONS.has(extname(f).toLowerCase()) && foldName(f) !== foldName(name) &&
-      foldName(stemOf(f)) === foldName(stemOf(name)) && !existsSync(resolve(folder, f + outExt)))
+    const ownedByOther = (): boolean => {
+      if (existsSync(full)) return true
+      let files: string[]
+      try { files = readdirSync(resolve(dir, dirname(filePath))) } catch { return true }
+      return files.some(f => SUPPORTED_EXTENSIONS.has(extname(f).toLowerCase()) && foldName(f) !== foldName(name) &&
+        foldName(stemOf(f)) === foldName(stemOf(name)) && !existsSync(resolve(folder, f + outExt)))
+    }
     let out = taken.has(foldName(plain)) || (existsSync(plain) && ownedByOther()) ? full : plain
     for (let n = 2; taken.has(foldName(out)); n++) out = resolve(folder, `${name}_${n}${outExt}`)
     taken.add(foldName(out))
@@ -246,7 +266,7 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
         const outPath = outputPath(filePath)
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, output, "utf-8")
-        log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}${basename(outPath) === fileName.replace(/\.[^.]+$/, outExt) ? "" : " (이름이 같은 다른 문서의 결과를 덮지 않게 확장자를 넣음)"}`)
+        log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}${foldName(basename(outPath)) === foldName(fileName.replace(/\.[^.]+$/, outExt)) ? "" : " (이름이 같은 다른 문서의 결과를 덮지 않게 확장자를 넣음)"}`)
       } else {
         process.stdout.write(output + "\n")
       }
