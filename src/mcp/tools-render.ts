@@ -9,6 +9,14 @@ import { heavyTool } from "./limits.js"
 import { jsonPage } from "./json-page.js"
 import { firstPages, hasRequestedPagesAfter } from "../page-range.js"
 
+/**
+ * 세로로 쌓은 PNG 가 높이 상한(STACK_MAX_HEIGHT_PX)이나 4MB 상한 때문에 이 배율(px/pt, A4 세로 폭 700px) 아래로 줄면 쪽마다 한 장씩 낸다.
+ * 종전엔 25쪽이면 쪽 폭 220px, 74쪽이면 74px 인 읽을 수 없는 그림 한 장을 알리지 않고 냈다
+ */
+const STACK_MIN_SCALE = 700 / 595
+/** rasterizeSvg 의 기본 높이 상한 */
+const STACK_MAX_HEIGHT_PX = 8000
+
 export function registerRenderTools(mcp: McpServer): void {
   const server = withPasswordHints(mcp)
   // ─── 도구: render_document ───────────────────────────
@@ -22,7 +30,7 @@ export function registerRenderTools(mcp: McpServer): void {
       output_path: z.string().min(1).optional().describe("결과 저장 경로 (확장자는 format 과 일치 — .png/.jpg/.svg/.html/.pdf). 페이지별 산출은 _page_NNN 접미"),
       highlights: z.array(z.string().min(1)).optional().describe("형광펜 표시할 검색어 목록 — 채운 값·수정 문구 위치 확인용"),
       reflow_mode: z.enum(["keep", "charAll"]).default("keep").describe("reflow 줄바꿈: keep=어절 단위, charAll=글자 단위"),
-      pages: z.string().min(1).optional().describe("페이지 선택(1-based: '3', '1-3', '1,3,7-9'). 지정하면 페이지별 산출(이미지 응답은 최대 8쪽, output_path 가 없으면 고른 쪽 가운데 앞 8쪽만 렌더). HWPX png/svg 에서 미지정이면 전체를 세로 스택 1장으로"),
+      pages: z.string().min(1).optional().describe("페이지 선택(1-based: '3', '1-3', '1,3,7-9'). 지정하면 페이지별 산출(이미지 응답은 최대 8쪽, output_path 가 없으면 고른 쪽 가운데 앞 8쪽만 렌더). HWPX png/svg 에서 미지정이면 전체를 세로 스택 1장으로. png 는 쌓으면 글자를 볼 수 없게 줄어드는 길이(A4 8쪽쯤부터)면 HWP 처럼 쪽마다 한 장씩(응답은 앞 8쪽)"),
       max_width_px: z.number().int().min(200).max(4000).optional().describe("래스터(png/jpeg) 최대 폭 px — 큰 문서 응답 부피 조절"),
       password: z.string().optional().describe("암호로 보호된 HWPX·HWP 의 열기 암호 (렌더가 암호 안내로 실패하면 이 옵션으로 재시도하세요. 배포용·한컴 DRM 문서는 해당 없음)"),
     },
@@ -37,6 +45,7 @@ export function registerRenderTools(mcp: McpServer): void {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, new Set([".hwpx", ".hwp"]))
         // 확장자가 달라도(.svg·.png) 입력의 하드 링크면 원본을 덮는다. 쪽마다 붙는 이름은 렌더 뒤에 본다
         if (outPath) await assertNotInput([outPath], [resolved])
+        let unstacked: string | undefined
         const isHwp5 = resolved.toLowerCase().endsWith(".hwp")
         if (!isHwp5 && !pages && (format === "png" || format === "svg")) {
           // 종전 동작(HWPX·pages 미지정): 전 페이지 세로 스택 1장/1파일
@@ -54,20 +63,27 @@ export function registerRenderTools(mcp: McpServer): void {
             return { content: [{ type: "text", text: summary.join("\n") }] }
           }
           const { rasterizeSvg } = await import("../render/rasterize.js")
-          const raster = await rasterizeSvg(result.svg, result.width, result.height, max_width_px ? { maxWidthPx: max_width_px } : undefined)
-          for (const w of raster.warnings ?? []) summary.push(`⚠️ ${w}`)
-          if (outPath) {
-            await mkdir(dirname(outPath), { recursive: true })
-            await writeOutputFile(outPath, raster.png)
-            summary.push(`저장: ${outPath}`)
+          // 폭만 맞췄을 때의 배율(rasterizeSvg 와 같은 값): 쌓은 높이·크기 상한이 이보다 더 줄였는지 본다
+          const full = Math.min((max_width_px ?? 1400) / result.width, 2)
+          const illegible = (scale: number) => result.pageCount > 1 && scale < STACK_MIN_SCALE && scale < full * 0.99
+          const raster = illegible(STACK_MAX_HEIGHT_PX / result.height) ? undefined
+            : await rasterizeSvg(result.svg, result.width, result.height, max_width_px ? { maxWidthPx: max_width_px } : undefined)
+          if (raster && !illegible(raster.scale)) {
+            for (const w of raster.warnings ?? []) summary.push(`⚠️ ${w}`)
+            if (outPath) {
+              await mkdir(dirname(outPath), { recursive: true })
+              await writeOutputFile(outPath, raster.png)
+              summary.push(`저장: ${outPath}`)
+            }
+            summary.push(`이미지 ${raster.widthPx}x${raster.heightPx}px — 잘림·겹침·빈칸·페이지 넘침이 보이면 원인 텍스트를 수정해 다시 생성/패치하세요.`)
+            return {
+              content: [
+                { type: "image", data: raster.png.toString("base64"), mimeType: "image/png" },
+                { type: "text", text: summary.join("\n") },
+              ],
+            }
           }
-          summary.push(`이미지 ${raster.widthPx}x${raster.heightPx}px — 잘림·겹침·빈칸·페이지 넘침이 보이면 원인 텍스트를 수정해 다시 생성/패치하세요.`)
-          return {
-            content: [
-              { type: "image", data: raster.png.toString("base64"), mimeType: "image/png" },
-              { type: "text", text: summary.join("\n") },
-            ],
-          }
+          unstacked = `${result.pageCount}쪽을 한 장에 쌓으면 글자를 볼 수 없게 줄어들어 쪽마다 한 장씩 그렸습니다`
         }
         // 통합 렌더러(renderDocument) — 페이지별 산출. HWP5 는 항상 이 경로
         const MAX_PAGES = 8
@@ -78,6 +94,7 @@ export function registerRenderTools(mcp: McpServer): void {
         const summary = [
           `렌더 완료: 문서 ${scene.pages.length}페이지 중 ${assets.filter(a => a.page !== undefined).length || 1}건 (텍스트 ${scene.stats.texts}·이미지 ${scene.stats.images}·표 ${scene.stats.tables}·도형 ${scene.stats.shapes})`,
           ...scene.warnings.map(w => `⚠️ ${w}`),
+          ...(unstacked ? [unstacked] : []),
         ]
         const suffixed = (p: string, page: number) => p.replace(/(\.[^.]+)$/, `_page_${String(page).padStart(3, "0")}$1`)
         if (outPath) {
