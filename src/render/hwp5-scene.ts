@@ -597,9 +597,9 @@ export function renderHwp5Pages(
   if (!docInfoRecords) warnings.push("DocInfo 없음 — 기본 스타일로 렌더")
   const styles = buildHwp5RenderStyles(docInfoRecords ?? [])
   const docInfo = docInfoRecords ? parseDocInfo(docInfoRecords) : null
-  const sections = readHwp5SectionStreams(c)
-  if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
   const parseWarnings: ParseWarning[] = []
+  const sections = readHwp5SectionStreams(c, parseWarnings)
+  if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
   const secRecords = readHwp5SectionRecords(c, sections, parseWarnings)
   for (const w of parseWarnings) warnings.push(w.message)
   return renderHwp5Records(docInfo, styles, secRecords, readHwp5BinData(c), options, select, warnings)

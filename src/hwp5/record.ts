@@ -106,8 +106,8 @@ export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
   }
 }
 
-/** 레코드 배열: maxRecords 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated 를 세운다 */
-export function readRecords(data: Buffer, info?: { truncated?: boolean }, maxRecords = MAX_RECORDS): HwpRecord[] {
+/** 레코드 배열: maxRecords 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated, 마지막 레코드가 스트림 끝을 넘어 멈추면 info.cut 을 세운다 */
+export function readRecords(data: Buffer, info?: { truncated?: boolean; cut?: boolean }, maxRecords = MAX_RECORDS): HwpRecord[] {
   const records: HwpRecord[] = []
   let offset = 0
 
@@ -130,10 +130,11 @@ export function readRecords(data: Buffer, info?: { truncated?: boolean }, maxRec
       offset += 4
     }
 
-    if (offset + size > data.length) break
+    if (offset + size > data.length) { if (info) info.cut = true; break }
     records.push({ tagId, level, size, data: data.subarray(offset, offset + size) })
     offset += size
   }
+  if (info && !info.truncated && offset < data.length) info.cut = true // 머리 4바이트가 안 되는 나머지
 
   return records
 }
