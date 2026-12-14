@@ -53,6 +53,20 @@ describe("쪽과 함께 느는 번호와 되풀이 글은 종전대로 뺀다", 
     assert.equal(removed(["부서: 세무1과", "부서: 세무1과", "부서: 세무2과", "부서: 세무2과"]), 4)
     assert.equal(removed(["쪽 : 1", "쪽 : 2", "쪽 : 3"]), 3)
   })
+  it("절차서 머리말: 문서번호는 그대로고 쪽 번호만 바뀐다", () => {
+    for (const head of [(p: number) => `문서번호 : QP-701  페이지 : ${p} / 5`, (p: number) => `문서번호 : QP-701  ${p} / 5`, (p: number) => `관리번호 A-12 Page ${p}`]) {
+      const texts = [1, 2, 3, 4, 5].map(head)
+      assert.equal(removed(texts), 5, texts[0])
+      assert.equal(removed(texts, { y: 30 }), 5, texts[0])
+    }
+    const run = (f: (p: number) => string[], y = 760) => removeHeaderFooterBlocks([1, 2, 3, 4, 5].map(p => box(p, f(p), y)), heights, [], undefined, true).length
+    assert.equal(run(p => ["문서번호", "QP-701", "페이지", `${p} / 5`]), 5)
+    assert.equal(run(p => ["문서번호", "QP-701", "쪽", `${p} / 5`, "개정번호", "3", "시행일", "2026. 1. 5."]), 5)
+    assert.equal(run(p => ["관리번호 A-1", `${p}`], 40), 5)
+    // 문서마다 다른 번호는 표 상자에서도, 앞이 같은 번호("2026-1001")에서도 본문이다
+    assert.equal(run(p => ["접수번호", `${1000 + p}`, "접수일", `2026. 12. ${p}.`]), 0)
+    assert.equal(removed([1, 2, 3, 4].map(p => `접수번호 : 2026-${1000 + p}`)), 0)
+  })
   it("바닥 띠의 드문 본문 줄은 남기고, 글자까지 같은 줄이 잇단 쪽마다 있으면 뺀다", () => {
     assert.equal(removed([": '26. 10.", ": '27. 1.", ": '26. 12."], { pages: [10, 24, 50], y: 30 }), 0)
     assert.equal(removed(["담당 총무과(☏1234)", "담당 복지과(☏5678)", "담당 총무과(☏1234)"].map(t => t.replace(/총무과|복지과/, "총무과")), { pages: [10, 24, 50], y: 30 }), 0)

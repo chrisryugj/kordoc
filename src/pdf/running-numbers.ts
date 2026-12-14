@@ -25,7 +25,19 @@ const ANNEX_LABEL = /^(?:붙\s*임|첨\s*부|별\s*첨|별\s*지|별\s*표|참\s
 const DATE_LINE = /^\d{4}\s*[.년/-]\s*\d{1,2}\s*[.월/-]\s*\d{1,2}\s*[.일]?\s*(?:\([월화수목금토일]\))?$/
 const FOOTNOTE = /^\d{1,3}\s*\)|참조|역주/
 const PAGE_WORD = /쪽|면|페이지|page/i
-const isDocumentNumber = (t: string): boolean => /번\s*호/.test(t) && !/(?:쪽|페이지)\s*번\s*호/.test(t) || /^[^\d:：|]*\p{L}[^\d:：|]*[:：]\s*\d+$/u.test(t) && !PAGE_WORD.test(t)
+/** 줄 전체가 번호 이름표와 그 값 하나 ("접수번호 : 2026-1001", "담당 : 12") */
+const isDocumentNumber = (t: string): boolean => /^[^\d|]*번\s*호[^\d|]*\S+$/.test(t) && !/(?:쪽|페이지)\s*번\s*호/.test(t) || /^[^\d:：|]*\p{L}[^\d:：|]*[:：]\s*\d+$/u.test(t) && !PAGE_WORD.test(t)
+/** j 번째 숫자가 쪽 번호 자리인가: 뒤에 "/ 5"·"쪽", 앞에 "페이지 :"·"쪽" */
+const inPageSlot = (before: string, after: string): boolean => /^\s*(?:\/|of\b|쪽|페이지|면)/i.test(after) || /(?:쪽|페이지|면|page|p\.)\s*(?:번\s*호)?[\s:：|(]*$/i.test(before)
+/**
+ * j 번째 숫자가 문서마다 다른 번호인가: "번호" 이름표에 바로 붙은 값이다. 절차서 머리말 "문서번호 : QP-701  페이지 : 1 / 5" 처럼 이름표의 값은 그대로고
+ * 쪽 번호만 바뀌면 아니다. 표 상자는 칸 글 차례가 섞여 있어(머리말 상자는 칸을 정렬해 맞댄다) 값이 딴 칸에 있는 "번호" 이름표 칸만 본다
+ */
+function labelledNumber(o: RunningLine, j: number, table: boolean): boolean {
+  const m = [...o.text.matchAll(/\d+/g)][j], before = o.text.slice(0, m.index), after = o.text.slice(m.index + m[0].length)
+  if (inPageSlot(before, after)) return false
+  return /번\s*호\s*[:：|]?\s*(?:제\s*)?[^\s|]*$/.test(before) || (table && /번\s*호\s*(?:\||$)/.test(o.text) && !/쪽|페이지|page/i.test(o.text))
+}
 
 /**
  * 숫자가 바뀌는 되풀이 글이 러닝 머리·바닥글인가.
@@ -39,6 +51,7 @@ export function runningNumbers(occ: RunningLine[], kind: "top" | "bottom" | "tab
   // 바뀌는 자리마다: 쪽과 함께 느나, 같은 값이 쪽마다 되풀이되나(장 번호)
   const varying = nums[0].map((_, j) => j).filter(j => distinct(nums.map(n => n[j])) > 1)
   const tracks = varying.filter(j => trackShare(occ, nums, j) > 0.5)
+  if (varying.some(j => (distinct(nums.map(n => n[j])) * 2 > occ.length || !tracks.length) && occ.every(o => labelledNumber(o, j, kind === "table")))) return false
   // 내려받기 도장("김유진 / 20260917160358769 /")의 시각은 쪽마다 다르다
   const stamp = dense && varying.every(j => nums.every(n => n[j].length >= 14))
   const settled = tracks.length > 0 && varying.every(j => tracks.includes(j) || distinct(nums.map(n => n[j])) * 2 <= occ.length)
