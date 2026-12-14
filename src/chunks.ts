@@ -13,6 +13,8 @@
  *   같은 부류 부호가 스택에 있으면 그 형제, 같은 계열(기호 □ > ○ > - > ㆍ, 번호 1. > 가. > 1) > 가) > (1) > (가) > ① > ㉮)에서
  *   같거나 아래 순위 부호가 있으면 그 자리부터 팝, 아니면 한 단계 아래. 보고서 장 번호(Ⅰ. Ⅱ.)는 맨 위
  *   (파서는 실문서 HWP·HWPX 에 listDepth 를 채우지 않아 모든 부호가 depth 0 이던 것: □ 뒤 ○ 가 □ 를 팝했다)
+ * - 깊이가 없는 목록 블록(DOCX·PPTX·PDF 목록, ODT 목록 항목)도 같은 규칙: 글이나 목록 표지의 부호로 정한다(1.1.·제1장·[1] 같은 자동 번호 라벨 포함,
+ *   부호가 없으면 "-"). 목록 블록의 자식은 부호와 무관하게 부모 항목 바로 아래
  * - 본문 끝 표시("… 끝."·"- 끝 -")에서 항목 위계와 항목 부호로 시작하는 헤딩("□ 행정사항")을 닫는다
  * - 목록 블록의 자식(ODT 목록 항목 안 제목·문단·표)은 펴서 각각 청크로 본다(표는 표 청크)
  * - breadcrumb 글은 평문: IR 이스케이프(\$·\<sup>)를 풀고 첨자는 "^"·"_" 표기(--plain 과 같다), 밑줄 표지는 걷는다
@@ -105,9 +107,25 @@ function markerOf(text: string): Marker {
   return { cls: text.replace(/^(\(?)[ㄱ-ㅎ]/, "$1ㄱ").replace(/^[㉠-㉭]/, "㉠").replace(/^[㈀-㈍]/, "㈀").replace(/\s[\s\S]*$/, ""), fam: "other", rank: 0 }
 }
 
-/** b 가 a 의 위계 아래에 설 수 없는가: 같은 계열에서 순위가 같거나 높으면(작으면) 형제·윗단계. 장 번호는 무엇의 아래도 아니다 */
+/** 자동 번호 라벨: LIST_MARKER_RE 에 없는 꼴("A."·"[1]"·"iv)"·"제1장"). 목록 블록에서만 본다 */
+const LIST_LABEL_RE = /^(?:[([]?[A-Za-z0-9]{1,5}[)\].]|제\d+[편장절관조항])(?=\s)/
+
+/** 목록 블록 글의 부호. 다단계 번호(1.1., 1.2.1)는 "1." 과 "가." 사이에서 자릿수가 많을수록 아래, 부호가 없으면 "-" */
+function listMarkerOf(text: string): Marker {
+  const path = /^\d{1,3}(?:\.\d{1,3})+\.?(?=\s)/.exec(text)
+  if (path) {
+    const depth = path[0].split(".").filter(Boolean).length
+    return { cls: `1.${depth}`, fam: "num", rank: 1 + Math.min(9, depth - 1) / 10 }
+  }
+  if (LIST_MARKER_RE.test(text) && !DATE_LEAD_RE.test(text)) return markerOf(text)
+  const label = LIST_LABEL_RE.exec(text)
+  return label ? { cls: label[0].replace(/[A-Z]+/, "A").replace(/[a-z]+/, "a").replace(/\d+/, "1"), fam: "other", rank: 0 } : markerOf("- ")
+}
+
+/** b 가 a 의 위계 아래에 설 수 없는가: 같은 계열에서 순위가 같거나 높으면(작으면) 형제·윗단계. 장 번호는 무엇의 아래도 아니고,
+ *  다단계 번호(1.1.)는 글머리 "-"·"ㆍ" 의 아래가 아니다 */
 function notBelow(a: Marker, b: Marker): boolean {
-  return b.fam === "roman" || (a.fam === b.fam && a.fam !== "other" && b.rank <= a.rank)
+  return (/^1\.\d/.test(b.cls) && a.fam === "sym" && a.rank > 2) || b.fam === "roman" || (a.fam === b.fam && a.fam !== "other" && b.rank <= a.rank)
 }
 
 /**
@@ -147,14 +165,14 @@ function headingLevel(level: number | undefined): number {
 /** 목록 스택 깊이 상한: listDepth 가 끝없이 깊어지는 입력에서 청크마다 경로를 복사해 블록 수의 제곱이 되지 않게 */
 const MAX_LIST_DEPTH = 32
 
-/** 목록 블록의 자식을 펴 문서 순서로 (자식은 그 목록 블록 인덱스로 센다) */
-function flatten(blocks: IRBlock[]): Array<{ block: IRBlock; idx: number }> {
-  const out: Array<{ block: IRBlock; idx: number }> = []
-  const walk = (b: IRBlock, idx: number): void => {
-    if (b.type !== "list" || !b.children?.length) { out.push({ block: b, idx }); return }
+/** 목록 블록의 자식을 펴 문서 순서로 (자식은 그 목록 블록 인덱스로 센다). parent 는 부모 항목의 out 순번 */
+function flatten(blocks: IRBlock[]): Array<{ block: IRBlock; idx: number; parent?: number }> {
+  const out: Array<{ block: IRBlock; idx: number; parent?: number }> = []
+  const walk = (b: IRBlock, idx: number, parent?: number): void => {
+    if (b.type !== "list" || !b.children?.length) { out.push({ block: b, idx, parent }); return }
     // 글이 빈 목록 항목(첫 자식이 제목·표)은 항목이 아니다(부호 "-" 만 breadcrumb 에 남았다)
-    if (b.text?.trim()) out.push({ block: { ...b, children: undefined }, idx })
-    for (const c of b.children) walk(c, idx)
+    const own = b.text?.trim() ? out.push({ block: { ...b, children: undefined }, idx, parent }) - 1 : parent
+    for (const c of b.children) walk(c, idx, own)
   }
   blocks.forEach((b, i) => walk(b, i))
   return out
@@ -175,6 +193,9 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
   const headingStack: { level: number; text: string }[] = []
   /** 항목 스택: level 은 깊이(listDepth 또는 부호로 정한 자리), marker 는 부호로 정한 항목의 부호 */
   const listStack: { level: number; text: string; marker?: Marker }[] = []
+  /** 펼친 항목 순번 → 그 항목까지의 항목 스택 길이. epoch 는 스택을 비운 횟수(제목·본문 끝): 비운 뒤엔 옛 길이를 쓰지 않는다 */
+  const under = new Map<number, { length: number; epoch: number }>()
+  let epoch = 0
   const crumb = () => fitCrumb([...headingStack.map(h => h.text), ...listStack.map(l => l.text)])
 
   const push = (
@@ -204,14 +225,19 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     flushRun()
     while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
     listStack.length = 0 // 새 헤딩 = 리스트 위계 리셋
+    epoch++
     push("heading", crumb(), md, range, page)
     headingStack.push({ level, text })
   }
 
   const items = flatten(blocks)
   for (let k = 0; k < items.length; k++) {
-    const { block, idx: i } = items[k]
+    const { block, idx: i, parent } = items[k]
     const trimmed = (block.text ?? "").trim()
+    if (parent !== undefined) {
+      const at = under.get(parent)
+      listStack.length = Math.min(listStack.length, at?.epoch === epoch ? at.length : 0)
+    }
 
     if (block.type === "heading") {
       const level = headingLevel(block.level)
@@ -261,27 +287,38 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     let level = 0
     let marker: Marker | undefined
     if (item) {
-      if (block.listDepth !== undefined || block.type === "list") {
-        level = block.listDepth ?? 0
+      if (block.listDepth !== undefined) {
+        level = block.listDepth
         while (listStack.length && listStack[listStack.length - 1].level >= level) listStack.pop()
       } else {
-        marker = markerOf(trimmed)
+        // 종전엔 깊이 없는 목록 블록을 모두 0단으로 보아 자동 번호 문서의 "1. > 가. > 1)" 경로가 맨 끝 항목만 남았다
+        // "붙임 1. …" 목록 줄은 앞 항목에 딸리지 않는다: 위계를 닫고, 뒤따르는 "2. …" 와 형제가 되게 붙임 뒤 번호를 부호로
+        const attach = block.type === "list" ? /^붙\s*임\s*/.exec(trimmed)?.[0] ?? "" : ""
+        if (attach) listStack.length = 0
+        const text = trimmed.slice(attach.length)
+        const bare = block.type === "list" && listMarkerOf(text).cls === "-" // 글에 부호가 없으면 목록 표지로
+        marker = block.type !== "list" ? markerOf(trimmed)
+          : listMarkerOf(bare ? `${block.listMarker ?? (block.listType === "ordered" ? "1." : "-")} ${text}` : text)
         const m = marker
-        const at = listStack.findIndex(e => e.marker && (e.marker.cls === m.cls || notBelow(e.marker, m)))
+        const at = parent !== undefined ? -1 : listStack.findIndex(e => e.marker && (e.marker.cls === m.cls || notBelow(e.marker, m)))
         if (at >= 0) listStack.length = at
         level = listStack.length ? listStack[listStack.length - 1].level + 1 : 0
       }
     }
     const breadcrumb = crumb()
     if (item) {
-      const label = crumbText([block.listMarker, block.text].filter(Boolean).join(" ").trim())
+      // 자동 번호 라벨이 글에 든 항목(ODT "가. 목적")의 목록 표지 "-" 는 경로에 싣지 않는다
+      const own = block.listMarker === "-" && marker && marker.cls !== "-"
+      const label = crumbText([own ? "" : block.listMarker, block.text].filter(Boolean).join(" ").trim())
       if (listStack.length >= MAX_LIST_DEPTH) listStack.length = MAX_LIST_DEPTH - 1
       listStack.push({ level, text: label, ...(marker ? { marker } : {}) })
+      under.set(k, { length: listStack.length, epoch })
     }
     // 공문서 본문 끝 표시("… 1부.  끝."·"- 끝 -"): 뒤따르는 담당 부서 표·붙임은 마지막 항목의 하위가 아니다. 개조식 절 제목이
     // 헤딩으로 잡힌 문서("□ 행정사항")는 그 헤딩도 닫는다
     if (end) {
       listStack.length = 0
+      epoch++
       while (headingStack.length && LIST_MARKER_RE.test(headingStack[headingStack.length - 1].text)) headingStack.pop()
     }
 
