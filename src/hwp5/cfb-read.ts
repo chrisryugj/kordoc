@@ -287,6 +287,10 @@ function readCfbWithCost(file: Buffer): { cfb: ReadCfbContainer; cost: LibraryCo
   // [MS-CFB] 2.6.1 디렉터리 항목
   const Paths: string[] = [], FileIndex: ReadCfbEntry[] = [], FullPaths: string[] = []
   let minifatStore = 0
+  // 스트림 바이트 합: 정상 문서는 섹터를 나눠 쓰지 않아 파일 크기 안이다. 항목(128바이트) 600개가 2MB 사슬 하나를 같이 가리킨 2.1MB 파일이
+  // 항목마다 사본을 만들어 RSS 2.6GB 였다: 걷는 섹터 수와 같은 배수를 넘으면 던진다
+  let streamBytes = 0
+  const claim = (bytes: number): void => { if ((streamBytes += bytes) > limit * ssz) throw new Error("CFB 스트림 여럿이 같은 섹터를 가리켜 크기 합이 파일의 몇 배를 넘습니다") }
   const pl = 0
   const dir = at(dirStart)!.data as Buffer
   for (let i = 0; i < dir.length; i += 128) {
@@ -323,6 +327,7 @@ function readCfbWithCost(file: Buffer): { cfb: ReadCfbContainer; cost: LibraryCo
       const size = o.size
       // 사슬은 지금 걷는다(라이브러리처럼 열 때 실패하게: 파서는 느슨한 읽기로 넘어간다)
       const nodes = chain.nodes
+      claim(Math.min(size, nodes.length * ssz))
       o.setLoader(() => {
         const d = nodes.length && sectorAt(nodes[0]) ? chainBytes(nodes, size) : chain.data
         return toBuffer(d.slice(0, size))
@@ -336,6 +341,7 @@ function readCfbWithCost(file: Buffer): { cfb: ReadCfbContainer; cost: LibraryCo
         void payload.nodes
         void mini?.nodes
         const start = o.start, size = o.size
+        claim(size)
         o.setLoader(() => toBuffer(miniEntry(start, size, payload.data, mini?.data)))
       }
     }

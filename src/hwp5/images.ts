@@ -354,7 +354,12 @@ export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream 
     if (!match) continue
     const idx = parseInt(match[1], 16)
     // 경로로 찾는다 — 맨 이름은 같은 이름이 둘이면 고르지 않는다 (cfb-lenient findEntryByPath)
-    const raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name)
+    let raw: Buffer | null
+    try { raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name) } catch (err) {
+      // 같은 섹터를 여럿이 가리키는 컨테이너: 읽기 상한에서 멈추고 본문은 낸다
+      warnings?.push({ message: `${e.name} 부터 BinData 를 읽지 않았습니다: ${err instanceof Error ? err.message : "알 수 없는 오류"}`, code: "SKIPPED_IMAGE" })
+      break
+    }
     if (!raw) continue
     binDataMap.set(idx, lazyBin(raw, e.name, budget, releaseRaw ? () => {} : undefined))
   }

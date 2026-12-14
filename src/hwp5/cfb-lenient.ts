@@ -131,6 +131,13 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
 
   // ── 체인 리더 (순환 방지) ──
 
+  // 이어 붙인 바이트 누계: 엔트리 여럿이 같은 사슬을 가리키면 엔트리 수만큼 사본이 는다(cfb-read 의 스트림 바이트 합과 같은 폭탄).
+  // 같은 스트림을 몇 번 다시 읽는 것은 정상이라 파일 크기의 8배 + 64MB 까지
+  let copied = 0
+  const claim = (bytes: number): void => {
+    if ((copied += bytes) > 8 * data.length + 64 * 1024 * 1024) throw new Error("CFB 스트림 여럿이 같은 섹터를 가리켜 읽은 크기가 파일의 몇 배를 넘습니다")
+  }
+
   function readChain(startSector: number, maxBytes: number): Buffer {
     if (startSector === END_OF_CHAIN || startSector === FREE_SECT) return Buffer.alloc(0)
     if (maxBytes > MAX_STREAM_SIZE) throw new Error("스트림이 너무 큽니다")
@@ -149,6 +156,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
       const remaining = maxBytes - totalRead
       chunks.push(remaining < sectorSize ? buf.subarray(0, remaining) : buf)
       totalRead += Math.min(buf.length, remaining)
+      claim(Math.min(buf.length, remaining))
 
       current = current < fatTable.length ? fatTable[current] : END_OF_CHAIN
     }
@@ -241,6 +249,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
         chunks.push(ms.subarray(off, off + chunkSize))
       }
       totalRead += chunkSize
+      claim(chunkSize)
 
       current = current < mft.length ? mft[current] : END_OF_CHAIN
     }
