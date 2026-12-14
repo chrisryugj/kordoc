@@ -575,7 +575,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
 | `compare_documents` | compare two documents (cross-format) |
-| `parse_form` | form fields as JSON |
+| `parse_form` | form fields as JSON. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |
 | `convert_to_hwpx` | HWP → HWPX — HWP 5.x keeps its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts), HWP 3.x carries text and tables only. Needs `output_path` when a same-name .hwpx already exists |
@@ -590,7 +590,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `render_document` | render HWPX/HWP as typeset to PNG/JPEG (inline) or SVG/HTML/PDF files — lets the AI visually check generated/edited output |
 | `redact_document` | PII detection + format-preserving masking (HWPX/HWP incl. headers, footnotes, previews and document info, with a re-scan; other formats: masked Markdown). `keep` lists text to leave unmasked |
 | `crop_regions` | crop rendered regions (tables/images/paragraphs/shapes) from page images at true scale + regions.json |
-| `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure |
+| `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure. Past 200,000 characters the reply stops at a table boundary and gives `next_offset` (pass it as `table_offset` to continue) |
 
 Parsing, rendering, conversion, generation and lint tools run at most two at a time (further calls wait their turn), and one call is limited to 10 minutes. When the client cancels a call or the time limit passes, the tool answers with an error, parsing stops between pages, and the stopped call writes no files. Tools that write results refuse, before writing anything, when any file they would write (page files, crops, regions.json and tables.json included) is the same file as an input document, template, image or value file (hard links included).
 

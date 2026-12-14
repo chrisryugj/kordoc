@@ -555,7 +555,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크 |
 | `compare_documents` | 두 문서 비교 (교차 포맷) |
-| `parse_form` | 양식 필드를 JSON 으로 |
+| `parse_form` | 양식 필드를 JSON 으로. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |
 | `convert_to_hwpx` | HWP → HWPX 변환 — HWP 5.x 는 서식 그대로(글꼴·문단 모양·표·그림·도형·수식·머리말·각주·차트), HWP 3.x 는 글·표만. 같은 이름 .hwpx 가 이미 있으면 `output_path` 필요 |
@@ -570,7 +570,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `render_document` | HWPX·HWP 를 조판 그대로 PNG/JPEG(응답 이미지)·SVG/HTML/PDF(파일)로 — 생성·수정 결과를 AI 가 눈으로 검증 |
 | `redact_document` | 개인정보 탐지 + 서식 보존 마스킹 (HWPX/HWP 는 머리말·각주·미리보기·문서 정보까지 + 잔존 재검사, 그 외는 마스킹된 Markdown). `keep` 에 남길 글 목록 |
 | `crop_regions` | 렌더 영역(표·이미지·문단·도형)을 쪽 이미지에서 실배율로 잘라 저장 + regions.json |
-| `extract_tables` | 표 분류(데이터표/조직도류/불확실) + 쪽·bbox + 정책별 crop — 조직도는 이미지로, 데이터표는 구조로 |
+| `extract_tables` | 표 분류(데이터표/조직도류/불확실) + 쪽·bbox + 정책별 crop — 조직도는 이미지로, 데이터표는 구조로. 200,000자를 넘으면 표 경계에서 끊고 `next_offset` 을 준다(`table_offset` 으로 이어 받기) |
 
 파싱·렌더·변환·생성·검수 도구는 동시에 2개까지 돌고(넘는 호출은 차례를 기다림) 한 호출은 10분까지입니다. 클라이언트가 호출을 취소하거나 시간 상한을 넘으면 오류로 답하고 파싱은 다음 쪽 사이에서 멈추며, 멈춘 호출은 파일을 쓰지 않습니다. 결과를 쓰는 도구는 쓸 파일(쪽 파일·조각·regions.json·tables.json 포함)이 입력 문서·견본·그림·값 파일과 같은 파일(하드 링크 포함)이면 아무것도 쓰지 않고 거절합니다.
 

@@ -11,8 +11,9 @@ import { KordocError } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
-import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT, withPasswordHints, assertNotLockedHwpx } from "./shared.js"
+import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, writeOutputFile, describeError, capResponseText, MAX_RESPONSE_CHARS, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT, withPasswordHints, assertNotLockedHwpx } from "./shared.js"
 import { heavyTool } from "./limits.js"
+import { jsonPage } from "./json-page.js"
 
 /** fields + formats 를 FillInput 맵으로 결합 (formats의 라벨은 fields와 동일 표기 기준) */
 export function buildFillInputs(fields: Record<string, FillValue>, formats?: Record<string, string>): Record<string, FillInput> {
@@ -50,11 +51,12 @@ export function registerFormTools(mcp: McpServer): void {
 
   server.tool(
     "parse_form",
-    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화.",
+    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다: next_offset 을 field_offset 에 넣어 이어 받으세요.",
     {
       file_path: z.string().min(1).describe("서식 문서 파일의 절대 경로"),
+      field_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 필드부터 답합니다. 앞 응답의 next_offset 을 넣어 이어 받기"),
     },
-    async ({ file_path }, extra) => heavyTool(extra, async (signal) => {
+    async ({ file_path, field_offset }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer } = await readValidatedFile(file_path)
         // 서식 입력란(빈 후행 열)이 필드로 잡히도록 보존 (#47)
@@ -69,7 +71,9 @@ export function registerFormTools(mcp: McpServer): void {
 
         const form = extractFormFields(result.blocks)
         return {
-          content: [{ type: "text", text: capResponseText(JSON.stringify(form, null, 2)) }],
+          content: [{ type: "text", text: jsonPage(
+            JSON.stringify(form, null, 2), "fields", form.fields, { confidence: form.confidence }, field_offset,
+            (f, keep) => ({ ...f, value: f.value.slice(0, Math.floor(f.value.length * keep)), value_truncated: true }), MAX_RESPONSE_CHARS) }],
         }
       } catch (err) {
         return {

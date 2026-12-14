@@ -4,8 +4,9 @@ import { z } from "zod"
 import { mkdir } from "fs/promises"
 import { dirname, join } from "path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, assertNotInput, withPasswordHints } from "./shared.js"
+import { MAX_FILE_SIZE, safeOutputPath, writeOutputFile, describeError, readValidatedFile, capResponseText, MAX_RESPONSE_CHARS, assertNotInput, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
+import { jsonPage } from "./json-page.js"
 import { firstPages, hasRequestedPagesAfter } from "../page-range.js"
 
 export function registerRenderTools(mcp: McpServer): void {
@@ -151,7 +152,7 @@ export function registerRenderTools(mcp: McpServer): void {
 
   server.tool(
     "extract_tables",
-    "HWPX·HWP 문서의 표를 추출·분류합니다(#76). 표마다 semantic-table(데이터표) / non-tabular-layout(조직도·연락망·결재란처럼 표를 캔버스로 쓴 것) / uncertain 분류와 근거 신호, 페이지·bbox(pt, 렌더 region 조인), 정책(visual)에 따른 crop 이미지를 돌려줍니다 — 조직도는 이미지로, 데이터표는 셀 구조로 넘기는 멀티모달 파이프라인용. 휴리스틱(네트워크·LLM 없음), 중첩표도 독립 분류. crop 은 output_dir 에 저장하고 8장까지 응답에 함께 담습니다.",
+    "HWPX·HWP 문서의 표를 추출·분류합니다(#76). 표마다 semantic-table(데이터표) / non-tabular-layout(조직도·연락망·결재란처럼 표를 캔버스로 쓴 것) / uncertain 분류와 근거 신호, 페이지·bbox(pt, 렌더 region 조인), 정책(visual)에 따른 crop 이미지를 돌려줍니다 — 조직도는 이미지로, 데이터표는 셀 구조로 넘기는 멀티모달 파이프라인용. 휴리스틱(네트워크·LLM 없음), 중첩표도 독립 분류. crop 은 output_dir 에 저장하고 8장까지 응답에 함께 담습니다. 응답이 200,000자를 넘거나 table_offset 을 주면 표 경계에서 끊은 { total, offset, next_offset, tables } 로 답합니다: next_offset 을 table_offset 에 넣어 이어 받으세요. 표 하나가 상한보다 크면 앞 행만 싣고 cells_truncated 를 답니다(전체는 output_dir 의 tables.json).",
     {
       file_path: z.string().min(1).describe("HWPX 또는 HWP(5.x) 파일 절대 경로"),
       output_dir: z.string().min(1).optional().describe("crop 파일·tables.json 저장 디렉토리 (visual 이 none 이 아니면 필수)"),
@@ -159,8 +160,9 @@ export function registerRenderTools(mcp: McpServer): void {
       format: z.enum(["png", "jpeg"]).default("png"),
       padding_pt: z.number().min(0).max(100).default(0).describe("crop 둘레 여백 pt"),
       cells: z.boolean().default(false).describe("응답 JSON 에 셀 텍스트 격자 포함"),
+      table_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 표부터 답합니다(crop 그림도). 앞 응답의 next_offset 을 넣어 이어 받기"),
     },
-    async ({ file_path, output_dir, visual, format, padding_pt, cells }, extra) => heavyTool(extra, async () => {
+    async ({ file_path, output_dir, visual, format, padding_pt, cells, table_offset }, extra) => heavyTool(extra, async () => {
       try {
         if (visual !== "none" && !output_dir) {
           return { content: [{ type: "text", text: "visual 이 none 이 아니면 crop 파일을 저장할 output_dir 이 필요합니다." }], isError: true }
@@ -188,7 +190,7 @@ export function registerRenderTools(mcp: McpServer): void {
           for (const [ci, c] of t.crops.entries()) {
             const name = names[ti][ci]
             if (dir) await writeOutputFile(join(dir, name), c.data)
-            if (images.length < 8) images.push({ type: "image", data: c.data.toString("base64"), mimeType: c.mimeType })
+            if (images.length < 8 && ti >= (table_offset ?? 0)) images.push({ type: "image", data: c.data.toString("base64"), mimeType: c.mimeType })
             crops.push({ file: dir ? name : undefined, page: c.page, bbox: c.bbox })
           }
           report.push({
@@ -201,7 +203,11 @@ export function registerRenderTools(mcp: McpServer): void {
         if (dir) await writeOutputFile(join(dir, "tables.json"), json + "\n")
         const kinds = report.reduce<Record<string, number>>((m, r) => { m[r.classification.kind] = (m[r.classification.kind] ?? 0) + 1; return m }, {})
         const head = `표 ${report.length}개 (${Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(", ") || "없음"}) crop ${report.reduce((n, r) => n + r.crops.length, 0)}건${dir ? ` → ${dir}` : ""}${images.length < report.reduce((n, r) => n + r.crops.length, 0) ? " (응답에는 8장까지)" : ""}`
-        return { content: [...images, { type: "text", text: capResponseText(`${head}\n${json}`) }] }
+        const page = jsonPage(json, "tables", report, {}, table_offset, (t, keep) => {
+          const { cells: grid, ...table } = t.table
+          return { ...t, table: { ...table, ...(grid ? { cells: grid.slice(0, Math.floor(grid.length * keep)), cells_truncated: true } : {}) } }
+        }, MAX_RESPONSE_CHARS - head.length - 1)
+        return { content: [...images, { type: "text", text: `${head}\n${page}` }] }
       } catch (err) {
         return { content: [{ type: "text", text: `표 추출 실패: ${describeError(err)}` }], isError: true }
       }
