@@ -2,7 +2,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { box, bullet, cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, pp9Tags, prop9, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
+import { BODY, box, bullet, cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, pp9Tags, prop9, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
 
 async function read(file: ArrayBuffer, options?: Parameters<typeof parse>[1]) {
   const r = await parse(file, options)
@@ -110,5 +110,26 @@ describe("PPT 읽지 못한 슬라이드", () => {
     assert.equal(r.pageCount, 3)
     assert.deepEqual(r.blocks.map(b => b.pageNumber), [1, 3])
     assert.deepEqual(r.warnings?.map(w => [w.page, w.code]), [[2, "PARTIAL_PARSE"]])
+  })
+})
+
+describe("PPT 글 양식 읽기", () => {
+  it("마스터의 하위 수준이 글머리를 적지 않으면 위 수준 값을 물려받는다(PowerPoint 는 위와 같은 속성을 적지 않는다)", async () => {
+    // 수준 0 끔, 1 은 적지 않음, 2 켬, 3 은 적지 않음
+    const none = cat(u32(0), u32(0))
+    const master = [rec(0x0fa3, cat(u16(4), bullet(false), u32(0), none, bullet(true), u32(0), none), 0, BODY)]
+    const s = "영\r일\r이\r삼"
+    const body = shape({ data: [placeholder(0x0e)], box: text(BODY, s, style(pf(2), pf(2, 1), pf(2, 2), pf(2, 3), cf(8))) })
+    const r = await read(deck([{ shapes: [body] }], { master }))
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean).map(l => l.trim()), ["영", "일", "- 이", "- 삼"])
+  })
+
+  it("볼록(emboss) 효과를 준 글자 run 도 글꼴 모양 2바이트를 건너뛴다: 뒤 run 이 어긋나 자동 번호가 글머리로 바뀌었다", async () => {
+    const emboss = cat(u32(0x200), u16(0x200)), pp9rt = (n: number) => cat(u32(0x400), u16(n << 10))
+    const s = "제출 서류\r신청서\r통장 사본"
+    const runs = style(pf(6), pf(s.length - 5, 0, bullet(true)), cf(6, emboss), cf(s.length - 5, pp9rt(1)))
+    const numbered = shape({ data: [pp9Tags([prop9(null, [12, 1])])], box: text(OTHER, s, runs) })
+    const r = await read(deck([{ shapes: [numbered] }]))
+    assert.equal(r.markdown, "제출 서류\n\n(1) 신청서\n(2) 통장 사본")
   })
 })

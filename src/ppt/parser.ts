@@ -202,9 +202,9 @@ function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: bool
 function readCf(b: Buffer, at: number, end: number): { at: number; rt: number; font?: number; position: number } | null {
   if (at + 4 > end) return null
   const m = b.readUInt32LE(at)
-  const rt = m & 0x3cb7 && at + 6 <= end ? (b.readUInt16LE(at + 4) >>> 10) & 0xf : 0
+  const rt = m & 0x3eb7 && at + 6 <= end ? (b.readUInt16LE(at + 4) >>> 10) & 0xf : 0
   // fontStyle(bold·italic·underline·shadow·fehint·kumi·emboss·fHasStyle)·fontRef·oldEAFontRef·ansiFontRef·symbolFontRef·fontSize·color(4)·position
-  at += 4 + (m & 0x3cb7 ? 2 : 0)
+  at += 4 + (m & 0x3eb7 ? 2 : 0)
   const fontAt = at + (m & 0x800000 ? (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) : 0)
   const font = m & 0x810000 && fontAt + 2 <= end ? b.readUInt16LE(fontAt) : undefined
   at += (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) + (m & 0x800000 ? 2 : 0)
@@ -409,7 +409,8 @@ function textStyles(ctx: Ctx, container: PptRecord): TextStyles {
       const pf = readPf(b, at, rec.end)
       const cf = pf ? readCf(b, pf.at, rec.end) : null
       if (!pf || !cf) break
-      if (lvl < 5) levels[lvl] = pf.bullet
+      // 적지 않은 글머리는 위 수준 값:PowerPoint 는 위 수준과 같은 속성을 적지 않는다
+      if (lvl < 5) levels[lvl] = pf.bullet ?? (lvl > 0 ? levels[lvl - 1] : undefined)
       at = cf.at
     }
     out.set(rec.instance, levels)
