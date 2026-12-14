@@ -166,7 +166,7 @@ function walkContent(
     const tag = localName(el)
 
     if (SIDE_STORIES.has(tag)) {
-      // 머리글/바닥글·숨은 설명·바탕쪽 — 텍스트 콘텐츠 무시
+      // 머리글/바닥글·숨은 설명·바탕쪽: 텍스트 콘텐츠 무시
       skipStory(el)
       continue
     }

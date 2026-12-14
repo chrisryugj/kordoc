@@ -142,7 +142,7 @@ export function readHwp5DocInfoRecords(c: Hwp5Container): HwpRecord[] | null {
   }
 }
 
-/** 섹션 원시 스트림 — 배포용은 복호+압축해제 완료, 그 외는 readHwp5SectionRecords 가 압축을 푼다. 못 읽은 구역은 null 자리 + PARTIAL_PARSE 경고 */
+/** 섹션 원시 스트림: 배포용은 복호+압축해제 완료, 그 외는 readHwp5SectionRecords 가 압축을 푼다. 못 읽은 구역은 null 자리 + PARTIAL_PARSE 경고 */
 export function readHwp5SectionStreams(c: Hwp5Container, warnings: ParseWarning[] = c.warnings): Array<Buffer | null> {
   return c.distribution
     ? findViewTextSections(c, warnings)

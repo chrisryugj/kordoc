@@ -182,7 +182,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     }
     if (!ctrl) return null
     ctrl.resolved = true
-    // 변경 추적으로 지운 컨트롤(표·그리기 개체·각주·수식·글자 겹침·덧말·머리말 …) — HWPX 처럼 최종본에서 뺀다. 종전엔 표와 그리기 개체만
+    // 변경 추적으로 지운 컨트롤(표·그리기 개체·각주·수식·글자 겹침·덧말·머리말 …): HWPX 처럼 최종본에서 뺀다. 종전엔 표와 그리기 개체만
     // 빼서 지운 각주 글과 머리말이 남았다. 지운 그림의 BinData 는 스윕에서도 뺀다
     if (deleted) {
       if (ctrl.afterBlocks) {
@@ -221,7 +221,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     let applyFrom = Infinity // 고른 범위 중 가장 앞 시작: 내림차순이라 겹침은 이것과만 견주면 된다
     for (const r of ranges) {
       const ctrl = ctrls[r.ctrlIdx]
-      // 메모 — 글은 그대로 두고 붙은 글만 적는다 (#180). 붙은 글이 없는 메모도 남긴다(HWPX 와 같다)
+      // 메모: 글은 그대로 두고 붙은 글만 적는다 (#180). 붙은 글이 없는 메모도 남긴다(HWPX 와 같다)
       if (ctrl?.memo) { memoAnchors.push({ ...ctrl.memo, raw: text.slice(r.start, r.end) }); continue }
       if (!ctrl || r.end <= r.start) continue
       if (r.end > applyFrom) continue
@@ -553,7 +553,7 @@ function readRunningText(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
   ctrl.running = text
 }
 
-/** 머리말·꼬리말 담기 — 문서당 1회, 동일 텍스트 중복 제거 */
+/** 머리말·꼬리말 담기: 문서당 1회, 동일 텍스트 중복 제거 */
 function addRunningText(ctrl: ParsedCtrl, ctx: Hwp5Ctx): void {
   const isHeader = ctrl.id === CTRL_HEAD, text = ctrl.running!
   const key = (isHeader ? "h:" : "f:") + text

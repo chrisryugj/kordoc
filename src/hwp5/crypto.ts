@@ -166,7 +166,7 @@ export function decryptViewText(viewTextRaw: Buffer, compressed: boolean, maxByt
     } catch (err) {
       // 해제 상한을 넘은 것은 압축이 맞은 폭탄: 복호문을 그대로 돌려주면 압축된 바이트를 레코드로 읽어 쓰레기 글이 나온다
       if (isOutputLimitError(err)) throw new KordocError("배포용 구역 압축 해제 크기 초과 (decompression bomb 의심)")
-      // 압축이 아닐 수도 있음 — 복호문이 구역 첫 레코드(문단 머리, 수준 0)로 시작할 때만 그대로 반환. 아니면 깨진 압축이다: 종전엔 그 바이트를
+      // 압축이 아닐 수도 있음: 복호문이 구역 첫 레코드(문단 머리, 수준 0)로 시작할 때만 그대로 반환. 아니면 깨진 압축이다: 종전엔 그 바이트를
       // 레코드로 읽어 본문 한 바이트가 깨진 배포용 문서가 262,242자에서 1,947자로 줄고도 경고가 없었다
       const plain = Buffer.from(decrypted)
       if ((plain.readUInt32LE(0) & 0xfffff) !== TAG_PARA_HEADER) throw err
