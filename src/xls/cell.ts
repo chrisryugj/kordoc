@@ -25,6 +25,7 @@ import {
   OP_ARRAY,
   OP_BOF,
   OP_EOF,
+  DT_CHART,
   OP_CONTINUE,
   decodeMulRk,
   decodeRk,
@@ -199,7 +200,18 @@ export function extractSheetCells(
       break
     }
     if (rec.opcode === OP_BOF) {
-      // 새 서브스트림 시작 — 안전장치
+      // 칸에 띄운 차트는 시트 흐름 가운데의 차트 하위 흐름(BOF dt=0x20 … EOF)이다([MS-XLS] 2.1.7.20.5·2.1.7.20.6 OBJ = Obj *Continue *CHART).
+      // 제 EOF 까지 건너뛴다: 그 뒤에 병합(MergeCells)이 온다. 종전엔 여기서 멈춰 차트가 든 시트의 병합이 다 빠졌다
+      if (rec.data.length >= 4 && rec.data.readUInt16LE(2) === DT_CHART) {
+        let depth = 0
+        for (i++; i < records.length; i++) {
+          if (records[i].opcode === OP_BOF) depth++
+          else if (records[i].opcode === OP_EOF && depth-- === 0) break
+        }
+        i++
+        continue
+      }
+      // 그 밖의 새 서브스트림 시작(EOF 없이 다음 시트) — 안전장치
       break
     }
 
