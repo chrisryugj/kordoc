@@ -10,7 +10,7 @@ import { stageCellLines } from "./hwp5-cell-lines.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
 import { alignUnits, normForMatch, sanitizeText, parseGfmTable, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
-import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
+import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
@@ -297,13 +297,19 @@ function patchGfmCells(
       // (단일 문단 셀도 분할 1개로 동일 경로. 문단 수가 다르면 추가/삭제이므로 미지원.)
       const beforeParts = origRows[r][c].split(/<br\s*\/?>/i)
       const afterParts = editedRows[r][c].split(/<br\s*\/?>/i)
+      // 글자 모양을 못 맞춘 강조·첨자는 알린다 (applyCellEdit5 와 같다): 글도 고쳤으면 부분 적용, 강조만 바꿨으면 건너뜀
+      const beforeStyled = cellStyledLines(origRows[r][c]), afterStyled = cellStyledLines(editedRows[r][c])
+      const noteEmphasis = () => ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(origRows[r][c]), after: summarize(editedRows[r][c]), partial: true })
       // 단일 문단 셀: <br>로 나뉜 여러 줄을 문단 추가 없이 한 문단 안 강제 줄바꿈(\n)으로 채운다.
       // (다중 문단 셀은 아래 1:1 매핑 유지 — 문단 구조를 보존해야 하므로.)
       if (cell.paras.length === 1) {
         const beforeEach = beforeParts.map(gfmCellToPlain)
         const afterEach = afterParts.map(gfmCellToPlain)
         if (beforeEach.some(p => p === null) || afterEach.some(p => p === null)) { cellSkip("서식/링크/이미지 포함 셀 수정은 미지원 (v1)"); continue }
-        if (beforeEach.join("\n") === afterEach.join("\n")) continue
+        if (beforeEach.join("\n") === afterEach.join("\n")) {
+          if (beforeStyled.some((b, i) => cellLineRestyled(b, afterStyled[i]))) cellSkip(STYLE_ONLY_SKIP)
+          continue
+        }
         const para = cell.paras[0]
         // 각주 글을 고친 칸 — 각주 문단에 싣는다. 본문도 함께 고친 칸은 한 건으로 센다
         let noteDone = 0
@@ -314,8 +320,10 @@ function patchGfmCells(
         if (before === after) { applied += noteDone; continue }
         if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; continue }
         if (afterEach.some(l => sanitizeText(l!) !== l)) { cellSkip("공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; continue }
-        applied += Math.max(noteDone, stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, // 바뀐 자리만 — 굵은 조각 등 run 유지
-          noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(0, after)))
+        const style = noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(0, after)
+        const n = stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, style) // 바뀐 자리만 — 굵은 조각 등 run 유지
+        if (n && !noted && afterStyled.some((a, i) => beforeStyled[i] ? cellEmphasisMissed(beforeStyled[i], a, style, true) : a.flags.some(Boolean))) noteEmphasis()
+        applied += Math.max(noteDone, n)
         continue
       }
       // 줄(문단) 더하기·빼기, 강제 줄바꿈 든 칸 문단 (#249) — 칸 문단을 줄로 편 것이 옛 줄과 맞을 때 (stageCellLines 가 확인)
@@ -323,17 +331,30 @@ function patchGfmCells(
         const b = beforeParts.map(gfmCellToPlain), a = afterParts.map(gfmCellToPlain)
         if (b.every(l => l !== null) && a.every(l => l !== null && !l.includes("\n") && sanitizeText(l) === l)) {
           const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, b as string[], a as string[], cellSkip, ctx.keepLineseg)
-          if (n !== null) { applied += n; continue }
+          if (n !== null) {
+            // 줄 단위로 넣은 글은 평문이다: 원래 없던 꼴의 강조 줄이 있으면 알린다
+            const key = (l: { segs: string[]; flags: number[] }) => JSON.stringify([l.segs, l.flags])
+            const had = new Set(beforeStyled.map(key))
+            if (n && afterStyled.some(l => l.flags.some(Boolean) && !had.has(key(l)))) noteEmphasis()
+            applied += n
+            continue
+          }
         }
       }
       if (beforeParts.length !== cell.paras.length || afterParts.length !== cell.paras.length) {
         cellSkip("셀 문단 수 변경 — 미지원 (문단 추가/삭제)"); continue
       }
+      let emphMissed = false
+      const doneBefore = applied, skipBefore = ctx.skipped.length
       for (let k = 0; k < cell.paras.length; k++) {
         const rawBefore = gfmCellToPlain(beforeParts[k])
         const rawAfter = gfmCellToPlain(afterParts[k])
         if (rawBefore === null || rawAfter === null) { cellSkip("서식/링크/이미지 포함 셀 수정은 미지원 (v1)"); break }
-        if (rawBefore === rawAfter) continue
+        const styledBefore = cellStyledLines(beforeParts[k])[0], styledAfter = cellStyledLines(afterParts[k])[0]
+        if (rawBefore === rawAfter) {
+          if (cellLineRestyled(styledBefore, styledAfter)) emphMissed = true
+          continue
+        }
         const para = cell.paras[k]
         let noteDone = 0
         const { before, after, noted } = splitCellNote(rawBefore, rawAfter, ctx.skipped, (o, n) => {
@@ -344,9 +365,13 @@ function patchGfmCells(
         if (after.includes("\n")) { cellSkip("셀 내 줄바꿈 추가는 미지원 (v1)"); applied += noteDone; break }
         if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; break }
         if (sanitizeText(after) !== after) { cellSkip("공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; break }
-        applied += Math.max(noteDone, stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, // 바뀐 자리만 — 굵은 조각 등 run 유지
-          noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(k, after)))
+        const style = noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(k, after)
+        const n = stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, style) // 바뀐 자리만 — 굵은 조각 등 run 유지
+        if (n && !noted && (styledBefore ? cellEmphasisMissed(styledBefore, styledAfter, style, true) : styledAfter?.flags.some(Boolean))) emphMissed = true
+        applied += Math.max(noteDone, n)
       }
+      if (emphMissed && applied > doneBefore) noteEmphasis()
+      else if (emphMissed && ctx.skipped.length === skipBefore) cellSkip(STYLE_ONLY_SKIP)
     }
   }
   return applied
@@ -569,7 +594,10 @@ function applyCellEdit5(
   const beforeStyled = cellStyledLines(before), afterStyled = cellStyledLines(after)
   let staged = 0, emphMissed = false
   for (let i = 0; i < targets.length; i++) {
-    if (assigned[i] === targets[i].rawText || normForMatch(assigned[i]) === normForMatch(targets[i].rawText)) continue
+    if (assigned[i] === targets[i].rawText || normForMatch(assigned[i]) === normForMatch(targets[i].rawText)) {
+      if (cellLineRestyled(beforeStyled[i], afterStyled[i])) emphMissed = true
+      continue
+    }
     const style = styleFor(i, assigned[i])
     const n = stageParaPatch(ctx.scans[targets[i].sectionIndex], targets[i], assigned[i], skip, ctx.keepLineseg,
       normForMatch(targets[i].rawText), style)
@@ -577,6 +605,7 @@ function applyCellEdit5(
     if (n && cellEmphasisMissed(beforeStyled[i], afterStyled[i], style, true)) emphMissed = true
   }
   if (staged && emphMissed) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+  if (!staged && emphMissed) return skip(STYLE_ONLY_SKIP)
   return staged > 0 ? 1 : 0
 }
 

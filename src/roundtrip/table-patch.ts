@@ -130,6 +130,12 @@ export function cellEmphasisMissed(
   return !applied || !style || !!style.missed || restyledKept(b, a, b.plain, a.plain)
 }
 
+/** 글은 그대로고 강조·첨자만 바뀐 칸 줄인가. 글자 모양은 안 고치므로 알린다 (본문 문단의 "텍스트 외 변경"과 같다) */
+export function cellLineRestyled(b: { plain: string; segs: string[]; flags: number[] } | undefined, a: { plain: string; segs: string[]; flags: number[] } | undefined): boolean {
+  return !!b && !!a && b.plain === a.plain && restyledKept(b, a, b.plain, a.plain)
+}
+
+export const STYLE_ONLY_SKIP = "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원"
 export const EMPHASIS_NOTE = "강조(굵게·밑줄 등) 추가·삭제는 미지원: 글만 적용, 원문 글자 모양 유지"
 
 /** GFM 표 행 추가/삭제 — table-rows 엔진에 GFM 도메인을 연결 */
@@ -615,7 +621,10 @@ export function applyCellEdit(
     for (let i = 0; i < nonEmpty.length; i++) {
       // assigned는 sanitize된 마크다운 도메인, nonEmpty[i].text는 XML 원문 — 정규화
       // 동치면 미편집 문단이므로 재작성하지 않는다 (공백·run 서식 보존)
-      if (assigned[i] === nonEmpty[i].text || normForMatch(assigned[i]) === normForMatch(nonEmpty[i].text)) continue
+      if (assigned[i] === nonEmpty[i].text || normForMatch(assigned[i]) === normForMatch(nonEmpty[i].text)) {
+        if (cellLineRestyled(beforeStyled[i], afterStyled[i])) emphMissed = true
+        continue
+      }
       // 바뀐 자리만 고친다: 여러 색 run 제목 칸이 첫 run 하나로 합쳐지지 않게 (맞대지 못하면 문단 통째 쓰기).
       // 날짜 자리표시 칸("     년   월 -     년   월")의 앞뒤·사이 공백은 값이 들어갈 빈칸이라 남기지 않고 글 전체를 바꾼다 (#151)
       const xml = ctx.scans[nonEmpty[i].sectionIndex]?.xml
@@ -631,7 +640,7 @@ export function applyCellEdit(
     }
   }
 
-  if (splices.length === 0) return noteApplied ? 1 : 0
+  if (splices.length === 0) return emphMissed ? skip(STYLE_ONLY_SKIP) : noteApplied ? 1 : 0
   ctx.sectionSplices[sectionIndex].push(...splices)
   if (emphMissed) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
   return 1

@@ -29,8 +29,8 @@ import {
   resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
   type ParaMapping,
 } from "./patcher.js"
-import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
-import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker } from "./markdown-units.js"
+import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
+import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans } from "./markdown-units.js"
 import { charPrBook } from "./char-pr.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -153,6 +153,9 @@ function irInline(text: string): { plain: string; segs: string[]; flags: number[
 function irToMarkdown(text: string): string {
   return text.replace(/\\(?!\$|<\/?(?:u|sup|sub)>)|[*~`]|<(?=br\s*\/?>)/gi, "\\$&")
 }
+
+/** 편집 글이 첨자 표지를 쓰면서 원래 글과 다르게 썼는가. 표지 없는 평문은 글만 보는 편집이라 아니다 */
+const scriptsChanged = (orig: string, edited: string): boolean => /(?<!\\)<su[bp]>/.test(edited) && scriptSpans(edited) !== scriptSpans(orig)
 
 /** 다시 읽은 글 비교용: 공백 차이(접힌 균등 띄어쓰기·탭)와 PUA 표시는 같게 본다 */
 const flatText = (s: string): string => sanitizeText(s).replace(/\s+/g, " ").trim()
@@ -385,7 +388,7 @@ export class HwpxSession {
           }
           const newLines = irCellLines(cellEdit.text)
           const origLines = irCellLines(sanitizeText(irCell.text))
-          if (newLines.join("\n") === origLines.join("\n")) continue // 무변경
+          if (newLines.join("\n") === origLines.join("\n") && !scriptsChanged(irCell.text, cellEdit.text)) continue // 무변경
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
           if (scanCell && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {
@@ -495,7 +498,9 @@ export class HwpxSession {
     const st = this.state
 
     // 무변경은 조용히 통과. IR 이스케이프·첨자 표지를 걷은 평문으로 본다: 블록 글과 같은 평문($5)을 넘겨도 다시 쓰지 않는다
-    if (newTextRaw === (block.text ?? "") || irInline(newTextRaw).plain === irInline(block.text ?? "").plain) return 0
+    if (newTextRaw === (block.text ?? "") || irInline(newTextRaw).plain === irInline(block.text ?? "").plain) {
+      return scriptsChanged(block.text ?? "", newTextRaw) ? skip(STYLE_ONLY_SKIP) : 0
+    }
 
     if (st.fragmentBlocks.has(blockIndex)) {
       return skip("문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
