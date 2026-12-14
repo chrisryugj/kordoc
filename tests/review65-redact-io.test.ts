@@ -75,3 +75,25 @@ describe("65차 7: 글자를 읽지 못한 PDF 쪽", () => {
     assert.deepEqual((await redactDocument(pdf(["Notice of the public hearing. Contact 02-450-1234 for details and registration"]))).unscanned, [])
   })
 })
+
+describe("65차 10: CLI redact -o 확장자", () => {
+  it("결과 형식과 다른 확장자는 쓰지 않고 exit 1", async () => {
+    const md = "문의 010-2345-6789"
+    const hwpx = new Uint8Array(await markdownToHwpx(md))
+    const src = { hwpx: join(dir, "공문.hwpx"), hwp: join(dir, "공문.hwp"), pdf: join(dir, "공문.pdf") }
+    writeFileSync(src.hwpx, hwpx)
+    writeFileSync(src.hwp, new Uint8Array(await hwpxToHwp(hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer)))
+    writeFileSync(src.pdf, pdf(["Notice of the public hearing. Contact 02-450-1234 for details and registration"]))
+    for (const [from, out, want] of [[src.pdf, "가림.pdf", ".md"], [src.hwpx, "가림1.hwp", ".hwpx"], [src.hwp, "가림2.hwpx", ".hwp"], [src.hwpx, "가림3", ".hwpx"]] as const) {
+      const r = cli(from, "-o", join(dir, out))
+      assert.equal(r.status, 1, out + r.stderr)
+      assert.ok(r.stderr.includes("확장자") && r.stderr.includes(want), r.stderr)
+      assert.ok(!existsSync(join(dir, out)))
+    }
+    for (const [from, out] of [[src.pdf, "가림.md"], [src.pdf, "가림.TXT"], [src.hwpx, "가림.HWPX"]] as const) {
+      const r = cli(from, "-o", join(dir, out))
+      assert.equal(r.status, 0, r.stderr)
+      assert.ok(existsSync(join(dir, out)))
+    }
+  })
+})
