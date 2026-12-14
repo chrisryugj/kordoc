@@ -1,17 +1,15 @@
 /** HWPML 2.x 파서 — XML 기반 한컴 문서 (.hwp with XML content) */
 
 import { DOMParser } from "../xml/dom.js"
-import type { IRBlock, IRCell, IRTable, InternalParseResult, ParseOptions, ParseWarning, DocumentMetadata, OutlineItem } from "../types.js"
-import { blocksToMarkdown, buildTable, escapeLiteralDollar, MAX_COLS, MAX_TABLE_CELLS, newTableCellBudget, tableBudgetWarning } from "../table/builder.js"
-import { escapeLiteralTags } from "../script-tags.js"
+import type { IRBlock, IRCell, IRTable, InternalParseResult, ParseOptions, ParseWarning, WarningCode, DocumentMetadata, OutlineItem } from "../types.js"
+import { blocksToMarkdown, buildTable, MAX_COLS, MAX_TABLE_CELLS, newTableCellBudget, tableBudgetWarning } from "../table/builder.js"
 import { parsePageRange } from "../page-range.js"
 import { KordocError, stripDtd } from "../utils.js"
 import type { CellContext } from "../types.js"
 import { MAX_XML_DEPTH, localName, findChildByLocalName as findChild, rawTextContent as textContent } from "../shared/xml.js"
 import { isRenderedAutoNum, noteAutoNumText, type NoteNumberFormat } from "../hwpx/notes.js"
-
-/** IR 규약: 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub> (#122) */
-const irText = (t: string): string => escapeLiteralTags(escapeLiteralDollar(t))
+import { ParaHeads, upperSnake } from "./heads.js"
+import { inlineObjectText, irText, SIDE_STORIES } from "./inline.js"
 
 const MAX_TABLE_ROWS = 5000
 const MAX_TABLE_COLS = 500
@@ -33,9 +31,17 @@ function cutDeep(node: Element): void {
  */
 let tableBudget = newTableCellBudget()
 
-/** ParaShape 헤딩 정보 */
-interface ParaShapeInfo {
-  headingLevel: number | null  // null = 일반 단락, 1-6 = 헤딩 레벨
+/** 문단 머리(개요 수준·번호·글머리표). depthCut 처럼 진입점에서 새로 만든다 */
+let heads: ParaHeads
+
+/** 읽는 중에 나온 경고. 칸 글은 여러 번 읽으므로 같은 글은 한 번만 남긴다 */
+let notices = new Map<string, ParseWarning>()
+const notice = (code: WarningCode, message: string): void => { notices.set(message, { message, code }) }
+/** 내지 않는 이야기에 글이 있었다 */
+function skipStory(el: Element): void {
+  const tag = localName(el)
+  if (tag === "FOOTNOTE" || tag === "ENDNOTE" || !textContent(el).trim()) return
+  notice("HIDDEN_TEXT_FILTERED", tag === "HIDDENCOMMENT" ? "숨은 설명 텍스트 제외: HIDDENCOMMENT" : tag === "SECDEF" ? "바탕쪽 텍스트 본문 제외: MASTERPAGE" : "머리말·꼬리말 텍스트 본문 제외: HEADER·FOOTER")
 }
 
 /** HWPML 문서 파싱 진입점 */
@@ -75,8 +81,9 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
     if (date) metadata.createdAt = textContent(date).trim() || undefined
   }
 
-  // ─── HEAD: ParaShape 맵 구축 ──────────────────────────
-  const paraShapeMap = buildParaShapeMap(root)
+  // ─── HEAD: 문단 머리(개요·번호·글머리표) ───────────────
+  heads = new ParaHeads(root)
+  notices = new Map()
 
   // ─── BODY 파싱 ────────────────────────────────────────
   const body = findChild(root, "BODY")
@@ -89,6 +96,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
   metadata.pageCount = countSections(body)
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   let sectionIdx = 0
+  let pictures = 0, oles = 0
   depthCut = false
   tableBudget = newTableCellBudget()
 
@@ -101,8 +109,13 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
     sectionIdx++
     if (pageFilter && !pageFilter.has(sectionIdx)) continue
 
-    parseSection(el, blocks, paraShapeMap, sectionIdx, warnings, options?.keepTrailingEmptyCols ?? false)
+    parseSection(el, blocks, sectionIdx, warnings, options?.keepTrailingEmptyCols ?? false)
+    pictures += el.getElementsByTagName("PICTURE").length
+    oles += el.getElementsByTagName("OLE").length
   }
+  if (pictures) notice("SKIPPED_IMAGE", `그림 ${pictures}개 제외: HWPML 그림은 읽지 않습니다`)
+  if (oles) notice("SKIPPED_OLE", `OLE 개체 ${oles}개 제외: HWPML OLE 개체는 읽지 않습니다`)
+  warnings.push(...notices.values())
   if (depthCut) warnings.push({ message: "중첩(각주 안 각주·표 안 표)이 깊이 상한을 넘어 그 안쪽 글 일부를 읽지 못했습니다", code: "PARTIAL_PARSE" })
   const budgetWarning = tableBudgetWarning(tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
@@ -122,61 +135,26 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
   }
 }
 
-// ─── ParaShape 맵 ────────────────────────────────────────
-
-function buildParaShapeMap(root: Element): Map<string, ParaShapeInfo> {
-  const map = new Map<string, ParaShapeInfo>()
-  const head = findChild(root, "HEAD")
-  if (!head) return map
-
-  const mappingTable = findChild(head, "MAPPINGTABLE")
-  if (!mappingTable) return map
-
-  const paraShapeList = findChild(mappingTable, "PARASHAPELIST")
-  if (!paraShapeList) return map
-
-  const children = paraShapeList.childNodes
-  for (let i = 0; i < children.length; i++) {
-    const el = children[i] as Element
-    if (el.nodeType !== 1 || localName(el) !== "PARASHAPE") continue
-    const id = el.getAttribute("Id") ?? ""
-    const headingType = el.getAttribute("HeadingType") ?? "None"
-    const level = parseInt(el.getAttribute("Level") ?? "0", 10)
-    let headingLevel: number | null = null
-    if (headingType === "Outline") {
-      const safeLevel = isNaN(level) ? 0 : Math.max(0, level)
-      headingLevel = Math.min(safeLevel + 1, 6)  // Level 0→H1, 1→H2, ..., 5→H6
-    }
-    map.set(id, { headingLevel })
-  }
-
-  return map
-}
-
 // ─── 섹션 파싱 ───────────────────────────────────────────
 
 function parseSection(
   section: Element,
   blocks: IRBlock[],
-  paraShapeMap: Map<string, ParaShapeInfo>,
   sectionNum: number,
   warnings: ParseWarning[],
   keep: boolean,
 ): void {
-  walkContent(section, blocks, paraShapeMap, sectionNum, warnings, false, keep)
+  const secDef = section.getElementsByTagName("SECDEF")[0]
+  heads.outlineId = secDef?.getAttribute("OutlineShape") ?? "1"
+  walkContent(section, blocks, sectionNum, warnings, keep)
 }
 
-/**
- * 콘텐츠 노드를 재귀적으로 순회하여 IRBlock 생성.
- * inHeaderFooter=true일 때 단락/표 블록 출력 억제.
- */
+/** 콘텐츠 노드를 재귀적으로 순회하여 IRBlock 생성 */
 function walkContent(
   node: Element,
   blocks: IRBlock[],
-  paraShapeMap: Map<string, ParaShapeInfo>,
   sectionNum: number,
   warnings: ParseWarning[],
-  inHeaderFooter: boolean,
   keep: boolean,
   depth: number = 0,
 ): void {
@@ -187,48 +165,44 @@ function walkContent(
     if (el.nodeType !== 1) continue
     const tag = localName(el)
 
-    if (tag === "HEADER" || tag === "FOOTER") {
-      // 머리글/바닥글 — 텍스트 콘텐츠 무시
+    if (SIDE_STORIES.has(tag)) {
+      // 머리글/바닥글·숨은 설명·바탕쪽 — 텍스트 콘텐츠 무시
+      skipStory(el)
       continue
     }
 
     if (tag === "P") {
-      if (!inHeaderFooter) {
-        parseParagraph(el, blocks, paraShapeMap, sectionNum)
-        // HML의 표는 <P><TEXT>… 안에 앵커로 들어있다 — 텍스트만 뽑고 지나치면
-        // 표 전체가 소실된다 (해수부 공고 코퍼스에서 recall 0.23 실측)
-        walkTablesInP(el, blocks, paraShapeMap, sectionNum, warnings, keep)
-      }
+      parseParagraph(el, blocks, sectionNum)
+      // HML의 표는 <P><TEXT>… 안에 앵커로 들어있다 — 텍스트만 뽑고 지나치면
+      // 표 전체가 소실된다 (해수부 공고 코퍼스에서 recall 0.23 실측)
+      walkTablesInP(el, blocks, sectionNum, warnings, keep, depth + 1)
       continue
     }
 
     if (tag === "TABLE") {
-      if (!inHeaderFooter) {
-        parseTable(el, blocks, paraShapeMap, sectionNum, warnings, keep)
-      }
+      parseTable(el, blocks, sectionNum, warnings, keep)
       continue
     }
 
     // PARALIST, SUBLIST, SECTION 내부 등 — 재귀
     if (tag === "PARALIST" || tag === "SECTION" || tag === "COLDEF") {
-      walkContent(el, blocks, paraShapeMap, sectionNum, warnings, inHeaderFooter, keep, depth + 1)
+      walkContent(el, blocks, sectionNum, warnings, keep, depth + 1)
       continue
     }
 
     // TEXT, SECDEF 등 내부에서도 P/TABLE이 중첩될 수 있음 — 재귀
-    walkContent(el, blocks, paraShapeMap, sectionNum, warnings, inHeaderFooter, keep, depth + 1)
+    walkContent(el, blocks, sectionNum, warnings, keep, depth + 1)
   }
 }
 
 /**
- * P 내부의 TABLE 앵커와 그림·도형 캡션 수집 (문단 텍스트는 parseParagraph 소관).
+ * P 내부의 TABLE 앵커와 글상자 문단, 그림·도형 캡션 수집 (문단 텍스트는 parseParagraph 소관).
  * FOOTNOTE/ENDNOTE/HEADER/FOOTER 하위는 제외: 각주 글(안의 표 포함)은 collectCharText가
  * 문단의 각주로 이미 수집하므로 내부 표까지 올리면 중복·순서 왜곡.
  */
 function walkTablesInP(
   node: Element,
   blocks: IRBlock[],
-  paraShapeMap: Map<string, ParaShapeInfo>,
   sectionNum: number,
   warnings: ParseWarning[],
   keep: boolean,
@@ -241,10 +215,15 @@ function walkTablesInP(
     if (el.nodeType !== 1) continue
     const tag = localName(el)
     if (tag === "TABLE") {
-      parseTable(el, blocks, paraShapeMap, sectionNum, warnings, keep)
+      parseTable(el, blocks, sectionNum, warnings, keep)
       continue
     }
-    if (tag === "FOOTNOTE" || tag === "ENDNOTE" || tag === "HEADER" || tag === "FOOTER") continue
+    if (SIDE_STORIES.has(tag)) continue
+    if (tag === "DRAWTEXT") {
+      // 글상자 글은 개체가 놓인 문단 뒤에 제 문단으로(HWP5·HWPX 와 같다). 종전엔 앞뒤 문장에 빈칸 없이 붙었다
+      walkContent(el, blocks, sectionNum, warnings, keep, depth + 1)
+      continue
+    }
     if (tag === "CAPTION") {
       // 그림·도형 캡션(PICTURE·CONTAINER 등 > SHAPEOBJECT > CAPTION)은 개체 자리에 문단으로 (HWPX 도형 캡션과 같다).
       // collectCharText 가 SHAPEOBJECT 를 건너뛰어 캡션 글이 경고 없이 사라졌다. 표 캡션은 parseTable 몫
@@ -252,7 +231,7 @@ function walkTablesInP(
       if (caption) blocks.push({ type: "paragraph", text: caption, pageNumber: sectionNum })
       continue
     }
-    walkTablesInP(el, blocks, paraShapeMap, sectionNum, warnings, keep, depth + 1)
+    walkTablesInP(el, blocks, sectionNum, warnings, keep, depth + 1)
   }
 }
 
@@ -261,17 +240,14 @@ function walkTablesInP(
 function parseParagraph(
   el: Element,
   blocks: IRBlock[],
-  paraShapeMap: Map<string, ParaShapeInfo>,
   sectionNum: number,
 ): void {
-  const paraShapeId = el.getAttribute("ParaShape") ?? ""
-  const shapeInfo = paraShapeMap.get(paraShapeId)
-
+  const headingLevel = heads.headingLevel(el)
   const { text, notes } = paragraphParts(el)
   if (!text) return
 
-  const block: IRBlock = shapeInfo?.headingLevel != null
-    ? { type: "heading", text, level: shapeInfo.headingLevel, pageNumber: sectionNum }
+  const block: IRBlock = headingLevel !== undefined
+    ? { type: "heading", text, level: headingLevel, pageNumber: sectionNum }
     : { type: "paragraph", text, pageNumber: sectionNum }
   if (notes.length) block.footnoteText = notes.join("; ")
   blocks.push(block)
@@ -291,14 +267,16 @@ function charElementText(e: Element): string {
 }
 
 /**
- * <P> 글과 그 문단의 각주·미주 글. <TEXT><CHAR> 순회. depth 는 각주 본문으로 들어온 깊이. 각주 안 각주를 따라 이어서 넘겨야
+ * <P> 글(번호·글머리표째)과 그 문단의 각주·미주 글. <TEXT><CHAR> 순회. depth 는 각주 본문으로 들어온 깊이. 각주 안 각주를 따라 이어서 넘겨야
  * 상한(MAX_XML_DEPTH)이 걸린다(각주마다 0 부터 세면 1,000겹 중첩이 호출 스택을 넘겼다)
  */
 function paragraphParts(p: Element, depth = 0): { text: string; notes: string[] } {
   const parts: string[] = []
   const notes: string[] = []
+  const head = heads.prefix(p)
   collectCharText(p, parts, notes, depth)
-  return { text: parts.join("").trim(), notes }
+  const text = parts.join("").trim()
+  return { text: text && head ? `${irText(head)} ${text}` : text, notes }
 }
 
 /**
@@ -309,9 +287,6 @@ function extractParagraphText(p: Element, depth = 0): string {
   const { text, notes } = paragraphParts(p, depth)
   return notes.length ? `${text} (주: ${notes.join("; ")})`.trim() : text
 }
-
-/** AUTONUMFORMAT 의 번호 모양 이름("CircledDigit") → HWPX 이름("CIRCLED_DIGIT") */
-const upperSnake = (s: string): string => s.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()
 
 /**
  * AUTONUM 표기: 주석 머리 번호(각주·미주)와 캡션 번호(그림·표·수식)만 그린다. 쪽 번호는 내지 않는다(HWPX notes.ts 와 같은 규칙).
@@ -368,16 +343,21 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
         const t = c.nodeType === 1 ? charElementText(c as Element) : c.nodeType === 3 || c.nodeType === 4 ? c.nodeValue ?? "" : ""
         if (t) parts.push(irText(t))
       }
-    } else if (tag === "TABLE" || tag === "PICTURE" || tag === "SHAPEOBJECT") {
-      // 단락 내 테이블/이미지·도형 캡션은 별도 블록으로 처리되므로 스킵
+    } else if (tag === "TABLE" || tag === "PICTURE" || tag === "SHAPEOBJECT" || tag === "DRAWTEXT") {
+      // 단락 내 테이블/이미지·도형 캡션·글상자는 별도 블록으로 처리되므로 스킵
     } else if (tag === "FOOTNOTE" || tag === "ENDNOTE") {
       collectNote(el, parts, notes, depth)
+    } else if (SIDE_STORIES.has(tag)) {
+      // 머리말·꼬리말·숨은 설명·바탕쪽(SECDEF 안)은 TEXT 의 자식이다. 종전엔 따라 들어가 그 글이 본문 문장에 빈칸 없이 붙었다
+      skipStory(el)
     } else if (tag === "AUTONUM") {
       // 자동 번호: 주석 머리·캡션 번호만, 쪽 번호 등은 스킵
       const t = autoNumText(el)
       if (t) parts.push(irText(t))
     } else {
-      collectCharText(el, parts, notes, depth + 1)
+      const t = inlineObjectText(el, notice)
+      if (t === undefined) collectCharText(el, parts, notes, depth + 1)
+      else if (t) parts.push(t)
     }
   }
 }
@@ -387,7 +367,6 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
 function parseTable(
   el: Element,
   blocks: IRBlock[],
-  _paraShapeMap: Map<string, ParaShapeInfo>,
   sectionNum: number,
   warnings: ParseWarning[],
   keep: boolean,
@@ -536,7 +515,7 @@ function cellHasNestedTable(node: Element, depth: number): boolean {
     if (el.nodeType !== 1) continue
     const tag = localName(el)
     if (tag === "TABLE") return true
-    if (tag === "FOOTNOTE" || tag === "ENDNOTE" || tag === "HEADER" || tag === "FOOTER") continue
+    if (SIDE_STORIES.has(tag)) continue
     if (cellHasNestedTable(el, depth + 1)) return true
   }
   return false
@@ -589,7 +568,11 @@ function collectNestedTableBlocks(
       pushNestedTableBlock(el, out, warnings, keep, tableDepth)
       continue
     }
-    if (tag === "FOOTNOTE" || tag === "ENDNOTE" || tag === "HEADER" || tag === "FOOTER") continue
+    if (SIDE_STORIES.has(tag)) continue
+    if (tag === "DRAWTEXT") {
+      collectCellBlocks(el, out, warnings, keep, depth + 1, tableDepth)
+      continue
+    }
     if (tag === "CAPTION") {
       // 칸 안 그림·도형 캡션은 본문 walkTablesInP 와 같이 개체 자리 문단으로
       const caption = captionText(el)
@@ -679,7 +662,11 @@ function collectNestedTableText(node: Element, parts: string[], depth: number, n
       collectCellText(el, parts, depth + 1, noteDepth)
       continue
     }
-    if (tag === "FOOTNOTE" || tag === "ENDNOTE" || tag === "HEADER" || tag === "FOOTER") continue
+    if (SIDE_STORIES.has(tag)) continue
+    if (tag === "DRAWTEXT") {
+      collectCellText(el, parts, depth + 1, noteDepth)
+      continue
+    }
     if (tag === "CAPTION") {
       // 칸 안 그림·도형 캡션. 종전엔 SHAPEOBJECT 아래라 칸 글에서 빠졌다
       const caption = captionText(el, noteDepth && noteDepth + depth)

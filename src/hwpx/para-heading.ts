@@ -4,6 +4,7 @@
  */
 
 import type { WalkCtx } from "./parser-shared.js"
+import type { NumberingDef } from "./styles.js"
 import { romanNumeral } from "../shared/numbering.js"
 import { formatNumber, formatHwpNumber, numberCounts, expandLevelPath } from "../hwp5/numbering.js"
 
@@ -84,7 +85,12 @@ export function resolveParaHeading(paraEl: Element, ctx: WalkCtx): ResolvedParaH
   const numDef = sm.numberings.get(numId)
   if (!numDef) return headingLevel ? { headingLevel } : null
 
-  const counters = numberCounts(ctx.shared.numState, numId, level)
+  return { prefix: nextHeadPrefix(ctx.shared.numState, numId, level, numDef), headingLevel }
+}
+
+/** 번호 정의(numId)의 level(1부터) 문단 하나를 세고 머리 글을 낸다. HWPML 파서도 쓴다 */
+export function nextHeadPrefix(numState: Map<string, number[]>, numId: string, level: number, numDef: NumberingDef): string | undefined {
+  const counters = numberCounts(numState, numId, level)
   const head = numDef.heads.get(level)
   counters[level] = (counters[level] ?? 0) + 1
   counters.length = level + 1 // 더 깊은 수준은 다시 센다
@@ -103,6 +109,6 @@ export function resolveParaHeading(paraEl: Element, ctx: WalkCtx): ResolvedParaH
     // "□"·"ㅇ" 로만 나온다(정책브리핑 156775690, Hwp 2022). 문자·숫자 앞(^N 등)은 근거가 없어 그대로 둔다
     .replace(/\^(?![\p{L}\p{N}])/gu, "")
     .trim()
-  return { prefix: prefix || undefined, headingLevel }
+  return prefix || undefined
 }
 

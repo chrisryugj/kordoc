@@ -205,7 +205,7 @@ const LAST_COUNTS = "\0last"
  * HWPML PARAHEAD 설명). 종전엔 근거를 찾지 못해 제목 앞에 "^N" 이 찍혔다
  */
 export function expandLevelPath(format: string, level: number): string {
-  return format.replace(/\^([nN])/g, (_, c: string) => Array.from({ length: level }, (_v, i) => `^${i + 1}`).join(".") + (c === "N" ? "." : ""))
+  return format.replace(/\^([nN])/g, (_, c: string) => Array.from({ length: Math.min(level, 10) }, (_v, i) => `^${i + 1}`).join(".") + (c === "N" ? "." : ""))
 }
 
 /**
