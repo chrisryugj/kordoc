@@ -17,6 +17,7 @@
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
+ * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트는 PPTX 처럼 글만).
  * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
  *
  * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
@@ -24,7 +25,7 @@
  */
 
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
-import { KordocError } from "../utils.js"
+import { KordocError, escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
@@ -38,6 +39,7 @@ import {
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
+  RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
   OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA,
@@ -62,7 +64,7 @@ const PT_MASTER_NOTES_BODY = 0x06, PT_NOTES_BODY = 0x0c
 const SKIP_PLACEHOLDERS = new Set([0x05, 0x07, 0x08, 0x09, 0x0a, 0x0b])
 
 /** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom) */
-interface OutlineText { textType: number; text: string; styles?: ParaStyle[] }
+interface OutlineText { textType: number; text: string; styles?: ParaStyle[]; links?: TextLink[]; collect?: ReturnType<typeof linkCollector> }
 
 interface SlideEntry {
   persistId: number
@@ -72,7 +74,10 @@ interface SlideEntry {
 }
 
 /** 도형 하나의 글 */
-interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[] }
+interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[]; links?: TextLink[] }
+
+/** 글 링크:글 안 [begin, end) 글자(문단 나눔 CR 포함)가 가리키는 주소 */
+interface TextLink { begin: number; end: number; href: string }
 
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
 type Drawn = ShapeText | { pib: number; description?: string }
@@ -106,6 +111,8 @@ interface Ctx {
   warnings: ParseWarning[]
   /** 그림 설명을 읽을지(ParseOptions.imageAlt) */
   imageAlt?: boolean
+  /** 문서의 바깥 링크:ExHyperlinkAtom 의 번호 → 살균한 주소 */
+  hyperlinks?: Map<number, string>
 }
 
 // ─── 글 ────────────────────────────────────────────────
@@ -117,18 +124,87 @@ function atomText(ctx: Ctx, rec: PptRecord): string {
   return rec.type === RT_TEXT_CHARS_ATOM ? data.subarray(0, data.length & ~1).toString("utf16le") : data.toString("latin1")
 }
 
-/** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백. IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub>.
+/** 글 조각 하나:NUL 은 지우고 제어 문자는 공백, IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub> */
+const cleanPiece = (s: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(s.replace(/\u0000/g, "").replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
+
+/** 문단 하나(글 안 start 부터):링크 범위에 든 조각은 "[글](주소)". 같은 주소가 이어진 조각은 한 링크(PPTX 와 같은 꼴) */
+function lineText(line: string, start: number, links?: TextLink[]): string {
+  const inLine = links?.filter(l => l.begin < start + line.length && l.end > start)
+  if (!inLine?.length) return cleanPiece(line)
+  const hrefs: Array<string | undefined> = new Array(line.length)
+  for (const l of inLine) for (let i = Math.max(l.begin, start); i < Math.min(l.end, start + line.length); i++) hrefs[i - start] = l.href
+  let out = ""
+  for (let i = 0; i < line.length;) {
+    let j = i + 1
+    while (j < line.length && hrefs[j] === hrefs[i]) j++
+    const piece = cleanPiece(line.slice(i, j))
+    // 라벨의 [·] 는 문자 참조로(escapeLinkLabel). 빈 라벨은 링크로 만들지 않는다
+    out += hrefs[i] && piece.trim() ? `[${escapeLinkLabel(piece)}](${hrefs[i]})` : piece
+    i = j
+  }
+  return out
+}
+
+/** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백.
  *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다 */
-function paragraphs(text: string, styles?: ParaStyle[]): Para[] {
+function paragraphs(text: string, styles?: ParaStyle[], links?: TextLink[]): Para[] {
   const out: Para[] = []
+  let start = 0
   text.split("\r").forEach((line, i) => {
-    const clean = escapeLiteralTags(escapeLiteralDollar(sanitizePua(line.replace(/\u0000/g, "").replace(/[\u0001-\u0008\u000b-\u001f]/g, " ")))).replace(/\s+/g, " ").trim()
+    const clean = lineText(line, start, links).replace(/\s+/g, " ").trim()
+    start += line.length + 1
     if (!clean) return
     const style = styles?.[i]
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
     out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}) })
   })
   return out
+}
+
+// ─── 링크 ([MS-PPT] 2.6.7·2.6.10, 2.9.57, 2.10.16~2.10.19) ─────
+
+/** II_HyperlinkAction:주소를 연다. 슬라이드로 건너뛰기(II_JumpAction) 등은 바깥 주소가 아니라 링크로 내지 않는다(PPTX 와 같음) */
+const II_HYPERLINK_ACTION = 0x04
+
+/** 문서의 바깥 개체 목록(ExObjListContainer)에서 링크(ExHyperlinkContainer):번호 → 대상 주소(TargetAtom, instance 1).
+ *  sanitizeHref 를 통과한 주소만(PPTX 의 바깥 관계와 같은 살균) */
+function hyperlinks(ctx: Ctx, docKids: PptRecord[]): Map<number, string> {
+  const out = new Map<number, string>()
+  const list = docKids.find(r => r.type === RT_EXTERNAL_OBJECT_LIST)
+  if (!list) return out
+  for (const rec of children(ctx.stream, list, ctx.budget)) {
+    if (rec.type !== RT_EXTERNAL_HYPERLINK) continue
+    let id: number | undefined, target: string | undefined
+    for (const k of children(ctx.stream, rec, ctx.budget)) {
+      if (k.type === RT_EXTERNAL_HYPERLINK_ATOM && k.end - k.start >= 4) id = ctx.stream.readUInt32LE(k.start)
+      else if (k.type === RT_CSTRING && k.instance === 1) target = ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1))
+    }
+    const href = target === undefined ? null : sanitizeHref(target.replace(/\0[\s\S]*$/, ""))
+    if (id !== undefined && href) out.set(id, href)
+  }
+  return out
+}
+
+/** 글 링크 모으기:누르면 할 일(MouseClickInteractiveInfoContainer, instance 0)과 바로 뒤 글 범위(MouseClickTextInteractiveInfoAtom)가 짝.
+ *  마우스를 올리면 할 일(instance 1)은 링크가 아니다 */
+function linkCollector(ctx: Ctx): { take: (rec: PptRecord) => void; links: TextLink[] } {
+  const links: TextLink[] = []
+  let href: string | undefined
+  const take = (rec: PptRecord) => {
+    if (rec.type === RT_INTERACTIVE_INFO) {
+      href = undefined
+      if (rec.instance !== 0 || !ctx.hyperlinks?.size) return
+      const atom = childOf(ctx.stream, rec, RT_INTERACTIVE_INFO_ATOM, ctx.budget)
+      if (atom && atom.end - atom.start >= 16 && ctx.stream[atom.start + 8] === II_HYPERLINK_ACTION) href = ctx.hyperlinks.get(ctx.stream.readUInt32LE(atom.start + 4))
+    } else if (rec.type === RT_TEXT_INTERACTIVE_INFO_ATOM) {
+      if (rec.instance === 0 && href && rec.end - rec.start >= 8) {
+        const begin = ctx.stream.readInt32LE(rec.start), end = ctx.stream.readInt32LE(rec.start + 4)
+        if (begin >= 0 && end > begin) links.push({ begin, end, href })
+      }
+      href = undefined
+    }
+  }
+  return { take, links }
 }
 
 // ─── 글머리 ([MS-PPT] 2.9.14~2.9.23, 2.9.35~2.9.36, 2.9.44~2.9.45) ─────
@@ -362,12 +438,12 @@ function inheritedBullet(textType: number, lvl: number, styles: InheritedStyles)
 function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: InheritedStyles): void {
   const t = shape.textType
   if (t === TX_TITLE || t === TX_CENTER_TITLE) {
-    const text = paragraphs(shape.text).map(p => p.text).join(" ")
+    const text = paragraphs(shape.text, undefined, shape.links).map(p => p.text).join(" ")
     if (text) out.push({ type: "heading", level: t === TX_CENTER_TITLE ? 1 : 2, text, pageNumber: page })
     return
   }
   const body = t === TX_BODY || t === TX_HALF_BODY || t === TX_QUARTER_BODY
-  const paras = paragraphs(shape.text, shape.styles)
+  const paras = paragraphs(shape.text, shape.styles, shape.links)
   for (const p of paras) {
     if (p.bullet !== undefined) continue
     const inherited = inheritedBullet(t, p.lvl, styles)
@@ -479,6 +555,11 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
       continue
     } else if (rec.type === RT_TEXT_HEADER_ATOM && rec.end - rec.start >= 4) {
       cur.outline.push({ textType: ctx.stream.readUInt32LE(rec.start), text: "" })
+    } else if ((rec.type === RT_INTERACTIVE_INFO || rec.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && cur.outline.length) {
+      const last = cur.outline[cur.outline.length - 1]
+      last.collect ??= linkCollector(ctx)
+      last.collect.take(rec)
+      if (last.collect.links.length) last.links = last.collect.links
     } else if ((rec.type === RT_TEXT_CHARS_ATOM || rec.type === RT_TEXT_BYTES_ATOM) && cur.outline.length) {
       cur.outline[cur.outline.length - 1].text = atomText(ctx, rec)
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
@@ -541,6 +622,8 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let styleRec: PptRecord | undefined
   let prop9: PptRecord | undefined
   let fromOutline = false
+  let links: TextLink[] | undefined
+  const collect = ctx.hyperlinks?.size ? linkCollector(ctx) : undefined
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
@@ -557,7 +640,7 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
         if (t.type === RT_OUTLINE_TEXT_REF_ATOM && t.end - t.start >= 4) {
           const ref = outline[ctx.stream.readInt32LE(t.start)]
           // 도형 여럿이 같은 목록 글을 가리켜도 낼 때마다 센다:큰 글 하나를 도형 수만큼 내는 파일을 글자 상한이 막는다
-          if (ref) { spendText(ctx.text, ref.text.length); textType = ref.textType; text = ref.text; styles = ref.styles; fromOutline = true }
+          if (ref) { spendText(ctx.text, ref.text.length); textType = ref.textType; text = ref.text; styles = ref.styles; links = ref.links; fromOutline = true }
         } else if (t.type === RT_TEXT_HEADER_ATOM && t.end - t.start >= 4) {
           textType = ctx.stream.readUInt32LE(t.start)
         } else if (t.type === RT_TEXT_CHARS_ATOM || t.type === RT_TEXT_BYTES_ATOM) {
@@ -565,13 +648,16 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
           styleRec = undefined
         } else if (t.type === RT_STYLE_TEXT_PROP_ATOM && text !== undefined && !fromOutline) {
           styleRec = t
+        } else if ((t.type === RT_INTERACTIVE_INFO || t.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && collect && !fromOutline) {
+          collect.take(t)
         }
       }
     }
   }
   if (text === undefined || (placement !== undefined && SKIP_PLACEHOLDERS.has(placement))) return null
   if (styleRec && !fromOutline) styles = paraStyles(ctx, styleRec, text, prop9)
-  return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}) }
+  if (!fromOutline && collect?.links.length) links = collect.links
+  return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}), ...(links ? { links } : {}) }
 }
 
 // ─── 마스터 ────────────────────────────────────────────
@@ -672,14 +758,16 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   // 3. 문서 → 슬라이드·노트 목록
   const doc = persistRecord(ctx, persist, newest.docPersistIdRef, RT_DOCUMENT)
   if (!doc) throw new KordocError("PPT 문서 레코드(DocumentContainer)를 찾지 못해 복구할 수 없습니다")
-  const lists = children(stream, doc, ctx.budget).filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
+  const docKids = children(stream, doc, ctx.budget)
+  ctx.hyperlinks = hyperlinks(ctx, docKids)
+  const lists = docKids.filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
   const slideListRec = lists.find(r => r.instance === 0)
   const slides = slideListRec ? slideList(ctx, slideListRec, outlineProps9(ctx, doc)) : []
   if (slides.length > MAX_SLIDES) throw new KordocError(`PPT 슬라이드 수 초과: ${slides.length} (최대 ${MAX_SLIDES})`)
   const notes = notesBySlide(ctx, lists.find(r => r.instance === 2), persist)
   const masterListRec = lists.find(r => r.instance === 1)
   const masters = masterListRec ? masterList(ctx, masterListRec) : new Map<number, number>()
-  const environment = children(stream, doc, ctx.budget).find(r => r.type === RT_ENVIRONMENT)
+  const environment = docKids.find(r => r.type === RT_ENVIRONMENT)
   const docStyles = environment ? textStyles(ctx, environment) : undefined
   const masterCache = new Map<number, TextStyles | undefined>()
   // 그림: QR(qrCodes)은 images:false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, PPTX 와 같음)
