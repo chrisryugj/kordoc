@@ -7,7 +7,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { label, makeXls, mergeCells, rec } from "./review51-xls.js"
+import { label, makeXls, mergeCells, number, rec } from "./review51-xls.js"
 
 function bof(dt: number): Buffer {
   const d = Buffer.alloc(16)
@@ -43,6 +43,27 @@ describe("XLS 띄운 차트가 든 시트", () => {
     const got = await spans([...CELLS, ...embeddedChart(1), ...embeddedChart(2), ...mergeCells([[1, 2, 0, 0]])])
     assert.deepEqual(got, await spans([...CELLS, ...mergeCells([[1, 2, 0, 0]])]))
     assert.deepEqual(got.find(c => c[0] === "가"), ["가", 1, 2])
+  })
+
+  it("차트 뒤 칸은 읽고, 차트 안 계열 값(NUMBER·LABEL)과 차트 안 하위 흐름은 칸으로 읽지 않는다", async () => {
+    const chart = [chartObj(1), bof(0x0020), number(0, 5, 99), label(7, 0, "계열"), bof(0x0020), label(8, 0, "속 흐름"), EOF, label(9, 0, "속 뒤"), EOF]
+    const got = await spans([...CELLS, ...chart, label(3, 0, "뒤 칸"), ...mergeCells([[1, 2, 0, 0]])])
+    const texts = got.map(c => c[0])
+    assert.ok(texts.includes("뒤 칸"))
+    for (const t of ["99", "계열", "속 흐름", "속 뒤"]) assert.ok(!texts.includes(t), t)
+    assert.deepEqual(got.find(c => c[0] === "가"), ["가", 1, 2])
+  })
+
+  it("EOF 가 빠진 차트는 시트 EOF 에서 끝나고 다음 시트를 삼키지 않는다", async () => {
+    const r = await parse(makeXls([
+      { name: "S", records: [...CELLS, chartObj(1), bof(0x0020), rec(0x1002, Buffer.alloc(16))] },
+      { name: "T", records: [label(0, 0, "다음 시트"), label(0, 1, "값")] },
+    ]))
+    assert.ok(r.success)
+    const tables = r.blocks.filter(b => b.type === "table").map(b => b.table!.cells.flat().map(c => c.text))
+    assert.equal(tables.length, 2)
+    assert.ok(tables[0].includes("구분") && !tables[0].includes("다음 시트"))
+    assert.ok(tables[1].includes("다음 시트"))
   })
 
   it("차트가 아닌 BOF 에서는 종전처럼 멈춘다 (EOF 없는 시트가 뒤 흐름을 삼키지 않게)", async () => {

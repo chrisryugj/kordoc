@@ -57,6 +57,14 @@ describe("XLSX 수식 결과가 빈 글인 칸", () => {
     assert.deepEqual(await xlsxGrid(rows), [["1", "=A1*2"], ["2", ""]])
   })
 
+  it("t=\"str\" 라도 <v> 가 아예 없으면 계산한 적 없는 수식이라 수식 글, t 없는 <v></v> 도 수식 글", async () => {
+    // t="str" 빈 결과만 빈 칸이다. 결과 <v> 가 없는 칸까지 빈 칸으로 보면 칸 내용이 통째로 사라진다
+    const rows =
+      `<row r="1"><c r="A1"><v>1</v></c><c r="B1" t="str"><f>A1&amp;"원"</f></c></row>` +
+      `<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f>A2*2</f><v></v></c></row>`
+    assert.deepEqual(await xlsxGrid(rows), [["1", "=A1&\"원\""], ["2", "=A2*2"]])
+  })
+
   it("같은 칸의 XLS(빈 글 결과)와 글이 같다", async () => {
     const xls = makeXls([{ name: "S", records: [xlsNumber(0, 0, 1), xlsNumber(0, 1, 1), xlsNumber(1, 0, 2), xlsEmptyStringFormula(1, 1)] }])
     const rows =
