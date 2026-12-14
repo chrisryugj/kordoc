@@ -318,9 +318,9 @@ export function fillInCellPatterns(
   text = text.replace(
     /([□☐]|\[[^\S\n]*\])([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\3>[ \t ]*)?)([가-힣A-Za-z]+)/g,
     (match, box: string, script: string, _kind: string | undefined, keyword: string, at: number, whole: string) => {
-      // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"). "[ ]" 는 첫 낱말만으로 맞추지 않는다: 종류가 갈리는 법령 서식의
-      // "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
-      const item = whole.slice(at + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].trim() ?? keyword
+      // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"), 끝의 구분 부호("남 / "·"동의합니다.")는 뺀다. "[ ]" 는 첫 낱말만으로
+      // 맞추지 않는다: 종류가 갈리는 법령 서식의 "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
+      const item = whole.slice(at + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].replace(/[\s./ㆍ・･\-]+$/, "") ?? keyword
       const matchKey = [item, ...(box[0] === "[" ? [] : [keyword])].map(normalizeLabel).find(k => values.available(k))
       if (matchKey === undefined) return match
 
