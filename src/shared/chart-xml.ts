@@ -94,7 +94,10 @@ function fmtNum(v: string): string {
   return Number.isFinite(n) ? String(n) : v
 }
 
-export function chartDataFromPart({ chart, plot }: ChartPart, maxCells = Infinity, warnings?: ParseWarning[]): CachedChartData | null {
+export function chartDataFromPart(
+  { chart, plot }: ChartPart,
+  limits: { maxCells: number } | { maxSeries: number; warnings?: ParseWarning[] },
+): CachedChartData | null {
   const titleEl = chartChild(chart, "title")
   const runText = (el: Element) => [...el.getElementsByTagName("*")].filter(e => isChartText(e, chart.namespaceURI)).map(e => e.textContent ?? "").join("").replace(/\s+/g, " ").trim()
   const titleParas = titleEl ? [...titleEl.getElementsByTagName("*")].filter(e => e.localName === "p") : []
@@ -109,7 +112,7 @@ export function chartDataFromPart({ chart, plot }: ChartPart, maxCells = Infinit
     const barDir = chartChild(group, "barDir")?.getAttribute("val")
     kinds.push(kind === "barChart" || kind === "bar3DChart" ? `${barDir === "bar" ? "가로" : "세로"} ${KIND_LABEL[kind]}` : KIND_LABEL[kind] ?? kind)
     for (const ser of chartChildren(group, "ser")) {
-      if (series.length >= MAX_CHART_SERIES) { seriesCut++; continue }
+      if ("maxSeries" in limits && series.length >= limits.maxSeries) { seriesCut++; continue }
       const scatter = kind === "scatterChart" || kind === "bubbleChart"
       const cat = chartCacheValues(chartChild(ser, scatter ? "xVal" : "cat"))
       const values = chartCacheValues(chartChild(ser, scatter ? "yVal" : "val"))
@@ -117,13 +120,13 @@ export function chartDataFromPart({ chart, plot }: ChartPart, maxCells = Infinit
       // c:tx 는 c:strRef(c:f 수식 + 캐시) 또는 c:v 다. textContent 로 읽으면 수식 「Sheet1!$B$1」까지 붙는다
       const labels = chartCacheValues(chartChild(ser, "tx"))
       cells += Math.max(1, cat.length, values.length, labels.length)
-      if (cells > maxCells) return null
+      if ("maxCells" in limits && cells > limits.maxCells) return null
       const name = labels.filter(Boolean).join(" ")
       if (!series.length) firstName = name
       series.push({ name: name || `계열 ${series.length + 1}`, values, ...(scatter ? { x: cat } : {}) })
     }
   }
-  if (seriesCut) warnings?.push({ code: "TRUNCATED_TABLE", message: `차트 계열 ${series.length + seriesCut}개 가운데 앞 ${series.length}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
+  if (seriesCut && "maxSeries" in limits) limits.warnings?.push({ code: "TRUNCATED_TABLE", message: `차트 계열 ${series.length + seriesCut}개 가운데 앞 ${series.length}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
   if (!series.length) return null
   // 글 없는 c:title 은 자동 제목이다: 계열이 하나면 그 계열 이름을 제목으로 그린다
   if (!title && titleEl && !chartChild(titleEl, "tx") && series.length === 1) title = firstName
@@ -133,7 +136,7 @@ export function chartDataFromPart({ chart, plot }: ChartPart, maxCells = Infinit
 /** c:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null */
 export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
   const part = parseChartPart(xml)
-  const data = part && chartDataFromPart(part, Infinity, warnings)
+  const data = part && chartDataFromPart(part, { maxSeries: MAX_CHART_SERIES, warnings })
   if (!data) return null
   let { categories } = data
   const { title, kinds, series } = data

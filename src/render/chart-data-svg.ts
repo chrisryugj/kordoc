@@ -729,7 +729,7 @@ export function chartDataSvg(xml: string, width: number, height: number, drawing
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined
   const part = parseChartPart(xml)
   if (!part) return undefined
-  const chart = chartDataFromPart(part, MAX_CELLS)
+  const chart = chartDataFromPart(part, { maxCells: MAX_CELLS })
   if (!chart) return undefined
   const groups: PlotGroup[] = []
   let index = 0

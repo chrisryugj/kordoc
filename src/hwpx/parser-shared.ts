@@ -86,6 +86,20 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
   })
 }
 
+export interface BinaryBudget {
+  total: number
+  oleBytes?: Map<string, Uint8Array>
+}
+
+export async function readBinaryEntry(file: JSZip.JSZipObject, budget: BinaryBudget): Promise<Uint8Array> {
+  const cached = budget.oleBytes?.get(file.name)
+  if (cached) return cached
+  const bytes = await readZipEntry(file, "uint8array", budget.total)
+  budget.total += bytes.byteLength
+  if (/^BinData\/[^/]+\.(ole|bin)$/i.test(file.name)) budget.oleBytes?.set(file.name, bytes)
+  return bytes
+}
+
 const UTF8_PIECE = 512 * 1024
 const utf8Pieces = new TextDecoder("utf-8", { ignoreBOM: true })
 

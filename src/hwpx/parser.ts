@@ -24,7 +24,7 @@ export { precheckZipSize } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { isComFallbackAvailable, isEncryptedHwpx, extractTextViaCom, comResultToParseResult } from "./com-fallback.js"
 import { decryptHwpxInPlace, lockedHwpxError } from "./crypto.js"
-import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError } from "./parser-shared.js"
+import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError, type BinaryBudget } from "./parser-shared.js"
 import { extractHwpxStyles, detectHwpxHeadings } from "./styles.js"
 import { parseSectionDocument, readSectionXml } from "./section-walker.js"
 import { extractImagesFromZip } from "./images.js"
@@ -108,7 +108,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   }
 
   // ZIP 전체 파일 누적 압축해제 크기 추적 (비섹션 파일 포함)
-  const decompressed = { total: 0 }
+  const decompressed: BinaryBudget = { total: 0 }
 
   // 메타데이터 추출 (best-effort)
   const metadata: DocumentMetadata = {}
@@ -132,6 +132,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
   const renderCharts = options?.chartImages === true && options.images !== false
   const chartTables = options?.charts === true && options.layoutTables !== "keep"
+  if (renderCharts || chartTables) decompressed.oleBytes = new Map()
   const chartParts = renderCharts || chartTables
     ? await loadHwpxChartParts(zip, renderCharts, chartTables ? { warnings, budget: shared.tableBudget } : undefined, decompressed)
     : undefined

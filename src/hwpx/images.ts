@@ -6,7 +6,7 @@
 import type JSZip from "jszip"
 import { KordocError, isPathTraversal, isScriptedSvg } from "../utils.js"
 import type { ExtractedImage, IRBlock, IRCell, ParseWarning } from "../types.js"
-import { MAX_DECOMPRESS_SIZE, MAX_XML_DEPTH, readZipEntry } from "./parser-shared.js"
+import { MAX_XML_DEPTH, readBinaryEntry, type BinaryBudget } from "./parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
 
 // ─── 이미지 추출 ───────────────────────────────────
@@ -67,7 +67,7 @@ function collectImageBlocks(blocks: IRBlock[], out: { block: IRBlock; ownerCell?
 export async function extractImagesFromZip(
   zip: JSZip,
   blocks: IRBlock[],
-  decompressed: { total: number },
+  decompressed: BinaryBudget,
   warnings?: ParseWarning[],
   sweepUnreferenced?: boolean,
   deletedRefs?: Set<string>,
@@ -117,9 +117,7 @@ export async function extractImagesFromZip(
         if (!file) continue
 
         try {
-          const data = await readZipEntry(file, "uint8array", decompressed.total)
-          decompressed.total += data.length
-          if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
+          const data = await readBinaryEntry(file, decompressed)
 
           const ext = path.includes(".") ? (path.split(".").pop() || "png") : "png"
           // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내보내지 않는다 — 추출 파일을 브라우저로 열면 그 스크립트가 돈다
@@ -170,9 +168,7 @@ export async function extractImagesFromZip(
       if (deletedRefs?.has(file.name) || deletedRefs?.has(basename)
         || deletedRefs?.has(file.name.replace(/\.[^/.]+$/, "")) || deletedRefs?.has(basename.replace(/\.[^.]+$/, ""))) continue
       try {
-        const data = await readZipEntry(file, "uint8array", decompressed.total)
-        decompressed.total += data.length
-        if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
+        const data = await readBinaryEntry(file, decompressed)
 
         const ext = file.name.includes(".") ? (file.name.split(".").pop() || "") : ""
         let mimeType = imageExtToMime(ext)

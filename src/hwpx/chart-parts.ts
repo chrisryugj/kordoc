@@ -9,7 +9,7 @@ import type { IRBlock, ParseWarning } from "../types.js"
 import { stripDtd } from "../utils.js"
 import { DOMParser } from "../xml/dom.js"
 import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
-import { readZipEntry, utf8Text } from "./parser-shared.js"
+import { readBinaryEntry, utf8Text, type BinaryBudget } from "./parser-shared.js"
 import { hwpxManifests } from "./zip-sections.js"
 
 type RenderPart = NonNullable<ReturnType<typeof prepareChartRenderXml>>
@@ -34,11 +34,10 @@ export async function loadHwpxChartParts(
   zip: JSZip,
   render: boolean,
   tables: { warnings: ParseWarning[]; budget: TableCellBudget } | undefined,
-  decompressed: { total: number },
+  decompressed: BinaryBudget,
 ): Promise<HwpxChartParts> {
   const readBytes = async (file: JSZip.JSZipObject): Promise<Buffer> => {
-    const bytes = await readZipEntry(file, "uint8array", decompressed.total)
-    decompressed.total += bytes.byteLength
+    const bytes = await readBinaryEntry(file, decompressed)
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   }
   const aliases = new Map<string, string>()

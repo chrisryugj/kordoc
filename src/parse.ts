@@ -108,8 +108,12 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     if (pages) out = { ...out, pages }
   }
   if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
-    const inline = createImageInliner(out.images)
-    out = { ...out, pages: out.pages.map(page => ({ ...page, markdown: inline(page.markdown) })) }
+    try {
+      const inline = createImageInliner(out.images)
+      out = { ...out, pages: out.pages.map(page => ({ ...page, markdown: inline(page.markdown) })) }
+    } catch {
+      out = { ...out, warnings: [...(out.warnings ?? []), { code: "SKIPPED_IMAGE", message: "쪽별 마크다운에 그림을 넣지 못해 원본 파일 참조를 유지했습니다" }] }
+    }
   }
   // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)
   if (out.success && opts?.plain) {

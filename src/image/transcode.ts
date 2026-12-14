@@ -364,19 +364,18 @@ export function inlineImagesIntoMarkdown(
   images: ReadonlyArray<InlineImage>,
   opts?: { compress?: boolean; budget?: PixelBudget },
 ): string {
-  return createImageInliner(images, opts)(markdown)
+  const budget = opts?.compress === false ? undefined : opts?.budget ?? newPixelBudget()
+  return createImageInliner(images, budget)(markdown)
 }
 
-export function createImageInliner(images: ReadonlyArray<InlineImage>, opts?: { compress?: boolean; budget?: PixelBudget }): (markdown: string) => string {
-  const compress = opts?.compress !== false
-  const budget = opts?.budget ?? newPixelBudget()
+export function createImageInliner(images: ReadonlyArray<InlineImage>, budget?: PixelBudget): (markdown: string) => string {
   // 파일명 → data URI 사전 구축 후 단일 패스 치환 — 이미지 k개마다 전문 재스캔하던
   // O(k²) 제거. 맵에 없는 파일명 참조는 원문 그대로 둔다 (기존 계약 동일).
   const uris = new Map<string, string>()
   for (const img of images) {
     let bytes = img.data
     let mime = img.mimeType
-    if (compress && mime === "image/bmp") {
+    if (budget && mime === "image/bmp") {
       const png = decodeInBudget(budget, img.filename, b => bmpToPng(img.data, b))
       if (png) {
         bytes = png
