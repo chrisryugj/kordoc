@@ -49,6 +49,8 @@ export interface ScrubCtx {
   /** 남길 글(redact-keep.ts): 글 단위 탐지(findPii)에서 뺀다. keepList 는 그 원래 목록(마크다운 재검사가 redactMarkdown 에 넘긴다) */
   keep?: RedactKeep
   keepList?: readonly string[]
+  /** 주면 규칙으로 찾은 값을 정규화한 글 기준으로 모은다: 본문 마크다운에 없던 값(머리말·미리보기)도 파일 전체에서 다시 찾게 (redact-doc.ts) */
+  found?: Map<string, Literal>
 }
 
 /** 어떤 룰도 못 걸리는 텍스트 빠른 배제 — "@" 가 없고 숫자가 4개 미만 (바이너리 문자열 조각 대부분) */
@@ -155,6 +157,11 @@ export function findPii(text: string, ctx: ScrubCtx): RedactHit[] {
   /** 남길 글이면 뺀다 (자리는 text 기준. 폭 없는 글자는 탐지처럼 빼고 맞댄다) */
   const kept = (index: number, length: number): boolean => keep !== undefined && dropKeptHits(text, [{ rule: "name", masked: "", index, length }], keep).length === 0
   const hits = keep ? dropKeptHits(text, found, keep) : found
+  if (ctx.found) for (const h of hits) {
+    const value = text.slice(h.index, h.index + h.length)
+    const norm = normalizeForDetect(value)
+    if (!tooShortLiteral(h.rule, norm) && !ctx.found.has(norm)) ctx.found.set(norm, { norm, value, masked: h.masked, rule: h.rule })
+  }
   if (ctx.literals.length === 0) return hits
   for (const { index: i, lit } of findLiterals(normalizeForDetect(text), ctx.literals)) {
     const end = i + lit.norm.length
@@ -294,6 +301,11 @@ function parserView(text: string): { text: string; pos: number[] } | null {
   return { text: pos.map((i) => text[i]).join(""), pos }
 }
 
+/** 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상 — 표 칸 이름("| 성명 |" 열)은
+ *  파일 문단에 머리글 문맥이 없어 리터럴로만 가려진다 */
+const tooShortLiteral = (rule: RedactRule, norm: string): boolean =>
+  TEXT_RULES.has(rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
+
 /** 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외) */
 export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[]): Literal[] {
   const out = new Map<string, Literal>()
@@ -315,10 +327,7 @@ export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[
     const value = rawValue.split("").filter((_, k) => !drop.has(k)).join("")
     const masked = h.masked.split("").filter((_, k) => !drop.has(k)).join("")
     const norm = normalizeForDetect(value)
-    // 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상 — 표 칸 이름("| 성명 |" 열)은
-    // 파일 문단에 머리글 문맥이 없어 리터럴로만 가려진다
-    const tooShort = TEXT_RULES.has(h.rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
-    if (tooShort || out.has(norm)) continue
+    if (tooShortLiteral(h.rule, norm) || out.has(norm)) continue
     out.set(norm, { norm, value, masked, rule: h.rule })
   }
   return [...out.values()]

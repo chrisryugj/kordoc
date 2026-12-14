@@ -119,7 +119,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const lit = maskLiterals(md.text, mdCtx)
   const split = maskSplitRows(lit.text, mdCtx)
   const extra = splitLiterals(lit.text, split.hits, mdCtx.literals)
-  const ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
+  let ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
   const more = extra.length ? maskLiterals(split.text, { ...mdCtx, literals: extra }) : { text: split.text, hits: [] }
   const base = {
     format, markdown: more.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits, ...more.hits].sort((a, b) => a.index - b.index),
@@ -130,9 +130,28 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
     // HWPX 는 가리기가 결과 XML 글을 적어 두고 재검사가 그 글을 쓴다 (같은 엔트리를 다시 풀고 읽지 않게)
     const texts = new Map<string, KnownEntryText>()
     const scrub = (data: Uint8Array, mode: "mask" | "check") => format === "hwpx" ? scrubHwpx(data, ctx, mode, texts) : scrubHwp5(data, ctx, mode)
-    const r = await scrub(bytes, "mask")
+    const found = new Map<string, Literal>()
+    ctx = { ...ctx, found } // 가리기·재검사가 같은 맥락을 쓴다 (짧은 글 탐지 기억이 맥락마다 따로라서)
+    let r = await scrub(bytes, "mask")
+    // 파일 안에서만 찾은 값(머리말·미리보기 글처럼 이름표가 그 자리에만 있는 번호)도 리터럴로 더해 다시 본다: 미리보기만 가리고 같은
+    // 값이 든 본문 칸은 그대로 두면서 잔존 0 으로 끝나던 것
+    const known = new Set(ctx.literals.map((l) => l.norm))
+    const fresh = [...found.values()].filter((l) => !known.has(l.norm))
+    if (fresh.length > 0) ctx = { ...ctx, literals: [...ctx.literals, ...fresh] }
     // 마스킹 결과를 같은 탐지기로 다시 훑는다 — 손대지 못한 파트가 있으면 여기서 드러난다
-    const check = await scrub(r.data, "check")
+    let check = await scrub(r.data, "check")
+    if (fresh.length > 0 && check.hits.length > 0) {
+      const again = await scrub(r.data, "mask")
+      if (again.hits.length > 0) {
+        r = { ...again, hits: [...r.hits, ...again.hits], warnings: [...new Set([...r.warnings, ...again.warnings])], unscanned: [...new Set([...r.unscanned, ...again.unscanned])] }
+        check = await scrub(r.data, "check")
+      }
+    }
+    const spread = maskLiterals(base.markdown, { ...ctx, literals: fresh })
+    if (spread.hits.length > 0) {
+      base.markdown = spread.text
+      base.markdownHits = [...base.markdownHits, ...spread.hits].sort((a, b) => a.index - b.index)
+    }
     const residual = [...check.hits]
     const unscanned = [...r.unscanned]
     // 파서 경로 교차 검증 — 결과 파일을 다시 읽은 본문. 바뀐 게 없으면 원본 본문 그대로라 다시 읽지

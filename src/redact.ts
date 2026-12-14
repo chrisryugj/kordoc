@@ -25,6 +25,7 @@ import { RULES, RULE_PRIORITY, labelsBefore, labelsIn, type Ctx, type Match, typ
 import { maskModelSpan, modelAddressOk } from "./redact-name-address.js"
 import type { ModelSpan } from "./redact-model.js"
 import { redactKeepMatcher, type RedactKeep } from "./redact-keep.js"
+import { headerLookup, isIdHead } from "./redact-table.js"
 
 export type RedactRule =
   | "rrn" | "phone" | "email" | "card" | "account" | "passport" | "driver" | "brn" | "crn" | "ip" | "name" | "address"
@@ -193,9 +194,11 @@ function detect(
               // 인명·주소는 번호 룰 뒤에 돌아(RULE_PRIORITY) 여기서 앞 값으로 잡히지 않는다
               if (prev) c = prev.rule === "email" ? prev.ctx() : new Set<Ctx>([...prev.ctx(), prev.rule as Ctx])
             }
-            if (c.size === 0 && headerAt) {
-              const h = headerAt(start)
-              if (h) c = labelsIn(normalizeForDetect(h))
+            const h = headerAt?.(start)
+            if (h) {
+              // 열 머리가 번호 종류를 이름으로 말하면 왼쪽 칸 글("국민은행 | M12345678")에 라벨이 있어도 함께 본다
+              if (c.size === 0) c = labelsIn(normalizeForDetect(h))
+              else if (isIdHead(h)) c = new Set<Ctx>([...c, ...labelsIn(normalizeForDetect(h))])
             }
             cached = c
           }
@@ -266,84 +269,7 @@ export function redactText(text: string, options?: RedactOptions): RedactTextRes
   return { text: applyHits(text, hits), hits, ...(keep ? { kept: found.length - hits.length } : {}) }
 }
 
-// ─── 마크다운 표 머리글 문맥 ──────────────────────────
-
-/** GFM 행의 셀 경계(이스케이프 안 된 파이프) 위치 */
-function pipePositions(line: string): number[] {
-  const out: number[] = []
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === "|" && line[i - 1] !== "\\") out.push(i)
-  }
-  return out
-}
-
-const isGfmRow = (l: string): boolean => /^\s*\|.*\|\s*$/.test(l)
-const isGfmSep = (l: string): boolean => /^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(l)
-
-interface HtmlCell { start: number; end: number; col: number; span: number; text: string }
-
-/** HTML 표 행 한 줄의 셀 목록 (colspan 반영 열 번호) */
-function htmlCells(line: string): HtmlCell[] {
-  const out: HtmlCell[] = []
-  let col = 0
-  for (const m of line.matchAll(/<t([dh])\b([^>]*)>([\s\S]*?)<\/t\1>/gi)) {
-    const span = Math.max(1, Number(m[2].match(/colspan="?(\d+)/i)?.[1] ?? 1))
-    out.push({ start: m.index as number, end: (m.index as number) + m[0].length, col, span, text: m[3].replace(/<[^>]*>/g, " ") })
-    col += span
-  }
-  return out
-}
-
-/**
- * 줄 번호 → (줄 내 오프셋 → 열 머리글 텍스트). GFM 표는 첫 행, HTML 표는 첫 <tr> 을 머리글로 본다
- * (병합·중첩 표에서는 근사 — 인라인 라벨이 없을 때만 쓰이는 보조 문맥).
- */
-function tableHeaderContext(lines: string[]): Map<number, (offset: number) => string | undefined> {
-  const out = new Map<number, (offset: number) => string | undefined>()
-  for (let i = 0; i < lines.length; i++) {
-    // GFM
-    if (isGfmRow(lines[i]) && i + 1 < lines.length && isGfmSep(lines[i + 1])) {
-      const head = lines[i]
-      const hp = pipePositions(head)
-      const headers = hp.slice(0, -1).map((p, k) => head.slice(p + 1, hp[k + 1]))
-      let j = i + 2
-      for (; j < lines.length && isGfmRow(lines[j]); j++) {
-        const rp = pipePositions(lines[j])
-        out.set(j, (off) => {
-          let k = -1
-          for (const p of rp) { if (p < off) k++; else break }
-          return k >= 0 ? headers[k] : undefined
-        })
-      }
-      i = j - 1
-      continue
-    }
-    // HTML — 표 시작 줄부터 </table> 까지, 첫 <tr> 이 머리글
-    if (/<table\b/i.test(lines[i])) {
-      let headers: HtmlCell[] | null = null
-      let depth = 0
-      for (let j = i; j < lines.length; j++) {
-        depth += (lines[j].match(/<table\b/gi) ?? []).length
-        if (/<tr\b/i.test(lines[j]) && depth === 1) {
-          const cells = htmlCells(lines[j])
-          if (!headers) headers = cells
-          else if (cells.length > 0) {
-            const hdr = headers
-            out.set(j, (off) => {
-              const c = cells.find((x) => off >= x.start && off < x.end)
-              if (!c) return undefined
-              const h = hdr.find((x) => c.col >= x.col && c.col < x.col + x.span)
-              return h?.text
-            })
-          }
-        }
-        depth -= (lines[j].match(/<\/table>/gi) ?? []).length
-        if (depth <= 0) { i = j; break }
-      }
-    }
-  }
-  return out
-}
+// ─── 마크다운 인라인 표지 (표 머리글 문맥은 redact-table.ts) ──
 
 /**
  * 인라인 서식 표지 — 굵게·취소선·밑줄/HTML 강조 태그·백슬래시 이스케이프. 번호 한가운데 끼어도
@@ -492,7 +418,7 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
   assertMaskChar(maskChar)
   const rules = options?.rules ?? DEFAULT_REDACT_RULES
   const lines = markdown.split("\n")
-  const headers = tableHeaderContext(lines)
+  const headerAt = headerLookup(markdown)
   const hits: RedactHit[] = []
   const keep = redactKeepMatcher(options?.keep)
   let kept = 0
@@ -504,7 +430,7 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
   let next = 0
   let active: number[] = []
   let offset = 0
-  const outLines = lines.map((line, i) => {
+  const outLines = lines.map((line) => {
     if (line.includes("data:image/") || line === "" || rules.length === 0) {
       offset += line.length + 1
       return line
@@ -521,7 +447,8 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
         return { ...s, index: a - offset, length: Math.min(s.index + s.length, lineEnd) - a }
       })
     }
-    const found = detectMarkdownLine(line, rules, maskChar, headers.get(i), lineSpans)
+    const base = offset
+    const found = detectMarkdownLine(line, rules, maskChar, (at) => headerAt(base + at), lineSpans)
     const lineHits = keep && found.length ? withoutKept(line, [...mdMarkerRanges(line), ...invisibleRanges(line)].sort((a, b) => a[0] - b[0]), found, keep) : found
     kept += found.length - lineHits.length
     for (const h of lineHits) hits.push({ ...h, index: h.index + offset })
