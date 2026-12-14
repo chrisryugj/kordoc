@@ -3,7 +3,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { inflateSync } from "node:zlib"
-import { bmpToPng, bmpToRgba, inlineImagesIntoMarkdown } from "../src/image/transcode.js"
+import { bmpToPng, bmpToRgba, createImageInliner, inlineImagesIntoMarkdown, newPixelBudget } from "../src/image/transcode.js"
 
 /** 24bpp BI_RGB(bottom-up) BMP 합성 — pixelsTopDown 은 [r,g,b] 배열(행 우선, 0행=최상단) */
 function makeBmp24(width: number, height: number, pixelsTopDown: number[][]): Uint8Array {
@@ -177,6 +177,15 @@ describe("inlineImagesIntoMarkdown", () => {
   it("이미지 참조가 없는 텍스트는 그대로 둔다", () => {
     const text = "이미지 참조가 전혀 없는 문서\n일반 텍스트"
     assert.equal(inlineImagesIntoMarkdown(text, [img]), text)
+  })
+
+  it("쪽과 청크는 문서 화소 예산으로 남긴 원본 BMP 를 다시 풀지 않는다", () => {
+    const budget = newPixelBudget()
+    budget.left = 0
+    const ref = "![image](foo.bmp)"
+    const markdown = inlineImagesIntoMarkdown(ref, [img], { budget })
+    assert.match(markdown, /data:image\/bmp;/)
+    assert.equal(createImageInliner([img])(ref), markdown)
   })
 
   it("compress:false 는 트랜스코딩 없이 원본 image/bmp 로 인라인한다", () => {

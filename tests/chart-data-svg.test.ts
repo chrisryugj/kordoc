@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { loadSharp } from "../src/image/webp.js"
+import { parseChartXml } from "../src/shared/chart-xml.js"
 import { chartDataSvg } from "../src/render/chart-data-svg.js"
 import { prepareChartRenderXml } from "../src/shared/chart-render-xml.js"
 import { DOMParser } from "../src/xml/dom.js"
@@ -56,6 +57,13 @@ function parseSvg(svg: string) {
 }
 
 describe("차트 캐시 SVG", () => {
+  it("표 열 상한으로 자른 계열도 그림의 칸 예산 안에서는 그린다", () => {
+    const data = Array.from({ length: 200 }, (_, i) => series([String(i + 1)], String(i), ["A"])).join("")
+    const xml = chartWithPlot(`<c:barChart>${data}</c:barChart>${axis("valAx", 1, "l", '<c:orientation val="maxMin"/>')}`, "200 series", "")
+    assert.equal(parseChartXml(xml)?.series.length, 199)
+    assert.ok(chartDataSvg(xml, 1600, 900))
+  })
+
   const variants = [
     ["doughnutChart", '<c:holeSize val="65"/>'],
     ["radarChart", '<c:radarStyle val="marker"/>'],
