@@ -161,7 +161,12 @@ export function collectSections(read: (i: number) => Buffer | null, warnings: Pa
   let first = 0
   for (let i = 0; i < limit; i++) {
     const s = read(i)
-    if (!s?.length) continue
+    if (!s?.length) {
+      // 상한을 더 크게 준 쪽(변경 추적 사본)도 100번 뒤로는 첫 빈 번호에서 멈춘다: 적힌 구역 수(u16)만큼 없는 이름을 찾으면 항목 8,000개
+      // 1.5MB 파일의 느슨한 읽기가 7초였다
+      if (i >= MAX_SECTIONS) break
+      continue
+    }
     if (out.length === 0) first = i
     while (first + out.length < i) {
       out.push(null)
@@ -175,7 +180,7 @@ export function collectSections(read: (i: number) => Buffer | null, warnings: Pa
 /** 구역 수 대조: 찾은 구역이 DocInfo 문서 속성의 구역 수(declared)보다 적거나, 상한까지만 읽었는데 넘는 구역이 있으면 PARTIAL_PARSE 경고.
  *  상한을 넘는 구역은 declared, 없으면 상한 다음 구역 스트림이 있는지로 본다 */
 export function sectionLimitWarning(c: Hwp5Container, count: number, declared: number): ParseWarning | null {
-  if (count < MAX_SECTIONS) {
+  if (count !== MAX_SECTIONS) { // 상한보다 많은 것은 상한 없이 찾은 변경 추적 사본
     return declared > count ? { message: `구역 ${declared}개 중 ${count}개만 찾아 나머지 구역 내용이 빠졌습니다`, code: "PARTIAL_PARSE" } : null
   }
   if (declared <= MAX_SECTIONS && !c.findStream(`/${c.distribution ? "ViewText" : "BodyText"}/Section${MAX_SECTIONS}`)) return null

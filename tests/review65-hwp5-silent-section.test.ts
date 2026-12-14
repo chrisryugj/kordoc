@@ -8,6 +8,7 @@ import { createCipheriv } from "node:crypto"
 import { deflateRawSync } from "node:zlib"
 import { convertToHwpx, parse } from "../src/index.js"
 import { _decryptDistributePayload, _extractAesKey } from "../src/hwp5/crypto.js"
+import { collectSections, openHwp5Container, sectionLimitWarning } from "../src/hwp5/parser.js"
 import { docInfo, pack, para, rec, sectionXmls } from "./review65-hwp5.js"
 
 const texts = ["첫째 구역 글", "둘째 구역 글", "셋째 구역 글"]
@@ -94,4 +95,14 @@ test("압축하지 않은 배포용 구역: 복호문 끝 0 채움(AES 블록)�
     assert.ok(r.success && r.markdown === t)
     assert.deepEqual(lossOf(r), [], `${t} compressed=${compressed}`)
   }
+})
+
+test("변경 추적 구역 찾기: 적힌 구역 수가 65,535 여도 100번 뒤 첫 빈 번호에서 멈춘다, 100구역 넘는 사본은 다 읽는다", () => {
+  let reads = 0
+  const has = (n: number) => (i: number): Buffer | null => { reads++; return i < n ? Buffer.from([1]) : null }
+  assert.equal(collectSections(has(1), [], 65_535).length, 1)
+  assert.ok(reads <= 101, `${reads}번 찾음`)
+  assert.equal(collectSections(has(150), [], 65_535).length, 150)
+  const c = openHwp5Container(pack([para(["가"])]))
+  assert.equal(sectionLimitWarning(c, 150, 200)?.message, "구역 200개 중 150개만 찾아 나머지 구역 내용이 빠졌습니다")
 })

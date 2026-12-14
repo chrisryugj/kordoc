@@ -116,9 +116,9 @@ function shiftZeroBorderFill(parts: Map<string, string>): Map<string, string> {
  * 태그를 함께 담은 사본이다. 한글은 이 사본을 HWPX 로 저장한다(지운 구간은 deleteBegin·deleteEnd 로 남는다). 배포용은 ViewText 가
  * 암호화돼 있어 따로 다룬다. ViewText 가 없으면 null(BodyText 로)
  */
-function trackChangeSections(c: Hwp5Container, sectionCount: number): Array<Buffer | null> | null {
+function trackChangeSections(c: Hwp5Container): Array<Buffer | null> | null {
   if (c.distribution || !(c.header.flags & FLAG_TRACK_CHANGES)) return null
-  const out = collectSections(i => c.findStream(`/ViewText/Section${i}`), c.warnings, Math.max(100, sectionCount))
+  const out = collectSections(i => c.findStream(`/ViewText/Section${i}`), c.warnings, Infinity)
   return out.length ? out : null
 }
 
@@ -183,7 +183,7 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
   if (!docInfo) throw new KordocError("DocInfo 스트림을 읽지 못해 HWPX 로 바꿀 수 없습니다 (스트림 없음 또는 압축 손상)")
   // 배포용 문서는 본문이 ViewText 에 암호화돼 있다 — readHwp5SectionStreams 가 복호한 섹션을 주므로 보통 문서와 같은 길로 옮긴다
   const secCnt = docProps(docInfo).secCnt
-  const tracked = trackChangeSections(c, secCnt)
+  const tracked = trackChangeSections(c)
   const streams = tracked ?? readHwp5SectionStreams(c)
   if (streams.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
   const sections = readHwp5SectionRecords(c, streams, c.warnings)
