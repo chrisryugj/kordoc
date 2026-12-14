@@ -15,6 +15,7 @@ import { KordocError } from "../utils.js"
 import { applyAgency, agencyWarnings, type ResolvedAgency } from "./agency.js"
 import { CHECKLIST_ITEMS } from "./gen-frame-seoul-front.js"
 import { hangulOrdinal, circledNumber, circledHangul } from "../shared/numbering.js"
+import { markerOrdinal, numberClass } from "./hangul-marker.js"
 
 // ─── 옵션 타입 ──────────────────────────────────────
 
@@ -698,17 +699,31 @@ export function computeSuppression(depths: number[]): boolean[] {
  */
 export class GongmunNumberer {
   private counts: number[] = []
+  /** 단계별 직전 항목의 원고 번호 부호 */
+  private written: Array<string | undefined> = []
   constructor(
     private numbering: GongmunNumbering,
     private bullet2: Bullet2 = "○",
     private asteriskThird = false,
   ) {}
 
-  /** depth 항목 하나에 대한 마커. suppress=true면 빈 문자열(부호 없음) */
-  next(depth: number, suppress: boolean): string {
+  /**
+   * depth 항목 하나에 대한 마커. suppress=true면 빈 문자열(부호 없음).
+   * written = 원고에 적힌 번호 부호. 원고 번호대로 낸다: 설명 문단 뒤 "2."·"3." 부터 시작한 목록·건너뛴 번호·다시 "1." 로 시작한 목록.
+   * 같은 번호를 되풀이한 목록(모두 "1.")과, 한 단계에 다른 꼴 부호("1."·"가.")나 부호 없는 항목이 섞인 자리는 차례대로 센다.
+   * 가나다 단계는 84자까지만 나타낼 수 있다
+   */
+  next(depth: number, suppress: boolean, written?: string): string {
     // 하위 depth 카운터 리셋
     this.counts.length = depth + 1
-    const n = (this.counts[depth] ?? 0)
+    this.written.length = depth + 1
+    const seq = this.counts[depth] ?? 0
+    const last = this.written[depth]
+    const no = markerOrdinal(written) ?? 0, lastNo = markerOrdinal(last)
+    const own = no > 0 && (no <= 84 || depth === 0 || depth === 2 || depth === 4)
+      && (seq === 0 || (!!last && numberClass(last) === numberClass(written!) && (no > seq || (lastNo === seq && no !== lastNo))))
+    const n = own ? no - 1 : seq
+    this.written[depth] = written
     this.counts[depth] = n + 1
     if (suppress) return ""
     if (this.numbering === "gaejosik") return gaejosikMarker(depth, this.bullet2)

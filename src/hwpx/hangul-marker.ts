@@ -21,3 +21,18 @@ export function legalHangulMarkers(texts: Iterable<string>): Set<string> {
   return new Set([...seen].filter(([, { i, open, close }]) =>
     i === 0 || seen.has(open + hangulOrdinal(i - 1) + close) || (i < 83 && seen.has(open + hangulOrdinal(i + 1) + close))).map(([k]) => k))
 }
+
+/** 숫자 부호 갈래 — "3." → "1.", "2)" → "1)", "②" → "①", "나." → "가.", "(나)" → "(가)" */
+export function numberClass(marker: string): string {
+  return marker.replace(/\d{1,2}/, "1").replace(/[가-힣]/, "가").replace(/[①-⑳]/u, "①").replace(/[㉮-㉻]/u, "㉮")
+}
+
+/** 원고 부호가 나타내는 순번(1부터): "3." → 3, "(다)" → 3, "③"·"㉰" → 3. 순번이 없는 부호("-")는 undefined */
+export function markerOrdinal(marker: string | undefined): number | undefined {
+  const m = marker ? /(\d+)|([가-힣])|([①-⑳㉑-㉟㊱-㊿㉮-㉻])/u.exec(marker) : null
+  if (!m) return undefined
+  if (m[1]) return Number(m[1])
+  if (m[2]) { const i = ORDINAL.get(m[2]); return i === undefined ? undefined : i + 1 }
+  const c = m[3].codePointAt(0)!
+  return c >= 0x326e && c <= 0x327b ? c - 0x326e + 1 : c >= 0x32b1 ? c - 0x32b1 + 36 : c >= 0x3251 ? c - 0x3251 + 21 : c - 0x2460 + 1
+}

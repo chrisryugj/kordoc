@@ -146,6 +146,7 @@ function reclassifyLiteralItems(blocks: MdBlock[], depthOffset: number): void {
     b.type = "list_item"
     b.text = lit.content
     b.indent = Math.max(lit.depth - depthOffset, 0)
+    b.marker = raw.slice(0, raw.length - lit.content.length).trim() // 원고 번호(GongmunNumberer.next written)
     b.ordered = lit.depth !== 0 // □만 불릿 취급 (renumber는 depth 기반이라 영향 없음)
   }
 }
@@ -234,7 +235,9 @@ export function precomputeGongmunList(
     // 참고 항목은 번호 없이 depth만 기록(fit 계획용), 비참고 항목만 순번 부여
     run.forEach((bi, k) => { if (isRef(run[k])) result.set(bi, { marker: "", depth: depths[k] }) })
     activeK.forEach((k, j) => {
-      const marker = numberer.next(activeDepths[j], suppress[j])
+      // 원고 번호("2."·리터럴 "다)")로 run 사이 문단을 지나도 잇는다 (v5 와 같은 규칙)
+      const b = blocks[run[k]]
+      const marker = numberer.next(activeDepths[j], suppress[j], b.ordered ? b.marker : undefined)
       result.set(run[k], { marker, depth: depths[k], indentVariant: variantOf(marker, depths[k]) })
     })
   }

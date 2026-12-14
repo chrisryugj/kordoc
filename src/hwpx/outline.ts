@@ -14,13 +14,13 @@
 
 import { LINK_DEST, type MdBlock } from "./md-runs.js"
 import { stripChapterNumber, stripTitleBullet } from "./gaejosik.js"
-import { legalHangulMarkers } from "./hangul-marker.js"
+import { legalHangulMarkers, numberClass } from "./hangul-marker.js"
 import { leadsWithDate } from "../shared/numbering.js"
 
 export type OutlineNode =
   | { kind: "title"; text: string }
   | { kind: "chapter"; text: string; index: number; /** 작성자가 쓴 장 번호("Ⅰ"·"1"·"가") — 서울 방침서 장 상자 번호칸 */ label?: string }
-  | { kind: "item"; depth: number; text: string; /** 명시 법정 부호(개조식 문서 안 소제목) */ legalMarker?: string; /** 헤딩(h3+)에서 온 항목 — 사이 문단이 번호를 끊지 않는다 */ fromHeading?: boolean; /** 보존할 선두 부호(❶➊⇒↳ — 업무보고 9대 과제·결론 줄) */ marker?: string }
+  | { kind: "item"; depth: number; text: string; /** 명시 법정 부호(개조식 문서 안 소제목) */ legalMarker?: string; /** 헤딩(h3+)에서 온 항목 — 사이 문단이 번호를 끊지 않는다 */ fromHeading?: boolean; /** 보존할 선두 부호(❶➊⇒↳ — 업무보고 9대 과제·결론 줄) */ marker?: string; /** 원고에 적힌 번호 부호("2."·"(다)") — 법정 번호를 원고대로 잇는다 */ written?: string }
   /** h3~h6 헤딩을 항목이 아니라 서식 틀(절 띠·소제목 박스·항목 띠)로 남긴 것 — headingFrames 옵션 */
   | { kind: "heading"; level: number; text: string }
   | { kind: "ref"; depth: number; text: string; /** 원고 부호가 * (주석 줄) */ star?: boolean }
@@ -130,11 +130,6 @@ export function parseLeadingMarker(text: string, keepMarkers = false, hangul?: R
   return { kind: null, depth: 0, marker: "", rest: t }
 }
 
-/** 숫자 부호 갈래 — "3." → "1.", "2)" → "1)", "②" → "①", "나." → "가.", "(나)" → "(가)" */
-function numberClass(marker: string): string {
-  return marker.replace(/\d{1,2}/, "1").replace(/[가-힣]/, "가").replace(/[①-⑳]/u, "①").replace(/[㉮-㉻]/u, "㉮")
-}
-
 /**
  * 숫자 위계 원고(서울 방침서 16건 중 1: "1." → "1)" → "①" → "-") — □·ㅇ 부호가 없고 숫자 부호 갈래가 둘 이상이면
  * 갈래가 처음 나온 순서를 단계로 삼는다(1.→0 1)→1 ①→2). 한 갈래뿐인 번호 목록은 위계가 아니라 목록이라 null.
@@ -210,8 +205,8 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   /** 마크다운 번호 목록의 갈래(1. · 가. …)·들여쓰기별 첫 항목 깊이. 사이에 "가." 같은 명시 부호 문단이 끼어도 "2." 는 "1." 과 같은
    *  단계다: 그 문단 아래 한 단계로 시작해 견본 모드에서 1. 2. 3. 이 □ · ㅇ · - 로 계단처럼 내려갔다. 장이 바뀌면 새로 센다 */
   const orderedDepth = new Map<string, number>()
-  const pushItem = (depth: number, text: string, legalMarker?: string, fromHeading = false, marker?: string, explicit = true) => {
-    nodes.push({ kind: "item", depth, text, ...(legalMarker ? { legalMarker } : {}), ...(fromHeading ? { fromHeading: true } : {}), ...(marker ? { marker } : {}) })
+  const pushItem = (depth: number, text: string, legalMarker?: string, fromHeading = false, marker?: string, explicit = true, written?: string) => {
+    nodes.push({ kind: "item", depth, text, ...(legalMarker ? { legalMarker } : {}), ...(fromHeading ? { fromHeading: true } : {}), ...(marker ? { marker } : {}), ...(written !== undefined && !opts.gaejosik ? { written } : {}) })
     lastItemDepth = depth
     seenBody = true
     if (explicit) { lastExplicitDepth = depth; listBase = -1 }
@@ -265,13 +260,14 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (ranks && b.ordered && b.marker) { pushItem(Math.min(ranks.get(numberClass(b.marker)) ?? 0, 7), text, undefined, false, b.marker); break }
         // 법정 스킴: 마크다운 번호 목록 꼴 "1) 세부" 는 셋째 단계 명시 부호다(문단 "가. 목적" 과 같다). 들여쓰기로 단계를 정하면
         // 첫째 단계 "2." 나 넷째 단계 "가)" 가 되었다. "1." 목록은 마크다운 목록 그대로 들여쓰기·헤딩이 단계를 정한다
-        if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalMarkerDepth(b.marker), text); break }
+        if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalMarkerDepth(b.marker), text, undefined, false, undefined, true, b.marker); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal" && opts.gaejosik) { pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker); break }
+        const written = b.ordered ? b.marker : lm.kind === "legal" ? lm.marker : undefined
         const orderedKey = b.ordered && b.marker && !lm.kind ? `${numberClass(b.marker)}|${b.indent ?? 0}` : null
         const seenDepth = orderedKey ? orderedDepth.get(orderedKey) : undefined
-        if (seenDepth !== undefined) { pushItem(seenDepth, text, undefined, false, undefined, false); break }
+        if (seenDepth !== undefined) { pushItem(seenDepth, text, undefined, false, undefined, false, written); break }
         let base = headingDepth >= 0 ? headingDepth + 1 : 0
         let indent = b.indent ?? 0
         if (opts.headingFrames || opts.listUnderMarker) {
@@ -285,7 +281,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
           indent = Math.max(0, indent - listIndent)
         }
         if (base + indent > 7) overDepth++
-        pushItem(Math.min(base + indent, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false)
+        pushItem(Math.min(base + indent, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false, written)
         if (orderedKey) orderedDepth.set(orderedKey, Math.min(base + indent, 7))
         break
       }
@@ -310,7 +306,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (lm.kind === "legal") {
           if (ranks) pushItem(Math.min(ranks.get(numberClass(lm.marker)) ?? 0, 7), lm.rest, undefined, false, lm.marker)
           else if (opts.gaejosik) pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker)
-          else pushItem(lm.depth, lm.rest)
+          else pushItem(lm.depth, lm.rest, undefined, false, undefined, true, lm.marker)
           break
         }
         nodes.push({ kind: "para", depth: 0, text })

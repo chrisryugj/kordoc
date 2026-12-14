@@ -315,7 +315,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     let marker: string
     if (sub) marker = node.legalMarker!
     else if (gaejosik) marker = scheme.marker(depth, 0)
-    else { const sup = suppress ? suppress[itemSeq] : false; marker = numberer.next(depth, sup); itemSeq++ }
+    else { const sup = suppress ? suppress[itemSeq] : false; marker = numberer.next(depth, sup, node.written); itemSeq++ }
     // ❶⇒↳(업무보고 보존 부호)는 스킴 부호 대신 그 글리프
     const mk = (isMinistry || isBangchim) && node.marker ? node.marker : marker
     const lay = markerLayout(st.font, st.pt, st.leadTa, mk)
@@ -574,7 +574,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
         xml = buildCalloutBox(text, node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
         break
       }
-      // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 헤딩(##/###)에서 온
+      // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 원고가 "2." 로 이어 쓴 목록은 numberer.next 의 written 이 잇는다. 헤딩(##/###)에서 온
       // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과").
       // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다
       case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
@@ -586,6 +586,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
           if (n.kind !== "attach" || /^\s*붙\s*임/.test(n.text)) break
           more = /^\s*\d{1,2}\.\s/.test(n.text)
         }
+        // 붙임 뒤 번호 줄("붙임 1. … / 빈 줄 / 2. …")은 본문 항목의 다음이 아니다: 원고 번호로 새로 센다
+        numberer.reset(headingLevels)
         xml = renderAttach(node, !prevAttach, !more); lastTextNode = node; break
       }
       case "block": xml = renderBlock(node, idx); if (node.block.type === "table" || node.block.type === "html_table") lastTextNode = node; break
