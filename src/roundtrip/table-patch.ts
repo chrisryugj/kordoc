@@ -15,8 +15,8 @@ import {
   type SectionScan, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
-  normForMatch, noScriptTags, sanitizeText, escapeGfm, unescapeGfm, summarize,
-  replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, replicateColumnTable,
+  normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
+  replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, replicateColumnTable,
   replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables,
   splitCellNote, type MdUnit, type HtmlRowInfo, type MappedCell,
 } from "./markdown-units.js"
@@ -376,14 +376,7 @@ export function patchTextChunkTable(
 ): number {
   if (table.rows === 1 && table.cols === 1 && !isInlineColumnTable(table)) {
     // builder 1x1 경로 재현 (라인별 장식 포함, 유닛 분할 시 트림됨)
-    const content = sanitizeText(table.cells[0][0].text)
-    const replicaLines = content.split(/\n/).map(line => {
-      const t = line.trim()
-      if (!t) return ""
-      if (/^\d+\.\s/.test(t)) return `**${escapeGfm(t)}**`
-      return escapeGfm(t)
-    }).filter(Boolean)
-    if (replicaLines.join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
+    if (oneCellLines(table) !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
     if (extractCellTokens(orig.raw) !== extractCellTokens(edited.raw)) return skip("셀 내 이미지 변경은 미지원")
     const chunk = oneCellChunk(orig.lines, edited.lines)
     return applyCellEdit(table, scanTable, 0, 0, chunk.newLines, ctx, chunk.before, chunk.after, orig.lines.length)
