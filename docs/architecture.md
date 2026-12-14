@@ -170,7 +170,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/form/process-chart.ts` | 처리 절차 그림 행 `processChartRows`("처리절차" 제목 행부터 표 끝, 제목이 없으면 상자 사이 화살표 행 구역): 칸 찾기·두 채우기 경로 모두 건너뛴다 |
 | `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만 |
 | `src/form/keep.ts` | 값 칸을 덮지 않을 자리 `keepReason`(앞부분만 같은 칸의 글·다른 칸의 이름·묶음 머리·안내 글 ※·고르기 칸)과 경고 `settleKept` (두 채우기 경로 공용) |
-| `src/form/filler.ts` | IRBlock[] 기반 양식 필드 값 채우기 |
+| `src/form/filler.ts` · `ir-text.ts` | IRBlock[] 기반 양식 필드 값 채우기. 렌더는 강조 조각이 든 문단에 `spans`, 그림·강조·중첩 표가 든 칸에 `cell.blocks` 를 쓰므로 글을 바꿀 때 셋을 함께 맞춘다 |
 | `src/form/seal.ts` · `memo.ts` | 도장(글 앞 부유 그림)·메모(MEMO 필드). 앵커는 둘 다 `paraTCharMap` 표시값(한컴 PUA 기호 "(인)" 을 편 글)에서 문서 순서로 찾아 등장 순번이 파싱 출력과 같다. 도장 가로 자리: 본문 폭은 렌더(`readSectionGeom`)와 같은 규칙(landscape NARROWLY 면 폭·높이 바꿈, 제본 여백), 줄이 넘어가는 문단은 글자 폭으로 줄 나눔을 흉내 내 앵커 줄 안 자리(한글 줄 배치 캐시가 한 줄이면 한 줄, 세로는 캐시 vertpos 또는 줄 간격), 용지 오른쪽 끝 밖이면 안으로 당기고 경고. 크기 300mm·dx·dy ±1000mm 상한 |
 | `src/form/filler-hwpx.ts` | HWPX XML 직접 조작으로 양식 채우기 (원본 서식 100% 보존) |
 | `src/ocr/engine.ts` | 내장 텍스트 OCR 엔진 — PP-OCRv5 korean det(DBNet)+rec(CTC) ONNX 추론, 모델 선택마다 세션 하나(로컬 모델 파일은 읽은 바이트를 SHA-256 대조 뒤 그 바이트로 연다). `ocrChars` 의 글자 신뢰도·대안은 greedy 디코드(`ctcDecode`)가 같은 시점에서 함께 낸다 |
