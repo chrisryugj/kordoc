@@ -38,13 +38,21 @@ export function dropPageNumberLines(blocks: IRBlock[], pageHeights: Map<number, 
   const near = (a: Candidate, b: Candidate, lines: number) => a !== b && a.page === b.page && Math.abs(a.cy - b.cy) <= lines * Math.max(a.h, b.h)
   // 명단·눈금의 한 줄인가: 세 줄 높이 안에 가로로 겹친 다른 숫자 줄이 있다
   const listed = (c: Candidate) => all.some(o => near(o, c, 3) && Math.min(c.x2, o.x2) > Math.max(c.x1, o.x1))
+  // 절 제목의 번호인가: 같은 줄 오른쪽에 그 쪽에만 있는 글이 있다("1 | 재활용 활성화", "2 | 안전 점검". 절마다 한 쪽이면 쪽 번호처럼 는다). 되풀이 머리글
+  // 옆 번호("2 업무편람")는 쪽 번호다
+  const shape = (b: IRBlock) => b.text?.trim().replace(/\d+/g, "#") ?? ""
+  const titlePages = new Map<string, Set<number>>()
+  for (const b of blocks) if (b.text && b.pageNumber) (titlePages.get(shape(b)) ?? titlePages.set(shape(b), new Set()).get(shape(b))!).add(b.pageNumber)
+  const titled = (c: Candidate) => blocks.some(b => b.pageNumber === c.page && !!b.bbox && b.bbox.x >= c.x2 && /\p{L}/u.test(b.text ?? "") &&
+    Math.abs(b.bbox.y + b.bbox.height / 2 - c.cy) <= 0.5 * Math.max(c.h, b.bbox.height) && titlePages.get(shape(b))!.size === 1)
   const drop = new Set<IRBlock>()
   for (const c of edge) {
     // 한 쪽에만 있으면 그 쪽 차례와 같은 수(총 쪽수까지 적었으면 그것도)일 때만
     const own = c.value === c.page && (c.total === undefined ? c.plain && !listed(c) : c.total === pageCount)
-    if (runs(c, own ? 1 : 2)) drop.add(c.block)
+    if (runs(c, own ? 1 : 2) && !(c.band === "top" && c.plain && titled(c))) drop.add(c.block)
   }
-  // 쪽 번호 바로 옆의 총 쪽수 ("10" 과 "15")
-  for (const c of edge) if (c.plain && c.value >= c.page && edge.some(o => drop.has(o.block) && o.band === c.band && near(o, c, 2))) drop.add(c.block)
+  // 쪽 번호 바로 옆의 총 쪽수 ("10" 과 "15", 시험지는 반 줄 내려 비스듬히). 위아래로 겹치거나 떨어진 숫자는 쪽 끝까지 내려온 명단의 끝줄이다
+  const beside = (a: Candidate, b: Candidate) => { const gap = Math.max(a.x1 - b.x2, b.x1 - a.x2); return gap >= 0 && gap <= 3 * Math.max(a.h, b.h) }
+  for (const c of edge) if (c.plain && c.value >= c.page && edge.some(o => drop.has(o.block) && o.band === c.band && near(o, c, 2) && beside(o, c))) drop.add(c.block)
   return drop.size ? blocks.filter(b => !drop.has(b)) : blocks
 }

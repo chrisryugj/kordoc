@@ -37,6 +37,23 @@ describe("본문의 숫자 줄은 남긴다", () => {
   })
 })
 
+describe("쪽 번호와 섞인 본문 숫자", () => {
+  for (const pages of [2, 3, 5]) for (const x of [100, 285]) it(`쪽 번호 바로 위까지 내려온 수험번호 명단 (${pages}쪽, x=${x})`, async () => {
+    const list = Array.from({ length: pages }, (_, p) => Array.from({ length: 45 }, (_, k) => String(1001 + p * 100 + k * 2)))
+    const out = await linesOf(list.map((ns, p) => ns.map((n, k) => text(x, 46 + (44 - k) * 16, n, 11)).join("") + text(290, 30, String(p + 1), 10)))
+    assert.deepEqual(out, list.flat())
+  })
+  it("쪽마다 한 절씩 1 부터 느는 절 번호", async () => {
+    const titles = ["재활용 활성화", "안전 점검", "소각장 개선", "매립장 증설"]
+    const out = (await linesOf(titles.map((t, i) => text(60, 785, String(i + 1), 18) + text(160, 785, t, 18) + text(72, 700, `${"가나다라"[i]}군의 본문 글이 이어진다.`, 11)))).join("\n")
+    for (const n of ["1", "2", "3", "4"]) assert.match(out, new RegExp(`^${n}(?:\\s|$)`, "m"))
+  })
+  it("쪽 번호 옆에 반 줄 내려 적은 총 쪽수는 뺀다", async () => {
+    const out = await linesOf([1, 2].map(p => text(72, 700, `${"가나"[p - 1]}군의 본문 글이 이어진다.`, 11) + text(285, 30, String(p), 10) + text(318, 23, "15", 10)))
+    assert.ok(!/\d/.test(out.join("\n")), JSON.stringify(out))
+  })
+})
+
 describe("쪽 번호 줄은 종전대로 뺀다", () => {
   const doc = (nums: string[]) => nums.map((n, i) => text(72, 700, `${["가", "나", "다"][i]}군의 본문 문장은 이러하다.`, 11) + text(285, 30, n, 10))
   for (const nums of [["1", "2"], ["- 1 -", "- 2 -"], ["-1-", "-2-"], ["1 / 2", "2 / 2"], ["57", "58"], ["1", "2", "3"]]) {

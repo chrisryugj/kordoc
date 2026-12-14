@@ -77,3 +77,20 @@ export function runningNumbers(occ: RunningLine[], kind: "top" | "bottom" | "tab
   // ": '26. 10."(장흥 업무계획), "담당자 홍길동(☏1234)"(함평·고흥)
   return tracks.length > 0 || (letters && (dense || occ.every(o => FOOTNOTE.test(o.text))))
 }
+
+/**
+ * 숫자뿐인 줄이 한 쪽에 여러 줄 있는 꼴에서 쪽 번호 줄만 고른다: 쪽 끝까지 내려온 수험번호 명단은 쪽 번호와 같은 "#" 꼴이라 쪽마다 끝 번호 네댓 개가 쪽 번호와
+ * 함께 지워졌다(세 쪽 넘는 합격자 명단). 쪽 번호는 쪽마다 같은 높이(3pt 안)에 있으므로 그 높이의 줄들만으로 다시 본다.
+ * 한 쪽에 한 줄뿐이면 null (가르지 않는다)
+ */
+export function numberRowsAtOneHeight<T extends RunningLine & { mid: number }>(occ: T[], running: (row: T[]) => boolean): Set<T> | null {
+  if (/\p{L}/u.test(occ[0].text)) return null
+  const rows: T[][] = [], first = new Map<number, number>()
+  let several = false
+  for (const o of occ) {
+    const row = rows.find(r => Math.abs(r[0].mid - o.mid) <= 3)
+    if (row) row.push(o); else rows.push([o])
+    if (!first.has(o.page)) first.set(o.page, o.mid); else if (Math.abs(first.get(o.page)! - o.mid) > 3) several = true
+  }
+  return several ? new Set(rows.filter(running).flat()) : null
+}

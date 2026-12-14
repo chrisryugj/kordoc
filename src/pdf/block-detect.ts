@@ -12,7 +12,7 @@ import { collapseEvenSpacing } from "./text-line.js"
 import { FACE_CHARS } from "./paragraph-lines.js"
 import type { PageNotes } from "./footnotes.js"
 import { maxOf, minOf } from "./large-arrays.js"
-import { runningNumbers } from "./running-numbers.js"
+import { runningNumbers, numberRowsAtOneHeight } from "./running-numbers.js"
 
 // ═══════════════════════════════════════════════════════
 // 헤딩 감지 (폰트 크기 기반)
@@ -919,7 +919,7 @@ export function removeHeaderFooterBlocks(
   const ZONE_RATIO = 0.12   // 상하 12% (10% 초과 여백 대응)
   const MIN_REPEAT = 3       // 최소 3페이지 반복
 
-  type ZoneEntry = { blockIdx: number; page: number; text: string }
+  type ZoneEntry = { blockIdx: number; page: number; text: string; mid: number }
   const topEntries: ZoneEntry[] = []
   const bottomEntries: ZoneEntry[] = []
 
@@ -939,7 +939,7 @@ export function removeHeaderFooterBlocks(
 
     const blockTop = ph - (b.bbox.y + b.bbox.height)
     const blockBottom = ph - b.bbox.y
-    const entry: ZoneEntry = { blockIdx: bi, page: b.pageNumber, text }
+    const entry: ZoneEntry = { blockIdx: bi, page: b.pageNumber, text, mid: (blockTop + blockBottom) / 2 }
 
     // blockTop/blockBottom은 페이지 상단 기준 거리 — 하단 경계가 상단 12% 안이면
     // 머리글 영역(top), 상단 경계가 하단 12% 안이면 바닥글 영역(bottom).
@@ -970,7 +970,7 @@ export function removeHeaderFooterBlocks(
       patternPages.set(norm, pages)
       patternOcc.set(norm, [...(patternOcc.get(norm) ?? []), e])
     }
-    const repeatedPatterns = new Set<string>(), repeatedTexts = new Set<string>(), top = entries === topEntries
+    const repeatedPatterns = new Set<string>(), repeatedTexts = new Set<string>(), listed = new Set<ZoneEntry>(), top = entries === topEntries
     for (const [p, count] of patternCount) {
       // 서로 다른 페이지에서 MIN_REPEAT번 이상 등장
       // 첫~끝 등장 쪽 구간의 40% 이상 쪽에 나와야 러닝 헤더다(홀짝 머리말 포함) — 서식마다 첫 쪽에 찍힌 절 제목은 드문드문 되풀이된다
@@ -989,6 +989,12 @@ export function removeHeaderFooterBlocks(
       const pageNumbered = () => runningNumbers(occ, tables ? "table" : top ? "top" : "bottom", tables || looseVaryingNumber(occ, top), dense)
       if (count >= MIN_REPEAT && pages.length >= MIN_REPEAT && (varying ? pageNumbered() : dense)) {
         repeatedPatterns.add(p)
+        // 쪽 번호와 같은 꼴로 묶인 명단의 끝 번호들은 남긴다
+        const rows = varying && !tables ? numberRowsAtOneHeight(occ, row => {
+          const at = [...new Set(row.map(o => o.page))], close = at.length >= (maxOf(at) - minOf(at) + 1) * 0.4
+          return at.length >= MIN_REPEAT && (new Set(row.map(o => o.text)).size === 1 ? close : runningNumbers(row, top ? "top" : "bottom", true, close))
+        }) : null
+        if (rows) for (const o of occ) if (!rows.has(o)) listed.add(o)
       } else if (varying && !tables && !top && looseVaryingNumber(occ)) {
         // 바닥 띠의 번호 줄 무리 가운데 글자까지 같은 줄이 잇단 쪽마다 되풀이되면 그 줄은 바닥글이다. 여러 쪽 표 아래 세출 과목 코드
         // "☞ : 064-3100-3118-211-210 :"(문화재청 예산서 9쪽 연속)이 남으면 쪽을 넘는 표가 갈린다
@@ -1005,7 +1011,7 @@ export function removeHeaderFooterBlocks(
     // 3페이지 반복 + 숫자 정규화가 헤더로 오검출해 통째로 삼키는 사고 방지.
     for (const e of entries) {
       const norm = e.text.replace(/\d+/g, "#")
-      if (!repeatedPatterns.has(norm) && !repeatedTexts.has(e.text)) continue
+      if ((!repeatedPatterns.has(norm) && !repeatedTexts.has(e.text)) || listed.has(e)) continue
       // 쪽 아래 각주("3) 제19장 부속서 3의 2.3.4 참조 - 역주")는 숫자를 지우면 쪽마다 같은 꼴이다 — 같은 쪽 본문에 같은 위첨자 참조
       // 표시(footnotes.ts)가 있으면 꼬리말이 아니라 각주다(선박 코드 부속서 각주 25개가 러닝 푸터로 지워졌다)
       const noteMark = e.text.match(/^\d{1,3}\)/)?.[0]
