@@ -244,7 +244,8 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     const spans: CharSpan[] = []
     for (let k = c; k < chars.length && chars[k].start < start + line.length; k++) {
       const { start: from, end: to, script, symbol } = chars[k]
-      if (script || symbol) spans.push({ from: Math.max(0, from - start), to: Math.min(line.length, to - start), script, symbol })
+      // 길이 0 인 run 은 빼 둔다: 글자 수 예산에 세어지지 않아, 빈 run 2만 개 든 두 글자 글을 도형 2,000개가 가리키는 0.28MB 파일이 23초였다
+      if ((script || symbol) && to > from) spans.push({ from: Math.max(0, from - start), to: Math.min(line.length, to - start), script, symbol })
     }
     const num = numbers[n] && numbers[n].start <= start ? numbers[n].autoNum : undefined
     out.push({

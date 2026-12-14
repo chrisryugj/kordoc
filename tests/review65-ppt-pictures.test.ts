@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
-import { BODY, cat, deck, fbse, fopt, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
+import { BODY, cat, cf, deck, fbse, fopt, outlineRef, pf, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
 
 /** pib(1부터)를 보이는 그림 도형 */
 const picture = (pib: number) => shape({ fopt: fopt([0x4104, pib]) })
@@ -59,6 +59,23 @@ describe("PPT 되풀이 예산", () => {
     await elapsed(1) // 데우기
     const one = await elapsed(1), many = await elapsed(300)
     assert.ok(many < one * 10 + 200, `레코드 1개 ${one.toFixed(0)}ms, 300개 ${many.toFixed(0)}ms`)
+  })
+
+  it("길이 0 인 첨자 run 은 문단에 담지 않는다: 두 글자 글 하나에 빈 run 2만 개를 두고 도형 2,000개가 가리키는 0.28MB 파일이 23초였다", async () => {
+    const position = (p: number) => cat(u32(0x80000), u16(p))
+    const empty = Array.from({ length: 5000 }, (_, i) => cf(0, position(i % 2 ? 30 : -30)))
+    const file = (runs: Buffer[]) => deck([{ list: text(BODY, "m2", style(pf(3), cf(1), ...runs, cf(1, position(30)), cf(1))), shapes: Array.from({ length: 2000 }, () => shape({ box: outlineRef(0) })) }])
+    const elapsed = async (runs: Buffer[]) => {
+      const f = file(runs), t = performance.now()
+      const r = await parse(f)
+      assert.ok(r.success)
+      assert.equal(r.blocks.length, 2000)
+      assert.equal(r.blocks[0].text, "m<sup>2</sup>")
+      return performance.now() - t
+    }
+    await elapsed([]) // 데우기
+    const none = await elapsed([]), many = await elapsed(empty)
+    assert.ok(many < none * 5 + 500, `빈 run 0개 ${none.toFixed(0)}ms, 5,000개 ${many.toFixed(0)}ms`)
   })
 
   it("풀어도 거의 나오지 않는 메타파일은 압축 글 크기를 센다(문서 하나 16MB): 한 레코드를 가리키는 항목이 많아도 거기서 멈춘다", async () => {
