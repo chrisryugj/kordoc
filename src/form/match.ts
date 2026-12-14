@@ -271,7 +271,7 @@ export function isKeywordLabel(text: string): boolean {
  *
  * 지원 패턴:
  * 1. 괄호 빈칸: `일반(  )통` → 키 "일반통" 또는 "일반" 매칭 시 → `일반(값)통`
- * 2. 체크박스: `□부` → 키 "부" 매칭 시 → `☑부` (값이 "☑","✓","v","V","true","1" 등)
+ * 2. 체크박스: `□부` → 키 "부" 매칭 시 → `☑부`, `[ ]부` → `[√]부` (값이 "☑","✓","√","v","V","true","1" 등)
  *
  * @returns 교체된 텍스트 + 매칭된 키 목록. null이면 교체 없음.
  */
@@ -312,24 +312,27 @@ export function fillInCellPatterns(
     },
   )
 
-  // 2) 체크박스: □keyword → ☑keyword (값이 truthy). □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다.
-  //    □·첨자 주석 뒤 줄 안 빈칸("□ 신규"·"□<sup>주2)</sup> 신규")도 두고 맞춘다: 종전엔 빈칸 든 꼴의 체크 칸을 못 채웠다
+  // 2) 체크박스: □keyword → ☑keyword, [ ]keyword → [√]keyword (값이 truthy. 법령 서식은 "[ ]에는 해당되는 곳에 √표를 합니다").
+  //    □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다. □·첨자 주석 뒤 줄 안 빈칸("□ 신규"·"□<sup>주2)</sup> 신규")도
+  //    두고 맞춘다: 종전엔 빈칸 든 꼴의 체크 칸을 못 채웠다
   text = text.replace(
-    /□([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\2>[ \t ]*)?)([가-힣A-Za-z]+)/g,
-    (match, script: string, _kind: string | undefined, keyword: string) => {
-      const normalizedKw = normalizeLabel(keyword)
-      const matchKey = values.available(normalizedKw) ? normalizedKw : undefined
+    /([□☐]|\[[^\S\n]*\])([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\3>[ \t ]*)?)([가-힣A-Za-z]+)/g,
+    (match, box: string, script: string, _kind: string | undefined, keyword: string, at: number, whole: string) => {
+      // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"). "[ ]" 는 첫 낱말만으로 맞추지 않는다: 종류가 갈리는 법령 서식의
+      // "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
+      const item = whole.slice(at + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].trim() ?? keyword
+      const matchKey = [item, ...(box[0] === "[" ? [] : [keyword])].map(normalizeLabel).find(k => values.available(k))
       if (matchKey === undefined) return match
 
       const val = values.peek(matchKey)!
       // 계약: 빈 문자열은 "체크 안 함" — 체크 의사는 ☑/true/1 등 명시 값으로만 표현한다
-      const isTruthy = ["☑", "✓", "✔", "v", "V", "true", "1", "yes", "o", "O"].includes(val.trim())
+      const isTruthy = ["☑", "✓", "✔", "√", "v", "V", "true", "1", "yes", "o", "O"].includes(val.trim())
       if (!isTruthy) return match
 
       values.consume(matchKey)
       matchedLabels.add(matchKey)
-      matches.push({ key: matchKey, label: `□${keyword}`, value: "☑" })
-      return `☑${script}${keyword}`
+      matches.push({ key: matchKey, label: `${box}${matchKey === normalizeLabel(item) ? item : keyword}`, value: "☑" })
+      return `${box[0] === "[" ? "[√]" : "☑"}${script}${keyword}`
     },
   )
 

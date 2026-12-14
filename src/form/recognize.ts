@@ -408,7 +408,7 @@ const LABEL_TYPE_RULES: Array<[RegExp, FormFieldType]> = [
 
 /** 필드 타입 추론 — 기존 값의 패턴 우선, 없으면 라벨 키워드 */
 export function inferFieldType(label: string, value: string): FormFieldType {
-  if (/[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
+  if (/[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
 
   const v = value.trim()
   if (v) {
