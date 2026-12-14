@@ -2,7 +2,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { deck, fopt, OTHER, shape, text, textBox, utf16 } from "./review65-ppt-build.js"
+import { cat, cf, deck, fopt, OTHER, outlineRef, pf, shape, style, text, textBox, TITLE, u16, u32, utf16 } from "./review65-ppt-build.js"
 
 async function read(file: ArrayBuffer, options?: Parameters<typeof parse>[1]) {
   const r = await parse(file, options)
@@ -22,5 +22,33 @@ describe("PPT 워드아트 (gtextUNICODE)", () => {
     assert.equal(r.markdown, "2026년 예산\n\n설명회 \\$5\n\n일시: 12월 20일\n\n새 글")
     assert.deepEqual(r.blocks.map(b => b.type), ["paragraph", "paragraph", "paragraph", "paragraph"])
     assert.equal(r.warnings, undefined)
+  })
+})
+
+/** 글자 run 표지: 기준선 위치(position, %). 앞 필드(글꼴 모양·크기·색)를 건너뛰어 읽는지도 본다 */
+const raised = (position: number) => cat(u32(0x0e0001), u16(0x1, 18), u32(0xfe000000), u16(position))
+
+describe("PPT 위·아래첨자 (TextCFException.position)", () => {
+  const s = "세균 수 104 CFU/m2\r물 H2O 5001)억원"
+  const at = (t: string) => s.indexOf(t)
+  const runs = style(pf(s.length + 1),
+    cf(at("4 CFU")), cf(1, raised(30)), cf(at("2\r") - at("4 CFU") - 1), cf(2, raised(30)), // 문단 끝(CR)까지 덮은 run
+    cf(at("2O") - at("2\r") - 2), cf(1, raised(-25)), cf(at("1)억") - at("2O") - 1, raised(0)), cf(2, raised(30)), cf(3))
+  const file = () => deck([{
+    list: text(TITLE, "면적 102 제목", style(pf(10), cf(5), cf(1, raised(30)), cf(4))),
+    shapes: [shape({ box: outlineRef(0) }), textBox(s, runs)],
+  }])
+
+  it("위로 올린 글자는 <sup>, 내린 글자는 <sub>: 본문·제목 모두, 펴면 10⁴ 이 104 로 값이 바뀐다", async () => {
+    const r = await read(file())
+    assert.equal(r.markdown, "## 면적 10<sup>2</sup> 제목\n\n세균 수 10<sup>4</sup> CFU/m<sup>2</sup>\n\n물 H<sub>2</sub>O 500<sup>1)</sup>억원")
+  })
+  it("scriptTags: false 면 평문, plain 이면 ^·_ 로", async () => {
+    assert.equal((await read(file(), { scriptTags: false })).markdown, "## 면적 102 제목\n\n세균 수 104 CFU/m2\n\n물 H2O 5001)억원")
+    assert.match((await read(file(), { plain: true })).markdown, /세균 수 10\^4 CFU\/m\^2/)
+  })
+  it("문단 run 이 글을 다 덮지 못한 양식은 글자 run 을 믿지 않고 평문", async () => {
+    const r = await read(deck([{ shapes: [textBox("면적 100m2", style(pf(3), cf(9, raised(30))))] }]))
+    assert.equal(r.markdown, "면적 100m2")
   })
 })

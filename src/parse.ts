@@ -478,7 +478,7 @@ export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Pro
     const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
-    return { success: true, fileType: "ppt", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }
+    return scriptsOff({ success: true, fileType: "ppt", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "ppt", error: sanitizeError(err), code: classifyError(err) }
   }

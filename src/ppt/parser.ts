@@ -16,6 +16,7 @@
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
+ * 첨자: 글자 run 의 position(기준선 위치, 양수 위·음수 아래) → <sup>·<sub> (scriptTags 로 끈다).
  * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
  * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
@@ -28,7 +29,7 @@ import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, Pars
 import { KordocError } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
-import { escapeLiteralTags } from "../script-tags.js"
+import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
@@ -78,8 +79,14 @@ interface ShapeText { textType: number; placement: number | undefined; text: str
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
 type Drawn = ShapeText | { pib: number; description?: string }
 
-/** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호. bullet 이 undefined 면 물려받는다 */
-interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber }
+/** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호·첨자 범위. bullet 이 undefined 면 물려받는다 */
+interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; scripts?: ScriptSpan[] }
+
+/** 문단 안 첨자 글의 글자 범위(문단 첫 글자부터) */
+interface ScriptSpan { from: number; to: number; kind: ScriptKind }
+
+/** 글자 run 하나(모양이 같은 이웃 run 은 이어 붙인 것): 글 처음부터 센 범위, fontStyle.pp9rt, 첨자 */
+interface CharRun { start: number; end: number; rt: number; script?: ScriptKind }
 
 /** 자동 번호: 체계 이름(PPTX a:buAutoNum@type 과 같은 이름, autoNumLabel 이 읽는다)·시작 번호 */
 interface AutoNumber { scheme: string; startAt: number }
@@ -119,13 +126,20 @@ function atomText(ctx: Ctx, rec: PptRecord): string {
 }
 
 /** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백. IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub>.
- *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다 */
+ *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다 */
 function paragraphs(text: string, styles?: ParaStyle[]): Para[] {
   const out: Para[] = []
+  const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/\u0000/g, "").replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
   text.split("\r").forEach((line, i) => {
-    const clean = escapeLiteralTags(escapeLiteralDollar(sanitizePua(line.replace(/\u0000/g, "").replace(/[\u0001-\u0008\u000b-\u001f]/g, " ")))).replace(/\s+/g, " ").trim()
-    if (!clean) return
     const style = styles?.[i]
+    let joined = ""
+    let at = 0
+    for (const s of style?.scripts ?? []) {
+      joined += piece(line.slice(at, s.from)) + wrapScript(piece(line.slice(s.from, s.to)), s.kind)
+      at = s.to
+    }
+    const clean = tidyScriptTags((joined + piece(line.slice(at))).replace(/\s+/g, " ").trim())
+    if (!clean) return
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
     out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}) })
   })
@@ -159,17 +173,19 @@ function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: bool
   return at <= end ? { at, bullet } : null
 }
 
-/** TextCFException 을 건너뛴 다음 오프셋:마스터 양식은 수준마다 pf 뒤에 cf 가 붙는다. 넘치면 null */
-function skipCf(b: Buffer, at: number, end: number): number | null {
+/** TextCFException 하나: 다음 오프셋과 fontStyle 의 pp9rt(10~13비트, 2.9.16)·기준선 위치 position(맨 끝 필드). 넘치면 null.
+ *  마스터 양식은 수준마다 pf 뒤에 cf 가 붙는다 */
+function readCf(b: Buffer, at: number, end: number): { at: number; rt: number; position: number } | null {
   if (at + 4 > end) return null
   const m = b.readUInt32LE(at)
+  const rt = m & 0x3cb7 && at + 6 <= end ? (b.readUInt16LE(at + 4) >>> 10) & 0xf : 0
   // fontStyle(bold·italic·underline·shadow·fehint·kumi·emboss·fHasStyle)·fontRef·oldEAFontRef·ansiFontRef·symbolFontRef·fontSize·color(4)·position
   at += 4 + (m & 0x3cb7 ? 2 : 0) + (m & 0x10000 ? 2 : 0) + (m & 0x200000 ? 2 : 0) + (m & 0x400000 ? 2 : 0) + (m & 0x800000 ? 2 : 0)
     + (m & 0x20000 ? 2 : 0) + (m & 0x40000 ? 4 : 0) + (m & 0x80000 ? 2 : 0)
-  return at <= end ? at : null
+  return at <= end ? { at, rt, position: m & 0x80000 ? b.readInt16LE(at - 2) : 0 } : null
 }
 
-/** StyleTextPropAtom 의 문단 run(rgTextPFRun) → CR 로 나눈 문단마다 수준·글머리. 문단은 첫 글자가 든 run 을 따른다.
+/** StyleTextPropAtom 의 문단 run(rgTextPFRun) → CR 로 나눈 문단마다 수준·글머리(문단은 첫 글자가 든 run 을 따른다)·첨자 범위.
  *  text 는 NUL 을 지우기 전 글:run 의 글자 수와 맞춘다. 끝 문단 뒤 보이지 않는 문단 끝 한 글자까지 run 이 덮는다 */
 function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): ParaStyle[] {
   const b = ctx.stream
@@ -185,45 +201,62 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     pos += count
     at = pf.at
   }
-  // 자동 번호:문단 run 이 글을 다 덮었을 때만 그 뒤 글자 run 을 믿는다
-  const numbers = prop9 && pos >= total ? autoNumberRuns(ctx, at, rec.end, total, prop9) : []
+  // 자동 번호·첨자:문단 run 이 글을 다 덮었을 때만 그 뒤 글자 run 을 믿는다
+  const chars = pos >= total ? charRuns(b, at, rec.end, total) : []
+  const numbers = prop9 ? autoNumberRuns(ctx, chars, prop9) : []
   const out: ParaStyle[] = []
   let start = 0
   let r = 0
   let n = 0
+  let c = 0
   for (const line of text.split("\r")) {
     while (r < runs.length && runs[r].end <= start) r++
     while (n < numbers.length && numbers[n].end <= start) n++
     const run = runs[r] && runs[r].start <= start ? runs[r] : undefined
+    while (c < chars.length && chars[c].end <= start) c++
+    const scripts: ScriptSpan[] = []
+    for (let k = c; k < chars.length && chars[k].start < start + line.length; k++) {
+      const { start: from, end: to, script } = chars[k]
+      if (script) scripts.push({ from: Math.max(0, from - start), to: Math.min(line.length, to - start), kind: script })
+    }
     const num = numbers[n] && numbers[n].start <= start ? numbers[n].autoNum : undefined
     out.push({
       lvl: run ? run.lvl : 0,
       ...(run && run.bullet !== undefined ? { bullet: run.bullet } : {}),
       ...(num ? { autoNum: num } : {}),
+      ...(scripts.length ? { scripts } : {}),
     })
     start += line.length + 1
   }
   return out
 }
 
-/** 글자 run(rgTextCFRun)을 fontStyle.pp9rt 가 같은 것끼리 이은 묶음마다 StyleTextProp9 항목을 붙인다 ([MS-PPT] 2.9.67):
- *  항목 i 는 i % 16 이 다음 묶음의 pp9rt 와 같을 때만 그 묶음 것이고, 아니면 건너뛴다. 묶음마다 글자 범위와 자동 번호 */
-function autoNumberRuns(ctx: Ctx, at: number, end: number, total: number, prop9: PptRecord): { start: number; end: number; autoNum?: AutoNumber }[] {
-  const b = ctx.stream
-  const groups: { start: number; end: number; rt: number }[] = []
+/** 글자 run(rgTextCFRun)들: 첨자는 position 의 부호(양수 위·음수 아래). 펴면 "10⁴" 가 "104" 로 값이 바뀐다 (PPTX a:rPr baseline 과 같은 표지) */
+function charRuns(b: Buffer, at: number, end: number, total: number): CharRun[] {
+  const out: CharRun[] = []
   let pos = 0
   while (pos < total && at + 8 <= end) {
     const count = b.readUInt32LE(at)
-    const m = b.readUInt32LE(at + 4)
-    // fontStyle 이 있으면 그 10~13비트가 pp9rt (2.9.16), 없으면 0
-    const rt = m & 0x3cb7 && at + 10 <= end ? (b.readUInt16LE(at + 8) >>> 10) & 0xf : 0
-    const next = skipCf(b, at + 4, end)
-    if (next === null) break
-    const last = groups[groups.length - 1]
-    if (last && last.rt === rt) last.end = pos + count
-    else groups.push({ start: pos, end: pos + count, rt })
+    const cf = readCf(b, at + 4, end)
+    if (!cf) break
+    const script = cf.position > 0 ? "sup" : cf.position < 0 ? "sub" : undefined
+    const last = out[out.length - 1]
+    if (last && last.rt === cf.rt && last.script === script) last.end = pos + count
+    else out.push({ start: pos, end: pos + count, rt: cf.rt, ...(script ? { script } : {}) })
     pos += count
-    at = next
+    at = cf.at
+  }
+  return out
+}
+
+/** 글자 run 을 fontStyle.pp9rt 가 같은 것끼리 이은 묶음마다 StyleTextProp9 항목을 붙인다 ([MS-PPT] 2.9.67):
+ *  항목 i 는 i % 16 이 다음 묶음의 pp9rt 와 같을 때만 그 묶음 것이고, 아니면 건너뛴다. 묶음마다 글자 범위와 자동 번호 */
+function autoNumberRuns(ctx: Ctx, chars: CharRun[], prop9: PptRecord): { start: number; end: number; autoNum?: AutoNumber }[] {
+  const groups: { start: number; end: number; rt: number }[] = []
+  for (const { start, end, rt } of chars) {
+    const last = groups[groups.length - 1]
+    if (last && last.rt === rt) last.end = end
+    else groups.push({ start, end, rt })
   }
   const items = styleProp9Items(ctx, prop9)
   const out: { start: number; end: number; autoNum?: AutoNumber }[] = []
@@ -335,10 +368,10 @@ function textStyles(ctx: Ctx, container: PptRecord): TextStyles {
         at += 2
       }
       const pf = readPf(b, at, rec.end)
-      const next = pf ? skipCf(b, pf.at, rec.end) : null
-      if (!pf || next === null) break
+      const cf = pf ? readCf(b, pf.at, rec.end) : null
+      if (!pf || !cf) break
       if (lvl < 5) levels[lvl] = pf.bullet
-      at = next
+      at = cf.at
     }
     out.set(rec.instance, levels)
   }
@@ -363,7 +396,7 @@ function inheritedBullet(textType: number, lvl: number, styles: InheritedStyles)
 function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: InheritedStyles): void {
   const t = shape.textType
   if (t === TX_TITLE || t === TX_CENTER_TITLE) {
-    const text = paragraphs(shape.text).map(p => p.text).join(" ")
+    const text = paragraphs(shape.text, shape.styles).map(p => p.text).join(" ")
     if (text) out.push({ type: "heading", level: t === TX_CENTER_TITLE ? 1 : 2, text, pageNumber: page })
     return
   }
