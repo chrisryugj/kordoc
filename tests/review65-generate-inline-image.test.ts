@@ -85,3 +85,19 @@ test("닫히지 않은 그림 표기가 이어져도 제곱으로 돌지 않는�
   await gen("![a](".repeat(40000))
   assert.ok(process.cpuUsage().user - t0 < 4e6)
 })
+
+test("HTML 칸에서 그림으로 넣지 못한 참조는 대체 글로 남는다", async () => {
+  for (const [, options] of PRESETS) {
+    const r = await gen("<table><tr><td>확인![별표](제3조 관련)</td><td>![도면]()</td><td>![현장](폴더/사진 9.png)</td></tr></table>", options)
+    assert.match(r.text, /확인별표/); assert.match(r.text, /도면/); assert.match(r.text, /현장/)
+  }
+})
+
+test("보고서 계열 문서 제목·과제 소제목·참고 상자에도 그림 원문이 찍히지 않는다", async () => {
+  for (const preset of ["report", "plan", "ministry", "bangchim", "gwangjin"]) {
+    const warnings: string[] = []
+    const buf = await markdownToHwpx("# 제목 ![로고](small.png)\n\n## 장\n\n### 절\n\n#### 소제목 ![로고](small.png)\n\n본문\n\n> 참고 ![로고](small.png)\n", { images, warnings, gongmun: { preset: preset as "report" } })
+    const x = await (await JSZip.loadAsync(buf)).file("Contents/section0.xml")!.async("string")
+    assert.ok(!x.replace(/<[^>]+>/g, "").includes("small.png"), preset)
+  }
+})

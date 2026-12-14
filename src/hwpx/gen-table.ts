@@ -20,7 +20,7 @@ import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
-import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 
 // 표 id 네임스페이스는 geometry.ts SSOT (v4.0.5 P0-3)
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
@@ -713,8 +713,13 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     const pushTextLine = (line: string) => {
       let text = line
       if (images) {
-        const { text: rest, urls } = splitImageRefs(text)
-        if (urls.length > 0) { picUrls.push(...urls); text = rest }
+        // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식)는 GFM 칸처럼 대체 글로 남긴다
+        text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
+          const url = imageRefUrl(dest)
+          if (!images.take(url)) return alt
+          picUrls.push(url)
+          return ""
+        })
       }
       // 이미지 참조만으로 구성된 라인은 텍스트 문단 생략 — 아래 pic 문단이 대체
       if (!images || text.trim() || picUrls.length === 0) {

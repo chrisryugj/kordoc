@@ -26,6 +26,7 @@ import { polishGongmunText } from "./gongmun-typo.js"
 import { generateTable, generateHtmlTableXml, requiredTableWidth, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
 import { type ProfileRemap } from "./gen-profile.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { type ResolvedPage } from "./gen-page.js"
 import { type ChartPart, generateSecPr } from "./gen-section.js"
 import { generateEquationParagraph } from "./equation-generate.js"
@@ -187,7 +188,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     char: reg.char({ font: scheme.body.font, pt: scheme.body.pt }), bold: reg.char({ font: scheme.body.font, pt: scheme.body.pt, bold: true }),
   })
   // ─── 전면부 ───────────────────────────────────────
-  const docTitle = polishGongmunText(g.docHead?.title ?? outline.title ?? "")
+  // 제목 표·소제목·참고 상자는 글자만 담는다: 그림 참조는 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
+  const noPic = (t: string): string => t.replace(MD_IMAGE_REF_RE, "$1")
+  const docTitle = noPic(polishGongmunText(g.docHead?.title ?? outline.title ?? ""))
   const reportInfo = g.reportInfo && polishGongmunText(g.reportInfo)
   if (preset === "official") {
     if (g.docHead) paras.push(buildDocHeadTable({ ...g.docHead, title: docTitle }, frame))
@@ -540,7 +543,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
             const band = buildBangchimSectionBand(++sectionSeq, plain(node.text), frame, before)
             if (band.overflow) warnings.push(`절 제목이 띠 한 줄에 담기지 않아 축소했습니다 — 제목을 줄이세요: "${node.text.slice(0, 30)}…"`)
             xml = band.xml
-          } else xml = buildBangchimSubhead(++subheadSeq, node.text, frame, prevKind === "heading" ? 0 : Math.round(before / 2))
+          } else xml = buildBangchimSubhead(++subheadSeq, noPic(node.text), frame, prevKind === "heading" ? 0 : Math.round(before / 2))
           lastItemFromHeading = true
           lastTextNode = node
           break
@@ -571,7 +574,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       case "callout": {
         const ref = node.box === "ref"
         const text = ref && !/^※/.test(node.text) ? `※ ${node.text}` : node.text
-        xml = buildCalloutBox(text, node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
+        xml = buildCalloutBox(noPic(text), node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
         break
       }
       // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 원고가 "2." 로 이어 쓴 목록은 numberer.next 의 written 이 잇는다. 헤딩(##/###)에서 온
