@@ -18,16 +18,17 @@
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
  * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트는 PPTX 처럼 글만).
- * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 차트·OLE 개체.
+ * 표: 그룹 도형의 tableProperties fIsTable → 칸 사각형(OfficeArtChildAnchor) 모서리로 격자, 덮는 칸은 병합(PPTX 와 같은 buildTable).
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 채우기 그림, 메모, 차트·OLE 개체.
  *
  * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
  *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
  */
 
-import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
+import type { CellContext, IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blocksToMarkdown, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
@@ -42,7 +43,7 @@ import {
   RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
-  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA,
+  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR,
   type PptRecord, type RecordBudget,
 } from "./record.js"
 
@@ -80,7 +81,13 @@ interface ShapeText { textType: number; placement: number | undefined; text: str
 interface TextLink { begin: number; end: number; href: string }
 
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
-type Drawn = ShapeText | { pib: number; description?: string }
+type Drawn = ShapeText | { pib: number; description?: string } | { cells: TableCell[] }
+
+/** 표 칸 하나:그룹 좌표의 칸 사각형(OfficeArtChildAnchor)과 글 */
+interface TableCell { left: number; top: number; right: number; bottom: number; text: ShapeText | null }
+
+/** 선 도형(msosptLine):표 그룹 안의 칸 테두리 */
+const MSOSPT_LINE = 20
 
 /** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호. bullet 이 undefined 면 물려받는다 */
 interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber }
@@ -577,23 +584,79 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
 function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number): Drawn[] {
   const out: Drawn[] = []
   let deep = false
-  const walk = (rec: PptRecord, depth: number) => {
-    if (depth > MAX_DEPTH) { deep = true; return }
-    for (const child of children(ctx.stream, rec, ctx.budget)) {
-      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(child, depth + 1)
-      else if (child.type === OFFICE_ART_SP_CONTAINER) {
-        // 도형의 자식은 한 번만 걷는다:그림·글이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
-        const kids = children(ctx.stream, child, ctx.budget)
-        const picture = shapePicture(ctx, kids)
-        if (picture) out.push(picture)
-        const shape = shapeText(ctx, kids, outline)
-        if (shape) out.push(shape)
-      }
-    }
+  // 도형의 자식은 한 번만 걷는다:그림·글·표 판정이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
+  const drawShape = (kids: PptRecord[]) => {
+    const picture = shapePicture(ctx, kids)
+    if (picture) out.push(picture)
+    const shape = shapeText(ctx, kids, outline)
+    if (shape) out.push(shape)
   }
-  walk(drawing, 0)
+  const walk = (items: PptRecord[], depth: number) => {
+    if (depth > MAX_DEPTH) { deep = true; return }
+    // 그룹의 첫 도형은 그룹 자신:속성표에 fIsTable 이 서면 그룹이 표다
+    const first = items[0]?.type === OFFICE_ART_SP_CONTAINER ? children(ctx.stream, items[0], ctx.budget) : undefined
+    if (first && isTableGroup(ctx, first)) {
+      const cells = tableCells(ctx, items.slice(1), outline)
+      if (cells.length) { out.push({ cells }); return }
+    }
+    items.forEach((child, i) => {
+      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(children(ctx.stream, child, ctx.budget), depth + 1)
+      else if (child.type === OFFICE_ART_SP_CONTAINER) drawShape(i === 0 && first ? first : children(ctx.stream, child, ctx.budget))
+    })
+  }
+  walk(children(ctx.stream, drawing, ctx.budget), 0)
   if (deep) ctx.warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽: 그룹이 ${MAX_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
   return out
+}
+
+// ─── 표 ([MS-ODRAW] 2.2.59 TABLEFLAGS, 2.3.4.36 tableProperties, 2.2.39 OfficeArtChildAnchor) ─────
+
+/** 그룹 도형의 주·제3 속성표에 tableProperties(0x039F) 의 fIsTable 이 서 있나 */
+function isTableGroup(ctx: Ctx, kids: PptRecord[]): boolean {
+  for (const rec of kids) {
+    if (rec.type !== OFFICE_ART_FOPT && rec.type !== OFFICE_ART_TERTIARY_FOPT) continue
+    for (let i = 0; i < rec.instance; i++) {
+      const at = rec.start + i * 6
+      if (at + 6 > rec.end) break
+      if ((ctx.stream.readUInt16LE(at) & 0x3fff) === 0x039f) return (ctx.stream.readUInt32LE(at + 2) & 0x1) !== 0
+    }
+  }
+  return false
+}
+
+/** 표 그룹의 칸:그룹 좌표 사각형(OfficeArtChildAnchor)이 있는 도형마다 한 칸. 칸 테두리 선 도형과 지운 도형은 뺀다 */
+function tableCells(ctx: Ctx, items: PptRecord[], outline: OutlineText[]): TableCell[] {
+  const cells: TableCell[] = []
+  for (const item of items) {
+    if (item.type !== OFFICE_ART_SP_CONTAINER) continue
+    const kids = children(ctx.stream, item, ctx.budget)
+    const fsp = kids.find(r => r.type === OFFICE_ART_FSP)
+    if (!fsp || fsp.instance === MSOSPT_LINE || (fsp.end - fsp.start >= 8 && ctx.stream.readUInt32LE(fsp.start + 4) & 0x8)) continue
+    const anchor = kids.find(r => r.type === OFFICE_ART_CHILD_ANCHOR)
+    if (!anchor || anchor.end - anchor.start < 16) continue
+    const [left, top, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(anchor.start + o))
+    if (right > left && bottom > top) cells.push({ left, top, right, bottom, text: shapeText(ctx, kids, outline) })
+  }
+  return cells
+}
+
+/** 칸 사각형 → 표 블록:칸 모서리의 x·y 를 모아 격자를 짓고, 여러 격자 칸을 덮는 사각형은 병합 칸(colSpan·rowSpan).
+ *  칸 글은 문단을 줄바꿈으로 잇는다(PPTX 표 칸과 같다) */
+function tableBlocks(cells: TableCell[], page: number, keepEmptyCols?: boolean, budget?: TableCellBudget): IRBlock[] {
+  const xs = [...new Set(cells.flatMap(c => [c.left, c.right]))].sort((a, b) => a - b)
+  const ys = [...new Set(cells.flatMap(c => [c.top, c.bottom]))].sort((a, b) => a - b)
+  const col = new Map(xs.map((x, i) => [x, i])), row = new Map(ys.map((y, i) => [y, i]))
+  const rows: CellContext[][] = ys.slice(1).map(() => [])
+  for (const c of [...cells].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const r = row.get(c.top)!, colAddr = col.get(c.left)!
+    const text = c.text ? paragraphs(c.text.text, c.text.styles, c.text.links).map(p => p.text).join("\n") : ""
+    rows[r].push({ text, colSpan: col.get(c.right)! - colAddr, rowSpan: row.get(c.bottom)! - r, colAddr, rowAddr: r })
+  }
+  const refused = budget?.refused ?? 0
+  const table = buildTable(rows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
+  if (budget && budget.refused > refused) return refusedTableParagraphs(rows, page)
+  if (table.rows === 0 || table.cols === 0) return []
+  return [{ type: "table", table, pageNumber: page }]
 }
 
 /** 도형의 그림:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면. 설명은 imageAlt 일 때만 주·제3 속성표의 wzDescription(주 속성표 먼저) */
@@ -719,7 +782,7 @@ function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number
     if (!slideId || out.has(slideId)) continue
     const paras: Para[] = []
     for (const s of drawingTexts(ctx, drawing, [], 0)) {
-      if ("pib" in s) continue
+      if ("pib" in s || "cells" in s) continue
       if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) paras.push(...paragraphs(s.text))
     }
     if (paras.length) out.set(slideId, paras)
@@ -775,6 +838,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
 
   // 4~5. 슬라이드마다 도형 글 + 노트
   const blocks: IRBlock[] = []
+  // 문서 표 칸 예산(PPTX 와 같은 newTableCellBudget):격자가 칸 수보다 터무니없이 크면 칸 글을 문단으로
+  const tableBudget = newTableCellBudget()
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
   const readSlides = new Map<number, number>()
   for (let i = 0; i < slides.length; i++) {
@@ -809,7 +874,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
       if ("pib" in s) {
         const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
         if (image) blocks.push(image)
-      } else pushShape(s, page, blocks, inherited)
+      } else if ("cells" in s) blocks.push(...tableBlocks(s.cells, page, options?.keepTrailingEmptyCols, tableBudget))
+      else pushShape(s, page, blocks, inherited)
     }
     const body = notes.get(entry.slideId)
     if (body) {
@@ -818,6 +884,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
   }
   if (ctx.budget.exhausted) warnings.push({ code: "PARTIAL_PARSE", message: `PPT 레코드 수 상한에 걸려 뒤쪽 글을 읽지 않았습니다` })
+  const budgetWarning = tableBudgetWarning(tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // 메타데이터:OLE2 SummaryInformation (HWP5 와 같은 속성 집합). 슬라이드는 실제 표시 쪽이라 pageMode "layout"
   const metadata: DocumentMetadata = { pageCount: slides.length, pageMode: "layout" }

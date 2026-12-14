@@ -53,14 +53,19 @@ interface Shape {
   tertiary?: Buffer
   /** 글상자 글 뒤에 붙일 레코드(누르면 할 일·글 범위 등) */
   after?: Buffer[]
+  /** 그룹 좌표 사각형(OfficeArtChildAnchor) [왼, 위, 오른, 아래] */
+  anchor?: [number, number, number, number]
+  /** 도형 종류(FSP instance): 20 = 선 */
+  kind?: number
 }
 
 function shape(s: Shape): Buffer {
-  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.pib !== undefined ? 75 : 1)]
+  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.kind ?? (s.pib !== undefined ? 75 : 1))]
   // 속성표: 앞에 다른 속성(회전·선 색)을 두어 pib 를 찾아 읽는지 본다
   if (s.fopt) kids.push(s.fopt)
   else if (s.pib !== undefined) kids.push(rec(0xf00b, Buffer.concat([u16(0x0004), u32(0), u16(0x01c0), u32(0x00ff00), u16(0x4104), u32(s.pib)]), 3, 3))
   if (s.tertiary) kids.push(s.tertiary)
+  if (s.anchor) kids.push(rec(0xf00f, Buffer.concat(s.anchor.map(v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b }))))
   const clientData: Buffer[] = []
   if (s.ph !== undefined) {
     const ph = Buffer.alloc(8); ph.writeInt32LE(0, 0); ph[4] = s.ph
@@ -700,5 +705,50 @@ describe("PPT 글 링크", () => {
     assert.equal((await md(slides, undefined, { hyperlinks })).markdown.trim(), "가나 다라 마바 사아")
     const none = await md([{ shapes: [shape({ text: [OTHER, "가나 다라"], after: [interactive(1), textRange(0, 2)] })] }])
     assert.equal(none.markdown.trim(), "가나 다라")
+  })
+})
+
+// ─── 표 (그룹 도형의 tableProperties fIsTable, 칸 = 그룹 좌표 사각형) ─────────────────
+
+/** 그룹:첫 도형(그룹 자신)의 속성표에 tableProperties(0x039F). where 가 "tertiary" 면 제3 속성표(PowerPoint 가 쓰는 곳) */
+const tableGroup = (items: Buffer[], flags = 1, where: "main" | "tertiary" = "tertiary") => {
+  const props = rec(where === "main" ? 0xf00b : 0xf122, Buffer.concat([u16(0x039f), u32(flags), u16(0x03a0), u32(0)]), 3, 2)
+  return box(0xf003, [box(0xf004, [rec(0xf009, Buffer.alloc(16), 1), rec(0xf00a, u32(1, 0x5), 2), props]), ...items])
+}
+const cell = (anchor: [number, number, number, number], text?: string) => shape({ anchor, ...(text === undefined ? {} : { text: [OTHER, text] as [number, string] }) })
+const line = (anchor: [number, number, number, number]) => shape({ anchor, kind: 20 })
+const cellsOf = (r: { blocks: { type: string; table?: { cells: { text: string; colSpan: number; rowSpan: number }[][] } }[] }) =>
+  r.blocks.filter(b => b.type === "table").map(b => b.table!.cells.map(row => row.map(c => [c.text, c.colSpan, c.rowSpan])))
+
+describe("PPT 표", () => {
+  it("fIsTable 그룹을 표로: 칸 사각형 모서리로 격자를 짓고 덮는 칸은 병합, 테두리 선·지운 도형은 빼고, 그리는 차례 자리에", async () => {
+    const r = await md([{ shapes: [
+      shape({ text: [OTHER, "표 앞"] }),
+      tableGroup([
+        cell([0, 0, 100, 50], "구분"), cell([100, 0, 300, 50], "값"), // 머리 둘째 칸은 두 열
+        cell([0, 50, 100, 150], "가"), cell([100, 50, 200, 100], "1"), cell([200, 50, 300, 100]), // 첫 열은 두 행, 빈 칸
+        cell([100, 100, 200, 150], "둘째\r문단"), cell([200, 100, 300, 150], "$3"),
+        line([0, 50, 300, 50]), line([100, 0, 100, 150]),
+        shape({ anchor: [300, 0, 400, 50], text: [OTHER, "지운 칸"], deleted: true }),
+      ]),
+      shape({ text: [OTHER, "표 뒤"] }),
+    ] }])
+    assert.deepEqual(r.blocks.map(b => b.type), ["paragraph", "table", "paragraph"])
+    // IR 격자는 병합에 덮인 자리도 빈 칸으로 둔다(PPTX 표와 같은 꼴)
+    assert.deepEqual(cellsOf(r), [[
+      [["구분", 1, 1], ["값", 2, 1], ["", 1, 1]],
+      [["가", 1, 2], ["1", 1, 1], ["", 1, 1]],
+      [["", 1, 1], ["둘째\n문단", 1, 1], ["\\$3", 1, 1]],
+    ]])
+    assert.ok(!r.markdown.includes("지운 칸"))
+  })
+
+  it("주 속성표의 fIsTable 도 읽고, fIsTable 이 꺼졌거나 칸 사각형이 없는 그룹은 종전처럼 도형 글", async () => {
+    const two = [cell([0, 0, 10, 10], "왼"), cell([10, 0, 20, 10], "오른")]
+    assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup(two, 1, "main")] }])), [[[["왼", 1, 1], ["오른", 1, 1]]]])
+    const off = await md([{ shapes: [tableGroup(two, 0x2)] }])
+    assert.deepEqual(off.blocks.map(b => [b.type, b.text]), [["paragraph", "왼"], ["paragraph", "오른"]])
+    const noAnchor = await md([{ shapes: [tableGroup([shape({ text: [OTHER, "글"] })])] }])
+    assert.deepEqual(noAnchor.blocks.map(b => [b.type, b.text]), [["paragraph", "글"]])
   })
 })

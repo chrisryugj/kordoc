@@ -53,6 +53,7 @@ export const OFFICE_ART_SPGR_CONTAINER = 0xf003
 export const OFFICE_ART_SP_CONTAINER = 0xf004
 export const OFFICE_ART_FSP = 0xf00a
 export const OFFICE_ART_CLIENT_TEXTBOX = 0xf00d
+export const OFFICE_ART_CHILD_ANCHOR = 0xf00f
 export const OFFICE_ART_CLIENT_DATA = 0xf011
 
 // ─── 상한 ──────────────────────────────────────────
