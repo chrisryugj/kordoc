@@ -14,6 +14,7 @@ import { WrapLexicon } from "./line-wrap.js"
 import { splitSidebarTitleRegion, splitTrailingColumnRegion } from "./local-regions.js"
 import { pushLineParagraphs } from "./paragraph-lines.js"
 import { splitTwoColumnProse, figureColumnBands, topTableBand, tieredHeaderTable, stackedTableBands, threeColumnCards, threeColumnInfographic } from "./page-regions.js"
+import { splitProseColumns } from "./prose-columns.js"
 import { pushAll } from "./large-arrays.js"
 import { clusterTableBlock } from "./page-table-blocks.js"
 
@@ -103,6 +104,8 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
     if (infographic) return infographic.flatMap(group => extractPageBlocksFallback(group, pageNum, false, detectTables, lex))
     const cards = threeColumnCards(items)
     if (cards) return cards.flatMap(group => extractPageBlocksFallback(group, pageNum, false, detectTables, lex))
+    const columns = splitProseColumns(items)
+    if (columns) return columns.groups.flatMap(group => extractPageBlocksFallback(group.items, pageNum, false, detectTables, lex))
   }
 
   const blocks: IRBlock[] = []
