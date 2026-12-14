@@ -345,6 +345,9 @@ export function wrapJoiner(prevText: string, nextText: string, lex?: WrapLexicon
   const group = left.match(/\d,(\d{1,2})$/)
   if (group && new RegExp(`^\\d{${3 - group[1].length}}(?!\\d)`).test(right)) return ""
   if (/\(\d+\.\d*$/.test(left) && /^\d/.test(right) && !/^\d+\.$/.test(right)) return ""
+  // 온전한 금액 뒤 부호 붙은 금액 줄은 따로 선 수다: 문서 안 번호 "450-7114" 의 "0-7" 증거로 "15,000" / "-1,196" 이 "15,000-1,196" 이 됐다(문화재청
+  // 예산서 4쪽). 번호 조각("02-450" / "-7114")은 앞 어절이 금액 꼴이 아니라 걸리지 않는다
+  if (/^[-−△▲▽+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(left) && /^[-−△▲▽+]\d[\d,]*(?:\.\d+)?%?$/.test(next.trimEnd())) return " "
   // 네 자리 연도가 갈린 줄 — "20⏎25년까지"(공공재정 부정수급 보도자료)
   const yearHead = left.match(/(?:^|[^\d])((?:19|20)\d{0,1})$/), yearTail = right.match(/^(\d{1,2})년/)
   if (yearHead && yearTail && yearHead[1].length + yearTail[1].length === 4) return ""
