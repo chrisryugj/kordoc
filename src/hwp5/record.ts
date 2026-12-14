@@ -5,6 +5,7 @@ import { inflateRawSync, inflateSync } from "zlib"
 import { KordocError } from "../utils.js"
 import { TOC_LEADER } from "../toc-entry.js"
 import type { Edges } from "../table/layout-frames.js"
+import { crc32 } from "./to-hwpx/zip-out.js"
 
 // ─── 레코드 태그 상수 ────────────────────────────────
 
@@ -149,7 +150,24 @@ export function isOutputLimitError(err: unknown): boolean {
   return (err as { code?: string } | null)?.code === "ERR_BUFFER_TOO_LARGE"
 }
 
-export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE): Buffer {
+/** 해제하면서 저장된 검사값과 견준 결과. distribution 은 배포용 꼬리 꼴로 읽으라는 표시 */
+export interface StreamCheck { damaged?: boolean; distribution?: boolean }
+
+/**
+ * 압축 데이터 뒤 꼬리의 검사값(푼 내용의 CRC32·크기)이 푼 내용과 다른가. raw deflate 는 한 비트가 바뀌어도 대개 끝까지 풀려 글만 달라진다
+ * (실문서 본문에서 한 비트씩 바꾼 128건 중 96건이 경고 없이 다른 글). 꼬리는 스트림 끝 8바이트, 배포용은 끝 두 AES 블록의 앞 4바이트씩이다.
+ * 코퍼스 구역·DocInfo 는 3,248개(배포용 20개 따로)가 같고, 꼬리 없는 202개와 CRC 칸이 0인 9개(전자결재 저장본 등)는 어긋남으로 보지 않는다
+ */
+function tailDamaged(data: Buffer, used: number, out: Buffer, distribution: boolean): boolean {
+  const rest = data.length - used
+  if (rest === 0 || (distribution && rest < 32)) return false
+  if (rest < 8) return true // 해제가 꼬리까지 먹었다
+  const crc = data.readUInt32LE(data.length - (distribution ? 32 : 8)), size = data.readUInt32LE(data.length - (distribution ? 16 : 4))
+  return crc === 0 ? size !== 0 && size !== out.length : crc !== crc32(out) || size !== out.length
+}
+
+/** check 를 주면 꼬리의 검사값과 견줘 다르면 check.damaged 를 세운다(푼 바이트는 그대로 낸다) */
+export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE, check?: StreamCheck): Buffer {
   const opts = { maxOutputLength: maxBytes }
   if (data.length >= 2 && data[0] === 0x78) {
     try { return inflateSync(data, opts) } catch (err) {
@@ -157,7 +175,10 @@ export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE): 
       if (isOutputLimitError(err)) throw err
     }
   }
-  return inflateRawSync(data, opts)
+  if (!check) return inflateRawSync(data, opts)
+  const { buffer, engine } = inflateRawSync(data, { ...opts, info: true }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } }
+  if (tailDamaged(data, engine.bytesWritten, buffer, !!check.distribution)) check.damaged = true
+  return buffer
 }
 
 // ─── FileHeader 파싱 ─────────────────────────────────

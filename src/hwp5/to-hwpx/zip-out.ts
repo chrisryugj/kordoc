@@ -32,7 +32,7 @@ const CRC_TABLE = (() => {
 })()
 /** zlib.crc32 는 Node 20.15·22.2 부터: 없으면 표로 */
 const nodeCrc = (zlib as unknown as { crc32?: (d: Uint8Array) => number }).crc32
-function crc32(d: Uint8Array): number {
+export function crc32(d: Uint8Array): number {
   if (nodeCrc) return nodeCrc(d) >>> 0
   let c = 0xffffffff
   for (let i = 0; i < d.length; i++) c = CRC_TABLE[(c ^ d[i]) & 0xff] ^ (c >>> 8)

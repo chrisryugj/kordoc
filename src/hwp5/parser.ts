@@ -2,7 +2,7 @@
 
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
-  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
+  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader, type StreamCheck,
 } from "./record.js"
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
@@ -122,12 +122,21 @@ export function openHwp5Container(buffer: Buffer, options?: Pick<ParseOptions, "
   return { cfb, lenientCfb, header, compressed, distribution, encrypted, findStream, warnings }
 }
 
+/** 저장된 검사값과 푼 내용이 다른 스트림 경고 (section 0 은 DocInfo). 열기 암호 문서는 꼬리 자리가 다르고 표본이 한 건뿐이라 견주지 않는다 */
+const damagedWarning = (section: number): ParseWarning => ({
+  ...(section ? { page: section } : {}),
+  message: `${section ? `섹션 ${section}` : "문서 정보(DocInfo)"}의 저장된 검사값(CRC32)이 푼 내용과 달라 ${section ? "글이" : "번호·서식이"} 손상됐을 수 있습니다`, code: "PARTIAL_PARSE",
+})
+
 /** DocInfo 원시 레코드 (best-effort) — 렌더 어댑터가 FACE_NAME·BORDER_FILL 등 파서가 안 쓰는 레코드를 읽는다 */
 export function readHwp5DocInfoRecords(c: Hwp5Container): HwpRecord[] | null {
   try {
     const raw = c.findStream("/DocInfo")
     if (!raw) return null
-    return readRecords(c.compressed ? decompressStream(raw) : raw)
+    const check: StreamCheck = {}
+    const records = readRecords(c.compressed ? decompressStream(raw, undefined, c.encrypted ? undefined : check) : raw)
+    if (check.damaged) c.warnings.push(damagedWarning(0))
+    return records
   } catch {
     return null
   }
@@ -184,7 +193,9 @@ export function readHwp5SectionRecords(c: Hwp5Container, sections: Array<Buffer 
     if (!raw) { out.push(null); continue }
     try {
       // 배포용 문서는 findViewTextSections에서 이미 복호화+압축해제 완료
-      const data = (!c.distribution && c.compressed) ? decompressStream(Buffer.from(raw)) : Buffer.from(raw)
+      const check: StreamCheck = {}
+      const data = (!c.distribution && c.compressed) ? decompressStream(Buffer.from(raw), undefined, c.encrypted ? undefined : check) : Buffer.from(raw)
+      if (check.damaged) warnings.push(damagedWarning(si + 1))
       totalDecompressed += data.length
       if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
       const info: { truncated?: boolean; cut?: boolean } = {}
@@ -225,8 +236,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   // DocInfo 파싱 (스타일 정보 추출)
   // 암호 문서는 복호를 거치는 findStream 경로로 — cfb 직접 접근은 암호문을 읽는다
   const docInfo = cfb && !encrypted
-    ? parseDocInfoStream(cfb, compressed)
-    : parseDocInfoFromStream(findStream("/DocInfo"), compressed)
+    ? parseDocInfoStream(cfb, compressed, warnings)
+    : parseDocInfoFromStream(findStream("/DocInfo"), compressed, encrypted ? undefined : warnings)
   if (!docInfo) warnings.push({ message: "문서 정보(DocInfo)를 읽지 못해 문단 번호·글머리표·제목 판정·글자 서식이 빠졌습니다", code: "PARTIAL_PARSE" })
 
   const sections = readHwp5SectionStreams(c)
@@ -365,24 +376,20 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
 }
 
 /** DocInfo 스트림 파싱 (best-effort) */
-function parseDocInfoStream(cfb: CfbContainer, compressed: boolean): HwpDocInfo | null {
-  try {
-    const entry = findCfb(cfb, "/DocInfo")
-    if (!entry?.content) return null
-    const data = compressed ? decompressStream(Buffer.from(entry.content)) : Buffer.from(entry.content)
-    const records = readRecords(data)
-    return parseDocInfo(records)
-  } catch {
-    return null
-  }
+function parseDocInfoStream(cfb: CfbContainer, compressed: boolean, warnings: ParseWarning[]): HwpDocInfo | null {
+  const content = findCfb(cfb, "/DocInfo")?.content
+  return content ? parseDocInfoFromStream(Buffer.from(content), compressed, warnings) : null
 }
 
 /** DocInfo — Buffer에서 직접 파싱 (lenient용) */
-function parseDocInfoFromStream(raw: Buffer | null, compressed: boolean): HwpDocInfo | null {
+function parseDocInfoFromStream(raw: Buffer | null, compressed: boolean, warnings?: ParseWarning[]): HwpDocInfo | null {
   if (!raw) return null
   try {
-    const data = compressed ? decompressStream(raw) : raw
-    return parseDocInfo(readRecords(data))
+    const check: StreamCheck = {}
+    const data = compressed ? decompressStream(raw, undefined, warnings && check) : raw
+    const info = parseDocInfo(readRecords(data))
+    if (check.damaged) warnings?.push(damagedWarning(0))
+    return info
   } catch {
     return null
   }
@@ -588,7 +595,9 @@ function findViewTextSections(c: Hwp5Container, warnings: ParseWarning[]): Array
     if (!raw?.length) return null
     let decrypted: Buffer
     try {
-      decrypted = decryptViewText(Buffer.from(raw), c.compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed))
+      const check: StreamCheck = { distribution: true }
+      decrypted = decryptViewText(Buffer.from(raw), c.compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed), check)
+      if (check.damaged) warnings.push(damagedWarning(i + 1))
     } catch (err) {
       // 압축 폭탄은 실패로: 조용히 멈추면 앞 구역만 읽고 성공으로 나간다
       if (err instanceof KordocError) throw err

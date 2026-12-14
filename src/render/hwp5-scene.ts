@@ -592,8 +592,8 @@ export function renderHwp5Pages(
 ): HwpxPagesResult {
   const buf = Buffer.from(input instanceof Uint8Array ? input : new Uint8Array(input))
   const c = openHwp5Container(buf, options)
-  const warnings: string[] = c.warnings.map(w => w.message)
   const docInfoRecords = readHwp5DocInfoRecords(c)
+  const warnings: string[] = c.warnings.map(w => w.message)
   if (!docInfoRecords) warnings.push("DocInfo 없음 — 기본 스타일로 렌더")
   const styles = buildHwp5RenderStyles(docInfoRecords ?? [])
   const docInfo = docInfoRecords ? parseDocInfo(docInfoRecords) : null

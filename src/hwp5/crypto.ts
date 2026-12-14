@@ -10,7 +10,7 @@
  */
 
 import { aes128EcbDecrypt } from "./aes.js"
-import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE, TAG_PARA_HEADER } from "./record.js"
+import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE, TAG_PARA_HEADER, type StreamCheck } from "./record.js"
 import { KordocError } from "../utils.js"
 
 // ── MSVC LCG (Linear Congruential Generator) ──
@@ -117,9 +117,10 @@ const TAG_DISTRIBUTE_DOC_DATA = 0x10 + 12  // = 28
  * @param viewTextRaw ViewText/Section{N} 스트림의 원본 바이트
  * @param compressed FileHeader의 compressed 플래그
  * @param maxBytes 압축 해제 상한: 넘으면 KordocError (호출부가 문서 누적 상한의 남은 몫을 준다)
+ * @param check 주면 저장된 검사값과 푼 내용이 다를 때 check.damaged 를 세운다
  * @returns 복호화된 레코드 데이터 (readRecords()로 파싱 가능)
  */
-export function decryptViewText(viewTextRaw: Buffer, compressed: boolean, maxBytes = MAX_DECOMPRESS_SIZE): Buffer {
+export function decryptViewText(viewTextRaw: Buffer, compressed: boolean, maxBytes = MAX_DECOMPRESS_SIZE, check?: StreamCheck): Buffer {
   const data = new Uint8Array(viewTextRaw)
 
   // 1. 첫 레코드 파싱 (DISTRIBUTE_DOC_DATA)
@@ -161,7 +162,7 @@ export function decryptViewText(viewTextRaw: Buffer, compressed: boolean, maxByt
   // 5. 압축 해제 (compressed 플래그가 설정된 경우)
   if (compressed) {
     try {
-      return decompressStream(Buffer.from(decrypted), maxBytes)
+      return decompressStream(Buffer.from(decrypted), maxBytes, check)
     } catch (err) {
       // 해제 상한을 넘은 것은 압축이 맞은 폭탄: 복호문을 그대로 돌려주면 압축된 바이트를 레코드로 읽어 쓰레기 글이 나온다
       if (isOutputLimitError(err)) throw new KordocError("배포용 구역 압축 해제 크기 초과 (decompression bomb 의심)")
