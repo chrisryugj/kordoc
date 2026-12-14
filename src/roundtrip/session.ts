@@ -29,7 +29,7 @@ import {
   resolveParagraphMappings, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
   type ParaMapping,
 } from "./patcher.js"
-import { applyCellEdit, stripCellTokens, extractCellTokens } from "./table-patch.js"
+import { applyCellEdit, matchesOutsideNested, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker } from "./markdown-units.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -553,9 +553,7 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
   const scanJoined = cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
   if (normForMatch(scanJoined) !== normForMatch(stripCellTokens(irCell.text))) {
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
-      const flatBlocks = (irCell.blocks ?? []).filter(b => b.type === "paragraph" || b.type === "heading")
-      const flatJoined = flatBlocks.map(b => b.text ?? "").join("\n")
-      if (normForMatch(scanJoined) !== normForMatch(flatJoined)) {
+      if (!matchesOutsideNested(irCell, scanJoined)) {
         return { editable: false, reason: "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가" }
       }
     }

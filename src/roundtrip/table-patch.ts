@@ -9,7 +9,7 @@
  */
 
 import type { BorderVariants } from "./border-variants.js"
-import type { IRTable, PatchSkip } from "../types.js"
+import type { IRCell, IRTable, PatchSkip } from "../types.js"
 import {
   buildParagraphSplices, buildRangeSplices, paraTText,
   type SectionScan, type ScanTable, type SpliceEdit,
@@ -416,6 +416,17 @@ export function patchTextChunkTable(
 // ── 셀 공통 적용 ──
 
 /**
+ * 평탄화한 칸 글이 스캔 문단 글과 달라도 고칠 수 있는 칸인가: 칸 블록에서 중첩 표를 뺀 문단 글이 스캔 글과 같을 때. 둘 다 빈 글이면 중첩
+ * 표만 든 칸이어야 한다. 글이 개체 안에만 있는 칸(양식 선택 상자·수식·글상자)은 blocks 가 없어 빈 글끼리 같다고 나와, 옛 글을 남긴 채 새 글을
+ * 덧붙이고 적용으로 셌다("☐ 안전대책☑ 안전대책", form-002.hwp 한 문서에서 180칸, 65차 리뷰)
+ */
+export function matchesOutsideNested(irCell: IRCell, scanJoined: string): boolean {
+  const blocks = irCell.blocks ?? []
+  const flat = normForMatch(noScriptTags(blocks.filter(b => b.type === "paragraph" || b.type === "heading").map(b => b.text ?? "").join("\n")))
+  return normForMatch(scanJoined) === flat && (flat !== "" || blocks.some(b => b.type === "table"))
+}
+
+/**
  * 격자 좌표 (gridR, gridC)의 셀에 새 텍스트 라인들을 적용.
  * 라인 ↔ 셀 내 비어있지 않은 문단 순서 매핑 (filler-hwpx 치환 전략).
  * (session.ts 블록 단위 셀 편집에서도 공용)
@@ -468,9 +479,7 @@ export function applyCellEdit(
   if (irCell && normForMatch(scanJoined) !== normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))) {
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
-      const flatBlocks = (irCell.blocks ?? []).filter(b => b.type === "paragraph" || b.type === "heading")
-      const flatJoined = noScriptTags(flatBlocks.map(b => b.text ?? "").join("\n"))
-      if (normForMatch(scanJoined) !== normForMatch(flatJoined)) {
+      if (!matchesOutsideNested(irCell, scanJoined)) {
         return skip("셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
       }
     }

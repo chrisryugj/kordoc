@@ -10,7 +10,7 @@ import { stageCellLines } from "./hwp5-cell-lines.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
 import { alignUnits, normForMatch, sanitizeText, parseGfmTable, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
-import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
+import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
@@ -525,9 +525,7 @@ function applyCellEdit5(
   const scanJoined = cell.paras.map(p => p.rawText).filter(t => normForMatch(t)).join("\n")
   if (irCell && normForMatch(scanJoined) !== normForMatch(noScriptTags(stripCellTokens(irCell.text)))) {
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
-      const flatBlocks = (irCell.blocks ?? []).filter(b => b.type === "paragraph" || b.type === "heading")
-      const flatJoined = noScriptTags(flatBlocks.map(b => b.text ?? "").join("\n"))
-      if (normForMatch(scanJoined) !== normForMatch(flatJoined)) {
+      if (!matchesOutsideNested(irCell, scanJoined)) {
         return skip("셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
       }
     }
