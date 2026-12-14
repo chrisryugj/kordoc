@@ -227,3 +227,43 @@ describe("65차 4: JPEG 미리보기 그림", () => {
     }
   })
 })
+
+describe("65차 5: 라벨이 있어도 표기 때문에 남던 번호", () => {
+  const hit = (s: string): string[] => redactText(s).hits.map((h) => `${h.rule} ${h.masked}`)
+  it("하이픈 앞뒤를 띄운 계좌·카드·사업자등록번호·운전면허번호", () => {
+    assert.deepEqual(hit("계좌번호: 국민은행 123456 - 04 - 123457"), ["account ●●●●●● - ●● - 123457"])
+    assert.deepEqual(hit("카드번호: 5312 - 9275 - 9487 - 3511"), ["card 5312 - ●●●● - ●●●● - 3511"])
+    assert.deepEqual(hit("카드번호: 3769 - 766368 - 71631"), ["card 3769 - ●●●●●● - ●1631"])
+    assert.deepEqual(hit("사업자등록번호: 123 - 45 - 56040"), ["brn 123 - 45 - ●●●●●"])
+    assert.deepEqual(hit("운전면허번호: 11 - 24 - 654321 - 01"), ["driver 11 - 24 - ●●●●●● - ●●"])
+  })
+  it("구분자를 하나만 친 전화", () => {
+    assert.deepEqual(hit("휴대전화: 010-34567891"), ["phone 010-●●●●7891"])
+    assert.deepEqual(hit("홍길동 010-34567891"), ["phone 010-●●●●7891"])
+    assert.deepEqual(hit("휴대전화: 010 45678912"), ["phone 010 ●●●●8912"])
+    assert.deepEqual(hit("전화: 02-4501299"), ["phone 02-●●●1299"])
+  })
+  it("이름표에 붙인 번호, 괄호 국가번호, 가운뎃점 모양이 다른 번호", () => {
+    assert.deepEqual(hit("TEL02-450-1234 / FAX02-450-1235"), ["phone 02-●●●-1234", "phone 02-●●●-1235"])
+    assert.deepEqual(hit("H.P010-2345-6789"), ["phone 010-●●●●-6789"])
+    assert.deepEqual(hit("(+82)10-2345-6789"), ["phone (+82)10-●●●●-6789"])
+    assert.deepEqual(hit("010ㆍ2345ㆍ6789"), ["phone 010ㆍ●●●●ㆍ6789"])
+    for (const s of ["HOTEL02-450-1234", "PHP010-2345-6789", "KTEL02-450-1234"]) assert.deepEqual(hit(s), [], s)
+  })
+  it("밑줄에 닿은 번호 (기입란·첨부 이름)", () => {
+    assert.deepEqual(hit("연락처: ____010-5678-9123____"), ["phone 010-●●●●-9123"])
+    assert.deepEqual(hit("주민등록번호: ____850315-2002390____"), ["rrn 850315-●●●●●●●"])
+    assert.deepEqual(hit("붙임 1. 동의서_홍길동_010-6789-1234.pdf"), ["phone 010-●●●●-1234"])
+    assert.deepEqual(hit("전자우편: __gildong.hong@example.kr__"), ["email g●●●●●●●●●●●@example.kr"])
+    assert.deepEqual(hit("메일 gd_hong@example.kr"), ["email g●●●●●●@example.kr"])
+  })
+  it("엑셀에서 앞 0 이 빠진 주민등록번호·휴대전화: 열 머리가 말할 때만", () => {
+    const md = (h1: string, h2: string): string => `| 성명 | ${h1} | ${h2} |\n| --- | --- | --- |\n| 김영희 | 101013234567 | 1023456789 |\n| 이서준 | 1013123456 | 1123456789 |`
+    assert.equal(masked(md("주민등록번호", "휴대전화")), md("주민등록번호", "휴대전화").replace("101013234567", "10101●●●●●●●").replace("1013123456", "101●●●●●●●").replace("1023456789", "10●●●●6789").replace("1123456789", "11●●●●6789"))
+    assert.equal(masked(md("접수액", "집행액")), md("접수액", "집행액"))
+  })
+  it("이름표 없는 같은 모양은 그대로", () => {
+    for (const s of ["구간 1234 - 5678 - 9012 - 3456", "123 - 45 - 56040", "11 - 24 - 654321 - 01", "02-4501299", "과목 010 45678912",
+      "입금 기간 2026-01-15 - 2026-01-20", "문서작성(0212340201_20v1)", "IMG_01023456789_1.jpg", "자료_110234567890_v2"]) assert.deepEqual(hit(s), [], s)
+  })
+})

@@ -83,6 +83,9 @@ export const ALL_REDACT_RULES: readonly RedactRule[] = [...DEFAULT_REDACT_RULES,
 const DASHES = new Set([0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212, 0xfe58, 0xfe63, 0xff0d, 0x2500, 0x2501, 0x3161, 0x30fc])
 const SPACES = new Set([0x00a0, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x3000])
 
+// 가운뎃점 모양 — 한글 자판의 아래아(ㆍ)와 일본어·유니코드 가운뎃점. 전화 구분자로 쓴다(010ㆍ2345ㆍ6789)
+const DOTS = new Set([0x318d, 0x30fb, 0x2027, 0xff65, 0x22c5])
+
 /** 탐지용 그림자 문자열 — 모든 치환이 UTF-16 1단위 → 1단위라 오프셋이 원문과 같다 */
 export function normalizeForDetect(text: string): string {
   // 바꿀 글자가 없으면 글자마다 문자열을 잇지 않는다(가리기 재검사가 33MB 구역 글을 통째로 넘긴다). 바꿀 글자가 있으면 바뀌지 않은 구간은 통째로 잇는다
@@ -96,6 +99,7 @@ export function normalizeForDetect(text: string): string {
     if (c >= 0xff01 && c <= 0xff5e) r = c - 0xfee0 // 전각 ASCII(！~～) → 반각
     if (DASHES.has(c)) r = 0x2d
     else if (SPACES.has(c)) r = 0x20
+    else if (DOTS.has(c)) r = 0xb7
     if (r === c) continue
     out += text.slice(from, i) + String.fromCharCode(r)
     from = i + 1
@@ -136,6 +140,11 @@ function assertMaskChar(maskChar: string): void {
 }
 
 const NO_CTX: ReadonlySet<Ctx> = new Set()
+
+/** 구분자 없는 번호가 밑줄로 영숫자와 이어졌나 ("0212340201_20v1" 같은 코드의 마디) */
+const codeJoined = (norm: string, start: number, end: number): boolean =>
+  (norm[end] === "_" || norm[start - 1] === "_") && /^[0-9A-Za-z]+$/.test(norm.slice(start, end))
+    && (/^_+[0-9A-Za-z]/.test(norm.slice(end, end + 12)) || /[0-9A-Za-z]_+$/.test(norm.slice(Math.max(0, start - 12), start)))
 
 /** 나열 구분자 — 앞 값과 이 값 사이가 이것뿐이면 같은 라벨 아래 목록이다 ("계좌 110-…, 110-…") */
 const LIST_SEP_RE = /^\s{0,2}(?:[,;/·、]|및|또는)?\s{0,2}$/
@@ -213,7 +222,7 @@ function detect(
             return best
           },
         }
-        if ((v.needs && !ctx().has(v.needs)) || (v.ok && !v.ok(x))) { retry(); continue }
+        if ((v.needs && !ctx().has(v.needs)) || (v.ok && !v.ok(x)) || (codeJoined(norm, start, end) && !ctx().has(rule as Ctx))) { retry(); continue }
         const masked = maskMatch(text.slice(start, end), norm, start, x, v, maskChar)
         if (!withModel) {
           occupied.push({ start, end, ctx, rule })
