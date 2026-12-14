@@ -42,7 +42,7 @@ import {
 import { decodeSST } from "./sst.js"
 import { extractSheetCells, BIFF8_COLS, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
-import { dateKindOfFmt, dateSerialToIso, digitPattern, fillDigits, type DateKind } from "../xlsx/parser.js"
+import { dateKindOfFmt, dateSerialToIso, digitFormat, type DateKind, type DigitFormat } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -96,8 +96,8 @@ interface GlobalsResult {
   encrypted: boolean
   /** XF 인덱스(ixfe) → 날짜 서식 종류 (날짜 아닌 xf는 미포함) */
   dateXfs: Map<number, DateKind>
-  /** XF 인덱스(ixfe) → 0 채움 숫자 서식 모양 (xlsx digitPattern) */
-  digitXfs: Map<number, string>
+  /** XF 인덱스(ixfe) → 0 채움 숫자 서식 (xlsx digitFormat) */
+  digitXfs: Map<number, DigitFormat>
   /** DATE1904 레코드 — 1904 날짜 체계 */
   date1904: boolean
   /** Globals 서브스트림이 끝난 records 인덱스 */
@@ -173,11 +173,11 @@ function processGlobals(records: BiffRecord[]): GlobalsResult {
 
   // XF 인덱스별 날짜·0 채움 서식 판정 (내장 + 커스텀 Format)
   const dateXfs = new Map<number, DateKind>()
-  const digitXfs = new Map<number, string>()
+  const digitXfs = new Map<number, DigitFormat>()
   for (let k = 0; k < xfFmtIds.length; k++) {
     const kind = dateKindOfFmt(xfFmtIds[k], customFormats)
     if (kind) dateXfs.set(k, kind)
-    const digits = digitPattern(customFormats.get(xfFmtIds[k]) ?? "")
+    const digits = digitFormat(customFormats.get(xfFmtIds[k]) ?? "")
     if (digits) digitXfs.set(k, digits)
   }
 
@@ -320,8 +320,7 @@ export function parseXlsDocumentSync(
           const iso = dateSerialToIso(n, globals.date1904, kind)
           if (iso) return iso
         }
-        const digits = globals.digitXfs.get(ixfe)
-        return (digits && fillDigits(String(n), digits)) ?? n
+        return globals.digitXfs.get(ixfe)?.(String(n)) ?? n
       }
     : undefined
 
