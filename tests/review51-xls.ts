@@ -59,9 +59,31 @@ function boundSheet(name: string, pos: number): Buffer {
   return rec(0x0085, Buffer.concat([d, Buffer.from(name, "utf16le")]))
 }
 
-/** 시트마다 셀 레코드 목록 → XLS 파일 바이트 (Globals: BOF·BoundSheet8·EOF, 시트: BOF·레코드·EOF) */
-export function makeXls(sheets: Array<{ name: string; records: Buffer[] }>): ArrayBuffer {
-  const head = bof(0x0005)
+/** NUMBER(0x0203): ixfe 서식의 숫자 칸 */
+export function number(row: number, col: number, value: number, ixfe = 0): Buffer {
+  const d = Buffer.alloc(14)
+  d.writeUInt16LE(row, 0)
+  d.writeUInt16LE(col, 2)
+  d.writeUInt16LE(ixfe, 4)
+  d.writeDoubleLE(value, 6)
+  return rec(0x0203, d)
+}
+/** 사용자 숫자 서식 목록 → FORMAT(0x041E)·XF(0x00E0) 레코드. XF 0 은 일반, XF k 는 codes[k-1] */
+export function formats(codes: string[]): Buffer[] {
+  const format = codes.map((code, k) => {
+    const d = Buffer.alloc(5)
+    d.writeUInt16LE(164 + k, 0)
+    d.writeUInt16LE(code.length, 2)
+    d[4] = 1
+    return rec(0x041e, Buffer.concat([d, Buffer.from(code, "utf16le")]))
+  })
+  const xf = [0, ...codes.map((_, k) => 164 + k)].map(ifmt => { const d = Buffer.alloc(20); d.writeUInt16LE(ifmt, 2); return rec(0x00e0, d) })
+  return [...format, ...xf]
+}
+
+/** 시트마다 셀 레코드 목록 → XLS 파일 바이트 (Globals: BOF·globals·BoundSheet8·EOF, 시트: BOF·레코드·EOF) */
+export function makeXls(sheets: Array<{ name: string; records: Buffer[] }>, globals: Buffer[] = []): ArrayBuffer {
+  const head = Buffer.concat([bof(0x0005), ...globals])
   const bodies = sheets.map(s => Buffer.concat([bof(0x0010), ...s.records, EOF]))
   let pos = head.length + sheets.reduce((n, s) => n + boundSheet(s.name, 0).length, 0) + EOF.length
   const bounds = sheets.map((s, i) => { const b = boundSheet(s.name, pos); pos += bodies[i].length; return b })

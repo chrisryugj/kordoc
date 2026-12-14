@@ -68,8 +68,9 @@ function unbold(s: string): string {
 export function toPlainMarkdown(md: string): string {
   const unlinked = unlinkUrls(dropImgTags(dropImageRefs(plainScripts(md))))
   return unbold(unlinked.replace(/(?<!\\)<\/?u>/g, ""))
-    .replace(/(<br>)+(?=<\/t[dh]>)/g, "")
-    .replace(/[ \t]+$/gm, "")
+    // 묶음 머리에서만 시도한다(묶음 안 자리마다 끝까지 다시 세어 빈칸 10만 개에 19초였다)
+    .replace(/(?<!<br>)(<br>)+(?=<\/t[dh]>)/g, "")
+    .replace(/(?<![ \t])[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 }

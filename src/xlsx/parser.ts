@@ -19,6 +19,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { sheetChartBlocks, sheetPartReads, sheetShapeTexts } from "./sheet-charts.js"
 import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks } from "./sheet-links.js"
+import { decodeXstring } from "./xstring.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 
 // ─── 상수 ────────────────────────────────────────────
@@ -78,6 +79,11 @@ function getElements(parent: Element, tagName: string): Element[] {
 
 function getTextContent(el: Element): string {
   return el.textContent?.trim() ?? ""
+}
+
+/** 칸 글 → IR 글: 엑셀 이스케이프(_x000D_)를 풀고, 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122) */
+function cellText(raw: string): string {
+  return escapeLiteralTags(escapeLiteralDollar(decodeXstring(raw)))
 }
 
 function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document {
@@ -142,7 +148,7 @@ function sharedStringsFast(xml: string): string[] | null {
       return all
     })
     if (bad) return null
-    out.push(escapeLiteralTags(escapeLiteralDollar(decoded)))
+    out.push(cellText(decoded))
   }
   return out
 }
@@ -160,7 +166,7 @@ function collectRichText(root: Element): string {
     const el = child as Element
     const local = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
     if (local === "rPh") continue
-    if (local === "t") out += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? "")) // IR 규약: 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122)
+    if (local === "t") out += cellText(el.textContent ?? "")
     else stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
   }
   return out
@@ -198,9 +204,10 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
 
 /**
  * 날짜 서식 셀의 종류: "elapsed" 는 [h]:mm:ss 처럼 24시간을 넘겨 세는 경과 시간(날짜가 아니라 길이).
- * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다
+ * "time:<서식>" 은 날짜 없이 시각만 든 서식(h:mm·h:mm:ss AM/PM·h"시" mm"분" 등): 엑셀 화면처럼 그 서식대로 시각을 낸다.
+ * "weekday:<서식>" 은 한국어 요일만 든 서식(aaa "월"·aaaa "월요일")
  */
-export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}`
+export type DateKind = "date" | "datetime" | "elapsed" | `time:${string}` | `weekday:${string}`
 
 /** ECMA-376 내장 날짜 numFmtId (14~17: 날짜, 18~22·45·47: 시각 포함, 46: 경과 시간 [h]:mm:ss).
  *  27~36·50~58 은 동아시아 판 내장 서식(로캘마다 모양이 다르다, §18.8.30) — 한국어판 표를 따른다: 32·33 은 시각
@@ -220,12 +227,13 @@ const BUILTIN_DATE_FMT: ReadonlyMap<number, DateKind> = new Map<number, DateKind
  * 따옴표 리터럴·[조건/색상]·\이스케이프를 제거한 뒤 y/m/d/h가 있으면 날짜,
  * 그중 h/s가 있으면 시간 포함(datetime)으로 분류. 날짜 아니면 null.
  * [h]·[mm]·[ss] 는 24시간을 넘겨 세는 경과 시간이라 elapsed — 대괄호를 지우기 전에 본다.
+ * aaa·aaaa 만 있으면 요일(근무표에서 날짜 칸을 한 번 더 참조해 "월" 로 보인다). 종전엔 날짜로 보지 않아 일련번호 46370 이 나왔다.
  * y·d 없이 h/s 만 있으면 시각만 든 서식이라 "time:<서식>"(종전엔 datetime 이라 "1899-12-31T09:30:00" 처럼 기준일이 붙었다).
  */
 export function classifyDateFormat(code: string): DateKind | null {
   if (/\[(?:h+|m+|s+)\]/i.test(code.replace(/"[^"]*"/g, "").replace(/\\./g, ""))) return "elapsed"
   const stripped = code.replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "")
-  if (!/[ymdh]/i.test(stripped)) return null
+  if (!/[ymdh]/i.test(stripped)) return /a{3}/i.test(stripped) ? `weekday:${code}` : null
   if (!/[hs]/i.test(stripped)) return "date"
   // AM/PM·A/P 의 a·p·m 은 서식 글자가 아니다
   return /[yd]/i.test(stripped.replace(/AM\/PM|A\/P/gi, "")) ? "datetime" : `time:${code}`
@@ -311,6 +319,12 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
     const ss = total % 60
     return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`
   }
+  if (kind.startsWith("weekday:")) {
+    // 엑셀 요일은 시리얼을 7로 나눈 나머지(1 = 일요일)
+    const day = "토일월화수목금"[Math.floor(serial + (date1904 ? 1462 : 0)) % 7]
+    return kind.slice(8).split(";")[0].replace(/"([^"]*)"|\\(.)|\[[^\]]*\]|[_*].|a{3,4}/gi,
+      (m, quoted?: string, escaped?: string) => quoted ?? escaped ?? (/^a/i.test(m) ? day + (m.length > 3 ? "요일" : "") : "")).trim()
+  }
   // 1900 체계 시리얼 60 은 엑셀이 있다고 치는 1900-02-29 다(엑셀 화면도 그렇게 보인다). Date 로는 만들 수 없어 글로 짓는다.
   // 종전엔 59 와 같은 1900-02-28 로 나왔다(XLS·XLSX 공통)
   if (!date1904 && serial >= 60) {
@@ -333,18 +347,19 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
  * 따옴표·역슬래시로 적은 글자)만 든 한 구역 서식만. 엑셀에 01023456789 를 치면 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면
  * 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음). 따옴표·이스케이프 밖 점은 소수점이다(0.000 서식의 1234).
  */
-export function digitPattern(code: string): string | null {
+export function digitPattern(code: string, hash = false): string | null {
   if (!code || code.includes(";")) return null
+  const literal = (s: string) => s.replace(/0/g, "\u0000").replace(/#/g, "\u0001") // 글자로 적은 0·# 은 자리가 아니다
   let out = ""
   let zeros = 0
   for (let i = 0; i < code.length; i++) {
     const c = code[i]
-    if (c === "0") { out += "0"; zeros++ }
-    else if (c === "\\" && i + 1 < code.length) out += code[++i] === "0" ? "\u0000" : code[i]
+    if (c === "0" || (hash && c === "#")) { out += c; zeros++ }
+    else if (c === "\\" && i + 1 < code.length) out += literal(code[++i])
     else if (c === '"') {
       const end = code.indexOf('"', i + 1)
       if (end < 0) return null
-      out += code.slice(i + 1, end).replace(/0/g, "\u0000")
+      out += literal(code.slice(i + 1, end))
       i = end
     } else if ("- ()/".includes(c)) out += c
     else return null
@@ -355,15 +370,31 @@ export function digitPattern(code: string): string | null {
 /** 정수 값을 0 채움 모양에 채운다. 자리보다 길거나 정수가 아니면 null */
 export function fillDigits(raw: string, pattern: string): string | null {
   if (!/^\d+$/.test(raw)) return null
-  const slots = (pattern.match(/0/g) ?? []).length
+  const slots = (pattern.match(/[0#]/g) ?? []).length
   if (raw.length > slots) return null
-  const digits = raw.padStart(slots, "0")
-  let k = 0
-  return pattern.replace(/0/g, () => digits[k++]).replace(/\u0000/g, "0")
+  let k = raw.length - slots
+  return pattern.replace(/[0#]/g, c => raw[k++] ?? (c === "0" ? "0" : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#")
+}
+
+/**
+ * 엑셀 "전화번호" 기본 서식 "[<=9999999]###-####;(0##) ###-####" 처럼 값의 크기로 두 구역을 고르는 서식까지 값 → 칸 글(못 채우면 null).
+ * 이 서식은 # 자리가 있다: 숫자가 모자라면 자리를 비우고, 그래서 줄표로 시작하게 되는 짧은 값은 음수로 읽히니 원시값으로 둔다
+ */
+export type DigitFormat = (raw: string) => string | null
+export function digitFormat(code: string): DigitFormat | null {
+  const two = /^\[<(=?)(\d+)\]([^;]+);([^;]+)$/.exec(code)
+  const low = digitPattern(two ? two[3] : code, !!two), high = two && digitPattern(two[4], true)
+  if (!low || (two && !high)) return null
+  if (!two || !high) return raw => fillDigits(raw, low)
+  const limit = Number(two[2]) + (two[1] ? 1 : 0)
+  return raw => {
+    const text = fillDigits(raw, Number(raw) < limit ? low : high)?.trim()
+    return text && !/^[-/]/.test(text) ? text : null
+  }
 }
 
 /** styles.xml → cellXfs 인덱스별 날짜 서식 종류 (날짜 아닌 xf는 미포함). digitXfs 를 주면 0 채움 숫자 서식도 채운다 */
-function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, string>, percentXfs?: Map<number, number>): Map<number, DateKind> {
+function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, DigitFormat>, percentXfs?: Map<number, PercentDigits>): Map<number, DateKind> {
   const doc = parseXml(xml, warnings, "xl/styles.xml")
   const customFormats = new Map<number, string>()
   for (const el of getElements(doc.documentElement, "numFmt")) {
@@ -380,32 +411,44 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
     if (isNaN(fmtId)) continue
     const kind = dateKindOfFmt(fmtId, customFormats)
     if (kind) dateXfs.set(i, kind)
-    const digits = digitXfs && customFormats.has(fmtId) ? digitPattern(customFormats.get(fmtId)!) : null
+    const digits = digitXfs && customFormats.has(fmtId) ? digitFormat(customFormats.get(fmtId)!) : null
     if (digits) digitXfs!.set(i, digits)
     const pct = percentXfs ? percentDecimals(fmtId, customFormats) : null
-    if (pct !== null) percentXfs!.set(i, pct)
+    if (pct) percentXfs!.set(i, pct)
   }
   return dateXfs
 }
 
+/** 백분율 서식의 소수 자리: max 까지 반올림하고, min 을 넘는 끝 0 은 뺀다("0.##%" 은 0~2) */
+export interface PercentDigits { min: number; max: number }
+
 /** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
-function percentDecimals(fmtId: number, custom: Map<number, string>): number | null {
-  if (fmtId === 9) return 0
-  if (fmtId === 10) return 2
+function percentDecimals(fmtId: number, custom: Map<number, string>): PercentDigits | null {
+  if (fmtId === 9) return { min: 0, max: 0 }
+  if (fmtId === 10) return { min: 2, max: 2 }
   const code = custom.get(fmtId)
   if (!code) return null
   // 첫 구역(양수)만, 따옴표 글·역슬래시 글자는 빼고 본다
   const first = code.split(";")[0].replace(/"[^"]*"|\\./g, "")
   if (!first.includes("%") || /[yYmMdDhHsS]/.test(first)) return null
-  const m = /\.(0+)/.exec(first)
-  return m ? m[1].length : 0
+  const digits = (/\.([0#?]+)/.exec(first)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
+  return { min: digits.lastIndexOf("0") + 1, max: digits.length }
 }
 
-/** 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null */
-export function percentText(raw: string, decimals: number): string | null {
+/**
+ * 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null.
+ * 엑셀은 15자리 십진 값을 반올림한다. 이진 값을 곱해 toFixed 하면 0.285 가 28.499… 라 "28%"(화면 29%)가 됐다: 0.00% 서식의 끝자리 5 는 절반 가까이 틀렸다
+ */
+export function percentText(raw: string, { min, max }: PercentDigits): string | null {
   const n = Number(raw.trim())
   if (!raw.trim() || !Number.isFinite(n)) return null
-  return `${(n * 100).toFixed(decimals)}%`
+  const [mantissa, exp] = Math.abs(n).toExponential(14).split("e")
+  const digits = BigInt(mantissa.replace(".", "")), shift = Number(exp) - 14 + 2 + max
+  const scaled = shift >= 0 ? digits * 10n ** BigInt(shift) : (digits + 5n * 10n ** BigInt(-shift - 1)) / 10n ** BigInt(-shift)
+  const text = scaled.toString().padStart(max + 1, "0"), point = text.length - max
+  let end = text.length
+  while (end > point + min && text[end - 1] === "0") end--
+  return `${n < 0 ? "-" : ""}${text.slice(0, point)}${end > point ? "." + text.slice(point, end) : ""}%`
 }
 
 // ─── 시트 목록 파싱 ─────────────────────────────────────
@@ -496,8 +539,8 @@ function parseWorksheet(
   date1904: boolean,
   warnings?: ParseWarning[],
   part?: string,
-  digitXfs?: Map<number, string>,
-  percentXfs?: Map<number, number>,
+  digitXfs?: Map<number, DigitFormat>,
+  percentXfs?: Map<number, PercentDigits>,
 ): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number } {
   const rows = new Map<number, string[]>()
   let maxCol = -1
@@ -537,6 +580,9 @@ function parseWorksheet(
             value = sharedStrings[idx] ?? ""
           } else if (type === "b") {
             value = raw === "1" ? "TRUE" : "FALSE"
+          } else if (type === "str") {
+            // 수식 결과 글도 공유 문자열·XLS 와 같은 글이다(종전엔 원문 그대로라 "$10 ~ $20" 이 수식으로 읽혔다)
+            value = cellText(raw)
           } else {
             value = raw
             if (type === null || type === "n") {
@@ -552,8 +598,7 @@ function parseWorksheet(
                 // 백분율 서식은 화면처럼 (원시 소수 0.25 가 나갔다)
                 value = percentText(raw, percentXfs.get(parseInt(sAttr, 10))!) ?? value
               } else if (sAttr !== null && digitXfs?.size) {
-                const pattern = digitXfs.get(parseInt(sAttr, 10))
-                const filled = pattern ? fillDigits(value, pattern) : null
+                const filled = digitXfs.get(parseInt(sAttr, 10))?.(value)
                 if (filled) value = filled
               }
             }
@@ -566,10 +611,10 @@ function parseWorksheet(
           }
         }
 
-        // 수식이 있고 값이 없으면 수식 표시
-        if (!value && fElements.length > 0) {
-          value = `=${getTextContent(fElements[0])}`
-        }
+        // 계산한 적 없는 수식만 수식으로 보인다. t="str" 의 빈 값은 =IF(B3="","",…) 가 낸 빈칸이다(종전엔 빈칸 자리에 수식 글이 나갔다).
+        // 공유 수식은 둘째 칸부터 <f/> 에 글이 없다("=" 하나만 나갔다)
+        const formula = !value && type !== "str" && fElements.length > 0 ? getTextContent(fElements[0]) : ""
+        if (formula) value = `=${cellText(formula)}`
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
         let row = rows.get(pos.row)
@@ -635,8 +680,8 @@ export async function parseXlsxDocument(
 
   // 2.5 스타일 로드 — 날짜 서식 xf 판정 (실패 시 날짜 변환만 생략)
   let dateXfs = new Map<number, DateKind>()
-  const digitXfs = new Map<number, string>()
-  const percentXfs = new Map<number, number>()
+  const digitXfs = new Map<number, DigitFormat>()
+  const percentXfs = new Map<number, PercentDigits>()
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {

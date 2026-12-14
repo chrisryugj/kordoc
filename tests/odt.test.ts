@@ -262,7 +262,7 @@ describe("ODT", () => {
     const html = new MarkdownIt().render(parsed.markdown)
     assert.match(html, /<ol start="3">[\s\S]*<ul>[\s\S]*<ol start="8">\s*<li>가장 안쪽<\/li>/)
     assert.match(html, /<li>\s*<h2>일곱째 제목<\/h2>\s*<\/li>/)
-    const chunkHtml = new MarkdownIt().render(blocksToChunks(parsed.blocks)[0]?.text ?? "")
+    const chunkHtml = new MarkdownIt().render(blocksToChunks(parsed.blocks).find(c => c.text.includes("가장 안쪽"))?.text ?? "")
     assert.match(chunkHtml, /<ol start="8">\s*<li>가장 안쪽<\/li>/)
   })
 

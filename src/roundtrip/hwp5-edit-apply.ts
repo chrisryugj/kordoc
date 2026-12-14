@@ -9,7 +9,7 @@ import { textUnitStyled, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_
 import { stageCellLines } from "./hwp5-cell-lines.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
-import { alignUnits, normForMatch, sanitizeText, parseGfmTable, escapeGfm, summarize, isInlineColumnTable, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { alignUnits, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, oneCellChunk, EMPHASIS_NOTE } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
@@ -467,14 +467,7 @@ function patchTextChunk5(
 ): number {
   if (table.rows === 1 && table.cols === 1 && !isInlineColumnTable(table)) {
     // builder 1x1 경로 재현 (라인별 장식 포함, 유닛 분할 시 트림됨)
-    const content = sanitizeText(table.cells[0][0].text)
-    const replicaLines = content.split(/\n/).map(line => {
-      const t = line.trim()
-      if (!t) return ""
-      if (/^\d+\.\s/.test(t)) return `**${escapeGfm(t)}**`
-      return escapeGfm(t)
-    }).filter(Boolean)
-    if (replicaLines.join("\n") !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
+    if (oneCellLines(table) !== orig.lines.join("\n")) return skip("표 좌표 재현 불일치 — 매핑 신뢰 불가")
     if (extractCellTokens(orig.raw) !== extractCellTokens(edited.raw)) return skip("셀 내 이미지 변경은 미지원")
     // 번호 줄의 장식 굵게(builder 표시)는 떼고 나머지 강조 표지만 서식으로 (HWPX patchTextChunkTable 과 같다)
     const chunk = oneCellChunk(orig.lines, edited.lines)
