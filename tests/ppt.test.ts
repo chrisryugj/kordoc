@@ -90,6 +90,8 @@ interface Slide {
   hidden?: boolean
   /** 슬라이드 꼬리표 그릇(SlideProgTagsContainer)에 담을 레코드 */
   tags?: Buffer
+  /** 슬라이드 레코드에 그림(Drawing)을 넣지 않는다: 슬라이드 목록 글만 남는다 */
+  noDrawing?: boolean
 }
 
 interface Built { doc: Buffer; user: Buffer; pictures?: Buffer }
@@ -145,7 +147,7 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const slideRec = (s: Slide, i: number) => {
     const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
-    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), drawing(s.shapes), ...(s.tags ? [s.tags] : [])])
+    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), ...(s.noDrawing ? [] : [drawing(s.shapes)]), ...(s.tags ? [s.tags] : [])])
   }
   const notesRec = (i: number) => box(0x03f0, [
     rec(0x03f1, u32(slideIds[i], 0), 1),
@@ -823,5 +825,16 @@ describe("PPT 글 링크 상한", () => {
     assert.equal(r.blocks.length, 1)
     assert.equal(r.blocks[0].text, `[${"나".repeat(len)}](https://a.example/)`)
     assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
+  })
+
+  it("글상자에 글 atom 이 다시 오면 앞 글의 링크 범위를 새 글에 걸지 않는다(첨자·메타 글자 양식과 같다)", async () => {
+    const after = [interactive(1), textRange(0, 2), chars("새 글"), interactive(2), textRange(2, 3)]
+    const r = await md([{ shapes: [shape({ text: [OTHER, "옛 글"], after })] }], undefined, { hyperlinks })
+    assert.equal(r.markdown.trim(), "새 [글](https://b.example/)")
+  })
+
+  it("슬라이드 그림을 못 읽어 슬라이드 목록 글만 낼 때도 링크를 낸다", async () => {
+    const r = await md([{ shapes: [], noDrawing: true, outline: [[BODY, "참고 사이트", undefined, [interactive(1), textRange(3, 6)]]] }], undefined, { hyperlinks })
+    assert.ok(r.markdown.includes("참고 [사이트](https://a.example/)"), r.markdown)
   })
 })

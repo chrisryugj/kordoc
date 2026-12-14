@@ -677,7 +677,10 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
       last.collect.take(rec)
       if (last.collect.links.length) last.links = last.collect.links
     } else if ((rec.type === RT_TEXT_CHARS_ATOM || rec.type === RT_TEXT_BYTES_ATOM) && cur.outline.length) {
-      cur.outline[cur.outline.length - 1].text = atomText(ctx, rec)
+      const last = cur.outline[cur.outline.length - 1]
+      last.text = atomText(ctx, rec)
+      // 글 범위는 바로 앞 글 atom 의 글자를 센다: 새 글이 오면 앞 글의 링크는 버린다
+      last.links = last.collect = undefined
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
       cur.outline[cur.outline.length - 1].styleRec = rec
     } else if (META_ATOMS.has(rec.type) && cur.outline.length) {
@@ -806,7 +809,8 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let fopt: PptRecord | undefined
   let metas: PptRecord[] = []
   let links: TextLink[] | undefined
-  const collect = ctx.hyperlinks?.size ? linkCollector(ctx) : undefined
+  const newCollector = () => (ctx.hyperlinks?.size ? linkCollector(ctx) : undefined)
+  let collect = newCollector()
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
@@ -833,13 +837,15 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
           textType = ctx.stream.readUInt32LE(t.start)
         } else if (t.type === RT_TEXT_CHARS_ATOM || t.type === RT_TEXT_BYTES_ATOM) {
           text = atomText(ctx, t)
+          // 글 범위는 바로 앞 글 atom 의 글자를 센다: 새 글이 오면 앞 글의 링크는 버린다(양식·메타 글자와 같다)
           styleRec = undefined
           metas = []
+          collect = newCollector()
         } else if (t.type === RT_STYLE_TEXT_PROP_ATOM && text !== undefined && !fromOutline) {
           styleRec = t
         } else if (META_ATOMS.has(t.type) && text !== undefined && !fromOutline) {
           metas.push(t)
-        } else if ((t.type === RT_INTERACTIVE_INFO || t.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && collect && !fromOutline) {
+        } else if ((t.type === RT_INTERACTIVE_INFO || t.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && collect && text !== undefined && !fromOutline) {
           collect.take(t)
         }
       }
@@ -1054,7 +1060,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (drawing) shapes = drawingTexts(ctx, drawing, entry.outline, page)
     else {
       // 슬라이드 레코드나 그림을 못 읽으면 슬라이드 목록의 개체 틀 글만이라도
-      shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}) }))
+      shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}), ...(o.links ? { links: o.links } : {}) }))
       warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 ${entry.outline.some(o => o.text.trim()) ? "개체 틀 글만 냈습니다" : "글을 내지 못했습니다"}` })
     }
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
