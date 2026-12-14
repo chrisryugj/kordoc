@@ -363,7 +363,7 @@ export function fillDigits(raw: string, pattern: string): string | null {
 }
 
 /** styles.xml → cellXfs 인덱스별 날짜 서식 종류 (날짜 아닌 xf는 미포함). digitXfs 를 주면 0 채움 숫자 서식도 채운다 */
-function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, string>, percentXfs?: Map<number, number>): Map<number, DateKind> {
+function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, string>, percentXfs?: Map<number, PercentDigits>): Map<number, DateKind> {
   const doc = parseXml(xml, warnings, "xl/styles.xml")
   const customFormats = new Map<number, string>()
   for (const el of getElements(doc.documentElement, "numFmt")) {
@@ -383,29 +383,41 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
     const digits = digitXfs && customFormats.has(fmtId) ? digitPattern(customFormats.get(fmtId)!) : null
     if (digits) digitXfs!.set(i, digits)
     const pct = percentXfs ? percentDecimals(fmtId, customFormats) : null
-    if (pct !== null) percentXfs!.set(i, pct)
+    if (pct) percentXfs!.set(i, pct)
   }
   return dateXfs
 }
 
+/** 백분율 서식의 소수 자리: max 까지 반올림하고, min 을 넘는 끝 0 은 뺀다("0.##%" 은 0~2) */
+export interface PercentDigits { min: number; max: number }
+
 /** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
-function percentDecimals(fmtId: number, custom: Map<number, string>): number | null {
-  if (fmtId === 9) return 0
-  if (fmtId === 10) return 2
+function percentDecimals(fmtId: number, custom: Map<number, string>): PercentDigits | null {
+  if (fmtId === 9) return { min: 0, max: 0 }
+  if (fmtId === 10) return { min: 2, max: 2 }
   const code = custom.get(fmtId)
   if (!code) return null
   // 첫 구역(양수)만, 따옴표 글·역슬래시 글자는 빼고 본다
   const first = code.split(";")[0].replace(/"[^"]*"|\\./g, "")
   if (!first.includes("%") || /[yYmMdDhHsS]/.test(first)) return null
-  const m = /\.(0+)/.exec(first)
-  return m ? m[1].length : 0
+  const digits = (/\.([0#?]+)/.exec(first)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
+  return { min: digits.lastIndexOf("0") + 1, max: digits.length }
 }
 
-/** 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null */
-export function percentText(raw: string, decimals: number): string | null {
+/**
+ * 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null.
+ * 엑셀은 15자리 십진 값을 반올림한다. 이진 값을 곱해 toFixed 하면 0.285 가 28.499… 라 "28%"(화면 29%)가 됐다: 0.00% 서식의 끝자리 5 는 절반 가까이 틀렸다
+ */
+export function percentText(raw: string, { min, max }: PercentDigits): string | null {
   const n = Number(raw.trim())
   if (!raw.trim() || !Number.isFinite(n)) return null
-  return `${(n * 100).toFixed(decimals)}%`
+  const [mantissa, exp] = Math.abs(n).toExponential(14).split("e")
+  const digits = BigInt(mantissa.replace(".", "")), shift = Number(exp) - 14 + 2 + max
+  const scaled = shift >= 0 ? digits * 10n ** BigInt(shift) : (digits + 5n * 10n ** BigInt(-shift - 1)) / 10n ** BigInt(-shift)
+  const text = scaled.toString().padStart(max + 1, "0"), point = text.length - max
+  let end = text.length
+  while (end > point + min && text[end - 1] === "0") end--
+  return `${n < 0 ? "-" : ""}${text.slice(0, point)}${end > point ? "." + text.slice(point, end) : ""}%`
 }
 
 // ─── 시트 목록 파싱 ─────────────────────────────────────
@@ -497,7 +509,7 @@ function parseWorksheet(
   warnings?: ParseWarning[],
   part?: string,
   digitXfs?: Map<number, string>,
-  percentXfs?: Map<number, number>,
+  percentXfs?: Map<number, PercentDigits>,
 ): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number } {
   const rows = new Map<number, string[]>()
   let maxCol = -1
@@ -636,7 +648,7 @@ export async function parseXlsxDocument(
   // 2.5 스타일 로드 — 날짜 서식 xf 판정 (실패 시 날짜 변환만 생략)
   let dateXfs = new Map<number, DateKind>()
   const digitXfs = new Map<number, string>()
-  const percentXfs = new Map<number, number>()
+  const percentXfs = new Map<number, PercentDigits>()
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {

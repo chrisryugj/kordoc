@@ -2,6 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
+import { percentText } from "../src/xlsx/parser.js"
 import type { ParseOptions } from "../src/types.js"
 import { inlineCell, makeXlsx } from "./review46-ooxml.js"
 
@@ -22,4 +23,24 @@ test("XLSX: 결과가 빈 글인 수식 칸은 빈칸이고, 계산한 적 없�
     + `<row r="4">${inlineCell("A4", "하천")}<c r="B4"><f t="shared" si="0"/></c></row>`
   // D2·D3 는 값을 저장하지 않는 프로그램이 쓴 꼴(<v></v> 이거나 <v> 없음, t 없음)
   assert.deepEqual((await cells(rows)).slice(1), [["도로", "끝", "", "=SUM(E1:E9)"], ["공원", "", "", "=SUM(F1:F9)"], ["하천", "", "", ""]])
+})
+
+test("XLSX 백분율 옵션: 엑셀처럼 십진 값으로 반올림하고 0.##% 의 소수 자리를 낸다", async () => {
+  const codes = ["0%", "0.00%", "0.##%", "0.0#%", "0.0%;[Red]\\-0.0%"]
+  const values: Array<[number, number, string]> = [
+    [1, 0.285, "29%"], [1, 0.145, "15%"], [1, 0.575, "58%"], [1, -0.285, "-29%"], [1, 12, "1200%"], [1, 0.1 + 0.2, "30%"], [1, 1e-9, "0%"],
+    [2, 0.01005, "1.01%"], [2, 0.5, "50.00%"], [3, 0.1234, "12.34%"], [3, 0.12, "12%"], [3, 0.12345, "12.35%"], [4, 0.12, "12.0%"], [4, 0.12344, "12.34%"], [5, 0.1235, "12.4%"],
+  ]
+  const rows = values.map(([s, v], i) => `<row r="${i + 1}">${inlineCell(`A${i + 1}`, "값")}<c r="B${i + 1}" s="${s}"><v>${v}</v></c></row>`).join("")
+  assert.deepEqual((await cells(rows, codes, { xlsxPercent: true })).map(r => r[1]), values.map(v => v[2]))
+})
+
+test("percentText: 끝자리 5 는 늘 올린다(0.5%~99.5%, 0.005%~99.995% 전부)", () => {
+  const bad: string[] = []
+  for (let k = 5; k < 1000; k += 10) if (percentText(String(k / 1000), { min: 0, max: 0 }) !== `${(k + 5) / 10}%`) bad.push(String(k / 1000))
+  for (let k = 5; k < 100000; k += 10) {
+    const up = String((k + 5) / 10).padStart(3, "0")
+    if (percentText(String(k / 100000), { min: 2, max: 2 }) !== `${up.slice(0, -2)}.${up.slice(-2)}%`) bad.push(String(k / 100000))
+  }
+  assert.deepEqual(bad, [])
 })
