@@ -16,6 +16,7 @@
  * 개체 틀이 아닌 글상자도 제 글 종류의 양식을 따른다(본문 종류 글상자는 PowerPoint 도 본문 양식의 글머리를 그린다).
  * 자동 번호: PP9 확장의 StyleTextProp9Atom(글상자는 도형 꼬리표 "___PPT9", 개체 틀 글은 문서 꼬리표의 OutlineTextProps9Container).
  * 그 항목은 글자 run 의 fontStyle.pp9rt 묶음 순서로 문단에 붙고, fBulletHasAutoNumber 가 선 글머리 문단을 번호 목록(체계·시작 번호)으로 낸다.
+ * 쪽 번호·날짜·바닥글: 개체 틀은 PlaceholderAtom 이나 RoundTripHFPlaceholder12Atom 으로 알아보고, 글 속 자리("*")는 쪽 번호면 슬라이드 번호, 그 밖은 빈 글.
  * 첨자: 글자 run 의 position(기준선 위치, 양수 위·음수 아래) → <sup>·<sub> (scriptTags 로 끈다).
  * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
@@ -39,6 +40,7 @@ import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
   RT_STYLE_TEXT_PROP9_ATOM, RT_OUTLINE_TEXT_PROPS9, RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM, RT_CSTRING, RT_LIST, RT_PROG_TAGS, RT_PROG_BINARY_TAG, RT_BINARY_TAG_DATA_BLOB,
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
+  RT_DOCUMENT_ATOM, RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM, RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
@@ -63,8 +65,13 @@ const TX_TITLE = 0, TX_BODY = 1, TX_NOTES = 2, TX_OTHER = 4, TX_CENTER_BODY = 5,
 const PT_MASTER_NOTES_BODY = 0x06, PT_NOTES_BODY = 0x0c
 const SKIP_PLACEHOLDERS = new Set([0x05, 0x07, 0x08, 0x09, 0x0a, 0x0b])
 
-/** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom) */
-interface OutlineText { textType: number; text: string; styles?: ParaStyle[] }
+/** 글 안 "*" 한 글자를 바꿔 그리는 자리의 레코드: 날짜·머리글·바닥글과 쪽 번호 ([MS-PPT] 의 …MCAtom, 첫 4바이트가 글자 위치) */
+const META_ATOMS = new Set([RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM])
+/** 그 자리를 글에 표시해 두는 글자(유니코드 비문자라 원문에 없다). 양식 run 의 글자 수가 어긋나지 않게 한 글자를 한 글자로 바꾼다 */
+const META_BLANK = "\ufdd0", META_SLIDE_NUMBER = "\ufdd1"
+
+/** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom·메타 글자 atom) */
+interface OutlineText { textType: number; text: string; styles?: ParaStyle[]; metas?: PptRecord[] }
 
 interface SlideEntry {
   persistId: number
@@ -125,11 +132,22 @@ function atomText(ctx: Ctx, rec: PptRecord): string {
   return rec.type === RT_TEXT_CHARS_ATOM ? data.subarray(0, data.length & ~1).toString("utf16le") : data.toString("latin1")
 }
 
+/** 메타 글자 레코드가 가리키는 "*" 를 자리 표시 글자로 */
+function markMetas(ctx: Ctx, text: string, metas: PptRecord[] | undefined): string {
+  if (!metas?.length) return text
+  const out = text.split("")
+  for (const rec of metas) {
+    const at = rec.end - rec.start >= 4 ? ctx.stream.readUInt32LE(rec.start) : out.length
+    if (out[at] === "*") out[at] = rec.type === RT_SLIDE_NUMBER_MC_ATOM ? META_SLIDE_NUMBER : META_BLANK
+  }
+  return out.join("")
+}
+
 /** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백. IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub>.
- *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다 */
-function paragraphs(text: string, styles?: ParaStyle[]): Para[] {
+ *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다. 쪽 번호 자리는 slideNumber 로 */
+function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: string): Para[] {
   const out: Para[] = []
-  const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/\u0000/g, "").replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
+  const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/[\u0000\ufdd0]/g, "").replace(/\ufdd1/g, slideNumber).replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
   text.split("\r").forEach((line, i) => {
     const style = styles?.[i]
     let joined = ""
@@ -393,15 +411,17 @@ function inheritedBullet(textType: number, lvl: number, styles: InheritedStyles)
 }
 
 /** 도형 글 → 블록 (PPTX walkShapes 의 p:sp 와 같은 꼴) */
-function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: InheritedStyles): void {
+function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: InheritedStyles, slideNumber: string): void {
+  // 쪽 번호·날짜 자리뿐인 글상자는 개체 틀 표지가 없어도 내용이 아니다 (종전엔 슬라이드마다 "*" 문단이 나왔다)
+  if (/[\ufdd0\ufdd1]/.test(shape.text) && !/[^\ufdd0\ufdd1\u0000\s]/.test(shape.text)) return
   const t = shape.textType
   if (t === TX_TITLE || t === TX_CENTER_TITLE) {
-    const text = paragraphs(shape.text, shape.styles).map(p => p.text).join(" ")
+    const text = paragraphs(shape.text, shape.styles, slideNumber).map(p => p.text).join(" ")
     if (text) out.push({ type: "heading", level: t === TX_CENTER_TITLE ? 1 : 2, text, pageNumber: page })
     return
   }
   const body = t === TX_BODY || t === TX_HALF_BODY || t === TX_QUARTER_BODY
-  const paras = paragraphs(shape.text, shape.styles)
+  const paras = paragraphs(shape.text, shape.styles, slideNumber)
   for (const p of paras) {
     if (p.bullet !== undefined) continue
     const inherited = inheritedBullet(t, p.lvl, styles)
@@ -518,8 +538,11 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
       const last = cur.outline[cur.outline.length - 1]
       last.styles = paraStyles(ctx, rec, last.text, props9.get(`${cur.slideId}:${cur.outline.length - 1}`))
+    } else if (META_ATOMS.has(rec.type) && cur.outline.length) {
+      (cur.outline[cur.outline.length - 1].metas ??= []).push(rec)
     }
   }
+  for (const s of slides) for (const o of s.outline) o.text = markMetas(ctx, o.text, o.metas)
   return slides
 }
 
@@ -577,6 +600,7 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let prop9: PptRecord | undefined
   let fromOutline = false
   let wordArt: string | undefined
+  let metas: PptRecord[] = []
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
@@ -586,6 +610,9 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
       const kids = children(ctx.stream, rec, ctx.budget)
       const ph = kids.find(r => r.type === RT_PLACEHOLDER_ATOM)
       if (ph && ph.end - ph.start >= 5) placement = ctx.stream[ph.start + 4]
+      // PowerPoint 2007 이후판은 날짜·쪽 번호·바닥글 개체 틀을 PlaceholderAtom 대신 이 표지로 적는다
+      const hf = kids.find(r => r.type === RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM)
+      if (placement === undefined && hf && hf.end > hf.start) placement = ctx.stream[hf.start]
       // 글상자의 자동 번호:도형 꼬리표 "___PPT9" 의 StyleTextProp9Atom
       const tags = kids.find(r => r.type === RT_PROG_TAGS)
       const blob = tags ? pp9Blob(ctx, tags) : undefined
@@ -601,8 +628,11 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
         } else if (t.type === RT_TEXT_CHARS_ATOM || t.type === RT_TEXT_BYTES_ATOM) {
           text = atomText(ctx, t)
           styleRec = undefined
+          metas = []
         } else if (t.type === RT_STYLE_TEXT_PROP_ATOM && text !== undefined && !fromOutline) {
           styleRec = t
+        } else if (META_ATOMS.has(t.type) && text !== undefined && !fromOutline) {
+          metas.push(t)
         }
       }
     }
@@ -616,6 +646,7 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   }
   if (text === undefined) return null
   if (styleRec && !fromOutline) styles = paraStyles(ctx, styleRec, text, prop9)
+  text = markMetas(ctx, text, metas)
   return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}) }
 }
 
@@ -656,9 +687,9 @@ function masterStyles(ctx: Ctx, masterId: number | undefined, masters: Map<numbe
 
 // ─── 노트 ──────────────────────────────────────────────
 
-/** 노트 목록(instance 2) → 슬라이드 번호(slideId) → 노트 본문 개체 틀 문단 */
-function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number, number>): Map<number, Para[]> {
-  const out = new Map<number, Para[]>()
+/** 노트 목록(instance 2) → 슬라이드 번호(slideId) → 노트 본문 개체 틀 글 */
+function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number, number>): Map<number, ShapeText[]> {
+  const out = new Map<number, ShapeText[]>()
   if (!list) return out
   const seen = new Set<number>()
   for (const rec of children(ctx.stream, list, ctx.budget)) {
@@ -676,12 +707,12 @@ function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number
     if (!atom || atom.end - atom.start < 4 || !drawing) continue
     const slideId = ctx.stream.readUInt32LE(atom.start)
     if (!slideId || out.has(slideId)) continue
-    const paras: Para[] = []
+    const texts: ShapeText[] = []
     for (const s of drawingTexts(ctx, drawing, [], 0)) {
       if ("pib" in s) continue
-      if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) paras.push(...paragraphs(s.text))
+      if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) texts.push(s)
     }
-    if (paras.length) out.set(slideId, paras)
+    if (texts.some(s => s.text.trim())) out.set(slideId, texts)
   }
   return out
 }
@@ -735,6 +766,10 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   // 그림: QR(qrCodes)은 images:false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, PPTX 와 같음)
   const pictures = pictureStore(stream, doc, streamOf("Pictures"), ctx.budget, options?.images !== false || options?.qrCodes === true)
 
+  // 첫 슬라이드 번호(DocumentAtom.firstSlideNumber): 글 속 쪽 번호 자리에만 쓴다(pageNumber 는 늘 1부터)
+  const docAtom = children(stream, doc, ctx.budget).find(r => r.type === RT_DOCUMENT_ATOM)
+  const firstNumber = docAtom && docAtom.end - docAtom.start >= 34 ? stream.readUInt16LE(docAtom.start + 32) : 1
+
   // 4~5. 슬라이드마다 도형 글 + 노트
   const blocks: IRBlock[] = []
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -743,6 +778,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
     const entry = slides[i]
+    const slideNumber = String(firstNumber + i)
     const offset = persist.get(entry.persistId)
     const firstPage = offset === undefined ? undefined : readSlides.get(offset)
     if (firstPage !== undefined) {
@@ -771,10 +807,10 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
       if ("pib" in s) {
         const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
         if (image) blocks.push(image)
-      } else pushShape(s, page, blocks, inherited)
+      } else pushShape(s, page, blocks, inherited, slideNumber)
     }
-    const body = notes.get(entry.slideId)
-    if (body) {
+    const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, undefined, slideNumber))
+    if (body.length) {
       const text = notesBody(body)
       blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(text) ? `발표자 노트:\n\n${text}` : `발표자 노트: ${text}`, quote: true, preserveWhitespace: true, pageNumber: page })
     }

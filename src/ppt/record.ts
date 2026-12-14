@@ -11,6 +11,7 @@
 // ─── 레코드 종류 ([MS-PPT] 2.13.24) ─────────────────────
 
 export const RT_DOCUMENT = 0x03e8
+export const RT_DOCUMENT_ATOM = 0x03e9
 export const RT_SLIDE = 0x03ee
 export const RT_NOTES = 0x03f0
 export const RT_NOTES_ATOM = 0x03f1
@@ -21,6 +22,7 @@ export const RT_MAIN_MASTER = 0x03f8
 export const RT_SLIDE_SHOW_SLIDE_INFO_ATOM = 0x03f9
 export const RT_LIST = 0x07d0
 export const RT_DRAWING = 0x040c
+export const RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM = 0x0420
 export const RT_PLACEHOLDER_ATOM = 0x0bc3
 export const RT_OUTLINE_TEXT_REF_ATOM = 0x0f9e
 export const RT_TEXT_HEADER_ATOM = 0x0f9f
@@ -32,6 +34,12 @@ export const RT_STYLE_TEXT_PROP9_ATOM = 0x0fac
 export const RT_OUTLINE_TEXT_PROPS9 = 0x0fae
 export const RT_OUTLINE_TEXT_PROPS_HEADER9_ATOM = 0x0faf
 export const RT_CSTRING = 0x0fba
+export const RT_SLIDE_NUMBER_MC_ATOM = 0x0fd8
+export const RT_DATE_TIME_MC_ATOM = 0x0ff7
+export const RT_GENERIC_DATE_MC_ATOM = 0x0ff8
+export const RT_HEADER_MC_ATOM = 0x0ff9
+export const RT_FOOTER_MC_ATOM = 0x0ffa
+export const RT_RTF_DATE_TIME_MC_ATOM = 0x1015
 export const RT_SLIDE_LIST_WITH_TEXT = 0x0ff0
 export const RT_USER_EDIT_ATOM = 0x0ff5
 export const RT_CURRENT_USER_ATOM = 0x0ff6

@@ -2,7 +2,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { cat, cf, deck, fopt, OTHER, outlineRef, pf, shape, style, text, textBox, TITLE, u16, u32, utf16 } from "./review65-ppt-build.js"
+import { cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
 
 async function read(file: ArrayBuffer, options?: Parameters<typeof parse>[1]) {
   const r = await parse(file, options)
@@ -50,5 +50,33 @@ describe("PPT 위·아래첨자 (TextCFException.position)", () => {
   it("문단 run 이 글을 다 덮지 못한 양식은 글자 run 을 믿지 않고 평문", async () => {
     const r = await read(deck([{ shapes: [textBox("면적 100m2", style(pf(3), cf(9, raised(30))))] }]))
     assert.equal(r.markdown, "면적 100m2")
+  })
+})
+
+/** 쪽 번호·날짜·바닥글 자리: 글 안 그 위치의 "*" 한 글자를 바꿔 그린다 */
+const slideNumber = (position: number) => rec(0x0fd8, u32(position))
+const dateTime = (position: number) => rec(0x0ff7, u32(position, 0))
+const footer = (position: number) => rec(0x0ffa, u32(position))
+/** RoundTripHFPlaceholder12Atom: PowerPoint 2007 이후판의 날짜·쪽 번호·바닥글 개체 틀 표지 */
+const footerPlaceholder = (id: number) => rec(0x0420, u8(id))
+
+describe("PPT 쪽 번호·날짜·바닥글 자리", () => {
+  it("RoundTripHFPlaceholder12Atom 이 든 날짜·바닥글·쪽 번호 도형은 버리고, 쪽 번호만 든 글상자도 버린다", async () => {
+    const hf = (id: number, s: string, ...after: Buffer[]) => shape({ data: [footerPlaceholder(id)], box: text(OTHER, s, ...after) })
+    const slide = (s: string) => ({ shapes: [textBox(s), hf(0x07, "2026-12-14"), hf(0x09, "홍보담당관"), hf(0x08, "*", slideNumber(0)), textBox(" *", slideNumber(1)), textBox("*", dateTime(0))] })
+    const r = await read(deck([slide("첫 장"), slide("둘째 장")]))
+    assert.equal(r.markdown, "첫 장\n\n둘째 장")
+  })
+
+  it("글 속 쪽 번호 자리는 슬라이드 번호(문서의 첫 번호부터), 날짜·바닥글 자리는 빈 글. 그냥 쓴 별표와 첨자 자리는 그대로", async () => {
+    const s = "노선개편 * 쪽 10m2 (*)* 끝*"
+    const runs = style(pf(s.length + 1), cf(s.indexOf("2")), cf(1, raised(30)), cf(s.length - s.indexOf("2")))
+    const slide = {
+      shapes: [shape({ box: outlineRef(0) }), textBox(s, runs, slideNumber(5), dateTime(s.indexOf("*)")), footer(s.indexOf("* 끝")))],
+      list: text(TITLE, "제목 *", slideNumber(3)),
+      notes: [shape({ data: [placeholder(0x0c)], box: text(NOTES, "노트 *", slideNumber(3)) })],
+    }
+    const r = await read(deck([{ shapes: [textBox("표지")] }, slide], { firstSlideNumber: 4 }))
+    assert.equal(r.markdown, "표지\n\n\n## 제목 5\n\n노선개편 5 쪽 10m<sup>2</sup> () 끝\\*\n\n> 발표자 노트: 노트 5")
   })
 })
