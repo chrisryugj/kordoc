@@ -37,7 +37,9 @@ const isPlainHead = (text: string): boolean =>
 /**
  * 표를 위에서부터 한 행씩 넣으면 칸마다 머리 글을 낸다 (행 수에 비례).
  * - 머리 행: 제목 행(글이 한 칸에만 있고 머리 낱말이 아님)을 건너뛴 첫 행, 그 아래에서는 칸의 반 넘게 머리 낱말인 행
- * - 번호 종류 이름만 적힌 칸은 머리 행이 아니어도 그 열의 머리가 된다
+ * - 이름·번호 종류를 말하는 머리 아래에 머리 낱말이 아닌 글이 있으면 자료 행이다: "홍길동 | 국민은행 | 일시" 도 칸의 반 넘게 머리 낱말로
+ *   끝나 새 머리 행으로 보였고, 그 뒤 행의 이름·계좌가 열 머리를 잃고 남았다
+ * - 번호 종류 이름만 적힌 칸은 머리 행이 아니어도 그 열의 머리가 된다 (이름 열에 낀 "대표전화" 는 빼고)
  * - 두 줄 머리에서 아래 줄이 종류를 말하지 않으면("계좌" 아래 "번호") 윗줄 글과 잇는다
  * - 열 머리가 종류를 말하지 않으면 같은 행 왼쪽에서 가장 가까운 머리 칸(위에서 세로로 병합해 내려온 칸 포함)의 번호 종류를 쓴다
  *   ("계좌번호 | 국민은행 | 홍길동 | 110…")
@@ -47,6 +49,7 @@ export function headingTracker(): (row: readonly GridCell[]) => Array<string | u
   /** 열 번호 → 머리 글과, 그 글이 종류를 말하는지(말하지 않으면 왼쪽 머리 칸을 찾는다) */
   const heads: string[] = []
   const known: boolean[] = []
+  const named: boolean[] = [] // 이름·번호 종류를 말하는 머리인가
   let started = false
   let prevHeadRow = false
   let carried: Array<{ col: number; left: number; text: string }> = [] // 세로 병합으로 아래 행까지 내려오는 머리 칸
@@ -71,16 +74,19 @@ export function headingTracker(): (row: readonly GridCell[]) => Array<string | u
     const width = row.reduce((n, c) => Math.max(n, c.col + c.span), 0)
     const heading = started
       ? filled.length > 1 && plain.filter(Boolean).length * 2 > filled.length && !texts.some((t) => VALUE_RE.test(t))
+        && !row.some((c, i) => named[c.col] && texts[i].trim() !== "" && (!plain[i] || /율$/.test(texts[i]))) // 이름도 "율" 로 끝난다(하율)
       : filled.length > 1 || (filled.length === 1 && (width === 1 || row.some((c, i) => ids[i] || (plain[i] && c.span === 1))))
     for (let i = 0; i < row.length; i++) {
       const t = texts[i]
       if (started && !ids[i] && !(heading && t.trim())) continue
       if (!heading && !ids[i]) continue
       for (let c = row[i].col; c < row[i].col + Math.min(row[i].span, 1000); c++) {
+        if (!heading && named[c] && NAME_HEADER_RE.test(heads[c])) continue
         const above = started && prevHeadRow ? heads[c] : undefined
         const join = above && !NAME_HEADER_RE.test(t) && labelsIn(t).size === 0 && labelsIn(above).size > 0 && (/번호$/.test(t) || !plain[i])
         heads[c] = join ? `${above} ${t}` : t
         known[c] = join || plain[i] || labelsIn(t).size > 0
+        named[c] = NAME_HEADER_RE.test(heads[c]) || isIdHead(heads[c])
       }
     }
     if (heading) started = true
