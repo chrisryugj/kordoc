@@ -4,7 +4,7 @@ import { z } from "zod"
 import { mkdir, stat, realpath } from "fs/promises"
 import { readInputFile } from "../shared/input-file.js"
 import { extname, dirname } from "path"
-import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, hwpToHwpx, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
+import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, type FillInput, type FillValue } from "../form/match.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError } from "../utils.js"
@@ -81,9 +81,17 @@ export function registerFormTools(mcp: McpServer): void {
   )
 
   /** 매칭 실패가 있으면 다음 행동 안내 — "매칭 실패"만 받은 에이전트가 칸을 비우거나 체크리스트로 미루지 않게 */
-  const unmatchedHint = (unmatched: string[]): string => unmatched.length === 0 ? ""
-    : "\n매칭 실패 항목은 비워 두지 말고 채우세요: parse_form 으로 서식의 칸 이름을 확인해 그 이름 그대로 다시 fill_form 하거나, "
+  const unmatchedHint = (unmatched: string[], warned: boolean): string => unmatched.length === 0 ? ""
+    : `\n매칭 실패 항목은 비워 두지 말고 채우세요: ${warned ? "아래 ⚠️ 에 이유가 적힌 항목은 그 이유대로 고치고, 나머지는 " : ""}parse_form 으로 서식의 칸 이름을 확인해 그 이름 그대로 다시 fill_form 하거나, `
       + "parse_document(keep_layout_tables: true) 마크다운의 해당 칸에 값을 써서 patch_document 로 넣으세요."
+
+  /**
+   * 채우기 경고(값이 덮인 키·덮지 않아 넣지 못한 칸·변환에서 빠진 내용)를 CLI fill 처럼 알린다. 종전엔 버려서, "성 명"(신청인)과
+   * "성명"(대리인)이 같은 키로 합쳐져 신청인 칸에 대리인 이름이 들어가도 정상 완료로 답했다.
+   * 경고에는 덮지 않은 칸의 글이 30자까지 실린다(form/keep.ts): mask_values 면 그 글을 가린다
+   */
+  const fillWarnLines = (warnings: string[], mask: boolean): string =>
+    warnings.map(w => `\n⚠️ ${mask ? w.replace(/(?<=[ (])글 ".*"(?=\)는 )/s, "글 [가림]") : w}`).join("")
 
   // ─── 도구: fill_form ───────────────────────────────
 
@@ -153,9 +161,13 @@ export function registerFormTools(mcp: McpServer): void {
           else if (format === "hwp") { const o = detectOle2Format(buffer); if (o !== "unknown") format = o }
           // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채운다 — 누름틀·표 칸이 그대로 옮겨진다
           const fromHwp = format === "hwp"
+          let convertWarnings: string[] = []
           if (fromHwp) {
             try {
-              const hwpx = await hwpToHwpx(new Uint8Array(buffer))
+              const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
+              const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer))
+              const hwpx = conv.data
+              convertWarnings = conv.warnings.map(w => w.message)
               buffer = hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
             } catch (err) {
               return {
@@ -175,6 +187,7 @@ export function registerFormTools(mcp: McpServer): void {
           const hwpxResult = require_unique
             ? await fillWithUniqueGuard(inputs, (vals, blocked) => fillHwpx(buffer, vals, blocked))
             : { ...(await fillHwpx(buffer, inputs)), rejected: [] as string[] }
+          const warnings = [...convertWarnings, ...hwpxResult.warnings ?? []]
           // 마스킹 verify — 채운 결과를 재파싱해 값이 실제 문서에 있는지만 확인 (값 미노출)
           let verifyLine: string | null = null
           if (mask_values && hwpxResult.filled.length > 0) {
@@ -194,8 +207,9 @@ export function registerFormTools(mcp: McpServer): void {
             hwpxResult.rejected.length > 0 ? `모호 라벨 거부(2곳+ 매칭): ${hwpxResult.rejected.join(", ")}` : null,
             hwpxResult.unmatched.length > 0 ? `매칭 실패: ${hwpxResult.unmatched.join(", ")}` : null,
             verifyLine,
-          ].filter(Boolean).join(" | ") + unmatchedHint(hwpxResult.unmatched)
+          ].filter(Boolean).join(" | ") + unmatchedHint(hwpxResult.unmatched, warnings.length > 0)
 
+          const warnLines = fillWarnLines(warnings, mask_values)
           const filledList = hwpxResult.filled
             .map(f => `  - ${f.label}: ${mask_values ? `[${[...f.value].length}자]` : f.value}`).join("\n")
 
@@ -203,12 +217,12 @@ export function registerFormTools(mcp: McpServer): void {
             await mkdir(dirname(outPath), { recursive: true })
             await writeOutputFile(outPath, Buffer.from(hwpxResult.buffer))
             return {
-              content: [{ type: "text", text: `[${summary}]\n\n채워진 필드:\n${filledList}\n\nHWPX 파일 저장 (원본 서식 유지): ${outPath}` }],
+              content: [{ type: "text", text: `[${summary}]${warnLines}\n\n채워진 필드:\n${filledList}\n\nHWPX 파일 저장 (원본 서식 유지): ${outPath}` }],
             }
           }
 
           return {
-            content: [{ type: "text", text: `[${summary}]\n\n채워진 필드:\n${filledList}\n\n⚠️ output_path를 지정하면 원본 서식이 유지된 HWPX 파일로 저장됩니다.` }],
+            content: [{ type: "text", text: `[${summary}]${warnLines}\n\n채워진 필드:\n${filledList}\n\n⚠️ output_path를 지정하면 원본 서식이 유지된 HWPX 파일로 저장됩니다.` }],
           }
         }
 
@@ -245,7 +259,9 @@ export function registerFormTools(mcp: McpServer): void {
           fillResult.rejected.length > 0 ? `모호 라벨 거부(2곳+ 매칭): ${fillResult.rejected.join(", ")}` : null,
           fillResult.unmatched.length > 0 ? `매칭 실패: ${fillResult.unmatched.join(", ")}` : null,
           formInfo.fields.length > 0 ? `서식 필드: ${formInfo.fields.length}개 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)` : null,
-        ].filter(Boolean).join(" | ") + unmatchedHint(fillResult.unmatched)
+        ].filter(Boolean).join(" | ") + unmatchedHint(fillResult.unmatched, !!fillResult.warnings?.length)
+
+        const warnLines = fillWarnLines(fillResult.warnings ?? [], mask_values)
 
         if (output_format === "hwpx") {
           const hwpxBuffer = await markdownToHwpx(markdown)
@@ -253,11 +269,11 @@ export function registerFormTools(mcp: McpServer): void {
             await mkdir(dirname(outPath), { recursive: true })
             await writeOutputFile(outPath, Buffer.from(hwpxBuffer))
             return {
-              content: [{ type: "text", text: `[${summary}]\n\nHWPX 파일 저장: ${outPath}` }],
+              content: [{ type: "text", text: `[${summary}]${warnLines}\n\nHWPX 파일 저장: ${outPath}` }],
             }
           }
           return {
-            content: [{ type: "text", text: capResponseText(`[${summary}]\n\n⚠️ output_path를 지정하면 HWPX 파일로 저장됩니다. 미리보기:\n\n${previewMd}`) }],
+            content: [{ type: "text", text: capResponseText(`[${summary}]${warnLines}\n\n⚠️ output_path를 지정하면 HWPX 파일로 저장됩니다. 미리보기:\n\n${previewMd}`) }],
           }
         }
 
@@ -266,11 +282,11 @@ export function registerFormTools(mcp: McpServer): void {
           await mkdir(dirname(outPath), { recursive: true })
           await writeOutputFile(outPath, markdown, "utf-8")
           return {
-            content: [{ type: "text", text: capResponseText(`[${summary}]\n\n마크다운 파일 저장: ${outPath}\n\n${previewMd}`) }],
+            content: [{ type: "text", text: capResponseText(`[${summary}]${warnLines}\n\n마크다운 파일 저장: ${outPath}\n\n${previewMd}`) }],
           }
         }
         return {
-          content: [{ type: "text", text: capResponseText(`[${summary}]\n\n${previewMd}`) }],
+          content: [{ type: "text", text: capResponseText(`[${summary}]${warnLines}\n\n${previewMd}`) }],
         }
       } catch (err) {
         return {

@@ -150,6 +150,7 @@ const filled = await fillForm(readFileSync("application.hwpx"), {
 }, "hwpx-preserve")
 writeFileSync("application_filled.hwpx", Buffer.from(filled.output as ArrayBuffer))
 // filled.fill.filled → filled fields, filled.fill.unmatched → keys that failed to match
+// filled.fill.warnings → keys whose value was overwritten ("성 명" and "성명" are the same key) and fields left unfilled, with the reason; only when there are any
 ```
 
 - Array values fill the occurrences of the same label in order. Sub-label cells next to a row header (`상호 또는 법인명칭` or `성 명` beside `신청인` or `대표자`)
@@ -575,7 +576,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
 | `compare_documents` | compare two documents (cross-format) |
 | `parse_form` | form fields as JSON |
-| `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths) |
+| `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |
 | `convert_to_hwpx` | HWP → HWPX — HWP 5.x keeps its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts), HWP 3.x carries text and tables only. Needs `output_path` when a same-name .hwpx already exists |
 | `extract_profile` | table format profile JSON from a reference HWPX — reuse via `generate_document`'s `profile_path` |
