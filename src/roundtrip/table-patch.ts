@@ -12,7 +12,7 @@ import type { BorderVariants } from "./border-variants.js"
 import type { IRCell, IRTable, PatchSkip } from "../types.js"
 import {
   buildParagraphSplices, buildRangeSplices, paraTText,
-  type SectionScan, type ScanTable, type SpliceEdit,
+  type SectionScan, type ScanCell, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
   normForMatch, noScriptTags, sanitizeText, escapeGfm, unescapeGfm, summarize,
@@ -426,6 +426,20 @@ export function matchesOutsideNested(irCell: IRCell, scanJoined: string): boolea
   return normForMatch(scanJoined) === flat && (flat !== "" || blocks.some(b => b.type === "table"))
 }
 
+/** 칸에서 스캔 문단 글 합산(빈 문단 빼고) */
+export function scanCellText(cell: ScanCell): string {
+  return cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
+}
+
+/** 평탄화한 칸 글이 스캔 문단 글과 같은가. 첨자 태그·각주 표기·이미지 토큰은 원문 hp:t 에 없는 파서 표기라 떼고 맞댄다 */
+export function cellTextMatchesScan(irCell: IRCell, scanJoined: string): boolean {
+  // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
+  const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
+  return normForMatch(scanJoined) === normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))
+}
+
+export const CELL_COMPLEX_SKIP = "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가"
+
 /**
  * 격자 좌표 (gridR, gridC)의 셀에 새 텍스트 라인들을 적용.
  * 라인 ↔ 셀 내 비어있지 않은 문단 순서 매핑 (filler-hwpx 치환 전략).
@@ -472,15 +486,12 @@ export function applyCellEdit(
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)
   const irCell = table.cells[gridR]?.[gridC]
-  const scanJoined = cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
-  // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
-  const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
-  // IR 글의 첨자 태그는 파서 표기(원문 hp:t 엔 없다)라 떼고 맞댄다
-  if (irCell && normForMatch(scanJoined) !== normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))) {
+  const scanJoined = scanCellText(cell)
+  if (irCell && !cellTextMatchesScan(irCell, scanJoined)) {
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
       if (!matchesOutsideNested(irCell, scanJoined)) {
-        return skip("셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
+        return skip(CELL_COMPLEX_SKIP)
       }
     }
   }
