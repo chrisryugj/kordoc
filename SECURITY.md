@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 4.21.x  | Yes |
-| < 4.21  | No — upgrade to the latest 4.21.x |
+| 4.25.x  | Yes |
+| < 4.25  | No: upgrade to the latest 4.25.x |
 
 ## Reporting a Vulnerability
 

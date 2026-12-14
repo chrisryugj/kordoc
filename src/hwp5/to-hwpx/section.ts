@@ -10,6 +10,7 @@ import { Cur, type RecNode, el, attrs, escText, color, bit, bits, pick, readPara
 import { XML_DECL, NS, GRADATIONS } from "./header.js"
 import { controlXml, listGroups, subListAttrs, type ConvertContext } from "./controls.js"
 import { fieldEndXml } from "./fields.js"
+import { unfoldHancomPua } from "../record.js"
 
 export const TAG = {
   PARA_HEADER: 0x42, PARA_TEXT: 0x43, PARA_CHAR_SHAPE: 0x44, PARA_LINE_SEG: 0x45, PARA_RANGE_TAG: 0x46, CTRL_HEADER: 0x47,
@@ -201,7 +202,11 @@ function tokenize(text: Buffer, ctrls: RecNode[], ctx: ConvertContext, cuts: Set
     if (mk) { flush(); for (const m of mk) toks.push(markTok(i, m, ctx)) }
     if (c >= 32) {
       if (!buf) bufPos = i
-      buf += String.fromCharCode(c)
+      // 접힌 한컴 기호(U+A12B 등)는 한글 HWPX 저장본처럼 본디 코드(U+F012B "(인)")로, 짝 없는 서로게이트 반쪽은 한글처럼 □ 로(appendParaText
+      // 와 같다). 그대로 옮기면 서명란이 "ꄫ" 로 보이고 도장이 "(인)" 자리를 찾지 못했다
+      const other = c >= 0xd800 && c <= 0xdbff ? i + 1 : c >= 0xdc00 && c <= 0xdfff ? i - 1 : -1
+      const paired = other >= 0 && other < n && (text.readUInt16LE(other * 2) & 0xfc00) === (c & 0xfc00 ^ 0x400)
+      buf += (c & 0xf800) === 0xd800 && !paired ? "\u25a1" : unfoldHancomPua(c)
       i++
       continue
     }

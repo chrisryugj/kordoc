@@ -19,6 +19,8 @@ export interface LevelDef {
   restart?: boolean
   /** w:lvlRestart 값이 0 인 수준은 상위 수준이 나와도 번호를 잇는다 */
   continueAcrossHigherLevels?: boolean
+  /** w:isLgl: 이 수준의 라벨은 상위 번호까지 모두 아라비아 숫자("I. 총칙" 아래 "1.1 목적", ECMA-376 17.9.4) */
+  legal?: boolean
 }
 
 /** w:numFmt → 번호 글꼴 (모르는 형식은 아라비아 숫자) */
@@ -144,7 +146,7 @@ export class ListCounter {
     if (!lv || lv.numFmt === "none") return ""
     return lv.lvlText.replace(/%([1-9])/g, (_m, d: string) => {
       const k = Number(d) - 1
-      return format(c[k] ?? levels.get(k)?.start ?? 1, levels.get(k)?.numFmt ?? "decimal")
+      return format(c[k] ?? levels.get(k)?.start ?? 1, lv.legal ? "decimal" : levels.get(k)?.numFmt ?? "decimal")
     }).trim()
   }
 }

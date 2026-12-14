@@ -13,6 +13,8 @@ import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
+import { leadsWithDate } from "../shared/numbering.js"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
 
@@ -40,9 +42,26 @@ interface InlineDocCtx {
   mathSeq: number
   /** 첨자 <sup>·<sub> 를 첨자 run 으로 (generateRuns 가 kordocScript 표시를 달고 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾼다) */
   scripts: boolean
+  /** 글 속 그림 참조 → <hp:pic> (바이트를 받은 그림만, 아니면 null 로 대체 글). maxW = withPicWidth 로 좁힌 폭 */
+  pic?: (url: string, maxW?: number) => string | null
+  picW?: number
 }
 
 let inlineDoc: InlineDocCtx | null = null
+
+/** 글 속 그림 방출 창구를 연다 (generator 가 ImageRegistry 를 만든 뒤) */
+export function setInlinePics(pic: InlineDocCtx["pic"]): void {
+  if (inlineDoc) inlineDoc.pic = pic
+}
+
+/** fn 안에서 만드는 글 속 그림의 폭 상한 (표 칸 안쪽 폭) */
+export function withPicWidth<T>(w: number, fn: () => T): T {
+  const d = inlineDoc
+  if (!d) return fn()
+  const prev = d.picW
+  d.picW = w
+  try { return fn() } finally { d.picW = prev }
+}
 
 /** 문서 단위 인라인 채널 시작 — 각주 정의 주입 + 필드/각주/수식 카운터 리셋 */
 export function beginInlineDoc(footnotes: Map<string, string>, inlineMath = false, scripts = false): void {
@@ -209,12 +228,26 @@ function captionText(inner: string): string {
   return unescapeHtml(inner.replace(/<br\s*\/?>/gi, " ").replace(/<[^<>]*>/g, "")).replace(/\s+/g, " ").trim()
 }
 
+/** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
+const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
+
+/** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
+ * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
+function frontMatterEnd(lines: string[]): number {
+  if (!/^---\s*$/.test(lines[0])) return 0
+  for (let k = 1; k < lines.length; k++) {
+    if (/^(?:---|\.\.\.)\s*$/.test(lines[k])) return k > 1 ? k + 1 : 0
+    if (!(k === 1 ? /^\w[\w-]*:(?:\s|$)/ : /^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s)/).test(lines[k])) return 0
+  }
+  return 0
+}
+
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이
   // 줄 끝에서 매치 실패해 전멸한다 (chart-3: ```chart 원문이 본문으로 인쇄되는 광역 결함)
   const lines = md.replace(/\r\n?/g, "\n").split("\n")
   const blocks: MdBlock[] = []
-  let i = 0
+  let i = frontMatterEnd(lines)
   // 리스트 들여쓰기 스택 — depth별 물리 들여쓰기(칸 수)를 보관. 리스트 run이 끊기면 초기화 (v4.0.5)
   const listStack: number[] = []
   // 붙임 블록 안인지 — 붙임 머리부터 빈 줄까지 (리스트 재해석 중지 구간)
@@ -401,9 +434,9 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // 형제로 붕괴하는 것 방지, 2칸 그리드 입력의 depth는 종전과 동일 (v4.0.5)
     const listLine = line.replace(/^[\t ]+/, ws => ws.replace(/\t/g, "  "))
     const listHead = listLine.match(/^(\s*)([-*+]|\d+[.)]) (.+)$/)
-    // 날짜 줄("2026. 10. 20."·"2026. 10."·자리표시 "2026. ○. ○.")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 아웃라인이
-    // "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄)
-    const dateLine = !!listHead && /^(?:19|20)\d{2}\.$/.test(listHead[2]) && /^(?:\d{1,2}|○{1,2})\.(?=\s|$|[(（~∼])/.test(listHead[3])
+    // 연도로 시작하는 줄("2026. 10. 20."·"2026. ○. ○."·"2026. 하반기 채용")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 연도가
+    // 부호로 빠지고, 아웃라인이 "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄). 월·일 줄("12. 31.(목)까지")도 같다
+    const dateLine = !!listHead && (/^(?:19|20)\d{2}\.$/.test(listHead[2]) || leadsWithDate(`${listHead[2]} ${listHead[3]}`))
     const listMatch = dateLine ? null : listHead
     if (listMatch) {
       // 리스트 run이 끊겼으면(직전 블록이 리스트 아님) 스택 초기화 — 빈 줄은 run 유지
@@ -426,9 +459,11 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     }
 
     // setext 제목: 글 줄 바로 다음 줄이 "===" 이면 1단계, "---" 이면 2단계 제목(CommonMark). 종전엔 "제목\n===" 를 문단 두 개로,
-    // "제목\n---" 를 문단과 가로줄로 읽었다
+    // "제목\n---" 를 문단과 가로줄로 읽었다. "---" 는 구분선으로도 쓰이므로 제목일 수 없는 줄 아래면 가로줄로 둔다: 장 제목으로 읽으면
+    // 보고서에 "Ⅰ" 장 띠, 기안문에 "1." 이 새로 생긴다
     const setext = i + 1 < lines.length ? /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[i + 1]) : null
-    if (setext) {
+    const rule = !!setext && setext[1].startsWith("---") && (NOT_TITLE_RE.test(line.trim()) || (i > 0 && !!lines[i - 1].trim() && blocks[blocks.length - 1]?.type === "paragraph"))
+    if (setext && !rule) {
       blocks.push({ type: "heading", text: line.trim(), level: setext[1][0] === "=" ? 1 : 2 })
       i += 2; continue
     }
@@ -454,6 +489,8 @@ interface InlineSpan {
   note?: string
   /** 인라인 수식 — text 는 `$` 를 벗긴 LaTeX 원문, 이 위치에 equation 개체 방출 */
   math?: boolean
+  /** 그림 개체: 이 위치에 <hp:pic> 방출 (text 는 빈 문자열) */
+  pic?: string
   /** 첨자 글 (parseInlineMarkdown scripts 옵션) */
   script?: "sup" | "sub"
 }
@@ -524,8 +561,9 @@ export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
 export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
-/** 수식 센티널 \x00mN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
+/** 수식·그림 센티널 \x00mN\x00·\x00pN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
+const PIC_SENTINEL = /(?<!\x00\d+)\x00p(\d+)\x00/
 
 /** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
 export function flattenScripts(text: string): string {
@@ -534,7 +572,7 @@ export function flattenScripts(text: string): string {
     /\p{N}/u.test(body) ? plainScripts(tag) : body)
 }
 
-export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }): InlineSpan[] {
+export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pics?: boolean }): InlineSpan[] {
   // 마크다운 백슬래시 이스케이프(\* \~ \| \< \$ 등 — kordoc 파서 escapeGfm·escapeLiteralDollar 출력 포함)를
   // 센티널로 마스킹 — 강조/링크 정규식이 이스케이프된 문자를 델리미터로 오인해
   // 소비하는 것을 차단. span 조립 후 리터럴로 복원한다.
@@ -563,8 +601,14 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }):
       return `\x00m${maths.length - 1}\x00`
     })
   }
-  // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출)
-  text = text.replace(IMAGE_RE, "$1")
+  // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출). run 을 만드는 쪽(pics)은 바이트를 받은 그림을
+  // 글자 자리의 개체로: 종전엔 "- ![현장](a.png)" 의 사진이 말없이 글 "현장" 이 됐다
+  const pics: string[] = []
+  text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
+    const url = imageRefUrl(dest.replace(/\x00(\d+)\x00/g, (_m, k: string) => literals[+k] ?? ""))
+    const xml = opts?.pics ? inlineDoc?.pic?.(url, inlineDoc.picW) : null
+    return xml ? `\x00p${pics.push(xml) - 1}\x00` : alt
+  })
   // 전처리: ~~취소선~~ → 텍스트만
   text = text.replace(/~~([^~]+)~~/g, "$1")
   // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
@@ -610,6 +654,10 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean }):
   if (maths.length > 0) {
     spans = spans.flatMap(span => !MATH_SENTINEL.test(span.text) ? [span] : span.text.split(MATH_SENTINEL).flatMap((part, k): InlineSpan[] =>
       k % 2 ? [{ ...span, text: maths[+part], math: true }] : part ? [{ ...span, text: part }] : []))
+  }
+  if (pics.length > 0) {
+    spans = spans.flatMap(span => !PIC_SENTINEL.test(span.text) ? [span] : span.text.split(PIC_SENTINEL).flatMap((part, k): InlineSpan[] =>
+      k % 2 ? [{ ...span, text: "", pic: pics[+part] }] : part ? [{ ...span, text: part }] : []))
   }
   // 센티널 → 리터럴 복원. 인라인 코드·수식 안은 CommonMark처럼 이스케이프 처리가
   // 없으므로 백슬래시까지 원문 그대로 되살린다.
@@ -736,7 +784,7 @@ function footnoteXml(note: string, mapCharId?: (id: number) => number): string {
 }
 
 export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, mapCharId?: (id: number) => number): string {
-  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts })
+  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts, pics: true })
   const mapped = (id: number) => (mapCharId ? mapCharId(id) : id)
   const out: string[] = []
   // 연속 동일 href span 묶음을 fieldBegin/fieldEnd ctrl-run으로 감싼다 (extent = anchor)
@@ -763,6 +811,10 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
       }
     }
     const charId = span.code || span.bold || span.italic ? spanToCharPrId(span) : defaultCharPr
+    if (span.pic) {
+      out.push(`<hp:run charPrIDRef="${mapped(charId)}">${span.pic}</hp:run>`)
+      continue
+    }
     if (span.math) {
       // 블록 수식과 같은 개체(treatAsChar) — 글 흐름 안 글자처럼 놓인다
       out.push(`<hp:run charPrIDRef="${mapped(charId)}">${generateEquationXml(latexLikeToEqEdit(span.text), 0, INLINE_EQ_ID_BASE + ++inlineDoc!.mathSeq)}</hp:run>`)

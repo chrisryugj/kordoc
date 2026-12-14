@@ -3,6 +3,24 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./para-model.js"
 import { docColor } from "./head-styles.js"
 
+/**
+ * 구역 본문의 컨트롤과 그 쪽. 표 칸·글상자 안 문단의 컨트롤도 낸다(쪽은 그 표가 달린 최상위 문단의 첫 줄): 보도자료는 첫 머리 표 칸에
+ * 쪽 번호 위치가 든 문서가 많아 최상위 문단만 보면 모든 쪽에 번호가 없었다. 머리말·각주 같은 컨트롤과 구역 정의(secPr 에 든 꼬리말) 안은 따로 된 이야기라
+ * 들어가지 않는다
+ */
+export function bodyControls(root: Element, paraPages: Map<Element, number[]>): Array<{ ctrl: Element; run: Element | null; page: number }> {
+  const out: Array<{ ctrl: Element; run: Element | null; page: number }> = []
+  const walk = (el: Element, run: Element | null, page: number): void => {
+    for (const c of elements(el)) {
+      const tag = ln(c)
+      if (tag === "ctrl") out.push({ ctrl: c, run, page })
+      else if (tag !== "t" && tag !== "linesegarray" && tag !== "secPr" && !isDeletedControl(c)) walk(c, tag === "run" ? c : run, page)
+    }
+  }
+  for (const p of elements(root)) if (ln(p) === "p") walk(p, null, paraPages.get(p)?.[0] ?? 0)
+  return out
+}
+
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
   geom: { ML: number; MT: number; PH: number; BODY_W: number }): PageStory[] {
@@ -10,19 +28,14 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
   const declarations: Array<{ el: Element; page: number; kind: string }> = []
   const hidden = new Map<number, Set<string>>()
-  for (const p of elements(root)) if (ln(p) === "p") {
-    const page = paraPages.get(p)?.[0] ?? 0
-    for (const run of elements(p)) if (ln(run) === "run") for (const ctrl of elements(run)) if (ln(ctrl) === "ctrl") {
-      for (const el of elements(ctrl)) {
-        if (isDeletedControl(el)) continue
-        const kind = ln(el)
-        if (kind === "header" || kind === "footer") declarations.push({ el, page, kind })
-        else if (kind === "pageHiding") {
-          const kinds = hidden.get(page) ?? new Set<string>()
-          for (const name of ["Header", "Footer", "MasterPage"]) if (num(el, `hide${name}`)) kinds.add(name)
-          hidden.set(page, kinds)
-        }
-      }
+  for (const { ctrl, page } of bodyControls(root, paraPages)) for (const el of elements(ctrl)) {
+    if (isDeletedControl(el)) continue
+    const kind = ln(el)
+    if (kind === "header" || kind === "footer") declarations.push({ el, page, kind })
+    else if (kind === "pageHiding") {
+      const kinds = hidden.get(page) ?? new Set<string>()
+      for (const name of ["Header", "Footer", "MasterPage"]) if (num(el, `hide${name}`)) kinds.add(name)
+      hidden.set(page, kinds)
     }
   }
   const parity = (type: string, n: number): boolean => type === "BOTH" || (type === "ODD" && n % 2 === 1) || (type === "EVEN" && n % 2 === 0)

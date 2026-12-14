@@ -9,7 +9,7 @@
  */
 
 import type { ExtractedCell, TextItem } from "./line-types.js"
-import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, exactGap, tightSyntheticClose } from "./text-line.js"
+import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, exactGap, tightSyntheticClose, joinTrackedDigits } from "./text-line.js"
 import { tagScripts } from "./script-items.js"
 
 /** 시도·전국 이름표 — 두 음절 배분 칸을 문서 어휘 증거 없이도 붙이는 닫힌 목록. "전 체"·"구 분" 같은 표 머리글은 원고에서 띄어 쓰기도
@@ -105,12 +105,14 @@ export function mapTextToCells(
  */
 export function splitAcrossCells(item: TextItem, cells: ExtractedCell[]): TextItem[] {
   const words = item.text.trim().split(/\s+/)
-  if (words.length < 2) return [item]
+  if (words.length < 2 && !item.gaps) return [item]
   const ih = item.h || item.fontSize
   const spanned = cells.filter(c => Math.min(item.y + ih, c.bbox.y2) - Math.max(item.y, c.bbox.y1) >= ih * 0.5 &&
     Math.min(item.x + item.w, c.bbox.x2) - Math.max(item.x, c.bbox.x1) > 1).sort((a, b) => a.bbox.x1 - b.bbox.x1)
-  if (spanned.length !== words.length) return [item]
   for (let k = 1; k < spanned.length; k++) if (spanned[k].bbox.x1 < spanned[k - 1].bbox.x2 - 1) return [item]
+  const pieces = item.gaps ? cutAtCellEdges(item, spanned) : null
+  if (pieces) return pieces
+  if (spanned.length !== words.length || words.length < 2) return [item]
   // 한 칸에 30% 넘게 겹치면 종전대로 그 칸 글이다
   const itemArea = Math.max(item.w, 1) * Math.max(ih, 1)
   if (spanned.some(c => (Math.min(item.x + item.w, c.bbox.x2) - Math.max(item.x, c.bbox.x1)) * ih / itemArea > 0.3)) return [item]
@@ -118,6 +120,51 @@ export function splitAcrossCells(item: TextItem, cells: ExtractedCell[]): TextIt
     const b = spanned[k].bbox
     return { ...item, text, x: b.x1 + 1, w: Math.max(1, b.x2 - b.x1 - 2), hasSpaceBefore: false }
   })
+}
+
+/** 칸 경계가 글자 틈에서 이만큼(글자 크기 배) 벗어나도 그 틈을 지나는 것으로 본다. 칸에 꽉 찬 오른쪽 정렬 금액은 왼 변을 1pt 남짓 넘는다
+ *  (ReportLab 55pt 칸의 "11,900,000"). 틈 양쪽 글의 가운데가 경계 양쪽에 있을 때만이다 */
+const EDGE_GAP_TOL = 0.35
+
+/**
+ * 글자 틈을 지나는 칸 경계에서 조각을 가른다. 칸마다 글 상태를 감싸지 않는 제작기(BT … ET 만)의 촘촘한 표는 이웃 칸 글 사이가 0.6em 아래면 한
+ * 조각으로 와서, 앞 칸은 비고 뒤 칸에 두 수가 몰렸다("든든하고 활기찬 … | | 109,73190,176", 고흥 업무계획). 친 공백(공백 글리프)은 틈으로
+ * 적히지 않으므로 칸을 넘쳐 이웃 칸까지 나온 글은 가르지 않는다. 경계마다 가장 가까운 틈 하나, 지나는 틈이 없으면 그 경계는 그대로 둔다
+ */
+function cutAtCellEdges(item: TextItem, spanned: ExtractedCell[]): TextItem[] | null {
+  const { words: count, at, tight } = item.gaps!
+  // 밑줄·취소선으로 통째 감싼 조각은 가른 조각마다 다시 감싼다. 표지가 글 가운데 있으면 가르지 않는다
+  const wrapped = /^(<u>|~~)(.*)(<\/u>|~~)$/.exec(item.text)
+  const body = wrapped ? wrapped[2] : item.text
+  const source = item.spaced !== undefined && item.spaced.replace(/ /g, "") === body.replace(/ /g, "") ? item.spaced : body
+  const words = source.trim().split(/\s+/)
+  if (words.length !== count || /<\/?u>|~~|\]\(/.test(body)) return null
+  const tol = item.fontSize * EDGE_GAP_TOL
+  const cuts = new Map<number, [number, number]>()
+  for (let k = 1; k < spanned.length; k++) {
+    const l = Math.min(spanned[k - 1].bbox.x2, spanned[k].bbox.x1), r = Math.max(spanned[k - 1].bbox.x2, spanned[k].bbox.x1)
+    let best = -1, bestD = tol
+    for (let g = 0; g < at.length; g += 3) {
+      const before = item.x + ((g ? at[g - 1] : 0) + at[g + 1]) / 2, after = item.x + (at[g + 2] + (at[g + 4] ?? item.w)) / 2
+      if (before > r || after < l) continue
+      const d = Math.max(item.x + at[g + 1] - r, l - (item.x + at[g + 2]), 0)
+      if (d <= bestD) { if (d < bestD || best < 0) best = g; bestD = d }
+    }
+    if (best >= 0) cuts.set(at[best], [at[best + 1], at[best + 2]])
+  }
+  if (!cuts.size) return null
+  const out: TextItem[] = []
+  let from = 0, left = 0
+  for (const [to, gap] of [...[...cuts].sort((a, b) => a[0] - b[0]), [words.length, [item.w, item.w]] as [number, number[]]]) {
+    const text = words.slice(from, to).join(" ")
+    const x = Math.round(item.x + left), w = Math.max(1, Math.round(gap[0] - left))
+    const t = source === item.spaced ? joinTrackedDigits(text, tight) : text
+    const { gaps: _g, spaced: _s, fx: _x, fw: _w, spaceAfter, ...rest } = item
+    out.push({ ...rest, text: wrapped ? wrapped[1] + t + wrapped[3] : t, x, w, ...(from ? { hasSpaceBefore: true, syntheticSpace: undefined } : {}),
+      ...(to === words.length && spaceAfter !== undefined ? { spaceAfter } : {}) })
+    from = to; left = gap[1]
+  }
+  return out
 }
 
 /** 세로 범위로 칸 후보를 좁힌다. 병합 칸도 포함하고, 동률 배정은 원래 칸 순서를 그대로 따른다. */
@@ -173,6 +220,9 @@ function keepWordsInOneCell(result: Map<ExtractedCell, TextItem[]>): void {
   // 시각 값도 같다("0:34"·"0:32" → "0:340:32", 생활시간 표)
   const value = /^[-+−]?[\d.,:]+%?$/
   const ocrValues = (a: TextItem, b: TextItem): boolean => a.fontName === "ocr" && b.fontName === "ocr" && value.test(a.text.trim()) && value.test(b.text.trim())
+  // 천 단위 쉼표나 소수점까지 갖춘 수 둘도 한 낱말이 아니다. 칸보다 넓은 금액이 왼 변을 넘어 옆 칸 금액과 닿으면 "111,111,110110,000,250" 이 됐다
+  const amount = /^[-−+△▲▽]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)%?$/
+  const amounts = (a: TextItem, b: TextItem): boolean => amount.test(a.text.trim()) && amount.test(b.text.trim())
   const all = [...owner.keys()].sort((a, b) => b.y - a.y || a.x - b.x)
   for (let i = 0; i < all.length;) {
     let j = i + 1
@@ -180,7 +230,7 @@ function keepWordsInOneCell(result: Map<ExtractedCell, TextItem[]>): void {
     const line = all.slice(i, j).sort((a, b) => a.x - b.x)
     for (let k = 0; k < line.length;) {
       let e = k + 1
-      while (e < line.length && !line[e].hasSpaceBefore && !separateMarker(line[e - 1], line[e]) && !ocrValues(line[e - 1], line[e])
+      while (e < line.length && !line[e].hasSpaceBefore && !separateMarker(line[e - 1], line[e]) && !ocrValues(line[e - 1], line[e]) && !amounts(line[e - 1], line[e])
         && line[e].x - (line[e - 1].x + line[e - 1].w) <= spaceGapThreshold((line[e].fontSize + line[e - 1].fontSize) / 2)) e++
       const word = line.slice(k, e)
       const width = new Map<ExtractedCell, number>()
@@ -308,13 +358,19 @@ export function cellTextToString(items: TextItem[], wrap?: { box: { x1: number; 
   const pad = Math.min(6, Math.max(0, contentLeft - wrap.box.x1), Math.max(0, wrap.box.x2 - cellRight))
   const inner = wrap.box.x2 - wrap.box.x1 - 2 * pad
   const wide = lineEnds.slice(0, -1).map((a, i) => a.right - a.left + 1.5 * lineEnds[i + 1].firstCharW > inner)
+  // 다음 줄 첫 글자를 이 줄에 붙였을 때 칸에 남는 폭
+  const room = lineEnds.slice(0, -1).map((a, i) => wrap.box.x2 - wrap.box.x1 - (a.right - a.left) - lineEnds[i + 1].firstCharW)
+  // 이름표와 금액을 좌우 끝에 나눠 적은 줄이 잇달면 줄마다 따로 선 값이다. 재원 이름표 "시"(시비)를 시각 단위로 보고 "국 200" / "시 400" 을
+  // "국 200시 400" 으로 이었다(금천·속초 예산서)
+  const split = merged.map(s => s.some((it, k) => k > 0 && it.x - (s[k - 1].x + s[k - 1].w) > 1.5 * it.fontSize) && /\d$/.test(s[s.length - 1].text))
+  const labeled = split.slice(0, -1).map((v, i) => v && split[i + 1])
   // 줄 끝 아이템 뒤 공백 글리프 — 그 꺾임은 어절 경계라 붙이지 않는다 (markTrailingSpaceGlyphs)
   const spaced = merged.map(s => !!s[s.length - 1].spaceAfter)
   // 글자 크기·글꼴이 바뀌는 줄쌍은 꺾임으로 보지 않는다 — 굵은 제목 줄 뒤 부제 줄("…기능 강화⏎지역사회, 인구집단…")
   const styleOf = (s: TextItem[]) => { const a = s[s.length - 1], b = s[0]; return { endFs: a.fontSize, endFont: a.fontName, startFs: b.fontSize, startFont: b.fontName } }
   const styles = merged.map(styleOf)
   const sameStyle = merged.slice(0, -1).map((_, i) => Math.abs(styles[i].endFs - styles[i + 1].startFs) <= 0.05 * styles[i].endFs && styles[i].endFont === styles[i + 1].startFont)
-  return scripted(mergeCellTextLines(textLines, { wraps, lex: wrap.lex, wide, spaced, soft: wrap.soft, sameStyle }))
+  return scripted(mergeCellTextLines(textLines, { wraps, lex: wrap.lex, wide, room, labeled, spaced, soft: wrap.soft, sameStyle }))
 }
 
 /** 첨자 행 병합 — cellTextToString 행 그룹핑 결과에 적용 (규칙은 text-line.ts와 동일) */
@@ -453,11 +509,38 @@ export { detectEvenSpacedItems }
  * 경계를 공백으로 잇는 건 삼간다). 종전 조각 규칙 — 8자 이하 한글 조각 붙임·쉼표/여는 괄호 뒤 15자 붙임 — 은 hwpx↔pdf 417쌍
  * 칸 줄 이음 실측에서 정밀도 10%(맞음 101·틀림 874)·2%(맞음 5·틀림 316)라 칸 상자가 있는 호출에서는 쓰지 않는다
  */
+/** 앞 줄 끝과 다음 줄이 저마다 온전한 수(천 단위 묶음이 맞거나 쉼표 없는 정수)인가. 0 으로 시작하는 여러 자리("000")와 앞 줄보다 짧은 긴 번호의
+ *  나머지("1234567890" / "12"), 네 자리씩 띄워 적은 계좌 번호의 끝자리("7080 8100" / "0")는 잘린 뒷자리로 본다 */
+function wholeNumberPair(prev: string, curr: string): boolean {
+  const left = /(?:^|\s)[-−△▲▽+]?(\d{1,3}(?:,\d{3})+|\d+)$/.exec(prev)?.[1]
+  return !!left && /^(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)$/.test(curr) && !/\d{4} \d{4}$/.test(prev) && (left.length <= 7 || left.includes(",") || curr.length >= left.length)
+}
+
+/**
+ * 글자마다 꺾인 좁은 칸의 한 수인가: 좌우 여백을 1pt 로 쳐도 다음 글자가 못 들어가는 두 자리 줄이나 한컴 기본 여백(1.8mm)으로 못 들어가는 세 자리
+ * 줄 뒤에 한 자리만 넘어왔거나("25" / "0" / "만원" 석유사업법 과태료 21pt 칸 132곳, "105" / "0" 29pt 칸), 한 자리 줄만 늘어선 뒤 한글 한 글자 줄이 온다("2" / "0" / "1" / "9" / "계", 결산서 14pt 칸). 그 밖의 온전한 수 두 줄은
+ * 폭으로 못 가른다: 가운데 맞춘 배점 "10" / "5" 는 칸 여백이 부풀어 꽉 찬 줄로 보여 "105" 가 됐고(도로교통법 별표 24), 이름표가 왼쪽에 있는 "구 640"
+ * 은 줄 폭이 칸을 채워 다음 줄과 "구 6401,500" 이 됐다(금천 예산서 69쪽). 코퍼스 PDF 2,070개에서 이렇게 붙던 390곳 가운데 한 수는 이 두 꼴뿐이다
+ */
+function brokenPerCharacter(lines: string[], i: number, room?: number[]): boolean {
+  const digit = (k: number) => /^\d$/.test(lines[k]?.trim() ?? "")
+  const head = /\d+$/.exec(lines[i - 1])?.[0].length ?? 0, left = room?.[i - 1] ?? Infinity
+  // 쉼표 없이 다섯 자리 넘게 칸을 다 채운 줄 뒤의 짧은 숫자 줄("123456" / "78")도 한 번호다
+  if (head >= 5 && left < 2 && /^\d+$/.test(lines[i].trim()) && lines[i].trim().length < head) return true
+  if (!digit(i)) return false
+  // 두 자리 줄 뒤에 넘어온 한 자리는 코퍼스 130곳이 모두 "0" 이다. 다른 숫자("35" / "7")는 쌓아 적은 두 값으로 둔다
+  if (head >= 3 ? left < 10 : head === 2 && left < 2 && lines[i].trim() === "0") return true
+  let from = i, to = i
+  while (digit(from - 1)) from--
+  while (digit(to + 1)) to++
+  return from < i && !/\d$/.test(lines[from - 1] ?? "") && /^[가-힣]$/.test(lines[to + 1]?.trim() ?? "")
+}
+
 /**
  * 칸 줄 잇기. soft 를 주면 어절 경계에서 꺾인 줄 사이(돌려준 글의 줄 k 와 k+1 사이면 k)를 담는다 — 칸에는 줄로 두고(쌓인 값 칸과
  * 기하로 못 가른다), 틀을 풀어 본문 문단으로 만들 때만 띄어 잇는다(CELL_SOFT_WRAPS)
  */
-function mergeCellTextLines(textLines: string[], wrap?: { wraps: boolean[]; lex?: WrapLexicon; wide?: boolean[]; spaced?: boolean[]; soft?: number[]; sameStyle?: boolean[] }): string {
+function mergeCellTextLines(textLines: string[], wrap?: { wraps: boolean[]; lex?: WrapLexicon; wide?: boolean[]; room?: number[]; labeled?: boolean[]; spaced?: boolean[]; soft?: number[]; sameStyle?: boolean[] }): string {
   // 셀 내 줄바꿈 병합 — 잘린 단어/숫자 조각 복구
   if (textLines.length <= 1) return textLines[0] || ""
   const numberWrapped = (k: number) => !!wrap?.wraps[k] && (wrap.wide?.[k] ?? true)
@@ -466,7 +549,7 @@ function mergeCellTextLines(textLines: string[], wrap?: { wraps: boolean[]; lex?
     const prev = merged[merged.length - 1]
     const curr = textLines[i]
     if (wrap
-      ? wrap.wraps[i - 1] && !wrap.spaced?.[i - 1] && !startsNewItem(prev, curr) && wrapJoiner(prev, curr, wrap.lex, false) === ""
+      ? wrap.wraps[i - 1] && !wrap.labeled?.[i - 1] && !wrap.spaced?.[i - 1] && !startsNewItem(prev, curr) && wrapJoiner(prev, curr, wrap.lex, false) === ""
       : /[가-힣]$/.test(prev) && /^[가-힣]+$/.test(curr) && curr.length <= 8 && !curr.includes(" ")) {
       merged[merged.length - 1] = prev + curr
     }
@@ -489,7 +572,8 @@ function mergeCellTextLines(textLines: string[], wrap?: { wraps: boolean[]; lex?
       // 첨자끼리 "3" / "3,4" 가 "33,4" 로 붙었다(고속선 안전 코드 화재 구역 표 "₃,₄⏎60", 정답 첨자). 상자 없는 호출은 종전대로 잇는다
       && !(wrap && !numberWrapped(i - 1))
       && !(/(?:^|[^\d,])\d{1,3}$/.test(prev) && /^(\d{1,3}(,\d{3})+|\d{1,3})$/.test(curr.trim()) && !numberWrapped(i - 1))
-      && !(/(?:^|\s)\d{1,7}$/.test(prev) && /^\d{1,7}$/.test(curr.trim()) && !numberWrapped(i - 1))) {
+      && !(/(?:^|\s)\d{1,7}$/.test(prev) && /^\d{1,7}$/.test(curr.trim()) && !numberWrapped(i - 1))
+      && !(wholeNumberPair(prev, curr.trim()) && !brokenPerCharacter(textLines, i, wrap?.room))) {
       merged[merged.length - 1] = prev + curr.trim()
     }
     // 소수점에서 꺾인 괄호 수 — 줄 전체가 "(△12,428." 이고 다음 줄이 "3)" 이면 한 수다(해외직접투자 보도자료 증감률 칸)

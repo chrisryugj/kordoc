@@ -2,7 +2,7 @@
 
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
-  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader,
+  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader, type StreamCheck,
 } from "./record.js"
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
@@ -122,53 +122,96 @@ export function openHwp5Container(buffer: Buffer, options?: Pick<ParseOptions, "
   return { cfb, lenientCfb, header, compressed, distribution, encrypted, findStream, warnings }
 }
 
+/** 저장된 검사값과 푼 내용이 다른 스트림 경고 (section 0 은 DocInfo). 열기 암호 문서는 꼬리 자리가 다르고 표본이 한 건뿐이라 견주지 않는다 */
+const damagedWarning = (section: number): ParseWarning => ({
+  ...(section ? { page: section } : {}),
+  message: `${section ? `섹션 ${section}` : "문서 정보(DocInfo)"}의 저장된 검사값(CRC32)이 푼 내용과 달라 ${section ? "글이" : "번호·서식이"} 손상됐을 수 있습니다`, code: "PARTIAL_PARSE",
+})
+
 /** DocInfo 원시 레코드 (best-effort) — 렌더 어댑터가 FACE_NAME·BORDER_FILL 등 파서가 안 쓰는 레코드를 읽는다 */
 export function readHwp5DocInfoRecords(c: Hwp5Container): HwpRecord[] | null {
   try {
     const raw = c.findStream("/DocInfo")
     if (!raw) return null
-    return readRecords(c.compressed ? decompressStream(raw) : raw)
+    const check: StreamCheck = {}
+    const records = readRecords(c.compressed ? decompressStream(raw, undefined, c.encrypted ? undefined : check) : raw)
+    if (check.damaged) c.warnings.push(damagedWarning(0))
+    return records
   } catch {
     return null
   }
 }
 
-/** 섹션 원시 스트림 — 배포용은 복호+압축해제 완료, 그 외는 readHwp5SectionRecords 가 압축을 푼다 */
-export function readHwp5SectionStreams(c: Hwp5Container): Buffer[] {
+/** 섹션 원시 스트림: 배포용은 복호+압축해제 완료, 그 외는 readHwp5SectionRecords 가 압축을 푼다. 못 읽은 구역은 null 자리 + PARTIAL_PARSE 경고 */
+export function readHwp5SectionStreams(c: Hwp5Container, warnings: ParseWarning[] = c.warnings): Array<Buffer | null> {
   return c.distribution
-    ? (c.cfb ? findViewTextSections(c.cfb, c.compressed) : findViewTextSectionsLenient(c.lenientCfb!, c.compressed))
+    ? findViewTextSections(c, warnings)
     : c.encrypted
-      ? findSectionsVia(c.findStream)
-      : (c.cfb ? findSections(c.cfb) : findSectionsLenient(c.lenientCfb!))
+      ? collectSections(i => c.findStream(`/BodyText/Section${i}`), warnings)
+      : (c.cfb ? findSections(c.cfb, warnings) : findSectionsLenient(c.lenientCfb!, warnings))
 }
 
-/** 구역 수 상한: readHwp5SectionStreams 가 상한까지만 읽었는데 넘는 구역이 있으면 PARTIAL_PARSE 경고. 실제 구역 수는 DocInfo 문서 속성(declared),
- *  없으면 상한 다음 구역 스트림이 있는지로 */
+/**
+ * 구역 스트림을 번호 차례로 모은다. 사이에 없는 번호(디렉터리 항목이 깨짐)는 null 로 자리를 남기고 경고한 뒤 다음 구역으로 간다.
+ * 종전엔 첫 빈 번호에서 멈춰 다섯 구역 문서가 첫 구역만 남고도 경고 없이 성공했다(17,273자가 7,009자).
+ * 앞쪽 번호가 없는 것(0번부터 매기지 않은 파일)은 자리를 남기지 않는다: 빠진 구역은 문서 정보의 구역 수로 알린다(sectionLimitWarning)
+ */
+export function collectSections(read: (i: number) => Buffer | null, warnings: ParseWarning[], limit = MAX_SECTIONS): Array<Buffer | null> {
+  const out: Array<Buffer | null> = []
+  let first = 0
+  for (let i = 0; i < limit; i++) {
+    const s = read(i)
+    if (!s?.length) {
+      // 상한을 더 크게 준 쪽(변경 추적 사본)도 100번 뒤로는 첫 빈 번호에서 멈춘다: 적힌 구역 수(u16)만큼 없는 이름을 찾으면 항목 8,000개
+      // 1.5MB 파일의 느슨한 읽기가 7초였다
+      if (i >= MAX_SECTIONS) break
+      continue
+    }
+    if (out.length === 0) first = i
+    while (first + out.length < i) {
+      out.push(null)
+      warnings.push({ page: out.length, message: `섹션 ${first + out.length} 스트림을 찾지 못해 그 구역 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
+    }
+    out.push(s)
+  }
+  return out
+}
+
+/** 구역 수 대조: 찾은 구역이 DocInfo 문서 속성의 구역 수(declared)보다 적거나, 상한까지만 읽었는데 넘는 구역이 있으면 PARTIAL_PARSE 경고.
+ *  상한을 넘는 구역은 declared, 없으면 상한 다음 구역 스트림이 있는지로 본다 */
 export function sectionLimitWarning(c: Hwp5Container, count: number, declared: number): ParseWarning | null {
-  if (count < MAX_SECTIONS) return null
+  if (count !== MAX_SECTIONS) { // 상한보다 많은 것은 상한 없이 찾은 변경 추적 사본
+    return declared > count ? { message: `구역 ${declared}개 중 ${count}개만 찾아 나머지 구역 내용이 빠졌습니다`, code: "PARTIAL_PARSE" } : null
+  }
   if (declared <= MAX_SECTIONS && !c.findStream(`/${c.distribution ? "ViewText" : "BodyText"}/Section${MAX_SECTIONS}`)) return null
   return { message: `구역 ${declared > MAX_SECTIONS ? `${declared}개` : `${MAX_SECTIONS}개 넘게`} 중 앞 ${MAX_SECTIONS}개만 읽었습니다`, code: "PARTIAL_PARSE" }
 }
 
-/** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고.
+/** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고(스트림이 없는 null 자리는 이미 경고했다).
  *  레코드 수는 문서 전체로 maxRecords 까지: 넘으면 거기서 멈추고 PARTIAL_PARSE 경고(구역마다 따로 세면 구역 수만큼 메모리가 늘어난다) */
-export function readHwp5SectionRecords(c: Hwp5Container, sections: Buffer[], warnings: ParseWarning[], maxRecords = MAX_RECORDS): (HwpRecord[] | null)[] {
+export function readHwp5SectionRecords(c: Hwp5Container, sections: Array<Buffer | null>, warnings: ParseWarning[], maxRecords = MAX_RECORDS): (HwpRecord[] | null)[] {
   const out: (HwpRecord[] | null)[] = []
   let totalDecompressed = 0
   let recordsLeft = maxRecords
   for (let si = 0; si < sections.length; si++) {
+    const raw = sections[si]
+    if (!raw) { out.push(null); continue }
     try {
       // 배포용 문서는 findViewTextSections에서 이미 복호화+압축해제 완료
-      const data = (!c.distribution && c.compressed) ? decompressStream(Buffer.from(sections[si])) : Buffer.from(sections[si])
+      const check: StreamCheck = {}
+      const data = (!c.distribution && c.compressed) ? decompressStream(Buffer.from(raw), undefined, c.encrypted ? undefined : check) : Buffer.from(raw)
+      if (check.damaged) warnings.push(damagedWarning(si + 1))
       totalDecompressed += data.length
       if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-      const info: { truncated?: boolean } = {}
+      const info: { truncated?: boolean; cut?: boolean } = {}
       const records = readRecords(data, info, recordsLeft)
       recordsLeft -= records.length
       out.push(records)
       if (info.truncated) {
         warnings.push({ page: si + 1, message: `섹션 ${si + 1}: 문서 레코드 ${maxRecords.toLocaleString("en-US")}개 상한에서 읽기를 멈춰 뒤 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
       }
+      // 비압축 구역의 사슬이 끊기면 해제 실패로도 안 드러난다(코퍼스 구역 1,838개는 모두 레코드 경계에서 끝난다)
+      if (info.cut) warnings.push({ page: si + 1, message: `섹션 ${si + 1}: 레코드가 중간에 잘려 뒤 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
     } catch (secErr) {
       if (secErr instanceof KordocError) throw secErr
       out.push(null)
@@ -198,8 +241,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   // DocInfo 파싱 (스타일 정보 추출)
   // 암호 문서는 복호를 거치는 findStream 경로로 — cfb 직접 접근은 암호문을 읽는다
   const docInfo = cfb && !encrypted
-    ? parseDocInfoStream(cfb, compressed)
-    : parseDocInfoFromStream(findStream("/DocInfo"), compressed)
+    ? parseDocInfoStream(cfb, compressed, warnings)
+    : parseDocInfoFromStream(findStream("/DocInfo"), compressed, encrypted ? undefined : warnings)
+  if (!docInfo) warnings.push({ message: "문서 정보(DocInfo)를 읽지 못해 문단 번호·글머리표·제목 판정·글자 서식이 빠졌습니다", code: "PARTIAL_PARSE" })
 
   const sections = readHwp5SectionStreams(c)
   if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
@@ -337,24 +381,20 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
 }
 
 /** DocInfo 스트림 파싱 (best-effort) */
-function parseDocInfoStream(cfb: CfbContainer, compressed: boolean): HwpDocInfo | null {
-  try {
-    const entry = findCfb(cfb, "/DocInfo")
-    if (!entry?.content) return null
-    const data = compressed ? decompressStream(Buffer.from(entry.content)) : Buffer.from(entry.content)
-    const records = readRecords(data)
-    return parseDocInfo(records)
-  } catch {
-    return null
-  }
+function parseDocInfoStream(cfb: CfbContainer, compressed: boolean, warnings: ParseWarning[]): HwpDocInfo | null {
+  const content = findCfb(cfb, "/DocInfo")?.content
+  return content ? parseDocInfoFromStream(Buffer.from(content), compressed, warnings) : null
 }
 
 /** DocInfo — Buffer에서 직접 파싱 (lenient용) */
-function parseDocInfoFromStream(raw: Buffer | null, compressed: boolean): HwpDocInfo | null {
+function parseDocInfoFromStream(raw: Buffer | null, compressed: boolean, warnings?: ParseWarning[]): HwpDocInfo | null {
   if (!raw) return null
   try {
-    const data = compressed ? decompressStream(raw) : raw
-    return parseDocInfo(readRecords(data))
+    const check: StreamCheck = {}
+    const data = compressed ? decompressStream(raw, undefined, warnings && check) : raw
+    const info = parseDocInfo(readRecords(data))
+    if (check.damaged) warnings?.push(damagedWarning(0))
+    return info
   } catch {
     return null
   }
@@ -548,109 +588,75 @@ export function extractHwp5MetadataOnly(buffer: Buffer): DocumentMetadata {
 }
 
 /** 배포용 문서: ViewText/Section{N} 스트림을 복호화하여 반환. 푼 크기를 구역마다 누적해 상한을 넘으면 바로 멈춘다
- *  (종전엔 모든 구역을 다 푼 뒤 readHwp5SectionRecords 가 쟀다: 95MB 구역 10개를 한꺼번에 쥐어 RSS 1.4GB) */
-function findViewTextSections(cfb: CfbContainer, compressed: boolean): Buffer[] {
-  const sections: Array<{ idx: number; content: Buffer }> = []
+ *  (종전엔 모든 구역을 다 푼 뒤 readHwp5SectionRecords 가 쟀다: 95MB 구역 10개를 한꺼번에 쥐어 RSS 1.4GB).
+ *  복호·해제에 실패한 구역만 빼고 알린다(종전엔 그 구역부터 뒤를 경고 없이 버렸다). 하나도 못 풀면 실패 */
+function findViewTextSections(c: Hwp5Container, warnings: ParseWarning[]): Array<Buffer | null> {
   let totalDecompressed = 0
-
-  for (let i = 0; i < MAX_SECTIONS; i++) {
-    const entry = findCfb(cfb, `/ViewText/Section${i}`)
-    if (!entry?.content) break
+  let broken = 0
+  const sections = collectSections(i => {
+    const raw = c.cfb
+      ? findCfb(c.cfb, `/ViewText/Section${i}`)?.content
+      : c.lenientCfb!.findStream(`/ViewText/Section${i}`) ?? c.lenientCfb!.findStream(`Section${i}`)
+    if (!raw?.length) return null
     let decrypted: Buffer
     try {
-      decrypted = decryptViewText(Buffer.from(entry.content), compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed))
+      const check: StreamCheck = { distribution: true }
+      decrypted = decryptViewText(Buffer.from(raw), c.compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed), check)
+      if (check.damaged) warnings.push(damagedWarning(i + 1))
     } catch (err) {
+      // 압축 폭탄은 실패로: 조용히 멈추면 앞 구역만 읽고 성공으로 나간다
       if (err instanceof KordocError) throw err
-      // 복호화 실패 시 해당 섹션 스킵
-      break
+      broken++
+      warnings.push({ page: i + 1, message: `섹션 ${i + 1} 배포용 복호 실패: ${err instanceof Error ? err.message : "알 수 없는 오류"}`, code: "PARTIAL_PARSE" })
+      return BROKEN_SECTION
     }
     totalDecompressed += decrypted.length
     if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-    sections.push({ idx: i, content: decrypted })
-  }
-
-  return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
-}
-
-/** 스트림 리더로 BodyText 섹션 수집 — 압축 해제는 호출부가 맡는다(findSections와 같은 계약) */
-function findSectionsVia(read: (path: string) => Buffer | null): Buffer[] {
-  const sections: Buffer[] = []
-  for (let i = 0; i < MAX_SECTIONS; i++) {
-    const raw = read(`/BodyText/Section${i}`)
-    if (!raw) break
-    sections.push(raw)
-  }
+    return decrypted
+  }, warnings).map(s => s === BROKEN_SECTION ? null : s)
+  if (broken > 0 && sections.every(s => !s)) throw new KordocError("배포용 문서의 본문 구역을 하나도 복호하지 못했습니다 (파일 손상)")
   return sections
 }
 
-function findSections(cfb: CfbContainer): Buffer[] {
-  const sections: Array<{ idx: number; content: Buffer }> = []
+/** 스트림은 있는데 복호하지 못한 구역 자리(없는 구역과 따로 이미 경고했다) */
+const BROKEN_SECTION = Buffer.from([0])
 
-  for (let i = 0; i < MAX_SECTIONS; i++) {
-    const entry = findCfb(cfb, `/BodyText/Section${i}`)
-    if (!entry?.content) break
-    sections.push({ idx: i, content: Buffer.from(entry.content) })
-  }
+function findSections(cfb: CfbContainer, warnings: ParseWarning[] = []): Array<Buffer | null> {
+  const sections = collectSections(i => {
+    const content = findCfb(cfb, `/BodyText/Section${i}`)?.content
+    return content ? Buffer.from(content) : null
+  }, warnings)
+  if (sections.length > 0) return sections
 
-  if (sections.length === 0 && cfb.FileIndex) {
-    for (const entry of cfb.FileIndex) {
-      if (sections.length >= MAX_SECTIONS) break
-      if (entry.name?.startsWith("Section") && entry.content) {
-        const idx = parseInt(entry.name.replace("Section", ""), 10) || 0
-        sections.push({ idx, content: Buffer.from(entry.content) })
-      }
+  const named: Array<{ idx: number; content: Buffer }> = []
+  for (const entry of cfb.FileIndex ?? []) {
+    if (named.length >= MAX_SECTIONS) break
+    if (entry.name?.startsWith("Section") && entry.content) {
+      const idx = parseInt(entry.name.replace("Section", ""), 10) || 0
+      named.push({ idx, content: Buffer.from(entry.content) })
     }
   }
-
-  return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
+  return named.sort((a, b) => a.idx - b.idx).map(s => s.content)
 }
 
 /** Lenient CFB: raw BodyText streams — readHwp5SectionRecords applies decompression once. */
-function findSectionsLenient(lcfb: LenientCfbContainer): Buffer[] {
-  const sections: Array<{ idx: number; content: Buffer }> = []
+function findSectionsLenient(lcfb: LenientCfbContainer, warnings: ParseWarning[]): Array<Buffer | null> {
   let totalBytes = 0
-  for (let i = 0; i < MAX_SECTIONS; i++) {
-    const raw = lcfb.findStream(`/BodyText/Section${i}`) ?? lcfb.findStream(`Section${i}`)
-    if (!raw) break
-    totalBytes += raw.length
+  const counted = (raw: Buffer | null): Buffer | null => {
+    totalBytes += raw?.length ?? 0
     if (totalBytes > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-    sections.push({ idx: i, content: raw })
+    return raw
   }
-  if (sections.length === 0) {
-    // fallback: 이름에 "Section" 포함된 스트림
-    for (const e of lcfb.entries()) {
-      if (sections.length >= MAX_SECTIONS) break
-      if (e.name.startsWith("Section")) {
-        const idx = parseInt(e.name.replace("Section", ""), 10) || 0
-        const raw = lcfb.findStream(e.name)
-        if (raw) {
-          totalBytes += raw.length
-          if (totalBytes > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-          sections.push({ idx, content: raw })
-        }
-      }
-    }
-  }
-  return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
-}
+  const sections = collectSections(i => counted(lcfb.findStream(`/BodyText/Section${i}`) ?? lcfb.findStream(`Section${i}`)), warnings)
+  if (sections.length > 0) return sections
 
-/** Lenient CFB: ViewText/Section{N} 복호화 — 누적 크기 추적 */
-function findViewTextSectionsLenient(lcfb: LenientCfbContainer, compressed: boolean): Buffer[] {
-  const sections: Array<{ idx: number; content: Buffer }> = []
-  let totalDecompressed = 0
-  for (let i = 0; i < MAX_SECTIONS; i++) {
-    const raw = lcfb.findStream(`/ViewText/Section${i}`) ?? lcfb.findStream(`Section${i}`)
-    if (!raw) break
-    try {
-      const content = decryptViewText(raw, compressed, Math.max(1, MAX_TOTAL_DECOMPRESS - totalDecompressed))
-      totalDecompressed += content.length
-      if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
-      sections.push({ idx: i, content })
-    } catch (err) {
-      // 압축 폭탄은 strict 경로처럼 실패로: 조용히 멈추면 앞 구역만 읽고 성공으로 나간다
-      if (err instanceof KordocError) throw err
-      break
-    }
+  // fallback: 이름에 "Section" 포함된 스트림
+  const named: Array<{ idx: number; content: Buffer }> = []
+  for (const e of lcfb.entries()) {
+    if (named.length >= MAX_SECTIONS) break
+    if (!e.name.startsWith("Section")) continue
+    const raw = counted(lcfb.findStream(e.name))
+    if (raw) named.push({ idx: parseInt(e.name.replace("Section", ""), 10) || 0, content: raw })
   }
-  return sections.sort((a, b) => a.idx - b.idx).map(s => s.content)
+  return named.sort((a, b) => a.idx - b.idx).map(s => s.content)
 }

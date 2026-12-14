@@ -8,6 +8,7 @@ import { localName } from "../shared/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { stripDtd } from "../utils.js"
 import { firstRead, readRels, resolvePart, type SheetPartReads } from "./sheet-charts.js"
+import { decodeXstring } from "./xstring.js"
 import type { MemoNote } from "../types.js"
 
 /** "B12" → [행, 열] (0부터) */
@@ -27,7 +28,7 @@ const textOf = (el: Element): string => {
       if (c.nodeType !== 1) continue
       const n = localName(c as Element)
       if (n === "rPh") continue
-      if (n === "t") out += (c as Element).textContent ?? ""
+      if (n === "t") out += decodeXstring((c as Element).textContent ?? "")
       else walk(c as Element)
     }
   }

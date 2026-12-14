@@ -26,6 +26,7 @@ import { polishGongmunText } from "./gongmun-typo.js"
 import { generateTable, generateHtmlTableXml, requiredTableWidth, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
 import { type ProfileRemap } from "./gen-profile.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { type ResolvedPage } from "./gen-page.js"
 import { type ChartPart, generateSecPr } from "./gen-section.js"
 import { generateEquationParagraph } from "./equation-generate.js"
@@ -187,7 +188,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     char: reg.char({ font: scheme.body.font, pt: scheme.body.pt }), bold: reg.char({ font: scheme.body.font, pt: scheme.body.pt, bold: true }),
   })
   // ─── 전면부 ───────────────────────────────────────
-  const docTitle = polishGongmunText(g.docHead?.title ?? outline.title ?? "")
+  // 제목 표·소제목·참고 상자는 글자만 담는다: 그림 참조는 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
+  const noPic = (t: string): string => t.replace(MD_IMAGE_REF_RE, "$1")
+  const docTitle = noPic(polishGongmunText(g.docHead?.title ?? outline.title ?? ""))
   const reportInfo = g.reportInfo && polishGongmunText(g.reportInfo)
   if (preset === "official") {
     if (g.docHead) paras.push(buildDocHeadTable({ ...g.docHead, title: docTitle }, frame))
@@ -315,7 +318,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     let marker: string
     if (sub) marker = node.legalMarker!
     else if (gaejosik) marker = scheme.marker(depth, 0)
-    else { const sup = suppress ? suppress[itemSeq] : false; marker = numberer.next(depth, sup); itemSeq++ }
+    else { const sup = suppress ? suppress[itemSeq] : false; marker = numberer.next(depth, sup, node.written); itemSeq++ }
     // ❶⇒↳(업무보고 보존 부호)는 스킴 부호 대신 그 글리프
     const mk = (isMinistry || isBangchim) && node.marker ? node.marker : marker
     const lay = markerLayout(st.font, st.pt, st.leadTa, mk)
@@ -540,7 +543,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
             const band = buildBangchimSectionBand(++sectionSeq, plain(node.text), frame, before)
             if (band.overflow) warnings.push(`절 제목이 띠 한 줄에 담기지 않아 축소했습니다 — 제목을 줄이세요: "${node.text.slice(0, 30)}…"`)
             xml = band.xml
-          } else xml = buildBangchimSubhead(++subheadSeq, node.text, frame, prevKind === "heading" ? 0 : Math.round(before / 2))
+          } else xml = buildBangchimSubhead(++subheadSeq, noPic(node.text), frame, prevKind === "heading" ? 0 : Math.round(before / 2))
           lastItemFromHeading = true
           lastTextNode = node
           break
@@ -571,10 +574,10 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       case "callout": {
         const ref = node.box === "ref"
         const text = ref && !/^※/.test(node.text) ? `※ ${node.text}` : node.text
-        xml = buildCalloutBox(text, node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
+        xml = buildCalloutBox(noPic(text), node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
         break
       }
-      // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 헤딩(##/###)에서 온
+      // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 원고가 "2." 로 이어 쓴 목록은 numberer.next 의 written 이 잇는다. 헤딩(##/###)에서 온
       // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과").
       // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다
       case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
@@ -586,6 +589,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
           if (n.kind !== "attach" || /^\s*붙\s*임/.test(n.text)) break
           more = /^\s*\d{1,2}\.\s/.test(n.text)
         }
+        // 붙임 뒤 번호 줄("붙임 1. … / 빈 줄 / 2. …")은 본문 항목의 다음이 아니다: 원고 번호로 새로 센다
+        numberer.reset(headingLevels)
         xml = renderAttach(node, !prevAttach, !more); lastTextNode = node; break
       }
       case "block": xml = renderBlock(node, idx); if (node.block.type === "table" || node.block.type === "html_table") lastTextNode = node; break

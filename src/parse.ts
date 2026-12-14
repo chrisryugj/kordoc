@@ -480,7 +480,7 @@ export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Pro
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     // 슬라이드 메모는 memos 옵션일 때만 끝 절로 (PPTX 와 같다)
     const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
-    return { success: true, fileType: "ppt", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
+    return scriptsOff({ success: true, fileType: "ppt", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "ppt", error: sanitizeError(err), code: classifyError(err) }
   }

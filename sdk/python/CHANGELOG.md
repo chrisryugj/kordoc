@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- node 를 `runsc do`·`bwrap --unshare-pid` 처럼 PID 네임스페이스를 나누는 실행기로 감싸면 아래 부모 감시가 보이지 않는 부모를 끝난 것으로 보아, 0.5초 넘게 걸리는 문서마다 워커를 끄던 것을 고쳤습니다(`KordocWorkerCrashed`, code 137). 시작할 때 부모가 보이지 않으면 감시하지 않습니다.
 - Windows: 워커를 작업 개체(job object)에 넣어, quit 로 스스로 끝난 워커가 남긴 자식도 끕니다. 종전 Windows 경로는 끝난 워커에 `taskkill /T` 를 쓸 수 없어(끝난 워커의 자식을 찾지 못함) 아무것도 하지 않았습니다(코드상, Windows 실행 확인 못 함). 작업은 핸들이 닫히면 안의 프로세스를 끄도록 두어(KILL_ON_JOB_CLOSE) 이 프로세스가 끝날 때도 워커와 자식이 함께 끝납니다. 작업 개체를 못 쓰면 종전처럼 `taskkill /T` 로 끕니다.
 - PATH 에서 `node`·`kordoc` 를 찾을 때 현재 폴더를 보지 않습니다. 종전엔 `shutil.which` 가 Windows 에서 현재 폴더를 PATH 보다 먼저 보아 문서 폴더 같은 곳의 `node.exe` 를 실행할 수 있었고(코드상), PATH 의 빈 항목·상대 항목도 현재 폴더 기준이었습니다. PATH 의 절대 경로 항목만 차례로 보고(Windows 는 따옴표를 걷고 `.exe`·`.cmd` 를 붙여서도), `node="node"` 처럼 이름만 준 것도 같은 방식으로 찾아 절대 경로로 실행합니다.
 - **동작 변경**: `KordocConfig(env=...)` 를 만들 때 꼴을 봅니다. 이름·값이 문자열이 아니면 `TypeError`, 이름이 비었거나 `=`·NUL 이 들었거나 값에 NUL 이 있으면 `ValueError` 입니다. 종전엔 그대로 받아 워커를 띄울 때 asyncio 의 `TypeError`·`ValueError` 가 그대로 샜습니다.

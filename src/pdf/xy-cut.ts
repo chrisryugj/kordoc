@@ -113,7 +113,7 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
 
   const hValid = hCut.gap >= minGap
   const vValid = (vCut.gap >= vMinGap || (vCut.gap >= PROSE_GUTTER_MIN_GAP && isProseGutter(items, vCut.position))) &&
-    !splitsSpacedLabel(items, vCut.position) && !splitsLoneRowTail(items, vCut.position) && !splitsEmptyFieldRows(items, vCut.position)
+    !splitsSpacedLabel(items, vCut.position) && !splitsLoneRowTail(items, vCut.position) && !splitsEmptyFieldRows(items, vCut.position) && !splitsMarkerColumn(items, vCut.position)
 
   // 축 선택: 기본 Y 우선 (한국 공문서는 단일 컬럼 위주 — 코퍼스 검증 결과 Y 우선이 안정적).
   // 단, 수직 갭이 수평 갭보다 명백히 크면(1.5×) 컬럼 분리로 보고 X 우선
@@ -136,7 +136,10 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
     const left = items.filter(i => i.x + i.w / 2 < vCut.position)
     const right = items.filter(i => i.x + i.w / 2 >= vCut.position)
     if (left.length > 0 && right.length > 0 && left.length < items.length) {
-      return [...xyCutOrder(left, gapThreshold, depth + 1, undefined, columnGap, lex), ...xyCutOrder(right, gapThreshold, depth + 1, undefined, columnGap, lex)]
+      // 오른쪽 글이 모두 왼쪽 글보다 위에 있으면 나란한 두 단이 아니라 위아래로 쌓인 글이다. 왼쪽을 먼저 읽으면 가운데 제목이 그 왼끝에 닿지 않는
+      // 짧은 본문 줄 뒤로 갔다("12월 25일 휴관 / 1월 1일 휴관 / 휴관 안내", 선박 코드 "17.1 일반 / 제17장 …"). 가르는 자리는 그대로 두고 순서만 바꾼다
+      const sides = minOf(right.map(i => i.y)) >= maxOf(left.map(i => i.y + (i.h || i.fontSize))) - 1 ? [right, left] : [left, right]
+      return sides.flatMap(side => xyCutOrder(side, gapThreshold, depth + 1, undefined, columnGap, lex))
     }
   }
 
@@ -191,6 +194,24 @@ function gapInsideLongerColumn(items: NormItem[], cutY: number, gap: number, cut
   const fs = long.reduce((a, i) => a + i.fontSize, 0) / long.length
   const bottom = (xs: NormItem[]) => minOf(xs.map(i => i.y))
   return bottom(short) - bottom(long) > Math.max(gap, 3 * fs)
+}
+
+/**
+ * 번호 열 — 컷 왼쪽이 차례로 느는 번호("1)" "2)" "3)" …)뿐이고 번호마다 같은 줄 오른쪽에 글이 있으면 단이 아니라 줄머리 번호다.
+ * 가르면 번호가 모두 먼저 나오고 설명이 뒤에 몰려 어느 번호의 설명인지 알 수 없었다(#359)
+ */
+function splitsMarkerColumn(items: NormItem[], cutX: number): boolean {
+  const left = items.filter(i => i.x + i.w / 2 < cutX && i.text.trim()).sort((a, b) => b.y - a.y)
+  // 위쪽 줄부터 가로로 떼어 가며 되부르므로 남은 두 줄에서도 같은 판정이 나와야 한다
+  if (left.length < 2) return false
+  const right = items.filter(i => i.x + i.w / 2 >= cutX && i.text.trim())
+  let prev = 0
+  for (const l of left) {
+    const m = /^(\d{1,3})\)$/.exec(l.text.trim())
+    if (!m || prev && Number(m[1]) !== prev + 1 || !right.some(r => Math.abs(r.y - l.y) <= l.fontSize * 0.5)) return false
+    prev = Number(m[1])
+  }
+  return true
 }
 
 function staggeredSides(items: NormItem[], cutX: number): boolean {

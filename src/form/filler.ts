@@ -1,8 +1,9 @@
 /** 양식 서식 필드 값 채우기 — IRBlock[] 기반 in-place 교체 */
 
 import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
-import { isLabelCell, isSubLabelBeside, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
+import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, columnHeaderMap } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
+import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
@@ -15,6 +16,17 @@ const irText = (value: string): string => escapeLiteralTags(escapeLiteralDollar(
 /** 값 칸 쓰기 (전략 1·2·2b). prepend: 인셀 패턴이 처리된 칸은 값을 앞에 넣는다(어노테이션 보존) */
 type WriteCell = (cell: IRCell, value: string, record: FormField, prepend: boolean) => void
 
+/** 글 있는 줄이 하나고 값 자리(날인·단위 앞)가 있으면 그 자리만, 아니면 글 전체를 값으로 */
+function writeSlot(text: string, v: string): string {
+  const lines = text.split("\n")
+  const live = lines.flatMap((l, i) => (l.trim() ? [i] : []))
+  const slot = live.length === 1 ? cellValueSlot(lines[live[0]]) : null
+  if (!slot) return v
+  const line = lines[live[0]]
+  lines[live[0]] = line.slice(0, slot.start) + slot.fill(v) + line.slice(slot.end)
+  return lines.join("\n")
+}
+
 /** 앞서 쓴 칸을 다시 쓰면 앞 기록은 덮이므로 overwrites 로 옮긴다(filler-hwpx 와 같은 규칙). 칸 끝 날인·단위와 칸 안 이름표는 두고
  *  값 자리만 바꾼다 (cellValueSlot) */
 function makeWriteCell(filled: FormField[], overwrites: Overwrite[]): WriteCell {
@@ -26,17 +38,9 @@ function makeWriteCell(filled: FormField[], overwrites: Overwrite[]): WriteCell 
       cell.text = v + " " + cell.text
     } else {
       for (const prev of records.splice(0)) overwrites.push({ prev, by: record })
-      const lines = cell.text.split("\n")
-      const live = lines.flatMap((l, i) => (l.trim() ? [i] : []))
-      const slot = live.length === 1 ? cellValueSlot(lines[live[0]]) : null
-      if (slot) {
-        const line = lines[live[0]]
-        lines[live[0]] = line.slice(0, slot.start) + slot.fill(v) + line.slice(slot.end)
-        cell.text = lines.join("\n")
-      } else {
-        cell.text = v
-      }
+      cell.text = writeSlot(cell.text, v)
     }
+    writeCellBlocks(cell, v, prepend, text => writeSlot(text, v))
     records.push(record)
     written.set(cell, records)
     filled.push(record)
@@ -105,9 +109,13 @@ export function fillFormFields(
       for (let c = 0; c < table.cols; c++) {
         const cell = table.cells[r]?.[c]
         if (!cell) continue
-        const result = fillInCellPatterns(cell.text, cursor, matchedLabels, blockedLabels, undefined, irText)
-        if (result) {
-          cell.text = result.text
+        // 블록이 든 칸은 문단마다: 중첩 표 글은 그 안쪽 칸이 맡는다 (filler-hwpx 와 같다)
+        for (const b of cellTextBlocks(cell) ?? [undefined]) {
+          const text = b ? b.text ?? "" : cell.text
+          const result = fillInCellPatterns(text, cursor, matchedLabels, blockedLabels, undefined, irText)
+          if (!result) continue
+          if (b) setBlockText(b, result.text, true)
+          cell.text = b ? cell.text.replace(text.trim(), () => result.text.trim()) : result.text
           patternFilledCells.add(cell)
           for (const m of result.matches) {
             filled.push({ label: m.label, value: m.value, row: r, col: c, key: m.key, target: { table: ti, row: r, col: c } })
@@ -129,7 +137,7 @@ export function fillFormFields(
     if (block.type === "table" && block.table) { fillBoxLines(block.table, allTables.indexOf(block.table), cursor, filled, matchedLabels, kept, blockedLabels); continue }
     if (block.type !== "paragraph" || !block.text) continue
     const newText = fillInlineFields(block.text, cursor, filled, matchedLabels, kept, blockedLabels)
-    if (newText !== block.text) block.text = newText
+    if (newText !== block.text) setBlockText(block, newText)
   }
 
   const lost = new Set(overwrites.map(o => o.prev))
@@ -275,6 +283,7 @@ function fillTable(
       let ac = vc + valueCell.colSpan
       while (ac < table.cols && covered.has(`${r},${ac}`)) ac++
       if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r][ac]?.text)) continue // 하위 라벨 칸 "성 명" (#145)
+      if (isNameSubLabel(labelCell.rowSpan, valueCell.text)) continue
 
       const normalizedCellLabel = normalizeLabel(labelCell.text)
       if (!normalizedCellLabel) continue

@@ -14,12 +14,13 @@ import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { flattenScripts, generateRuns, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
+import { flattenScripts, generateRuns, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
-import { ImageRegistry, splitImageRefs, MD_IMAGE_RE } from "./gen-image.js"
+import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 
 // 표 id 네임스페이스는 geometry.ts SSOT (v4.0.5 P0-3)
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
@@ -128,6 +129,8 @@ function profileColWidths(tp: TableRemap | null, colCnt: number): number[] | nul
 // + 여유 180. 종전 582는 실패딩(1020)보다 작아 짧은 열("구분"·"단기")이 필요폭보다
 // 좁게 배분돼 한 글자씩 세로로 갈라졌다 (v4.0.2 실렌더 QA 확인)
 const CELL_PAD = 1200
+/** 칸 그림 폭 상한 = 칸 폭 - 표 안쪽 여백 좌우(inMargin 510 × 2, 칸 hasMargin="0") */
+const cellPicW = (cellW: number): number => Math.max(cellW - 1020, 100)
 
 /** GFM 셀 표시문자 — XML 방출과 같은 인라인 파서. 이미지는 별도 pic run이라 폭에서 제외. */
 /** HTML 칸 줄의 링크 [글](주소) — 파서가 칸 글에 넣는 꼴, htmlCellInnerToLines 가 <a href> 를 되돌린 꼴 */
@@ -197,7 +200,7 @@ const CONTENT_WEIGHT = 2
 export function colRoles(headers: string[], markdown = true): ColRole[] {
   const clean = headers.map((h) => markdown
     ? markdownCellLines(h ?? "").join("").replace(/\s+/g, "")
-    : (h ?? "").replace(MD_IMAGE_RE, "").replace(/\*\*|__|`|\s+/g, ""))
+    : (h ?? "").replace(MD_IMAGE_REF_RE, "").replace(/\*\*|__|`|\s+/g, ""))
   const roles: ColRole[] = clean.map((h) => (REMARK_HEAD.test(h) ? "remark" : h.length <= 12 && CONTENT_HEAD.test(h) ? "content" : null))
   // 내용 열이 있는 3열+ 표의 마지막 열(근거·일정 등)은 비고처럼 좁게 — 실측 마지막 열 중앙값 26%
   const last = roles.length - 1
@@ -443,14 +446,14 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
         if (images) {
           const { text: rest, urls } = splitImageRefs(seg)
           if (urls.length > 0) {
-            const pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part) : null })
+            const pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(colWidths[colIdx])) : null })
             if (pics.every(Boolean)) {
               seg = rest
               picRuns = `<hp:run charPrIDRef="${cellCharPr}">${pics.join("")}</hp:run>`
             }
           }
         }
-        const runs = generateRuns(seg, cellCharPr, prof?.cellChar.has(k) ? undefined : mapId)
+        const runs = withPicWidth(cellPicW(colWidths[colIdx]), () => generateRuns(seg, cellCharPr, prof?.cellChar.has(k) ? undefined : mapId))
         const body = (runs || (picRuns ? "" : `<hp:run charPrIDRef="${cellCharPr}"><hp:t></hp:t></hp:run>`)) + picRuns
         return `<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${body}</hp:p>`
       }).join("")
@@ -616,7 +619,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     // 최장 어절(열 하한) — 병합 셀은 첫 열에만 기여 (분할 배분 시 하한 과대 방지)
     // HTML 경로의 어절 하한 정규화는 유지 — GFM 인라인 측정 변경을 HTML 리터럴에 확장하지 않는다.
     const mw = cell.colSpan === 1 ? cellMinWordWidth(cellLines[i].flatMap((line) =>
-      line.replace(MD_IMAGE_RE, "").replace(/\*\*|__|`/g, "").split(/<br\s*\/?>/i)), measureH) : 0
+      line.replace(MD_IMAGE_REF_RE, "").replace(/\*\*|__|`/g, "").split(/<br\s*\/?>/i)), measureH) : 0
     for (let dc = 0; dc < cell.colSpan; dc++) {
       const c = cell.c + dc
       if (w > colMax[c]) colMax[c] = w
@@ -665,7 +668,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       // 넘으면 셀 경계를 침범하므로 상한(셀폭 − 마진 282)에 양보한다 (v4.0.5 P1-3)
       const sw = spanW(cell)
       const nestedW = Math.max(Math.min(Math.max(sw - 1020, 4000), sw - 282), 500)
-      const nestedXml = generateHtmlTableXml(nested, theme, nestedW, style ? { ...style, totalWidth: nestedW } : null, null, 0, null, true, depth + 1)
+      const nestedXml = generateHtmlTableXml(nested, theme, nestedW, style ? { ...style, totalWidth: nestedW } : null, null, 0, images, true, depth + 1)
       if (nestedXml) {
         // 재귀가 확정한 실높이(hp:sz — 셀 성장·줄바꿈 반영)를 재사용. 행수×cellH 추정은
         // 중첩 셀이 접히면(긴 텍스트 wrap) 과소해 호스트 행이 중첩표를 못 담았다 (v4.0.4)
@@ -710,8 +713,13 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     const pushTextLine = (line: string) => {
       let text = line
       if (images) {
-        const { text: rest, urls } = splitImageRefs(text)
-        if (urls.length > 0) { picUrls.push(...urls); text = rest }
+        // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식)는 GFM 칸처럼 대체 글로 남긴다
+        text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
+          const url = imageRefUrl(dest)
+          if (!images.take(url)) return alt
+          picUrls.push(url)
+          return ""
+        })
       }
       // 이미지 참조만으로 구성된 라인은 텍스트 문단 생략 — 아래 pic 문단이 대체
       if (!images || text.trim() || picUrls.length === 0) {
@@ -728,7 +736,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       }
     })
     if (images && picUrls.length > 0) {
-      const pics = picUrls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part) : null }).filter(Boolean)
+      const pics = picUrls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(spanW(cell))) : null }).filter(Boolean)
       if (pics.length > 0) {
         paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0"><hp:run charPrIDRef="${charPrId}">${pics.join("")}</hp:run></hp:p>`)
       }

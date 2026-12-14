@@ -157,7 +157,7 @@ export interface TableState {
 
 /** 섹션 간 공유 상태 — 자동번호 카운터, 머리말/꼬리말, 변경추적 */
 export interface SectionShared {
-  /** numbering id → 레벨별(1..10) 카운터. -1 = 미사용(start값으로 초기화 — 0은 start="0"의 유효값) */
+  /** numbering id → 레벨별(1..10)로 몇 번째인가(시작 번호를 더하기 전, hwp5/numbering numberCounts) */
   numState: Map<string, number[]>
   pageText: { headers: string[]; footers: string[] }
   track: { deleteDepth: number; warned: boolean; deletedObjects: WeakSet<Element>; deletedImageRefs: Set<string>; orphanBegins?: WeakSet<Element> }

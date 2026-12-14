@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto"
+import { setMaxListeners } from "node:events"
 import { open } from "node:fs/promises"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { isIP, type Socket } from "node:net"
@@ -24,6 +25,8 @@ const AUTH_FAILURES_PER_ADDRESS = 4
 /** 결과 파일 쓰기가 일시적 자원 부족에 걸렸을 때 시도 횟수와 간격 */
 const RESULT_WRITE_ATTEMPTS = 3
 const RESULT_WRITE_RETRY_MS = 1_000
+/** 종료할 때 남은 요청을 기다리는 상한. 넘으면 기다리지 않고 도는 작업을 대기열로 돌려놓는다 */
+const SHUTDOWN_REQUESTS_MS = 5_000
 const sha256 = (value: string) => createHash("sha256").update(value).digest()
 const jobUrl = (id: string) => `/v1/jobs/${id}`
 
@@ -72,6 +75,11 @@ class ParseService {
   private readonly waiters = new Map<string, (job: TerminalJob) => void>()
   private readonly requests = new Set<Promise<void>>()
   private readonly unsent = new Map<Socket, NodeJS.Timeout>()
+  /**
+   * 연결이 끊기면 서는 신호. 한 연결에 잇달아 온 요청은 앞 응답이 끝날 때까지 소켓을 배정받지 못해, 그 전에 끊기면 응답(res)에 close 가
+   * 오지 않는다: 요청을 기다리는 자리는 res 가 아니라 이 신호를 본다
+   */
+  private readonly gone = new WeakMap<Socket, AbortSignal>()
   private readonly server
   private stop = () => {}
   private stopping = false
@@ -100,7 +108,13 @@ class ParseService {
     const limit = Math.max(16, Math.floor(this.server.maxConnections / 4))
     this.server.on("connection", (socket: Socket) => {
       this.unsent.set(socket, setTimeout(() => this.dropUnsent(socket), FIRST_REQUEST_TIMEOUT_MS))
-      socket.once("close", () => this.sent(socket))
+      const gone = new AbortController()
+      setMaxListeners(0, gone.signal) // 잇달아 온 요청 수만큼 듣는다
+      this.gone.set(socket, gone.signal)
+      socket.once("close", () => {
+        this.sent(socket)
+        gone.abort()
+      })
       if (this.unsent.size > limit) this.dropUnsent(this.unsent.keys().next().value!)
     })
   }
@@ -164,9 +178,12 @@ class ParseService {
       clearInterval(expiry)
       this.server.close()
       this.server.closeAllConnections()
-      await Promise.allSettled([
-        ...this.requests, ...this.slots.flatMap(slot => [slot.task, slot.worker.retire()]),
-      ])
+      await Promise.allSettled(this.slots.flatMap(slot => [slot.task, slot.worker.retire()]))
+      // 끝나지 않는 요청 하나 때문에 아래의 작업 되돌리기와 DB 닫기를 건너뛰지 않게 기다리는 시간을 묶는다
+      const waited = new AbortController()
+      await Promise.race([
+        Promise.allSettled(this.requests), delay(SHUTDOWN_REQUESTS_MS, undefined, { signal: waited.signal }),
+      ]).finally(() => waited.abort())
       try {
         if (shutdownRequested && !this.failure) this.store.releaseRunning()
       } finally {
@@ -188,7 +205,7 @@ class ParseService {
     res.on("timeout", () => {
       if (res.headersSent) res.destroy()
     })
-    const task = this.route(req, res).catch(error => {
+    const task = this.route(req, res, this.gone.get(req.socket)!).catch(error => {
       if (res.headersSent) res.destroy()
       else if (error instanceof HttpError) sendError(res, error)
       else sendError(res, new HttpError(500, "INTERNAL_ERROR", "The service could not complete the request."))
@@ -224,7 +241,7 @@ class ParseService {
     }
   }
 
-  private async route(req: IncomingMessage, res: ServerResponse) {
+  private async route(req: IncomingMessage, res: ServerResponse, gone: AbortSignal) {
     await this.authorize(req, res)
     // 본문은 POST 만 읽는다. 읽지 않는 본문을 받아 두면 keep-alive 연결이 그 본문을 버리는 동안 묶인다.
     if (req.method !== "POST" && (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] ?? "0") !== "0")) {
@@ -248,8 +265,8 @@ class ParseService {
         return
       }
 
-      const job = await this.waitForJob(id, res)
-      if (res.destroyed) {
+      const job = await this.waitForJob(id, gone)
+      if (res.destroyed || gone.aborted) {
         // 대기열에 있으면 아무도 받지 않을 파싱을 하지 않게 바로 지우고, 이미 도는 작업은 끝난 뒤 지운다.
         if (job) this.store.remove(id)
         else if (!this.store.cancelQueued(id)) this.discardWhenFinished(id)
@@ -271,7 +288,7 @@ class ParseService {
           else if (job.error === "WORKER_MEMORY_LIMIT") status = 422
           else if (parserErrorCode.safeParse(job.error).success && job.error !== "FILE_NOT_FOUND") status = 422
           sendJson(res, status, { error: jobError(job.error) })
-        } else await this.sendResult(res, job, false)
+        } else await this.sendResult(res, job, false, gone)
       } finally {
         this.store.remove(id)
       }
@@ -284,7 +301,7 @@ class ParseService {
       if (url.search) throw new HttpError(400, "INVALID_OPTIONS", "Job lookups do not accept query options.")
       this.store.prune(this.options.jobTtlMs)
       const job = this.store.get(id.data)
-      if (job?.status === "succeeded") await this.sendResult(res, job, true)
+      if (job?.status === "succeeded") await this.sendResult(res, job, true, gone)
       else if (job) {
         sendJson(res, 200, {
           jobId: job.id, status: job.status, ...(job.status === "failed" ? { error: jobError(job.error) } : {}),
@@ -437,25 +454,26 @@ class ParseService {
     })
   }
 
-  private waitForJob(id: string, res: ServerResponse): Promise<TerminalJob | undefined> {
+  private waitForJob(id: string, gone: AbortSignal): Promise<TerminalJob | undefined> {
     const job = this.store.get(id)
     if (job?.status === "succeeded" || job?.status === "failed") return Promise.resolve(job)
-    if (res.destroyed) return Promise.resolve(undefined)
+    if (gone.aborted) return Promise.resolve(undefined)
     return new Promise(resolve => {
       const finish = (job?: TerminalJob) => {
         clearTimeout(timer)
-        res.off("close", disconnected)
+        gone.removeEventListener("abort", disconnected)
         this.waiters.delete(id)
         resolve(job)
       }
       const disconnected = () => finish()
       const timer = setTimeout(disconnected, this.options.syncTimeoutMs)
       this.waiters.set(id, finish)
-      res.once("close", disconnected)
+      gone.addEventListener("abort", disconnected, { once: true })
     })
   }
 
-  private async sendResult(res: ServerResponse, job: SucceededJob, wrapped: boolean) {
+  private async sendResult(res: ServerResponse, job: SucceededJob, wrapped: boolean, gone: AbortSignal) {
+    if (gone.aborted) return
     let result: ReturnType<JobStore["openResult"]>
     try {
       result = this.store.openResult(job)
@@ -466,6 +484,7 @@ class ParseService {
       if (isResourceLimit(error)) throw capacity()
       throw error
     }
+    let onGone = () => {}
     try {
       res.writeHead(200, {
         "Content-Type": "application/json",
@@ -473,18 +492,22 @@ class ParseService {
         "X-Content-Type-Options": "nosniff",
       })
       res.flushHeaders()
+      // 소켓을 배정받지 못한 응답은 pipeline 에 신호를 넘겨도 close 를 기다리며 끝나지 않는다. 끊기면 기다리지 않고 아래에서 파일을 닫는다
+      const disconnected = new Promise<void>(resolve => { onGone = () => resolve() })
+      gone.addEventListener("abort", onGone, { once: true })
       if (wrapped) {
         const envelope = async function* () {
           yield `{"jobId":"${job.id}","status":"succeeded","result":`
           yield* result
           yield "}"
         }
-        await pipeline(Readable.from(envelope()), res)
-      } else await pipeline(result, res)
+        await Promise.race([pipeline(Readable.from(envelope()), res), disconnected])
+      } else await Promise.race([pipeline(result, res), disconnected])
     } catch (error) {
       if (!(error instanceof Error && "code" in error &&
           (error.code === "ERR_STREAM_PREMATURE_CLOSE" || error.code === "ECONNRESET" || error.code === "EPIPE"))) throw error
     } finally {
+      gone.removeEventListener("abort", onGone)
       result.destroy()
     }
   }

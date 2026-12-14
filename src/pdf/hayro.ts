@@ -21,6 +21,7 @@ interface Engine {
   bytes_ptr(): number
   bytes_len(): number
   open(ptr: number, len: number): number
+  close(): void
   page_count(): number
   events(page: number): number
   page_work(): number
@@ -30,6 +31,8 @@ interface Engine {
   font_info(ptr: number, len: number): number
   font_file(ptr: number, len: number): number
   image(ptr: number, len: number): number
+  image_single(ptr: number, len: number): number
+  image_digest(ptr: number, len: number): number
   info(): number
   links(page: number): number
 }
@@ -98,8 +101,10 @@ export interface HayroDoc {
   fontInfo(key: string): string
   /** 글꼴의 TrueType 파일(없으면 빈 배열) */
   fontFile(key: string): Uint8Array
-  /** 디코딩한 그림 (kind 2 RGB, 3 RGBA) — 못 그린 그림은 null */
-  image(id: string): { width: number; height: number; kind: number; data: Uint8Array } | null
+  /** 디코딩한 그림 (kind 2 RGB, 3 RGBA) — 못 그린 그림은 null. prefetch=false 면 같은 쪽의 작은 그림만 함께 디코딩한다 */
+  image(id: string, prefetch?: boolean): { width: number; height: number; kind: number; data: Uint8Array } | null
+  /** 디코딩하지 않은 그림 지문(원본 바이트·색·필터 기준, 크기는 디코딩했을 때의 것) */
+  imageDigest(id: string): { width: number; height: number; digest: string } | null
   /** 정보 사전(글은 라틴1 한 글자 = 한 바이트, 날짜는 "D:…") */
   info(): Record<string, string>
   /** 링크 주석 재료 */
@@ -167,8 +172,18 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
   // 엔진 사본을 제자리에서 고친다(너무 깊은 겹침·내용 스트림 압축 폭탄). 폭탄 후보는 zlib 스레드에서 흘려 풀며 센다(그동안 이
   // 인스턴스는 부르지 않아 메모리가 그대로다). 다시 열 때는 고친 자리만 다시 쓴다
   const loaded = load()
-  const guard: PdfInputGuard = guardPdfInput(loaded.copy)
-  await checkContentBombs(loaded.copy, guard)
+  let guard: PdfInputGuard
+  try {
+    guard = guardPdfInput(loaded.copy)
+    await checkContentBombs(loaded.copy, guard)
+  } catch (e) {
+    // 훑다 실패해도 실었던 사본을 돌려주고 인스턴스를 이어 쓴다
+    try {
+      loaded.w.dealloc(loaded.p, src.length)
+      if (!idle && loaded.w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(loaded.w)
+    } catch {}
+    throw e
+  }
   /** 새 인스턴스에 문서를 연다: 0 이면 열림 */
   const start = (): { w: Engine; rc: number } => {
     const { w, p, copy } = load()
@@ -176,7 +191,13 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     return { w, rc: w.open(p, src.length) }
   }
   const first = { w: loaded.w, rc: loaded.w.open(loaded.p, src.length) }
-  if (first.rc !== 0) throw new HayroOpenError(first.rc === 2 ? "password" : first.rc === 3 ? "encryption" : "invalid")
+  if (first.rc !== 0) {
+    try {
+      first.w.close()
+      if (!idle && first.w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(first.w)
+    } catch {}
+    throw new HayroOpenError(first.rc === 2 ? "password" : first.rc === 3 ? "encryption" : "invalid")
+  }
   const openDecodeLimits = first.w.decode_limits() - loaded.limitsBefore
   let w: Engine = first.w
   let alive = true, broken = false, reopens = 0, bigTraps = 0
@@ -223,19 +244,29 @@ export async function openHayro(buffer: ArrayBuffer | Uint8Array): Promise<Hayro
     pageRotate: page => call(() => w.page_rotate(page)),
     fontInfo: key => call(() => { withStr(key, (q, l) => w.font_info(q, l)); return text() }),
     fontFile: key => call(() => { withStr(key, (q, l) => w.font_file(q, l)); return bytes() }),
-    image: id => call(() => {
-      if (withStr(id, (q, l) => w.image(q, l)) !== 3) return null
+    image: (id, prefetch = true) => call(() => {
+      if (withStr(id, (q, l) => prefetch ? w.image(q, l) : w.image_single(q, l)) !== 3) return null
       const [width = 0, height = 0, kind = 0] = f64()
       return { width, height, kind, data: bytes() }
+    }),
+    imageDigest: id => call(() => {
+      if (withStr(id, (q, l) => w.image_digest(q, l)) !== 2) return null
+      const [width = 0, height = 0] = f64()
+      return { width, height, digest: text() }
     }),
     info: () => call(() => { w.info(); return JSON.parse(text() || "{}") as Record<string, string> }),
     links: page => call(() => { w.links(page); return JSON.parse(text() || "[]") as HayroLink[] }),
     inputGuard: { deepValues: guard.deepValues, contentBombs: guard.contentBombs, edits: guard.edits },
     openDecodeLimits,
     close: () => {
-      // 멈추지 않은 인스턴스는 다음 문서가 이어 쓴다 (두 번 닫아도 한 번만)
-      if (alive && !broken && !idle && w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(w)
-      alive = false
+      // 멈추지 않은 인스턴스는 문서를 놓고 다음 문서가 이어 쓴다 (두 번 닫아도 한 번만)
+      if (alive) {
+        alive = false
+        if (!broken) {
+          try { w.close() } catch { broken = true }
+          if (!broken && !idle && w.memory.buffer.byteLength <= MAX_IDLE_MEMORY) keepIdle(w)
+        }
+      }
     },
   }
 }

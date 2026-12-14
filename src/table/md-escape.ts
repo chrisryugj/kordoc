@@ -81,7 +81,8 @@ export function escapeGfm(text: string, inCell = false): string {
     // 링크 문법 — 보호 스팬(안전 스킴 링크·그림 참조)은 가려졌으니 남은 "](" 는 문서 글이다: "[클릭](javascript:…)" 가
     // 살아 있는 링크가 되지 않게 \] 로. 줄머리 "[이름]: 주소" 참조 정의도 같은 이유로 \[
     // (앞 역슬래시가 짝수 개면 그 역슬래시들은 글자라 ] 는 살아 있다 — 원문 "\](" 는 위에서 "\\](" 가 된다)
-    .replace(/(\\*)\](?=\()/g, (m, bs: string) => bs.length % 2 ? m : bs + "\\]")
+    // 역슬래시 묶음은 머리에서만 시도한다. 묶음 안 글자마다 다시 세어 역슬래시 10만 자 문단(1.7KB DOCX)이 30초였다
+    .replace(/(?<!\\)(\\*)\](?=\()/g, (m, bs: string) => bs.length % 2 ? m : bs + "\\]")
     .replace(/^([ \t]{0,3})\[(?=[^\]\n]*\]:)/gm, "$1\\[")
   return escaped.replace(new RegExp(NUL + "(\\d+)" + NUL, "g"), (_, n) => spans[Number(n)])
 }

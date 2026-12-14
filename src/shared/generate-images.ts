@@ -2,6 +2,7 @@
 import { constants } from "fs"
 import { open, realpath } from "fs/promises"
 import { isAbsolute, relative, resolve, sep } from "path"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "./image-ref.js"
 
 /** 그림 한 장·전체 읽기 상한 — 문서가 가리키는 폴더 안 큰 파일을 통째 메모리에 올리지 않는다 */
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024
@@ -23,8 +24,9 @@ export async function loadGenerationImages(
   const warnings: string[] = []
   const seen = new Set<string>()
   let total = 0
-  for (const match of markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)) {
-    const url = match[1]
+  for (const match of markdown.matchAll(MD_IMAGE_REF_RE)) {
+    const url = imageRefUrl(match[2])
+    if (!url) continue
     // Remote URLs are not fetched; inline data is handled by the generator.
     if (seen.has(url) || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:[\\/]/i.test(url))) continue
     seen.add(url)

@@ -63,6 +63,9 @@ export interface ParaModel { chars: ParaChar[]; segs: Seg[]; objs: ParaObj[]; pa
  * (record.ts 0x09 처리의 i+=14와 같은 모델. 1슬롯로 세면 탭당 7슬롯씩 줄 경계가 밀린다) */
 export const CHAR_CTRL_1SLOT = new Set(["lineBreak", "hyphen", "hypen", "nbSpace", "fwSpace"])
 
+/** 쪽 번호 필드(autoNum PAGE) → 지금 그리는 쪽의 번호 글. 머리말·꼬리말·바탕쪽을 그리기 전에 쪽마다 다시 적는다(svg-section) */
+export const pageFieldText = new WeakMap<Element, string>()
+
 const noteFmtCache = new WeakMap<object, ReturnType<typeof readSectionNoteFormats>>()
 /** 문단이 속한 구역의 각주·미주 번호 모양(secPr) — 구역 루트별로 한 번 읽는다 */
 function sectionNoteFormats(p: Element): ReturnType<typeof readSectionNoteFormats> {
@@ -224,7 +227,7 @@ export function buildPara(p: Element): ParaModel {
             // 각주·미주 본문 참조 번호("1)", "문9）")는 위첨자 크기로 그 글 폭을 차지한다 — 구역 번호 모양의 supscript 값과 무관
             // (한컴 저장 lineseg: 위첨자로 재면 두 줄 이상 문단 줄 시작 일치 +201, 본래 크기면 +173)
             const note = cn === "ctrl" ? findChildByLocalName(ch, "footNote") ?? findChildByLocalName(ch, "endNote") : null
-            const t = an ? noteAutoNumOf(an) : note ? noteRefMark(noteAttrsOf(note), sectionNoteFormats(p)[ln(note) === "endNote" ? "endnote" : "footnote"]) : ""
+            const t = an ? pageFieldText.get(an) ?? noteAutoNumOf(an) : note ? noteRefMark(noteAttrsOf(note), sectionNoteFormats(p)[ln(note) === "endNote" ? "endnote" : "footnote"]) : ""
             if (t) slot.ctrlText = t
             if (note) { slot.ctrlSup = true; slot.note = note }
             if (cn === "ctrl" && findChildByLocalName(ch, "fieldEnd")) slot.fieldEnd = true

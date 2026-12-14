@@ -7,14 +7,13 @@
  *   키    = SHA-1(인터리브(비밀번호))[0..16]
  *   본문  = AES-128 **비트 단위 CFB**(CFB-1) 복호 — IV 0, 레지스터는 스트림 전역
  *
- * CFB-1 이라 16바이트마다 AES 블록 연산을 128회 수행한다(바이트당 8회). 표준 AES 대비
- * 128배 연산량이라, 블록 암호기 객체를 스트림당 하나만 만들어 재사용한다.
+ * Node 내장 aes-128-cfb1 과 같은 방식이다. 내장에 없는 런타임(BoringSSL)만 비트마다 AES 블록을 부르는 아래 구현으로 푼다.
  *
  * 알고리즘 참조: rhwp (MIT) src/parser/crypto.rs — 원 출처는 volexity/hwp-extract
  * (BSD-3-Clause) 의 encrypt.py.
  */
 
-import { createCipheriv, createHash } from "crypto"
+import { createCipheriv, createDecipheriv, createHash } from "crypto"
 import { KordocError } from "../utils.js"
 
 /** FileHeader 의 EncryptVersion(u32 LE) 위치 */
@@ -70,12 +69,12 @@ function shiftRegister(reg: Uint8Array, feedbackBit: number): void {
 }
 
 /**
- * AES-128 비트 단위 CFB 복호.
+ * AES-128 비트 단위 CFB 복호: 내장 암호가 없는 런타임용.
  *
  * 복호에도 AES 는 **암호화 방향**을 쓴다(CFB 의 정의). 레지스터는 블록마다 리셋하지 않고
  * 스트림 전체에서 이어진다. IV 는 0.
  */
-function decryptAesCfb1(data: Buffer, key: Buffer): Buffer {
+export function decryptAesCfb1ByBlocks(data: Buffer, key: Buffer): Buffer {
   // ECB 는 블록 간 체이닝이 없어 Cipher 객체 하나를 계속 재사용해도 안전하다.
   // 매 블록 새로 만들면 128배 호출이라 감당이 안 된다.
   const cipher = createCipheriv("aes-128-ecb", key, null)
@@ -110,12 +109,16 @@ function decryptAesCfb1(data: Buffer, key: Buffer): Buffer {
 }
 
 /**
- * 암호 스트림 복호 (압축 해제는 하지 않음).
+ * 암호 스트림 복호 (압축 해제는 하지 않음). 내장 cfb1 은 1MB 에 0.1초, 비트마다 Cipher.update 를 부르면 2.8초(동기라 그동안 프로세스가 멈췄다).
  * CFB 는 길이를 보존하므로 정렬용으로 덧붙인 패딩은 결과에서 잘라낸다.
  */
 export function decryptPasswordStream(raw: Uint8Array, password: string): Buffer {
   const key = derivePasswordKey(Buffer.from(password, "utf8"))
-  return decryptAesCfb1(padToBlock(raw), key).subarray(0, raw.length)
+  let native: ReturnType<typeof createDecipheriv>
+  try { native = createDecipheriv("aes-128-cfb1", key, Buffer.alloc(16)) } catch {
+    return decryptAesCfb1ByBlocks(padToBlock(raw), key).subarray(0, raw.length)
+  }
+  return Buffer.concat([native.update(raw), native.final()])
 }
 
 /** DocInfo 선두에 반드시 오는 레코드 (HWPTAG_BEGIN + 0 / + 1) */

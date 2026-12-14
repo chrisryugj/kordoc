@@ -1,0 +1,36 @@
+/** 왼쪽 번호 열과 오른쪽 설명 — 번호 바로 뒤에 같은 줄 설명이 오고, 짧은 번호 목록은 들여쓰기 폭이 조금 달라도 목록이다 (#359) */
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { parse } from "../src/index.js"
+import { FONT, ab, build, stream } from "./review63-pdf-helpers.js"
+
+type Row = { size: number; text: string }
+function pdf(top: number, x: number, rows: Row[], intro = ""): ArrayBuffer {
+  const at = (px: number, y: number, size: number, t: string) => `BT /F1 ${size} Tf ${px} ${y} Td (${t.replace(/[()\\]/g, "\\$&")}) Tj ET\n`
+  const body = (intro ? at(50, 720, 12, intro) : "") + rows.map((r, i) => at(50, 800 - top - 28 * i, r.size, `${i + 1})`) + at(x, 800 - top - 28 * i, r.size, r.text)).join("")
+  return ab(build(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", stream(Buffer.from(body)), FONT]))
+}
+const read = async (b: ArrayBuffer) => { const r = await parse(b, { ocr: false }); assert.ok(r.success); return { tables: r.blocks.filter(x => x.type === "table").length, lines: r.markdown.replace(/\\/g, "").replace(/\t/g, " ").split("\n").filter(l => l.trim()) } }
+const notes = (n: number) => Array.from({ length: n }, (_, i) => ({ size: 8, text: `Note ${i + 1} explains the source and provides supporting details.` }))
+const names = ["Service Alpha", "Service Bravo", "Service Charlie", "Service Delta"]
+
+for (const [where, top, intro] of [["쪽 위", 80, ""], ["쪽 아래", 640, "Body text with references 1, 2, 3, 4."]] as const) {
+  test(`번호 열에서 멀리 떨어진 설명도 번호 바로 뒤에 온다 (${where})`, async () => {
+    const { lines } = await read(pdf(top, 180, notes(4), intro))
+    for (let i = 1; i <= 4; i++) assert.ok(lines.some(l => l.includes(`${i}) Note ${i} explains`)), lines.join("\n"))
+  })
+}
+
+test("번호가 열둘이어도 같다", async () => {
+  const { lines } = await read(pdf(80, 180, notes(12)))
+  for (let i = 1; i <= 12; i++) assert.ok(lines.some(l => l.includes(`${i}) Note ${i} explains`)), lines.join("\n"))
+})
+
+for (const x of [81, 81.5, 86]) for (const [kind, sizes] of [["같은 크기", [11, 11, 11, 11]], ["둘째 줄만 작음", [11, 8, 11, 11]]] as const) {
+  test(`짧은 번호 목록은 들여쓰기 ${x} 에서도 목록 (${kind})`, async () => {
+    const { tables, lines } = await read(pdf(120, x, names.map((text, i) => ({ size: sizes[i]!, text }))))
+    assert.equal(tables, 0)
+    assert.deepEqual(lines, names.map((t, i) => `- ${i + 1}) ${t}`))
+  })
+}

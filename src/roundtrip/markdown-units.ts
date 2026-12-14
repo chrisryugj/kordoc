@@ -9,7 +9,7 @@
  */
 
 import type { IRTable } from "../types.js"
-import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
+import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
 import { clampSpan } from "../hwpx/parser-shared.js"
 import { normalizedSimilarity, similarityCost } from "../diff/text-diff.js"
@@ -402,7 +402,18 @@ export function replicateColumnTable(table: IRTable): Array<{ line: string; grid
     const md = inline ? cellToMarkdown(cell, "\n") : escapeGfm(sanitizeText(cell.text))
     for (const line of md.split("\n").map(l => l.trim()).filter(Boolean)) out.push({ line, gridR: r })
   }
-  return out
+  const escaped = escapeBlockStart(out.map(x => x.line).join("\n")).split("\n")
+  return out.map((x, i) => ({ ...x, line: escaped[i] }))
+}
+
+/** builder 1×1 평문 표 재현: 줄별 장식(번호 줄 굵게)까지. 가. 줄 들여쓰기는 유닛을 나눌 때 걷힌다 (HWPX·HWP5 패치 공용) */
+export function oneCellLines(table: IRTable): string {
+  return escapeBlockStart(sanitizeText(table.cells[0][0].text).split(/\n/).map(line => {
+    const t = line.trim()
+    if (!t) return ""
+    if (/^\d+\.\s/.test(t)) return `**${escapeGfm(t)}**`
+    return escapeGfm(t)
+  }).filter(Boolean).join("\n"))
 }
 
 /** 첫 파이프로 시작하는 표 행. 끝 파이프가 있을 때만 그 뒤의 빈 조각을 버린다. */

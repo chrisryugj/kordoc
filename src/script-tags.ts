@@ -69,10 +69,10 @@ export function plainScripts(md: string): string {
 const TAG_RE = /(?<!\\)<\/?su[bp]>/g
 
 /**
- * 첨자 표기를 끈 결과(`scriptTags: false`, PDF·이미지 기본) — 마크다운·쪽별 마크다운·IR 글(문단·span·각주·목록·표 칸·캡션)에서
+ * 첨자 표기를 끈 결과(`scriptTags: false`, PDF·이미지 기본) — 마크다운·쪽별 마크다운·개요(outline)·IR 글(문단·span·각주·목록·표 칸·캡션)에서
  * 태그만 걷는다. 파이프라인은 그대로 돌고 끝에서 걷으므로 글자 순서는 첨자 판정 전과 같다
  */
-export function stripScriptTags<T extends { markdown?: string; blocks?: IRBlock[]; pages?: Array<{ markdown: string }> }>(r: T): T {
+export function stripScriptTags<T extends { markdown?: string; blocks?: IRBlock[]; pages?: Array<{ markdown: string }>; outline?: Array<{ text: string }> }>(r: T): T {
   const s = (t: string) => (t.includes("<su") ? t.replace(TAG_RE, "") : t)
   const walk = (bs: IRBlock[] | undefined): void => {
     for (const b of bs ?? []) {
@@ -91,5 +91,6 @@ export function stripScriptTags<T extends { markdown?: string; blocks?: IRBlock[
   walk(r.blocks)
   if (r.markdown) r.markdown = s(r.markdown)
   for (const p of r.pages ?? []) p.markdown = s(p.markdown)
+  for (const o of r.outline ?? []) o.text = s(o.text)
   return r
 }

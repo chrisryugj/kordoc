@@ -6,8 +6,8 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
-import { parseXlsx } from "../src/index.js"
-import { digitPattern, fillDigits } from "../src/xlsx/parser.js"
+import { parseXlsx, redactMarkdown } from "../src/index.js"
+import { digitFormat, digitPattern, fillDigits } from "../src/xlsx/parser.js"
 
 async function xlsx(sheetXml: string, stylesXml: string): Promise<ArrayBuffer> {
   const zip = new JSZip()
@@ -40,5 +40,18 @@ describe("XLSX 0 채움 숫자 서식", () => {
     assert.equal(fillDigits("12", "(\u00000000)"), "(00012)")
     assert.equal(fillDigits("123456", "0000"), null)
     assert.equal(fillDigits("12.5", "0000"), null)
+    assert.equal(digitFormat('"#"0000')?.("12"), "#0012")
+  })
+
+  it("엑셀 전화번호 서식(값의 크기로 고르는 두 구역)은 엑셀이 고르는 구역대로, 휴대전화가 가리기에 걸린다", () => {
+    const read = (code: string, ...values: string[]) => values.map(v => digitFormat(code)!(v))
+    const four = "[<=99999999]####\\-####;\\(0##\\)\\ ####\\-####"
+    assert.deepEqual(read(four, "24501234", "1023456789", "212345678"), ["2450-1234", "(010) 2345-6789", "(02) 1234-5678"])
+    // 자리보다 긴 값·소수, 줄표로 시작해 음수로 읽힐 짧은 값은 그대로
+    assert.deepEqual(read(four, "123456789012", "12.5", "123", "0"), [null, null, null, null])
+    // LibreOffice 화면: 국번 세 자리 서식에 넣은 휴대전화는 (102) 345-6789 로 보인다
+    assert.deepEqual(read("[<=9999999]###-####;(0##) ###-####", "4501234", "1023456789"), ["450-1234", "(102) 345-6789"])
+    assert.ok(!redactMarkdown("휴대전화 (010) 2345-6789").text.includes("2345"))
+    assert.equal(digitFormat("[<=100]#,##0;0"), null)
   })
 })

@@ -15,12 +15,12 @@ export function isBlankSlot(lines: string[]): boolean {
 }
 
 /** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 다른 칸의 이름인 칸, note 는 안내 글(※)만 든 칸,
- *  choice 는 고르기 표지(□·○·[ ])만 든 칸 */
-export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "note" | "choice"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
+ *  choice 는 고르기 표지(□·○·[ ], 이미 고른 ☑·[√] 포함)만 든 칸, box 는 양식 선택 상자·라디오 단추 개체가 든 칸(HWPX) */
+export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "note" | "choice" | "box"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
 
 /** 고르기 항목 줄("□ 예 □ 아니오"·"[ ] 책임 [ ] 참여"·"○ 있음 ○ 없음"): 표지마다 뒤에 항목 이름이 붙는다 */
-const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯]|\[\s*\])\s*[^□☐○◯[\]☑■●✓✔]+?\s*)+$/
-const CHOICE_MARK_RE = /[□☐○◯]|\[\s*\]/g
+const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯☑]|\[\s*√?\s*\])\s*[^□☐○◯[\]☑■●✓✔]+?\s*)+$/
+const CHOICE_MARK_RE = /[□☐○◯☑]|\[\s*√?\s*\]/g
 
 /**
  * 값 칸을 덮지 않을 자리인가 (52차, 두 채우기 경로 공용). 빈 자리면 늘 쓴다.
@@ -66,8 +66,10 @@ export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalVal
       ? `입력 "${name}" 의 값은 넣지 않았습니다: 이름이 앞부분만 같은 칸 "${label}" ${k.where} 자리(${at})는 글이 든 다른 칸이라 덮지 않았습니다. 넣을 칸 이름을 문서에 적힌 그대로 주세요`
       : k.reason === "note"
         ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 안내 글(※)만 든 칸이라 덮지 않았습니다`
-        : k.reason === "choice"
-          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다. 고를 항목 이름을 키로 "☑" 를 주세요`
+        : k.reason === "box"
+          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 양식 선택 상자가 든 칸이라 덮지 않았습니다. 상자는 한글에서 고르세요`
+          : k.reason === "choice"
+          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다${/[□☐☑[]/.test(k.text) ? `. 고를 항목 이름을 키로 "☑" 를 주세요` : `. 이 표지(○)는 채우기로 고를 수 없으니 patch 로 고치세요`}`
           : `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" 옆 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다`)
   }
 }

@@ -11,6 +11,7 @@
  */
 
 import { PIC_ID_BASE } from "./geometry.js"
+import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 
 /** 1×1 24bit 흰색 BMP (58바이트) — .bmp 참조용 */
 const PLACEHOLDER_BMP = Uint8Array.from([
@@ -43,7 +44,7 @@ export interface ImagePart {
   itemId: string
   mime: string
   data: Uint8Array
-  /** 실데이터 표기 크기 (HWPUNIT) — 없으면 placeholder 크기(1130) */
+  /** 실데이터 제 크기 (HWPUNIT). 없으면 placeholder 크기(1130). 놓이는 자리에 맞춘 축소는 inlinePicXml */
   wHU?: number
   hHU?: number
 }
@@ -111,7 +112,7 @@ function probeVectorSizeHU(b: Uint8Array): { w: number; h: number } | null {
   return null
 }
 
-/** px → HWPUNIT (96dpi 기준: 1px = 75HU), 본문폭(170mm) 초과 시 비례 축소 */
+/** px → HWPUNIT (96dpi 기준: 1px = 75HU), 놓이는 자리(칸·본문 폭, 쪽 본문 높이) 초과 시 비례 축소 */
 const PX_TO_HU = 75
 const MAX_IMG_W_HU = 48189 // 170mm — 공문서 본문폭과 동일한 보수적 상한
 
@@ -126,9 +127,15 @@ export class ImageRegistry {
   readonly parts: ImagePart[] = []
   private picSeq = 0
   private binSeq = 0
+  /** 실데이터로 등록된 파트 · 그 가운데 문서에 놓인 파트 */
+  private readonly real = new Set<ImagePart>()
+  private readonly placed = new Set<ImagePart>()
 
-  /** @param supplied url → 실데이터 바이트 (markdownToHwpx images 옵션) */
-  constructor(private readonly supplied?: Map<string, Uint8Array>) {}
+  /**
+   * @param supplied url → 실데이터 바이트 (markdownToHwpx images 옵션)
+   * @param body 쪽 본문(단) 폭·높이 HWPUNIT: 그림 크기 상한 (gen-section pageBodyBox)
+   */
+  constructor(private readonly supplied?: Map<string, Uint8Array>, private readonly body: { w: number; h: number } = { w: MAX_IMG_W_HU, h: Infinity }) {}
 
   /** url 등록(중복 시 기존 파트) — 수용 불가면 null */
   take(url: string): ImagePart | null {
@@ -193,14 +200,27 @@ export class ImageRegistry {
     if (vec || (dim && dim.w > 0 && dim.h > 0)) {
       wHU = vec ? vec.w : dim!.w * PX_TO_HU
       hHU = vec ? vec.h : dim!.h * PX_TO_HU
-      if (wHU > MAX_IMG_W_HU) {
-        hHU = Math.round(hHU * (MAX_IMG_W_HU / wHU))
-        wHU = MAX_IMG_W_HU
-      }
     }
     const part: ImagePart = { name: `BinData/${itemId}.${sniffed.ext}`, itemId, mime: sniffed.mime, data: bytes, wHU, hHU }
     this.parts.push(part)
+    this.real.add(part)
     return part
+  }
+
+  /** 글 줄 안 그림: 바이트를 받은 그림만 <hp:pic>, 아니면 null(호출부가 대체 글). 옆 글과 들여쓰기 몫을 남겨 본문 폭의 8할까지 */
+  inlineInText(url: string, maxW = this.body.w * 0.8): string | null {
+    if (!this.supplied?.has(url) && !url.startsWith("data:")) return null
+    const part = this.take(url)
+    return part && this.real.has(part) ? this.inlinePicXml(part, maxW) : null
+  }
+
+  /** 바이트를 받았고 원고가 가리키는데 문서에 놓이지 않은 그림 경고: 제목 상자 안 그림·한글이 못 읽는 형식 */
+  unplacedWarning(md: string): string | null {
+    const miss = [...(this.supplied?.keys() ?? [])].filter((url) => {
+      const part = this.byUrl.get(url)
+      return !(part && this.placed.has(part)) && md.includes(url)
+    })
+    return miss.length ? `이미지 ${miss.length}개가 문서에 들어가지 않음(제목 안 그림이거나 한글이 못 읽는 형식): ${miss.slice(0, 5).join(", ")}${miss.length > 5 ? " …" : ""}` : null
   }
 
   /** manifest <opf:item> 조각들 (실측: isEmbeded="1") */
@@ -208,12 +228,19 @@ export class ImageRegistry {
     return this.parts.map((p) => `<opf:item id="${p.itemId}" href="${p.name}" media-type="${p.mime}" isEmbeded="1"/>`)
   }
 
-  /** 인라인 <hp:pic> XML — 실측 저장본 미러, treatAsChar=1 (셀·문단 안 배치) */
-  inlinePicXml(part: ImagePart): string {
+  /**
+   * 인라인 <hp:pic> XML — 실측 저장본 미러, treatAsChar=1 (셀·문단 안 배치).
+   * @param maxW 놓이는 자리의 폭(표 칸 안쪽). 본문 폭까지만 줄이면 84mm 칸에 170mm 사진이 들어가 오른쪽 절반이 잘렸다
+   */
+  inlinePicXml(part: ImagePart, maxW = Infinity): string {
     const id = PIC_ID_BASE + ++this.picSeq
-    // placeholder는 ≈4mm 정사각, 실데이터는 실치수(96dpi 환산·본문폭 캡)
-    const w = part.wHU ?? 1130
-    const h = part.hHU ?? 1130
+    if (this.real.has(part)) this.placed.add(part)
+    // placeholder는 ≈4mm 정사각, 실데이터는 실치수(96dpi 환산). 자리보다 크면 비율대로 줄인다
+    const w0 = part.wHU ?? 1130, h0 = part.hHU ?? 1130
+    // 칸 안 그림은 머리행·칸 여백과 함께 한 쪽에 들어가야 한다(칸 행은 쪽에서 나뉘지 않는다): 본문 높이의 9할까지
+    const maxH = this.body.h * (maxW === Infinity ? 1 : 0.9)
+    const fit = Math.min(1, Math.min(maxW, this.body.w, MAX_IMG_W_HU) / w0, maxH / h0)
+    const w = Math.max(1, Math.round(w0 * fit)), h = Math.max(1, Math.round(h0 * fit))
     // xmlns:hc는 pic 요소에 인라인 선언 — 섹션 루트는 hs/hp만 선언하므로(기존 산출물
     // 바이트 보존) hc: 자식(transMatrix·img 등)이 여기서 네임스페이스를 얻는다
     return `<hp:pic id="${id}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${id}" reverse="0" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">`
@@ -232,17 +259,11 @@ export class ImageRegistry {
 }
 
 /**
- * 마크다운 이미지 참조 정규식: `![alt](url)`. alt 는 [ 를, url 은 ( 를 품지 않는다: 종전 꼴은 닫는 ) 가 없는 자리마다 줄 끝까지 다시
- * 훑어 "![a](" 4만 번 한 줄에 15초였다(url 안 ( 는 종전에도 주소를 "a(1" 에서 끊었다)
- */
-export const MD_IMAGE_RE = /!\[[^[\]]*\]\(([^()\s]+)\)/g
-
-/**
  * 텍스트에서 이미지 참조를 걷어내고 url 목록 반환 — 셀·문단 공용.
  * (레지스트리 수용 여부와 무관하게 걷는다 — 수용 실패 url은 호출부가 alt로 폴백)
  */
 export function splitImageRefs(text: string): { text: string; urls: string[] } {
   const urls: string[] = []
-  const out = text.replace(MD_IMAGE_RE, (_, url: string) => { urls.push(url); return "" })
+  const out = text.replace(MD_IMAGE_REF_RE, (_, _alt: string, dest: string) => { urls.push(imageRefUrl(dest)); return "" })
   return { text: out, urls }
 }

@@ -39,13 +39,16 @@ interface DirEntry {
 // ── CFB 컨테이너 ──
 
 export interface LenientCfbContainer {
-  /** 이름 기반 스트림 탐색 */
-  findStream(path: string): Buffer | null
+  /** 이름 기반 스트림 탐색. 디렉터리에 적힌 크기가 100MB 와 maxSize 를 다 넘으면 던진다 */
+  findStream(path: string, maxSize?: number): Buffer | null
   /** 디렉토리 엔트리 목록 */
   entries(): DirEntry[]
 }
 
 // ── 구현 ──
+
+/** 읽은 바이트 누계 상한(claim)을 넘었다: 그 컨테이너에서는 더 읽지 못한다 */
+export class CfbReadLimitError extends Error {}
 
 export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   if (data.length < 512) throw new Error("CFB 파일이 너무 짧습니다 (최소 512바이트)")
@@ -60,11 +63,15 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   if (miniSectorSizeShift > 16) throw new Error("유효하지 않은 미니 섹터 크기 시프트: " + miniSectorSizeShift)
   const miniSectorSize = 1 << miniSectorSizeShift  // 보통 64
 
+  // 섹터 0 은 머리 다음 섹터 자리에서 시작한다: v3 은 512, v4(4,096바이트 섹터)는 머리가 512바이트여도 4,096(MS-CFB 2.2). 종전엔 늘 512 로 세어
+  // v4 스트림이 모두 3,584바이트씩 어긋났다
+  const firstSectorOffset = Math.max(512, sectorSize)
+
   const headerFatSectorCount = data.readUInt32LE(44)
   if (headerFatSectorCount > 10000) throw new Error("FAT 섹터 수가 너무 많습니다: " + headerFatSectorCount)
   // 실 파일 크기 sanity — FAT 엔트리는 파일 내 실존 섹터 수를 넘을 수 없다
   // (헤더 카운트 뻥튀기로 인한 fatTable 할당 증폭 방지: ~130KB 파일이 655MB 할당하던 버그)
-  const maxRealSectors = Math.ceil(Math.max(0, data.length - 512) / sectorSize)
+  const maxRealSectors = Math.ceil(Math.max(0, data.length - firstSectorOffset) / sectorSize)
   const maxFatSectors = Math.max(1, Math.ceil(maxRealSectors / (sectorSize / 4)))
   const fatSectorCount = Math.min(headerFatSectorCount, maxFatSectors)
   const firstDirSector = data.readUInt32LE(48)
@@ -77,7 +84,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // ── 유틸 ──
 
   function sectorOffset(id: number): number {
-    return 512 + id * sectorSize
+    return firstSectorOffset + id * sectorSize
   }
 
   function readSectorData(id: number): Buffer {
@@ -131,9 +138,16 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
 
   // ── 체인 리더 (순환 방지) ──
 
-  function readChain(startSector: number, maxBytes: number): Buffer {
+  // 이어 붙인 바이트 누계: 엔트리 여럿이 같은 사슬을 가리키면 엔트리 수만큼 사본이 는다(cfb-read 의 스트림 바이트 합과 같은 폭탄).
+  // 같은 스트림을 몇 번 다시 읽는 것은 정상이라 파일 크기의 8배 + 64MB 까지
+  let copied = 0
+  const claim = (bytes: number): void => {
+    if ((copied += bytes) > 8 * data.length + 64 * 1024 * 1024) throw new CfbReadLimitError("CFB 스트림 여럿이 같은 섹터를 가리켜 읽은 크기가 파일의 몇 배를 넘습니다")
+  }
+
+  function readChain(startSector: number, maxBytes: number, limit = 0): Buffer {
     if (startSector === END_OF_CHAIN || startSector === FREE_SECT) return Buffer.alloc(0)
-    if (maxBytes > MAX_STREAM_SIZE) throw new Error("스트림이 너무 큽니다")
+    if (maxBytes > Math.max(limit, MAX_STREAM_SIZE)) throw new Error("스트림이 너무 큽니다")
 
     const chunks: Buffer[] = []
     let current = startSector
@@ -149,6 +163,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
       const remaining = maxBytes - totalRead
       chunks.push(remaining < sectorSize ? buf.subarray(0, remaining) : buf)
       totalRead += Math.min(buf.length, remaining)
+      claim(Math.min(buf.length, remaining))
 
       current = current < fatTable.length ? fatTable[current] : END_OF_CHAIN
     }
@@ -241,6 +256,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
         chunks.push(ms.subarray(off, off + chunkSize))
       }
       totalRead += chunkSize
+      claim(chunkSize)
 
       current = current < mft.length ? mft[current] : END_OF_CHAIN
     }
@@ -250,14 +266,14 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
 
   // ── 스트림 읽기 (일반/미니 자동 분기) ──
 
-  function readStreamData(entry: DirEntry): Buffer {
+  function readStreamData(entry: DirEntry, maxSize?: number): Buffer {
     if (entry.size === 0) return Buffer.alloc(0)
     if (entry.size < miniStreamCutoff) {
       const miniResult = readMiniStream(entry.startSector, entry.size)
       // 미니스트림이 비어있으면 일반 체인으로 폴백 (lenient)
       if (miniResult.length > 0) return miniResult
     }
-    return readChain(entry.startSector, entry.size)
+    return readChain(entry.startSector, entry.size, maxSize)
   }
 
   // ── 경로 기반 탐색 ──
@@ -301,12 +317,12 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // ── 공개 API ──
 
   return {
-    findStream(path: string): Buffer | null {
+    findStream(path: string, maxSize?: number): Buffer | null {
       // \005 prefix 처리 (SummaryInformation)
       const normalized = path.replace(/^\//, "")
       const entry = findEntryByPath(normalized)
       if (!entry || entry.type !== 2) return null
-      const stream = readStreamData(entry)
+      const stream = readStreamData(entry, maxSize)
       return stream.length > 0 ? stream : null
     },
 

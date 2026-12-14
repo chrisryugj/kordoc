@@ -22,7 +22,7 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isDatePlaceholder, isItemHead } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
@@ -31,7 +31,7 @@ import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isF
 import type { FormField } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
-  changedLinesegRemovalSplices, paraTCharMap, buildMappedRangeSplices,
+  changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities, paraTCharMap, buildMappedRangeSplices,
   type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit,
 } from "../roundtrip/source-map.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
@@ -198,6 +198,9 @@ export async function fillHwpx(
       cell.paragraphs.filter(p => !p.inTextbox).map(p => matchText(p)).join("")
     /** 값 자리 판정용 칸 문단 글 (keepReason) */
     const cellLines = (cell: ScanCell): string[] => cell.paragraphs.filter(p => !p.inTextbox).map(p => matchText(p))
+    /** 칸의 양식 선택 상자·라디오 단추 이름. 글이 개체에만 있어 칸 글로는 빈칸으로 보인다: 종전엔 상자 옆에 값을 덧붙였다("☐ 공개☐ 비공개공개") */
+    const formBoxes = (cell: ScanCell): string[] => cell.tables.length ? [] : cell.paragraphs.filter(p => !p.inTextbox).flatMap(p =>
+      [...xml.slice(p.start, findElementEnd(xml, p.start)).matchAll(/<(?:\w+:)?(?:checkBtn|radioBtn)\b((?:"[^"]*"|[^">])*)>/g)].map(m => decodeXmlEntities(/\bcaption="([^"]*)"/.exec(m[1])?.[1] ?? "").trim()))
     /**
      * 첨자 run 글을 <sup>·<sub> 로 감싼 글(IR 글과 같은 표기)과 그 좌표 → t-도메인 좌표. 인셀 패턴·인라인 이름표가 "□<sup>주</sup>신규"·
      * "신청인<sup>1)</sup>:" 의 첨자 주석을 가린다(종전엔 "□주신규"·"신청인1):" 로 읽어 못 채웠다). 첨자 run 이 없거나 엔티티 문단이면 null
@@ -380,6 +383,12 @@ export async function fillHwpx(
             fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
             continue
           }
+          if (isNameSubLabel(cells[colIdx].rowSpan, valueText)) continue
+          const boxes = formBoxes(valueCell)
+          if (boxes.length) {
+            kept.push({ key: matchKey, label: labelText, text: boxes.join(" "), reason: "box", where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
+            continue
+          }
           if (!laterOk(matchKey, valueText)) continue
           // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler 와 같다)
           const lc = cells[colIdx]
@@ -459,6 +468,11 @@ export async function fillHwpx(
             if (!cursor.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(colIdx))) continue
             if (!cursor.isArray(matchKey)) scalarSeen.add(colIdx)
             if (isForeignLabel(cellLabelText(dataCell))) continue
+            const boxes = formBoxes(dataCell)
+            if (boxes.length) {
+              kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: boxes.join(" "), reason: "box", where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
+              continue
+            }
             const why = keepReason(cellLines(dataCell), matchKey !== headerLabel)
             if (why) {
               kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: cellLabelText(dataCell), reason: why, where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })

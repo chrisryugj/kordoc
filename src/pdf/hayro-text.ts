@@ -153,7 +153,8 @@ export function hayroFontInfo(doc: HayroDoc, key: string): HayroFontInfo | null 
   return raw ? JSON.parse(raw) as HayroFontInfo : null
 }
 
-interface Item { str: string[]; t: number[]; fontName: string }
+/** gaps: 공백 글리프 없이 글자 틈만으로 낱말을 가른 자리마다 [str 순번, 틈 시작, 틈 끝](조각 시작에서 잰 진행 거리). tight: 낱말 안 글자 틈의 최댓값(글자 크기 배) */
+interface Item { str: string[]; t: number[]; fontName: string; gaps?: number[]; tight: number }
 
 /**
  * pdfjs textContentItem 의 값 가운데 조각을 끊어도(flush) 다음 조각을 열 때까지 남는 것 — 끝자리·폭·배율·높이·글자 크기·글꼴.
@@ -171,6 +172,19 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
   if (m[1] && m[0] === 0 && m[3] === 0) return m[1] > 0 ? [y, x, ly, lx] : [-y, -x, -ly, -lx]
   const inv = (u: number, v: number, k: number[]) => { const s = Math.hypot(k[0]!, k[1]!); return [(k[0]! * u + k[1]! * v) / s, (k[2]! * u + k[3]! * v) / s] }
   return [...inv(x, y, m), ...inv(lx, ly, pm)] as [number, number, number, number]
+}
+
+/** 글자 틈 자리를 낱말 순번으로: 조각 글은 뒤에서 공백·호환 문자가 정리돼도 낱말 수는 그대로다. at 은 [앞 낱말 수, 틈 시작, 틈 끝] 을 늘어놓은 것 */
+function wordGaps(str: string[], gaps: number[], tight: number): PdfTextItem["gaps"] {
+  const at: number[] = []
+  let words = 0, inWord = false, g = 0
+  for (let i = 0; i < str.length; i++) {
+    if (g < gaps.length && gaps[g] === i) { at.push(words, gaps[g + 1]!, gaps[g + 2]!); g += 3 }
+    for (const ch of str[i]!) { const space = !ch.trim(); if (!space && !inWord) words++; inWord = !space }
+  }
+  // 조각 끝 틈(뒤에 글자가 없다)은 가를 자리가 아니다
+  while (at.length && at[at.length - 3] === words) at.length -= 3
+  return { words, at, tight }
 }
 
 /** 글자 사건에서 pdf.js 셈 값이 시작하는 자리 — [시작 행렬 6, 끝자리 2, CTM a·b, Tlm a·b, 글자 크기, 폭, 폭 × Tz] (rust/hayro-pdf Pj::glyph) */
@@ -196,6 +210,7 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
     tci.totalWidth += tci.width * tci.scale
     // pdfjs runBidiTransform — normalizeUnicode 로 합자(ﬁ ﬂ)·호환 문자를 풀고, bidi 로 오른쪽에서 왼쪽으로 쓰는 글자를 논리 순서로 되돌린다
     const it: PdfTextItem & { hasEOL?: boolean } = { str: bidi(normalizeUnicode(item.str.join(""))).str, transform: item.t, width: tci.totalWidth, height: tci.height, fontName: item.fontName }
+    if (item.gaps) it.gaps = wordGaps(item.str, item.gaps, item.tight)
     if (eol) it.hasEOL = true
     items.push(it)
     item = null
@@ -288,9 +303,16 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
           if (advanceX <= o * (f * NOT_A_SPACE)) resetLastChars()
           if (advanceX <= o * (f * TRACKING)) {
             if (shouldAddWhitespace()) { resetLastChars(); flush(); pushWhitespace(Math.abs(advanceX)) }
-            else tci.width += advanceX
+            else { tci.width += advanceX; if (item && f) item.tight = Math.max(item.tight, o * advanceX / f) }
           } else if (o * (f * IN_FLOW_MIN) <= advanceX && advanceX <= o * (f * IN_FLOW_MAX)) {
-            if (item) { resetLastChars(); item.str.push(" ") }
+            if (item) {
+              // 가장 최근 글자는 lastPos 의 다음 자리에 있다(saveLastChar). 공백 글리프가 있던 자리는 친 공백이라 빼고 글자 틈만 적는다
+              if (last[(lastPos + 1) % 2] !== " ") {
+                const [sx] = unrotate(item.t[4]!, item.t[5]!, t, 0, 0, prev)
+                ;(item.gaps ??= []).push(item.str.length, lx - sx, px - sx)
+              }
+              resetLastChars(); item.str.push(" ")
+            }
             if (!item) { resetLastChars(); pushWhitespace(Math.abs(advanceX)) }
             else tci.width += advanceX
           } else {
@@ -301,7 +323,7 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
       }
       // pdfjs ensureTextContentItem — 조각을 열 때 자리·높이·배율·문턱(글자 크기)을 잡는다
       if (!item) {
-        item = { str: [], t, fontName: font ?? "" }
+        item = { str: [], t, fontName: font ?? "", tight: 0 }
         tci.fontName = item.fontName; tci.width = tci.totalWidth = 0; tci.height = Math.hypot(t[2]!, t[3]!); tci.scale = scale(); tci.fs = fs
       }
       tci.width += sdx

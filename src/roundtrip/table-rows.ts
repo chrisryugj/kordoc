@@ -48,6 +48,9 @@ export interface RowOpsInput {
 /** 행에 복제/삭제 불가능한 개체가 있는지 — 중첩표·그림·수식·글상자·필드·ctrl */
 const ROW_OBJECT_RE = /<(?:[A-Za-z0-9_]+:)?(?:tbl|pic|equation|ole|container|shape|drawingObject|drawText|video|chart|fieldBegin|fieldEnd|ctrl)\b/
 
+/** 글을 hp:t 밖에 둔 개체(양식 선택 상자·라디오 단추·글자 겹치기·덧말·글맵시): 행을 복제하면 옛 글이 새 행에 함께 간다. 지우는 행에는 있어도 된다 */
+const ROW_TEXT_OBJECT_RE = /<(?:[A-Za-z0-9_]+:)?(?:checkBtn|radioBtn|compose|dutmal|textart)\b/
+
 /** 태그 하나를 quote-aware로 읽는 sticky 정규식 (속성 값 내 '>' 안전) */
 const TAG_AT_RE = /<[A-Za-z0-9_:]+(?:"[^"]*"|'[^']*'|[^>"'])*>/y
 
@@ -156,7 +159,8 @@ export function patchTableRows(input: RowOpsInput): number {
 
     const tmplCells = scanTable.rows[template]
     const rr = scanTable.rowRanges[template]
-    if (ROW_OBJECT_RE.test(xml.slice(rr.start, rr.end))) {
+    const tmplXml = xml.slice(rr.start, rr.end)
+    if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) {
       return skip("서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원")
     }
     if (tmplCells.some(c => c.rowSpan > 1)) return skip("서식 기준 행에 세로 병합 — 행 추가 미지원")

@@ -99,6 +99,9 @@ const REF = `\\s?\\((?!(?:${REF_NOUN})[),])[가-힣]{1,6}(?:\\d{0,2}(?:동|리)|
 const PLACEHOLDER_NO = /(?<![\d-])0+(?![\d])/
 const realNumber = (x: Match): boolean => !PLACEHOLDER_NO.test(x.m.groups?.rest ?? "")
 
+/** 열 머리글이 이것이면 칸이 주소인 자리 ("주소", "주 소", "사업장 소재지", "주소(도로명)") */
+const ADDR_HEADER_RE = new RegExp(`^\\s*(?:(?:자택|사업장|본점|시설|도로명|지번|현)\\s?)?(?:${spaced(["주소", "주소지", "거주지", "소재지"])})(?:\\s*[(（][^)）]*[)）])?\\s*$`)
+
 /** 주소 룰 — 스팬은 전체, 가리는 곳은 rest(읍·면·동·도로명 이하) */
 export const ADDRESS_VARIANTS: readonly Variant[] = [
   { // 도로명 주소 — 읍·면, 동·리("서울시 도봉구 창동 우이천로 4다길 9"·"서천군 판교면 판교리 대백제로 1999") 뒤도, 참고항목까지
@@ -130,6 +133,11 @@ export const ADDRESS_VARIANTS: readonly Variant[] = [
     re: new RegExp(`(?:${ADDR_LABEL})(?:\\s{0,2}[:：]?\\s{0,2}|\\s*(?:\\||<\\/t[dh]>\\s*<t[dh][^>]*>)\\s*)(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
     span: "rest",
     mask: ["rest"], ok: realNumber,
+  },
+  { // 주소 열의 칸 — 명단은 관할이 뻔해 시·군·구 없이 "아차산로 400, 101동 202호"·"구월동 1138" 로 적는다. 앞 우편번호까지만 건너뛴다
+    re: new RegExp(`(?:^|\\||<t[dh][^>]*>|<br>)\\s*(?:[(（\\[]?\\d{5}[)）\\]]?\\s{1,2})?(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
+    span: "rest",
+    mask: ["rest"], ok: (x) => ADDR_HEADER_RE.test(x.header() ?? "") && realNumber(x),
   },
 ]
 
@@ -218,6 +226,8 @@ const PARTY_ROLES = [
   "후견인", "피후견인", "법정대리인", "소송대리인", "대리인", "변호인", "변호사", "법무사", "감정인", "감정의", "담당의",
   "주치의", "환자", "보호자", "피보험자", "보험계약자", "보험수익자", "수익자", "사고자", "운전자", "목격자", "세대주",
   "예금주", "수령인", "수취인", "작성자", "대표자", "대표이사", "소유자", "보증인", "연대보증인", "입회인", "담당자",
+  // 서명란 (동의서·위임장·서약서: 65차)
+  "동의자", "동의인", "위임인", "위임자", "수임인", "수임자", "확인자", "확인인", "서약자", "서약인", "입회자", "제출인",
 ]
 /**
  * 직함 — 이름 앞("과장 홍길동")·뒤("홍길동 과장"). 보통명사와 겹치는 직함(검사·의사·시장·지사·통장·고문·경사·경위·
@@ -302,6 +312,10 @@ const STOP_WORDS = new Set([
   "구속", "석방", "선고", "신문", "신원", "신분", "신체", "지위", "방향",
   "남편", "장남", "장녀", "차남", "차녀", "손자", "손녀", "조모", "조부", "조카", "모친", "오빠", "동생", "지인", "이웃", "동료",
   "형제", "고모", "이모",
+  // 표 중간 머리·병합을 세어 열 머리를 정하자 이름 열("성명"·"세대주"·"신청인") 아래로 보이게 된 서식 낱말 (65차, 코퍼스 6,485문서 실측)
+  "주거지", "승인증", "연도말", "연평균", "도로국", "동의란",
+  // 서명 표지 앞·새 역할어 뒤 낱말 (65차, 코퍼스 6,485문서 실측)
+  "오른쪽", "인계자", "인수자", "인계인", "인수인", "심판관", "서명란", "도장란", "날인란",
 ])
 /** 이름 뒤 조사로 보이는 조각이 이름 자리를 다 차지한 것 ("주에서"의 "에서", "지라도"의 "라도") */
 const PARTICLE_GIVEN = new Set(["에서", "에게", "부터", "까지", "라도", "처럼", "보다", "께서", "한테", "으로", "이다", "에는", "에도", "이나", "이랑"])
@@ -329,7 +343,7 @@ const FOREIGN_SYLLABLE = /[스트크드브프즈츠끄뜨쁘쓰쯔플클블러�
 const TITLE_SET = new Set([...TITLES, ...RANKS, ...PARTY_ROLES])
 const g = (x: Match, name: string): string => x.m.groups?.[name] ?? ""
 /** 매치된 한글 이름 (성 + 이름) */
-const nameOf = (x: Match): string => g(x, "dsur") + g(x, "dgiven") + g(x, "sur") + g(x, "given") + g(x, "given1")
+const nameOf = (x: Match): string => g(x, "dsur") + g(x, "dgiven") + g(x, "sur") + g(x, "given") + g(x, "given1") + g(x, "s2") + g(x, "s3")
 
 /** 이름 스팬 (span 그룹 n) */
 const span = (x: Match): [number, number] | undefined => x.m.indices?.groups?.n
@@ -380,7 +394,7 @@ const universityAbbr = (x: Match, t: string): boolean => nameOf(x).endsWith("대
 function nameOk(x: Match, level: 0 | 1 | 2, two = false, titled = false): boolean {
   if (g(x, "latin") || g(x, "cjk")) return level === 2
   const n = nameOf(x)
-  const given = g(x, "dgiven") + g(x, "given") + g(x, "given1")
+  const given = g(x, "dgiven") + g(x, "given") + g(x, "given1") + g(x, "s2") + g(x, "s3")
   if (STOP_WORDS.has(n) || TITLE_SET.has(n) || REGION_WORDS.has(n) || (ORG_FINAL.test(n) && !(titled && n.endsWith("장")))
     || NON_NAME_END.test(n) || FOREIGN_SYLLABLE.test(given) || PARTICLE_GIVEN.has(given)) return false
   if (n.length === 3 && SUFFIX_FINAL.includes(n[2]) && (STOP_WORDS.has(n.slice(0, 2)) || TITLE_SET.has(n.slice(0, 2)) || REGION_WORDS.has(n.slice(0, 2)))) return false
@@ -443,7 +457,15 @@ const NAME_LABEL = `(?:(?:${spaced(["성명", "성함", "한글성명", "대표�
  */
 const TITLES_AFTER = TITLES.filter((t) => !["교장", "교감", "교사", "강사", "담당", "담당자", "위원", "이사", "감사", "선생", "선생님", "간호사", "약사", "연구원", "주임"].includes(t))
 /** 가리는 그룹 — 성·첫 글자는 남긴다 */
-const NAME_MASK = ["dgiven", "given", "given1", "lrest", "crest"]
+const NAME_MASK = ["dgiven", "given", "given1", "lrest", "crest", "s2", "s3"]
+/** 서명 표지 — "(인)"·"(서명)"·"(서명 또는 인)"·"(날인)"·"㊞" */
+const SIGN = "(?:서\\s?명|날\\s?인|인|印)"
+const SIGN_MARK = `[ \\t]{0,10}(?:[(（]\\s?${SIGN}(?:\\s?(?:또는|및|[·,/])?\\s?${SIGN})?\\s?[)）]|㊞)`
+/**
+ * 한 글자씩 같은 너비로 띄운 세 글자 이름("홍 길 동"). 같은 너비로 한 글자가 더 이어지면("법 정 대 리 인") 낱말이다.
+ * 라벨·역할어 뒤나 서명 표지 앞에서만 쓴다
+ */
+const SPACED_NAME = `(?<sur>[${ALL_SURNAMES}])(?<gap>[ \\t]{1,4})(?<s2>[가-힣])\\k<gap>(?<s3>[가-힣])(?![가-힣])(?!\\k<gap>[가-힣](?![가-힣]))`
 const ROLE_RE = alt(PARTY_ROLES)
 const TITLE_RE = titleAlt(TITLES)
 const TITLE_AFTER_RE = `(?:제\\d{1,2}\\s?)?(?:${titleAlt(TITLES_AFTER)})`
@@ -464,7 +486,9 @@ const SPEAKER_TITLE = `[가-힣]{0,12}?(?:${alt(TITLES)})(?:직무대리|직무�
 /** 이름 뒤 발언자 직함 — 의원·위원 쪽만 (집행부는 직함이 앞: "○복지실장 김태장". "○경로당 회장 교육비"는 예산 항목) */
 const SPEAKER_TITLE_AFTER = alt(["위원장", "부위원장", "소위원장", "위원", "의원", "의장", "부의장", "간사"])
 /** 표 열 머리글이 이것이면 칸 전체가 이름인 자리 */
-const NAME_HEADER_RE = new RegExp(`^\\s*(?:${spaced(["성명", "이름", "성함", "담당자", "대표자", "예금주", "작성자", "신청인", "청구인", "민원인", "소유자", "수령인", "대리인", "보호자", "세대주", "참석자"])})(?:\\s*\\([^)]*\\))?\\s*$`)
+export const NAME_HEADER_RE = new RegExp(`^\\s*(?:${spaced(["성명", "이름", "성함", "담당자", "대표자", "예금주", "작성자", "신청인", "청구인", "민원인", "소유자", "수령인", "대리인", "보호자", "세대주", "참석자"])})(?:\\s*\\([^)]*\\))?\\s*$`)
+/** 열 머리글이 기관 붙은 직함인 결재란 ("진압2팀장 | 안전센터장" 아래 이름): 약한 문맥 */
+const TITLE_HEADER_RE = new RegExp(`^\\s*[가-힣0-9]{1,12}(?:${alt(ORG_TITLES.filter((t) => !["위원", "담당", "담당자"].includes(t)))})\\s*$`)
 /** 나열 이음 — 앞 이름과 이 이름 사이 ("A, B", "A와 B") */
 const LIST_GAP_RE = /^(?:와|과|이나|나|이랑|랑)?\s{0,2}[,、·]?\s{0,2}$/
 
@@ -506,6 +530,26 @@ export const NAME_VARIANTS: readonly Variant[] = [
     re: new RegExp(`(?:${ROLE_RE})${SEP}(?<n>${hangulName(ALL_SURNAMES, tailRole)}|${LATIN_NAME}${FOREIGN_FOLLOW}|${CJK_NAME}${FOREIGN_FOLLOW})`, "dg"),
     span: "n", mask: NAME_MASK,
     ok: (x) => nameOk(x, g(x, "latin") || g(x, "cjk") ? 2 : 1, closedAfter(x)),
+  },
+  { // 서명 표지 앞 — "홍길동 (인)", "홍길동(서명 또는 인)", "홍 길 동 ㊞". 역할어 없이 이름만 적는 서명란
+    re: new RegExp(`${NB}(?<!(?<![가-힣])[가-힣][ \\t]{1,4})(?:(?<n>${SPACED_NAME})(?=${SIGN_MARK}))`, "dg"),
+    span: "n", mask: NAME_MASK,
+    ok: (x) => nameOk(x, 1),
+  },
+  {
+    re: new RegExp(`${NB}(?<n>${hangulName(ALL_SURNAMES, () => SIGN_MARK)})`, "dg"),
+    span: "n", mask: NAME_MASK,
+    ok: (x) => nameOk(x, 1) && !/[함됨]$/.test(nameOf(x)),
+  },
+  { // 라벨·역할어 뒤 띄어 쓴 이름 — "성명: 홍 길 동", "신청인 홍 길 동"
+    re: new RegExp(`(?:${NAME_LABEL}|(?:${ROLE_RE})[ \\t]{0,2}[:：]?[ \\t]{1,4})(?<n>${SPACED_NAME})`, "dg"),
+    span: "n", mask: NAME_MASK,
+    ok: (x) => nameOk(x, 1),
+  },
+  { // "서명: 홍길동" — 쌍점이 있을 때만("서명 이후"·"날인 여부"는 본문)
+    re: new RegExp(`(?:서\\s?명|날\\s?인|서명자|서명인)\\s{0,2}[:：]\\s{0,2}(?<n>${hangulName(ALL_SURNAMES, tailRole)})`, "dg"),
+    span: "n", mask: NAME_MASK,
+    ok: (x) => nameOk(x, 1),
   },
   { // 직함 뒤 — "과장 홍길동", "회장 : 도서연"(쌍점·발언자 쌍점이면 강한 문맥), 두 글자는 여격 조사가 붙을 때만
     // ("주무관 한솔에게"). 직함이 다른 낱말 꼬리인 자리("세면장 조도임"의 면장, "주차장"의 차장)는 직함이 아니다.
@@ -554,7 +598,7 @@ export const NAME_VARIANTS: readonly Variant[] = [
   { // 표 칸 전체가 이름 — 열 머리글이 성명·담당자·대표자 …
     re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
     span: "n", mask: NAME_MASK,
-    ok: (x) => NAME_HEADER_RE.test(x.header() ?? "") && nameOk(x, 1),
+    ok: (x) => NAME_HEADER_RE.test(x.header() ?? "") ? nameOk(x, 1) : TITLE_HEADER_RE.test(x.header() ?? "") && nameOk(x, 0),
   },
   { // 직함 칸 바로 옆 칸이 이름 하나 — 결재란 "<td>주무관</td><td>김서준</td><td>복지기획팀장</td><td>유재민</td>".
     // 두 칸 모두 그 낱말뿐일 때만, 약한 문맥(흔한 성 + 세 글자, 두 글자도 흔한 성이면)으로 — 옆 칸은 "귀하"·"직인"·"성명"·

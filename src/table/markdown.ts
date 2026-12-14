@@ -53,7 +53,7 @@ function listToMarkdown(block: IRBlock, options: MarkdownOptions | undefined, in
   const marker = block.listMarker ?? (block.listType === "ordered" ? "1." : "-")
   const noteTable = noteTableMarkdown(block, options?.tableFormat === "gfm")
   const note = block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""
-  const rendered = escapeItemHead(escapeGfm(text + note)) + noteTable
+  const rendered = escapeBlockStart(escapeItemHead(escapeGfm(text + note))) + noteTable
   const childIndent = indent + " ".repeat(marker.length + 1)
   const [head, ...rest] = rendered.split("\n")
   const indentLine = (line: string) => line ? childIndent + line : ""
@@ -157,7 +157,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 헤딩 감지 문단의 주석이 마크다운에서 사라졌다 (정책연구 "2. 미국76)" 주석 76)
       const noteTable = noteTableMarkdown(block, gfm)
       const note = block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""
-      if (headingText) lines.push("", `${prefix} ${escapeGfm(headingText + note)}${noteTable}`, "")
+      if (headingText) lines.push("", escapeBlockStart(`${prefix} ${escapeGfm(headingText + note)}`) + noteTable, "")
       continue
     }
 
@@ -195,7 +195,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 각주는 문단과 같은 " (주: …)" — 목록 경로가 footnoteText 를 버려 각주 글이 사라졌다
       const noteTable = noteTableMarkdown(block, gfm)
       const own = prefix ? "" : /^(?:\d+\.|-)\s+/.exec(listText)?.[0] ?? ""
-      lines.push(`${prefix}${own}${escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : "")))}${noteTable}`)
+      lines.push(`${prefix}${own}${escapeBlockStart(escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""))))}${noteTable}`)
       if (block.children) {
         for (const child of block.children) {
           // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로. listType 만 보면 모두 "1." 이 됐다
@@ -208,7 +208,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
           // 2단 항목도 1단 항목과 같은 PUA 정리. 종전엔 이 경로만 건너뛰어 글꼴 기호 코드가 그대로 실렸다
           const ct = sanitizePua(child.text || ""), own = /^(\d{1,3}\.|-)\s+/.exec(ct)
           const mine = own && (child.listType === "ordered") === (own[1] !== "-")
-          lines.push(mine ? `  ${own![0]}${escapeItemHead(escapeGfm(ct.slice(own![0].length)))}` : `  ${childPrefix} ${escapeItemHead(escapeGfm(ct))}`)
+          lines.push(mine ? `  ${own![0]}${escapeBlockStart(escapeItemHead(escapeGfm(ct.slice(own![0].length))))}` : `  ${childPrefix} ${escapeBlockStart(escapeItemHead(escapeGfm(ct)))}`)
         }
       }
       continue
@@ -594,16 +594,18 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
   if (table.renderAsTable) return tableToHtml(table)
   if (hasMergedCells(table)) return tableToHtml(table)
 
+  // 1열·1칸 표는 문단 줄로 풀리니 줄을 다 이은 뒤 문단과 같은 블록 표지 이스케이프를 건다(setext 밑줄은 윗줄을 봐야 안다). 종전엔 빠져
+  // "비고" 아래 "-"(해당 없음) 칸이 사라지고 "비고" 가 제목이 됐다. 패치의 재현(roundtrip replicateColumnTable·oneCellLines)도 같다
   // 칸 문단·그림은 폭을 접어 1열이 되어도 원래 블록 순서와 표시 글을 유지한다.
   if (numCols === 1 && cells.some(row => row[0] && hasInlineCellBlocks(row[0]))) {
-    return cells.map(row => cellToMarkdown(row[0], "\n")).filter(Boolean).join("\n")
+    return escapeBlockStart(cells.map(row => cellToMarkdown(row[0], "\n")).filter(Boolean).join("\n"))
   }
 
   // 1행 1열 → 구조화된 텍스트 (빈 셀이면 스킵)
   if (numRows === 1 && numCols === 1) {
     const content = visibleCellText(cells[0][0])
     if (!content) return ""
-    return content
+    return escapeBlockStart(content
       .split(/\n/)
       .map(line => {
         const trimmed = line.trim()
@@ -613,17 +615,17 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
         return escapeGfm(trimmed)
       })
       .filter(Boolean)
-      .join("\n")
+      .join("\n"))
   }
 
   // 1열 다행 테이블 → 각 행을 별도 라인으로 출력 (목록성 데이터). 셀 안 줄바꿈은 줄로 남긴다 —
   // 별지서식(청구서류)의 1열 틀 표는 셀 하나에 기입 항목이 줄마다 들어 있어, 공백으로 이으면
   // "1. 소속 2. 성명 3. …" 한 줄로 뭉개진다 (v4.12.1)
   if (numCols === 1 && numRows >= 2) {
-    return cells
+    return escapeBlockStart(cells
       .map(row => escapeGfm(visibleCellText(row[0])).split("\n").map(l => l.trim()).filter(Boolean).join("\n"))
       .filter(Boolean)
-      .join("\n")
+      .join("\n"))
   }
 
   return pipeTable(table, cell => cellToMarkdown(cell, "<br>"))

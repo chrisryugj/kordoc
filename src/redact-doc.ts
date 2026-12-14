@@ -22,14 +22,17 @@
 // 본문 마크다운만 쓴다: 쪽별 마크다운은 짓지 않는다 (markdown 은 parse 와 같다)
 import { parseWithoutPages as parse } from "./parse.js"
 import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
-import { redactMarkdown, normalizeForDetect, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
+import { redactMarkdown, normalizeForDetect, mdMarkerRanges, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
-import { literalsFromMarkdown, findLiterals, crossCellPii, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { literalsFromMarkdown, findLiterals, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { crossCellPii, brokenPii } from "./redact-cells.js"
+import { markdownTableRows } from "./redact-table.js"
 import { scrubHwpx, type KnownEntryText } from "./redact-hwpx.js"
 import { withKnownEntryTexts } from "./hwpx/parser.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
 import { redactKeepMatcher } from "./redact-keep.js"
 import { KordocError } from "./utils.js"
+import type { ParseWarning } from "./types.js"
 
 export type { RedactFileHit, RedactWhere } from "./redact-scrub.js"
 
@@ -61,7 +64,7 @@ export interface RedactDocumentResult {
   fileHits: RedactFileHit[]
   /** 마스킹 결과를 다시 훑어 남은 PII (결과 파일 컨테이너 + 재파싱 본문) — 비어 있어야 정상 */
   residual: RedactFileHit[]
-  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패 — 비어 있어야 정상 (잔존과 같은 실패) */
+  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패, PDF 등에서 글을 읽지 못한 쪽. 비어 있어야 정상 (잔존과 같은 실패) */
   unscanned: string[]
   /** 검사하지 못한 부분·주의 사항 (이미지 속 글자 등) */
   warnings: string[]
@@ -119,7 +122,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const lit = maskLiterals(md.text, mdCtx)
   const split = maskSplitRows(lit.text, mdCtx)
   const extra = splitLiterals(lit.text, split.hits, mdCtx.literals)
-  const ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
+  let ctx: ScrubCtx = extra.length ? { ...mdCtx, literals: [...mdCtx.literals, ...extra] } : mdCtx
   const more = extra.length ? maskLiterals(split.text, { ...mdCtx, literals: extra }) : { text: split.text, hits: [] }
   const base = {
     format, markdown: more.text, markdownHits: [...md.hits, ...lit.hits, ...split.hits, ...more.hits].sort((a, b) => a.index - b.index),
@@ -130,9 +133,28 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
     // HWPX 는 가리기가 결과 XML 글을 적어 두고 재검사가 그 글을 쓴다 (같은 엔트리를 다시 풀고 읽지 않게)
     const texts = new Map<string, KnownEntryText>()
     const scrub = (data: Uint8Array, mode: "mask" | "check") => format === "hwpx" ? scrubHwpx(data, ctx, mode, texts) : scrubHwp5(data, ctx, mode)
-    const r = await scrub(bytes, "mask")
+    const found = new Map<string, Literal>()
+    ctx = { ...ctx, found } // 가리기·재검사가 같은 맥락을 쓴다 (짧은 글 탐지 기억이 맥락마다 따로라서)
+    let r = await scrub(bytes, "mask")
+    // 파일 안에서만 찾은 값(머리말·미리보기 글처럼 이름표가 그 자리에만 있는 번호)도 리터럴로 더해 다시 본다: 미리보기만 가리고 같은
+    // 값이 든 본문 칸은 그대로 두면서 잔존 0 으로 끝나던 것
+    const known = new Set(ctx.literals.map((l) => l.norm))
+    const fresh = [...found.values()].filter((l) => !known.has(l.norm))
+    if (fresh.length > 0) ctx = { ...ctx, literals: [...ctx.literals, ...fresh] }
     // 마스킹 결과를 같은 탐지기로 다시 훑는다 — 손대지 못한 파트가 있으면 여기서 드러난다
-    const check = await scrub(r.data, "check")
+    let check = await scrub(r.data, "check")
+    if (fresh.length > 0 && check.hits.length > 0) {
+      const again = await scrub(r.data, "mask")
+      if (again.hits.length > 0) {
+        r = { ...again, hits: [...r.hits, ...again.hits], warnings: [...new Set([...r.warnings, ...again.warnings])], unscanned: [...new Set([...r.unscanned, ...again.unscanned])] }
+        check = await scrub(r.data, "check")
+      }
+    }
+    const spread = maskLiterals(base.markdown, { ...ctx, literals: fresh })
+    if (spread.hits.length > 0) {
+      base.markdown = spread.text
+      base.markdownHits = [...base.markdownHits, ...spread.hits].sort((a, b) => a.index - b.index)
+    }
     const residual = [...check.hits]
     const unscanned = [...r.unscanned]
     // 파서 경로 교차 검증 — 결과 파일을 다시 읽은 본문. 바뀐 게 없으면 원본 본문 그대로라 다시 읽지
@@ -162,8 +184,40 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const warnings = [
     `${format} 원본 파일은 수정하지 않습니다 — 마스킹된 마크다운만 만듭니다. 원본의 텍스트 레이어·이미지·메타데이터에는 PII 가 그대로 남습니다.`,
   ]
+  const read = parserGaps(parsed.warnings ?? [], format)
+  warnings.push(...read.warnings)
   if (format === "pdf") warnings.push("PDF 를 공개하려면 PDF 편집기의 가림(redaction) 기능으로 텍스트를 실제로 지우거나, 마스킹된 마크다운으로 새 문서를 만드세요.")
-  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(more.text, ctx), unscanned: [], warnings }
+  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(more.text, ctx), unscanned: read.unscanned, warnings }
+}
+
+/** 글을 빠뜨리지 않는 파서 알림 (그림 추출 안 함, 같은 파트 다시 안 읽음, 격자 밖 글을 합침 등) */
+const NO_TEXT_LOST_RE = /그림은 추출하지|다시 읽지 않았|합쳤습니다|줄였습니다|순번을|해상도를 축소/
+
+/**
+ * 파서가 못 읽었다고 알린 곳. 글이 있는데 읽지 못한 쪽·표·개체는 개인정보도 검사하지 못했으므로 미검사(unscanned)로, 그림 속 글·뺀 머리말 같은
+ * 나머지 알림은 주의 사항으로 낸다. 종전엔 파서 경고를 읽지 않아 스캔뿐인 PDF 가 "0건"·exit 0 으로 끝났다. 같은 알림은 쪽 번호를 모아 한 줄로
+ */
+function parserGaps(list: readonly ParseWarning[], format: string): { unscanned: string[]; warnings: string[] } {
+  const groups = new Map<string, { gap: boolean; pages: number[] }>()
+  let ocr = false
+  for (const w of list) {
+    const gap = w.code === "NEEDS_OCR" || w.code === "OCR_FAILED" || w.code === "UNSUPPORTED_ELEMENT"
+      || ((w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE") && !NO_TEXT_LOST_RE.test(w.message))
+    if (!gap && w.code !== "SKIPPED_IMAGE" && w.code !== "HIDDEN_TEXT_FILTERED" && w.code !== "PARTIAL_PARSE" && w.code !== "MALFORMED_XML") continue
+    if (w.code === "NEEDS_OCR") ocr = true
+    // 다시 파싱하라는 안내(ocr: true·charts)는 가리기에 없는 옵션이라 뺀다
+    const text = w.code === "NEEDS_OCR" ? `글자를 읽지 못한 쪽: ${w.message.split(/: (?:OCR|텍스트 레이어)/)[0]}`
+      : w.message.replace(/ \(\d+쪽[^)]*charts[^)]*\)$/, "").replace(/\(그림\/차트\/도장 내용 누락 가능.*\)/, "(그림 속 글자는 검사하지 못함)")
+    const g = groups.get(text) ?? { gap, pages: [] }
+    groups.set(text, g)
+    if (w.page !== undefined && (format === "pdf" || format === "pptx") && !g.pages.includes(w.page)) g.pages.push(w.page)
+  }
+  const lines = (gap: boolean): string[] => [...groups].filter(([, g]) => g.gap === gap)
+    .map(([text, { pages }]) => (pages.length ? `${text} (${pages.slice(0, 10).join(", ")}쪽${pages.length > 10 ? ` 외 ${pages.length - 10}쪽` : ""})` : text))
+  return {
+    unscanned: lines(true),
+    warnings: [...lines(false), ...(ocr ? ["글자층이 없는 쪽은 OCR 모델을 받아 두면(kordoc check-ocr-models) 읽어서 가립니다"] : [])],
+  }
 }
 
 /**
@@ -209,48 +263,57 @@ function markdownLeftovers(markdown: string, ctx: ScrubCtx): RedactFileHit[] {
   return out
 }
 
-/** 마크다운 표 행마다 칸 글 범위 [시작, 끝) — GFM 줄("| a | b |", 구분 줄 제외)과 HTML <tr> 의 <td>·<th> */
-function markdownRows(markdown: string): Array<Array<[number, number]>> {
-  const rows: Array<Array<[number, number]>> = []
-  let offset = 0
-  for (const line of markdown.split("\n")) {
-    if (/^\s*\|/.test(line) && !/^\s*\|[\s:|-]*$/.test(line)) {
-      const cells: Array<[number, number]> = []
-      let start = line.indexOf("|") + 1
-      for (let i = start; i <= line.length; i++) {
-        if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue
-        let a = start, b = i
-        while (a < b && line[a] === " ") a++
-        while (b > a && line[b - 1] === " ") b--
-        if (i < line.length || a < b) cells.push([offset + a, offset + b])
-        start = i + 1
-      }
-      rows.push(cells)
-    }
-    offset += line.length + 1
+/** 마크다운 조각 여럿을 이은 글: 인라인 표지는 빼고 조각 사이는 가상 공백 (at: 글 자리 → 마크다운 자리, 가상 공백은 -1) */
+function joinParts(markdown: string, parts: ReadonlyArray<[number, number]>): { text: string; at: number[]; gaps: number[] } {
+  const at: number[] = [], gaps: number[] = []
+  let text = ""
+  parts.forEach(([a, b], i) => {
+    if (i) { gaps.push(text.length); text += " "; at.push(-1) }
+    const part = markdown.slice(a, b)
+    if (!/[*_~<\\]/.test(part)) { for (let k = a; k < b; k++) at.push(k); text += part; return }
+    let from = 0
+    const keep = (to: number): void => { for (let k = from; k < to; k++) at.push(a + k); text += part.slice(from, Math.max(from, to)) }
+    for (const [s, e] of mdMarkerRanges(part)) { keep(s); from = Math.max(from, e) }
+    keep(part.length)
+  })
+  return { text, at, gaps }
+}
+
+/**
+ * 한 문단이 줄바꿈으로 이어진 자리(워드 강제 줄바꿈, 1열 표를 글 줄로 푼 것): 앞줄 끝과 뒷줄 머리. 줄 단위 탐지는 "900101-⏎1234568" 을
+ * 보지 못한다. 번호가 이어질 만한 자리만 (표·이미지 줄은 제외)
+ */
+function lineJoints(markdown: string): Array<Array<[number, number]>> {
+  const out: Array<Array<[number, number]>> = []
+  for (const m of markdown.matchAll(/(?<=[0-9A-Za-z０-９@＠\-－–)]) *\n(?=[0-9A-Za-z０-９@＠\-－–.(])/g)) {
+    const nl = markdown.indexOf("\n", m.index)
+    const a = Math.max(markdown.lastIndexOf("\n", nl - 1) + 1, nl - 80)
+    const end = markdown.indexOf("\n", nl + 1)
+    const b = Math.min(end < 0 ? markdown.length : end, nl + 81)
+    const near = markdown.slice(a, b)
+    if (!/[\d０-９@＠]/.test(near) || /\||<\/?t|data:image\//.test(near)) continue
+    out.push([[a, m.index], [nl + 1, b]])
   }
-  for (const tr of markdown.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
-    const base = (tr.index as number) + tr[0].indexOf(">") + 1
-    const cells: Array<[number, number]> = []
-    for (const td of tr[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)) {
-      const at = base + (td.index as number) + td[0].indexOf(">") + 1
-      cells.push([at, at + td[1].length])
-    }
-    rows.push(cells)
-  }
-  return rows
+  return out
 }
 
 /**
  * 표 칸에 나눠 적은 번호에서 가린 칸 조각(주민등록번호 뒷자리 "1234567" 등). 리터럴로 파일 전체에 퍼뜨린다. 미리보기 글처럼 칸이
  * 한 행으로 이어 보이지 않는 자리에서도 가리고, 재검사가 남은 조각을 잔존으로 보고한다. 영숫자 6개 이상인 조각만
- * (literalsFromMarkdown 과 같은 기준: 짧은 조각은 흔한 숫자). markdown 은 가리기 전 글, hits 는 maskSplitRows 결과
+ * (literalsFromMarkdown 과 같은 기준: 짧은 조각은 흔한 숫자). 줄이 바뀐 전자우편은 조각이 흔한 낱말일 수 있어("info.center@⏎…") 이은 주소
+ * 하나로 둔다. markdown 은 가리기 전 글, hits 는 maskSplitRows 결과
  */
 function splitLiterals(markdown: string, hits: readonly RedactHit[], have: readonly Literal[]): Literal[] {
   const out = new Map<string, Literal>()
   const known = new Set(have.map((l) => l.norm))
   for (const h of hits) {
     const value = markdown.slice(h.index, h.index + h.length)
+    if (h.rule === "email") {
+      const join = (t: string): string => t.replace(/<br\s*\/?>|\s+/gi, "")
+      const norm = normalizeForDetect(join(value))
+      if (join(value).length === join(h.masked).length && !known.has(norm)) out.set(norm, { norm, value: join(value), masked: join(h.masked), rule: h.rule })
+      continue
+    }
     for (const m of normalizeForDetect(value).matchAll(/[0-9A-Za-z]{6,}/g)) {
       const at = m.index as number
       const piece = value.slice(at, at + m[0].length)
@@ -262,15 +325,11 @@ function splitLiterals(markdown: string, hits: readonly RedactHit[], have: reado
   return [...out.values()]
 }
 
-/** 표 칸에 나눠 적은 번호 — 파일 수술(crossCellPii)과 같은 기준으로 본문 마크다운 표 행에서도 가린다 */
+/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호. 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다 */
 function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: RedactHit[] } {
   const chars = markdown.split("")
   const hits: RedactHit[] = []
-  for (const cells of markdownRows(markdown)) {
-    const found = crossCellPii(cells.map(([a, b]) => markdown.slice(a, b)), ctx)
-    if (!found.length) continue
-    const at: number[] = []  // 이어 붙인 글 자리 → 마크다운 자리 (칸 사이 공백은 -1)
-    cells.forEach(([a, b], i) => { if (i) at.push(-1); for (let k = a; k < b; k++) at.push(k) })
+  const apply = (found: readonly RedactHit[], at: readonly number[]): void => {
     for (const h of found) {
       const span = at.slice(h.index, h.index + h.length).filter((k) => k >= 0)
       for (let k = 0; k < h.length; k++) {
@@ -280,6 +339,16 @@ function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: R
       const start = span[0], end = span[span.length - 1] + 1
       hits.push({ rule: h.rule, masked: chars.slice(start, end).join(""), index: start, length: end - start })
     }
+  }
+  for (const row of markdownTableRows(markdown)) {
+    const cells = row.map((c) => ({ ...joinParts(markdown, c.parts), header: c.header }))
+    const found = crossCellPii(cells, ctx)
+    if (found.length) apply(found, cells.flatMap((c, i) => (i ? [-1, ...c.at] : c.at)))
+    cells.forEach((c, i) => { if (c.gaps.length) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), c.at) })
+  }
+  for (const parts of lineJoints(markdown)) {
+    const m = joinParts(markdown, parts)
+    apply(brokenPii(m, "", ctx), m.at)
   }
   return hits.length ? { text: chars.join(""), hits } : { text: markdown, hits }
 }

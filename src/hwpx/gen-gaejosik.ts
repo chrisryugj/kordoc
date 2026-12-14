@@ -10,6 +10,7 @@ import { GJ_TABLE_ID_BASE } from "./geometry.js"
 import { type MdBlock, generateRuns } from "./md-runs.js"
 import { fitParagraph } from "./fit-line.js"
 import { polishGongmunText } from "./gongmun-typo.js"
+import { leadsWithDate } from "../shared/numbering.js"
 import { summaryWarnings } from "./gen-frame-seoul.js"
 import type { TableBfRegistry } from "./gen-table-bf.js"
 import {
@@ -294,7 +295,12 @@ export function buildGaejosikSummary(plan: GaejosikSummaryPlan, charPrId: number
 // ─── 절 띠·표 캡션·단위·자료 줄 ────────────────────────
 
 /** 장 안 번호 절 — `### 1. 제목`(번호 없는 ### 은 종전대로 □) */
-export const GJ_SECTION_RE = /^(\d{1,2})[.)]\s+(\S.*)$/
+const GJ_SECTION_RE = /^(\d{1,2})[.)]\s+(\S.*)$/
+/** 절 번호와 제목. 날짜로 시작하는 ### ("### 10. 28. 준비 회의")은 월이 번호칸으로 갈라지지 않게 절이 아니다 */
+export function gjSection(text: string): [num: string, title: string] | null {
+  const m = leadsWithDate(text) ? null : GJ_SECTION_RE.exec(text)
+  return m && [m[1], m[2]]
+}
 /** 표 캡션 — 「< 제목 >」(실측 202건/63문서, 꺾쇠 안 공백 없는 꼴 84건). 전각 ＜ ＞ 도 받는다 */
 export const GJ_CAPTION_RE = /^[<＜]\s*[^<>＜＞]{1,60}?\s*[>＞]$/
 /** 단위 줄 — 「(단위: 억원)」(실측 183건/35문서, 오른쪽 180건) */
@@ -307,7 +313,7 @@ export interface GaejosikExtraChars { sectionNum: number; caption: number; unit:
 
 /** 원고에 절 띠·캡션·단위 줄이 있는지 — 없으면 추가 글자 모양을 내지 않는다(기존 산출물 불변) */
 export function gaejosikNeedsExtraChars(blocks: MdBlock[]): boolean {
-  return blocks.some((b) => (b.type === "heading" && b.level === 3 && GJ_SECTION_RE.test((b.text || "").trim()))
+  return blocks.some((b) => (b.type === "heading" && b.level === 3 && gjSection((b.text || "").trim()))
     || (b.type === "paragraph" && (GJ_CAPTION_RE.test((b.text || "").trim()) || GJ_UNIT_RE.test((b.text || "").trim()))))
 }
 

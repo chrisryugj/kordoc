@@ -14,6 +14,7 @@ import { type NormItem, dominantStyle } from "./text-line.js"
 import { findRuledColumnDivider } from "./ruled-columns.js"
 import { chartBandGap, xyCutOrder } from "./xy-cut.js"
 import { detectColumnGutter, detectPersistentColumnGutter, orderByGutter, detectPanelGutters, orderByPanels, type ColRect } from "./two-column.js"
+import { splitProseColumns, type ProseColumns } from "./prose-columns.js"
 import { shouldDemoteTable, demoteTableToText, detectListBlocks } from "./block-detect.js"
 import type { ImageRegion } from "./image-regions.js"
 import { markImageCell } from "./table-trim.js"
@@ -159,7 +160,7 @@ export function extractBlocksWithGrids(
     const owners: NormItem[] = []
     const textItems: TextItem[] = tableItems.flatMap(i => splitAcrossCells({
       text: i.text, x: i.x, y: i.y, w: i.w, h: i.h,
-      fontSize: i.fontSize, fontName: i.fontName, hasSpaceBefore: i.hasSpaceBefore, syntheticSpace: i.syntheticSpace, spaceAfter: i.spaceAfter, seq: i.seq, fx: i.fx, fw: i.fw,
+      fontSize: i.fontSize, fontName: i.fontName, hasSpaceBefore: i.hasSpaceBefore, syntheticSpace: i.syntheticSpace, spaceAfter: i.spaceAfter, seq: i.seq, fx: i.fx, fw: i.fw, gaps: i.gaps, spaced: i.spaced,
     }, cells).map(t => { owners.push(i); return t }))
     const cellTextMap = mapTextToCells(textItems, cells)
     // 선 격자 칸만: 빈 들여쓰기 열과 사이 선이 없어 합쳐 읽힌 이름 칸을 원본 칸 둘로 (indent-columns)
@@ -510,6 +511,9 @@ export function extractBlocksWithGrids(
   let finalTextBlocks: IRBlock[] = []
   let gutterX: number | null = null
   let panels: number[] | null = null
+  // 격자(제목 상자·아래 연락처 표)가 있는 쪽의 세 단 본문: 단을 걸친 제목 무리(wideUnits)는 띠 경계로 제자리에 둔다
+  const wideUnits = new Set<IRBlock[]>(), wideGroups: boolean[] = []
+  let prose: ProseColumns | null = null
   if (remaining.length > 0) {
     remaining.sort((a, b) => b.y - a.y || a.x - b.x)
 
@@ -527,7 +531,8 @@ export function extractBlocksWithGrids(
     })
     // 두 단 본문은 쪽 전체 클러스터 표 감지 전에 가른다 — 아래 거터 경로가 단마다 표를 따로 찾는다
     // (fallback 경로의 earlyProseCut 과 같은 순서. 먼저 표로 묶이면 두 단 줄이 한 표 행으로 섞인다)
-    const proseColumns = findTwoColumnProseCutX(clusterItems) !== null ||
+    prose = splitProseColumns(remaining)
+    const proseColumns = prose !== null || findTwoColumnProseCutX(clusterItems) !== null ||
       detectPersistentColumnGutter(remaining.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h > 0 ? i.h : i.fontSize }))) !== null
     // 표 폭을 거의 다 덮는 글 문단 블록(선 상자 칸, 차트 숫자 라벨 말고)을 행 사이에 품은 후보는 한 표가 아니다 — 상자 위아래 본문 줄의 빈칸 간격이 열로
     // 묶였다(계약서 "著作权人 …" 상자를 사이에 두고 위 제목·아래 "翻译成 ____ （语言）" 본문이 6열 표로, 상자보다 앞에 나왔다)
@@ -573,7 +578,8 @@ export function extractBlocksWithGrids(
         .map(b => ({ x: b.bbox!.x, y: b.bbox!.y, w: b.bbox!.width, h: b.bbox!.height })),
       horizontals, verticals, pageWidth, pageHeight,
     )
-    if (gutterX === null) panels = detectPanelGutters(rects)
+    if (prose) gutterX = null
+    if (gutterX === null) panels = prose?.gutters ?? detectPanelGutters(rects)
   }
 
   if (remaining.length > 0) {
@@ -606,7 +612,8 @@ export function extractBlocksWithGrids(
       const allY = remaining.map(i => i.y)
       const pageH = safeMax(allY) - safeMin(allY)
       const gapThreshold = Math.max(15, pageH * 0.03)
-      const groups = xyCutOrder(remaining, gapThreshold, 0, undefined, 0, lex)
+      const groups = prose ? prose.groups.map(g => g.items) : xyCutOrder(remaining, gapThreshold, 0, undefined, 0, lex)
+      if (prose) for (const g of prose.groups) wideGroups.push(g.wide)
       const textBlocks: IRBlock[] = []
       for (const group of groups) {
         if (group.length === 0) continue
@@ -632,6 +639,7 @@ export function extractBlocksWithGrids(
     const unit = finalTextBlocks.slice(off, off + size)
     off += size
     if (unit.length > 0) units.push(unit)
+    if (wideGroups.shift()) wideUnits.add(unit)
   }
   const unitTopY = (u: IRBlock[]) => {
     let top = 0
@@ -644,7 +652,9 @@ export function extractBlocksWithGrids(
     const unitBox = (u: IRBlock[]): ColRect => {
       const bs = u.filter(b => b.bbox).map(b => b.bbox!)
       if (!bs.length) return { x: -1e6, y: 0, w: 2e6, h: 0 }
-      const x = minOf(bs.map(b => b.x)), y = minOf(bs.map(b => b.y))
+      const y = minOf(bs.map(b => b.y))
+      if (wideUnits.has(u)) return { x: -1e6, y, w: 2e6, h: maxOf(bs.map(b => b.y + b.height)) - y }
+      const x = minOf(bs.map(b => b.x))
       return { x, y, w: maxOf(bs.map(b => b.x + b.width)) - x, h: maxOf(bs.map(b => b.y + b.height)) - y }
     }
     const ordered: IRBlock[] = []

@@ -20,17 +20,18 @@ import JSZip from "jszip"
 import { type GongmunOptions, needsGaejosikAssets, resolveGongmun, usesReportFonts } from "./gongmun.js"
 import { gaejosikBodyWidth, gaejosikSizes } from "./gaejosik.js"
 import { type HwpxTheme, resolveTheme, charVariantBase, charPr } from "./gen-ids.js"
-import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveScriptRuns } from "./md-runs.js"
+import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveScriptRuns, setInlinePics } from "./md-runs.js"
 import { type PageOptions, resolvePage } from "./gen-page.js"
 import { generateContainerXml, generateVersionXml, generateManifest, generateHeaderXml, staticBorderFillNext, staticFontNext } from "./gen-header.js"
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
-import { blocksToSectionXml, type ChartPart } from "./gen-section.js"
+import { blocksToSectionXml, pageBodyBox, type ChartPart } from "./gen-section.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
 import { takeTableFoldWarning } from "./gen-table-budget.js"
 import { buildProfileRemap, type FormatProfile } from "./gen-profile.js"
 import { docframeActive, docframeCharPrXmls, docframeIds } from "./gen-docframe.js"
 import { levelCharIds, levelFontFaces, levelCharPrXmls } from "./gen-levels.js"
 import { ImageRegistry } from "./gen-image.js"
+import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { GJ_SUMMARY_FONT, planGaejosikSummary, gaejosikNeedsExtraChars } from "./gen-gaejosik.js"
 import { StyleRegistry } from "./style-registry.js"
 import { buildGongmunSectionV5, usesV5Engine } from "./gen-gongmun.js"
@@ -68,7 +69,7 @@ export interface MarkdownToHwpxOptions {
   page?: PageOptions
   /**
    * 이미지 실데이터 (v4.5.0) — `![alt](url)`의 url을 키로 바이트를 넘기면 BinData에
-   * 실제로 임베드한다 (PNG/JPEG/GIF/BMP, 크기는 96dpi 환산·본문폭 캡). `data:image/...`
+   * 실제로 임베드한다 (PNG/JPEG/GIF/BMP, 크기는 96dpi 환산, 표 칸·본문 폭과 쪽 높이를 넘으면 비례 축소). `data:image/...`
    * URI는 이 맵 없이도 임베드. 바이트가 없는 url은 종전 placeholder 참조 보존.
    */
   images?: Record<string, Uint8Array | ArrayBuffer>
@@ -136,9 +137,12 @@ export async function markdownToHwpx(
     const supplied = options?.images
       ? new Map(Object.entries(options.images).map(([k, v]) => [k, v instanceof Uint8Array ? v : new Uint8Array(v)] as const))
       : undefined
-    const images = new ImageRegistry(supplied)
+    const images = new ImageRegistry(supplied, pageBodyBox(gongmun, page))
+    setInlinePics((url, w) => images.inlineInText(url, w))
     const res = buildGongmunSectionV5(blocks, gongmun, { reg, bfReg, remap, images, page, chartParts }, theme)
     if (options?.warnings) options.warnings.push(...res.warnings)
+    const unplaced = images.unplacedWarning(md)
+    if (unplaced) options?.warnings?.push(unplaced)
     const tableFold = takeTableFoldWarning()
     if (tableFold) options?.warnings?.push(tableFold)
     if (remap && remap.tables.length > 0 && remap.tables.every(t => !t.used)) {
@@ -173,6 +177,8 @@ export async function markdownToHwpx(
   const richAssets = !!gongmun && needsGaejosikAssets(gongmun)
   // 공문서(개조식·보도자료)는 날짜·금액 묶음 빈칸과 ‘’“” 로 다듬는다 — v5 는 gen-gongmun 이 아웃라인에서 같은 처리
   const blocks = gongmun ? parseMarkdownToBlocks(md).map(polishGongmunBlock) : parseMarkdownToBlocks(md)
+  // 개조식 장 제목 상자·목차·표지는 글자만 담는다: 제목 안 그림은 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
+  if (gongmun?.preset === "gaejosik") for (const b of blocks) if (b.type === "heading") b.text = b.text?.replace(MD_IMAGE_REF_RE, "$1")
   const gongmunList = gongmun ? precomputeGongmunList(blocks, gongmun) : null
   // 문단식(기호 없는 기사체)이 주된 기관의 보도자료에 □ 항목 원고 — 서식은 그대로 그리고 관행만 알린다
   if (gongmun?.agency?.pressStyle === "para" && gongmunList && [...gongmunList.items.values()].some(it => it.depth === 0)) {
@@ -224,8 +230,11 @@ export async function markdownToHwpx(
     ? new Map(Object.entries(options.images).map(([k, v]) =>
         [k, v instanceof Uint8Array ? v : new Uint8Array(v)] as const))
     : undefined
-  const images = new ImageRegistry(supplied)
+  const images = new ImageRegistry(supplied, pageBodyBox(gongmun, page))
+  setInlinePics((url, w) => images.inlineInText(url, w))
   const sectionXml = blocksToSectionXml(blocks, theme, gongmun, gongmunList, fit, chartParts, bfReg, remap, dfIds, images, page, lvIds, gjSummary, gjChars)
+  const unplaced = images.unplacedWarning(md)
+  if (unplaced) options?.warnings?.push(unplaced)
   const tableFold = takeTableFoldWarning()
   if (tableFold) options?.warnings?.push(tableFold)
 

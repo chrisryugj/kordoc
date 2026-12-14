@@ -230,8 +230,10 @@ export function restoreControlSpaces(
   for (const it of items) {
     if (typeof it.str !== "string" || !it.fontName || !fontOf(it.fontName)?.isType3Font) { out.push(it); continue }
     // 이런 쪽은 낱말 사이를 늘 빈칸 글리프로 찍는다: 조각 안 공백은 pdfjs 가 글자 틈(SVG 글 너비 맞춤이 벌린 자간)에 넣은 것이라 걷는다
-    // ("수요조사서" 가 "수 요 조 사 서"). 빈칸 글리프를 공백으로 바꾸기 전에 걷어 진짜 빈칸은 남긴다
-    const stripped = it.str.trim() ? it.str.replace(/(?<=\S) +(?=\S)/g, "") : it.str
+    // ("수요조사서" 가 "수 요 조 사 서"). 빈칸 글리프를 공백으로 바꾸기 전에 걷어 진짜 빈칸은 남긴다. 양쪽이 두 글자 넘게 붙은 글이면 자간이 아니라 이웃 칸
+    // 사이 틈이다("111,111,110 110,000,250", 여백 좁은 웹 표)
+    const stripped = it.str.trim() ? it.str.replace(/(?<=(?:^|\s)\S) +(?=\S)|(?<=\S) +(?=\S(?:\s|$))/g, "") : it.str
+    if (stripped !== it.str && it.gaps) it.spaced = it.str
     const str = [...stripped].map((ch) => (all.has(ch) ? " " : ch)).join("")
     if (str === it.str) { out.push(it); continue }
     changed++

@@ -5,9 +5,11 @@
 
 import { createRequire } from "module"
 import JSZip from "jszip"
-import { redactText, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
+import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
 import { nameParticleAt } from "./redact-name-address.js"
 import type { RedactKeep } from "./redact-keep.js"
+import { crossCellPii } from "./redact-cells.js"
+import { headingTracker } from "./redact-table.js"
 import { deflateSync, inflateSync } from "zlib"
 
 /** PNG 압축 텍스트 청크(zTXt·iTXt) 해제 상한 — 작은 청크가 수 GB 로 풀리는 폭탄으로 개인정보 지우기가 죽지 않게 */
@@ -49,6 +51,8 @@ export interface ScrubCtx {
   /** 남길 글(redact-keep.ts): 글 단위 탐지(findPii)에서 뺀다. keepList 는 그 원래 목록(마크다운 재검사가 redactMarkdown 에 넘긴다) */
   keep?: RedactKeep
   keepList?: readonly string[]
+  /** 주면 규칙으로 찾은 값을 정규화한 글 기준으로 모은다: 본문 마크다운에 없던 값(머리말·미리보기)도 파일 전체에서 다시 찾게 (redact-doc.ts) */
+  found?: Map<string, Literal>
 }
 
 /** 어떤 룰도 못 걸리는 텍스트 빠른 배제 — "@" 가 없고 숫자가 4개 미만 (바이너리 문자열 조각 대부분) */
@@ -144,17 +148,22 @@ function binaryCtx(ctx: ScrubCtx): ScrubCtx {
 
 /**
  * 텍스트 한 단위(문단·텍스트 노드·줄)에서 PII 위치 — 룰 탐지 + 리터럴 일치.
- * 반환 hit 의 masked 는 text 원문 글자에 마스킹을 입힌 것 (길이 동일).
+ * 반환 hit 의 masked 는 text 원문 글자에 마스킹을 입힌 것 (길이 동일). headerAt 은 자리 → 열 머리 글 (표 칸 글을 볼 때).
  */
-export function findPii(text: string, ctx: ScrubCtx): RedactHit[] {
+export function findPii(text: string, ctx: ScrubCtx, headerAt?: (index: number) => string | undefined): RedactHit[] {
   // 빠른 배제는 번호형 룰에만 — 리터럴(짧은 이름 포함)은 따로 본다
   const textRules = ctx.rules.some((r) => TEXT_RULES.has(r))
-  const found = textRules ? redactText(text, { rules: ctx.rules, maskChar: ctx.maskChar }).hits
-    : text.length < 5 || cannotContainPii(text) ? [] : redactText(text, { rules: ctx.rules, maskChar: ctx.maskChar }).hits
+  const found = !text || ctx.rules.length === 0 || (!textRules && (text.length < 5 || cannotContainPii(text))) ? []
+    : detectPlain(text, ctx.rules, ctx.maskChar, headerAt)
   const keep = ctx.keep
   /** 남길 글이면 뺀다 (자리는 text 기준. 폭 없는 글자는 탐지처럼 빼고 맞댄다) */
   const kept = (index: number, length: number): boolean => keep !== undefined && dropKeptHits(text, [{ rule: "name", masked: "", index, length }], keep).length === 0
   const hits = keep ? dropKeptHits(text, found, keep) : found
+  if (ctx.found) for (const h of hits) {
+    const value = text.slice(h.index, h.index + h.length)
+    const norm = normalizeForDetect(value)
+    if (!tooShortLiteral(h.rule, norm) && !ctx.found.has(norm)) ctx.found.set(norm, { norm, value, masked: h.masked, rule: h.rule })
+  }
   if (ctx.literals.length === 0) return hits
   for (const { index: i, lit } of findLiterals(normalizeForDetect(text), ctx.literals)) {
     const end = i + lit.norm.length
@@ -179,36 +188,6 @@ export function findPii(text: string, ctx: ScrubCtx): RedactHit[] {
   return hits.sort((a, b) => a.index - b.index)
 }
 
-/** 칸을 넘는 번호를 받으려면 그 행에 있어야 하는 번호 종류 라벨 (이름·주소·이메일은 칸을 이어 찾지 않는다) */
-const ROW_LABELS: Partial<Record<RedactRule, RegExp>> = {
-  rrn: /주민|외국인|등록\s*번호/, phone: /전화|휴대\s*(?:폰|번호)|핸드폰|연락처|팩스|tel|phone|mobile|fax/i,
-  account: /계좌|은행|입금|account/i, card: /카드|card/i, brn: /사업자/, crn: /법인/,
-  passport: /여권|passport/i, driver: /면허|driver/i,
-}
-
-/**
- * 표 한 행의 칸 글을 공백 하나로 이어(cells.join(" ")) 칸 경계를 넘는 번호만 찾는다. 양식은 주민등록번호 앞·뒤, 전화
- * 국번·번호를 칸을 나눠 받아("| 주민등록번호 | 900101 | - | 1234567 |") 칸마다 보면 번호 모양이 아니다. 숫자 칸이
- * 이어진 표(예산서 "○ 휴대용무전기 | 1600 | 1600") 오탐을 막으려고 번호 종류 라벨이 번호 밖의 짧은 칸(라벨 칸)이거나
- * 번호 첫 칸의 번호 앞 글일 때만 받는다. index 는 이어 붙인 글 기준
- */
-export function crossCellPii(cells: readonly string[], ctx: ScrubCtx): RedactHit[] {
-  if (cells.length < 2) return []
-  const starts: number[] = []
-  let text = ""
-  for (const c of cells) { if (starts.length) text += " "; starts.push(text.length); text += c }
-  const cellOf = (i: number): number => { let k = starts.length - 1; while (starts[k] > i) k--; return k }
-  const numeric = ctx.rules.filter((r) => ROW_LABELS[r])
-  if (!numeric.length) return []
-  return findPii(text, { ...ctx, rules: numeric, literals: [] }).filter((h) => {
-    const first = cellOf(h.index), last = cellOf(h.index + h.length - 1)
-    if (first === last) return false
-    const label = ROW_LABELS[h.rule]!
-    return label.test(text.slice(starts[first], h.index)) ||
-      cells.some((c, i) => (i < first || i > last) && c.trim().length <= 15 && label.test(c))
-  })
-}
-
 /** 한컴이 미리보기 글을 자르는 길이(1,023자 남짓) 근처. 이보다 짧은 미리보기 글은 잘리지 않았다 */
 const PREVIEW_CUT = 1000
 
@@ -222,16 +201,18 @@ const PREVIEW_CUT = 1000
  */
 export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
   const out: RedactHit[] = []
+  let heads: ReturnType<typeof headingTracker> | null = null
   for (const line of text.matchAll(/[^\r\n]+/g)) {
     const groups = [...line[0].matchAll(/<([^<>]*)>/g)]
-    if (groups.length < 2) continue
+    if (groups.length < 2) { heads = null; continue }
+    const header = (heads ??= headingTracker())(groups.map((g, col) => ({ col, span: 1, text: g[1] })))
     const at: number[] = [] // 칸 글을 공백 하나로 이은 글 자리 → text 자리 (칸 사이는 -1)
     groups.forEach((g, i) => {
       if (i) at.push(-1)
       const start = (line.index as number) + (g.index as number) + 1
       for (let k = 0; k < g[1].length; k++) at.push(start + k)
     })
-    for (const h of crossCellPii(groups.map((g) => g[1]), ctx)) {
+    for (const h of crossCellPii(groups.map((g, i) => ({ text: g[1], header: header[i] })), ctx)) {
       const span = at.slice(h.index, h.index + h.length).filter((j) => j >= 0)
       const start = span[0], end = span[span.length - 1] + 1
       const chars = text.slice(start, end).split("")
@@ -294,6 +275,11 @@ function parserView(text: string): { text: string; pos: number[] } | null {
   return { text: pos.map((i) => text[i]).join(""), pos }
 }
 
+/** 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상. 표 칸 이름("| 성명 |" 열)은
+ *  파일 문단에 머리글 문맥이 없어 리터럴로만 가려진다 */
+const tooShortLiteral = (rule: RedactRule, norm: string): boolean =>
+  TEXT_RULES.has(rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
+
 /** 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외) */
 export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[]): Literal[] {
   const out = new Map<string, Literal>()
@@ -315,10 +301,7 @@ export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[
     const value = rawValue.split("").filter((_, k) => !drop.has(k)).join("")
     const masked = h.masked.split("").filter((_, k) => !drop.has(k)).join("")
     const norm = normalizeForDetect(value)
-    // 번호형은 영숫자 6개 이상(짧은 값은 흔한 숫자 조각), 인명·주소는 두 글자 이상 — 표 칸 이름("| 성명 |" 열)은
-    // 파일 문단에 머리글 문맥이 없어 리터럴로만 가려진다
-    const tooShort = TEXT_RULES.has(h.rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
-    if (tooShort || out.has(norm)) continue
+    if (tooShortLiteral(h.rule, norm) || out.has(norm)) continue
     out.set(norm, { norm, value, masked, rule: h.rule })
   }
   return [...out.values()]
@@ -383,7 +366,9 @@ function blankGif(width: number, height: number): Buffer {
 
 /**
  * 미리보기 이미지(첫 쪽 렌더) → 같은 크기의 흰 이미지. 724×1024 급이라 본문 글자가 읽힌다 — PII 를
- * 가린 문서라면 함께 지운다. 한컴은 저장할 때 다시 만든다. 모르는 형식은 null.
+ * 가린 문서라면 함께 지운다. 한컴은 저장할 때 다시 만든다. 모르는 형식은 null(호출자가 미검사로 알린다).
+ * JPEG 은 흰 PNG 로 바꾼다: 한컴 저장본의 미리보기는 PNG·GIF·JPEG 이 섞여 있고 형식은 내용으로 가린다. 종전엔 JPEG(공공기관 결재문서
+ * HWP 45건 중 10건)을 모르는 형식으로 보고 첫 쪽 그림을 그대로 두었다
  */
 export function blankPreviewImage(img: Uint8Array): Buffer | null {
   const b = Buffer.from(img.buffer, img.byteOffset, img.byteLength)
@@ -391,6 +376,20 @@ export function blankPreviewImage(img: Uint8Array): Buffer | null {
     const w = b.readUInt32BE(16)
     const h = b.readUInt32BE(20)
     if (w > 0 && h > 0 && w <= 8192 && h <= 8192) return blankPng(w, h)
+    return blankPng(1, 1)
+  }
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    // 크기는 프레임 머리(SOF0~15, DHT·JPG·DAC 제외)의 높이·폭
+    for (let o = 2; o + 9 <= b.length && b[o] === 0xff;) {
+      const m = b[o + 1]
+      if (m === 0xff) { o++; continue }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        const h = b.readUInt16BE(o + 5), w = b.readUInt16BE(o + 7)
+        return w > 0 && h > 0 && w <= 8192 && h <= 8192 ? blankPng(w, h) : blankPng(1, 1)
+      }
+      if (m === 0xda) break
+      o += 2 + b.readUInt16BE(o + 2)
+    }
     return blankPng(1, 1)
   }
   if (b.length >= 10 && b.toString("latin1", 0, 3) === "GIF") return blankGif(b.readUInt16LE(6), b.readUInt16LE(8))

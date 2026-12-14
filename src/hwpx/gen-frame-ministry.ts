@@ -18,6 +18,7 @@
 import { tc, para } from "./gen-gongmun-extra.js"
 import { ftbl, host, type FrameCtx } from "./gen-frame-seoul.js"
 import { generateRuns } from "./md-runs.js"
+import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { escapeXml, escapeTextXml, type BorderSide } from "./gen-ids.js"
 import { fitOneLine } from "./fit-line.js"
 import { markerLayout, markerRunXml } from "./gen-marker.js"
@@ -76,9 +77,9 @@ export function ministryRuns(marker: string, text: string, ctx: FrameCtx, base: 
   return out + generateRuns(text, baseId, mapper)
 }
 
-/** 렌더 텍스트(강조 문법 제거) — 폭 계산용 */
+/** 렌더 텍스트(강조 문법 제거): 폭 계산·띠 제목용. 띠 안 그림은 대체 글(원문 "![로고](a.png)" 이 찍히던 것) */
 function plain(text: string): string {
-  return text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
+  return text.replace(MD_IMAGE_REF_RE, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
 }
 
 function textW(text: string, font: string, pt: number): number {

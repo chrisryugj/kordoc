@@ -22,6 +22,7 @@ const STYLE = NS + "style:1.0"
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
 const DRAW = NS + "drawing:1.0"
+const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
 const XLINK = "http://www.w3.org/1999/xlink"
 const XML = "http://www.w3.org/XML/1998/namespace"
@@ -139,8 +140,13 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
 /** NumFmt 에 없는 LibreOffice 한국어 번호 — 고유어 수사(하나·둘), 자리마다 한글·한자 숫자(일영·一零) */
 type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits" | "tianGan" | "diZi"
 
-type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string } | { type: "unordered" }
+/** display 는 함께 보이는 수준 수(text:display-levels, "1.2.1" 은 3), pattern 은 LibreOffice 확장 모양(loext:num-list-format "제%1%장 제%2%절") */
+type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string; display: number; pattern: string | null } | { type: "unordered" }
 type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
+/** 한 목록의 수준(1부터)별 마지막 번호. 상위 번호가 새로 나오면 그 아래는 비운다 */
+type ListCounts = (number | undefined)[]
+/** 목록 항목 안에서 여는 하위 목록이 물려받는 것. resume 은 글 없는 상위 항목의 첫 하위 목록: 앞 번호를 잇는다 */
+interface OuterList { name: string; level: number; counts: ListCounts; resume: boolean }
 
 /**
  * style:num-format → 번호 글꼴. ODF 표준 값("1"·"a"·"A"·"i"·"I")과 LibreOffice 가 쓰는 확장 값("가, 나, 다, ..."·"①, ②, ③, ..." 등)을
@@ -190,13 +196,19 @@ function formatOdtNumber(n: number, format: OdtNumFmt): string {
 }
 
 /**
- * 문서에 보이는 번호 라벨 — 앞뒤 글(style:num-prefix·num-suffix)과 번호 글꼴. 아라비아 숫자에 앞 글이 없고 뒤 글이 "."·없음이면
- * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단).
+ * 문서에 보이는 번호 라벨: 앞뒤 글(style:num-prefix·num-suffix)과 번호 글꼴, 상위 수준 번호(1.2.1). 아라비아 숫자뿐이면
+ * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단)이고 하위 라벨의 상위 자리에서도 뺀다.
  */
-function orderedLabel(level: OrderedLevel, n: number): string {
-  if (level.format === "none") return ""
-  if (level.format === "digit" && !level.prefix && (level.suffix === "" || level.suffix === ".")) return `${n}.`
-  return (level.prefix + formatOdtNumber(n, level.format) + level.suffix).trim()
+function orderedLabel(style: OrderedLevel, level: number, counts: ListCounts, levels: Map<number, ListLevel>): string {
+  if (style.format === "none") return ""
+  const number = (at: number): string => {
+    const l = levels.get(at)
+    return l?.type === "ordered" && l.format !== "none" ? formatOdtNumber(Math.min(counts[at] ?? l.start, 999_999_999), l.format) : ""
+  }
+  const first = Math.max(1, level - style.display + 1)
+  const label = (style.pattern?.replace(/%(\d{1,2})%/g, (_, at: string) => number(Number(at)))
+    ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(Boolean).join(".") + style.suffix).trim()
+  return style.format === "digit" && /^\d+$/.test(label) ? `${label}.` : label
 }
 
 type ListStyles = Map<string, Map<number, ListLevel>>
@@ -224,6 +236,8 @@ function readListStyles(...roots: (Element | undefined)[]): ListStyles {
               format: numberFormat(el.getAttributeNS(STYLE, "num-format")),
               prefix: el.getAttributeNS(STYLE, "num-prefix") ?? "",
               suffix: el.getAttributeNS(STYLE, "num-suffix") ?? "",
+              display: Math.min(level, integer(el.getAttributeNS(TEXT, "display-levels")) || 1),
+              pattern: el.getAttributeNS(LOEXT, "num-list-format"),
             })
           } else if (el.localName === "list-level-style-bullet" || el.localName === "list-level-style-image") {
             levels.set(level, { type: "unordered" })
@@ -398,8 +412,9 @@ class OdtReader {
   private chars = 0
   private readingNote = false
   private readingMemo = false
-  private readonly listIds = new Map<string, number>()
-  private readonly lastListNumbers = new Map<string, number>()
+  private readonly listIds = new Map<string, ListCounts>()
+  /** 스타일 이름 → 그 스타일의 마지막 목록 번호 (continue-numbering) */
+  private readonly lastLists = new Map<string, ListCounts>()
   /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
   hiddenTextSkipped = false
   /** 메모(office:annotation), 문서 순서. 본문에는 섞지 않는다 */
@@ -652,7 +667,7 @@ class OdtReader {
     return []
   }
 
-  blocks(parent: Element, depth = 0, copies = 1, listName = "", listLevel = 1): IRBlock[] {
+  blocks(parent: Element, depth = 0, copies = 1, outer?: OuterList): IRBlock[] {
     checkDepth(depth)
     const blocks: IRBlock[] = []
     for (const el of elementChildren(parent)) {
@@ -663,14 +678,14 @@ class OdtReader {
             for (const block of this.readParagraph(el, depth + 1, copies)) blocks.push(block)
             break
           case "list":
-            for (const item of this.readList(el, depth + 1, copies, listName, listLevel)) blocks.push(item)
+            for (const item of this.readList(el, depth + 1, copies, outer)) blocks.push(item)
             break
           default:
             // 숨긴 구역(text:display="none")은 숨긴 글과 같이 내지 않는다. condition 은 계산하지 않고 보인 것으로 둔다.
             if (el.localName === "section" && el.getAttributeNS(TEXT, "display") === "none") {
               if (el.textContent?.trim()) this.hiddenTextSkipped = true
             } else if (BLOCK_WRAPPERS.has(el.localName)) {
-              for (const block of this.blocks(el, depth + 1, copies, listName, listLevel)) blocks.push(block)
+              for (const block of this.blocks(el, depth + 1, copies, outer)) blocks.push(block)
             }
         }
       } else if (el.namespaceURI === TABLE && el.localName === "table") {
@@ -682,50 +697,78 @@ class OdtReader {
     return blocks
   }
 
-  private readList(element: Element, depth: number, copies: number, inherited: string, level: number): IRBlock[] {
+  /**
+   * 번호는 LibreOffice 화면대로(무작위 목록 548줄을 LibreOffice 텍스트 변환과 대조): 첫 자식이 목록인 항목은 하위 항목을 담는 껍데기라
+   * 세지 않고 표지도 없다. 이어진 목록(continue-numbering·continue-list)이 중간 수준에서 다시 시작할 때 이렇게 저장되는데, 종전엔 그 빈 항목을
+   * 번호로 세고 하위 번호를 처음부터 다시 매겨 "다. 관련 조례 / 2. 추진 계획" 이 "2. - 가. 관련 조례 / 3. 추진 계획" 이 됐다
+   */
+  private readList(element: Element, depth: number, copies: number, outer?: OuterList): IRBlock[] {
     checkDepth(depth)
-    const name = element.getAttributeNS(TEXT, "style-name") || inherited
-    const style = this.styles.get(name)?.get(level)
+    const name = element.getAttributeNS(TEXT, "style-name") || (outer?.name ?? "")
+    const level = (outer?.level ?? 0) + 1
+    const levels = this.styles.get(name) ?? new Map<number, ListLevel>()
+    const style = levels.get(level)
     const type = style?.type ?? "unordered"
+    const ordered = style?.type === "ordered" ? style : undefined
+    const start = ordered?.start ?? 1
     const previous = element.getAttributeNS(TEXT, "continue-list")
     const continued = element.getAttributeNS(TEXT, "continue-numbering")
-    const key = `${level}:${name}`
-    const last = previous ? this.listIds.get(previous) : continued === "true" || continued === "1" ? this.lastListNumbers.get(key) : undefined
-    let number = last ?? (style?.type === "ordered" ? style.start : 1)
+    const resumed = previous ? this.listIds.get(previous) : continued === "true" || continued === "1" ? outer?.counts ?? this.lastLists.get(name) : undefined
+    const counts = resumed ?? outer?.counts ?? []
+    if (outer) {
+      // 하위 목록은 처음부터 센다. 상위 항목의 글 없이 이어진 목록의 첫 하위 목록만 앞 번호를 잇는다
+      if (!resumed && !(outer.resume && continued === null)) counts.length = Math.min(counts.length, level)
+      outer.resume = false
+    } else this.lastLists.set(name, counts)
+    const id = element.getAttributeNS(XML, "id")
+    if (id) this.listIds.set(id, counts)
     const result: IRBlock[] = []
     for (const el of elementChildren(element)) {
       if (el.namespaceURI !== TEXT || !["list-item", "list-header"].includes(el.localName)) continue
-      const body = this.blocks(el, depth + 1, copies, name, level + 1)
+      const inner: OuterList = { name, level, counts, resume: false }
       if (el.localName === "list-header") {
-        for (const block of body) result.push(block)
+        for (const block of this.blocks(el, depth + 1, copies, inner)) result.push(block)
         continue
       }
 
-      const start = integer(el.getAttributeNS(TEXT, "start-value"))
-      if (start !== undefined && start <= 999_999_999) number = start
+      // 화면 번호를 적은 text:number 와 쪽 나눔 표시는 항목의 글이 아니다: 그 뒤에 목록만 있으면 역시 껍데기
+      const head = elementChildren(el).find(c => c.namespaceURI !== TEXT || (c.localName !== "number" && c.localName !== "soft-page-break"))
+      if (!head) continue // 빈 항목은 LibreOffice 도 세지 않는다
+      const shell = head.namespaceURI === TEXT && head.localName === "list"
+      if (shell) {
+        counts[level] ??= start
+        inner.resume = true
+      } else {
+        const from = integer(el.getAttributeNS(TEXT, "start-value"))
+        counts[level] = from !== undefined && from <= 999_999_999 ? from : (counts[level] ?? start - 1) + 1
+        counts.length = level + 1
+      }
+      const label = ordered && !shell ? orderedLabel(ordered, level, counts, levels) : "-"
+      this.countText(label.length + 1, copies)
+      const body = this.blocks(el, depth + 1, copies, inner)
+      if (shell && ordered) { // 글머리표 껍데기는 단계가 보이게 종전대로 빈 항목 아래에 둔다
+        for (const block of body) result.push(block)
+        continue
+      }
       const first = body[0]?.type === "paragraph" ? body.shift() : undefined
       const text = first?.text ?? ""
       if (text || first?.footnoteText || body.length) {
-        const label = style?.type === "ordered" ? orderedLabel(style, Math.min(number, 999_999_999)) : "-"
-        this.countText(label.length + 1, copies)
         if (!label) {
           // 번호 모양이 빈 수준은 번호 없는 문단 — DOCX numFmt="none" 과 같다
           if (first) result.push(first)
           for (const block of body) result.push(block)
-        } else if (style?.type !== "ordered" || /^\d+\.$/.test(label)) {
+        } else if (!ordered || /^\d+\.$/.test(label)) {
           result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
+        } else if (!first && body[0]?.type === "heading") {
+          // "제1장 총칙"·"1.1 목적" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다
+          body[0].text = `${literal(label)} ${body[0].text}`
+          for (const block of body) result.push(block)
         } else {
           // "가."·"①"·"(1)" 같은 라벨은 DOCX 와 같이 글 앞에 붙인 목록으로 낸다
           const labelled = text ? `${literal(label)} ${text}` : literal(label)
           result.push({ ...first, type: "list", listType: "unordered", listMarker: "-", text: labelled, ...(body.length ? { children: body } : {}) })
         }
       }
-      if (type === "ordered") number++
-    }
-    if (type === "ordered") {
-      const id = element.getAttributeNS(XML, "id")
-      if (id) this.listIds.set(id, number)
-      this.lastListNumbers.set(key, number)
     }
     return result
   }

@@ -17,6 +17,11 @@ export interface PdfTextItem {
   width: number
   height: number
   fontName?: string
+  /** 공백 글리프 없이 글자 틈(0.1~0.6em)만으로 띄운 자리: 조각의 낱말 수, [앞 낱말 수, 틈 시작, 틈 끝](조각 시작에서 잰 거리)의 나열, 낱말 안
+   *  글자 틈 최댓값(em). 제작기가 칸마다 글 상태를 감싸지 않으면(BT … ET 만) 이웃 칸 글이 이 틈으로 한 조각이 된다 (cell-text splitAcrossCells) */
+  gaps?: { words: number; at: number[]; tight: number }
+  /** 자간으로 보고 공백을 걷기 전 글 (NormItem.spaced) */
+  spaced?: string
 }
 
 export interface NormItem {
@@ -48,6 +53,10 @@ export interface NormItem {
   fw?: number
   /** 콘텐츠 스트림 순번 — 좌표가 겹친 글자의 순서를 되살리는 데만 쓴다 (sortLineByX) */
   seq?: number
+  /** PdfTextItem.gaps: 틈 자리는 반올림한 x 에서 잰 거리로 고쳐 담는다 */
+  gaps?: PdfTextItem["gaps"]
+  /** 글자 간격으로 보고 공백을 지운 숫자 조각의 지우기 전 글 ("45 0 -7 3 40 )") */
+  spaced?: string
   /** 세로로 돌린 글 (글자 진행 방향이 y)의 세로 길이 — 쪽 여백 도장("arXiv:… [cs.CL]") 가르기용 */
   rotated?: number
   /** 돌린 글이 아래로 진행(시계 방향 90°) — 없으면 위로(반시계) */
@@ -217,6 +226,28 @@ export function dominantStyle(items: NormItem[]): { fontSize: number; fontName?:
   return fontName ? { fontSize: dominantSize, fontName } : { fontSize: dominantSize }
 }
 
+/** 두 자리 넘는 온전한 수: 부호·천 단위·소수점까지. 앞 수에 붙는 괄호 덧말("2,519 (76)")은 아니다 */
+const WHOLE_NUMBER = /^[-−]?\d[\d,.]*\d$/
+/** 천 단위까지 온전한 금액. 옆에 한 자리 수가 떨어져 서도 따로 선 수다 ("12,345 6") */
+const GROUPED_NUMBER = /^[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/
+/** 낱말 안에도 이만큼(em) 글자 틈이 있으면 자간을 벌린 글이다 ("20 26" 의 0.06) */
+const TRACKED_GAP = 0.03
+
+/**
+ * 자간을 벌린 숫자·기호 조각("45 0 -7 3 40 )")의 공백을 지운다. 쉼표·마침표로 시작해 띄운 조각(앞 낱말 뒤 ", 5.")은 낱말 사이 공백이고
+ * (ODL 192), 소수 덩어리가 둘 이상("1.0 2.0")이면 따로 선 수들이다(평가 기준 별표2 "21001.02.03.0…"). 날짜 "2026. 8. 28.("·"8. 31.(" 은
+ * 원문이 띄어 쓴 글이다(보도자료 머리 보도시점·배포). "수. 수." 꼴은 그대로. 온전한 수 둘이 나란히 서고 낱말 안 글자 틈(tight, em)이 없으면
+ * 이웃 칸의 두 수다: "109,731 90,176" 이 "109,73190,176" 이 됐다(고흥·여수 업무계획, 가계동향조사 10행. 코퍼스에서 온전한 수 둘로 갈린 자간 글은
+ * "20 26" 뿐이고 낱말 안 틈이 0.06em). 글자 틈을 모르면 종전대로 붙인다
+ */
+export function joinTrackedDigits(text: string, tight?: number): string {
+  const words = text.split(/\s+/)
+  if (/^[,.] /.test(text) || words.filter(t => /^\d+\.\d+$/.test(t)).length >= 2 || /(?:^|[^\d])\d{1,4}\. \d{1,2}\.(?: |$|\(|~)/.test(text)) return text
+  if (tight !== undefined && tight < TRACKED_GAP && words.some((w, k) => k > 0 && (WHOLE_NUMBER.test(words[k - 1]) && WHOLE_NUMBER.test(w) ||
+    GROUPED_NUMBER.test(words[k - 1]) && /^\d$/.test(w) || /^\d$/.test(words[k - 1]) && GROUPED_NUMBER.test(w)))) return text
+  return text.replace(/ /g, "")
+}
+
 export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
   const items: NormItem[] = []
   /** 반올림 전 x·폭 — 가짜 볼드 판정용(자간을 줄인 "129.9" 의 두 "9" 는 3.72pt 떨어졌는데 반올림하면 3 이 되어 덧찍기로 지워졌다, 해외직접투자 보도자료) */
@@ -255,15 +286,13 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
     }
     const isHidden = fontSize === 0 || (i.width === 0 && i.str.trim().length > 0)
 
-    // letterSpacing이 적용된 숫자/기호 문자열 정규화
-    // "45 0 -7 3 40 )" → "450-7340)" (전화번호, 금액 등). 쉼표·마침표로 시작해 띄운 조각(앞 낱말 뒤 ", 5.")은 낱말 사이 공백이다 (ODL 192).
-    // 소수 덩어리가 둘 이상("1.0 2.0")이면 따로 선 수들이다 — 붙이면 한 조각에 든 표 한 행 값이 "21001.02.03.0…" 이 됐다(평가 기준 별표2)
+    // letterSpacing이 적용된 숫자/기호 문자열 정규화: "45 0 -7 3 40 )" → "450-7340)" (전화번호, 금액 등. joinTrackedDigits)
     // 강희 부수(U+2F00~2FD5)로 매긴 한자 글리프는 통합 한자로 — "자성(⾃性)" → "자성(自性)" (NFKC, 부수 블록만)
     let text = i.str.trim().replace(/[\u2F00-\u2FD5]/g, c => c.normalize("NFKC"))
-    // 날짜 "2026. 8. 28.("·"8. 31.(" 은 원문이 띄어 쓴 글이다(보도자료 머리 보도시점·배포) — 수. 수. 꼴은 그대로
-    if (!(i as { glyphSpaced?: boolean }).glyphSpaced && /^[\d\s\-().·,☎]+$/.test(text) && /\d/.test(text) && / /.test(text) && !/^[,.] /.test(text) &&
-        text.split(/\s+/).filter(t => /^\d+\.\d+$/.test(t)).length < 2 && !/(?:^|[^\d])\d{1,4}\. \d{1,2}\.(?: |$|\(|~)/.test(text)) {
-      text = text.replace(/ /g, "")
+    let spaced = i.spaced
+    if (!(i as { glyphSpaced?: boolean }).glyphSpaced && /^[\d\s\-().·,☎]+$/.test(text) && /\d/.test(text) && / /.test(text)) {
+      const joined = joinTrackedDigits(text, i.gaps?.tight)
+      if (joined !== text) { spaced = text; text = joined }
     }
     // 글자마다 띄운 영문 대문자 표시 글(큰 제목 "H O W") — 한 아이템이 한 낱말이다
     if (fontSize >= 14 && /^[A-Z0-9?!&'’](?: [A-Z0-9?!&'’]){2,}$/.test(text)) text = text.replace(/ /g, "")
@@ -283,7 +312,11 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
       // 세로 글의 가로 폭은 글자 높이다 — 진행 길이(width)를 가로 폭으로 두면 나란한 세로 라벨이 서로 겹쳐 붙는다("01/201903/2019")
       const rw = rotated ? Math.max(1, fontSize) : w
       const rx = rotated && i.transform[1] > 0 ? x - rw : x
+      // 아래로 돌린 글은 진행 방향이 거꾸로라 틈 자리를 버린다
+      const start = rotated ? i.transform[5] - y : i.transform[4] - x
+      const gaps = i.gaps && !(rotated && i.transform[1] < 0) ? { ...i.gaps, at: i.gaps.at.map((v, k) => k % 3 ? v + start : v) } : undefined
       items.push({ text, x: rx, y, w: rw, h, fontSize, fontName: i.fontName || "", isHidden, seq, ...(spaceAfter !== undefined ? { spaceAfter } : {}),
+        ...(gaps ? { gaps } : {}), ...(spaced !== undefined ? { spaced } : {}),
         ...(rotated ? { rotated: Math.max(1, w), ...(i.transform[1] < 0 ? { rotatedDown: true as const } : {}) } : {}) })
       if (!rotated) { rawX.set(items[items.length - 1], [i.transform[4], i.width]); items[items.length - 1].fx = i.transform[4]; items[items.length - 1].fw = i.width }
     }
@@ -296,18 +329,20 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
   const deduped: NormItem[] = []
   for (let i = 0; i < sorted.length; i++) {
     let isDup = false
+    // 쪽을 채우는 큰 글자(장 표지의 580pt "1")는 4pt 어긋나게 덧찍어도 크기의 0.7% 다. "11" 로 남았다(편람)
+    const big = sorted[i].fontSize * 0.02, yTol = Math.max(3, big)
     // Y 정렬(desc)이므로 역순 스캔 — Y 차이가 tolerance를 넘으면 중단
     for (let j = deduped.length - 1; j >= 0; j--) {
       const prev = deduped[j]
-      if (prev.y - sorted[i].y > 3) break // 이전 아이템이 너무 높음 → 중단
+      if (prev.y - sorted[i].y > yTol) break // 이전 아이템이 너무 높음 → 중단
       // x 허용치는 글리프 폭 비례 — 고정 ±3px는 좁은 글리프(괄호 w≈3)에서 나란히
       // 놓인 진짜 두 글자("경북))")까지 삼킨다. 가짜 볼드 오프셋은 폭의 절반 미만.
-      const xTol = Math.min(3, Math.max(0.5, sorted[i].w * 0.5))
+      const xTol = Math.max(Math.min(3, Math.max(0.5, sorted[i].w * 0.5)), big)
       // 숫자 한 글자는 반올림 전 자리로 — 자간을 줄인 수치("129.9")의 같은 숫자 둘이 반올림으로 3 안에 들었다. 도해 이름표 그림자
       // (LibreOffice 표준안 "마"·"=" 를 2~3pt 밀어 두 번 찍음)는 종전대로 반올림 자리로 지운다
       const ra = /^\d$/.test(prev.text) ? rawX.get(prev) : undefined, rb = ra ? rawX.get(sorted[i]) : undefined
       const dx = ra && rb ? Math.abs(ra[0] - rb[0]) : Math.abs(prev.x - sorted[i].x)
-      if (Math.abs(prev.y - sorted[i].y) <= 3 &&
+      if (Math.abs(prev.y - sorted[i].y) <= yTol &&
           prev.text === sorted[i].text && dx <= xTol) {
         isDup = true
         break
