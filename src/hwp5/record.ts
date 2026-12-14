@@ -89,6 +89,10 @@ export interface HwpFileHeader {
  */
 export const MAX_RECORDS = 1_500_000
 
+/** 문서 속성(DOCUMENT_PROPERTIES) 몫의 바이트. 한글 2024 가 열기 암호를 걸어 저장한 문서는 첫 레코드 앞에 채움 256바이트가 붙는다
+ *  (표본의 구역 수 자리가 48,830, 뒤 26바이트가 본디 값) */
+export const docPropertiesBytes = (data: Buffer): Buffer => data.length === 256 + 26 ? data.subarray(256) : data
+
 /** 레코드를 하나씩: 배열로 모으지 않아 개수 상한이 없다(가리기처럼 스트림을 한 번 훑고 마는 쪽) */
 export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
   let offset = 0
@@ -303,7 +307,7 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
 
   for (const rec of records) {
     // DOCUMENT_PROPERTIES: 구역 개수 u16@0
-    if (rec.tagId === TAG_DOCUMENT_PROPERTIES && rec.data.length >= 2 && sectionCount === undefined) sectionCount = rec.data.readUInt16LE(0)
+    if (rec.tagId === TAG_DOCUMENT_PROPERTIES && rec.data.length >= 2 && sectionCount === undefined) sectionCount = docPropertiesBytes(rec.data).readUInt16LE(0)
 
     // BORDER_FILL — 속성 u16@0 · 변 4개(왼/오/위/아래) @2+6k = 종류 u8(0 없음) · 굵기 u8 · COLORREF u32 (render/hwp5-scene 과 같은 해독).
     // 흰 선(0xFFFFFF)은 흰 바탕에 안 보인다
