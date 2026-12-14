@@ -50,6 +50,13 @@ describe("띄운 숫자 조각 (joinTrackedDigits)", () => {
     assert.equal(joinTrackedDigits("4.0 11,150", 0), "4.0 11,150")
     assert.equal(joinTrackedDigits("2018 2019 2020", 0), "2018 2019 2020")
   })
+  it("천 단위까지 온전한 금액 옆의 한 자리 수도 따로 선 수다", () => {
+    assert.equal(joinTrackedDigits("12,345 6", 0), "12,345 6")
+    assert.equal(joinTrackedDigits("6 12,345", 0), "6 12,345")
+    assert.equal(joinTrackedDigits("1,234 2,345 5", 0), "1,234 2,345 5")
+    // 낱말 안에도 틈이 있으면 자간이다
+    assert.equal(joinTrackedDigits("12,345 6", 0.06), "12,3456")
+  })
   it("자간을 벌린 한 수는 종전대로 붙인다", () => {
     assert.equal(joinTrackedDigits("45 0 -7 3 40 )"), "450-7340)")
     assert.equal(joinTrackedDigits("9 0 0", 0), "900")

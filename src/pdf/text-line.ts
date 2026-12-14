@@ -228,6 +228,8 @@ export function dominantStyle(items: NormItem[]): { fontSize: number; fontName?:
 
 /** 두 자리 넘는 온전한 수: 부호·천 단위·소수점까지. 앞 수에 붙는 괄호 덧말("2,519 (76)")은 아니다 */
 const WHOLE_NUMBER = /^[-−]?\d[\d,.]*\d$/
+/** 천 단위까지 온전한 금액. 옆에 한 자리 수가 떨어져 서도 따로 선 수다 ("12,345 6") */
+const GROUPED_NUMBER = /^[-−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/
 /** 낱말 안에도 이만큼(em) 글자 틈이 있으면 자간을 벌린 글이다 ("20 26" 의 0.06) */
 const TRACKED_GAP = 0.03
 
@@ -241,7 +243,8 @@ const TRACKED_GAP = 0.03
 export function joinTrackedDigits(text: string, tight?: number): string {
   const words = text.split(/\s+/)
   if (/^[,.] /.test(text) || words.filter(t => /^\d+\.\d+$/.test(t)).length >= 2 || /(?:^|[^\d])\d{1,4}\. \d{1,2}\.(?: |$|\(|~)/.test(text)) return text
-  if (tight !== undefined && tight < TRACKED_GAP && words.some((w, k) => k > 0 && WHOLE_NUMBER.test(words[k - 1]) && WHOLE_NUMBER.test(w))) return text
+  if (tight !== undefined && tight < TRACKED_GAP && words.some((w, k) => k > 0 && (WHOLE_NUMBER.test(words[k - 1]) && WHOLE_NUMBER.test(w) ||
+    GROUPED_NUMBER.test(words[k - 1]) && /^\d$/.test(w) || /^\d$/.test(words[k - 1]) && GROUPED_NUMBER.test(w)))) return text
   return text.replace(/ /g, "")
 }
 
