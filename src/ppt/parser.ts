@@ -73,7 +73,7 @@ const META_ATOMS = new Set([RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GE
 const META_BLANK = "\ufdd0", META_SLIDE_NUMBER = "\ufdd1"
 
 /** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom·메타 글자 atom) */
-interface OutlineText { textType: number; text: string; styles?: ParaStyle[]; metas?: PptRecord[] }
+interface OutlineText { textType: number; text: string; styleRec?: PptRecord; styles?: ParaStyle[]; metas?: PptRecord[] }
 
 interface SlideEntry {
   persistId: number
@@ -558,13 +558,16 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
     } else if ((rec.type === RT_TEXT_CHARS_ATOM || rec.type === RT_TEXT_BYTES_ATOM) && cur.outline.length) {
       cur.outline[cur.outline.length - 1].text = atomText(ctx, rec)
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
-      const last = cur.outline[cur.outline.length - 1]
-      last.styles = paraStyles(ctx, rec, last.text, props9.get(`${cur.slideId}:${cur.outline.length - 1}`))
+      cur.outline[cur.outline.length - 1].styleRec = rec
     } else if (META_ATOMS.has(rec.type) && cur.outline.length) {
       (cur.outline[cur.outline.length - 1].metas ??= []).push(rec)
     }
   }
-  for (const s of slides) for (const o of s.outline) o.text = markMetas(ctx, o.text, o.metas)
+  // 글 양식은 목록을 다 읽은 뒤 글마다 한 번만:레코드를 만날 때마다 글 전체를 문단으로 나누면 빈 양식 레코드 1,000개 든 995KB 파일이 33초였다
+  for (const s of slides) s.outline.forEach((o, i) => {
+    if (o.styleRec) o.styles = paraStyles(ctx, o.styleRec, o.text, props9.get(`${s.slideId}:${i}`))
+    o.text = markMetas(ctx, o.text, o.metas)
+  })
   return slides
 }
 
@@ -608,6 +611,8 @@ function shapePicture(ctx: Ctx, kids: PptRecord[]): { pib: number; description?:
       description ??= shapeTextProp(ctx.stream, rec, PROP_DESCRIPTION)
     }
   }
+  // 설명도 본문 글자 예산에 센다:슬라이드 레코드 여럿이 그림 그릇 하나를 겹쳐 가리키면 0.8MB 파일이 1억 6천만 자를 냈다
+  if (description) spendText(ctx.text, description.length)
   return pib === undefined ? undefined : { pib, ...(description ? { description } : {}) }
 }
 

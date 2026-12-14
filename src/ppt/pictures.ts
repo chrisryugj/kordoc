@@ -32,6 +32,8 @@ const BLIP_FIRST = 0xf018, BLIP_LAST = 0xf117
 
 /** 문서 하나의 그림 바이트 합계 상한:PDF 그림 추출·이미지 입력과 같은 128MB */
 const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
+/** 풀어도 그만큼 나오지 않은 메타파일 압축 글의 문서 합계 상한. 제대로 된 DEFLATE 는 푼 글이 압축 글보다 작지 않아 거의 0 이다 */
+const MAX_IDLE_DEFLATE = 16 * 1024 * 1024
 
 /** BLIP 종류 ([MS-ODRAW] 2.2.23):0xF02A 는 0xF01D(JPEG)로 본다 */
 const BLIP_KINDS: Record<number, { ext: string; mimeType: string; metafile?: true }> = {
@@ -58,6 +60,8 @@ export interface PictureStore {
   named: number
   images: ExtractedImage[]
   bytes: number
+  /** 풀어도 나오지 않은 메타파일 압축 글 크기 합(압축 글 - 푼 글) */
+  idle: number
   /** 바이트를 풀지(images 가 false 가 아니거나 qrCodes) */
   keep: boolean
 }
@@ -81,7 +85,7 @@ export function pictureStore(stream: Buffer, doc: PptRecord, pictures: Buffer | 
       blips.push(undefined)
     }
   }
-  return { blips, names: new Map(), named: 0, images: [], bytes: 0, keep }
+  return { blips, names: new Map(), named: 0, images: [], bytes: 0, idle: 0, keep }
 }
 
 /** 도형의 pib:주 속성표(OfficeArtFOPT)의 0x0104, fComplex 가 0 일 때만 (0 은 무시) */
@@ -144,11 +148,13 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
   let data: Buffer
   try {
     data = blipData(rec, ref.stream, kind.metafile === true, store)
+    // 합계는 DIB 를 베끼기(BMP 파일 머리 14바이트) 전에 본다:상한을 넘긴 뒤에도 같은 큰 DIB 를 가리키는 항목마다 베꼈다
+    const size = data.length + (rec.type === 0xf01f ? 14 : 0)
+    if (store.bytes + size > MAX_TOTAL_IMAGE_BYTES) return skip(`그림 바이트 합계가 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 를 넘음`)
     if (rec.type === 0xf01f) data = dibToBmp(data)
   } catch (err) {
     return skip(err instanceof Error ? err.message : String(err))
   }
-  if (store.bytes + data.length > MAX_TOTAL_IMAGE_BYTES) return skip(`그림 바이트 합계가 ${MAX_TOTAL_IMAGE_BYTES / 1048576}MB 를 넘음`)
   store.bytes += data.length
   store.images.push({ filename, data: new Uint8Array(data.buffer, data.byteOffset, data.length), mimeType: kind.mimeType, source: `Pictures#${pib}` })
   store.named++
@@ -156,7 +162,9 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
 }
 
 /** BLIP 레코드 → 파일 데이터. 메타파일은 머리의 압축 방식대로 풀고, 풀린 크기는 cbSize·남은 예산을 넘지 못한다.
- *  풀다 실패하면 그 상한만큼 예산을 쓴 것으로 친다:같은 폭탄을 가리키는 그림 여럿이 상한까지 되풀이해 풀지 못하게 */
+ *  풀다 실패하면 그 상한만큼 예산을 쓴 것으로 친다:같은 폭탄을 가리키는 그림 여럿이 상한까지 되풀이해 풀지 못하게.
+ *  푼 글보다 압축 글이 크면 그 차이도 센다:빈 블록으로 채워 출력이 거의 없는 메타파일은 풀린 크기 예산이 줄지 않아, 그것 하나를 그림 1,600개가
+ *  가리키는 1.1MB 파일이 87초였다 */
 function blipData(rec: PptRecord, stream: Buffer, metafile: boolean, store: PictureStore): Buffer {
   const at = rec.start + (rec.instance & 1 ? 32 : 16)
   if (!metafile) {
@@ -172,10 +180,14 @@ function blipData(rec: PptRecord, stream: Buffer, metafile: boolean, store: Pict
   if (compression !== 0) throw new Error(`모르는 메타파일 압축(0x${compression.toString(16)})`)
   const max = Math.min(cbSize, MAX_TOTAL_IMAGE_BYTES - store.bytes)
   if (max <= 0) throw new Error("메타파일 크기가 0 이거나 그림 바이트 합계 상한을 넘음")
+  if (store.idle >= MAX_IDLE_DEFLATE) throw new Error(`풀어도 글이 나오지 않는 메타파일 압축 글이 ${MAX_IDLE_DEFLATE / 1048576}MB 를 넘음`)
   try {
-    return inflateSync(body, { maxOutputLength: max })
+    const data = inflateSync(body, { maxOutputLength: max })
+    store.idle += Math.max(0, body.length - data.length)
+    return data
   } catch (err) {
     store.bytes += max
+    store.idle += body.length
     throw err
   }
 }

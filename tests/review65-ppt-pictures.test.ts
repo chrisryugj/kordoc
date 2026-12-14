@@ -1,8 +1,9 @@
 /** 65회차: .ppt 그림 스트림 때문에 글까지 잃던 것, 작은 파일로 그림을 되풀이해 풀던 것 */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
-import { cat, deck, fbse, fopt, rec, shape, textBox, u8, type Slide } from "./review65-ppt-build.js"
+import { BODY, cat, deck, fbse, fopt, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
 
 /** pib(1부터)를 보이는 그림 도형 */
 const picture = (pib: number) => shape({ fopt: fopt([0x4104, pib]) })
@@ -41,5 +42,44 @@ describe("PPT 그림 스트림(Pictures)이 크거나 깨진 파일", () => {
     const r = await parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer)
     assert.ok(r.success, r.success ? "" : r.error)
     assert.equal(r.markdown, body)
+  })
+})
+
+describe("PPT 되풀이 예산", () => {
+  it("글 하나 뒤에 글 양식 레코드가 여럿이면 마지막 하나만 읽는다: 레코드마다 글 전체를 다시 나눴다(995KB 파일 33초)", async () => {
+    const elapsed = async (atoms: number) => {
+      const list = [...text(BODY, "\r".repeat(200_000)), ...Array.from({ length: atoms }, () => style())]
+      const file = deck([{ list, shapes: [textBox("본문")] }])
+      const t = performance.now()
+      const r = await parse(file)
+      assert.ok(r.success)
+      assert.equal(r.markdown, "본문")
+      return performance.now() - t
+    }
+    await elapsed(1) // 데우기
+    const one = await elapsed(1), many = await elapsed(300)
+    assert.ok(many < one * 10 + 200, `레코드 1개 ${one.toFixed(0)}ms, 300개 ${many.toFixed(0)}ms`)
+  })
+
+  it("풀어도 거의 나오지 않는 메타파일은 압축 글 크기를 센다(문서 하나 16MB): 한 레코드를 가리키는 항목이 많아도 거기서 멈춘다", async () => {
+    // 압축 글 자리 1MB, 풀면 1바이트
+    const body = cat(deflateSync(Buffer.from("A")), Buffer.alloc(1024 * 1024))
+    const emf = rec(0xf01a, cat(Buffer.alloc(16, 3), u32(1000), Buffer.alloc(24), u32(body.length), u8(0x00, 0xfe), body), 0, 0x3d4)
+    const pics = Array.from({ length: 200 }, (_, i) => picture(i + 1))
+    const r = await parse(deck([{ shapes: [...pics, textBox("끝")] }], { bstore: pics.map(() => fbse(2, 0)), pictures: emf }))
+    assert.ok(r.success)
+    assert.equal(r.images?.length, 16)
+    assert.equal(r.warnings?.filter(w => w.message.includes("메타파일 압축 글이 16MB")).length, 184)
+    assert.match(r.markdown, /끝$/)
+  })
+
+  it("그림 설명(imageAlt)도 본문 글자 수 상한에 센다", async () => {
+    const alt = utf16("설명".repeat(500_000) + "\0")
+    const pics = Array.from({ length: 17 }, () => shape({ fopt: rec(0xf00b, cat(u16(0x4104), u32(1), u16(0x8381), u32(alt.length), alt), 3, 2) }))
+    const file = deck([{ shapes: pics }], { bstore: [fbse(5, 0)], pictures: jpeg(8000) })
+    assert.ok((await parse(file)).success)
+    const r = await parse(file, { imageAlt: true })
+    assert.ok(!r.success)
+    assert.match(r.error, /본문 글자 수 크기 초과/)
   })
 })
