@@ -103,3 +103,12 @@ describe("PPT Symbol 글꼴 글자", () => {
     assert.equal(r.markdown, "pH ≤ 7 μm → <sup>°</sup>")
   })
 })
+
+describe("PPT 읽지 못한 슬라이드", () => {
+  it("슬라이드 레코드가 깨지면 슬라이드 목록에 글이 없어도 경고한다", async () => {
+    const r = await read(deck([{ shapes: [textBox("첫 장")] }, { shapes: [textBox("둘째 장: 예산 1,200만 원")] }, { shapes: [textBox("셋째 장")] }], { broken: 1 }))
+    assert.equal(r.pageCount, 3)
+    assert.deepEqual(r.blocks.map(b => b.pageNumber), [1, 3])
+    assert.deepEqual(r.warnings?.map(w => [w.page, w.code]), [[2, "PARTIAL_PARSE"]])
+  })
+})

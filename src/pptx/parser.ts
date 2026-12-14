@@ -147,10 +147,11 @@ async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Pr
   return { rels, links }
 }
 
-/** 발표 순서대로 슬라이드 파트 — presentation.xml 이 없거나 비면 파일 번호 순.
+/** 발표 순서대로 슬라이드 파트 — presentation.xml 이 없거나 비면 파일 번호 순. 파트를 찾지 못한 장은 null 로 자리를 남긴다
+ *  (종전엔 경고 없이 빠지고 뒤 장의 쪽 번호가 하나씩 당겨졌다).
  *  section[i] 는 i 번째 슬라이드가 속한 구역의 번호(sections 의 자리), 구역이 없거나 슬라이드가 든 구역이 하나뿐이면 undefined */
-async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts: string[]; sections: string[]; section: (number | undefined)[] }> {
-  const ordered: string[] = []
+async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts: (string | null)[]; sections: string[]; section: (number | undefined)[] }> {
+  const ordered: (string | null)[] = []
   const ids: string[] = []
   let sections: string[] = []
   let sectionById = new Map<string, number>()
@@ -159,20 +160,22 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts
     const pres = parseXml(await readZipEntry(presFile, "text"), warnings, "ppt/presentation.xml")
     const { rels } = await readRels(zip, "ppt/presentation.xml", warnings)
     const list = findChildByLocalName(pres.documentElement, "sldIdLst")
+    // OPC 파트 이름은 대소문자를 가리지 않는다: 관계에는 slide1.xml, ZIP 에는 Slide1.xml 로 적은 파일이 빈 결과로 나왔다
+    let byLower: Map<string, string> | undefined
+    const partName = (target: string) => zip.file(target) ? target : (byLower ??= new Map(Object.keys(zip.files).map(n => [n.toLowerCase(), n]))).get(target.toLowerCase())
     for (const sld of list ? childrenByLocalName(list, "sldId") : []) {
       const target = rels.get(getRelId(sld) ?? "")?.target
-      if (target && xmlPart(zip, target, warnings)) {
-        ordered.push(target)
-        ids.push(sld.getAttribute("id") ?? "")
-      }
+      const name = target ? partName(target) : undefined
+      ordered.push(name && xmlPart(zip, name, warnings) ? name : null)
+      ids.push(sld.getAttribute("id") ?? "")
     }
     ;({ sections, sectionById } = sectionList(pres.documentElement))
   }
-  if (ordered.length === 0) {
+  if (!ordered.some(Boolean)) {
     const names = Object.keys(zip.files).filter(n => SLIDE_PART_RE.test(n))
     names.sort((a, b) => Number(SLIDE_PART_RE.exec(a)![1]) - Number(SLIDE_PART_RE.exec(b)![1]))
+    if (names.length) { ordered.length = 0; ids.length = 0 }
     for (const n of names) ordered.push(n)
-    ids.length = 0
   }
   if (ordered.length > MAX_SLIDES) throw new KordocError(`PPTX 슬라이드 수 초과: ${ordered.length} (최대 ${MAX_SLIDES})`)
   const section = ordered.map((_, i) => sectionById.get(ids[i] ?? ""))
@@ -898,13 +901,18 @@ export async function parsePptxDocument(
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
-    const firstPage = readSlides.get(slides[i])
-    if (firstPage !== undefined) {
-      warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽은 ${firstPage}쪽과 같은 슬라이드 파트(${slides[i]})라 다시 읽지 않았습니다` })
+    const part = slides[i]
+    if (part === null) {
+      warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽 슬라이드 파트를 찾지 못해 건너뜁니다` })
       continue
     }
-    readSlides.set(slides[i], page)
-    const root = parseXml(await readZipEntry(zip.file(slides[i])!, "text"), warnings, slides[i]).documentElement
+    const firstPage = readSlides.get(part)
+    if (firstPage !== undefined) {
+      warnings.push({ page, code: "PARTIAL_PARSE", message: `PPTX ${page}쪽은 ${firstPage}쪽과 같은 슬라이드 파트(${part})라 다시 읽지 않았습니다` })
+      continue
+    }
+    readSlides.set(part, page)
+    const root = parseXml(await readZipEntry(zip.file(part)!, "text"), warnings, part).documentElement
     // 숨긴 슬라이드는 쪽 번호를 유지하고 글만 뺀다. XML boolean은 0과 false 모두 허용한다.
     const show = root.getAttribute("show")?.trim()
     if (show === "0" || show === "false") {
@@ -916,7 +924,7 @@ export async function parsePptxDocument(
       blocks.push({ type: "heading", level: 1, text: sections[sec], pageNumber: page })
       lastSection = sec
     }
-    const { rels, links } = await readRels(zip, slides[i], warnings)
+    const { rels, links } = await readRels(zip, part, warnings)
     const first = blocks.length // 이 슬라이드의 첫 블록 — 메모의 블록 순번을 이 슬라이드 안에서 찾는다
     const tree = findPath(root, "cSld", "spTree")
     if (tree) {
@@ -924,7 +932,7 @@ export async function parsePptxDocument(
       const styles = await inheritedPlaceholders(zip, rels, layoutCache, warnings)
       const inherited = byPosition ? styles : undefined
       await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, styles, orderBudget, graphics, text, tableBudget }, blocks)
-      depthCutWarning(root, `PPTX ${slides[i]}`, warnings)
+      depthCutWarning(root, `PPTX ${part}`, warnings)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes, text)
     if (notes) blocks.push({ type: "paragraph", text: notes, quote: true, preserveWhitespace: true, pageNumber: page })

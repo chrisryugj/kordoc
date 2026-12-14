@@ -822,7 +822,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     else {
       // 슬라이드 레코드나 그림을 못 읽으면 슬라이드 목록의 개체 틀 글만이라도
       shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}) }))
-      if (entry.outline.some(o => o.text.trim())) warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 개체 틀 글만 냈습니다` })
+      warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 ${entry.outline.some(o => o.text.trim()) ? "개체 틀 글만 냈습니다" : "글을 내지 못했습니다"}` })
     }
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
     for (const s of shapes) {

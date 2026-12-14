@@ -1,8 +1,9 @@
 /** 65회차: PPTX 자동 번호·Symbol 글꼴·읽지 못한 슬라이드·개체 틀 조회 */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import JSZip from "jszip"
 import { parse } from "../src/index.js"
-import { NS, REL, pptx, relsXml, shape, slide } from "./review58-pptx.js"
+import { NS, REL, pptx, pptxOf, shape, slide } from "./review58-pptx.js"
 
 async function markdown(file: ArrayBuffer): Promise<string> {
   const r = await parse(file)
@@ -50,5 +51,28 @@ describe("PPTX Symbol 글꼴 글자", () => {
     const body = run("pH ") + run("\uf0a3", symbol) + run(" 7, 25") + run("\uf0b0C \uf0b1", symbol) + run(" 2, ") + run("\uf06d", '<a:latin typeface="Symbol"/>')
       + run("m, ") + run("\uf0b3", symbol) + run(" 95% ") + run("\uf0e0", '<a:sym typeface="Wingdings"/>') + run(" ") + run("\uf0fc")
     assert.equal(await markdown(await pptx(slide(shape(2, `<a:p>${body}</a:p>`)))), "pH ≤ 7, 25°C ± 2, μm, ≥ 95% → ✔")
+  })
+})
+
+describe("PPTX 읽지 못한 슬라이드", () => {
+  const three = () => pptxOf(["첫 장", "둘째 장", "셋째 장"].map(t => [slide(shape(2, para(t)))]))
+  /** 파트 이름을 바꾸거나(새 이름) 뺀(null) 사본 */
+  async function renamed(file: ArrayBuffer, to: (name: string) => string | null): Promise<ArrayBuffer> {
+    const src = await JSZip.loadAsync(file), out = new JSZip()
+    for (const [name, f] of Object.entries(src.files)) { const n = to(name); if (n && !f.dir) out.file(n, await f.async("uint8array")) }
+    return out.generateAsync({ type: "arraybuffer" })
+  }
+  it("파트가 없는 장은 경고하고 쪽 자리를 지킨다: 종전엔 경고 없이 빠지고 뒤 장 쪽 번호가 당겨졌다", async () => {
+    const r = await parse(await renamed(await three(), n => (n === "ppt/slides/slide2.xml" ? null : n)))
+    assert.ok(r.success)
+    assert.equal(r.pageCount, 3)
+    assert.deepEqual(r.blocks.map(b => [b.pageNumber, b.text]), [[1, "첫 장"], [3, "셋째 장"]])
+    assert.deepEqual(r.warnings?.map(w => [w.page, w.code]), [[2, "PARTIAL_PARSE"]])
+  })
+  it("ZIP 안 이름이 대소문자만 다른 슬라이드는 읽는다(OPC 파트 이름은 대소문자를 가리지 않는다)", async () => {
+    const r = await parse(await renamed(await three(), n => n.replace("slides/slide", "slides/Slide")))
+    assert.ok(r.success)
+    assert.equal(r.markdown, "첫 장\n\n둘째 장\n\n셋째 장")
+    assert.equal(r.warnings, undefined)
   })
 })
