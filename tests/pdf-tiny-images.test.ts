@@ -4,6 +4,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { FONT, ab, build, stream } from "./review63-pdf-helpers.js"
 
@@ -42,4 +43,24 @@ test("그림 바이트가 같고 /Mask 만 다른 두 그림은 images:false 에
   assert.ok(on.success && off.success)
   assert.equal((on.markdown.match(/!\[/g) ?? []).length, 2)
   assert.equal(off.markdown, on.markdown)
+})
+
+test("한 쪽 그림의 화소가 엔진이 쥐는 상한(128MB)을 넘어도 그림이 빠지지 않고, 되풀이해 읽어도 같다", async () => {
+  // 둘째(73MB)는 첫 해석에서 상한에 걸려 건너뛴다. 그 그림을 물을 때 자리를 내려고 아직 묻지 않은 뒤 그림들을 놓는데, 놓은 그림을
+  // 못 그린 그림으로 적어 빠졌다
+  const sides = [3500, 4950, 3000, 3000, 3000], N = sides.length
+  const pics = sides.map((side, i) => stream(deflateSync(Buffer.alloc(side * side * 3, 40 + i * 30), { level: 1 }), ["FlateDecode"],
+    `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceRGB /BitsPerComponent 8`))
+  const draw = pics.map((_, i) => `q 90 0 0 90 ${72 + (i % 3) * 120} ${560 - Math.floor(i / 3) * 120} cm /I${i} Do Q\n`).join("")
+  const b = ab(build(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> /XObject << ${pics.map((_, i) => `/I${i} ${6 + i} 0 R`).join(" ")} >> >> /Contents 4 0 R >>`,
+    stream(Buffer.from("BT /F1 12 Tf 72 720 Td (five pictures) Tj ET\n" + draw)), FONT, ...pics]))
+  const seen = new Set<string>()
+  for (let k = 0; k < 4; k++) {
+    const r = await parse(b.slice(0), { ocr: false })
+    assert.ok(r.success)
+    assert.equal(r.images?.length, N, `${k + 1}번째`)
+    seen.add(r.markdown)
+  }
+  assert.equal(seen.size, 1)
 })

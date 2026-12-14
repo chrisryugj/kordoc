@@ -702,12 +702,14 @@ impl Doc {
         let mut ctx = Context::new(Affine::IDENTITY, Rect::new(0.0, 0.0, 1.0, 1.0), &self.cache, pdf.xref(), InterpreterSettings::default());
         let mut dec = Decoder { images: &self.images, got: HashMap::new(), page, inline_n: 0, want: id, prefetch, bytes: 0, skipped: Default::default() };
         run_page(p, span, &mut ctx, &mut dec);
-        let (got, skipped) = (dec.got, dec.skipped);
+        let (got, mut skipped) = (dec.got, dec.skipped);
         // 상한을 넘으면 앞서 디코딩한 쪽들의 그림부터 놓는다
         let new_bytes: usize = got.iter().map(|(_, e)| e.data.len()).sum();
         while self.held_bytes + new_bytes > IMAGE_BUDGET {
             let Some(k) = self.held.pop_front() else { break };
             if let Some(e) = self.images.remove(&k) { self.held_bytes -= e.data.len() }
+            // 같은 쪽에서 놓은 그림은 못 그린 그림이 아니다: 아래에서 빈 자리로 적으면 다시 물어도 없는 그림이 된다
+            skipped.insert(k);
         }
         for (k, e) in got { self.held_bytes += e.data.len(); self.held.push_back(k.clone()); self.images.insert(k, e); }
         // 이 쪽 그림을 다시 해석하지 않게, 못 그린 그림도 빈 자리로 기록
