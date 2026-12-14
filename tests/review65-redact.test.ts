@@ -4,11 +4,14 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+import { inflateSync } from "node:zlib"
 import JSZip from "jszip"
 import { hwpxToHwp, markdownToHwpx, parse, redactMarkdown, redactText } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import type { RedactRule } from "../src/redact.js"
 
+const CFB = createRequire(import.meta.url)("cfb")
 const ab = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 const ROSTER_RULES: RedactRule[] = ["rrn", "phone", "email", "card", "account", "brn", "passport", "driver", "name"]
 const masked = (s: string, rules?: RedactRule[]): string => redactMarkdown(s, rules ? { rules } : undefined).text
@@ -181,5 +184,40 @@ describe("65차 3: 칸에 나눠 적은 번호 두 꼴", () => {
     const xml = await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string")
     assert.ok(!xml.includes("110234567890"))
     assert.deepEqual(r.residual, [])
+  })
+})
+
+describe("65차 4: JPEG 미리보기 그림", () => {
+  /** 크기만 맞는 JPEG 머리 (JFIF·DHT·SOF0·SOS) */
+  const jpeg = (w: number, h: number): Buffer => Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc4, 0, 3, 0, 0xff, 0xc0, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 1, 2, 3, 0xff, 0xd9])
+  const withImage = async (img: Buffer): Promise<Array<[Uint8Array, (d: Uint8Array) => Promise<Buffer>]>> => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("문의 010-2345-6789"))
+    const hwp = CFB.parse(Buffer.from(await hwpxToHwp(await zip.generateAsync({ type: "arraybuffer" }))))
+    CFB.utils.cfb_add(hwp, "/PrvImage", img)
+    zip.file("Preview/PrvImage.jpg", img)
+    return [
+      [new Uint8Array(await zip.generateAsync({ type: "uint8array" })), async (d) => Buffer.from(await (await JSZip.loadAsync(d)).file("Preview/PrvImage.jpg")!.async("uint8array"))],
+      [new Uint8Array(CFB.write(hwp, { type: "buffer" }) as Buffer), async (d) => Buffer.from(CFB.find(CFB.parse(Buffer.from(d)), "/PrvImage").content)],
+    ]
+  }
+  it("같은 크기의 흰 그림으로 바꾼다", async () => {
+    for (const [doc, image] of await withImage(jpeg(724, 1024))) {
+      const r = await redactDocument(doc)
+      assert.deepEqual([r.residual, r.unscanned], [[], []])
+      const out = await image(r.data!)
+      assert.equal(out.readUInt32BE(0), 0x89504e47)
+      assert.deepEqual([out.readUInt32BE(16), out.readUInt32BE(20)], [724, 1024])
+      const px = inflateSync(out.subarray(out.indexOf("IDAT") + 4, out.indexOf("IEND") - 8))
+      assert.ok(px.every((v, i) => v === (i % 725 === 0 ? 0 : 0xff)), "모두 흰 화소")
+    }
+  })
+  it("모르는 형식이면 성공이 아니라 미검사로 알린다", async () => {
+    for (const [doc] of await withImage(Buffer.from("RIFF\0\0\0\0WEBPVP8 아무 그림"))) {
+      const r = await redactDocument(doc)
+      assert.equal(r.unscanned.length, 1)
+      assert.match(r.unscanned[0], /PrvImage/)
+      assert.ok(!r.warnings.some((w) => w.includes("흰 이미지로 바꿨")))
+    }
   })
 })

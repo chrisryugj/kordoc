@@ -366,7 +366,9 @@ function blankGif(width: number, height: number): Buffer {
 
 /**
  * 미리보기 이미지(첫 쪽 렌더) → 같은 크기의 흰 이미지. 724×1024 급이라 본문 글자가 읽힌다 — PII 를
- * 가린 문서라면 함께 지운다. 한컴은 저장할 때 다시 만든다. 모르는 형식은 null.
+ * 가린 문서라면 함께 지운다. 한컴은 저장할 때 다시 만든다. 모르는 형식은 null(호출자가 미검사로 알린다).
+ * JPEG 은 흰 PNG 로 바꾼다: 한컴 저장본의 미리보기는 PNG·GIF·JPEG 이 섞여 있고 형식은 내용으로 가린다. 종전엔 JPEG(공공기관 결재문서
+ * HWP 45건 중 10건)을 모르는 형식으로 보고 첫 쪽 그림을 그대로 두었다
  */
 export function blankPreviewImage(img: Uint8Array): Buffer | null {
   const b = Buffer.from(img.buffer, img.byteOffset, img.byteLength)
@@ -374,6 +376,20 @@ export function blankPreviewImage(img: Uint8Array): Buffer | null {
     const w = b.readUInt32BE(16)
     const h = b.readUInt32BE(20)
     if (w > 0 && h > 0 && w <= 8192 && h <= 8192) return blankPng(w, h)
+    return blankPng(1, 1)
+  }
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    // 크기는 프레임 머리(SOF0~15, DHT·JPG·DAC 제외)의 높이·폭
+    for (let o = 2; o + 9 <= b.length && b[o] === 0xff;) {
+      const m = b[o + 1]
+      if (m === 0xff) { o++; continue }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        const h = b.readUInt16BE(o + 5), w = b.readUInt16BE(o + 7)
+        return w > 0 && h > 0 && w <= 8192 && h <= 8192 ? blankPng(w, h) : blankPng(1, 1)
+      }
+      if (m === 0xda) break
+      o += 2 + b.readUInt16BE(o + 2)
+    }
     return blankPng(1, 1)
   }
   if (b.length >= 10 && b.toString("latin1", 0, 3) === "GIF") return blankGif(b.readUInt16LE(6), b.readUInt16LE(8))

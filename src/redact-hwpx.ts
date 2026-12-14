@@ -587,6 +587,7 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   const replacements = new Map<string, Uint8Array>()
   const encoder = new TextEncoder()
   const previews: string[] = []
+  const blanked: string[] = []
   const pictures: string[] = []
   const embedded: string[] = []
 
@@ -650,17 +651,19 @@ export async function scrubHwpx(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   }
 
   if (mode === "mask") {
+    if (unscanned.length > 0) warnings.push(`인코딩을 몰라 검사하지 못한 글자 엔트리: ${unscanned.join(", ")}`)
     if (hits.length > 0 || ctx.literals.length > 0) {
       for (const name of previews) {
-        const blank = blankPreviewImage(await readZipEntry(zip.file(name)!, "uint8array"))
-        if (blank) replacements.set(name, blank)
-        else warnings.push(`${name}: 형식을 몰라 미리보기 이미지를 지우지 못했습니다 — 첫 쪽 렌더에 PII 가 보일 수 있습니다`)
+        const img = await readZipEntry(zip.file(name)!, "uint8array")
+        if (img.length === 0) continue
+        const blank = blankPreviewImage(img)
+        if (blank) { replacements.set(name, blank); blanked.push(name) }
+        else unscanned.push(`${name} (형식을 몰라 지우지 못한 미리보기 이미지: 첫 쪽 그림에 PII 가 보일 수 있음)`)
       }
-      if (previews.length > 0) warnings.push(`미리보기 이미지(${previews.join(", ")})를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다`)
+      if (blanked.length > 0) warnings.push(`미리보기 이미지(${blanked.join(", ")})를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다`)
     }
     if (pictures.length > 0) warnings.push(`삽입 그림 ${pictures.length}개(${nameList(pictures)})는 화소 속 글자(스캔 문서 등)를 탐지하지 못합니다. JPEG·PNG 메타데이터(EXIF·XMP·주석·PNG 글 청크)만 검사했습니다`)
     if (embedded.length > 0) warnings.push(`삽입 개체 ${embedded.length}개(${nameList(embedded)} — OLE·EMF)는 가리지 못합니다 — 안의 글자에 PII 가 있으면 재검사 잔존으로 보고됩니다`)
-    if (unscanned.length > 0) warnings.push(`인코딩을 몰라 검사하지 못한 글자 엔트리: ${unscanned.join(", ")}`)
   }
 
   // ZIP 원시 바이트는 따로 훑지 않는다 — 엔트리는 전부 압축 해제본으로 봤고, 압축 데이터를 1바이트

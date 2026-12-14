@@ -474,6 +474,7 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
 
   const hits: RedactFileHit[] = []
   const warnings: string[] = []
+  const unscanned: string[] = []
   const replaced = new Map<string, Buffer>()
   const pictures: string[] = []
   const embedded: string[] = []
@@ -549,11 +550,11 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
   if (mode === "mask") {
     if (previewPath && (hits.length > 0 || ctx.literals.length > 0)) {
       const img = CFB.find(cfb, "/PrvImage")?.content
-      const blank = img ? blankPreviewImage(Buffer.from(img)) : null
+      const blank = img?.length ? blankPreviewImage(Buffer.from(img)) : null
       if (blank) {
         replaced.set(previewPath, blank)
         warnings.push("미리보기 이미지(PrvImage)를 같은 크기의 흰 이미지로 바꿨습니다 — 한컴에서 저장하면 다시 만들어집니다")
-      } else warnings.push("미리보기 이미지(PrvImage) 형식을 몰라 지우지 못했습니다 — 첫 쪽 렌더에 PII 가 보일 수 있습니다")
+      } else if (img?.length) unscanned.push("PrvImage (형식을 몰라 지우지 못한 미리보기 이미지: 첫 쪽 그림에 PII 가 보일 수 있음)")
     }
     if (pictures.length > 0) warnings.push(`삽입 그림 ${pictures.length}개(${nameList(pictures)})는 화소 속 글자(스캔 문서 등)를 탐지하지 못합니다. JPEG·PNG 메타데이터(EXIF·XMP·주석·PNG 글 청크)만 검사했습니다`)
     if (embedded.length > 0) warnings.push(`삽입 개체 ${embedded.length}개(${nameList(embedded)} — OLE·EMF)는 가리지 못합니다 — 안의 글자에 PII 가 있으면 재검사 잔존으로 보고됩니다`)
@@ -589,5 +590,5 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
     scrubUtf16Runs(Buffer.from(file), ctx, "check", add("(OLE 원시 바이트)", "other"))
     try { scanSlack(file, wipeFreeSectors(Buffer.from(file)), ctx, add("(미할당 섹터)", "slack")) } catch { /* 구조가 깨져 비울 수 없는 파일 — 원시 바이트 검사로 대신 */ }
   }
-  return { data, hits, warnings, unscanned: [] }
+  return { data, hits, warnings, unscanned }
 }
