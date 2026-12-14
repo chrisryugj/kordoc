@@ -566,9 +566,11 @@ function parseWorksheet(
           }
         }
 
-        // 수식이 있고 값이 없으면 수식 표시
-        if (!value && fElements.length > 0) {
-          value = `=${getTextContent(fElements[0])}`
+        // 수식이 있고 결과(<v>)가 없으면 수식 표시. <v/> 는 결과가 빈 글(=IF(…,"",…))이라 엑셀 화면처럼 빈 칸(XLS 와 같다).
+        // 공유 수식을 따르는 칸(<f t="shared" si/>)은 수식 글이 없어 "=" 만 내지 않는다
+        if (!value && vElements.length === 0 && fElements.length > 0) {
+          const formula = getTextContent(fElements[0])
+          if (formula.trim()) value = `=${formula}`
         }
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
