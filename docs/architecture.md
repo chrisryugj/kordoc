@@ -22,7 +22,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/parser.ts` | HWPX 파싱 엔트리 (구현은 8모듈로 분리 — 재수출 허브) |
 | `src/hwpx/section-walker.ts` | 섹션 XML 워커 (문단/표/도형 상호재귀 클러스터) |
 | `src/hwpx/styles.ts` | head.xml 스타일/번호매기기 파싱 + 스타일 기반 헤딩 감지 |
-| `src/hwpx/para-heading.ts` | 항목부호 자동번호 포맷 해석 |
+| `src/hwpx/para-heading.ts` | 항목부호 자동번호 포맷 해석. 번호 세기는 `hwp5/numbering.ts` `numberCounts`(처음 쓰는 정의는 앞 정의의 위 수준을 이어받는다, 렌더 `para-number.ts` 도 같이 쓴다) |
 | `src/hwpx/table-build.ts` | TableState → IRTable 구성 |
 | `src/hwpx/images.ts` | 이미지 ref → ZIP 바이너리 해제 (dedupe·ZIP bomb 가드) |
 | `src/hwpx/metadata.ts` | 메타데이터: Dublin Core + `Contents/content.hpf`(제목·지은이·설명·키워드·날짜, HWP5 요약 정보와 같은 필드) |
@@ -91,7 +91,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwp3/records.ts` | DocInfo 128B / DocSummary 1008B / 헤더 구조 정의 |
 | `src/hwp3/johab.ts` + `johab-symbols.ts` | 상용조합형 cho/jung/jong → 0xAC00 한글 음절 + 5,893개 한자/기호 lookup (rhwp 포팅) |
 | `src/hwp3/reader.ts` | LE binary cursor (Buffer 기반) |
-| `src/hwpml/parser.ts` | HWPML 2.x(XML 기반 HWP) 파싱, ParaShape HeadingType 기반 헤딩 감지. 표 격자는 선언 RowCount·ColCount 가 아니라 실제 ROW 수·칸 주소로 재고, 열 MAX_COLS·칸 예산 밖 칸 글은 마지막 칸에 합쳐 TRUNCATED_TABLE(HWP5 와 같다). 각주·미주는 HWPX 표기(`hwpx/notes.ts`): 본문 자리 "N)", 주석 글은 머리 AUTONUM 째 footnoteText(칸·캡션은 " (주: …)"). 그림·도형 캡션(SHAPEOBJECT > CAPTION)은 개체 자리 문단 |
+| `src/hwpml/parser.ts` | HWPML 2.x(XML 기반 HWP) 파싱, ParaShape HeadingType 기반 헤딩 감지. 표 격자는 선언 RowCount·ColCount 가 아니라 실제 ROW 수·칸 주소로 재고, 열 MAX_COLS·칸 예산 밖 칸 글은 마지막 칸에 합쳐 TRUNCATED_TABLE(HWP5 와 같다). 각주·미주는 HWPX 표기(`hwpx/notes.ts`): 본문 자리 "N)", 주석 글은 머리 AUTONUM 째 footnoteText(칸·캡션은 " (주: …)"). 그림·도형 캡션(SHAPEOBJECT > CAPTION)과 글상자(DRAWTEXT)는 개체 자리 문단. 머리말·꼬리말·숨은 설명·바탕쪽은 들어가지 않고 HIDDEN_TEXT_FILTERED |
+| `src/hwpml/heads.ts` · `inline.ts` | 문단 번호·개요 번호·글머리표(NUMBERINGLIST·BULLETLIST, 세기는 `hwpx/para-heading.ts` `nextHeadPrefix`) · 문단 안 개체 글(수식·덧말·글자 겹침·글맵시·양식) |
 | `src/odt/parser.ts` | ODT(OpenDocument Text) 파싱. 숨김 스타일은 부모 사슬 값을 스타일마다 기억해 선형 시간, 글 담는 도형(rect·ellipse·caption 등)은 앵커 자리 블록, 메모(office:annotation)는 결과 `memos`(마크다운은 `memos` 옵션일 때만), 병합 칸이 겹친 표는 겹친 칸 글을 앞 병합 칸에 잇고 TRUNCATED_TABLE |
 | `src/pdf/parser.ts` | PDF 텍스트 추출, XY-Cut 읽기 순서, 헤딩 감지, 머리글/바닥글 제거 (텍스트+y클러스터링) |
 | `src/pdf/document-info.ts` | PDF 열기(`loadPdf`)와 문서 정보: 메타데이터, 한컴·정밀 공백 제작기 판정, `extractPdfMetadataOnly`(parser.ts 에서 나눔, parser.ts 가 다시 내보냄) |

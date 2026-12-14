@@ -5,6 +5,7 @@ import { inflateRawSync, inflateSync } from "zlib"
 import { KordocError } from "../utils.js"
 import { TOC_LEADER } from "../toc-entry.js"
 import type { Edges } from "../table/layout-frames.js"
+import { crc32 } from "./to-hwpx/zip-out.js"
 
 // ─── 레코드 태그 상수 ────────────────────────────────
 
@@ -88,6 +89,10 @@ export interface HwpFileHeader {
  */
 export const MAX_RECORDS = 1_500_000
 
+/** 문서 속성(DOCUMENT_PROPERTIES) 몫의 바이트. 한글 2024 가 열기 암호를 걸어 저장한 문서는 첫 레코드 앞에 채움 256바이트가 붙는다
+ *  (표본의 구역 수 자리가 48,830, 뒤 26바이트가 본디 값) */
+export const docPropertiesBytes = (data: Buffer): Buffer => data.length === 256 + 26 ? data.subarray(256) : data
+
 /** 레코드를 하나씩: 배열로 모으지 않아 개수 상한이 없다(가리기처럼 스트림을 한 번 훑고 마는 쪽) */
 export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
   let offset = 0
@@ -106,8 +111,8 @@ export function* iterateRecords(data: Buffer): Generator<HwpRecord> {
   }
 }
 
-/** 레코드 배열: maxRecords 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated 를 세운다 */
-export function readRecords(data: Buffer, info?: { truncated?: boolean }, maxRecords = MAX_RECORDS): HwpRecord[] {
+/** 레코드 배열: maxRecords 에서 멈추면(뒤 바이트는 읽지 않음) info.truncated, 마지막 레코드가 스트림 끝을 넘어 멈추면 info.cut 을 세운다 */
+export function readRecords(data: Buffer, info?: { truncated?: boolean; cut?: boolean }, maxRecords = MAX_RECORDS): HwpRecord[] {
   const records: HwpRecord[] = []
   let offset = 0
 
@@ -130,10 +135,12 @@ export function readRecords(data: Buffer, info?: { truncated?: boolean }, maxRec
       offset += 4
     }
 
-    if (offset + size > data.length) break
+    if (offset + size > data.length) { if (info) info.cut = true; break }
     records.push({ tagId, level, size, data: data.subarray(offset, offset + size) })
     offset += size
   }
+  // 머리 4바이트가 안 되는 나머지. 0 뿐이면 잘린 것이 아니다: 압축하지 않은 배포용 구역은 AES 블록에 맞춘 0 채움이 남는다
+  if (info && !info.truncated && data.subarray(offset).some(b => b !== 0)) info.cut = true
 
   return records
 }
@@ -148,7 +155,24 @@ export function isOutputLimitError(err: unknown): boolean {
   return (err as { code?: string } | null)?.code === "ERR_BUFFER_TOO_LARGE"
 }
 
-export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE): Buffer {
+/** 해제하면서 저장된 검사값과 견준 결과. distribution 은 배포용 꼬리 꼴로 읽으라는 표시 */
+export interface StreamCheck { damaged?: boolean; distribution?: boolean }
+
+/**
+ * 압축 데이터 뒤 꼬리의 검사값(푼 내용의 CRC32·크기)이 푼 내용과 다른가. raw deflate 는 한 비트가 바뀌어도 대개 끝까지 풀려 글만 달라진다
+ * (실문서 본문에서 한 비트씩 바꾼 128건 중 96건이 경고 없이 다른 글). 꼬리는 스트림 끝 8바이트, 배포용은 끝 두 AES 블록의 앞 4바이트씩이다.
+ * 코퍼스 구역·DocInfo 는 3,248개(배포용 20개 따로)가 같고, 꼬리 없는 202개와 CRC 칸이 0인 9개(전자결재 저장본 등)는 어긋남으로 보지 않는다
+ */
+function tailDamaged(data: Buffer, used: number, out: Buffer, distribution: boolean): boolean {
+  const rest = data.length - used
+  if (rest === 0 || (distribution && rest < 32)) return false
+  if (rest < 8) return true // 해제가 꼬리까지 먹었다
+  const crc = data.readUInt32LE(data.length - (distribution ? 32 : 8)), size = data.readUInt32LE(data.length - (distribution ? 16 : 4))
+  return crc === 0 ? size !== 0 && size !== out.length : crc !== crc32(out) || size !== out.length
+}
+
+/** check 를 주면 꼬리의 검사값과 견줘 다르면 check.damaged 를 세운다(푼 바이트는 그대로 낸다) */
+export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE, check?: StreamCheck): Buffer {
   const opts = { maxOutputLength: maxBytes }
   if (data.length >= 2 && data[0] === 0x78) {
     try { return inflateSync(data, opts) } catch (err) {
@@ -156,7 +180,10 @@ export function decompressStream(data: Buffer, maxBytes = MAX_DECOMPRESS_SIZE): 
       if (isOutputLimitError(err)) throw err
     }
   }
-  return inflateRawSync(data, opts)
+  if (!check) return inflateRawSync(data, opts)
+  const { buffer, engine } = inflateRawSync(data, { ...opts, info: true }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } }
+  if (tailDamaged(data, engine.bytesWritten, buffer, !!check.distribution)) check.damaged = true
+  return buffer
 }
 
 // ─── FileHeader 파싱 ─────────────────────────────────
@@ -281,7 +308,7 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
 
   for (const rec of records) {
     // DOCUMENT_PROPERTIES: 구역 개수 u16@0
-    if (rec.tagId === TAG_DOCUMENT_PROPERTIES && rec.data.length >= 2 && sectionCount === undefined) sectionCount = rec.data.readUInt16LE(0)
+    if (rec.tagId === TAG_DOCUMENT_PROPERTIES && rec.data.length >= 2 && sectionCount === undefined) sectionCount = docPropertiesBytes(rec.data).readUInt16LE(0)
 
     // BORDER_FILL — 속성 u16@0 · 변 4개(왼/오/위/아래) @2+6k = 종류 u8(0 없음) · 굵기 u8 · COLORREF u32 (render/hwp5-scene 과 같은 해독).
     // 흰 선(0xFFFFFF)은 흰 바탕에 안 보인다
@@ -516,6 +543,11 @@ const HANCOM_FOLDED_PUA_START = 0xa000
 const HANCOM_FOLDED_PUA_END = 0xa48c
 const HANCOM_FOLDED_PUA_SHIFT = 0xf0000 - 0xa000
 
+/** 접힌 한컴 기호 WCHAR 를 본디 코드로 편 글자. 접힘 영역 밖은 그대로 (파서와 HWPX 변환이 같이 쓴다) */
+export function unfoldHancomPua(ch: number): string {
+  return ch >= HANCOM_FOLDED_PUA_START && ch <= HANCOM_FOLDED_PUA_END ? String.fromCodePoint(ch + HANCOM_FOLDED_PUA_SHIFT) : String.fromCharCode(ch)
+}
+
 /** 확장 전용 컨트롤 문자 (CTRL_HEADER 자식 레코드 1개와 대응) — rhwp is_extended_only_ctrl_char */
 export function isExtendedOnlyCtrlChar(ch: number): boolean {
   return (ch >= 1 && ch <= 3) || (ch >= 11 && ch <= 12) || (ch >= 14 && ch <= 18) || (ch >= 21 && ch <= 23)
@@ -631,7 +663,7 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
           // 도 같은 자리를 F012B→"(인)" 으로 복원한다. 펴서 mapPuaText(pua.ts) 표에 넘기고, 매핑 없는
           // 코드는 종전 PUA-A 정책(sanitizeText 제거)을 따른다 (v4.12.2)
           if (ch >= HANCOM_FOLDED_PUA_START && ch <= HANCOM_FOLDED_PUA_END) {
-            result += String.fromCodePoint(ch + HANCOM_FOLDED_PUA_SHIFT)
+            result += unfoldHancomPua(ch)
             break
           }
           // UTF-16 surrogate pair 처리 (BMP 외 문자: 이모지, CJK 확장 등)

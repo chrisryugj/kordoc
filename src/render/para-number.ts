@@ -5,10 +5,10 @@
  */
 
 import type { NumberHead, RenderParaGeom } from "./head-styles.js"
-import { formatNumber, formatHwpNumber } from "../hwp5/numbering.js"
+import { formatNumber, formatHwpNumber, numberCounts, expandLevelPath } from "../hwp5/numbering.js"
 import { CIRCLED_HANJA_DIGITS, GAPEUL_HANGUL, GAPEUL_HANJA } from "../shared/numbering.js"
 
-/** 번호 정의 id → 수준별 현재 번호(1부터 수준 인덱스) */
+/** 번호 정의 id → 수준별로 몇 번째인가(1부터 수준 인덱스, 시작 번호를 더하기 전. numberCounts) */
 export type NumberCounters = Map<string, number[]>
 
 const HANGUL_JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
@@ -53,15 +53,14 @@ export function formatHeadNumber(n: number, format: string): string {
 export function nextParaNumber(counters: NumberCounters, geom: RenderParaGeom | undefined): string {
   const num = geom?.number
   if (!num) return ""
-  const cur = counters.get(num.id) ?? []
+  const cur = numberCounts(counters, num.id, num.level)
   const head = num.heads.get(num.level)
-  cur[num.level] = (cur[num.level] ?? (head?.start ?? 1) - 1) + 1
+  cur[num.level] = (cur[num.level] ?? 0) + 1
   cur.length = num.level + 1 // 더 깊은 수준은 다시 센다
-  counters.set(num.id, cur)
   // 수준 숫자가 없는 ^ 는 찍지 않는다(한컴 PDF: 머리 "^  □" 문단이 "  □" 로 시작)
-  return (head?.text ?? "").replace(/\^(\d)?/g, (_m, d: string | undefined) => {
+  return expandLevelPath(head?.text ?? "", num.level).replace(/\^(\d)?/g, (_m, d: string | undefined) => {
     if (d === undefined) return ""
     const lv = Number(d), h: NumberHead | undefined = num.heads.get(lv)
-    return formatHeadNumber(cur[lv] ?? h?.start ?? 1, h?.format ?? "DIGIT")
+    return formatHeadNumber((h?.start ?? 1) + Math.max((cur[lv] ?? 0) - 1, 0), h?.format ?? "DIGIT")
   })
 }

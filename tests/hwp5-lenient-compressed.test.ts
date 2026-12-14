@@ -22,7 +22,10 @@ function document(compressed: boolean, damaged: boolean, sectionName = "Section0
   fileHeader.writeUInt32LE(compressed ? 1 : 0, 36)
   const cfb = CFB.utils.cfb_new()
   CFB.utils.cfb_add(cfb, "/FileHeader", fileHeader)
-  CFB.utils.cfb_add(cfb, "/DocInfo", compressed ? deflateRawSync(Buffer.alloc(0)) : Buffer.alloc(0))
+  const docInfo = Buffer.alloc(4 + 26) // 문서 속성(구역 1개). 빈 스트림은 문서 정보를 못 읽은 파일로 본다(PARTIAL_PARSE)
+  docInfo.writeUInt32LE(0x10 | (26 << 20))
+  docInfo.writeUInt16LE(1, 4)
+  CFB.utils.cfb_add(cfb, "/DocInfo", compressed ? deflateRawSync(docInfo) : docInfo)
   CFB.utils.cfb_add(cfb, `/BodyText/${sectionName}`, compressed ? deflateRawSync(section) : section)
   const data = Buffer.from(CFB.write(cfb, { type: "buffer" }))
   // Lenient recovery accepts a damaged major-version field while preserving the real FAT/streams.

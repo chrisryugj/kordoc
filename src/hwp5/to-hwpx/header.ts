@@ -7,6 +7,7 @@
  */
 
 import { Cur, type Rec, el, escText, color, bit, bits, pick, BORDER_TYPES, BORDER_WIDTHS, LINE_SHAPES, NUM_FORMATS } from "./util.js"
+import { docPropertiesBytes } from "../record.js"
 
 export const NS = 'xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" '
   + 'xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
@@ -348,7 +349,7 @@ export interface DocProps { secCnt: number; begin: number[]; caret: [number, num
 
 export function docProps(recs: Rec[]): DocProps {
   const r = recs.find(x => x.tagId === TAG.DOCUMENT_PROPERTIES)
-  const c = new Cur(r?.data ?? Buffer.alloc(0))
+  const c = new Cur(r ? docPropertiesBytes(r.data) : Buffer.alloc(0))
   const secCnt = c.u16()
   const begin = [c.u16(), c.u16(), c.u16(), c.u16(), c.u16(), c.u16()]
   return { secCnt, begin, caret: [c.u32(), c.u32(), c.u32()] }

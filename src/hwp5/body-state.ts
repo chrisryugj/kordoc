@@ -20,6 +20,8 @@ export interface Hwp5DocState {
   autoCounters: Map<number, number>
   /** 구역 정의의 주석 번호 모양 코드(표 134) — 1=각주·2=미주 (secd 자식 FOOTNOTE_SHAPE 첫째·둘째) */
   noteFormats: Map<number, number>
+  /** 주석 번호 모양이 사용자 기호(0x81)일 때 구역 정의의 기호. 개체에 기호가 없으면 쓴다 */
+  noteUserChars: Map<number, string>
   headerTexts: Set<string>
   /** 목차 항목 글 — 표 칸에서 풀려 나온 문단도 제목 추정에서 뺀다 (#121, HWPX SectionShared.tocTexts 와 같은 구실) */
   tocTexts: Set<string>
@@ -53,6 +55,7 @@ export function createHwp5DocState(): Hwp5DocState {
     outlineNumberingId: 0,
     autoCounters: new Map(),
     noteFormats: new Map(),
+    noteUserChars: new Map(),
     headerTexts: new Set(),
     tocTexts: new Set(),
     headerBlocks: [],
@@ -101,6 +104,8 @@ export interface ParsedCtrl {
   noteBlocks?: IRBlock[]
   /** 주석 본문에 표가 있는가 */
   noteHasTable?: boolean
+  /** 머리말·꼬리말 글: 컨트롤 자리가 지운 구간이 아닌 것을 확인한 뒤 문서 앞뒤에 담는다 */
+  running?: string
   /** 하이퍼링크 URL (%hlk) */
   href?: string
   /** 미기입 누름틀(%clk, 속성 bit 15 = 0)의 안내문 — 본문 run 에 같은 글이 있으면 값이 아니다 */

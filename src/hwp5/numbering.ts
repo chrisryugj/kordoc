@@ -185,13 +185,36 @@ export function formatHwpNumber(n: number, fmt: NumFmt): string {
   return formatNumber(n, fmt)
 }
 
+/**
+ * 번호 정의(id)의 수준별 세기(1부터 수준 인덱스, 빈 자리·0 은 아직 안 쓴 수준)를 꺼낸다. HWPX 파서와 렌더가 같이 쓴다.
+ * 처음 쓰는 정의는 바로 앞에 쓴 정의의 위 수준을 이어받는다(NumberingState 와 같은 규칙). 정의마다 따로 세면 3수준부터 다른 정의를 쓰다
+ * 2수준으로 돌아온 문단이 "나." 대신 "가." 가 됐다(한컴 PDF 는 "나."). 바로 앞에 쓴 정의는 LAST_COUNTS 자리에 둔다
+ */
+export function numberCounts(states: Map<string, number[]>, id: string, level: number): number[] {
+  const cur = states.get(id) ?? (states.get(LAST_COUNTS) ?? []).slice(0, level)
+  states.set(id, cur)
+  states.set(LAST_COUNTS, cur)
+  return cur
+}
+const LAST_COUNTS = "\0last"
+
 // ─── ^N 형식 치환 ────────────────────────────────────
+
+/**
+ * 수준 경로 코드 ^n·^N 을 수준 번호 코드로 푼다: 3수준이면 ^n → "^1.^2.^3", ^N 은 끝에 마침표 하나 더(한글 문서 파일 형식 5.0 "번호 형식",
+ * HWPML PARAHEAD 설명). 종전엔 근거를 찾지 못해 제목 앞에 "^N" 이 찍혔다
+ */
+export function expandLevelPath(format: string, level: number): string {
+  return format.replace(/\^([nN])/g, (_, c: string) => Array.from({ length: Math.min(level, 10) }, (_v, i) => `^${i + 1}`).join(".") + (c === "N" ? "." : ""))
+}
 
 /**
  * 번호 형식 문자열의 `^1`~`^7` 제어코드를 실제 번호로 치환.
  * (rhwp expand_numbering_format 포팅 — 시작번호 보정: counter>0이면 (start-1)+counter)
  */
 export function expandNumberingFormat(formatStr: string, counters: number[], numbering: HwpNumbering): string {
+  // 지금 수준: 센 수준 가운데 가장 깊은 것(advance 가 그 아래를 0 으로 둔다)
+  formatStr = expandLevelPath(formatStr, Math.max(1, ...counters.map((c, i) => c > 0 ? i + 1 : 0)))
   let result = ""
   let i = 0
   while (i < formatStr.length) {
