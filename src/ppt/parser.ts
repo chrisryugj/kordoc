@@ -19,13 +19,14 @@
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
  * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트는 PPTX 처럼 글만).
  * 표: 그룹 도형의 tableProperties fIsTable → 칸 사각형(OfficeArtChildAnchor) 모서리로 격자, 덮는 칸은 병합(PPTX 와 같은 buildTable).
- * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 채우기 그림, 메모, 차트·OLE 개체.
+ * 메모: 슬라이드 꼬리표 "___PPT10" 의 Comment10Container → 결과 memos(붙은 글은 PPTX 옛 메모처럼 슬라이드 제목).
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 채우기 그림, 차트·OLE 개체.
  *
- * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
+ * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.5.19~2.5.29, 2.6.6,
  *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
  */
 
-import type { CellContext, IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
+import type { CellContext, IRBlock, DocumentMetadata, MemoNote, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
@@ -34,6 +35,7 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
+import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, shapeDescription, shapePib } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
@@ -41,7 +43,7 @@ import {
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
   RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
-  RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
+  RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER, RT_COMMENT10, RT_COMMENT10_ATOM,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
   OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR,
   type PptRecord, type RecordBudget,
@@ -361,17 +363,18 @@ function styleProp9Items(ctx: Ctx, rec: PptRecord): Array<AutoNumber | undefined
   return out
 }
 
-/** 꼬리표 그릇(RT_ProgTags)에서 이름이 "___PPT9" 인 꼬리표의 데이터(BinaryTagDataBlob) ([MS-PPT] 2.7.16~2.7.18) */
-function pp9Blob(ctx: Ctx, progTags: PptRecord): PptRecord | undefined {
+/** 꼬리표 그릇(RT_ProgTags)에서 이름이 name("___PPT9"·"___PPT10") 인 꼬리표의 데이터(BinaryTagDataBlob) ([MS-PPT] 2.7.16~2.7.18, 2.5.19~2.5.24) */
+function progBlob(ctx: Ctx, progTags: PptRecord, name: string): PptRecord | undefined {
   for (const tag of children(ctx.stream, progTags, ctx.budget)) {
     if (tag.type !== RT_PROG_BINARY_TAG) continue
     const kids = children(ctx.stream, tag, ctx.budget)
-    const name = kids.find(r => r.type === RT_CSTRING)
-    if (!name || dataOf(ctx.stream, name).toString("utf16le") !== "___PPT9") continue
+    const tagName = kids.find(r => r.type === RT_CSTRING)
+    if (!tagName || dataOf(ctx.stream, tagName).toString("utf16le") !== name) continue
     return kids.find(r => r.type === RT_BINARY_TAG_DATA_BLOB)
   }
   return undefined
 }
+const pp9Blob = (ctx: Ctx, progTags: PptRecord) => progBlob(ctx, progTags, "___PPT9")
 
 /** BinaryTagDataBlob 안에 이어 붙은 레코드들:그릇 표지(recVer 0xF)가 없어도 레코드를 담는다 */
 function recordsIn(ctx: Ctx, rec: PptRecord): PptRecord[] {
@@ -723,6 +726,43 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}), ...(links ? { links } : {}) }
 }
 
+// ─── 메모 ([MS-PPT] 2.5.19~2.5.29) ─────────────────────
+
+/** 슬라이드 메모(댓글):슬라이드 꼬리표 "___PPT10" 의 Comment10Container 마다 하나, 적힌 차례대로.
+ *  붙은 글은 PPTX 옛 메모(p:cm)처럼 슬라이드 제목. 시각(DateTimeStruct = SYSTEMTIME)은 초까지, 글이 없는 메모는 뺀다 */
+function slideComments(ctx: Ctx, slideKids: PptRecord[], title: string): MemoNote[] {
+  const tags = slideKids.find(r => r.type === RT_PROG_TAGS)
+  const blob = tags ? progBlob(ctx, tags, "___PPT10") : undefined
+  if (!blob) return []
+  const out: MemoNote[] = []
+  for (const rec of recordsIn(ctx, blob)) {
+    if (rec.type !== RT_COMMENT10) continue
+    let author: string | undefined, text = "", createdAt: string | undefined
+    for (const k of children(ctx.stream, rec, ctx.budget)) {
+      if (k.type === RT_CSTRING && k.instance <= 1) {
+        const s = ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1)).replace(/\0[\s\S]*$/, "")
+        if (k.instance === 0) author = s.trim() || undefined
+        else text = s.replace(/\r\n?/g, "\n").trim()
+      } else if (k.type === RT_COMMENT10_ATOM && k.end - k.start >= 20) {
+        const [y, mo, , d, h, mi, se] = [0, 2, 4, 6, 8, 10, 12].map(o => ctx.stream.readUInt16LE(k.start + 4 + o))
+        const p2 = (n: number) => String(n).padStart(2, "0")
+        if (y >= 1601 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h < 24 && mi < 60 && se < 60) createdAt = `${y}-${p2(mo)}-${p2(d)}T${p2(h)}:${p2(mi)}:${p2(se)}`
+      }
+    }
+    if (text) out.push({ text, anchor: title, paragraph: title, offset: 0, ...(author ? { author } : {}), ...(createdAt ? { createdAt } : {}) })
+  }
+  return out
+}
+
+/** 슬라이드 제목(제목·가운데 제목 개체 틀)의 평문:문단은 공백으로 잇는다(PPTX 메모의 제목과 같은 꼴) */
+function slideTitle(shapes: Drawn[]): string {
+  for (const s of shapes) {
+    if ("pib" in s || "cells" in s || (s.textType !== TX_TITLE && s.textType !== TX_CENTER_TITLE)) continue
+    return s.text.split("\r").map(l => l.replace(/\u0000/g, "").replace(/[\u0001-\u001f]/g, " ").trim()).filter(Boolean).join(" ")
+  }
+  return ""
+}
+
 // ─── 마스터 ────────────────────────────────────────────
 
 /** 마스터 목록(instance 1): MasterPersistAtom 의 masterId → persist 번호 ([MS-PPT] 2.4.14.1·2.4.14.2) */
@@ -840,6 +880,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const blocks: IRBlock[] = []
   // 문서 표 칸 예산(PPTX 와 같은 newTableCellBudget):격자가 칸 수보다 터무니없이 크면 칸 글을 문단으로
   const tableBudget = newTableCellBudget()
+  const memos: MemoNote[] = []
+  const memoBudgetLeft = memoBudget()
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
   const readSlides = new Map<number, number>()
   for (let i = 0; i < slides.length; i++) {
@@ -870,6 +912,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
       if (entry.outline.some(o => o.text.trim())) warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 개체 틀 글만 냈습니다` })
     }
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
+    const first = blocks.length
     for (const s of shapes) {
       if ("pib" in s) {
         const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
@@ -881,6 +924,15 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (body) {
       const text = notesBody(body)
       blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(text) ? `발표자 노트:\n\n${text}` : `발표자 노트: ${text}`, quote: true, preserveWhitespace: true, pageNumber: page })
+    }
+    // 슬라이드 메모 — 본문에 섞지 않고 결과 memos 로(PPTX 와 같다). 블록 순번은 이 슬라이드 블록 안에서, 못 찾으면 슬라이드 첫 블록
+    const found = slideComments(ctx, kids, slideTitle(shapes))
+    if (found.length) {
+      for (const m of locateMemoBlocks(blocks.slice(first), found, warnings, memoBudgetLeft)) {
+        if (m.blockIndex !== undefined) m.blockIndex += first
+        else if (blocks.length > first) m.blockIndex = first
+        memos.push(m)
+      }
     }
   }
   if (ctx.budget.exhausted) warnings.push({ code: "PARTIAL_PARSE", message: `PPT 레코드 수 상한에 걸려 뒤쪽 글을 읽지 않았습니다` })
@@ -903,5 +955,6 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     outline: outline.length > 0 ? outline : undefined,
     warnings: warnings.length > 0 ? warnings : undefined,
     images: pictures.images.length > 0 ? pictures.images : undefined,
+    ...(memos.length ? { memos } : {}),
   }
 }

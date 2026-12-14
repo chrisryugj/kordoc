@@ -87,6 +87,8 @@ interface Slide {
   outline?: [number, string, Buffer?, Buffer[]?][]
   notes?: string
   hidden?: boolean
+  /** 슬라이드 꼬리표 그릇(SlideProgTagsContainer)에 담을 레코드 */
+  tags?: Buffer
 }
 
 interface Built { doc: Buffer; user: Buffer; pictures?: Buffer }
@@ -142,7 +144,7 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const slideRec = (s: Slide, i: number) => {
     const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
-    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), drawing(s.shapes)])
+    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), drawing(s.shapes), ...(s.tags ? [s.tags] : [])])
   }
   const notesRec = (i: number) => box(0x03f0, [
     rec(0x03f1, u32(slideIds[i], 0), 1),
@@ -750,5 +752,47 @@ describe("PPT 표", () => {
     assert.deepEqual(off.blocks.map(b => [b.type, b.text]), [["paragraph", "왼"], ["paragraph", "오른"]])
     const noAnchor = await md([{ shapes: [tableGroup([shape({ text: [OTHER, "글"] })])] }])
     assert.deepEqual(noAnchor.blocks.map(b => [b.type, b.text]), [["paragraph", "글"]])
+  })
+})
+
+/** 슬라이드 꼬리표 "___PPT10" 안의 메모들 ([MS-PPT] 2.5.24~2.5.29) */
+const pp10Tags = (records: Buffer[]) => box(0x1388, [box(0x138a, [rec(0x0fba, Buffer.from("___PPT10", "utf16le")), rec(0x138b, Buffer.concat(records))])])
+function comment(c: { author?: string; text?: string; initials?: string; time?: number[] }): Buffer {
+  const atom = Buffer.alloc(28)
+  atom.writeInt32LE(1, 0)
+  ;(c.time ?? [2026, 12, 1, 14, 10, 20, 30, 123]).forEach((v, i) => atom.writeUInt16LE(v, 4 + i * 2))
+  return box(0x2ee0, [
+    ...(c.author !== undefined ? [rec(0x0fba, Buffer.from(c.author, "utf16le"), 0, 0)] : []),
+    ...(c.text !== undefined ? [rec(0x0fba, Buffer.from(c.text, "utf16le"), 0, 1)] : []),
+    ...(c.initials !== undefined ? [rec(0x0fba, Buffer.from(c.initials, "utf16le"), 0, 2)] : []),
+    rec(0x2ee1, atom),
+  ])
+}
+
+describe("PPT 메모", () => {
+  it("슬라이드 메모 → memos (작성자·시각·붙은 제목), memos 옵션이면 끝 절", async () => {
+    const slides: Slide[] = [
+      { shapes: [shape({ ph: PT_TITLE, text: [TITLE, "첫 장\r제목"] }), shape({ text: [OTHER, "본문"] })],
+        tags: pp10Tags([comment({ author: "가상 검토자", text: "표지 확인\r두 줄째", initials: "가검" }), comment({ author: "Reviewer", text: "  ", time: [2026, 12, 1, 14, 11, 0, 5, 0] })]) },
+      { shapes: [shape({ text: [OTHER, "둘째 장"] })],
+        tags: pp10Tags([comment({ text: "작성자 없는 메모", time: [0, 13, 0, 0, 0, 0, 0, 0] })]) },
+    ]
+    const r = await parse(pptFile(buildStream(slides)), { memos: true })
+    assert.ok(r.success)
+    assert.deepEqual(r.memos, [
+      { text: "표지 확인\n두 줄째", anchor: "첫 장 제목", paragraph: "첫 장 제목", offset: 0, author: "가상 검토자", createdAt: "2026-12-14T10:20:30", blockIndex: 0 },
+      { text: "작성자 없는 메모", anchor: "", paragraph: "", offset: 0, blockIndex: 2 },
+    ])
+    assert.match(r.markdown, /\*\*메모\*\*\n\n1\. \(가상 검토자, 2026-12-14 10:20\) 「첫 장 제목」 — 표지 확인 \/ 두 줄째\n2\. 「」 — 작성자 없는 메모\n$/)
+    const plain = await parse(pptFile(buildStream(slides)))
+    assert.ok(plain.success)
+    assert.equal(plain.memos?.length, 2)
+    assert.doesNotMatch(plain.markdown, /메모/)
+  })
+
+  it("___PPT10 이 아닌 꼬리표의 메모 꼴 레코드는 읽지 않는다", async () => {
+    const r = await parse(pptFile(buildStream([{ shapes: [shape({ text: [OTHER, "본문"] })], tags: pp9Tags([comment({ text: "아님" })]) }])), { memos: true })
+    assert.ok(r.success)
+    assert.equal(r.memos, undefined)
   })
 })

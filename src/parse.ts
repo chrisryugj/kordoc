@@ -472,13 +472,15 @@ export async function parsePpt(buffer: ArrayBuffer, options?: ParseOptions): Pro
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "ppt", error: optionError }
   try {
-    const { markdown, blocks, metadata, outline, warnings, images } = await parsePptDocument(buffer, options)
+    const { markdown, blocks, metadata, outline, warnings, images, memos } = await parsePptDocument(buffer, options)
     // 그림 후처리(QR·빈 그림·형식 바꾸기)는 PPTX 와 같다
     const budget = newPixelBudget()
     const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
-    return { success: true, fileType: "ppt", markdown: webp.markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount }
+    // 슬라이드 메모는 memos 옵션일 때만 끝 절로 (PPTX 와 같다)
+    const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
+    return { success: true, fileType: "ppt", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
   } catch (err) {
     return { success: false, fileType: "ppt", error: sanitizeError(err), code: classifyError(err) }
   }

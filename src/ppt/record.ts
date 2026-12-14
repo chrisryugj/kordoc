@@ -45,6 +45,8 @@ export const RT_PROG_TAGS = 0x1388
 export const RT_PROG_BINARY_TAG = 0x138a
 export const RT_BINARY_TAG_DATA_BLOB = 0x138b
 export const RT_PERSIST_DIRECTORY_ATOM = 0x1772
+export const RT_COMMENT10 = 0x2ee0
+export const RT_COMMENT10_ATOM = 0x2ee1
 export const RT_CRYPT_SESSION10_CONTAINER = 0x2f14
 
 // 그림 레코드 ([MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40, [MS-PPT] 2.7.3·2.9.76)
