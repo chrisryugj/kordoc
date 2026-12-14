@@ -38,7 +38,7 @@ import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
-import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
+import { autoNumCounter, notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
 import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
@@ -766,7 +766,7 @@ function tableCell(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): TableCe
 }
 
 /** 칸 사각형 → 표 블록:칸 모서리의 x·y 를 모아 격자를 짓고, 여러 격자 칸을 덮는 사각형은 병합 칸(colSpan·rowSpan).
- *  칸 글은 문단을 줄바꿈으로 잇는다(PPTX 표 칸과 같다) */
+ *  칸 글은 문단을 줄바꿈으로 잇고, 칸에는 목록이 없으니 자동 번호는 글 앞에 적는다(PPTX 표 칸과 같다. 종전엔 번호가 빠졌다) */
 function tableBlocks(cells: TableCell[], page: number, slideNumber: string, keepEmptyCols?: boolean, budget?: TableCellBudget): IRBlock[] {
   const xs = [...new Set(cells.flatMap(c => [c.left, c.right]))].sort((a, b) => a - b)
   const ys = [...new Set(cells.flatMap(c => [c.top, c.bottom]))].sort((a, b) => a - b)
@@ -774,7 +774,9 @@ function tableBlocks(cells: TableCell[], page: number, slideNumber: string, keep
   const rows: CellContext[][] = ys.slice(1).map(() => [])
   for (const c of [...cells].sort((a, b) => a.top - b.top || a.left - b.left)) {
     const r = row.get(c.top)!, colAddr = col.get(c.left)!
-    const text = c.text ? paragraphs(c.text.text, c.text.styles, slideNumber, c.text.links).map(p => p.text).join("\n") : ""
+    const count = autoNumCounter()
+    const text = c.text ? paragraphs(c.text.text, c.text.styles, slideNumber, c.text.links)
+      .map(p => [count(p, p.autoNum && p.bullet === "unordered" ? "ordered" : p.bullet), p.text].filter(Boolean).join(" ")).join("\n") : ""
     rows[r].push({ text, colSpan: col.get(c.right)! - colAddr, rowSpan: row.get(c.bottom)! - r, colAddr, rowAddr: r })
   }
   const refused = budget?.refused ?? 0

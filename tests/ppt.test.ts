@@ -841,6 +841,12 @@ describe("PPT 링크·표·메모 검토", () => {
     assert.deepEqual(cellsOf(r), [[[["왼", 1, 1], ["오른", 1, 1]]]])
   })
 
+  it("표 칸의 자동 번호 문단은 번호를 글 앞에(PPTX 표 칸과 같다)", async () => {
+    const text = "준비물\r시약\r장갑"
+    const numbered = shape({ anchor: [0, 0, 10, 10], text: [OTHER, text], style: styleOf(text, [[0, false], [0, true], [0, true]]), prop9: prop9([prop9Item([ANM_ALPHA_LC_PAREN_R, 1])]) })
+    assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup([numbered, cell([10, 0, 20, 10], "옆")])] }])), [[[["준비물\na) 시약\nb) 장갑", 1, 1], ["옆", 1, 1]]]])
+  })
+
   it("슬라이드 그림을 못 읽어 슬라이드 목록 글만 낼 때도 링크를 낸다", async () => {
     const r = await md([{ shapes: [], noDrawing: true, outline: [[BODY, "참고 사이트", undefined, [interactive(1), textRange(3, 6)]]] }], undefined, { hyperlinks })
     assert.ok(r.markdown.includes("참고 [사이트](https://a.example/)"), r.markdown)
