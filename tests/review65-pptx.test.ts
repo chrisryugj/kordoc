@@ -76,3 +76,34 @@ describe("PPTX 읽지 못한 슬라이드", () => {
     assert.equal(r.warnings, undefined)
   })
 })
+
+describe("PPTX 글머리 상속 조회", () => {
+  const layoutRel = `<Relationship Id="l" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`
+  const ph = (attrs: string, rest = "") => `<p:sp><p:nvSpPr><p:nvPr><p:ph ${attrs}/></p:nvPr></p:nvSpPr>${rest}</p:sp>`
+  const layout = (shapes: string) => ({ "ppt/slideLayouts/slideLayout1.xml": `<p:sldLayout ${NS}><p:cSld><p:spTree>${shapes}</p:spTree></p:cSld></p:sldLayout>` })
+  const body = (text: string, lvl = 0) => `<p:txBody>${`<a:p><a:pPr lvl="${lvl}"/><a:r><a:t>${text}</a:t></a:r></a:p>`}</p:txBody>`
+
+  it("레이아웃 개체 틀은 idx 먼저, 다음 형식, 같은 것이 여럿이면 앞의 것", async () => {
+    const list = (bu: string) => `<p:txBody><a:lstStyle><a:lvl1pPr>${bu}</a:lvl1pPr></a:lstStyle></p:txBody>`
+    const parts = layout(ph('type="body" idx="1"', list("<a:buNone/>")) + ph('type="body" idx="2"', list(num("alphaUcPeriod"))) + ph('type="pic" idx="2"', list("<a:buNone/>")))
+    const md = await markdown(await pptx(slide(ph('type="body" idx="2"', body("번째")) + ph('type="body" idx="9"', body("형식으로"))), layoutRel, parts))
+    assert.equal(md, "A. 번째\n\n형식으로")
+  })
+
+  it("개체 틀 도형이 많아도 레이아웃 개체 틀 수에 끌려가지 않는다: 2만 × 2만이 2만 × 10 의 네 배 아래", async () => {
+    const file = (n: number, m: number) => pptx(slide(ph('idx="z"', body("가")).repeat(n)), layoutRel, layout(ph('type="q"').repeat(m)))
+    const small = await file(20_000, 10), large = await file(20_000, 20_000)
+    const time = async (f: ArrayBuffer) => { const t = performance.now(); assert.ok((await parse(f)).success); return performance.now() - t }
+    await time(small) // 데우기
+    const a = await time(small), b = await time(large)
+    assert.ok(b < a * 4 + 300, `레이아웃 10개 ${a.toFixed(0)}ms, 2만 개 ${b.toFixed(0)}ms`)
+  })
+
+  it("수준(lvl)을 문단마다 다르게 적어도 번호 세기가 제곱으로 늘지 않는다: 수준은 8 까지", async () => {
+    const paras = Array.from({ length: 50_000 }, (_, i) => para("가", num(), i)).join("")
+    const t = performance.now()
+    assert.ok((await parse(await pptx(slide(shape(2, paras))))).success)
+    const ms = performance.now() - t
+    assert.ok(ms < 3000, `${ms.toFixed(0)}ms`)
+  })
+})

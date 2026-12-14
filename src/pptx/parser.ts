@@ -299,7 +299,8 @@ function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
     if (!text) continue
     const pPr = findChildByLocalName(p, "pPr")
     const prop = bulletProp(pPr)
-    const lvl = Math.max(0, parseInt(pPr ? getAttr(pPr, "lvl") ?? "0" : "0", 10) || 0)
+    // 수준은 0~8(ST_TextIndentLevelType): 문단마다 다른 큰 수를 적은 파일이 번호 세기를 제곱으로 늘리지 않게 자른다
+    const lvl = Math.min(8, Math.max(0, parseInt(pPr ? getAttr(pPr, "lvl") ?? "0" : "0", 10) || 0))
     out.push({ text, lvl, bullet: prop?.bullet, ...(prop?.autoNum ? { autoNum: prop.autoNum } : {}) })
   }
   return out
@@ -518,9 +519,12 @@ interface Box { x0: number; y0: number; x1: number; y1: number }
 /** 개체 틀 하나: 형식(type, 없으면 "obj")·번호(idx)·상자·글 상자의 a:lstStyle 글머리 */
 interface PlaceholderEntry { type: string; idx: string | null; box: Box | null; bullets: LevelBullets | null }
 /** 슬라이드가 쓰는 레이아웃·마스터의 개체 틀, 마스터 본문 글 양식(p:txStyles/p:bodyStyle)의 글머리 */
-interface InheritedPlaceholders { layout: PlaceholderEntry[]; master: PlaceholderEntry[]; bodyStyle: LevelBullets | null }
+interface InheritedPlaceholders { layout: PlaceholderIndex; master: PlaceholderIndex; bodyStyle: LevelBullets | null }
+/** 개체 틀을 번호(idx)·형식으로 찾는 표. 같은 것이 여럿이면 앞의 것. 도형마다 목록을 앞에서부터 훑으면 도형 8만 × 레이아웃 개체 틀 8만인
+ *  52KB 파일이 22초였다 */
+interface PlaceholderIndex { byIdx: Map<string, PlaceholderEntry>; byType: Map<string, PlaceholderEntry> }
 /** 레이아웃·마스터 파트 하나를 읽은 것 (문서 하나에서 파트마다 한 번) */
-interface LayoutPart { entries: PlaceholderEntry[]; rels: Map<string, Rel>; bodyStyle: LevelBullets | null }
+interface LayoutPart { entries: PlaceholderIndex; rels: Map<string, Rel>; bodyStyle: LevelBullets | null }
 
 /** 이웃한 두 상자가 이만큼(작은 쪽 길이에 대한 비율)까지 겹쳐도 갈라진 것으로 본다 — 글상자 안쪽 여백끼리 닿는 정도 */
 const CUT_OVERLAP = 0.25
@@ -551,12 +555,15 @@ function placeholderOf(el: Element): { type: string; idx: string | null } | null
   return ph ? { type: getAttr(ph, "type") ?? "obj", idx: getAttr(ph, "idx") } : null
 }
 
-function placeholderEntries(root: Element): PlaceholderEntry[] {
+function placeholderEntries(root: Element | null): PlaceholderIndex {
   const tree = findPath(root, "cSld", "spTree")
-  const out: PlaceholderEntry[] = []
+  const out: PlaceholderIndex = { byIdx: new Map(), byType: new Map() }
   for (const el of tree ? elementChildren(tree) : []) {
     const ph = placeholderOf(el)
-    if (ph) out.push({ ...ph, box: ownBox(el), bullets: levelBullets(findPath(el, "txBody", "lstStyle")) })
+    if (!ph) continue
+    const entry = { ...ph, box: ownBox(el), bullets: levelBullets(findPath(el, "txBody", "lstStyle")) }
+    if (ph.idx !== null && !out.byIdx.has(ph.idx)) out.byIdx.set(ph.idx, entry)
+    if (!out.byType.has(ph.type)) out.byType.set(ph.type, entry)
   }
   return out
 }
@@ -572,7 +579,7 @@ async function inheritedPlaceholders(
       const file = xmlPart(zip, part, warnings)
       const root = file ? parseXml(await readZipEntry(file, "text"), warnings, part).documentElement : null
       hit = {
-        entries: root ? placeholderEntries(root) : [],
+        entries: placeholderEntries(root),
         rels: file ? (await readRels(zip, part, warnings)).rels : new Map(),
         bodyStyle: root ? levelBullets(findPath(root, "txStyles", "bodyStyle")) : null,
       }
@@ -583,7 +590,7 @@ async function inheritedPlaceholders(
   const relOf = (m: Map<string, Rel>, type: string) => [...m.values()].find(r => r.type.endsWith(type))?.target
   const layout = await load(relOf(rels, "/slideLayout"))
   const master = layout ? await load(relOf(layout.rels, "/slideMaster")) : undefined
-  return { layout: layout?.entries ?? [], master: master?.entries ?? [], bodyStyle: master?.bodyStyle ?? null }
+  return { layout: layout?.entries ?? placeholderEntries(null), master: master?.entries ?? placeholderEntries(null), bodyStyle: master?.bodyStyle ?? null }
 }
 
 /** 마스터의 개체 틀은 제목·본문·날짜·바닥글·쪽 번호 다섯뿐 — 나머지 형식은 본문 자리를 따른다 */
@@ -611,10 +618,8 @@ function shapeBox(el: Element, inherited: InheritedPlaceholders): Box | null {
 
 /** 개체 틀이 물려받는 레이아웃 개체 틀(idx 먼저, 다음 형식)과 마스터 개체 틀(형식) */
 function inheritedEntries(ph: { type: string; idx: string | null }, inherited: InheritedPlaceholders): { layout?: PlaceholderEntry; master?: PlaceholderEntry } {
-  const layout = (ph.idx !== null ? inherited.layout.find(e => e.idx === ph.idx) : undefined)
-    ?? inherited.layout.find(e => e.type === ph.type)
-  const type = masterPlaceholderType(layout?.type ?? ph.type)
-  return { layout, master: inherited.master.find(e => e.type === type) }
+  const layout = (ph.idx !== null ? inherited.layout.byIdx.get(ph.idx) : undefined) ?? inherited.layout.byType.get(ph.type)
+  return { layout, master: inherited.master.byType.get(masterPlaceholderType(layout?.type ?? ph.type)) }
 }
 
 /**
