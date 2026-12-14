@@ -63,3 +63,20 @@ test("XLSX 수식 결과 글·수식 글의 $ 와 <sub> 는 공유 문자열처�
     + `<row r="3"><c r="A3"><f>SUM($B$1:$B$2)</f></c>${inlineCell("B3", "끝")}</row>`
   assert.deepEqual(await cells(rows), [["\\$10 ~ \\$20", "\\$10 ~ \\$20"], ["H\\<sub>2\\</sub>O", "H\\<sub>2\\</sub>O"], ["=SUM(\\$B\\$1:\\$B\\$2)", "끝"]])
 })
+
+test("XLSX 글의 _x000D_ 이스케이프를 줄바꿈으로 푼다(공유·인라인·수식 결과·메모), 원문 글자 _x000D_ 는 글자로", async () => {
+  const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+  const address = "주소_x000D_\n광진구_x000D_\n자양로"
+  const rows = `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2">${inlineCell("A2", address)}<c r="B2" t="str"><f>A1</f><v>${address}</v></c></row>`
+  for (const note of ["", "<!-- DOM 길 -->"]) {
+    const sharedStrings = `<?xml version="1.0"?><sst ${ns}>${note}<si><t xml:space="preserve">${address}</t></si><si><t>원문 _x005F_x000D_ 글자 part_x12</t></si></sst>`
+    const r = await parse(await makeXlsx([{ name: "S", rows }], { sharedStrings, files: {
+      "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>`,
+      "xl/comments1.xml": `<comments ${ns}><authors><author>담당</author></authors><commentList><comment ref="A1" authorId="0"><text><t>첫 줄_x000D_\n둘째 줄</t></text></comment></commentList></comments>`,
+    } }))
+    assert.ok(r.success)
+    assert.deepEqual(r.blocks.find(b => b.type === "table")!.table!.cells.map(row => row.map(c => c.text)),
+      [["주소\n광진구\n자양로", "원문 _x000D_ 글자 part_x12"], ["주소\n광진구\n자양로", "주소\n광진구\n자양로"]])
+    assert.equal(r.memos?.[0]?.text, "첫 줄\n둘째 줄")
+  }
+})

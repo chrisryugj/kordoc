@@ -19,6 +19,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { sheetChartBlocks, sheetPartReads, sheetShapeTexts } from "./sheet-charts.js"
 import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks } from "./sheet-links.js"
+import { decodeXstring } from "./xstring.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 
 // ─── 상수 ────────────────────────────────────────────
@@ -80,9 +81,9 @@ function getTextContent(el: Element): string {
   return el.textContent?.trim() ?? ""
 }
 
-/** 칸 글 → IR 글: 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122) */
+/** 칸 글 → IR 글: 엑셀 이스케이프(_x000D_)를 풀고, 리터럴 $ 는 \$, "<sub>" 는 \<sub> (#122) */
 function cellText(raw: string): string {
-  return escapeLiteralTags(escapeLiteralDollar(raw))
+  return escapeLiteralTags(escapeLiteralDollar(decodeXstring(raw)))
 }
 
 function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document {
