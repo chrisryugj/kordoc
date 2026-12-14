@@ -612,9 +612,11 @@ function parseWorksheet(
         }
 
         // 계산한 적 없는 수식만 수식으로 보인다. t="str" 의 빈 값은 =IF(B3="","",…) 가 낸 빈칸이다(종전엔 빈칸 자리에 수식 글이 나갔다).
+        // t 없는 <v></v> 는 값을 저장하지 않는 프로그램이 쓴 꼴이라 수식, t="str" 이어도 <v> 가 아예 없으면 결과가 없어 수식이다.
         // 공유 수식은 둘째 칸부터 <f/> 에 글이 없다("=" 하나만 나갔다)
-        const formula = !value && type !== "str" && fElements.length > 0 ? getTextContent(fElements[0]) : ""
-        if (formula) value = `=${cellText(formula)}`
+        const computedEmpty = type === "str" && vElements.length > 0
+        const formula = !value && !computedEmpty && fElements.length > 0 ? getTextContent(fElements[0]) : ""
+        if (formula.trim()) value = `=${cellText(formula)}`
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
         let row = rows.get(pos.row)
