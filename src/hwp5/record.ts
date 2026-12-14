@@ -139,7 +139,8 @@ export function readRecords(data: Buffer, info?: { truncated?: boolean; cut?: bo
     records.push({ tagId, level, size, data: data.subarray(offset, offset + size) })
     offset += size
   }
-  if (info && !info.truncated && offset < data.length) info.cut = true // 머리 4바이트가 안 되는 나머지
+  // 머리 4바이트가 안 되는 나머지. 0 뿐이면 잘린 것이 아니다: 압축하지 않은 배포용 구역은 AES 블록에 맞춘 0 채움이 남는다
+  if (info && !info.truncated && data.subarray(offset).some(b => b !== 0)) info.cut = true
 
   return records
 }

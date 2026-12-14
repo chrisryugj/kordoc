@@ -87,3 +87,11 @@ test("비압축 구역이 레코드 중간에서 잘리면 알린다", async () 
   assert.match(lossOf(r).join(), /섹션 1: 레코드가 중간에 잘려/)
   assert.deepEqual(lossOf(await parse(pack([body])) as never), [])
 })
+
+test("압축하지 않은 배포용 구역: 복호문 끝 0 채움(AES 블록)은 잘린 레코드로 보지 않는다", async () => {
+  for (const compressed of [true, false]) for (const t of ["가", "가나", "가나다", "가나다라"]) {
+    const r = await parse(distribution([viewText(para([t]))], compressed))
+    assert.ok(r.success && r.markdown === t)
+    assert.deepEqual(lossOf(r), [], `${t} compressed=${compressed}`)
+  }
+})
