@@ -731,7 +731,8 @@ class OdtReader {
         continue
       }
 
-      const head = elementChildren(el)[0]
+      // 화면 번호를 적은 text:number 와 쪽 나눔 표시는 항목의 글이 아니다: 그 뒤에 목록만 있으면 역시 껍데기
+      const head = elementChildren(el).find(c => c.namespaceURI !== TEXT || (c.localName !== "number" && c.localName !== "soft-page-break"))
       if (!head) continue // 빈 항목은 LibreOffice 도 세지 않는다
       const shell = head.namespaceURI === TEXT && head.localName === "list"
       if (shell) {

@@ -67,3 +67,12 @@ test("ODT: 번호 매긴 제목은 번호째 제목으로 낸다", async () => {
     list("장절", MORE, li(h(1, "사업 개요"), sub(li(h(2, "추진 배경"))))),
   ].join("")), ["# 제1장 총칙", "## 1.1 목적", "## 1.2 정의", "- 제1장 제1조 용어", "본문", "# 제2장 사업 개요", "## 2.1 추진 배경"])
 })
+
+test("ODT: 글 없는 상위 항목에 번호 글(text:number)·쪽 나눔 표시가 있어도 세지 않는다", async () => {
+  for (const mark of ["<text:number>1.</text:number>", "<text:soft-page-break/>"]) {
+    assert.deepEqual(await markdown([
+      list("공문", "", li(p("추진 배경"), sub(li(p("법적 근거"))))),
+      list("공문", MORE, li(mark, sub(li(p("관련 조례")))), li(mark, p("추진 계획"))),
+    ].join("")), ["1. 추진 배경", "- 가. 법적 근거", "- 나. 관련 조례", "2. 추진 계획"])
+  }
+})
