@@ -637,13 +637,13 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let styleRec: PptRecord | undefined
   let prop9: PptRecord | undefined
   let fromOutline = false
-  let wordArt: string | undefined
+  let fopt: PptRecord | undefined
   let metas: PptRecord[] = []
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
     } else if (rec.type === OFFICE_ART_FOPT) {
-      wordArt ??= shapeTextProp(ctx.stream, rec, PROP_GTEXT)
+      fopt ??= rec
     } else if (rec.type === OFFICE_ART_CLIENT_DATA) {
       const kids = children(ctx.stream, rec, ctx.budget)
       const ph = kids.find(r => r.type === RT_PLACEHOLDER_ATOM)
@@ -676,8 +676,10 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
     }
   }
   if (placement !== undefined && SKIP_PLACEHOLDERS.has(placement)) return null
-  if (!text?.trim() && wordArt?.trim()) {
-    spendText(ctx.text, wordArt.length)
+  // 쓸 때만 풀고, 공백뿐이어도 센다: 도형마다 먼저 풀면 글상자 글 뒤에 둔 큰 워드아트 글이 본문 글자 예산 밖에서 장마다 풀렸다
+  const wordArt = fopt && !text?.trim() ? shapeTextProp(ctx.stream, fopt, PROP_GTEXT) : undefined
+  if (wordArt) spendText(ctx.text, wordArt.length)
+  if (wordArt?.trim()) {
     // 워드아트에는 글머리가 없다: 마스터 양식에서 물려받지 않게 문단마다 꺼 둔다
     text = wordArt.replace(/\r?\n/g, "\r")
     return { textType: -1, placement, text, styles: text.split("\r").map(() => ({ lvl: 0, bullet: false })) }

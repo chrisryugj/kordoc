@@ -94,6 +94,16 @@ describe("PPT 되풀이 예산", () => {
     }
   })
 
+  it("워드아트 글은 쓸 때만 풀고, 공백뿐이어도 본문 글자 수 상한에 센다", async () => {
+    const blank = fopt([0x00c0, utf16(" ".repeat(1_000_000) + "\0")])
+    const r = await parse(overlapped(20, drawing([shape({ fopt: blank })])))
+    assert.ok(!r.success)
+    assert.match(r.error, /본문 글자 수 크기 초과/)
+    const unused = await parse(overlapped(20, drawing([shape({ fopt: blank, box: text(OTHER, "글") })])))
+    assert.ok(unused.success)
+    assert.equal(unused.blocks.length, 20)
+  })
+
   it("풀어도 거의 나오지 않는 메타파일은 압축 글 크기를 센다(문서 하나 16MB): 한 레코드를 가리키는 항목이 많아도 거기서 멈춘다", async () => {
     // 압축 글 자리 1MB, 풀면 1바이트
     const body = cat(deflateSync(Buffer.from("A")), Buffer.alloc(1024 * 1024))
