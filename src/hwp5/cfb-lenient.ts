@@ -39,8 +39,8 @@ interface DirEntry {
 // ── CFB 컨테이너 ──
 
 export interface LenientCfbContainer {
-  /** 이름 기반 스트림 탐색 */
-  findStream(path: string): Buffer | null
+  /** 이름 기반 스트림 탐색. 디렉터리에 적힌 크기가 100MB 와 maxSize 를 다 넘으면 던진다 */
+  findStream(path: string, maxSize?: number): Buffer | null
   /** 디렉토리 엔트리 목록 */
   entries(): DirEntry[]
 }
@@ -131,9 +131,9 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
 
   // ── 체인 리더 (순환 방지) ──
 
-  function readChain(startSector: number, maxBytes: number): Buffer {
+  function readChain(startSector: number, maxBytes: number, limit = 0): Buffer {
     if (startSector === END_OF_CHAIN || startSector === FREE_SECT) return Buffer.alloc(0)
-    if (maxBytes > MAX_STREAM_SIZE) throw new Error("스트림이 너무 큽니다")
+    if (maxBytes > Math.max(limit, MAX_STREAM_SIZE)) throw new Error("스트림이 너무 큽니다")
 
     const chunks: Buffer[] = []
     let current = startSector
@@ -250,14 +250,14 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
 
   // ── 스트림 읽기 (일반/미니 자동 분기) ──
 
-  function readStreamData(entry: DirEntry): Buffer {
+  function readStreamData(entry: DirEntry, maxSize?: number): Buffer {
     if (entry.size === 0) return Buffer.alloc(0)
     if (entry.size < miniStreamCutoff) {
       const miniResult = readMiniStream(entry.startSector, entry.size)
       // 미니스트림이 비어있으면 일반 체인으로 폴백 (lenient)
       if (miniResult.length > 0) return miniResult
     }
-    return readChain(entry.startSector, entry.size)
+    return readChain(entry.startSector, entry.size, maxSize)
   }
 
   // ── 경로 기반 탐색 ──
@@ -301,12 +301,12 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // ── 공개 API ──
 
   return {
-    findStream(path: string): Buffer | null {
+    findStream(path: string, maxSize?: number): Buffer | null {
       // \005 prefix 처리 (SummaryInformation)
       const normalized = path.replace(/^\//, "")
       const entry = findEntryByPath(normalized)
       if (!entry || entry.type !== 2) return null
-      const stream = readStreamData(entry)
+      const stream = readStreamData(entry, maxSize)
       return stream.length > 0 ? stream : null
     },
 

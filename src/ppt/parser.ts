@@ -695,14 +695,19 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   } catch (err) {
     throw new KordocError(`PPT 컨테이너(OLE2)를 복구할 수 없습니다: ${err instanceof Error ? err.message : String(err)}`)
   }
-  const stream = cfb.findStream("PowerPoint Document")
+  // 스트림은 파일 크기까지 받는다:기본 상한(100MB)만 쓰면 사진이 많은 .ppt 는 Pictures 하나 때문에 글까지 실패했다(images: false 여도).
+  // 디렉터리에 적힌 크기가 그보다도 크면(손상) 없는 스트림으로 친다
+  const streamOf = (name: string): Buffer | null => {
+    try { return cfb.findStream(name, buffer.byteLength) } catch { return null }
+  }
+  const stream = streamOf("PowerPoint Document")
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
   const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
-  let start = currentEditOffset(cfb.findStream("Current User"))
+  let start = currentEditOffset(streamOf("Current User"))
   if (start === undefined || !readEdit(stream, start)) {
     const found = lastUserEdit(ctx)
     if (found !== undefined && found !== start) warnings.push({ code: "PARTIAL_PARSE", message: "PPT Current User 스트림이 가리키는 편집 기록이 없어 본문 스트림의 마지막 편집 기록으로 읽었습니다" })
@@ -728,7 +733,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const docStyles = environment ? textStyles(ctx, environment) : undefined
   const masterCache = new Map<number, TextStyles | undefined>()
   // 그림: QR(qrCodes)은 images:false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, PPTX 와 같음)
-  const pictures = pictureStore(stream, doc, cfb.findStream("Pictures"), ctx.budget, options?.images !== false || options?.qrCodes === true)
+  const pictures = pictureStore(stream, doc, streamOf("Pictures"), ctx.budget, options?.images !== false || options?.qrCodes === true)
 
   // 4~5. 슬라이드마다 도형 글 + 노트
   const blocks: IRBlock[] = []
@@ -778,7 +783,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
 
   // 메타데이터:OLE2 SummaryInformation (HWP5 와 같은 속성 집합). 슬라이드는 실제 표시 쪽이라 pageMode "layout"
   const metadata: DocumentMetadata = { pageCount: slides.length, pageMode: "layout" }
-  const summary = cfb.findStream("\x05SummaryInformation")
+  const summary = streamOf("\x05SummaryInformation")
   if (summary) summaryInfoMetadata(summary, metadata)
 
   const outline = blocks
