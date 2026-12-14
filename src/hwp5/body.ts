@@ -41,6 +41,8 @@ export { hasRealStrike, hasRealUnderline } from "./body-style.js"
 const TAG_FORM_OBJECT = 0x5b
 /** 글맵시 개체 요소 레코드 (HWPTAG_BEGIN + 74) */
 const TAG_SHAPE_COMPONENT_TEXTART = 0x5a
+/** 주석·자동 번호 모양(표 134) 0x81: 사용자 지정 문자 반복 */
+const NOTE_USER_CHAR = 0x81
 
 // ─── 본문 파싱 (문단 리스트 + 컨트롤 디스패치) ───────
 
@@ -180,14 +182,17 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     }
     if (!ctrl) return null
     ctrl.resolved = true
-    // 변경 추적으로 지운 표·그리기 개체 — HWPX 의 DELETABLE_OBJECT_TAGS 처럼 최종본에서 뺀다. 지운 그림의 BinData 는 스윕에서도 뺀다
-    if (deleted && ctrl.afterBlocks && (ctrl.id === CTRL_TBL || ctrl.id === CTRL_GSO)) {
-      const ids = (ctx.doc.deletedImageIds ??= new Set())
-      const pics: IRBlock[] = []
-      collectImageBlocks(ctrl.afterBlocks, pics)
-      for (const pic of pics) { const sid = parseInt(pic.text ?? "", 10); if (!isNaN(sid)) ids.add(sid) }
-      ctrl.afterBlocks = undefined
-      state.deletedText = true
+    // 변경 추적으로 지운 컨트롤(표·그리기 개체·각주·수식·글자 겹침·덧말·머리말 …) — HWPX 처럼 최종본에서 뺀다. 종전엔 표와 그리기 개체만
+    // 빼서 지운 각주 글과 머리말이 남았다. 지운 그림의 BinData 는 스윕에서도 뺀다
+    if (deleted) {
+      if (ctrl.afterBlocks) {
+        const ids = (ctx.doc.deletedImageIds ??= new Set())
+        const pics: IRBlock[] = []
+        collectImageBlocks(ctrl.afterBlocks, pics)
+        for (const pic of pics) { const sid = parseInt(pic.text ?? "", 10); if (!isNaN(sid)) ids.add(sid) }
+      }
+      if (ctrl.afterBlocks || ctrl.inlineText || ctrl.footnote || ctrl.running) state.deletedText = true
+      ctrl.afterBlocks = ctrl.inlineText = ctrl.footnote = ctrl.noteBlocks = ctrl.noteHasTable = ctrl.running = undefined
       return null
     }
     if (ctrl.inlineText) inlined = true
@@ -196,6 +201,9 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   for (const data of textRecords) {
     appendParaText(state, data, resolver)
   }
+  for (const ctrl of ctrls) if (ctrl.running) addRunningText(ctrl, ctx)
+  // 문단 안에서 끝나지 않은 메모는 문단 끝까지 붙은 글로 (HWPX 와 같다, #180). 종전엔 짝을 못 찾아 메모가 경고 없이 빠졌다
+  for (const open of state.fieldStack) if (ctrls[open.ctrlIdx]?.memo) state.fieldRanges.push({ start: open.start, end: state.text.length, ctrlIdx: open.ctrlIdx })
   if (state.deletedText && !ctx.doc.deletedWarned) {
     ctx.doc.deletedWarned = true
     ctx.warnings.push({ page: ctx.page, message: "변경추적 삭제 텍스트 출력 제외", code: "HIDDEN_TEXT_FILTERED" })
@@ -213,9 +221,9 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     let applyFrom = Infinity // 고른 범위 중 가장 앞 시작: 내림차순이라 겹침은 이것과만 견주면 된다
     for (const r of ranges) {
       const ctrl = ctrls[r.ctrlIdx]
+      // 메모 — 글은 그대로 두고 붙은 글만 적는다 (#180). 붙은 글이 없는 메모도 남긴다(HWPX 와 같다)
+      if (ctrl?.memo) { memoAnchors.push({ ...ctrl.memo, raw: text.slice(r.start, r.end) }); continue }
       if (!ctrl || r.end <= r.start) continue
-      // 메모 — 글은 그대로 두고 붙은 글만 적는다 (#180)
-      if (ctrl.memo) { memoAnchors.push({ ...ctrl.memo, raw: text.slice(r.start, r.end) }); continue }
       if (r.end > applyFrom) continue
       const anchor = text.slice(r.start, r.end)
       if (ctrl.guide !== undefined) {
@@ -372,7 +380,7 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
     }
     case CTRL_HEAD:
     case CTRL_FOOT: {
-      applyHeaderFooterEffect(ctrl, records, ctx, ctrl.id === CTRL_HEAD)
+      readRunningText(ctrl, records, ctx)
       return
     }
     case CTRL_ATNO: {
@@ -389,6 +397,11 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
         const stored = ctrl.data.length >= 10 ? ctrl.data.readUInt16LE(8) : 0
         const num = stored || (ctx.doc.autoCounters.get(type) ?? 1)
         ctx.doc.autoCounters.set(type, num + 1)
+        // 0x81 은 번호 대신 사용자 기호(u16@10, 예 ※)
+        if (format === NOTE_USER_CHAR) {
+          ctrl.inlineText = [12, 10, 14].map(at => ctrl.data.length >= at + 2 ? wcharAt(ctrl.data, at) : "").join("")
+          return
+        }
         const prefix = ctrl.data.length >= 14 ? wcharAt(ctrl.data, 12) : ""
         const suffix = ctrl.data.length >= 16 ? wcharAt(ctrl.data, 14) : ""
         ctrl.inlineText = `${prefix}${formatHwpNumber(num, shapeFormatToNumFmt(format))}${suffix}`
@@ -414,6 +427,7 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       let note = 1
       for (let i = ctrl.childStart; i < ctrl.childEnd && note <= 2; i++) {
         if (records[i].tagId !== TAG_FOOTNOTE_SHAPE || records[i].data.length < 4) continue
+        if (records[i].data.length >= 6) ctx.doc.noteUserChars.set(note, wcharAt(records[i].data, 4))
         ctx.doc.noteFormats.set(note++, records[i].data.readUInt32LE(0) & 0xff)
       }
       return
@@ -440,16 +454,17 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       }
       return
     }
-    // 양식 개체: 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식
+    // 양식 개체: 입력 상자("tde+")는 적힌 글(Text), 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식
     // FORM_OBJECT(종류 id 4바이트, 글자 수 WORD@12, 속성 문자열@14)에, 개체 폭은 개체 공통 속성(u32@16)에 있다. 종전엔 통째로 건너뛰어
     // form-002.hwp 의 선택 상자가 하나도 안 나왔다
     case CTRL_FORM: {
       let rec: Buffer | undefined
       for (let k = ctrl.childStart; k < ctrl.childEnd && !rec; k++) if (records[k].tagId === TAG_FORM_OBJECT) rec = records[k].data
       const kind = rec && rec.length >= 14 ? rec.toString("latin1", 0, 4) : ""
-      if (!rec || (kind !== "tbc+" && kind !== "tbr+") || ctrl.data.length < 20) return
+      if (!rec || (kind !== "tbc+" && kind !== "tbr+" && kind !== "tde+") || ctrl.data.length < 20) return
       const p = formProps(rec.toString("utf16le", 14, Math.min(rec.length, 14 + rec.readUInt16LE(12) * 2)))
-      const label = formButtonLabel(Number(p.get("Value") ?? 0) === 1, kind === "tbr+", ctrl.data.readUInt32LE(16), p.get("Caption") ?? "")
+      const label = kind === "tde+" ? p.get("Text") ?? ""
+        : formButtonLabel(Number(p.get("Value") ?? 0) === 1, kind === "tbr+", ctrl.data.readUInt32LE(16), p.get("Caption") ?? "")
       ctrl.inlineText = label.replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
       return
     }
@@ -503,8 +518,11 @@ function applyNoteEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, a
     before = wcharAt(ctrl.data, 8)
     after = wcharAt(ctrl.data, 10)
   }
-  const formatted = formatHwpNumber(num, shapeFormatToNumFmt(ctx.doc.noteFormats.get(autoType) ?? 0))
-  const marker = before || after ? `${before}${formatted}${after}` : `${formatted})`
+  // 번호 모양 0x81 은 사용자 기호(개체의 번호 칸 위 16비트, 없으면 구역 정의의 기호). 종전엔 "※" 가 "1" 이 됐다
+  const userChar = ctx.doc.noteFormats.get(autoType) === NOTE_USER_CHAR
+  const formatted = userChar ? (ctrl.data.length >= 8 && wcharAt(ctrl.data, 6)) || ctx.doc.noteUserChars.get(autoType) || ""
+    : formatHwpNumber(num, shapeFormatToNumFmt(ctx.doc.noteFormats.get(autoType) ?? 0))
+  const marker = before || after || userChar ? `${before}${formatted}${after}` : `${formatted})`
 
   const blocks = parseListHeaderParagraphs(ctrl, records, ctx)
   const content = blocksPlainText(blocks, " ")
@@ -526,12 +544,18 @@ function applyNoteEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, a
 const isPageNumberCtrl = (r: HwpRecord): boolean =>
   r.tagId === TAG_CTRL_HEADER && r.data.length >= 8 && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ATNO && (r.data[4] & 0x0f) === 0
 
-/** 머리말('head')/꼬리말('foot') — 문서당 1회, 동일 텍스트 중복 제거 */
-function applyHeaderFooterEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx, isHeader: boolean): void {
+/** 머리말('head')/꼬리말('foot') 글 읽기. 담기는 문단 글에서 지운 구간을 가린 뒤(addRunningText) */
+function readRunningText(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): void {
   const text = blocksPlainText(parseListHeaderParagraphs(ctrl, records, ctx), "\n")
   if (!text) return
   // 쪽 번호와 장식뿐인 머리말·꼬리말("- 1 -" 에서 번호가 빠진 "- -")은 본문 정보가 아니다 (HWPX section-walker 와 같은 판정)
   if (!/\p{L}/u.test(text) && records.slice(ctrl.childStart, ctrl.childEnd).some(isPageNumberCtrl)) return
+  ctrl.running = text
+}
+
+/** 머리말·꼬리말 담기 — 문서당 1회, 동일 텍스트 중복 제거 */
+function addRunningText(ctrl: ParsedCtrl, ctx: Hwp5Ctx): void {
+  const isHeader = ctrl.id === CTRL_HEAD, text = ctrl.running!
   const key = (isHeader ? "h:" : "f:") + text
   if (ctx.doc.headerTexts.has(key)) return
   ctx.doc.headerTexts.add(key)
