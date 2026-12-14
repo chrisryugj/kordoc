@@ -325,7 +325,7 @@ function readCfbWithCost(file: Buffer): { cfb: ReadCfbContainer; cost: LibraryCo
       const nodes = chain.nodes
       o.setLoader(() => {
         const d = nodes.length && sectorAt(nodes[0]) ? chainBytes(nodes, size) : chain.data
-        return d.slice(0, size) as Buffer
+        return toBuffer(d.slice(0, size))
       })
     } else {
       o.storage = "minifat"
@@ -336,7 +336,7 @@ function readCfbWithCost(file: Buffer): { cfb: ReadCfbContainer; cost: LibraryCo
         void payload.nodes
         void mini?.nodes
         const start = o.start, size = o.size
-        o.setLoader(() => miniEntry(start, size, payload.data, mini?.data))
+        o.setLoader(() => toBuffer(miniEntry(start, size, payload.data, mini?.data)))
       }
     }
     FileIndex.push(o)
@@ -384,6 +384,10 @@ function libraryChainNodes(heads: number[], sl: number, nextOf: (j: number) => n
 function readDate(b: Uint8Array, offset: number): Date {
   return new Date((((readUInt32LE(b, offset + 4) / 1e7) * Math.pow(2, 32) + readUInt32LE(b, offset) / 1e7) - 11644473600) * 1000)
 }
+
+/** 항목 바이트는 늘 Buffer 로: 시작 섹터가 없는 사슬(-2·파일 밖)은 라이브러리처럼 보통 배열이라, 바이트 보기를 만드는 쪽(그림 모으기)이
+ *  던져 그림 하나가 깨진 문서를 통째로 못 읽었다 */
+const toBuffer = (d: Buffer | number[]): Buffer => Buffer.isBuffer(d) ? d : Buffer.from(d)
 
 /** 라이브러리 get_mfat_entry: 작은 스트림을 작은 섹터 사슬로 */
 function miniEntry(start: number, size: number, payload: Buffer | number[], mini: Buffer | number[] | undefined): Buffer {

@@ -275,13 +275,17 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
   for (const [binId, r] of refs) {
     const b = items.find(x => x.index === binId)
     const data = b && bins.get(b.storageId)
-    if (!b || !data) continue
+    if (!b) continue
+    const packed = data && binPackedSize(data)
+    if (!data || (packed ?? data.data.length) === 0) {
+      c.warnings.push({ message: `BinData ${b.storageId} 바이트가 없어 ${r.kind === "ole" ? "개체를" : "그림을"} 옮기지 못했습니다`, code: "SKIPPED_IMAGE" })
+      continue
+    }
     const ext = r.kind === "ole" ? "ole" : safeExt(/\.([^.]+)$/.exec(data.name)?.[1] ?? b.ext)
     const name = `BinData/${r.id}.${ext}`
     // 이미 눌린 그림은 누르지 않는다
     const store = /^(png|jpe?g|gif)$/i.test(ext)
-    const packed = lazyBins ? binPackedSize(data) : undefined
-    if (packed !== undefined) out.set(name, { get data() { return data.data }, packed, upTo: max => binDataUpTo(data, max), ...(store ? { store } : {}) })
+    if (lazyBins && packed !== undefined) out.set(name, { get data() { return data.data }, packed, upTo: max => binDataUpTo(data, max), ...(store ? { store } : {}) })
     else put(name, data.data, store)
     manifest.push(el("opf:item", [["id", r.id], ["href", name],
       ["media-type", r.kind === "ole" ? "application/ole" : `image/${ext.toLowerCase()}`], ["isEmbeded", r.kind === "ole" ? 0 : 1]]))
