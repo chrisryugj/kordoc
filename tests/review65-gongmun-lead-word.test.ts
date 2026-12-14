@@ -48,3 +48,18 @@ test("가나다 차례로 쓴 부호는 종전대로 법정 부호", () => {
 test("앞 부호가 없는 한 글자는 글로 남긴다", () => {
   assert.deepEqual(items("# 제목\n\n다. 이런 경우\n\n(가) 하나\n\n(사) 한빛문화원\n"), [["para", "", "다. 이런 경우"], [5, "", "하나"], ["para", "", "(사) 한빛문화원"]])
 })
+
+test("우연히 이웃한 두 낱말은 부호가 아니다", async () => {
+  // 우·주 는 부호 차례로 이웃(57·58째), 자·아 도 이웃이라 "- (주) …" 이 "51. …", "- 자. …" 이 "9. …" 가 됐다
+  const lines = ["(우) 05000 서울특별시", "(주) 한빛산업과 계약함", "자. 시작하겠습니다.", "아. 그렇습니다."]
+  for (const preset of PRESETS) {
+    const t = await text(`# 큰제목\n\n시작 줄\n\n${lines.map((l) => `- ${l}`).join("\n")}\n\n사이 줄\n\n${lines.join("\n\n")}\n`, { gongmun: { preset } })
+    for (const l of lines) assert.equal(t.filter((x) => x.endsWith(l)).length, 2, `${preset} 「${l}」: ${JSON.stringify(t.filter(Boolean))}`)
+    assert.ok(!t.some((x) => /^(?:9|5\d)\./.test(x)), JSON.stringify(t.filter(Boolean)))
+  }
+})
+
+test("굵게 쓴 가. 다음 나. 와, 가 없이 셋 이상 이어진 부호는 부호", () => {
+  assert.deepEqual(items("# 제목\n\n**가. 목적**\n\n나. 방법\n").at(-1), [1, "", "방법"])
+  assert.deepEqual(items("# 제목\n\n다. 하나\n\n라. 둘\n\n마. 셋\n").map((n) => n[0]), [1, 1, 1])
+})

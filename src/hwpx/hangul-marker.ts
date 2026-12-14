@@ -8,18 +8,23 @@ import { hangulOrdinal } from "../shared/numbering.js"
 const ORDINAL = new Map(Array.from({ length: 84 }, (_, i) => [hangulOrdinal(i), i]))
 
 /**
- * 원고에서 법정 부호로 인정하는 한글 부호 모음("가."·"(나)" 꼴째). 부호는 가·나·다 차례로 이어지므로 "가" 이거나
- * 같은 꼴의 바로 앞·뒤 부호가 원고에 함께 있을 때만 부호다. "(사)" 는 "(바)" 나 "(아)" 가 있을 때만 일곱째 항목이다
+ * 원고에서 법정 부호로 인정하는 한글 부호 모음("가."·"(나)" 꼴째). 부호는 가·나·다 차례로 이어지므로, 원고에 있는 같은 꼴 부호가
+ * "가" 부터 끊기지 않고 이어질 때만 부호다(굵게 쓴 "**가. 목적**" 도 센다). "가" 가 표 안에 있는 원고처럼 앞이 빠졌으면 가~하 안에서 셋 이상
+ * 이어져야 한다. 이웃 하나만 보면 우연히 이웃한 낱말 "(우) 05000"·"(주) ○○산업", "자. …"·"아. …" 가 57·58째, 9·8째 항목이 됐다
  */
 export function legalHangulMarkers(texts: Iterable<string>): Set<string> {
   const seen = new Map<string, { i: number; open: string; close: string }>()
   for (const t of texts) {
-    const m = /^[\s　]*(\(?)([가-힣])([.)])\s/.exec(t)
+    const m = /^[\s　]*(?:\*\*|__)?(\(?)([가-힣])([.)])\s/.exec(t)
     const i = m ? ORDINAL.get(m[2]) : undefined
     if (m && i !== undefined && (!m[1] || m[3] === ")")) seen.set(m[1] + m[2] + m[3], { i, open: m[1], close: m[3] })
   }
-  return new Set([...seen].filter(([, { i, open, close }]) =>
-    i === 0 || seen.has(open + hangulOrdinal(i - 1) + close) || (i < 83 && seen.has(open + hangulOrdinal(i + 1) + close))).map(([k]) => k))
+  return new Set([...seen].filter(([, { i, open, close }]) => {
+    let from = i, to = i
+    while (from > 0 && seen.has(open + hangulOrdinal(from - 1) + close)) from--
+    while (to < 13 && seen.has(open + hangulOrdinal(to + 1) + close)) to++
+    return from === 0 || (i < 14 && to - from >= 2)
+  }).map(([k]) => k))
 }
 
 /** 숫자 부호 갈래 — "3." → "1.", "2)" → "1)", "②" → "①", "나." → "가.", "(나)" → "(가)" */
