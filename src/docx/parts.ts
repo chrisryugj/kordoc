@@ -92,9 +92,34 @@ export interface NumberingInfo extends LevelDef {
   pStyle?: string
 }
 
+function parseLevel(lvl: Element, list: string): NumberingInfo {
+  const ilvl = parseInt(getAttr(lvl, "ilvl") ?? "0", 10)
+  const numFmtEls = getChildElements(lvl, "numFmt")
+  const numFmt = numFmtEls.length > 0 ? (getAttr(numFmtEls[0], "val") ?? "bullet") : "bullet"
+  const lvlTextEls = getChildElements(lvl, "lvlText")
+  const startEls = getChildElements(lvl, "start")
+  const lvlRestartEls = getChildElements(lvl, "lvlRestart")
+  const pStyleEls = getChildElements(lvl, "pStyle")
+  const lglEls = getChildElements(lvl, "isLgl")
+  return {
+    pStyle: pStyleEls.length > 0 ? (getAttr(pStyleEls[0], "val") ?? undefined) : undefined,
+    numFmt, level: ilvl,
+    lvlText: lvlTextEls.length > 0 ? (getAttr(lvlTextEls[0], "val") ?? "") : `%${ilvl + 1}.`,
+    // w:start — 없으면 0 (ECMA-376 17.9.25, kats "0.1 소개")
+    start: startEls.length > 0 ? parseInt(getAttr(startEls[0], "val") ?? "0", 10) || 0 : 0,
+    continueAcrossHigherLevels: lvlRestartEls.length > 0 && /^[+-]?0+$/.test(getAttr(lvlRestartEls[0], "val")?.trim() ?? ""),
+    legal: lglEls.length > 0 && !/^(?:0|false|off)$/i.test(getAttr(lglEls[0], "val") ?? ""),
+    list,
+  }
+}
+
 export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<string, Map<number, NumberingInfo>> {
   const doc = parseXml(xml, warnings, "word/numbering.xml")
   const abstractNums = new Map<string, Map<number, NumberingInfo>>()
+
+  // 목록 스타일(numStyleLink)만 적은 abstractNum → 스타일 이름, 그 스타일을 정의한(styleLink) abstractNum 의 수준
+  const links = new Map<string, string>()
+  const linked = new Map<string, Map<number, NumberingInfo>>()
 
   // abstractNum 파싱
   const abstractElements = findElements(doc, "abstractNum")
@@ -104,24 +129,20 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
     const levels = new Map<number, NumberingInfo>()
     const lvlElements = getChildElements(el, "lvl")
     for (const lvl of lvlElements) {
-      const ilvl = parseInt(getAttr(lvl, "ilvl") ?? "0", 10)
-      const numFmtEls = getChildElements(lvl, "numFmt")
-      const numFmt = numFmtEls.length > 0 ? (getAttr(numFmtEls[0], "val") ?? "bullet") : "bullet"
-      const lvlTextEls = getChildElements(lvl, "lvlText")
-      const startEls = getChildElements(lvl, "start")
-      const lvlRestartEls = getChildElements(lvl, "lvlRestart")
-      const pStyleEls = getChildElements(lvl, "pStyle")
-      levels.set(ilvl, {
-        pStyle: pStyleEls.length > 0 ? (getAttr(pStyleEls[0], "val") ?? undefined) : undefined,
-        numFmt, level: ilvl,
-        lvlText: lvlTextEls.length > 0 ? (getAttr(lvlTextEls[0], "val") ?? "") : `%${ilvl + 1}.`,
-        // w:start — 없으면 0 (ECMA-376 17.9.25, kats "0.1 소개")
-        start: startEls.length > 0 ? parseInt(getAttr(startEls[0], "val") ?? "0", 10) || 0 : 0,
-        continueAcrossHigherLevels: lvlRestartEls.length > 0 && /^[+-]?0+$/.test(getAttr(lvlRestartEls[0], "val")?.trim() ?? ""),
-        list: abstractNumId,
-      })
+      const info = parseLevel(lvl, abstractNumId)
+      levels.set(info.level, info)
     }
+    const link = getChildElements(el, "numStyleLink")[0], style = getChildElements(el, "styleLink")[0]
+    if (link) links.set(abstractNumId, getAttr(link, "val") ?? "")
+    if (style) linked.set(getAttr(style, "val") ?? "", levels)
     abstractNums.set(abstractNumId, levels)
+  }
+
+  // Word 의 "새 목록 스타일 정의"로 만든 번호: 문단이 쓰는 abstractNum 에는 수준 없이 스타일 이름만 있다(ECMA-376 17.9.21).
+  // 종전엔 수준을 못 찾아 번호 없는 문단이 됐다. 같은 스타일끼리는 번호도 잇는다(수준의 list 가 같다)
+  for (const [id, name] of links) {
+    const levels = linked.get(name)
+    if (levels && !abstractNums.get(id)!.size) abstractNums.set(id, levels)
   }
 
   // num → abstractNum 매핑
@@ -139,6 +160,9 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
         for (const ov of getChildElements(el, "lvlOverride")) {
           const ilvl = parseInt(getAttr(ov, "ilvl") ?? "0", 10)
           const so = getChildElements(ov, "startOverride")
+          // w:lvlOverride 안 w:lvl: 이 목록에서만 수준 모양을 바꾼다 (17.9.8). 번호는 바탕 목록을 잇는다
+          const own = getChildElements(ov, "lvl")[0]
+          if (own) levels.set(ilvl, { ...parseLevel(own, ref), level: ilvl, list: levels.get(ilvl)?.list ?? ref })
           const base = levels.get(ilvl)
           if (so.length > 0 && base) levels.set(ilvl, { ...base, start: parseInt(getAttr(so[0], "val") ?? "0", 10) || 0, restart: true })
         }
