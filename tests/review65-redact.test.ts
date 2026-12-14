@@ -335,3 +335,20 @@ describe("65차 9: 남길 글(keep)이 다른 사람 값을 남기지 않는다"
     assert.equal(text("문의 031 123 4567"), "문의 031 123 4567")
   })
 })
+
+describe("65차 가: 가림표·밑줄이 길게 이어진 글은 글자 수에 비례", () => {
+  it("별표·샵·밑줄 20만 자를 10초 안에 (종전 별표 4만 자에 3.7초, 글자 수의 제곱)", () => {
+    const n = 200_000
+    const t0 = Date.now()
+    for (const s of ["*".repeat(n), "#".repeat(n), "a" + "*".repeat(n), "a_".repeat(n / 2), "a__".repeat(n / 3 | 0), "a*".repeat(n / 2), "__a".repeat(n / 3 | 0) + "@"]) {
+      assert.deepEqual(redactText(s).hits, [])
+      assert.deepEqual(redactMarkdown(s).hits, [])
+    }
+    assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0}ms`)
+  })
+  it("이미 가린 로컬파트 꼬리에서 시작하지 않고, 글머리 가림표 뒤 주소는 가린다", () => {
+    assert.equal(masked("전자우편 j*********5@example.com"), "전자우편 j*********5@example.com")
+    assert.equal(redactText("*hong@example.com").text, "*h●●●@example.com")
+    assert.equal(redactText("●●hong@example.com").text, "●●h●●●@example.com")
+  })
+})
