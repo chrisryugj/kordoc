@@ -1,0 +1,44 @@
+/** 65회차: PPTX 자동 번호·Symbol 글꼴·읽지 못한 슬라이드·개체 틀 조회 */
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import { parse } from "../src/index.js"
+import { NS, REL, pptx, relsXml, shape, slide } from "./review58-pptx.js"
+
+async function markdown(file: ArrayBuffer): Promise<string> {
+  const r = await parse(file)
+  assert.ok(r.success, r.success ? "" : r.error)
+  return r.markdown
+}
+
+/** 문단: 수준·글머리 XML */
+const para = (text: string, bu = "<a:buNone/>", lvl = 0) => `<a:p><a:pPr lvl="${lvl}">${bu}</a:pPr><a:r><a:t>${text}</a:t></a:r></a:p>`
+const num = (type = "arabicPeriod", startAt?: number) => `<a:buAutoNum type="${type}"${startAt ? ` startAt="${startAt}"` : ""}/>`
+
+describe("PPTX 자동 번호 세기", () => {
+  it("한 수준 아래의 글머리 없는 설명은 번호를 끊지 않고, 같은 수준이면 새로 센다", async () => {
+    const md = await markdown(await pptx(slide(shape(2, [
+      para("목적", num()), para("목적 설명", undefined, 1),
+      para("대상", num()), para("개인", num("arabicParenR"), 1), para("개인 설명", undefined, 2), para("단체", num("arabicParenR"), 1), para("대상 설명", undefined, 1), para("기타", num("arabicParenR"), 1),
+      para("방법", num()), para("소제목"), para("처음", num()),
+    ].join("")))))
+    assert.deepEqual(md.split("\n").filter(Boolean).map(l => l.trim()), [
+      "1. 목적", "목적 설명", "2. 대상", "1) 개인", "개인 설명", "2) 단체", "대상 설명", "1) 기타", "3. 방법", "소제목", "1. 처음",
+    ])
+  })
+
+  it("발표자 노트도 본문과 같은 번호 체계·시작 번호로", async () => {
+    const notes = `<p:notes ${NS}><p:cSld><p:spTree>${shape(2, para("점검", num(undefined, 5)) + para("설명", undefined, 1) + para("보고", num(undefined, 5)) + para("가 안", num("alphaUcPeriod"), 1) + para("나 안", num("alphaUcPeriod"), 1), "body")}</p:spTree></p:cSld></p:notes>`
+    const rel = `<Relationship Id="n" Type="${REL}/notesSlide" Target="../notesSlides/notesSlide1.xml"/>`
+    const md = await markdown(await pptx(slide(shape(2, para("본문"))), rel, { "ppt/notesSlides/notesSlide1.xml": notes }))
+    assert.equal(md, "본문\n\n> 발표자 노트:\n> \n> 5. 점검\n> \n> 설명\n> \n> 6. 보고\n>    A. 가 안\n>    B. 나 안")
+    const paren = notes.replace(/arabicPeriod/g, "arabicParenBoth")
+    assert.match(await markdown(await pptx(slide(shape(2, para("본문"))), rel, { "ppt/notesSlides/notesSlide1.xml": paren })), /> 발표자 노트:\n> \n> \(5\) 점검/)
+  })
+
+  it("표 칸 안 번호 문단은 칸 글 앞에 번호를 단다 (DOCX 칸과 같게)", async () => {
+    const cell = (body: string) => `<a:tc><a:txBody><a:bodyPr/>${body}</a:txBody></a:tc>`
+    const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><a:graphic><a:graphicData uri="t"><a:tbl><a:tblGrid/>`
+      + `<a:tr>${cell(para("구분"))}${cell(para("절차"))}</a:tr><a:tr>${cell(para("신청"))}${cell(para("작성", num(undefined, 3)) + para("제출", num(undefined, 3)) + para("붙임", '<a:buChar char="•"/>'))}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    assert.match(await markdown(await pptx(slide(table))), /\| 신청 \| 3\. 작성<br>4\. 제출<br>붙임 \|/)
+  })
+})

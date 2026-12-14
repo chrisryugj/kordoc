@@ -317,6 +317,23 @@ function autoNumLabel(scheme: string, n: number): string {
   return fmt === "digit" && !scheme.endsWith("Plain") ? `${num}.` : num
 }
 
+/** 문단 차례대로 부르면 번호 문단의 표지("3.")를 돌려주는 셈. 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 그 수준이나 더 얕은 수준의
+ *  다른 문단이 오면 새로 센다(PowerPoint 와 같이). 종전엔 글머리 없는 문단이 수준과 관계없이 다 끊어, 번호 항목마다 한 수준 아래
+ *  설명을 둔 덱은 모든 항목이 1번이었다. 본문·노트·표 칸이 같이 쓴다 */
+function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
+  const counters = new Map<number, { key: string; n: number }>()
+  return (para, bullet) => {
+    const autoNum = bullet === "ordered" ? para.autoNum : undefined
+    const key = autoNum ? `${autoNum.scheme}:${autoNum.startAt}` : ""
+    const prev = counters.get(para.lvl)
+    for (const k of [...counters.keys()]) if (k >= para.lvl) counters.delete(k)
+    if (!autoNum) return undefined
+    const n = prev && prev.key === key ? prev.n + 1 : autoNum.startAt
+    counters.set(para.lvl, { key, n })
+    return autoNumLabel(autoNum.scheme, n)
+  }
+}
+
 /** 개체 틀 종류 — 개체 틀이 아니면 null, type 이 없으면 "obj" (OOXML 기본값) */
 function placeholderType(sp: Element): string | null {
   const ph = findPath(sp, "nvSpPr", "nvPr", "ph")
@@ -326,27 +343,14 @@ function placeholderType(sp: Element): string | null {
 /** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 바로 앞 list 의 children 으로 (blocksToMarkdown 의 2단 목록) */
 export function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
   let lastList: IRBlock | null = null
-  // 수준별 자동 번호: 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 더 얕은 문단이 오면 깊은 수준은 새로 센다(PowerPoint 와 같이)
-  const counters = new Map<number, { key: string; n: number }>()
-  const resetFrom = (lvl: number) => { for (const k of [...counters.keys()]) if (k >= lvl) counters.delete(k) }
+  const count = autoNumCounter()
   for (const para of paras) {
     const bullet = para.bullet ?? (bulletDefault ? "unordered" : "none")
+    const listMarker = count(para, bullet)
     if (bullet === "none") {
       out.push({ type: "paragraph", text: para.text, pageNumber: page })
       lastList = null
-      resetFrom(0)
       continue
-    }
-    let listMarker: string | undefined
-    if (bullet === "ordered" && para.autoNum) {
-      const key = `${para.autoNum.scheme}:${para.autoNum.startAt}`
-      const prev = counters.get(para.lvl)
-      const n = prev && prev.key === key ? prev.n + 1 : para.autoNum.startAt
-      resetFrom(para.lvl)
-      counters.set(para.lvl, { key, n })
-      listMarker = autoNumLabel(para.autoNum.scheme, n)
-    } else {
-      resetFrom(para.lvl)
     }
     const item: IRBlock = { type: "list", text: para.text, listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
     if (para.lvl > 0 && lastList) {
@@ -369,7 +373,9 @@ function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?:
     childrenByLocalName(tr, "tc").forEach((tc, c) => {
       if (getAttr(tc, "hMerge") === "1" || getAttr(tc, "vMerge") === "1") return
       const txBody = findChildByLocalName(tc, "txBody")
-      const text = txBody ? bodyParagraphs(txBody, links).map(p => p.text).join("\n") : ""
+      // 칸 글에는 목록이 없으니 번호는 글 앞에 적는다(DOCX 칸과 같게). 종전엔 번호가 없어졌다
+      const count = autoNumCounter()
+      const text = txBody ? bodyParagraphs(txBody, links).map(p => [count(p, p.bullet), p.text].filter(Boolean).join(" ")).join("\n") : ""
       cells.push({
         text,
         colSpan: Math.max(1, parseInt(getAttr(tc, "gridSpan") ?? "1", 10) || 1),
@@ -787,7 +793,7 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
   }
 }
 
-/** 노트 문단 → 인용 한 블록에 담을 글. 문단은 빈 줄로 나누고, a:pPr 에 적힌 글머리·번호 문단은 마크다운 목록 줄로
+/** 노트 문단 → 인용 한 블록에 담을 글("발표자 노트: …", 글이 없으면 ""). 문단은 빈 줄로 나누고, a:pPr 에 적힌 글머리·번호 문단은 마크다운 목록 줄로
  *  (이어진 목록 줄은 한 목록, 수준 1 이상은 윗 항목 글 칸에 맞춰 들여씀). 노트 개체 틀의 상속 글머리는 보지 않는다.
  *  들여쓰기를 지키려고 블록은 preserveWhitespace 로 낸다. 문단 글은 paragraphText 가 이미 공백을 줄였으므로 렌더러의 글 정리 중
  *  NUL·PUA 만 여기서 건다 (균등배분 붙이기는 걸지 않음 — 짧은 노트 "꼭 볼 것" 이 "꼭볼것" 이 된다) */
@@ -796,28 +802,30 @@ export function notesBody(paras: Para[]): string {
   let out = ""
   let prevList = false
   const indents: number[] = [] // 수준별 들여쓰기(윗 항목의 글 시작 칸)
-  const counters: number[] = []
+  const count = autoNumCounter()
   for (const para of paras) {
-    const listType = para.bullet === "ordered" || para.bullet === "unordered" ? para.bullet : null
-    if (!listType) {
+    const number = count(para, para.bullet)
+    if (para.bullet !== "ordered" && para.bullet !== "unordered") {
       if (out) out += "\n\n"
       out += clean(para.text)
       prevList = false
-      indents.length = 0; counters.length = 0
+      indents.length = 0
       continue
     }
     // 앞 목록보다 두 단 이상 깊어도 한 단만 들어간다 — 마크다운 목록은 단을 건너뛸 수 없다
     const lvl = prevList ? Math.min(para.lvl, indents.length) : 0
-    indents.length = lvl + 1; counters.length = lvl + 1
+    indents.length = lvl + 1
     indents[lvl] ??= lvl === 0 ? 0 : indents[lvl - 1]
-    counters[lvl] = (counters[lvl] ?? 0) + 1
-    const marker = listType === "ordered" ? `${counters[lvl]}. ` : "- "
+    const marker = `${number ?? "-"} `
     if (out) out += prevList ? "\n" : "\n\n"
     out += " ".repeat(indents[lvl]) + marker + clean(para.text)
     indents[lvl + 1] = indents[lvl] + marker.length
     prevList = true
   }
-  return out
+  if (!out) return ""
+  // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
+  const list = paras[0].bullet === "ordered" || paras[0].bullet === "unordered" || /^(?:- |\d+\. )/.test(out)
+  return list ? `발표자 노트:\n\n${out}` : `발표자 노트: ${out}`
 }
 
 /** 발표자 노트 — 노트 슬라이드의 본문 개체 틀 글. 문단·글머리는 notesBody 꼴로 (종전엔 공백 하나로 이어 붙였다) */
@@ -915,8 +923,7 @@ export async function parsePptxDocument(
       depthCutWarning(root, `PPTX ${slides[i]}`, warnings)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes, text)
-    // 목록으로 시작하는 노트는 머리말을 따로 한 줄로 — "발표자 노트: - 가" 는 목록이 아니게 된다
-    if (notes) blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(notes) ? `발표자 노트:\n\n${notes}` : `발표자 노트: ${notes}`, quote: true, preserveWhitespace: true, pageNumber: page })
+    if (notes) blocks.push({ type: "paragraph", text: notes, quote: true, preserveWhitespace: true, pageNumber: page })
     // 슬라이드 메모(댓글) — 본문에 섞지 않고 결과 memos 로 (DOCX·HWPX 메모와 같다)
     const commentRels: Rel[] = []
     for (const r of rels.values()) {

@@ -2,7 +2,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
-import { cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
+import { bullet, cat, cf, deck, fopt, NOTES, OTHER, outlineRef, pf, placeholder, pp9Tags, prop9, rec, shape, style, text, textBox, TITLE, u16, u32, u8, utf16 } from "./review65-ppt-build.js"
 
 async function read(file: ArrayBuffer, options?: Parameters<typeof parse>[1]) {
   const r = await parse(file, options)
@@ -78,5 +78,16 @@ describe("PPT 쪽 번호·날짜·바닥글 자리", () => {
     }
     const r = await read(deck([{ shapes: [textBox("표지")] }, slide], { firstSlideNumber: 4 }))
     assert.equal(r.markdown, "표지\n\n\n## 제목 5\n\n노선개편 5 쪽 10m<sup>2</sup> () 끝\\*\n\n> 발표자 노트: 노트 5")
+  })
+})
+
+describe("PPT 발표자 노트의 글머리·번호", () => {
+  it("문단이 켠 글머리는 목록, 자동 번호는 체계·시작 번호로, 첨자도: PPTX 노트와 같다. 정하지 않은 글머리는 보지 않는다", async () => {
+    const s = "머리말 m2\r작성\r제출\r붙임"
+    const pp9rt1 = cat(u32(0x400), u16(0x400))
+    const runs = style(pf(7), pf(6, 0, bullet(true)), pf(3, 1, bullet(true)), cf(5), cf(1, raised(30)), cf(1), cf(6, pp9rt1), cf(3))
+    const note = shape({ data: [placeholder(0x0c), pp9Tags([prop9(null, [3, 5], null)])], box: text(NOTES, s, runs) })
+    const r = await read(deck([{ shapes: [textBox("본문")], notes: [note] }]))
+    assert.equal(r.markdown, "본문\n\n> 발표자 노트: 머리말 m<sup>2</sup>\n> \n> 5. 작성\n> 6. 제출\n>    - 붙임")
   })
 })

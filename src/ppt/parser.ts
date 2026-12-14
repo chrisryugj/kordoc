@@ -809,11 +809,11 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (image) blocks.push(image)
       } else pushShape(s, page, blocks, inherited, slideNumber)
     }
-    const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, undefined, slideNumber))
-    if (body.length) {
-      const text = notesBody(body)
-      blocks.push({ type: "paragraph", text: /^(?:- |\d+\. )/.test(text) ? `발표자 노트:\n\n${text}` : `발표자 노트: ${text}`, quote: true, preserveWhitespace: true, pageNumber: page })
-    }
+    // 노트의 글머리·번호는 문단이 정한 것만(PPTX 와 같다):마스터 양식은 보지 않는다
+    const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, s.styles, slideNumber))
+    for (const p of body) if (p.autoNum && p.bullet === "unordered") p.bullet = "ordered"
+    const text = notesBody(body)
+    if (text) blocks.push({ type: "paragraph", text, quote: true, preserveWhitespace: true, pageNumber: page })
   }
   if (ctx.budget.exhausted) warnings.push({ code: "PARTIAL_PARSE", message: `PPT 레코드 수 상한에 걸려 뒤쪽 글을 읽지 않았습니다` })
 
