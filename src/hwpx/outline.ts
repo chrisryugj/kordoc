@@ -13,7 +13,7 @@
  */
 
 import { LINK_DEST, type MdBlock } from "./md-runs.js"
-import { stripChapterNumber } from "./gaejosik.js"
+import { stripChapterNumber, stripTitleBullet } from "./gaejosik.js"
 import { leadsWithDate } from "../shared/numbering.js"
 
 export type OutlineNode =
@@ -226,9 +226,9 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
       case "heading": {
         const lvl = b.level ?? 1
         const raw = stripLawCodes((b.text ?? "").trim())
-        if (lvl === 1 && title === null && opts.consumeTitle) { title = stripChapterNumber(raw) || raw; break }
+        if (lvl === 1 && title === null && opts.consumeTitle) { title = stripTitleBullet(raw) || raw; break }
         if (lvl <= 2) {
-          const label = CHAPTER_LABEL_RE.exec(raw)?.[1]
+          const label = leadsWithDate(raw) ? undefined : CHAPTER_LABEL_RE.exec(raw)?.[1]
           nodes.push({ kind: "chapter", text: stripChapterNumber(raw) || raw, index: ++chapters, ...(label ? { label } : {}) })
           lastExplicitDepth = -1; listBase = -1; orderedDepth.clear()
           // 법정 스킴: h2가 1단계(1.)를 차지하므로 아래 리스트는 가.부터 (개조식은 장이 별도 층)
