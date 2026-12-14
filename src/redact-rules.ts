@@ -275,6 +275,8 @@ const RRN_NO_RE = /(?:주\s*민(?:\s*등\s*록)?(?:\s*번\s*호)?|외\s*국\s*�
 
 /** 여권번호 이름표 (바로 앞 글 또는 열 머리 글 전체) */
 const PASSPORT_NO_RE = /(?:여\s*권\s*번\s*호|passport\s*(?:no|number))[^0-9가-힣]{0,8}$/i
+/** 여권을 말하는 글. 부서 이름("민원여권과 관리번호 AB1234567"·"여권팀")은 아니다 */
+const PASSPORT_WORD_RE = /여\s*권(?!\s*(?:과|팀|계|민\s*원|업\s*무)(?![가-힣]))|passport/i
 
 /** 빈칸 그룹 계좌번호 바로 앞 — 계좌 라벨 또는 은행 이름(뒤 "은행"·쌍점 허용) */
 const BANK_BEFORE = /(?:계\s*좌(?:\s*번\s*호)?|입\s*금|은\s*행|뱅\s*크|신한|국민|우리|하나|기업|농협|수협|신협|새마을(?:\s*금고)?|우체국|SC\s*제일|씨티|산업|부산|대구|경남|광주|전북|제주|카카오|케이|토스)(?:\s*은\s*행)?\s*[:：]?\s*$/
@@ -506,13 +508,13 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
     { // 외국 여권: 중국 E12345678·EA1234567, 일본 TR1234567, 베트남 B1234567, 필리핀 P1234567A, 캐나다 AB123456. 여권 라벨이 있을 때만
       re: /(?<![A-Za-z0-9-])(?<l>[A-Za-z])(?<num>[A-Za-z]\d{6,7}|\d{7,8}[A-Za-z]?)(?![A-Za-z0-9]|-\d)/dg,
       needs: "passport",
-      ok: (x) => !otherCtx(x, "passport"),
+      ok: (x) => !otherCtx(x, "passport") && (namedBy(x, PASSPORT_NO_RE) || (!has(x, "other") && PASSPORT_WORD_RE.test(`${before(x, 60)} ${x.header() ?? ""}`))),
       mask: ["num"],
     },
     { // 숫자 아홉 자리뿐인 여권(미국·영국·러시아). 흔한 숫자 모양이라 "여권번호" 가 바로 앞이나 열 머리에 있을 때만
       re: /(?<![0-9A-Za-z@.,-])(?<l>\d)(?<num>\d{8})(?![0-9A-Za-z@-])(?![.,]\d)/dg,
       needs: "passport",
-      ok: (x) => !allSameDigit(x.m[0]) && (PASSPORT_NO_RE.test(before(x, 24)) || PASSPORT_NO_RE.test(x.header() ?? "")),
+      ok: (x) => !allSameDigit(x.m[0]) && namedBy(x, PASSPORT_NO_RE),
       mask: ["num"],
     },
   ],
