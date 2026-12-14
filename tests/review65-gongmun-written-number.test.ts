@@ -52,3 +52,7 @@ test("한 단계에 1. 과 가. 가 섞이면 번호가 겹치지 않게 차례�
   const t = await lines("# 제목\n\n## 장\n\n1. 하나\n\n가. 세부 하나\n\n나. 세부 둘\n\n2. 둘\n", { preset: "official" })
   assert.deepEqual(t, ["1. 장", "가. 하나", "나. 세부 하나", "다. 세부 둘", "라. 둘"])
 })
+
+test("세 자리 번호도 건너뛴 자리까지 원고대로", async () => {
+  assert.deepEqual(await lines("# 제목\n\n99. 가\n100. 나\n105. 다\n", { preset: "official" }), ["99. 가", "100. 나", "105. 다"])
+})

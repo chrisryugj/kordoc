@@ -29,7 +29,7 @@ export function legalHangulMarkers(texts: Iterable<string>): Set<string> {
 
 /** 숫자 부호 갈래 — "3." → "1.", "2)" → "1)", "②" → "①", "나." → "가.", "(나)" → "(가)" */
 export function numberClass(marker: string): string {
-  return marker.replace(/\d{1,2}/, "1").replace(/[가-힣]/, "가").replace(/[①-⑳]/u, "①").replace(/[㉮-㉻]/u, "㉮")
+  return marker.replace(/\d+/, "1").replace(/[가-힣]/, "가").replace(/[①-⑳]/u, "①").replace(/[㉮-㉻]/u, "㉮")
 }
 
 /** 원고 부호가 나타내는 순번(1부터): "3." → 3, "(다)" → 3, "③"·"㉰" → 3. 순번이 없는 부호("-")는 undefined */
