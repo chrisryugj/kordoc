@@ -54,6 +54,7 @@ import { removeSideTabs } from "./side-tabs.js"
 import { superscriptNoteMarks, inlineFootnotes, footnoteSeparators, type PageNotes } from "./footnotes.js"
 import { demoteNonHeadingRoles } from "./heading-demote.js"
 import { computeMedianFontSizeFromFreq, detectHeadings, mergeStackedHeadingLines, detectTypographyHeadings, detectDocumentStyleHeadings, detectSiblingStyleHeadings, detectRepeatedPageLabels, detectPageLeadHeadings, refineDocumentStyleHeadings, detectMarkerHeadings, detectTableCaptions, detectKoreanListBlocks, removeHeaderFooterBlocks, runningLinePatterns, stripAbsorbedRunningLines } from "./block-detect.js"
+import { uprightTurn, turnItems, turnRect } from "./page-rotation.js"
 import { dropPageNumberLines } from "./page-number-lines.js"
 import { collectPdfOutline } from "./outline.js"
 import { sanitizeBlockControlChars, cleanPdfText, splitSingleCellTables, joinLatinCellWraps } from "./text-clean.js"
@@ -233,8 +234,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (pageFilter && options?.removeHeaderFooter !== false && pageFilter.size < effectivePageCount) {
       for (const number of selectionContextPages(pageFilter, effectivePageCount)) {
         try {
-          const view = doc.pageView(number - 1)
           const content = hayroTextPage(doc, number)
+          let view = doc.pageView(number - 1)
+          const turn = uprightTurn(content.items, ((doc.pageRotate(number - 1) % 360) + 360) % 360, view)
+          if (turn) { turnItems(content.items, turn); view = [0, 0, turn.width, turn.height] }
           pageHeights.set(number, view[3]! - view[1]!)
           pushAll(headerContext, marginContextBlocks(content.items, number, view))
         } catch { /* unavailable context leaves selected content intact */ }
@@ -266,7 +269,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
         const rotate = doc.pageRotate(i - 1)
         // Text and paths use unrotated user coordinates, including the CropBox origin.
-        const [viewX1, viewY1, viewX2, viewY2] = doc.pageView(i - 1) as [number, number, number, number]
+        const view = doc.pageView(i - 1) as [number, number, number, number]
+        // /Rotate 쪽은 글과 선을 보이는 방향으로 세운다: 글리프 흐름을 맞대는 복원 단계가 끝난 뒤 조각을 옮기고, 연산자 목록은 앞에 행렬을 더한다
+        const turn = uprightTurn(page.items, ((rotate % 360) + 360) % 360, view)
+        const [viewX1, viewY1, viewX2, viewY2] = turn ? [0, 0, turn.width, turn.height] : view
         const pageW = viewX2 - viewX1, pageH = viewY2 - viewY1
         pageHeights.set(i, pageH)
         pageWidths.set(i, pageW)
@@ -315,6 +321,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         restoreSoftHyphens()
         // 공백으로 적힌 글머리 점 — 글리프 흐름을 맞대는 위 단계들이 끝난 뒤에 덧붙인다
         pushAll(rawItems, spaceMappedDots(rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined))
+        if (turn) turnItems(rawItems, turn)
         const items = normalizeItems(occluded.size ? rawItems.filter(it => !occluded.has(it)) : rawItems)
         if (!preciseGaps) for (const it of items) { delete it.fx; delete it.fw }
 
@@ -339,7 +346,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
 
         // 링크 어노테이션(/Annots /URI) → [text](url) 래핑 — 실패해도 텍스트 파싱 진행
         try {
-          applyLinkAnnotations(visible, pdfLinkAnnotations(doc, i - 1))
+          const links = pdfLinkAnnotations(doc, i - 1)
+          applyLinkAnnotations(visible, turn ? links.map(l => l.rect ? { ...l, rect: turnRect(l.rect, turn) } : l) : links)
         } catch { /* 어노테이션 파싱 실패 무시 */ }
 
         // Downstream table/header/page-break geometry assumes an origin of (0,0).
@@ -347,9 +355,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // Filtering alone would retain text but misclassify a repeated body as a header.
         const shifted = viewX1 !== 0 || viewY1 !== 0
         if (shifted) for (const item of visible) { item.x -= viewX1; item.y -= viewY1 }
-        const opList = shifted ? {
+        const opList = shifted || turn ? {
           fnArray: [OPS.transform, ...rawOps.fnArray],
-          argsArray: [[1, 0, 0, 1, -viewX1, -viewY1], ...rawOps.argsArray],
+          argsArray: [turn ? turn.matrix : [1, 0, 0, 1, -viewX1, -viewY1], ...rawOps.argsArray],
         } : rawOps
 
         // 심볼 폰트(Wingdings) 글리프 복원
