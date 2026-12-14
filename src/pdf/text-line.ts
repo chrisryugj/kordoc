@@ -20,6 +20,8 @@ export interface PdfTextItem {
   /** 공백 글리프 없이 글자 틈(0.1~0.6em)만으로 띄운 자리: 조각의 낱말 수, [앞 낱말 수, 틈 시작, 틈 끝](조각 시작에서 잰 거리)의 나열, 낱말 안
    *  글자 틈 최댓값(em). 제작기가 칸마다 글 상태를 감싸지 않으면(BT … ET 만) 이웃 칸 글이 이 틈으로 한 조각이 된다 (cell-text splitAcrossCells) */
   gaps?: { words: number; at: number[]; tight: number }
+  /** 자간으로 보고 공백을 걷기 전 글 (NormItem.spaced) */
+  spaced?: string
 }
 
 export interface NormItem {
@@ -284,7 +286,7 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
     // letterSpacing이 적용된 숫자/기호 문자열 정규화: "45 0 -7 3 40 )" → "450-7340)" (전화번호, 금액 등. joinTrackedDigits)
     // 강희 부수(U+2F00~2FD5)로 매긴 한자 글리프는 통합 한자로 — "자성(⾃性)" → "자성(自性)" (NFKC, 부수 블록만)
     let text = i.str.trim().replace(/[\u2F00-\u2FD5]/g, c => c.normalize("NFKC"))
-    let spaced: string | undefined
+    let spaced = i.spaced
     if (!(i as { glyphSpaced?: boolean }).glyphSpaced && /^[\d\s\-().·,☎]+$/.test(text) && /\d/.test(text) && / /.test(text)) {
       const joined = joinTrackedDigits(text, i.gaps?.tight)
       if (joined !== text) { spaced = text; text = joined }

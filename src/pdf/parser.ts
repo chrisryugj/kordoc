@@ -301,8 +301,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // 같은 줄 두 글자 사이 1em 아래 틈의 합성 공백은 글자 틈이라 빼고, 앞 글자 폭을 다음 글자까지 늘려 붙인다: 틈(0.17em 안팎, 너비 맞춤이 늘린
         // 짧은 글은 0.4em)이 공백 문턱 근처라 좌표 반올림에 따라 공백이 생겼다("5 명"·"공간정 보"·"항 목"). 다음이 빈칸 글리프면 그대로(낱말 사이),
         // 칸·단 사이처럼 넓은 틈은 공백 조각만 빼고 틈은 둔다
+        // 글자 틈은 양쪽이 한 글자이거나 안에서도 벌어진 조각일 때, 0.45em 아래, 세로 괘선이 지나지 않는 자리만이다: 칸 여백 6px 아래인 보통 웹 표는 칸
+        // 사이 틈이 1em 안이라 "건설과12,345,678", "111,111,110110,000,250" 으로 붙었다(맥 크롬 인쇄, Apple SD Gothic Neo)
         if (controlSpaces) {
           const kept: PdfTextItem[] = []
+          const letterSpaced = (it: PdfTextItem) => !!it.gaps || [...it.str.trim()].length === 1
+          const rules = extractLines(rawOps.fnArray, rawOps.argsArray).verticals
           for (let k = 0; k < rawItems.length; k++) {
             const it = rawItems[k] as PdfTextItem & { synthetic?: boolean }
             if (!(it.synthetic && typeof it.str === "string" && !it.str.trim())) { kept.push(it); continue }
@@ -310,7 +314,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             const prev = kept[kept.length - 1], next = rawItems[k + 1] as PdfTextItem | undefined
             const glyphs = !!prev?.str?.trim() && !!next?.str?.trim() && Math.abs(next!.transform[5] - prev!.transform[5]) <= 1
             const gap = glyphs ? next!.transform[4] - (prev!.transform[4] + prev!.width) : Infinity
-            if (gap > 0 && gap < size) prev!.width += gap
+            const x = glyphs ? next!.transform[4] : 0, y = glyphs ? next!.transform[5] + size * 0.3 : 0
+            if (gap > 0 && gap < size * 0.45 && letterSpaced(prev!) && letterSpaced(next!) &&
+              !rules.some(v => v.x1 >= x - gap - 1 && v.x1 <= x + 1 && Math.min(v.y1, v.y2) <= y && Math.max(v.y1, v.y2) >= y)) prev!.width += gap
             else if (it.width >= size * 0.35) kept.push(it)
           }
           rawItems.length = 0
