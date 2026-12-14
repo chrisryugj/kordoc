@@ -55,6 +55,7 @@ import { superscriptNoteMarks, inlineFootnotes, footnoteSeparators, type PageNot
 import { demoteNonHeadingRoles } from "./heading-demote.js"
 import { computeMedianFontSizeFromFreq, detectHeadings, mergeStackedHeadingLines, detectTypographyHeadings, detectDocumentStyleHeadings, detectSiblingStyleHeadings, detectRepeatedPageLabels, detectPageLeadHeadings, refineDocumentStyleHeadings, detectMarkerHeadings, detectTableCaptions, detectKoreanListBlocks, removeHeaderFooterBlocks, runningLinePatterns, stripAbsorbedRunningLines } from "./block-detect.js"
 import { uprightTurn, turnItems, turnRect } from "./page-rotation.js"
+import { fieldsWithoutAppearance } from "./form-values.js"
 import { dropPageNumberLines } from "./page-number-lines.js"
 import { collectPdfOutline } from "./outline.js"
 import { sanitizeBlockControlChars, cleanPdfText, splitSingleCellTables, joinLatinCellWraps } from "./text-clean.js"
@@ -176,6 +177,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const warnings: ParseWarning[] = []
     if (doc.openDecodeLimits) warnings.push({ message: `PDF 를 여는 동안 스트림 ${doc.openDecodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
     if (doc.inputGuard.deepValues) warnings.push({ message: `PDF 객체 값 ${doc.inputGuard.deepValues}곳이 ${MAX_NESTING}단 넘게 겹쳐 있어 빈 값(null)으로 읽었습니다`, code: "PARTIAL_PARSE" })
+    const bare = fieldsWithoutAppearance(new Uint8Array(buffer))
+    if (bare.length) {
+      const names = [...new Set(bare.filter(Boolean))], shown = names.slice(0, 10).join(", ")
+      warnings.push({ message: `양식 칸 ${bare.length}개의 채운 값을 읽지 않았습니다${shown ? `(${shown}${names.length > 10 ? " …" : ""})` : ""}. 값만 있고 화면 모양(appearance)이 없는 양식입니다. 뷰어에서 열어 PDF 로 다시 인쇄하면 값까지 읽습니다`, code: "PARTIAL_PARSE" })
+    }
     const pageQuality: PageQuality[] = []
     let totalChars = 0
     let totalTextBytes = 0
