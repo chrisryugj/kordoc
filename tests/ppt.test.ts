@@ -802,7 +802,7 @@ describe("PPT 메모", () => {
 
 // ─── 링크·표·메모 검토 (r69) ─────────────────────────
 
-describe("PPT 글 링크 상한", () => {
+describe("PPT 링크·표·메모 검토", () => {
   const hyperlinks = [{ id: 1, target: "https://a.example/" }, { id: 2, target: "https://b.example/" }]
 
   it("문단 6만 개에 링크 6만 개여도 문단마다 링크 목록을 다시 거르지 않는다", async () => {
@@ -831,6 +831,14 @@ describe("PPT 글 링크 상한", () => {
     const after = [interactive(1), textRange(0, 2), chars("새 글"), interactive(2), textRange(2, 3)]
     const r = await md([{ shapes: [shape({ text: [OTHER, "옛 글"], after })] }], undefined, { hyperlinks })
     assert.equal(r.markdown.trim(), "새 [글](https://b.example/)")
+  })
+
+  it("표 그룹 안의 칸이 아닌 도형·안쪽 그룹의 글은 버리지 않고 표 뒤에 그리는 차례대로", async () => {
+    const r = await md([{ shapes: [tableGroup([
+      cell([0, 0, 10, 10], "왼"), shape({ text: [OTHER, "칸 밖 글"] }), group([shape({ text: [OTHER, "안쪽 그룹"] })]), cell([10, 0, 20, 10], "오른"),
+    ])] }])
+    assert.deepEqual(r.blocks.map(b => (b.type === "table" ? "표" : b.text)), ["표", "칸 밖 글", "안쪽 그룹"])
+    assert.deepEqual(cellsOf(r), [[[["왼", 1, 1], ["오른", 1, 1]]]])
   })
 
   it("슬라이드 그림을 못 읽어 슬라이드 목록 글만 낼 때도 링크를 낸다", async () => {

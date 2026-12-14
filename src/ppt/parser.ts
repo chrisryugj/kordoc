@@ -709,20 +709,33 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
     const shape = shapeText(ctx, kids, outline)
     if (shape) out.push(shape)
   }
-  const walk = (items: PptRecord[], depth: number) => {
+  const walk = (rec: PptRecord, depth: number) => {
     if (depth > MAX_DEPTH) { deep = true; return }
+    const items = children(ctx.stream, rec, ctx.budget)
     // 그룹의 첫 도형은 그룹 자신:속성표에 fIsTable 이 서면 그룹이 표다
     const first = items[0]?.type === OFFICE_ART_SP_CONTAINER ? children(ctx.stream, items[0], ctx.budget) : undefined
-    if (first && isTableGroup(ctx, first)) {
-      const cells = tableCells(ctx, items.slice(1), outline)
-      if (cells.length) { out.push({ cells }); return }
-    }
+    const isTable = first !== undefined && isTableGroup(ctx, first)
+    // 표 그룹 안에서 칸이 아닌 것(칸 사각형 없는 도형·그림·안쪽 그룹)은 표 뒤에 그리는 차례대로 낸다: 종전엔 칸이 하나라도 있으면 경고 없이 버렸다
+    const cells: TableCell[] = []
+    const later: Array<() => void> = []
+    const draw = (f: () => void) => (isTable ? later.push(f) : f())
     items.forEach((child, i) => {
-      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(children(ctx.stream, child, ctx.budget), depth + 1)
-      else if (child.type === OFFICE_ART_SP_CONTAINER) drawShape(i === 0 && first ? first : children(ctx.stream, child, ctx.budget))
+      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) draw(() => walk(child, depth + 1))
+      else if (child.type === OFFICE_ART_SP_CONTAINER) {
+        if (i === 0 && first) {
+          if (!isTable) drawShape(first)
+          return
+        }
+        const kids = children(ctx.stream, child, ctx.budget)
+        const cell = isTable ? tableCell(ctx, kids, outline) : undefined
+        if (cell) cells.push(cell)
+        else draw(() => drawShape(kids))
+      }
     })
+    if (cells.length) out.push({ cells })
+    for (const f of later) f()
   }
-  walk(children(ctx.stream, drawing, ctx.budget), 0)
+  walk(drawing, 0)
   if (deep) ctx.warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽: 그룹이 ${MAX_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
   return out
 }
@@ -742,20 +755,14 @@ function isTableGroup(ctx: Ctx, kids: PptRecord[]): boolean {
   return false
 }
 
-/** 표 그룹의 칸:그룹 좌표 사각형(OfficeArtChildAnchor)이 있는 도형마다 한 칸. 칸 테두리 선 도형과 지운 도형은 뺀다 */
-function tableCells(ctx: Ctx, items: PptRecord[], outline: OutlineText[]): TableCell[] {
-  const cells: TableCell[] = []
-  for (const item of items) {
-    if (item.type !== OFFICE_ART_SP_CONTAINER) continue
-    const kids = children(ctx.stream, item, ctx.budget)
-    const fsp = kids.find(r => r.type === OFFICE_ART_FSP)
-    if (!fsp || fsp.instance === MSOSPT_LINE || (fsp.end - fsp.start >= 8 && ctx.stream.readUInt32LE(fsp.start + 4) & 0x8)) continue
-    const anchor = kids.find(r => r.type === OFFICE_ART_CHILD_ANCHOR)
-    if (!anchor || anchor.end - anchor.start < 16) continue
-    const [left, top, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(anchor.start + o))
-    if (right > left && bottom > top) cells.push({ left, top, right, bottom, text: shapeText(ctx, kids, outline) })
-  }
-  return cells
+/** 표 그룹 안 도형 하나가 칸이면 그 칸: 그룹 좌표 사각형(OfficeArtChildAnchor)이 있는 도형. 칸 테두리 선 도형과 지운 도형은 칸이 아니다 */
+function tableCell(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): TableCell | undefined {
+  const fsp = kids.find(r => r.type === OFFICE_ART_FSP)
+  if (!fsp || fsp.instance === MSOSPT_LINE || (fsp.end - fsp.start >= 8 && ctx.stream.readUInt32LE(fsp.start + 4) & 0x8)) return undefined
+  const anchor = kids.find(r => r.type === OFFICE_ART_CHILD_ANCHOR)
+  if (!anchor || anchor.end - anchor.start < 16) return undefined
+  const [left, top, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(anchor.start + o))
+  return right > left && bottom > top ? { left, top, right, bottom, text: shapeText(ctx, kids, outline) } : undefined
 }
 
 /** 칸 사각형 → 표 블록:칸 모서리의 x·y 를 모아 격자를 짓고, 여러 격자 칸을 덮는 사각형은 병합 칸(colSpan·rowSpan).
