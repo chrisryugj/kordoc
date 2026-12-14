@@ -60,11 +60,15 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   if (miniSectorSizeShift > 16) throw new Error("유효하지 않은 미니 섹터 크기 시프트: " + miniSectorSizeShift)
   const miniSectorSize = 1 << miniSectorSizeShift  // 보통 64
 
+  // 섹터 0 은 머리 다음 섹터 자리에서 시작한다: v3 은 512, v4(4,096바이트 섹터)는 머리가 512바이트여도 4,096(MS-CFB 2.2). 종전엔 늘 512 로 세어
+  // v4 스트림이 모두 3,584바이트씩 어긋났다
+  const firstSectorOffset = Math.max(512, sectorSize)
+
   const headerFatSectorCount = data.readUInt32LE(44)
   if (headerFatSectorCount > 10000) throw new Error("FAT 섹터 수가 너무 많습니다: " + headerFatSectorCount)
   // 실 파일 크기 sanity — FAT 엔트리는 파일 내 실존 섹터 수를 넘을 수 없다
   // (헤더 카운트 뻥튀기로 인한 fatTable 할당 증폭 방지: ~130KB 파일이 655MB 할당하던 버그)
-  const maxRealSectors = Math.ceil(Math.max(0, data.length - 512) / sectorSize)
+  const maxRealSectors = Math.ceil(Math.max(0, data.length - firstSectorOffset) / sectorSize)
   const maxFatSectors = Math.max(1, Math.ceil(maxRealSectors / (sectorSize / 4)))
   const fatSectorCount = Math.min(headerFatSectorCount, maxFatSectors)
   const firstDirSector = data.readUInt32LE(48)
@@ -77,7 +81,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // ── 유틸 ──
 
   function sectorOffset(id: number): number {
-    return 512 + id * sectorSize
+    return firstSectorOffset + id * sectorSize
   }
 
   function readSectorData(id: number): Buffer {
