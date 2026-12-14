@@ -22,9 +22,11 @@
 // 본문 마크다운만 쓴다: 쪽별 마크다운은 짓지 않는다 (markdown 은 parse 와 같다)
 import { parseWithoutPages as parse } from "./parse.js"
 import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
-import { redactMarkdown, normalizeForDetect, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
+import { redactMarkdown, normalizeForDetect, mdMarkerRanges, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
-import { literalsFromMarkdown, findLiterals, crossCellPii, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { literalsFromMarkdown, findLiterals, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
+import { crossCellPii, brokenPii } from "./redact-cells.js"
+import { markdownTableRows } from "./redact-table.js"
 import { scrubHwpx, type KnownEntryText } from "./redact-hwpx.js"
 import { withKnownEntryTexts } from "./hwpx/parser.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
@@ -228,48 +230,56 @@ function markdownLeftovers(markdown: string, ctx: ScrubCtx): RedactFileHit[] {
   return out
 }
 
-/** 마크다운 표 행마다 칸 글 범위 [시작, 끝) — GFM 줄("| a | b |", 구분 줄 제외)과 HTML <tr> 의 <td>·<th> */
-function markdownRows(markdown: string): Array<Array<[number, number]>> {
-  const rows: Array<Array<[number, number]>> = []
-  let offset = 0
-  for (const line of markdown.split("\n")) {
-    if (/^\s*\|/.test(line) && !/^\s*\|[\s:|-]*$/.test(line)) {
-      const cells: Array<[number, number]> = []
-      let start = line.indexOf("|") + 1
-      for (let i = start; i <= line.length; i++) {
-        if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue
-        let a = start, b = i
-        while (a < b && line[a] === " ") a++
-        while (b > a && line[b - 1] === " ") b--
-        if (i < line.length || a < b) cells.push([offset + a, offset + b])
-        start = i + 1
-      }
-      rows.push(cells)
-    }
-    offset += line.length + 1
+/** 마크다운 조각 여럿을 이은 글: 인라인 표지는 빼고 조각 사이는 가상 공백 (at: 글 자리 → 마크다운 자리, 가상 공백은 -1) */
+function joinParts(markdown: string, parts: ReadonlyArray<[number, number]>): { text: string; at: number[]; gaps: number[] } {
+  const at: number[] = [], gaps: number[] = []
+  let text = ""
+  parts.forEach(([a, b], i) => {
+    if (i) { gaps.push(text.length); text += " "; at.push(-1) }
+    const part = markdown.slice(a, b)
+    let from = 0
+    const keep = (to: number): void => { for (let k = from; k < to; k++) at.push(a + k); text += part.slice(from, Math.max(from, to)) }
+    for (const [s, e] of mdMarkerRanges(part)) { keep(s); from = Math.max(from, e) }
+    keep(part.length)
+  })
+  return { text, at, gaps }
+}
+
+/**
+ * 한 문단이 줄바꿈으로 이어진 자리(워드 강제 줄바꿈, 1열 표를 글 줄로 푼 것): 앞줄 끝과 뒷줄 머리. 줄 단위 탐지는 "900101-⏎1234568" 을
+ * 보지 못한다. 번호가 이어질 만한 자리만 (표·이미지 줄은 제외)
+ */
+function lineJoints(markdown: string): Array<Array<[number, number]>> {
+  const out: Array<Array<[number, number]>> = []
+  for (const m of markdown.matchAll(/(?<=[0-9A-Za-z０-９@＠\-－–)]) *\n(?=[0-9A-Za-z０-９@＠\-－–.(])/g)) {
+    const nl = markdown.indexOf("\n", m.index)
+    const a = Math.max(markdown.lastIndexOf("\n", nl - 1) + 1, nl - 80)
+    const end = markdown.indexOf("\n", nl + 1)
+    const b = Math.min(end < 0 ? markdown.length : end, nl + 81)
+    const near = markdown.slice(a, b)
+    if (!/[\d０-９@＠]/.test(near) || /\||<\/?t|data:image\//.test(near)) continue
+    out.push([[a, m.index], [nl + 1, b]])
   }
-  for (const tr of markdown.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
-    const base = (tr.index as number) + tr[0].indexOf(">") + 1
-    const cells: Array<[number, number]> = []
-    for (const td of tr[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)) {
-      const at = base + (td.index as number) + td[0].indexOf(">") + 1
-      cells.push([at, at + td[1].length])
-    }
-    rows.push(cells)
-  }
-  return rows
+  return out
 }
 
 /**
  * 표 칸에 나눠 적은 번호에서 가린 칸 조각(주민등록번호 뒷자리 "1234567" 등). 리터럴로 파일 전체에 퍼뜨린다. 미리보기 글처럼 칸이
  * 한 행으로 이어 보이지 않는 자리에서도 가리고, 재검사가 남은 조각을 잔존으로 보고한다. 영숫자 6개 이상인 조각만
- * (literalsFromMarkdown 과 같은 기준: 짧은 조각은 흔한 숫자). markdown 은 가리기 전 글, hits 는 maskSplitRows 결과
+ * (literalsFromMarkdown 과 같은 기준: 짧은 조각은 흔한 숫자). 줄이 바뀐 전자우편은 조각이 흔한 낱말일 수 있어("info.center@⏎…") 이은 주소
+ * 하나로 둔다. markdown 은 가리기 전 글, hits 는 maskSplitRows 결과
  */
 function splitLiterals(markdown: string, hits: readonly RedactHit[], have: readonly Literal[]): Literal[] {
   const out = new Map<string, Literal>()
   const known = new Set(have.map((l) => l.norm))
   for (const h of hits) {
     const value = markdown.slice(h.index, h.index + h.length)
+    if (h.rule === "email") {
+      const join = (t: string): string => t.replace(/<br\s*\/?>|\s+/gi, "")
+      const norm = normalizeForDetect(join(value))
+      if (join(value).length === join(h.masked).length && !known.has(norm)) out.set(norm, { norm, value: join(value), masked: join(h.masked), rule: h.rule })
+      continue
+    }
     for (const m of normalizeForDetect(value).matchAll(/[0-9A-Za-z]{6,}/g)) {
       const at = m.index as number
       const piece = value.slice(at, at + m[0].length)
@@ -281,15 +291,11 @@ function splitLiterals(markdown: string, hits: readonly RedactHit[], have: reado
   return [...out.values()]
 }
 
-/** 표 칸에 나눠 적은 번호 — 파일 수술(crossCellPii)과 같은 기준으로 본문 마크다운 표 행에서도 가린다 */
+/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호 — 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다 */
 function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: RedactHit[] } {
   const chars = markdown.split("")
   const hits: RedactHit[] = []
-  for (const cells of markdownRows(markdown)) {
-    const found = crossCellPii(cells.map(([a, b]) => markdown.slice(a, b)), ctx)
-    if (!found.length) continue
-    const at: number[] = []  // 이어 붙인 글 자리 → 마크다운 자리 (칸 사이 공백은 -1)
-    cells.forEach(([a, b], i) => { if (i) at.push(-1); for (let k = a; k < b; k++) at.push(k) })
+  const apply = (found: readonly RedactHit[], at: readonly number[]): void => {
     for (const h of found) {
       const span = at.slice(h.index, h.index + h.length).filter((k) => k >= 0)
       for (let k = 0; k < h.length; k++) {
@@ -299,6 +305,16 @@ function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: R
       const start = span[0], end = span[span.length - 1] + 1
       hits.push({ rule: h.rule, masked: chars.slice(start, end).join(""), index: start, length: end - start })
     }
+  }
+  for (const row of markdownTableRows(markdown)) {
+    const cells = row.map((c) => joinParts(markdown, c.parts))
+    const found = crossCellPii(cells.map((c) => c.text), ctx)
+    if (found.length) apply(found, cells.flatMap((c, i) => (i ? [-1, ...c.at] : c.at)))
+    cells.forEach((c, i) => { if (c.gaps.length) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), c.at) })
+  }
+  for (const parts of lineJoints(markdown)) {
+    const m = joinParts(markdown, parts)
+    apply(brokenPii(m, "", ctx), m.at)
   }
   return hits.length ? { text: chars.join(""), hits } : { text: markdown, hits }
 }

@@ -9,7 +9,7 @@ import JSZip from "jszip"
 import { markdownToHwpx, hwpxToHwp, parse } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import { hwp5Leaks } from "./fixtures/redact-fixtures.js"
-import { crossCellPii } from "../src/redact-scrub.js"
+import { crossCellPii } from "../src/redact-cells.js"
 
 const MD = [
   "| 항목 | 앞 | 가운데 | 뒤 |",

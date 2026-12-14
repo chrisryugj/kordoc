@@ -24,10 +24,11 @@ import {
 } from "./roundtrip/source-map.js"
 import { patchZipEntries, crc32 } from "./roundtrip/zip-patch.js"
 import {
-  findPii, findLiterals, crossCellPii, previewPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
+  findPii, findLiterals, previewPii, blankPreviewImage, isBindingPath, looksUtf16le, scrubImageMeta, scrubUtf16Runs,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
+import { crossCellPii, brokenPii } from "./redact-cells.js"
 import { normalizeForDetect, type RedactHit } from "./redact.js"
 import { readZipEntry, utf8Text } from "./hwpx/parser-shared.js"
 
@@ -36,7 +37,14 @@ type Pos = [number, number] | null
 /** 글자별 XML 위치가 붙은 텍스트: pos[i] = text[i] 가 나온 원문 범위(엔티티면 &…; 전체), 가상 공백은 null.
  *  pos 가 null 이면 글만 모은 것: 글자마다 위치 배열을 만들면 걸린 곳이 없는 문단·속성값(대부분)에도 글자 수만큼 배열을 지었다.
  *  걸린 곳이 있을 때만 같은 길로 위치까지 다시 모은다 */
-interface Mapped { text: string; pos: Pos[] | null }
+interface Mapped { text: string; pos: Pos[] | null; gaps?: number[] }
+
+/** 원문에 없는 가상 공백 하나 (탭·줄바꿈·문단 사이·변경 추적 경계). gaps 는 그 자리: 줄이 바뀐 번호를 이어 볼 때 쓴다 (brokenPii) */
+function addGap(out: Mapped): void {
+  (out.gaps ??= []).push(out.text.length)
+  out.text += " "
+  out.pos?.push(null)
+}
 
 /** 공백처럼 읽히는 인라인 요소 (파서도 공백으로 본다) */
 const WS_TAGS = new Set(["tab", "lineBreak", "br", "fwSpace", "hwSpace", "nbSpace"])
@@ -134,7 +142,7 @@ function appendTContent(xml: string, start: number, end: number, out: Mapped): v
   while ((m = tokRe.exec(xml)) !== null && m.index < end) {
     appendDecoded(xml, cursor, m.index, out)
     if (m[1] !== undefined) appendRaw(xml, m.index + 9, m.index + 9 + m[1].length, out)
-    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) { out.text += " "; out.pos?.push(null) }
+    else if (m[2] !== undefined && !T_INNER_TRANSPARENT.has(localName(m[2]))) addGap(out)
     cursor = m.index + m[0].length
   }
   appendDecoded(xml, cursor, end, out)
@@ -164,7 +172,7 @@ function paragraphText(xml: string, para: ScanParagraph, withPos = true): Mapped
   const out: Mapped = { text: "", pos: withPos ? [] : null }
   let prevEnd = -1
   for (const t of para.tRanges) {
-    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) { out.text += " "; out.pos?.push(null) }
+    if (prevEnd >= 0 && gapSeparates(xml.slice(prevEnd, t.contentStart))) addGap(out)
     if (!t.selfClosing) appendTContent(xml, t.contentStart, t.contentEnd, out)
     prevEnd = t.contentEnd
   }
@@ -264,7 +272,8 @@ function maskMapped(m: Mapped, ctx: ScrubCtx, onHit: (h: RedactHit) => void, spl
 function joinMapped(parts: Mapped[]): Mapped {
   const out: Mapped = { text: "", pos: parts.every((m) => m.pos) ? [] : null }
   parts.forEach((m, i) => {
-    if (i) { out.text += " "; out.pos?.push(null) }
+    if (i) addGap(out)
+    if (m.gaps) (out.gaps ??= []).push(...m.gaps.map((g) => g + out.text.length))
     out.text += m.text
     if (out.pos) for (const p of m.pos!) out.pos.push(p) // 글자마다 한 칸이라 긴 문단(약 12만 자)이면 펼침 인자가 스택을 넘는다
   })
@@ -272,37 +281,47 @@ function joinMapped(parts: Mapped[]): Mapped {
 }
 
 /**
- * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
- * 각 칸 글자 자리로 되돌려 가린다(crossCellPii). 칸 안에서 이미 가린 글자(문단 단위 splice)는 건너뛴다
+ * 문단 단위로는 안 보이는 번호: 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |", crossCellPii)와 한 칸·한 문단 안에서
+ * 줄이 바뀐 번호("900101-⏎1234568", brokenPii). 각 칸 글자 자리로 되돌려 가린다. 이미 가린 글자(문단 단위 splice)는 건너뛴다
  */
 function maskSplitCells(
-  xml: string, scan: ReturnType<typeof scanSectionXml>, ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
+  xml: string, scan: ReturnType<typeof scanSectionXml>, broken: Array<{ para: ScanParagraph; m: Mapped }>, ranges: ReturnType<typeof containerRanges>, ctx: ScrubCtx,
   report: (h: RedactHit, where: RedactWhere) => void, splices: SpliceEdit[] | null,
 ): void {
   const done = splices ? [...splices].sort((a, b) => a.start - b.start) : []
+  const added = new Set<number>()
   const covered = (at: number): boolean => {
+    if (added.has(at)) return true
     let lo = 0, hi = done.length - 1, k = -1
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (done[mid].start <= at) { k = mid; lo = mid + 1 } else hi = mid - 1 }
     return k >= 0 && at < done[k].end
   }
+  const apply = (found: RedactHit[], where: RedactWhere, withPos: () => Mapped): void => {
+    if (!found.length) return
+    const m = splices ? withPos() : null
+    for (const h of found) {
+      let fresh = !m
+      if (m && splices) for (let k = 0; k < h.length; k++) {
+        const p = m.pos![h.index + k]
+        if (!p || h.masked[k] === m.text[h.index + k] || covered(p[0])) continue
+        splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
+        added.add(p[0])
+        fresh = true
+      }
+      if (fresh) report(h, where)
+    }
+  }
+  for (const { para, m } of broken) apply(brokenPii(m, "", ctx), paragraphWhere(para, ranges), () => paragraphText(xml, para))
   for (const t of allTables(scan)) {
     for (const row of t.rows) {
       const cellText = (withPos: boolean) => row.map((cell) => joinMapped(cell.paragraphs.map((p) => paragraphText(xml, p, withPos))))
       const cells = cellText(false)
-      const found = crossCellPii(cells.map((c) => c.text), ctx)
-      if (found.length) {
-        const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
-        const where = first ? paragraphWhere(first, ranges) : "table"
-        const m = splices ? joinMapped(cellText(true)) : null
-        for (const h of found) {
-          report(h, where)
-          if (!m || !splices) continue
-          for (let k = 0; k < h.length; k++) {
-            const p = m.pos![h.index + k]
-            if (p && h.masked[k] !== m.text[h.index + k] && !covered(p[0])) splices.push({ start: p[0], end: p[1], replacement: ctx.maskChar })
-          }
-        }
-      }
+      const first = row.find((c) => c.paragraphs.length)?.paragraphs[0]
+      const where = first ? paragraphWhere(first, ranges) : "table"
+      let mapped: Mapped[] | undefined
+      const withPos = (): Mapped[] => (mapped ??= cellText(true))
+      apply(crossCellPii(cells.map((c) => c.text), ctx), where, () => joinMapped(withPos()))
+      cells.forEach((c, i) => { if (c.gaps) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), where, () => withPos()[i]) })
     }
   }
 }
@@ -428,13 +447,16 @@ function scrubXml(
   if (/<(?:[\w]+:)?p[\s>]/.test(xml) && /<(?:[\w]+:)?t[\s>/]/.test(xml)) {
     const scan = scanSectionXml(xml, 0)
     const ranges = containerRanges(xml)
+    const broken: Array<{ para: ScanParagraph; m: Mapped }> = []
     for (const para of allParagraphs(scan)) {
       for (const t of para.tRanges) owned.push([t.contentStart, t.contentEnd])
       const where = paragraphWhere(para, ranges)
-      maskMapped(paragraphText(xml, para, false), ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
+      const m = paragraphText(xml, para, false)
+      if (m.gaps && para.kind !== "cell") broken.push({ para, m }) // 칸 문단은 칸 단위로 본다
+      maskMapped(m, ctx, (h) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices, () => paragraphText(xml, para))
     }
     owned.sort((a, b) => a[0] - b[0])
-    maskSplitCells(xml, scan, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
+    maskSplitCells(xml, scan, broken, ranges, ctx, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   }
   scrubLooseText(xml, owned, ctx, partWhere, (h, where) => hits.push({ rule: h.rule, masked: h.masked, part, where }), splices)
   if (!splices || splices.length === 0) return null

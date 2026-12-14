@@ -32,10 +32,11 @@ import {
 import { replaceOleStream, wipeFreeSectors } from "./roundtrip/ole-surgeon.js"
 import { compressWithTail } from "./roundtrip/hwp5-patch.js"
 import {
-  findPii, crossCellPii, previewPii, blankPreviewImage, crc32, scrubImageMeta, scrubUtf16Runs, scrubAsciiRuns,
+  findPii, previewPii, blankPreviewImage, crc32, scrubImageMeta, scrubUtf16Runs, scrubAsciiRuns,
   checkEmbeddedOle, isOleBin, isMetaImage, isEmf,
   type ScrubCtx, type ScrubResult, type RedactFileHit, type RedactWhere,
 } from "./redact-scrub.js"
+import { crossCellPii, brokenPii } from "./redact-cells.js"
 import type { RedactHit } from "./redact.js"
 import { KordocError } from "./utils.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
@@ -246,7 +247,12 @@ function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", wher
   // 꼴마다 앞 꼴에서 가린 뒤 다시 읽는다 (가린 글자는 마스크 문자라 다시 세지 않는다)
   for (const view of trackViews(track)) {
     const { text, pos } = decodeParaText(data, view)
-    for (const h of findPii(text, ctx)) {
+    const gaps: number[] = []
+    pos.forEach((p, k) => { if (p < 0 && text[k] === " ") gaps.push(k) }) // 문단 끝 표지("\n")는 뺀다
+    const found = findPii(text, ctx)
+    // 강제 줄바꿈이 숫자 사이를 가른 번호 (이미 걸린 곳 안이면 같은 번호다)
+    for (const h of brokenPii({ text, gaps }, "", ctx)) if (!found.some((o) => h.index >= o.index && h.index + h.length <= o.index + o.length)) found.push(h)
+    for (const h of found) {
       report(h.rule, h.masked, where)
       if (mode !== "mask") continue
       for (let k = 0; k < h.length; k++) {
@@ -263,7 +269,8 @@ interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number
 
 /**
  * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
- * 각 칸 레코드 글자 자리에 덮어쓴다(crossCellPii). 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다
+ * 각 칸 레코드 글자 자리에 덮어쓴다(crossCellPii). 한 칸 안에서 줄이 바뀐 번호도 칸 문단을 이어 찾는다(brokenPii).
+ * 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다
  */
 function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check", report: Report, view: (data: Buffer) => TrackView): boolean {
   let changed = false
@@ -271,12 +278,13 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
   const rows = new Map<number, Hwp5TableScan["cells"]>()
   for (const c of t.cells) rows.set(c.row, [...(rows.get(c.row) ?? []), c])
   for (const cells of rows.values()) {
-    if (cells.length < 2) continue
     cells.sort((a, b) => a.col - b.col)
     const texts: string[] = []
     const refs: Array<[Buffer, number] | null> = []
+    const starts: number[] = []
     cells.forEach((c, i) => {
       if (i) refs.push(null)
+      starts.push(refs.length)
       let text = ""
       c.paras.forEach((data, j) => {
         if (j) { text += " "; refs.push(null) }
@@ -289,7 +297,13 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
       texts.push(text)
     })
     const joined = texts.join(" ")
-    for (const h of crossCellPii(texts, ctx)) {
+    const found = crossCellPii(texts, ctx)
+    texts.forEach((text, i) => {
+      const gaps: number[] = []
+      for (let k = 0; k < text.length; k++) if (refs[starts[i] + k] === null) gaps.push(k)
+      for (const h of brokenPii({ text, gaps }, texts[i - 1] ?? "", ctx)) found.push({ ...h, index: h.index + starts[i] })
+    })
+    for (const h of found) {
       report(h.rule, h.masked, "table")
       if (mode !== "mask") continue
       for (let k = 0; k < h.length; k++) {

@@ -77,3 +77,64 @@ describe("65차 1: 파일 한 곳에서만 걸린 값", () => {
     assert.ok(!r.markdown.includes("M12345678"))
   })
 })
+
+/** 표 칸 문단 하나(글 mark)를 여러 문단으로 나눈 HWPX: 좁은 칸에서 Enter 로 줄을 바꾼 꼴 */
+async function splitCells(md: string, parts: Record<string, string[]>): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(await markdownToHwpx(md))
+  let sec = await zip.file("Contents/section0.xml")!.async("string")
+  for (const [mark, lines] of Object.entries(parts)) {
+    const i = sec.indexOf(mark)
+    const a = sec.lastIndexOf("<hp:p ", i), b = sec.indexOf("</hp:p>", i) + 7
+    const one = sec.slice(a, b)
+    sec = sec.slice(0, a) + lines.map((s) => one.replace(mark, s)).join("") + sec.slice(b)
+  }
+  zip.file("Contents/section0.xml", sec)
+  return new Uint8Array(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }))
+}
+
+describe("65차 2: 한 칸 안에서 줄이 바뀐 번호", () => {
+  const V = { XXRRN: ["900101-", "1234568"], XXTEL: ["010-2345-", "6789"], XXMAIL: ["gildong.hong@", "example.kr"], XXCUT: ["010-98", "76-5432"], XXDOM: ["gaon.lee@exam", "ple.kr"] }
+  const ROW = "| 성명 | 주민등록번호 | 연락처 | 전자우편 | 비상연락 | 전자우편 |\n| --- | --- | --- | --- | --- | --- |\n| 홍길동 | XXRRN | XXTEL | XXMAIL | XXCUT | XXDOM |"
+  const left = (text: string): string[] => Object.values(V).map((v) => v.join("")).filter((v) => text.replace(/<br>|\s/g, "").includes(v))
+
+  it("마크다운만 내는 형식(<br>)과 같은 글: HWPX·HWP 칸 문단", async () => {
+    const hwpx = await splitCells("명단\n\n" + ROW, V)
+    for (const doc of [hwpx, new Uint8Array(await hwpxToHwp(ab(hwpx)))]) {
+      const r = await redactDocument(doc)
+      assert.deepEqual(r.residual, [])
+      const text = await body(r.data!)
+      assert.ok(text.includes("900101-<br>●●●●●●●"), text)
+      assert.ok(text.includes("010-●●●●-<br>6789") && text.includes("010-●●<br>●●-5432"), text)
+      assert.deepEqual(left(text), [])
+      assert.deepEqual(left(r.markdown), [])
+    }
+  })
+  it("DOCX 칸 문단과 문단 안 강제 줄바꿈", async () => {
+    const p = (s: string): string => `<w:p><w:r><w:t>${s}</w:t></w:r></w:p>`
+    const tc = (s: string[]): string => `<w:tc>${s.map(p).join("")}</w:tc>`
+    const zip = new JSZip()
+    zip.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
+    zip.file("_rels/.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`)
+    zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>신청인 주민등록번호 900101-</w:t><w:br/><w:t>1234568</w:t></w:r></w:p><w:tbl><w:tr>${tc(["성명"])}${tc(["주민등록번호"])}${tc(["연락처"])}</w:tr><w:tr>${tc(["홍길동"])}${tc(["850315-", "2002390"])}${tc(V.XXTEL)}</w:tr></w:tbl></w:body></w:document>`)
+    const r = await redactDocument(new Uint8Array(await zip.generateAsync({ type: "uint8array" })))
+    assert.deepEqual(r.residual, [])
+    for (const v of ["1234568", "2002390", "2345"]) assert.ok(!r.markdown.includes(v), r.markdown)
+  })
+  it("나뉜 전자우편의 앞말은 문서의 다른 낱말로 퍼지지 않고, 이은 주소는 퍼진다", async () => {
+    const doc = await splitCells("information 안내 (옛 주소 center_information@example.kr)\n\n" + ROW, { XXMAIL: ["center.information@", "example.kr"] })
+    const r = await redactDocument(doc)
+    const text = await body(r.data!)
+    assert.ok(text.includes("information 안내"), text)
+    assert.ok(!text.includes("center.information@"), text)
+    assert.deepEqual(r.residual, [])
+  })
+  it("줄마다 따로 적은 숫자·이름표는 붙여 읽지 않는다", async () => {
+    const md = "| 구분 | 실적 | 문의 |\n| --- | --- | --- |\n| 가온 | XXNUM | XXMAIL |"
+    const doc = await splitCells("실적\n\n" + md, { XXNUM: ["202", "45012", "34", "110234", "567890"], XXMAIL: ["E-mail", "hong@example.kr"] })
+    const r = await redactDocument(doc)
+    const text = await body(r.data!)
+    assert.ok(text.includes("202<br>45012<br>34<br>110234<br>567890"), text)
+    assert.ok(text.includes("E-mail<br>h●●●@example.kr"), text)
+    assert.deepEqual(r.fileHits.filter((h) => h.part.includes("section0")).length, 1, "한 번만 센다")
+  })
+})
