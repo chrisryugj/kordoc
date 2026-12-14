@@ -337,8 +337,8 @@ function joinNestedParts(u: IRCell, d: IRCell): IRBlock | null {
 
 /** 쪽 경계 괘선과 목록 번호 증거 범위 — joinSplitParts 가 두 조각 곁정보로 정한다 */
 interface Cut { open: boolean; ruled: boolean; list: "any" | "multi" | "none" }
-/** 칸 글 전체가 온전한 수 하나: 부호·천 단위·소수·백분율 */
-const WHOLE_VALUE = /^[(]?[-−△▲▽+]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*%?[)]?$/
+/** 칸 글 전체가 온전한 값 하나: 부호·천 단위·소수·백분율·금액과 수량 단위, 값 없음 줄표("-" / "1,030") */
+const WHOLE_VALUE = /^(?:[(]?[-−△▲▽+]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|(?:[천만억]|백만|십억)?원|명|건|개소?|대|회)?[)]?|[-−–—])$/
 const NO_CUT: Cut = { open: false, ruled: false, list: "any" }
 
 function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number, colXs: number[], textOnly = false, cut: Cut = NO_CUT, lex?: WrapLexicon): boolean {
