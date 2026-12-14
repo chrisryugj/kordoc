@@ -9,10 +9,10 @@
  */
 
 import type { BorderVariants } from "./border-variants.js"
-import type { IRTable, PatchSkip } from "../types.js"
+import type { IRCell, IRTable, PatchSkip } from "../types.js"
 import {
   buildParagraphSplices, buildRangeSplices, paraTText,
-  type SectionScan, type ScanTable, type SpliceEdit,
+  type SectionScan, type ScanCell, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
   normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
@@ -130,6 +130,30 @@ export function cellEmphasisMissed(
   return !applied || !style || !!style.missed || restyledKept(b, a, b.plain, a.plain)
 }
 
+/** 글은 그대로고 강조·첨자만 바뀐 칸 줄인가. 글자 모양은 안 고치므로 알린다 (본문 문단의 "텍스트 외 변경"과 같다) */
+export function cellLineRestyled(b: { plain: string; segs: string[]; flags: number[] } | undefined, a: { plain: string; segs: string[]; flags: number[] } | undefined): boolean {
+  return !!b && !!a && b.plain === a.plain && restyledKept(b, a, b.plain, a.plain)
+}
+
+/**
+ * 줄 수가 바뀐 칸 편집(restructureCellLines·stageCellLines)에서 못 옮긴 강조·첨자가 있는가. 남은 줄(같은 글)은 글자 모양이 그대로라 표지가 바뀌었으면
+ * 못 옮긴 것이다. 글을 고친 줄은 옛 줄의 글자 모양을 물려받는다: 없어진 옛 줄과 서식 꼴이 같으면 맞게 들어갔다. plainNew 는 새 줄을 평문으로 넣는
+ * 경로(HWP)라 짝 없는 강조 줄도 못 옮긴 것으로 본다
+ */
+export function cellLinesRestyled(before: ReturnType<typeof cellStyledLines>, after: ReturnType<typeof cellStyledLines>, plainNew: boolean): boolean {
+  const text = (l: { plain: string }): string => l.plain.trim()
+  const kept = new Set(after.map(text)), gone = before.filter(l => !kept.has(text(l)))
+  return after.some(a => {
+    const same = before.filter(b => text(b) === text(a))
+    if (same.length) return same.every(b => restyledKept(b, a, b.plain, a.plain))
+    if (!plainNew || !a.flags.some(Boolean)) return false
+    const k = gone.findIndex(b => b.flags.join() === a.flags.join() && !restyledKept(b, a, b.plain, a.plain))
+    if (k >= 0) gone.splice(k, 1)
+    return k < 0
+  })
+}
+
+export const STYLE_ONLY_SKIP = "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원"
 export const EMPHASIS_NOTE = "강조(굵게·밑줄 등) 추가·삭제는 미지원: 글만 적용, 원문 글자 모양 유지"
 
 /** GFM 표 행 추가/삭제 — table-rows 엔진에 GFM 도메인을 연결 */
@@ -409,6 +433,31 @@ export function patchTextChunkTable(
 // ── 셀 공통 적용 ──
 
 /**
+ * 평탄화한 칸 글이 스캔 문단 글과 달라도 고칠 수 있는 칸인가: 칸 블록에서 중첩 표를 뺀 문단 글이 스캔 글과 같을 때. 둘 다 빈 글이면 중첩
+ * 표만 든 칸이어야 한다. 글이 개체 안에만 있는 칸(양식 선택 상자·수식·글상자)은 blocks 가 없어 빈 글끼리 같다고 나와, 옛 글을 남긴 채 새 글을
+ * 덧붙이고 적용으로 셌다("☐ 안전대책☑ 안전대책", form-002.hwp 한 문서에서 180칸, 65차 리뷰)
+ */
+export function matchesOutsideNested(irCell: IRCell, scanJoined: string): boolean {
+  const blocks = irCell.blocks ?? []
+  const flat = normForMatch(noScriptTags(blocks.filter(b => b.type === "paragraph" || b.type === "heading").map(b => b.text ?? "").join("\n")))
+  return normForMatch(scanJoined) === flat && (flat !== "" || blocks.some(b => b.type === "table"))
+}
+
+/** 칸에서 스캔 문단 글 합산(빈 문단 빼고) */
+export function scanCellText(cell: ScanCell): string {
+  return cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
+}
+
+/** 평탄화한 칸 글이 스캔 문단 글과 같은가. 첨자 태그·각주 표기·이미지 토큰은 원문 hp:t 에 없는 파서 표기라 떼고 맞댄다 */
+export function cellTextMatchesScan(irCell: IRCell, scanJoined: string): boolean {
+  // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
+  const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
+  return normForMatch(scanJoined) === normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))
+}
+
+export const CELL_COMPLEX_SKIP = "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가"
+
+/**
  * 격자 좌표 (gridR, gridC)의 셀에 새 텍스트 라인들을 적용.
  * 라인 ↔ 셀 내 비어있지 않은 문단 순서 매핑 (filler-hwpx 치환 전략).
  * (session.ts 블록 단위 셀 편집에서도 공용)
@@ -454,17 +503,12 @@ export function applyCellEdit(
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)
   const irCell = table.cells[gridR]?.[gridC]
-  const scanJoined = cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
-  // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
-  const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
-  // IR 글의 첨자 태그는 파서 표기(원문 hp:t 엔 없다)라 떼고 맞댄다
-  if (irCell && normForMatch(scanJoined) !== normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))) {
+  const scanJoined = scanCellText(cell)
+  if (irCell && !cellTextMatchesScan(irCell, scanJoined)) {
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
-      const flatBlocks = (irCell.blocks ?? []).filter(b => b.type === "paragraph" || b.type === "heading")
-      const flatJoined = noScriptTags(flatBlocks.map(b => b.text ?? "").join("\n"))
-      if (normForMatch(scanJoined) !== normForMatch(flatJoined)) {
-        return skip("셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
+      if (!matchesOutsideNested(irCell, scanJoined)) {
+        return skip(CELL_COMPLEX_SKIP)
       }
     }
   }
@@ -517,6 +561,7 @@ export function applyCellEdit(
     const st = cellStyledLines(after).map(trimStyled)
     const styles = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)) }
     const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, ctx.sectionSplices, normForMatch, styles)
+    if (done && cellLinesRestyled(cellStyledLines(before), st, false)) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
     if (done !== null) return done
   }
 
@@ -588,7 +633,10 @@ export function applyCellEdit(
     for (let i = 0; i < nonEmpty.length; i++) {
       // assigned는 sanitize된 마크다운 도메인, nonEmpty[i].text는 XML 원문 — 정규화
       // 동치면 미편집 문단이므로 재작성하지 않는다 (공백·run 서식 보존)
-      if (assigned[i] === nonEmpty[i].text || normForMatch(assigned[i]) === normForMatch(nonEmpty[i].text)) continue
+      if (assigned[i] === nonEmpty[i].text || normForMatch(assigned[i]) === normForMatch(nonEmpty[i].text)) {
+        if (cellLineRestyled(beforeStyled[i], afterStyled[i])) emphMissed = true
+        continue
+      }
       // 바뀐 자리만 고친다: 여러 색 run 제목 칸이 첫 run 하나로 합쳐지지 않게 (맞대지 못하면 문단 통째 쓰기).
       // 날짜 자리표시 칸("     년   월 -     년   월")의 앞뒤·사이 공백은 값이 들어갈 빈칸이라 남기지 않고 글 전체를 바꾼다 (#151)
       const xml = ctx.scans[nonEmpty[i].sectionIndex]?.xml
@@ -604,7 +652,7 @@ export function applyCellEdit(
     }
   }
 
-  if (splices.length === 0) return noteApplied ? 1 : 0
+  if (splices.length === 0) return emphMissed ? skip(STYLE_ONLY_SKIP) : noteApplied ? 1 : 0
   ctx.sectionSplices[sectionIndex].push(...splices)
   if (emphMissed) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
   return 1

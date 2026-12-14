@@ -33,7 +33,8 @@ import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, Dif
 import { buildOrigUnits, diffUnitLists, patchHwpx, patchInput, fallbackPlain, type OrigUnit } from "./patcher.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
-import { anchorAfter, anchorAfterHost, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
+import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
+import { anchorAfter, anchorAfterHost, topParaOf, ownPictures, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
 import { detectFormat } from "../detect.js"
 import { splitMarkdownUnits, alignUnitsEx, alignImageNames, summarize, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP, type MdUnit } from "./markdown-units.js"
 import { EMPHASIS_NOTE } from "./table-patch.js"
@@ -61,8 +62,6 @@ interface CfbModule {
 
 // 본문 레코드 태그 — record.ts의 TAG_PARA_SHAPE(0x45)는 본문 맥락에선 LINE_SEG
 const TAG_PARA_LINE_SEG = 0x0045
-/** 표를 띄운 문단의 글 바로 뒤(표 앞)에 넣은 새 문단이 레코드로는 그 문단 뒤(표 뒤)에 들어갔을 때의 부분 적용 사유 */
-export const NEW_PARA_AFTER_TABLE = "블록 추가: 표를 띄운 문단의 글 뒤에 넣은 문단은 그 문단의 표 뒤에 들어갑니다 (표는 앞 문단에 붙은 개체라 그 앞에 넣을 수 없음)"
 /** 새 평문 문단이 본뜰 문단 모양이 모두 문단 머리(개요·번호·글머리표) 있는 모양일 때의 건너뜀 사유 */
 export const NEW_PARA_HEADED = "블록 추가: 본뜰 문단 모양에 문단 번호·글머리표가 있어 미지원 (새 평문이 번호 문단이 되고 뒤 번호가 밀림)"
 
@@ -549,21 +548,41 @@ export async function patchHwp(
     const t = tableMap.get(u.blockIdx)
     return t ? anchorAfterHost(scans[t.sectionIndex], t.hostIdx, scans[t.sectionIndex].paras) : null
   }
-  // 표를 띄운 문단: 파서는 그 문단 글 뒤에 표 블록을 낸다. 문단 글 바로 뒤(표 블록 앞)에 넣은 새 문단도 레코드로는 그 문단(표 컨트롤
-  // 포함) 뒤에만 들어가 다시 읽으면 표 뒤에 온다. 자리가 다르다고 부분 적용으로 알린다
-  const hostLastTable = new Map<string, number>()
-  for (const [bi, t] of tableMap) { const k = `${t.sectionIndex}:${t.hostIdx}`; hostLastTable.set(k, Math.max(hostLastTable.get(k) ?? -1, bi)) }
-  const pastTables = (u: OrigUnit): boolean => {
-    const p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
-    return !!p && (hostLastTable.get(`${p.sectionIndex}:${p.headerIdx}`) ?? -1) > u.blockIdx
+  // 개체를 띄운 문단: 파서는 그 문단 글 뒤에 표·그림·글상자 블록을 낸다. 문단 글 바로 뒤(개체 블록 앞)에 넣은 새 문단도 레코드로는 그 문단
+  // (컨트롤 포함) 뒤에만 들어가 다시 읽으면 개체 뒤에 온다. 자리가 다르다고 부분 적용으로 알린다. 그림 블록은 레코드 자리를 몰라 바로 앞
+  // 블록의 문단에 든 그림 수만큼만 그 문단 것으로 센다 (HWPX structure-edit lastUnitOf 와 같다)
+  const hostOf = (bi: number): string | undefined => {
+    const t = tableMap.get(bi), p = paraMap.get(bi)?.para
+    return t ? `${t.sectionIndex}:${topParaOf(scans[t.sectionIndex], t.hostIdx)}` : p && `${p.sectionIndex}:${topParaOf(scans[p.sectionIndex], p.headerIdx)}`
   }
-  let anchorPast = false
-  const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reason: NEW_PARA_AFTER_TABLE, after: summarize(raw), partial: true }) }
+  const hostLast = new Map<string, { bi: number; what: "표" | "그림" | "글상자" }>()
+  {
+    let cur: string | undefined, pics = 0
+    origBlocks.forEach((b, bi) => {
+      if (b.type === "image") {
+        if (cur && pics > 0) { pics--; hostLast.set(cur, { bi, what: "그림" }) }
+        return
+      }
+      const host = hostOf(bi)
+      if (!host) pics = 0
+      else if (host !== cur) { const [s, h] = host.split(":").map(Number); pics = ownPictures(scans[s], h) }
+      cur = host
+      if (host) hostLast.set(host, { bi, what: b.type === "table" ? "표" : "글상자" })
+    })
+  }
+  const pastObject = (u: OrigUnit): "표" | "그림" | "글상자" | undefined => {
+    const host = u.fragment ? undefined : hostOf(u.blockIdx)
+    const last = host ? hostLast.get(host) : undefined
+    return last && last.bi > u.blockIdx ? last.what : undefined
+  }
+  let anchorPast: ReturnType<typeof pastObject>
+  const added: number[] = []
+  const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reason: newParaAfterObject(anchorPast), after: summarize(raw), partial: true }) }
   for (const [oi, ei] of pairs) {
     if (oi !== null && ei !== null) {
       const orig = origUnits[oi]
       const edited = editedUnits[ei]
-      anchor = anchorOf(orig); anchorBlock = orig.blockIdx; anchorPast = pastTables(orig)
+      anchor = anchorOf(orig); anchorBlock = orig.blockIdx; anchorPast = pastObject(orig)
       if (orig.raw === edited.raw) continue
       // 거친 정렬은 가운데를 자리대로 짝짓는다. 종류나 글이 크게 다른 짝은 한 칸 밀린 짝일 수 있어 건너뛴다 (HWPX 와 같다)
       if (coarse && coarsePairDoubtful(orig, edited)) {
@@ -573,7 +592,7 @@ export async function patchHwp(
       applied += modifyUnit5(oi, orig, edited, ctx, unitKeys, origUnits)
     } else if (oi !== null) {
       const u = origUnits[oi], p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
-      anchor = anchorOf(u); anchorBlock = u.blockIdx; anchorPast = pastTables(u)
+      anchor = anchorOf(u); anchorBlock = u.blockIdx; anchorPast = pastObject(u)
       if (p && !coarse && deleteBodyPara(scans[p.sectionIndex], p)) { applied++; bodyEdited.add(scans[p.sectionIndex]); continue }
       skipped.push({ reason: "블록 삭제는 미지원 (v1), 원본 유지", before: summarize(u.raw) })
     } else if (ei !== null) {
@@ -585,7 +604,7 @@ export async function patchHwp(
           const missed = addBodyPara({ ...anchor, tpl }, nt, charBook)
           if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
           notePast(editedUnits[ei].raw)
-          applied++; bodyEdited.add(anchor.scan); continue
+          applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
         }
       }
       const text = editedUnits[ei].kind === "text" && !hm ? newBlockText(editedUnits[ei].raw) : null
@@ -596,7 +615,7 @@ export async function patchHwp(
         const missed = addBodyPara({ ...anchor, tpl }, text, charBook)
         if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
         notePast(editedUnits[ei].raw)
-        applied++; bodyEdited.add(anchor.scan); continue
+        applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
       }
       skipped.push({ reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
     }
@@ -677,7 +696,10 @@ export async function patchHwp(
       // 본문 문단은 \n(재파싱 방출)과 <br>(편집)로 강제 줄바꿈 표기 규약이 달라 raw 비교가
       // 항상 잔차를 낸다 — 표기를 통일해 완전 적용된 패치를 '잔차'로 오보고하지 않게 한다 (hwp5-2)
       const normBr = (u: MdUnit): MdUnit => ({ ...u, raw: u.raw.replace(/<br\s*\/?\s*>/gi, "\n") })
-      verification = diffUnitLists(splitMarkdownUnits(reparsed.markdown).map(normBr), editedUnits.map(normBr))
+      const got = splitMarkdownUnits(reparsed.markdown).map(normBr), want = editedUnits.map(normBr)
+      verification = diffUnitLists(got, want)
+      dropPlacementNotes(skipped, verification)
+      noteMovedParas(skipped, got, want, added)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${msg(err)}` }
     }

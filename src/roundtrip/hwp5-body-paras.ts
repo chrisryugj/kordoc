@@ -11,7 +11,28 @@ import { styledInline } from "./inline-edit.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
-const TAG_CTRL_HEADER = 0x47
+const TAG_PARA_HEADER = 0x42, TAG_CTRL_HEADER = 0x47, TAG_PICTURE = 0x55
+const CTRL_TBL = 0x74626c20
+
+/** 레코드가 든 본문 맨 위 문단(PARA_HEADER, level 0) */
+export function topParaOf(scan: SectionScan5, idx: number): number {
+  let i = idx
+  while (i > 0 && !(scan.records[i].tagId === TAG_PARA_HEADER && scan.records[i].level === 0)) i--
+  return i
+}
+
+/** 문단 묶음에 든 그림 수 (표 칸 안 그림은 표 블록 몫이라 뺀다) */
+export function ownPictures(scan: SectionScan5, headerIdx: number): number {
+  const recs = scan.records, end = groupEnd(scan, headerIdx)
+  let n = 0
+  for (let j = headerIdx + 1; j < end; j++) {
+    if (recs[j].tagId === TAG_PICTURE) n++
+    if (recs[j].tagId !== TAG_CTRL_HEADER || recs[j].data.length < 4 || recs[j].data.readUInt32LE(0) !== CTRL_TBL) continue
+    const level = recs[j].level
+    while (j + 1 < end && recs[j + 1].level > level) j++
+  }
+  return n
+}
 
 /** 끼울 자리의 기준 — 문단(그 문단 모양을 본뜬다)과 그 묶음 끝 */
 export interface BodyAnchor { scan: SectionScan5; tpl: ScanPara5; at: number }

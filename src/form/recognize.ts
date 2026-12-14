@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel, isAllLabelRow } from "./match.js"
+import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -96,6 +96,17 @@ export function isDatePlaceholder(text: string): boolean {
 /** 빈 값 칸: 비었거나 밑줄·괄호 빈칸·대시 같은 자리표시뿐 */
 export function isBlankValue(text: string): boolean {
   return /^[\s_()（）\-\u2014\u2013~.·,]*$/.test(text) // 대시(U+2014·U+2013)도 자리표시
+}
+
+/** 이름을 적는 하위 이름표("상호"·"명칭"·"성명"·"업체명"…). "명"·"상호" 로 끝나는 사람 이름("이소명"·"최상호")과 갈리게 앞 낱말을 묶는다 */
+const NAME_SUBLABEL_RE = /^(?:상호|이름)$|(?:명칭|성명|(?:법인|단체|기관|업체|업소|회사|조합|기업|사업장|사업자|시설|병원|학교|은행|대표자|상호|협회|센터|영업소|공장|농장|과정|단지|장비|제품|품목|물품|물질|사업|용역|자격증?)명)$/
+
+/**
+ * 여러 행에 걸친 행 머리 옆 칸이 이름을 적는 하위 이름표인가("신청인 | 업체(업소)명 | 사업장 규모(㎡)"). 괄호 설명을 빼고 본다. 그 옆 칸도 인쇄
+ * 글이면 isSubLabelBeside 가 안 걸려, 행 머리 값이 이름표를 지우고 들어갔다 (법령 서식 신청인 10건·신고인 4건, 65차 리뷰)
+ */
+export function isNameSubLabel(labelRowSpan: number, text: string): boolean {
+  return labelRowSpan > 1 && NAME_SUBLABEL_RE.test(text.replace(/[(（][^()（）]*[)）]/g, "").trim().replace(LEADING_ITEM_NO_RE, "").replace(/[\s:：]/g, ""))
 }
 
 /**
@@ -307,6 +318,8 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
         if (!labelCell || !valueCell) continue
         // 행 머리 옆 하위 라벨 칸("신청인 | 상호 또는 법인명칭 | 빈칸")은 값이 아니다 — 채우기도 그 칸에 쓰지 않는다 (#145)
         if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r]?.[nextAnchor(vc + valueCell.colSpan)]?.text)) continue
+        // 이름 칸("업체(업소)명")도 같다. 옆이 키워드 라벨("성명")이거나 칸이 모두 이름표인 행은 채우기가 행 머리 칸 안에 적으므로 종전대로 둔다
+        if (isNameSubLabel(labelCell.rowSpan, valueCell.text) && !isKeywordLabel(valueCell.text) && !isAllLabelRow(anchors.map(x => x?.text ?? ""), true)) continue
         // 번호 항목명 옆 칸이 또 번호 항목명("① 다발 구역 지도 | ② 결론 카드" 그림 설명 줄)이면 값이 아니다. 채우기도 그 칸을 남의 라벨로 본다(isForeignLabel)
         if (LEADING_ITEM_NO_RE.test(labelCell.text.trim()) && isLoneItemHead(valueCell.text)) continue
         if (IMAGE_ONLY_RE.test(valueCell.text.trim())) continue
@@ -408,7 +421,7 @@ const LABEL_TYPE_RULES: Array<[RegExp, FormFieldType]> = [
 
 /** 필드 타입 추론 — 기존 값의 패턴 우선, 없으면 라벨 키워드 */
 export function inferFieldType(label: string, value: string): FormFieldType {
-  if (/[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
+  if (/[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
 
   const v = value.trim()
   if (v) {
