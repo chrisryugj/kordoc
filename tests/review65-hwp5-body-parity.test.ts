@@ -43,6 +43,10 @@ test("(2) 입력 상자에 적힌 글", async () => {
   assert.equal(r.hwp.markdown, "부서 총무과 \\$5 \\<sub> 귀하")
   assert.equal(r.hwp.markdown, r.hwpx.markdown)
   assert.equal((await read(pack([para([secd(), "빈칸은 ", edit(""), "그대로"])]))).hwp.markdown, "빈칸은 그대로")
+  // 여러 줄 입력 상자의 CRLF 는 줄바꿈 하나로, 제어 글자(파서 안 표 자리 표지 U+001E 등)는 뺀다
+  const multi = await read(pack([para([secd(), "의견 ", edit("첫 줄\r\n둘째\x1e 줄\x02"), " 끝"])]))
+  assert.equal(multi.hwp.markdown, "의견 첫 줄\n둘째 줄 끝")
+  assert.equal(multi.hwp.markdown, multi.hwpx.markdown)
 })
 
 test("(3) 번호 모양이 사용자 기호인 각주와 자동 번호", async () => {

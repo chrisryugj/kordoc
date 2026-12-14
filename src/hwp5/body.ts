@@ -463,7 +463,8 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       const kind = rec && rec.length >= 14 ? rec.toString("latin1", 0, 4) : ""
       if (!rec || (kind !== "tbc+" && kind !== "tbr+" && kind !== "tde+") || ctrl.data.length < 20) return
       const p = formProps(rec.toString("utf16le", 14, Math.min(rec.length, 14 + rec.readUInt16LE(12) * 2)))
-      const label = kind === "tde+" ? p.get("Text") ?? ""
+      // 여러 줄 입력 상자의 CRLF 는 줄바꿈 하나, 다른 제어 글자는 뺀다(U+001E 는 파서 안 표 자리 표지라 문단이 갈라졌다)
+      const label = kind === "tde+" ? (p.get("Text") ?? "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f]/g, "")
         : formButtonLabel(Number(p.get("Value") ?? 0) === 1, kind === "tbr+", ctrl.data.readUInt32LE(16), p.get("Caption") ?? "")
       ctrl.inlineText = label.replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
       return
