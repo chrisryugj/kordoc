@@ -1,4 +1,4 @@
-/** 65차: 모양 스트림 없이 값만 채운 양식 PDF 의 값이 말없이 빠지던 것 — 어느 칸을 못 읽었는지 경고한다 */
+/** 65차: 모양 스트림 없이 값만 채운 양식 PDF 의 값이 말없이 빠지던 것: 어느 칸을 못 읽었는지 경고한다 */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"

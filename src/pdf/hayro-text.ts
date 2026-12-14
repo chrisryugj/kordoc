@@ -174,7 +174,7 @@ function unrotate(x: number, y: number, m: number[], lx: number, ly: number, pm:
   return [...inv(x, y, m), ...inv(lx, ly, pm)] as [number, number, number, number]
 }
 
-/** 글자 틈 자리를 낱말 순번으로 — 조각 글은 뒤에서 공백·호환 문자가 정리돼도 낱말 수는 그대로다. at 은 [앞 낱말 수, 틈 시작, 틈 끝] 을 늘어놓은 것 */
+/** 글자 틈 자리를 낱말 순번으로: 조각 글은 뒤에서 공백·호환 문자가 정리돼도 낱말 수는 그대로다. at 은 [앞 낱말 수, 틈 시작, 틈 끝] 을 늘어놓은 것 */
 function wordGaps(str: string[], gaps: number[], tight: number): PdfTextItem["gaps"] {
   const at: number[] = []
   let words = 0, inWord = false, g = 0

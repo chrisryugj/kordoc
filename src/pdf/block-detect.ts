@@ -978,19 +978,19 @@ export function removeHeaderFooterBlocks(
       const pages = [...(patternPages.get(p) ?? [])]
       const span = pages.length ? maxOf(pages) - minOf(pages) + 1 : 0
       // 숫자가 등장마다 바뀌면(쪽 번호) 드문드문해도 러닝 머리·바닥글이다 — 일부 쪽에선 표에 흡수돼 따로 선 등장이 성기다(hwp3-sample11)
-      // 표 상자는 번호만 바뀌는 드문 상자가 본문이다(안건 표지 "제2차 재정운용전략협의회 | 26-2-1", 56쪽 중 4쪽) — 밀도도 본다
+      // 표 상자는 번호만 바뀌는 드문 상자가 본문이다(안건 표지 "제2차 재정운용전략협의회 | 26-2-1", 56쪽 중 4쪽): 밀도도 본다
       // 숫자가 바뀌는 꼴은 바뀌는 숫자가 낱말에 붙지 않았거나(쪽 번호·도장) 같은 글이 쪽마다 되풀이될 때(장 머리말 "제1장 총칙")만이다 —
       // 쪽마다 하나씩 바뀌는 첨부 이름표 "<붙임2>"·"<별지 서식 제3호>" 는 서식 번호라 본문이다(pair06·pr-1674, 연속 쪽이라 밀도도 넘는다)
       const varying = (patternNumbers.get(p)?.size ?? 0) > 1
       const occ = patternOcc.get(p) ?? []
-      // 머리 띠와 표 상자에서는 낱말에 안 붙은 숫자라도 쪽과 같이 늘어야 한다 — 교재 강의 번호 "강의 01."·"예제 02-02."(온새미로), 부속서 제목
+      // 머리 띠와 표 상자에서는 낱말에 안 붙은 숫자라도 쪽과 같이 늘어야 한다. 교재 강의 번호 "강의 01."·"예제 02-02."(온새미로), 부속서 제목
       // "부속서 3"(선박 코드), 통지서마다 다른 접수번호는 쪽 번호가 아니다 (running-numbers.ts)
       const dense = pages.length >= span * 0.4
       const pageNumbered = () => runningNumbers(occ, tables ? "table" : top ? "top" : "bottom", tables || looseVaryingNumber(occ, top), dense)
       if (count >= MIN_REPEAT && pages.length >= MIN_REPEAT && (varying ? pageNumbered() : dense)) {
         repeatedPatterns.add(p)
       } else if (varying && !tables && !top && looseVaryingNumber(occ)) {
-        // 바닥 띠의 번호 줄 무리 가운데 글자까지 같은 줄이 잇단 쪽마다 되풀이되면 그 줄은 바닥글이다 — 여러 쪽 표 아래 세출 과목 코드
+        // 바닥 띠의 번호 줄 무리 가운데 글자까지 같은 줄이 잇단 쪽마다 되풀이되면 그 줄은 바닥글이다. 여러 쪽 표 아래 세출 과목 코드
         // "☞ : 064-3100-3118-211-210 :"(문화재청 예산서 9쪽 연속)이 남으면 쪽을 넘는 표가 갈린다
         for (const text of new Set(occ.map(o => o.text))) {
           const at = [...new Set(occ.filter(o => o.text === text).map(o => o.page))]

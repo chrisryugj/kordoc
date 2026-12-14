@@ -51,7 +51,7 @@ function besideOwn(b: IRBlock, p: IRBlock, c: IRBlock): boolean {
   return bx2 <= t.x + 1 || bx1 >= t.x + t.width - 1
 }
 
-/** 쪽 번호 한 줄 — "21", "- 21 -", "3 / 12" */
+/** 쪽 번호 한 줄: "21", "- 21 -", "3 / 12" */
 const PAGE_NUMBER_TEXT = /^(?:[-–—]?\s*\d{1,4}\s*[-–—]?|\d{1,4}\s*\/\s*\d{1,4})$/
 
 /**
@@ -60,7 +60,7 @@ const PAGE_NUMBER_TEXT = /^(?:[-–—]?\s*\d{1,4}\s*[-–—]?|\d{1,4}\s*\/\s*\
  * 기준집 p.29-30: 앞 쪽 끝 행 가중치 1.5 칸이 다음 쪽 두 행에 걸친 표가 두 표로 갈려 다음 쪽 행의 가중치가 빈 칸). 쪽 높이를 모르면 두지 않는다
  */
 function pageNumberBetween(b: IRBlock, p: IRBlock, c: IRBlock, pageHeights?: Map<number, number>): boolean {
-  // "- 1 -" 은 앞 단계(detectListBlocks)가 이미 목록 항목으로 바꿔 놓았다 — 문단만 보면 공문서에 흔한 이 꼴에서 표가 쪽마다 갈렸다
+  // "- 1 -" 은 앞 단계(detectListBlocks)가 이미 목록 항목으로 바꿔 놓았다. 문단만 보면 공문서에 흔한 이 꼴에서 표가 쪽마다 갈렸다
   if ((b.type !== "paragraph" && b.type !== "list") || !b.bbox || !PAGE_NUMBER_TEXT.test(b.text?.trim() ?? "")) return false
   const h = b.pageNumber ? pageHeights?.get(b.pageNumber) : undefined
   if (!h) return false

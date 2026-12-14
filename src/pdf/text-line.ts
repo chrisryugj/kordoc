@@ -53,7 +53,7 @@ export interface NormItem {
   fw?: number
   /** 콘텐츠 스트림 순번 — 좌표가 겹친 글자의 순서를 되살리는 데만 쓴다 (sortLineByX) */
   seq?: number
-  /** PdfTextItem.gaps — 틈 자리는 반올림한 x 에서 잰 거리로 고쳐 담는다 */
+  /** PdfTextItem.gaps: 틈 자리는 반올림한 x 에서 잰 거리로 고쳐 담는다 */
   gaps?: PdfTextItem["gaps"]
   /** 글자 간격으로 보고 공백을 지운 숫자 조각의 지우기 전 글 ("45 0 -7 3 40 )") */
   spaced?: string
@@ -226,7 +226,7 @@ export function dominantStyle(items: NormItem[]): { fontSize: number; fontName?:
   return fontName ? { fontSize: dominantSize, fontName } : { fontSize: dominantSize }
 }
 
-/** 두 자리 넘는 온전한 수 — 부호·천 단위·소수점까지. 앞 수에 붙는 괄호 덧말("2,519 (76)")은 아니다 */
+/** 두 자리 넘는 온전한 수: 부호·천 단위·소수점까지. 앞 수에 붙는 괄호 덧말("2,519 (76)")은 아니다 */
 const WHOLE_NUMBER = /^[-−]?\d[\d,.]*\d$/
 /** 낱말 안에도 이만큼(em) 글자 틈이 있으면 자간을 벌린 글이다 ("20 26" 의 0.06) */
 const TRACKED_GAP = 0.03
@@ -326,7 +326,7 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
   const deduped: NormItem[] = []
   for (let i = 0; i < sorted.length; i++) {
     let isDup = false
-    // 쪽을 채우는 큰 글자(장 표지의 580pt "1")는 4pt 어긋나게 덧찍어도 크기의 0.7% 다 — "11" 로 남았다(편람)
+    // 쪽을 채우는 큰 글자(장 표지의 580pt "1")는 4pt 어긋나게 덧찍어도 크기의 0.7% 다. "11" 로 남았다(편람)
     const big = sorted[i].fontSize * 0.02, yTol = Math.max(3, big)
     // Y 정렬(desc)이므로 역순 스캔 — Y 차이가 tolerance를 넘으면 중단
     for (let j = deduped.length - 1; j >= 0; j--) {

@@ -1,7 +1,7 @@
 /**
- * /Rotate 쪽 세우기 — 엔진은 글과 선을 돌리지 않은 사용자 좌표로 준다. 화면에 똑바로 보이는 가로 표 쪽을 /Rotate 90·180·270 으로 담은 PDF(가로 쪽을
+ * /Rotate 쪽 세우기: 엔진은 글과 선을 돌리지 않은 사용자 좌표로 준다. 화면에 똑바로 보이는 가로 표 쪽을 /Rotate 90·180·270 으로 담은 PDF(가로 쪽을
  * 세로 용지로 인쇄했거나 뷰어에서 돌려 저장한 파일)는 그대로 읽으면 낱말마다 문단이 되고, 180 은 표 행이 거꾸로 나왔으며, 270 은 머리 글이 한 칸 밀려
- * 값이 옆 열 이름으로 읽혔다. 보이는 방향으로 글이 서는 쪽만 세운다 — 똑바로 쓴 글을 일부러 눕혀 둔 쪽은 종전 좌표가 읽는 방향이다
+ * 값이 옆 열 이름으로 읽혔다. 보이는 방향으로 글이 서는 쪽만 세운다. 똑바로 쓴 글을 일부러 눕혀 둔 쪽은 종전 좌표가 읽는 방향이다
  */
 
 import type { PdfTextItem } from "./text-line.js"
@@ -20,7 +20,7 @@ export function uprightTurn(items: PdfTextItem[], rotate: number, view: number[]
     : rotate === 180 ? { matrix: [-1, 0, 0, -1, x2, y2], width: w, height: h }
     : rotate === 270 ? { matrix: [0, 1, -1, 0, y2, -x1], width: h, height: w } : null
   if (!turn) return null
-  // 글자 수로 무게를 단다 — 왼쪽에서 오른쪽으로 선 글이 돌리기 전보다 많아야 한다
+  // 글자 수로 무게를 단다. 왼쪽에서 오른쪽으로 선 글이 돌리기 전보다 많아야 한다
   let before = 0, after = 0
   for (const it of items) {
     const n = it.str?.trim().length ?? 0, [a, b] = it.transform as [number, number]

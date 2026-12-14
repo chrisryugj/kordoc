@@ -8,7 +8,7 @@ export interface RunningLine { page: number; text: string }
 
 const numbersOf = (o: RunningLine): string[] => o.text.match(/\d+/g) ?? []
 
-/** j 번째 숫자가 쪽과 함께 느는 쪽의 비율 — 쪽과의 차이가 가장 흔한 값인 쪽의 몫. 한 쪽에 두 쪽을 모아 찍으면 두 배로 는다 */
+/** j 번째 숫자가 쪽과 함께 느는 쪽의 비율: 쪽과의 차이가 가장 흔한 값인 쪽의 몫. 한 쪽에 두 쪽을 모아 찍으면 두 배로 는다 */
 function trackShare(occ: RunningLine[], nums: string[][], j: number): number {
   const pages = new Set(occ.map(o => o.page)).size
   let best = 0
@@ -20,7 +20,7 @@ function trackShare(occ: RunningLine[], nums: string[][], j: number): number {
   return best / pages
 }
 
-/** 쪽 번호가 아닌 번호 이름표 — "붙임 1"·"사례 2", "접수번호 : 1001"·"의안번호 107", 홀로 선 날짜. 쪽마다 하나씩 늘어도 본문이다 */
+/** 쪽 번호가 아닌 번호 이름표: "붙임 1"·"사례 2", "접수번호 : 1001"·"의안번호 107", 홀로 선 날짜. 쪽마다 하나씩 늘어도 본문이다 */
 const ANNEX_LABEL = /^(?:붙\s*임|첨\s*부|별\s*첨|별\s*지|별\s*표|참\s*고|부\s*록|서\s*식|양\s*식|사\s*례|예\s*시|예\s*제|안\s*건|과\s*제|강\s*의|문\s*제)\s*(?:제\s*)?\d+(?:[-.]\d+)*\s*[.호)]?$/
 const DATE_LINE = /^\d{4}\s*[.년/-]\s*\d{1,2}\s*[.월/-]\s*\d{1,2}\s*[.일]?\s*(?:\([월화수목금토일]\))?$/
 const FOOTNOTE = /^\d{1,3}\s*\)|참조|역주/

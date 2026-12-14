@@ -1,5 +1,5 @@
 /**
- * 모양 없는 양식 값 — 값(/V)만 채우고 모양 스트림(/AP)을 만들지 않은 양식 PDF(/NeedAppearances true, 프로그램으로 채운 신청서)는 뷰어가 값을 그려
+ * 모양 없는 양식 값: 값(/V)만 채우고 모양 스트림(/AP)을 만들지 않은 양식 PDF(/NeedAppearances true, 프로그램으로 채운 신청서)는 뷰어가 값을 그려
  * 보여 주지만 쪽 내용에는 글이 없다. 엔진은 모양 스트림만 읽으므로 채운 값이 말없이 빠졌다. 값을 넣지는 못해도 어느 칸을 못 읽었는지 알린다.
  * 객체는 파일 바이트와 객체 스트림(/ObjStm)에서 글로 훑는다
  */
@@ -7,11 +7,11 @@
 import { inflateSync } from "zlib"
 import { pdfString } from "./hayro-meta.js"
 
-/** 객체 스트림을 풀어 보는 양의 합과 훑는 객체 글의 합 상한 — 양식 찾기에 큰 문서를 붙잡지 않는다 */
+/** 객체 스트림을 풀어 보는 양의 합과 훑는 객체 글의 합 상한: 양식 찾기에 큰 문서를 붙잡지 않는다 */
 const MAX_INFLATE = 16 * 1024 * 1024
 /** 양식 칸 사전 하나로 보는 최대 길이 */
 const MAX_OBJECT = 64 * 1024
-/** PDF 글 값 — 괄호 글은 짝 맞는 괄호 한 겹까지 */
+/** PDF 글 값: 괄호 글은 짝 맞는 괄호 한 겹까지 */
 const STRING = String.raw`(\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|<[\da-fA-F\s]*>)`
 const VALUE = new RegExp(String.raw`/V\s*(?:${STRING}|(\[))`), NAME = new RegExp(String.raw`/T\s*${STRING}`)
 

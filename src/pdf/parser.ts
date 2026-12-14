@@ -767,7 +767,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 쪽 아래 각주를 참조 문단 끝 " (주: …)" 로 — HWPX·HWP5 출력과 같은 자리
     outBlocks = inlineFootnotes(outBlocks, noteMarks)
     outBlocks = relocateEndnotes(outBlocks)
-    // 쪽번호는 쪽 위·아래 가장자리 띠에서 쪽과 함께 느는 숫자 문단뿐이다 — 본문 한가운데 홀로 선 숫자(차트 축 눈금 "0"·"500", 장 번호 "2")는 글이다
+    // 쪽번호는 쪽 위·아래 가장자리 띠에서 쪽과 함께 느는 숫자 문단뿐이다. 본문 한가운데 홀로 선 숫자(차트 축 눈금 "0"·"500", 장 번호 "2")는 글이다
     // removeHeaderFooter: false 면 쪽번호도 글로 남긴다(머리글·바닥글과 같은 쪽 가장자리 띠)
     if (options?.removeHeaderFooter !== false) outBlocks = dropPageNumberLines(outBlocks, pageHeights, pageCount)
     joinLatinCellWraps(outBlocks)

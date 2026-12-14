@@ -511,7 +511,7 @@ export function extractBlocksWithGrids(
   let finalTextBlocks: IRBlock[] = []
   let gutterX: number | null = null
   let panels: number[] | null = null
-  // 격자(제목 상자·아래 연락처 표)가 있는 쪽의 세 단 본문 — 단을 걸친 제목 무리(wideUnits)는 띠 경계로 제자리에 둔다
+  // 격자(제목 상자·아래 연락처 표)가 있는 쪽의 세 단 본문: 단을 걸친 제목 무리(wideUnits)는 띠 경계로 제자리에 둔다
   const wideUnits = new Set<IRBlock[]>(), wideGroups: boolean[] = []
   let prose: ProseColumns | null = null
   if (remaining.length > 0) {

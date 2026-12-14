@@ -1,5 +1,5 @@
 /**
- * 머리글·바닥글 제거(세 쪽 이상에서 되풀이되는 꼴)가 놓친 쪽 번호 줄 거르기 — 쪽 위·아래 가장자리 띠에 홀로 선 "3"·"- 3"·"3 / 12" 문단.
+ * 머리글·바닥글 제거(세 쪽 이상에서 되풀이되는 꼴)가 놓친 쪽 번호 줄 거르기: 쪽 위·아래 가장자리 띠에 홀로 선 "3"·"- 3"·"3 / 12" 문단.
  * 종전엔 꼴만 보고 지워 본문 숫자가 경고 없이 빠졌다: 마크다운 정리는 "- 10023"(합격자 수험번호)·"9/15"(일정 날짜)·"-15"(측정값) 줄을 쪽 어디서든,
  * 가장자리 띠는 절 번호 "2 | 부서별 주요업무" 의 "2"(여수 업무계획 40쪽)와 네 자리 수험번호 명단의 쪽 끝 세 명을 지웠다.
  * 쪽과 함께 느는 수만 쪽 번호로 본다. 근거가 없으면 글로 남긴다
@@ -7,7 +7,7 @@
 
 import type { IRBlock } from "../types.js"
 
-/** "3", "- 3", "3 / 12" — 양쪽 줄표 "- 3 -" 는 마크다운 정리(cleanPdfText)가 뺀다 */
+/** "3", "- 3", "3 / 12": 양쪽 줄표 "- 3 -" 는 마크다운 정리(cleanPdfText)가 뺀다 */
 const PAGE_NUMBER_LINE = /^(?:[-–—]\s*)?(\d{1,4})(?:\s*\/\s*(\d{1,4}))?$/
 const EDGE = 0.1
 
@@ -36,7 +36,7 @@ export function dropPageNumberLines(blocks: IRBlock[], pageHeights: Map<number, 
     return same >= min && (same * 2 > n || (same >= 3 && same * 3 >= n))
   }
   const near = (a: Candidate, b: Candidate, lines: number) => a !== b && a.page === b.page && Math.abs(a.cy - b.cy) <= lines * Math.max(a.h, b.h)
-  // 명단·눈금의 한 줄인가 — 세 줄 높이 안에 가로로 겹친 다른 숫자 줄이 있다
+  // 명단·눈금의 한 줄인가: 세 줄 높이 안에 가로로 겹친 다른 숫자 줄이 있다
   const listed = (c: Candidate) => all.some(o => near(o, c, 3) && Math.min(c.x2, o.x2) > Math.max(c.x1, o.x1))
   const drop = new Set<IRBlock>()
   for (const c of edge) {

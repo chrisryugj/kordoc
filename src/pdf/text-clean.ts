@@ -123,7 +123,7 @@ export function joinLatinCellWraps(blocks: IRBlock[]): void {
 }
 
 /**
- * @param opts.keepLoneNumbers 홀로 선 숫자 줄("- 10023"·"9/15" 까지)을 남긴다 — 파서가 쪽 가장자리 띠의 쪽번호 문단을 이미 뺐을 때(본문 한가운데 차트 축
+ * @param opts.keepLoneNumbers 홀로 선 숫자 줄("- 10023"·"9/15" 까지)을 남긴다. 파서가 쪽 가장자리 띠의 쪽번호 문단을 이미 뺐을 때(본문 한가운데 차트 축
  *  눈금·장 번호·수험번호·날짜는 글이다, page-number-lines.ts). 양쪽에 줄표를 두른 "- 2 -" 는 본문에 쓰는 일이 없어 어디서든 뺀다
  * @param opts.keepPageNumbers "- 2 -" 도 남긴다 (removeHeaderFooter: false)
  */
