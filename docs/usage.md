@@ -150,6 +150,7 @@ const filled = await fillForm(readFileSync("신청서.hwpx"), {
 }, "hwpx-preserve")
 writeFileSync("신청서_작성완료.hwpx", Buffer.from(filled.output as ArrayBuffer))
 // filled.fill.filled → 채운 필드, filled.fill.unmatched → 매칭 실패한 키
+// filled.fill.warnings → 값이 덮인 키("성 명"과 "성명"은 같은 키), 덮지 않아 넣지 못한 칸과 그 이유. 있을 때만
 ```
 
 - 값이 배열이면 같은 라벨의 등장 순서대로 하나씩 씁니다. 행 머리(`신청인`·위임장 `대표자`) 옆의 하위 라벨 칸(`상호 또는 법인명칭`·`성 명`)은
@@ -476,7 +477,7 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
   81MB)을 `~/.cache/kordoc/models/schift-pii/` 에 받고 SHA-256 을 대조하며, `onnxruntime-node`(optional dependency)가 필요합니다. 512토큰
   조각마다 CPU 로 수십~200ms 가 더 듭니다. 폐쇄망은 온라인 PC 의 같은 캐시 폴더 파일을 반입하세요. 모델은 Schift License v2.0(Apache 2.0 +
   직전 회계연도 매출 1천만 달러 초과 법인의 영리 사용 제한, 연구·평가·비영리는 항상 허용)이라 npm 패키지에 들어 있지 않고 켤 때만 받습니다.
-- `watch -d` 는 하위 폴더 구조를 그대로 둡니다.
+- `watch -d` 는 하위 폴더 구조를 그대로 둡니다. 이름이 같고 확장자만 다른 문서(`보고서.hwpx`·`보고서.pdf`)는 먼저 변환한 쪽이 `보고서.md`, 다음 쪽은 확장자를 넣은 `보고서.pdf.md` 로 저장하고 로그에 알립니다.
 - `check-ocr-models`·`check-formula-models` 는 없는 모델을 내려받습니다 — 상태만 보려면 `--status-only`.
 - `lint` 에 HWPX·HWP·PDF 등 문서를 주면 본문을 파싱해 검사합니다. 파싱한 글은 연속 공백이 접히고 원문 굵게가 `**` 로
   옮겨지므로 "끝."·붙임 2타와 강조 남발 규칙은 원고(md/txt)에서만 봅니다. `--numbers`·`--styles` 결과는 확인 목록이라 exit 코드에 영향이 없습니다.
@@ -554,8 +555,8 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크 |
 | `compare_documents` | 두 문서 비교 (교차 포맷) |
-| `parse_form` | 양식 필드를 JSON 으로 |
-| `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만) |
+| `parse_form` | 양식 필드를 JSON 으로. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
+| `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |
 | `convert_to_hwpx` | HWP → HWPX 변환 — HWP 5.x 는 서식 그대로(글꼴·문단 모양·표·그림·도형·수식·머리말·각주·차트), HWP 3.x 는 글·표만. 같은 이름 .hwpx 가 이미 있으면 `output_path` 필요 |
 | `extract_profile` | 참조 HWPX 의 표 서식 프로필 JSON — `generate_document` 의 `profile_path` 로 재현 |
@@ -566,10 +567,10 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `lint_document` | 공문서 검수 — 표기법 + 문체·윤문·구성·수치 대조·예산(산출근거 검산·표 합계·외화·증감 기준) 옵트인. 지적마다 줄·글자 위치 |
 | `place_seal` | 도장/서명 이미지를 앵커 문구 위에 부유 배치 |
 | `add_memo` | 앵커 문구에 메모(한글 메모 넣기) 달기 — 본문 글·서식은 그대로. 문서의 메모는 `parse_document` 의 `memos` 로 읽는다 |
-| `render_document` | HWPX·HWP 를 조판 그대로 PNG/JPEG(응답 이미지)·SVG/HTML/PDF(파일)로 — 생성·수정 결과를 AI 가 눈으로 검증 |
+| `render_document` | HWPX·HWP 를 조판 그대로 PNG/JPEG(응답 이미지)·SVG/HTML/PDF(파일)로 — 생성·수정 결과를 AI 가 눈으로 검증. `pages` 없는 HWPX PNG 는 한 장에 쌓고, 쌓으면 글자를 볼 수 없게 줄어드는 길이(A4 8쪽쯤부터)면 HWP 처럼 쪽마다 한 장(응답은 앞 8쪽) |
 | `redact_document` | 개인정보 탐지 + 서식 보존 마스킹 (HWPX/HWP 는 머리말·각주·미리보기·문서 정보까지 + 잔존 재검사, 그 외는 마스킹된 Markdown). `keep` 에 남길 글 목록 |
 | `crop_regions` | 렌더 영역(표·이미지·문단·도형)을 쪽 이미지에서 실배율로 잘라 저장 + regions.json |
-| `extract_tables` | 표 분류(데이터표/조직도류/불확실) + 쪽·bbox + 정책별 crop — 조직도는 이미지로, 데이터표는 구조로 |
+| `extract_tables` | 표 분류(데이터표/조직도류/불확실) + 쪽·bbox + 정책별 crop — 조직도는 이미지로, 데이터표는 구조로. 200,000자를 넘으면 표 경계에서 끊고 `next_offset` 을 준다(`table_offset` 으로 이어 받기) |
 
 파싱·렌더·변환·생성·검수 도구는 동시에 2개까지 돌고(넘는 호출은 차례를 기다림) 한 호출은 10분까지입니다. 클라이언트가 호출을 취소하거나 시간 상한을 넘으면 오류로 답하고 파싱은 다음 쪽 사이에서 멈추며, 멈춘 호출은 파일을 쓰지 않습니다. 결과를 쓰는 도구는 쓸 파일(쪽 파일·조각·regions.json·tables.json 포함)이 입력 문서·견본·그림·값 파일과 같은 파일(하드 링크 포함)이면 아무것도 쓰지 않고 거절합니다.
 

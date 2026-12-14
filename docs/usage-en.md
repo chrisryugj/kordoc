@@ -150,6 +150,7 @@ const filled = await fillForm(readFileSync("application.hwpx"), {
 }, "hwpx-preserve")
 writeFileSync("application_filled.hwpx", Buffer.from(filled.output as ArrayBuffer))
 // filled.fill.filled → filled fields, filled.fill.unmatched → keys that failed to match
+// filled.fill.warnings → keys whose value was overwritten ("성 명" and "성명" are the same key) and fields left unfilled, with the reason; only when there are any
 ```
 
 - Array values fill the occurrences of the same label in order. Sub-label cells next to a row header (`상호 또는 법인명칭` or `성 명` beside `신청인` or `대표자`)
@@ -479,7 +480,7 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   under the Schift License v2.0 (Apache 2.0 plus a revenue threshold: entities above USD 10M annual revenue need a commercial
   license for revenue-generating use; research, evaluation and non-profit use are always allowed), so it is not in the npm
   package and is downloaded only when turned on.
-- `watch -d` keeps the subfolder structure.
+- `watch -d` keeps the subfolder structure. When two documents share a name and differ only in extension (`report.hwpx`, `report.pdf`), the first one converted is saved as `report.md`, the next as `report.pdf.md`, and the log says so.
 - `check-ocr-models` and `check-formula-models` download missing models — pass `--status-only` to inspect only.
 - `lint` parses documents (HWPX, HWP, PDF, …) and checks the body. Parsed text collapses repeated spaces and turns bold into `**`,
   so the 2-space "끝."/attachment rules and the bold-overuse rule only run on manuscripts (md/txt). `--numbers`/`--styles` are review lists and do not change the exit code.
@@ -574,8 +575,8 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
 | `compare_documents` | compare two documents (cross-format) |
-| `parse_form` | form fields as JSON |
-| `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths) |
+| `parse_form` | form fields as JSON. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
+| `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |
 | `convert_to_hwpx` | HWP → HWPX — HWP 5.x keeps its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts), HWP 3.x carries text and tables only. Needs `output_path` when a same-name .hwpx already exists |
 | `extract_profile` | table format profile JSON from a reference HWPX — reuse via `generate_document`'s `profile_path` |
@@ -586,10 +587,10 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `lint_document` | official-document review — notation always, plus opt-in style/slop/logic/number/budget checks (calculation basis, table totals, foreign currency, increase basis); each finding has line and column |
 | `place_seal` | float a stamp/signature image over an anchor phrase |
 | `add_memo` | attach a memo (Hangul "insert memo") to an anchor phrase — body text and formatting untouched. Read existing memos with `parse_document`'s `memos` |
-| `render_document` | render HWPX/HWP as typeset to PNG/JPEG (inline) or SVG/HTML/PDF files — lets the AI visually check generated/edited output |
+| `render_document` | render HWPX/HWP as typeset to PNG/JPEG (inline) or SVG/HTML/PDF files — lets the AI visually check generated/edited output. An HWPX PNG without `pages` is one stacked image. When stacking would shrink the text past reading (from about 8 A4 pages), it returns one image per page like HWP (first 8 pages in the reply) |
 | `redact_document` | PII detection + format-preserving masking (HWPX/HWP incl. headers, footnotes, previews and document info, with a re-scan; other formats: masked Markdown). `keep` lists text to leave unmasked |
 | `crop_regions` | crop rendered regions (tables/images/paragraphs/shapes) from page images at true scale + regions.json |
-| `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure |
+| `extract_tables` | table classification (data / org-chart-like / uncertain) + page·bbox + policy-based crops — org charts as images, data tables as structure. Past 200,000 characters the reply stops at a table boundary and gives `next_offset` (pass it as `table_offset` to continue) |
 
 Parsing, rendering, conversion, generation and lint tools run at most two at a time (further calls wait their turn), and one call is limited to 10 minutes. When the client cancels a call or the time limit passes, the tool answers with an error, parsing stops between pages, and the stopped call writes no files. Tools that write results refuse, before writing anything, when any file they would write (page files, crops, regions.json and tables.json included) is the same file as an input document, template, image or value file (hard links included).
 

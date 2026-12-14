@@ -16,6 +16,9 @@ import { strictLintBlockListSchema } from "../hwpx/lint-blocks-schema.js"
 import { PRESET_ALIAS } from "../hwpx/gongmun.js"
 import { insideSandbox } from "../shared/sandbox.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
+import { readLines } from "../shared/read-lines.js"
+
+export { readLines }
 
 export const PARSE_WORKER_PROTOCOL_V2 = 2
 export const CAPABILITIES = ["parse", "options", "transport.images.inline", "transport.images.files", "lint.blocks"] as const
@@ -206,31 +209,6 @@ export async function externalizeImages(result: ParseResult, assetsRoot: string,
     if (err instanceof WorkerProtocolError) throw err
     throw new WorkerProtocolError("ASSET_WRITE_FAILED", sanitizeError(err))
   }
-}
-
-/** stdin 을 바이트 단위로 줄로 자른다: 멀티바이트 글자가 read 경계에 걸려도 줄 단위로 해독. 상한을 넘은 줄은 tooLarge
- *  (protocol 1 parse-worker·render-worker 도 같은 상한으로 쓴다) */
-export async function* readLines(input: NodeJS.ReadableStream, maxBytes: number): AsyncGenerator<{ line?: string; tooLarge?: true }> {
-  let pending: Buffer[] = []
-  let pendingBytes = 0
-  let discarding = false
-  for await (const chunk of input as AsyncIterable<Buffer>) {
-    let buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    for (let nl = buf.indexOf(0x0a); nl !== -1; nl = buf.indexOf(0x0a)) {
-      const head = buf.subarray(0, nl)
-      buf = buf.subarray(nl + 1)
-      if (discarding) { discarding = false; continue }
-      if (pendingBytes + head.length > maxBytes) { pending = []; pendingBytes = 0; yield { tooLarge: true }; continue }
-      const line = Buffer.concat([...pending, head]).toString("utf8").replace(/\r$/, "")
-      pending = []
-      pendingBytes = 0
-      yield { line }
-    }
-    if (discarding) continue
-    if (pendingBytes + buf.length > maxBytes) { pending = []; pendingBytes = 0; discarding = true; yield { tooLarge: true }; continue }
-    if (buf.length) { pending.push(buf); pendingBytes += buf.length }
-  }
-  if (!discarding && pendingBytes) yield { line: Buffer.concat(pending).toString("utf8").replace(/\r$/, "") }
 }
 
 const validId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0

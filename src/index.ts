@@ -32,8 +32,8 @@ export interface FillFormOutput {
   output: string | ArrayBuffer
   /** 출력 포맷 */
   format: FillOutputFormat
-  /** 채우기 상세 — filled 필드 목록 + unmatched 라벨 */
-  fill: { filled: import("./types.js").FormField[]; unmatched: string[] }
+  /** 채우기 상세: filled 필드 목록, unmatched 라벨, warnings(값이 덮인 키·덮지 않아 넣지 못한 칸·HWP 변환에서 빠진 내용, 있을 때만) */
+  fill: { filled: import("./types.js").FormField[]; unmatched: string[]; warnings?: string[] }
 }
 
 /**
@@ -73,6 +73,7 @@ export async function fillForm(
   // hwpx-preserve: 원본 HWPX ZIP 직접 수정 (스타일 보존)
   if (outputFormat === "hwpx-preserve") {
     const format = detectFormat(buffer)
+    let convertWarnings: string[] = []
     // detectFormat은 ZIP이면 "hwpx" 반환 (XLSX/DOCX 포함), 세분화 필요
     if (format === "hwpx") {
       const zipFormat = await detectZipFormat(buffer)
@@ -81,17 +82,20 @@ export async function fillForm(
       }
     } else if (format === "hwp" && detectOle2Format(buffer) === "hwp") {
       // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채운다 (결과는 HWPX)
-      const { hwpToHwpx } = await import("./hwp5/to-hwpx/index.js")
-      const hwpx = await hwpToHwpx(new Uint8Array(buffer))
+      const { hwpToHwpxWithWarnings } = await import("./hwp5/to-hwpx/index.js")
+      const { data: hwpx, warnings } = await hwpToHwpxWithWarnings(new Uint8Array(buffer))
+      convertWarnings = warnings.map(w => w.message)
       buffer = hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
     } else {
       throw new Error(`hwpx-preserve 포맷은 HWPX·HWP 5.x 입력만 지원합니다 (감지된 포맷: ${format})`)
     }
     const hwpxResult = await fillHwpx(buffer, values)
+    // 종전엔 경고를 버려 같은 키로 합쳐져 덮인 값·넣지 않은 칸을 알 수 없었다(다른 출력 포맷은 fill 에 그대로 실린다)
+    const warnings = [...convertWarnings, ...hwpxResult.warnings ?? []]
     return {
       output: hwpxResult.buffer,
       format: "hwpx-preserve",
-      fill: { filled: hwpxResult.filled, unmatched: hwpxResult.unmatched },
+      fill: { filled: hwpxResult.filled, unmatched: hwpxResult.unmatched, ...(warnings.length > 0 ? { warnings } : {}) },
     }
   }
 

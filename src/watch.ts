@@ -1,6 +1,6 @@
 /** 디렉토리 감시 모드 — 새 문서 자동 변환 + Webhook 알림 */
 
-import { watch, openSync, fstatSync, closeSync, readFileSync, writeFileSync, mkdirSync, statSync, existsSync, realpathSync, constants as fsConstants } from "fs"
+import { watch, openSync, fstatSync, closeSync, readFileSync, readdirSync, writeFileSync, mkdirSync, statSync, existsSync, realpathSync, constants as fsConstants } from "fs"
 import { lookup } from "dns/promises"
 import { request as httpRequest } from "node:http"
 import { request as httpsRequest } from "node:https"
@@ -134,6 +134,57 @@ export function openWatchedFile(dir: string, filePath: string): { fd: number; re
   return reason
 }
 
+/** 이름 비교 꼴: 일괄 변환(cli/batch.ts assertDistinctStems)과 같이 NFC·소문자 */
+const foldName = (name: string): string => name.normalize("NFC").toLowerCase()
+
+/** 두 경로가 지금 같은 파일인가(정규화·대소문자를 가리지 않는 파일 시스템의 두 표기) */
+const sameFile = (a: string, b: string): boolean => {
+  try {
+    const x = statSync(a, { bigint: true }), y = statSync(b, { bigint: true })
+    return x.dev === y.dev && x.ino === y.ino
+  } catch { return false }
+}
+
+/**
+ * @internal 입력 경로(감시 폴더 기준) → 결과 파일 경로. 보통 "보고서.md", 다른 문서가 이미 그 이름을 쓰면 확장자를 넣은 "보고서.pdf.md".
+ * 종전엔 늘 "보고서.md" 라 보고서.hwpx·보고서.pdf 를 함께 넣으면 나중에 끝난 쪽만 남고 로그는 둘 다 완료였다.
+ * 한 번 정한 이름은 그 입력이 계속 쓴다. NFD 로 온 문서를 지우고 NFC 이름으로 다시 저장하면(macOS, 대소문자만 바꾼 저장도) 같은 문서라
+ * 앞 이름을 그대로 쓴다: 새 문서로 보면 고친 글이 "보고서.hwpx.md" 로 가고 "보고서.md" 에는 옛 글이 남는다.
+ * 감시를 다시 시작하면 있던 "보고서.md" 가 누구 결과인지 모르므로, 이름이 같은 다른 문서가 감시 폴더에 있고 그 문서의 확장자 넣은
+ * 결과가 아직 없으면(또는 폴더가 그사이 치워져 볼 수 없으면) 덮지 않는다
+ */
+export function createOutputNamer(dir: string, outDir: string, outExt: string): (filePath: string) => string {
+  const assigned = new Map<string, string>()
+  const spelled = new Map<string, string>() // 비교 꼴 → 마지막으로 온 표기
+  const taken = new Set<string>()
+  return (filePath) => {
+    const last = spelled.get(foldName(filePath))
+    const known = assigned.get(filePath) ?? (last !== undefined && sameFile(resolve(dir, last), resolve(dir, filePath)) ? assigned.get(last) : undefined)
+    spelled.set(foldName(filePath), filePath)
+    if (known) {
+      assigned.set(filePath, known)
+      return known
+    }
+    const folder = resolve(outDir, dirname(filePath))
+    const name = basename(filePath)
+    const stemOf = (f: string) => f.replace(/\.[^.]+$/, "")
+    const plain = resolve(folder, stemOf(name) + outExt)
+    const full = resolve(folder, name + outExt)
+    const ownedByOther = (): boolean => {
+      if (existsSync(full)) return true
+      let files: string[]
+      try { files = readdirSync(resolve(dir, dirname(filePath))) } catch { return true }
+      return files.some(f => SUPPORTED_EXTENSIONS.has(extname(f).toLowerCase()) && foldName(f) !== foldName(name) &&
+        foldName(stemOf(f)) === foldName(stemOf(name)) && !existsSync(resolve(folder, f + outExt)))
+    }
+    let out = taken.has(foldName(plain)) || (existsSync(plain) && ownedByOther()) ? full : plain
+    for (let n = 2; taken.has(foldName(out)); n++) out = resolve(folder, `${name}_${n}${outExt}`)
+    taken.add(foldName(out))
+    assigned.set(filePath, out)
+    return out
+  }
+}
+
 /**
  * 디렉토리를 감시하여 새 문서 파일을 자동 변환.
  *
@@ -160,6 +211,8 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
 
   // 디바운스 맵
   const pending = new Map<string, ReturnType<typeof setTimeout>>()
+  const outExt = format === "json" ? ".json" : ".md"
+  const outputPath = outDir ? createOutputNamer(dir, outDir, outExt) : undefined
   // 동시 처리 제한 — 메모리 폭주 방지 (초과분은 대기 큐로, createTaskQueue)
   const MAX_CONCURRENT = 3
 
@@ -209,12 +262,11 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
         ? stringifyWithBase64(result, { space: 2 })
         : result.markdown
 
-      if (outDir) {
-        const outExt = format === "json" ? ".json" : ".md"
-        const outPath = resolve(outDir, dirname(filePath), fileName.replace(/\.[^.]+$/, outExt))
+      if (outputPath) {
+        const outPath = outputPath(filePath)
         mkdirSync(dirname(outPath), { recursive: true })
         writeFileSync(outPath, output, "utf-8")
-        log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}`)
+        log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}${foldName(basename(outPath)) === foldName(fileName.replace(/\.[^.]+$/, outExt)) ? "" : " (이름이 같은 다른 문서의 결과를 덮지 않게 확장자를 넣음)"}`)
       } else {
         process.stdout.write(output + "\n")
       }
