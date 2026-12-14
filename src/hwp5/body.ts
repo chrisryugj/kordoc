@@ -2,7 +2,7 @@
 
 import { tidyScriptTags } from "../script-tags.js"
 import {
-  createParaTextState, appendParaText, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, RANGE_TRACK_DELETE,
+  createParaTextState, appendParaText, appendTrackDeleteRanges, LITERAL_DOLLAR_MARK, LITERAL_LT_MARK, resolveLiteralLt, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG,
   TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_CONTAINER,
   TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_FOOTNOTE_SHAPE, TAG_EQEDIT, type HwpRecord, type HwpDocInfo, type IndexedControlResolver,
 } from "./record.js"
@@ -20,7 +20,7 @@ import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
 import { formButtonLabel, formProps } from "../shared/form-object.js"
 import { collectImageBlocks } from "./images.js"
-import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type ParsedCtrl } from "./body-state.js"
+import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type Hwp5PageMap, type ParsedCtrl } from "./body-state.js"
 import {
   CTRL_TBL, CTRL_GSO, CTRL_PIC, CTRL_EQED, CTRL_HEAD, CTRL_FOOT, CTRL_FN, CTRL_EN, CTRL_ATNO, CTRL_NWNO, CTRL_PGNP, CTRL_PGHD,
   CTRL_IDXM, CTRL_BOKM, CTRL_TCPS, CTRL_TDUT, CTRL_TCMT, CTRL_SECD, CTRL_COLD, CTRL_FORM, CTRL_OLE, NO_SPAN_CTRLS, TEXT_CTRLS,
@@ -53,7 +53,7 @@ export function parseSection(
   warnings: ParseWarning[],
   sectionNum: number,
   doc?: Hwp5DocState,
-  pageMap?: { base: number; pageAtPara: number[] },
+  pageMap?: Hwp5PageMap,
   tableIds?: Map<number, string>,
 ): IRBlock[] {
   const ctx: Hwp5Ctx = {
@@ -132,11 +132,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
         charShapeRuns.push([rec.data.readUInt32LE(offset), rec.data.readUInt32LE(offset + 4)])
       }
     } else if (rec.tagId === TAG_PARA_RANGE_TAG && rec.level === baseLevel + 1 && ctx.doc.trackChanges) {
-      // 구조: [시작(u32) + 끝(u32) + 종류·데이터(u32)] * N
-      for (let offset = 0; offset + 11 < rec.data.length; offset += 12) {
-        const from = rec.data.readUInt32LE(offset), to = rec.data.readUInt32LE(offset + 4)
-        if (rec.data.readUInt32LE(offset + 8) >>> 24 === RANGE_TRACK_DELETE && to > from) deleted.push([from, to])
-      }
+      appendTrackDeleteRanges(rec.data, deleted)
     }
     i++
   }
@@ -795,7 +791,8 @@ function parseGsoControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
         }
         continue
       }
-      for (const b of ctx.doc.oleBlocks(storageId)) blocks.push({ ...b, pageNumber: ctx.page })
+      const pageNumber = ctx.pageMap?.oleControlPages?.get(childStart - 1) ?? ctx.page
+      for (const b of ctx.doc.oleBlocks(storageId)) blocks.push({ ...b, pageNumber })
     }
   }
 

@@ -10,8 +10,9 @@ import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metri
 import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText } from "./para-model.js"
-import { bodyControls, endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText } from "./para-model.js"
+import { bodyControls } from "../hwpx/running-stories.js"
+import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { coAnchoredFollower } from "./table-pages.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
@@ -490,7 +491,7 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   const hidden = new Set<number>()
   // 새 번호로 시작(hp:newNum numType="PAGE") — 그 컨트롤이 든 쪽부터 번호를 num 으로 다시 센다(표지·목차 뒤 본문 "- 1 -")
   const restarts: Array<{ page: number; num: number }> = []
-  for (const { ctrl, run, page } of bodyControls(root, paraPages)) {
+  for (const { ctrl, run, page } of bodyControls(root, p => paraPages.get(p)?.[0] ?? 0, isDeletedControl)) {
     const pn = findChildByLocalName(ctrl, "pageNum"), ph = findChildByLocalName(ctrl, "pageHiding"), nn = findChildByLocalName(ctrl, "newNum")
     if (pn) decls.push({ el: pn, page, prId: run?.getAttribute("charPrIDRef") ?? null })
     if (ph && num(ph, "hidePageNum")) hidden.add(page)

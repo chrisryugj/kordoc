@@ -18,13 +18,13 @@ import { parseDocxDocument } from "./docx/parser.js"
 import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
-import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage } from "./types.js"
+import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage, InternalParseResult } from "./types.js"
 import { classifyError, KordocError, sanitizeError, toArrayBuffer } from "./utils.js"
 import { blocksToMarkdown } from "./table/builder.js"
 import { readImageQrCodes } from "./qr.js"
 import { ocrEmbeddedImages } from "./ocr/embedded-image-ocr.js"
 import { validateOcrOptions } from "./ocr/options.js"
-import { inlineImagesIntoMarkdown, MAX_PIXELS, newPixelBudget, pixelBudgetWarning, type PixelBudget } from "./image/transcode.js"
+import { createImageInliner, inlineImagesIntoMarkdown, MAX_PIXELS, newPixelBudget, pixelBudgetWarning, type PixelBudget } from "./image/transcode.js"
 import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
@@ -106,6 +106,10 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   if (withPages && out.success && !out.pages) {
     const pages = blocksToPages(out.blocks, bs => blocksToMarkdown(bs, { tableFormat: opts?.tableFormat }))
     if (pages) out = { ...out, pages }
+  }
+  if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
+    const inline = createImageInliner(out.images)
+    out = { ...out, pages: out.pages.map(page => ({ ...page, markdown: inline(page.markdown) })) }
   }
   // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)
   if (out.success && opts?.plain) {
@@ -266,6 +270,54 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
   try { return inlineImagesIntoMarkdown(md, images, { compress: true, budget }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
 }
 
+async function withHwpImages(
+  buffer: ArrayBuffer,
+  doc: InternalParseResult,
+  options: ParseOptions | undefined,
+  budget: PixelBudget,
+  inline = false,
+): Promise<InternalParseResult> {
+  let { blocks, images, markdown, warnings, memos } = doc
+  let documentEndCharts: Set<string> | undefined
+  if (options?.chartImages && options.images !== false) {
+    const list = [...(warnings ?? [])]
+    const { pageCount, pageMode } = doc.metadata ?? {}
+    if (list.some(warning => warning.code === "DRM_COM_FALLBACK")) {
+      list.push({ code: "SKIPPED_IMAGE", message: "COM 텍스트 추출로 읽은 DRM 문서의 차트 그림을 생략했습니다" })
+    } else if (!pageCount || !pageMode) {
+      list.push({ code: "SKIPPED_IMAGE", message: "쪽 정보를 읽을 수 없어 차트 그림을 생략했습니다" })
+    } else if (doc.chartRenderBuffer !== null || doc.nativeChartImages?.length) {
+      const { renderChartImages, placeChartImages } = await import("./render/chart-images.js")
+      const input = doc.chartRenderBuffer === undefined ? buffer : doc.chartRenderBuffer
+      const renderOptions = doc.chartRenderBuffer ? { pages: options.pages } : options
+      const charts = await renderChartImages(input, { pageCount, pageMode }, renderOptions, list, doc)
+      if (options.dropBlankImages && charts.assets.length) {
+        const rendered = charts.assets.map(asset => asset.image)
+        if (await dropBlankImages([], rendered, list, budget)) {
+          const kept = new Set(rendered)
+          charts.assets = charts.assets.filter(asset => kept.has(asset.image))
+        }
+      }
+      if (charts.assets.length) {
+        charts.assets.sort((a, b) => (a.pageNumber ?? Infinity) - (b.pageNumber ?? Infinity))
+        const placed = placeChartImages(blocks, memos, charts)
+        blocks = placed.blocks
+        memos = placed.memos
+        images = [...(images ?? []), ...charts.assets.map(asset => asset.image)]
+        markdown = blocksMarkdown(blocks, options, inline ? images : undefined, budget)
+        documentEndCharts = new Set(charts.assets.filter(asset => asset.pageNumber === undefined).map(asset => asset.image.filename))
+      }
+    }
+    warnings = list.length ? list : undefined
+  }
+  const normalized = await withImageFormat(blocks, markdown, warnings, images, options, budget, inline ? images : undefined)
+  const pagedBlocks = documentEndCharts?.size
+    ? blocks.filter(block => block.type !== "image" || !block.text || !documentEndCharts.has(block.text.replace(/\.webp$/, ".png")))
+    : undefined
+  const pages = pagedBlocks ? blocksToPages(pagedBlocks, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat })) : undefined
+  return { ...doc, ...normalized, blocks, images, memos, ...(pages ? { pages } : {}) }
+}
+
 /** 첨자 표기 끔 — 태그만 걷는다(ParseOptions.scriptTags) */
 function scriptsOff(r: ParseSuccess, off: boolean): ParseSuccess {
   return off ? stripScriptTags(r) : r
@@ -372,14 +424,15 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   if (optionError) return { success: false, fileType: "hwpx", error: optionError }
   try {
     const doc = await parseHwpxDocument(buffer, options)
-    const { blocks, metadata, outline, images, memos } = doc
+    const { blocks, metadata, outline, images } = doc
     const budget = newPixelBudget()
     const ocr = await withEmbeddedImageOcr(blocks, doc.markdown, doc.warnings, undefined, options, budget)
     const qr = await withImageQr(blocks, ocr.markdown, ocr.warnings, images, options, budget)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
-    const markdown = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
-    return scriptsOff({ success: true, fileType: "hwpx", markdown, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
+    const output = await withHwpImages(buffer, { ...doc, ...blank }, options, budget)
+    const { memos, pages } = output
+    const markdown = options?.memos && memos?.length ? output.markdown + memosMarkdown(memos) : output.markdown
+    return scriptsOff({ success: true, fileType: "hwpx", markdown, blocks: output.blocks, metadata, outline, warnings: output.warnings, images: output.images?.length ? output.images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}), ...(pages ? { pages } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "hwpx", error: sanitizeError(err), code: classifyError(err) }
   }
@@ -392,7 +445,8 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
   if (optionError) return { success: false, fileType: "hwp", error: optionError }
   try {
     const budget = newPixelBudget()
-    const { markdown, blocks, metadata, outline, warnings, images, memos } = parseHwp5Document(Buffer.from(buffer), options, budget)
+    const doc = parseHwp5Document(Buffer.from(buffer), options, budget)
+    const { markdown, blocks, metadata, outline, warnings, images } = doc
 
     // 배포용 HWP 5.x 감지 — 본문이 "상위 버전의 배포용 문서입니다..." 플레이스홀더뿐이면
     // COM fallback으로 재시도 (Windows + 한컴오피스 환경에서만). 이슈 #25 대응.
@@ -400,7 +454,7 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
       try {
         const { pages, pageCount, warnings: comWarns } = await extractTextViaCom(options.filePath)
         if (pages.some(p => p && p.trim().length > 0)) {
-          const com = comResultToParseResult(pages, pageCount, comWarns)
+          const com = await withHwpImages(buffer, comResultToParseResult(pages, pageCount, comWarns), options, budget, true)
           return {
             success: true,
             fileType: "hwp",
@@ -419,9 +473,10 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
     const ocred = await withEmbeddedImageOcr(blocks, markdown, warnings, images, options, budget)
     const qr = await withImageQr(blocks, ocred.markdown, ocred.warnings, images, options, budget, images)
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget, images)
-    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget, images)
-    const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
-    return scriptsOff({ success: true, fileType: "hwp", markdown: md, blocks, metadata, outline, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
+    const output = await withHwpImages(buffer, { ...doc, ...blank }, options, budget, true)
+    const { memos, pages } = output
+    const md = options?.memos && memos?.length ? output.markdown + memosMarkdown(memos) : output.markdown
+    return scriptsOff({ success: true, fileType: "hwp", markdown: md, blocks: output.blocks, metadata, outline, warnings: output.warnings, images: output.images?.length ? output.images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}), ...(pages ? { pages } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "hwp", error: sanitizeError(err), code: classifyError(err) }
   }

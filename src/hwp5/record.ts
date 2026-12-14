@@ -80,6 +80,13 @@ export interface HwpFileHeader {
   flags: number
 }
 
+export function appendTrackDeleteRanges(data: Buffer, ranges: Array<[number, number]>): void {
+  for (let offset = 0; offset + 11 < data.length; offset += 12) {
+    const from = data.readUInt32LE(offset), to = data.readUInt32LE(offset + 4)
+    if (data.readUInt32LE(offset + 8) >>> 24 === RANGE_TRACK_DELETE && to > from) ranges.push([from, to])
+  }
+}
+
 // ─── 레코드 리더 ─────────────────────────────────────
 
 /**
@@ -460,8 +467,8 @@ export type InlineControlResolver = (ctrlId: string) => string | null | undefine
  * - ctrlId: u32 정규화 ID — 파일의 LE DWORD를 그대로 읽은 값 ("tbl " → 0x74626c20)
  * 인라인 컨트롤(4-9, 19-20 — CTRL_HEADER 없음)은 ctrlIdx = -1로 호출된다.
  */
-/** deleted — 컨트롤 문자가 변경 추적으로 지운 구간(deletedAt)에 있는가 */
-export type IndexedControlResolver = (ctrlIdx: number, ctrlId: number, deleted?: boolean) => string | null | undefined
+/** deleted — 컨트롤 문자가 변경 추적으로 지운 구간에 있는가. position — 문단 WCHAR 순번 */
+export type IndexedControlResolver = (ctrlIdx: number, ctrlId: number, deleted: boolean, position: number) => string | null | undefined
 
 /** FIELD_BEGIN(0x03)/FIELD_END(0x04) 스택 페어링으로 복원한 필드 anchor 범위 */
 export interface HwpFieldRange {
@@ -585,7 +592,8 @@ export function appendParaText(state: ParaTextState, data: Buffer, resolveContro
   const resolveAt = (byteOffset: number, extended: boolean, charPos: number): void => {
     const ctrlId = data.readUInt32LE(byteOffset)
     const idx = extended ? state.ctrlIdx : -1
-    const replacement = resolveControl?.(idx, ctrlId, state.deletedAt?.(wbase + charPos) ?? false)
+    const position = wbase + charPos
+    const replacement = resolveControl?.(idx, ctrlId, state.deletedAt?.(position) ?? false, position)
     if (replacement) result += replacement
     if (extended) state.ctrlIdx++
   }

@@ -65,6 +65,12 @@ export function createHwp5DocState(): Hwp5DocState {
   }
 }
 
+export interface Hwp5PageMap {
+  base: number
+  pageAtPara: number[]
+  oleControlPages?: ReadonlyMap<number, number>
+}
+
 export interface Hwp5Ctx {
   docInfo: HwpDocInfo | null
   warnings: ParseWarning[]
@@ -75,7 +81,7 @@ export interface Hwp5Ctx {
    *  섹션 근사 모드에선 sectionNum 고정 */
   page: number
   /** 프리패스 페이지 맵 — base: 이전 섹션 누적 페이지, pageAtPara: top-level 문단 순번별 페이지 */
-  pageMap?: { base: number; pageAtPara: number[] }
+  pageMap?: Hwp5PageMap
   /** 지금까지 만난 top-level 문단 수 (pageAtPara 인덱스) */
   topOrdinal: number
   /** 표 CTRL_HEADER 레코드 인덱스 → sourceId (table-ids.ts 프리패스, 렌더 region 조인 키 #76) */

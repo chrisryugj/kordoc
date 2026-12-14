@@ -1,0 +1,118 @@
+import { elementChildren, findChildByLocalName, localName } from "../shared/xml.js"
+
+type RunningKind = "header" | "footer"
+type HiddenKind = "Header" | "Footer" | "MasterPage"
+const HIDDEN_KINDS: HiddenKind[] = ["Header", "Footer", "MasterPage"]
+
+function isSet(el: Element | null, attribute: string): boolean {
+  const value = el?.getAttribute(attribute)
+  return value === "true" || Boolean(Number.parseFloat(value ?? ""))
+}
+
+/**
+ * 구역 본문의 컨트롤과 그 쪽. 표 칸·글상자 안 문단의 컨트롤도 낸다(쪽은 그 표가 달린 최상위 문단의 첫 줄): 보도자료는 첫 머리 표 칸에
+ * 쪽 번호 위치가 든 문서가 많아 최상위 문단만 보면 모든 쪽에 번호가 없었다. 머리말·각주 같은 컨트롤과 구역 정의(secPr 에 든 꼬리말) 안은 따로 된 이야기라
+ * 들어가지 않는다
+ */
+export function bodyControls(root: Element, pageOf: (paragraph: Element) => number, deleted: (el: Element) => boolean): Array<{ ctrl: Element; run: Element | null; page: number }> {
+  const out: Array<{ ctrl: Element; run: Element | null; page: number }> = []
+  const walk = (el: Element, run: Element | null, page: number): void => {
+    for (const c of elementChildren(el)) {
+      const tag = localName(c)
+      if (tag === "ctrl") out.push({ ctrl: c, run, page })
+      else if (tag !== "t" && tag !== "linesegarray" && tag !== "secPr" && !deleted(c)) walk(c, tag === "run" ? c : run, page)
+    }
+  }
+  for (const p of elementChildren(root)) if (localName(p) === "p") walk(p, null, pageOf(p))
+  return out
+}
+
+export function runningStories(
+  root: Element,
+  firstPage: number,
+  pageOf: (paragraph: Element) => number = () => firstPage,
+  deleted: (el: Element) => boolean = () => false,
+) {
+  const secPr = Array.from(root.getElementsByTagName("*")).find(el => localName(el) === "secPr")
+  const declarations: Record<RunningKind, Array<{ el: Element; page: number }>> = { header: [], footer: [] }
+  const hidden = new Map<number, Set<HiddenKind>>()
+  for (const { ctrl, page } of bodyControls(root, pageOf, deleted)) {
+    for (const el of elementChildren(ctrl)) {
+      if (deleted(el)) continue
+      const tag = localName(el)
+      if (tag === "header" || tag === "footer") declarations[tag].push({ el, page })
+      else if (tag === "pageHiding") {
+        const kinds = hidden.get(page) ?? new Set<HiddenKind>()
+        for (const kind of HIDDEN_KINDS) if (isSet(el, `hide${kind}`)) kinds.add(kind)
+        hidden.set(page, kinds)
+      }
+    }
+  }
+
+  const pageHiding = (from: number, properties: Element | undefined) => {
+    const visibility = properties ? findChildByLocalName(properties, "visibility") : null
+    return (kind: HiddenKind, page: number) =>
+      hidden.get(page)?.has(kind) === true || (page === from && isSet(visibility, `hideFirst${kind}`))
+  }
+  const hides = pageHiding(firstPage, secPr)
+
+  return {
+    hides,
+    pageHiding,
+    active(kind: RunningKind, page: number): Element | undefined {
+      if (hides(kind === "header" ? "Header" : "Footer", page)) return undefined
+      const parity = page % 2 ? "ODD" : "EVEN"
+      const entries = declarations[kind]
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const { el, page: from } = entries[index]
+        const type = el.getAttribute("applyPageType") || "BOTH"
+        if (from <= page && (type === "BOTH" || type === parity)) return el
+      }
+      return undefined
+    },
+  }
+}
+
+const masterType = (master: Element) => master.getAttribute("type") || "BOTH"
+
+export function masterPageIds(secPr: Element | null | undefined, deleted: (el: Element) => boolean = () => false): string[] {
+  return secPr ? elementChildren(secPr)
+    .filter(el => localName(el) === "masterPage" && !deleted(el))
+    .map(el => el.getAttribute("idRef") || "").filter(Boolean) : []
+}
+
+/** A section defining one parity can inherit the other from the preceding sections. */
+export function inheritMasterParity(masters: Element[], previous: Map<string, Element>): Element[] {
+  const has = (type: string) => masters.some(master => masterType(master) === type)
+  if (has("BOTH")) {
+    previous.clear()
+    return masters
+  }
+  for (const [type, other] of [["EVEN", "ODD"], ["ODD", "EVEN"]] as const) {
+    const inherited = previous.get(type)
+    if (inherited && !has(type) && has(other)) masters.unshift(inherited)
+  }
+  for (const master of masters) {
+    const type = masterType(master)
+    if (type === "EVEN" || type === "ODD") previous.set(type, master)
+  }
+  return masters
+}
+
+export function masterStories(masters: Element[], firstPage: number, lastPage: number) {
+  const regular = new Map<string, Element>()
+  const special = new Map<number, Element>()
+  for (const master of masters) {
+    const type = masterType(master)
+    if (type === "LAST_PAGE") special.set(lastPage, master)
+    else if (type === "OPTIONAL_PAGE") special.set(firstPage + Number(master.getAttribute("pageNumber")) - 1, master)
+    else regular.set(type, master)
+  }
+  return (page: number): Element[] => {
+    const normal = regular.get(page % 2 ? "ODD" : "EVEN") ?? regular.get("BOTH")
+    const specific = special.get(page)
+    if (specific && (!normal || !isSet(specific, "pageDuplicate"))) return [specific]
+    if (normal && specific) return [normal, specific]
+    return normal ? [normal] : []
+  }
+}

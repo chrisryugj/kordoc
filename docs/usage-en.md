@@ -118,6 +118,7 @@ if (result.success) {
 | `xlsxPercent` | `--xlsx-percent` | XLSX percent-formatted cells (built-in 9 and 10, custom formats with %) as Excel displays them, `25%` and `12.34%`. Off by default (the stored value `0.25` as is) |
 | `pptxOrder` | `--pptx-order position` | reading order of shapes on a PPTX slide. Default `"xml"`: the order stored in the slide XML (creation order). `"position"`: by on-screen position, top to bottom and left to right, title placeholder first (groups and mc:AlternateContent stay together, placeholders without a position inherit it from the layout or master). A slide or group whose shapes overlap so they cannot be cut, or that has a shape without a position, keeps the stored order, as does `layoutTables: "keep"` (#316) |
 | `charts` | `--charts` | chart data as tables (caption "차트: title (kind)", first column the categories or scatter x values, then one column per series) and SmartArt as nested lists. HWP, HWPX, DOCX, PPTX, XLSX. Excel objects (OLE) in HWP/HWPX become sheet tables too (caption "엑셀 개체: sheet name"). Off by default (output unchanged), not emitted with `layoutTables: "keep"` |
+| `chartImages` | `--chart-images` | Render HWP 5.x and HWPX charts as images and place their links at the end of each page. Off by default. Requires `@rhwp/core` and `sharp`. Works with `--image-format` for PNG or WebP and can be combined with `--charts` to include data tables. `--no-images` disables chart export. |
 | `classifyTables` | — | classify tables as data / layout / uncertain into `IRTable.classification` |
 | `onProgress` | — | progress callback `(current, total)` |
 | `signal` | — | cancellation `AbortSignal`. Checked before reading, between pages (PDF, OCR), sections (HWP, HWPX) and sheets (XLS, XLSX), and after the parser finishes; once aborted, `parse()` rejects with `signal.reason` instead of returning a result. Work that is not between pages (one page of formula OCR) stops after it finishes. `parse()` only (format-specific functions ignore it) |
@@ -525,7 +526,9 @@ With `-o`/`-d`, images go to a per-document folder `images/<document name>/` wit
 ```
 
 - `mimeType` is detected from the file header (magic bytes); `source` is the path inside the original container.
-- Images are stored as-is (only PDF images are re-encoded to PNG) — trust `mimeType` over the extension.
+- `--chart-images` renders chart assets into this bundle. Generated images have no `source` path. Use `mimeType` to identify the file format.
+
+Native HWPX charts and HWP 5.x OLE charts with a verified location follow the document’s saved page assignment. In chart-only HWPX sections without saved line positions, explicit page breaks can separate inline charts. If the page counts disagree and Kordoc cannot locate a chart, a full export puts its link at the end of the document. With `--pages`, Kordoc skips that chart and reports a warning. Some charts use a simplified drawing of the source data, so colors and label positions can differ from the original.
 
 ---
 

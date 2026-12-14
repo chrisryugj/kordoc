@@ -26,6 +26,8 @@ const CTRL_ID_TBL = 0x74626c20
 export interface Hwp5SectionPageDetect {
   /** top-level 문단 순번(등장 순서) → 섹션 내 0-based 페이지 (문단 시작 위치 기준) */
   pageAtPara: number[]
+  /** 쪽을 넘는 문단만: 레코드 범위와 새 쪽 첫 줄의 문단 WCHAR 위치 */
+  splitParagraphs: Map<number, { start: number; end: number; breaks: Array<{ position: number; page: number }> }>
   /** 섹션이 차지하는 페이지 수 (≥1) */
   pages: number
   /** 조판 캐시 신뢰 가능 여부 — top-level 문단 전부가 LINE_SEG를 가질 때만 true */
@@ -68,6 +70,7 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number): num
  */
 export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDetect {
   const pageAtPara: number[] = []
+  const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -99,6 +102,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
     let startPage = cur
     let hadSegs = false
     let intraAdd = 0
+    let breaks: Array<{ position: number; page: number }> | undefined
     for (let k = i + 1; k < j; k++) {
       const r = records[k]
       if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) {
@@ -114,6 +118,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
               // 신호 4: 분할 표 꼬리 아래 재개 — 같은 경계
             } else {
               cur++
+              if (!paraFirst) (breaks ??= []).push({ position: r.data.readUInt32LE(off), page: cur })
             }
           }
           if (paraFirst) {
@@ -135,6 +140,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
       }
     }
     if (hadSegs) parasWithSegs++
+    if (breaks) splitParagraphs.set(pageAtPara.length, { start: i, end: j, breaks })
     pageAtPara.push(startPage)
     first = false
     if (intraAdd > 0) {
@@ -146,6 +152,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
 
   return {
     pageAtPara,
+    splitParagraphs,
     pages: cur + 1,
     usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length,
   }
