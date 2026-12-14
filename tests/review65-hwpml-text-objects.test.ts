@@ -4,7 +4,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { parse } from "../src/index.js"
+import { parse, type ParseOptions } from "../src/index.js"
 
 const P = (inner: string, shape = 0): string => `<P ParaShape="${shape}" Style="0"><TEXT CharShape="0">${inner}</TEXT></P>`
 const C = (t: string): string => `<CHAR>${t}</CHAR>`
@@ -13,9 +13,10 @@ const HEAD = `<PARASHAPELIST Count="5"><PARASHAPE Id="0"/><PARASHAPE Id="1" Head
   + `<PARASHAPE Id="3" HeadingType="Bullet" Heading="1" Level="0"/><PARASHAPE Id="4" HeadingType="Outline" Level="0"/></PARASHAPELIST>`
   + `<NUMBERINGLIST Count="2"><NUMBERING Id="1" Start="1"><PARAHEAD Level="1" NumFormat="Digit" Start="1">^1.</PARAHEAD><PARAHEAD Level="2" NumFormat="HangulSyllable" Start="1">^2.</PARAHEAD></NUMBERING>`
   + `<NUMBERING Id="2" Start="1"><PARAHEAD Level="1" NumFormat="RomanCapital" Start="1">^1.</PARAHEAD></NUMBERING></NUMBERINGLIST><BULLETLIST Count="1"><BULLET Id="1" Char="☐"/></BULLETLIST>`
-async function read(...body: string[]): Promise<{ md: string; codes: string[] }> {
+const read = (...body: string[]): Promise<{ md: string; codes: string[] }> => readWith({}, ...body)
+async function readWith(options: ParseOptions, ...body: string[]): Promise<{ md: string; codes: string[] }> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?><HWPML Version="2.7"><HEAD><MAPPINGTABLE>${HEAD}</MAPPINGTABLE></HEAD><BODY><SECTION Id="0">${body.join("")}</SECTION></BODY></HWPML>`
-  const r = await parse(new TextEncoder().encode(xml).buffer as ArrayBuffer)
+  const r = await parse(new TextEncoder().encode(xml).buffer as ArrayBuffer, options)
   assert.ok(r.success)
   return { md: r.markdown, codes: (r.warnings ?? []).map(w => w.code) }
 }
@@ -58,9 +59,10 @@ test("문단 번호·글머리표·개요 번호, 칸 문단을 여러 번 읽�
 })
 
 test("읽지 못하는 그림·OLE 개체는 경고로 알린다", async () => {
-  const r = await read(P(`${C("본문")}<PICTURE><SHAPEOBJECT/><IMAGE BinItem="1"/></PICTURE><OLE><SHAPEOBJECT/></OLE>`))
+  const body = P(`${C("본문")}<PICTURE><SHAPEOBJECT/><IMAGE BinItem="1"/></PICTURE><OLE><SHAPEOBJECT/></OLE>`), r = await read(body)
   assert.equal(r.md, "본문")
   assert.deepEqual(r.codes, ["SKIPPED_IMAGE", "SKIPPED_OLE"])
+  assert.deepEqual((await readWith({ images: false }, body)).codes, ["SKIPPED_OLE"], "그림을 받지 않겠다고 한 호출에는 그림 경고를 내지 않는다")
 })
 
 test("글상자 안 글상자 1,000겹도 스택을 넘기지 않고 깊이 상한으로 알린다", async () => {

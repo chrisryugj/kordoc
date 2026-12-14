@@ -113,7 +113,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
     pictures += el.getElementsByTagName("PICTURE").length
     oles += el.getElementsByTagName("OLE").length
   }
-  if (pictures) notice("SKIPPED_IMAGE", `그림 ${pictures}개 제외: HWPML 그림은 읽지 않습니다`)
+  if (pictures && options?.images !== false) notice("SKIPPED_IMAGE", `그림 ${pictures}개 제외: HWPML 그림은 읽지 않습니다`)
   if (oles) notice("SKIPPED_OLE", `OLE 개체 ${oles}개 제외: HWPML OLE 개체는 읽지 않습니다`)
   warnings.push(...notices.values())
   if (depthCut) warnings.push({ message: "중첩(각주 안 각주·표 안 표)이 깊이 상한을 넘어 그 안쪽 글 일부를 읽지 못했습니다", code: "PARTIAL_PARSE" })
