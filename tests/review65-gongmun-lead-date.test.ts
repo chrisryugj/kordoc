@@ -62,3 +62,11 @@ test("날짜가 아닌 번호는 종전대로 부호", () => {
   }
   for (const t of ["10. 28.(수)", "12. 31.", "10. 28(수) 회의", "10. 28 ~ 11. 3 접수", "26. 10. 28.(수)"]) assert.equal(numbering.leadsWithDate(t), true, t)
 })
+
+test("번호 항목 안 날짜에 일 뒤 마침표가 없어도 목록 번호만 부호", () => {
+  for (const [line, rest] of [["1. 10. 28(수) 14:00 회의", "10. 28(수) 14:00 회의"], ["2. 11. 3 ~ 11. 5 접수", "11. 3 ~ 11. 5 접수"]]) {
+    assert.equal(numbering.leadsWithDate(line), false, line)
+    assert.deepEqual(parseMarkdownToBlocks(line).map((b) => [b.type, b.text]), [["list_item", rest]])
+  }
+  for (const t of ["12. 31. 10 ~ 12시 행사", "12. 31. 14:00", "12. 31. 3층 회의실"]) assert.equal(numbering.leadsWithDate(t), true, t)
+})
