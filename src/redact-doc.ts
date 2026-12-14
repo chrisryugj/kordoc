@@ -32,6 +32,7 @@ import { withKnownEntryTexts } from "./hwpx/parser.js"
 import { scrubHwp5 } from "./redact-hwp5.js"
 import { redactKeepMatcher } from "./redact-keep.js"
 import { KordocError } from "./utils.js"
+import type { ParseWarning } from "./types.js"
 
 export type { RedactFileHit, RedactWhere } from "./redact-scrub.js"
 
@@ -63,7 +64,7 @@ export interface RedactDocumentResult {
   fileHits: RedactFileHit[]
   /** 마스킹 결과를 다시 훑어 남은 PII (결과 파일 컨테이너 + 재파싱 본문) — 비어 있어야 정상 */
   residual: RedactFileHit[]
-  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패 — 비어 있어야 정상 (잔존과 같은 실패) */
+  /** 글자가 있을 자리인데 검사하지 못한 파트·결과 재파싱 실패, PDF 등에서 글을 읽지 못한 쪽 — 비어 있어야 정상 (잔존과 같은 실패) */
   unscanned: string[]
   /** 검사하지 못한 부분·주의 사항 (이미지 속 글자 등) */
   warnings: string[]
@@ -183,8 +184,40 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const warnings = [
     `${format} 원본 파일은 수정하지 않습니다 — 마스킹된 마크다운만 만듭니다. 원본의 텍스트 레이어·이미지·메타데이터에는 PII 가 그대로 남습니다.`,
   ]
+  const read = parserGaps(parsed.warnings ?? [], format)
+  warnings.push(...read.warnings)
   if (format === "pdf") warnings.push("PDF 를 공개하려면 PDF 편집기의 가림(redaction) 기능으로 텍스트를 실제로 지우거나, 마스킹된 마크다운으로 새 문서를 만드세요.")
-  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(more.text, ctx), unscanned: [], warnings }
+  return { ...base, changed: false, fileHits: [], residual: markdownLeftovers(more.text, ctx), unscanned: read.unscanned, warnings }
+}
+
+/** 글을 빠뜨리지 않는 파서 알림 (그림 추출 안 함, 같은 파트 다시 안 읽음, 격자 밖 글을 합침 등) */
+const NO_TEXT_LOST_RE = /그림은 추출하지|다시 읽지 않았|합쳤습니다|줄였습니다|순번을|해상도를 축소/
+
+/**
+ * 파서가 못 읽었다고 알린 곳. 글이 있는데 읽지 못한 쪽·표·개체는 개인정보도 검사하지 못했으므로 미검사(unscanned)로, 그림 속 글·뺀 머리말 같은
+ * 나머지 알림은 주의 사항으로 낸다. 종전엔 파서 경고를 읽지 않아 스캔뿐인 PDF 가 "0건"·exit 0 으로 끝났다. 같은 알림은 쪽 번호를 모아 한 줄로
+ */
+function parserGaps(list: readonly ParseWarning[], format: string): { unscanned: string[]; warnings: string[] } {
+  const groups = new Map<string, { gap: boolean; pages: number[] }>()
+  let ocr = false
+  for (const w of list) {
+    const gap = w.code === "NEEDS_OCR" || w.code === "OCR_FAILED" || w.code === "UNSUPPORTED_ELEMENT"
+      || ((w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE") && !NO_TEXT_LOST_RE.test(w.message))
+    if (!gap && w.code !== "SKIPPED_IMAGE" && w.code !== "HIDDEN_TEXT_FILTERED" && w.code !== "PARTIAL_PARSE" && w.code !== "MALFORMED_XML") continue
+    if (w.code === "NEEDS_OCR") ocr = true
+    // 다시 파싱하라는 안내(ocr: true·charts)는 가리기에 없는 옵션이라 뺀다
+    const text = w.code === "NEEDS_OCR" ? `글자를 읽지 못한 쪽: ${w.message.split(/: (?:OCR|텍스트 레이어)/)[0]}`
+      : w.message.replace(/ \(\d+쪽[^)]*charts[^)]*\)$/, "").replace(/\(그림\/차트\/도장 내용 누락 가능.*\)/, "(그림 속 글자는 검사하지 못함)")
+    const g = groups.get(text) ?? { gap, pages: [] }
+    groups.set(text, g)
+    if (w.page !== undefined && (format === "pdf" || format === "pptx") && !g.pages.includes(w.page)) g.pages.push(w.page)
+  }
+  const lines = (gap: boolean): string[] => [...groups].filter(([, g]) => g.gap === gap)
+    .map(([text, { pages }]) => (pages.length ? `${text} (${pages.slice(0, 10).join(", ")}쪽${pages.length > 10 ? ` 외 ${pages.length - 10}쪽` : ""})` : text))
+  return {
+    unscanned: lines(true),
+    warnings: [...lines(false), ...(ocr ? ["글자층이 없는 쪽은 OCR 모델을 받아 두면(kordoc check-ocr-models) 읽어서 가립니다"] : [])],
+  }
 }
 
 /**
