@@ -3,11 +3,14 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+import { deflateRawSync, inflateRawSync } from "node:zlib"
 import JSZip from "jszip"
 import { hwpxToHwp, markdownToHwpx, parse, redactMarkdown } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import type { RedactRule } from "../src/redact.js"
 
+const CFB = createRequire(import.meta.url)("cfb")
 const RULES: RedactRule[] = ["rrn", "phone", "email", "card", "account", "brn", "passport", "driver", "name"]
 const ab = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 const gfm = (...rows: string[][]): string => rows.map((r, i) => `| ${r.join(" | ")} |` + (i ? "" : `\n|${r.map(() => " --- |").join("")}`)).join("\n")
@@ -121,5 +124,32 @@ describe("65차 다시 보기: 여권과·여권팀은 여권번호 이름표가
     assert.equal(md("여권번호(미국): 123456789"), "여권번호(미국): 1●●●●●●●●")
     assert.equal(md("Passport No. P1234567A"), "Passport No. P●●●●●●●●")
     assert.equal(md(gfm(["부서", "여권번호"], ["민원여권과", "E12345678"])), gfm(["부서", "여권번호"], ["민원여권과", "E●●●●●●●●"]))
+  })
+})
+
+describe("65차 다시 보기: 문서 이력 스트림을 검사했는지", () => {
+  const u16 = (s: string): Buffer => Buffer.from(s, "utf16le")
+  const rec = (type: number, data: Buffer): Buffer => { const h = Buffer.alloc(5); h[0] = type; h.writeUInt32LE(data.length, 1); return Buffer.concat([h, data]) }
+  const redact = async (data: Buffer, deflate = true): Promise<{ r: Awaited<ReturnType<typeof redactDocument>>; text: string }> => {
+    const cfb = CFB.parse(Buffer.from(await hwpxToHwp(await markdownToHwpx("본문 글") as ArrayBuffer)))
+    CFB.utils.cfb_add(cfb, "/DocHistory/VersionLog0", deflate ? deflateRawSync(data) : data)
+    const r = await redactDocument(new Uint8Array(CFB.write(cfb, { type: "buffer" }) as Buffer), { rules: RULES })
+    const out = Buffer.from(CFB.find(CFB.parse(Buffer.from(r.data!)), "/DocHistory/VersionLog0").content)
+    return { r, text: deflate ? inflateRawSync(out).subarray(5).toString("utf16le") : "" }
+  }
+  it("빈 이력은 검사할 글이 없으니 미검사가 아니다", async () => {
+    for (const deflate of [true, false]) assert.deepEqual((await redact(Buffer.alloc(0), deflate)).r.unscanned, [])
+    assert.deepEqual((await redact(Buffer.concat([rec(0x10, Buffer.alloc(6)), rec(0x11, Buffer.alloc(0))]))).r.unscanned, [])
+  })
+  it("모르는 종류의 레코드에 든 글도 문단으로 읽는다", async () => {
+    const { r, text } = await redact(rec(0x32, u16("<HWPML><BODY><P><TEXT><CHAR>성명: 김가온 연락처 010-</CHAR></TEXT><TEXT><CHAR>2345</CHAR></TEXT><TEXT><CHAR>-6789</CHAR></TEXT></P></BODY></HWPML>")))
+    assert.deepEqual(r.unscanned, [])
+    assert.ok(!text.includes("김가온") && !text.includes("2345"), text)
+  })
+  it("글로 읽히지 않는 긴 레코드는 미검사로 알린다", async () => {
+    for (const type of [0x31, 0x40]) {
+      const { r } = await redact(rec(type, Buffer.from(Array.from({ length: 400 }, (_, i) => (i * 37 + 11) & 0xff))))
+      assert.equal(r.unscanned.length, 1, type.toString(16))
+    }
   })
 })

@@ -4,7 +4,8 @@
  * 이름·주소 규칙은 바이너리 조각에서 빠져 지난 판의 이름·주소와 작성자가 그대로 남았다(잔존·미검사 보고도 없었다).
  * 문단(<P>)·표 행(<ROW>) 단위로 태그를 걷은 글에서 모든 규칙을 돌려 같은 길이로 가린다.
  *
- * 스트림은 레코드(종류 1바이트 + 길이 u32 + 자료)의 나열이다: 0x22 작성자, 0x23 설명, 0x30 지난 판과의 차이, 0x31 마지막 판.
+ * 스트림은 레코드(종류 1바이트 + 길이 u32 + 자료)의 나열이다: 0x22 작성자, 0x23 설명, 0x30 지난 판과의 차이, 0x31 마지막 판. 그 밖의 종류(0x10·
+ * 0x11·0x20·0x21)는 16바이트 이하의 값이다(코퍼스의 이력 문서 1건).
  */
 import { crossCellPii, brokenPii, type RowCell } from "./redact-cells.js"
 import { headingTracker, type GridCell } from "./redact-table.js"
@@ -13,7 +14,9 @@ import type { RedactHit } from "./redact.js"
 
 type Report = (rule: RedactFileHit["rule"], masked: string, where: RedactWhere) => void
 
-const REC_WRITER = 0x22, REC_TEXT = 0x23, REC_DIFF = 0x30, REC_LAST = 0x31
+const REC_WRITER = 0x22, REC_TEXT = 0x23
+/** 태그로 시작하지 않는 레코드가 이보다 길면 글을 담았을 수 있다 */
+const REC_VALUE_MAX = 64
 
 /** 글과 글자마다의 바이트 자리 (-1: 탭·줄바꿈·문단 사이 같은 가상 공백) */
 interface Unit { text: string; pos: number[]; gaps: number[] }
@@ -128,13 +131,15 @@ export function scrubDocHistory(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "chec
     recs.push([buf[o], o + 5, o + 5 + len])
     o += 5 + len
   }
-  if (recs.length > 0 && o === buf.length) {
+  if (o === buf.length) { // 빈 스트림도
+    let known = true
     for (const [type, a, b] of recs) {
       if (type === REC_WRITER) { const u = plain(a, b); if (named) whole(u); else apply(u, findPii(u.text, ctx), "metadata") }
       else if (type === REC_TEXT) { const u = plain(a, b); apply(u, findPii(u.text, ctx), "metadata") }
-      else if (type === REC_DIFF || type === REC_LAST) hwpml(a, b)
+      else if (/^[\uFEFF\s]*</.test(buf.toString("utf16le", a, Math.min(b, a + 32)))) hwpml(a, b)
+      else if (b - a > REC_VALUE_MAX) known = false
     }
-    return { changed, known: true }
+    return { changed, known }
   }
   const start = ["<HWPML", "<HMLDIFF"].map((t) => buf.indexOf(Buffer.from(t, "utf16le"))).filter((i) => i >= 0)
   if (start.length === 0) return { changed, known: false }
