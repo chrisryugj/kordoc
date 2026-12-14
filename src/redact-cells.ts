@@ -24,7 +24,9 @@ const BOX_RUN = 5
  * 국번·번호를 칸을 나눠 받아("| 주민등록번호 | 900101 | - | 1234567 |") 칸마다 보면 번호 모양이 아니다. 숫자 칸이
  * 이어진 표(예산서 "○ 휴대용무전기 | 1600 | 1600") 오탐을 막으려고 번호 종류 라벨이 번호 밖의 짧은 칸(라벨 칸)이거나
  * 번호 첫 칸의 번호 앞 글일 때, 또는 번호가 걸친 열의 머리가 그 종류일 때만 받는다("주민등록번호(앞) | 주민등록번호(뒤)").
- * 한 글자짜리 칸이 이어진 구간("9 | 0 | 0 | 1 | …")은 빈칸 없이 잇는다. index 는 공백 하나로 이은 글 기준
+ * 한 글자짜리 칸이 이어진 구간("9 | 0 | 0 | 1 | …")은 빈칸 없이 잇는다. index 는 공백 하나로 이은 글 기준.
+ * 한 글자 칸과 "-" 칸은 통계표와 모양이 같다: 빈 값을 "-" 로 적은 "농협은행 | 1523 | - | 2045 | - | 3312" 와 달마다 한 자리 건수
+ * 열두 칸이 계좌로 지워졌다. 생년월일을 맞춰 보는 주민번호 말고는 번호 이름으로 끝나는 칸·머리만 라벨로 본다
  */
 export function crossCellPii(row: ReadonlyArray<string | RowCell>, ctx: ScrubCtx): RedactHit[] {
   if (row.length < 2) return []
@@ -63,9 +65,11 @@ export function crossCellPii(row: ReadonlyArray<string | RowCell>, ctx: ScrubCtx
     const start = back(h.index), end = back(h.index + h.length - 1) + 1
     const first = cellOf(start), last = cellOf(end - 1)
     if (first === last) return []
-    const label = ROW_LABELS[h.rule]!
+    const boxed = end - start > h.length && h.rule !== "rrn"
+    const dashed = (h.rule === "account" || h.rule === "card" || h.rule === "driver") && text.slice(start, end).includes("-")
+    const label = { test: (t: string): boolean => ROW_LABELS[h.rule]!.test(t) && (!(boxed || dashed) || (isIdHead(t) && (!boxed || h.rule === "phone" || /번\s*호|no\.?$/i.test(t)))) }
     const heads = headers.slice(first, last + 1).filter(Boolean) as string[]
-    if (!label.test(text.slice(starts[first], start))
+    if (!label.test(text.slice(starts[first], start).replace(/[\s:：]+$/, ""))
       && !cells.some((c, i) => (i < first || i > last) && c.trim().length <= 15 && label.test(c))
       && !(heads.length > 0 && heads.every((t) => t.length <= 40 && label.test(t)))) return []
     if (!at) return [h]
