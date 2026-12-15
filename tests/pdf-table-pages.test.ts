@@ -10,6 +10,8 @@ import { blocksToMarkdown } from "../src/table/builder.js"
 import { mergeCrossPageTables } from "../src/pdf/table-parts.js"
 import { mergeContinuedCells } from "../src/pdf/cell-continuation.js"
 import { splitPageTables } from "../src/pdf/table-pages.js"
+import { trimTrailingEmptyTableCols } from "../src/pdf/table-trim.js"
+import { joinLatinCellWraps } from "../src/pdf/text-clean.js"
 import { CLIP_TABLES, CONT_PARTS, TABLE_COLXS, recordCellLines } from "../src/pdf/table-meta.js"
 import { CELL_EDGES, CELL_PAGES, unframeLayoutTables } from "../src/table/layout-frames.js"
 import type { IRBlock, IRCell, IRTable } from "../src/types.js"
@@ -86,6 +88,42 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     assert.equal(blocks.length, 1)
     assert.equal(blocks[0].table!.rows, 4)
     assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
+  })
+
+  it("돌려놓은 머리 행은 문서 머리 행과 같은 정리를 거친 모양이다 (후행 빈 열 자르기·라틴 줄 잇기)", () => {
+    // 셋째 열은 모든 쪽에서 비어 잘리고, "Unit⏎price" 는 문서 머리 행에서 한 줄로 이어진다
+    const blocks = [10, 11].map(page => {
+      const t = grid(3, 3, [[0, 0, "Unit\nprice"], [0, 1, "한도", 2], [1, 0, "장비"], [1, 1, String(page)], [2, 0, "운송"], [2, 1, "5"]])
+      TABLE_COLXS.set(t, [50, 250, 400, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    mergeCrossPageTables(blocks)
+    trimTrailingEmptyTableCols(blocks)
+    joinLatinCellWraps(blocks)
+    const pages = blocksToPages(splitPageTables(blocks))!
+    assert.deepEqual(pages.map(p => p.markdown.split("\n").slice(0, 2).join("\n")), [10, 11].map(() => "| Unit price | 한도 |\n| --- | --- |"))
+  })
+
+  it("앞 조각과 열 짜임이 달라 합집합 격자로 이은 표도 뒤 쪽마다 머리 행을 돌려놓는다", () => {
+    const H = new Map([[1, 842], [2, 842], [3, 842]])
+    const clip = (t: IRTable, xs: number[], page: number): IRBlock => {
+      TABLE_COLXS.set(t, xs)
+      CLIP_TABLES.add(t)
+      return { type: "table", table: t, pageNumber: page, bbox: { page, x: xs[0], y: 60, width: xs.at(-1)! - xs[0], height: 720 } }
+    }
+    // 첫 쪽 본문에만 열 경계(400)가 하나 더 있다
+    const blocks = [
+      clip(grid(2, 3, [[0, 0, "항목"], [0, 1, "한도", 2], [1, 0, "장비"], [1, 1, "10"], [1, 2, "비고"]]), [50, 250, 400, 500], 1),
+      clip(grid(2, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "운송"], [1, 1, "20"]]), [50, 250, 500], 2),
+      clip(grid(2, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "보관"], [1, 1, "30"]]), [50, 250, 500], 3),
+    ]
+    mergeCrossPageTables(blocks, H)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 4)
+    const pages = blocksToPages(splitPageTables(blocks))!
+    assert.deepEqual(pages.map(p => p.markdown.match(/항목/g)?.length), [1, 1, 1])
+    assert.deepEqual(pages.map(p => p.markdown.indexOf("항목") < p.markdown.indexOf(["장비", "운송", "보관"][p.pageNumber - 1])), [true, true, true])
   })
 
   it("뒤 쪽 항목에는 되풀이 머리 행과 뒤 쪽 본문만 남긴다", () => {
