@@ -20,9 +20,13 @@ const JAMO_ONLY_RE = /^[\u3131-\u318E\s]+$/
  *  기호(★·→·©·이모지)는 별점·방향처럼 뜻이 있어 남긴다 */
 const PUNCT_ONLY_RE = /^[\p{P}\s]+$/u
 
+/** 글이 아닌 것: 공백 밖의 제어 문자(C0·DEL·C1)와 짝 잃은 서러게이트. HWP 개체 설명문은 UTF-16 을 그대로 읽어 깨진 파일에서 섞여 든다.
+ *  NUL 은 마크다운 이스케이프의 가림 표지와 겹쳐 설명 "가␀0␀나" 가 "가undefined나" 로 나왔다 */
+const NON_TEXT_RE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
 /** 원문 설명 → 낼 설명(공백을 하나로 줄인 글). 사람이 쓴 설명이 아니면 null */
 export function cleanImageAlt(raw: string | null | undefined): string | null {
-  const text = (raw ?? "").replace(/\s+/g, " ").trim()
+  const text = (raw ?? "").replace(NON_TEXT_RE, "").replace(/\s+/g, " ").trim()
   if (!text) return null
   if (AUTO_GENERATED_RE.test(text) || PATH_RE.test(text) || IMAGE_FILE_RE.test(text)) return null
   if (GENERATED_NAME_RE.test(text) || TOOL_COPY_RE.test(text) || JAMO_ONLY_RE.test(text) || PUNCT_ONLY_RE.test(text)) return null

@@ -69,6 +69,13 @@ describe("HWP5 그림 설명(imageAlt)", () => {
     assert.ok(imgs.every(b => b.alt === undefined))
   })
 
+  it("설명 속 제어 문자·짝 잃은 서러게이트는 빼고, NUL 이 마크다운 이스케이프 가림 표지를 건드리지 않는다", () => {
+    const [img] = images(picture(gsoHeader("구청\u00000\u0000장\u0001 직인\uD800")), true)
+    assert.equal(img?.alt, "구청0장 직인")
+    const md = blocksToMarkdown([img])
+    assert.ok(!md.includes("undefined") && !/[\u0000-\u0008]/.test(md), JSON.stringify(md))
+  })
+
   it("묶음 개체($con)의 설명은 안쪽 그림 설명으로 쓰지 않는다", () => {
     const [img] = images(picture(gsoHeader("묶음 설명"), "noc$"), true)
     assert.equal(img?.alt, undefined)
