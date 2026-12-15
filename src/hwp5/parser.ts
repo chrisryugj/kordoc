@@ -281,6 +281,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const doc = createHwp5DocState()
   doc.keepTrailingEmptyCols = options?.keepTrailingEmptyCols
   doc.includeFieldPlaceholders = options?.includeFieldPlaceholders
+  doc.imageAlt = options?.imageAlt
   doc.trackChanges = (c.header.flags & FLAG_TRACK_CHANGES) !== 0
   // OLE 개체(차트·엑셀): BinData 는 개체를 처음 만날 때 한 번만 읽는다
   let bins: Map<number, { data: Buffer; name: string }> | undefined
