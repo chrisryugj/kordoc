@@ -188,6 +188,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.keepTrailingEmptyCols = options?.keepTrailingEmptyCols
   shared.keepEmptyParagraphs = options?.keepEmptyParagraphs
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
+  shared.imageAlt = options?.imageAlt
   // charts 옵션을 켰을 때만(차트·엑셀 개체). 원본 표 구조 모드(layoutTables "keep", 패치·세션·양식)는 내지 않는다 — 표 서수가 hp:tbl 과 어긋난다
   // 차트 표도 본문 표와 같은 문서 표 칸 예산에 든다
   const objects = options?.charts && options.layoutTables !== "keep" ? hwpxObjects(zip, warnings, shared.tableBudget) : undefined
