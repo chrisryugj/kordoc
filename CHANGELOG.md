@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.89] - 2026-12-15
+
 ### Fixed
 
 - 양식 채우기에서 여러 행에 걸친 이름표(「유효기간」 옆 「년 월 일부터」 / 「년 월 일까지」)에 배열 값을 주면 첫 행만 채우고 둘째 값을 경고 없이 버리던 것. 이름표가 걸친 다음 행의 같은 열 빈 칸에 남은 값을 차례로 넣는다(자연공원법 토지출입증)
