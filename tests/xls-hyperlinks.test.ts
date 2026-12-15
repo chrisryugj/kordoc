@@ -7,6 +7,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
+import { decodeHLink } from "../src/xls/hlink.js"
 import { label, makeXls, number, rec } from "./review51-xls.js"
 
 const STD_LINK_CLSID = Buffer.from("d0c9ea79f9bace118c8200aa004ba90b", "hex")
@@ -117,5 +118,17 @@ describe("XLS 칸 하이퍼링크(HLink)", () => {
     cut.writeUInt16LE(cut.length - 4, 2)
     const out = await md([label(0, 0, "값"), label(1, 0, "가"), cut])
     assert.ok(out.includes("가") && !out.includes("]("))
+  })
+
+  it("어느 길이로 잘라도 던지지 않고, 이름·대상 틀·위치가 다 든 링크도 주소만", () => {
+    const whole = hlink(1, 1, 0, 0, { display: "보이는 글", frame: "_top", url: "https://example.com/all", extended: true, location: "A1" }).subarray(4)
+    assert.equal(decodeHLink(whole)?.url, "https://example.com/all")
+    for (let n = 0; n < whole.length; n++) decodeHLink(whole.subarray(0, n))
+  })
+
+  it("칸에 띄운 차트 하위 흐름 뒤의 HLink 도 읽고, 차트 흐름 안 레코드는 읽지 않는다", async () => {
+    const bof = (dt: number): Buffer => { const d = Buffer.alloc(16); d.writeUInt16LE(0x0600, 0); d.writeUInt16LE(dt, 2); return rec(0x0809, d) }
+    const out = await md([label(0, 0, "값"), label(1, 0, "가"), bof(0x20), hlink(1, 1, 0, 0, { url: "https://chart.example/" }), rec(0x000a), hlink(1, 1, 0, 0, { url: "https://sheet.example/" })])
+    assert.ok(out.includes("[가](https://sheet.example/)") && !out.includes("chart.example"), out)
   })
 })
