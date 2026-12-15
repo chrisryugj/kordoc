@@ -127,6 +127,18 @@ export function arrangeCells(rows: number, cols: number, cells: Hwp5Cell[], onFo
 }
 
 /**
+ * 개체 설명문: 개체 공통 속성(CTRL_HEADER, ctrl id 4바이트 포함) 44바이트 뒤 길이(WORD) + 글(WCHAR) — HWP 5.0 공개 문서 "개체 공통 속성".
+ * 없거나 잘렸으면 ""
+ */
+export function objectDescription(data: Buffer): string {
+  if (data.length < 46) return ""
+  const len = data.readUInt16LE(44)
+  const end = 46 + len * 2
+  if (len === 0 || end > data.length) return ""
+  return data.subarray(46, end).toString("utf16le").replace(/\0+$/, "")
+}
+
+/**
  * SHAPE_COMPONENT_PICTURE → 이미지 블록.
  * rhwp parse_picture(shape.rs)의 고정 레이아웃:
  *   borderColor(4) + borderWidth(4) + borderAttr(4) + 꼭짓점 x4/y4(32) + crop(16)

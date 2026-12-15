@@ -7,6 +7,7 @@
  * 결과 모양(문단 정보·subList 수집·왕복 채널)과 셀 병합·span 가드는 section-results.ts 에 둔다.
  */
 
+import { cleanImageAlt, stripNonText } from "../shared/image-alt.js"
 import { collectImageRefs, DELETABLE_OBJECT_TAGS, extractImageRef, findDescendant, findTopLevelTbls, inIndependentDeletionStory, markDeletedObjects, orphanDeleteBegins, userShapeComment } from "./section-shape.js"
 import { KordocError, escapeLinkLabel, sanitizeHref, stripDtd } from "../utils.js"
 import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
@@ -408,10 +409,14 @@ function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
 
   if (imgRef) {
     const block: IRBlock = { type: "image", text: imgRef, pageNumber: ctx.page }
-    // 사용자 입력 그림 설명(alt) — builder가 image alt 출력을 지원할 때까지 IR에 보존,
-    // 이미지 추출 실패 시 대체 문단의 각주로 표시된다
+    // 사용자 입력 그림 설명: 이미지 추출 실패 시 대체 문단의 각주로 표시된다(footnoteText). 날 NUL 은 마크다운 이스케이프 가림 표지와
+    // 겹쳐 "undefined" 가 나오니 제어 문자·짝 잃은 서러게이트만 뺀다(stripNonText, 자동 설명 거르기는 imageAlt 몫)
     const alt = userShapeComment(el)
-    if (alt) block.footnoteText = alt
+    const note = alt && stripNonText(alt)
+    if (note) block.footnoteText = note
+    // imageAlt 면 PPTX·DOCX 와 같은 그림 설명 줄(*그림: 설명*)로: 경로·파일 이름·프로그램이 매긴 이름은 cleanImageAlt 가 뺀다
+    const shown = ctx.shared.imageAlt ? cleanImageAlt(alt) : null
+    if (shown) block.alt = shown
     sink.push(block)
   }
   if (drawTextChild) {

@@ -170,6 +170,8 @@ export interface SectionShared {
   keepEmptyParagraphs?: boolean
   /** 미기입 누름틀 안내문도 마크다운에 — ParseOptions.includeFieldPlaceholders (#92) */
   includeFieldPlaceholders?: boolean
+  /** 그림 설명(개체 설명문 hp:shapeComment)을 그림 블록 alt 로 — ParseOptions.imageAlt */
+  imageAlt?: boolean
   /** 실제 페이지 경계 상태 (#66) — base: 이전 섹션까지 누적 페이지 수,
    *  allUsable: 지금까지 파싱한 전 섹션이 조판 캐시(linesegarray)를 신뢰 가능 */
   pageState: { base: number; allUsable: boolean }

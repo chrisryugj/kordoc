@@ -48,9 +48,12 @@ export function escapeGfm(text: string, inCell = false): string {
   // 보호는 공백·<>"'` 없는 목적지만 (sanitizeHref 가 인코딩해 내는 모양) — 종전 [^)\n]* 는 문서 글
   // "](https://a <img src=x onerror=…>)" 의 날 태그까지 통째 보호해 이스케이프를 비켜 갔다 (v4.14.4 리뷰 재현)
   // 글 속 맨 http(s) 주소도 GFM 이 링크로 잡는 만큼 보호 — 자동 링크 안 \ 는 글자라 "https://a.kr/\~u" 가 주소에 \ 를 넣었다
-  const NUL = String.fromCharCode(0) // 마크다운 본문에 없는 안전한 필러 (소스에 raw NUL 미기입)
+  const NUL = String.fromCharCode(0) // 가림 표지 필러 (소스에 raw NUL 미기입)
   const spans: string[] = []
-  const masked = maskProtected(text, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
+  // 원문 NUL 은 가림 표지와 섞여 "가␀0␀나" 가 "가undefined나" 가 됐다(각주처럼 sanitizeText 를 거치지 않는 글). 원문 NUL 하나하나를
+  // NUL 한 글자를 담은 스팬 표지로 먼저 바꿔, 남은 NUL 이 모두 표지가 되게 한다. 표지 양 끝이 NUL 이라 아래 규칙이 보는 이웃 글자는 원문 NUL 과 같다
+  const src = text.includes(NUL) ? text.replace(/\u0000/g, () => NUL + (spans.push(NUL) - 1) + NUL) : text
+  const masked = maskProtected(src, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
   let ruleLineEnd = -1, ruleLine = false // 아래 _ 묶음이 든 줄의 끝과 그 줄이 밑줄뿐인가
   const escaped = masked
     // 원문의 리터럴 역슬래시 + ASCII 구두점은 CommonMark 가 이스케이프로 읽어 역슬래시를 지운다("C:\.Pls"·
@@ -84,7 +87,13 @@ export function escapeGfm(text: string, inCell = false): string {
     // 역슬래시 묶음은 머리에서만 시도한다. 묶음 안 글자마다 다시 세어 역슬래시 10만 자 문단(1.7KB DOCX)이 30초였다
     .replace(/(?<!\\)(\\*)\](?=\()/g, (m, bs: string) => bs.length % 2 ? m : bs + "\\]")
     .replace(/^([ \t]{0,3})\[(?=[^\]\n]*\]:)/gm, "$1\\[")
-  return escaped.replace(new RegExp(NUL + "(\\d+)" + NUL, "g"), (_, n) => spans[Number(n)])
+  // 보호 스팬 안에 든 원문 NUL 표지도 되돌린다(원문 NUL 스팬은 NUL 한 글자라 더 들어가지 않는다)
+  const marker = new RegExp(NUL + "(\\d+)" + NUL, "g")
+  const unmask = (s: string): string => s.replace(marker, (_, n) => {
+    const span = spans[Number(n)]
+    return span !== NUL && span.includes(NUL) ? unmask(span) : span
+  })
+  return unmask(escaped)
 }
 
 /**
