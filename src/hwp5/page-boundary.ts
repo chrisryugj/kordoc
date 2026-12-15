@@ -14,7 +14,8 @@
  */
 
 import type { HwpRecord } from "./record.js"
-import { TAG_PARA_HEADER, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
+import { TAG_PARA_HEADER, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE } from "./record.js"
+import { exceedsPaper } from "../hwp-table-page.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
@@ -30,10 +31,13 @@ export interface Hwp5SectionPageDetect {
   pages: number
   /** 조판 캐시 신뢰 가능 여부 — top-level 문단 전부가 LINE_SEG를 가질 때만 true */
   usable: boolean
+  /** 내부 경계가 감지되지 않은 용지 초과 표의 첫 시작 쪽 (구역 내 0-based) */
+  uncertainFrom?: number
 }
 
 /** 표 컨트롤 범위의 내부 페이지 나눔 수 — 행별 max(셀 직접 문단 흐름 리셋) 합산 */
-function tableIntraBreaks(records: HwpRecord[], start: number, end: number): number {
+function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
+  let splittable = false
   const rowMax = new Map<number, number>()
   let curRow = -1
   let prevV = Number.NEGATIVE_INFINITY
@@ -45,7 +49,10 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number): num
   }
   for (let i = start; i < end; i++) {
     const rec = records[i]
-    if (rec.tagId === TAG_LIST_HEADER && rec.level === 2 && rec.data.length >= 12) {
+    if (rec.tagId === TAG_TABLE && rec.level === 2 && rec.data.length >= 4) {
+      const split = rec.data.readUInt32LE(0) & 3
+      splittable = split === 1 || split === 2 // TABLE, CELL
+    } else if (rec.tagId === TAG_LIST_HEADER && rec.level === 2 && rec.data.length >= 12) {
       flush()
       curRow = rec.data.readUInt16LE(10)
     } else if (rec.tagId === TAG_PARA_LINE_SEG && rec.level === 3 && curRow >= 0) {
@@ -59,7 +66,7 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number): num
   flush()
   let sum = 0
   for (const v of rowMax.values()) sum += v
-  return sum
+  return { breaks: sum, splittable }
 }
 
 /**
@@ -68,6 +75,8 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number): num
  */
 export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDetect {
   const pageAtPara: number[] = []
+  const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
+  let uncertainFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -99,6 +108,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
     let startPage = cur
     let hadSegs = false
     let intraAdd = 0
+    let unresolved = false
     for (let k = i + 1; k < j; k++) {
       const r = records[k]
       if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) {
@@ -130,11 +140,19 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
         && r.data.readUInt32LE(0) === CTRL_ID_TBL) {
         let ce = k + 1
         while (ce < j && records[ce].level > 1) ce++
-        intraAdd += tableIntraBreaks(records, k + 1, ce)
+        const { breaks, splittable } = tableIntraBreaks(records, k + 1, ce)
+        intraAdd += breaks
+        // 공통 개체 속성 bit 18~19 = 2 (절대 높이), 높이 offset 20
+        if (!breaks && splittable && paper && r.data.length >= 24
+          && ((r.data.readUInt32LE(4) >>> 18) & 3) === 2
+          && exceedsPaper(r.data.readInt32LE(20), paper.readInt32LE(0), paper.readInt32LE(4))) {
+          unresolved = true
+        }
         k = ce - 1
       }
     }
     if (hadSegs) parasWithSegs++
+    if (unresolved) uncertainFrom ??= startPage
     pageAtPara.push(startPage)
     first = false
     if (intraAdd > 0) {
@@ -147,6 +165,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
   return {
     pageAtPara,
     pages: cur + 1,
+    uncertainFrom,
     usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length,
   }
 }
