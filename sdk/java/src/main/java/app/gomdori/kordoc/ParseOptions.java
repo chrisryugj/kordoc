@@ -83,7 +83,7 @@ public final class ParseOptions {
         public Builder qrCodes(boolean v) { return put("qrCodes", v); }
         /** 그림 설명(대체 텍스트)을 그림 블록 alt 와 마크다운 그림 다음 줄로 낸다 (PPTX·DOCX, 기본 false) */
         public Builder imageAlt(boolean v) { return put("imageAlt", v); }
-        /** XLSX 백분율 서식 칸을 "25%" 꼴로 낸다 (기본 false: 원래 값 0.25) */
+        /** XLSX·XLS 백분율 서식 칸을 "25%" 꼴로 낸다 (기본 false: 원래 값 0.25) */
         public Builder xlsxPercent(boolean v) { return put("xlsxPercent", v); }
         /** "xml"(기본, 저장 순서) | "position"(PPTX 도형을 슬라이드 위 자리로 위→아래·왼→오른쪽) */
         public Builder pptxOrder(String order) { wire.put("pptxOrder", order); return this; }
