@@ -6,6 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { makeXlsx, inlineCell } from "./review46-ooxml.js"
+import { DIGIT_CASES } from "./helpers/percent-digit-cases.js"
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
@@ -38,12 +39,13 @@ test("음수·0 은 제 구역(둘째·셋째)의 소수 자리로, 그 구역�
   assert.ok(r.success)
   if (!r.success) return
   const t = r.blocks.find(b => b.type === "table")?.table
-  assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["-12.3%", "12%", "(5.6%)", "-0.25", "25%", "0%", "-50.0%", "-", "-50%"])
+  // % 없는 구역은 100 을 곱하지 않고 그 구역 자리 수로(0%;-0.0 의 -0.25 는 엑셀 화면 -0.3)
+  assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["-12.3%", "12%", "(5.6%)", "-0.3", "25%", "0%", "-50.0%", "-", "-50%"])
 })
 
 /** 서식 코드 목록 → styles.xml (xf 1 부터 코드 차례) */
 function stylesOf(codes: string[]): string {
-  const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+  const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
   return `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
     + `<numFmts count="${codes.length}">${codes.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${attr(c)}"/>`).join("")}</numFmts>`
     + `<cellXfs count="${codes.length + 1}"><xf numFmtId="0"/>${codes.map((_, i) => `<xf numFmtId="${164 + i}"/>`).join("")}</cellXfs></styleSheet>`
@@ -72,4 +74,15 @@ test("구역의 글자(△·▲·따옴표 글·\\x·[$-로캘])는 숫자 앞�
   assert.ok(off.success)
   if (!off.success) return
   assert.deepEqual(off.blocks.find(b => b.type === "table")?.table?.cells.slice(1).map(row => row[1].text), cells.map(([, v]) => String(v)))
+})
+
+test("자리 규칙(천 단위·1000 나눔·자리 사이 글자·정수 0·끝 소수점)과 조건 구역 (XLS 와 같다)", async () => {
+  const codes = [...new Set(DIGIT_CASES.map(c => c[0]))]
+  const rows = `<row r="1">${inlineCell("A1", "서식")}${inlineCell("B1", "값")}</row>`
+    + DIGIT_CASES.map(([code, v], i) => `<row r="${i + 2}">${inlineCell(`A${i + 2}`, `r${i + 1}`)}<c r="B${i + 2}" s="${codes.indexOf(code) + 1}"><v>${v}</v></c></row>`).join("")
+  const r = await parse(await makeXlsx([{ name: "S", rows }], { files: { "xl/styles.xml": stylesOf(codes) } }), { xlsxPercent: true })
+  assert.ok(r.success)
+  if (!r.success) return
+  const got = r.blocks.find(b => b.type === "table")?.table?.cells.slice(1).map(row => row[1].text) ?? []
+  assert.deepEqual(DIGIT_CASES.map((c, i) => `${c[0]} ${c[1]} → ${got[i]}`), DIGIT_CASES.map(c => `${c[0]} ${c[1]} → ${c[2]}`))
 })

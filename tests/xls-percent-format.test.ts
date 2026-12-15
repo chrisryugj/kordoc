@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { label, makeXls, number, rec } from "./review51-xls.js"
+import { DIGIT_CASES } from "./helpers/percent-digit-cases.js"
 
 /** FORMAT(0x041E): ifmt · cch · fHighByte · UTF-16 글 */
 function format(ifmt: number, code: string): Buffer {
@@ -67,7 +68,19 @@ describe("XLS 백분율 서식(xlsxPercent)", () => {
     const r = await parse(makeXls([{ name: "S", records: sheet }], globals), { xlsxPercent: true })
     assert.ok(r.success)
     const t = r.blocks.find(b => b.type === "table")?.table
-    assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["-12.3%", "12%", "(5.00%)", "-0.25", "25%", "0%", "-50.0%", "-", "-50.0%"])
+    // % 없는 구역은 100 을 곱하지 않고 그 구역 자리 수로(0%;-0.0 의 -0.25 는 엑셀 화면 -0.3)
+    assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["-12.3%", "12%", "(5.00%)", "-0.3", "25%", "0%", "-50.0%", "-", "-50.0%"])
+  })
+
+  it("자리 규칙(천 단위·1000 나눔·자리 사이 글자·정수 0·끝 소수점)과 조건 구역", async () => {
+    const codes = [...new Set(DIGIT_CASES.map(c => c[0]))]
+    const globals = [...codes.map((c, i) => format(164 + i, c)), xf(0), ...codes.map((_, i) => xf(164 + i))]
+    const sheet = [label(0, 0, "서식"), label(0, 1, "값")]
+    DIGIT_CASES.forEach(([code, v], i) => sheet.push(label(i + 1, 0, `r${i + 1}`), number(i + 1, 1, v, codes.indexOf(code) + 1)))
+    const r = await parse(makeXls([{ name: "S", records: sheet }], globals), { xlsxPercent: true })
+    assert.ok(r.success)
+    const got = r.blocks.find(b => b.type === "table")?.table?.cells.slice(1).map(row => row[1].text) ?? []
+    assert.deepEqual(DIGIT_CASES.map((c, i) => `${c[0]} ${c[1]} → ${got[i]}`), DIGIT_CASES.map(c => `${c[0]} ${c[1]} → ${c[2]}`))
   })
 
   it("구역의 글자(△·▲·따옴표 글·\\x·[$-로캘])는 숫자 앞뒤에 그대로, 음수 구역이 있으면 부호는 그 구역 글자로", async () => {
