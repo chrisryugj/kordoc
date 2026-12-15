@@ -1,0 +1,121 @@
+/**
+ * XLS 칸 하이퍼링크: [MS-XLS] 2.4.140 HLink(0x01B8) = ref8(Ref8U) · hlinkClsid(16) · hyperlink([MS-OSHARED] 2.3.7.1 Hyperlink Object).
+ * 바깥 주소(URL 모니커·문자열로 저장한 모니커)가 있는 링크는 XLSX 칸 링크와 같은 "[글](주소)" 로, 범위 링크는 왼쪽 위 칸에만 입힌다.
+ * 같은 문서 안 위치만 있는 링크·파일 모니커는 바깥 주소가 아니라 글 그대로(XLSX 와 같다)
+ */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import { parse } from "../src/index.js"
+import { label, makeXls, number, rec } from "./review51-xls.js"
+
+const STD_LINK_CLSID = Buffer.from("d0c9ea79f9bace118c8200aa004ba90b", "hex")
+const URL_MONIKER_CLSID = Buffer.from("e0c9ea79f9bace118c8200aa004ba90b", "hex")
+const FILE_MONIKER_CLSID = Buffer.from("0303000000000000c000000000000046", "hex")
+
+/** HyperlinkString: 글자 수(끝 NUL 포함) u32 · UTF-16LE 글 · NUL */
+function hstr(s: string): Buffer {
+  const n = Buffer.alloc(4)
+  n.writeUInt32LE(s.length + 1, 0)
+  return Buffer.concat([n, Buffer.from(s + "\0", "utf16le")])
+}
+
+interface LinkSpec { url?: string; urlAsString?: string; file?: string; location?: string; display?: string; frame?: string; extended?: boolean }
+
+function hyperlinkObject(o: LinkSpec): Buffer {
+  let flags = 0
+  const parts: Buffer[] = []
+  if (o.display !== undefined) { flags |= 0x14; parts.push(hstr(o.display)) }  // hlstmfSiteGaveDisplayName | hlstmfHasDisplayName
+  if (o.frame !== undefined) { flags |= 0x80; parts.push(hstr(o.frame)) }
+  if (o.urlAsString !== undefined) { flags |= 0x101; parts.push(hstr(o.urlAsString)) }  // hlstmfHasMoniker | hlstmfMonikerSavedAsStr
+  else if (o.url !== undefined) {
+    flags |= 0x03  // hlstmfHasMoniker | hlstmfIsAbsolute
+    const url = Buffer.from(o.url + "\0", "utf16le")
+    const tail = o.extended ? Buffer.concat([Buffer.from("795881f43b1d7f48af2c825dc4852763", "hex"), Buffer.alloc(8)]) : Buffer.alloc(0)
+    const len = Buffer.alloc(4)
+    len.writeUInt32LE(url.length + tail.length, 0)
+    parts.push(URL_MONIKER_CLSID, len, url, tail)
+  } else if (o.file !== undefined) {
+    flags |= 0x01
+    const head = Buffer.alloc(6)
+    head.writeUInt32LE(o.file.length + 1, 2)
+    const mid = Buffer.alloc(24)
+    mid.writeUInt16LE(0xffff, 0)
+    mid.writeUInt16LE(0xdead, 2)
+    parts.push(FILE_MONIKER_CLSID, head, Buffer.from(o.file + "\0", "latin1"), mid, Buffer.alloc(4))
+  }
+  if (o.location !== undefined) { flags |= 0x08; parts.push(hstr(o.location)) }
+  const h = Buffer.alloc(8)
+  h.writeUInt32LE(2, 0)
+  h.writeUInt32LE(flags, 4)
+  return Buffer.concat([h, ...parts])
+}
+
+/** HLink(0x01B8): rwFirst rwLast colFirst colLast · hlinkClsid · Hyperlink Object */
+function hlink(r1: number, r2: number, c1: number, c2: number, o: LinkSpec): Buffer {
+  const ref = Buffer.alloc(8)
+  ref.writeUInt16LE(r1, 0)
+  ref.writeUInt16LE(r2, 2)
+  ref.writeUInt16LE(c1, 4)
+  ref.writeUInt16LE(c2, 6)
+  return rec(0x01b8, Buffer.concat([ref, STD_LINK_CLSID, hyperlinkObject(o)]))
+}
+
+async function md(records: Buffer[]): Promise<string> {
+  const r = await parse(makeXls([{ name: "S", records }]))
+  assert.ok(r.success, r.success ? "" : r.error)
+  return r.markdown
+}
+
+describe("XLS 칸 하이퍼링크(HLink)", () => {
+  it("URL 모니커 링크는 칸 글을 [글](주소) 로", async () => {
+    const out = await md([label(0, 0, "이름"), label(0, 1, "누리집"), label(1, 0, "가"), label(1, 1, "홈"), hlink(1, 1, 1, 1, { url: "https://example.com/a?b=1", display: "https://example.com/a?b=1" })])
+    assert.match(out, /\[홈\]\(https:\/\/example\.com\/a\?b=1\)/)
+  })
+
+  it("serialGUID·uriFlags 가 붙은 긴 URL 모니커도 주소만 읽는다", async () => {
+    const out = await md([label(0, 0, "값"), label(1, 0, "메일"), hlink(1, 1, 0, 0, { url: "mailto:a@example.com", extended: true })])
+    assert.match(out, /\[메일\]\(mailto:a@example\.com\)/)
+  })
+
+  it("문자열로 저장한 모니커와 대상 틀이 앞에 든 링크", async () => {
+    const out = await md([label(0, 0, "값"), label(1, 0, "가기"), hlink(1, 1, 0, 0, { frame: "_blank", urlAsString: "http://example.org/" })])
+    assert.match(out, /\[가기\]\(http:\/\/example\.org\/\)/)
+  })
+
+  it("범위 링크는 왼쪽 위 칸에만, 숫자 칸에도 입힌다", async () => {
+    const out = await md([label(0, 0, "a"), label(0, 1, "b"), number(1, 0, 42), label(1, 1, "옆"), hlink(1, 1, 0, 1, { url: "https://example.com/" })])
+    assert.match(out, /\[42\]\(https:\/\/example\.com\/\)/)
+    assert.doesNotMatch(out, /\[옆\]/)
+  })
+
+  it("문서 안 위치만 있는 링크·파일 모니커·허용하지 않는 스킴은 글 그대로", async () => {
+    const out = await md([
+      label(0, 0, "값"), label(1, 0, "시트로"), label(2, 0, "파일"), label(3, 0, "스크립트"),
+      hlink(1, 1, 0, 0, { location: "Sheet2!A1" }),
+      hlink(2, 2, 0, 0, { file: "C:\\docs\\a.xls" }),
+      hlink(3, 3, 0, 0, { url: "javascript:alert(1)" }),
+    ])
+    assert.doesNotMatch(out, /\]\(/)
+    for (const t of ["시트로", "파일", "스크립트"]) assert.ok(out.includes(t))
+  })
+
+  it("빈 칸에 걸린 링크는 버리고, 같은 칸에 둘이면 첫 링크만", async () => {
+    const out = await md([label(0, 0, "값"), label(1, 0, "가"), hlink(1, 1, 0, 0, { url: "https://one.example/" }), hlink(1, 1, 0, 0, { url: "https://two.example/" }), hlink(5, 5, 3, 3, { url: "https://empty.example/" })])
+    assert.match(out, /\[가\]\(https:\/\/one\.example\/\)/)
+    assert.ok(!out.includes("two.example") && !out.includes("empty.example"))
+  })
+
+  it("칸 글의 [·] 는 문자 참조로, 주소의 괄호는 퍼센트 인코딩으로", async () => {
+    const out = await md([label(0, 0, "값"), label(1, 0, "a]b"), hlink(1, 1, 0, 0, { url: "https://example.com/x_(y)" })])
+    assert.ok(out.includes("[a&#93;b](https://example.com/x_%28y%29)"), out)
+  })
+
+  it("잘린 HLink 레코드는 링크 없이 칸 글만", async () => {
+    const whole = hlink(1, 1, 0, 0, { url: "https://example.com/long/path" })
+    const cut = Buffer.from(whole.subarray(0, whole.length - 20))
+    cut.writeUInt16LE(cut.length - 4, 2)
+    const out = await md([label(0, 0, "값"), label(1, 0, "가"), cut])
+    assert.ok(out.includes("가") && !out.includes("]("))
+  })
+})

@@ -45,6 +45,7 @@ import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, digitFormat, type DateKind, type DigitFormat } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
+import { linkSheetCells } from "../xlsx/sheet-links.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 
 // ─── BoundSheet8 ─────────────────────────────────
@@ -247,6 +248,8 @@ function rawSheetToBlocks(
   const merges = sheet.merges
     .filter(m => m.c1 < BIFF8_COLS)
     .map(m => ({ r1: m.r1, c1: m.c1, r2: m.r2, c2: Math.min(m.c2, BIFF8_COLS - 1) }))
+  // 칸 하이퍼링크 → "[글](주소)" (XLSX 칸 링크와 같은 도우미)
+  if (sheet.links) linkSheetCells(rows, sheet.links)
   // 종전과 같이 병합 끝 열까지 표 폭에 넣는다 (셀 없는 병합 머리 행도 열이 산다)
   for (const m of merges) if (m.c2 > maxCol) maxCol = m.c2
   return sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols, textBudget)
