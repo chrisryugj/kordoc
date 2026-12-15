@@ -5,6 +5,8 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { blocksToPages } from "../src/page-markdown.js"
+import { blocksToMarkdown } from "../src/table/builder.js"
 import { mergeCrossPageTables } from "../src/pdf/table-parts.js"
 import { mergeContinuedCells } from "../src/pdf/cell-continuation.js"
 import { splitPageTables } from "../src/pdf/table-pages.js"
@@ -42,14 +44,58 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     return [tableBlock(prev, 1), tableBlock(curr, 2)]
   }
 
-  it("뒤 쪽 행은 뒤 쪽 항목으로 — 되풀이 머리 행은 빠진 채", () => {
+  it("반복 머리 행은 문서에 한 번, 쪽별 마크다운에는 원래 있던 쪽마다 한 번 남긴다 (#370)", () => {
+    const blocks = [10, 11, 12].map(page => {
+      const t = grid(3, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "장비"], [1, 1, String(page)], [2, 0, "운송"], [2, 1, "5"]])
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    const original = blocksToPages(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 7)
+    const document = blocksToMarkdown(blocks)
+    assert.equal(document.match(/항목/g)?.length, 1)
+    assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
+    assert.equal(blocksToMarkdown(blocks), document)
+  })
+
+  it("클립 표에서 머리가 없는 쪽에는 앞 쪽 머리나 제목을 덧붙이지 않는다", () => {
+    const first = grid(3, 2, [[0, 0, "지원 내역", 2], [1, 0, "항목"], [1, 1, "금액"], [2, 0, "장비"], [2, 1, "10"]])
+    const next = grid(2, 2, [[0, 0, "항목"], [0, 1, "금액"], [1, 0, "시험"], [1, 1, "20"]])
+    const last = grid(2, 2, [[0, 0, "운송"], [0, 1, "30"], [1, 0, "보관"], [1, 1, "40"]])
+    const blocks = [first, next, last].map((t, i) => {
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, i + 1)
+    })
+    const original = view(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.deepEqual(view(splitPageTables(blocks)), original)
+  })
+
+  it("세로 병합된 두 줄 머리를 원래 모양으로 돌려놓는다", () => {
+    const blocks = [1, 2].map(page => tableBlock(grid(3, 3, [
+      [0, 0, "항목", 1, 2], [0, 1, "한도", 2], [1, 1, "일반"], [1, 2, "특별"],
+      [2, 0, "사업 " + page], [2, 1, "10"], [2, 2, "20"],
+    ]), page))
+    const original = blocksToPages(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 4)
+    assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
+  })
+
+  it("뒤 쪽 항목에는 되풀이 머리 행과 뒤 쪽 본문만 남긴다", () => {
     const blocks = blocksOf("기관이 지원한다.", "사업을 검토한다.", "가. 첫 기관", "나. 둘째 기관")
     mergeCrossPageTables(blocks)
     assert.equal(blocks.length, 1)
     assert.equal(blocks[0].table!.rows, 3)
     assert.deepEqual(view(splitPageTables(blocks)), [
       [1, [["현행", "개정안"], ["가. 첫 기관", "기관이 지원한다."]]],
-      [2, [["나. 둘째 기관", "사업을 검토한다."]]],
+      [2, [["현행", "개정안"], ["나. 둘째 기관", "사업을 검토한다."]]],
     ])
     // 문서 블록은 이은 그대로
     assert.equal(blocks[0].table!.rows, 3)
@@ -62,7 +108,7 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     const split = splitPageTables(blocks)
     assert.deepEqual(split.map(b => b.pageNumber), [1, 2])
     assert.equal(split[0].table!.cells[1][1].text, "기관이 지원하는")
-    assert.equal(split[1].table!.cells[0][1].text, "사업의 세부 내용을 검토한다.")
+    assert.deepEqual(split[1].table!.cells.map(row => row[1].text), ["개정안", "사업의 세부 내용을 검토한다."])
   })
 
   it("칸 이어짐(쪽을 넘은 1칸 조각)도 칸 안 블록의 쪽으로 가른다", () => {
@@ -99,7 +145,7 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     mergeCrossPageTables(blocks)
     assert.deepEqual(view(splitPageTables(blocks)), [
       [1, [["현행", "개정안"], ["가. 첫 기관", "기관이 개정안을 지원한다."]]],
-      [2, [["나. 둘째 기관", "사업을 검토한다."]]],
+      [2, [["현행", "개정안"], ["나. 둘째 기관", "사업을 검토한다."]]],
     ])
   })
 

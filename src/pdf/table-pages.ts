@@ -8,6 +8,22 @@ import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_PAGES, carrySoftWraps } from "../table/layout-frames.js"
 import { maxOf, minOf } from "./large-arrays.js"
 
+// 문서 표에서 뺀 반복 머리 행만 쪽별 출력에 돌려놓는다 (#370). 뒤 쪽부터 잇기 때문에
+// 뒤 조각에는 그다음 쪽들의 머리 행이 이미 있을 수 있다. 쪽마다 실제로 빠진 행을 보관한다.
+const PAGE_HEADERS = new WeakMap<IRTable, Map<number, IRCell[][]>>()
+
+export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock, count: number): void {
+  const page = curr.pageNumber, t = curr.table
+  if (!t || !page || page === prev.pageNumber || t.cols !== table.cols) return
+  const later = PAGE_HEADERS.get(t)
+  if (!count && !later) return
+  const headers = new Map(later)
+  const rows = t.cells.slice(0, count)
+  // 머리 칸이 본문까지 내려오면 복사한 칸이 뒤 쪽의 본문을 덮는다.
+  if (count && rows.every((row, r) => row.every(c => r + c.rowSpan <= count))) headers.set(page, rows)
+  PAGE_HEADERS.set(table, headers)
+}
+
 /** 한 칸 글 안에서 뒤 쪽 글이 시작하는 자리들 (글자 자리 오름차순) — 쪼개진 행·칸 이어짐 */
 type Split = { at: number; page: number }
 const CELL_SPLITS = new WeakMap<IRCell, Split[]>()
@@ -232,12 +248,16 @@ export function splitPageTables(blocks: IRBlock[]): IRBlock[] {
     for (let r = 1; r < t.rows; r++) if (pages[r] !== pages[r - 1]) cuts.push(r)
     if (cuts.length === 1) return t === b.table ? [b] : [{ ...b, table: t }]
     const cut = (cell: IRCell, rowSpan: number): IRCell => { const out = { ...cell, rowSpan }; carrySoftWraps(cell, out); return out }
+    const headers = PAGE_HEADERS.get(b.table)
     return cuts.map((from, k) => {
       const end = cuts[k + 1] ?? t.rows
-      const cells = t.cells.slice(from, end).map((row, dr) => row.map(cell =>
+      const body = t.cells.slice(from, end).map((row, dr) => row.map(cell =>
         cell && from + dr + cell.rowSpan > end ? cut(cell, end - from - dr) : cell))
-      const table: IRTable = { ...t, rows: end - from, cells, ...(k ? { caption: undefined, captionBlocks: undefined } : {}) }
-      return { ...b, table, pageNumber: pages[from] }
+      const page = pages[from]
+      const header = k && page ? headers?.get(page) : undefined
+      const cells = header ? header.concat(body) : body
+      const table: IRTable = { ...t, rows: cells.length, cells, ...(k ? { caption: undefined, captionBlocks: undefined } : {}) }
+      return { ...b, table, pageNumber: page }
     })
   })
 }

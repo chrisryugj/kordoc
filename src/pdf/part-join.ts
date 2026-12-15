@@ -6,7 +6,7 @@
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_LINES, CLIP_TABLES, FILLER_CELLS, IMAGE_CELLS, PART_COLXS, ROW_RULES, TABLE_COLXS, TABLE_ROWYS } from "./table-meta.js"
 import { matchesCompleteSiblingRow, matchesCompleteRubricRow, matchesIndependentRowPair, matchesCompleteContextRow, matchesCompleteAlignedLabelListRow, partialAlignedLabelCells, hasNumberedRowSequence } from "./split-row-pattern.js"
-import { markJoinedPages } from "./table-pages.js"
+import { markJoinedPages, rememberPageHeaders } from "./table-pages.js"
 import { startsNewItem, type WrapLexicon } from "./line-wrap.js"
 import { NO_EDGES, hasOpenCellSeam } from "./cell-edges.js"
 import { CELL_EDGES, carrySoftWraps } from "../table/layout-frames.js"
@@ -78,7 +78,7 @@ const hasText = (t: string): boolean => t.replace(/\|/g, "") !== ""
  * @param prevBottom 앞 조각 밑변 y — 쪽 경계에 걸친 세로 병합 칸 글을 가린다 (mergeStraddlingCells)
  * @returns split — 경계 행을 쪼개진 행으로 보고 합쳤는지
  */
-export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx: number[], dx = 0, prevBottom?: number, lex?: WrapLexicon): { table: IRTable; colXs: number[]; split: boolean; header: boolean } | null {
+export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx: number[], dx = 0, prevBottom?: number, lex?: WrapLexicon): { table: IRTable; colXs: number[]; split: boolean; header: boolean; headerRows: number } | null {
   if (pcx.length !== prev.cols + 1 || ccx.length !== curr.cols + 1) return null
   const { U, map } = unionCoords(pcx, ccx)
   const cxU = ccx.map(v => map.get(v) ?? v)
@@ -205,7 +205,7 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
   }
   // 머리 행 증거는 되풀이된 행에 글 있는 칸이 둘 이상일 때만 — 한 칸짜리 제목 행은 같은 제목의 상자를 쪽마다 새로 놓은 것과 구별이
   // 안 된다 (편람 기안문 "작성방법" 상자가 짝·홀 쪽에 하나씩 놓여 한 표로 이어졌다, HWPX 는 두 표)
-  return { table, colXs: U, split, header: ca.filter(a => a.r < skip && a.cell.text.trim()).length >= 2 }
+  return { table, colXs: U, split, headerRows: skip, header: ca.filter(a => a.r < skip && a.cell.text.trim()).length >= 2 }
 }
 
 /**
@@ -498,6 +498,7 @@ export function joinClipParts(prev: IRBlock, curr: IRBlock, pageHeights?: Map<nu
   }
   const res = joinSplitParts(pt, px, ct, xs, dx, prev.bbox?.y, lex)
   if (!res || ((shifted || foreign || within) && !res.split && !res.header)) return null
+  rememberPageHeaders(res.table, prev, curr, res.headerRows)
   TABLE_COLXS.set(res.table, res.colXs)
   const ys = TABLE_ROWYS.get(pt)
   if (ys) TABLE_ROWYS.set(res.table, ys)
