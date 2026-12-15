@@ -328,7 +328,7 @@ export function extractSheetCells(
       case OP_HLINK: {
         // 칸 하이퍼링크: 칸 읽기와 같은 걸음에서 모은다(링크 칸은 칸 상한 안만 쓰이므로 링크도 그 수까지)
         const l = links.length < MAX_TABLE_CELLS ? decodeHLink(rec.data) : null
-        if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, target: l.url })
+        if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, target: l.url, ...(l.location ? { location: l.location } : {}) })
         break
       }
       default:

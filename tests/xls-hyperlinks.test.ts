@@ -120,6 +120,26 @@ describe("XLS 칸 하이퍼링크(HLink)", () => {
     assert.ok(out.includes("가") && !out.includes("]("))
   })
 
+  it("바깥 주소와 위치(location)가 함께 든 링크는 주소#위치, 주소에 # 가 이미 있으면 그대로 (XLSX 와 같다)", async () => {
+    const out = await md([
+      label(0, 0, "값"), label(1, 0, "모니커"), label(2, 0, "문자열"), label(3, 0, "이미"),
+      hlink(1, 1, 0, 0, { url: "https://example.com/page", extended: true, location: "sec 2" }),
+      hlink(2, 2, 0, 0, { urlAsString: "http://example.org/b", location: "끝" }),
+      hlink(3, 3, 0, 0, { url: "https://example.com/a#top", location: "x" }),
+    ])
+    assert.ok(out.includes("[모니커](https://example.com/page#sec%202)"), out)
+    assert.ok(out.includes("[문자열](http://example.org/b#끝)"), out)
+    assert.ok(out.includes("[이미](https://example.com/a#top)"), out)
+  })
+
+  it("위치가 잘린 레코드는 링크를 내지 않는다", async () => {
+    const whole = hlink(1, 1, 0, 0, { url: "https://example.com/p", location: "아주긴위치이름" })
+    const cut = Buffer.from(whole.subarray(0, whole.length - 6))
+    cut.writeUInt16LE(cut.length - 4, 2)
+    const out = await md([label(0, 0, "값"), label(1, 0, "가"), cut])
+    assert.ok(out.includes("가") && !out.includes("]("), out)
+  })
+
   it("어느 길이로 잘라도 던지지 않고, 이름·대상 틀·위치가 다 든 링크도 주소만", () => {
     const whole = hlink(1, 1, 0, 0, { display: "보이는 글", frame: "_top", url: "https://example.com/all", extended: true, location: "A1" }).subarray(4)
     assert.equal(decodeHLink(whole)?.url, "https://example.com/all")
