@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel } from "./match.js"
+import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel, labelBase } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -278,6 +278,14 @@ const IMAGE_ONLY_RE = /^(?:!\[[^\]]*\]\([^)]*\)\s*)+$/
 /** 사진 붙일 자리 표시(「(사진)」·「(사 진)」): 칸 이름이 아니다 */
 const PHOTO_SLOT_RE = /^[(（]\s*사\s*진\s*[)）]$/
 
+/** 오른쪽 끝 칸 규칙(이름 뒤가 값 자리)에 쓸 칸 이름인가: 서명 자리·「귀하」·날짜 자리·괄호 안내 글(「(현 거주지)」 · 「(사진)」)·숫자 든 값 글(「처리기간 7일」)·「즉시」는 아니다 */
+function isTailLabel(text: string): boolean {
+  const t = text.trim()
+  if (!t || t.includes("\n") || !isLabelCell(t) || /\d/.test(t) || /귀하$|^즉시$/.test(t) || /^[(（].*[)）]$/.test(t)) return false
+  if (/^[(（]?\s*(?:서\s*명|날\s*인|인)(?:\s*(?:또는|및)\s*(?:서\s*명|날\s*인|인))?\s*[)）]?$/.test(t)) return false
+  return !(isDatePlaceholder(t) && t.includes("년"))
+}
+
 /** process: 처리 절차 그림 행(processChartRows). 상자·역할 이름은 칸이 아니다 */
 function extractFromTable(table: IRTable, process: Set<number> = new Set()): FormField[] {
   const fields: FormField[] = []
@@ -312,6 +320,8 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
       const anchors = table.cells[r]?.filter((_, c) => !covered[r][c]) ?? []
       // 여러 행에 걸친 행 머리가 있는 행("성명(2행) | 김철수 | 연락처", 다시 채운 서식)은 짝 판정이 갈려 종전대로 본다
       if ((anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
+      // 칸 셋 이상이 모두 이름표인 목록 머리 행: 아래 끝 칸 규칙(이름 뒤가 값 자리)을 쓰지 않는다
+      const listHead = anchors.length > 2 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)
       for (let c = 0; c < table.cols - 1; c++) {
         if (covered[r][c]) continue
         const labelCell = table.cells[r]?.[c]
@@ -328,6 +338,14 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
         // 날짜 자리표시 칸(「년 월 일부터」)은 값 자리이고, 「(사진)」은 사진 붙일 자리 표시다: 이름표로 보지 않는다(토지출입증)
         // 「일 시」 같은 이름표도 자리표시 꼴이라 「년」이 든 칸만 자리표시로 본다
         if ((isDatePlaceholder(labelCell.text) && labelCell.text.includes("년")) || PHOTO_SLOT_RE.test(labelCell.text.trim())) continue
+        // 오른쪽 끝 칸이 이름표뿐이면(키워드 · 끝 괄호 설명 · 묶음 옆 띄어 쓴 이름, 「홍길동」 같은 값은 아님) 짝으로 묶지 않는다. 왼쪽 칸은 여러 행에 걸치고 옆 칸보다 넓지 않으면 묶음 이름(「인적사항」 · 「설치자」 4칸 | 「성명」 14칸)이라
+        // 내지 않고, 아니면 그 칸도 이름 뒤가 값 자리인 칸이다(「상호」 11칸 | 「등록번호」 7칸, 한 행짜리 「상호(법인명)」)
+        const tail = valueCell.text.trim()
+        const tailLooksLabel = isKeywordLabel(tail) || labelBase(tail) !== undefined || (labelCell.rowSpan > 1 && /\s/.test(tail))
+        if (!listHead && (labelCell.rowSpan > 1 || labelCell.colSpan > 1) && vc + valueCell.colSpan === table.cols && isTailLabel(tail) && tailLooksLabel && isLabelCell(labelCell.text)) {
+          if (!(labelCell.rowSpan > 1 && labelCell.colSpan <= valueCell.colSpan)) fields.push({ label: labelCell.text.trim().replace(/[:：]\s*$/, ""), value: "", row: r, col: c })
+          continue
+        }
         if (isLabelCell(labelCell.text)) {
           const label = labelCell.text.trim().replace(/[:：]\s*$/, "")
           fields.push({ label, value: valueCell.text.trim(), row: r, col: c })
@@ -338,6 +356,25 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
             // 날짜 자리표시 칸이거나, 키워드 이름표(「성명」·「희망직종」 꼴) 아래 빈 칸만. 이름표 꼴 아닌 칸 글(「자르는 선」)까지 늘리지 않는다
             if (!next || !(isDatePlaceholder(next.text) || (isBlankValue(next.text) && isKeywordLabel(label)))) break
             fields.push({ label, value: next.text.trim(), row: rr, col: c })
+          }
+        }
+      }
+      // 오른쪽 끝 칸: 왼쪽이 여러 행 행 머리이고 칸에 이름표만 있으면 그 이름이 칸이다(값은 이름 뒤). 칸 안 「사건번호 :」처럼
+      // 이름과 쌍점만 있는 줄도 칸이다(옆에 값 칸이 없다). 채우기(filler-hwpx)와 같은 규칙
+      const lastC = [...Array(table.cols).keys()].reverse().find(c => !covered[r][c] && table.cells[r]?.[c])
+      if (lastC !== undefined && !listHead) {
+        const cell = table.cells[r]![lastC]
+        if (lastC + cell.colSpan === table.cols) {
+          let head: IRCell | undefined
+          for (let rr = r; rr >= 0 && lastC > 0; rr--) if (!covered[rr][lastC - 1]) { head = table.cells[rr]?.[lastC - 1]; break }
+          const text = cell.text.trim()
+          if (head && (head.rowSpan > 1 || head.colSpan > 1) && isLabelCell(head.text) && isTailLabel(text)) {
+            fields.push({ label: text, value: "", row: r, col: lastC })
+          } else {
+            for (const line of cell.text.split("\n")) {
+              const m = /^\s*([^:：\s][^:：]{0,24}?)\s*[:：]\s*$/.exec(line)
+              if (m && isTailLabel(m[1])) fields.push({ label: m[1], value: "", row: r, col: lastC })
+            }
           }
         }
       }

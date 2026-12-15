@@ -218,6 +218,15 @@ export function normalizeLabel(label: string): string {
   return label.trim().replace(/<\/?su[bp]>/g, "").replace(/[:：\s()（）·]/g, "")
 }
 
+/** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
+export function labelBase(raw: string): string | undefined {
+  const stripped = raw.replace(/<\/?su[bp]>/g, "").trim().replace(/[:：]\s*$/, "")
+  const m = /^(.+?)\s*[(（][^()（）]*[)）]$/.exec(stripped)
+  if (!m) return undefined
+  const base = normalizeLabel(m[1])
+  return base && base !== normalizeLabel(stripped) ? base : undefined
+}
+
 /**
  * 정규화된 셀 라벨과 입력 값 맵에서 최적 매칭 키를 찾음.
  *
@@ -229,9 +238,13 @@ export function normalizeLabel(label: string): string {
 export function findMatchingKey(
   cellLabel: string,
   values: { has(key: string): boolean; keys(): Iterable<string>; prefixOk?(key: string): boolean },
+  raw?: string,
 ): string | undefined {
   // 1) 정확 매칭
   if (values.has(cellLabel)) return cellLabel
+  // 1-1) 끝 괄호 설명을 뗀 이름이 정확히 같으면: 칸 「성명(법인명 또는 사업자명)」 · 「주소(연락처)」 ← 키 「성명」 · 「주소」
+  const base = raw !== undefined ? labelBase(raw) : undefined
+  if (base !== undefined && values.has(base)) return base
 
   // 2) 접두사 기반 매칭 — 가장 긴 매칭 우선 (= 가장 구체적)
   //    단, 길이 비율 60% 이상 겹쳐야 매칭 (오탐 방지)

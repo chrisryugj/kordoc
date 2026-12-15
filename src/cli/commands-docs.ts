@@ -53,6 +53,9 @@ export function registerDocCommands(program: Command): void {
     .option("--require-unique", "한 키가 서식의 2곳 이상에 매칭되면 채우지 않고 거부 (반복 라벨 양식 오염 방지)")
     .option("--mask", "채운 값 미노출 — 출력 파일 없이 markdown을 stdout으로 낼 때 본문 대신 안내만 표시")
     .option("--dry-run", "채우지 않고 서식 필드 목록만 출력 — -j/-f 를 함께 주면 키·배열 번호별로 값을 쓸 칸(표·행·열)을 JSON 으로")
+    .option("--rows <path>", "명단 파일(.xlsx·.xls·.csv): 첫 행은 열 이름(서식 칸 이름), 한 줄마다 서식을 채워 --out-dir 에 사람마다 HWPX 하나씩")
+    .option("--out-dir <dir>", "--rows 결과를 저장할 폴더")
+    .option("--name <template>", "--rows 결과 파일 이름 틀: {열 이름} 을 그 줄 값으로 (기본: 성명·이름 열, 없으면 첫 열)")
     .option("--silent", "진행 메시지 숨기기")
     .action(async (file: string | undefined, opts, command: Command) => {
       try {
@@ -110,6 +113,35 @@ export function registerDocCommands(program: Command): void {
         } else {
           process.stderr.write(`[kordoc] 서식 파일 경로 또는 --template 을 지정해주세요 (목록: kordoc fill --list-templates)\n`)
           process.exit(1)
+          return
+        }
+
+        // --rows: 명단 한 줄마다 채워 --out-dir 에 사람마다 HWPX 하나씩 (편지 병합)
+        if (opts.rows) {
+          opts.outDir ??= rootOpts.outDir
+          if (!opts.outDir) throw new KordocError("--rows 를 쓰면 --out-dir(결과를 저장할 폴더)을 지정해주세요")
+          if (opts.fields || opts.json || opts.output || opts.format !== "hwpx-preserve") throw new KordocError("--rows 는 -f·-j·-o 와 같이 쓸 수 없고 hwpx-preserve 만 지원합니다")
+          const { readRoster, fillRoster } = await import("../form/batch.js")
+          const rowsPath = resolve(String(opts.rows))
+          const roster = await readRoster(toArrayBuffer(await readInputFile(rowsPath)), extname(rowsPath))
+          let form = arrayBuffer
+          if (detectFormat(form) === "hwp") {
+            const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
+            const conv = (await hwpToHwpxWithWarnings(new Uint8Array(form))).data
+            form = conv.buffer.slice(conv.byteOffset, conv.byteOffset + conv.byteLength) as ArrayBuffer
+          } else await assertNotLockedHwpx(form)
+          const dir = resolve(String(opts.outDir))
+          mkdirSync(dir, { recursive: true })
+          const guard = createOutputGuard([...(templateName ? [] : [file!]), rowsPath])
+          const formats = opts.formats ? JSON.parse(opts.formats) : undefined
+          let empty = 0
+          await fillRoster(form, roster, { formats, fileName: opts.name }, async ({ name, result }) => {
+            const out = resolve(dir, `${name}.hwpx`)
+            guard([out])
+            writeFileSync(out, Buffer.from(result.buffer))
+            if (result.filled.length === 0) empty++
+          })
+          if (!opts.silent) process.stderr.write(`[kordoc] 명단 ${roster.rows.length}줄 → ${dir} 에 HWPX ${roster.rows.length}개${empty ? ` (한 칸도 못 채운 줄 ${empty}개)` : ""}\n`)
           return
         }
 
