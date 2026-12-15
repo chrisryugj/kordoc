@@ -11,6 +11,7 @@ import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
+import { tablePageWarning } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
@@ -298,10 +299,12 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   }
   let parsedSections = 0
   let pageBase = 0
+  let uncertainFrom: number | undefined
   for (let si = 0; si < sections.length; si++) {
     const records = sectionRecords[si]
     if (!records) continue
     const detect = sectionDetects[si]!
+    if (layoutPages && detect.uncertainFrom != null) uncertainFrom ??= pageBase + detect.uncertainFrom + 1
     if (!layoutPages && pageFilter && !pageFilter.has(si + 1)) continue
     try {
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
@@ -317,6 +320,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       pageBase += detect.pages
     }
   }
+  if (uncertainFrom != null) warnings.push(tablePageWarning(uncertainFrom))
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(doc.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)

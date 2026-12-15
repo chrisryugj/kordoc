@@ -18,6 +18,8 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
+import { exceedsPaper } from "../hwp-table-page.js"
+
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
 
@@ -29,6 +31,8 @@ export interface SectionPageDetect {
   pages: number
   /** 조판 캐시 신뢰 가능 여부 — top-level 문단 전부가 lineseg를 가질 때만 true */
   usable: boolean
+  /** 내부 경계가 감지되지 않은 용지 초과 표의 첫 시작 쪽 (구역 내 0-based) */
+  uncertainFrom?: number
 }
 
 const localName = (el: Element): string => {
@@ -107,10 +111,13 @@ function tableIntraBreaks(tbl: Element): number {
  * 문단의 페이지 = 그 문단 내용이 시작되는 페이지 (명시 쪽나눔·첫 seg 역행 반영 후).
  */
 export function detectHwpxSectionPages(root: Element): SectionPageDetect {
+  const section = findDescendant(root, "secPr")
+  const paper = section && childElements(section).find(e => localName(e) === "pagePr")
   const colPr = findDescendant(root, "colPr")
   const multiCol = colPr ? numAttr(colPr, "colCount") > 1 : false
 
   const paraPage = new Map<Element, number>()
+  let uncertainFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -166,7 +173,17 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
     for (const r of childElements(p)) {
       if (localName(r) !== "run") continue
       for (const t of childElements(r)) {
-        if (localName(t) === "tbl") add += tableIntraBreaks(t)
+        if (localName(t) !== "tbl") continue
+        const breaks = tableIntraBreaks(t)
+        add += breaks
+        if (breaks || !paper || uncertainFrom != null) continue
+        const split = t.getAttribute("pageBreak")
+        if (split !== "TABLE" && split !== "CELL") continue
+        const size = childElements(t).find(e => localName(e) === "sz")
+        if (size?.getAttribute("heightRelTo") === "ABSOLUTE"
+          && exceedsPaper(numAttr(size, "height"), numAttr(paper, "width"), numAttr(paper, "height"))) {
+          uncertainFrom = startPage
+        }
       }
     }
     if (add > 0) {
@@ -178,6 +195,7 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
   return {
     paraPage,
     pages: cur + 1,
+    uncertainFrom,
     usable: topParas > 0 && parasWithSegs === topParas,
   }
 }

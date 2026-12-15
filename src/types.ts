@@ -216,12 +216,14 @@ export interface DocumentMetadata {
   createdAt?: string
   /** 수정일시 (ISO 8601) */
   modifiedAt?: string
-  /** 페이지/섹션 수 — pageMode="layout"이면 실제 페이지 수, "section"이면 섹션 수 */
+  /** 페이지/섹션 수 — pageMode="layout"이면 조판 정보로 센 페이지 수, "section"이면 섹션 수 */
   pageCount?: number
   /**
    * 페이지 경계 신뢰도 (#66) — "layout": 조판 정보 기반 실제 페이지
    * (한컴 저장본 HWP/HWPX·PDF·COM, PPTX 슬라이드, Word 조판 표지로 센 쪽 수가 app.xml Pages 와 같은 DOCX), "section": 섹션 단위 근사
    * (조판 캐시 없는 생성 파일). HWP/HWPX/PDF·PPTX·DOCX에서만 설정된다.
+   * HWP/HWPX는 "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고가 있으면
+   * 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다 (#369).
    */
   pageMode?: "layout" | "section"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */
@@ -485,7 +487,7 @@ export type WarningCode =
   | "OCR_LOW_CONF"
   | "COM_EMPTY"
   | "DRM_COM_FALLBACK"
-  /** pages 옵션 요청됐으나 조판 캐시가 없어 섹션 단위 근사로 적용됨 (#66) */
+  /** 조판 캐시 없는 섹션 단위 필터(#66) 또는 표 내부 경계 누락 가능성(#369, page부터 근사) */
   | "PAGE_BOUNDARY_APPROXIMATE"
 
 /** 문서 구조 (헤딩 트리) */
@@ -548,8 +550,8 @@ export interface ParseSuccess extends ParseResultBase {
   images?: ExtractedImage[]
   /**
    * 페이지별 마크다운 (#68) — `blocks` 의 `pageNumber` 로 갈라 페이지마다 다시
-   * 마크다운을 만든 것. 페이지 경계의 신뢰도는 `metadata.pageMode` 를 따른다
-   * ("layout" = 실제 페이지, "section" = 섹션 근사). `pages` 옵션으로 범위를
+   * 마크다운을 만든 것. 페이지 경계는 `metadata.pageMode` 와 PAGE_BOUNDARY_APPROXIMATE 경고를 함께 확인한다
+   * ("layout" = 조판 정보 기준, "section" = 섹션 근사). `pages` 옵션으로 범위를
    * 줄이면 그 범위만 담긴다. 페이지 번호를 매기지 않는 문서(Word 조판 표지가 없는 DOCX 등)에서는 없고,
    * XLSX 는 `pageCount` 와 같은 의미로 시트 한 장이 한 쪽이다.
    *

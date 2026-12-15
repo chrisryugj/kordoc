@@ -17,6 +17,7 @@
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
+import { tablePageWarning } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 // 테스트 호환성 re-export
@@ -223,6 +224,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   // 페이지 모드 확정 — 전 섹션의 조판 캐시가 신뢰 가능할 때만 실제 페이지(layout)
   const layoutPages = shared.pageState.allUsable && parsedSections > 0
+  if (layoutPages && shared.pageState.uncertainFrom != null) warnings.push(tablePageWarning(shared.pageState.uncertainFrom))
   metadata.pageMode = layoutPages ? "layout" : "section"
   metadata.pageCount = layoutPages ? Math.max(shared.pageState.base, 1) : sectionPaths.length
   if (!layoutPages) {
