@@ -423,7 +423,7 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
 export interface PercentDigits { min: number; max: number }
 
 /** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
-function percentDecimals(fmtId: number, custom: Map<number, string>): PercentDigits | null {
+export function percentDecimals(fmtId: number, custom: Map<number, string>): PercentDigits | null {
   if (fmtId === 9) return { min: 0, max: 0 }
   if (fmtId === 10) return { min: 2, max: 2 }
   const code = custom.get(fmtId)

@@ -42,7 +42,7 @@ import {
 import { decodeSST } from "./sst.js"
 import { extractSheetCells, BIFF8_COLS, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
-import { dateKindOfFmt, dateSerialToIso, digitFormat, type DateKind, type DigitFormat } from "../xlsx/parser.js"
+import { dateKindOfFmt, dateSerialToIso, digitFormat, percentDecimals, percentText, type DateKind, type DigitFormat, type PercentDigits } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
 import { linkSheetCells } from "../xlsx/sheet-links.js"
@@ -99,6 +99,8 @@ interface GlobalsResult {
   dateXfs: Map<number, DateKind>
   /** XF 인덱스(ixfe) → 0 채움 숫자 서식 (xlsx digitFormat) */
   digitXfs: Map<number, DigitFormat>
+  /** XF 인덱스(ixfe) → 백분율 서식 소수 자리 (xlsxPercent 옵션일 때만 채움) */
+  percentXfs: Map<number, PercentDigits>
   /** DATE1904 레코드 — 1904 날짜 체계 */
   date1904: boolean
   /** Globals 서브스트림이 끝난 records 인덱스 */
@@ -128,7 +130,7 @@ function decodeFormatRecord(data: Buffer): { ifmt: number; code: string } | null
   return { ifmt, code }
 }
 
-function processGlobals(records: BiffRecord[]): GlobalsResult {
+function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
   const sheets: BoundSheet[] = []
   let codePage = 1200
   let encrypted = false
@@ -175,18 +177,22 @@ function processGlobals(records: BiffRecord[]): GlobalsResult {
   // XF 인덱스별 날짜·0 채움 서식 판정 (내장 + 커스텀 Format)
   const dateXfs = new Map<number, DateKind>()
   const digitXfs = new Map<number, DigitFormat>()
+  const percentXfs = new Map<number, PercentDigits>()
   for (let k = 0; k < xfFmtIds.length; k++) {
     const kind = dateKindOfFmt(xfFmtIds[k], customFormats)
     if (kind) dateXfs.set(k, kind)
     const digits = digitFormat(customFormats.get(xfFmtIds[k]) ?? "")
     if (digits) digitXfs.set(k, digits)
+    // 백분율 서식: 내장 9 "0%"·10 "0.00%"([MS-XLS] 2.4.126 Format 의 내장 서식 번호는 XLSX numFmtId 와 같다)·% 든 사용자 서식
+    const pct = percent && !kind ? percentDecimals(xfFmtIds[k], customFormats) : null
+    if (pct) percentXfs.set(k, pct)
   }
 
   // SST는 Globals 내부 어딘가 — 전체 records 검색하되 첫 EOF 이전만
   const globalsRecords = records.slice(0, i)
   const sst = decodeSST(globalsRecords)
 
-  return { sheets, sst, codePage, encrypted, dateXfs, digitXfs, date1904, endIndex: i }
+  return { sheets, sst, codePage, encrypted, dateXfs, digitXfs, percentXfs, date1904, endIndex: i }
 }
 
 // ─── 시트 BOF 인덱스 찾기 ─────────────────────────
@@ -305,7 +311,7 @@ export function parseXlsDocumentSync(
   }
 
   // 4. Globals 처리
-  const globals = processGlobals(records)
+  const globals = processGlobals(records, options?.xlsxPercent === true)
   const warnings: ParseWarning[] = []
 
   // 다른 포맷(HWP5/HWP3/HWPX)과 동일하게 throw → success:false + ENCRYPTED.
@@ -315,14 +321,17 @@ export function parseXlsDocumentSync(
   }
 
   // 날짜·0 채움 서식 셀 변환 훅: 숫자 시리얼 → ISO 문자열, 1023456789(서식 000-0000-0000) → 010-2345-6789.
-  // 0 채움을 XLSX 에만 걸어 둬, .xls 명단의 주민·전화번호가 앞 0 과 줄표 없이 나와 가리기가 놓쳤다
-  const convertNum = globals.dateXfs.size > 0 || globals.digitXfs.size > 0
+  // 0 채움을 XLSX 에만 걸어 둬, .xls 명단의 주민·전화번호가 앞 0 과 줄표 없이 나와 가리기가 놓쳤다.
+  // xlsxPercent 면 백분율 서식 칸도 화면처럼 0.25 → "25%" (XLSX 와 같은 순서: 날짜 → 백분율 → 0 채움)
+  const convertNum = globals.dateXfs.size > 0 || globals.digitXfs.size > 0 || globals.percentXfs.size > 0
     ? (n: number, ixfe: number): CellValue => {
         const kind = globals.dateXfs.get(ixfe)
         if (kind) {
           const iso = dateSerialToIso(n, globals.date1904, kind)
           if (iso) return iso
         }
+        const pct = globals.percentXfs.get(ixfe)
+        if (pct) return percentText(String(n), pct) ?? n
         return globals.digitXfs.get(ixfe)?.(String(n)) ?? n
       }
     : undefined
