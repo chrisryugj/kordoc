@@ -56,6 +56,20 @@ describe("XLS 백분율 서식(xlsxPercent)", () => {
     assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["5.6%", "25%", "0.25", "12.34%"])
   })
 
+  it("음수·0 은 제 구역(둘째·셋째)의 소수 자리로, 그 구역에 % 가 없으면 백분율이 아니다", async () => {
+    // 종전엔 첫 구역 자리 수만 써 "0%;-0.0%" 의 -0.1234 가 "-12%"(엑셀 화면 -12.3%)였다
+    const globals = [format(164, "0%;-0.0%"), format(165, "0.0%;(0.00%)"), format(166, "0%;-0.0"), format(167, "0.0%;-0.0%;0%"), format(168, "0%;-0%;\"-\""), format(169, "0.0%"),
+      xf(0), xf(164), xf(165), xf(166), xf(167), xf(168), xf(169)]
+    const sheet = [label(0, 0, "구분"), label(0, 1, "값"),
+      number(1, 1, -0.1234, 1), number(2, 1, 0.1234, 1), number(3, 1, -0.05, 2), number(4, 1, -0.25, 3), number(5, 1, 0.25, 3),
+      number(6, 1, 0, 4), number(7, 1, -0.5, 4), number(8, 1, 0, 5), number(9, 1, -0.5, 6)]
+    for (let r = 1; r <= 9; r++) sheet.push(label(r, 0, `r${r}`))
+    const r = await parse(makeXls([{ name: "S", records: sheet }], globals), { xlsxPercent: true })
+    assert.ok(r.success)
+    const t = r.blocks.find(b => b.type === "table")?.table
+    assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["-12.3%", "12%", "(5.00%)", "-0.25", "25%", "0%", "-50.0%", "0", "-50.0%"])
+  })
+
   it("기본(끔)은 종전과 같은 원래 값", async () => {
     assert.deepEqual(await values(), ["0.25", "0.1234", "0.056", "0.285", "-0.5", "2024-01-01", "012-3456", "0.25"])
   })
