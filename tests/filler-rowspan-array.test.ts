@@ -1,0 +1,75 @@
+/**
+ * 여러 행에 걸친 이름표 + 배열 값: 「유효기간」(2행) 옆 「년 월 일부터」 / 「년 월 일까지」 처럼 이름표가 걸친 다음 행의
+ * 값 칸에도 남은 값을 차례로 넣는다. 종전엔 첫 행만 채우고 둘째 값은 경고 없이 버렸다(자연공원법 토지출입증)
+ */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import JSZip from "jszip"
+import { fillHwpx } from "../src/form/filler-hwpx.js"
+
+const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
+
+function tc(row: number, col: number, text: string, rowSpan = 1, colSpan = 1): string {
+  const run = text ? `<hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run>` : `<hp:run charPrIDRef="0"/>`
+  return `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="0">
+    <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
+      <hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${run}</hp:p>
+    </hp:subList>
+    <hp:cellAddr colAddr="${col}" rowAddr="${row}"/><hp:cellSpan colSpan="${colSpan}" rowSpan="${rowSpan}"/>
+    <hp:cellSz width="2000" height="500"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/>
+  </hp:tc>`
+}
+
+/** 토지출입증 아래쪽: 성명 · 주소 · 유효기간(2행, 부터/까지) · ( )일간(2행) */
+function passTable(): string {
+  const rows = [
+    [tc(0, 0, "성명"), tc(0, 1, "", 1, 2)],
+    [tc(1, 0, "주소"), tc(1, 1, "", 1, 2)],
+    [tc(2, 0, "유효기간", 2), tc(2, 1, "년 월 일부터"), tc(2, 2, "( )일간", 2)],
+    [tc(3, 1, "년 월 일까지")],
+  ]
+  const trs = rows.map(r => `<hp:tr>${r.join("")}</hp:tr>`).join("")
+  return `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:tbl>${trs}</hp:tbl></hp:run></hp:p>`
+}
+
+async function makeHwpx(body: string): Promise<ArrayBuffer> {
+  const zip = new JSZip()
+  zip.file("mimetype", "application/hwp+zip")
+  zip.file("Contents/section0.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<hs:sec ${SEC_NS}>${body}</hs:sec>`)
+  return await zip.generateAsync({ type: "arraybuffer" })
+}
+
+async function sectionOf(buffer: ArrayBuffer): Promise<string> {
+  return await (await JSZip.loadAsync(buffer)).file("Contents/section0.xml")!.async("text")
+}
+
+describe("fillHwpx — 여러 행에 걸친 이름표 + 배열 값", () => {
+  it("유효기간 2행: 값 둘이 부터 · 까지 칸에 차례로 들어간다", async () => {
+    const result = await fillHwpx(await makeHwpx(passTable()), {
+      성명: "김하늘",
+      유효기간: ["2026년 12월 16일부터", "2026년 12월 31일까지"],
+    })
+    const section = await sectionOf(result.buffer)
+    assert.ok(section.includes("2026년 12월 16일부터"))
+    assert.ok(section.includes("2026년 12월 31일까지"), "둘째 값이 까지 칸에 들어가야 한다")
+    assert.ok(!section.includes("년 월 일까지"), "까지 칸의 자리표시는 값으로 바뀐다")
+    assert.equal(result.filled.filter(f => f.key === "유효기간").length, 2)
+    assert.equal(result.warnings?.some(w => w.includes("유효기간")) ?? false, false)
+  })
+
+  it("스칼라 값은 첫 행만 채우고 다음 행 자리표시는 그대로 둔다", async () => {
+    const result = await fillHwpx(await makeHwpx(passTable()), { 유효기간: "2026년 12월 16일부터" })
+    const section = await sectionOf(result.buffer)
+    assert.ok(section.includes("년 월 일까지"))
+    assert.equal(result.filled.length, 1)
+  })
+
+  it("배열 값이 칸보다 많으면 넣지 못한 개수를 경고로 알린다(값은 싣지 않음)", async () => {
+    const result = await fillHwpx(await makeHwpx(passTable()), { 성명: ["김하늘", "이바다"] })
+    const w = result.warnings?.find(x => x.includes("성명"))
+    assert.ok(w, "남은 값 경고가 있어야 한다")
+    assert.match(w!, /2개 가운데 1개/)
+    assert.ok(!w!.includes("이바다"), "경고에 값(개인정보)을 싣지 않는다")
+  })
+})

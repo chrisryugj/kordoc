@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
@@ -438,6 +438,24 @@ export async function fillHwpx(
               key: matchKey,
               target: targetOf(table, valueCell, rowIdx, colIdx + 1),
             })
+            // 여러 행에 걸친 이름표(「유효기간」 옆 「년 월 일부터」/「년 월 일까지」): 배열의 남은 값은 이름표가 걸친 다음 행의
+            // 같은 열 빈 값 칸에 차례로. 종전엔 첫 행만 채우고 둘째 값을 경고 없이 버렸다(자연공원법 토지출입증)
+            if (cursor.isArray(matchKey) && lc.rowAddr !== undefined && vr !== undefined && vcol !== undefined) {
+              for (let r = vr + valueCell.rowSpan; r < lc.rowAddr + lc.rowSpan && cursor.available(matchKey); r++) {
+                const next = table.cellByAnchor.get(`${r},${vcol}`)
+                if (!next || next.paragraphs.length === 0 || !isBlankSlot(cellLines(next))) break
+                const rowAt = table.rows.findIndex(row => row.includes(next))
+                const v = cursor.consume(matchKey)!
+                writeCell(next, v, {
+                  label: labelText.trim().replace(/[:：]\s*$/, ""),
+                  value: v,
+                  row: rowAt,
+                  col: colIdx,
+                  key: matchKey,
+                  target: targetOf(table, next, rowAt, table.rows[rowAt].indexOf(next)),
+                })
+              }
+            }
           }
         }
       }
@@ -652,6 +670,7 @@ export async function fillHwpx(
   const cleanFilled = filled.filter((f): f is FormField => f !== null)
   settleOverwrites(overwrites, cleanFilled, cursor, matchedLabels, values, warnings)
   settleKept(kept, matchedLabels, values, warnings)
+  settleLeftover(cursor, values, warnings)
   const unmatched = resolveUnmatched(normalizedValues, matchedLabels, values)
   // 미리보기 글(Preview/PrvText.txt)도 채운 본문으로 (patch 와 같다, #248)
   const out = replacements.size > 0 ? await refreshHwpxPreview(zip, u8, replacements, patchZipEntries(u8, replacements), warnings) : new Uint8Array(u8)

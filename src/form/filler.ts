@@ -5,7 +5,7 @@ import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, colum
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, ValueCursor, type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -144,6 +144,7 @@ export function fillFormFields(
   const live = lost.size > 0 ? filled.filter(f => !lost.has(f)) : filled
   settleOverwrites(overwrites, live, cursor, matchedLabels, values, warnings)
   settleKept(kept, matchedLabels, values, warnings)
+  settleLeftover(cursor, values, warnings)
   const unmatched = resolveUnmatched(normalizedValues, matchedLabels, values)
   // 채운 목록 이름표는 글로: IR 칸 글의 첨자 태그를 걷는다("성명<sup>1)</sup>" → "성명1)", hwpx-preserve 와 같다)
   for (const f of live) f.label = f.label.replace(/(?<!\\)<\/?su[bp]>/g, "")
