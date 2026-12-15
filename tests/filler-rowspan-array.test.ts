@@ -96,3 +96,21 @@ describe("extractFormFields(parse_form) — 토지출입증 꼴", () => {
     assert.deepEqual(got, ["성명="])
   })
 })
+
+describe("fillHwpx — 「제   호」 번호 자리", () => {
+  /** 토지출입증 머리: 「증 제      호」 옆 칸은 사진 자리 위 빈 칸이다 */
+  const head = (): string => {
+    const trs = [[tc(0, 0, "증 제      호", 1, 3), tc(0, 3, "", 1, 3)], [tc(1, 0, "성명", 1, 3), tc(1, 3, "", 1, 3)]].map(r => `<hp:tr>${r.join("")}</hp:tr>`).join("")
+    return `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:tbl>${trs}</hp:tbl></hp:run></hp:p>`
+  }
+
+  for (const value of ["2026-01", "제 2026-01 호"]) {
+    it(`번호는 제와 호 사이에 쓰고 옆 칸은 그대로 둔다 (값 "${value}")`, async () => {
+      const result = await fillHwpx(await makeHwpx(head()), { "증 제 호": value, 성명: "김하늘" })
+      const section = await sectionOf(result.buffer)
+      assert.ok(section.includes("증 제 2026-01 호"), section.match(/<hp:t>[^<]*<\/hp:t>/g)?.join(" "))
+      assert.equal((section.match(/2026-01/g) ?? []).length, 1, "번호는 한 곳에만")
+      assert.ok(section.includes("김하늘"))
+    })
+  }
+})

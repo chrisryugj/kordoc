@@ -29,6 +29,9 @@ import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
+
+/** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
+const NUMBER_SLOT_RE = /^(\s*(?:\S.*?\s)?제)(\s+)호\s*$/
 import {
   scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
   changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities, paraTCharMap, buildMappedRangeSplices,
@@ -321,6 +324,31 @@ export async function fillHwpx(
       filled.push({ label: labelText.trim().replace(/[:：]\s*$/, ""), value, row: rowIdx, col: colIdx, key, target: targetOf(table, cell, rowIdx, colIdx) })
     }
 
+    /** 「증 제      호」 번호 자리: 이름표 칸 안의 제와 호 사이가 값 자리다. 옆 칸(토지출입증은 사진 자리 위 빈 칸)에 쓰지 않는다.
+     *  값에 「제 … 호」가 붙어 오면 떼고 번호만 넣는다. 쓴 자리가 있으면 true */
+    const fillNumberSlot = (table: ScanTable, cell: ScanCell, labelText: string, key: string, rowIdx: number, colIdx: number): boolean => {
+      const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
+      if (paras.length !== 1 || cell.tables.length > 0) return false
+      const text = matchText(paras[0])
+      const m = NUMBER_SLOT_RE.exec(text)
+      if (!m) return false
+      if (key !== normalizeLabel(labelText)) return false
+      if (!cursor.isArray(key) && matchedLabels.has(key)) return true
+      const l = led(paras[0])
+      if (l.fullText !== undefined || l.ranges.length > 0) return true
+      const value = cursor.consume(key)
+      if (value === undefined) return true
+      const bare = value.trim().replace(/^제\s*/, "").replace(/\s*호$/, "")
+      const start = m.index + m[1].length
+      l.ranges.push({ start, end: start + m[2].length, replacement: ` ${bare} ` })
+      l.filledIdx.push(filled.length)
+      l.matchKeys.push(key)
+      matchedLabels.add(key)
+      markFirst(key, labelText)
+      filled.push({ label: labelText.trim(), value: bare, row: rowIdx, col: colIdx, key, target: targetOf(table, cell, rowIdx, colIdx) })
+      return true
+    }
+
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
       const firstRowAllLabels = table.rows.length >= 2 && table.rows[0].length > 0 && table.rows[0].every(cell => {
@@ -374,6 +402,7 @@ export async function fillHwpx(
           const matchKey = findMatchingKey(normalizedCellLabel, cursor)
           if (matchKey === undefined) continue
 
+          if (fillNumberSlot(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)) continue
           const valueCell = cells[colIdx + 1] as ScanCell | undefined
           const valueText = valueCell ? cellLabelText(valueCell) : ""
           // 하위 라벨 칸("성 명")은 값 자리가 아니다 — 종전엔 "성명" 키를 함께 줄 때만 남의 라벨로 봐(isForeignLabel) 배열 값이 밀렸다 (#145)
