@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.91] - 2026-12-15
+
 ### Added
 
 - 명단 일괄 채우기: MCP `fill_form` 에 `rows_file`(XLSX·XLS·CSV 명단) · `output_dir` · `file_name`(예: `{성명}_통지서`), CLI `kordoc fill 서식.hwpx --rows 명단.xlsx --out-dir 결과 [--name "{성명}"]`. 명단 첫 행은 열 이름(서식 칸 이름), 한 줄마다 서식을 채워 사람마다 HWPX 하나씩 저장한다. 응답에는 값 대신 열마다 채운 사람 수와 칸을 찾지 못한 열만 알린다. 저장 폴더는 허용 작업 폴더(KORDOC_ROOT) 안이어야 한다. 종전엔 사람마다 fill_form 을 한 번씩 불러야 했다
