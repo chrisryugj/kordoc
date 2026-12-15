@@ -66,6 +66,16 @@ describe("HWPX 그림 설명(imageAlt)", () => {
     assert.deepEqual(kept.blocks.filter(b => b.type === "image").map(b => b.alt), ["This is my house.", "배치도 1200pixel 폭"])
   })
 
+  it("그림을 못 꺼낸 대체 문단 각주(기본 출력)도 설명 속 NUL·제어 문자를 뺀다", async () => {
+    const missing = (id: number, comment: string) =>
+      `<hp:pic id="${id}"><hp:img binaryItemIDRef="missing${id}"/><hp:shapeComment>${comment}</hp:shapeComment></hp:pic>`
+    // 날 NUL 은 XML 파서가 글자로 넘기고, &#1; 은 U+0001 로 푼다(UTF-8 파일이라 짝 잃은 서러게이트는 U+FFFD 가 되어 들어온다)
+    const r = await run(p(missing(1, "구청\u00000\u0000장&#1; 직인")))
+    assert.ok(!r.markdown.includes("undefined"), JSON.stringify(r.markdown))
+    assert.ok(!/[\u0000-\u0008\uD800-\uDFFF]/.test(r.markdown), JSON.stringify(r.markdown))
+    assert.match(r.markdown, /\[이미지: missing1\] \(주: 구청0장 직인\)/)
+  })
+
   it("여러 줄 설명은 한 줄로, 표 칸 안 그림은 칸 안 <br> 뒤에", async () => {
     const cell = `<hp:tbl rowCnt="1" colCnt="2"><hp:tr>${tc(p(pic(1, "1층\n배치도")), 0)}${tc(p("<hp:t>옆 칸</hp:t>"), 1)}</hp:tr></hp:tbl>`
     const r = await run(p(cell), { imageAlt: true })

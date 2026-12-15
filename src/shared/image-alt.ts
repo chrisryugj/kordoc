@@ -31,9 +31,14 @@ const PUNCT_ONLY_RE = /^[\p{P}\s]+$/u
  *  NUL 은 마크다운 이스케이프의 가림 표지와 겹쳐 설명 "가␀0␀나" 가 "가undefined나" 로 나왔다 */
 const NON_TEXT_RE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
+/** 개체 설명 글에서 글이 아닌 것(NON_TEXT_RE)만 뺀다. 공백·자동 설명은 그대로: 기본 출력인 HWPX 그림 대체 문단 각주도 쓴다 */
+export function stripNonText(text: string): string {
+  return text.replace(NON_TEXT_RE, "")
+}
+
 /** 원문 설명 → 낼 설명(공백을 하나로 줄인 글). 사람이 쓴 설명이 아니면 null */
 export function cleanImageAlt(raw: string | null | undefined): string | null {
-  const text = (raw ?? "").replace(NON_TEXT_RE, "").replace(/\s+/g, " ").trim()
+  const text = stripNonText(raw ?? "").replace(/\s+/g, " ").trim()
   if (!text) return null
   if (AUTO_GENERATED_RE.test(text) || PATH_RE.test(text) || IMAGE_FILE_RE.test(text)) return null
   if (HANCOM_AUTO_EN_RE.test(text) || (IMAGE_NAME_IN_TEXT_RE.test(text) && PIXEL_SIZE_RE.test(text))) return null
