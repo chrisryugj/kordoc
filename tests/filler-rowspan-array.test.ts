@@ -7,6 +7,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { fillHwpx } from "../src/form/filler-hwpx.js"
+import { parse } from "../src/index.js"
+import { extractFormFields } from "../src/form/recognize.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 
@@ -71,5 +73,26 @@ describe("fillHwpx — 여러 행에 걸친 이름표 + 배열 값", () => {
     assert.ok(w, "남은 값 경고가 있어야 한다")
     assert.match(w!, /2개 가운데 1개/)
     assert.ok(!w!.includes("이바다"), "경고에 값(개인정보)을 싣지 않는다")
+  })
+})
+
+describe("extractFormFields(parse_form) — 토지출입증 꼴", () => {
+  /** parse_form 과 같은 옵션으로 읽는다 */
+  const fieldsOf = async (body: string) => {
+    const r = await parse(await makeHwpx(body), { keepTrailingEmptyCols: true, layoutTables: "keep" })
+    assert.ok(r.success)
+    return extractFormFields(r.blocks).fields.map(f => `${f.label}=${f.value}`)
+  }
+
+  it("여러 행 이름표의 다음 행 값 칸도 같은 이름으로 내고, 날짜 자리표시는 이름표로 보지 않는다", async () => {
+    const got = await fieldsOf(passTable())
+    assert.deepEqual(got.filter(x => x.startsWith("유효기간")), ["유효기간=년 월 일부터", "유효기간=년 월 일까지"])
+    assert.ok(!got.some(x => x.startsWith("년 월 일")), `날짜 자리표시가 이름표로 나왔다: ${got.join(" | ")}`)
+  })
+
+  it("(사진) 자리 표시는 칸이 아니다", async () => {
+    const trs = [[tc(0, 0, "(사진)"), tc(0, 1, "30mm")], [tc(1, 0, "성명"), tc(1, 1, "")]].map(r => `<hp:tr>${r.join("")}</hp:tr>`).join("")
+    const got = await fieldsOf(`<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:tbl>${trs}</hp:tbl></hp:run></hp:p>`)
+    assert.deepEqual(got, ["성명="])
   })
 })

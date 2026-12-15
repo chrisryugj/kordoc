@@ -275,6 +275,8 @@ function isLoneItemHead(text: string): boolean {
 
 /** 그림만 든 칸 글("![image](image_006.jpg)") */
 const IMAGE_ONLY_RE = /^(?:!\[[^\]]*\]\([^)]*\)\s*)+$/
+/** 사진 붙일 자리 표시(「(사진)」·「(사 진)」): 칸 이름이 아니다 */
+const PHOTO_SLOT_RE = /^[(（]\s*사\s*진\s*[)）]$/
 
 /** process: 처리 절차 그림 행(processChartRows). 상자·역할 이름은 칸이 아니다 */
 function extractFromTable(table: IRTable, process: Set<number> = new Set()): FormField[] {
@@ -323,13 +325,20 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
         // 번호 항목명 옆 칸이 또 번호 항목명("① 다발 구역 지도 | ② 결론 카드" 그림 설명 줄)이면 값이 아니다. 채우기도 그 칸을 남의 라벨로 본다(isForeignLabel)
         if (LEADING_ITEM_NO_RE.test(labelCell.text.trim()) && isLoneItemHead(valueCell.text)) continue
         if (IMAGE_ONLY_RE.test(valueCell.text.trim())) continue
+        // 날짜 자리표시 칸(「년 월 일부터」)은 값 자리이고, 「(사진)」은 사진 붙일 자리 표시다: 이름표로 보지 않는다(토지출입증)
+        // 「일 시」 같은 이름표도 자리표시 꼴이라 「년」이 든 칸만 자리표시로 본다
+        if ((isDatePlaceholder(labelCell.text) && labelCell.text.includes("년")) || PHOTO_SLOT_RE.test(labelCell.text.trim())) continue
         if (isLabelCell(labelCell.text)) {
-          fields.push({
-            label: labelCell.text.trim().replace(/[:：]\s*$/, ""),
-            value: valueCell.text.trim(),
-            row: r,
-            col: c,
-          })
+          const label = labelCell.text.trim().replace(/[:：]\s*$/, "")
+          fields.push({ label, value: valueCell.text.trim(), row: r, col: c })
+          // 여러 행에 걸친 이름표(「유효기간」 옆 「년 월 일부터」/「년 월 일까지」): 이름표가 걸친 다음 행의 같은 열 빈 값 칸도 같은 이름으로
+          // 낸다. 채우기는 배열 값을 이 순서로 넣는다(filler-hwpx 전략 1). 종전엔 첫 행만 내 둘째 칸이 없는 것처럼 보였다
+          for (let rr = r + valueCell.rowSpan; rr < Math.min(r + labelCell.rowSpan, table.rows); rr++) {
+            const next = covered[rr][vc] ? undefined : table.cells[rr]?.[vc]
+            // 날짜 자리표시 칸이거나, 키워드 이름표(「성명」·「희망직종」 꼴) 아래 빈 칸만. 이름표 꼴 아닌 칸 글(「자르는 선」)까지 늘리지 않는다
+            if (!next || !(isDatePlaceholder(next.text) || (isBlankValue(next.text) && isKeywordLabel(label)))) break
+            fields.push({ label, value: next.text.trim(), row: rr, col: c })
+          }
         }
       }
     }
