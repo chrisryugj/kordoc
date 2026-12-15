@@ -46,6 +46,16 @@ describe("XLS 백분율 서식(xlsxPercent)", () => {
     assert.deepEqual(await values(true), ["25%", "12.34%", "5.6%", "28.50%", "-50%", "2024-01-01", "012-3456", "0.25"])
   })
 
+  it("색·로캘 대괄호가 앞에 든 백분율 서식도 백분율, 빈칸 채움(_%)은 백분율이 아니다", async () => {
+    // [Red]·[Magenta]·[DBNum1] 안 d·M 을 날짜 글자로 봐 백분율에서 빠졌고, "_%" 는 % 너비 빈칸인데 백분율로 봤다
+    const globals = [format(164, "[Red]0.0%"), format(165, "[Magenta]0%;[Blue]-0%"), format(166, "0_%"), format(167, "[DBNum1]0.00%"), xf(0), xf(164), xf(165), xf(166), xf(167)]
+    const sheet = [label(0, 0, "구분"), label(0, 1, "값"), label(1, 0, "가"), number(1, 1, 0.056, 1), label(2, 0, "나"), number(2, 1, 0.25, 2), label(3, 0, "다"), number(3, 1, 0.25, 3), label(4, 0, "라"), number(4, 1, 0.1234, 4)]
+    const r = await parse(makeXls([{ name: "S", records: sheet }], globals), { xlsxPercent: true })
+    assert.ok(r.success)
+    const t = r.blocks.find(b => b.type === "table")?.table
+    assert.deepEqual(t?.cells.slice(1).map(row => row[1].text), ["5.6%", "25%", "0.25", "12.34%"])
+  })
+
   it("기본(끔)은 종전과 같은 원래 값", async () => {
     assert.deepEqual(await values(), ["0.25", "0.1234", "0.056", "0.285", "-0.5", "2024-01-01", "012-3456", "0.25"])
   })

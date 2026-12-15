@@ -428,8 +428,9 @@ export function percentDecimals(fmtId: number, custom: Map<number, string>): Per
   if (fmtId === 10) return { min: 2, max: 2 }
   const code = custom.get(fmtId)
   if (!code) return null
-  // 첫 구역(양수)만, 따옴표 글·역슬래시 글자는 빼고 본다
-  const first = code.split(";")[0].replace(/"[^"]*"|\\./g, "")
+  // 첫 구역(양수)만, 따옴표 글·역슬래시 글자·대괄호([Red]·[DBNum1]·[$-412])·빈칸 너비(_x)·채움(*x)은 빼고 본다.
+  // 대괄호를 두면 [Red] 의 d·[Magenta] 의 M 을 날짜 글자로 봤고, "_%" 는 % 너비 빈칸인데 백분율로 봤다
+  const first = code.replace(/"[^"]*"|\\.|\[[^\]]*\]|[_*]./g, "").split(";")[0]
   if (!first.includes("%") || /[yYmMdDhHsS]/.test(first)) return null
   const digits = (/\.([0#?]+)/.exec(first)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
   return { min: digits.lastIndexOf("0") + 1, max: digits.length }
