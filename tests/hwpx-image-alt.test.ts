@@ -53,6 +53,19 @@ describe("HWPX 그림 설명(imageAlt)", () => {
     assert.ok(r.blocks.filter(b => b.type === "image").every(b => b.alt === undefined))
   })
 
+  it("한글 영문판 자동 설명·원본 그림 이름과 크기가 든 설명은 켜도 내지 않는다", async () => {
+    const comments = [
+      "This&#160;is&#160;Picture.", "This&#160;is&#160;Rectangles.", "This is Rounded Rectangle",
+      "현장 사진\n그림입니다.\n원본 그림의 이름: IMG_0001.jpg\n원본 그림의 크기: 가로 4032pixel, 세로 3024pixel",
+      "냑펜 쑈콜놋 놘켠: sm.png 냑펜 쑈콜놋 먹쒸: 셨츤 511pixel, 흔츤 511pixel",
+    ]
+    const r = await run(p(comments.map((c, i) => pic(i + 1, c)).join("")), { imageAlt: true })
+    assert.ok(!r.markdown.includes("그림:"), r.markdown)
+    // 사람이 쓴 영어 설명·크기만 적은 설명은 그대로
+    const kept = await run(p(pic(1, "This is my house.") + pic(2, "배치도 1200pixel 폭")), { imageAlt: true })
+    assert.deepEqual(kept.blocks.filter(b => b.type === "image").map(b => b.alt), ["This is my house.", "배치도 1200pixel 폭"])
+  })
+
   it("여러 줄 설명은 한 줄로, 표 칸 안 그림은 칸 안 <br> 뒤에", async () => {
     const cell = `<hp:tbl rowCnt="1" colCnt="2"><hp:tr>${tc(p(pic(1, "1층\n배치도")), 0)}${tc(p("<hp:t>옆 칸</hp:t>"), 1)}</hp:tr></hp:tbl>`
     const r = await run(p(cell), { imageAlt: true })

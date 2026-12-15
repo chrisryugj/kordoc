@@ -6,6 +6,13 @@
 
 /** PowerPoint·Word 가 자동으로 만든 설명의 끝 문구 — 사람이 쓴 글이 아니다 */
 const AUTO_GENERATED_RE = /(?:자동 생성된 설명|Description automatically generated|AI 생성 콘텐츠는 정확하지 않을 수 있습니다|AI-generated content may be incorrect)[.\s]*$/i
+/** 한글(한컴오피스) 영문판이 개체를 넣을 때 채우는 설명 "This is Picture."·"This is Rectangles."·"This is Polygon."(코퍼스 실측, 공백은 nbsp).
+ *  한국어판 "그림입니다."·"사각형입니다." 는 HWPX·HWP 파서가 먼저 뺀다(userCommentText). 소문자 낱말이 든 "This is my house." 는 사람이 쓴 글 */
+const HANCOM_AUTO_EN_RE = /^This is (?:Picture\b|(?:[A-Z][a-z]+ ){0,2}[A-Z][a-z]+\.?$)/
+/** 한글 그림 자동 설명의 원본 그림 정보 "원본 그림의 이름: a.png 원본 그림의 크기: 가로 511pixel, …": 앞에 다른 글이 붙거나 낱말이
+ *  바뀌어도 그림 파일 이름과 "…pixel" 크기가 함께 있으면 자동 설명이다(원본 파일 이름이 샌다). 둘을 따로 재서 긴 글에서도 한 번 훑기 */
+const IMAGE_NAME_IN_TEXT_RE = /\.(?:png|jpe?g|jfif|gif|bmp|dib|emf|wmf|tiff?|svg|webp|heic|ico)\b/i
+const PIXEL_SIZE_RE = /\d ?pixel\b/i
 /** 경로 — 드라이브 문자(C:\ · C:/), UNC(\\server), 절대 경로(/) 로 시작 */
 const PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
 /** 그림 파일 이름 — 그림 확장자로 끝남 */
@@ -29,6 +36,7 @@ export function cleanImageAlt(raw: string | null | undefined): string | null {
   const text = (raw ?? "").replace(NON_TEXT_RE, "").replace(/\s+/g, " ").trim()
   if (!text) return null
   if (AUTO_GENERATED_RE.test(text) || PATH_RE.test(text) || IMAGE_FILE_RE.test(text)) return null
+  if (HANCOM_AUTO_EN_RE.test(text) || (IMAGE_NAME_IN_TEXT_RE.test(text) && PIXEL_SIZE_RE.test(text))) return null
   if (GENERATED_NAME_RE.test(text) || TOOL_COPY_RE.test(text) || JAMO_ONLY_RE.test(text) || PUNCT_ONLY_RE.test(text)) return null
   if (/^\d+$/.test(text.replace(/\s/g, ""))) return null
   return text
