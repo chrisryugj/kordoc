@@ -421,15 +421,51 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
 
 /**
  * 백분율 서식의 소수 자리: max 까지 반올림하고, min 을 넘는 끝 0 은 뺀다("0.##%" 은 0~2).
- * neg·zero 는 둘째(음수)·셋째(0) 구역이 있을 때 그 구역 자리 수(null 이면 그 구역에 % 가 없어 백분율이 아니다). paren 은 구역이 수를 괄호로 감싼다
+ * pre·post 는 숫자 앞뒤에 엑셀이 그대로 찍는 구역 글자(없으면 "" 와 "%"), text 는 자리(0·#·?)가 없는 구역이 보이는 글 전부("-" 등).
+ * neg·zero 는 둘째(음수)·셋째(0) 구역이 있을 때 그 구역(null 이면 그 구역은 백분율로 보이지 않아 원래 값을 둔다)
  */
-export interface PercentDigits { min: number; max: number; neg?: PercentDigits | null; zero?: PercentDigits | null; paren?: boolean }
+export interface PercentDigits { min: number; max: number; pre?: string; post?: string; text?: string; neg?: PercentDigits | null; zero?: PercentDigits | null }
 
-/** 서식 한 구역의 백분율 소수 자리. % 가 없거나 날짜 글자가 있으면 null */
-function sectionPercent(section: string): PercentDigits | null {
-  if (!section.includes("%") || /[yYmMdDhHsS]/.test(section)) return null
-  const digits = (/\.([0#?]+)/.exec(section)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
-  return { min: digits.lastIndexOf("0") + 1, max: digits.length }
+/** 서식 낱말: lit 이면 화면에 그대로 찍히는 글, 아니면 서식 글자 한 자(자리 0·#·?, 소수점, %, - ( △ 등) */
+interface FmtToken { s: string; lit: boolean }
+
+/**
+ * 서식 코드 → 구역별 낱말. 따옴표 글·역슬래시 글자는 그 글, [$₩-412] 는 기호, 다른 대괄호([Red]·[<1]·[DBNum1]·[$-412])는 없음,
+ * 빈칸 너비 _x 는 빈칸 하나, 채움 *x 는 없음 (ECMA-376 §18.8.31). 따옴표 안 ; 은 구역을 나누지 않는다
+ */
+function formatSections(code: string): FmtToken[][] {
+  const sections: FmtToken[][] = [[]]
+  for (const m of code.matchAll(/"([^"]*)"?|\\([\s\S])|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]?|_[\s\S]?|\*[\s\S]?|[\s\S]/g)) {
+    const t = m[0], lit = m[1] ?? m[2] ?? m[3] ?? (t[0] === "_" ? " " : t[0] === "[" || t[0] === "*" ? "" : null)
+    if (t === ";") sections.push([])
+    else sections[sections.length - 1].push(lit === null ? { s: t, lit: false } : { s: lit, lit: true })
+  }
+  return sections
+}
+
+/**
+ * 서식 한 구역의 백분율 꼴. 날짜 글자가 있거나, 자리(0·#·?)는 있는데 % 가 없으면 null.
+ * 자리가 없는 구역은 그 글이 화면 값 전부다(0 구역 "-" 는 "-"). needPercent(첫 구역)면 % 가 있어야 하고, 보일 글이 비면 값을 지우지 않게 null.
+ * zero(셋째 구역)는 값이 0 이라 100 을 곱해도 같으니 % 가 없어도 되고, 0 에는 #·? 자리가 아무것도 찍지 않는다(회계 꼴 _(* "-"??_) 은 "-")
+ */
+function sectionPercent(tokens: FmtToken[], needPercent = false, zero = false): PercentDigits | null {
+  if (zero) tokens = tokens.filter(t => t.lit || !/^[#?]$/.test(t.s))
+  const chars = tokens.map(t => t.lit ? "" : t.s).join("")
+  if (/[yYmMdDhHsS]/.test(chars) || (needPercent && !chars.includes("%"))) return null
+  // 엑셀이 그대로 찍는 글자: % 와 $ - + ( ) : / 빈칸 등, △ 같은 일반 글자. 숫자 밖 쉼표는 1000 나누기라 보이지 않는다
+  const shown = (ts: FmtToken[]) => ts.map(t => t.lit || t.s !== "," ? t.s : "").join("")
+  const isDigit = (t: FmtToken) => !t.lit && /^[0#?]$/.test(t.s)
+  const first = tokens.findIndex(isDigit)
+  if (first < 0) {
+    const text = shown(tokens).trim()
+    return text ? { min: 0, max: 0, text } : null
+  }
+  if (!zero && !chars.includes("%")) return null
+  let last = tokens.length - 1
+  while (!isDigit(tokens[last])) last--
+  const start = first > 0 && !tokens[first - 1].lit && tokens[first - 1].s === "." ? first - 1 : first // ".0%" 의 소수점
+  const digits = (/\.([0#?]+)/.exec(chars)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
+  return { min: digits.lastIndexOf("0") + 1, max: digits.length, pre: shown(tokens.slice(0, start)), post: shown(tokens.slice(last + 1)) }
 }
 
 /** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
@@ -438,40 +474,40 @@ export function percentDecimals(fmtId: number, custom: Map<number, string>): Per
   if (fmtId === 10) return { min: 2, max: 2 }
   const code = custom.get(fmtId)
   if (!code) return null
-  // 따옴표 글·역슬래시 글자·대괄호([Red]·[DBNum1]·[$-412])·빈칸 너비(_x)·채움(*x)은 빼고 구역을 나눈다.
+  // 따옴표 글·역슬래시 글자·대괄호([Red]·[DBNum1]·[$-412])·빈칸 너비(_x)·채움(*x)은 서식 글자로 보지 않는다.
   // 대괄호를 두면 [Red] 의 d·[Magenta] 의 M 을 날짜 글자로 봤고, "_%" 는 % 너비 빈칸인데 백분율로 봤다
-  const unquoted = code.replace(/"[^"]*"|\\./g, "")
-  const sections = unquoted.replace(/\[[^\]]*\]|[_*]./g, "").split(";")
-  const pos = sectionPercent(sections[0])
-  // 판정은 첫 구역(양수)으로. 조건 구역([<1] 등)은 구역 뜻이 달라 종전처럼 첫 구역 자리 수만 쓴다
-  if (!pos || sections.length < 2 || /\[[<>=]/.test(unquoted)) return pos
+  const sections = formatSections(code)
+  const pos = sectionPercent(sections[0], true)
+  if (!pos) return null
+  // 조건 구역([<1] 등)은 구역 뜻이 달라 종전처럼 첫 구역 자리 수만 쓴다(구역 글자 없이 "-" 와 "%")
+  if (/\[[<>=]/.test(code.replace(/"[^"]*"|\\./g, ""))) return pos.text !== undefined ? { min: 0, max: 0 } : { min: pos.min, max: pos.max }
+  if (sections.length < 2) return pos
   // 둘째 구역은 음수, 셋째는 0. 엑셀은 그 구역 서식으로 보인다("0%;-0.0%" 의 -0.1234 는 -12.3%, "0%;-0.0" 은 % 없는 -0.25)
-  const neg = sectionPercent(sections[1])
-  if (neg && /\(.*\)/.test(sections[1])) neg.paren = true
-  return { ...pos, neg, ...(sections.length > 2 ? { zero: sectionPercent(sections[2]) } : {}) }
+  return { ...pos, neg: sectionPercent(sections[1]), ...(sections.length > 2 ? { zero: sectionPercent(sections[2], false, true) } : {}) }
 }
 
 /**
  * 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null.
  * 엑셀은 15자리 십진 값을 반올림한다. 이진 값을 곱해 toFixed 하면 0.285 가 28.499… 라 "28%"(화면 29%)가 됐다: 0.00% 서식의 끝자리 5 는 절반 가까이 틀렸다.
- * 음수·0 은 제 구역(neg·zero)이 있으면 그 자리 수로, 그 구역에 % 가 없으면 null(원래 값). 음수 구역이 괄호 꼴이면 "(5.6%)",
- * 아니면 "-" 를 붙인다: 구역의 다른 글자(△·▲ 등)는 이 꼴에 담지 않으니 부호까지 빼면 음수가 양수로 읽힌다
+ * 음수·0 은 제 구역(neg·zero)이 있으면 그 구역으로, 그 구역이 null 이면 null(원래 값). 구역 앞뒤 글자는 그대로 붙인다.
+ * 음수 구역이 따로 있으면 엑셀은 부호를 찍지 않는다(0.0%;△0.0% 의 -0.056 은 "△5.6%", 회계 꼴은 "(5.6%)"). 음수 구역이 없으면 맨 앞에 "-".
+ * 앞뒤 빈칸(_) 등 줄맞춤 빈칸은 걷는다
  */
 export function percentText(raw: string, digits: PercentDigits): string | null {
   const n = Number(raw.trim())
   if (!raw.trim() || !Number.isFinite(n)) return null
   const sec = n < 0 && digits.neg !== undefined ? digits.neg : n === 0 && digits.zero !== undefined ? digits.zero : digits
   if (!sec) return null
+  if (sec.text !== undefined) return `${n < 0 && sec === digits ? "-" : ""}${sec.text}`
   const { min, max } = sec
-  const paren = n < 0 && sec !== digits && sec.paren
   const [mantissa, exp] = Math.abs(n).toExponential(14).split("e")
   const sig = BigInt(mantissa.replace(".", "")), shift = Number(exp) - 14 + 2 + max
   const scaled = shift >= 0 ? sig * 10n ** BigInt(shift) : (sig + 5n * 10n ** BigInt(-shift - 1)) / 10n ** BigInt(-shift)
   const text = scaled.toString().padStart(max + 1, "0"), point = text.length - max
   let end = text.length
   while (end > point + min && text[end - 1] === "0") end--
-  const body = `${text.slice(0, point)}${end > point ? "." + text.slice(point, end) : ""}%`
-  return paren ? `(${body})` : `${n < 0 ? "-" : ""}${body}`
+  const body = `${sec.pre ?? ""}${text.slice(0, point)}${end > point ? "." + text.slice(point, end) : ""}${sec.post ?? "%"}`
+  return `${n < 0 && sec === digits ? "-" : ""}${body.trim()}`
 }
 
 // ─── 시트 목록 파싱 ─────────────────────────────────────
