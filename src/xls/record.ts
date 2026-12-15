@@ -39,6 +39,7 @@ export const OP_MERGECELLS = 0x00e5
 export const OP_ROW = 0x0208
 export const OP_SHRFMLA = 0x04bc
 export const OP_ARRAY = 0x0221
+export const OP_HLINK = 0x01b8
 
 // BOF dt 필드 값
 export const DT_GLOBALS = 0x0005
