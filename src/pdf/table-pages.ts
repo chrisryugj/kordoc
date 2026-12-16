@@ -5,14 +5,12 @@
  */
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
-import { CELL_PAGES, carrySoftWraps } from "../table/layout-frames.js"
+import { CELL_PAGES, PAGE_HEADERS, carrySoftWraps } from "../table/layout-frames.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { flowText } from "./part-continuation.js"
 
 // 문서 표에서 뺀 반복 머리 행만 쪽별 출력에 돌려놓는다 (#370). 뒤 쪽부터 잇기 때문에
-// 뒤 조각에는 그다음 쪽들의 머리 행이 이미 있을 수 있다. 쪽마다 실제로 빠진 행을 보관한다.
-const PAGE_HEADERS = new WeakMap<IRTable, Map<number, IRCell[][]>>()
-
+// 뒤 조각에는 그다음 쪽들의 머리 행이 이미 있을 수 있다. 쪽마다 실제로 빠진 행을 보관한다 (PAGE_HEADERS).
 export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock, count: number): void {
   const page = curr.pageNumber, t = curr.table
   // 열 수가 달라도(합집합 격자) 남긴다 — 돌려놓을 때 문서 머리 행에서 같은 글의 행을 찾는다 (pageHeaderRows)

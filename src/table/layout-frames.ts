@@ -27,6 +27,9 @@ import { cellParagraphs } from "./soft-wraps.js"
 /** 쪽 넘김으로 이은 표에서 첫 쪽 뒤에 놓인 칸 → 그 쪽 번호 (PDF 쪽 넘김 잇기가 채움, #136). 표를 풀어 낸 문단과 쪽별 마크다운이
  *  칸이 놓인 쪽을 따른다. 표시가 없는 칸은 표 블록의 쪽이다 */
 export const CELL_PAGES = new WeakMap<IRCell, number>()
+/** 쪽 넘김 잇기가 표에서 뺀 뒤 쪽의 반복 머리 행 — 쪽 번호 → 뺀 행 (PDF, #370). 쪽별 마크다운이 그 쪽 표 앞에 돌려놓는다.
+ *  틀 풀기가 표를 접어 새로 짜면 새 표로 옮긴다 */
+export const PAGE_HEADERS = new WeakMap<IRTable, Map<number, IRCell[][]>>()
 /** 글·블록 없이도 내용이 있는 칸 — PDF 는 칸 그림을 칸 글과 따로 뽑아 그림 칸의 text·blocks 가 빈다. 빈 여백 행 접기가 그림 행을
  *  접지 않게 파서가 표시한다 (경찰복제 [별표] 특수복식 도면 행) */
 export const CONTENT_CELLS = new WeakSet<IRCell>()
@@ -312,8 +315,10 @@ function unframeTable(t: IRTable, pageNumber: number | undefined, keepEmptyCols:
       if (whole.renderAsTable) t.renderAsTable = true
       return null
     }
-    return [{ type: "table", table: { ...t, rows: whole.rows, cols: whole.cols, cells: whole.cells,
-      ...(whole.renderAsTable ? { renderAsTable: true } : {}) }, pageNumber }]
+    const table: IRTable = { ...t, rows: whole.rows, cols: whole.cols, cells: whole.cells, ...(whole.renderAsTable ? { renderAsTable: true } : {}) }
+    const headers = PAGE_HEADERS.get(t)
+    if (headers) PAGE_HEADERS.set(table, headers)
+    return [{ type: "table", table, pageNumber }]
   }
   const out: IRBlock[] = []
   // 캡션은 원문 자리대로 — 표 아래 캡션(captionBelow)은 푼 글 뒤

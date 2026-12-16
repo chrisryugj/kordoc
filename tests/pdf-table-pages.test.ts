@@ -126,6 +126,28 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     assert.deepEqual(pages.map(p => p.markdown.indexOf("항목") < p.markdown.indexOf(["장비", "운송", "보관"][p.pageNumber - 1])), [true, true, true])
   })
 
+  it("틀 풀기가 이은 표를 새 표로 짜도(선 밖 빈 열 접기) 뒤 쪽 머리 행을 돌려놓는다", () => {
+    const FULL = { t: true, b: true, l: true, r: true }, NONE = { t: false, b: false, l: false, r: false }
+    const blocks = [1, 2].map(page => {
+      // 첫 열은 선 밖 빈 들여쓰기 칸 — 틀 풀기가 접어 2열 새 표가 된다
+      const t = grid(2, 3, [[0, 1, "항목"], [0, 2, "한도"], [1, 1, "사업 " + page], [1, 2, String(page * 10)]])
+      for (const row of t.cells) row.forEach((c, k) => CELL_EDGES.set(c, k ? FULL : NONE))
+      TABLE_COLXS.set(t, [30, 50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    const merged = blocks[0].table!
+    const out = unframeLayoutTables(blocks)
+    assert.notEqual(out[0].table, merged)
+    assert.equal(out[0].table!.cols, 2)
+    assert.deepEqual(view(splitPageTables(out)), [
+      [1, [["항목", "한도"], ["사업 1", "10"]]],
+      [2, [["항목", "한도"], ["사업 2", "20"]]],
+    ])
+  })
+
   it("뒤 쪽 항목에는 되풀이 머리 행과 뒤 쪽 본문만 남긴다", () => {
     const blocks = blocksOf("기관이 지원한다.", "사업을 검토한다.", "가. 첫 기관", "나. 둘째 기관")
     mergeCrossPageTables(blocks)
