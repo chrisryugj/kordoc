@@ -232,6 +232,12 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
         const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         if (breaks || (ft && flow)) {
+          // 빈 앵커 줄만 다음 쪽에 남은 경우 표를 담은 문단의 출력 위치만 앞당긴다. cur·lastPage는 줄의 실제 쪽이다.
+          if (ft && flow && !flow.pages && !flow.synthetic && !breaks && !chain && !explicit && prevEnd !== undefined
+            && segs.length === 1 && segV === 0 && anchorAloneOnNextPage(p, t, ft, body - prevEnd, numAttr(segs[0], "vertsize"))) {
+            paraPage.set(p, startPage - 1)
+            continue
+          }
           if (flow && flow.pages === 0 && !breaks && placed?.shift === 0 && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.end }
           // 신호 3 표(칸 안 되돌림)도 행 높이로 흘린 쪽 수가 더 크면 그 값: 칸 안 되돌림은 행 사이 쪽 나눔을 못 센다
           // (licbyl 별표 허용물질: 827칸 표가 칸 안 되돌림 8번, 인쇄본 17쪽)
@@ -348,6 +354,35 @@ function tablePushesText(tbl: Element, bodyW: number): boolean {
   const x0 = align === "RIGHT" ? bodyW - ho - w : align === "CENTER" ? (bodyW - w) / 2 + ho : ho
   const omL = om ? numAttr(om, "left") : 0, omR = om ? numAttr(om, "right") : 0
   return sideGap(x0 - omL, x0 + w + omR, bodyW) < SIDE_GAP_MIN
+}
+
+/**
+ * #381: 한컴이 표 아래 빈 앵커 줄을 다음 쪽 맨 위에 저장했다. 앞 쪽에 표와 바깥 여백까지 들어가지만
+ * 줄 한 개가 모자라며, 한 줄 칸의 줄 간격까지 더한 전체 행 높이가 저장 높이와 정확히 맞을 때만 인정한다.
+ * 여러 쪽 표의 저장 높이는 첫 쪽 몫일 수 있으므로 저장 높이만으로 판정하지 않는다.
+ */
+function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, space: number, lineHeight: number): boolean {
+  const left = space - ft.outTop - ft.declared - ft.outBottom
+  if (left < 0 || left >= lineHeight || ft.declared <= 0 || p.getAttribute("columnBreak") === "1") return false
+  const kids = childElements(tbl)
+  const pos = kids.find(e => localName(e) === "pos")
+  if (kids.find(e => localName(e) === "sz")?.getAttribute("heightRelTo") !== "ABSOLUTE") return false
+  if (tbl.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || numAttr(tbl, "cellSpacing") !== 0
+    || pos?.getAttribute("flowWithText") !== "1" || pos.getAttribute("holdAnchorAndSO") === "1"
+    || pos.getAttribute("vertAlign") !== "TOP" || numAttr(pos, "vertOffset") !== 0) return false
+  for (const run of childElements(p)) {
+    if (localName(run) === "linesegarray") continue
+    if (localName(run) !== "run" || childElements(run).some(e => e !== tbl && (localName(e) !== "t" || e.textContent))) return false
+  }
+  const heights = new Map<number, number>()
+  for (const c of ft.cells) {
+    if (c.rowSpan !== 1 || c.paras.length !== 1 || c.paras[0].segs.length !== 1) return false
+    const s = c.paras[0].segs[0]
+    if (s.v !== 0 || s.vs <= 0 || s.sp < 0 || s.hs <= 0 || s.hs > c.textWidth) return false
+    const height = Math.max(c.height, c.marginT + s.vs + s.sp + c.marginB)
+    heights.set(c.row, Math.max(heights.get(c.row) ?? 0, height))
+  }
+  return heights.size === ft.rows && [...heights.values()].reduce((sum, h) => sum + h, 0) === ft.declared
 }
 
 /**
