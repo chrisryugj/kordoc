@@ -68,8 +68,8 @@ function tailAfter(prev: Tail, s: string): Tail {
 /** Word 수식 번호 "식#(43)" — 수식 배열 줄 끝의 `#` 와 괄호 번호 (runToLatex 가 `#` 를 `\#` 로 바꾼 뒤) */
 const EQ_NUMBER_RE = /\s*\\#\s*(?:\\left\((.+)\\right\)|\(([^()]*)\))\s*$/
 
-/** 함수 이름(sin/cos/log/ln/exp/tan/…) → `\sin` 식 매핑 */
-const FUNC_NAMES = new Set([
+/** 함수 이름(sin/cos/log/ln/exp/tan/…) → `\sin` 식 매핑 (ODT MathML 변환도 쓴다) */
+export const FUNC_NAMES = new Set([
   "sin", "cos", "tan", "cot", "sec", "csc",
   "sinh", "cosh", "tanh", "coth",
   "arcsin", "arccos", "arctan",
@@ -79,7 +79,7 @@ const FUNC_NAMES = new Set([
 ])
 
 /** acc/char → LaTeX accent */
-const ACCENT_MAP: Record<string, string> = {
+export const ACCENT_MAP: Record<string, string> = {
   "̂": "\\hat",           // U+0302 COMBINING CIRCUMFLEX
   "̃": "\\tilde",         // U+0303
   "̄": "\\bar",           // U+0304
@@ -94,7 +94,7 @@ const ACCENT_MAP: Record<string, string> = {
 }
 
 /** n-ary 연산자 (m:nary) chr → LaTeX */
-const NARY_MAP: Record<string, string> = {
+export const NARY_MAP: Record<string, string> = {
   "∑": "\\sum",
   "∏": "\\prod",
   "∐": "\\coprod",

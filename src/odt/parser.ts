@@ -4,27 +4,24 @@ import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import {
   digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
 } from "../shared/numbering.js"
-import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
-import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
+import { elementChildren } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget, noteSuffix, tableBudgetWarning } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
-import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, unzipLimitBytes } from "../utils.js"
+import type { ChartData } from "../shared/chart-xml.js"
+import { budgetedChartBlocks } from "../shared/chart-budget.js"
+import { mathSpan } from "../math-span.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
-import { DOMParser } from "../xml/dom.js"
+import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
+import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
+import { loadObjects, type OdtFormula } from "./objects.js"
 
-const NS = "urn:oasis:names:tc:opendocument:xmlns:"
-const OFFICE = NS + "office:1.0"
-const TEXT = NS + "text:1.0"
-const TABLE = NS + "table:1.0"
-const STYLE = NS + "style:1.0"
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
-const DRAW = NS + "drawing:1.0"
 const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
-const XLINK = "http://www.w3.org/1999/xlink"
 const XML = "http://www.w3.org/XML/1998/namespace"
 
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -35,7 +32,6 @@ const BLOCK_WRAPPERS = new Set([
   "section", "index-body", "index-title", "table-of-content", "alphabetical-index",
   "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph",
 ])
-const ROW_WRAPPERS = new Set(["table-header-rows", "table-rows", "table-row-group"])
 /**
  * 글(text:p·text:list)을 품을 수 있는 ODF 도형: 사각형·선·꺾은선·다각형·정다각형·패스·원·타원·연결선·말풍선·치수선·사용자 정의 도형.
  * 종전엔 custom-shape 만 읽어 나머지 도형 안 글이 경고 없이 사라졌다
@@ -44,20 +40,7 @@ const TEXT_SHAPES = new Set([
   "custom-shape", "rect", "line", "polyline", "polygon", "regular-polygon", "path", "circle", "ellipse", "connector", "caption", "measure",
 ])
 
-export class OdtCorruptError extends KordocError {}
-
-function child(parent: Element, ns: string, local: string): Element | undefined {
-  return elementChildren(parent).find(el => el.namespaceURI === ns && el.localName === local)
-}
-
-function literal(text: string): string {
-  return escapeLiteralTags(escapeLiteralDollar(text))
-}
-
-function integer(value: string | null): number | undefined {
-  const decimal = value?.trim()
-  return decimal && /^\+?\d+$/.test(decimal) ? Number(decimal) : undefined
-}
+export { OdtCorruptError }
 
 function count(element: Element, ns: string, attr: string, limit: number): number {
   const value = element.getAttributeNS(ns, attr)
@@ -68,30 +51,8 @@ function count(element: Element, ns: string, attr: string, limit: number): numbe
   return parsed
 }
 
-function checkDepth(depth: number): void {
-  if (depth > MAX_XML_DEPTH) throw new OdtCorruptError("ODT XML의 요소 깊이가 너무 깊습니다")
-}
-
-async function readXml(zip: JSZip, path: string, warnings?: ParseWarning[]): Promise<Element | undefined> {
-  const file = zip.file(path)
-  if (!file) return undefined
-  try {
-    const source = await readZipEntry(file, "text")
-    let malformed = false
-    const doc = new DOMParser({ onError: level => { malformed ||= level !== "warning" } })
-      .parseFromString(stripDtd(source), "text/xml")
-    if (!doc.documentElement || malformed) throw new OdtCorruptError(`ODT의 ${path} XML이 손상되었습니다`)
-    return doc.documentElement
-  } catch (err) {
-    if (err instanceof ZipBombError) throw err
-    const message = `ODT의 ${path} XML을 읽을 수 없습니다`
-    if (!warnings) throw new OdtCorruptError(message)
-    warnings.push({ code: "MALFORMED_XML", message })
-    return undefined
-  }
-}
-
-async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
+/** 패키지를 열고 manifest 의 파트별 형식(manifest:media-type)을 함께 돌려준다 */
+async function openPackage(buffer: ArrayBuffer): Promise<{ zip: JSZip; mediaTypes: Map<string, string> }> {
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
   let zip: JSZip
   try {
@@ -105,6 +66,7 @@ async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
     throw new OdtCorruptError("ODT의 mimetype이 올바르지 않습니다")
   }
   const manifest = await readXml(zip, "META-INF/manifest.xml")
+  const mediaTypes = new Map<string, string>()
   if (manifest?.namespaceURI === MANIFEST && manifest.localName === "manifest") {
     for (const entry of elementChildren(manifest)) {
       if (entry.namespaceURI !== MANIFEST || entry.localName !== "file-entry") continue
@@ -112,9 +74,11 @@ async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
       if ((path === "content.xml" || path === "encrypted-package") && child(entry, MANIFEST, "encryption-data")) {
         throw new KordocError("암호화된 ODT는 지원하지 않습니다")
       }
+      const type = entry.getAttributeNS(MANIFEST, "media-type")
+      if (path && type) mediaTypes.set(path, type.trim().toLowerCase())
     }
   }
-  return zip
+  return { zip, mediaTypes }
 }
 
 function readMetadata(root: Element | undefined, version: string | null): DocumentMetadata | undefined {
@@ -398,13 +362,22 @@ interface OpenMemo {
   end?: number
 }
 
-function* tableRows(element: Element, depth: number): Generator<Element> {
-  checkDepth(depth)
-  for (const el of elementChildren(element)) {
-    if (el.namespaceURI !== TABLE) continue
-    if (el.localName === "table-row") yield el
-    else if (ROW_WRAPPERS.has(el.localName)) yield* tableRows(el, depth + 1)
+/** 문단에 그림·개체 프레임(draw:*)·각주·메모 밖 글이 있는가 */
+function hasLooseText(paragraph: Element): boolean {
+  const stack: Element[] = [paragraph]
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    for (let node = el.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === 3 || node.nodeType === 4) {
+        if (node.nodeValue?.trim()) return true
+        continue
+      }
+      if (node.nodeType !== 1) continue
+      const inline = node as Element
+      if (inline.namespaceURI === DRAW || inline.namespaceURI === OFFICE || (inline.namespaceURI === TEXT && inline.localName === "note")) continue
+      stack.push(inline)
+    }
   }
+  return false
 }
 
 class OdtReader {
@@ -431,7 +404,28 @@ class OdtReader {
     private readonly options?: ParseOptions,
     private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
     private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
+    private readonly pictures?: OdtImages,
+    private readonly charts?: Map<string, ChartData>,
+    private readonly formulas?: Map<string, OdtFormula>,
   ) {}
+
+  /** 프레임의 첫 대체 표현이 수식 개체면 그 수식. 글상자·표·그림·차트가 먼저면 undefined (drawingBlocks 와 같은 차례) */
+  private frameFormula(frame: Element): OdtFormula | undefined {
+    if (frame.namespaceURI !== DRAW || frame.localName !== "frame" || !this.formulas?.size) return undefined
+    for (const el of elementChildren(frame)) {
+      if (el.namespaceURI === TABLE && el.localName === "table") return undefined
+      if (el.namespaceURI !== DRAW) continue
+      if (el.localName === "text-box" || el.localName === "image") return undefined
+      if (el.localName === "object") {
+        const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
+        if (path === undefined) continue
+        const formula = this.formulas.get(path)
+        if (formula) return formula
+        if (this.charts?.has(path)) return undefined
+      }
+    }
+    return undefined
+  }
 
   private countText(length: number, copies: number): void {
     this.chars += length * copies
@@ -446,6 +440,8 @@ class OdtReader {
     // 메모 자리는 이스케이프·링크 표기 전 글로 센다(HWPX 메모의 붙은 글·문단과 같은 꼴). parts 는 "\$"·"[글](주소)" 가 섞여 자리가 어긋났다
     let plain = ""
     let pendingSpace = false
+    /** 그림·개체 프레임 밖 글이 있는가(display 수식 판정, 처음 물을 때 센다) */
+    let looseText: boolean | undefined
     let headingLevel = element.localName === "h"
       ? Math.min(6, Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1))
       : undefined
@@ -544,6 +540,17 @@ class OdtReader {
           continue
         }
         if (inline.namespaceURI === DRAW) {
+          // 수식 개체는 문단 글 안 수식 스팬으로(DOCX 수식과 같다: 인라인 $…$, display 는 $$…$$)
+          const formula = this.frameFormula(inline)
+          if (formula) {
+            // display="block" 은 문단에 다른 글이 없을 때만 $$…$$: LibreOffice 는 글 모드가 아닌 수식에 늘 단다(글 사이 수식도).
+            // display 수식은 앞뒤 글과 띄운다(문단 끝에서는 띄우지 않는다)
+            const display = formula.display && !(looseText ??= hasLooseText(element))
+            if (display) pendingSpace = true
+            add(mathSpan(formula.latex, display), formula.latex)
+            if (display) pendingSpace = true
+            continue
+          }
           const drawing = this.drawingBlocks(inline, level + 1, copies)
           if (drawing.length) {
             if (link) finishLink(link)
@@ -654,6 +661,30 @@ class OdtReader {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
         if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
+        // charts 옵션: 차트 개체를 표로. 차트가 아니거나 옵션이 꺼져 있으면 다음 대체 표현(미리보기 그림)을 읽는다
+        if (el.namespaceURI === DRAW && el.localName === "object" && (this.charts?.size || this.formulas?.size)) {
+          const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
+          const chart = path === undefined ? undefined : this.charts?.get(path)
+          if (chart) return budgetedChartBlocks(chart, this.tableBudget)
+          // 문단 밖 수식 프레임(글상자·그룹 안): 수식 문단으로
+          const formula = path === undefined ? undefined : this.formulas?.get(path)
+          if (formula) {
+            const span = mathSpan(formula.latex, formula.display)
+            this.countText(span.length, copies)
+            return [{ type: "paragraph", text: span, preserveWhitespace: true }]
+          }
+        }
+        // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
+        if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
+          const href = el.getAttributeNS(XLINK, "href") ?? ""
+          // 주소 대신 그림을 품은 draw:image(office:binary-data)
+          const binary = href.trim() ? undefined : child(el, OFFICE, "binary-data")
+          const filename = binary ? this.pictures?.embedded(binary) : this.pictures?.name(href)
+          if (filename) {
+            const alt = this.options?.imageAlt ? frameAlt(element) : null
+            return [{ type: "image", text: filename, ...(alt ? { alt } : {}) }]
+          }
+        }
         if (el.namespaceURI === TABLE && el.localName === "table") return this.tableBlock(el, depth + 1, copies)
       }
     } else if (element.localName === "a" || element.localName === "g") {
@@ -841,7 +872,7 @@ class OdtReader {
           this.countText(text.length, copies * layout.repeat * cell.repeat)
           text ||= blocks.map(noteSuffix).filter(Boolean).join("\n")
         }
-        const structures = flattenStructuredListItems(blocks).some(block => block.type === "table" || block.type === "heading" || block.footnoteText) ? blocks : undefined
+        const structures = flattenStructuredListItems(blocks).some(block => block.type === "table" || block.type === "heading" || block.type === "image" || block.footnoteText) ? blocks : undefined
         return { ...cell, text, blocks: structures }
       })
       for (let r = 0; r < layout.repeat; r++) {
@@ -916,6 +947,8 @@ function mergeCell(owner: OdtCell, text: string, blocks: IRBlock[] | undefined):
 
 function cellText(blocks: IRBlock[], includeTables = false): string {
   return blocks.flatMap(block => {
+    // 그림 파일 이름은 칸·각주·메모 글이 아니다. 칸 안 그림은 칸 블록으로 낸다
+    if (block.type === "image") return []
     if (block.type === "table") {
       return includeTables ? block.table?.cells.map(row => row.map(cell =>
         cell.blocks ? cellText(cell.blocks, true) : cell.text).filter(Boolean).join(" / ")).filter(Boolean) ?? [] : []
@@ -934,19 +967,21 @@ function cellValue(element: Element): string {
 }
 
 export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
-  const zip = await openPackage(buffer)
+  const { zip, mediaTypes } = await openPackage(buffer)
   const content = await readXml(zip, "content.xml")
   const body = content?.namespaceURI === OFFICE && content.localName === "document-content" ? child(content, OFFICE, "body") : undefined
   const text = body && child(body, OFFICE, "text")
   if (!content || !text) throw new OdtCorruptError("ODT의 content.xml에 본문이 없습니다")
 
   const warnings: ParseWarning[] = []
-  if (options?.images !== false && text.getElementsByTagNameNS(DRAW, "image").length) {
-    warnings.push({ code: "PARTIAL_PARSE", message: "ODT 그림은 추출하지 않습니다." })
-  }
+  // QR(qrCodes)은 images: false 여도 그림을 읽는다: 바이트는 parse() 가 뗀다 (DOCX 와 같다)
+  const readImages = options?.images !== false || !!options?.qrCodes
+  const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings, readImages)
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content))
+  // 차트는 charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다). 수식은 늘 읽는다
+  const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas)
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
@@ -966,6 +1001,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
     metadata: readMetadata(meta, content.getAttributeNS(OFFICE, "version")),
     outline: outline.length ? outline : undefined,
     warnings: warnings.length ? warnings : undefined,
+    images: pictures.images.length ? pictures.images : undefined,
     ...(memos.length ? { memos } : {}),
   }
 }
