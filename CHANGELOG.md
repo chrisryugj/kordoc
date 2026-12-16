@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.94] - 2026-12-17
+
+### Added
+
+- ODT 그림: 그림 프레임의 패키지 안 그림(`draw:image`)과 `office:binary-data`로 품은 그림을 그 자리 그림 블록과 결과 `images` 로 낸다. 종전엔 "ODT 그림은 추출하지 않습니다" 경고만 남기고 그림이 빠졌다. 확장자 없는 파트는 manifest 형식과 바이트로 가리고, 그림이 아닌 파트는 `SKIPPED_IMAGE` 뒤 다음 대체 표현(미리보기 그림)을 읽는다. 패키지 밖·바깥 주소 그림은 읽지 않는다. `images: false` 여도 그림 번호는 `images: true` 와 같다 (#374)
+- `imageAlt`(`--image-alt`)가 ODT 그림 프레임 설명(`svg:desc`, 없으면 `svg:title`)도 읽는다. 설명 글의 `$`·첨자 태그 모양 글자는 이스케이프한다. 기본 끔 (#375)
+- `charts`(`--charts`)가 ODT 차트 개체를 다른 형식과 같은 "차트: 제목 (종류)" 표로 낸다. 값은 차트가 품은 자체 표에서 계열 범위로 찾고, 자체 표가 없는 차트는 미리보기 그림으로 낸다. 계열 상한은 범위를 펼치기 전에 본다. 기본 끔 (#376)
+- `rowPages`(`--row-pages`, MCP `parse_chunks` 의 `row_pages`, 워커·Python·Java SDK `rowPages`): 문서 `blocks` 의 최상위 표에 `table.rowPages` 를 단다. 길이는 `rows` 와 같고 행마다 원본 쪽 범위 `{ start, end, source }` 다. 쪽은 1부터 양 끝 포함이고, `source` 는 `"measured"`(PDF 쪽 넘김 잇기가 행 조각의 쪽을 확인), `"layout"`(조판 쪽 HWP·HWPX 행 높이 흘리기), `"inferred"`(근거 없이 표 시작 쪽이나 윗행 쪽으로 미룸) 셋이다. 쪽 넘김에서 뺀 반복 머리 행은 행으로 세지 않고, 블록 `pageNumber` 는 시작 쪽 그대로다. PDF 와 `pageMode: "layout"` HWP·HWPX 에 걸린다. 기본 끔 (#373)
+- ODT 수식 개체(MathML)를 DOCX·PPTX 수식과 같은 수식 스팬(`$…$`, 문단에 수식만 있으면 `$$…$$`)으로 낸다. 종전엔 수식이 경고 없이 빠졌다. MathML → LaTeX 변환은 `src/shared/mathml.ts` 에 있다 (#377)
+
+### Fixed
+
+- DOCX 목록 번호: 안쪽 목록마다 `startOverride` 를 단 새 numId 를 거는 문서에서 안쪽 목록 뒤 바깥 항목 "3." 이 "1." 로 돌아가던 것. `startOverride` 는 그 numId 가 그 수준을 처음 셀 때만 걸고, `w:lvlOverride` 안 `w:lvl` 의 `w:start`·`w:lvlRestart` 는 읽지 않는다(ISO/IEC 29500-1 17.9.27, MS-OI29500 17.9.25) (#378)
+- DOCX `w:lvlRestart`: 값 N 은 N 번째 수준이나 그보다 높은 수준이 나올 때만 다시 센다(MS-OI29500 17.9.10). 종전엔 바로 위 수준이 나와도 다시 세서 "그림 1-1, 1-2" 가 절마다 "1-1" 로 돌아갔다
+- DOCX `w15:restartNumberingAfterBreak` 가 켜진 목록은 다음 절에서 번호를 다시 센다(MS-DOCX 2.5.2.1). 종전엔 절이 바뀌어도 번호를 이었다
+- HWP·HWPX `pages[]`: 모든 행이 블록 쪽이 아닌 한 쪽에 놓인 표를 블록 쪽에 싣던 것. 행이 놓인 쪽에 싣는다. 코퍼스 HWP 1,700건·HWPX 2,465건 중 바뀐 문서는 1건이고 Markdown·blocks 는 그대로다
+- HWP·HWPX: 조판 캐시가 표 높이를 담지 않아 표 위쪽 절반에 다음 문단 첫 줄이 저장된 문서는 `pageMode: "layout"` 에서 `PAGE_BOUNDARY_APPROXIMATE` 경고를 낸다
+
 ## [4.25.93] - 2026-12-16
 
 ### Security
