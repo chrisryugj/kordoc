@@ -28,6 +28,41 @@ export function tablePageWarning(page: number): ParseWarning {
   }
 }
 
+/**
+ * 칸 안 쪽 나눔(줄 vertpos 되돌림)으로 센 표 내부 쪽 나눔 수. 병합 없는 행은 행마다 칸 중 최댓값을 더한다(같은 행 칸들은 같은 쪽에서 갈린다).
+ * 여러 행 칸으로 묶인 행들(묶음)은 같은 쪽들을 나란히 지나므로 묶음 안 한 행 칸의 행별 최댓값 합과 여러 행 칸의 되돌림 중 큰 값을 센다.
+ * 행마다 더하면 병합 칸과 옆 열 칸의 같은 쪽 나눔을 두 번 셌다(rhwp 규제영향분석서 국가별 표: 행별 합 9, 인쇄본 5쪽 나눔)
+ */
+export function bandBreaks(cells: Array<{ row: number; rowSpan: number; col: number; resets: number }>): number {
+  const byRow = new Map<number, typeof cells>()
+  for (const c of cells) {
+    const list = byRow.get(c.row)
+    if (list) list.push(c)
+    else byRow.set(c.row, [c])
+  }
+  const rows = [...byRow.keys()].sort((a, b) => a - b)
+  let sum = 0
+  for (let i = 0; i < rows.length;) {
+    let end = rows[i] + 1
+    // 한 행 칸은 행마다 최댓값을 더하고(행은 차례로 놓인다), 여러 행 칸은 제 되돌림 그대로. 묶음은 둘 중 큰 값
+    let rowSum = 0, span = 0
+    let j = i
+    while (j < rows.length && rows[j] < end) {
+      let rowMax = 0
+      for (const c of byRow.get(rows[j])!) {
+        end = Math.max(end, c.row + Math.max(1, c.rowSpan))
+        if (c.rowSpan > 1) span = Math.max(span, c.resets)
+        else rowMax = Math.max(rowMax, c.resets)
+      }
+      rowSum += rowMax
+      j++
+    }
+    sum += Math.max(rowSum, span)
+    i = j
+  }
+  return sum
+}
+
 /** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
 export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
 
@@ -157,9 +192,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
 
   const rowPage: number[] = []
   let page = 0, y = top, first = top < 2000
-  /** 첫 쪽 표 바닥 */
-  let firstEnd = Number.NaN
-  const next = (piece = 0): void => { if (page === 0) firstEnd = y + piece; page++; y = contTop; first = true }
+  const next = (): void => { page++; y = contTop; first = true }
   for (let r = 0; r < n; r++) {
     let h = rowH[r]
     if (r === cutRow && page === 0 && !first) next()
@@ -191,7 +224,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           if (noCache && !first && h <= body - contTop) { next(); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
-            next(avail)
+            next()
             h -= avail
             continue
           }
@@ -202,7 +235,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         if (!placed) break
         if (startPage < 0) startPage = page
         for (const [k, v] of cuts) from.set(k, v)
-        next(avail)
+        next()
         h = rem
       }
       rowPage.push(startPage < 0 ? page : startPage)
@@ -217,11 +250,6 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     y += h
     first = false
   }
-  // 한컴 저장본은 쪽을 넘는 표의 sz 에 첫 쪽 몫을 적는다(표째 다음 쪽으로 간 표는 표 높이). 이 흐름으로 쪽수가 맞게 된 문서의 표 102개 중
-  // 99개가 2000 안이다. 어긋나면 줄 캐시가 이 쪽 나눔과 다른 조판이라 흘린 값을 버린다(rhwp 규제영향분석서: sz 10724 인데 첫 쪽 몫 21831,
-  // 흘리면 37쪽 문서가 50쪽). 합성·캐시 없는 표는 sz 도 생성기 값이라 보지 않는다
-  const cached = !synthetic && lines.some(l => l.length)
-  if (page > 0 && cached && t.declared > 0 && Math.abs(t.declared - (firstEnd - top)) > 2000 && t.declared < total - 2000) return null
   return { rowPage, pages: page, end: y + outB, synthetic }
 }
 
@@ -233,6 +261,28 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
 export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }): number {
   if (segV - (t.outTop + t.declared + t.outBottom) >= -100) return segV - t.declared - t.outBottom
   return (hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset
+}
+
+/**
+ * 본문 표를 놓고 흘린다. 반환 shift 는 표가 시작하는 쪽이 앵커 문단 쪽에서 몇 쪽 앞인지(0 또는 1).
+ * - 같은 문단의 앞 표가 쪽을 넘었으면 그 표 바닥(chainTop)부터
+ * - 새 쪽 첫 문단에 앵커한 표를 앞 쪽 끝(앞 문단 끝 prevEnd)에서 흘렸을 때 앵커 줄 바로 위에서 끝나면 한컴이 앞 쪽 끝에서 시작해 넘긴 표다.
+ *   한컴은 앵커 줄을 표 끝 아래에 저장한다(렌더러 쪽 프리패스와 같은 규칙. rhwp 서식: 앞 쪽 끝에서 시작한 4행 표 뒤 앵커 줄 12924)
+ * - 아니면 flowTop 자리부터
+ */
+export function placeTable(t: FlowTable & { vertOffset: number }, o: {
+  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number
+}): { flow: TableFlow; shift: number } | null {
+  if (o.chainTop !== undefined) {
+    const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
+    return flow && { flow, shift: 0 }
+  }
+  if (o.prevEnd !== undefined) {
+    const back = flowTableRows(t, o.prevEnd + t.outTop, o.body, o.slack)
+    if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 1 }
+  }
+  const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t), o.body, o.slack)
+  return flow && { flow, shift: 0 }
 }
 
 /**

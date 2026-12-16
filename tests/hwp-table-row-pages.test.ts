@@ -12,7 +12,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, hwpxToHwp } from "../src/index.js"
-import { flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+import { bandBreaks, flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
 import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
 import { CELL_PAGES } from "../src/table/layout-frames.js"
@@ -252,12 +252,10 @@ describe("flowTableRows", () => {
     assert.deepEqual(flow?.rowPage, [0, 0])
   })
 
-  it("행 높이 근거가 없거나 한 쪽보다 높은 행, 저장 표 높이와 어긋나는 첫 쪽 몫이면 흘리지 않는다", () => {
+  it("행 높이 근거가 없거나 한 쪽보다 높은 행이면 흘리지 않고, sz 가 안쪽 행 경계면 거기서 가른다", () => {
     assert.equal(flowTableRows(ftable([fcell(0, 0), fcell(1, 0)]), 0, 50000, 0), null)
     assert.equal(flowTableRows(ftable([fcell(0, 60000)]), 0, 50000, 0), null)
     const cached = Array.from({ length: 10 }, (_, r) => fcell(r, 10000, { lines: [0] }))
-    // 첫 쪽 몫 40000 인데 sz 25000(행 경계도 아님): 캐시가 다른 조판
-    assert.equal(flowTableRows(ftable(cached, { declared: 25000 }), 0, 50000, 0), null)
     // sz 가 안쪽 행 경계면 한컴이 거기서 가른 첫 쪽 몫
     assert.deepEqual(flowTableRows(ftable(cached, { declared: 10000 }), 0, 50000, 0)?.rowPage, [0, 1, 1, 1, 1, 2, 2, 2, 2, 3])
     assert.equal(flowTableRows(ftable(cached, { declared: 40000 }), 0, 50000, 0)?.pages, 2)
@@ -313,5 +311,69 @@ describe("HWP5 칸 여백", () => {
     assert.deepEqual([...d.rowPages.values()], [[0, 0, 0, 0, 1]])
     // 칸 여백(141)을 쓰면 행은 저장 높이 4000, 표 위 1600 + 20000 이 한 쪽
     assert.equal(detectHwp5SectionPages(hwp5TableSection(true)).pages, 1)
+  })
+})
+
+// ─── 칸 안 쪽 나눔(신호 3)·캐시 판정 ─────────────────
+
+describe("칸 안 쪽 나눔과 조판 캐시 판정", () => {
+  it("여러 행 칸과 옆 열 칸의 같은 쪽 나눔을 두 번 세지 않는다", () => {
+    const c = (row: number, col: number, resets: number, rowSpan = 1) => ({ row, col, resets, rowSpan })
+    // 병합 없는 표는 행마다 최댓값의 합
+    assert.equal(bandBreaks([c(0, 0, 1), c(0, 1, 2), c(1, 0, 3), c(1, 1, 0)]), 5)
+    // 1~2행을 묶는 칸(되돌림 5) 옆 열의 2행 칸(3): 같은 쪽들을 지나니 묶음은 5, 0행 1 을 더해 6(행마다 더하면 9)
+    assert.equal(bandBreaks([c(0, 0, 0), c(0, 1, 1), c(1, 0, 0, 2), c(1, 1, 5, 2), c(1, 2, 0), c(2, 2, 3)]), 6)
+  })
+
+  const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
+  /** 칸 줄이 한 번 되돌아가는(칸 안에서 쪽을 넘은) 1×1 표 */
+  const splitTable = (wrap: string) => table([[{ text: "칸", height: 1000, width: 40000, margin: [141, 141], lines: true }]], { pageBreak: "CELL", repeatHeader: false, height: 60000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    .replace(`textWrap="TOP_AND_BOTTOM"`, `textWrap="${wrap}"`)
+    .replace(/(<hp:subList[^>]*>)<hp:p /, `$1<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t></hp:run><hp:linesegarray>${seg(50000)}</hp:linesegarray></hp:p><hp:p `)
+
+  it("글을 밀지 않는 표(글 앞으로)의 칸 안 쪽 나눔은 뒤 글의 쪽을 밀지 않는다", async () => {
+    const doc = (wrap: string) => pack(p("머리", 0, { lead }) + p("", 1600, { lead: splitTable(wrap) }) + p("같은 쪽 뒤 글", 3200) + p("둘째 쪽", 0))
+    const front = await parse(await doc("IN_FRONT_OF_TEXT"))
+    assert.ok(front.success)
+    // 표는 2쪽까지 이어지지만 뒤 글은 제 줄 캐시대로: 1쪽 뒤 글, 2쪽에서 새 쪽
+    if (front.success) assert.deepEqual([front.metadata?.pageCount, pageOf(front.blocks, "같은 쪽 뒤 글"), pageOf(front.blocks, "둘째 쪽")], [2, 1, 2])
+    const push = await parse(await doc("TOP_AND_BOTTOM"))
+    assert.ok(push.success)
+    if (push.success) assert.equal(pageOf(push.blocks, "같은 쪽 뒤 글"), 2)
+  })
+
+  it("한 문단에 칸 안에서 쪽을 넘는 표가 둘이면 쪽 나눔을 더한다", async () => {
+    const two = splitTable("TOP_AND_BOTTOM") + splitTable("TOP_AND_BOTTOM")
+    const r = await parse(await pack(p("머리", 0, { lead }) + p("", 1600, { lead: two })))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageCount, 3)
+  })
+
+  it("쪽 나누기 없이 vertpos 0 문단이 다섯 넘게 잇다른 캐시(한컴 캐시일 수 없음)는 섹션 근사", async () => {
+    const r = await parse(await pack(["하나", "둘", "셋", "넷", "다섯", "여섯"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageMode, "section")
+    // 넷까지는 문단마다 쪽(한 쪽 그림·수식 문단 표본)
+    const four = await parse(await pack(["하나", "둘", "셋", "넷"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")))
+    assert.ok(four.success)
+    if (four.success) assert.deepEqual([four.metadata?.pageMode, four.metadata?.pageCount], ["layout", 4])
+  })
+
+  it("다단 구역의 표는 쪽 흐름에 넣지 않는다", async () => {
+    const twoCol = eightRowsXml().replace(`colCount="1"`, `colCount="2"`)
+    const r = await parse(await pack(twoCol))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageCount, 1)
+  })
+
+  it("칸 안 되돌림보다 행 높이로 흘린 쪽이 많으면 그 쪽 수(행 사이 쪽 나눔도 센다)", async () => {
+    // 1행 칸이 한 번 되돌아가고(칸 안 쪽 나눔 1), 그 뒤 12000 행 여덟이 행 사이로 두 쪽을 더 넘는다
+    const rows: Cell[][] = [[{ text: "긴 칸", height: 1000, width: 40000, margin: [141, 141], lines: true }]]
+    for (let n = 0; n < 8; n++) rows.push([{ text: `행${n}`, height: 12000, width: 40000, margin: [141, 141], lines: true }])
+    const tbl = table(rows, { pageBreak: "CELL", repeatHeader: false, height: 60000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+      .replace(/(<hp:subList[^>]*>)<hp:p /, `$1<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t></hp:run><hp:linesegarray>${seg(50000)}</hp:linesegarray></hp:p><hp:p `)
+    const r = await parse(await pack(p("머리", 0, { lead }) + p("", 1600, { lead: tbl })))
+    assert.ok(r.success)
+    if (r.success) assert.ok((r.metadata?.pageCount ?? 0) >= 3)
   })
 })
