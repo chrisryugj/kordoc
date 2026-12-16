@@ -1,5 +1,5 @@
 /**
- * 차트 표를 문서 표 칸 예산(table/builder claimTableCells) 안에서 낸다: HWPX·HWP OLE 차트·DOCX·PPTX·XLSX 공용.
+ * 차트 표를 문서 표 칸 예산(table/builder claimTableCells) 안에서 낸다: HWPX·HWP OLE 차트·DOCX·PPTX·XLSX·ODT 공용.
  * chartBlock 이 칸을 만들기 전에 (항목 + 머리 행) × (계열 + 항목 열) 격자를 예산에 묻는다. 격자가 글 있는 칸의 64배를 넘거나 문서 누계가
  * 200만 칸을 넘으면 표 대신 캡션과 칸 글을 문단으로 낸다(글 손실 없음). 종전엔 차트마다 항목 1만 × 계열 199 칸까지 만들 수 있었고
  * 문서의 차트 수만큼 곱해졌다
