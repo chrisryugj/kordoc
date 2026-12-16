@@ -85,53 +85,80 @@ function linesegsOf(p: Element): Element[] {
   return lsa ? childElements(lsa).filter(s => localName(s) === "lineseg") : []
 }
 
+/** 칸 앞 줄의 vertpos·가로 위치·끝(vertpos + 줄 높이 + 간격. 간격 음수로 그 자리에서 끝난 빈 줄은 자리를 차지하지 않는다) */
+interface PrevSeg { v: number; h: number; end: number }
+const firstSeg = (): PrevSeg => ({ v: Number.NEGATIVE_INFINITY, h: 0, end: 0 })
+
+/**
+ * 칸 줄이 쪽을 넘어 되돌아갔나 보고 prev 를 이 줄로 옮긴다. vertpos 가 줄었거나, same 이면 자리를 차지한 앞 줄과 같은 vertpos 가 같거나 왼쪽
+ * 가로 위치에서 다시 왔다: 첫 줄(vertpos 0)만 앞 쪽에 남기고 가른 칸은 다음 쪽 첫 줄도 0 이다(렌더러 cellLineBoxes 의 같은 vertpos 판정을 좁힌 것. rhwp issue1891
+ * 한컴 2020 인쇄본: 쪽 바닥에 "1. 출입문 손잡이" 한 줄만 남은 칸). 줄 높이 0 인 줄은 자리를 차지하지 않는다(줄을 모두 0 높이로 적은 캐시)
+ */
+function rolledBack(s: Element, prev: PrevSeg, same: boolean): boolean {
+  const v = numAttr(s, "vertpos"), h = numAttr(s, "horzpos")
+  const vs = numAttr(s, "vertsize")
+  const back = v < prev.v || (same && v === prev.v && h <= prev.h && prev.end > v && vs > 0)
+  prev.v = v
+  prev.h = h
+  prev.end = v + vs + numAttr(s, "spacing")
+  return back
+}
+
+/**
+ * 칸 직접 문단의 줄마다 되돌림(rolledBack). 같은 vertpos 는 글 있는 문단의 첫 줄만 본다: 문단 안 둘째 줄, 한 자리에 겹쳐 저장한 빈 문단(rhwp
+ * 86712 조문 대비표 칸: 빈 문단 수백 개가 모두 0), 칸 첫 문단이 아닌 단 정의(colPr) 문단(줄을 0 부터 다시 센다. 렌더러 startsColumnZone,
+ * 보도자료 글자처럼 놓은 1칸 표)은 쪽 나눔이 아니다
+ */
+function paraBacks(p: Element, prev: PrevSeg, strict = false): boolean[] {
+  const zone = prev.v > Number.NEGATIVE_INFINITY && childElements(p).some(r => localName(r) === "run"
+    && childElements(r).some(c => localName(c) === "ctrl" && childElements(c).some(e => localName(e) === "colPr")))
+  const same = !strict && !zone && paraText(p).trim() !== ""
+  return linesegsOf(p).map((s, k) => rolledBack(s, prev, same && k === 0))
+}
+
 /** 셀 직접 문단 흐름의 vertpos 리셋 수 — 중첩 표의 문단은 세지 않는다 */
 function cellFlowResets(subList: Element): number {
-  let prevV = Number.NEGATIVE_INFINITY
+  const prev = firstSeg()
   let resets = 0
   for (const p of childElements(subList)) {
     if (localName(p) !== "p") continue
-    for (const s of linesegsOf(p)) {
-      const v = numAttr(s, "vertpos")
-      if (v < prevV) resets++
-      prevV = v
-    }
+    resets += paraBacks(p, prev).filter(Boolean).length
   }
   return resets
 }
 
 /**
  * 칸 안에서 쪽을 넘는(줄 vertpos 되돌림) 칸의 직접 문단마다 쪽: 행이 시작하는 쪽 + 그 문단 첫 줄 앞의 되돌림 수 (#373).
- * 행 시작 쪽은 앞 행들의 되돌림(행마다 한 행 칸 중 최댓값)을 더한 값. 칸 글을 문단으로 풀 때(틀 표 풀기) 문단이 놓인 쪽이다
+ * 행 시작 쪽은 앞 행들의 되돌림(행마다 한 행 칸 중 최댓값)을 더한 값. 칸 글을 문단으로 풀 때(틀 표 풀기) 문단이 놓인 쪽이다.
+ * rowStart(행 높이로 흘린 행 시작 쪽 차이)를 주면 행 시작 쪽은 그 값이고, vertpos 가 줄어든 되돌림만 세어 그 수가 행 최댓값과 같은 한 행 칸만
+ * 낸다(되돌림이 적은 칸은 쪽을 넘은 중첩 표 뒤처럼 되돌아가지 않은 쪽 나눔이 있을 수 있다. 행 사이 쪽 나눔은 되돌림에 없다. 같은 vertpos 는
+ * 행 높이 흐름이 더 낫다: 별표 칸 "3. 인력" 뒤 0 에 다시 적은 줄이 한컴 PDF 에서는 같은 쪽)
  */
-function cellParaPages(tbl: Element, base: number, out: Map<Element, Array<{ text: string; page: number }>>): void {
+function cellParaPages(tbl: Element, base: number, out: Map<Element, Array<{ text: string; page: number }>>, rowStart?: number[]): void {
   const cells: Array<{ tc: Element; row: number; span: number; paras: Array<{ text: string; resets: number }>; resets: number }> = []
   for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
     if (localName(tc) !== "tc") continue
     const kids = childElements(tc)
     const addr = kids.find(e => localName(e) === "cellAddr"), span = kids.find(e => localName(e) === "cellSpan"), sub = kids.find(e => localName(e) === "subList")
     if (!sub) continue
-    let prevV = Number.NEGATIVE_INFINITY, resets = 0
+    const prev = firstSeg()
+    let resets = 0
     const paras: Array<{ text: string; resets: number }> = []
     for (const p of childElements(sub)) {
       if (localName(p) !== "p") continue
-      const segs = linesegsOf(p)
-      if (segs.length && numAttr(segs[0], "vertpos") < prevV) resets++
+      const backs = paraBacks(p, prev, !!rowStart)
+      if (backs[0]) resets++
       paras.push({ text: paraText(p), resets })
-      for (const [k, s] of segs.entries()) {
-        const v = numAttr(s, "vertpos")
-        if (k > 0 && v < prevV) resets++
-        prevV = v
-      }
+      resets += backs.slice(1).filter(Boolean).length
     }
     cells.push({ tc, row: addr ? numAttr(addr, "rowAddr") : 0, span: span ? numAttr(span, "rowSpan") : 1, paras, resets })
   }
   const rowMax = new Map<number, number>()
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
-    if (!c.resets) continue
-    let start = base
-    for (const [r, m] of rowMax) if (r < c.row) start += m
+    if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
+    let start = base + (rowStart?.[c.row] ?? 0)
+    if (!rowStart) for (const [r, m] of rowMax) if (r < c.row) start += m
     out.set(c.tc, c.paras.map(p => ({ text: p.text, page: start + p.resets })))
   }
 }
@@ -149,13 +176,15 @@ function tailSpills(tbl: Element, body: number): boolean {
     const k = localName(tc) === "tc" ? childElements(tc) : []
     const sub = k.find(e => localName(e) === "subList"), cm = k.find(e => localName(e) === "cellMargin")
     if (!sub) continue
-    let prevV = Number.NEGATIVE_INFINITY, prevSp = 0, carried = 0, bottom = 0, resets = 0
-    for (const p of childElements(sub)) if (localName(p) === "p") for (const s of linesegsOf(p)) {
-      const v = numAttr(s, "vertpos")
-      if (v < prevV) { resets++; carried += prevSp }
-      prevV = v
-      prevSp = numAttr(s, "spacing")
-      bottom = v + numAttr(s, "vertsize")
+    const prev = firstSeg()
+    let prevSp = 0, carried = 0, bottom = 0, resets = 0
+    for (const p of childElements(sub)) if (localName(p) === "p") {
+      const backs = paraBacks(p, prev)
+      linesegsOf(p).forEach((s, k) => {
+        if (backs[k]) { resets++; carried += prevSp }
+        prevSp = numAttr(s, "spacing")
+        bottom = numAttr(s, "vertpos") + numAttr(s, "vertsize")
+      })
     }
     const margins = cm ? numAttr(cm, "top") + numAttr(cm, "bottom") : 282
     if (resets && bottom + carried + margins > tail) { tail = bottom + carried + margins; base = bottom + margins }
@@ -370,6 +399,9 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
             rowPages.set(t, flow.rowPage.map(d => base + d))
             if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(t, flow.rowEnd.map(d => base + d))
             applyLineMarks(ft!, flow, base, rowPages, cellPages)
+            // 칸 줄 되돌림 수가 흘린 쪽 수와 같으면 되돌림이 행 최댓값인 칸의 문단 쪽은 흘린 행 시작 쪽 + 캐시 줄 되돌림으로 둔다(행 높이로 흘린
+            // 줄 자리보다 정확하다. rhwp issue1891 한컴 2020 인쇄본: 쪽 바닥 칸 문단이 둘째 줄부터 다음 쪽)
+            if (breaks === flow.pages) cellParaPages(t, base, cellPages, flow.rowPage)
           }
           // 여러 쪽에 걸치는데 행 쪽을 모르는 표: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
           else if (span > 0) rowPages.set(t, [])

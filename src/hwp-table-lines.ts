@@ -151,10 +151,23 @@ function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number
     const ks = t.cells.flatMap((c, k) => c.row === r ? [k] : [])
     const only = ks.length === 1 && t.cells[ks[0]].rowSpan === 1 && cl[ks[0]].length ? ks[0] : -1
     if (only >= 0) for (const [a, b, src] of cl[only]) lines.push([y + t.cells[only].marginT + a, Math.min(y + rowH[r], y + t.cells[only].marginT + b), r, src])
+    // 칸 나눔 중첩 표의 여러 칸 행 중 캐시가 칸 줄 되돌림으로 쪽에서 가른 행은 칸마다 줄 사이에서 가른다: 한 행 칸들의 줄을 줄 상자로(rhwp issue1891
+    // 한컴 2020 인쇄본: 조문 대비표 칸 안 탈의실 기준 표의 "다. 구조" 행이 쪽 바닥에서 갈림). 되돌림 없는 행은 행째 넘긴다(한컴 PDF: 별표 칸 안
+    // 2행 표가 행째 다음 쪽)
+    else if (t.cellSplit && ks.every(k => t.cells[k].rowSpan === 1 && cl[k].length) && ks.some(k => rollsBack(t.cells[k]))) {
+      for (const k of ks) for (const [a, b] of cl[k]) lines.push([y + t.cells[k].marginT + a, Math.min(y + rowH[r], y + t.cells[k].marginT + b), r, undefined])
+    }
     else lines.push([y, y + rowH[r], r, undefined])
     y += rowH[r]
   }
   return { total: y, lines }
+}
+
+/** 칸 직접 문단 줄의 vertpos 가 되돌아가나(한컴이 칸을 쪽에서 갈라 저장했다) */
+function rollsBack(c: FlowCellInput): boolean {
+  let prev = Number.NEGATIVE_INFINITY
+  for (const p of c.paras) for (const s of p.segs) { if (s.v < prev) return true; prev = s.v }
+  return false
 }
 
 /** 칸 문단·중첩 표 행 쪽(linePageMarks)을 프리패스 결과에 싣는다: 칸 key → 문단마다 글·쪽, 중첩 표 key → 행마다 쪽 (base = 표 시작 쪽) */

@@ -273,6 +273,35 @@ describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
     assert.ok(t!.cells.flat().every(c => !c || !CELL_PAGES.has(c)))
   })
 
+  it("칸 안 앞 줄과 같은 vertpos 0 으로 다시 오는 칸 문단은 쪽 나눔이다(첫 줄만 앞 쪽에 남긴 칸)", async () => {
+    const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
+    // 칸 줄: 0 | 0, 1600 | 0 → 쪽 나눔 둘(앞 쪽에 첫 줄 하나, 둘째 쪽에 두 줄, 셋째 쪽에 한 줄). 행 저장 높이가 본문보다 커 행 높이로는 흘리지 않는다
+    const cellPara = (text: string, v: number) => p(text, v)
+    const tblOf = (paras: string, h = 200000) => `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="1" colCnt="1" cellSpacing="0" borderFillIDRef="1" noAdjust="0">` +
+      `<hp:sz width="42520" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
+      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+      `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="510" right="510" top="141" bottom="141"/>` +
+      `<hp:tr><hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">` +
+      paras +
+      `</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="42520" height="${h}"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`
+    const tbl = tblOf(cellPara("1. 쪽 바닥 한 줄", 0) + cellPara("가. 다음 쪽 첫 줄", 0) + cellPara("나. 다음 쪽 둘째 줄", 1600) + cellPara("다. 셋째 쪽", 0))
+    for (const [fmt, buf] of await formats(p("머리", 0, { lead }) + p("", 60000, { lead: tbl }) + p("표 뒤 글", 3200))) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 3, fmt)
+      assert.equal(pageOf(r.blocks, "표 뒤 글"), 3, fmt)
+    }
+    // 칸 첫 문단이 아닌 단 정의 문단은 줄을 0 부터 다시 센다: 같은 vertpos 0 이어도 같은 쪽(한 쪽에 드는 3000 표)
+    const colPr = `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`
+    const zone = tblOf(cellPara("칸 첫 문단", 0) + p("둘째 단 정의 문단", 0, { lead: colPr }), 3000)
+    for (const [fmt, buf] of await formats(p("머리", 0, { lead }) + p("", 1600, { lead: zone }) + p("표 뒤 글", 4600))) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (r.success) assert.equal(r.metadata?.pageCount, 1, fmt)
+    }
+  })
+
   it("쪽 아래 절반에 같은 vertpos 로 겹쳐 저장된 빈 문단은 새 쪽이 아니다", async () => {
     const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
     const r = await parse(await pack(p("머리", 0, { lead }) + p("바닥 글", 60000) + p("", 60000) + p("", 60000)))

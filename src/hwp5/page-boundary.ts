@@ -56,7 +56,7 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
   let splittable = false
   const cells: Array<{ row: number; rowSpan: number; col: number; resets: number }> = []
   let cell: { row: number; rowSpan: number; col: number; resets: number } | undefined
-  let prevV = Number.NEGATIVE_INFINITY, prevSp = 0, carried = 0, bottom = 0, margins = 0
+  let prevV = Number.NEGATIVE_INFINITY, prevH = 0, prevSp = 0, carried = 0, bottom = 0, margins = 0
   /** 칸 안에서 쪽을 넘는 칸의 끝 쪽 칸 바닥(칸 위아래 여백 + 마지막 줄 바닥)이 본문에 들 때, 쪽마다 넘긴 줄 간격 합을 더한 값 중 큰 값과 그 칸의 원래 바닥 */
   let tail = 0, tailBase = 0
   const closeCell = (): void => {
@@ -75,12 +75,21 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
       carried = bottom = 0
       margins = rec.data.length >= 32 ? rec.data.readUInt16LE(28) + rec.data.readUInt16LE(30) : 282
     } else if (rec.tagId === TAG_PARA_LINE_SEG && rec.level === 3 && cell) {
+      // 같은 vertpos 는 글 있는 문단의 첫 줄만 쪽 나눔으로 본다. 칸 첫 문단이 아닌 단 정의 문단(뒤따르는 CTRL_HEADER "cold")은 줄을 0 부터
+      // 다시 센다(hwpx/page-boundary.ts paraBacks)
+      let same = false
+      for (let j = i - 1; j > start && records[j].level >= 3; j--) if (records[j].tagId === TAG_PARA_TEXT && records[j].level === 3) same = recordText(records[j].data).trim() !== ""
+      for (let j = i + 1; same && j < end && records[j].level >= 3; j++) {
+        if (records[j].tagId === TAG_CTRL_HEADER && records[j].level === 3 && records[j].data.length >= 4 && records[j].data.readUInt32LE(0) === CTRL_ID_COLD) same = false
+      }
       for (let off = 0; off + 36 <= rec.data.length; off += 36) {
-        const v = rec.data.readInt32LE(off + 4)
-        if (v < prevV) { cell.resets++; carried += prevSp }
+        const v = rec.data.readInt32LE(off + 4), h = rec.data.readInt32LE(off + 24), vs = rec.data.readInt32LE(off + 8)
+        // 자리를 차지한 앞 줄과 같은 vertpos 가 같거나 왼쪽에서 다시 와도 쪽 나눔(첫 줄만 앞 쪽에 남긴 칸, hwpx/page-boundary.ts rolledBack)
+        if (v < prevV || (same && off === 0 && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)) { cell.resets++; carried += prevSp }
         prevV = v
+        prevH = h
         prevSp = rec.data.readInt32LE(off + 20)
-        bottom = v + rec.data.readInt32LE(off + 8)
+        bottom = v + vs
       }
     }
   }
