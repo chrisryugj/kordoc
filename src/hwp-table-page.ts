@@ -10,9 +10,10 @@
  * 칸 줄 폭이 칸보다 훨씬 넓은 캐시(한컴 저장본에는 없는 합성 캐시)는 줄 수를 글자 폭으로 다시 잰다.
  */
 
-import type { IRBlock, IRTable, ParseWarning } from "./types.js"
+import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { solveRowHeights } from "./render/layout.js"
 import { CELL_PAGES } from "./table/layout-frames.js"
+import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
@@ -299,6 +300,50 @@ export function markRowPages(table: IRTable, rowPages: number[]): void {
 /** 섹션 근사로 되돌린 문서: 프리패스가 단 조판 쪽 표시를 걷는다(블록 쪽은 섹션 번호라 섞이면 틀 풀기·쪽별 사영이 어긋난다) */
 export function clearRowPages(blocks: IRBlock[]): void {
   for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) CELL_PAGES.delete(cell)
+}
+
+/** 머리 행 반복(HWPX tbl repeatHeader, HWP5 TABLE 속성 bit 2)이 켜진 표의 머리 칸. 한컴은 이 표가 쪽을 넘을 때만 쪽마다 머리 행을 다시 찍는다 */
+const REPEAT_HEADER_CELLS = new WeakSet<IRCell>()
+
+/**
+ * 머리 행 반복 표의 머리 칸을 기억한다. 머리 행 = 맨 위부터 이어진, 그 행에서 시작하는 칸이 모두 머리 칸(HWPX tc header, HWP5 칸 속성)인 행.
+ * 머리 칸이 머리 행 밖으로 세로 병합되면 붙일 수 없어 기억하지 않는다. 글로 머리 행을 짐작하지 않는다
+ */
+export function markRepeatHeader(table: IRTable): void {
+  const seen = new Set<IRCell>()
+  let hdr = 0
+  let reach = 0
+  for (let r = 0; r < table.rows; r++) {
+    const starts = (table.cells[r] ?? []).filter(c => c && !seen.has(c))
+    if (!starts.length || !starts.every(c => c.isHeader)) break
+    for (const c of starts) { seen.add(c); reach = Math.max(reach, r + c.rowSpan) }
+    hdr = r + 1
+  }
+  if (!hdr || hdr >= table.rows || reach > hdr) return
+  for (const c of seen) REPEAT_HEADER_CELLS.add(c)
+}
+
+/** 표 맨 위의 반복 머리 행 수 (markRepeatHeader 가 기억한 칸으로 된 행) */
+function repeatHeaderRows(t: IRTable): number {
+  let hdr = 0
+  while (hdr < t.rows && (t.cells[hdr] ?? []).length > 0 && (t.cells[hdr] ?? []).every(c => !c || REPEAT_HEADER_CELLS.has(c))) hdr++
+  return hdr < t.rows ? hdr : 0
+}
+
+/**
+ * HWP·HWPX 쪽별 사영: 쪽을 넘는 표를 행이 놓인 쪽마다 가르고(splitPageTables), 머리 행 반복 표는 이어진 쪽 조각 앞에 머리 행을 다시 붙인다.
+ * 인쇄본처럼 쪽마다 머리 행이 있다. 문서 blocks 는 건드리지 않고 새 배열만 낸다
+ */
+export function splitRowPagedTables(blocks: IRBlock[]): IRBlock[] {
+  return blocks.flatMap(b => {
+    const parts = splitPageTables([b])
+    if (parts.length < 2 || b.type !== "table" || !b.table) return parts
+    const hdr = repeatHeaderRows(b.table)
+    if (!hdr) return parts
+    const head = b.table.cells.slice(0, hdr)
+    return parts.map((p, k) => !k || !p.table || repeatHeaderRows(p.table) ? p
+      : { ...p, table: { ...p.table, rows: p.table.rows + hdr, cells: head.concat(p.table.cells) } })
+  })
 }
 
 /** 글이 표 옆에 드는 최소 틈(렌더러 SIDE_GAP_MIN 과 같은 값) */

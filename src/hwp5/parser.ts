@@ -12,7 +12,7 @@ import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import { tablePageWarning } from "../hwp-table-page.js"
-import { splitPageTables } from "../pdf/table-pages.js"
+import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
@@ -329,7 +329,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   // layout 모드 페이지 필터 — 실제 페이지 기준 블록 필터링
   if (pageFilter && layoutPages) {
     // 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 그 쪽 행만 남긴다(#369)
-    bodyBlocks = splitPageTables(bodyBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
+    bodyBlocks = splitRowPagedTables(bodyBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
   }
 
   // 머리말은 문서 맨 앞, 꼬리말은 맨 뒤에 1회 출력

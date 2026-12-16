@@ -140,6 +140,34 @@ describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
     }
   })
 
+  it("머리 행 반복 표는 이어진 쪽 pages[] 조각 앞에 머리 행을 다시 붙인다(문서 markdown·blocks 는 그대로)", async () => {
+    for (const [fmt, buf] of await formats(noticeXml())) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      const page = (n: number) => r.pages?.find(x => x.pageNumber === n)?.markdown ?? ""
+      // 인쇄본처럼 11~19쪽 표도 머리 행으로 시작한다
+      for (const n of [11, 14, 19]) assert.match(page(n), /^\| 연도 \| 사업 \| 항목 \| 지원 한도 \| 행 식별자 \|/m, `${fmt} ${n}쪽`)
+      // 문서 표에는 머리 행이 한 번만
+      assert.equal(r.markdown.match(/행 식별자/g)?.length, 1, fmt)
+      assert.equal(r.blocks.find(b => b.type === "table")?.table?.rows, 204, fmt)
+      // pages 필터도 같은 조각
+      const r14 = await parse(buf, { pages: "14", plain: true })
+      assert.ok(r14.success, fmt)
+      if (r14.success) assert.match(r14.markdown, /행 식별자[\s\S]*광역비교-100/, fmt)
+    }
+  })
+
+  it("머리 행 반복을 끈 표는 머리 칸이 있어도 이어진 쪽에 붙이지 않는다", async () => {
+    // 8행 표: 첫 행 칸 header="1" 이지만 repeatHeader="0"
+    for (const [fmt, buf] of await formats(eightRowsXml())) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.doesNotMatch(r.pages?.find(x => x.pageNumber === 2)?.markdown ?? "", /\| ID \| Item \|/, fmt)
+    }
+  })
+
   it("8행 표: 2쪽, item3 은 1쪽, item4·item7 은 2쪽", async () => {
     for (const [fmt, buf] of await formats(eightRowsXml())) {
       const r = await parse(buf)

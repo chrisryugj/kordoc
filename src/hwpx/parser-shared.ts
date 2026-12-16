@@ -155,6 +155,8 @@ export interface TableState {
   zones?: CellZone[]
   /** 행 사이에서 쪽을 넘는 본문 표의 행마다 쪽(1-based, #369). 칸에 쪽 표시(CELL_PAGES)를 단다 */
   rowPages?: number[]
+  /** hp:tbl repeatHeader="1": 쪽별 사영에서 이어진 쪽 조각 앞에 머리 행을 다시 붙인다(#369) */
+  repeatHeader?: boolean
 }
 
 /** 섹션 간 공유 상태 — 자동번호 카운터, 머리말/꼬리말, 변경추적 */

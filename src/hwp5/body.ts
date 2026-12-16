@@ -32,7 +32,7 @@ import {
 } from "./body-objects.js"
 import { userCommentText } from "../hwpx/section-shape.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
-import { markRowPages } from "../hwp-table-page.js"
+import { markRepeatHeader, markRowPages } from "../hwp-table-page.js"
 import { scriptLookup, deletedLookup, emphasisLookup, emphasisSpans, resolveCharStyle } from "./body-style.js"
 
 // 나눈 모듈의 이름을 이 파일에서도 그대로 내보낸다(바깥 import 줄 유지)
@@ -659,7 +659,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
     if (caption && captionBelow) table.captionBelow = true
     if (sourceId) table.sourceId = sourceId
     keepUnlessPageSpanning(table, cells)
-    markTableRowPages(table, childStart - 1, ctx)
+    markTableRowPages(table, childStart - 1, ctx, records[tableIdx].data)
     return table
   }
 
@@ -673,14 +673,17 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   if (caption && captionBelow && table.rows > 0) table.captionBelow = true
   if (sourceId && table.rows > 0) table.sourceId = sourceId
   keepUnlessPageSpanning(table, cells)
-  markTableRowPages(table, childStart - 1, ctx)
+  markTableRowPages(table, childStart - 1, ctx, records[tableIdx].data)
   return table.rows > 0 ? table : null
 }
 
-/** 행 사이에서 쪽을 넘는 본문 표면 칸에 행 쪽 표시 (#369). 프리패스는 본문(깊이 0) 표만 셌다 */
-function markTableRowPages(table: IRTable, ctrlIdx: number, ctx: Hwp5Ctx): void {
-  const rp = ctx.depth === 0 ? ctx.pageMap?.rowPages?.get(ctrlIdx) : undefined
+/** 행 사이에서 쪽을 넘는 본문 표면 칸에 행 쪽 표시 (#369). 프리패스는 본문(깊이 0) 표만 셌다.
+ *  TABLE 속성 bit 2(머리 행 반복)가 서면 머리 칸을 기억해 쪽별 사영이 이어진 쪽 조각 앞에 다시 붙인다 */
+function markTableRowPages(table: IRTable, ctrlIdx: number, ctx: Hwp5Ctx, tableAttr: Buffer): void {
+  if (ctx.depth !== 0) return
+  const rp = ctx.pageMap?.rowPages?.get(ctrlIdx)
   if (rp) markRowPages(table, rp.map(p => ctx.pageMap!.base + p + 1))
+  if (tableAttr.length >= 4 && (tableAttr.readUInt32LE(0) & 0x04) !== 0) markRepeatHeader(table)
 }
 
 /**

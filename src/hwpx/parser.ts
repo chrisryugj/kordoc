@@ -18,7 +18,7 @@ import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import { tablePageWarning, clearRowPages } from "../hwp-table-page.js"
-import { splitPageTables } from "../pdf/table-pages.js"
+import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 // 테스트 호환성 re-export
@@ -240,7 +240,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   if (options?.pages) {
     const pageFilter = parsePageRange(options.pages, metadata.pageCount)
     // 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 그 쪽 행만 남긴다(#369)
-    allBlocks = (layoutPages ? splitPageTables(allBlocks) : allBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
+    allBlocks = (layoutPages ? splitRowPagedTables(allBlocks) : allBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
     if (!layoutPages) {
       warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", message: "조판 캐시가 없어 pages 필터를 섹션 단위 근사로 적용했습니다" })
     }
