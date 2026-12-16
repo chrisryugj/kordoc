@@ -669,6 +669,24 @@ function readOdfChart(root: Element, warnings: ParseWarning[]): ChartData | null
 /** 수식 개체의 LaTeX 와 display(display="block") */
 interface OdtFormula { latex: string; display: boolean }
 
+/** 문단에 그림·개체 프레임(draw:*)·각주·메모 밖 글이 있는가 */
+function hasLooseText(paragraph: Element): boolean {
+  const stack: Element[] = [paragraph]
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    for (let node = el.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === 3 || node.nodeType === 4) {
+        if (node.nodeValue?.trim()) return true
+        continue
+      }
+      if (node.nodeType !== 1) continue
+      const inline = node as Element
+      if (inline.namespaceURI === DRAW || inline.namespaceURI === OFFICE || (inline.namespaceURI === TEXT && inline.localName === "note")) continue
+      stack.push(inline)
+    }
+  }
+  return false
+}
+
 /**
  * 본문 draw:object 가 가리키는 개체(Object N/content.xml)를 경로마다 한 번 읽어 차트와 수식으로 나눈다.
  * 수식(MathML math 뿌리)은 늘 읽고, 차트(office:chart)는 withCharts(charts 옵션)일 때만 담는다. 그 밖 개체는 담지 않는다
@@ -756,6 +774,8 @@ class OdtReader {
     // 메모 자리는 이스케이프·링크 표기 전 글로 센다(HWPX 메모의 붙은 글·문단과 같은 꼴). parts 는 "\$"·"[글](주소)" 가 섞여 자리가 어긋났다
     let plain = ""
     let pendingSpace = false
+    /** 그림·개체 프레임 밖 글이 있는가(display 수식 판정, 처음 물을 때 센다) */
+    let looseText: boolean | undefined
     let headingLevel = element.localName === "h"
       ? Math.min(6, Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1))
       : undefined
@@ -857,10 +877,12 @@ class OdtReader {
           // 수식 개체는 문단 글 안 수식 스팬으로(DOCX 수식과 같다: 인라인 $…$, display 는 $$…$$)
           const formula = this.frameFormula(inline)
           if (formula) {
+            // display="block" 은 문단에 다른 글이 없을 때만 $$…$$: LibreOffice 는 글 모드가 아닌 수식에 늘 단다(글 사이 수식도).
             // display 수식은 앞뒤 글과 띄운다(문단 끝에서는 띄우지 않는다)
-            if (formula.display) pendingSpace = true
-            add(mathSpan(formula.latex, formula.display), formula.latex)
-            if (formula.display) pendingSpace = true
+            const display = formula.display && !(looseText ??= hasLooseText(element))
+            if (display) pendingSpace = true
+            add(mathSpan(formula.latex, display), formula.latex)
+            if (display) pendingSpace = true
             continue
           }
           const drawing = this.drawingBlocks(inline, level + 1, copies)

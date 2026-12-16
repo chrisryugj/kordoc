@@ -88,6 +88,22 @@ describe("ODT 수식 개체", () => {
     assert.equal(parsed.warnings?.filter(w => w.code === "PARTIAL_PARSE" && w.message.includes("Formula-0")).length, 1)
   })
 
+  it("display=\"block\" 이어도 앞뒤에 글이 있으면 인라인 $…$ 로 낸다 (LibreOffice 는 글 모드가 아닌 수식에 늘 display=\"block\" 을 단다)", async () => {
+    const lo = (n: number) => `<d:frame><d:object l:href="./Object ${n}"/><d:image l:href="./ObjectReplacements/Object ${n}"/></d:frame>`
+    const file = await archive(`<t:p>넓이는 ${lo(1)} 이고 ${lo(2)}<t:span>다.</t:span></t:p><t:p> ${lo(3)} </t:p>`, {
+      "Object 1/content.xml": math(`<semantics><mrow><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">%pi r^2</annotation></semantics>`, "block"),
+      "Object 2/content.xml": math(`<mi>x</mi>`, "block"),
+      "Object 3/content.xml": math(`<mfrac><mi>a</mi><mi>b</mi></mfrac>`, "block"),
+    })
+    const parsed = await ok(file)
+    assert.deepEqual(parsed.blocks.map(b => b.text), ["넓이는 $πr^2$ 이고 $x$다.", "$$\\frac{a}{b}$$"])
+  })
+
+  it("mo 로 쓴 lim·max 같은 함수 이름도 명령으로 낸다 (MathML 연산자 사전의 접두 연산자)", () => {
+    assert.equal(latex(`<munder><mo>lim</mo><mrow><mi>n</mi><mo>→</mo><mi>∞</mi></mrow></munder><msub><mi>a</mi><mi>n</mi></msub>`), "\\lim_{n→∞}a_n")
+    assert.equal(latex(`<munder><mo movablelimits="true">max</mo><mi>i</mi></munder><msub><mi>x</mi><mi>i</mi></msub>`), "\\max_ix_i")
+  })
+
   it("charts 를 켜도 수식 개체는 수식이다", async () => {
     const parsed = await ok(await archive(`<t:p>${frame(0)}</t:p>`, { "Formula-0/content.xml": math(`<mn>1</mn>`) }), { charts: true })
     assert.equal(parsed.blocks[0].text, "$1$")

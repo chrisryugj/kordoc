@@ -42,11 +42,13 @@ function grp(s: string): string {
 /** 토큰 글. 보이지 않는 연산자(함수 적용 U+2061·곱 U+2062·구분 U+2063·더하기 U+2064)는 그리지 않는 글자라 뺀다 */
 const text = (el: Element): string => (el.textContent ?? "").replace(/[\u2061-\u2064]/g, "").replace(/\s+/g, " ").trim()
 
-/** mo 하나의 글(큰 연산자는 \sum 등). 큰 연산자인지도 돌려준다: 아래·위 첨자가 limits 자리가 된다 */
+/** mo 하나의 글(큰 연산자는 \sum 등, lim·max 같은 함수 이름은 \lim: MathML 연산자 사전이 접두 연산자 mo 로 둔다).
+ *  큰 연산자인지도 돌려준다: 아래·위 첨자가 limits 자리가 된다 */
 function operator(el: Element): { latex: string; nary: boolean } {
   const t = text(el)
   const nary = NARY_MAP[t]
-  return nary ? { latex: nary, nary: true } : { latex: literal(t), nary: false }
+  if (nary) return { latex: nary, nary: true }
+  return { latex: FUNC_NAMES.has(t) ? "\\" + t : literal(t), nary: false }
 }
 
 const local = (el: Element): string => el.localName
