@@ -101,13 +101,18 @@ function parseLevel(lvl: Element, list: string): NumberingInfo {
   const lvlRestartEls = getChildElements(lvl, "lvlRestart")
   const pStyleEls = getChildElements(lvl, "pStyle")
   const lglEls = getChildElements(lvl, "isLgl")
+  // w:lvlRestart: 0 은 다시 세지 않음, N 은 N 번째 수준이나 그보다 높은 수준이 나올 때만 다시 셈(MS-OI29500 17.9.10).
+  // 수준 0 은 더 높은 수준이 없어 값이 뜻이 없고, 자기 수준 이상을 가리키는 값은 무시한다(기본값)
+  const restartVal = lvlRestartEls.length > 0 ? (getAttr(lvlRestartEls[0], "val")?.trim() ?? "") : ""
+  const restartAt = /^[+-]?\d+$/.test(restartVal) && ilvl > 0 ? Number(restartVal) : undefined
   return {
     pStyle: pStyleEls.length > 0 ? (getAttr(pStyleEls[0], "val") ?? undefined) : undefined,
     numFmt, level: ilvl,
     lvlText: lvlTextEls.length > 0 ? (getAttr(lvlTextEls[0], "val") ?? "") : `%${ilvl + 1}.`,
     // w:start — 없으면 0 (ECMA-376 17.9.25, kats "0.1 소개")
     start: startEls.length > 0 ? parseInt(getAttr(startEls[0], "val") ?? "0", 10) || 0 : 0,
-    continueAcrossHigherLevels: lvlRestartEls.length > 0 && /^[+-]?0+$/.test(getAttr(lvlRestartEls[0], "val")?.trim() ?? ""),
+    continueAcrossHigherLevels: restartAt === 0,
+    restartAfter: restartAt !== undefined && restartAt >= 1 && restartAt < ilvl ? restartAt : undefined,
     legal: lglEls.length > 0 && !/^(?:0|false|off)$/i.test(getAttr(lglEls[0], "val") ?? ""),
     list,
   }
@@ -160,9 +165,10 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
         for (const ov of getChildElements(el, "lvlOverride")) {
           const ilvl = parseInt(getAttr(ov, "ilvl") ?? "0", 10)
           const so = getChildElements(ov, "startOverride")
-          // w:lvlOverride 안 w:lvl: 이 목록에서만 수준 모양을 바꾼다 (17.9.8). 번호는 바탕 목록을 잇는다
+          // w:lvlOverride 안 w:lvl: 이 목록에서만 수준 모양을 바꾼다 (17.9.8). 번호는 바탕 목록을 잇는다.
+          // 그 안 w:lvlRestart 는 Word 가 읽지 않는다(MS-OI29500 17.9.10): 기본값대로 상위 수준이 나오면 다시 센다
           const own = getChildElements(ov, "lvl")[0]
-          if (own) levels.set(ilvl, { ...parseLevel(own, ref), level: ilvl, list: levels.get(ilvl)?.list ?? ref })
+          if (own) levels.set(ilvl, { ...parseLevel(own, ref), level: ilvl, list: levels.get(ilvl)?.list ?? ref, continueAcrossHigherLevels: false, restartAfter: undefined })
           const base = levels.get(ilvl)
           if (so.length > 0 && base) levels.set(ilvl, { ...base, start: parseInt(getAttr(so[0], "val") ?? "0", 10) || 0, restart: true })
         }

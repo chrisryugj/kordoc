@@ -19,6 +19,8 @@ export interface LevelDef {
   restart?: boolean
   /** w:lvlRestart 값이 0 인 수준은 상위 수준이 나와도 번호를 잇는다 */
   continueAcrossHigherLevels?: boolean
+  /** w:lvlRestart 값 N(1 부터): 수준 0~N-1 이 나올 때만 다시 센다. 없으면 바로 위 수준부터(기본값) */
+  restartAfter?: number
   /** w:isLgl: 이 수준의 라벨은 상위 번호까지 모두 아라비아 숫자("I. 총칙" 아래 "1.1 목적", ECMA-376 17.9.4) */
   legal?: boolean
 }
@@ -146,7 +148,8 @@ export class ListCounter {
     }
     c[ilvl] = (c[ilvl] ?? (lv?.start ?? 1) - 1) + 1
     for (let k = ilvl + 1; k < c.length; k++) {
-      if (!levels.get(k)?.continueAcrossHigherLevels) c[k] = undefined
+      const l = levels.get(k)
+      if (!l?.continueAcrossHigherLevels && ilvl < (l?.restartAfter ?? k)) c[k] = undefined
     }
     this.counts.set(key, c)
     if (!lv || lv.numFmt === "none") return ""
