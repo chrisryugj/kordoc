@@ -60,6 +60,7 @@ export function parseSectionXml(xml: string, styleMap?: HwpxStyleMap, warnings?:
   if (!detect.usable) ps.allUsable = false
   ctx.paraPage = detect.paraPage
   ctx.rowPages = detect.rowPages
+  ctx.rowEnds = detect.rowEnds
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1

@@ -12,7 +12,7 @@
 
 import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { solveRowHeights } from "./render/layout.js"
-import { CELL_PAGES } from "./table/layout-frames.js"
+import { CELL_END_PAGES, CELL_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 
@@ -91,6 +91,8 @@ export interface FlowTable {
 export interface TableFlow {
   /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
   rowPage: number[]
+  /** 행마다 칸 글이 끝나는 쪽의 차이. 칸 나눔(CELL)으로 줄이 다음 쪽으로 넘어간 행만 rowPage 보다 크다(빈 행 높이만 넘어간 행은 같다) */
+  rowEnd: number[]
   /** 표가 끝나는 쪽 − 시작 쪽 */
   pages: number
   /** 끝 쪽의 표 바닥(본문 로컬) */
@@ -170,7 +172,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const byRow: number[][] = Array.from({ length: n }, () => [])
   t.cells.forEach((c, k) => { if (c.row >= 0 && c.row < n) byRow[c.row].push(k) })
 
-  const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), pages: 0, end: top + total, synthetic })
+  const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), rowEnd: new Array<number>(n).fill(0), pages: 0, end: top + total, synthetic })
   if (top + total <= body) return plain()
   // 아래 여백 안에서 끝나는 표는 가르지 않는다. 저장 표 높이가 안쪽 행 경계(한컴이 가른 첫 쪽 몫)면 넘침 여유가 없다
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
@@ -190,7 +192,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return Math.min(end, n)
   }
 
-  const rowPage: number[] = []
+  const rowPage: number[] = [], rowEnd: number[] = []
   let page = 0, y = top, first = top < 2000
   const next = (): void => { page++; y = contTop; first = true }
   for (let r = 0; r < n; r++) {
@@ -198,7 +200,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     if (r === cutRow && page === 0 && !first) next()
     const rowCells = byRow[r].filter(k => t.cells[k].rowSpan === 1)
     if (t.cellSplit && r >= hdr && rowCells.length > 0 && y + h + outB > body) {
-      let startPage = -1
+      let startPage = -1, textEnd = -1
       const from = new Map<number, number>()
       while (y + h + outB > body && body > rowY[hdr]) {
         const avail = body - y - outB
@@ -224,6 +226,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           if (noCache && !first && h <= body - contTop) { next(); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
+            if (textEnd < 0) textEnd = page
             next()
             h -= avail
             continue
@@ -239,6 +242,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         h = rem
       }
       rowPage.push(startPage < 0 ? page : startPage)
+      rowEnd.push(textEnd < 0 ? page : textEnd)
     } else {
       if (!first && r >= hdr && y + h + (t.cellSplit ? 0 : outB + (page > 0 ? 100 : 20)) > body) next()
       else if (!first && !t.cellSplit && r >= hdr) {
@@ -246,11 +250,12 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         if (end > r + 1 && y + rowY[end] - rowY[r] + outB > body && rowY[end] - rowY[r] <= body - contTop) next()
       }
       rowPage.push(page)
+      rowEnd.push(page)
     }
     y += h
     first = false
   }
-  return { rowPage, pages: page, end: y + outB, synthetic }
+  return { rowPage, rowEnd, pages: page, end: y + outB, synthetic }
 }
 
 /**
@@ -261,6 +266,15 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
 export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }): number {
   if (segV - (t.outTop + t.declared + t.outBottom) >= -100) return segV - t.declared - t.outBottom
   return (hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset
+}
+
+/**
+ * 행 높이로 흘리지 못한 표(행 높이 근거가 없거나 한 쪽보다 높은 행)가 쪽을 넘었을 수 있나 (#373). top = 표 위(본문 로컬).
+ * 한컴은 쪽을 넘은 표의 저장 높이(sz)에 첫 쪽 몫을 적으니, 저장 높이를 모르거나 표 위에서 그만큼 내려간 자리가 본문 바닥 근처(1000 안)면
+ * 행 쪽을 모른다. 본문 중간에서 끝나는 표는 한 쪽 안이다
+ */
+export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
+  return !(t.declared > 0) || top + t.declared + t.outBottom >= body - 1000
 }
 
 /**
@@ -287,12 +301,17 @@ export function placeTable(t: FlowTable & { vertOffset: number }, o: {
 
 /**
  * IR 표 칸에 행 쪽 표시(CELL_PAGES)를 단다. 쪽별 사영(splitPageTables)이 쪽이 바뀌는 행에서 표를 가른다. 여러 행 칸은 시작 행 쪽.
- * 행 수가 원본 행 수와 다르면(격자가 줄거나 늘면) 자리를 모르니 달지 않는다
+ * 행 수가 원본 행 수와 다르면(격자가 줄거나 늘면) 자리를 모르니 달지 않고 칸에 짐작 표시만 둔다(행별 쪽 범위의 근거, #373).
+ * 프리패스가 여러 쪽에 걸친다고 셌지만 행 쪽을 모르는 표는 빈 목록으로 온다. rowEnds: 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행의 끝 쪽
  */
-export function markRowPages(table: IRTable, rowPages: number[]): void {
-  if (table.rows !== rowPages.length) return
+export function markRowPages(table: IRTable, rowPages: number[], rowEnds?: number[]): void {
+  if (table.rows !== rowPages.length) {
+    for (const row of table.cells) for (const cell of row ?? []) if (cell) PAGE_GUESSES.add(cell)
+    return
+  }
   for (let r = 0; r < table.rows; r++) for (const cell of table.cells[r] ?? []) {
     if (cell && !CELL_PAGES.has(cell)) CELL_PAGES.set(cell, rowPages[r])
+    if (cell && rowEnds && rowEnds[r] > rowPages[r]) CELL_END_PAGES.set(cell, rowEnds[r])
   }
 }
 
@@ -354,8 +373,12 @@ export function splitRowPagedTables(blocks: IRBlock[]): IRBlock[] {
     const hdr = repeatHeaderRows(b.table)
     if (!hdr) return parts
     const head = b.table.cells.slice(0, hdr)
-    return parts.map((p, k) => !k || !p.table || repeatHeaderRows(p.table) ? p
-      : { ...p, table: { ...p.table, rows: p.table.rows + hdr, cells: head.concat(p.table.cells) } })
+    return parts.map((p, k) => {
+      if (!k || !p.table || repeatHeaderRows(p.table)) return p
+      const table: IRTable = { ...p.table, rows: p.table.rows + hdr, cells: head.concat(p.table.cells) }
+      HEADER_COPIES.set(table, hdr)
+      return { ...p, table }
+    })
   })
 }
 

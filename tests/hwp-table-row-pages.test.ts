@@ -13,7 +13,8 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, hwpxToHwp } from "../src/index.js"
 import { bandBreaks, flowTableRows, markRepeatHeader, markRowPages, splitRowPagedTables, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
-import type { IRCell, IRTable } from "../src/types.js"
+import type { IRCell, IRTable, RowPageRange } from "../src/types.js"
+import { tableRowRanges } from "../src/pdf/table-pages.js"
 import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
 import { CELL_PAGES } from "../src/table/layout-frames.js"
@@ -315,6 +316,11 @@ describe("flowTableRows", () => {
     assert.equal(flow?.pages, 1)
     // 둘째 행은 첫 쪽에서 시작해(줄 둘) 다음 쪽으로 이어진다
     assert.deepEqual(flow?.rowPage, [0, 0])
+    // 칸 글이 끝나는 쪽 (#373)
+    assert.deepEqual(flow?.rowEnd, [0, 1])
+    // 칸 글은 다 들고 행 높이만 다음 쪽으로 넘친 행은 글이 끝난 쪽이 끝이다
+    const roomy = flowTableRows(ftable([fcell(0, 6000), fcell(1, 6000, { lines: [0] })], { cellSplit: true }), 0, 10000, 0)
+    assert.deepEqual([roomy?.rowPage, roomy?.rowEnd], [[0, 0], [0, 0]])
   })
 
   it("행 높이 근거가 없거나 한 쪽보다 높은 행이면 흘리지 않고, sz 가 안쪽 행 경계면 거기서 가른다", () => {
@@ -440,5 +446,110 @@ describe("칸 안 쪽 나눔과 조판 캐시 판정", () => {
     const r = await parse(await pack(p("머리", 0, { lead }) + p("", 1600, { lead: tbl })))
     assert.ok(r.success)
     if (r.success) assert.ok((r.metadata?.pageCount ?? 0) >= 3)
+  })
+})
+
+describe("HWP·HWPX 표 행별 쪽 범위 (rowPages, #373)", () => {
+  const span = (x: RowPageRange): string => `${x.start}-${x.end}:${x.source}`
+  const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
+  const ranges = async (buf: Buffer): Promise<string[][]> => {
+    const r = await parse(buf, { rowPages: true })
+    assert.ok(r.success)
+    return r.success ? r.blocks.filter(b => b.table).map(b => b.table!.rowPages!.map(span)) : []
+  }
+
+  it("공고문: 행 23·102·201 은 11·14·19쪽(layout), 머리 행은 10쪽 한 번. 끄면 출력이 같고 켜도 마크다운·쪽별 마크다운은 그대로", async () => {
+    for (const [fmt, buf] of await formats(noticeXml())) {
+      const on = await parse(buf, { rowPages: true }), off = await parse(buf), no = await parse(buf, { rowPages: false })
+      assert.ok(on.success && off.success && no.success, fmt)
+      if (!on.success || !off.success || !no.success) continue
+      const t = on.blocks.find(b => b.table)!.table!
+      assert.equal(t.rowPages!.length, 204, fmt)
+      const at = (id: string) => t.cells.findIndex(row => row.at(-1)!.text === id)
+      assert.deepEqual(["광역비교-021", "광역비교-100", "광역장비-26"].map(id => [at(id), span(t.rowPages![at(id)])]),
+        [[23, "11-11:layout"], [102, "14-14:layout"], [201, "19-19:layout"]], fmt)
+      assert.equal(span(t.rowPages![0]), "10-10:layout", fmt)
+      assert.equal(on.blocks.find(b => b.table)!.pageNumber, 10, fmt)
+      assert.equal(on.markdown, off.markdown, fmt)
+      assert.deepEqual(on.pages, off.pages, fmt)
+      assert.ok(off.blocks.every(b => !b.table || !("rowPages" in b.table)), fmt)
+      assert.equal(JSON.stringify(no), JSON.stringify(off), fmt)
+    }
+  })
+
+  it("공고문 pages 필터: 그 쪽 조각 표 앞에 되풀이한 머리 행은 그 쪽(layout)", async () => {
+    for (const [fmt, buf] of await formats(noticeXml())) {
+      const r = await parse(buf, { rowPages: true, pages: "14" })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      const t = r.blocks.find(b => b.table)!.table!
+      assert.equal(t.cells[0].at(-1)!.text, "행 식별자", fmt)
+      assert.deepEqual([...new Set(t.rowPages!.map(span))], ["14-14:layout"], fmt)
+    }
+  })
+
+  it("8행 표(칸 나눔): item3 1쪽, item4·item7 2쪽", async () => {
+    for (const [fmt, buf] of await formats(eightRowsXml())) {
+      const [rp] = await ranges(buf)
+      assert.deepEqual([rp[4], rp[5], rp[8]], ["1-1:layout", "2-2:layout", "2-2:layout"], fmt)
+    }
+  })
+
+  it("한 쪽에 드는 표는 그 쪽(layout)", async () => {
+    const c = (text: string): Cell => ({ text, height: 2000, width: 20000, margin: [141, 141], lines: true })
+    const small = p("머리", 0, { lead }) +
+      p("", 1600, { lead: table([[c("a"), c("b")], [c("c"), c("d")]], { pageBreak: "CELL", repeatHeader: false, height: 4000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" }) })
+    for (const [fmt, buf] of await formats(small)) assert.deepEqual(await ranges(buf), [["1-1:layout", "1-1:layout"]], fmt)
+  })
+
+  it("용지보다 높은데 행 쪽을 세지 못한 표(PAGE_BOUNDARY_APPROXIMATE)는 inferred", async () => {
+    const c: Cell = { text: "칸", height: 0, width: 40000, margin: [141, 141], lines: false }
+    const tall = table([[c], [{ ...c, text: "둘째" }]], { pageBreak: "CELL", repeatHeader: false, height: 108000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    const buf = await pack(p("머리", 0, { lead }) + p("", 1600, { lead: tall }) + p("뒤", 3200))
+    assert.deepEqual(await ranges(buf), [["1-1:inferred", "1-1:inferred"]])
+  })
+
+  it("행 높이로 흘리지 못한 표: 본문 중간에서 끝나면 그 쪽(layout), 저장 높이가 본문 바닥까지 닿으면 inferred", async () => {
+    const c: Cell = { text: "칸", height: 0, width: 40000, margin: [141, 141], lines: false }
+    const tbl = (height: number) => table([[c], [{ ...c, text: "둘째" }]], { pageBreak: "CELL", repeatHeader: false, height, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    for (const [height, want] of [[4000, "layout"], [64000, "inferred"]] as const) {
+      for (const [fmt, buf] of await formats(p("머리", 0, { lead }) + p("", 1600, { lead: tbl(height) }) + p("뒤", 3200))) {
+        const r = await parse(buf, { rowPages: true })
+        assert.ok(r.success, fmt)
+        if (!r.success) continue
+        assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"), `${fmt} ${height}`)
+        assert.deepEqual(r.blocks.find(b => b.table)!.table!.rowPages!.map(span), [`1-1:${want}`, `1-1:${want}`], `${fmt} ${height}`)
+      }
+    }
+  })
+
+  it("칸 안에서 쪽을 넘었다고 셌지만 행 쪽을 모르는 표는 inferred", async () => {
+    const split = table([[{ text: "칸", height: 1000, width: 40000, margin: [141, 141], lines: true }]], { pageBreak: "CELL", repeatHeader: false, height: 60000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+      .replace(/(<hp:subList[^>]*>)<hp:p /, `$1<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t></hp:run><hp:linesegarray>${seg(50000)}</hp:linesegarray></hp:p><hp:p `)
+    const buf = await pack(p("머리", 0, { lead }) + p("", 1600, { lead: split }))
+    const r = await parse(buf, { rowPages: true })
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageCount, 2)
+    assert.deepEqual(await ranges(buf), [["1-1:inferred"]])
+  })
+
+  it("칸 나눔(CELL)으로 칸 줄이 다음 쪽까지 이어진 행은 1-2쪽 (파싱 끝까지)", async () => {
+    const c = (text: string, height: number): Cell => ({ text, height, width: 40000, margin: [141, 141], lines: true })
+    const lines = Array.from({ length: 19 }, (_, k) => p(`줄${k + 1}`, (k + 1) * 1600)).join("")
+    const tbl = table([[c("머리 칸", 50000)], [c("줄0", 1000)]], { pageBreak: "CELL", repeatHeader: false, height: 60000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+      .replace(`<hp:t>줄0</hp:t></hp:run><hp:linesegarray>${seg(0)}</hp:linesegarray></hp:p>`, `<hp:t>줄0</hp:t></hp:run><hp:linesegarray>${seg(0)}</hp:linesegarray></hp:p>${lines}`)
+    for (const [fmt, buf] of await formats(p("머리", 0, { lead }) + p("", 1600, { lead: tbl }) + p("뒤", 0, { pageBreak: true }))) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageMode, "layout", fmt)
+      assert.deepEqual(r.blocks.find(b => b.table)!.table!.rowPages!.map(span), ["1-1:layout", "1-2:layout"], fmt)
+    }
+  })
+
+  it("칸 나눔으로 칸 글이 다음 쪽까지 이어진 행은 start < end", () => {
+    const t: IRTable = { rows: 2, cols: 1, cells: [[{ text: "머리", colSpan: 1, rowSpan: 1 }], [{ text: "긴 칸 글", colSpan: 1, rowSpan: 1 }]], hasHeader: true }
+    markRowPages(t, [3, 3], [3, 4])
+    assert.deepEqual(tableRowRanges(t, 3, "layout")!.map(span), ["3-3:layout", "3-4:layout"])
   })
 })

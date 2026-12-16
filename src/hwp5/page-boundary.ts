@@ -15,7 +15,7 @@
 
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE } from "./record.js"
-import { bandBreaks, exceedsPaper, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
+import { bandBreaks, exceedsPaper, flowTop, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
@@ -40,6 +40,8 @@ export interface Hwp5SectionPageDetect {
   uncertainFrom?: number
   /** 행 사이에서 쪽을 넘는 표(CTRL_HEADER 레코드 자리) → 행마다 구역 내 0-based 쪽 (#369) */
   rowPages: Map<number, number[]>
+  /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
+  rowEnds: Map<number, number[]>
 }
 
 /** 표 컨트롤 범위의 내부 페이지 나눔 수: 칸마다 직접 문단 흐름 리셋을 세어 행 묶음별로 합산(bandBreaks) */
@@ -84,7 +86,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
   const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
   const slack = pd(20) + pd(28)
   const bodyW = (landscape ? Math.max(pd(0), pd(4)) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
-  const rowPages = new Map<number, number[]>()
+  const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>()
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   let pending: { end: number; y: number; synthetic: boolean } | undefined
   /** 뒤 글을 밀지 않는 표가 끝나는 쪽. 쪽 수만 늘린다 */
@@ -187,7 +189,12 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
       const flow = placed?.flow
       if (breaks || (ft && flow)) {
         const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0)
-        if (flow && flow.pages > 0 && flow.pages >= breaks) rowPages.set(k, flow.rowPage.map(d => base + d))
+        if (flow && flow.pages > 0 && flow.pages >= breaks) {
+          rowPages.set(k, flow.rowPage.map(d => base + d))
+          if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(k, flow.rowEnd.map(d => base + d))
+        }
+        // 여러 쪽에 걸치는데 행 쪽을 모르는 표: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
+        else if (span > 0) rowPages.set(k, [])
         // 이 문단에서 이미 더한 쪽(앞 표) 뒤로 늘어난 만큼만
         const pages = base + span - startPage - intraAdd
         if (pages > 0) {
@@ -200,6 +207,9 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
         }
         continue
       }
+      // 행 높이로 흘리지 못한 나눔 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
+      if (ft && splittable && (r.data.length < 8 || (r.data.readUInt32LE(4) & 1) === 0)
+        && mayCrossPage(ft, chain?.y !== undefined ? chain.y + ft.outTop : flowTop(firstV, paraTop, hasText, ft), body)) rowPages.set(k, [])
       // 행 높이 근거가 없는 표만: 용지보다 높으면 경고. 공통 개체 속성 bit 0 글자처럼 취급(쪽에서 안 가름)·bit 18~19 = 2 (절대 높이), 높이 offset 20
       if (splittable && paper && r.data.length >= 24
         && (r.data.readUInt32LE(4) & 1) === 0
@@ -224,6 +234,7 @@ export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDet
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     rowPages,
+    rowEnds,
     usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body),
   }
 }

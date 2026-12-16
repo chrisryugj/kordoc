@@ -30,6 +30,7 @@ import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
 import { splitRowPagedTables } from "./hwp-table-page.js"
+import { attachRowPages } from "./pdf/table-pages.js"
 
 // ─── 메인 API ────────────────────────────────────────
 
@@ -96,6 +97,11 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   }
   // opt-in 표 분류(#76) — 구조 파싱 뒤 메타만 붙인다. 기본(미지정/false)은 산출 불변
   if (result.success && opts?.classifyTables) classifyTableTree(result.blocks)
+  // opt-in 행별 쪽 범위(#373): 칸 쪽 표시가 있는 PDF 와 조판 쪽 HWP·HWPX 만. 기본은 산출 불변
+  if (result.success && opts?.rowPages) {
+    if (result.fileType === "pdf") attachRowPages(result.blocks, "measured")
+    else if ((result.fileType === "hwp" || result.fileType === "hwpx") && result.metadata?.pageMode === "layout") attachRowPages(result.blocks, "layout", result.warnings)
+  }
   // 페이지별 마크다운(#68)은 파서가 채운 pageNumber 의 사영이라 여기서 한 번에
   // 붙인다. 포맷별 파서를 직접 부르는 호출자는 `blocksToPages(result.blocks)` 로
   // 같은 값을 얻는다.

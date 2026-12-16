@@ -56,7 +56,7 @@ export function parseSection(
   warnings: ParseWarning[],
   sectionNum: number,
   doc?: Hwp5DocState,
-  pageMap?: { base: number; pageAtPara: number[]; rowPages?: Map<number, number[]> },
+  pageMap?: Hwp5Ctx["pageMap"],
   tableIds?: Map<number, string>,
 ): IRBlock[] {
   const ctx: Hwp5Ctx = {
@@ -682,7 +682,8 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
 function markTableRowPages(table: IRTable, ctrlIdx: number, ctx: Hwp5Ctx, tableAttr: Buffer): void {
   if (ctx.depth !== 0) return
   const rp = ctx.pageMap?.rowPages?.get(ctrlIdx)
-  if (rp) markRowPages(table, rp.map(p => ctx.pageMap!.base + p + 1))
+  const toPage = (p: number): number => ctx.pageMap!.base + p + 1
+  if (rp) markRowPages(table, rp.map(toPage), ctx.pageMap?.rowEnds?.get(ctrlIdx)?.map(toPage))
   if (tableAttr.length >= 4 && (tableAttr.readUInt32LE(0) & 0x04) !== 0) markRepeatHeader(table)
 }
 
