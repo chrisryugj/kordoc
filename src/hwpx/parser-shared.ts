@@ -120,6 +120,8 @@ export interface CellCtxEx extends CellContext {
   isHeader?: boolean
   /** 칸의 보이는 변 (borderFillIDRef → header borderFill) — IR 칸의 CELL_EDGES 로 옮긴다 (v4.17.0) */
   edges?: Edges
+  /** 칸 안에서 쪽을 넘는 칸의 직접 문단마다 글·쪽(1-based) — IR 칸의 CELL_PARA_PAGES 로 옮긴다 (#373) */
+  paraPages?: Array<{ text: string; page: number }>
   /**
    * cell.text 평탄화 조립용 임시 상태 (#52 후속) — 인라인 흐름(글자취급 표·같은 문단
    * 텍스트)이 "열려" 있어 다음 인라인 항목을 `\n`이 아니라 공백으로 이어야 하는지.
@@ -226,6 +228,8 @@ export interface WalkCtx {
   rowPages?: Map<Element, number[]>
   /** 섹션 프리패스 결과: 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 섹션 내 0-based 쪽 (#373) */
   rowEnds?: Map<Element, number[]>
+  /** 섹션 프리패스 결과: 칸 안에서 쪽을 넘는 칸(hp:tc) → 직접 문단마다 글·섹션 내 0-based 쪽 (#373) */
+  cellPages?: Map<Element, Array<{ text: string; page: number }>>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
 }

@@ -33,6 +33,7 @@ import {
 import { userCommentText } from "../hwpx/section-shape.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { markRepeatHeader, markRowPages } from "../hwp-table-page.js"
+import { CELL_PARA_PAGES } from "../table/layout-frames.js"
 import { scriptLookup, deletedLookup, emphasisLookup, emphasisSpans, resolveCharStyle } from "./body-style.js"
 
 // 나눈 모듈의 이름을 이 파일에서도 그대로 내보낸다(바깥 import 줄 유지)
@@ -614,7 +615,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   }
 
   // 셀: TABLE 레코드 이후의 LIST_HEADER
-  const cells: Hwp5Cell[] = []
+  const cells: Hwp5Cell[] = [], listAt: number[] = []
   let i = tableIdx + 1
   while (i < childEnd) {
     const rec = records[i]
@@ -628,6 +629,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
         j++
       }
       cells.push(parseCell(records, i, j, ctx))
+      listAt.push(i)
       i = j
       continue
     }
@@ -660,6 +662,12 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
     if (sourceId) table.sourceId = sourceId
     keepUnlessPageSpanning(table, cells)
     markTableRowPages(table, childStart - 1, ctx, records[tableIdx].data)
+    // 칸 문단이 여러 쪽에 놓인 칸: 문단마다 쪽 (틀 표 풀기가 칸 글을 문단으로 꺼낼 때, #373)
+    const pm = ctx.pageMap
+    if (pm?.cellPages?.size) cells.forEach((c, n) => {
+      const marks = pm.cellPages!.get(listAt[n]), target = marks && table.cells[c.rowAddr!]?.[c.colAddr!]
+      if (target) CELL_PARA_PAGES.set(target, marks!.map(m => ({ text: m.text, page: pm.base + m.page + 1 })))
+    })
     return table
   }
 
@@ -680,8 +688,9 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
 /** 행 사이에서 쪽을 넘는 본문 표면 칸에 행 쪽 표시 (#369). 프리패스는 본문(깊이 0) 표만 셌다.
  *  TABLE 속성 bit 2(머리 행 반복)가 서면 머리 칸을 기억해 쪽별 사영이 이어진 쪽 조각 앞에 다시 붙인다 */
 function markTableRowPages(table: IRTable, ctrlIdx: number, ctx: Hwp5Ctx, tableAttr: Buffer): void {
-  if (ctx.depth !== 0) return
   const rp = ctx.pageMap?.rowPages?.get(ctrlIdx)
+  // 칸 안 중첩 표는 프리패스가 행 쪽을 센 표(캐시가 담지 않은 중첩 표로 칸을 키운 표, #373)만
+  if (ctx.depth !== 0 && !rp) return
   const toPage = (p: number): number => ctx.pageMap!.base + p + 1
   if (rp) markRowPages(table, rp.map(toPage), ctx.pageMap?.rowEnds?.get(ctrlIdx)?.map(toPage))
   if (tableAttr.length >= 4 && (tableAttr.readUInt32LE(0) & 0x04) !== 0) markRepeatHeader(table)

@@ -227,20 +227,23 @@ describe("쪽별 마크다운은 행이 놓인 쪽을 따른다 (#373)", () => {
   })
 
   // 한컴 2024 인쇄본(rhwp 저장소 pdf/issue2439, 10쪽)은 의료기기코드 표 9개가 1~9쪽에 하나씩이다. 이 문서의 조판 캐시는 본문 표 높이를
-  // 담지 않아(표 바로 뒤 문단이 표 위쪽에 저장) 문단 쪽으로는 앞 표들이 1~2쪽에 몰린다: 1쪽부터 쪽 번호를 믿을 수 없다고 알린다
+  // 담지 않아(표 바로 뒤 문단이 표 위쪽에 저장) 프리패스가 표 행 높이로 다시 흘린다: 경고 없이 행별 쪽 범위와 쪽별 마크다운이 인쇄본 쪽
   const ISSUE2439 = fileURLToPath(new URL("../bench/corpus/rhwp/issue2439/issue2439_repeat_table_overlap.hwp", import.meta.url))
-  it("issue2439 반복 점검표: 조판 캐시 경고, 행별 쪽 범위는 inferred, 쪽별 마크다운과 같은 쪽", { skip: !existsSync(ISSUE2439) }, async () => {
+  it("issue2439 반복 점검표: 다시 흘린 쪽, 행별 쪽 범위는 layout, 쪽별 마크다운과 같은 쪽", { skip: !existsSync(ISSUE2439) }, async () => {
     const r = await parse(readFileSync(ISSUE2439), { rowPages: true })
     assert.ok(r.success)
     if (!r.success) return
-    assert.deepEqual(r.warnings?.filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page), [1])
+    assert.deepEqual(r.warnings?.filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page) ?? [], [])
+    const starts: number[] = []
     for (const b of r.blocks) {
       const code = b.table?.cells[0]?.[0]?.text === "의료기기코드" ? b.table.cells[0][1].text : undefined
       if (!code) continue
       const x = b.table!.rowPages![0]
-      assert.equal(x.source, "inferred", code)
+      assert.equal(x.source, "layout", code)
+      starts.push(x.start)
       assert.deepEqual(r.pages!.filter(p => p.markdown.includes(`| ${code} |`)).map(p => p.pageNumber), [x.start], code)
     }
+    assert.deepEqual(starts, [1, 2, 3, 4, 5, 6, 7, 8, 9])
   })
 })
 

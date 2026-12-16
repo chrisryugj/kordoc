@@ -1,0 +1,223 @@
+/**
+ * 쪽을 넘는 본문 표의 칸 줄과 행 높이 (#369, #373). 쪽 흐름(hwp-table-page.ts flowTableRows)이 쓰는 칸 줄 모형과 흘린 뒤 칸 문단·중첩 표 행의 쪽.
+ *  - 칸 줄: 칸 직접 문단의 줄. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇고, 합성 캐시면 글자 폭으로 줄 수를 다시 잰다
+ *  - 조판 캐시가 담지 않은 칸 안 중첩 표(위아래 배치)는 그 표의 행(틀 표면 그 안 줄까지)을 줄 상자로 넣고 뒤 줄을 그 아래로 민다
+ *  - 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버
+ */
+
+import { solveRowHeights } from "./render/layout.js"
+import { simulateWrap } from "./hwpx/text-metrics.js"
+
+/** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
+export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
+
+/** 칸 직접 문단: 글(합성 캐시를 다시 잴 때)과 줄, 문단에 붙은 위아래 배치 중첩 표(글자처럼 취급 아님, 문단 기준) */
+export interface FlowPara {
+  text: string; segs: FlowSeg[]; nest?: Array<FlowTable & { vertOffset: number }>
+  /** 글자처럼 놓은 중첩 표(줄이 품는다): 칸 문단 쪽을 그 표 행에도 단다 (linePageMarks) */
+  inline?: Array<{ key: unknown; rows: number }>
+}
+
+/** 칸 줄이 온 곳: 칸 직접 문단(para) 또는 그 문단에 붙은 중첩 표의 행(nest, 틀 표면 그 안 줄까지) */
+export interface LineSrc { para: number; nest?: { table: FlowTable; row: number; src?: LineSrc } }
+
+/** 칸 줄 [위, 아래, 온 곳] */
+export type FlowLine = [number, number, LineSrc]
+
+/** 칸 하나: 칸 주소·병합·저장 높이·글 폭(칸 너비 − 좌우 여백)·위아래 여백·머리 칸. key 는 호출부의 칸 식별(칸 문단 쪽을 돌려줄 때) */
+export interface FlowCellInput {
+  row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
+  paras: FlowPara[]
+  key?: unknown
+}
+
+export interface FlowTable {
+  /** 호출부의 표 식별 (중첩 표 행 쪽을 돌려줄 때) */
+  key?: unknown
+  rows: number
+  cells: FlowCellInput[]
+  /** 칸 나눔(CELL). 아니면 나눔(TABLE) */
+  cellSplit: boolean
+  repeatHeader: boolean
+  outTop: number
+  outBottom: number
+  /** 저장 표 높이(sz) */
+  declared: number
+}
+
+export interface TableFlow {
+  /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
+  rowPage: number[]
+  /** 행마다 칸 글이 끝나는 쪽의 차이. 칸 나눔(CELL)으로 줄이 다음 쪽으로 넘어간 행만 rowPage 보다 크다(빈 행 높이만 넘어간 행은 같다) */
+  rowEnd: number[]
+  /** 표가 끝나는 쪽 − 시작 쪽 */
+  pages: number
+  /** 첫 쪽의 표 위(본문 로컬) */
+  top: number
+  /** 끝 쪽의 표 바닥(본문 로컬) */
+  end: number
+  /** 칸 줄을 글자 폭으로 다시 잰 합성 캐시. 표 뒤 문단의 저장 좌표도 믿지 않는다 */
+  synthetic: boolean
+  /** 칸마다 줄과 줄이 놓인 쪽 차이 (칸 문단·중첩 표 행의 쪽, linePages) */
+  lines?: FlowLine[][]
+  linePages?: number[][]
+}
+
+/**
+ * 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다.
+ * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다
+ */
+export function cellLines(c: FlowCellInput, synthetic: boolean): { lines: FlowLine[]; grown: boolean } {
+  const out: FlowLine[] = []
+  if (synthetic) {
+    let y = 0
+    c.paras.forEach((p, i) => {
+      const s = p.segs[0]
+      if (!s) return
+      const n = p.text ? Math.max(1, simulateWrap(p.text, c.textWidth, c.textWidth, s.th || 1000, 100, "charAll").lines) : 1
+      for (let k = 0; k < n; k++) { out.push([y, y + s.vs, { para: i }]); y += s.vs + s.sp }
+    })
+    return { lines: out, grown: false }
+  }
+  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, rawEnd = 0, floor = Number.NEGATIVE_INFINITY, grown = false
+  c.paras.forEach((p, i) => {
+    let anchor: number | undefined
+    for (const s of p.segs) {
+      if (s.v < prevV) shift = prevEnd - s.v
+      // 앞 문단의 중첩 표 아래로 민다
+      if (s.v + shift < floor) shift = floor - s.v
+      const top = s.v + shift
+      anchor ??= top
+      out.push([top, top + s.vs, { para: i }])
+      prevV = s.v
+      prevEnd = top + s.vs + s.sp
+    }
+    const raw = p.segs[0]?.v
+    if (p.nest && anchor !== undefined && raw !== undefined) {
+      const next = c.paras[i + 1]?.segs[0]?.v
+      let y = anchor
+      for (const t of p.nest) {
+        const d = t.vertOffset + t.outTop + t.declared + t.outBottom
+        // 한컴 캐시는 앵커 줄을 표 아래에 두거나(문단 위에서 줄까지 표 높이) 다음 문단을 표 아래에 둔다(칸이 마지막 문단이면 칸 저장 높이가 표를 품는다)
+        const missed = raw - rawEnd < d - 100 && (next !== undefined ? next - raw < d - 100 : c.height < raw + d - 100)
+        const boxes = missed ? tableBoxes(t) : null
+        if (!boxes) continue
+        const t0 = (y === anchor ? anchor + t.vertOffset : y) + t.outTop
+        for (const [a, b, row, src] of boxes.lines) out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, src } }])
+        y = t0 + boxes.total + t.outBottom
+        floor = Math.max(floor, y)
+        grown = true
+      }
+    }
+    const last = p.segs[p.segs.length - 1]
+    if (last) rawEnd = last.v + last.vs + last.sp
+  })
+  if (grown) out.sort((a, b) => a[0] - b[0])
+  return { lines: out, grown }
+}
+
+/** 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368) */
+const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
+
+/** 행 r 의 한 행 칸 저장 높이들 */
+export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(c => c.row === r && c.rowSpan === 1).map(savedHeight)
+
+/** 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거) */
+export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
+  const extent = (k: number): number => {
+    const ls = lines[k], c = t.cells[k]
+    if (!ls.length && c.paras.some(p => p.text.trim())) return 0
+    return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
+  }
+  return solveRowHeights(t.cells.map((c, k) => ({
+    rowAddr: c.row, rowSpan: c.rowSpan,
+    height: c.rowSpan > 1 ? Math.max(savedHeight(c), extent(k)) : savedHeight(c),
+    contentH: extent(k),
+  })), t.rows)
+}
+
+/**
+ * 칸 안 중첩 표의 높이와 쪽을 가를 수 있는 줄 상자(표 위에서 센 [위, 아래]). 칸 하나뿐인 행은 그 칸 줄(틀 표 안의 표까지), 아니면 행째.
+ * 조판 캐시가 중첩 표 높이를 담지 않은 칸(#373, 칸 안 문단이 중첩 표 아래가 아니라 앵커 줄 바로 아래에 저장됨)의 행 높이를 잰다
+ */
+function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number, number, LineSrc | undefined]> } | null {
+  if (t.rows <= 0 || !t.cells.length) return null
+  const cl = t.cells.map(c => cellLines(c, false).lines)
+  const rowH = rowHeights(t, cl)
+  if (rowH.some(h => !(h >= 0))) return null
+  const lines: Array<[number, number, number, LineSrc | undefined]> = []
+  let y = 0
+  for (let r = 0; r < t.rows; r++) {
+    const ks = t.cells.flatMap((c, k) => c.row === r ? [k] : [])
+    const only = ks.length === 1 && t.cells[ks[0]].rowSpan === 1 && cl[ks[0]].length ? ks[0] : -1
+    if (only >= 0) for (const [a, b, src] of cl[only]) lines.push([y + t.cells[only].marginT + a, Math.min(y + rowH[r], y + t.cells[only].marginT + b), r, src])
+    else lines.push([y, y + rowH[r], r, undefined])
+    y += rowH[r]
+  }
+  return { total: y, lines }
+}
+
+/** 칸 문단·중첩 표 행 쪽(linePageMarks)을 프리패스 결과에 싣는다: 칸 key → 문단마다 글·쪽, 중첩 표 key → 행마다 쪽 (base = 표 시작 쪽) */
+export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, rowPages: Map<K, number[]>, cellPages: Map<K, Array<{ text: string; page: number }>>): void {
+  const marks = linePageMarks(t, flow)
+  for (const [c, pages] of marks.paras) {
+    if (c.key !== undefined) cellPages.set(c.key as K, c.paras.map((p, i) => ({ text: p.text, page: base + pages[i] })))
+    c.paras.forEach((p, i) => { for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i])) })
+  }
+  for (const [tb, rows] of marks.rows) if (tb.key !== undefined) rowPages.set(tb.key as K, rows.map(d => base + d))
+}
+
+/**
+ * 흘린 표의 칸 직접 문단마다 쪽 차이(첫 줄이 놓인 쪽, 줄 없는 문단은 앞 문단 쪽)와 칸 안 중첩 표의 행마다 쪽 차이 (#373). 중첩 표의 칸 하나뿐인
+ * 행(틀 표)은 그 칸 문단도. 캐시가 담지 않은 중첩 표로 키운 칸(틀 표 풀기가 칸 글·중첩 표를 꺼낸다)에서 꺼낸 문단·표 행이 놓인 쪽이다.
+ * 한 쪽에 다 든 칸은 내지 않는다
+ */
+export function linePageMarks(t: FlowTable, flow: TableFlow): { paras: Map<FlowCellInput, number[]>; rows: Map<FlowTable, number[]> } {
+  const paras = new Map<FlowCellInput, number[]>(), rows = new Map<FlowTable, number[]>()
+  if (!flow.lines || !flow.linePages) return { paras, rows }
+  const mark = (c: FlowCellInput, para: number, page: number): void => {
+    const list = paras.get(c) ?? new Array<number>(c.paras.length).fill(-1)
+    paras.set(c, list)
+    if (list[para] < 0 || page < list[para]) list[para] = page
+  }
+  const rowMark = (src: LineSrc | undefined, page: number): void => {
+    const n = src?.nest
+    if (!n) return
+    const list = rows.get(n.table) ?? new Array<number>(n.table.rows).fill(-1)
+    rows.set(n.table, list)
+    if (list[n.row] < 0 || page < list[n.row]) list[n.row] = page
+    const cell = n.src && n.table.cells.find(c => c.row === n.row)
+    if (cell) mark(cell, n.src!.para, page)
+    rowMark(n.src, page)
+  }
+  flow.lines.forEach((ls, k) => {
+    const pages = flow.linePages![k]
+    if (!ls.length || pages.every(p => p === pages[0])) return
+    ls.forEach(([, , src], i) => {
+      mark(t.cells[k], src.para, pages[i])
+      rowMark(src, pages[i])
+    })
+  })
+  // 줄 없는 문단·행은 앞 것(맨 앞이면 처음 안 쪽)
+  for (const list of [...paras.values(), ...rows.values()]) {
+    const known = list.find(p => p >= 0) ?? 0
+    for (let r = 0; r < list.length; r++) if (list[r] < 0) list[r] = r ? list[r - 1] : known
+  }
+  return { paras, rows }
+}
+
+/**
+ * 합성 캐시: 줄이 있는 칸 절반 이상에서 줄 폭이 칸 글 폭의 1.5배를 넘는다(한컴은 칸 폭 안에서 줄을 짠다). #369 합성 문서는 모든 칸이
+ * 칸 8390 에 줄 42520(본문 폭)이다. 한컴 저장본도 칸 몇 개는 넓은 줄을 적는다: 낡은 칸 너비(licbyl 별표: 칸 41954 에 줄 44504), 좁은 칸의
+ * 최소 줄 폭 1440(폭 755 칸), 몇 칸만 다른 폭으로 짠 저장본(rhwp 규제영향분석서: 칸 7929 에 줄 21940, 인쇄본은 저장 줄대로).
+ * 그런 표의 줄은 그대로 믿는다
+ */
+export function syntheticCache(t: FlowTable): boolean {
+  let withSegs = 0, wide = 0
+  for (const c of t.cells) {
+    if (!c.paras.some(p => p.segs.length)) continue
+    withSegs++
+    if (c.textWidth > 0 && c.paras.some(p => p.segs.some(s => s.hs > Math.max(c.textWidth, 1440) * 1.5))) wide++
+  }
+  return withSegs > 0 && wide * 2 >= withSegs
+}

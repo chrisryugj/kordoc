@@ -61,6 +61,7 @@ export function parseSectionXml(xml: string, styleMap?: HwpxStyleMap, warnings?:
   ctx.paraPage = detect.paraPage
   ctx.rowPages = detect.rowPages
   ctx.rowEnds = detect.rowEnds
+  ctx.cellPages = detect.cellPages
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
@@ -158,6 +159,7 @@ function walkSection(
           if (el.getAttribute("header") === "1" || el.getAttribute("header") === "true") tableCtx.cell.isHeader = true
           const edges = ctx.styleMap?.borderEdges.get(el.getAttribute("borderFillIDRef") ?? "")
           if (edges) tableCtx.cell.edges = edges
+          if (ctx.cellPages?.has(el)) tableCtx.cell.paraPages = ctx.cellPages.get(el)!.map(e => ({ text: e.text, page: ctx.pageBase! + e.page + 1 }))
           walkSection(el, blocks, tableCtx, tableStack, ctx, depth + 1)
           if (tableCtx.cell) {
             tableCtx.currentRow.push(tableCtx.cell)

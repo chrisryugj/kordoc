@@ -7,7 +7,8 @@
 import type { TableState, WalkCtx } from "./parser-shared.js"
 
 export function tablePageMeta(el: Element, tableCtx: TableState | null, ctx: WalkCtx): Pick<TableState, "rowPages" | "rowEnds" | "repeatHeader"> {
-  if (tableCtx) return {}
+  // 칸 안 중첩 표는 프리패스가 행 쪽을 센 표(캐시가 담지 않은 중첩 표로 칸을 키운 표, #373)만
+  if (tableCtx && !ctx.rowPages?.has(el)) return {}
   const rowPages = ctx.rowPages?.get(el), rowEnds = ctx.rowEnds?.get(el)
   const toPage = (p: number): number => ctx.pageBase! + p + 1
   return {
