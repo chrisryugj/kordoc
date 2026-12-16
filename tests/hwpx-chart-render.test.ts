@@ -174,6 +174,21 @@ test("a damaged native and OLE chart pair emits a skip warning", dependencies, a
   }
 })
 
+test("a chart with 10,001 cached values warns instead of drawing a truncated image", dependencies, async () => {
+  const zip = await JSZip.loadAsync(await markdownToHwpx(chartFence()))
+  const points = Array.from({ length: 10_001 }, (_, i) =>
+    `<c:pt idx="${i}"><c:v>${i === 10_000 ? 999 : 1}</c:v></c:pt>`).join("")
+  zip.file("Chart/chart1.xml", `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+    <c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/>
+    <c:val><c:numRef><c:f>Sheet1!$A$1:$A$10001</c:f><c:numCache><c:ptCount val="10001"/>${points}</c:numCache></c:numRef></c:val>
+    </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`)
+  const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { chartImages: true })
+  assert.ok(result.success)
+  assert.deepEqual(chartImages(result).map(image => image.filename), [])
+  assert.doesNotMatch(result.markdown, /image_chart_/)
+  assert.deepEqual(skipped(result).map(warning => warning.page), [1])
+})
+
 test("unrenderable numeric data is still available as a native chart table", dependencies, async () => {
   const src = await markdownToHwpx(chartFence())
   const zip = await JSZip.loadAsync(src)

@@ -411,7 +411,7 @@ export async function renderChartImages(
         const size = `${chart.width}x${chart.height}`
         if (!bySize.has(size)) bySize.set(size, await nativeChartImage(chart, rhwp, sharp))
         const data = bySize.get(size)
-        if (!data) warn("지원하지 않는 차트 형식의 그림을 생략했습니다", chart.pageNumber)
+        if (!data) warn("차트 형식을 지원하지 않거나 데이터가 처리 상한을 넘어 그림을 생략했습니다", chart.pageNumber)
         else {
           const asset = save(data, chart.pageNumber, chart.pageNumber)
           if (!asset) return result

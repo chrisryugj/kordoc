@@ -64,6 +64,25 @@ describe("차트 캐시 SVG", () => {
     assert.ok(chartDataSvg(xml, 1600, 900))
   })
 
+  it("희소 캐시의 마지막 인덱스와 선언한 점 수가 상한을 넘으면 그림을 생략한다", () => {
+    const sparse = (last: number, count: number) => chart("lineChart",
+      `<c:ser><c:val><c:numLit><c:ptCount val="${count}"/><c:pt idx="0"><c:v>1</c:v></c:pt>`
+      + `<c:pt idx="${last}"><c:v>999</c:v></c:pt></c:numLit></c:val></c:ser>`)
+    assert.ok(chartDataSvg(sparse(9999, 10000), 480, 270))
+    for (const xml of [sparse(10000, 2), sparse(1, 10001)]) {
+      assert.equal(chartDataSvg(xml, 480, 270), undefined)
+      assert.equal(parseChartXml(xml)?.series[0].values[0], "1")
+    }
+  })
+
+  it("다단 항목 캐시의 점 수가 상한을 넘으면 값이 적어도 그림을 생략한다", () => {
+    const labels = '<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="10001"/>'
+      + '<c:lvl><c:pt idx="0"><c:v>A</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>'
+    const xml = chart("barChart", `<c:ser>${labels}${numbers("val", ["1", "2"])}</c:ser>`)
+    assert.equal(chartDataSvg(xml, 480, 270), undefined)
+    assert.deepEqual(parseChartXml(xml)?.categories, ["A"])
+  })
+
   const variants = [
     ["doughnutChart", '<c:holeSize val="65"/>'],
     ["radarChart", '<c:radarStyle val="marker"/>'],

@@ -62,25 +62,36 @@ const textOf = (el: Element | null): string => (el?.textContent ?? "").replace(/
 const MAX_CHART_SERIES = MAX_COLS - 1
 
 /** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다 */
-export function chartCacheValues(ref: Element | null): string[] {
+export function chartCacheValues(ref: Element | null, overflow: "truncate" | "reject"): string[] | null {
   if (!ref) return []
   const direct = chartChild(ref, "v")
   if (direct) return [textOf(direct)]
   const descendant = (name: string) => ref.getElementsByTagNameNS(ref.namespaceURI, name)[0]
-  const levels = chartChildren(descendant("multiLvlStrCache") ?? ref, "lvl")
+  const multi = descendant("multiLvlStrCache")
+  const levels = chartChildren(multi ?? ref, "lvl")
   const groups = levels.length ? levels : [descendant("strCache") ?? descendant("numCache") ?? descendant("strLit") ?? descendant("numLit") ?? ref]
-  const count = groups.reduce((m, g) => Math.max(m, Number(chartChild(g, "ptCount")?.getAttribute("val") ?? 0)), 0)
-  const cols: string[][] = groups.map(g => {
+  const pointCount = (el: Element) => Number(chartChild(el, "ptCount")?.getAttribute("val") ?? 0)
+  if (overflow === "reject" && multi && pointCount(multi) > MAX_CHART_POINTS) return null
+  let count = 0
+  const cols: string[][] = []
+  for (const g of groups) {
+    const declared = pointCount(g)
+    if (overflow === "reject" && declared > MAX_CHART_POINTS) return null
+    count = Math.max(count, declared)
     const numeric = g.localName === "numCache" || g.localName === "numLit"
     const out: string[] = []
     for (const pt of chartChildren(g, "pt")) {
       const idx = Number(pt.getAttribute("idx") ?? out.length)
-      if (!Number.isInteger(idx) || idx < 0 || idx >= MAX_CHART_POINTS) continue
+      if (!Number.isInteger(idx) || idx < 0) continue
+      if (idx >= MAX_CHART_POINTS) {
+        if (overflow === "reject") return null
+        continue
+      }
       const value = textOf(chartChild(pt, "v"))
       out[idx] = numeric ? fmtNum(value) : value
     }
-    return out
-  })
+    cols.push(out)
+  }
   const n = Math.min(MAX_CHART_POINTS, cols.reduce((m, c) => Math.max(m, c.length), Number.isFinite(count) ? count : 0))
   // 다단 항목: 첫 lvl 이 가장 안쪽 단이다. 바깥 단 이름은 그 묶음의 첫 칸에만 있어 앞 값을 이어 쓴다
   const filled = cols.map(c => { let last = ""; return Array.from({ length: n }, (_, i) => (c[i] ? (last = c[i]) : levels.length ? last : "")) })
@@ -105,6 +116,7 @@ export function chartDataFromPart(
   const kinds: string[] = []
   let categories: string[] = []
   const series: CachedChartData["series"] = []
+  const overflow = "maxCells" in limits ? "reject" : "truncate"
   let firstName = "", cells = 0, seriesCut = 0
   for (const group of chartChildren(plot)) {
     const kind = group.localName
@@ -114,11 +126,12 @@ export function chartDataFromPart(
     for (const ser of chartChildren(group, "ser")) {
       if ("maxSeries" in limits && series.length >= limits.maxSeries) { seriesCut++; continue }
       const scatter = kind === "scatterChart" || kind === "bubbleChart"
-      const cat = chartCacheValues(chartChild(ser, scatter ? "xVal" : "cat"))
-      const values = chartCacheValues(chartChild(ser, scatter ? "yVal" : "val"))
-      if (cat.length > categories.length) categories = cat
+      const cat = chartCacheValues(chartChild(ser, scatter ? "xVal" : "cat"), overflow)
+      const values = chartCacheValues(chartChild(ser, scatter ? "yVal" : "val"), overflow)
       // c:tx 는 c:strRef(c:f 수식 + 캐시) 또는 c:v 다. textContent 로 읽으면 수식 「Sheet1!$B$1」까지 붙는다
-      const labels = chartCacheValues(chartChild(ser, "tx"))
+      const labels = chartCacheValues(chartChild(ser, "tx"), overflow)
+      if (!cat || !values || !labels) return null
+      if (cat.length > categories.length) categories = cat
       cells += Math.max(1, cat.length, values.length, labels.length)
       if ("maxCells" in limits && cells > limits.maxCells) return null
       const name = labels.filter(Boolean).join(" ")

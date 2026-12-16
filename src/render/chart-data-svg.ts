@@ -386,7 +386,8 @@ function drawCategoryChart(
       for (const layer of layers) {
         if (layer.categoryAxis !== axis) continue
         for (const { element } of layer.series) {
-          const labels = chartCacheValues(chartChild(element, "cat"))
+          const labels = chartCacheValues(chartChild(element, "cat"), "reject")
+          if (!labels) return undefined
           if (labels.length > source.length) source = labels
         }
       }
