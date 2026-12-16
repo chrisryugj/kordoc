@@ -61,7 +61,7 @@ function tableHeaderRows(table: Element, rows: number): number {
 // 중첩 표 안의 차트도 쪽 프리패스가 행을 나눈 바깥 표의 칸을 따른다.
 function tableChartLocator(ctx?: WalkCtx) {
   const cache = new Map<Element, Location[]>()
-  return (chart: Element): Location | undefined => {
+  return (chart: Element, paragraphPage: number): Location | undefined => {
     if (!ctx?.rowPages?.size) return
     let cell = chart.parentNode as Element | null
     for (let depth = 0; cell && depth < MAX_XML_DEPTH; depth++, cell = cell.parentNode as Element | null) {
@@ -70,8 +70,9 @@ function tableChartLocator(ctx?: WalkCtx) {
       if (!table || !ctx.rowPages.has(table)) continue
       let locations = cache.get(table)
       if (!locations) {
-        const { rowPages, repeatHeader } = tablePageMeta(table, null, ctx)
-        if (!rowPages?.length) return
+        const { rowPages: detected, repeatHeader } = tablePageMeta(table, null, ctx)
+        if (!detected?.length) return
+        const rowPages = detected.map(page => Math.max(paragraphPage, page))
         locations = rowPages.map(page => ({ page }))
         if (repeatHeader) {
           const count = tableHeaderRows(table, rowPages.length)
@@ -252,7 +253,7 @@ export class HwpxChartRenderSource {
           const ref = child.getAttribute("chartIDRef")?.trim() ?? ""
           const name = this.parts.path(ref)
           const part = embedded ?? this.parts.render.get(name)
-          const loc = tableLocation(child) ?? { page: chartPages?.get(child) ?? physicalPage, repeat }
+          const loc = tableLocation(child, physicalPage) ?? { page: chartPages?.get(child) ?? physicalPage, repeat }
           if (!part) {
             const reason = this.parts.present.has(name) ? "손상 또는 그릴 계열 없음" : "없음"
             candidates.push({ ...loc, kind: "missing", description: `원본 차트 그림 생략 — 차트 XML ${reason} (${name.slice(0, 200) || "참조 없음"})` })
