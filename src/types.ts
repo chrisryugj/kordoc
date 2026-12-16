@@ -246,6 +246,7 @@ export interface DocumentMetadata {
    * (조판 캐시 없는 생성 파일). HWP/HWPX/PDF·PPTX·DOCX에서만 설정된다.
    * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
    * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
+   * 조판 캐시가 본문 표 높이를 담지 않은 문서(글 미는 표 위쪽 절반에 다음 문단 첫 줄이 저장됨)도 같은 경고를 그 쪽부터 낸다(#373)
    */
   pageMode?: "layout" | "section"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */

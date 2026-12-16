@@ -29,6 +29,24 @@ export function tablePageWarning(page: number): ParseWarning {
   }
 }
 
+/** 조판 캐시가 본문 표 높이를 담지 않은 문서(표 바로 뒤 문단이 표 바닥보다 위에 저장됨): 그 쪽부터 쪽 번호를 믿을 수 없다 (#373) */
+export function tableCacheWarning(page: number): ParseWarning {
+  return {
+    code: "PAGE_BOUNDARY_APPROXIMATE",
+    page,
+    message: `${page}쪽의 본문 표 높이가 문서에 저장된 조판 정보에 반영되지 않았습니다. 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 실제와 다를 수 있습니다.`,
+  }
+}
+
+/**
+ * 한 쪽에 든 글 미는 표(위아래 배치)의 위쪽 절반에 다음 문단 첫 줄이 저장됐나 (#373). 글은 그 표와 같은 높이에 놓일 수 없으니 그 쪽
+ * 조판 캐시가 표 높이를 담지 않은 것이다(앵커 줄 바로 아래에 다음 문단). 표가 앵커 아래로 내려가 생긴 표 위 틈의 줄은 정상이고, 아래쪽
+ * 절반은 보지 않는다: 행 높이로 잰 표 바닥은 한컴이 줄인 행 높이보다 클 수 있다(저장 높이보다 짧게 그린 표 바로 뒤 문단)
+ */
+export function cacheMissesTable(fit: { page: number; top: number; bottom: number } | undefined, page: number, v: number): boolean {
+  return !!fit && fit.page === page && v >= fit.top + 100 && v < (fit.top + fit.bottom) / 2
+}
+
 /**
  * 칸 안 쪽 나눔(줄 vertpos 되돌림)으로 센 표 내부 쪽 나눔 수. 병합 없는 행은 행마다 칸 중 최댓값을 더한다(같은 행 칸들은 같은 쪽에서 갈린다).
  * 여러 행 칸으로 묶인 행들(묶음)은 같은 쪽들을 나란히 지나므로 묶음 안 한 행 칸의 행별 최댓값 합과 여러 행 칸의 되돌림 중 큰 값을 센다.
@@ -95,6 +113,8 @@ export interface TableFlow {
   rowEnd: number[]
   /** 표가 끝나는 쪽 − 시작 쪽 */
   pages: number
+  /** 첫 쪽의 표 위(본문 로컬) */
+  top: number
   /** 끝 쪽의 표 바닥(본문 로컬) */
   end: number
   /** 칸 줄을 글자 폭으로 다시 잰 합성 캐시. 표 뒤 문단의 저장 좌표도 믿지 않는다 */
@@ -172,7 +192,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const byRow: number[][] = Array.from({ length: n }, () => [])
   t.cells.forEach((c, k) => { if (c.row >= 0 && c.row < n) byRow[c.row].push(k) })
 
-  const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), rowEnd: new Array<number>(n).fill(0), pages: 0, end: top + total, synthetic })
+  const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), rowEnd: new Array<number>(n).fill(0), pages: 0, top, end: top + total, synthetic })
   if (top + total <= body) return plain()
   // 아래 여백 안에서 끝나는 표는 가르지 않는다. 저장 표 높이가 안쪽 행 경계(한컴이 가른 첫 쪽 몫)면 넘침 여유가 없다
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
@@ -255,7 +275,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     y += h
     first = false
   }
-  return { rowPage, rowEnd, pages: page, end: y + outB, synthetic }
+  return { rowPage, rowEnd, pages: page, top, end: y + outB, synthetic }
 }
 
 /**

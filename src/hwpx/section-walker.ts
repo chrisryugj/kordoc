@@ -64,6 +64,7 @@ export function parseSectionXml(xml: string, styleMap?: HwpxStyleMap, warnings?:
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
+  if (detect.cacheGapFrom != null) ps.cacheGapFrom ??= ps.base + detect.cacheGapFrom + 1
   ps.base += detect.pages
 
   // secPr outlineShapeIDRef — 개요 문단의 자동번호 정의 참조

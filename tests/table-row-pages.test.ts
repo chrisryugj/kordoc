@@ -6,6 +6,8 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { parse } from "../src/index.js"
 import { blocksToPages } from "../src/page-markdown.js"
 import { mergeCrossPageTables } from "../src/pdf/table-parts.js"
@@ -208,6 +210,37 @@ describe("근거 없는 행은 inferred (#373)", () => {
     const blocks = [tableBlock(grid(1, 1, [[0, 0, "가"]]), 2), tableBlock(grid(1, 1, [[0, 0, "나"]]), 5)]
     attachRowPages(blocks, "layout", [{ code: "PAGE_BOUNDARY_APPROXIMATE", page: 4, message: "" }])
     assert.deepEqual(blocks.map(b => b.table!.rowPages!.map(span)), [["2-2:layout"], ["5-5:inferred"]])
+  })
+})
+
+describe("쪽별 마크다운은 행이 놓인 쪽을 따른다 (#373)", () => {
+  it("모든 행이 블록 쪽이 아닌 한 쪽에 놓인 표는 그 쪽 항목에 (행별 쪽 범위와 같은 쪽)", () => {
+    // HWP·HWPX: 같은 문단의 앞 표가 쪽을 넘겨, 뒤 표는 문단 쪽(2쪽)이 아니라 3쪽에서 시작한다
+    const t = grid(2, 2, [[0, 0, "의료기기코드"], [0, 1, "18-0902"], [1, 0, "장비명"], [1, 1, "마취기"]])
+    for (const row of t.cells) for (const c of row) CELL_PAGES.set(c, 3)
+    const b = tableBlock(t, 2)
+    assert.deepEqual(splitPageTables([b]).map(x => x.pageNumber), [3])
+    assert.equal(blocksToPages(splitPageTables([b]))!.find(p => p.markdown.includes("18-0902"))!.pageNumber, 3)
+    assert.deepEqual(tableRowRanges(t, 2, "layout")!.map(span), ["3-3:layout", "3-3:layout"])
+    // 문서 블록은 그대로
+    assert.equal(b.pageNumber, 2)
+  })
+
+  // 한컴 2024 인쇄본(rhwp 저장소 pdf/issue2439, 10쪽)은 의료기기코드 표 9개가 1~9쪽에 하나씩이다. 이 문서의 조판 캐시는 본문 표 높이를
+  // 담지 않아(표 바로 뒤 문단이 표 위쪽에 저장) 문단 쪽으로는 앞 표들이 1~2쪽에 몰린다: 1쪽부터 쪽 번호를 믿을 수 없다고 알린다
+  const ISSUE2439 = fileURLToPath(new URL("../bench/corpus/rhwp/issue2439/issue2439_repeat_table_overlap.hwp", import.meta.url))
+  it("issue2439 반복 점검표: 조판 캐시 경고, 행별 쪽 범위는 inferred, 쪽별 마크다운과 같은 쪽", { skip: !existsSync(ISSUE2439) }, async () => {
+    const r = await parse(readFileSync(ISSUE2439), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.deepEqual(r.warnings?.filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page), [1])
+    for (const b of r.blocks) {
+      const code = b.table?.cells[0]?.[0]?.text === "의료기기코드" ? b.table.cells[0][1].text : undefined
+      if (!code) continue
+      const x = b.table!.rowPages![0]
+      assert.equal(x.source, "inferred", code)
+      assert.deepEqual(r.pages!.filter(p => p.markdown.includes(`| ${code} |`)).map(p => p.pageNumber), [x.start], code)
+    }
   })
 })
 

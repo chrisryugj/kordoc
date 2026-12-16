@@ -547,6 +547,24 @@ describe("HWP·HWPX 표 행별 쪽 범위 (rowPages, #373)", () => {
     }
   })
 
+  it("조판 캐시가 본문 표 높이를 담지 않으면(표 뒤 문단이 표 바닥보다 위에 저장) 그 쪽부터 PAGE_BOUNDARY_APPROXIMATE, 행은 inferred", async () => {
+    const c = (text: string): Cell => ({ text, height: 4400, width: 40000, margin: [141, 141], lines: true })
+    const tall = table(Array.from({ length: 10 }, (_, k) => [c(`행${k}`)]), { pageBreak: "CELL", repeatHeader: false, height: 44000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    const doc = (after: number) => p("머리", 0, { lead }) + p("", 1600, { lead: tall }) + p("뒤 문단", after)
+    for (const [after, warned] of [[3200, true], [46000, false]] as const) {
+      for (const [fmt, buf] of await formats(doc(after))) {
+        const r = await parse(buf, { rowPages: true })
+        assert.ok(r.success, fmt)
+        if (!r.success) continue
+        const w = r.warnings?.filter(x => x.code === "PAGE_BOUNDARY_APPROXIMATE") ?? []
+        assert.deepEqual(w.map(x => [x.page, /조판 정보에 반영되지/.test(x.message)]), warned ? [[1, true]] : [], `${fmt} ${after}`)
+        assert.equal(r.blocks.find(b => b.table)!.table!.rowPages![0].source, warned ? "inferred" : "layout", `${fmt} ${after}`)
+        // 쪽 번호·마크다운은 그대로(경고만 단다)
+        assert.equal(pageOf(r.blocks, "뒤 문단"), 1, `${fmt} ${after}`)
+      }
+    }
+  })
+
   it("칸 나눔으로 칸 글이 다음 쪽까지 이어진 행은 start < end", () => {
     const t: IRTable = { rows: 2, cols: 1, cells: [[{ text: "머리", colSpan: 1, rowSpan: 1 }], [{ text: "긴 칸 글", colSpan: 1, rowSpan: 1 }]], hasHeader: true }
     markRowPages(t, [3, 3], [3, 4])

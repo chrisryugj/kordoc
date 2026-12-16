@@ -293,7 +293,11 @@ export function splitPageTables(blocks: IRBlock[]): IRBlock[] {
     for (let r = 1; r < t.rows; r++) if (pages[r] !== pages[r - 1]) cuts.push(r)
     // 쪽마다 돌려놓을 머리 — 이은 표는 첫 조각 쪽에 항목이 없다. 틀 풀기가 띠에 옮긴 머리는 띠가 그 쪽에서 시작해도(첫 조각) 붙는다
     const headers = PAGE_HEADERS.get(b.table), leads = PAGE_LEADS.get(b.table)
-    if (cuts.length === 1 && !(pages[0] !== undefined && (headers?.has(pages[0]) || leads?.has(pages[0])))) return t === b.table ? [b] : [{ ...b, table: t }]
+    if (cuts.length === 1 && !(pages[0] !== undefined && (headers?.has(pages[0]) || leads?.has(pages[0])))) {
+      // 모든 행이 블록 쪽 아닌 한 쪽에 놓인 표(HWP·HWPX 같은 문단의 앞 표가 쪽을 넘겨 다음 쪽에서 시작한 표)는 그 쪽에 싣는다
+      if (pages[0] !== undefined && pages[0] !== b.pageNumber) return [{ ...b, table: t, pageNumber: pages[0] }]
+      return t === b.table ? [b] : [{ ...b, table: t }]
+    }
     const cut = (cell: IRCell, rowSpan: number): IRCell => {
       const out = { ...cell, rowSpan }
       carrySoftWraps(cell, out)
@@ -364,7 +368,8 @@ export function tableRowRanges(t: IRTable, pageNumber: number | undefined, based
  * 확인하지 못한 첫 쪽(PAGE_BOUNDARY_APPROXIMATE). 그 쪽부터 시작하는 표의 행은 모두 "inferred"
  */
 export function attachRowPages(blocks: IRBlock[], based: RowPageRange["source"], warnings?: ParseWarning[]): void {
-  const uncertainFrom = warnings?.find(w => w.code === "PAGE_BOUNDARY_APPROXIMATE")?.page
+  const marks = (warnings ?? []).filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE" && w.page !== undefined).map(w => w.page!)
+  const uncertainFrom = marks.length ? Math.min(...marks) : undefined
   for (const b of blocks) {
     if (b.type !== "table" || !b.table) continue
     const ranges = tableRowRanges(b.table, b.pageNumber, based)
