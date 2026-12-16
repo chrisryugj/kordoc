@@ -191,3 +191,45 @@ test("an empty inactive chart compatibility branch preserves explicit page break
   assert.equal(result.metadata.pageCount, 2)
   assert.deepEqual(result.blocks.filter(block => block.type === "table").map(block => block.pageNumber), [2])
 })
+
+async function wrappedChartPages(height: number) {
+  const zip = await JSZip.loadAsync(await fixture("height-17000"))
+  const section = await zip.file(sectionPath)!.async("string")
+  const chartCase = section.match(/<hp:case\b[\s\S]*?<\/hp:case>/)?.[0]
+  const paragraphs = section.match(/<hp:p\b[\s\S]*?<\/hp:p>/g)
+  assert.ok(chartCase && paragraphs && paragraphs.length >= 2)
+  // Every saved line starts at zero. Only the selected chart can explain a page reset.
+  const body = Array.from({ length: 5 }, (_, i) => {
+    const inactive = chartCase.replace(/required-namespace="[^"]+"/, 'required-namespace="urn:unsupported"')
+      .replace('id="9100001"', `id="${11 + i}"`).replace('height="17000"', 'height="49000"')
+    const active = chartCase.replace('id="9100001"', `id="${i + 1}"`).replace('height="17000"', `height="${height}"`)
+    return (i === 0 ? paragraphs[0] : paragraphs[1]).replace(/vertpos="\d+"/, 'vertpos="0"')
+      .replace(/<hp:t>[^<]*<\/hp:t>/, `<hp:switch>${inactive}${active}</hp:switch>`)
+  }).join("")
+  zip.file(sectionPath, section.replace(/<hp:p\b[\s\S]*<\/hp:p>/, body))
+  return zip.generateAsync({ type: "nodebuffer" })
+}
+
+test("tall inline charts in the selected switch branch preserve saved pages", async () => {
+  const input = await wrappedChartPages(49000)
+  const result = await parse(input, { charts: true, pages: [5] })
+  assert.ok(result.success)
+  assert.equal(result.metadata.pageMode, "layout")
+  assert.equal(result.metadata.pageCount, 5)
+  const untracked = await parse(input, { pages: [5] })
+  assert.ok(untracked.success)
+  assert.equal(untracked.metadata.pageMode, "section")
+})
+
+test("a tall inactive chart cannot make short repeated lines a usable page cache", async () => {
+  const result = await parse(await wrappedChartPages(3000), { charts: true, pages: [5] })
+  assert.ok(result.success)
+  assert.equal(result.metadata.pageMode, "section")
+  assert.equal(result.metadata.pageCount, 1)
+})
+
+test("page five exports its wrapped inline chart", dependencies, async () => {
+  const result = await parse(await wrappedChartPages(49000), { chartImages: true, pages: [5] })
+  assert.ok(result.success)
+  assert.deepEqual(result.images?.map(image => image.filename), ["image_chart_5_1.png"])
+})
