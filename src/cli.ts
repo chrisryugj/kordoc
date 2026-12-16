@@ -70,7 +70,7 @@ program
   .option("--keep-empty-cols", "표 오른쪽 끝 빈 열(서식 입력란) 보존 (#47, 기본 off: 후행 빈 열 트림)")
   .option("--keep-empty-paragraphs", "빈 문단 보존 — 본문은 빈 paragraph 블록, 표 셀은 빈 줄로 (#57, 기본 off: 빈 문단 제거)")
   .option("--include-field-placeholders", "미기입 누름틀 안내문도 출력 — 빈 서식의 칸 용도 보존 (#92, 기본 off: 인쇄되지 않는 안내문 제외)")
-  .option("--memos", "메모(한글 메모 넣기)를 문서 끝 '메모' 절로: 작성자·시각·붙은 글·메모 글 (#180, HWPX·HWP5·DOCX·XLSX·ODT·PPTX). --format json 결과에는 memos 목록이 늘 들어간다")
+  .option("--memos", "메모(한글 메모 넣기)를 문서 끝 '메모' 절로: 작성자·시각·붙은 글·메모 글 (#180, HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT). --format json 결과에는 memos 목록이 늘 들어간다")
   .option("--inline-images", "이미지를 base64 data URI 로 마크다운에 인라인 (BMP→PNG 압축, HWP5 전용 — 인라인된 경우만 파일 미저장, 그 외 포맷은 저장 유지)")
   .option("--image-refs", "--format json 에서 이미지 바이트를 인라인하지 않고 파일 참조(images/<문서 이름>/<파일명>)만 남김 (#65 — 이미지가 수백 장인 문서의 직렬화 한계 회피, -o/-d 와 함께 사용)")
   // 환경 변수로도 받는다: 명령줄 인자는 변환하는 동안 같은 PC 의 다른 프로그램이 프로세스 목록에서 볼 수 있다
@@ -91,7 +91,7 @@ program
   .option("--charts", "차트 값은 표로, SmartArt 는 목록으로 (HWP·HWPX·DOCX·PPTX·XLSX), HWP·HWPX 안 엑셀 개체도 표로")
   .option("--chart-images", "HWP5·HWPX 차트를 그림으로 추출 (optional dependency @rhwp/core 및 sharp 필요)")
   .option("--qr-codes", "그림 속 QR 코드 값을 그림 블록 qr 과 그림 자리 다음 줄에 (optional dependency zxing-wasm 필요)")
-  .option("--image-alt", "그림 설명(대체 텍스트)을 그림 블록 alt 와 그림 자리 다음 줄 \"*그림: 설명*\" 으로 (자동 생성·경로·파일 이름·숫자만인 설명은 뺌, PPTX·DOCX·PPT)")
+  .option("--image-alt", "그림 설명(대체 텍스트)을 그림 블록 alt 와 그림 자리 다음 줄 \"*그림: 설명*\" 으로 (자동 생성·경로·파일 이름·숫자만인 설명은 뺌, PPTX·DOCX·PPT·HWPX·HWP)")
   .option("--xlsx-percent", "엑셀 백분율 서식 칸을 화면처럼 \"25%\" 로 (기본은 칸의 원래 값 0.25)")
   .option("--pptx-order <order>", "PPTX 도형 읽는 순서: xml (기본, 저장 순서) | position (화면 위 자리로 위→아래·왼→오른쪽, 제목 먼저)")
   .option("--silent", "진행 메시지 숨기기")

@@ -7,6 +7,7 @@
  * 결과 모양(문단 정보·subList 수집·왕복 채널)과 셀 병합·span 가드는 section-results.ts 에 둔다.
  */
 
+import { cleanImageAlt, stripNonText } from "../shared/image-alt.js"
 import { collectImageRefs, DELETABLE_OBJECT_TAGS, extractImageRef, findDescendant, findTopLevelTbls, inIndependentDeletionStory, markDeletedObjects, orphanDeleteBegins, userShapeComment } from "./section-shape.js"
 import { KordocError, escapeLinkLabel, sanitizeHref, stripDtd } from "../utils.js"
 import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
@@ -33,6 +34,7 @@ import { resolveParaHeading } from "./para-heading.js"
 import { takeTocLeaders, TOC_ENTRY_BLOCKS, TOC_LEADER } from "../toc-entry.js"
 import { completeTable } from "./table-build.js"
 import { detectHwpxSectionPages } from "./page-boundary.js"
+import { tablePageMeta } from "./table-page-meta.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark, readSectionNoteFormats } from "./notes.js"
 import { extractRunSpans, gongmunDepthFromIndent, KORDOC_PARA_QUOTE, spanModeOf } from "./run-spans.js"
 import { composeText } from "../shared/pua.js"
@@ -66,8 +68,10 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
   if (!detect.usable) ps.allUsable = false
   ctx.paraPage = detect.paraPage
   ctx.splitChartPages = detect.splitChartPages
+  ctx.rowPages = detect.rowPages
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
+  if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
   ps.base += detect.pages
 
   // secPr outlineShapeIDRef — 개요 문단의 자동번호 정의 참조
@@ -123,7 +127,7 @@ function walkSection(
           }
         }
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined }
+        const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
         tableCtx = completeTable(newTable, tableStack, blocks, ctx)
         break
@@ -419,10 +423,14 @@ function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
 
   if (imgRef) {
     const block: IRBlock = { type: "image", text: imgRef, pageNumber: ctx.page }
-    // 사용자 입력 그림 설명(alt) — builder가 image alt 출력을 지원할 때까지 IR에 보존,
-    // 이미지 추출 실패 시 대체 문단의 각주로 표시된다
+    // 사용자 입력 그림 설명: 이미지 추출 실패 시 대체 문단의 각주로 표시된다(footnoteText). 날 NUL 은 마크다운 이스케이프 가림 표지와
+    // 겹쳐 "undefined" 가 나오니 제어 문자·짝 잃은 서러게이트만 뺀다(stripNonText, 자동 설명 거르기는 imageAlt 몫)
     const alt = userShapeComment(el)
-    if (alt) block.footnoteText = alt
+    const note = alt && stripNonText(alt)
+    if (note) block.footnoteText = note
+    // imageAlt 면 PPTX·DOCX 와 같은 그림 설명 줄(*그림: 설명*)로: 경로·파일 이름·프로그램이 매긴 이름은 cleanImageAlt 가 뺀다
+    const shown = ctx.shared.imageAlt ? cleanImageAlt(alt) : null
+    if (shown) block.alt = shown
     sink.push(block)
   }
   if (drawTextChild) {
@@ -649,7 +657,7 @@ function walkParagraphChildren(
         // 테이블은 walkSection으로 위임. inline 플래그로 완료 시 부모 셀 텍스트를
         // 같은 줄(공백)로 이을지 결정한다 (#52 후속 — 글자취급 표는 앞뒤 텍스트와 한 줄)
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined }
+        const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         // 지운 표는 deletedObjects 가 걸렀다 — 살아 있는 표는 문단 글 뒤에 걸으므로, 표 뒤에서 시작해 다음 문단으로 이어지는 삭제
         // 구간의 깊이가 칸 글·캡션까지 비웠다. 칸은 독립 이야기다 (도형 글상자·캡션과 같은 규칙, inIndependentDeletionStory)
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))

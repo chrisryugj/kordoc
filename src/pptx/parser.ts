@@ -327,8 +327,8 @@ function autoNumLabel(scheme: string, n: number): string {
 
 /** 문단 차례대로 부르면 번호 문단의 표지("3.")를 돌려주는 셈. 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 그 수준이나 더 얕은 수준의
  *  다른 문단이 오면 새로 센다(PowerPoint 와 같이). 종전엔 글머리 없는 문단이 수준과 관계없이 다 끊어, 번호 항목마다 한 수준 아래
- *  설명을 둔 덱은 모든 항목이 1번이었다. 본문·노트·표 칸이 같이 쓴다 */
-function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
+ *  설명을 둔 덱은 모든 항목이 1번이었다. 본문·노트·표 칸(PPT 표 칸도)이 같이 쓴다 */
+export function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
   const counters = new Map<number, { key: string; n: number }>()
   return (para, bullet) => {
     const autoNum = bullet === "ordered" ? para.autoNum : undefined

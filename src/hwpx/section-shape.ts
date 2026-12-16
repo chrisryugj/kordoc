@@ -96,7 +96,11 @@ export function extractImageRef(el: Element, depth: number = 0, deletedObjects?:
 export function userShapeComment(el: Element): string | undefined {
   const commentEl = findChildByLocalName(el, "shapeComment")
   if (!commentEl) return undefined
-  const text = extractTextFromNode(commentEl)
+  return userCommentText(extractTextFromNode(commentEl))
+}
+
+/** 개체 설명문 글 → 사용자가 쓴 설명. 한컴이 개체를 넣을 때 채우는 "그림입니다. 원본 그림의 이름: …"·"사각형입니다." 는 undefined (HWPX·HWP 공통) */
+export function userCommentText(text: string | undefined): string | undefined {
   if (!text) return undefined
   if (/^그림입니다/.test(text)) return undefined
   if (/^(?:모서리가 둥근 |둥근 )?[^\n]{1,20}입니다\.?$/.test(text)) return undefined

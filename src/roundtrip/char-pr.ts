@@ -80,10 +80,19 @@ export interface CharPrBook {
   flagsOf(id: string): number | undefined
   /** id 와 서식 비트만 다른(flags) 글자 모양 — header 에 있으면 그 id, 없으면 비트를 빼고 더해 만든 새 id. 그렇게 못 만들면 undefined */
   variant(id: string, flags: number): string | undefined
+  /** 글자 색(textColor, header 에 없으면 undefined) */
+  colorOf(id: string): string | undefined
+  /** id 와 글자 색만 다른(color) 글자 모양 — header 에 있으면 그 id, 없으면 색만 바꿔 만든 새 id. id 가 없으면 undefined */
+  recolor(id: string, color: string): string | undefined
   /** 만든 글자 모양 수 */
   added(): number
   /** 만든 글자 모양을 header 의 charProperties 끝에 덧붙인 판 (만든 게 없으면 그대로) */
   apply(header: string): string
+}
+
+/** charPr 여는 태그의 글자 색 */
+function colorIn(xml: string | undefined): string | undefined {
+  return xml ? /^<hh:charPr\b[^>]*?\btextColor="([^"]{0,16})"/.exec(xml)?.[1]?.toUpperCase() : undefined
 }
 
 export function charPrBook(headerXml: string): CharPrBook {
@@ -115,6 +124,21 @@ export function charPrBook(headerXml: string): CharPrBook {
       const nid = String(next++)
       register(nid, xml)
       added.push(xml)
+      return nid
+    },
+    colorOf: id => colorIn(entries.get(id)?.xml),
+    recolor(id, color) {
+      const e = entries.get(id)
+      if (!e) return undefined
+      if (colorIn(e.xml) === color) return id
+      const xml = e.xml.replace(/(<hh:charPr\b[^>]*?\btextColor=")[^"]{0,16}"/, `$1${color}"`)
+      if (colorIn(xml) !== color) return undefined
+      const bare = xml.replace(/\sid="\d{1,10}"/, "")
+      for (const [k, o] of entries) if (o.xml.replace(/\sid="\d{1,10}"/, "") === bare) return k
+      const nid = String(next++)
+      const made = xml.replace(/\bid="\d{1,10}"/, `id="${nid}"`)
+      register(nid, made)
+      added.push(made)
       return nid
     },
     added: () => added.length,

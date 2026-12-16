@@ -10,6 +10,7 @@ import CFB from "cfb"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { parsePptDocument } from "../src/ppt/parser.js"
+import { budget } from "./time-budget.js"
 
 // ─── 레코드 짜기 ─────────────────────────────────────
 
@@ -51,14 +52,21 @@ interface Shape {
   /** 주 속성표를 통째로 바꿈 / 제3 속성표(OfficeArtTertiaryFOPT) */
   fopt?: Buffer
   tertiary?: Buffer
+  /** 글상자 글 뒤에 붙일 레코드(누르면 할 일·글 범위 등) */
+  after?: Buffer[]
+  /** 그룹 좌표 사각형(OfficeArtChildAnchor) [왼, 위, 오른, 아래] */
+  anchor?: [number, number, number, number]
+  /** 도형 종류(FSP instance): 20 = 선 */
+  kind?: number
 }
 
 function shape(s: Shape): Buffer {
-  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.pib !== undefined ? 75 : 1)]
+  const kids = [rec(0xf00a, u32(1024, s.deleted ? 0x8 : 0), 2, s.kind ?? (s.pib !== undefined ? 75 : 1))]
   // 속성표: 앞에 다른 속성(회전·선 색)을 두어 pib 를 찾아 읽는지 본다
   if (s.fopt) kids.push(s.fopt)
   else if (s.pib !== undefined) kids.push(rec(0xf00b, Buffer.concat([u16(0x0004), u32(0), u16(0x01c0), u32(0x00ff00), u16(0x4104), u32(s.pib)]), 3, 3))
   if (s.tertiary) kids.push(s.tertiary)
+  if (s.anchor) kids.push(rec(0xf00f, Buffer.concat(s.anchor.map(v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b }))))
   const clientData: Buffer[] = []
   if (s.ph !== undefined) {
     const ph = Buffer.alloc(8); ph.writeInt32LE(0, 0); ph[4] = s.ph
@@ -67,7 +75,7 @@ function shape(s: Shape): Buffer {
   if (s.prop9) clientData.push(pp9Tags([s.prop9]))
   if (clientData.length) kids.push(box(0xf011, clientData))
   if (s.ref !== undefined) kids.push(box(0xf00d, [outlineRef(s.ref)]))
-  else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1]), ...(s.style ? [s.style] : [])]))
+  else if (s.text) kids.push(box(0xf00d, [textHeader(s.text[0]), s.bytes ? bytes(s.text[1]) : chars(s.text[1]), ...(s.style ? [s.style] : []), ...(s.after ?? [])]))
   return box(0xf004, kids)
 }
 /** 그룹:첫 도형은 그룹 자신 */
@@ -76,10 +84,14 @@ const drawing = (items: Buffer[]) => box(0x040c, [box(0xf002, [group(items)])])
 
 interface Slide {
   shapes: Buffer[]
-  /** 슬라이드 목록 글 [textType, 글, StyleTextPropAtom]:도형의 ref 가 가리킨다 */
-  outline?: [number, string, Buffer?][]
+  /** 슬라이드 목록 글 [textType, 글, StyleTextPropAtom, 뒤에 붙일 레코드]:도형의 ref 가 가리킨다 */
+  outline?: [number, string, Buffer?, Buffer[]?][]
   notes?: string
   hidden?: boolean
+  /** 슬라이드 꼬리표 그릇(SlideProgTagsContainer)에 담을 레코드 */
+  tags?: Buffer
+  /** 슬라이드 레코드에 그림(Drawing)을 넣지 않는다: 슬라이드 목록 글만 남는다 */
+  noDrawing?: boolean
 }
 
 interface Built { doc: Buffer; user: Buffer; pictures?: Buffer }
@@ -103,6 +115,8 @@ interface StreamOpts {
   bstore?: Buffer[]
   /** "Pictures" 스트림 */
   pictures?: Buffer
+  /** 바깥 개체 목록의 링크(ExHyperlinkContainer): 번호·대상 주소 */
+  hyperlinks?: { id: number; target: string }[]
 }
 
 function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
@@ -112,7 +126,7 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const notesPersist = (k: number) => 2 + slides.length + k
   const slideList = box(0x0ff0, slides.flatMap((s, i) => [
     rec(0x03f3, u32(slidePersist(i), 0, s.outline?.length ?? 0, slideIds[i], 0)),
-    ...(s.outline ?? []).flatMap(([t, txt, style]) => [textHeader(t), chars(txt), ...(style ? [style] : [])]),
+    ...(s.outline ?? []).flatMap(([t, txt, style, after]) => [textHeader(t), chars(txt), ...(style ? [style] : []), ...(after ?? [])]),
   ]), 0)
   const MAIN_ID = 0x80000000, TITLE_ID = 0x80000001
   const mainPersist = 2 + slides.length + notesSlides.length, titlePersist = mainPersist + 1
@@ -126,11 +140,14 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   const environment = opts.docStyles ? [box(0x03f2, opts.docStyles)] : []
   const docInfo = opts.outline9 ? [box(0x07d0, [pp9Tags([box(0x0fae, opts.outline9.flatMap(o => [rec(0x0faf, u32(slideIds[o.slide], 1), 0, o.index), o.prop9]))])])] : []
   const drawingGroup = opts.bstore ? [box(0x040b, [box(0xf000, [box(0xf001, opts.bstore, opts.bstore.length)])])] : []
-  const document = box(0x03e8, [docAtom, ...environment, ...drawingGroup, ...docInfo, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
+  const exObjList = opts.hyperlinks ? [box(0x0409, [rec(0x040a, u32(opts.hyperlinks.length)), ...opts.hyperlinks.map(h => box(0x0fd7, [
+    rec(0x0fd3, u32(h.id)), rec(0x0fba, Buffer.from("보이는 이름", "utf16le")), rec(0x0fba, Buffer.from(h.target, "utf16le"), 0, 1),
+  ]))])] : []
+  const document = box(0x03e8, [docAtom, ...exObjList, ...environment, ...drawingGroup, ...docInfo, ...masterList, slideList, ...(notesSlides.length ? [notesList] : [])])
   const slideRec = (s: Slide, i: number) => {
     const atom = slideAtom(opts.titleMaster ? TITLE_ID : MAIN_ID, s.notes ? 512 + notesSlides.indexOf(i) : 0)
     const showInfo = Buffer.alloc(16); if (s.hidden) showInfo.writeUInt16LE(0x4, 10)
-    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), drawing(s.shapes)])
+    return box(0x03ee, [atom, ...(s.hidden ? [rec(0x03f9, showInfo)] : []), ...(s.noDrawing ? [] : [drawing(s.shapes)]), ...(s.tags ? [s.tags] : [])])
   }
   const notesRec = (i: number) => box(0x03f0, [
     rec(0x03f1, u32(slideIds[i], 0), 1),
@@ -642,5 +659,204 @@ describe("PPT 그림 설명 (imageAlt)", () => {
     const broken = rec(0xf00b, Buffer.concat([u16(PIB), u32(1), u16(WZ_DESCRIPTION | 0x8000), u32(1000), Buffer.from("짧음", "utf16le")]), 3, 2)
     const r = await md([{ shapes: [pic("C:\\Users\\kim\\a.png"), pic("scan.jpg"), pic("그림 7"), pic("\"\""), shape({ fopt: broken }), pic("간 소엽 구조")] }], { imageAlt: true }, pictures())
     assert.deepEqual(alts(r), [undefined, undefined, undefined, undefined, undefined, "간 소엽 구조"])
+  })
+})
+
+// ─── 글 링크 (MouseClickInteractiveInfoContainer·TextInteractiveInfoAtom·ExHyperlinkContainer) ─────────────────
+
+/** 누르면(instance 0)·올리면(1) 할 일: InteractiveInfoAtom 의 exHyperlinkIdRef·action(4 = 주소 열기, 3 = 슬라이드로 건너뛰기) */
+const interactive = (id: number, action = 4, instance = 0) => box(0x0ff2, [rec(0x0ff3, Buffer.concat([u32(0, id), Buffer.from([action, 0, 0, 0]), Buffer.from([8, 0, 0, 0])]))], instance)
+/** 바로 앞 할 일이 걸린 글 범위 [begin, end) */
+const textRange = (begin: number, end: number, instance = 0) => rec(0x0fdf, u32(begin, end), 0, instance)
+
+describe("PPT 글 링크", () => {
+  const hyperlinks = [
+    { id: 1, target: "https://a.example/x_(1)" },
+    { id: 2, target: "mailto:kim@example.com" },
+    { id: 3, target: "javascript:alert(1)" },
+  ]
+
+  it("글상자 글의 링크 범위를 [글](주소) 로: 문단을 넘는 범위는 문단마다, 같은 주소가 이어진 범위는 한 링크, 라벨의 [·] 는 문자 참조", async () => {
+    //           0123456789…
+    const text = "앞 링크[글] 뒤\r메일 주소\r둘째 이어짐"
+    const after = [
+      interactive(1), textRange(2, 7),
+      interactive(2), textRange(13, 18), // "주소\r둘째": 두 문단에 걸침
+      interactive(1), textRange(19, 21), interactive(1), textRange(21, 22), // "이어짐" 둘로 나뉜 같은 주소
+    ]
+    const r = await md([{ shapes: [shape({ text: [OTHER, text], after })] }], undefined, { hyperlinks })
+    assert.equal(r.markdown.trim(), [
+      "앞 [링크&#91;글&#93;](https://a.example/x_%281%29) 뒤",
+      "",
+      "메일 [주소](mailto:kim@example.com)",
+      "",
+      "[둘째](mailto:kim@example.com) [이어짐](https://a.example/x_%281%29)",
+    ].join("\n"))
+  })
+
+  it("슬라이드 목록 글(개체 틀)의 링크도 읽는다", async () => {
+    const r = await md([{ shapes: [shape({ ph: 1, ref: 0 })], outline: [[BODY, "첫 항목\r참고 사이트", undefined, [interactive(1), textRange(8, 11)]]] }], undefined, { hyperlinks })
+    assert.ok(r.markdown.includes("- 참고 [사이트](https://a.example/x_%281%29)"), r.markdown)
+  })
+
+  it("링크가 아닌 것은 글 그대로: 올리면 할 일·슬라이드 건너뛰기·허용하지 않는 주소·목록에 없는 번호·바깥 개체 목록이 없는 문서", async () => {
+    const after = [
+      interactive(1, 4, 1), textRange(0, 2, 1), // 마우스를 올리면
+      interactive(1, 3), textRange(3, 5), // 슬라이드로 건너뛰기
+      interactive(3), textRange(6, 8), // javascript:
+      interactive(9), textRange(9, 11), // 목록에 없는 번호
+    ]
+    const slides = [{ shapes: [shape({ text: [OTHER, "가나 다라 마바 사아"] as [number, string], after })] }]
+    assert.equal((await md(slides, undefined, { hyperlinks })).markdown.trim(), "가나 다라 마바 사아")
+    const none = await md([{ shapes: [shape({ text: [OTHER, "가나 다라"], after: [interactive(1), textRange(0, 2)] })] }])
+    assert.equal(none.markdown.trim(), "가나 다라")
+  })
+})
+
+// ─── 표 (그룹 도형의 tableProperties fIsTable, 칸 = 그룹 좌표 사각형) ─────────────────
+
+/** 그룹:첫 도형(그룹 자신)의 속성표에 tableProperties(0x039F). where 가 "tertiary" 면 제3 속성표(PowerPoint 가 쓰는 곳) */
+const tableGroup = (items: Buffer[], flags = 1, where: "main" | "tertiary" = "tertiary") => {
+  const props = rec(where === "main" ? 0xf00b : 0xf122, Buffer.concat([u16(0x039f), u32(flags), u16(0x03a0), u32(0)]), 3, 2)
+  return box(0xf003, [box(0xf004, [rec(0xf009, Buffer.alloc(16), 1), rec(0xf00a, u32(1, 0x5), 2), props]), ...items])
+}
+const cell = (anchor: [number, number, number, number], text?: string) => shape({ anchor, ...(text === undefined ? {} : { text: [OTHER, text] as [number, string] }) })
+const line = (anchor: [number, number, number, number]) => shape({ anchor, kind: 20 })
+const cellsOf = (r: { blocks: { type: string; table?: { cells: { text: string; colSpan: number; rowSpan: number }[][] } }[] }) =>
+  r.blocks.filter(b => b.type === "table").map(b => b.table!.cells.map(row => row.map(c => [c.text, c.colSpan, c.rowSpan])))
+
+describe("PPT 표", () => {
+  it("fIsTable 그룹을 표로: 칸 사각형 모서리로 격자를 짓고 덮는 칸은 병합, 테두리 선·지운 도형은 빼고, 그리는 차례 자리에", async () => {
+    const r = await md([{ shapes: [
+      shape({ text: [OTHER, "표 앞"] }),
+      tableGroup([
+        cell([0, 0, 100, 50], "구분"), cell([100, 0, 300, 50], "값"), // 머리 둘째 칸은 두 열
+        cell([0, 50, 100, 150], "가"), cell([100, 50, 200, 100], "1"), cell([200, 50, 300, 100]), // 첫 열은 두 행, 빈 칸
+        cell([100, 100, 200, 150], "둘째\r문단"), cell([200, 100, 300, 150], "$3"),
+        line([0, 50, 300, 50]), line([100, 0, 100, 150]),
+        shape({ anchor: [300, 0, 400, 50], text: [OTHER, "지운 칸"], deleted: true }),
+      ]),
+      shape({ text: [OTHER, "표 뒤"] }),
+    ] }])
+    assert.deepEqual(r.blocks.map(b => b.type), ["paragraph", "table", "paragraph"])
+    // IR 격자는 병합에 덮인 자리도 빈 칸으로 둔다(PPTX 표와 같은 꼴)
+    assert.deepEqual(cellsOf(r), [[
+      [["구분", 1, 1], ["값", 2, 1], ["", 1, 1]],
+      [["가", 1, 2], ["1", 1, 1], ["", 1, 1]],
+      [["", 1, 1], ["둘째\n문단", 1, 1], ["\\$3", 1, 1]],
+    ]])
+    assert.ok(!r.markdown.includes("지운 칸"))
+  })
+
+  it("주 속성표의 fIsTable 도 읽고, fIsTable 이 꺼졌거나 칸 사각형이 없는 그룹은 종전처럼 도형 글", async () => {
+    const two = [cell([0, 0, 10, 10], "왼"), cell([10, 0, 20, 10], "오른")]
+    assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup(two, 1, "main")] }])), [[[["왼", 1, 1], ["오른", 1, 1]]]])
+    const off = await md([{ shapes: [tableGroup(two, 0x2)] }])
+    assert.deepEqual(off.blocks.map(b => [b.type, b.text]), [["paragraph", "왼"], ["paragraph", "오른"]])
+    const noAnchor = await md([{ shapes: [tableGroup([shape({ text: [OTHER, "글"] })])] }])
+    assert.deepEqual(noAnchor.blocks.map(b => [b.type, b.text]), [["paragraph", "글"]])
+  })
+})
+
+/** 슬라이드 꼬리표 "___PPT10" 안의 메모들 ([MS-PPT] 2.5.24~2.5.29) */
+const pp10Tags = (records: Buffer[]) => box(0x1388, [box(0x138a, [rec(0x0fba, Buffer.from("___PPT10", "utf16le")), rec(0x138b, Buffer.concat(records))])])
+function comment(c: { author?: string; text?: string; initials?: string; time?: number[] }): Buffer {
+  const atom = Buffer.alloc(28)
+  atom.writeInt32LE(1, 0)
+  ;(c.time ?? [2026, 12, 1, 14, 10, 20, 30, 123]).forEach((v, i) => atom.writeUInt16LE(v, 4 + i * 2))
+  return box(0x2ee0, [
+    ...(c.author !== undefined ? [rec(0x0fba, Buffer.from(c.author, "utf16le"), 0, 0)] : []),
+    ...(c.text !== undefined ? [rec(0x0fba, Buffer.from(c.text, "utf16le"), 0, 1)] : []),
+    ...(c.initials !== undefined ? [rec(0x0fba, Buffer.from(c.initials, "utf16le"), 0, 2)] : []),
+    rec(0x2ee1, atom),
+  ])
+}
+
+describe("PPT 메모", () => {
+  it("슬라이드 메모 → memos (작성자·시각·붙은 제목), memos 옵션이면 끝 절", async () => {
+    const slides: Slide[] = [
+      { shapes: [shape({ ph: PT_TITLE, text: [TITLE, "첫 장\r제목"] }), shape({ text: [OTHER, "본문"] })],
+        tags: pp10Tags([comment({ author: "가상 검토자", text: "표지 확인\r두 줄째", initials: "가검" }), comment({ author: "Reviewer", text: "  ", time: [2026, 12, 1, 14, 11, 0, 5, 0] })]) },
+      { shapes: [shape({ text: [OTHER, "둘째 장"] })],
+        tags: pp10Tags([comment({ text: "작성자 없는 메모", time: [0, 13, 0, 0, 0, 0, 0, 0] })]) },
+    ]
+    const r = await parse(pptFile(buildStream(slides)), { memos: true })
+    assert.ok(r.success)
+    assert.deepEqual(r.memos, [
+      { text: "표지 확인\n두 줄째", anchor: "첫 장 제목", paragraph: "첫 장 제목", offset: 0, author: "가상 검토자", createdAt: "2026-12-14T10:20:30", blockIndex: 0 },
+      { text: "작성자 없는 메모", anchor: "", paragraph: "", offset: 0, blockIndex: 2 },
+    ])
+    assert.match(r.markdown, /\*\*메모\*\*\n\n1\. \(가상 검토자, 2026-12-14 10:20\) 「첫 장 제목」 — 표지 확인 \/ 두 줄째\n2\. 「」 — 작성자 없는 메모\n$/)
+    const plain = await parse(pptFile(buildStream(slides)))
+    assert.ok(plain.success)
+    assert.equal(plain.memos?.length, 2)
+    assert.doesNotMatch(plain.markdown, /메모/)
+  })
+
+  it("___PPT10 이 아닌 꼬리표의 메모 꼴 레코드는 읽지 않는다", async () => {
+    const r = await parse(pptFile(buildStream([{ shapes: [shape({ text: [OTHER, "본문"] })], tags: pp9Tags([comment({ text: "아님" })]) }])), { memos: true })
+    assert.ok(r.success)
+    assert.equal(r.memos, undefined)
+  })
+})
+
+// ─── 링크·표·메모 검토 (r69) ─────────────────────────
+
+describe("PPT 링크·표·메모 검토", () => {
+  const hyperlinks = [{ id: 1, target: "https://a.example/" }, { id: 2, target: "https://b.example/" }]
+
+  it("문단 6만 개에 링크 6만 개여도 문단마다 링크 목록을 다시 거르지 않는다", async () => {
+    const n = 60_000
+    const after = Array.from({ length: n }, (_, i) => [interactive(1), textRange(i * 2, i * 2 + 1)]).flat()
+    const t0 = performance.now()
+    const r = await md([{ shapes: [shape({ text: [OTHER, "가\r".repeat(n)], after })] }], undefined, { hyperlinks })
+    const ms = performance.now() - t0
+    assert.equal(r.blocks.length, n)
+    assert.equal(r.blocks[n - 1].text, "[가](https://a.example/)")
+    assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
+  })
+
+  it("긴 문단 하나를 다 덮는 링크 범위 1만 개는 앞 범위가 이기고 글자마다 다시 칠하지 않는다", async () => {
+    const len = 200_000, n = 10_000
+    const after = Array.from({ length: n }, (_, i) => [interactive(i % 2 ? 2 : 1), textRange(0, len)]).flat()
+    const t0 = performance.now()
+    const r = await md([{ shapes: [shape({ text: [OTHER, "나".repeat(len)], after })] }], undefined, { hyperlinks })
+    const ms = performance.now() - t0
+    assert.equal(r.blocks.length, 1)
+    assert.equal(r.blocks[0].text, `[${"나".repeat(len)}](https://a.example/)`)
+    assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
+  })
+
+  it("글상자에 글 atom 이 다시 오면 앞 글의 링크 범위를 새 글에 걸지 않는다(첨자·메타 글자 양식과 같다)", async () => {
+    const after = [interactive(1), textRange(0, 2), chars("새 글"), interactive(2), textRange(2, 3)]
+    const r = await md([{ shapes: [shape({ text: [OTHER, "옛 글"], after })] }], undefined, { hyperlinks })
+    assert.equal(r.markdown.trim(), "새 [글](https://b.example/)")
+  })
+
+  it("표 그룹 안의 칸이 아닌 도형·안쪽 그룹의 글은 버리지 않고 표 뒤에 그리는 차례대로", async () => {
+    const r = await md([{ shapes: [tableGroup([
+      cell([0, 0, 10, 10], "왼"), shape({ text: [OTHER, "칸 밖 글"] }), group([shape({ text: [OTHER, "안쪽 그룹"] })]), cell([10, 0, 20, 10], "오른"),
+    ])] }])
+    assert.deepEqual(r.blocks.map(b => (b.type === "table" ? "표" : b.text)), ["표", "칸 밖 글", "안쪽 그룹"])
+    assert.deepEqual(cellsOf(r), [[[["왼", 1, 1], ["오른", 1, 1]]]])
+  })
+
+  it("표 칸의 자동 번호 문단은 번호를 글 앞에(PPTX 표 칸과 같다)", async () => {
+    const text = "준비물\r시약\r장갑"
+    const numbered = shape({ anchor: [0, 0, 10, 10], text: [OTHER, text], style: styleOf(text, [[0, false], [0, true], [0, true]]), prop9: prop9([prop9Item([ANM_ALPHA_LC_PAREN_R, 1])]) })
+    assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup([numbered, cell([10, 0, 20, 10], "옆")])] }])), [[[["준비물\na) 시약\nb) 장갑", 1, 1], ["옆", 1, 1]]]])
+  })
+
+  it("메모가 붙은 제목의 쪽 번호 자리는 제목 블록처럼 슬라이드 번호로", async () => {
+    const title = shape({ ph: PT_TITLE, text: [TITLE, "1부 *"], after: [rec(0x0fd8, u32(3))] })
+    const r = await md([{ shapes: [title], tags: pp10Tags([comment({ text: "확인" })]) }])
+    // 이 픽스처의 DocumentAtom.firstSlideNumber 는 0
+    assert.equal(r.markdown.trim(), "## 1부 0")
+    assert.deepEqual(r.memos?.map(m => [m.anchor, m.blockIndex]), [["1부 0", 0]])
+  })
+
+  it("슬라이드 그림을 못 읽어 슬라이드 목록 글만 낼 때도 링크를 낸다", async () => {
+    const r = await md([{ shapes: [], noDrawing: true, outline: [[BODY, "참고 사이트", undefined, [interactive(1), textRange(3, 6)]]] }], undefined, { hyperlinks })
+    assert.ok(r.markdown.includes("참고 [사이트](https://a.example/)"), r.markdown)
   })
 })

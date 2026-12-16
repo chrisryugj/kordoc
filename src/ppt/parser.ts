@@ -21,22 +21,26 @@
  * Symbol 글꼴: 글자 run 의 symbolFontRef(없으면 fontRef) → FontCollection 이름이 Symbol 이면 U+F0xx 를 Symbol 글꼴표로.
  * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
- * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 표(도형 묶음), 채우기 그림, 메모, 글 링크, 차트·OLE 개체.
+ * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트는 PPTX 처럼 글만).
+ * 표: 그룹 도형의 tableProperties fIsTable → 칸 사각형(OfficeArtChildAnchor) 모서리로 격자, 덮는 칸은 병합(PPTX 와 같은 buildTable).
+ * 메모: 슬라이드 꼬리표 "___PPT10" 의 Comment10Container → 결과 memos(붙은 글은 PPTX 옛 메모처럼 슬라이드 제목).
+ * 이 단계에서 읽지 않는 것: 마스터의 번호 양식(TextMasterStyle9Atom), 채우기 그림, 차트·OLE 개체.
  *
- * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.6.6,
+ * 참조: [MS-PPT] 2.1.2, 2.3.2~2.3.6, 2.4.1, 2.4.14.3~2.4.14.7, 2.5.1, 2.5.6, 2.5.10, 2.5.12, 2.5.19~2.5.29, 2.6.6,
  *       2.7.8 PlaceholderAtom, 2.7.16~2.7.18, 2.9.1, 2.9.16~2.9.17, 2.9.26~2.9.27, 2.9.32, 2.9.60~2.9.62, 2.9.67~2.9.68, 2.13.2, 2.9.14~2.9.15, 2.9.20~2.9.23, 2.9.35~2.9.36, 2.9.41~2.9.45, 2.9.76~2.9.78, 2.13.24 · [MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40
  */
 
-import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
-import { KordocError } from "../utils.js"
+import type { CellContext, IRBlock, DocumentMetadata, MemoNote, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
+import { KordocError, escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blocksToMarkdown, escapeLiteralDollar, sanitizePua } from "../table/builder.js"
+import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
-import { notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
+import { autoNumCounter, notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
+import { locateMemoBlocks, memoBudget, MAX_MEMO_CHARS } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
 import {
   readRecord, children, childOf, dataOf, recordBudget, MAX_DEPTH,
@@ -44,9 +48,10 @@ import {
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
   RT_DOCUMENT_ATOM, RT_FONT_COLLECTION, RT_FONT_ENTITY_ATOM, RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM, RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
-  RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER,
+  RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
+  RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER, RT_COMMENT10, RT_COMMENT10_ATOM,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
-  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA,
+  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR,
   type PptRecord, type RecordBudget,
 } from "./record.js"
 
@@ -72,8 +77,8 @@ const META_ATOMS = new Set([RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GE
 /** 그 자리를 글에 표시해 두는 글자(유니코드 비문자라 원문에 없다). 양식 run 의 글자 수가 어긋나지 않게 한 글자를 한 글자로 바꾼다 */
 const META_BLANK = "\ufdd0", META_SLIDE_NUMBER = "\ufdd1"
 
-/** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom·메타 글자 atom) */
-interface OutlineText { textType: number; text: string; styleRec?: PptRecord; styles?: ParaStyle[]; metas?: PptRecord[] }
+/** 슬라이드 목록의 글 하나 (TextHeaderAtom + 글 atom + StyleTextPropAtom·메타 글자 atom·글 링크) */
+interface OutlineText { textType: number; text: string; styleRec?: PptRecord; styles?: ParaStyle[]; metas?: PptRecord[]; links?: TextLink[]; collect?: ReturnType<typeof linkCollector> }
 
 interface SlideEntry {
   persistId: number
@@ -83,10 +88,19 @@ interface SlideEntry {
 }
 
 /** 도형 하나의 글 */
-interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[] }
+interface ShapeText { textType: number; placement: number | undefined; text: string; styles?: ParaStyle[]; links?: TextLink[] }
+
+/** 글 링크:글 안 [begin, end) 글자(문단 나눔 CR 포함)가 가리키는 주소 */
+interface TextLink { begin: number; end: number; href: string }
 
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
-type Drawn = ShapeText | { pib: number; description?: string }
+type Drawn = ShapeText | { pib: number; description?: string } | { cells: TableCell[] }
+
+/** 표 칸 하나:그룹 좌표의 칸 사각형(OfficeArtChildAnchor)과 글 */
+interface TableCell { left: number; top: number; right: number; bottom: number; text: ShapeText | null }
+
+/** 선 도형(msosptLine):표 그룹 안의 칸 테두리 */
+const MSOSPT_LINE = 20
 
 /** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호·첨자와 Symbol 글꼴 범위. bullet 이 undefined 면 물려받는다 */
 interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; spans?: CharSpan[] }
@@ -125,6 +139,11 @@ interface Ctx {
   imageAlt?: boolean
   /** 이름이 Symbol 인 글꼴 번호(FontEntityAtom 의 recInstance) */
   symbolFonts: Set<number>
+  /** 지금까지 푼 슬라이드 메모 글자 수(메모 글 상한에 견준다) */
+  memoRead: number
+  /** 문서의 바깥 링크:ExHyperlinkAtom 의 번호 → 살균한 주소 */
+  hyperlinks?: Map<number, string>
+
 }
 
 // ─── 글 ────────────────────────────────────────────────
@@ -148,25 +167,112 @@ function markMetas(ctx: Ctx, text: string, metas: PptRecord[] | undefined): stri
 }
 
 /** 글 → 문단. 문단 나눔은 CR(0x0D), 줄바꿈 VT(0x0B)는 PPTX a:br 처럼 공백. IR 규약대로 리터럴 $ 는 \$, 태그 꼴은 \<sub>.
- *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자·Symbol 글꼴: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다. 쪽 번호 자리는 slideNumber 로 */
-function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: string): Para[] {
+ *  styles 는 CR 로 나눈 문단마다(빈 문단 포함) 수준·글머리·첨자·Symbol 글꼴: 문단이 정하지 않은 글머리는 bullet undefined 로 둔다. 쪽 번호 자리는 slideNumber 로.
+ *  links(글 처음부터 센 글자 범위, 문단 나눔 CR 포함)에 든 조각은 "[글](주소)": 같은 주소가 이어진 조각은 한 링크(PPTX 와 같은 꼴) */
+function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: string, links?: TextLink[]): Para[] {
   const out: Para[] = []
   const piece = (t: string) => escapeLiteralTags(escapeLiteralDollar(sanitizePua(t.replace(/[\u0000\ufdd0]/g, "").replace(/\ufdd1/g, slideNumber).replace(/[\u0001-\u0008\u000b-\u001f]/g, " "))))
+  const ranges = linkRanges(links)
+  let li = 0
+  let start = 0
   text.split("\r").forEach((line, i) => {
     const style = styles?.[i]
+    const spans = style?.spans ?? []
+    // 문단 안 [from, to) 글: 첨자·Symbol 글꼴 범위는 그 안으로 잘라 표지를 단다. 조각은 앞에서 뒤로 오니 지난 범위는 다시 보지 않는다
+    let si = 0
+    const styled = (from: number, to: number): string => {
+      let joined = ""
+      let at = from
+      while (si < spans.length && spans[si].to <= from) si++
+      for (let k = si; k < spans.length && spans[k].from < to; k++) {
+        const a = Math.max(spans[k].from, at), b = Math.min(spans[k].to, to)
+        if (b <= a) continue
+        const own = line.slice(a, b)
+        joined += piece(line.slice(at, a)) + wrapScript(piece(spans[k].symbol ? symbolText(own) : own), spans[k].script)
+        at = b
+      }
+      return joined + piece(line.slice(at, to))
+    }
+    // 링크 범위도 한 번 훑는다: 종전엔 문단마다 링크 목록 전체를 거르고 글자마다 주소를 칠해, 문단 6만 개 × 링크 6만 개가 9.5초였다
+    const end = start + line.length
+    while (li < ranges.length && ranges[li].end <= start) li++
     let joined = ""
     let at = 0
-    for (const s of style?.spans ?? []) {
-      const own = line.slice(s.from, s.to)
-      joined += piece(line.slice(at, s.from)) + wrapScript(piece(s.symbol ? symbolText(own) : own), s.script)
-      at = s.to
+    for (let k = li; k < ranges.length && ranges[k].begin < end; k++) {
+      const a = Math.max(ranges[k].begin, start) - start, b = Math.min(ranges[k].end, end) - start
+      if (a > at) joined += styled(at, a)
+      const inner = styled(a, b)
+      // 라벨의 [·] 는 문자 참조로(escapeLinkLabel). 빈 라벨은 링크로 만들지 않는다
+      joined += inner.trim() ? `[${escapeLinkLabel(inner)}](${ranges[k].href})` : inner
+      at = b
     }
-    const clean = tidyScriptTags((joined + piece(line.slice(at))).replace(/\s+/g, " ").trim())
+    joined += styled(at, line.length)
+    start = end + 1
+    const clean = tidyScriptTags(joined.replace(/\s+/g, " ").trim())
     if (!clean) return
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
     out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}) })
   })
   return out
+}
+
+// ─── 링크 ([MS-PPT] 2.6.7·2.6.10, 2.9.57, 2.10.16~2.10.19) ─────
+
+/** II_HyperlinkAction:주소를 연다. 슬라이드로 건너뛰기(II_JumpAction) 등은 바깥 주소가 아니라 링크로 내지 않는다(PPTX 와 같음) */
+const II_HYPERLINK_ACTION = 0x04
+
+/** 문서의 바깥 개체 목록(ExObjListContainer)에서 링크(ExHyperlinkContainer):번호 → 대상 주소(TargetAtom, instance 1).
+ *  sanitizeHref 를 통과한 주소만(PPTX 의 바깥 관계와 같은 살균) */
+function hyperlinks(ctx: Ctx, docKids: PptRecord[]): Map<number, string> {
+  const out = new Map<number, string>()
+  const list = docKids.find(r => r.type === RT_EXTERNAL_OBJECT_LIST)
+  if (!list) return out
+  for (const rec of children(ctx.stream, list, ctx.budget)) {
+    if (rec.type !== RT_EXTERNAL_HYPERLINK) continue
+    let id: number | undefined, target: string | undefined
+    for (const k of children(ctx.stream, rec, ctx.budget)) {
+      if (k.type === RT_EXTERNAL_HYPERLINK_ATOM && k.end - k.start >= 4) id = ctx.stream.readUInt32LE(k.start)
+      else if (k.type === RT_CSTRING && k.instance === 1) target = ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1))
+    }
+    const href = target === undefined ? null : sanitizeHref(target.replace(/\0[\s\S]*$/, ""))
+    if (id !== undefined && href) out.set(id, href)
+  }
+  return out
+}
+
+/** 글 링크 범위를 앞에서부터 겹치지 않게: 겹친 범위(손상·악성)는 앞 범위가 이기고, 같은 주소가 맞닿은 범위는 한 링크로 잇는다 */
+function linkRanges(links: TextLink[] | undefined): TextLink[] {
+  const out: TextLink[] = []
+  for (const l of [...(links ?? [])].sort((a, b) => a.begin - b.begin)) {
+    const last = out[out.length - 1]
+    const begin = last ? Math.max(l.begin, last.end) : l.begin
+    if (l.end <= begin) continue
+    if (last && last.end === begin && last.href === l.href) last.end = l.end
+    else out.push({ begin, end: l.end, href: l.href })
+  }
+  return out
+}
+
+/** 글 링크 모으기:누르면 할 일(MouseClickInteractiveInfoContainer, instance 0)과 바로 뒤 글 범위(MouseClickTextInteractiveInfoAtom)가 짝.
+ *  마우스를 올리면 할 일(instance 1)은 링크가 아니다 */
+function linkCollector(ctx: Ctx): { take: (rec: PptRecord) => void; links: TextLink[] } {
+  const links: TextLink[] = []
+  let href: string | undefined
+  const take = (rec: PptRecord) => {
+    if (rec.type === RT_INTERACTIVE_INFO) {
+      href = undefined
+      if (rec.instance !== 0 || !ctx.hyperlinks?.size) return
+      const atom = childOf(ctx.stream, rec, RT_INTERACTIVE_INFO_ATOM, ctx.budget)
+      if (atom && atom.end - atom.start >= 16 && ctx.stream[atom.start + 8] === II_HYPERLINK_ACTION) href = ctx.hyperlinks.get(ctx.stream.readUInt32LE(atom.start + 4))
+    } else if (rec.type === RT_TEXT_INTERACTIVE_INFO_ATOM) {
+      if (rec.instance === 0 && href && rec.end - rec.start >= 8) {
+        const begin = ctx.stream.readInt32LE(rec.start), end = ctx.stream.readInt32LE(rec.start + 4)
+        if (begin >= 0 && end > begin) links.push({ begin, end, href })
+      }
+      href = undefined
+    }
+  }
+  return { take, links }
 }
 
 // ─── 글머리 ([MS-PPT] 2.9.14~2.9.23, 2.9.35~2.9.36, 2.9.44~2.9.45) ─────
@@ -352,17 +458,18 @@ function styleProp9Items(ctx: Ctx, rec: PptRecord): Array<AutoNumber | undefined
   return out
 }
 
-/** 꼬리표 그릇(RT_ProgTags)에서 이름이 "___PPT9" 인 꼬리표의 데이터(BinaryTagDataBlob) ([MS-PPT] 2.7.16~2.7.18) */
-function pp9Blob(ctx: Ctx, progTags: PptRecord): PptRecord | undefined {
+/** 꼬리표 그릇(RT_ProgTags)에서 이름이 name("___PPT9"·"___PPT10") 인 꼬리표의 데이터(BinaryTagDataBlob) ([MS-PPT] 2.7.16~2.7.18, 2.5.19~2.5.24) */
+function progBlob(ctx: Ctx, progTags: PptRecord, name: string): PptRecord | undefined {
   for (const tag of children(ctx.stream, progTags, ctx.budget)) {
     if (tag.type !== RT_PROG_BINARY_TAG) continue
     const kids = children(ctx.stream, tag, ctx.budget)
-    const name = kids.find(r => r.type === RT_CSTRING)
-    if (!name || dataOf(ctx.stream, name).toString("utf16le") !== "___PPT9") continue
+    const tagName = kids.find(r => r.type === RT_CSTRING)
+    if (!tagName || dataOf(ctx.stream, tagName).toString("utf16le") !== name) continue
     return kids.find(r => r.type === RT_BINARY_TAG_DATA_BLOB)
   }
   return undefined
 }
+const pp9Blob = (ctx: Ctx, progTags: PptRecord) => progBlob(ctx, progTags, "___PPT9")
 
 /** BinaryTagDataBlob 안에 이어 붙은 레코드들:그릇 표지(recVer 0xF)가 없어도 레코드를 담는다 */
 function recordsIn(ctx: Ctx, rec: PptRecord): PptRecord[] {
@@ -449,12 +556,12 @@ function pushShape(shape: ShapeText, page: number, out: IRBlock[], styles: Inher
   if (/[\ufdd0\ufdd1]/.test(shape.text) && !/[^\ufdd0\ufdd1\u0000\s]/.test(shape.text)) return
   const t = shape.textType
   if (t === TX_TITLE || t === TX_CENTER_TITLE) {
-    const text = paragraphs(shape.text, shape.styles, slideNumber).map(p => p.text).join(" ")
+    const text = paragraphs(shape.text, shape.styles, slideNumber, shape.links).map(p => p.text).join(" ")
     if (text) out.push({ type: "heading", level: t === TX_CENTER_TITLE ? 1 : 2, text, pageNumber: page })
     return
   }
   const body = t === TX_BODY || t === TX_HALF_BODY || t === TX_QUARTER_BODY
-  const paras = paragraphs(shape.text, shape.styles, slideNumber)
+  const paras = paragraphs(shape.text, shape.styles, slideNumber, shape.links)
   for (const p of paras) {
     if (p.bullet !== undefined) continue
     const inherited = inheritedBullet(t, p.lvl, styles)
@@ -566,8 +673,16 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
       continue
     } else if (rec.type === RT_TEXT_HEADER_ATOM && rec.end - rec.start >= 4) {
       cur.outline.push({ textType: ctx.stream.readUInt32LE(rec.start), text: "" })
+    } else if ((rec.type === RT_INTERACTIVE_INFO || rec.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && cur.outline.length) {
+      const last = cur.outline[cur.outline.length - 1]
+      last.collect ??= linkCollector(ctx)
+      last.collect.take(rec)
+      if (last.collect.links.length) last.links = last.collect.links
     } else if ((rec.type === RT_TEXT_CHARS_ATOM || rec.type === RT_TEXT_BYTES_ATOM) && cur.outline.length) {
-      cur.outline[cur.outline.length - 1].text = atomText(ctx, rec)
+      const last = cur.outline[cur.outline.length - 1]
+      last.text = atomText(ctx, rec)
+      // 글 범위는 바로 앞 글 atom 의 글자를 센다: 새 글이 오면 앞 글의 링크는 버린다
+      last.links = last.collect = undefined
     } else if (rec.type === RT_STYLE_TEXT_PROP_ATOM && cur.outline.length) {
       cur.outline[cur.outline.length - 1].styleRec = rec
     } else if (META_ATOMS.has(rec.type) && cur.outline.length) {
@@ -589,23 +704,88 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
 function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number): Drawn[] {
   const out: Drawn[] = []
   let deep = false
+  // 도형의 자식은 한 번만 걷는다:그림·글·표 판정이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
+  const drawShape = (kids: PptRecord[]) => {
+    const picture = shapePicture(ctx, kids)
+    if (picture) out.push(picture)
+    const shape = shapeText(ctx, kids, outline)
+    if (shape) out.push(shape)
+  }
   const walk = (rec: PptRecord, depth: number) => {
     if (depth > MAX_DEPTH) { deep = true; return }
-    for (const child of children(ctx.stream, rec, ctx.budget)) {
-      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) walk(child, depth + 1)
+    const items = children(ctx.stream, rec, ctx.budget)
+    // 그룹의 첫 도형은 그룹 자신:속성표에 fIsTable 이 서면 그룹이 표다
+    const first = items[0]?.type === OFFICE_ART_SP_CONTAINER ? children(ctx.stream, items[0], ctx.budget) : undefined
+    const isTable = first !== undefined && isTableGroup(ctx, first)
+    // 표 그룹 안에서 칸이 아닌 것(칸 사각형 없는 도형·그림·안쪽 그룹)은 표 뒤에 그리는 차례대로 낸다: 종전엔 칸이 하나라도 있으면 경고 없이 버렸다
+    const cells: TableCell[] = []
+    const later: Array<() => void> = []
+    const draw = (f: () => void) => (isTable ? later.push(f) : f())
+    items.forEach((child, i) => {
+      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) draw(() => walk(child, depth + 1))
       else if (child.type === OFFICE_ART_SP_CONTAINER) {
-        // 도형의 자식은 한 번만 걷는다:그림·글이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
+        if (i === 0 && first) {
+          if (!isTable) drawShape(first)
+          return
+        }
         const kids = children(ctx.stream, child, ctx.budget)
-        const picture = shapePicture(ctx, kids)
-        if (picture) out.push(picture)
-        const shape = shapeText(ctx, kids, outline)
-        if (shape) out.push(shape)
+        const cell = isTable ? tableCell(ctx, kids, outline) : undefined
+        if (cell) cells.push(cell)
+        else draw(() => drawShape(kids))
       }
-    }
+    })
+    if (cells.length) out.push({ cells })
+    for (const f of later) f()
   }
   walk(drawing, 0)
   if (deep) ctx.warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽: 그룹이 ${MAX_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
   return out
+}
+
+// ─── 표 ([MS-ODRAW] 2.2.59 TABLEFLAGS, 2.3.4.36 tableProperties, 2.2.39 OfficeArtChildAnchor) ─────
+
+/** 그룹 도형의 주·제3 속성표에 tableProperties(0x039F) 의 fIsTable 이 서 있나 */
+function isTableGroup(ctx: Ctx, kids: PptRecord[]): boolean {
+  for (const rec of kids) {
+    if (rec.type !== OFFICE_ART_FOPT && rec.type !== OFFICE_ART_TERTIARY_FOPT) continue
+    for (let i = 0; i < rec.instance; i++) {
+      const at = rec.start + i * 6
+      if (at + 6 > rec.end) break
+      if ((ctx.stream.readUInt16LE(at) & 0x3fff) === 0x039f) return (ctx.stream.readUInt32LE(at + 2) & 0x1) !== 0
+    }
+  }
+  return false
+}
+
+/** 표 그룹 안 도형 하나가 칸이면 그 칸: 그룹 좌표 사각형(OfficeArtChildAnchor)이 있는 도형. 칸 테두리 선 도형과 지운 도형은 칸이 아니다 */
+function tableCell(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): TableCell | undefined {
+  const fsp = kids.find(r => r.type === OFFICE_ART_FSP)
+  if (!fsp || fsp.instance === MSOSPT_LINE || (fsp.end - fsp.start >= 8 && ctx.stream.readUInt32LE(fsp.start + 4) & 0x8)) return undefined
+  const anchor = kids.find(r => r.type === OFFICE_ART_CHILD_ANCHOR)
+  if (!anchor || anchor.end - anchor.start < 16) return undefined
+  const [left, top, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(anchor.start + o))
+  return right > left && bottom > top ? { left, top, right, bottom, text: shapeText(ctx, kids, outline) } : undefined
+}
+
+/** 칸 사각형 → 표 블록:칸 모서리의 x·y 를 모아 격자를 짓고, 여러 격자 칸을 덮는 사각형은 병합 칸(colSpan·rowSpan).
+ *  칸 글은 문단을 줄바꿈으로 잇고, 칸에는 목록이 없으니 자동 번호는 글 앞에 적는다(PPTX 표 칸과 같다. 종전엔 번호가 빠졌다) */
+function tableBlocks(cells: TableCell[], page: number, slideNumber: string, keepEmptyCols?: boolean, budget?: TableCellBudget): IRBlock[] {
+  const xs = [...new Set(cells.flatMap(c => [c.left, c.right]))].sort((a, b) => a - b)
+  const ys = [...new Set(cells.flatMap(c => [c.top, c.bottom]))].sort((a, b) => a - b)
+  const col = new Map(xs.map((x, i) => [x, i])), row = new Map(ys.map((y, i) => [y, i]))
+  const rows: CellContext[][] = ys.slice(1).map(() => [])
+  for (const c of [...cells].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const r = row.get(c.top)!, colAddr = col.get(c.left)!
+    const count = autoNumCounter()
+    const text = c.text ? paragraphs(c.text.text, c.text.styles, slideNumber, c.text.links)
+      .map(p => [count(p, p.autoNum && p.bullet === "unordered" ? "ordered" : p.bullet), p.text].filter(Boolean).join(" ")).join("\n") : ""
+    rows[r].push({ text, colSpan: col.get(c.right)! - colAddr, rowSpan: row.get(c.bottom)! - r, colAddr, rowAddr: r })
+  }
+  const refused = budget?.refused ?? 0
+  const table = buildTable(rows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
+  if (budget && budget.refused > refused) return refusedTableParagraphs(rows, page)
+  if (table.rows === 0 || table.cols === 0) return []
+  return [{ type: "table", table, pageNumber: page }]
 }
 
 /** 도형의 그림:지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면. 설명은 imageAlt 일 때만 주·제3 속성표의 wzDescription(주 속성표 먼저) */
@@ -639,6 +819,9 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   let fromOutline = false
   let fopt: PptRecord | undefined
   let metas: PptRecord[] = []
+  let links: TextLink[] | undefined
+  const newCollector = () => (ctx.hyperlinks?.size ? linkCollector(ctx) : undefined)
+  let collect = newCollector()
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (ctx.stream.readUInt32LE(rec.start + 4) & 0x8) return null // fDeleted
@@ -660,17 +843,21 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
         if (t.type === RT_OUTLINE_TEXT_REF_ATOM && t.end - t.start >= 4) {
           const ref = outline[ctx.stream.readInt32LE(t.start)]
           // 도형 여럿이 같은 목록 글을 가리켜도 낼 때마다 센다:큰 글 하나를 도형 수만큼 내는 파일을 글자 상한이 막는다
-          if (ref) { spendText(ctx.text, ref.text.length); textType = ref.textType; text = ref.text; styles = ref.styles; fromOutline = true }
+          if (ref) { spendText(ctx.text, ref.text.length); textType = ref.textType; text = ref.text; styles = ref.styles; links = ref.links; fromOutline = true }
         } else if (t.type === RT_TEXT_HEADER_ATOM && t.end - t.start >= 4) {
           textType = ctx.stream.readUInt32LE(t.start)
         } else if (t.type === RT_TEXT_CHARS_ATOM || t.type === RT_TEXT_BYTES_ATOM) {
           text = atomText(ctx, t)
+          // 글 범위는 바로 앞 글 atom 의 글자를 센다: 새 글이 오면 앞 글의 링크는 버린다(양식·메타 글자와 같다)
           styleRec = undefined
           metas = []
+          collect = newCollector()
         } else if (t.type === RT_STYLE_TEXT_PROP_ATOM && text !== undefined && !fromOutline) {
           styleRec = t
         } else if (META_ATOMS.has(t.type) && text !== undefined && !fromOutline) {
           metas.push(t)
+        } else if ((t.type === RT_INTERACTIVE_INFO || t.type === RT_TEXT_INTERACTIVE_INFO_ATOM) && collect && text !== undefined && !fromOutline) {
+          collect.take(t)
         }
       }
     }
@@ -687,7 +874,53 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
   if (text === undefined) return null
   if (styleRec && !fromOutline) styles = paraStyles(ctx, styleRec, text, prop9)
   text = markMetas(ctx, text, metas)
-  return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}) }
+  if (!fromOutline && collect?.links.length) links = collect.links
+  return { textType: textType ?? -1, placement, text, ...(styles ? { styles } : {}), ...(links ? { links } : {}) }
+}
+
+// ─── 메모 ([MS-PPT] 2.5.19~2.5.29) ─────────────────────
+
+/** 슬라이드 메모(댓글):슬라이드 꼬리표 "___PPT10" 의 Comment10Container 마다 하나, 적힌 차례대로.
+ *  붙은 글은 PPTX 옛 메모(p:cm)처럼 슬라이드 제목. 시각(DateTimeStruct = SYSTEMTIME)은 초까지, 글이 없는 메모는 뺀다 */
+function slideComments(ctx: Ctx, slideKids: PptRecord[], title: string): MemoNote[] {
+  const tags = slideKids.find(r => r.type === RT_PROG_TAGS)
+  const blob = tags ? progBlob(ctx, tags, "___PPT10") : undefined
+  if (!blob || ctx.memoRead > MAX_MEMO_CHARS) return []
+  const out: MemoNote[] = []
+  for (const rec of recordsIn(ctx, blob)) {
+    if (rec.type !== RT_COMMENT10) continue
+    let author: string | undefined, text = "", createdAt: string | undefined
+    for (const k of children(ctx.stream, rec, ctx.budget)) {
+      if (k.type === RT_CSTRING && k.instance <= 1) {
+        // 푼 메모 글(작성자 포함)은 문서 하나에 메모 글 상한까지: 겹친 슬라이드 레코드가 큰 메모 꼬리표 하나를 함께 가리키면 장마다 다시 풀었다
+        // (공백뿐인 100만 자 메모를 2,000장이 가리키는 2MB 파일이 2.8초). 실은 메모 예산이 글을 세지만, 버리는 공백 메모는 세지 않는다
+        ctx.memoRead += (k.end - k.start) >>> 1
+        if (ctx.memoRead > MAX_MEMO_CHARS) {
+          ctx.warnings.push({ code: "PARTIAL_PARSE", message: `PPT 메모 글이 문서 상한(${MAX_MEMO_CHARS.toLocaleString("en-US")}자)을 넘어 뒤 메모는 읽지 않았습니다` })
+          return out
+        }
+        const s =ctx.stream.toString("utf16le", k.start, k.start + ((k.end - k.start) & ~1)).replace(/\0[\s\S]*$/, "")
+        if (k.instance === 0) author = s.trim() || undefined
+        else text = s.replace(/\r\n?/g, "\n").trim()
+      } else if (k.type === RT_COMMENT10_ATOM && k.end - k.start >= 20) {
+        const [y, mo, , d, h, mi, se] = [0, 2, 4, 6, 8, 10, 12].map(o => ctx.stream.readUInt16LE(k.start + 4 + o))
+        const p2 = (n: number) => String(n).padStart(2, "0")
+        if (y >= 1601 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h < 24 && mi < 60 && se < 60) createdAt = `${y}-${p2(mo)}-${p2(d)}T${p2(h)}:${p2(mi)}:${p2(se)}`
+      }
+    }
+    if (text) out.push({ text, anchor: title, paragraph: title, offset: 0, ...(author ? { author } : {}), ...(createdAt ? { createdAt } : {}) })
+  }
+  return out
+}
+
+/** 슬라이드 제목(제목·가운데 제목 개체 틀)의 평문:문단은 공백으로 잇는다(PPTX 메모의 제목과 같은 꼴) */
+function slideTitle(shapes: Drawn[], slideNumber: string): string {
+  for (const s of shapes) {
+    if ("pib" in s || "cells" in s || (s.textType !== TX_TITLE && s.textType !== TX_CENTER_TITLE)) continue
+    // 쪽 번호·날짜 자리 표시 글자(markMetas)는 제목 블록처럼 슬라이드 번호·빈 글로: 그대로 두면 유니코드 비문자가 붙은 글에 남았다
+    return s.text.split(META_BLANK).join("").split(META_SLIDE_NUMBER).join(slideNumber).split("\r").map(l => l.replace(/\u0000/g, "").replace(/[\u0001-\u001f]/g, " ").trim()).filter(Boolean).join(" ")
+  }
+  return ""
 }
 
 // ─── 마스터 ────────────────────────────────────────────
@@ -749,7 +982,7 @@ function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number
     if (!slideId || out.has(slideId)) continue
     const texts: ShapeText[] = []
     for (const s of drawingTexts(ctx, drawing, [], 0)) {
-      if ("pib" in s) continue
+      if ("pib" in s || "cells" in s) continue
       if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) texts.push(s)
     }
     if (texts.some(s => s.text.trim())) out.set(slideId, texts)
@@ -775,7 +1008,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
-  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set() }
+  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set(), memoRead: 0 }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
   let start = currentEditOffset(streamOf("Current User"))
@@ -793,8 +1026,10 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   // 3. 문서 → 슬라이드·노트 목록
   const doc = persistRecord(ctx, persist, newest.docPersistIdRef, RT_DOCUMENT)
   if (!doc) throw new KordocError("PPT 문서 레코드(DocumentContainer)를 찾지 못해 복구할 수 없습니다")
-  const lists = children(stream, doc, ctx.budget).filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
-  const environment = children(stream, doc, ctx.budget).find(r => r.type === RT_ENVIRONMENT)
+  const docKids = children(stream, doc, ctx.budget)
+  ctx.hyperlinks = hyperlinks(ctx, docKids)
+  const lists = docKids.filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
+  const environment = docKids.find(r => r.type === RT_ENVIRONMENT)
   if (environment) ctx.symbolFonts = symbolFonts(ctx, environment)
   const slideListRec = lists.find(r => r.instance === 0)
   const slides = slideListRec ? slideList(ctx, slideListRec, outlineProps9(ctx, doc)) : []
@@ -813,6 +1048,10 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
 
   // 4~5. 슬라이드마다 도형 글 + 노트
   const blocks: IRBlock[] = []
+  // 문서 표 칸 예산(PPTX 와 같은 newTableCellBudget):격자가 칸 수보다 터무니없이 크면 칸 글을 문단으로
+  const tableBudget = newTableCellBudget()
+  const memos: MemoNote[] = []
+  const memoBudgetLeft = memoBudget()
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
   const readSlides = new Map<number, number>()
   for (let i = 0; i < slides.length; i++) {
@@ -840,23 +1079,36 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (drawing) shapes = drawingTexts(ctx, drawing, entry.outline, page)
     else {
       // 슬라이드 레코드나 그림을 못 읽으면 슬라이드 목록의 개체 틀 글만이라도
-      shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}) }))
+      shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}), ...(o.links ? { links: o.links } : {}) }))
       warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 슬라이드 그림을 읽지 못해 ${entry.outline.some(o => o.text.trim()) ? "개체 틀 글만 냈습니다" : "글을 내지 못했습니다"}` })
     }
     const inherited: InheritedStyles = { master: masterStyles(ctx, slideMasterId(ctx, kids), masters, persist, masterCache), doc: docStyles }
+    const first = blocks.length
     for (const s of shapes) {
       if ("pib" in s) {
         const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
         if (image) blocks.push(image)
-      } else pushShape(s, page, blocks, inherited, slideNumber)
+      } else if ("cells" in s) blocks.push(...tableBlocks(s.cells, page, slideNumber, options?.keepTrailingEmptyCols, tableBudget))
+      else pushShape(s, page, blocks, inherited, slideNumber)
     }
     // 노트의 글머리·번호는 문단이 정한 것만(PPTX 와 같다):마스터 양식은 보지 않는다
     const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, s.styles, slideNumber))
     for (const p of body) if (p.autoNum && p.bullet === "unordered") p.bullet = "ordered"
     const text = notesBody(body)
     if (text) blocks.push({ type: "paragraph", text, quote: true, preserveWhitespace: true, pageNumber: page })
+    // 슬라이드 메모: 본문에 섞지 않고 결과 memos 로(PPTX 와 같다). 블록 순번은 이 슬라이드 블록 안에서, 못 찾으면 슬라이드 첫 블록
+    const found = slideComments(ctx, kids, slideTitle(shapes, slideNumber))
+    if (found.length) {
+      for (const m of locateMemoBlocks(blocks.slice(first), found, warnings, memoBudgetLeft)) {
+        if (m.blockIndex !== undefined) m.blockIndex += first
+        else if (blocks.length > first) m.blockIndex = first
+        memos.push(m)
+      }
+    }
   }
   if (ctx.budget.exhausted) warnings.push({ code: "PARTIAL_PARSE", message: `PPT 레코드 수 상한에 걸려 뒤쪽 글을 읽지 않았습니다` })
+  const budgetWarning = tableBudgetWarning(tableBudget)
+  if (budgetWarning) warnings.push(budgetWarning)
 
   // 메타데이터:OLE2 SummaryInformation (HWP5 와 같은 속성 집합). 슬라이드는 실제 표시 쪽이라 pageMode "layout"
   const metadata: DocumentMetadata = { pageCount: slides.length, pageMode: "layout" }
@@ -874,5 +1126,6 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     outline: outline.length > 0 ? outline : undefined,
     warnings: warnings.length > 0 ? warnings : undefined,
     images: pictures.images.length > 0 ? pictures.images : undefined,
+    ...(memos.length ? { memos } : {}),
   }
 }

@@ -82,6 +82,7 @@ npx kordoc 문서.pdf -o 문서.hwpx   # PDF·DOCX 등도 읽은 내용으로 HW
 npx kordoc pack build 보고서1.hwpx 보고서2.hwpx 보고서3.hwpx --name 광양시 -o 광양시.kpack   # 기관팩 (docs/agency-pack.md)
 npx kordoc generate 새보고서.md --pack 광양시.kpack -o 새보고서.hwpx
 npx kordoc fill --template gian -j 값.json -o 기안문.hwpx
+npx kordoc fill 통지서.hwpx --rows 명단.xlsx --out-dir 결과 --name "{성명}"   # 명단 한 줄마다 한 장씩 (첫 줄은 서식 칸 이름)
 npx kordoc lint 보고서.hwpx --gate --preset 보고서
 ```
 

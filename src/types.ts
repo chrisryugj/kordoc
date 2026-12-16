@@ -216,12 +216,14 @@ export interface DocumentMetadata {
   createdAt?: string
   /** 수정일시 (ISO 8601) */
   modifiedAt?: string
-  /** 페이지/섹션 수 — pageMode="layout"이면 실제 페이지 수, "section"이면 섹션 수 */
+  /** 페이지/섹션 수 — pageMode="layout"이면 조판 정보로 센 페이지 수, "section"이면 섹션 수 */
   pageCount?: number
   /**
    * 페이지 경계 신뢰도 (#66) — "layout": 조판 정보 기반 실제 페이지
    * (한컴 저장본 HWP/HWPX·PDF·COM, PPTX 슬라이드, Word 조판 표지로 센 쪽 수가 app.xml Pages 와 같은 DOCX), "section": 섹션 단위 근사
    * (조판 캐시 없는 생성 파일). HWP/HWPX/PDF·PPTX·DOCX에서만 설정된다.
+   * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
+   * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
    */
   pageMode?: "layout" | "section"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */
@@ -331,7 +333,7 @@ export interface ParseOptions {
   /** 미기입 누름틀 안내문도 마크다운에 낸다 (#92). 기본 false: 종전대로 뺀다(한컴은 화면에만 흐리게 보이고 인쇄하지 않는 글).
    *  빈 서식 문서에서 "이 칸에 무엇을 적나"(예: "학교명 기재 금지")가 안내문뿐일 때 켠다. HWPX·HWP5 */
   includeFieldPlaceholders?: boolean
-  /** 메모(한글 "메모 넣기")를 마크다운 끝에 "메모" 절로 모아 낸다 (#180). 기본 false: 본문만, 메모는 결과 `memos` 로만. HWPX·HWP5·DOCX·XLSX·ODT·PPTX(슬라이드 메모) */
+  /** 메모(한글 "메모 넣기")를 마크다운 끝에 "메모" 절로 모아 낸다 (#180). 기본 false: 본문만, 메모는 결과 `memos` 로만. HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT(슬라이드 메모) */
   memos?: boolean
   /** 비밀번호로 보호된 문서의 열기 암호.
    *  HWPX(ODF AES-256-CBC)·HWP3(DES) 지원. 한컴 DRM(문서 보안)은 별개라 해당 없음. */
@@ -396,9 +398,9 @@ export interface ParseOptions {
   qrCodes?: boolean
   /** 그림 설명(대체 텍스트)을 그림 블록 `alt` 와 Markdown 그림 자리 다음 줄 "*그림: 설명*" 으로 낸다. 기본 false — 끄면 출력 불변.
    *  켜도 사람이 쓴 설명이 아닌 값은 뺀다: PowerPoint·Word 자동 생성 설명, 경로(드라이브 문자·\\·/ 로 시작), 그림 파일 이름, 숫자만, 문장 부호만.
-   *  지금은 PPTX·DOCX·PPT 를 읽는다. `images: false` 여도 낸다 */
+   *  지금은 PPTX·DOCX·PPT·HWPX·HWP 를 읽는다. `images: false` 여도 낸다 */
   imageAlt?: boolean
-  /** XLSX 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
+  /** XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
   xlsxPercent?: boolean
   /** PPTX 슬라이드 안 도형을 읽는 순서 (#316). 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서) 그대로.
    *  `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저. 그룹·mc:AlternateContent 는 한 덩어리로 놓고, 위치 없는 개체 틀은
@@ -489,7 +491,7 @@ export type WarningCode =
   | "OCR_LOW_CONF"
   | "COM_EMPTY"
   | "DRM_COM_FALLBACK"
-  /** pages 옵션 요청됐으나 조판 캐시가 없어 섹션 단위 근사로 적용됨 (#66) */
+  /** 조판 캐시 없는 섹션 단위 필터(#66) 또는 표 내부 경계 누락 가능성(#369, page부터 근사) */
   | "PAGE_BOUNDARY_APPROXIMATE"
 
 /** 문서 구조 (헤딩 트리) */
@@ -552,13 +554,14 @@ export interface ParseSuccess extends ParseResultBase {
   images?: ExtractedImage[]
   /**
    * 페이지별 마크다운 (#68) — `blocks` 의 `pageNumber` 로 갈라 페이지마다 다시
-   * 마크다운을 만든 것. 페이지 경계의 신뢰도는 `metadata.pageMode` 를 따른다
-   * ("layout" = 실제 페이지, "section" = 섹션 근사). `pages` 옵션으로 범위를
+   * 마크다운을 만든 것. 페이지 경계는 `metadata.pageMode` 와 PAGE_BOUNDARY_APPROXIMATE 경고를 함께 확인한다
+   * ("layout" = 조판 정보 기준, "section" = 섹션 근사). `pages` 옵션으로 범위를
    * 줄이면 그 범위만 담긴다. 페이지 번호를 매기지 않는 문서(Word 조판 표지가 없는 DOCX 등)에서는 없고,
    * XLSX 는 `pageCount` 와 같은 의미로 시트 한 장이 한 쪽이다.
    *
-   * 여러 페이지에 걸친 표는 시작 페이지 한 블록이라, 표가 이어지는 중간
-   * 페이지의 `markdown` 은 빈 문자열일 수 있다 (현 IR 구조의 한계).
+   * 여러 페이지에 걸친 표는 `blocks` 에서 시작 페이지 한 블록이다. PDF 와 HWP/HWPX("layout")는 여기서
+   * 행이 놓인 쪽마다 표를 갈라 싣고(#136, #369), 그 밖의 형식은 표가 이어지는 중간 페이지의 `markdown` 이
+   * 빈 문자열일 수 있다 (현 IR 구조의 한계).
    */
   pages?: PageMarkdown[]
   /** 페이지별 텍스트 품질 신호 — PDF에서만 제공 */
@@ -569,7 +572,7 @@ export interface ParseSuccess extends ParseResultBase {
   ocrLines?: OcrPageLines[]
   /** OCR 경로가 읽은 페이지 래스터 — `pageImages` 옵션을 켠 PDF·이미지 입력에서만. 쪽 번호 순 */
   pageImages?: PageImage[]
-  /** 문서의 메모(한글 "메모 넣기"). 메모가 있는 HWPX·HWP5·DOCX(메모)·XLSX(칸 메모)·ODT(office:annotation)·PPTX(슬라이드 메모) 문서에서만, 문서 순서 (#180). 본문 마크다운에는 섞지 않는다
+  /** 문서의 메모(한글 "메모 넣기"). 메모가 있는 HWPX·HWP5·DOCX(메모)·XLSX(칸 메모)·ODT(office:annotation)·PPTX·PPT(슬라이드 메모) 문서에서만, 문서 순서 (#180). 본문 마크다운에는 섞지 않는다
    *  (`memos` 옵션을 켜면 끝에 모아 낸다) */
   memos?: MemoNote[]
 }
@@ -908,7 +911,7 @@ export interface InternalParseResult {
   outline?: OutlineItem[]
   warnings?: ParseWarning[]
   images?: ExtractedImage[]
-  /** HWPX·HWP5·DOCX·XLSX·ODT·PPTX: 메모 (#180) */
+  /** HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT: 메모 (#180) */
   memos?: MemoNote[]
   /** 차트 조판 전용 HWP/HWPX 사본. undefined는 원본 사용, null은 문서 조판 생략. */
   chartRenderBuffer?: ArrayBuffer | null

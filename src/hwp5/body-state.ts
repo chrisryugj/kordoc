@@ -31,6 +31,8 @@ export interface Hwp5DocState {
   keepTrailingEmptyCols?: boolean
   /** 미기입 누름틀 안내문도 본문에 — ParseOptions.includeFieldPlaceholders (#92) */
   includeFieldPlaceholders?: boolean
+  /** 그림 개체 설명문을 그림 블록 alt 로 — ParseOptions.imageAlt */
+  imageAlt?: boolean
   /** 메모 (#180) — 붙은 글은 문단을 읽을 때, 메모 글은 구역 끝 메모 목록에서 채운다 */
   memos: MemoNote[]
   /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
@@ -68,6 +70,7 @@ export function createHwp5DocState(): Hwp5DocState {
 export interface Hwp5PageMap {
   base: number
   pageAtPara: number[]
+  rowPages?: ReadonlyMap<number, number[]>
   oleControlPages?: ReadonlyMap<number, number>
 }
 

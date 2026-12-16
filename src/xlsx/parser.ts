@@ -21,6 +21,8 @@ import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks } from "./sheet-links.js"
 import { decodeXstring } from "./xstring.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { percentDecimals, percentText, type PercentDigits } from "./percent-format.js"
+export { percentDecimals, percentText, type PercentDigits }
 
 // ─── 상수 ────────────────────────────────────────────
 
@@ -419,38 +421,6 @@ function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Ma
   return dateXfs
 }
 
-/** 백분율 서식의 소수 자리: max 까지 반올림하고, min 을 넘는 끝 0 은 뺀다("0.##%" 은 0~2) */
-export interface PercentDigits { min: number; max: number }
-
-/** 백분율 서식의 소수 자리 (내장 9 "0%"·10 "0.00%", 따옴표·역슬래시 밖에 % 가 든 사용자 서식). 아니면 null (ECMA-376 §18.8.30) */
-function percentDecimals(fmtId: number, custom: Map<number, string>): PercentDigits | null {
-  if (fmtId === 9) return { min: 0, max: 0 }
-  if (fmtId === 10) return { min: 2, max: 2 }
-  const code = custom.get(fmtId)
-  if (!code) return null
-  // 첫 구역(양수)만, 따옴표 글·역슬래시 글자는 빼고 본다
-  const first = code.split(";")[0].replace(/"[^"]*"|\\./g, "")
-  if (!first.includes("%") || /[yYmMdDhHsS]/.test(first)) return null
-  const digits = (/\.([0#?]+)/.exec(first)?.[1] ?? "").slice(0, 30) // 엑셀 소수 자리 상한 30
-  return { min: digits.lastIndexOf("0") + 1, max: digits.length }
-}
-
-/**
- * 백분율 칸 값: 엑셀 화면처럼 100 을 곱해 % 를 붙인다(0.25 → "25%"). 숫자가 아니면 null.
- * 엑셀은 15자리 십진 값을 반올림한다. 이진 값을 곱해 toFixed 하면 0.285 가 28.499… 라 "28%"(화면 29%)가 됐다: 0.00% 서식의 끝자리 5 는 절반 가까이 틀렸다
- */
-export function percentText(raw: string, { min, max }: PercentDigits): string | null {
-  const n = Number(raw.trim())
-  if (!raw.trim() || !Number.isFinite(n)) return null
-  const [mantissa, exp] = Math.abs(n).toExponential(14).split("e")
-  const digits = BigInt(mantissa.replace(".", "")), shift = Number(exp) - 14 + 2 + max
-  const scaled = shift >= 0 ? digits * 10n ** BigInt(shift) : (digits + 5n * 10n ** BigInt(-shift - 1)) / 10n ** BigInt(-shift)
-  const text = scaled.toString().padStart(max + 1, "0"), point = text.length - max
-  let end = text.length
-  while (end > point + min && text[end - 1] === "0") end--
-  return `${n < 0 ? "-" : ""}${text.slice(0, point)}${end > point ? "." + text.slice(point, end) : ""}%`
-}
-
 // ─── 시트 목록 파싱 ─────────────────────────────────────
 
 interface SheetInfo {
@@ -612,9 +582,11 @@ function parseWorksheet(
         }
 
         // 계산한 적 없는 수식만 수식으로 보인다. t="str" 의 빈 값은 =IF(B3="","",…) 가 낸 빈칸이다(종전엔 빈칸 자리에 수식 글이 나갔다).
+        // t 없는 <v></v> 는 값을 저장하지 않는 프로그램이 쓴 꼴이라 수식, t="str" 이어도 <v> 가 아예 없으면 결과가 없어 수식이다.
         // 공유 수식은 둘째 칸부터 <f/> 에 글이 없다("=" 하나만 나갔다)
-        const formula = !value && type !== "str" && fElements.length > 0 ? getTextContent(fElements[0]) : ""
-        if (formula) value = `=${cellText(formula)}`
+        const computedEmpty = type === "str" && vElements.length > 0
+        const formula = !value && !computedEmpty && fElements.length > 0 ? getTextContent(fElements[0]) : ""
+        if (formula.trim()) value = `=${cellText(formula)}`
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
         let row = rows.get(pos.row)

@@ -27,6 +27,26 @@ describe("오피스 링크", () => {
     assert.doesNotMatch(r.markdown, /javascript/)
   })
 
+  it("XLSX: 바깥 링크에 location 이 함께 있으면 주소#위치, 주소에 # 가 이미 있으면 그대로", async () => {
+    // ECMA-376 §18.3.1.47 hyperlink: r:id 가 있으면 location 은 그 대상 문서 안 위치다. 종전엔 location 을 버려 문서 첫머리로 갔다
+    const zip = new JSZip()
+    zip.file("[Content_Types].xml", CT("xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"))
+    zip.file("_rels/.rels", ROOT("xl/workbook.xml"))
+    zip.file("xl/workbook.xml", `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+    zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`)
+    const cell = (ref: string, t: string) => `<c r="${ref}" t="inlineStr"><is><t>${t}</t></is></c>`
+    zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheetData>`
+      + `<row r="1">${cell("A1", "절")}${cell("B1", "이미")}${cell("C1", "안쪽")}</row></sheetData>`
+      + `<hyperlinks><hyperlink ref="A1" r:id="rId7" location="sec 2(가)"/><hyperlink ref="B1" r:id="rId8" location="x"/><hyperlink ref="C1" location="S!A1"/></hyperlinks></worksheet>`)
+    zip.file("xl/worksheets/_rels/sheet1.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="${REL}/hyperlink" Target="https://example.com/page" TargetMode="External"/><Relationship Id="rId8" Type="${REL}/hyperlink" Target="https://example.com/a#top" TargetMode="External"/></Relationships>`)
+    const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.ok(r.markdown.includes("[절](https://example.com/page#sec%202%28가%29)"), r.markdown)
+    assert.ok(r.markdown.includes("[이미](https://example.com/a#top)"), r.markdown)
+    assert.match(r.markdown, /\| 안쪽 \|/)
+  })
+
   it("PPTX: 바깥 링크 관계의 XML 표기가 달라도 같은 주소가 이어진 조각은 한 링크", async (t) => {
     const zip = new JSZip()
     const P = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}"`

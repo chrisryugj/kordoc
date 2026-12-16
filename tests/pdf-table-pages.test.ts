@@ -5,9 +5,13 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { blocksToPages } from "../src/page-markdown.js"
+import { blocksToMarkdown } from "../src/table/builder.js"
 import { mergeCrossPageTables } from "../src/pdf/table-parts.js"
 import { mergeContinuedCells } from "../src/pdf/cell-continuation.js"
 import { splitPageTables } from "../src/pdf/table-pages.js"
+import { trimTrailingEmptyTableCols } from "../src/pdf/table-trim.js"
+import { joinLatinCellWraps } from "../src/pdf/text-clean.js"
 import { CLIP_TABLES, CONT_PARTS, TABLE_COLXS, recordCellLines } from "../src/pdf/table-meta.js"
 import { CELL_EDGES, CELL_PAGES, unframeLayoutTables } from "../src/table/layout-frames.js"
 import type { IRBlock, IRCell, IRTable } from "../src/types.js"
@@ -42,14 +46,116 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     return [tableBlock(prev, 1), tableBlock(curr, 2)]
   }
 
-  it("뒤 쪽 행은 뒤 쪽 항목으로 — 되풀이 머리 행은 빠진 채", () => {
+  it("반복 머리 행은 문서에 한 번, 쪽별 마크다운에는 원래 있던 쪽마다 한 번 남긴다 (#370)", () => {
+    const blocks = [10, 11, 12].map(page => {
+      const t = grid(3, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "장비"], [1, 1, String(page)], [2, 0, "운송"], [2, 1, "5"]])
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    const original = blocksToPages(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 7)
+    const document = blocksToMarkdown(blocks)
+    assert.equal(document.match(/항목/g)?.length, 1)
+    assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
+    assert.equal(blocksToMarkdown(blocks), document)
+  })
+
+  it("클립 표에서 머리가 없는 쪽에는 앞 쪽 머리나 제목을 덧붙이지 않는다", () => {
+    const first = grid(3, 2, [[0, 0, "지원 내역", 2], [1, 0, "항목"], [1, 1, "금액"], [2, 0, "장비"], [2, 1, "10"]])
+    const next = grid(2, 2, [[0, 0, "항목"], [0, 1, "금액"], [1, 0, "시험"], [1, 1, "20"]])
+    const last = grid(2, 2, [[0, 0, "운송"], [0, 1, "30"], [1, 0, "보관"], [1, 1, "40"]])
+    const blocks = [first, next, last].map((t, i) => {
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, i + 1)
+    })
+    const original = view(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.deepEqual(view(splitPageTables(blocks)), original)
+  })
+
+  it("세로 병합된 두 줄 머리를 원래 모양으로 돌려놓는다", () => {
+    const blocks = [1, 2].map(page => tableBlock(grid(3, 3, [
+      [0, 0, "항목", 1, 2], [0, 1, "한도", 2], [1, 1, "일반"], [1, 2, "특별"],
+      [2, 0, "사업 " + page], [2, 1, "10"], [2, 2, "20"],
+    ]), page))
+    const original = blocksToPages(blocks)
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 4)
+    assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
+  })
+
+  it("돌려놓은 머리 행은 문서 머리 행과 같은 정리를 거친 모양이다 (후행 빈 열 자르기·라틴 줄 잇기)", () => {
+    // 셋째 열은 모든 쪽에서 비어 잘리고, "Unit⏎price" 는 문서 머리 행에서 한 줄로 이어진다
+    const blocks = [10, 11].map(page => {
+      const t = grid(3, 3, [[0, 0, "Unit\nprice"], [0, 1, "한도", 2], [1, 0, "장비"], [1, 1, String(page)], [2, 0, "운송"], [2, 1, "5"]])
+      TABLE_COLXS.set(t, [50, 250, 400, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    mergeCrossPageTables(blocks)
+    trimTrailingEmptyTableCols(blocks)
+    joinLatinCellWraps(blocks)
+    const pages = blocksToPages(splitPageTables(blocks))!
+    assert.deepEqual(pages.map(p => p.markdown.split("\n").slice(0, 2).join("\n")), [10, 11].map(() => "| Unit price | 한도 |\n| --- | --- |"))
+  })
+
+  it("앞 조각과 열 짜임이 달라 합집합 격자로 이은 표도 뒤 쪽마다 머리 행을 돌려놓는다", () => {
+    const H = new Map([[1, 842], [2, 842], [3, 842]])
+    const clip = (t: IRTable, xs: number[], page: number): IRBlock => {
+      TABLE_COLXS.set(t, xs)
+      CLIP_TABLES.add(t)
+      return { type: "table", table: t, pageNumber: page, bbox: { page, x: xs[0], y: 60, width: xs.at(-1)! - xs[0], height: 720 } }
+    }
+    // 첫 쪽 본문에만 열 경계(400)가 하나 더 있다
+    const blocks = [
+      clip(grid(2, 3, [[0, 0, "항목"], [0, 1, "한도", 2], [1, 0, "장비"], [1, 1, "10"], [1, 2, "비고"]]), [50, 250, 400, 500], 1),
+      clip(grid(2, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "운송"], [1, 1, "20"]]), [50, 250, 500], 2),
+      clip(grid(2, 2, [[0, 0, "항목"], [0, 1, "한도"], [1, 0, "보관"], [1, 1, "30"]]), [50, 250, 500], 3),
+    ]
+    mergeCrossPageTables(blocks, H)
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].table!.rows, 4)
+    const pages = blocksToPages(splitPageTables(blocks))!
+    assert.deepEqual(pages.map(p => p.markdown.match(/항목/g)?.length), [1, 1, 1])
+    assert.deepEqual(pages.map(p => p.markdown.indexOf("항목") < p.markdown.indexOf(["장비", "운송", "보관"][p.pageNumber - 1])), [true, true, true])
+  })
+
+  it("틀 풀기가 이은 표를 새 표로 짜도(선 밖 빈 열 접기) 뒤 쪽 머리 행을 돌려놓는다", () => {
+    const FULL = { t: true, b: true, l: true, r: true }, NONE = { t: false, b: false, l: false, r: false }
+    const blocks = [1, 2].map(page => {
+      // 첫 열은 선 밖 빈 들여쓰기 칸 — 틀 풀기가 접어 2열 새 표가 된다
+      const t = grid(2, 3, [[0, 1, "항목"], [0, 2, "한도"], [1, 1, "사업 " + page], [1, 2, String(page * 10)]])
+      for (const row of t.cells) row.forEach((c, k) => CELL_EDGES.set(c, k ? FULL : NONE))
+      TABLE_COLXS.set(t, [30, 50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    const merged = blocks[0].table!
+    const out = unframeLayoutTables(blocks)
+    assert.notEqual(out[0].table, merged)
+    assert.equal(out[0].table!.cols, 2)
+    assert.deepEqual(view(splitPageTables(out)), [
+      [1, [["항목", "한도"], ["사업 1", "10"]]],
+      [2, [["항목", "한도"], ["사업 2", "20"]]],
+    ])
+  })
+
+  it("뒤 쪽 항목에는 되풀이 머리 행과 뒤 쪽 본문만 남긴다", () => {
     const blocks = blocksOf("기관이 지원한다.", "사업을 검토한다.", "가. 첫 기관", "나. 둘째 기관")
     mergeCrossPageTables(blocks)
     assert.equal(blocks.length, 1)
     assert.equal(blocks[0].table!.rows, 3)
     assert.deepEqual(view(splitPageTables(blocks)), [
       [1, [["현행", "개정안"], ["가. 첫 기관", "기관이 지원한다."]]],
-      [2, [["나. 둘째 기관", "사업을 검토한다."]]],
+      [2, [["현행", "개정안"], ["나. 둘째 기관", "사업을 검토한다."]]],
     ])
     // 문서 블록은 이은 그대로
     assert.equal(blocks[0].table!.rows, 3)
@@ -62,7 +168,7 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     const split = splitPageTables(blocks)
     assert.deepEqual(split.map(b => b.pageNumber), [1, 2])
     assert.equal(split[0].table!.cells[1][1].text, "기관이 지원하는")
-    assert.equal(split[1].table!.cells[0][1].text, "사업의 세부 내용을 검토한다.")
+    assert.deepEqual(split[1].table!.cells.map(row => row[1].text), ["개정안", "사업의 세부 내용을 검토한다."])
   })
 
   it("칸 이어짐(쪽을 넘은 1칸 조각)도 칸 안 블록의 쪽으로 가른다", () => {
@@ -99,7 +205,7 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     mergeCrossPageTables(blocks)
     assert.deepEqual(view(splitPageTables(blocks)), [
       [1, [["현행", "개정안"], ["가. 첫 기관", "기관이 개정안을 지원한다."]]],
-      [2, [["나. 둘째 기관", "사업을 검토한다."]]],
+      [2, [["현행", "개정안"], ["나. 둘째 기관", "사업을 검토한다."]]],
     ])
   })
 
@@ -142,5 +248,109 @@ describe("틀 풀기는 칸이 놓인 쪽을 따른다", () => {
     CELL_PAGES.set(t.cells[1][0], 11)
     const out = unframeLayoutTables([{ type: "table", table: t, pageNumber: 1 }])
     assert.deepEqual(out.map(b => [b.type, b.pageNumber, b.text]), [["paragraph", 1, "앞 쪽 문단"], ["paragraph", 11, "뒤 쪽 비고"]])
+  })
+})
+
+describe("띠로 나뉜 이은 표의 뒤 쪽 머리 행 (#370)", () => {
+  const FULL = { t: true, b: true, l: true, r: true }, NONE = { t: false, b: false, l: false, r: false }
+  // 가로선만 아래로 긋는 머리 행 — 세로선·윗선이 없어 표 띠가 아니라 글 행이 된다 (강원 정보화 계획 "서비스 | 주체 | 세부내용")
+  const OPEN_HEAD = { t: false, b: true, l: false, r: false }
+  type Row = { cells: string[]; edges: typeof FULL }
+  const ruled = (...cells: string[]): Row => ({ cells, edges: FULL })
+  const text = (s: string, edges = NONE): Row => ({ cells: [s], edges })
+  const head = (...cells: string[]): Row => ({ cells, edges: OPEN_HEAD })
+  /** 2열 클립 표 조각 — 글 행(칸 하나)은 두 열에 걸친다 */
+  const part = (page: number, rows: Row[]): IRBlock => {
+    const t = grid(rows.length, 2, rows.flatMap((row, r) =>
+      row.cells.length === 1 ? [[r, 0, row.cells[0], 2] as [number, number, string, number]] : row.cells.map((s, c) => [r, c, s] as [number, number, string])))
+    rows.forEach((row, r) => { for (const c of t.cells[r]) CELL_EDGES.set(c, row.edges) })
+    TABLE_COLXS.set(t, [50, 250, 500])
+    CLIP_TABLES.add(t)
+    return tableBlock(t, page)
+  }
+  /** 이어 붙이고 틀을 푼 뒤 쪽별로 가른 블록 → [쪽, 문단 글 | 표 행 글] */
+  const pages = (blocks: IRBlock[]): Array<[number | undefined, string | string[][]]> => {
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.filter(b => b.type === "table").length, 1)
+    return splitPageTables(unframeLayoutTables(blocks)).map(b => [b.pageNumber, b.table ? b.table.cells.map(row => row.map(c => c.text)) : b.text!])
+  }
+
+  it("머리 행이 든 띠가 뒤 쪽으로 이어지면 그 쪽 띠 조각 앞에 머리 행 (표 위 제목 행은 글로 풀린다)", () => {
+    const out = pages([
+      part(1, [text("[별표 4] 설계 기준"), ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "[별표 4] 설계 기준"],
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("머리 행이 빈 여백 행으로 떨어진 따로 띠면 뒤 쪽 첫 띠 조각에 그 띠의 머리 행 (열 짜임이 같을 때)", () => {
+    const out = pages([
+      part(1, [ruled("항목", "한도"), text(""), ruled("장비", "1"), ruled("시험", "3")]),
+      part(2, [ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, [["항목", "한도"]]],
+      [1, [["장비", "1"], ["시험", "3"]]],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("뒤 쪽에서도 빈 여백 행까지 되풀이해 함께 뺀 머리는 빈 행을 빼고 표 머리 행만 (재정투자 과제 표)", () => {
+    // 머리 행 밑변을 긋지 않아 빈 행(칸 둘, 선 없음)이 표 띠가 아니다. 빈 행도 칸 구분자가 있어 반복 머리로 함께 빠진다
+    const blank = (): Row => ({ cells: ["", ""], edges: NONE })
+    const top = (...cells: string[]): Row => ({ cells, edges: { t: true, b: false, l: true, r: true } })
+    const out = pages([
+      part(1, [top("항목", "한도"), blank(), ruled("장비", "1"), ruled("시험", "3")]),
+      part(2, [top("항목", "한도"), blank(), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, [["항목", "한도"]]],
+      [1, [["장비", "1"], ["시험", "3"]]],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("문서에서 글로 풀린 머리 행은 뒤 쪽에도 같은 글로 띠 조각 앞에 놓는다 (단위 행 + 표 머리 행)", () => {
+    // 두 조각 모두 단위 행으로 시작하면 새 표로 보니 첫 조각은 제목 행부터 (온실가스 배출량 표 "[표 3-26] …" / "(단위 : 천톤 CO2eq)")
+    const out = pages([
+      part(1, [text("[표 1] 지원 한도"), text("(단위 : 원)"), ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [text("(단위 : 원)"), ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "[표 1] 지원 한도"],
+      [1, "(단위 : 원)"],
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, "(단위 : 원)"],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("가로선만 그은 머리 행(글로 풀림)도 뒤 쪽 띠 조각 앞에 같은 글로", () => {
+    const out = pages([
+      part(1, [head("서비스", "세부내용"), ruled("인력채용", "2020년"), ruled("특허", "2022년")]),
+      part(2, [head("서비스", "세부내용"), ruled("무역투자", "2022년 3월")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "서비스 세부내용"],
+      [1, [["인력채용", "2020년"], ["특허", "2022년"]]],
+      [2, "서비스 세부내용"],
+      [2, [["무역투자", "2022년 3월"]]],
+    ])
+  })
+
+  it("뒤 쪽 첫 행이 글 행이면 머리 행을 붙일 표 조각이 없어 종전대로 둔다", () => {
+    const out = pages([
+      part(1, [ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [ruled("항목", "한도"), text("※ 비고 글"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, "※ 비고 글"],
+      [2, [["운송", "2"]]],
+    ])
   })
 })

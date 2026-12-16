@@ -43,12 +43,20 @@ export const RT_HEADER_MC_ATOM = 0x0ff9
 export const RT_FOOTER_MC_ATOM = 0x0ffa
 export const RT_RTF_DATE_TIME_MC_ATOM = 0x1015
 export const RT_SLIDE_LIST_WITH_TEXT = 0x0ff0
+export const RT_EXTERNAL_OBJECT_LIST = 0x0409
+export const RT_EXTERNAL_HYPERLINK = 0x0fd7
+export const RT_EXTERNAL_HYPERLINK_ATOM = 0x0fd3
+export const RT_TEXT_INTERACTIVE_INFO_ATOM = 0x0fdf
+export const RT_INTERACTIVE_INFO = 0x0ff2
+export const RT_INTERACTIVE_INFO_ATOM = 0x0ff3
 export const RT_USER_EDIT_ATOM = 0x0ff5
 export const RT_CURRENT_USER_ATOM = 0x0ff6
 export const RT_PROG_TAGS = 0x1388
 export const RT_PROG_BINARY_TAG = 0x138a
 export const RT_BINARY_TAG_DATA_BLOB = 0x138b
 export const RT_PERSIST_DIRECTORY_ATOM = 0x1772
+export const RT_COMMENT10 = 0x2ee0
+export const RT_COMMENT10_ATOM = 0x2ee1
 export const RT_CRYPT_SESSION10_CONTAINER = 0x2f14
 
 // 그림 레코드 ([MS-ODRAW] 2.2.13·2.2.14·2.2.16·2.2.40, [MS-PPT] 2.7.3·2.9.76)
@@ -57,6 +65,7 @@ export const OFFICE_ART_SPGR_CONTAINER = 0xf003
 export const OFFICE_ART_SP_CONTAINER = 0xf004
 export const OFFICE_ART_FSP = 0xf00a
 export const OFFICE_ART_CLIENT_TEXTBOX = 0xf00d
+export const OFFICE_ART_CHILD_ANCHOR = 0xf00f
 export const OFFICE_ART_CLIENT_DATA = 0xf011
 
 // ─── 상한 ──────────────────────────────────────────

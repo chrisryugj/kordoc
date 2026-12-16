@@ -3,9 +3,10 @@
 import { z } from "zod"
 import { mkdir, stat, realpath } from "fs/promises"
 import { readInputFile } from "../shared/input-file.js"
-import { extname, dirname } from "path"
+import { extname, dirname, join, resolve, basename } from "path"
 import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
-import { fillWithUniqueGuard, type FillInput, type FillValue } from "../form/match.js"
+import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
+import { readRoster, fillRoster } from "../form/batch.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -42,6 +43,98 @@ async function readFieldsFile(path: string): Promise<{ fields: Record<string, Fi
     }
   }
   return { fields: data as Record<string, FillValue>, resolved }
+}
+
+/**
+ * hwpx-preserve 채우기 입력 — HWPX 는 잠금 확인만, HWP 5.x 는 서식 그대로 HWPX 로 바꾼다(누름틀·표 칸이 그대로 옮겨진다).
+ * ZIP 은 내부 구조로 세분화한 포맷을 보고한다 — PPTX 를 "hwpx" 로 안내하던 오해 방지 (#80).
+ * 다른 포맷으로 확인될 때만 거부하고, 판별 불가(손상 ZIP 등)는 종전대로 HWPX 로 시도
+ */
+async function toPreserveHwpx(buffer: ArrayBuffer): Promise<{ buffer: ArrayBuffer; fromHwp: boolean; convertWarnings: string[] } | { error: string }> {
+  let format: string = detectFormat(buffer)
+  if (format === "hwpx") { const z = await detectZipFormat(buffer); if (z !== "unknown") format = z }
+  else if (format === "hwp") { const o = detectOle2Format(buffer); if (o !== "unknown") format = o }
+  if (format === "hwp") {
+    try {
+      const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
+      const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer))
+      const hwpx = conv.data
+      return { buffer: hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer, fromHwp: true, convertWarnings: conv.warnings.map(w => w.message) }
+    } catch (err) {
+      return { error: `HWP 서식을 HWPX 로 바꾸지 못해 원본 서식 채우기를 할 수 없습니다 (${describeError(err)}). hwpx 또는 markdown을 사용하세요.` }
+    }
+  }
+  if (format !== "hwpx") return { error: `hwpx-preserve는 HWPX·HWP 5.x 파일만 지원합니다 (감지된 포맷: ${format}). hwpx 또는 markdown을 사용하세요.` }
+  await assertNotLockedHwpx(buffer)
+  return { buffer, fromHwp: false, convertWarnings: [] }
+}
+
+/** 명단 파일(rows_file) 허용 확장자 */
+const ROSTER_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"])
+
+type ToolReply = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
+const fail = (text: string): ToolReply => ({ content: [{ type: "text", text }], isError: true })
+
+/**
+ * fill_form rows_file: 명단 한 줄마다 서식을 채워 output_dir 에 사람마다 HWPX 하나씩. 응답에는 값을 싣지 않고 열마다 채운 사람 수,
+ * 서식에서 칸을 못 찾은 열, 칸을 하나도 못 채운 줄 번호만 알린다(명단은 개인정보)
+ */
+async function fillRosterTool(a: {
+  file_path?: string; template?: string; rows_file: string; output_dir?: string; file_name?: string
+  formats?: Record<string, string>; output_format: string; others: boolean
+}, signal: AbortSignal): Promise<ToolReply> {
+  if (a.others) return fail("rows_file 은 fields·fields_file·output_path 와 같이 쓸 수 없습니다 (명단이 값, output_dir 이 저장 폴더)")
+  if (!a.output_dir) return fail("rows_file 을 쓰면 output_dir(결과를 저장할 폴더)을 지정해주세요")
+  if (a.output_format !== "hwpx-preserve") return fail("rows_file 은 output_format hwpx-preserve(원본 서식 보존)만 지원합니다")
+  if (a.file_path && a.template) return fail("file_path 와 template 중 하나만 지정해주세요")
+  let buffer: ArrayBuffer
+  let formPath: string | undefined
+  if (a.template) {
+    const t = resolveBuiltinTemplate(a.template)
+    if (!t) return fail(`알 수 없는 내장 템플릿: ${a.template}`)
+    buffer = readBuiltinTemplate(t)
+  } else if (a.file_path) {
+    const got = await readValidatedFile(a.file_path)
+    buffer = got.buffer; formPath = got.resolved
+  } else return fail("file_path 또는 template 중 하나를 지정해주세요")
+  const rosterFile = await readValidatedFile(a.rows_file, 50 * 1024 * 1024, ROSTER_EXTENSIONS)
+  const roster = await readRoster(rosterFile.buffer, extname(rosterFile.resolved))
+  const pre = await toPreserveHwpx(buffer)
+  if ("error" in pre) return fail(pre.error)
+
+  const dir = resolve(a.output_dir)
+  // 폴더를 만들기 전에 허용 작업 폴더 안인지 본다(밖에 빈 폴더를 남기지 않게). 아직 없는 폴더는 있는 상위 폴더의 실제 경로로(맥 /var → /private/var)
+  let base = dir, rest = ""
+  for (;;) {
+    try { base = await realpath(base); break } catch { const up = dirname(base); if (up === base) break; rest = join(basename(base), rest); base = up }
+  }
+  assertWithinRoot(join(base, rest))
+  await mkdir(dir, { recursive: true })
+  const outs = new Set<string>()
+  const colFilled = new Map<string, number>()
+  const unmatchedCols = new Set<string>()
+  const emptyRows: number[] = []
+  const warnSet = new Set<string>()
+  await fillRoster(pre.buffer, roster, { formats: a.formats, fileName: a.file_name, signal }, async ({ name, result }, i) => {
+    const out = safeOutputPath(join(dir, `${name}.hwpx`), new Set([".hwpx"]))
+    for (const src of [formPath, rosterFile.resolved]) if (src && await isSameFile(out, src)) throw new KordocError(SAME_AS_INPUT)
+    await writeOutputFile(out, Buffer.from(result.buffer))
+    outs.add(out)
+    const keys = new Set(result.filled.map(f => f.key))
+    for (const k of keys) if (k !== undefined) colFilled.set(k, (colFilled.get(k) ?? 0) + 1)
+    for (const u of result.unmatched) unmatchedCols.add(u)
+    if (result.filled.length === 0) emptyRows.push(i + 2) // 엑셀 행 번호(1행이 열 이름)
+    for (const w of [...pre.convertWarnings, ...result.warnings ?? []]) warnSet.add(w.replace(/(?<=[ (])글 ".*"(?=\)는 )/s, "글 [가림]"))
+  })
+  const cols = roster.columns.filter(Boolean)
+  const lines = [
+    `명단 ${roster.rows.length}줄 → HWPX ${outs.size}개 저장 (원본 서식 유지${pre.fromHwp ? ", HWP 를 HWPX 로 바꿔 채움" : ""}): ${dir}`,
+    `열마다 채운 사람 수: ${cols.map(c => `${c} ${colFilled.get(normalizeLabel(c)) ?? 0}/${roster.rows.length}`).join(", ")}`,
+    unmatchedCols.size > 0 ? `서식에서 칸을 찾지 못한 열: ${[...unmatchedCols].join(", ")} (parse_form 으로 칸 이름을 보고 명단 열 이름을 그대로 맞추세요)` : null,
+    emptyRows.length > 0 ? `한 칸도 채우지 못한 줄(엑셀 행 번호): ${emptyRows.slice(0, 20).join(", ")}${emptyRows.length > 20 ? " …" : ""}` : null,
+    ...[...warnSet].slice(0, 10).map(w => `⚠️ ${w}`),
+  ].filter(Boolean)
+  return { content: [{ type: "text", text: lines.join("\n") }] }
 }
 
 /** 같은 파일인가 — 경로가 같거나(정규화 후) 대소문자 무시 파일시스템·하드링크로 같은 inode */
@@ -101,7 +194,7 @@ export function registerFormTools(mcp: McpServer): void {
 
   server.tool(
     "fill_form",
-    "한국 서식 문서의 빈칸을 채워서 새 문서로 출력합니다. hwpx-preserve를 사용하면 원본 서식(테두리, 폰트, 병합 등)을 100% 유지합니다 — HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채워 HWPX 로 냅니다. 누름틀(CLICK_HERE) 필드는 이름으로 정확 매칭되어 우선 채워집니다. file_path 대신 template으로 내장 정부 표준 기안문 서식을 쓸 수 있습니다 — gian(일반기안문, 별지 제1호서식: 행정기관명·수신자·경유·제목·본문·붙임·발신명의·기안자·검토자·결재권자 등 23필드) / gian-simple(간이기안문, 별지 제2호서식: 내부결재용 13필드).",
+    "한국 서식 문서의 빈칸을 채워서 새 문서로 출력합니다. hwpx-preserve를 사용하면 원본 서식(테두리, 폰트, 병합 등)을 100% 유지합니다 — HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채워 HWPX 로 냅니다. 누름틀(CLICK_HERE) 필드는 이름으로 정확 매칭되어 우선 채워집니다. file_path 대신 template으로 내장 정부 표준 기안문 서식을 쓸 수 있습니다 — gian(일반기안문, 별지 제1호서식: 행정기관명·수신자·경유·제목·본문·붙임·발신명의·기안자·검토자·결재권자 등 23필드) / gian-simple(간이기안문, 별지 제2호서식: 내부결재용 13필드). 엑셀·CSV 명단으로 사람마다 한 장씩 만들 때는 사람마다 부르지 말고 rows_file + output_dir 로 한 번에 부르세요(명단 한 줄 = 파일 하나).",
     {
       file_path: z.string().min(1).optional().describe("서식 템플릿 문서의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX). template 사용 시 생략"),
       template: z.enum(["gian", "gian-simple", "일반기안문", "간이기안문"]).optional().describe("내장 정부 표준 서식 이름 — file_path 대신 사용. gian=일반기안문(별지 제1호서식), gian-simple=간이기안문(별지 제2호서식)"),
@@ -112,9 +205,13 @@ export function registerFormTools(mcp: McpServer): void {
       mask_values: z.boolean().optional().describe("응답에 값 대신 글자수만 표시 — 개인정보 채움 시 값이 대화 로그에 남지 않게 (fields_file 이면 기본 켬)"),
       output_format: z.enum(["markdown", "hwpx", "hwpx-preserve"]).default("hwpx-preserve").describe("출력 포맷: hwpx-preserve (원본 스타일 보존, HWPX·HWP 5.x — HWP 는 서식 그대로 HWPX 로 바꿔 채움), hwpx (새 HWPX 생성), markdown"),
       output_path: z.string().optional().describe("출력 파일 저장 경로 (선택). 지정 시 파일로 저장, 미지정 시 텍스트로 반환"),
+      rows_file: z.string().min(1).optional().describe("명단 파일(XLSX·XLS·CSV)의 절대 경로. fields·fields_file·output_path 대신 쓴다. 첫 행은 열 이름(서식 칸 이름과 같게), 그 아래 한 줄이 한 사람. 한 줄마다 서식을 채워 output_dir 에 사람마다 HWPX 하나씩 저장한다. 값은 응답에 싣지 않는다"),
+      output_dir: z.string().min(1).optional().describe("rows_file 결과를 저장할 폴더의 절대 경로 (없으면 만든다)"),
+      file_name: z.string().min(1).optional().describe("rows_file 결과 파일 이름 틀: {열 이름} 을 그 줄 값으로 바꾼다. 예: \"{성명}_수료증\". 생략하면 성명·이름 열, 없으면 첫 열"),
     },
-    async ({ file_path, template, fields: fieldArgs, fields_file, formats, require_unique, mask_values: maskArg, output_format, output_path }, extra) => heavyTool(extra, async (signal) => {
+    async ({ file_path, template, fields: fieldArgs, fields_file, formats, require_unique, mask_values: maskArg, output_format, output_path, rows_file, output_dir, file_name }, extra) => heavyTool(extra, async (signal) => {
       try {
+        if (rows_file) return await fillRosterTool({ file_path, template, rows_file, output_dir, file_name, formats, output_format, others: !!(fieldArgs || fields_file || output_path) }, signal)
         if (!fieldArgs === !fields_file) {
           return {
             content: [{ type: "text", text: "fields 또는 fields_file 중 하나만 지정해주세요" }],
@@ -158,35 +255,10 @@ export function registerFormTools(mcp: McpServer): void {
 
         // ─── hwpx-preserve: 원본 ZIP 직접 수정 (스타일 보존) ───
         if (output_format === "hwpx-preserve") {
-          // ZIP 은 내부 구조로 세분화한 포맷을 보고한다 — PPTX 를 "hwpx" 로 안내하던 오해 방지 (#80).
-          // 다른 포맷으로 확인될 때만 거부하고, 판별 불가(손상 ZIP 등)는 종전대로 HWPX 로 시도
-          let format: string = detectFormat(buffer)
-          if (format === "hwpx") { const z = await detectZipFormat(buffer); if (z !== "unknown") format = z }
-          else if (format === "hwp") { const o = detectOle2Format(buffer); if (o !== "unknown") format = o }
-          // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채운다 — 누름틀·표 칸이 그대로 옮겨진다
-          const fromHwp = format === "hwp"
-          let convertWarnings: string[] = []
-          if (fromHwp) {
-            try {
-              const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
-              const conv = await hwpToHwpxWithWarnings(new Uint8Array(buffer))
-              const hwpx = conv.data
-              convertWarnings = conv.warnings.map(w => w.message)
-              buffer = hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
-            } catch (err) {
-              return {
-                content: [{ type: "text", text: `HWP 서식을 HWPX 로 바꾸지 못해 원본 서식 채우기를 할 수 없습니다 (${describeError(err)}). hwpx 또는 markdown을 사용하세요.` }],
-                isError: true,
-              }
-            }
-          } else if (format !== "hwpx") {
-            return {
-              content: [{ type: "text", text: `hwpx-preserve는 HWPX·HWP 5.x 파일만 지원합니다 (감지된 포맷: ${format}). hwpx 또는 markdown을 사용하세요.` }],
-              isError: true,
-            }
-          }
-
-          if (!fromHwp) await assertNotLockedHwpx(buffer)
+          const pre = await toPreserveHwpx(buffer)
+          if ("error" in pre) return { content: [{ type: "text", text: pre.error }], isError: true }
+          const { fromHwp, convertWarnings } = pre
+          buffer = pre.buffer
           const inputs = buildFillInputs(fields, formats)
           const hwpxResult = require_unique
             ? await fillWithUniqueGuard(inputs, (vals, blocked) => fillHwpx(buffer, vals, blocked))

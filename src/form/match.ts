@@ -150,6 +150,12 @@ export class ValueCursor {
     return i < v.length ? v[i] : undefined
   }
 
+  /** 배열 값 개수와 쓴 개수 (스칼라는 undefined) */
+  usage(key: string): { total: number; used: number } | undefined {
+    const v = this.values.get(key)
+    return Array.isArray(v) ? { total: v.length, used: this.nextIdx.get(key) ?? 0 } : undefined
+  }
+
   /** 값 소비 — 배열이면 커서 전진, 소진 시 undefined */
   consume(key: string): string | undefined {
     const v = this.values.get(key)
@@ -212,6 +218,15 @@ export function normalizeLabel(label: string): string {
   return label.trim().replace(/<\/?su[bp]>/g, "").replace(/[:：\s()（）·]/g, "")
 }
 
+/** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
+export function labelBase(raw: string): string | undefined {
+  const stripped = raw.replace(/<\/?su[bp]>/g, "").trim().replace(/[:：]\s*$/, "")
+  const m = /^(.+?)\s*[(（][^()（）]*[)）]$/.exec(stripped)
+  if (!m) return undefined
+  const base = normalizeLabel(m[1])
+  return base && base !== normalizeLabel(stripped) ? base : undefined
+}
+
 /**
  * 정규화된 셀 라벨과 입력 값 맵에서 최적 매칭 키를 찾음.
  *
@@ -223,9 +238,13 @@ export function normalizeLabel(label: string): string {
 export function findMatchingKey(
   cellLabel: string,
   values: { has(key: string): boolean; keys(): Iterable<string>; prefixOk?(key: string): boolean },
+  raw?: string,
 ): string | undefined {
   // 1) 정확 매칭
   if (values.has(cellLabel)) return cellLabel
+  // 1-1) 끝 괄호 설명을 뗀 이름이 정확히 같으면: 칸 「성명(법인명 또는 사업자명)」 · 「주소(연락처)」 ← 키 「성명」 · 「주소」
+  const base = raw !== undefined ? labelBase(raw) : undefined
+  if (base !== undefined && values.has(base)) return base
 
   // 2) 접두사 기반 매칭 — 가장 긴 매칭 우선 (= 가장 구체적)
   //    단, 길이 비율 60% 이상 겹쳐야 매칭 (오탐 방지)
@@ -691,6 +710,23 @@ export async function fillWithUniqueGuard<R extends { filled: Array<{ key?: stri
 
 /** 같은 칸을 뒤 키가 다시 써서 앞 값(prev)이 문서에 남지 않은 기록 (두 채우기 경로 공용) */
 export interface Overwrite { prev: FormField; by: FormField }
+
+/**
+ * 배열 값 가운데 넣을 칸이 모자라 남은 값이 있으면 개수로 알린다(값은 개인정보일 수 있어 싣지 않음). 하나도 못 넣은 키는 unmatched 가 알린다.
+ * 종전엔 남은 값을 경고 없이 버렸다(2행 「유효기간」의 「까지」 값, 칸보다 긴 명단)
+ */
+export function settleLeftover(cursor: ValueCursor, originalValues: Record<string, FillInput>, warnings: string[]): void {
+  const original = new Map<string, string>()
+  for (const o of Object.keys(originalValues)) {
+    const k = normalizeLabel(o)
+    if (!original.has(k)) original.set(k, o)
+  }
+  for (const k of cursor.keys()) {
+    const u = cursor.usage(k)
+    if (!u || u.used === 0 || u.used >= u.total) continue
+    warnings.push(`입력 "${original.get(k) ?? k}" 의 값 ${u.total}개 가운데 ${u.used}개만 넣었습니다: 남은 ${u.total - u.used}개를 넣을 칸을 문서에서 찾지 못했습니다. 칸 수를 확인하거나 남은 값을 따로 채우세요`)
+  }
+}
 
 /**
  * 덮인 기록 정리: 호출자는 prev 를 filled 에서 이미 뺐다. 그 키가 다른 칸에 남지 않았으면(배열은 하나라도 덮이면 값을 잃었다) 채운 키에서 빼

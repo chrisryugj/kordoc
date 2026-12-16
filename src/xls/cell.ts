@@ -23,8 +23,10 @@ import {
   OP_MERGECELLS,
   OP_SHRFMLA,
   OP_ARRAY,
+  OP_HLINK,
   OP_BOF,
   OP_EOF,
+  DT_CHART,
   OP_CONTINUE,
   decodeMulRk,
   decodeRk,
@@ -32,6 +34,8 @@ import {
   type BiffRecord,
 } from "./record.js"
 import { decodeUtf16Le, decodeCompressed } from "./encoding.js"
+import { decodeHLink } from "./hlink.js"
+import type { SheetLink } from "../xlsx/sheet-links.js"
 
 export type CellValue = string | number | boolean | null
 
@@ -57,6 +61,8 @@ export interface RawSheet {
   capped?: boolean
   /** 병합이 표 칸 상한에 닿아 뒤 병합을 담지 않았다 */
   mergesCapped?: boolean
+  /** 칸 하이퍼링크(HLink): 범위의 왼쪽 위 칸과 거르기 전 바깥 주소, 레코드 차례대로 */
+  links?: SheetLink[]
 }
 
 /** BIFF8 열 끝(IV): 그 밖 좌표는 손상 레코드다. 시트 칸은 표 열 상한(200)이 아니라 칸 예산으로 막는다(xlsx/sheet-blocks) */
@@ -179,6 +185,7 @@ export function extractSheetCells(
 ): { sheet: RawSheet; endIndex: number } {
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
+  const links: SheetLink[] = []
   const bofOffset = records[bofIndex].offset
   // 이스케이프한 SST 글: 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
   const escapedSst = new Map<number, string>()
@@ -199,7 +206,18 @@ export function extractSheetCells(
       break
     }
     if (rec.opcode === OP_BOF) {
-      // 새 서브스트림 시작 — 안전장치
+      // 칸에 띄운 차트는 시트 흐름 가운데의 차트 하위 흐름(BOF dt=0x20 … EOF)이다([MS-XLS] 2.1.7.20.5·2.1.7.20.6 OBJ = Obj *Continue *CHART).
+      // 제 EOF 까지 건너뛴다: 그 뒤에 병합(MergeCells)이 온다. 종전엔 여기서 멈춰 차트가 든 시트의 병합이 다 빠졌다
+      if (rec.data.length >= 4 && rec.data.readUInt16LE(2) === DT_CHART) {
+        let depth = 0
+        for (i++; i < records.length; i++) {
+          if (records[i].opcode === OP_BOF) depth++
+          else if (records[i].opcode === OP_EOF && depth-- === 0) break
+        }
+        i++
+        continue
+      }
+      // 그 밖의 새 서브스트림 시작(EOF 없이 다음 시트) — 안전장치
       break
     }
 
@@ -307,6 +325,12 @@ export function extractSheetCells(
         }
         break
       }
+      case OP_HLINK: {
+        // 칸 하이퍼링크: 칸 읽기와 같은 걸음에서 모은다(링크 칸은 칸 상한 안만 쓰이므로 링크도 그 수까지)
+        const l = links.length < MAX_TABLE_CELLS ? decodeHLink(rec.data) : null
+        if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, target: l.url, ...(l.location ? { location: l.location } : {}) })
+        break
+      }
       default:
         // 무시 (Row, Window, GUTS, etc)
         break
@@ -316,7 +340,7 @@ export function extractSheetCells(
   }
 
   return {
-    sheet: { bofOffset, cells, merges, ...(capped ? { capped } : {}), ...(mergesCapped ? { mergesCapped } : {}) },
+    sheet: { bofOffset, cells, merges, ...(links.length ? { links } : {}), ...(capped ? { capped } : {}), ...(mergesCapped ? { mergesCapped } : {}) },
     endIndex: i,
   }
 }
