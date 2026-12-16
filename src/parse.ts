@@ -545,9 +545,15 @@ export async function parseOdt(buffer: ArrayBuffer, options?: ParseOptions): Pro
   if (options?.pages) return { success: false, fileType: "odt", error: "ODT는 쪽 범위 지정을 지원하지 않습니다." }
   try {
     const doc = await parseOdtDocument(buffer, options)
+    const { blocks, images } = doc
+    // 그림 QR·빈 그림 빼기·형식 바꾸기는 DOCX·PPTX 와 같다
+    const budget = newPixelBudget()
+    const qr = await withImageQr(blocks, doc.markdown, doc.warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     // 메모는 기본 마크다운에 섞지 않는다. memos 옵션일 때만 끝 절로 (다른 형식과 같다)
-    const markdown = options?.memos && doc.memos?.length ? doc.markdown + memosMarkdown(doc.memos) : doc.markdown
-    return scriptsOff({ success: true, fileType: "odt", ...doc, markdown }, options?.scriptTags === false)
+    const markdown = options?.memos && doc.memos?.length ? webp.markdown + memosMarkdown(doc.memos) : webp.markdown
+    return scriptsOff({ success: true, fileType: "odt", ...doc, markdown, warnings: webp.warnings, images: images?.length ? images : undefined }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "odt", error: sanitizeError(err), code: err instanceof OdtCorruptError ? "CORRUPTED" : classifyError(err) }
   }
