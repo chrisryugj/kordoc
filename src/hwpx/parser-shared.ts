@@ -153,6 +153,10 @@ export interface TableState {
   sourceId?: string
   /** hp:cellzone: 칸 영역 테두리. 영역 둘레 변에서 영역 쪽 선이 보이면 칸 변을 덮는다(안쪽 칸 사이 변은 그대로) */
   zones?: CellZone[]
+  /** 행 사이에서 쪽을 넘는 본문 표의 행마다 쪽(1-based, #369). 칸에 쪽 표시(CELL_PAGES)를 단다 */
+  rowPages?: number[]
+  /** hp:tbl repeatHeader="1": 쪽별 사영에서 이어진 쪽 조각 앞에 머리 행을 다시 붙인다(#369) */
+  repeatHeader?: boolean
 }
 
 /** 섹션 간 공유 상태 — 자동번호 카운터, 머리말/꼬리말, 변경추적 */
@@ -174,7 +178,7 @@ export interface SectionShared {
   imageAlt?: boolean
   /** 실제 페이지 경계 상태 (#66) — base: 이전 섹션까지 누적 페이지 수,
    *  allUsable: 지금까지 파싱한 전 섹션이 조판 캐시(linesegarray)를 신뢰 가능 */
-  pageState: { base: number; allUsable: boolean }
+  pageState: { base: number; allUsable: boolean; uncertainFrom?: number }
   /** 목차 항목(채움 탭 + 쪽 번호 줄) 글 — 표 칸 안 목차는 틀 표 풀기가 문단을 새로 만들어 블록 표시가 사라지므로 글로도 기억한다 (#121) */
   tocTexts: Set<string>
   /** 메모(fieldBegin type=MEMO) — 문서 순서 (#180). seen 은 같은 문단을 두 번 읽을 때 겹치지 않게 */
@@ -216,6 +220,8 @@ export interface WalkCtx {
   page?: number
   /** 섹션 프리패스 결과: top-level <hp:p> → 섹션 내 0-based 페이지 */
   paraPage?: Map<Element, number>
+  /** 섹션 프리패스 결과: 행 사이에서 쪽을 넘는 본문 표 → 행마다 섹션 내 0-based 쪽 (#369) */
+  rowPages?: Map<Element, number[]>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
 }

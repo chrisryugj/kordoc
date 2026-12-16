@@ -29,6 +29,7 @@ import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
+import { splitRowPagedTables } from "./hwp-table-page.js"
 
 // ─── 메인 API ────────────────────────────────────────
 
@@ -104,7 +105,9 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
   }
   if (withPages && out.success && !out.pages) {
-    const pages = blocksToPages(out.blocks, bs => blocksToMarkdown(bs, { tableFormat: opts?.tableFormat }))
+    // HWP·HWPX 조판 쪽: 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 싣는다(#369, 칸 쪽 표시는 파서 프리패스가 단다)
+    const rowPaged = (format === "hwp" || format === "hwpx") && out.metadata?.pageMode === "layout"
+    const pages = blocksToPages(rowPaged ? splitRowPagedTables(out.blocks) : out.blocks, bs => blocksToMarkdown(bs, { tableFormat: opts?.tableFormat }))
     if (pages) out = { ...out, pages }
   }
   // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)

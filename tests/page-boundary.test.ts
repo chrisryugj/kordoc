@@ -10,7 +10,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { DOMParser } from "../src/xml/dom.js"
 import JSZip from "jszip"
-import { parseHwpx } from "../src/index.js"
+import { packHwp5 } from "./review48-hwp5.js"
+import { parse, parseHwpx } from "../src/index.js"
 import { detectHwpxSectionPages } from "../src/hwpx/page-boundary.js"
 import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
 import { parseSection } from "../src/hwp5/parser.js"
@@ -265,5 +266,73 @@ describe("parseSection — pageMap 배선", () => {
     assert.deepEqual(withMap.map(b => b.pageNumber), [1, 2])
     const withoutMap = parseSection(records, null, [], 3)
     assert.deepEqual(withoutMap.map(b => b.pageNumber), [3, 3])
+  })
+})
+
+describe("행 사이에서 나뉘는 표의 쪽 경계 누락 (#369)", () => {
+  const paper = '<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="84186"/></hp:secPr>'
+  const table = (height: number, split = "CELL", rel = "ABSOLUTE", content = "") =>
+    `<hp:tbl pageBreak="${split}" rowCnt="1" colCnt="1"><hp:sz height="${height}" heightRelTo="${rel}"/>` +
+    `<hp:tr><hp:tc><hp:cellAddr colAddr="0" rowAddr="0"/><hp:subList>${content}</hp:subList></hp:tc></hp:tr></hp:tbl>`
+  const hwpx = (tbl: string, def = paper) => buildHwpx(
+    para([[0, 0]], { tbl: def }) + para([[1600, 0]], { pageBreak: "1", tbl }) +
+    para([[800, 0]], { text: "부칙" }),
+  )
+
+  it("HWPX: 첫 표 쪽을 한 번만 경고하고 필터 밖에서도 경고를 유지한다", async () => {
+    const buf = await hwpx(table(108000))
+    for (const pages of [undefined, "3", "19"]) {
+      const result = await parse(buf, { pages, plain: true })
+      assert.equal(result.metadata?.pageMode, "layout")
+      assert.equal(result.metadata?.pageCount, 3)
+      assert.equal(result.markdown.includes("부칙"), pages !== "19")
+      assert.deepEqual(result.warnings?.filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page), [2])
+    }
+  })
+
+  it("HWPX: 여러 표가 용지를 넘으면 가장 이른 쪽만 알린다", async () => {
+    const buf = await buildHwpx(para([[0, 0]], { tbl: paper + table(261528, "TABLE") }) +
+      para([[0, 0]], { pageBreak: "1", tbl: table(108000) }))
+    const result = await parse(buf)
+    assert.deepEqual(result.warnings?.filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page), [1])
+  })
+
+  it("HWP5: 앞 구역을 합산한 표 시작 쪽을 경고하고 부칙의 위치를 추측하지 않는다", async () => {
+    const def = Buffer.alloc(40)
+    def.writeUInt32LE(59528)
+    def.writeUInt32LE(84186, 4)
+    const ctrl = Buffer.alloc(42)
+    ctrl.write(" lbt")
+    ctrl.writeUInt32LE(2 << 18, 4)
+    ctrl.writeUInt32LE(261528, 20)
+    const tbl = Buffer.alloc(24)
+    tbl.writeUInt32LE(5) // TABLE + 반복 머리글
+    const build = () => packHwp5([topPara([[0, 0]]), [
+      ...topPara([[0, 0]]), rec(0x47, 1, Buffer.from("dces")), rec(0x49, 2, def),
+      ...topPara([[1600, 0]]), rec(0x47, 1, ctrl), rec(0x4d, 2, tbl),
+      ...topPara([[800, 0]], { text: "부칙" }),
+    ]])
+    const result = await parse(build(), { plain: true })
+    assert.equal(result.metadata?.pageCount, 3)
+    assert.match(result.markdown, /부칙/)
+    assert.equal(result.warnings?.find(w => w.code === "PAGE_BOUNDARY_APPROXIMATE")?.page, 2)
+
+    tbl.writeUInt32LE(4) // NONE + 반복 머리글
+    assert.ok(!(await parse(build())).warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
+    tbl.writeUInt32LE(5)
+    ctrl.writeUInt32LE(1 << 18, 4) // PAGE 상대 높이
+    assert.ok(!(await parse(build())).warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
+  })
+
+  it("용지 이내·상대 높이·나눔 금지·용지 정보 부재·셀 내부 분할은 경고하지 않는다", async () => {
+    const reset = para([[5000, 0]]) + para([[0, 0]])
+    for (const buf of [
+      hwpx(table(84186)), hwpx(table(108000, "TABLE", "PAGE")), hwpx(table(108000, "NONE")),
+      hwpx(table(108000), ""), hwpx(table(108000, "CELL", "ABSOLUTE", reset)),
+    ]) {
+      const result = await parse(await buf)
+      assert.equal(result.metadata?.pageMode, "layout")
+      assert.ok(!result.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
+    }
   })
 })
