@@ -120,3 +120,44 @@ describe("ODT 그림", () => {
     assert.deepEqual(parsed.images?.map(i => i.source), ["Pictures/a.png"])
   })
 })
+
+describe("ODT 그림 설명 (imageAlt)", () => {
+  const v = `xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"`
+  const pic = (inner: string, path = "Pictures/a.png") => `<d:frame d:name="그림1" ${v}>${inner}<d:image l:href="${path}"/></d:frame>`
+
+  it("svg:desc 를, 없으면 svg:title 을 그림 블록 alt 와 다음 줄로 낸다", async () => {
+    const file = await archive(
+      `<t:p>앞</t:p>${pic(`<v:title>제목</v:title><v:desc>  분기별   매출 그래프 </v:desc>`)}${pic(`<v:title>회사 로고</v:title>`, "Pictures/b.png")}`,
+      { "Pictures/a.png": PNG, "Pictures/b.png": PNG },
+    )
+    const parsed = await ok(file, { imageAlt: true })
+    assert.deepEqual(parsed.blocks.filter(b => b.type === "image").map(b => b.alt), ["분기별 매출 그래프", "회사 로고"])
+    assert.match(parsed.markdown, /!\[image\]\(image_001\.png\)\n\*그림: 분기별 매출 그래프\*/)
+    assert.match(parsed.markdown, /!\[image\]\(image_002\.png\)\n\*그림: 회사 로고\*/)
+    // images: false 여도 낸다
+    const noBytes = await ok(file, { imageAlt: true, images: false })
+    assert.deepEqual(noBytes.blocks.filter(b => b.type === "image").map(b => b.alt), ["분기별 매출 그래프", "회사 로고"])
+  })
+
+  it("옵션을 끄면 출력이 그대로이고, 경로·파일 이름·자동 이름 설명은 켜도 뺀다", async () => {
+    const file = await archive([
+      pic(`<v:desc>C:\\Users\\홍길동\\사진\\a.png</v:desc>`),
+      pic(`<v:desc>IMG_1234.JPG</v:desc>`),
+      pic(`<v:desc>그림 3</v:desc><v:title>사람이 쓴 제목</v:title>`),
+      pic(`<v:desc>12345</v:desc>`),
+    ].join(""), { "Pictures/a.png": PNG })
+    const plain = await ok(file)
+    assert.ok(plain.blocks.every(b => b.alt === undefined))
+    assert.doesNotMatch(plain.markdown, /그림:/)
+    const parsed = await ok(file, { imageAlt: true })
+    // 설명이 걸러지면 제목을 쓴다
+    assert.deepEqual(parsed.blocks.map(b => b.alt), [undefined, undefined, "사람이 쓴 제목", undefined])
+  })
+
+  it("표 칸 안 그림 설명은 칸 안에 <br> 로 붙는다", async () => {
+    const file = await archive(`<g:table><g:table-row><g:table-cell><t:p>칸${pic(`<v:desc>칸 그림</v:desc>`)}</t:p></g:table-cell><g:table-cell><t:p>옆</t:p></g:table-cell></g:table-row></g:table>`, { "Pictures/a.png": PNG })
+    const parsed = await ok(file, { imageAlt: true })
+    assert.equal(parsed.blocks[0].table!.cells[0][0].blocks?.[1].alt, "칸 그림")
+    assert.match(parsed.markdown, /image_001\.png\)<br>\*그림: 칸 그림\*/)
+  })
+})

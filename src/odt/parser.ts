@@ -11,6 +11,7 @@ import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredLis
 import type { CellContext, DocumentMetadata, ExtractedImage, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, isScriptedSvg, partExtension, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { detectImageMime } from "../hwp5/images.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
 import { DOMParser } from "../xml/dom.js"
@@ -23,6 +24,7 @@ const STYLE = NS + "style:1.0"
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
 const DRAW = NS + "drawing:1.0"
+const SVG = NS + "svg-compatible:1.0"
 const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
 const XLINK = "http://www.w3.org/1999/xlink"
@@ -200,6 +202,18 @@ async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<string, s
     else pictures.set(path, { mimeType, ext, data })
   }
   return pictures
+}
+
+/**
+ * 그림 프레임의 설명(imageAlt). ODF 의 svg:desc 는 접근성용 설명 글, svg:title 은 짧은 이름이다(둘 다 프레임의 자식).
+ * 설명을 먼저, 없으면 제목을 쓴다. 다른 형식과 같이 cleanImageAlt 로 경로·파일 이름·자동 이름을 뺀다
+ */
+function frameAlt(frame: Element): string | null {
+  for (const local of ["desc", "title"]) {
+    const alt = cleanImageAlt(child(frame, SVG, local)?.textContent)
+    if (alt) return alt
+  }
+  return null
 }
 
 /** 읽는 쪽이 고른 그림에 파일 이름(image_001.png)을 매기고 결과 images 를 모은다. 쓸 수 없는 그림은 번호를 차지하지 않는다 */
@@ -773,7 +787,10 @@ class OdtReader {
         // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
         if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
           const filename = this.pictures?.name(el.getAttributeNS(XLINK, "href") ?? "")
-          if (filename) return [{ type: "image", text: filename }]
+          if (filename) {
+            const alt = this.options?.imageAlt ? frameAlt(element) : null
+            return [{ type: "image", text: filename, ...(alt ? { alt } : {}) }]
+          }
         }
         if (el.namespaceURI === TABLE && el.localName === "table") return this.tableBlock(el, depth + 1, copies)
       }
