@@ -2,7 +2,7 @@
  * DOCX 번호 매기기 라벨 — w:lvlText("%1."·"%1.%2"·"[%1]"·"보기") 와 수준별 카운터로 실제 번호를 만든다.
  * 종전엔 번호 목록을 모두 마크다운 "1." 로 냈다: 참고문헌 "[3] ISO 233" 이 "1. ISO 233" 이 되고, 번호 매긴 제목("5.1 개요")은 번호를 잃었다.
  * 카운터는 abstractNum 마다 하나다 — 같은 모양을 쓰는 numId 들은 번호를 잇는다(kats: 첫 제목만 번호 28, 나머지는 스타일 번호 20 인데
- * PDF 는 1·2·3 으로 잇는다). startOverride 가 걸린 numId 는 처음 쓰일 때 그 수준을 다시 센다.
+ * PDF 는 1·2·3 으로 잇는다). startOverride 가 걸린 numId 는 그 수준을 처음 셀 때 다시 센다(더 깊은 수준에서 처음 쓰이면 바깥 수준은 잇는다).
  * 상위 수준이 나오면 기본적으로 더 깊은 수준을 다시 센다. w:lvlRestart=0 수준의 startOverride 는 그 수준을 처음 셀 때 적용한다.
  */
 
@@ -115,7 +115,7 @@ function format(n: number, numFmt: string): string {
 
 export class ListCounter {
   private readonly counts = new Map<string, Array<number | undefined>>()
-  private readonly used = new Set<string>()
+  private readonly usedOverrides = new Set<string>()
   private readonly usedContinuousOverrides = new Set<string>()
 
   /** numId·ilvl 문단 하나를 세고 라벨을 낸다 — 글머리표(bullet)는 null, 번호 없는 수준(none·빈 lvlText)은 "" */
@@ -124,9 +124,15 @@ export class ListCounter {
     if (lv?.numFmt === "bullet") return null
     const key = [...levels.values()].find(l => l.list !== undefined)?.list ?? numId
     const c = this.counts.get(key) ?? []
-    if (!this.used.has(numId)) {
-      this.used.add(numId)
-      for (const [k, l] of levels) if (l.restart && !l.continueAcrossHigherLevels) c[k] = undefined
+    // startOverride 는 이 numId 가 그 수준(이나 더 위 수준)을 처음 셀 때 건다. 더 얕은 수준은 이 목록을 품은 바깥 항목의 번호라
+    // 그대로 둔다: 안쪽 목록마다 startOverride 를 단 새 numId(같은 abstractNum)를 거는 문서에서 안쪽 목록 뒤 바깥 "3." 이 "1." 로 돌아갔다
+    for (const [k, l] of levels) {
+      if (k < ilvl || !l.restart || l.continueAcrossHigherLevels) continue
+      const overrideKey = `${numId}:${k}`
+      if (!this.usedOverrides.has(overrideKey)) {
+        this.usedOverrides.add(overrideKey)
+        c[k] = undefined
+      }
     }
     // 이 수준과 그 위 수준(라벨 "%2.%3" 이 가리킬 수 있다) 중 아직 적용하지 않은 연속 수준 startOverride
     for (let k = 0; k <= ilvl; k++) {
