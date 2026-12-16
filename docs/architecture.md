@@ -93,7 +93,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwp3/reader.ts` | LE binary cursor (Buffer 기반) |
 | `src/hwpml/parser.ts` | HWPML 2.x(XML 기반 HWP) 파싱, ParaShape HeadingType 기반 헤딩 감지. 표 격자는 선언 RowCount·ColCount 가 아니라 실제 ROW 수·칸 주소로 재고, 열 MAX_COLS·칸 예산 밖 칸 글은 마지막 칸에 합쳐 TRUNCATED_TABLE(HWP5 와 같다). 각주·미주는 HWPX 표기(`hwpx/notes.ts`): 본문 자리 "N)", 주석 글은 머리 AUTONUM 째 footnoteText(칸·캡션은 " (주: …)"). 그림·도형 캡션(SHAPEOBJECT > CAPTION)과 글상자(DRAWTEXT)는 개체 자리 문단. 머리말·꼬리말·숨은 설명·바탕쪽은 들어가지 않고 HIDDEN_TEXT_FILTERED |
 | `src/hwpml/heads.ts` · `inline.ts` | 문단 번호·개요 번호·글머리표(NUMBERINGLIST·BULLETLIST, 세기는 `hwpx/para-heading.ts` `nextHeadPrefix`) · 문단 안 개체 글(수식·덧말·글자 겹침·글맵시·양식) |
-| `src/odt/parser.ts` | ODT(OpenDocument Text) 파싱. 숨김 스타일은 부모 사슬 값을 스타일마다 기억해 선형 시간, 글 담는 도형(rect·ellipse·caption 등)은 앵커 자리 블록, 메모(office:annotation)는 결과 `memos`(마크다운은 `memos` 옵션일 때만), 병합 칸이 겹친 표는 겹친 칸 글을 앞 병합 칸에 잇고 TRUNCATED_TABLE, 개체(Object N)는 경로마다 한 번 읽어 수식·차트로 나누고(loadObjects), 그림은 읽기 전에 경로마다 한 번 풀어 두고(loadPictures) 읽는 쪽이 고른 차례대로 번호(OdtImages, 쓸 수 없는 그림은 번호 없이 SKIPPED_IMAGE) |
+| `src/odt/parser.ts` | ODT(OpenDocument Text) 파싱. 숨김 스타일은 부모 사슬 값을 스타일마다 기억해 선형 시간, 글 담는 도형(rect·ellipse·caption 등)은 앵커 자리 블록, 메모(office:annotation)는 결과 `memos`(마크다운은 `memos` 옵션일 때만), 병합 칸이 겹친 표는 겹친 칸 글을 앞 병합 칸에 잇고 TRUNCATED_TABLE. display 수식은 문단에 다른 글이 없을 때만 `$$…$$` |
+| `src/odt/objects.ts` · `pictures.ts` · `common.ts` | ODT 개체(Object N)는 경로마다 한 번 읽어 수식·차트로 나눔(loadObjects, 차트 계열 상한은 범위를 펼치기 전에) · 그림은 읽기 전에 경로마다 한 번 풀어 두고(loadPictures) 읽는 쪽이 고른 차례대로 번호(OdtImages, 쓸 수 없는 그림은 번호 없이 SKIPPED_IMAGE, office:binary-data 그림도) · 이름공간·readXml·packagePath(패키지 밖·바깥 주소는 읽지 않음) |
 | `src/pdf/parser.ts` | PDF 텍스트 추출, XY-Cut 읽기 순서, 헤딩 감지, 머리글/바닥글 제거 (텍스트+y클러스터링) |
 | `src/pdf/document-info.ts` | PDF 열기(`loadPdf`)와 문서 정보: 메타데이터, 한컴·정밀 공백 제작기 판정, `extractPdfMetadataOnly`(parser.ts 에서 나눔, parser.ts 가 다시 내보냄) |
 | `src/pdf/line-detector.ts` | 선 기반 테이블 감지 엔트리 (구현은 7모듈로 분리 — 재수출 허브) |
