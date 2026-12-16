@@ -310,9 +310,10 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
         // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다: 쪽 바닥 아래에 남긴 빈 문단들이 한 자리에 겹쳐 저장된다(렌더러 쪽 프리패스와 같은 규칙)
         : (paraFirst && v === prevV && h <= prevH && !(body > 0 && v >= body / 2))
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
-        // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 앵커 쪽에 두고 표 끝 쪽은 다음 문단에서 센다.
-        // 다음 문단이 흘린 표 바닥(300 안)에 저장됐으면 표 끝 쪽(rhwp issue1891 한컴 2020 PDF: 15598), 아니면 종전처럼 빈 문단이 표 끝 쪽을
-        // 받고 다음 문단은 되돌아가면 그다음 쪽(issue5941 한컴 2020 PDF: 앵커 쪽 바닥 빈 문단 뒤 52812 문단)
+        // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
+        // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
+        // 한컴 2020 PDF: 앵커 쪽 바닥 빈 문단 뒤 52812 문단), 300 안이면 보통 규칙(after)대로 표 끝 쪽(rhwp issue1891 한컴 2020 PDF: 15598.
+        // 종전엔 빈 문단 뒤 되돌림이 한 쪽을 더했다)
         pending.deferred = true
       } else if (paraFirst && pending) {
         // 신호 5 뒤 첫 문단: 행으로 흘린 표가 끝나는 쪽(표 끝 아래). 표 끝보다 위 절반에 저장됐으면 다음 쪽

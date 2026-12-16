@@ -195,7 +195,6 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
   }
 }
 
-/** 칸 안에서 쪽을 넘은 글 — 앞 쪽 몫, 뒤 쪽 첫 몫과 그 쪽(더 뒤 쪽 몫은 꼬리 칸에 남아 다시 가른다). 없으면 null */
 /**
  * HWP·HWPX 캐시가 가른 칸 안 표 행의 칸(CELL_PARA_PAGES split)에서 칸 글 안 뒤 쪽 글이 시작하는 자리. 문단 글 앞 12자(공백 뺌)를 칸 글에서
  * 차례로 찾는다. 못 찾은 문단은 건너뛴다(산업안전보건법 별표 12 한컴 PDF: 칸 안 표 행이 4·5쪽에 갈림). 칸 줄 되돌림으로만 센 본문 표 칸은
@@ -220,6 +219,7 @@ function paraSplits(cell: IRCell): Split[] {
   return out
 }
 
+/** 칸 안에서 쪽을 넘은 글 — 앞 쪽 몫, 뒤 쪽 첫 몫과 그 쪽(더 뒤 쪽 몫은 꼬리 칸에 남아 다시 가른다). 없으면 null */
 function splitCell(cell: IRCell, page: number | undefined): { head: Partial<IRCell>; tail: Partial<IRCell>; page: number; rest: Split[] } | null {
   if (page === undefined) return null
   if (cell.blocks?.length) {

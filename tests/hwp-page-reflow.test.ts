@@ -99,7 +99,7 @@ describe("조판 캐시가 표 높이를 담지 않은 구간은 표 행 높이�
     assert.deepEqual(r.blocks.filter(b => b.table?.cells[0]?.[0]?.text.replace(/\s/g, "") === "현행").map(b => b.pageNumber), [5, 45])
   })
 
-  // 같은 PDF 51쪽: 쪽 바닥 앵커 줄(71505)의 "규제대안의 내용" 표는 앞 제목 줄들 위에 놓일 수 없어 51쪽 맨 위. 앵커 줄 아래 빈 문단은 50쪽 바닥
+  // 같은 PDF 51쪽: 쪽 바닥 앵커 줄(71505)의 "규제대안의 내용" 표는 앞 제목 줄들 위에 놓일 수 없어 51쪽 맨 위. 표 바로 아래 문단(15598)도 51쪽
   it("issue1891: 쪽 바닥 앵커 표는 앞 글 줄 위가 아니라 다음 쪽, 쪽 수 70", { skip: !existsSync(corpus(I1891)) }, async () => {
     const r = await load(I1891)
     assert.deepEqual(r.blocks.filter(b => b.table?.cells.flat().some(c => c?.text.includes("장애인 건강검진기관 지정기준 유지"))).map(b => b.pageNumber), [51])
