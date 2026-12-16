@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.25.93] - 2026-12-16
 
+### Security
+
+- 의존성 semver 7.8.5 → 7.8.6 (GHSA-rfgr-cjwv-66j6, 범위 해석 정규식 ReDoS). lockfile 만 바뀐다
+
 ### Fixed
 
 - HWP·HWPX 쪽 번호: 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다. 종전엔 여러 쪽 표를 시작 쪽 한 블록으로 세서 표 뒤 쪽 번호가 앞으로 밀렸다. 한컴 PDF 와 쪽 수가 같은 문서가 HWPX 1,328건에서 1,407건, HWP 1,123건에서 1,195건으로 늘었다. 기본 출력에서 `blocks[].pageNumber`·`pageCount`·`pages[]` 가 바뀌고 문서 Markdown 은 그대로다 (#369, #372)
