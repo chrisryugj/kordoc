@@ -105,6 +105,19 @@ describe("ListCounter", () => {
     assert.deepEqual([c.next("20", 0, shared), c.next("28", 0, restart), c.next("20", 0, shared), c.next("20", 0, shared), c.next("28", 0, restart)], ["1", "1", "2", "3", "4"])
   })
 
+  it("a startOverride num first used at a deeper level restarts that level, not the outer item's number", () => {
+    // 안쪽 목록마다 startOverride 를 단 새 numId(같은 abstractNum)를 거는 서식: 바깥 "3." 이 "1." 로 돌아갔다
+    const c = new ListCounter()
+    const lv = () => new Map<number, LevelDef>([
+      [0, { numFmt: "decimal", lvlText: "%1.", start: 1, list: "a", restart: true }],
+      [1, { numFmt: "lowerLetter", lvlText: "%2.", start: 1, list: "a", restart: true }],
+    ])
+    const outer = lv(), inner = lv()
+    assert.deepEqual([c.next("1", 0, outer), c.next("1", 0, outer), c.next("2", 1, inner), c.next("2", 1, inner), c.next("1", 0, outer)], ["1.", "2.", "a.", "b.", "3."])
+    // 그 numId 가 나중에 바깥 수준을 처음 셀 때는 그 수준의 startOverride 를 건다
+    assert.equal(c.next("2", 0, inner), "1.")
+  })
+
   it("shows an unused upper level at its start (w:start 없음 = 0 → \"0.1 소개\")", () => {
     const c = new ListCounter()
     assert.equal(c.next("63", 1, levels(["decimal", "%1", 0], ["decimal", "%1.%2"])), "0.1")
@@ -170,6 +183,22 @@ describe("DOCX numbering semantics", () => {
       assert.deepEqual(r.markdown.match(/\b[a-z]\) (?:First|Second) subitem/g), ["a) First subitem", `${secondLabel} Second subitem`])
     })
   }
+
+  it("keeps the outer number when each nested list is its own startOverride num (1. 2. a. b. 3.)", async () => {
+    const over = [0, 1].map(k => `<w:lvlOverride w:ilvl="${k}"><w:startOverride w:val="1"/></w:lvlOverride>`).join("")
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+        <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2."/></w:lvl>
+      </w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/>${over}</w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="0"/>${over}</w:num>
+    </w:numbering>`
+    const buf = await docx(para("First", "1") + para("Second", "1") + para("Inner one", "2", 1) + para("Inner two", "2", 1) + para("Third", "1"), numbering)
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.match(/[0-9a-z]+\. (?:First|Second|Inner one|Inner two|Third)$/gm), ["1. First", "2. Second", "a. Inner one", "b. Inner two", "3. Third"])
+  })
 
   it("applies startOverride when its continuous sublist first appears", async () => {
     const numbering = `<w:numbering ${W}>
