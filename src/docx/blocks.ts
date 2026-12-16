@@ -17,6 +17,11 @@ function counterOf(numbering: Map<string, Map<number, NumberingInfo>>): ListCoun
   return c
 }
 
+/** 본문 문단 w:pPr/w:sectPr 로 절이 끝났다 — 다음 절에서 다시 세는 목록(w15:restartNumberingAfterBreak)의 번호를 비운다 */
+export function endSection(numbering: Map<string, Map<number, NumberingInfo>>): void {
+  counterOf(numbering).endSection()
+}
+
 export function parseParagraph(
   p: Element,
   styles: Map<string, StyleInfo>,
