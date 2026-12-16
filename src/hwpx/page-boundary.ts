@@ -137,6 +137,32 @@ function cellParaPages(tbl: Element, base: number, out: Map<Element, Array<{ tex
 }
 
 /** 표의 내부 페이지 나눔 수: 칸마다 셀 흐름 리셋을 세어 행 묶음별로 합산(bandBreaks: 같은 행 셀들은 같은 경계에서 분할) */
+/**
+ * 칸 줄 되돌림으로만 센 표의 끝 쪽 칸 바닥(칸 위아래 여백 + 마지막 줄 바닥 + 표 바깥 위아래 여백) 아래 남는 자리가 1000 넘는데 쪽마다 넘긴
+ * 줄 간격을 더하면 본문 바닥을 넘나: 한컴은 빈 꼬리 조각을 한 쪽 더 그린다(hwp5/page-boundary.ts 의 spill 과 같다)
+ */
+function tailSpills(tbl: Element, body: number): boolean {
+  const om = childElements(tbl).find(e => localName(e) === "outMargin")
+  const outs = om ? numAttr(om, "top") + numAttr(om, "bottom") : 0
+  let tail = 0, base = 0
+  for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
+    const k = localName(tc) === "tc" ? childElements(tc) : []
+    const sub = k.find(e => localName(e) === "subList"), cm = k.find(e => localName(e) === "cellMargin")
+    if (!sub) continue
+    let prevV = Number.NEGATIVE_INFINITY, prevSp = 0, carried = 0, bottom = 0, resets = 0
+    for (const p of childElements(sub)) if (localName(p) === "p") for (const s of linesegsOf(p)) {
+      const v = numAttr(s, "vertpos")
+      if (v < prevV) { resets++; carried += prevSp }
+      prevV = v
+      prevSp = numAttr(s, "spacing")
+      bottom = v + numAttr(s, "vertsize")
+    }
+    const margins = cm ? numAttr(cm, "top") + numAttr(cm, "bottom") : 282
+    if (resets && bottom + carried + margins > tail) { tail = bottom + carried + margins; base = bottom + margins }
+  }
+  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+}
+
 function tableIntraBreaks(tbl: Element): number {
   const cells: Array<{ row: number; rowSpan: number; col: number; resets: number }> = []
   for (const tr of childElements(tbl)) {
@@ -334,10 +360,12 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
         if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tbls.length === 1 && paraText(p).trim() === "") paraPage.set(p, startPage + flow.rowPage[0])
         if (breaks || (ft && flow)) {
           // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
-          if (flow && !breaks && placed?.shift === 0 && !chain && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segs.length ? numAttr(segs[segs.length - 1], "vertpos") + numAttr(segs[segs.length - 1], "vertsize") : lastEnd, hostEnd: lastEnd, host: ord }
+          // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
+          if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segs.length ? numAttr(segs[segs.length - 1], "vertpos") + numAttr(segs[segs.length - 1], "vertsize") : lastEnd, hostEnd: lastEnd, host: ord }
           // 신호 3 표(칸 안 되돌림)도 행 높이로 흘린 쪽 수가 더 크면 그 값: 칸 안 되돌림은 행 사이 쪽 나눔을 못 센다
           // (licbyl 별표 허용물질: 827칸 표가 칸 안 되돌림 8번, 인쇄본 17쪽)
-          const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0)
+          // 칸 줄 되돌림으로만 센 표의 빈 꼬리 조각 (tailSpills)
+          const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0) + (breaks && !flow && tailSpills(t, body) ? 1 : 0)
           if (flow && flow.pages > 0 && flow.pages >= breaks) {
             rowPages.set(t, flow.rowPage.map(d => base + d))
             if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(t, flow.rowEnd.map(d => base + d))

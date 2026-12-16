@@ -310,7 +310,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     if (!layoutPages && pageFilter && !pageFilter.has(si + 1)) continue
     try {
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
-        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara, rowPages: detect.rowPages, rowEnds: detect.rowEnds, cellPages: detect.cellPages } : undefined, sectionTableIds[si])
+        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara, rowPages: detect.rowPages, rowEnds: detect.rowEnds, cellPages: detect.cellPages, ctrlPages: detect.ctrlPages } : undefined, sectionTableIds[si])
       // 하나씩: push(...) 펼침은 블록 12만 개쯤에서 호출 스택이 넘쳐 구역째 빠졌다
       for (const b of sectionBlocks) bodyBlocks.push(b)
       parsedSections++

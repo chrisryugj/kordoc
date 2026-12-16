@@ -42,6 +42,15 @@ describe("조판 캐시가 표 높이를 담지 않은 구간은 표 행 높이�
     for (const b of codes) assert.ok(r.pages![b.pageNumber! - 1].markdown.includes(b.table!.cells[0][1].text), b.table!.cells[0][1].text)
   })
 
+  // 한컴 2020 PDF(rhwp pdf/issue5941-1480000-201900698-2020.pdf) 205쪽: 쪽 바닥 앵커 줄의 69662 표가 통째 다음 쪽으로 가고 그 뒤 빈 문단이
+  // 앵커 줄 바로 아래(쪽 바닥)에 저장됐다. 표 높이를 담지 않은 캐시가 아니다(다시 흘리면 204쪽)
+  const NEARTOP = "rhwp/issue5941/1480000-201900698-native-neartop-reset.hwp"
+  it("issue5941 쪽 바닥 앵커 표: 다시 흘리지 않는다, 205쪽", { skip: !existsSync(corpus(NEARTOP)) }, async () => {
+    const r = await load(NEARTOP)
+    assert.equal(r.metadata?.pageCount, 205)
+    assert.equal(r.pages?.length, 205)
+  })
+
   // rhwp 시험 issue_2097·2105: 같은 입력의 한컴 2020 PDF 는 큰 행·중간 행을 1쪽, 저장 높이보다 내용이 큰 마지막 행과 뒤 문단을 2쪽에
   for (const rel of ["rhwp/task2097/rowbreak_midpage_declared_fits.hwpx", "rhwp/task2105/rowbreak_table_declared_fits.hwpx"]) {
     it(`${rel.split("/").pop()}: 2쪽, 뒤 문단 2쪽`, { skip: !existsSync(corpus(rel)) }, async () => {
@@ -120,6 +129,33 @@ describe("앞 문단 표 아래로 다음 표를 놓는다 (#373)", () => {
     assert.equal(r.metadata?.pageCount, 37)
     assert.equal(tablePage(r, "부록1"), 23)
     assert.equal(tablePage(r, "부록6"), 37)
+  })
+})
+
+describe("문단 안 줄 쪽과 표 꼬리 조각 (#373)", () => {
+  // rhwp 시험 issue_2322: 한글 오라클 2쪽. 한 문단에 글자처럼 놓은 서식 표 둘, 둘째 표가 든 셋째 줄이 캐시에서 2쪽(vertpos 0 되돌림)
+  const CHEONGYANG = "rhwp/task2322/20862337_cheongyang_voucher_form.hwp"
+  it("청양 서식: pageCount 2 와 pages[] 2, 둘째 서식 표와 그 안 글은 2쪽", { skip: !existsSync(corpus(CHEONGYANG)) }, async () => {
+    const r = await load(CHEONGYANG)
+    assert.equal(r.metadata?.pageCount, 2)
+    assert.equal(r.pages?.length, 2)
+    assert.equal(pageOf(r, "[별지 제1호서식]"), 1)
+    assert.equal(pageOf(r, "(뒤쪽)"), 2)
+    assert.equal(pageOf(r, "행정정보 공동이용 동의서"), 2)
+    assert.equal(pageOf(r, "본인은 이 건의 업무처리와 관련하여"), 2)
+  })
+
+  // 한컴 2020 PDF(rhwp pdf/issue2430/1382000_domestic_violence_survey-2020.pdf) 40쪽: 칸 줄이 세 번 되돌아가는 설명문·동의서 표가
+  // 쪽마다 넘긴 줄 간격 때문에 20쪽 맨 위에 빈 꼬리 조각을 그리고, 질문지는 21쪽
+  const SURVEY = "rhwp/task2430/1382000_domestic_violence_survey.hwp"
+  it("1382000 조사 계획: 40쪽, 질문지 21쪽", { skip: !existsSync(corpus(SURVEY)) }, async () => {
+    const r = await load(SURVEY)
+    assert.equal(r.metadata?.pageCount, 40)
+    assert.equal(r.pages?.length, 40)
+    assert.equal(pageOf(r, "2) 피해자 면접조사 질문지"), 21)
+    // 첫째는 2쪽 목차 항목
+    assert.equal(pageOf(r, "(5) 상담원 면접조사 질문지", 1), 27)
+    assert.equal(pageOf(r, "III. 추진일정 및 논의사항", 1), 40)
   })
 })
 

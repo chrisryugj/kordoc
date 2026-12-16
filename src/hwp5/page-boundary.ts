@@ -47,6 +47,8 @@ export interface Hwp5SectionPageDetect {
   rowEnds: Map<number, number[]>
   /** 칸 문단이 여러 쪽에 놓인 칸(LIST_HEADER 레코드 자리) → 직접 문단마다 글·구역 내 0-based 쪽 (#373) */
   cellPages: Map<number, Array<{ text: string; page: number }>>
+  /** 글자처럼 놓은 표(CTRL_HEADER 자리) 중 든 줄이 문단 시작 쪽보다 뒤 쪽인 표 → 구역 내 0-based 쪽 */
+  ctrlPages: Map<number, number>
 }
 
 /** 표 컨트롤 범위의 내부 페이지 나눔 수: 칸마다 직접 문단 흐름 리셋을 세어 행 묶음별로 합산(bandBreaks) */
@@ -54,25 +56,36 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
   let splittable = false
   const cells: Array<{ row: number; rowSpan: number; col: number; resets: number }> = []
   let cell: { row: number; rowSpan: number; col: number; resets: number } | undefined
-  let prevV = Number.NEGATIVE_INFINITY
+  let prevV = Number.NEGATIVE_INFINITY, prevSp = 0, carried = 0, bottom = 0, margins = 0
+  /** 칸 안에서 쪽을 넘는 칸의 끝 쪽 칸 바닥(칸 위아래 여백 + 마지막 줄 바닥)이 본문에 들 때, 쪽마다 넘긴 줄 간격 합을 더한 값 중 큰 값과 그 칸의 원래 바닥 */
+  let tail = 0, tailBase = 0
+  const closeCell = (): void => {
+    if (cell?.resets && bottom + carried + margins > tail) { tail = bottom + carried + margins; tailBase = bottom + margins }
+  }
   for (let i = start; i < end; i++) {
     const rec = records[i]
     if (rec.tagId === TAG_TABLE && rec.level === 2 && rec.data.length >= 4) {
       const split = rec.data.readUInt32LE(0) & 3
       splittable = split !== 0 // 1 TABLE, 2·3 CELL (render/hwp5-scene.ts tableXml 과 같다)
     } else if (rec.tagId === TAG_LIST_HEADER && rec.level === 2 && rec.data.length >= 12) {
+      closeCell()
       cell = { row: rec.data.readUInt16LE(10), col: rec.data.readUInt16LE(8), rowSpan: rec.data.length >= 16 ? rec.data.readUInt16LE(14) : 1, resets: 0 }
       cells.push(cell)
       prevV = Number.NEGATIVE_INFINITY
+      carried = bottom = 0
+      margins = rec.data.length >= 32 ? rec.data.readUInt16LE(28) + rec.data.readUInt16LE(30) : 282
     } else if (rec.tagId === TAG_PARA_LINE_SEG && rec.level === 3 && cell) {
       for (let off = 0; off + 36 <= rec.data.length; off += 36) {
         const v = rec.data.readInt32LE(off + 4)
-        if (v < prevV) cell.resets++
+        if (v < prevV) { cell.resets++; carried += prevSp }
         prevV = v
+        prevSp = rec.data.readInt32LE(off + 20)
+        bottom = v + rec.data.readInt32LE(off + 8)
       }
     }
   }
-  return { breaks: bandBreaks(cells), splittable }
+  closeCell()
+  return { breaks: bandBreaks(cells), splittable, tail, tailBase }
 }
 
 /**
@@ -103,6 +116,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
   const slack = pd(20) + pd(28)
   const bodyW = (landscape ? Math.max(pd(0), pd(4)) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, Array<{ text: string; page: number }>>()
+  const ctrlPages = new Map<number, number>()
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   let pending: { end: number; y: number; synthetic: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
@@ -160,11 +174,15 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     let unresolved = false
     let firstV = 0, segEnd = Number.NaN, hasText = false
     /** 문단의 top-level 표: CTRL_HEADER 자리·끝·칸 안 되돌림·나눔 여부 */
-    const tables: Array<[number, number, number, boolean]> = []
+    const tables: Array<[number, number, number, boolean, number, number]> = []
     const segList: ReflowSeg[] = []
+    /** 줄마다 [글자 자리(textpos), 쪽], 컨트롤 레코드 자리 → 문단 안 몇째 컨트롤, 문단 글 (글자처럼 놓은 표의 줄 쪽, inlineTablePages) */
+    const linePos: Array<[number, number]> = [], ctrlOrd = new Map<number, number>()
+    let paraText: Buffer | undefined
     for (let k = i + 1; k < j; k++) {
       const r = records[k]
-      if (r.tagId === TAG_PARA_TEXT && r.level === 1) hasText ||= recordText(r.data).trim() !== ""
+      if (r.tagId === TAG_PARA_TEXT && r.level === 1) { hasText ||= recordText(r.data).trim() !== ""; paraText = r.data }
+      if (r.tagId === TAG_CTRL_HEADER && r.level === 1) ctrlOrd.set(k, ctrlOrd.size)
       if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) {
         hadSegs = true
         for (let off = 0; off + 36 <= r.data.length; off += 36) {
@@ -202,6 +220,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
             if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
             fitBottom = undefined
           }
+          linePos.push([r.data.readUInt32LE(off), cur])
           paraFirst = false
           prevV = v
           prevH = h
@@ -212,8 +231,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
         && r.data.readUInt32LE(0) === CTRL_ID_TBL) {
         let ce = k + 1
         while (ce < j && records[ce].level > 1) ce++
-        const { breaks, splittable } = tableIntraBreaks(records, k + 1, ce)
-        tables.push([k, ce, breaks, splittable])
+        const { breaks, splittable, tail, tailBase } = tableIntraBreaks(records, k + 1, ce)
+        tables.push([k, ce, breaks, splittable, tail, tailBase])
         k = ce - 1
       }
     }
@@ -245,7 +264,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다(hwpx/page-boundary.ts 와 같다)
     const floor = fullFloor(tableFloor, startPage, body)
     let paraPg = startPage
-    for (const [k, ce, breaks, splittable] of tables) {
+    for (const [k, ce, breaks, splittable, tail, tailBase] of tables) {
       const r = records[k]
       // 다단 구역은 표가 다음 단으로 흐른다
       const ft = body > 0 && !multiCol ? hwp5FlowTable(records, k, ce) : null
@@ -258,8 +277,14 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
       if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tables.length === 1 && !hasText) paraPg = startPage + flow.rowPage[0]
       if (breaks || (ft && flow)) {
         // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
-        if (flow && !breaks && placed?.shift === 0 && !chain && tablePushesText(r.data, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segList.length ? segList[segList.length - 1].v + segList[segList.length - 1].vs : segEnd, hostEnd: segEnd, host: ord }
-        const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0)
+        // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
+        if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(r.data, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segList.length ? segList[segList.length - 1].v + segList[segList.length - 1].vs : segEnd, hostEnd: segEnd, host: ord }
+        // 칸 줄 되돌림으로만 센 표(행 높이 흐름 없음): 끝 쪽 칸 바닥 아래 남는 자리가 1000 넘는데 쪽마다 넘긴 줄 간격을 더하면 본문 바닥을 넘으면
+        // 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 남는 자리가 327·395 인
+        // 별표·행 나눔 표는 그 쪽에서 끝난다)
+        const outs = r.data.length >= 36 ? r.data.readUInt16LE(32) + r.data.readUInt16LE(34) : 0
+        const spill = breaks > 0 && !flow && body - (tailBase + outs) >= 1000 && tail + outs > body ? 1 : 0
+        const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0) + spill
         if (flow && flow.pages > 0 && flow.pages >= breaks) {
           rowPages.set(k, flow.rowPage.map(d => base + d))
           if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(k, flow.rowEnd.map(d => base + d))
@@ -292,6 +317,14 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     }
     if (hadSegs) parasWithSegs++
     if (unresolved) uncertainFrom ??= startPage
+    // 글자처럼 놓은 표가 든 줄이 캐시에서 문단 시작 쪽보다 뒤 쪽이면 표 블록을 그 쪽에 (청양 서식: 두 서식 표 중 둘째 표의 줄이 2쪽)
+    if (linePos.length > 1 && linePos[linePos.length - 1][1] > startPage && paraText) for (const [k] of tables) {
+      if (records[k].data.length < 8 || (records[k].data.readUInt32LE(4) & 1) !== 1) continue
+      const pos = ctrlCharPos(paraText, ctrlOrd.get(k) ?? -1)
+      let page = startPage
+      for (const [tp, pg] of linePos) if (tp <= pos) page = pg
+      if (pos >= 0 && page > startPage) ctrlPages.set(k, page)
+    }
     pageAtPara.push(paraPg)
     first = false
     if (intraAdd > 0) {
@@ -315,6 +348,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     rowPages,
     rowEnds,
     cellPages,
+    ctrlPages,
     usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body),
   }
 }
@@ -362,6 +396,20 @@ function plainPara(records: HwpRecord[], i: number): boolean {
     else if (r.tagId === TAG_CTRL_HEADER && r.data.length >= 4 && OBJECT_CTRLS.has(r.data.readUInt32LE(0))) return false
   }
   return text
+}
+
+/** 확장 컨트롤 문자(CTRL_HEADER 와 차례로 짝, 8 WCHAR): 구역·단 정의, 필드 시작, 표·그리기 개체, 머리말·각주 등 */
+const EXTENDED_CTRL = new Set([1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23])
+
+/** PARA_TEXT 에서 n 번째(0부터) 확장 컨트롤 문자의 글자 자리(WCHAR). 줄 textpos 와 같은 단위. 없으면 -1 */
+function ctrlCharPos(data: Buffer, n: number): number {
+  let seen = 0
+  for (let o = 0; o + 1 < data.length;) {
+    const c = data.readUInt16LE(o)
+    if (c < 32 && EXTENDED_CTRL.has(c)) { if (seen++ === n) return o / 2 }
+    o += c >= 32 || c === 0 || c === 10 || c === 13 || (c >= 24 && c <= 31) ? 2 : 16
+  }
+  return -1
 }
 
 /** PARA_TEXT 글. 제어 문자는 뺀다(확장·인라인 컨트롤은 8 WCHAR) */
