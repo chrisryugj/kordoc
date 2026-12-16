@@ -395,14 +395,16 @@ function bandHeaders(t: IRTable, pageNumber: number, headers: Map<number, IRCell
   while (end < t.rows && (rowPage(end) ?? pageNumber) <= pageNumber) end++
   const bandOf = (r: number): Band | undefined => bands.find(b => b.r0 <= r && r <= b.r1)
   for (const [page, raw] of headers) {
+    // 빈 글 행(풀어도 아무것도 안 나온 여백 행)은 없는 행으로 본다
+    const shown = (r: number): boolean => ruled[r] || !!texts.get(r)?.length
     let first = -1
-    for (let r = end; r < t.rows && first < 0; r++) if (rowPage(r) === page) first = r
+    for (let r = end; r < t.rows && first < 0; r++) if (rowPage(r) === page && shown(r)) first = r
     const target = first >= 0 && ruled[first] ? bandOf(first) : undefined
     if (!target?.block.table) continue
     const keys = rowTextKeys({ rows: raw.length, cols: raw[0]?.length ?? 0, cells: raw, hasHeader: false })
     const o = findRowBlock(t, keys, end)
     if (o < 0) continue
-    const rows = keys.map((_, i) => o + i)
+    const rows = keys.map((_, i) => o + i).filter(shown)
     const tableRows = rows.filter(r => ruled[r]), textRows = rows.filter(r => !ruled[r])
     if (tableRows.length && textRows.some(r => r > tableRows[0])) continue
     let cells: IRCell[][] | undefined
