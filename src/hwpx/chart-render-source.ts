@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto"
 import type JSZip from "jszip"
+import { headerRowCount } from "../hwp-table-page.js"
 import { parsePageRange } from "../page-range.js"
-import { elementChildren, findChildByLocalName, localName, MAX_XML_DEPTH } from "../shared/xml.js"
+import { childrenByLocalName, elementChildren, findChildByLocalName, localName, MAX_XML_DEPTH } from "../shared/xml.js"
 import type { DocumentMetadata, NativeChartImage, ParseOptions, ParseWarning } from "../types.js"
 import type { HwpxChartParts } from "./chart-parts.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { createXmlParser, utf8Text, type WalkCtx } from "./parser-shared.js"
 import { inheritMasterParity, masterPageIds, masterStories, runningStories } from "./running-stories.js"
 import { DELETABLE_OBJECT_TAGS, orphanDeleteBegins } from "./section-shape.js"
+import { tablePageMeta } from "./table-page-meta.js"
 import { stripDtd } from "../utils.js"
 
 const INDEPENDENT_STORIES = new Set(["tbl", "subList", "drawText", "caption", "header", "footer", "footNote", "endNote", "fn", "en"])
@@ -33,12 +35,55 @@ type MasterSection = {
   refs: string[]
   hiddenPages: Set<number>
 }
-type Location = { page: number; repeat?: Repeat }
+type Location = { page: number; repeat?: Repeat; tableHeader?: { from: number; through: number; pages: Set<number> } }
 type Candidate = Location & (
   | { kind: "chart"; payload: Omit<NativeChartImage, "pageNumber"> }
   | { kind: "missing"; description: string }
   | { kind: "geometry" }
 )
+
+const cellRow = (cell: Element) => Number(findChildByLocalName(cell, "cellAddr")?.getAttribute("rowAddr") ?? NaN)
+
+function tableHeaderRows(table: Element, rows: number): number {
+  const starts = []
+  for (const tr of childrenByLocalName(table, "tr")) {
+    for (const tc of childrenByLocalName(tr, "tc")) {
+      const row = cellRow(tc)
+      const rowSpan = Number(findChildByLocalName(tc, "cellSpan")?.getAttribute("rowSpan") ?? 1)
+      if (!Number.isInteger(row) || row < 0 || row >= rows || !findChildByLocalName(tc, "cellSz")) continue
+      if (!Number.isInteger(rowSpan) || rowSpan < 1 || rowSpan > rows - row) continue
+      starts.push({ row, rowSpan, header: tc.getAttribute("header") === "1" })
+    }
+  }
+  return headerRowCount(rows, starts)
+}
+
+// 중첩 표 안의 차트도 쪽 프리패스가 행을 나눈 바깥 표의 칸을 따른다.
+function tableChartLocator(ctx?: WalkCtx) {
+  const cache = new Map<Element, Location[]>()
+  return (chart: Element): Location | undefined => {
+    if (!ctx?.rowPages?.size) return
+    let cell = chart.parentNode as Element | null
+    for (let depth = 0; cell && depth < MAX_XML_DEPTH; depth++, cell = cell.parentNode as Element | null) {
+      if (localName(cell) !== "tc") continue
+      const table = cell.parentNode?.parentNode as Element | null
+      if (!table || !ctx.rowPages.has(table)) continue
+      let locations = cache.get(table)
+      if (!locations) {
+        const { rowPages, repeatHeader } = tablePageMeta(table, null, ctx)
+        if (!rowPages?.length) return
+        locations = rowPages.map(page => ({ page }))
+        if (repeatHeader) {
+          const count = tableHeaderRows(table, rowPages.length)
+          const tableHeader = { from: rowPages[0], through: rowPages[rowPages.length - 1], pages: new Set(rowPages) }
+          for (let i = 0; i < count; i++) locations[i].tableHeader = tableHeader
+        }
+        cache.set(table, locations)
+      }
+      return locations[cellRow(cell)]
+    }
+  }
+}
 
 // inspectStory에서 선택되지 않은 switch 분기와 삭제 개체를 제거한 뒤 호출한다.
 function paragraphObjects(p: Element): Element[] {
@@ -160,6 +205,7 @@ export class HwpxChartRenderSource {
   }
 
   private inspectStory(root: Element, startPage: number, endPage: number, ctx?: WalkCtx, chartPages?: WeakMap<Element, number>) {
+    const tableLocation = tableChartLocator(ctx)
     const deletedObjects = ctx?.shared.track.deletedObjects
     const orphanBegins = ctx ? ctx.shared.track.orphanBegins : orphanDeleteBegins(root)
     const candidates: Candidate[] = []
@@ -206,7 +252,7 @@ export class HwpxChartRenderSource {
           const ref = child.getAttribute("chartIDRef")?.trim() ?? ""
           const name = this.parts.path(ref)
           const part = embedded ?? this.parts.render.get(name)
-          const loc = { page: chartPages?.get(child) ?? physicalPage, repeat }
+          const loc = tableLocation(child) ?? { page: chartPages?.get(child) ?? physicalPage, repeat }
           if (!part) {
             const reason = this.parts.present.has(name) ? "손상 또는 그릴 계열 없음" : "없음"
             candidates.push({ ...loc, kind: "missing", description: `원본 차트 그림 생략 — 차트 XML ${reason} (${name.slice(0, 200) || "참조 없음"})` })
@@ -358,8 +404,9 @@ export class HwpxChartRenderSource {
       }
       const region = pagination.pageMode === "section"
         ? { from: item.section, through: item.section }
-        : item.repeat ?? { from: item.page, through: item.page }
+        : item.repeat ?? item.tableHeader ?? { from: item.page, through: item.page }
       for (let page = region.from; page <= Math.min(region.through, MAX_PAGES); page++) {
+        if (pagination.pageMode === "layout" && item.tableHeader && !item.tableHeader.pages.has(page)) continue
         if (pagination.pageMode === "layout" && item.repeat &&
           this.sectionStories.get(item.section)?.active(item.repeat.kind, page) !== item.repeat.el) continue
         if (wanted && !wanted.has(page)) continue
@@ -385,7 +432,7 @@ export class HwpxChartRenderSource {
         }
       }
     }
-    if (this.candidates.some(item => pagination.pageMode === "section" ? item.section > MAX_PAGES : (item.repeat?.through ?? item.page) > MAX_PAGES)
+    if (this.candidates.some(item => pagination.pageMode === "section" ? item.section > MAX_PAGES : (item.repeat?.through ?? item.tableHeader?.through ?? item.page) > MAX_PAGES)
       && (!wanted || [...wanted].some(page => page > MAX_PAGES))) {
       warn("문서의 처음 1,000쪽까지만 차트 그림을 확인했습니다")
     }

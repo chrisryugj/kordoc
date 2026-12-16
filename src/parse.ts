@@ -18,7 +18,7 @@ import { parseDocxDocument } from "./docx/parser.js"
 import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
-import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage, InternalParseResult } from "./types.js"
+import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage, InternalParseResult, DocumentMetadata } from "./types.js"
 import { classifyError, KordocError, sanitizeError, toArrayBuffer } from "./utils.js"
 import { blocksToMarkdown } from "./table/builder.js"
 import { readImageQrCodes } from "./qr.js"
@@ -96,18 +96,14 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   }
   // opt-in 표 분류(#76) — 구조 파싱 뒤 메타만 붙인다. 기본(미지정/false)은 산출 불변
   if (result.success && opts?.classifyTables) classifyTableTree(result.blocks)
-  // 페이지별 마크다운(#68)은 파서가 채운 pageNumber 의 사영이라 여기서 한 번에
-  // 붙인다. 포맷별 파서를 직접 부르는 호출자는 `blocksToPages(result.blocks)` 로
-  // 같은 값을 얻는다.
   let out = result
   // 문서 쪽과 겹치지 않는 쪽 범위("abc"·"99") — 빈 결과를 조용히 성공으로 내던 것을 경고로 알린다
   if (result.success && opts?.pages && result.pageCount && parsePageRange(opts.pages, result.pageCount).size === 0) {
     out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
   }
   if (withPages && out.success && !out.pages) {
-    // HWP·HWPX 조판 쪽: 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 싣는다(#369, 칸 쪽 표시는 파서 프리패스가 단다)
-    const rowPaged = (format === "hwp" || format === "hwpx") && out.metadata?.pageMode === "layout"
-    const pages = blocksToPages(rowPaged ? splitRowPagedTables(out.blocks) : out.blocks, bs => blocksToMarkdown(bs, { tableFormat: opts?.tableFormat }))
+    const hwpPageMode = format === "hwp" || format === "hwpx" ? out.metadata?.pageMode : undefined
+    const pages = projectPages(out.blocks, opts, hwpPageMode)
     if (pages) out = { ...out, pages }
   }
   if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
@@ -277,6 +273,12 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
   try { return inlineImagesIntoMarkdown(md, images, { compress: true, budget }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
 }
 
+/** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
+function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"]) {
+  const paged = hwpPageMode === "layout" ? splitRowPagedTables(blocks) : blocks
+  return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }))
+}
+
 async function withHwpImages(
   buffer: ArrayBuffer,
   doc: InternalParseResult,
@@ -321,7 +323,7 @@ async function withHwpImages(
   const pagedBlocks = documentEndCharts?.size
     ? blocks.filter(block => block.type !== "image" || !block.text || !documentEndCharts.has(block.text.replace(/\.webp$/, ".png")))
     : undefined
-  const pages = pagedBlocks ? blocksToPages(pagedBlocks, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat })) : undefined
+  const pages = pagedBlocks ? projectPages(pagedBlocks, options, doc.metadata?.pageMode) : undefined
   return { ...doc, ...normalized, blocks, images, memos, ...(pages ? { pages } : {}) }
 }
 

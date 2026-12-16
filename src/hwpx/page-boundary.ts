@@ -80,17 +80,18 @@ function linesegsOf(p: Element): Element[] {
   return lsa ? childElements(lsa).filter(s => localName(s) === "lineseg") : []
 }
 
-function isInlineObject(el: Element, tag: string): boolean {
-  return localName(el) === tag &&
-    childElements(el).some(child => localName(child) === "pos" && child.getAttribute("treatAsChar") === "1")
+function unwrapChartSwitch(el: Element): Element {
+  if (localName(el) !== "switch") return el
+  const selected = hwpxSwitchBranch(el)
+  if (!selected) return el
+  const [control, ...rest] = childElements(selected)
+  return control && rest.length === 0 && localName(control) === "chart" ? control : el
 }
 
 function isInlineChart(el: Element): boolean {
-  if (localName(el) !== "switch") return isInlineObject(el, "chart")
-  const selected = hwpxSwitchBranch(el)
-  if (!selected) return false
-  const [control, ...rest] = childElements(selected)
-  return !!control && rest.length === 0 && isInlineObject(control, "chart")
+  const chart = unwrapChartSwitch(el)
+  return localName(chart) === "chart" &&
+    childElements(chart).some(child => localName(child) === "pos" && child.getAttribute("treatAsChar") === "1")
 }
 
 /** 한 쪽에 글자처럼 배치한 차트 하나만 있으면 조판 캐시 없이도 명시적 쪽나눔을 따른다. */
@@ -364,7 +365,7 @@ export function detectHwpxSectionPages(root: Element, trackChartPages = false): 
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     rowPages,
-    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body)) ||
+    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body, trackChartPages)) ||
       (trackChartPages && parasWithSegs === 0 && cur > 0 && !multiCol && hasExplicitChartPages(paragraphs)),
   }
 }
@@ -374,7 +375,7 @@ export function detectHwpxSectionPages(root: Element, trackChartPages = false): 
  * (렌더러 render/section-prep.ts staleTopCache 의 판정을 문단 수만 늘려 쓴다. 문단마다 줄 하나를 vertpos 0 으로 적은 변환본은 문단마다 새 쪽으로 읽혀
  * rhwp 규제영향분석서 64쪽 문서가 494쪽이었다). 이런 구역은 조판 캐시로 쪽을 셀 수 없다
  */
-function staleTopCache(root: Element, body: number): boolean {
+function staleTopCache(root: Element, body: number, trackChartPages: boolean): boolean {
   if (body <= 0) return false
   let run = 0, sum = 0
   for (const p of childElements(root)) {
@@ -389,7 +390,7 @@ function staleTopCache(root: Element, body: number): boolean {
     // 글자처럼 놓은 개체가 줄보다 크면 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
     let tallest = 0
     for (const r of childElements(p)) if (localName(r) === "run") for (const o of childElements(r)) {
-      const k = childElements(o)
+      const k = childElements(trackChartPages ? unwrapChartSwitch(o) : o)
       if (k.find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") continue
       const sz = k.find(e => localName(e) === "sz")
       if (sz) tallest = Math.max(tallest, numAttr(sz, "height"))
