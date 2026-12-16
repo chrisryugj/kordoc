@@ -116,6 +116,7 @@ export async function convertFiles(files: string[], opts: OptionValues, writeOut
       if (opts.htmlCellLinks) parseOptions.htmlCellLinks = true
       if (opts.tableFormat === "gfm") parseOptions.tableFormat = "gfm"
       if (opts.keepLayoutTables) parseOptions.layoutTables = "keep"
+      if (opts.rowPages) parseOptions.rowPages = true
       if (!opts.silent) {
         parseOptions.onProgress = (current: number, total: number) => {
           process.stderr.write(`\r[kordoc] ${filePrefix}${fileName} (${shown ?? format}) [${current}/${total}]`)

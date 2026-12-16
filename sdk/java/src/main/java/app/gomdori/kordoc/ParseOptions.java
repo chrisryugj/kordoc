@@ -59,6 +59,8 @@ public final class ParseOptions {
         /** "visual"(기본) | "keep" */
         public Builder layoutTables(String mode) { wire.put("layoutTables", mode); return this; }
         public Builder classifyTables(boolean v) { return put("classifyTables", v); }
+        /** 표 행마다 원본 쪽 범위를 블록 표 rowPages 에 (PDF·조판 쪽 HWP·HWPX, 기본 꺼짐) */
+        public Builder rowPages(boolean v) { return put("rowPages", v); }
         public Builder tables(boolean v) { return put("tables", v); }
         public Builder plain(boolean v) { return put("plain", v); }
         public Builder scriptTags(boolean v) { return put("scriptTags", v); }

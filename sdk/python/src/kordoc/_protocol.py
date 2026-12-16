@@ -18,6 +18,7 @@ OPTION_NAMES: dict[str, str] = {
     "html_cell_links": "htmlCellLinks",
     "layout_tables": "layoutTables",
     "classify_tables": "classifyTables",
+    "row_pages": "rowPages",
     "tables": "tables",
     "plain": "plain",
     "script_tags": "scriptTags",
