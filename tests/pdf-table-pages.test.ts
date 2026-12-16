@@ -250,3 +250,92 @@ describe("틀 풀기는 칸이 놓인 쪽을 따른다", () => {
     assert.deepEqual(out.map(b => [b.type, b.pageNumber, b.text]), [["paragraph", 1, "앞 쪽 문단"], ["paragraph", 11, "뒤 쪽 비고"]])
   })
 })
+
+describe("띠로 나뉜 이은 표의 뒤 쪽 머리 행 (#370)", () => {
+  const FULL = { t: true, b: true, l: true, r: true }, NONE = { t: false, b: false, l: false, r: false }
+  // 가로선만 아래로 긋는 머리 행 — 세로선·윗선이 없어 표 띠가 아니라 글 행이 된다 (강원 정보화 계획 "서비스 | 주체 | 세부내용")
+  const OPEN_HEAD = { t: false, b: true, l: false, r: false }
+  type Row = { cells: string[]; edges: typeof FULL }
+  const ruled = (...cells: string[]): Row => ({ cells, edges: FULL })
+  const text = (s: string, edges = NONE): Row => ({ cells: [s], edges })
+  const head = (...cells: string[]): Row => ({ cells, edges: OPEN_HEAD })
+  /** 2열 클립 표 조각 — 글 행(칸 하나)은 두 열에 걸친다 */
+  const part = (page: number, rows: Row[]): IRBlock => {
+    const t = grid(rows.length, 2, rows.flatMap((row, r) =>
+      row.cells.length === 1 ? [[r, 0, row.cells[0], 2] as [number, number, string, number]] : row.cells.map((s, c) => [r, c, s] as [number, number, string])))
+    rows.forEach((row, r) => { for (const c of t.cells[r]) CELL_EDGES.set(c, row.edges) })
+    TABLE_COLXS.set(t, [50, 250, 500])
+    CLIP_TABLES.add(t)
+    return tableBlock(t, page)
+  }
+  /** 이어 붙이고 틀을 푼 뒤 쪽별로 가른 블록 → [쪽, 문단 글 | 표 행 글] */
+  const pages = (blocks: IRBlock[]): Array<[number | undefined, string | string[][]]> => {
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.filter(b => b.type === "table").length, 1)
+    return splitPageTables(unframeLayoutTables(blocks)).map(b => [b.pageNumber, b.table ? b.table.cells.map(row => row.map(c => c.text)) : b.text!])
+  }
+
+  it("머리 행이 든 띠가 뒤 쪽으로 이어지면 그 쪽 띠 조각 앞에 머리 행 (표 위 제목 행은 글로 풀린다)", () => {
+    const out = pages([
+      part(1, [text("[별표 4] 설계 기준"), ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "[별표 4] 설계 기준"],
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("머리 행이 빈 여백 행으로 떨어진 따로 띠면 뒤 쪽 첫 띠 조각에 그 띠의 머리 행 (열 짜임이 같을 때)", () => {
+    const out = pages([
+      part(1, [ruled("항목", "한도"), text(""), ruled("장비", "1"), ruled("시험", "3")]),
+      part(2, [ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, [["항목", "한도"]]],
+      [1, [["장비", "1"], ["시험", "3"]]],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("문서에서 글로 풀린 머리 행은 뒤 쪽에도 같은 글로 띠 조각 앞에 놓는다 (단위 행 + 표 머리 행)", () => {
+    // 두 조각 모두 단위 행으로 시작하면 새 표로 보니 첫 조각은 제목 행부터 (온실가스 배출량 표 "[표 3-26] …" / "(단위 : 천톤 CO2eq)")
+    const out = pages([
+      part(1, [text("[표 1] 지원 한도"), text("(단위 : 원)"), ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [text("(단위 : 원)"), ruled("항목", "한도"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "[표 1] 지원 한도"],
+      [1, "(단위 : 원)"],
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, "(단위 : 원)"],
+      [2, [["항목", "한도"], ["운송", "2"]]],
+    ])
+  })
+
+  it("가로선만 그은 머리 행(글로 풀림)도 뒤 쪽 띠 조각 앞에 같은 글로", () => {
+    const out = pages([
+      part(1, [head("서비스", "세부내용"), ruled("인력채용", "2020년"), ruled("특허", "2022년")]),
+      part(2, [head("서비스", "세부내용"), ruled("무역투자", "2022년 3월")]),
+    ])
+    assert.deepEqual(out, [
+      [1, "서비스 세부내용"],
+      [1, [["인력채용", "2020년"], ["특허", "2022년"]]],
+      [2, "서비스 세부내용"],
+      [2, [["무역투자", "2022년 3월"]]],
+    ])
+  })
+
+  it("뒤 쪽 첫 행이 글 행이면 머리 행을 붙일 표 조각이 없어 종전대로 둔다", () => {
+    const out = pages([
+      part(1, [ruled("항목", "한도"), ruled("장비", "1")]),
+      part(2, [ruled("항목", "한도"), text("※ 비고 글"), ruled("운송", "2")]),
+    ])
+    assert.deepEqual(out, [
+      [1, [["항목", "한도"], ["장비", "1"]]],
+      [2, "※ 비고 글"],
+      [2, [["운송", "2"]]],
+    ])
+  })
+})
