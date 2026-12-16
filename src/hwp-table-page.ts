@@ -1,4 +1,19 @@
-import type { ParseWarning } from "./types.js"
+/**
+ * 쪽을 넘는 본문 표의 쪽 흐름 (#369). HWP5·HWPX 쪽 경계 프리패스(page-boundary.ts)가 함께 쓴다.
+ *
+ * 한컴은 행 사이에서 쪽을 넘긴 표의 흔적을 조판 캐시에 남기지 않는다(칸 안 줄은 칸 로컬 좌표라 되돌아가지 않는다).
+ * 그래서 행 높이를 재고 본문 높이에 행을 흘려 쪽을 센다. 행 높이는 칸 저장 높이(cellSz)와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값,
+ * 여러 행 칸은 렌더러와 같은 솔버(solveRowHeights)로 푼다. 흘리는 규칙은 렌더러 표 쪽 계획(render/table-pages.ts)을 줄인 것이다:
+ *  - 나눔(TABLE)은 행 바닥 + 바깥 아래 여백이 본문 바닥을 넘으면 그 행부터 다음 쪽, 칸 나눔(CELL)은 칸 줄 경계에서 행을 가른다
+ *  - 이어진 쪽은 표 바깥 위 여백 + 되풀이 머리 행 아래에서 시작
+ *  - 첫 쪽에서 표가 아래 여백 안에서 끝나면 가르지 않는다. 저장 표 높이(sz)가 안쪽 행 경계와 맞으면 한컴이 거기서 가른 첫 쪽 몫이다
+ * 칸 줄 폭이 칸보다 훨씬 넓은 캐시(한컴 저장본에는 없는 합성 캐시)는 줄 수를 글자 폭으로 다시 잰다.
+ */
+
+import type { IRBlock, IRTable, ParseWarning } from "./types.js"
+import { solveRowHeights } from "./render/layout.js"
+import { CELL_PAGES } from "./table/layout-frames.js"
+import { simulateWrap } from "./hwpx/text-metrics.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
 export function exceedsPaper(height: number, width: number, length: number): boolean {
@@ -11,4 +26,241 @@ export function tablePageWarning(page: number): ParseWarning {
     page,
     message: `${page}쪽에서 시작하는 표가 용지보다 높지만 표 내부의 쪽 경계를 확인하지 못했습니다. 이 표부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 실제와 다를 수 있습니다.`,
   }
+}
+
+/** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
+export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
+
+/** 칸 직접 문단: 글(합성 캐시를 다시 잴 때)과 줄 */
+export interface FlowPara { text: string; segs: FlowSeg[] }
+
+/** 칸 하나: 칸 주소·병합·저장 높이·글 폭(칸 너비 − 좌우 여백)·위아래 여백·머리 칸 */
+export interface FlowCellInput {
+  row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
+  paras: FlowPara[]
+}
+
+export interface FlowTable {
+  rows: number
+  cells: FlowCellInput[]
+  /** 칸 나눔(CELL). 아니면 나눔(TABLE) */
+  cellSplit: boolean
+  repeatHeader: boolean
+  outTop: number
+  outBottom: number
+  /** 저장 표 높이(sz) */
+  declared: number
+}
+
+export interface TableFlow {
+  /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
+  rowPage: number[]
+  /** 표가 끝나는 쪽 − 시작 쪽 */
+  pages: number
+  /** 끝 쪽의 표 바닥(본문 로컬) */
+  end: number
+  /** 칸 줄을 글자 폭으로 다시 잰 합성 캐시. 표 뒤 문단의 저장 좌표도 믿지 않는다 */
+  synthetic: boolean
+}
+
+/** 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다 */
+function cellLines(c: FlowCellInput, synthetic: boolean): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  if (synthetic) {
+    let y = 0
+    for (const p of c.paras) {
+      const s = p.segs[0]
+      if (!s) continue
+      const n = p.text ? Math.max(1, simulateWrap(p.text, c.textWidth, c.textWidth, s.th || 1000, 100, "charAll").lines) : 1
+      for (let k = 0; k < n; k++) { out.push([y, y + s.vs]); y += s.vs + s.sp }
+    }
+    return out
+  }
+  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0
+  for (const p of c.paras) for (const s of p.segs) {
+    if (s.v < prevV) shift = prevEnd - s.v
+    const top = s.v + shift
+    out.push([top, top + s.vs])
+    prevV = s.v
+    prevEnd = top + s.vs + s.sp
+  }
+  return out
+}
+
+/**
+ * 합성 캐시: 줄이 있는 칸 절반 이상에서 줄 폭이 칸 글 폭의 1.5배를 넘는다(한컴은 칸 폭 안에서 줄을 짠다). #369 합성 문서는 모든 칸이
+ * 칸 8390 에 줄 42520(본문 폭)이다. 한컴 저장본도 칸 몇 개는 넓은 줄을 적는다: 낡은 칸 너비(licbyl 별표: 칸 41954 에 줄 44504), 좁은 칸의
+ * 최소 줄 폭 1440(폭 755 칸), 몇 칸만 다른 폭으로 짠 저장본(rhwp 규제영향분석서: 칸 7929 에 줄 21940, 인쇄본은 저장 줄대로).
+ * 그런 표의 줄은 그대로 믿는다
+ */
+function syntheticCache(t: FlowTable): boolean {
+  let withSegs = 0, wide = 0
+  for (const c of t.cells) {
+    if (!c.paras.some(p => p.segs.length)) continue
+    withSegs++
+    if (c.textWidth > 0 && c.paras.some(p => p.segs.some(s => s.hs > Math.max(c.textWidth, 1440) * 1.5))) wide++
+  }
+  return withSegs > 0 && wide * 2 >= withSegs
+}
+
+/**
+ * 표를 본문에 흘린다. top = 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬), body = 본문 높이, slack = 본문 아래 여백(꼬리말 포함).
+ * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다)
+ */
+export function flowTableRows(t: FlowTable, top: number, body: number, slack: number): TableFlow | null {
+  const n = t.rows
+  if (n <= 0 || body <= 0 || t.cells.length === 0) return null
+  const synthetic = syntheticCache(t)
+  const lines = t.cells.map(c => cellLines(c, synthetic))
+  // 칸 내용 높이. 줄 없는 글 칸은 내용 높이를 모른다(0, 저장 높이만 근거)
+  const extent = (k: number): number => {
+    const ls = lines[k], c = t.cells[k]
+    if (!ls.length && c.paras.some(p => p.text.trim())) return 0
+    return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
+  }
+  // 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368)
+  const saved = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
+  const rowH = solveRowHeights(t.cells.map((c, k) => ({
+    rowAddr: c.row, rowSpan: c.rowSpan,
+    height: c.rowSpan > 1 ? Math.max(saved(c), extent(k)) : saved(c),
+    contentH: extent(k),
+  })), n)
+  // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
+  // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다)
+  if (rowH.some(h => !(h > 0) || h > body)) return null
+  const rowY = [0]
+  for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
+  const total = rowY[n]
+  const byRow: number[][] = Array.from({ length: n }, () => [])
+  t.cells.forEach((c, k) => { if (c.row >= 0 && c.row < n) byRow[c.row].push(k) })
+
+  const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), pages: 0, end: top + total, synthetic })
+  if (top + total <= body) return plain()
+  // 아래 여백 안에서 끝나는 표는 가르지 않는다. 저장 표 높이가 안쪽 행 경계(한컴이 가른 첫 쪽 몫)면 넘침 여유가 없다
+  const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
+  if (top + total <= body + slack && !rowY.some((_, k) => declaredCut(k))) return plain()
+
+  let hdr = 0
+  if (t.repeatHeader) while (hdr < n && byRow[hdr].length > 0 && byRow[hdr].every(k => t.cells[k].header)) hdr++
+  const contTop = t.outTop + rowY[hdr]
+  const outB = t.outBottom
+  // 한컴이 sz 에 적은 첫 쪽 몫이 첫 쪽 안쪽 행 경계와 맞으면 그 행부터 다음 쪽
+  const cutRow = t.declared > 0 && t.declared < total - 1000
+    ? rowY.findIndex((v, k) => k > hdr && k < n && Math.abs(v - t.declared) <= 20 && top + v <= body) : -1
+  // 나눔(TABLE) 표는 여러 행 칸이 묶은 행을 함께 넘긴다. 행 r 에서 시작하고 위에서 내려오는 병합이 없을 때의 묶음 끝
+  const groupEnd = (r: number): number => {
+    for (let q = 0; q < r; q++) for (const k of byRow[q]) if (q + t.cells[k].rowSpan > r) return -1
+    let end = r + 1
+    for (let q = r; q < end && q < n; q++) for (const k of byRow[q]) end = Math.max(end, q + t.cells[k].rowSpan)
+    return Math.min(end, n)
+  }
+
+  const rowPage: number[] = []
+  let page = 0, y = top, first = top < 2000
+  /** 첫 쪽 표 바닥 */
+  let firstEnd = Number.NaN
+  const next = (piece = 0): void => { if (page === 0) firstEnd = y + piece; page++; y = contTop; first = true }
+  for (let r = 0; r < n; r++) {
+    let h = rowH[r]
+    if (r === cutRow && page === 0 && !first) next()
+    const rowCells = byRow[r].filter(k => t.cells[k].rowSpan === 1)
+    if (t.cellSplit && r >= hdr && rowCells.length > 0 && y + h + outB > body) {
+      let startPage = -1
+      const from = new Map<number, number>()
+      while (y + h + outB > body && body > rowY[hdr]) {
+        const avail = body - y - outB
+        let rem = 0, placed = false, allFit = true, blocked = false
+        const cuts: Array<[number, number]> = []
+        for (const k of rowCells) {
+          const c = t.cells[k], off = from.get(k) ?? 0
+          const ls = lines[k].filter(l => l[0] >= off)
+          if (!ls.length) continue
+          const end = Math.max(...ls.map(l => l[1]))
+          const at = ls.findIndex(l => c.marginT + l[1] - off > avail - c.marginB)
+          if (at < 0) continue
+          allFit = false
+          if (at > 0) placed = true
+          else if (off === 0) blocked = true
+          cuts.push([k, ls[at][0]])
+          rem = Math.max(rem, end - ls[at][0] + c.marginT + c.marginB)
+        }
+        if (allFit) {
+          // 칸 글은 다 들고 행 높이만 넘친다. 남는 높이가 크면(1000 넘게) 다음 쪽 맨 위 빈 조각으로 잇고, 아니면 이 쪽 바닥까지(렌더러와 같다).
+          // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
+          const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
+          if (noCache && !first && h <= body - contTop) { next(); break }
+          if (h - avail > 1000 && h <= body - contTop && avail > 0) {
+            if (startPage < 0) startPage = page
+            next(avail)
+            h -= avail
+            continue
+          }
+          h = avail
+          break
+        }
+        if ((blocked || !placed) && !first) { next(); continue }
+        if (!placed) break
+        if (startPage < 0) startPage = page
+        for (const [k, v] of cuts) from.set(k, v)
+        next(avail)
+        h = rem
+      }
+      rowPage.push(startPage < 0 ? page : startPage)
+    } else {
+      if (!first && r >= hdr && y + h + (t.cellSplit ? 0 : outB + (page > 0 ? 100 : 20)) > body) next()
+      else if (!first && !t.cellSplit && r >= hdr) {
+        const end = groupEnd(r)
+        if (end > r + 1 && y + rowY[end] - rowY[r] + outB > body && rowY[end] - rowY[r] <= body - contTop) next()
+      }
+      rowPage.push(page)
+    }
+    y += h
+    first = false
+  }
+  // 한컴 저장본은 쪽을 넘는 표의 sz 에 첫 쪽 몫을 적는다(표째 다음 쪽으로 간 표는 표 높이). 이 흐름으로 쪽수가 맞게 된 문서의 표 102개 중
+  // 99개가 2000 안이다. 어긋나면 줄 캐시가 이 쪽 나눔과 다른 조판이라 흘린 값을 버린다(rhwp 규제영향분석서: sz 10724 인데 첫 쪽 몫 21831,
+  // 흘리면 37쪽 문서가 50쪽). 합성·캐시 없는 표는 sz 도 생성기 값이라 보지 않는다
+  const cached = !synthetic && lines.some(l => l.length)
+  if (page > 0 && cached && t.declared > 0 && Math.abs(t.declared - (firstEnd - top)) > 2000 && t.declared < total - 2000) return null
+  return { rowPage, pages: page, end: y + outB, synthetic }
+}
+
+/**
+ * 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬). 한컴은 표에 밀린 앵커 줄을 저장 표 높이(sz, 쪽을 넘으면 첫 쪽 몫) 아래에 둔다:
+ * 줄이 그 자리면 표 위 = 줄 − sz − 바깥 아래 여백. 아니면 문단 위(글 있는 문단은 앞 문단 끝, 글 없는 문단은 줄 자리) + 세로 오프셋
+ * (렌더러 쪽 프리패스와 같은 규칙)
+ */
+export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }): number {
+  if (segV - (t.outTop + t.declared + t.outBottom) >= -100) return segV - t.declared - t.outBottom
+  return (hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset
+}
+
+/**
+ * IR 표 칸에 행 쪽 표시(CELL_PAGES)를 단다. 쪽별 사영(splitPageTables)이 쪽이 바뀌는 행에서 표를 가른다. 여러 행 칸은 시작 행 쪽.
+ * 행 수가 원본 행 수와 다르면(격자가 줄거나 늘면) 자리를 모르니 달지 않는다
+ */
+export function markRowPages(table: IRTable, rowPages: number[]): void {
+  if (table.rows !== rowPages.length) return
+  for (let r = 0; r < table.rows; r++) for (const cell of table.cells[r] ?? []) {
+    if (cell && !CELL_PAGES.has(cell)) CELL_PAGES.set(cell, rowPages[r])
+  }
+}
+
+/** 섹션 근사로 되돌린 문서: 프리패스가 단 조판 쪽 표시를 걷는다(블록 쪽은 섹션 번호라 섞이면 틀 풀기·쪽별 사영이 어긋난다) */
+export function clearRowPages(blocks: IRBlock[]): void {
+  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) CELL_PAGES.delete(cell)
+}
+
+/** 글이 표 옆에 드는 최소 틈(렌더러 SIDE_GAP_MIN 과 같은 값) */
+export const SIDE_GAP_MIN = 1440
+
+/** 표(바깥 여백 포함 [왼쪽, 오른쪽]) 옆 틈: 왼쪽·오른쪽 중 넓은 쪽 */
+export function sideGap(left: number, right: number, bodyW: number): number {
+  return Math.max(left, bodyW - right)
+}
+
+/** 본문 높이: 용지 높이에서 위·머리말·아래·꼬리말 여백(위아래 제본 여백 포함)을 뺀다. 가로 용지(세로 치수로 저장)는 너비가 높이 */
+export function bodyHeight(g: { width: number; height: number; landscape: boolean; top: number; bottom: number; header: number; footer: number; gutterTop: number }): number {
+  const ph = g.landscape && g.width < g.height ? g.width : g.height
+  return ph - g.top - g.header - g.bottom - g.footer - g.gutterTop
 }

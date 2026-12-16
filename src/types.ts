@@ -222,8 +222,8 @@ export interface DocumentMetadata {
    * 페이지 경계 신뢰도 (#66) — "layout": 조판 정보 기반 실제 페이지
    * (한컴 저장본 HWP/HWPX·PDF·COM, PPTX 슬라이드, Word 조판 표지로 센 쪽 수가 app.xml Pages 와 같은 DOCX), "section": 섹션 단위 근사
    * (조판 캐시 없는 생성 파일). HWP/HWPX/PDF·PPTX·DOCX에서만 설정된다.
-   * HWP/HWPX는 "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고가 있으면
-   * 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다 (#369).
+   * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
+   * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
    */
   pageMode?: "layout" | "section"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */
@@ -555,8 +555,9 @@ export interface ParseSuccess extends ParseResultBase {
    * 줄이면 그 범위만 담긴다. 페이지 번호를 매기지 않는 문서(Word 조판 표지가 없는 DOCX 등)에서는 없고,
    * XLSX 는 `pageCount` 와 같은 의미로 시트 한 장이 한 쪽이다.
    *
-   * 여러 페이지에 걸친 표는 시작 페이지 한 블록이라, 표가 이어지는 중간
-   * 페이지의 `markdown` 은 빈 문자열일 수 있다 (현 IR 구조의 한계).
+   * 여러 페이지에 걸친 표는 `blocks` 에서 시작 페이지 한 블록이다. PDF 와 HWP/HWPX("layout")는 여기서
+   * 행이 놓인 쪽마다 표를 갈라 싣고(#136, #369), 그 밖의 형식은 표가 이어지는 중간 페이지의 `markdown` 이
+   * 빈 문자열일 수 있다 (현 IR 구조의 한계).
    */
   pages?: PageMarkdown[]
   /** 페이지별 텍스트 품질 신호 — PDF에서만 제공 */

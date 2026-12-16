@@ -12,6 +12,7 @@ import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import { tablePageWarning } from "../hwp-table-page.js"
+import { splitPageTables } from "../pdf/table-pages.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
@@ -308,7 +309,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     if (!layoutPages && pageFilter && !pageFilter.has(si + 1)) continue
     try {
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
-        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara } : undefined, sectionTableIds[si])
+        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara, rowPages: detect.rowPages } : undefined, sectionTableIds[si])
       // 하나씩: push(...) 펼침은 블록 12만 개쯤에서 호출 스택이 넘쳐 구역째 빠졌다
       for (const b of sectionBlocks) bodyBlocks.push(b)
       parsedSections++
@@ -327,7 +328,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
 
   // layout 모드 페이지 필터 — 실제 페이지 기준 블록 필터링
   if (pageFilter && layoutPages) {
-    bodyBlocks = bodyBlocks.filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
+    // 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 그 쪽 행만 남긴다(#369)
+    bodyBlocks = splitPageTables(bodyBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
   }
 
   // 머리말은 문서 맨 앞, 꼬리말은 맨 뒤에 1회 출력

@@ -32,6 +32,7 @@ import {
 } from "./body-objects.js"
 import { userCommentText } from "../hwpx/section-shape.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { markRowPages } from "../hwp-table-page.js"
 import { scriptLookup, deletedLookup, emphasisLookup, emphasisSpans, resolveCharStyle } from "./body-style.js"
 
 // 나눈 모듈의 이름을 이 파일에서도 그대로 내보낸다(바깥 import 줄 유지)
@@ -55,7 +56,7 @@ export function parseSection(
   warnings: ParseWarning[],
   sectionNum: number,
   doc?: Hwp5DocState,
-  pageMap?: { base: number; pageAtPara: number[] },
+  pageMap?: { base: number; pageAtPara: number[]; rowPages?: Map<number, number[]> },
   tableIds?: Map<number, string>,
 ): IRBlock[] {
   const ctx: Hwp5Ctx = {
@@ -658,6 +659,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
     if (caption && captionBelow) table.captionBelow = true
     if (sourceId) table.sourceId = sourceId
     keepUnlessPageSpanning(table, cells)
+    markTableRowPages(table, childStart - 1, ctx)
     return table
   }
 
@@ -671,7 +673,14 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
   if (caption && captionBelow && table.rows > 0) table.captionBelow = true
   if (sourceId && table.rows > 0) table.sourceId = sourceId
   keepUnlessPageSpanning(table, cells)
+  markTableRowPages(table, childStart - 1, ctx)
   return table.rows > 0 ? table : null
+}
+
+/** 행 사이에서 쪽을 넘는 본문 표면 칸에 행 쪽 표시 (#369). 프리패스는 본문(깊이 0) 표만 셌다 */
+function markTableRowPages(table: IRTable, ctrlIdx: number, ctx: Hwp5Ctx): void {
+  const rp = ctx.depth === 0 ? ctx.pageMap?.rowPages?.get(ctrlIdx) : undefined
+  if (rp) markRowPages(table, rp.map(p => ctx.pageMap!.base + p + 1))
 }
 
 /**

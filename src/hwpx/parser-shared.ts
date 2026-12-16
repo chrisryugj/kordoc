@@ -153,6 +153,8 @@ export interface TableState {
   sourceId?: string
   /** hp:cellzone: 칸 영역 테두리. 영역 둘레 변에서 영역 쪽 선이 보이면 칸 변을 덮는다(안쪽 칸 사이 변은 그대로) */
   zones?: CellZone[]
+  /** 행 사이에서 쪽을 넘는 본문 표의 행마다 쪽(1-based, #369). 칸에 쪽 표시(CELL_PAGES)를 단다 */
+  rowPages?: number[]
 }
 
 /** 섹션 간 공유 상태 — 자동번호 카운터, 머리말/꼬리말, 변경추적 */
@@ -216,6 +218,8 @@ export interface WalkCtx {
   page?: number
   /** 섹션 프리패스 결과: top-level <hp:p> → 섹션 내 0-based 페이지 */
   paraPage?: Map<Element, number>
+  /** 섹션 프리패스 결과: 행 사이에서 쪽을 넘는 본문 표 → 행마다 섹션 내 0-based 쪽 (#369) */
+  rowPages?: Map<Element, number[]>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
 }

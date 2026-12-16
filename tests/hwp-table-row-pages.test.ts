@@ -1,0 +1,317 @@
+/**
+ * 행 사이에서 쪽을 넘는 표의 쪽 복원 (#369).
+ *
+ * 칸 안 줄이 되돌아가지 않아(행 경계에서만 쪽이 바뀌어) 조판 캐시에 쪽 흔적이 없는 표를 행 높이로 흘려
+ * 쪽을 센다. 기대값은 이슈 첨부의 한컴 인쇄본(한컴오피스 2020)에서 잰 값이고, 문서는 같은 성질로 시험 안에서 만든다:
+ *  - 공고문: 장 9개(쪽 나누기) + 제10장 총괄표(204행, 나눔 TABLE, 머리 행 되풀이, 칸 저장 높이 282,
+ *    칸 줄 폭이 칸보다 넓은 합성 캐시) + 부칙. 인쇄본 19쪽, 광역비교-021 11쪽, 광역비교-100 14쪽, 광역장비-26·부칙 19쪽
+ *  - 8행 표: 칸 나눔(CELL), 칸 높이 12000, 칸 줄 없음. 인쇄본 2쪽, item3 1쪽, item4·item7 2쪽
+ */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import JSZip from "jszip"
+import { parse, hwpxToHwp } from "../src/index.js"
+import { flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
+import type { HwpRecord } from "../src/hwp5/record.js"
+import { CELL_PAGES } from "../src/table/layout-frames.js"
+
+const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
+
+async function pack(...sections: string[]): Promise<Buffer> {
+  const zip = new JSZip()
+  zip.file("mimetype", "application/hwp+zip")
+  zip.file("META-INF/container.xml", `<?xml version="1.0" encoding="UTF-8"?><ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/></ocf:rootfiles></ocf:container>`)
+  const items = sections.map((_, i) => `<opf:item id="section${i}" href="Contents/section${i}.xml" media-type="application/xml"/>`).join("")
+  const refs = sections.map((_, i) => `<opf:itemref idref="section${i}"/>`).join("")
+  zip.file("Contents/content.hpf", `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>${items}</opf:manifest><opf:spine>${refs}</opf:spine></opf:package>`)
+  zip.file("Contents/header.xml", `<?xml version="1.0" encoding="UTF-8"?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" version="1.4" secCnt="${sections.length}"></hh:head>`)
+  sections.forEach((body, i) => zip.file(`Contents/section${i}.xml`, `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${SEC_NS}>${body}</hs:sec>`))
+  return zip.generateAsync({ type: "nodebuffer" })
+}
+
+const seg = (v: number, horz = 42520) =>
+  `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="${horz}" flags="393216"/>`
+
+const p = (text: string, v: number | null, o: { pageBreak?: boolean; lead?: string } = {}) =>
+  `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="${o.pageBreak ? 1 : 0}" columnBreak="0" merged="0"><hp:run charPrIDRef="0">${o.lead ?? ""}${text ? `<hp:t>${text}</hp:t>` : ""}</hp:run>${v === null ? "" : `<hp:linesegarray>${seg(v)}</hp:linesegarray>`}</hp:p>`
+
+const secPr = (paper: string, margin: string) =>
+  `<hp:secPr textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0"><hp:pagePr landscape="WIDELY" ${paper} gutterType="LEFT_ONLY"><hp:margin ${margin}/></hp:pagePr></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`
+
+interface Cell { text: string; header?: boolean; height: number; width: number; margin: [number, number]; lines: boolean }
+
+function table(rows: Cell[][], o: { pageBreak: string; repeatHeader: boolean; height: number; width: number; outMargin: string; vertAlign: string }): string {
+  const tr = rows.map((cells, r) => `<hp:tr>${cells.map((c, col) =>
+    `<hp:tc name="" header="${c.header ? 1 : 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="${o.vertAlign}" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${p(c.text, c.lines ? 0 : null)}</hp:subList><hp:cellAddr colAddr="${col}" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="${c.width}" height="${c.height}"/><hp:cellMargin left="${c.margin[0]}" right="${c.margin[0]}" top="${c.margin[1]}" bottom="${c.margin[1]}"/></hp:tc>`).join("")}</hp:tr>`).join("")
+  return `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="${o.pageBreak}" repeatHeader="${o.repeatHeader ? 1 : 0}" rowCnt="${rows.length}" colCnt="${rows[0].length}" cellSpacing="0" borderFillIDRef="1" noAdjust="0">` +
+    `<hp:sz width="${o.width}" widthRelTo="ABSOLUTE" height="${o.height}" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+    `<hp:outMargin ${o.outMargin}/><hp:inMargin left="510" right="510" top="141" bottom="141"/>${tr}</hp:tbl>`
+}
+
+/** #369 공고문과 같은 성질: 칸 줄 폭(42520)이 칸(8390)보다 넓은 합성 캐시라 칸 글 줄 수를 글자 폭으로 다시 잰다 */
+function noticeXml(): string {
+  const c = (text: string, header = false): Cell => ({ text, header, height: 282, width: 8390, margin: [510, 141], lines: true })
+  const rows: Cell[][] = [
+    ["연도", "사업", "항목", "지원 한도", "행 식별자"].map(t => c(t, true)),
+    ["2025년", "광역형", "정밀장비비", "320만 원", "광역장비-25"].map(t => c(t)),
+    ["2026년", "광역형", "기술자문비", "85만 원", "광역자문-26"].map(t => c(t)),
+  ]
+  for (let n = 1; n <= 198; n++) {
+    const id = String(n).padStart(3, "0")
+    rows.push(["2026년", "광역형", `광역비교품목${id}`, `${30 + (n % 50)}만 원`, `광역비교-${id}`].map(t => c(t)))
+  }
+  rows.push(["2026년", "광역형", "정밀장비비", "480만 원", "광역장비-26"].map(t => c(t)))
+  rows.push(["2026년", "광역형", "시험인증비", "95만 원", "광역인증-26"].map(t => c(t)))
+  rows.push(["2026년", "광역형", "특수운송비", "64만 원", "광역운송-26"].map(t => c(t)))
+  let body = ""
+  for (let ch = 1; ch <= 9; ch++) {
+    const lead = ch === 1 ? secPr(`width="59528" height="84186"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`) : ""
+    body += p(`제${ch}장 운영 지침`, 0, { pageBreak: ch > 1, lead })
+    body += p(`본 장은 ${ch}번째 기본 지침을 설명하는 가상 안내문입니다.`, 1600)
+  }
+  body += p("제10장 광역형 연도별·비목별 지원 한도 총괄표 (가상 문서)", 0, { pageBreak: true })
+  body += p("", 1600, { lead: table(rows, { pageBreak: "TABLE", repeatHeader: true, height: 261528, width: 41950, outMargin: `left="283" right="283" top="283" bottom="283"`, vertAlign: "CENTER" }) })
+  body += p("부칙: 본 가상 공고문의 지원 한도 총괄표는 공고일 기준 예산 편성에 적용합니다.", 800)
+  return body
+}
+
+/** 8행 표: 칸 나눔(CELL), 칸 줄 없음, 칸 저장 높이 12000 */
+function eightRowsTable(prefix = "item"): string {
+  const c = (text: string, width: number, header = false): Cell => ({ text, header, height: 12000, width, margin: [141, 141], lines: false })
+  const rows: Cell[][] = [[c("ID", 17936, true), c("Item", 26064, true)]]
+  for (let n = 0; n < 8; n++) rows.push([c(String(n), 17936), c(`${prefix}${n}`, 26064)])
+  return table(rows, { pageBreak: "CELL", repeatHeader: false, height: 108000, width: 44000, outMargin: `left="0" right="0" top="0" bottom="1600"`, vertAlign: "TOP" })
+}
+
+function eightRowsXml(tables = [eightRowsTable()]): string {
+  return p("Items", 0, { lead: secPr(`width="59528" height="84188"`, `header="2835" footer="2835" gutter="0" left="5670" right="4252" top="8504" bottom="4252"`) }) +
+    p("", 1600, { lead: tables.join("") })
+}
+
+const pageOf = (blocks: Array<{ text?: string; pageNumber?: number; table?: unknown }>, needle: string) =>
+  blocks.find(b => (b.text ?? "").includes(needle))?.pageNumber
+
+async function formats(xml: string): Promise<Array<[string, Buffer]>> {
+  const hwpx = await pack(xml)
+  return [["hwpx", hwpx], ["hwp", Buffer.from(await hwpxToHwp(hwpx))]]
+}
+
+describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
+  it("공고문: 전체 19쪽, 표 뒤 부칙 19쪽, 표 행은 제 쪽 pages[] 에", async () => {
+    for (const [fmt, buf] of await formats(noticeXml())) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageMode, "layout", fmt)
+      assert.equal(r.metadata?.pageCount, 19, fmt)
+      assert.equal(pageOf(r.blocks, "부칙"), 19, fmt)
+      assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"), fmt)
+      const page = (n: number) => r.pages?.find(x => x.pageNumber === n)?.markdown ?? ""
+      assert.equal(r.pages?.length, 19, fmt)
+      assert.match(page(10), /광역장비-25/, fmt)
+      assert.match(page(11), /광역비교-021/, fmt)
+      assert.doesNotMatch(page(10), /광역비교-021/, fmt)
+      assert.match(page(14), /광역비교-100/, fmt)
+      assert.match(page(19), /광역장비-26/, fmt)
+      assert.match(page(19), /부칙/, fmt)
+      assert.doesNotMatch(page(11), /부칙/, fmt)
+      // 문서 블록은 표 하나 그대로(쪽별 사영만 가른다)
+      assert.equal(r.blocks.filter(b => b.type === "table").length, 1, fmt)
+      assert.match(r.markdown, /광역비교-001[\s\S]*광역운송-26/, fmt)
+    }
+  })
+
+  it("공고문: pages 필터가 표가 이어지는 쪽의 행과 부칙을 그 쪽에서 낸다", async () => {
+    for (const [fmt, buf] of await formats(noticeXml())) {
+      const r19 = await parse(buf, { pages: "19", plain: true })
+      assert.ok(r19.success, fmt)
+      if (!r19.success) continue
+      assert.match(r19.markdown, /부칙/, fmt)
+      assert.match(r19.markdown, /광역장비-26/, fmt)
+      assert.doesNotMatch(r19.markdown, /광역비교-100/, fmt)
+      const r11 = await parse(buf, { pages: "11", plain: true })
+      assert.ok(r11.success, fmt)
+      if (!r11.success) continue
+      assert.doesNotMatch(r11.markdown, /부칙/, fmt)
+      assert.match(r11.markdown, /광역비교-021/, fmt)
+    }
+  })
+
+  it("8행 표: 2쪽, item3 은 1쪽, item4·item7 은 2쪽", async () => {
+    for (const [fmt, buf] of await formats(eightRowsXml())) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+      const page = (n: number) => r.pages?.find(x => x.pageNumber === n)?.markdown ?? ""
+      assert.match(page(1), /item3/, fmt)
+      assert.doesNotMatch(page(1), /item4/, fmt)
+      assert.match(page(2), /item4/, fmt)
+      assert.match(page(2), /item7/, fmt)
+      assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"), fmt)
+    }
+  })
+
+  it("한 쪽에 드는 표와 조판 캐시 없는 문서는 그대로", async () => {
+    const c = (text: string): Cell => ({ text, height: 2000, width: 20000, margin: [141, 141], lines: true })
+    const small = p("머리", 0, { lead: secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`) }) +
+      p("", 1600, { lead: table([[c("a"), c("b")], [c("c"), c("d")]], { pageBreak: "CELL", repeatHeader: false, height: 4000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" }) }) +
+      p("뒤 문단", 6000)
+    for (const [fmt, buf] of await formats(small)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 1, fmt)
+      assert.equal(pageOf(r.blocks, "뒤 문단"), 1, fmt)
+    }
+    // 조판 캐시 없는 문서(줄 없음)는 섹션 근사 그대로
+    const bare = p("머리", null, { lead: secPr(`width="59528" height="84188"`, `header="0" footer="0" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`) }) + p("뒤", null)
+    const r = await parse(await pack(bare))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageMode, "section")
+  })
+
+  it("행 높이 근거가 없는 용지보다 높은 표만 경고하고, 글자처럼 취급하는 표(쪽에서 안 갈림)는 경고하지 않는다", async () => {
+    const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
+    const c: Cell = { text: "칸", height: 0, width: 40000, margin: [141, 141], lines: false }
+    const tall = table([[c]], { pageBreak: "CELL", repeatHeader: false, height: 108000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    const warns = async (tbl: string) => {
+      const r = await parse(await pack(p("머리", 0, { lead }) + p("", 1600, { lead: tbl }) + p("뒤", 3200)))
+      return r.success ? (r.warnings ?? []).filter(w => w.code === "PAGE_BOUNDARY_APPROXIMATE").map(w => w.page) : undefined
+    }
+    assert.deepEqual(await warns(tall), [1])
+    assert.deepEqual(await warns(tall.replace(`treatAsChar="0"`, `treatAsChar="1"`)), [])
+  })
+
+  it("한 문단의 둘째 표는 앞 표가 끝난 쪽, 그 표 아래에서 이어 흘린다", async () => {
+    // 첫 표: 1쪽 다섯 행 + 2쪽 네 행(바닥 49600). 둘째 표: 2쪽에 한 행, 3쪽 다섯 행, 4쪽 세 행
+    for (const [fmt, buf] of await formats(eightRowsXml([eightRowsTable("first"), eightRowsTable("second")]))) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 4, fmt)
+      const page = (n: number) => r.pages?.find(x => x.pageNumber === n)?.markdown ?? ""
+      assert.match(page(2), /first7/, fmt)
+      assert.match(page(3), /second0/, fmt)
+      assert.match(page(4), /second7/, fmt)
+    }
+  })
+
+  it("섹션 근사로 되돌린 문서는 표 칸에 조판 쪽 표시를 남기지 않는다", async () => {
+    const r = await parse(await pack(eightRowsXml(), p("캐시 없는 구역", null)))
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.metadata?.pageMode, "section")
+    const t = r.blocks.find(b => b.type === "table")?.table
+    assert.ok(t)
+    assert.ok(t!.cells.flat().every(c => !c || !CELL_PAGES.has(c)))
+  })
+
+  it("쪽 아래 절반에 같은 vertpos 로 겹쳐 저장된 빈 문단은 새 쪽이 아니다", async () => {
+    const lead = secPr(`width="59528" height="84188"`, `header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`)
+    const r = await parse(await pack(p("머리", 0, { lead }) + p("바닥 글", 60000) + p("", 60000) + p("", 60000)))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageCount, 1)
+  })
+})
+
+// ─── 쪽 흐름 모델 (hwp-table-page.ts) ───────────────
+
+const fcell = (row: number, height: number, o: Partial<FlowCellInput> & { lines?: number[] } = {}): FlowCellInput => ({
+  row, rowSpan: 1, height, textWidth: 10000, marginT: 0, marginB: 0, header: false,
+  paras: o.lines ? [{ text: "글", segs: o.lines.map(v => ({ v, vs: 1000, th: 1000, sp: 600, hs: 10000 })) }] : [],
+  ...o,
+})
+const ftable = (cells: FlowCellInput[], o: Partial<FlowTable> = {}): FlowTable => ({
+  rows: Math.max(...cells.map(c => c.row + c.rowSpan)), cells, cellSplit: false, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0, ...o,
+})
+
+describe("flowTableRows", () => {
+  const rows10 = Array.from({ length: 10 }, (_, r) => fcell(r, 10000))
+
+  it("나눔(TABLE): 행 바닥이 본문 바닥을 넘으면 그 행부터 다음 쪽, 되풀이 머리 행 아래에서 잇는다", () => {
+    assert.deepEqual(flowTableRows(ftable(rows10), 0, 50000, 0)?.rowPage, [0, 0, 0, 0, 1, 1, 1, 1, 2, 2])
+    const head = [fcell(0, 10000, { header: true }), ...Array.from({ length: 9 }, (_, r) => fcell(r + 1, 10000))]
+    // 이어진 쪽은 머리 행(10000) 아래라 쪽마다 세 행
+    assert.deepEqual(flowTableRows(ftable(head, { repeatHeader: true }), 0, 50000, 0)?.rowPage, [0, 0, 0, 0, 1, 1, 1, 2, 2, 2])
+  })
+
+  it("한 쪽에 들거나 아래 여백 안에서 끝나는 표는 가르지 않는다", () => {
+    assert.equal(flowTableRows(ftable(rows10), 0, 100000, 0)?.pages, 0)
+    assert.equal(flowTableRows(ftable(rows10), 0, 98000, 4000)?.pages, 0)
+  })
+
+  it("칸 나눔(CELL): 행을 칸 줄 경계에서 갈라 남은 줄을 다음 쪽에", () => {
+    const tall = fcell(1, 0, { lines: [0, 1600, 3200, 4800, 6400, 8000] })
+    const flow = flowTableRows(ftable([fcell(0, 6000), tall], { cellSplit: true }), 0, 10000, 0)
+    assert.equal(flow?.pages, 1)
+    // 둘째 행은 첫 쪽에서 시작해(줄 둘) 다음 쪽으로 이어진다
+    assert.deepEqual(flow?.rowPage, [0, 0])
+  })
+
+  it("행 높이 근거가 없거나 한 쪽보다 높은 행, 저장 표 높이와 어긋나는 첫 쪽 몫이면 흘리지 않는다", () => {
+    assert.equal(flowTableRows(ftable([fcell(0, 0), fcell(1, 0)]), 0, 50000, 0), null)
+    assert.equal(flowTableRows(ftable([fcell(0, 60000)]), 0, 50000, 0), null)
+    const cached = Array.from({ length: 10 }, (_, r) => fcell(r, 10000, { lines: [0] }))
+    // 첫 쪽 몫 40000 인데 sz 25000(행 경계도 아님): 캐시가 다른 조판
+    assert.equal(flowTableRows(ftable(cached, { declared: 25000 }), 0, 50000, 0), null)
+    // sz 가 안쪽 행 경계면 한컴이 거기서 가른 첫 쪽 몫
+    assert.deepEqual(flowTableRows(ftable(cached, { declared: 10000 }), 0, 50000, 0)?.rowPage, [0, 1, 1, 1, 1, 2, 2, 2, 2, 3])
+    assert.equal(flowTableRows(ftable(cached, { declared: 40000 }), 0, 50000, 0)?.pages, 2)
+  })
+
+  it("음수(uint32) 칸 저장 높이는 내용 높이로, 몇 칸만 넓은 줄은 합성 캐시가 아니다", () => {
+    const neg = [fcell(0, 2 ** 32 - 5000, { lines: [0] }), fcell(1, 1000)]
+    assert.equal(flowTableRows(ftable(neg), 0, 50000, 0)?.end, 2000)
+    const few = [fcell(0, 1000, { lines: [0] }), fcell(1, 1000, { lines: [0] }), fcell(2, 1000, { lines: [0] })]
+    few[0].paras[0].segs[0].hs = 40000
+    few[0].paras[0].text = "가".repeat(80)
+    assert.equal(flowTableRows(ftable(few), 0, 50000, 0)?.synthetic, false)
+  })
+})
+
+// ─── HWP5 칸 여백 (LIST_HEADER 속성 bit 16) ──────────
+
+function hwp5TableSection(ownMargin: boolean): HwpRecord[] {
+  const rec = (tagId: number, level: number, data: Buffer): HwpRecord => ({ tagId, level, size: data.length, data })
+  const seg = (v: number): Buffer => { const b = Buffer.alloc(36); b.writeInt32LE(v, 4); b.writeInt32LE(1000, 8); b.writeInt32LE(1000, 12); b.writeInt32LE(600, 20); b.writeInt32LE(10000, 28); return b }
+  const pageDef = Buffer.alloc(40)
+  pageDef.writeUInt32LE(30000, 0); pageDef.writeUInt32LE(22000, 4) // 여백 0 → 본문 높이 22000
+  const ctrl = Buffer.alloc(46)
+  ctrl.write(" lbt", 0, "latin1")
+  ctrl.writeUInt32LE((2 << 3) | (1 << 21), 4) // 문단 기준 · 위아래 배치
+  ctrl.writeUInt32LE(20000, 16); ctrl.writeUInt32LE(20000, 20) // sz 높이 = 첫 쪽 몫(네 행)
+  const tbl = Buffer.alloc(30)
+  tbl.writeUInt32LE(1, 0); tbl.writeUInt16LE(5, 4); tbl.writeUInt16LE(1, 6)
+  tbl.writeUInt16LE(2000, 14); tbl.writeUInt16LE(2000, 16) // 표 안 여백 위·아래 2000
+  const cell = (row: number): HwpRecord[] => {
+    const lh = Buffer.alloc(47)
+    lh.writeUInt16LE(1, 0)
+    lh.writeUInt32LE(ownMargin ? 1 << 16 : 0, 4)
+    lh.writeUInt16LE(row, 10); lh.writeUInt16LE(1, 12); lh.writeUInt16LE(1, 14)
+    lh.writeUInt32LE(20000, 16); lh.writeUInt32LE(4000, 20)
+    for (const o of [24, 26, 28, 30]) lh.writeUInt16LE(141, o)
+    return [rec(0x48, 2, lh), rec(0x42, 2, Buffer.alloc(24)), rec(0x45, 3, seg(0))]
+  }
+  return [
+    rec(0x42, 0, Buffer.alloc(24)), rec(0x45, 1, seg(0)), rec(0x47, 1, Buffer.from("dces", "latin1")), rec(0x49, 2, pageDef),
+    rec(0x42, 0, Buffer.alloc(24)), rec(0x45, 1, seg(1600)), rec(0x47, 1, ctrl), rec(0x4d, 2, tbl),
+    ...[0, 1, 2, 3, 4].flatMap(cell),
+    rec(0x42, 0, Buffer.alloc(24)), rec(0x45, 1, seg(5100)),
+  ]
+}
+
+describe("HWP5 칸 여백", () => {
+  it("칸 여백 지정 비트가 없으면 표 안 여백으로 행 높이를 잰다", () => {
+    // 표 안 여백 2000×2 + 줄 1000 = 행 5000: 표 위 1600 아래 네 행이 첫 쪽, 다섯째 행과 표 뒤 문단이 둘째 쪽
+    const d = detectHwp5SectionPages(hwp5TableSection(false))
+    assert.equal(d.pages, 2)
+    assert.deepEqual(d.pageAtPara, [0, 0, 1])
+    assert.deepEqual([...d.rowPages.values()], [[0, 0, 0, 0, 1]])
+    // 칸 여백(141)을 쓰면 행은 저장 높이 4000, 표 위 1600 + 20000 이 한 쪽
+    assert.equal(detectHwp5SectionPages(hwp5TableSection(true)).pages, 1)
+  })
+})

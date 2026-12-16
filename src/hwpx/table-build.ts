@@ -8,6 +8,7 @@ import type { IRBlock, IRCell, IRTable } from "../types.js"
 import type { CellCtxEx, TableState, WalkCtx } from "./parser-shared.js"
 import { CELL_EDGES } from "../table/layout-frames.js"
 import { applyZoneEdges } from "../table/cell-zones.js"
+import { markRowPages } from "../hwp-table-page.js"
 
 /**
  * TableState → IRTable 변환 — 캡션·셀 blocks(중첩표/이미지)·제목셀을 함께 attach (v3.0).
@@ -146,6 +147,7 @@ export function completeTable(
     return parentTable
   }
   const ir = buildTableWithCellMeta(newTable, ctx.shared.keepTrailingEmptyCols, ctx.shared.keepEmptyParagraphs, ctx.shared.tableBudget)
+  if (ir && newTable.rowPages) markRowPages(ir, newTable.rowPages)
   // 칸 예산에 걸린 표(격자가 셀 수의 SPARSE_GRID_RATIO 배를 넘거나 문서 누계가 MAX_TABLE_CELLS 를 넘는다)는 표 자리에 캡션과 칸 글
   // 문단을 낸다(글 손실 금지). 종전엔 칸마다 행·열 주소를 엇갈리게 둔 계단꼴 칸 1만 개 표 하나가 1만×196 격자였고 표 수만큼 곱해졌다
   // (표 4개 126KB 가 최대 RSS 2.2GB·27.1초)
