@@ -12,6 +12,8 @@ import type { CellContext, DocumentMetadata, ExtractedImage, InternalParseResult
 import { KordocError, escapeLinkLabel, isScriptedSvg, partExtension, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { fmtNum, MAX_CHART_POINTS, MAX_CHART_SERIES, type ChartData } from "../shared/chart-xml.js"
+import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
 import { DOMParser } from "../xml/dom.js"
@@ -25,6 +27,7 @@ const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
 const DRAW = NS + "drawing:1.0"
 const SVG = NS + "svg-compatible:1.0"
+const CHART = NS + "chart:1.0"
 const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
 const XLINK = "http://www.w3.org/1999/xlink"
@@ -536,6 +539,147 @@ function* tableRows(element: Element, depth: number): Generator<Element> {
   }
 }
 
+// ─── 차트 ────────────────────────────────────────
+
+/** chart:class 값 → 캡션 종류 이름(DrawingML 차트 표와 같은 낱말) */
+const CHART_KIND_LABEL: Record<string, string> = {
+  bar: "막대형", line: "꺾은선형", area: "영역형", circle: "원형", ring: "도넛형", scatter: "분산형",
+  radar: "방사형", "filled-radar": "방사형", bubble: "거품형", stock: "주식형", surface: "표면형",
+}
+
+/** 칸 주소 끝 하나: 표 이름(따옴표 이름 가능, 생략 가능) + "." + 열 글자 + 행 번호 ($ 는 무시). ODF 1.3 스키마의 cellAddress 꼴 */
+const CELL_END = String.raw`\$?(?:[^.' ]+|'(?:[^']|'')+')?\.\$?([A-Z]+)\$?(\d+)`
+const CELL_RANGE_RE = new RegExp(`^${CELL_END}(?::${CELL_END})?$`)
+
+function columnIndex(letters: string): number {
+  let n = 0
+  for (const ch of letters) n = n * 26 + ch.charCodeAt(0) - 64
+  return n - 1
+}
+
+/**
+ * 칸 범위 목록(공백으로 나눈 cellRangeAddress) → 칸 자리들. 차트 자체 표 하나만 읽으므로 표 이름은 보지 않는다.
+ * 2차원 범위는 행 순서로 펼치고, 전체를 점 상한(MAX_CHART_POINTS)에서 멈춘다. 꼴이 다른 주소(열·행 전체)는 버린다
+ */
+function rangeCells(list: string | null): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const range of (list ?? "").trim().split(/\s+/)) {
+    const m = CELL_RANGE_RE.exec(range)
+    if (!m) continue
+    const c1 = columnIndex(m[1]), r1 = Number(m[2]) - 1
+    const c2 = m[3] ? columnIndex(m[3]) : c1, r2 = m[4] ? Number(m[4]) - 1 : r1
+    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
+      for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) {
+        if (out.length >= MAX_CHART_POINTS) return out
+        out.push([r, c])
+      }
+    }
+  }
+  return out
+}
+
+/** 차트 자체 표(table:table) → 칸 글 격자. 반복 행·칸은 점·계열 상한까지만 펼친다 */
+function chartGrid(table: Element): string[][] {
+  const grid: string[][] = []
+  const maxRows = MAX_CHART_POINTS + 1, maxCols = MAX_CHART_SERIES + 1
+  for (const row of tableRows(table, 0)) {
+    if (grid.length >= maxRows) break
+    const cells: string[] = []
+    for (const cell of elementChildren(row)) {
+      if (cell.namespaceURI !== TABLE || (cell.localName !== "table-cell" && cell.localName !== "covered-table-cell")) continue
+      const type = cell.getAttributeNS(OFFICE, "value-type")
+      const number = type === "float" || type === "percentage" || type === "currency" ? cell.getAttributeNS(OFFICE, "value") : null
+      const text = number !== null ? fmtNum(number.trim()) : elementChildren(cell)
+        .filter(el => el.namespaceURI === TEXT && el.localName === "p").map(el => el.textContent ?? "").join(" ").replace(/\s+/g, " ").trim()
+      const repeat = Math.min(integer(cell.getAttributeNS(TABLE, "number-columns-repeated")) ?? 1, maxCols - cells.length)
+      for (let i = 0; i < repeat; i++) cells.push(text)
+      if (cells.length >= maxCols) break
+    }
+    const repeat = Math.min(integer(row.getAttributeNS(TABLE, "number-rows-repeated")) ?? 1, maxRows - grid.length)
+    for (let i = 0; i < repeat; i++) grid.push(cells)
+  }
+  return grid
+}
+
+/**
+ * 차트 개체(Object N/content.xml 의 office:chart)를 차트 표 자료로. 값은 차트가 품은 자체 표(local-table)에서, 계열마다
+ * chart:values-cell-range-address(값)·chart:label-cell-address(이름), 항목은 축의 chart:categories(분산형은 첫 계열의 chart:domain)
+ * 범위로 찾는다. 범위가 하나도 없으면 첫 행을 계열 이름, 첫 열을 항목으로 본다. 계열이 없으면 null
+ */
+function readOdfChart(root: Element, warnings: ParseWarning[]): ChartData | null {
+  const body = root.namespaceURI === OFFICE && root.localName === "document-content" ? child(root, OFFICE, "body") : undefined
+  const office = body && child(body, OFFICE, "chart")
+  const chart = office && child(office, CHART, "chart")
+  if (!chart) return null
+  const table = child(chart, TABLE, "table")
+  const grid = table ? chartGrid(table) : []
+  const at = ([r, c]: [number, number]): string => grid[r]?.[c] ?? ""
+  const plot = child(chart, CHART, "plot-area")
+  const kindOf = (el: Element): string | undefined => {
+    const value = el.getAttributeNS(CHART, "class")?.replace(/^chart:/, "")
+    return value ? CHART_KIND_LABEL[value] ?? value : undefined
+  }
+  const kinds: string[] = []
+  const chartKind = kindOf(chart)
+  if (chartKind) kinds.push(chartKind)
+  let categories: string[] = []
+  const series: ChartData["series"] = []
+  let cut = 0
+  if (plot) {
+    for (const axis of elementChildren(plot)) {
+      if (axis.namespaceURI !== CHART || axis.localName !== "axis" || categories.length) continue
+      const cats = child(axis, CHART, "categories")
+      if (cats) categories = rangeCells(cats.getAttributeNS(TABLE, "cell-range-address")).map(at)
+    }
+    for (const ser of elementChildren(plot)) {
+      if (ser.namespaceURI !== CHART || ser.localName !== "series") continue
+      const values = rangeCells(ser.getAttributeNS(CHART, "values-cell-range-address"))
+      if (!values.length) continue
+      if (series.length >= MAX_CHART_SERIES) { cut++; continue }
+      const kind = kindOf(ser)
+      if (kind && !kinds.includes(kind)) kinds.push(kind)
+      if (!categories.length) {
+        const domain = child(ser, CHART, "domain")
+        if (domain) categories = rangeCells(domain.getAttributeNS(TABLE, "cell-range-address")).map(at)
+      }
+      const name = rangeCells(ser.getAttributeNS(CHART, "label-cell-address")).map(at).filter(Boolean).join(" ")
+      series.push({ name: name || `계열 ${series.length + 1}`, values: values.map(at) })
+    }
+  }
+  // 범위가 없는 차트: 자체 표의 첫 행이 계열 이름, 첫 열이 항목
+  if (!series.length && grid.length > 1) {
+    const width = grid.reduce((m, row) => Math.max(m, row.length), 0)
+    categories = grid.slice(1).map(row => row[0] ?? "")
+    for (let c = 1; c < width; c++) {
+      if (series.length >= MAX_CHART_SERIES) { cut++; continue }
+      series.push({ name: grid[0][c] || `계열 ${series.length + 1}`, values: grid.slice(1).map(row => row[c] ?? "") })
+    }
+  }
+  if (cut) warnings.push({ code: "TRUNCATED_TABLE", message: `차트 계열 ${series.length + cut}개 가운데 앞 ${series.length}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
+  if (!series.length) return null
+  const titleEl = child(chart, CHART, "title")
+  const title = titleEl ? elementChildren(titleEl).filter(el => el.namespaceURI === TEXT && el.localName === "p")
+    .map(el => (el.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" ") : ""
+  // 차트 글의 리터럴 $·태그 모양 글자는 본문 글처럼(DrawingML 차트 표와 같다)
+  return { title: title ? literal(title) : undefined, kinds, categories: categories.map(literal), series: series.map(s => ({ name: literal(s.name), values: s.values.map(literal) })) }
+}
+
+/** charts 옵션: 본문 draw:object 가 가리키는 차트 개체를 경로마다 한 번 읽는다. 차트가 아닌 개체(수식 등)는 담지 않는다 */
+async function loadCharts(zip: JSZip, text: Element, warnings: ParseWarning[]): Promise<Map<string, ChartData>> {
+  const charts = new Map<string, ChartData>()
+  const seen = new Set<string>()
+  const refs = text.getElementsByTagNameNS(DRAW, "object")
+  for (let i = 0; i < refs.length; i++) {
+    const path = packagePath(refs[i].getAttributeNS(XLINK, "href") ?? "")
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    const root = await readXml(zip, `${path}/content.xml`, warnings)
+    const chart = root && readOdfChart(root, warnings)
+    if (chart) charts.set(path, chart)
+  }
+  return charts
+}
+
 class OdtReader {
   private cells = 0
   private chars = 0
@@ -561,6 +705,7 @@ class OdtReader {
     private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
     private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
     private readonly pictures?: OdtImages,
+    private readonly charts?: Map<string, ChartData>,
   ) {}
 
   private countText(length: number, copies: number): void {
@@ -784,6 +929,12 @@ class OdtReader {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
         if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
+        // charts 옵션: 차트 개체를 표로. 차트가 아니거나 옵션이 꺼져 있으면 다음 대체 표현(미리보기 그림)을 읽는다
+        if (el.namespaceURI === DRAW && el.localName === "object" && this.charts?.size) {
+          const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
+          const chart = path === undefined ? undefined : this.charts.get(path)
+          if (chart) return budgetedChartBlocks(chart, this.tableBudget)
+        }
         // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
         if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
           const filename = this.pictures?.name(el.getAttributeNS(XLINK, "href") ?? "")
@@ -1086,7 +1237,9 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings)
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures)
+  // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다)
+  const charts = options?.charts && options.layoutTables !== "keep" ? await loadCharts(zip, text, warnings) : undefined
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts)
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {

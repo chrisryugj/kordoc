@@ -52,11 +52,11 @@ const textOf = (el: Element | null): string => (el?.textContent ?? "").replace(/
 
 /** 계열 하나에서 읽는 점 상한. ptCount·idx 는 파일이 정한 값이라 그대로 배열 길이로 쓰면
  *  400바이트 차트(ptCount 5천만, idx 42억)가 수 GB 를 잡거나 엔진을 죽인다 */
-const MAX_CHART_POINTS = 10_000
+export const MAX_CHART_POINTS = 10_000
 
 /** 차트 하나에서 읽는 계열 상한: 표 열 상한(MAX_COLS)에서 항목 열 하나를 뺀 수. 종전엔 상한이 없어 빈 계열 "<c:ser/>" 3천 개 +
  *  항목 1만 개 차트(HWPX 53KB)가 항목 × 계열 칸을 다 만들어 RSS 2.5GB 를 넘었다(표 빌더는 그 뒤에야 200열로 자른다) */
-const MAX_CHART_SERIES = MAX_COLS - 1
+export const MAX_CHART_SERIES = MAX_COLS - 1
 
 /** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다 */
 function cacheValues(ref: Element | null): string[] {
@@ -82,7 +82,7 @@ function cacheValues(ref: Element | null): string[] {
 }
 
 /** 0.52000000000000002 같은 부동소수 꼬리를 12자리로 정리. 숫자가 아니면 그대로 */
-function fmtNum(v: string): string {
+export function fmtNum(v: string): string {
   if (!/^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(v)) return v
   const n = Number(v)
   return Number.isFinite(n) ? String(Number(n.toPrecision(12))) : v
