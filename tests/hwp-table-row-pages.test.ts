@@ -136,6 +136,16 @@ describe("HWPX 표 안 차트 그림", { skip: !(await loadRhwp()) || !(await lo
     assert.deepEqual(await images(await chartTable(eightRowsXml(), "Item")), ["image_chart_1_1.png"])
   })
 
+  it("앞 쪽에서 시작한다고 추정한 표도 행을 표시한 쪽에만 차트를 싣는다", async () => {
+    const shifted = (table: string, first: number, next: number) => eightRowsXml([table])
+      .replace('vertpos="0"', `vertpos="${first}"`).replace('vertpos="1600"', `vertpos="${next}"`)
+    const once = await chartTable(shifted(eightRowsTable(), 49000, 37600), "Item")
+    assert.deepEqual(await images(once, "1"), [])
+    assert.deepEqual(await images(once, "2"), ["image_chart_2_1.png"])
+    const header = await chartTable(shifted(repeated, 62000, 61600), "Item")
+    assert.deepEqual(await images(header), ["image_chart_2_1.png", "image_chart_3_1.png"])
+  })
+
   it("섹션 근사에서는 반복 머리 행 차트도 한 번만 나온다", async () => {
     const buf = await chartTable(eightRowsXml([repeated]), "Item", p("캐시 없는 구역", null))
     assert.deepEqual(await images(buf), ["image_chart_1_1.png"])
