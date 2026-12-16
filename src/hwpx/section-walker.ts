@@ -159,7 +159,7 @@ function walkSection(
           if (el.getAttribute("header") === "1" || el.getAttribute("header") === "true") tableCtx.cell.isHeader = true
           const edges = ctx.styleMap?.borderEdges.get(el.getAttribute("borderFillIDRef") ?? "")
           if (edges) tableCtx.cell.edges = edges
-          if (ctx.cellPages?.has(el)) tableCtx.cell.paraPages = ctx.cellPages.get(el)!.map(e => ({ text: e.text, page: ctx.pageBase! + e.page + 1 }))
+          if (ctx.cellPages?.has(el)) tableCtx.cell.paraPages = ctx.cellPages.get(el)!.map(e => ({ ...e, page: ctx.pageBase! + e.page + 1 }))
           walkSection(el, blocks, tableCtx, tableStack, ctx, depth + 1)
           if (tableCtx.cell) {
             tableCtx.currentRow.push(tableCtx.cell)

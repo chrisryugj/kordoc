@@ -15,7 +15,7 @@
 
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE } from "./record.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -46,7 +46,7 @@ export interface Hwp5SectionPageDetect {
   /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
   rowEnds: Map<number, number[]>
   /** 칸 문단이 여러 쪽에 놓인 칸(LIST_HEADER 레코드 자리) → 직접 문단마다 글·구역 내 0-based 쪽 (#373) */
-  cellPages: Map<number, Array<{ text: string; page: number }>>
+  cellPages: Map<number, CellParaPage[]>
   /** 글자처럼 놓은 표(CTRL_HEADER 자리) 중 든 줄이 문단 시작 쪽보다 뒤 쪽인 표 → 구역 내 0-based 쪽 */
   ctrlPages: Map<number, number>
 }
@@ -124,10 +124,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
   const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
   const slack = pd(20) + pd(28)
   const bodyW = (landscape ? Math.max(pd(0), pd(4)) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
-  const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, Array<{ text: string; page: number }>>()
+  const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean } | undefined
+  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
@@ -139,6 +139,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
   let floatEnd = 0
   /** 앞 문단 마지막 줄 끝(vertpos + 줄 높이 + 간격)과 그 쪽 */
   let lastEnd = 0, lastPage = -1
+  /** 마지막 글 있는 문단의 마지막 줄 바닥과 그 쪽 */
+  let textLine: { page: number; y: number } | undefined
   let uncertainFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
@@ -211,10 +213,14 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙)
           const brk = v < prevV || (paraFirst && v === prevV && h <= prevH && !(body > 0 && v >= body / 2))
           if (paraFirst) firstV = v
-          if (paraFirst && pending) {
+          if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
+            // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
+            pending.deferred = true
+          } else if (paraFirst && pending) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
             const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
-            cur = Math.max(cur, pending.end + (after ? 1 : 0))
+            if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
+            else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
           } else if (brk && !(paraFirst && brokeByExplicit)) {
             if (paraFirst && suppressMidReset && v >= MIDPAGE_V) {
@@ -267,7 +273,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     // 문단 위 = 같은 쪽 앞 문단 끝(새 쪽이면 0). 새 쪽 첫 문단이면 앞 쪽 끝도 둔다(hwpx/page-boundary.ts 와 같다)
     const paraTop = startPage === lastPage ? lastEnd : 0
     const prevEnd = lastPage >= 0 && startPage === lastPage + 1 && hadSegs ? lastEnd : undefined
+    // 같은 쪽 앞 글 줄 바닥(hwpx/page-boundary.ts 와 같다)
+    const textFloor = textLine && textLine.page === startPage ? textLine.y : 0
     if (hadSegs && !Number.isNaN(segEnd)) { lastEnd = segEnd; lastPage = cur }
+    if (hasText && segList.length) textLine = { page: cur, y: segList[segList.length - 1].v + segList[segList.length - 1].vs }
     // 신호 3·5: 표의 쪽 나눔(hwpx/page-boundary.ts 와 같은 규칙)
     let chain: { page: number; y?: number } | undefined
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다(hwpx/page-boundary.ts 와 같다)
@@ -277,7 +286,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
       const r = records[k]
       // 다단 구역은 표가 다음 단으로 흐른다
       const ft = body > 0 && !multiCol ? hwp5FlowTable(records, k, ce) : null
-      const placed = ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor }) : null
+      // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(hwpx/page-boundary.ts 와 같다)
+      const tf = !hasText && ft && firstV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body ? Math.max(floor, textFloor) : floor
+      const placed = ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf }) : null
       const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
       const flow = placed?.flow
       // 한 쪽에 든 표의 바닥은 저장 높이로(행 높이로 잰 바닥은 한컴이 그린 표보다 클 수 있다)
@@ -308,7 +319,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
             intraAdd += pages
             // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic }
+            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: firstV } : {}) }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         continue

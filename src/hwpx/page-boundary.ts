@@ -23,7 +23,7 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
-import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -46,7 +46,7 @@ export interface SectionPageDetect {
   /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
   rowEnds: Map<Element, number[]>
   /** 칸 안에서 쪽을 넘는 칸(hp:tc) → 직접 문단마다 글·구역 내 0-based 쪽 (cellParaPages) */
-  cellPages: Map<Element, Array<{ text: string; page: number }>>
+  cellPages: Map<Element, CellParaPage[]>
 }
 
 const localName = (el: Element): string => {
@@ -134,7 +134,7 @@ function cellFlowResets(subList: Element): number {
  * 낸다(되돌림이 적은 칸은 쪽을 넘은 중첩 표 뒤처럼 되돌아가지 않은 쪽 나눔이 있을 수 있다. 행 사이 쪽 나눔은 되돌림에 없다. 같은 vertpos 는
  * 행 높이 흐름이 더 낫다: 별표 칸 "3. 인력" 뒤 0 에 다시 적은 줄이 한컴 PDF 에서는 같은 쪽)
  */
-function cellParaPages(tbl: Element, base: number, out: Map<Element, Array<{ text: string; page: number }>>, rowStart?: number[]): void {
+function cellParaPages(tbl: Element, base: number, out: Map<Element, CellParaPage[]>, rowStart?: number[]): void {
   const cells: Array<{ tc: Element; row: number; span: number; paras: Array<{ text: string; resets: number }>; resets: number }> = []
   for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
     if (localName(tc) !== "tc") continue
@@ -243,11 +243,12 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
   const slack = m("bottom") + m("footer")
   const paperW = paper ? (paper.getAttribute("landscape") === "NARROWLY" ? Math.max(numAttr(paper, "width"), numAttr(paper, "height")) : numAttr(paper, "width")) : 0
   const bodyW = paperW - m("left") - m("right") - (paper?.getAttribute("gutterType") === "TOP_BOTTOM" ? 0 : m("gutter"))
-  const rowPages = new Map<Element, number[]>(), rowEnds = new Map<Element, number[]>(), cellPages = new Map<Element, Array<{ text: string; page: number }>>()
+  const rowPages = new Map<Element, number[]>(), rowEnds = new Map<Element, number[]>(), cellPages = new Map<Element, CellParaPage[]>()
   /** 뒤 글을 밀지 않는 표가 끝나는 쪽. 쪽 수만 늘린다 */
   let floatEnd = 0
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean } | undefined
+  /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
+  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단. 다음 문단이 표 높이 0 처럼 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheMissesTable) */
   let fitBottom: TableSpot | undefined
   let gapHost: number | undefined
@@ -258,6 +259,8 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
 
   /** 앞 문단 마지막 줄 끝(vertpos + 줄 높이 + 간격)과 그 쪽 */
   let lastEnd = 0, lastPage = -1
+  /** 마지막 글 있는 문단의 마지막 줄 바닥과 그 쪽 */
+  let textLine: { page: number; y: number } | undefined
 
   const paraPage = new Map<Element, number>()
   let uncertainFrom: number | undefined, cacheGapFrom: number | undefined
@@ -306,11 +309,17 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
         ? (!multiCol || h <= prevH)
         // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다: 쪽 바닥 아래에 남긴 빈 문단들이 한 자리에 겹쳐 저장된다(렌더러 쪽 프리패스와 같은 규칙)
         : (paraFirst && v === prevV && h <= prevH && !(body > 0 && v >= body / 2))
-      if (paraFirst && pending) {
+      if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
+        // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 앵커 쪽에 두고 표 끝 쪽은 다음 문단에서 센다.
+        // 다음 문단이 흘린 표 바닥(300 안)에 저장됐으면 표 끝 쪽(rhwp issue1891 한컴 2020 PDF: 15598), 아니면 종전처럼 빈 문단이 표 끝 쪽을
+        // 받고 다음 문단은 되돌아가면 그다음 쪽(issue5941 한컴 2020 PDF: 앵커 쪽 바닥 빈 문단 뒤 52812 문단)
+        pending.deferred = true
+      } else if (paraFirst && pending) {
         // 신호 5 뒤 첫 문단: 행으로 흘린 표가 끝나는 쪽(표 끝 아래). 표 끝보다 위 절반에 저장됐으면 다음 쪽
         // 합성 캐시 표 뒤 문단의 저장 좌표는 믿지 않는다(쪽 나누기만 다음 쪽)
         const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
-        cur = Math.max(cur, pending.end + (after ? 1 : 0))
+        if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
+        else cur = Math.max(cur, pending.end + (after ? 1 : 0))
         pending = undefined
       } else if (brk && !(paraFirst && brokeByExplicit)) {
         // 신호 4: 직전 표의 셀 카운트가 소비한 경계 — 표 꼬리 아래 중간높이 재개는 억제
@@ -360,10 +369,13 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
     // 문단 위 = 같은 쪽 앞 문단 끝(새 쪽이면 0). 새 쪽 첫 문단이면 앞 쪽 끝도 둔다(앞 쪽 끝에서 시작해 넘어온 표)
     const paraTop = startPage === lastPage ? lastEnd : 0
     const prevEnd = lastPage >= 0 && startPage === lastPage + 1 && segs.length ? lastEnd : undefined
+    // 같은 쪽 앞 글 줄 바닥: 표는 글 줄 위에 겹쳐 놓일 수 없다(flowTop floor)
+    const textFloor = textLine && textLine.page === startPage ? textLine.y : 0
     if (segs.length) {
       const ls = segs[segs.length - 1]
       lastEnd = numAttr(ls, "vertpos") + numAttr(ls, "vertsize") + numAttr(ls, "spacing")
       lastPage = cur
+      if (paraText(p).trim() !== "") textLine = { page: cur, y: numAttr(ls, "vertpos") + numAttr(ls, "vertsize") }
     }
 
     // 신호 3·5: 이 문단이 호스트하는 top-level 표의 쪽 나눔. 문단 뒤에 반영
@@ -379,7 +391,10 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
         // 다단 구역은 표가 쪽이 아니라 다음 단으로 흐른다. 단 흐름 모델은 없다(코퍼스 다단 문서 26건에 단 바닥을 넘는 칸 나눔 없는 표 0개)
         const ft = body > 0 && !multiCol ? hwpxFlowTable(t) : null
         // 같은 문단에서 앞 표가 쪽을 넘었으면 이 표는 그 표가 끝난 쪽, 그 표 아래에서 시작한다
-        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor }) : null
+        // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(rhwp issue2006 한컴 PDF: 들면 앵커 줄 위
+        // 자리가 행 높이로 잰 표보다 맞다. issue5701 한컴 2020 PDF: 글 있는 앵커 문단은 제 줄 아래 오프셋 자리)
+        const tf = ft && paraText(p).trim() === "" && segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body ? Math.max(floor, textFloor) : floor
+        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf }) : null
         const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 한 쪽에 든 표의 바닥은 저장 높이로(행 높이로 잰 바닥은 한컴이 그린 표보다 클 수 있다)
@@ -414,7 +429,7 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
               add += pages
               // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
               chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic }
+              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
           continue

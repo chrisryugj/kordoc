@@ -671,7 +671,7 @@ function parseTableControl(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx)
     const pm = ctx.pageMap
     if (pm?.cellPages?.size) cells.forEach((c, n) => {
       const marks = pm.cellPages!.get(listAt[n]), target = marks && table.cells[c.rowAddr!]?.[c.colAddr!]
-      if (target) CELL_PARA_PAGES.set(target, marks!.map(m => ({ text: m.text, page: pm.base + m.page + 1 })))
+      if (target) CELL_PARA_PAGES.set(target, marks!.map(m => ({ ...m, page: pm.base + m.page + 1 })))
     })
     return table
   }

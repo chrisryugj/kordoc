@@ -33,8 +33,11 @@ export const PAGE_GUESSES = new WeakSet<IRCell>()
 /** 칸 글이 끝나는 쪽이 놓인 쪽(CELL_PAGES)보다 뒤인 칸 → 그 쪽 (#373). HWP·HWPX 칸 나눔(CELL)으로 칸 줄이 다음 쪽까지 이어진 행.
  *  쪽별 마크다운은 행을 첫 쪽에 두고, 행별 쪽 범위(rowPages)의 끝 쪽만 이 값이다 */
 export const CELL_END_PAGES = new WeakMap<IRCell, number>()
-/** 칸 안에서 쪽을 넘는 칸 → 직접 문단마다 글·놓인 쪽 (HWP·HWPX 칸 줄 되돌림, #373). 칸 글을 문단으로 풀 때 문단마다 그 쪽에 둔다 */
-export const CELL_PARA_PAGES = new WeakMap<IRCell, Array<{ text: string; page: number }>>()
+/**
+ * 칸 안에서 쪽을 넘는 칸 → 직접 문단마다 글·놓인 쪽 (HWP·HWPX 칸 줄 되돌림, #373). 칸 글을 문단으로 풀 때 문단마다 그 쪽에 둔다.
+ * split: 캐시가 가른 칸 안 표 행의 칸이라 쪽별 사영이 칸 글을 문단 쪽에서 가른다(pdf/table-pages.ts paraSplits)
+ */
+export const CELL_PARA_PAGES = new WeakMap<IRCell, Array<{ text: string; page: number; split?: true }>>()
 /** 쪽 조각 표 앞에 다시 붙인 머리 행 수 (HWP·HWPX 머리 행 반복, #373). 그 행은 조각 표가 놓인 쪽에 인쇄된 되풀이 머리다 */
 export const HEADER_COPIES = new WeakMap<IRTable, number>()
 /** 쪽 넘김 잇기가 표에서 뺀 뒤 쪽의 반복 머리 행 — 쪽 번호 → 뺀 행 (PDF, #370). 쪽별 마크다운이 그 쪽 표 앞에 돌려놓는다.

@@ -99,6 +99,36 @@ describe("조판 캐시가 표 높이를 담지 않은 구간은 표 행 높이�
     assert.deepEqual(r.blocks.filter(b => b.table?.cells[0]?.[0]?.text.replace(/\s/g, "") === "현행").map(b => b.pageNumber), [5, 45])
   })
 
+  // 같은 PDF 51쪽: 쪽 바닥 앵커 줄(71505)의 "규제대안의 내용" 표는 앞 제목 줄들 위에 놓일 수 없어 51쪽 맨 위. 앵커 줄 아래 빈 문단은 50쪽 바닥
+  it("issue1891: 쪽 바닥 앵커 표는 앞 글 줄 위가 아니라 다음 쪽, 쪽 수 70", { skip: !existsSync(corpus(I1891)) }, async () => {
+    const r = await load(I1891)
+    assert.deepEqual(r.blocks.filter(b => b.table?.cells.flat().some(c => c?.text.includes("장애인 건강검진기관 지정기준 유지"))).map(b => b.pageNumber), [51])
+    assert.equal(pageOf(r, "Ⅱ. 규제의 적정성", 1), 53)
+    assert.equal(r.metadata?.pageCount, 70)
+  })
+
+  // 한컴 PDF(같은 이름) 5쪽: 칸 안 장비 표의 행이 3·4쪽, 4·5쪽에서 갈린다. 쪽별 마크다운은 행 조각을 갈린 쪽마다 싣는다
+  const OSH = "licbyl-byl/18332379_산업안전보건법 시행령_직무교육기관의 인력ㆍ시설 및 장비 기준(제40조제3항제2호 관련)"
+  it("산업안전보건법 별표 12: pages[] 5쪽, 칸 안 표 행 조각은 갈린 쪽마다", { skip: !existsSync(corpus(`${OSH}.hwpx`)) }, async () => {
+    for (const ext of ["hwpx", "hwp"]) {
+      const r = await load(`${OSH}.${ext}`)
+      assert.equal(r.pages?.length, 5, ext)
+      const on = (k: string) => r.pages!.filter(p => p.markdown.includes(k)).map(p => p.pageNumber)
+      assert.deepEqual(on("1) 절연저항측정기"), [3], ext)
+      assert.deepEqual(on("2) 비파괴시험장비"), [4], ext)
+      assert.deepEqual(on("12) 정전기전압측정기"), [5], ext)
+    }
+  })
+
+  // 한컴 2020 PDF(rhwp pdf/17544911-sericulture-training-criteria-2020.pdf) 3쪽: 칸 안 표 "나) 홍잠" 은 1쪽에서 시작해 넷째 줄부터 2쪽
+  const SERI = "rhwp/issue6790/17544911-sericulture-training-criteria.hwp"
+  it("양잠 교육기관 기준: 캐시가 가른 칸 안 표 행은 캐시가 넘긴 줄에서 가른다", { skip: !existsSync(corpus(SERI)) }, async () => {
+    const r = await load(SERI)
+    const on = (k: string) => r.pages!.filter(p => p.markdown.includes(k)).map(p => p.pageNumber)
+    assert.deepEqual(on("나) 홍잠"), [1])
+    assert.deepEqual(on("다) 수번데기"), [2])
+  })
+
   // 한컴 PDF(같은 이름) 3쪽: 칸 안 틀 표 속 55행 표를 캐시가 담지 않았다. [주 1]·3. 국제입찰 대상 공사·2행 표는 3쪽
   const I4889 = "rhwp/issue4889/18098267_nested_fragment_origin.hwp"
   it("issue4889 중첩 표: 3쪽, 주·공사 표 3쪽, 55행 표는 1~3쪽에 걸침", { skip: !existsSync(corpus(I4889)) }, async () => {
@@ -219,6 +249,8 @@ describe("쪽 흐름 규칙 (#373)", () => {
     assert.equal(flow?.end, 8400)
     // 캐시가 가르지 않은 행은 행째 다음 쪽
     assert.equal(flowTableRows(outer(false), 0, 10000, 0)?.end, 16400)
+    // 본문 12000: 흐름은 일곱째 줄(12200)에서 가르려 하지만 캐시가 넘긴 여섯째 줄(10600)에서 가른다
+    assert.equal(flowTableRows(outer(true), 0, 12000, 0)?.end, 8400)
   })
 
   it("앞 문단 표 바닥(floor)보다 위로 잡히는 자리는 앵커 줄이 표 아래라는 근거가 아니다", () => {
@@ -227,6 +259,8 @@ describe("쪽 흐름 규칙 (#373)", () => {
     assert.equal(flowTop(72749, 12495, false, t, 72749), 72749)
     // 글 있는 문단도 앞 표 바닥 아래에서
     assert.equal(flowTop(65262, 2560, true, { declared: 64979, outTop: 141, outBottom: 142, vertOffset: 0 }, 67914), 67914 + 141)
+    // 앞 글 줄 바닥(70253)도 floor: 쪽 바닥 앵커 줄 71505 의 15316 표는 그 위(56048)가 아니라 앵커 줄 자리
+    assert.equal(flowTop(71505, 71505, false, { declared: 15316, outTop: 141, outBottom: 141, vertOffset: 0 }, 70253), 71505 + 141)
   })
 
   it("다시 흘리기: 글 없는 앵커 문단의 표 뒤 글 문단은 앵커 줄 아래, 표 문단 앞에서는 틈이 없다", () => {
