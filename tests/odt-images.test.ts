@@ -105,6 +105,27 @@ describe("ODT 그림", () => {
     assert.equal(parsed.images, undefined)
   })
 
+  it("images: false 여도 자리 표시는 images: true 와 같다 (확장자·manifest 형식이 없는 파트도 바이트로 가린다)", async () => {
+    const file = await archive(`${frame(`<d:image l:href="Pictures/b"/>`)}${frame(`<d:image l:href="Pictures/a.png"/>`)}`, { "Pictures/a.png": PNG, "Pictures/b": JPEG })
+    const withBytes = await ok(file)
+    const noBytes = await ok(file, { images: false })
+    assert.deepEqual(withBytes.blocks.map(b => b.text), ["image_001.jpg", "image_002.png"])
+    assert.deepEqual(noBytes.blocks.map(b => b.text), withBytes.blocks.map(b => b.text))
+    assert.equal(noBytes.images, undefined)
+  })
+
+  it("패키지에 넣지 않고 office:binary-data(base64)로 품은 그림도 낸다", async () => {
+    const file = await archive(`<t:p>앞</t:p>${frame(`<d:image><o:binary-data>\n${PNG.toString("base64").replace(/(.{20})/g, "$1\n")}</o:binary-data></d:image>`)}${frame(`<d:image><o:binary-data>!!!</o:binary-data></d:image><d:text-box><t:p>대체 글</t:p></d:text-box>`)}`)
+    const parsed = await ok(file)
+    assert.deepEqual(parsed.blocks.map(b => [b.type, b.text]), [["paragraph", "앞"], ["image", "image_001.png"], ["paragraph", "대체 글"]])
+    assert.deepEqual(Buffer.from(parsed.images![0].data), PNG)
+    assert.ok(parsed.warnings?.some(w => w.code === "SKIPPED_IMAGE" && w.message.includes("binary-data")))
+    assert.ok(!parsed.warnings?.some(w => w.message.includes("패키지 밖")))
+    const noBytes = await ok(file, { images: false })
+    assert.deepEqual(noBytes.blocks.map(b => b.text), ["앞", "image_001.png", "대체 글"])
+    assert.equal(noBytes.images, undefined)
+  })
+
   it("표 칸 안 그림은 칸 블록으로 내고, 각주 안 그림은 내지 않는다", async () => {
     const file = await archive(
       `<g:table><g:table-row><g:table-cell><t:p>칸 글${frame(`<d:image l:href="Pictures/a.png"/>`)}</t:p></g:table-cell><g:table-cell><t:p>옆</t:p></g:table-cell></g:table-row></g:table>` +
@@ -152,6 +173,13 @@ describe("ODT 그림 설명 (imageAlt)", () => {
     const parsed = await ok(file, { imageAlt: true })
     // 설명이 걸러지면 제목을 쓴다
     assert.deepEqual(parsed.blocks.map(b => b.alt), [undefined, undefined, "사람이 쓴 제목", undefined])
+  })
+
+  it("설명 글의 $·첨자 태그 모양 글자는 DOCX·PPTX 그림 설명처럼 글자로 담는다", async () => {
+    const file = await archive(pic(`<v:desc>가격 $5 &lt;sub&gt;x&lt;/sub&gt;</v:desc>`), { "Pictures/a.png": PNG })
+    const parsed = await ok(file, { imageAlt: true })
+    assert.equal(parsed.blocks[0].alt, "가격 \\$5 \\<sub>x\\</sub>")
+    assert.ok(!parsed.markdown.includes("$5 <sub>"), parsed.markdown)
   })
 
   it("표 칸 안 그림 설명은 칸 안에 <br> 로 붙는다", async () => {

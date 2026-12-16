@@ -187,7 +187,8 @@ async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<string, s
     const pathExt = partExtension(path)
     let mimeType: string | undefined = IMAGE_MIME_BY_EXT[pathExt] ?? IMAGE_MIME_BY_TYPE[mediaTypes.get(path) ?? ""]
     let data: Uint8Array | undefined
-    if (readBytes) {
+    // 확장자·manifest 로 형식을 모르면 images: false 여도 바이트로 가린다: 자리 표시(번호·확장자)가 images: true 와 같아야 한다
+    if (readBytes || !mimeType) {
       try {
         data = await readZipEntry(file, "uint8array")
       } catch (err) {
@@ -196,17 +197,19 @@ async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<string, s
       }
       mimeType ??= detectImageMime(data) ?? undefined
     }
-    // 그림이 아닌 파트: LibreOffice 가 개체(차트 등) 미리보기로 넣는 ObjectReplacements 의 메타파일 등
-    if (!mimeType) {
-      pictures.set(path, { mimeType: "", ext: "", error: "그림 형식을 알 수 없음" })
-      continue
-    }
-    const ext = IMAGE_MIME_BY_EXT[pathExt] === mimeType ? pathExt : EXT_BY_MIME[mimeType] ?? "bin"
-    // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(DOCX·HWPX 와 같다): 이름도 .bin
-    if (data && mimeType === "image/svg+xml" && isScriptedSvg(data)) pictures.set(path, { mimeType: "application/octet-stream", ext: "bin", data })
-    else pictures.set(path, { mimeType, ext, data })
+    pictures.set(path, toPicture(mimeType, pathExt, data, readBytes))
   }
   return pictures
+}
+
+/** 가린 형식·바이트 → 그림. keep 이 false(images: false)면 바이트는 담지 않는다 */
+function toPicture(mimeType: string | undefined, pathExt: string, data: Uint8Array | undefined, keep: boolean): OdtPicture {
+  // 그림이 아닌 파트: LibreOffice 가 개체(차트 등) 미리보기로 넣는 ObjectReplacements 의 메타파일 등
+  if (!mimeType) return { mimeType: "", ext: "", error: "그림 형식을 알 수 없음" }
+  const ext = IMAGE_MIME_BY_EXT[pathExt] === mimeType ? pathExt : EXT_BY_MIME[mimeType] ?? "bin"
+  // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(DOCX·HWPX 와 같다): 이름도 .bin
+  if (data && mimeType === "image/svg+xml" && isScriptedSvg(data)) return { mimeType: "application/octet-stream", ext: "bin", data: keep ? data : undefined }
+  return { mimeType, ext, data: keep ? data : undefined }
 }
 
 /**
@@ -216,7 +219,8 @@ async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<string, s
 function frameAlt(frame: Element): string | null {
   for (const local of ["desc", "title"]) {
     const alt = cleanImageAlt(child(frame, SVG, local)?.textContent)
-    if (alt) return alt
+    // 리터럴 $·첨자 태그 모양 글자는 본문 글처럼(DOCX·PPTX 그림 설명과 같다)
+    if (alt) return literal(alt)
   }
   return null
 }
@@ -226,27 +230,49 @@ class OdtImages {
   readonly images: ExtractedImage[] = []
   private readonly names = new Map<string, string>()
   private readonly warned = new Set<string>()
+  private count = 0
 
-  constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[]) {}
+  constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
+
+  private warn(key: string, message: string): void {
+    if (this.warned.has(key)) return
+    this.warned.add(key)
+    this.warnings.push({ code: "SKIPPED_IMAGE", message })
+  }
+
+  private assign(picture: OdtPicture, source: string): string {
+    const filename = `image_${String(++this.count).padStart(3, "0")}.${picture.ext}`
+    if (picture.data) this.images.push({ filename, data: picture.data, mimeType: picture.mimeType, source })
+    return filename
+  }
+
+  /**
+   * 패키지 파트 대신 draw:image 가 품은 office:binary-data(base64, ODF 1.3 §10.4.4)의 파일 이름. 그림마다 따로 번호를 매긴다.
+   * 글은 이미 content.xml 안에 있어 images: false 여도 풀어서 형식을 가린다
+   */
+  embedded(binary: Element): string | undefined {
+    const data = new Uint8Array(Buffer.from((binary.textContent ?? "").replace(/\s+/g, ""), "base64"))
+    const picture = toPicture(data.length ? detectImageMime(data) ?? undefined : undefined, "", data, this.readBytes)
+    if (picture.error !== undefined) {
+      this.warn("office:binary-data", `ODT 그림을 읽지 못함 (office:binary-data): ${picture.error}`)
+      return undefined
+    }
+    return this.assign(picture, "office:binary-data")
+  }
 
   /** href 가 가리키는 그림의 파일 이름. 쓸 수 없으면 경고를 한 번 남기고 undefined (프레임은 다음 대체 표현을 읽는다) */
   name(href: string): string | undefined {
     const path = packagePath(href)
     const picture = path === undefined ? undefined : this.pictures.get(path)
     if (!path || !picture || picture.error !== undefined) {
-      const key = path ?? href
-      if (!this.warned.has(key)) {
-        this.warned.add(key)
-        const why = path ? picture?.error ?? "패키지에 파트가 없음" : "패키지 밖 그림(링크)은 읽지 않음"
-        this.warnings.push({ code: "SKIPPED_IMAGE", message: `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}` })
-      }
+      const why = path ? picture?.error ?? "패키지에 파트가 없음" : "패키지 밖 그림(링크)은 읽지 않음"
+      this.warn(path ?? href, `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}`)
       return undefined
     }
     const known = this.names.get(path)
     if (known) return known
-    const filename = `image_${String(this.names.size + 1).padStart(3, "0")}.${picture.ext}`
+    const filename = this.assign(picture, path)
     this.names.set(path, filename)
-    if (picture.data) this.images.push({ filename, data: picture.data, mimeType: picture.mimeType, source: path })
     return filename
   }
 }
@@ -1035,7 +1061,10 @@ class OdtReader {
         }
         // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
         if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
-          const filename = this.pictures?.name(el.getAttributeNS(XLINK, "href") ?? "")
+          const href = el.getAttributeNS(XLINK, "href") ?? ""
+          // 주소 대신 그림을 품은 draw:image(office:binary-data)
+          const binary = href.trim() ? undefined : child(el, OFFICE, "binary-data")
+          const filename = binary ? this.pictures?.embedded(binary) : this.pictures?.name(href)
           if (filename) {
             const alt = this.options?.imageAlt ? frameAlt(element) : null
             return [{ type: "image", text: filename, ...(alt ? { alt } : {}) }]
@@ -1332,7 +1361,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const warnings: ParseWarning[] = []
   // QR(qrCodes)은 images: false 여도 그림을 읽는다: 바이트는 parse() 가 뗀다 (DOCX 와 같다)
   const readImages = options?.images !== false || !!options?.qrCodes
-  const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings)
+  const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings, readImages)
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
   // 차트는 charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다). 수식은 늘 읽는다
