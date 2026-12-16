@@ -30,6 +30,8 @@ export const CELL_PAGES = new WeakMap<IRCell, number>()
 /** 쪽 넘김 잇기가 표에서 뺀 뒤 쪽의 반복 머리 행 — 쪽 번호 → 뺀 행 (PDF, #370). 쪽별 마크다운이 그 쪽 표 앞에 돌려놓는다.
  *  틀 풀기가 표를 접어 새로 짜면 새 표로 옮긴다 */
 export const PAGE_HEADERS = new WeakMap<IRTable, Map<number, IRCell[][]>>()
+/** 틀 풀기가 이은 표를 여러 띠로 나눌 때 머리 행 가운데 글 행(문단으로 풀린 행)을 뒤 쪽 띠 조각 앞에 같은 글로 놓는다 — 표 띠 → 쪽 → 문단 */
+export const PAGE_LEADS = new WeakMap<IRTable, Map<number, IRBlock[]>>()
 /** 글·블록 없이도 내용이 있는 칸 — PDF 는 칸 그림을 칸 글과 따로 뽑아 그림 칸의 text·blocks 가 빈다. 빈 여백 행 접기가 그림 행을
  *  접지 않게 파서가 표시한다 (경찰복제 [별표] 특수복식 도면 행) */
 export const CONTENT_CELLS = new WeakSet<IRCell>()
@@ -62,6 +64,24 @@ function startsByRow(anchors: Anchor[], rows: number): Anchor[][] {
   const out: Anchor[][] = Array.from({ length: rows }, () => [])
   for (const a of anchors) out[a.r].push(a)
   return out
+}
+
+/** 행 글 열쇠 — 쪽 넘김 반복 머리 판정과 같은 기준(밑줄·취소선 표지·공백 무시), 빈 칸은 뺀다 */
+const rowKey = (row: Anchor[]): string => row.map(a => a.cell.text.replace(/<\/?u>|~~/g, "").replace(/\s+/g, "")).filter(Boolean).join("|")
+
+/** 행마다 글 열쇠 (rowKey) */
+export function rowTextKeys(t: IRTable): string[] {
+  return startsByRow(anchorsOf(t), t.rows).map(rowKey)
+}
+
+/** 글 열쇠가 keys 와 같은 연속 행 묶음의 첫 행 — end 앞에서, 묶음 밖으로 걸친 세로 병합 칸이 없는 첫 자리. 없으면 -1 */
+export function findRowBlock(t: IRTable, keys: string[], end = t.rows): number {
+  const starts = startsByRow(anchorsOf(t), t.rows), have = starts.map(rowKey), n = keys.length
+  for (let o = 0; n && o + n <= Math.min(end, t.rows); o++) {
+    if (!keys.every((k, i) => have[o + i] === k)) continue
+    if (starts.slice(0, o + n).every((row, r) => row.every(a => r + a.rs <= o || (r >= o && r + a.rs <= o + n)))) return o
+  }
+  return -1
 }
 
 /** 단위 격자의 보이는 가로선 H[r][c](행 r 윗변)·세로선 V[r][c](열 c 왼변) — 맞닿은 두 칸 가운데 하나라도 그으면 보인다 */
@@ -329,16 +349,24 @@ function unframeTable(t: IRTable, pageNumber: number | undefined, keepEmptyCols:
     const marks = starts[r].map(a => CELL_PAGES.get(a.cell)).filter((p): p is number => p !== undefined)
     return marks.length ? Math.max(...marks) : pageNumber
   }
+  // 표 띠마다 원 표 행 범위, 글 행마다 풀어 낸 문단 — 뒤 쪽 반복 머리 행을 띠에 옮긴다 (bandHeaders)
+  const bandRows: Band[] = [], texts = new Map<number, IRBlock[]>()
   for (let r = 0; r < t.rows;) {
     if (ruled[r]) {
       let r1 = r
       while (r1 + 1 < t.rows && ruled[r1 + 1]) r1++
       const sub = bandTable(t, starts, V, H, r, r1, keepEmptyCols)
-      if (sub) out.push({ type: "table", table: sub, pageNumber: rowPage(r) })
+      if (sub) {
+        const block: IRBlock = { type: "table", table: sub, pageNumber: rowPage(r) }
+        bandRows.push({ block, r0: r, r1 })
+        out.push(block)
+      }
       r = r1 + 1
       continue
     }
+    const at = out.length
     textRow([...starts[r]].sort((x, y) => x.c - y.c), out, rowPage(r), keepEmptyCols)
+    texts.set(r, out.slice(at))
     r++
   }
   if (t.captionBelow) for (const b of caption) out.push(b)
@@ -348,9 +376,55 @@ function unframeTable(t: IRTable, pageNumber: number | undefined, keepEmptyCols:
   const host = t.captionBelow ? bands[bands.length - 1] : bands[0]
   if (host && caption.length) {
     host.table = { ...host.table!, ...(t.caption ? { caption: t.caption } : {}), ...(t.captionBlocks ? { captionBlocks: t.captionBlocks } : {}), ...(t.captionBelow ? { captionBelow: true } : {}) }
-    return out.filter(b => !caption.includes(b))
   }
-  return out
+  const headers = PAGE_HEADERS.get(t)
+  if (headers?.size && pageNumber !== undefined) bandHeaders(t, pageNumber, headers, ruled, rowPage, bandRows, texts)
+  return host && caption.length ? out.filter(b => !caption.includes(b)) : out
+}
+
+type Band = { block: IRBlock; r0: number; r1: number }
+
+/**
+ * 띠로 나눈 이은 표 — 쪽 넘김 잇기가 뺀 뒤 쪽 반복 머리 행을 그 쪽 첫 행이 든 표 띠에 단다(쪽별 마크다운, #370). 머리 행은 첫 쪽에서 글이
+ * 같은 행 묶음을 문서와 같은 모양으로 쓴다: 표 띠에 든 행은 그 띠의 행(PAGE_HEADERS — 다른 띠면 두 띠와 원 표의 열 수가 같을 때만, 접힌
+ * 열이 없어야 칸 자리가 같다), 글 행은 풀어 낸 문단(PAGE_LEADS). 글 행이 표 행 뒤에 오거나, 표 행이 두 띠에 걸치거나, 그 쪽이 글 행으로
+ * 시작하면(머리 행을 붙일 표 조각이 없다) 달지 않는다
+ */
+function bandHeaders(t: IRTable, pageNumber: number, headers: Map<number, IRCell[][]>, ruled: boolean[], rowPage: (r: number) => number | undefined, bands: Band[], texts: Map<number, IRBlock[]>): void {
+  let end = 0
+  while (end < t.rows && (rowPage(end) ?? pageNumber) <= pageNumber) end++
+  const bandOf = (r: number): Band | undefined => bands.find(b => b.r0 <= r && r <= b.r1)
+  for (const [page, raw] of headers) {
+    // 빈 글 행(풀어도 아무것도 안 나온 여백 행)은 없는 행으로 본다
+    const shown = (r: number): boolean => ruled[r] || !!texts.get(r)?.length
+    let first = -1
+    for (let r = end; r < t.rows && first < 0; r++) if (rowPage(r) === page && shown(r)) first = r
+    const target = first >= 0 && ruled[first] ? bandOf(first) : undefined
+    if (!target?.block.table) continue
+    const keys = rowTextKeys({ rows: raw.length, cols: raw[0]?.length ?? 0, cells: raw, hasHeader: false })
+    const o = findRowBlock(t, keys, end)
+    if (o < 0) continue
+    const rows = keys.map((_, i) => o + i).filter(shown)
+    const tableRows = rows.filter(r => ruled[r]), textRows = rows.filter(r => !ruled[r])
+    if (tableRows.length && textRows.some(r => r > tableRows[0])) continue
+    let cells: IRCell[][] | undefined
+    if (tableRows.length) {
+      const src = bandOf(tableRows[0]), st = src?.block.table, tt = target.block.table
+      if (!src || !st || tableRows.some(r => bandOf(r) !== src) || (src !== target && !(st.cols === tt.cols && tt.cols === t.cols))) continue
+      const want = tableRows.map(r => keys[r - o])
+      const k = findRowBlock(st, want)
+      if (k < 0) continue
+      cells = st.cells.slice(k, k + want.length)
+    }
+    const leads = textRows.flatMap(r => texts.get(r) ?? []).map(b => {
+      const copy: IRBlock = { ...b, pageNumber: page }
+      const joined = JOINED_CELL_TEXTS.get(b)
+      if (joined) JOINED_CELL_TEXTS.set(copy, joined)
+      return copy
+    })
+    if (cells) PAGE_HEADERS.set(target.block.table, (PAGE_HEADERS.get(target.block.table) ?? new Map()).set(page, cells))
+    if (leads.length) PAGE_LEADS.set(target.block.table, (PAGE_LEADS.get(target.block.table) ?? new Map()).set(page, leads))
+  }
 }
 
 /** 블록 목록의 보이지 않는 틀 표를 푼다 (표 띠에 남은 칸 안 블록까지). 새 배열을 돌려준다.

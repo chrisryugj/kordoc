@@ -5,9 +5,8 @@
  */
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
-import { CELL_PAGES, PAGE_HEADERS, carrySoftWraps } from "../table/layout-frames.js"
+import { CELL_PAGES, PAGE_HEADERS, PAGE_LEADS, carrySoftWraps, findRowBlock, rowTextKeys } from "../table/layout-frames.js"
 import { maxOf, minOf } from "./large-arrays.js"
-import { flowText } from "./part-continuation.js"
 
 // 문서 표에서 뺀 반복 머리 행만 쪽별 출력에 돌려놓는다 (#370). 뒤 쪽부터 잇기 때문에
 // 뒤 조각에는 그다음 쪽들의 머리 행이 이미 있을 수 있다. 쪽마다 실제로 빠진 행을 보관한다 (PAGE_HEADERS).
@@ -24,24 +23,15 @@ export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock
   PAGE_HEADERS.set(table, headers)
 }
 
-/** 행 글 — 반복 머리 판정과 같은 기준(밑줄 표지·공백 무시), 빈 칸은 뺀다 */
-const rowKey = (starts: Array<{ cell: IRCell }>): string =>
-  starts.map(s => flowText(s.cell.text).replace(/\s+/g, "")).filter(Boolean).join("|")
-
 /**
  * 뒤 쪽에 돌려놓을 머리 행 — 첫 쪽 조각(end 앞)에서 뺀 행과 글이 같은 행 묶음을 쓴다. 잇기 뒤 문서 표는 후행 빈 열 자르기·칸 글 정리
  * (라틴 줄 잇기 등)·합집합 격자를 거쳐, 뺀 행을 그대로 두면 뒤 쪽 머리만 다른 모양이 된다. 묶음 밖으로 걸친 세로 병합 칸이 있으면
- * 쓰지 않는다. 못 찾으면 뺀 행을 표 폭이 같을 때만 그대로 쓴다
+ * 쓰지 않는다. 못 찾으면 뺀 행을 표 폭이 같을 때만 그대로 쓴다 (틀 풀기가 다른 띠에서 옮겨 온 머리 행도 이 길로 온다)
  */
-function pageHeaderRows(t: IRTable, rows: ReturnType<typeof rowStarts>, end: number, raw: IRCell[][]): IRCell[][] | undefined {
-  const n = raw.length
-  const want = rowStarts({ rows: n, cols: raw[0]?.length ?? 0, cells: raw, hasHeader: false }).map(rowKey)
-  for (let o = 0; o + n <= end; o++) {
-    if (!want.every((k, i) => rowKey(rows[o + i]) === k)) continue
-    const inside = rows.slice(0, o + n).every((starts, r) => starts.every(s => r + s.cell.rowSpan <= o || (r >= o && r + s.cell.rowSpan <= o + n)))
-    if (inside) return t.cells.slice(o, o + n)
-  }
-  return raw[0]?.length === t.cols ? raw : undefined
+function pageHeaderRows(t: IRTable, end: number, raw: IRCell[][]): IRCell[][] | undefined {
+  const keys = rowTextKeys({ rows: raw.length, cols: raw[0]?.length ?? 0, cells: raw, hasHeader: false })
+  const o = findRowBlock(t, keys, end)
+  return o >= 0 ? t.cells.slice(o, o + keys.length) : raw[0]?.length === t.cols ? raw : undefined
 }
 
 /** 한 칸 글 안에서 뒤 쪽 글이 시작하는 자리들 (글자 자리 오름차순) — 쪼개진 행·칸 이어짐 */
@@ -266,20 +256,20 @@ export function splitPageTables(blocks: IRBlock[]): IRBlock[] {
     const pages = tableRowPages(t, b.pageNumber)
     const cuts: number[] = [0]
     for (let r = 1; r < t.rows; r++) if (pages[r] !== pages[r - 1]) cuts.push(r)
-    if (cuts.length === 1) return t === b.table ? [b] : [{ ...b, table: t }]
+    // 쪽마다 돌려놓을 머리 — 이은 표는 첫 조각 쪽에 항목이 없다. 틀 풀기가 띠에 옮긴 머리는 띠가 그 쪽에서 시작해도(첫 조각) 붙는다
+    const headers = PAGE_HEADERS.get(b.table), leads = PAGE_LEADS.get(b.table)
+    if (cuts.length === 1 && !(pages[0] !== undefined && (headers?.has(pages[0]) || leads?.has(pages[0])))) return t === b.table ? [b] : [{ ...b, table: t }]
     const cut = (cell: IRCell, rowSpan: number): IRCell => { const out = { ...cell, rowSpan }; carrySoftWraps(cell, out); return out }
-    const headers = PAGE_HEADERS.get(b.table)
-    const starts = headers && rowStarts(t)
-    return cuts.map((from, k) => {
+    return cuts.flatMap((from, k) => {
       const end = cuts[k + 1] ?? t.rows
       const body = t.cells.slice(from, end).map((row, dr) => row.map(cell =>
         cell && from + dr + cell.rowSpan > end ? cut(cell, end - from - dr) : cell))
       const page = pages[from]
-      const raw = k && page ? headers?.get(page) : undefined
-      const header = raw && starts ? pageHeaderRows(t, starts, cuts[1], raw) : undefined
+      const raw = page ? headers?.get(page) : undefined
+      const header = raw ? pageHeaderRows(t, cuts[1] ?? t.rows, raw) : undefined
       const cells = header ? header.concat(body) : body
       const table: IRTable = { ...t, rows: cells.length, cells, ...(k ? { caption: undefined, captionBlocks: undefined } : {}) }
-      return { ...b, table, pageNumber: page }
+      return [...(page ? leads?.get(page) ?? [] : []), { ...b, table, pageNumber: page }]
     })
   })
 }
