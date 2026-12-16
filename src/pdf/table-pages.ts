@@ -5,7 +5,7 @@
  */
 
 import type { IRBlock, IRCell, IRTable, ParseWarning, RowPageRange } from "../types.js"
-import { CELL_END_PAGES, CELL_PAGES, CONTENT_CELLS, HEADER_COPIES, PAGE_GUESSES, PAGE_HEADERS, PAGE_LEADS, carrySoftWraps, findRowBlock, rowTextKeys } from "../table/layout-frames.js"
+import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, CONTENT_CELLS, HEADER_COPIES, PAGE_GUESSES, PAGE_HEADERS, PAGE_LEADS, carrySoftWraps, findRowBlock, rowTextKeys } from "../table/layout-frames.js"
 import { maxOf, minOf } from "./large-arrays.js"
 
 // 문서 표에서 뺀 반복 머리 행만 쪽별 출력에 돌려놓는다 (#370). 뒤 쪽부터 잇기 때문에
@@ -195,6 +195,30 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
   }
 }
 
+/**
+ * HWP·HWPX 캐시가 가른 칸 안 표 행의 칸(CELL_PARA_PAGES split)에서 칸 글 안 뒤 쪽 글이 시작하는 자리. 문단 글 앞 12자(공백 뺌)를 칸 글에서
+ * 차례로 찾는다. 못 찾은 문단은 건너뛴다(산업안전보건법 별표 12 한컴 PDF: 칸 안 표 행이 4·5쪽에 갈림). 칸 줄 되돌림으로만 센 본문 표 칸은
+ * 가르지 않는다(별지 서식: 쪽별 마크다운 줄 자리가 나빠졌다)
+ */
+function paraSplits(cell: IRCell): Split[] {
+  const pages = CELL_PARA_PAGES.get(cell)
+  if (!pages?.length || !pages.some(p => p.split)) return []
+  const idx: number[] = []
+  let flat = ""
+  for (let i = 0; i < cell.text.length; i++) if (!/\s/.test(cell.text[i])) { flat += cell.text[i]; idx.push(i) }
+  const out: Split[] = []
+  let from = 0, page = pages[0].page
+  for (const p of pages) {
+    const key = p.text.replace(/\s/g, "").slice(0, 12)
+    const at = key ? flat.indexOf(key, from) : -1
+    if (at < 0) continue
+    if (p.page > page && idx[at] > 0) out.push({ at: idx[at], page: p.page })
+    page = Math.max(page, p.page)
+    from = at + key.length
+  }
+  return out
+}
+
 /** 칸 안에서 쪽을 넘은 글 — 앞 쪽 몫, 뒤 쪽 첫 몫과 그 쪽(더 뒤 쪽 몫은 꼬리 칸에 남아 다시 가른다). 없으면 null */
 function splitCell(cell: IRCell, page: number | undefined): { head: Partial<IRCell>; tail: Partial<IRCell>; page: number; rest: Split[] } | null {
   if (page === undefined) return null
@@ -205,7 +229,7 @@ function splitCell(cell: IRCell, page: number | undefined): { head: Partial<IRCe
     const text = (bs: IRBlock[]): string => bs.map(b => b.text ?? "").filter(Boolean).join("\n")
     return { head: { text: text(head), blocks: head }, tail: { text: text(tail), blocks: tail }, page: tail[0].pageNumber!, rest: [] }
   }
-  const splits = CELL_SPLITS.get(cell) ?? []
+  const splits = CELL_SPLITS.get(cell) ?? paraSplits(cell)
   const k = splits.findIndex(s => s.page > page && s.at < cell.text.length)
   if (k < 0) return null
   const s = splits[k]

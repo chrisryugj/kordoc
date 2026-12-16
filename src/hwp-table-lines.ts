@@ -18,8 +18,14 @@ export interface FlowPara {
   inline?: Array<{ key: unknown; rows: number }>
 }
 
-/** 칸 줄이 온 곳: 칸 직접 문단(para) 또는 그 문단에 붙은 중첩 표의 행(nest, 틀 표면 그 안 줄까지) */
-export interface LineSrc { para: number; nest?: { table: FlowTable; row: number; src?: LineSrc } }
+/**
+ * 칸 줄이 온 곳: 칸 직접 문단(para) 또는 그 문단에 붙은 중첩 표의 행(nest, 틀 표면 그 안 줄까지, 여러 칸 행은 칸 cell 의 줄).
+ * brk: 캐시가 이 줄에서 쪽을 넘겼다(캐시가 가른 중첩 표 행의 되돌아간 줄)
+ */
+export interface LineSrc { para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true }
+
+/** 칸 문단 쪽: 글·쪽, split 이면 쪽별 사영이 칸 글을 이 쪽 문단에서 가른다(캐시가 가른 칸 안 표 행) */
+export interface CellParaPage { text: string; page: number; split?: true }
 
 /** 칸 줄 [위, 아래, 온 곳] */
 export type FlowLine = [number, number, LineSrc]
@@ -83,12 +89,13 @@ export function cellLines(c: FlowCellInput, synthetic: boolean): { lines: FlowLi
   c.paras.forEach((p, i) => {
     let anchor: number | undefined
     for (const s of p.segs) {
-      if (s.v < prevV) shift = prevEnd - s.v
+      const back = s.v < prevV
+      if (back) shift = prevEnd - s.v
       // 앞 문단의 중첩 표 아래로 민다
       if (s.v + shift < floor) shift = floor - s.v
       const top = s.v + shift
       anchor ??= top
-      out.push([top, top + s.vs, { para: i }])
+      out.push([top, top + s.vs, back ? { para: i, brk: true } : { para: i }])
       prevV = s.v
       prevEnd = top + s.vs + s.sp
     }
@@ -103,7 +110,9 @@ export function cellLines(c: FlowCellInput, synthetic: boolean): { lines: FlowLi
         const boxes = missed ? tableBoxes(t) : null
         if (!boxes) continue
         const t0 = (y === anchor ? anchor + t.vertOffset : y) + t.outTop
-        for (const [a, b, row, src] of boxes.lines) out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, src } }])
+        for (const [a, b, row, src, cell] of boxes.lines) {
+          out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, ...(cell !== undefined ? { cell } : {}), src }, ...(cell !== undefined && src?.brk ? { brk: true as const } : {}) }])
+        }
         y = t0 + boxes.total + t.outBottom
         floor = Math.max(floor, y)
         grown = true
@@ -140,28 +149,45 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
  * 칸 안 중첩 표의 높이와 쪽을 가를 수 있는 줄 상자(표 위에서 센 [위, 아래]). 칸 하나뿐인 행은 그 칸 줄(틀 표 안의 표까지), 아니면 행째.
  * 조판 캐시가 중첩 표 높이를 담지 않은 칸(#373, 칸 안 문단이 중첩 표 아래가 아니라 앵커 줄 바로 아래에 저장됨)의 행 높이를 잰다
  */
-function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number, number, LineSrc | undefined]> } | null {
+function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number, number, LineSrc | undefined, number?]> } | null {
   if (t.rows <= 0 || !t.cells.length) return null
   const cl = t.cells.map(c => cellLines(c, false).lines)
   const rowH = rowHeights(t, cl)
   if (rowH.some(h => !(h >= 0))) return null
-  const lines: Array<[number, number, number, LineSrc | undefined]> = []
+  const lines: Array<[number, number, number, LineSrc | undefined, number?]> = []
   let y = 0
   for (let r = 0; r < t.rows; r++) {
     const ks = t.cells.flatMap((c, k) => c.row === r ? [k] : [])
     const only = ks.length === 1 && t.cells[ks[0]].rowSpan === 1 && cl[ks[0]].length ? ks[0] : -1
     if (only >= 0) for (const [a, b, src] of cl[only]) lines.push([y + t.cells[only].marginT + a, Math.min(y + rowH[r], y + t.cells[only].marginT + b), r, src])
+    // 칸 나눔 중첩 표의 여러 칸 행 중 캐시가 칸 줄 되돌림으로 쪽에서 가른 행은 칸마다 줄 사이에서 가른다: 한 행 칸들의 줄을 줄 상자로(rhwp issue1891
+    // 한컴 2020 인쇄본: 조문 대비표 칸 안 탈의실 기준 표의 "다. 구조" 행이 쪽 바닥에서 갈림). 되돌림 없는 행은 행째 넘긴다(한컴 PDF: 별표 칸 안
+    // 2행 표가 행째 다음 쪽). 줄마다 칸(k)과 칸 문단을 달아 칸 문단 쪽을 내고, 되돌아간 줄(brk)에서는 흐름이 그보다 아래에서 가르려 할 때 거기서 가른다
+    else if (t.cellSplit && ks.every(k => t.cells[k].rowSpan === 1 && cl[k].length) && ks.some(k => rollsBack(t.cells[k]))) {
+      for (const k of ks) for (const [a, b, src] of cl[k]) lines.push([y + t.cells[k].marginT + a, Math.min(y + rowH[r], y + t.cells[k].marginT + b), r, src, k])
+    }
     else lines.push([y, y + rowH[r], r, undefined])
     y += rowH[r]
   }
   return { total: y, lines }
 }
 
-/** 칸 문단·중첩 표 행 쪽(linePageMarks)을 프리패스 결과에 싣는다: 칸 key → 문단마다 글·쪽, 중첩 표 key → 행마다 쪽 (base = 표 시작 쪽) */
-export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, rowPages: Map<K, number[]>, cellPages: Map<K, Array<{ text: string; page: number }>>): void {
+/** 칸 직접 문단 줄의 vertpos 가 되돌아가나(한컴이 칸을 쪽에서 갈라 저장했다) */
+function rollsBack(c: FlowCellInput): boolean {
+  let prev = Number.NEGATIVE_INFINITY
+  for (const p of c.paras) for (const s of p.segs) { if (s.v < prev) return true; prev = s.v }
+  return false
+}
+
+/**
+ * 칸 문단·중첩 표 행 쪽(linePageMarks)을 프리패스 결과에 싣는다: 칸 key → 문단마다 글·쪽, 중첩 표 key → 행마다 쪽 (base = 표 시작 쪽).
+ * 캐시가 가른 중첩 표 행의 칸은 문단 쪽에 split 을 단다(쪽별 사영이 칸 글을 그 문단에서 가른다)
+ */
+export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, rowPages: Map<K, number[]>, cellPages: Map<K, CellParaPage[]>): void {
   const marks = linePageMarks(t, flow)
   for (const [c, pages] of marks.paras) {
-    if (c.key !== undefined) cellPages.set(c.key as K, c.paras.map((p, i) => ({ text: p.text, page: base + pages[i] })))
+    const split = marks.cut.has(c) && pages.some(p => p !== pages[0])
+    if (c.key !== undefined) cellPages.set(c.key as K, c.paras.map((p, i) => ({ text: p.text, page: base + pages[i], ...(split ? { split: true as const } : {}) })))
     c.paras.forEach((p, i) => { for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i])) })
   }
   for (const [tb, rows] of marks.rows) if (tb.key !== undefined) rowPages.set(tb.key as K, rows.map(d => base + d))
@@ -170,11 +196,11 @@ export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, r
 /**
  * 흘린 표의 칸 직접 문단마다 쪽 차이(첫 줄이 놓인 쪽, 줄 없는 문단은 앞 문단 쪽)와 칸 안 중첩 표의 행마다 쪽 차이 (#373). 중첩 표의 칸 하나뿐인
  * 행(틀 표)은 그 칸 문단도. 캐시가 담지 않은 중첩 표로 키운 칸(틀 표 풀기가 칸 글·중첩 표를 꺼낸다)에서 꺼낸 문단·표 행이 놓인 쪽이다.
- * 한 쪽에 다 든 칸은 내지 않는다
+ * 한 쪽에 다 든 칸은 내지 않는다. cut: 캐시가 가른 중첩 표 여러 칸 행의 칸(행 조각을 쪽마다 싣는다, tableBoxes)
  */
-export function linePageMarks(t: FlowTable, flow: TableFlow): { paras: Map<FlowCellInput, number[]>; rows: Map<FlowTable, number[]> } {
-  const paras = new Map<FlowCellInput, number[]>(), rows = new Map<FlowTable, number[]>()
-  if (!flow.lines || !flow.linePages) return { paras, rows }
+export function linePageMarks(t: FlowTable, flow: TableFlow): { paras: Map<FlowCellInput, number[]>; rows: Map<FlowTable, number[]>; cut: Set<FlowCellInput> } {
+  const paras = new Map<FlowCellInput, number[]>(), rows = new Map<FlowTable, number[]>(), cut = new Set<FlowCellInput>()
+  if (!flow.lines || !flow.linePages) return { paras, rows, cut }
   const mark = (c: FlowCellInput, para: number, page: number): void => {
     const list = paras.get(c) ?? new Array<number>(c.paras.length).fill(-1)
     paras.set(c, list)
@@ -186,8 +212,9 @@ export function linePageMarks(t: FlowTable, flow: TableFlow): { paras: Map<FlowC
     const list = rows.get(n.table) ?? new Array<number>(n.table.rows).fill(-1)
     rows.set(n.table, list)
     if (list[n.row] < 0 || page < list[n.row]) list[n.row] = page
-    const cell = n.src && n.table.cells.find(c => c.row === n.row)
+    const cell = n.src && (n.cell !== undefined ? n.table.cells[n.cell] : n.table.cells.find(c => c.row === n.row))
     if (cell) mark(cell, n.src!.para, page)
+    if (cell && n.cell !== undefined) cut.add(cell)
     rowMark(n.src, page)
   }
   flow.lines.forEach((ls, k) => {
@@ -203,7 +230,7 @@ export function linePageMarks(t: FlowTable, flow: TableFlow): { paras: Map<FlowC
     const known = list.find(p => p >= 0) ?? 0
     for (let r = 0; r < list.length; r++) if (list[r] < 0) list[r] = r ? list[r - 1] : known
   }
-  return { paras, rows }
+  return { paras, rows, cut }
 }
 
 /**

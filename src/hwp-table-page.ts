@@ -16,7 +16,7 @@ import { splitPageTables } from "./pdf/table-pages.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, linePageMarks } from "./hwp-table-lines.js"
-export type { FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
+export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
 export function exceedsPaper(height: number, width: number, length: number): boolean {
@@ -162,8 +162,14 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           const ls = lines[k].filter(l => l[0] >= off)
           if (!ls.length) continue
           const end = Math.max(...ls.map(l => l[1]))
-          const at = ls.findIndex(l => c.marginT + l[1] - off > avail - c.marginB)
+          let at = ls.findIndex(l => c.marginT + l[1] - off > avail - c.marginB)
           if (at < 0) continue
+          // 캐시가 가른 칸 안 표 여러 칸 행의 되돌아간 줄(brk)이 넘치는 자리보다 앞이면 거기서 가른다(한컴 2020 PDF: 양잠 별표 칸 안 표의
+          // "나) 홍잠" 넷째 줄부터 다음 쪽, 행 높이로 흘리면 세 문단 아래에서 갈랐다)
+          // 그렇게 갈라도 남은 칸 글이 이어지는 쪽 수가 같을 때만(흐름이 앞 쪽에서 한컴보다 늦게 시작한 표는 쪽을 하나 더 만든다)
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && l[2].nest?.cell !== undefined)
+          const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
+          if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
           // 가를 줄이 지금 자리와 같은 데서 시작하면 이 쪽에 놓은 것이 없다(깨진 캐시의 같은 vertpos 줄: 쪽만 늘며 멈추지 않았다)
           if (at > 0 && ls[at][0] > off) placed = true
@@ -225,8 +231,9 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
 /**
  * 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬). 한컴은 표에 밀린 앵커 줄을 저장 표 높이(sz, 쪽을 넘으면 첫 쪽 몫) 아래에 둔다:
  * 줄이 그 자리면 표 위 = 줄 − sz − 바깥 아래 여백. 아니면 문단 위(글 있는 문단은 앞 문단 끝, 글 없는 문단은 줄 자리) + 세로 오프셋
- * (렌더러 쪽 프리패스와 같은 규칙). floor = 같은 쪽 앞 문단 글 미는 표의 바닥: 그 위로 올라가는 자리는 앵커 줄이 표 아래라는 근거가 아니다
- * (한컴 PDF: 27행 표 바로 뒤 쪽 바닥 앵커 줄 72749 의 23096 표는 다음 쪽 맨 위)
+ * (렌더러 쪽 프리패스와 같은 규칙). floor = 같은 쪽 앞 문단 글 미는 표의 바닥이나 앞 글 줄 바닥: 그 위로 올라가는 자리는 앵커 줄이 표 아래라는
+ * 근거가 아니다(한컴 PDF: 27행 표 바로 뒤 쪽 바닥 앵커 줄 72749 의 23096 표는 다음 쪽 맨 위. rhwp issue1891 한컴 2020 PDF: 쪽 바닥 앵커 줄
+ * 71505 의 15316 표를 앵커 줄 위에 두면 앞 제목 줄들과 겹친다, 표는 다음 쪽 맨 위. 글 없는 표 앵커 문단만 앞에 있으면 막지 않는다: hwpspec)
  */
 export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0): number {
   if (segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
