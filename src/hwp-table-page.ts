@@ -11,10 +11,12 @@
  */
 
 import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
-import { solveRowHeights } from "./render/layout.js"
 import { CELL_END_PAGES, CELL_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
-import { simulateWrap } from "./hwpx/text-metrics.js"
+import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
+
+export { applyLineMarks, linePageMarks } from "./hwp-table-lines.js"
+export type { FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
 export function exceedsPaper(height: number, width: number, length: number): boolean {
@@ -29,7 +31,7 @@ export function tablePageWarning(page: number): ParseWarning {
   }
 }
 
-/** 조판 캐시가 본문 표 높이를 담지 않은 문서(표 바로 뒤 문단이 표 바닥보다 위에 저장됨): 그 쪽부터 쪽 번호를 믿을 수 없다 (#373) */
+/** 조판 캐시가 본문 표 높이를 담지 않아 다시 흘린 구간에서 행 높이를 잴 수 없는 표를 만난 쪽: 그 쪽부터 쪽 번호를 믿을 수 없다 (#373) */
 export function tableCacheWarning(page: number): ParseWarning {
   return {
     code: "PAGE_BOUNDARY_APPROXIMATE",
@@ -38,13 +40,20 @@ export function tableCacheWarning(page: number): ParseWarning {
   }
 }
 
+/** 글 미는 표의 첫 쪽·위·바닥(한 쪽에 든 표만)과 앵커 문단(순번)·앵커 문단 마지막 줄 바닥(vertpos + 줄 높이)·끝(+ 줄 간격) (cacheMissesTable) */
+export interface TableSpot { page: number; top: number; bottom?: number; hostBottom: number; hostEnd: number; host: number }
+
 /**
- * 한 쪽에 든 글 미는 표(위아래 배치)의 위쪽 절반에 다음 문단 첫 줄이 저장됐나 (#373). 글은 그 표와 같은 높이에 놓일 수 없으니 그 쪽
- * 조판 캐시가 표 높이를 담지 않은 것이다(앵커 줄 바로 아래에 다음 문단). 표가 앵커 아래로 내려가 생긴 표 위 틈의 줄은 정상이고, 아래쪽
- * 절반은 보지 않는다: 행 높이로 잰 표 바닥은 한컴이 줄인 행 높이보다 클 수 있다(저장 높이보다 짧게 그린 표 바로 뒤 문단)
+ * 조판 캐시가 글 미는 표(위아래 배치)의 높이를 담지 않았나 (#373). 다음 문단 첫 줄(캐시가 쪽을 넘기지 않은 줄) v 로 본다.
+ * - 한 쪽에 든 표: 표 위쪽 절반에 저장됐다. 글은 그 표와 같은 높이에 놓일 수 없다(앵커 줄 바로 아래에 다음 문단). 표가 앵커 아래로 내려가
+ *   생긴 표 위 틈의 줄은 정상이고, 아래쪽 절반은 보지 않는다: 행 높이로 잰 표 바닥은 한컴이 줄인 행 높이보다 클 수 있다
+ * - 행 사이에서 쪽을 넘는 표: 같은 쪽 표 위 아래, 앵커 줄 끝 바로 아래(1000 안)에 저장됐다. 한컴 캐시는 다음 문단을 표가 끝나는 쪽에 둔다
  */
-export function cacheMissesTable(fit: { page: number; top: number; bottom: number } | undefined, page: number, v: number): boolean {
-  return !!fit && fit.page === page && v >= fit.top + 100 && v < (fit.top + fit.bottom) / 2
+export function cacheMissesTable(spot: TableSpot | undefined, page: number, v: number): boolean {
+  if (!spot || v < spot.top + 100) return false
+  // 앵커 줄 바로 아래: 줄 바닥부터 줄 간격 끝까지 (표 높이를 0 으로 접은 캐시. 한컴 저장본은 표 높이만큼 내려 적는다)
+  if (v < spot.hostBottom - 1 || v > spot.hostEnd + 1) return false
+  return spot.bottom !== undefined ? spot.page === page && v < (spot.top + spot.bottom) / 2 : true
 }
 
 /**
@@ -82,85 +91,6 @@ export function bandBreaks(cells: Array<{ row: number; rowSpan: number; col: num
   return sum
 }
 
-/** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
-export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
-
-/** 칸 직접 문단: 글(합성 캐시를 다시 잴 때)과 줄 */
-export interface FlowPara { text: string; segs: FlowSeg[] }
-
-/** 칸 하나: 칸 주소·병합·저장 높이·글 폭(칸 너비 − 좌우 여백)·위아래 여백·머리 칸 */
-export interface FlowCellInput {
-  row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
-  paras: FlowPara[]
-}
-
-export interface FlowTable {
-  rows: number
-  cells: FlowCellInput[]
-  /** 칸 나눔(CELL). 아니면 나눔(TABLE) */
-  cellSplit: boolean
-  repeatHeader: boolean
-  outTop: number
-  outBottom: number
-  /** 저장 표 높이(sz) */
-  declared: number
-}
-
-export interface TableFlow {
-  /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
-  rowPage: number[]
-  /** 행마다 칸 글이 끝나는 쪽의 차이. 칸 나눔(CELL)으로 줄이 다음 쪽으로 넘어간 행만 rowPage 보다 크다(빈 행 높이만 넘어간 행은 같다) */
-  rowEnd: number[]
-  /** 표가 끝나는 쪽 − 시작 쪽 */
-  pages: number
-  /** 첫 쪽의 표 위(본문 로컬) */
-  top: number
-  /** 끝 쪽의 표 바닥(본문 로컬) */
-  end: number
-  /** 칸 줄을 글자 폭으로 다시 잰 합성 캐시. 표 뒤 문단의 저장 좌표도 믿지 않는다 */
-  synthetic: boolean
-}
-
-/** 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다 */
-function cellLines(c: FlowCellInput, synthetic: boolean): Array<[number, number]> {
-  const out: Array<[number, number]> = []
-  if (synthetic) {
-    let y = 0
-    for (const p of c.paras) {
-      const s = p.segs[0]
-      if (!s) continue
-      const n = p.text ? Math.max(1, simulateWrap(p.text, c.textWidth, c.textWidth, s.th || 1000, 100, "charAll").lines) : 1
-      for (let k = 0; k < n; k++) { out.push([y, y + s.vs]); y += s.vs + s.sp }
-    }
-    return out
-  }
-  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0
-  for (const p of c.paras) for (const s of p.segs) {
-    if (s.v < prevV) shift = prevEnd - s.v
-    const top = s.v + shift
-    out.push([top, top + s.vs])
-    prevV = s.v
-    prevEnd = top + s.vs + s.sp
-  }
-  return out
-}
-
-/**
- * 합성 캐시: 줄이 있는 칸 절반 이상에서 줄 폭이 칸 글 폭의 1.5배를 넘는다(한컴은 칸 폭 안에서 줄을 짠다). #369 합성 문서는 모든 칸이
- * 칸 8390 에 줄 42520(본문 폭)이다. 한컴 저장본도 칸 몇 개는 넓은 줄을 적는다: 낡은 칸 너비(licbyl 별표: 칸 41954 에 줄 44504), 좁은 칸의
- * 최소 줄 폭 1440(폭 755 칸), 몇 칸만 다른 폭으로 짠 저장본(rhwp 규제영향분석서: 칸 7929 에 줄 21940, 인쇄본은 저장 줄대로).
- * 그런 표의 줄은 그대로 믿는다
- */
-function syntheticCache(t: FlowTable): boolean {
-  let withSegs = 0, wide = 0
-  for (const c of t.cells) {
-    if (!c.paras.some(p => p.segs.length)) continue
-    withSegs++
-    if (c.textWidth > 0 && c.paras.some(p => p.segs.some(s => s.hs > Math.max(c.textWidth, 1440) * 1.5))) wide++
-  }
-  return withSegs > 0 && wide * 2 >= withSegs
-}
-
 /**
  * 표를 본문에 흘린다. top = 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬), body = 본문 높이, slack = 본문 아래 여백(꼬리말 포함).
  * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다)
@@ -169,23 +99,14 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const n = t.rows
   if (n <= 0 || body <= 0 || t.cells.length === 0) return null
   const synthetic = syntheticCache(t)
-  const lines = t.cells.map(c => cellLines(c, synthetic))
-  // 칸 내용 높이. 줄 없는 글 칸은 내용 높이를 모른다(0, 저장 높이만 근거)
-  const extent = (k: number): number => {
-    const ls = lines[k], c = t.cells[k]
-    if (!ls.length && c.paras.some(p => p.text.trim())) return 0
-    return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
-  }
-  // 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368)
-  const saved = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
-  const rowH = solveRowHeights(t.cells.map((c, k) => ({
-    rowAddr: c.row, rowSpan: c.rowSpan,
-    height: c.rowSpan > 1 ? Math.max(saved(c), extent(k)) : saved(c),
-    contentH: extent(k),
-  })), n)
+  const cls = t.cells.map(c => cellLines(c, synthetic))
+  const lines = cls.map(l => l.lines)
+  const rowH = rowHeights(t, lines)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
-  // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다)
-  if (rowH.some(h => !(h > 0) || h > body)) return null
+  // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다).
+  // 캐시가 담지 않은 중첩 표로 키운 칸 나눔 표의 행은 중첩 표 행에서 가른다
+  const grown = t.cellSplit && cls.some(l => l.grown)
+  if (rowH.some(h => !(h > 0) || (h > body && !grown))) return null
   const rowY = [0]
   for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
   const total = rowY[n]
@@ -194,9 +115,17 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
 
   const plain = (): TableFlow => ({ rowPage: new Array<number>(n).fill(0), rowEnd: new Array<number>(n).fill(0), pages: 0, top, end: top + total, synthetic })
   if (top + total <= body) return plain()
-  // 아래 여백 안에서 끝나는 표는 가르지 않는다. 저장 표 높이가 안쪽 행 경계(한컴이 가른 첫 쪽 몫)면 넘침 여유가 없다
+  // 아래 여백 안에서 끝나는 표는 가르지 않는다. 저장 표 높이가 안쪽 행 경계(한컴이 가른 첫 쪽 몫)면 넘침 여유가 없다.
+  // 칸 내용이 저장 행 높이를 넘어 키운 행(본문 바닥에 걸리는 행부터)이 있으면 가른다: 저장 표 높이가 본문에 드는 표(한컴 2020 인쇄본: 저장 500 행이
+  // 내용 1623 으로 자라 2쪽), 저장 높이로도 넘치는 표는 걸린 행이 여러 줄 글이라 줄 사이에서 가를 수 있을 때(한컴 2024: 15행 표 마지막 행 칸 글이
+  // 2쪽으로). 글자처럼 놓은 그림 한 줄로 자란 행·저장 높이째 행은 아래 여백까지 둔다(한컴 2022: 그림 행 표 2쪽에 걸치지 않음)
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
-  if (top + total <= body + slack && !rowY.some((_, k) => declaredCut(k))) return plain()
+  const crossRow = Math.max(0, rowY.findIndex(v => top + v > body) - 1)
+  const rowGrew = (c: FlowCellInput): boolean => c.rowSpan === 1 && c.row >= crossRow && c.row < n && rowH[c.row] > Math.max(...byRowSaved(t, c.row)) + 100
+  const splitGrown = top + t.declared <= body
+    ? t.cells.some(rowGrew)
+    : t.cells.some((c, k) => c.row === crossRow && rowGrew(c) && lines[k].length > 1)
+  if (top + total <= body + slack && !splitGrown && !rowY.some((_, k) => declaredCut(k))) return plain()
 
   const hdr = t.repeatHeader ? headerRowCount(n, t.cells) : 0
   const contTop = t.outTop + rowY[hdr]
@@ -213,6 +142,8 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   }
 
   const rowPage: number[] = [], rowEnd: number[] = []
+  /** 칸 나눔으로 가른 칸마다 [그 줄 위부터, 쪽] (linePages) */
+  const cutAt = new Map<number, Array<[number, number]>>()
   let page = 0, y = top, first = top < 2000
   const next = (): void => { page++; y = contTop; first = true }
   for (let r = 0; r < n; r++) {
@@ -257,7 +188,12 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         if ((blocked || !placed) && !first) { next(); continue }
         if (!placed) break
         if (startPage < 0) startPage = page
-        for (const [k, v] of cuts) from.set(k, v)
+        for (const [k, v] of cuts) {
+          from.set(k, v)
+          let list = cutAt.get(k)
+          if (!list) cutAt.set(k, list = [])
+          list.push([v, page + 1])
+        }
         next()
         h = rem
       }
@@ -275,17 +211,33 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     y += h
     first = false
   }
-  return { rowPage, rowEnd, pages: page, top, end: y + outB, synthetic }
+  // 줄마다 쪽: 행이 놓인 쪽, 칸 나눔으로 가른 줄은 가른 자리부터 다음 쪽
+  const linePages = lines.map((ls, k) => ls.map(l => {
+    let p = rowPage[t.cells[k].row] ?? 0
+    for (const [v, pg] of cutAt.get(k) ?? []) if (l[0] >= v) p = pg
+    return p
+  }))
+  // 캐시가 담지 않은 중첩 표로 키운 표도 표 뒤 문단의 저장 좌표를 믿지 않는다(캐시는 더 짧은 표를 보고 짰다)
+  return { rowPage, rowEnd, pages: page, top, end: y + outB, synthetic: synthetic || grown, lines, linePages }
 }
 
 /**
  * 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬). 한컴은 표에 밀린 앵커 줄을 저장 표 높이(sz, 쪽을 넘으면 첫 쪽 몫) 아래에 둔다:
  * 줄이 그 자리면 표 위 = 줄 − sz − 바깥 아래 여백. 아니면 문단 위(글 있는 문단은 앞 문단 끝, 글 없는 문단은 줄 자리) + 세로 오프셋
- * (렌더러 쪽 프리패스와 같은 규칙)
+ * (렌더러 쪽 프리패스와 같은 규칙). floor = 같은 쪽 앞 문단 글 미는 표의 바닥: 그 위로 올라가는 자리는 앵커 줄이 표 아래라는 근거가 아니다
+ * (한컴 PDF: 27행 표 바로 뒤 쪽 바닥 앵커 줄 72749 의 23096 표는 다음 쪽 맨 위)
  */
-export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }): number {
-  if (segV - (t.outTop + t.declared + t.outBottom) >= -100) return segV - t.declared - t.outBottom
-  return (hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset
+export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0): number {
+  if (segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
+  return Math.max((hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
+}
+
+/**
+ * flowTop 의 floor: 같은 쪽 앞 문단의 글 미는 표가 본문 바닥까지 찼으면(바닥이 본문 바닥 1000 안) 그 바닥, 아니면 0.
+ * 쪽 중간에서 끝난 앞 표는 보지 않는다: 한컴 저장본은 앵커 줄을 표 아래에 두는 자리가 행 높이로 잰 앞 표와 겹치기도 한다(한컴 문서 형식 설명서)
+ */
+export function fullFloor(f: { page: number; y: number } | undefined, page: number, body: number): number {
+  return f && f.page === page && f.y >= body - 1000 && f.y <= body + 100 ? f.y : 0
 }
 
 /**
@@ -305,7 +257,7 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  * - 아니면 flowTop 자리부터
  */
 export function placeTable(t: FlowTable & { vertOffset: number }, o: {
-  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number
+  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number
 }): { flow: TableFlow; shift: number } | null {
   if (o.chainTop !== undefined) {
     const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
@@ -315,7 +267,7 @@ export function placeTable(t: FlowTable & { vertOffset: number }, o: {
     const back = flowTableRows(t, o.prevEnd + t.outTop, o.body, o.slack)
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 1 }
   }
-  const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t), o.body, o.slack)
+  const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
   return flow && { flow, shift: 0 }
 }
 

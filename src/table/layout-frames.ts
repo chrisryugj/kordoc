@@ -33,6 +33,8 @@ export const PAGE_GUESSES = new WeakSet<IRCell>()
 /** 칸 글이 끝나는 쪽이 놓인 쪽(CELL_PAGES)보다 뒤인 칸 → 그 쪽 (#373). HWP·HWPX 칸 나눔(CELL)으로 칸 줄이 다음 쪽까지 이어진 행.
  *  쪽별 마크다운은 행을 첫 쪽에 두고, 행별 쪽 범위(rowPages)의 끝 쪽만 이 값이다 */
 export const CELL_END_PAGES = new WeakMap<IRCell, number>()
+/** 칸 안에서 쪽을 넘는 칸 → 직접 문단마다 글·놓인 쪽 (HWP·HWPX 칸 줄 되돌림, #373). 칸 글을 문단으로 풀 때 문단마다 그 쪽에 둔다 */
+export const CELL_PARA_PAGES = new WeakMap<IRCell, Array<{ text: string; page: number }>>()
 /** 쪽 조각 표 앞에 다시 붙인 머리 행 수 (HWP·HWPX 머리 행 반복, #373). 그 행은 조각 표가 놓인 쪽에 인쇄된 되풀이 머리다 */
 export const HEADER_COPIES = new WeakMap<IRTable, number>()
 /** 쪽 넘김 잇기가 표에서 뺀 뒤 쪽의 반복 머리 행 — 쪽 번호 → 뺀 행 (PDF, #370). 쪽별 마크다운이 그 쪽 표 앞에 돌려놓는다.
@@ -291,6 +293,23 @@ function tocLines(cells: IRCell[]): string[] | null {
   return lines
 }
 
+const squash = (s: string): string => s.replace(/<[^>]+>|\\|\s/g, "")
+
+/**
+ * 칸 문단이 여러 쪽에 놓인 칸(CELL_PARA_PAGES): 꺼낸 글을 원문 문단과 차례로 맞춰 그 문단이 놓인 쪽을 낸다. 못 맞춘 글은 앞 문단 쪽과
+ * own(블록이 이미 가진 쪽, 안쪽 틀 표 풀기가 단 쪽) 중 뒤 쪽
+ */
+function paraPager(cell: IRCell, pageNumber: number | undefined): (text: string, own?: number) => number | undefined {
+  const pages = CELL_PARA_PAGES.get(cell)
+  let at = 0, page = pageNumber
+  return (text, own) => {
+    const key = squash(text).slice(0, 12)
+    const k = pages && key ? pages.findIndex((p, i) => i >= at && squash(p.text).startsWith(key)) : -1
+    if (k >= 0) { page = Math.max(page ?? 0, pages![k].page); at = k + 1; return page }
+    return own !== undefined && page !== undefined ? Math.max(own, page) : own ?? page
+  }
+}
+
 /** 글 띠 행 → 문단. 칸이 하나면 칸 안 줄마다, 여럿이면 칸 글을 공백으로 이은 한 문단(목차 행은 줄마다 "제목 쪽"). 칸 블록은 재귀로 푼다 */
 function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, keepEmptyCols: boolean): void {
   const parts: string[] = []
@@ -301,7 +320,8 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
     if (toc) {
       for (const line of toc) out.push({ type: "paragraph", text: line, pageNumber })
     } else if (parts.length === 1) {
-      for (const text of cellParagraphs(cells[0], parts[0])) out.push({ type: "paragraph", text, pageNumber })
+      const at = paraPager(cells[0], pageNumber)
+      for (const text of cellParagraphs(cells[0], parts[0])) out.push({ type: "paragraph", text, pageNumber: at(text) })
     } else {
       // 칸 글은 공백 하나로 잇고 이은 칸 글을 곁에 둔다: 마크다운 균등배분 접기가 칸 사이 공백은 지우지 않게 (JOINED_CELL_TEXTS)
       const texts = parts.map(p => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean)
@@ -315,7 +335,15 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
   for (const a of row) {
     if (a.cell.blocks?.length) {
       flush()
-      for (const b of unframeLayoutTables(a.cell.blocks, keepEmptyCols)) out.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
+      const at = CELL_PARA_PAGES.has(a.cell) ? paraPager(a.cell, pageNumber) : undefined
+      for (const b of unframeLayoutTables(a.cell.blocks, keepEmptyCols)) {
+        // 칸 문단이 여러 쪽에 놓인 칸: 문단은 원문 문단 쪽, 표는 첫 행 칸이 놓인 쪽(CELL_PAGES)
+        if (at && b.type === "paragraph" && b.text) out.push({ ...b, pageNumber: at(b.text, b.pageNumber) })
+        else if (at && b.type === "table" && b.table) {
+          const first = (b.table.cells[0] ?? []).map(c => c && CELL_PAGES.get(c)).filter((p): p is number => p !== undefined)
+          out.push({ ...b, pageNumber: first.length ? Math.min(...first) : at("", b.pageNumber) })
+        } else out.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
+      }
       continue
     }
     if (a.cell.text.trim()) { parts.push(a.cell.text.trim()); cells.push(a.cell) }

@@ -547,20 +547,21 @@ describe("HWP·HWPX 표 행별 쪽 범위 (rowPages, #373)", () => {
     }
   })
 
-  it("조판 캐시가 본문 표 높이를 담지 않으면(표 뒤 문단이 표 바닥보다 위에 저장) 그 쪽부터 PAGE_BOUNDARY_APPROXIMATE, 행은 inferred", async () => {
-    const c = (text: string): Cell => ({ text, height: 4400, width: 40000, margin: [141, 141], lines: true })
-    const tall = table(Array.from({ length: 10 }, (_, k) => [c(`행${k}`)]), { pageBreak: "CELL", repeatHeader: false, height: 44000, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
-    const doc = (after: number) => p("머리", 0, { lead }) + p("", 1600, { lead: tall }) + p("뒤 문단", after)
-    for (const [after, warned] of [[3200, true], [46000, false]] as const) {
-      for (const [fmt, buf] of await formats(doc(after))) {
+  it("조판 캐시가 본문 표 높이를 담지 않으면(표 뒤 문단이 표 바로 아래 저장) 그 문단부터 표 행 높이로 다시 흘린다: 경고 없음, 행은 layout", async () => {
+    const c = (text: string, height: number): Cell => ({ text, height, width: 40000, margin: [141, 141], lines: true })
+    const tall = (h: number) => table(Array.from({ length: 10 }, (_, k) => [c(`행${k}`, h)]), { pageBreak: "CELL", repeatHeader: false, height: h * 10, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+    const doc = (h: number, after: number) => p("머리", 0, { lead }) + p("", 1600, { lead: tall(h) }) + p("뒤 문단", after)
+    // [행 높이, 뒤 문단 저장 자리, 뒤 문단 쪽, 쪽 수]: 본문 65764 에 든 표(44000)는 1쪽, 넘는 표(66000)는 행을 2쪽으로 넘기고 뒤 문단도 2쪽
+    for (const [h, after, page, pages] of [[4400, 3200, 1, 1], [4400, 46000, 1, 1], [6600, 3200, 2, 2]] as const) {
+      for (const [fmt, buf] of await formats(doc(h, after))) {
         const r = await parse(buf, { rowPages: true })
         assert.ok(r.success, fmt)
         if (!r.success) continue
-        const w = r.warnings?.filter(x => x.code === "PAGE_BOUNDARY_APPROXIMATE") ?? []
-        assert.deepEqual(w.map(x => [x.page, /조판 정보에 반영되지/.test(x.message)]), warned ? [[1, true]] : [], `${fmt} ${after}`)
-        assert.equal(r.blocks.find(b => b.table)!.table!.rowPages![0].source, warned ? "inferred" : "layout", `${fmt} ${after}`)
-        // 쪽 번호·마크다운은 그대로(경고만 단다)
-        assert.equal(pageOf(r.blocks, "뒤 문단"), 1, `${fmt} ${after}`)
+        assert.deepEqual(r.warnings?.filter(x => x.code === "PAGE_BOUNDARY_APPROXIMATE") ?? [], [], `${fmt} ${h} ${after}`)
+        assert.equal(r.blocks.find(b => b.table)!.table!.rowPages![0].source, "layout", `${fmt} ${h} ${after}`)
+        assert.equal(pageOf(r.blocks, "뒤 문단"), page, `${fmt} ${h} ${after}`)
+        assert.equal(r.metadata?.pageCount, pages, `${fmt} ${h} ${after}`)
+        assert.equal(r.pages?.length, pages, `${fmt} ${h} ${after}`)
       }
     }
   })

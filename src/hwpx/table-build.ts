@@ -6,7 +6,7 @@
 import { buildTable, captionedText, convertTableToText, type TableCellBudget } from "../table/builder.js"
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import type { CellCtxEx, TableState, WalkCtx } from "./parser-shared.js"
-import { CELL_EDGES } from "../table/layout-frames.js"
+import { CELL_EDGES, CELL_PARA_PAGES } from "../table/layout-frames.js"
 import { applyZoneEdges } from "../table/cell-zones.js"
 import { markRepeatHeader, markRowPages } from "../hwp-table-page.js"
 
@@ -76,6 +76,10 @@ function buildTableWithCellMeta(state: TableState, keepAnchoredEmptyCols?: boole
     if (!src.edges || src.rowAddr === undefined || src.colAddr === undefined) continue
     const cand = table.cells[src.rowAddr]?.[src.colAddr]
     if (cand && anchorSet.has(cand)) CELL_EDGES.set(cand, src.edges)
+  }
+  for (const src of srcCells) {
+    const cand = src.paraPages && src.rowAddr !== undefined && src.colAddr !== undefined ? table.cells[src.rowAddr]?.[src.colAddr] : undefined
+    if (cand && anchorSet.has(cand)) CELL_PARA_PAGES.set(cand, src.paraPages!)
   }
 
   const claimed = new Set<IRCell>()

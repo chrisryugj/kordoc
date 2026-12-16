@@ -78,7 +78,7 @@ export interface Hwp5Ctx {
   page: number
   /** 프리패스 페이지 맵. base: 이전 섹션 누적 페이지, pageAtPara: top-level 문단 순번별 페이지,
    *  rowPages: 행 사이에서 쪽을 넘는 표(CTRL_HEADER 레코드 자리) → 행마다 섹션 내 0-based 쪽 (#369), rowEnds: 행마다 칸 글이 끝나는 쪽 (#373) */
-  pageMap?: { base: number; pageAtPara: number[]; rowPages?: Map<number, number[]>; rowEnds?: Map<number, number[]> }
+  pageMap?: { base: number; pageAtPara: number[]; rowPages?: Map<number, number[]>; rowEnds?: Map<number, number[]>; cellPages?: Map<number, Array<{ text: string; page: number }>>; ctrlPages?: Map<number, number> }
   /** 지금까지 만난 top-level 문단 수 (pageAtPara 인덱스) */
   topOrdinal: number
   /** 표 CTRL_HEADER 레코드 인덱스 → sourceId (table-ids.ts 프리패스, 렌더 region 조인 키 #76) */
