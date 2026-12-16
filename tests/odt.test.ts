@@ -395,7 +395,7 @@ describe("ODT", () => {
     const parsed = await parse(file)
     if (!parsed.success) assert.fail(parsed.error)
     assert.equal(parsed.markdown, "그림 앞 그림 뒤")
-    assert.ok(parsed.warnings?.some(warning => warning.code === "PARTIAL_PARSE"))
+    assert.ok(parsed.warnings?.some(warning => warning.code === "SKIPPED_IMAGE"))
   })
 
   it("링크와 글상자 안의 표를 앵커 순서대로 보존하고 대체 표현은 한 번만 읽는다", async () => {

@@ -8,8 +8,9 @@ import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget, noteSuffix, tableBudgetWarning } from "../table/builder.js"
-import type { CellContext, DocumentMetadata, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
-import { KordocError, escapeLinkLabel, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import type { CellContext, DocumentMetadata, ExtractedImage, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
+import { KordocError, escapeLinkLabel, isScriptedSvg, partExtension, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
+import { detectImageMime } from "../hwp5/images.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
 import { DOMParser } from "../xml/dom.js"
@@ -91,7 +92,8 @@ async function readXml(zip: JSZip, path: string, warnings?: ParseWarning[]): Pro
   }
 }
 
-async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
+/** 패키지를 열고 manifest 의 파트별 형식(manifest:media-type)을 함께 돌려준다 */
+async function openPackage(buffer: ArrayBuffer): Promise<{ zip: JSZip; mediaTypes: Map<string, string> }> {
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
   let zip: JSZip
   try {
@@ -105,6 +107,7 @@ async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
     throw new OdtCorruptError("ODT의 mimetype이 올바르지 않습니다")
   }
   const manifest = await readXml(zip, "META-INF/manifest.xml")
+  const mediaTypes = new Map<string, string>()
   if (manifest?.namespaceURI === MANIFEST && manifest.localName === "manifest") {
     for (const entry of elementChildren(manifest)) {
       if (entry.namespaceURI !== MANIFEST || entry.localName !== "file-entry") continue
@@ -112,9 +115,121 @@ async function openPackage(buffer: ArrayBuffer): Promise<JSZip> {
       if ((path === "content.xml" || path === "encrypted-package") && child(entry, MANIFEST, "encryption-data")) {
         throw new KordocError("암호화된 ODT는 지원하지 않습니다")
       }
+      const type = entry.getAttributeNS(MANIFEST, "media-type")
+      if (path && type) mediaTypes.set(path, type.trim().toLowerCase())
     }
   }
-  return zip
+  return { zip, mediaTypes }
+}
+
+// ─── 그림 ────────────────────────────────────────
+
+/** 그림 확장자 → MIME (DOCX 그림 표와 같은 형식에 WebP) */
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
+  tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml", webp: "image/webp",
+}
+/** manifest:media-type → MIME. 확장자 없는 그림 파트를 형식으로 가린다 */
+const IMAGE_MIME_BY_TYPE: Record<string, string> = {
+  "image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif", "image/bmp": "image/bmp",
+  "image/wmf": "image/wmf", "image/x-wmf": "image/wmf", "image/emf": "image/emf", "image/x-emf": "image/emf",
+  "image/tiff": "image/tiff", "image/svg+xml": "image/svg+xml", "image/webp": "image/webp",
+}
+const EXT_BY_MIME: Record<string, string> = {
+  "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/bmp": "bmp", "image/wmf": "wmf", "image/emf": "emf",
+  "image/tiff": "tif", "image/svg+xml": "svg", "image/webp": "webp",
+}
+
+/**
+ * draw:image 의 xlink:href 가 가리키는 패키지 안 파트 경로. ODF 1.3 Part 3 §3.5: 패키지 안 파트는 패키지 뿌리에서 본 상대 IRI 다.
+ * 바깥 주소(스킴이 있는 IRI)·절대 경로·패키지 밖(뿌리 위 "..")은 undefined: 내려받거나 디스크에서 읽지 않는다
+ */
+function packagePath(href: string): string | undefined {
+  let path: string
+  try { path = decodeURIComponent(href.trim()) } catch { return undefined }
+  if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("/") || path.startsWith("\\")) return undefined
+  const out: string[] = []
+  for (const seg of path.split("/")) {
+    if (seg === "..") {
+      if (!out.length) return undefined
+      out.pop()
+    } else if (seg && seg !== ".") out.push(seg)
+  }
+  return out.length ? out.join("/") : undefined
+}
+
+/** 미리 푼 그림 파트. error 가 있으면 쓸 수 없는 파트(없음·그림 아님·풀기 실패)이고 그 까닭이다 */
+interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }
+
+/**
+ * 본문의 draw:image 가 가리키는 패키지 안 그림을 경로마다 한 번씩 푼다. 읽는 쪽(OdtReader)이 동기라 미리 풀어 두고,
+ * 번호는 읽는 쪽이 실제로 고른 차례대로 매긴다(OdtImages). readBytes 가 false(images: false)면 바이트는 풀지 않고
+ * 확장자·manifest 형식으로만 그림인지 가린다
+ */
+async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<string, string>, readBytes: boolean): Promise<Map<string, OdtPicture>> {
+  const pictures = new Map<string, OdtPicture>()
+  const refs = text.getElementsByTagNameNS(DRAW, "image")
+  for (let i = 0; i < refs.length; i++) {
+    const path = packagePath(refs[i].getAttributeNS(XLINK, "href") ?? "")
+    if (!path || pictures.has(path)) continue
+    const file = zip.file(path)
+    if (!file) {
+      pictures.set(path, { mimeType: "", ext: "", error: "패키지에 파트가 없음" })
+      continue
+    }
+    const pathExt = partExtension(path)
+    let mimeType: string | undefined = IMAGE_MIME_BY_EXT[pathExt] ?? IMAGE_MIME_BY_TYPE[mediaTypes.get(path) ?? ""]
+    let data: Uint8Array | undefined
+    if (readBytes) {
+      try {
+        data = await readZipEntry(file, "uint8array")
+      } catch (err) {
+        pictures.set(path, { mimeType: "", ext: "", error: `풀기 실패: ${err instanceof Error ? err.message : String(err)}` })
+        continue
+      }
+      mimeType ??= detectImageMime(data) ?? undefined
+    }
+    // 그림이 아닌 파트: LibreOffice 가 개체(차트 등) 미리보기로 넣는 ObjectReplacements 의 메타파일 등
+    if (!mimeType) {
+      pictures.set(path, { mimeType: "", ext: "", error: "그림 형식을 알 수 없음" })
+      continue
+    }
+    const ext = IMAGE_MIME_BY_EXT[pathExt] === mimeType ? pathExt : EXT_BY_MIME[mimeType] ?? "bin"
+    // 스크립트·이벤트 속성이 든 SVG 는 그림으로 내지 않는다(DOCX·HWPX 와 같다): 이름도 .bin
+    if (data && mimeType === "image/svg+xml" && isScriptedSvg(data)) pictures.set(path, { mimeType: "application/octet-stream", ext: "bin", data })
+    else pictures.set(path, { mimeType, ext, data })
+  }
+  return pictures
+}
+
+/** 읽는 쪽이 고른 그림에 파일 이름(image_001.png)을 매기고 결과 images 를 모은다. 쓸 수 없는 그림은 번호를 차지하지 않는다 */
+class OdtImages {
+  readonly images: ExtractedImage[] = []
+  private readonly names = new Map<string, string>()
+  private readonly warned = new Set<string>()
+
+  constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[]) {}
+
+  /** href 가 가리키는 그림의 파일 이름. 쓸 수 없으면 경고를 한 번 남기고 undefined (프레임은 다음 대체 표현을 읽는다) */
+  name(href: string): string | undefined {
+    const path = packagePath(href)
+    const picture = path === undefined ? undefined : this.pictures.get(path)
+    if (!path || !picture || picture.error !== undefined) {
+      const key = path ?? href
+      if (!this.warned.has(key)) {
+        this.warned.add(key)
+        const why = path ? picture?.error ?? "패키지에 파트가 없음" : "패키지 밖 그림(링크)은 읽지 않음"
+        this.warnings.push({ code: "SKIPPED_IMAGE", message: `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}` })
+      }
+      return undefined
+    }
+    const known = this.names.get(path)
+    if (known) return known
+    const filename = `image_${String(this.names.size + 1).padStart(3, "0")}.${picture.ext}`
+    this.names.set(path, filename)
+    if (picture.data) this.images.push({ filename, data: picture.data, mimeType: picture.mimeType, source: path })
+    return filename
+  }
 }
 
 function readMetadata(root: Element | undefined, version: string | null): DocumentMetadata | undefined {
@@ -431,6 +546,7 @@ class OdtReader {
     private readonly options?: ParseOptions,
     private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
     private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
+    private readonly pictures?: OdtImages,
   ) {}
 
   private countText(length: number, copies: number): void {
@@ -654,6 +770,11 @@ class OdtReader {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
         if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
+        // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
+        if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
+          const filename = this.pictures?.name(el.getAttributeNS(XLINK, "href") ?? "")
+          if (filename) return [{ type: "image", text: filename }]
+        }
         if (el.namespaceURI === TABLE && el.localName === "table") return this.tableBlock(el, depth + 1, copies)
       }
     } else if (element.localName === "a" || element.localName === "g") {
@@ -841,7 +962,7 @@ class OdtReader {
           this.countText(text.length, copies * layout.repeat * cell.repeat)
           text ||= blocks.map(noteSuffix).filter(Boolean).join("\n")
         }
-        const structures = flattenStructuredListItems(blocks).some(block => block.type === "table" || block.type === "heading" || block.footnoteText) ? blocks : undefined
+        const structures = flattenStructuredListItems(blocks).some(block => block.type === "table" || block.type === "heading" || block.type === "image" || block.footnoteText) ? blocks : undefined
         return { ...cell, text, blocks: structures }
       })
       for (let r = 0; r < layout.repeat; r++) {
@@ -916,6 +1037,8 @@ function mergeCell(owner: OdtCell, text: string, blocks: IRBlock[] | undefined):
 
 function cellText(blocks: IRBlock[], includeTables = false): string {
   return blocks.flatMap(block => {
+    // 그림 파일 이름은 칸·각주·메모 글이 아니다. 칸 안 그림은 칸 블록으로 낸다
+    if (block.type === "image") return []
     if (block.type === "table") {
       return includeTables ? block.table?.cells.map(row => row.map(cell =>
         cell.blocks ? cellText(cell.blocks, true) : cell.text).filter(Boolean).join(" / ")).filter(Boolean) ?? [] : []
@@ -934,19 +1057,19 @@ function cellValue(element: Element): string {
 }
 
 export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
-  const zip = await openPackage(buffer)
+  const { zip, mediaTypes } = await openPackage(buffer)
   const content = await readXml(zip, "content.xml")
   const body = content?.namespaceURI === OFFICE && content.localName === "document-content" ? child(content, OFFICE, "body") : undefined
   const text = body && child(body, OFFICE, "text")
   if (!content || !text) throw new OdtCorruptError("ODT의 content.xml에 본문이 없습니다")
 
   const warnings: ParseWarning[] = []
-  if (options?.images !== false && text.getElementsByTagNameNS(DRAW, "image").length) {
-    warnings.push({ code: "PARTIAL_PARSE", message: "ODT 그림은 추출하지 않습니다." })
-  }
+  // QR(qrCodes)은 images: false 여도 그림을 읽는다: 바이트는 parse() 가 뗀다 (DOCX 와 같다)
+  const readImages = options?.images !== false || !!options?.qrCodes
+  const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings)
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content))
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures)
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
@@ -966,6 +1089,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
     metadata: readMetadata(meta, content.getAttributeNS(OFFICE, "version")),
     outline: outline.length ? outline : undefined,
     warnings: warnings.length ? warnings : undefined,
+    images: pictures.images.length ? pictures.images : undefined,
     ...(memos.length ? { memos } : {}),
   }
 }
