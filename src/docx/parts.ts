@@ -133,8 +133,11 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
     if (!abstractNumId) continue
     const levels = new Map<number, NumberingInfo>()
     const lvlElements = getChildElements(el, "lvl")
+    // w15:restartNumberingAfterBreak(MS-DOCX 2.5.2.1, ST_OnOff): 켜져 있으면 다음 절에서 이 목록 번호를 다시 센다
+    const restartAtSection = /^(?:1|true|on)$/i.test(getAttr(el, "restartNumberingAfterBreak")?.trim() ?? "")
     for (const lvl of lvlElements) {
       const info = parseLevel(lvl, abstractNumId)
+      if (restartAtSection) info.restartAtSection = true
       levels.set(info.level, info)
     }
     const link = getChildElements(el, "numStyleLink")[0], style = getChildElements(el, "styleLink")[0]
@@ -173,6 +176,7 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
             levels.set(ilvl, {
               ...parseLevel(own, ref), level: ilvl, list: prev?.list ?? ref,
               start: prev?.start ?? 0, continueAcrossHigherLevels: prev?.continueAcrossHigherLevels, restartAfter: prev?.restartAfter,
+              restartAtSection: prev?.restartAtSection,
             })
           }
           const base = levels.get(ilvl)

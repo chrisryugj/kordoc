@@ -18,10 +18,10 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
-import { blipEmbedId, effectiveChildElements, findElements, getAttr, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
-import { collectTextboxParagraphs, parseParagraph, parseTable } from "./blocks.js"
+import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
 } from "./images.js"
@@ -342,6 +342,10 @@ export async function parseDocxDocument(
       const target = rels.get(getAttr(el, "id") ?? "")
       warnings.push({ code: "UNSUPPORTED_ELEMENT", message: `DOCX 본문에 끼워 넣은 다른 형식 덩이(altChunk${target ? `: ${target}` : ""})의 글은 읽지 않았습니다. 원본 프로그램에서 열어 내용을 확인하세요.` })
     }
+    // 본문 문단의 w:pPr/w:sectPr 은 그 문단에서 절을 끝낸다(표 칸·글상자 문단은 본문 문단이 아니라 보지 않는다).
+    // 본문 끝 w:body/w:sectPr 은 마지막 절을 끝내지만 뒤에 셀 본문 문단이 없어 할 일이 없다
+    const pPr = localName === "p" ? getChildElements(el, "pPr")[0] : undefined
+    if (pPr && getChildElements(pPr, "sectPr").length > 0) endSection(numbering)
     if (breaks) {
       for (let i = first; i < blocks.length; i++) blocks[i].pageNumber ??= page
       page += breaks.trailing

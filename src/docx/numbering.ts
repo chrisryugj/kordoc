@@ -21,6 +21,8 @@ export interface LevelDef {
   continueAcrossHigherLevels?: boolean
   /** w:lvlRestart 값 N(1 부터): 수준 0~N-1 이 나올 때만 다시 센다. 없으면 바로 위 수준부터(기본값) */
   restartAfter?: number
+  /** abstractNum 의 w15:restartNumberingAfterBreak(MS-DOCX 2.5.2.1): 다음 절에서 이 목록 번호를 다시 센다 */
+  restartAtSection?: boolean
   /** w:isLgl: 이 수준의 라벨은 상위 번호까지 모두 아라비아 숫자("I. 총칙" 아래 "1.1 목적", ECMA-376 17.9.4) */
   legal?: boolean
 }
@@ -118,12 +120,19 @@ function format(n: number, numFmt: string): string {
 export class ListCounter {
   private readonly counts = new Map<string, Array<number | undefined>>()
   private readonly usedOverrides = new Set<string>()
+  private readonly sectionLists = new Set<string>()
+
+  /** 절이 끝났다: w15:restartNumberingAfterBreak 목록은 모든 수준을 다시 센다. 다음 번호는 그 문단 numId 의 시작값(startOverride 포함)부터 */
+  endSection(): void {
+    for (const key of this.sectionLists) this.counts.delete(key)
+  }
 
   /** numId·ilvl 문단 하나를 세고 라벨을 낸다 — 글머리표(bullet)는 null, 번호 없는 수준(none·빈 lvlText)은 "" */
   next(numId: string, ilvl: number, levels: Map<number, LevelDef>): string | null {
     const lv = levels.get(ilvl)
     if (lv?.numFmt === "bullet") return null
     const key = [...levels.values()].find(l => l.list !== undefined)?.list ?? numId
+    if ([...levels.values()].some(l => l.restartAtSection)) this.sectionLists.add(key)
     const c = this.counts.get(key) ?? []
     // ISO/IEC 29500-1 17.9.27: startOverride 는 그 수준이 처음 시작할 때와 lvlRestart 로 다시 셀 때 쓴다(MS-OI29500 에 다른 동작 기록 없음).
     // 그래서 이 numId 가 바로 이 수준을 처음 셀 때만 다시 센다. 다시 셀 때의 시작값은 아래에서 이 numId 의 start(= startOverride)를 쓴다.

@@ -262,6 +262,47 @@ describe("DOCX numbering semantics", () => {
     assert.deepEqual(r.markdown.match(/\b[a-z]\) (?:First|Second) subitem/g), ["a) First subitem", "a) Second subitem"])
   })
 
+  // MS-DOCX 2.5.2.1: abstractNum 의 w15:restartNumberingAfterBreak 가 켜져 있으면 다음 절에서 번호를 다시 센다
+  const W15 = `xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"`
+  const endSection = (p: string) => p.replace("</w:pPr>", "<w:sectPr/></w:pPr>")
+  const sectionNumbering = (flag: string) => `<w:numbering ${W} ${W15}>
+    <w:abstractNum w:abstractNumId="0"${flag ? ` w15:restartNumberingAfterBreak="${flag}"` : ""}>
+      <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+      <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl>
+    </w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    <w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>
+  </w:numbering>`
+  const labels = (md: string) => md.replace(/\\\)/g, ")").match(/\b(?:\d+\.|[a-z]\)) \w+/g)
+
+  for (const { flag, want } of [
+    { flag: "1", want: ["1. One", "a) Sub", "a) SubNext", "1. Two", "2. Three"] },
+    { flag: "true", want: ["1. One", "a) Sub", "a) SubNext", "1. Two", "2. Three"] },
+    { flag: "0", want: ["1. One", "a) Sub", "b) SubNext", "2. Two", "3. Three"] },
+    { flag: "", want: ["1. One", "a) Sub", "b) SubNext", "2. Two", "3. Three"] },
+  ]) {
+    it(`restarts a list at the next section only when w15:restartNumberingAfterBreak is on (${flag || "absent"})`, async () => {
+      // 표 칸 안 문단의 sectPr 은 절을 끝내지 않는다(본문 문단만 절을 끝낸다)
+      const cell = `<w:tbl><w:tr><w:tc>${endSection(para("Cell", ""))}</w:tc></w:tr></w:tbl>`
+      const buf = await docx(para("One", "1") + endSection(para("Sub", "1", 1)) + para("SubNext", "1", 1) + para("Two", "1") + cell + para("Three", "1"), sectionNumbering(flag))
+      const r = await parse(buf)
+      assert.ok(r.success)
+      assert.deepEqual(labels(r.markdown), want)
+    })
+  }
+
+  for (const { flag, want } of [
+    { flag: "1", want: ["1. One", "2. Two", "1. Three", "2. Four"] },
+    { flag: "0", want: ["1. One", "2. Two", "3. Three", "4. Four"] },
+  ]) {
+    it(`restarts the counter shared by two numIds of one abstractNum at a section break (flag ${flag})`, async () => {
+      const buf = await docx(para("One", "1") + endSection(para("Two", "2")) + para("Three", "2") + para("Four", "1"), sectionNumbering(flag))
+      const r = await parse(buf)
+      assert.ok(r.success)
+      assert.deepEqual(labels(r.markdown), want)
+    })
+  }
+
   it("applies startOverride when its continuous sublist first appears", async () => {
     const numbering = `<w:numbering ${W}>
       <w:abstractNum w:abstractNumId="0">
