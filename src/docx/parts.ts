@@ -166,9 +166,15 @@ export function parseNumbering(xml: string, warnings?: ParseWarning[]): Map<stri
           const ilvl = parseInt(getAttr(ov, "ilvl") ?? "0", 10)
           const so = getChildElements(ov, "startOverride")
           // w:lvlOverride 안 w:lvl: 이 목록에서만 수준 모양을 바꾼다 (17.9.8). 번호는 바탕 목록을 잇는다.
-          // 그 안 w:lvlRestart 는 Word 가 읽지 않는다(MS-OI29500 17.9.10): 기본값대로 상위 수준이 나오면 다시 센다
+          // 그 안 w:start·w:lvlRestart 는 Word 가 읽지 않는다(MS-OI29500 17.9.25·17.9.10): 시작값과 다시 세기는 바탕 수준 것을 쓴다
           const own = getChildElements(ov, "lvl")[0]
-          if (own) levels.set(ilvl, { ...parseLevel(own, ref), level: ilvl, list: levels.get(ilvl)?.list ?? ref, continueAcrossHigherLevels: false, restartAfter: undefined })
+          const prev = levels.get(ilvl)
+          if (own) {
+            levels.set(ilvl, {
+              ...parseLevel(own, ref), level: ilvl, list: prev?.list ?? ref,
+              start: prev?.start ?? 0, continueAcrossHigherLevels: prev?.continueAcrossHigherLevels, restartAfter: prev?.restartAfter,
+            })
+          }
           const base = levels.get(ilvl)
           if (so.length > 0 && base) levels.set(ilvl, { ...base, start: parseInt(getAttr(so[0], "val") ?? "0", 10) || 0, restart: true })
         }

@@ -118,6 +118,15 @@ describe("ListCounter", () => {
     assert.equal(c.next("2", 0, inner), "1.")
   })
 
+  it("applies a level's startOverride when that num first counts that level, even after the num used a higher level", () => {
+    // ISO/IEC 29500-1 17.9.27: 그 수준이 처음 시작할 때 쓴다. 바깥 수준을 먼저 셌다고 안쪽 수준 override 가 미리 소모되지 않는다
+    const c = new ListCounter()
+    const shared = levels(["decimal", "%1."], ["lowerLetter", "%2)"])
+    for (const l of shared.values()) l.list = "a"
+    const restart = new Map<number, LevelDef>([...shared].map(([k, l]) => [k, { ...l, restart: true }]))
+    assert.deepEqual([c.next("2", 0, restart), c.next("1", 1, shared), c.next("2", 1, restart), c.next("2", 1, restart)], ["1.", "a)", "a)", "b)"])
+  })
+
   it("shows an unused upper level at its start (w:start 없음 = 0 → \"0.1 소개\")", () => {
     const c = new ListCounter()
     assert.equal(c.next("63", 1, levels(["decimal", "%1", 0], ["decimal", "%1.%2"])), "0.1")
@@ -276,7 +285,9 @@ describe("DOCX numbering semantics", () => {
     ])
   })
 
-  it("applies a continuous level's startOverride when a deeper level of that list appears first", async () => {
+  it("applies a continuous level's startOverride only when that num counts that level, not when a deeper level appears first", async () => {
+    // ISO/IEC 29500-1 17.9.27: startOverride 는 "이 수준이 처음 시작할 때"와 lvlRestart 로 다시 셀 때 쓴다(MS-OI29500 에 다른 동작 기록 없음).
+    // numId 2 의 수준 1 은 "Deep entry" 때 아직 시작하지 않았다: "%2" 는 앞 목록의 b 를 그대로 쓰고, 수준 1 을 처음 셀 때 e) 로 시작한다
     const numbering = `<w:numbering ${W}>
       <w:abstractNum w:abstractNumId="0">
         <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
@@ -288,12 +299,25 @@ describe("DOCX numbering semantics", () => {
     </w:numbering>`
     const buf = await docx(
       para("First item", "1") + para("First subitem", "1", 1) + para("Second subitem", "1", 1) +
-      para("Deep entry", "2", 2),
+      para("Deep entry", "2", 2) + para("Third subitem", "2", 1) + para("Deeper entry", "2", 2),
       numbering,
     )
     const r = await parse(buf)
     assert.ok(r.success)
-    assert.match(r.markdown, /e\.1 Deep entry/)
+    assert.deepEqual(r.markdown.match(/\b[a-z](?:\)|\.\d) (?:\w+ subitem|Deep entry|Deeper entry)/g), [
+      "a) First subitem", "b) Second subitem", "b.1 Deep entry", "e) Third subitem", "e.1 Deeper entry",
+    ])
+  })
+
+  it("ignores w:start inside a w:lvlOverride level (MS-OI29500 17.9.25): the spec's own override example keeps the abstract start", async () => {
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="4"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="6"><w:abstractNumId w:val="4"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:start w:val="4"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1)"/></w:lvl></w:lvlOverride></w:num>
+    </w:numbering>`
+    const buf = await docx(para("One", "6") + para("Two", "6"), numbering)
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.match(/\d+\\\) (?:One|Two)/g), ["1\\) One", "2\\) Two"])
   })
 
   it("continues a heading list across numIds sharing an abstractNum and reads a missing w:start as 0", async () => {

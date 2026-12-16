@@ -2,8 +2,8 @@
  * DOCX 번호 매기기 라벨 — w:lvlText("%1."·"%1.%2"·"[%1]"·"보기") 와 수준별 카운터로 실제 번호를 만든다.
  * 종전엔 번호 목록을 모두 마크다운 "1." 로 냈다: 참고문헌 "[3] ISO 233" 이 "1. ISO 233" 이 되고, 번호 매긴 제목("5.1 개요")은 번호를 잃었다.
  * 카운터는 abstractNum 마다 하나다 — 같은 모양을 쓰는 numId 들은 번호를 잇는다(kats: 첫 제목만 번호 28, 나머지는 스타일 번호 20 인데
- * PDF 는 1·2·3 으로 잇는다). startOverride 가 걸린 numId 는 그 수준을 처음 셀 때 다시 센다(더 깊은 수준에서 처음 쓰이면 바깥 수준은 잇는다).
- * 상위 수준이 나오면 기본적으로 더 깊은 수준을 다시 센다. w:lvlRestart=0 수준의 startOverride 는 그 수준을 처음 셀 때 적용한다.
+ * PDF 는 1·2·3 으로 잇는다). startOverride 가 걸린 numId 는 그 수준을 처음 셀 때 다시 센다(ISO/IEC 29500-1 17.9.27).
+ * 다른 수준을 먼저 세도 그 수준의 override 는 아직 쓰지 않는다. 상위 수준이 나오면 w:lvlRestart 대로 더 깊은 수준을 다시 센다.
  */
 
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
@@ -15,7 +15,7 @@ export interface LevelDef {
   numFmt: string; lvlText: string; start: number
   /** 카운터를 나눠 쓰는 목록(abstractNumId) — 없으면 numId */
   list?: string
-  /** 이 numId 의 startOverride — 처음 쓰일 때 다시 센다 */
+  /** 이 numId 의 startOverride: 이 numId 가 이 수준을 처음 셀 때 다시 센다 */
   restart?: boolean
   /** w:lvlRestart 값이 0 인 수준은 상위 수준이 나와도 번호를 잇는다 */
   continueAcrossHigherLevels?: boolean
@@ -118,7 +118,6 @@ function format(n: number, numFmt: string): string {
 export class ListCounter {
   private readonly counts = new Map<string, Array<number | undefined>>()
   private readonly usedOverrides = new Set<string>()
-  private readonly usedContinuousOverrides = new Set<string>()
 
   /** numId·ilvl 문단 하나를 세고 라벨을 낸다 — 글머리표(bullet)는 null, 번호 없는 수준(none·빈 lvlText)은 "" */
   next(numId: string, ilvl: number, levels: Map<number, LevelDef>): string | null {
@@ -126,25 +125,14 @@ export class ListCounter {
     if (lv?.numFmt === "bullet") return null
     const key = [...levels.values()].find(l => l.list !== undefined)?.list ?? numId
     const c = this.counts.get(key) ?? []
-    // startOverride 는 이 numId 가 그 수준(이나 더 위 수준)을 처음 셀 때 건다. 더 얕은 수준은 이 목록을 품은 바깥 항목의 번호라
-    // 그대로 둔다: 안쪽 목록마다 startOverride 를 단 새 numId(같은 abstractNum)를 거는 문서에서 안쪽 목록 뒤 바깥 "3." 이 "1." 로 돌아갔다
-    for (const [k, l] of levels) {
-      if (k < ilvl || !l.restart || l.continueAcrossHigherLevels) continue
-      const overrideKey = `${numId}:${k}`
-      if (!this.usedOverrides.has(overrideKey)) {
-        this.usedOverrides.add(overrideKey)
-        c[k] = undefined
-      }
-    }
-    // 이 수준과 그 위 수준(라벨 "%2.%3" 이 가리킬 수 있다) 중 아직 적용하지 않은 연속 수준 startOverride
-    for (let k = 0; k <= ilvl; k++) {
-      const l = levels.get(k)
-      if (!l?.restart || !l.continueAcrossHigherLevels) continue
-      const overrideKey = `${numId}:${k}`
-      if (!this.usedContinuousOverrides.has(overrideKey)) {
-        this.usedContinuousOverrides.add(overrideKey)
-        c[k] = undefined
-      }
+    // ISO/IEC 29500-1 17.9.27: startOverride 는 그 수준이 처음 시작할 때와 lvlRestart 로 다시 셀 때 쓴다(MS-OI29500 에 다른 동작 기록 없음).
+    // 그래서 이 numId 가 바로 이 수준을 처음 셀 때만 다시 센다. 다시 셀 때의 시작값은 아래에서 이 numId 의 start(= startOverride)를 쓴다.
+    // 다른 수준의 override 는 그 수준 카운터를 건드리지 않는다: 더 얕은 수준은 이 목록을 품은 바깥 항목의 번호라, 안쪽 목록마다
+    // startOverride 를 단 새 numId(같은 abstractNum)를 거는 문서에서 안쪽 목록 뒤 바깥 "3." 이 "1." 로 돌아갔다(#378)
+    const overrideKey = `${numId}:${ilvl}`
+    if (lv?.restart && !this.usedOverrides.has(overrideKey)) {
+      this.usedOverrides.add(overrideKey)
+      c[ilvl] = undefined
     }
     c[ilvl] = (c[ilvl] ?? (lv?.start ?? 1) - 1) + 1
     for (let k = ilvl + 1; k < c.length; k++) {
