@@ -16,7 +16,7 @@
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_LINES, CLIP_TABLES, EMPTY_PARTS, IMAGE_CELLS, TABLE_COLXS, TABLE_ROWYS, TABLE_TAIL } from "./table-meta.js"
 import { CONTACT_HEAD, CONTACT_ROLE } from "./contact-table.js"
-import { markJoinedPages } from "./table-pages.js"
+import { markJoinedPages, rememberPageHeaders } from "./table-pages.js"
 import type { WrapLexicon } from "./line-wrap.js"
 import { flowText, appendCell, hasContent } from "./part-continuation.js"
 import { anchorsOf, joinSplitParts, joinClipParts, prevLacksLeftCols, repeatedHeaderRows, rowTextsEqual, CONTINUATION_COL_TOL, shiftedSame, PAGE_EDGE_BAND } from "./part-join.js"
@@ -205,6 +205,7 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
           CELL_LINES.set(part.table.cells[last][c], U.concat(D.map(l => ({ ...l, l: l.l + dx, r: l.r + dx }))))
         }
         TABLE_COLXS.set(part.table, part.colXs)
+        rememberPageHeaders(part.table, prev, curr, part.headerRows)
         placeJoined(blocks, i, j, part.table)
         continue
       }
@@ -220,6 +221,7 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
     }
     if (px ?? cx) TABLE_COLXS.set(merged, (px ?? cx)!)
     if (CLIP_TABLES.has(prev.table) || CLIP_TABLES.has(curr.table)) CLIP_TABLES.add(merged)
+    rememberPageHeaders(merged, prev, curr, headRows)
     placeJoined(blocks, i, j, merged)
   }
   // 잇지 못한 빈 클립 표 조각은 버린다 (쪽 추출 단계에서 빈 표를 버리던 종전 동작)
