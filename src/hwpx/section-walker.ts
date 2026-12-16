@@ -34,6 +34,7 @@ import { resolveParaHeading } from "./para-heading.js"
 import { takeTocLeaders, TOC_ENTRY_BLOCKS, TOC_LEADER } from "../toc-entry.js"
 import { completeTable } from "./table-build.js"
 import { detectHwpxSectionPages } from "./page-boundary.js"
+import { tablePageMeta } from "./table-page-meta.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark, readSectionNoteFormats } from "./notes.js"
 import { extractRunSpans, gongmunDepthFromIndent, KORDOC_PARA_QUOTE, spanModeOf } from "./run-spans.js"
 import { composeText } from "../shared/pua.js"
@@ -116,10 +117,7 @@ function walkSection(
           }
         }
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined }
-        const rowPages = tableCtx ? undefined : ctx.rowPages?.get(el)
-        if (rowPages && ctx.pageBase !== undefined) newTable.rowPages = rowPages.map(p => ctx.pageBase! + p + 1)
-        if (!tableCtx && el.getAttribute("repeatHeader") === "1") newTable.repeatHeader = true
+        const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
         tableCtx = completeTable(newTable, tableStack, blocks, ctx)
         break
@@ -631,10 +629,7 @@ function walkParagraphChildren(
         // 테이블은 walkSection으로 위임. inline 플래그로 완료 시 부모 셀 텍스트를
         // 같은 줄(공백)로 이을지 결정한다 (#52 후속 — 글자취급 표는 앞뒤 텍스트와 한 줄)
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined }
-        const rowPages = tableCtx ? undefined : ctx.rowPages?.get(el)
-        if (rowPages && ctx.pageBase !== undefined) newTable.rowPages = rowPages.map(p => ctx.pageBase! + p + 1)
-        if (!tableCtx && el.getAttribute("repeatHeader") === "1") newTable.repeatHeader = true
+        const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         // 지운 표는 deletedObjects 가 걸렀다 — 살아 있는 표는 문단 글 뒤에 걸으므로, 표 뒤에서 시작해 다음 문단으로 이어지는 삭제
         // 구간의 깊이가 칸 글·캡션까지 비웠다. 칸은 독립 이야기다 (도형 글상자·캡션과 같은 규칙, inIndependentDeletionStory)
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))

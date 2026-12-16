@@ -176,8 +176,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
   if (top + total <= body + slack && !rowY.some((_, k) => declaredCut(k))) return plain()
 
-  let hdr = 0
-  if (t.repeatHeader) while (hdr < n && byRow[hdr].length > 0 && byRow[hdr].every(k => t.cells[k].header)) hdr++
+  const hdr = t.repeatHeader ? headerRowCount(n, t.cells) : 0
   const contTop = t.outTop + rowY[hdr]
   const outB = t.outBottom
   // 한컴이 sz 에 적은 첫 쪽 몫이 첫 쪽 안쪽 행 경계와 맞으면 그 행부터 다음 쪽
@@ -306,21 +305,35 @@ export function clearRowPages(blocks: IRBlock[]): void {
 const REPEAT_HEADER_CELLS = new WeakSet<IRCell>()
 
 /**
- * 머리 행 반복 표의 머리 칸을 기억한다. 머리 행 = 맨 위부터 이어진, 그 행에서 시작하는 칸이 모두 머리 칸(HWPX tc header, HWP5 칸 속성)인 행.
- * 머리 칸이 머리 행 밖으로 세로 병합되면 붙일 수 없어 기억하지 않는다. 글로 머리 행을 짐작하지 않는다
+ * 머리 행 반복 표가 이어진 쪽마다 다시 찍는 머리 행 수. 머리 행 = 맨 위부터 이어진, 머리 칸(HWPX tc header, HWP5 칸 속성)이
+ * 하나라도 걸친 행. 그 행들에서 시작한 칸이 아래로 걸치면 그 행까지 넣는다(걸친 칸을 잘라 되풀이할 수 없다). 모든 행이면 0.
+ * 한컴 인쇄본: 머리 칸 1개 + 보통 칸 여럿인 첫 행도 행째 되풀이, 첫 행에 머리 칸이 없으면 되풀이하지 않는다. 글로 머리 행을 짐작하지 않는다
+ * @param starts 칸마다 시작 행·행 병합·머리 칸 여부(병합에 덮인 자리는 넣지 않는다)
  */
-export function markRepeatHeader(table: IRTable): void {
-  const seen = new Set<IRCell>()
+export function headerRowCount(rows: number, starts: { row: number; rowSpan: number; header: boolean }[]): number {
+  const headerRow = new Array<boolean>(rows).fill(false)
+  for (const c of starts) if (c.header) for (let k = c.row; k < Math.min(rows, c.row + c.rowSpan); k++) headerRow[k] = true
   let hdr = 0
-  let reach = 0
-  for (let r = 0; r < table.rows; r++) {
-    const starts = (table.cells[r] ?? []).filter(c => c && !seen.has(c))
-    if (!starts.length || !starts.every(c => c.isHeader)) break
-    for (const c of starts) { seen.add(c); reach = Math.max(reach, r + c.rowSpan) }
-    hdr = r + 1
+  while (hdr < rows && headerRow[hdr]) hdr++
+  for (let reach = hdr; hdr > 0; hdr = reach) {
+    for (const c of starts) if (c.row < hdr) reach = Math.max(reach, Math.min(rows, c.row + c.rowSpan))
+    if (reach === hdr) break
   }
-  if (!hdr || hdr >= table.rows || reach > hdr) return
-  for (const c of seen) REPEAT_HEADER_CELLS.add(c)
+  return hdr < rows ? hdr : 0
+}
+
+/** 머리 행 반복 표의 머리 행 칸(병합에 덮인 자리의 빈 칸 객체까지)을 기억한다. 행 수는 headerRowCount */
+export function markRepeatHeader(table: IRTable): void {
+  // 빌더는 병합에 덮인 자리에 빈 칸 객체를 둔다: 걸친 칸의 일부라 시작 칸에서 뺀다
+  const covered = table.cells.map(row => (row ?? []).map(() => false))
+  const starts: { row: number; rowSpan: number; header: boolean }[] = []
+  for (let r = 0; r < table.rows; r++) (table.cells[r] ?? []).forEach((cell, c) => {
+    if (!cell || covered[r][c]) return
+    starts.push({ row: r, rowSpan: cell.rowSpan, header: !!cell.isHeader })
+    for (let dr = 0; dr < cell.rowSpan; dr++) for (let dc = 0; dc < cell.colSpan; dc++) if (covered[r + dr]?.[c + dc] === false) covered[r + dr][c + dc] = true
+  })
+  const hdr = headerRowCount(table.rows, starts)
+  for (let r = 0; r < hdr; r++) for (const cell of table.cells[r] ?? []) if (cell) REPEAT_HEADER_CELLS.add(cell)
 }
 
 /** 표 맨 위의 반복 머리 행 수 (markRepeatHeader 가 기억한 칸으로 된 행) */

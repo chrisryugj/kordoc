@@ -12,7 +12,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, hwpxToHwp } from "../src/index.js"
-import { bandBreaks, flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+import { bandBreaks, flowTableRows, markRepeatHeader, markRowPages, splitRowPagedTables, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+import type { IRCell, IRTable } from "../src/types.js"
 import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
 import { CELL_PAGES } from "../src/table/layout-frames.js"
@@ -168,6 +169,39 @@ describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
     }
   })
 
+  // 칸 [행, 열, 행 병합, 열 병합, 글, 머리 칸] 으로 IR 격자를 짠다. 병합에 덮인 자리는 빌더처럼 빈 칸 객체
+  const irTable = (rows: number, cols: number, anchors: [number, number, number, number, string, boolean?][]): IRTable => {
+    const cells: IRCell[][] = Array.from({ length: rows }, () => Array.from({ length: cols }, () => ({ text: "", colSpan: 1, rowSpan: 1 })))
+    for (const [r, c, rs, cs, text, isHeader] of anchors) {
+      for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) cells[r + dr][c + dc] = { text: "", colSpan: 1, rowSpan: 1 }
+      cells[r][c] = { text, rowSpan: rs, colSpan: cs, ...(isHeader ? { isHeader } : {}) }
+    }
+    return { rows, cols, cells, hasHeader: true }
+  }
+  const pageHeads = (t: IRTable, rowPages: number[]) => {
+    markRowPages(t, rowPages)
+    markRepeatHeader(t)
+    return splitRowPagedTables([{ type: "table", table: t }]).map(b => b.table!.cells.map(row => row[0].text || row.find(c => c.text)?.text || "").join("/"))
+  }
+  const body = (from: number, n: number, cols: number) => Array.from({ length: n }, (_, k) => [from + k, 0, 1, cols, `본문${k + 1}`] as [number, number, number, number, string])
+
+  it("머리 행 반복: 병합된 머리 칸(덮인 자리)도 머리 행이다", () => {
+    // 행 0: 구분(2행 병합) · 기간(2열 병합), 행 1: 시작 · 끝 → 머리 행 2개
+    const t = irTable(6, 3, [[0, 0, 2, 1, "구분", true], [0, 1, 1, 2, "기간", true], [1, 1, 1, 1, "시작", true], [1, 2, 1, 1, "끝", true], ...body(2, 4, 3)])
+    assert.deepEqual(pageHeads(t, [1, 1, 1, 1, 2, 2]), ["구분/시작/본문1/본문2", "구분/시작/본문3/본문4"])
+  })
+
+  it("머리 행 반복: 머리 칸이 하나라도 있는 행이 머리 행, 그 행에서 시작해 아래로 걸친 칸이 있으면 그 행까지", () => {
+    // 행 0: 머리 칸 하나 + 보통 칸(2행 병합) → 행 0·1 을 되풀이
+    const t = irTable(6, 2, [[0, 0, 1, 1, "항목", true], [0, 1, 2, 1, "교과"], [1, 0, 1, 1, "세부"], ...body(2, 4, 2)])
+    assert.deepEqual(pageHeads(t, [1, 1, 1, 2, 2, 2]), ["항목/세부/본문1", "항목/세부/본문2/본문3/본문4"])
+  })
+
+  it("머리 행 반복: 맨 위 행에 머리 칸이 없으면 되풀이하지 않는다", () => {
+    const t = irTable(5, 2, [[0, 0, 1, 2, "제목"], [1, 0, 1, 1, "가", true], [1, 1, 1, 1, "나", true], ...body(2, 3, 2)])
+    assert.deepEqual(pageHeads(t, [1, 1, 1, 2, 2]), ["제목/가/본문1", "본문2/본문3"])
+  })
+
   it("8행 표: 2쪽, item3 은 1쪽, item4·item7 은 2쪽", async () => {
     for (const [fmt, buf] of await formats(eightRowsXml())) {
       const r = await parse(buf)
@@ -265,6 +299,9 @@ describe("flowTableRows", () => {
     const head = [fcell(0, 10000, { header: true }), ...Array.from({ length: 9 }, (_, r) => fcell(r + 1, 10000))]
     // 이어진 쪽은 머리 행(10000) 아래라 쪽마다 세 행
     assert.deepEqual(flowTableRows(ftable(head, { repeatHeader: true }), 0, 50000, 0)?.rowPage, [0, 0, 0, 0, 1, 1, 1, 2, 2, 2])
+    // 첫 행에 머리 칸 하나 + 보통 칸: 행째 되풀이(인쇄본), 이어진 쪽 자리도 머리 행만큼 준다
+    const mixed = [fcell(0, 10000, { header: true }), fcell(0, 10000), ...Array.from({ length: 9 }, (_, r) => fcell(r + 1, 10000))]
+    assert.deepEqual(flowTableRows(ftable(mixed, { repeatHeader: true }), 0, 50000, 0)?.rowPage, [0, 0, 0, 0, 1, 1, 1, 2, 2, 2])
   })
 
   it("한 쪽에 들거나 아래 여백 안에서 끝나는 표는 가르지 않는다", () => {
