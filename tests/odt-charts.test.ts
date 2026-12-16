@@ -46,7 +46,7 @@ describe("ODT 차트 (charts)", () => {
     })
     const parsed = await ok(file, { charts: true })
     const t = parsed.blocks.find(b => b.type === "table")!.table!
-    assert.equal(t.caption, "차트: 분기 실적 (막대형·꺾은선형)")
+    assert.equal(t.caption, "차트: 분기 실적 (세로 막대형·꺾은선형)")
     assert.deepEqual(t.cells.map(r => r.map(c => c.text)), [["항목", "매출", "비용"], ["1분기", "10", "4.5"], ["2분기", "12.25", "5"], ["3분기", "0.3", "6"]])
     assert.deepEqual(parsed.blocks.map(b => b.type), ["paragraph", "table", "paragraph"])
     // 차트를 표로 냈으니 미리보기 그림은 내지 않는다
@@ -88,6 +88,36 @@ describe("ODT 차트 (charts)", () => {
     assert.ok(parsed.warnings?.some(w => w.code === "MALFORMED_XML" && w.message.includes("Object 3")))
   })
 
+  it("막대 방향·3차원은 그림 영역 스타일(chart:vertical·chart:three-dimensional)로 DrawingML 차트와 같은 낱말로 단다", async () => {
+    const styled = (props: string) => chartXml({ title: "t" })
+      .replace("<o:body>", `<o:automatic-styles><s:style s:name="pa" s:family="chart"><s:chart-properties ${props}/></s:style></o:automatic-styles><o:body>`)
+      .replace("<c:plot-area>", `<c:plot-area c:style-name="pa">`)
+      .replace(`<o:document-content ${ns}>`, `<o:document-content ${ns} xmlns:s="${NS}style:1.0">`)
+    const caption = async (xml: string) => (await ok(await archive(frame(), { "Object 1/content.xml": xml }), { charts: true })).blocks[0].table!.caption
+    assert.equal(await caption(chartXml({ title: "t" })), "차트: t (세로 막대형·꺾은선형)")
+    assert.equal(await caption(styled(`c:vertical="true"`)), "차트: t (가로 막대형·꺾은선형)")
+    assert.equal(await caption(styled(`c:three-dimensional="true"`)), "차트: t (세로 3차원 막대형·3차원 꺾은선형)")
+  })
+
+  it("자체 표가 없는 차트(문서 표에 묶인 차트 등)는 빈 칸 표 대신 다음 대체 표현으로", async () => {
+    const noTable = chartXml().replace(/<g:table g:name="local-table">[\s\S]*<\/g:table>/, "")
+    assert.ok(!noTable.includes("<g:table "))
+    const parsed = await ok(await archive(frame(), { "Object 1/content.xml": noTable, "ObjectReplacements/Object 1": PNG }), { charts: true })
+    assert.deepEqual(parsed.blocks.map(b => [b.type, b.text]), [["image", "image_001.png"]])
+  })
+
+  it("계열 상한 밖 계열은 범위를 펼치지 않는다 (계열 20만 개 × 1만 점이 20억 칸을 훑지 않게)", async () => {
+    // 압축하면 50KB 남짓인 개체 하나
+    const series = `<c:series c:values-cell-range-address="local-table.$B$1:.$B$10000"/>`.repeat(200_000)
+    const file = await archive(frame(), { "Object 1/content.xml": chartXml({ plot: series, rows: row("x", 1) }) })
+    const started = performance.now()
+    const parsed = await ok(file, { charts: true })
+    const elapsed = performance.now() - started
+    assert.ok(parsed.warnings?.some(w => w.code === "TRUNCATED_TABLE" && w.message.includes("계열 200000개 가운데 앞 199개")))
+    // 고치기 전 이 맥에서 8초 남짓, 고친 뒤 0.5초 안팎(CI 여유 포함 상한)
+    assert.ok(elapsed < 3000, `${Math.round(elapsed)}ms`)
+  })
+
   it("차트 글의 $·태그 모양 글자는 본문처럼 이스케이프하고, 행 반복은 점 상한에서 멈춘다", async () => {
     const xml = chartXml({
       title: "$10 &lt;b&gt;", plot: `<c:series c:values-cell-range-address="local-table.$B$2:.$B$60000" c:label-cell-address="local-table.$B$1"/>`,
@@ -97,7 +127,7 @@ describe("ODT 차트 (charts)", () => {
     const block = parsed.blocks[0]
     const caption = block.table?.caption ?? block.text ?? ""
     assert.match(caption, /^차트: \\\$10 /)
-    assert.ok(parsed.markdown.startsWith("**차트: \\$10 \\<b> (막대형)**"))
+    assert.ok(parsed.markdown.startsWith("**차트: \\$10 \\<b> (세로 막대형)**"))
     // 값 범위는 6만 행을 가리켜도 점 상한(1만)까지만
     assert.equal(block.table!.rows, 10_001)
   })

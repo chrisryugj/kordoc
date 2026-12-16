@@ -548,6 +548,19 @@ const CHART_KIND_LABEL: Record<string, string> = {
   bar: "막대형", line: "꺾은선형", area: "영역형", circle: "원형", ring: "도넛형", scatter: "분산형",
   radar: "방사형", "filled-radar": "방사형", bubble: "거품형", stock: "주식형", surface: "표면형",
 }
+/** DrawingML 에 3차원 꼴이 있는 종류(bar3DChart·line3DChart·pie3DChart·area3DChart·surface3DChart) */
+const THREE_D_KINDS = new Set(["bar", "line", "circle", "area", "surface"])
+
+/** 그림 영역(chart:plot-area)의 chart:style-name 이 가리키는 자동 스타일의 style:chart-properties */
+function plotProperties(root: Element, plot: Element): Element | undefined {
+  const name = plot.getAttributeNS(CHART, "style-name")
+  const styles = name ? child(root, OFFICE, "automatic-styles") : undefined
+  if (!styles) return undefined
+  for (const style of elementChildren(styles)) {
+    if (style.namespaceURI === STYLE && style.localName === "style" && style.getAttributeNS(STYLE, "name") === name) return child(style, STYLE, "chart-properties")
+  }
+  return undefined
+}
 
 /** 칸 주소 끝 하나: 표 이름(따옴표 이름 가능, 생략 가능) + "." + 열 글자 + 행 번호 ($ 는 무시). ODF 1.3 스키마의 cellAddress 꼴 */
 const CELL_END = String.raw`\$?(?:[^.' ]+|'(?:[^']|'')+')?\.\$?([A-Z]+)\$?(\d+)`
@@ -612,14 +625,21 @@ function readOdfChart(root: Element, warnings: ParseWarning[]): ChartData | null
   const body = root.namespaceURI === OFFICE && root.localName === "document-content" ? child(root, OFFICE, "body") : undefined
   const office = body && child(body, OFFICE, "chart")
   const chart = office && child(office, CHART, "chart")
-  if (!chart) return null
-  const table = child(chart, TABLE, "table")
-  const grid = table ? chartGrid(table) : []
+  // 값은 자체 표에만 있다. 자체 표가 없는 차트(바깥 표를 가리키는 범위만 든 차트)는 빈 칸 표 대신 다음 대체 표현(미리보기)으로
+  const table = chart && child(chart, TABLE, "table")
+  if (!chart || !table) return null
+  const grid = chartGrid(table)
   const at = ([r, c]: [number, number]): string => grid[r]?.[c] ?? ""
   const plot = child(chart, CHART, "plot-area")
+  // 그림 영역 스타일의 chart:vertical(막대가 가로)·chart:three-dimensional: DrawingML 차트와 같은 "세로 막대형"·"3차원 원형" 낱말로
+  const props = plot && plotProperties(root, plot)
+  const vertical = props?.getAttributeNS(CHART, "vertical") === "true"
+  const threeD = props?.getAttributeNS(CHART, "three-dimensional") === "true"
   const kindOf = (el: Element): string | undefined => {
     const value = el.getAttributeNS(CHART, "class")?.replace(/^chart:/, "")
-    return value ? CHART_KIND_LABEL[value] ?? value : undefined
+    if (!value) return undefined
+    const label = (threeD && THREE_D_KINDS.has(value) ? "3차원 " : "") + (CHART_KIND_LABEL[value] ?? value)
+    return value === "bar" ? `${vertical ? "가로" : "세로"} ${label}` : label
   }
   const kinds: string[] = []
   const chartKind = kindOf(chart)
@@ -635,9 +655,14 @@ function readOdfChart(root: Element, warnings: ParseWarning[]): ChartData | null
     }
     for (const ser of elementChildren(plot)) {
       if (ser.namespaceURI !== CHART || ser.localName !== "series") continue
-      const values = rangeCells(ser.getAttributeNS(CHART, "values-cell-range-address"))
+      const address = ser.getAttributeNS(CHART, "values-cell-range-address")
+      // 상한 밖 계열은 범위를 펼치지 않고 세기만 한다: 펼치면 계열 수 × 점 상한을 훑는다(DrawingML 차트도 상한부터 본다)
+      if (series.length >= MAX_CHART_SERIES) {
+        if ((address ?? "").trim().split(/\s+/).some(range => CELL_RANGE_RE.test(range))) cut++
+        continue
+      }
+      const values = rangeCells(address)
       if (!values.length) continue
-      if (series.length >= MAX_CHART_SERIES) { cut++; continue }
       const kind = kindOf(ser)
       if (kind && !kinds.includes(kind)) kinds.push(kind)
       if (!categories.length) {
