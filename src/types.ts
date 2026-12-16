@@ -398,7 +398,7 @@ export interface ParseOptions {
   qrCodes?: boolean
   /** 그림 설명(대체 텍스트)을 그림 블록 `alt` 와 Markdown 그림 자리 다음 줄 "*그림: 설명*" 으로 낸다. 기본 false — 끄면 출력 불변.
    *  켜도 사람이 쓴 설명이 아닌 값은 뺀다: PowerPoint·Word 자동 생성 설명, 경로(드라이브 문자·\\·/ 로 시작), 그림 파일 이름, 숫자만, 문장 부호만.
-   *  지금은 PPTX·DOCX·PPT·HWPX·HWP 를 읽는다. `images: false` 여도 낸다 */
+   *  지금은 PPTX·DOCX·PPT·ODT·HWPX·HWP 를 읽는다. `images: false` 여도 낸다 */
   imageAlt?: boolean
   /** XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
   xlsxPercent?: boolean
