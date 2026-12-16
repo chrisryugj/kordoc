@@ -6,7 +6,7 @@ import {
 } from "../shared/numbering.js"
 import { readZipEntry, ZipBombError } from "../hwpx/parser-shared.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
-import { elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
+import { depthCutWarning, elementChildren, MAX_XML_DEPTH } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget, noteSuffix, tableBudgetWarning } from "../table/builder.js"
 import type { CellContext, DocumentMetadata, ExtractedImage, InternalParseResult, IRBlock, IRTable, MemoNote, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, escapeLinkLabel, isScriptedSvg, partExtension, precheckZipSize, sanitizeHref, stripDtd, unzipLimitBytes } from "../utils.js"
@@ -14,6 +14,8 @@ import { detectImageMime } from "../hwp5/images.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { fmtNum, MAX_CHART_POINTS, MAX_CHART_SERIES, type ChartData } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
+import { isMathmlRoot, mathmlToLatex } from "../shared/mathml.js"
+import { mathSpan } from "../math-span.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
 import { DOMParser } from "../xml/dom.js"
@@ -664,9 +666,16 @@ function readOdfChart(root: Element, warnings: ParseWarning[]): ChartData | null
   return { title: title ? literal(title) : undefined, kinds, categories: categories.map(literal), series: series.map(s => ({ name: literal(s.name), values: s.values.map(literal) })) }
 }
 
-/** charts 옵션: 본문 draw:object 가 가리키는 차트 개체를 경로마다 한 번 읽는다. 차트가 아닌 개체(수식 등)는 담지 않는다 */
-async function loadCharts(zip: JSZip, text: Element, warnings: ParseWarning[]): Promise<Map<string, ChartData>> {
+/** 수식 개체의 LaTeX 와 display(display="block") */
+interface OdtFormula { latex: string; display: boolean }
+
+/**
+ * 본문 draw:object 가 가리키는 개체(Object N/content.xml)를 경로마다 한 번 읽어 차트와 수식으로 나눈다.
+ * 수식(MathML math 뿌리)은 늘 읽고, 차트(office:chart)는 withCharts(charts 옵션)일 때만 담는다. 그 밖 개체는 담지 않는다
+ */
+async function loadObjects(zip: JSZip, text: Element, withCharts: boolean, warnings: ParseWarning[]): Promise<{ charts: Map<string, ChartData>; formulas: Map<string, OdtFormula> }> {
   const charts = new Map<string, ChartData>()
+  const formulas = new Map<string, OdtFormula>()
   const seen = new Set<string>()
   const refs = text.getElementsByTagNameNS(DRAW, "object")
   for (let i = 0; i < refs.length; i++) {
@@ -674,10 +683,17 @@ async function loadCharts(zip: JSZip, text: Element, warnings: ParseWarning[]): 
     if (!path || seen.has(path)) continue
     seen.add(path)
     const root = await readXml(zip, `${path}/content.xml`, warnings)
-    const chart = root && readOdfChart(root, warnings)
-    if (chart) charts.set(path, chart)
+    if (!root) continue
+    if (isMathmlRoot(root)) {
+      const formula = mathmlToLatex(root)
+      depthCutWarning(root, `ODT ${path}/content.xml`, warnings)
+      if (formula.latex) formulas.set(path, formula)
+    } else if (withCharts) {
+      const chart = readOdfChart(root, warnings)
+      if (chart) charts.set(path, chart)
+    }
   }
-  return charts
+  return { charts, formulas }
 }
 
 class OdtReader {
@@ -706,7 +722,26 @@ class OdtReader {
     private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
     private readonly pictures?: OdtImages,
     private readonly charts?: Map<string, ChartData>,
+    private readonly formulas?: Map<string, OdtFormula>,
   ) {}
+
+  /** 프레임의 첫 대체 표현이 수식 개체면 그 수식. 글상자·표·그림·차트가 먼저면 undefined (drawingBlocks 와 같은 차례) */
+  private frameFormula(frame: Element): OdtFormula | undefined {
+    if (frame.namespaceURI !== DRAW || frame.localName !== "frame" || !this.formulas?.size) return undefined
+    for (const el of elementChildren(frame)) {
+      if (el.namespaceURI === TABLE && el.localName === "table") return undefined
+      if (el.namespaceURI !== DRAW) continue
+      if (el.localName === "text-box" || el.localName === "image") return undefined
+      if (el.localName === "object") {
+        const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
+        if (path === undefined) continue
+        const formula = this.formulas.get(path)
+        if (formula) return formula
+        if (this.charts?.has(path)) return undefined
+      }
+    }
+    return undefined
+  }
 
   private countText(length: number, copies: number): void {
     this.chars += length * copies
@@ -819,6 +854,15 @@ class OdtReader {
           continue
         }
         if (inline.namespaceURI === DRAW) {
+          // 수식 개체는 문단 글 안 수식 스팬으로(DOCX 수식과 같다: 인라인 $…$, display 는 $$…$$)
+          const formula = this.frameFormula(inline)
+          if (formula) {
+            // display 수식은 앞뒤 글과 띄운다(문단 끝에서는 띄우지 않는다)
+            if (formula.display) pendingSpace = true
+            add(mathSpan(formula.latex, formula.display), formula.latex)
+            if (formula.display) pendingSpace = true
+            continue
+          }
           const drawing = this.drawingBlocks(inline, level + 1, copies)
           if (drawing.length) {
             if (link) finishLink(link)
@@ -930,10 +974,17 @@ class OdtReader {
       for (const el of elementChildren(element)) {
         if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
         // charts 옵션: 차트 개체를 표로. 차트가 아니거나 옵션이 꺼져 있으면 다음 대체 표현(미리보기 그림)을 읽는다
-        if (el.namespaceURI === DRAW && el.localName === "object" && this.charts?.size) {
+        if (el.namespaceURI === DRAW && el.localName === "object" && (this.charts?.size || this.formulas?.size)) {
           const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
-          const chart = path === undefined ? undefined : this.charts.get(path)
+          const chart = path === undefined ? undefined : this.charts?.get(path)
           if (chart) return budgetedChartBlocks(chart, this.tableBudget)
+          // 문단 밖 수식 프레임(글상자·그룹 안): 수식 문단으로
+          const formula = path === undefined ? undefined : this.formulas?.get(path)
+          if (formula) {
+            const span = mathSpan(formula.latex, formula.display)
+            this.countText(span.length, copies)
+            return [{ type: "paragraph", text: span, preserveWhitespace: true }]
+          }
         }
         // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
         if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
@@ -1237,9 +1288,9 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const pictures = new OdtImages(await loadPictures(zip, text, mediaTypes, readImages), warnings)
   const styles = await readXml(zip, "styles.xml", warnings)
   const meta = await readXml(zip, "meta.xml", warnings)
-  // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다)
-  const charts = options?.charts && options.layoutTables !== "keep" ? await loadCharts(zip, text, warnings) : undefined
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts)
+  // 차트는 charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다). 수식은 늘 읽는다
+  const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas)
   const blocks = reader.blocks(text)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
