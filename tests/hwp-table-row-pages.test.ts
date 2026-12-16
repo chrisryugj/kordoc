@@ -352,6 +352,14 @@ describe("flowTableRows", () => {
     assert.deepEqual([roomy?.rowPage, roomy?.rowEnd], [[0, 0], [0, 0]])
   })
 
+  it("칸 나눔: 가를 줄이 지금 자리와 같은 vertpos 에서 시작하면 더 가르지 않고 끝난다 (깨진 캐시에서 멈추지 않음)", () => {
+    const seg = (v: number, vs: number) => ({ v, vs, th: 1000, sp: 0, hs: 10000 })
+    const broken = fcell(1, 0, { paras: [{ text: "글", segs: [seg(0, 1000), seg(1600, 1000), seg(1600, 7600)] }] })
+    const flow = flowTableRows(ftable([fcell(0, 6000), broken], { cellSplit: true, outBottom: 3000 }), 0, 10000, 0)
+    assert.equal(flow?.pages, 1)
+    assert.deepEqual(flow?.rowPage, [0, 0])
+  })
+
   it("행 높이 근거가 없거나 한 쪽보다 높은 행이면 흘리지 않고, sz 가 안쪽 행 경계면 거기서 가른다", () => {
     assert.equal(flowTableRows(ftable([fcell(0, 0), fcell(1, 0)]), 0, 50000, 0), null)
     assert.equal(flowTableRows(ftable([fcell(0, 60000)]), 0, 50000, 0), null)

@@ -171,7 +171,8 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
-          if (at > 0) placed = true
+          // 가를 줄이 지금 자리와 같은 데서 시작하면 이 쪽에 놓은 것이 없다(깨진 캐시의 같은 vertpos 줄: 쪽만 늘며 멈추지 않았다)
+          if (at > 0 && ls[at][0] > off) placed = true
           else if (off === 0) blocked = true
           cuts.push([k, ls[at][0]])
           rem = Math.max(rem, end - ls[at][0] + c.marginT + c.marginB)
