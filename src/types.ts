@@ -161,6 +161,11 @@ export interface IRTable {
   sourceRows?: number[]
   /** XLSX·XLS 시트 표에서만: 표 열 j 가 원본 시트의 몇 번째 열인가(0부터, 길이 = cols). `sourceRows` 참고 */
   sourceCols?: number[]
+  /**
+   * `ParseOptions.rowPages` 를 켰을 때만: 표 행 i(`cells[i]`)가 놓인 원본 쪽 범위 (#373, 길이 = rows). 문서 `blocks` 의 표 블록에 달고,
+   * 칸 안 중첩 표에는 달지 않는다. 블록 `pageNumber` 는 그대로 표가 시작하는 쪽이다. PDF 와 조판 쪽(`metadata.pageMode: "layout"`)으로 읽은 HWP·HWPX
+   */
+  rowPages?: RowPageRange[]
   /** `tableFormat: "gfm"` 관계 표지의 표 id(`t1`, `t2` …) — 문서 블록 트리 전위 순회 순번. 그 옵션으로 렌더할 때만 채워진다(원본 id 아님) */
   markdownId?: string
   /** 렌더 인프라가 준 페이지 로컬 pt 조각(다중 페이지 표는 여럿) — extractTables 가 채운다 */
@@ -175,6 +180,23 @@ export interface IRTable {
    * 표가 있을 때만 채워지며, caption은 하위 호환용 평탄화 문자열로 계속 제공된다.
    */
   captionBlocks?: IRBlock[]
+}
+
+/**
+ * 표 논리 행 하나가 놓인 원본 쪽 범위 (#373). 쪽 번호는 1부터, 양 끝을 넣는다. 행 글이 쪽 경계에서 갈려 다음 쪽으로 넘어갔으면 start < end.
+ * 쪽 넘김 잇기가 뺀 되풀이 머리 행은 표 행이 아니라 범위에도 없다(머리 행은 처음 나온 쪽의 행 하나다)
+ */
+export interface RowPageRange {
+  start: number
+  end: number
+  /**
+   * 근거
+   * - `"measured"`: PDF 에서 그 행 조각이 그려진 쪽을 잇기가 확인했다
+   * - `"layout"`: HWP·HWPX 조판 정보(저장 칸 높이·줄 자리)로 행을 쪽에 흘려 센 쪽
+   * - `"inferred"`: 직접 근거가 없어 표 시작 쪽이나 윗행 쪽으로 미뤘다. 잇기가 행 자리를 맞추지 못한 표, 칸이 모두 위 칸 세로 병합에 덮인 행,
+   *   용지보다 높은데 행 쪽을 세지 못한 HWP·HWPX 표(PAGE_BOUNDARY_APPROXIMATE 경고 쪽부터) 등
+   */
+  source: "measured" | "layout" | "inferred"
 }
 
 export interface IRCell {
@@ -224,6 +246,7 @@ export interface DocumentMetadata {
    * (조판 캐시 없는 생성 파일). HWP/HWPX/PDF·PPTX·DOCX에서만 설정된다.
    * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
    * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
+   * 조판 캐시가 본문 표 높이를 담지 않은 문서(글 미는 표 위쪽 절반에 다음 문단 첫 줄이 저장됨)도 같은 경고를 그 쪽부터 낸다(#373)
    */
   pageMode?: "layout" | "section"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */
@@ -324,6 +347,9 @@ export interface ParseOptions {
   /** 구조 파싱 뒤 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 붙인다 (#76).
    *  기본 false — 기본 parse 출력 불변. 중첩표·셀 blocks·캡션 blocks 까지 재귀, 원문 순서는 바꾸지 않는다. */
   classifyTables?: boolean
+  /** 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages` 에 단다 (#373). 여러 쪽에 걸친 표에서 행 하나를 쪽과 함께 인용할 때.
+   *  PDF 와 조판 쪽(`pageMode: "layout"`)의 HWP·HWPX. 기본 false, 끄면 출력 불변. 마크다운·쪽별 `pages` 는 켜도 그대로 */
+  rowPages?: boolean
   /** 빈 문단(텍스트 없는 hp:p) 보존 (#57). 기본 false: 종전대로 빈 문단 제거.
    *  켜면 본문은 `text: ""` paragraph 블록으로, 표 셀은 빈 줄로 순서대로 보존해
    *  "원문 문단 수 = 줄 수" 대응을 유지한다 (행 줄맞춤 서식 문서용).

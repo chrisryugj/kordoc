@@ -41,12 +41,15 @@ export function chunkPage<T extends { text: string }>(chunks: T[], offset: numbe
     end++
   }
   if (end === from && from < chunks.length) {
-    // 한 청크가 상한보다 크다: 글을 줄여 싣는다. 칸 행렬(includeTableCells)만으로도 넘으면 칸 행렬을 빼고 cells_truncated 를 단다
+    // 한 청크가 상한보다 크다: 글을 줄여 싣는다. 칸 행렬(includeTableCells)·행별 쪽 범위(rowPages)만으로도 넘으면 그것을 빼고
+    // cells_truncated·row_pages_truncated 를 단다
     const c = chunks[from]
     const next = from + 1 < chunks.length ? from + 1 : undefined
     let one: T & Record<string, unknown> = { ...c }
-    const table = (c as { table?: { rows: number; cols: number; cells?: unknown } }).table
-    if (table?.cells && page([one], next).length - maxChars > c.text.length) one = { ...one, table: { rows: table.rows, cols: table.cols }, cells_truncated: true }
+    const table = (c as { table?: { rows: number; cols: number; cells?: unknown; rowPages?: unknown } }).table
+    if ((table?.cells || table?.rowPages) && page([one], next).length - maxChars > c.text.length) {
+      one = { ...one, table: { rows: table.rows, cols: table.cols }, ...(table.cells ? { cells_truncated: true } : {}), ...(table.rowPages ? { row_pages_truncated: true } : {}) }
+    }
     const over = page([one], next).length - maxChars
     return over > 0 ? page([{ ...one, text: c.text.slice(0, Math.max(0, c.text.length - over - 64)), text_truncated: true }], next) : page([one], next)
   }
@@ -491,12 +494,14 @@ export function registerParseTools(mcp: McpServer): void {
       file_path: z.string().min(1).describe("대상 문서의 절대 경로 (HWP/HWPX/PDF/XLSX/DOCX/ODT)"),
       granularity: z.enum(["section", "block"]).default("section").describe("section=같은 breadcrumb 아래 연속 텍스트 병합(기본), block=IRBlock 1개=청크 1개"),
       include_table_cells: z.boolean().default(false).describe("표 청크에 셀 텍스트 2차원 배열(과 합친 칸 merges) 포함 여부"),
+      row_pages: z.boolean().optional()
+        .describe("표 청크에 행마다 원본 쪽 범위 rowPages({start, end, source}: measured·layout·inferred). 여러 쪽에 걸친 표의 행을 쪽과 함께 인용할 때 (#373, PDF·조판 쪽 HWP·HWPX, 기본 off, CLI --row-pages 대응). 청크 하나가 응답 상한을 넘으면 rowPages 를 빼고 row_pages_truncated 를 단다"),
       chunk_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 청크부터 답합니다. 앞 응답의 next_offset 을 넣어 이어 받기"),
     },
-    async ({ file_path, granularity, include_table_cells, chunk_offset }, extra) => heavyTool(extra, async (signal) => {
+    async ({ file_path, granularity, include_table_cells, row_pages, chunk_offset }, extra) => heavyTool(extra, async (signal) => {
       try {
         const { buffer, resolved } = await readValidatedFile(file_path, MAX_FILE_SIZE, PARSE_EXTENSIONS)
-        const parsed = await parse(buffer, { filePath: resolved, signal })
+        const parsed = await parse(buffer, { filePath: resolved, ...(row_pages ? { rowPages: true } : {}), signal })
         if (!parsed.success) {
           return { content: [{ type: "text", text: `파싱 실패: ${parsed.error}` }], isError: true }
         }

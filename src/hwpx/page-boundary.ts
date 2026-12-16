@@ -21,7 +21,7 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
-import { bandBreaks, exceedsPaper, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
+import { bandBreaks, cacheMissesTable, exceedsPaper, flowTop, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
@@ -36,8 +36,12 @@ export interface SectionPageDetect {
   usable: boolean
   /** 내부 경계가 감지되지 않은 용지 초과 표의 첫 시작 쪽 (구역 내 0-based). 행 높이 근거가 없는 표만 */
   uncertainFrom?: number
+  /** 조판 캐시가 본문 표 높이를 담지 않은 첫 쪽 (구역 내 0-based, #373). 표 바로 뒤 문단이 표 바닥보다 위에 저장됐다 */
+  cacheGapFrom?: number
   /** 행 사이에서 쪽을 넘는 표(hp:tbl) → 행마다 구역 내 0-based 쪽 (#369) */
   rowPages: Map<Element, number[]>
+  /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
+  rowEnds: Map<Element, number[]>
 }
 
 const localName = (el: Element): string => {
@@ -132,17 +136,19 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
   const slack = m("bottom") + m("footer")
   const paperW = paper ? (paper.getAttribute("landscape") === "NARROWLY" ? Math.max(numAttr(paper, "width"), numAttr(paper, "height")) : numAttr(paper, "width")) : 0
   const bodyW = paperW - m("left") - m("right") - (paper?.getAttribute("gutterType") === "TOP_BOTTOM" ? 0 : m("gutter"))
-  const rowPages = new Map<Element, number[]>()
+  const rowPages = new Map<Element, number[]>(), rowEnds = new Map<Element, number[]>()
   /** 뒤 글을 밀지 않는 표가 끝나는 쪽. 쪽 수만 늘린다 */
   let floatEnd = 0
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   let pending: { end: number; y: number; synthetic: boolean } | undefined
+  /** 한 쪽에 든 글 미는 표의 쪽·바닥. 다음 문단이 그 위에 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheGapFrom) */
+  let fitBottom: { page: number; top: number; bottom: number } | undefined
 
   /** 앞 문단 마지막 줄 끝(vertpos + 줄 높이 + 간격)과 그 쪽 */
   let lastEnd = 0, lastPage = -1
 
   const paraPage = new Map<Element, number>()
-  let uncertainFrom: number | undefined
+  let uncertainFrom: number | undefined, cacheGapFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -191,6 +197,8 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
       if (paraFirst) {
         suppressMidReset = false
         startPage = cur
+        if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) cacheGapFrom ??= cur
+        fitBottom = undefined
       }
       paraFirst = false
       prevV = v
@@ -224,10 +232,16 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
         const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         if (breaks || (ft && flow)) {
+          if (flow && flow.pages === 0 && !breaks && placed?.shift === 0 && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.end }
           // 신호 3 표(칸 안 되돌림)도 행 높이로 흘린 쪽 수가 더 크면 그 값: 칸 안 되돌림은 행 사이 쪽 나눔을 못 센다
           // (licbyl 별표 허용물질: 827칸 표가 칸 안 되돌림 8번, 인쇄본 17쪽)
           const span = Math.max(breaks + (placed?.shift ?? 0), flow?.pages ?? 0)
-          if (flow && flow.pages > 0 && flow.pages >= breaks) rowPages.set(t, flow.rowPage.map(d => base + d))
+          if (flow && flow.pages > 0 && flow.pages >= breaks) {
+            rowPages.set(t, flow.rowPage.map(d => base + d))
+            if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(t, flow.rowEnd.map(d => base + d))
+          }
+          // 여러 쪽에 걸치는데 행 쪽을 모르는 표: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
+          else if (span > 0) rowPages.set(t, [])
           // 이 문단에서 이미 더한 쪽(앞 표) 뒤로 늘어난 만큼만
           const pages = base + span - startPage - add
           if (pages > 0) {
@@ -242,6 +256,10 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
           }
           continue
         }
+        // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
+        const splitMode = t.getAttribute("pageBreak")
+        if (ft && (splitMode === "TABLE" || splitMode === "CELL") && childElements(t).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"
+          && mayCrossPage(ft, chain?.y !== undefined ? chain.y + ft.outTop : flowTop(segV, paraTop, paraText(p) !== "", ft), body)) rowPages.set(t, [])
         // 행 높이 근거가 없는(또는 본문 높이를 모르는) 나눔 표만: 용지보다 높으면 경고. 글자처럼 취급하는 표는 쪽에서 가르지 않는다
         if (!paper || uncertainFrom != null) continue
         const split = t.getAttribute("pageBreak")
@@ -264,7 +282,9 @@ export function detectHwpxSectionPages(root: Element): SectionPageDetect {
     paraPage,
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
+    cacheGapFrom,
     rowPages,
+    rowEnds,
     usable: topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body),
   }
 }

@@ -119,6 +119,7 @@ if (result.success) {
 | `pptxOrder` | `--pptx-order position` | PPTX 슬라이드 안 도형을 읽는 순서. 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서). `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저(그룹·mc:AlternateContent 는 한 덩어리, 위치 없는 개체 틀은 레이아웃·마스터 자리를 물려받음). 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서, `layoutTables: "keep"` 에서는 저장 순서 (#316) |
 | `charts` | `--charts` | 차트 값을 표로(캡션 "차트: 제목 (종류)", 첫 열 항목·분산형은 x 값, 그 뒤 계열 열), SmartArt 를 중첩 목록으로. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체 `Object N/content.xml` 의 자체 표를 계열·항목 칸 범위대로, 끄면 미리보기 그림). HWP·HWPX 안 엑셀 개체(OLE)도 시트 표로(캡션 "엑셀 개체: 시트 이름"). 기본 끔(끄면 출력 불변), `layoutTables: "keep"` 에서는 내지 않음 |
 | `classifyTables` | — | 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 |
+| `rowPages` | `--row-pages` | 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages`(길이 = 행 수, 행마다 `{ start, end, source }`, 쪽은 1부터 양 끝 포함)에 단다(#373). 여러 쪽에 걸친 표의 행 하나를 쪽과 함께 인용할 때 쓴다. 행 글이 쪽 경계에서 갈려 다음 쪽으로 넘어갔으면 `start < end`. `source` 는 근거: `"measured"`(PDF, 쪽 넘김 잇기가 행 조각이 그려진 쪽을 확인), `"layout"`(조판 쪽 HWP·HWPX, 저장 칸 높이·줄 자리로 행을 쪽에 흘려 셈), `"inferred"`(직접 근거가 없어 표 시작 쪽이나 윗행 쪽으로 미룸. 잇기가 행 자리를 맞추지 못한 표, 칸이 모두 윗행 세로 병합에 덮인 행, `PAGE_BOUNDARY_APPROXIMATE` 경고 쪽부터의 HWP·HWPX 표). 블록 `pageNumber` 는 표 시작 쪽 그대로이고, 쪽 넘김 잇기가 뺀 되풀이 머리 행은 행이 아니다(머리 행은 처음 나온 쪽). PDF 와 `pageMode: "layout"` 인 HWP·HWPX 만, 칸 안 중첩 표에는 달지 않는다. `--format chunks`·MCP `parse_chunks`(`row_pages`)는 표 청크 `table.rowPages` 로 낸다. 기본 끔(끄면 출력 불변, 켜도 마크다운·`pages` 는 그대로) |
 | `onProgress` | — | 진행률 콜백 `(current, total)` |
 | `signal` | 없음 | 취소 신호(`AbortSignal`). 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부합니다. 수식 OCR 한 쪽처럼 쪽 사이가 아닌 일은 끝난 뒤 멈춥니다. `parse()` 전용(형식별 함수는 보지 않음) |
 
@@ -559,7 +560,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_metadata` | 메타데이터만 빠르게 |
 | `parse_pages` | 특정 쪽 범위만 |
 | `parse_table` | N번째 표만 |
-| `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크 |
+| `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
 | `compare_documents` | 두 문서 비교 (교차 포맷) |
 | `parse_form` | 양식 필드를 JSON 으로. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
@@ -598,7 +599,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 
 ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipFormat(buffer)` 를 쓰세요.
 
-<a id="형식별-함수"></a>**형식별 함수**(`parseHwpx`·`parsePdf` 등)는 파서 옵션만 적용합니다. `parse()` 가 결과에 거는 후처리 옵션, 곧 `images: false` 의 이미지 바이트 떼기, `classifyTables`, `plain`, `htmlTables`, `htmlCellLinks`, 쪽별 마크다운 `pages` 결과, `signal` 은 보지 않습니다. 같은 결과가 필요하면 `parse()` 를 쓰세요(쪽별 마크다운은 `blocksToPages(result.blocks)` 로도 얻습니다). 함께 쓸 수 없는 옵션(`htmlTables: true` 와 `tableFormat`), 모르는 `tableFormat` 값, 틀린 OCR 옵션 값은 `parse()` 와 같은 규칙으로 거절합니다(`success: false`).
+<a id="형식별-함수"></a>**형식별 함수**(`parseHwpx`·`parsePdf` 등)는 파서 옵션만 적용합니다. `parse()` 가 결과에 거는 후처리 옵션, 곧 `images: false` 의 이미지 바이트 떼기, `classifyTables`, `rowPages`, `plain`, `htmlTables`, `htmlCellLinks`, 쪽별 마크다운 `pages` 결과, `signal` 은 보지 않습니다. 같은 결과가 필요하면 `parse()` 를 쓰세요(쪽별 마크다운은 `blocksToPages(result.blocks)` 로도 얻습니다). 함께 쓸 수 없는 옵션(`htmlTables: true` 와 `tableFormat`), 모르는 `tableFormat` 값, 틀린 OCR 옵션 값은 `parse()` 와 같은 규칙으로 거절합니다(`success: false`).
 
 ### 비교 · 양식 · 편집
 
@@ -650,7 +651,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 ```typescript
 import type {
   ParseResult, ParseSuccess, ParseFailure, FileType,
-  IRBlock, IRBlockType, IRTable, IRCell, CellContext,
+  IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
   DocumentMetadata, ParseOptions, ErrorCode, OutlineItem,
   DiffResult, BlockDiff, CellDiff, DiffChangeType,
   FormField, FormResult, FormFieldType, FormFieldSchema, FormSchemaResult,

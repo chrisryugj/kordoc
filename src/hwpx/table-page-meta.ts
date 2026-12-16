@@ -6,11 +6,13 @@
 
 import type { TableState, WalkCtx } from "./parser-shared.js"
 
-export function tablePageMeta(el: Element, tableCtx: TableState | null, ctx: WalkCtx): Pick<TableState, "rowPages" | "repeatHeader"> {
+export function tablePageMeta(el: Element, tableCtx: TableState | null, ctx: WalkCtx): Pick<TableState, "rowPages" | "rowEnds" | "repeatHeader"> {
   if (tableCtx) return {}
-  const rowPages = ctx.rowPages?.get(el)
+  const rowPages = ctx.rowPages?.get(el), rowEnds = ctx.rowEnds?.get(el)
+  const toPage = (p: number): number => ctx.pageBase! + p + 1
   return {
-    ...(rowPages && ctx.pageBase !== undefined ? { rowPages: rowPages.map(p => ctx.pageBase! + p + 1) } : {}),
+    ...(rowPages && ctx.pageBase !== undefined ? { rowPages: rowPages.map(toPage) } : {}),
+    ...(rowEnds && ctx.pageBase !== undefined ? { rowEnds: rowEnds.map(toPage) } : {}),
     ...(el.getAttribute("repeatHeader") === "1" ? { repeatHeader: true } : {}),
   }
 }

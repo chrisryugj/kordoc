@@ -147,7 +147,7 @@ export function completeTable(
     return parentTable
   }
   const ir = buildTableWithCellMeta(newTable, ctx.shared.keepTrailingEmptyCols, ctx.shared.keepEmptyParagraphs, ctx.shared.tableBudget)
-  if (ir && newTable.rowPages) markRowPages(ir, newTable.rowPages)
+  if (ir && newTable.rowPages) markRowPages(ir, newTable.rowPages, newTable.rowEnds)
   if (ir && newTable.repeatHeader) markRepeatHeader(ir)
   // 칸 예산에 걸린 표(격자가 셀 수의 SPARSE_GRID_RATIO 배를 넘거나 문서 누계가 MAX_TABLE_CELLS 를 넘는다)는 표 자리에 캡션과 칸 글
   // 문단을 낸다(글 손실 금지). 종전엔 칸마다 행·열 주소를 엇갈리게 둔 계단꼴 칸 1만 개 표 하나가 1만×196 격자였고 표 수만큼 곱해졌다

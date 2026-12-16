@@ -119,6 +119,7 @@ if (result.success) {
 | `pptxOrder` | `--pptx-order position` | reading order of shapes on a PPTX slide. Default `"xml"`: the order stored in the slide XML (creation order). `"position"`: by on-screen position, top to bottom and left to right, title placeholder first (groups and mc:AlternateContent stay together, placeholders without a position inherit it from the layout or master). A slide or group whose shapes overlap so they cannot be cut, or that has a shape without a position, keeps the stored order, as does `layoutTables: "keep"` (#316) |
 | `charts` | `--charts` | chart data as tables (caption "차트: title (kind)", first column the categories or scatter x values, then one column per series) and SmartArt as nested lists. HWP, HWPX, DOCX, PPTX, XLSX, ODT (the chart object's own data table in `Object N/content.xml`, read by the series and category cell ranges; when off, the preview image). Excel objects (OLE) in HWP/HWPX become sheet tables too (caption "엑셀 개체: sheet name"). Off by default (output unchanged), not emitted with `layoutTables: "keep"` |
 | `classifyTables` | — | classify tables as data / layout / uncertain into `IRTable.classification` |
+| `rowPages` | `--row-pages` | attach the source page range of every row to each table in the document `blocks` as `IRTable.rowPages` (length = rows, `{ start, end, source }` per row, 1-based inclusive pages, #373). Use it to cite one row of a table that spans pages. A row whose text continues onto the next page has `start < end`. `source` is the evidence: `"measured"` (PDF: the cross-page join saw the page the row piece was drawn on), `"layout"` (HWP/HWPX with layout pages: rows flowed onto pages by stored cell heights and line positions), `"inferred"` (no direct evidence, so the table start page or the row above is used: a join that could not map row positions, a row fully covered by row spans from above, HWP/HWPX tables from the page of a `PAGE_BOUNDARY_APPROXIMATE` warning on). The block `pageNumber` stays the table start page, and repeated header rows removed by the cross-page join are not rows (a header row is the page it first appears on). PDF and HWP/HWPX with `pageMode: "layout"` only, not on nested tables inside cells. `--format chunks` and MCP `parse_chunks` (`row_pages`) put it in the table chunk as `table.rowPages`. Off by default (output unchanged when off; markdown and `pages` stay the same when on) |
 | `onProgress` | — | progress callback `(current, total)` |
 | `signal` | — | cancellation `AbortSignal`. Checked before reading, between pages (PDF, OCR), sections (HWP, HWPX) and sheets (XLS, XLSX), and after the parser finishes; once aborted, `parse()` rejects with `signal.reason` instead of returning a result. Work that is not between pages (one page of formula OCR) stops after it finishes. `parse()` only (format-specific functions ignore it) |
 
@@ -573,7 +574,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_metadata` | fast metadata only |
 | `parse_pages` | a page range only |
 | `parse_table` | the Nth table only |
-| `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
+| `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks. With `row_pages`, table chunks carry per-row source page ranges |
 | `compare_documents` | compare two documents (cross-format) |
 | `parse_form` | form fields as JSON. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
@@ -612,7 +613,7 @@ Parsing, rendering, conversion, generation and lint tools run at most two at a t
 
 To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectFormat()` returns `hwpx`.
 
-<a id="format-specific-functions"></a>**Format-specific functions** (`parseHwpx`, `parsePdf`, …) apply parser options only. They ignore the post-processing options `parse()` applies to the result: stripping image bytes for `images: false`, `classifyTables`, `plain`, `htmlTables`, `htmlCellLinks`, the per-page markdown `pages` result, and `signal`. Use `parse()` when you need the same result (per-page markdown is also available via `blocksToPages(result.blocks)`). Conflicting options (`htmlTables: true` with `tableFormat`), an unknown `tableFormat` value, and invalid OCR option values are rejected by the same rules as `parse()` (`success: false`).
+<a id="format-specific-functions"></a>**Format-specific functions** (`parseHwpx`, `parsePdf`, …) apply parser options only. They ignore the post-processing options `parse()` applies to the result: stripping image bytes for `images: false`, `classifyTables`, `rowPages`, `plain`, `htmlTables`, `htmlCellLinks`, the per-page markdown `pages` result, and `signal`. Use `parse()` when you need the same result (per-page markdown is also available via `blocksToPages(result.blocks)`). Conflicting options (`htmlTables: true` with `tableFormat`), an unknown `tableFormat` value, and invalid OCR option values are rejected by the same rules as `parse()` (`success: false`).
 
 ### Compare · forms · editing
 
@@ -664,7 +665,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 ```typescript
 import type {
   ParseResult, ParseSuccess, ParseFailure, FileType,
-  IRBlock, IRBlockType, IRTable, IRCell, CellContext,
+  IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
   DocumentMetadata, ParseOptions, ErrorCode, OutlineItem,
   DiffResult, BlockDiff, CellDiff, DiffChangeType,
   FormField, FormResult, FormFieldType, FormFieldSchema, FormSchemaResult,

@@ -51,6 +51,7 @@ const optionsSchema = z.object({
   htmlCellLinks: z.boolean(),
   layoutTables: z.enum(["visual", "keep"]),
   classifyTables: z.boolean(),
+  rowPages: z.boolean(),
   tables: z.boolean(),
   plain: z.boolean(),
   scriptTags: z.boolean(),

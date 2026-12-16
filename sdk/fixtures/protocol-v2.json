@@ -7,7 +7,7 @@
     "capabilities": ["parse", "options", "transport.images.inline", "transport.images.files", "lint.blocks"]
   },
   "options": [
-    "tableFormat", "htmlTables", "htmlCellLinks", "layoutTables", "classifyTables", "tables", "plain", "scriptTags",
+    "tableFormat", "htmlTables", "htmlCellLinks", "layoutTables", "classifyTables", "rowPages", "tables", "plain", "scriptTags",
     "removeHeaderFooter", "dedupeRunningHeaders", "keepTrailingEmptyCols", "keepEmptyParagraphs", "includeFieldPlaceholders", "memos",
     "pages", "images", "inlineImages", "qrCodes", "imageAlt", "xlsxPercent", "pptxOrder", "charts", "imageFormat", "imagePlacement",
     "dropBlankImages", "maxImages", "maxImageBytes", "ocr", "ocrLines", "ocrLineCandidates", "ocrChars", "pageImages", "ocrDet",

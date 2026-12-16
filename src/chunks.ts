@@ -22,7 +22,7 @@
  * - 청크의 breadcrumb은 자기 자신을 제외한 상위 경로다
  */
 
-import type { IRBlock } from "./types.js"
+import type { IRBlock, RowPageRange } from "./types.js"
 import { assignTableIds, blocksToMarkdown } from "./table/builder.js"
 import { plainScripts } from "./script-tags.js"
 
@@ -45,6 +45,8 @@ export interface DocChunk {
     cells?: string[][]
     /** 합친 칸(행·열 합치기) 앵커: 합친 칸이 있는 표만. cells 의 덮인 자리는 앵커 칸이 차지한다 */
     merges?: Array<{ row: number; col: number; rowSpan: number; colSpan: number }>
+    /** 행마다 원본 쪽 범위. 표에 `IRTable.rowPages` 가 있을 때만(`ParseOptions.rowPages`, #373) */
+    rowPages?: RowPageRange[]
   }
 }
 
@@ -277,6 +279,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
         }))
         if (merges.length) summary.merges = merges
       }
+      if (t.rowPages) summary.rowPages = t.rowPages
       push("table", crumb(), md, [i, i], block.pageNumber, summary)
       continue
     }

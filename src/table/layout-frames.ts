@@ -27,6 +27,14 @@ import { cellParagraphs } from "./soft-wraps.js"
 /** 쪽 넘김으로 이은 표에서 첫 쪽 뒤에 놓인 칸 → 그 쪽 번호 (PDF 쪽 넘김 잇기가 채움, #136). 표를 풀어 낸 문단과 쪽별 마크다운이
  *  칸이 놓인 쪽을 따른다. 표시가 없는 칸은 표 블록의 쪽이다 */
 export const CELL_PAGES = new WeakMap<IRCell, number>()
+/** 놓인 쪽(CELL_PAGES 값, 표시가 없으면 표 블록 쪽)이 실측이 아니라 짐작인 칸 (#373). 잇기가 행 자리를 맞추지 못했거나 짐작한 쪽을
+ *  물려받은 칸, 행 쪽을 세지 못한 HWP·HWPX 여러 쪽 표의 칸. 행별 쪽 범위(rowPages)가 근거를 "inferred" 로 낸다. 쪽 값은 바꾸지 않는다 */
+export const PAGE_GUESSES = new WeakSet<IRCell>()
+/** 칸 글이 끝나는 쪽이 놓인 쪽(CELL_PAGES)보다 뒤인 칸 → 그 쪽 (#373). HWP·HWPX 칸 나눔(CELL)으로 칸 줄이 다음 쪽까지 이어진 행.
+ *  쪽별 마크다운은 행을 첫 쪽에 두고, 행별 쪽 범위(rowPages)의 끝 쪽만 이 값이다 */
+export const CELL_END_PAGES = new WeakMap<IRCell, number>()
+/** 쪽 조각 표 앞에 다시 붙인 머리 행 수 (HWP·HWPX 머리 행 반복, #373). 그 행은 조각 표가 놓인 쪽에 인쇄된 되풀이 머리다 */
+export const HEADER_COPIES = new WeakMap<IRTable, number>()
 /** 쪽 넘김 잇기가 표에서 뺀 뒤 쪽의 반복 머리 행 — 쪽 번호 → 뺀 행 (PDF, #370). 쪽별 마크다운이 그 쪽 표 앞에 돌려놓는다.
  *  틀 풀기가 표를 접어 새로 짜면 새 표로 옮긴다 */
 export const PAGE_HEADERS = new WeakMap<IRTable, Map<number, IRCell[][]>>()

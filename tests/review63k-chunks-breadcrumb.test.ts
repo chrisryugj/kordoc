@@ -81,3 +81,15 @@ test("chunkPage: 칸 행렬만으로 상한을 넘는 표 청크는 칸 행렬�
   assert.equal(p.chunks[0].table.cells, undefined)
   assert.equal(p.chunks[0].text_truncated, undefined)
 })
+
+test("chunkPage: 행별 쪽 범위(rowPages)만으로 상한을 넘는 표 청크도 그것을 빼고 표시한다 (#373)", () => {
+  const rowPages = Array.from({ length: 3000 }, (_, r) => ({ start: 10 + (r >> 8), end: 10 + (r >> 8), source: "measured" }))
+  const chunk = { id: "c0001", type: "table", breadcrumb: [], text: "| 표 |", blockRange: [0, 0], table: { rows: 3000, cols: 2, rowPages } }
+  const out = chunkPage([chunk], undefined, 20_000)
+  assert.ok(out.length <= 20_000, String(out.length))
+  const p = JSON.parse(out) as { chunks: Array<{ text: string; row_pages_truncated?: boolean; cells_truncated?: boolean; table: { rowPages?: unknown } }> }
+  assert.equal(p.chunks[0].text, "| 표 |")
+  assert.equal(p.chunks[0].row_pages_truncated, true)
+  assert.equal(p.chunks[0].cells_truncated, undefined)
+  assert.equal(p.chunks[0].table.rowPages, undefined)
+})

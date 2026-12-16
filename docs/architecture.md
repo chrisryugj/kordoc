@@ -15,7 +15,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | 모듈 | 역할 |
 |------|------|
 | `src/index.ts` | 라이브러리 공개 API |
-| `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리. 후처리 옵션(images: false·classifyTables·plain·htmlTables·htmlCellLinks·쪽별 pages·signal)은 `parse()` 전용이고 형식별 함수는 파서 옵션만 쓴다. 충돌·틀린 옵션은 둘 다 `rejectedOptions` 로 거절. `signal` 은 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리(`abortable`)와 파서 앞뒤에서 본다 |
+| `src/parse.ts` | 포맷 판별, 파서 분기, Markdown 후처리. 후처리 옵션(images: false·classifyTables·rowPages·plain·htmlTables·htmlCellLinks·쪽별 pages·signal)은 `parse()` 전용이고 형식별 함수는 파서 옵션만 쓴다. 충돌·틀린 옵션은 둘 다 `rejectedOptions` 로 거절. `signal` 은 파서가 쪽·구역·시트마다 부르는 진행률 콜백 자리(`abortable`)와 파서 앞뒤에서 본다 |
 | `src/types.ts` | IR 타입 (`IRBlock`, `IRTable`, `IRCell`, `ParseResult`), 공통 상수 |
 | `src/utils.ts` | 공용 유틸 (`toArrayBuffer`, `sanitizeError`, `precheckZipSize`, `sanitizeHref`, `classifyError`, `stripDtd`, `safeMin/Max`, `unescapeHtml`, `routeConsoleToStderr`, `stopFinder`·`charStop`: 앞에서 뒤로 부르는 "다음 멈춤 자리" 찾기, 앞 답을 이어 써 한 번만 훑는다) |
 | `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 OLE2 를 hwp·xls·ppt 로 갈라 parse 가 그 파서로 보내고, 그 스트림들이 없으면 doc·other-ole2 로 갈라 UNSUPPORTED_FORMAT 으로 돌려보내며, CLI 진행 줄·MCP `detect_format` 은 `UNSUPPORTED_OLE2_LABEL`("지원하지 않는 형식(워드 .doc)" 등)로 보인다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
