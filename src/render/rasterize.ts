@@ -2,6 +2,7 @@
 
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
 import { measureTextWidth } from "../hwpx/text-metrics.js"
+import { toPng } from "../image/format.js"
 
 export interface RasterizeOptions {
   /** 출력 최대 폭 px (기본 1400) */
@@ -141,15 +142,27 @@ const svgImageSpent = new WeakMap<SvgImageCache, number>()
 /** 미리 래스터한 SVG 그림의 긴 변 목표(px) */
 const SVG_IMAGE_SIDE = 1600
 /** 쪽 SVG 의 그림 data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓰는 글자) */
-const IMAGE_URI = /data:image\/[\w.+-]+;base64,([A-Za-z0-9+/=]+)/g
+const IMAGE_URI = /data:image\/([\w.+-]+);base64,([A-Za-z0-9+/=]+)/g
 
-/** 같은 문서의 쪽들이 함께 쓰는 SVG 그림 래스터 결과: base64 → PNG data URI(못 그린 그림은 "") */
+/** 같은 문서의 쪽들이 함께 쓰는 그림 래스터 결과: base64 → PNG data URI(못 그린 SVG 그림은 "", 바꾸지 못해 그대로 둔 그림은 KEEP) */
 export type SvgImageCache = Map<string, string>
+const KEEP = "keep"
 
 /** base64 그림이 XML(SVG) 인가: 앞 몇 바이트만 푼다(BOM·공백 다음 "<") */
 function looksXml(b64: string): boolean {
   const head = Buffer.from(b64.slice(0, 64), "base64").toString("utf8").replace(/^﻿/, "").trimStart()
   return head.startsWith("<")
+}
+
+/**
+ * 쪽 래스터(librsvg)가 그리는 그림인가: PNG·JPEG 뿐이고 MIME 도 바이트와 맞아야 한다(2.63 실측: BMP·GIF·WebP·TIFF·JPEG 로 적힌 PNG 는
+ * 빈 자리). 바이트로 PNG·JPEG·SVG·그 밖을 가른다
+ */
+function imageKind(b64: string): "png" | "jpeg" | "svg" | "other" {
+  const h = Buffer.from(b64.slice(0, 16), "base64")
+  if (h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47) return "png"
+  if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return "jpeg"
+  return looksXml(b64) ? "svg" : "other"
 }
 
 /** SVG 그림 바이트 → PNG(긴 변 SVG_IMAGE_SIDE 안팎). 시간 상한을 넘거나 그리지 못하면 null */
@@ -176,12 +189,27 @@ async function svgImagePng(sharp: SharpLike, bytes: Buffer): Promise<Buffer | nu
 /**
  * 쪽 SVG 안 SVG 그림(data URI, MIME 과 상관없이 바이트가 XML 이면)을 미리 PNG 로 바꾼다. 쪽 래스터(rsvg)가 쪽마다 그림 SVG 를
  * 다시 그리면 use 를 백만 번 펼치는 2KB 그림 하나가 쪽 렌더 전체를 실패시키거나("SVG rendering failed") 장마다 0.5초를 더했다.
- * 그림마다 한 번(cache), SVG_IMAGE_TIMEOUT_MS 안에 그린 것만 PNG 로 넣고, 못 그린 그림은 빼고(href 비움) warnings 에 적는다
+ * 그림마다 한 번(cache), SVG_IMAGE_TIMEOUT_MS 안에 그린 것만 PNG 로 넣고, 못 그린 그림은 빼고(href 비움) warnings 에 적는다.
+ * 래스터가 못 그리는 비트맵(BMP·GIF·WebP·TIFF·WMF 안 비트맵 등, 꼬리말 BMP 로고가 PNG 에서 빠지던 것)도 그림마다 한 번 PNG 로 바꾸고,
+ * 바꾸지 못한 그림(EMF·벡터 WMF·손상)은 그대로 두고 warnings 에 적는다. MIME 만 틀린 PNG·JPEG 는 MIME 을 고쳐 적는다.
+ * SVG·HTML 출력은 바꾸지 않는다(래스터 직전에만 부른다)
  */
 export async function rasterSvgImages(svg: string, cache: SvgImageCache, warnings?: string[]): Promise<string> {
   if (!svg.includes(";base64,")) return svg
-  const todo = new Set<string>()
-  for (const m of svg.matchAll(IMAGE_URI)) if (!cache.has(m[1]) && looksXml(m[1])) todo.add(m[1])
+  const todo = new Set<string>(), bitmaps = new Map<string, string>()
+  let relabel = false
+  for (const m of svg.matchAll(IMAGE_URI)) {
+    const kind = imageKind(m[2])
+    if (kind === "png" || kind === "jpeg") { if (m[1] !== kind) relabel = true; continue }
+    if (cache.has(m[2])) continue
+    if (kind === "svg") todo.add(m[2])
+    else bitmaps.set(m[2], m[1])
+  }
+  for (const [b64, mime] of bitmaps) {
+    const png = await toPng(new Uint8Array(Buffer.from(b64, "base64")))
+    cache.set(b64, png ? `data:image/png;base64,${Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")}` : KEEP)
+    if (!png) warnings?.push(`그림 하나(${mime})를 PNG 로 바꾸지 못해 래스터에서 빠질 수 있습니다`)
+  }
   if (todo.size) {
     const sharp = await loadSharp()
     for (const b64 of todo) {
@@ -196,8 +224,13 @@ export async function rasterSvgImages(svg: string, cache: SvgImageCache, warning
         : `SVG 그림 래스터 시간 합이 ${SVG_IMAGES_BUDGET_MS / 1000}초를 넘어 남은 SVG 그림 하나를 빼고 그렸습니다`)
     }
   }
-  if (!cache.size) return svg
-  return svg.replace(IMAGE_URI, (m, b64: string) => cache.get(b64) ?? m)
+  if (!cache.size && !relabel) return svg
+  return svg.replace(IMAGE_URI, (m, mime: string, b64: string) => {
+    const kind = imageKind(b64)
+    if (kind === "png" || kind === "jpeg") return mime === kind ? m : `data:image/${kind};base64,${b64}`
+    const v = cache.get(b64)
+    return v === undefined || v === KEEP ? m : v
+  })
 }
 
 // ─── 글 폭 맞춤(textLength) ────────────────────
