@@ -16,7 +16,8 @@ import { blocksToMarkdown, escapeLiteralDollar, MAX_TABLE_CELLS, newTableCellBud
 import { escapeLiteralTags } from "../script-tags.js"
 import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { sheetChartBlocks, sheetPartReads, sheetShapeTexts } from "./sheet-charts.js"
+import { sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
+import { XlsxImages } from "./sheet-pictures.js"
 import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks } from "./sheet-links.js"
 import { decodeXstring } from "./xstring.js"
@@ -690,6 +691,8 @@ export async function parseXlsxDocument(
   if (capWarning) warnings.push(capWarning)
   const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
   const partReads = sheetPartReads()
+  // 그림: QR(qrCodes)은 images: false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, DOCX·ODT 와 같다)
+  const pictures = new XlsxImages(zip, warnings, options?.images !== false || !!options?.qrCodes)
   // 읽은 시트 파트 → 처음 읽은 시트 이름. 시트 여럿이 같은 파트를 가리키면(관계 Target 이 같다) 같은 표를 시트 수만큼 다시 만들었다(658KB 별칭 30개 31초·1.9GB)
   const readParts = new Map<string, string>()
   for (let i = 0; i < processedSheets; i++) {
@@ -747,8 +750,12 @@ export async function parseXlsxDocument(
           warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 차트 ${cells.refused - refused}개는 표 격자가 글 있는 칸의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 글을 문단으로 냈습니다`, code: "TRUNCATED_TABLE" })
         }
       }
-      // 도형·글상자 글: 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다). 시트 표와 같은 글자 예산에 든다
-      for (const text of await sheetShapeTexts(zip, sheetPath, partReads, textBudget)) blocks.push({ type: "paragraph", text, pageNumber: i + 1 })
+      // 도형·글상자 글과 그림: 시트 표 뒤에 그리기 파트에 놓인 차례대로(칸 밖에 띄운 글도 문서 내용이다). 도형 글은 시트 표와 같은 글자 예산에 든다
+      for (const item of await sheetDrawingItems(zip, sheetPath, partReads, textBudget)) {
+        if (item.kind === "text") { blocks.push({ type: "paragraph", text: item.text, pageNumber: i + 1 }); continue }
+        const filename = await pictures.name(item.part)
+        if (filename) blocks.push({ type: "image", text: filename, pageNumber: i + 1 })
+      }
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)
       for (const m of await sheetComments(zip, sheetPath, rows, partReads)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
       if (partReads.repeats > repeats) {
@@ -800,5 +807,9 @@ export async function parseXlsxDocument(
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   const located = memos.length ? locateMemoBlocks(blocks, memos, warnings) : []
 
-  return { markdown, blocks, metadata, warnings: warnings.length > 0 ? warnings : undefined, ...(located.length ? { memos: located } : {}) }
+  return {
+    markdown, blocks, metadata, warnings: warnings.length > 0 ? warnings : undefined,
+    ...(pictures.images.length ? { images: pictures.images } : {}),
+    ...(located.length ? { memos: located } : {}),
+  }
 }

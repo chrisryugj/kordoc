@@ -5,6 +5,7 @@
 import type JSZip from "jszip"
 import { DOMParser } from "../xml/dom.js"
 import { localName } from "../shared/xml.js"
+import { blipEmbedId } from "../docx/xml.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
@@ -101,6 +102,9 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
   return out
 }
 
+/** 시트 그리기 파트에 놓인 것 하나: 도형·글상자 글 또는 그림(xdr:pic, 그림 파트 zip 경로) */
+export type SheetDrawingItem = { kind: "text"; text: string } | { kind: "picture"; part: string }
+
 /**
  * 시트 그리기 파트의 도형·글상자 글(xdr:sp > xdr:txBody 의 a:p) — 놓인 차례대로 문단 하나씩. 칸 밖에 띄운 안내 글도 문서 내용이다
  * (XLS 글상자·도형 글과 같다). 차트 틀(graphicFrame)은 도형이 아니라 여기에 안 든다.
@@ -108,6 +112,16 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
  */
 export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget): Promise<string[]> {
   const out: string[] = []
+  for (const item of await sheetDrawingItems(zip, sheetPath, reads, budget)) if (item.kind === "text") out.push(item.text)
+  return out
+}
+
+/**
+ * 시트 그리기 파트의 도형·글상자 글과 그림(xdr:pic)을 놓인 차례대로. 그리기 파트를 한 번만 걸으며 둘을 함께 모은다.
+ * 그림은 a:blip 의 r:embed(없으면 svgBlip 의 r:embed)가 가리키는 그리기 파트 관계의 대상 파트다. 바깥 링크(r:link)는 읽지 않는다
+ */
+export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget): Promise<SheetDrawingItem[]> {
+  const out: SheetDrawingItem[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
     const file = zip.file(drawingPath)
@@ -124,10 +138,23 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: She
       if (node.nodeType !== 1) continue
       const name = localName(node as Element)
       if (name === "Fallback") continue
+      // 그림 안에는 도형·그림이 없다: 내려가지 않는다
+      if (name === "pic") { shapes.push(node as Element); continue }
       if (name === "sp") shapes.push(node as Element)
       stack.push({ list: node.childNodes as unknown as ArrayLike<Node>, i: 0 })
     }
+    // 그림 관계는 그림이 있을 때만 읽는다
+    let rels: Map<string, string> | undefined
     for (const sp of shapes) {
+      if (localName(sp) === "pic") {
+        const blip = [...sp.getElementsByTagName("*")].find(e => localName(e) === "blip")
+        const embed = blip ? blipEmbedId(blip) : null
+        if (!embed) continue
+        rels ??= new Map((await readRels(zip, drawingPath)).map(r => [r.id, resolvePart(drawingPath, r.target)]))
+        const part = rels.get(embed)
+        if (part) out.push({ kind: "picture", part })
+        continue
+      }
       const body = [...sp.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "txBody") as Element | undefined
       if (!body) continue
       const paras = [...body.childNodes].filter(n => n.nodeType === 1 && localName(n as Element) === "p")
@@ -140,7 +167,7 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: She
         if (text.length > budget.left) { budget.left = 0; budget.shapeCut = (budget.shapeCut ?? 0) + 1; continue }
         budget.left -= text.length
       }
-      out.push(text)
+      out.push({ kind: "text", text })
     }
   }
   return out
