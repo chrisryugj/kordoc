@@ -41,6 +41,7 @@ interface DirEntry {
 export interface LenientCfbContainer {
   /** 이름 기반 스트림 탐색. 디렉터리에 적힌 크기가 100MB 와 maxSize 를 다 넘으면 던진다 */
   findStream(path: string, maxSize?: number): Buffer | null
+  hasStorage(path: string): boolean
   /** 디렉토리 엔트리 목록 */
   entries(): DirEntry[]
 }
@@ -325,6 +326,8 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
       const stream = readStreamData(entry, maxSize)
       return stream.length > 0 ? stream : null
     },
+
+    hasStorage: path => findEntryByPath(path)?.type === 1,
 
     entries(): DirEntry[] {
       return dirEntries.filter(e => e.type === 2)  // stream만

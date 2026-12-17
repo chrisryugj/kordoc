@@ -118,6 +118,7 @@ if (result.success) {
 | `xlsxPercent` | `--xlsx-percent` | XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 `25%`·`12.34%` 로. 기본 끔(칸의 원래 값 `0.25` 그대로) |
 | `pptxOrder` | `--pptx-order position` | PPTX 슬라이드 안 도형을 읽는 순서. 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서). `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저(그룹·mc:AlternateContent 는 한 덩어리, 위치 없는 개체 틀은 레이아웃·마스터 자리를 물려받음). 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서, `layoutTables: "keep"` 에서는 저장 순서 (#316) |
 | `charts` | `--charts` | 차트 값을 표로(캡션 "차트: 제목 (종류)", 첫 열 항목·분산형은 x 값, 그 뒤 계열 열), SmartArt 를 중첩 목록으로. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체 `Object N/content.xml` 의 자체 표를 계열·항목 칸 범위대로, 끄면 미리보기 그림). HWP·HWPX 안 엑셀 개체(OLE)도 시트 표로(캡션 "엑셀 개체: 시트 이름"). 기본 끔(끄면 출력 불변), `layoutTables: "keep"` 에서는 내지 않음 |
+| `chartImages` | `--chart-images` | HWP 5.x·HWPX 차트를 이미지로 내고 해당 쪽 끝에 링크를 넣는다. 기본 끔. `@rhwp/core`와 `sharp`가 필요하다. `--image-format`으로 PNG·WebP를 고르고 `--charts`를 함께 쓰면 차트 값 표도 낸다. `--no-images`는 차트 이미지도 끈다. |
 | `classifyTables` | — | 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 |
 | `rowPages` | `--row-pages` | 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages`(길이 = 행 수, 행마다 `{ start, end, source }`, 쪽은 1부터 양 끝 포함)에 단다(#373). 여러 쪽에 걸친 표의 행 하나를 쪽과 함께 인용할 때 쓴다. 행 글이 쪽 경계에서 갈려 다음 쪽으로 넘어갔으면 `start < end`. `source` 는 근거: `"measured"`(PDF, 쪽 넘김 잇기가 행 조각이 그려진 쪽을 확인), `"layout"`(조판 쪽 HWP·HWPX, 저장 칸 높이·줄 자리로 행을 쪽에 흘려 셈), `"inferred"`(직접 근거가 없어 표 시작 쪽이나 윗행 쪽으로 미룸. 잇기가 행 자리를 맞추지 못한 표, 칸이 모두 윗행 세로 병합에 덮인 행, `PAGE_BOUNDARY_APPROXIMATE` 경고 쪽부터의 HWP·HWPX 표). 블록 `pageNumber` 는 표 시작 쪽 그대로이고, 쪽 넘김 잇기가 뺀 되풀이 머리 행은 행이 아니다(머리 행은 처음 나온 쪽). PDF 와 `pageMode: "layout"` 인 HWP·HWPX 만, 칸 안 중첩 표에는 달지 않는다. `--format chunks`·MCP `parse_chunks`(`row_pages`)는 표 청크 `table.rowPages` 로 낸다. 기본 끔(끄면 출력 불변, 켜도 마크다운·`pages` 는 그대로) |
 | `onProgress` | — | 진행률 콜백 `(current, total)` |
@@ -529,7 +530,9 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
 ```
 
 - `mimeType` 은 파일 머리(매직바이트)로 확인한 값, `source` 는 원본 컨테이너 안 경로입니다.
-- 그림은 원본 그대로 저장합니다(PDF 만 PNG 로 재인코딩). 형식은 확장자보다 `mimeType` 을 믿으세요.
+- `--chart-images`는 렌더한 차트도 이 번들에 저장합니다. 생성한 이미지에는 `source` 경로가 없습니다. 파일 형식은 `mimeType`으로 확인하세요.
+
+HWPX 기본 차트와 위치가 확인된 HWP 5.x OLE 차트의 링크는 문서에 저장된 쪽 끝에 넣습니다. HWPX에서 한 문단에 글자처럼 배치한 차트 하나씩만 있고 각 문단 사이에 쪽나눔이 있으면 줄 위치가 없어도 쪽을 구분합니다. 저장한 쪽 수와 조판한 쪽 수가 다르고 위치를 확인할 수 없는 차트는 전체 변환에서 문서 끝에 모읍니다. `--pages`로 범위를 지정하면 쪽을 확인할 수 없는 차트 이미지를 생략하고 경고를 냅니다. 일부 차트는 원본 데이터로 간략하게 그립니다.
 
 ---
 

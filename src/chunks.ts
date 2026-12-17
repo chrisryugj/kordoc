@@ -58,6 +58,8 @@ export interface ChunkOptions {
    * "block": IRBlock 1개 = 청크 1개
    */
   granularity?: "block" | "section"
+  /** 같은 위계라도 쪽 번호가 바뀌면 청크를 나눈다. */
+  splitByPage?: boolean
   /** 표 출력 형식 — `ParseOptions.tableFormat` 과 같다. "gfm" 이면 표 id 를 문서 전체 순번으로 붙인 뒤 청크마다 렌더한다 */
   tableFormat?: "gfm"
 }
@@ -329,7 +331,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
       push("text", breadcrumb, md, [i, i], block.pageNumber)
       continue
     }
-    if (run && sameBreadcrumb(run.breadcrumb, breadcrumb)) {
+    if (run && (!options?.splitByPage || run.page === block.pageNumber) && sameBreadcrumb(run.breadcrumb, breadcrumb)) {
       run.blocks.push(block)
       run.end = i
       if (run.page === undefined) run.page = block.pageNumber

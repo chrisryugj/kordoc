@@ -15,7 +15,7 @@
  */
 
 import JSZip from "jszip"
-import { blocksToMarkdown, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
+import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, clearRowPages } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
@@ -26,17 +26,15 @@ export { precheckZipSize } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { isComFallbackAvailable, isEncryptedHwpx, extractTextViaCom, comResultToParseResult } from "./com-fallback.js"
 import { decryptHwpxInPlace, lockedHwpxError } from "./crypto.js"
-import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError } from "./parser-shared.js"
+import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError, type BinaryBudget } from "./parser-shared.js"
 import { extractHwpxStyles, detectHwpxHeadings } from "./styles.js"
-import { parseSectionXml } from "./section-walker.js"
+import { parseSectionDocument, readSectionXml } from "./section-walker.js"
 import { extractImagesFromZip } from "./images.js"
 import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
 import { locateMemoBlocks } from "../memo-notes.js"
-import { parseChartXml } from "../shared/chart-xml.js"
-import { budgetedChartBlocks } from "../shared/chart-budget.js"
-import { oleObjectBlocks } from "../hwp5/ole-chart.js"
-import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
+import { HwpxChartRenderSource } from "./chart-render-source.js"
+import { loadHwpxChartParts } from "./chart-parts.js"
 
 export { extractHwpxMetadataOnly } from "./metadata.js"
 
@@ -57,62 +55,6 @@ function assignSectionPage(block: IRBlock, sectionNum: number): void {
 }
 
 // stripDtd는 utils.js에서 import
-
-/** XML 속성 값의 문자 참조를 푼다(getAttribute 가 주는 값과 맞추려고) */
-const attrValue = (s: string): string => s.replace(/&(amp|lt|gt|quot|apos);/g, (_m, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" })[e]!)
-
-/**
- * 차트 파트(Chart/chartN.xml, 본문 hp:chart chartIDRef 가 경로를 가리킨다)와 OLE 개체(BinData/*.ole, 4바이트 길이 머리 + 복합 문서,
- * 본문 hp:ole binaryItemIDRef 가 확장자 뺀 이름을 가리킨다) → 표 블록. 섹션을 걷기 전에 그 섹션이 가리키는 개체의 원본만 읽어 두고(preload),
- * 표는 섹션 워커가 개체를 만난 차례에 만든다(blocks). 표 칸·시트 글자 예산은 본문 차례대로 쓴다: 종전엔 ZIP 의 모든 개체를 본문보다 먼저
- * 읽어, 본문이 가리키지 않는 개체와 ZIP 앞쪽 개체가 예산을 먼저 썼다. 본문이 가리키지 않는 개체는 내지 않으니 읽지도 않는다
- */
-function hwpxObjects(zip: JSZip, warnings: ParseWarning[], budget: TableCellBudget) {
-  // 엑셀 개체 시트 글자 예산은 문서 하나에 하나(개체마다 새로 잡으면 개체 수만큼 곱해진다)
-  const sheetText: SheetTextBudget = { left: MAX_SHEET_TEXT, cells: budget }
-  const names = Object.keys(zip.files)
-  const oleNames = new Map(names.filter(n => /^BinData\/[^/]+\.ole$/i.test(n)).map(n => [n.slice(8).replace(/\.ole$/i, ""), n]))
-  const chartNames = new Set(names.filter(n => /^Chart\/chart\d*\.xml$/i.test(n)))
-  const raw = new Map<string, Buffer | string>()
-  const done = new Map<string, IRBlock[]>()
-  return {
-    /** 섹션 XML 이 가리키는 개체 원본을 읽어 둔다 */
-    async preload(xml: string): Promise<void> {
-      const want: Array<[string, string, boolean]> = []
-      for (const m of xml.matchAll(/\bchartIDRef="([^"]*)"/g)) { const ref = attrValue(m[1]); if (chartNames.has(ref)) want.push([`c:${ref}`, ref, true]) }
-      for (const m of xml.matchAll(/<(?:[A-Za-z][\w.-]*:)?ole\b[^>]*?\sbinaryItemIDRef="([^"]*)"/g)) {
-        const name = oleNames.get(attrValue(m[1]))
-        if (name) want.push([`o:${attrValue(m[1])}`, name, false])
-      }
-      for (const [key, name, chart] of want) {
-        if (done.has(key) || raw.has(key)) continue
-        try {
-          raw.set(key, chart ? await readZipEntry(zip.file(name)!, "text") : Buffer.from(await readZipEntry(zip.file(name)!, "uint8array")))
-        } catch {
-          done.set(key, []) // 깨진 개체는 건너뛴다 — 본문 파싱을 막지 않는다
-        }
-      }
-    },
-    /** 개체 표 블록(처음 부를 때 만든다). 읽어 두지 않은 개체는 undefined */
-    blocks(chart: boolean, ref: string): IRBlock[] | undefined {
-      const key = `${chart ? "c" : "o"}:${ref}`
-      if (!done.has(key)) {
-        const data = raw.get(key)
-        if (data === undefined) return undefined
-        raw.delete(key)
-        let out: IRBlock[] = []
-        try {
-          if (typeof data === "string") { const c = parseChartXml(data, warnings); if (c) out = budgetedChartBlocks(c, budget) }
-          else out = oleObjectBlocks(data, warnings, budget, sheetText)
-        } catch {
-          // 깨진 개체는 건너뛴다
-        }
-        done.set(key, out)
-      }
-      return done.get(key)
-    },
-  }
-}
 
 /** 이 ZIP 바이트의 엔트리 글을 이미 갖고 있다(엔트리 이름 → UTF-8 로 읽은 글). 가리기가 방금 써서 바로 다시 읽는 결과 파일의
  *  구역을 다시 풀고 읽지 않게 한다(33MB 구역이면 0.07초와 100MB). 글은 그 엔트리를 UTF-8 로 읽은 것과 같아야 한다 */
@@ -168,7 +110,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   }
 
   // ZIP 전체 파일 누적 압축해제 크기 추적 (비섹션 파일 포함)
-  const decompressed = { total: 0 }
+  const decompressed: BinaryBudget = { total: 0 }
 
   // 메타데이터 추출 (best-effort)
   const metadata: DocumentMetadata = {}
@@ -191,24 +133,32 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.keepEmptyParagraphs = options?.keepEmptyParagraphs
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
   shared.imageAlt = options?.imageAlt
-  // charts 옵션을 켰을 때만(차트·엑셀 개체). 원본 표 구조 모드(layoutTables "keep", 패치·세션·양식)는 내지 않는다 — 표 서수가 hp:tbl 과 어긋난다
-  // 차트 표도 본문 표와 같은 문서 표 칸 예산에 든다
-  const objects = options?.charts && options.layoutTables !== "keep" ? hwpxObjects(zip, warnings, shared.tableBudget) : undefined
-  if (objects) shared.objectBlocks = objects.blocks
+  const renderCharts = options?.chartImages === true && options.images !== false
+  const chartTables = options?.charts === true && options.layoutTables !== "keep"
+  if (renderCharts || chartTables) decompressed.oleBytes = new Map()
+  const chartParts = renderCharts || chartTables
+    ? await loadHwpxChartParts(zip, renderCharts, chartTables ? { warnings, budget: shared.tableBudget } : undefined, decompressed)
+    : undefined
+  if (chartParts) shared.chartCases = true
+  if (chartTables) shared.chartParts = chartParts
   // 섹션 근사 폴백 시 블록 pageNumber를 섹션 번호로 되돌리기 위한 구간 기록
   const sectionRanges: Array<{ sectionNum: number; start: number; end: number }> = []
+  const chartSource = renderCharts && chartParts ? new HwpxChartRenderSource(zip, chartParts) : undefined
   let parsedSections = 0
   for (let si = 0; si < sectionPaths.length; si++) {
     const file = zip.file(sectionPaths[si])
-    if (!file) continue
+    if (!file) { chartSource?.skip(sectionPaths[si]); continue }
     try {
       const xml = known?.get(sectionPaths[si]) ?? await readZipEntry(file, "text", decompressed.total)
       decompressed.total += xml.length * 2
       if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new ZipBombError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
-      if (objects) await objects.preload(xml)
       const start = allBlocks.length
-      // 펼침 인자(push(...))는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다. 하나씩 넣는다
-      for (const b of parseSectionXml(xml, styleMap, warnings, si + 1, shared)) allBlocks.push(b)
+      const document = readSectionXml(xml, warnings)
+      if (chartParts) await chartParts.readDocument(document)
+      const section = parseSectionDocument(document, xml.includes("deleteBegin"), styleMap, warnings, si + 1, shared,
+        chartSource ? (doc, ctx) => chartSource.inspectSection(file.name, doc, ctx) : undefined)
+      // 펼침 인자는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다.
+      for (const b of section) allBlocks.push(b)
       sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length })
       parsedSections++
       options?.onProgress?.(parsedSections, sectionPaths.length)
@@ -216,6 +166,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       // bomb 가드만 전체 실패로 승격 — 한 섹션의 XML fatalError(KordocError)는
       // PARTIAL_PARSE로 강등해 나머지 섹션 파싱을 계속한다
       if (secErr instanceof ZipBombError) throw secErr
+      chartSource?.skip(sectionPaths[si])
       warnings.push({ page: si + 1, message: `섹션 ${si + 1} 파싱 실패: ${secErr instanceof Error ? secErr.message : "알 수 없는 오류"}`, code: "PARTIAL_PARSE" })
     }
   }
@@ -267,6 +218,11 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   const markdown = blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
-  return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos }
+  const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)
+  return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...(charts && chartSource ? {
+    nativeChartImages: charts.charts, chartRenderBuffer: charts.legacy,
+    chartRenderProxyPrefix: charts.proxyPrefix, chartAnchorPages: charts.anchors,
+    readChartOle: (section, paragraph, _control, _warnings, cell) => chartSource.readOle(section, paragraph, cell),
+  } : {}) }
 }
 

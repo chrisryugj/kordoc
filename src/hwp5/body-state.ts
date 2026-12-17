@@ -67,6 +67,19 @@ export function createHwp5DocState(): Hwp5DocState {
   }
 }
 
+/** 프리패스 페이지 맵. base: 이전 섹션 누적 페이지, pageAtPara: top-level 문단 순번별 페이지,
+ *  rowPages: 행 사이에서 쪽을 넘는 표(CTRL_HEADER 레코드 자리) → 행마다 섹션 내 0-based 쪽 (#369), rowEnds: 행마다 칸 글이 끝나는 쪽 (#373),
+ *  oleControlPages: OLE 개체 컨트롤 자리 → 놓인 쪽(차트 그림 쪽 배정) */
+export interface Hwp5PageMap {
+  base: number
+  pageAtPara: number[]
+  rowPages?: ReadonlyMap<number, number[]>
+  rowEnds?: ReadonlyMap<number, number[]>
+  cellPages?: ReadonlyMap<number, Array<{ text: string; page: number; split?: true }>>
+  ctrlPages?: ReadonlyMap<number, number>
+  oleControlPages?: ReadonlyMap<number, number>
+}
+
 export interface Hwp5Ctx {
   docInfo: HwpDocInfo | null
   warnings: ParseWarning[]
@@ -76,9 +89,8 @@ export interface Hwp5Ctx {
   /** 현재 페이지 (#66) — layout 모드에서 top-level 문단마다 갱신, 셀/중첩은 호스트 상속.
    *  섹션 근사 모드에선 sectionNum 고정 */
   page: number
-  /** 프리패스 페이지 맵. base: 이전 섹션 누적 페이지, pageAtPara: top-level 문단 순번별 페이지,
-   *  rowPages: 행 사이에서 쪽을 넘는 표(CTRL_HEADER 레코드 자리) → 행마다 섹션 내 0-based 쪽 (#369), rowEnds: 행마다 칸 글이 끝나는 쪽 (#373) */
-  pageMap?: { base: number; pageAtPara: number[]; rowPages?: Map<number, number[]>; rowEnds?: Map<number, number[]>; cellPages?: Map<number, Array<{ text: string; page: number; split?: true }>>; ctrlPages?: Map<number, number> }
+  /** 프리패스 페이지 맵 (Hwp5PageMap 참고) */
+  pageMap?: Hwp5PageMap
   /** 지금까지 만난 top-level 문단 수 (pageAtPara 인덱스) */
   topOrdinal: number
   /** 표 CTRL_HEADER 레코드 인덱스 → sourceId (table-ids.ts 프리패스, 렌더 region 조인 키 #76) */

@@ -69,6 +69,7 @@ const optionsSchema = z.object({
   xlsxPercent: z.boolean(),
   pptxOrder: z.enum(["xml", "position"]),
   charts: z.boolean(),
+  chartImages: z.boolean(),
   imageFormat: z.enum(["png", "webp"]),
   imagePlacement: z.enum(["page-end", "flow"]),
   dropBlankImages: z.boolean(),

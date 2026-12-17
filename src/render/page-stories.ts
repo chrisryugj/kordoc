@@ -1,66 +1,26 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
+import { masterStories, runningStories } from "../hwpx/running-stories.js"
 import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./para-model.js"
 import { docColor } from "./head-styles.js"
-
-/**
- * 구역 본문의 컨트롤과 그 쪽. 표 칸·글상자 안 문단의 컨트롤도 낸다(쪽은 그 표가 달린 최상위 문단의 첫 줄): 보도자료는 첫 머리 표 칸에
- * 쪽 번호 위치가 든 문서가 많아 최상위 문단만 보면 모든 쪽에 번호가 없었다. 머리말·각주 같은 컨트롤과 구역 정의(secPr 에 든 꼬리말) 안은 따로 된 이야기라
- * 들어가지 않는다
- */
-export function bodyControls(root: Element, paraPages: Map<Element, number[]>): Array<{ ctrl: Element; run: Element | null; page: number }> {
-  const out: Array<{ ctrl: Element; run: Element | null; page: number }> = []
-  const walk = (el: Element, run: Element | null, page: number): void => {
-    for (const c of elements(el)) {
-      const tag = ln(c)
-      if (tag === "ctrl") out.push({ ctrl: c, run, page })
-      else if (tag !== "t" && tag !== "linesegarray" && tag !== "secPr" && !isDeletedControl(c)) walk(c, tag === "run" ? c : run, page)
-    }
-  }
-  for (const p of elements(root)) if (ln(p) === "p") walk(p, null, paraPages.get(p)?.[0] ?? 0)
-  return out
-}
 
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
   geom: { ML: number; MT: number; PH: number; BODY_W: number }): PageStory[] {
-  const secPr = findFirst(root, "secPr"), visibility = secPr && findChildByLocalName(secPr, "visibility")
+  const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
-  const declarations: Array<{ el: Element; page: number; kind: string }> = []
-  const hidden = new Map<number, Set<string>>()
-  for (const { ctrl, page } of bodyControls(root, paraPages)) for (const el of elements(ctrl)) {
-    if (isDeletedControl(el)) continue
-    const kind = ln(el)
-    if (kind === "header" || kind === "footer") declarations.push({ el, page, kind })
-    else if (kind === "pageHiding") {
-      const kinds = hidden.get(page) ?? new Set<string>()
-      for (const name of ["Header", "Footer", "MasterPage"]) if (num(el, `hide${name}`)) kinds.add(name)
-      hidden.set(page, kinds)
-    }
-  }
-  const parity = (type: string, n: number): boolean => type === "BOTH" || (type === "ODD" && n % 2 === 1) || (type === "EVEN" && n % 2 === 0)
+  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl)
+  const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
     const n = pageBase + page + 1
-    const hides = (name: string): boolean => hidden.get(page)?.has(name) === true || (page === 0 && num(visibility, `hideFirst${name}`) !== 0)
-    if (!hides("MasterPage")) {
-      // ODD/EVEN replace BOTH on their pages; they are not an overlay.
-      const matching = masters.filter(m => m.getAttribute("type") === (n % 2 ? "ODD" : "EVEN"))
-      const both = masters.filter(m => (m.getAttribute("type") || "BOTH") === "BOTH")
-      const normal = (matching.length ? matching : both).slice(-1)
-      const specific = masters.filter(m => m.getAttribute("type") === "LAST_PAGE" ? page === pageCount - 1 : m.getAttribute("type") === "OPTIONAL_PAGE" && num(m, "pageNumber") === page + 1)
-      const special = specific.slice(-1)
-      const selected = special.length && !num(special[0], "pageDuplicate") ? special : [...normal, ...special]
-      for (const master of selected) {
-        const sub = findChildByLocalName(master, "subList")
-        if (sub) out.push({ sub, page, x: geom.ML, y: geom.MT, width: geom.BODY_W, layer: num(master, "pageFront") ? 2 : -2 })
-      }
+    for (const master of running.hides("MasterPage", n) ? [] : mastersOnPage(n)) {
+      const sub = findChildByLocalName(master, "subList")
+      if (sub) out.push({ sub, page, x: geom.ML, y: geom.MT, width: geom.BODY_W, layer: num(master, "pageFront") ? 2 : -2 })
     }
-    for (const kind of ["header", "footer"]) {
-      if (hides(kind === "header" ? "Header" : "Footer")) continue
-      const eligible = declarations.filter(d => d.kind === kind && d.page <= page && parity(d.el.getAttribute("applyPageType") || "BOTH", n))
-      const decl = eligible[eligible.length - 1]
-      const sub = decl && findChildByLocalName(decl.el, "subList")
+    for (const kind of ["header", "footer"] as const) {
+      const decl = running.active(kind, n)
+      const sub = decl && findChildByLocalName(decl, "subList")
       if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W })
     }
   }

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createRequire } from "node:module"
+import { hwpxToHwp, markdownToHwpx } from "../src/index.js"
 
 const require = createRequire(import.meta.url)
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
@@ -54,6 +55,24 @@ test("#98 -o 로 같은 폴더에 차례로 변환해도 앞 문서 그림이 �
     const ma = JSON.parse(readFileSync(join(dir, "images", "a", "manifest.json"), "utf-8"))
     const ea = ma.find((m: { source?: string }) => m.source === "BinData/extra.png")
     assert.deepEqual(readFileSync(join(dir, "images", "a", ea.name)), Buffer.from(RED, "base64"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("HWP chunks의 --inline-images도 그림 데이터를 담는다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-imgdir-"))
+  try {
+    const image = Buffer.from(RED, "base64")
+    const hwpx = await markdownToHwpx("앞 문단\n\n![그림](picture.png)\n\n뒤 문단", { images: { "picture.png": image } })
+    const input = join(dir, "input.hwp")
+    const output = join(dir, "chunks.json")
+    writeFileSync(input, await hwpxToHwp(hwpx))
+    const result = runCli([input, "--format", "chunks", "--inline-images", "-o", output])
+    assert.equal(result.status, 0, result.stderr)
+    const chunks: { text: string }[] = JSON.parse(readFileSync(output, "utf-8"))
+    assert.ok(chunks.some(chunk => chunk.text.includes(`![image](data:image/png;base64,${RED})`)), chunks.map(chunk => chunk.text).join("\n"))
+    assert.equal(existsSync(join(dir, "images")), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

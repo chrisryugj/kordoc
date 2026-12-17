@@ -1,5 +1,5 @@
 /**
- * HWPX → HWP 5.0 (바이너리). kordoc 은 HWPX 를 만들고, HWP 로 저장할 때만 rhwp(@rhwp/core WASM)로 옮긴다.
+ * HWPX → HWP 5.0 (바이너리). kordoc 이 만든 HWPX 를 rhwp(@rhwp/core WASM)로 옮긴다.
  * @rhwp/core 는 optional peer dep(풀면 32MB) — 없으면 KordocError(조치 안내).
  *
  * rhwp 변환은 동기 wasm 이라 도는 동안 이벤트 루프를 막는다. 큰 문서에서 초선형이라(원고 6만 자 17.8초, 12만 자 200초 넘음)
@@ -12,13 +12,7 @@ import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { KordocError } from "../utils.js"
-
-interface RhwpExport { contentLoss(): string; takeBytes(): Uint8Array; free(): void }
-interface RhwpDocument { exportHwpWithReport(): RhwpExport; free(): void }
-interface Rhwp {
-  default(input: { module_or_path: Uint8Array }): Promise<unknown>
-  HwpDocument: new (data: Uint8Array) => RhwpDocument
-}
+import { loadRhwp } from "./rhwp.js"
 
 export interface HwpxToHwpOptions {
   /** HWP 로 옮기며 빠진 내용(rhwp 손실 보고)을 여기에 더한다 */
@@ -38,24 +32,6 @@ const LOSS_LABEL: Record<string, string> = {
 }
 
 const MISSING = "HWP 저장에는 @rhwp/core 가 필요합니다 (npm install @rhwp/core). HWPX 는 없이 됩니다"
-
-let loading: Promise<Rhwp> | null = null
-
-function loadRhwp(): Promise<Rhwp> {
-  loading ??= (async () => {
-    let rhwp: Rhwp
-    try {
-      rhwp = (await import("@rhwp/core")) as unknown as Rhwp
-    } catch {
-      throw new KordocError(MISSING)
-    }
-    // wasm 은 패키지 안 파일을 넘긴다 — 넘기지 않으면 fetch 로 찾는다
-    await rhwp.default({ module_or_path: await readFile(createRequire(import.meta.url).resolve("@rhwp/core/rhwp_bg.wasm")) })
-    return rhwp
-  })()
-  loading.catch(() => { loading = null })
-  return loading
-}
 
 /** worker 에 넘길 rhwp 모듈 주소와 한 번 컴파일한 wasm(스레드마다 다시 컴파일하지 않는다) */
 let workerAssets: Promise<{ url: string; module: WebAssembly.Module }> | null = null
@@ -140,8 +116,9 @@ export async function hwpxToHwp(hwpx: Uint8Array | ArrayBuffer, options?: HwpxTo
     pushLosses(loss, options)
     return bytes
   }
-  const { HwpDocument } = await loadRhwp()
-  const doc = new HwpDocument(data)
+  const rhwp = await loadRhwp()
+  if (!rhwp) throw new KordocError(MISSING)
+  const doc = new rhwp.HwpDocument(data)
   try {
     const out = doc.exportHwpWithReport()
     try {
