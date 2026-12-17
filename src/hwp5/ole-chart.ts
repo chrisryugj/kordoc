@@ -20,6 +20,22 @@ const storageOf = (data: Buffer | undefined) => {
   }
 }
 
+/**
+ * rhwp 가 차트로 그리는 OLE 개체인가: 복합 문서 맨 위에 빈 것이 아닌 OOXMLChartContents 스트림이나 Contents(대소문자 무시, 옛 한글 차트)
+ * 스트림이 있다(rhwp parser/ole_container.rs 와 같은 판정). 엑셀 개체(Workbook)·그 밖 개체는 문서 조판 없이 건너뛴다(chartImages).
+ * unreadable: 복합 문서로 읽지 못한 자료를 무엇으로 볼지
+ */
+export function oleHoldsChart(data: Buffer | undefined, unreadable = false): boolean {
+  const CFB_MAGIC = "d0cf11e0"
+  const cfb = data && data.length >= 8 && data.toString("hex", 0, 4) === CFB_MAGIC
+    ? (() => { try { return readCfb(data) } catch { return null } })()
+    : storageOf(data)
+  if (!cfb) return unreadable
+  const root = cfb.FullPaths[0] ?? ""
+  return cfb.FileIndex.some((e, i) => e.type === 2 && e.size > 0 && cfb.FullPaths[i] === root + e.name
+    && (e.name === "OOXMLChartContents" || e.name.toLowerCase() === "contents"))
+}
+
 export function oleChartXml(data: Buffer | undefined): Buffer | null {
   const cfb = storageOf(data)
   const e = cfb ? findCfb(cfb, "OOXMLChartContents") : null

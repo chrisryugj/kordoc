@@ -364,15 +364,18 @@ export function inlineImagesIntoMarkdown(
   images: ReadonlyArray<InlineImage>,
   opts?: { compress?: boolean; budget?: PixelBudget },
 ): string {
-  const compress = opts?.compress !== false
-  const budget = opts?.budget ?? newPixelBudget()
+  const budget = opts?.compress === false ? undefined : opts?.budget ?? newPixelBudget()
+  return createImageInliner(images, budget)(markdown)
+}
+
+export function createImageInliner(images: ReadonlyArray<InlineImage>, budget?: PixelBudget): (markdown: string) => string {
   // 파일명 → data URI 사전 구축 후 단일 패스 치환 — 이미지 k개마다 전문 재스캔하던
   // O(k²) 제거. 맵에 없는 파일명 참조는 원문 그대로 둔다 (기존 계약 동일).
   const uris = new Map<string, string>()
   for (const img of images) {
     let bytes = img.data
     let mime = img.mimeType
-    if (compress && mime === "image/bmp") {
+    if (budget && mime === "image/bmp") {
       const png = decodeInBudget(budget, img.filename, b => bmpToPng(img.data, b))
       if (png) {
         bytes = png
@@ -381,15 +384,12 @@ export function inlineImagesIntoMarkdown(
     }
     uris.set(img.filename, `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`)
   }
-  if (uris.size === 0) return markdown
-  // FILENAME 과 images/FILENAME 접두사를 모두 정확한 파일명 기준으로 치환
-  let out = markdown.replace(/!\[image\]\((?:images\/)?([^()\s]+)\)/g, (m, name: string) => {
+  if (uris.size === 0) return markdown => markdown
+  return markdown => markdown.replace(/!\[image\]\((?:images\/)?([^()\s]+)\)/g, (m, name: string) => {
     const uri = uris.get(name)
     return uri !== undefined ? `![image](${uri})` : m
-  })
-  out = out.replace(/(<img\b[^>]*\bsrc=")(?:images\/)?([^"]*)(")/g, (m, pre: string, name: string, post: string) => {
+  }).replace(/(<img\b[^>]*\bsrc=")(?:images\/)?([^"]*)(")/g, (m, pre: string, name: string, post: string) => {
     const uri = uris.get(name)
     return uri !== undefined ? `${pre}${uri}${post}` : m
   })
-  return out
 }

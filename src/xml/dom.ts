@@ -479,7 +479,7 @@ export function warnInto(warnings: ParseWarning[] | undefined, part: string): { 
 
 /** @xmldom DOMParser 와 같은 생성자·메서드 (mimeType 은 받기만 한다 — 늘 XML 로 읽는다) */
 export class DOMParser {
-  constructor(private readonly options?: { onError?: OnError }) {}
+  constructor(private readonly options?: { onError?: OnError; reportReplacementCharacters?: boolean }) {}
   parseFromString(source: string, _mimeType?: string): Document {
     const onError = this.options?.onError
     const w = wasm()
@@ -488,7 +488,7 @@ export class DOMParser {
     let text = source
     // 맨 앞 BOM 은 버린다 (@xmldom 은 루트 밖 글 오류로 알렸다)
     if (text.charCodeAt(0) === 0xfeff) { text = text.slice(1); issues.push({ level: "error", count: 1, msg: "문서 맨 앞 BOM(U+FEFF)을 버림" }) }
-    if (text.includes("\ufffd")) issues.push({ level: "warning", count: 1, msg: "대체 문자(U+FFFD)가 있음 — 원본 인코딩이 깨졌을 수 있음" })
+    if (this.options?.reportReplacementCharacters !== false && text.includes("\ufffd")) issues.push({ level: "warning", count: 1, msg: "대체 문자(U+FFFD)가 있음 — 원본 인코딩이 깨졌을 수 있음" })
     if (text.includes("\r")) text = text.replace(/\r\n?/g, "\n")
     const doc = build(w, text) ?? build(w, text, issues)!
     for (const { level, count, msg } of issues) onError?.(level, count > 1 ? `${msg} (외 ${count - 1}건)` : msg)

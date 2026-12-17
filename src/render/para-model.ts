@@ -167,7 +167,7 @@ export function prepareDeletedRanges(root: Element, depth = 0): void {
   nested(root, depth)
 }
 
-export function buildPara(p: Element): ParaModel {
+export function buildPara(p: Element, onControl?: (el: Element, index: number) => void): ParaModel {
   const chars: ParaChar[] = []
   const objs: ParaObj[] = []
   let segs: Seg[] = []
@@ -181,6 +181,7 @@ export function buildPara(p: Element): ParaModel {
       runs.push({ at: chars.length, prId })
       for (const ch of elements(runEl)) {
         const cn = ln(ch)
+        if (cn !== "t") onControl?.(ch, chars.length)
         if (cn === "t") {
           const del = { deleted }
           pushTextSlots(ch, chars, prId, 0, del)

@@ -1,13 +1,16 @@
 /** HWP 5.x 바이너리 파서 — OLE2 컨테이너 → 섹션 → Markdown */
 
+import { createRequire } from "node:module"
+import { deflateRawSync } from "node:zlib"
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
-  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, type HwpRecord, type HwpDocInfo, type HwpFileHeader, type StreamCheck,
+  FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES, MAX_RECORDS, TAG_PARA_HEADER, TAG_SHAPE_COMPONENT_OLE,
+  type HwpRecord, type HwpDocInfo, type HwpFileHeader, type StreamCheck,
 } from "./record.js"
-import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient } from "./images.js"
+import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient, normalizeBinPayload, type BinBudget } from "./images.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
-import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
+import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
@@ -16,14 +19,15 @@ import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
-import { isFormLabelLine, KordocError } from "../utils.js"
+import { isFormLabelLine, KordocError, toArrayBuffer } from "../utils.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
-import { oleObjectBlocks } from "./ole-chart.js"
+import { oleHoldsChart, oleObjectBlocks } from "./ole-chart.js"
 import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
+import { clearSectionOleReferences, hwp5OleAnchorPages, hwp5OleControls, suppressDeletedChartReferences } from "./chart-render-source.js"
 
 export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type Hwp5DocState } from "./body.js"
 
@@ -192,7 +196,13 @@ export function sectionLimitWarning(c: Hwp5Container, count: number, declared: n
 /** 섹션 스트림 → 레코드 (누적 압축해제 상한). 실패한 섹션은 null + PARTIAL_PARSE 경고(스트림이 없는 null 자리는 이미 경고했다).
  *  레코드 수는 문서 전체로 maxRecords 까지: 넘으면 거기서 멈추고 PARTIAL_PARSE 경고(구역마다 따로 세면 구역 수만큼 메모리가 늘어난다) */
 export function readHwp5SectionRecords(c: Hwp5Container, sections: Array<Buffer | null>, warnings: ParseWarning[], maxRecords = MAX_RECORDS): (HwpRecord[] | null)[] {
-  const out: (HwpRecord[] | null)[] = []
+  return decodeHwp5Sections(c, sections, warnings, maxRecords).map(section => section?.records ?? null)
+}
+
+interface DecodedSection { data: Buffer; records: HwpRecord[]; truncated?: boolean }
+
+function decodeHwp5Sections(c: Hwp5Container, sections: Array<Buffer | null>, warnings: ParseWarning[], maxRecords = MAX_RECORDS): (DecodedSection | null)[] {
+  const out: (DecodedSection | null)[] = []
   let totalDecompressed = 0
   let recordsLeft = maxRecords
   for (let si = 0; si < sections.length; si++) {
@@ -208,7 +218,7 @@ export function readHwp5SectionRecords(c: Hwp5Container, sections: Array<Buffer 
       const info: { truncated?: boolean; cut?: boolean } = {}
       const records = readRecords(data, info, recordsLeft)
       recordsLeft -= records.length
-      out.push(records)
+      out.push({ data, records, truncated: info.truncated })
       if (info.truncated) {
         warnings.push({ page: si + 1, message: `섹션 ${si + 1}: 문서 레코드 ${maxRecords.toLocaleString("en-US")}개 상한에서 읽기를 멈춰 뒤 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
       }
@@ -225,9 +235,11 @@ export function readHwp5SectionRecords(c: Hwp5Container, sections: Array<Buffer 
 
 /** BinData 스토리지 — storageId(16진 BIN%04X) → 바이트(항목별 압축 정규화) */
 /** releaseRaw: 항목을 푼 뒤 압축 바이트(컨테이너 스트림 포함)를 놓는다. 같은 컨테이너로 BinData 를 다시 읽지 않는 쪽만 */
-export function readHwp5BinData(c: Hwp5Container, releaseRaw = false): Map<number, { data: Buffer; name: string }> {
+export function readHwp5BinData(c: Hwp5Container, releaseRaw = false, budget?: BinBudget): Map<number, { data: Buffer; name: string }> {
   const readStream = c.encrypted ? c.findStream : undefined
-  return c.cfb ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings, releaseRaw) : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings, releaseRaw)
+  return c.cfb
+    ? collectHwp5BinData(c.cfb.FileIndex, readStream, c.warnings, releaseRaw, budget)
+    : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings, releaseRaw, budget)
 }
 
 /** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나) */
@@ -254,7 +266,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
 
   // (#66) 1단계: 섹션 레코드 확보 + 실제 페이지 프리패스 — 조판 캐시(PARA_LINE_SEG)가
   // 전 섹션에서 신뢰 가능하면 layout 모드(실제 페이지), 아니면 종전 섹션 근사.
-  const sectionRecords = readHwp5SectionRecords(c, sections, warnings)
+  const decodedSections = decodeHwp5Sections(c, sections, warnings)
+  const sectionRecords = decodedSections.map(section => section?.records ?? null)
   // 글자 모양 id → 글자 크기(기준 크기 @42, 1000 = 10pt). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380)
   const charSize = (id: number): number | undefined => docInfo?.charShapes[id]?.fontSize || undefined
   const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize) : null)
@@ -288,18 +301,54 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   doc.imageAlt = options?.imageAlt
   doc.trackChanges = (c.header.flags & FLAG_TRACK_CHANGES) !== 0
   // OLE 개체(차트·엑셀): BinData 는 개체를 처음 만날 때 한 번만 읽는다
-  let bins: Map<number, { data: Buffer; name: string }> | undefined
+  const oleData = new Map<number, Buffer | undefined>()
+  const binBudget: BinBudget = { used: 0, warnings }
+  let fallbackBins: ReturnType<typeof readHwp5BinData> | undefined
+  let oleReadLimited = false
+  const readOleStream = (path: string): Buffer | null => {
+    if (!cfb || encrypted) return findStream(path)
+    const entry = findCfb(cfb, path)
+    const data = entry?.type === 2 ? entry.content : undefined
+    return data ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : null
+  }
+  let extensions: Map<number, string> | undefined
+  const readOle = (storageId: number) => {
+    if (!oleReadLimited && !oleData.has(storageId)) {
+      extensions ??= new Map(docInfo?.binData.map(item => [item.storageId, item.extension]))
+      const extension = extensions.get(storageId)
+      const path = `/BinData/BIN${storageId.toString(16).padStart(4, "0")}`
+      try {
+        const raw = extension
+          ? (/^[a-z0-9]+$/i.test(extension) ? readOleStream(`${path}.${extension}`) : null)
+          : readOleStream(path + ".OLE") ?? readOleStream(path)
+        oleData.set(storageId, raw ? normalizeBinPayload(raw, binBudget, path) : undefined)
+      } catch (err) {
+        oleReadLimited = err instanceof CfbReadLimitError
+        binBudget.warnings?.push({ code: "SKIPPED_IMAGE", message: `${path} 을(를) 읽지 못했습니다: ${err instanceof Error ? err.message : "알 수 없는 오류"}` })
+        oleData.set(storageId, undefined)
+      }
+    }
+    return oleData.get(storageId)
+  }
   const charts = new Map<number, IRBlock[]>()
+  const renderCharts = options?.chartImages && options.images !== false
   // charts 옵션을 켰을 때만(차트·엑셀 개체). 원본 표 구조 모드(layoutTables "keep", 패치·양식)는 내지 않는다 — 표 서수가 원본 표와 어긋난다
   // 엑셀 개체 시트 글자 예산은 문서 하나에 하나(개체마다 새로 잡으면 개체 수만큼 곱해진다)
   const sheetText: SheetTextBudget = { left: MAX_SHEET_TEXT, cells: doc.tableBudget }
   if (options?.charts && options.layoutTables !== "keep") doc.oleBlocks = storageId => {
     if (!charts.has(storageId)) {
-      bins ??= readHwp5BinData(c)
-      charts.set(storageId, oleObjectBlocks(bins.get(storageId)?.data, warnings, doc.tableBudget, sheetText))
+      let data = readOle(storageId)
+      if (!data && !oleReadLimited) {
+        fallbackBins ??= readHwp5BinData(c, false, binBudget)
+        data = fallbackBins.get(storageId)?.data
+      }
+      charts.set(storageId, oleObjectBlocks(data, warnings, doc.tableBudget, sheetText))
     }
     return charts.get(storageId)!
   }
+  const oleRefs = new Map<number, Map<string, number>>()
+  const chartAnchorPages = new Map<number, Map<number, number>>()
+  const chartTableAnchorPages = new Map<number, Map<number, Map<number, number>>>()
   let parsedSections = 0
   let pageBase = 0
   let uncertainFrom: number | undefined, cacheGapFrom: number | undefined, unsizedFrom: number | undefined
@@ -312,8 +361,16 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     if (layoutPages && detect.unsizedFrom != null) unsizedFrom ??= pageBase + detect.unsizedFrom + 1
     if (!layoutPages && pageFilter && !pageFilter.has(si + 1)) continue
     try {
+      const olePages = layoutPages && (renderCharts || doc.oleBlocks)
+        ? hwp5OleAnchorPages(records, detect, pageBase) : undefined
+      if (renderCharts && (!layoutPages || olePages?.anchors.size)) {
+        if (olePages) chartAnchorPages.set(si, olePages.anchors)
+        const { refs, tables } = hwp5OleControls(records, pageBase, layoutPages ? detect : undefined)
+        if (refs.size) oleRefs.set(si, refs)
+        if (tables.size) chartTableAnchorPages.set(si, tables)
+      }
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
-        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara, rowPages: detect.rowPages, rowEnds: detect.rowEnds, cellPages: detect.cellPages, ctrlPages: detect.ctrlPages } : undefined, sectionTableIds[si])
+        layoutPages ? { base: pageBase, pageAtPara: detect.pageAtPara, rowPages: detect.rowPages, rowEnds: detect.rowEnds, cellPages: detect.cellPages, ctrlPages: detect.ctrlPages, oleControlPages: olePages?.controls } : undefined, sectionTableIds[si])
       // 하나씩: push(...) 펼침은 블록 12만 개쯤에서 호출 스택이 넘쳐 구역째 빠졌다
       for (const b of sectionBlocks) bodyBlocks.push(b)
       parsedSections++
@@ -390,7 +447,171 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     }
   }
   const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos, warnings) : undefined
-  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos }
+  let chartSource: ReturnType<typeof prepareChartRenderSource> | undefined
+  if (renderCharts) {
+    if (sectionCap && sections.length === MAX_SECTIONS) {
+      warnings.push({ code: "SKIPPED_IMAGE", message: "본문 구역 수 상한을 넘어 차트 그림을 생략했습니다" })
+      chartSource = { chartRenderBuffer: null }
+    } else {
+      // 차트를 담은 OLE 개체(rhwp 가 차트로 그리는 개체)가 없으면 문서 조판을 부르지 않는다. 읽기 상한에 걸려 모르면 조판한다
+      const chartOles = new Map<number, boolean>()
+      const holdsChart = (record: HwpRecord): boolean => {
+        const id = record.data.length >= 14 ? record.data.readUInt16LE(12) : 0
+        if (!chartOles.has(id)) {
+          const entry = id ? docInfo?.binData[id - 1] : undefined
+          const data = entry && entry.kind !== "link" && entry.storageId ? readOle(entry.storageId) : undefined
+          chartOles.set(id, data ? oleHoldsChart(data) : oleReadLimited)
+        }
+        return chartOles.get(id)!
+      }
+      chartSource = prepareChartRenderSource(c, sections, decodedSections, chartAnchorPages, chartTableAnchorPages, holdsChart, layoutPages ? sectionDetects : undefined)
+    }
+  }
+  const readChartOle: InternalParseResult["readChartOle"] = async (section, paragraph, control, renderWarnings, cell) => {
+    const id = oleRefs.get(section)?.get(`${paragraph}:${control}:${cell ?? ""}`)
+    const entry = id && docInfo?.binData[id - 1]
+    if (entry && entry.kind !== "link" && entry.storageId) {
+      binBudget.warnings = renderWarnings
+      return readOle(entry.storageId)
+    }
+  }
+  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}) }
+}
+
+/** 조판 엔진이 ViewText의 지운 개체를 그리지 않도록 파서가 본 섹션만 담은 사본을 만든다. */
+function prepareChartRenderSource(
+  c: Hwp5Container,
+  sections: Array<Buffer | null>,
+  decoded: (DecodedSection | null)[],
+  chartAnchorPages: Map<number, Map<number, number>>,
+  chartTableAnchorPages: Map<number, Map<number, Map<number, number>>>,
+  holdsChart: (oleRecord: HwpRecord) => boolean,
+  detects?: (Hwp5SectionPageDetect | null)[],
+): Pick<InternalParseResult, "chartRenderBuffer" | "chartAnchorPages" | "chartTableAnchorPages"> {
+  const { cfb, lenientCfb, distribution, compressed, encrypted, header, warnings } = c
+  const track = Boolean(header.flags & FLAG_TRACK_CHANGES)
+  const fullPaths = cfb?.FullPaths
+  const root = fullPaths?.[0]
+  const hasView = root && fullPaths
+    ? fullPaths.some(path => path.slice(root.length).toLowerCase().startsWith("viewtext/"))
+    : lenientCfb?.hasStorage("/ViewText")
+  const copy = track || (!distribution && !!hasView) || decoded.some(section => section?.truncated)
+  const aesPadded = distribution && !compressed
+  // 차트를 담은 OLE 개체가 없으면(엑셀 개체 등만 있어도) 조판하지 않는다
+  let noOleRecords = false
+  try {
+    noOleRecords = decoded.every(section => !completeChartSection(section, aesPadded).records
+      .some(record => record.tagId === TAG_SHAPE_COMPONENT_OLE && holdsChart(record)))
+  } catch { /* 손상된 섹션은 기존 조판 경로에서 처리한다. */ }
+  if (noOleRecords && !copy) return { chartRenderBuffer: null }
+  if (!copy && !chartAnchorPages.size && !noOleRecords) return {}
+
+  try {
+    if (!cfb?.FileIndex || !fullPaths || !root || (distribution && encrypted)) throw new Error("본문 스트림을 확인할 수 없습니다")
+    const paths = fullPaths.map(path => path.startsWith(root) ? path.slice(root.length) : "")
+    const source = distribution ? "viewtext" : "bodytext"
+    const sourcePaths = paths.map(path => path.toLowerCase())
+      .filter(path => path.startsWith(source + "/") && /^section\d+$/.test(path.slice(source.length + 1)))
+    if (sourcePaths.length !== sections.length || sections.some((_, i) => !sourcePaths.includes(`${source}/section${i}`))) {
+      throw new Error("본문 섹션 경로가 일치하지 않습니다")
+    }
+    if (noOleRecords) return { chartRenderBuffer: null }
+    if (!copy) return { chartAnchorPages, ...(chartTableAnchorPages.size ? { chartTableAnchorPages } : {}) }
+
+    const writer: Pick<typeof import("cfb"), "utils" | "write"> = createRequire(import.meta.url)("cfb")
+    const render = writer.utils.cfb_new()
+    for (const [i, originalPath] of paths.entries()) {
+      const path = originalPath.toLowerCase()
+      const entry = cfb.FileIndex[i]
+      if (!originalPath || entry?.type !== 2 || path === "\x01sh33tj5" || path.startsWith("viewtext/") || path.startsWith("bodytext/")) continue
+      if (!entry.content) continue
+      const data = path === "fileheader" || !encrypted ? entry.content : c.findStream("/" + originalPath)
+      if (!data) throw new Error("조판 스트림을 읽을 수 없습니다")
+      if (path === "fileheader") {
+        const plainHeader = Buffer.from(data)
+        plainHeader.writeUInt32LE((header.flags & ~(FLAG_TRACK_CHANGES | FLAG_DISTRIBUTION | FLAG_ENCRYPTED)) >>> 0, 36)
+        writer.utils.cfb_add(render, "/FileHeader", plainHeader, { unsafe: true })
+      } else {
+        writer.utils.cfb_add(render, "/" + originalPath, data, { unsafe: true })
+      }
+    }
+    let readableSections = 0
+    let pageBase = 0
+    for (let i = 0; i < decoded.length; i++) {
+      let section: DecodedSection | undefined
+      let stream: Buffer
+      try {
+        section = completeChartSection(decoded[i], aesPadded)
+        const final = track ? suppressDeletedChartReferences(section.data, section.records) : section.data
+        const original = sections[i]
+        stream = !distribution && final === section.data && original ? original : compressed ? deflateRawSync(final) : final
+        readableSections++
+      } catch {
+        chartAnchorPages.delete(i)
+        chartTableAnchorPages.delete(i)
+        warnings.push({
+          code: "SKIPPED_IMAGE", page: detects ? pageBase + 1 : i + 1,
+          message: `섹션 ${i + 1}의 최종 본문을 확인할 수 없어 차트 그림을 생략했습니다`,
+        })
+        const placeholder = chartlessSection(section ?? (aesPadded ? null : decoded[i]))
+        stream = compressed ? deflateRawSync(placeholder) : placeholder
+      }
+      writer.utils.cfb_add(render, `/BodyText/Section${i}`, stream, { unsafe: true })
+      pageBase += detects?.[i]?.pages ?? 0
+    }
+    return readableSections
+      ? {
+          chartRenderBuffer: toArrayBuffer(writer.write(render, { type: "buffer" })),
+          ...(chartAnchorPages.size ? { chartAnchorPages } : {}),
+          ...(chartTableAnchorPages.size ? { chartTableAnchorPages } : {}),
+        }
+      : { chartRenderBuffer: null }
+  } catch {
+    if (!copy) return {}
+    warnings.push({ code: "SKIPPED_IMAGE", message: "조판용 최종 본문을 확인할 수 없어 차트 그림을 생략했습니다" })
+    return { chartRenderBuffer: null }
+  }
+}
+
+function chartlessSection(section: DecodedSection | null): Buffer {
+  if (section) {
+    const { data, records } = section
+    const end = chartSectionEnd(data, records[records.length - 1])
+    // 잘린 꼬리를 버리고, 조판을 위해 온전한 레코드의 크기는 유지한다.
+    if (end > 0) {
+      try { return clearSectionOleReferences(data.subarray(0, end), records) } catch { /* 빈 문단으로 대체 */ }
+    }
+  }
+  // 읽을 수 있는 본문이 없어도 렌더러가 다음 섹션의 서수를 유지할 수 있도록 빈 문단을 둔다.
+  const blank = Buffer.alloc(26)
+  blank.writeUInt32LE(TAG_PARA_HEADER | (22 << 20))
+  blank.writeUInt32LE(0x80000000, 4)
+  return blank
+}
+
+function chartSectionEnd(data: Buffer, last: HwpRecord | undefined): number {
+  return last ? last.data.byteOffset + last.data.length - data.byteOffset : 0
+}
+
+function completeChartSection(section: DecodedSection | null, aesPadded: boolean): DecodedSection {
+  if (!section || section.truncated) throw new Error("본문 섹션을 읽을 수 없습니다")
+  const { data, records } = section
+  const canHavePadding = aesPadded && data.length % 16 === 0
+  let count = records.length
+  // 압축하지 않은 배포용 본문은 AES 블록 끝을 0으로 채운다. readRecords 는 0 네 바이트를 빈 태그 0으로 읽는다.
+  while (canHavePadding && count > 0) {
+    const { tagId, level, size } = records[count - 1]
+    if (tagId !== 0 || level !== 0 || size !== 0) break
+    count--
+    if (records.length - count === 4) throw new Error("배포용 본문의 AES 패딩이 너무 깁니다")
+  }
+  const end = chartSectionEnd(data, records[count - 1])
+  if (end === data.length) return section
+  const tail = data.subarray(end)
+  if (!canHavePadding || tail.length >= 16 || tail.some(byte => byte !== 0)) {
+    throw new Error("본문 섹션 레코드가 잘렸습니다")
+  }
+  return { data: data.subarray(0, end), records: records.slice(0, count) }
 }
 
 /** DocInfo 스트림 파싱 (best-effort) */

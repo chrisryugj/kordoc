@@ -132,12 +132,16 @@ export async function readKordocLayout(zip: JSZip): Promise<string | null> {
   }
 }
 
-export async function resolveSectionPaths(zip: JSZip): Promise<string[]> {
-  const manifestPaths = ["Contents/content.hpf", "content.hpf"]
-  for (const mp of manifestPaths) {
+export function* hwpxManifests(zip: JSZip) {
+  for (const mp of ["Contents/content.hpf", "content.hpf"]) {
     const mpLower = mp.toLowerCase()
     const file = zip.file(mp) || Object.values(zip.files).find(f => f.name.toLowerCase() === mpLower) || null
-    if (!file) continue
+    if (file) yield file
+  }
+}
+
+export async function resolveSectionPaths(zip: JSZip): Promise<string[]> {
+  for (const file of hwpxManifests(zip)) {
     const xml = await readZipEntry(file, "text")
     const paths = parseSectionPathsFromManifest(xml)
     if (paths.length > 0) return paths

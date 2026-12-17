@@ -9,7 +9,7 @@
   "options": [
     "tableFormat", "htmlTables", "htmlCellLinks", "layoutTables", "classifyTables", "rowPages", "tables", "plain", "scriptTags",
     "removeHeaderFooter", "dedupeRunningHeaders", "keepTrailingEmptyCols", "keepEmptyParagraphs", "includeFieldPlaceholders", "memos",
-    "pages", "images", "inlineImages", "qrCodes", "imageAlt", "xlsxPercent", "xlsxImages", "pptxOrder", "charts", "imageFormat", "imagePlacement",
+    "pages", "images", "inlineImages", "qrCodes", "imageAlt", "xlsxPercent", "xlsxImages", "pptxOrder", "charts", "chartImages", "imageFormat", "imagePlacement",
     "dropBlankImages", "maxImages", "maxImageBytes", "ocr", "ocrLines", "ocrLineCandidates", "ocrChars", "pageImages", "ocrDet",
     "ocrDetLongSide", "ocrRec", "ocrRecDict", "formulaOcr", "password"
   ],

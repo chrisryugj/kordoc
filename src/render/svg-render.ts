@@ -32,6 +32,7 @@ import { hasKoPubSubst, kopubSubstituted } from "./font-env.js"
 import { RegionCollector, type RenderRegion, type RenderScene } from "./scene.js"
 import { ln, elements, findFirst, buildPara } from "./para-model.js"
 import { readSectionGeom, sniffMime, pixelLimitWarning, pruneDeepElements, splitSectionParts } from "./section-prep.js"
+import { inheritMasterParity, masterPageIds } from "../hwpx/running-stories.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
 import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
@@ -323,17 +324,8 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
     for (const [part, root] of splitSectionParts(whole).entries()) {
       const secPr = findFirst(root, "secPr")
-      const referenced = secPr ? elements(secPr).filter(el => ln(el) === "masterPage").map(el => masterPages.get(el.getAttribute("idRef") || "")).filter((el): el is Element => !!el) : []
-      // 짝·홀 쪽 바탕쪽 중 한쪽만 정의한 구역은 다른 쪽을 앞 구역에서 이어받는다(한컴 PDF: 짝수·홀수를 정의한 1구역 뒤 홀수만 정의한
-      // 2~10구역의 짝수 쪽마다 1구역 짝수 바탕쪽 머리말 — 짝수를 새로 정의한 11구역부터 바뀜). 양쪽(BOTH)을 정의하면 이어받지 않는다
-      const typeOf = (m: Element): string => m.getAttribute("type") || "BOTH"
-      const has = (t: string): boolean => referenced.some(m => typeOf(m) === t)
-      if (!has("BOTH")) for (const [t, other] of [["EVEN", "ODD"], ["ODD", "EVEN"]] as const) {
-        const prev = lastParity.get(t)
-        if (prev && !has(t) && has(other)) referenced.unshift(prev)
-      }
-      for (const m of referenced) if (typeOf(m) === "EVEN" || typeOf(m) === "ODD") lastParity.set(typeOf(m), m)
-      if (has("BOTH")) lastParity.clear()
+      const referenced = masterPageIds(secPr).map(id => masterPages.get(id)).filter((el): el is Element => !!el)
+      inheritMasterParity(referenced, lastParity)
       roots.push({ root, index: part ? secXmls.length + roots.length : si, masterPages: referenced, hasDeletionMarkers: secXml.includes("deleteBegin") || secXml.includes("deleteEnd") })
     }
   }

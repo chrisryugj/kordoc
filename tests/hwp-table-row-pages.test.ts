@@ -9,10 +9,13 @@
  */
 
 import { describe, it } from "node:test"
+import { readFile } from "node:fs/promises"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { loadRhwp } from "../src/hwpx/rhwp.js"
+import { loadSharp } from "../src/image/webp.js"
 import { parse, hwpxToHwp } from "../src/index.js"
 import { bandBreaks, flowTableRows, markRepeatHeader, markRowPages, splitRowPagedTables, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
 import type { IRCell, IRTable, RowPageRange } from "../src/types.js"
@@ -94,6 +97,83 @@ function eightRowsXml(tables = [eightRowsTable()]): string {
   return p("Items", 0, { lead: secPr(`width="59528" height="84188"`, `header="2835" footer="2835" gutter="0" left="5670" right="4252" top="8504" bottom="4252"`) }) +
     p("", 1600, { lead: tables.join("") })
 }
+
+async function chartTable(body: string, text: string, ...sections: string[]): Promise<Buffer> {
+  const donor = await JSZip.loadAsync(await readFile(new URL("./fixtures/hwpx-chart-render/height-17000.hwpx", import.meta.url)))
+  const section = await donor.file("Contents/section0.xml")!.async("string")
+  const control = section.match(/<hp:switch>[\s\S]*?<\/hp:switch>/)?.[0]
+  assert.ok(control)
+  const chart = control.replace('height="17000"', 'height="8000"').replace('width="32250"', 'width="18000"')
+  const zip = await JSZip.loadAsync(await pack(body.replace(`${text}</hp:t>`, `${text}</hp:t>${chart}`), ...sections))
+  const manifest = await zip.file("Contents/content.hpf")!.async("string")
+  zip.file("Contents/content.hpf", manifest.replace("</opf:manifest>", '<opf:item id="chart1" href="Chart/chart1.xml" media-type="application/xml"/></opf:manifest>'))
+  zip.file("Chart/chart1.xml", await donor.file("Chart/chart1.xml")!.async("nodebuffer"))
+  return zip.generateAsync({ type: "nodebuffer" })
+}
+
+describe("HWPX 표 안 차트 그림", { skip: !(await loadRhwp()) || !(await loadSharp()) }, () => {
+  const repeated = eightRowsTable().replace('repeatHeader="0"', 'repeatHeader="1"')
+
+  async function images(buf: Buffer, pages?: string) {
+    const r = await parse(buf, { charts: true, chartImages: true, pages })
+    assert.ok(r.success, r.success ? undefined : r.error)
+    return r.images?.map(i => i.filename) ?? []
+  }
+
+  it("마지막 행의 차트는 그 행이 놓인 2쪽에만 나온다", async () => {
+    const buf = await chartTable(eightRowsXml(), "item7")
+    assert.deepEqual(await images(buf), ["image_chart_2_1.png"])
+    assert.deepEqual(await images(buf, "1"), [])
+    assert.deepEqual(await images(buf, "2"), ["image_chart_2_1.png"])
+  })
+
+  it("중첩 표의 차트는 바깥 표의 칸이 놓인 쪽에 나온다", async () => {
+    const body = eightRowsXml().replace("item7</hp:t>", `item7</hp:t>${eightRowsTable("inner")}`)
+    assert.deepEqual(await images(await chartTable(body, "inner0")), ["image_chart_2_1.png"])
+  })
+
+  it("반복 머리 행 차트는 그 표가 이어진 쪽에만 한 번씩 나온다", async () => {
+    const buf = await chartTable(eightRowsXml([repeated, eightRowsTable("next")]), "Item")
+    assert.deepEqual(await images(buf), ["image_chart_1_1.png", "image_chart_2_1.png"])
+    assert.deepEqual(await images(buf, "2"), ["image_chart_2_1.png"])
+    assert.deepEqual(await images(await chartTable(eightRowsXml(), "Item")), ["image_chart_1_1.png"])
+  })
+
+  it("앞 쪽에서 시작한다고 추정한 표도 행을 표시한 쪽에만 차트를 싣는다", async () => {
+    const shifted = (table: string, first: number, next: number) => eightRowsXml([table])
+      .replace('vertpos="0"', `vertpos="${first}"`).replace('vertpos="1600"', `vertpos="${next}"`)
+    const once = await chartTable(shifted(eightRowsTable(), 49000, 37600), "Item")
+    assert.deepEqual(await images(once, "1"), [])
+    assert.deepEqual(await images(once, "2"), ["image_chart_2_1.png"])
+    const header = await chartTable(shifted(repeated, 62000, 61600), "Item")
+    assert.deepEqual(await images(header), ["image_chart_2_1.png", "image_chart_3_1.png"])
+  })
+
+  it("섹션 근사에서는 반복 머리 행 차트도 한 번만 나온다", async () => {
+    const buf = await chartTable(eightRowsXml([repeated]), "Item", p("캐시 없는 구역", null))
+    assert.deepEqual(await images(buf), ["image_chart_1_1.png"])
+  })
+
+  it("문서 끝에 모은 OLE 차트가 표 행의 쪽을 바꾸지 않는다", async () => {
+    const donor = await JSZip.loadAsync(await readFile(new URL("./fixtures/hwpx-chart-render/ole-control.hwpx", import.meta.url)))
+    const section = await donor.file("Contents/section0.xml")!.async("string")
+    const ole = section.match(/<hp:ole\b[\s\S]*?<\/hp:ole>/)![0]
+      .replace("<hp:ole ", '<hp:ole xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" ')
+      .replace('width="32250"', 'width="18000"').replace('height="18750"', 'height="8000"')
+      .replace('treatAsChar="0"', 'treatAsChar="1"').replace('textWrap="SQUARE"', 'textWrap="TOP_AND_BOTTOM"')
+    // 표 뒤의 저장 줄은 셋째 쪽으로 넘어가지만 재조판하면 두 쪽이라 차트는 문서 끝에만 실린다.
+    const body = eightRowsXml().replace("item7</hp:t>", `item7</hp:t>${ole}`) + p("after", 50001) + p("next", 0)
+    const zip = await JSZip.loadAsync(await pack(body))
+    const manifest = await zip.file("Contents/content.hpf")!.async("string")
+    zip.file("Contents/content.hpf", manifest.replace("</opf:manifest>", '<opf:item id="ole1" href="BinData/ole1.ole" media-type="application/ole"/></opf:manifest>'))
+    zip.file("BinData/ole1.ole", await donor.file("BinData/ole1.ole")!.async("nodebuffer"))
+    const r = await parse(await zip.generateAsync({ type: "nodebuffer" }), { chartImages: true })
+    assert.ok(r.success)
+    assert.match(r.markdown, /image_chart_/)
+    assert.ok(r.pages?.every(page => !page.markdown.includes("image_chart_")))
+    assert.deepEqual(r.pages.filter(page => page.markdown.includes("item7")).map(page => page.pageNumber), [2])
+  })
+})
 
 const pageOf = (blocks: Array<{ text?: string; pageNumber?: number; table?: unknown }>, needle: string) =>
   blocks.find(b => (b.text ?? "").includes(needle))?.pageNumber

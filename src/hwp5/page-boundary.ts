@@ -33,6 +33,8 @@ const OBJECT_CTRLS = new Set([CTRL_ID_TBL, CTRL_ID_GSO, 0x65716564 /* "eqed" */]
 export interface Hwp5SectionPageDetect {
   /** top-level 문단 순번(등장 순서) → 섹션 내 0-based 페이지 (문단 시작 위치 기준) */
   pageAtPara: number[]
+  /** 쪽을 넘는 문단만: 레코드 범위와 새 쪽 첫 줄의 문단 WCHAR 위치 */
+  splitParagraphs: Map<number, { start: number; end: number; breaks: Array<{ position: number; page: number }> }>
   /** 섹션이 차지하는 페이지 수 (≥1) */
   pages: number
   /** 조판 캐시 신뢰 가능 여부 — top-level 문단 전부가 LINE_SEG를 가질 때만 true */
@@ -116,6 +118,7 @@ export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: num
 
 function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined): Hwp5SectionPageDetect & { gapHost?: number } {
   const pageAtPara: number[] = []
+  const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
   const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
   // 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수)가 둘 이상이면 다단 구역 (render/hwp5-scene.ts 와 같은 해석)
   const multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
@@ -184,6 +187,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     let startPage = cur
     let hadSegs = false
     let intraAdd = 0
+    let breaks: Array<{ position: number; page: number }> | undefined
     let unresolved = false
     let firstV = 0, segEnd = Number.NaN, hasText = false
     /** 문단의 top-level 표: CTRL_HEADER 자리·끝·칸 안 되돌림·나눔 여부 */
@@ -229,6 +233,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
               // 신호 4: 분할 표 꼬리 아래 재개 — 같은 경계
             } else {
               cur++
+              if (!paraFirst) (breaks ??= []).push({ position: r.data.readUInt32LE(off), page: cur })
             }
           }
           if (paraFirst) {
@@ -350,6 +355,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       }
     }
     if (hadSegs) parasWithSegs++
+    if (breaks) splitParagraphs.set(pageAtPara.length, { start: i, end: j, breaks })
     if (unresolved) uncertainFrom ??= startPage
     // 글자처럼 놓은 표가 든 줄이 캐시에서 문단 시작 쪽보다 뒤 쪽이면 표 블록을 그 쪽에 (청양 서식: 두 서식 표 중 둘째 표의 줄이 2쪽)
     if (linePos.length > 1 && linePos[linePos.length - 1][1] > startPage && paraText) for (const [k] of tables) {
@@ -375,6 +381,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   }
   return {
     pageAtPara,
+    splitParagraphs,
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     cacheGapFrom,

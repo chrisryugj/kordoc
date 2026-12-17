@@ -23,6 +23,8 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
+import { buildPara } from "../render/para-model.js"
+import { hwpxSwitchBranch } from "./chart-switch.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, unsizedRowsMatter, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 
@@ -33,9 +35,11 @@ const MIDPAGE_V = 2000
 export interface SectionPageDetect {
   /** top-level <hp:p> → 섹션 내 0-based 페이지 (문단 시작 위치 기준) */
   paraPage: Map<Element, number>
+  /** 쪽을 걸친 본문 문단 → 그 문단의 차트/OLE 컨트롤별 0-based 페이지 */
+  splitChartPages: Map<Element, Map<Element, number>>
   /** 섹션이 차지하는 페이지 수 (≥1) */
   pages: number
-  /** 조판 캐시 신뢰 가능 여부 — top-level 문단 전부가 lineseg를 가질 때만 true */
+  /** 쪽 경계 신뢰 가능 여부 — 모든 본문 문단의 조판 캐시 또는 차트 전용 문단 사이 명시 쪽나눔 */
   usable: boolean
   /** 내부 경계가 감지되지 않은 용지 초과 표의 첫 시작 쪽 (구역 내 0-based). 행 높이 근거가 없는 표만 */
   uncertainFrom?: number
@@ -116,6 +120,95 @@ function paraBacks(p: Element, prev: PrevSeg, strict = false): boolean[] {
     && childElements(r).some(c => localName(c) === "ctrl" && childElements(c).some(e => localName(e) === "colPr")))
   const same = !strict && !zone && paraText(p).trim() !== ""
   return linesegsOf(p).map((s, k) => rolledBack(s, prev, same && k === 0))
+}
+
+function unwrapChartSwitch(el: Element): Element {
+  if (localName(el) !== "switch") return el
+  const selected = hwpxSwitchBranch(el)
+  if (!selected) return el
+  const [control, ...rest] = childElements(selected)
+  return control && rest.length === 0 && localName(control) === "chart" ? control : el
+}
+
+function isInlineChart(el: Element): boolean {
+  const chart = unwrapChartSwitch(el)
+  return localName(chart) === "chart" &&
+    childElements(chart).some(child => localName(child) === "pos" && child.getAttribute("treatAsChar") === "1")
+}
+
+/** 한 쪽에 글자처럼 배치한 차트 하나만 있으면 조판 캐시 없이도 명시적 쪽나눔을 따른다. */
+function hasExplicitChartPages(paragraphs: Element[]): boolean {
+  return paragraphs.every((p, i) => {
+    if (localName(p) !== "p" || (i > 0 && p.getAttribute("pageBreak") !== "1") ||
+      p.getAttribute("columnBreak") === "1") return false
+    let hasChart = false
+    for (const run of childElements(p)) {
+      if (localName(run) === "linesegarray") continue
+      if (localName(run) !== "run") return false
+      for (const child of childElements(run)) {
+        const tag = localName(child)
+        if (tag === "t" && !child.textContent?.trim() && childElements(child).length === 0) continue
+        if (i === 0 && tag === "secPr") continue
+        if (i === 0 && tag === "ctrl") {
+          const controls = childElements(child)
+          if (controls.length === 1 && localName(controls[0]) === "colPr") continue
+        }
+        if (hasChart || !isInlineChart(child)) return false
+        hasChart = true
+      }
+    }
+    return hasChart
+  })
+}
+
+function chartControls(el: Element, depth = 0): Element[] {
+  const tag = localName(el)
+  if (tag === "chart" || tag === "ole") return [el]
+  if (depth >= 32) return []
+  const singleControl = (wrapper: Element): Element[] => {
+    const children = childElements(wrapper)
+    return children.length === 1 ? chartControls(children[0], depth + 1) : []
+  }
+  if (tag === "ctrl") return singleControl(el)
+  if (tag === "switch") return childElements(el).flatMap(singleControl)
+  return []
+}
+
+function savedChartPages(
+  p: Element, segs: Element[], breaks: { line: number; page: number }[], startPage: number,
+): Map<Element, number> {
+  const pages = new Map<Element, number>()
+  const controls = new Map<Element, Element[]>()
+  for (const run of childElements(p)) {
+    const tag = localName(run)
+    if (tag === "linesegarray" || tag === "deleteBegin" || tag === "deleteEnd") continue
+    if (tag !== "run") return pages
+    for (const child of childElements(run)) {
+      const charts = chartControls(child)
+      if (charts.length) controls.set(child, charts)
+    }
+  }
+  if (!controls.size || segs.some(s => {
+    const raw = s.getAttribute("textpos") ?? ""
+    return !/^\d+$/.test(raw) || Number(raw) > 0x7fffffff
+  })) return pages
+
+  // 렌더와 같은 UTF-16 문자 스트림으로 탭·개체·구역 정의 슬롯을 센다.
+  const slots = new Map<Element, number>()
+  const model = buildPara(p, (el, index) => slots.set(el, index))
+  const positions = model.segs.map(s => s.textpos)
+  if (positions.length !== segs.length || positions[0] !== 0 ||
+    positions.some((at, i) => at > model.chars.length || (i > 0 && at <= positions[i - 1]))) return pages
+
+  let page = startPage
+  let next = 0
+  // 줄 경계는 8슬롯 컨트롤의 중간을 가를 수 없다. 모호한 캐시는 기존 문단 배정을 유지한다.
+  for (const [el, at] of slots) {
+    while (next < breaks.length && positions[breaks[next].line] <= at) page = breaks[next++].page
+    if (next < breaks.length && positions[breaks[next].line] < at + 8) return new Map()
+    for (const chart of controls.get(el) ?? []) pages.set(chart, page)
+  }
+  return pages
 }
 
 /** 셀 직접 문단 흐름의 vertpos 리셋 수 — 중첩 표의 문단은 세지 않는다 */
@@ -218,13 +311,13 @@ function tableIntraBreaks(tbl: Element): number {
  * 섹션 루트에서 top-level 문단별 페이지 배정을 계산한다.
  * 문단의 페이지 = 그 문단 내용이 시작되는 페이지 (명시 쪽나눔·첫 seg 역행 반영 후).
  */
-export function detectHwpxSectionPages(root: Element, charSize?: CharSize): SectionPageDetect {
+export function detectHwpxSectionPages(root: Element, charSize?: CharSize, trackChartPages = false): SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(root, from, charSize)
+  let d = detectPass(root, from, charSize, trackChartPages)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(root, from, charSize)
+    d = detectPass(root, from, charSize, trackChartPages)
   }
   return d
 }
@@ -232,7 +325,7 @@ export function detectHwpxSectionPages(root: Element, charSize?: CharSize): Sect
 /** 글자 모양 id(charPrIDRef) → 글자 크기(HWPUNIT). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380) */
 export type CharSize = (id: string) => number | undefined
 
-function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize): SectionPageDetect & { gapHost?: number } {
+function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize | undefined, trackChartPages: boolean): SectionPageDetect & { gapHost?: number } {
   const section = findDescendant(root, "secPr")
   const paper = section && childElements(section).find(e => localName(e) === "pagePr")
   const colPr = findDescendant(root, "colPr")
@@ -269,6 +362,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
   let textLine: { page: number; y: number } | undefined
 
   const paraPage = new Map<Element, number>()
+  const splitChartPages = new Map<Element, Map<Element, number>>()
   let uncertainFrom: number | undefined, cacheGapFrom: number | undefined, unsizedFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
@@ -278,7 +372,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
   let topParas = 0
   let parasWithSegs = 0
 
-  const tops = childElements(root).filter(p => localName(p) === "p")
+  const paragraphs = childElements(root)
+  const tops = paragraphs.filter(p => localName(p) === "p")
   for (let ord = 0; ord < tops.length; ord++) {
     const p = tops[ord]
     topParas++
@@ -303,7 +398,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
     if (segs.length > 0) parasWithSegs++
     let paraFirst = true
     let startPage = cur
-    for (const s of segs) {
+    let breaks: { line: number; page: number }[] | undefined
+    for (let line = 0; line < segs.length; line++) {
+      const s = segs[line]
       const v = numAttr(s, "vertpos")
       const h = numAttr(s, "horzpos")
       if (rf) {
@@ -336,6 +433,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
           // 같은 페이지 계속
         } else {
           cur++
+          if (trackChartPages && !paraFirst) (breaks ??= []).push({ line, page: cur })
         }
       }
       if (paraFirst) {
@@ -374,6 +472,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
     }
     // seg 없는 문단(빈 문단·캐시 누락)은 현재 페이지 상속
     paraPage.set(p, startPage)
+    if (breaks) splitChartPages.set(p, savedChartPages(p, segs, breaks, startPage))
     first = false
     // 문단 위 = 같은 쪽 앞 문단 끝(새 쪽이면 0). 새 쪽 첫 문단이면 앞 쪽 끝도 둔다(앞 쪽 끝에서 시작해 넘어온 표)
     const paraTop = startPage === lastPage ? lastEnd : 0
@@ -485,6 +584,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
 
   return {
     paraPage,
+    splitChartPages,
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     cacheGapFrom,
@@ -493,7 +593,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
     rowPages,
     rowEnds,
     cellPages,
-    usable: topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body),
+    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body, trackChartPages)) ||
+      (trackChartPages && parasWithSegs === 0 && cur > 0 && !multiCol && hasExplicitChartPages(paragraphs)),
   }
 }
 
@@ -502,7 +603,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
  * (렌더러 render/section-prep.ts staleTopCache 의 판정을 문단 수만 늘려 쓴다. 문단마다 줄 하나를 vertpos 0 으로 적은 변환본은 문단마다 새 쪽으로 읽혀
  * rhwp 규제영향분석서 64쪽 문서가 494쪽이었다). 이런 구역은 조판 캐시로 쪽을 셀 수 없다
  */
-function staleTopCache(root: Element, body: number): boolean {
+function staleTopCache(root: Element, body: number, trackChartPages: boolean): boolean {
   if (body <= 0) return false
   let run = 0, sum = 0
   for (const p of childElements(root)) {
@@ -517,7 +618,7 @@ function staleTopCache(root: Element, body: number): boolean {
     // 글자처럼 놓은 개체가 줄보다 크면 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
     let tallest = 0
     for (const r of childElements(p)) if (localName(r) === "run") for (const o of childElements(r)) {
-      const k = childElements(o)
+      const k = childElements(trackChartPages ? unwrapChartSwitch(o) : o)
       if (k.find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") continue
       const sz = k.find(e => localName(e) === "sz")
       if (sz) tallest = Math.max(tallest, numAttr(sz, "height"))

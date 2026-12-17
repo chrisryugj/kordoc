@@ -439,6 +439,10 @@ export interface ParseOptions {
    *  HWP·HWPX 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
    *  기본 false — 끄면 출력 불변(차트는 본문 글이 아니라 별도 파트의 그림 자료다). `layoutTables: "keep"` 에서는 내지 않는다 */
   charts?: boolean
+  /** HWP5·HWPX 차트를 쪽 끝의 그림으로 내보낸다. HWPX 기본 차트와 저장 위치가 확인된 HWP5 OLE 차트는 원본의 저장 쪽을 따른다.
+   * 저장·조판 쪽 수가 다르고 위치를 확인할 수 없는 OLE 차트는 전체 변환 시 문서 끝에 놓고, `pages` 지정 시 생략한다.
+   * 기본 false. `@rhwp/core` 와 `sharp` 가 필요하며 `images: false` 에서는 끈다. */
+  chartImages?: boolean
   /**
    * 그림 형식 (#188). 기본(지정 안 함)은 LLM 이 읽는 형식으로 정규화한다 — 주요 LLM API(Claude·OpenAI·Gemini)가 모두 받는
    * PNG·JPEG·WebP 는 원본 바이트 그대로, 그 밖(BMP·GIF·TIFF·AVIF·HEIC·SVG)은 PNG. PDF 그림은 지금처럼 PNG. 이미지 파일 입력은 페이지마다 그 페이지 이미지.
@@ -919,6 +923,15 @@ export const HEADING_RATIO_H3 = 1.15
 
 // ─── 내부 파서 반환 타입 ─────────────────────────────
 
+export interface NativeChartImage {
+  xml: string
+  fallback: boolean | "labels"
+  width: number
+  height: number
+  pageNumber: number
+  proxyId?: number
+}
+
 /** 내부 파서가 index.ts에 반환하는 공통 타입 (HWP5/HWPX/PDF/XLSX/DOCX) */
 export interface InternalParseResult {
   markdown: string
@@ -929,6 +942,15 @@ export interface InternalParseResult {
   images?: ExtractedImage[]
   /** HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT: 메모 (#180) */
   memos?: MemoNote[]
+  /** 차트 조판 전용 HWP/HWPX 사본. undefined는 원본 사용, null은 문서 조판 생략. */
+  chartRenderBuffer?: ArrayBuffer | null
+  nativeChartImages?: NativeChartImage[]
+  chartRenderProxyPrefix?: string
+  /** 조판에서 확인한 본문 OLE의 원본. 섹션·문단·최상위 컨트롤 순번은 0부터 센다. */
+  readChartOle?: (section: number, paragraph: number, control: number, warnings: ParseWarning[], cell?: [number, number]) => Promise<Buffer | undefined>
+  chartAnchorPages?: Map<number, Map<number, number>>
+  /** HWP5 외곽 표 안의 유일한 OLE 쪽: 섹션 → 문단 → 외곽 표 컨트롤 순번 */
+  chartTableAnchorPages?: Map<number, Map<number, Map<number, number>>>
   /** PDF 전용: 이미지 기반 PDF 여부 */
   isImageBased?: boolean
   /** PDF 전용: 페이지별 품질 신호 */
