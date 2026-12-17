@@ -22,6 +22,18 @@ for (const [where, top, intro] of [["쪽 위", 80, ""], ["쪽 아래", 640, "Bod
   })
 }
 
+for (const [where, top, intro] of [["쪽 위", 80, ""], ["쪽 아래", 640, "Body text with references 1, 2, 3, 4."]] as const) {
+  test(`긴 설명은 표 후보가 아니라 layoutTables "keep" 도 같은 목록이다 (#387, ${where})`, async () => {
+    const visual = await parse(pdf(top, 180, notes(4), intro), { ocr: false })
+    const keep = await parse(pdf(top, 180, notes(4), intro), { ocr: false, layoutTables: "keep" })
+    assert.ok(visual.success && keep.success)
+    assert.equal(keep.markdown, visual.markdown)
+    const items = keep.blocks.filter(b => b.type === "list").map(b => b.text)
+    assert.deepEqual(items, notes(4).map((n, i) => `${i + 1})\t${n.text}`))
+    assert.equal(keep.blocks.filter(b => b.type === "table").length, 0)
+  })
+}
+
 test("번호가 열둘이어도 같다", async () => {
   const { lines } = await read(pdf(80, 180, notes(12)))
   for (let i = 1; i <= 12; i++) assert.ok(lines.some(l => l.includes(`${i}) Note ${i} explains`)), lines.join("\n"))
