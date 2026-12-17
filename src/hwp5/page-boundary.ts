@@ -266,9 +266,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         const c = records[k].data
         if (c.length < 36 || (c.readUInt32LE(4) & 1) !== 0 || ((c.readUInt32LE(4) >>> 3) & 3) < 2) continue
         ks.push(k)
-        list.push({ ft: hwp5FlowTable(records, k, ce), pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
+        list.push({ ft: hwp5FlowTable(records, k, ce, 0, charSize), pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
       }
       const placed = rf.place({ segs: segList, hasText, tables: list }, plainPara(records, j))
+      unsizedFrom ??= rf.unsizedFrom
       placed.rows.forEach((rows, n) => { if (rows) rowPages.set(ks[n], rows) })
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       if (hadSegs) parasWithSegs++
