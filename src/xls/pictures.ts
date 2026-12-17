@@ -6,9 +6,10 @@
  * - 시트 그림: 시트의 MsoDrawing(0x00EC, 뒤 Continue 포함)을 이은 것이 OfficeArtDgContainer 하나다(사이의 Obj·TxO 는 따로 오는 레코드라
  *   잇지 않는다, MSODRAWING = MsoDrawing *Continue). 그룹 → 도형을 그리는 차례대로 걷고, 주 속성표의 pib 가 있으면 그림이다
  * - pib → BStore → BLIP 풀기·번호·바이트 상한은 PPT 그림(ppt/pictures.ts)과 같은 것을 쓴다
+ * - 그림 설명(imageAlt): 주·제3 속성표의 wzDescription(0x0381, [MS-ODRAW] 2.3.4.3), 거르기는 다른 형식과 같은 cleanImageAlt
  */
 import type { IRBlock, ParseWarning } from "../types.js"
-import { bstoreBlips, newPictureStore, OFFICE_ART_DGG_CONTAINER, OFFICE_ART_FOPT, pictureBlock, shapePib, type PictureStore } from "../ppt/pictures.js"
+import { bstoreBlips, newPictureStore, OFFICE_ART_DGG_CONTAINER, OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, PROP_DESCRIPTION, shapePib, shapeTextProp, type PictureStore } from "../ppt/pictures.js"
 import { children, MAX_DEPTH, OFFICE_ART_DG_CONTAINER, OFFICE_ART_FSP, OFFICE_ART_SP_CONTAINER, OFFICE_ART_SPGR_CONTAINER, readRecord, type PptRecord, type RecordBudget } from "../ppt/record.js"
 import { OP_BOF, OP_CONTINUE, OP_EOF, type BiffRecord } from "./record.js"
 
@@ -37,8 +38,8 @@ export function workbookPictures(records: BiffRecord[], globalsEnd: number, keep
   return newPictureStore(dgg && dgg.type === OFFICE_ART_DGG_CONTAINER ? bstoreBlips(stream, dgg, null, budget) : [], keep, "xls")
 }
 
-/** 시트 하나의 그림 블록(그리는 차례대로). bofIndex 는 시트 BOF 레코드 순번, page 는 시트 순번(1부터) */
-export function sheetPictureBlocks(records: BiffRecord[], bofIndex: number, store: PictureStore, page: number, warnings: ParseWarning[], budget: RecordBudget): IRBlock[] {
+/** 시트 하나의 그림 블록(그리는 차례대로). bofIndex 는 시트 BOF 레코드 순번, page 는 시트 순번(1부터). withAlt(imageAlt)면 그림 설명도 */
+export function sheetPictureBlocks(records: BiffRecord[], bofIndex: number, store: PictureStore, page: number, warnings: ParseWarning[], budget: RecordBudget, withAlt = false): IRBlock[] {
   const stream = joined(records, bofIndex + 1, records.length, OP_MSODRAWING)
   const dg = readRecord(stream, 0)
   const out: IRBlock[] = []
@@ -48,8 +49,8 @@ export function sheetPictureBlocks(records: BiffRecord[], bofIndex: number, stor
     for (const rec of children(stream, parent, budget)) {
       if (rec.type === OFFICE_ART_SPGR_CONTAINER) walk(rec, depth + 1)
       else if (rec.type === OFFICE_ART_SP_CONTAINER) {
-        const pib = shapePicture(stream, children(stream, rec, budget))
-        const block = pib === undefined ? null : pictureBlock(store, pib, page, warnings)
+        const picture = shapePicture(stream, children(stream, rec, budget), withAlt)
+        const block = picture ? pictureBlock(store, picture.pib, page, warnings, picture.description) : null
         if (block) out.push(block)
       }
     }
@@ -58,15 +59,19 @@ export function sheetPictureBlocks(records: BiffRecord[], bofIndex: number, stor
   return out
 }
 
-/** 도형의 pib: 지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면 (PPT 와 같다) */
-function shapePicture(stream: Buffer, kids: PptRecord[]): number | undefined {
+/** 도형의 그림: 지운 도형(FSP fDeleted)이 아니고 주 속성표에 pib 가 있으면. 설명은 withAlt 일 때만 주·제3 속성표의 wzDescription(주 먼저, PPT 와 같다) */
+function shapePicture(stream: Buffer, kids: PptRecord[], withAlt: boolean): { pib: number; description?: string } | undefined {
   let pib: number | undefined
+  let description: string | undefined
   for (const rec of kids) {
     if (rec.type === OFFICE_ART_FSP && rec.end - rec.start >= 8) {
       if (stream.readUInt32LE(rec.start + 4) & 0x8) return undefined
     } else if (rec.type === OFFICE_ART_FOPT) {
       pib = shapePib(stream, rec)
+      if (withAlt) description ??= shapeTextProp(stream, rec, PROP_DESCRIPTION)
+    } else if (rec.type === OFFICE_ART_TERTIARY_FOPT && withAlt) {
+      description ??= shapeTextProp(stream, rec, PROP_DESCRIPTION)
     }
   }
-  return pib
+  return pib === undefined ? undefined : { pib, ...(description ? { description } : {}) }
 }

@@ -415,7 +415,13 @@ export function parseXlsDocumentSync(
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
       for (const text of sheetTextObjects(records, bofIdx)) allBlocks.push({ type: "paragraph", text, pageNumber: i + 1 })
       // 그림 — 글상자 글 뒤에 그리는 차례대로
-      if (store) for (const b of sheetPictureBlocks(records, bofIdx, store, i + 1, warnings, drawingBudget)) allBlocks.push(b)
+      if (store) {
+        for (const b of sheetPictureBlocks(records, bofIdx, store, i + 1, warnings, drawingBudget, options?.imageAlt === true)) {
+          // 그림 설명도 시트 글자 예산에 든다(글상자 글과 같다): 넘으면 설명만 뺀다
+          if (b.alt && b.alt.length > textBudget.left) { delete b.alt; textBudget.left = 0 } else if (b.alt) textBudget.left -= b.alt.length
+          allBlocks.push(b)
+        }
+      }
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(XLSX 칸 메모와 같다)
       for (const m of sheetNotes(records, bofIdx, sheet.cells)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
     } catch (e) {
