@@ -190,6 +190,67 @@ describe("XLSX 바깥 링크 그림", () => {
   })
 })
 
+describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", () => {
+  const skippedOf = (r: Awaited<ReturnType<typeof parse>>) => codes(r, "SKIPPED_IMAGE").map(w => w.message)
+
+  it("XLSX: 없는 그림 파트 30개 → 경고 10줄 + \"20건을 더\" 한 줄, 그림은 그대로", async () => {
+    const n = 30
+    const r = await parse(await xlsx(
+      Array.from({ length: n }, (_, i) => pic(`<a:blip r:embed="r${i}"/>`)).join("") + pic('<a:blip r:embed="ok"/>'),
+      Array.from({ length: n }, (_, i) => `<Relationship Id="r${i}" Type="${REL}/image" Target="../media/none${i}.png"/>`).join("")
+        + `<Relationship Id="ok" Type="${REL}/image" Target="../media/image1.png"/>`,
+      { "xl/media/image1.png": PNG },
+    ), { xlsxImages: true })
+    assert.ok(r.success)
+    assert.deepEqual(imageBlocks(r), ["image_001.png"])
+    const skipped = skippedOf(r)
+    assert.equal(skipped.length, 11, skipped.join("\n"))
+    assert.match(skipped[10], /XLSX 그림 20건을 더 읽지 못했습니다 \(같은 사유: 패키지에 파트가 없음\)/)
+  })
+
+  it("ODT: 없는 그림 파트 30개 → 경고 10줄 + 요약 한 줄", async () => {
+    const zip = new JSZip()
+    zip.file("mimetype", "application/vnd.oasis.opendocument.text", { compression: "STORE" })
+    const ns = 'xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink"'
+    const frames = Array.from({ length: 30 }, (_, i) => `<t:p><d:frame d:name="f${i}"><d:image l:href="Pictures/none${i}.png"/></d:frame></t:p>`).join("")
+    zip.file("content.xml", `<o:document-content ${ns} o:version="1.3"><o:body><o:text><t:p>본문</t:p>${frames}</o:text></o:body></o:document-content>`)
+    const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
+    assert.ok(r.success)
+    const skipped = skippedOf(r)
+    assert.equal(skipped.length, 11, skipped.join("\n"))
+    assert.match(skipped[10], /ODT 그림 20건을 더 읽지 못했습니다 \(같은 사유: 패키지에 파트가 없음\)/)
+  })
+
+  it("XLS: 읽을 수 없는 pib 30개 → 경고 10줄 + 요약 한 줄", async () => {
+    const shapes = Array.from({ length: 30 }, (_, i) => shape(1025 + i, 100 + i))
+    const r = await parse(makeXls([{ name: "S1", records: [label(0, 0, "본문"), rec(MSODRAWING, dg(...shapes)), obj(1, 8)] }], store()), { xlsxImages: true })
+    assert.ok(r.success)
+    const skipped = skippedOf(r)
+    assert.equal(skipped.length, 11, skipped.join("\n"))
+    assert.match(skipped[10], /XLS 그림 20건을 더 읽지 못했습니다 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
+  })
+
+  it("PPT: 읽을 수 없는 pib 30개 → 경고 10줄 + 요약 한 줄", async () => {
+    const pics = Array.from({ length: 30 }, (_, i) => pptShape({ fopt: fopt([0x4104, 100 + i]) }))
+    const r = await parse(deck([{ shapes: [textBox("본문"), ...pics] }], {}))
+    assert.ok(r.success)
+    const skipped = skippedOf(r)
+    assert.equal(skipped.length, 11, skipped.join("\n"))
+    assert.match(skipped[10], /PPT 그림 20건을 더 읽지 못했습니다 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
+  })
+
+  it("사유가 20가지를 넘으면 나머지 사유는 \"그 밖 사유\" 한 줄로", async () => {
+    // 모르는 BLIP 종류 25가지(0xF030~): 사유 문구가 종류마다 다르다
+    const blips = Array.from({ length: 25 }, (_, i) => fbse(oa(0, 0, 0xf030 + i, Buffer.alloc(17))))
+    const shapes = Array.from({ length: 25 }, (_, i) => shape(1025 + i, i + 1))
+    const r = await parse(makeXls([{ name: "S1", records: [label(0, 0, "본문"), rec(MSODRAWING, dg(...shapes)), obj(1, 8)] }], [rec(MSODRAWINGGROUP, dgg(...blips))]), { xlsxImages: true })
+    assert.ok(r.success)
+    const skipped = skippedOf(r)
+    assert.equal(skipped.length, 21, skipped.join("\n"))
+    assert.match(skipped[20], /XLS 그림 5건을 더 읽지 못했습니다 \(그 밖 사유\)/)
+  })
+})
+
 describe("PPT BStore", () => {
   it("FBSE 뒤 바이트가 BLIP 이 아니면 foDelay 가 가리키는 Pictures 자리를 읽는다", async () => {
     const jpeg = pptRec(0xf01d, cat(Buffer.alloc(16, 1), u8(0xff, 0xff, 0xd8, 0xff, 0xe0), Buffer.alloc(64)), 0, 0x46a)

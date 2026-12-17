@@ -3,6 +3,7 @@ import type JSZip from "jszip"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { WarningCap } from "../shared/warning-cap.js"
 import type { ExtractedImage, ParseWarning } from "../types.js"
 import { isScriptedSvg, partExtension } from "../utils.js"
 import { child, DRAW, literal, packagePath, SVG, XLINK } from "./common.js"
@@ -88,14 +89,16 @@ export class OdtImages {
   readonly images: ExtractedImage[] = []
   private readonly names = new Map<string, string>()
   private readonly warned = new Set<string>()
+  private readonly skips = new WarningCap("ODT 그림")
   private count = 0
 
   constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
 
-  private warn(key: string, message: string): void {
+  /** 파트(key)마다 한 번, 같은 사유(why)는 문서마다 처음 몇 건 뒤 한 줄로(없는 파트 수만큼 경고가 쏟아졌다) */
+  private warn(key: string, why: string, message: string): void {
     if (this.warned.has(key)) return
     this.warned.add(key)
-    this.warnings.push({ code: "SKIPPED_IMAGE", message })
+    this.skips.push(this.warnings, why, { code: "SKIPPED_IMAGE", message })
   }
 
   private assign(picture: OdtPicture, source: string): string {
@@ -112,7 +115,7 @@ export class OdtImages {
     const data = new Uint8Array(Buffer.from((binary.textContent ?? "").replace(/\s+/g, ""), "base64"))
     const picture = toPicture(data.length ? detectImageMime(data) ?? undefined : undefined, "", data, this.readBytes)
     if (picture.error !== undefined) {
-      this.warn("office:binary-data", `ODT 그림을 읽지 못함 (office:binary-data): ${picture.error}`)
+      this.warn("office:binary-data", picture.error, `ODT 그림을 읽지 못함 (office:binary-data): ${picture.error}`)
       return undefined
     }
     return this.assign(picture, "office:binary-data")
@@ -124,7 +127,7 @@ export class OdtImages {
     const picture = path === undefined ? undefined : this.pictures.get(path)
     if (!path || !picture || picture.error !== undefined) {
       const why = path ? picture?.error ?? "패키지에 파트가 없음" : "패키지 밖 그림(링크)은 읽지 않음"
-      this.warn(path ?? href, `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}`)
+      this.warn(path ?? href, why, `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}`)
       return undefined
     }
     const known = this.names.get(path)

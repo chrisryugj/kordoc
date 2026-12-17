@@ -18,6 +18,7 @@
 import { inflateSync } from "zlib"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { WarningCap } from "../shared/warning-cap.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { readRecord, children, childOf, type PptRecord, type RecordBudget } from "./record.js"
@@ -66,6 +67,8 @@ export interface PictureStore {
   keep: boolean
   /** 어느 형식의 그림인지: 경고 문구와 그림 출처(source) 이름 */
   kind: "ppt" | "xls"
+  /** 그림 경고 상한: 같은 사유는 문서마다 처음 몇 건 뒤 한 줄로 */
+  skips: WarningCap
 }
 
 /** 문서 BStore 를 읽어 그림 상태를 만든다. Pictures 스트림이 없으면 foDelay 항목은 읽을 수 없다 */
@@ -77,7 +80,7 @@ export function pictureStore(stream: Buffer, doc: PptRecord, pictures: Buffer | 
 
 /** 빈 그림 상태(XLS 도 쓴다) */
 export const newPictureStore = (blips: Array<BlipRef | undefined>, keep: boolean, kind: PictureStore["kind"] = "ppt"): PictureStore =>
-  ({ blips, names: new Map(), named: 0, images: [], bytes: 0, idle: 0, keep, kind })
+  ({ blips, names: new Map(), named: 0, images: [], bytes: 0, idle: 0, keep, kind, skips: new WarningCap(kind === "xls" ? "XLS 그림" : "PPT 그림") })
 
 /**
  * OfficeArtDggContainer 의 BStore 항목(rgfb 차례) → BLIP 자리. FBSE 안에 embeddedBlip 이 있으면 그것을 쓰고(그때 foDelay 는 무시한다,
@@ -155,7 +158,7 @@ export function pictureBlock(store: PictureStore, pib: number, page: number, war
 
 function readPicture(store: PictureStore, pib: number, page: number, warnings: ParseWarning[]): string | null {
   const where = store.kind === "xls" ? `XLS ${page}번째 시트` : `PPT ${page}쪽`
-  const skip = (why: string) => { warnings.push({ page, code: "SKIPPED_IMAGE", message: `${where} 그림 ${pib}번: ${why}` }); return null }
+  const skip = (why: string) => { store.skips.push(warnings, why, { page, code: "SKIPPED_IMAGE", message: `${where} 그림 ${pib}번: ${why}` }); return null }
   const ref = store.blips[pib - 1]
   if (!ref) return skip("그림 저장소(BStore)에 읽을 수 있는 항목이 없음")
   const rec = readRecord(ref.stream, ref.offset)
