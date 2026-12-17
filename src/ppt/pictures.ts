@@ -23,7 +23,7 @@ import { escapeLiteralTags } from "../script-tags.js"
 import { readRecord, children, childOf, type PptRecord, type RecordBudget } from "./record.js"
 
 const RT_DRAWING_GROUP = 0x040b
-const OFFICE_ART_DGG_CONTAINER = 0xf000
+export const OFFICE_ART_DGG_CONTAINER = 0xf000
 const OFFICE_ART_BSTORE_CONTAINER = 0xf001
 const OFFICE_ART_FBSE = 0xf007
 export const OFFICE_ART_FOPT = 0xf00b
@@ -48,7 +48,7 @@ const BLIP_KINDS: Record<number, { ext: string; mimeType: string; metafile?: tru
 }
 
 /** BStore 항목 하나의 BLIP 레코드 머리 자리 */
-interface BlipRef { stream: Buffer; offset: number }
+export interface BlipRef { stream: Buffer; offset: number }
 
 /** 문서 하나의 그림 상태 */
 export interface PictureStore {
@@ -64,28 +64,43 @@ export interface PictureStore {
   idle: number
   /** 바이트를 풀지(images 가 false 가 아니거나 qrCodes) */
   keep: boolean
+  /** 어느 형식의 그림인지: 경고 문구와 그림 출처(source) 이름 */
+  kind: "ppt" | "xls"
 }
 
 /** 문서 BStore 를 읽어 그림 상태를 만든다. Pictures 스트림이 없으면 foDelay 항목은 읽을 수 없다 */
 export function pictureStore(stream: Buffer, doc: PptRecord, pictures: Buffer | null, budget: RecordBudget, keep: boolean): PictureStore {
-  const blips: Array<BlipRef | undefined> = []
   const group = childOf(stream, doc, RT_DRAWING_GROUP, budget)
   const dgg = group ? childOf(stream, group, OFFICE_ART_DGG_CONTAINER, budget) : undefined
-  const bstore = dgg ? childOf(stream, dgg, OFFICE_ART_BSTORE_CONTAINER, budget) : undefined
+  return newPictureStore(dgg ? bstoreBlips(stream, dgg, pictures, budget) : [], keep)
+}
+
+/** 빈 그림 상태(XLS 도 쓴다) */
+export const newPictureStore = (blips: Array<BlipRef | undefined>, keep: boolean, kind: PictureStore["kind"] = "ppt"): PictureStore =>
+  ({ blips, names: new Map(), named: 0, images: [], bytes: 0, idle: 0, keep, kind })
+
+/**
+ * OfficeArtDggContainer 의 BStore 항목(rgfb 차례) → BLIP 자리. FBSE 안에 embeddedBlip 이 있으면 그것을 쓰고(그때 foDelay 는 무시한다,
+ * [MS-ODRAW] 2.2.32), 없으면 foDelay 가 가리키는 delay 스트림(PPT 의 Pictures) 안 자리. delay 스트림이 없으면 읽을 수 없다
+ */
+export function bstoreBlips(stream: Buffer, dgg: PptRecord, delay: Buffer | null, budget: RecordBudget): Array<BlipRef | undefined> {
+  const blips: Array<BlipRef | undefined> = []
+  const bstore = childOf(stream, dgg, OFFICE_ART_BSTORE_CONTAINER, budget)
   for (const rec of bstore ? children(stream, bstore, budget) : []) {
     if (rec.type === OFFICE_ART_FBSE && rec.end - rec.start >= 36) {
       // btWin32·btMacOS·rgbUid(16)·tag(2)·size(4)·cRef(4)·foDelay(4)·unused1·cbName·unused2·unused3, 그 뒤 nameData·embeddedBlip
       const foDelay = stream.readUInt32LE(rec.start + 28)
       const embedded = rec.start + 36 + stream[rec.start + 33]
-      if (foDelay !== 0xffffffff) blips.push(pictures ? { stream: pictures, offset: foDelay } : undefined)
-      else blips.push(embedded + 8 <= rec.end ? { stream, offset: embedded } : undefined)
+      if (embedded + 8 <= rec.end) blips.push({ stream, offset: embedded })
+      else if (foDelay !== 0xffffffff) blips.push(delay ? { stream: delay, offset: foDelay } : undefined)
+      else blips.push(undefined)
     } else if (rec.type >= BLIP_FIRST && rec.type <= BLIP_LAST) {
       blips.push({ stream, offset: rec.offset })
     } else {
       blips.push(undefined)
     }
   }
-  return { blips, names: new Map(), named: 0, images: [], bytes: 0, idle: 0, keep }
+  return blips
 }
 
 /** 도형의 pib:주 속성표(OfficeArtFOPT)의 0x0104, fComplex 가 0 일 때만 (0 은 무시) */
@@ -137,7 +152,8 @@ export function pictureBlock(store: PictureStore, pib: number, page: number, war
 }
 
 function readPicture(store: PictureStore, pib: number, page: number, warnings: ParseWarning[]): string | null {
-  const skip = (why: string) => { warnings.push({ page, code: "SKIPPED_IMAGE", message: `PPT ${page}쪽 그림 ${pib}번: ${why}` }); return null }
+  const where = store.kind === "xls" ? `XLS ${page}번째 시트` : `PPT ${page}쪽`
+  const skip = (why: string) => { warnings.push({ page, code: "SKIPPED_IMAGE", message: `${where} 그림 ${pib}번: ${why}` }); return null }
   const ref = store.blips[pib - 1]
   if (!ref) return skip("그림 저장소(BStore)에 읽을 수 있는 항목이 없음")
   const rec = readRecord(ref.stream, ref.offset)
@@ -156,7 +172,7 @@ function readPicture(store: PictureStore, pib: number, page: number, warnings: P
     return skip(err instanceof Error ? err.message : String(err))
   }
   store.bytes += data.length
-  store.images.push({ filename, data: new Uint8Array(data.buffer, data.byteOffset, data.length), mimeType: kind.mimeType, source: `Pictures#${pib}` })
+  store.images.push({ filename, data: new Uint8Array(data.buffer, data.byteOffset, data.length), mimeType: kind.mimeType, source: `${store.kind === "xls" ? "MsoDrawingGroup" : "Pictures"}#${pib}` })
   store.named++
   return filename
 }
