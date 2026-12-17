@@ -7,12 +7,9 @@
  * 스레드를 끝낸다(MCP·CLI 경로). 라이브러리 기본은 종전처럼 같은 스레드다
  */
 
-import { readFile } from "node:fs/promises"
-import { createRequire } from "node:module"
-import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { KordocError } from "../utils.js"
-import { loadRhwp } from "./rhwp.js"
+import { loadRhwp, loadRhwpWorkerAssets, type RhwpWorkerAssets } from "./rhwp.js"
 
 export interface HwpxToHwpOptions {
   /** HWP 로 옮기며 빠진 내용(rhwp 손실 보고)을 여기에 더한다 */
@@ -33,23 +30,11 @@ const LOSS_LABEL: Record<string, string> = {
 
 const MISSING = "HWP 저장에는 @rhwp/core 가 필요합니다 (npm install @rhwp/core). HWPX 는 없이 됩니다"
 
-/** worker 에 넘길 rhwp 모듈 주소와 한 번 컴파일한 wasm(스레드마다 다시 컴파일하지 않는다) */
-let workerAssets: Promise<{ url: string; module: WebAssembly.Module }> | null = null
-
-function loadWorkerAssets(): Promise<{ url: string; module: WebAssembly.Module }> {
-  workerAssets ??= (async () => {
-    const req = createRequire(import.meta.url)
-    let entry: string, wasmPath: string
-    try {
-      entry = req.resolve("@rhwp/core")
-      wasmPath = req.resolve("@rhwp/core/rhwp_bg.wasm")
-    } catch {
-      throw new KordocError(MISSING)
-    }
-    return { url: pathToFileURL(entry).href, module: await WebAssembly.compile(new Uint8Array(await readFile(wasmPath))) }
-  })()
-  workerAssets.catch(() => { workerAssets = null })
-  return workerAssets
+/** worker 에 넘길 rhwp 모듈 주소와 컴파일한 wasm (rhwp.ts, 차트 그림 조판과 함께 쓴다) */
+async function loadWorkerAssets(): Promise<RhwpWorkerAssets> {
+  const assets = await loadRhwpWorkerAssets()
+  if (!assets) throw new KordocError(MISSING)
+  return assets
 }
 
 /** worker 스레드 본문(eval, CommonJS): rhwp 를 열어 한 문서를 옮기고 바이트와 손실 보고를 돌려준다 */

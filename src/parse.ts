@@ -304,7 +304,7 @@ async function withHwpImages(
     } else if (doc.chartRenderBuffer !== null || doc.nativeChartImages?.length) {
       const { renderChartImages, placeChartImages } = await import("./render/chart-images.js")
       const input = doc.chartRenderBuffer === undefined ? buffer : doc.chartRenderBuffer
-      const renderOptions = doc.chartRenderBuffer ? { pages: options.pages } : options
+      const renderOptions = doc.chartRenderBuffer ? { pages: options.pages, signal: options.signal } : options
       const charts = await renderChartImages(input, { pageCount, pageMode }, renderOptions, list, doc)
       if (options.dropBlankImages && charts.assets.length) {
         const rendered = charts.assets.map(asset => asset.image)

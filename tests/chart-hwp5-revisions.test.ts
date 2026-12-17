@@ -8,6 +8,7 @@ import JSZip from "jszip"
 import { hwpxToHwp, parse } from "../src/index.js"
 import { tbl, tc } from "../src/hwpx/gen-gongmun-extra.js"
 import { loadRhwp } from "../src/hwpx/rhwp.js"
+import { chartLayoutTesting } from "../src/render/chart-layout.js"
 import { _decryptDistributePayload, _extractAesKey } from "../src/hwp5/crypto.js"
 import { derivePasswordKey } from "../src/hwp5/pw-crypto.js"
 import { FLAG_COMPRESSED, FLAG_DISTRIBUTION, FLAG_ENCRYPTED, FLAG_TRACK_CHANGES, readRecords, TAG_PARA_HEADER, TAG_PARA_LINE_SEG } from "../src/hwp5/record.js"
@@ -56,17 +57,19 @@ async function chartPngs(input: Buffer, options?: ParseOptions): Promise<Buffer[
   return (result.images ?? []).filter(image => image.filename.startsWith("image_chart_")).map(image => Buffer.from(image.data))
 }
 
-test("HWP5 skips chart layout when the complete final body has no OLE records", async t => {
-  const rhwp = await loadRhwp()
-  assert.ok(rhwp)
-  const pageCount = t.mock.method(rhwp.HwpDocument.prototype, "pageCount")
+test("HWP5 skips chart layout when the complete final body has no OLE records", async () => {
+  assert.ok(await loadRhwp())
+  // 조판은 worker 스레드에서 돈다: 이 스레드의 rhwp 를 지켜보면 늘 0 이라 엔진이 연 문서 수를 센다
+  const opened = chartLayoutTesting.opened
   const plain = rewrite(single, (path, bytes) => path === view ? null : path === "/FileHeader" ? plainHeader(bytes) : bytes)
   for (const input of [plain, single]) {
     const expected = await parse(input)
     assert.ok(expected.success)
     assert.deepEqual(await parse(input, { chartImages: true }), expected)
   }
-  assert.equal(pageCount.mock.callCount(), 0)
+  assert.equal(chartLayoutTesting.opened, opened)
+  assert.ok((await chartPngs(legacy)).length > 0)
+  assert.ok(chartLayoutTesting.opened > opened, "차트가 남은 본문은 조판한다")
 })
 
 test("HWP5 still warns when the chart-free tracked body cannot be verified", async () => {

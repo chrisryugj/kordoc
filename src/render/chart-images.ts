@@ -1,6 +1,6 @@
 import JSZip from "jszip"
 import { z } from "zod"
-import { loadRhwp } from "../hwpx/rhwp.js"
+import { ChartLayoutStopped, openChartLayout, type ChartLayoutEngine } from "./chart-layout.js"
 import { loadSharp, type SharpFactory } from "../image/webp.js"
 import { hasRequestedPagesAfter, parsePageRange } from "../page-range.js"
 import { isOldHwpFile } from "../detect.js"
@@ -15,10 +15,8 @@ const MAX_PAGES = 1_000
 const MAX_CHARTS = 200
 const MAX_TOTAL_BYTES = 128 * 1024 * 1024
 const MAX_SVG_BYTES = 2 * 1024 * 1024
-const MAX_LAYER_CHARS = 16 * 1024 * 1024
 const MAX_SIDE = 2_048
 const SVG_NS = "http://www.w3.org/2000/svg"
-const CHART_MARKER = /hwp-(?:ooxml|ole)-chart|data-ole-chart-presentation/
 
 const chartOperation = z.object({
   type: z.literal("rawSvg"),
@@ -26,7 +24,6 @@ const chartOperation = z.object({
   bbox: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }),
 })
 type ChartOperation = z.infer<typeof chartOperation>
-const layerTree = z.object({ root: z.object({}).passthrough() })
 const pageInfo = z.object({ sectionIndex: z.number().int().nonnegative() })
 const controlLayout = z.object({ controls: z.array(z.unknown()) })
 const oleBounds = z.object({
@@ -79,12 +76,11 @@ function boxKey({ x, y, width, height }: ChartOperation["bbox"]): string {
   return [x, y, width, height].map(value => Math.round(value * 10)).join(":")
 }
 
-function pageOleControls(readLayout: () => string, includeCells: boolean): Map<string, OleControl> {
+function pageOleControls(json: string | null, includeCells: boolean): Map<string, OleControl> {
   const anchors = new Map<string, OleControl>()
   const seen = new Set<string>()
   try {
-    const json = readLayout()
-    if (json.length > MAX_LAYER_CHARS) return anchors
+    if (json === null) return anchors
     const { controls } = controlLayout.parse(JSON.parse(json))
     for (const value of controls) {
       const bounds = oleBounds.safeParse(value)
@@ -212,25 +208,6 @@ export function placeChartImages(
   }
 }
 
-function* possibleChartOperations(root: unknown): Generator<unknown> {
-  const stack = [root]
-  while (stack.length > 0) {
-    const layer = stack.pop()
-    if (!layer || typeof layer !== "object") continue
-    if ("ops" in layer && Array.isArray(layer.ops)) {
-      const ops: unknown[] = layer.ops
-      for (const op of ops) {
-        if (!op || typeof op !== "object" || !("type" in op) || op.type !== "rawSvg") continue
-        if ("svg" in op && typeof op.svg === "string" && CHART_MARKER.test(op.svg)) yield op
-      }
-    }
-    if ("children" in layer && Array.isArray(layer.children)) {
-      for (let i = layer.children.length - 1; i >= 0; i--) stack.push(layer.children[i])
-    }
-    if ("child" in layer) stack.push(layer.child)
-  }
-}
-
 const DRAWING_TAGS = new Set("g svg rect circle ellipse path line polyline polygon text tspan defs linearGradient radialGradient stop clipPath title desc".split(" "))
 const DRAWING_ATTRS = new Set((
   "class id xmlns x y dx dy x1 y1 x2 y2 cx cy r rx ry fx fy width height d points viewBox preserveAspectRatio overflow " +
@@ -315,7 +292,7 @@ const SECTION_OPEN = '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/secti
 
 async function nativeChartImage(
   chart: NativeChartImage,
-  rhwp: NonNullable<Awaited<ReturnType<typeof loadRhwp>>>,
+  engine: ChartLayoutEngine,
   sharp: SharpFactory,
 ): Promise<Uint8Array | undefined> {
   const drawData = async (drawing?: Element) => {
@@ -332,12 +309,11 @@ async function nativeChartImage(
     const height = Math.min(Math.round(chart.height), 0x7fffffff)
     const control = `<hp:chart id="1" chartIDRef="Chart/chart1.xml"><hp:sz width="${width}" height="${height}" widthRelTo="ABSOLUTE" heightRelTo="ABSOLUTE"/><hp:pos treatAsChar="0" flowWithText="0" allowOverlap="1" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/></hp:chart>`
     zip.file("Contents/section0.xml", `${SECTION_OPEN}<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${control}</hp:run></hp:p></hs:sec>`)
-    const doc = new rhwp.HwpDocument(await zip.generateAsync({ type: "uint8array" }))
+    const doc = await engine.open(await zip.generateAsync({ type: "uint8array" }))
     try {
-      const json = doc.getPageLayerTreeWithProfile(0, "screen", true, true)
-      if (json.length > MAX_LAYER_CHARS) throw new Error("Chart layer is too large")
-      const { root } = layerTree.parse(JSON.parse(json))
-      for (const op of possibleChartOperations(root)) {
+      const operations = await doc.chartOperations(0)
+      if (!operations) throw new Error("Chart layer is too large")
+      for (const op of operations) {
         const parsed = chartOperation.parse(op)
         const drawing = chartSvg(parsed.svg)
         if (!drawing) continue
@@ -349,7 +325,7 @@ async function nativeChartImage(
         return await rasterize(sharp, parsed, parsed.svg)
       }
     } finally {
-      doc.free()
+      await doc.free()
     }
   }
   return drawData()
@@ -358,7 +334,7 @@ async function nativeChartImage(
 export async function renderChartImages(
   buffer: ArrayBuffer | null,
   pagination: Required<Pick<DocumentMetadata, "pageMode" | "pageCount">>,
-  options: Pick<ParseOptions, "pages" | "password">,
+  options: Pick<ParseOptions, "pages" | "password" | "signal">,
   warnings: ParseWarning[],
   anchors: ChartSource,
 ): Promise<ChartImages> {
@@ -395,9 +371,13 @@ export async function renderChartImages(
     return asset
   }
 
+  // 조판은 worker 스레드에서 시간·메모리 상한을 걸고 돈다(chart-layout.ts). 상한을 넘으면 그때까지 그린 그림만 내고 본문은 그대로다
+  const inputBytes = (buffer?.byteLength ?? 0) + (nativeCharts ?? []).reduce((n, chart) => n + chart.xml.length, 0)
+  let engine: ChartLayoutEngine | null = null
   try {
-    const [rhwp, sharp] = await Promise.all([loadRhwp(), loadSharp()])
-    if (!rhwp || !sharp) {
+    const sharp = await loadSharp()
+    engine = sharp ? await openChartLayout(inputBytes, options.signal) : null
+    if (!engine || !sharp) {
       warn("차트 그림 추출에는 @rhwp/core 와 sharp 가 필요합니다 (npm install @rhwp/core sharp)")
       return result
     }
@@ -411,7 +391,7 @@ export async function renderChartImages(
         const bySize = cache.get(chart.xml) ?? new Map()
         cache.set(chart.xml, bySize)
         const size = `${chart.width}x${chart.height}`
-        if (!bySize.has(size)) bySize.set(size, await nativeChartImage(chart, rhwp, sharp))
+        if (!bySize.has(size)) bySize.set(size, await nativeChartImage(chart, engine, sharp))
         const data = bySize.get(size)
         if (!data) warn("차트 형식을 지원하지 않거나 데이터가 처리 상한을 넘어 그림을 생략했습니다", chart.pageNumber)
         else {
@@ -426,15 +406,15 @@ export async function renderChartImages(
             nativeByPage.set(chart.pageNumber, bySize)
           }
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof ChartLayoutStopped) throw err
         warn("차트 그림을 그리지 못했습니다", chart.pageNumber)
       }
     }
     if (!buffer) return result
-    const input = new Uint8Array(buffer)
-    const doc = password ? rhwp.HwpDocument.openWithPassword(input, password) : new rhwp.HwpDocument(input)
+    const doc = await engine.open(new Uint8Array(buffer), password)
     try {
-      const total = doc.pageCount()
+      const total = await doc.pageCount()
       const sectionMode = pagination.pageMode === "section"
       const countMismatch = !sectionMode && pagination.pageCount !== total
       const recoverAnchors = countMismatch && isOldHwpFile(buffer)
@@ -456,28 +436,27 @@ export async function renderChartImages(
         let pageNumber = physicalPage
         try {
           if (sectionMode) {
-            const info = pageInfo.parse(JSON.parse(doc.getPageInfo(index)))
+            const info = pageInfo.parse(JSON.parse(await doc.pageInfo(index)))
             pageNumber = info.sectionIndex + 1
             if (pageNumber > pagination.pageCount) throw new Error("Unmapped chart section")
           }
           const native = !countMismatch && nativeByPage.get(pageNumber)
           const controls = savedPages || tablePages || sectionMode || readChartOle
-            ? pageOleControls(() => doc.getPageControlLayout(index), !!tablePages || !!readChartOle) : undefined
+            ? pageOleControls(await doc.oleControls(index), !!tablePages || !!readChartOle) : undefined
           if (!countMismatch && wanted && !wanted.has(pageNumber) && ![...(controls?.values() ?? [])].some(control => {
             const page = savedControlPage(control)
             return page !== undefined && wanted?.has(page)
           })) continue
-          const json = doc.getPageLayerTreeWithProfile(index, "screen", true, true)
-          if (json.length > MAX_LAYER_CHARS) {
+          const operations = await doc.chartOperations(index)
+          if (!operations) {
             warn("쪽 조판 자료가 너무 커 차트 그림을 생략했습니다", pageNumber)
             continue
           }
-          const { root } = layerTree.parse(JSON.parse(json))
           const order = native ? sequence.get(pageNumber) ?? [] : undefined
           if (order) sequence.set(pageNumber, order)
           if (controls?.size) {
             const seen = new Set<string>()
-            for (const shape of possibleChartOperations(root)) {
+            for (const shape of operations) {
               const parsed = chartOperation.safeParse(shape)
               if (!parsed.success) continue
               const key = boxKey(parsed.data.bbox)
@@ -485,7 +464,7 @@ export async function renderChartImages(
               seen.add(key)
             }
           }
-          for (const shape of possibleChartOperations(root)) {
+          for (const shape of operations) {
             let savedPage = pageNumber
             try {
               const op = chartOperation.parse(shape)
@@ -524,7 +503,8 @@ export async function renderChartImages(
               if (!wanted || wanted.has(savedPage)) warn("차트 그림을 그리지 못했습니다", savedPage)
             }
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof ChartLayoutStopped) throw err
           warn("쪽 조판 자료를 읽지 못해 차트 그림을 생략했습니다", pageNumber)
         }
       }
@@ -539,10 +519,13 @@ export async function renderChartImages(
       if (omittedUnanchored) warn("조판 엔진과 문서의 쪽 수가 달라 위치를 확인할 수 없는 차트 그림을 생략했습니다")
       if (unanchoredAtEnd) warn("조판 엔진과 문서의 쪽 수가 달라 차트 그림을 문서 끝에 모았습니다")
     } finally {
-      doc.free()
+      await doc.free()
     }
-  } catch {
-    warn("문서를 조판 엔진에서 열거나 읽지 못해 차트 그림 추출을 완료하지 못했습니다")
+  } catch (err) {
+    if (err instanceof ChartLayoutStopped) warn(`${err.reason} 남은 차트 그림을 생략했습니다`)
+    else warn("문서를 조판 엔진에서 열거나 읽지 못해 차트 그림 추출을 완료하지 못했습니다")
+  } finally {
+    engine?.close()
   }
   applyChartOrder(result.assets, orders)
   return result
