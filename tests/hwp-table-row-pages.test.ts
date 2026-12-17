@@ -867,6 +867,34 @@ describe("칸 줄 정보가 없는 글 칸의 표는 저장 높이로 센 쪽이
   }
   const approx = (w?: Array<{ code: string; page?: number }>) => (w ?? []).filter(x => x.code === "PAGE_BOUNDARY_APPROXIMATE").map(x => x.page)
 
+  it("다문단 칸 뒤에 앵커 바로 아래 저장된 문단이 있어도 같은 쪽부터 경고한다", async () => {
+    // #380 인쇄본에서 칸당 3문단인 8행은 7/1행, 4행은 한 쪽. 뒤 문단의 줄 위치가 표 높이를 뺀 경우도 비교한다.
+    for (const n of [8, 4]) {
+      const xml = doc(n).replace(/<hp:t>item\d+<\/hp:t><\/hp:run><\/hp:p>/g, s => s + p("detail", null).repeat(2))
+      for (const tail of ["", p("뒤 문단", 3200)]) {
+        for (const [fmt, buf] of await formats(xml + tail)) {
+          const label = `${fmt} ${n}행 뒤 문단 ${!!tail}`
+          const r = await parse(buf, { rowPages: true })
+          assert.ok(r.success, label)
+          assert.equal(r.metadata?.pageCount, 1, label)
+          assert.deepEqual(approx(r.warnings), n === 8 ? [1] : [], label)
+          const rows = r.blocks.find(b => b.table)?.table?.rowPages
+          assert.equal(rows?.length, n + 1, label)
+          assert.ok(rows?.every(row => row.source === (n === 8 ? "inferred" : "layout")), label)
+          if (tail) assert.equal(pageOf(r.blocks, "뒤 문단"), 1, label)
+        }
+      }
+    }
+  })
+
+  it("다시 흘릴 때도 칸의 작은 글자 크기를 유지해 경고를 더하지 않는다", async () => {
+    const zip = await JSZip.loadAsync(await pack(doc(26) + p("뒤 문단", 3200)))
+    zip.file("Contents/header.xml", '<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList><hh:charProperties><hh:charPr id="0" height="500"/></hh:charProperties></hh:refList></hh:head>')
+    const r = await parse(await zip.generateAsync({ type: "nodebuffer" }))
+    assert.ok(r.success)
+    assert.deepEqual(approx(r.warnings), [])
+  })
+
   it("26행: 저장 높이로는 한 쪽이지만 칸 글 높이에 따라 쪽이 갈린다. 1쪽부터 경고, 행 쪽은 inferred, pages 2 는 경고와 함께 빈 결과", async () => {
     for (const [fmt, buf] of await formats(doc(26))) {
       const r = await parse(buf, { rowPages: true })

@@ -456,7 +456,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (pos?.getAttribute("treatAsChar") === "1" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
         tbls.push(t)
         list.push({
-          ft: hwpxFlowTable(t), pushes: tablePushesText(t, bodyW), declared: numAttr(k.find(e => localName(e) === "sz") ?? t, "height"),
+          ft: hwpxFlowTable(t, 0, charSize), pushes: tablePushesText(t, bodyW), declared: numAttr(k.find(e => localName(e) === "sz") ?? t, "height"),
           outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0, vertOffset: Math.max(0, int32(pos ? numAttr(pos, "vertOffset") : 0)),
         })
       }
@@ -464,6 +464,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         segs: segs.map(s => ({ v: numAttr(s, "vertpos"), vs: numAttr(s, "vertsize"), sp: numAttr(s, "spacing") })),
         hasText: paraText(p).trim() !== "", tables: list,
       }, ord + 1 < tops.length && plainPara(tops[ord + 1]))
+      unsizedFrom ??= rf.unsizedFrom
       placed.rows.forEach((rows, n) => { if (rows) rowPages.set(tbls[n], rows) })
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       paraPage.set(p, placed.page)
