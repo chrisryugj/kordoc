@@ -1,6 +1,7 @@
 /** SVG → PNG/JPEG 래스터 — sharp optional 의존 (미설치 시 KordocError, SVG 경로는 sharp 불필요) */
 
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
+import { measureTextWidth } from "../hwpx/text-metrics.js"
 
 export interface RasterizeOptions {
   /** 출력 최대 폭 px (기본 1400) */
@@ -107,7 +108,7 @@ export async function rasterizeSvg(
 
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = await rasterSvgImages(svg, new Map(), warnings)
+  svg = fitTextLength(await rasterSvgImages(svg, new Map(), warnings))
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
     const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
@@ -199,6 +200,64 @@ export async function rasterSvgImages(svg: string, cache: SvgImageCache, warning
   return svg.replace(IMAGE_URI, (m, b64: string) => cache.get(b64) ?? m)
 }
 
+// ─── 글 폭 맞춤(textLength) ────────────────────
+
+/** 자식 요소 없는 글(쪽 SVG 의 글 조각·수식 글) */
+const PLAIN_TEXT = /<text\b([^>]*)>([^<]*)<\/text>/g
+const attrOf = (attrs: string, name: string): string | undefined => attrs.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
+const dropAttr = (attrs: string, name: string): string => attrs.replace(new RegExp(`\\s${name}="[^"]*"`), "")
+const XML_ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }
+const unescapeXml = (s: string): string => s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_m, e: string) =>
+  e[0] !== "#" ? XML_ENT[e] : String.fromCodePoint(e[1] === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))))
+const escapeText = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+const svgNum = (v: number): string => String(Math.round(v * 100) / 100)
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+/**
+ * 글 폭 맞춤(`textLength`·`lengthAdjust`)을 librsvg 가 그리는 꼴로 바꾼다(#388). 쪽 SVG 는 조판 캐시 폭대로 글 조각에 textLength 를 거는데,
+ * sharp 의 librsvg(2.63 실측)는 textLength 도, x 목록·dx 목록도 무시하고 글꼴 원래 폭으로 그려 굵은 run 뒤 글·장평 줄인 칸 글이 옆 글을 덮었다.
+ * 같은 librsvg 가 지키는 것은 tspan 마다의 x 와 transform 이라: 글자 묶음(grapheme)마다 tspan x 로 자리를 주고(spacing),
+ * spacingAndGlyphs 는 글 자기 좌표에 가로 배율을 더 건다. 자리는 한컴 기본 폭표(함초롬 폭)의 글자 비율로 textLength 를 나눈다.
+ * 글꼴 원래 폭은 래스터 글꼴(PC 마다 대체 글꼴)이라 알 수 없다. 배율은 그 폭표로 잰 폭에 대한 비율이다.
+ * x 가 수 하나가 아니거나 자식 요소가 있는 글은 그대로 둔다
+ */
+export function fitTextLength(svg: string): string {
+  if (!svg.includes("textLength=")) return svg
+  return svg.replace(PLAIN_TEXT, (m, attrs: string, body: string) => {
+    const lenAttr = attrOf(attrs, "textLength"), xAttr = attrOf(attrs, "x")
+    if (lenAttr === undefined || xAttr === undefined) return m
+    const len = Number(lenAttr), x0 = Number(xAttr), size = Number(attrOf(attrs, "font-size"))
+    const glyphs = attrOf(attrs, "lengthAdjust") === "spacingAndGlyphs"
+    // x 목록("10 20")은 Number 가 NaN
+    if (!(len > 0) || !xAttr.trim() || !Number.isFinite(x0) || (glyphs && !(size > 0))) return m
+    const parts = [...graphemes.segment(unescapeXml(body))].map(s => s.segment)
+    // 묶음 폭 = 첫 글자의 한컴 기본 폭(em×1000). 옛한글 자모 묶음·결합 부호는 글자 하나 몫
+    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100))
+    const total = ems.reduce((a, b) => a + b, 0)
+    if (!(total > 0)) return m
+    // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
+    const unit = glyphs ? size / 1000 : len / total
+    let a = ["x", "textLength", "lengthAdjust"].reduce(dropAttr, attrs)
+    if (glyphs) {
+      const k = len / (total * unit), scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
+      const t = attrOf(a, "transform")
+      a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
+    }
+    let at = 0
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at * unit)}">${escapeText(p)}</tspan>`; at += ems[i]; return s })
+    // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
+    // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
+    const deco = attrOf(a, "text-decoration"), w = total * unit
+    if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
+    a = dropAttr(a, "text-decoration")
+    const id = `kordoc-fit-${++clipNo}`
+    return `<clipPath id="${id}"><rect x="${svgNum(x0)}" y="-100000" width="${svgNum(w)}" height="200000"/></clipPath>` +
+      `<text${a} x="${svgNum(x0)}" text-decoration="${deco}" clip-path="url(#${id})">${" ".repeat(Math.ceil(w / (0.15 * size)) + 1)}</text>` +
+      `<text${a}>${spans.join("")}</text>`
+  })
+}
+let clipNo = 0
+
 // ─── 페이지 단위 래스터 (#75 Task 5) ────────────────────
 
 export type RasterFormat = "png" | "jpeg"
@@ -239,7 +298,7 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const format = options.format ?? "png"
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)
+  svg = fitTextLength(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings))
   const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))
