@@ -423,3 +423,33 @@ describe("HWP5 바이너리 특유 레코드 구조 회귀", async () => {
     assert.equal(byText("서명란 문단"), 3)
   })
 })
+
+describe("HWPX 글자처럼 취급 개체의 글자 자리는 렌더 문단 모형과 같이 센다", () => {
+  // 제목 차례 표시(hp:titleMark)·글자 겹치기(hp:compose)는 lineseg textpos 에서 8칸을 차지한다(render/para-model.ts buildPara).
+  // 0칸으로 세면 뒤 표의 자리가 둘째 줄 시작보다 앞으로 와 다음 쪽으로 넘어간 표가 1쪽에 남는다
+  const lead = "앞 안내" // 4 WCHAR
+  const marks: Array<[string, string]> = [
+    ["titleMark", `<hp:t>${lead}<hp:titleMark ignore="0"/></hp:t>`],
+    ["compose", `<hp:t>${lead}</hp:t><hp:compose circleType="SHAPE_CIRCLE" charSz="-3" composeType="SPREAD" charPrCnt="1" composeText="1"><hp:charPr prIDRef="0"/></hp:compose>`],
+  ]
+  for (const [name, runBody] of marks) {
+    it(`${name} 뒤 글자처럼 취급 표가 다음 쪽 줄에 놓이면 표는 2쪽이다(본문·1×1 칸)`, async () => {
+      const host = (first: string) => para(`<hp:run charPrIDRef="0">${first}${runBody}${inlineTable("4", "표M", 40000)}</hp:run>`, [seg(50000, 1000, 0), seg(0, 40000, lead.length + 8)])
+      const bodyParas = [
+        para(`<hp:run charPrIDRef="0">${secPr}<hp:t>1쪽 머리</hp:t></hp:run>`, [seg(0)]),
+        host(""),
+        para(textRun("2쪽 표 뒤 문단"), [seg(42000)]),
+      ].join("")
+      const cellParas = [para(textRun("1쪽 머리"), [seg(0)]), host(""), para(textRun("2쪽 표 뒤 문단"), [seg(42000)])].join("")
+      for (const [kind, xml] of [["body", bodyParas], ["cell", outer1x1Frame(cellParas, 140000)]] as const) {
+        const r = await parse(await packDoc(xml), { rowPages: true })
+        assert.ok(r.success, kind)
+        if (!r.success) continue
+        const tM = r.blocks.find(b => b.table?.cells.some(row => row.some(c => c.text.includes("표M"))))
+        assert.equal(r.blocks.find(b => (b.text ?? "").includes(lead))?.pageNumber, 1, kind)
+        assert.equal(tM?.pageNumber, 2, kind)
+        assert.deepEqual(tM?.table?.rowPages?.map(x => `${x.start}-${x.end}`), ["2-2", "2-2"], kind)
+      }
+    })
+  }
+})

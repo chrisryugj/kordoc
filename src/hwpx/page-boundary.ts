@@ -121,43 +121,28 @@ function hasInlineObject(p: Element): boolean {
   return false
 }
 
-/** 문단 안 글자처럼 놓은 개체(표·그림·도형·수식 등)의 글자 자리(WCHAR 슬롯, lineseg textpos 와 같은 단위)와 표 행 수(표가 아니면 0) */
-function inlineObjectPositions(p: Element): Array<{ el: Element; pos: number; rows: number }> {
-  const out: Array<{ el: Element; pos: number; rows: number }> = []
-  let slot = 0
-  for (const r of childElements(p)) {
-    if (localName(r) !== "run") continue
-    for (const c of childElements(r)) {
-      const tag = localName(c)
-      if (tag === "t") {
-        for (let n = c.firstChild; n; n = n.nextSibling) {
-          if (n.nodeType === 3) slot += (n.nodeValue ?? "").length
-          else if (n.nodeType === 1) {
-            const nt = localName(n as Element)
-            slot += nt === "tab" ? 8 : (nt === "lineBreak" || nt === "fwSpace" || nt === "nbSpace" || nt === "hyphen") ? 1 : 0
-          }
-        }
-      } else if (OBJECT_TAGS.has(tag)) {
-        if (childElements(c).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1") {
-          let rows = 0
-          if (tag === "tbl") {
-            rows = numAttr(c, "rowCnt")
-            for (const tr of childElements(c)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
-              if (localName(tc) !== "tc") continue
-              const k = childElements(tc)
-              const a = k.find(e => localName(e) === "cellAddr"), sp = k.find(e => localName(e) === "cellSpan")
-              if (a) rows = Math.max(rows, numAttr(a, "rowAddr") + Math.max(1, sp ? numAttr(sp, "rowSpan") : 1))
-            }
-          }
-          out.push({ el: c, pos: slot, rows })
-        }
-        slot += 8
-      } else if (tag === "secPr" || tag === "ctrl") {
-        slot += 8
+/**
+ * 문단 안 글자처럼 놓은 개체(표·그림·도형·수식 등)마다 글자 자리와 표 행 수(표가 아니면 0), 줄마다 시작 글자 자리. 글자 자리는 렌더 문단
+ * 모형(buildPara)으로 센다: 탭·제목 차례 표시·글자 겹치기·양식 개체도 lineseg textpos 의 칸을 차지하고, 구역 첫 문단 둘째 줄부터 구역·단
+ * 정의 칸을 빼고 저장한 textpos 도 거기서 고쳐 읽는다
+ */
+function inlineObjectSlots(p: Element): { objs: Array<{ el: Element; pos: number; rows: number }>; starts: number[] } {
+  const objs: Array<{ el: Element; pos: number; rows: number }> = []
+  const model = buildPara(p, (c, pos) => {
+    if (!OBJECT_TAGS.has(localName(c)) || childElements(c).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") return
+    let rows = 0
+    if (localName(c) === "tbl") {
+      rows = numAttr(c, "rowCnt")
+      for (const tr of childElements(c)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
+        if (localName(tc) !== "tc") continue
+        const k = childElements(tc)
+        const a = k.find(e => localName(e) === "cellAddr"), sp = k.find(e => localName(e) === "cellSpan")
+        if (a) rows = Math.max(rows, numAttr(a, "rowAddr") + Math.max(1, sp ? numAttr(sp, "rowSpan") : 1))
       }
     }
-  }
-  return out
+    objs.push({ el: c, pos, rows })
+  })
+  return { objs, starts: model.segs.map(s => s.textpos) }
 }
 
 /**
@@ -302,18 +287,18 @@ function cellParaPages(
     const paras: Array<{ text: string; resets: number; inlines: InlineMark[] }> = []
     for (const p of childElements(sub)) {
       if (localName(p) !== "p") continue
-      const segs = linesegsOf(p)
       const backs = paraBacks(p, prev, !!rowStart)
       if (backs[0]) resets++
       const paraReset = resets
-      const lineResets: Array<[number, number]> = []
-      segs.forEach((s, k) => {
-        if (k > 0 && backs[k]) resets++
-        lineResets.push([numAttr(s, "textpos"), resets])
+      const lineResets: number[] = []
+      backs.forEach((b, k) => {
+        if (k > 0 && b) resets++
+        lineResets.push(resets)
       })
-      const inlines: InlineMark[] = inlineObjectPositions(p).map(({ el, pos, rows }) => {
+      const slots = hasInlineObject(p) ? inlineObjectSlots(p) : undefined
+      const inlines: InlineMark[] = (slots?.objs ?? []).map(({ el, pos, rows }) => {
         let r = paraReset
-        for (const [tp, lr] of lineResets) if (tp <= pos) r = lr
+        slots!.starts.forEach((tp, k) => { if (tp <= pos && k < lineResets.length) r = lineResets[k] })
         return { el, rows, reset: r }
       })
       paras.push({ text: paraText(p), resets: paraReset, inlines })
@@ -478,7 +463,6 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     let paraFirst = true
     let startPage = cur
     let breaks: { line: number; page: number }[] | undefined
-    const linePos: Array<[number, number]> = []
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -517,7 +501,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           // 같은 페이지 계속
         } else {
           cur++
-          if (trackChartPages && !paraFirst) (breaks ??= []).push({ line, page: cur })
+          if (!paraFirst) (breaks ??= []).push({ line, page: cur })
         }
       }
       if (paraFirst) {
@@ -526,7 +510,6 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
         fitBottom = undefined
       }
-      linePos.push([numAttr(s, "textpos"), cur])
       paraFirst = false
       prevV = v
       prevH = h
@@ -558,24 +541,14 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     }
     // seg 없는 문단(빈 문단·캐시 누락)은 현재 페이지 상속
     paraPage.set(p, startPage)
-    if (breaks) splitChartPages.set(p, savedChartPages(p, segs, breaks, startPage))
+    if (breaks && trackChartPages) splitChartPages.set(p, savedChartPages(p, segs, breaks, startPage))
     // 글자처럼 놓은 개체(표·그림·도형)가 든 줄이 캐시에서 문단 시작 쪽보다 뒤 쪽이면 그 개체 블록을 그 쪽에 (hwp5/page-boundary.ts ctrlPages 와 대칭)
-    if (linePos.length > 1 && linePos[linePos.length - 1][1] > startPage) {
-      const inlines = inlineObjectPositions(p)
-      if (inlines.length) {
-        let secSlots = 0
-        lead: for (const r of childElements(p)) if (localName(r) === "run") for (const c of childElements(r)) {
-          const tag = localName(c)
-          if (tag === "secPr" || tag === "ctrl") secSlots += 8
-          else break lead
-        }
-        const shifted = secSlots > 0 && linePos.slice(1).some(([tp]) => tp < secSlots)
-        const adj = shifted ? linePos.map(([tp, pg], k): [number, number] => [k > 0 ? tp + secSlots : tp, pg]) : linePos
-        for (const { el, pos } of inlines) {
-          let page = startPage
-          for (const [tp, pg] of adj) if (tp <= pos) page = pg
-          if (page > startPage) ctrlPages.set(el, page)
-        }
+    if (breaks && hasInlineObject(p)) {
+      const { objs, starts } = inlineObjectSlots(p)
+      for (const { el, pos } of objs) {
+        let page = startPage
+        for (const b of breaks) if (starts[b.line] <= pos) page = b.page
+        if (page > startPage) ctrlPages.set(el, page)
       }
     }
     first = false
