@@ -351,7 +351,21 @@ export function renderSectionToPages(
     const draw = (): void => {
       ctx.page = story.page
       setPageFields(story.sub, numbering.numberOf(story.page)) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
+      // 문단 위(본문과 같이 앞 문단 끝 + 아래 간격, 첫 문단 0). 비어 있으면 줄을 민 위아래 개체를 줄 자리에 그렸다
+      // (한컴 PDF: 바탕쪽 위아래 그림 −3136 이 영역 위 − 31.36pt, 줄 자리 기준이면 80.5pt 아래)
+      const tops = new Map<Element, number>()
+      let end = 0, sa = 0
+      for (const p of elements(story.sub)) {
+        if (ln(p) !== "p") continue
+        tops.set(p, end + sa)
+        const segs = elements(findChildByLocalName(p, "linesegarray") ?? p).filter(s => ln(s) === "lineseg")
+        const last = segs[segs.length - 1]
+        if (last) { end = num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing"); sa = geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0 }
+      }
+      const saved = ctx.paraTops
+      ctx.paraTops = tops
       for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x + mirrorDx(story.page), story.y, story.width, ctx, 0)
+      ctx.paraTops = saved
     }
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
     const from = ctx.paintJobs!.length
