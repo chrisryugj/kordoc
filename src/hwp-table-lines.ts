@@ -223,7 +223,12 @@ export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, r
   for (const [c, pages] of marks.paras) {
     const split = marks.cut.has(c) && pages.some(p => p !== pages[0])
     if (c.key !== undefined) cellPages.set(c.key as K, c.paras.map((p, i) => ({ text: p.text, page: base + pages[i], ...(split ? { split: true as const } : {}) })))
-    c.paras.forEach((p, i) => { for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i])) })
+    c.paras.forEach((p, i) => {
+      for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i]))
+      // 캐시가 높이를 담은(줄 상자로 흘리지 않은) 위아래 배치 중첩 표도 앵커 문단 쪽이다. 행 쪽이 없으면 표 블록이 틀 표가 시작한 쪽에 남았다
+      // (licbyl 상표법 시행규칙 국제출원서 한컴 PDF: 쪽마다 캐시 되돌림으로 넘어가는 틀 칸 빈 문단의 "(c) E-mail address" 표가 2쪽)
+      for (const t of p.nest ?? []) if (!marks.rows.has(t) && t.key !== undefined && !rowPages.has(t.key as K)) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i]))
+    })
   }
   for (const [tb, rows] of marks.rows) if (tb.key !== undefined) rowPages.set(tb.key as K, rows.map(d => base + d))
 }

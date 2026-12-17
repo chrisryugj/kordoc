@@ -6,6 +6,7 @@
  * - 칸 줄은 줄 간격까지 이 쪽에 들어야 한다: 같은 PDF 10·11쪽, 두 줄 행 "나) 기록유지 또는 보고" 는 첫 줄만 들 자리에서 통째 11쪽
  * - 칸 문단 안에서 앞 줄과 같은 vertpos 인 줄([0, 0])은 캐시가 그 줄부터 다음 쪽에 둔 줄이다: "다) 건설사업관리기술인 지시사항의" 행은 첫 줄만 5쪽
  * - 갈린 칸은 다음 쪽에서 칸 위 여백과 다시 그린 머리 행 아래에서 잇는다: rhwp issue1891_external_bindata_link(한컴 2020 PDF 70쪽) 대비표
+ * - 캐시가 높이를 담은 틀 칸 안 중첩 표는 앵커 문단 쪽이다: licbyl 상표법 시행규칙 국제출원서(한컴 PDF 17쪽)
  *
  * 기대값은 한컴 PDF 에서 잰 쪽이다. 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
  */
@@ -100,6 +101,26 @@ const pageOf = (blocks: IRBlock[], head: string): number | undefined => {
   }
   return undefined
 }
+
+describe("캐시가 높이를 담은 틀 칸 안 중첩 표는 앵커 문단 쪽", () => {
+  // licbyl 상표법 시행규칙 국제출원서(한컴 PDF 17쪽): 틀 칸 빈 문단에 붙은 위아래 배치 표들. 칸 문단은 쪽마다 캐시 되돌림(0)으로 넘어가는데 표 블록은
+  // 틀 표가 시작한 쪽에 남아 쪽 바닥 다음 표들이 한 쪽씩 앞이었다
+  const base = "licbyl/18194893_상표법 시행규칙_국제출원서"
+  for (const fmt of ["hwpx", "hwp"]) {
+    const path = fileURLToPath(new URL(`../bench/corpus/${base}.${fmt}`, import.meta.url))
+    it(`${fmt}: 표 블록과 뒤 문단이 PDF 쪽`, { skip: !existsSync(path) }, async () => {
+      const r = await parse(readFileSync(path))
+      assert.ok(r.success)
+      if (!r.success) return
+      const tableOf = (head: string) => r.blocks.find(b => b.type === "table" && (b.table?.cells[0] ?? []).some(c => (c?.text ?? "").startsWith(head)))?.pageNumber
+      assert.equal(tableOf("(c)"), 2)
+      assert.equal(pageOf(r.blocks, "3. ENTITLEMENT TO FILE"), 3)
+      assert.equal(pageOf(r.blocks, "7. THE MARK"), 5)
+      assert.equal(pageOf(r.blocks, "8. COLOR(S) CLAIMED"), 6)
+      assert.equal(pageOf(r.blocks, "11. DESIGNATIONS"), 9)
+    })
+  }
+})
 
 describe("rhwp issue1891_external_bindata_link (한컴 2020 PDF 70쪽)", () => {
   const path = fileURLToPath(new URL("../bench/corpus/rhwp/issue1891_external_bindata_link.hwpx", import.meta.url))
