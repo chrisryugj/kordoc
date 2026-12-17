@@ -6,7 +6,7 @@
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_LINES, CLIP_TABLES, FILLER_CELLS, IMAGE_CELLS, PART_COLXS, ROW_RULES, TABLE_COLXS, TABLE_ROWYS } from "./table-meta.js"
 import { matchesCompleteSiblingRow, matchesCompleteRubricRow, matchesIndependentRowPair, matchesCompleteContextRow, matchesCompleteAlignedLabelListRow, partialAlignedLabelCells, hasNumberedRowSequence } from "./split-row-pattern.js"
-import { markJoinedPages, rememberPageHeaders } from "./table-pages.js"
+import { SHARED_TAIL, markJoinedPages, rememberPageHeaders } from "./table-pages.js"
 import { startsNewItem, type WrapLexicon } from "./line-wrap.js"
 import { NO_EDGES, hasOpenCellSeam } from "./cell-edges.js"
 import { CELL_EDGES, carrySoftWraps } from "../table/layout-frames.js"
@@ -19,18 +19,27 @@ const PART_COL_SNAP = 0.3
 
 export interface Anchor { r: number; c: number; rs: number; cs: number; cell: IRCell }
 
-/** IR 격자 → 앵커 목록 (병합으로 덮인 칸 제외, 행 우선) */
-export function anchorsOf(table: IRTable): Anchor[] {
+const JOINED_PARTS = new WeakMap<IRTable, { edged: boolean }>()
+
+export function anchorsOf(table: IRTable, limit = table.rows): Anchor[] {
   const out: Anchor[] = []
-  const covered = new Set<number>()
-  for (let r = 0; r < table.rows; r++) {
+  const rows = Math.min(limit, table.rows)
+  let covered: Uint8Array | undefined
+  for (let r = 0; r < rows; r++) {
+    const row = table.cells[r]
+    if (!row) continue
     for (let c = 0; c < table.cols; c++) {
-      if (covered.has(r * 100000 + c)) continue
-      const cell = table.cells[r]?.[c]
+      if (covered?.[r * table.cols + c]) continue
+      const cell = row[c]
       if (!cell) continue
       out.push({ r, c, rs: cell.rowSpan, cs: cell.colSpan, cell })
-      for (let dr = 0; dr < cell.rowSpan; dr++) {
-        for (let dc = 0; dc < cell.colSpan; dc++) if (dr || dc) covered.add((r + dr) * 100000 + (c + dc))
+      if (cell.rowSpan > 1 || cell.colSpan > 1) {
+        covered ??= new Uint8Array(rows * table.cols)
+        const maxDr = Math.min(cell.rowSpan, rows - r)
+        const maxDc = Math.min(cell.colSpan, table.cols - c)
+        for (let dr = 0; dr < maxDr; dr++) {
+          for (let dc = 0; dc < maxDc; dc++) if (dr || dc) covered[(r + dr) * table.cols + c + dc] = 1
+        }
       }
     }
   }
@@ -84,73 +93,165 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
   const cxU = ccx.map(v => map.get(v) ?? v)
   const cols = U.length - 1
   if (cols < 1) return null
-  const pa = anchorsOf(prev), ca = anchorsOf(curr)
+  const pa = anchorsOf(prev)
+  const caHead = anchorsOf(curr, Math.min(curr.rows, 3))
 
-  // 반복 머리 행 — 한컴은 머리 칸이 있는 표만 조각마다 머리 행(여러 줄일 수 있음)을 되풀이한다. 표 첫 조각은 머리 행 위에
-  // 제목 상자가 붙어 나올 수 있어(편람 [별표 4] "[별표4] <개정…>" 행) 앞 조각 두 행 아래까지 어긋나게 맞춰 본다 (어긋난 맞춤은 글 있는 행만)
-  // 쪽 경계가 앞 조각 밑변·뒤 조각 윗변 모두 괘선 없이 열렸으면 행이 갈려 넘어간 것이다 — 뒤 조각 첫 행은 갈린 칸의 이어짐이지
-  // 되풀이 머리 행이 아니다. 뒤쪽 쪽부터 이어 붙여 앞 조각 첫 행도 앞 쪽에서 갈려 온 같은 글 조각이면 머리 행으로 보고 지웠다
-  // (창업기획자 행정처분 세부기준: 쪽마다 바닥 행 "시정명령, 업무정지 / 명령 6개월 또는 지원중단 3년" 의 이어짐 넷 중 둘이 빠짐)
   const cutOpen = (() => { const u = ROW_RULES.get(prev), d = ROW_RULES.get(curr); return !!u && !!d && !u.bottom && !d.top })()
   let skip = 0, head = 0
-  while (!cutOpen && skip < Math.min(3, curr.rows - 1, prev.rows) && rowText(ca, skip) !== "" && rowText(ca, skip) === rowText(pa, skip)) skip++
+  while (!cutOpen && skip < Math.min(3, curr.rows - 1, prev.rows) && rowText(caHead, skip) !== "" && rowText(caHead, skip) === rowText(pa, skip)) skip++
   for (let h = 1; h <= 2 && !skip && !cutOpen; h++) {
     head = h
-    while (skip < Math.min(3, curr.rows - 1, prev.rows - h) && hasText(rowText(ca, skip)) && rowText(ca, skip) === rowText(pa, h + skip)) skip++
+    while (skip < Math.min(3, curr.rows - 1, prev.rows - h) && hasText(rowText(caHead, skip)) && rowText(caHead, skip) === rowText(pa, h + skip)) skip++
   }
-  // 되풀이 머리 행은 원래 머리 행과 칸 자리(x 범위)까지 같다 — 한컴은 머리 행을 같은 칸 기하로 다시 그린다(짝·홀 쪽 여백만큼 통째로
-  // 옮겨질 뿐). 글만 같고 칸 자리가 다르면 같은 머리를 단 새 표다(경찰복제 특수복식 "경찰악대원" 11×5 다음 쪽 "도형 | 형태 및 규격 |
-  // 색상 및 재질" 11×5: 칸 경계가 2.8~8.5pt 어긋남, HWPX 두 표). 글 없는 행은 머리 행 증거가 아니라 거기서 되풀이를 끊는다
   const sameSpans = (u: Anchor[], d: Anchor[]): boolean => {
     if (u.length !== d.length || !u.length) return false
     const shift = pcx[u[u.length - 1].c + u[u.length - 1].cs] - ccx[d[d.length - 1].c + d[d.length - 1].cs]
     return u.every((a, n) => Math.abs(pcx[a.c] - ccx[d[n].c] - shift) <= CONTINUATION_COL_TOL && Math.abs(pcx[a.c + a.cs] - ccx[d[n].c + d[n].cs] - shift) <= CONTINUATION_COL_TOL)
   }
   for (let k = 0; k < skip; k++) {
-    if (sameSpans(pa.filter(a => a.r === head + k), ca.filter(a => a.r === k))) continue
-    if (hasText(rowText(ca, k))) return null
+    if (sameSpans(pa.filter(a => a.r === head + k), caHead.filter(a => a.r === k))) continue
+    if (hasText(rowText(caHead, k))) return null
     skip = k
   }
 
+  const pcxIdx = pcx.map(v => indexOf(U, v))
+  const cxUIdx = cxU.map(v => indexOf(U, v))
   const rows = prev.rows + curr.rows - skip
-  const grid: IRCell[][] = Array.from({ length: rows }, () => Array.from({ length: cols }, () => ({ text: "", colSpan: 1, rowSpan: 1 })))
-  const owner: (Anchor | null)[][] = Array.from({ length: rows }, () => new Array<Anchor | null>(cols).fill(null))
-  /** 보이는 변 곁정보(cell-edges)를 가진 칸을 놓았나 — 그러면 빈 자리 채움 칸도 자기 테두리 없는 칸으로 둔다 */
+  let cxSameCol = dx === 0 && cols === curr.cols && !(U[1] <= pcx[0] + PART_COL_TOL)
+  if (cxSameCol) {
+    for (let c = 0; c <= curr.cols; c++) if (cxUIdx[c] !== c) { cxSameCol = false; break }
+  }
+  const currMeta = JOINED_PARTS.get(curr)
+
+  const makeEmptyRow = (): IRCell[] => {
+    const row: IRCell[] = new Array(cols)
+    for (let c = 0; c < cols; c++) row[c] = { text: "", colSpan: 1, rowSpan: 1 }
+    return row
+  }
+
+  const grid: IRCell[][] = new Array(rows)
+  const owner: (Anchor | null)[][] = new Array(rows)
+  for (let r = 0; r < prev.rows; r++) {
+    grid[r] = makeEmptyRow()
+    owner[r] = new Array<Anchor | null>(cols).fill(null)
+  }
+
   let edged = false
-  const place = (a: Anchor, x: number[], rowOff: number, shift = 0): boolean => {
-    const c1 = indexOf(U, x[a.c]), c2 = indexOf(U, x[a.c + a.cs])
+  const place = (a: Anchor, idx: number[], rowOff: number, shift = 0): boolean => {
+    const c1 = idx[a.c], c2 = idx[a.c + a.cs]
     if (c1 < 0 || c2 <= c1) return false
     const r = a.r + rowOff
     const placed: Anchor = { r, c: c1, rs: a.rs, cs: c2 - c1, cell: a.cell }
-    for (let dr = 0; dr < a.rs; dr++) for (let dc = c1; dc < c2; dc++) {
-      if (r + dr < rows) owner[r + dr][dc] = placed
+    for (let dr = 0; dr < a.rs; dr++) {
+      const rr = r + dr
+      if (rr < rows) {
+        const oRow = owner[rr]
+        for (let dc = c1; dc < c2; dc++) oRow[dc] = placed
+      }
     }
-    grid[r][c1] = { ...a.cell, colSpan: c2 - c1, rowSpan: a.rs }
-    // 곁정보는 복사한 칸으로 옮긴다 — 세 쪽 넘게 이어질 때 다음 이음(글줄)과 후행 빈 열 정리(그림 칸)가 본다
+    const copy: IRCell = { ...a.cell, colSpan: c2 - c1, rowSpan: a.rs }
+    grid[r][c1] = copy
     const lines = CELL_LINES.get(a.cell)
-    if (lines) CELL_LINES.set(grid[r][c1], shift ? lines.map(l => ({ ...l, l: l.l + shift, r: l.r + shift })) : lines)
-    if (IMAGE_CELLS.has(a.cell)) IMAGE_CELLS.add(grid[r][c1])
-    carrySoftWraps(a.cell, grid[r][c1])
+    if (lines) CELL_LINES.set(copy, shift ? lines.map(l => ({ ...l, l: l.l + shift, r: l.r + shift })) : lines)
+    if (IMAGE_CELLS.has(a.cell)) IMAGE_CELLS.add(copy)
+    carrySoftWraps(a.cell, copy)
     const edges = CELL_EDGES.get(a.cell)
-    if (edges) { CELL_EDGES.set(grid[r][c1], edges); edged = true }
+    if (edges) { CELL_EDGES.set(copy, edges); edged = true }
     return true
   }
-  // 채움 칸(클립 없던 자리)은 놓지 않는다 — 빈 자리로 남아 아래 세로 병합 잇기가 채운다
-  for (const a of pa) if (!FILLER_CELLS.has(a.cell) && !place(a, pcx, 0)) return null
-  for (const a of ca) {
-    if (a.r < skip || FILLER_CELLS.has(a.cell)) continue
-    if (!place(a, cxU, prev.rows - skip, dx)) return null
+
+  for (const a of pa) if (!FILLER_CELLS.has(a.cell) && !place(a, pcxIdx, 0)) return null
+  const prevEdged = edged
+  const canShareTail = cxSameCol && !!currMeta && (!prevEdged || currMeta.edged)
+
+  const first = prev.rows
+  let eagerCurrEnd = curr.rows
+  let eagerEnd = rows
+  let ownerComplete = true
+
+  if (canShareTail) {
+    edged = prevEdged || currMeta.edged
+    let headerReach = skip
+    for (const a of caHead) if (a.r < skip && a.r + a.rs > headerReach) headerReach = a.r + a.rs
+    let limitCurr = Math.min(curr.rows, Math.max(headerReach, skip + 2))
+    const openCols = new Uint8Array(cols)
+    let openCount = 0
+    for (let c = 0; c < cols; c++) {
+      if (owner[first - 1]?.[c] !== null) { openCols[c] = 1; openCount++ }
+    }
+    const cov = new Map<number, boolean>()
+    for (const a of caHead) {
+      if (a.r < skip && a.r + a.rs > skip) {
+        for (let rr = skip; rr < Math.min(curr.rows, a.r + a.rs); rr++) {
+          for (let dc = a.c; dc < a.c + a.cs; dc++) cov.set(rr * cols + dc, true)
+        }
+      }
+    }
+    let rc = skip
+    while (rc < limitCurr) {
+      const r = rc + prev.rows - skip
+      grid[r] = makeEmptyRow()
+      owner[r] ??= new Array<Anchor | null>(cols).fill(null)
+      const cRow = curr.cells[rc]
+      if (cRow) {
+        for (let c = 0; c < cols; c++) {
+          if (cov.has(rc * cols + c)) continue
+          const cell = cRow[c]
+          if (!cell) continue
+          const rs = cell.rowSpan, cs = cell.colSpan
+          if (rs > 1 || cs > 1) {
+            for (let dr = 0; dr < rs; dr++) {
+              for (let dc = 0; dc < cs; dc++) if (dr || dc) cov.set((rc + dr) * cols + c + dc, true)
+            }
+          }
+          if (FILLER_CELLS.has(cell)) continue
+          if (rc + rs > limitCurr) limitCurr = Math.min(curr.rows, rc + rs)
+          const placed: Anchor = { r, c, rs, cs, cell }
+          for (let dr = 0; dr < rs && r + dr < rows; dr++) {
+            const rr = r + dr
+            owner[rr] ??= new Array<Anchor | null>(cols).fill(null)
+            for (let dc = c; dc < c + cs; dc++) owner[rr][dc] = placed
+          }
+          const copy: IRCell = { ...cell, colSpan: cs, rowSpan: rs }
+          grid[r][c] = copy
+          const lines = CELL_LINES.get(cell)
+          if (lines) CELL_LINES.set(copy, lines)
+          if (IMAGE_CELLS.has(cell)) IMAGE_CELLS.add(copy)
+          carrySoftWraps(cell, copy)
+          const edges = CELL_EDGES.get(cell)
+          if (edges) { CELL_EDGES.set(copy, edges); edged = true }
+        }
+      }
+      if (openCount > 0) {
+        for (let c = 0; c < cols; c++) {
+          if (openCols[c] && owner[r][c] !== null) { openCols[c] = 0; openCount-- }
+        }
+        if (openCount > 0 && rc + 1 === limitCurr && limitCurr < curr.rows) limitCurr++
+      }
+      rc++
+    }
+    eagerCurrEnd = limitCurr
+    eagerEnd = prev.rows - skip + eagerCurrEnd
+    for (let r = eagerEnd, src = eagerCurrEnd; src < curr.rows; r++, src++) grid[r] = curr.cells[src]
+    ownerComplete = eagerCurrEnd >= curr.rows
+  } else {
+    for (let r = prev.rows; r < rows; r++) {
+      grid[r] = makeEmptyRow()
+      owner[r] = new Array<Anchor | null>(cols).fill(null)
+    }
+    const ca = anchorsOf(curr)
+    for (const a of ca) {
+      if (a.r < skip || FILLER_CELLS.has(a.cell)) continue
+      if (!place(a, cxUIdx, prev.rows - skip, dx)) return null
+    }
   }
 
-  // 뒤 조각 첫 행부터 비어 있는 열 — 앞 조각 마지막 행에서 그 열을 덮던 칸의 세로 병합을 잇는다
-  const first = prev.rows
   for (let c = 0; c < cols; c++) {
     const above = owner[first - 1]?.[c]
     if (!above) continue
     let r = first
-    while (r < rows && owner[r][c] === null) r++
+    while (r < eagerEnd && owner[r][c] === null) r++
     if (r === first) continue
-    // 이어 늘릴 칸은 그 열 폭을 전부 덮는 칸이어야 한다 — 자기 폭 안의 모든 열이 같은 구간만큼 비어 있을 때만
     const span = r - first
     let ok = true
     for (let dc = above.c; dc < above.c + above.cs && ok; dc++) {
@@ -163,49 +264,73 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     for (let rr = above.r; rr < above.r + newRs; rr++) for (let dc = above.c; dc < above.c + above.cs; dc++) owner[rr][dc] = grown
   }
 
-  // 아무 칸도 덮지 않은 자리는 채움 칸으로 남긴다 — 이 표가 다시 앞 쪽 조각과 이어질 때(세 쪽 넘게) 빈 자리로 보고 세로 병합을 잇게
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) FILLER_CELLS.add(grid[r][c])
-  // 채움 칸은 자기 테두리가 없다 — 곁정보 없는 칸은 layout-frames 가 네 변 다 보이는 칸으로 본다 (둘레 칸의 변이 선을 댄다)
-  if (edged) for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) CELL_EDGES.set(grid[r][c], NO_EDGES)
-  // 앞 조각 왼쪽에 빠진 열(prevLacksLeftCols) — 쪽 전체를 덮은 세로 병합 칸이 그 쪽에서 클립 없이 지나간 자리다. 쪼개진 행 판정에는 두
-  // 조각 경계를 가로지르는 한 칸으로 보인다(뒤 조각 첫머리 빈 자리까지). "두 쪽 모두 클립 없는 빈 칸 조각" 증거로 쓰면 조세특례 국가전략기술
-  // "반도체" 칸 옆 "너. …" / 다음 쪽 "더. …" 가 한 행으로 합쳐진다. 채움 칸 표시는 그대로라 앞 쪽 조각과 다시 이을 때 세로 병합으로 이어진다
+  for (let r = 0; r < eagerEnd; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) FILLER_CELLS.add(grid[r][c])
+  if (edged) for (let r = 0; r < eagerEnd; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) CELL_EDGES.set(grid[r][c], NO_EDGES)
   for (let c = 0; c < cols && U[c + 1] <= pcx[0] + PART_COL_TOL; c++) {
     let r = prev.rows
-    while (r < rows && owner[r][c] === null) r++
+    while (r < eagerEnd && owner[r][c] === null) r++
     const through: Anchor = { r: 0, c, rs: r, cs: 1, cell: grid[0][c] }
     for (let rr = 0; rr < r; rr++) owner[rr][c] = through
   }
   const table: IRTable = { rows, cols, cells: grid, hasHeader: prev.hasHeader, ...(prev.caption ? { caption: prev.caption } : {}) }
-  // 쪽 경계 괘선 — 두 조각 모두 칸 밑변마다 괘선을 긋는데 앞 조각 밑변·뒤 조각 윗변만 안 그었으면(open) 쪼개진 행 증거다(mergeSplitRow 3).
-  // 두 쪽 모두 쪽 경계에 괘선을 그었으면(ruled) 칸 조각 이어짐만으로는 세로 병합 칸이 넘어간 새 행과 못 가른다. 짝·홀 쪽으로 옮겨 맞댄
-  // 조각(shifted)은 쪽마다 새로 놓인 상자일 수 있다 — 한 칸 제목 행을 되풀이했으면(편람 "작 성 방 법" 상자 "1. … 8." / "9. …", HWPX 는
-  // 두 표) 목록 번호 이어짐을 증거로 쓰지 않고, 아니어도 앞 조각 목록 번호가 둘 이상일 때만 쓴다 (편람 전송상태값 상자 "…가. …" / "나. …")
+  const ensureFullOwner = (): void => {
+    if (ownerComplete) return
+    ownerComplete = true
+    const tailLen = table.rows - eagerEnd
+    if (tailLen <= 0) return
+    let cov: Uint8Array | undefined
+    for (let r = eagerEnd; r < table.rows; r++) {
+      owner[r] ??= new Array<Anchor | null>(cols).fill(null)
+      const row = table.cells[r]
+      if (!row) continue
+      for (let c = 0; c < cols; c++) {
+        if (cov?.[(r - eagerEnd) * cols + c]) continue
+        const cell = row[c]
+        if (!cell) continue
+        const rs = cell.rowSpan, cs = cell.colSpan
+        if (rs > 1 || cs > 1) {
+          cov ??= new Uint8Array(tailLen * cols)
+          const maxDr = Math.min(rs, table.rows - r)
+          const maxDc = Math.min(cs, cols - c)
+          for (let dr = 0; dr < maxDr; dr++) {
+            for (let dc = 0; dc < maxDc; dc++) if (dr || dc) cov[(r + dr - eagerEnd) * cols + c + dc] = 1
+          }
+        }
+        if (FILLER_CELLS.has(cell)) continue
+        const placed: Anchor = { r, c, rs, cs, cell }
+        const maxDr = Math.min(rs, table.rows - r)
+        const maxDc = Math.min(cs, cols - c)
+        for (let dr = 0; dr < maxDr; dr++) {
+          const rr = r + dr
+          owner[rr] ??= new Array<Anchor | null>(cols).fill(null)
+          for (let dc = c; dc < c + maxDc; dc++) owner[rr][dc] = placed
+        }
+      }
+    }
+  }
   const pr = ROW_RULES.get(prev), cr = ROW_RULES.get(curr)
   const shifted = dx !== 0
+  const headTextCount = caHead.filter(a => a.r < skip && a.cell.text.trim()).length
   const cut: Cut = {
     open: !!pr && !!cr && !pr.bottom && !cr.top && pr.innerOpen + cr.innerOpen === 0 && pr.innerRuled + cr.innerRuled > 0,
     ruled: !!pr && !!cr && pr.bottom && cr.top,
-    list: !shifted ? "any" : skip > 0 && ca.filter(a => a.r < skip && a.cell.text.trim()).length < 2 ? "none" : "multi",
+    list: !shifted ? "any" : skip > 0 && headTextCount < 2 ? "none" : "multi",
   }
-  let partial = !skip && cols === prev.cols && cols === curr.cols && cut.ruled && prevBottom !== undefined ? partialAlignedLabelCells(table, owner, first) : undefined
+  let partial = !skip && cols === prev.cols && cols === curr.cols && cut.ruled && prevBottom !== undefined ? partialAlignedLabelCells(table, owner, first, ensureFullOwner) : undefined
   if (partial && (continuesAcross(partial.context.upper, partial.context.lower, U[partial.context.c], U[partial.context.c + partial.context.cs]) || clauseContinues(partial.context.upper, partial.context.lower) || quantityContinues(partial.context.upper, partial.context.lower)
     || !continuesAcross(partial.value.upper, partial.value.lower, U[partial.value.c], U[partial.value.c + partial.value.cs]) || startsNewItem(partial.value.upper.text, partial.value.lower.text))) partial = undefined
   const selected = partial ? new Set([partial.label.c, partial.value.c]) : undefined
-  // 검증된 두 셀의 열 범위는 서로 겹치지 않는다. 이 모드에서는 독립 문맥행을 다시 합치지 않는다.
-  let split = !selected && rows > prev.rows && mergeSplitRow(table, owner, prev.rows, U, false, cut, lex)
-  // 세로 병합 칸을 이은 뒤 다시 본다 — 뒤 조각 이름표가 여러 행을 덮어 쪼개진 행 판정에서 빠졌던 행("일몰설정 / 예외기준" 이름표 옆
-  // "…적용 되어야 / 하는 규제", 규제영향분석서)은 이름표가 한 칸이 되면 칸 조각 이어짐으로 판정된다
-  // 글 이어짐이나 같은 완성행의 증거로만 잇고, 이어 늘린 빈 칸 조각만으로 행을 합치지 않는다.
-  if (rows > prev.rows && !split && prevBottom !== undefined && mergeStraddlingCells(table, owner, prev.rows, prevBottom, lex, U, selected) && !selected) split = mergeSplitRow(table, owner, prev.rows, U, true, { ...cut, open: false }, lex)
-  // 이은 표의 괘선 — 세 쪽 넘게 이어질 때 앞 조각과 다시 견준다. 잇지 않은 쪽 경계는 칸 밑변 하나로 센다
+  let split = !selected && rows > prev.rows && mergeSplitRow(table, owner, prev.rows, U, false, cut, lex, ensureFullOwner)
+  if (rows > prev.rows && !split && prevBottom !== undefined && mergeStraddlingCells(table, owner, prev.rows, prevBottom, lex, U, selected, ensureFullOwner) && !selected) split = mergeSplitRow(table, owner, prev.rows, U, true, { ...cut, open: false }, lex, ensureFullOwner)
   if (pr && cr) {
     const cutRuled = pr.bottom || cr.top
     ROW_RULES.set(table, { top: pr.top, bottom: cr.bottom, innerRuled: pr.innerRuled + cr.innerRuled + (!split && cutRuled ? 1 : 0), innerOpen: pr.innerOpen + cr.innerOpen + (!split && !cutRuled ? 1 : 0) })
   }
-  // 머리 행 증거는 되풀이된 행에 글 있는 칸이 둘 이상일 때만 — 한 칸짜리 제목 행은 같은 제목의 상자를 쪽마다 새로 놓은 것과 구별이
-  // 안 된다 (편람 기안문 "작성방법" 상자가 짝·홀 쪽에 하나씩 놓여 한 표로 이어졌다, HWPX 는 두 표)
-  return { table, colXs: U, split, headerRows: skip, header: ca.filter(a => a.r < skip && a.cell.text.trim()).length >= 2 }
+  JOINED_PARTS.set(table, { edged })
+  if (canShareTail && eagerCurrEnd < curr.rows) {
+    SHARED_TAIL.set(table, { from: split ? eagerEnd - 1 : eagerEnd, curr, off: table.rows - curr.rows })
+  }
+  return { table, colXs: U, split, headerRows: skip, header: headTextCount >= 2 }
 }
 
 /**
@@ -218,7 +343,7 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
  * 모든 칸이 경계에서 끝나면 다음 쪽 첫 행은 새 묶음이다 (연락처 표 되풀이된 "<공동>" 5건, 과제 목록 두 행 칸 "4-29" 한 줄이
  * 바닥 가까이 있어도 다음 쪽 "4-30" 은 새 과제)
  */
-function mergeStraddlingCells(table: IRTable, owner: (Anchor | null)[][], first: number, prevBottom: number, lex?: WrapLexicon, colXs?: number[], selected?: Set<number>): boolean {
+function mergeStraddlingCells(table: IRTable, owner: (Anchor | null)[][], first: number, prevBottom: number, lex?: WrapLexicon, colXs?: number[], selected?: Set<number>, ensureOwner?: () => void): boolean {
   const last = first - 1
   const straddles = owner[first].some((o, c) => o !== null && o === owner[last][c])
   // 뒤 조각 첫 행에서 글 있는 새 칸이 처음 나오는 열 — 빈 이어짐은 그보다 왼쪽(이름표 열)만 본다. 왼쪽 이름표 열에 새 묶음 이름이
@@ -285,15 +410,16 @@ function mergeStraddlingCells(table: IRTable, owner: (Anchor | null)[][], first:
     // 글이 이어진 칸과 같은 모양(crossed)이면 아래 짧은 글 조건을 보지 않는다
     // 바깥 테두리는 닫혀 있고 쪽 경계만 열린 셀은 글 위치와 무관하게 이어진다. 옆 그림 칸은
     // 다음 쪽에서 다르게 나뉠 수 있으므로 행 전체 대신 이 셀만 잇는다.
-    const openSeam = hasContent(a) && hasContent(b) && hasOpenCellSeam(a, b) && !owner.some((row, r) => {
-      if (!r || r === first) return false
-      const up = owner[r - 1][u.c], down = row[u.c]
-      if (!up || !down || up === down || up.c !== u.c || down.c !== u.c || up.cs !== u.cs || down.cs !== u.cs) return false
-      const ue = CELL_EDGES.get(table.cells[up.r][up.c]), de = CELL_EDGES.get(table.cells[down.r][down.c])
-      // 같은 열이 원래 가로선 없이 제목·목록을 나누면 열린 쪽 경계도 독립 칸일 수 있다.
-      // 공유 경계는 위 칸 밑변과 아래 칸 윗변 중 하나만 있어도 닫힌 변이다.
-      return !!ue && !!de && !ue.b && !de.t
-    })
+    const openSeam = hasContent(a) && hasContent(b) && hasOpenCellSeam(a, b) && (() => {
+      ensureOwner?.()
+      return !owner.some((row, r) => {
+        if (!r || r === first) return false
+        const up = owner[r - 1][u.c], down = row[u.c]
+        if (!up || !down || up === down || up.c !== u.c || down.c !== u.c || up.cs !== u.cs || down.cs !== u.cs) return false
+        const ue = CELL_EDGES.get(table.cells[up.r][up.c]), de = CELL_EDGES.get(table.cells[down.r][down.c])
+        return !!ue && !!de && !ue.b && !de.t
+      })
+    })()
     if (!selected && !openSeam && !flowsOn && !crossed.has(shape(u, d)) && !(u.rs >= 2 && u.c + u.cs <= firstNew && hasContent(a) && !hasContent(b))) {
       if (!straddles && !midWord) continue
       // 앞 조각에 끝 행 하나만 보인 칸도 뒤 조각 칸이 두 행 이상을 덮으면 쪽 경계에 걸친 병합 칸이다(성능시험 TRL 표 "제품화 / 단계",
@@ -341,7 +467,7 @@ interface Cut { open: boolean; ruled: boolean; list: "any" | "multi" | "none" }
 const WHOLE_VALUE = /^(?:[(]?[-−△▲▽+]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|(?:[천만억]|백만|십억)?원|명|건|개소?|대|회)?[)]?|[-−–—])$/
 const NO_CUT: Cut = { open: false, ruled: false, list: "any" }
 
-function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number, colXs: number[], textOnly = false, cut: Cut = NO_CUT, lex?: WrapLexicon): boolean {
+function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number, colXs: number[], textOnly = false, cut: Cut = NO_CUT, lex?: WrapLexicon, ensureOwner?: () => void): boolean {
   const last = first - 1
   // 열마다 앞 행 칸과 뒤 행 칸을 맞춘다 — 두 행을 다 덮는 세로 병합 칸(앞 쪽에서 넘어와 이어 늘린 칸)은 그대로 두고,
   // 나머지는 앞 행에서 끝나는 칸과 뒤 행에서 시작하는 칸의 열 범위가 같아야 한다
@@ -384,7 +510,7 @@ function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number
   const serial = (c: IRCell): number | null => { const t = flowText(c.text).trim(); return /^\d{1,3}$/.test(t) ? +t : null }
   if (pairs.some(([u, d]) => { const a = serial(cell(u)), b = serial(cell(d)); return a !== null && b === a + 1 })) return false
   if ((cut.ruled || cut.open) && hasNumberedRowSequence(table, owner, first, cut.open)) return false
-  if (cut.ruled && matchesIndependentRowPair(table, owner, first)) return false
+  if (cut.ruled && matchesIndependentRowPair(table, owner, first, ensureOwner)) return false
   // 글 있는 열 쌍이 둘 이상이면 세로 병합 칸만 넘어가고 행은 새로 시작하는 표(규제영향분석서 "10.영향평가 여부" 옆 "기술영향평가 |
   // 경쟁영향평가 | …" / 다음 쪽 "해당없음 | 해당없음 | …")와 가려야 한다. 쪼개진 행 증거로 쓰는 경우 —
   //  · 글 있는 뒤 조각 칸이 모두 여러 행을 덮는다: 쪽 경계에 걸린 행의 세로 병합 칸들이 함께 넘어갔다. 새 행이면 한 행 칸이 적어도
@@ -431,7 +557,7 @@ function mergeSplitRow(table: IRTable, owner: (Anchor | null)[][], first: number
       // 다른 글 이어짐 증거는 뒤 조각에서 한 행인 칸에서만 본다 — 여러 행을 덮는 칸은 쪽 경계에 걸친 세로 병합 칸이라 그 글이 이어져도
       // 행은 새로 시작할 수 있다 (특수복식 "2) 여자 경찰 / 공무원 근무복" 칸 옆 "2) 여자 경찰공무원 근무복" 다음 행 "가) 상의 앞면, 뒷면")
       const one = pairs.filter(([, d]) => d.rs === 1)
-      if (!matchesCompleteSiblingRow(table, owner, first) && !matchesCompleteRubricRow(table, owner, first) && !(cut.ruled && (matchesCompleteContextRow(table, owner, first) || matchesCompleteAlignedLabelListRow(table, owner, first))) && !outlineOnly(pairs, cell) && !one.some(flows) && (cut.list === "none" || !one.some(([u, d]) => listContinues(cell(u), cell(d), cut.list === "multi")))) return false
+      if (!matchesCompleteSiblingRow(table, owner, first, ensureOwner) && !matchesCompleteRubricRow(table, owner, first, ensureOwner) && !(cut.ruled && (matchesCompleteContextRow(table, owner, first, ensureOwner) || matchesCompleteAlignedLabelListRow(table, owner, first, ensureOwner))) && !outlineOnly(pairs, cell) && !one.some(flows) && (cut.list === "none" || !one.some(([u, d]) => listContinues(cell(u), cell(d), cut.list === "multi")))) return false
     }
   }
   for (const [u, d] of pairs) {
@@ -494,7 +620,7 @@ export function joinClipParts(prev: IRBlock, curr: IRBlock, pageHeights?: Map<nu
     // 쓰는데, 안쪽 경계가 하나도 안 맞물리면 합집합 격자는 행마다 제 병합만 남은 짜깁기가 된다(안전보건표지 [별표 6] 1쪽 13열 표 →
     // 2쪽 "4. | 401 녹십자표지 | …" 10열 표, 안쪽 경계 12개·9개 가운데 맞물림 0 — HWPX 두 표). 첫 행이 한 칸인 이어진 문단은 그대로 잇는다
     foreign = unrelated(cx) && unrelated(PART_COLXS.get(ct) ?? cx)
-      && (headingRow(ct.cells[0] ?? []) || px.length > FOREIGN_FIRST_ROW_CELLS && anchorsOf(ct).filter(a => a.r === 0).length >= FOREIGN_FIRST_ROW_CELLS)
+      && (headingRow(ct.cells[0] ?? []) || px.length > FOREIGN_FIRST_ROW_CELLS && anchorsOf(ct, 1).length >= FOREIGN_FIRST_ROW_CELLS)
   }
   const res = joinSplitParts(pt, px, ct, xs, dx, prev.bbox?.y, lex)
   if (!res || ((shifted || foreign || within) && !res.split && !res.header)) return null
@@ -528,13 +654,26 @@ function headingRow(row: IRCell[]): boolean {
 /** 첫 행에서 시작한 머리 병합의 전이적 깊이까지, 글과 앵커 모양이 모두 같을 때만 머리를 통째로 뺀다. -1은 다른 머리. */
 export function repeatedHeaderRows(prev: IRTable, curr: IRTable): number {
   if (!rowTextsEqual(prev.cells[0], curr.cells[0])) return 0
-  const pa = anchorsOf(prev), ca = anchorsOf(curr)
   let depth = 1
+  for (let c = 0; c < prev.cols; c++) {
+    const cell = prev.cells[0]?.[c]
+    if (cell) depth = Math.max(depth, cell.rowSpan)
+  }
+  const pa = anchorsOf(prev, Math.min(prev.rows, depth))
   for (let r = 0; r < depth && r < prev.rows; r++) {
-    for (const a of pa) if (a.r === r) depth = Math.max(depth, r + a.rs)
+    for (const a of pa) {
+      if (a.r === r && r + a.rs > depth) {
+        depth = r + a.rs
+        if (depth > (pa[pa.length - 1]?.r ?? -1) + 1) {
+          const grown = anchorsOf(prev, Math.min(prev.rows, depth))
+          pa.length = 0
+          for (const g of grown) pa.push(g)
+        }
+      }
+    }
   }
   if (depth >= curr.rows || depth > prev.rows) return -1
-  const p = pa.filter(a => a.r < depth), d = ca.filter(a => a.r < depth)
+  const p = pa.filter(a => a.r < depth), d = anchorsOf(curr, depth)
   const norm = (text: string) => flowText(text).replace(/\s+/g, "")
   return p.length === d.length && p.every((a, i) => a.r === d[i].r && a.c === d[i].c && a.rs === d[i].rs
     && a.cs === d[i].cs && norm(a.cell.text) === norm(d[i].cell.text)) ? depth : -1

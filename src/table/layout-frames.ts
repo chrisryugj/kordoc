@@ -58,41 +58,54 @@ const FRACTION_MAX_CHARS = 40
 
 interface Anchor { r: number; c: number; rs: number; cs: number; cell: IRCell }
 
-function anchorsOf(t: IRTable): Anchor[] {
+function anchorsOf(t: IRTable, limit = t.rows): Anchor[] {
   const out: Anchor[] = []
-  const covered = new Set<number>()
-  for (let r = 0; r < t.rows; r++) for (let c = 0; c < t.cols; c++) {
-    if (covered.has(r * t.cols + c)) continue
+  const rows = Math.min(limit, t.rows)
+  let covered: Uint8Array | undefined
+  for (let r = 0; r < rows; r++) for (let c = 0; c < t.cols; c++) {
+    if (covered?.[r * t.cols + c]) continue
     const cell = t.cells[r]?.[c]
     if (!cell) continue
     const rs = Math.max(1, Math.min(cell.rowSpan, t.rows - r)), cs = Math.max(1, Math.min(cell.colSpan, t.cols - c))
-    for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) covered.add((r + dr) * t.cols + c + dc)
+    if (rs > 1 || cs > 1) {
+      covered ??= new Uint8Array(rows * t.cols)
+      const maxDr = Math.min(rs, rows - r)
+      for (let dr = 0; dr < maxDr; dr++) for (let dc = 0; dc < cs; dc++) covered[(r + dr) * t.cols + c + dc] = 1
+    }
     out.push({ r, c, rs, cs, cell })
   }
   return out
 }
 
-/** 시작 행별 칸 (행 안은 원래 순서). 행마다 칸 목록 전체를 거르면 큰 표에서 제곱 시간이다(16,000행×5열 11초) */
 function startsByRow(anchors: Anchor[], rows: number): Anchor[][] {
   const out: Anchor[][] = Array.from({ length: rows }, () => [])
   for (const a of anchors) out[a.r].push(a)
   return out
 }
 
-/** 행 글 열쇠 — 쪽 넘김 반복 머리 판정과 같은 기준(밑줄·취소선 표지·공백 무시), 빈 칸은 뺀다 */
 const rowKey = (row: Anchor[]): string => row.map(a => a.cell.text.replace(/<\/?u>|~~/g, "").replace(/\s+/g, "")).filter(Boolean).join("|")
 
-/** 행마다 글 열쇠 (rowKey) */
 export function rowTextKeys(t: IRTable): string[] {
   return startsByRow(anchorsOf(t), t.rows).map(rowKey)
 }
 
-/** 글 열쇠가 keys 와 같은 연속 행 묶음의 첫 행 — end 앞에서, 묶음 밖으로 걸친 세로 병합 칸이 없는 첫 자리. 없으면 -1 */
 export function findRowBlock(t: IRTable, keys: string[], end = t.rows): number {
-  const starts = startsByRow(anchorsOf(t), t.rows), have = starts.map(rowKey), n = keys.length
-  for (let o = 0; n && o + n <= Math.min(end, t.rows); o++) {
-    if (!keys.every((k, i) => have[o + i] === k)) continue
-    if (starts.slice(0, o + n).every((row, r) => row.every(a => r + a.rs <= o || (r >= o && r + a.rs <= o + n)))) return o
+  const n = keys.length
+  const limit = Math.min(end, t.rows)
+  if (!n || n > limit) return -1
+  const starts = startsByRow(anchorsOf(t, limit), limit)
+  const have = starts.map(rowKey)
+  for (let o = 0; o + n <= limit; o++) {
+    let matched = true
+    for (let i = 0; i < n; i++) if (have[o + i] !== keys[i]) { matched = false; break }
+    if (!matched) continue
+    let clean = true
+    for (let r = 0; r < o + n && clean; r++) {
+      for (const a of starts[r]) {
+        if (!(r + a.rs <= o || (r >= o && r + a.rs <= o + n))) { clean = false; break }
+      }
+    }
+    if (clean) return o
   }
   return -1
 }

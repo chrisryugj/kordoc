@@ -121,8 +121,10 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     (options?.ocrRec !== "auto" || await ocrModelsCached(handwritingFallbackModels(resolveOcrModels(options))))
   const ocrBuffer: ArrayBuffer | null = options?.ocr || autoOcr ? buffer : null
   const doc = await loadPdf(buffer)
+  let docClosed = false
   let guarded: ArrayBuffer | undefined
-  const pdfiumBuffer = (): ArrayBuffer => guarded ??= guardedCopy(buffer, doc.inputGuard.edits)
+  let guardEdits = doc.inputGuard.edits
+  const pdfiumBuffer = (): ArrayBuffer => guarded ??= guardedCopy(buffer, guardEdits)
   // 그림 화소는 hayro 가 디코딩한다 — 그림을 읽는 판정 모듈(글머리 그림·화살표·그림 추출)은 쪽 객체의 objs 로 받는다.
   // 그림 바이트를 뽑지 않으면 큰 그림은 디코딩하지 않고 지문(imageDigest)으로 중복만 가린다
   const prefetchImages = options?.images !== false
@@ -309,10 +311,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // 칸·단 사이처럼 넓은 틈은 공백 조각만 빼고 틈은 둔다
         // 글자 틈은 양쪽이 한 글자이거나 안에서도 벌어진 조각일 때, 0.45em 아래, 세로 괘선이 지나지 않는 자리만이다: 칸 여백 6px 아래인 보통 웹 표는 칸
         // 사이 틈이 1em 안이라 "건설과12,345,678", "111,111,110110,000,250" 으로 붙었다(맥 크롬 인쇄, Apple SD Gothic Neo)
+        let rawExtractedLines: ReturnType<typeof extractLines> | undefined
         if (controlSpaces) {
           const kept: PdfTextItem[] = []
           const letterSpaced = (it: PdfTextItem) => !!it.gaps || [...it.str.trim()].length === 1
-          const rules = extractLines(rawOps.fnArray, rawOps.argsArray).verticals
+          rawExtractedLines = extractLines(rawOps.fnArray, rawOps.argsArray)
+          const rules = rawExtractedLines.verticals
           for (let k = 0; k < rawItems.length; k++) {
             const it = rawItems[k] as PdfTextItem & { synthetic?: boolean }
             if (!(it.synthetic && typeof it.str === "string" && !it.str.trim())) { kept.push(it); continue }
@@ -401,12 +405,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // 한컴 수식 글꼴 글자 → $…$ 수식 스팬 (HWPX·HWP5 수식 출력과 같은 모양, 리터럴 $ 이스케이프 뒤)
         wrapEquationRuns(visible, face => faceNames.get(face))
 
-        // 이미지 영역 감지 — 텍스트 없는 큰 이미지는 무음 정보손실이므로 가시화 (ODL 아이디어)
         const pageArea = pageW * pageH
-        if (pageArea > 0) {
-          const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray)
+        const pageImageRegions = pageArea > 0 ? extractImageRegions(opList.fnArray, opList.argsArray) : undefined
+        if (pageImageRegions) {
           let uncovered = 0
-          for (const r of imageRegions) {
+          for (const r of pageImageRegions) {
             const area = (r.x2 - r.x1) * (r.y2 - r.y1)
             // 쪽 면적 2% 넘는 그림은 OCR 영역 후보(로고 글 "LAW LIBRARY", ODL 085), 5% 넘는 것만 "읽지 못한 그림" 경고 — 1% 로 내리면
             // 아이콘이 잡음 글("0 0")로 들어와 제목 구조가 흐트러진다(ODL 200 실측)
@@ -436,14 +439,16 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           if (uncovered > 0) skippedImagePages.set(i, uncovered)
         }
 
-        // 본문 글 밖 여백에 세로로 돌려 찍은 글(arXiv 도장)은 가로 줄 흐름에 섞이면 옆 본문 줄에 붙는다 — 따로 떼어 쪽 첫 문단으로
         const marks = superscriptNoteMarks(visible)
-        if (marks.length) noteMarks.set(i, { marks, seps: footnoteSeparators(extractLines(opList.fnArray, opList.argsArray).horizontals, pageW, pageH) })
+        let preExtractedLines = !shifted && !turn ? rawExtractedLines : undefined
+        if (marks.length) {
+          preExtractedLines ??= extractLines(opList.fnArray, opList.argsArray)
+          noteMarks.set(i, { marks, seps: footnoteSeparators(preExtractedLines.horizontals, pageW, pageH) })
+        }
         const stamp = marginStamp(visible)
         const flow = stamp.length ? visible.filter(it => !stamp.includes(it)) : visible
-        // 가로 쪽 두 쪽 모아찍기는 왼쪽 쪽 → 오른쪽 쪽
         const rightArrows = options?.tables !== false ? await detectRightArrowRegions(imagePage, opList.fnArray, opList.argsArray, imageArrowDirections) : []
-        const pageBlocks = orderTwoUpPage(extractPageBlocksWithLines(flow, i, opList, pageW, pageH, undefined, options?.tables !== false, carry, wrapLexicon, rightArrows), pageW, pageH)
+        const pageBlocks = orderTwoUpPage(extractPageBlocksWithLines(flow, i, opList, pageW, pageH, undefined, options?.tables !== false, carry, wrapLexicon, rightArrows, pageImageRegions, preExtractedLines), pageW, pageH)
         if (stamp.length) pageBlocks.unshift({ type: "paragraph", text: [...stamp].sort((a, b) => a.y - b.y).map(it => it.text).join(" "), pageNumber: i })
         for (const b of pageBlocks) blocks.push(b)
 
@@ -493,14 +498,18 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       }
     }
 
-    // 압축 폭탄으로 풀지 않은 내용 스트림: 내용이 빈 쪽이 그 쪽이다(빈 쪽이 없으면 문서 단위로)
-    if (doc.inputGuard.contentBombs) {
+    const contentBombs = doc.inputGuard.contentBombs
+    const openDecodeLimits = doc.openDecodeLimits
+    guardEdits = doc.inputGuard.edits
+    doc.close()
+    docClosed = true
+
+    if (contentBombs) {
       const bomb = `풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`
       if (emptyPages.length) for (const p of emptyPages) { bombPages.add(p); warnings.push({ page: p, message: `페이지 ${p} 내용 스트림이 ${bomb}`, code: "PARTIAL_PARSE" }) }
-      else warnings.push({ message: `내용 스트림 ${doc.inputGuard.contentBombs}개가 ${bomb}`, code: "PARTIAL_PARSE" })
+      else warnings.push({ message: `내용 스트림 ${contentBombs}개가 ${bomb}`, code: "PARTIAL_PARSE" })
     }
-    /** pdfium(OCR·쪽 그림·수식)에 맡기지 않는 쪽: 압축 폭탄 의심 쪽, 문서를 여는 동안 걸렸으면 모든 쪽 */
-    const bombSuspect = (p: number) => doc.openDecodeLimits > 0 || bombPages.has(p)
+    const bombSuspect = (p: number) => openDecodeLimits > 0 || bombPages.has(p)
     const parsedPageCount = parsedPages || (pageFilter ? pageFilter.size : effectivePageCount)
     // 문서 단위 이미지 기반 판정 (평균 10자/페이지 미만 = 텍스트층 부재)
     const isImageBased = pageFilter?.size !== 0 && totalChars / Math.max(parsedPageCount, 1) < 10
@@ -623,7 +632,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 그림도 글자 경로도 없고, 내용 스트림이 있는데 그린 것이 없는 쪽(엔진이 잘못된 연산자에서 해석을 멈춘 쪽 등)이나 압축 폭탄으로 건너뛴
     // 내용 스트림뿐이면 OCR 로도 읽을 것이 없다: "OCR 이 필요합니다" 대신 읽지 못한 내용으로 알린다
     const nothingToOcr = pagesWithLargeImage.size === 0 && uncoveredImageRegions.size === 0 && !pageQuality.some(q => q.ocrReason === "vector_text")
-    if (isImageBased && ocrDone.size === 0 && textKept.size === 0 && nothingToOcr && (doc.inputGuard.contentBombs > 0 || unreadPages.length > 0 || offPagePages.length > 0)) {
+    if (isImageBased && ocrDone.size === 0 && textKept.size === 0 && nothingToOcr && (contentBombs > 0 || unreadPages.length > 0 || offPagePages.length > 0)) {
       const list = (p: number[]) => `${p.slice(0, 10).join(", ")}${p.length > 10 ? " …" : ""}`
       const where = unreadPages.length ? `내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽 ${list(unreadPages)}`
         : offPagePages.length ? `글자를 모두 쪽 밖에 찍은 쪽 ${list(offPagePages)}` : "압축 폭탄으로 건너뛴 내용 스트림"
@@ -680,9 +689,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (options?.removeHeaderFooter !== false && (parsedPageCount >= 3 || headerContext.length)) {
       const removed = removeHeaderFooterBlocks(blocks, pageHeights, warnings, noteMarks, false, headerContext)
       const running = runningLinePatterns(removed.map(ri => blocks[ri]), pageHeights)
-      // 필터링된 블록 제거 (뒤에서부터 삭제)
-      for (let ri = removed.length - 1; ri >= 0; ri--) {
-        blocks.splice(removed[ri], 1)
+      if (removed.length > 0) {
+        const drop = new Set(removed)
+        let w = 0
+        for (let r = 0; r < blocks.length; r++) if (!drop.has(r)) blocks[w++] = blocks[r]
+        blocks.length = w
       }
       // 쪽 높이 문단·쪽 끝까지 내려온 표에 흡수된 같은 머리·바닥글
       const stripped = stripAbsorbedRunningLines(blocks, pageHeights, running)
@@ -699,7 +710,12 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 괘선 상자 머리말·꼬리말(표 블록) — 쪽 넘김 표 병합 뒤라야 상자가 갈라 두던 이웃 쪽 표를 잇지 않는다 (block-detect.ts)
     if (options?.removeHeaderFooter !== false && parsedPageCount >= 3) {
       const boxes = removeHeaderFooterBlocks(blocks, pageHeights, warnings, noteMarks, true)
-      for (let ri = boxes.length - 1; ri >= 0; ri--) blocks.splice(boxes[ri], 1)
+      if (boxes.length > 0) {
+        const drop = new Set(boxes)
+        let w = 0
+        for (let r = 0; r < blocks.length; r++) if (!drop.has(r)) blocks[w++] = blocks[r]
+        blocks.length = w
+      }
     }
     // 칸 클립 없는 PDF 의 보도자료 연락처 표 4열 → HWPX 서식 6열 (contact-table.ts)
     splitContactTables(blocks)
@@ -824,7 +840,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       ...(pageImages ? { pageImages } : {}),
     }
   } finally {
-    doc.close()
+    if (!docClosed) doc.close()
   }
 }
 
