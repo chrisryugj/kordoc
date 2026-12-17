@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -496,7 +496,20 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     let startPage = cur
     let breaks: { line: number; page: number }[] | undefined
     const inlineObj = hasInlineObject(p)
+    // 떠 있는 개체(글자처럼 놓지 않은 표·그림 등)가 있는 문단
+    const floatObj = childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)) && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"))
     const blankPara = paraText(p).trim() === "" && !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))
+    // 글자처럼 놓은 개체만 든 한 줄 문단이 저장 자리에서 아래 여백까지도 넘친다(한 쪽에는 드는 높이): 줄은 다음 쪽 맨 위다(licbyl 공익직접지불금
+    // 변경등록신고서 한컴 PDF 6쪽: 가로 쪽 본문 51026 에 줄 49105 높이 48750 의 첨부서류 서식 표). 뒤 문단이 넘긴 줄 아래 자리(줄 높이 이상)로
+    // 되돌아가 저장됐으면 캐시가 거기서 쪽을 넘겼으니 이 문단만 다음 쪽에 둔다(rhwp issue7235 한컴 2020 PDF 6쪽: 쪽 바닥 67373 의 높이 10377 +
+    // 간격 752 "< 사례 1 >" 상자, 뒤 문단 11129 도 6쪽). 뒤 문단이 그보다 위(쪽 맨 위 0 등)면 그 되돌림은 또 한 쪽이다(pairs 서울 DMC 공급공고
+    // 26쪽: 쪽 바닥을 넘친 재무비율 표 줄 다음 쪽, 뒤 "<양식 14>" 0 은 그다음 쪽). 떠 있는 표에 밀린 앵커 줄은 표 첫 쪽 몫 아래에 저장된다(placeTable)
+    const s0 = segs[0]
+    const overflow = !!s0 && segs.length === 1 && inlineObj && !floatObj && body > 0 && numAttr(s0, "vertpos") > 0
+      && numAttr(s0, "vertpos") + numAttr(s0, "vertsize") > body + slack && numAttr(s0, "vertsize") <= body
+    const nextSeg = overflow && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
+    const overflowAhead = overflow && !!nextSeg && numAttr(nextSeg, "vertpos") < numAttr(s0, "vertpos") && numAttr(nextSeg, "vertpos") >= numAttr(s0, "vertsize")
+      && tops[ord + 1].getAttribute("pageBreak") !== "1"
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -516,7 +529,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다: 쪽 바닥 아래에 남긴 빈 문단들이 한 자리에 겹쳐 저장된다(렌더러 쪽 프리패스와 같은 규칙)
         // 글자처럼 놓은 개체가 있는 문단은 둘째 줄부터도 앞 줄이 자리를 차지했고(prevSegEnd > 0) 새 줄이 쪽 맨 위(v === 0)에서 다시 시작하면
         // 다음 쪽이다(쪽급 개체 줄 둘). 개체 없는 글 문단의 0, 0 줄은 쪽 나눔이 아니다(paraBacks)
-        : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+        // 문단 첫 줄은 앞 줄이 자리를 차지했을 때만 본다(렌더러와 같다): 간격이 줄 높이만큼 음수인 빈 줄은 그 자리에서 끝난다(한성숙 국무총리 경제
+        // 협·단체 간담회 보도자료 한컴 PDF 1쪽: 빈 문단 6590 높이 300 간격 -300 뒤 6590 의 제목 틀 표. 새 쪽으로 세어 문서가 한 쪽씩 밀렸다)
+        : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+          || (paraFirst && overflow && !overflowAhead)
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
         // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
         // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
@@ -577,8 +593,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       first = false
       continue
     }
-    // seg 없는 문단(빈 문단·캐시 누락)은 현재 페이지 상속
-    paraPage.set(p, startPage)
+    // seg 없는 문단(빈 문단·캐시 누락)은 현재 페이지 상속. 넘친 한 줄 문단(뒤 문단이 쪽을 넘긴다)은 다음 쪽
+    paraPage.set(p, overflowAhead && !brokeByExplicit ? startPage + 1 : startPage)
     if (breaks && trackChartPages) splitChartPages.set(p, savedChartPages(p, segs, breaks, startPage))
     // 글자처럼 놓은 개체(표·그림·도형)가 든 줄이 캐시에서 문단 시작 쪽보다 뒤 쪽이면 그 개체 블록을 그 쪽에 (hwp5/page-boundary.ts ctrlPages 와 대칭)
     if (breaks && inlineObj) {
@@ -606,12 +622,19 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     }
 
     // 신호 3·5: 이 문단이 호스트하는 top-level 표의 쪽 나눔. 문단 뒤에 반영
-    let add = 0
+    let add = 0, lineShift = 0
     let chain: { page: number; y?: number } | undefined
     const segV = segs.length ? numAttr(segs[0], "vertpos") : 0
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다
     const floor = fullFloor(tableFloor, startPage, body)
     const tbls = childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(t => localName(t) === "tbl"))
+    // 글 없는 앵커 문단의 글 미는 표 여럿을 문단 위(새 쪽 첫 문단이면 먼저 앞 쪽 끝)부터 쌓아 앵커 줄이 마지막 표 아래에 있나(stackFits):
+    // 첫 표는 그 자리, 뒤 표는 앞 표 아래. 앵커 줄에 글자처럼 놓은 표는 줄과 함께 간다
+    const floats = tbls.filter(t => childElements(t).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1")
+    const stackFt = body > 0 && !multiCol && floats.length > 1 && paraText(p).trim() === "" && floats.every(t => tablePushesText(t, bodyW)) ? floats.map(t => hwpxFlowTable(t, 0, charSize)) : []
+    const stacked = stackFt.length > 0 && segs.length && stackFt.every(f => f && !f.vertOffset)
+      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], segV, numAttr(segs[0], "vertsize"), body, slack) : null
+    const stack = !!stacked
     for (const t of tbls) {
       {
         const strictBreaks = tableIntraBreaks(t)
@@ -625,9 +648,12 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // (2025 행정업무운영 편람 한컴 PDF 152쪽: 문단 위 29321 줄 30321 의 저장 높이 24855 큰글자 서식 표는 제목 아래에서 시작)
         const pushed = ft ? segV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
         const tf = ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor
-        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
-        const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
+        const top0 = stack && t === floats[0] ? stacked!.top : undefined
+        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
+        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
+        // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
+        if (stack && flow && (base + flow.rowPage[0] !== startPage || stacked!.moved)) ctrlPages.set(t, base + flow.rowPage[0])
         // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
         const zeroCells = flow ? tableIntraCells(t, true) : undefined
         const zeroBreaks = zeroCells ? bandBreaks(zeroCells) : strictBreaks
@@ -686,11 +712,15 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
             // (rhwp 제안요청서: 글 앞으로 놓은 요구사항 표 여럿이 쪽을 넘을 때마다 뒤 문단을 한 쪽씩 밀어 46쪽 문서가 50쪽)
             if (body <= 0 || tablePushesText(t, bodyW)) {
               add += pages
+              // 첫 줄이 표 아래(표에 밀린 앵커 줄)면 문단 줄은 모두 표가 끝난 쪽부터다
+              if (ft && pushed) lineShift += pages
               // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
               chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
               if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
+          // 쌓은 표는 쪽을 넘지 않아도 다음 표가 그 아래에서 시작한다
+          else if (stack && flow) chain = { page: base + flow.pages, y: flow.pages ? flow.end : flow.end + ft!.outBottom }
           continue
         }
         // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
@@ -712,6 +742,21 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     if (add > 0) {
       cur += add
       suppressMidReset = true
+    }
+    // 쪽을 넘는 표에 밀린 첫 줄 뒤에서 되돌아간 줄의 글자처럼 놓은 개체는 표가 끝난 쪽 뒤다(줄 되돌림은 표 끝 쪽에서 센다. pairs 해외통계 채용
+    // 공고 한컴 PDF: 1~3쪽 틀 표 아래 앵커 줄 68223, 다음 줄 0 의 "5. 응시 자격요건" 틀은 4쪽. 종전엔 2쪽)
+    if (lineShift > 0 && breaks && inlineObj) for (const { el } of inlineObjectSlots(p).objs) {
+      const page = ctrlPages.get(el)
+      if (page !== undefined && page > startPage) ctrlPages.set(el, page + lineShift)
+    }
+    // 쌓은 표 아래에 들지 않은 앵커 줄: 문단(줄의 글자처럼 놓은 개체)은 마지막 표가 끝난 다음 쪽 맨 위(stackFits)
+    if (stacked) fitBottom = undefined
+    if (stacked?.moved && chain) {
+      cur = chain.page + 1
+      paraPage.set(p, cur)
+      lastPage = cur
+      pending = undefined
+      suppressMidReset = false
     }
   }
   if (rf) {

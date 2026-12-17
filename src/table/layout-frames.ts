@@ -329,9 +329,15 @@ export function paraPager(cell: IRCell, pageNumber: number | undefined): (text: 
   }
 }
 
-/** 칸 문단 쪽(CELL_PARA_PAGES)이 있는 칸에서 꺼낸 블록들에 원문 문단·중첩 표·개체 쪽을 복원한다 */
+/**
+ * 칸 문단 쪽(CELL_PARA_PAGES)이 있는 칸에서 꺼낸 블록들에 원문 문단·중첩 표·개체 쪽을 복원한다. 칸 문단 쪽이 없는 칸은 꺼낸 블록을 칸이 놓인
+ * 쪽(CELL_PAGES)보다 앞에 두지 않는다(liftCellPages 와 같은 규칙): 칸 블록은 표가 시작하는 쪽을 달고 나온다(한성숙 국무총리 경제 협·단체
+ * 간담회 보도자료 한컴 PDF 9쪽: 8쪽에서 시작한 붙임2 틀 표의 "5. 연구개발용 수소용품" 행 아래 칸 글)
+ */
 export function applyCellParaPages(cell: IRCell, blocks: IRBlock[], pageNumber: number | undefined, out: IRBlock[]): void {
   const at = CELL_PARA_PAGES.has(cell) ? paraPager(cell, pageNumber) : undefined
+  const cp = at ? undefined : CELL_PAGES.get(cell)
+  if (cp !== undefined) liftPages(blocks, cp)
   for (const b of blocks) {
     // 칸 문단이 여러 쪽에 놓인 칸: 글 블록(문단·제목·목록)은 원문 문단 쪽, 표는 첫 행 칸이 놓인 쪽(CELL_PAGES)·ctrlPages, 그림 등은 현재 쪽
     if (at && (b.type === "paragraph" || b.type === "heading" || b.type === "list") && b.text) {
@@ -362,16 +368,15 @@ export function stampCellParaPages(blocks: IRBlock[]): void {
 }
 
 /**
- * 틀 표 풀기 뒤 표로 남은 칸: 표가 시작한 쪽보다 뒤 쪽에 놓인 행(CELL_PAGES)의 칸 블록은 그 쪽보다 앞일 수 없다. 행째 다음 쪽으로 넘어간
- * 행의 칸 블록이 표 시작 쪽에 남았다(2025 행정업무운영 편람 한컴 PDF 50쪽: 한글 맞춤법 표 셋째 행). 칸 문단 쪽이 있으면 그 쪽이 낫고, 푼 틀
- * 표의 문단과 표 시작 쪽 행은 건드리지 않는다(행 쪽은 행 높이로 잰 짐작이라 맞지 않기도 한다: 한성숙 국무총리 간담회 보도자료 한컴 PDF 9쪽,
- * rhwp issue6946 한컴 PDF 5쪽)
+ * 틀 표 풀기 뒤 표로 남은 칸(띠로 나눈 표 포함): 칸 블록은 그 칸이 놓인 쪽(행 쪽, CELL_PAGES)보다 앞일 수 없다. 칸 블록은 원 표가 시작한 쪽을
+ * 달고 나온다(2025 행정업무운영 편람 한컴 PDF 50쪽: 한글 맞춤법 표 셋째 행. licbyl 허용물질 별표 한컴 PDF 5쪽: 1쪽에서 시작한 193행 틀 표를 띠로
+ * 나눈 5쪽 표의 "제충국" 칸 글이 1쪽에 남았다). 칸 문단 쪽이 있으면 그 쪽이 낫다. 푼 틀 표의 문단은 applyCellParaPages 가 같은 규칙으로 올린다
  */
 export function liftCellPages(blocks: IRBlock[]): void {
   for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) {
     if (!cell?.blocks?.length) continue
     const cp = CELL_PAGES.get(cell)
-    if (cp !== undefined && b.pageNumber !== undefined && cp > b.pageNumber && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
+    if (cp !== undefined && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
   }
 }
 

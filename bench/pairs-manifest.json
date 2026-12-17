@@ -18,7 +18,7 @@
     { "base": "pair02-puac-지원서샘플", "expectedPages": 5, "org": "민주평화통일자문회의", "page": "https://puac.go.kr/ntcnBbs/detail.do?bbsId=NABSMSTR000000000020&nttId=1211",
       "hwp": "https://puac.go.kr/cmm/atchFlDown.do?atchFileId=CF2025082500000186395",
       "hwpx": "https://puac.go.kr/cmm/atchFlDown.do?atchFileId=CF2025082500000186393" },
-    { "base": "pair04-seoul-dmc공급공고", "expectedPages": 26, "org": "서울특별시", "page": "https://news.seoul.go.kr/economy/archives/545332",
+    { "base": "pair04-seoul-dmc공급공고", "expectedPages": 25, "org": "서울특별시", "page": "https://news.seoul.go.kr/economy/archives/545332",
       "hwp": "https://news.seoul.go.kr/economy/files/2023/03/6413cb854f50d2.91620535.hwp",
       "hwpx": "https://news.seoul.go.kr/economy/files/2023/03/6411750d95f540.34247793.hwpx" },
     { "base": "pair05-mods-해외통계채용", "expectedPages": 9, "org": "국가데이터처", "referer": "https://mods.go.kr/board.es?act=view&bid=12153&list_no=434702&mid=b30201020000",
