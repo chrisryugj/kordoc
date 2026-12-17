@@ -53,7 +53,7 @@ export interface SectionPageDetect {
   rowEnds: Map<Element, number[]>
   /** 칸 안에서 쪽을 넘는 칸(hp:tc) → 직접 문단마다 글·구역 내 0-based 쪽 (cellParaPages) */
   cellPages: Map<Element, CellParaPage[]>
-  /** 글자처럼 놓은 표(hp:tbl) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 표 → 구역 내 0-based 쪽 */
+  /** 글자처럼 놓은 개체(표·그림·도형) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 개체 → 구역 내 0-based 쪽 */
   ctrlPages: Map<Element, number>
 }
 

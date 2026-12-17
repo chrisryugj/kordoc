@@ -249,10 +249,21 @@ export interface WalkCtx {
   rowEnds?: Map<Element, number[]>
   /** 섹션 프리패스 결과: 칸 안에서 쪽을 넘는 칸(hp:tc) → 직접 문단마다 글·섹션 내 0-based 쪽 (#373) */
   cellPages?: Map<Element, Array<{ text: string; page: number; split?: true }>>
-  /** 섹션 프리패스 결과: 글자처럼 놓은 표(hp:tbl) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 표 → 섹션 내 0-based 쪽 */
+  /** 섹션 프리패스 결과: 글자처럼 놓은 개체(표·그림·도형) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 개체 → 섹션 내 0-based 쪽 */
   ctrlPages?: Map<Element, number>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
+}
+
+/** 개체 el 이 프리패스 ctrlPages 에 있으면 walk 동안 ctx.page 를 그 쪽으로 두고 끝나면 되돌린다 */
+export function atCtrlPage<T>(el: Element, ctx: WalkCtx, walk: () => T): T {
+  const cp = ctx.ctrlPages?.get(el), prev = ctx.page
+  if (cp !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + cp + 1
+  try {
+    return walk()
+  } finally {
+    ctx.page = prev
+  }
 }
 
 /** 요소 깊이 상한(MAX_XML_DEPTH)에서 안쪽을 걷지 않고 돌아갈 때, 그 안에 글이 있으면 문서마다 한 번 알린다(종전엔 말없이 버렸다) */

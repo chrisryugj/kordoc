@@ -1,11 +1,11 @@
 /**
  * 섹션 워커(section-walker.ts)가 쓰는 말단 판독 도우미 — 재귀 클러스터(walkSection ↔ extractParagraphInfo …)를 다시 부르지 않는
- * 요소 판정(kordoc 마커 칸·쪽 번호 autoNum·개체 하위·인라인 표)·fieldBegin 매개변수(누름틀 안내문·하이퍼링크)·양식 단추 글.
+ * 요소 판정(kordoc 마커 칸·쪽 번호 autoNum·개체 하위·인라인 표)·fieldBegin 매개변수(누름틀 안내문·하이퍼링크·메모)·양식 단추 글.
  */
 
 import { sanitizeHref } from "../utils.js"
 import { formButtonLabel } from "../shared/form-object.js"
-import type { IRSpan } from "../types.js"
+import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
 
 /** tbl 하위에서 __kordoc_ 마커 셀 탐색 (중첩표 안까지는 내려가지 않음) */
@@ -163,4 +163,32 @@ export function withPrefixSpan(spans: IRSpan[], prefix?: string): IRSpan[] {
 
 export function stripPlaceholderMarks(s: string): string {
   return s.includes(PH_OPEN) || s.includes(PH_CLOSE) ? s.replace(/[\x1C\x1D]/g, "") : s
+}
+
+/**
+ * fieldBegin 이 메모(type MEMO)면 작성자·시각·번호와 메모 글(안쪽 subList 문단, 문단 글은 paraText) — 붙은 글·문단은 fieldEnd 에서 (#180)
+ */
+export function memoOf(fieldBegin: Element, paraText: (p: Element) => string): Pick<MemoNote, "text" | "author" | "createdAt" | "number"> | undefined {
+  if ((fieldBegin.getAttribute("type") || "").toUpperCase() !== "MEMO") return undefined
+  const params: Record<string, string> = {}
+  const kids = findChildByLocalName(fieldBegin, "parameters")?.childNodes
+  for (let i = 0; i < (kids?.length ?? 0); i++) {
+    const ch = kids![i] as Element
+    if (ch.nodeType === 1 && ch.getAttribute("name")) params[ch.getAttribute("name")!] = (ch.textContent || "").trim()
+  }
+  // 메모 글 — subList 문단마다 글만 (문단 머리 번호를 풀지 않는다: 본문 번호 카운터를 건드리지 않게)
+  const lines: string[] = []
+  const kids2 = findChildByLocalName(fieldBegin, "subList")?.childNodes
+  for (let i = 0; i < (kids2?.length ?? 0); i++) {
+    const p = kids2![i] as Element
+    if (p.nodeType !== 1 || (p.tagName || p.localName || "").replace(/^[^:]+:/, "") !== "p") continue
+    const t = paraText(p)
+    if (t) lines.push(t.replace(/\\([$<])/g, "$1"))
+  }
+  const num = Number(params.Number)
+  const memo: Pick<MemoNote, "text" | "author" | "createdAt" | "number"> = { text: lines.join("\n") }
+  if (params.Author) memo.author = params.Author
+  if (params.CreateDateTime) memo.createdAt = params.CreateDateTime
+  if (params.Number !== undefined && Number.isFinite(num)) memo.number = num
+  return memo
 }
