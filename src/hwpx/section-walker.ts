@@ -26,7 +26,6 @@ import {
   type TableState,
   type WalkCtx,
   warnDepthCut,
-  claimObject,
 } from "./parser-shared.js"
 import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
@@ -39,8 +38,8 @@ import { noteAttrsOf, noteAutoNumOf, noteRefMark, readSectionNoteFormats } from 
 import { extractRunSpans, gongmunDepthFromIndent, KORDOC_PARA_QUOTE, spanModeOf } from "./run-spans.js"
 import { composeText } from "../shared/pua.js"
 import { mergeBlocksIntoCell, spansMatchText, type KordocTableChannel, type ParagraphInfo, type SubListContent } from "./section-results.js"
-import { elementChildren, localName } from "../shared/xml.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
+import { chartObjectBlocks } from "./chart-objects.js"
 
 // ─── 섹션 XML 파싱 ──────────────────────────────────
 
@@ -420,8 +419,7 @@ function walkSection(
 function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
   // 캡션은 삭제 개체만 미리 표시하고, 번호·주석 처리는 원래 글상자→캡션 순서로 수행한다.
   const capEl = findChildByLocalName(el, "caption")
-  if (capEl) markDeletedObjects(capEl, ctx.shared.track.deletedObjects, ctx.shared.track.deletedImageRefs, ctx.shared.track.orphanBegins,
-    ctx.shared.chartCases ? hwpxSwitchBranch : undefined)
+  if (capEl) markDeletedObjects(capEl, ctx.shared.track.deletedObjects, ctx.shared.track.deletedImageRefs, ctx.shared.track.orphanBegins, ctx.shared.chartCases ? hwpxSwitchBranch : undefined)
   const imgRef = extractImageRef(el, 0, ctx.shared.track.deletedObjects)
   const drawTextChild = findDescendant(el, "drawText", 0, ctx.shared.track.deletedObjects)
 
@@ -597,22 +595,6 @@ function buildSubListTable(el: Element, ctx: WalkCtx, depth: number): { text: st
   return { text: flat, block: built.find(b => b.type === "table") ?? null }
 }
 
-function* visibleChartObjects(branch: Element, deleted: WeakSet<Element>, ctx: WalkCtx, depth: number): Generator<Element> {
-  if (depth > MAX_XML_DEPTH) return warnDepthCut(branch, ctx)
-  for (const child of elementChildren(branch)) {
-    if (deleted.has(child)) continue
-    const tag = localName(child)
-    if (tag === "hiddenComment" || tag === "shapeComment" || tag === "parameters") continue
-    if (tag === "switch") {
-      const selected = hwpxSwitchBranch(child)
-      if (selected) yield* visibleChartObjects(selected, deleted, ctx, depth + 2)
-      continue
-    }
-    if (tag === "chart" || tag === "ole") yield child
-    yield* visibleChartObjects(child, deleted, ctx, depth + 1)
-  }
-}
-
 /**
  * <p> 내부에서 텍스트가 아닌 구조적 자식만 처리 (tbl, pic, shape). tableCtx 반환으로 상태 전파.
  * onTbl: 각 표 처리 직전 호출 — 호출자가 표 앞 텍스트 조각을 먼저 방출해
@@ -698,41 +680,10 @@ function walkParagraphChildren(
           extractDrawTextBlocks(el, blocks, ctx)
         }
       } else if (localTag === "switch" || localTag === "ole" || localTag === "chart") {
-        const parts = ctx.shared.chartParts
-        if (!parts) continue
-        const describe = (object: Element) => {
-          const chart = localName(object) === "chart"
-          const ref = object.getAttribute(chart ? "chartIDRef" : "binaryItemIDRef") ?? ""
-          return { object, chart, name: chart ? parts.path(ref) : parts.olePath(ref) }
-        }
-        const read = (objects: ReturnType<typeof describe>[]) => objects.flatMap(item => {
-          const { chart, name } = item
-          const found = name ? parts.readBudgetedBlocks(chart, name) : undefined
-          return name && found?.length ? [{ ...item, name, found }] : []
-        })
-        const branch = localTag === "switch" ? hwpxSwitchBranch(el) : undefined
-        const primary = (localTag === "switch"
-          ? (branch ? [...visibleChartObjects(branch, ctx.shared.track.deletedObjects, ctx, d + 2)] : [])
-          : [el]).map(describe)
-        const fallback = branch && primary.length && primary.every(item => item.chart)
-          ? findChildByLocalName(el, "default") : null
-        const canDraw = parts.canDraw
-        const preferFallback = fallback && fallback !== branch && canDraw &&
-          primary.every(({ name }) => !name || !canDraw(name))
-        let chosen = preferFallback ? [] : read(primary)
-        if (!chosen.length && fallback && fallback !== branch) {
-          const deleted = new WeakSet<Element>()
-          markDeletedObjects(fallback, deleted, new Set(), orphanDeleteBegins(fallback), hwpxSwitchBranch)
-          chosen = read([...visibleChartObjects(fallback, deleted, ctx, d + 2)].map(describe))
-        }
-        if (!chosen.length && preferFallback) chosen = read(primary)
-        for (const { chart, name, object, found } of chosen) {
-          if (!claimObject(ctx, chart ? "차트" : "OLE 개체", name, object)) continue
-          const localPage = chartPages?.get(object)
-          const pageNumber = localPage !== undefined && ctx.pageBase !== undefined ? ctx.pageBase + localPage + 1 : ctx.page
-          if (tableCtx?.cell) mergeBlocksIntoCell(tableCtx.cell, found.map(block => ({ ...block, pageNumber })))
-          else for (const block of found) blocks.push({ ...block, pageNumber })
-        }
+        // 차트·OLE 개체(엑셀 개체): 미리 읽어 둔 표를 그 자리에 (셀 안이면 칸 블록으로, chart-objects.ts)
+        const found = chartObjectBlocks(el, d, ctx, chartPages)
+        if (tableCtx?.cell) mergeBlocksIntoCell(tableCtx.cell, found)
+        else for (const block of found) blocks.push(block)
       } else if (localTag === "r" || localTag === "run" || localTag === "ctrl") {
         // <hp:run>, <hp:ctrl> 내부에 테이블/캡션이 포함될 수 있음 — 재귀
         walkChildren(el, d + 1, inShape)
