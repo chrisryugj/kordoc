@@ -8,7 +8,7 @@
  */
 
 import { cleanImageAlt, stripNonText } from "../shared/image-alt.js"
-import { collectImageRefs, DELETABLE_OBJECT_TAGS, extractImageRef, findDescendant, findTopLevelTbls, inIndependentDeletionStory, markDeletedObjects, orphanDeleteBegins, userShapeComment } from "./section-shape.js"
+import { collectImageRefs, DELETABLE_OBJECT_TAGS, extractImageRef, findDescendant, findTopLevelTbls, inIndependentDeletionStory, markDeletedObjects, orphanDeleteBegins, skippedShapeWarning, userShapeComment } from "./section-shape.js"
 import { KordocError, escapeLinkLabel, sanitizeHref, stripDtd } from "../utils.js"
 import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
 import { captionedText, convertTableToText, escapeLiteralDollar, MAX_COLS, MAX_ROWS } from "../table/builder.js"
@@ -439,7 +439,7 @@ function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
   const emptyFrame = !imgRef && [...el.getElementsByTagName("*")].some(c => (c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "img" && c.getAttribute("binaryItemIDRef") === "")
   if (!imgRef && !drawTextChild && !emptyFrame && ctx.warnings && ctx.sectionNum) {
     const localTag = (el.tagName || el.localName || "").replace(/^[^:]+:/, "")
-    ctx.warnings.push({ page: ctx.page, message: `스킵된 요소: ${localTag}`, code: "SKIPPED_IMAGE" })
+    skippedShapeWarning(ctx.warnings, ctx.page, localTag)
   }
 }
 

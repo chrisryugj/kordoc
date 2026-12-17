@@ -5,7 +5,7 @@ import { detectImageMime } from "../hwp5/images.js"
 import { IMAGE_MIME_BY_EXT, toPicture, type OdtPicture } from "../odt/pictures.js"
 import type { ExtractedImage, ParseWarning } from "../types.js"
 import { partExtension } from "../utils.js"
-import { WarningCap } from "../shared/warning-cap.js"
+import { pushCapped } from "../shared/warning-cap.js"
 
 /**
  * 그림 파트에 파일 이름(image_001.png)을 매기고 결과 images 를 모은다. 파트마다 한 번만 풀고(시트 여럿·그림 여럿이 같은 파트를
@@ -17,7 +17,6 @@ export class XlsxImages {
   readonly images: ExtractedImage[] = []
   private readonly names = new Map<string, string | undefined>()
   private count = 0
-  private readonly skips = new WarningCap("XLSX 그림")
 
   constructor(private readonly zip: JSZip, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
 
@@ -28,7 +27,7 @@ export class XlsxImages {
     // 실패도 기억한다: 같은 파트를 가리키는 그림마다 다시 풀지 않는다
     this.names.set(key, undefined)
     // 같은 사유는 문서마다 처음 몇 건 뒤 한 줄로(없는 파트 2만 개 → 경고 1만 줄이었다)
-    const skip = (where: string, why: string) => { this.skips.push(this.warnings, why, { ...(page ? { page } : {}), code: "SKIPPED_IMAGE", message: `XLSX 그림을 읽지 못함 (${where}): ${why}` }); return undefined }
+    const skip = (where: string, why: string) => { pushCapped(this.warnings, "XLSX 그림", why, { ...(page ? { page } : {}), code: "SKIPPED_IMAGE", message: `XLSX 그림을 읽지 못함 (${where}): ${why}` }); return undefined }
     if (!part) return skip("링크", "패키지 밖 그림(링크)은 읽지 않음")
     const picture = await this.load(part)
     if (picture.error !== undefined) return skip(part, picture.error)

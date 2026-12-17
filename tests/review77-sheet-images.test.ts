@@ -193,7 +193,7 @@ describe("XLSX 바깥 링크 그림", () => {
 describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", () => {
   const skippedOf = (r: Awaited<ReturnType<typeof parse>>) => codes(r, "SKIPPED_IMAGE").map(w => w.message)
 
-  it("XLSX: 없는 그림 파트 30개 → 경고 10줄 + \"20건을 더\" 한 줄, 그림은 그대로", async () => {
+  it("XLSX: 없는 그림 파트 30개 → 경고 10줄 + \"20건 생략\" 한 줄, 그림은 그대로", async () => {
     const n = 30
     const r = await parse(await xlsx(
       Array.from({ length: n }, (_, i) => pic(`<a:blip r:embed="r${i}"/>`)).join("") + pic('<a:blip r:embed="ok"/>'),
@@ -205,7 +205,7 @@ describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", (
     assert.deepEqual(imageBlocks(r), ["image_001.png"])
     const skipped = skippedOf(r)
     assert.equal(skipped.length, 11, skipped.join("\n"))
-    assert.match(skipped[10], /XLSX 그림 20건을 더 읽지 못했습니다 \(같은 사유: 패키지에 파트가 없음\)/)
+    assert.match(skipped[10], /XLSX 그림 경고 20건 생략 \(같은 사유: 패키지에 파트가 없음\)/)
   })
 
   it("ODT: 없는 그림 파트 30개 → 경고 10줄 + 요약 한 줄", async () => {
@@ -218,7 +218,7 @@ describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", (
     assert.ok(r.success)
     const skipped = skippedOf(r)
     assert.equal(skipped.length, 11, skipped.join("\n"))
-    assert.match(skipped[10], /ODT 그림 20건을 더 읽지 못했습니다 \(같은 사유: 패키지에 파트가 없음\)/)
+    assert.match(skipped[10], /ODT 그림 경고 20건 생략 \(같은 사유: 패키지에 파트가 없음\)/)
   })
 
   it("XLS: 읽을 수 없는 pib 30개 → 경고 10줄 + 요약 한 줄", async () => {
@@ -227,7 +227,7 @@ describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", (
     assert.ok(r.success)
     const skipped = skippedOf(r)
     assert.equal(skipped.length, 11, skipped.join("\n"))
-    assert.match(skipped[10], /XLS 그림 20건을 더 읽지 못했습니다 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
+    assert.match(skipped[10], /XLS 그림 경고 20건 생략 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
   })
 
   it("PPT: 읽을 수 없는 pib 30개 → 경고 10줄 + 요약 한 줄", async () => {
@@ -236,7 +236,7 @@ describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", (
     assert.ok(r.success)
     const skipped = skippedOf(r)
     assert.equal(skipped.length, 11, skipped.join("\n"))
-    assert.match(skipped[10], /PPT 그림 20건을 더 읽지 못했습니다 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
+    assert.match(skipped[10], /PPT 그림 경고 20건 생략 \(같은 사유: 그림 저장소\(BStore\)에 읽을 수 있는 항목이 없음\)/)
   })
 
   it("사유가 20가지를 넘으면 나머지 사유는 \"그 밖 사유\" 한 줄로", async () => {
@@ -247,7 +247,7 @@ describe("그림 경고 상한: 같은 사유는 처음 10건 뒤 한 줄로", (
     assert.ok(r.success)
     const skipped = skippedOf(r)
     assert.equal(skipped.length, 21, skipped.join("\n"))
-    assert.match(skipped[20], /XLS 그림 5건을 더 읽지 못했습니다 \(그 밖 사유\)/)
+    assert.match(skipped[20], /XLS 그림 경고 5건 생략 \(그 밖 사유\)/)
   })
 })
 

@@ -115,7 +115,7 @@ describe("PPT 되풀이 예산", () => {
     // 못 읽은 184개: 같은 사유는 처음 10건 뒤 요약 한 줄로(77회차 그림 경고 상한)
     const budget = r.warnings?.filter(w => w.message.includes("메타파일 압축 글이 16MB")) ?? []
     assert.equal(budget.length, 11)
-    assert.match(budget[10].message, /^PPT 그림 174건을 더 읽지 못했습니다 \(같은 사유: /)
+    assert.match(budget[10].message, /^PPT 그림 경고 174건 생략 \(같은 사유: /)
     assert.match(r.markdown, /끝$/)
   })
 

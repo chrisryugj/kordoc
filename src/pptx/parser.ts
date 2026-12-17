@@ -22,6 +22,7 @@ import { localName, findChildByLocalName, childrenByLocalName, elementChildren, 
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
+import { pushCapped } from "../shared/warning-cap.js"
 import { ommlElementToLatex, isOmmlRoot, isDisplayMath } from "../docx/equation.js"
 import { blipEmbedId } from "../docx/xml.js"
 import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
@@ -442,7 +443,7 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
     if (!file) return null
     // 그림이 아닌 미디어·OLE 파트는 ZIP 상한에서 빼고 세므로 풀지 않는다(그림 관계가 .bin 을 가리키면 상한 밖에서 풀었다)
     if (NEVER_READ_RE.test(rel.target)) {
-      ctx.warnings.push({ page: ctx.page, code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${rel.target}` })
+      pushCapped(ctx.warnings, "PPTX 그림", "그림이 아닌 파트라 읽지 않음", { page: ctx.page, code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${rel.target}` })
       return null
     }
     const ext = partExtension(rel.target)
@@ -457,10 +458,8 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
         ctx.images.push({ filename, data, mimeType: scripted ? "application/octet-stream" : IMAGE_MIME[ext] ?? detectImageMime(data) ?? "application/octet-stream", source: rel.target })
       }
     } catch (err) {
-      ctx.warnings.push({
-        page: ctx.page, code: "SKIPPED_IMAGE",
-        message: `PPTX 이미지 추출 실패 (${rel.target}): ${err instanceof Error ? err.message : String(err)}`,
-      })
+      const why = err instanceof Error ? err.message : String(err)
+      pushCapped(ctx.warnings, "PPTX 그림", why, { page: ctx.page, code: "SKIPPED_IMAGE", message: `PPTX 이미지 추출 실패 (${rel.target}): ${why}` })
       return null
     }
     ctx.imageNames.set(rel.target, filename)

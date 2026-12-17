@@ -3,7 +3,7 @@ import type JSZip from "jszip"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
-import { WarningCap } from "../shared/warning-cap.js"
+import { pushCapped } from "../shared/warning-cap.js"
 import type { ExtractedImage, ParseWarning } from "../types.js"
 import { isScriptedSvg, partExtension } from "../utils.js"
 import { child, DRAW, literal, packagePath, SVG, XLINK } from "./common.js"
@@ -89,7 +89,6 @@ export class OdtImages {
   readonly images: ExtractedImage[] = []
   private readonly names = new Map<string, string>()
   private readonly warned = new Set<string>()
-  private readonly skips = new WarningCap("ODT 그림")
   private count = 0
 
   constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
@@ -98,7 +97,7 @@ export class OdtImages {
   private warn(key: string, why: string, message: string): void {
     if (this.warned.has(key)) return
     this.warned.add(key)
-    this.skips.push(this.warnings, why, { code: "SKIPPED_IMAGE", message })
+    pushCapped(this.warnings, "ODT 그림", why, { code: "SKIPPED_IMAGE", message })
   }
 
   private assign(picture: OdtPicture, source: string): string {

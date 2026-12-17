@@ -38,6 +38,7 @@ import {
 import { collectDrawingTextBoxLists } from "./drawing.js"
 import { decodeHwp3String, decodeJohabText } from "./johab.js"
 import { resolveImageBlocks } from "../hwp5/images.js"
+import { pushCapped } from "../shared/warning-cap.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { Reader } from "./reader.js"
 import { readHeader } from "./records.js"
@@ -290,7 +291,7 @@ function dropMissingPictures(blocks: IRBlock[], binData: Map<number, unknown>, n
     const b = blocks[k]
     if (b.type === "image" && b.text && !binData.has(Number(b.text))) {
       const name = names.get(Number(b.text)) ?? ""
-      warnings.push({ page: b.pageNumber, message: `HWP3 그림 데이터 없음(외부 연결 그림·OLE 개체)${name ? `: ${name}` : ""}`, code: "SKIPPED_IMAGE" })
+      pushCapped(warnings, "HWP3 그림", "그림 데이터 없음(외부 연결 그림·OLE 개체)", { page: b.pageNumber, message: `HWP3 그림 데이터 없음(외부 연결 그림·OLE 개체)${name ? `: ${name}` : ""}`, code: "SKIPPED_IMAGE" })
       blocks.splice(k, 1)
       continue
     }

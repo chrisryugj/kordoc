@@ -8,6 +8,7 @@ import { KordocError, isPathTraversal, isScriptedSvg } from "../utils.js"
 import type { ExtractedImage, IRBlock, IRCell, ParseWarning } from "../types.js"
 import { MAX_DECOMPRESS_SIZE, MAX_XML_DEPTH, readZipEntry } from "./parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
+import { pushCapped } from "../shared/warning-cap.js"
 
 // ─── 이미지 추출 ───────────────────────────────────
 
@@ -138,7 +139,7 @@ export async function extractImagesFromZip(
         }
       }
 
-      if (!img) warnings?.push({ page: block.pageNumber, message: `이미지 파일 없음: ${ref}`, code: "SKIPPED_IMAGE" })
+      if (!img && warnings) pushCapped(warnings, "HWPX 그림", "이미지 파일 없음", { page: block.pageNumber, message: `이미지 파일 없음: ${ref}`, code: "SKIPPED_IMAGE" })
       resolved.set(ref, img)
     }
 
@@ -188,7 +189,7 @@ export async function extractImagesFromZip(
         blocks.push({ type: "image", text: filename, imageData: { data, mimeType, filename: file.name } })
       } catch (err) {
         if (err instanceof KordocError) throw err
-        warnings?.push({ message: `이미지 추출 실패: ${file.name}`, code: "SKIPPED_IMAGE" })
+        if (warnings) pushCapped(warnings, "HWPX 그림", "이미지 추출 실패", { message: `이미지 추출 실패: ${file.name}`, code: "SKIPPED_IMAGE" })
       }
     }
   }
