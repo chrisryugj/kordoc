@@ -64,12 +64,16 @@ describe("조판 캐시가 표 높이를 담지 않은 구간은 표 행 높이�
     })
   }
 
-  // rhwp task2070 사다리 표: 1쪽 문서. 쪽 번호를 바꾸지 않는 다시 흘리기에 경고를 내지 않는다
+  // rhwp task2070 사다리 표: 1쪽 문서. 쪽 번호를 바꾸지 않는 다시 흘리기 자체는 경고를 내지 않는다.
+  // 칸 줄 정보 경고(#380)는 다시 흘린 표에도 건다(#391): 칸 줄 정보가 없고 저장 칸 높이 2880 은 칸 글 6줄(14pt, 줄 간격 100%)보다 작다.
+  // 한컴 PDF 는 없다. 칸 글 줄 높이가 글자 크기면 표 바닥 약 44000, #392 인쇄본의 줄 정보 없는 칸처럼 글자 크기의 1.69배면 약 73000 으로
+  // 본문 70018 을 넘을 수 있다
   const LADDER = "rhwp/task2070/hy_ladder4.hwpx"
-  it("hy_ladder4: 1쪽, 경고 없음", { skip: !existsSync(corpus(LADDER)) }, async () => {
+  it("hy_ladder4: 1쪽, 칸 줄 정보 경고만 1쪽부터", { skip: !existsSync(corpus(LADDER)) }, async () => {
     const r = await load(LADDER)
     assert.equal(r.metadata?.pageCount, 1)
-    assert.deepEqual(approx(r), [])
+    assert.deepEqual(approx(r), [1])
+    assert.match(r.warnings?.find(w => w.code === "PAGE_BOUNDARY_APPROXIMATE")?.message ?? "", /줄 배치 정보가 없어/)
   })
 
   // 한컴 2020 PDF(rhwp pdf/issue7382-regression-review/issue1891_external_bindata_link-2020.pdf) 70쪽. 비용편익 표(칸 안 중첩 표를 캐시가
