@@ -241,7 +241,7 @@ const DRAWING_ATTRS = new Set((
   "data-rhwp-bin-data-id data-rhwp-ole-chart-renderer data-rhwp-ole-chart-schema data-rhwp-ole-chart-version"
 ).split(" "))
 
-function chartSvg(markup: string): Element | null {
+export function chartSvg(markup: string): Element | null {
   // Rhwp 의 rawSvg 는 차트 외 도형에도 사용된다. 실제 루트 요소에서 차트 표지를 확인한다.
   if (Buffer.byteLength(markup) > MAX_SVG_BYTES || /<!|<\?/.test(markup)) throw new Error("Unsupported chart markup")
   const parser = new DOMParser({
@@ -258,7 +258,9 @@ function chartSvg(markup: string): Element | null {
   for (const element of document.getElementsByTagName("*")) {
     if (!DRAWING_TAGS.has(element.tagName)) throw new Error("Unsupported chart element")
     for (const { name, value } of Array.from(element.attributes)) {
-      if (!DRAWING_ATTRS.has(name) || (name === "xmlns" && value !== SVG_NS)) throw new Error("Unsupported chart attribute")
+      // xml:space 는 rhwp 가 빈칸 든 차트 글에 단다(글자 사이 빈칸을 지키라는 뜻만 있다)
+      const space = name === "xml:space" && (value === "preserve" || value === "default")
+      if ((!DRAWING_ATTRS.has(name) && !space) || (name === "xmlns" && value !== SVG_NS)) throw new Error("Unsupported chart attribute")
       if (/\\|url\s*\(/i.test(value) && !/^url\(\s*#[\w:.-]+\s*\)$/i.test(value)) throw new Error("Unsupported chart reference")
     }
   }
