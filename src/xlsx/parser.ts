@@ -751,10 +751,10 @@ export async function parseXlsxDocument(
         }
       }
       // 도형·글상자 글과 그림: 시트 표 뒤에 그리기 파트에 놓인 차례대로(칸 밖에 띄운 글도 문서 내용이다). 도형 글은 시트 표와 같은 글자 예산에 든다
-      for (const item of await sheetDrawingItems(zip, sheetPath, partReads, textBudget)) {
+      for (const item of await sheetDrawingItems(zip, sheetPath, partReads, textBudget, !!options?.imageAlt)) {
         if (item.kind === "text") { blocks.push({ type: "paragraph", text: item.text, pageNumber: i + 1 }); continue }
         const filename = await pictures.name(item.part)
-        if (filename) blocks.push({ type: "image", text: filename, pageNumber: i + 1 })
+        if (filename) blocks.push({ type: "image", text: filename, pageNumber: i + 1, ...(item.alt ? { alt: item.alt } : {}) })
       }
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)
       for (const m of await sheetComments(zip, sheetPath, rows, partReads)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이

@@ -6,6 +6,7 @@ import type JSZip from "jszip"
 import { DOMParser } from "../xml/dom.js"
 import { localName } from "../shared/xml.js"
 import { blipEmbedId } from "../docx/xml.js"
+import { cleanImageAlt } from "../shared/image-alt.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
@@ -103,7 +104,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
 }
 
 /** 시트 그리기 파트에 놓인 것 하나: 도형·글상자 글 또는 그림(xdr:pic, 그림 파트 zip 경로) */
-export type SheetDrawingItem = { kind: "text"; text: string } | { kind: "picture"; part: string }
+export type SheetDrawingItem = { kind: "text"; text: string } | { kind: "picture"; part: string; alt?: string }
 
 /**
  * 시트 그리기 파트의 도형·글상자 글(xdr:sp > xdr:txBody 의 a:p) — 놓인 차례대로 문단 하나씩. 칸 밖에 띄운 안내 글도 문서 내용이다
@@ -118,9 +119,10 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: She
 
 /**
  * 시트 그리기 파트의 도형·글상자 글과 그림(xdr:pic)을 놓인 차례대로. 그리기 파트를 한 번만 걸으며 둘을 함께 모은다.
- * 그림은 a:blip 의 r:embed(없으면 svgBlip 의 r:embed)가 가리키는 그리기 파트 관계의 대상 파트다. 바깥 링크(r:link)는 읽지 않는다
+ * 그림은 a:blip 의 r:embed(없으면 svgBlip 의 r:embed)가 가리키는 그리기 파트 관계의 대상 파트다. 바깥 링크(r:link)는 읽지 않는다.
+ * withAlt(imageAlt)면 그림 설명 xdr:nvPicPr > xdr:cNvPr@descr 도 담는다(PPTX p:cNvPr@descr 와 같다, 자동 생성·경로·파일 이름은 cleanImageAlt 가 뺀다)
  */
-export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget): Promise<SheetDrawingItem[]> {
+export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget, withAlt = false): Promise<SheetDrawingItem[]> {
   const out: SheetDrawingItem[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
@@ -152,7 +154,9 @@ export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: S
         if (!embed) continue
         rels ??= new Map((await readRels(zip, drawingPath)).map(r => [r.id, resolvePart(drawingPath, r.target)]))
         const part = rels.get(embed)
-        if (part) out.push({ kind: "picture", part })
+        if (!part) continue
+        const alt = withAlt ? pictureAlt(sp) : null
+        out.push({ kind: "picture", part, ...(alt ? { alt } : {}) })
         continue
       }
       const body = [...sp.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "txBody") as Element | undefined
@@ -171,4 +175,12 @@ export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: S
     }
   }
   return out
+}
+
+/** 그림(xdr:pic)의 설명 xdr:nvPicPr > xdr:cNvPr@descr. 리터럴 $·첨자 태그 모양 글자는 칸 글처럼(DOCX·PPTX 그림 설명과 같다) */
+function pictureAlt(pic: Element): string | null {
+  const nv = [...pic.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "nvPicPr") as Element | undefined
+  const c = nv && [...nv.childNodes].find(n => n.nodeType === 1 && localName(n as Element) === "cNvPr") as Element | undefined
+  const alt = cleanImageAlt(c?.getAttribute("descr"))
+  return alt ? escapeLiteralTags(escapeLiteralDollar(alt)) : null
 }
