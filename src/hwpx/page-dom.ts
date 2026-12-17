@@ -1,0 +1,85 @@
+/**
+ * HWPX 쪽 경계 프리패스(page-boundary.ts)가 쓰는 섹션 XML 도우미와 줄 캐시(linesegarray) 읽기.
+ * 줄 캐시가 빠진 본문 문단은 글자처럼 놓은 개체만 든 문단이면 앞 문단 끝에 채운 줄로 읽는다(fillMissingSegs).
+ */
+
+export const localName = (el: Element): string => {
+  const n = el.nodeName
+  const i = n.indexOf(":")
+  return i >= 0 ? n.slice(i + 1) : n
+}
+
+export const childElements = (parent: Node): Element[] => {
+  const out: Element[] = []
+  for (let c = parent.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 1) out.push(c as Element)
+  }
+  return out
+}
+
+export const numAttr = (el: Element, name: string): number => {
+  const v = el.getAttribute(name)
+  const n = v == null ? NaN : Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+export const OBJECT_TAGS = new Set(["tbl", "pic", "rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine", "container", "ole", "equation", "textart"])
+
+/** 칸 직접 문단의 글(hp:t) */
+export function paraText(p: Element): string {
+  let s = ""
+  for (const r of childElements(p)) if (localName(r) === "run") for (const t of childElements(r)) if (localName(t) === "t") s += t.textContent ?? ""
+  return s
+}
+
+/** 줄 캐시 없는 본문 문단에 앞 문단 끝으로 채운 줄(fillMissingSegs) */
+const FILLED = new WeakMap<Element, Element[]>()
+
+/** 문단의 linesegarray → lineseg 요소들 (없으면 빈 배열, 채운 문단은 채운 줄) */
+export function linesegsOf(p: Element): Element[] {
+  const filled = FILLED.get(p)
+  if (filled) return filled
+  const lsa = childElements(p).find(c => localName(c) === "linesegarray")
+  return lsa ? childElements(lsa).filter(s => localName(s) === "lineseg") : []
+}
+
+/**
+ * 줄 캐시(linesegarray)가 빠진 본문 문단이 글자처럼 놓은 개체만 든 문단뿐이면 그 줄을 앞 문단 끝에 채운다: 줄 높이는 가장 큰 개체 높이(바깥 위아래
+ * 여백 포함), 앞 문단 끝에서 본문에 들지 않으면 다음 쪽 맨 위. 뒤 문단 캐시는 그 개체 높이를 담고 있다(korea-kr 보도참고자료 가향담배 한컴 PDF 6쪽:
+ * 첫 문단 "보도참고자료" 머리 표와 본문 사진 표 문단만 캐시가 없고, 앞뒤 캐시 사이 틈이 개체 높이다. 채우지 않으면 쪽을 세지 못해 섹션 근사 1쪽이었다).
+ * 글이 든 문단이나 개체 없는 문단이 캐시 없이 있으면 채우지 않는다(줄 수·높이를 모른다)
+ */
+export function fillMissingSegs(paragraphs: Element[], body: number): void {
+  if (body <= 0) return
+  const fills = new Map<Element, number>()
+  for (const p of paragraphs) {
+    if (FILLED.has(p) || childElements(p).some(c => localName(c) === "linesegarray")) continue
+    if (paraText(p).trim() !== "") return
+    let h = 0
+    for (const r of childElements(p)) if (localName(r) === "run") for (const o of childElements(r)) {
+      const k = childElements(o)
+      if (!OBJECT_TAGS.has(localName(o)) || k.find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") continue
+      const sz = k.find(e => localName(e) === "sz"), om = k.find(e => localName(e) === "outMargin")
+      if (sz) h = Math.max(h, numAttr(sz, "height") + (om ? numAttr(om, "top") + numAttr(om, "bottom") : 0))
+    }
+    if (h <= 0) return
+    fills.set(p, h)
+  }
+  let end = 0
+  for (const p of paragraphs) {
+    const h = fills.get(p)
+    if (h === undefined) {
+      const segs = linesegsOf(p)
+      const last = segs[segs.length - 1]
+      if (last) end = numAttr(last, "vertpos") + numAttr(last, "vertsize") + numAttr(last, "spacing")
+      continue
+    }
+    const v = p.getAttribute("pageBreak") === "1" || (end > 0 && end + h > body) ? 0 : end
+    const seg = p.ownerDocument!.createElement("hp:lineseg")
+    for (const [k, val] of Object.entries({ textpos: 0, vertpos: v, vertsize: h, textheight: h, baseline: Math.round(h * 0.85), spacing: 0, horzpos: 0, horzsize: 0, flags: 0 })) {
+      seg.setAttribute(k, String(val))
+    }
+    FILLED.set(p, [seg])
+    end = v + h
+  }
+}

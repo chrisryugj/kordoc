@@ -18,17 +18,13 @@ import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
+import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
 
-/** "tbl " 컨트롤 ID — LE 저장(" lbt")을 readUInt32LE로 읽은 BE 상수 (parser.ts CTRL_TBL과 동일) */
-const CTRL_ID_TBL = 0x74626c20
-/** "cold" 단 정의·"gso " 그리기 개체 컨트롤 ID (body-ctrl.ts 와 같은 값) */
+/** "cold" 단 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
 const CTRL_ID_COLD = 0x636f6c64
-const CTRL_ID_GSO = 0x67736f20
-/** 개체 공통 속성을 가진 컨트롤(표·그리기 개체·수식·OLE). 글자처럼 취급하면 높이가 줄 높이다 */
-const OBJECT_CTRLS = new Set([CTRL_ID_TBL, CTRL_ID_GSO, 0x65716564 /* "eqed" */, 0x6f6c6520 /* "ole " */])
 
 /** 섹션 페이지 감지 결과 */
 export interface Hwp5SectionPageDetect {
@@ -335,6 +331,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
   let prevSegEnd = 0
+  /** 앞 줄이 글자처럼 놓은 개체가 든 문단의 줄인가 */
+  let prevObjLine = false
   let first = true
   let suppressMidReset = false
   let parasWithSegs = 0
@@ -441,6 +439,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             prevV = v
             prevH = h
             prevSegEnd = segEnd
+            prevObjLine = inlineObj
             continue
           }
           // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
@@ -449,6 +448,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           const brk = (v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
             // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
+            // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)
+            || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
           if (paraFirst) firstV = v
           if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
             // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
@@ -479,6 +480,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           prevV = v
           prevH = h
           prevSegEnd = segEnd
+          prevObjLine = inlineObj
         }
       }
       // 신호 3: top-level 표(CTRL_HEADER 'tbl ', level 1)의 내부 분할
@@ -703,38 +705,6 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     ctrlPages,
     usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body),
   }
-}
-
-/** hwpx/page-boundary.ts staleTopCache 와 같은 판정(문단 나눔 종류 bit2 쪽·bit3 단 나누기, 글자처럼 취급하는 표·그리기 개체 높이 @20) */
-function staleTopCache(records: HwpRecord[], body: number): boolean {
-  if (body <= 0) return false
-  let run = 0, sum = 0
-  for (let i = 0; i < records.length; i++) {
-    const rec = records[i]
-    if (rec.tagId !== TAG_PARA_HEADER || rec.level !== 0) continue
-    let j = i + 1
-    while (j < records.length && records[j].level > 0) j++
-    let firstV = Number.NaN, end = 0, tallest = 0
-    for (let k = i + 1; k < j; k++) {
-      const r = records[k]
-      if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1 && r.data.length >= 36) {
-        if (Number.isNaN(firstV)) firstV = r.data.readInt32LE(4)
-        const o = r.data.length - 36
-        end = r.data.readInt32LE(o + 4) + r.data.readInt32LE(o + 8) + r.data.readInt32LE(o + 20)
-      } else if (r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 24
-        && OBJECT_CTRLS.has(normalizeCtrlId(r.data.readUInt32LE(0))) && (r.data.readUInt32LE(4) & 1) === 1) {
-        tallest = Math.max(tallest, r.data.readUInt32LE(20))
-      }
-    }
-    i = j - 1
-    if (Number.isNaN(firstV)) continue
-    const divideSort = rec.data.length >= 12 ? rec.data.readUInt8(11) : 0
-    if (firstV !== 0 || (divideSort & 0x0c) !== 0) { run = 0; sum = 0; continue }
-    if (run >= 4 && sum <= body / 2) return true
-    sum += Math.max(end, tallest)
-    run++
-  }
-  return false
 }
 
 /** records[i] 에서 시작하는 최상위 문단이 개체 없는 글 문단인가 (앞 앵커 문단의 줄 자리, hwp-page-reflow.ts) */
