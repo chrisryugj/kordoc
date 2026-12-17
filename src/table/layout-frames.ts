@@ -296,20 +296,53 @@ function tocLines(cells: IRCell[]): string[] | null {
   return lines
 }
 
-const squash = (s: string): string => s.replace(/<[^>]+>|\\|\s/g, "")
+const squash = (s: string): string => s.replace(/<[^>]+>|\*\*|~~|\\|\s/g, "")
 
 /**
  * 칸 문단이 여러 쪽에 놓인 칸(CELL_PARA_PAGES): 꺼낸 글을 원문 문단과 차례로 맞춰 그 문단이 놓인 쪽을 낸다. 못 맞춘 글은 앞 문단 쪽과
- * own(블록이 이미 가진 쪽, 안쪽 틀 표 풀기가 단 쪽) 중 뒤 쪽
+ * own(블록이 이미 가진 쪽, 안쪽 틀 표 풀기·글자처럼 놓은 중첩 표가 단 쪽) 중 뒤 쪽으로 두고, 커서도 그 쪽으로 민다
  */
-function paraPager(cell: IRCell, pageNumber: number | undefined): (text: string, own?: number) => number | undefined {
+export function paraPager(cell: IRCell, pageNumber: number | undefined): (text: string, own?: number) => number | undefined {
   const pages = CELL_PARA_PAGES.get(cell)
   let at = 0, page = pageNumber
   return (text, own) => {
-    const key = squash(text).slice(0, 12)
-    const k = pages && key ? pages.findIndex((p, i) => i >= at && squash(p.text).startsWith(key)) : -1
+    const full = squash(text)
+    const key = full.slice(0, 12)
+    let k = pages && key ? pages.findIndex((p, i) => i >= at && squash(p.text).startsWith(key)) : -1
+    // 자동번호·글머리표 접두가 붙어 앞부분이 어긋난 문단(원문 문단 글이 꼬리와 일치하거나 짧은 접두 바로 뒤에 시작)
+    if (k < 0 && pages && full.length >= 2) {
+      k = pages.findIndex((p, i) => {
+        if (i < at) return false
+        const raw = squash(p.text)
+        if (raw.length < 2) return false
+        if (full.endsWith(raw) && full.length - raw.length <= 12) return true
+        if (raw.length >= 4) {
+          const pos = full.indexOf(raw.slice(0, 12))
+          if (pos > 0 && pos <= 12) return true
+        }
+        return false
+      })
+    }
     if (k >= 0) { page = Math.max(page ?? 0, pages![k].page); at = k + 1; return page }
-    return own !== undefined && page !== undefined ? Math.max(own, page) : own ?? page
+    if (own !== undefined && (page === undefined || own > page)) page = own
+    return page
+  }
+}
+
+/** 칸 문단 쪽(CELL_PARA_PAGES)이 있는 칸에서 꺼낸 블록들에 원문 문단·중첩 표·개체 쪽을 복원한다 */
+export function applyCellParaPages(cell: IRCell, blocks: IRBlock[], pageNumber: number | undefined, out: IRBlock[]): void {
+  const at = CELL_PARA_PAGES.has(cell) ? paraPager(cell, pageNumber) : undefined
+  for (const b of blocks) {
+    // 칸 문단이 여러 쪽에 놓인 칸: 글 블록(문단·제목·목록)은 원문 문단 쪽, 표는 첫 행 칸이 놓인 쪽(CELL_PAGES)·ctrlPages, 그림 등은 현재 쪽
+    if (at && (b.type === "paragraph" || b.type === "heading" || b.type === "list") && b.text) {
+      out.push({ ...b, pageNumber: at(b.text, b.pageNumber) })
+    } else if (at && b.type === "table" && b.table) {
+      const first = (b.table.cells[0] ?? []).map(c => c && CELL_PAGES.get(c)).filter((p): p is number => p !== undefined)
+      const tp = first.length ? Math.min(...first) : b.pageNumber
+      out.push({ ...b, pageNumber: at("", tp) })
+    } else if (at) {
+      out.push({ ...b, pageNumber: at("", b.pageNumber) })
+    } else out.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
   }
 }
 
@@ -338,15 +371,7 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
   for (const a of row) {
     if (a.cell.blocks?.length) {
       flush()
-      const at = CELL_PARA_PAGES.has(a.cell) ? paraPager(a.cell, pageNumber) : undefined
-      for (const b of unframeLayoutTables(a.cell.blocks, keepEmptyCols)) {
-        // 칸 문단이 여러 쪽에 놓인 칸: 문단은 원문 문단 쪽, 표는 첫 행 칸이 놓인 쪽(CELL_PAGES)
-        if (at && b.type === "paragraph" && b.text) out.push({ ...b, pageNumber: at(b.text, b.pageNumber) })
-        else if (at && b.type === "table" && b.table) {
-          const first = (b.table.cells[0] ?? []).map(c => c && CELL_PAGES.get(c)).filter((p): p is number => p !== undefined)
-          out.push({ ...b, pageNumber: first.length ? Math.min(...first) : at("", b.pageNumber) })
-        } else out.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
-      }
+      applyCellParaPages(a.cell, unframeLayoutTables(a.cell.blocks, keepEmptyCols), pageNumber, out)
       continue
     }
     if (a.cell.text.trim()) { parts.push(a.cell.text.trim()); cells.push(a.cell) }

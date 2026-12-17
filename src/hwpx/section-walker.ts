@@ -70,6 +70,7 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
   ctx.rowPages = detect.rowPages
   ctx.rowEnds = detect.rowEnds
   ctx.cellPages = detect.cellPages
+  ctx.ctrlPages = detect.ctrlPages
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
@@ -130,9 +131,12 @@ function walkSection(
           }
         }
         if (tableCtx) tableStack.push(tableCtx)
+        const cp = ctx.ctrlPages?.get(el), prevPage = ctx.page
+        if (cp !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + cp + 1
         const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
         tableCtx = completeTable(newTable, tableStack, blocks, ctx)
+        ctx.page = prevPage
         break
       }
 
@@ -418,38 +422,44 @@ function walkSection(
  * 도형 캡션은 문단으로 보존한다. 둘 다 없으면 SKIPPED_IMAGE 경고.
  */
 function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
-  // 캡션은 삭제 개체만 미리 표시하고, 번호·주석 처리는 원래 글상자→캡션 순서로 수행한다.
-  const capEl = findChildByLocalName(el, "caption")
-  if (capEl) markDeletedObjects(capEl, ctx.shared.track.deletedObjects, ctx.shared.track.deletedImageRefs, ctx.shared.track.orphanBegins, ctx.shared.chartCases ? hwpxSwitchBranch : undefined)
-  const imgRef = extractImageRef(el, 0, ctx.shared.track.deletedObjects)
-  const drawTextChild = findDescendant(el, "drawText", 0, ctx.shared.track.deletedObjects)
+  const cp = ctx.ctrlPages?.get(el), prevPage = ctx.page
+  if (cp !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + cp + 1
+  try {
+    // 캡션은 삭제 개체만 미리 표시하고, 번호·주석 처리는 원래 글상자→캡션 순서로 수행한다.
+    const capEl = findChildByLocalName(el, "caption")
+    if (capEl) markDeletedObjects(capEl, ctx.shared.track.deletedObjects, ctx.shared.track.deletedImageRefs, ctx.shared.track.orphanBegins, ctx.shared.chartCases ? hwpxSwitchBranch : undefined)
+    const imgRef = extractImageRef(el, 0, ctx.shared.track.deletedObjects)
+    const drawTextChild = findDescendant(el, "drawText", 0, ctx.shared.track.deletedObjects)
 
-  if (imgRef) {
-    const block: IRBlock = { type: "image", text: imgRef, pageNumber: ctx.page }
-    // 사용자 입력 그림 설명: 이미지 추출 실패 시 대체 문단의 각주로 표시된다(footnoteText). 날 NUL 은 마크다운 이스케이프 가림 표지와
-    // 겹쳐 "undefined" 가 나오니 제어 문자·짝 잃은 서러게이트만 뺀다(stripNonText, 자동 설명 거르기는 imageAlt 몫)
-    const alt = userShapeComment(el)
-    const note = alt && stripNonText(alt)
-    if (note) block.footnoteText = note
-    // imageAlt 면 PPTX·DOCX 와 같은 그림 설명 줄(*그림: 설명*)로: 경로·파일 이름·프로그램이 매긴 이름은 cleanImageAlt 가 뺀다
-    const shown = ctx.shared.imageAlt ? cleanImageAlt(alt) : null
-    if (shown) block.alt = shown
-    sink.push(block)
-  }
-  if (drawTextChild) {
-    extractDrawTextBlocks(drawTextChild, sink, ctx)
-  }
-  // 도형 캡션 (그림 캡션 등) — 이미지 아래 문단으로 보존
-  if (capEl) {
-    const capText = collectSubListText(capEl, ctx)
-    if (capText) sink.push({ type: "paragraph", text: capText, pageNumber: ctx.page })
-  }
+    if (imgRef) {
+      const block: IRBlock = { type: "image", text: imgRef, pageNumber: ctx.page }
+      // 사용자 입력 그림 설명: 이미지 추출 실패 시 대체 문단의 각주로 표시된다(footnoteText). 날 NUL 은 마크다운 이스케이프 가림 표지와
+      // 겹쳐 "undefined" 가 나오니 제어 문자·짝 잃은 서러게이트만 뺀다(stripNonText, 자동 설명 거르기는 imageAlt 몫)
+      const alt = userShapeComment(el)
+      const note = alt && stripNonText(alt)
+      if (note) block.footnoteText = note
+      // imageAlt 면 PPTX·DOCX 와 같은 그림 설명 줄(*그림: 설명*)로: 경로·파일 이름·프로그램이 매긴 이름은 cleanImageAlt 가 뺀다
+      const shown = ctx.shared.imageAlt ? cleanImageAlt(alt) : null
+      if (shown) block.alt = shown
+      sink.push(block)
+    }
+    if (drawTextChild) {
+      extractDrawTextBlocks(drawTextChild, sink, ctx)
+    }
+    // 도형 캡션 (그림 캡션 등) — 이미지 아래 문단으로 보존
+    if (capEl) {
+      const capText = collectSubListText(capEl, ctx)
+      if (capText) sink.push({ type: "paragraph", text: capText, pageNumber: ctx.page })
+    }
 
-  // 그림 참조가 빈 그림 틀(hc:img binaryItemIDRef="" — 서명 칸·사진 붙일 자리)은 건너뛴 그림이 없다. 경고하지 않는다
-  const emptyFrame = !imgRef && [...el.getElementsByTagName("*")].some(c => (c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "img" && c.getAttribute("binaryItemIDRef") === "")
-  if (!imgRef && !drawTextChild && !emptyFrame && ctx.warnings && ctx.sectionNum) {
-    const localTag = (el.tagName || el.localName || "").replace(/^[^:]+:/, "")
-    skippedShapeWarning(ctx.warnings, ctx.page, localTag)
+    // 그림 참조가 빈 그림 틀(hc:img binaryItemIDRef="" — 서명 칸·사진 붙일 자리)은 건너뛴 그림이 없다. 경고하지 않는다
+    const emptyFrame = !imgRef && [...el.getElementsByTagName("*")].some(c => (c.localName ?? c.tagName.replace(/^[^:]+:/, "")) === "img" && c.getAttribute("binaryItemIDRef") === "")
+    if (!imgRef && !drawTextChild && !emptyFrame && ctx.warnings && ctx.sectionNum) {
+      const localTag = (el.tagName || el.localName || "").replace(/^[^:]+:/, "")
+      skippedShapeWarning(ctx.warnings, ctx.page, localTag)
+    }
+  } finally {
+    ctx.page = prevPage
   }
 }
 
@@ -644,11 +654,14 @@ function walkParagraphChildren(
         // 테이블은 walkSection으로 위임. inline 플래그로 완료 시 부모 셀 텍스트를
         // 같은 줄(공백)로 이을지 결정한다 (#52 후속 — 글자취급 표는 앞뒤 텍스트와 한 줄)
         if (tableCtx) tableStack.push(tableCtx)
+        const cp = ctx.ctrlPages?.get(el), prevPage = ctx.page
+        if (cp !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + cp + 1
         const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
         // 지운 표는 deletedObjects 가 걸렀다 — 살아 있는 표는 문단 글 뒤에 걸으므로, 표 뒤에서 시작해 다음 문단으로 이어지는 삭제
         // 구간의 깊이가 칸 글·캡션까지 비웠다. 칸은 독립 이야기다 (도형 글상자·캡션과 같은 규칙, inIndependentDeletionStory)
         inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))
         tableCtx = completeTable(newTable, tableStack, blocks, ctx)
+        ctx.page = prevPage
       } else if (localTag === "caption" && !inShape) {
         // ctrl 래핑 표 캡션 — 도형(rect 등) 자체 캡션은 기존 텍스트 추출 경로에 맡긴다.
         // 셀 안이면 표 caption이 아니라 개체 캡션이므로 셀 텍스트로 귀속 (오귀속 방지)
@@ -692,7 +705,10 @@ function walkParagraphChildren(
         || localTag === "line" || localTag === "arc" || localTag === "curve"
         || localTag === "connectLine" || localTag === "container") {
         // 도형 요소 내부에 테이블/이미지/글상자가 포함될 수 있음 — 재귀 (도형 자체 캡션은 제외)
+        const cp = ctx.ctrlPages?.get(el), prevPage = ctx.page
+        if (cp !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + cp + 1
         walkChildren(el, d + 1, true)
+        ctx.page = prevPage
       }
     }
   }

@@ -4,6 +4,7 @@
  */
 
 import type { CellContext, IRBlock, IRCell, IRTable, ParseWarning } from "../types.js"
+import { CELL_PAGES, applyCellParaPages, paraPager } from "./layout-frames.js"
 export { gfmCellMarkdown, escapeGfm, escapeBlockStart, escapeLiteralDollar, sanitizePua, sanitizeText, JOINED_CELL_TEXTS } from "./md-escape.js"
 export { flattenStructuredListItems, assignTableIds, blocksToMarkdown, hasStructuredCellContent, noteSuffix, noteTableHtml, visibleText, escapeHtmlCellText, hasInlineCellBlocks, cellToMarkdown } from "./markdown.js"
 export type { MarkdownOptions } from "./markdown.js"
@@ -362,21 +363,23 @@ export function flattenLayoutTables(blocks: IRBlock[]): IRBlock[] {
           for (let c = 0; c < numCols; c++) {
             const cell = cells[r]?.[c]
             if (!cell) continue
+            const cellPage = CELL_PAGES.get(cell) ?? block.pageNumber
             // 셀에 구조화 블록(중첩표·이미지·다중문단)이 있으면 재귀 해체로 구조 보존.
             // 중첩 spec 표(numRows>3)는 해체되지 않고 실제 table 블록으로 살아남는다
-            // (text의 " / " 평탄화 폴백으로만 남아 유실되던 버그 수정). 셀 blocks는
-            // 이미 같은 pageNumber로 생성되므로 그대로 보존된다.
+            // (text의 " / " 평탄화 폴백으로만 남아 유실되던 버그 수정). 칸 문단 쪽(CELL_PARA_PAGES)이 있으면
+            // 원문 문단·중첩 표 쪽을 복원한다.
             if (cell.blocks?.length) {
-              for (const b of flattenLayoutTables(cell.blocks)) result.push(b) // 펼침 인자는 블록 약 12만 개부터 스택 넘침
+              applyCellParaPages(cell, flattenLayoutTables(cell.blocks), cellPage, result)
               continue
             }
             const cellText = cell.text?.trim()
             if (!cellText) continue
+            const at = paraPager(cell, cellPage)
             // 셀 내 줄바꿈을 별도 paragraph로 분리
             for (const line of cellText.split("\n")) {
               const trimmed = line.trim()
               if (!trimmed) continue
-              result.push({ type: "paragraph", text: trimmed, pageNumber: block.pageNumber })
+              result.push({ type: "paragraph", text: trimmed, pageNumber: at(trimmed) })
             }
           }
         }

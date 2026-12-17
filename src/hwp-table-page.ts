@@ -11,7 +11,7 @@
  */
 
 import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
-import { CELL_END_PAGES, CELL_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
+import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
@@ -383,7 +383,11 @@ export function markRowPages(table: IRTable, rowPages: number[], rowEnds?: numbe
 
 /** 섹션 근사로 되돌린 문서: 프리패스가 단 조판 쪽 표시를 걷는다(블록 쪽은 섹션 번호라 섞이면 틀 풀기·쪽별 사영이 어긋난다) */
 export function clearRowPages(blocks: IRBlock[]): void {
-  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) CELL_PAGES.delete(cell)
+  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) {
+    CELL_PAGES.delete(cell)
+    CELL_PARA_PAGES.delete(cell)
+    if (cell.blocks?.length) clearRowPages(cell.blocks)
+  }
 }
 
 /** 머리 행 반복(HWPX tbl repeatHeader, HWP5 TABLE 속성 bit 2)이 켜진 표의 머리 칸. 한컴은 이 표가 쪽을 넘을 때만 쪽마다 머리 행을 다시 찍는다 */

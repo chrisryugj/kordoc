@@ -249,6 +249,8 @@ export interface WalkCtx {
   rowEnds?: Map<Element, number[]>
   /** 섹션 프리패스 결과: 칸 안에서 쪽을 넘는 칸(hp:tc) → 직접 문단마다 글·섹션 내 0-based 쪽 (#373) */
   cellPages?: Map<Element, Array<{ text: string; page: number; split?: true }>>
+  /** 섹션 프리패스 결과: 글자처럼 놓은 표(hp:tbl) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 표 → 섹션 내 0-based 쪽 */
+  ctrlPages?: Map<Element, number>
   /** 이전 섹션까지 누적 페이지 수 (전역 페이지 = pageBase + 섹션 내 페이지 + 1) */
   pageBase?: number
 }
