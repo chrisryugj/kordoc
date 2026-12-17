@@ -23,7 +23,7 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
-import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, unsizedRowsMatter, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -41,6 +41,8 @@ export interface SectionPageDetect {
   uncertainFrom?: number
   /** 조판 캐시가 본문 표 높이를 담지 않은 첫 쪽 (구역 내 0-based, #373). 표 바로 뒤 문단이 표 바닥보다 위에 저장됐다 */
   cacheGapFrom?: number
+  /** 칸 줄 정보 없는 글 칸의 저장 높이로만 행 쪽을 세어 쪽이 흔들릴 수 있는 표의 첫 쪽 (구역 내 0-based, #380) */
+  unsizedFrom?: number
   /** 행 사이에서 쪽을 넘는 표(hp:tbl) → 행마다 구역 내 0-based 쪽 (#369) */
   rowPages: Map<Element, number[]>
   /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
@@ -216,18 +218,21 @@ function tableIntraBreaks(tbl: Element): number {
  * 섹션 루트에서 top-level 문단별 페이지 배정을 계산한다.
  * 문단의 페이지 = 그 문단 내용이 시작되는 페이지 (명시 쪽나눔·첫 seg 역행 반영 후).
  */
-export function detectHwpxSectionPages(root: Element): SectionPageDetect {
+export function detectHwpxSectionPages(root: Element, charSize?: CharSize): SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(root, from)
+  let d = detectPass(root, from, charSize)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(root, from)
+    d = detectPass(root, from, charSize)
   }
   return d
 }
 
-function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect & { gapHost?: number } {
+/** 글자 모양 id(charPrIDRef) → 글자 크기(HWPUNIT). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380) */
+export type CharSize = (id: string) => number | undefined
+
+function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize): SectionPageDetect & { gapHost?: number } {
   const section = findDescendant(root, "secPr")
   const paper = section && childElements(section).find(e => localName(e) === "pagePr")
   const colPr = findDescendant(root, "colPr")
@@ -248,7 +253,8 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
   let floatEnd = 0
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
-  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
+  /** carry: 끝 쪽 맨 위에 칸 나눔으로 넘긴 행 조각(TableFlow.carry) */
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단. 다음 문단이 표 높이 0 처럼 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheMissesTable) */
   let fitBottom: TableSpot | undefined
   let gapHost: number | undefined
@@ -263,7 +269,7 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
   let textLine: { page: number; y: number } | undefined
 
   const paraPage = new Map<Element, number>()
-  let uncertainFrom: number | undefined, cacheGapFrom: number | undefined
+  let uncertainFrom: number | undefined, cacheGapFrom: number | undefined, unsizedFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -318,7 +324,9 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
       } else if (paraFirst && pending) {
         // 신호 5 뒤 첫 문단: 행으로 흘린 표가 끝나는 쪽(표 끝 아래). 표 끝보다 위 절반에 저장됐으면 다음 쪽
         // 합성 캐시 표 뒤 문단의 저장 좌표는 믿지 않는다(쪽 나누기만 다음 쪽)
-        const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
+        // 흘린 표가 끝 쪽 맨 위로 넘긴 행 조각만큼 위에 저장된 문단은 같은 쪽이다: 캐시는 그 행을 앞 쪽에 다 담은 조판이다(rhwp issue1133 쪽 번호
+        // 대조군 한컴 2020 PDF: 아래·꼬리말 여백만 늘린 문서, 표 뒤 빈 문단 16710 은 넘긴 조각 1682 를 더한 흐름 끝 18392 와 같은 3쪽)
+        const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
         if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
         else cur = Math.max(cur, pending.end + (after ? 1 : 0))
         pending = undefined
@@ -370,6 +378,9 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
     // 문단 위 = 같은 쪽 앞 문단 끝(새 쪽이면 0). 새 쪽 첫 문단이면 앞 쪽 끝도 둔다(앞 쪽 끝에서 시작해 넘어온 표)
     const paraTop = startPage === lastPage ? lastEnd : 0
     const prevEnd = lastPage >= 0 && startPage === lastPage + 1 && segs.length ? lastEnd : undefined
+    // 같은 쪽 앞 문단 끝: 글 없는 앵커 문단의 줄이 쪽 되돌림 없이 뒤 쪽에 저장된 표를 거기서 흘린다(placeTable sameTop). 표 하나뿐인 문단만
+    // (rhwp float-stack-defer 한컴 2020 PDF: 한 문단의 둘째 표는 첫 표 아래, 줄 자리에서 다음 쪽으로)
+    const sameTop = startPage === lastPage && segs.length && paraText(p).trim() === "" ? lastEnd : undefined
     // 같은 쪽 앞 글 줄 바닥: 표는 글 줄 위에 겹쳐 놓일 수 없다(flowTop floor)
     const textFloor = textLine && textLine.page === startPage ? textLine.y : 0
     if (segs.length) {
@@ -390,20 +401,30 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
       {
         const breaks = tableIntraBreaks(t)
         // 다단 구역은 표가 쪽이 아니라 다음 단으로 흐른다. 단 흐름 모델은 없다(코퍼스 다단 문서 26건에 단 바닥을 넘는 칸 나눔 없는 표 0개)
-        const ft = body > 0 && !multiCol ? hwpxFlowTable(t) : null
+        const ft = body > 0 && !multiCol ? hwpxFlowTable(t, 0, charSize) : null
         // 같은 문단에서 앞 표가 쪽을 넘었으면 이 표는 그 표가 끝난 쪽, 그 표 아래에서 시작한다
         // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(rhwp issue2006 한컴 PDF: 들면 앵커 줄 위
         // 자리가 행 높이로 잰 표보다 맞다. issue5701 한컴 2020 PDF: 글 있는 앵커 문단은 제 줄 아래 오프셋 자리)
         const tf = ft && paraText(p).trim() === "" && segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body ? Math.max(floor, textFloor) : floor
-        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf }) : null
+        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
         const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 한 쪽에 든 표의 바닥은 저장 높이로(행 높이로 잰 바닥은 한컴이 그린 표보다 클 수 있다)
         if (flow && tablePushesText(t, bodyW)) tableFloor = { page: base + flow.pages, y: flow.pages ? flow.end : flow.top + ft!.declared }
         if (breaks) cellParaPages(t, base, cellPages)
+        // 칸 줄 정보 없는 글 칸의 저장 높이로만 센 행 쪽이 칸 글 높이에 따라 흔들리는 표 (#380)
+        if (ft && flow && unsizedRowsMatter(ft, flow, body, slack)) unsizedFrom ??= base + flow.rowPage[0]
         // 글 없는 앵커 문단의 하나뿐인 표가 통째 다음 쪽에서 시작하면 문단(표 블록) 쪽도 그 쪽
         if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tbls.length === 1 && paraText(p).trim() === "") paraPage.set(p, startPage + flow.rowPage[0])
         if (breaks || (ft && flow)) {
+          // 빈 앵커 줄만 다음 쪽에 남은 경우 표를 담은 문단의 출력 위치만 앞당긴다. cur·lastPage는 줄의 실제 쪽이다.
+          if (ft && flow && !flow.pages && !flow.synthetic && !breaks && !chain && !explicit && prevEnd !== undefined
+            && segs.length === 1 && segV === 0 && anchorAloneOnNextPage(p, t, ft, body - prevEnd, numAttr(segs[0], "vertsize"))) {
+            paraPage.set(p, startPage - 1)
+            // 표 바닥은 앞 쪽이다(줄 쪽에 두면 뒤 표의 자리 판정이 앞 쪽 표 바닥을 본다)
+            tableFloor = { page: startPage - 1, y: prevEnd + ft.outTop + ft.declared }
+            continue
+          }
           // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
           // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
           if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segs.length ? numAttr(segs[segs.length - 1], "vertpos") + numAttr(segs[segs.length - 1], "vertsize") : lastEnd, hostEnd: lastEnd, host: ord }
@@ -430,7 +451,7 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
               add += pages
               // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
               chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
+              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
           continue
@@ -467,6 +488,7 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     cacheGapFrom,
+    unsizedFrom,
     gapHost,
     rowPages,
     rowEnds,
@@ -545,9 +567,28 @@ function tablePushesText(tbl: Element, bodyW: number): boolean {
 }
 
 /**
+ * #381: 표만 담은 빈 앵커 문단의 줄만 다음 쪽 맨 위로 넘어갔나(anchorLineSpills). 위아래 배치·절대 높이·칸 간격 0·본문 안·위 정렬·오프셋 0 인
+ * 표가 문단의 유일한 내용일 때만 본다(HWP 는 hwp5/page-boundary.ts 의 같은 판정)
+ */
+function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, space: number, lineHeight: number): boolean {
+  if (p.getAttribute("columnBreak") === "1") return false
+  const kids = childElements(tbl)
+  const pos = kids.find(e => localName(e) === "pos")
+  if (kids.find(e => localName(e) === "sz")?.getAttribute("heightRelTo") !== "ABSOLUTE") return false
+  if (tbl.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || numAttr(tbl, "cellSpacing") !== 0
+    || pos?.getAttribute("flowWithText") !== "1" || pos.getAttribute("holdAnchorAndSO") === "1"
+    || pos.getAttribute("vertAlign") !== "TOP" || numAttr(pos, "vertOffset") !== 0) return false
+  for (const run of childElements(p)) {
+    if (localName(run) === "linesegarray") continue
+    if (localName(run) !== "run" || childElements(run).some(e => e !== tbl && (localName(e) !== "t" || e.textContent))) return false
+  }
+  return anchorLineSpills(ft, space, lineHeight)
+}
+
+/**
  * 쪽 흐름에 넣을 본문 표: 글자처럼 취급하지 않고 문단에 붙어 흐르는(vertRelTo PARA) 나눔 표. 글자처럼 취급하는 표는 쪽에서 가르지 않는다.
  */
-function hwpxFlowTable(tbl: Element, depth = 0): (FlowTable & { vertOffset: number }) | null {
+function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (FlowTable & { vertOffset: number }) | null {
   const kids = childElements(tbl)
   const pos = kids.find(e => localName(e) === "pos")
   if (pos?.getAttribute("treatAsChar") === "1" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") return null
@@ -585,11 +626,15 @@ function hwpxFlowTable(tbl: Element, depth = 0): (FlowTable & { vertOffset: numb
           const nest = inner.map(o => hwpxFlowTable(o, depth + 1)).filter(o => o !== null)
           const inline = inner.filter(o => childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1")
             .map(o => ({ key: o, rows: numAttr(o, "rowCnt") }))
+          const segs = linesegsOf(q).map(s => ({ v: numAttr(s, "vertpos"), vs: numAttr(s, "vertsize"), th: numAttr(s, "textheight"), sp: numAttr(s, "spacing"), hs: numAttr(s, "horzsize") }))
+          // 줄 정보 없는 문단은 글자 크기를 둔다(unsizedRowsMatter)
+          const size = !segs.length && charSize ? childElements(q).reduce((m, r) => localName(r) === "run" ? Math.max(m, charSize(r.getAttribute("charPrIDRef") ?? "") ?? 0) : m, 0) : 0
           return {
             text: paraText(q),
-            segs: linesegsOf(q).map(s => ({ v: numAttr(s, "vertpos"), vs: numAttr(s, "vertsize"), th: numAttr(s, "textheight"), sp: numAttr(s, "spacing"), hs: numAttr(s, "horzsize") })),
+            segs,
             ...(nest.length ? { nest } : {}),
             ...(inline.length ? { inline } : {}),
+            ...(size > 0 ? { size } : {}),
           }
         }) : [],
         key: tc,

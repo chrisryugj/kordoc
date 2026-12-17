@@ -14,8 +14,8 @@
  */
 
 import type { HwpRecord } from "./record.js"
-import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE } from "./record.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE } from "./record.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, unsizedRowsMatter, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -41,6 +41,8 @@ export interface Hwp5SectionPageDetect {
   uncertainFrom?: number
   /** 조판 캐시가 본문 표 높이를 담지 않은 첫 쪽 (구역 내 0-based, #373, hwpx/page-boundary.ts 와 같은 판정) */
   cacheGapFrom?: number
+  /** 칸 줄 정보 없는 글 칸의 저장 높이로만 행 쪽을 세어 쪽이 흔들릴 수 있는 표의 첫 쪽 (구역 내 0-based, #380, hwpx/page-boundary.ts 와 같은 판정) */
+  unsizedFrom?: number
   /** 행 사이에서 쪽을 넘는 표(CTRL_HEADER 레코드 자리) → 행마다 구역 내 0-based 쪽 (#369) */
   rowPages: Map<number, number[]>
   /** 칸 나눔으로 칸 글이 다음 쪽까지 이어진 행이 있는 표 → 행마다 글이 끝나는 구역 내 0-based 쪽 (행별 쪽 범위, #373) */
@@ -101,18 +103,18 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
  * 섹션 레코드에서 top-level 문단별 페이지 배정을 계산한다.
  * 반환 pageAtPara의 인덱스는 parseParagraphList가 만나는 top-level 문단 순서와 같다.
  */
-export function detectHwp5SectionPages(records: HwpRecord[]): Hwp5SectionPageDetect {
+export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: number) => number | undefined): Hwp5SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(records, from)
+  let d = detectPass(records, from, charSize)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(records, from)
+    d = detectPass(records, from, charSize)
   }
   return d
 }
 
-function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionPageDetect & { gapHost?: number } {
+function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined): Hwp5SectionPageDetect & { gapHost?: number } {
   const pageAtPara: number[] = []
   const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
   // 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수)가 둘 이상이면 다단 구역 (render/hwp5-scene.ts 와 같은 해석)
@@ -127,7 +129,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
@@ -141,7 +143,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
   let lastEnd = 0, lastPage = -1
   /** 마지막 글 있는 문단의 마지막 줄 바닥과 그 쪽 */
   let textLine: { page: number; y: number } | undefined
-  let uncertainFrom: number | undefined
+  let uncertainFrom: number | undefined, unsizedFrom: number | undefined
   let cur = 0
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
@@ -218,7 +220,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
             pending.deferred = true
           } else if (paraFirst && pending) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
-            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
+            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
             if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
@@ -273,6 +275,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     // 문단 위 = 같은 쪽 앞 문단 끝(새 쪽이면 0). 새 쪽 첫 문단이면 앞 쪽 끝도 둔다(hwpx/page-boundary.ts 와 같다)
     const paraTop = startPage === lastPage ? lastEnd : 0
     const prevEnd = lastPage >= 0 && startPage === lastPage + 1 && hadSegs ? lastEnd : undefined
+    // 같은 쪽 앞 문단 끝(글 없는 앵커 문단의 하나뿐인 표, hwpx/page-boundary.ts 와 같다)
+    const sameTop = startPage === lastPage && hadSegs && !hasText && tables.length === 1 ? lastEnd : undefined
     // 같은 쪽 앞 글 줄 바닥(hwpx/page-boundary.ts 와 같다)
     const textFloor = textLine && textLine.page === startPage ? textLine.y : 0
     if (hadSegs && !Number.isNaN(segEnd)) { lastEnd = segEnd; lastPage = cur }
@@ -285,17 +289,27 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     for (const [k, ce, breaks, splittable, tail, tailBase] of tables) {
       const r = records[k]
       // 다단 구역은 표가 다음 단으로 흐른다
-      const ft = body > 0 && !multiCol ? hwp5FlowTable(records, k, ce) : null
+      const ft = body > 0 && !multiCol ? hwp5FlowTable(records, k, ce, 0, charSize) : null
       // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(hwpx/page-boundary.ts 와 같다)
       const tf = !hasText && ft && firstV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body ? Math.max(floor, textFloor) : floor
-      const placed = ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf }) : null
+      const placed = ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y, prevEnd: chain ? undefined : prevEnd, floor: tf, sameTop }) : null
       const base = chain ? chain.page : startPage - (placed?.shift ?? 0)
       const flow = placed?.flow
       // 한 쪽에 든 표의 바닥은 저장 높이로(행 높이로 잰 바닥은 한컴이 그린 표보다 클 수 있다)
       if (flow && tablePushesText(r.data, bodyW)) tableFloor = { page: base + flow.pages, y: flow.pages ? flow.end : flow.top + ft!.declared }
+      // 칸 줄 정보 없는 글 칸의 저장 높이로만 센 행 쪽이 칸 글 높이에 따라 흔들리는 표 (#380, hwpx/page-boundary.ts 와 같다)
+      if (ft && flow && unsizedRowsMatter(ft, flow, body, slack)) unsizedFrom ??= base + flow.rowPage[0]
       // 글 없는 앵커 문단의 하나뿐인 표가 통째 다음 쪽에서 시작하면 문단(표 블록) 쪽도 그 쪽
       if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tables.length === 1 && !hasText) paraPg = startPage + flow.rowPage[0]
       if (breaks || (ft && flow)) {
+        // 빈 앵커 줄만 다음 쪽에 남은 표는 앞 쪽(hwpx/page-boundary.ts 와 같다)
+        if (ft && flow && !flow.pages && !flow.synthetic && !breaks && !chain && !explicit && prevEnd !== undefined && segList.length === 1 && firstV === 0
+          && !hasText && tables.length === 1 && ctrlOrd.size === 1 && (divideSort & 0x08) === 0 && plainAnchorTable(records, k, ce)
+          && anchorLineSpills(ft, body - prevEnd, segList[0].vs)) {
+          paraPg = startPage - 1
+          tableFloor = { page: startPage - 1, y: prevEnd + ft.outTop + ft.declared }
+          continue
+        }
         // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
         // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
         if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(r.data, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segList.length ? segList[segList.length - 1].v + segList[segList.length - 1].vs : segEnd, hostEnd: segEnd, host: ord }
@@ -319,7 +333,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
             intraAdd += pages
             // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: firstV } : {}) }
+            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: firstV } : {}) }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         continue
@@ -364,6 +378,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>): Hwp5SectionP
     pages: Math.max(cur, floatEnd) + 1,
     uncertainFrom,
     cacheGapFrom,
+    unsizedFrom,
     gapHost,
     rowPages,
     rowEnds,
@@ -459,12 +474,25 @@ function tablePushesText(c: Buffer, bodyW: number): boolean {
 }
 
 /**
+ * 빈 앵커 줄만 다음 쪽으로 넘어갔나 볼 표(#381, hwpx/page-boundary.ts anchorAloneOnNextPage 와 같은 조건): 공통 속성 bit3-4 문단 기준·bit5-7 위 정렬·
+ * bit13 본문 안(flowWithText)·bit18-19 절대 높이·bit21-23 위아래 배치, 세로 오프셋 0, 칸 간격(TABLE u16@8) 0
+ */
+function plainAnchorTable(records: HwpRecord[], k: number, ce: number): boolean {
+  const c = records[k].data
+  if (c.length < 36) return false
+  const a = c.readUInt32LE(4)
+  if (((a >>> 3) & 3) !== 2 || ((a >>> 5) & 7) !== 0 || ((a >>> 13) & 1) !== 1 || ((a >>> 18) & 3) !== 2 || ((a >>> 21) & 7) !== 1 || c.readInt32LE(8) !== 0) return false
+  const tbl = records.slice(k + 1, ce).find(r => r.tagId === TAG_TABLE && r.level === records[k].level + 1 && r.data.length >= 10)
+  return !!tbl && tbl.data.readUInt16LE(8) === 0
+}
+
+/**
  * 쪽 흐름에 넣을 본문 표: hwpx/page-boundary.ts hwpxFlowTable 과 같은 조건. 레코드 배치는 render/hwp5-scene.ts 머리 주석:
  * CTRL_HEADER 공통 속성 attr u32@4(bit0 글자처럼 취급·bit3-4 vertRelTo·bit10-12 horzAlign·bit21-23 textWrap)·vertOffset i32@8·horzOffset@12·
  * width u32@16·height@20·바깥 여백 u16×4@28, TABLE rows u16@4·cols@6, 칸 LIST_HEADER attr u32@4(bit18 머리 칸)·col@8·row@10·cs@12·rs@14·
  * w u32@16·h@20·여백 u16×4@24. 칸 직접 문단은 LIST_HEADER 와 같은 레벨, 그 글·줄은 한 레벨 아래
  */
-function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0): (FlowTable & { vertOffset: number }) | null {
+function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined): (FlowTable & { vertOffset: number }) | null {
   const c = records[k].data
   if (c.length < 36) return null
   const attr = c.readUInt32LE(4)
@@ -503,6 +531,11 @@ function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0): 
         if (q.tagId === TAG_PARA_TEXT) para.text = recordText(q.data)
         else if (q.tagId === TAG_PARA_LINE_SEG) for (let off = 0; off + 36 <= q.data.length; off += 36) {
           para.segs.push({ v: q.data.readInt32LE(off + 4), vs: q.data.readInt32LE(off + 8), th: q.data.readInt32LE(off + 12), sp: q.data.readInt32LE(off + 20), hs: q.data.readInt32LE(off + 28) })
+        }
+        // 글자 모양(자리 u32·모양 id u32 쌍)의 가장 큰 글자 크기: 줄 정보 없는 칸의 높이 근거를 따질 때 쓴다(unsizedRowsMatter)
+        else if (q.tagId === TAG_CHAR_SHAPE && charSize) for (let off = 0; off + 8 <= q.data.length; off += 8) {
+          const size = charSize(q.data.readUInt32LE(off + 4)) ?? 0
+          if (size > (para.size ?? 0)) para.size = size
         }
       }
     }

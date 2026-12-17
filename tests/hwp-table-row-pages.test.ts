@@ -11,6 +11,8 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { parse, hwpxToHwp } from "../src/index.js"
 import { bandBreaks, flowTableRows, markRepeatHeader, markRowPages, splitRowPagedTables, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
 import type { IRCell, IRTable, RowPageRange } from "../src/types.js"
@@ -607,5 +609,251 @@ describe("HWP·HWPX 표 행별 쪽 범위 (rowPages, #373)", () => {
     const t: IRTable = { rows: 2, cols: 1, cells: [[{ text: "머리", colSpan: 1, rowSpan: 1 }], [{ text: "긴 칸 글", colSpan: 1, rowSpan: 1 }]], hasHeader: true }
     markRowPages(t, [3, 3], [3, 4])
     assert.deepEqual(tableRowRanges(t, 3, "layout")!.map(span), ["3-3:layout", "3-4:layout"])
+  })
+})
+
+describe("빈 앵커 줄만 다음 쪽으로 넘어간 HWPX 표 (#381)", () => {
+  // 한컴 2020 재저장본 n18.hwpx: 본문 65762, 제목 끝 6280, 머리 포함 19행 × 2990, 바깥 아래 1600.
+  // 표 아래 남은 1072에 앵커 줄(1692)이 들어가지 않는다. 인쇄본의 둘째 쪽은 비어 있다.
+  function anchored(o: { paper?: number; explicit?: boolean; text?: string; height?: number; lines?: boolean } = {}) {
+    const lead = secPr(`width="59528" height="${o.paper ?? 84188}"`, 'header="2835" footer="2835" gutter="0" left="5670" right="4252" top="8504" bottom="4252"')
+    const line = (v: number, w: number, h = 1692, spacing = 1016) =>
+      `<hp:lineseg textpos="0" vertpos="${v}" vertsize="${h}" textheight="${h}" spacing="${spacing}" horzpos="0" horzsize="${w}" flags="393216"/>`
+    const title = p("Items", 800, { lead }).replace(seg(800), line(800, 49604, 3044, 2436))
+    const rows = Array.from({ length: 19 }, (_, i) => (i ? [String(i - 1), `item${i - 1}`] : ["ID", "Item"]).map((text): Cell =>
+      ({ text, header: !i, height: 1500, width: 22000, margin: [510, 141], lines: o.lines ?? true })))
+    const tbl = table(rows, { pageBreak: "CELL", repeatHeader: false, height: o.height ?? 56810, width: 44000,
+      outMargin: 'left="0" right="0" top="0" bottom="1600"', vertAlign: "CENTER" })
+    return title + p(o.text ?? "", 0, { pageBreak: o.explicit, lead: tbl.replaceAll(seg(0), line(0, 20980)) }).replace(seg(0), line(0, 49604))
+  }
+
+  it("18행과 머리 행은 1쪽에 두고 빈 2쪽도 전체 쪽수에 센다", async () => {
+    const buf = await pack(anchored())
+    const r = await parse(buf, { plain: true, rowPages: true })
+    assert.ok(r.success)
+    assert.equal(r.metadata?.pageCount, 2)
+    const block = r.blocks.find(b => b.table)
+    assert.equal(block?.pageNumber, 1)
+    assert.deepEqual(block?.table?.rowPages, Array(19).fill({ start: 1, end: 1, source: "layout" }))
+    const items = Array.from({ length: 18 }, (_, i) => `item${i}`)
+    assert.deepEqual(r.pages?.find(x => x.pageNumber === 1)?.markdown.match(/item\d+/g), items)
+    assert.doesNotMatch(r.pages?.find(x => x.pageNumber === 2)?.markdown ?? "", /item\d/)
+    const first = await parse(buf, { pages: "1" })
+    assert.ok(first.success)
+    assert.deepEqual(first.markdown.match(/item\d+/g), items)
+  })
+
+  it("표 뒤 문단은 앵커 줄과 같은 2쪽에 남긴다", async () => {
+    const r = await parse(await pack(anchored() + p("후속 문단", 2708)))
+    assert.ok(r.success)
+    assert.equal(pageOf(r.blocks, "후속 문단"), 2)
+    assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
+    assert.equal(r.blocks.find(b => b.table)?.pageNumber, 1)
+  })
+
+  it("명시적 쪽 나눔, 본문 글, 여유 공간, 표 넘침, 높이 근거 불일치는 기존 쪽을 따른다", async () => {
+    const controls = {
+      explicit: anchored({ explicit: true }),
+      text: anchored({ text: "본문" }),
+      fits: anchored({ paper: 84808 }), // 앵커 줄까지 정확히 들어간다
+      overflow: anchored({ paper: 83115 }), // 표 아래 여백이 1 모자란다
+      mismatch: anchored({ height: 56809 }),
+      noLines: anchored({ lines: false }),
+      locked: anchored().replace('holdAnchorAndSO="0"', 'holdAnchorAndSO="1"'),
+      secondObject: anchored().replace("</hp:tbl>", "</hp:tbl><hp:ctrl/>"),
+    }
+    for (const [name, xml] of Object.entries(controls)) {
+      const r = await parse(await pack(xml), { rowPages: true })
+      assert.ok(r.success)
+      assert.equal(r.blocks.find(b => b.table)?.pageNumber, 2, name)
+    }
+  })
+})
+
+// ─── #381 한컴 재저장본: 앵커 줄이 쪽 되돌림 없이 뒤 쪽에 저장된 표, HWP 레코드 ──────────
+
+/** #381 첨부 한컴 2020 재저장본과 같은 성질: 본문 65762, 제목 줄 800(3044 + 간격 2436), 칸 줄 1692 + 간격 1016, 표 아래 바깥 여백 1600 */
+interface Resaved { items: number; cellH: number; declared: number; anchorV: number }
+
+const RESAVED_LEAD = secPr(`width="59528" height="84188"`, `header="2835" footer="2835" gutter="0" left="5670" right="4252" top="8504" bottom="4252"`)
+const resavedLine = (v: number, w: number, h = 1692, spacing = 1016) =>
+  `<hp:lineseg textpos="0" vertpos="${v}" vertsize="${h}" textheight="${h}" spacing="${spacing}" horzpos="0" horzsize="${w}" flags="393216"/>`
+
+function resavedXml(o: Resaved): string {
+  const title = p("Items", 800, { lead: RESAVED_LEAD }).replace(seg(800), resavedLine(800, 49604, 3044, 2436))
+  const rows = Array.from({ length: o.items + 1 }, (_, i) => (i ? [String(i - 1), `item${i - 1}`] : ["ID", "Item"]).map((text): Cell =>
+    ({ text, header: !i, height: o.cellH, width: 22000, margin: [141, 141], lines: true })))
+  const tbl = table(rows, { pageBreak: "CELL", repeatHeader: false, height: o.declared, width: 44000, outMargin: `left="0" right="0" top="0" bottom="1600"`, vertAlign: "TOP" })
+  return title + p("", o.anchorV, { lead: tbl.replaceAll(seg(0), resavedLine(0, 20000)) }).replace(seg(o.anchorV), resavedLine(o.anchorV, 49604))
+}
+
+/** resavedXml 과 같은 구역의 HWP 레코드 (칸 줄까지 담는다. hwpxToHwp 는 칸 줄을 옮기지 않는다) */
+function resavedHwp5(o: Resaved): HwpRecord[] {
+  const rec = (tagId: number, level: number, data: Buffer): HwpRecord => ({ tagId, level, size: data.length, data })
+  const line = (v: number, vs: number, sp: number, hs: number): Buffer => {
+    const b = Buffer.alloc(36)
+    b.writeInt32LE(v, 4); b.writeInt32LE(vs, 8); b.writeInt32LE(vs, 12); b.writeInt32LE(sp, 20); b.writeInt32LE(hs, 28)
+    return b
+  }
+  const pageDef = Buffer.alloc(40)
+  ;[59528, 84188, 5670, 4252, 8504, 4252, 2835, 2835].forEach((v, k) => pageDef.writeUInt32LE(v, k * 4))
+  const ctrl = Buffer.alloc(46)
+  ctrl.write(" lbt", 0, "latin1")
+  ctrl.writeUInt32LE((2 << 3) | (2 << 8) | (1 << 13) | (2 << 18) | (1 << 21), 4) // 문단 기준·위 정렬·본문 안·절대 높이·위아래 배치
+  ctrl.writeUInt32LE(44000, 16); ctrl.writeUInt32LE(o.declared, 20); ctrl.writeUInt16LE(1600, 34)
+  const tbl = Buffer.alloc(30)
+  tbl.writeUInt32LE(2, 0); tbl.writeUInt16LE(o.items + 1, 4); tbl.writeUInt16LE(2, 6) // 칸 나눔
+  const cell = (row: number, col: number, text: string): HwpRecord[] => {
+    const lh = Buffer.alloc(47)
+    lh.writeUInt16LE(1, 0)
+    lh.writeUInt32LE((1 << 16) | (row ? 0 : 1 << 18), 4)
+    lh.writeUInt16LE(col, 8); lh.writeUInt16LE(row, 10); lh.writeUInt16LE(1, 12); lh.writeUInt16LE(1, 14)
+    lh.writeUInt32LE(22000, 16); lh.writeUInt32LE(o.cellH, 20)
+    for (const off of [24, 26, 28, 30]) lh.writeUInt16LE(141, off)
+    return [rec(0x48, 2, lh), rec(0x42, 2, Buffer.alloc(24)), rec(0x43, 3, Buffer.from(text, "utf16le")), rec(0x45, 3, line(0, 1692, 1016, 20000))]
+  }
+  const rows = Array.from({ length: o.items + 1 }, (_, i) => i ? [String(i - 1), `item${i - 1}`] : ["ID", "Item"])
+  return [
+    rec(0x42, 0, Buffer.alloc(24)), rec(0x43, 1, Buffer.from("Items", "utf16le")), rec(0x45, 1, line(800, 3044, 2436, 49604)),
+    rec(0x47, 1, Buffer.from("dces", "latin1")), rec(0x49, 2, pageDef),
+    rec(0x42, 0, Buffer.alloc(24)), rec(0x45, 1, line(o.anchorV, 1692, 1016, 49604)), rec(0x47, 1, ctrl), rec(0x4d, 2, tbl),
+    ...rows.flatMap((cols, r) => cols.flatMap((text, c) => cell(r, c, text))),
+  ]
+}
+
+describe("앵커 줄이 쪽 되돌림 없이 뒤 쪽에 저장된 표와 HWP 앵커 줄 (#381)", () => {
+  const items = (md: string | undefined) => (md ?? "").match(/item\d+\b/g) ?? []
+  const perPage = (r: { pages?: Array<{ pageNumber: number; markdown: string }> }, n: number) =>
+    Array.from({ length: n }, (_, k) => items(r.pages?.find(x => x.pageNumber === k + 1)?.markdown).length)
+
+  it("8행(높은 칸) 재저장본: 앵커 줄 52019 는 표가 넘어간 2쪽이다. 데이터 행 4/4, 2쪽 (한컴 2020 PDF)", async () => {
+    const r = await parse(await pack(resavedXml({ items: 8, cellH: 12000, declared: 57581, anchorV: 52019 })), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.metadata?.pageMode, "layout")
+    assert.equal(r.metadata?.pageCount, 2)
+    assert.deepEqual(perPage(r, 2), [4, 4])
+    const t = r.blocks.find(b => b.table)
+    assert.equal(t?.pageNumber, 1)
+    assert.deepEqual(t?.table?.rowPages?.map(x => x.start), [1, 1, 1, 1, 1, 2, 2, 2, 2])
+    assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
+  })
+
+  it("26행 재저장본(대조): 행 높이로 흘린 표가 줄 자리에서 끝나지 않으면 종전대로 줄 자리 표, 데이터 행 18/8", async () => {
+    // 저장 표 높이 56810 = 머리 포함 19행 × 2990, 앵커 줄 25520 = 8행 × 2990 + 1600, 저장본 미리보기 그림도 1쪽 18행이다.
+    // 같은 파일의 한컴 인쇄본 한 부는 행 간격 1974 로 26행 1쪽이었다(#380 같은 원본 반복 인쇄도 18/8 셋, 26 하나)
+    const r = await parse(await pack(resavedXml({ items: 26, cellH: 1500, declared: 56810, anchorV: 25520 })), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.metadata?.pageCount, 2)
+    assert.deepEqual(perPage(r, 2), [18, 8])
+  })
+
+  it("#381 첨부 한컴 2020 재저장본 그대로: n18 18/0·8행 4/4 (한컴 PDF), 26행 18/8 (저장 조판)", async () => {
+    // tests/fixtures/issue381: 이슈 첨부 repro.tar.xz 의 HWPX(SHA-256 a3e09ba6…·8774f206…·682860d5…). 인쇄 PDF 는 넣지 않았다
+    for (const [name, pages, want] of [["n18", 2, [18, 0]], ["8-rows", 2, [4, 4]], ["26-rows", 2, [18, 8]]] as const) {
+      const r = await parse(readFileSync(fileURLToPath(new URL(`./fixtures/issue381/${name}.hwpx`, import.meta.url))), { rowPages: true })
+      assert.ok(r.success, name)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageMode, "layout", name)
+      assert.equal(r.metadata?.pageCount, pages, name)
+      assert.deepEqual(perPage(r, 2), want, name)
+      assert.equal(r.blocks.find(b => b.table)?.pageNumber, 1, name)
+      assert.ok(!r.warnings?.length, name)
+    }
+  })
+
+  it("HWP 레코드도 같다: n18 은 표가 1쪽(앵커 줄만 2쪽), 8행은 행 4/4, 26행은 18/8", () => {
+    const n18 = detectHwp5SectionPages(resavedHwp5({ items: 18, cellH: 1500, declared: 56810, anchorV: 0 }))
+    assert.deepEqual([n18.pageAtPara, n18.pages], [[0, 0], 2])
+    const eight = detectHwp5SectionPages(resavedHwp5({ items: 8, cellH: 12000, declared: 57581, anchorV: 52019 }))
+    assert.deepEqual([eight.pageAtPara, eight.pages, [...eight.rowPages.values()]], [[0, 0], 2, [[0, 0, 0, 0, 0, 1, 1, 1, 1]]])
+    const rows26 = detectHwp5SectionPages(resavedHwp5({ items: 26, cellH: 1500, declared: 56810, anchorV: 25520 }))
+    assert.deepEqual([rows26.pageAtPara, rows26.pages], [[0, 0], 2])
+    // n18 대조: 저장 높이가 행 높이 합과 다르면 앵커 줄 쪽(2쪽)
+    assert.deepEqual(detectHwp5SectionPages(resavedHwp5({ items: 18, cellH: 1500, declared: 56809, anchorV: 0 })).pageAtPara, [0, 1])
+  })
+})
+
+// ─── #380 칸 줄 정보 없는 글 칸 ──────────
+
+describe("칸 줄 정보가 없는 글 칸의 표는 저장 높이로 센 쪽이 불확실하면 경고한다 (#380)", () => {
+  /** 이슈 재현 문서와 같은 성질: 제목·앵커 줄만 있고 칸 줄은 없다. 27행 2열, 칸 높이 1500, 칸 나눔, 표 높이 40500 */
+  const doc = (items: number, cellH = 1500) => {
+    const rows = Array.from({ length: items + 1 }, (_, i) => (i ? [String(i), `item${i - 1}`] : ["ID", "Item"]).map((text): Cell =>
+      ({ text, header: !i, height: cellH, width: 22000, margin: [510, 141], lines: false })))
+    const tbl = table(rows, { pageBreak: "CELL", repeatHeader: false, height: cellH * (items + 1), width: 44000, outMargin: `left="0" right="0" top="0" bottom="1600"`, vertAlign: "CENTER" })
+    return p("Items", 0, { lead: RESAVED_LEAD }) + p("", 1600, { lead: tbl })
+  }
+  const approx = (w?: Array<{ code: string; page?: number }>) => (w ?? []).filter(x => x.code === "PAGE_BOUNDARY_APPROXIMATE").map(x => x.page)
+
+  it("26행: 저장 높이로는 한 쪽이지만 칸 글 높이에 따라 쪽이 갈린다. 1쪽부터 경고, 행 쪽은 inferred, pages 2 는 경고와 함께 빈 결과", async () => {
+    for (const [fmt, buf] of await formats(doc(26))) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageMode, "layout", fmt)
+      assert.deepEqual(approx(r.warnings), [1], fmt)
+      assert.ok(r.blocks.find(b => b.table)?.table?.rowPages?.every(x => x.source === "inferred"), fmt)
+      const p2 = await parse(buf, { pages: "2" })
+      assert.ok(p2.success, fmt)
+      if (!p2.success) continue
+      assert.equal(p2.markdown, "", fmt)
+      assert.deepEqual(approx(p2.warnings), [1], fmt)
+      assert.ok(p2.warnings?.some(w => w.code === "PARTIAL_PARSE"), fmt)
+    }
+  })
+
+  it("칸 글이 커져도 쪽이 바뀌지 않는 표, 저장 높이가 칸 글을 넉넉히 담는 표는 경고하지 않는다", async () => {
+    for (const xml of [doc(10), doc(8, 12000)]) {
+      for (const [fmt, buf] of await formats(xml)) {
+        const r = await parse(buf)
+        assert.ok(r.success, fmt)
+        if (r.success) assert.deepEqual(approx(r.warnings), [], fmt)
+      }
+    }
+  })
+})
+
+// ─── 줄 아래에 매단 표: 끝 쪽으로 넘긴 행 조각·문단 위 간격 ──────────
+
+describe("줄 아래에 매단 쪽 넘김 표의 뒤 문단과 첫 쪽 몫", () => {
+  const cell = (text: string, height: number): Cell => ({ text, height, width: 40000, margin: [141, 141], lines: true })
+  const opts = (pageBreak: string, height: number) => ({ pageBreak, repeatHeader: false, height, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+
+  it("칸 나눔으로 끝 쪽 맨 위에 넘긴 행 조각만큼 위에 저장된 뒤 문단은 표 끝 쪽이다 (rhwp issue1133 쪽 번호 대조군 한컴 2020 PDF 3쪽)", async () => {
+    // 본문 65762, 표 위 1600: 둘째 행 끝 62600 에서 셋째 행 둘째 줄(2100~3500)이 넘쳐 조각 1682 를 2쪽 맨 위로, 넷째 행 10000 → 끝 11682.
+    // 캐시는 셋째 행을 1쪽에 다 담은 조판이라 뒤 문단이 10000 에 있다
+    const two = `<hp:linesegarray>${resavedLine(0, 20000, 1400, 700)}${resavedLine(2100, 20000, 1400, 700)}</hp:linesegarray>`
+    const tbl = table([[cell("행0", 30000)], [cell("행1", 31000)], [cell("행2", 6000)], [cell("행3", 10000)]], opts("CELL", 64141))
+      .replace(`<hp:t>행2</hp:t></hp:run><hp:linesegarray>${seg(0)}</hp:linesegarray>`, `<hp:t>행2</hp:t></hp:run>${two}`)
+    const doc = (after: number) => p("머리", 0, { lead: RESAVED_LEAD }) + p("", 1600, { lead: tbl }) + p("뒤 문단", after)
+    const r = await parse(await pack(doc(10000)), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.deepEqual(r.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 1, 1, 2])
+    assert.equal(pageOf(r.blocks, "뒤 문단"), 2)
+    assert.equal(r.metadata?.pageCount, 2)
+    // 대조: 조각보다 더 위(9000)에 저장된 뒤 문단은 종전대로 다음 쪽
+    const far = await parse(await pack(doc(9000)))
+    assert.ok(far.success)
+    if (far.success) assert.equal(pageOf(far.blocks, "뒤 문단"), 3)
+  })
+
+  it("저장 표 높이(첫 쪽 몫)가 줄 자리에서는 첫 쪽에 안 들고 앞 문단 끝에서는 들면 표는 앞 문단 끝에서 시작한다 (korea-kr 보도자료 한컴 2024 PDF 6쪽)", async () => {
+    // 앞 문단 끝 1600, 위 간격 1000 뒤 줄 2600. 첫 쪽 몫 63600 = 두 행: 줄 자리에서 흘리면 둘째 행이 66200 으로 넘쳐 2쪽, 앞 문단 끝에서는 65200 으로 1쪽
+    const tbl = table([[cell("행0", 32000)], [cell("행1", 31600)], [cell("행2", 20000)]], opts("TABLE", 63600))
+    const doc = (anchor: number) => p("머리", 0, { lead: RESAVED_LEAD }) + p("", anchor, { lead: tbl })
+    for (const [fmt, buf] of await formats(doc(2600))) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.deepEqual(r.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 1, 2], fmt)
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+    }
+    // 대조: 첫 쪽 몫이 행 경계와 맞지 않으면(63000) 종전대로 줄 자리에서 흘린다
+    const off = await parse(await pack(doc(2600).replace(`height="63600"`, `height="63000"`)), { rowPages: true })
+    assert.ok(off.success)
+    if (off.success) assert.deepEqual(off.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 2, 2])
   })
 })

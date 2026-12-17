@@ -16,6 +16,8 @@ export interface FlowPara {
   text: string; segs: FlowSeg[]; nest?: Array<FlowTable & { vertOffset: number }>
   /** 글자처럼 놓은 중첩 표(줄이 품는다): 칸 문단 쪽을 그 표 행에도 단다 (linePageMarks) */
   inline?: Array<{ key: unknown; rows: number }>
+  /** 줄 정보 없는 문단의 가장 큰 글자 크기(HWPUNIT, 모르면 없음). 칸 높이 근거를 따질 때 쓴다 (unsizedRowsMatter, #380) */
+  size?: number
 }
 
 /**
@@ -64,6 +66,10 @@ export interface TableFlow {
   end: number
   /** 칸 줄을 글자 폭으로 다시 잰 합성 캐시. 표 뒤 문단의 저장 좌표도 믿지 않는다 */
   synthetic: boolean
+  /** 첫 쪽에 놓인 표 몫(첫 쪽 표 위부터 다음 쪽으로 넘기는 자리까지). 쪽을 넘는 표만 */
+  share?: number
+  /** 끝 쪽 맨 위에 칸 나눔으로 갈라 넘긴 행 조각 높이. 끝 쪽이 그런 조각으로 시작할 때만 */
+  carry?: number
   /** 칸마다 줄과 줄이 놓인 쪽 차이 (칸 문단·중첩 표 행의 쪽, linePages) */
   lines?: FlowLine[][]
   linePages?: number[][]
