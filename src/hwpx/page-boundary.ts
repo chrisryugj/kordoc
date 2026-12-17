@@ -614,6 +614,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 신호 3·5: 이 문단이 호스트하는 top-level 표의 쪽 나눔. 문단 뒤에 반영
     let add = 0, lineShift = 0
     let chain: { page: number; y?: number } | undefined
+    /** 이 문단에서 쪽을 넘지 않은 바로 앞 글 미는 표의 쪽 */
+    let samePage: number | undefined
     const segV = segs.length ? numAttr(segs[0], "vertpos") : 0
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다
     const floor = fullFloor(tableFloor, startPage, body)
@@ -631,6 +633,18 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 다단 구역은 표가 쪽이 아니라 다음 단으로 흐른다. 단 흐름 모델은 없다(코퍼스 다단 문서 26건에 단 바닥을 넘는 칸 나눔 없는 표 0개).
         // 지역 좌표 다단은 단을 쪽처럼 세니 단 높이로 흘린다(편람 별표 4 서식 설계 기준 표: 한컴 PDF 단 여섯에 걸침)
         const ft = body > 0 && (!multiCol || localCols) ? hwpxFlowTable(t, 0, charSize) : null
+        // 같은 문단에서 쪽을 넘지 않은 글 미는 표 뒤의 글 미는 표가 제 자리에서 본문에 들지 않고 한 쪽에는 들면 다음 쪽 맨 위다(licbyl 장애인복지법
+        // 시행규칙 장애인재활 관련 기관 별표 한컴 PDF 2쪽: 오프셋 2067 의 교과목 표 73505 가 2쪽. 표를 앞 표 아래로 쌓지는 않는다: korea-kr 외교부 인사
+        // 보도자료 한컴 PDF 1쪽, 같은 자리 두 표)
+        // 앵커 줄이 표에 밀려 저장된 표(캐시가 그 표를 이 쪽에 둔 표)는 보지 않는다(rhwp issue3587 생성 문서: rhwp 조판 4쪽)
+        const whole = ft ? ft.outTop + ft.declared + ft.outBottom : 0
+        if (samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) && segV - paraTop < whole - 100) {
+          if (flowTop(segV, paraTop, paraText(p) !== "", ft, floor) + ft.declared + ft.outBottom > body && whole <= body) {
+            chain = { page: samePage + 1, y: 0 }
+            ctrlPages.set(t, chain.page)
+          }
+        }
+        samePage = undefined
         // 같은 문단에서 앞 표가 쪽을 넘었으면 이 표는 그 표가 끝난 쪽, 그 표 아래에서 시작한다
         // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(rhwp issue2006 한컴 PDF: 들면 앵커 줄 위
         // 자리가 행 높이로 잰 표보다 맞다. issue5701 한컴 2020 PDF: 글 있는 앵커 문단은 제 줄 아래 오프셋 자리)
@@ -725,6 +739,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           }
           // 쌓은 표는 쪽을 넘지 않아도 다음 표가 그 아래에서 시작한다
           else if (stack && flow) chain = { page: base + flow.pages, y: flow.pages ? flow.end : flow.end + ft!.outBottom }
+          else if (flow && !flow.pages && tablePushesText(t, bodyW)) samePage = base
           continue
         }
         // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)

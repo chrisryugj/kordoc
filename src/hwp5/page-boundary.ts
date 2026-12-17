@@ -526,6 +526,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     if (hasText && segList.length) textLine = { page: cur, y: segList[segList.length - 1].v + segList[segList.length - 1].vs }
     // 신호 3·5: 표의 쪽 나눔(hwpx/page-boundary.ts 와 같은 규칙)
     let chain: { page: number; y?: number } | undefined
+    /** 이 문단에서 쪽을 넘지 않은 바로 앞 글 미는 표의 쪽(hwpx/page-boundary.ts 와 같다) */
+    let samePage: number | undefined
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다(hwpx/page-boundary.ts 와 같다)
     const floor = fullFloor(tableFloor, startPage, body)
     let paraPg = startPage
@@ -540,6 +542,15 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       const r = records[k]
       // 다단 구역은 표가 다음 단으로 흐른다
       const ft = body > 0 && (!multiCol || localCols) ? hwp5FlowTable(records, k, ce, 0, charSize) : null
+      // 같은 문단에서 쪽을 넘지 않은 글 미는 표 뒤의 글 미는 표가 제 자리에서 들지 않고 한 쪽에는 들면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
+      const whole = ft ? ft.outTop + ft.declared + ft.outBottom : 0
+      if (samePage !== undefined && !chain && ft && tablePushesText(r.data, bodyW) && firstV - paraTop < whole - 100) {
+        if (flowTop(firstV, paraTop, hasText, ft, floor) + ft.declared + ft.outBottom > body && whole <= body) {
+          chain = { page: samePage + 1, y: 0 }
+          ctrlPages.set(k, chain.page)
+        }
+      }
+      samePage = undefined
       // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(hwpx/page-boundary.ts 와 같다)
       // 앵커 줄이 문단 위에서 표 높이만큼 내려가지 않았으면 표에 밀린 줄이 아니니 앞 글 줄 바닥도 막는다(hwpx/page-boundary.ts 와 같다)
       const pushed = ft ? firstV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
@@ -628,6 +639,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         }
         // 쌓은 표는 쪽을 넘지 않아도 다음 표가 그 아래에서 시작한다
         else if (stack && flow) chain = { page: base + flow.pages, y: flow.pages ? flow.end : flow.end + ft!.outBottom }
+        else if (flow && !flow.pages && tablePushesText(r.data, bodyW)) samePage = base
         continue
       }
       // 행 높이로 흘리지 못한 나눔 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)

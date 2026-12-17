@@ -277,10 +277,11 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 캐시가 가른 칸 안 표 여러 칸 행의 되돌아간 줄(brk)이 넘치는 자리보다 앞이면 거기서 가른다(한컴 2020 PDF: 양잠 별표 칸 안 표의
           // "나) 홍잠" 넷째 줄부터 다음 쪽, 행 높이로 흘리면 세 문단 아래에서 갈랐다)
           // 그렇게 갈라도 남은 칸 글이 이어지는 쪽 수가 같을 때만(흐름이 앞 쪽에서 한컴보다 늦게 시작한 표는 쪽을 하나 더 만든다)
-          // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 바로 앞 줄이면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
-          // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다). 쪽보다 높은 행의 되돌림은 옛
+          // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 두 줄 앞까지면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
+          // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다. licbyl 대기환경보전법 시행규칙
+          // 자동차 등의 종류 별표 한컴 PDF 5쪽: 비고 "6의2." 둘째 줄부터 5쪽, 흐름은 두 줄 아래에서 넘쳤다). 쪽보다 높은 행의 되돌림은 옛
           // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && j === at - 1 && rowH[r] <= body)))
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && j >= at - 2 && rowH[r] <= body)))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
