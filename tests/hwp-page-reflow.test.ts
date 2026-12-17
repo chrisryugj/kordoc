@@ -236,7 +236,7 @@ describe("쪽 흐름 규칙 (#373)", () => {
     assert.equal(flowTableRows(tableOf([20000, 20000, 3000], 43000, [1000, 1000, 5800]), 8000, 53860, 2834)!.pages, 1)
   })
 
-  it("캐시가 담지 않은 칸 나눔 중첩 표의 여러 칸 행: 캐시가 칸 줄을 쪽에서 가른 행은 줄 사이에서, 아니면 행째 넘긴다", () => {
+  it("캐시가 담지 않은 칸 나눔 중첩 표의 여러 칸 행은 줄 사이에서 가르고, 캐시가 가른 줄이 있으면 거기서 가른다", () => {
     // 칸 줄 n 개, split 이면 다섯째 줄 뒤에서 vertpos 가 0 으로 되돌아간다(캐시가 그 행을 쪽에서 갈랐다)
     const lines = (n: number, split = false) => [{ text: "글", segs: Array.from({ length: n }, (_, k) => ({ v: (split ? k % 5 : k) * 1600, vs: 1000, th: 1000, sp: 600, hs: 10000 })) }]
     const ncell = (r: number, n: number, split = false): FlowTable["cells"][number] => ({ row: r, rowSpan: 1, height: 0, textWidth: 10000, marginT: 0, marginB: 0, header: false, paras: lines(n, split) })
@@ -251,8 +251,9 @@ describe("쪽 흐름 규칙 (#373)", () => {
     const flow = flowTableRows(outer(true), 0, 10000, 0)
     assert.equal(flow?.pages, 1)
     assert.equal(flow?.end, 8400)
-    // 캐시가 가르지 않은 행은 행째 다음 쪽
-    assert.equal(flowTableRows(outer(false), 0, 10000, 0)?.end, 16400)
+    // 캐시가 가르지 않은 행도 두 줄 이상 칸이 있으면 줄 사이에서 가른다(licbyl 벌점관리기준 별표 한컴 PDF 4·5쪽). 다섯째 줄(9000–10000)은 줄
+    // 간격(600)까지 들지 않아 다음 쪽: 다음 쪽 여섯 줄과 뒤 글이 10000 에서 끝난다(행째 넘기면 16400)
+    assert.equal(flowTableRows(outer(false), 0, 10000, 0)?.end, 10000)
     // 본문 12000: 흐름은 일곱째 줄(12200)에서 가르려 하지만 캐시가 넘긴 여섯째 줄(10600)에서 가른다
     assert.equal(flowTableRows(outer(true), 0, 12000, 0)?.end, 8400)
   })
