@@ -895,6 +895,31 @@ describe("칸 줄 정보가 없는 글 칸의 표는 저장 높이로 센 쪽이
     assert.deepEqual(approx(r.warnings), [])
   })
 
+  it("키운 칸 글로 다시 흘린 표는 아래 여백에 기대지 않는다 (#392)", async () => {
+    // #392 한컴 2020 인쇄본: 7pt 26행(이슈 첨부와 같은 바이트)은 세 번 중 두 번 25/1행, 23·24행은 한 쪽.
+    // 키운 행 2382 로 표 바닥 1600 + 27 × 2382 이 본문 65762 를 152 넘는다. 쪽 번호는 저장 높이째(한 쪽)다
+    const fixture = readFileSync(fileURLToPath(new URL("./fixtures/issue392/small26.hwpx", import.meta.url)))
+    // 대조군: 같은 문서에서 끝 두 행을 뺀 24행
+    const zip = await JSZip.loadAsync(fixture)
+    const sec = await zip.file("Contents/section0.xml")!.async("string")
+    const cut = sec.lastIndexOf("<hp:tr>", sec.lastIndexOf("<hp:tr>") - 1)
+    zip.file("Contents/section0.xml", (sec.slice(0, cut) + sec.slice(sec.indexOf("</hp:tbl>", cut))).replace('rowCnt="27"', 'rowCnt="25"').replace('height="40500"', 'height="37500"'))
+    const small24 = await zip.generateAsync({ type: "nodebuffer" })
+    const cases: Array<[string, Buffer, number[]]> = []
+    for (const [name, hwpx, want] of [["26행", fixture, [1]], ["24행", small24, []]] as const) {
+      cases.push([name, hwpx, [...want]], [`${name} hwp`, Buffer.from(await hwpxToHwp(hwpx)), [...want]])
+    }
+    for (const [label, buf, want] of cases) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, label)
+      assert.equal(r.metadata?.pageCount, 1, label)
+      assert.deepEqual(approx(r.warnings), want, label)
+      const rows = r.blocks.find(b => b.table)?.table?.rowPages
+      assert.equal(rows?.length, label.startsWith("26") ? 27 : 25, label)
+      assert.ok(rows?.every(row => row.start === 1 && row.end === 1 && row.source === (want.length ? "inferred" : "layout")), label)
+    }
+  })
+
   it("26행: 저장 높이로는 한 쪽이지만 칸 글 높이에 따라 쪽이 갈린다. 1쪽부터 경고, 행 쪽은 inferred, pages 2 는 경고와 함께 빈 결과", async () => {
     for (const [fmt, buf] of await formats(doc(26))) {
       const r = await parse(buf, { rowPages: true })

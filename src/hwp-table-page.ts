@@ -77,7 +77,9 @@ export function unsizedRowsMatter(t: FlowTable, flow: TableFlow, body: number, s
     return { ...c, height: need }
   })
   if (!grown) return false
-  const g = flowTableRows({ ...t, cells }, flow.top, body, slack)
+  // 키운 행은 저장 높이를 넘어 자란 행이다: 본문 바닥에 걸리면 아래 여백에 두지 않고 가른다(flowTableRows splitGrown). 사본의 저장 높이로 보면
+  // 아래 여백 안에서 끝나는 표를 가르지 않아 경고가 빠졌다(#392 한컴 2020 인쇄본: 7pt 26행, 키운 표 바닥이 본문을 152 넘는 표가 세 번 중 두 번 25/1행)
+  const g = flowTableRows({ ...t, cells }, flow.top, body, slack, t)
   return !g || g.pages !== flow.pages || g.rowPage.some((d, r) => d !== flow.rowPage[r])
 }
 
@@ -134,9 +136,10 @@ export function bandBreaks(cells: Array<{ row: number; rowSpan: number; col: num
 
 /**
  * 표를 본문에 흘린다. top = 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬), body = 본문 높이, slack = 본문 아래 여백(꼬리말 포함).
+ * saved = 칸 저장 높이를 읽을 표(칸 높이를 키운 사본을 흘릴 때 원본을 주면 키운 행을 저장 높이를 넘어 자란 행으로 본다, unsizedRowsMatter).
  * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다)
  */
-export function flowTableRows(t: FlowTable, top: number, body: number, slack: number): TableFlow | null {
+export function flowTableRows(t: FlowTable, top: number, body: number, slack: number, saved: FlowTable = t): TableFlow | null {
   const n = t.rows
   if (n <= 0 || body <= 0 || t.cells.length === 0) return null
   const synthetic = syntheticCache(t)
@@ -162,7 +165,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 2쪽으로). 글자처럼 놓은 그림 한 줄로 자란 행·저장 높이째 행은 아래 여백까지 둔다(한컴 2022: 그림 행 표 2쪽에 걸치지 않음)
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
   const crossRow = Math.max(0, rowY.findIndex(v => top + v > body) - 1)
-  const rowGrew = (c: FlowCellInput): boolean => c.rowSpan === 1 && c.row >= crossRow && c.row < n && rowH[c.row] > Math.max(...byRowSaved(t, c.row)) + 100
+  const rowGrew = (c: FlowCellInput): boolean => c.rowSpan === 1 && c.row >= crossRow && c.row < n && rowH[c.row] > Math.max(...byRowSaved(saved, c.row)) + 100
   const splitGrown = top + t.declared <= body
     ? t.cells.some(rowGrew)
     : t.cells.some((c, k) => c.row === crossRow && rowGrew(c) && lines[k].length > 1)
