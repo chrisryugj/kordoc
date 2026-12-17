@@ -39,15 +39,26 @@ async function longOleDocument(paragraphs: number): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer" })
 }
 
-test("chart layout does not stall the event loop while rhwp lays out a long document", dependencies, async () => {
-  const input = await longOleDocument(6000)
+/** parse 하는 동안 타이머가 돌지 못한 가장 긴 시간(ms)과 결과 */
+async function maxStall(input: Buffer): Promise<{ gap: number; result: Awaited<ReturnType<typeof parse>> }> {
   let gap = 0, last = performance.now()
   const tick = setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - last); last = now }, 5)
   const result = await parse(input, { chartImages: true })
   clearInterval(tick)
-  assert.equal(chartPngs(result).length, 1)
-  // 고치기 전(같은 스레드): 문서 조판 한 번에 1초 넘게 타이머가 돌지 못했다
-  assert.ok(gap < budget(300), `이벤트 루프 최대 지연 ${Math.round(gap)}ms`)
+  return { gap, result }
+}
+
+test("chart layout does not stall the event loop while rhwp lays out a long document", dependencies, async () => {
+  const input = await longOleDocument(6000)
+  // 같은 스레드 조판과 견준다. 본문 파싱도 이 스레드에서 돌아 절대 ms 상한은 부하에 따라 흔들린다(게시 시험 343ms)
+  chartLayoutTesting.noWorker = true
+  const same = await maxStall(input)
+  chartLayoutTesting.noWorker = undefined
+  const worker = await maxStall(input)
+  assert.equal(chartPngs(same.result).length, 1)
+  assert.equal(chartPngs(worker.result).length, 1)
+  // 고치기 전(같은 스레드): 문서 조판 한 번에 1초 넘게 타이머가 돌지 못했다. worker 는 조판 시간이 빠진다
+  assert.ok(worker.gap < same.gap / 2, `이벤트 루프 최대 지연 worker ${Math.round(worker.gap)}ms, 같은 스레드 ${Math.round(same.gap)}ms`)
 })
 
 test("an endless layout stops at the time limit and the body is still parsed", dependencies, async () => {
