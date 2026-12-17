@@ -323,6 +323,112 @@ describe("글 없는 앵커 문단의 글 미는 표 여럿은 문단 위부터 
   })
 })
 
+describe("칸 글 문단의 [0, 0] 줄은 앞 줄과 겹치지 않는다", () => {
+  // 1열 칸 나눔 표. 17번째 행(17)은 쪽 바닥 1572 자리에서 시작하고 칸 문단 줄이 0·0·1300(첫 줄만 1쪽 바닥에 남긴 캐시): 둘째 줄을 첫 줄과 겹쳐
+  // 두면 1쪽에 두 줄, 2쪽에 한 줄만 남는다. 2쪽에 두 줄이 남으면 2쪽 마지막 행(34)은 쪽 바닥에 첫 줄도 들지 않아 3쪽
+  // (rhwp issue5679 위임전결규정 한컴 2020 PDF 46·47쪽: 12-2 표 "조사기관 조사결과 보고 (일반사항)" 행, 마지막 행 "팀장근무 및 복무에 관한사항" 47쪽)
+  const tc = (r: number, h: number, segs: number[]) =>
+    `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="2"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">` +
+    `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${text(`업무 ${r} 첫째 줄 둘째 줄 셋째 줄`)}<hp:linesegarray>${segs.map((v, k) => seg(v, 1000, 300).replace(`textpos="0"`, `textpos="${k * 4}"`)).join("")}</hp:linesegarray></hp:p>` +
+    `</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="42000" height="${h}"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc>`
+  const rows: string[] = []
+  for (let r = 0; r < 35; r++) {
+    if (r === 0) rows.push(`<hp:tr>${tc(r, 2080, [0])}</hp:tr>`)
+    else if (r === 17) rows.push(`<hp:tr>${tc(r, 4030, [0, 0, 1300])}</hp:tr>`)
+    else rows.push(`<hp:tr>${tc(r, 3882, [0, 1300, 2600])}</hp:tr>`)
+  }
+  const tbl = `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="35" colCnt="1" cellSpacing="0" borderFillIDRef="2" noAdjust="0">` +
+    `<hp:sz width="42000" widthRelTo="ABSOLUTE" height="134216" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+    `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>` + rows.join("") + `</hp:tbl>`
+  const body = para(`<hp:run charPrIDRef="0">${secPr}${tbl}</hp:run>`, [seg(0)])
+
+  it("둘째 줄부터 2쪽: 2쪽 마지막 행은 3쪽 (HWPX·HWP)", async () => {
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      const rp = r.blocks.find(b => b.type === "table")?.table?.rowPages
+      assert.deepEqual([rp?.[16]?.start, rp?.[17]?.start, rp?.[33]?.start, rp?.[34]?.start], [1, 1, 2, 3], fmt)
+    }
+  })
+})
+
+describe("세로 오프셋 표가 글 없는 앵커 줄을 밀지 않았으면 줄 위에 둘 수 없다", () => {
+  // 앞 문단 끝 38400 에 저장된 글 없는 앵커 줄, 세로 오프셋 2000·저장 높이(첫 쪽 몫) 20000 인 4행 표(행 10000): 줄 − 저장 높이 자리(18400)에 표를
+  // 두면 앞 글과 겹친다. 표는 줄 + 오프셋 자리에서 시작해 셋째 행부터 2쪽(rhwp issue5679 위임전결규정 한컴 2020 PDF 50·51쪽: 15-1 표는 14 표 아래
+  // 47887 줄 + 오프셋 2163 자리에서 시작, 첫 쪽 몫 19682 는 여섯 행)
+  const tc = (r: number, t: string) =>
+    `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="2"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${para(text(t), [seg(0)])}</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="42000" height="10000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc>`
+  const tbl = `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="TABLE" repeatHeader="0" rowCnt="4" colCnt="1" cellSpacing="0" borderFillIDRef="2" noAdjust="0">` +
+    `<hp:sz width="42000" widthRelTo="ABSOLUTE" height="20000" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="2000" horzOffset="0"/>` +
+    `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>` +
+    [0, 1, 2, 3].map(r => `<hp:tr>${tc(r, `늦은 표 ${r}행`)}</hp:tr>`).join("") + `</hp:tbl>`
+  const body = para(`<hp:run charPrIDRef="0">${secPr}<hp:t>앞 문단 첫 줄</hp:t></hp:run>`, [seg(0, 1000, 37400)]) +
+    para(`<hp:run charPrIDRef="0">${tbl}</hp:run>`, [seg(38400)])
+
+  it("표는 줄 자리에서 시작한다: 셋째 행부터 2쪽 (HWPX·HWP)", async () => {
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      const rp = r.blocks.find(b => b.type === "table")?.table?.rowPages
+      assert.deepEqual(rp?.map(x => x.start), [1, 1, 2, 2], fmt)
+    }
+  })
+})
+
+describe("남은 자리에 들지 않고 한 쪽에는 드는 표는 뒤 글이 앵커 줄 바로 아래면 통째 다음 쪽", () => {
+  // 앵커 줄 30400(높이 1000 간격 600, 쪽 위 절반)의 3행 표(행 15000, 저장 높이 45000): 남은 자리(아래 여백까지 약 4만 3천)에 들지 않고 한 쪽에는
+  // 든다. 뒤 문단이 앵커 줄 바로 아래 32000 에 저장됐으니 표는 2쪽 맨 위, 뒤 문단은 1쪽, 그다음 쪽 나눔(0) 문단은 표 다음 3쪽(rhwp issue5679
+  // 위임전결규정 한컴 2020 PDF 76·77쪽)
+  const tc = (r: number) =>
+    `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="2"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${para(text(`미룬 표 ${r}행`), [seg(0)])}</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="42000" height="15000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc>`
+  const tbl = `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="3" colCnt="1" cellSpacing="0" borderFillIDRef="2" noAdjust="0">` +
+    `<hp:sz width="42000" widthRelTo="ABSOLUTE" height="45000" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+    `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>` +
+    [0, 1, 2].map(r => `<hp:tr>${tc(r)}</hp:tr>`).join("") + `</hp:tbl>`
+  // 앞 문단: 줄 19개(0~28800, 줄 1000 간격 600)
+  const lines19 = Array.from({ length: 19 }, (_, k) => seg(k * 1600).replace(`textpos="0"`, `textpos="${k * 4}"`))
+  const body = para(`<hp:run charPrIDRef="0">${secPr}<hp:t>${"앞 문단 글 ".repeat(19)}</hp:t></hp:run>`, lines19) +
+    para(`<hp:run charPrIDRef="0">${tbl}</hp:run>`, [seg(30400)]) +
+    para(text("앵커 줄 바로 아래 뒤 글"), [seg(32000)]) + para(text("다음 쪽 나눔 글"), [seg(0)])
+
+  it("표 2쪽, 뒤 글 1쪽, 다음 쪽 나눔 글 3쪽 (HWPX·HWP)", async () => {
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      const t = r.blocks.find(b => b.type === "table")
+      assert.equal(t?.pageNumber, 2, fmt)
+      assert.deepEqual(t?.table?.rowPages?.map(x => x.start), [2, 2, 2], fmt)
+      assert.equal(pageOf(r.blocks, "앵커 줄 바로 아래 뒤 글"), 1, fmt)
+      assert.equal(pageOf(r.blocks, "다음 쪽 나눔 글"), 3, fmt)
+      assert.equal(r.metadata?.pageCount, 3, fmt)
+    }
+  })
+})
+
+describe("rhwp issue5679 위임전결규정 HWP (한컴 2020 PDF 103쪽)", () => {
+  const path5679 = fileURLToPath(new URL("../bench/corpus/rhwp/issue5679/10857_delegation_rules.hwp", import.meta.url))
+  it("12-2 표 마지막 행 47쪽, 15-1 표 여섯째 행부터 51쪽, 24 첫 표 77쪽·둘째 표 76쪽", { skip: !existsSync(path5679) }, async () => {
+    const r = await parse(readFileSync(path5679), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    const after = (lead: string, n = 0) => {
+      const i = r.blocks.findIndex(b => (b.text ?? "").startsWith(lead))
+      return r.blocks.slice(i).filter(b => b.type === "table")[n]
+    }
+    assert.deepEqual(after("12-2. 청탁금지제도과")?.table?.rowPages?.slice(19).map(x => x.start), [45, 45, ...new Array(18).fill(46), 47])
+    assert.deepEqual(after("15-1. 심사기획과")?.table?.rowPages?.slice(0, 7).map(x => x.start), [50, 50, 50, 50, 50, 50, 51])
+    assert.equal(after("24. 제도개선총괄과")?.pageNumber, 77)
+    assert.equal(after("24. 제도개선총괄과", 1)?.pageNumber, 76)
+    assert.equal(r.blocks.find(b => (b.text ?? "").startsWith("25. 국민신문고과"))?.pageNumber, 78)
+  })
+})
+
 describe("한성숙 국무총리 경제 협·단체 규제합리화 간담회 보도자료 (한컴 PDF 13쪽)", () => {
   const rel = "korea-kr-pairs2/156775915_한성숙 국무총리 주재 경제 협･단체 규제합리화 간담회 보도자료(최종).hwpx"
   const path = fileURLToPath(new URL(`../bench/corpus/${rel}`, import.meta.url))

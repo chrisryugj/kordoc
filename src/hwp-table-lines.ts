@@ -51,6 +51,8 @@ export interface FlowTable {
   outBottom: number
   /** 저장 표 높이(sz) */
   declared: number
+  /** 칸 문단의 [0, 0] 줄을 앞 줄 끝에 잇는다(cellLines). 칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표를 다시 흘릴 때 */
+  zeroShift?: boolean
 }
 
 export interface TableFlow {
@@ -83,7 +85,7 @@ export interface TableFlow {
  * 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다.
  * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다
  */
-export function cellLines(c: FlowCellInput, synthetic: boolean): { lines: FlowLine[]; grown: boolean } {
+export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = false): { lines: FlowLine[]; grown: boolean } {
   const out: FlowLine[] = []
   if (synthetic) {
     let y = 0
@@ -98,9 +100,17 @@ export function cellLines(c: FlowCellInput, synthetic: boolean): { lines: FlowLi
   let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, rawEnd = 0, floor = Number.NEGATIVE_INFINITY, grown = false
   c.paras.forEach((p, i) => {
     let anchor: number | undefined
-    for (const s of p.segs) {
+    let prevBack = false
+    for (const [k, s] of p.segs.entries()) {
       const back = s.v < prevV
       if (back) shift = prevEnd - s.v
+      // zeroShift(칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표): 앞 줄과 같은 vertpos 에 저장된 줄(글 있는 문단 첫 줄, 또는 되돌지 않은 첫 줄 뒤
+      // 이어지는 둘째 줄: 첫 줄만 쪽 바닥에 남기고 가른 칸)은 앞 줄과 겹치지 않는다: 앞 줄 끝에 잇는다. 겹쳐 두면 칸 글이 한 줄 짧아 쪽 바닥에서
+      // 한컴보다 한 줄 더 앞 쪽에 남겼다(rhwp issue5679 위임전결규정 한컴 2020 PDF 46쪽: 12-2 표 행 "조사기관 조사결과 / 보고 (일반사항)" 은 첫
+      // 문단만 45쪽, 뒤 문단 두 줄이 46쪽에 남아 마지막 행이 47쪽)
+      else if (zeroShift && s.v === prevV && s.vs > 0 && prevEnd > s.v
+        && (k === 0 ? p.text.trim() !== "" : k === 1 && !prevBack && (p.segs[2]?.v ?? c.paras[i + 1]?.segs[0]?.v ?? -1) > s.v)) shift = prevEnd - s.v
+      prevBack = back
       // 앞 문단의 중첩 표 아래로 민다
       if (s.v + shift < floor) shift = floor - s.v
       const top = s.v + shift

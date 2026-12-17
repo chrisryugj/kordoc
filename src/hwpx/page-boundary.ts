@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -439,6 +439,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const localCols = localColumns(root, colPr, bodyW)
   /** 뒤 글을 밀지 않는 표가 끝나는 쪽. 쪽 수만 늘린다 */
   let floatEnd = 0
+  /** 통째 다음 쪽으로 미룬 표가 차지한 쪽 수. 캐시가 다음에 쪽을 넘길 때 더한다(deferTable) */
+  let deferPages = 0
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
   /** carry: 끝 쪽 맨 위에 칸 나눔으로 넘긴 행 조각(TableFlow.carry) */
@@ -486,6 +488,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     let brokeByExplicit = false
     if (explicit && !first) {
       cur = localCols ? (Math.floor(cur / localCols) + 1) * localCols : cur + 1
+      cur += deferPages
+      deferPages = 0
       brokeByExplicit = true
       suppressMidReset = false
     }
@@ -553,7 +557,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (paraFirst && suppressMidReset && v >= MIDPAGE_V) {
           // 같은 페이지 계속
         } else {
-          cur++
+          cur += 1 + deferPages
+          deferPages = 0
           if (!paraFirst) (breaks ??= []).push({ line, page: cur })
         }
       }
@@ -577,8 +582,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const k = childElements(t), pos = k.find(e => localName(e) === "pos"), om = k.find(e => localName(e) === "outMargin")
         if (pos?.getAttribute("treatAsChar") === "1" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
         tbls.push(t)
+        const ft = hwpxFlowTable(t, 0, charSize)
+        if (ft) { const zc = tableIntraCells(t, true); markZeroShift(ft, tableIntraBreaks(t), zc ? bandBreaks(zc) : 0, body, slack) }
         list.push({
-          ft: hwpxFlowTable(t, 0, charSize), pushes: tablePushesText(t, bodyW), declared: numAttr(k.find(e => localName(e) === "sz") ?? t, "height"),
+          ft, pushes: tablePushesText(t, bodyW), declared: numAttr(k.find(e => localName(e) === "sz") ?? t, "height"),
           outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0, vertOffset: Math.max(0, int32(pos ? numAttr(pos, "vertOffset") : 0)),
         })
       }
@@ -649,18 +656,33 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const pushed = ft ? segV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
         const tf = ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor
         const top0 = stack && t === floats[0] ? stacked!.top : undefined
-        const placed = ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
+        const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
+        let placed = place()
+        // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
+        const zeroCells = placed?.flow ? tableIntraCells(t, true) : undefined
+        const zeroBreaks = zeroCells ? bandBreaks(zeroCells) : strictBreaks
+        const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, placed?.flow?.pages)
+        // 세지 않은 [0, 0] 줄도 칸 글 줄 자리로는 앞 줄 끝에 이어 다시 흘린다(cellLines zeroShift)
+        if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
         const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
         if (stack && flow && (base + flow.rowPage[0] !== startPage || stacked!.moved)) ctrlPages.set(t, base + flow.rowPage[0])
-        // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
-        const zeroCells = flow ? tableIntraCells(t, true) : undefined
-        const zeroBreaks = zeroCells ? bandBreaks(zeroCells) : strictBreaks
-        const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, flow?.pages)
         const breaks = textZero ? zeroBreaks : strictBreaks
         // 앞 쪽 끝에서 시작해 넘어온 표: 표 블록과 그 안 블록은 표가 시작하는 쪽(hwp5/page-boundary.ts 와 같다)
         if (placed?.shift) ctrlPages.set(t, base)
+        // 통째 다음 쪽 맨 위로 미룬 표(deferTable): 표 블록·행은 다음 쪽, 쪽 수는 캐시가 다음에 쪽을 넘길 때 더한다
+        const lastSeg = segs[segs.length - 1]
+        const deferred = ft && flow && !breaks && !chain && !stack && !placed?.shift && segs.length && ord + 1 < tops.length && tablePushesText(t, bodyW)
+          ? deferTable(ft, flow, body, slack, linesegsOf(tops[ord + 1])[0] ? numAttr(linesegsOf(tops[ord + 1])[0], "vertpos") : undefined,
+            numAttr(lastSeg, "vertpos") + numAttr(lastSeg, "vertsize"), lastEnd) : null
+        if (deferred) {
+          rowPages.set(t, deferred.rowPage.map(d => base + 1 + d))
+          ctrlPages.set(t, base + 1)
+          deferPages += 1
+          tableFloor = undefined
+          continue
+        }
         // 한 쪽에 든 표의 바닥은 저장 높이로(행 높이로 잰 바닥은 한컴이 그린 표보다 클 수 있다)
         if (flow && tablePushesText(t, bodyW)) tableFloor = { page: base + flow.pages, y: flow.pages ? flow.end : flow.top + ft!.declared }
         if (breaks) cellParaPages(t, base, cellPages, rowPages, ctrlPages, undefined, textZero)
@@ -759,6 +781,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       suppressMidReset = false
     }
   }
+  // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
+  if (deferPages) floatEnd = Math.max(floatEnd, cur + deferPages)
   if (rf) {
     cur = rf.page
     floatEnd = Math.max(floatEnd, rf.floatEnd)
