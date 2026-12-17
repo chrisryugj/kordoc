@@ -8,7 +8,7 @@ import { isScriptedSvg, partExtension } from "../utils.js"
 import { child, DRAW, literal, packagePath, SVG, XLINK } from "./common.js"
 
 /** 그림 확장자 → MIME (DOCX 그림 표와 같은 형식에 WebP) */
-const IMAGE_MIME_BY_EXT: Record<string, string> = {
+export const IMAGE_MIME_BY_EXT: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
   tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml", webp: "image/webp",
 }
@@ -24,7 +24,7 @@ const EXT_BY_MIME: Record<string, string> = {
 }
 
 /** 미리 푼 그림 파트. error 가 있으면 쓸 수 없는 파트(없음·그림 아님·풀기 실패)이고 그 까닭이다 */
-interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }
+export interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }
 
 /**
  * 본문의 draw:image 가 가리키는 패키지 안 그림을 경로마다 한 번씩 푼다. 읽는 쪽(OdtReader)이 동기라 미리 풀어 두고,
@@ -60,8 +60,8 @@ export async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<st
   return pictures
 }
 
-/** 가린 형식·바이트 → 그림. keep 이 false(images: false)면 바이트는 담지 않는다 */
-function toPicture(mimeType: string | undefined, pathExt: string, data: Uint8Array | undefined, keep: boolean): OdtPicture {
+/** 가린 형식·바이트 → 그림. keep 이 false(images: false)면 바이트는 담지 않는다 (XLSX 그림도 쓴다) */
+export function toPicture(mimeType: string | undefined, pathExt: string, data: Uint8Array | undefined, keep: boolean): OdtPicture {
   // 그림이 아닌 파트: LibreOffice 가 개체(차트 등) 미리보기로 넣는 ObjectReplacements 의 메타파일 등
   if (!mimeType) return { mimeType: "", ext: "", error: "그림 형식을 알 수 없음" }
   const ext = IMAGE_MIME_BY_EXT[pathExt] === mimeType ? pathExt : EXT_BY_MIME[mimeType] ?? "bin"
