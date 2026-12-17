@@ -9,9 +9,14 @@
 
 import type { TableGrid } from "./line-detector.js"
 
-export function isPageFrameGrid(grid: TableGrid, cells: Array<{ bbox: { x1: number; y1: number; x2: number; y2: number } }>, pageWidth: number, pageHeight: number, items: Array<{ x: number; y: number; w: number; h: number }> = []): boolean {
+/** 쪽 틀 후보: 칸 클립이 아닌 선 격자가 쪽 폭 85%·높이 75% 이상. 아니면 칸을 뽑지 않고도 틀이 아니다 */
+export function pageFrameCandidate(grid: TableGrid, pageWidth: number, pageHeight: number): boolean {
   const b = grid.bbox
-  if (grid.cells || b.x2 - b.x1 < pageWidth * 0.85 || b.y2 - b.y1 < pageHeight * 0.75) return false
+  return !grid.cells && b.x2 - b.x1 >= pageWidth * 0.85 && b.y2 - b.y1 >= pageHeight * 0.75
+}
+
+export function isPageFrameGrid(grid: TableGrid, cells: Array<{ bbox: { x1: number; y1: number; x2: number; y2: number } }>, pageWidth: number, pageHeight: number, items: Array<{ x: number; y: number; w: number; h: number }> = []): boolean {
+  if (!pageFrameCandidate(grid, pageWidth, pageHeight)) return false
   const pageArea = pageWidth * pageHeight
   const area = (c: { bbox: { x1: number; y1: number; x2: number; y2: number } }) => (c.bbox.x2 - c.bbox.x1) * (c.bbox.y2 - c.bbox.y1)
   const big = cells.filter(c => area(c) >= pageArea * 0.15)

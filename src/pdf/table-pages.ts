@@ -26,11 +26,9 @@ export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock
 /**
  * 뒤 쪽에 돌려놓을 머리 행 — 첫 쪽 조각(end 앞)에서 뺀 행과 글이 같은 행 묶음을 쓴다. 잇기 뒤 문서 표는 후행 빈 열 자르기·칸 글 정리
  * (라틴 줄 잇기 등)·합집합 격자를 거쳐, 뺀 행을 그대로 두면 뒤 쪽 머리만 다른 모양이 된다. 묶음 밖으로 걸친 세로 병합 칸이 있으면
- * 쓰지 않는다. 못 찾으면 뺀 행을 표 폭이 같을 때만 그대로 쓴다 (틀 풀기가 다른 띠에서 옮겨 온 머리 행도 이 길로 온다)
+ * 쓰지 않는다. 못 찾으면 뺀 행을 표 폭이 같을 때만 그대로 쓴다 (틀 풀기가 다른 띠에서 옮겨 온 머리 행도 이 길로 온다).
+ * cache: 한 표를 쪽마다 자를 때 같은 머리 글 열쇠의 자리를 다시 찾지 않게 (end 는 그 표에서 늘 같다)
  */
-export const SHARED_TAIL = new WeakMap<IRTable, { from: number; curr: IRTable; off: number }>()
-const TABLE_PAGE_META = new WeakMap<IRTable, { pages: Array<number | undefined>; known: boolean[]; basePage: number; rows: number }>()
-
 function pageHeaderRows(t: IRTable, end: number, raw: IRCell[][], cache?: Map<string, number>): IRCell[][] | undefined {
   const keys = rowTextKeys({ rows: raw.length, cols: raw[0]?.length ?? 0, cells: raw, hasHeader: false })
   let o: number
@@ -44,6 +42,19 @@ function pageHeaderRows(t: IRTable, end: number, raw: IRCell[][], cache?: Map<st
   }
   return o >= 0 ? t.cells.slice(o, o + keys.length) : raw[0]?.length === t.cols ? raw : undefined
 }
+
+/**
+ * 이은 표 → 뒤 조각 행을 그대로(같은 행 배열·칸 객체) 쓴 자리. from 부터 끝까지가 뒤 조각 curr 의 행이고, 이은 표 행 r 은 curr 행
+ * r - off 다. 뒤쪽부터 잇는 세 쪽 넘는 표에서 markJoinedPages 가 뒤 조각에서 이미 단 쪽 표시를 다시 달지 않게 한다.
+ * copied: 종전에는 이 행의 칸을 복사했다(joinSplitParts). 복사한 칸은 뒤 조각 칸과 다른 객체라 쪼갠 자리를 자기 원본 칸에서도 다시 찾았다
+ */
+export const SHARED_TAIL = new WeakMap<IRTable, { from: number; curr: IRTable; off: number; copied: boolean }>()
+/**
+ * markJoinedPages 가 이은 표에 매긴 행마다 쪽·근거(tableRowPages·knownRows, 표 블록 쪽 basePage 기준). 이 표가 다시 뒤 조각이 될 때 쓴다.
+ * fresh: 이 잇기에서 새로 쪼갠 자리를 단 칸이 시작하는 행의 끝(앞 조각 행 수). 그 행은 다음 잇기에서 건너뛰지 않는다. 종전 복사는 다음
+ * 잇기에서 쪼갠 자리를 글로 한 번 다시 찾았고(relocate), 그 뒤로는 같은 자리에 머문다
+ */
+const TABLE_PAGE_META = new WeakMap<IRTable, { pages: Array<number | undefined>; known: boolean[]; basePage: number; rows: number; fresh: number }>()
 
 /** 한 칸 글 안에서 뒤 쪽 글이 시작하는 자리들 (글자 자리 오름차순) — 쪼개진 행·칸 이어짐 */
 type Split = { at: number; page: number }
@@ -76,6 +87,8 @@ export function markContinuedText(cell: IRCell, add: IRCell, page: number): void
   ])
 }
 
+/** 행마다 그 행에서 시작하는 칸 (병합에 덮인 자리는 빼고) — 칸과 열 번호
+ *  limit: 앞 limit 행만 */
 function rowStarts(t: IRTable, limit = t.rows): Array<Array<{ cell: IRCell; c: number }>> {
   const rowCount = Math.min(limit, t.rows)
   let covered: Uint8Array | undefined
@@ -104,6 +117,7 @@ function rowStarts(t: IRTable, limit = t.rows): Array<Array<{ cell: IRCell; c: n
   return rows
 }
 
+/** 행 r 을 덮는 칸 (위에서 세로 병합으로 내려온 칸 포함). 이미 푼 rowStarts 에서 센다 */
 function coveringFromRows(rows: Array<Array<{ cell: IRCell; c: number }>>, r: number): IRCell[] {
   const out: IRCell[] = []
   const end = Math.min(r + 1, rows.length)
@@ -113,12 +127,15 @@ function coveringFromRows(rows: Array<Array<{ cell: IRCell; c: number }>>, r: nu
   return out
 }
 
+/** 칸이 놓인 쪽 — 쪽 표시, 없으면 칸 블록이 모두 쪽을 알 때 그 첫 쪽 (앞 쪽 조각이 비어 칸 글 전부가 뒤 쪽인 칸 이어짐) */
 function cellPage(cell: IRCell): number | undefined {
   const p = CELL_PAGES.get(cell)
   if (p !== undefined || !cell.blocks?.length || cell.blocks.some(b => b.pageNumber === undefined)) return p
   return minOf(cell.blocks.map(b => b.pageNumber!))
 }
 
+/** 표 행마다 쪽 — 그 행에서 시작하는 칸의 쪽(여럿이면 큰 쪽). 쪽 모르는 글 칸 행은 표 블록 쪽, 덮인 자리·빈 칸뿐인 행은 윗행 쪽.
+ *  쪽은 아래로 줄지 않는다 */
 function tableRowPages(t: IRTable, pageNumber: number | undefined, rows = rowStarts(t)): Array<number | undefined> {
   const pages: Array<number | undefined> = new Array(rows.length)
   let prev = pageNumber
@@ -136,6 +153,10 @@ function tableRowPages(t: IRTable, pageNumber: number | undefined, rows = rowSta
   return pages
 }
 
+/**
+ * 행마다 쪽(tableRowPages)에 근거가 있나 (#373). 행에서 시작하는 칸에 짐작 표시(PAGE_GUESSES)가 하나도 없고 그 쪽에 놓인 칸이 있다.
+ * 쪽 표시도 짐작도 없이 모든 칸이 표 블록 쪽인 표(한 쪽 조각)는 모든 행이 그 쪽이다(칸이 모두 윗행 세로 병합에 덮인 행까지)
+ */
 function knownRows(t: IRTable, pageNumber: number | undefined, pages: Array<number | undefined>, rows = rowStarts(t)): boolean[] {
   const placed = (cell: IRCell, page: number | undefined): boolean =>
     page !== undefined && !PAGE_GUESSES.has(cell) && (cellPage(cell) ?? pageNumber) === page
@@ -144,12 +165,21 @@ function knownRows(t: IRTable, pageNumber: number | undefined, pages: Array<numb
     && (single || (starts.some(({ cell }) => placed(cell, pages[r])) && !starts.some(({ cell }) => PAGE_GUESSES.has(cell)))))
 }
 
+/**
+ * 이은 표 칸에 쪽을 단다 — 잇기 경로는 칸을 새로 짜기도 해 조각 칸의 표시가 옮겨 오지 않는다. 어느 경로든 앞 조각 행이 위에 그대로
+ * 놓이고 뒤 조각은 끝 행들을 차지하니(되풀이 머리 행은 빠진다) 행 자리로 옮긴다. 쪼개진 행(뒤 조각 첫 행을 앞 조각 마지막 행에 합침)은
+ * 앞 쪽 행으로 두고 칸 글 안 뒤 쪽 자리를 남긴다 — 앞 조각 칸 글로 시작해 글이 늘어난 칸만 (되풀이 머리 행만 빠진 잇기는 늘지 않는다).
+ * 앞 조각 행이 줄었으면 자리를 모르니 달지 않는다.
+ * 뒤 조각이 이미 이은 표면 그때 매긴 행마다 쪽(TABLE_PAGE_META)을 다시 쓰고, 뒤 조각 행을 그대로 쓴 자리(SHARED_TAIL)에서
+ * 뒤 조각 첫 쪽보다 뒤 쪽 행은 그때 단 표시가 그대로 맞으니 건너뛴다. 세 쪽 넘는 표를 쪽마다 처음부터 다시 훑지 않게 한다
+ */
 export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): void {
   const pt = prev.table!, ct = curr.table!
   const ptRows = rowStarts(pt)
   const pp = tableRowPages(pt, prev.pageNumber, ptRows)
   const pk = knownRows(pt, prev.pageNumber, pp, ptRows)
   if (!curr.pageNumber || table.rows < pt.rows) {
+    // 행 자리를 모른다(#373). 앞 조각에서 근거 있는 행의 칸 그대로인 것(앞 쪽 블록 자리를 이어받는다) 말고는 놓인 쪽이 짐작이다
     const kept = new Set(ptRows.flatMap((starts, r) => pk[r] ? starts.map(s => s.cell) : []))
     for (const starts of rowStarts(table)) for (const { cell } of starts) if (!kept.has(cell)) PAGE_GUESSES.add(cell)
     return
@@ -167,7 +197,9 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
   if (hasCtMeta && prev.pageNumber !== undefined && curr.pageNumber !== prev.pageNumber && shared && shared.curr === ct && shared.off === off) {
     cp = ctMeta.pages
     ck = ctMeta.known
-    let cand = Math.max(pt.rows, shared.from)
+    // 건너뛸 첫 행: 공유 행 가운데 앞·뒤 조각 첫 쪽이 아닌 쪽에 놓인 첫 행. 그 위 행 쪽이 그 쪽을 넘지 않아야(쪽은 아래로 줄지 않는다)
+    // 그 아래 행 쪽이 앞 행과 상관없이 정해진다. 뒤 조각 첫 쪽 행은 앞 잇기에서 표시를 달지 않았으니(그때 앞 조각 쪽) 여기서 단다
+    let cand = Math.max(pt.rows, shared.from, ctMeta.fresh + off)
     while (cand < table.rows) {
       const p = cp[cand - off]
       if (p !== undefined && p !== curr.pageNumber && p !== prev.pageNumber) break
@@ -190,20 +222,31 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
     rows = rowStarts(table)
   }
 
+  // 쪼갠 자리의 뒤 쪽이 짐작이면 그 칸이 놓인 쪽 범위도 짐작이다
   const guessTail = (cell: IRCell, known: boolean): void => { if (!known) PAGE_GUESSES.add(cell) }
+  // 종전에 복사하던 공유 행: 칸이 뒤 조각 칸 그 자체라 자기 원본도 쪼갠 자리 출처가 된다. 같은 행 칸끼리 출처가 되니 행을 다 센 뒤 단다
+  const copiedFrom = shared?.copied ? Math.max(pt.rows, shared.from) : table.rows
   for (let r = 0; r < skipFrom; r++) {
     const starts = rows[r]
     const page = r < pt.rows ? pp[r] : cp[r - off]
     const known = r < pt.rows ? pk[r] : ck[r - off]
     const refRow = r < pt.rows ? ptRows[r] : ctRows[r - off]
+    const moved: Array<[IRCell, Split[]]> = []
     for (const { cell } of starts) {
       if (page !== undefined && page !== prev.pageNumber) CELL_PAGES.set(cell, page)
+      // 짐작한 쪽(쪽 모르는 행을 표 시작 쪽·윗행 쪽으로 미룬 값)을 물려받은 칸은 표시해 둔다. 쪽 값만 보고는 근거를 모른다
       if (!known) PAGE_GUESSES.add(cell)
-      const src = refRow?.find(s => s.cell !== cell && s.cell.text === cell.text && CELL_SPLITS.has(s.cell))
-      if (src) setSplits(cell, relocate(src.cell, cell))
+      // 앞서 남긴 쪼갠 자리 — 잇기가 칸을 새로 짜면 글이 같은 칸으로 옮긴다
+      const src = refRow?.find(s => (r >= copiedFrom || s.cell !== cell) && s.cell.text === cell.text && CELL_SPLITS.has(s.cell))
+      if (!src) continue
+      if (r >= copiedFrom) moved.push([cell, relocate(src.cell, cell)])
+      else setSplits(cell, relocate(src.cell, cell))
     }
+    for (const [cell, splits] of moved) setSplits(cell, splits)
   }
 
+  // 이은 표의 행마다 쪽·근거를 남긴다. 표 블록 쪽(앞 조각 쪽) 기준으로 tableRowPages·knownRows 가 낼 값이고, 건너뛴 행은 뒤 조각 값 그대로다
+  // (뒤 조각 첫 쪽보다 뒤 쪽이라 칸마다 쪽 표시가 있고, 표 전체가 한 쪽인 경우가 아니다)
   const recordMeta = (): void => {
     if (prev.pageNumber === undefined || prev.pageNumber === curr.pageNumber) return
     const prefixPages = tableRowPages(table, prev.pageNumber, rows)
@@ -217,10 +260,11 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
     const prefixKnown = rows.map((starts, r) => outPages[r] !== undefined
       && (isSingle || (starts.some(({ cell }) => placed(cell, outPages[r])) && !starts.some(({ cell }) => PAGE_GUESSES.has(cell)))))
     const outKnown = skipFrom < table.rows ? prefixKnown.concat(ck.slice(skipFrom - off)) : prefixKnown
-    TABLE_PAGE_META.set(table, { pages: outPages, known: outKnown, basePage: prev.pageNumber, rows: table.rows })
+    TABLE_PAGE_META.set(table, { pages: outPages, known: outKnown, basePage: prev.pageNumber, rows: table.rows, fresh: pt.rows })
   }
 
   const cr = pt.rows - 1 - off, page = cp[cr]
+  // 행을 합치지 않고 일부 셀만 이었으면 뒤 첫 행은 이미 있다. 같은 열의 실제로 늘어난 셀에만 꼬리 쪽을 단다.
   if (cr === -1 && table.cols === pt.cols && pt.cols === ct.cols) {
     const tailPage = cp[0]
     if (tailPage !== undefined && tailPage !== prev.pageNumber) {
@@ -240,6 +284,7 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
   }
   if (cr >= 0 && page !== undefined && page !== prev.pageNumber) {
     const tails = ctRows[cr].filter(s => s.cell.text.trim())
+    // 뒤 조각 칸 블록이 앞 칸에 옮겨 붙었으면(appendCell) 그 블록에 쪽을 단다
     for (const { cell } of ctRows[cr]) for (const b of cell.blocks ?? []) b.pageNumber ??= page
     const heads = coveringFromRows(ptRows, pt.rows - 1)
     for (const cell of coveringFromRows(rows, pt.rows - 1)) {
@@ -248,6 +293,7 @@ export function markJoinedPages(table: IRTable, prev: IRBlock, curr: IRBlock): v
         .sort((a, b) => b.text.length - a.text.length)[0]
       if (!head) continue
       const from = head.text.trimEnd().length
+      // 뒤 조각 칸 글은 잇기가 줄을 다듬어 끝까지 같지 않을 수 있다 — 머리 20자가 앞 글 뒤에 놓인 자리로 찾는다
       const hit = tails.map(t => ({ t: t.cell, at: cell.text.indexOf(t.cell.text.trim().slice(0, 20), from) })).filter(h => h.at >= from)
         .sort((a, b) => a.at - b.at)[0]
       if (!hit) continue
@@ -379,16 +425,20 @@ export function splitPageTables(blocks: IRBlock[]): IRBlock[] {
     const pages = tableRowPages(t, b.pageNumber, tRows)
     const cuts: number[] = [0]
     for (let r = 1; r < t.rows; r++) if (pages[r] !== pages[r - 1]) cuts.push(r)
+    // 쪽마다 돌려놓을 머리 — 이은 표는 첫 조각 쪽에 항목이 없다. 틀 풀기가 띠에 옮긴 머리는 띠가 그 쪽에서 시작해도(첫 조각) 붙는다
     const headers = PAGE_HEADERS.get(b.table), leads = PAGE_LEADS.get(b.table)
     if (cuts.length === 1 && !(pages[0] !== undefined && (headers?.has(pages[0]) || leads?.has(pages[0])))) {
+      // 모든 행이 블록 쪽 아닌 한 쪽에 놓인 표(HWP·HWPX 같은 문단의 앞 표가 쪽을 넘겨 다음 쪽에서 시작한 표)는 그 쪽에 싣는다
       if (pages[0] !== undefined && pages[0] !== b.pageNumber) return [{ ...b, table: t, pageNumber: pages[0] }]
       return t === b.table ? [b] : [{ ...b, table: t }]
     }
+    // 쪽 머리는 늘 첫 쪽 조각 안에서 찾으니 같은 머리 글이면 자리도 같다
     const headerCache = headers?.size ? new Map<string, number>() : undefined
     const firstEnd = cuts[1] ?? t.rows
     const cut = (cell: IRCell, rowSpan: number): IRCell => {
       const out = { ...cell, rowSpan }
       carrySoftWraps(cell, out)
+      // 쪽 조각이 문서 blocks 가 되는 경로(HWP·HWPX pages 필터)에서도 행별 쪽 범위의 근거가 따라가게 (#373)
       if (PAGE_GUESSES.has(cell)) PAGE_GUESSES.add(out)
       const end = CELL_END_PAGES.get(cell)
       if (end !== undefined) CELL_END_PAGES.set(out, end)

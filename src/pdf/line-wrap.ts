@@ -26,7 +26,9 @@ const MARKUP = /<\/?u>|~~/g
 const LINK_MARKUP = /(?<!!)\[([^\]\n]*)\]\([^)\s]+\)/g
 /** 조문 인용 이음 자리 — "제3조(의2)·제1항·제2호"(1군 단위) 뒤에 "제N항·호·목" 이 붙거나(빈 2군) 띄어(2군 " ") 온다 */
 const CITE_LINK = /제\d+(조|항|호)(?:의\d+)?( ?)(?=제\d+(?:항|호|목))/g
+/** 두 글자(UTF-16 단위) → 수 키 — 문자열 키를 만들지 않아 쪽마다 모든 글을 훑는 비용을 줄인다 */
 const pairKey = (a: number, b: number): number => a * 0x10000 + b
+/** 글자 쌍 증거 표시. 1: 한 어절 안에서 붙어 나왔다, 2: 어절 경계를 사이에 두고 나왔다. 판정은 나왔나 안 나왔나만 본다 */
 const markBit1 = (m: Map<number, number>, k: number, bit: number): void => {
   const prev = m.get(k) ?? 0
   if ((prev & bit) === 0) m.set(k, prev | bit)
@@ -37,22 +39,43 @@ const markBit2 = (m: Map<number, Map<number, number>>, k1: number, k2: number, b
   const prev = inner.get(k2) ?? 0
   if ((prev & bit) === 0) inner.set(k2, prev | bit)
 }
+/** 한글 음절([가-힣]) */
 const isHangulSyllable = (code: number): boolean => code >= 0xac00 && code <= 0xd7a3
 
+/**
+ * 문서 어휘 증거 — 줄 안 어절에서 모은 이웃 글자 쌍(한 어절 안 = 붙음)과 어절 경계를 사이에 둔 글자 쌍(띄움).
+ * 한 글자+한 글자, 두 글자+두 글자 두 벌. 쪽을 처리하기 전에 그 쪽 줄을 더해(addLine) 앞 쪽들과 현재 쪽이 증거가 된다
+ * (문서 전체를 먼저 모으는 것 대비 이득의 99% — 순이득 6,998 대 7,083 — 쪽 단위만은 6,567).
+ * 줄 끝 어절도 넣는다: 꺾인 조각이어도 그 안의 이웃 글자는 참이고, 꺾인 자리 자체는 한 줄 안에 없다.
+ */
 export class WrapLexicon {
+  /** 한 글자+한 글자 쌍 → 붙음·띄움 표시(markBit1) */
   private readonly pair1 = new Map<number, number>()
+  /** 두 글자+두 글자 쌍 → 붙음·띄움 표시 */
   private readonly pair2 = new Map<number, Map<number, number>>()
+  /** 줄 안(줄 첫·끝 어절 제외: 꺾인 조각일 수 있다) 홀로 선 어절. 한 음절 조각이 낱말("등"·"및"·"그")인지 가른다 */
   private readonly words = new Set<string>()
+  /** 줄 안에서 이웃한 두 어절("개인정보 처리") — 이어 붙인 꼴 증거(joinedWord)의 거부권 */
   private readonly pairs = new Set<string>()
+  /** 줄 안 어절 줄기(stemOf) — 괄호·조사를 붙여 쓴 꼴("국제에너지기구(IEA)는")도 이어 붙인 꼴 증거가 되게(joinedStem) */
   private readonly stems = new Set<string>()
+  /** 줄 안 이웃 어절 줄기 짝 — joinedStem 의 거부권 */
   private readonly spacedStems = new Set<string>()
+  /** 줄 안 어절 첫머리 한글(두~여섯 음절) — 꺾인 두 조각이 어절 머리로 이어지나(startsWord) */
   private readonly heads = new Set<string>()
+  /** 줄 안 이웃 어절의 앞 어절 한글 꼬리 + 뒤 어절 첫 음절("지식재산 보") — 어절 머리 증거의 거부권 */
   private readonly spacedHeads = new Set<string>()
+  /** 줄 안 조문 인용 이음 — 앞 단위(조·항·호)별 붙여 쓴 "제3조제1항"·띄운 "제3조 제1항" 수. 문서마다, 단위마다 표기가 갈린다
+   *  ("제17조제2항 제8호" — 조·항은 붙이고 항·호는 띄움, 퇴직공직자 취업심사 보도자료) */
   private readonly cites = new Map<string, { joined: number; spaced: number }>()
+  /** 쪽 줄 흐름에서 넓은 줄 사이 기준선 간격(글자 크기별) — 줄 둘뿐인 묶음은 묶음 안에 견줄 간격이 없어 넓은 줄 간격 본문을 문단 경계로 봤다 */
   private readonly pitchesByFs = new Map<number, number[]>()
+  /** 글자 크기별 bodyPitch 값. 간격을 더하면 비운다 */
   private pitchCache: Map<number, number | undefined> | null = null
+  /** 줄 안 한글 바로 뒤 여는 괄호 — 붙여 쓴 "주택(아파트)" 수와 띄운 "주택 (아파트)" 수 */
   private readonly parens = { joined: 0, spaced: 0 }
 
+  /** 줄 흐름의 이웃한 넓은 두 줄(같은 글자 크기) 사이 간격 하나를 더한다 */
   addPitch(fontSize: number, pitch: number): void {
     if (fontSize > 0 && pitch > 0 && pitch < 4 * fontSize) {
       let bucket = this.pitchesByFs.get(fontSize)
@@ -62,6 +85,7 @@ export class WrapLexicon {
     }
   }
 
+  /** 이 글자 크기(±15%) 본문의 줄 간격 — 표본 넷 이상의 중앙값, 없으면 undefined */
   bodyPitch(fontSize: number): number | undefined {
     if (this.pitchCache && this.pitchCache.has(fontSize)) return this.pitchCache.get(fontSize)
     const tol = 0.15 * fontSize
@@ -76,9 +100,11 @@ export class WrapLexicon {
     return val
   }
 
+  /** 줄 글 한 줄을 증거로 더한다 — 탭(큰 갭)으로 나뉜 조각은 다른 칸·단이라 조각 사이는 어절 경계 증거로 쓰지 않는다 */
   addLine(text: string): void {
     const cleaned = text.includes("<") || text.includes("~") ? text.replace(MARKUP, "") : text
     for (const seg of cleaned.split("\t")) {
+      // 한글 바로 뒤 "(" 와 한글 공백 뒤 "(" 수 (정규식 /[가-힣]\(/g·/[가-힣] \(/g 와 같은 셈)
       if (seg.includes("(")) {
         for (let i = 1; i < seg.length; i++) {
           if (seg.charCodeAt(i) !== 40) continue
@@ -100,6 +126,7 @@ export class WrapLexicon {
         const tok = rawToks[i]
         if (tok && !tok.includes("](")) toks.push(tok)
       }
+      // 어절 줄기는 어절마다 한 번만 센다 (이웃 짝에서 앞·뒤로 두 번 쓴다)
       let nextStem = toks.length > 0 ? stemOf(toks[0]) : ""
       for (let i = 0; i < toks.length; i++) {
         const t = toks[i], n = t.length
@@ -136,11 +163,13 @@ export class WrapLexicon {
     }
   }
 
+  /** 이 단위(조·항·호) 뒤 조문 인용 꺾임을 붙일까 — 문서 줄 안에서 붙여 쓴 쪽이 많으면 true, 띄운 쪽이 많으면 false, 증거 없으면 null */
   citationJoins(unit: string): boolean | null {
     const c = this.cites.get(unit)
     return !c || c.joined === c.spaced ? null : c.joined > c.spaced
   }
 
+  /** 한글 뒤 여는 괄호로 꺾인 줄을 붙일까 — 문서 줄 안에서 붙여 쓴 쪽이 셋 넘고 띄운 쪽의 네 배 넘으면 true, 거꾸로면 false, 그 밖 null */
   parenJoins(): boolean | null {
     const { joined, spaced } = this.parens
     if (joined >= 3 && joined >= 4 * spaced) return true
@@ -148,20 +177,25 @@ export class WrapLexicon {
     return null
   }
 
+  /** 문서 줄 안에서 홀로 선 어절로 나온 적 있나 */
   isWord(word: string): boolean {
     return this.words.has(word)
   }
 
+  /** 꺾인 두 조각을 이어 붙인 꼴이 줄 안 한 어절로 나왔고, 두 조각이 줄 안에서 띄어 쓴 이웃 어절로는 나온 적 없나 */
   joinedWord(left: string, right: string): boolean {
     return this.words.has(left + right) && !this.pairs.has(left + " " + right)
   }
 
+  /** 꺾인 두 조각을 이은 줄기가 줄 안 어절 줄기로 나왔고, 두 조각 줄기를 띄어 쓴 이웃으로는 쓴 적 없나 — 뒤 조각은 한글 뒤 괄호·문장 부호만 붙어야 한다 */
   joinedStem(left: string, right: string): boolean {
     const run = right.match(/^[가-힣]+(?=$|[(.,)」』’”;:])/)?.[0]
     if (!run || !/^[가-힣]+$/.test(left)) return false
     return this.stems.has(stemOf(left + run)) && !this.spacedStems.has(left + " " + stemOf(run))
   }
 
+  /** 줄 끝 어절 꼬리(두 음절 이상, 어절 전체는 빼고)와 뒤 조각 한글 덩이(두 음절 이상)를 이은 꼴이 줄 안 어절 줄기로 나왔고 띄어 쓴 이웃으로는
+   *  쓴 적 없나. "서울지방중대범죄⏎수사청" 은 문서의 "중대범죄수사청은" 이 증거다 */
   joinedTail(left: string, right: string): boolean {
     const run = right.match(/^[가-힣]{2,}(?=$|[^가-힣])/)?.[0] ?? right.match(/^[가-힣]{2,}/)?.[0]
     if (!run || !/^[가-힣]{3,}$/.test(left)) return false
@@ -172,18 +206,22 @@ export class WrapLexicon {
     return false
   }
 
+  /** 두 어절을 줄 안에서 띄어 쓴 이웃으로 쓴 적 있나 */
   spacedPair(left: string, right: string): boolean {
     return this.pairs.has(left + " " + right)
   }
 
+  /** 줄 안 어절이 이 한글로 시작한 적 있나 */
   startsWord(head: string): boolean {
     return this.heads.has(head)
   }
 
+  /** 줄 안에서 이 한글 꼬리로 끝난 어절 뒤에 이 음절로 시작하는 어절을 띄어 쓴 적 있나 */
   spacedHead(tail: string, syllable: string): boolean {
     return this.spacedHeads.has(tail + " " + syllable)
   }
 
+  /** 두 글자+두 글자 증거만 — 한 글자 쌍으로 물러서지 않는다 (표 칸 조각처럼 줄 꺾임이 아닌 자리에 쓸 때) */
   evidence2(left: string, right: string): "" | " " | null {
     const n = left.length
     if (n < 2 || right.length < 2) return null
@@ -191,6 +229,7 @@ export class WrapLexicon {
     return decideMask(this.pair2.get(k1)?.get(k2) ?? 0)
   }
 
+  /** 꺾인 자리 증거: "" 붙음 · " " 띄움 · null 모름 (두 글자 증거가 갈리거나 없으면 한 글자) */
   evidence(left: string, right: string): "" | " " | null {
     const n = left.length
     if (n >= 2 && right.length >= 2) {
@@ -205,6 +244,7 @@ export class WrapLexicon {
     return null
   }
 }
+/** 붙음만 나왔으면 "", 띄움만 나왔으면 " ", 둘 다거나 없으면 null */
 const decideMask = (mask: number): "" | " " | null => (mask === 1 ? "" : mask === 2 ? " " : null)
 
 const hasBatchim = (c: string): boolean => { const k = c.charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 && k % 28 !== 0 }

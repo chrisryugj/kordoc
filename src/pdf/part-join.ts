@@ -19,8 +19,11 @@ const PART_COL_SNAP = 0.3
 
 export interface Anchor { r: number; c: number; rs: number; cs: number; cell: IRCell }
 
+/** joinSplitParts 가 만든 이은 표. edged: 보이는 변 곁정보(cell-edges)를 가진 칸이 있어 빈 자리 채움 칸에 NO_EDGES 를 달았나.
+ *  더 앞 쪽 조각과 다시 이을 때(뒤쪽부터 잇는다) 이 표의 뒤쪽 행을 복제하지 않고 그대로 쓸 수 있는지 가른다 */
 const JOINED_PARTS = new WeakMap<IRTable, { edged: boolean }>()
 
+/** IR 격자 → 앵커 목록 (병합으로 덮인 칸 제외, 행 우선). limit: 앞 limit 행만 본다(칸의 rs 는 자르지 않는다) */
 export function anchorsOf(table: IRTable, limit = table.rows): Anchor[] {
   const out: Anchor[] = []
   const rows = Math.min(limit, table.rows)
@@ -94,8 +97,14 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
   const cols = U.length - 1
   if (cols < 1) return null
   const pa = anchorsOf(prev)
+  // 뒤 조각은 되풀이 머리 행 판정(앞 세 행까지)에 쓸 앞 행만 앵커로 푼다
   const caHead = anchorsOf(curr, Math.min(curr.rows, 3))
 
+  // 반복 머리 행 — 한컴은 머리 칸이 있는 표만 조각마다 머리 행(여러 줄일 수 있음)을 되풀이한다. 표 첫 조각은 머리 행 위에
+  // 제목 상자가 붙어 나올 수 있어(편람 [별표 4] "[별표4] <개정…>" 행) 앞 조각 두 행 아래까지 어긋나게 맞춰 본다 (어긋난 맞춤은 글 있는 행만)
+  // 쪽 경계가 앞 조각 밑변·뒤 조각 윗변 모두 괘선 없이 열렸으면 행이 갈려 넘어간 것이다 — 뒤 조각 첫 행은 갈린 칸의 이어짐이지
+  // 되풀이 머리 행이 아니다. 뒤쪽 쪽부터 이어 붙여 앞 조각 첫 행도 앞 쪽에서 갈려 온 같은 글 조각이면 머리 행으로 보고 지웠다
+  // (창업기획자 행정처분 세부기준: 쪽마다 바닥 행 "시정명령, 업무정지 / 명령 6개월 또는 지원중단 3년" 의 이어짐 넷 중 둘이 빠짐)
   const cutOpen = (() => { const u = ROW_RULES.get(prev), d = ROW_RULES.get(curr); return !!u && !!d && !u.bottom && !d.top })()
   let skip = 0, head = 0
   while (!cutOpen && skip < Math.min(3, curr.rows - 1, prev.rows) && rowText(caHead, skip) !== "" && rowText(caHead, skip) === rowText(pa, skip)) skip++
@@ -103,6 +112,9 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     head = h
     while (skip < Math.min(3, curr.rows - 1, prev.rows - h) && hasText(rowText(caHead, skip)) && rowText(caHead, skip) === rowText(pa, h + skip)) skip++
   }
+  // 되풀이 머리 행은 원래 머리 행과 칸 자리(x 범위)까지 같다 — 한컴은 머리 행을 같은 칸 기하로 다시 그린다(짝·홀 쪽 여백만큼 통째로
+  // 옮겨질 뿐). 글만 같고 칸 자리가 다르면 같은 머리를 단 새 표다(경찰복제 특수복식 "경찰악대원" 11×5 다음 쪽 "도형 | 형태 및 규격 |
+  // 색상 및 재질" 11×5: 칸 경계가 2.8~8.5pt 어긋남, HWPX 두 표). 글 없는 행은 머리 행 증거가 아니라 거기서 되풀이를 끊는다
   const sameSpans = (u: Anchor[], d: Anchor[]): boolean => {
     if (u.length !== d.length || !u.length) return false
     const shift = pcx[u[u.length - 1].c + u[u.length - 1].cs] - ccx[d[d.length - 1].c + d[d.length - 1].cs]
@@ -114,9 +126,11 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     skip = k
   }
 
+  // 조각 경계 → 합집합 열 번호 (칸마다 indexOf 를 다시 부르지 않게 경계마다 한 번)
   const pcxIdx = pcx.map(v => indexOf(U, v))
   const cxUIdx = cxU.map(v => indexOf(U, v))
   const rows = prev.rows + curr.rows - skip
+  // 뒤 조각 열이 합집합 열과 하나하나 같다(옮김 없음, 새 경계 없음, 앞 조각 왼쪽에 빠진 열 없음). 뒤 조각 칸을 같은 열에 그대로 놓는다
   let cxSameCol = dx === 0 && cols === curr.cols && !(U[1] <= pcx[0] + PART_COL_TOL)
   if (cxSameCol) {
     for (let c = 0; c <= curr.cols; c++) if (cxUIdx[c] !== c) { cxSameCol = false; break }
@@ -136,6 +150,7 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     owner[r] = new Array<Anchor | null>(cols).fill(null)
   }
 
+  /** 보이는 변 곁정보(cell-edges)를 가진 칸을 놓았나 — 그러면 빈 자리 채움 칸도 자기 테두리 없는 칸으로 둔다 */
   let edged = false
   const place = (a: Anchor, idx: number[], rowOff: number, shift = 0): boolean => {
     const c1 = idx[a.c], c2 = idx[a.c + a.cs]
@@ -151,6 +166,7 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     }
     const copy: IRCell = { ...a.cell, colSpan: c2 - c1, rowSpan: a.rs }
     grid[r][c1] = copy
+    // 곁정보는 복사한 칸으로 옮긴다 — 세 쪽 넘게 이어질 때 다음 이음(글줄)과 후행 빈 열 정리(그림 칸)가 본다
     const lines = CELL_LINES.get(a.cell)
     if (lines) CELL_LINES.set(copy, shift ? lines.map(l => ({ ...l, l: l.l + shift, r: l.r + shift })) : lines)
     if (IMAGE_CELLS.has(a.cell)) IMAGE_CELLS.add(copy)
@@ -160,16 +176,25 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     return true
   }
 
+  // 채움 칸(클립 없던 자리)은 놓지 않는다 — 빈 자리로 남아 아래 세로 병합 잇기가 채운다
   for (const a of pa) if (!FILLER_CELLS.has(a.cell) && !place(a, pcxIdx, 0)) return null
   const prevEdged = edged
+  // 뒤 조각이 이미 이은 표(세 쪽 넘게, 뒤쪽부터 잇는다)이고 열이 그대로면 쪽 경계 근처 행만 새로 짜고 그 아래 행은 뒤 조각 행 배열을
+  // 그대로 쓴다. 쪽마다 뒤쪽 행 전체를 다시 복제하면 쪽 수의 제곱 시간이다. 뒤 조각은 이 잇기로 버려지는 중간 표다. 공유한 행은
+  // 이 함수와 뒤 단계가 고치지 않는다(쪼개진 행 합치기·세로 병합 잇기는 경계 근처 새로 짠 행과 앞 조각 행만 고친다).
+  // 앞 조각에 곁정보 칸이 있으면 공유한 행의 채움 칸에도 NO_EDGES 가 달려 있어야 같은 결과다(currMeta.edged)
   const canShareTail = cxSameCol && !!currMeta && (!prevEdged || currMeta.edged)
 
   const first = prev.rows
+  /** 새로 짠 뒤 조각 행의 끝(뒤 조각 행 번호, 이은 표 행 번호). 그 뒤는 공유 행이다 */
   let eagerCurrEnd = curr.rows
   let eagerEnd = rows
+  /** owner 가 공유 행까지 다 찼나. 표 전체를 훑는 판정만 ensureFullOwner 로 채운다 */
   let ownerComplete = true
 
   if (canShareTail) {
+    // 새로 짤 행: 되풀이 머리 행이 덮은 행까지와 경계 뒤 두 행, 거기서 시작한 칸이 덮는 행, 앞 조각 마지막 행에서 이어 늘릴 열이
+    // 뒤 조각 칸을 만날 때까지(세로 병합 잇기가 보는 범위)
     edged = prevEdged || currMeta.edged
     let headerReach = skip
     for (const a of caHead) if (a.r < skip && a.r + a.rs > headerReach) headerReach = a.r + a.rs
@@ -232,6 +257,7 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     }
     eagerCurrEnd = limitCurr
     eagerEnd = prev.rows - skip + eagerCurrEnd
+    // 나머지는 뒤 조각 행 배열 그대로 쓴다. 칸 복사·채움 칸 표시·곁정보는 뒤 조각을 이을 때 이미 했다
     for (let r = eagerEnd, src = eagerCurrEnd; src < curr.rows; r++, src++) grid[r] = curr.cells[src]
     ownerComplete = eagerCurrEnd >= curr.rows
   } else {
@@ -246,12 +272,14 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     }
   }
 
+  // 뒤 조각 첫 행부터 비어 있는 열 — 앞 조각 마지막 행에서 그 열을 덮던 칸의 세로 병합을 잇는다
   for (let c = 0; c < cols; c++) {
     const above = owner[first - 1]?.[c]
     if (!above) continue
     let r = first
     while (r < eagerEnd && owner[r][c] === null) r++
     if (r === first) continue
+    // 이어 늘릴 칸은 그 열 폭을 전부 덮는 칸이어야 한다 — 자기 폭 안의 모든 열이 같은 구간만큼 비어 있을 때만
     const span = r - first
     let ok = true
     for (let dc = above.c; dc < above.c + above.cs && ok; dc++) {
@@ -264,8 +292,15 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     for (let rr = above.r; rr < above.r + newRs; rr++) for (let dc = above.c; dc < above.c + above.cs; dc++) owner[rr][dc] = grown
   }
 
+  // 아무 칸도 덮지 않은 자리는 채움 칸으로 남긴다 — 이 표가 다시 앞 쪽 조각과 이어질 때(세 쪽 넘게) 빈 자리로 보고 세로 병합을 잇게
+  // (공유한 행 eagerEnd 부터는 뒤 조각을 이을 때 이미 표시했다)
   for (let r = 0; r < eagerEnd; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) FILLER_CELLS.add(grid[r][c])
+  // 채움 칸은 자기 테두리가 없다 — 곁정보 없는 칸은 layout-frames 가 네 변 다 보이는 칸으로 본다 (둘레 칸의 변이 선을 댄다)
   if (edged) for (let r = 0; r < eagerEnd; r++) for (let c = 0; c < cols; c++) if (owner[r][c] === null) CELL_EDGES.set(grid[r][c], NO_EDGES)
+  // 앞 조각 왼쪽에 빠진 열(prevLacksLeftCols) — 쪽 전체를 덮은 세로 병합 칸이 그 쪽에서 클립 없이 지나간 자리다. 쪼개진 행 판정에는 두
+  // 조각 경계를 가로지르는 한 칸으로 보인다(뒤 조각 첫머리 빈 자리까지). "두 쪽 모두 클립 없는 빈 칸 조각" 증거로 쓰면 조세특례 국가전략기술
+  // "반도체" 칸 옆 "너. …" / 다음 쪽 "더. …" 가 한 행으로 합쳐진다. 채움 칸 표시는 그대로라 앞 쪽 조각과 다시 이을 때 세로 병합으로 이어진다.
+  // 빠진 열이 있으면 행을 공유하지 않으니(cxSameCol) 이 열은 늘 새로 짠 행 안에서 끝난다
   for (let c = 0; c < cols && U[c + 1] <= pcx[0] + PART_COL_TOL; c++) {
     let r = prev.rows
     while (r < eagerEnd && owner[r][c] === null) r++
@@ -273,6 +308,8 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
     for (let rr = 0; rr < r; rr++) owner[rr][c] = through
   }
   const table: IRTable = { rows, cols, cells: grid, hasHeader: prev.hasHeader, ...(prev.caption ? { caption: prev.caption } : {}) }
+  // 공유한 행의 owner 는 표 전체를 훑는 판정(완성행 증거·열린 변 확인)이 처음 물을 때 채운다. 뒤 조각 칸이 그 자리에 그대로 있어
+  // 칸 자체가 앵커다(채움 칸은 비워 둔다)
   const ensureFullOwner = (): void => {
     if (ownerComplete) return
     ownerComplete = true
@@ -308,6 +345,10 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
       }
     }
   }
+  // 쪽 경계 괘선 — 두 조각 모두 칸 밑변마다 괘선을 긋는데 앞 조각 밑변·뒤 조각 윗변만 안 그었으면(open) 쪼개진 행 증거다(mergeSplitRow 3).
+  // 두 쪽 모두 쪽 경계에 괘선을 그었으면(ruled) 칸 조각 이어짐만으로는 세로 병합 칸이 넘어간 새 행과 못 가른다. 짝·홀 쪽으로 옮겨 맞댄
+  // 조각(shifted)은 쪽마다 새로 놓인 상자일 수 있다 — 한 칸 제목 행을 되풀이했으면(편람 "작 성 방 법" 상자 "1. … 8." / "9. …", HWPX 는
+  // 두 표) 목록 번호 이어짐을 증거로 쓰지 않고, 아니어도 앞 조각 목록 번호가 둘 이상일 때만 쓴다 (편람 전송상태값 상자 "…가. …" / "나. …")
   const pr = ROW_RULES.get(prev), cr = ROW_RULES.get(curr)
   const shifted = dx !== 0
   const headTextCount = caHead.filter(a => a.r < skip && a.cell.text.trim()).length
@@ -320,16 +361,24 @@ export function joinSplitParts(prev: IRTable, pcx: number[], curr: IRTable, ccx:
   if (partial && (continuesAcross(partial.context.upper, partial.context.lower, U[partial.context.c], U[partial.context.c + partial.context.cs]) || clauseContinues(partial.context.upper, partial.context.lower) || quantityContinues(partial.context.upper, partial.context.lower)
     || !continuesAcross(partial.value.upper, partial.value.lower, U[partial.value.c], U[partial.value.c + partial.value.cs]) || startsNewItem(partial.value.upper.text, partial.value.lower.text))) partial = undefined
   const selected = partial ? new Set([partial.label.c, partial.value.c]) : undefined
+  // 검증된 두 셀의 열 범위는 서로 겹치지 않는다. 이 모드에서는 독립 문맥행을 다시 합치지 않는다.
   let split = !selected && rows > prev.rows && mergeSplitRow(table, owner, prev.rows, U, false, cut, lex, ensureFullOwner)
+  // 세로 병합 칸을 이은 뒤 다시 본다 — 뒤 조각 이름표가 여러 행을 덮어 쪼개진 행 판정에서 빠졌던 행("일몰설정 / 예외기준" 이름표 옆
+  // "…적용 되어야 / 하는 규제", 규제영향분석서)은 이름표가 한 칸이 되면 칸 조각 이어짐으로 판정된다
+  // 글 이어짐이나 같은 완성행의 증거로만 잇고, 이어 늘린 빈 칸 조각만으로 행을 합치지 않는다.
   if (rows > prev.rows && !split && prevBottom !== undefined && mergeStraddlingCells(table, owner, prev.rows, prevBottom, lex, U, selected, ensureFullOwner) && !selected) split = mergeSplitRow(table, owner, prev.rows, U, true, { ...cut, open: false }, lex, ensureFullOwner)
+  // 이은 표의 괘선 — 세 쪽 넘게 이어질 때 앞 조각과 다시 견준다. 잇지 않은 쪽 경계는 칸 밑변 하나로 센다
   if (pr && cr) {
     const cutRuled = pr.bottom || cr.top
     ROW_RULES.set(table, { top: pr.top, bottom: cr.bottom, innerRuled: pr.innerRuled + cr.innerRuled + (!split && cutRuled ? 1 : 0), innerOpen: pr.innerOpen + cr.innerOpen + (!split && !cutRuled ? 1 : 0) })
   }
   JOINED_PARTS.set(table, { edged })
+  // 공유한 행 자리. markJoinedPages 가 뒤 조각에서 이미 단 쪽 표시를 다시 달지 않게 (쪼개진 행을 합쳤으면 한 행 당겨진다)
   if (canShareTail && eagerCurrEnd < curr.rows) {
-    SHARED_TAIL.set(table, { from: split ? eagerEnd - 1 : eagerEnd, curr, off: table.rows - curr.rows })
+    SHARED_TAIL.set(table, { from: split ? eagerEnd - 1 : eagerEnd, curr, off: table.rows - curr.rows, copied: true })
   }
+  // 머리 행 증거는 되풀이된 행에 글 있는 칸이 둘 이상일 때만 — 한 칸짜리 제목 행은 같은 제목의 상자를 쪽마다 새로 놓은 것과 구별이
+  // 안 된다 (편람 기안문 "작성방법" 상자가 짝·홀 쪽에 하나씩 놓여 한 표로 이어졌다, HWPX 는 두 표)
   return { table, colXs: U, split, headerRows: skip, header: headTextCount >= 2 }
 }
 
@@ -417,6 +466,8 @@ function mergeStraddlingCells(table: IRTable, owner: (Anchor | null)[][], first:
         const up = owner[r - 1][u.c], down = row[u.c]
         if (!up || !down || up === down || up.c !== u.c || down.c !== u.c || up.cs !== u.cs || down.cs !== u.cs) return false
         const ue = CELL_EDGES.get(table.cells[up.r][up.c]), de = CELL_EDGES.get(table.cells[down.r][down.c])
+        // 같은 열이 원래 가로선 없이 제목·목록을 나누면 열린 쪽 경계도 독립 칸일 수 있다.
+        // 공유 경계는 위 칸 밑변과 아래 칸 윗변 중 하나만 있어도 닫힌 변이다.
         return !!ue && !!de && !ue.b && !de.t
       })
     })()
@@ -654,25 +705,15 @@ function headingRow(row: IRCell[]): boolean {
 /** 첫 행에서 시작한 머리 병합의 전이적 깊이까지, 글과 앵커 모양이 모두 같을 때만 머리를 통째로 뺀다. -1은 다른 머리. */
 export function repeatedHeaderRows(prev: IRTable, curr: IRTable): number {
   if (!rowTextsEqual(prev.cells[0], curr.cells[0])) return 0
-  let depth = 1
-  for (let c = 0; c < prev.cols; c++) {
-    const cell = prev.cells[0]?.[c]
-    if (cell) depth = Math.max(depth, cell.rowSpan)
-  }
-  const pa = anchorsOf(prev, Math.min(prev.rows, depth))
+  // 머리 행만 푼다. 행 r 의 앵커는 r 행까지로 정해지니 깊이가 늘 때 그 깊이까지 다시 푼다 (큰 표를 쪽마다 통째로 풀지 않게)
+  let depth = 1, limit = 1
+  let pa = anchorsOf(prev, limit)
   for (let r = 0; r < depth && r < prev.rows; r++) {
-    for (const a of pa) {
-      if (a.r === r && r + a.rs > depth) {
-        depth = r + a.rs
-        if (depth > (pa[pa.length - 1]?.r ?? -1) + 1) {
-          const grown = anchorsOf(prev, Math.min(prev.rows, depth))
-          pa.length = 0
-          for (const g of grown) pa.push(g)
-        }
-      }
-    }
+    if (r >= limit) pa = anchorsOf(prev, limit = Math.min(prev.rows, depth))
+    for (const a of pa) if (a.r === r) depth = Math.max(depth, r + a.rs)
   }
   if (depth >= curr.rows || depth > prev.rows) return -1
+  if (limit < depth) pa = anchorsOf(prev, depth)
   const p = pa.filter(a => a.r < depth), d = anchorsOf(curr, depth)
   const norm = (text: string) => flowText(text).replace(/\s+/g, "")
   return p.length === d.length && p.every((a, i) => a.r === d[i].r && a.c === d[i].c && a.rs === d[i].rs

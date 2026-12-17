@@ -58,6 +58,7 @@ const FRACTION_MAX_CHARS = 40
 
 interface Anchor { r: number; c: number; rs: number; cs: number; cell: IRCell }
 
+/** 칸 앵커(병합에 덮인 자리 제외, 행 우선). limit: 앞 limit 행만 본다(칸의 rs 는 표 끝까지로만 자른다) */
 function anchorsOf(t: IRTable, limit = t.rows): Anchor[] {
   const out: Anchor[] = []
   const rows = Math.min(limit, t.rows)
@@ -77,18 +78,23 @@ function anchorsOf(t: IRTable, limit = t.rows): Anchor[] {
   return out
 }
 
+/** 시작 행별 칸 (행 안은 원래 순서). 행마다 칸 목록 전체를 거르면 큰 표에서 제곱 시간이다(16,000행×5열 11초) */
 function startsByRow(anchors: Anchor[], rows: number): Anchor[][] {
   const out: Anchor[][] = Array.from({ length: rows }, () => [])
   for (const a of anchors) out[a.r].push(a)
   return out
 }
 
+/** 행 글 열쇠 — 쪽 넘김 반복 머리 판정과 같은 기준(밑줄·취소선 표지·공백 무시), 빈 칸은 뺀다 */
 const rowKey = (row: Anchor[]): string => row.map(a => a.cell.text.replace(/<\/?u>|~~/g, "").replace(/\s+/g, "")).filter(Boolean).join("|")
 
+/** 행마다 글 열쇠 (rowKey) */
 export function rowTextKeys(t: IRTable): string[] {
   return startsByRow(anchorsOf(t), t.rows).map(rowKey)
 }
 
+/** 글 열쇠가 keys 와 같은 연속 행 묶음의 첫 행 — end 앞에서, 묶음 밖으로 걸친 세로 병합 칸이 없는 첫 자리. 없으면 -1 */
+// 묶음과 그 위 행만 보니 end 앞 행만 푼다 (쪽마다 되풀이 머리를 찾을 때 큰 표를 통째로 풀지 않게)
 export function findRowBlock(t: IRTable, keys: string[], end = t.rows): number {
   const n = keys.length
   const limit = Math.min(end, t.rows)

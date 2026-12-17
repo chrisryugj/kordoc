@@ -28,7 +28,7 @@ import { cleanCellText, splitAcrossCells, REGION_LABELS } from "./cell-text.js"
 import { splitIndentCells } from "./indent-columns.js"
 import { rebuildUnitLine, prependUnitRow, attachUnitRow } from "./table-unit-row.js"
 import { WrapLexicon } from "./line-wrap.js"
-import { isPageFrameGrid } from "./page-frame.js"
+import { isPageFrameGrid, pageFrameCandidate } from "./page-frame.js"
 import type { RuledTable } from "./ruled-band-tables.js"
 import { panelBlocks } from "./local-regions.js"
 import { buildFrameCellBlocks, takePendingNested, recordFrameTitle, groupFrameParagraphUnits, recordFrameReadingUnit, frameLayoutBoxes, takeFrameSpanningText, frameColumnTextBands, FRAME_RECT_TOL } from "./frame-cell-blocks.js"
@@ -119,29 +119,35 @@ export function extractBlocksWithGrids(
     // repeated-row candidate is checked again after text is mapped to cells.
     if (!grid.cells && !holdsNested && numGridCols === 1 && numGridRows >= 2 &&
         (numGridRows < 5 || gridW > pageWidth * 0.7)) continue
-    const isCandidatePageFrame = !holdsNested && !grid.cells
-      && grid.bbox.x2 - grid.bbox.x1 >= pageWidth * 0.85
-      && grid.bbox.y2 - grid.bbox.y1 >= pageHeight * 0.75
+    // 쪽 틀 판정은 틀 후보(쪽 대부분을 덮는 선 격자)만 칸을 뽑아 본다. 같은 선으로 뽑은 칸은 아래 칸 추출에 다시 쓴다
     let frameCells: ExtractedCell[] | undefined
     let frameLinesSame = false
-    if (isCandidatePageFrame) {
+    if (!holdsNested && pageFrameCandidate(grid, pageWidth, pageHeight)) {
+      // 상자 선 빼기는 텍스트층 쪽만 — OCR 쪽은 틀을 빼면 표 위 단위 줄("(천원)")이 안쪽 표 머리 칸 글에 붙는다(관보 표 p344, 단위 줄 처리 없음)
       const frameLines = ocrPage ? [horizontals, verticals] as const : outsideInnerBoxes(grid, sortedGrids, horizontals, verticals)
       frameLinesSame = frameLines[0] === horizontals && frameLines[1] === verticals
       frameCells = extractCells(grid, ...frameLines)
       if (isPageFrameGrid(grid, frameCells, pageWidth, pageHeight, items)) continue
     }
+    // 그리드 영역 내 텍스트 아이템 수집
     const tableItems: NormItem[] = []
     const pad = 3
     for (const item of items) {
       if (usedItems.has(item)) continue
+      // Y 범위 체크
       if (item.y < grid.bbox.y1 - pad || item.y > grid.bbox.y2 + pad) continue
+      // X 범위 체크 — 아이템의 시작과 끝이 모두 그리드 안에 있어야 함. OCR 글줄은 가운데가 격자 안이면 글자 높이 절반까지 변을 넘어도 받는다 —
+      // 사진 서식에서 칸 끝까지 쓴 안내 문구 줄이 펴기 뒤 바깥 세로선을 2~3pt 넘어 표에서 빠지고 표 뒤 문단으로 나왔다
       const overhang = ocrPage && item.x + item.w / 2 > grid.bbox.x1 && item.x + item.w / 2 < grid.bbox.x2 ? Math.max(pad, item.h * 0.5) : pad
       if (item.x < grid.bbox.x1 - overhang || item.x + item.w > grid.bbox.x2 + overhang) continue
+      // 좁은 그리드(120px 미만)에서 큰 아이템이 경계에 걸치면 제외
+      // 제목 텍스트가 인접 그리드에 잡히는 것을 방지
       if (gridW < 120 && item.x + item.w > grid.bbox.x2 - 2) continue
       tableItems.push(item)
       usedItems.add(item)
     }
 
+    // 가로 표를 90° 돌려 찍은 쪽 — 칸 글이 거의 다 위로 진행하는 격자는 읽는 방향으로 돌려 그 자리에 다시 세운다 (rotatedGridBlocks)
     if (!grid.cells && tableItems.length >= 4) {
       const turned = rotatedGridBlocks(grid, tableItems, horizontals, verticals, pageNum, pageWidth, pageHeight, lex)
       if (turned) {
@@ -151,6 +157,8 @@ export function extractBlocksWithGrids(
       }
     }
 
+    // 셀 추출 — 클립 그리드는 셀이 확정돼 있다
+    // 쪽 틀 판정에서 같은 선으로 뽑은 칸이 있으면 그대로 쓴다
     const gutters = GRID_GUTTERS.get(grid)
     const cells = grid.cells ?? (frameCells && !gutters && frameLinesSame
       ? frameCells

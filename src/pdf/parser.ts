@@ -405,6 +405,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         // 한컴 수식 글꼴 글자 → $…$ 수식 스팬 (HWPX·HWP5 수식 출력과 같은 모양, 리터럴 $ 이스케이프 뒤)
         wrapEquationRuns(visible, face => faceNames.get(face))
 
+        // 이미지 영역 감지 — 텍스트 없는 큰 이미지는 무음 정보손실이므로 가시화 (ODL 아이디어)
+        // 쪽 블록 추출도 이 목록을 다시 쓴다
         const pageArea = pageW * pageH
         const pageImageRegions = pageArea > 0 ? extractImageRegions(opList.fnArray, opList.argsArray) : undefined
         if (pageImageRegions) {
@@ -440,13 +442,17 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         }
 
         const marks = superscriptNoteMarks(visible)
+        // 쪽 선은 한 번만 뽑는다. 옮기거나 돌리지 않은 쪽은 opList 가 rawOps 라 위 합성 공백 정리에서 뽑은 선을 그대로 쓴다.
+        // 선을 읽기만 하는 각주 구분선·합성 공백 판정이 쪽 블록 추출(선을 거르고 잇는다)보다 먼저 쓴다
         let preExtractedLines = !shifted && !turn ? rawExtractedLines : undefined
         if (marks.length) {
           preExtractedLines ??= extractLines(opList.fnArray, opList.argsArray)
           noteMarks.set(i, { marks, seps: footnoteSeparators(preExtractedLines.horizontals, pageW, pageH) })
         }
+        // 본문 글 밖 여백에 세로로 돌려 찍은 글(arXiv 도장)은 가로 줄 흐름에 섞이면 옆 본문 줄에 붙는다 — 따로 떼어 쪽 첫 문단으로
         const stamp = marginStamp(visible)
         const flow = stamp.length ? visible.filter(it => !stamp.includes(it)) : visible
+        // 가로 쪽 두 쪽 모아찍기는 왼쪽 쪽 → 오른쪽 쪽
         const rightArrows = options?.tables !== false ? await detectRightArrowRegions(imagePage, opList.fnArray, opList.argsArray, imageArrowDirections) : []
         const pageBlocks = orderTwoUpPage(extractPageBlocksWithLines(flow, i, opList, pageW, pageH, undefined, options?.tables !== false, carry, wrapLexicon, rightArrows, pageImageRegions, preExtractedLines), pageW, pageH)
         if (stamp.length) pageBlocks.unshift({ type: "paragraph", text: [...stamp].sort((a, b) => a.y - b.y).map(it => it.text).join(" "), pageNumber: i })
@@ -498,17 +504,21 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       }
     }
 
+    // 쪽 루프 뒤에는 hayro 문서를 쓰지 않는다(OCR·쪽 그림·수식은 pdfiumBuffer 사본). 뒤 단계 전에 닫아 엔진 메모리를 먼저 돌려준다.
+    // 뒤에서 볼 값만 미리 읽어 둔다
     const contentBombs = doc.inputGuard.contentBombs
     const openDecodeLimits = doc.openDecodeLimits
     guardEdits = doc.inputGuard.edits
     doc.close()
     docClosed = true
 
+    // 압축 폭탄으로 풀지 않은 내용 스트림: 내용이 빈 쪽이 그 쪽이다(빈 쪽이 없으면 문서 단위로)
     if (contentBombs) {
       const bomb = `풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`
       if (emptyPages.length) for (const p of emptyPages) { bombPages.add(p); warnings.push({ page: p, message: `페이지 ${p} 내용 스트림이 ${bomb}`, code: "PARTIAL_PARSE" }) }
       else warnings.push({ message: `내용 스트림 ${contentBombs}개가 ${bomb}`, code: "PARTIAL_PARSE" })
     }
+    /** pdfium(OCR·쪽 그림·수식)에 맡기지 않는 쪽: 압축 폭탄 의심 쪽, 문서를 여는 동안 걸렸으면 모든 쪽 */
     const bombSuspect = (p: number) => openDecodeLimits > 0 || bombPages.has(p)
     const parsedPageCount = parsedPages || (pageFilter ? pageFilter.size : effectivePageCount)
     // 문서 단위 이미지 기반 판정 (평균 10자/페이지 미만 = 텍스트층 부재)
@@ -689,6 +699,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     if (options?.removeHeaderFooter !== false && (parsedPageCount >= 3 || headerContext.length)) {
       const removed = removeHeaderFooterBlocks(blocks, pageHeights, warnings, noteMarks, false, headerContext)
       const running = runningLinePatterns(removed.map(ri => blocks[ri]), pageHeights)
+      // 필터링된 블록 제거. removed 는 오름차순·중복 없음이라 한 번 훑어 앞으로 당긴다
       if (removed.length > 0) {
         const drop = new Set(removed)
         let w = 0
