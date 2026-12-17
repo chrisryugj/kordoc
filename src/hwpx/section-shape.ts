@@ -1,5 +1,7 @@
 /** HWPX 도형의 이미지 참조·설명·자손 탐색 — 구조를 변경하지 않는 DOM 조회. */
 import { extractTextFromNode, findChildByLocalName, MAX_XML_DEPTH } from "../shared/xml.js"
+import { pushCapped } from "../shared/warning-cap.js"
+import type { ParseWarning } from "../types.js"
 
 /** 텍스트 pass가 나중 구조 pass에 삭제 여부를 전달할 개체. */
 export const DELETABLE_OBJECT_TAGS = new Set(["tbl", "pic", "shape", "drawingObject", "drawText", "caption",
@@ -134,4 +136,9 @@ export function findTopLevelTbls(el: Node, out: Element[], deletedObjects: WeakS
     if (tag === "hiddenComment") continue
     findTopLevelTbls(ch, out, deletedObjects, depth + 1)
   }
+}
+
+/** 그림·글이 없는 도형을 건너뛴 경고. 도형 수천 개 문서에서 줄마다 나오지 않게 같은 요소는 처음 몇 건 뒤 한 줄로(warning-cap) */
+export function skippedShapeWarning(warnings: ParseWarning[], page: number | undefined, tag: string): void {
+  pushCapped(warnings, "HWPX 개체", `스킵된 요소: ${tag}`, { page, message: `스킵된 요소: ${tag}`, code: "SKIPPED_IMAGE" })
 }

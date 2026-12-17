@@ -3,12 +3,13 @@ import type JSZip from "jszip"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { pushCapped } from "../shared/warning-cap.js"
 import type { ExtractedImage, ParseWarning } from "../types.js"
 import { isScriptedSvg, partExtension } from "../utils.js"
 import { child, DRAW, literal, packagePath, SVG, XLINK } from "./common.js"
 
 /** 그림 확장자 → MIME (DOCX 그림 표와 같은 형식에 WebP) */
-const IMAGE_MIME_BY_EXT: Record<string, string> = {
+export const IMAGE_MIME_BY_EXT: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
   tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml", webp: "image/webp",
 }
@@ -24,7 +25,7 @@ const EXT_BY_MIME: Record<string, string> = {
 }
 
 /** 미리 푼 그림 파트. error 가 있으면 쓸 수 없는 파트(없음·그림 아님·풀기 실패)이고 그 까닭이다 */
-interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }
+export interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }
 
 /**
  * 본문의 draw:image 가 가리키는 패키지 안 그림을 경로마다 한 번씩 푼다. 읽는 쪽(OdtReader)이 동기라 미리 풀어 두고,
@@ -60,8 +61,8 @@ export async function loadPictures(zip: JSZip, text: Element, mediaTypes: Map<st
   return pictures
 }
 
-/** 가린 형식·바이트 → 그림. keep 이 false(images: false)면 바이트는 담지 않는다 */
-function toPicture(mimeType: string | undefined, pathExt: string, data: Uint8Array | undefined, keep: boolean): OdtPicture {
+/** 가린 형식·바이트 → 그림. keep 이 false(images: false)면 바이트는 담지 않는다 (XLSX 그림도 쓴다) */
+export function toPicture(mimeType: string | undefined, pathExt: string, data: Uint8Array | undefined, keep: boolean): OdtPicture {
   // 그림이 아닌 파트: LibreOffice 가 개체(차트 등) 미리보기로 넣는 ObjectReplacements 의 메타파일 등
   if (!mimeType) return { mimeType: "", ext: "", error: "그림 형식을 알 수 없음" }
   const ext = IMAGE_MIME_BY_EXT[pathExt] === mimeType ? pathExt : EXT_BY_MIME[mimeType] ?? "bin"
@@ -92,10 +93,11 @@ export class OdtImages {
 
   constructor(private readonly pictures: Map<string, OdtPicture>, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
 
-  private warn(key: string, message: string): void {
+  /** 파트(key)마다 한 번, 같은 사유(why)는 문서마다 처음 몇 건 뒤 한 줄로(없는 파트 수만큼 경고가 쏟아졌다) */
+  private warn(key: string, why: string, message: string): void {
     if (this.warned.has(key)) return
     this.warned.add(key)
-    this.warnings.push({ code: "SKIPPED_IMAGE", message })
+    pushCapped(this.warnings, "ODT 그림", why, { code: "SKIPPED_IMAGE", message })
   }
 
   private assign(picture: OdtPicture, source: string): string {
@@ -112,7 +114,7 @@ export class OdtImages {
     const data = new Uint8Array(Buffer.from((binary.textContent ?? "").replace(/\s+/g, ""), "base64"))
     const picture = toPicture(data.length ? detectImageMime(data) ?? undefined : undefined, "", data, this.readBytes)
     if (picture.error !== undefined) {
-      this.warn("office:binary-data", `ODT 그림을 읽지 못함 (office:binary-data): ${picture.error}`)
+      this.warn("office:binary-data", picture.error, `ODT 그림을 읽지 못함 (office:binary-data): ${picture.error}`)
       return undefined
     }
     return this.assign(picture, "office:binary-data")
@@ -124,7 +126,7 @@ export class OdtImages {
     const picture = path === undefined ? undefined : this.pictures.get(path)
     if (!path || !picture || picture.error !== undefined) {
       const why = path ? picture?.error ?? "패키지에 파트가 없음" : "패키지 밖 그림(링크)은 읽지 않음"
-      this.warn(path ?? href, `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}`)
+      this.warn(path ?? href, why, `ODT 그림을 읽지 못함 (${path ?? "링크"}): ${why}`)
       return undefined
     }
     const known = this.names.get(path)

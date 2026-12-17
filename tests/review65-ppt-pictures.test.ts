@@ -112,7 +112,10 @@ describe("PPT 되풀이 예산", () => {
     const r = await parse(deck([{ shapes: [...pics, textBox("끝")] }], { bstore: pics.map(() => fbse(2, 0)), pictures: emf }))
     assert.ok(r.success)
     assert.equal(r.images?.length, 16)
-    assert.equal(r.warnings?.filter(w => w.message.includes("메타파일 압축 글이 16MB")).length, 184)
+    // 못 읽은 184개: 같은 사유는 처음 10건 뒤 요약 한 줄로(77회차 그림 경고 상한)
+    const budget = r.warnings?.filter(w => w.message.includes("메타파일 압축 글이 16MB")) ?? []
+    assert.equal(budget.length, 11)
+    assert.match(budget[10].message, /^PPT 그림 경고 174건 생략 \(같은 사유: /)
     assert.match(r.markdown, /끝$/)
   })
 

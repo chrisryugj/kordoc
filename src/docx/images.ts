@@ -10,6 +10,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { pushCapped } from "../shared/warning-cap.js"
 import { blipEmbedId, effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
 
 /** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
@@ -88,7 +89,7 @@ export async function buildImageMap(
     // 그림이 아닌 미디어·OLE 파트(NEVER_READ_RE)는 ZIP 상한에서 빼고 세므로 풀지 않는다: 그림 관계가 .bin 을 가리키면
     // 90MB 짜리 셋(합계 270MB)을 상한(100MB) 밖에서 풀었다
     if (NEVER_READ_RE.test(imgPath)) {
-      warnings.push({ code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${imgPath}` })
+      pushCapped(warnings, "DOCX 그림", "그림이 아닌 파트라 읽지 않음", { code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${imgPath}` })
       continue
     }
 
@@ -114,10 +115,8 @@ export async function buildImageMap(
       imageMap.set(embedId, filename)
       byPart.set(imgPath, filename)
     } catch (err) {
-      warnings.push({
-        code: "SKIPPED_IMAGE",
-        message: `DOCX 이미지 추출 실패 (${imgPath}): ${err instanceof Error ? err.message : String(err)}`,
-      })
+      const why = err instanceof Error ? err.message : String(err)
+      pushCapped(warnings, "DOCX 그림", why, { code: "SKIPPED_IMAGE", message: `DOCX 이미지 추출 실패 (${imgPath}): ${why}` })
     }
   }
   return { imageMap, images }

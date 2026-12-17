@@ -11,6 +11,7 @@ import type { Transform } from "stream"
 import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./record.js"
 import { CfbReadLimitError, type LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
+import { pushCapped } from "../shared/warning-cap.js"
 
 /** CFB FileIndex 엔트리 (cfb 모듈 호환 최소 형태) */
 export interface BinCfbEntry { name?: string; content?: Buffer | Uint8Array }
@@ -269,12 +270,12 @@ export function resolveImageBlocks(
     if (img === undefined) {
       const bin = binDataMap.get(storageId)
       if (!bin) {
-        warnings.push({ page: block.pageNumber, message: `BinData ${storageId} 없음`, code: "SKIPPED_IMAGE" })
+        pushCapped(warnings, "HWP 그림", "BinData 없음", { page: block.pageNumber, message: `BinData ${storageId} 없음`, code: "SKIPPED_IMAGE" })
         resolved.set(storageId, null)
       } else {
         const mime = binMime(bin)
         if (!mime) {
-          warnings.push({ page: block.pageNumber, message: `BinData ${storageId}: 알 수 없는 이미지 형식`, code: "SKIPPED_IMAGE" })
+          pushCapped(warnings, "HWP 그림", "알 수 없는 이미지 형식", { page: block.pageNumber, message: `BinData ${storageId}: 알 수 없는 이미지 형식`, code: "SKIPPED_IMAGE" })
           resolved.set(storageId, null)
         } else {
           imageIndex++
@@ -358,7 +359,7 @@ export function collectHwp5BinDataLenient(lcfb: LenientCfbContainer, readStream 
     try { raw = readStream(`/BinData/${e.name}`) ?? readStream(e.name) } catch (err) {
       // 같은 섹터를 여럿이 가리키는 컨테이너는 읽기 상한에서 멈추고 본문은 낸다. 항목 하나의 크기가 깨진 것은 그 그림만 뺀다
       const stop = err instanceof CfbReadLimitError, why = err instanceof Error ? err.message : "알 수 없는 오류"
-      warnings?.push({ message: stop ? `${e.name} 부터 BinData 를 읽지 않았습니다: ${why}` : `${e.name} 을(를) 읽지 못했습니다: ${why}`, code: "SKIPPED_IMAGE" })
+      if (warnings) pushCapped(warnings, "HWP 그림", why, { message: stop ? `${e.name} 부터 BinData 를 읽지 않았습니다: ${why}` : `${e.name} 을(를) 읽지 못했습니다: ${why}`, code: "SKIPPED_IMAGE" })
       if (stop) break
       continue
     }

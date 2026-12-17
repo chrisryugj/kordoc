@@ -45,6 +45,8 @@ import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, digitFormat, percentDecimals, percentText, type DateKind, type DigitFormat, type PercentDigits } from "../xlsx/parser.js"
 import { MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { sheetNotes, sheetTextObjects } from "./notes.js"
+import { sheetPictureBlocks, workbookPictures } from "./pictures.js"
+import { recordBudget } from "../ppt/record.js"
 import { linkSheetCells } from "../xlsx/sheet-links.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 
@@ -264,19 +266,22 @@ function rawSheetToBlocks(
 // ─── 메인 ─────────────────────────────────────────
 
 export async function parseXlsDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
-  return parseXlsDocumentSync(buffer, options)
+  // 시트 그림은 xlsxImages 를 켰을 때만(본문 칸 밖 자료, 끄면 출력 불변)
+  return parseXlsDocumentSync(buffer, options, undefined, undefined, options?.xlsxImages === true)
 }
 
 /**
  * 동기판: HWP 문서 안 엑셀 개체(OLE)처럼 동기 파서 안에서 읽을 때.
  * tableCells 는 바깥 문서의 표 칸 예산: 주면 시트 표가 그 예산을 함께 쓴다(없으면 통합 문서마다 새 예산).
- * sheetText 는 바깥 문서의 시트 글자 예산: 주면 그 남은 양을 함께 쓴다(없으면 통합 문서마다 1,600만 자)
+ * sheetText 는 바깥 문서의 시트 글자 예산: 주면 그 남은 양을 함께 쓴다(없으면 통합 문서마다 1,600만 자).
+ * pictures 면 시트 그림을 그림 블록과 결과 images 로 낸다: 바깥 문서 안 개체로 읽을 때는 그림 이름이 바깥 문서 그림과 겹치니 끈다
  */
 export function parseXlsDocumentSync(
   buffer: ArrayBuffer | Uint8Array,
   options?: ParseOptions,
   tableCells?: TableCellBudget,
   sheetText?: SheetTextBudget,
+  pictures = false,
 ): InternalParseResult {
   const buf = buffer instanceof Uint8Array ? Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength) : Buffer.from(buffer)
 
@@ -363,6 +368,9 @@ export function parseXlsDocumentSync(
   const textBudget: SheetTextBudget = sheetText ?? { left: MAX_SHEET_TEXT }
   textBudget.cells ??= tableCells
   const readBofs = new Map<number, string>() // 읽은 시트 BOF 레코드 순번 → 처음 읽은 시트 이름
+  // 그림: OfficeArt 레코드 걷기는 통합 문서 하나에 예산 하나. QR(qrCodes)은 images: false 여도 그림을 읽는다(바이트는 parse() 가 뗀다)
+  const drawingBudget = recordBudget()
+  const store = pictures ? workbookPictures(records, globals.endIndex, options?.images !== false || options?.qrCodes === true, drawingBudget) : undefined
   for (let i = 0; i < totalSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
     const meta = globals.sheets[i]
@@ -407,6 +415,14 @@ export function parseXlsDocumentSync(
       for (const b of blocks) allBlocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
       for (const text of sheetTextObjects(records, bofIdx)) allBlocks.push({ type: "paragraph", text, pageNumber: i + 1 })
+      // 그림 — 글상자 글 뒤에 그리는 차례대로
+      if (store) {
+        for (const b of sheetPictureBlocks(records, bofIdx, store, i + 1, warnings, drawingBudget, options?.imageAlt === true)) {
+          // 그림 설명도 시트 글자 예산에 든다(글상자 글과 같다): 넘으면 설명만 뺀다
+          if (b.alt && b.alt.length > textBudget.left) { delete b.alt; textBudget.left = 0 } else if (b.alt) textBudget.left -= b.alt.length
+          allBlocks.push(b)
+        }
+      }
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(XLSX 칸 메모와 같다)
       for (const m of sheetNotes(records, bofIdx, sheet.cells)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
     } catch (e) {
@@ -423,12 +439,14 @@ export function parseXlsDocumentSync(
     pageCount: totalSheets,
   }
   const located = memos.length ? locateMemoBlocks(allBlocks, memos, warnings) : []
+  if (drawingBudget.exhausted) warnings.push({ message: "XLS 그리기 레코드가 상한을 넘어 뒤 그림은 읽지 않았습니다", code: "PARTIAL_PARSE" })
 
   return {
     markdown: blocksToMarkdown(allBlocks, { tableFormat: options?.tableFormat }),
     blocks: allBlocks,
     metadata,
     warnings: warnings.length > 0 ? warnings : undefined,
+    ...(store?.images.length ? { images: store.images } : {}),
     ...(located.length ? { memos: located } : {}),
   }
 }

@@ -8,6 +8,7 @@ import type { CellContext, IRBlock, IRTable } from "../types.js"
 import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
 import type { Hwp5Ctx } from "./body-state.js"
+import { pushCapped } from "../shared/warning-cap.js"
 
 // ─── 수식 ────────────────────────────────────────────
 
@@ -152,7 +153,7 @@ export function pictureToImageBlock(data: Buffer, ctx: Hwp5Ctx): IRBlock | null 
 
   const item = ctx.docInfo?.binData[binDataId - 1]
   if (item?.kind === "link") {
-    ctx.warnings.push({ page: ctx.page, message: `외부 연결 이미지 (binDataId ${binDataId})`, code: "SKIPPED_IMAGE" })
+    pushCapped(ctx.warnings, "HWP 그림", "외부 연결 이미지", { page: ctx.page, message: `외부 연결 이미지 (binDataId ${binDataId})`, code: "SKIPPED_IMAGE" })
     return null
   }
   // DocInfo BIN_DATA가 없으면 binDataId == storageId 관례에 폴백
