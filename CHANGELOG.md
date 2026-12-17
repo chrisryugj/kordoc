@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.97] - 2026-12-17
+
+### Added
+
+- `chartImages`(CLI `--chart-images`, 기본 끔): HWP·HWPX 차트를 rhwp 로 그려 PNG 나 WebP 그림 블록과 결과 `images` 로 낸다. 차트를 담은 OLE 개체가 없는 문서는 조판하지 않는다. 조판은 worker 스레드에서 돌리고 시간(30초에 입력 1MB마다 10초, 최대 5분)·JS 힙 512MB·wasm 메모리 1.5GB 상한을 넘으면 그때까지 그린 그림만 남기고 `SKIPPED_IMAGE` 를 낸다. 본문 파싱은 그대로 끝난다. `@rhwp/core`·`sharp` 가 없으면 `SKIPPED_IMAGE` 경고만 낸다. 문서당 그림 200개·128MB·1,000쪽, 그림 한 변 2048, SVG 2MB 상한. 코퍼스 HWP·HWPX 4,165건에서 그림 161개, 죽음·예외 0 (#379)
+- `xlsxImages`(CLI `--xlsx-images`, 기본 끔): XLSX·XLS 시트에 놓인 그림을 그 자리 그림 블록과 `images` 로 내고, `imageAlt` 를 켜면 그림 설명(XLSX `xdr:cNvPr descr`, XLS `wzDescription`)을 `imageAlt` 로 싣는다. XLS 는 글상자 뒤 도형이 Continue 레코드로 이어져도 그리기 데이터를 모아 읽고, 잘린 그리기는 `PARTIAL_PARSE` 로 알린다. 바깥 주소 그림(`TargetMode="External"`·`r:link`)은 읽지 않고 주소 없는 `SKIPPED_IMAGE` 를 문서당 한 번 낸다 (#383, #384, #385, #386)
+
+### Fixed
+
+- HWPX 쪽 번호: 표 앵커 줄에 글이 없고 그 빈 줄만 다음 쪽으로 넘어간 표를 앞 쪽에 둔다(#381 n18, 한컴 PDF 18/0). HWP 경로에도 같은 판정을 넣었다 (#382)
+- HWP·HWPX 쪽 번호: 앵커 줄 vertpos 가 앞 줄보다 커서 쪽 넘김을 알아보지 못한 쪽 넘김 표를 앞 문단 끝에서 다시 흘려 앵커 줄 바로 위에서 끝날 때 그 흐름을 쓴다(#381 8-rows, 한컴 PDF 4/4). 첫 쪽 몫이 저장 표 높이와 맞으면 문단 위 간격 앞에서 표를 시작하고, 끝 쪽 맨 위로 넘긴 행 조각만큼 위에 저장된 뒤 문단은 같은 쪽에 둔다. rhwp issue1133 footer15·bottom15 가 4쪽에서 PDF 와 같은 3쪽, korea-kr 156782410 이 7쪽에서 PDF 와 같은 6쪽이 됐다
+- HWP·HWPX: 칸에 줄 정보가 하나도 없는 표는 칸 글을 줄 수 × 글자 크기 × 3 까지 키워 다시 흘려 보고, 행 쪽이 달라질 수 있으면 그 표가 시작하는 쪽부터 `PAGE_BOUNDARY_APPROXIMATE` 를 내고 그 행의 `rowPages` 를 `inferred` 로 둔다. 쪽 번호는 바꾸지 않는다. 같은 파일의 한컴 인쇄 결과가 18/8 과 26 으로 갈려 맞출 기준이 없다 (#380)
+- 결과: 코퍼스 HWP 1,700건·HWPX 2,465건 중 쪽 정보가 바뀐 문서 4건, 한컴 PDF 와 대조해 모두 맞아짐(나빠짐 0). Markdown·blocks·경고는 그대로다
+- 그림 경고 상한: 같은 코드·사유의 그림 경고는 문서마다 처음 10건만 그대로 남기고 나머지는 "경고 N건 생략" 한 줄로 합친다(XLSX·XLS·PPT·ODT·DOCX·PPTX·HWPX·HWP·HWP3). 없는 그림 파트 2만 개짜리 문서의 경고가 1만 줄에서 11줄이 됐다. 코퍼스에는 같은 사유가 10건을 넘는 문서가 없어 출력이 그대로다
+- .ppt: 그림 저장소(FBSE) 뒤 바이트가 그림 레코드일 때만 품은 그림으로 읽는다
+- 차트 값(`charts`): 숫자를 유효숫자 15자리로 정리해 `0.30000000000000004` 같은 꼬리를 지우고 13자리 시각 값은 구분한다
+- `inlineImages`: 쪽별 마크다운(`pages[]`)과 청크에도 data URI 그림을 넣는다. 종전엔 저장되지 않는 `image_001.png` 참조가 남았다
+
+### Documentation
+
+- `layoutTables`: 표 판정은 바꾸지 않는다고 적었다. 선 없는 두 열 배치는 오른쪽 글이 20자 안이면 표로, 48자를 넘거나 21~48자라도 줄 간격이 24pt(또는 글자 크기 2.8배)보다 넓으면 줄 글로 읽고, "1)" 부터 차례로 느는 번호면 목록이 된다. 목록 항목은 번호와 설명 사이에 탭을 남긴다 (#387)
+
 ## [4.25.96] - 2026-12-17
 
 ### Fixed
