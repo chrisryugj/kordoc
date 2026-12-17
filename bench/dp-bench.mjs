@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Upstage DP-Bench 예측 생성기. 실행 방법은 docs/benchmarks.md 의 DP-Bench 항목.
+// Upstage DP-Bench 예측 생성기. 실행 방법은 docs/benchmarks/dp-bench.md.
 import { execFileSync } from "node:child_process"
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"

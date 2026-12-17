@@ -18,7 +18,7 @@ kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x
 
 <sub>HWP, HWPX, PDF ve taranmış görsel olarak verilen tek bir mevzuat eki için gerçek çıktı. Dördü de birleştirilmiş hücreleri (`rowspan`, `colspan`) aynı tablo yapısında okur. Görsellerde OCR otomatik olarak devreye girer.</sub>
 
-- 📊 **Herkese açık PDF kıyaslamasında 0.965 genel puan**: opendataloader-bench, 200 belge; herkese açık liderlik tablosundaki 12 ayrıştırıcının tamamından yüksek (2026-09-29 kaydı; 4.24.50 sürümünde ölçüldü). [Ölçüm ayrıntıları](docs/benchmarks-en.md#pdf--markdown--opendataloader-bench)
+- 📊 **Herkese açık PDF kıyaslamasında 0.965 genel puan**: opendataloader-bench, 200 belge; herkese açık liderlik tablosundaki 12 ayrıştırıcının tamamından yüksek (2026-09-29 kaydı; 4.24.50 sürümünde ölçüldü). [Ölçüm ayrıntıları](docs/benchmarks/opendataloader-bench-en.md#pdf--markdown--opendataloader-bench)
 - 🇰🇷 **%100 Korece belge tablo yapısı eşleşmesi**: 2.424 özgün HWPX belgesindeki **10.344 görünür tablonun** tamamı. [Doğrulama](#doğrulama)
 - 🧩 **Claude eklenti dizininde yayımlandı**: **1.700+ kurulum** (2026-11-14 itibarıyla). Ayrıca resmi MCP Registry'de listelenmektedir.
 
