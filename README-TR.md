@@ -95,7 +95,7 @@ await writeFile("report.hwpx", Buffer.from(hwpx))
 
 ## Özellikler
 
-- **Okuma**: Markdown, IR, sayfa metni, RAG parçaları, yerel OCR (el yazısı dahil), görsellerdeki QR kod değerleri (`--qr-codes`), tüm görseller için tek görsel biçimi (`--image-format png|webp`), tablo olarak grafik verileri ve liste olarak SmartArt (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, ODT)
+- **Okuma**: Markdown, IR, sayfa metni, RAG parçaları, yerel OCR (el yazısı dahil), görsellerdeki QR kod değerleri (`--qr-codes`), tüm görseller için tek görsel biçimi (`--image-format png|webp`), tablo olarak grafik verileri ve liste olarak SmartArt (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, ODT), PNG veya WebP olarak grafik çizimleri (`--chart-images`, HWP, HWPX, `@rhwp/core` ve `sharp` gerekir)
 - **Karşılaştırma ve düzenleme**: Blok/hücre farkları, biçimi koruyan HWPX/HWP yamaları, örnek bir belgenin biçiminde yeni içerik
 - **Oluşturma**: Markdown → HWPX veya HWP (HWP için `npm install @rhwp/core`, ardından `-o doc.hwp`), resmi belge ön ayarları, birim şablonları (`--template`) ve rapor PDF görünümü (`--layout`), içindekiler sayfa numaraları, tablolar, denklemler ve grafikler
 - **Dönüştürme**: Biçimlendirmeyi koruyarak HWP 5.x → HWPX (yazı tipleri, paragraf biçimleri, tablolar, resimler, şekiller, denklemler, üst bilgiler, dipnotlar, grafikler; dağıtım korumalı ve değişiklik izlemeli belgeler dahil). PDF, DOCX ve diğerleri `-o document.hwpx` ile okunan içerikten HWPX'e dönüştürülür

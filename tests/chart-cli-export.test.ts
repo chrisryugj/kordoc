@@ -7,6 +7,7 @@ import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import JSZip from "jszip"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
+import { budget } from "./time-budget.js"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const chartMarkdown = [
@@ -16,7 +17,7 @@ const chartMarkdown = [
 function run(args: string[]) {
   return spawnSync(process.execPath, ["--import", "tsx", cli, ...args, "--chart-images"], {
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: budget(30_000),
   })
 }
 
