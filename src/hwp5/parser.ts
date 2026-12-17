@@ -25,7 +25,7 @@ import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
-import { oleObjectBlocks } from "./ole-chart.js"
+import { oleHoldsChart, oleObjectBlocks } from "./ole-chart.js"
 import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { clearSectionOleReferences, hwp5OleAnchorPages, hwp5OleControls, suppressDeletedChartReferences } from "./chart-render-source.js"
 
@@ -449,7 +449,18 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       warnings.push({ code: "SKIPPED_IMAGE", message: "본문 구역 수 상한을 넘어 차트 그림을 생략했습니다" })
       chartSource = { chartRenderBuffer: null }
     } else {
-      chartSource = prepareChartRenderSource(c, sections, decodedSections, chartAnchorPages, chartTableAnchorPages, layoutPages ? sectionDetects : undefined)
+      // 차트를 담은 OLE 개체(rhwp 가 차트로 그리는 개체)가 없으면 문서 조판을 부르지 않는다. 읽기 상한에 걸려 모르면 조판한다
+      const chartOles = new Map<number, boolean>()
+      const holdsChart = (record: HwpRecord): boolean => {
+        const id = record.data.length >= 14 ? record.data.readUInt16LE(12) : 0
+        if (!chartOles.has(id)) {
+          const entry = id ? docInfo?.binData[id - 1] : undefined
+          const data = entry && entry.kind !== "link" && entry.storageId ? readOle(entry.storageId) : undefined
+          chartOles.set(id, data ? oleHoldsChart(data) : oleReadLimited)
+        }
+        return chartOles.get(id)!
+      }
+      chartSource = prepareChartRenderSource(c, sections, decodedSections, chartAnchorPages, chartTableAnchorPages, holdsChart, layoutPages ? sectionDetects : undefined)
     }
   }
   const readChartOle: InternalParseResult["readChartOle"] = async (section, paragraph, control, renderWarnings, cell) => {
@@ -470,6 +481,7 @@ function prepareChartRenderSource(
   decoded: (DecodedSection | null)[],
   chartAnchorPages: Map<number, Map<number, number>>,
   chartTableAnchorPages: Map<number, Map<number, Map<number, number>>>,
+  holdsChart: (oleRecord: HwpRecord) => boolean,
   detects?: (Hwp5SectionPageDetect | null)[],
 ): Pick<InternalParseResult, "chartRenderBuffer" | "chartAnchorPages" | "chartTableAnchorPages"> {
   const { cfb, lenientCfb, distribution, compressed, encrypted, header, warnings } = c
@@ -481,11 +493,13 @@ function prepareChartRenderSource(
     : lenientCfb?.hasStorage("/ViewText")
   const copy = track || (!distribution && !!hasView) || decoded.some(section => section?.truncated)
   const aesPadded = distribution && !compressed
+  // 차트를 담은 OLE 개체가 없으면(엑셀 개체 등만 있어도) 조판하지 않는다
   let noOleRecords = false
   try {
     noOleRecords = decoded.every(section => !completeChartSection(section, aesPadded).records
-      .some(record => record.tagId === TAG_SHAPE_COMPONENT_OLE))
+      .some(record => record.tagId === TAG_SHAPE_COMPONENT_OLE && holdsChart(record)))
   } catch { /* 손상된 섹션은 기존 조판 경로에서 처리한다. */ }
+  if (noOleRecords && !copy) return { chartRenderBuffer: null }
   if (!copy && !chartAnchorPages.size && !noOleRecords) return {}
 
   try {

@@ -6,6 +6,7 @@ import { childrenByLocalName, elementChildren, findChildByLocalName, localName, 
 import type { DocumentMetadata, NativeChartImage, ParseOptions, ParseWarning } from "../types.js"
 import type { HwpxChartParts } from "./chart-parts.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
+import { oleHoldsChart } from "../hwp5/ole-chart.js"
 import { createXmlParser, utf8Text, type WalkCtx } from "./parser-shared.js"
 import { inheritMasterParity, masterPageIds, masterStories, runningStories } from "./running-stories.js"
 import { DELETABLE_OBJECT_TAGS, orphanDeleteBegins } from "./section-shape.js"
@@ -104,6 +105,8 @@ export class HwpxChartRenderSource {
   private readonly rewrittenXml = new Map<string, string>()
   private readonly candidates: Array<Candidate & { section: number }> = []
   private oleCount = 0
+  /** 본문이 가리키는 OLE 개체 참조(binaryItemIDRef). 차트를 담은 개체가 없으면 문서 조판을 부르지 않는다 */
+  private readonly oleRefs = new Set<string>()
   private readonly oleFiles = new Map<string, string>()
 
   private readonly omittedSections = new Set<string>()
@@ -119,6 +122,21 @@ export class HwpxChartRenderSource {
     const name = this.oleFiles.get(`${section}:${paragraph}:${cell ?? ""}`)
     const file = name && this.zip.file(name)
     if (file) return this.parts.readBytes(file)
+  }
+
+  /** 본문 OLE 개체 가운데 rhwp 가 차트로 그리는 개체가 있나(oleHoldsChart). 읽다 실패하면 있다고 본다(종전처럼 조판) */
+  private async hasChartOle(): Promise<boolean> {
+    for (const ref of this.oleRefs) {
+      const name = this.parts.olePath(ref)
+      const file = name && this.zip.file(name)
+      if (!file) continue
+      try {
+        if (oleHoldsChart(await this.parts.readBytes(file))) return true
+      } catch {
+        return true
+      }
+    }
+    return false
   }
 
   private indexOles(p: Element, section: number, paragraph: number): void {
@@ -280,7 +298,11 @@ export class HwpxChartRenderSource {
           changed = true
           continue
         }
-        if (tag === "ole") oleCount++
+        if (tag === "ole") {
+          oleCount++
+          const ref = child.getAttribute("binaryItemIDRef")?.trim()
+          if (ref) this.oleRefs.add(ref)
+        }
         if (tag === "switch") {
           const branches = elementChildren(child)
           const initial = hwpxSwitchBranch(child)
@@ -438,7 +460,7 @@ export class HwpxChartRenderSource {
       warn("문서의 처음 1,000쪽까지만 차트 그림을 확인했습니다")
     }
     if (this.omittedSections.size) warn("일부 섹션을 읽지 못해 해당 구역의 차트 그림을 확인하지 못했습니다")
-    if (!this.oleCount) return { charts, legacy: null }
+    if (!this.oleCount || !this.omittedSections.size && !(await this.hasChartOle())) return { charts, legacy: null }
     const anchors = pagination.pageMode === "layout" ? this.anchorPages : undefined
     if (!this.rewrittenXml.size && !this.omittedSections.size) return { charts, legacy: undefined, anchors }
     try {
