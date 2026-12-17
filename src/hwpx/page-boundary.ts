@@ -146,16 +146,20 @@ function inlineObjectSlots(p: Element): { objs: Array<{ el: Element; pos: number
 }
 
 /**
- * 칸 직접 문단의 줄마다 되돌림(rolledBack). 같은 vertpos 는 글이나 글자처럼 놓은 개체가 있는 문단의 첫 줄(또는 문단 안 둘째 줄부터라도
- * 앞 줄이 자리를 차지한 뒤 쪽 맨 위 vertpos=0 에서 다시 시작하는 줄)만 본다: 한 자리에 겹쳐 저장한 빈 문단(rhwp 86712 조문 대비표 칸: 빈 문단
- * 수백 개가 모두 0), 칸 첫 문단이 아닌 단 정의(colPr) 문단(줄을 0 부터 다시 센다. 렌더러 startsColumnZone, 보도자료 글자처럼 놓은 1칸 표)은
- * 쪽 나눔이 아니다
+ * 칸 직접 문단의 줄마다 되돌림(rolledBack). 같은 vertpos 는 글이나 글자처럼 놓은 개체가 있는 문단의 첫 줄(또는 글자처럼 놓은 개체가 있는
+ * 문단이면 둘째 줄부터라도 앞 줄이 자리를 차지한 뒤 쪽 맨 위 vertpos=0 에서 다시 시작하는 줄)만 본다: 한 자리에 겹쳐 저장한 빈 문단(rhwp 86712
+ * 조문 대비표 칸: 빈 문단 수백 개가 모두 0), 칸 첫 문단이 아닌 단 정의(colPr) 문단(줄을 0 부터 다시 센다. 렌더러 startsColumnZone, 보도자료
+ * 글자처럼 놓은 1칸 표)은 쪽 나눔이 아니다. 개체 없는 글 문단의 둘째 줄 vertpos=0(첫 줄만 쪽 바닥에 남긴 행)은 세지 않는다: 행 높이 흐름과
+ * 겹쳐 쪽을 더 센다(2025 행정업무운영 편람 조문 대비표 4쪽 더, rhwp issue1937 부담금 표 뒤 문단 1쪽 앞으로. 한컴 PDF 대조).
+ * strict(행 높이 흐름이 있는 칸)면 같은 vertpos 는 글자처럼 놓은 개체 문단만 본다: 글 줄을 0 에 다시 적은 칸은 같은 쪽이지만(별표 "3. 인력"),
+ * 앞 글 줄과 같은 0 에 놓인 개체 줄은 다음 쪽이다(rhwp issue5966 "다. - 1. 구입강제" 뒤 글자처럼 놓은 표, 한컴 2020 PDF 126쪽)
  */
 function paraBacks(p: Element, prev: PrevSeg, strict = false): boolean[] {
   const zone = prev.v > Number.NEGATIVE_INFINITY && childElements(p).some(r => localName(r) === "run"
     && childElements(r).some(c => localName(c) === "ctrl" && childElements(c).some(e => localName(e) === "colPr")))
-  const same = !strict && !zone && (paraText(p).trim() !== "" || hasInlineObject(p))
-  return linesegsOf(p).map((s, k) => rolledBack(s, prev, same && (k === 0 || numAttr(s, "vertpos") === 0)))
+  const obj = hasInlineObject(p)
+  const same = !zone && (strict ? obj : paraText(p).trim() !== "" || obj)
+  return linesegsOf(p).map((s, k) => rolledBack(s, prev, same && (k === 0 || (obj && numAttr(s, "vertpos") === 0))))
 }
 
 function unwrapChartSwitch(el: Element): Element {
@@ -309,8 +313,10 @@ function cellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
-    let start = base + (rowStart?.[c.row] ?? 0)
-    if (!rowStart) for (const [r, m] of rowMax) if (r < c.row) start += m
+    // 위 행들의 칸 되돌림(쪽 나눔)만큼은 내려간다: 행 높이 흐름이 개체 줄이 남긴 쪽 바닥을 몰라 행 시작을 앞 쪽에 둔 표(rhwp issue5966)
+    let above = 0
+    for (const [r, m] of rowMax) if (r < c.row) above += m
+    const start = base + Math.max(rowStart?.[c.row] ?? 0, above)
     out.set(c.tc, c.paras.map(p => ({ text: p.text, page: start + p.resets })))
     for (const p of c.paras) for (const t of p.inlines) {
       const pg = start + t.reset
@@ -463,6 +469,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     let paraFirst = true
     let startPage = cur
     let breaks: { line: number; page: number }[] | undefined
+    const inlineObj = hasInlineObject(p)
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -478,8 +485,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       const brk = v < prevV
         ? (!multiCol || h <= prevH)
         // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다: 쪽 바닥 아래에 남긴 빈 문단들이 한 자리에 겹쳐 저장된다(렌더러 쪽 프리패스와 같은 규칙)
-        // 문단 안 둘째 줄부터도 앞 줄이 자리를 차지했고(prevSegEnd > 0) 새 줄이 쪽 맨 위(v === 0)에서 다시 시작하면 다음 쪽이다
-        : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) : v === 0 && prevSegEnd > 0 && vs > 0))
+        // 글자처럼 놓은 개체가 있는 문단은 둘째 줄부터도 앞 줄이 자리를 차지했고(prevSegEnd > 0) 새 줄이 쪽 맨 위(v === 0)에서 다시 시작하면
+        // 다음 쪽이다(쪽급 개체 줄 둘). 개체 없는 글 문단의 0, 0 줄은 쪽 나눔이 아니다(paraBacks)
+        : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
         // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
         // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
@@ -543,7 +551,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     paraPage.set(p, startPage)
     if (breaks && trackChartPages) splitChartPages.set(p, savedChartPages(p, segs, breaks, startPage))
     // 글자처럼 놓은 개체(표·그림·도형)가 든 줄이 캐시에서 문단 시작 쪽보다 뒤 쪽이면 그 개체 블록을 그 쪽에 (hwp5/page-boundary.ts ctrlPages 와 대칭)
-    if (breaks && hasInlineObject(p)) {
+    if (breaks && inlineObj) {
       const { objs, starts } = inlineObjectSlots(p)
       for (const { el, pos } of objs) {
         let page = startPage

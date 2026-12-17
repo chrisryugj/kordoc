@@ -192,6 +192,32 @@ describe("1×1 여러 쪽 틀 표 + 글자처럼 취급 개체의 페이지 번�
     }
   })
 
+  it("글자처럼 놓은 개체가 없는 글 문단의 둘째 줄이 첫 줄과 같은 vertpos=0 이어도 쪽을 더 세지 않는다(일반 본문·1×1 칸)", async () => {
+    // 문단 안 vertpos=0 되돌림은 쪽급 개체 줄에서만 본다. 글 문단의 줄 vertpos [0, 0, 1522, 3044](2025 행정업무운영 편람 조문 대비표,
+    // rhwp issue1937 부담금 표)를 쪽 나눔으로 세면 행 높이 흐름과 겹쳐 한컴 PDF 보다 쪽이 늘거나 표 뒤 문단이 앞 쪽으로 당겨졌다
+    const law = para(textRun("제39조(공고) 제36조에 따른 등록기관은 관인을 등록 또는 재등록하거나 폐기하였을 때에는 공고하여야 한다"),
+      [seg(0, 1050, 0, 472), seg(0, 1050, 37, 472), seg(1522, 1050, 70, 472), seg(3044, 1050, 114, 472)])
+    const bodyParas = [
+      para(`<hp:run charPrIDRef="0">${secPr}<hp:t>1쪽 머리</hp:t></hp:run>`, [seg(0)]),
+      para(textRun("1쪽 끝 문단"), [seg(60000)]),
+      law,
+      para(textRun("2쪽 조문 뒤"), [seg(4566)]),
+    ].join("")
+    const cellParas = [para(textRun("1쪽 머리"), [seg(0)]), para(textRun("1쪽 끝 문단"), [seg(60000)]), law, para(textRun("2쪽 조문 뒤"), [seg(4566)])].join("")
+    for (const [kind, xml] of [["body", bodyParas], ["cell", outer1x1Frame(cellParas, 70000)]] as const) {
+      for (const [fmt, buf] of await bothFormats(xml)) {
+        const tag = `${kind}/${fmt}`
+        const r = await parse(buf)
+        assert.ok(r.success, tag)
+        if (!r.success) continue
+        const byText = (needle: string) => r.blocks.find(b => (b.text ?? "").includes(needle))?.pageNumber
+        assert.equal(r.metadata?.pageCount, 2, tag)
+        assert.equal(byText("제39조(공고)"), 2, tag)
+        assert.equal(byText("2쪽 조문 뒤"), 2, tag)
+      }
+    }
+  })
+
   it("같은 문단 안 앞 텍스트 뒤에서 글자처럼 취급 그림(pic/gso)만 다음 쪽으로 넘어간 경우(일반 본문·1×1 셀 모두) 그림이 2쪽이다", async () => {
     const lead = "그림 안내" // 5 WCHAR
     const bodyParas = [
@@ -454,6 +480,34 @@ describe("HWPX 글자처럼 취급 개체의 글자 자리는 렌더 문단 모�
       }
     })
   }
+})
+
+describe("글 문단의 문단 안 vertpos=0 줄은 쪽을 더 세지 않는다 (코퍼스)", () => {
+  // rhwp issue1937 부담금 표: 행 3 칸 문단 줄이 [0, 0] 으로 저장됐다(첫 줄만 20쪽 바닥). 이를 칸 되돌림으로 세면 표가 행 높이 흐름 대신
+  // 칸 되돌림 쪽 수로 흘러 표 뒤 "2) 금전납부의무 완화 대상자" 가 21쪽으로 당겨졌다(한컴 2020 PDF 22쪽, 50쪽)
+  const file = fileURLToPath(new URL("../bench/corpus/rhwp/issue1937_rowbreak_footnote_overpagination.hwp", import.meta.url))
+  it("issue1937: 50쪽, 표 뒤 문단 22쪽", { skip: !existsSync(file) }, async () => {
+    const r = await parse(readFileSync(file))
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.metadata?.pageCount, 50)
+    assert.equal(r.blocks.find(b => b.type !== "table" && (b.text ?? "").includes("금전납부의무 완화 대상자"))?.pageNumber, 22)
+  })
+})
+
+describe("행 높이 흐름이 있는 틀 표에서도 글자처럼 놓은 개체 줄의 쪽 나눔을 센다 (코퍼스)", () => {
+  // rhwp issue5966 가맹사업 심사지침(한컴 2020 PDF 142쪽): 틀 칸의 "다. - 1. 구입강제" 줄이 125쪽 바닥, 같은 vertpos 0 에 놓인 글자처럼
+  // 놓은 표는 126쪽. 칸 되돌림 수가 흘린 쪽 수와 같아 행 높이 흐름의 행 시작 쪽을 쓰는 길에서 개체 줄을 빼면 표가 125쪽, 흐름이 개체가 남긴
+  // 쪽 바닥을 몰라 뒤 행 "4. 부당한 손해배상의무 부과행위" 가 132쪽에 놓였다
+  const file = fileURLToPath(new URL("../bench/corpus/rhwp/issue5966/1130000-202100008_franchise_review_report.hwp", import.meta.url))
+  it("issue5966: 구입강제 표 126쪽, 4. 부당한 손해배상의무 부과행위 133쪽", { skip: !existsSync(file) }, async () => {
+    const r = await parse(readFileSync(file))
+    assert.ok(r.success)
+    if (!r.success) return
+    const box = r.blocks.find(b => b.table?.cells[0]?.[0]?.text.startsWith("가맹점사업자에게 가맹사업의 경영과 무관하거나"))
+    assert.equal(box?.pageNumber, 126)
+    assert.equal(r.blocks.find(b => b.text === "4. 부당한 손해배상의무 부과행위")?.pageNumber, 133)
+  })
 })
 
 describe("HWP5 틀 표 풀기 뒤 남은 띠 표는 레이아웃 표 해체로 다시 풀지 않는다", () => {

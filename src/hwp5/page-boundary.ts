@@ -112,7 +112,7 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
       // 같은 vertpos 는 글이나 글자처럼 놓은 개체가 있는 문단의 첫 줄만 쪽 나눔으로 본다. 칸 첫 문단이 아닌 단 정의 문단(뒤따르는
       // CTRL_HEADER "cold")은 줄을 0 부터 다시 센다(hwpx/page-boundary.ts paraBacks)
       const pt = concatParaText(records, pi + 1, pe, 3)
-      let same = pt ? recordText(pt).trim() !== "" : false, hasCold = false
+      let same = pt ? recordText(pt).trim() !== "" : false, hasCold = false, obj = false
       const segRecs: Buffer[] = []
       for (let y = pi + 1; y < pe; y++) {
         const q = records[y]
@@ -121,7 +121,7 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
         else if (q.tagId === TAG_CTRL_HEADER && q.data.length >= 4) {
           const cid = normalizeCtrlId(q.data.readUInt32LE(0))
           if (cid === CTRL_ID_COLD && prevV > Number.NEGATIVE_INFINITY) hasCold = true
-          else if (q.data.length >= 8 && OBJECT_CTRLS.has(cid) && (q.data.readUInt32LE(4) & 1) === 1) same = true
+          else if (q.data.length >= 8 && OBJECT_CTRLS.has(cid) && (q.data.readUInt32LE(4) & 1) === 1) same = obj = true
         }
       }
       if (hasCold) same = false
@@ -129,8 +129,9 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
       for (const data of segRecs) {
         for (let off = 0; off + 36 <= data.length; off += 36) {
           const v = data.readInt32LE(off + 4), h = data.readInt32LE(off + 24), vs = data.readInt32LE(off + 8)
-          // 자리를 차지한 앞 줄과 같은 vertpos 가 같거나 왼쪽에서 다시 와도 쪽 나눔(첫 줄만 앞 쪽에 남긴 칸 또는 문단 안 둘째 줄부터 vertpos=0 으로 넘어간 줄)
-          if (v < prevV || (same && (segIdx === 0 || v === 0) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)) { cell.resets++; carried += prevSp }
+          // 자리를 차지한 앞 줄과 같은 vertpos 가 같거나 왼쪽에서 다시 와도 쪽 나눔(첫 줄만 앞 쪽에 남긴 칸, 또는 글자처럼 놓은 개체가 있는 문단의
+          // 둘째 줄부터 vertpos=0 으로 넘어간 줄. 개체 없는 글 문단의 0, 0 줄은 세지 않는다: hwpx/page-boundary.ts paraBacks)
+          if (v < prevV || (same && (segIdx === 0 || (obj && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)) { cell.resets++; carried += prevSp }
           prevV = v
           prevH = h
           prevSp = data.readInt32LE(off + 20)
@@ -208,14 +209,15 @@ function hwp5CellParaPages(
           }
         }
       }
-      const same = !rowStart && !hasCold && (text.trim() !== "" || hasInlineObj)
+      // 행 높이 흐름(rowStart)이 있으면 같은 vertpos 는 글자처럼 놓은 개체 문단만 본다(hwpx/page-boundary.ts paraBacks strict)
+      const same = !hasCold && (rowStart ? hasInlineObj : text.trim() !== "" || hasInlineObj)
       let paraReset = resets, segIdx = 0
       const lineResets: Array<[number, number]> = []
       for (const data of segRecs) {
         for (let off = 0; off + 36 <= data.length; off += 36) {
           const tp = data.readUInt32LE(off)
           const v = data.readInt32LE(off + 4), h = data.readInt32LE(off + 24), vs = data.readInt32LE(off + 8)
-          const back = v < prevV || (same && (segIdx === 0 || v === 0) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
+          const back = v < prevV || (same && (segIdx === 0 || (hasInlineObj && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
           if (back) resets++
           if (segIdx === 0) paraReset = resets
           lineResets.push([tp, resets])
@@ -244,8 +246,10 @@ function hwp5CellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
-    let startPage = base + (rowStart?.[c.row] ?? 0)
-    if (!rowStart) for (const [r, m] of rowMax) if (r < c.row) startPage += m
+    // 위 행들의 칸 되돌림만큼은 내려간다(hwpx/page-boundary.ts cellParaPages 와 같다)
+    let above = 0
+    for (const [r, m] of rowMax) if (r < c.row) above += m
+    const startPage = base + Math.max(rowStart?.[c.row] ?? 0, above)
     out.set(c.lhIdx, c.paras.map(p => ({ text: p.text, page: startPage + p.resets })))
     for (const p of c.paras) for (const t of p.inlines) {
       const pg = startPage + t.reset
@@ -354,6 +358,12 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     const linePos: Array<[number, number]> = [], ctrlOrd = new Map<number, number>()
     const paraText = concatParaText(records, i + 1, j, 1)
     const hasText = paraText ? recordText(paraText).trim() !== "" : false
+    // 글자처럼 놓은 개체(표·그리기 개체·수식·OLE)가 있는 문단만 둘째 줄부터의 vertpos=0 되돌림을 쪽 나눔으로 본다(hwpx/page-boundary.ts 와 같다)
+    let inlineObj = false
+    for (let k = i + 1; k < j && !inlineObj; k++) {
+      const r = records[k]
+      inlineObj = r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 8 && OBJECT_CTRLS.has(normalizeCtrlId(r.data.readUInt32LE(0))) && (r.data.readUInt32LE(4) & 1) === 1
+    }
     for (let k = i + 1; k < j; k++) {
       const r = records[k]
       if (r.tagId === TAG_CTRL_HEADER && r.level === 1) {
@@ -383,7 +393,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
           // pairs 10쌍에서 HWPX와 결과 동일 검증. 다단 HWP5에서 어긋나면 그쪽 규칙 이식
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙)
-          const brk = v < prevV || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) : v === 0 && prevSegEnd > 0 && vs > 0))
+          const brk = v < prevV || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
           if (paraFirst) firstV = v
           if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
             // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
