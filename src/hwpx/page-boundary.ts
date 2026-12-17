@@ -404,6 +404,12 @@ function detectPass(root: Element, reflowFrom: Set<number>): SectionPageDetect &
         // 글 없는 앵커 문단의 하나뿐인 표가 통째 다음 쪽에서 시작하면 문단(표 블록) 쪽도 그 쪽
         if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tbls.length === 1 && paraText(p).trim() === "") paraPage.set(p, startPage + flow.rowPage[0])
         if (breaks || (ft && flow)) {
+          // 빈 앵커 줄만 다음 쪽에 남은 경우 표를 담은 문단의 출력 위치만 앞당긴다. cur·lastPage는 줄의 실제 쪽이다.
+          if (ft && flow && !flow.pages && !flow.synthetic && !breaks && !chain && !explicit && prevEnd !== undefined
+            && segs.length === 1 && segV === 0 && anchorAloneOnNextPage(p, t, ft, body - prevEnd, numAttr(segs[0], "vertsize"))) {
+            paraPage.set(p, startPage - 1)
+            continue
+          }
           // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
           // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
           if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(t, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segs.length ? numAttr(segs[segs.length - 1], "vertpos") + numAttr(segs[segs.length - 1], "vertsize") : lastEnd, hostEnd: lastEnd, host: ord }
@@ -542,6 +548,35 @@ function tablePushesText(tbl: Element, bodyW: number): boolean {
   const x0 = align === "RIGHT" ? bodyW - ho - w : align === "CENTER" ? (bodyW - w) / 2 + ho : ho
   const omL = om ? numAttr(om, "left") : 0, omR = om ? numAttr(om, "right") : 0
   return sideGap(x0 - omL, x0 + w + omR, bodyW) < SIDE_GAP_MIN
+}
+
+/**
+ * #381: 한컴이 표 아래 빈 앵커 줄을 다음 쪽 맨 위에 저장했다. 앞 쪽에 표와 바깥 여백까지 들어가지만
+ * 줄 한 개가 모자라며, 한 줄 칸의 줄 간격까지 더한 전체 행 높이가 저장 높이와 정확히 맞을 때만 인정한다.
+ * 여러 쪽 표의 저장 높이는 첫 쪽 몫일 수 있으므로 저장 높이만으로 판정하지 않는다.
+ */
+function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, space: number, lineHeight: number): boolean {
+  const left = space - ft.outTop - ft.declared - ft.outBottom
+  if (left < 0 || left >= lineHeight || ft.declared <= 0 || p.getAttribute("columnBreak") === "1") return false
+  const kids = childElements(tbl)
+  const pos = kids.find(e => localName(e) === "pos")
+  if (kids.find(e => localName(e) === "sz")?.getAttribute("heightRelTo") !== "ABSOLUTE") return false
+  if (tbl.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || numAttr(tbl, "cellSpacing") !== 0
+    || pos?.getAttribute("flowWithText") !== "1" || pos.getAttribute("holdAnchorAndSO") === "1"
+    || pos.getAttribute("vertAlign") !== "TOP" || numAttr(pos, "vertOffset") !== 0) return false
+  for (const run of childElements(p)) {
+    if (localName(run) === "linesegarray") continue
+    if (localName(run) !== "run" || childElements(run).some(e => e !== tbl && (localName(e) !== "t" || e.textContent))) return false
+  }
+  const heights = new Map<number, number>()
+  for (const c of ft.cells) {
+    if (c.rowSpan !== 1 || c.paras.length !== 1 || c.paras[0].segs.length !== 1) return false
+    const s = c.paras[0].segs[0]
+    if (s.v !== 0 || s.vs <= 0 || s.sp < 0 || s.hs <= 0 || s.hs > c.textWidth) return false
+    const height = Math.max(c.height, c.marginT + s.vs + s.sp + c.marginB)
+    heights.set(c.row, Math.max(heights.get(c.row) ?? 0, height))
+  }
+  return heights.size === ft.rows && [...heights.values()].reduce((sum, h) => sum + h, 0) === ft.declared
 }
 
 /**
