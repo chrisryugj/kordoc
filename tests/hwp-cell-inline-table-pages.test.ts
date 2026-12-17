@@ -452,6 +452,58 @@ describe("HWP5 바이너리 특유 레코드 구조 회귀", async () => {
   })
 })
 
+describe("쪽 아래 절반에서 조금 되돌아간 빈 문단은 새 쪽이 아니다", () => {
+  // 2025 행정업무운영 편람(한컴 PDF): 본문 바닥 빈 문단 55174 뒤 빈 문단이 54674(앞 글자처럼 놓은 표 끝)에 저장됐다. 새 쪽 첫 문단이면 위에
+  // 아무것도 없어 쪽 맨 위 근처여야 한다. 종전엔 되돌림으로 세어 쪽이 하나씩 늘었다(84·113쪽 두 곳)
+  it("빈 문단 55174 → 54674 는 같은 쪽, 다음 쪽 맨 위 문단은 2쪽(HWPX·HWP)", async () => {
+    const body = [
+      para(`<hp:run charPrIDRef="0">${secPr}<hp:t>1쪽 머리</hp:t></hp:run>`, [seg(0)]),
+      para(textRun("1쪽 끝 글"), [seg(50000)]),
+      para(textRun(""), [seg(55174, 1100, 0, 660)]),
+      para(textRun(""), [seg(54674, 1000, 0, 600)]),
+      para(textRun("2쪽 맨 위 글"), [seg(0)]),
+    ].join("")
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+      assert.equal(r.blocks.find(b => b.text === "2쪽 맨 위 글")?.pageNumber, 2, fmt)
+    }
+  })
+  // rhwp hwp_table_test(한컴 PDF 3쪽): 쪽을 넘긴 표 꼬리 아래 빈 문단이 62125 → 39759 로 크게 되돌아갔다. 이것은 새 쪽이다
+  const ht = fileURLToPath(new URL("../bench/corpus/rhwp/hwp_table_test.hwp", import.meta.url))
+  it("hwp_table_test: 크게 되돌아간 빈 문단은 새 쪽, 3쪽", { skip: !existsSync(ht) }, async () => {
+    const r = await parse(readFileSync(ht))
+    assert.ok(r.success)
+    if (r.success) assert.equal(r.metadata?.pageCount, 3)
+  })
+})
+
+describe("지역 좌표 다단은 단마다 쪽으로 세지 않는다", () => {
+  // 2025 행정업무운영 편람 별표·별지 2단 구역(한컴 PDF 15쪽): 오른쪽 단 줄도 horzpos 0 이라 되돌림마다 쪽으로 세면 26쪽이었다(렌더러 localCols 와 같은 규칙)
+  it("2단 구역 되돌림 셋 = 2쪽(HWPX·HWP)", async () => {
+    const twoCol = secPr.replace('colCount="1" sameSz="1" sameGap="0"', 'colCount="2" sameSz="1" sameGap="2268"')
+    const half = (v: number) => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="18000" flags="393216"/>`
+    const p = (runs: string, v: number) => `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runs}<hp:linesegarray>${half(v)}</hp:linesegarray></hp:p>`
+    const body = [
+      p(`<hp:run charPrIDRef="0">${twoCol}<hp:t>1쪽 왼쪽 단</hp:t></hp:run>`, 0),
+      p(textRun("1쪽 왼쪽 단 끝"), 60000),
+      p(textRun("1쪽 오른쪽 단"), 0),
+      p(textRun("1쪽 오른쪽 단 끝"), 60000),
+      p(textRun("2쪽 왼쪽 단"), 0),
+    ].join("")
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+      assert.equal(r.blocks.find(b => b.text === "1쪽 오른쪽 단 끝")?.pageNumber, 1, fmt)
+      assert.equal(r.blocks.find(b => b.text === "2쪽 왼쪽 단")?.pageNumber, 2, fmt)
+    }
+  })
+})
+
 describe("HWPX 글자처럼 취급 개체의 글자 자리는 렌더 문단 모형과 같이 센다", () => {
   // 제목 차례 표시(hp:titleMark)·글자 겹치기(hp:compose)는 lineseg textpos 에서 8칸을 차지한다(render/para-model.ts buildPara).
   // 0칸으로 세면 뒤 표의 자리가 둘째 줄 시작보다 앞으로 와 다음 쪽으로 넘어간 표가 1쪽에 남는다
@@ -482,9 +534,9 @@ describe("HWPX 글자처럼 취급 개체의 글자 자리는 렌더 문단 모�
   }
 })
 
-describe("글 문단의 문단 안 vertpos=0 줄은 쪽을 더 세지 않는다 (코퍼스)", () => {
-  // rhwp issue1937 부담금 표: 행 3 칸 문단 줄이 [0, 0] 으로 저장됐다(첫 줄만 20쪽 바닥). 이를 칸 되돌림으로 세면 표가 행 높이 흐름 대신
-  // 칸 되돌림 쪽 수로 흘러 표 뒤 "2) 금전납부의무 완화 대상자" 가 21쪽으로 당겨졌다(한컴 2020 PDF 22쪽, 50쪽)
+describe("글 문단의 문단 안 vertpos=0 줄은 행 높이 흐름보다 쪽이 많을 때만 센다 (코퍼스)", () => {
+  // rhwp issue1937 부담금 표: 행 3 칸 문단 줄이 [0, 0] 으로 저장됐다(첫 줄만 20쪽 바닥). 흐름도 1쪽을 넘기므로 세지 않는다. 세면 표가 행 높이
+  // 흐름 대신 칸 되돌림 쪽 수로 흘러 표 뒤 "2) 금전납부의무 완화 대상자" 가 21쪽으로 당겨졌다(한컴 2020 PDF 22쪽, 50쪽)
   const file = fileURLToPath(new URL("../bench/corpus/rhwp/issue1937_rowbreak_footnote_overpagination.hwp", import.meta.url))
   it("issue1937: 50쪽, 표 뒤 문단 22쪽", { skip: !existsSync(file) }, async () => {
     const r = await parse(readFileSync(file))
@@ -493,6 +545,23 @@ describe("글 문단의 문단 안 vertpos=0 줄은 쪽을 더 세지 않는다 
     assert.equal(r.metadata?.pageCount, 50)
     assert.equal(r.blocks.find(b => b.type !== "table" && (b.text ?? "").includes("금전납부의무 완화 대상자"))?.pageNumber, 22)
   })
+  // 외국환거래법 시행령 별표(한컴 PDF 3쪽): 흐름은 1쪽만 넘기는데 [0, 0] 줄 칸이 둘이라 세면 2쪽 넘김. 지방교부세법 시행규칙 별표(한컴 PDF 4쪽):
+  // 칸 되돌림 2에 [0, 0] 줄을 더하면 흐름 3쪽과 같아 칸 문단 쪽을 흐름 행 시작으로 둔다("2. 세입 확충" 3쪽)
+  const lic = (name: string, ext: string) => fileURLToPath(new URL(`../bench/corpus/licbyl-byl2/${name}.${ext}`, import.meta.url))
+  const FX = "18099913_외국환거래법 시행령_등록ㆍ인가취소 및 업무정지의 기준(제22조 관련)"
+  const LF = "17920825_지방교부세법 시행규칙_자체노력 반영항목 및 산정기준(제8조 관련)"
+  for (const ext of ["hwp", "hwpx"]) {
+    it(`외국환거래법 시행령 별표 ${ext}: 3쪽`, { skip: !existsSync(lic(FX, ext)) }, async () => {
+      const r = await parse(readFileSync(lic(FX, ext)))
+      assert.ok(r.success)
+      if (r.success) assert.equal(r.metadata?.pageCount, 3)
+    })
+    it(`지방교부세법 시행규칙 별표 ${ext}: "2. 세입 확충" 3쪽`, { skip: !existsSync(lic(LF, ext)) }, async () => {
+      const r = await parse(readFileSync(lic(LF, ext)))
+      assert.ok(r.success)
+      if (r.success) assert.equal(r.blocks.find(b => b.text === "2. 세입 확충")?.pageNumber, 3)
+    })
+  }
 })
 
 describe("행 높이 흐름이 있는 틀 표에서도 글자처럼 놓은 개체 줄의 쪽 나눔을 센다 (코퍼스)", () => {

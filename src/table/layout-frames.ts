@@ -346,6 +346,43 @@ export function applyCellParaPages(cell: IRCell, blocks: IRBlock[], pageNumber: 
   }
 }
 
+/**
+ * 표로 남는 칸도 칸 안 글 블록(문단·제목·목록)에 놓인 쪽을 단다: 칸 문단이 여러 쪽에 놓인 칸(CELL_PARA_PAGES)의 글 블록 쪽을 원문 문단 쪽으로
+ * 고쳐 둔다(제자리). 종전엔 칸 블록이 모두 표가 시작하는 쪽이었다(rhwp issue6718 한컴 2020 PDF: 6쪽에서 시작한 틀 칸의 "* 60일 기간산정의 예외"
+ * 문단은 7쪽). 표·그림 같은 개체는 제 쪽(ctrlPages·행 쪽)을 둔다: 떠 있는 개체의 앵커 줄은 개체 아래 다음 쪽에 저장되기도 한다(rhwp issue5884
+ * 한컴 PDF: 틀 칸 끝 2×2 표는 1쪽, 앵커 줄 12941 은 2쪽). 틀 표 풀기·레이아웃 표 해체 전에 건다(그 둘은 칸 블록을 꺼낼 때 같은 쪽을 다시 낸다)
+ */
+export function stampCellParaPages(blocks: IRBlock[]): void {
+  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) {
+    if (!cell?.blocks?.length) continue
+    stampCellParaPages(cell.blocks)
+    const at = CELL_PARA_PAGES.has(cell) ? paraPager(cell, CELL_PAGES.get(cell) ?? b.pageNumber) : undefined
+    if (at) for (const x of cell.blocks) if ((x.type === "paragraph" || x.type === "heading" || x.type === "list") && x.text) x.pageNumber = at(x.text, x.pageNumber)
+  }
+}
+
+/**
+ * 틀 표 풀기 뒤 표로 남은 칸: 표가 시작한 쪽보다 뒤 쪽에 놓인 행(CELL_PAGES)의 칸 블록은 그 쪽보다 앞일 수 없다. 행째 다음 쪽으로 넘어간
+ * 행의 칸 블록이 표 시작 쪽에 남았다(2025 행정업무운영 편람 한컴 PDF 50쪽: 한글 맞춤법 표 셋째 행). 칸 문단 쪽이 있으면 그 쪽이 낫고, 푼 틀
+ * 표의 문단과 표 시작 쪽 행은 건드리지 않는다(행 쪽은 행 높이로 잰 짐작이라 맞지 않기도 한다: 한성숙 국무총리 간담회 보도자료 한컴 PDF 9쪽,
+ * rhwp issue6946 한컴 PDF 5쪽)
+ */
+export function liftCellPages(blocks: IRBlock[]): void {
+  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) {
+    if (!cell?.blocks?.length) continue
+    const cp = CELL_PAGES.get(cell)
+    if (cp !== undefined && b.pageNumber !== undefined && cp > b.pageNumber && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
+  }
+}
+
+/** 블록(칸 안 표의 칸 블록까지) 쪽을 page 아래로 내려가지 않게 올린다 */
+function liftPages(blocks: IRBlock[], page: number): void {
+  for (const x of blocks) {
+    if (x.pageNumber !== undefined && x.pageNumber < page) x.pageNumber = page
+    if (x.table) for (const row of x.table.cells) for (const c of row ?? []) if (c?.blocks?.length) liftPages(c.blocks, page)
+  }
+}
+
 /** 글 띠 행 → 문단. 칸이 하나면 칸 안 줄마다, 여럿이면 칸 글을 공백으로 이은 한 문단(목차 행은 줄마다 "제목 쪽"). 칸 블록은 재귀로 푼다 */
 function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, keepEmptyCols: boolean): void {
   const parts: string[] = []

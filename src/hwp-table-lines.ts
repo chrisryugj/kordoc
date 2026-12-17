@@ -70,6 +70,10 @@ export interface TableFlow {
   share?: number
   /** 끝 쪽 맨 위에 칸 나눔으로 갈라 넘긴 행 조각 높이. 끝 쪽이 그런 조각으로 시작할 때만 */
   carry?: number
+  /** 흐름이 같은 쪽에 둔 칸 줄 되돌림 수(칸마다 되돌림 − 칸 줄이 걸친 쪽 수, bandBreaks 로 합). 있을 때만 */
+  stale?: number
+  /** 쪽보다 높은 행을 칸 줄 되돌림으로 가르며 흘렸다. 끝 쪽 빈 꼬리 조각(칸 되돌림으로만 센 표의 판정)도 본다 */
+  rolled?: true
   /** 칸마다 줄과 줄이 놓인 쪽 차이 (칸 문단·중첩 표 행의 쪽, linePages) */
   lines?: FlowLine[][]
   linePages?: number[][]

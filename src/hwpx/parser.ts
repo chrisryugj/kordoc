@@ -16,7 +16,7 @@
 
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
-import { unframeLayoutTables } from "../table/layout-frames.js"
+import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
@@ -214,7 +214,10 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const images = await extractImagesFromZip(zip, blocks, decompressed, warnings, !options?.pages, shared.track.deletedImageRefs)
 
   // 보이지 않는 틀 표 풀기 (v4.17.0) — 헤딩 감지 전에: 틀에서 나온 문단도 제목 후보
+  // 표로 남는 칸도 칸 안 블록에 놓인 쪽을 단다(칸 문단이 여러 쪽에 놓인 칸)
+  stampCellParaPages(blocks)
   const shown = options?.layoutTables === "keep" ? blocks : unframeLayoutTables(blocks, !!options?.keepTrailingEmptyCols)
+  if (options?.layoutTables !== "keep") liftCellPages(shown)
 
   // 스타일 기반 헤딩 감지
   detectHwpxHeadings(shown, styleMap, shared.tocTexts)

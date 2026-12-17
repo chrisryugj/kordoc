@@ -13,7 +13,7 @@ import { decryptViewText } from "./crypto.js"
 import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
-import { unframeLayoutTables } from "../table/layout-frames.js"
+import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
@@ -413,9 +413,14 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   // 레이아웃 테이블 해체 (heading 감지 전에 수행하여 해체된 텍스트도 heading 감지 대상). 칸 테두리가 보이는 표는 풀지 않는다 —
   // 종전엔 3행 이하·글 많은 표를 테두리와 상관없이 풀어 같은 문서의 HWPX 표 118개가 사라지고 틀 안 중첩표가 바깥 단부터 풀렸다.
   // 틀 표 풀기보다 먼저 한다: 틀 풀기가 남긴 띠 표(별지 서식 "첨부서류 | 1. … | 수수료" 1×3)를 이 해체가 다시 문단으로 흩지 않게
+  // 표로 남는 칸도 칸 안 블록에 놓인 쪽을 단다(칸 문단이 여러 쪽에 놓인 칸)
+  stampCellParaPages(blocks)
   let flatBlocks = flattenLayoutTables(blocks)
   // 보이지 않는 틀 표 풀기 (v4.17.0) — 칸 테두리로 선 없는 틀은 글로, 칸으로 조립한 분수는 수식으로
-  if (options?.layoutTables !== "keep") flatBlocks = unframeLayoutTables(flatBlocks, !!options?.keepTrailingEmptyCols)
+  if (options?.layoutTables !== "keep") {
+    flatBlocks = unframeLayoutTables(flatBlocks, !!options?.keepTrailingEmptyCols)
+    liftCellPages(flatBlocks)
+  }
   // 페이지 레이아웃 표의 반복 러닝 헤더 중복 제거 — opt-in (기본 off).
   // 위치 정보가 없는 HWP5 특성상 정당한 번호매김 반복(붙임별 재번호)까지 오삭제할 수
   // 있어 옵션이 켜졌을 때만 수행하고, 실제 제거가 있으면 경고로 가시화한다.
