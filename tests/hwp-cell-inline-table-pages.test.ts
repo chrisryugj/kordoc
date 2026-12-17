@@ -12,6 +12,8 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { parse, hwpxToHwp } from "../src/index.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
@@ -88,7 +90,7 @@ describe("1×1 여러 쪽 틀 표 + 글자처럼 취급 개체의 페이지 번�
       para(textRun("1쪽 둘째 문단"), [seg(20000)]),
       // 2쪽: 큰 글자처럼 취급 표 1 (글 없는 문단, vertpos=0 으로 다음 쪽 이동)
       para(`<hp:run charPrIDRef="0">${inlineTable("2", "표A", 50000)}</hp:run>`, [seg(0, 50000)]),
-      // 3쪽: 또 다른 큰 글자처럼 취급 표 2 (앞 표도 vertpos=0 이고 이 표도 vertpos=0 — 연속 쪽 넘김)
+      // 3쪽: 또 다른 큰 글자처럼 취급 표 2 (앞 표도 vertpos=0 이고 이 표도 vertpos=0, 연속 쪽 넘김)
       para(`<hp:run charPrIDRef="0">${inlineTable("3", "표B", 48000)}</hp:run>`, [seg(0, 48000)]),
       // 4쪽: 굵은 서식 문단 + 일반 문단
       para(textRun("4쪽 굵은 제목", 1), [seg(0)]),
@@ -369,7 +371,7 @@ describe("HWP5 바이너리 특유 레코드 구조 회귀", async () => {
   it("바깥·중첩 표의 TABLE 앞 캡션 LIST_HEADER, 칸 안 CTRL_DATA, 분할 PARA_TEXT, 접힌 PUA, borderFillId=0 을 모두 정확히 처리한다", async () => {
     const nestedTblRecs = [
       rec(0x47, 3, tblCtrl(true, 48000)),
-      // 중첩 표의 캡션 LIST_HEADER (TABLE 앞) — 행 수 오독 방지 검증
+      // 중첩 표의 캡션 LIST_HEADER (TABLE 앞): 행 수 오독 방지 검증
       rec(0x48, 4, captionLh()),
       rec(0x42, 4, paraHdr()), rec(0x43, 5, textBuf("중첩표 캡션")), rec(0x45, 5, paraSeg(0)),
       rec(0x4d, 4, tblBody(2, 1, 0)),
@@ -386,7 +388,7 @@ describe("HWP5 바이너리 특유 레코드 구조 회귀", async () => {
       rec(0x47, 1, Buffer.from("dces", "latin1")),
       pageDefRec(),
       rec(0x47, 1, tblCtrl(false, 200000)),
-      // 바깥 표의 캡션 LIST_HEADER (TABLE 앞) — 셀 오독 방지 검증
+      // 바깥 표의 캡션 LIST_HEADER (TABLE 앞): 셀 오독 방지 검증
       rec(0x48, 2, captionLh()),
       rec(0x42, 2, paraHdr()), rec(0x43, 3, textBuf("바깥 표 캡션")), rec(0x45, 3, paraSeg(0)),
       rec(0x4d, 2, tblBody(1, 1, 2)),
@@ -452,4 +454,21 @@ describe("HWPX 글자처럼 취급 개체의 글자 자리는 렌더 문단 모�
       }
     })
   }
+})
+
+describe("HWP5 틀 표 풀기 뒤 남은 띠 표는 레이아웃 표 해체로 다시 풀지 않는다", () => {
+  // 별지 서식 한 표의 "첨부서류 | 1. … 2. … | 수수료" 띠(테두리 보이는 칸, 한컴 PDF 에서도 상자)는 HWPX 처럼 1×3 표로 남는다.
+  // 틀 풀기를 레이아웃 표 해체(3행 이하·글 300자 넘는 표를 문단으로)보다 먼저 하면 풀고 남은 이 띠가 다시 문단으로 흩어졌다
+  const base = "licbyl/14924039_지방자치단체출연 연구원의 설립 및 운영에 관한 법률 시행령_법인설립허가신청서"
+  const file = (ext: string) => fileURLToPath(new URL(`../bench/corpus/${base}.${ext}`, import.meta.url))
+  it("법인설립허가신청서: HWP 와 HWPX 모두 첨부서류 띠가 1×3 표다", { skip: !existsSync(file("hwp")) }, async () => {
+    for (const ext of ["hwp", "hwpx"]) {
+      const r = await parse(readFileSync(file(ext)))
+      assert.ok(r.success, ext)
+      if (!r.success) continue
+      const band = r.blocks.find(b => b.table?.cells[0]?.[0]?.text === "첨부서류")
+      assert.equal(`${band?.table?.rows}x${band?.table?.cols}`, "1x3", ext)
+      assert.ok(!r.blocks.some(b => b.type === "paragraph" && b.text === "첨부서류"), ext)
+    }
+  })
 })
