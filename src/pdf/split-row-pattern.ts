@@ -20,7 +20,7 @@ const alignedLabels = (label: IRCell, value: IRCell, count: number): boolean => 
 }
 
 /** 독립 문맥행 옆 목록 셀만 쪽을 넘는 모양 — 같은 표의 완성 목록과 세로 병합 짜임으로 확인한다. */
-export function partialAlignedLabelCells(table: IRTable, owner: (Owner | null)[][], first: number) {
+export function partialAlignedLabelCells(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void) {
   // 복사 전 칸의 쪽 표시를 본다. 표시가 없으면 각 원래 조각의 첫 쪽이며 두 조각은 서로 다른 쪽이다.
   const pageOf = (a: Owner) => CELL_PAGES.get(a.cell ?? table.cells[a.r][a.c]) ?? (a.r < first ? -1 : -2)
   const pairs: Array<{ c: number; cs: number; upper: IRCell; lower: IRCell }> = []
@@ -49,6 +49,7 @@ export function partialAlignedLabelCells(table: IRTable, owner: (Owner | null)[]
   let next = V.findIndex(v => Math.abs(v.y - L[0].y) <= 1)
   if (next <= 0 || !V.slice(0, next).every(v => v.y > L[0].y + 1)
     || !L.every(l => { while (next < V.length && Math.abs(l.y - V[next].y) > 1) next++; return next++ < V.length })) return
+  ensureOwner?.()
   let peers = 0, shared = false
   for (let r = 0; r < table.rows; r++) {
     if (r === first - 1 || r === first) continue
@@ -80,7 +81,7 @@ export function partialAlignedLabelCells(table: IRTable, owner: (Owner | null)[]
 }
 
 /** 쪽 경계의 라벨 목록이 같은 표의 완성행과 같고 값 줄마다 정렬돼 있으면, 한 행의 이어진 조각이다. */
-export function matchesCompleteAlignedLabelListRow(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
+export function matchesCompleteAlignedLabelListRow(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void): boolean {
   const pairs: Array<{ c: number; cs: number; upper: IRCell; lower: IRCell }> = []
   let carried = false
   for (let c = 0; c < table.cols;) {
@@ -102,6 +103,7 @@ export function matchesCompleteAlignedLabelListRow(table: IRTable, owner: (Owner
     || value.c !== label.c + label.cs || pairs.some(p => p !== label && p !== value && textOf(p.lower))
     || !pairs.some(p => p.c < label.c && textOf(p.upper) && !textOf(p.lower))
     || !alignedLabels(label.upper, value.upper, U.length) || !alignedLabels(label.lower, value.lower, D.length)) return false
+  ensureOwner?.()
   let peers = 0
   for (let r = 0; r < table.rows; r++) {
     if (r === first - 1 || r === first) continue
@@ -117,7 +119,7 @@ export function matchesCompleteAlignedLabelListRow(table: IRTable, owner: (Owner
 }
 
 /** 같은 표의 다른 위치에서 이미 독립된 두 행으로 반복된 내용 쌍은 새 행 증거다. */
-export function matchesIndependentRowPair(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
+export function matchesIndependentRowPair(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void): boolean {
   const norm = (cell: IRCell): string => textOf(cell).replace(/\s+/g, "")
   const pairs: Array<{ c: number; cs: number; upper: string; lower: string }> = []
   for (let c = 0; c < table.cols;) {
@@ -131,17 +133,31 @@ export function matchesIndependentRowPair(table: IRTable, owner: (Owner | null)[
     c += u.cs
   }
   if (pairs.length < 2 || pairs.every(p => p.upper === p.lower)) return false
-  return table.cells.some((_, r) => {
-    if (r + 1 >= table.rows || r + 1 >= first - 1 && r <= first) return false
-    return pairs.every(p => [p.upper, p.lower].every((text, i) => {
-      const a = owner[r + i]?.[p.c], cell = table.cells[r + i]?.[p.c]
-      return a?.r === r + i && a.c === p.c && a.rs === 1 && a.cs === p.cs && !!cell && plain(cell) && norm(cell) === text
-    }))
-  })
+  for (let r = 0; r + 1 < table.rows; r++) {
+    if (r + 1 >= first - 1 && r <= first) continue
+    let textMatch = true
+    for (let k = 0; k < pairs.length; k++) {
+      const p = pairs[k]
+      const c0 = table.cells[r]?.[p.c], c1 = table.cells[r + 1]?.[p.c]
+      if (!c0 || !c1 || c0.rowSpan !== 1 || c1.rowSpan !== 1 || c0.colSpan !== p.cs || c1.colSpan !== p.cs
+        || !plain(c0) || !plain(c1) || norm(c0) !== p.upper || norm(c1) !== p.lower) {
+        textMatch = false
+        break
+      }
+    }
+    if (!textMatch) continue
+    ensureOwner?.()
+    if (pairs.every(p => {
+      const a0 = owner[r]?.[p.c], a1 = owner[r + 1]?.[p.c]
+      return a0?.r === r && a0.c === p.c && a0.rs === 1 && a0.cs === p.cs
+        && a1?.r === r + 1 && a1.c === p.c && a1.rs === 1 && a1.cs === p.cs
+    })) return true
+  }
+  return false
 }
 
 /** 경계만 덮는 항목명과 합친 값이 같은 표의 완성행에 함께 있으면, 가운데 정렬 값도 이어진 셀이다. */
-export function matchesCompleteContextRow(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
+export function matchesCompleteContextRow(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void): boolean {
   const norm = (s: string): string => s.replace(/\s+/g, "")
   const context: Array<{ c: number; cs: number; text: string }> = []
   let value: { c: number; cs: number; text: string } | undefined
@@ -160,6 +176,7 @@ export function matchesCompleteContextRow(table: IRTable, owner: (Owner | null)[
     c += u.cs
   }
   if (!value || !context.length) return false
+  ensureOwner?.()
   const proof = [...context, value]
   return table.cells.some((row, r) => r !== first - 1 && r !== first && proof.every(p => {
     const a = owner[r]?.[p.c], cell = row[p.c]
@@ -168,7 +185,7 @@ export function matchesCompleteContextRow(table: IRTable, owner: (Owner | null)[
 }
 
 /** 상위 항목과 하위 목록이 쪽 경계에서 갈렸는지, 같은 표의 완성행 전체를 근거로 확인한다. */
-export function matchesCompleteSiblingRow(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
+export function matchesCompleteSiblingRow(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void): boolean {
   const pairs: Array<{ c: number; cs: number; upper: IRCell; lower: IRCell }> = []
   for (let c = 0; c < table.cols;) {
     const u = owner[first - 1][c], d = owner[first][c]
@@ -187,6 +204,7 @@ export function matchesCompleteSiblingRow(table: IRTable, owner: (Owner | null)[
   if (!/^1\)/.test(lower) || marks.length < 2 || marks.some((m, i) => +m[1] !== i + 1)) return false
   if (pairs.some(p => p !== main && textOf(p.lower) && !/^[○●◯✓✔]+$/.test(textOf(p.lower)))) return false
   if (!pairs.some(p => p !== main && textOf(p.upper) && !textOf(p.lower))) return false
+  ensureOwner?.()
   const norm = (s: string, title: boolean): string => (title ? s.replace(/^[가-힣]\.\s*/, "") : s).replace(/\s+/g, "")
   return table.cells.some((row, r) => r !== first - 1 && r !== first && pairs.every(p => {
     const anchor = owner[r][p.c], peer = row[p.c]
@@ -196,7 +214,7 @@ export function matchesCompleteSiblingRow(table: IRTable, owner: (Owner | null)[
 }
 
 /** 분류칸이 이어지고, 완성된 평가행의 번호·점수열·마지막 항목까지 같을 때만 목록 조각을 잇는다. */
-export function matchesCompleteRubricRow(table: IRTable, owner: (Owner | null)[][], first: number): boolean {
+export function matchesCompleteRubricRow(table: IRTable, owner: (Owner | null)[][], first: number, ensureOwner?: () => void): boolean {
   const pairs: Array<{ c: number; cs: number; upper: IRCell; lower: IRCell }> = []
   let carriedLabel = false
   for (let c = 0; c < table.cols;) {
@@ -223,6 +241,7 @@ export function matchesCompleteRubricRow(table: IRTable, owner: (Owner | null)[]
   const upScores = values(score.upper), downScores = values(score.lower), scores = [...upScores, ...downScores]
   if (upScores.length !== um.length || downScores.length !== dm.length) return false
   const norm = (s: string): string => s.replace(/\s+/g, "")
+  ensureOwner?.()
   const tail = norm(lower.slice(dm[dm.length - 1].at))
   return table.cells.some((row, r) => {
     if (r === first - 1 || r === first || !pairs.every(p => {

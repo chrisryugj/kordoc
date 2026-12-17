@@ -58,15 +58,21 @@ const FRACTION_MAX_CHARS = 40
 
 interface Anchor { r: number; c: number; rs: number; cs: number; cell: IRCell }
 
-function anchorsOf(t: IRTable): Anchor[] {
+/** 칸 앵커(병합에 덮인 자리 제외, 행 우선). limit: 앞 limit 행만 본다(칸의 rs 는 표 끝까지로만 자른다) */
+function anchorsOf(t: IRTable, limit = t.rows): Anchor[] {
   const out: Anchor[] = []
-  const covered = new Set<number>()
-  for (let r = 0; r < t.rows; r++) for (let c = 0; c < t.cols; c++) {
-    if (covered.has(r * t.cols + c)) continue
+  const rows = Math.min(limit, t.rows)
+  let covered: Uint8Array | undefined
+  for (let r = 0; r < rows; r++) for (let c = 0; c < t.cols; c++) {
+    if (covered?.[r * t.cols + c]) continue
     const cell = t.cells[r]?.[c]
     if (!cell) continue
     const rs = Math.max(1, Math.min(cell.rowSpan, t.rows - r)), cs = Math.max(1, Math.min(cell.colSpan, t.cols - c))
-    for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) covered.add((r + dr) * t.cols + c + dc)
+    if (rs > 1 || cs > 1) {
+      covered ??= new Uint8Array(rows * t.cols)
+      const maxDr = Math.min(rs, rows - r)
+      for (let dr = 0; dr < maxDr; dr++) for (let dc = 0; dc < cs; dc++) covered[(r + dr) * t.cols + c + dc] = 1
+    }
     out.push({ r, c, rs, cs, cell })
   }
   return out
@@ -88,11 +94,24 @@ export function rowTextKeys(t: IRTable): string[] {
 }
 
 /** 글 열쇠가 keys 와 같은 연속 행 묶음의 첫 행 — end 앞에서, 묶음 밖으로 걸친 세로 병합 칸이 없는 첫 자리. 없으면 -1 */
+// 묶음과 그 위 행만 보니 end 앞 행만 푼다 (쪽마다 되풀이 머리를 찾을 때 큰 표를 통째로 풀지 않게)
 export function findRowBlock(t: IRTable, keys: string[], end = t.rows): number {
-  const starts = startsByRow(anchorsOf(t), t.rows), have = starts.map(rowKey), n = keys.length
-  for (let o = 0; n && o + n <= Math.min(end, t.rows); o++) {
-    if (!keys.every((k, i) => have[o + i] === k)) continue
-    if (starts.slice(0, o + n).every((row, r) => row.every(a => r + a.rs <= o || (r >= o && r + a.rs <= o + n)))) return o
+  const n = keys.length
+  const limit = Math.min(end, t.rows)
+  if (!n || n > limit) return -1
+  const starts = startsByRow(anchorsOf(t, limit), limit)
+  const have = starts.map(rowKey)
+  for (let o = 0; o + n <= limit; o++) {
+    let matched = true
+    for (let i = 0; i < n; i++) if (have[o + i] !== keys[i]) { matched = false; break }
+    if (!matched) continue
+    let clean = true
+    for (let r = 0; r < o + n && clean; r++) {
+      for (const a of starts[r]) {
+        if (!(r + a.rs <= o || (r >= o && r + a.rs <= o + n))) { clean = false; break }
+      }
+    }
+    if (clean) return o
   }
   return -1
 }

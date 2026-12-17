@@ -26,14 +26,21 @@ const MARKUP = /<\/?u>|~~/g
 const LINK_MARKUP = /(?<!!)\[([^\]\n]*)\]\([^)\s]+\)/g
 /** 조문 인용 이음 자리 — "제3조(의2)·제1항·제2호"(1군 단위) 뒤에 "제N항·호·목" 이 붙거나(빈 2군) 띄어(2군 " ") 온다 */
 const CITE_LINK = /제\d+(조|항|호)(?:의\d+)?( ?)(?=제\d+(?:항|호|목))/g
-const bump = <K>(m: Map<K, number>, k: K): void => { m.set(k, (m.get(k) ?? 0) + 1) }
 /** 두 글자(UTF-16 단위) → 수 키 — 문자열 키를 만들지 않아 쪽마다 모든 글을 훑는 비용을 줄인다 */
 const pairKey = (a: number, b: number): number => a * 0x10000 + b
-const bump2 = (m: Map<number, Map<number, number>>, k1: number, k2: number): void => {
-  let inner = m.get(k1)
-  if (!inner) m.set(k1, (inner = new Map()))
-  bump(inner, k2)
+/** 글자 쌍 증거 표시. 1: 한 어절 안에서 붙어 나왔다, 2: 어절 경계를 사이에 두고 나왔다. 판정은 나왔나 안 나왔나만 본다 */
+const markBit1 = (m: Map<number, number>, k: number, bit: number): void => {
+  const prev = m.get(k) ?? 0
+  if ((prev & bit) === 0) m.set(k, prev | bit)
 }
+const markBit2 = (m: Map<number, Map<number, number>>, k1: number, k2: number, bit: number): void => {
+  let inner = m.get(k1)
+  if (!inner) { inner = new Map(); m.set(k1, inner) }
+  const prev = inner.get(k2) ?? 0
+  if ((prev & bit) === 0) inner.set(k2, prev | bit)
+}
+/** 한글 음절([가-힣]) */
+const isHangulSyllable = (code: number): boolean => code >= 0xac00 && code <= 0xd7a3
 
 /**
  * 문서 어휘 증거 — 줄 안 어절에서 모은 이웃 글자 쌍(한 어절 안 = 붙음)과 어절 경계를 사이에 둔 글자 쌍(띄움).
@@ -42,12 +49,12 @@ const bump2 = (m: Map<number, Map<number, number>>, k1: number, k2: number): voi
  * 줄 끝 어절도 넣는다: 꺾인 조각이어도 그 안의 이웃 글자는 참이고, 꺾인 자리 자체는 한 줄 안에 없다.
  */
 export class WrapLexicon {
-  private readonly joined1 = new Map<number, number>()
-  private readonly joined2 = new Map<number, Map<number, number>>()
-  private readonly spaced1 = new Map<number, number>()
-  private readonly spaced2 = new Map<number, Map<number, number>>()
-  /** 줄 안(줄 첫·끝 어절 제외 — 꺾인 조각일 수 있다) 홀로 선 어절 수 — 한 음절 조각이 낱말("등"·"및"·"그")인지 가른다 */
-  private readonly words = new Map<string, number>()
+  /** 한 글자+한 글자 쌍 → 붙음·띄움 표시(markBit1) */
+  private readonly pair1 = new Map<number, number>()
+  /** 두 글자+두 글자 쌍 → 붙음·띄움 표시 */
+  private readonly pair2 = new Map<number, Map<number, number>>()
+  /** 줄 안(줄 첫·끝 어절 제외: 꺾인 조각일 수 있다) 홀로 선 어절. 한 음절 조각이 낱말("등"·"및"·"그")인지 가른다 */
+  private readonly words = new Set<string>()
   /** 줄 안에서 이웃한 두 어절("개인정보 처리") — 이어 붙인 꼴 증거(joinedWord)의 거부권 */
   private readonly pairs = new Set<string>()
   /** 줄 안 어절 줄기(stemOf) — 괄호·조사를 붙여 쓴 꼴("국제에너지기구(IEA)는")도 이어 붙인 꼴 증거가 되게(joinedStem) */
@@ -62,56 +69,95 @@ export class WrapLexicon {
    *  ("제17조제2항 제8호" — 조·항은 붙이고 항·호는 띄움, 퇴직공직자 취업심사 보도자료) */
   private readonly cites = new Map<string, { joined: number; spaced: number }>()
   /** 쪽 줄 흐름에서 넓은 줄 사이 기준선 간격(글자 크기별) — 줄 둘뿐인 묶음은 묶음 안에 견줄 간격이 없어 넓은 줄 간격 본문을 문단 경계로 봤다 */
-  private readonly pitches: Array<{ fs: number; pitch: number }> = []
+  private readonly pitchesByFs = new Map<number, number[]>()
+  /** 글자 크기별 bodyPitch 값. 간격을 더하면 비운다 */
+  private pitchCache: Map<number, number | undefined> | null = null
   /** 줄 안 한글 바로 뒤 여는 괄호 — 붙여 쓴 "주택(아파트)" 수와 띄운 "주택 (아파트)" 수 */
   private readonly parens = { joined: 0, spaced: 0 }
 
   /** 줄 흐름의 이웃한 넓은 두 줄(같은 글자 크기) 사이 간격 하나를 더한다 */
   addPitch(fontSize: number, pitch: number): void {
-    if (fontSize > 0 && pitch > 0 && pitch < 4 * fontSize) this.pitches.push({ fs: fontSize, pitch })
+    if (fontSize > 0 && pitch > 0 && pitch < 4 * fontSize) {
+      let bucket = this.pitchesByFs.get(fontSize)
+      if (!bucket) { bucket = []; this.pitchesByFs.set(fontSize, bucket) }
+      bucket.push(pitch)
+      this.pitchCache = null
+    }
   }
 
   /** 이 글자 크기(±15%) 본문의 줄 간격 — 표본 넷 이상의 중앙값, 없으면 undefined */
   bodyPitch(fontSize: number): number | undefined {
-    const ps = this.pitches.filter(p => Math.abs(p.fs - fontSize) <= 0.15 * fontSize).map(p => p.pitch).sort((a, b) => a - b)
-    return ps.length >= 4 ? ps[ps.length >> 1] : undefined
+    if (this.pitchCache && this.pitchCache.has(fontSize)) return this.pitchCache.get(fontSize)
+    const tol = 0.15 * fontSize
+    const ps: number[] = []
+    for (const [fs, bucket] of this.pitchesByFs) {
+      if (Math.abs(fs - fontSize) <= tol) {
+        for (let i = 0; i < bucket.length; i++) ps.push(bucket[i])
+      }
+    }
+    const val = ps.length >= 4 ? (ps.sort((a, b) => a - b), ps[ps.length >> 1]) : undefined
+    ;(this.pitchCache ??= new Map()).set(fontSize, val)
+    return val
   }
 
   /** 줄 글 한 줄을 증거로 더한다 — 탭(큰 갭)으로 나뉜 조각은 다른 칸·단이라 조각 사이는 어절 경계 증거로 쓰지 않는다 */
   addLine(text: string): void {
-    for (const seg of text.replace(MARKUP, "").split("\t")) {
-      this.parens.joined += seg.match(/[가-힣]\(/g)?.length ?? 0
-      this.parens.spaced += seg.match(/[가-힣] \(/g)?.length ?? 0
-      for (const m of seg.matchAll(CITE_LINK)) {
-        const c = this.cites.get(m[1]) ?? { joined: 0, spaced: 0 }
-        if (m[2]) c.spaced++; else c.joined++
-        this.cites.set(m[1], c)
+    const cleaned = text.includes("<") || text.includes("~") ? text.replace(MARKUP, "") : text
+    for (const seg of cleaned.split("\t")) {
+      // 한글 바로 뒤 "(" 와 한글 공백 뒤 "(" 수 (정규식 /[가-힣]\(/g·/[가-힣] \(/g 와 같은 셈)
+      if (seg.includes("(")) {
+        for (let i = 1; i < seg.length; i++) {
+          if (seg.charCodeAt(i) !== 40) continue
+          const prev = seg.charCodeAt(i - 1)
+          if (isHangulSyllable(prev)) this.parens.joined++
+          else if (prev === 32 && i >= 2 && isHangulSyllable(seg.charCodeAt(i - 2))) this.parens.spaced++
+        }
       }
-      const toks = seg.split(" ").filter(t => t && !t.includes("]("))
+      if (seg.includes("제")) {
+        for (const m of seg.matchAll(CITE_LINK)) {
+          const c = this.cites.get(m[1]) ?? { joined: 0, spaced: 0 }
+          if (m[2]) c.spaced++; else c.joined++
+          this.cites.set(m[1], c)
+        }
+      }
+      const rawToks = seg.split(" ")
+      const toks: string[] = []
+      for (let i = 0; i < rawToks.length; i++) {
+        const tok = rawToks[i]
+        if (tok && !tok.includes("](")) toks.push(tok)
+      }
+      // 어절 줄기는 어절마다 한 번만 센다 (이웃 짝에서 앞·뒤로 두 번 쓴다)
+      let nextStem = toks.length > 0 ? stemOf(toks[0]) : ""
       for (let i = 0; i < toks.length; i++) {
         const t = toks[i], n = t.length
-        if (i > 0 && i < toks.length - 1) {
-          bump(this.words, t)
-          const st = stemOf(t)
+        const st = nextStem
+        const hasNext = i + 1 < toks.length
+        nextStem = hasNext ? stemOf(toks[i + 1]) : ""
+        if (i > 0 && hasNext) {
+          this.words.add(t)
           if (st) this.stems.add(st)
-          const run = t.match(/^[가-힣]+/)?.[0] ?? ""
-          for (let j = 2; j <= Math.min(run.length, 6); j++) this.heads.add(run.slice(0, j))
+          let leadEnd = 0
+          while (leadEnd < n && leadEnd < 6 && isHangulSyllable(t.charCodeAt(leadEnd))) leadEnd++
+          for (let j = 2; j <= leadEnd; j++) this.heads.add(t.slice(0, j))
         }
-        if (i + 1 < toks.length) {
-          this.pairs.add(t + " " + toks[i + 1])
-          this.spacedStems.add(stemOf(t) + " " + stemOf(toks[i + 1]))
-          const tail = t.match(/[가-힣]+$/)?.[0]
-          if (tail) this.spacedHeads.add(tail + " " + toks[i + 1].charAt(0))
+        if (hasNext) {
+          const u = toks[i + 1]
+          this.pairs.add(t + " " + u)
+          this.spacedStems.add(st + " " + nextStem)
+          if (isHangulSyllable(t.charCodeAt(n - 1))) {
+            let tailStart = n - 1
+            while (tailStart > 0 && isHangulSyllable(t.charCodeAt(tailStart - 1))) tailStart--
+            this.spacedHeads.add(t.slice(tailStart) + " " + u.charAt(0))
+          }
+          markBit1(this.pair1, pairKey(t.charCodeAt(n - 1), u.charCodeAt(0)), 2)
+          if (n >= 2 && u.length >= 2) {
+            markBit2(this.pair2, pairKey(t.charCodeAt(n - 2), t.charCodeAt(n - 1)), pairKey(u.charCodeAt(0), u.charCodeAt(1)), 2)
+          }
         }
         for (let a = 0; a + 1 < n; a++) {
           const c1 = t.charCodeAt(a), c2 = t.charCodeAt(a + 1)
-          bump(this.joined1, pairKey(c1, c2))
-          if (a >= 1 && a + 2 < n) bump2(this.joined2, pairKey(t.charCodeAt(a - 1), c1), pairKey(c2, t.charCodeAt(a + 2)))
-        }
-        if (i + 1 < toks.length) {
-          const u = toks[i + 1]
-          bump(this.spaced1, pairKey(t.charCodeAt(n - 1), u.charCodeAt(0)))
-          if (n >= 2 && u.length >= 2) bump2(this.spaced2, pairKey(t.charCodeAt(n - 2), t.charCodeAt(n - 1)), pairKey(u.charCodeAt(0), u.charCodeAt(1)))
+          markBit1(this.pair1, pairKey(c1, c2), 1)
+          if (a >= 1 && a + 2 < n) markBit2(this.pair2, pairKey(t.charCodeAt(a - 1), c1), pairKey(c2, t.charCodeAt(a + 2)), 1)
         }
       }
     }
@@ -133,12 +179,12 @@ export class WrapLexicon {
 
   /** 문서 줄 안에서 홀로 선 어절로 나온 적 있나 */
   isWord(word: string): boolean {
-    return (this.words.get(word) ?? 0) > 0
+    return this.words.has(word)
   }
 
   /** 꺾인 두 조각을 이어 붙인 꼴이 줄 안 한 어절로 나왔고, 두 조각이 줄 안에서 띄어 쓴 이웃 어절로는 나온 적 없나 */
   joinedWord(left: string, right: string): boolean {
-    return this.isWord(left + right) && !this.pairs.has(left + " " + right)
+    return this.words.has(left + right) && !this.pairs.has(left + " " + right)
   }
 
   /** 꺾인 두 조각을 이은 줄기가 줄 안 어절 줄기로 나왔고, 두 조각 줄기를 띄어 쓴 이웃으로는 쓴 적 없나 — 뒤 조각은 한글 뒤 괄호·문장 부호만 붙어야 한다 */
@@ -180,7 +226,7 @@ export class WrapLexicon {
     const n = left.length
     if (n < 2 || right.length < 2) return null
     const k1 = pairKey(left.charCodeAt(n - 2), left.charCodeAt(n - 1)), k2 = pairKey(right.charCodeAt(0), right.charCodeAt(1))
-    return decideCounts(this.joined2.get(k1)?.get(k2) ?? 0, this.spaced2.get(k1)?.get(k2) ?? 0)
+    return decideMask(this.pair2.get(k1)?.get(k2) ?? 0)
   }
 
   /** 꺾인 자리 증거: "" 붙음 · " " 띄움 · null 모름 (두 글자 증거가 갈리거나 없으면 한 글자) */
@@ -188,17 +234,18 @@ export class WrapLexicon {
     const n = left.length
     if (n >= 2 && right.length >= 2) {
       const k1 = pairKey(left.charCodeAt(n - 2), left.charCodeAt(n - 1)), k2 = pairKey(right.charCodeAt(0), right.charCodeAt(1))
-      const v = decideCounts(this.joined2.get(k1)?.get(k2) ?? 0, this.spaced2.get(k1)?.get(k2) ?? 0)
+      const v = decideMask(this.pair2.get(k1)?.get(k2) ?? 0)
       if (v !== null) return v
     }
     if (n && right.length) {
       const k = pairKey(left.charCodeAt(n - 1), right.charCodeAt(0))
-      return decideCounts(this.joined1.get(k) ?? 0, this.spaced1.get(k) ?? 0)
+      return decideMask(this.pair1.get(k) ?? 0)
     }
     return null
   }
 }
-const decideCounts = (joined: number, spaced: number): "" | " " | null => (joined && !spaced ? "" : spaced && !joined ? " " : null)
+/** 붙음만 나왔으면 "", 띄움만 나왔으면 " ", 둘 다거나 없으면 null */
+const decideMask = (mask: number): "" | " " | null => (mask === 1 ? "" : mask === 2 ? " " : null)
 
 const hasBatchim = (c: string): boolean => { const k = c.charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 && k % 28 !== 0 }
 /** 한자·가나·CJK 문장부호·전각 꼴 */

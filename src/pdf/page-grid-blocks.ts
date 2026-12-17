@@ -28,7 +28,7 @@ import { cleanCellText, splitAcrossCells, REGION_LABELS } from "./cell-text.js"
 import { splitIndentCells } from "./indent-columns.js"
 import { rebuildUnitLine, prependUnitRow, attachUnitRow } from "./table-unit-row.js"
 import { WrapLexicon } from "./line-wrap.js"
-import { isPageFrameGrid } from "./page-frame.js"
+import { isPageFrameGrid, pageFrameCandidate } from "./page-frame.js"
 import type { RuledTable } from "./ruled-band-tables.js"
 import { panelBlocks } from "./local-regions.js"
 import { buildFrameCellBlocks, takePendingNested, recordFrameTitle, groupFrameParagraphUnits, recordFrameReadingUnit, frameLayoutBoxes, takeFrameSpanningText, frameColumnTextBands, FRAME_RECT_TOL } from "./frame-cell-blocks.js"
@@ -119,9 +119,16 @@ export function extractBlocksWithGrids(
     // repeated-row candidate is checked again after text is mapped to cells.
     if (!grid.cells && !holdsNested && numGridCols === 1 && numGridRows >= 2 &&
         (numGridRows < 5 || gridW > pageWidth * 0.7)) continue
-    // 상자 선 빼기는 텍스트층 쪽만 — OCR 쪽은 틀을 빼면 표 위 단위 줄("(천원)")이 안쪽 표 머리 칸 글에 붙는다(관보 표 p344, 단위 줄 처리 없음)
-    const frameLines = ocrPage ? [horizontals, verticals] as const : outsideInnerBoxes(grid, sortedGrids, horizontals, verticals)
-    if (!holdsNested && isPageFrameGrid(grid, extractCells(grid, ...frameLines), pageWidth, pageHeight, items)) continue
+    // 쪽 틀 판정은 틀 후보(쪽 대부분을 덮는 선 격자)만 칸을 뽑아 본다. 같은 선으로 뽑은 칸은 아래 칸 추출에 다시 쓴다
+    let frameCells: ExtractedCell[] | undefined
+    let frameLinesSame = false
+    if (!holdsNested && pageFrameCandidate(grid, pageWidth, pageHeight)) {
+      // 상자 선 빼기는 텍스트층 쪽만 — OCR 쪽은 틀을 빼면 표 위 단위 줄("(천원)")이 안쪽 표 머리 칸 글에 붙는다(관보 표 p344, 단위 줄 처리 없음)
+      const frameLines = ocrPage ? [horizontals, verticals] as const : outsideInnerBoxes(grid, sortedGrids, horizontals, verticals)
+      frameLinesSame = frameLines[0] === horizontals && frameLines[1] === verticals
+      frameCells = extractCells(grid, ...frameLines)
+      if (isPageFrameGrid(grid, frameCells, pageWidth, pageHeight, items)) continue
+    }
     // 그리드 영역 내 텍스트 아이템 수집
     const tableItems: NormItem[] = []
     const pad = 3
@@ -151,8 +158,11 @@ export function extractBlocksWithGrids(
     }
 
     // 셀 추출 — 클립 그리드는 셀이 확정돼 있다
+    // 쪽 틀 판정에서 같은 선으로 뽑은 칸이 있으면 그대로 쓴다
     const gutters = GRID_GUTTERS.get(grid)
-    const cells = grid.cells ?? extractCells(grid, horizontals, gutters ? verticals.concat(gutters) : verticals)
+    const cells = grid.cells ?? (frameCells && !gutters && frameLinesSame
+      ? frameCells
+      : extractCells(grid, horizontals, gutters ? verticals.concat(gutters) : verticals))
     if (cells.length === 0) continue
 
     // 텍스트→셀 매핑 (hasSpaceBefore 전파 — 셀 텍스트 단어 공백 복원)
