@@ -11,6 +11,17 @@ interface AnchorContext {
 }
 
 /**
+ * 문단 기준 개체의 세로 오프셋. 위로 올린 오프셋(부호 없는 32비트로 저장된 음수)은 쪽 영역 안으로 제한한 개체(flowWithText 1·생략)만
+ * 문단 위에서 멈춘다(꼬리말 글상자 −12126 이 꼬리말 위 121pt 로 뜨던 것). 제한을 끈 개체(flowWithText 0)는 오프셋대로 문단 위로 올라간다
+ * (#389 글 앞 로고 −2967 이 제목을 덮던 것. 한컴 PDF: 글 앞 글상자 −1346 이 문단 위 13.5pt, 위아래 표 −18 아래 글이 0.18pt 위. 칸 안에서도
+ * 제한을 끈 개체는 칸을 벗어난다)
+ */
+export function paraVertOffset(pos: Element | null): number {
+  const vo = num(pos, "vertOffset")
+  return pos?.getAttribute("flowWithText") === "0" ? vo : Math.max(0, vo)
+}
+
+/**
  * 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — 개체마다 문단 위에서 잰 자리(바깥 위 여백 포함)와 바닥.
  * 문서 순서(앵커 글자 순)로, 가로로 겹치는 앞 개체 아래로만 쌓는다(옆에 나란한 개체는 제 오프셋 자리). 겹침 허용(allowOverlap=1) 개체는 쌓지 않는다.
  * 칸 안(cell)에선 위로 올린 오프셋이 문단 위에서 멈춘다. 쌓을 개체가 둘 미만이면 빈 목록
@@ -40,7 +51,7 @@ export function linePushedBy(o: ParaObj, lineV: number, paraTop: number | undefi
   const om = findChildByLocalName(o.el, "outMargin")
   // 문단 기준 아래 오프셋도 개체 몫이다(한컴 저장본: vertOffset 750 표에 밀린 빈 문단 줄 33738 = 앞 문단 끝 29540 + 750 + 바깥 여백 + 표 2882)
   const pos = findChildByLocalName(o.el, "pos")
-  const raw = num(pos, "vertOffset"), vo = (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? Math.max(0, raw >= 2 ** 31 ? raw - 2 ** 32 : raw) : 0
+  const vo = (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? paraVertOffset(pos) : 0
   // 그림의 위·아래 캡션도 개체 몫이다(한컴 저장본: 아래 캡션 그림에 밀린 쪽 첫 줄 39136 = 바깥 위 852 + 그림 35580 + 바깥 아래 852 + 캡션 줄 1000 + 간격 852).
   // 표는 더하지 않는다: 캡션 달린 표에 더하면 제자리 줄 표를 밀린 줄로 보아 82pt 위로 올렸다(한컴 PDF 는 종전 자리)
   const cap = o.tag === "pic" ? captionExtra(o.el) : 0
@@ -57,8 +68,8 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
   const w = o.width, h = o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
   if (!pos) return { x: ox, y: oy + baseV }
   const voRaw = num(pos, "vertOffset"), voS = voRaw >= 2 ** 31 ? voRaw - 2 ** 32 : voRaw
-  // 문단 기준 개체를 위로 올린 오프셋(부호 없는 32비트 저장 −12126)은 문단 위에서 멈춘다 — reflow 와 같은 규칙(꼬리말 글상자가 121pt 위로 뜨던 것)
-  const vo = (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? Math.max(0, voS) : voS
+  // 문단 기준 개체를 위로 올린 오프셋은 쪽 영역 안으로 제한한 개체만 문단 위에서 멈춘다(paraVertOffset)
+  const vo = (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? paraVertOffset(pos) : voS
   const ho = num(pos, "horzOffset")
   const vrel = pos.getAttribute("vertRelTo") ?? "PARA"
   const hrel = pos.getAttribute("horzRelTo") ?? "PARA"
@@ -133,10 +144,11 @@ export function squareStackTops(m: ParaModel, memo: ExtentMemo): Map<Element, nu
   if (sq.length < 2) return out
   const placed: { x0: number; x1: number; bottom: number }[] = []
   for (const q of sq) {
-    const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin"), raw = num(pos, "vertOffset")
+    const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin")
     const x0 = num(pos, "horzOffset"), x1 = x0 + num(om, "left") + q.width + num(om, "right")
-    const own = Math.max(0, raw >= 2 ** 31 ? raw - 2 ** 32 : raw)
-    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
+    // 앞 개체에 밀린 것만 담는다. 위로 올린 제 오프셋(쪽 영역 제한을 끈 개체)은 앞 개체가 없으면 그대로
+    const own = paraVertOffset(pos)
+    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
     const top = Math.max(below, own)
     if (below > own) out.set(q.el, top)
     placed.push({ x0, x1, bottom: top + num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom") })

@@ -5,7 +5,7 @@
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { toInt32, maxOf } from "./layout.js"
+import { maxOf } from "./layout.js"
 import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
@@ -16,7 +16,7 @@ import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { coAnchoredFollower } from "./table-pages.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
-import { linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
+import { linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
 
@@ -273,7 +273,7 @@ export function renderSectionToPages(
           const stay = nTb < 2 && !m0.objs.some(q => q.inline) && !m0.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") &&
             !(!o.inline && wrapP === "TOP_AND_BOTTOM" && linePushedBy(o, segV, pTop))
           const nonPush = wrapP !== "TOP_AND_BOTTOM" && pTop !== undefined && segV > pTop + sbP + 100 ? pTop + sbP : undefined
-          const voP = Math.max(0, toInt32(pos?.getAttribute("vertOffset") ?? undefined, 0))
+          const voP = paraVertOffset(pos)
           const paraStart = segK === 0 && pTop !== undefined && pTop < segV ? pTop : segV
           // 오프셋이 앵커 줄 높이 이상인 개체는 줄 아래 — 그리기(anchorObject)와 같다
           const below = !o.inline && wrapP === "TOP_AND_BOTTOM" && voP + omT >= num(segEls[segK], "textheight") && !linePushedBy(o, segV, pTop)
