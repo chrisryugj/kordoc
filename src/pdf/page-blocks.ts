@@ -62,22 +62,21 @@ export function extractPageBlocksWithLines(
   opList: { fnArray: Uint32Array | number[]; argsArray: unknown[][] },
   pageWidth: number,
   pageHeight: number,
-  /** unrotated: OCR 래스터를 기울기 보정으로 돌리지 않은 쪽 — 괘선 위치가 믿을 만해 열린 변 추정을 더 한다 */
   extraLines?: { horizontals: LineSegment[]; verticals: LineSegment[]; unrotated?: true },
   detectTables = true,
   carry?: PageCarry,
   lexicon?: WrapLexicon,
   verifiedRightArrows: ImageRegion[] = [],
+  precomputedImages?: ImageRegion[],
+  preExtractedLines?: ReturnType<typeof extractLines>,
 ): IRBlock[] {
   if (items.length === 0) {
     if (carry) carry.clip = undefined
     return []
   }
-  // 쪽 옆 세로 책등·색인 탭 글자 기둥은 글 흐름(표 감지·XY-Cut)에서 뺀다 — 같은 높이 본문 제목을 XY-Cut 이 세로로 자르고("1-2) 폭력 대비" |
-  // "및 대응의 적절성"), 클러스터 표의 첫 열이 됐다(#112·#119). 되풀이 제거용 글 블록은 기존 읽기 위치·기준선 묶음을 보존한다
   const tab = sideTabGlyphs(items, pageWidth)
   if (tab.size) {
-    const body = extractPageBlocksWithLines(items.filter(i => !tab.has(i)), pageNum, opList, pageWidth, pageHeight, extraLines, detectTables, carry, lexicon, verifiedRightArrows)
+    const body = extractPageBlocksWithLines(items.filter(i => !tab.has(i)), pageNum, opList, pageWidth, pageHeight, extraLines, detectTables, carry, lexicon, verifiedRightArrows, precomputedImages, preExtractedLines)
     return attachSideTabBlocks(tab, body, pageNum)
   }
   // 줄 꺾임 이음 판정의 어휘 증거 — 이 쪽 줄 글을 먼저 더해 쪽 안 어디서 판정하든 쪽 전체가 증거가 된다
@@ -96,22 +95,14 @@ export function extractPageBlocksWithLines(
     }
   }
 
-  // 1단계: PDF 그래픽 명령에서 선 추출
-  const extracted = extractLines(opList.fnArray, opList.argsArray)
+  const extracted = preExtractedLines ?? extractLines(opList.fnArray, opList.argsArray)
   let { horizontals, verticals } = extracted
-  // 칸 변 괘선 판정(recordRowRules)은 그어진 획 그대로 본다 — 전처리가 열린 표 끝에 합성하는 가상 괘선은 빼고
   const rawRules = extracted.horizontals.concat(extracted.shortH)
-  // 밑줄 빈칸("翻译成 ____ （语言）")은 앞 글에 공백으로 메우고 선에서 뺀다 — 빈칸 간격이 표 열·단 사이로 읽히지 않게 (blank-fills.ts)
   const filled = fillBlanks(items, horizontals, verticals)
   items = filled.items
   horizontals = filled.horizontals
-  // 1.2단계: 셀 클립 사각형 → 테두리 없는 표 그리드 (법령 별지서식 외곽 표). 셀 기하가 확정돼
-  // 있어 line 경로를 거치지 않고, 실선 표는 아래 line 경로가 그대로 맡는다 (clip-cells.ts)
   const prevPage = carry?.page === pageNum - 1 ? carry.clip : undefined
-  // 그림 한 장을 잘라 내는 클립(네 변이 그 그림 영역과 맞는 사각형)끼리만 맞댄 묶음은 칸이 아니다 — 띠 그림을 쌓아 그린 상자는
-  // 띠마다 클립을 깔아 맞댄 클립 묶음이 되고, 띠 이음선마다 행이 갈린 1열 표로 읽혔다(주택청약 FAQ: 1열 표 58개 579행 중 빈 행 165).
-  // 그림 아닌 클립(글 칸)과 변을 맞댄 그림 클립은 여백 없이 그림만 든 표 칸이라 남긴다(한컴 보도자료 그림 칸)
-  const images = extractImageRegions(opList.fnArray, opList.argsArray)
+  const images = precomputedImages ?? extractImageRegions(opList.fnArray, opList.argsArray)
   const clipRects = images.length ? withoutImageOnlyClips(extracted.clipRects, images) : extracted.clipRects
   const clipResult = detectTables
     ? buildClipCellGrids(clipRects, horizontals, verticals, pageWidth, pageHeight, items.map(it => ({ x: it.x + it.w / 2, y: it.y + it.h / 2 })), extracted.fillRects, prevPage, { h: extracted.shortH, v: extracted.shortV })
@@ -270,7 +261,7 @@ export function extractPageBlocksWithLines(
   // 괘선을 그림에 구운 슬라이드 표는 보이지 않는 글상자 틀이 칸이다 (text-box-table)
   if (detectTables && clipGrids.length === 0 && ruled.length === 0 && lineGrids.length === 0) pushAll(ruled, detectTextBoxTables(extracted.hiddenBoxes, items, pageNum))
   if (ruled.length > 0) {
-    const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray).filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
+    const imageRegions = images.filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
     return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, ruled, rawRules, verifiedRightArrows, !!extraLines?.unrotated)
   }
 
@@ -290,8 +281,7 @@ export function extractPageBlocksWithLines(
   }
 
   if (grids.length > 0) {
-    // 셀 안 그림(로고·서명 등) — 8pt 미만 조각은 장식이라 제외
-    const imageRegions = extractImageRegions(opList.fnArray, opList.argsArray).filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
+    const imageRegions = images.filter(r => r.x2 - r.x1 >= 8 && r.y2 - r.y1 >= 8)
     return extractBlocksWithGrids(items, pageNum, pageWidth, pageHeight, grids, horizontals, verticals, imageRegions, lex, [], rawRules, verifiedRightArrows, !!extraLines?.unrotated)
   }
 

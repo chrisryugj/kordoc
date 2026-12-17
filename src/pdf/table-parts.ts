@@ -16,7 +16,7 @@
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_LINES, CLIP_TABLES, EMPTY_PARTS, IMAGE_CELLS, TABLE_COLXS, TABLE_ROWYS, TABLE_TAIL } from "./table-meta.js"
 import { CONTACT_HEAD, CONTACT_ROLE } from "./contact-table.js"
-import { markJoinedPages, rememberPageHeaders } from "./table-pages.js"
+import { SHARED_TAIL, markJoinedPages, rememberPageHeaders } from "./table-pages.js"
 import type { WrapLexicon } from "./line-wrap.js"
 import { flowText, appendCell, hasContent } from "./part-continuation.js"
 import { anchorsOf, joinSplitParts, joinClipParts, prevLacksLeftCols, repeatedHeaderRows, rowTextsEqual, CONTINUATION_COL_TOL, shiftedSame, PAGE_EDGE_BAND } from "./part-join.js"
@@ -183,9 +183,7 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
     const headRows = repeatedHeaderRows(prev.table, curr.table)
     if (headRows < 0) continue
     if (headRows) currCells = currCells.slice(headRows)
-    // 앞 조각 마지막 행에서 끝나는 세로 병합 칸(상위 항목 "나. 응급 처치용 의료장비")이 다음 쪽 조각 첫 행에서 글 없는 세로 병합 칸으로
-    // 다시 그려졌으면 같은 칸의 이어짐이다 — 앞 칸 병합을 늘리고 뒤 빈 칸은 덮인 자리로 둔다. 글 없는 한 행 칸은 증거로 쓰지 않는다
-    if (currCells.length) continueRowSpans(prev.table.cells, currCells)
+    const extendedSpan = currCells.length ? continueRowSpans(prev.table.cells, currCells) : false
     if (currCells.length === 0) {
       blocks.splice(j, 1)
       continue
@@ -221,14 +219,16 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
     }
     if (px ?? cx) TABLE_COLXS.set(merged, (px ?? cx)!)
     if (CLIP_TABLES.has(prev.table) || CLIP_TABLES.has(curr.table)) CLIP_TABLES.add(merged)
+    if (!extendedSpan) SHARED_TAIL.set(merged, { from: prev.table.rows, curr: curr.table, off: merged.rows - curr.table.rows })
     rememberPageHeaders(merged, prev, curr, headRows)
     placeJoined(blocks, i, j, merged)
   }
-  // 잇지 못한 빈 클립 표 조각은 버린다 (쪽 추출 단계에서 빈 표를 버리던 종전 동작)
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const t = blocks[i].table
-    if (blocks[i].type === "table" && t && EMPTY_PARTS.has(t)) blocks.splice(i, 1)
+  let w = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    if (!(b.type === "table" && b.table && EMPTY_PARTS.has(b.table))) blocks[w++] = b
   }
+  blocks.length = w
 }
 
 /**
@@ -332,12 +332,16 @@ function pushedLead(prev: IRBlock, curr: IRBlock): boolean {
 function leadRows(t: IRTable): { height: number; image: boolean } {
   const ys = TABLE_ROWYS.get(t)
   if (!ys || ys.length < 2) return { height: 0, image: false }
-  const anchors = anchorsOf(t)
   let end = 1, image = false
-  for (let r = 0; r < end; r++) {
+  let anchors = anchorsOf(t, Math.min(t.rows, end))
+  for (let r = 0; r < end && r < t.rows; r++) {
+    if (r >= end - 1 && end > anchors.reduce((m, a) => Math.max(m, a.r + 1), 0)) anchors = anchorsOf(t, Math.min(t.rows, end))
     for (const a of anchors) {
       if (a.r !== r) continue
-      end = Math.max(end, r + a.rs)
+      if (r + a.rs > end) {
+        end = Math.min(t.rows, r + a.rs)
+        anchors = anchorsOf(t, end)
+      }
       if (IMAGE_CELLS.has(a.cell)) image = true
     }
   }
@@ -356,7 +360,7 @@ function tailOf(b: IRBlock): IRBlock {
 function firstRowSig(t: IRTable): Array<{ x1: number; x2: number; t: string }> | null {
   const x = TABLE_COLXS.get(t)
   if (!x || x.length !== t.cols + 1) return null
-  return anchorsOf(t).filter(a => a.r === 0).map(a => ({ x1: x[a.c], x2: x[a.c + a.cs], t: flowText(a.cell.text).replace(/\s+/g, "") }))
+  return anchorsOf(t, 1).map(a => ({ x1: x[a.c], x2: x[a.c + a.cs], t: flowText(a.cell.text).replace(/\s+/g, "") }))
 }
 
 /**
@@ -402,7 +406,7 @@ function restartsTitledForm(head: IRTable, curr: IRTable): boolean {
   // 제목 칸만 — 앞 쪽에서 넘어온 본문 칸("ㅇ …"·"- …" 긴 글)으로 시작하는 이어진 조각끼리는 짜임이 같아도 새 표가 아니다(form-002)
   const titleLike = (t: string) => t.length <= TITLE_ROW_MAX_CHARS && !/^[ㅇ○◦•·\-–※*□■▪☞]/.test(t)
   if (!titleLike(ht) || !titleLike(ct)) return false
-  const spans = (t: IRTable) => anchorsOf(t).filter(a => a.r === 1).map(a => `${a.c}:${a.cs}`).join(",")
+  const spans = (t: IRTable) => anchorsOf(t, 2).filter(a => a.r === 1).map(a => `${a.c}:${a.cs}`).join(",")
   const label = norm(head.cells[1][0])
   return spans(head) === spans(curr) && label !== "" && label === norm(curr.cells[1][0])
 }
@@ -439,9 +443,10 @@ function chainHead(blocks: IRBlock[], i: number, pageHeights?: Map<number, numbe
 /** 쪽 넘김 조각 경계에서 끊긴 세로 병합 칸 잇기 — 앞 조각 끝 행까지 걸친 글 있는 병합 원점과 같은 열·폭의 뒤 조각 첫 행 빈 병합 칸 */
 const ROW_CONTINUATIONS = new WeakMap<IRCell, IRCell>()
 
-function continueRowSpans(prevCells: IRCell[][], currCells: IRCell[][]): void {
+function continueRowSpans(prevCells: IRCell[][], currCells: IRCell[][]): boolean {
   const first = currCells[0]
   const last = prevCells.length
+  let extended = false
   for (let c = 0; c < first.length; c++) {
     const cell = first[c]
     if (hasContent(cell) || (cell.rowSpan || 1) < 2) continue
@@ -452,18 +457,18 @@ function continueRowSpans(prevCells: IRCell[][], currCells: IRCell[][]): void {
         && (hasContent(a) || a.rowSpan >= 2)) anchor = a
     }
     if (!anchor) continue
-    // 역순 이음에서 가운데 쪽의 빈 원점은 아직 이름표를 모른다. 실제 쪽 경계의 조각 관계만 보관하고 이름표를 찾았을 때 잇는다.
     if (!hasContent(anchor)) { ROW_CONTINUATIONS.set(anchor, cell); continue }
+    extended = true
     for (let part: IRCell | undefined = cell; part;) {
       const next = ROW_CONTINUATIONS.get(part)
       anchor.rowSpan = (anchor.rowSpan || 1) + part.rowSpan
-      // 원점 객체를 유지해야 앞서 보관한 사슬이 끊기지 않는다. 덮인 자리는 격자 자리표만 남긴다.
       part.rowSpan = 1
       part.colSpan = 1
       ROW_CONTINUATIONS.delete(part)
       part = next
     }
   }
+  return extended
 }
 
 /** 새 표 시작 판정 — 첫 행 앵커가 이만큼 이상인 표만 (칸 짜임이 같다는 게 우연이 아닐 만큼), 사슬 첫 조각은 이 쪽 수까지 거슬러 찾는다 */

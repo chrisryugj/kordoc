@@ -69,27 +69,11 @@ export interface HayroTextPage {
   offPage: number
 }
 
-/** 사건열에 글자·경로·그림·폼 그리기가 하나라도 있는가 */
-function drawsAnything(ev: ArrayLike<number>): boolean {
-  for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
-    const t = ev[i]!
-    if (t === EV.GLYPH || t === EV.PATH || t === EV.IMAGE || t === EV.XOBJECT || t === EV.FORM_BEGIN) return true
-  }
-  return false
-}
-
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
 
-/** 사설 영역(U+E000–F8FF) 글자인지 — 사건의 글자 값(유니코드 하나)으로 */
 const isPrivateUse = (cp: number) => cp >= 0xe000 && cp <= 0xf8ff
 
-/**
- * /ActualText 가 붙은 묶음(BDC … EMC)의 글자가 모두 사설 영역이면 /ActualText 로 바꾼다 — Chrome 인쇄 PDF 는 Pretendard 고정폭 숫자의
- * ToUnicode 를 사설 영역으로 적고 실제 숫자는 /ActualText 에 둔다(목차 쪽 번호). 다른 글자는 pdf.js 처럼 ToUnicode 그대로 둔다.
- * 글자 수가 같으면 하나씩, 다르면 첫 글자에 통째로 싣고 나머지는 빈 글자로
- */
 function applyActualText(ev: ArrayLike<number> & { [i: number]: number }, strs: string[]): void {
-  // 글자는 가장 안쪽 /ActualText 묶음에만 적는다(겹친 깊이 × 글자 수로 불어나지 않게). 안에 /ActualText 묶음을 품은 바깥 묶음은 손대지 않는다
   const open: Array<{ text: string; glyphs: number[]; nested: boolean } | null> = []
   const actual: Array<{ text: string; glyphs: number[]; nested: boolean }> = []
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
@@ -111,39 +95,47 @@ function applyActualText(ev: ArrayLike<number> & { [i: number]: number }, strs: 
   }
 }
 
-/**
- * 글리프 하나가 매기는 글의 상한(글자 수). ToUnicode 는 글리프 하나를 합자·결합 글자 몇 자로 매긴다(코퍼스 PDF 1,911개, 글리프 1,193만 개에서
- * 여러 글자 매김은 최대 2자). 글리프 하나를 아주 긴 글로 매기면 그 글리프를 찍을 때마다 글이 불어 1.4KB PDF 가 4초 만에 RSS 3GB 를 넘었다
- */
 export const MAX_GLYPH_TEXT = 32
 
-/** 글리프가 가리키는 여러 글자 매김(문자열 표)을 앞 MAX_GLYPH_TEXT 자로 자른다(제자리). 자른 문자열 수 */
-function clipGlyphTexts(ev: ArrayLike<number>, strs: string[]): number {
+function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number; hasActualText: boolean; hasDraw: boolean } {
   let clipped = 0
-  const seen = new Set<number>()
+  let hasActualText = false
+  let hasDraw = false
+  let seen: Set<number> | undefined
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
-    if (ev[i] !== GLYPH || ev[i + 1]! >= 0) continue
-    const k = -ev[i + 1]! - 1
-    if (seen.has(k)) continue
-    seen.add(k)
-    const s = strs[k]
-    if (s === undefined || s.length <= MAX_GLYPH_TEXT) continue
-    const chars = Array.from(s)
-    if (chars.length <= MAX_GLYPH_TEXT) continue
-    strs[k] = chars.slice(0, MAX_GLYPH_TEXT).join("")
-    clipped++
+    const t = ev[i]!
+    if (t === GLYPH) {
+      hasDraw = true
+      const cp = ev[i + 1]!
+      if (cp < 0) {
+        const k = -cp - 1
+        seen ??= new Set<number>()
+        if (!seen.has(k)) {
+          seen.add(k)
+          const s = strs[k]
+          if (s !== undefined && s.length > MAX_GLYPH_TEXT) {
+            const chars = Array.from(s)
+            if (chars.length > MAX_GLYPH_TEXT) {
+              strs[k] = chars.slice(0, MAX_GLYPH_TEXT).join("")
+              clipped++
+            }
+          }
+        }
+      }
+    } else if (t === MARK_BEGIN) {
+      if (ev[i + 3]) hasActualText = true
+    } else if (!hasDraw && (t === EV.PATH || t === EV.IMAGE || t === EV.XOBJECT || t === EV.FORM_BEGIN)) {
+      hasDraw = true
+    }
   }
-  return clipped
+  return { clipped, hasActualText, hasDraw }
 }
 
-/** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
   const { events, strings, cut, ops, aborted, decodeLimits } = doc.events(pageNumber - 1)
-  // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서
-  const clippedGlyphTexts = clipGlyphTexts(events, strings)
-  applyActualText(events, strings)
-  // 첫 연산자에서 멈춘 쪽은 센 일이 0 이어도 내용 스트림이 있다
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !drawsAnything(events),
+  const { clipped: clippedGlyphTexts, hasActualText, hasDraw } = prepareEvents(events, strings)
+  if (hasActualText) applyActualText(events, strings)
+  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !hasDraw,
     emptyContent: ops === 0 && !aborted, aborted, decodeLimits }
 }
 
