@@ -114,6 +114,30 @@ export function zeroTextBreaks(strict: number, withZero: number, flowPages: numb
 }
 
 /**
+ * 남은 자리에서 흘리면 쪽을 넘는 글 미는 표가 한 쪽에는 통째로 들고, 다음 문단이 앵커 줄 바로 아래(줄 바닥부터 줄 간격 끝까지)에 저장됐으면 표는
+ * 통째 다음 쪽 맨 위로 갔고 글은 이 쪽에 이어진다(rhwp issue5679 위임전결규정 한컴 2020 PDF 76·77쪽: "24. 제도개선총괄과" 앵커 줄 20347 의 31행
+ * 표(67056)는 77쪽, 뒤 문단 22747 의 글자처럼 놓은 제8호 표는 76쪽). 저장 높이가 남은 자리에 드는 표는 그 자리에 놓고 내용이 자라 넘친 행만
+ * 가른다(rhwp task2097 rowbreak_midpage_declared_fits 한컴 2020 PDF). 쪽 아래 절반에서 시작하는 표 뒤 앵커 줄 바로 아래 문단은 쪽 바닥에 남은
+ * 빈 문단이다(표 뒤 글은 표 끝 쪽: rhwp issue5941, task2287 교육과정 연결맵 한컴 PDF). 돌려주는 값은 다음 쪽 맨 위에서 흘린 표(쪽을 넘지 않는다), 아니면 null
+ */
+export function deferTable(ft: FlowTable, flow: TableFlow, body: number, slack: number, nextV: number | undefined, hostBottom: number, hostEnd: number): TableFlow | null {
+  if (flow.pages <= 0 || flow.rowPage[0] !== 0 || nextV === undefined || nextV < hostBottom - 1 || nextV > hostEnd + 1) return null
+  if (flow.top + ft.declared + ft.outBottom <= body || flow.top >= body / 2) return null
+  const alone = flowTableRows(ft, ft.outTop, body, slack)
+  return alone && alone.pages === 0 ? alone : null
+}
+
+/**
+ * 다시 흘리는 구간(PageReflow)의 표: 칸 되돌림으로 세지 않을 [0, 0] 줄이 있으면 칸 글 줄 자리로는 앞 줄 끝에 잇는다(FlowTable.zeroShift).
+ * 표 자리를 아직 모르니 쪽 맨 위에서 흘린 쪽 수로 zeroTextBreaks 를 판정한다(본문 흐름 경로는 놓은 자리에서 판정한다)
+ */
+export function markZeroShift(ft: FlowTable | null, strict: number, withZero: number, body: number, slack: number): void {
+  if (!ft || withZero <= strict) return
+  const f = flowTableRows(ft, ft.outTop, body, slack)
+  if (f && !zeroTextBreaks(strict, withZero, f.pages)) ft.zeroShift = true
+}
+
+/**
  * 칸 되돌림으로만 센 행 쪽: 행마다 위 행들의 한 행 칸 되돌림 최댓값 합(시작)과 그 행 최댓값을 더한 끝(표 시작 쪽 기준). 행 높이 흐름보다 칸
  * 되돌림이 쪽을 더 센 표(zeroTextBreaks 로 [0, 0] 줄까지 센 표)는 흐름 행 쪽이 맞지 않는다: 외국환거래법 시행령 별표(한컴 PDF 3쪽)는 흐름이
  * 행 사이 한 번만 넘겼지만 두 행이 첫 줄만 쪽 바닥에 남기고 넘어갔다
@@ -172,7 +196,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const n = t.rows
   if (n <= 0 || body <= 0 || t.cells.length === 0) return null
   const synthetic = syntheticCache(t)
-  const cls = t.cells.map(c => cellLines(c, synthetic))
+  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift))
   const lines = cls.map(l => l.lines)
   const rowH = rowHeights(t, lines)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
@@ -246,7 +270,10 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 캐시가 가른 칸 안 표 여러 칸 행의 되돌아간 줄(brk)이 넘치는 자리보다 앞이면 거기서 가른다(한컴 2020 PDF: 양잠 별표 칸 안 표의
           // "나) 홍잠" 넷째 줄부터 다음 쪽, 행 높이로 흘리면 세 문단 아래에서 갈랐다)
           // 그렇게 갈라도 남은 칸 글이 이어지는 쪽 수가 같을 때만(흐름이 앞 쪽에서 한컴보다 늦게 시작한 표는 쪽을 하나 더 만든다)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && l[2].nest?.cell !== undefined)
+          // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 바로 앞 줄이면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
+          // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다). 쪽보다 높은 행의 되돌림은 옛
+          // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && j === at - 1 && rowH[r] <= body)))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
@@ -330,10 +357,17 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
  * (렌더러 쪽 프리패스와 같은 규칙). floor = 같은 쪽 앞 문단 글 미는 표의 바닥이나 앞 글 줄 바닥: 그 위로 올라가는 자리는 앵커 줄이 표 아래라는
  * 근거가 아니다(한컴 PDF: 27행 표 바로 뒤 쪽 바닥 앵커 줄 72749 의 23096 표는 다음 쪽 맨 위. rhwp issue1891 한컴 2020 PDF: 쪽 바닥 앵커 줄
  * 71505 의 15316 표를 앵커 줄 위에 두면 앞 제목 줄들과 겹친다, 표는 다음 쪽 맨 위. 글 없는 표 앵커 문단만 앞에 있으면 막지 않는다: hwpspec)
+ * 세로 오프셋을 준 표가 앵커 줄을 문단 위(앞 문단 끝) + 오프셋 + 표 높이만큼 밀지 않았으면 줄 위에 둘 수 없다(표는 문단 위 + 오프셋보다 위로
+ * 가지 않는다): 쪽을 넘는 표의 저장 높이는 첫 쪽 몫이라 줄 − 저장 높이 자리가 앞 표와 겹쳐도 맞아 보인다(rhwp issue5679 위임전결규정 한컴 2020
+ * PDF 50쪽: 14 표 아래 47887 줄 "15-1. 심사기획과" 의 오프셋 2163 인 표, 첫 쪽 몫 19682). 오프셋 없는 표는 앞 문단 끝을 믿지 않는다(문단 위가
+ * 앞 표 앵커 줄 끝이라 표보다 위일 수 있다: rhwp issue1937·issue5966, 편람)
  */
 export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0): number {
-  if (segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
-  return Math.max((hasText ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
+  const pushed = t.vertOffset <= 0 || segV - paraTop >= t.vertOffset + t.outTop + t.declared + t.outBottom - 100
+  if (pushed && segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
+  // 밀리지 않은 줄의 오프셋 표는 문단 위에서 오프셋만큼(글 없는 문단의 줄이 앞 표에 밀려 내려가 있어도: licbyl 후천성면역결핍증검사확인서 한컴
+  // PDF 1쪽, 오프셋 36247 의 뒤쪽 서식 표는 앞쪽 표에 밀린 줄 33863 이 아니라 문단 위에서)
+  return Math.max((hasText || !pushed ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
 }
 
 /**
@@ -368,6 +402,32 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  *   한컴 PDF: 앞 문단 표 아래 줄 27262 에서 시작한 8행 표)
  * - 아니면 flowTop 자리부터
  */
+/**
+ * 글 없는 앵커 문단에 글 미는 표가 여럿이면 한컴은 표를 문단 위부터 차례로 쌓고 앵커 줄을 마지막 표 아래(그 표가 끝나는 쪽)에 저장한다.
+ * 문단 위(paraTop)에서 차례로 흘린 표가 쪽을 넘고 마지막 표 끝이 앵커 줄 자리와 300 안으로 맞으면 참: 첫 표는 문단 위에서, 뒤 표는 앞 표
+ * 아래에서 시작한다(rhwp issue6946 한컴 2020 PDF: 별지 제5호서식 앞쪽 표 5쪽, 뒤쪽 표 6쪽, 앵커 줄 65959 는 뒤쪽 표 아래. 첫 표를 앵커 줄
+ * 자리에 두면 첫 행만 5쪽이고 나머지가 6쪽이었다). 마지막 표 아래에 앵커 줄(높이 lineH)이 들지 않으면 줄은 다음 쪽 맨 위(vertpos 0)다(같은
+ * 문서 별지 제8호서식 앞·뒤 두 표 7·8쪽, 글자처럼 놓은 제19호서식 표를 담은 앵커 줄 9쪽).
+ * starts = 쌓기 시작 자리 후보(차례로 본다): 새 쪽 첫 문단이면 앞 쪽 끝(page −1, placeTable 의 prevEnd 와 같다), 그다음 문단 위(page 0).
+ * 돌려주는 값: 첫 표 위·쪽(문단 쪽에서 센 차이), moved = 앵커 줄이 마지막 표 뒤 쪽으로 넘어갔다. 쌓은 표가 아니면 null.
+ * 세로 오프셋을 준 표가 있으면 호출부가 보지 않는다
+ */
+export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: number }>, segV: number, lineH: number, body: number, slack: number): { top: number; page: number; moved: boolean } | null {
+  for (const s of starts) {
+    let y = s.top, pages = 0, ok = true
+    for (const t of fts) {
+      const f = flowTableRows(t, y + t.outTop, body, slack)
+      if (!f) { ok = false; break }
+      pages += f.pages
+      y = f.pages ? f.end : f.end + t.outBottom
+    }
+    if (!ok) return null
+    if (pages > 0 && Math.abs(y - segV) <= 300) return { ...s, moved: false }
+    if (segV === 0 && y + lineH > body) return { ...s, moved: true }
+  }
+  return null
+}
+
 /** 앞 쪽 끝(prevEnd)에서 시작한 표의 저장 높이(첫 쪽 몫)가 본문 바닥 근처(1000 안, mayCrossPage 와 같은 폭)까지 찬다 */
 function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number, body: number): boolean {
   const bottom = prevEnd + t.outTop + t.vertOffset + t.declared
