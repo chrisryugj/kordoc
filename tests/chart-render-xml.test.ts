@@ -62,6 +62,11 @@ test("nearby millisecond timestamps remain distinct in chart data", () => {
   assert.deepEqual(parseChartXml(xml)?.categories, times)
 })
 
+test("binary float tails in numeric caches are cut at 15 significant digits", () => {
+  const xml = chart(bars("Series", point(0, "0.30000000000000004") + point(1, "12.300000000000001")))
+  assert.deepEqual(parseChartXml(xml)?.series[0].values, ["0.3", "12.3"])
+})
+
 test("equivalent large scatter coordinates share one table row", () => {
   const series = (x: string, y: string) => `<c:ser><c:xVal><c:numLit>${point(0, x)}</c:numLit></c:xVal>`
     + `<c:yVal><c:numLit>${point(0, y)}</c:numLit></c:yVal></c:ser>`

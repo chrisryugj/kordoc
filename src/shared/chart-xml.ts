@@ -101,11 +101,12 @@ export function chartCacheValues(ref: Element | null, overflow: "truncate" | "re
   return Array.from({ length: n }, (_, i) => filled.slice().reverse().map(c => c[i]).filter(Boolean).join(" / "))
 }
 
-/** 0.52000000000000002 같은 부동소수 꼬리를 12자리로 정리. 숫자가 아니면 그대로 */
+/** 0.30000000000000004 같은 이진 부동소수 꼬리를 유효숫자 15자리(배정밀도가 지키는 자리)로 정리. 12자리로 자르면 1000000000001 같은
+ *  13자리 시각 값이 서로 같아졌다. 숫자가 아니면 그대로 */
 export function fmtNum(v: string): string {
   if (!/^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(v)) return v
   const n = Number(v)
-  return Number.isFinite(n) ? String(Number(n.toPrecision(12))) : v
+  return Number.isFinite(n) ? String(Number(n.toPrecision(15))) : v
 }
 
 export function chartDataFromPart(
