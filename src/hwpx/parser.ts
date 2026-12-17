@@ -17,7 +17,7 @@
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, clearRowPages } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -227,6 +227,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const layoutPages = shared.pageState.allUsable && parsedSections > 0
   if (layoutPages && shared.pageState.uncertainFrom != null) warnings.push(tablePageWarning(shared.pageState.uncertainFrom))
   if (layoutPages && shared.pageState.cacheGapFrom != null) warnings.push(tableCacheWarning(shared.pageState.cacheGapFrom))
+  if (layoutPages && shared.pageState.unsizedFrom != null) warnings.push(tableUnsizedWarning(shared.pageState.unsizedFrom))
   metadata.pageMode = layoutPages ? "layout" : "section"
   metadata.pageCount = layoutPages ? Math.max(shared.pageState.base, 1) : sectionPaths.length
   if (!layoutPages) {

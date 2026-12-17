@@ -16,6 +16,8 @@ export interface FlowPara {
   text: string; segs: FlowSeg[]; nest?: Array<FlowTable & { vertOffset: number }>
   /** 글자처럼 놓은 중첩 표(줄이 품는다): 칸 문단 쪽을 그 표 행에도 단다 (linePageMarks) */
   inline?: Array<{ key: unknown; rows: number }>
+  /** 줄 정보 없는 문단의 가장 큰 글자 크기(HWPUNIT, 모르면 없음). 칸 높이 근거를 따질 때 쓴다 (unsizedRowsMatter, #380) */
+  size?: number
 }
 
 /**

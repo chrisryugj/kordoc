@@ -13,6 +13,7 @@
 import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { CELL_END_PAGES, CELL_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
+import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, linePageMarks } from "./hwp-table-lines.js"
@@ -38,6 +39,46 @@ export function tableCacheWarning(page: number): ParseWarning {
     page,
     message: `${page}쪽의 본문 표 높이가 문서에 저장된 조판 정보에 반영되지 않았습니다. 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 실제와 다를 수 있습니다.`,
   }
+}
+
+/** 칸 줄 정보 없는 글 칸의 저장 높이로만 행 쪽을 센 표가 칸 글 높이에 따라 다른 쪽에 놓일 수 있는 쪽 (#380) */
+export function tableUnsizedWarning(page: number): ParseWarning {
+  return {
+    code: "PAGE_BOUNDARY_APPROXIMATE",
+    page,
+    message: `${page}쪽에서 시작하는 표의 칸에 줄 배치 정보가 없어 저장된 칸 높이로 쪽을 셌습니다. 칸 글이 그보다 높게 배치되면 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 실제와 다를 수 있습니다.`,
+  }
+}
+
+/**
+ * 줄 정보 없는 글 칸 한 줄 높이의 위 끝: 글자 크기의 3배. 한컴은 글꼴에 따라 줄 높이를 글자 크기의 1.7배까지 잡고(#381 한컴 2020 재저장본: 글자 1000 에
+ * 줄 1692) 기본 줄 간격 160% 를 더한다. 쪽 계산에 쓰지 않고 쪽이 흔들릴 수 있나만 본다
+ */
+const UNSIZED_LINE = 3
+
+/**
+ * 칸 줄 정보(조판 캐시)가 없는 글 칸은 저장 칸 높이만 행 높이 근거다(한컴 조판 결과라는 근거가 없다. #380 한컴 2020 인쇄본: 같은 파일을 네 번 인쇄해
+ * 18/8 행 세 번, 26 행 한 번). 그런 칸을 글 줄 수 × 글자 크기 × UNSIZED_LINE + 위아래 여백까지 키워 다시 흘린 행 쪽이 저장 높이로 흘린 쪽과 다르면 true.
+ * 저장 높이가 이미 그만큼 큰 칸(#369 8행 표: 칸 12000 에 한 줄)이나 키워도 쪽이 그대로인 표는 false. 칸 하나라도 줄 정보가 있는 표는 한컴이 조판해
+ * 칸 높이를 적은 표라 보지 않는다(licbyl 별표 허용물질 한컴 PDF 17쪽: 827칸 중 한 칸만 줄 정보가 빠졌고 저장 높이가 맞다)
+ */
+export function unsizedRowsMatter(t: FlowTable, flow: TableFlow, body: number, slack: number): boolean {
+  if (t.cells.some(c => c.paras.some(p => p.segs.length))) return false
+  let grown = false
+  const cells = t.cells.map(c => {
+    if (!c.paras.some(p => p.text.trim())) return c
+    const need = c.marginT + c.marginB + c.paras.reduce((sum, p) => {
+      const size = p.size && p.size > 0 ? p.size : 1000
+      const lines = p.text ? Math.max(1, simulateWrap(p.text, c.textWidth, c.textWidth, size, 100, "charAll").lines) : 1
+      return sum + lines * size * UNSIZED_LINE
+    }, 0)
+    if (need <= c.height) return c
+    grown = true
+    return { ...c, height: need }
+  })
+  if (!grown) return false
+  const g = flowTableRows({ ...t, cells }, flow.top, body, slack)
+  return !g || g.pages !== flow.pages || g.rowPage.some((d, r) => d !== flow.rowPage[r])
 }
 
 /** 글 미는 표의 첫 쪽·위·바닥(한 쪽에 든 표만)과 앵커 문단(순번)·앵커 문단 마지막 줄 바닥(vertpos + 줄 높이)·끝(+ 줄 간격) (cacheMissesTable) */
@@ -185,8 +226,12 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page
+            // 저장 표 높이(첫 쪽 몫)가 이 행 안에서 끝나면 한컴이 첫 쪽에서 가른 자리다(#381 한컴 2020 재저장본: 8행 표 저장 높이 57581 은 다섯째 행의
+            // 9581 까지, 다음 쪽 조각 2419 아래 행 넷과 바깥 여백 뒤 앵커 줄 52019)
+            const share = top + t.declared - y
+            const cut = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail ? share : avail
             next()
-            h -= avail
+            h -= cut
             continue
           }
           h = avail
@@ -262,10 +307,14 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  * - 같은 문단의 앞 표가 쪽을 넘었으면 그 표 바닥(chainTop)부터
  * - 새 쪽 첫 문단에 앵커한 표를 앞 쪽 끝(앞 문단 끝 prevEnd)에서 흘렸을 때 앵커 줄 바로 위에서 끝나면 한컴이 앞 쪽 끝에서 시작해 넘긴 표다.
  *   한컴은 앵커 줄을 표 끝 아래에 저장한다(렌더러 쪽 프리패스와 같은 규칙. rhwp 서식: 앞 쪽 끝에서 시작한 4행 표 뒤 앵커 줄 12924)
+ * - 같은 쪽 앞 문단 뒤 글 없는 앵커 문단(sameTop = 앞 문단 끝)의 줄이 그 자리 아래 표를 품을 수 없는 높이(저장 표 높이보다 위)에 저장됐고, 앞 문단 끝에서
+ *   흘린 표가 쪽을 넘어 그 줄 자리 바로 위에서 끝나면 줄은 표가 넘어간 뒤 쪽에 있다(줄 vertpos 가 앞 줄보다 커 쪽 되돌림으로 보이지 않는다. #381 한컴 2020
+ *   재저장본 PDF: 8행 표 앵커 줄 52019 는 행 4/4 로 넘어간 2쪽, 줄 자리에서 흘리면 0/6/2 였다). 끝이 줄과 맞지 않으면 줄 아래에 매단 표다(rhwp issue_1133
+ *   한컴 PDF: 앞 문단 표 아래 줄 27262 에서 시작한 8행 표)
  * - 아니면 flowTop 자리부터
  */
 export function placeTable(t: FlowTable & { vertOffset: number }, o: {
-  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number
+  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
 }): { flow: TableFlow; shift: number } | null {
   if (o.chainTop !== undefined) {
     const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
@@ -275,8 +324,31 @@ export function placeTable(t: FlowTable & { vertOffset: number }, o: {
     const back = flowTableRows(t, o.prevEnd + t.outTop, o.body, o.slack)
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 1 }
   }
+  if (o.sameTop !== undefined && o.segV > o.sameTop + 100 && o.segV - (t.outTop + t.declared + t.outBottom) < -100) {
+    const back = flowTableRows(t, Math.max(o.sameTop + t.outTop + t.vertOffset, (o.floor ?? 0) > 0 ? o.floor! + t.outTop : 0), o.body, o.slack)
+    if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 0 }
+  }
   const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
   return flow && { flow, shift: 0 }
+}
+
+/**
+ * #381: 한컴이 표 아래 빈 앵커 줄을 다음 쪽 맨 위에 저장했다. 앞 쪽(space = 앞 문단 끝 아래 남은 본문)에 표와 바깥 여백까지 들어가지만
+ * 앵커 줄(lineHeight) 한 개가 모자라며, 한 줄 칸의 줄 간격까지 더한 전체 행 높이가 저장 높이와 정확히 맞을 때만 인정한다.
+ * 여러 쪽 표의 저장 높이는 첫 쪽 몫일 수 있으므로 저장 높이만으로 판정하지 않는다. 표 배치와 문단 내용은 형식별 호출부가 본다
+ */
+export function anchorLineSpills(ft: FlowTable, space: number, lineHeight: number): boolean {
+  const left = space - ft.outTop - ft.declared - ft.outBottom
+  if (left < 0 || left >= lineHeight || ft.declared <= 0) return false
+  const heights = new Map<number, number>()
+  for (const c of ft.cells) {
+    if (c.rowSpan !== 1 || c.paras.length !== 1 || c.paras[0].segs.length !== 1) return false
+    const s = c.paras[0].segs[0]
+    if (s.v !== 0 || s.vs <= 0 || s.sp < 0 || s.hs <= 0 || s.hs > c.textWidth) return false
+    const height = Math.max(c.height, c.marginT + s.vs + s.sp + c.marginB)
+    heights.set(c.row, Math.max(heights.get(c.row) ?? 0, height))
+  }
+  return heights.size === ft.rows && [...heights.values()].reduce((sum, h) => sum + h, 0) === ft.declared
 }
 
 /**

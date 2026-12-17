@@ -11,7 +11,7 @@ import { parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
@@ -255,7 +255,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   // (#66) 1단계: 섹션 레코드 확보 + 실제 페이지 프리패스 — 조판 캐시(PARA_LINE_SEG)가
   // 전 섹션에서 신뢰 가능하면 layout 모드(실제 페이지), 아니면 종전 섹션 근사.
   const sectionRecords = readHwp5SectionRecords(c, sections, warnings)
-  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r) : null)
+  // 글자 모양 id → 글자 크기(기준 크기 @42, 1000 = 10pt). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380)
+  const charSize = (id: number): number | undefined => docInfo?.charShapes[id]?.fontSize || undefined
+  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize) : null)
   // 표 순번(sourceId) 프리패스 — 렌더 어댑터(#75)와 같은 규칙(table-ids.ts)
   const sectionTableIds: Map<number, string>[] = []
   {
@@ -300,13 +302,14 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   }
   let parsedSections = 0
   let pageBase = 0
-  let uncertainFrom: number | undefined, cacheGapFrom: number | undefined
+  let uncertainFrom: number | undefined, cacheGapFrom: number | undefined, unsizedFrom: number | undefined
   for (let si = 0; si < sections.length; si++) {
     const records = sectionRecords[si]
     if (!records) continue
     const detect = sectionDetects[si]!
     if (layoutPages && detect.uncertainFrom != null) uncertainFrom ??= pageBase + detect.uncertainFrom + 1
     if (layoutPages && detect.cacheGapFrom != null) cacheGapFrom ??= pageBase + detect.cacheGapFrom + 1
+    if (layoutPages && detect.unsizedFrom != null) unsizedFrom ??= pageBase + detect.unsizedFrom + 1
     if (!layoutPages && pageFilter && !pageFilter.has(si + 1)) continue
     try {
       const sectionBlocks = parseSection(records, docInfo, warnings, si + 1, doc,
@@ -324,6 +327,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   }
   if (uncertainFrom != null) warnings.push(tablePageWarning(uncertainFrom))
   if (cacheGapFrom != null) warnings.push(tableCacheWarning(cacheGapFrom))
+  if (unsizedFrom != null) warnings.push(tableUnsizedWarning(unsizedFrom))
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(doc.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
