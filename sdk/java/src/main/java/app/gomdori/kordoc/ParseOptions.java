@@ -87,6 +87,8 @@ public final class ParseOptions {
         public Builder imageAlt(boolean v) { return put("imageAlt", v); }
         /** XLSX·XLS 백분율 서식 칸을 "25%" 꼴로 낸다 (기본 false: 원래 값 0.25) */
         public Builder xlsxPercent(boolean v) { return put("xlsxPercent", v); }
+        /** XLSX·XLS 시트 그림을 그림 블록과 images 로 낸다 (기본 false: 내지 않음) */
+        public Builder xlsxImages(boolean v) { return put("xlsxImages", v); }
         /** "xml"(기본, 저장 순서) | "position"(PPTX 도형을 슬라이드 위 자리로 위→아래·왼→오른쪽) */
         public Builder pptxOrder(String order) { wire.put("pptxOrder", order); return this; }
         /** PDF 문서당 그림 추출 개수 상한(양의 정수, 기본 200) */

@@ -4,7 +4,12 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { parse, parseXls } from "../src/index.js"
+import { parse as parseAny, parseXls as parseXlsAny } from "../src/index.js"
+import type { ParseOptions } from "../src/types.js"
+
+// 시트 그림은 xlsxImages 를 켰을 때만 낸다(끄면 출력 불변, review77-sheet-images). 여기 시험은 모두 켜고 본다
+const parse = (b: ArrayBuffer, o?: ParseOptions) => parseAny(b, { xlsxImages: true, ...o })
+const parseXls = (b: ArrayBuffer, o?: ParseOptions) => parseXlsAny(b, { xlsxImages: true, ...o })
 import { label, makeXls, rec } from "./review51-xls.js"
 
 /** 1×1 PNG */

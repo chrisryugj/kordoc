@@ -266,7 +266,8 @@ function rawSheetToBlocks(
 // ─── 메인 ─────────────────────────────────────────
 
 export async function parseXlsDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
-  return parseXlsDocumentSync(buffer, options, undefined, undefined, true)
+  // 시트 그림은 xlsxImages 를 켰을 때만(본문 칸 밖 자료, 끄면 출력 불변)
+  return parseXlsDocumentSync(buffer, options, undefined, undefined, options?.xlsxImages === true)
 }
 
 /**

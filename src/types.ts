@@ -420,14 +420,17 @@ export interface ParseOptions {
    */
   images?: boolean
   /** 그림 속 QR 코드를 읽어 그림 블록 `qr` 과 Markdown 그림 자리 다음 줄에 값을 낸다 (#187). 기본 false — 끄면 출력 불변.
-   *  모든 형식의 그림(HWP·HWPX·HWP3·DOCX·PPTX·PPT·ODT·XLSX·XLS·PDF), `images: false` 여도 읽는다. optional dependency `zxing-wasm` 이 필요하다 */
+   *  모든 형식의 그림(HWP·HWPX·HWP3·DOCX·PPTX·PPT·ODT·PDF, XLSX·XLS 는 `xlsxImages` 를 켰을 때), `images: false` 여도 읽는다. optional dependency `zxing-wasm` 이 필요하다 */
   qrCodes?: boolean
   /** 그림 설명(대체 텍스트)을 그림 블록 `alt` 와 Markdown 그림 자리 다음 줄 "*그림: 설명*" 으로 낸다. 기본 false — 끄면 출력 불변.
    *  켜도 사람이 쓴 설명이 아닌 값은 뺀다: PowerPoint·Word 자동 생성 설명, 경로(드라이브 문자·\\·/ 로 시작), 그림 파일 이름, 숫자만, 문장 부호만.
-   *  지금은 PPTX·DOCX·PPT·ODT·HWPX·HWP·XLSX·XLS 를 읽는다. `images: false` 여도 낸다 */
+   *  지금은 PPTX·DOCX·PPT·ODT·HWPX·HWP 와 XLSX·XLS(`xlsxImages` 를 켰을 때) 를 읽는다. `images: false` 여도 낸다 */
   imageAlt?: boolean
   /** XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
   xlsxPercent?: boolean
+  /** XLSX·XLS 시트 그림(XLSX 그리기 파트의 xdr:pic, XLS 시트 MsoDrawing 의 그림 도형)을 시트 표 뒤 그림 블록과 결과 `images` 로 낸다.
+   *  기본 false: 끄면 출력 불변(그림 파트를 읽지 않는다). 시트 그림은 본문 칸 밖 자료라 켤 때만 낸다 */
+  xlsxImages?: boolean
   /** PPTX 슬라이드 안 도형을 읽는 순서 (#316). 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서) 그대로.
    *  `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저. 그룹·mc:AlternateContent 는 한 덩어리로 놓고, 위치 없는 개체 틀은
    *  레이아웃·마스터 자리를 물려받는다. 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서. `layoutTables: "keep"` 에서는 저장 순서 */

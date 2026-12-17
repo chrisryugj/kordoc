@@ -91,9 +91,11 @@ export function bstoreBlips(stream: Buffer, dgg: PptRecord, delay: Buffer | null
       // btWin32·btMacOS·rgbUid(16)·tag(2)·size(4)·cRef(4)·foDelay(4)·unused1·cbName·unused2·unused3, 그 뒤 nameData·embeddedBlip
       const foDelay = stream.readUInt32LE(rec.start + 28)
       const embedded = rec.start + 36 + stream[rec.start + 33]
-      if (embedded + 8 <= rec.end) blips.push({ stream, offset: embedded })
+      // FBSE 뒤 바이트가 BLIP 레코드일 때만 embeddedBlip 이다(아니면 종전처럼 foDelay 자리)
+      const blip = embedded + 8 <= rec.end ? readRecord(stream, embedded) : null
+      if (blip && blip.end <= rec.end && blip.type >= BLIP_FIRST && blip.type <= BLIP_LAST) blips.push({ stream, offset: embedded })
       else if (foDelay !== 0xffffffff) blips.push(delay ? { stream: delay, offset: foDelay } : undefined)
-      else blips.push(undefined)
+      else blips.push(embedded + 8 <= rec.end ? { stream, offset: embedded } : undefined) // 종전 .ppt 와 같은 자리(읽을 때 BLIP 이 아니라고 알린다)
     } else if (rec.type >= BLIP_FIRST && rec.type <= BLIP_LAST) {
       blips.push({ stream, offset: rec.offset })
     } else {

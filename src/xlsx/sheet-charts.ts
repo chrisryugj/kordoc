@@ -32,7 +32,7 @@ const relsPathOf = (part: string) => {
   return `${part.slice(0, i + 1)}_rels/${part.slice(i + 1)}.rels`
 }
 
-export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string }>> {
+export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string; external: boolean }>> {
   const file = zip.file(relsPathOf(part))
   if (!file) return []
   const xml = await readZipEntry(file, "text")
@@ -40,6 +40,7 @@ export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: st
     id: m[0].match(/\bId="([^"]+)"/)?.[1] ?? "",
     type: m[0].match(/\bType="([^"]+)"/)?.[1] ?? "",
     target: m[0].match(/\bTarget="([^"]+)"/)?.[1] ?? "",
+    external: /\bTargetMode="External"/.test(m[0]),
   })).filter(r => r.id && r.target)
 }
 
@@ -103,8 +104,8 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
   return out
 }
 
-/** 시트 그리기 파트에 놓인 것 하나: 도형·글상자 글 또는 그림(xdr:pic, 그림 파트 zip 경로) */
-export type SheetDrawingItem = { kind: "text"; text: string } | { kind: "picture"; part: string; alt?: string }
+/** 시트 그리기 파트에 놓인 것 하나: 도형·글상자 글 또는 그림(xdr:pic, 그림 파트 zip 경로. part 가 없으면 패키지 밖 링크 그림) */
+export type SheetDrawingItem = { kind: "text"; text: string } | { kind: "picture"; part?: string; alt?: string }
 
 /**
  * 시트 그리기 파트의 도형·글상자 글(xdr:sp > xdr:txBody 의 a:p) — 놓인 차례대로 문단 하나씩. 칸 밖에 띄운 안내 글도 문서 내용이다
@@ -119,10 +120,11 @@ export async function sheetShapeTexts(zip: JSZip, sheetPath: string, reads?: She
 
 /**
  * 시트 그리기 파트의 도형·글상자 글과 그림(xdr:pic)을 놓인 차례대로. 그리기 파트를 한 번만 걸으며 둘을 함께 모은다.
- * 그림은 a:blip 의 r:embed(없으면 svgBlip 의 r:embed)가 가리키는 그리기 파트 관계의 대상 파트다. 바깥 링크(r:link)는 읽지 않는다.
+ * 그림은 withPictures(xlsxImages)일 때만: a:blip 의 r:embed(없으면 svgBlip 의 r:embed)가 가리키는 그리기 파트 관계의 대상 파트다.
+ * 바깥 링크(r:link·TargetMode="External" 관계)는 읽지 않고 part 없는 그림으로 알린다.
  * withAlt(imageAlt)면 그림 설명 xdr:nvPicPr > xdr:cNvPr@descr 도 담는다(PPTX p:cNvPr@descr 와 같다, 자동 생성·경로·파일 이름은 cleanImageAlt 가 뺀다)
  */
-export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget, withAlt = false): Promise<SheetDrawingItem[]> {
+export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: SheetPartReads, budget?: SheetTextBudget, withPictures = false, withAlt = false): Promise<SheetDrawingItem[]> {
   const out: SheetDrawingItem[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
@@ -141,20 +143,25 @@ export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: S
       const name = localName(node as Element)
       if (name === "Fallback") continue
       // 그림 안에는 도형·그림이 없다: 내려가지 않는다
-      if (name === "pic") { shapes.push(node as Element); continue }
+      if (name === "pic" && withPictures) { shapes.push(node as Element); continue }
       if (name === "sp") shapes.push(node as Element)
       stack.push({ list: node.childNodes as unknown as ArrayLike<Node>, i: 0 })
     }
-    // 그림 관계는 그림이 있을 때만 읽는다
-    let rels: Map<string, string> | undefined
+    // 그림 관계는 그림이 있을 때만 읽는다. 바깥 관계는 null(패키지 밖 링크)
+    let rels: Map<string, string | null> | undefined
     for (const sp of shapes) {
       if (localName(sp) === "pic") {
         const blip = [...sp.getElementsByTagName("*")].find(e => localName(e) === "blip")
         const embed = blip ? blipEmbedId(blip) : null
-        if (!embed) continue
-        rels ??= new Map((await readRels(zip, drawingPath)).map(r => [r.id, resolvePart(drawingPath, r.target)]))
+        if (!embed) {
+          // r:link 만 있는 그림: 패키지 밖 파일·주소를 가리킨다
+          if (blip && [...blip.attributes].some(a => a.localName === "link" && a.value)) out.push({ kind: "picture" })
+          continue
+        }
+        rels ??= new Map((await readRels(zip, drawingPath)).map(r => [r.id, r.external ? null : resolvePart(drawingPath, r.target)]))
         const part = rels.get(embed)
-        if (!part) continue
+        if (part === undefined) continue
+        if (part === null) { out.push({ kind: "picture" }); continue }
         const alt = withAlt ? pictureAlt(sp) : null
         out.push({ kind: "picture", part, ...(alt ? { alt } : {}) })
         continue

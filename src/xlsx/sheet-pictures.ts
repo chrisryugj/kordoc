@@ -19,15 +19,16 @@ export class XlsxImages {
 
   constructor(private readonly zip: JSZip, private readonly warnings: ParseWarning[], private readonly readBytes: boolean) {}
 
-  async name(part: string): Promise<string | undefined> {
-    if (this.names.has(part)) return this.names.get(part)
+  /** part 가 없으면 패키지 밖 링크 그림: 읽지 않고(네트워크·바깥 파일 0) 주소 없이 문서에 한 번 알린다. page 는 시트 순번 */
+  async name(part: string | undefined, page?: number): Promise<string | undefined> {
+    const key = part ?? "\0link"
+    if (this.names.has(key)) return this.names.get(key)
     // 실패도 기억한다: 같은 파트를 가리키는 그림마다 다시 풀지 않는다
-    this.names.set(part, undefined)
+    this.names.set(key, undefined)
+    const skip = (where: string, why: string) => { this.warnings.push({ ...(page ? { page } : {}), code: "SKIPPED_IMAGE", message: `XLSX 그림을 읽지 못함 (${where}): ${why}` }); return undefined }
+    if (!part) return skip("링크", "패키지 밖 그림(링크)은 읽지 않음")
     const picture = await this.load(part)
-    if (picture.error !== undefined) {
-      this.warnings.push({ code: "SKIPPED_IMAGE", message: `XLSX 그림을 읽지 못함 (${part}): ${picture.error}` })
-      return undefined
-    }
+    if (picture.error !== undefined) return skip(part, picture.error)
     const filename = `image_${String(++this.count).padStart(3, "0")}.${picture.ext}`
     if (picture.data) this.images.push({ filename, data: picture.data, mimeType: picture.mimeType, source: part })
     this.names.set(part, filename)
