@@ -16,6 +16,7 @@ import type { IRBlock, IRCell, IRSpan, IRTable, InlineStyle, MemoNote, ParseWarn
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { mathSpan } from "../math-span.js"
 import {
+  atCtrlPage,
   clampSpan,
   createSectionShared,
   createXmlParser,
@@ -27,7 +28,7 @@ import {
   type WalkCtx,
   warnDepthCut,
 } from "./parser-shared.js"
-import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks } from "./section-nodes.js"
+import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks, memoOf } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
 import { resolveParaHeading } from "./para-heading.js"
 import { takeTocLeaders, TOC_ENTRY_BLOCKS, TOC_LEADER } from "../toc-entry.js"
@@ -70,6 +71,7 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
   ctx.rowPages = detect.rowPages
   ctx.rowEnds = detect.rowEnds
   ctx.cellPages = detect.cellPages
+  ctx.ctrlPages = detect.ctrlPages
   ctx.pageBase = ps.base
   ctx.page = ps.base + 1
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
@@ -130,9 +132,11 @@ function walkSection(
           }
         }
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
-        inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
-        tableCtx = completeTable(newTable, tableStack, blocks, ctx)
+        tableCtx = atCtrlPage(el, ctx, () => {
+          const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
+          inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
+          return completeTable(newTable, tableStack, blocks, ctx)
+        })
         break
       }
 
@@ -418,6 +422,11 @@ function walkSection(
  * 도형 캡션은 문단으로 보존한다. 둘 다 없으면 SKIPPED_IMAGE 경고.
  */
 function handleShape(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
+  // 글자처럼 놓은 그림·도형이 든 줄이 뒤 쪽이면 그 쪽에 (프리패스 ctrlPages)
+  atCtrlPage(el, ctx, () => shapeBlocks(el, sink, ctx))
+}
+
+function shapeBlocks(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
   // 캡션은 삭제 개체만 미리 표시하고, 번호·주석 처리는 원래 글상자→캡션 순서로 수행한다.
   const capEl = findChildByLocalName(el, "caption")
   if (capEl) markDeletedObjects(capEl, ctx.shared.track.deletedObjects, ctx.shared.track.deletedImageRefs, ctx.shared.track.orphanBegins, ctx.shared.chartCases ? hwpxSwitchBranch : undefined)
@@ -644,11 +653,13 @@ function walkParagraphChildren(
         // 테이블은 walkSection으로 위임. inline 플래그로 완료 시 부모 셀 텍스트를
         // 같은 줄(공백)로 이을지 결정한다 (#52 후속 — 글자취급 표는 앞뒤 텍스트와 한 줄)
         if (tableCtx) tableStack.push(tableCtx)
-        const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
-        // 지운 표는 deletedObjects 가 걸렀다 — 살아 있는 표는 문단 글 뒤에 걸으므로, 표 뒤에서 시작해 다음 문단으로 이어지는 삭제
-        // 구간의 깊이가 칸 글·캡션까지 비웠다. 칸은 독립 이야기다 (도형 글상자·캡션과 같은 규칙, inIndependentDeletionStory)
-        inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))
-        tableCtx = completeTable(newTable, tableStack, blocks, ctx)
+        tableCtx = atCtrlPage(el, ctx, () => {
+          const newTable: TableState = { rows: [], currentRow: [], cell: null, inline: isInlineTbl(el), sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
+          // 지운 표는 deletedObjects 가 걸렀다. 살아 있는 표는 문단 글 뒤에 걸으므로, 표 뒤에서 시작해 다음 문단으로 이어지는 삭제
+          // 구간의 깊이가 칸 글·캡션까지 비웠다. 칸은 독립 이야기다 (도형 글상자·캡션과 같은 규칙, inIndependentDeletionStory)
+          inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))
+          return completeTable(newTable, tableStack, blocks, ctx)
+        })
       } else if (localTag === "caption" && !inShape) {
         // ctrl 래핑 표 캡션 — 도형(rect 등) 자체 캡션은 기존 텍스트 추출 경로에 맡긴다.
         // 셀 안이면 표 caption이 아니라 개체 캡션이므로 셀 텍스트로 귀속 (오귀속 방지)
@@ -692,7 +703,7 @@ function walkParagraphChildren(
         || localTag === "line" || localTag === "arc" || localTag === "curve"
         || localTag === "connectLine" || localTag === "container") {
         // 도형 요소 내부에 테이블/이미지/글상자가 포함될 수 있음 — 재귀 (도형 자체 캡션은 제외)
-        walkChildren(el, d + 1, true)
+        atCtrlPage(el, ctx, () => walkChildren(el, d + 1, true))
       }
     }
   }
@@ -745,32 +756,6 @@ function extractDrawTextStory(drawTextNode: Node, blocks: IRBlock[], ctx: WalkCt
   }
 }
 
-/** fieldBegin 이 메모(type MEMO)면 작성자·시각·번호와 메모 글(안쪽 subList 문단) — 붙은 글·문단은 fieldEnd 에서 (#180) */
-function memoOf(fieldBegin: Element, ctx: WalkCtx): Pick<MemoNote, "text" | "author" | "createdAt" | "number"> | undefined {
-  if ((fieldBegin.getAttribute("type") || "").toUpperCase() !== "MEMO") return undefined
-  const params: Record<string, string> = {}
-  const kids = findChildByLocalName(fieldBegin, "parameters")?.childNodes
-  for (let i = 0; i < (kids?.length ?? 0); i++) {
-    const ch = kids![i] as Element
-    if (ch.nodeType === 1 && ch.getAttribute("name")) params[ch.getAttribute("name")!] = (ch.textContent || "").trim()
-  }
-  // 메모 글 — subList 문단마다 글만 (문단 머리 번호를 풀지 않는다: 본문 번호 카운터를 건드리지 않게)
-  const lines: string[] = []
-  const kids2 = findChildByLocalName(fieldBegin, "subList")?.childNodes
-  for (let i = 0; i < (kids2?.length ?? 0); i++) {
-    const p = kids2![i] as Element
-    if (p.nodeType !== 1 || (p.tagName || p.localName || "").replace(/^[^:]+:/, "") !== "p") continue
-    const t = extractParagraphInfo(p, ctx.styleMap, ctx).text
-    if (t) lines.push(t.replace(/\\([$<])/g, "$1"))
-  }
-  const num = Number(params.Number)
-  const memo: Pick<MemoNote, "text" | "author" | "createdAt" | "number"> = { text: lines.join("\n") }
-  if (params.Author) memo.author = params.Author
-  if (params.CreateDateTime) memo.createdAt = params.CreateDateTime
-  if (params.Number !== undefined && Number.isFinite(num)) memo.number = num
-  return memo
-}
-
 function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: WalkCtx): ParagraphInfo {
   let text = ""
   let href: string | undefined
@@ -795,7 +780,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
       if (!href) href = url
     } else if (ctx && (el.getAttribute("type") || "").toUpperCase() === "MEMO") {
       // 메모 — 같은 문단을 두 번 읽어도 한 번만 (#180)
-      const memo = ctx.shared.memos.seen.has(el) ? undefined : memoOf(el, ctx)
+      const memo = ctx.shared.memos.seen.has(el) ? undefined : memoOf(el, p => extractParagraphInfo(p, ctx.styleMap, ctx).text)
       ctx.shared.memos.seen.add(el)
       openFields.push(memo ? { id, memo, start: text.length } : { id })
     } else {

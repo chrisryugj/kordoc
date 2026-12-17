@@ -11,7 +11,7 @@
  */
 
 import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
-import { CELL_END_PAGES, CELL_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
+import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
@@ -100,6 +100,35 @@ export function cacheMissesTable(spot: TableSpot | undefined, page: number, v: n
 }
 
 /**
+ * 글 문단의 문단 안 vertpos=0 줄(첫 줄만 쪽 바닥에 남긴 행의 다음 줄)까지 칸 되돌림으로 셀 표인가. strict 는 그 줄을 빼고 센 표 내부 쪽 나눔,
+ * withZero 는 넣고 센 수, flowPages 는 행 높이로 흘린 쪽 수(흐름이 없으면 undefined).
+ * 그 쪽 나눔은 참이다(한컴 PDF: 행정업무운영 편람 조문 대비표 "제39조" 첫 줄이 쪽 바닥). 다만 행 높이 흐름도 같은 쪽을 행 사이 쪽 나눔으로 세므로,
+ * 흐름이 있는 표에서 칸 되돌림이 이미 있거나(칸 되돌림 길) 그 줄까지 세야 흐름보다 쪽이 많을 때만 센다: 외국환거래법 시행령 별표(흐름 1쪽,
+ * 세면 2 → 한컴 PDF 3쪽), 지방교부세법 시행규칙 별표(칸 되돌림 2 → 3 = 흐름 3쪽, 칸 문단 쪽). 칸 되돌림이 없고 흐름 이하면 세지 않는다: rhwp
+ * issue1937 부담금 표(흐름 1쪽)를 칸 되돌림 길로 바꾸면 표 뒤 문단의 쪽 판정(pending)이 빠져 22쪽 문단이 21쪽으로 당겨졌다(한컴 2020 PDF).
+ * 흐름이 없는 표도 세지 않는다: 칸 되돌림만으로는 행 사이 쪽 나눔을 못 세 표 쪽 수가 이미 모자라고(편람 조문 대비표 44, 한컴 PDF 56), 행 안
+ * 쪽 나눔만 더하면 표 뒤 쪽 번호가 4쪽 밀려 그 뒤 PDF 와 맞던 블록이 틀어졌다
+ */
+export function zeroTextBreaks(strict: number, withZero: number, flowPages: number | undefined): boolean {
+  return flowPages !== undefined && withZero > strict && (strict > 0 || withZero > flowPages)
+}
+
+/**
+ * 칸 되돌림으로만 센 행 쪽: 행마다 위 행들의 한 행 칸 되돌림 최댓값 합(시작)과 그 행 최댓값을 더한 끝(표 시작 쪽 기준). 행 높이 흐름보다 칸
+ * 되돌림이 쪽을 더 센 표(zeroTextBreaks 로 [0, 0] 줄까지 센 표)는 흐름 행 쪽이 맞지 않는다: 외국환거래법 시행령 별표(한컴 PDF 3쪽)는 흐름이
+ * 행 사이 한 번만 넘겼지만 두 행이 첫 줄만 쪽 바닥에 남기고 넘어갔다
+ */
+export function resetRowPages(cells: Array<{ row: number; rowSpan: number; resets: number }>): { start: number[]; end: number[] } {
+  const rows = cells.reduce((m, c) => Math.max(m, c.row + Math.max(1, c.rowSpan)), 0)
+  const rowMax = new Array<number>(rows).fill(0)
+  for (const c of cells) if (c.rowSpan <= 1) rowMax[c.row] = Math.max(rowMax[c.row], c.resets)
+  const start: number[] = [], end: number[] = []
+  let at = 0
+  for (let r = 0; r < rows; r++) { start.push(at); end.push(at + rowMax[r]); at += rowMax[r] }
+  return { start, end }
+}
+
+/**
  * 칸 안 쪽 나눔(줄 vertpos 되돌림)으로 센 표 내부 쪽 나눔 수. 병합 없는 행은 행마다 칸 중 최댓값을 더한다(같은 행 칸들은 같은 쪽에서 갈린다).
  * 여러 행 칸으로 묶인 행들(묶음)은 같은 쪽들을 나란히 지나므로 묶음 안 한 행 칸의 행별 최댓값 합과 여러 행 칸의 되돌림 중 큰 값을 센다.
  * 행마다 더하면 병합 칸과 옆 열 칸의 같은 쪽 나눔을 두 번 셌다(rhwp 규제영향분석서 국가별 표: 행별 합 9, 인쇄본 5쪽 나눔)
@@ -150,7 +179,11 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다).
   // 캐시가 담지 않은 중첩 표로 키운 칸 나눔 표의 행은 중첩 표 행에서 가른다
   const grown = t.cellSplit && cls.some(l => l.grown)
-  if (rowH.some(h => !(h > 0) || (h > body && !grown))) return null
+  // 칸 줄이 되돌아간(캐시가 칸 안에서 쪽을 가른) 칸 나눔 행은 쪽보다 높아도 줄 사이에서 가르며 흘린다(편람 조문 대비표 103행: 칸 되돌림 44번,
+  // 행 사이 쪽 나눔까지 한컴 PDF 56번)
+  const rolled = (r: number): boolean => t.cellSplit && t.cells.some((c, k) => c.row === r && c.rowSpan === 1 && lines[k].some(l => l[2].brk))
+  if (rowH.some((h, r) => !(h > 0) || (h > body && !grown && !rolled(r)))) return null
+  const tall = rowH.some(h => h > body) && !grown
   const rowY = [0]
   for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
   const total = rowY[n]
@@ -276,8 +309,16 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     for (const [v, pg] of cutAt.get(k) ?? []) if (l[0] >= v) p = pg
     return p
   }))
+  // 흐름이 쪽을 넘기지 않은 칸 줄 되돌림: 한컴이 표를 다른 자리에 두고 짠 옛 캐시다(편람 큰글자 서식 표 다섯째 행: 칸 둘째 문단 뒤 되돌림, 한컴 PDF
+  // 154쪽에 행째 놓임)
+  const stale = bandBreaks(t.cells.map((c, k) => {
+    const ps = linePages[k]
+    const resets = lines[k].filter(l => l[2].brk && !l[2].nest).length
+    return { row: c.row, rowSpan: c.rowSpan, col: 0, resets: ps.length ? Math.max(0, resets - (Math.max(...ps) - Math.min(...ps))) : 0 }
+  }))
   // 캐시가 담지 않은 중첩 표로 키운 표도 표 뒤 문단의 저장 좌표를 믿지 않는다(캐시는 더 짧은 표를 보고 짰다)
   return {
+    ...(stale ? { stale } : {}), ...(tall ? { rolled: true as const } : {}),
     rowPage, rowEnd, pages: page, top, end: y + outB, synthetic: synthetic || grown, lines, linePages,
     ...(share !== undefined ? { share } : {}), ...(carry && carry[0] === page ? { carry: carry[1] } : {}),
   }
@@ -316,16 +357,26 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  * 본문 표를 놓고 흘린다. 반환 shift 는 표가 시작하는 쪽이 앵커 문단 쪽에서 몇 쪽 앞인지(0 또는 1).
  * - 같은 문단의 앞 표가 쪽을 넘었으면 그 표 바닥(chainTop)부터
  * - 새 쪽 첫 문단에 앵커한 표를 앞 쪽 끝(앞 문단 끝 prevEnd)에서 흘렸을 때 앵커 줄 바로 위에서 끝나면 한컴이 앞 쪽 끝에서 시작해 넘긴 표다.
- *   한컴은 앵커 줄을 표 끝 아래에 저장한다(렌더러 쪽 프리패스와 같은 규칙. rhwp 서식: 앞 쪽 끝에서 시작한 4행 표 뒤 앵커 줄 12924)
+ *   한컴은 앵커 줄을 표 끝 아래에 저장한다(렌더러 쪽 프리패스와 같은 규칙. rhwp 서식: 앞 쪽 끝에서 시작한 4행 표 뒤 앵커 줄 12924).
+ *   행 높이로 흘린 끝이 줄과 어긋나도(칸 글 높이를 덜 잰 표) 저장 높이(첫 쪽 몫)가 앞 쪽 끝에서 본문 바닥까지 차면(firstShareFills) 같은 표다:
+ *   줄이 흘린 끝 아래면 흘린 대로, 행 높이로 못 흘린 표는 줄이 첫 쪽 몫보다 위일 때(이 쪽 맨 위에서 시작한 표 아래 줄일 수 없다) 흐름 없이
+ *   shift 1 만 낸다(rhwp issue6718 한컴 2020 PDF: 6쪽 끝 54060 에서 시작한 틀, 앵커 줄 37430 은 흘린 끝 34830 아래. rhwp pr-1674 한컴 2020 PDF:
+ *   5쪽 27633 에서 시작해 7쪽까지 간 3행 틀, 앵커 줄 23949)
  * - 같은 쪽 앞 문단 뒤 글 없는 앵커 문단(sameTop = 앞 문단 끝)의 줄이 그 자리 아래 표를 품을 수 없는 높이(저장 표 높이보다 위)에 저장됐고, 앞 문단 끝에서
  *   흘린 표가 쪽을 넘어 그 줄 자리 바로 위에서 끝나면 줄은 표가 넘어간 뒤 쪽에 있다(줄 vertpos 가 앞 줄보다 커 쪽 되돌림으로 보이지 않는다. #381 한컴 2020
  *   재저장본 PDF: 8행 표 앵커 줄 52019 는 행 4/4 로 넘어간 2쪽, 줄 자리에서 흘리면 0/6/2 였다). 끝이 줄과 맞지 않으면 줄 아래에 매단 표다(rhwp issue_1133
  *   한컴 PDF: 앞 문단 표 아래 줄 27262 에서 시작한 8행 표)
  * - 아니면 flowTop 자리부터
  */
+/** 앞 쪽 끝(prevEnd)에서 시작한 표의 저장 높이(첫 쪽 몫)가 본문 바닥 근처(1000 안, mayCrossPage 와 같은 폭)까지 찬다 */
+function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number, body: number): boolean {
+  const bottom = prevEnd + t.outTop + t.vertOffset + t.declared
+  return t.declared > 0 && bottom >= body - 1000 && bottom <= body + 100
+}
+
 export function placeTable(t: FlowTable & { vertOffset: number }, o: {
   segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
-}): { flow: TableFlow; shift: number } | null {
+}): { flow?: TableFlow; shift: number } | null {
   if (o.chainTop !== undefined) {
     const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
     return flow && { flow, shift: 0 }
@@ -333,6 +384,10 @@ export function placeTable(t: FlowTable & { vertOffset: number }, o: {
   if (o.prevEnd !== undefined) {
     const back = flowTableRows(t, o.prevEnd + t.outTop, o.body, o.slack)
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 1 }
+    if (firstShareFills(t, o.prevEnd, o.body)) {
+      if (back && back.pages >= 1 && o.segV > back.end - 300) return { flow: back, shift: 1 }
+      if (!back && o.segV < t.outTop + t.vertOffset + t.declared) return { shift: 1 }
+    }
   }
   if (o.sameTop !== undefined && o.segV > o.sameTop + 100 && o.segV - (t.outTop + t.declared + t.outBottom) < -100) {
     const back = flowTableRows(t, Math.max(o.sameTop + t.outTop + t.vertOffset, (o.floor ?? 0) > 0 ? o.floor! + t.outTop : 0), o.body, o.slack)
@@ -386,7 +441,11 @@ export function markRowPages(table: IRTable, rowPages: number[], rowEnds?: numbe
 
 /** 섹션 근사로 되돌린 문서: 프리패스가 단 조판 쪽 표시를 걷는다(블록 쪽은 섹션 번호라 섞이면 틀 풀기·쪽별 사영이 어긋난다) */
 export function clearRowPages(blocks: IRBlock[]): void {
-  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) CELL_PAGES.delete(cell)
+  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) if (cell) {
+    CELL_PAGES.delete(cell)
+    CELL_PARA_PAGES.delete(cell)
+    if (cell.blocks?.length) clearRowPages(cell.blocks)
+  }
 }
 
 /** 머리 행 반복(HWPX tbl repeatHeader, HWP5 TABLE 속성 bit 2)이 켜진 표의 머리 칸. 한컴은 이 표가 쪽을 넘을 때만 쪽마다 머리 행을 다시 찍는다 */
