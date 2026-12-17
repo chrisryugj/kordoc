@@ -15,7 +15,10 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[3]
+import kordoc._worker as worker_mod
+from kordoc import AsyncKordocClient
+
+REPO =Path(__file__).resolve().parents[3]
 FAULT_WORKER = REPO / "sdk" / "fixtures" / "fault-worker.mjs"
 PROTOCOL_FIXTURE = REPO / "sdk" / "fixtures" / "protocol-v2.json"
 
@@ -87,3 +90,47 @@ def alive(pid: int) -> bool:
     # 좀비(회수 전)도 kill 0 은 성공한다 — SDK 가 wait 로 회수했는지는 ps 로 본다
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
     return bool(state) and not state.startswith("Z")
+
+
+# ─── 수명 관리 회귀(test_lifecycle*.py) 공통 ───
+
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[worker_mod.Worker]:
+    """띄운 워커를 전부 기록 — 닫은 뒤 살아 남은 워커(누수)를 본다."""
+    seen: list[worker_mod.Worker] = []
+    original = worker_mod.Worker.start
+
+    async def start(self: worker_mod.Worker) -> None:
+        seen.append(self)
+        await original(self)
+
+    monkeypatch.setattr(worker_mod.Worker, "start", start)
+    return seen
+
+
+def live(workers: list) -> list[int]:
+    return [w.pid for w in workers if w.pid is not None and alive(w.pid)]
+
+
+def free_slots(client: AsyncKordocClient) -> int:
+    assert client._slots is not None
+    return client._slots.qsize()
+
+
+def ready_later(tmp_path: Path, mode: str = "hang", delay_ms: str = "2000", **env: str) -> dict:
+    """처음 워커는 바로, 교체 워커만 delay_ms 늦게 ready 를 쓰는 장애 워커."""
+    return fault(mode, KORDOC_FAULT_READY_STATE=str(tmp_path / "ready"), KORDOC_FAULT_READY_DELAY_MS=delay_ms, **env)
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int | None, str]]:
+    """워커에 보낸 요청 (pid, 파일 이름)."""
+    seen: list[tuple[int | None, str]] = []
+    original = worker_mod.Worker.request
+
+    async def request(self: worker_mod.Worker, msg: dict, line: bytes) -> dict:
+        seen.append((self.pid, Path(msg["file"]).name))
+        return await original(self, msg, line)
+
+    monkeypatch.setattr(worker_mod.Worker, "request", request)
+    return seen
