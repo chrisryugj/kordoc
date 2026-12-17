@@ -7,6 +7,7 @@
 
 import { solveRowHeights } from "./render/layout.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
+import { headerRowCount } from "./hwp-table-page.js"
 
 /** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
 export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
@@ -24,7 +25,13 @@ export interface FlowPara {
  * 칸 줄이 온 곳: 칸 직접 문단(para) 또는 그 문단에 붙은 중첩 표의 행(nest, 틀 표면 그 안 줄까지, 여러 칸 행은 칸 cell 의 줄).
  * brk: 캐시가 이 줄에서 쪽을 넘겼다(캐시가 가른 중첩 표 행의 되돌아간 줄)
  */
-export interface LineSrc { para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true }
+export interface LineSrc {
+  para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true
+  /** 이 줄 아래에서 쪽을 가를 때 줄 아래로 이 쪽에 더 있어야 할 높이(중첩 표 여러 칸 행 칸 줄의 줄 간격, tableBoxes) */
+  pad?: number
+  /** 이 줄에서 쪽을 가르면 다음 쪽 맨 위에 더 두는 높이: 머리 행 반복 중첩 표가 다시 그리는 머리 행과 갈린 칸의 위 여백(tableBoxes) */
+  rep?: number
+}
 
 /** 칸 문단 쪽: 글·쪽, split 이면 쪽별 사영이 칸 글을 이 쪽 문단에서 가른다(캐시가 가른 칸 안 표 행) */
 export interface CellParaPage { text: string; page: number; split?: true }
@@ -52,8 +59,7 @@ export interface FlowTable {
   /** 저장 표 높이(sz) */
   declared: number
   /** 칸 문단의 [0, 0] 줄을 앞 줄 끝에 잇는다(cellLines). 칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표를 다시 흘릴 때 */
-  zeroShift?: boolean
-}
+  zeroShift?: boolean}
 
 export interface TableFlow {
   /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
@@ -83,9 +89,9 @@ export interface TableFlow {
 
 /**
  * 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다.
- * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다
+ * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다. zeroBreak: 문단 안에서 앞 줄과 같은 vertpos 인 줄도 되돌아간 줄로 본다(tableBoxes)
  */
-export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = false): { lines: FlowLine[]; grown: boolean } {
+export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = false, zeroBreak = false): { lines: FlowLine[]; grown: boolean } {
   const out: FlowLine[] = []
   if (synthetic) {
     let y = 0
@@ -102,7 +108,7 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
     let anchor: number | undefined
     let prevBack = false
     for (const [k, s] of p.segs.entries()) {
-      const back = s.v < prevV
+      const back = s.v < prevV || (zeroBreak && k > 0 && s.v === prevV && s.vs > 0)
       if (back) shift = prevEnd - s.v
       // zeroShift(칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표): 앞 줄과 같은 vertpos 에 저장된 줄(글 있는 문단 첫 줄, 또는 되돌지 않은 첫 줄 뒤
       // 이어지는 둘째 줄: 첫 줄만 쪽 바닥에 남기고 가른 칸)은 앞 줄과 겹치지 않는다: 앞 줄 끝에 잇는다. 겹쳐 두면 칸 글이 한 줄 짧아 쪽 바닥에서
@@ -130,8 +136,8 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
         const boxes = missed ? tableBoxes(t) : null
         if (!boxes) continue
         const t0 = (y === anchor ? anchor + t.vertOffset : y) + t.outTop
-        for (const [a, b, row, src, cell] of boxes.lines) {
-          out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, ...(cell !== undefined ? { cell } : {}), src }, ...(cell !== undefined && src?.brk ? { brk: true as const } : {}) }])
+        for (const [a, b, row, src, cell, pad, rep] of boxes.lines) {
+          out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, ...(cell !== undefined ? { cell } : {}), src }, ...(cell !== undefined && src?.brk ? { brk: true as const } : {}), ...(pad ? { pad } : {}), ...(rep ? { rep } : {}) }])
         }
         y = t0 + boxes.total + t.outBottom
         floor = Math.max(floor, y)
@@ -169,34 +175,43 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
  * 칸 안 중첩 표의 높이와 쪽을 가를 수 있는 줄 상자(표 위에서 센 [위, 아래]). 칸 하나뿐인 행은 그 칸 줄(틀 표 안의 표까지), 아니면 행째.
  * 조판 캐시가 중첩 표 높이를 담지 않은 칸(#373, 칸 안 문단이 중첩 표 아래가 아니라 앵커 줄 바로 아래에 저장됨)의 행 높이를 잰다
  */
-function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number, number, LineSrc | undefined, number?]> } | null {
+function tableBoxes(t: FlowTable): { total: number; lines: Array<[number, number, number, LineSrc | undefined, number?, number?, number?]> } | null {
   if (t.rows <= 0 || !t.cells.length) return null
-  const cl = t.cells.map(c => cellLines(c, false).lines)
+  // 중첩 표 칸 문단 안에서 앞 줄과 같은 vertpos 인 줄([0, 0]): 캐시가 첫 줄만 쪽 바닥에 남기고 그 줄부터 다음 쪽 맨 위에 둔 칸이다(되돌림으로 본다)
+  const cl = t.cells.map(c => cellLines(c, false, false, true).lines)
   const rowH = rowHeights(t, cl)
   if (rowH.some(h => !(h >= 0))) return null
-  const lines: Array<[number, number, number, LineSrc | undefined, number?]> = []
+  // 머리 행 반복 표를 가르면 다음 쪽 맨 위에 머리 행을 다시 그린다: 머리 행 아래 줄마다 그 높이(rep)를 달아 흐름이 가른 뒤 그만큼 내린다(rhwp
+  // table_giant_cell_overfill 한컴 2020 PDF 43~45쪽: 틀 칸 안 26행 "고장의 배제" 표가 쪽마다 머리 두 행을 다시 그린다)
+  const hdr = t.repeatHeader ? headerRowCount(t.rows, t.cells) : 0
+  const rep = rowH.slice(0, hdr).reduce((s, h) => s + h, 0)
+  const lines: Array<[number, number, number, LineSrc | undefined, number?, number?, number?]> = []
   let y = 0
   for (let r = 0; r < t.rows; r++) {
     const ks = t.cells.flatMap((c, k) => c.row === r ? [k] : [])
     const only = ks.length === 1 && t.cells[ks[0]].rowSpan === 1 && cl[ks[0]].length ? ks[0] : -1
-    if (only >= 0) for (const [a, b, src] of cl[only]) lines.push([y + t.cells[only].marginT + a, Math.min(y + rowH[r], y + t.cells[only].marginT + b), r, src])
-    // 칸 나눔 중첩 표의 여러 칸 행 중 캐시가 칸 줄 되돌림으로 쪽에서 가른 행은 칸마다 줄 사이에서 가른다: 한 행 칸들의 줄을 줄 상자로(rhwp issue1891
-    // 한컴 2020 인쇄본: 조문 대비표 칸 안 탈의실 기준 표의 "다. 구조" 행이 쪽 바닥에서 갈림). 되돌림 없는 행은 행째 넘긴다(한컴 PDF: 별표 칸 안
-    // 2행 표가 행째 다음 쪽). 줄마다 칸(k)과 칸 문단을 달아 칸 문단 쪽을 내고, 되돌아간 줄(brk)에서는 흐름이 그보다 아래에서 가르려 할 때 거기서 가른다
-    else if (t.cellSplit && ks.every(k => t.cells[k].rowSpan === 1 && cl[k].length) && ks.some(k => rollsBack(t.cells[k]))) {
-      for (const k of ks) for (const [a, b, src] of cl[k]) lines.push([y + t.cells[k].marginT + a, Math.min(y + rowH[r], y + t.cells[k].marginT + b), r, src, k])
+    if (only >= 0) for (const [a, b, src] of cl[only]) lines.push([y + t.cells[only].marginT + a, Math.min(y + rowH[r], y + t.cells[only].marginT + b), r, src, undefined, src.pad, Math.max(src.rep ?? 0, r >= hdr ? rep : 0)])
+    // 칸 나눔 중첩 표의 여러 칸 행에 두 줄 이상인 칸이 있으면 칸마다 줄 사이에서 가른다: 한 행 칸들의 줄을 줄 상자로(rhwp issue1891 한컴 2020 인쇄본:
+    // 조문 대비표 칸 안 탈의실 기준 표의 "다. 구조" 행이 쪽 바닥에서 갈림. licbyl 벌점관리기준 별표 한컴 PDF: 틀 칸 안 75행 표의 "라) 그 밖의
+    // 구조부에" 행 첫 줄이 4쪽 바닥, 나머지 5쪽). 줄마다 칸(k)과 칸 문단을 달아 칸 문단 쪽을 내고, 되돌아간 줄(brk)에서는 흐름이 그보다 아래에서
+    // 가르려 할 때 거기서 가른다. pad: 그 줄 아래에서 가를 때 이 쪽에 더 있어야 할 줄 간격(행 바닥까지). 줄만 들고 줄 간격이 들지 않으면 다음
+    // 쪽이다(같은 PDF 10·11쪽: 두 줄 행 "나) 기록유지 또는 보고" 가 통째 11쪽). 갈린 칸은 다음 쪽에서 칸 위 여백 아래에서 잇는다(rep 에 더한다.
+    // rhwp issue1891_external_bindata_link 한컴 2020 PDF 9쪽: 대비표 칸 안 표 "7) 대기" 행이 갈린 쪽 바닥 "가) 장애인등의 이용이 가능한 욕실" 다음
+    // 줄부터 10쪽). 한 줄 칸들의 행은 행째 넘긴다. 칸 하나뿐인 행은 그 칸 줄의 pad·rep 를 그대로 잇는다
+    else if (t.cellSplit && ks.every(k => t.cells[k].rowSpan === 1 && cl[k].length) && ks.some(k => cl[k].length > 1)) {
+      for (const k of ks) {
+        const c = t.cells[k], sps = c.paras.flatMap(p => p.segs.map(s => s.sp))
+        cl[k].forEach(([a, b, src], i) => {
+          const bottom = Math.min(y + rowH[r], y + c.marginT + b)
+          const pad = sps.length === cl[k].length ? Math.min(sps[i], y + rowH[r] - bottom) : 0
+          lines.push([y + c.marginT + a, bottom, r, src, k, pad > 0 ? pad : undefined, (r >= hdr ? rep : 0) + c.marginT])
+        })
+      }
     }
-    else lines.push([y, y + rowH[r], r, undefined])
+    else lines.push([y, y + rowH[r], r, undefined, undefined, undefined, r >= hdr ? rep : 0])
     y += rowH[r]
   }
   return { total: y, lines }
-}
-
-/** 칸 직접 문단 줄의 vertpos 가 되돌아가나(한컴이 칸을 쪽에서 갈라 저장했다) */
-function rollsBack(c: FlowCellInput): boolean {
-  let prev = Number.NEGATIVE_INFINITY
-  for (const p of c.paras) for (const s of p.segs) { if (s.v < prev) return true; prev = s.v }
-  return false
 }
 
 /**
@@ -208,7 +223,12 @@ export function applyLineMarks<K>(t: FlowTable, flow: TableFlow, base: number, r
   for (const [c, pages] of marks.paras) {
     const split = marks.cut.has(c) && pages.some(p => p !== pages[0])
     if (c.key !== undefined) cellPages.set(c.key as K, c.paras.map((p, i) => ({ text: p.text, page: base + pages[i], ...(split ? { split: true as const } : {}) })))
-    c.paras.forEach((p, i) => { for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i])) })
+    c.paras.forEach((p, i) => {
+      for (const t of p.inline ?? []) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i]))
+      // 캐시가 높이를 담은(줄 상자로 흘리지 않은) 위아래 배치 중첩 표도 앵커 문단 쪽이다. 행 쪽이 없으면 표 블록이 틀 표가 시작한 쪽에 남았다
+      // (licbyl 상표법 시행규칙 국제출원서 한컴 PDF: 쪽마다 캐시 되돌림으로 넘어가는 틀 칸 빈 문단의 "(c) E-mail address" 표가 2쪽)
+      for (const t of p.nest ?? []) if (!marks.rows.has(t) && t.key !== undefined && !rowPages.has(t.key as K)) rowPages.set(t.key as K, new Array<number>(t.rows).fill(base + pages[i]))
+    })
   }
   for (const [tb, rows] of marks.rows) if (tb.key !== undefined) rowPages.set(tb.key as K, rows.map(d => base + d))
 }

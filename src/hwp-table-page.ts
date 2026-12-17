@@ -256,32 +256,41 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     if (t.cellSplit && r >= hdr && rowCells.length > 0 && y + h + outB > body) {
       let startPage = -1, textEnd = -1
       const from = new Map<number, number>()
+      /** 칸마다 이어진 쪽 맨 위에 더 둔 높이(중첩 표 머리 행과 칸 위 여백, LineSrc.rep) */
+      const lift = new Map<number, number>()
       while (y + h + outB > body && body > rowY[hdr]) {
         const avail = body - y - outB
         let rem = 0, placed = false, allFit = true, blocked = false
-        const cuts: Array<[number, number]> = []
+        const cuts: Array<[number, number, number]> = []
         for (const k of rowCells) {
-          const c = t.cells[k], off = from.get(k) ?? 0
-          const ls = lines[k].filter(l => l[0] >= off)
+          const c = t.cells[k], off = (from.get(k) ?? 0) - (lift.get(k) ?? 0), cut0 = from.get(k) ?? 0
+          const ls = lines[k].filter(l => l[0] >= cut0)
           if (!ls.length) continue
           const end = Math.max(...ls.map(l => l[1]))
-          let at = ls.findIndex(l => c.marginT + l[1] - off > avail - c.marginB)
+          // 중첩 표 칸 줄은 줄 간격(pad)까지 이 쪽에 들어야 한다
+          let at = ls.findIndex(l => c.marginT + l[1] + (l[2].pad ?? 0) - off > avail - c.marginB)
           if (at < 0) continue
+          // 줄 간격만 들지 않는 줄 뒤에 캐시가 가른 칸 줄(brk)이 있으면 줄 바닥이 드는 데까지는 이 쪽이다(캐시가 그 줄들을 이 쪽에 담았다)
+          const bare = ls.findIndex(l => c.marginT + l[1] - off > avail - c.marginB)
+          const late = ls.findIndex((l, j) => j > at && (bare < 0 || j <= bare) && l[2].brk && l[2].nest?.cell !== undefined)
+          if (late > at) at = late
           // 캐시가 가른 칸 안 표 여러 칸 행의 되돌아간 줄(brk)이 넘치는 자리보다 앞이면 거기서 가른다(한컴 2020 PDF: 양잠 별표 칸 안 표의
           // "나) 홍잠" 넷째 줄부터 다음 쪽, 행 높이로 흘리면 세 문단 아래에서 갈랐다)
           // 그렇게 갈라도 남은 칸 글이 이어지는 쪽 수가 같을 때만(흐름이 앞 쪽에서 한컴보다 늦게 시작한 표는 쪽을 하나 더 만든다)
-          // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 바로 앞 줄이면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
-          // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다). 쪽보다 높은 행의 되돌림은 옛
+          // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 두 줄 앞까지면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
+          // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다. licbyl 대기환경보전법 시행규칙
+          // 자동차 등의 종류 별표 한컴 PDF 5쪽: 비고 "6의2." 둘째 줄부터 5쪽, 흐름은 두 줄 아래에서 넘쳤다). 쪽보다 높은 행의 되돌림은 옛
           // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && j === at - 1 && rowH[r] <= body)))
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && j >= at - 2 && rowH[r] <= body)))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
           // 가를 줄이 지금 자리와 같은 데서 시작하면 이 쪽에 놓은 것이 없다(깨진 캐시의 같은 vertpos 줄: 쪽만 늘며 멈추지 않았다)
-          if (at > 0 && ls[at][0] > off) placed = true
-          else if (off === 0) blocked = true
-          cuts.push([k, ls[at][0]])
-          rem = Math.max(rem, end - ls[at][0] + c.marginT + c.marginB)
+          if (at > 0 && ls[at][0] > cut0) placed = true
+          else if (cut0 === 0) blocked = true
+          const rep = ls[at][2].rep ?? 0
+          cuts.push([k, ls[at][0], rep])
+          rem = Math.max(rem, end - ls[at][0] + c.marginT + c.marginB + rep)
         }
         if (allFit) {
           // 칸 글은 다 들고 행 높이만 넘친다. 남는 높이가 크면(1000 넘게) 다음 쪽 맨 위 빈 조각으로 잇고, 아니면 이 쪽 바닥까지(렌더러와 같다).
@@ -306,8 +315,9 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         if ((blocked || !placed) && !first) { next(); continue }
         if (!placed) break
         if (startPage < 0) startPage = page
-        for (const [k, v] of cuts) {
+        for (const [k, v, rep] of cuts) {
           from.set(k, v)
+          lift.set(k, rep)
           let list = cutAt.get(k)
           if (!list) cutAt.set(k, list = [])
           list.push([v, page + 1])

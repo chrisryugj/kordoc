@@ -27,6 +27,7 @@ import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, sideGap, SIDE_GAP_MIN, type CellParaPage, type FlowTable, type FlowCellInput, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
+import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
@@ -57,26 +58,6 @@ export interface SectionPageDetect {
   ctrlPages: Map<Element, number>
 }
 
-const localName = (el: Element): string => {
-  const n = el.nodeName
-  const i = n.indexOf(":")
-  return i >= 0 ? n.slice(i + 1) : n
-}
-
-const childElements = (parent: Node): Element[] => {
-  const out: Element[] = []
-  for (let c = parent.firstChild; c; c = c.nextSibling) {
-    if (c.nodeType === 1) out.push(c as Element)
-  }
-  return out
-}
-
-const numAttr = (el: Element, name: string): number => {
-  const v = el.getAttribute(name)
-  const n = v == null ? NaN : Number(v)
-  return Number.isFinite(n) ? n : 0
-}
-
 const findDescendant = (root: Element, local: string, maxDepth = 8): Element | null => {
   if (maxDepth < 0) return null
   for (const c of childElements(root)) {
@@ -85,12 +66,6 @@ const findDescendant = (root: Element, local: string, maxDepth = 8): Element | n
     if (found) return found
   }
   return null
-}
-
-/** 문단의 linesegarray → lineseg 요소들 (없으면 빈 배열) */
-function linesegsOf(p: Element): Element[] {
-  const lsa = childElements(p).find(c => localName(c) === "linesegarray")
-  return lsa ? childElements(lsa).filter(s => localName(s) === "lineseg") : []
 }
 
 /** 칸 앞 줄의 vertpos·가로 위치·끝(vertpos + 줄 높이 + 간격. 간격 음수로 그 자리에서 끝난 빈 줄은 자리를 차지하지 않는다) */
@@ -465,6 +440,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let prevV = Number.NEGATIVE_INFINITY
   let prevH = Number.NEGATIVE_INFINITY
   let prevSegEnd = 0
+  /** 앞 줄이 글자처럼 놓은 개체가 든 문단의 줄인가 */
+  let prevObjLine = false
   let first = true
   let suppressMidReset = false
   let topParas = 0
@@ -472,6 +449,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
 
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
+  fillMissingSegs(tops, body)
   for (let ord = 0; ord < tops.length; ord++) {
     const p = tops[ord]
     topParas++
@@ -524,6 +502,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         prevV = v
         prevH = h
         prevSegEnd = v + vs + sp
+        prevObjLine = inlineObj
         continue
       }
       const brk = v < prevV
@@ -537,6 +516,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 협·단체 간담회 보도자료 한컴 PDF 1쪽: 빈 문단 6590 높이 300 간격 -300 뒤 6590 의 제목 틀 표. 새 쪽으로 세어 문서가 한 쪽씩 밀렸다)
         : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
           || (paraFirst && overflow && !overflowAhead)
+          // 글자처럼 놓은 개체 줄이 앞 개체 줄과 절반 넘게 겹쳐 저장됐으면 다음 쪽이다(licbyl 증권거래세법 시행규칙 주권등의 거래명세서 한컴 PDF 2쪽:
+          // 앞쪽 서식 표 줄 0·높이 73291 뒤 뒤쪽 서식 표 줄 700)
+          || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
         // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
         // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
@@ -572,6 +554,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       prevV = v
       prevH = h
       prevSegEnd = v + vs + sp
+      prevObjLine = inlineObj
     }
     // 캐시가 표 높이를 담지 않은 구간: 이 문단부터 줄·표 높이로 다시 쌓는다(hwp-page-reflow.ts)
     if (!rf && reflowFrom.has(ord) && body > 0 && !multiCol) rf = new PageReflow(startPage, segs.length ? numAttr(segs[0], "vertpos") : 0, body, slack)
@@ -631,6 +614,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 신호 3·5: 이 문단이 호스트하는 top-level 표의 쪽 나눔. 문단 뒤에 반영
     let add = 0, lineShift = 0
     let chain: { page: number; y?: number } | undefined
+    /** 이 문단에서 쪽을 넘지 않은 바로 앞 글 미는 표의 쪽 */
+    let samePage: number | undefined
     const segV = segs.length ? numAttr(segs[0], "vertpos") : 0
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다
     const floor = fullFloor(tableFloor, startPage, body)
@@ -648,6 +633,18 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 다단 구역은 표가 쪽이 아니라 다음 단으로 흐른다. 단 흐름 모델은 없다(코퍼스 다단 문서 26건에 단 바닥을 넘는 칸 나눔 없는 표 0개).
         // 지역 좌표 다단은 단을 쪽처럼 세니 단 높이로 흘린다(편람 별표 4 서식 설계 기준 표: 한컴 PDF 단 여섯에 걸침)
         const ft = body > 0 && (!multiCol || localCols) ? hwpxFlowTable(t, 0, charSize) : null
+        // 같은 문단에서 쪽을 넘지 않은 글 미는 표 뒤의 글 미는 표가 제 자리에서 본문에 들지 않고 한 쪽에는 들면 다음 쪽 맨 위다(licbyl 장애인복지법
+        // 시행규칙 장애인재활 관련 기관 별표 한컴 PDF 2쪽: 오프셋 2067 의 교과목 표 73505 가 2쪽. 표를 앞 표 아래로 쌓지는 않는다: korea-kr 외교부 인사
+        // 보도자료 한컴 PDF 1쪽, 같은 자리 두 표)
+        // 앵커 줄이 표에 밀려 저장된 표(캐시가 그 표를 이 쪽에 둔 표)는 보지 않는다(rhwp issue3587 생성 문서: rhwp 조판 4쪽)
+        const whole = ft ? ft.outTop + ft.declared + ft.outBottom : 0
+        if (samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) && segV - paraTop < whole - 100) {
+          if (flowTop(segV, paraTop, paraText(p) !== "", ft, floor) + ft.declared + ft.outBottom > body && whole <= body) {
+            chain = { page: samePage + 1, y: 0 }
+            ctrlPages.set(t, chain.page)
+          }
+        }
+        samePage = undefined
         // 같은 문단에서 앞 표가 쪽을 넘었으면 이 표는 그 표가 끝난 쪽, 그 표 아래에서 시작한다
         // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(rhwp issue2006 한컴 PDF: 들면 앵커 줄 위
         // 자리가 행 높이로 잰 표보다 맞다. issue5701 한컴 2020 PDF: 글 있는 앵커 문단은 제 줄 아래 오프셋 자리)
@@ -663,8 +660,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const zeroBreaks = zeroCells ? bandBreaks(zeroCells) : strictBreaks
         const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, placed?.flow?.pages)
         // 세지 않은 [0, 0] 줄도 칸 글 줄 자리로는 앞 줄 끝에 이어 다시 흘린다(cellLines zeroShift)
-        if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
-        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
+        if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
         if (stack && flow && (base + flow.rowPage[0] !== startPage || stacked!.moved)) ctrlPages.set(t, base + flow.rowPage[0])
@@ -743,6 +739,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           }
           // 쌓은 표는 쪽을 넘지 않아도 다음 표가 그 아래에서 시작한다
           else if (stack && flow) chain = { page: base + flow.pages, y: flow.pages ? flow.end : flow.end + ft!.outBottom }
+          else if (flow && !flow.pages && tablePushesText(t, bodyW)) samePage = base
           continue
         }
         // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
@@ -854,14 +851,6 @@ function plainPara(p: Element): boolean {
   return paraText(p).trim() !== ""
 }
 
-const OBJECT_TAGS = new Set(["tbl", "pic", "rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine", "container", "ole", "equation", "textart"])
-
-/** 칸 직접 문단의 글(hp:t) */
-function paraText(p: Element): string {
-  let s = ""
-  for (const r of childElements(p)) if (localName(r) === "run") for (const t of childElements(r)) if (localName(t) === "t") s += t.textContent ?? ""
-  return s
-}
 
 /** int32 로 저장된 음수(uint32 표기) */
 const int32 = (v: number): number => v >= 2 ** 31 ? v - 2 ** 32 : v
