@@ -11,7 +11,7 @@
  *    (한컴 2024 인쇄본: 쪽 바닥 1.3pt 위에서 끝난 표 뒤 서명 줄이 다음 쪽, 다른 표 문단 앞에서는 틈이 없다)
  */
 
-import { flowTableRows, type FlowTable, type TableFlow } from "./hwp-table-page.js"
+import { flowTableRows, unsizedRowsMatter, type FlowTable, type TableFlow } from "./hwp-table-page.js"
 
 /** 문단 줄: vertpos·줄 높이·줄 간격 */
 export interface ReflowSeg { v: number; vs: number; sp: number }
@@ -49,12 +49,20 @@ export class PageReflow {
   floatEnd = 0
   /** 행 높이로 흘리지 못한 글 미는 표의 첫 쪽 */
   unmeasuredFrom?: number
+  /** 칸 줄 정보가 없어 행 쪽이 달라질 수 있는 첫 표의 시작 쪽 (#380) */
+  unsizedFrom?: number
   private prevEnd?: number
   private prevTable = false
 
   constructor(page: number, y: number, private body: number, private slack: number) {
     this.page = page
     this.y = y
+  }
+
+  private checkUnsized(t: FlowTable, flow: TableFlow, base: number): void {
+    const first = base + flow.rowPage[0]
+    if (this.unsizedFrom !== undefined && first >= this.unsizedFrom) return
+    if (unsizedRowsMatter(t, flow, this.body, this.slack)) this.unsizedFrom = first
   }
 
   /** 문단 하나를 쌓는다. nextPlain: 다음 문단이 개체 없는 글 문단(앵커 줄 자리 판정) */
@@ -95,6 +103,7 @@ export class PageReflow {
           lastSplit = false
           continue
         }
+        this.checkUnsized(t.ft!, flow, this.page)
         firstPage ??= this.page + flow.rowPage[0]
         if (flow.pages > 0) {
           rows[p.tables.indexOf(t)] = flow.rowPage.map(d => this.page + d)
@@ -122,6 +131,7 @@ export class PageReflow {
     for (const [k, t] of p.tables.entries()) {
       if (t.pushes || !t.ft) continue
       const flow = flowTableRows(t.ft, paraTop + t.vertOffset + t.outTop, this.body, this.slack)
+      if (flow) this.checkUnsized(t.ft, flow, startPage)
       if (flow && flow.pages > 0) {
         rows[k] = flow.rowPage.map(d => startPage + d)
         this.floatEnd = Math.max(this.floatEnd, startPage + flow.pages)
