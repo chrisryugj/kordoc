@@ -55,6 +55,11 @@ async function convert(sharp: () => Promise<SharpFactory | null>, img: Extracted
   return data
 }
 
+/** 그림 바이트 → PNG(쪽 래스터가 못 그리는 형식을 바꿀 때, rasterize). 못 바꾸면(EMF·벡터 WMF·손상·sharp 없음) null */
+export async function toPng(data: Uint8Array): Promise<Uint8Array | null> {
+  return convert(loadSharp, { data } as ExtractedImage, "png", undefined).catch(() => null)
+}
+
 /** 주요 LLM API 가 모두 받는 형식(PNG·JPEG·WebP)인가 */
 export const llmReadable = (b: Uint8Array) => isFormat(b, "png") || isFormat(b, "webp") || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
 

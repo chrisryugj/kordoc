@@ -5,7 +5,7 @@
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { toInt32, maxOf } from "./layout.js"
+import { maxOf } from "./layout.js"
 import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
@@ -16,7 +16,7 @@ import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { coAnchoredFollower } from "./table-pages.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
-import { linePushedBy, squareStackTops, stackedFloatTops } from "./object-anchor.js"
+import { linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
 
@@ -43,6 +43,8 @@ export function renderSectionToPages(
   // 전량 캐시 문서는 전 문단 skip(Tier-1 무회귀)이라 no-op.
   if (hasDeletionMarkers) prepareDeletedRanges(root)
   absoluteSizes(root, geom)
+  // 바탕쪽도 같다. 쪽 폭 100% 꼬리 선이 100pt 로 자리 잡혀 286pt 오른쪽에서 용지 밖으로 나갔다(한컴 PDF: 85 ~ 756)
+  for (const m of masters) absoluteSizes(m, geom)
   // 망가진 조판 캐시 — 쪽 나누기 없는 최상위 문단이 셋 이상 잇달아 vertpos 0 인데 앞 문단들 높이 합이 쪽 절반도 안 되면 한컴 캐시일 수 없다
   // (rhwp 시험 문서: 전 문단 vertpos 0 → 문단마다 새 쪽 33쪽, 한컴 PDF 2쪽). 최상위 문단 캐시를 버리고 다시 조판한다
   const degenerate = staleTopCache(root, BODY_H) || overrunTopCache(root, BODY_H)
@@ -273,7 +275,7 @@ export function renderSectionToPages(
           const stay = nTb < 2 && !m0.objs.some(q => q.inline) && !m0.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") &&
             !(!o.inline && wrapP === "TOP_AND_BOTTOM" && linePushedBy(o, segV, pTop))
           const nonPush = wrapP !== "TOP_AND_BOTTOM" && pTop !== undefined && segV > pTop + sbP + 100 ? pTop + sbP : undefined
-          const voP = Math.max(0, toInt32(pos?.getAttribute("vertOffset") ?? undefined, 0))
+          const voP = paraVertOffset(pos)
           const paraStart = segK === 0 && pTop !== undefined && pTop < segV ? pTop : segV
           // 오프셋이 앵커 줄 높이 이상인 개체는 줄 아래 — 그리기(anchorObject)와 같다
           const below = !o.inline && wrapP === "TOP_AND_BOTTOM" && voP + omT >= num(segEls[segK], "textheight") && !linePushedBy(o, segV, pTop)
@@ -351,7 +353,21 @@ export function renderSectionToPages(
     const draw = (): void => {
       ctx.page = story.page
       setPageFields(story.sub, numbering.numberOf(story.page)) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
+      // 문단 위(본문과 같이 앞 문단 끝 + 아래 간격, 첫 문단 0). 비어 있으면 줄을 민 위아래 개체를 줄 자리에 그렸다
+      // (한컴 PDF: 바탕쪽 위아래 그림 −3136 이 영역 위 − 31.36pt, 줄 자리 기준이면 80.5pt 아래)
+      const tops = new Map<Element, number>()
+      let end = 0, sa = 0
+      for (const p of elements(story.sub)) {
+        if (ln(p) !== "p") continue
+        tops.set(p, end + sa)
+        const segs = elements(findChildByLocalName(p, "linesegarray") ?? p).filter(s => ln(s) === "lineseg")
+        const last = segs[segs.length - 1]
+        if (last) { end = num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing"); sa = geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0 }
+      }
+      const saved = ctx.paraTops
+      ctx.paraTops = tops
       for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x + mirrorDx(story.page), story.y, story.width, ctx, 0)
+      ctx.paraTops = saved
     }
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
     const from = ctx.paintJobs!.length
