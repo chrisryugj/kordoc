@@ -506,9 +506,14 @@ export async function parseXls(buffer: ArrayBuffer, options?: ParseOptions): Pro
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "xls", error: optionError }
   try {
-    const { markdown, blocks, metadata, warnings, memos } = await parseXlsDocument(buffer, options)
-    const md = options?.memos && memos?.length ? markdown + memosMarkdown(memos) : markdown
-    return { success: true, fileType: "xls", markdown: md, blocks, metadata, warnings, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
+    const { markdown, blocks, metadata, warnings, memos, images } = await parseXlsDocument(buffer, options)
+    // 그림 QR·빈 그림 빼기·형식 바꾸기는 PPT·PPTX 와 같다
+    const budget = newPixelBudget()
+    const qr = await withImageQr(blocks, markdown, warnings, images, options, budget)
+    const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
+    const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
+    const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
+    return { success: true, fileType: "xls", markdown: md, blocks, metadata, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
   } catch (err) {
     return { success: false, fileType: "xls", error: sanitizeError(err), code: classifyError(err) }
   }
