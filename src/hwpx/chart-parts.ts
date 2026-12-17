@@ -1,5 +1,5 @@
 import type JSZip from "jszip"
-import { oleChartXml, oleObjectBlocks } from "../hwp5/ole-chart.js"
+import { oleChartXml, oleHoldsChart, oleObjectBlocks } from "../hwp5/ole-chart.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { parseChartXml } from "../shared/chart-xml.js"
 import { prepareChartRenderXml } from "../shared/chart-render-xml.js"
@@ -28,6 +28,32 @@ export interface HwpxChartParts {
 
 function partPath(path: string): string {
   return path.trim().replaceAll("\\", "/").replace(/^\/?(?:\.\/)+|^\//, "")
+}
+
+/** 본문·바탕쪽 XML 의 차트 요소(hp:chart) */
+export const CHART_ELEMENT = /<(?:[A-Za-z_][\w.-]*:)?chart[\s/>]/
+
+/**
+ * chartImages 로 그릴 차트가 있을 수 있나: 이름에 chart 가 든 파트(Chart/chartN.xml), 차트를 담은 OLE 개체(oleHoldsChart, 읽지 못하면 있다고 본다),
+ * 차트 요소가 든 바탕쪽. 모두 없으면 차트 준비(파트 읽기·조판용 사본·쪽 추적)를 건너뛰고 기본 경로대로 읽는다.
+ * 본문 구역의 차트 요소는 구역을 읽으며 CHART_ELEMENT 로 본다(파트가 빠진 손상 문서는 다시 읽어 경고를 낸다)
+ */
+export async function hwpxMayHoldCharts(zip: JSZip, decompressed: BinaryBudget): Promise<boolean> {
+  for (const file of Object.values(zip.files)) {
+    if (file.dir) continue
+    if (/chart/i.test(file.name)) return true
+    try {
+      if (/^BinData\/[^/]+\.(ole|bin)$/i.test(file.name)) {
+        const bytes = await readBinaryEntry(file, decompressed)
+        if (oleHoldsChart(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), true)) return true
+      } else if (/(^|\/)masterpage[^/]*\.xml$/i.test(file.name)) {
+        if (CHART_ELEMENT.test(utf8Text(await readBinaryEntry(file, decompressed)))) return true
+      }
+    } catch {
+      return true
+    }
+  }
+  return false
 }
 
 export async function loadHwpxChartParts(

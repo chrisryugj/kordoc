@@ -34,7 +34,7 @@ import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { HwpxChartRenderSource } from "./chart-render-source.js"
-import { loadHwpxChartParts } from "./chart-parts.js"
+import { CHART_ELEMENT, hwpxMayHoldCharts, loadHwpxChartParts } from "./chart-parts.js"
 
 export { extractHwpxMetadataOnly } from "./metadata.js"
 
@@ -64,7 +64,8 @@ export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<stri
   return buffer
 }
 
-export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
+/** chartScan: chartImages 차트 준비를 미리 거르지 않는다(차트 요소를 본 뒤 다시 읽을 때) */
+export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false): Promise<InternalParseResult> {
   const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
@@ -133,9 +134,12 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.keepEmptyParagraphs = options?.keepEmptyParagraphs
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
   shared.imageAlt = options?.imageAlt
-  const renderCharts = options?.chartImages === true && options.images !== false
+  const wantCharts = options?.chartImages === true && options.images !== false
   const chartTables = options?.charts === true && options.layoutTables !== "keep"
-  if (renderCharts || chartTables) decompressed.oleBytes = new Map()
+  if (wantCharts || chartTables) decompressed.oleBytes = new Map()
+  // 차트가 있을 수 없는 문서(차트 파트·차트를 담은 OLE·바탕쪽 차트가 없다)는 차트 준비 없이 기본 경로대로 읽는다
+  const renderCharts = wantCharts && (chartScan || await hwpxMayHoldCharts(zip, decompressed))
+  let sawChartElement = false
   const chartParts = renderCharts || chartTables
     ? await loadHwpxChartParts(zip, renderCharts, chartTables ? { warnings, budget: shared.tableBudget } : undefined, decompressed)
     : undefined
@@ -152,6 +156,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       const xml = known?.get(sectionPaths[si]) ?? await readZipEntry(file, "text", decompressed.total)
       decompressed.total += xml.length * 2
       if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new ZipBombError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
+      if (wantCharts && !renderCharts && !sawChartElement) sawChartElement = CHART_ELEMENT.test(xml)
       const start = allBlocks.length
       const document = readSectionXml(xml, warnings)
       if (chartParts) await chartParts.readDocument(document)
@@ -170,6 +175,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       warnings.push({ page: si + 1, message: `섹션 ${si + 1} 파싱 실패: ${secErr instanceof Error ? secErr.message : "알 수 없는 오류"}`, code: "PARTIAL_PARSE" })
     }
   }
+  // 차트 파트가 빠진 차트 요소가 있었다(손상 문서): 차트 준비를 켜고 다시 읽어 생략 경고를 낸다
+  if (sawChartElement) return parseHwpxDocument(buffer, options, true)
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(shared.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
@@ -223,6 +230,6 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     nativeChartImages: charts.charts, chartRenderBuffer: charts.legacy,
     chartRenderProxyPrefix: charts.proxyPrefix, chartAnchorPages: charts.anchors,
     readChartOle: (section, paragraph, _control, _warnings, cell) => chartSource.readOle(section, paragraph, cell),
-  } : {}) }
+  } : wantCharts ? { chartRenderBuffer: null } : {}) }
 }
 
