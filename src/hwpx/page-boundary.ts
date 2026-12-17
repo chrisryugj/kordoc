@@ -112,7 +112,7 @@ function rolledBack(s: Element, prev: PrevSeg, same: boolean): boolean {
   return back
 }
 
-/** 문단 안에 글자처럼 놓은 개체(표·그림·도형·수식 등)가 있나 — 글이 비어도 줄 높이를 차지한다 */
+/** 문단 안에 글자처럼 놓은 개체(표·그림·도형·수식 등)가 있나. 글이 비어도 줄 높이를 차지한다 */
 function hasInlineObject(p: Element): boolean {
   for (const r of childElements(p)) if (localName(r) === "run") for (const o of childElements(r)) {
     if (!OBJECT_TAGS.has(localName(o))) continue

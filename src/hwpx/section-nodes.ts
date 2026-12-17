@@ -166,7 +166,7 @@ export function stripPlaceholderMarks(s: string): string {
 }
 
 /**
- * fieldBegin 이 메모(type MEMO)면 작성자·시각·번호와 메모 글(안쪽 subList 문단, 문단 글은 paraText) — 붙은 글·문단은 fieldEnd 에서 (#180)
+ * fieldBegin 이 메모(type MEMO)면 작성자·시각·번호와 메모 글(안쪽 subList 문단, 문단 글은 paraText). 붙은 글·문단은 fieldEnd 에서 (#180)
  */
 export function memoOf(fieldBegin: Element, paraText: (p: Element) => string): Pick<MemoNote, "text" | "author" | "createdAt" | "number"> | undefined {
   if ((fieldBegin.getAttribute("type") || "").toUpperCase() !== "MEMO") return undefined
@@ -176,7 +176,7 @@ export function memoOf(fieldBegin: Element, paraText: (p: Element) => string): P
     const ch = kids![i] as Element
     if (ch.nodeType === 1 && ch.getAttribute("name")) params[ch.getAttribute("name")!] = (ch.textContent || "").trim()
   }
-  // 메모 글 — subList 문단마다 글만 (문단 머리 번호를 풀지 않는다: 본문 번호 카운터를 건드리지 않게)
+  // 메모 글: subList 문단마다 글만 (문단 머리 번호를 풀지 않는다: 본문 번호 카운터를 건드리지 않게)
   const lines: string[] = []
   const kids2 = findChildByLocalName(fieldBegin, "subList")?.childNodes
   for (let i = 0; i < (kids2?.length ?? 0); i++) {
