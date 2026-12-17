@@ -186,7 +186,9 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   /** 칸 나눔으로 가른 칸마다 [그 줄 위부터, 쪽] (linePages) */
   const cutAt = new Map<number, Array<[number, number]>>()
   let page = 0, y = top, first = top < 2000
-  const next = (): void => { page++; y = contTop; first = true }
+  /** share: 첫 쪽에 놓인 표 몫(표 위부터 첫 쪽을 떠나는 자리까지), carry: 칸 나눔으로 갈라 다음 쪽 맨 위로 넘긴 행 조각 [쪽, 높이] */
+  let share: number | undefined, carry: [number, number] | undefined
+  const next = (): void => { if (page === 0) share = y - top; page++; y = contTop; first = true }
   for (let r = 0; r < n; r++) {
     let h = rowH[r]
     if (r === cutRow && page === 0 && !first) next()
@@ -232,6 +234,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
             const cut = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail ? share : avail
             next()
             h -= cut
+            carry = [page, h]
             continue
           }
           h = avail
@@ -248,6 +251,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
         }
         next()
         h = rem
+        carry = [page, h]
       }
       rowPage.push(startPage < 0 ? page : startPage)
       rowEnd.push(textEnd < 0 ? page : textEnd)
@@ -270,7 +274,10 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return p
   }))
   // 캐시가 담지 않은 중첩 표로 키운 표도 표 뒤 문단의 저장 좌표를 믿지 않는다(캐시는 더 짧은 표를 보고 짰다)
-  return { rowPage, rowEnd, pages: page, top, end: y + outB, synthetic: synthetic || grown, lines, linePages }
+  return {
+    rowPage, rowEnd, pages: page, top, end: y + outB, synthetic: synthetic || grown, lines, linePages,
+    ...(share !== undefined ? { share } : {}), ...(carry && carry[0] === page ? { carry: carry[1] } : {}),
+  }
 }
 
 /**
@@ -329,6 +336,13 @@ export function placeTable(t: FlowTable & { vertOffset: number }, o: {
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 0 }
   }
   const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
+  // 줄 아래에 매단 표인데 저장 표 높이(첫 쪽 몫)가 줄 자리에서 흘린 첫 쪽 몫과 다르고, 앞 문단 끝에서 흘리면 첫 쪽 몫이 저장 높이와 맞으면 표는 앞 문단
+  // 끝(줄 앞 문단 위 간격보다 위)에서 시작한다(korea-kr 국제스포츠대회 보도자료 한컴 2024 PDF: 위 간격 1000 문단의 14행 표, 첫 쪽 몫 40494 = 넷째 행까지,
+  // 줄 자리에서 흘리면 넷째 행이 420 넘쳐 다음 쪽으로 밀려 7쪽이었다)
+  if (flow && flow.pages >= 1 && o.sameTop !== undefined && o.segV > o.sameTop && Math.abs((flow.share ?? -1) - t.declared) > 20) {
+    const up = flowTableRows(t, Math.max(o.sameTop + t.outTop + t.vertOffset, (o.floor ?? 0) > 0 ? o.floor! + t.outTop : 0), o.body, o.slack)
+    if (up && up.pages >= 1 && up.share !== undefined && Math.abs(up.share - t.declared) <= 20) return { flow: up, shift: 0 }
+  }
   return flow && { flow, shift: 0 }
 }
 

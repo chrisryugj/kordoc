@@ -129,7 +129,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
@@ -220,7 +220,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             pending.deferred = true
           } else if (paraFirst && pending) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
-            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
+            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
             if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
@@ -333,7 +333,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             intraAdd += pages
             // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: firstV } : {}) }
+            if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: firstV } : {}) }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         continue

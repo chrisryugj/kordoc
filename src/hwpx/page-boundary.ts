@@ -253,7 +253,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
   let floatEnd = 0
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
-  let pending: { end: number; y: number; synthetic: boolean; movedFrom?: number; deferred?: boolean } | undefined
+  /** carry: 끝 쪽 맨 위에 칸 나눔으로 넘긴 행 조각(TableFlow.carry) */
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단. 다음 문단이 표 높이 0 처럼 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheMissesTable) */
   let fitBottom: TableSpot | undefined
   let gapHost: number | undefined
@@ -323,7 +324,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
       } else if (paraFirst && pending) {
         // 신호 5 뒤 첫 문단: 행으로 흘린 표가 끝나는 쪽(표 끝 아래). 표 끝보다 위 절반에 저장됐으면 다음 쪽
         // 합성 캐시 표 뒤 문단의 저장 좌표는 믿지 않는다(쪽 나누기만 다음 쪽)
-        const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 && v < body / 2) || brokeByExplicit
+        // 흘린 표가 끝 쪽 맨 위로 넘긴 행 조각만큼 위에 저장된 문단은 같은 쪽이다: 캐시는 그 행을 앞 쪽에 다 담은 조판이다(rhwp issue1133 쪽 번호
+        // 대조군 한컴 2020 PDF: 아래·꼬리말 여백만 늘린 문서, 표 뒤 빈 문단 16710 은 넘긴 조각 1682 를 더한 흐름 끝 18392 와 같은 3쪽)
+        const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
         if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
         else cur = Math.max(cur, pending.end + (after ? 1 : 0))
         pending = undefined
@@ -448,7 +451,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize?: CharSize)
               add += pages
               // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
               chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
+              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
           continue

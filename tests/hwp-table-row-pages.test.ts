@@ -814,3 +814,46 @@ describe("칸 줄 정보가 없는 글 칸의 표는 저장 높이로 센 쪽이
     }
   })
 })
+
+// ─── 줄 아래에 매단 표: 끝 쪽으로 넘긴 행 조각·문단 위 간격 ──────────
+
+describe("줄 아래에 매단 쪽 넘김 표의 뒤 문단과 첫 쪽 몫", () => {
+  const cell = (text: string, height: number): Cell => ({ text, height, width: 40000, margin: [141, 141], lines: true })
+  const opts = (pageBreak: string, height: number) => ({ pageBreak, repeatHeader: false, height, width: 40000, outMargin: `left="0" right="0" top="0" bottom="0"`, vertAlign: "TOP" })
+
+  it("칸 나눔으로 끝 쪽 맨 위에 넘긴 행 조각만큼 위에 저장된 뒤 문단은 표 끝 쪽이다 (rhwp issue1133 쪽 번호 대조군 한컴 2020 PDF 3쪽)", async () => {
+    // 본문 65762, 표 위 1600: 둘째 행 끝 62600 에서 셋째 행 둘째 줄(2100~3500)이 넘쳐 조각 1682 를 2쪽 맨 위로, 넷째 행 10000 → 끝 11682.
+    // 캐시는 셋째 행을 1쪽에 다 담은 조판이라 뒤 문단이 10000 에 있다
+    const two = `<hp:linesegarray>${resavedLine(0, 20000, 1400, 700)}${resavedLine(2100, 20000, 1400, 700)}</hp:linesegarray>`
+    const tbl = table([[cell("행0", 30000)], [cell("행1", 31000)], [cell("행2", 6000)], [cell("행3", 10000)]], opts("CELL", 64141))
+      .replace(`<hp:t>행2</hp:t></hp:run><hp:linesegarray>${seg(0)}</hp:linesegarray>`, `<hp:t>행2</hp:t></hp:run>${two}`)
+    const doc = (after: number) => p("머리", 0, { lead: RESAVED_LEAD }) + p("", 1600, { lead: tbl }) + p("뒤 문단", after)
+    const r = await parse(await pack(doc(10000)), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.deepEqual(r.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 1, 1, 2])
+    assert.equal(pageOf(r.blocks, "뒤 문단"), 2)
+    assert.equal(r.metadata?.pageCount, 2)
+    // 대조: 조각보다 더 위(9000)에 저장된 뒤 문단은 종전대로 다음 쪽
+    const far = await parse(await pack(doc(9000)))
+    assert.ok(far.success)
+    if (far.success) assert.equal(pageOf(far.blocks, "뒤 문단"), 3)
+  })
+
+  it("저장 표 높이(첫 쪽 몫)가 줄 자리에서는 첫 쪽에 안 들고 앞 문단 끝에서는 들면 표는 앞 문단 끝에서 시작한다 (korea-kr 보도자료 한컴 2024 PDF 6쪽)", async () => {
+    // 앞 문단 끝 1600, 위 간격 1000 뒤 줄 2600. 첫 쪽 몫 63600 = 두 행: 줄 자리에서 흘리면 둘째 행이 66200 으로 넘쳐 2쪽, 앞 문단 끝에서는 65200 으로 1쪽
+    const tbl = table([[cell("행0", 32000)], [cell("행1", 31600)], [cell("행2", 20000)]], opts("TABLE", 63600))
+    const doc = (anchor: number) => p("머리", 0, { lead: RESAVED_LEAD }) + p("", anchor, { lead: tbl })
+    for (const [fmt, buf] of await formats(doc(2600))) {
+      const r = await parse(buf, { rowPages: true })
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.deepEqual(r.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 1, 2], fmt)
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+    }
+    // 대조: 첫 쪽 몫이 행 경계와 맞지 않으면(63000) 종전대로 줄 자리에서 흘린다
+    const off = await parse(await pack(doc(2600).replace(`height="63600"`, `height="63000"`)), { rowPages: true })
+    assert.ok(off.success)
+    if (off.success) assert.deepEqual(off.blocks.find(b => b.table)?.table?.rowPages?.map(x => x.start), [1, 2, 2])
+  })
+})
