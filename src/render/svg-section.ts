@@ -43,6 +43,8 @@ export function renderSectionToPages(
   // 전량 캐시 문서는 전 문단 skip(Tier-1 무회귀)이라 no-op.
   if (hasDeletionMarkers) prepareDeletedRanges(root)
   absoluteSizes(root, geom)
+  // 바탕쪽도 같다. 쪽 폭 100% 꼬리 선이 100pt 로 자리 잡혀 286pt 오른쪽에서 용지 밖으로 나갔다(한컴 PDF: 85 ~ 756)
+  for (const m of masters) absoluteSizes(m, geom)
   // 망가진 조판 캐시 — 쪽 나누기 없는 최상위 문단이 셋 이상 잇달아 vertpos 0 인데 앞 문단들 높이 합이 쪽 절반도 안 되면 한컴 캐시일 수 없다
   // (rhwp 시험 문서: 전 문단 vertpos 0 → 문단마다 새 쪽 33쪽, 한컴 PDF 2쪽). 최상위 문단 캐시를 버리고 다시 조판한다
   const degenerate = staleTopCache(root, BODY_H) || overrunTopCache(root, BODY_H)
