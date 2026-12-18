@@ -40,6 +40,10 @@ import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
 import { autoNumCounter, MAX_ORDERED_SHAPES, notesBody, ORDER_BUDGET, pushParagraphs, xyCut, type Box, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
+import { workbookStorageBlocks } from "../hwp5/ole-chart.js"
+import { pushCapped } from "../shared/warning-cap.js"
+import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
+import { inflateSync } from "zlib"
 import { locateMemoBlocks, memoBudget, MAX_MEMO_CHARS } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
 import {
@@ -48,7 +52,7 @@ import {
   RT_DOCUMENT, RT_SLIDE, RT_NOTES, RT_SLIDE_ATOM, RT_ENVIRONMENT, RT_MAIN_MASTER, RT_STYLE_TEXT_PROP_ATOM, RT_TEXT_MASTER_STYLE_ATOM, RT_NOTES_ATOM, RT_SLIDE_PERSIST_ATOM, RT_SLIDE_SHOW_SLIDE_INFO_ATOM, RT_DRAWING,
   RT_DOCUMENT_ATOM, RT_FONT_COLLECTION, RT_FONT_ENTITY_ATOM, RT_ROUND_TRIP_HF_PLACEHOLDER12_ATOM, RT_SLIDE_NUMBER_MC_ATOM, RT_DATE_TIME_MC_ATOM, RT_GENERIC_DATE_MC_ATOM, RT_HEADER_MC_ATOM, RT_FOOTER_MC_ATOM, RT_RTF_DATE_TIME_MC_ATOM,
   RT_PLACEHOLDER_ATOM, RT_OUTLINE_TEXT_REF_ATOM, RT_TEXT_HEADER_ATOM, RT_TEXT_CHARS_ATOM, RT_TEXT_BYTES_ATOM,
-  RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
+  RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_EXTERNAL_OLE_EMBED, RT_EXTERNAL_OLE_OBJECT_ATOM, RT_EXTERNAL_OBJECT_REF_ATOM, RT_EXTERNAL_OLE_OBJECT_STG, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER, RT_COMMENT10, RT_COMMENT10_ATOM,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
   OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR, OFFICE_ART_CLIENT_ANCHOR,
@@ -94,7 +98,21 @@ interface ShapeText { textType: number; placement: number | undefined; text: str
 interface TextLink { begin: number; end: number; href: string }
 
 /** 그림 그릇에서 그리는 차례대로 모은 것: 도형 글 또는 그림(BStore 번호 pib, 설명) */
-type Drawn = ShapeText | { pib: number; description?: string } | { cells: TableCell[] }
+type Drawn = ShapeText | { pib: number; description?: string } | { cells: TableCell[] } | { blocks: IRBlock[] }
+
+/** 문서 하나에서 푸는 바깥 개체 저장소(ExOleObjStg) 바이트 합계 상한 */
+const MAX_OLE_STORAGE_BYTES = 64 * 1024 * 1024
+
+/** charts 옵션의 엑셀 개체: 바깥 개체 번호 → 저장소 persist 번호, 읽은 저장소의 표(persist 번호마다 한 번), 예산 */
+interface OleObjects {
+  persistOf: Map<number, number>
+  persist: Map<number, number>
+  read: Map<number, IRBlock[]>
+  /** 푼 저장소 바이트(실패한 풀기는 그 상한만큼 쓴 것으로 센다) */
+  bytes: number
+  tableBudget: TableCellBudget
+  sheetText: SheetTextBudget
+}
 
 /** 표 칸 하나:그룹 좌표의 칸 사각형(OfficeArtChildAnchor)과 글 */
 interface TableCell { left: number; top: number; right: number; bottom: number; text: ShapeText | null }
@@ -143,6 +161,8 @@ interface Ctx {
   memoRead: number
   /** 문서의 바깥 링크:ExHyperlinkAtom 의 번호 → 살균한 주소 */
   hyperlinks?: Map<number, string>
+  /** charts 옵션이면 문서의 엑셀 개체(ExOleEmbedContainer) */
+  ole?: OleObjects
 
 }
 
@@ -223,11 +243,17 @@ const II_HYPERLINK_ACTION = 0x04
 
 /** 문서의 바깥 개체 목록(ExObjListContainer)에서 링크(ExHyperlinkContainer):번호 → 대상 주소(TargetAtom, instance 1).
  *  sanitizeHref 를 통과한 주소만(PPTX 의 바깥 관계와 같은 살균) */
-function hyperlinks(ctx: Ctx, docKids: PptRecord[]): Map<number, string> {
+function hyperlinks(ctx: Ctx, docKids: PptRecord[], ole?: Map<number, number>): Map<number, string> {
   const out = new Map<number, string>()
   const list = docKids.find(r => r.type === RT_EXTERNAL_OBJECT_LIST)
   if (!list) return out
   for (const rec of children(ctx.stream, list, ctx.budget)) {
+    // 끼운 OLE 개체(ExOleEmbedContainer):ExOleObjAtom 의 exObjId(8바이트째) → 저장소 persistIdRef(16바이트째). 같은 목록 걸음에서 함께 읽는다
+    if (rec.type === RT_EXTERNAL_OLE_EMBED && ole) {
+      const atom = children(ctx.stream, rec, ctx.budget).find(k => k.type === RT_EXTERNAL_OLE_OBJECT_ATOM)
+      if (atom && atom.end - atom.start >= 20) ole.set(ctx.stream.readUInt32LE(atom.start + 8), ctx.stream.readUInt32LE(atom.start + 16))
+      continue
+    }
     if (rec.type !== RT_EXTERNAL_HYPERLINK) continue
     let id: number | undefined, target: string | undefined
     for (const k of children(ctx.stream, rec, ctx.budget)) {
@@ -706,9 +732,13 @@ function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page
   // 도형의 자식은 한 번만 걷는다:그림·글·표·자리 판정이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
   const drawShape = (kids: PptRecord[]): Drawn[] => {
     const out: Drawn[] = []
-    const picture = shapePicture(ctx, kids)
+    const found: { ole?: number } = {}
+    const shape = shapeText(ctx, kids, outline, ctx.ole ? found : undefined)
+    // charts 옵션: 엑셀 개체는 미리보기 그림 대신 시트 표(ODT 차트 개체와 같다). 엑셀이 아니거나 못 읽으면 미리보기 그림
+    const ole = found.ole !== undefined ? oleBlocks(ctx, found.ole, page) : []
+    const picture = ole.length ? undefined : shapePicture(ctx, kids)
+    if (ole.length) out.push({ blocks: ole })
     if (picture) out.push(picture)
-    const shape = shapeText(ctx, kids, outline)
     if (shape) out.push(shape)
     return out
   }
@@ -792,6 +822,47 @@ function positionOrder(units: PptUnit[], top: boolean, budget: { left: number })
   return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: el.box! })), budget).map(p => p.el)]
 }
 
+/**
+ * 엑셀 개체 → 시트 표 ([MS-PPT] 2.7.7 ExObjRefAtom·2.10.12 ExOleObjAtom·2.10.34~2.10.36 ExOleObjStg). 저장소는 recInstance 1 이면
+ * 4바이트 decompressedSize 뒤 zlib(RFC 1950), 0 이면 그대로인 복합 문서다. 그 안 Workbook(BIFF8)을 HWP 엑셀 개체와 같은 표로 낸다
+ * (캡션 "엑셀 개체: 시트 이름"). 같은 저장소는 한 번만 풀고 읽는다. 풀 크기는 decompressedSize 와 문서의 남은 예산까지, 풀다 실패하면
+ * 그 상한만큼 쓴 것으로 센다(같은 폭탄을 여러 도형이 가리켜도 되풀이해 풀지 못하게)
+ */
+function oleBlocks(ctx: Ctx, id: number, page: number): IRBlock[] {
+  const ole = ctx.ole!
+  const persistId = ole.persistOf.get(id)
+  if (persistId === undefined) return []
+  // 같은 저장소는 한 번만 풀고 읽는다: 개체 번호 여럿이 한 저장소를 가리켜도(손상·악성) 번호마다 다시 풀지 않게
+  let blocks = ole.read.get(persistId)
+  if (!blocks) {
+    blocks = []
+    ole.read.set(persistId, blocks)
+    const rec = persistRecord(ctx, ole.persist, persistId, RT_EXTERNAL_OLE_OBJECT_STG)
+    let storage: Buffer | undefined
+    if (rec && rec.instance === 1 && rec.end - rec.start > 4) {
+      const max = Math.min(ctx.stream.readUInt32LE(rec.start), MAX_OLE_STORAGE_BYTES - ole.bytes)
+      // 같은 사유 경고는 문서마다 10건 뒤로 한 줄(그림 경고와 같다)
+      const skip = (why: string) => pushCapped(ctx.warnings, "PPT OLE 개체", why, { page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽 OLE 개체 ${id}번: ${why}` })
+      if (max <= 0) {
+        skip(`저장소 크기가 0 이거나 풀린 바이트 합계 상한(${MAX_OLE_STORAGE_BYTES / 1048576}MB)을 넘어 읽지 않았습니다`)
+      } else {
+        try {
+          storage = inflateSync(ctx.stream.subarray(rec.start + 4, rec.end), { maxOutputLength: max })
+          ole.bytes += storage.length
+        } catch {
+          ole.bytes += max
+          skip("압축 저장소를 풀지 못했습니다")
+        }
+      }
+    } else if (rec && rec.instance === 0) {
+      storage = ctx.stream.subarray(rec.start, rec.end)
+    }
+    if (storage) blocks = workbookStorageBlocks(storage, ctx.warnings, ole.tableBudget, ole.sheetText)
+    ole.read.set(persistId, blocks)
+  }
+  return blocks.map(b => ({ ...b, pageNumber: page }))
+}
+
 // ─── 표 ([MS-ODRAW] 2.2.59 TABLEFLAGS, 2.3.4.36 tableProperties, 2.2.39 OfficeArtChildAnchor) ─────
 
 /** 그룹 도형의 주·제3 속성표에 tableProperties(0x039F) 의 fIsTable 이 서 있나 */
@@ -859,7 +930,7 @@ function shapePicture(ctx: Ctx, kids: PptRecord[]): { pib: number; description?:
 
 /** 도형 하나:지운 도형(FSP fDeleted)은 건너뛴다. 글은 글상자 안의 글 atom 이나 OutlineTextRefAtom 이 가리키는 목록 글,
  *  글상자 글이 없으면 워드아트 글(주 속성표의 gtextUNICODE):종전엔 글상자만 봐 워드아트 제목이 경고 없이 빠졌다 */
-function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeText | null {
+function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[], found?: { ole?: number }): ShapeText | null {
   let placement: number | undefined
   let textType: number | undefined
   let text: string | undefined
@@ -888,6 +959,9 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
       const tags = kids.find(r => r.type === RT_PROG_TAGS)
       const blob = tags ? pp9Blob(ctx, tags) : undefined
       if (blob) prop9 = recordsIn(ctx, blob).find(r => r.type === RT_STYLE_TEXT_PROP9_ATOM)
+      // OLE 개체 도형:ExObjRefAtom 이 바깥 개체 번호를 가리킨다(charts 옵션일 때만 본다)
+      const ref = found ? kids.find(r => r.type === RT_EXTERNAL_OBJECT_REF_ATOM) : undefined
+      if (found && ref && ref.end - ref.start >= 4) found.ole = ctx.stream.readUInt32LE(ref.start)
     } else if (rec.type === OFFICE_ART_CLIENT_TEXTBOX) {
       for (const t of children(ctx.stream, rec, ctx.budget)) {
         if (t.type === RT_OUTLINE_TEXT_REF_ATOM && t.end - t.start >= 4) {
@@ -912,7 +986,10 @@ function shapeText(ctx: Ctx, kids: PptRecord[], outline: OutlineText[]): ShapeTe
       }
     }
   }
-  if (placement !== undefined && SKIP_PLACEHOLDERS.has(placement)) return null
+  if (placement !== undefined && SKIP_PLACEHOLDERS.has(placement)) {
+    if (found) found.ole = undefined
+    return null
+  }
   // 쓸 때만 풀고, 공백뿐이어도 센다: 도형마다 먼저 풀면 글상자 글 뒤에 둔 큰 워드아트 글이 본문 글자 예산 밖에서 장마다 풀렸다
   const wordArt = fopt && !text?.trim() ? shapeTextProp(ctx.stream, fopt, PROP_GTEXT) : undefined
   if (wordArt) spendText(ctx.text, wordArt.length)
@@ -966,7 +1043,7 @@ function slideComments(ctx: Ctx, slideKids: PptRecord[], title: string): MemoNot
 /** 슬라이드 제목(제목·가운데 제목 개체 틀)의 평문:문단은 공백으로 잇는다(PPTX 메모의 제목과 같은 꼴) */
 function slideTitle(shapes: Drawn[], slideNumber: string): string {
   for (const s of shapes) {
-    if ("pib" in s || "cells" in s || (s.textType !== TX_TITLE && s.textType !== TX_CENTER_TITLE)) continue
+    if ("pib" in s || "cells" in s || "blocks" in s || (s.textType !== TX_TITLE && s.textType !== TX_CENTER_TITLE)) continue
     // 쪽 번호·날짜 자리 표시 글자(markMetas)는 제목 블록처럼 슬라이드 번호·빈 글로: 그대로 두면 유니코드 비문자가 붙은 글에 남았다
     return s.text.split(META_BLANK).join("").split(META_SLIDE_NUMBER).join(slideNumber).split("\r").map(l => l.replace(/\u0000/g, "").replace(/[\u0001-\u001f]/g, " ").trim()).filter(Boolean).join(" ")
   }
@@ -1032,7 +1109,7 @@ function notesBySlide(ctx: Ctx, list: PptRecord | undefined, persist: Map<number
     if (!slideId || out.has(slideId)) continue
     const texts: ShapeText[] = []
     for (const s of drawingTexts(ctx, drawing, [], 0)) {
-      if ("pib" in s || "cells" in s) continue
+      if ("pib" in s || "cells" in s || "blocks" in s) continue
       if (s.textType === TX_NOTES || s.placement === PT_NOTES_BODY || s.placement === PT_MASTER_NOTES_BODY) texts.push(s)
     }
     if (texts.some(s => s.text.trim())) out.set(slideId, texts)
@@ -1077,7 +1154,9 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const doc = persistRecord(ctx, persist, newest.docPersistIdRef, RT_DOCUMENT)
   if (!doc) throw new KordocError("PPT 문서 레코드(DocumentContainer)를 찾지 못해 복구할 수 없습니다")
   const docKids = children(stream, doc, ctx.budget)
-  ctx.hyperlinks = hyperlinks(ctx, docKids)
+  // charts 옵션: 엑셀 개체(OLE)를 시트 표로. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(HWP 엑셀 개체와 같다)
+  const olePersist = options?.charts && options.layoutTables !== "keep" ? new Map<number, number>() : undefined
+  ctx.hyperlinks = hyperlinks(ctx, docKids, olePersist)
   const lists = docKids.filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
   const environment = docKids.find(r => r.type === RT_ENVIRONMENT)
   if (environment) ctx.symbolFonts = symbolFonts(ctx, environment)
@@ -1100,6 +1179,8 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const blocks: IRBlock[] = []
   // 문서 표 칸 예산(PPTX 와 같은 newTableCellBudget):격자가 칸 수보다 터무니없이 크면 칸 글을 문단으로
   const tableBudget = newTableCellBudget()
+  // 엑셀 개체 시트 표도 같은 표 칸 예산과 문서 하나의 시트 글자 예산을 쓴다(HWP 엑셀 개체와 같다)
+  if (olePersist?.size) ctx.ole = { persistOf: olePersist, persist, read: new Map(), bytes: 0, tableBudget, sheetText: { left: MAX_SHEET_TEXT, cells: tableBudget } }
   const memos: MemoNote[] = []
   const memoBudgetLeft = memoBudget()
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
@@ -1142,6 +1223,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
         const image = pictureBlock(pictures, s.pib, page, warnings, s.description)
         if (image) blocks.push(image)
       } else if ("cells" in s) blocks.push(...tableBlocks(s.cells, page, slideNumber, options?.keepTrailingEmptyCols, tableBudget))
+      else if ("blocks" in s) for (const b of s.blocks) blocks.push(b)
       else pushShape(s, page, blocks, inherited, slideNumber)
     }
     // 노트의 글머리·번호는 문단이 정한 것만(PPTX 와 같다):마스터 양식은 보지 않는다
