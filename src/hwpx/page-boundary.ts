@@ -223,7 +223,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
   /** carry: 끝 쪽 맨 위에 칸 나눔으로 넘긴 행 조각(TableFlow.carry) */
-  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
+  /** onlyAbove — 칸 줄 되돌림으로 센 표: 뒤 첫 문단이 되돌아가지 않고 표 끝보다 2000 넘게 위에 저장됐을 때만 다음 쪽(나머지는 종전 되돌림 규칙) */
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean; onlyAbove?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단. 다음 문단이 표 높이 0 처럼 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheMissesTable) */
   let fitBottom: TableSpot | undefined
   let gapHost: number | undefined
@@ -332,12 +333,17 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 한컴 2020 PDF: 앵커 쪽 바닥 빈 문단 뒤 52812 문단), 300 안이면 보통 규칙(after)대로 표 끝 쪽(rhwp issue1891 한컴 2020 PDF: 15598.
         // 종전엔 빈 문단 뒤 되돌림이 한 쪽을 더했다)
         pending.deferred = true
-      } else if (paraFirst && pending) {
+      } else if (paraFirst && pending && !(pending.onlyAbove && (brk || brokeByExplicit))) {
         // 신호 5 뒤 첫 문단: 행으로 흘린 표가 끝나는 쪽(표 끝 아래). 표 끝보다 위 절반에 저장됐으면 다음 쪽
         // 합성 캐시 표 뒤 문단의 저장 좌표는 믿지 않는다(쪽 나누기만 다음 쪽)
         // 흘린 표가 끝 쪽 맨 위로 넘긴 행 조각만큼 위에 저장된 문단은 같은 쪽이다: 캐시는 그 행을 앞 쪽에 다 담은 조판이다(rhwp issue1133 쪽 번호
         // 대조군 한컴 2020 PDF: 아래·꼬리말 여백만 늘린 문서, 표 뒤 빈 문단 16710 은 넘긴 조각 1682 를 더한 흐름 끝 18392 와 같은 3쪽)
-        const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
+        // 아래 절반이라도 표 끝보다 2000 넘게 위면 잰 표 끝의 오차가 아니라 다음 쪽(렌더 svg-section 과 같다. #399 제안요청서 두 쪽 표 끝 75544 뒤 47567)
+        const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
+          : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
+            // 개체 없는 문단이 쪽 맨 위가 아닌 자리에 흘린 표 끝보다 조금(3000 안) 위로 저장됐으면 흘린 표 끝이 길었던 것이다(렌더 svg-section 과 같다.
+            // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887 — "5. 특별민원심사과" 가 89쪽)
+            && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
         if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
         else cur = Math.max(cur, pending.end + (after ? 1 : 0))
         pending = undefined
@@ -352,6 +358,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         }
       }
       if (paraFirst) {
+        if (pending?.onlyAbove) pending = undefined
         suppressMidReset = false
         startPage = cur
         if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
@@ -556,6 +563,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
               // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 바깥 아래 여백 아래에서(#399)
               chain = { page: base + span, y: flow && flow.pages === span ? flow.end + (movedBelow ? ft!.outBottom : 0) : undefined }
               if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: segV } : {}) }
+              // 칸 줄 되돌림으로 센 표도 흘린 쪽 수가 같으면 끝 쪽 바닥을 안다: 뒤 문단이 그보다 한참 위면 다음 쪽(#399 제안요청서 SFR-001 표 끝 75544
+              // 뒤 47567 의 SFR-002 표 문단은 제 표에 밀린 다음 쪽 자리. 목차 쪽 번호와 같아진다)
+              else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: flow.end, synthetic: false, carry: 0, onlyAbove: true }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
           // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓이고, 표 끝 쪽 판정은 마지막 표 바닥으로(#399: 다음 쪽 첫 줄 58658 = 넘어간 두 표)

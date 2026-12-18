@@ -293,7 +293,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(hwpx/page-boundary.ts 와 같다) */
   const localCols = localColumns(records, bodyW)
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean; onlyAbove?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
@@ -440,9 +440,11 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
             // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
             pending.deferred = true
-          } else if (paraFirst && pending) {
+          } else if (paraFirst && pending && !(pending.onlyAbove && (brk || brokeByExplicit))) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
-            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
+            const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
+              : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
+                && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
             if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
@@ -456,6 +458,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             }
           }
           if (paraFirst) {
+            if (pending?.onlyAbove) pending = undefined
             suppressMidReset = false
             startPage = cur
             if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
@@ -633,6 +636,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end + (movedBelow ? ft!.outBottom : 0) : undefined }
             if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: firstV } : {}) }
+            // 칸 줄 되돌림으로 센 표도 흘린 쪽 수가 같으면 끝 쪽 바닥 위 한참에 저장된 뒤 문단은 다음 쪽(hwpx/page-boundary.ts 와 같다)
+            else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: flow.end, synthetic: false, carry: 0, onlyAbove: true }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓인다(hwpx/page-boundary.ts 와 같다)
