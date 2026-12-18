@@ -316,7 +316,10 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다. licbyl 대기환경보전법 시행규칙
           // 자동차 등의 종류 별표 한컴 PDF 5쪽: 비고 "6의2." 둘째 줄부터 5쪽, 흐름은 두 줄 아래에서 넘쳤다). 쪽보다 높은 행의 되돌림은 옛
           // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) || pagedResets(c, body)))))
+          // 쪽 높이 캐시의 되돌림이라도 이 쪽 조각 들머리에서 그 줄까지가 저장 vertpos(+1000)보다 짧으면 이미 이 쪽 줄이다: 앞 부분의 중첩 표가 쪽을
+          // 넘겨 흐름이 그 쪽에 와 있다(table_giant_cell_overfill 표 7: 세 쪽에 걸친 중첩 표 끝 쪽 8000 아래 10132 에 저장된 빈 문단들, 한컴 PDF 40쪽)
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) ||
+            (pagedResets(c, body) && !(l[2].raw !== undefined && l[0] - cut0 <= l[2].raw + 1000))))))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false

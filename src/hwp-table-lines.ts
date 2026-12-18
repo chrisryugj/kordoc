@@ -27,6 +27,8 @@ export interface FlowPara {
  */
 export interface LineSrc {
   para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true
+  /** 되돌아간 칸 직접 문단 줄(brk)의 저장 vertpos — 캐시가 그 쪽에서 이 줄 위에 둔 높이 */
+  raw?: number
   /** 이 줄 아래에서 쪽을 가를 때 줄 아래로 이 쪽에 더 있어야 할 높이(중첩 표 여러 칸 행 칸 줄의 줄 간격, tableBoxes) */
   pad?: number
   /** 이 줄에서 쪽을 가르면 다음 쪽 맨 위에 더 두는 높이: 머리 행 반복 중첩 표가 다시 그리는 머리 행과 갈린 칸의 위 여백(tableBoxes) */
@@ -127,7 +129,7 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
       if (s.v + shift < floor) shift = floor - s.v
       const top = s.v + shift
       anchor ??= top
-      out.push([top, top + s.vs, back ? { para: i, brk: true } : { para: i }])
+      out.push([top, top + s.vs, back ? { para: i, brk: true, raw: s.v } : { para: i }])
       prevV = s.v
       prevEnd = top + s.vs + s.sp
     }
@@ -162,18 +164,25 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
  * 바닥이 본문 높이 − 3000 ~ 본문 높이 안. 그런 칸은 쪽보다 높은 행이라도 되돌림 자리에서 가른다(rhwp task2097 어구 금지구역 별표 한컴 2020 PDF:
  * 주1)~ 칸 되돌림 일곱 자리가 PDF 11~17쪽 첫 줄과 같고 가운데 부분 바닥이 모두 74160, 본문 75685). 옛 캐시는 가운데 부분이 쪽 중간에서
  * 끝난다(rhwp issue5966 가맹사업 심사지침: 58760·53940, 본문 65764)
+ * 부분 끝은 그 부분 줄에 앵커한 중첩 표 바닥(앵커 줄 + 오프셋 + 바깥 여백 포함 저장 높이)까지 센다. 쪽 바닥 위 일찍 끝난 부분도 다음 부분 첫 줄
+ * (그림 줄 등)이 그 쪽 남은 자리에 안 들면 쪽 높이 캐시다. 마지막 줄이 본문 안에서 시작해 바닥을 조금 넘친 부분도 그렇다(흐름이 그 줄을 다음 쪽으로
+ * 넘긴다). rhwp table_giant_cell_overfill 경사형 휠체어리프트 안전기준(한컴 PDF 48쪽): 칸 되돌림 마흔 자리 가운데 부분 끝 53200·44580(다음 첫 줄
+ * 그림 49542·67941), 12300·1700(중첩 표 바닥 74382·73182), 76820(줄 위 75620). 쪽 바닥 위 남는 자리는 5000 까지 둔다: 같은 칸 71900·72152(남는
+ * 3786·3534, 다음 줄 1200)은 문단 보호로 일찍 넘긴 쪽이다. 옛 캐시 issue5966 은 7004·11824 가 남는다
  */
+const PAGED_PART_GAP = 5000
 export function pagedResets(c: FlowCellInput, body: number): boolean {
-  let prev = Number.NEGATIVE_INFINITY, last = 0
-  const ends: number[] = []
+  let prev = Number.NEGATIVE_INFINITY, last = 0, top = 0, nest = 0
+  const ends: Array<{ end: number; line: number; top: number; next: number }> = []
   for (const p of c.paras) {
-    if (p.nest?.length) return false
     for (const s of p.segs) {
-      if (s.v < prev) ends.push(last)
-      prev = s.v; last = s.v + s.vs
+      if (s.v < prev) { ends.push({ end: Math.max(last, nest), line: last, top, next: s.vs }); nest = 0 }
+      prev = s.v; last = s.v + s.vs; top = s.v
     }
+    const v0 = p.segs[0]?.v
+    if (v0 !== undefined) for (const t of p.nest ?? []) nest = Math.max(nest, v0 + t.vertOffset + t.outTop + t.declared + t.outBottom)
   }
-  return ends.length >= 2 && ends.slice(1).every(e => e >= body - 3000 && e <= body)
+  return ends.length >= 2 && ends.slice(1).every(e => e.top < body && (e.end <= body || e.end === e.line) && (e.end >= body - PAGED_PART_GAP || e.end + e.next > body))
 }
 
 /** cellLines sameJoin: 되돌림 없는 칸에 같은 vertpos 글 문단 첫 줄이 있고, 그 줄을 앞 줄 끝에 이은 내용 높이(칸 위아래 여백 포함)가 칸 저장 높이 + 100 안 */
