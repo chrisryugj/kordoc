@@ -159,6 +159,25 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
   return { lines: out, grown }
 }
 
+/**
+ * 칸 줄 되돌림이 쪽 높이로 짠 캐시인가: 되돌림이 둘 이상이고(가운데 부분이 있다) 중첩 표가 없는 칸에서, 가운데 부분(되돌림 사이)마다 마지막 줄
+ * 바닥이 본문 높이 − 3000 ~ 본문 높이 안. 그런 칸은 쪽보다 높은 행이라도 되돌림 자리에서 가른다(rhwp task2097 어구 금지구역 별표 한컴 2020 PDF:
+ * 주1)~ 칸 되돌림 일곱 자리가 PDF 11~17쪽 첫 줄과 같고 가운데 부분 바닥이 모두 74160, 본문 75685). 옛 캐시는 가운데 부분이 쪽 중간에서
+ * 끝난다(rhwp issue5966 가맹사업 심사지침: 58760·53940, 본문 65764)
+ */
+export function pagedResets(c: FlowCellInput, body: number): boolean {
+  let prev = Number.NEGATIVE_INFINITY, last = 0
+  const ends: number[] = []
+  for (const p of c.paras) {
+    if (p.nest?.length) return false
+    for (const s of p.segs) {
+      if (s.v < prev) ends.push(last)
+      prev = s.v; last = s.v + s.vs
+    }
+  }
+  return ends.length >= 2 && ends.slice(1).every(e => e >= body - 3000 && e <= body)
+}
+
 /** cellLines sameJoin: 되돌림 없는 칸에 같은 vertpos 글 문단 첫 줄이 있고, 그 줄을 앞 줄 끝에 이은 내용 높이(칸 위아래 여백 포함)가 칸 저장 높이 + 100 안 */
 function sameVposJoins(c: FlowCellInput): boolean {
   let prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, shift = 0, joined = false, bottom = 0
