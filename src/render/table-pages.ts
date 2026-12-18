@@ -17,9 +17,14 @@ import { maxOf, minOf } from "./layout.js"
 /** fill — 칸 줄에 앵커한 떠 있는 표가 이 조각 바닥 너머로 이어진다(칸 세로 정렬 없이 저장 자리에 그린다) */
 export interface RowPiece { page: number; y: number; h: number; range?: Map<Element, [number, number]>; place?: Map<Element, number>; fill?: boolean }
 
-/** 칸 문단의 겹치지 않는(allowOverlap=0) 떠 있는 문단 기준 개체 — 위 오프셋(음수는 0)과 바깥 여백 포함 높이 */
+/**
+ * 칸 문단의 겹치지 않는(allowOverlap=0) 떠 있는 문단 기준 개체 — 위 오프셋(음수는 0)과 바깥 여백 포함 높이.
+ * 본문(squareStackTops)과 같이 가로로 겹치는 앞 개체 아래로만 쌓인다: 앞 개체와 가로로 겹치지 않는 개체가 있으면 쌓기가 아니다(빈 목록) —
+ * 한컴 PDF: 칸 하나에 가로로 나란한 사진 세 장(가로 254·12436·25113)이 한 줄 띠로 2쪽, 아래로 쌓아 3쪽이던 것
+ */
 function stackedFloats(c: CellModel): Array<{ el: Element; vo: number; h: number; omT: number }> {
   const out: Array<{ el: Element; vo: number; h: number; omT: number }> = []
+  const xs: Array<[number, number]> = []
   for (const p of c.sub ? elements(c.sub) : []) if (ln(p) === "p") for (const run of elements(p)) if (ln(run) === "run") for (const o of elements(run)) {
     if (ln(o) !== "pic") continue
     const pos = findChildByLocalName(o, "pos")
@@ -28,7 +33,10 @@ function stackedFloats(c: CellModel): Array<{ el: Element; vo: number; h: number
     if (wrap !== "SQUARE" && wrap !== "TOP_AND_BOTTOM") continue
     const om = findChildByLocalName(o, "outMargin"), raw = num(pos, "vertOffset")
     out.push({ el: o, vo: Math.max(0, raw >= 2 ** 31 ? raw - 2 ** 32 : raw), h: num(findChildByLocalName(o, "sz"), "height") + num(om, "top") + num(om, "bottom"), omT: num(om, "top") })
+    const ho = num(pos, "horzOffset"), x0 = ho >= 2 ** 31 ? ho - 2 ** 32 : ho
+    xs.push([x0, x0 + num(om, "left") + num(findChildByLocalName(o, "sz"), "width") + num(om, "right")])
   }
+  if (xs.some(([a, b], k) => k > 0 && !xs.slice(0, k).some(([p, q]) => p < b && a < q))) return []
   return out
 }
 
