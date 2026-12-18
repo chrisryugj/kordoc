@@ -101,11 +101,13 @@ export function plainAnchorTable(records: HwpRecord[], k: number, ce: number): b
  * width u32@16·height@20·바깥 여백 u16×4@28, TABLE rows u16@4·cols@6, 칸 LIST_HEADER attr u32@4(bit18 머리 칸)·col@8·row@10·cs@12·rs@14·
  * w u32@16·h@20·여백 u16×4@24. 칸 직접 문단은 LIST_HEADER 와 같은 레벨, 그 글·줄은 한 레벨 아래
  */
-export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined): (FlowTable & { vertOffset: number }) | null {
+export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
   const c = records[k].data
   if (c.length < 36) return null
   const attr = c.readUInt32LE(4)
-  if ((attr & 1) !== 0 || ((attr >>> 3) & 3) < 2) return null
+  // 쪽 기준(bit 3~4 = 1) 위 정렬(bit 5~7 = 0) 위아래 배치 표도 흘린다(hwpx/page-flow-table.ts 와 같다)
+  const pageRel = depth === 0 && ((attr >>> 3) & 3) === 1 && ((attr >>> 5) & 7) === 0 && ((attr >>> 21) & 7) === 1
+  if ((attr & 1) !== 0 || (((attr >>> 3) & 3) < 2 && !pageRel)) return null
   // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치만, 나눔 설정은 보지 않는다(hwpx/page-boundary.ts 와 같다)
   if (depth > 0 && ((attr >>> 21) & 7) !== 1) return null
   const level = records[k].level + 1
@@ -165,5 +167,6 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     key: k, rows, cells, cellSplit: (tattr & 3) >= 2, repeatHeader: ((tattr >>> 2) & 1) === 1,
     outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), declared: c.readUInt32LE(20),
     vertOffset: Math.max(0, c.readInt32LE(8)),
+    ...(pageRel ? { pageRel } : {}),
   }
 }

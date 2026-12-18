@@ -46,7 +46,7 @@ export function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, s
   if (p.getAttribute("columnBreak") === "1") return false
   const kids = childElements(tbl)
   const pos = kids.find(e => localName(e) === "pos")
-  if (kids.find(e => localName(e) === "sz")?.getAttribute("heightRelTo") !== "ABSOLUTE") return false
+  if (kids.find(e => localName(e) === "sz")?.getAttribute("heightRelTo") !== "ABSOLUTE" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") return false
   if (tbl.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || numAttr(tbl, "cellSpacing") !== 0
     || pos?.getAttribute("flowWithText") !== "1" || pos.getAttribute("holdAnchorAndSO") === "1"
     || pos.getAttribute("vertAlign") !== "TOP" || numAttr(pos, "vertOffset") !== 0) return false
@@ -59,11 +59,14 @@ export function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, s
 
 /**
  * 쪽 흐름에 넣을 본문 표: 글자처럼 취급하지 않고 문단에 붙어 흐르는(vertRelTo PARA) 나눔 표. 글자처럼 취급하는 표는 쪽에서 가르지 않는다.
+ * 쪽 기준(vertRelTo PAGE) 위 정렬 위아래 배치 나눔 표도 흘린다(pageRel: 본문 위에서 세로 오프셋만큼 아래, placeTable)
  */
-export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (FlowTable & { vertOffset: number }) | null {
+export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
   const kids = childElements(tbl)
   const pos = kids.find(e => localName(e) === "pos")
-  if (pos?.getAttribute("treatAsChar") === "1" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") return null
+  const pageRel = depth === 0 && pos?.getAttribute("vertRelTo") === "PAGE" && pos.getAttribute("vertAlign") === "TOP"
+    && (tbl.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM"
+  if (pos?.getAttribute("treatAsChar") === "1" || ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" && !pageRel)) return null
   const split = tbl.getAttribute("pageBreak")
   // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치만, 나눔 설정은 보지 않는다
   if (depth > 0 ? (tbl.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" : split !== "TABLE" && split !== "CELL") return null
@@ -118,5 +121,6 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (Fl
     outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0,
     declared: numAttr(kids.find(e => localName(e) === "sz") ?? tbl, "height"),
     vertOffset: Math.max(0, int32(pos ? numAttr(pos, "vertOffset") : 0)),
+    ...(pageRel ? { pageRel } : {}),
   }
 }

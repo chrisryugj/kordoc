@@ -444,9 +444,14 @@ function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number,
   return t.declared > 0 && bottom >= body - 1000 && bottom <= body + 100
 }
 
-export function placeTable(t: FlowTable & { vertOffset: number }, o: {
+export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolean }, o: {
   segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
 }): { flow?: TableFlow; shift: number } | null {
+  // 쪽 기준 위 정렬 표는 앵커 문단 쪽의 본문 위에서 세로 오프셋만큼 아래다(문단 자리와 상관없다)
+  if (t.pageRel) {
+    const flow = flowTableRows(t, t.vertOffset + t.outTop, o.body, o.slack)
+    return flow && { flow, shift: 0 }
+  }
   if (o.chainTop !== undefined) {
     const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
     return flow && { flow, shift: 0 }
