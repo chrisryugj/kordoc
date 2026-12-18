@@ -16,7 +16,7 @@ import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
-export { applyLineMarks, linePageMarks } from "./hwp-table-lines.js"
+export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */

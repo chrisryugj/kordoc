@@ -16,7 +16,7 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -588,7 +588,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         // 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 남는 자리가 327·395 인
         // 별표·행 나눔 표는 그 쪽에서 끝난다)
         const outs = r.data.length >= 36 ? r.data.readUInt16LE(32) + r.data.readUInt16LE(34) : 0
-        const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body ? 1 : 0
+        // 끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문 바닥을 넘어도 한 쪽 더(grownTailSpills, hwpx/page-boundary.ts 와 같다)
+        const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body ? 1
+          : breaks > 0 && ft && flow && flow.pages <= breaks && grownTailSpills(ft, body) ? 1 : 0
         // 쪽 수는 표가 시작하는 쪽(base)부터: 앞 쪽에서 넘어온 표(shift)는 적어도 한 쪽, 칸 되돌림은 그 넘김도 센다
         // 흐름이 같은 쪽에 둔 칸 줄 되돌림(옛 캐시, TableFlow.stale)은 빼고 센다(hwpx/page-boundary.ts 와 같다)
         const counted = flow && flow.pages > 0 && flow.stale && !flow.rolled && 2 * flow.stale <= breaks && flow.pages < breaks ? Math.max(flow.pages, breaks - flow.stale) : breaks

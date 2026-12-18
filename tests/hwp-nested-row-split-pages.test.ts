@@ -7,6 +7,7 @@
  * - 칸 문단 안에서 앞 줄과 같은 vertpos 인 줄([0, 0])은 캐시가 그 줄부터 다음 쪽에 둔 줄이다: "다) 건설사업관리기술인 지시사항의" 행은 첫 줄만 5쪽
  * - 갈린 칸은 다음 쪽에서 칸 위 여백과 다시 그린 머리 행 아래에서 잇는다: rhwp issue1891_external_bindata_link(한컴 2020 PDF 70쪽) 대비표
  * - 캐시가 높이를 담은 틀 칸 안 중첩 표는 앵커 문단 쪽이다: licbyl 상표법 시행규칙 국제출원서(한컴 PDF 17쪽)
+ * - 끝 쪽 칸 뒤 문단의 중첩 표가 칸 줄로 저장 높이보다 자라 본문을 넘으면 한 쪽 더: 같은 PDF 17쪽(16쪽 끝 3×5 표의 바닥)
  *
  * 기대값은 한컴 PDF 에서 잰 쪽이다. 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
  */
@@ -16,7 +17,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parse } from "../src/index.js"
-import { flowTableRows, linePageMarks, type FlowCellInput, type FlowSeg, type FlowTable } from "../src/hwp-table-page.js"
+import { flowTableRows, grownTailSpills, linePageMarks, type FlowCellInput, type FlowSeg, type FlowTable } from "../src/hwp-table-page.js"
 import type { IRBlock } from "../src/types.js"
 
 const seg = (v: number): FlowSeg => ({ v, vs: 1000, th: 1000, sp: 600, hs: 10000 })
@@ -102,6 +103,23 @@ const pageOf = (blocks: IRBlock[], head: string): number | undefined => {
   return undefined
 }
 
+describe("끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문을 넘으면 한 쪽 더 (grownTailSpills)", () => {
+  // 틀 칸: "앞 글" 50000, 캐시가 쪽을 넘긴 빈 문단 0(끝 쪽)에 위아래 배치 1행 표(저장 높이 60000, 칸 줄 lines 개 × 1000)
+  const frameWith = (lines: number): FlowTable => {
+    const nest = table([{ ...cell(0, []), paras: [{ text: "", segs: Array.from({ length: lines }, (_, k) => ({ ...seg(k * 1000), sp: 0 })) }], marginT: 141, marginB: 141 }], { declared: 60000 })
+    return table([{ ...cell(0, []), height: 130000, marginT: 141, marginB: 141, paras: [{ text: "앞 글", segs: [seg(50000)] }, { text: "", segs: [seg(0)], nest: [{ ...nest, vertOffset: 0 }] }] }])
+  }
+  it("칸 줄로 잰 표 70282(저장 60000)는 본문 65764 를 넘는다", () => {
+    assert.equal(grownTailSpills(frameWith(70), 65764), true)
+  })
+  it("저장 높이대로 드는 표(칸 줄 59 줄)는 넘지 않는다", () => {
+    assert.equal(grownTailSpills(frameWith(59), 65764), false)
+  })
+  it("본문이 자란 표를 품으면 넘지 않는다", () => {
+    assert.equal(grownTailSpills(frameWith(70), 75686), false)
+  })
+})
+
 describe("캐시가 높이를 담은 틀 칸 안 중첩 표는 앵커 문단 쪽", () => {
   // licbyl 상표법 시행규칙 국제출원서(한컴 PDF 17쪽): 틀 칸 빈 문단에 붙은 위아래 배치 표들. 칸 문단은 쪽마다 캐시 되돌림(0)으로 넘어가는데 표 블록은
   // 틀 표가 시작한 쪽에 남아 쪽 바닥 다음 표들이 한 쪽씩 앞이었다
@@ -118,6 +136,8 @@ describe("캐시가 높이를 담은 틀 칸 안 중첩 표는 앵커 문단 쪽
       assert.equal(pageOf(r.blocks, "7. THE MARK"), 5)
       assert.equal(pageOf(r.blocks, "8. COLOR(S) CLAIMED"), 6)
       assert.equal(pageOf(r.blocks, "11. DESIGNATIONS"), 9)
+      // 16쪽 끝 3×5 표(저장 69064, 칸 줄로 72394)가 바닥을 넘어 17쪽 맨 위에 남는다
+      assert.equal(r.metadata?.pageCount, 17)
     })
   }
 })

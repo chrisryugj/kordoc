@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
@@ -506,7 +506,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           // 어긋났으니 되돌림대로(경찰복제 특수복식 별표 관광경찰대 표: 되돌림 다섯 모두 흐름과 달라, 한컴 PDF 30쪽). 쪽보다 높은 행을 되돌림으로 가른
           // 흐름(rolled)은 줄 자리가 되돌림에 기대니 빼지 않는다(rhwp issue1891 한컴 2020 PDF 70쪽)
           const counted = flow && flow.pages > 0 && flow.stale && !flow.rolled && 2 * flow.stale <= breaks && flow.pages < breaks ? Math.max(flow.pages, breaks - flow.stale) : breaks
-          const span = Math.max(counted, placed?.shift ?? 0, flow?.pages ?? 0) + (breaks && (!flow || (flow.rolled && flow.pages <= breaks)) && tailSpills(t, body) ? 1 : 0)
+          // 끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문 바닥을 넘으면(grownTailSpills) 한 쪽 더
+          const span = Math.max(counted, placed?.shift ?? 0, flow?.pages ?? 0) + (breaks && (!flow || (flow.rolled && flow.pages <= breaks)) && tailSpills(t, body) ? 1
+            : breaks && ft && flow && flow.pages <= breaks && grownTailSpills(ft, body) ? 1 : 0)
           if (flow && flow.pages > 0 && flow.pages >= counted) {
             rowPages.set(t, flow.rowPage.map(d => base + d))
             if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(t, flow.rowEnd.map(d => base + d))
