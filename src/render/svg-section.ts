@@ -83,9 +83,9 @@ export function renderSectionToPages(
   const mixed = !doReflow && !degenerate && !absolute && Array.from(root.getElementsByTagName("*") as unknown as Element[]).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
   // 저장 줄이 없는 최상위 문단: 다시 짜기가 채운 줄은 다단 영역도 1단으로 이어 쌓여 영역 좌표가 아니다(아래 단 영역 옮기기에서 뺀다)
   const uncachedTop = elements(root).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
+  /** 한컴 저장 줄을 그대로 쓰는 최상위 문단(다시 짜기는 줄 없는 문단만 채운다) */
+  const savedTop = new Set(elements(root).filter(p => ln(p) === "p" && !!findChildByLocalName(p, "linesegarray")))
   if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H }, reflowMode)
-  /** 최상위 줄 일부라도 다시 짠 구역(줄 vertpos 가 한컴 저장값이 아니다) */
-  const rebuilt = doReflow || degenerate || absolute || uncachedTop
 
   // 페이지 분할 프리패스 — 최상위 lineseg vertpos는 페이지 로컬(페이지마다 0부터)이라
   // 역행 지점이 곧 페이지 경계다. 다단(colCount>1)은 단 이동도 vertpos가 리셋되지만
@@ -195,8 +195,8 @@ export function renderSectionToPages(
             // 다음 요구사항 표 문단은 줄이 제 표 47285 + 바깥 여백에 밀린 다음 쪽 자리. 같은 쪽에 두면 두 표가 겹치고 목차보다 한 쪽 적었다)
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리(2000 넘게)에 잰 표 끝보다 조금(3000 안) 위로 저장됐으면 잰 표 끝이 길었던 것이다 — 그 쪽 표 끝 아래
             // (한컴 PDF: 세 쪽 66행 위임전결 표 뒤 빈 문단 30681, 잰 표 끝 32887. 다음 쪽으로 보내 "5. 특별민원심사과" 부터 한 쪽씩 밀렸다).
-            // 다시 짠 구역은 줄이 잰 표 끝을 따랐으니 보지 않는다(rhwp issue1891 80168 HWPX reflowPages 155 → 151쪽으로 줄었다)
-            const overshoot = !rebuilt && v >= 2000 && pendingEndY - v <= 3000 && !buildPara(p).objs.length
+            // 다시 짠 문단은 줄이 잰 표 끝을 따랐으니 보지 않는다(rhwp issue1891 80168 HWPX reflowPages 155 → 151쪽으로 줄었다)
+            const overshoot = savedTop.has(p) && v >= 2000 && pendingEndY - v <= 3000 && !buildPara(p).objs.length
             cur = (v < pendingEndY - 100 && (v < BODY_H / 2 || v < pendingEndY - 2000) && !overshoot) || p.getAttribute("pageBreak") === "1" ? pendingEnd + 1 : pendingEnd
             pendingEnd = 0
           } else {
