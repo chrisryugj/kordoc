@@ -102,6 +102,16 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     assert.deepEqual(show(rowsT("TABLE"), 800), [[[0, 800, 3000]], [[0, 3800, 3000]], [[1, 0, 3000]]]) // 3800 + 3000 + 141 = 6941 ≤ 7000
     // 저장본이 3줄 뒤 0 으로 되돌아가면(한컴이 거기서 갈랐다) 그 자리에서 가른다 — 칸 높이는 갈린 행 전체(한컴 저장 cellSz), 2번째 조각은 3줄 + 칸 여백
     assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000), 2000), [[[0, 2000, 5000], [1, 0, 4482]]])
+    // 저장 나눔 뒤 마지막 부분이 쪽을 넘게 이어지면(캐시 없이 다시 짠 칸 문단이 뒤에 붙은 칸) 그 부분도 다시 짠 문단 줄 경계에서 다음 쪽으로 잇는다 —
+    // 둘째 부분 7줄: 쪽 6718 안 4줄, 남은 3줄 + 칸 여백이 셋째 쪽(종전: 둘째 쪽 한 조각 10882 로 쪽 밖까지 그렸다)
+    const { reflowedParas } = await import("../src/render/para-model.js")
+    const tail = tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000)
+    const subT = tail.getElementsByTagName("hp:subList")[0]
+    const p2 = createXmlParser().parseFromString(`<hp:p xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:run><hp:t>나</hp:t></hp:run><hp:linesegarray>${[4800, 6400, 8000, 9600].map(v => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/>`).join("")}</hp:linesegarray></hp:p>`, "text/xml").documentElement
+    subT.appendChild(p2 as never)
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 10882]]]) // 저장 줄만이면 한컴이 그 쪽에 둔 자리 — 가르지 않는다
+    reflowedParas.add(p2 as unknown as Element)
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 7000], [2, 0, 4482]]])
     // 칸 글은 다 들어가고 행 높이만 넘치면 행은 이 쪽 바닥까지
     assert.deepEqual(show(tbl("CELL", [0], 9000), 3000), [[[0, 3000, 4000]]])
     // 이어진 쪽은 본문 위 + 표 바깥 위 여백(283)에서 다시 시작한다
@@ -112,6 +122,10 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     const stackT = createXmlParser().parseFromString(`<hp:tbl xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="5282"/><hp:tr><hp:tc><hp:subList><hp:p><hp:run>${pics}<hp:t/></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="5282"/><hp:cellMargin left="0" right="0" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
     const sp = planTableRows(stackT, collectCells(stackT), measureTableRowHeights(stackT), 1000, 0, 7000)[0]
     assert.deepEqual(sp.map(p => [p.page, p.y, p.h, [...(p.place ?? new Map()).values()]]), [[0, 1000, 5282, [1141]], [1, 0, 5282, [141]], [2, 0, 5282, [141]]])
+    // 가로로 나란한(서로 겹치지 않는 가로 자리) 그림 띠는 쌓이지 않는다 — 행 그대로 한 조각(한컴 PDF: 칸 하나에 나란한 사진 세 장 표가 2쪽, 쌓아 3쪽이던 것)
+    const band = [0, 3000, 6000].map(ho => `<hp:pic textWrap="SQUARE"><hp:sz width="2900" height="5000"/><hp:pos treatAsChar="0" allowOverlap="0" vertRelTo="PARA" vertOffset="0" horzOffset="${ho}"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`).join("")
+    const bandT = createXmlParser().parseFromString(`<hp:tbl xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="5282"/><hp:tr><hp:tc><hp:subList><hp:p><hp:run>${band}<hp:t/></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="5282"/><hp:cellMargin left="0" right="0" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
+    assert.deepEqual(planTableRows(bandT, collectCells(bandT), measureTableRowHeights(bandT), 1000, 0, 7000).map(ps => ps.map(p => [p.page, p.y, p.h])), [[[0, 1000, 5282]]])
     // 갈린 칸 부분의 첫 줄이 그 줄에 앵커한 쪽을 넘는 표의 끝 쪽 기준이면(표 아래로 밀린 줄) 표는 부분 시작 쪽 맨 위, 줄은 표가 끝나는 쪽
     const leadT = tbl("CELL", [0, 1600, 3200, 4800, 0, 1600])
     const firstOfPart1 = Array.from(leadT.getElementsByTagName("hp:lineseg") as unknown as Element[])[4]

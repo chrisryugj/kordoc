@@ -104,6 +104,11 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
     return { lines: out, grown: false }
   }
   let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, rawEnd = 0, floor = Number.NEGATIVE_INFINITY, grown = false
+  // 글 있는 문단 첫 줄이 앞 줄과 같은 vertpos 인 칸: 그 줄들을 앞 줄 끝에 이은 내용 높이를 칸 저장 높이가 품으면(100 안) 잇는다(sameJoin). 한컴은
+  // 칸을 내용 높이로 키워 저장하니, 겹친 줄로는 남는 높이가 이은 줄 몫이면 줄이 이어진 칸이다(licbyl 자동차종합검사 시설ㆍ장비ㆍ인력기준 별표 한컴 2020
+  // PDF: 칸 높이 5322 "리프트" 행의 "(길이×너비×상승높이×용량)" 문단 0·1920 이 2쪽 맨 위 두 줄. 이어 흘린 2쪽 "비고" 끝 줄은 PDF 와 57 차, 겹치면 1920 위).
+  // 칸 저장 높이가 한 줄 몫인 칸은 줄을 겹쳐 저장한 칸이다(licbyl 허용물질 별표 "2) 병해충" 칸 1482). 칸 안 되돌림이 있는 칸은 저장 높이와 견줄 수 없다
+  const sameJoin = !zeroShift && !synthetic && sameVposJoins(c)
   c.paras.forEach((p, i) => {
     let anchor: number | undefined
     let prevBack = false
@@ -116,6 +121,7 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
       // 문단만 45쪽, 뒤 문단 두 줄이 46쪽에 남아 마지막 행이 47쪽)
       else if (zeroShift && s.v === prevV && s.vs > 0 && prevEnd > s.v
         && (k === 0 ? p.text.trim() !== "" : k === 1 && !prevBack && (p.segs[2]?.v ?? c.paras[i + 1]?.segs[0]?.v ?? -1) > s.v)) shift = prevEnd - s.v
+      else if (sameJoin && k === 0 && p.text.trim() !== "" && s.v === prevV && s.vs > 0 && prevEnd > s.v + shift) shift = prevEnd - s.v
       prevBack = back
       // 앞 문단의 중첩 표 아래로 민다
       if (s.v + shift < floor) shift = floor - s.v
@@ -149,6 +155,42 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
   })
   if (grown) out.sort((a, b) => a[0] - b[0])
   return { lines: out, grown }
+}
+
+/**
+ * 칸 줄 되돌림이 쪽 높이로 짠 캐시인가: 되돌림이 둘 이상이고(가운데 부분이 있다) 중첩 표가 없는 칸에서, 가운데 부분(되돌림 사이)마다 마지막 줄
+ * 바닥이 본문 높이 − 3000 ~ 본문 높이 안. 그런 칸은 쪽보다 높은 행이라도 되돌림 자리에서 가른다(rhwp task2097 어구 금지구역 별표 한컴 2020 PDF:
+ * 주1)~ 칸 되돌림 일곱 자리가 PDF 11~17쪽 첫 줄과 같고 가운데 부분 바닥이 모두 74160, 본문 75685). 옛 캐시는 가운데 부분이 쪽 중간에서
+ * 끝난다(rhwp issue5966 가맹사업 심사지침: 58760·53940, 본문 65764)
+ */
+export function pagedResets(c: FlowCellInput, body: number): boolean {
+  let prev = Number.NEGATIVE_INFINITY, last = 0
+  const ends: number[] = []
+  for (const p of c.paras) {
+    if (p.nest?.length) return false
+    for (const s of p.segs) {
+      if (s.v < prev) ends.push(last)
+      prev = s.v; last = s.v + s.vs
+    }
+  }
+  return ends.length >= 2 && ends.slice(1).every(e => e >= body - 3000 && e <= body)
+}
+
+/** cellLines sameJoin: 되돌림 없는 칸에 같은 vertpos 글 문단 첫 줄이 있고, 그 줄을 앞 줄 끝에 이은 내용 높이(칸 위아래 여백 포함)가 칸 저장 높이 + 100 안 */
+function sameVposJoins(c: FlowCellInput): boolean {
+  let prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, shift = 0, joined = false, bottom = 0
+  for (const p of c.paras) {
+    if (p.nest?.length) return false
+    for (const [k, s] of p.segs.entries()) {
+      if (s.v < prevV) return false
+      if (k === 0 && p.text.trim() !== "" && s.v === prevV && s.vs > 0 && prevEnd > s.v + shift) { shift = prevEnd - s.v; joined = true }
+      const top = s.v + shift
+      bottom = Math.max(bottom, top + s.vs)
+      prevV = s.v
+      prevEnd = top + s.vs + s.sp
+    }
+  }
+  return joined && bottom + c.marginT + c.marginB <= c.height + 100
 }
 
 /**
