@@ -29,7 +29,8 @@ import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
-import { splitRowPagedTables } from "./hwp-table-page.js"
+import { reflowLimitWarning, splitRowPagedTables } from "./hwp-table-page.js"
+import { MAX_PROBE_PAGES } from "./render/page-probe.js"
 import { attachRowPages } from "./pdf/table-pages.js"
 
 // ─── 메인 API ────────────────────────────────────────
@@ -100,7 +101,7 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   // opt-in 행별 쪽 범위(#373): 칸 쪽 표시가 있는 PDF 와 조판 쪽 HWP·HWPX 만. 기본은 산출 불변
   if (result.success && opts?.rowPages) {
     if (result.fileType === "pdf") attachRowPages(result.blocks, "measured")
-    else if ((result.fileType === "hwp" || result.fileType === "hwpx") && result.metadata?.pageMode === "layout") attachRowPages(result.blocks, "layout", result.warnings)
+    else if ((result.fileType === "hwp" || result.fileType === "hwpx") && (result.metadata?.pageMode === "layout" || result.metadata?.pageMode === "reflow")) attachRowPages(result.blocks, "layout", result.warnings)
   }
   let out = result
   // 문서 쪽과 겹치지 않는 쪽 범위("abc"·"99") — 빈 결과를 조용히 성공으로 내던 것을 경고로 알린다
@@ -281,7 +282,7 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
 
 /** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
 function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"]) {
-  const paged = hwpPageMode === "layout" ? splitRowPagedTables(blocks) : blocks
+  const paged = hwpPageMode === "layout" || hwpPageMode === "reflow" ? splitRowPagedTables(blocks) : blocks
   return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }))
 }
 
@@ -459,8 +460,24 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "hwp", error: optionError }
   try {
-    const budget = newPixelBudget()
-    const doc = parseHwp5Document(Buffer.from(buffer), options, budget)
+    let budget = newPixelBudget()
+    let doc = parseHwp5Document(Buffer.from(buffer), options, budget)
+    // reflowPages: 조판 캐시로 못 센 구역이 있으면(섹션 근사) 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다.
+    // HWPX 변환본으로 그린 쪽을 레코드 자리로 되돌리지 못하면(변환이 문단을 나눔) 레코드 어댑터로 다시 그린다
+    for (const adapter of [false, true]) {
+      if (!options?.reflowPages || doc.metadata?.pageMode !== "section") break
+      const { probeRenderedPages } = await import("./render/document.js")
+      const probe = await probeRenderedPages(buffer, "hwp", options.password, adapter)
+      if (probe?.stopped) {
+        doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowLimitWarning(MAX_PROBE_PAGES)] }
+        break
+      }
+      const nextBudget = newPixelBudget()
+      const again = probe && parseHwp5Document(Buffer.from(buffer), options, nextBudget, probe)
+      if (again && again.metadata?.pageMode !== "section") { doc = again; budget = nextBudget }
+      // 변환본을 못 그려 이미 레코드 어댑터로 그렸다: 다시 그리지 않는다
+      if (probe?.viaAdapter) break
+    }
     const { markdown, blocks, metadata, outline, warnings, images } = doc
 
     // 배포용 HWP 5.x 감지 — 본문이 "상위 버전의 배포용 문서입니다..." 플레이스홀더뿐이면

@@ -376,7 +376,7 @@ export class HwpxChartRenderSource {
       const select = masterStories(inheritMasterParity(referenced, lastParity), from, through)
       if (mode === "section" && (section > MAX_PAGES || (wanted && !wanted.has(section)))) continue
       for (let physical = from; physical <= Math.min(through, MAX_PAGES); physical++) {
-        const page = mode === "layout" ? physical : section
+        const page = mode !== "section" ? physical : section
         if (hiddenPages.has(physical) || (wanted && !wanted.has(page))) continue
         for (const master of select(physical)) {
           const pages = visiblePages.get(master) ?? new Set<number>()
@@ -429,8 +429,8 @@ export class HwpxChartRenderSource {
         ? { from: item.section, through: item.section }
         : item.repeat ?? item.tableHeader ?? { from: item.page, through: item.page }
       for (let page = region.from; page <= Math.min(region.through, MAX_PAGES); page++) {
-        if (pagination.pageMode === "layout" && item.tableHeader && !item.tableHeader.pages.has(page)) continue
-        if (pagination.pageMode === "layout" && item.repeat &&
+        if (pagination.pageMode !== "section" && item.tableHeader && !item.tableHeader.pages.has(page)) continue
+        if (pagination.pageMode !== "section" && item.repeat &&
           this.sectionStories.get(item.section)?.active(item.repeat.kind, page) !== item.repeat.el) continue
         if (wanted && !wanted.has(page)) continue
         if (item.kind === "chart") {
@@ -461,7 +461,7 @@ export class HwpxChartRenderSource {
     }
     if (this.omittedSections.size) warn("일부 섹션을 읽지 못해 해당 구역의 차트 그림을 확인하지 못했습니다")
     if (!this.oleCount || !this.omittedSections.size && !(await this.hasChartOle())) return { charts, legacy: null }
-    const anchors = pagination.pageMode === "layout" ? this.anchorPages : undefined
+    const anchors = pagination.pageMode !== "section" ? this.anchorPages : undefined
     if (!this.rewrittenXml.size && !this.omittedSections.size) return { charts, legacy: undefined, anchors }
     try {
       const proxyPrefix = this.proxyIds.size ? `kordoc-proxy-${randomUUID()}-` : undefined

@@ -51,6 +51,8 @@ export interface Hwp5SectionPageDetect {
   cellPages: Map<number, CellParaPage[]>
   /** 글자처럼 놓은 표(CTRL_HEADER 자리) 중 든 줄이 문단 시작 쪽보다 뒤 쪽인 표 → 구역 내 0-based 쪽 */
   ctrlPages: Map<number, number>
+  /** reflowPages: 조판 캐시로 못 세어 줄 캐시를 다시 짠 사본에서 센 구역(page-reflow-fallback.ts) */
+  reflowed?: true
 }
 
 /**

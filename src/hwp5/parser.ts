@@ -14,7 +14,7 @@ import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
@@ -23,6 +23,8 @@ import { isFormLabelLine, KordocError, toArrayBuffer } from "../utils.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
+import { hwp5RenderedPages } from "./page-reflow-fallback.js"
+import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
 import { oleHoldsChart, oleObjectBlocks } from "./ole-chart.js"
@@ -242,8 +244,9 @@ export function readHwp5BinData(c: Hwp5Container, releaseRaw = false, budget?: B
     : collectHwp5BinDataLenient(c.lenientCfb!, readStream, c.warnings, releaseRaw, budget)
 }
 
-/** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나) */
-export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget?: PixelBudget): InternalParseResult {
+/** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나).
+ *  probe: reflowPages 로 렌더러가 그린 쪽(parseHwp 가 섹션 근사 결과를 보고 다시 읽을 때) */
+export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget?: PixelBudget, probe?: PageProbe): InternalParseResult {
   const c = openHwp5Container(buffer, options)
   const { cfb, lenientCfb, compressed, encrypted, findStream, warnings } = c
 
@@ -281,9 +284,13 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       base += ix.count
     }
   }
+  // reflowPages 두 번째 읽기: 캐시로 못 센 구역은 렌더러가 다시 짜 그린 쪽으로 센다(page-reflow-fallback.ts)
+  if (probe) sectionDetects.forEach((d, i) => { if (d && !d.usable) sectionDetects[i] = hwp5RenderedPages(sectionRecords[i]!, sectionTableIds[i], probe.get(`Contents/section${i}.xml`)) ?? d })
 
   const layoutPages = sectionDetects.length > 0 && sectionDetects.every(d => d != null && d.usable)
-  metadata.pageMode = layoutPages ? "layout" : "section"
+  const firstReflowed = layoutPages ? sectionDetects.findIndex(d => d?.reflowed) : -1
+  const reflowFrom = firstReflowed < 0 ? undefined : sectionDetects.slice(0, firstReflowed).reduce((sum, d) => sum + d!.pages, 0) + 1
+  metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
   metadata.pageCount = layoutPages
     ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0), 1)
     : sections.length
@@ -385,6 +392,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   if (uncertainFrom != null) warnings.push(tablePageWarning(uncertainFrom))
   if (cacheGapFrom != null) warnings.push(tableCacheWarning(cacheGapFrom))
   if (unsizedFrom != null) warnings.push(tableUnsizedWarning(unsizedFrom))
+  if (reflowFrom != null) warnings.push(reflowPageWarning(reflowFrom))
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(doc.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)

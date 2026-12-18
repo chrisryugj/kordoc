@@ -1,0 +1,125 @@
+/**
+ * reflowPages 쪽 세기(ParseOptions.reflowPages): 렌더러가 문서를 그리는 동안 문단 줄·개체를 그린 쪽을 모은다.
+ * 조판 캐시로 쪽을 세지 못한 구역은 파서가 이 기록으로 쪽을 정한다(hwpx/page-reflow-fallback.ts·hwp5/page-reflow-fallback.ts).
+ *
+ * 구역은 렌더러가 XML 을 읽은 직후(조판으로 바뀌기 전) 요소를 문서 차례(앞 순회)로 번호 매겨 두고, 기록은 그 번호로 든다(렌더러 DOM 을
+ * 붙잡지 않는다). 파서는 같은 XML 을 읽은 자기 DOM 을 같은 차례로 짝짓는다. 쪽은 구역 안 0부터다. 같은 문단을 두 번 그리면(되풀이 머리 행)
+ * 처음 그린 쪽만 쓴다.
+ */
+
+/** 렌더러가 부르는 자리(svg-render renderHwpxParts·renderSectionRoots, hwp5-scene, svg-section, svg-content drawPara·drawObject) */
+export interface RenderProbe {
+  /** 구역 XML 을 읽은 직후의 뿌리(key: 구역 파트 이름) */
+  section(key: string, root: Element): void
+  /** 한 구역을 나눠 그리는 조각 뿌리(구역 중간 구역 정의) */
+  alias(part: Element, key: string): void
+  /** 조각 하나를 그렸다: 전역 0-based 첫 쪽과 쪽 수 */
+  placed(root: Element, from: number, pages: number): void
+  /** 조각 하나의 쪽을 나눴다(그리기 전): 전역 쪽 수 누계 */
+  paged(total: number): void
+  /** 문단 p 의 li 번째 줄을 전역 0-based 쪽에 그렸다 */
+  line(p: Element, page: number, li: number): void
+  /** 개체를 전역 0-based 쪽에 그렸다 */
+  obj(el: Element, page: number): void
+}
+
+/** 구역 하나의 기록: 읽은 직후 요소 차례의 이름(names)과, 그 차례 번호로 찾는 구역 안 0-based 쪽 */
+export interface ProbedSection {
+  names: string[]
+  /** 읽은 직후 사본(keepCopy): names 와 같은 차례. 파서 DOM 이 없는 HWP 가 구조를 읽는다 */
+  copy?: Element
+  pages: number
+  line(i: number): number[] | undefined
+  obj(i: number): number | undefined
+}
+
+/** 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다 */
+export const MAX_PROBE_PAGES = 400
+
+/** 쪽 상한에 닿아 그리기를 멈출 때 던진다 */
+export class ProbeStopped extends Error {}
+
+/** 요소 이름(접두어 뺀 것): hwpx/page-dom.ts localName 과 같다 */
+export const nameOf = (el: Element): string => {
+  const n = el.nodeName, i = n.indexOf(":")
+  return i >= 0 ? n.slice(i + 1) : n
+}
+
+/** 문서 차례(앞 순회) 요소 목록 */
+export function elementOrder(root: Element): Element[] {
+  const out: Element[] = []
+  const stack: Element[] = [root]
+  while (stack.length) {
+    const el = stack.pop()!
+    out.push(el)
+    const kids = el.childNodes
+    for (let i = (kids?.length ?? 0) - 1; i >= 0; i--) if (kids[i].nodeType === 1) stack.push(kids[i] as Element)
+  }
+  return out
+}
+
+interface Sec { names: string[]; copy?: Element; start: number; pages: number; lines: Array<number[] | undefined>; objs: Array<number | undefined> }
+
+export class PageProbe implements RenderProbe {
+  /** 쪽 상한(MAX_PROBE_PAGES)에 닿아 멈췄다: 기록을 쓰지 않는다 */
+  stopped = false
+  /** HWP 를 레코드 어댑터로 그렸다(HWPX 변환본 길이 아니다) */
+  viaAdapter = false
+  private readonly secs = new Map<string, Sec>()
+  private readonly at = new WeakMap<Element, { sec: Sec; i: number }>()
+  private readonly owner = new WeakMap<Element, Sec>()
+  private readonly closed = new WeakSet<Element>()
+
+  constructor(private readonly keepCopy = false) {}
+
+  section(key: string, root: Element): void {
+    const order = elementOrder(root)
+    const sec: Sec = { names: order.map(nameOf), ...(this.keepCopy ? { copy: root.cloneNode(true) as Element } : {}), start: -1, pages: 0, lines: [], objs: [] }
+    order.forEach((el, i) => this.at.set(el, { sec, i }))
+    this.secs.set(key.toLowerCase(), sec)
+    this.owner.set(root, sec)
+  }
+
+  alias(part: Element, key: string): void {
+    const sec = this.secs.get(key.toLowerCase())
+    if (sec) this.owner.set(part, sec)
+  }
+
+  placed(root: Element, from: number, pages: number): void {
+    const s = this.owner.get(root)
+    if (!s) return
+    if (s.start < 0) s.start = from
+    s.pages += pages
+  }
+
+  paged(total: number): void {
+    if (total > MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+  }
+
+  line(p: Element, page: number, li: number): void {
+    if (page >= MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+    const a = this.at.get(p)
+    if (!a || this.closed.has(p)) return
+    let l = a.sec.lines[a.i]
+    if (l && li === 0) { this.closed.add(p); return }
+    if (!l) a.sec.lines[a.i] = l = []
+    l[li] = page
+  }
+
+  obj(el: Element, page: number): void {
+    const a = this.at.get(el)
+    if (a && a.sec.objs[a.i] === undefined) a.sec.objs[a.i] = page
+  }
+
+  /** 구역 기록(쪽은 구역 안 0-based). 렌더러가 그리지 않은 구역(문서 끝 빈 구역)은 쪽 0 */
+  get(key: string): ProbedSection | null {
+    const s = this.secs.get(key.toLowerCase())
+    if (!s) return null
+    const start = Math.max(0, s.start)
+    return {
+      names: s.names, ...(s.copy ? { copy: s.copy } : {}), pages: s.pages,
+      line: i => s.lines[i]?.map(g => g - start),
+      obj: i => { const g = s.objs[i]; return g === undefined ? undefined : g - start },
+    }
+  }
+}

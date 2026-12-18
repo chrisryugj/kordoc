@@ -58,6 +58,8 @@ export interface SectionPageDetect {
   cellPages: Map<Element, CellParaPage[]>
   /** 글자처럼 놓은 개체(표·그림·도형) 중 든 줄이 호스트 시작 쪽보다 뒤 쪽인 개체 → 구역 내 0-based 쪽 */
   ctrlPages: Map<Element, number>
+  /** reflowPages: 조판 캐시로 못 세어 렌더러가 다시 짜 그린 쪽으로 센 구역 */
+  reflowed?: true
 }
 
 const findDescendant = (root: Element, local: string, maxDepth = 8): Element | null => {
@@ -179,7 +181,7 @@ function localColumns(root: Element, colPr: Element | null, bodyW: number): numb
  * 섹션 루트에서 top-level 문단별 페이지 배정을 계산한다.
  * 문단의 페이지 = 그 문단 내용이 시작되는 페이지 (명시 쪽나눔·첫 seg 역행 반영 후).
  */
-export function detectHwpxSectionPages(root: Element, charSize?: CharSize, trackChartPages = false): SectionPageDetect {
+export function detectHwpxSectionPages(root: Element, charSize?: CharSize, trackChartPages = false, reflow?: (root: Element) => SectionPageDetect | null): SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
   let d = detectPass(root, from, charSize, trackChartPages)
@@ -187,6 +189,8 @@ export function detectHwpxSectionPages(root: Element, charSize?: CharSize, track
     from.add(d.gapHost)
     d = detectPass(root, from, charSize, trackChartPages)
   }
+  // reflowPages: 조판 캐시로 쪽을 못 센 구역은 렌더러가 다시 짜 그린 쪽으로 센다(page-reflow-fallback.ts)
+  if (!d.usable && reflow) return reflow(root) ?? d
   return d
 }
 

@@ -17,7 +17,9 @@
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning, reflowLimitWarning, clearRowPages } from "../hwp-table-page.js"
+import { renderedSectionPages } from "./page-reflow-fallback.js"
+import { MAX_PROBE_PAGES, type PageProbe } from "../render/page-probe.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -64,8 +66,9 @@ export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<stri
   return buffer
 }
 
-/** chartScan: chartImages 차트 준비를 미리 거르지 않는다(차트 요소를 본 뒤 다시 읽을 때) */
-export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false): Promise<InternalParseResult> {
+/** chartScan: chartImages 차트 준비를 미리 거르지 않는다(차트 요소를 본 뒤 다시 읽을 때).
+ *  probe: reflowPages 로 렌더러가 그린 쪽(조판 캐시로 못 센 구역이 있어 다시 읽을 때) */
+export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false, probe?: PageProbe | null): Promise<InternalParseResult> {
   const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
@@ -159,6 +162,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       if (wantCharts && !renderCharts && !sawChartElement) sawChartElement = CHART_ELEMENT.test(xml)
       const start = allBlocks.length
       const document = readSectionXml(xml, warnings)
+      // reflowPages 두 번째 읽기: 조판 캐시로 못 센 구역은 렌더러가 그린 쪽으로(page-reflow-fallback.ts)
+      if (probe) shared.reflowPages = root => renderedSectionPages(root, probe.get(sectionPaths[si]))
       if (chartParts) await chartParts.readDocument(document)
       const section = parseSectionDocument(document, xml.includes("deleteBegin"), styleMap, warnings, si + 1, shared,
         chartSource ? (doc, ctx) => chartSource.inspectSection(file.name, doc, ctx) : undefined)
@@ -176,7 +181,14 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     }
   }
   // 차트 파트가 빠진 차트 요소가 있었다(손상 문서): 차트 준비를 켜고 다시 읽어 생략 경고를 낸다
-  if (sawChartElement) return parseHwpxDocument(buffer, options, true)
+  if (sawChartElement) return parseHwpxDocument(buffer, options, true, probe)
+  // reflowPages: 조판 캐시로 못 센 구역이 있으면 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다
+  if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0) {
+    const { probeRenderedPages } = await import("../render/document.js")
+    const rendered = await probeRenderedPages(buffer, "hwpx", options.password)
+    if (rendered?.stopped) warnings.push(reflowLimitWarning(MAX_PROBE_PAGES))
+    else if (rendered) return parseHwpxDocument(buffer, options, chartScan, rendered)
+  }
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(shared.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
@@ -186,7 +198,9 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   if (layoutPages && shared.pageState.uncertainFrom != null) warnings.push(tablePageWarning(shared.pageState.uncertainFrom))
   if (layoutPages && shared.pageState.cacheGapFrom != null) warnings.push(tableCacheWarning(shared.pageState.cacheGapFrom))
   if (layoutPages && shared.pageState.unsizedFrom != null) warnings.push(tableUnsizedWarning(shared.pageState.unsizedFrom))
-  metadata.pageMode = layoutPages ? "layout" : "section"
+  const reflowFrom = layoutPages ? shared.pageState.reflowFrom : undefined
+  if (reflowFrom != null) warnings.push(reflowPageWarning(reflowFrom))
+  metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
   metadata.pageCount = layoutPages ? Math.max(shared.pageState.base, 1) : sectionPaths.length
   if (!layoutPages) {
     // 섹션 근사 — 종전(v4.7.2까지) 의미 그대로 pageNumber = 섹션 번호

@@ -17,6 +17,7 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
+import type { RenderProbe } from "./page-probe.js"
 
 export function escapeXml(s: string): string {
   // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
@@ -89,6 +90,8 @@ export interface Ctx {
   paintJobs: PaintJob[] | null
   /** Same ancestor rotations as the SVG groups containing this object's paint. */
   regionRotations: Array<RegionRotation | Affine>
+  /** reflowPages 쪽 세기: 그린 문단 줄·개체의 쪽을 알린다(page-probe.ts). 그리기에는 쓰지 않는다 */
+  probe?: RenderProbe
 }
 /** 쪽 번호 위치 컨트롤과 그것이 든 쪽(구역 안 0부터)·run 글자 모양 */
 export interface PageNumDecl { el: Element; page: number; prId: string | null }
@@ -360,6 +363,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   for (let li = 0; li < plans.length; li++) {
     const plan = plans[li]
     if (segPages && segPages[li] !== undefined) ctx.page = segPages[li]
+    ctx.probe?.line(p, ctx.pageBase + ctx.page, li)
     const { seg } = plan
     if (hasText) {
       const lineBox = bboxOf(ctx, ox + seg.horzpos, oy + seg.vertpos, seg.horzsize, seg.textheight)
@@ -694,6 +698,7 @@ export function cellParaTop(p: Element, geom: RenderStyles["paraGeom"]): number 
 
 
 function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): void {
+  ctx.probe?.obj(o.el, ctx.pageBase + ctx.page)
   if (!o.inline && depth === 0 && ctx.paintJobs) {
     const wrap = o.el.getAttribute("textWrap")
     const layer = wrap === "BEHIND_TEXT" ? -1 : wrap === "IN_FRONT_OF_TEXT" ? 1 : 0

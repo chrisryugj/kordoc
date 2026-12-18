@@ -38,6 +38,7 @@ import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwp
 import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
 import { renderSectionToPages, type RenderedSection } from "./svg-section.js"
+import type { RenderProbe } from "./page-probe.js"
 export { escapeXml } from "./svg-content.js"
 export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, type ParaModel, type ExtentMemo } from "./para-model.js"
 
@@ -59,6 +60,8 @@ export interface RenderSvgOptions {
   reflowMode?: WrapMode
   /** 암호로 보호된 HWPX 의 열기 암호 */
   password?: string
+  /** 내부용: 파서 reflowPages 가 그린 쪽을 모은다(page-probe.ts) */
+  probe?: RenderProbe
 }
 
 export interface RenderSvgResult {
@@ -106,6 +109,7 @@ export interface SectionRenderInput {
   reflow: boolean
   reflowMode: WrapMode
   highlights?: string[]
+  probe?: RenderProbe
 }
 
 /**
@@ -120,6 +124,7 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS },
     extentMemo: { cell: new WeakMap(), table: new WeakMap(), paraGeom: input.styles.paraGeom },
     regions: new RegionCollector(), parentStack: [], pageBase: 0, pageNumBase: 0, nums: new Map(),
+    ...(input.probe ? { probe: input.probe } : {}),
   }
   const rendered: RenderedSection[] = []
   let pruned = false
@@ -140,6 +145,7 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     if (k > lastIdx) break
     const geom = readSectionGeom(root)
     const { pages, pageH } = renderSectionToPages(root, geom, ctxBase, input.reflow, input.reflowMode, masterPages, hasDeletionMarkers, k === lastIdx)
+    input.probe?.placed(root, ctxBase.pageBase, pages.length)
     rendered.push({ pages, PW: geom.PW, pageH, clipId: `pgclip${index}` })
     ctxBase.pageBase += pages.length
   }
@@ -322,7 +328,9 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     const doc = createXmlParser().parseFromString(secXml, "text/xml")
     const whole = doc.documentElement as unknown as Element
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
+    options?.probe?.section(secFiles[si], whole)
     for (const [part, root] of splitSectionParts(whole).entries()) {
+      options?.probe?.alias(root, secFiles[si])
       const secPr = findFirst(root, "secPr")
       const referenced = masterPageIds(secPr).map(id => masterPages.get(id)).filter((el): el is Element => !!el)
       inheritMasterParity(referenced, lastParity)
@@ -336,7 +344,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     }
     throw new KordocError("렌더할 구역이 없습니다 — HWPX가 손상되었을 수 있습니다")
   }
-  return renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights })
+  return renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
 }
 
 /**
