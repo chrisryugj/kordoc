@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.25.103] - 2026-12-18
+
+### Added
+
+- `reflowPages`(CLI `--reflow-pages`, MCP `reflow_pages`, 기본 끔): 조판 캐시로 쪽을 셀 수 없어 섹션 근사로 떨어지던 HWP·HWPX 구역을 렌더러로 다시 그려, 그린 쪽을 문단·표·개체의 쪽 번호로 쓴다. 다시 짠 구역이 있으면 `metadata.pageMode` 는 `"reflow"` 이고, 그 첫 쪽에 `PAGE_BOUNDARY_APPROXIMATE` 를 낸다(그 쪽부터 `rowPages` 는 `inferred`). 다시 그린 쪽이 400쪽을 넘거나 그리기가 실패하면 섹션 근사로 둔다. 캐시로 센 문서와 기본 옵션 출력은 그대로다
+- 결과(옵션 켬): 코퍼스에서 섹션 근사로 나오던 311개가 모두 다시 짠 쪽으로 바뀌었다. 짝 한컴 PDF 117개의 블록 쪽 어긋남 합계 7,827 → 1,488, 쪽 수 일치 49 → 103(나아짐 48·같음 67·나빠짐 2). PDF 없는 194개는 rhwp 쪽 수 일치 54 → 180. 섹션 근사 311개 읽기 시간은 2.8배, 큰 문서는 최대 메모리가 1.6GB 까지 는다
+
 ## [4.25.102] - 2026-12-18
 
 ### Added
