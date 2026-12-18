@@ -338,9 +338,12 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 합성 캐시 표 뒤 문단의 저장 좌표는 믿지 않는다(쪽 나누기만 다음 쪽)
         // 흘린 표가 끝 쪽 맨 위로 넘긴 행 조각만큼 위에 저장된 문단은 같은 쪽이다: 캐시는 그 행을 앞 쪽에 다 담은 조판이다(rhwp issue1133 쪽 번호
         // 대조군 한컴 2020 PDF: 아래·꼬리말 여백만 늘린 문서, 표 뒤 빈 문단 16710 은 넘긴 조각 1682 를 더한 흐름 끝 18392 와 같은 3쪽)
-        // 아래 절반이라도 표 끝보다 2000 넘게 위면 잰 표 끝의 오차가 아니라 다음 쪽(렌더 svg-section 과 같다. #399 제안요청서 두 쪽 표 끝 75544 뒤 47567)
-        const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
-          : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
+        // 아래 절반이라도 표 끝보다 2000 넘게 위에 저장된 떠 있는 개체 문단(줄이 제 표에 밀린 자리)은 다음 쪽(렌더 svg-section 과 같다. #399
+        // 제안요청서 두 쪽 표 끝 75544 뒤 47567 = 제 표 47285 + 바깥 여백). 개체 없는 문단은 보지 않는다(rhwp issue3637 한컴 PDF: 표 끝 68823 위
+        // 10240 의 빈 문단이 표 끝 쪽, issue5782 의 10540 도 같은 꼴)
+        const lowFar = floatObj && v < pending.y - 2000 - pending.carry
+        const after = pending.onlyAbove ? lowFar
+          : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || lowFar)
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리에 흘린 표 끝보다 조금(3000 안) 위로 저장됐으면 흘린 표 끝이 길었던 것이다(렌더 svg-section 과 같다.
             // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887, "5. 특별민원심사과" 가 89쪽)
             && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit

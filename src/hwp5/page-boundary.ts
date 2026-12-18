@@ -446,8 +446,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             pending.deferred = true
           } else if (paraFirst && pending && !(pending.onlyAbove && (brk || brokeByExplicit))) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
-            const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
-              : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
+            const lowFar = floatObj && v < pending.y - 2000 - pending.carry
+            const after = pending.onlyAbove ? lowFar
+              : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || lowFar)
                 && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
             // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
             if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }

@@ -191,13 +191,14 @@ export function renderSectionToPages(
             // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
             // 쪽 나누기 문단은 표 꼬리 쪽 다음 쪽이다. 꼬리가 쪽 위쪽에서 끝나 저장 줄이 그 아래여도(한컴 PDF: 여러 쪽 법령 표 꼬리 아래 15000 에
             // 저장된 쪽 나누기 "3. 진로교육" 표 문단이 다음 쪽 맨 위. 꼬리 쪽에 두면 쪽 나누기마다 한 쪽씩 줄었다)
-            // 아래 절반이라도 표 끝보다 한참(2000 넘게) 위면 잰 표 끝의 오차가 아니다: 다음 쪽(#399 제안요청서: 두 쪽 표 끝 75544 뒤 47567 에 저장된
+            // 아래 절반이라도 표 끝보다 한참(2000 넘게) 위에 저장된 떠 있는 개체 문단은 잰 표 끝의 오차가 아니다: 다음 쪽(개체 없는 문단은 보지 않는다,
+            // parse 와 같다. #399 제안요청서: 두 쪽 표 끝 75544 뒤 47567 에 저장된
             // 다음 요구사항 표 문단은 줄이 제 표 47285 + 바깥 여백에 밀린 다음 쪽 자리. 같은 쪽에 두면 두 표가 겹치고 목차보다 한 쪽 적었다)
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리(2000 넘게)에 잰 표 끝보다 조금(3000 안) 위로 저장됐으면 잰 표 끝이 길었던 것이다: 그 쪽 표 끝 아래
             // (한컴 PDF: 세 쪽 66행 위임전결 표 뒤 빈 문단 30681, 잰 표 끝 32887. 다음 쪽으로 보내 "5. 특별민원심사과" 부터 한 쪽씩 밀렸다).
             // 다시 짠 문단은 줄이 잰 표 끝을 따랐으니 보지 않는다(rhwp issue1891 80168 HWPX reflowPages 155 → 151쪽으로 줄었다)
             const overshoot = savedTop.has(p) && v >= 2000 && pendingEndY - v <= 3000 && !buildPara(p).objs.length
-            cur = (v < pendingEndY - 100 && (v < BODY_H / 2 || v < pendingEndY - 2000) && !overshoot) || p.getAttribute("pageBreak") === "1" ? pendingEnd + 1 : pendingEnd
+            cur = (v < pendingEndY - 100 && (v < BODY_H / 2 || (v < pendingEndY - 2000 && buildPara(p).objs.some(o => !o.inline))) && !overshoot) || p.getAttribute("pageBreak") === "1" ? pendingEnd + 1 : pendingEnd
             pendingEnd = 0
           } else {
             // 쪽 바닥을 넘친 줄 뒤에 그보다 조금 위(본문 아래 절반)로 저장된 빈 문단은 새 쪽이 아니다 — 쪽 바닥에 겹쳐 저장된 빈 줄
