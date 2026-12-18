@@ -322,16 +322,6 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
           const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
           if (noCache && !first && h <= body - contTop) { next(); break }
-          // 행 높이만 조금(1000 안) 넘쳐 이 쪽 바닥까지 둘 행이라도, 가운데·아래 정렬 칸 글은 행 안에서 내려앉은 자리(빈 높이의 절반·전부)에 놓인다:
-          // 그 자리로 이 쪽에 들지 않으면 행째 다음 쪽(licbyl 자동차종합검사 시설ㆍ장비ㆍ인력기준 별표 한컴 2020 PDF 3쪽: 행 높이 2531 에 한 줄(칸 내용
-          // 1682)인 가운데 정렬 "2. 검사장비" 가 3쪽 맨 위에 행째, 다음 행 글까지 22.2pt). 표 끝 행은 이 쪽 바닥까지(korea-kr 환승센터 보도자료
-          // 한컴 PDF 6쪽: 27행 표 끝 행 "26 경기 평택지제역")
-          if (!first && r < n - 1 && h - avail <= 1000 && h <= body - contTop && rowCells.some(k => {
-            const c = t.cells[k]
-            if (!c.align || !lines[k].length) return false
-            const end = Math.max(...lines[k].map(l => l[1])), free = h - (end + c.marginT + c.marginB)
-            return free > 0 && c.marginT + (c.align === "CENTER" ? free / 2 : free) + end > avail - c.marginB
-          })) { next(); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page

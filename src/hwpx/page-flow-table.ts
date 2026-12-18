@@ -96,7 +96,6 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (Fl
       cells.push({
         row, rowSpan, height: numAttr(sz, "height"), textWidth: numAttr(sz, "width") - mv("left") - mv("right"),
         marginT: mv("top"), marginB: mv("bottom"), header: tc.getAttribute("header") === "1",
-        ...(/^(CENTER|BOTTOM)$/.test(sub?.getAttribute("vertAlign") ?? "") ? { align: sub!.getAttribute("vertAlign") as "CENTER" | "BOTTOM" } : {}),
         paras: sub ? childElements(sub).filter(q => localName(q) === "p").map(q => {
           const inner = depth < 3 ? childElements(q).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) === "tbl")) : []
           const nest = inner.map(o => hwpxFlowTable(o, depth + 1)).filter(o => o !== null)

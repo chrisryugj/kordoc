@@ -9,9 +9,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { cellLines, type FlowCellInput } from "../src/hwp-table-lines.js"
-import { flowTableRows, type FlowTable } from "../src/hwp-table-page.js"
-import { parse } from "../src/index.js"
-import type { IRBlock } from "../src/types.js"
+import { flowTableRows } from "../src/hwp-table-page.js"
 
 const seg = (v: number) => ({ v, vs: 1200, th: 1200, sp: 720, hs: 10000 })
 const cell = (height: number, paras: FlowCellInput["paras"]): FlowCellInput => ({ row: 0, rowSpan: 1, height, textWidth: 10000, marginT: 141, marginB: 141, header: false, paras })
@@ -34,33 +32,19 @@ describe("cellLines: 같은 vertpos 글 문단 첫 줄", () => {
   })
 })
 
-describe("flowTableRows: 행 높이만 조금 넘치는 행의 가운데 정렬 칸", () => {
-  // 0행 7600, 1행 높이 2531 에 한 줄(칸 내용 1482), 2행 2000. 본문 9600: 위 정렬이면 1행 줄 바닥 1341 이 남은 2000 에 들고,
-  // 가운데 정렬이면 524 내려앉아 넘친다
-  const table = (align?: "CENTER", rows = 3): FlowTable => ({
-    rows, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0,
-    cells: [cell(7600, [{ text: "위", segs: [seg(0)] }]), { ...cell(2531, [{ text: "2. 검사장비", segs: [seg(0)] }]), row: 1, ...(align ? { align } : {}) },
-      { ...cell(2000, [{ text: "아래", segs: [seg(0)] }]), row: 2 }].slice(0, rows),
-  })
-  it("가운데 정렬: 행째 다음 쪽", () => assert.deepEqual(flowTableRows(table("CENTER"), 0, 9600, 0)?.rowPage, [0, 1, 1]))
-  it("위 정렬: 이 쪽 바닥까지(종전)", () => assert.deepEqual(flowTableRows(table(), 0, 9600, 0)?.rowPage, [0, 0, 1]))
-  it("표 끝 행은 가운데 정렬이어도 이 쪽 바닥까지", () => assert.deepEqual(flowTableRows(table("CENTER", 2), 0, 9600, 0)?.rowPage, [0, 0]))
-})
-
 describe("licbyl 자동차종합검사의 시행 등에 관한 규칙 시설ㆍ장비ㆍ인력기준 별표 (한컴 2020 PDF 6쪽)", () => {
-  const pageOf = (blocks: IRBlock[], head: string): number | undefined => {
-    for (const b of blocks) {
-      if ((b.text ?? "").startsWith(head)) return b.pageNumber
-      for (const row of b.table?.cells ?? []) for (const c of row ?? []) { const p = c?.blocks ? pageOf(c.blocks, head) : undefined; if (p !== undefined) return p }
-    }
-    return undefined
-  }
-  for (const fmt of ["hwpx", "hwp"]) {
-    const path = `bench/corpus/licbyl-byl2/17799263_자동차종합검사의 시행 등에 관한 규칙_종합검사의 시설ㆍ장비ㆍ인력기준(제14조 관련).${fmt}`
-    it(`${fmt}: "2. 검사장비" 3쪽, "가. 검사장비는 관능" 4쪽`, { skip: !existsSync(path) }, async () => {
-      const r = await parse(readFileSync(path))
-      assert.ok(r.success && r.metadata?.pageCount === 6)
-      assert.deepEqual([pageOf(r.blocks, "2. 검사장비"), pageOf(r.blocks, "가. 검사장비는 관능")], [3, 4])
-    })
-  }
+  const path = "bench/corpus/licbyl-byl2/17799263_자동차종합검사의 시행 등에 관한 규칙_종합검사의 시설ㆍ장비ㆍ인력기준(제14조 관련).hwpx"
+  it("\"리프트\" 행은 첫 줄만 1쪽에 두고 이은 두 줄을 2쪽 맨 위로 넘긴다(넘긴 조각 = 두 줄 + 칸 여백)", { skip: !existsSync(path) }, async () => {
+    const JSZip = (await import("jszip")).default
+    const { DOMParser } = await import("../src/xml/dom.js")
+    const { hwpxFlowTable } = await import("../src/hwpx/page-flow-table.js")
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const root = new DOMParser().parseFromString(await zip.file("Contents/section0.xml")!.async("string")).documentElement as unknown as Element
+    const ft = hwpxFlowTable(root.getElementsByTagName("hp:tbl")[0] as unknown as Element)!
+    // 본문 71716, 아래 여백 6236 (pagePr). 11행 "리프트" 를 1쪽 바닥에서 가른 뒤 2쪽 끝 행까지 흘린 표 끝 = 넘긴 조각 3202 + 행 높이
+    const f = flowTableRows(ft, ft.outTop, 71716, 6236)!
+    assert.deepEqual([f.rowPage[11], f.rowEnd[11], f.rowPage[12]], [0, 1, 1])
+    const lines = cellLines(ft.cells.find(c => c.row === 11 && c.paras.some(p => p.text.startsWith("리프트")))!, false).lines
+    assert.deepEqual(lines.map(l => l[0]), [0, 1920, 3840])
+  })
 })

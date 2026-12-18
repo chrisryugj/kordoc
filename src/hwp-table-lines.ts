@@ -43,8 +43,6 @@ export type FlowLine = [number, number, LineSrc]
 export interface FlowCellInput {
   row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
   paras: FlowPara[]
-  /** 칸 세로 정렬(위 정렬이면 없음): HWPX subList vertAlign, HWP 칸 문단 리스트 헤더 속성 bit 21~22 */
-  align?: "CENTER" | "BOTTOM"
   key?: unknown
 }
 

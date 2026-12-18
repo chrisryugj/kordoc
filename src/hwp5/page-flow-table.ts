@@ -160,8 +160,6 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     cells.push({
       row, rowSpan, height: d.readUInt32LE(20), textWidth: d.readUInt32LE(16) - mv(24, 10) - mv(26, 12),
       marginT: mv(28, 14), marginB: mv(30, 16), header: ((d.readUInt32LE(4) >>> 18) & 1) === 1, paras, key: x,
-      // 세로 정렬: 리스트 헤더 속성(u32@2) bit 21~22 = u16@4 의 bit 5~6 (1 가운데, 2 아래)
-      ...(((d.readUInt16LE(4) >>> 5) & 3) === 1 ? { align: "CENTER" as const } : ((d.readUInt16LE(4) >>> 5) & 3) === 2 ? { align: "BOTTOM" as const } : {}),
     })
     x = cellEnd - 1
   }
