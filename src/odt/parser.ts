@@ -385,6 +385,8 @@ class OdtReader {
   private chars = 0
   private readingNote = false
   private readingMemo = false
+  /** 머리글·바닥글을 읽는 중: 쪽 번호·쪽 수 필드와 그림(로고)은 내지 않는다(DOCX 머리글과 같다) */
+  readingChrome = false
   private readonly listIds = new Map<string, ListCounts>()
   /** 스타일 이름 → 그 스타일의 마지막 목록 번호 (continue-numbering) */
   private readonly lastLists = new Map<string, ListCounts>()
@@ -589,6 +591,11 @@ class OdtReader {
           case "ruby-text":
           case "number":
             break
+          case "page-number":
+          case "page-count":
+            // 머리글·바닥글의 쪽 번호는 저장된 한 쪽의 값이라 문서 글이 아니다
+            if (!this.readingChrome) visit(inline, level + 1, link, false, script)
+            break
           case "span":
             visit(inline, level + 1, link, this.spanHidden(inline, false), this.spanScript(inline, script))
             break
@@ -675,7 +682,7 @@ class OdtReader {
           }
         }
         // 각주·메모 안 그림은 내지 않는다: 각주·메모는 글로만 붙는다
-        if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo) {
+        if (el.namespaceURI === DRAW && el.localName === "image" && !this.readingNote && !this.readingMemo && !this.readingChrome) {
           const href = el.getAttributeNS(XLINK, "href") ?? ""
           // 주소 대신 그림을 품은 draw:image(office:binary-data)
           const binary = href.trim() ? undefined : child(el, OFFICE, "binary-data")
@@ -966,6 +973,58 @@ function cellValue(element: Element): string {
   return ""
 }
 
+/** 머리글·바닥글 요소 (ODF 1.3 §16.10~16.15): 첫 쪽 판, 기본(오른쪽) 판, 왼쪽 판 차례 */
+const CHROME_KINDS = { header: ["header-first", "header", "header-left"], footer: ["footer-first", "footer", "footer-left"] } as const
+
+/**
+ * 머리글·바닥글: styles.xml 쪽 양식(style:master-page)의 style:header·footer(첫 쪽·왼쪽 판 포함) 글을 문서당 한 번 낸다.
+ * DOCX·HWPX 머리말 정책과 같다(머리글은 본문 앞, 바닥글은 본문 뒤, 같은 글은 한 번, 제목 문단은 일반 문단, 그림은 내지 않음).
+ * 쓰는 쪽 양식만 본다: 첫 쪽 양식(master-styles 의 첫째)과 문단·표 양식의 style:master-page-name 이 가리키는 것.
+ * style:display="false" 인 판은 보이지 않아 건너뛰고, 쪽 번호·쪽 수 필드만 남아 글자가 없는 판도 뺀다(DOCX 와 같은 판정).
+ * 왼쪽·가운데·오른쪽 칸(style:region-*)은 그 차례대로 읽는다
+ */
+function chromeBlocks(reader: OdtReader, styles: Element | undefined, content: Element, kind: "header" | "footer"): IRBlock[] {
+  const masters = styles?.namespaceURI === OFFICE ? child(styles, OFFICE, "master-styles") : undefined
+  const pages = masters ? elementChildren(masters).filter(el => el.namespaceURI === STYLE && el.localName === "master-page") : []
+  if (!pages.length) return []
+  const used = new Set<string>()
+  for (const root of [content, styles]) {
+    if (root?.namespaceURI !== OFFICE) continue
+    for (const group of elementChildren(root)) {
+      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
+      for (const el of elementChildren(group)) {
+        const name = el.namespaceURI === STYLE && el.localName === "style" ? el.getAttributeNS(STYLE, "master-page-name") : null
+        if (name) used.add(name)
+      }
+    }
+  }
+  const out: IRBlock[] = []
+  const seen = new Set<string>()
+  reader.readingChrome = true
+  try {
+    for (const [i, page] of pages.entries()) {
+      if (i > 0 && !used.has(page.getAttributeNS(STYLE, "name") ?? "")) continue
+      for (const name of CHROME_KINDS[kind]) {
+        const part = child(page, STYLE, name)
+        if (!part || part.getAttributeNS(STYLE, "display") === "false") continue
+        const regions = elementChildren(part).filter(el => el.namespaceURI === STYLE && el.localName.startsWith("region-"))
+        const found = (regions.length ? regions : [part]).flatMap(el => reader.blocks(el))
+          .map(b => (b.type === "heading" ? { type: "paragraph" as const, text: b.text, preserveWhitespace: true } : b))
+        if (!found.some(b => /\p{L}/u.test(b.text ?? "") || b.table)) continue
+        for (const b of found) {
+          const key = b.table ? JSON.stringify(b.table.cells.map(r => r.map(c => c.text))) : b.text ?? ""
+          if (seen.has(key)) continue
+          seen.add(key)
+          out.push(b)
+        }
+      }
+    }
+  } finally {
+    reader.readingChrome = false
+  }
+  return out
+}
+
 export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptions): Promise<InternalParseResult> {
   const { zip, mediaTypes } = await openPackage(buffer)
   const content = await readXml(zip, "content.xml")
@@ -983,6 +1042,12 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
   const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas)
   const blocks = reader.blocks(text)
+  // 머리글은 본문 뒤에 읽는다: 목록 번호 상태(이어지는 번호)를 본문보다 먼저 바꾸지 않게
+  const header = chromeBlocks(reader, styles, content, "header")
+  const footer = chromeBlocks(reader, styles, content, "footer")
+  // 펼침 인자로 넘기지 않는다(머리글 표 칸 글 문단이 많을 수 있다)
+  if (header.length) { const body = blocks.splice(0); for (const b of header) blocks.push(b); for (const b of body) blocks.push(b) }
+  for (const b of footer) blocks.push(b)
   if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
   if (reader.overlappedCells) {
     warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 병합 칸이 겹쳐 칸 ${reader.overlappedCells}개의 글을 앞 병합 칸에 잇거나 병합을 줄였습니다` })
