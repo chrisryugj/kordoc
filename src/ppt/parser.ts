@@ -38,7 +38,7 @@ import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
-import { autoNumCounter, notesBody, pushParagraphs, type Para } from "../pptx/parser.js"
+import { autoNumCounter, MAX_ORDERED_SHAPES, notesBody, ORDER_BUDGET, pushParagraphs, xyCut, type Box, type Para } from "../pptx/parser.js"
 import { spendText, textBudget, type TextBudget } from "../text-budget.js"
 import { locateMemoBlocks, memoBudget, MAX_MEMO_CHARS } from "../memo-notes.js"
 import { OFFICE_ART_FOPT, OFFICE_ART_TERTIARY_FOPT, pictureBlock, pictureStore, PROP_DESCRIPTION, PROP_GTEXT, shapePib, shapeTextProp } from "./pictures.js"
@@ -51,7 +51,7 @@ import {
   RT_EXTERNAL_OBJECT_LIST, RT_EXTERNAL_HYPERLINK, RT_EXTERNAL_HYPERLINK_ATOM, RT_TEXT_INTERACTIVE_INFO_ATOM, RT_INTERACTIVE_INFO, RT_INTERACTIVE_INFO_ATOM,
   RT_SLIDE_LIST_WITH_TEXT, RT_USER_EDIT_ATOM, RT_CURRENT_USER_ATOM, RT_PERSIST_DIRECTORY_ATOM, RT_CRYPT_SESSION10_CONTAINER, RT_COMMENT10, RT_COMMENT10_ATOM,
   OFFICE_ART_DG_CONTAINER, OFFICE_ART_SPGR_CONTAINER, OFFICE_ART_SP_CONTAINER, OFFICE_ART_FSP,
-  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR,
+  OFFICE_ART_CLIENT_TEXTBOX, OFFICE_ART_CLIENT_DATA, OFFICE_ART_CHILD_ANCHOR, OFFICE_ART_CLIENT_ANCHOR,
   type PptRecord, type RecordBudget,
 } from "./record.js"
 
@@ -700,46 +700,96 @@ function slideList(ctx: Ctx, list: PptRecord, props9: Map<string, PptRecord>): S
 // ─── 도형 ──────────────────────────────────────────────
 
 /** 그림 그릇(Drawing → OfficeArtDgContainer → 그룹 OfficeArtSpgrContainer → 도형 OfficeArtSpContainer)을 그리는 순서대로 걸어 도형 글을 모은다.
- *  그룹 안의 그룹도 SpgrContainer 라 같은 걸음으로 들어간다 */
-function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number): Drawn[] {
-  const out: Drawn[] = []
+ *  그룹 안의 그룹도 SpgrContainer 라 같은 걸음으로 들어간다. order 가 있으면(pptxOrder "position") 겹마다 화면 위치 순서로 놓는다(positionOrder) */
+function drawingTexts(ctx: Ctx, drawing: PptRecord, outline: OutlineText[], page: number, order?: { left: number }): Drawn[] {
   let deep = false
-  // 도형의 자식은 한 번만 걷는다:그림·글·표 판정이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
-  const drawShape = (kids: PptRecord[]) => {
+  // 도형의 자식은 한 번만 걷는다:그림·글·표·자리 판정이 함께 읽어도 레코드 예산을 두 번 쓰지 않게
+  const drawShape = (kids: PptRecord[]): Drawn[] => {
+    const out: Drawn[] = []
     const picture = shapePicture(ctx, kids)
     if (picture) out.push(picture)
     const shape = shapeText(ctx, kids, outline)
     if (shape) out.push(shape)
+    return out
   }
-  const walk = (rec: PptRecord, depth: number) => {
-    if (depth > MAX_DEPTH) { deep = true; return }
+  /** 한 겹(그릇·그룹)을 걸어 낸 것과 그 그룹 자신의 자리(첫 도형의 앵커) */
+  const walk = (rec: PptRecord, depth: number, top: boolean): { drawn: Drawn[]; box?: Box } => {
+    if (depth > MAX_DEPTH) { deep = true; return { drawn: [] } }
     const items = children(ctx.stream, rec, ctx.budget)
     // 그룹의 첫 도형은 그룹 자신:속성표에 fIsTable 이 서면 그룹이 표다
     const first = items[0]?.type === OFFICE_ART_SP_CONTAINER ? children(ctx.stream, items[0], ctx.budget) : undefined
     const isTable = first !== undefined && isTableGroup(ctx, first)
     // 표 그룹 안에서 칸이 아닌 것(칸 사각형 없는 도형·그림·안쪽 그룹)은 표 뒤에 그리는 차례대로 낸다: 종전엔 칸이 하나라도 있으면 경고 없이 버렸다
     const cells: TableCell[] = []
-    const later: Array<() => void> = []
-    const draw = (f: () => void) => (isTable ? later.push(f) : f())
+    // 이 겹의 도형·안쪽 그룹 하나씩(그리는 차례). 그룹 자신의 도형은 겹 맨 앞에 둔다
+    const self: Drawn[] = []
+    const units: PptUnit[] = []
     items.forEach((child, i) => {
-      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) draw(() => walk(child, depth + 1))
-      else if (child.type === OFFICE_ART_SP_CONTAINER) {
+      if (child.type === OFFICE_ART_DG_CONTAINER || child.type === OFFICE_ART_SPGR_CONTAINER) {
+        const inner = walk(child, depth + 1, rec.type === OFFICE_ART_DG_CONTAINER && child.type === OFFICE_ART_SPGR_CONTAINER)
+        units.push({ drawn: inner.drawn, box: inner.box, title: false })
+      } else if (child.type === OFFICE_ART_SP_CONTAINER) {
         if (i === 0 && first) {
-          if (!isTable) drawShape(first)
+          if (!isTable) self.push(...drawShape(first))
           return
         }
         const kids = children(ctx.stream, child, ctx.budget)
         const cell = isTable ? tableCell(ctx, kids, outline) : undefined
         if (cell) cells.push(cell)
-        else draw(() => drawShape(kids))
+        else {
+          const drawn = drawShape(kids)
+          units.push({ drawn, box: order ? shapeAnchor(ctx, kids) : undefined, title: drawn.some(d => "textType" in d && (d.textType === TX_TITLE || d.textType === TX_CENTER_TITLE)) })
+        }
       }
     })
-    if (cells.length) out.push({ cells })
-    for (const f of later) f()
+    const box = order && first ? shapeAnchor(ctx, first) : undefined
+    // 표 그룹 안은 표 하나 다음 칸이 아닌 것을 그리는 차례대로(PPTX 표가 한 덩어리인 것과 같다)
+    const ordered = order && !isTable ? positionOrder(units, top, order) : units
+    const drawn = [...self, ...(cells.length ? [{ cells }] : []), ...ordered.flatMap(u => u.drawn)]
+    return { drawn, ...(box ? { box } : {}) }
   }
-  walk(drawing, 0)
+  const out = walk(drawing, 0, false).drawn
   if (deep) ctx.warnings.push({ page, code: "PARTIAL_PARSE", message: `PPT ${page}쪽: 그룹이 ${MAX_DEPTH}겹 넘게 중첩돼 더 안쪽 도형의 글은 읽지 않았습니다` })
   return out
+}
+
+/** 한 겹 안 도형 하나(또는 안쪽 그룹 하나)가 낸 것과 그 자리 */
+interface PptUnit { drawn: Drawn[]; box?: Box; title: boolean }
+
+/**
+ * 도형의 자리 ([MS-PPT] 2.7.1 OfficeArtClientAnchor·2.12.8 SmallRectStruct·RectStruct, [MS-ODRAW] 2.2.39 OfficeArtChildAnchor).
+ * 슬라이드 맨 겹 도형은 ClientAnchor(8바이트면 2바이트씩, 16바이트면 4바이트씩 top·left·right·bottom, 마스터 단위),
+ * 그룹 안 도형은 ChildAnchor(4바이트씩 left·top·right·bottom, 그룹 좌표). 한 겹의 도형끼리만 견주므로 단위가 달라도 된다
+ */
+function shapeAnchor(ctx: Ctx, kids: PptRecord[]): Box | undefined {
+  const child = kids.find(r => r.type === OFFICE_ART_CHILD_ANCHOR)
+  const client = kids.find(r => r.type === OFFICE_ART_CLIENT_ANCHOR)
+  let rect: number[] | undefined
+  if (child && child.end - child.start >= 16) {
+    const [left, top, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(child.start + o))
+    rect = [left, top, right, bottom]
+  } else if (client && client.end - client.start === 8) {
+    const [top, left, right, bottom] = [0, 2, 4, 6].map(o => ctx.stream.readInt16LE(client.start + o))
+    rect = [left, top, right, bottom]
+  } else if (client && client.end - client.start >= 16) {
+    const [top, left, right, bottom] = [0, 4, 8, 12].map(o => ctx.stream.readInt32LE(client.start + o))
+    rect = [left, top, right, bottom]
+  }
+  if (!rect || rect[2] < rect[0] || rect[3] < rect[1]) return undefined
+  return { x0: rect[0], y0: rect[1], x1: rect[2], y1: rect[3] }
+}
+
+/**
+ * 한 겹의 도형을 화면 위치 순서로 (PPTX pptxOrder "position" 의 readingOrder 와 같은 규칙): 슬라이드 맨 겹의 제목은 맨 앞,
+ * 나머지는 재귀 XY 자르기(xyCut), 아무것도 내지 않는 도형은 자르기에 넣지 않는다. 자리를 모르는 도형이 있거나 도형이 너무 많은 겹은 그리는 차례
+ */
+function positionOrder(units: PptUnit[], top: boolean, budget: { left: number }): PptUnit[] {
+  const content = units.filter(u => u.drawn.length > 0)
+  if (content.length < 2) return units
+  const titles = top ? content.filter(u => u.title) : []
+  const rest = content.filter(u => !titles.includes(u))
+  if (rest.length > MAX_ORDERED_SHAPES || rest.some(u => !u.box)) return units
+  return [...titles, ...xyCut(rest.map((el, i) => ({ el, i, box: el.box! })), budget).map(p => p.el)]
 }
 
 // ─── 표 ([MS-ODRAW] 2.2.59 TABLEFLAGS, 2.3.4.36 tableProperties, 2.2.39 OfficeArtChildAnchor) ─────
@@ -1054,6 +1104,9 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   const memoBudgetLeft = memoBudget()
   const pageFilter = options?.pages ? parsePageRange(options.pages, slides.length) : null
   const readSlides = new Map<number, number>()
+  // 읽는 순서: 기본은 그리는 순서, pptxOrder "position" 이면 화면 위치(PPTX 와 같은 자르기·문서 하나의 예산).
+  // 원본 표 구조 모드(layoutTables "keep")는 그리는 순서 그대로(PPTX 와 같다)
+  const order = options?.pptxOrder === "position" && options?.layoutTables !== "keep" ? { left: ORDER_BUDGET } : undefined
   for (let i = 0; i < slides.length; i++) {
     const page = i + 1
     if (pageFilter && !pageFilter.has(page)) continue
@@ -1076,7 +1129,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
     const drawing = kids.find(r => r.type === RT_DRAWING)
     let shapes: Drawn[]
-    if (drawing) shapes = drawingTexts(ctx, drawing, entry.outline, page)
+    if (drawing) shapes = drawingTexts(ctx, drawing, entry.outline, page, order)
     else {
       // 슬라이드 레코드나 그림을 못 읽으면 슬라이드 목록의 개체 틀 글만이라도
       shapes = entry.outline.map(o => ({ textType: o.textType, placement: undefined, text: o.text, ...(o.styles ? { styles: o.styles } : {}), ...(o.links ? { links: o.links } : {}) }))

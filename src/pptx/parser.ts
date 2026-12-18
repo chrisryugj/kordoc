@@ -513,8 +513,8 @@ const onPage = (b: IRBlock, page: number): IRBlock =>
 // 왼·오른쪽으로 나누고 나뉜 묶음마다 다시 자른다(xyCut). 어느 쪽으로도 못 자르면(겹침) 그 묶음은 저장 순서.
 // 글 없는 도형(배경 사각형·선)은 자르기에 넣지 않고, 위치를 모르는 도형이 하나라도 있으면 그 겹은 저장 순서다.
 
-/** 화면 위 상자 (EMU, 회전·뒤집기는 보지 않는다) */
-interface Box { x0: number; y0: number; x1: number; y1: number }
+/** 화면 위 상자 (EMU, 회전·뒤집기는 보지 않는다). PPT 도 같은 자르기를 쓴다(마스터 단위) */
+export interface Box { x0: number; y0: number; x1: number; y1: number }
 /** 개체 틀 하나: 형식(type, 없으면 "obj")·번호(idx)·상자·글 상자의 a:lstStyle 글머리 */
 interface PlaceholderEntry { type: string; idx: string | null; box: Box | null; bullets: LevelBullets | null }
 /** 슬라이드가 쓰는 레이아웃·마스터의 개체 틀, 마스터 본문 글 양식(p:txStyles/p:bodyStyle)의 글머리 */
@@ -682,13 +682,14 @@ function contentOf(el: Element, ctx: SlideContext, depth: number): boolean {
   }
 }
 
-interface Placed { el: Element; i: number; box: Box }
+/** 자를 도형 하나: 도형(PPTX 는 요소, PPT 는 그 도형이 낸 것)·저장 순서·상자 */
+export interface Placed<T = Element> { el: T; i: number; box: Box }
 
 /** 이보다 많은 도형이 든 겹은 자르지 않고 저장 순서 (자르기 비용이 도형 수의 세제곱으로 는다) */
-const MAX_ORDERED_SHAPES = 400
+export const MAX_ORDERED_SHAPES = 400
 /** 문서 하나의 자르기 예산(묶음마다 도형 수의 제곱을 뺀다). 다 쓰면 남은 묶음은 저장 순서: 400 도형 그룹을 수백 개 겹친 작은 파일이
  *  자르기만으로 수십 초를 쓰지 않게 (도형 400개 계단 한 겹이 약 2,100만, 보통 슬라이드는 수천) */
-const ORDER_BUDGET = 200_000_000
+export const ORDER_BUDGET = 200_000_000
 
 /**
  * 재귀 XY 자르기. 상자들이 가로(줄 사이)나 세로(단 사이)로 갈라지는 자리에서 둘로 나누고 양쪽을 다시 자른다.
@@ -697,19 +698,19 @@ const ORDER_BUDGET = 200_000_000
  * 칸이 줄·단으로 다 맞는 격자(카드 세 장, 이름표·내용 줄)는 위치만으로 줄 먼저인지 단 먼저인지 정할 수 없어, 만든 사람이 한 덩어리로
  * 넣은 묶음(카드 하나, 줄 하나)을 갈라놓지 않는 쪽을 따른다. 저장 순서가 이미 위치로 설명되는 순서면 바뀌지 않는다. 못 자르면 저장 순서.
  */
-function xyCut(items: Placed[], budget: { left: number }): Placed[] {
+export function xyCut<T>(items: Placed<T>[], budget: { left: number }): Placed<T>[] {
   if (items.length < 2) return items
   // 이 묶음 안 저장 순서의 자리 — 이웃 쌍은 자리가 하나 차이
   const byRank = [...items].sort((a, b) => a.i - b.i)
   budget.left -= items.length * items.length
   if (budget.left < 0) return byRank
   const rank = new Map(byRank.map((p, r) => [p, r]))
-  let best: { breaks: number; inv: number; head: Placed[]; tail: Placed[] } | null = null
+  let best: { breaks: number; inv: number; head: Placed<T>[]; tail: Placed<T>[] } | null = null
   for (const axis of ["y", "x"] as const) {
     const lo = axis === "y" ? "y0" : "x0", hi = axis === "y" ? "y1" : "x1"
-    const len = (p: Placed) => p.box[hi] - p.box[lo]
+    const len = (p: Placed<T>) => p.box[hi] - p.box[lo]
     const sorted = [...items].sort((a, b) => a.box[lo] - b.box[lo] || a.i - b.i)
-    const inHead = new Set<Placed>()
+    const inHead = new Set<Placed<T>>()
     let breaks = 0 // 양쪽으로 갈린 이웃 쌍
     let inv = 0 // 앞 묶음 도형이 뒤 묶음 도형보다 나중에 저장된 짝
     let reach = sorted[0] // 앞 묶음에서 가장 멀리 뻗은 도형
