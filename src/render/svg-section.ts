@@ -9,6 +9,7 @@ import { maxOf } from "./layout.js"
 import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
+import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
 import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
@@ -141,10 +142,21 @@ export function renderSectionToPages(
     let pendingCol = -1, pendingColY = 0
     /** 쪽을 넘는 어울림 표가 끝나는 쪽 — 뒤 문단은 옮기지 않고 쪽 수만 늘린다 */
     let floatEnd = 0
+    const topPs = elements(root).filter(q => ln(q) === "p")
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
       const segEls = lsa ? elements(lsa).filter(s => ln(s) === "lineseg") : []
+      // 구역 끝 문단이 쪽 아래 붙임 위아래 배치 개체(vertRelTo=PAGE·vertAlign=BOTTOM, 결재문서 발신 틀)를 품으면 한컴은 그 줄을 쪽과 상관없이 vertpos 0 으로
+      // 저장한다 — 되돌아감은 쪽 나눔 표지가 아니다. 앞 줄 끝 + 문단 간격 + 줄(간격 포함)이 개체 위에 들면 그 쪽에 두고 줄을 앞 줄 아래로 옮긴다
+      // (한컴 PDF: 앞 줄 끝 7600 뒤 0 에 저장한 끝 문단·56600 뒤 0 에 저장한 끝 문단이 1쪽, 가린 결재문서 끝 문단도 1쪽. 저장 캐시 문서 21개는
+      // 줄 간격까지 넣으면 개체 위에 227 이상 모자라 종전대로 새 쪽. 쪽 넘김 판정은 다시 짜기의 쪽 아래 붙임 몫(pageBottomReserve)과 같다)
+      if (p === topPs[topPs.length - 1] && segEls.length === 1 && !multiCol && !localCols && pendingEnd <= cur && p.getAttribute("pageBreak") !== "1" &&
+        num(segEls[0], "vertpos") < prevV && prevEnd > 0) {
+        const reserve = pageBottomReserve(p)
+        const at = prevEnd + lastSA + (geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0)
+        if (reserve > 0 && at + num(segEls[0], "vertsize") + num(segEls[0], "spacing") <= BODY_H - reserve) segEls[0].setAttribute("vertpos", String(at))
+      }
       const pagesOf: number[] = []
       /** 지역 좌표 다단에서 줄마다 단(쪽 × 단 수 + 단) */
       const colsOf: number[] = []
