@@ -50,6 +50,23 @@ export function tableUnsizedWarning(page: number): ParseWarning {
   }
 }
 
+/** reflowPages: 조판 캐시로 쪽을 세지 못해 줄을 다시 짜서 센 첫 구역의 첫 쪽. 그 쪽부터는 한컴이 아닌 kordoc 조판으로 센 쪽이다 */
+export function reflowPageWarning(page: number): ParseWarning {
+  return {
+    code: "PAGE_BOUNDARY_APPROXIMATE",
+    page,
+    message: `${page}쪽부터는 문서에 조판 정보가 없어 줄을 다시 짜서 쪽을 셌습니다. 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 한글에서 연 쪽과 다를 수 있습니다.`,
+  }
+}
+
+/** reflowPages: 다시 짜 그린 쪽이 상한(pages)을 넘어 그만두고 섹션 근사로 둔 문서 */
+export function reflowLimitWarning(pages: number): ParseWarning {
+  return {
+    code: "PAGE_BOUNDARY_APPROXIMATE",
+    message: `줄을 다시 짜 그린 쪽이 ${pages}쪽을 넘어 reflowPages 를 그만두고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.`,
+  }
+}
+
 /**
  * 줄 정보 없는 글 칸 한 줄 높이의 위 끝: 글자 크기의 3배. 한컴은 글꼴에 따라 줄 높이를 글자 크기의 1.7배까지 잡고(#381 한컴 2020 재저장본: 글자 1000 에
  * 줄 1692) 기본 줄 간격 160% 를 더한다. 쪽 계산에 쓰지 않고 쪽이 흔들릴 수 있나만 본다

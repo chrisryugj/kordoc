@@ -327,6 +327,7 @@ export function renderSectionToPages(
   }
 
   nPages = trimTrailingBlankPages(root, paraSegPages, nPages, tableEndPage, BODY_H, lastSection)
+  ctxBase.probe?.paged(ctxBase.pageBase + nPages)
   // 리셋이 없는데 본문이 페이지를 넘는 파일(누적 vertpos 기록본) 방어 —
   // 한 페이지로 두되 캔버스만 내용 끝까지 늘려 잘림을 막는다. (region 클램프에 쓰므로 그리기 전에 확정)
   const pageH = nPages === 1 ? Math.max(PH, MT + maxTopV + 2000) : PH

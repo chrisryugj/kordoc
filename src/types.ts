@@ -238,7 +238,7 @@ export interface DocumentMetadata {
   createdAt?: string
   /** 수정일시 (ISO 8601) */
   modifiedAt?: string
-  /** 페이지/섹션 수 — pageMode="layout"이면 조판 정보로 센 페이지 수, "section"이면 섹션 수 */
+  /** 페이지/섹션 수: pageMode="layout"이면 조판 정보로 센 페이지 수, "reflow"면 다시 짠 줄을 더해 센 페이지 수, "section"이면 섹션 수 */
   pageCount?: number
   /**
    * 페이지 경계 신뢰도 (#66) — "layout": 조판 정보 기반 실제 페이지
@@ -247,8 +247,10 @@ export interface DocumentMetadata {
    * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
    * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
    * 조판 캐시가 본문 표 높이를 담지 않은 구간은 표 행 높이로 다시 흘려 쪽을 센다. 그 구간에 행 높이를 잴 수 없는 표가 있으면 같은 경고를 그 쪽부터 낸다(#373)
+   * "reflow": `reflowPages` 를 켠 HWP/HWPX 에서 조판 캐시로 쪽을 못 센 구역의 줄을 kordoc 렌더러로 다시 짜서 센 실제 페이지 추정
+   * (나머지 구역은 "layout" 과 같이 조판 캐시로 센다). 다시 짠 첫 구역의 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고를 낸다
    */
-  pageMode?: "layout" | "section"
+  pageMode?: "layout" | "section" | "reflow"
   /** 문서 포맷 버전 (예: HWP "5.1.0.1") */
   version?: string
   /** 설명 */
@@ -348,8 +350,12 @@ export interface ParseOptions {
    *  기본 false — 기본 parse 출력 불변. 중첩표·셀 blocks·캡션 blocks 까지 재귀, 원문 순서는 바꾸지 않는다. */
   classifyTables?: boolean
   /** 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages` 에 단다 (#373). 여러 쪽에 걸친 표에서 행 하나를 쪽과 함께 인용할 때.
-   *  PDF 와 조판 쪽(`pageMode: "layout"`)의 HWP·HWPX. 기본 false, 끄면 출력 불변. 마크다운·쪽별 `pages` 는 켜도 그대로 */
+   *  PDF 와 조판 쪽(`pageMode: "layout"`·`"reflow"`)의 HWP·HWPX. 기본 false, 끄면 출력 불변. 마크다운·쪽별 `pages` 는 켜도 그대로 */
   rowPages?: boolean
+  /** 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 기본 false(끄면 출력 불변:
+   *  그런 문서는 섹션 근사 `pageMode: "section"`). 켜고 다시 짠 구역이 있으면 `pageMode: "reflow"`, 블록 `pageNumber`·`pageCount`·`pages` 필터가
+   *  다시 센 쪽을 따르고, 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고를 낸다. 조판 캐시로 모든 구역을 센 문서는 켜도 출력이 같다 */
+  reflowPages?: boolean
   /** 빈 문단(텍스트 없는 hp:p) 보존 (#57). 기본 false: 종전대로 빈 문단 제거.
    *  켜면 본문은 `text: ""` paragraph 블록으로, 표 셀은 빈 줄로 순서대로 보존해
    *  "원문 문단 수 = 줄 수" 대응을 유지한다 (행 줄맞춤 서식 문서용).

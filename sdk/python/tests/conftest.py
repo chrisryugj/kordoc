@@ -67,7 +67,7 @@ def fault(mode: str, **env: str) -> dict:
 
 SNAKE = {
     "tableFormat": "table_format", "htmlTables": "html_tables", "htmlCellLinks": "html_cell_links", "layoutTables": "layout_tables",
-    "classifyTables": "classify_tables", "rowPages": "row_pages", "scriptTags": "script_tags", "removeHeaderFooter": "remove_header_footer",
+    "classifyTables": "classify_tables", "rowPages": "row_pages", "reflowPages": "reflow_pages", "scriptTags": "script_tags", "removeHeaderFooter": "remove_header_footer",
     "dedupeRunningHeaders": "dedupe_running_headers", "keepTrailingEmptyCols": "keep_trailing_empty_cols",
     "keepEmptyParagraphs": "keep_empty_paragraphs", "includeFieldPlaceholders": "include_field_placeholders",
     "inlineImages": "inline_images", "qrCodes": "qr_codes", "imageFormat": "image_format", "imagePlacement": "image_placement", "dropBlankImages": "drop_blank_images", "formulaOcr": "formula_ocr", "ocrLines": "ocr_lines", "ocrLineCandidates": "ocr_line_candidates", "ocrChars": "ocr_chars", "pageImages": "page_images", "ocrDet": "ocr_det",

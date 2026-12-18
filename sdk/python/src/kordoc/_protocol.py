@@ -29,6 +29,7 @@ OPTION_NAMES: dict[str, str] = {
     "include_field_placeholders": "includeFieldPlaceholders",
     "memos": "memos",
     "pages": "pages",
+    "reflow_pages": "reflowPages",
     "images": "images",
     "inline_images": "inlineImages",
     "qr_codes": "qrCodes",

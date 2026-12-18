@@ -62,6 +62,7 @@ const optionsSchema = z.object({
   includeFieldPlaceholders: z.boolean(),
   memos: z.boolean(),
   pages: z.union([z.string(), z.array(z.number().int().positive())]),
+  reflowPages: z.boolean(),
   images: z.boolean(),
   inlineImages: z.boolean(),
   qrCodes: z.boolean(),

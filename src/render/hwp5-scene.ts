@@ -577,10 +577,11 @@ export function renderHwp5Records(
     const doc = createXmlParser().parseFromString(xml, "text/xml")
     const root = doc.documentElement as unknown as Element
     if (!root) { warnings.push(`구역 ${si} 합성 DOM 생성 실패 — 생략`); continue }
+    options?.probe?.section(`Contents/section${si}.xml`, root)
     roots.push({ root, index: si })
   }
   if (roots.length === 0) throw new KordocError("렌더할 구역이 없습니다 — HWP 가 손상되었을 수 있습니다")
-  const r = renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights })
+  const r = renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
   return assemblePageSvgs(r, "hwp", select)
 }
 

@@ -62,8 +62,8 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
   ctx.shared.track.orphanBegins = hasDeleteBegins ? orphanDeleteBegins(doc.documentElement as unknown as Element) : new WeakSet()
 
   // 실제 페이지 프리패스 (#66) — 조판 캐시로 top-level 문단별 페이지 배정.
-  // 신뢰 불가(usable=false) 섹션이 하나라도 있으면 호출자(parser.ts)가 섹션 근사로 되돌린다.
-  const detect = detectHwpxSectionPages(doc.documentElement as unknown as Element, id => { const pt = styleMap?.charProperties.get(id)?.fontSize; return pt ? Math.round(pt * 100) : undefined }, ctx.shared.chartCases || !!inspectChartSource)
+  // 신뢰 불가(usable=false) 섹션이 하나라도 있으면 호출자(parser.ts)가 섹션 근사로 되돌린다. reflowPages 면 캐시로 못 센 구역을 다시 짠 사본에서 센다.
+  const detect = detectHwpxSectionPages(doc.documentElement as unknown as Element, id => { const pt = styleMap?.charProperties.get(id)?.fontSize; return pt ? Math.round(pt * 100) : undefined }, ctx.shared.chartCases || !!inspectChartSource, ctx.shared.reflowPages)
   const ps = ctx.shared.pageState
   if (!detect.usable) ps.allUsable = false
   ctx.paraPage = detect.paraPage
@@ -77,6 +77,7 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
   if (detect.uncertainFrom != null) ps.uncertainFrom ??= ps.base + detect.uncertainFrom + 1
   if (detect.cacheGapFrom != null) ps.cacheGapFrom ??= ps.base + detect.cacheGapFrom + 1
   if (detect.unsizedFrom != null) ps.unsizedFrom ??= ps.base + detect.unsizedFrom + 1
+  if (detect.reflowed) ps.reflowFrom ??= ps.base + 1
   ps.base += detect.pages
 
   // secPr outlineShapeIDRef — 개요 문단의 자동번호 정의 참조
