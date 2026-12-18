@@ -155,13 +155,14 @@ export function markZeroShift(ft: FlowTable | null, strict: number, withZero: nu
 }
 
 /**
- * 행 높이 흐름에서 행 r 이 쪽 끝 행이고(다음 행이 뒤 쪽에서 시작) 그 쪽 차이가 칸 되돌림 수 이상인가. 그러면 그 행 칸의 되돌림(같은 vertpos 줄 포함)은
- * 캐시가 쪽 바닥에서 가른 자리다(칸 문단 쪽 pageEndRows. licbyl 허용물질 별표 한컴 PDF 5쪽: 빈 첫 문단만 4쪽 바닥에 남기고 같은 0 에 다시 적은
- * "2) 병해충" 문단, 흘린 다음 행 "번호" 가 5쪽)
+ * 행 높이 흐름에서 행 r 이 가르지 않은 쪽 끝 행이고(흐름이 한 쪽에 두었고 다음 행이 뒤 쪽에서 시작) 그 쪽 차이가 칸 되돌림 수 이상인가. 그러면 그 행 칸의
+ * 되돌림(같은 vertpos 줄 포함)은 캐시가 쪽 바닥에서 가른 자리다(칸 문단 쪽 pageEndRows. licbyl 허용물질 별표 한컴 PDF 5쪽: 빈 첫 문단만 4쪽 바닥에 남기고
+ * 같은 0 에 다시 적은 "2) 병해충" 문단, 흘린 다음 행 "번호" 가 5쪽). 흐름이 쪽마다 가른 행은 흐름의 줄 쪽이 맞다(licbyl 도로교통법 기능시험 별표: 세 쪽에
+ * 걸친 틀 칸 문단이 줄 쪽대로 4쪽)
  */
-export function endsPageAt(rowStart: number[] | undefined, r: number, resets: number): boolean {
+export function endsPageAt(rowStart: number[] | undefined, rowEnd: number[] | undefined, r: number, resets: number): boolean {
   const next = rowStart?.[r + 1]
-  return rowStart !== undefined && next !== undefined && resets > 0 && next - rowStart[r] >= resets
+  return rowStart !== undefined && next !== undefined && resets > 0 && (rowEnd?.[r] ?? rowStart[r]) === rowStart[r] && next - rowStart[r] >= resets
 }
 
 /**

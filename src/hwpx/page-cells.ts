@@ -106,7 +106,8 @@ export function cellParaPages(
   ctrlPages: Map<Element, number>,
   rowStart?: number[],
   textZero = false,
-  pageEndRows = false,
+  /** 흘린 행 끝 쪽(TableFlow.rowEnd)을 주면 흘린 쪽 끝 행 칸만 본다(endsPageAt) */
+  pageEndRows?: number[],
 ): void {
   type InlineMark = { el: Element; rows: number; reset: number }
   const cells: Array<{ tc: Element; row: number; span: number; paras: Array<{ text: string; resets: number; inlines: InlineMark[] }>; resets: number }> = []
@@ -142,7 +143,7 @@ export function cellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
-    if (pageEndRows && !endsPageAt(rowStart, c.row, c.resets)) continue
+    if (pageEndRows && !endsPageAt(rowStart, pageEndRows, c.row, c.resets)) continue
     // 위 행들의 칸 되돌림(쪽 나눔)만큼은 내려간다: 행 높이 흐름이 개체 줄이 남긴 쪽 바닥을 몰라 행 시작을 앞 쪽에 둔 표(rhwp issue5966)
     let above = 0
     for (const [r, m] of rowMax) if (r < c.row) above += m

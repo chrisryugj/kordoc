@@ -36,6 +36,16 @@ async function doc(split: number): Promise<Uint8Array> {
 const pageOf = async (split: number, text: string): Promise<number | undefined> =>
   (await parse(await doc(split))).blocks.find(b => b.text?.includes(text))?.pageNumber
 
+describe("endsPageAt: 흘린 쪽 끝 행", () => {
+  it("가르지 않은 행이 쪽 끝이면 참, 흐름이 쪽마다 가른 행은 거짓(흐름의 줄 쪽이 맞다)", async () => {
+    const { endsPageAt } = await import("../src/hwp-table-page.js")
+    assert.equal(endsPageAt([0, 0, 1], [0, 0, 1], 1, 1), true)
+    assert.equal(endsPageAt([0, 0, 0], [0, 0, 0], 1, 1), false)
+    // licbyl 도로교통법 기능시험 별표: 1쪽에서 시작해 3쪽까지 흘린 틀 칸 행(되돌림 둘), 다음 행 3쪽 — 칸 문단은 흐름의 줄 쪽
+    assert.equal(endsPageAt([0, 1, 3], [0, 3, 3], 1, 2), false)
+  })
+})
+
 describe("parse: 같은 vertpos 에 다시 적은 칸 글 문단", () => {
   it("흘린 쪽 끝 행이면 흘린 행 쪽 다음 쪽(앞 쪽 나눔이 칸 되돌림 없이 행 사이에서 일어나도)", async () => {
     // 표 위 1741, 행 2000: 1쪽 R0~R35, 2쪽 R36~R72, R73 부터 3쪽. 2쪽 끝 행 칸의 같은 0 글 문단은 3쪽(되돌림 수로만 세면 2쪽)

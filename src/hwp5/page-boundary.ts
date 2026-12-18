@@ -161,11 +161,11 @@ function hwp5CellParaPages(
   ctrlPages: Map<number, number>,
   rowStart?: number[],
   textZero = false,
-  pageEndRows = false,
+  pageEndRows?: number[],
 ): void {
   type InlineMark = { ctrlIdx: number; rows: number; reset: number }
   // 흘린 쪽 끝 행 칸만 볼 때(pageEndRows)는 되돌림을 행 흐름 없는 규칙으로 센다(hwpx/page-cells.ts cellParaPages 와 같다)
-  const strictSame = !!rowStart && !pageEndRows, zeroToo = textZero && (!rowStart || pageEndRows)
+  const strictSame = !!rowStart && !pageEndRows, zeroToo = textZero && (!rowStart || !!pageEndRows)
   const cells: Array<{ lhIdx: number; row: number; span: number; paras: Array<{ text: string; resets: number; inlines: InlineMark[] }>; resets: number }> = []
   const ti = findDirectTable(records, start, end, 2)
   const scanFrom = ti >= 0 ? ti + 1 : start
@@ -250,7 +250,7 @@ function hwp5CellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
-    if (pageEndRows && !endsPageAt(rowStart, c.row, c.resets)) continue
+    if (pageEndRows && !endsPageAt(rowStart, pageEndRows, c.row, c.resets)) continue
     // 위 행들의 칸 되돌림만큼은 내려간다(hwpx/page-boundary.ts cellParaPages 와 같다)
     let above = 0
     for (const [r, m] of rowMax) if (r < c.row) above += m
@@ -625,7 +625,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           applyLineMarks(ft!, flow, base, rowPages, cellPages)
           if (breaks === flow.pages) hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage)
           // 아니면 흘린 쪽 끝 행 칸의 되돌림만 그 자리로 둔다(hwpx/page-boundary.ts 와 같다)
-          else hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage, textZero, true)
+          else hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage, textZero, flow.rowEnd)
         }
         // [0, 0] 줄까지 세어 흐름보다 쪽이 많은 표: 행 쪽은 칸 되돌림으로(resetRowPages)
         else if (textZero && span > 0) {
