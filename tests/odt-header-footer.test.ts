@@ -17,11 +17,11 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000
 /** 쪽 양식 하나: 이름과 그 안 머리글·바닥글 요소들 */
 const master = (name: string, inner: string) => `<s:master-page s:name="${name}" s:page-layout-name="pm1">${inner}</s:master-page>`
 
-async function odt(body: string, masters: string, autoStyles = ""): Promise<ArrayBuffer> {
+async function odt(body: string, masters: string, autoStyles = "", stylesAuto = ""): Promise<ArrayBuffer> {
   const zip = new JSZip()
   zip.file("mimetype", "application/vnd.oasis.opendocument.text", { compression: "STORE" })
   zip.file("content.xml", `<o:document-content ${NS} o:version="1.3"><o:automatic-styles>${autoStyles}</o:automatic-styles><o:body><o:text>${body}</o:text></o:body></o:document-content>`)
-  zip.file("styles.xml", `<o:document-styles ${NS} o:version="1.3"><o:master-styles>${masters}</o:master-styles></o:document-styles>`)
+  zip.file("styles.xml", `<o:document-styles ${NS} o:version="1.3"><o:automatic-styles>${stylesAuto}</o:automatic-styles><o:master-styles>${masters}</o:master-styles></o:document-styles>`)
   zip.file("Pictures/logo.png", PNG)
   return zip.generateAsync({ type: "arraybuffer" })
 }
@@ -77,5 +77,19 @@ describe("ODT 머리글·바닥글", () => {
 
   it("본문의 쪽 번호 필드는 그대로 둔다", async () => {
     assert.deepEqual(await md(await odt(`<t:p>이 문서는 <t:page-count>9</t:page-count>쪽</t:p>`, master("Standard", ""))), ["이 문서는 9쪽"])
+  })
+
+  it("쪽 번호 필드가 없는 판은 글자 없는 숫자 글도 낸다 (DOCX 와 같다: 쪽 번호 판정은 필드가 있을 때만)", async () => {
+    const file = await odt(`<t:p>본문</t:p>`, master("Standard", `<s:header><t:p>2026-0417</t:p></s:header><s:footer><t:p>02-450-7114</t:p></s:footer>`))
+    assert.deepEqual(await md(file), ["2026-0417", "본문", "02-450-7114"])
+  })
+
+  it("머리글 글은 styles.xml 의 자동 스타일로 읽는다 (content.xml 의 같은 이름 자동 스타일과 섞지 않는다)", async () => {
+    // ODF 1.3 3부 §3.15.3: content.xml 과 styles.xml 의 자동 스타일은 따로다. 같은 이름 T1 이 본문에선 숨김, 머리글에선 보통 글
+    const hiddenT1 = `<s:style s:name="T1" s:family="text"><s:text-properties t:display="none"/></s:style>`
+    const plainT1 = `<s:style s:name="T1" s:family="text"><s:text-properties/></s:style>`
+    const file = await odt(`<t:p>본문<t:span t:style-name="T1">숨김</t:span></t:p>`,
+      master("Standard", `<s:header><t:p><t:span t:style-name="T1">머리글</t:span></t:p></s:header>`), hiddenT1, plainT1)
+    assert.deepEqual(await md(file), ["머리글", "본문"])
   })
 })

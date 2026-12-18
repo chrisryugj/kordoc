@@ -387,6 +387,8 @@ class OdtReader {
   private readingMemo = false
   /** 머리글·바닥글을 읽는 중: 쪽 번호·쪽 수 필드와 그림(로고)은 내지 않는다(DOCX 머리글과 같다) */
   readingChrome = false
+  /** 머리글·바닥글에서 뺀 쪽 번호·쪽 수 필드 수: 필드를 뺀 판만 쪽 번호 판으로 본다 */
+  chromePageFields = 0
   private readonly listIds = new Map<string, ListCounts>()
   /** 스타일 이름 → 그 스타일의 마지막 목록 번호 (continue-numbering) */
   private readonly lastLists = new Map<string, ListCounts>()
@@ -402,14 +404,29 @@ class OdtReader {
   readonly tableBudget = newTableCellBudget()
 
   constructor(
-    private readonly styles: ListStyles,
+    private styles: ListStyles,
     private readonly options?: ParseOptions,
-    private readonly hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
-    private readonly scriptStyles: Map<string, ScriptKind | null> = new Map(),
+    private hiddenStyles: HiddenStyles = { text: new Map(), paragraph: new Set() },
+    private scriptStyles: Map<string, ScriptKind | null> = new Map(),
     private readonly pictures?: OdtImages,
     private readonly charts?: Map<string, ChartData>,
     private readonly formulas?: Map<string, OdtFormula>,
   ) {}
+
+  /** 머리글·바닥글 읽기(readingChrome). 스타일은 styles.xml 것으로 푼다: content.xml 과 styles.xml 의 자동 스타일은 이름이 같아도 따로다(ODF 1.3 3부 §3.15.3) */
+  readChrome(root: Element | undefined, read: () => void): void {
+    const saved = [this.styles, this.hiddenStyles, this.scriptStyles] as const
+    this.styles = readListStyles(root)
+    this.hiddenStyles = readHiddenStyles(root)
+    this.scriptStyles = readScriptStyles(root)
+    this.readingChrome = true
+    try {
+      read()
+    } finally {
+      [this.styles, this.hiddenStyles, this.scriptStyles] = saved
+      this.readingChrome = false
+    }
+  }
 
   /** 프레임의 첫 대체 표현이 수식 개체면 그 수식. 글상자·표·그림·차트가 먼저면 undefined (drawingBlocks 와 같은 차례) */
   private frameFormula(frame: Element): OdtFormula | undefined {
@@ -595,6 +612,7 @@ class OdtReader {
           case "page-count":
             // 머리글·바닥글의 쪽 번호는 저장된 한 쪽의 값이라 문서 글이 아니다
             if (!this.readingChrome) visit(inline, level + 1, link, false, script)
+            else this.chromePageFields++
             break
           case "span":
             visit(inline, level + 1, link, this.spanHidden(inline, false), this.spanScript(inline, script))
@@ -980,8 +998,8 @@ const CHROME_KINDS = { header: ["header-first", "header", "header-left"], footer
  * 머리글·바닥글: styles.xml 쪽 양식(style:master-page)의 style:header·footer(첫 쪽·왼쪽 판 포함) 글을 문서당 한 번 낸다.
  * DOCX·HWPX 머리말 정책과 같다(머리글은 본문 앞, 바닥글은 본문 뒤, 같은 글은 한 번, 제목 문단은 일반 문단, 그림은 내지 않음).
  * 쓰는 쪽 양식만 본다: 첫 쪽 양식(master-styles 의 첫째)과 문단·표 양식의 style:master-page-name 이 가리키는 것.
- * style:display="false" 인 판은 보이지 않아 건너뛰고, 쪽 번호·쪽 수 필드만 남아 글자가 없는 판도 뺀다(DOCX 와 같은 판정).
- * 왼쪽·가운데·오른쪽 칸(style:region-*)은 그 차례대로 읽는다
+ * style:display="false" 인 판은 보이지 않아 건너뛰고, 쪽 번호·쪽 수 필드를 빼고 나니 글자가 없는 판도 뺀다(DOCX 와 같은 판정).
+ * 왼쪽·가운데·오른쪽 칸(style:region-*)은 그 차례대로 읽는다. 스타일은 styles.xml 것으로 푼다(readChrome)
  */
 function chromeBlocks(reader: OdtReader, styles: Element | undefined, content: Element, kind: "header" | "footer"): IRBlock[] {
   const masters = styles?.namespaceURI === OFFICE ? child(styles, OFFICE, "master-styles") : undefined
@@ -1000,17 +1018,18 @@ function chromeBlocks(reader: OdtReader, styles: Element | undefined, content: E
   }
   const out: IRBlock[] = []
   const seen = new Set<string>()
-  reader.readingChrome = true
-  try {
+  reader.readChrome(styles, () => {
     for (const [i, page] of pages.entries()) {
       if (i > 0 && !used.has(page.getAttributeNS(STYLE, "name") ?? "")) continue
       for (const name of CHROME_KINDS[kind]) {
         const part = child(page, STYLE, name)
         if (!part || part.getAttributeNS(STYLE, "display") === "false") continue
         const regions = elementChildren(part).filter(el => el.namespaceURI === STYLE && el.localName.startsWith("region-"))
+        const fields = reader.chromePageFields
         const found = (regions.length ? regions : [part]).flatMap(el => reader.blocks(el))
           .map(b => (b.type === "heading" ? { type: "paragraph" as const, text: b.text, preserveWhitespace: true } : b))
-        if (!found.some(b => /\p{L}/u.test(b.text ?? "") || b.table)) continue
+        // 쪽 번호 판: 필드를 뺀 판에 글자가 없으면("- 3 -" → "- -") 통째로 뺀다. 필드가 없는 판은 숫자 글("2026-0417")도 낸다(DOCX 와 같다)
+        if (reader.chromePageFields > fields && !found.some(b => /\p{L}/u.test(b.text ?? "") || b.table)) continue
         for (const b of found) {
           const key = b.table ? JSON.stringify(b.table.cells.map(r => r.map(c => c.text))) : b.text ?? ""
           if (seen.has(key)) continue
@@ -1019,9 +1038,7 @@ function chromeBlocks(reader: OdtReader, styles: Element | undefined, content: E
         }
       }
     }
-  } finally {
-    reader.readingChrome = false
-  }
+  })
   return out
 }
 
