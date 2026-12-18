@@ -16,7 +16,7 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -161,8 +161,11 @@ function hwp5CellParaPages(
   ctrlPages: Map<number, number>,
   rowStart?: number[],
   textZero = false,
+  pageEndRows = false,
 ): void {
   type InlineMark = { ctrlIdx: number; rows: number; reset: number }
+  // 흘린 쪽 끝 행 칸만 볼 때(pageEndRows)는 되돌림을 행 흐름 없는 규칙으로 센다(hwpx/page-cells.ts cellParaPages 와 같다)
+  const strictSame = !!rowStart && !pageEndRows, zeroToo = textZero && (!rowStart || pageEndRows)
   const cells: Array<{ lhIdx: number; row: number; span: number; paras: Array<{ text: string; resets: number; inlines: InlineMark[] }>; resets: number }> = []
   const ti = findDirectTable(records, start, end, 2)
   const scanFrom = ti >= 0 ? ti + 1 : start
@@ -211,14 +214,14 @@ function hwp5CellParaPages(
         }
       }
       // 행 높이 흐름(rowStart)이 있으면 같은 vertpos 는 글자처럼 놓은 개체 문단만 본다(hwpx/page-boundary.ts paraBacks strict)
-      const same = !hasCold && (rowStart ? hasInlineObj : text.trim() !== "" || hasInlineObj)
+      const same = !hasCold && (strictSame ? hasInlineObj : text.trim() !== "" || hasInlineObj)
       let paraReset = resets, segIdx = 0
       const lineResets: Array<[number, number]> = []
       for (const data of segRecs) {
         for (let off = 0; off + 36 <= data.length; off += 36) {
           const tp = data.readUInt32LE(off)
           const v = data.readInt32LE(off + 4), h = data.readInt32LE(off + 24), vs = data.readInt32LE(off + 8)
-          const back = v < prevV || (same && (segIdx === 0 || ((hasInlineObj || (textZero && !rowStart)) && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
+          const back = v < prevV || (same && (segIdx === 0 || ((hasInlineObj || zeroToo) && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
           if (back) resets++
           if (segIdx === 0) paraReset = resets
           lineResets.push([tp, resets])
@@ -247,10 +250,11 @@ function hwp5CellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
+    if (pageEndRows && !endsPageAt(rowStart, c.row, c.resets)) continue
     // 위 행들의 칸 되돌림만큼은 내려간다(hwpx/page-boundary.ts cellParaPages 와 같다)
     let above = 0
     for (const [r, m] of rowMax) if (r < c.row) above += m
-    const startPage = base + Math.max(rowStart?.[c.row] ?? 0, above)
+    const startPage = base + (pageEndRows ? rowStart![c.row] : Math.max(rowStart?.[c.row] ?? 0, above))
     out.set(c.lhIdx, c.paras.map(p => ({ text: p.text, page: startPage + p.resets })))
     for (const p of c.paras) for (const t of p.inlines) {
       const pg = startPage + t.reset
@@ -618,6 +622,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(k, flow.rowEnd.map(d => base + d))
           applyLineMarks(ft!, flow, base, rowPages, cellPages)
           if (breaks === flow.pages) hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage)
+          // 아니면 흘린 쪽 끝 행 칸의 되돌림만 그 자리로 둔다(hwpx/page-boundary.ts 와 같다)
+          else hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage, textZero, true)
         }
         // [0, 0] 줄까지 세어 흐름보다 쪽이 많은 표: 행 쪽은 칸 되돌림으로(resetRowPages)
         else if (textZero && span > 0) {

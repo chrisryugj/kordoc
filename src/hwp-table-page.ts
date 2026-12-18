@@ -155,6 +155,16 @@ export function markZeroShift(ft: FlowTable | null, strict: number, withZero: nu
 }
 
 /**
+ * 행 높이 흐름에서 행 r 이 쪽 끝 행이고(다음 행이 뒤 쪽에서 시작) 그 쪽 차이가 칸 되돌림 수 이상인가. 그러면 그 행 칸의 되돌림(같은 vertpos 줄 포함)은
+ * 캐시가 쪽 바닥에서 가른 자리다(칸 문단 쪽 pageEndRows. licbyl 허용물질 별표 한컴 PDF 5쪽: 빈 첫 문단만 4쪽 바닥에 남기고 같은 0 에 다시 적은
+ * "2) 병해충" 문단, 흘린 다음 행 "번호" 가 5쪽)
+ */
+export function endsPageAt(rowStart: number[] | undefined, r: number, resets: number): boolean {
+  const next = rowStart?.[r + 1]
+  return rowStart !== undefined && next !== undefined && resets > 0 && next - rowStart[r] >= resets
+}
+
+/**
  * 칸 되돌림으로만 센 행 쪽: 행마다 위 행들의 한 행 칸 되돌림 최댓값 합(시작)과 그 행 최댓값을 더한 끝(표 시작 쪽 기준). 행 높이 흐름보다 칸
  * 되돌림이 쪽을 더 센 표(zeroTextBreaks 로 [0, 0] 줄까지 센 표)는 흐름 행 쪽이 맞지 않는다: 외국환거래법 시행령 별표(한컴 PDF 3쪽)는 흐름이
  * 행 사이 한 번만 넘겼지만 두 행이 첫 줄만 쪽 바닥에 남기고 넘어갔다

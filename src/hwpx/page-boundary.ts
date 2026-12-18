@@ -541,6 +541,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
             // 칸 줄 되돌림 수가 흘린 쪽 수와 같으면 되돌림이 행 최댓값인 칸의 문단 쪽은 흘린 행 시작 쪽 + 캐시 줄 되돌림으로 둔다(행 높이로 흘린
             // 줄 자리보다 정확하다. rhwp issue1891 한컴 2020 인쇄본: 쪽 바닥 칸 문단이 둘째 줄부터 다음 쪽)
             if (breaks === flow.pages) cellParaPages(t, base, cellPages, rowPages, ctrlPages, flow.rowPage)
+            // 아니면 흘린 쪽 끝 행 칸의 되돌림만 그 자리로 둔다(endsPageAt: 같은 vertpos 에 다시 적은 문단도 다음 쪽)
+            else cellParaPages(t, base, cellPages, rowPages, ctrlPages, flow.rowPage, textZero, true)
           }
           // [0, 0] 줄까지 세어 흐름보다 쪽이 많은 표: 행 쪽은 칸 되돌림으로(resetRowPages)
           else if (textZero && zeroCells && span > 0) {
