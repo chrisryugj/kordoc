@@ -4,7 +4,7 @@
  */
 
 import { buildPara } from "../render/para-model.js"
-import { bandBreaks, type CellParaPage } from "../hwp-table-page.js"
+import { bandBreaks, endsPageAt, type CellParaPage } from "../hwp-table-page.js"
 import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 
 /** 칸 앞 줄의 vertpos·가로 위치·끝(vertpos + 줄 높이 + 간격. 간격 음수로 그 자리에서 끝난 빈 줄은 자리를 차지하지 않는다) */
@@ -106,6 +106,8 @@ export function cellParaPages(
   ctrlPages: Map<Element, number>,
   rowStart?: number[],
   textZero = false,
+  /** 흘린 행 끝 쪽(TableFlow.rowEnd)을 주면 흘린 쪽 끝 행 칸만 본다(endsPageAt) */
+  pageEndRows?: number[],
 ): void {
   type InlineMark = { el: Element; rows: number; reset: number }
   const cells: Array<{ tc: Element; row: number; span: number; paras: Array<{ text: string; resets: number; inlines: InlineMark[] }>; resets: number }> = []
@@ -119,7 +121,7 @@ export function cellParaPages(
     const paras: Array<{ text: string; resets: number; inlines: InlineMark[] }> = []
     for (const p of childElements(sub)) {
       if (localName(p) !== "p") continue
-      const backs = paraBacks(p, prev, !!rowStart, textZero && !rowStart)
+      const backs = pageEndRows ? paraBacks(p, prev, false, textZero) : paraBacks(p, prev, !!rowStart, textZero && !rowStart)
       if (backs[0]) resets++
       const paraReset = resets
       const lineResets: number[] = []
@@ -141,10 +143,11 @@ export function cellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
+    if (pageEndRows && !endsPageAt(rowStart, pageEndRows, c.row, c.resets)) continue
     // 위 행들의 칸 되돌림(쪽 나눔)만큼은 내려간다: 행 높이 흐름이 개체 줄이 남긴 쪽 바닥을 몰라 행 시작을 앞 쪽에 둔 표(rhwp issue5966)
     let above = 0
     for (const [r, m] of rowMax) if (r < c.row) above += m
-    const start = base + Math.max(rowStart?.[c.row] ?? 0, above)
+    const start = base + (pageEndRows ? rowStart![c.row] : Math.max(rowStart?.[c.row] ?? 0, above))
     out.set(c.tc, c.paras.map(p => ({ text: p.text, page: start + p.resets })))
     for (const p of c.paras) for (const t of p.inlines) {
       const pg = start + t.reset
@@ -162,6 +165,15 @@ export function cellParaPages(
 export function tailSpills(tbl: Element, body: number): boolean {
   const om = childElements(tbl).find(e => localName(e) === "outMargin")
   const outs = om ? numAttr(om, "top") + numAttr(om, "bottom") : 0
+  const { tail, base } = resetTail(tbl)
+  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+}
+
+/**
+ * 칸 줄 되돌림 칸 가운데 꼬리가 가장 긴 칸의 끝 쪽 바닥(base = 마지막 줄 바닥 + 칸 위아래 여백)과, 쪽마다 넘긴 줄 간격을 더한 tail.
+ * hwp5/page-boundary.ts tableIntraBreaks 의 tail·tailBase 와 같다
+ */
+export function resetTail(tbl: Element): { tail: number; base: number } {
   let tail = 0, base = 0
   for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
     const k = localName(tc) === "tc" ? childElements(tc) : []
@@ -180,7 +192,7 @@ export function tailSpills(tbl: Element, body: number): boolean {
     const margins = cm ? numAttr(cm, "top") + numAttr(cm, "bottom") : 282
     if (resets && bottom + carried + margins > tail) { tail = bottom + carried + margins; base = bottom + margins }
   }
-  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+  return { tail, base }
 }
 
 export function tableIntraBreaks(tbl: Element): number {

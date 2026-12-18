@@ -27,6 +27,8 @@ export interface FlowPara {
  */
 export interface LineSrc {
   para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true
+  /** 되돌아간 칸 직접 문단 줄(brk)의 저장 vertpos: 캐시가 그 쪽에서 이 줄 위에 둔 높이 */
+  raw?: number
   /** 이 줄 아래에서 쪽을 가를 때 줄 아래로 이 쪽에 더 있어야 할 높이(중첩 표 여러 칸 행 칸 줄의 줄 간격, tableBoxes) */
   pad?: number
   /** 이 줄에서 쪽을 가르면 다음 쪽 맨 위에 더 두는 높이: 머리 행 반복 중첩 표가 다시 그리는 머리 행과 갈린 칸의 위 여백(tableBoxes) */
@@ -127,7 +129,7 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
       if (s.v + shift < floor) shift = floor - s.v
       const top = s.v + shift
       anchor ??= top
-      out.push([top, top + s.vs, back ? { para: i, brk: true } : { para: i }])
+      out.push([top, top + s.vs, back ? { para: i, brk: true, raw: s.v } : { para: i }])
       prevV = s.v
       prevEnd = top + s.vs + s.sp
     }
@@ -162,18 +164,29 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
  * 바닥이 본문 높이 − 3000 ~ 본문 높이 안. 그런 칸은 쪽보다 높은 행이라도 되돌림 자리에서 가른다(rhwp task2097 어구 금지구역 별표 한컴 2020 PDF:
  * 주1)~ 칸 되돌림 일곱 자리가 PDF 11~17쪽 첫 줄과 같고 가운데 부분 바닥이 모두 74160, 본문 75685). 옛 캐시는 가운데 부분이 쪽 중간에서
  * 끝난다(rhwp issue5966 가맹사업 심사지침: 58760·53940, 본문 65764)
+ * 가운데 부분이 열 넘는 칸은 아홉 몫 넘게가 쪽 높이로 끝나면 쪽 높이 캐시다. 쪽 바닥 위 일찍 끝난 부분도 다음 부분 첫 줄(그림 줄 등)이 그 쪽 남은
+ * 자리에 안 들면, 마지막 줄이 본문 안에서 시작해 바닥을 조금 넘친 부분도(흐름이 그 줄을 다음 쪽으로 넘긴다) 쪽 높이로 끝난 것이다. 남는 자리는
+ * 5000 까지 둔다. rhwp table_giant_cell_overfill 경사형 휠체어리프트 안전기준(한컴 PDF 48쪽): 칸 되돌림 마흔 자리, 가운데 부분 끝 53200·44580(다음
+ * 첫 줄 그림 49542·67941), 76820(줄 위 75620), 71900·72152(문단 보호로 3786·3534 남김)은 쪽 높이, 12300·1700(중첩 표가 쪽을 채움) 둘만 아니다
  */
+const PAGED_PART_GAP = 5000
 export function pagedResets(c: FlowCellInput, body: number): boolean {
-  let prev = Number.NEGATIVE_INFINITY, last = 0
-  const ends: number[] = []
-  for (const p of c.paras) {
-    if (p.nest?.length) return false
-    for (const s of p.segs) {
-      if (s.v < prev) ends.push(last)
-      prev = s.v; last = s.v + s.vs
-    }
+  let prev = Number.NEGATIVE_INFINITY, last = 0, top = 0
+  const ends: Array<{ line: number; top: number; next: number }> = []
+  for (const p of c.paras) for (const s of p.segs) {
+    if (s.v < prev) ends.push({ line: last, top, next: s.vs })
+    prev = s.v; last = s.v + s.vs; top = s.v
   }
-  return ends.length >= 2 && ends.slice(1).every(e => e >= body - 3000 && e <= body)
+  if (ends.length < 2) return false
+  const mid = ends.slice(1)
+  // 종전 판정: 중첩 표 없는 칸, 가운데 부분 바닥이 모두 본문 − 3000 ~ 본문
+  if (!c.paras.some(p => p.nest?.length) && mid.every(e => e.line >= body - 3000 && e.line <= body)) return true
+  // 가운데 부분이 열 넘는 칸은 그 가운데 아홉 몫 넘게가 쪽 높이로 끝나면(바닥 5000 안, 다음 첫 줄이 남은 자리에 안 듦, 본문 안에서 시작한 끝 줄이
+  // 바닥을 넘침) 쪽 높이 캐시다: 중첩 표·그림이 남은 쪽은 몇 부분뿐이다(휠체어리프트 안전기준 마흔 부분 가운데 둘). 부분이 적은 칸은 중첩 표가
+  // 쪽 끝까지 차 보여도 옛 캐시일 수 있다(rhwp issue5966 가맹사업 심사지침 한컴 PDF: 중첩 표 바닥 64714·64537 인 여섯 부분 칸)
+  if (mid.length < 10) return false
+  const paged = mid.filter(e => e.top < body && (e.line >= body - PAGED_PART_GAP || e.line + e.next > body)).length
+  return paged >= mid.length * 0.9
 }
 
 /** cellLines sameJoin: 되돌림 없는 칸에 같은 vertpos 글 문단 첫 줄이 있고, 그 줄을 앞 줄 끝에 이은 내용 높이(칸 위아래 여백 포함)가 칸 저장 높이 + 100 안 */

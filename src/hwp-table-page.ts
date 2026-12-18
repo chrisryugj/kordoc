@@ -155,6 +155,17 @@ export function markZeroShift(ft: FlowTable | null, strict: number, withZero: nu
 }
 
 /**
+ * 행 높이 흐름에서 행 r 이 가르지 않은 쪽 끝 행이고(흐름이 한 쪽에 두었고 다음 행이 뒤 쪽에서 시작) 그 쪽 차이가 칸 되돌림 수 이상인가. 그러면 그 행 칸의
+ * 되돌림(같은 vertpos 줄 포함)은 캐시가 쪽 바닥에서 가른 자리다(칸 문단 쪽 pageEndRows. licbyl 허용물질 별표 한컴 PDF 5쪽: 빈 첫 문단만 4쪽 바닥에 남기고
+ * 같은 0 에 다시 적은 "2) 병해충" 문단, 흘린 다음 행 "번호" 가 5쪽). 흐름이 쪽마다 가른 행은 흐름의 줄 쪽이 맞다(licbyl 도로교통법 기능시험 별표: 세 쪽에
+ * 걸친 틀 칸 문단이 줄 쪽대로 4쪽)
+ */
+export function endsPageAt(rowStart: number[] | undefined, rowEnd: number[] | undefined, r: number, resets: number): boolean {
+  const next = rowStart?.[r + 1]
+  return rowStart !== undefined && next !== undefined && resets > 0 && (rowEnd?.[r] ?? rowStart[r]) === rowStart[r] && next - rowStart[r] >= resets
+}
+
+/**
  * 칸 되돌림으로만 센 행 쪽: 행마다 위 행들의 한 행 칸 되돌림 최댓값 합(시작)과 그 행 최댓값을 더한 끝(표 시작 쪽 기준). 행 높이 흐름보다 칸
  * 되돌림이 쪽을 더 센 표(zeroTextBreaks 로 [0, 0] 줄까지 센 표)는 흐름 행 쪽이 맞지 않는다: 외국환거래법 시행령 별표(한컴 PDF 3쪽)는 흐름이
  * 행 사이 한 번만 넘겼지만 두 행이 첫 줄만 쪽 바닥에 남기고 넘어갔다
@@ -306,7 +317,10 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다. licbyl 대기환경보전법 시행규칙
           // 자동차 등의 종류 별표 한컴 PDF 5쪽: 비고 "6의2." 둘째 줄부터 5쪽, 흐름은 두 줄 아래에서 넘쳤다). 쪽보다 높은 행의 되돌림은 옛
           // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) || pagedResets(c, body)))))
+          // 쪽 높이 캐시의 되돌림이라도 이 쪽 조각 들머리에서 그 줄까지가 저장 vertpos(+1000)보다 짧으면 이미 이 쪽 줄이다: 앞 부분의 중첩 표가 쪽을
+          // 넘겨 흐름이 그 쪽에 와 있다(table_giant_cell_overfill 표 7: 세 쪽에 걸친 중첩 표 끝 쪽 8000 아래 10132 에 저장된 빈 문단들, 한컴 PDF 40쪽)
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) ||
+            (pagedResets(c, body) && !(l[2].raw !== undefined && l[0] - cut0 <= l[2].raw + 1000))))))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk
           allFit = false
@@ -445,9 +459,10 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  * 문서 별지 제8호서식 앞·뒤 두 표 7·8쪽, 글자처럼 놓은 제19호서식 표를 담은 앵커 줄 9쪽).
  * starts = 쌓기 시작 자리 후보(차례로 본다): 새 쪽 첫 문단이면 앞 쪽 끝(page −1, placeTable 의 prevEnd 와 같다), 그다음 문단 위(page 0).
  * 돌려주는 값: 첫 표 위·쪽(문단 쪽에서 센 차이), moved = 앵커 줄이 마지막 표 뒤 쪽으로 넘어갔다. 쌓은 표가 아니면 null.
- * 세로 오프셋을 준 표가 있으면 호출부가 보지 않는다
+ * 세로 오프셋을 준 표가 있으면 호출부가 exact 로 부른다: 오프셋 없이 쌓은 마지막 표 끝이 앵커 줄과 맞을 때만 쌓은 표다(오프셋은 앞 표 아래로 묻힌다.
+ * rhwp issue3587 연구 노트 cp-02 한컴 2020 PDF 4쪽: 머리 표·오프셋 −6937 본문 표·오프셋 1275 바닥 표를 쌓은 높이 76450 = 세 문단의 앵커 줄, 서식마다 한 쪽)
  */
-export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: number }>, segV: number, lineH: number, body: number, slack: number): { top: number; page: number; moved: boolean } | null {
+export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: number }>, segV: number, lineH: number, body: number, slack: number, exact = false): { top: number; page: number; moved: boolean } | null {
   for (const s of starts) {
     let y = s.top, pages = 0, ok = true
     for (const t of fts) {
@@ -458,7 +473,7 @@ export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: n
     }
     if (!ok) return null
     if (pages > 0 && Math.abs(y - segV) <= 300) return { ...s, moved: false }
-    if (segV === 0 && y + lineH > body) return { ...s, moved: true }
+    if (!exact && segV === 0 && y + lineH > body) return { ...s, moved: true }
   }
   return null
 }

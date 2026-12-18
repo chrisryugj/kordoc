@@ -16,7 +16,7 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -161,8 +161,11 @@ function hwp5CellParaPages(
   ctrlPages: Map<number, number>,
   rowStart?: number[],
   textZero = false,
+  pageEndRows?: number[],
 ): void {
   type InlineMark = { ctrlIdx: number; rows: number; reset: number }
+  // 흘린 쪽 끝 행 칸만 볼 때(pageEndRows)는 되돌림을 행 흐름 없는 규칙으로 센다(hwpx/page-cells.ts cellParaPages 와 같다)
+  const strictSame = !!rowStart && !pageEndRows, zeroToo = textZero && (!rowStart || !!pageEndRows)
   const cells: Array<{ lhIdx: number; row: number; span: number; paras: Array<{ text: string; resets: number; inlines: InlineMark[] }>; resets: number }> = []
   const ti = findDirectTable(records, start, end, 2)
   const scanFrom = ti >= 0 ? ti + 1 : start
@@ -211,14 +214,14 @@ function hwp5CellParaPages(
         }
       }
       // 행 높이 흐름(rowStart)이 있으면 같은 vertpos 는 글자처럼 놓은 개체 문단만 본다(hwpx/page-boundary.ts paraBacks strict)
-      const same = !hasCold && (rowStart ? hasInlineObj : text.trim() !== "" || hasInlineObj)
+      const same = !hasCold && (strictSame ? hasInlineObj : text.trim() !== "" || hasInlineObj)
       let paraReset = resets, segIdx = 0
       const lineResets: Array<[number, number]> = []
       for (const data of segRecs) {
         for (let off = 0; off + 36 <= data.length; off += 36) {
           const tp = data.readUInt32LE(off)
           const v = data.readInt32LE(off + 4), h = data.readInt32LE(off + 24), vs = data.readInt32LE(off + 8)
-          const back = v < prevV || (same && (segIdx === 0 || ((hasInlineObj || (textZero && !rowStart)) && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
+          const back = v < prevV || (same && (segIdx === 0 || ((hasInlineObj || zeroToo) && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)
           if (back) resets++
           if (segIdx === 0) paraReset = resets
           lineResets.push([tp, resets])
@@ -247,10 +250,11 @@ function hwp5CellParaPages(
   for (const c of cells) if (c.span <= 1) rowMax.set(c.row, Math.max(rowMax.get(c.row) ?? 0, c.resets))
   for (const c of cells) {
     if (!c.resets || (rowStart && (c.span > 1 || c.resets < (rowMax.get(c.row) ?? 0)))) continue
+    if (pageEndRows && !endsPageAt(rowStart, pageEndRows, c.row, c.resets)) continue
     // 위 행들의 칸 되돌림만큼은 내려간다(hwpx/page-boundary.ts cellParaPages 와 같다)
     let above = 0
     for (const [r, m] of rowMax) if (r < c.row) above += m
-    const startPage = base + Math.max(rowStart?.[c.row] ?? 0, above)
+    const startPage = base + (pageEndRows ? rowStart![c.row] : Math.max(rowStart?.[c.row] ?? 0, above))
     out.set(c.lhIdx, c.paras.map(p => ({ text: p.text, page: startPage + p.resets })))
     for (const p of c.paras) for (const t of p.inlines) {
       const pg = startPage + t.reset
@@ -293,7 +297,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(hwpx/page-boundary.ts 와 같다) */
   const localCols = localColumns(records, bodyW)
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
-  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean } | undefined
+  let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean; onlyAbove?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단 (캐시가 표 높이를 담지 않았나 판정, hwpx/page-boundary.ts 와 같다) */
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
@@ -440,10 +444,15 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
             // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
             pending.deferred = true
-          } else if (paraFirst && pending) {
+          } else if (paraFirst && pending && !(pending.onlyAbove && (brk || brokeByExplicit))) {
             // 신호 5 뒤 첫 문단: hwpx/page-boundary.ts 와 같은 규칙
-            const after = pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && v < body / 2) || brokeByExplicit
-            if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
+            const lowFar = floatObj && v < pending.y - 2000 - pending.carry
+            const after = pending.onlyAbove ? lowFar
+              : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || lowFar)
+                && !(v >= 2000 && pending.carry === 0 && pending.y - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
+            // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
+            if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }
+            else if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
           } else if (brk && !(paraFirst && brokeByExplicit)) {
@@ -456,6 +465,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             }
           }
           if (paraFirst) {
+            if (pending?.onlyAbove) pending = undefined
             suppressMidReset = false
             startPage = cur
             if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
@@ -528,8 +538,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       if (f) lastStay = { page: startPage, y: firstV + Math.max(0, f.vertOffset) + f.outTop + f.declared + f.outBottom }
     }
     const stackFt = body > 0 && !multiCol && floats.length > 1 && !hasText && floats.every(([k]) => tablePushesText(records[k].data, bodyW)) ? floats.map(([k, ce]) => hwp5FlowTable(records, k, ce, 0, charSize)) : []
-    const stacked = stackFt.length > 0 && segList.length && stackFt.every(f => f && !f.vertOffset)
-      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], firstV, segList[0].vs, body, slack) : null
+    // 세로 오프셋을 준 표가 든 쌓기는 쌓은 바닥이 앵커 줄과 맞을 때만(hwpx/page-boundary.ts 와 같다)
+    const offsetStack = stackFt.length > 0 && stackFt.every(f => f) && stackFt.some(f => f!.vertOffset)
+    const stacked = stackFt.length > 0 && segList.length && (stackFt.every(f => f && !f.vertOffset) || offsetStack)
+      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined && !(offsetStack && brokeByExplicit) ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], firstV, segList[0].vs, body, slack, offsetStack) : null
     const stack = !!stacked
     for (const [k, ce, strictBreaks, splittable, tail, tailBase, zeroBreaks, zeroRows] of tables) {
       const r = records[k]
@@ -615,6 +627,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           if (flow.rowEnd.some((d, r) => d > flow.rowPage[r])) rowEnds.set(k, flow.rowEnd.map(d => base + d))
           applyLineMarks(ft!, flow, base, rowPages, cellPages)
           if (breaks === flow.pages) hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage)
+          // 아니면 흘린 쪽 끝 행 칸의 되돌림만 그 자리로 둔다(hwpx/page-boundary.ts 와 같다)
+          else hwp5CellParaPages(records, k + 1, ce, base, cellPages, rowPages, ctrlPages, flow.rowPage, textZero, flow.rowEnd)
         }
         // [0, 0] 줄까지 세어 흐름보다 쪽이 많은 표: 행 쪽은 칸 되돌림으로(resetRowPages)
         else if (textZero && span > 0) {
@@ -633,6 +647,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end + (movedBelow ? ft!.outBottom : 0) : undefined }
             if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: firstV } : {}) }
+            // 칸 줄 되돌림으로 센 표도 흘린 쪽 수가 같으면 끝 쪽 바닥 위 한참에 저장된 뒤 문단은 다음 쪽(hwpx/page-boundary.ts 와 같다)
+            // 끝 쪽 바닥은 흘린 끝과 캐시 마지막 부분 바닥(tailBase) 가운데 작은 값(hwpx/page-boundary.ts 와 같다)
+            else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: Math.min(flow.end, tailBase + (ft?.outTop ?? 0)), synthetic: false, carry: 0, onlyAbove: true }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓인다(hwpx/page-boundary.ts 와 같다)
@@ -674,6 +691,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       lastPage = paraPg
       pending = undefined
     }
+    // 쌓은 표가 쪽을 넘겨 앵커 줄이 표 끝 쪽에 있으면 다음 문단의 문단 위는 그 쪽 줄 끝이다(hwpx/page-boundary.ts 와 같다)
+    else if (stacked && chain && hadSegs) lastPage = Math.max(lastPage, chain.page)
     // 넘친 한 줄 문단(뒤 문단이 쪽을 넘긴다)은 다음 쪽(hwpx/page-boundary.ts 와 같다)
     if (overflowAhead && !brokeByExplicit && paraPg === startPage) paraPg = startPage + 1
     pageAtPara.push(paraPg)
