@@ -29,7 +29,7 @@ import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTab
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
-import { cellParaPages, hasInlineObject, inlineObjectSlots, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
+import { cellParaPages, hasInlineObject, inlineObjectSlots, resetTail, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
@@ -344,7 +344,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리에 흘린 표 끝보다 조금(3000 안) 위로 저장됐으면 흘린 표 끝이 길었던 것이다(렌더 svg-section 과 같다.
             // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887, "5. 특별민원심사과" 가 89쪽)
             && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
-        if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
+        // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
+        if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }
+        else if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
         else cur = Math.max(cur, pending.end + (after ? 1 : 0))
         pending = undefined
       } else if (brk && !(paraFirst && brokeByExplicit)) {
@@ -569,7 +571,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
               if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: segV } : {}) }
               // 칸 줄 되돌림으로 센 표도 흘린 쪽 수가 같으면 끝 쪽 바닥을 안다: 뒤 문단이 그보다 한참 위면 다음 쪽(#399 제안요청서 SFR-001 표 끝 75544
               // 뒤 47567 의 SFR-002 표 문단은 제 표에 밀린 다음 쪽 자리. 목차 쪽 번호와 같아진다)
-              else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: flow.end, synthetic: false, carry: 0, onlyAbove: true }
+              // 끝 쪽 바닥은 흘린 끝과 캐시 마지막 부분 바닥(resetTail base) 가운데 작은 값: 흘린 끝이 캐시보다 길면 캐시를 믿는다
+              else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: Math.min(flow.end, resetTail(t).base + (ft?.outTop ?? 0)), synthetic: false, carry: 0, onlyAbove: true }
             } else floatEnd = Math.max(floatEnd, base + span)
           }
           // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓이고, 표 끝 쪽 판정은 마지막 표 바닥으로(#399: 다음 쪽 첫 줄 58658 = 넘어간 두 표)

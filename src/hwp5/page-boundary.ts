@@ -449,7 +449,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
               : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
                 && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
-            if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
+            // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
+            if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }
+            else if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
           } else if (brk && !(paraFirst && brokeByExplicit)) {
@@ -645,7 +647,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             chain = { page: base + span, y: flow && flow.pages === span ? flow.end + (movedBelow ? ft!.outBottom : 0) : undefined }
             if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: firstV } : {}) }
             // 칸 줄 되돌림으로 센 표도 흘린 쪽 수가 같으면 끝 쪽 바닥 위 한참에 저장된 뒤 문단은 다음 쪽(hwpx/page-boundary.ts 와 같다)
-            else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: flow.end, synthetic: false, carry: 0, onlyAbove: true }
+            // 끝 쪽 바닥은 흘린 끝과 캐시 마지막 부분 바닥(tailBase) 가운데 작은 값(hwpx/page-boundary.ts 와 같다)
+            else if (breaks && flow && !flow.synthetic && flow.pages === span) pending = { end: base + span, y: Math.min(flow.end, tailBase + (ft?.outTop ?? 0)), synthetic: false, carry: 0, onlyAbove: true }
           } else floatEnd = Math.max(floatEnd, base + span)
         }
         // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓인다(hwpx/page-boundary.ts 와 같다)

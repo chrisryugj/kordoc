@@ -165,6 +165,15 @@ export function cellParaPages(
 export function tailSpills(tbl: Element, body: number): boolean {
   const om = childElements(tbl).find(e => localName(e) === "outMargin")
   const outs = om ? numAttr(om, "top") + numAttr(om, "bottom") : 0
+  const { tail, base } = resetTail(tbl)
+  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+}
+
+/**
+ * 칸 줄 되돌림 칸 가운데 꼬리가 가장 긴 칸의 끝 쪽 바닥(base = 마지막 줄 바닥 + 칸 위아래 여백)과, 쪽마다 넘긴 줄 간격을 더한 tail.
+ * hwp5/page-boundary.ts tableIntraBreaks 의 tail·tailBase 와 같다
+ */
+export function resetTail(tbl: Element): { tail: number; base: number } {
   let tail = 0, base = 0
   for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
     const k = localName(tc) === "tc" ? childElements(tc) : []
@@ -183,7 +192,7 @@ export function tailSpills(tbl: Element, body: number): boolean {
     const margins = cm ? numAttr(cm, "top") + numAttr(cm, "bottom") : 282
     if (resets && bottom + carried + margins > tail) { tail = bottom + carried + margins; base = bottom + margins }
   }
-  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+  return { tail, base }
 }
 
 export function tableIntraBreaks(tbl: Element): number {
