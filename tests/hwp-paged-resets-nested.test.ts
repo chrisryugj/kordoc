@@ -19,23 +19,25 @@ const lines = (from: number, to: number) => { const o: number[] = []; for (let v
 
 describe("pagedResets: 쪽 높이로 짠 칸 줄 되돌림", () => {
   const body = 75686
-  it("가운데 부분이 쪽 바닥 근처(5000 안)에서 끝나면", () => {
-    // 둘째 가운데 부분 바닥 70800: 쪽 바닥 위 4886(3000 넘게, 5000 안)
-    assert.equal(pagedResets(cell([lines(0, 60000), lines(0, 72000), [...lines(0, 69120), 69600], lines(0, 9000)]), body), true)
+  // 가운데 부분 바닥 72240(쪽 바닥 위 3446: 3000 넘게, 5000 안), 일찍 끝나고 다음 첫 줄이 그림 줄인 부분, 끝 줄이 바닥을 넘친 부분,
+  // 중첩 표가 쪽을 채워 줄이 일찍 끝난 부분(쪽 높이로 끝나지 않은 하나)
+  const mixed = (fullParts: number): number[][] => [lines(0, 60000), ...Array.from({ length: fullParts }, () => lines(0, 72000)), lines(0, 52000), [500, ...lines(50500, 70000)],
+    [0, 1920, 3840, 5760, 7680, 9600, 11520], [...lines(0, 72960), 75620], lines(0, 9000)]
+  const pictureLine = (c: ReturnType<typeof cell>): ReturnType<typeof cell> => {
+    const k = c.paras.findIndex(p => p.segs[0].v === 500)
+    c.paras[k].segs[0].vs = 49542
+    return c
+  }
+  it("가운데 부분이 열 넘고 아홉 몫 넘게가 쪽 높이로 끝나면(남는 자리 5000 안·다음 그림 줄·넘친 끝 줄)", () => {
+    assert.equal(pagedResets(pictureLine(cell(mixed(11), [{ part: 14, declared: 62000 }])), body), true)
   })
-  it("일찍 끝난 부분도 다음 첫 줄이 그 쪽 남은 자리에 안 들면(그림 줄)", () => {
-    const c = cell([lines(0, 60000), lines(0, 52000), [500], lines(2000, 9000)])
-    c.paras.find(p => p.text === "P2-0")!.segs[0].vs = 49542
-    assert.equal(pagedResets(c, body), true)
+  it("가운데 부분이 열이 안 되면 종전 판정(바닥 3000 안, 중첩 표 없음)", () => {
+    assert.equal(pagedResets(pictureLine(cell(mixed(2))), body), false)
+    assert.equal(pagedResets(cell([lines(0, 60000), [...lines(0, 72960), 73800], [...lines(0, 72960), 74000], lines(0, 9000)]), body), true)
   })
-  it("앵커 줄이 일찍 끝나도 그 부분의 중첩 표 바닥이 쪽 끝 근처면", () => {
-    assert.equal(pagedResets(cell([lines(0, 60000), [0, 1920, 3840, 5760, 7680, 9600, 11520], lines(0, 9000)], [{ part: 1, declared: 72000 }]), body), true)
-  })
-  it("마지막 줄이 본문 안에서 시작해 바닥을 조금 넘친 부분", () => {
-    assert.equal(pagedResets(cell([lines(0, 60000), [...lines(0, 72960), 75620], lines(0, 9000)]), body), true)
-  })
-  it("대조군: 옛 캐시(가운데 부분이 쪽 가운데에서 끝나고 다음 줄도 작다)", () => {
-    assert.equal(pagedResets(cell([lines(0, 60000), lines(0, 58000), lines(0, 53000), lines(0, 9000)]), 65764), false)
+  it("대조군: 옛 캐시(rhwp issue5966: 중첩 표가 쪽 끝까지 차 보이는 여섯 부분 칸)", () => {
+    const parts = [lines(0, 40000), lines(0, 58000), lines(0, 62000), lines(0, 62000), lines(0, 62000), lines(0, 62000), lines(0, 53000), lines(0, 30000)]
+    assert.equal(pagedResets(cell(parts, [{ part: 1, declared: 6000 }, { part: 6, declared: 11000 }]), 65764), false)
   })
 })
 
