@@ -41,7 +41,7 @@ describe("endsPageAt: 흘린 쪽 끝 행", () => {
     const { endsPageAt } = await import("../src/hwp-table-page.js")
     assert.equal(endsPageAt([0, 0, 1], [0, 0, 1], 1, 1), true)
     assert.equal(endsPageAt([0, 0, 0], [0, 0, 0], 1, 1), false)
-    // licbyl 도로교통법 기능시험 별표: 1쪽에서 시작해 3쪽까지 흘린 틀 칸 행(되돌림 둘), 다음 행 3쪽 — 칸 문단은 흐름의 줄 쪽
+    // licbyl 도로교통법 기능시험 별표: 1쪽에서 시작해 3쪽까지 흘린 틀 칸 행(되돌림 둘), 다음 행 3쪽. 칸 문단은 흐름의 줄 쪽
     assert.equal(endsPageAt([0, 1, 3], [0, 3, 3], 1, 2), false)
   })
 })

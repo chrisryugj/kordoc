@@ -134,7 +134,7 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
 }
 
 /**
- * 마지막 행 안에서 저장 부분이 갈리는 여러 행 칸 — 칸 위에서 마지막 행 위까지가 첫 부분 내용보다 낮아 spanPartRows 가 부분 경계 행을 못 찾는 칸.
+ * 마지막 행 안에서 저장 부분이 갈리는 여러 행 칸: 칸 위에서 마지막 행 위까지가 첫 부분 내용보다 낮아 spanPartRows 가 부분 경계 행을 못 찾는 칸.
  * 부분마다 내용 높이(저장 줄 바닥 − 부분 원점 + 칸 위아래 여백, 마지막 부분은 그 부분 줄에 앵커한 위아래 배치 개체 바닥까지). 부분이 가장 많은 칸 하나
  */
 function tailSplitSpan(cells: CellModel[], r: number, rowY: number[], bodyH: number): { c: CellModel; ext: number[] } | undefined {
@@ -214,8 +214,8 @@ export function coAnchoredFollower(tbl: Element): boolean {
 }
 
 /**
- * 머리 행 반복 표가 이어진 쪽마다 다시 그리는 머리 행 수 — parse 쪽 계산(headerRowCount)과 같은 규칙: 맨 위부터 머리 칸이 하나라도 걸친 행
- * (한컴 PDF: 첫 칸만 머리 칸인 244행 맵핑 표도 첫 행째 쪽마다 되풀이 — 칸이 다 머리 칸인 행만 세면 되풀이하지 않아 쪽마다 한 행씩 당겨졌다)
+ * 머리 행 반복 표가 이어진 쪽마다 다시 그리는 머리 행 수. parse 쪽 계산(headerRowCount)과 같은 규칙: 맨 위부터 머리 칸이 하나라도 걸친 행
+ * (한컴 PDF: 첫 칸만 머리 칸인 244행 맵핑 표도 첫 행째 쪽마다 되풀이. 칸이 다 머리 칸인 행만 세면 되풀이하지 않아 쪽마다 한 행씩 당겨졌다)
  */
 export function repeatHeaderRows(tbl: Element, cells: CellModel[], nRows: number): number {
   if (tbl.getAttribute("repeatHeader") !== "1") return 0
@@ -450,9 +450,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       y += h; first = false
       continue
     }
-    // 이 행에서 끝나는 여러 행 칸을 한컴이 이 행 안에서 쪽마다 갈라 저장했으면(첫 부분이 앞 행들보다 길다) 이 행을 그 부분대로 쪽마다 가른다 —
+    // 이 행에서 끝나는 여러 행 칸을 한컴이 이 행 안에서 쪽마다 갈라 저장했으면(첫 부분이 앞 행들보다 길다) 이 행을 그 부분대로 쪽마다 가른다.
     // 칸 틀은 쪽 바닥까지, 마지막 쪽 조각은 마지막 부분 내용까지. 한 행 칸 글은 첫 조각에 다 들어야 한다
-    // (한컴 PDF: 두 행 병합 법령 칸이 둘째 행 안에서 네 번 갈려 26~30쪽 — 행째 한 쪽에 두면 칸 글이 쪽 밖까지 그려졌다)
+    // (한컴 PDF: 두 행 병합 법령 칸이 둘째 행 안에서 네 번 갈려 26~30쪽. 행째 한 쪽에 두면 칸 글이 쪽 밖까지 그려졌다)
     const tail = cellSplit && r >= hdrRows && y < pageBottom ? tailSplitSpan(cells, r, rowY, BODY_H) : undefined
     if (tail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
       rowCells.every(c => cellContentExtent(c) + c.marginT + c.marginB <= pageBottom - y)) {

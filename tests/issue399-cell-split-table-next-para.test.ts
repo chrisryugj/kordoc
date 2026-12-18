@@ -6,7 +6,7 @@ import { parse } from "../src/index.js"
 
 // #399 제보 문서(제안요청서) 목차 쪽 번호가 "4. 사업수행 조건"(51)부터 렌더·parse 보다 1쪽 많던 것: 목차가 맞았다.
 // SFR-001 표는 칸 줄이 쪽에서 되돌아가 두 쪽(끝 75544)에 걸치고, 다음 SFR-002 표 문단의 줄은 제 표(47285 + 바깥 여백)에 밀려 47567 에 저장됐다.
-// 이 줄은 앞 표 끝보다 한참 위라 앞 표 끝 쪽일 수 없다(그 쪽이면 두 표가 겹친다) — 다음 쪽이다. 쪽 아래 절반이라 같은 쪽에 두던 규칙은
+// 이 줄은 앞 표 끝보다 한참 위라 앞 표 끝 쪽일 수 없다(그 쪽이면 두 표가 겹친다). 다음 쪽이다. 쪽 아래 절반이라 같은 쪽에 두던 규칙은
 // 잰 표 끝이 조금(100 남짓) 낮을 때의 것이다.
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
 const face = `<hh:font id="0" face="굴림체" type="TTF"/>`
@@ -32,7 +32,7 @@ function rowsTable(name: string, rows: number): string {
 }
 const ls = (v: number) => `<hp:linesegarray>${seg(v)}</hp:linesegarray>`
 async function doc(): Promise<Uint8Array> {
-  // 본문 74267. T1 칸: 첫 쪽 35줄(0~68000), 다음 쪽 32줄(0~62000) — 끝 쪽 표 바닥 ~63500. T2 20행(40282)에 밀린 P2 줄 40282 는 아래 절반
+  // 본문 74267. T1 칸: 첫 쪽 35줄(0~68000), 다음 쪽 32줄(0~62000), 끝 쪽 표 바닥 ~63500. T2 20행(40282)에 밀린 P2 줄 40282 는 아래 절반
   const part0 = [...Array(35).keys()].map(k => k * 2000), part1 = [...Array(32).keys()].map(k => k * 2000)
   const secPr = `<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="84188"><hp:margin header="0" footer="0" gutter="0" left="5669" right="4252" top="5669" bottom="4252"/></hp:pagePr></hp:secPr>`
   const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr}<hp:t>Head</hp:t></hp:run>${ls(0)}</hp:p>` +

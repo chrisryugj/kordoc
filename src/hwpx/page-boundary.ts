@@ -223,7 +223,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   /** 행으로 흘린 표가 끝나는 쪽·그 쪽 표 바닥. 다음 문단의 쪽을 정한다 */
   /** movedFrom: 통째 다음 쪽으로 간 표의 앵커 줄 vertpos, deferred: 그 뒤 앵커 쪽 바닥 빈 문단을 지났다 */
   /** carry: 끝 쪽 맨 위에 칸 나눔으로 넘긴 행 조각(TableFlow.carry) */
-  /** onlyAbove — 칸 줄 되돌림으로 센 표: 뒤 첫 문단이 되돌아가지 않고 표 끝보다 2000 넘게 위에 저장됐을 때만 다음 쪽(나머지는 종전 되돌림 규칙) */
+  /** onlyAbove: 칸 줄 되돌림으로 센 표: 뒤 첫 문단이 되돌아가지 않고 표 끝보다 2000 넘게 위에 저장됐을 때만 다음 쪽(나머지는 종전 되돌림 규칙) */
   let pending: { end: number; y: number; synthetic: boolean; carry: number; movedFrom?: number; deferred?: boolean; onlyAbove?: boolean } | undefined
   /** 글 미는 표의 쪽·위·바닥과 앵커 문단. 다음 문단이 표 높이 0 처럼 저장됐으면 캐시가 표 높이를 담지 않은 것이다 (cacheMissesTable) */
   let fitBottom: TableSpot | undefined
@@ -342,7 +342,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const after = pending.onlyAbove ? v < pending.y - 2000 - pending.carry
           : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || v < pending.y - 2000 - pending.carry)
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리에 흘린 표 끝보다 조금(3000 안) 위로 저장됐으면 흘린 표 끝이 길었던 것이다(렌더 svg-section 과 같다.
-            // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887 — "5. 특별민원심사과" 가 89쪽)
+            // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887, "5. 특별민원심사과" 가 89쪽)
             && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
         if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
         else cur = Math.max(cur, pending.end + (after ? 1 : 0))

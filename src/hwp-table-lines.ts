@@ -27,7 +27,7 @@ export interface FlowPara {
  */
 export interface LineSrc {
   para: number; nest?: { table: FlowTable; row: number; cell?: number; src?: LineSrc }; brk?: true
-  /** 되돌아간 칸 직접 문단 줄(brk)의 저장 vertpos — 캐시가 그 쪽에서 이 줄 위에 둔 높이 */
+  /** 되돌아간 칸 직접 문단 줄(brk)의 저장 vertpos: 캐시가 그 쪽에서 이 줄 위에 둔 높이 */
   raw?: number
   /** 이 줄 아래에서 쪽을 가를 때 줄 아래로 이 쪽에 더 있어야 할 높이(중첩 표 여러 칸 행 칸 줄의 줄 간격, tableBoxes) */
   pad?: number

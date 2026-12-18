@@ -38,7 +38,7 @@ describe("render: 쪽을 넘는 표 행 계획", () => {
     const plan = (ty: number) => planTableRows(tbl, cells, measureTableRowHeights(tbl), ty, 0, 7000).map(ps => ps.map(p => [p.page, p.y]))
     // 표 위 3000: 머리 행(2000)은 들지만 첫 몸 행이 7000 을 넘는다
     assert.deepEqual(plan(3000), [[[1, 0]], [[1, 2000]], [[1, 4000]]])
-    // 표 위 1000: 몸 행 둘이 든다 — 종전대로 이 쪽에서 가른다
+    // 표 위 1000: 몸 행 둘이 든다. 종전대로 이 쪽에서 가른다
     assert.deepEqual(plan(1000).map(ps => ps[0][0]), [0, 0, 0])
   })
 })
