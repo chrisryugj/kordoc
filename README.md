@@ -24,7 +24,7 @@
 
 쓸모 있었다면 GitHub ⭐ 하나 눌러주세요. 다른 사람이 이 도구를 찾는 데 도움이 됩니다.
 
-영상: [공개 벤치 측정 과정](https://youtu.be/9kRbwiTRQLs)(2026-09-27 판, 1분 31초) · [양식 일괄 채우기 시연](https://youtu.be/Q13GmgDcIw0)
+영상: [설치부터 사용법까지](https://youtu.be/KS_MBmh-cF4)(2026-12-14 판) · [양식 일괄 채우기 시연](https://youtu.be/Q13GmgDcIw0) · [공개 벤치 측정 과정](https://youtu.be/9kRbwiTRQLs)(2026-09-27 판, 1분 31초) · [다른 분들이 만든 영상](#영상)
 
 **목차**: [설치](#설치) · [빠른 시작](#빠른-시작) · [주요 기능](#주요-기능) · [검증 결과](#검증-결과) · [최근 업데이트](#최근-업데이트) · [자주 묻는 질문](#자주-묻는-질문) · [문서·보안](#문서보안)
 
@@ -183,6 +183,26 @@ await writeFile("보고서.hwpx", Buffer.from(hwpx))
 - [폐쇄망 설치](docs/offline-deployment.md): `KORDOC_OFFLINE=1`, MCP 접근 범위 `KORDOC_ROOT`
 - [gVisor 샌드박스](docs/sandbox.md): 파서를 gVisor 안에서 실행해 호스트 보호(Linux, `KORDOC_SANDBOX=gvisor`·`docker --runtime=runsc`)
 - [보안 정책](SECURITY.md) · [라이선스 MIT](LICENSE) · [오픈소스 고지](NOTICE)
+
+## 영상
+
+만든 사람 채널 [딴짓하는 류주임](https://www.youtube.com/@chris_gomdori)
+
+- [설치부터 사용법까지: 클로드로 한글 파일 읽고 만들기](https://youtu.be/KS_MBmh-cF4)
+- [한글 문서를 AI가 읽게: 양식 일괄 채우기 시연(7월판)](https://youtu.be/Q13GmgDcIw0)
+- [한글(HWP) 표를 모양 그대로 AI에: kordoc 4.24](https://youtu.be/pWPcBzrveXU)
+- [Codex에 법령·통계·한글 문서 MCP 연결하기](https://youtu.be/12V5HomyZf8)
+- [kordoc 공개 벤치마크 결과](https://youtu.be/9kRbwiTRQLs)
+- [한글 별표 하나에서 정부 우수사례까지: 만든 과정](https://youtu.be/zFDznn2rkGo)
+
+다른 분들이 만든 영상(2026. 12. 18. 유튜브 검색 기준, 설명란에 이 저장소 주소가 있는 영상)
+
+- 진형랩: [한글 파일 클로드로 읽고 쓰기 | 기안문·보고서까지 써 주는 무료 오픈소스 kordoc](https://youtu.be/LW8FMoOFfMo)
+- Solostack: [HWP 쓰는 공무원, 해방? | AI 공문 채우기 5가지 30번 돌려 봤어요](https://youtu.be/4_It40OYhz4)
+- 넥스트플랫폼: [클로드 코드 비법 따라하기 P2: 한글-마크다운 AI 문서 변환기](https://youtu.be/EN6USVtCxfQ)
+- Decoded AI: [kordoc으로 한국 문서 지옥 탈출](https://youtu.be/Bz3cfKgH4Do)
+
+빠진 영상이 있으면 이슈로 알려 주세요.
 
 ## Star History
 
