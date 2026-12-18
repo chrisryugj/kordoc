@@ -9,6 +9,7 @@ import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsCol
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
+import { headerRowCount } from "../hwp-table-page.js"
 
 /**
  * 행 하나가 한 쪽에 놓인 조각 — page 는 표 시작 쪽에서 센 쪽 차이, y 는 절대 위치. range 는 칸마다 이 조각에 그릴 내용 vertpos [from, to).
@@ -133,6 +134,34 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
 }
 
 /**
+ * 마지막 행 안에서 저장 부분이 갈리는 여러 행 칸 — 칸 위에서 마지막 행 위까지가 첫 부분 내용보다 낮아 spanPartRows 가 부분 경계 행을 못 찾는 칸.
+ * 부분마다 내용 높이(저장 줄 바닥 − 부분 원점 + 칸 위아래 여백, 마지막 부분은 그 부분 줄에 앵커한 위아래 배치 개체 바닥까지). 부분이 가장 많은 칸 하나
+ */
+function tailSplitSpan(cells: CellModel[], r: number, rowY: number[], bodyH: number): { c: CellModel; ext: number[] } | undefined {
+  let best: { c: CellModel; ext: number[] } | undefined
+  for (const c of cells) {
+    if (c.rs < 2 || c.ra + c.rs - 1 !== r) continue
+    const bs = cellLineBoxes(c, bodyH)
+    const parts = bs.length ? bs[bs.length - 1].part : 0
+    if (parts === 0) continue
+    const ext: number[] = []
+    for (let k = 0; k <= parts; k++) {
+      const inK = bs.filter(b => b.part === k)
+      if (!inK.length) break
+      let e = maxOf(inK.map(b => b.bottom)) - inK[0].origin
+      if (k === parts && c.sub) for (const f of subFloatBottoms(c.sub)) {
+        const b = inK.find(x => x.seg === f.seg)
+        if (b) e = Math.max(e, b.top + f.bottom - f.v0 - inK[0].origin)
+      }
+      ext.push(e + c.marginT + c.marginB)
+    }
+    if (ext.length !== parts + 1 || rowY[r] - rowY[c.ra] >= ext[0] - 100) continue
+    if (!best || ext.length > best.ext.length) best = { c, ext }
+  }
+  return best
+}
+
+/**
  * 갈라 저장한 행의 마지막 부분(k) 줄을 쪽마다 나눈 조각 — 칸마다 줄 바닥 − 조각 시작 + 칸 위아래 여백이 그 쪽 높이(첫 조각 firstAvail, 뒤 조각 contAvail)를
  * 넘는 다시 짠 문단(reflowedParas) 줄에서 다음 조각. 저장 줄은 한컴이 그 쪽에 둔 자리라 가르지 않는다(쪽을 넘는 칸 안 표 아래 저장 줄). 조각마다 칸 범위 [시작, 다음 시작)와 내용 높이(칸 여백 포함). 어느 칸도 한 쪽을 넘지 않으면 undefined
  */
@@ -184,6 +213,15 @@ export function coAnchoredFollower(tbl: Element): boolean {
   return false
 }
 
+/**
+ * 머리 행 반복 표가 이어진 쪽마다 다시 그리는 머리 행 수 — parse 쪽 계산(headerRowCount)과 같은 규칙: 맨 위부터 머리 칸이 하나라도 걸친 행
+ * (한컴 PDF: 첫 칸만 머리 칸인 244행 맵핑 표도 첫 행째 쪽마다 되풀이 — 칸이 다 머리 칸인 행만 세면 되풀이하지 않아 쪽마다 한 행씩 당겨졌다)
+ */
+export function repeatHeaderRows(tbl: Element, cells: CellModel[], nRows: number): number {
+  if (tbl.getAttribute("repeatHeader") !== "1") return 0
+  return headerRowCount(nRows, cells.map(c => ({ row: c.ra, rowSpan: Math.min(c.rs, nRows - c.ra), header: c.el.getAttribute("header") === "1" })))
+}
+
 /** 쪽 바닥에서 갈린 본문 표 행의 남는 높이를 다음 쪽 조각으로 잇는 최소값 */
 const ROW_CARRY_MIN = 1000
 
@@ -225,8 +263,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     if (ty - MT < 2000 || ty + declared <= pageBottom + slack) return plain()
     return rowH.map((h, r) => [{ page: 1, y: MT + rowY[r], h }])
   }
-  let hdrRows = 0
-  if (tbl.getAttribute("repeatHeader") === "1") while (hdrRows < nRows && byRow[hdrRows].length > 0 && byRow[hdrRows].every(c => c.el.getAttribute("header") === "1")) hdrRows++
+  const hdrRows = repeatHeaderRows(tbl, cells, nRows)
   // 이어진 쪽의 표는 본문 위 + 표 바깥 위 여백에서 다시 시작한다(한컴 PDF: 바깥 위 여백 283 인 표의 이어진 쪽 칸 틀이 본문 위 아래 2.8pt)
   // 갈린 칸 안의 표는 이어진 쪽에서 그 칸 내용 위(contMT)부터 — 한컴 PDF: 바깥 표 여백 141·칸 위 여백 283 아래 안쪽 표 여백 141 에서 다시 시작
   const contTop = contMT + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[hdrRows]
@@ -261,6 +298,11 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 쪽보다 큰 쌓인 표도 다음 쪽 맨 위에서 시작해 거기서 가른다(한컴 PDF: 칸 나눔 7행 표 아래 쌓인 3행 표 92545 가 앞 쪽 남은 4만여 자리를 두고
     // 다음 쪽 맨 위부터 두 쪽, 첫 쪽 몫 69630 = sz)
     page = 1; y = contMT + outT; first = true
+  }
+  // 행 단위 나눔 표는 되풀이 머리 행 아래 첫 몸 행이 이 쪽에 안 들면 머리 행만 남기지 않고 표째 다음 쪽 맨 위로
+  // (한컴 PDF: 쪽 바닥 69120 에 앵커한 머리 행 되풀이 15행 표가 머리 행을 앞 쪽에 두지 않고 다음 쪽 맨 위부터, 뒤 문단 저장 줄 66140 = 그 쪽 표 아래)
+  if (!first && hdrRows > 0 && hdrRows < nRows && tbl.getAttribute("pageBreak") === "TABLE" && ty + rowY[hdrRows + 1] + outB + (num(tbl, "cellSpacing") > 0 ? 0 : 20) > pageBottom) {
+    page = 1; y = contMT + num(findChildByLocalName(tbl, "outMargin"), "top"); first = true
   }
   const spanStarts = cellSplit ? spanPartRows(cells, rowY, BODY_H) : new Set<number>()
   // 한컴은 행 사이에서 가른 표의 sz 에 첫 쪽 조각 높이를 적는다 — 그 높이가 첫 쪽 안쪽 행 경계와 맞으면 거기서 가른다
@@ -406,6 +448,21 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       }
       out.push(pieces)
       y += h; first = false
+      continue
+    }
+    // 이 행에서 끝나는 여러 행 칸을 한컴이 이 행 안에서 쪽마다 갈라 저장했으면(첫 부분이 앞 행들보다 길다) 이 행을 그 부분대로 쪽마다 가른다 —
+    // 칸 틀은 쪽 바닥까지, 마지막 쪽 조각은 마지막 부분 내용까지. 한 행 칸 글은 첫 조각에 다 들어야 한다
+    // (한컴 PDF: 두 행 병합 법령 칸이 둘째 행 안에서 네 번 갈려 26~30쪽 — 행째 한 쪽에 두면 칸 글이 쪽 밖까지 그려졌다)
+    const tail = cellSplit && r >= hdrRows && y < pageBottom ? tailSplitSpan(cells, r, rowY, BODY_H) : undefined
+    if (tail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
+      rowCells.every(c => cellContentExtent(c) + c.marginT + c.marginB <= pageBottom - y)) {
+      const n = tail.ext.length - 1
+      const all = new Map(rowCells.map(c => [c.el, [0, Number.POSITIVE_INFINITY] as [number, number]]))
+      const none = new Map(rowCells.map(c => [c.el, [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY] as [number, number]]))
+      pieces.push({ page, y, h: pageBottom - y, range: all })
+      for (let k = 1; k <= n; k++) pieces.push({ page: page + k, y: contTop, h: k < n ? pageBottom - contTop : tail.ext[n], range: none })
+      out.push(pieces)
+      page += n; y = contTop + tail.ext[n]; first = false
       continue
     }
     // 갈라 저장되지 않은 칸의 줄에 앵커한 떠 있는 표가 쪽을 넘으면 칸 틀은 그 표가 끝나는 쪽까지 잇는다 — 칸 줄은 다 첫 조각,

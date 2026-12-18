@@ -11,10 +11,9 @@ import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
-import { coAnchoredFollower } from "./table-pages.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
@@ -188,7 +187,9 @@ export function renderSectionToPages(
           if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
             // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽.
             // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
-            cur = v < pendingEndY - 100 && v < BODY_H / 2 ? pendingEnd + 1 : pendingEnd
+            // 쪽 나누기 문단은 표 꼬리 쪽 다음 쪽이다 — 꼬리가 쪽 위쪽에서 끝나 저장 줄이 그 아래여도(한컴 PDF: 여러 쪽 법령 표 꼬리 아래 15000 에
+            // 저장된 쪽 나누기 "3. 진로교육" 표 문단이 다음 쪽 맨 위. 꼬리 쪽에 두면 쪽 나누기마다 한 쪽씩 줄었다)
+            cur = (v < pendingEndY - 100 && v < BODY_H / 2) || p.getAttribute("pageBreak") === "1" ? pendingEnd + 1 : pendingEnd
             pendingEnd = 0
           } else {
             // 쪽 바닥을 넘친 줄 뒤에 그보다 조금 위(본문 아래 절반)로 저장된 빈 문단은 새 쪽이 아니다 — 쪽 바닥에 겹쳐 저장된 빈 줄
@@ -305,8 +306,16 @@ export function renderSectionToPages(
             return { pages: s.pages, endY: s.endY - MT }
           }, tbAheadP)).get(o.el) : undefined
           const ty = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
-          const span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
-            : tableContPages(o.el, ty, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          // 위 캡션은 표 위에 선다 — 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
+          const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
+          let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
+            : tableContPages(o.el, ty + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          // 표째 다음 쪽으로 간 위 캡션 표는 캡션도 그 쪽 맨 위, 표는 캡션 아래부터(한컴 PDF: 쪽 바닥 앵커 머리 행 되풀이 15행 표의 "<표 2>" 캡션이 다음 쪽 맨 위)
+          if (capOff > 0 && !stackF && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
+            backPlace.set(o.el, { page: pagesOf[segK] + span.firstPage, y: MT + omT })
+            const s2 = tableContPages(o.el, MT + omT + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            span = { pages: span.firstPage + s2.pages, endY: s2.endY, firstPage: span.firstPage }
+          }
           // 흘린 자리가 쌓은 자리와 다르면 그리기도 그 쪽·자리에(같으면 종전 그리기 그대로)
           if (stackF && (stackF.page > 0 || Math.abs(stackF.y - ((pTop ?? 0) + stackT!)) > 0.5)) backPlace.set(o.el, { page: (pagesOf[0] ?? cur) + stackF.page, y: ty })
           // 뒤 문단 쌓기의 바닥(flowStackedFloats floor): 위아래 배치 표가 끝나는 쪽·바닥
@@ -347,7 +356,7 @@ export function renderSectionToPages(
           if (side) { if (span.pages > 0) floatEnd = Math.max(floatEnd, (pagesOf[0] ?? cur) + span.pages); continue }
           // 다음 쪽 맨 위로 간 쌓인 표 — 앵커 쪽의 뒤 글은 표에 밀리지 않고 앵커 쪽에 남는다(쪽을 되돌리는 문단부터 표 끝 쪽. 한컴 PDF: 다음 쪽으로 간
           // 3행 표 앞 문단 28~37 이 앵커 쪽, 되돌린 38 이 표 끝 쪽 27153)
-          const movedNext = span.firstPage > 0 && coAnchoredFollower(o.el)
+          const movedNext = span.firstPage > 0 && !o.inline
           if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT" }
         }
       }

@@ -7,8 +7,8 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import type { RenderBorderEdge } from "./head-styles.js"
-import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, cellsByRow, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
-import { cellLineBoxes, planTableRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
+import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
+import { cellLineBoxes, planTableRows, repeatHeaderRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
@@ -99,11 +99,7 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   // 본문 쪽을 넘는 표는 행 단위로 다음 쪽에 이어 그린다 — 행 바닥이 본문 바닥을 넘으면 그 행부터 다음 쪽 맨 위(쪽이 모자라면 늘린다).
   // repeatHeader 면 머리 행(칸 header="1")을 이어진 쪽마다 다시 그린다. 쪽마다 적어도 한 행은 놓는다(행보다 낮은 쪽은 잘린다)
   const startPage = ctx.page
-  let hdrRows = 0
-  if (tbl.getAttribute("repeatHeader") === "1") {
-    const byRow = cellsByRow(cells, nRows)
-    while (hdrRows < nRows && byRow[hdrRows].length > 0 && byRow[hdrRows].every(c => c.el.getAttribute("header") === "1")) hdrRows++
-  }
+  const hdrRows = repeatHeaderRows(tbl, cells, nRows)
   // 행 조각 계획 — 칸 안 나눔(CELL) 표는 행을 칸 줄 경계에서 갈라 다음 쪽에 잇는다(table-pages.ts, 쪽 프리패스와 같은 계획)
   const slack = ctx.geom.PH - ctx.geom.MT - ctx.geom.BODY_H
   // 갈린 칸 안의 떠 있는 표도 쪽에서 가른다(칸 안 중첩 표 — 그 칸 계획이 이 표가 끝나는 쪽을 셌다)
@@ -156,7 +152,9 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   // 반복 머리 행은 이어진 쪽 표 위에 — 갈린 칸 안 표면 그 칸 내용 위(splitContMT)에서
   const contBase = depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT
   const hdrCells = hdrRows > 0 ? cells.filter(c => c.ra < hdrRows) : []
-  for (const pg of contParts) for (const c of hdrCells) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
+  // 머리 행 자체가 놓인 쪽(표째 다음 쪽으로 옮긴 표)에는 다시 그리지 않는다
+  const hdrPages = new Set(plan.slice(0, hdrRows).flat().map(pc => pc.page))
+  for (const pg of contParts) if (!hdrPages.has(pg)) for (const c of hdrCells) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
   // 행 높이(measureTableRowHeights)는 칸 위 간격을 품고 마지막 행은 아래 간격까지 품는다 — 칸 틀은 그 간격을 뺀 자리
   if (sp > 0) for (const g of geom) { g.y += sp; g.h -= sp + (g.c.ra + g.c.rs >= nRows ? sp : 0) }
   for (const g of geom) {
