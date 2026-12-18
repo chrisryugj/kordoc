@@ -391,14 +391,20 @@ export function stampCellParaPages(blocks: IRBlock[]): void {
  * 달고 나온다(2025 행정업무운영 편람 한컴 PDF 50쪽: 한글 맞춤법 표 셋째 행. licbyl 허용물질 별표 한컴 PDF 5쪽: 1쪽에서 시작한 193행 틀 표를 띠로
  * 나눈 5쪽 표의 "제충국" 칸 글이 1쪽에 남았다). 칸 문단 쪽이 있으면 그 쪽이 낫다. 푼 틀 표의 문단은 applyCellParaPages 가 같은 규칙으로 올린다
  */
-export function liftCellPages(blocks: IRBlock[]): void {
-  for (const b of blocks) if (b.type === "table" && b.table) for (const row of b.table.cells) for (const cell of row ?? []) {
-    if (!cell?.blocks?.length) continue
-    const cp = CELL_PAGES.get(cell)
-    if (cp !== undefined && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
-    // 칸 안 중첩 표도 제 행 쪽으로(바깥 칸 쪽을 먼저 올린 뒤). 종전엔 바깥 칸 쪽만 내려가 두 쪽에 걸친 중첩 표 뒤 행 칸 글이 앞 쪽에 남았다
-    // (rhwp issue6776 78494 reflowPages: 틀 칸 안 4행 표 셋째·넷째 행이 렌더러 37쪽인데 36쪽, 한컴 2020 PDF 37쪽)
-    liftCellPages(cell.blocks)
+export function liftCellPages(blocks: IRBlock[], nested = false): void {
+  for (const b of blocks) if (b.type === "table" && b.table) {
+    // 칸 안 중첩 표는 첫 행 쪽이 표 블록 쪽과 같을 때만(표가 시작하는 쪽 = 첫 행 쪽). 어긋나면 그 행 쪽은 믿지 않는다
+    // (rhwp issue5884 한컴 PDF: 표 블록 1쪽인 2×2 중첩 표의 행 쪽이 [2, 2] — 첫 행 "예1)" 은 1쪽)
+    const first = (b.table.cells[0] ?? []).map(c => c && CELL_PAGES.get(c)).filter((p): p is number => p !== undefined)
+    if (nested && first.length && Math.min(...first) !== b.pageNumber) continue
+    for (const row of b.table.cells) for (const cell of row ?? []) {
+      if (!cell?.blocks?.length) continue
+      const cp = CELL_PAGES.get(cell)
+      if (cp !== undefined && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
+      // 칸 안 중첩 표도 제 행 쪽으로(바깥 칸 쪽을 먼저 올린 뒤). 종전엔 바깥 칸 쪽만 내려가 두 쪽에 걸친 중첩 표 뒤 행 칸 글이 앞 쪽에 남았다
+      // (rhwp issue6776 78494 reflowPages: 틀 칸 안 4행 표 셋째·넷째 행이 렌더러 37쪽인데 36쪽, 한컴 2020 PDF 37쪽)
+      liftCellPages(cell.blocks, true)
+    }
   }
 }
 
