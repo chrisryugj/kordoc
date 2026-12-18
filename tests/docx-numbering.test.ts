@@ -390,3 +390,28 @@ describe("DOCX numbering semantics", () => {
     for (const want of ["# 부속서 A (참고)", "## A.1 일반사항", "## A.2 실물 정의", "# 부속서 B (참고)", "## B.1 일반사항"]) assert.ok(md.includes(want), `${want}\n${md}`)
   })
 })
+
+describe("DOCX bullet items in table cells", () => {
+  const numbering = `<w:numbering ${W}>
+    <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum>
+    <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+  </w:numbering>`
+  const row = (...cells: string[]) => `<w:tr>${cells.map(c => `<w:tc>${c}</w:tc>`).join("")}</w:tr>`
+
+  it("keeps the bullet marker of a bulleted cell paragraph like the body list (\"- \")", async () => {
+    const table = `<w:tbl>${row(para("Head", ""), para("Other", ""))}${row(para("Plain", "") + para("Bullet x", "1") + para("Bullet y", "1"), para("Step", "2") + para("Next", "2"))}</w:tbl>`
+    const r = await parse(await docx(para("Body bullet", "1") + table, numbering))
+    assert.ok(r.success)
+    assert.ok(r.markdown.includes("- Body bullet"), r.markdown)
+    assert.ok(r.markdown.includes("| Plain<br>- Bullet x<br>- Bullet y | 1. Step<br>2. Next |"), r.markdown)
+  })
+
+  it("keeps the marker in a nested table cell", async () => {
+    const nested = `<w:tbl>${row(para("Inner", "1"))}</w:tbl>`
+    const table = `<w:tbl>${row(para("Head", ""), para("Other", ""))}${row(para("Outer", "1") + nested, para("Text", ""))}</w:tbl>`
+    const r = await parse(await docx(table, numbering))
+    assert.ok(r.success)
+    assert.ok(r.markdown.includes("| - Outer<br>- Inner | Text |"), r.markdown)
+  })
+})
