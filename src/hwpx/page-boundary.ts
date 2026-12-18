@@ -346,7 +346,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || lowFar)
             // 개체 없는 문단이 쪽 맨 위가 아닌 자리에 흘린 표 끝보다 조금(3000 안) 위로 저장됐으면 흘린 표 끝이 길었던 것이다(렌더 svg-section 과 같다.
             // rhwp issue5679 위임전결규정 한컴 2020 PDF 89쪽: 세 쪽 66행 표 뒤 빈 문단 30681, 흘린 표 끝 32887, "5. 특별민원심사과" 가 89쪽)
-            && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
+            // 끝 쪽 맨 위로 넘긴 행 조각(carry)이 있는 표는 조각 판정을 따른다(rhwp issue1133 대조: 조각보다 위 9000 의 뒤 문단은 다음 쪽)
+            && !(v >= 2000 && pending.carry === 0 && pending.y - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
         // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
         if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }
         else if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)

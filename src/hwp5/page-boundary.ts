@@ -449,7 +449,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             const lowFar = floatObj && v < pending.y - 2000 - pending.carry
             const after = pending.onlyAbove ? lowFar
               : pending.synthetic ? brokeByExplicit : (v < pending.y - 100 - pending.carry && (v < body / 2 || lowFar)
-                && !(v >= 2000 && pending.y - pending.carry - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
+                && !(v >= 2000 && pending.carry === 0 && pending.y - v <= 3000 && !inlineObj && !floatObj)) || brokeByExplicit
             // onlyAbove 는 다음 쪽일 때만 쪽을 옮긴다(칸 되돌림으로 센 표의 끝 쪽은 cur 가 이미 셌다)
             if (pending.onlyAbove) { if (after) cur = Math.max(cur, pending.end + 1) }
             else if (pending.deferred && !brokeByExplicit && Math.abs(v - pending.y) > 300) cur = Math.max(cur, pending.end) + (brk ? 1 : 0)
