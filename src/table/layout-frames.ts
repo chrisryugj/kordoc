@@ -396,6 +396,9 @@ export function liftCellPages(blocks: IRBlock[]): void {
     if (!cell?.blocks?.length) continue
     const cp = CELL_PAGES.get(cell)
     if (cp !== undefined && !CELL_PARA_PAGES.has(cell)) liftPages(cell.blocks, cp)
+    // 칸 안 중첩 표도 제 행 쪽으로(바깥 칸 쪽을 먼저 올린 뒤). 종전엔 바깥 칸 쪽만 내려가 두 쪽에 걸친 중첩 표 뒤 행 칸 글이 앞 쪽에 남았다
+    // (rhwp issue6776 78494 reflowPages: 틀 칸 안 4행 표 셋째·넷째 행이 렌더러 37쪽인데 36쪽, 한컴 2020 PDF 37쪽)
+    liftCellPages(cell.blocks)
   }
 }
 
