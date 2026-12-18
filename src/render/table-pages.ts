@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
@@ -128,6 +128,42 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
       if (r >= c.ra + c.rs) break
       out.add(r); s = r
     }
+  }
+  return out
+}
+
+/**
+ * 갈라 저장한 행의 마지막 부분(k) 줄을 쪽마다 나눈 조각 — 칸마다 줄 바닥 − 조각 시작 + 칸 위아래 여백이 그 쪽 높이(첫 조각 firstAvail, 뒤 조각 contAvail)를
+ * 넘는 다시 짠 문단(reflowedParas) 줄에서 다음 조각. 저장 줄은 한컴이 그 쪽에 둔 자리라 가르지 않는다(쪽을 넘는 칸 안 표 아래 저장 줄). 조각마다 칸 범위 [시작, 다음 시작)와 내용 높이(칸 여백 포함). 어느 칸도 한 쪽을 넘지 않으면 undefined
+ */
+function lastPartChunks(rowCells: CellModel[], boxes: Map<Element, ReturnType<typeof cellLineBoxes>>, k: number, firstAvail: number, contAvail: number): Array<{ range: Map<Element, [number, number]>; ext: number }> | undefined {
+  const per = new Map<Element, Array<{ from: number; bottom: number }>>()
+  let n = 1
+  for (const c of rowCells) {
+    const inK = (boxes.get(c.el) ?? []).filter(b => b.part === k)
+    if (!inK.length) continue
+    const cs = [{ from: inK[0].origin, bottom: inK[0].bottom }]
+    let avail = firstAvail - c.marginT - c.marginB
+    for (const b of inK) {
+      const cur = cs[cs.length - 1]
+      if (reflowedParas.has(b.seg.parentNode?.parentNode as Element) && b.bottom - cur.from > avail && b.top > cur.from) { cs.push({ from: b.top, bottom: b.bottom }); avail = contAvail - c.marginT - c.marginB }
+      else cur.bottom = Math.max(cur.bottom, b.bottom)
+    }
+    per.set(c.el, cs)
+    n = Math.max(n, cs.length)
+  }
+  if (n === 1) return undefined
+  const out: Array<{ range: Map<Element, [number, number]>; ext: number }> = []
+  for (let e = 0; e < n; e++) {
+    const range = new Map<Element, [number, number]>()
+    let ext = 0
+    for (const c of rowCells) {
+      const cs = per.get(c.el), ch = cs?.[e]
+      if (!ch) { range.set(c.el, [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]); continue }
+      range.set(c.el, [ch.from, cs![e + 1]?.from ?? Number.POSITIVE_INFINITY])
+      ext = Math.max(ext, ch.bottom - ch.from + c.marginT + c.marginB)
+    }
+    out.push({ range, ext })
   }
   return out
 }
@@ -339,6 +375,17 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         const share = last && k === 1 ? maxOf(rowCells.filter(c => tbl.getAttribute("noAdjust") === "1" || /^(CENTER|BOTTOM)$/.test(c.sub?.getAttribute("vertAlign") ?? "")).map(c => c.h - firstPh).filter(v => v <= pageBottom - contTop), 0) : 0
         const ph = last ? Math.max(ext, share) : k === 0 ? firstH : toNext > 0 ? Math.min(pageBottom - contTop, toNext) : pageBottom - contTop
         if (k === 0) firstPh = ph
+        // 마지막 부분 줄이 쪽을 넘으면(저장 나눔 뒤에 캐시 없이 다시 짠 칸 문단이 이어진 칸 — 다시 짜기는 칸 줄을 쪽으로 가르지 않는다) 그 부분도
+        // 줄 경계에서 다음 쪽으로 잇는다(한컴 PDF: 저장 캐시가 두 쪽 몫에서 끝나고 뒤 문단 13개가 줄 정보 없는 신구조문 칸이 두 쪽 더. 한 조각으로 두면 쪽 밖까지 그렸다)
+        const chunks = last ? lastPartChunks(rowCells, boxes, k, pageBottom - y, pageBottom - contTop) : undefined
+        if (chunks) {
+          for (let e = 0; e < chunks.length; e++) {
+            const top = e === 0 ? y : contTop, endE = e === chunks.length - 1
+            pieces.push({ page: page + e, y: top, h: endE ? chunks[e].ext : pageBottom - top, range: chunks[e].range })
+          }
+          page += chunks.length - 1; y = contTop; h = chunks[chunks.length - 1].ext
+          break
+        }
         pieces.push({ page, y, h: ph, range })
         if (!last) {
           // 이 부분 줄에 앵커한 떠 있는 표가 쪽을 넘으면(칸 안 중첩 표) 다음 부분은 그 표가 끝나는 쪽 — 사이 쪽은 줄 없는 조각(칸 틀만).

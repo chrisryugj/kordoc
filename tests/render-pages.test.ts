@@ -102,6 +102,16 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     assert.deepEqual(show(rowsT("TABLE"), 800), [[[0, 800, 3000]], [[0, 3800, 3000]], [[1, 0, 3000]]]) // 3800 + 3000 + 141 = 6941 ≤ 7000
     // 저장본이 3줄 뒤 0 으로 되돌아가면(한컴이 거기서 갈랐다) 그 자리에서 가른다 — 칸 높이는 갈린 행 전체(한컴 저장 cellSz), 2번째 조각은 3줄 + 칸 여백
     assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000), 2000), [[[0, 2000, 5000], [1, 0, 4482]]])
+    // 저장 나눔 뒤 마지막 부분이 쪽을 넘게 이어지면(캐시 없이 다시 짠 칸 문단이 뒤에 붙은 칸) 그 부분도 다시 짠 문단 줄 경계에서 다음 쪽으로 잇는다 —
+    // 둘째 부분 7줄: 쪽 6718 안 4줄, 남은 3줄 + 칸 여백이 셋째 쪽(종전: 둘째 쪽 한 조각 10882 로 쪽 밖까지 그렸다)
+    const { reflowedParas } = await import("../src/render/para-model.js")
+    const tail = tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000)
+    const subT = tail.getElementsByTagName("hp:subList")[0]
+    const p2 = createXmlParser().parseFromString(`<hp:p xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:run><hp:t>나</hp:t></hp:run><hp:linesegarray>${[4800, 6400, 8000, 9600].map(v => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/>`).join("")}</hp:linesegarray></hp:p>`, "text/xml").documentElement
+    subT.appendChild(p2 as never)
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 10882]]]) // 저장 줄만이면 한컴이 그 쪽에 둔 자리 — 가르지 않는다
+    reflowedParas.add(p2 as unknown as Element)
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 7000], [2, 0, 4482]]])
     // 칸 글은 다 들어가고 행 높이만 넘치면 행은 이 쪽 바닥까지
     assert.deepEqual(show(tbl("CELL", [0], 9000), 3000), [[[0, 3000, 4000]]])
     // 이어진 쪽은 본문 위 + 표 바깥 위 여백(283)에서 다시 시작한다
