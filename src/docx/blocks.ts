@@ -87,6 +87,7 @@ export function parseParagraph(
   if (numId && numId !== "0" && label !== "") {
     const block: IRBlock = label == null ? { type: "list", text, listType: "unordered" }
       : { type: "list", text: `${label} ${text}`, listType: /^\d+\.$/.test(label) ? "ordered" : "unordered" }
+    if (label == null) bulletItems.add(block)
     if (footnoteText) block.footnoteText = footnoteText
     return block
   }
@@ -229,6 +230,15 @@ export function parseTable(
   return [{ type: "table", table }]
 }
 
+/** 글머리표(numFmt bullet) 항목: 번호 라벨이 없어 글에 표지가 붙지 않은 목록 블록 */
+const bulletItems = new WeakSet<IRBlock>()
+
+/** 칸 글 한 줄: 글머리표 항목은 본문 목록과 같은 "- " 를 앞에 둔다(번호 항목은 라벨이 이미 글 앞에 있다).
+ *  칸은 평문이라 목록 블록의 표지가 빠져 글머리표 항목이 보통 문단과 구별되지 않았다 */
+function cellItemText(block: IRBlock): string {
+  return bulletItems.has(block) ? `- ${block.text}` : block.text ?? ""
+}
+
 /** 셀 내용 수집 — 문단 + 셀 안 중첩 표 텍스트 평탄화 (hml과 동일 규약, 문서 순서 유지) */
 function collectCellText(
   tc: Element,
@@ -245,10 +255,10 @@ function collectCellText(
     if (matchesLocal(el, "p")) {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
       // 칸 안 문단의 각주는 HWPX 와 같은 꼴 "(주: …)" 로 칸 글에 (글만 담아 각주가 경고 없이 빠졌다)
-      if (block?.text) parts.push(block.footnoteText ? `${block.text} (주: ${block.footnoteText})` : block.text)
+      if (block?.text) parts.push(cellItemText(block) + (block.footnoteText ? ` (주: ${block.footnoteText})` : ""))
       for (const tp of collectTextboxParagraphs(el)) {
         const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
-        if (tb?.text) parts.push(tb.text)
+        if (tb?.text) parts.push(cellItemText(tb))
       }
     } else if (matchesLocal(el, "tbl")) {
       for (const tr of getChildElements(el, "tr")) {
