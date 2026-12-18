@@ -463,6 +463,25 @@ export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: n
   return null
 }
 
+/**
+ * 같은 문단에서 쪽을 넘지 않은 앞 글 미는 표 뒤의 글 미는 표가 제 자리에서 본문에 들지 않고 한 쪽에는 들어 다음 쪽 맨 위로 가나.
+ * 앵커 줄이 앞 표에 밀려 저장됐으면(줄 = 앞 표 바닥 prevBottom) 이 표는 줄을 밀지 않았다. 앞 표 아래(줄 자리)에 쌓이니 거기서 남은 자리를 본다
+ * (#399 제안요청서 한컴 저장본: 표 셋 문단의 줄 72305 = 첫 표 바닥, 둘째 표 29873 은 남은 3380 에 안 들어 다음 쪽 맨 위, 셋째 표는 그 아래.
+ * 줄을 둘째 표가 민 자리로 보면 다 앵커 쪽이었다). 아니면 줄이 문단 위에서 이 표 높이만큼 내려가지 않은 표만 제 자리(flowTop)에서 본다.
+ * 돌려주는 값: "below" = 앞 표 아래에 쌓여 넘어간 표(앵커 쪽 뒤 빈 문단은 앵커 줄 아래 앵커 쪽 바닥에 남는다), "own" = 제 자리에서 넘어간 표, null = 넘어가지 않는다
+ */
+export function followerNextPage(t: FlowTable & { vertOffset: number }, o: {
+  segV: number; paraTop: number; hasText: boolean; body: number; floor: number; prevBottom?: number; prevSum?: number; prevTableBottom?: number
+}): "below" | "own" | null {
+  const whole = t.outTop + t.declared + t.outBottom
+  if (whole > o.body) return null
+  // 줄 − 앞 표들(prevSum) = 쌓기 시작 자리가 문단 위(앞 줄 끝, 앞 문단 표 바닥이 더 아래면 그 바닥)와 맞아야 줄이 앞 표들에 밀린 것이다
+  // (한컴 PDF: 외교부 인사 보도자료 끝 문단의 표 둘은 앞 줄 끝부터 쌓여 줄 67819 = 둘 바닥, 둘 다 1쪽. 맞는지 보지 않으면 둘째 표를 2쪽으로 넘겼다)
+  const start = o.segV - (o.prevSum ?? 0), target = Math.max(o.paraTop, o.prevTableBottom ?? 0)
+  if (o.prevBottom !== undefined && Math.abs(o.prevBottom - o.segV) <= 100 && Math.abs(start - target) <= 300) return o.segV + whole > o.body ? "below" : null
+  return o.segV - o.paraTop < whole - 100 && flowTop(o.segV, o.paraTop, o.hasText, t, o.floor) + t.declared + t.outBottom > o.body ? "own" : null
+}
+
 /** 앞 쪽 끝(prevEnd)에서 시작한 표의 저장 높이(첫 쪽 몫)가 본문 바닥 근처(1000 안, mayCrossPage 와 같은 폭)까지 찬다 */
 function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number, body: number): boolean {
   const bottom = prevEnd + t.outTop + t.vertOffset + t.declared

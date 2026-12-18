@@ -17,7 +17,7 @@ import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { coAnchoredFollower } from "./table-pages.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
-import { linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
+import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
 
@@ -134,6 +134,8 @@ export function renderSectionToPages(
     let lastEnd = 0, lastPage = -1
     /** 앞 문단 아래 간격 — 문단 영역 위는 앞 문단 끝 + 이 간격(한컴 저장본: 아래 간격 600 뒤 문단의 떠 있는 표가 그 자리 + vertOffset) */
     let lastSA = 0
+    /** 앞 문단까지 위아래 배치 표가 끝난 쪽·바닥(본문 로컬). 쌓인 개체의 문단 위 판정(flowStackedFloats floor) */
+    let tbBottom: { page: number; y: number } | undefined
     /** 바로 앞 줄 — 쪽 바닥을 넘친 줄을 새 쪽으로 옮길 때 */
     let prevSeg: { s: Element; p: Element; pages: number[]; idx: number; vs: number; sp: number } | undefined
     /** 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단만 있는 쪽 — 바로 뒤 쪽·단 나누기 문단이 이 쪽에 선다 */
@@ -243,6 +245,9 @@ export function renderSectionToPages(
         const m0 = buildPara(p)
         let sqStack: Map<Element, number> | undefined
         let tbStackP: Map<Element, number> | undefined
+        let tbFlowP: ReturnType<typeof flowStackedFloats> | undefined
+        const tbFloorP = tbBottom && tbBottom.page === pagesOf[0] ? tbBottom.y : 0
+        const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
         for (const o of m0.objs) {
           if (o.tag !== "tbl") continue
           const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
@@ -294,8 +299,21 @@ export function renderSectionToPages(
           // 같은 문단의 위아래 배치 개체 둘 이상은 문단 위부터 쌓인 자리 — 그리기와 같다(한컴 PDF: 옆에 나란한 표 둘 중 오프셋 13322 표가 문단 위 + 오프셋 자리,
           // 줄 아래로 보면 쪽 바닥을 넘어 다음 쪽 나누기 문단 앞에 빈 쪽이 생겼다)
           const stackT = nTb >= 2 && !o.inline && wrapP === "TOP_AND_BOTTOM" ? (tbStackP ??= stackedFloatTops(m0, ctxBase.extentMemo).tops).get(o.el) : undefined
-          const ty = stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
-          const span = tableContPages(o.el, ty, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          // 쌓인 개체를 쪽에 흘린 자리(flowStackedFloats). 문단 위를 앞 문단 표 아래로 바로잡고, 남은 자리에 안 드는 뒤 표는 다음 쪽 맨 위에서 이어 쌓는다
+          const stackF = stackT !== undefined && !localCols ? (tbFlowP ??= flowStackedFloats(m0, ctxBase.extentMemo, pTop ?? 0, tbFloorP, num(segEls[0], "vertpos"), BODY_H, (el, y) => {
+            const s = tableContPages(el, MT + y, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            return { pages: s.pages, endY: s.endY - MT }
+          }, tbAheadP)).get(o.el) : undefined
+          const ty = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          const span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
+            : tableContPages(o.el, ty, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          // 흘린 자리가 쌓은 자리와 다르면 그리기도 그 쪽·자리에(같으면 종전 그리기 그대로)
+          if (stackF && (stackF.page > 0 || Math.abs(stackF.y - ((pTop ?? 0) + stackT!)) > 0.5)) backPlace.set(o.el, { page: (pagesOf[0] ?? cur) + stackF.page, y: ty })
+          // 뒤 문단 쌓기의 바닥(flowStackedFloats floor): 위아래 배치 표가 끝나는 쪽·바닥
+          if (!o.inline && wrapP === "TOP_AND_BOTTOM") {
+            const pg = (stackF ? pagesOf[0] ?? cur : pagesOf[segK]) + span.pages, y = span.pages ? span.endY - MT + omB : ty - MT + h + omB
+            if (!tbBottom || pg > tbBottom.page || (pg === tbBottom.page && y > tbBottom.y)) tbBottom = { page: pg, y }
+          }
           // 지역 좌표 다단 — 표는 쪽 대신 다음 단으로 이어진다(그리기 drawTable 의 colFlow 와 같다)
           if (localCols) {
             if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && colsOf[segK] + span.pages > pendingCol) { pendingCol = colsOf[segK] + span.pages; pendingColY = span.endY - MT }

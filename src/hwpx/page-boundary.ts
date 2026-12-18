@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
@@ -254,9 +254,12 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
   fillMissingSegs(tops, body)
+  /** 바로 앞 문단이 표 하나뿐인 빈 한 줄 문단이면 그 표 바닥(줄 자리 + 표)과 쪽 (followerNextPage) */
+  let lastStay: { page: number; y: number } | undefined, prevStay: typeof lastStay
   for (let ord = 0; ord < tops.length; ord++) {
     const p = tops[ord]
     topParas++
+    prevStay = lastStay; lastStay = undefined
 
     const explicit = p.getAttribute("pageBreak") === "1"
     if (rf && explicit && !first) {
@@ -418,15 +421,23 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 신호 3·5: 이 문단이 호스트하는 top-level 표의 쪽 나눔. 문단 뒤에 반영
     let add = 0, lineShift = 0
     let chain: { page: number; y?: number } | undefined
-    /** 이 문단에서 쪽을 넘지 않은 바로 앞 글 미는 표의 쪽 */
-    let samePage: number | undefined
+    /** 이 문단에서 쪽을 넘지 않은 바로 앞 글 미는 표의 쪽과 바닥(바깥 아래 여백까지) */
+    let samePage: number | undefined, sameBottom: number | undefined, sameSum = 0
+    /** 앞 표 아래에 쌓여 다음 쪽으로 넘어간 표가 있다(followerNextPage "below"). 뒤 빈 문단은 쪽을 되돌릴 때까지 앵커 쪽 */
+    let movedBelow = false
     const segV = segs.length ? numAttr(segs[0], "vertpos") : 0
+    // 같은 쪽 바로 앞 문단이 표 하나뿐인 빈 문단이면 그 표 바닥(표는 제 줄 자리에서 시작한다). followerNextPage 의 쌓기 시작 판정
+    const stayBottom = prevStay && prevStay.page === startPage ? prevStay.y : undefined
     // 앞 문단 글 미는 표의 바닥(같은 쪽일 때). 표는 그 위에 놓일 수 없다
     const floor = fullFloor(tableFloor, startPage, body)
     const tbls = childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(t => localName(t) === "tbl"))
     // 글 없는 앵커 문단의 글 미는 표 여럿을 문단 위(새 쪽 첫 문단이면 먼저 앞 쪽 끝)부터 쌓아 앵커 줄이 마지막 표 아래에 있나(stackFits):
     // 첫 표는 그 자리, 뒤 표는 앞 표 아래. 앵커 줄에 글자처럼 놓은 표는 줄과 함께 간다
     const floats = tbls.filter(t => childElements(t).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1")
+    if (tbls.length === 1 && floats.length === 1 && segs.length === 1 && paraText(p).trim() === "" && tablePushesText(floats[0], bodyW)) {
+      const k = childElements(floats[0]), om = k.find(e => localName(e) === "outMargin"), pos = k.find(e => localName(e) === "pos")
+      lastStay = { page: startPage, y: segV + Math.max(0, int32(pos ? numAttr(pos, "vertOffset") : 0)) + (om ? numAttr(om, "top") + numAttr(om, "bottom") : 0) + numAttr(k.find(e => localName(e) === "sz") ?? floats[0], "height") }
+    }
     const stackFt = body > 0 && !multiCol && floats.length > 1 && paraText(p).trim() === "" && floats.every(t => tablePushesText(t, bodyW)) ? floats.map(t => hwpxFlowTable(t, 0, charSize)) : []
     const stacked = stackFt.length > 0 && segs.length && stackFt.every(f => f && !f.vertOffset)
       ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], segV, numAttr(segs[0], "vertsize"), body, slack) : null
@@ -441,12 +452,14 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 시행규칙 장애인재활 관련 기관 별표 한컴 PDF 2쪽: 오프셋 2067 의 교과목 표 73505 가 2쪽. 표를 앞 표 아래로 쌓지는 않는다: korea-kr 외교부 인사
         // 보도자료 한컴 PDF 1쪽, 같은 자리 두 표)
         // 앵커 줄이 표에 밀려 저장된 표(캐시가 그 표를 이 쪽에 둔 표)는 보지 않는다(rhwp issue3587 생성 문서: rhwp 조판 4쪽)
-        const whole = ft ? ft.outTop + ft.declared + ft.outBottom : 0
-        if (samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) && segV - paraTop < whole - 100) {
-          if (flowTop(segV, paraTop, paraText(p) !== "", ft, floor) + ft.declared + ft.outBottom > body && whole <= body) {
-            chain = { page: samePage + 1, y: 0 }
-            ctrlPages.set(t, chain.page)
-          }
+        // 앵커 줄이 앞 표에 밀려 저장됐으면 앞 표 아래에 쌓는다(followerNextPage, #399)
+        // 위로 올린 오프셋(음수) 표는 앞 표 아래로 쌓이지 않고 제 자리(옆)에 놓인다(rhwp issue-986 영수증: 표 일곱이 한 쪽에 나란히)
+        const upward = int32(numAttr(childElements(t).find(e => localName(e) === "pos") ?? t, "vertOffset")) < 0
+        const follow = samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) ? followerNextPage(ft, { segV, paraTop, hasText: paraText(p) !== "", body, floor, prevBottom: upward ? undefined : sameBottom, prevSum: sameSum, prevTableBottom: stayBottom }) : null
+        if (follow) {
+          chain = { page: samePage! + 1, y: 0 }
+          ctrlPages.set(t, chain.page)
+          if (follow === "below") movedBelow = true
         }
         samePage = undefined
         // 같은 문단에서 앞 표가 쪽을 넘었으면 이 표는 그 표가 끝난 쪽, 그 표 아래에서 시작한다
@@ -467,7 +480,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
-        if (stack && flow && (base + flow.rowPage[0] !== startPage || stacked!.moved)) ctrlPages.set(t, base + flow.rowPage[0])
+        // 같은 문단 앞 표 아래로 이어 앵커 쪽 뒤 쪽에서 시작하는 표도 그 쪽(#399: 다음 쪽 맨 위로 간 표 아래에 쌓인 표)
+        if ((stack || chain) && flow && (base + flow.rowPage[0] !== startPage || (stack && stacked!.moved))) ctrlPages.set(t, base + flow.rowPage[0])
         const breaks = textZero ? zeroBreaks : strictBreaks
         // 앞 쪽 끝에서 시작해 넘어온 표: 표 블록과 그 안 블록은 표가 시작하는 쪽(hwp5/page-boundary.ts 와 같다)
         if (placed?.shift) ctrlPages.set(t, base)
@@ -539,13 +553,19 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
               // 첫 줄이 표 아래(표에 밀린 앵커 줄)면 문단 줄은 모두 표가 끝난 쪽부터다
               if (ft && pushed) lineShift += pages
               // 같은 문단의 다음 표는 이 표가 끝난 쪽에서(바닥을 알면 그 아래에서) 시작한다
-              chain = { page: base + span, y: flow && flow.pages === span ? flow.end : undefined }
-              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 ? { movedFrom: segV } : {}) }
+              // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 바깥 아래 여백 아래에서(#399)
+              chain = { page: base + span, y: flow && flow.pages === span ? flow.end + (movedBelow ? ft!.outBottom : 0) : undefined }
+              if (!breaks && flow) pending = { end: base + flow.pages, y: flow.end, synthetic: flow.synthetic, carry: flow.carry ?? 0, ...(flow.rowPage[0] > 0 || movedBelow ? { movedFrom: segV } : {}) }
             } else floatEnd = Math.max(floatEnd, base + span)
+          }
+          // 앞 표 아래에 쌓여 넘어간 표 뒤 표는 그 쪽에서 그 아래로 이어 쌓이고, 표 끝 쪽 판정은 마지막 표 바닥으로(#399: 다음 쪽 첫 줄 58658 = 넘어간 두 표)
+          else if (movedBelow && chain && flow && !flow.pages) {
+            chain = { page: base, y: flow.end + ft!.outBottom }
+            if (pending && pending.end === base) pending.y = Math.max(pending.y, flow.end)
           }
           // 쌓은 표는 쪽을 넘지 않아도 다음 표가 그 아래에서 시작한다
           else if (stack && flow) chain = { page: base + flow.pages, y: flow.pages ? flow.end : flow.end + ft!.outBottom }
-          else if (flow && !flow.pages && tablePushesText(t, bodyW)) samePage = base
+          else if (flow && !flow.pages && tablePushesText(t, bodyW)) { samePage = base; sameBottom = flow.end + ft!.outBottom; sameSum += ft!.outTop + ft!.declared + ft!.outBottom }
           continue
         }
         // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)

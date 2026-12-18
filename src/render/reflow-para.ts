@@ -267,6 +267,8 @@ export function reflowPara(
   //   본문 좌표로 옮긴 영역이 같은 쪽 줄을 좁히고, 용지 기준 위 정렬 위아래 배치 개체는 온 폭 띠가 된다
   let floatBelow = 0 // 텍스트 시작을 아래로 미는 float 개체 바닥 (문단 로컬)
   let firstFloatVo = 0 // 첫 위아래 배치 개체의 vertOffset — 글 시작보다 아래면 개체는 글 사이에 끼는 띠가 된다
+  /** 본문 문단에서 차례로 쌓은 위아래 배치 개체(floatBelow 몫). 쪽 바닥에서 뒤 표를 다음 쪽으로 넘길 때 */
+  const stackParts: Array<{ tbl: boolean; vo: number; h: number; overlap: boolean }> = []
   /** 앵커 글자가 첫 줄 뒤에 있는 위아래 배치 개체(앵커 칸 위치·높이) — 그 앵커 줄 앞에 낀다 */
   const lineFloats: Array<{ index: number; h: number; overlap: boolean }> = []
   let objBottom = startV
@@ -341,6 +343,7 @@ export function reflowPara(
         if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
+        stackParts.push({ tbl: o.tag === "tbl", vo: voSigned, h: outT + effH + outB, overlap })
       } else if (spacesOnly) cellTextBelow = Math.max(cellTextBelow, voSigned + outT + effH + outB)
       else cellFloatBottom = Math.max(cellFloatBottom, voSigned + outT + effH + outB)
       continue
@@ -374,6 +377,20 @@ export function reflowPara(
   const areaTop = bodyFlow ? startV - (geom.spaceBefore ?? 0) : startV
   let floatFloor = 0
   if (!hasText && nFloat < 2) { objBottom = areaTop + floatBelow; if (bodyFlow) floatFloor = objBottom; floatBelow = 0 }
+  // 글 없는 문단의 쌓인 위아래 배치 개체 둘 이상: 앞 개체 아래 남은 자리에 안 드는 뒤 표(한 쪽에 드는 표)는 다음 쪽 맨 위, 그 뒤 개체는 그 아래로 이어 쌓인다.
+  // 줄은 앵커 쪽에 든 개체 아래, 다음 쪽 글은 넘어간 개체 아래(쪽을 넘길 때 옮기는 띠 carry). 앵커 쪽 남은 자리는 막지 않아 뒤 문단은 앵커 쪽에 이어진다
+  // (#399 제안요청서 한컴 저장본: 표 셋 문단 줄 72305 = 앞 표 바닥 52062 + 첫 표 20243, 뒤 빈 문단 74557 은 앵커 쪽, 다음 쪽 첫 줄 58658 = 넘어간 두 표.
+  // 그리기의 쌓기 흐름 flowStackedFloats 와 같다. 종전엔 줄을 셋 모두의 아래 80846 에 두어 앵커 쪽 바닥 밖이었다)
+  if (bodyFlow && pageH > 0 && !hasText && nFloat >= 2 && stackParts.length >= 2 && !stackParts.some(s => s.overlap)) {
+    let y = 0, carry = -1
+    for (const [k, s] of stackParts.entries()) {
+      if (carry >= 0) { carry += s.h; continue }
+      const top = Math.max(y, s.vo)
+      if (k > 0 && s.tbl && areaTop + top + s.h > pageH && s.h <= pageH) carry = s.h
+      else y = top + s.h
+    }
+    if (carry > 0 && carry <= pageH) { floatBelow = y; zones.push({ top: pageH + 1, bottom: pageH + 2, left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry }) }
+  }
   // 글 있는 문단에서 개체가 글 시작보다 아래에 놓이면(vertOffset) 글을 밀지 않고 띠가 된다 — 띠와 겹치는 줄부터 띠 아래로
   // (한컴 저장본: vertOffset 6770 표 위 두 줄은 문단 위치 그대로 25805·27885)
   let band: [number, number] | undefined
