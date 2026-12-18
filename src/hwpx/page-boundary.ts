@@ -446,8 +446,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       lastStay = { page: startPage, y: segV + Math.max(0, int32(pos ? numAttr(pos, "vertOffset") : 0)) + (om ? numAttr(om, "top") + numAttr(om, "bottom") : 0) + numAttr(k.find(e => localName(e) === "sz") ?? floats[0], "height") }
     }
     const stackFt = body > 0 && !multiCol && floats.length > 1 && paraText(p).trim() === "" && floats.every(t => tablePushesText(t, bodyW)) ? floats.map(t => hwpxFlowTable(t, 0, charSize)) : []
-    const stacked = stackFt.length > 0 && segs.length && stackFt.every(f => f && !f.vertOffset)
-      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], segV, numAttr(segs[0], "vertsize"), body, slack) : null
+    // 세로 오프셋을 준 표가 든 쌓기는 쌓은 바닥이 앵커 줄과 맞을 때만(stackFits exact). 쪽 나누기 문단은 앞 쪽 끝에서 쌓지 않는다
+    const offsetStack = stackFt.length > 0 && stackFt.every(f => f) && stackFt.some(f => f!.vertOffset)
+    const stacked = stackFt.length > 0 && segs.length && (stackFt.every(f => f && !f.vertOffset) || offsetStack)
+      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined && !(offsetStack && brokeByExplicit) ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], segV, numAttr(segs[0], "vertsize"), body, slack, offsetStack) : null
     const stack = !!stacked
     for (const t of tbls) {
       {
@@ -600,6 +602,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       cur += add
       suppressMidReset = true
     }
+    // 쌓은 표가 쪽을 넘겨 앵커 줄이 표 끝 쪽에 있으면 다음 문단의 문단 위(paraTop)는 그 쪽 줄 끝이다(연구 노트 cp-02: 같은 줄 76450 의 서식 셋이 쪽마다)
+    if (stacked && !stacked.moved && chain && segs.length) lastPage = Math.max(lastPage, chain.page)
     // 쪽을 넘는 표에 밀린 첫 줄 뒤에서 되돌아간 줄의 글자처럼 놓은 개체는 표가 끝난 쪽 뒤다(줄 되돌림은 표 끝 쪽에서 센다. pairs 해외통계 채용
     // 공고 한컴 PDF: 1~3쪽 틀 표 아래 앵커 줄 68223, 다음 줄 0 의 "5. 응시 자격요건" 틀은 4쪽. 종전엔 2쪽)
     if (lineShift > 0 && breaks && inlineObj) for (const { el } of inlineObjectSlots(p).objs) {

@@ -458,9 +458,10 @@ export function mayCrossPage(t: FlowTable, top: number, body: number): boolean {
  * 문서 별지 제8호서식 앞·뒤 두 표 7·8쪽, 글자처럼 놓은 제19호서식 표를 담은 앵커 줄 9쪽).
  * starts = 쌓기 시작 자리 후보(차례로 본다): 새 쪽 첫 문단이면 앞 쪽 끝(page −1, placeTable 의 prevEnd 와 같다), 그다음 문단 위(page 0).
  * 돌려주는 값: 첫 표 위·쪽(문단 쪽에서 센 차이), moved = 앵커 줄이 마지막 표 뒤 쪽으로 넘어갔다. 쌓은 표가 아니면 null.
- * 세로 오프셋을 준 표가 있으면 호출부가 보지 않는다
+ * 세로 오프셋을 준 표가 있으면 호출부가 exact 로 부른다: 오프셋 없이 쌓은 마지막 표 끝이 앵커 줄과 맞을 때만 쌓은 표다(오프셋은 앞 표 아래로 묻힌다.
+ * rhwp issue3587 연구 노트 cp-02 한컴 2020 PDF 4쪽: 머리 표·오프셋 −6937 본문 표·오프셋 1275 바닥 표를 쌓은 높이 76450 = 세 문단의 앵커 줄, 서식마다 한 쪽)
  */
-export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: number }>, segV: number, lineH: number, body: number, slack: number): { top: number; page: number; moved: boolean } | null {
+export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: number }>, segV: number, lineH: number, body: number, slack: number, exact = false): { top: number; page: number; moved: boolean } | null {
   for (const s of starts) {
     let y = s.top, pages = 0, ok = true
     for (const t of fts) {
@@ -471,7 +472,7 @@ export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: n
     }
     if (!ok) return null
     if (pages > 0 && Math.abs(y - segV) <= 300) return { ...s, moved: false }
-    if (segV === 0 && y + lineH > body) return { ...s, moved: true }
+    if (!exact && segV === 0 && y + lineH > body) return { ...s, moved: true }
   }
   return null
 }

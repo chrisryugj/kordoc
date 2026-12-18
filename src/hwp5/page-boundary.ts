@@ -535,8 +535,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       if (f) lastStay = { page: startPage, y: firstV + Math.max(0, f.vertOffset) + f.outTop + f.declared + f.outBottom }
     }
     const stackFt = body > 0 && !multiCol && floats.length > 1 && !hasText && floats.every(([k]) => tablePushesText(records[k].data, bodyW)) ? floats.map(([k, ce]) => hwp5FlowTable(records, k, ce, 0, charSize)) : []
-    const stacked = stackFt.length > 0 && segList.length && stackFt.every(f => f && !f.vertOffset)
-      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], firstV, segList[0].vs, body, slack) : null
+    // 세로 오프셋을 준 표가 든 쌓기는 쌓은 바닥이 앵커 줄과 맞을 때만(hwpx/page-boundary.ts 와 같다)
+    const offsetStack = stackFt.length > 0 && stackFt.every(f => f) && stackFt.some(f => f!.vertOffset)
+    const stacked = stackFt.length > 0 && segList.length && (stackFt.every(f => f && !f.vertOffset) || offsetStack)
+      ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined && !(offsetStack && brokeByExplicit) ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], firstV, segList[0].vs, body, slack, offsetStack) : null
     const stack = !!stacked
     for (const [k, ce, strictBreaks, splittable, tail, tailBase, zeroBreaks, zeroRows] of tables) {
       const r = records[k]
@@ -685,6 +687,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       lastPage = paraPg
       pending = undefined
     }
+    // 쌓은 표가 쪽을 넘겨 앵커 줄이 표 끝 쪽에 있으면 다음 문단의 문단 위는 그 쪽 줄 끝이다(hwpx/page-boundary.ts 와 같다)
+    else if (stacked && chain && hadSegs) lastPage = Math.max(lastPage, chain.page)
     // 넘친 한 줄 문단(뒤 문단이 쪽을 넘긴다)은 다음 쪽(hwpx/page-boundary.ts 와 같다)
     if (overflowAhead && !brokeByExplicit && paraPg === startPage) paraPg = startPage + 1
     pageAtPara.push(paraPg)
