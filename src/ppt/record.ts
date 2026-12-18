@@ -46,6 +46,10 @@ export const RT_SLIDE_LIST_WITH_TEXT = 0x0ff0
 export const RT_EXTERNAL_OBJECT_LIST = 0x0409
 export const RT_EXTERNAL_HYPERLINK = 0x0fd7
 export const RT_EXTERNAL_HYPERLINK_ATOM = 0x0fd3
+export const RT_EXTERNAL_OLE_EMBED = 0x0fcc
+export const RT_EXTERNAL_OLE_OBJECT_ATOM = 0x0fc3
+export const RT_EXTERNAL_OBJECT_REF_ATOM = 0x0bc1
+export const RT_EXTERNAL_OLE_OBJECT_STG = 0x1011
 export const RT_TEXT_INTERACTIVE_INFO_ATOM = 0x0fdf
 export const RT_INTERACTIVE_INFO = 0x0ff2
 export const RT_INTERACTIVE_INFO_ATOM = 0x0ff3
@@ -66,6 +70,7 @@ export const OFFICE_ART_SP_CONTAINER = 0xf004
 export const OFFICE_ART_FSP = 0xf00a
 export const OFFICE_ART_CLIENT_TEXTBOX = 0xf00d
 export const OFFICE_ART_CHILD_ANCHOR = 0xf00f
+export const OFFICE_ART_CLIENT_ANCHOR = 0xf010
 export const OFFICE_ART_CLIENT_DATA = 0xf011
 
 // ─── 상한 ──────────────────────────────────────────

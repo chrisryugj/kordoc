@@ -52,13 +52,26 @@ export function oleObjectBlocks(data: Buffer | undefined, warnings?: ParseWarnin
     const chart = parseChartXml(xml.toString("utf8"), warnings)
     return chart ? budgetedChartBlocks(chart, budget) : []
   }
-  const cfb = storageOf(data)
-  if (!cfb || !cfb.FileIndex.some(e => e.name === "Workbook" || e.name === "Book")) return []
+  return data && data.length >= 12 ? workbookStorageBlocks(data.subarray(4), warnings, budget, sheetText) : []
+}
+
+/**
+ * 엑셀 개체의 복합 문서(머리 없는 저장소 바이트) → 시트 표(캡션 "엑셀 개체: 시트 이름"). Workbook·Book 스트림이 없거나 못 읽으면 빈 배열.
+ * HWP·HWPX OLE 개체(4바이트 길이 머리 뒤)와 PPT 바깥 개체 저장소(ExOleObjStg)가 같이 쓴다
+ */
+export function workbookStorageBlocks(storage: Buffer, warnings?: ParseWarning[], budget?: TableCellBudget, sheetText?: SheetTextBudget): IRBlock[] {
+  let cfb
+  try {
+    cfb = readCfb(storage)
+  } catch {
+    return []
+  }
+  if (!cfb.FileIndex.some(e => e.name === "Workbook" || e.name === "Book")) return []
   try {
     const out: IRBlock[] = []
     let sheet = ""
     // 시트 표는 바깥 문서의 표 칸 예산을 함께 쓴다: 개체마다 새 예산이면 엑셀 개체 수만큼 곱해졌다
-    const r = parseXlsDocumentSync(data!.subarray(4), undefined, budget, sheetText)
+    const r = parseXlsDocumentSync(storage, undefined, budget, sheetText)
     // 시트 글자 예산에 걸려 행을 뺀 시트는 바깥 문서 경고로 알린다(개체 안 쪽 번호는 시트 순번이라 싣지 않는다)
     for (const w of r.warnings ?? []) if (w.code === "PARTIAL_PARSE" && w.message.includes(SHEET_TEXT_CUT)) warnings?.push({ code: w.code, message: `엑셀 개체 ${w.message}` })
     // 표 칸 예산에 걸려 표 대신 칸 글 문단을 낸 시트는 캡션 줄과 칸 글 줄을 문단 하나로 낸다(표만 고르면 그 시트 글이 빠진다.
