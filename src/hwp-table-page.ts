@@ -16,7 +16,7 @@ import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
-export { applyLineMarks, linePageMarks } from "./hwp-table-lines.js"
+export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
@@ -226,7 +226,15 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const splitGrown = top + t.declared <= body
     ? t.cells.some(rowGrew)
     : t.cells.some((c, k) => c.row === crossRow && rowGrew(c) && lines[k].length > 1)
-  if (top + total <= body + slack && !splitGrown && !rowY.some((_, k) => declaredCut(k))) return plain()
+  // 저장 표 높이가 잰 높이보다 1000 넘게 작고 표 위에서 그만큼 내려간 자리가 본문 바닥 근처(1000 안)면 한컴이 첫 쪽에서 행 안을 가른 첫 쪽 몫이다
+  // (rhwp issue5699 규제영향분석서 한컴 2020 PDF 13·14쪽: 쪽 바닥 53851 의 1행 표 저장 18755, 칸 높이 20219. 남은 1464 를 14쪽 맨 위 빈 조각으로
+  // 그려 14쪽이 빈 쪽이다)
+  // 쪽 맨 위(2000 안)에서 시작하는 표는 보지 않는다: 저장 높이가 본문 높이만 한 쪽 하나 크기 표다(rhwp issue6269 공공부문 일자리통계 한컴 2020 PDF
+  // 2쪽: 맨 위 141 의 3행 표 저장 72467, 칸 높이 합 73637. 한컴은 저장 높이로 그리고 뒤 문단이 표 바로 아래 72749 에 저장됐다). 첫 쪽 몫이 첫 행
+  // 안에서 끝나는 표만 본다: 뒤 행 안에서 끝나는 표는 아래 여백 안에 행째 둔다(rhwp issue5941 native-neartop-reset 한컴 2020 PDF 46쪽: 65040 의
+  // 3행 표 저장 5726 은 둘째 행 안, 셋째 행까지 46쪽)
+  const shareCut = top >= 2000 && t.declared > 0 && t.declared < rowY[1] - 1000 && top + t.declared + t.outBottom >= body - 1000 && top + t.declared <= body + 100
+  if (top + total <= body + slack && !splitGrown && !shareCut && !rowY.some((_, k) => declaredCut(k))) return plain()
 
   const hdr = t.repeatHeader ? headerRowCount(n, t.cells) : 0
   const contTop = t.outTop + rowY[hdr]
@@ -444,9 +452,14 @@ function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number,
   return t.declared > 0 && bottom >= body - 1000 && bottom <= body + 100
 }
 
-export function placeTable(t: FlowTable & { vertOffset: number }, o: {
+export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolean }, o: {
   segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
 }): { flow?: TableFlow; shift: number } | null {
+  // 쪽 기준 위 정렬 표는 앵커 문단 쪽의 본문 위에서 세로 오프셋만큼 아래다(문단 자리와 상관없다)
+  if (t.pageRel) {
+    const flow = flowTableRows(t, t.vertOffset + t.outTop, o.body, o.slack)
+    return flow && { flow, shift: 0 }
+  }
   if (o.chainTop !== undefined) {
     const flow = flowTableRows(t, o.chainTop + t.outTop, o.body, o.slack)
     return flow && { flow, shift: 0 }

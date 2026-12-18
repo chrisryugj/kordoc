@@ -151,6 +151,36 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
   return { lines: out, grown }
 }
 
+/**
+ * 칸 되돌림으로 센 끝 쪽(칸마다 캐시가 마지막으로 쪽을 넘긴 줄 뒤)의 칸 내용이 본문 바닥을 넘나: 그 뒤 문단에 붙은 위아래 배치 중첩 표를 칸 줄로
+ * 잰 높이(tableBoxes)가 저장 높이보다 100 넘게 자란 칸만 본다. 한컴은 자란 표를 다음 쪽까지 그린다(licbyl 상표법 시행규칙 국제출원서 한컴 PDF
+ * 16·17쪽: 틀 칸 끝 쪽 문단 5500 의 3×5 표 저장 69064, 칸 줄로 72394. 16쪽 바닥을 넘은 3320 이 17쪽 맨 위에 남는다). 머리 행 반복 표는 보지 않는다
+ */
+export function grownTailSpills(t: FlowTable, body: number): boolean {
+  if (body <= 0 || (t.repeatHeader && headerRowCount(t.rows, t.cells) > 0)) return false
+  for (const c of t.cells) {
+    let prevV = Number.NEGATIVE_INFINITY, from = -1, fromSeg = 0
+    c.paras.forEach((p, i) => p.segs.forEach((s, k) => { if (s.v < prevV) { from = i; fromSeg = k } prevV = s.v }))
+    if (from < 0) continue
+    let bottom = 0, grown = false
+    for (let i = from; i < c.paras.length; i++) {
+      const p = c.paras[i]
+      p.segs.forEach((s, k) => { if (i > from || k >= fromSeg) bottom = Math.max(bottom, s.v + s.vs) })
+      // 앵커 줄(문단 첫 줄)이 되돌림 앞 쪽에 있는 문단의 표는 보지 않는다
+      const raw = i > from || fromSeg === 0 ? p.segs[0]?.v : undefined
+      if (raw === undefined) continue
+      for (const nt of p.nest ?? []) {
+        const h = tableBoxes(nt)?.total ?? 0
+        if (h <= nt.declared + 100) continue
+        grown = true
+        bottom = Math.max(bottom, raw + nt.vertOffset + nt.outTop + h + nt.outBottom)
+      }
+    }
+    if (grown && t.outTop + c.marginT + bottom + c.marginB + t.outBottom > body) return true
+  }
+  return false
+}
+
 /** 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368) */
 const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
 
