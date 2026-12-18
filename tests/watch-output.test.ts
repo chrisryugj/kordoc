@@ -46,8 +46,9 @@ for (const format of ["markdown", "json"]) {
         assert.ok(readFileSync(path, "utf8").includes(`${folder} document`))
       }
       writeFileSync(join(input, "report.hwpx"), Buffer.from(await markdownToHwpx("root document")))
-      await waitFor(() => existsSync(join(output, `report${ext}`)))
-      assert.ok(readFileSync(join(output, `report${ext}`), "utf8").includes("root document"))
+      // 다른 프로세스가 writeFileSync 로 쓰는 중이면 파일은 있어도 글이 아직 없다: 글이 들 때까지 기다린다
+      const root = join(output, `report${ext}`)
+      await waitFor(() => existsSync(root) && readFileSync(root, "utf8").includes("root document"))
     } finally {
       child.kill()
       await exited
