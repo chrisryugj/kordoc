@@ -247,7 +247,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   // 한컴 PDF 가 없어 저장 줄대로 둔다. (구역 DOM 을 읽은 뒤 줄 캐시를 지운다: 아래 구역 순회)
   const legacyXml = xmlVersion !== undefined && xmlVersion < 1.3 && !!headXml && /<hp:case\b[^>]*>\s*<hh:margin\b/.test(headXml) && exists.has("META-INF/rhwp-hwp5-origin")
 
-  // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서 — 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env). 줄 캐시를 버리는 문서는 저장 줄 없이 본다
+  // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서: 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env). 줄 캐시를 버리는 문서는 저장 줄 없이 본다
   if (headXml && hasKoPubSubst(headXml)) {
     const alt = parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion, substKoPub: true })
     if (kopubSubstituted(legacyXml ? secXmls.map(x => x.replace(/<hp:linesegarray\b[\s\S]*?<\/hp:linesegarray>/g, "")) : secXmls, styles, alt)) styles = alt

@@ -19,7 +19,7 @@ import { flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-ta
 describe("쪽보다 높은 칸 나눔 행의 캐시 되돌림", () => {
   const cell = (o: Partial<FlowCellInput>): FlowCellInput => ({ row: 0, rowSpan: 1, height: 0, textWidth: 10000, marginT: 0, marginB: 0, header: false, paras: [], ...o })
   const seg = (v: number, vs = 1000) => ({ v, vs, th: 1000, sp: 600, hs: 10000 })
-  // 줄 0~6400 다섯 줄 뒤 캐시가 되돌린 높이 1900 줄(글자처럼 놓은 표 문단, 앞 줄 끝에 이으면 8000–9900, 본문 10000 에 든다), 그 뒤 줄 다섯(10500 부터 넘친다)
+  // 줄 0~6400 다섯 줄 뒤 캐시가 되돌린 높이 1900 줄(글자처럼 놓은 표 문단, 앞 줄 끝에 이으면 8000~9900, 본문 10000 에 든다), 그 뒤 줄 다섯(10500 부터 넘친다)
   const inline = [{ key: "표", rows: 1 }]
   const paras = [
     { text: "가", segs: [0, 1600, 3200, 4800, 6400].map(v => seg(v)) },
@@ -39,14 +39,14 @@ describe("쪽보다 높은 칸 나눔 행의 캐시 되돌림", () => {
     assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
   })
   it("되돌린 개체 줄이 제 줄 간격보다 많이 남기고 들면 흐름대로(쪽보다 높은 행)", () => {
-    // 되돌린 줄 8000–9200 은 800 남기고 든다(줄 간격 600). 옛 캐시일 수 있다
+    // 되돌린 줄 8000~9200 은 800 남기고 든다(줄 간격 600). 옛 캐시일 수 있다
     const p2 = [paras[0], { text: "", segs: [seg(0, 1200)], inline }, { text: "나", segs: [1800, 3400, 5000, 6600, 8200].map(v => seg(v)) }]
     const t: FlowTable = { rows: 1, cells: [cell({ paras: p2 })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
     const flow = flowTableRows(t, 0, 10000, 0)
     assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
   })
   it("되돌린 줄이 넘친 줄 두 줄 앞이면 흐름대로(쪽보다 높은 행)", () => {
-    // 되돌린 줄 8000–8300, 그 뒤 8900–9400 은 들고 10000–11000 이 넘친다: 되돌림은 넘친 줄 두 줄 앞이라 옛 캐시일 수 있다
+    // 되돌린 줄 8000~8300, 그 뒤 8900~9400 은 들고 10000~11000 이 넘친다: 되돌림은 넘친 줄 두 줄 앞이라 옛 캐시일 수 있다
     const p2 = [paras[0], { text: "", segs: [seg(0, 300)], inline }, { text: "나", segs: [seg(900, 500), ...[2000, 3600, 5200, 6800, 8400].map(v => seg(v))] }]
     const t: FlowTable = { rows: 1, cells: [cell({ paras: p2 })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
     const flow = flowTableRows(t, 0, 10000, 0)
