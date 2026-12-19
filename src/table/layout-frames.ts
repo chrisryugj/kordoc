@@ -382,7 +382,16 @@ export function stampCellParaPages(blocks: IRBlock[]): void {
     if (!cell?.blocks?.length) continue
     stampCellParaPages(cell.blocks)
     const at = CELL_PARA_PAGES.has(cell) ? paraPager(cell, CELL_PAGES.get(cell) ?? b.pageNumber) : undefined
-    if (at) for (const x of cell.blocks) if ((x.type === "paragraph" || x.type === "heading" || x.type === "list") && x.text) x.pageNumber = at(x.text, x.pageNumber)
+    if (at) for (const x of cell.blocks) {
+      if ((x.type === "paragraph" || x.type === "heading" || x.type === "list") && x.text) x.pageNumber = at(x.text, x.pageNumber)
+      // 칸 안 표는 앞 글 문단 쪽보다 앞에 두지 않는다(칸 글 위치 기준): 떠 있는 표는 글자처럼 놓은 표와 달리 제 쪽(ctrlPages)이 없어 바깥 표가 시작한
+      // 쪽을 달고 나왔다(rhwp issue5782 방호장치 시험방법 별표 한컴 PDF 7쪽: 1쪽에서 시작한 표 7행 칸의 "<표 2>" 떠 있는 표가 1쪽). 앞 글 문단보다
+      // 뒤 쪽이면 제 쪽 그대로다(issue5884: 앵커 줄이 다음 쪽인 2×2 표는 1쪽)
+      else if (x.type === "table" && x.pageNumber !== undefined) {
+        const cur = at("", undefined)
+        if (cur !== undefined && x.pageNumber < cur) liftPages([x], cur)
+      }
+    }
   }
 }
 

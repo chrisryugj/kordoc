@@ -67,4 +67,18 @@ describe("rhwp issue5782 방호장치 시험방법 별표 (한컴 PDF 12쪽)", (
       assert.deepEqual([9, 10].map(i => t?.rowPages?.[i]?.start), [8, 9])
     }
   })
+  it("갈린 칸 안 떠 있는 표 블록은 앞 칸 글 문단 쪽(7행 \"<표 2>\" 표는 7쪽)", { skip: !existsSync(doc) }, async () => {
+    const r = await parse(readFileSync(doc))
+    assert.ok(r.success)
+    if (!r.success) return
+    const tables: Array<{ page?: number; head: string }> = []
+    const walk = (bs: typeof r.blocks): void => bs.forEach(b => {
+      if (b.table) {
+        tables.push({ page: b.pageNumber, head: (b.table.cells[0] ?? []).map(c => c?.text ?? "").join("|") })
+        b.table.cells.forEach(row => row?.forEach(c => walk(c?.blocks ?? [])))
+      }
+    })
+    walk(r.blocks)
+    assert.equal(tables.find(t => t.head.startsWith("50V 이하의 전원선용 단자") && t.head.includes("9610-4-4"))?.page, 7)
+  })
 })
