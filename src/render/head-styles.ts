@@ -217,7 +217,7 @@ export function hwpFaceToCssStack(face: string | null | undefined): string {
 }
 
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
-function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>, substKoPub = false): Map<string, string> {
+function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>, substKoPub = false, kopubFallback?: string): Map<string, string> {
   const map = new Map<string, string>()
   const findFaces = (el: Element, depth: number): Element | null => {
     if (depth > 24) return null
@@ -257,6 +257,8 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
       const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined
       const sf = sub?.getAttribute("face")
       if (sf) { face = sf; type = sub!.getAttribute("type") }
+      // 대체 글꼴 항목이 없는 KoPub 은 호출부가 준 기본 대체 글꼴(kopubFallback)로
+      else if (kopubFallback && /^KoPub/.test(face)) face = kopubFallback
     }
     if (id != null && face) map.set(id, face)
     if (id != null && hftIds && type === "HFT") hftIds.add(id)
@@ -351,7 +353,7 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
 }
 
 /** header.xml(구버전 head.xml) → 렌더용 스타일 맵. appMajor = 저장 판(hwpxAppMajor) */
-export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; appBuild?: number; substKoPub?: boolean; xmlVersion?: number }): RenderStyles {
+export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; appBuild?: number; substKoPub?: boolean; xmlVersion?: number; kopubFallback?: string }): RenderStyles {
   const before2024 = opts?.appMajor !== undefined && opts.appMajor > 0 && opts.appMajor < 13
   // 새 빌드는 휴먼명조 “ ” 를 반각으로 잰다 — 한컴 저장본: 2024 3901·2022 4605 문단은 반각이라야 줄 나눔이 맞고, 2024 3050·2022 4426 이하는 전각
   const major = opts?.appMajor ?? 0, build = opts?.appBuild ?? 0
@@ -369,11 +371,11 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   const legacyCase = opts?.xmlVersion !== undefined && opts.xmlVersion < 1.3
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
   const hftHangul = new Set<string>(), hftLatin = new Set<string>()
-  const sk = !!opts?.substKoPub
-  const hangulFonts = collectHangulFonts(root, "HANGUL", hftHangul, sk)
-  const latinFonts = collectHangulFonts(root, "LATIN", hftLatin, sk)
+  const sk = !!opts?.substKoPub, fb = opts?.kopubFallback
+  const hangulFonts = collectHangulFonts(root, "HANGUL", hftHangul, sk, fb)
+  const latinFonts = collectHangulFonts(root, "LATIN", hftLatin, sk, fb)
   const hftHanja = new Set<string>(), hftJapanese = new Set<string>(), hftSymbol = new Set<string>()
-  const langFonts = { hanja: [collectHangulFonts(root, "HANJA", hftHanja, sk), hftHanja], japanese: [collectHangulFonts(root, "JAPANESE", hftJapanese, sk), hftJapanese], symbol: [collectHangulFonts(root, "SYMBOL", hftSymbol, sk), hftSymbol] } as const
+  const langFonts = { hanja: [collectHangulFonts(root, "HANJA", hftHanja, sk, fb), hftHanja], japanese: [collectHangulFonts(root, "JAPANESE", hftJapanese, sk, fb), hftJapanese], symbol: [collectHangulFonts(root, "SYMBOL", hftSymbol, sk, fb), hftSymbol] } as const
   // 탭 정의 — 문단의 tabPrIDRef 는 워크가 끝난 뒤 해석(순서 무관)
   const autoTabPr = new Set<string>()
   const paraTabRef = new Map<string, string>()

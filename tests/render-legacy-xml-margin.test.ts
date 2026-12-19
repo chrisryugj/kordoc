@@ -41,6 +41,27 @@ describe("xmlVersion 1.3 미만 HWPX 의 case 여백 값", () => {
   })
 })
 
+describe("rhwp issue1891 80168 규제영향분석서 HWPX (xmlVersion 1.2, 한컴 PDF 156쪽)", () => {
+  // 옛 표기로 읽은 여백으로 한컴이 다시 짰다: 저장 줄(원본 HWP 의 줄)을 버리고 다시 짜면 PDF 와 블록 쪽 어긋남 0
+  const doc = fileURLToPath(new URL("../bench/corpus/rhwp/issue1891/80168_regulatory_analysis.hwpx", import.meta.url))
+  it("렌더·reflowPages 156쪽", { skip: !existsSync(doc) }, async () => {
+    const buf = readFileSync(doc)
+    const laid = await layoutDocument(buf)
+    const r = await parse(buf, { reflowPages: true })
+    assert.deepEqual([laid.scene.pages.length, r.success ? r.metadata?.pageCount : 0], [156, 156])
+  })
+})
+
+describe("KoPub 대체 글꼴 항목이 없을 때의 기본 대체 글꼴", () => {
+  const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"'
+  const kp = `<hh:head ${ns}><hh:refList><hh:fontfaces><hh:fontface lang="HANGUL" fontCnt="1"><hh:font id="0" face="KoPub돋움체 Light" type="TTF" isEmbedded="0"/></hh:fontface></hh:fontfaces>` +
+    `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/></hh:charPr></hh:charProperties></hh:refList></hh:head>`
+  it("kopubFallback 을 주면 대체 글꼴 항목이 없는 KoPub 을 그 글꼴로 잰다", () => {
+    assert.equal(parseRenderStyles(kp, { substKoPub: true }).charPr.get("0")?.face, "KoPub돋움체 Light")
+    assert.equal(parseRenderStyles(kp, { substKoPub: true, kopubFallback: "한컴바탕" }).charPr.get("0")?.face, "한컴바탕")
+  })
+})
+
 describe("rhwp issue1891 86712 규제영향분석서 HWPX (xmlVersion 1.2, 한컴 PDF 64쪽)", () => {
   const doc = fileURLToPath(new URL("../bench/corpus/rhwp/issue1891/86712_regulatory_analysis.hwpx", import.meta.url))
   it("렌더·reflowPages 64쪽", { skip: !existsSync(doc) }, async () => {

@@ -240,10 +240,21 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     secXmls.push(xml)
   }
 
-  // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서 — 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env)
+  // version.xml xmlVersion 1.3 미만인데 hp:case 여백이 있는 문서(rhwp 가 HWP 를 바꾼 사본): 한컴은 여백을 옛 표기로 읽어(head-styles) 다시 짠다.
+  // 저장 줄은 원본 HWP 의 줄이라 버린다(rhwp issue1891 80168 HWPX 한컴 2020 PDF 156쪽: 저장 줄로 그리면 155쪽·블록 어긋남 144, 다시 짜면 156쪽·0.
+  // 같은 꼴 PDF 짝 넷(issue1510·1535·1549·1663)은 어느 쪽이든 어긋남 0)
+  // (구역 DOM 을 읽은 뒤 줄 캐시를 지운다: 아래 구역 순회)
+  const legacyXml = xmlVersion !== undefined && xmlVersion < 1.3 && !!headXml && /<hp:case\b[^>]*>\s*<hh:margin\b/.test(headXml)
+
+  // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서 — 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env). 줄 캐시를 버리는 문서는 저장 줄 없이 본다
   if (headXml && hasKoPubSubst(headXml)) {
     const alt = parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion, substKoPub: true })
-    if (kopubSubstituted(secXmls, styles, alt)) styles = alt
+    if (kopubSubstituted(legacyXml ? secXmls.map(x => x.replace(/<hp:linesegarray\b[\s\S]*?<\/hp:linesegarray>/g, "")) : secXmls, styles, alt)) styles = alt
+  }
+  // 위 사본은 원본의 대체 글꼴 항목을 뺐다: 저장 줄을 버렸으니 KoPub 폭을 증언하는 줄이 없다(font-env 와 같은 판단). 한컴의 기본 대체 글꼴로
+  // 잰다(issue1891 86712 HWPX 한컴 PDF 64쪽: KoPub 자리를 한컴바탕으로 찍었다. KoPub 폭이면 65쪽)
+  else if (headXml && legacyXml && /<hh:font\b[^>]*\bface="KoPub[^"]*"[^>]*\btype="TTF"/.test(headXml)) {
+    styles = parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion, substKoPub: true, kopubFallback: "한컴바탕" })
   }
 
   const masterPages = new Map<string, Element>()
@@ -329,6 +340,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     const whole = doc.documentElement as unknown as Element
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
     options?.probe?.section(secFiles[si], whole)
+    if (legacyXml) for (const lsa of Array.from(whole.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "linesegarray")) lsa.parentNode?.removeChild(lsa)
     for (const [part, root] of splitSectionParts(whole).entries()) {
       options?.probe?.alias(root, secFiles[si])
       const secPr = findFirst(root, "secPr")
