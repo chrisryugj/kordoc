@@ -316,10 +316,15 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 한 쪽에 드는 행에서 칸 글 줄의 되돌림이 넘치는 줄 두 줄 앞까지면 거기서 가른다: 흐름이 줄 높이를 한컴보다 덜 잰 쪽 바닥 줄(licbyl 고압가스
           // 재검사기간 별표 한컴 PDF: "차. 자동차용 압축천연가스" 줄부터 3쪽, 행 높이로 흘리면 다음 문단에서 갈랐다. licbyl 대기환경보전법 시행규칙
           // 자동차 등의 종류 별표 한컴 PDF 5쪽: 비고 "6의2." 둘째 줄부터 5쪽, 흐름은 두 줄 아래에서 넘쳤다). 쪽보다 높은 행의 되돌림은 옛
-          // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF)
+          // 캐시일 수 있어 흐름대로 둔다(rhwp issue1891·issue5966 한컴 2020 PDF). 다만 넘친 줄 바로 앞 줄이 되돌린 글자처럼 놓은 표 줄이고 본문 바닥에
+          // 제 줄 간격보다 적게 남기고 들면 거기서 가른다(rhwp issue5782 방호장치 시험방법 별표 한컴 PDF 12쪽: 7행 "<표 1>" 줄이 54 남기고 들어 앞 쪽에
+          // 두면 8~12행이 한 쪽에 모여 11쪽). 글 줄은 흐름대로다(issue5966 옛 캐시: 넘친 줄 바로 앞 되돌린 글 줄이 33·403·456 남김, 줄 간격 660.
+          // issue1891: 1680·575 남김, 줄 간격 960·320)
+          const tight = (j: number): boolean => j === at - 1 && !!c.paras[ls[j][2].para]?.inline?.length
+            && avail - c.marginB - (c.marginT + ls[j][1] - off) < ls[at][0] - ls[j][1]
           // 쪽 높이 캐시의 되돌림이라도 이 쪽 조각 들머리에서 그 줄까지가 저장 vertpos(+1000)보다 짧으면 이미 이 쪽 줄이다: 앞 부분의 중첩 표가 쪽을
           // 넘겨 흐름이 그 쪽에 와 있다(table_giant_cell_overfill 표 7: 세 쪽에 걸친 중첩 표 끝 쪽 8000 아래 10132 에 저장된 빈 문단들, 한컴 PDF 40쪽)
-          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) ||
+          const brk = ls.findIndex((l, j) => j < at && l[0] > ls[0][0] && l[2].brk && (l[2].nest?.cell !== undefined || (!l[2].nest && ((j >= at - 2 && rowH[r] <= body) || tight(j) ||
             (pagedResets(c, body) && !(l[2].raw !== undefined && l[0] - cut0 <= l[2].raw + 1000))))))
           const span = (v: number): number => Math.ceil((end - v + c.marginT + c.marginB) / Math.max(1, body - contTop - outB))
           if (brk > 0 && span(ls[brk][0]) === span(ls[at][0])) at = brk

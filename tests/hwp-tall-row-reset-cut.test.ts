@@ -1,0 +1,70 @@
+/**
+ * 쪽보다 높은 칸 나눔 행에서 흐름이 넘친 줄 바로 앞 줄이 캐시가 가른 글자처럼 놓은 표 줄(되돌림)이고 그 줄이 제 줄 간격보다 적게 남기고 들면
+ * 거기서 가른다.
+ *
+ * rhwp issue5782 방호장치 시험방법 별표(한컴 2022 PDF 12쪽, 같은 바이트의 issue6122 PDF): 7행 내용 칸 넷째 문단 "<표 1>" 줄(높이 13311)을
+ * 캐시가 다음 쪽으로 넘겼다(줄 vertpos 0). 흐름은 그 줄이 본문 바닥에 54 남기고 든다고 보아 6쪽에 두었고, 한 줄씩 앞당겨진 끝 쪽 몫이
+ * 짧아져 8~12행을 한 쪽에 모아 11쪽이었다. PDF 는 그 줄부터 7쪽, 8쪽 끝 행이 9행, 10행부터 9쪽.
+ *
+ * 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
+ */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parse } from "../src/index.js"
+import { flowTableRows, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+
+describe("쪽보다 높은 칸 나눔 행의 캐시 되돌림", () => {
+  const cell = (o: Partial<FlowCellInput>): FlowCellInput => ({ row: 0, rowSpan: 1, height: 0, textWidth: 10000, marginT: 0, marginB: 0, header: false, paras: [], ...o })
+  const seg = (v: number, vs = 1000) => ({ v, vs, th: 1000, sp: 600, hs: 10000 })
+  // 줄 0~6400 다섯 줄 뒤 캐시가 되돌린 높이 1900 줄(글자처럼 놓은 표 문단, 앞 줄 끝에 이으면 8000–9900, 본문 10000 에 든다), 그 뒤 줄 다섯(10500 부터 넘친다)
+  const inline = [{ key: "표", rows: 1 }]
+  const paras = [
+    { text: "가", segs: [0, 1600, 3200, 4800, 6400].map(v => seg(v)) },
+    { text: "", segs: [seg(0, 1900)], inline },
+    { text: "나", segs: [2500, 4100, 5700, 7300, 8900].map(v => seg(v)) },
+  ]
+  it("흐름이 넘친 줄 바로 앞의 되돌린 개체 줄부터 다음 쪽", () => {
+    const t: FlowTable = { rows: 1, cells: [cell({ paras })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
+    const flow = flowTableRows(t, 0, 10000, 0)
+    assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+  })
+  it("되돌린 줄이 글 줄이면 흐름대로(쪽보다 높은 행)", () => {
+    // rhwp issue5966 가맹사업 심사지침(한컴 PDF 142쪽, 옛 캐시): 넘친 줄 바로 앞 되돌린 글 줄(높이 1100)이 33·403·456 남기고 든다(줄 간격 660). PDF 는 흐름대로
+    const p2 = [paras[0], { text: "다", segs: [seg(0, 1900)] }, paras[2]]
+    const t: FlowTable = { rows: 1, cells: [cell({ paras: p2 })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
+    const flow = flowTableRows(t, 0, 10000, 0)
+    assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+  })
+  it("되돌린 개체 줄이 제 줄 간격보다 많이 남기고 들면 흐름대로(쪽보다 높은 행)", () => {
+    // 되돌린 줄 8000–9200 은 800 남기고 든다(줄 간격 600). 옛 캐시일 수 있다
+    const p2 = [paras[0], { text: "", segs: [seg(0, 1200)], inline }, { text: "나", segs: [1800, 3400, 5000, 6600, 8200].map(v => seg(v)) }]
+    const t: FlowTable = { rows: 1, cells: [cell({ paras: p2 })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
+    const flow = flowTableRows(t, 0, 10000, 0)
+    assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+  })
+  it("되돌린 줄이 넘친 줄 두 줄 앞이면 흐름대로(쪽보다 높은 행)", () => {
+    // 되돌린 줄 8000–8300, 그 뒤 8900–9400 은 들고 10000–11000 이 넘친다: 되돌림은 넘친 줄 두 줄 앞이라 옛 캐시일 수 있다
+    const p2 = [paras[0], { text: "", segs: [seg(0, 300)], inline }, { text: "나", segs: [seg(900, 500), ...[2000, 3600, 5200, 6800, 8400].map(v => seg(v))] }]
+    const t: FlowTable = { rows: 1, cells: [cell({ paras: p2 })], cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }
+    const flow = flowTableRows(t, 0, 10000, 0)
+    assert.deepEqual(flow?.linePages?.[0], [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+  })
+})
+
+describe("rhwp issue5782 방호장치 시험방법 별표 (한컴 PDF 12쪽)", () => {
+  const doc = fileURLToPath(new URL("../bench/corpus/rhwp/issue5782/2181727_press_guard_test_methods.hwp", import.meta.url))
+  it("12쪽, 9행은 8쪽 끝 행이고 10행부터 9쪽", { skip: !existsSync(doc) }, async () => {
+    const buf = readFileSync(doc)
+    for (const opts of [{}, { reflowPages: true }]) {
+      const r = await parse(buf, { rowPages: true, layoutTables: "keep", ...opts })
+      assert.ok(r.success)
+      if (!r.success) return
+      assert.equal(r.metadata?.pageCount, 12)
+      const t = r.blocks.find(b => b.table)?.table
+      assert.deepEqual([9, 10].map(i => t?.rowPages?.[i]?.start), [8, 9])
+    }
+  })
+})
