@@ -7,7 +7,6 @@
  * 보통 HWPX 를 쓴다.
  */
 
-import { createRequire } from "module"
 import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData, sectionLimitWarning, collectSections, type Hwp5Container } from "../parser.js"
 import { decompressStream, readRecords, FLAG_TRACK_CHANGES, TAG_SHAPE_COMPONENT_PICTURE } from "../record.js"
 import { isHwp5TableCtrl } from "../table-ids.js"
@@ -28,9 +27,6 @@ export interface HwpToHwpxOptions {
    *  HWP 3.x·HWPML 도 서식 그대로. "auto": 한/글이 있으면 hancom, 없으면 kordoc */
   engine?: "kordoc" | "hancom" | "auto"
 }
-
-const require = createRequire(import.meta.url)
-const CFB: { read(d: Buffer, o: { type: "buffer" }): unknown; find(c: unknown, p: string): { content?: Buffer | Uint8Array } | null } = require("cfb")
 
 const TAG_BIN_DATA = 0x12
 const TAG_MEMO_SHAPE = 0x5c

@@ -22,7 +22,7 @@
  * 배포용·암호·DRM 문서는 본문이 암호화돼 있어 거부한다.
  */
 
-import { createRequire } from "module"
+import cfb from "cfb"
 import { deflateRawSync, inflateRawSync, constants as zlibConstants } from "zlib"
 import {
   decompressStream, parseFileHeader, iterateRecords, isExtendedOnlyCtrlChar,
@@ -44,8 +44,7 @@ import type { RedactHit } from "./redact.js"
 import { KordocError } from "./utils.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
 
-const require = createRequire(import.meta.url)
-const CFB: CfbModule = require("cfb")
+const CFB = cfb as CfbModule
 
 interface CfbEntry { name?: string; type?: number; content?: Buffer | Uint8Array; size?: number }
 interface CfbContainer { FileIndex: CfbEntry[]; FullPaths: string[] }

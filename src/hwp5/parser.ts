@@ -1,6 +1,6 @@
 /** HWP 5.x 바이너리 파서 — OLE2 컨테이너 → 섹션 → Markdown */
 
-import { createRequire } from "node:module"
+import writer from "cfb"
 import { deflateRawSync } from "node:zlib"
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
@@ -532,7 +532,6 @@ function prepareChartRenderSource(
     if (noOleRecords) return { chartRenderBuffer: null }
     if (!copy) return { chartAnchorPages, ...(chartTableAnchorPages.size ? { chartTableAnchorPages } : {}) }
 
-    const writer: Pick<typeof import("cfb"), "utils" | "write"> = createRequire(import.meta.url)("cfb")
     const render = writer.utils.cfb_new()
     for (const [i, originalPath] of paths.entries()) {
       const path = originalPath.toLowerCase()

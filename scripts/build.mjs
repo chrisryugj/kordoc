@@ -10,7 +10,7 @@ const root = new URL("../", import.meta.url)
 const dist = new URL("dist/", root)
 const wasm = new URL("src/pdf/hayro-pdf.wasm", root)
 const pkg = JSON.parse(await readFile(new URL("package.json", root), "utf8"))
-const external = Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }).filter(name => name !== "cfb")
+const external = Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies })
 const common = {
   absWorkingDir: fileURLToPath(root), outdir: fileURLToPath(dist),
   platform: "node", target: "node20", bundle: true, sourcemap: true, external,
