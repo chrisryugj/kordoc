@@ -23,6 +23,7 @@ export const OP_DATE1904 = 0x0022
 export const OP_FILEPASS = 0x002f
 export const OP_FORMAT = 0x041e
 export const OP_XF = 0x00e0
+export const OP_FONT = 0x0031
 
 // Worksheet 서브스트림 — 셀
 export const OP_NUMBER = 0x0203

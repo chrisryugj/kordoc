@@ -34,12 +34,13 @@ import {
   OP_CODEPAGE,
   OP_DATE1904,
   OP_FORMAT,
-  OP_XF,
+  OP_XF, OP_FONT,
   DT_GLOBALS,
   DT_WORKSHEET,
   type BiffRecord,
 } from "./record.js"
-import { decodeSST } from "./sst.js"
+import { decodeSSTRuns, type SstRun } from "./sst.js"
+import type { ScriptKind } from "../script-tags.js"
 import { extractSheetCells, BIFF8_COLS, type RawSheet, type CellValue } from "./cell.js"
 import { decodeUtf16Le } from "./encoding.js"
 import { dateKindOfFmt, dateSerialToIso, digitFormat, percentDecimals, percentText, type DateKind, type DigitFormat, type PercentDigits } from "../xlsx/parser.js"
@@ -95,6 +96,8 @@ function decodeBoundSheet(data: Buffer): BoundSheet | null {
 interface GlobalsResult {
   sheets: BoundSheet[]
   sst: string[]
+  /** isst → 첨자 run (첨자 run 이 든 문자열만) */
+  sstRuns: Map<number, SstRun[]>
   codePage: number
   encrypted: boolean
   /** XF 인덱스(ixfe) → 날짜 서식 종류 (날짜 아닌 xf는 미포함) */
@@ -139,6 +142,7 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
   let date1904 = false
   const customFormats = new Map<number, string>()
   const xfFmtIds: number[] = [] // XF 레코드 순서 = ixfe 인덱스
+  const fontScripts: Array<ScriptKind | null> = [] // Font 레코드 순서의 sss
 
   // 첫 BOF는 records[0]이어야 함
   const firstBof = records[0]
@@ -169,6 +173,10 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
     } else if (r.opcode === OP_FORMAT) {
       const f = decodeFormatRecord(r.data)
       if (f) customFormats.set(f.ifmt, f.code)
+    } else if (r.opcode === OP_FONT) {
+      // Font: dyHeight(2) flags(2) icv(2) bls(2) sss(2) …, sss 1 = 위첨자, 2 = 아래첨자 ([MS-XLS] 2.4.122)
+      const sss = r.data.length >= 10 ? r.data.readUInt16LE(8) : 0
+      fontScripts.push(sss === 1 ? "sup" : sss === 2 ? "sub" : null)
     } else if (r.opcode === OP_XF && r.data.length >= 4) {
       // XF 구조: ifnt(2) ifmt(2) ... — ifmt만 필요
       xfFmtIds.push(r.data.readUInt16LE(2))
@@ -192,9 +200,11 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
 
   // SST는 Globals 내부 어딘가 — 전체 records 검색하되 첫 EOF 이전만
   const globalsRecords = records.slice(0, i)
-  const sst = decodeSST(globalsRecords)
+  // FontIndex: 4 는 없는 번호라 4 보다 크면 하나 앞 Font 레코드 ([MS-XLS] 2.5.129)
+  const scriptOf = fontScripts.some(Boolean) ? (ifnt: number) => (ifnt === 4 ? null : fontScripts[ifnt > 4 ? ifnt - 1 : ifnt] ?? null) : undefined
+  const { strings: sst, runs: sstRuns } = decodeSSTRuns(globalsRecords, scriptOf)
 
-  return { sheets, sst, codePage, encrypted, dateXfs, digitXfs, percentXfs, date1904, endIndex: i }
+  return { sheets, sst, sstRuns, codePage, encrypted, dateXfs, digitXfs, percentXfs, date1904, endIndex: i }
 }
 
 // ─── 시트 BOF 인덱스 찾기 ─────────────────────────
@@ -404,7 +414,7 @@ export function parseXlsDocumentSync(
     readBofs.set(bofIdx, meta.name)
 
     try {
-      const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum)
+      const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum, globals.sstRuns)
       if (sheet.capped) {
         warnings.push({ page: i + 1, message: `시트 "${meta.name}": 칸이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 칸은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
       }
