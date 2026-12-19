@@ -61,5 +61,26 @@ export function kopubSubstituted(secXmls: string[], base: RenderStyles, alt: Ren
     if (seen >= 60) break
   }
   // 뚜렷할 때만 — 두 폭의 차가 몇 문단뿐이면 줄 나눔이 글꼴 말고 다른 까닭으로 갈린 것이다
-  return b >= a + 5 && b > a * 1.1
+  if (b >= a + 5 && b > a * 1.1) return true
+  // KoPub 글자가 든 두 줄+ 저장 문단이 하나도 없으면 KoPub 폭을 증언하는 줄이 없다: 대체 글꼴 항목대로 KoPub 이 없는 PC 로 본다.
+  // 한컴 PDF 짝 KoPub 글자 문서 33개(rhwp·korea-kr 등)에서 1개 좋아지고(rhwp 86712 HWP 옛 표본, 한컴 2024 PDF 65쪽: 표 칸 KoPub돋움체 Light 문단을
+  // 한컴바탕으로 찍었다. 렌더 66 → 65쪽) 나빠진 것 0. 저장 줄로 그린 KoPub 문단은 폭이 쪽에 영향이 없다
+  return !kopubSaved(secXmls, base)
+}
+
+/** KoPub 글꼴(한글·라틴)을 쓰는 글자 모양으로 쓴 글이 든 두 줄 이상 저장 문단이 있나 */
+function kopubSaved(secXmls: string[], styles: RenderStyles): boolean {
+  const kp = new Set<string>()
+  for (const [id, cs] of styles.charPr) if (/^KoPub/.test(cs.face ?? "") || /^KoPub/.test(cs.latin?.face ?? "")) kp.add(id)
+  if (kp.size === 0) return false
+  for (const xml of secXmls) {
+    const root = createXmlParser().parseFromString(xml, "text/xml").documentElement as unknown as Element
+    for (const p of Array.from(root.getElementsByTagName("hp:p")) as unknown as Element[]) {
+      const kids = elements(p)
+      const lsa = kids.find(e => ln(e) === "linesegarray")
+      if (!lsa || elements(lsa).filter(e => ln(e) === "lineseg").length < 2) continue
+      if (kids.some(r => ln(r) === "run" && kp.has(r.getAttribute("charPrIDRef") ?? "") && elements(r).some(t => ln(t) === "t" && (t.textContent ?? "").trim() !== ""))) return true
+    }
+  }
+  return false
 }
