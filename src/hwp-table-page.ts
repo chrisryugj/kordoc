@@ -309,6 +309,33 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
       first = false
       continue
     }
+    // 캐시가 칸 줄을 되돌려(쪽에서 갈라) 저장한 행이 흐름으로는 이 쪽에 다 들어도, 남는 자리가 되돌린 줄 한 줄 몫(줄 높이 + 앞 줄 간격 + 칸 위아래
+    // 여백)보다 작으면 캐시 갈림을 따른다: 그만큼은 행 높이 어림(여러 행 칸 몫·자란 칸 등)이 한컴과 다를 수 있는 폭이다(licbyl 총포ㆍ도검ㆍ화약류 행정처분
+    // 기준 별표 한컴 PDF 15쪽: 남는 자리 297·384 인 갈린 행을 한 쪽에 두면 "비고 1." 이 한 쪽 앞. rhwp task2287 교육과정 지도 한컴 2022 PDF 415쪽:
+    // 남는 자리 6~1324 인 갈린 행 열여섯을 따르면 parse 414 → 415쪽, 블록 쪽 어긋남 168 → 21). 쪽 맨 위 행은 보지 않는다
+    if (t.cellSplit && r >= hdr && !first && rowCells.length > 0 && y + h + outB <= body) {
+      const ks = rowCells.filter(k => lines[k].some(l => l[2].brk && !l[2].nest))
+      const oneLine = (k: number): number => {
+        const ls = lines[k], b = ls.findIndex(l => l[2].brk && !l[2].nest)
+        return b > 0 ? ls[b][1] - ls[b - 1][1] + t.cells[k].marginT + t.cells[k].marginB : 0
+      }
+      if (ks.length && body - (y + h + outB) < Math.max(...ks.map(oneLine))) {
+        let rem = 0
+        for (const k of ks) {
+          const ls = lines[k], c = t.cells[k], b = ls.findIndex(l => l[2].brk && !l[2].nest)
+          cutAt.set(k, [[ls[b][0], page + 1]])
+          rem = Math.max(rem, Math.max(...ls.map(l => l[1])) - ls[b][0] + c.marginT + c.marginB + (ls[b][2].rep ?? 0))
+        }
+        const startPage = page
+        next()
+        rowPage.push(startPage)
+        rowEnd.push(page)
+        carry = [page, rem]
+        y += rem
+        first = false
+        continue
+      }
+    }
     if (t.cellSplit && r >= hdr && rowCells.length > 0 && y + h + outB > body) {
       let startPage = -1, textEnd = -1
       const from = new Map<number, number>()
