@@ -1,7 +1,7 @@
 import JSZip from "jszip"
 import { z } from "zod"
 import type { ChartLayoutBatch } from "./chart-batch.js"
-import { ChartLayoutStopped, openChartLayout, type ChartLayoutEngine } from "./chart-layout.js"
+import { ChartLayoutStopped, openChartLayout, type ChartLayoutDoc, type ChartLayoutEngine } from "./chart-layout.js"
 import { loadSharp, type SharpFactory } from "../image/webp.js"
 import { hasRequestedPagesAfter, parsePageRange } from "../page-range.js"
 import { isOldHwpFile } from "../detect.js"
@@ -60,7 +60,7 @@ const cellOleControl = oleControl.omit({ headerFooter: true }).extend({
   }).strict()]),
 }).strict()
 type OleControl = z.infer<typeof oleControl> | z.infer<typeof cellOleControl>
-type ChartSource = Pick<InternalParseResult, "chartAnchorPages" | "chartTableAnchorPages" | "nativeChartImages" | "chartRenderProxyPrefix" | "readChartOle">
+type ChartSource = Pick<InternalParseResult, "completeChartOleRefs" | "chartAnchorPages" | "chartTableAnchorPages" | "nativeChartImages" | "chartRenderProxyPrefix" | "readChartOle">
 
 interface ChartAsset {
   pageNumber?: number
@@ -77,11 +77,11 @@ function boxKey({ x, y, width, height }: ChartOperation["bbox"]): string {
   return [x, y, width, height].map(value => Math.round(value * 10)).join(":")
 }
 
-function pageOleControls(json: string | null, includeCells: boolean): Map<string, OleControl> {
+function pageOleControls(json: string | null, includeCells: boolean) {
   const anchors = new Map<string, OleControl>()
   const seen = new Set<string>()
   try {
-    if (json === null) return anchors
+    if (json === null) return { anchors, complete: false }
     const { controls } = controlLayout.parse(JSON.parse(json))
     for (const value of controls) {
       const bounds = oleBounds.safeParse(value)
@@ -104,10 +104,38 @@ function pageOleControls(json: string | null, includeCells: boolean): Map<string
           && data.cellIdx === path.cellIndex && data.cellParaIdx === path.cellParaIndex) anchors.set(key, data)
       }
     }
+    return { anchors, complete: controls.length === anchors.size }
   } catch {
     anchors.clear()
+    return { anchors, complete: false }
   }
-  return anchors
+}
+
+async function checkOlePages(doc: ChartLayoutDoc, total: number, source: ChartSource, pages: Array<Map<string, OleControl> | Error>): Promise<boolean> {
+  const refs = source.completeChartOleRefs
+  if (!refs) return false
+  let expected = 0
+  for (const section of refs.values()) expected += section.size
+  if (!expected || expected > MAX_CHARTS) return false
+  const seen = new Set<string>()
+  for (let index = 0; index < total; index++) {
+    const { anchors, complete } = pageOleControls(await doc.oleControls(index), true)
+    pages.push(anchors)
+    if (!complete) return false
+    for (const control of anchors.values()) {
+      const { secIdx, paraIdx, controlIdx } = control
+      const cell = "outerTableControlIdx" in control
+      if (!cell && control.headerFooter) return false
+      const saved = cell ? source.chartTableAnchorPages?.get(secIdx)?.get(paraIdx)?.get(control.outerTableControlIdx)
+        : source.chartAnchorPages?.get(secIdx)?.get(paraIdx)
+      if (saved !== index + 1) return false
+      const address = cell ? `${paraIdx}:${control.outerTableControlIdx}:${control.cellIdx},${control.cellParaIdx}` : `${paraIdx}:${controlIdx}:`
+      const key = `${secIdx}:${address}`
+      if (!refs.get(secIdx)?.has(address) || seen.has(key)) return false
+      seen.add(key)
+    }
+  }
+  return seen.size === expected
 }
 
 function proxyKey(width: number, height: number, id?: number): string {
@@ -430,6 +458,16 @@ export async function renderChartImages(
         warn("조판 엔진과 문서의 쪽 수가 달라 요청 범위의 차트 그림을 생략했습니다")
         return result
       }
+      const checked: Array<Map<string, OleControl> | Error> = []
+      let skipEmpty = false
+      if (anchors.completeChartOleRefs && !countMismatch && !sectionMode && !nativeCharts && !chartProxyPrefix && !wanted && total <= MAX_PAGES) {
+        try {
+          skipEmpty = await checkOlePages(doc, total, anchors, checked)
+        } catch (err) {
+          if (err instanceof ChartLayoutStopped) throw err
+          checked.push(err instanceof Error ? err : new Error("Invalid control layout"))
+        }
+      }
       let omittedUnanchored = false
       let unanchoredAtEnd = false
       const seenRunningCharts = new Set<string>()
@@ -443,8 +481,11 @@ export async function renderChartImages(
             if (pageNumber > pagination.pageCount) throw new Error("Unmapped chart section")
           }
           const native = !countMismatch && nativeByPage.get(pageNumber)
-          const controls = savedPages || tablePages || sectionMode || readChartOle
-            ? pageOleControls(await doc.oleControls(index), !!tablePages || !!readChartOle) : undefined
+          const layout = checked[index]
+          if (layout instanceof Error) throw layout
+          const controls = layout ?? (savedPages || tablePages || sectionMode || readChartOle
+            ? pageOleControls(await doc.oleControls(index), !!tablePages || !!readChartOle).anchors : undefined)
+          if (skipEmpty && controls?.size === 0) continue
           if (!countMismatch && wanted && !wanted.has(pageNumber) && ![...(controls?.values() ?? [])].some(control => {
             const page = savedControlPage(control)
             return page !== undefined && wanted?.has(page)
