@@ -12,6 +12,7 @@ import { detectImageMime } from "../hwp5/images.js"
 import { toPlainMarkdown } from "../plain-markdown.js"
 import { toHtmlTables } from "../html-tables.js"
 import { htmlCellLinks } from "../html-cell-links.js"
+import { chartBatch, ChartLayoutBatch, type ChartBatchOptions } from "../render/chart-batch.js"
 import { createOutputGuard } from "./output-path.js"
 
 export const ocrModes = new Map<string, boolean | "force" | undefined>([
@@ -57,6 +58,22 @@ export async function convertFiles(
   assertSafeOutputs = createOutputGuard(files),
   writeBatchDiagnostic?: (text: string) => void,
 ): Promise<boolean> {
+  const batch = files.length > 1 && opts.chartImages && opts.images !== false ? new ChartLayoutBatch() : undefined
+  try {
+    return await convertSequentially(files, opts, writeOutput, assertSafeOutputs, writeBatchDiagnostic, batch)
+  } finally {
+    batch?.close()
+  }
+}
+
+async function convertSequentially(
+  files: string[],
+  opts: OptionValues,
+  writeOutput: (text: string) => void,
+  assertSafeOutputs: ReturnType<typeof createOutputGuard>,
+  writeBatchDiagnostic?: (text: string) => void,
+  batch?: ChartLayoutBatch,
+): Promise<boolean> {
   const showProgress = !opts.silent && !writeBatchDiagnostic
   const writeDiagnostic = writeBatchDiagnostic ?? (text => { process.stderr.write(text) })
   let failed = false
@@ -94,7 +111,8 @@ export async function convertFiles(
         process.stderr.write(`[kordoc] ${filePrefix}${fileName} (${shown ?? format}) ...`)
       }
 
-      const parseOptions: ParseOptions = { filePath: absPath }
+      const parseOptions: ParseOptions & ChartBatchOptions = { filePath: absPath }
+      if (batch) parseOptions[chartBatch] = batch
       if (opts.pages) parseOptions.pages = opts.pages as string
       if (opts.headerFooter === false) parseOptions.removeHeaderFooter = false
       if (opts.tables === false) parseOptions.tables = false

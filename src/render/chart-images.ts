@@ -1,5 +1,6 @@
 import JSZip from "jszip"
 import { z } from "zod"
+import type { ChartLayoutBatch } from "./chart-batch.js"
 import { ChartLayoutStopped, openChartLayout, type ChartLayoutEngine } from "./chart-layout.js"
 import { loadSharp, type SharpFactory } from "../image/webp.js"
 import { hasRequestedPagesAfter, parsePageRange } from "../page-range.js"
@@ -337,6 +338,7 @@ export async function renderChartImages(
   options: Pick<ParseOptions, "pages" | "password" | "signal">,
   warnings: ParseWarning[],
   anchors: ChartSource,
+  batch?: ChartLayoutBatch,
 ): Promise<ChartImages> {
   const { nativeChartImages: nativeCharts, chartRenderProxyPrefix: chartProxyPrefix, readChartOle } = anchors
   const result: ChartImages = { assets: [] }
@@ -376,7 +378,7 @@ export async function renderChartImages(
   let engine: ChartLayoutEngine | null = null
   try {
     const sharp = await loadSharp()
-    engine = sharp ? await openChartLayout(inputBytes, options.signal) : null
+    engine = sharp ? await openChartLayout(inputBytes, options.signal, batch) : null
     if (!engine || !sharp) {
       warn("차트 그림 추출에는 @rhwp/core 와 sharp 가 필요합니다 (npm install @rhwp/core sharp)")
       return result
