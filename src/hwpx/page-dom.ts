@@ -32,6 +32,23 @@ export function paraText(p: Element): string {
   return s
 }
 
+/**
+ * 렌더러가 찍지 않는 빈 구역인가: 최상위 문단 글이 공백뿐이고 run 에는 구역 정의(바탕쪽 없음)·단 정의 컨트롤·글만 있다.
+ * 렌더러의 판정(svg-render: 글·개체 없는 문단만, 바탕쪽 없음)보다 좁게 본다 — 여기서 빈 구역이면 렌더러도 빈 구역이다
+ */
+export function blankSection(root: Element): boolean {
+  return childElements(root).every(p => localName(p) === "p" && childElements(p).every(r => {
+    const n = localName(r)
+    if (n === "linesegarray") return true
+    return n === "run" && childElements(r).every(c => {
+      const m = localName(c)
+      if (m === "secPr") return !childElements(c).some(x => localName(x) === "masterPage")
+      if (m === "ctrl") return childElements(c).every(x => localName(x) === "colPr")
+      return m === "t" && childElements(c).length === 0 && (c.textContent ?? "").trim() === ""
+    })
+  }))
+}
+
 /** 줄 캐시 없는 본문 문단에 앞 문단 끝으로 채운 줄(fillMissingSegs) */
 const FILLED = new WeakMap<Element, Element[]>()
 

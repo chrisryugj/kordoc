@@ -264,6 +264,19 @@ function hwp5CellParaPages(
   }
 }
 
+/** "secd" 구역 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
+const CTRL_ID_SECD = 0x73656364
+
+/**
+ * 렌더러가 찍지 않는 빈 구역인가(hwpx/page-dom.ts blankSection 과 같은 판정): 문단 글이 공백뿐이고 컨트롤은 구역·단 정의뿐, 목록(바탕쪽·머리말 등) 없음.
+ * 렌더러의 판정(글·개체 없는 문단만, 바탕쪽 없음)보다 좁게 본다
+ */
+export function blankHwp5Section(records: HwpRecord[]): boolean {
+  return records.every(r => r.tagId === TAG_PARA_TEXT ? recordText(r.data).trim() === ""
+    : r.tagId === TAG_CTRL_HEADER ? r.data.length >= 4 && [CTRL_ID_SECD, CTRL_ID_COLD].includes(normalizeCtrlId(r.data.readUInt32LE(0)))
+      : r.tagId !== TAG_LIST_HEADER)
+}
+
 /**
  * 섹션 레코드에서 top-level 문단별 페이지 배정을 계산한다.
  * 반환 pageAtPara의 인덱스는 parseParagraphList가 만나는 top-level 문단 순서와 같다.

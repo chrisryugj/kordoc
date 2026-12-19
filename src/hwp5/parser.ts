@@ -22,7 +22,7 @@ import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordS
 import { isFormLabelLine, KordocError, toArrayBuffer } from "../utils.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { parsePageRange } from "../page-range.js"
-import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
+import { blankHwp5Section, detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
@@ -293,8 +293,11 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const firstReflowed = layoutPages ? sectionDetects.findIndex(d => d?.reflowed) : -1
   const reflowFrom = firstReflowed < 0 ? undefined : sectionDetects.slice(0, firstReflowed).reduce((sum, d) => sum + d!.pages, 0) + 1
   metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
+  // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(hwpx/parser.ts 와 같다)
+  let tailBlank = 0
+  for (let si = sectionRecords.length - 1; si > 0 && sectionRecords[si] && blankHwp5Section(sectionRecords[si]!); si--) tailBlank += sectionDetects[si]?.pages ?? 0
   metadata.pageCount = layoutPages
-    ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0), 1)
+    ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0) - tailBlank, 1)
     : sections.length
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   if (pageFilter && !layoutPages) {
