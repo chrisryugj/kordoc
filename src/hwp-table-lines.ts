@@ -276,53 +276,18 @@ export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(
 
 /** 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거) */
 export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
-  // 표 높이(sz)를 넘는 여러 행 칸은 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은 maxTotal). 종전엔 그런 칸이 제 끝 행을
-  // 키워(rhwp task2287 교육과정 지도: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270) 쪽 나눔이 한 행씩 앞당겨졌다. 칸 안 쪽 나눔이 행 안이면
-  // 흐름이 끝 행을 다시 키운다(spanTailGrowth)
-  return solveRowHeights(rowInputs(t, lines), t.rows, t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
-}
-
-/** rowHeights 가 솔버에 넘기는 칸(여러 행 칸 높이는 저장 높이와 칸 내용 중 큰 값) */
-function rowInputs(t: FlowTable, lines: FlowLine[][]): Array<{ rowAddr: number; rowSpan: number; height: number; contentH: number }> {
   const extent = (k: number): number => {
     const ls = lines[k], c = t.cells[k]
     if (!ls.length && c.paras.some(p => p.text.trim())) return 0
     return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
   }
-  return t.cells.map((c, k) => ({
+  return solveRowHeights(t.cells.map((c, k) => ({
     rowAddr: c.row, rowSpan: c.rowSpan,
     height: c.rowSpan > 1 ? Math.max(savedHeight(c), extent(k)) : savedHeight(c),
     contentH: staleNumberCell(c) ? savedHeight(c) : extent(k),
-  }))
-}
-
-/**
- * rowHeights 가 표 높이(sz)를 넘어 행을 정하지 않은 여러 행 칸 가운데 행 합이 칸 높이보다 모자란 칸: 흐름(rowPage·rowEnd)에서 칸 앞 행들이 한 쪽에
- * 있고 쪽 나눔이 끝 행 안이면 모자란 만큼 끝 행을 키운 행 높이, 키울 칸이 없으면 null. 끝 행을 가르는 칸은 한컴이 끝 행을 키운다(rhwp issue10286
- * 민원 기준표 한컴 2020 PDF 24쪽: 2행 칸 55875 > sz 40629 가 갈린 둘째 행을 31647 → 32167. 그 행의 다음 쪽 조각이 커져 셋째 행이 24쪽으로).
- * 끝 행 앞에서 갈린 칸은 그대로 둔다(rhwp task2287 교육과정 지도 한컴 2022 PDF 148쪽: 10행 칸 47708 > sz 46348 의 끝 행이 다음 쪽 맨 위에서
- * 저장 높이 그대로 40.5pt. 같은 문서의 앞 행에서 갈린 칸 스물을 키우면 416쪽, PDF 415쪽)
- */
-export function spanTailGrowth(t: FlowTable, lines: FlowLine[][], rowH: number[], rowPage: number[], rowEnd: number[]): number[] | null {
-  if (!(t.declared > 0)) return null
-  let out: number[] | null = null
-  const spans = rowInputs(t, lines).filter(c => c.rowSpan > 1 && c.height > t.declared && c.rowAddr >= 0 && c.rowAddr < t.rows)
-  // 끝 행이 위인 칸부터(solveRowHeights 의 키우기와 같은 차례)
-  spans.sort((a, b) => (a.rowAddr + a.rowSpan) - (b.rowAddr + b.rowSpan) || b.rowAddr - a.rowAddr)
-  for (const c of spans) {
-    const end = Math.min(c.rowAddr + c.rowSpan, t.rows), h = out ?? rowH
-    let known = 0
-    for (let r = c.rowAddr; r < end; r++) known += h[r]
-    if (c.height <= known) continue
-    // 칸 안 쪽 나눔이 끝 행 안에서만
-    const p0 = rowPage[c.rowAddr] ?? 0
-    let ok = (rowEnd[end - 1] ?? 0) > (rowPage[end - 1] ?? 0)
-    for (let r = c.rowAddr; r < end - 1 && ok; r++) if ((rowEnd[r] ?? 0) !== p0 || (rowPage[r + 1] ?? 0) !== p0) ok = false
-    if (!ok) continue
-    out ??= rowH.slice()
-    out[end - 1] += c.height - known
-  }
-  return out
+    // 표 높이(sz)를 넘는 여러 행 칸은 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은 maxTotal). 종전엔 그런 칸이 제 끝 행을
+    // 키워(rhwp task2287 교육과정 지도: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270) 쪽 나눔이 한 행씩 앞당겨졌다
+  })), t.rows, t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
 }
 
 /**

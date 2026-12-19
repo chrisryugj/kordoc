@@ -14,7 +14,7 @@ import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
-import { byRowSaved, cellLines, pagedResets, rowHeights, spanTailGrowth, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
+import { byRowSaved, cellLines, pagedResets, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
@@ -218,10 +218,9 @@ export function bandBreaks(cells: Array<{ row: number; rowSpan: number; col: num
 /**
  * 표를 본문에 흘린다. top = 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬), body = 본문 높이, slack = 본문 아래 여백(꼬리말 포함).
  * saved = 칸 저장 높이를 읽을 표(칸 높이를 키운 사본을 흘릴 때 원본을 주면 키운 행을 저장 높이를 넘어 자란 행으로 본다, unsizedRowsMatter).
- * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다).
- * grownRows = 다시 흘릴 때 쓸 행 높이(spanTailGrowth, 이 함수 안에서만 준다)
+ * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다)
  */
-export function flowTableRows(t: FlowTable, top: number, body: number, slack: number, saved: FlowTable = t, grownRows?: number[]): TableFlow | null {
+export function flowTableRows(t: FlowTable, top: number, body: number, slack: number, saved: FlowTable = t): TableFlow | null {
   const n = t.rows
   if (n <= 0 || body <= 0 || t.cells.length === 0) return null
   // 표 위가 본문 바닥 아래면(앵커 줄 아래 세로 오프셋이 본문을 넘긴 표) 표는 통째 다음 쪽 맨 위에서 세로 오프셋 없이 시작한다(rhwp issue9698
@@ -234,7 +233,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   const synthetic = syntheticCache(t)
   const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift))
   const lines = cls.map(l => l.lines)
-  const rowH = grownRows ?? rowHeights(t, lines)
+  const rowH = rowHeights(t, lines)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
   // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다).
   // 캐시가 담지 않은 중첩 표로 키운 칸 나눔 표의 행은 중첩 표 행에서 가른다
@@ -444,11 +443,6 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     }
     y += h
     first = false
-  }
-  // sz 를 넘어 행을 정하지 않은 여러 행 칸이 행 안에서 갈렸으면 모자란 만큼 끝 행을 키워 한 번 더 흘린다(spanTailGrowth)
-  if (!grownRows) {
-    const grownH = spanTailGrowth(t, lines, rowH, rowPage, rowEnd)
-    if (grownH) return flowTableRows(t, top, body, slack, saved, grownH)
   }
   // 줄마다 쪽: 행이 놓인 쪽, 칸 나눔으로 가른 줄은 가른 자리부터 다음 쪽
   const linePages = lines.map((ls, k) => ls.map(l => {
