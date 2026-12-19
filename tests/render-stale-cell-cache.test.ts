@@ -25,5 +25,7 @@ describe("rhwp task2287 교육과정 지도 (한컴 2022 PDF 415쪽)", () => {
     assert.equal(laid.scene.pages.length, 415)
     const p153 = texts(laid.pageSvg(laid.scene.pages[152].page) ?? "")
     assert.ok(p153.includes("점 설명하기"))
+    const p151 = texts(laid.pageSvg(laid.scene.pages[150].page) ?? "")
+    assert.ok(p151.some(t => t.includes("순서에 맞게 시연하기")))
   })
 })
