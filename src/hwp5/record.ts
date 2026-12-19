@@ -374,7 +374,8 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
         levelFormats.push(value)
         offset = next
       }
-      // 시작 번호 (u16) + 수준별 시작 번호 (5.0.2.5+, u32×7)
+      // 시작 번호 (u16) + 수준별 시작 번호 (5.0.2.5+, u32×7). 5.0.2.5 미만 레코드는 시작 번호에서 끝나고,
+      // 한/글은 그 값을 1수준 시작 번호로만 쓰고 2수준 아래는 1부터 센다 (rhwp #10073, 한컴 2020 인쇄로 확인)
       let baseStart = 1
       if (offset + 2 <= rec.data.length) {
         baseStart = rec.data.readUInt16LE(offset) || 1
@@ -385,7 +386,7 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
           startNumbers[level] = rec.data.readUInt32LE(offset) || 1
           offset += 4
         } else {
-          startNumbers[level] = baseStart
+          startNumbers[level] = level === 0 ? baseStart : 1
         }
       }
       numberings.push({ levelFormats, numberFormats, startNumbers })

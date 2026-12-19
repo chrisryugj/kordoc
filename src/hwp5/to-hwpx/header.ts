@@ -233,7 +233,8 @@ function numbering(r: Rec, id: number): string {
   const heads: Array<{ attrs: Array<[string, string | number]>; fmt: string }> = []
   for (let lv = 0; lv < 7; lv++) heads.push({ attrs: paraHeadAttrs(c), fmt: c.str() })
   const start = c.u16()
-  const starts = heads.map(() => (c.rest >= 4 ? c.u32() : 1))
+  // 5.0.2.5 미만은 수준별 시작 번호가 없다. 한/글은 시작 번호를 1수준 시작 번호로 쓴다(나머지 수준은 1)
+  const starts = heads.map((_, lv) => (c.rest >= 4 ? c.u32() : lv === 0 ? start || 1 : 1))
   // 수준 8~10 (한글 2018 이상) — 머리 정보 셋·형식 문자열 셋·시작 번호 셋. 없는 판은 한글이 빈 기본값(번호 1·DIGIT·글자 모양 0)으로 채운다
   if (c.rest >= 3 * 14 + 12) {
     const ext = [0, 1, 2].map(() => ({ attrs: paraHeadAttrs(c), fmt: c.str() }))
@@ -380,8 +381,9 @@ function readParamSet(c: Cur, depth = 0): ParamSet | null {
 /**
  * settings.xml 인쇄 설정(PrintInfo). DOC_DATA 의 인쇄 묶음(0x0207)에서 옮긴다. 한글은 HWP 에 이 레코드가 있을 때만 PrintInfo 를 쓰고, 빠지면 HWPX 를
  * 연 한글이 가로 쪽을 세로로 짠다(#238). 항목 대응은 한글이 함께 저장한 HWP·HWPX 짝 155개에서 맞춘 것: 0x4006 인쇄 방식, 0x4010 겹침 크기
- * (이 항목이 없는 묶음은 OverlapSize 도 쓰지 않는다), 0x401f·0x4020 확대 비율. 머리말·꼬리말 자동 인쇄·재단선·철끈 구멍은 짝 모두 0 이라
- * 항목을 가를 수 없어 기본값(거짓·0)으로 쓴다. 레코드가 없거나 못 읽으면 빈 글
+ * (이 항목이 없는 묶음은 OverlapSize 도 쓰지 않는다), 0x401f·0x4020 확대 비율. 머리말·꼬리말 자동 인쇄(0x400e·0x400a)·재단선(0x401a)·
+ * 철끈 구멍(0x401d)은 짝이 모두 0 이라 가를 수 없었는데, 값을 모두 다르게 둔 견본을 한글 2022 로 저장한 대응(rhwp #10423)으로 옮긴다.
+ * 그 항목이 없으면 기본값(거짓·0). 레코드가 없거나 못 읽으면 빈 글
  */
 export function printInfoXml(recs: Rec[]): string {
   const r = recs.find(x => x.tagId === TAG.DOC_DATA)
@@ -393,9 +395,9 @@ export function printInfoXml(recs: Rec[]): string {
   const item = (name: string, type: string, value: string | number): string =>
     `<config:config-item name="${name}" type="${type}">${value}</config:config-item>`
   const overlap = v(0x4010)
-  return '<config:config-item-set name="PrintInfo">' + item("PrintAutoFootNote", "boolean", "false") + item("PrintAutoHeadNote", "boolean", "false")
+  return '<config:config-item-set name="PrintInfo">' + item("PrintAutoFootNote", "boolean", String(!!v(0x400a))) + item("PrintAutoHeadNote", "boolean", String(!!v(0x400e)))
     + item("PrintMethod", "short", v(0x4006) ?? 0) + (overlap === undefined ? "" : item("OverlapSize", "short", overlap))
-    + item("PrintCropMark", "short", 0) + item("BinderHoleType", "short", 0)
+    + item("PrintCropMark", "short", v(0x401a) ?? 0) + item("BinderHoleType", "short", v(0x401d) ?? 0)
     + item("ZoomX", "short", v(0x401f) ?? 100) + item("ZoomY", "short", v(0x4020) ?? 100) + "</config:config-item-set>"
 }
 

@@ -15,6 +15,10 @@ export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: nu
 /** 칸 직접 문단: 글(합성 캐시를 다시 잴 때)과 줄, 문단에 붙은 위아래 배치 중첩 표(글자처럼 취급 아님, 문단 기준) */
 export interface FlowPara {
   text: string; segs: FlowSeg[]; nest?: Array<FlowTable & { vertOffset: number }>
+  /** 문단 기준 위아래 배치 그림·도형(글자처럼 아님): 세로 오프셋·높이·바깥 위아래 여백. 캐시가 품지 못한 높이만 칸 줄로 센다(cellLines) */
+  objs?: Array<{ vertOffset: number; height: number; outTop: number; outBottom: number }>
+  /** 문단 기준 글자처럼 아닌 어울림·위아래 배치 표(nest 가 아닌 것도)의 가장 큰 저장 아래 끝(세로 오프셋 + 바깥 여백 + 높이). 뒤 문단 위를 잰다(cellLines) */
+  ext?: number
   /** 글자처럼 놓은 중첩 표(줄이 품는다): 칸 문단 쪽을 그 표 행에도 단다 (linePageMarks) */
   inline?: Array<{ key: unknown; rows: number }>
   /** 줄 정보 없는 문단의 가장 큰 글자 크기(HWPUNIT, 모르면 없음). 칸 높이 근거를 따질 때 쓴다 (unsizedRowsMatter, #380) */
@@ -134,6 +138,8 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
       prevEnd = top + s.vs + s.sp
     }
     const raw = p.segs[0]?.v
+    /** 앵커 줄 아래에 놓인 표의 저장 바닥: 뒤 문단의 '문단 위'(rawEnd)는 그 아래다 */
+    const nestEnd = p.ext !== undefined && raw !== undefined && raw - rawEnd < p.ext - 100 ? raw + p.ext : Number.NEGATIVE_INFINITY
     if (p.nest && anchor !== undefined && raw !== undefined) {
       const next = c.paras[i + 1]?.segs[0]?.v
       let y = anchor
@@ -152,8 +158,26 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
         grown = true
       }
     }
+    // 위아래 배치 그림이 다음 문단 줄과 칸 저장 높이 아래로 삐져나오면(캐시가 그림 높이를 담지 않음) 그 상자를 한 덩어리 줄로 센다.
+    // 그림은 쪽에서 갈리지 않는다(rhwp issue8627 한컴 2020 PDF: 쪽 바닥 1×2 표 칸의 라벨 줄 넷은 1쪽, 칸 저장 높이 14897 을 넘는 그림 11595 는 2쪽)
+    if (p.objs && anchor !== undefined && raw !== undefined) {
+      const next = c.paras[i + 1]?.segs[0]?.v
+      for (const o of p.objs) {
+        const d = o.vertOffset + o.outTop + o.height + o.outBottom
+        // 줄이 앞 줄 끝에서 그림 높이만큼 내려가 있으면 그림에 밀린 줄이라 캐시가 그림을 담았다(rhwp issue8688 심결 보고서 한컴 2024 PDF 97쪽:
+        // 칸 높이 282 인 1×1 표 칸의 그림 43285 아래 줄 43285)
+        if (raw - rawEnd >= d - 100 || (next !== undefined ? next - raw >= d - 100 : c.height + 100 >= raw + d + c.marginT + c.marginB)) continue
+        const top = anchor + o.vertOffset
+        out.push([top, top + o.outTop + o.height + o.outBottom, { para: i }])
+        floor = Math.max(floor, top + o.outTop + o.height + o.outBottom)
+        grown = true
+      }
+    }
     const last = p.segs[p.segs.length - 1]
-    if (last) rawEnd = last.v + last.vs + last.sp
+    // 앞 문단의 앵커 줄 아래 표(캐시가 뒤 문단을 그 아래에 둔 표)까지가 뒤 문단 위다. 줄 끝만 보면 뒤 문단 줄이 앞 표 높이만큼 내려간 것을
+    // 제 표에 밀린 줄로 읽어 제 표를 놓쳤다(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 58~59쪽: 칸 안 어울림 22×2 표 문단 12960
+    // 뒤 2×1 표 문단 50763, 2×1 표 안 어울림 11×4 표의 행 합이 저장 높이보다 커 바깥 표가 59쪽으로 넘어간다)
+    if (last) rawEnd = Math.max(last.v + last.vs + last.sp, nestEnd)
   })
   if (grown) out.sort((a, b) => a[0] - b[0])
   return { lines: out, grown }

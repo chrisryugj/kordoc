@@ -47,7 +47,8 @@ export function linesegsOf(p: Element): Element[] {
  * 줄 캐시(linesegarray)가 빠진 본문 문단이 글자처럼 놓은 개체만 든 문단뿐이면 그 줄을 앞 문단 끝에 채운다: 줄 높이는 가장 큰 개체 높이(바깥 위아래
  * 여백 포함), 앞 문단 끝에서 본문에 들지 않으면 다음 쪽 맨 위. 뒤 문단 캐시는 그 개체 높이를 담고 있다(korea-kr 보도참고자료 가향담배 한컴 PDF 6쪽:
  * 첫 문단 "보도참고자료" 머리 표와 본문 사진 표 문단만 캐시가 없고, 앞뒤 캐시 사이 틈이 개체 높이다. 채우지 않으면 쪽을 세지 못해 섹션 근사 1쪽이었다).
- * 글이 든 문단이나 개체 없는 문단이 캐시 없이 있으면 채우지 않는다(줄 수·높이를 모른다)
+ * 개체 없는 빈 문단은 높이 0 줄로 채운다. 글이 든 문단이나 높이를 모르는 개체(떠 있는 개체·차트)만 든 문단이 캐시 없이 있으면 채우지 않는다
+ * (줄 수·높이를 모른다)
  */
 export function fillMissingSegs(paragraphs: Element[], body: number): void {
   if (body <= 0) return
@@ -62,9 +63,14 @@ export function fillMissingSegs(paragraphs: Element[], body: number): void {
       const sz = k.find(e => localName(e) === "sz"), om = k.find(e => localName(e) === "outMargin")
       if (sz) h = Math.max(h, numAttr(sz, "height") + (om ? numAttr(om, "top") + numAttr(om, "bottom") : 0))
     }
-    if (h <= 0) return
+    // 글·조판 부호 밖의 것(개체·차트)이 있는데 글자처럼 놓은 개체 높이를 모르면(떠 있는 개체만, 차트) 줄 자리를 모른다
+    if (h <= 0 && childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => !["t", "ctrl", "secPr"].includes(localName(o))))) return
     fills.set(p, h)
   }
+  // 개체 없는 빈 문단(빈 줄)은 높이 0 줄로 채운다: 뒤 문단 캐시가 그 자리를 담는다(rhwp
+  // issue2063_continuation_bottom_reserve 한컴 PDF 12쪽: 본문 문단 9개 중 끝 빈 문단 둘만 캐시가 없다). 캐시 있는 문단이 하나도 없으면(캐시 없는 문서)
+  // 채우지 않는다
+  if (!fills.size || ([...fills.values()].some(h => h <= 0) && !paragraphs.some(p => !fills.has(p) && !FILLED.has(p)))) return
   let end = 0
   for (const p of paragraphs) {
     const h = fills.get(p)

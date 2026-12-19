@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
@@ -230,6 +230,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let gapHost: number | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
   let tableFloor: { page: number; y: number } | undefined
+  /** 줄이 되감기지 않고 본문 높이를 넘은 자리(쪽 위, pastBody) */
+  let pageTopV = 0
   /** 다시 흘리는 구간 (reflowFrom 문단부터 다음 쪽 나누기 앞까지) */
   let rf: PageReflow | undefined
 
@@ -300,6 +302,16 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const nextSeg = overflow && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
     const overflowAhead = overflow && !!nextSeg && numAttr(nextSeg, "vertpos") < numAttr(s0, "vertpos") && numAttr(nextSeg, "vertpos") >= numAttr(s0, "vertsize")
       && tops[ord + 1].getAttribute("pageBreak") !== "1"
+    // 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림·도형(floatPastBody, hwp5/page-boundary.ts 와 같다)과 뒤 문단 첫 줄 자리
+    const overObjs = floatObj && body > 0 && paraText(p).trim() === "" ? childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) !== "tbl" && OBJECT_TAGS.has(localName(o))))
+      .flatMap(o => {
+        const ok = childElements(o), op = ok.find(e => localName(e) === "pos"), oz = ok.find(e => localName(e) === "sz"), om = ok.find(e => localName(e) === "outMargin")
+        if (!op || !oz || op.getAttribute("treatAsChar") === "1" || (op.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || (op.getAttribute("vertAlign") ?? "TOP") !== "TOP"
+          || op.getAttribute("flowWithText") !== "1" || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || ok.some(e => localName(e) === "caption")) return []
+        return [{ vertOffset: int32(numAttr(op, "vertOffset")), height: numAttr(oz, "height"), outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0 }]
+      }) : []
+    const nextFirst = overObjs.length && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
+    const nextFirstV = nextFirst ? numAttr(nextFirst, "vertpos") : undefined
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -327,6 +339,14 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           // 글자처럼 놓은 개체 줄이 앞 개체 줄과 절반 넘게 겹쳐 저장됐으면 다음 쪽이다(licbyl 증권거래세법 시행규칙 주권등의 거래명세서 한컴 PDF 2쪽:
           // 앞쪽 서식 표 줄 0·높이 73291 뒤 뒤쪽 서식 표 줄 700)
           || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
+          // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwp5/page-boundary.ts 와 같다. 글 문단은 보지 않는다)
+          || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
+      // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwp5/page-boundary.ts 와 같다)
+      // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
+      const past = !brk && ((!blankPara && numAttr(s, "flags") >= 2 ** 31 && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+      if (brk) pageTopV = 0
+      else if (past) pageTopV = v
+      if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
         // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
         // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
@@ -355,7 +375,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         pending = undefined
       } else if (brk && !(paraFirst && brokeByExplicit)) {
         // 신호 4: 직전 표의 셀 카운트가 소비한 경계 — 표 꼬리 아래 중간높이 재개는 억제
-        if (paraFirst && suppressMidReset && v >= MIDPAGE_V) {
+        // 칸 되돌림으로 센 표(onlyAbove)의 끝 쪽 꼬리 바로 아래(100 안)에서 다시 시작한 줄도 같은 쪽이다(rhwp issue10093 charpr_height_out_of_range
+        // 한컴 2020 PDF 12쪽: 쪽 바닥 64624 의 1×1 표가 다음 쪽에 1423 까지 꼬리를 남기고 뒤 빈 문단 1564)
+        if (paraFirst && suppressMidReset && (v >= MIDPAGE_V || (pending?.onlyAbove && pending.end === cur && v >= pending.y - 100))) {
           // 같은 페이지 계속
         } else {
           cur += 1 + deferPages
@@ -483,7 +505,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 앵커 줄이 문단 위에서 표 높이만큼 내려가지 않았으면 표에 밀린 줄이 아니다: 표를 줄 위에 두면 앞 글과 겹친다, 앞 글 줄 바닥도 막는다
         // (2025 행정업무운영 편람 한컴 PDF 152쪽: 문단 위 29321 줄 30321 의 저장 높이 24855 큰글자 서식 표는 제목 아래에서 시작)
         const pushed = ft ? segV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
-        const tf = ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor
+        const tf = Math.max(ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
+          ft && paraText(p) === "" ? overlapFloor(tableFloor, startPage, segV) : 0)
         const top0 = stack && t === floats[0] ? stacked!.top : undefined
         const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
         let placed = place()
@@ -561,7 +584,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           // 여러 쪽에 걸치는데 행 쪽을 모르는 표: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
           else if (span > 0) rowPages.set(t, [])
           // 이 문단에서 이미 더한 쪽(앞 표) 뒤로 늘어난 만큼만
-          const pages = base + span - startPage - add
+          const pages = base + span - startPage - add - (ft && flow && !breaks && movedWithLine(flow, ft.outBottom, segs.map(s => ({ v: numAttr(s, "vertpos") }))) ? 1 : 0)
           if (pages > 0) {
             // 글을 밀지 않는 표(글 앞·뒤, 쪽 기준)는 쪽 수만 늘린다. 뒤 글은 제 줄 캐시대로 쪽을 넘긴다
             // (rhwp 제안요청서: 글 앞으로 놓은 요구사항 표 여럿이 쪽을 넘을 때마다 뒤 문단을 한 쪽씩 밀어 46쪽 문서가 50쪽)

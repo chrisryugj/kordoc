@@ -16,7 +16,7 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -127,7 +127,9 @@ function tableIntraBreaks(records: HwpRecord[], start: number, end: number) {
           // 첫 줄이 이미 되돌아간 0 이면 둘째 0 은 같은 쪽 나눔이다)
           if (v < prevV || (same && (segIdx === 0 || (obj && v === 0)) && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0)) {
             cell.resets++
-            carried += prevSp
+            // 쪽 맨 위(0)로 되돌아간 줄만 넘긴 줄 간격을 더한다. 0 보다 아래로 되돌아간 줄은 캐시가 새 쪽 위 자리를 이미 담았다(rhwp issue9673
+            // 법무부 보도자료 한컴 2020 PDF 3쪽: 300·500 으로 되돌아간 1×1 표가 3쪽에서 끝나고 빈 꼬리 조각이 없다)
+            if (v <= 0) carried += prevSp
             if (segIdx === 0) firstBack = true
           }
           else if (same && segIdx > 0 && !firstBack && v === 0 && v === prevV && h <= prevH && bottom + prevSp > v && vs > 0) cell.zero++
@@ -302,6 +304,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   let fitBottom: TableSpot | undefined
   /** 마지막 글 미는 표가 끝나는 쪽·바닥 (뒤 문단 표의 자리 판정, flowTop floor) */
   let tableFloor: { page: number; y: number } | undefined
+  /** 줄이 되감기지 않고 본문 높이를 넘은 자리(쪽 위). 한컴 캐시는 쪽마다 세로 위치를 되감는다(pastBody) */
+  let pageTopV = 0
   let gapHost: number | undefined, cacheGapFrom: number | undefined
   /** 다시 흘리는 구간 (reflowFrom 문단부터 다음 쪽 나누기 앞까지) */
   let rf: PageReflow | undefined
@@ -323,6 +327,34 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   let first = true
   let suppressMidReset = false
   let parasWithSegs = 0
+  /** 구역에 줄 캐시가 하나라도 있나(없으면 캐시 없는 문서: 빈 문단 줄을 채우지 않는다) */
+  const anySegs = records.some(r => r.tagId === TAG_PARA_LINE_SEG && r.level === 1)
+  /**
+   * 줄 캐시 없는 빈 문단(PARA_HEADER 자리): 앞 문단 끝에 채운 줄 하나로 읽는다(hwpx/page-dom.ts fillMissingSegs 와 같다). 글자처럼 놓은 개체가
+   * 있으면 줄 높이는 가장 큰 개체 높이(바깥 위아래 여백 포함), 없으면 0. 캐시 없는 문단에 글이 하나라도 있으면 채우지 않는다
+   * (rhwp issue10289 할부 공시 한컴 PDF 17쪽: 둘째 구역 282 문단 중 그림 문단 하나만, issue9574 보도자료 한컴 PDF 4쪽: 첫 표 문단과 공백 표 문단만
+   * 캐시가 없어 섹션 근사였다)
+   */
+  const fillAt = new Set<number>()
+  if (anySegs) {
+    for (let i = 0; i < records.length; i++) {
+      if (records[i].tagId !== TAG_PARA_HEADER || records[i].level !== 0) continue
+      let j = i + 1, segs = false
+      for (; j < records.length && records[j].level > 0; j++) if (records[j].tagId === TAG_PARA_LINE_SEG && records[j].level === 1) segs = true
+      if (segs) continue
+      const t = concatParaText(records, i + 1, j, 1)
+      // 개체가 있는데 글자처럼 놓은 개체 높이를 모르면(떠 있는 개체만) 줄 자리를 모른다: 채우지 않는다(hwpx/page-dom.ts 와 같다)
+      let anyObj = false, tacH = 0
+      for (let k = i + 1; k < j; k++) {
+        const c = records[k].data
+        if (records[k].tagId !== TAG_CTRL_HEADER || records[k].level !== 1 || c.length < 24 || !OBJECT_CTRLS.has(normalizeCtrlId(c.readUInt32LE(0)))) continue
+        anyObj = true
+        if ((c.readUInt32LE(4) & 1) === 1) tacH = Math.max(tacH, c.readUInt32LE(20))
+      }
+      if ((t && recordText(t).trim() !== "") || (anyObj && tacH <= 0)) { fillAt.clear(); break }
+      fillAt.add(i)
+    }
+  }
   /** 바로 앞 문단이 표 하나뿐인 빈 한 줄 문단이면 그 표 바닥과 쪽(hwpx/page-boundary.ts 와 같다) */
   let lastStay: { page: number; y: number } | undefined, prevStay: typeof lastStay
 
@@ -388,6 +420,24 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       const r = records[k]
       floatObj = r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 8 && OBJECT_CTRLS.has(normalizeCtrlId(r.data.readUInt32LE(0))) && (r.data.readUInt32LE(4) & 1) === 0
     }
+    // 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림·도형(floatPastBody)과 뒤 문단 첫 줄 자리
+    const overObjs: Array<{ vertOffset: number; height: number; outTop: number; outBottom: number }> = []
+    let nextFirstV: number | undefined
+    if (!hasText && body > 0) {
+      for (let k = i + 1; k < j; k++) {
+        const r = records[k]
+        // 캡션 있는 개체(바로 아래 수준 LIST_HEADER)는 뺀다(page-flow-table.ts 칸 개체와 같다)
+        if (r.tagId !== TAG_CTRL_HEADER || r.level !== 1 || r.data.length < 36 || normalizeCtrlId(r.data.readUInt32LE(0)) !== CTRL_ID_GSO || records[k + 1]?.tagId === TAG_LIST_HEADER) continue
+        const a = r.data.readUInt32LE(4)
+        if ((a & 1) === 0 && ((a >>> 3) & 3) === 2 && ((a >>> 5) & 7) === 0 && (a & 0x2000) !== 0 && ((a >>> 21) & 7) === 1)
+          overObjs.push({ vertOffset: r.data.readInt32LE(8), height: r.data.readUInt32LE(20), outTop: r.data.readUInt16LE(32), outBottom: r.data.readUInt16LE(34) })
+      }
+      if (overObjs.length) {
+        let k = j + 1
+        while (k < records.length && records[k].level > 0 && !(records[k].tagId === TAG_PARA_LINE_SEG && records[k].level === 1)) k++
+        if (k < records.length && records[k].level === 1 && records[k].data.length >= 8) nextFirstV = records[k].data.readInt32LE(4)
+      }
+    }
     /** 글도 개체도 없는 빈 문단: 쪽 아래 절반에서 줄 하나 폭도 안 되게 되돌아가면 새 쪽이 아니다(hwpx/page-boundary.ts 와 같다) */
     const blankPara = !hasText && !anyObj
     // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치나, 뒤 문단이 되돌아가 저장됐나(hwpx/page-boundary.ts overflow·overflowAhead 와 같다)
@@ -405,8 +455,24 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         overflowAhead = nv >= vs0 && nv < v0 && !nextExplicit
       }
     }
-    for (let k = i + 1; k < j; k++) {
-      const r = records[k]
+    // 줄 캐시 없는 빈 문단은 앞 줄 끝(본문에 안 들면 다음 쪽 맨 위)에 채운 줄로 읽는다(fillAt). 자리 i 의 문단 머리 대신 읽는다
+    let fill: HwpRecord | undefined
+    if (fillAt.has(i)) {
+      let h = 0
+      for (let k = i + 1; k < j; k++) {
+        const c = records[k].data
+        if (records[k].tagId === TAG_CTRL_HEADER && records[k].level === 1 && c.length >= 36 && OBJECT_CTRLS.has(normalizeCtrlId(c.readUInt32LE(0))) && (c.readUInt32LE(4) & 1) === 1)
+          h = Math.max(h, c.readUInt32LE(20) + c.readUInt16LE(32) + c.readUInt16LE(34))
+      }
+      const explicit = records[i].data.length >= 12 && (records[i].data.readUInt8(11) & 0x04) !== 0
+      const data = Buffer.alloc(36)
+      data.writeInt32LE(explicit || (prevSegEnd > 0 && prevSegEnd + h > body) ? 0 : prevSegEnd, 4)
+      data.writeInt32LE(h, 8)
+      data.writeInt32LE(h, 12)
+      fill = { tagId: TAG_PARA_LINE_SEG, level: 1, size: 36, data }
+    }
+    for (let k = fill ? i : i + 1; k < j; k++) {
+      const r = k === i ? fill! : records[k]
       if (r.tagId === TAG_CTRL_HEADER && r.level === 1) {
         ctrlOrd.set(k, ctrlOrd.size)
         if (r.data.length >= 8) {
@@ -440,6 +506,16 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
             // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
+            // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwpx/page-boundary.ts 와 같다. rhwp issue10455 천안 폐기물 계획
+            // 한컴 2020 PDF 149쪽: 0 의 높이 63637 간지 표 줄 뒤 400 빈 문단부터 빈 쪽). 글 문단은 보지 않는다(issue9833 농업 직업교육 보고서 한컴
+            // PDF 609쪽: 0 의 개체 줄 끝 56513 위 500 에 저장된 글 문단이 같은 쪽)
+            || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
+          // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwpx/page-boundary.ts 와 같다)
+          // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
+          const past = !brk && ((!blankPara && (r.data.readUInt32LE(off + 32) & 0x80000000) !== 0 && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && !hasText && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+          if (brk) pageTopV = 0
+          else if (past) pageTopV = v
+          if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ position: r.data.readUInt32LE(off), page: cur }) }
           if (paraFirst) firstV = v
           if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && !hasText) {
             // 통째 다음 쪽으로 간 표 뒤 앵커 쪽 바닥의 빈 문단(hwpx/page-boundary.ts 와 같다)
@@ -456,7 +532,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             else cur = Math.max(cur, pending.end + (after ? 1 : 0))
             pending = undefined
           } else if (brk && !(paraFirst && brokeByExplicit)) {
-            if (paraFirst && suppressMidReset && v >= MIDPAGE_V) {
+            // 칸 되돌림으로 센 표(onlyAbove)의 끝 쪽 꼬리 바로 아래(100 안)에서 다시 시작한 줄도 같은 쪽(hwpx/page-boundary.ts 와 같다)
+            if (paraFirst && suppressMidReset && (v >= MIDPAGE_V || (pending?.onlyAbove && pending.end === cur && v >= pending.y - 100))) {
               // 신호 4: 분할 표 꼬리 아래 재개 — 같은 경계
             } else {
               cur += 1 + deferPages
@@ -561,7 +638,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       // 앞 글 줄 바닥은 글 없는 앵커 문단에서 앵커 줄 아래에 저장 높이째로도 들지 않는 표만 막는다(hwpx/page-boundary.ts 와 같다)
       // 앵커 줄이 문단 위에서 표 높이만큼 내려가지 않았으면 표에 밀린 줄이 아니니 앞 글 줄 바닥도 막는다(hwpx/page-boundary.ts 와 같다)
       const pushed = ft ? firstV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
-      const tf = !hasText && ft && (firstV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor
+      const tf = Math.max(!hasText && ft && (firstV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
+        ft && !hasText ? overlapFloor(tableFloor, startPage, firstV) : 0)
       const top0 = stack && k === floats[0][0] ? stacked!.top : undefined
       const place = () => ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop }) : null
       let placed = place()
@@ -638,7 +716,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         // 여러 쪽에 걸치는데 행 쪽을 모르는 표: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
         else if (span > 0) rowPages.set(k, [])
         // 이 문단에서 이미 더한 쪽(앞 표) 뒤로 늘어난 만큼만
-        const pages = base + span - startPage - intraAdd
+        const pages = base + span - startPage - intraAdd - (ft && flow && !breaks && movedWithLine(flow, ft.outBottom, segList) ? 1 : 0)
         if (pages > 0) {
           if (body <= 0 || tablePushesText(r.data, bodyW)) {
             intraAdd += pages

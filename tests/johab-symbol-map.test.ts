@@ -137,6 +137,15 @@ describe("hwp3/johab — 사적 코드 실측 표 (rhwp #5555/#5860 + kordoc 실
     assert.equal(decoded(0x37ed), "═") // 규칙으로는 가타카나 ネ 가 되는 자리
   })
 
+  it("괘선 77코드 가운데 표시값이 확인된 둘: 0x3032 점선 ┈, 0x305E 굵은 선 ━ (나머지는 비워 둔다)", () => {
+    // 한컴 2020 저장값 U+F081C·U+F0848(rhwp b00725153) 의 검증 표시값(shared/pua.ts)
+    assert.equal(decoded(0x3032), "┈")
+    assert.equal(decoded(0x305e), "━")
+    // 표시값 근거가 없는 이웃 코드는 종전처럼 글자를 내지 않는다
+    assert.equal(decoded(0x3031), null)
+    assert.equal(decoded(0x305f), null)
+  })
+
   it("도장 기호는 한컴 PUA 로 — shared/pua 검증표가 (인) 으로 편다", () => {
     assert.equal(decoded(0x2bce), "\u{F012B}")
   })
