@@ -10,6 +10,7 @@ import {
 import { extractHwp5Images, extractHwp5ImagesLenient, collectHwp5BinData, collectHwp5BinDataLenient, normalizeBinPayload, type BinBudget } from "./images.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
 import { decryptViewText } from "./crypto.js"
+import { trackHiddenTags, withViewTextLineSegs } from "./track-viewtext.js"
 import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
@@ -207,6 +208,26 @@ function decodeHwp5Sections(c: Hwp5Container, sections: Array<Buffer | null>, wa
   const out: (DecodedSection | null)[] = []
   let totalDecompressed = 0
   let recordsLeft = maxRecords
+  // 변경 추적 문서는 한컴이 ViewText 로 조판해 줄 캐시도 ViewText 에 있다(track-viewtext.ts). 글은 BodyText 그대로 쓴다
+  const track = !c.distribution && !c.encrypted && (c.header.flags & FLAG_TRACK_CHANGES) !== 0
+  let isHidden: ((tag: number) => boolean) | undefined
+  const viewTextSegs = (si: number, records: HwpRecord[]): HwpRecord[] | null => {
+    try {
+      const raw = c.findStream(`/ViewText/Section${si}`)
+      if (!raw) return null
+      const view = c.compressed ? decompressStream(Buffer.from(raw)) : Buffer.from(raw)
+      totalDecompressed += view.length
+      if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
+      if (!isHidden) {
+        const info = c.findStream("/DocInfo")
+        isHidden = trackHiddenTags(info ? readRecords(c.compressed ? decompressStream(Buffer.from(info)) : Buffer.from(info)) : [])
+      }
+      return withViewTextLineSegs(records, readRecords(view, undefined, recordsLeft), isHidden)
+    } catch (err) {
+      if (err instanceof KordocError) throw err
+      return null
+    }
+  }
   for (let si = 0; si < sections.length; si++) {
     const raw = sections[si]
     if (!raw) { out.push(null); continue }
@@ -218,8 +239,9 @@ function decodeHwp5Sections(c: Hwp5Container, sections: Array<Buffer | null>, wa
       totalDecompressed += data.length
       if (totalDecompressed > MAX_TOTAL_DECOMPRESS) throw new KordocError("총 압축 해제 크기 초과 (decompression bomb 의심)")
       const info: { truncated?: boolean; cut?: boolean } = {}
-      const records = readRecords(data, info, recordsLeft)
+      let records = readRecords(data, info, recordsLeft)
       recordsLeft -= records.length
+      if (track && !info.truncated && !info.cut) records = viewTextSegs(si, records) ?? records
       out.push({ data, records, truncated: info.truncated })
       if (info.truncated) {
         warnings.push({ page: si + 1, message: `섹션 ${si + 1}: 문서 레코드 ${maxRecords.toLocaleString("en-US")}개 상한에서 읽기를 멈춰 뒤 내용이 빠졌습니다`, code: "PARTIAL_PARSE" })
