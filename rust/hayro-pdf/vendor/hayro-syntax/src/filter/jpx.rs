@@ -21,7 +21,7 @@ pub(crate) fn decode(data: &[u8], params: &ImageDecodeParams) -> Option<FilterRe
     use crate::object::stream::ImageColorSpace;
 
     let settings = DecodeSettings {
-        resolve_palette_indices: false,
+        resolve_palette_indices: !params.is_indexed,
         strict: false,
         target_resolution: params.target_dimension,
         cancel: None,
@@ -36,7 +36,7 @@ pub(crate) fn decode(data: &[u8], params: &ImageDecodeParams) -> Option<FilterRe
     let width = image.width();
     let height = image.height();
     let bpc = if params.is_indexed {
-        params.bpc.unwrap_or(image.original_bit_depth())
+        image.original_bit_depth()
     } else {
         8
     };

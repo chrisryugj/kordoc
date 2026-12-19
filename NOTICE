@@ -99,7 +99,7 @@ Used in:
   compiled to wasm32 together with hayro and its dependencies. src/pdf/hayro.ts loads it.
 
 Modifications:
-- Built from a pinned git commit (rust/hayro-pdf/Cargo.toml): upstream main 61f50b42.
+- Built from a pinned git commit (rust/hayro-pdf/Cargo.toml): upstream main 078e44a6 (after 0.10.0).
 - hayro-syntax is a modified copy of that commit in rust/hayro-pdf/vendor/hayro-syntax (license
   files kept; each changed file says so in its first line; the changes are listed in
   rust/hayro-pdf/vendor/hayro-syntax/KORDOC-CHANGES.md):

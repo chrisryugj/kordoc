@@ -44,30 +44,21 @@ impl<'a> BitReader<'a> {
             return None;
         }
 
-        let item = match bit_size {
-            8 => {
-                let item = self.data[byte_pos] as u32;
-                self.cur_pos += 8;
+        let bit_pos = self.bit_pos();
+        if bit_size == 8 && bit_pos == 0 {
+            self.cur_pos += 8;
+            return Some(self.data[byte_pos] as u32);
+        }
 
-                Some(item)
-            }
-            1..=32 => {
-                let bit_pos = self.bit_pos();
-                let end_byte_pos = (bit_pos + bit_size as usize - 1) / 8;
-                let mut read = [0_u8; 8];
+        let end_byte_pos = (bit_pos + bit_size as usize - 1) / 8;
+        let mut read = [0_u8; 8];
+        for (i, r) in read.iter_mut().enumerate().take(end_byte_pos + 1) {
+            *r = *self.data.get(byte_pos + i)?;
+        }
 
-                for (i, r) in read.iter_mut().enumerate().take(end_byte_pos + 1) {
-                    *r = *self.data.get(byte_pos + i)?;
-                }
-
-                let item = (u64::from_be_bytes(read) >> (64 - bit_pos - bit_size as usize)) as u32
-                    & bit_mask(bit_size);
-                self.cur_pos += bit_size as usize;
-
-                Some(item)
-            }
-            _ => None,
-        }?;
+        let item = (u64::from_be_bytes(read) >> (64 - bit_pos - bit_size as usize)) as u32
+            & bit_mask(bit_size);
+        self.cur_pos += bit_size as usize;
 
         Some(item)
     }
@@ -275,6 +266,31 @@ mod tests {
     }
 
     #[test]
+    fn bit_reader_byte_at_each_offset() {
+        let data = [0b1001_0110, 0b1100_0011];
+        for offset in 0..8 {
+            let mut reader = BitReader::new_with(&data, offset);
+            let expected = u32::from((u16::from_be_bytes(data) >> (8 - offset)) & 0xff);
+            assert_eq!(reader.peak(8), Some(expected));
+            assert_eq!(reader.cur_pos(), offset);
+            assert_eq!(reader.read(8), Some(expected));
+            assert_eq!(reader.cur_pos(), offset + 8);
+        }
+    }
+
+    #[test]
+    fn bit_reader_incomplete_byte() {
+        for offset in 1..8 {
+            let mut reader = BitReader::new_with(&[0xff], offset);
+            assert_eq!(reader.read(8), None);
+            assert_eq!(reader.cur_pos(), offset);
+            let remaining = (8 - offset) as u8;
+            assert_eq!(reader.read(remaining), Some((1 << remaining) - 1));
+            assert!(reader.at_end());
+        }
+    }
+
+    #[test]
     fn bit_writer_4() {
         let mut buf = vec![0_u8; 3];
         let mut writer = BitWriter::new(&mut buf, 4).unwrap();
@@ -409,6 +425,12 @@ mod tests {
         assert_eq!(reader.read(1).unwrap(), 0b1);
         assert_eq!(reader.read(2).unwrap(), 0b11);
         assert_eq!(reader.read(7).unwrap(), 0b0101001);
+
+        for (width, prefix, byte) in [(2, 0b10, 0b0110_0000), (4, 0b1001, 0b1000_0001)] {
+            let mut reader = BitReader::new(&data);
+            assert_eq!(reader.read(width), Some(prefix));
+            assert_eq!(reader.read(8), Some(byte));
+        }
     }
 
     #[test]

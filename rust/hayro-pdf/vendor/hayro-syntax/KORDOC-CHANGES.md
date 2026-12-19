@@ -1,6 +1,6 @@
 # hayro-syntax 사본 (kordoc 수정본)
 
-원본: https://github.com/LaurenzV/hayro 커밋 61f50b42a7f7b15764780b9ba534cba91488bb28 의 `hayro-syntax` (0.9.0).
+원본: https://github.com/LaurenzV/hayro 커밋 078e44a6092b30badee085d42398eeb3709c14c2 의 `hayro-syntax` (0.10.0).
 라이선스: Apache-2.0 OR MIT (원본 그대로, 전문은 이 폴더의 LICENSE-APACHE·LICENSE-MIT). kordoc 은 Apache-2.0 을 고른다.
 `rust/hayro-pdf/Cargo.toml` 의 `[patch]` 가 이 사본을 쓰게 한다. 나머지 hayro 크레이트는 같은 커밋의 원본을 그대로 쓴다.
 
@@ -16,3 +16,5 @@ kordoc 이 고친 파일(파일 첫 줄에 고친 사실을 적었다)과 이유
 | `Cargo.toml` | 작업 공간 설정을 풀어 적었다(의존성 판·기능은 원본과 같다) |
 
 업스트림에 낼 패치는 이 사본과 원본의 차이에서 첫 줄 표시를 뺀 것이다.
+위 패치는 078e44a6 에 아직 없다(2026-12-19 대조). 그 커밋의 인라인 그림 끝 판정은 내용 연산자를 해석하지 않으므로,
+61f50b42 때 그 판정에만 남겨 둔 "잘못된 경로 연산자에서 멈춤"(`strict_paths`)은 없앴다.

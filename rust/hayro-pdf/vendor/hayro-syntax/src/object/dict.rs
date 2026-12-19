@@ -1141,6 +1141,15 @@ mod tests {
     }
 
     #[test]
+    fn stray_delimiters_in_between() {
+        let dict = dict_impl(b"<< /A 1 ) /B 2 ] } { > /C 3 R >>").unwrap();
+
+        assert_eq!(dict.get::<i32>("A"), Some(1));
+        assert_eq!(dict.get::<i32>("B"), Some(2));
+        assert_eq!(dict.get::<i32>("C"), Some(3));
+    }
+
+    #[test]
     fn dict_repr() {
         let dict = Dict::from_bytes(b"<< /Hi 34 >>").unwrap();
 
