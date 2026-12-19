@@ -25,4 +25,10 @@ describe("렌더: 칸 안 표의 끝 줄만 캐시가 다음 쪽에 저장했으
     const pageOf = (s: string) => texts.findIndex(t => t.includes(s)) + 1
     assert.deepEqual([texts.length, pageOf("기업집단의주주등이"), pageOf("전체의효율성과"), pageOf("수는없음")], [21, 20, 20, 21])
   })
+  // 칸 안 표가 그냥 쪽을 넘는 것(끝 줄만 되돌린 칸 없음)으로는 바깥 표를 가르지 않는다
+  const doc2 = corpus("rhwp/76076_regulatory_analysis.hwp")
+  it("76076 HWP(한컴 2020 PDF 82쪽): 3행 비교 표를 품은 칸 표는 가르지 않고 82쪽", { skip: !existsSync(doc2) }, async () => {
+    const laid = await layoutDocument(readFileSync(doc2))
+    assert.equal(laid.scene.pages.length, 82)
+  })
 })

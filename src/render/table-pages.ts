@@ -94,6 +94,11 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
   }
   return out
 }
+/** 칸 끝 줄 하나만 캐시가 다음 쪽에 되돌려 저장했으면 그 줄 몫(앞 줄 바닥에서 끝 줄 바닥까지 + 칸 위아래 여백), 아니면 0 */
+function lastLineGap(c: CellModel, bodyH?: number): number {
+  const bs = cellLineBoxes(c, bodyH), n = bs.length
+  return n >= 2 && bs[n - 1].part === 1 && bs[n - 2].part === 0 ? bs[n - 1].bottom - bs[n - 2].bottom + c.marginT + c.marginB : 0
+}
 function cellLines(c: CellModel, bodyH?: number): [number, number][] {
   return cellLineBoxes(c, bodyH).map(b => [b.top, b.bottom])
 }
@@ -273,22 +278,21 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       ? rowH.some((_, r) => rowGrew(r))
       : rowGrew(crossRow) && byRow[crossRow].some(c => c.rs === 1 && cellLineBoxes(c, BODY_H).length > 1)
   }
-  // 본문 바닥에 걸린 행의 칸 안 떠 있는 표가 쪽을 넘으면(아래 lastLineCut) 아래 여백 안에서 끝나도 가른다 — 칸 틀이 그 표 끝 쪽까지 이어진다
-  // (rhwp issue6111 56345 HWP 한컴 2020 PDF 21쪽: 칸 안 1행 표 칸 글 끝 줄 "수는 없음" 만 21쪽. 가르지 않으면 20쪽 바닥 밖까지 그렸다)
+  // 본문 바닥에 걸린 행의 칸 안 떠 있는 표가 끝 줄만 되돌려 저장한 칸을 품고 그 표가 쪽을 넘으면(아래 lastLineCut) 아래 여백 안에서 끝나도 가른다 —
+  // 칸 틀이 그 표 끝 쪽까지 이어진다(rhwp issue6111 56345 HWP 한컴 2020 PDF 21쪽: 칸 안 1행 표 칸 글 끝 줄 "수는 없음" 만 21쪽. 가르지 않으면 20쪽
+  // 바닥 밖까지 그렸다). 칸 안 표가 그냥 쪽을 넘는 것만으로는 가르지 않는다(rhwp 76076 HWP 한컴 2020 PDF 82쪽: 3행 비교 표를 품은 칸 표를 가르면 83쪽)
   let nestedSplit = false
   if (!splitGrown && slack > 0 && floatSpan && ty + rowY[nRows] > pageBottom && ty + rowY[nRows] <= pageBottom + slack && tbl.getAttribute("pageBreak") === "CELL") {
     const contC = contMT + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[repeatHeaderRows(tbl, cells, nRows)]
-    nestedSplit = cells.some(c => c.rs === 1 && ty + rowY[c.ra + 1] > pageBottom && !!c.sub && !!findFirst(c.sub, "tbl")
+    nestedSplit = cells.some(c => c.rs === 1 && ty + rowY[c.ra + 1] > pageBottom && !!c.sub
+      && Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "tbl" && collectCells(e).some(nc => lastLineGap(nc, BODY_H) > 0))
       && cellLineBoxes(c, BODY_H).some(b => (floatSpan(b.seg, ty + rowY[c.ra] + c.marginT + b.top, contC + c.marginT)?.pages ?? 0) > 0))
   }
   // 칸 안 표(nested)의 칸 끝 줄 하나만 캐시가 다음 쪽에 저장했고(끝 줄만 되돌림) 표가 이 쪽에 다 들어도 남는 자리가 그 줄 몫(줄 높이 + 앞 줄 간격
   // + 칸 위아래 여백)보다 작으면 그 줄만 다음 쪽으로 가른다 — 흐름(hwp-table-page)의 한 쪽에 드는 갈린 행과 같은 판정. 바깥 칸 아래 여백·표 바깥
   // 여백 몫이 한컴과 다를 수 있는 폭이다(56345: 칸 안 표 바닥 아래 남는 자리 수백에 끝 줄 몫 1952 + 칸 여백)
-  const lastLineCut = nested && tbl.getAttribute("pageBreak") === "CELL" && ty + rowY[nRows] + num(findChildByLocalName(tbl, "outMargin"), "bottom") <= pageBottom && cells.some(c => {
-    const bs = cellLineBoxes(c, BODY_H), n = bs.length
-    return c.rs === 1 && n >= 2 && bs[n - 1].part === 1 && bs[n - 2].part === 0
-      && pageBottom - (ty + rowY[nRows] + num(findChildByLocalName(tbl, "outMargin"), "bottom")) < bs[n - 1].bottom - bs[n - 2].bottom + c.marginT + c.marginB
-  })
+  const nestedEnd = ty + rowY[nRows] + num(findChildByLocalName(tbl, "outMargin"), "bottom")
+  const lastLineCut = nested && tbl.getAttribute("pageBreak") === "CELL" && nestedEnd <= pageBottom && cells.some(c => c.rs === 1 && pageBottom - nestedEnd < lastLineGap(c, BODY_H))
   if (BODY_H <= 0 || (ty + rowY[nRows] <= pageBottom + slack) && !stackOver && !savedParts && !splitGrown && !nestedSplit && !lastLineCut) return plain()
   // 글자처럼 취급하는 표는 쪽에서 가르지 않는다 — 쪽 맨 위에 있으면 그 쪽에 잘리고(한컴 PDF: 용지를 6567 넘는 인라인 서식 표도 1쪽),
   // 아니면 표째 다음 쪽 맨 위로(한컴 PDF: 앞 표 아래 49105 에 저장된 인라인 표가 다음 쪽에 찍힌다)
