@@ -21,7 +21,7 @@
  */
 
 import { deflateRawSync } from "zlib"
-import { createRequire } from "module"
+import cfb from "cfb"
 import { parseHwp5Document, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
 import { unfilledClickHereGuide, isClickHereGuideText } from "../hwp5/body.js"
 import {
@@ -49,9 +49,8 @@ import { type PatchCtx5, modifyUnit5 } from "./hwp5-edit-apply.js"
 
 export { splitParaText } from "./hwp5-para-stage.js"
 
-const require = createRequire(import.meta.url)
 // 찾기는 경로 사전을 한 번 만드는 findCfb(라이브러리 찾기는 부를 때마다 전체 경로를 대문자로 다시 만든다)
-const CFB: CfbModule = { parse: require("cfb").parse, find: findCfb }
+const CFB: CfbModule = { parse: cfb.parse as CfbModule["parse"], find: findCfb }
 
 interface CfbEntry { name?: string; content?: Buffer | Uint8Array; size?: number }
 interface CfbContainer { FileIndex: CfbEntry[]; FullPaths: string[] }
