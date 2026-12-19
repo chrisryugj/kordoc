@@ -57,19 +57,24 @@ export function anchorAloneOnNextPage(p: Element, tbl: Element, ft: FlowTable, s
   return anchorLineSpills(ft, space, lineHeight)
 }
 
+/** 칸 안에 띄워 놓는 그림·도형 요소 */
+const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
+
 /**
  * 쪽 흐름에 넣을 본문 표: 글자처럼 취급하지 않고 문단에 붙어 흐르는(vertRelTo PARA) 나눔 표. 글자처럼 취급하는 표는 쪽에서 가르지 않는다.
  * 쪽 기준(vertRelTo PAGE) 위 정렬 위아래 배치 나눔 표도 흘린다(pageRel: 본문 위에서 세로 오프셋만큼 아래, placeTable)
  */
-export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
+export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize, cellW?: number): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
   const kids = childElements(tbl)
   const pos = kids.find(e => localName(e) === "pos")
   const pageRel = depth === 0 && pos?.getAttribute("vertRelTo") === "PAGE" && pos.getAttribute("vertAlign") === "TOP"
     && (tbl.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM"
   if (pos?.getAttribute("treatAsChar") === "1" || ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" && !pageRel)) return null
   const split = tbl.getAttribute("pageBreak")
-  // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치만, 나눔 설정은 보지 않는다
-  if (depth > 0 ? (tbl.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" : split !== "TABLE" && split !== "CELL") return null
+  // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치와 옆에 글 들 자리가 없는 어울림(cellW = 칸 글 폭, hwp5/page-flow-table.ts 와 같다)만,
+  // 나눔 설정은 보지 않는다
+  const nestWrap = tbl.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
+  if (depth > 0 ? nestWrap !== "TOP_AND_BOTTOM" && !(nestWrap === "SQUARE" && cellW !== undefined && tablePushesText(tbl, cellW)) : split !== "TABLE" && split !== "CELL") return null
   const inM = kids.find(e => localName(e) === "inMargin")
   const om = kids.find(e => localName(e) === "outMargin")
   const cells: FlowCellInput[] = []
@@ -98,9 +103,27 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (Fl
         marginT: mv("top"), marginB: mv("bottom"), header: tc.getAttribute("header") === "1",
         paras: sub ? childElements(sub).filter(q => localName(q) === "p").map(q => {
           const inner = depth < 3 ? childElements(q).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) === "tbl")) : []
-          const nest = inner.map(o => hwpxFlowTable(o, depth + 1)).filter(o => o !== null)
+          const nest = inner.map(o => hwpxFlowTable(o, depth + 1, undefined, numAttr(sz, "width") - mv("left") - mv("right"))).filter(o => o !== null)
           const inline = inner.filter(o => childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1")
             .map(o => ({ key: o, rows: numAttr(o, "rowCnt") }))
+          // 문단 기준 글자처럼 아닌 어울림·위아래 배치 표의 저장 아래 끝(FlowPara.ext, hwp5/page-flow-table.ts 와 같다)
+          const ext = inner.reduce((m, o) => {
+            const ok = childElements(o), op = ok.find(e => localName(e) === "pos"), oz = ok.find(e => localName(e) === "sz"), om2 = ok.find(e => localName(e) === "outMargin")
+            const wrap = o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
+            if (!op || !oz || op.getAttribute("treatAsChar") === "1" || (op.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || (wrap !== "TOP_AND_BOTTOM" && wrap !== "SQUARE")) return m
+            const h = numAttr(oz, "height")
+            return h < 2 ** 31 ? Math.max(m, Math.max(0, int32(numAttr(op, "vertOffset"))) + (om2 ? numAttr(om2, "top") + numAttr(om2, "bottom") : 0) + h) : m
+          }, -1)
+          // 문단 기준 위아래 배치 그림·도형(글자처럼 아님, hwp5/page-flow-table.ts 와 같다)
+          const objs = childElements(q).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => FLOAT_SHAPES.has(localName(o))))
+            .flatMap(o => {
+              const ok = childElements(o), op = ok.find(e => localName(e) === "pos"), oz = ok.find(e => localName(e) === "sz"), om2 = ok.find(e => localName(e) === "outMargin")
+              // 캡션 있는 개체는 뺀다(hwp5/page-flow-table.ts 와 같다)
+              if (!op || !oz || op.getAttribute("treatAsChar") === "1" || (op.getAttribute("vertRelTo") ?? "PARA") !== "PARA"
+                || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || ok.some(e => localName(e) === "caption")) return []
+              const height = numAttr(oz, "height")
+              return height > 0 && height < 2 ** 31 ? [{ vertOffset: Math.max(0, int32(numAttr(op, "vertOffset"))), height, outTop: om2 ? numAttr(om2, "top") : 0, outBottom: om2 ? numAttr(om2, "bottom") : 0 }] : []
+            })
           const segs = linesegsOf(q).map(s => ({ v: numAttr(s, "vertpos"), vs: numAttr(s, "vertsize"), th: numAttr(s, "textheight"), sp: numAttr(s, "spacing"), hs: numAttr(s, "horzsize") }))
           // 줄 정보 없는 문단은 글자 크기를 둔다(unsizedRowsMatter)
           const size = !segs.length && charSize ? childElements(q).reduce((m, r) => localName(r) === "run" ? Math.max(m, charSize(r.getAttribute("charPrIDRef") ?? "") ?? 0) : m, 0) : 0
@@ -109,6 +132,8 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize): (Fl
             segs,
             ...(nest.length ? { nest } : {}),
             ...(inline.length ? { inline } : {}),
+            ...(ext >= 0 ? { ext } : {}),
+            ...(objs.length ? { objs } : {}),
             ...(size > 0 ? { size } : {}),
           }
         }) : [],

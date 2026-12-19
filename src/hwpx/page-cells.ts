@@ -184,7 +184,8 @@ export function resetTail(tbl: Element): { tail: number; base: number } {
     for (const p of childElements(sub)) if (localName(p) === "p") {
       const backs = paraBacks(p, prev)
       linesegsOf(p).forEach((s, k) => {
-        if (backs[k]) { resets++; carried += prevSp }
+        // 쪽 맨 위(0)로 되돌아간 줄만 넘긴 줄 간격을 더한다(hwp5/page-boundary.ts tableIntraBreaks 와 같다)
+        if (backs[k]) { resets++; if (numAttr(s, "vertpos") <= 0) carried += prevSp }
         prevSp = numAttr(s, "spacing")
         bottom = numAttr(s, "vertpos") + numAttr(s, "vertsize")
       })

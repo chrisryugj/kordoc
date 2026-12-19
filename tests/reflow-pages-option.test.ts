@@ -19,6 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse, hwpxToHwp } from "../src/index.js"
+import { probeRenderedPages } from "../src/render/document.js"
 import type { IRBlock, ParseResult } from "../src/types.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
@@ -195,12 +196,19 @@ describe("reflowPages: 다시 짜 그릴 쪽 상한(400쪽)", () => {
 describe("reflowPages: HWPX 변환본이 문단을 나누는 HWP", () => {
   // 변환본 구역 0 의 최상위 문단이 레코드보다 하나 많다(문단 하나를 둘로 나눔): 그린 쪽을 레코드 자리로 못 되돌려 레코드 어댑터로 다시 그린다
   const path = fileURLToPath(new URL("../bench/corpus/rhwp/issue6764/1613000-202200037-air-traffic-controller-cbta.hwp", import.meta.url))
+  // 이 문서는 숨기지 않은 삭제로 BodyText 문단 하나만 줄 캐시가 없어 섹션 근사였다. 지금은 ViewText 줄 캐시를 옮겨 조판 쪽으로 세므로
+  // (track-viewtext) reflowPages 가 다시 그리지 않는다. 레코드 어댑터 그리기는 탐침을 바로 불러 확인한다
   it("레코드 어댑터로 그린 쪽으로 센다(한컴 PDF 204쪽)", { skip: !existsSync(path) }, async () => {
-    const r = await parse(readFileSync(path), { reflowPages: true })
+    const buf = readFileSync(path)
+    const r = await parse(buf, { reflowPages: true })
     assert.ok(r.success)
     if (!r.success) return
-    assert.equal(r.metadata?.pageMode, "reflow")
-    assert.ok(Math.abs(r.metadata!.pageCount! - 204) <= 2, String(r.metadata?.pageCount))
+    assert.deepEqual([r.metadata?.pageMode, r.metadata?.pageCount], ["layout", 204])
+    const probe = await probeRenderedPages(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), "hwp", undefined, true)
+    assert.ok(probe?.viaAdapter && !probe.stopped)
+    let pages = 0
+    for (let i = 0; probe.get(`contents/section${i}.xml`); i++) pages += probe.get(`contents/section${i}.xml`)!.pages
+    assert.ok(Math.abs(pages - 204) <= 2, String(pages))
   })
 })
 

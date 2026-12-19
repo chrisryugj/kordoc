@@ -259,6 +259,19 @@ export function renderSectionToPages(
         const tbFloorP = tbBottom && tbBottom.page === pagesOf[0] ? tbBottom.y : 0
         const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
         for (const o of m0.objs) {
+          // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
+          // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)
+          if (o.tag === "pic" && !o.inline && p === topPs[topPs.length - 1] && !m0.chars.some(c => c.ch.trim() !== "")) {
+            const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
+            const vo = paraVertOffset(pos), v0 = num(segEls[0], "vertpos")
+            if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
+              && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && !findChildByLocalName(o.el, "caption")
+              && vo >= 0 && v0 + vo > 0 && v0 + vo + num(om, "top") + o.height + num(om, "bottom") > BODY_H) {
+              backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(om, "top") })
+              floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
+            }
+            continue
+          }
           if (o.tag !== "tbl") continue
           const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
           if (!o.inline && (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
@@ -314,7 +327,13 @@ export function renderSectionToPages(
             const s = tableContPages(el, MT + y, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
             return { pages: s.pages, endY: s.endY - MT }
           }, tbAheadP)).get(o.el) : undefined
-          const ty = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
+          // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
+          const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && segV <= tbBottom.y && tbBottom.y - segV <= 1000
+            && !m0.chars.some(c => c.ch.trim() !== "") ? MT + tbBottom.y + omT : 0
+          const ty = Math.max(ty0, overFloor)
+          if (overFloor > ty0) backPlace.set(o.el, { page: pagesOf[0], y: ty })
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
           let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }

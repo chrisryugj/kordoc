@@ -7,7 +7,7 @@ import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, unfoldHancomPua } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
-import { CTRL_ID_TBL, OBJECT_CTRLS } from "./page-stale.js"
+import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS } from "./page-stale.js"
 
 /** 표 컨트롤 범위에서 직계 TABLE 레코드 자리(없으면 -1) */
 export function findDirectTable(records: HwpRecord[], start: number, end: number, level: number): number {
@@ -101,15 +101,17 @@ export function plainAnchorTable(records: HwpRecord[], k: number, ce: number): b
  * width u32@16·height@20·바깥 여백 u16×4@28, TABLE rows u16@4·cols@6, 칸 LIST_HEADER attr u32@4(bit18 머리 칸)·col@8·row@10·cs@12·rs@14·
  * w u32@16·h@20·여백 u16×4@24. 칸 직접 문단은 LIST_HEADER 와 같은 레벨, 그 글·줄은 한 레벨 아래
  */
-export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
+export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined, cellW?: number): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
   const c = records[k].data
   if (c.length < 36) return null
   const attr = c.readUInt32LE(4)
   // 쪽 기준(bit 3~4 = 1) 위 정렬(bit 5~7 = 0) 위아래 배치 표도 흘린다(hwpx/page-flow-table.ts 와 같다)
   const pageRel = depth === 0 && ((attr >>> 3) & 3) === 1 && ((attr >>> 5) & 7) === 0 && ((attr >>> 21) & 7) === 1
   if ((attr & 1) !== 0 || (((attr >>> 3) & 3) < 2 && !pageRel)) return null
-  // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치만, 나눔 설정은 보지 않는다(hwpx/page-boundary.ts 와 같다)
-  if (depth > 0 && ((attr >>> 21) & 7) !== 1) return null
+  // 칸 안 중첩 표(depth > 0)는 높이만 잰다: 위아래 배치와 옆에 글 들 자리가 없는 어울림(cellW = 칸 글 폭)만, 나눔 설정은 보지 않는다
+  // (hwpx/page-boundary.ts 와 같다. rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 59쪽: 칸 폭을 다 쓰는 어울림 11×4 표의 행 높이
+  // 합 17862 가 저장 높이 6006 보다 커 바깥 1×1 표가 다음 쪽으로 넘어간다)
+  if (depth > 0 && ((attr >>> 21) & 7) !== 1 && !(((attr >>> 21) & 7) === 0 && cellW !== undefined && tablePushesText(c, cellW))) return null
   const level = records[k].level + 1
   const ti = findDirectTable(records, k + 1, ce, level)
   if (ti < 0 || records[ti].data.length < 8) return null
@@ -124,6 +126,14 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     const row = d.readUInt16LE(10), rowSpan = Math.max(1, d.readUInt16LE(14))
     rows = Math.max(rows, row + rowSpan)
     const cellEnd = findCellEnd(records, x, ce, level)
+    // 칸 여백은 속성 bit 16(칸 여백 지정, 짝 HWPX tc hasMargin: pairs 10쌍·별표 1쌍 칸 3,766개에서 어긋남 없음)이 설 때만, 아니면 표 안 여백(TABLE u16×4@10).
+    // 0xFFFF(-1) 도 표 안 여백
+    const tm = records[ti].data, own = ((d.readUInt32LE(4) >>> 16) & 1) === 1
+    const mv = (o: number, t: number): number => {
+      const v = d.readUInt16LE(o)
+      return own && v < 0x8000 ? v : tm.length >= t + 2 && tm.readUInt16LE(t) < 0x8000 ? tm.readUInt16LE(t) : 141
+    }
+    const textWidth = d.readUInt32LE(16) - mv(24, 10) - mv(26, 12)
     const paras: FlowCellInput["paras"] = []
     for (let y = x + 1; y < cellEnd; y++) {
       const q = records[y]
@@ -133,11 +143,23 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
         if (q.tagId === TAG_CTRL_HEADER && depth < 3 && q.data.length >= 4 && normalizeCtrlId(q.data.readUInt32LE(0)) === CTRL_ID_TBL) {
           let e = y + 1
           while (e < cellEnd && records[e].level > q.level) e++
-          const nested = hwp5FlowTable(records, y, e, depth + 1)
+          const nested = hwp5FlowTable(records, y, e, depth + 1, undefined, textWidth)
           if (nested) (para.nest ??= []).push(nested)
+          // 문단 기준 글자처럼 아닌 어울림·위아래 배치 표의 저장 아래 끝(FlowPara.ext)
+          const qa = q.data.length >= 36 ? q.data.readUInt32LE(4) : 1
+          if ((qa & 1) === 0 && ((qa >>> 3) & 3) === 2 && ((qa >>> 21) & 7) <= 1 && q.data.readUInt32LE(20) < 2 ** 31)
+            para.ext = Math.max(para.ext ?? 0, Math.max(0, q.data.readInt32LE(8)) + q.data.readUInt16LE(32) + q.data.readUInt32LE(20) + q.data.readUInt16LE(34))
           // 글자처럼 놓은 표: 칸 문단 쪽을 그 표 행에도 단다(TABLE 레코드 행 수 u16@4)
           const nti = q.data.length >= 8 && (q.data.readUInt32LE(4) & 1) === 1 ? findDirectTable(records, y + 1, e, q.level + 1) : -1
           if (nti >= 0 && records[nti].data.length >= 8) (para.inline ??= []).push({ key: y, rows: records[nti].data.readUInt16LE(4) })
+        }
+        // 문단 기준(bit 3~4 = 2) 위아래 배치(bit 21~23 = 1) 그림·도형(글자처럼 아님): 세로 오프셋 i32@8·높이 u32@20·바깥 위아래 여백 u16@32·34.
+        // 캡션 있는 개체(바로 아래 수준 LIST_HEADER)는 뺀다(rhwp issue1949 한컴 PDF 115쪽: 캡션 단 그림 둘 뒤 줄이 그림 높이를 담지 않아도 그대로)
+        if (q.tagId === TAG_CTRL_HEADER && q.data.length >= 36 && normalizeCtrlId(q.data.readUInt32LE(0)) === CTRL_ID_GSO && records[y + 1]?.tagId !== TAG_LIST_HEADER) {
+          const a = q.data.readUInt32LE(4)
+          if ((a & 1) === 0 && ((a >>> 3) & 3) === 2 && ((a >>> 21) & 7) === 1 && q.data.readUInt32LE(20) < 2 ** 31) {
+            (para.objs ??= []).push({ vertOffset: Math.max(0, q.data.readInt32LE(8)), height: q.data.readUInt32LE(20), outTop: q.data.readUInt16LE(32), outBottom: q.data.readUInt16LE(34) })
+          }
         }
         if (q.tagId === TAG_PARA_TEXT) para.text += recordText(q.data)
         else if (q.tagId === TAG_PARA_LINE_SEG) for (let off = 0; off + 36 <= q.data.length; off += 36) {
@@ -150,15 +172,8 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
         }
       }
     }
-    // 칸 여백은 속성 bit 16(칸 여백 지정, 짝 HWPX tc hasMargin: pairs 10쌍·별표 1쌍 칸 3,766개에서 어긋남 없음)이 설 때만, 아니면 표 안 여백(TABLE u16×4@10).
-    // 0xFFFF(-1) 도 표 안 여백
-    const tm = records[ti].data, own = ((d.readUInt32LE(4) >>> 16) & 1) === 1
-    const mv = (o: number, t: number): number => {
-      const v = d.readUInt16LE(o)
-      return own && v < 0x8000 ? v : tm.length >= t + 2 && tm.readUInt16LE(t) < 0x8000 ? tm.readUInt16LE(t) : 141
-    }
     cells.push({
-      row, rowSpan, height: d.readUInt32LE(20), textWidth: d.readUInt32LE(16) - mv(24, 10) - mv(26, 12),
+      row, rowSpan, height: d.readUInt32LE(20), textWidth,
       marginT: mv(28, 14), marginB: mv(30, 16), header: ((d.readUInt32LE(4) >>> 18) & 1) === 1, paras, key: x,
     })
     x = cellEnd - 1

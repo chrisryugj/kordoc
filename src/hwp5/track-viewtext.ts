@@ -15,13 +15,17 @@ import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_
 const TAG_TRACK_CHANGE = 0x10 + 80
 const ROW = 36
 
-/** 범위 표지 값(상위 8비트 종류·하위 24비트 1부터 센 기록 번호)이 숨긴 삽입·삭제인가 */
+/**
+ * 범위 표지 값(상위 8비트 종류·하위 24비트 1부터 센 기록 번호)이 BodyText 에 없는 글인가: 삭제는 숨김 값과 상관없이 BodyText 에서 빠지고
+ * (rhwp issue6764 1613000 항공교통관제사 보고서: 숨김 0 인 삭제 기록의 "제1절 "·탭·문단 끝이 BodyText 에 없어 목차 두 줄이 한 문단),
+ * 삽입은 숨긴 것만 뺀다(issue5169: 숨김 0 인 삽입 328 범위는 BodyText 에 있다)
+ */
 export function trackHiddenTags(docInfo: HwpRecord[]): (tag: number) => boolean {
   const hidden: Array<number | null> = []
   for (const r of docInfo) {
     if (r.tagId !== TAG_TRACK_CHANGE) continue
     const kind = r.data.length >= 4 ? r.data.readUInt32LE(0) : 0
-    hidden.push((kind === 0x10 || kind === 0x11) && r.data.length >= 26 && r.data.readUInt32LE(22) === 1 ? kind : null)
+    hidden.push(kind === 0x11 || (kind === 0x10 && r.data.length >= 26 && r.data.readUInt32LE(22) === 1) ? kind : null)
   }
   return tag => {
     const kind = hidden[(tag & 0xffffff) - 1]
@@ -70,26 +74,31 @@ function transplantSubtree(body: HwpRecord[], bp: Para, view: HwpRecord[], vp: P
   return [body[bp.start], ...v.map(r => (r.tagId === TAG_PARA_LINE_SEG ? r : b[k++]))]
 }
 
-/** 문단 자신의 줄만: 묶음 첫 문단이 가진 줄을 보이는 글 축으로 옮긴다. 다른 문단에도 줄이 있으면(따로 짠 줄) 옮기지 않는다 */
+/**
+ * 문단 자신의 줄만: 묶음 문단들의 줄을 차례로 이어 보이는 글 축으로 옮긴다(뒤 문단 줄의 시작 위치는 앞 문단 글 길이만큼 민다). 묶음 첫 문단에
+ * 줄이 없으면 옮기지 않는다. 숨기지 않은 삭제로 묶인 문단은 한컴이 저마다 줄을 짰다(issue6764 1613000: 목차 두 문단 61560·64360 줄)
+ */
 function transplantRows(body: HwpRecord[], bp: Para, view: HwpRecord[], group: Para[], level: number): HwpRecord[] | null {
-  const holders = group.filter(p => directSegs(view, p, level).length > 0)
-  if (holders.length !== 1 || holders[0] !== group[0]) return null
-  const seg = directSegs(view, group[0], level)[0]
+  if (!directSegs(view, group[0], level).length) return null
   const hidden = group.flatMap(p => p.hidden)
   const visibleBefore: number[] = [0]
   for (const h of hidden) visibleBefore.push(visibleBefore[visibleBefore.length - 1] + (h ? 0 : 1))
   const rows: Buffer[] = []
-  let last = -1
-  for (let o = 0; o + ROW <= seg.data.length; o += ROW) {
-    const src = seg.data.readUInt32LE(o)
-    if (src >= visibleBefore.length) return null
-    const at = visibleBefore[src]
-    if (at < last) return null
-    if (at === last) continue // 숨긴 글만 든 줄
-    const row = Buffer.from(seg.data.subarray(o, o + ROW))
-    row.writeUInt32LE(at, 0)
-    rows.push(row)
-    last = at
+  let last = -1, base = 0
+  for (const p of group) {
+    const seg = directSegs(view, p, level)[0]
+    for (let o = 0; seg && o + ROW <= seg.data.length; o += ROW) {
+      const src = base + seg.data.readUInt32LE(o)
+      if (src >= visibleBefore.length) return null
+      const at = visibleBefore[src]
+      if (at < last) return null
+      if (at === last) continue // 숨긴 글만 든 줄
+      const row = Buffer.from(seg.data.subarray(o, o + ROW))
+      row.writeUInt32LE(at, 0)
+      rows.push(row)
+      last = at
+    }
+    base += p.units.length
   }
   if (!rows.length) return null
   const data = Buffer.concat(rows)

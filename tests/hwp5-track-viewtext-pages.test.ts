@@ -76,6 +76,26 @@ describe("ViewText 줄 캐시를 BodyText 문단에 옮기기", () => {
     assert.equal(withViewTextLineSegs(body, view, hidden), null)
   })
 
+  it("숨기지 않은 삭제도 BodyText 에 없다: 지운 문단 끝으로 합쳐진 두 문단의 줄을 차례로 이어 옮긴다", () => {
+    // rhwp issue6764 1613000: 숨김 0 인 삭제가 "제1절 "·문단 끝을 지워 BodyText 는 목차 두 줄이 한 문단, ViewText 는 두 문단이 저마다 줄을 가진다
+    const shown = trackHiddenTags([trackChange(0x11, 0)])
+    const DEL = (0x11 << 24) | 1
+    const view = [
+      rec(TAG_PARA_HEADER, 0, Buffer.alloc(24)), rec(TAG_PARA_TEXT, 1, text("XY가나")),
+      rec(TAG_PARA_LINE_SEG, 1, rows([0, 100])), rec(TAG_PARA_RANGE_TAG, 1, Buffer.concat([range(0, 2, DEL), range(4, 5, DEL)])),
+      rec(TAG_PARA_HEADER, 0, Buffer.alloc(24)), rec(TAG_PARA_TEXT, 1, text("Z다라")),
+      rec(TAG_PARA_LINE_SEG, 1, rows([0, 2000], [2, 3000])), rec(TAG_PARA_RANGE_TAG, 1, range(0, 1, DEL)),
+    ]
+    const body = [rec(TAG_PARA_HEADER, 0, Buffer.alloc(24)), rec(TAG_PARA_TEXT, 1, text("가나다라"))]
+    const out = withViewTextLineSegs(body, view, shown)
+    assert.ok(out)
+    const seg = segOf(out, 0)!
+    assert.equal(seg.length, 108)
+    // 원본 위치 0·5(Z)·7(라) → 보이는 위치 0·2(다)·3(라), 세로 위치는 ViewText 그대로
+    assert.deepEqual([0, 36, 72].map(o => seg.readUInt32LE(o)), [0, 2, 3])
+    assert.deepEqual([4, 40, 76].map(o => seg.readInt32LE(o)), [100, 2000, 3000])
+  })
+
   it("숨기지 않은 삽입은 보이는 글이다(합치지 않는다)", () => {
     const view = [
       rec(TAG_PARA_HEADER, 0, Buffer.alloc(24)), rec(TAG_PARA_TEXT, 1, text("가나")),
@@ -94,6 +114,8 @@ describe("변경 추적 HWP 의 조판 쪽 (한컴 인쇄 PDF 쪽 수)", () => {
     ["rhwp/issue5169_viewtext_changetracking.hwp", 6],
     ["rhwp/issue6778/156757920-animal-welfare-husbandry-guidelines.hwp", 12],
     ["rhwp/task2070/1130000-201900011_D0150004-1-002_2017년기준 시장구조조사.hwp", 315],
+    // 숨기지 않은 삭제로 목차 두 줄이 BodyText 한 문단(그 문단만 줄 캐시 없음). 한컴 2020 PDF 204쪽
+    ["rhwp/issue6764/1613000-202200037-air-traffic-controller-cbta.hwp", 204],
   ] as const) {
     const path = corpus(rel)
     it(`${rel.split("/").pop()}: ${pages}쪽`, { skip: !existsSync(path) }, async () => {
