@@ -243,8 +243,9 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   // version.xml xmlVersion 1.3 미만인데 hp:case 여백이 있는 문서(rhwp 가 HWP 를 바꾼 사본): 한컴은 여백을 옛 표기로 읽어(head-styles) 다시 짠다.
   // 저장 줄은 원본 HWP 의 줄이라 버린다(rhwp issue1891 80168 HWPX 한컴 2020 PDF 156쪽: 저장 줄로 그리면 155쪽·블록 어긋남 144, 다시 짜면 156쪽·0.
   // 같은 꼴 PDF 짝 넷(issue1510·1535·1549·1663)은 어느 쪽이든 어긋남 0)
-  // (구역 DOM 을 읽은 뒤 줄 캐시를 지운다: 아래 구역 순회)
-  const legacyXml = xmlVersion !== undefined && xmlVersion < 1.3 && !!headXml && /<hp:case\b[^>]*>\s*<hh:margin\b/.test(headXml)
+  // HWP 에서 바꾼 사본 표지(META-INF/rhwp-hwp5-origin)가 있는 문서만: 그 줄 캐시는 원본 HWP 의 줄이다. 표지 없는 같은 꼴 문서(rhwp 시험 문서)는
+  // 한컴 PDF 가 없어 저장 줄대로 둔다. (구역 DOM 을 읽은 뒤 줄 캐시를 지운다: 아래 구역 순회)
+  const legacyXml = xmlVersion !== undefined && xmlVersion < 1.3 && !!headXml && /<hp:case\b[^>]*>\s*<hh:margin\b/.test(headXml) && exists.has("META-INF/rhwp-hwp5-origin")
 
   // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서 — 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env). 줄 캐시를 버리는 문서는 저장 줄 없이 본다
   if (headXml && hasKoPubSubst(headXml)) {
