@@ -28,6 +28,39 @@ export function isRemoved(el: Element): boolean {
 }
 
 /**
+ * 아직 채우지 않은 콘텐츠 컨트롤의 안내문을 걷는다: sdtPr > showingPlcHdr(ECMA-376 §17.5.2.39)는 sdtContent 가
+ * 사용자가 적은 글이 아니라 안내문("텍스트를 입력하려면 여기를 클릭하세요." 같은 글)이라는 표지다. 한글 문서의 미기입 누름틀
+ * 안내문과 같이 빼고(ParseOptions.includeFieldPlaceholders 로 남긴다), 안내문만 든 문단은 빈 문단이 되어 빠진다.
+ * 문서를 한 번 훑어 sdtContent 를 떼므로, 이 뒤 모든 걸음(본문·표 칸·글상자)이 같은 결과를 본다
+ */
+export function dropPlaceholderContent(doc: Document): void {
+  // 문서 차례대로 쌓기 위해 스택으로(콘텐츠 컨트롤 수천 겹도 호출 스택을 넘지 않게)
+  const stack: Node[] = doc.documentElement ? [doc.documentElement] : []
+  while (stack.length) {
+    const node = stack.pop()!
+    if (node.nodeType !== 1) continue
+    const el = node as Element
+    if (matchesLocal(el, "sdt") && showsPlaceholder(el)) {
+      // sdtContent 째로 뗀다(자식을 하나씩 떼면 자식 수의 제곱)
+      for (const c of getChildElements(el, "sdtContent")) el.removeChild(c)
+      continue
+    }
+    for (let i = el.childNodes.length - 1; i >= 0; i--) stack.push(el.childNodes[i])
+  }
+}
+
+/** sdt 의 sdtPr 에 showingPlcHdr 가 켜져 있나 (val 이 없으면 켬, "0"·"false"·"off" 면 끔: ST_OnOff) */
+function showsPlaceholder(sdt: Element): boolean {
+  for (const pr of getChildElements(sdt, "sdtPr")) {
+    for (const flag of getChildElements(pr, "showingPlcHdr")) {
+      const val = getAttr(flag, "val")
+      if (val === null || !/^(?:0|false|off)$/i.test(val)) return true
+    }
+  }
+  return false
+}
+
+/**
  * sdt(콘텐츠 컨트롤)를 투명하게 평탄화한 직속 자식 엘리먼트.
  * `<w:sdt>`는 `<w:sdtContent>`로 실제 내용을 감싸므로(Google Docs 익스포트가
  * 본문 거의 전체를 sdt로 래핑), sdt를 만나면 sdtContent의 자식으로 펼쳐 본다.

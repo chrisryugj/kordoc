@@ -18,7 +18,7 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
-import { blipEmbedId, effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
@@ -254,6 +254,7 @@ export async function parseDocxDocument(
   const docXml = await readZipEntry(docFile, "text")
   const doc = parseXml(docXml, warnings, "word/document.xml")
   if (HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
+  if (!options?.includeFieldPlaceholders && docXml.includes("showingPlcHdr")) dropPlaceholderContent(doc)
   const body = findElements(doc, "body")
   if (body.length === 0) {
     throw new KordocError("DOCX 본문(w:body)을 찾을 수 없습니다")
