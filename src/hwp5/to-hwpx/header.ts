@@ -233,7 +233,8 @@ function numbering(r: Rec, id: number): string {
   const heads: Array<{ attrs: Array<[string, string | number]>; fmt: string }> = []
   for (let lv = 0; lv < 7; lv++) heads.push({ attrs: paraHeadAttrs(c), fmt: c.str() })
   const start = c.u16()
-  const starts = heads.map(() => (c.rest >= 4 ? c.u32() : 1))
+  // 5.0.2.5 미만은 수준별 시작 번호가 없다. 한/글은 시작 번호를 1수준 시작 번호로 쓴다(나머지 수준은 1)
+  const starts = heads.map((_, lv) => (c.rest >= 4 ? c.u32() : lv === 0 ? start || 1 : 1))
   // 수준 8~10 (한글 2018 이상) — 머리 정보 셋·형식 문자열 셋·시작 번호 셋. 없는 판은 한글이 빈 기본값(번호 1·DIGIT·글자 모양 0)으로 채운다
   if (c.rest >= 3 * 14 + 12) {
     const ext = [0, 1, 2].map(() => ({ attrs: paraHeadAttrs(c), fmt: c.str() }))
