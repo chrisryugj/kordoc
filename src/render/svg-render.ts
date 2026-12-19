@@ -27,7 +27,7 @@ import JSZip from "jszip"
 import { KordocError, compareSectionPaths, precheckZipSize, stripDtd } from "../utils.js"
 import { createXmlParser, MAX_DECOMPRESS_SIZE, MAX_XML_DEPTH, MAX_ZIP_ENTRIES } from "../hwpx/parser-shared.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
-import { parseRenderStyles, hwpxAppMajor, hwpxAppBuild, type RenderStyles } from "./head-styles.js"
+import { parseRenderStyles, hwpxAppMajor, hwpxAppBuild, hwpxXmlVersion, type RenderStyles } from "./head-styles.js"
 import { hasKoPubSubst, kopubSubstituted } from "./font-env.js"
 import { RegionCollector, type RenderRegion, type RenderScene } from "./scene.js"
 import { ln, elements, findFirst, buildPara } from "./para-model.js"
@@ -224,11 +224,11 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   const warnings: string[] = []
   const headFile = exists.has("Contents/header.xml") ? "Contents/header.xml" : exists.has("Contents/head.xml") ? "Contents/head.xml" : undefined
   const verXml = exists.has("version.xml") ? await src.text("version.xml") : undefined
-  const appMajor = hwpxAppMajor(verXml), appBuild = hwpxAppBuild(verXml)
+  const appMajor = hwpxAppMajor(verXml), appBuild = hwpxAppBuild(verXml), xmlVersion = hwpxXmlVersion(verXml)
   // 파서와 같게 UTF-8 BOM·DOCTYPE 을 걷는다(BOM 붙은 header·구역 XML 은 "xml 선언이 1번째 자리" 로 파싱이 죽었다)
   const headXml = headFile ? stripDtd(await src.text(headFile)) : undefined
   let styles: RenderStyles = headXml
-    ? parseRenderStyles(headXml, { appMajor, appBuild })
+    ? parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion })
     : { charPr: new Map(), paraAlign: new Map(), paraGeom: new Map(), borderFill: new Map() }
   if (!headFile) warnings.push("header.xml 없음 — 기본 스타일로 렌더")
 
@@ -242,7 +242,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
 
   // KoPub 이 없는 PC 에서 대체 글꼴로 조판된 문서 — 저장 줄 나눔이 대체 글꼴 폭에 맞으면 그 폭으로 그린다(font-env)
   if (headXml && hasKoPubSubst(headXml)) {
-    const alt = parseRenderStyles(headXml, { appMajor, appBuild, substKoPub: true })
+    const alt = parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion, substKoPub: true })
     if (kopubSubstituted(secXmls, styles, alt)) styles = alt
   }
 

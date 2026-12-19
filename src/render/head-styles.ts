@@ -151,6 +151,12 @@ export function hwpxAppMajor(versionXml: string | null | undefined): number | un
   return m ? Number(m[1]) : undefined
 }
 
+/** version.xml 의 xmlVersion(1.2·1.31·1.4 …). 없거나 못 읽으면 undefined */
+export function hwpxXmlVersion(versionXml: string | null | undefined): number | undefined {
+  const m = versionXml?.match(/\bxmlVersion="\s*(\d+(?:\.\d+)?)/)
+  return m ? Number(m[1]) : undefined
+}
+
 /** 문서에서 온 색 값 — #RRGGBB 만 통과(나머지는 fallback). SVG 속성에 그대로 들어가므로 url(…) 같은 임의 값을 막는다 */
 export function docColor(v: string | null | undefined, fallback?: string): string | undefined {
   return v != null && /^#[0-9A-Fa-f]{6}$/.test(v) ? v : fallback
@@ -289,7 +295,7 @@ function findDeep(el: Element, name: string, depth = 0): Element | null {
 }
 
 /** paraPr 요소 → 문단 기하 (margin·lineSpacing은 hp:switch/case 안이라 재귀 탐색) */
-function parseParaGeom(el: Element, oldUnit = false): RenderParaGeom {
+function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): RenderParaGeom {
   const g: RenderParaGeom = { ...DEFAULT_PARA_GEOM }
   const condense = Number(el.getAttribute("condense")) || 0
   if (condense > 0) g.condense = condense
@@ -305,9 +311,17 @@ function parseParaGeom(el: Element, oldUnit = false): RenderParaGeom {
   if (margin) {
     // head version 1.4 미만 문서에서 hp:switch 밖에 바로 놓인 margin 은 옛 단위(HWPUNIT 의 2배) — 한컴은 절반으로 조판한다
     // (한컴 저장 lineseg: 1.2·1.3 문서의 그런 문단 첫 줄 horzpos = left/2 가 262개 중 243개. hp:case 안·1.4 이상(생성기 포함)은 값 그대로)
-    const plain = oldUnit && ((margin.parentNode as Element | null)?.tagName ?? "").replace(/^[^:]+:/, "") === "paraPr"
+    const parentTag = ((margin.parentNode as Element | null)?.tagName ?? "").replace(/^[^:]+:/, "")
+    const plain = oldUnit && parentTag === "paraPr"
+    // version.xml xmlVersion 1.3 미만 문서의 hp:case 여백 값은 옛 표기다: 짝수 V 는 V/2 HWPUNIT, 홀수는 글자 단위 trunc(V/2) × 5(unit 속성은 보지 않는다).
+    // 한컴 2020·2022 PDF: rhwp issue1891 80168 HWPX(xmlVersion 1.2) 내어쓰기 짝수 −2336·−2420 은 절반, 홀수 −2437 은 2.5배(둘째 줄 61pt)로 들어간다
+    const legacy = legacyCase && parentTag === "case"
     const v = (n: string): number => {
       const c = findDeep(margin, n)
+      if (legacy) {
+        const raw = c ? Number(c.getAttribute("value")) || 0 : 0
+        return raw % 2 === 0 ? raw / 2 : Math.trunc(raw / 2) * 5
+      }
       // unit="CHAR" 값은 5배가 HWPUNIT 이다(한컴 저장 lineseg: 왼쪽 400 → horzpos 2000, 100 → 500, 위 간격 53 → 첫 줄 265 — 글자 크기 1000~1200 모두)
       const x = c ? (Number(c.getAttribute("value")) || 0) * (c.getAttribute("unit") === "CHAR" ? 5 : 1) : 0
       return plain ? Math.trunc(x / 2) : x
@@ -337,7 +351,7 @@ function parseParaGeom(el: Element, oldUnit = false): RenderParaGeom {
 }
 
 /** header.xml(구버전 head.xml) → 렌더용 스타일 맵. appMajor = 저장 판(hwpxAppMajor) */
-export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; appBuild?: number; substKoPub?: boolean }): RenderStyles {
+export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; appBuild?: number; substKoPub?: boolean; xmlVersion?: number }): RenderStyles {
   const before2024 = opts?.appMajor !== undefined && opts.appMajor > 0 && opts.appMajor < 13
   // 새 빌드는 휴먼명조 “ ” 를 반각으로 잰다 — 한컴 저장본: 2024 3901·2022 4605 문단은 반각이라야 줄 나눔이 맞고, 2024 3050·2022 4426 이하는 전각
   const major = opts?.appMajor ?? 0, build = opts?.appBuild ?? 0
@@ -352,6 +366,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
 
   const hv = Number.parseFloat(root.getAttribute("version") ?? "")
   const oldUnit = Number.isFinite(hv) && hv < 1.4
+  const legacyCase = opts?.xmlVersion !== undefined && opts.xmlVersion < 1.3
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
   const hftHangul = new Set<string>(), hftLatin = new Set<string>()
   const sk = !!opts?.substKoPub
@@ -425,7 +440,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
       if (id != null) {
         const align = findChildByLocalName(el, "align")
         styles.paraAlign.set(id, (align?.getAttribute("horizontal") as ParaAlign) || "JUSTIFY")
-        styles.paraGeom.set(id, parseParaGeom(el, oldUnit))
+        styles.paraGeom.set(id, parseParaGeom(el, oldUnit, legacyCase))
         const tab = el.getAttribute("tabPrIDRef")
         if (tab != null) paraTabRef.set(id, tab)
         const heading = findDeep(el, "heading")
