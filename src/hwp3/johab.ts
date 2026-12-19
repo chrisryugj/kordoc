@@ -233,6 +233,10 @@ function decodeHwp3Extra(ch: number): number {
     case 0x301b: return 0x2518 // ┘
     case 0x301d: return 0x2502 // │
     case 0x303d: return 0x25a0 // ■ (rhwp: U+F0827, 표시값 직행)
+    // 괘선 77코드(0x3013~0x305F)의 한컴 2020 저장값은 rhwp b00725153 표의 PUA 다. 그 가운데 표시값이 검증된 것(shared/pua.ts)만
+    // 표시값으로 낸다: 0x3032 → U+F081C 점선, 0x305E → U+F0848 굵은 선. 나머지는 한컴 인쇄 PDF 도 글자 뜻이 없어(U+F000) 비워 둔다
+    case 0x3032: return 0x2508 // ┈
+    case 0x305e: return 0x2501 // ━
     case 0x3366: return 0x25a1 // □ 글머리 (rhwp: U+F03C5, 한컴 표시값 직행)
     case 0x3404: return 0x2024 // 한 점 리더
     case 0x3441: return 0x25a0 // ■
