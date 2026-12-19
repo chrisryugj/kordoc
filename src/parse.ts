@@ -552,7 +552,7 @@ export async function parseXlsx(buffer: ArrayBuffer, options?: ParseOptions): Pr
     const blank = await withoutBlankImages(blocks, qr.markdown, qr.warnings, images, options, budget)
     const webp = await withImageFormat(blocks, blank.markdown, blank.warnings, images, options, budget)
     const md = options?.memos && memos?.length ? webp.markdown + memosMarkdown(memos) : webp.markdown
-    return { success: true, fileType: "xlsx", markdown: md, blocks, metadata, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
+    return scriptsOff({ success: true, fileType: "xlsx", markdown: md, blocks, metadata, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "xlsx", error: sanitizeError(err), code: classifyError(err) }
   }
