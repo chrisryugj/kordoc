@@ -107,7 +107,7 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
     })
     return { lines: out, grown: false }
   }
-  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, rawEnd = 0, floor = Number.NEGATIVE_INFINITY, grown = false
+  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevEnd = 0, rawEnd = 0, floor = Number.NEGATIVE_INFINITY, grown = false, backSeen = false
   // 글 있는 문단 첫 줄이 앞 줄과 같은 vertpos 인 칸: 그 줄들을 앞 줄 끝에 이은 내용 높이를 칸 저장 높이가 품으면(100 안) 잇는다(sameJoin). 한컴은
   // 칸을 내용 높이로 키워 저장하니, 겹친 줄로는 남는 높이가 이은 줄 몫이면 줄이 이어진 칸이다(licbyl 자동차종합검사 시설ㆍ장비ㆍ인력기준 별표 한컴 2020
   // PDF: 칸 높이 5322 "리프트" 행의 "(길이×너비×상승높이×용량)" 문단 0·1920 이 2쪽 맨 위 두 줄. 이어 흘린 2쪽 "비고" 끝 줄은 PDF 와 57 차, 겹치면 1920 위).
@@ -118,14 +118,20 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
     let prevBack = false
     for (const [k, s] of p.segs.entries()) {
       const back = s.v < prevV || (zeroBreak && k > 0 && s.v === prevV && s.vs > 0)
-      if (back) shift = prevEnd - s.v
+      if (back) { shift = prevEnd - s.v; backSeen = true }
       // zeroShift(칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표): 앞 줄과 같은 vertpos 에 저장된 줄(글 있는 문단 첫 줄, 또는 되돌지 않은 첫 줄 뒤
       // 이어지는 둘째 줄: 첫 줄만 쪽 바닥에 남기고 가른 칸)은 앞 줄과 겹치지 않는다: 앞 줄 끝에 잇는다. 겹쳐 두면 칸 글이 한 줄 짧아 쪽 바닥에서
       // 한컴보다 한 줄 더 앞 쪽에 남겼다(rhwp issue5679 위임전결규정 한컴 2020 PDF 46쪽: 12-2 표 행 "조사기관 조사결과 / 보고 (일반사항)" 은 첫
       // 문단만 45쪽, 뒤 문단 두 줄이 46쪽에 남아 마지막 행이 47쪽)
       else if (zeroShift && s.v === prevV && s.vs > 0 && prevEnd > s.v
         && (k === 0 ? p.text.trim() !== "" : k === 1 && !prevBack && (p.segs[2]?.v ?? c.paras[i + 1]?.segs[0]?.v ?? -1) > s.v)) shift = prevEnd - s.v
-      else if (sameJoin && k === 0 && p.text.trim() !== "" && s.v === prevV && s.vs > 0 && prevEnd > s.v + shift) shift = prevEnd - s.v
+      // 앞 글 문단 끝 줄과 같은 vertpos 에 저장된 글 문단 첫 줄도 칸 저장 높이가 이은 두 줄을 품으면 앞 줄 끝에 잇는다(되돌림 표시 없이, 흐름이 쪽
+      // 바닥 자리로 가른다). 한컴 PDF 짝 HWPX 칸의 이 꼴 23자리(판정된 것): 다음 쪽 13·같은 쪽 10, 어느 쪽이든 앞 줄 바로 아래다(겹치지 않는다).
+      // rhwp issue5782 4행 "가." 문단은 쪽에 한 줄 자리만 남아 한컴 PDF 2쪽, licbyl 항공보안법 별표 "3. 인력" 뒤 문단은 같은 쪽 바닥. 칸 저장 높이가
+      // 이은 두 줄을 품지 못하는 칸(rhwp issue1891 저장 282)·앞 문단이 빈 칸(licbyl 허용물질 별표 "2) 병해충")은 그대로 겹친다. 칸 안 되돌림 뒤의 줄은
+      // 저장 높이와 견줄 수 없어 보지 않는다
+      else if ((sameJoin || (!backSeen && i > 0 && c.paras[i - 1].text.trim() !== "" && savedHeight(c) >= prevEnd + s.vs + c.marginT + c.marginB))
+        && k === 0 && p.text.trim() !== "" && s.v === prevV && s.vs > 0 && prevEnd > s.v + shift) shift = prevEnd - s.v
       prevBack = back
       // 앞 문단의 중첩 표 아래로 민다
       if (s.v + shift < floor) shift = floor - s.v

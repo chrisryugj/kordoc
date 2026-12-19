@@ -54,6 +54,25 @@ describe("쪽보다 높은 칸 나눔 행의 캐시 되돌림", () => {
   })
 })
 
+describe("앞 글 문단 끝 줄과 같은 vertpos 에 저장된 글 문단 첫 줄", () => {
+  // 0행 8000 아래 1행 칸: 문단0 "가" 0+1200(간격 720), 문단1 "나" 0+1200·1920+1200. 문단1 첫 줄을 문단0 에 겹치지 않고 앞 줄 끝에 이으면
+  // 본문 10000 에 들지 않아 다음 쪽이다(rhwp issue5782 4행 "가." 문단: 한컴 PDF 2쪽. 쪽에 한 줄 자리만 남았다)
+  const sg = (v: number) => ({ v, vs: 1200, th: 1200, sp: 720, hs: 10000 })
+  const table = (h: number): FlowTable => ({
+    rows: 2, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0,
+    cells: [
+      { row: 0, rowSpan: 1, height: 8000, textWidth: 10000, marginT: 0, marginB: 0, header: false, paras: [] },
+      { row: 1, rowSpan: 1, height: h, textWidth: 10000, marginT: 0, marginB: 0, header: false, paras: [{ text: "가", segs: [sg(0)] }, { text: "나", segs: [sg(0), sg(1920)] }] },
+    ],
+  })
+  it("칸 저장 높이가 이은 두 줄을 품으면 앞 줄 끝에 이어 흘린다", () => {
+    assert.deepEqual(flowTableRows(table(4000), 0, 10000, 0)?.linePages?.[1], [0, 1, 1])
+  })
+  it("품지 못하면 겹친 줄 그대로(rhwp issue1891 저장 높이 282 칸)", () => {
+    assert.deepEqual(flowTableRows(table(2000), 0, 10000, 0)?.linePages?.[1], [0, 0, 1])
+  })
+})
+
 describe("rhwp issue5782 방호장치 시험방법 별표 (한컴 PDF 12쪽)", () => {
   const doc = fileURLToPath(new URL("../bench/corpus/rhwp/issue5782/2181727_press_guard_test_methods.hwp", import.meta.url))
   it("12쪽, 9행은 8쪽 끝 행이고 10행부터 9쪽", { skip: !existsSync(doc) }, async () => {
@@ -80,5 +99,17 @@ describe("rhwp issue5782 방호장치 시험방법 별표 (한컴 PDF 12쪽)", (
     })
     walk(r.blocks)
     assert.equal(tables.find(t => t.head.startsWith("50V 이하의 전원선용 단자") && t.head.includes("9610-4-4"))?.page, 7)
+  })
+  it("4행 칸 \"가. 방호장치를 각도눈금이…\" 문단은 2쪽(앞 문단 줄과 같은 vertpos 0 에 저장, 1쪽엔 한 줄 자리뿐)", { skip: !existsSync(doc) }, async () => {
+    const r = await parse(readFileSync(doc))
+    assert.ok(r.success)
+    if (!r.success) return
+    let page: number | undefined
+    const walk = (bs: typeof r.blocks): void => bs.forEach(b => {
+      if (page === undefined && (b.text ?? "").startsWith("가. 방호장치를 각도눈금이")) page = b.pageNumber
+      b.table?.cells.forEach(row => row?.forEach(c => walk(c?.blocks ?? [])))
+    })
+    walk(r.blocks)
+    assert.equal(page, 2)
   })
 })
