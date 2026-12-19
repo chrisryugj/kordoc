@@ -254,7 +254,26 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다
   // (같은 판 한컴 PDF: 칸 121618·표 sz 73897 인 별표 틀 칸 안 둘째 문단의 표가 2쪽 맨 위 — 표 높이로 재면 한 쪽에 겹쳐 그렸다)
   const savedParts = tbl.getAttribute("pageBreak") === "CELL" && cells.some(c => c.h > rowY[nRows] && cellLineBoxes(c, BODY_H).some(b => b.part > 0))
-  if (BODY_H <= 0 || (ty + rowY[nRows] <= pageBottom + slack) && !stackOver && !savedParts) return plain()
+  // 칸 저장 높이의 두 배 넘게 키운 행이 본문 바닥에 걸리면 아래 여백 안에서 끝나도 가른다(쪽 프리패스 flowTableRows splitGrown 과 같은 판정.
+  // rhwp issue1891 86712 HWPX 한컴 PDF 26쪽: 저장 446 인 마지막 행이 칸 안 표로 42428 이 되어 표 아래선이 본문 바닥 밑 17.7pt 에 그려졌다.
+  // issue6111 56345 HWP PDF 21쪽도 같다. 1.11배 자란 행은 한컴도 아래 여백에 둔다: issue6854 70833 HWP PDF 18쪽)
+  let splitGrown = false
+  if (slack > 0 && ty + rowY[nRows] > pageBottom && ty + rowY[nRows] <= pageBottom + slack) {
+    const crossRow = Math.max(0, rowY.findIndex(v => ty + v > pageBottom) - 1)
+    const rowGrew = (r: number): boolean => {
+      const one = byRow[r]?.filter(c => c.rs === 1) ?? []
+      if (r < crossRow || r >= nRows || !one.length) return false
+      const sv = Math.max(0, ...one.map(c => c.h))
+      // 다시 짠(저장 줄 없는) 칸 글로 자란 행만: 캐시가 칸 안을 갈라 저장한 행은 저장 갈림대로 둔다(rhwp issue6111 56345 HWP 한컴 2020 PDF 20·21쪽:
+      // 칸 안 표 칸 글 끝 줄을 캐시가 다음 쪽 0 에 저장했다. 행째 가르면 그 칸 글 네 줄이 다 21쪽으로 갔다)
+      const reflowed = one.some(c => !!c.sub && Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "p" && reflowedParas.has(e)))
+      return rowH[r] > sv + 100 && rowH[r] > 2 * sv && reflowed
+    }
+    splitGrown = ty + num(findChildByLocalName(tbl, "sz"), "height") <= pageBottom
+      ? rowH.some((_, r) => rowGrew(r))
+      : rowGrew(crossRow) && byRow[crossRow].some(c => c.rs === 1 && cellLineBoxes(c, BODY_H).length > 1)
+  }
+  if (BODY_H <= 0 || (ty + rowY[nRows] <= pageBottom + slack) && !stackOver && !savedParts && !splitGrown) return plain()
   // 글자처럼 취급하는 표는 쪽에서 가르지 않는다 — 쪽 맨 위에 있으면 그 쪽에 잘리고(한컴 PDF: 용지를 6567 넘는 인라인 서식 표도 1쪽),
   // 아니면 표째 다음 쪽 맨 위로(한컴 PDF: 앞 표 아래 49105 에 저장된 인라인 표가 다음 쪽에 찍힌다)
   if (findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1") {
