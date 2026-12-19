@@ -381,8 +381,9 @@ function readParamSet(c: Cur, depth = 0): ParamSet | null {
 /**
  * settings.xml 인쇄 설정(PrintInfo). DOC_DATA 의 인쇄 묶음(0x0207)에서 옮긴다. 한글은 HWP 에 이 레코드가 있을 때만 PrintInfo 를 쓰고, 빠지면 HWPX 를
  * 연 한글이 가로 쪽을 세로로 짠다(#238). 항목 대응은 한글이 함께 저장한 HWP·HWPX 짝 155개에서 맞춘 것: 0x4006 인쇄 방식, 0x4010 겹침 크기
- * (이 항목이 없는 묶음은 OverlapSize 도 쓰지 않는다), 0x401f·0x4020 확대 비율. 머리말·꼬리말 자동 인쇄·재단선·철끈 구멍은 짝 모두 0 이라
- * 항목을 가를 수 없어 기본값(거짓·0)으로 쓴다. 레코드가 없거나 못 읽으면 빈 글
+ * (이 항목이 없는 묶음은 OverlapSize 도 쓰지 않는다), 0x401f·0x4020 확대 비율. 머리말·꼬리말 자동 인쇄(0x400e·0x400a)·재단선(0x401a)·
+ * 철끈 구멍(0x401d)은 짝이 모두 0 이라 가를 수 없었는데, 값을 모두 다르게 둔 견본을 한글 2022 로 저장한 대응(rhwp #10423)으로 옮긴다.
+ * 그 항목이 없으면 기본값(거짓·0). 레코드가 없거나 못 읽으면 빈 글
  */
 export function printInfoXml(recs: Rec[]): string {
   const r = recs.find(x => x.tagId === TAG.DOC_DATA)
@@ -394,9 +395,9 @@ export function printInfoXml(recs: Rec[]): string {
   const item = (name: string, type: string, value: string | number): string =>
     `<config:config-item name="${name}" type="${type}">${value}</config:config-item>`
   const overlap = v(0x4010)
-  return '<config:config-item-set name="PrintInfo">' + item("PrintAutoFootNote", "boolean", "false") + item("PrintAutoHeadNote", "boolean", "false")
+  return '<config:config-item-set name="PrintInfo">' + item("PrintAutoFootNote", "boolean", String(!!v(0x400a))) + item("PrintAutoHeadNote", "boolean", String(!!v(0x400e)))
     + item("PrintMethod", "short", v(0x4006) ?? 0) + (overlap === undefined ? "" : item("OverlapSize", "short", overlap))
-    + item("PrintCropMark", "short", 0) + item("BinderHoleType", "short", 0)
+    + item("PrintCropMark", "short", v(0x401a) ?? 0) + item("BinderHoleType", "short", v(0x401d) ?? 0)
     + item("ZoomX", "short", v(0x401f) ?? 100) + item("ZoomY", "short", v(0x4020) ?? 100) + "</config:config-item-set>"
 }
 
