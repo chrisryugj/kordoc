@@ -112,7 +112,7 @@ mod tests {
     use crate::content::ops::{
         BeginMarkedContentWithProperties, ClosePath, EndMarkedContent, FillPathNonZero, LineTo,
         MarkedContentPointWithProperties, MoveTo, NonStrokeColorDeviceRgb, NonStrokeColorNamed,
-        SetGraphicsState, StrokeColorNamed, Transform, TypedInstruction,
+        SetGraphicsState, ShowText, StrokeColorNamed, Transform, TypedInstruction,
     };
     use crate::object::Name;
     use crate::object::Number;
@@ -343,6 +343,36 @@ f
         assert!(matches!(
             iter.next(),
             Some(TypedInstruction::EndMarkedContent(EndMarkedContent))
+        ));
+        assert!(iter.next().is_none());
+    }
+
+    #[test]
+    fn stray_delimiters_between_instructions() {
+        let mut iter = TypedIter::new(b"(First) Tj (Second) ] Tj ) } { > (Third) Tj");
+
+        let mut texts = vec![];
+        while let Some(instruction) = iter.next() {
+            match instruction {
+                TypedInstruction::ShowText(ShowText(text)) => texts.push(text.as_bytes().to_vec()),
+                other => panic!("unexpected instruction: {other:?}"),
+            }
+        }
+
+        assert_eq!(
+            texts,
+            [b"First".to_vec(), b"Second".to_vec(), b"Third".to_vec()]
+        );
+    }
+
+    #[test]
+    fn inline_image_without_ei() {
+        let mut iter =
+            TypedIter::new(b"0 0 1 rg BI /W 2 /H 2 /BPC 8 /CS /G /F /AHx ID 0066CCFF > 0 1 0 rg");
+
+        assert!(matches!(
+            iter.next(),
+            Some(TypedInstruction::NonStrokeColorDeviceRgb(_))
         ));
         assert!(iter.next().is_none());
     }

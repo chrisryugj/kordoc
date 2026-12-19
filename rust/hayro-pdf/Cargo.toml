@@ -9,12 +9,12 @@ publish = false
 crate-type = ["cdylib"]
 
 # hayro 는 git 커밋으로 고정한다(재현). 바꾸면 node build.mjs 로 wasm·THIRD_PARTY/hayro-pdf.txt 를 다시 만든다.
-# 지금 커밋은 upstream main 61f50b42. LaurenzV/hayro#1810(표준 글꼴의 `h.smcp` 같은 접미사 글리프 이름 폭 — pdf.js 처럼 0 이 아니게)이
+# 지금 커밋은 upstream main 078e44a6(0.10.0 뒤). LaurenzV/hayro#1810(표준 글꼴의 `h.smcp` 같은 접미사 글리프 이름 폭을 pdf.js 처럼 0 이 아니게)이
 # 합쳐지면 그 커밋으로 올리고 tests/pdf-occlusion-parser.test.ts 의 todo 를 뗀다
 [dependencies]
-hayro-interpret = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
-hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
-hayro-font = { git = "https://github.com/LaurenzV/hayro", rev = "61f50b42a7f7b15764780b9ba534cba91488bb28" }
+hayro-interpret = { git = "https://github.com/LaurenzV/hayro", rev = "078e44a6092b30badee085d42398eeb3709c14c2" }
+hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "078e44a6092b30badee085d42398eeb3709c14c2" }
+hayro-font = { git = "https://github.com/LaurenzV/hayro", rev = "078e44a6092b30badee085d42398eeb3709c14c2" }
 
 # hayro-syntax 는 같은 커밋의 사본(vendor/hayro-syntax)을 쓴다. 고친 곳과 이유는 그 폴더의 KORDOC-CHANGES.md.
 # 사본은 이 크레이트 폴더 안에 둔다: 밖에 두면 Cargo 가 그 절대 경로로 크레이트 해시를 매겨 체크아웃 자리마다 wasm 바이트가 달라진다

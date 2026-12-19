@@ -518,7 +518,7 @@ impl<'a> Device<'a> for Events<'_, 'a> {
         let gs = run.glyphs();
         if m != pm || gs.len() != plan.len() { return self.fail(format!("p{}: glyph run differs from the plan (mode {}/{}, {} glyphs vs {})", self.page, m, pm, gs.len(), plan.len())) }
         for (g, p) in gs.iter().zip(plan.iter()) {
-            if g.char_code() != p.code || !same_affine(&g.transform(), &p.t) { return self.fail(format!("p{}: glyph code {} differs from the plan code {} (or its transform)", self.page, g.char_code(), p.code)) }
+            if g.char_code() != p.code.value || !same_affine(&g.transform(), &p.t) { return self.fail(format!("p{}: glyph code {} differs from the plan code {} (or its transform)", self.page, g.char_code(), p.code.value)) }
         }
         self.mask(props.soft_mask.as_ref(), rec.as_ref());
         // 채우고 긋기(Tr 2)는 같은 묶음이 채우기·긋기로 두 번 온다 — 글은 한 번만 낸다(pdfjs 와 같게)
@@ -755,7 +755,8 @@ impl Doc {
         let mut o = String::from("[");
         let Some(annots) = p.raw().get::<Array<'_>>(b"Annots") else { return "[]".into() };
         let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
-        for a in annots.iter::<Dict<'_>>() {
+        // 사전이 아닌 항목(null 등)은 건너뛴다(interpret_page 의 주석 읽기와 같다)
+        for a in annots.filter_iter::<Dict<'_>>() {
             if a.get::<Name<'_>>(b"Subtype").map(|n| n.as_ref() != b"Link").unwrap_or(true) { continue }
             let flags = a.get::<i64>(b"F").unwrap_or(0);
             if flags & (2 | 32) != 0 { continue }
@@ -920,7 +921,7 @@ mod tests {
     #[test]
     fn a_bad_path_operator_is_skipped_and_the_rest_is_read() {
         let after = "BT /F1 12 Tf 72 720 Td (After) Tj ET";
-        for bad in ["0 0 m 1 l S", "0 0 m 1.5.5 0 l S", "0 0 m 1e4 0 l S", "1 2 3 re f"] {
+        for bad in ["0 0 m 1 l S", "0 0 m 1.5.5 0 l S", "0 0 m 1e4 0 l S", "1 2 3 re f", ") q Q", "] } { > q Q"] {
             let mut d = super::Doc::new(one_page_pdf(&format!("BT /F1 12 Tf 72 760 Td (Before) Tj ET\n{}\n{}", bad, after))).unwrap();
             let ev = d.events(0).unwrap();
             assert!(has_glyph(&ev, 'A'), "{}", bad);
@@ -930,7 +931,8 @@ mod tests {
 
     #[test]
     fn a_stream_that_stops_early_is_reported() {
-        for bad in ["BT (unclosed Tj ET", ") q Q", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 m"] {
+        // 짝 없는 닫는 구분자(`) q Q`)는 엔진이 건너뛴다: a_bad_path_operator_is_skipped_and_the_rest_is_read
+        for bad in ["BT (unclosed Tj ET", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 m"] {
             let mut d = super::Doc::new(one_page_pdf(&format!("BT /F1 12 Tf 72 760 Td (Before) Tj ET\n{}\nBT /F1 12 Tf 72 720 Td (After) Tj ET", bad))).unwrap();
             d.events(0).unwrap();
             assert!(d.last_aborted(), "{}", bad);
@@ -974,11 +976,14 @@ mod tests {
         // 그림 바이트 안의 글자는 연산자가 아니다
         let data: &[u8] = b"BI /W 1 /H 1 /CS /G /BPC 8 ID Tj EI Q";
         assert_eq!(&data[..cut_at(data, 1).unwrap()], b"BI /W 1 /H 1 /CS /G /BPC 8 ID Tj EI ");
-        // EI 뒤에 연산자가 스무 개 넘게 이어지면 hayro 는 그 EI 를 그림 끝으로 본다. 그 앞에서 자르면 뒤가 짧아 판정이 바뀌므로 자리를 주지 않는다
+        // hayro 는 EI 바로 뒤 낱말들(256바이트까지)이 내용처럼 보이면 그 EI 를 그림 끝으로 본다. 뒤를 잘라도 판정이 같으면 자리를 준다
         let mut long = b"BI /W 1 /H 1 /CS /G /BPC 8 ID \x01 EI q /EI0 gs Q".to_vec();
         for _ in 0..30 { long.extend_from_slice(b" q Q") }
-        assert_eq!(cut_at(&long, 3), None);
+        assert_eq!(&long[..cut_at(&long, 3).unwrap()], b"BI /W 1 /H 1 /CS /G /BPC 8 ID \x01 EI q /EI0 gs ");
         assert!(cut_at(&long, 33).is_some());
+        // 그림 바이트 안 EI 뒤가 내용처럼 보이지 않으면(zzzzzz) 다음 EI 가 끝이다. 자른 뒤에도 같은 끝을 고르는지 맞춰 본다
+        let data: &[u8] = b"BI /W 1 /H 1 /CS /G /BPC 8 ID \x01 EI zzzzzz EI q Q";
+        assert_eq!(&data[..cut_at(data, 2).unwrap()], b"BI /W 1 /H 1 /CS /G /BPC 8 ID \x01 EI zzzzzz EI q ");
     }
 
     #[test]

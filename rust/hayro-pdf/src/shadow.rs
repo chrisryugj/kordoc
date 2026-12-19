@@ -2,7 +2,7 @@
 // 콜백마다 기대하는 모양(글자 다음 자리·폭, 생략된 덮는 클립)을 계획으로 만든다.
 // hayro-interpret 의 interpret/mod.rs·path.rs·text.rs·state.rs·stack.rs·form.rs·image.rs·ocg.rs 를 그대로 따른다.
 // 어긋나면 장치가 오류를 낸다(events.rs) — 여기서 조용히 맞추지 않는다.
-use hayro_font::{Font, FontCache, FontGlyph, GlyphId, StandardFont};
+use hayro_font::{CharCode, Font, FontCache, FontGlyph, GlyphId, StandardFont};
 use hayro_interpret::hayro_cmap::{BfString, CMap, CMapName};
 use hayro_interpret::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
 use hayro_interpret::util::Float64Ext;
@@ -18,12 +18,14 @@ use std::rc::Rc;
 
 const UNITS_PER_EM: f32 = 1000.0;
 const MAX_NESTED: u32 = 50;
+/// 낱말 간격(Tw)을 받는 글자: 한 바이트 코드 32(state.rs apply_code_advance)
+const SPACE: CharCode = CharCode { value: 32, len: 1 };
 const ANNOTATION_HIDDEN: u32 = 1 << 1;
 const ANNOTATION_NO_VIEW: u32 = 1 << 5;
 
 /// 글자 하나의 계획 — 콜백 글자와 code·행렬로 맞춰 보고, 나머지는 사건에 그대로 싣는다
 pub struct GlyphPlan {
-    pub code: u32,
+    pub code: CharCode,
     pub gid: u32,
     /// 텍스트 공간 행렬(PositionedGlyph::transform 과 같아야 한다)
     pub t: Affine,
@@ -226,10 +228,10 @@ impl TextSt<'_> {
         let (tx, ty) = if h { (s, 0.0) } else { (0.0, s) };
         self.tm *= Affine::new([1.0, 0.0, 0.0, 1.0, tx as f64, ty as f64]);
     }
-    fn advance(&mut self, code: u32, len: usize) {
+    fn advance(&mut self, code: CharCode) {
         let ga = self.font.as_ref().map(|f| f.font().code_advance(code)).unwrap_or_default();
         let h = self.horizontal();
-        let ws = if code == 32 && len == 1 { self.tw } else { 0.0 };
+        let ws = if code == SPACE { self.tw } else { 0.0 };
         let base = |a: f32| a / UNITS_PER_EM * self.fs + self.tc + ws;
         let tx = if h { base(ga.x as f32) * self.hs() } else { 0.0 };
         let ty = if !h { base(ga.y as f32) } else { 0.0 };
@@ -525,7 +527,7 @@ impl<'a> Shadow<'a> {
         if self.stop { return (out, Some(Cut::Ops(self.top.0))) }
         let mark = out.len();
         if let Some(annots) = page.raw().get::<Array<'_>>(ANNOTS) {
-            for annot in annots.iter::<Dict<'_>>() {
+            for annot in annots.filter_iter::<Dict<'_>>() {
                 self.annotation(&mut cx, &annot, res, &mut out);
                 if self.stop { out.truncate(mark); return (out, Some(Cut::Annots)) }
             }
@@ -683,10 +685,10 @@ impl<'a> Shadow<'a> {
         let nul = match &font { SFont::Font(_, n) => n.clone(), _ => None };
         let mut i = 0;
         while i < bytes.len() {
-            let (code, adv) = f.read_code(bytes, i);
-            i += adv;
+            let code = f.read_code(bytes, i);
+            i += code.len as usize;
             let gid = f.map_code(code);
-            let is_nul = nul.as_ref().map(|c| c.lookup_bf_string(code) == Some(BfString::Char('\0'))).unwrap_or(false);
+            let is_nul = nul.as_ref().map(|c| c.lookup_bf_string(code.value) == Some(BfString::Char('\0'))).unwrap_or(false);
             // pdf.js 셈의 자리는 보이지 않는 글자도 센다
             let pj = {
                 let h = cx.st().text.horizontal();
@@ -694,7 +696,7 @@ impl<'a> Shadow<'a> {
                 let u = if is_nul { Some("\0".to_string()) } else {
                     let g = match f.glyph(gid, code) { FontGlyph::Outline(g) => g.as_unicode(), FontGlyph::Type3(g) => g.as_unicode() };
                     // 유니코드 없음은 pdf.js 처럼 글자 코드를 글자로 셈한다(String.fromCharCode). 공백으로 두면 폭이 0 이 되어 조각이 버려진다
-                    g.map(|b| match b { BfString::Char(c) => c.to_string(), BfString::String(s) => s }).or_else(|| char::from_u32(code & 0xFFFF).map(String::from))
+                    g.map(|b| match b { BfString::Char(c) => c.to_string(), BfString::String(s) => s }).or_else(|| char::from_u32(code.value & 0xFFFF).map(String::from))
                 };
                 let ctm = cx.ctm().as_coeffs();
                 cx.ts().pj.glyph(&ctm, if h { ga.x } else { ga.y }, h, u.as_deref())
@@ -706,15 +708,15 @@ impl<'a> Shadow<'a> {
                 let width = f.code_advance(code);
                 let h = ts.horizontal();
                 let w = (if h { width.x } else { width.y }) as f32 / UNITS_PER_EM * ts.fs;
-                let word = if code == 32 && adv == 1 { ts.tw } else { 0.0 };
+                let word = if code == SPACE { ts.tw } else { 0.0 };
                 let scale = if h { ts.hs() } else { 1.0 };
                 let raw = (if h { width.x } else { width.y }) as f32;
                 let (aw, at) = (w * scale, (w + ts.tc + word) * scale);
-                cx.ts().advance(code, adv);
+                cx.ts().advance(code);
                 let next = cx.st().text.full() * Point::ZERO;
                 glyphs.push(GlyphPlan { code, gid: gid.to_u32(), t, next, aw, at, raw, nul: is_nul, pj, tj: 0.0 });
             } else {
-                cx.ts().advance(code, adv);
+                cx.ts().advance(code);
             }
         }
     }
@@ -738,10 +740,13 @@ impl<'a> Shadow<'a> {
             cx.ts().clip.extend(clip);
         }
         let mask = cx.st().mask.clone();
+        // Type3 글자는 보이는 모드면 늘 채우기 한 번(긋기 모드도 d1 글자 안 색으로 그린다)
+        let type3 = cx.st().text.font.as_ref().is_some_and(|f| matches!(f.font().glyph(GlyphId::new(glyphs[0].gid), glyphs[0].code), FontGlyph::Type3(_)));
         cx.heavy += glyphs.len() as u64 * GLYPH_BYTES;
         let g = Rc::new(glyphs);
         let run = |m: u8| Item::Run { mode: m, glyphs: g.clone(), mask: mask.clone() };
         match mode {
+            0 | 1 | 2 | 4 | 5 | 6 if type3 => out.push(run(RUN_FILL)),
             0 | 4 => out.push(run(RUN_FILL)),
             1 | 5 => out.push(run(RUN_STROKE)),
             2 | 6 => { out.push(run(RUN_FILL)); out.push(run(RUN_STROKE)) }

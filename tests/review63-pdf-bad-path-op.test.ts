@@ -1,7 +1,7 @@
 /**
  * 63차 리뷰: 잘못된 경로 연산자(피연산자 수가 틀린 `0 0 m 1 l S`, 수가 아닌 `1.5.5`, 지수 표기 `1e4`) 하나에서 엔진이 내용 스트림 해석을 끝내
  * 그 뒤 쪽 글이 말없이 사라지던 것. 엔진(rust/hayro-pdf/vendor/hayro-syntax content)이 그 연산자만 건너뛰고 끝까지 읽는다. 지수 표기 수는 수로 읽는다.
- * 그 밖에 읽을 수 없는 피연산자·연산자(닫히지 않은 글, 짝 없는 괄호)에서 멈추면 쪽마다 알린다
+ * 그 밖에 읽을 수 없는 피연산자·연산자(닫히지 않은 글, 피연산자 수 상한 초과)에서 멈추면 쪽마다 알린다
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -44,7 +44,8 @@ test("지수 표기 TJ 간격(-1e30) 뒤 글을 읽는다", async () => {
 })
 
 test("읽을 수 없는 피연산자·연산자에서 내용 스트림이 끝나면 쪽마다 알린다", async () => {
-  for (const bad of ["BT (unbalanced Tj ET", ") q Q", "] TJ", `${Array.from({ length: 40 }, (_, i) => i).join(" ")} m`]) {
+  // 짝 없는 닫는 구분자(`) q Q`, `] TJ`)는 엔진이 건너뛰고 끝까지 읽는다: r87-hayro-upstream.test.ts
+  for (const bad of ["BT (unbalanced Tj ET", `${Array.from({ length: 40 }, (_, i) => i).join(" ")} m`]) {
     const r = await parse(ab(one(`${BEFORE}${bad}\n${HELLO}`)), { ocr: false })
     assert.ok(r.success, r.success ? "" : r.error)
     assert.match(r.markdown, /Before line/)

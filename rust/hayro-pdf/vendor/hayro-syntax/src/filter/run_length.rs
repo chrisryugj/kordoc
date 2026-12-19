@@ -35,7 +35,9 @@ fn decode_runs(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             }
             _ => {
                 let length = 257 - length as usize;
-                decoded.extend([reader.read_byte()?].repeat(length));
+                let byte = reader.read_byte()?;
+                decoded.reserve(length);
+                decoded.resize(decoded.len() + length, byte);
             }
         }
     }
@@ -60,5 +62,11 @@ mod tests {
             decode(&input, usize::MAX).unwrap(),
             vec![10, 11, 12, 13, 14, 3, 3, 3, 3]
         );
+    }
+
+    #[test]
+    fn consecutive_maximum_runs() {
+        let output = decode(&[129, 3, 129, 4, 128], usize::MAX).unwrap();
+        assert_eq!(output, [[3; 128], [4; 128]].concat());
     }
 }

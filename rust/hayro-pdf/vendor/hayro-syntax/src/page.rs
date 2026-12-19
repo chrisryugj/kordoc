@@ -16,6 +16,7 @@ use crate::sync::{FxHashSet, OnceLock};
 use crate::transform::Transform;
 use crate::util::FloatExt;
 use crate::xref::XRef;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Deref;
@@ -186,7 +187,7 @@ pub struct Page<'a> {
     media_box: Rect,
     crop_box: Rect,
     rotation: Rotation,
-    page_streams: OnceLock<Option<Vec<u8>>>,
+    page_streams: OnceLock<Option<Box<[u8]>>>,
     resources: Resources<'a>,
     ctx: ReaderContext<'a>,
 }
@@ -257,10 +258,7 @@ impl<'a> Page<'a> {
                 if let Some(stream) = self.inner.get::<Stream<'_>>(CONTENTS) {
                     convert_single(stream)
                 } else if let Some(array) = self.inner.get::<Array<'_>>(CONTENTS) {
-                    let streams = array
-                        .raw_iter()
-                        .filter_map(|item| item.resolve(&self.ctx)?.into_stream())
-                        .flat_map(convert_single);
+                    let streams = array.filter_iter::<Stream<'_>>().flat_map(convert_single);
 
                     let mut collected = vec![];
 
@@ -280,9 +278,9 @@ impl<'a> Page<'a> {
                 } else {
                     None
                 }
+                .map(Vec::into_boxed_slice)
             })
-            .as_ref()
-            .map(|d| d.as_slice())
+            .as_deref()
     }
 
     /// Get the resources of the page.
