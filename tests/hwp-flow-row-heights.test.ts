@@ -1,8 +1,9 @@
 /**
  * 흐름(parse 쪽 세기) 행 높이를 렌더 행 높이와 같은 판정으로 잰다.
  *
- * - 표 높이(sz)를 넘는 여러 행 칸은 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 의 maxTotal). rhwp task2287 교육과정 지도
- *   (한컴 2022 PDF 415쪽): 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270 으로 키워 쪽 나눔이 한 행씩 앞당겨졌다(PDF 148쪽 첫 행 40.5pt).
+ * - 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 쪽을 걸친 칸이라 행을 정하지 않는다(FlowTable.spanCap, 렌더
+ *   measureTableRowHeights 의 maxTotal). rhwp task2287 교육과정 지도(5.0.5.0, 한컴 2022 PDF 415쪽): 10행 병합 칸 47708 > sz 46348 이 끝 행을
+ *   4082 → 5270 으로 키워 쪽 나눔이 한 행씩 앞당겨졌다(PDF 148쪽 첫 행 40.5pt). 5.1 저장본·HWPX 는 키운다(tests/r88-span-cap-version).
  * - 칸 저장 높이를 넘는 번호 문단 칸 캐시에서 넘친 줄 수만큼 끝 줄이 한 글자뿐인 번호 문단이 있으면 칸은 저장 높이다(staleNumberCell).
  *
  * 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
@@ -20,14 +21,15 @@ const cell = (o: Partial<FlowCellInput>): FlowCellInput => ({ row: 0, rowSpan: 1
 const heights = (t: FlowTable) => rowHeights(t, t.cells.map(c => cellLines(c, false).lines))
 
 describe("흐름 행 높이", () => {
-  it("표 높이(sz)를 넘는 여러 행 칸은 끝 행을 키우지 않는다", () => {
+  it("옛 형식 저장본(spanCap)은 표 높이(sz)를 넘는 여러 행 칸이 끝 행을 키우지 않는다", () => {
     const cells = [
       cell({ row: 0, rowSpan: 3, height: 10000, paras: [{ text: "가", segs: [seg(0)] }] }),
       ...[0, 1, 2].map(row => cell({ row, height: 2000, paras: [{ text: "나", segs: [seg(0)] }] })),
     ]
-    assert.deepEqual(heights({ rows: 3, cells, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 6000 }), [2000, 2000, 2000])
-    // sz 안의 여러 행 칸은 종전대로 끝 행을 키운다
-    assert.deepEqual(heights({ rows: 3, cells, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0 }), [2000, 2000, 6000])
+    assert.deepEqual(heights({ rows: 3, cells, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 6000, spanCap: true }), [2000, 2000, 2000])
+    // 5.1 저장본·HWPX(spanCap 없음)와 sz 안의 여러 행 칸은 끝 행을 키운다
+    assert.deepEqual(heights({ rows: 3, cells, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 6000 }), [2000, 2000, 6000])
+    assert.deepEqual(heights({ rows: 3, cells, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0, spanCap: true }), [2000, 2000, 6000])
   })
   it("넘친 줄만큼 끝 줄이 한 글자인 번호 문단 칸은 저장 높이", () => {
     // 칸 높이 2982(두 줄 몫)에 캐시 세 줄: 둘째 번호 문단 끝 줄 "기"(textpos 32, 글 33자)
