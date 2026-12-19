@@ -13,6 +13,7 @@ import { reflowPara } from "./reflow-para.js"
 import { ln, elements, num } from "./para-model.js"
 import type { RenderStyles } from "./head-styles.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
+import { overfullCacheFit } from "../hwp-table-lines.js"
 
 const lineSegs = (p: Element): Element[] => {
   const lsa = findChildByLocalName(p, "linesegarray")
@@ -29,17 +30,14 @@ export function staleNumberCellCache(tc: Element, doc: Document, styles: RenderS
   const segs = paras.flatMap(lineSegs)
   if (!segs.length || paras.some(q => !lineSegs(q).length) || !paras.some(q => lineSegs(q).length >= 2)) return false
   const v = segs.map(s => num(s, "vertpos")), vs = segs.map(s => num(s, "vertsize"))
-  if (v.some((x, i) => i > 0 && x < v[i - 1])) return false
   const tbl = tc.parentNode?.parentNode as Element | null
   const cm = tc.getAttribute("hasMargin") === "0" ? null : findChildByLocalName(tc, "cellMargin")
   const inM = tbl ? findChildByLocalName(tbl, "inMargin") : null
   const side = (s: string): number => { const d = num(inM, s, 141), x = cm ? num(cm, s, d) : d; return x >= 0x8000 ? d : x }
   const csz = findChildByLocalName(tc, "cellSz")
-  const h = num(csz, "height"), mTB = side("top") + side("bottom"), last = segs.length - 1
-  // 저장 높이가 캐시 줄을 다 품지 못하고(50 넘게), 끝 줄 하나는 품는다
-  if (!(h < v[last] + vs[last] + mTB - 50 && h >= vs[last] + mTB)) return false
-  const fit = segs.filter((_, i) => v[i] + vs[i] + mTB <= h + 50).length
-  if (fit >= segs.length) return false
+  // 저장 높이가 캐시 줄을 다 품지 못하고(50 넘게) 끝 줄 하나는 품는 칸(parse staleNumberCell 과 같은 판정)
+  const fit = overfullCacheFit(num(csz, "height"), side("top") + side("bottom"), v, vs)
+  if (fit < 0) return false
   // 사본을 칸 글 폭으로 다시 짜 줄 수가 캐시보다 적고 저장 높이가 품는 줄 수 안이면 낡은 캐시다
   const areaW = num(csz, "width") - side("left") - side("right")
   let n = 0

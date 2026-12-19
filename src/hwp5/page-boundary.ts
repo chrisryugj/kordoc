@@ -268,18 +268,18 @@ function hwp5CellParaPages(
  * 섹션 레코드에서 top-level 문단별 페이지 배정을 계산한다.
  * 반환 pageAtPara의 인덱스는 parseParagraphList가 만나는 top-level 문단 순서와 같다.
  */
-export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: number) => number | undefined): Hwp5SectionPageDetect {
+export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean): Hwp5SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(records, from, charSize)
+  let d = detectPass(records, from, charSize, numberPara)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(records, from, charSize)
+    d = detectPass(records, from, charSize, numberPara)
   }
   return d
 }
 
-function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined): Hwp5SectionPageDetect & { gapHost?: number } {
+function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean): Hwp5SectionPageDetect & { gapHost?: number } {
   const pageAtPara: number[] = []
   const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
   const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
@@ -497,7 +497,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         const c = records[k].data
         if (c.length < 36 || (c.readUInt32LE(4) & 1) !== 0 || ((c.readUInt32LE(4) >>> 3) & 3) < 2) continue
         ks.push(k)
-        const ft = hwp5FlowTable(records, k, ce, 0, charSize)
+        const ft = hwp5FlowTable(records, k, ce, 0, charSize, numberPara)
         markZeroShift(ft, strictBreaks, zeroBreaks, body, slack)
         list.push({ ft, pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
       }
@@ -534,10 +534,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     const floats = tables.filter(([k]) => records[k].data.length >= 8 && (records[k].data.readUInt32LE(4) & 1) === 0)
     const stayBottom = prevStay && prevStay.page === startPage ? prevStay.y : undefined
     if (tables.length === 1 && floats.length === 1 && segList.length === 1 && !hasText && body > 0 && tablePushesText(records[floats[0][0]].data, bodyW)) {
-      const f = hwp5FlowTable(records, floats[0][0], floats[0][1], 0, charSize)
+      const f = hwp5FlowTable(records, floats[0][0], floats[0][1], 0, charSize, numberPara)
       if (f) lastStay = { page: startPage, y: firstV + Math.max(0, f.vertOffset) + f.outTop + f.declared + f.outBottom }
     }
-    const stackFt = body > 0 && !multiCol && floats.length > 1 && !hasText && floats.every(([k]) => tablePushesText(records[k].data, bodyW)) ? floats.map(([k, ce]) => hwp5FlowTable(records, k, ce, 0, charSize)) : []
+    const stackFt = body > 0 && !multiCol && floats.length > 1 && !hasText && floats.every(([k]) => tablePushesText(records[k].data, bodyW)) ? floats.map(([k, ce]) => hwp5FlowTable(records, k, ce, 0, charSize, numberPara)) : []
     // 세로 오프셋을 준 표가 든 쌓기는 쌓은 바닥이 앵커 줄과 맞을 때만(hwpx/page-boundary.ts 와 같다)
     const offsetStack = stackFt.length > 0 && stackFt.every(f => f) && stackFt.some(f => f!.vertOffset)
     const stacked = stackFt.length > 0 && segList.length && (stackFt.every(f => f && !f.vertOffset) || offsetStack)
@@ -546,7 +546,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     for (const [k, ce, strictBreaks, splittable, tail, tailBase, zeroBreaks, zeroRows] of tables) {
       const r = records[k]
       // 다단 구역은 표가 다음 단으로 흐른다
-      const ft = body > 0 && (!multiCol || localCols) ? hwp5FlowTable(records, k, ce, 0, charSize) : null
+      const ft = body > 0 && (!multiCol || localCols) ? hwp5FlowTable(records, k, ce, 0, charSize, numberPara) : null
       // 같은 문단에서 쪽을 넘지 않은 글 미는 표 뒤의 글 미는 표가 제 자리에서 들지 않고 한 쪽에는 들면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
       // 앵커 줄이 앞 표에 밀려 저장됐으면 앞 표 아래에 쌓는다(followerNextPage, #399)
       // 위로 올린 오프셋(음수) 표는 앞 표 아래로 쌓이지 않는다(hwpx/page-boundary.ts 와 같다)

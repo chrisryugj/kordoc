@@ -273,7 +273,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const sectionRecords = decodedSections.map(section => section?.records ?? null)
   // 글자 모양 id → 글자 크기(기준 크기 @42, 1000 = 10pt). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380)
   const charSize = (id: number): number | undefined => docInfo?.charShapes[id]?.fontSize || undefined
-  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize) : null)
+  // 문단 모양 id → 번호 문단(머리 종류 2). 칸 저장 높이를 넘는 낡은 번호 문단 칸 캐시를 가린다(staleNumberCell)
+  const numberPara = (id: number): boolean => docInfo?.paraShapes[id]?.headType === 2
+  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize, numberPara) : null)
   // 표 순번(sourceId) 프리패스 — 렌더 어댑터(#75)와 같은 규칙(table-ids.ts)
   const sectionTableIds: Map<number, string>[] = []
   {

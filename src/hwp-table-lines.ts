@@ -10,13 +10,15 @@ import { simulateWrap } from "./hwpx/text-metrics.js"
 import { headerRowCount } from "./hwp-table-page.js"
 
 /** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
-export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number }
+export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number; /** 줄 첫 글자 자리(textpos), 알 때만 */ tp?: number }
 
 /** 칸 직접 문단: 글(합성 캐시를 다시 잴 때)과 줄, 문단에 붙은 위아래 배치 중첩 표(글자처럼 취급 아님, 문단 기준) */
 export interface FlowPara {
   text: string; segs: FlowSeg[]; nest?: Array<FlowTable & { vertOffset: number }>
   /** 글자처럼 놓은 중첩 표(줄이 품는다): 칸 문단 쪽을 그 표 행에도 단다 (linePageMarks) */
   inline?: Array<{ key: unknown; rows: number }>
+  /** 문단 번호(머리 종류 번호) 문단 (staleNumberCell) */
+  number?: true
   /** 줄 정보 없는 문단의 가장 큰 글자 크기(HWPUNIT, 모르면 없음). 칸 높이 근거를 따질 때 쓴다 (unsizedRowsMatter, #380) */
   size?: number
 }
@@ -252,8 +254,41 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
   return solveRowHeights(t.cells.map((c, k) => ({
     rowAddr: c.row, rowSpan: c.rowSpan,
     height: c.rowSpan > 1 ? Math.max(savedHeight(c), extent(k)) : savedHeight(c),
-    contentH: extent(k),
-  })), t.rows)
+    contentH: staleNumberCell(c) ? savedHeight(c) : extent(k),
+    // 표 높이(sz)를 넘는 여러 행 칸은 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은 maxTotal). 종전엔 그런 칸이 제 끝 행을
+    // 키워(rhwp task2287 교육과정 지도: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270) 쪽 나눔이 한 행씩 앞당겨졌다
+  })), t.rows, t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
+}
+
+/**
+ * 칸 저장 높이(h)·칸 위아래 여백(mTB)과 되돌림 없는 칸 줄 위(v)·높이(vs): 저장 높이가 캐시 줄을 다 품지 못하고(50 넘게) 끝 줄 하나는 품으면 저장
+ * 높이가 품는 캐시 줄 수, 아니면 −1. 칸 높이를 다시 잰 뒤 줄 캐시를 고쳐 쓰지 않은 칸의 꼴이다(렌더 stale-cell-cache 와 parse staleNumberCell 이 같이 쓴다)
+ */
+export function overfullCacheFit(h: number, mTB: number, v: number[], vs: number[]): number {
+  const last = v.length - 1
+  if (last < 0 || v.some((x, i) => i > 0 && x < v[i - 1])) return -1
+  if (!(h < v[last] + vs[last] + mTB - 50 && h >= vs[last] + mTB)) return -1
+  const fit = v.filter((x, i) => x + vs[i] + mTB <= h + 50).length
+  return fit < v.length ? fit : -1
+}
+
+/**
+ * 번호 문단 칸의 낡은 줄 캐시(parse): overfullCacheFit 칸에서 저장 높이에 들지 않는 캐시 줄 수만큼 끝 줄이 한 글자뿐인 번호 문단이 있으면 한컴은
+ * 그 글자를 앞 줄에 담아 칸 저장 높이로 찍었다. 칸 높이는 저장 높이로 잰다. 렌더는 줄을 다시 짜 같은 칸을 가린다(stale-cell-cache).
+ * 한컴 PDF 짝 HWP 의 번호 문단 칸 132개(저장 높이 < 캐시 바닥 + 여백 − 50): 이 판정이 고른 16칸은 모두 PDF 가 한 줄 적게 찍었고, 고르지 않은 116칸 가운데
+ * 110칸은 PDF 가 캐시 줄대로 칸을 키웠다(6칸은 놓침). 끝 줄 두 글자까지 넣으면 PDF 가 캐시대로인 칸 2개를 잘못 고른다(rhwp task2287 교육과정 지도 "…캠페인/하기")
+ */
+export function staleNumberCell(c: FlowCellInput): boolean {
+  if (c.rowSpan !== 1 || !c.paras.length || !c.paras.some(p => p.number)) return false
+  if (c.paras.some(p => !p.segs.length || p.nest?.length || p.inline?.length) || !c.paras.some(p => p.segs.length >= 2)) return false
+  const segs = c.paras.flatMap(p => p.segs)
+  const fit = overfullCacheFit(savedHeight(c), c.marginT + c.marginB, segs.map(s => s.v), segs.map(s => s.vs))
+  if (fit < 0) return false
+  const tails = c.paras.filter(p => {
+    const tp = p.segs.length >= 2 ? p.segs[p.segs.length - 1].tp : undefined
+    return p.number && tp !== undefined && p.text.slice(tp).replace(/\s/g, "").length === 1
+  }).length
+  return tails >= segs.length - fit
 }
 
 /**

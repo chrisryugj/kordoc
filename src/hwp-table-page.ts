@@ -234,7 +234,9 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 칸 줄이 되돌아간(캐시가 칸 안에서 쪽을 가른) 칸 나눔 행은 쪽보다 높아도 줄 사이에서 가르며 흘린다(편람 조문 대비표 103행: 칸 되돌림 44번,
   // 행 사이 쪽 나눔까지 한컴 PDF 56번)
   const rolled = (r: number): boolean => t.cellSplit && t.cells.some((c, k) => c.row === r && c.rowSpan === 1 && lines[k].some(l => l[2].brk))
-  if (rowH.some((h, r) => !(h > 0) || (h > body && !grown && !rolled(r)))) return null
+  // 이 행에서 끝나는 여러 행 칸의 칸 줄이 되돌아간 행(캐시가 그 칸을 쪽마다 갈랐다)도 흘린다: 그 칸 되돌림대로 가른다(아래 tailSpan)
+  const tailSpan = (r: number): number => t.cellSplit ? t.cells.findIndex((c, k) => c.rowSpan > 1 && c.row + c.rowSpan - 1 === r && lines[k].some(l => l[2].brk && !l[2].nest)) : -1
+  if (rowH.some((h, r) => !(h > 0) || (h > body && !grown && !rolled(r) && tailSpan(r) < 0))) return null
   const tall = rowH.some(h => h > body) && !grown
   const rowY = [0]
   for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
@@ -289,6 +291,24 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     let h = rowH[r]
     if (r === cutRow && page === 0 && !first) next()
     const rowCells = byRow[r].filter(k => t.cells[k].rowSpan === 1)
+    // 쪽보다 높은 행이 여러 행 칸의 끝 행이고 그 칸을 캐시가 쪽마다 갈랐으면 그 행을 저장 부분대로 가른다: 칸 첫 행 쪽에서 첫 부분, 되돌림마다
+    // 다음 쪽, 끝 쪽은 마지막 부분 내용까지(렌더 table-pages tailSplitSpan 과 같은 판정. rhwp task2287 교육과정 지도 한컴 2022 PDF 25~35쪽: 두 행 병합
+    // 법령 칸이 둘째 행 안에서 네 번 갈렸다. 흐름이 그 행을 못 갈라 표를 흘리지 않으면 행 사이 쪽 나눔을 세지 못해 세 쪽이 모자랐다)
+    const tk = h > body && r >= hdr ? tailSpan(r) : -1
+    if (tk >= 0) {
+      const c = t.cells[tk], ls = lines[tk]
+      const brks = ls.filter(l => l[2].brk && !l[2].nest), last = brks[brks.length - 1]
+      const from = rowPage[c.row] ?? page
+      cutAt.set(tk, brks.map((l, i) => [l[0], from + i + 1] as [number, number]))
+      rowPage.push(page)
+      if (page === 0) share = body - top
+      page = Math.max(page, from + brks.length)
+      rowEnd.push(page)
+      y = contTop + c.marginT + (last[2].raw ?? 0) + Math.max(...ls.map(l => l[1])) - last[0] + c.marginB
+      carry = [page, y - contTop]
+      first = false
+      continue
+    }
     if (t.cellSplit && r >= hdr && rowCells.length > 0 && y + h + outB > body) {
       let startPage = -1, textEnd = -1
       const from = new Map<number, number>()
