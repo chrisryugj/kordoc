@@ -455,6 +455,24 @@ for (const file of allFiles) {
   }
 }
 
+// --only=hwp 는 위 고리가 HWPX 를 건너뛰어 misnamedOle2·lockedHwpx 가 비어 있다. 쌍 짝 후보 HWPX(같은 폴더·같은 nid)만 위 고리와 같은
+// 판정(OLE2 매직, 암호를 모르는 ENCRYPTED)으로 가려 짝 고르기를 전체 실행과 같게 한다. 채점은 하지 않는다(korea-kr-pairs2 156776047: 배포용
+// 암호 HWPX 를 짝으로 골라 HWP5 쌍 게이트가 FAIL, 전체 실행에서는 HWP 단독 트랙)
+if (only === "hwp") {
+  for (const f of allFiles) {
+    if (!/\.hwpx$/i.test(f)) continue
+    const isCand = hwpFiles.some(h => {
+      const m = basename(h).match(/^(\d+)_/)
+      return m && f.startsWith(h.slice(0, h.length - basename(h).length)) && basename(f).startsWith(m[1] + "_")
+    })
+    if (!isCand) continue
+    const buf = await readFile(f)
+    if (buf.length >= 4 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) { misnamedOle2.add(f); continue }
+    const res = await parse(buf, parseOpts(f))
+    if (!res.success && res.code === "ENCRYPTED" && !passwordOf(f)) lockedHwpx.add(f)
+  }
+}
+
 // HWP5 쌍 트랙
 const hwpPairs = []
 const hwpUnpaired = []
