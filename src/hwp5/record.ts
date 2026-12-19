@@ -77,6 +77,8 @@ export interface HwpRecord {
 export interface HwpFileHeader {
   signature: string
   versionMajor: number
+  /** 부 버전(5.1.0.1 의 1) */
+  versionMinor: number
   flags: number
 }
 
@@ -201,6 +203,7 @@ export function parseFileHeader(data: Buffer): HwpFileHeader {
   return {
     signature: sig,
     versionMajor: data[35],
+    versionMinor: data[34],
     flags: data.readUInt32LE(36),
   }
 }

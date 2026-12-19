@@ -67,7 +67,9 @@ export interface FlowTable {
   /** 저장 표 높이(sz) */
   declared: number
   /** 칸 문단의 [0, 0] 줄을 앞 줄 끝에 잇는다(cellLines). 칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표를 다시 흘릴 때 */
-  zeroShift?: boolean}
+  zeroShift?: boolean
+  /** 표 높이(sz)를 넘는 여러 행 칸은 행을 정하지 않는다(rowHeights). 옛 HWP 형식(5.1 미만) 저장본만 */
+  spanCap?: boolean}
 
 export interface TableFlow {
   /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
@@ -285,9 +287,12 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
     rowAddr: c.row, rowSpan: c.rowSpan,
     height: c.rowSpan > 1 ? Math.max(savedHeight(c), extent(k)) : savedHeight(c),
     contentH: staleNumberCell(c) ? savedHeight(c) : extent(k),
-    // 표 높이(sz)를 넘는 여러 행 칸은 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은 maxTotal). 종전엔 그런 칸이 제 끝 행을
-    // 키워(rhwp task2287 교육과정 지도: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270) 쪽 나눔이 한 행씩 앞당겨졌다
-  })), t.rows, t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
+    // 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은
+    // maxTotal). 그러지 않으면 그런 칸이 제 끝 행을 키워(rhwp task2287 교육과정 지도 5.0.5.0: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270)
+    // 쪽 나눔이 한 행씩 앞당겨졌다. 5.1 저장본·HWPX 는 한컴이 모자란 만큼 끝 행을 키운다(rhwp issue10286 민원 기준표 한컴 2020 PDF 24쪽: 2행 칸
+    // 55875 > sz 40629 가 둘째 행을 31647 → 32167. rhwp issue9817 81734_reason.hwpx 한컴 2020 PDF: 4행 칸 17906 > sz 11856 이 끝 행을 4282 →
+    // 4882 로 키워 표가 1쪽에서 갈린다. licbyl 18338043 순직자 분류기준표 한컴 PDF 2쪽: 18행 칸 91399 > sz 75584 의 끝 행 4941 → 6604)
+  })), t.rows, t.spanCap && t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
 }
 
 /**
