@@ -19,6 +19,7 @@ import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTr
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { staleNumberCellCache } from "./stale-cell-cache.js"
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
 export interface RenderedSection { pages: string[][]; PW: number; pageH: number; clipId: string }
@@ -69,6 +70,8 @@ export function renderSectionToPages(
       const lsa = findChildByLocalName(q, "linesegarray")
       return (lsa ? elements(lsa) : []).some(sg => ln(sg) === "lineseg" && num(sg, "textheight") > ch * 1.5)
     })) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
+    // 저장 높이보다 긴 번호 문단 칸 캐시를 다시 짜면 저장 높이에 드는 칸(stale-cell-cache.ts)
+    else if (staleNumberCellCache(tc, root.ownerDocument as unknown as Document, ctxBase.styles, reflowMode)) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
   }
   // 쪽 절대 좌표로 적힌 캐시 — 본문·칸·글상자 줄이 모두 쪽 기준이라(칸 줄 시작 24610, 글상자 줄 = 상자 쪽 위치) 전부 버리고 다시 조판한다.
   // 그대로 쓰면 본문이 왼 여백만큼 오른쪽으로 밀려 잘리고 글상자 글은 상자 좌표의 두 배 자리(쪽 밖)에 그려졌다

@@ -24,8 +24,10 @@ export function renderedSectionPages(root: Element, sec: ProbedSection | null): 
     if (localName(order[i]) !== sec.names[i]) return null
     index.set(order[i], i)
   }
-  const pages = Math.max(1, sec.pages)
-  const at = (n: number): number => Math.min(Math.max(0, n), pages - 1)
+  // 렌더러가 그리지 않은 구역(문서 끝 빈 구역, 글·개체 없음)은 쪽을 세지 않는다 — 그 구역 자리는 앞 구역 끝 쪽(-1)
+  // (licbyl2 검찰사건사무규칙 재수용 지휘 서식 HWP·HWPX 한컴 PDF 1쪽: 서식 뒤 빈 구역 하나를 한 쪽으로 세 reflowPages 가 2쪽이었다. 렌더는 1쪽)
+  const pages = sec.pages
+  const at = (n: number): number => pages === 0 ? -1 : Math.min(Math.max(0, n), pages - 1)
   const lines = (el: Element): number[] => {
     const i = index.get(el), l = i === undefined ? undefined : sec.line(i)
     return l ? l.filter(n => n !== undefined).map(at) : []

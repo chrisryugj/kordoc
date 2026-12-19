@@ -101,7 +101,7 @@ export function plainAnchorTable(records: HwpRecord[], k: number, ce: number): b
  * width u32@16·height@20·바깥 여백 u16×4@28, TABLE rows u16@4·cols@6, 칸 LIST_HEADER attr u32@4(bit18 머리 칸)·col@8·row@10·cs@12·rs@14·
  * w u32@16·h@20·여백 u16×4@24. 칸 직접 문단은 LIST_HEADER 와 같은 레벨, 그 글·줄은 한 레벨 아래
  */
-export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined, cellW?: number): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
+export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth = 0, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, cellW?: number): (FlowTable & { vertOffset: number; pageRel?: boolean }) | null {
   const c = records[k].data
   if (c.length < 36) return null
   const attr = c.readUInt32LE(4)
@@ -137,13 +137,14 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     const paras: FlowCellInput["paras"] = []
     for (let y = x + 1; y < cellEnd; y++) {
       const q = records[y]
-      if (q.tagId === TAG_PARA_HEADER && q.level === level) paras.push({ text: "", segs: [] })
+      // 문단 모양(PARA_HEADER u16@8)이 번호 문단인가(staleNumberCell)
+      if (q.tagId === TAG_PARA_HEADER && q.level === level) paras.push({ text: "", segs: [], ...(q.data.length >= 10 && numberPara?.(q.data.readUInt16LE(8)) ? { number: true as const } : {}) })
       else if (q.level === level + 1 && paras.length) {
         const para = paras[paras.length - 1]
         if (q.tagId === TAG_CTRL_HEADER && depth < 3 && q.data.length >= 4 && normalizeCtrlId(q.data.readUInt32LE(0)) === CTRL_ID_TBL) {
           let e = y + 1
           while (e < cellEnd && records[e].level > q.level) e++
-          const nested = hwp5FlowTable(records, y, e, depth + 1, undefined, textWidth)
+          const nested = hwp5FlowTable(records, y, e, depth + 1, undefined, undefined, textWidth)
           if (nested) (para.nest ??= []).push(nested)
           // 문단 기준 글자처럼 아닌 어울림·위아래 배치 표의 저장 아래 끝(FlowPara.ext)
           const qa = q.data.length >= 36 ? q.data.readUInt32LE(4) : 1
@@ -163,7 +164,7 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
         }
         if (q.tagId === TAG_PARA_TEXT) para.text += recordText(q.data)
         else if (q.tagId === TAG_PARA_LINE_SEG) for (let off = 0; off + 36 <= q.data.length; off += 36) {
-          para.segs.push({ v: q.data.readInt32LE(off + 4), vs: q.data.readInt32LE(off + 8), th: q.data.readInt32LE(off + 12), sp: q.data.readInt32LE(off + 20), hs: q.data.readInt32LE(off + 28) })
+          para.segs.push({ v: q.data.readInt32LE(off + 4), vs: q.data.readInt32LE(off + 8), th: q.data.readInt32LE(off + 12), sp: q.data.readInt32LE(off + 20), hs: q.data.readInt32LE(off + 28), tp: q.data.readUInt32LE(off) })
         }
         // 글자 모양(자리 u32·모양 id u32 쌍)의 가장 큰 글자 크기: 줄 정보 없는 칸의 높이 근거를 따질 때 쓴다(unsizedRowsMatter)
         else if (q.tagId === TAG_CHAR_SHAPE && charSize) for (let off = 0; off + 8 <= q.data.length; off += 8) {

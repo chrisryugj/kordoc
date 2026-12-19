@@ -4,6 +4,9 @@ import { createXmlParser } from "../src/hwpx/parser-shared.js"
 import { parseRenderStyles } from "../src/render/head-styles.js"
 import { reflowSection } from "../src/render/reflow.js"
 import { hasKoPubSubst, kopubSubstituted } from "../src/render/font-env.js"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parse, layoutDocument } from "../src/index.js"
 
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
 const font = `<hh:font id="0" face="KoPub돋움체 Light" type="TTF" isEmbedded="0"><hh:substFont face="한컴바탕" type="TTF" isEmbedded="0" binaryItemIDRef=""/></hh:font>`
@@ -31,5 +34,20 @@ describe("render: KoPub 대체 글꼴 환경 추정", () => {
   })
   it("KoPub 폭으로 꺾어 저장된 문서는 그대로", () => {
     assert.equal(kopubSubstituted([saved(base)], base, alt), false)
+  })
+  it("KoPub 글자가 든 두 줄+ 저장 문단이 하나도 없으면 대체 글꼴로 본다", () => {
+    // 저장 줄 없는 문단만(rhwp 86712 HWP 표 칸 KoPub 문단: 한컴 PDF 는 대체 글꼴로 찍었다)
+    assert.equal(kopubSubstituted([section], base, alt), true)
+  })
+})
+
+describe("rhwp 86712 규제영향분석서 HWP 옛 표본 (한컴 2024 PDF 65쪽)", () => {
+  // 코퍼스 표본은 rhwp 1a9131b47 의 것이고, 그 표본을 찍은 PDF 는 rhwp 5451a8fa0 의 pdf/86712_regulatory_analysis-hwp-2024.pdf(65쪽)다
+  const doc = fileURLToPath(new URL("../bench/corpus/rhwp/86712_regulatory_analysis.hwp", import.meta.url))
+  it("렌더·reflowPages 65쪽", { skip: !existsSync(doc) }, async () => {
+    const buf = readFileSync(doc)
+    const laid = await layoutDocument(buf)
+    const r = await parse(buf, { reflowPages: true })
+    assert.deepEqual([laid.scene.pages.length, r.success ? r.metadata?.pageCount : 0], [65, 65])
   })
 })

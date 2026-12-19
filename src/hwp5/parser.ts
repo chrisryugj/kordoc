@@ -23,7 +23,7 @@ import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordS
 import { isFormLabelLine, KordocError, toArrayBuffer } from "../utils.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { parsePageRange } from "../page-range.js"
-import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
+import { blankHwp5Section, detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
@@ -298,7 +298,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const sectionRecords = decodedSections.map(section => section?.records ?? null)
   // 글자 모양 id → 글자 크기(기준 크기 @42, 1000 = 10pt). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380)
   const charSize = (id: number): number | undefined => docInfo?.charShapes[id]?.fontSize || undefined
-  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize) : null)
+  // 문단 모양 id → 번호 문단(머리 종류 2). 칸 저장 높이를 넘는 낡은 번호 문단 칸 캐시를 가린다(staleNumberCell)
+  const numberPara = (id: number): boolean => docInfo?.paraShapes[id]?.headType === 2
+  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize, numberPara) : null)
   // 표 순번(sourceId) 프리패스 — 렌더 어댑터(#75)와 같은 규칙(table-ids.ts)
   const sectionTableIds: Map<number, string>[] = []
   {
@@ -316,8 +318,11 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const firstReflowed = layoutPages ? sectionDetects.findIndex(d => d?.reflowed) : -1
   const reflowFrom = firstReflowed < 0 ? undefined : sectionDetects.slice(0, firstReflowed).reduce((sum, d) => sum + d!.pages, 0) + 1
   metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
+  // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(hwpx/parser.ts 와 같다)
+  let tailBlank = 0
+  for (let si = sectionRecords.length - 1; si > 0 && sectionRecords[si] && blankHwp5Section(sectionRecords[si]!); si--) tailBlank += sectionDetects[si]?.pages ?? 0
   metadata.pageCount = layoutPages
-    ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0), 1)
+    ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0) - tailBlank, 1)
     : sections.length
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : null
   if (pageFilter && !layoutPages) {

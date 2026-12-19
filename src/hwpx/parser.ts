@@ -31,6 +31,7 @@ import { decryptHwpxInPlace, lockedHwpxError } from "./crypto.js"
 import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError, type BinaryBudget } from "./parser-shared.js"
 import { extractHwpxStyles, detectHwpxHeadings } from "./styles.js"
 import { parseSectionDocument, readSectionXml } from "./section-walker.js"
+import { blankSection } from "./page-dom.js"
 import { extractImagesFromZip } from "./images.js"
 import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
@@ -152,6 +153,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const sectionRanges: Array<{ sectionNum: number; start: number; end: number }> = []
   const chartSource = renderCharts && chartParts ? new HwpxChartRenderSource(zip, chartParts) : undefined
   let parsedSections = 0
+  /** 구역마다 렌더러가 찍지 않는 문서 끝 빈 구역 후보면 그 구역이 더한 쪽 수, 아니면 -1 */
+  const blankPages: number[] = []
   for (let si = 0; si < sectionPaths.length; si++) {
     const file = zip.file(sectionPaths[si])
     if (!file) { chartSource?.skip(sectionPaths[si]); continue }
@@ -165,11 +168,13 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       // reflowPages 두 번째 읽기: 조판 캐시로 못 센 구역은 렌더러가 그린 쪽으로(page-reflow-fallback.ts)
       if (probe) shared.reflowPages = root => renderedSectionPages(root, probe.get(sectionPaths[si]))
       if (chartParts) await chartParts.readDocument(document)
+      const baseBefore = shared.pageState.base
       const section = parseSectionDocument(document, xml.includes("deleteBegin"), styleMap, warnings, si + 1, shared,
         chartSource ? (doc, ctx) => chartSource.inspectSection(file.name, doc, ctx) : undefined)
       // 펼침 인자는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다.
       for (const b of section) allBlocks.push(b)
       sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length })
+      blankPages[si] = si > 0 && section.length === 0 && blankSection(document.documentElement as unknown as Element) ? shared.pageState.base - baseBefore : -1
       parsedSections++
       options?.onProgress?.(parsedSections, sectionPaths.length)
     } catch (secErr) {
@@ -201,7 +206,11 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const reflowFrom = layoutPages ? shared.pageState.reflowFrom : undefined
   if (reflowFrom != null) warnings.push(reflowPageWarning(reflowFrom))
   metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
-  metadata.pageCount = layoutPages ? Math.max(shared.pageState.base, 1) : sectionPaths.length
+  // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(licbyl2 과세자료 제출 서식 HWPX 한컴 PDF 1쪽:
+  // 서식 구역 뒤 빈 구역이 조판 캐시로 한 쪽이라 2쪽이었다)
+  let tailBlank = 0
+  for (let si = sectionPaths.length - 1; si > 0 && (blankPages[si] ?? -1) >= 0; si--) tailBlank += blankPages[si]
+  metadata.pageCount = layoutPages ? Math.max(shared.pageState.base - tailBlank, 1) : sectionPaths.length
   if (!layoutPages) {
     // 섹션 근사 — 종전(v4.7.2까지) 의미 그대로 pageNumber = 섹션 번호
     clearRowPages(allBlocks)

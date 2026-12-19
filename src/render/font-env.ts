@@ -61,5 +61,30 @@ export function kopubSubstituted(secXmls: string[], base: RenderStyles, alt: Ren
     if (seen >= 60) break
   }
   // 뚜렷할 때만 — 두 폭의 차가 몇 문단뿐이면 줄 나눔이 글꼴 말고 다른 까닭으로 갈린 것이다
-  return b >= a + 5 && b > a * 1.1
+  if (b >= a + 5 && b > a * 1.1) return true
+  // KoPub 글이 든 문단을 저장 줄 없이 다시 짜야 하는데 KoPub 글이 든 두 줄+ 저장 문단이 하나도 없으면 KoPub 폭을 증언하는 줄이 없다: 대체 글꼴
+  // 항목대로 KoPub 이 없는 PC 로 본다(rhwp 86712 HWP 옛 표본, 한컴 2024 PDF 65쪽: 저장 줄 없는 표 칸 KoPub돋움체 Light 문단을 한컴바탕으로 찍었다.
+  // 렌더 66 → 65쪽). KoPub 문단이 모두 저장 줄을 가진 문서는 그대로 둔다: 같은 꼴 rhwp ta-pic 문서들은 KoPub 이 있는 PC(한컴 2020 PDF 에 KoPub)와
+  // 없는 PC(2024 PDF)에서 찍혀 문서만으로는 가를 수 없다
+  const kp = kopubParas(secXmls, base)
+  return !kp.saved && kp.uncached
+}
+
+/** KoPub 글꼴(한글·라틴)을 쓰는 글자 모양으로 쓴 글이 든 문단: 두 줄 이상 저장 문단이 있나(saved), 저장 줄 없는 문단이 있나(uncached) */
+function kopubParas(secXmls: string[], styles: RenderStyles): { saved: boolean; uncached: boolean } {
+  const kp = new Set<string>()
+  for (const [id, cs] of styles.charPr) if (/^KoPub/.test(cs.face ?? "") || /^KoPub/.test(cs.latin?.face ?? "")) kp.add(id)
+  let saved = false, uncached = false
+  if (kp.size === 0) return { saved, uncached }
+  for (const xml of secXmls) {
+    const root = createXmlParser().parseFromString(xml, "text/xml").documentElement as unknown as Element
+    for (const p of Array.from(root.getElementsByTagName("hp:p")) as unknown as Element[]) {
+      const kids = elements(p)
+      if (!kids.some(r => ln(r) === "run" && kp.has(r.getAttribute("charPrIDRef") ?? "") && elements(r).some(t => ln(t) === "t" && (t.textContent ?? "").trim() !== ""))) continue
+      const lsa = kids.find(e => ln(e) === "linesegarray")
+      if (!lsa) uncached = true
+      else if (elements(lsa).filter(e => ln(e) === "lineseg").length >= 2) return { saved: true, uncached }
+    }
+  }
+  return { saved, uncached }
 }

@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, collectCells, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
@@ -93,6 +93,11 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
     }
   }
   return out
+}
+/** 칸 끝 줄 하나만 캐시가 다음 쪽에 되돌려 저장했으면 그 줄 몫(앞 줄 바닥에서 끝 줄 바닥까지 + 칸 위아래 여백), 아니면 0 */
+function lastLineGap(c: CellModel, bodyH?: number): number {
+  const bs = cellLineBoxes(c, bodyH), n = bs.length
+  return n >= 2 && bs[n - 1].part === 1 && bs[n - 2].part === 0 ? bs[n - 1].bottom - bs[n - 2].bottom + c.marginT + c.marginB : 0
 }
 function cellLines(c: CellModel, bodyH?: number): [number, number][] {
   return cellLineBoxes(c, bodyH).map(b => [b.top, b.bottom])
@@ -257,7 +262,41 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다
   // (같은 판 한컴 PDF: 칸 121618·표 sz 73897 인 별표 틀 칸 안 둘째 문단의 표가 2쪽 맨 위 — 표 높이로 재면 한 쪽에 겹쳐 그렸다)
   const savedParts = tbl.getAttribute("pageBreak") === "CELL" && cells.some(c => c.h > rowY[nRows] && cellLineBoxes(c, BODY_H).some(b => b.part > 0))
-  if (BODY_H <= 0 || (ty + rowY[nRows] <= pageBottom + slack) && !stackOver && !savedParts) return plain()
+  // 칸 저장 높이의 두 배 넘게 키운 행이 본문 바닥에 걸리면 아래 여백 안에서 끝나도 가른다(쪽 프리패스 flowTableRows splitGrown 과 같은 판정.
+  // rhwp issue1891 86712 HWPX 한컴 PDF 26쪽: 저장 446 인 마지막 행이 칸 안 표로 42428 이 되어 표 아래선이 본문 바닥 밑 17.7pt 에 그려졌다.
+  // issue6111 56345 HWP PDF 21쪽도 같다. 1.11배 자란 행은 한컴도 아래 여백에 둔다: issue6854 70833 HWP PDF 18쪽)
+  let splitGrown = false
+  if (slack > 0 && ty + rowY[nRows] > pageBottom && ty + rowY[nRows] <= pageBottom + slack) {
+    const crossRow = Math.max(0, rowY.findIndex(v => ty + v > pageBottom) - 1)
+    const rowGrew = (r: number): boolean => {
+      const one = byRow[r]?.filter(c => c.rs === 1) ?? []
+      if (r < crossRow || r >= nRows || !one.length) return false
+      const sv = Math.max(0, ...one.map(c => c.h))
+      // 다시 짠(저장 줄 없는) 칸 글로 자란 행만: 캐시가 칸 안을 갈라 저장한 행은 저장 갈림대로 둔다(rhwp issue6111 56345 HWP 한컴 2020 PDF 20·21쪽:
+      // 칸 안 표 칸 글 끝 줄을 캐시가 다음 쪽 0 에 저장했다. 행째 가르면 그 칸 글 네 줄이 다 21쪽으로 갔다)
+      const reflowed = one.some(c => !!c.sub && Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "p" && reflowedParas.has(e)))
+      return rowH[r] > sv + 100 && rowH[r] > 2 * sv && reflowed
+    }
+    splitGrown = ty + num(findChildByLocalName(tbl, "sz"), "height") <= pageBottom
+      ? rowH.some((_, r) => rowGrew(r))
+      : rowGrew(crossRow) && byRow[crossRow].some(c => c.rs === 1 && cellLineBoxes(c, BODY_H).length > 1)
+  }
+  // 본문 바닥에 걸린 행의 칸 안 떠 있는 표가 끝 줄만 되돌려 저장한 칸을 품고 그 표가 쪽을 넘으면(아래 lastLineCut) 아래 여백 안에서 끝나도 가른다 —
+  // 칸 틀이 그 표 끝 쪽까지 이어진다(rhwp issue6111 56345 HWP 한컴 2020 PDF 21쪽: 칸 안 1행 표 칸 글 끝 줄 "수는 없음" 만 21쪽. 가르지 않으면 20쪽
+  // 바닥 밖까지 그렸다). 칸 안 표가 그냥 쪽을 넘는 것만으로는 가르지 않는다(rhwp 76076 HWP 한컴 2020 PDF 82쪽: 3행 비교 표를 품은 칸 표를 가르면 83쪽)
+  let nestedSplit = false
+  if (!splitGrown && slack > 0 && floatSpan && ty + rowY[nRows] > pageBottom && ty + rowY[nRows] <= pageBottom + slack && tbl.getAttribute("pageBreak") === "CELL") {
+    const contC = contMT + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[repeatHeaderRows(tbl, cells, nRows)]
+    nestedSplit = cells.some(c => c.rs === 1 && ty + rowY[c.ra + 1] > pageBottom && !!c.sub
+      && Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "tbl" && collectCells(e).some(nc => lastLineGap(nc, BODY_H) > 0))
+      && cellLineBoxes(c, BODY_H).some(b => (floatSpan(b.seg, ty + rowY[c.ra] + c.marginT + b.top, contC + c.marginT)?.pages ?? 0) > 0))
+  }
+  // 칸 안 표(nested)의 칸 끝 줄 하나만 캐시가 다음 쪽에 저장했고(끝 줄만 되돌림) 표가 이 쪽에 다 들어도 남는 자리가 그 줄 몫(줄 높이 + 앞 줄 간격
+  // + 칸 위아래 여백)보다 작으면 그 줄만 다음 쪽으로 가른다 — 흐름(hwp-table-page)의 한 쪽에 드는 갈린 행과 같은 판정. 바깥 칸 아래 여백·표 바깥
+  // 여백 몫이 한컴과 다를 수 있는 폭이다(56345: 칸 안 표 바닥 아래 남는 자리 수백에 끝 줄 몫 1952 + 칸 여백)
+  const nestedEnd = ty + rowY[nRows] + num(findChildByLocalName(tbl, "outMargin"), "bottom")
+  const lastLineCut = nested && tbl.getAttribute("pageBreak") === "CELL" && nestedEnd <= pageBottom && cells.some(c => c.rs === 1 && pageBottom - nestedEnd < lastLineGap(c, BODY_H))
+  if (BODY_H <= 0 || (ty + rowY[nRows] <= pageBottom + slack) && !stackOver && !savedParts && !splitGrown && !nestedSplit && !lastLineCut) return plain()
   // 글자처럼 취급하는 표는 쪽에서 가르지 않는다 — 쪽 맨 위에 있으면 그 쪽에 잘리고(한컴 PDF: 용지를 6567 넘는 인라인 서식 표도 1쪽),
   // 아니면 표째 다음 쪽 맨 위로(한컴 PDF: 앞 표 아래 49105 에 저장된 인라인 표가 다음 쪽에 찍힌다)
   if (findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1") {
@@ -457,7 +496,12 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 칸 틀은 쪽 바닥까지, 마지막 쪽 조각은 마지막 부분 내용까지. 한 행 칸 글은 첫 조각에 다 들어야 한다
     // (한컴 PDF: 두 행 병합 법령 칸이 둘째 행 안에서 네 번 갈려 26~30쪽. 행째 한 쪽에 두면 칸 글이 쪽 밖까지 그려졌다)
     const tail = cellSplit && r >= hdrRows && y < pageBottom ? tailSplitSpan(cells, r, rowY, BODY_H) : undefined
-    if (tail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
+    // 갈라 저장한 병합 칸이라도 칸 글 전체(이은 줄 바닥)가 칸 첫 행 자리부터 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다(위 staleParts 와 같다.
+    // rhwp task2287 교육과정 지도 한컴 2022 PDF 153쪽: 세 행 병합 칸 여덟 줄 가운데 끝 줄을 다음 쪽 0 에 저장했는데 칸 높이 11782 가 여덟 줄을 품고,
+    // PDF 는 그 줄과 다음 행까지 153쪽에 찍었다. 가르면 렌더가 한 쪽 늘었다)
+    const staleTail = !!tail && page > 0 && out[tail.c.ra]?.length === 1 && !(tail.c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(tail.c.sub!, t)))
+      && out[tail.c.ra][0].y + tail.c.marginT + maxOf(cellLineBoxes(tail.c, BODY_H).map(b => b.bottom)) + tail.c.marginB + outB <= pageBottom
+    if (tail && !staleTail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
       rowCells.every(c => cellContentExtent(c) + c.marginT + c.marginB <= pageBottom - y)) {
       const n = tail.ext.length - 1
       const all = new Map(rowCells.map(c => [c.el, [0, Number.POSITIVE_INFINITY] as [number, number]]))
