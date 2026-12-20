@@ -25,6 +25,8 @@ export interface LevelDef {
   restartAtSection?: boolean
   /** w:isLgl: 이 수준의 라벨은 상위 번호까지 모두 아라비아 숫자("I. 총칙" 아래 "1.1 목적", ECMA-376 17.9.4) */
   legal?: boolean
+  /** w:lvlPicBulletId: 그림 글머리표. lvlText 가 비어도 그림을 그린다 */
+  picBullet?: boolean
 }
 
 /** w:numFmt → 번호 글꼴 (모르는 형식은 아라비아 숫자) */
@@ -127,10 +129,12 @@ export class ListCounter {
     for (const key of this.sectionLists) this.counts.delete(key)
   }
 
-  /** numId·ilvl 문단 하나를 세고 라벨을 낸다 — 글머리표(bullet)는 null, 번호 없는 수준(none·빈 lvlText)은 "" */
+  /** numId·ilvl 문단 하나를 세고 라벨을 낸다 — 글머리표(bullet)는 null, 번호 없는 수준(none·빈 lvlText)과 글자가 공백뿐인 글머리표는 "" */
   next(numId: string, ilvl: number, levels: Map<number, LevelDef>): string | null {
     const lv = levels.get(ilvl)
-    if (lv?.numFmt === "bullet") return null
+    // 글머리표 수준의 lvlText 는 문단 앞에 그릴 글자다(ECMA-376 17.9.11). 공백뿐이면 Word 는 표지 없이 들여쓰기만 그린다:
+    // 목록 항목에 딸린 둘째 문단을 이런 수준으로 적는 문서에서 그 문단마다 "- " 가 붙어 새 항목처럼 보였다. 그림 글머리표는 그림을 그린다
+    if (lv?.numFmt === "bullet") return !lv.picBullet && lv.lvlText.trim() === "" ? "" : null
     const key = [...levels.values()].find(l => l.list !== undefined)?.list ?? numId
     if ([...levels.values()].some(l => l.restartAtSection)) this.sectionLists.add(key)
     const c = this.counts.get(key) ?? []
