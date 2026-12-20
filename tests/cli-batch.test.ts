@@ -85,7 +85,9 @@ for (const scenario of ["worker crash", "parent interruption"]) {
       const deadline = Date.now() + 8000
       while (Date.now() < deadline && pids.length < 2) {
         try {
+          // tsx 가 띄운 esbuild 서비스(esbuild --service)도 CLI 의 자식일 수 있어 변환 작업 프로세스(__convert-worker)만 센다
           pids = readFileSync(`/proc/${child.pid}/task/${child.pid}/children`, "utf8").trim().split(/\s+/).filter(Boolean).map(Number)
+            .filter(pid => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes("__convert-worker") } catch { return false } })
         } catch { /* process starting or exited */ }
         await delay()
       }
