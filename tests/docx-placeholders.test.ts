@@ -18,6 +18,17 @@ async function docx(body: string): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: "arraybuffer" })
 }
 
+/** 본문 + 다른 파트(글로서리·머리글)와 그 관계 [Id, 종류, 대상] */
+async function docxParts(body: string, parts: Record<string, string>, rels: Array<[string, string, string]>): Promise<ArrayBuffer> {
+  const zip = new JSZip()
+  zip.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`)
+  zip.file("_rels/.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`)
+  zip.file("word/document.xml", `<?xml version="1.0"?><w:document ${W}><w:body>${body}</w:body></w:document>`)
+  zip.file("word/_rels/document.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.map(([id, type, target]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join("")}</Relationships>`)
+  for (const [path, xml] of Object.entries(parts)) zip.file(path, `<?xml version="1.0"?>${xml}`)
+  return zip.generateAsync({ type: "arraybuffer" })
+}
+
 const r = (t: string) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`
 const p = (inner: string) => `<w:p>${inner}</w:p>`
 /** 인라인 sdt: placeholder 면 showingPlcHdr (val 을 주면 그 값) */
@@ -66,6 +77,29 @@ describe("DOCX 미기입 콘텐츠 컨트롤 안내문 (showingPlcHdr)", () => {
     const body = p(r("성명: ") + sdt(r("텍스트를 입력하려면 여기를 클릭하세요.")))
     const out = await md(body, { includeFieldPlaceholders: true })
     assert.ok(out.includes("여기를 클릭"), out)
+  })
+
+  it("표지가 켜져 있어도 글이 그 컨트롤 안내문(글로서리 docPart)과 다르면 적은 글로 남긴다", async () => {
+    // 프로그램으로 컨트롤 내용을 채우고 showingPlcHdr 를 지우지 않은 문서: Word 는 채운 글을 그대로 보이고 인쇄한다
+    const ph = (text: string) => `<w:sdt><w:sdtPr><w:placeholder><w:docPart w:val="DefaultPlaceholder_1"/></w:placeholder><w:showingPlcHdr/></w:sdtPr><w:sdtContent>${text}</w:sdtContent></w:sdt>`
+    const glossary = `<w:glossaryDocument ${W}><w:docParts><w:docPart><w:docPartPr><w:name w:val="DefaultPlaceholder_1"/></w:docPartPr><w:docPartBody><w:p>${r("텍스트를 입력하려면 ")}${r("여기를 클릭하세요.")}</w:p></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>`
+    const body = p(r("성명: ") + ph(r("홍길동"))) + p(r("주소: ") + ph(r("텍스트를 입력하려면 여기를 클릭하세요.")))
+    const res = await parse(await docxParts(body, { "word/glossary/document.xml": glossary }, [["rId8", "glossaryDocument", "glossary/document.xml"]]))
+    assert.ok(res.success, res.success ? "" : res.error)
+    assert.ok(res.markdown.includes("홍길동"), res.markdown)
+    assert.ok(res.markdown.includes("주소:") && !res.markdown.includes("여기를 클릭"), res.markdown)
+  })
+
+  it("머리글·바닥글의 안내문 컨트롤도 기본으로 빼고, includeFieldPlaceholders 면 낸다", async () => {
+    const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    const header = `<w:hdr ${W}>${p(r("한국기관 "))}<w:sdt><w:sdtPr><w:temporary/><w:showingPlcHdr/></w:sdtPr><w:sdtContent>${p(r("[여기에 입력]"))}</w:sdtContent></w:sdt></w:hdr>`
+    const body = p(r("본문")) + `<w:sectPr ${R}><w:headerReference w:type="default" r:id="rId9"/></w:sectPr>`
+    const buf = await docxParts(body, { "word/header1.xml": header }, [["rId9", "header", "header1.xml"]])
+    const off = await parse(buf)
+    assert.ok(off.success, off.success ? "" : off.error)
+    assert.ok(off.markdown.includes("한국기관") && !off.markdown.includes("여기에 입력"), off.markdown)
+    const on = await parse(buf, { includeFieldPlaceholders: true })
+    assert.ok(on.success && on.markdown.includes("여기에 입력"), on.success ? on.markdown : "")
   })
 
   it("컨트롤 수천 겹·수만 개도 한 번에 걷는다", async () => {

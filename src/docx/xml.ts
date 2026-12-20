@@ -31,22 +31,49 @@ export function isRemoved(el: Element): boolean {
  * 아직 채우지 않은 콘텐츠 컨트롤의 안내문을 걷는다: sdtPr > showingPlcHdr(ECMA-376 §17.5.2.39)는 sdtContent 가
  * 사용자가 적은 글이 아니라 안내문("텍스트를 입력하려면 여기를 클릭하세요." 같은 글)이라는 표지다. 한글 문서의 미기입 누름틀
  * 안내문과 같이 빼고(ParseOptions.includeFieldPlaceholders 로 남긴다), 안내문만 든 문단은 빈 문단이 되어 빠진다.
- * 문서를 한 번 훑어 sdtContent 를 떼므로, 이 뒤 모든 걸음(본문·표 칸·글상자)이 같은 결과를 본다
+ * 문서를 한 번 훑어 sdtContent 를 떼므로, 이 뒤 모든 걸음(본문·표 칸·글상자)이 같은 결과를 본다.
+ * placeholderText(글로서리 docPart 이름 → 안내문 글)에서 그 컨트롤의 안내문을 찾았는데 글이 다르면 떼지 않는다:
+ * 프로그램으로 내용을 채우고 표지를 지우지 않은 문서는 채운 글이 화면과 인쇄에 그대로 나온다. 안내문을 모르면 표지를 믿는다
  */
-export function dropPlaceholderContent(doc: Document): void {
+export function dropPlaceholderContent(doc: Document, placeholderText?: Map<string, string>): void {
   // 문서 차례대로 쌓기 위해 스택으로(콘텐츠 컨트롤 수천 겹도 호출 스택을 넘지 않게)
   const stack: Node[] = doc.documentElement ? [doc.documentElement] : []
   while (stack.length) {
     const node = stack.pop()!
     if (node.nodeType !== 1) continue
     const el = node as Element
-    if (matchesLocal(el, "sdt") && showsPlaceholder(el)) {
+    if (matchesLocal(el, "sdt") && showsPlaceholder(el) && !filledDespiteFlag(el, placeholderText)) {
       // sdtContent 째로 뗀다(자식을 하나씩 떼면 자식 수의 제곱)
       for (const c of getChildElements(el, "sdtContent")) el.removeChild(c)
       continue
     }
     for (let i = el.childNodes.length - 1; i >= 0; i--) stack.push(el.childNodes[i])
   }
+}
+
+/** 요소 안 w:t 글을 공백 없이 이어 붙인 것 (안내문 대조용) */
+function squashedText(el: Element): string {
+  return findElements(el, "t").map(t => t.textContent ?? "").join("").replace(/\s+/g, "")
+}
+
+/** 글로서리 문서(word/glossary/document.xml)의 docPart 이름 → 그 안내문 글(공백 없이). sdtPr > placeholder > docPart 가 이 이름을 가리킨다(§17.5.2.25) */
+export function glossaryPlaceholderText(glossary: Document): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const part of findElements(glossary, "docPart")) {
+    const name = getChildElements(part, "docPartPr").flatMap(pr => getChildElements(pr, "name")).map(n => getAttr(n, "val"))[0]
+    const body = getChildElements(part, "docPartBody")[0]
+    if (name && body && !out.has(name)) out.set(name, squashedText(body))
+  }
+  return out
+}
+
+/** showingPlcHdr 가 켜진 컨트롤의 글이 그 안내문(docPart)과 다른가. 안내문을 모르면 false(표지를 믿는다) */
+function filledDespiteFlag(sdt: Element, placeholderText: Map<string, string> | undefined): boolean {
+  if (!placeholderText?.size) return false
+  const name = getChildElements(sdt, "sdtPr").flatMap(pr => getChildElements(pr, "placeholder")).flatMap(ph => getChildElements(ph, "docPart")).map(d => getAttr(d, "val"))[0]
+  const expected = name ? placeholderText.get(name) : undefined
+  if (expected === undefined) return false
+  return getChildElements(sdt, "sdtContent").map(squashedText).join("") !== expected
 }
 
 /** sdt 의 sdtPr 에 showingPlcHdr 가 켜져 있나 (val 이 없으면 켬, "0"·"false"·"off" 면 끔: ST_OnOff) */

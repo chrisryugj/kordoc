@@ -18,7 +18,7 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
-import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
@@ -114,6 +114,14 @@ async function readSavedPageCount(zip: JSZip): Promise<number | undefined> {
 
 // ─── 메인 파서 ─────────────────────────────────────────
 
+/** 글로서리 문서(본문 관계 glossaryDocument, 보통 word/glossary/document.xml)의 콘텐츠 컨트롤 안내문 글. 없으면 빈 표 */
+async function readGlossaryPlaceholders(zip: JSZip, rels: Map<string, string>, warnings: ParseWarning[]): Promise<Map<string, string>> {
+  const target = [...rels.values()].find(t => /(?:^|\/)glossary\/[^/]+\.xml$/i.test(t))
+  const path = !target ? "word/glossary/document.xml" : target.startsWith("/") ? target.slice(1) : `word/${target}`
+  const file = xmlPartFile(zip, path, warnings)
+  return file ? glossaryPlaceholderText(parseXml(await readZipEntry(file, "text"), warnings, path)) : new Map()
+}
+
 // ─── 머리글·바닥글 ──────────────────────────────────────
 
 /**
@@ -134,6 +142,7 @@ async function parseHeaderFooterBlocks(
   warnings: ParseWarning[],
   countText: (root: Node) => void,
   tableBudget: TableCellBudget,
+  dropPlaceholders?: (part: Document, xml: string) => Promise<void>,
 ): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   const seenParts = new Set<string>()
@@ -147,6 +156,8 @@ async function parseHeaderFooterBlocks(
     if (!file) continue
     const xml = await readZipEntry(file, "text")
     const partDoc = parseXml(xml, warnings, path)
+    // Word 머리글 서식("[여기에 입력]")도 채우지 않은 콘텐츠 컨트롤 안내문이다
+    if (dropPlaceholders) await dropPlaceholders(partDoc, xml)
     countText(partDoc)
     const relsFile = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"))
     const partRels = relsFile ? parseRels(await readZipEntry(relsFile, "text"), warnings, relsFile.name) : new Map<string, string>()
@@ -254,7 +265,12 @@ export async function parseDocxDocument(
   const docXml = await readZipEntry(docFile, "text")
   const doc = parseXml(docXml, warnings, "word/document.xml")
   if (HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
-  if (!options?.includeFieldPlaceholders && docXml.includes("showingPlcHdr")) dropPlaceholderContent(doc)
+  // 채우지 않은 콘텐츠 컨트롤 안내문(본문·머리글·바닥글). 컨트롤마다 안내문 글은 글로서리 문서에서 한 번만 읽는다
+  let glossary: Promise<Map<string, string>> | undefined
+  const dropPlaceholders = options?.includeFieldPlaceholders ? undefined : async (part: Document, xml: string) => {
+    if (xml.includes("showingPlcHdr")) dropPlaceholderContent(part, await (glossary ??= readGlossaryPlaceholders(zip, rels, warnings)))
+  }
+  if (dropPlaceholders) await dropPlaceholders(doc, docXml)
   const body = findElements(doc, "body")
   if (body.length === 0) {
     throw new KordocError("DOCX 본문(w:body)을 찾을 수 없습니다")
@@ -388,9 +404,9 @@ export async function parseDocxDocument(
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
   // 펼침 인자로 넘기지 않는다: 표 칸 예산에 걸린 머리글 표는 칸 글 문단 수십만 개일 수 있다
-  const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget)
+  const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget, dropPlaceholders)
   if (headerBlocks.length) { const body = blocks.splice(0); for (const b of headerBlocks) blocks.push(b); for (const b of body) blocks.push(b) }
-  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget)
+  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget, dropPlaceholders)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
   const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage

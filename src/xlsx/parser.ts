@@ -187,8 +187,6 @@ function runScriptKind(run: string): ScriptKind | null {
   return m ? (m[1] === "superscript" ? "sup" : "sub") : null
 }
 
-
-/** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외 */
 /** DOM run 의 rPr > vertAlign → 첨자 종류 */
 function runScriptKindOf(r: Element): ScriptKind | null {
   for (const c of elementChildren(r)) {
@@ -202,6 +200,7 @@ function runScriptKindOf(r: Element): ScriptKind | null {
   return null
 }
 
+/** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외 */
 function collectRichText(root: Element): string {
   let out = ""
   let scripted = false
@@ -227,7 +226,6 @@ function collectRichText(root: Element): string {
   }
   return scripted ? tidyScriptTags(out) : out
 }
-
 
 /** 공유 문자열: 통째로 DOM 을 만들면 82MB(300만 항목)에 RSS 3.6GB 를 썼다. 시트처럼 </si> 경계에서 잘라 묶음마다 DOM 을 만들고 버린다
  *  (루트 여는 태그를 다시 씌워 네임스페이스는 같다). CDATA·주석이 있으면 경계 문자열이 글로 끼어들 수 있어 통째로 */
