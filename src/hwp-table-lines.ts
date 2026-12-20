@@ -278,9 +278,10 @@ export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(
 
 /** 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거) */
 export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
+  let ratio: number | undefined
   const extent = (k: number): number => {
     const ls = lines[k], c = t.cells[k]
-    if (!ls.length && c.paras.some(p => p.text.trim())) return 0
+    if (!ls.length && c.paras.some(p => p.text.trim())) return uncachedExtent(c, ratio ??= pitchRatio(t))
     return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
   }
   return solveRowHeights(t.cells.map((c, k) => ({
@@ -293,6 +294,40 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
     // 55875 > sz 40629 가 둘째 행을 31647 → 32167. rhwp issue9817 81734_reason.hwpx 한컴 2020 PDF: 4행 칸 17906 > sz 11856 이 끝 행을 4282 →
     // 4882 로 키워 표가 1쪽에서 갈린다. licbyl 18338043 순직자 분류기준표 한컴 PDF 2쪽: 18행 칸 91399 > sz 75584 의 끝 행 4941 → 6604)
   })), t.rows, t.spanCap && t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
+}
+
+/**
+ * 표 안 캐시 문단의 줄 간격 비율(%): 두 줄 넘는 문단의 첫 두 줄 vertpos 차 / 글자 높이 가운데 가장 흔한 값. 없으면 0(줄 정보 없는 칸을 추정하지 않는다)
+ */
+function pitchRatio(t: FlowTable): number {
+  const count = new Map<number, number>()
+  for (const c of t.cells) for (const p of c.paras) {
+    const [a, b] = p.segs
+    if (!b || !(a.th > 0) || b.v <= a.v) continue
+    const r = Math.round((b.v - a.v) * 100 / a.th)
+    count.set(r, (count.get(r) ?? 0) + 1)
+  }
+  let best = 0, n = 0
+  for (const [r, m] of count) if (m > n || (m === n && r < best)) { best = r; n = m }
+  return best
+}
+
+/**
+ * 줄 정보 없는 글 칸의 내용 높이(줄 바닥 + 칸 위아래 여백) 추정: 문단마다 글자 크기로 칸 글 폭에 감은 줄 수(합성 캐시 다시 재기와 같은 simulateWrap)와
+ * 같은 표 캐시 문단의 줄 간격 비율. 글자 크기나 줄 간격 근거가 없으면 0(저장 높이만 근거)
+ * (rhwp issue2063 huge_cellbreak_table 한컴 PDF 162쪽: 줄 캐시 없는 행 "공무원 후생복지(…)계획수립" 이 칸 폭 33856 에 두 줄이라 저장 높이 1500 이 아니라
+ * 2582 로 찍혀 그 쪽부터 행이 하나씩 밀린다. 렌더는 줄을 다시 짜 162쪽, parse 는 저장 높이로 161쪽이었다)
+ */
+function uncachedExtent(c: FlowCellInput, ratio: number): number {
+  if (!(ratio > 0) || !(c.textWidth > 0) || c.paras.some(p => p.segs.length || !(p.size && p.size > 0))) return 0
+  let h = 0, gap = 0
+  for (const p of c.paras) {
+    const size = p.size!, pitch = Math.round(size * ratio / 100)
+    const n = p.text.trim() ? Math.max(1, simulateWrap(p.text, c.textWidth, c.textWidth, size, 100, "charAll").lines) : 1
+    h += n * pitch
+    gap = pitch - size
+  }
+  return h - gap + c.marginT + c.marginB
 }
 
 /**
