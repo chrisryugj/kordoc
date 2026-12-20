@@ -34,6 +34,26 @@ for (const [where, top, intro] of [["쪽 위", 80, ""], ["쪽 아래", 640, "Bod
   })
 }
 
+/** 번호 열 위에 두 열 머리글 한 줄(ID·Description)을 같은 왼끝에 둔 것. 괘선은 없다 (#407) */
+function headed(headX: number, rows = 4, pitch = 18): ArrayBuffer {
+  const at = (px: number, y: number, t: string) => `BT /F1 8 Tf ${px} ${y} Td (${t.replace(/[()\\]/g, "\\$&")}) Tj ET\n`
+  let body = at(50, 762, "ID") + at(headX, 762, "Description")
+  for (let i = 1; i <= rows; i++) body += at(50, 762 - pitch * i, `${i})`) + at(180, 762 - pitch * i, notes(rows)[i - 1]!.text)
+  return ab(build(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", stream(Buffer.from(body)), FONT]))
+}
+
+for (const layoutTables of ["visual", "keep"] as const) for (const [rows, pitch] of [[4, 18], [12, 18], [4, 28]] as const) {
+  test(`두 열 머리글 아래 번호 열도 번호 바로 뒤에 설명이 온다 (#407, ${layoutTables}, ${rows}줄 ${pitch}pt)`, async () => {
+    const r = await parse(headed(180, rows, pitch), { ocr: false, layoutTables })
+    assert.ok(r.success)
+    const lines = r.markdown.replace(/\\/g, "").replace(/\t/g, " ").split("\n").filter(l => l.trim())
+    assert.equal(r.blocks.filter(b => b.type === "table").length, 0)
+    assert.match(lines[0]!, /^ID\s+Description$/, lines.join("\n"))
+    for (let i = 1; i <= rows; i++) assert.ok(lines.some(l => l.includes(`${i}) Note ${i} explains`)), lines.join("\n"))
+  })
+}
+
 test("번호가 열둘이어도 같다", async () => {
   const { lines } = await read(pdf(80, 180, notes(12)))
   for (let i = 1; i <= 12; i++) assert.ok(lines.some(l => l.includes(`${i}) Note ${i} explains`)), lines.join("\n"))

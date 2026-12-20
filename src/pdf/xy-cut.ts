@@ -201,17 +201,37 @@ function gapInsideLongerColumn(items: NormItem[], cutY: number, gap: number, cut
  * 가르면 번호가 모두 먼저 나오고 설명이 뒤에 몰려 어느 번호의 설명인지 알 수 없었다(#359)
  */
 function splitsMarkerColumn(items: NormItem[], cutX: number): boolean {
-  const left = items.filter(i => i.x + i.w / 2 < cutX && i.text.trim()).sort((a, b) => b.y - a.y)
+  let left = items.filter(i => i.x + i.w / 2 < cutX && i.text.trim()).sort((a, b) => b.y - a.y)
+  const right = items.filter(i => i.x + i.w / 2 >= cutX && i.text.trim())
+  // 번호 열 위의 두 열 머리글 한 줄("ID" · "Description")은 번호가 아니어도 번호 열에 든다(#407)
+  if (left.length > 2 && !MARKER_ITEM.test(left[0]!.text.trim()) && markerColumnHead(left[0]!, left.slice(1), right)) left = left.slice(1)
   // 위쪽 줄부터 가로로 떼어 가며 되부르므로 남은 두 줄에서도 같은 판정이 나와야 한다
   if (left.length < 2) return false
-  const right = items.filter(i => i.x + i.w / 2 >= cutX && i.text.trim())
   let prev = 0
   for (const l of left) {
-    const m = /^(\d{1,3})\)$/.exec(l.text.trim())
+    const m = MARKER_ITEM.exec(l.text.trim())
     if (!m || prev && Number(m[1]) !== prev + 1 || !right.some(r => Math.abs(r.y - l.y) <= l.fontSize * 0.5)) return false
     prev = Number(m[1])
   }
   return true
+}
+
+const MARKER_ITEM = /^(\d{1,3})\)$/
+
+/**
+ * 번호 열 머리글 — 번호 바로 위 줄(줄 간격 두 배 안)에 왼쪽·오른쪽 머리글이 나란히 놓이고, 왼쪽 머리글 왼끝이 번호 열 왼끝에,
+ * 오른쪽 머리글 왼끝이 번호마다 같은 줄 설명의 왼끝에 맞는다(글자 크기 안). 왼끝이 어긋나면 나란한 두 단의 첫 줄일 수 있어 그대로 가른다
+ */
+function markerColumnHead(head: NormItem, rows: NormItem[], right: NormItem[]): boolean {
+  const em = head.fontSize
+  const rowStart = (l: NormItem) => {
+    const row = right.filter(r => Math.abs(r.y - l.y) <= l.fontSize * 0.5)
+    return row.length ? minOf(row.map(r => r.x)) : NaN
+  }
+  const headRight = rowStart(head)
+  if (!Number.isFinite(headRight) || Math.abs(head.x - minOf(rows.map(l => l.x))) > em) return false
+  if (head.y - rows[0]!.y > 2 * (rows[0]!.y - rows[1]!.y)) return false
+  return rows.every(l => Math.abs(rowStart(l) - headRight) <= em)
 }
 
 function staggeredSides(items: NormItem[], cutX: number): boolean {
