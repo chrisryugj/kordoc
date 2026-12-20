@@ -579,9 +579,11 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // (같은 판 한컴 PDF: 남은 10,527 에 행 바닥 10,389 가 들어도 바깥 아래 283 을 더하면 넘어 그 행부터 다음 쪽, 저장 sz 9,107 = 앞 쪽 몫)
     if (splittable && y + h + outB > pageBottom) {
       const from = new Map<Element, number>()
-      // 칸 저장 높이로 잰 행이 이 쪽에 들 때만 저장 높이 밖 그림을 칸 줄로 가른다. 저장 높이째로도 안 들면 행째 다음 쪽이다(rhwp issue8627 한컴
-      // 2020 PDF: 쪽 높이만 2199 짧은 row2660·row462 는 저장 높이 14897 의 같은 1×2 표가 라벨까지 2쪽, row461·gap-save 는 라벨이 1쪽)
-      const savedFits = y + maxOf(rowCells.map(c => c.h), 0) + outB <= pageBottom
+      // 칸 저장 높이로 잰 행이 이 쪽에 들거나 한컴이 이 행을 갈라 저장했을 때(표 sz 가 첫 쪽 몫이라 칸 저장 높이보다 작다)만 저장 높이 밖 그림을
+      // 칸 줄로 가른다. 아니면 행째 다음 쪽이다(rhwp issue8627 한컴 2020 PDF: 같은 1×2 표(칸 14897)가 row461 은 남은 자리 14897 에 들어 라벨이
+      // 1쪽, 쪽 높이만 1·2199 짧은 row462·row2660 은 라벨까지 2쪽, 표 sz 12057 로 갈라 저장한 gap-save 는 라벨이 1쪽)
+      const savedRowH = maxOf(rowCells.map(c => c.h), 0)
+      const savedFits = y + savedRowH + outB <= pageBottom || (nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100)
       const lines = new Map(rowCells.map(c => [c.el, savedFits ? cellLinesWithFloats(c, BODY_H) : cellLines(c, BODY_H)] as const))
       // 행 첫 줄은 뒤 줄이 있으면 줄 간격까지 이 쪽에 들어야 한다 — 아니면 행째 다음 쪽(같은 판 한컴 PDF: 남은 19pt 에 첫 줄 12pt + 칸 여백은 들지만
       // 간격 7.2pt 를 더하면 넘치는 과태료 표 행이 다음 쪽 맨 위. 줄 하나뿐인 칸은 간격을 안 본다 — 가운데 정렬 한 줄 칸은 그 쪽에서 갈린다)

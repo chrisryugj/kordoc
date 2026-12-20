@@ -15,8 +15,8 @@ const seg = (v: number) => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="800
 const para = (v: number, body: string) => `<hp:p><hp:run>${body}</hp:run><hp:linesegarray>${seg(v)}</hp:linesegarray></hp:p>`
 const pic = (h: number, caption = "") => `<hp:pic textWrap="TOP_AND_BOTTOM"><hp:sz width="9000" height="${h}"/>` +
   `<hp:pos treatAsChar="0" flowWithText="1" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>${caption}</hp:pic>`
-const table = (picH: number, caption = "") => createXmlParser().parseFromString(
-  `<hp:tbl ${hp} pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="4000"/><hp:pos treatAsChar="0" vertRelTo="PARA"/>` +
+const table = (picH: number, caption = "", sz = 4000) => createXmlParser().parseFromString(
+  `<hp:tbl ${hp} pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="${sz}"/><hp:pos treatAsChar="0" vertRelTo="PARA"/>` +
   `<hp:tr><hp:tc><hp:subList vertAlign="TOP">${para(0, "<hp:t>가</hp:t>")}${para(1440, "<hp:t>나</hp:t>")}${para(2880, pic(picH, caption))}</hp:subList>` +
   `<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="4000"/><hp:cellMargin left="141" right="141" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`,
   "text/xml").documentElement as unknown as Element
@@ -38,6 +38,14 @@ describe("render: 칸 저장 높이를 넘는 칸 안 그림의 칸 나눔", () 
     const t = table(6000)
     const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 6200, 0, 10000)[0]
     assert.deepEqual(pieces.map(p => p.page), [1])
+  })
+  it("한컴이 행을 갈라 저장했으면(표 sz 3000 < 칸 4000) 저장 높이째 안 들어도 라벨은 이 쪽", async () => {
+    // rhwp issue8627 gap-save 한컴 2020 PDF: 표 sz 12057 < 칸 14897, 라벨 1쪽·그림 2쪽
+    const { planTableRows } = await import("../src/render/table-pages.js")
+    const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
+    const t = table(6000, "", 3000)
+    const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 6200, 0, 10000)[0]
+    assert.deepEqual(pieces.map(p => p.page), [0, 1])
   })
   it("캡션 있는 그림은 그대로(행째 다음 쪽)", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
