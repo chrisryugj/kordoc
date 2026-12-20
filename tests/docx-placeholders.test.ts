@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import type { ParseOptions } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -68,6 +69,24 @@ describe("DOCX 미기입 콘텐츠 컨트롤 안내문 (showingPlcHdr)", () => {
     for (const t of ["앞", "소속", "직위", "과장", "뒤"]) assert.ok(out.includes(t), out)
   })
 
+  it("칸·행 단위 안내문 컨트롤(sdtContent > tc·tr)은 칸·행을 남기고 글만 뺀다", async () => {
+    // 칸째 떼면 그 줄 뒤 칸이 앞 열로 당겨져 "소속" 이 둘째 열에 들어갔다
+    const cell = (inner: string) => `<w:tc><w:tcPr/>${inner}</w:tc>`
+    const ph = (inner: string) => `<w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`
+    const tables = async (a: string, b: string) => {
+      const body = `<w:tbl><w:tr>${cell(p(r("성명")))}${a}${cell(p(r("소속")))}</w:tr><w:tr>${cell(p(r("홍길동")))}${cell(p(r("가")))}${cell(p(r("총무과")))}</w:tr></w:tbl>`
+        + p(r("사이")) + `<w:tbl><w:tr>${cell(p(r("항목")))}${cell(p(r("값")))}</w:tr>${b}<w:tr>${cell(p(r("끝")))}${cell(p(r("1")))}</w:tr></w:tbl>`
+      const res = await parse(await docx(body))
+      assert.ok(res.success, res.success ? "" : res.error)
+      return res.blocks.filter(x => x.type === "table").map(x => x.table!.cells.map(row => row.map(c => c.text)))
+    }
+    const got = await tables(ph(cell(p(r("텍스트를 입력하려면 여기를 클릭하세요.")))),
+      ph(`<w:tr>${cell(p(r("항목을 선택하세요.")))}${ph(cell(p(r("날짜를 입력하세요."))))}</w:tr>`))
+    assert.deepEqual(got[0][0], ["성명", "", "소속"])
+    // 안내문 칸은 빈 칸과 같은 모양
+    assert.deepEqual(got, await tables(cell(p("")), `<w:tr>${cell(p(""))}${cell(p(""))}</w:tr>`))
+  })
+
   it("안내문 컨트롤 안 중첩 컨트롤도 함께 빠진다", async () => {
     const out = await md(p(sdt(r("바깥 ") + sdt(r("안쪽"), false))))
     assert.ok(!out.includes("바깥") && !out.includes("안쪽"), out)
@@ -109,6 +128,6 @@ describe("DOCX 미기입 콘텐츠 컨트롤 안내문 (showingPlcHdr)", () => {
     const t0 = performance.now()
     const out = await md(p(r("본문")) + p(deep) + p(many))
     assert.ok(out.includes("본문") && !out.includes("안내"), out.slice(0, 200))
-    assert.ok(performance.now() - t0 < 10_000)
+    assert.ok(performance.now() - t0 < budget(10_000))
   })
 })

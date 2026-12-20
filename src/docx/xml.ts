@@ -43,12 +43,43 @@ export function dropPlaceholderContent(doc: Document, placeholderText?: Map<stri
     if (node.nodeType !== 1) continue
     const el = node as Element
     if (matchesLocal(el, "sdt") && showsPlaceholder(el) && !filledDespiteFlag(el, placeholderText)) {
-      // sdtContent 째로 뗀다(자식을 하나씩 떼면 자식 수의 제곱)
-      for (const c of getChildElements(el, "sdtContent")) el.removeChild(c)
+      // sdtContent 째로 뗀다(자식을 하나씩 떼면 자식 수의 제곱). 칸·행 단위 컨트롤은 빈 칸·행으로 바꿔 끼운다
+      for (const c of getChildElements(el, "sdtContent")) {
+        const grid = blankGrid(c)
+        if (grid) el.insertBefore(grid, c)
+        el.removeChild(c)
+      }
       continue
     }
     for (let i = el.childNodes.length - 1; i >= 0; i--) stack.push(el.childNodes[i])
   }
+}
+
+/**
+ * 칸·행 단위 컨트롤(sdtContent > tc·tr, 스키마 CT_SdtCell·CT_SdtRow)의 안내문만 뺀 새 sdtContent: 칸·행과 그 속성(tcPr·trPr·tblPrEx)만 둔다.
+ * 칸째 떼면 그 줄 뒤 칸이 앞 열로 당겨졌다. 표 모양이 아니면 null
+ */
+function blankGrid(content: Element): Element | null {
+  const kids = effectiveChildElements(content)
+  if (!kids.some(k => matchesLocal(k, "tc") || matchesLocal(k, "tr"))) return null
+  // 칸은 tcPr 만, 행은 trPr·tblPrEx 와 빈 칸만 (칸 안으로는 더 내려가지 않는다)
+  const cell = (tc: Element) => {
+    const to = tc.cloneNode(false) as Element
+    for (const c of effectiveChildElements(tc)) if (matchesLocal(c, "tcPr")) to.appendChild(c.cloneNode(true))
+    return to
+  }
+  const out = content.cloneNode(false) as Element
+  for (const k of kids) {
+    if (matchesLocal(k, "tc")) out.appendChild(cell(k))
+    else if (matchesLocal(k, "tr")) {
+      const row = out.appendChild(k.cloneNode(false) as Element)
+      for (const c of effectiveChildElements(k)) {
+        if (matchesLocal(c, "tc")) row.appendChild(cell(c))
+        else if (matchesLocal(c, "trPr") || matchesLocal(c, "tblPrEx")) row.appendChild(c.cloneNode(true))
+      }
+    }
+  }
+  return out
 }
 
 /** 요소 안 w:t 글을 공백 없이 이어 붙인 것 (안내문 대조용) */
