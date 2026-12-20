@@ -1,7 +1,8 @@
 /** SVG → PNG/JPEG 래스터 — sharp optional 의존 (미설치 시 KordocError, SVG 경로는 sharp 불필요) */
 
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
-import { measureTextWidth } from "../hwpx/text-metrics.js"
+import { faceClassForRaster, measureTextWidth } from "../hwpx/text-metrics.js"
+import { prepareRasterFonts } from "./raster-fonts.js"
 import { toPng } from "../image/format.js"
 
 export interface RasterizeOptions {
@@ -83,6 +84,8 @@ async function actualSize(sharp: SharpLike, data: Buffer, fallbackW: number, fal
 }
 
 export async function loadSharp(): Promise<SharpLike> {
+  // 래스터 글꼴 환경(한컴 번들 글꼴 폴더)은 pango 가 첫 글을 그리기 전에 정해야 한다
+  prepareRasterFonts()
   try {
     const mod: any = await import("sharp")
     return mod.default ?? mod
@@ -109,7 +112,7 @@ export async function rasterizeSvg(
 
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(await rasterSvgImages(svg, new Map(), warnings))
+  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, new Map(), warnings)))
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
     const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
@@ -233,6 +236,29 @@ export async function rasterSvgImages(svg: string, cache: SvgImageCache, warning
   })
 }
 
+// ─── 합성 진하게 ────────────────────
+
+/** 굵은 글꼴 파일이 없는 한컴 글꼴(font-family 첫 이름): HY 계열·휴먼 계열·한컴돋움·한컴바탕 */
+const NO_BOLD_FACE = /^(HY|휴먼|Haansoft (Dotum|Batang)$|한컴(돋움|바탕)$)/
+const TEXT_OPEN = /<text\b([^>]*)>/g
+
+/**
+ * 굵은 글꼴 파일이 없는 글꼴의 진하게를 한컴처럼 그린다: 글을 채운 뒤 같은 색 테두리를 글자 크기 2.5% 두께로 긋는다
+ * (한컴 PDF 의 진하게 글이 모두 채움+테두리(2 Tr), 선 두께 = 크기 × 0.025: HY헤드라인M 17·20·25pt, 한컴돋움 12·15pt, HY견고딕 17pt 같은 비율).
+ * librsvg 의 font-weight 합성 진하게(fontconfig embolden)는 그 1.7배쯤 두꺼워 제목 글자가 뭉쳤다
+ */
+export function strokeSyntheticBold(svg: string): string {
+  if (!svg.includes('font-weight="bold"')) return svg
+  return svg.replace(TEXT_OPEN, (m, attrs: string) => {
+    if (!attrs.includes('font-weight="bold"')) return m
+    const face = attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, "")
+    const size = Number(attrOf(attrs, "font-size"))
+    if (!face || !NO_BOLD_FACE.test(face) || !(size > 0) || attrOf(attrs, "stroke") !== undefined) return m
+    const color = attrOf(attrs, "fill") ?? "#000000"
+    return `<text${dropAttr(attrs, "font-weight")} stroke="${color}" stroke-width="${svgNum(size * 0.025)}">`
+  })
+}
+
 // ─── 글 폭 맞춤(textLength) ────────────────────
 
 /** 자식 요소 없는 글(쪽 SVG 의 글 조각·수식 글) */
@@ -264,8 +290,10 @@ export function fitTextLength(svg: string): string {
     // x 목록("10 20")은 Number 가 NaN
     if (!(len > 0) || !xAttr.trim() || !Number.isFinite(x0) || (glyphs && !(size > 0))) return m
     const parts = [...graphemes.segment(unescapeXml(body))].map(s => s.segment)
-    // 묶음 폭 = 첫 글자의 한컴 기본 폭(em×1000). 옛한글 자모 묶음·결합 부호는 글자 하나 몫
-    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100))
+    // 묶음 폭 = 첫 글자의 그 글 글꼴(font-family 첫 이름) 폭표 폭(em×1000), 폭표가 없으면 한컴 기본 폭. 옛한글 자모 묶음·결합 부호는 글자 하나 몫.
+    // 한컴 기본 폭으로만 나누면 전각 부호를 쓰는 글꼴(HY견고딕 가운뎃점 1em)의 부호 자리가 좁아 다음 글자가 부호를 덮었다
+    const faceClass = faceClassForRaster(attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, ""))
+    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass }))
     const total = ems.reduce((a, b) => a + b, 0)
     if (!(total > 0)) return m
     // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
@@ -331,7 +359,7 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const format = options.format ?? "png"
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings))
+  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)))
   const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))

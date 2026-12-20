@@ -7,7 +7,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { maxOf } from "./layout.js"
 import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, docColor, type RenderBorderEdge } from "./head-styles.js"
+import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
@@ -602,6 +602,9 @@ function setPageFields(el: Element, n: number): void {
   for (const c of elements(el)) setPageFields(c, n)
 }
 
+/** "쪽 번호" 스타일이 없는 문서의 쪽 번호 글자 모양: 한컴 기본 함초롬돋움 10pt */
+const PAGE_NUM_DEFAULT = { ...DEFAULT_CHAR, face: "함초롬돋움", fontFamily: hwpFaceToCssStack("함초롬돋움") }
+
 function drawPageNumbers(root: Element, { decls, hidden, numberOf }: PageNumbering, ctx: Ctx): void {
   if (!decls.length) return
   const { PH, ML, BODY_W } = ctx.geom
@@ -613,10 +616,11 @@ function drawPageNumbers(root: Element, { decls, hidden, numberOf }: PageNumberi
     if (pos === "NONE") continue
     const side = decl.el.getAttribute("sideChar") ?? ""
     // 글꼴·크기는 "쪽 번호" 스타일의 글자 모양(한컴 PDF: 그 스타일이 굴림이면 굴림, 함초롬돋움이면 함초롬돋움 — 컨트롤이 든 글자 모양과 무관).
-    // 크기도 그 스타일 것이다(같은 판 짝: 12pt 스타일 두 문서 모두 PDF 12pt, 10pt 스타일 291문서 10pt). 스타일이 없으면 10pt
-    const pnId = ctx.styles.pageNumCharPr ?? decl.prId
-    const st = (pnId != null ? ctx.styles.charPr.get(pnId) : undefined) ?? DEFAULT_CHAR
-    const h = ctx.styles.pageNumCharPr != null ? st.height : 1000
+    // 크기도 그 스타일 것이다(같은 판 짝: 12pt 스타일 두 문서 모두 PDF 12pt, 10pt 스타일 291문서 10pt).
+    // 스타일이 없으면 한컴 기본인 함초롬돋움 10pt 보통 굵기다(한컴 PDF: 스타일 없는 생성 보고서 네 개 모두 HCRDotum 10pt, "- 1 -" 빈칸 0.5em).
+    // 컨트롤이 든 글자 모양을 빌리면 제목 글꼴(HY헤드라인M 진하게)로 굵고 붙게 찍혔다
+    const st = ctx.styles.pageNumCharPr != null ? ctx.styles.charPr.get(ctx.styles.pageNumCharPr) ?? DEFAULT_CHAR : PAGE_NUM_DEFAULT
+    const h = st.height
     const n = numberOf(page)
     const text = side ? `${side} ${formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")} ${side}` : formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")
     const w = measureTextWidth(text, h, 100, { faceClass: faceClassOf(st.face) })
@@ -624,8 +628,10 @@ function drawPageNumbers(root: Element, { decls, hidden, numberOf }: PageNumberi
     const x = /LEFT/.test(pos) ? ML : /RIGHT/.test(pos) ? ML + BODY_W - w : ML + (BODY_W - w) / 2
     // 아래쪽 번호는 꼬리말 영역 바닥(아래 여백 위)에 놓인다 — 꼬리말 영역이 0 이면 아래 여백 가운데 위(한컴 PDF: 아래 2834·꼬리말 0 쪽 번호 기준선 쪽 위에서 825.3pt)
     const y = /^TOP/.test(pos) ? num(margin, "top", 5668) - 225 : num(margin, "footer", 0) > 0 ? PH - num(margin, "bottom", 4252) - 225 : PH - Math.round(num(margin, "bottom", 4252) / 2) - 243
-    const attrs = [`x="${pt(x)}"`, `y="${pt(y)}"`, `font-size="${pt(h)}"`]
+    // 글 폭은 잰 폭으로 맞춘다(빈칸 0.5em, 글꼴 원래 빈칸 폭이면 "-1-" 처럼 붙었다)
+    const attrs = [`x="${pt(x)}"`, `y="${pt(y)}"`, `font-size="${pt(h)}"`, `textLength="${pt(w)}"`, `lengthAdjust="spacing"`]
     if (st.fontFamily) attrs.push(`font-family="${escapeXml(st.fontFamily)}"`)
+    if (st.bold) attrs.push(`font-weight="bold"`)
     ctx.page = page
     emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(text)}</text>`)
   }

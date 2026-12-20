@@ -174,9 +174,11 @@ export const DEFAULT_CHAR: RenderCharStyle = { height: 1000, bold: false, italic
 /** 자주 쓰는 글꼴의 별칭 스택 (한글명↔영문 시스템명 병기 — 뷰어 OS별 등록명 차이 흡수) */
 const FONT_ALIASES: Record<string, string> = {
   "함초롬바탕": "'HCR Batang','함초롬바탕','한컴바탕'",
-  "한컴바탕": "'HCR Batang','함초롬바탕','한컴바탕'",
+  // 한컴바탕·한컴돋움은 함초롬과 다른 글꼴이다(한컴 PDF 에 Haansoft-Dotum 으로 박히고, 「」가 1em 이라 함초롬 0.5em 으로 그리면 간격이 줄었다).
+  // 제 글꼴을 먼저, 없으면 함초롬
+  "한컴바탕": "'Haansoft Batang','한컴바탕','HCR Batang','함초롬바탕'",
   "함초롬돋움": "'HCR Dotum','함초롬돋움','한컴돋움'",
-  "한컴돋움": "'HCR Dotum','함초롬돋움','한컴돋움'",
+  "한컴돋움": "'Haansoft Dotum','한컴돋움','HCR Dotum','함초롬돋움'",
   "맑은 고딕": "'Malgun Gothic','맑은 고딕'",
   "맑은고딕": "'Malgun Gothic','맑은 고딕'",
   "굴림": "'Gulim','굴림'",
