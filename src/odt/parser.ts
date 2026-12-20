@@ -608,6 +608,11 @@ class OdtReader {
           case "ruby-text":
           case "number":
             break
+          case "placeholder":
+            // 채울 자리 표지(ODF 1.3 3부 §7.7.2): 글은 "여기에 무엇을 넣나" 안내라 문서 글이 아니다. HWPX·HWP5 미기입 누름틀처럼
+            // includeFieldPlaceholders 일 때만 낸다(종전 출력)
+            if (this.options?.includeFieldPlaceholders) visit(inline, level + 1, link, false, script)
+            break
           case "page-number":
           case "page-count":
             // 머리글·바닥글의 쪽 번호는 저장된 한 쪽의 값이라 문서 글이 아니다
