@@ -319,7 +319,9 @@ function pitchRatio(t: FlowTable): number {
  * 2582 로 찍혀 그 쪽부터 행이 하나씩 밀린다. 렌더는 줄을 다시 짜 162쪽, parse 는 저장 높이로 161쪽이었다)
  */
 function uncachedExtent(c: FlowCellInput, ratio: number): number {
-  if (!(ratio > 0) || !(c.textWidth > 0) || c.paras.some(p => p.segs.length || !(p.size && p.size > 0))) return 0
+  // 줄에 열 글자도 안 드는 좁은 칸은 글자 폭 몇 단위 차이로 줄 수가 크게 갈려(글꼴마다 다른 기호 폭) 재지 않는다
+  // (rhwp issue8947 36481164 HWPX 한컴 PDF 2쪽: 칸 글 폭 1178~2318 의 가린 글 "****" 를 글자 하나·둘씩 감아 행이 자라 3쪽이었다)
+  if (!(ratio > 0) || !(c.textWidth > 0) || c.paras.some(p => p.segs.length || !(p.size && p.size > 0) || c.textWidth < 10 * p.size!)) return 0
   let h = 0, gap = 0
   for (const p of c.paras) {
     const size = p.size!, pitch = Math.round(size * ratio / 100)

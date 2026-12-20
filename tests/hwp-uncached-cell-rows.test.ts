@@ -24,6 +24,12 @@ describe("줄 캐시 없는 글 칸의 행 높이", () => {
   it("같은 표 캐시 문단의 줄 간격(130%)으로 감은 두 줄: 1000 + 300 + 1000 + 칸 여백", () => {
     assert.deepEqual(heights(table({ text: "가".repeat(15), segs: [seg(0), seg(1300)] })), [2582, 2582])
   })
+  it("줄에 열 글자도 안 드는 좁은 칸은 재지 않는다(저장 높이)", () => {
+    // rhwp issue8947 36481164 HWPX 한컴 PDF 2쪽: 칸 글 폭 1178 의 가린 글 "****"(글자 1100)
+    const t = table({ text: "가".repeat(15), segs: [seg(0), seg(1300)] })
+    t.cells[1] = { ...t.cells[1], textWidth: 1178, paras: [{ text: "****", segs: [], size: 1100 }] }
+    assert.deepEqual(heights(t), [2582, 1500])
+  })
   it("줄 간격 근거(두 줄 넘는 캐시 문단)가 없으면 저장 높이", () => {
     assert.deepEqual(heights(table({ text: "가", segs: [seg(0)] })), [1500, 1500])
   })
