@@ -31,6 +31,14 @@ describe("render: 칸 저장 높이를 넘는 칸 안 그림의 칸 나눔", () 
     const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 5000, 0, 10000)[0]
     assert.deepEqual(pieces.map(p => [p.page, p.range?.get(tc)]), [[0, [0, 2880]], [1, [2880, Number.POSITIVE_INFINITY]]])
   })
+  it("칸 저장 높이(4000)째로도 이 쪽에 안 들면 행째 다음 쪽(라벨 줄은 다 들어도)", async () => {
+    // rhwp issue8627 row2660·row462 한컴 2020 PDF: 쪽 높이만 짧은 같은 표가 라벨까지 2쪽
+    const { planTableRows } = await import("../src/render/table-pages.js")
+    const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
+    const t = table(6000)
+    const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 6200, 0, 10000)[0]
+    assert.deepEqual(pieces.map(p => p.page), [1])
+  })
   it("캡션 있는 그림은 그대로(행째 다음 쪽)", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
