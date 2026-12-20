@@ -93,7 +93,7 @@ if (result.success) {
 | `ocrDet` · `ocrDetLongSide` | `--ocr-det` · `--ocr-det-long-side` | 글줄 검출 모델 `"mobile"`(기본)·`"server"`(~88MB, 첫 사용 시 다운로드)·`"medium"`(PP-OCRv6, ~62MB, 첫 사용 시 다운로드 — 기울임·흐림·스캔 입력용)·로컬 파일 `{path, sha256}`, 검출 입력 긴 변(32~4096, 기본 960) |
 | `ocrRec` · `ocrRecDict` | `--ocr-rec` · `--ocr-rec-dict` (+ `--ocr-*-sha256`) | 글자 인식 모델 — 기본은 기본 rec 로 읽고 뚜렷한 손글씨 쪽만 손글씨 rec 로 다시 읽음. `"printed"`(기본 rec 만)·`"handwriting"`(수기 서류용 한국어 손글씨 rec, ~15MB, 첫 사용 시 다운로드)·`"auto"`(기본보다 너그러운 문턱으로 손글씨 쪽을 다시 읽음)·로컬 파일 `{path, sha256}`(미세조정 rec 등), 사전은 로컬 파일. SHA-256 이 다르면 로드하지 않음 |
 | `formulaOcr` | `--formula-ocr` | PDF·이미지 수식 OCR(MFD+MFR, 모델 ~155MB) — 감지한 수식을 `$…$`·`$$…$$` 로(이미지는 그 자리 OCR 글을 수식으로 바꾼다) |
-| `scriptTags` | `--script-tags` · `--no-script-tags` | 위·아래첨자를 `<sup>`·`<sub>` 로("10⁴ m²" 가 "104 m2" 로 펴지지 않게). 기본: HWPX·HWP·DOCX·PPTX·PPT·ODT 켬, PDF 끔(논문·수식 PDF 는 `true` 권장) |
+| `scriptTags` | `--script-tags` · `--no-script-tags` | 위·아래첨자를 `<sup>`·`<sub>` 로("10⁴ m²" 가 "104 m2" 로 펴지지 않게). 기본: HWPX·HWP·DOCX·PPTX·PPT·ODT·XLSX(서식 있는 칸 글 run 의 vertAlign)·XLS(공유 문자열 서식 run 글꼴의 위·아래첨자) 켬, PDF 끔(논문·수식 PDF 는 `true` 권장) |
 | `images` | `--no-images` | `false` 면 이미지 바이트를 싣지 않음(그림 자리 표시는 남김, PDF 는 큰 그림을 디코딩하지 않아 깨진 그림에도 자리 표시가 남음) |
 | `plain` | `--plain` | 그림 자리 표시·링크 URL·밑줄·굵게 없이 글 위주 Markdown(제목·목록·표 구조 유지, `blocks` 는 그대로). 첨자 `<sup>`·`<sub>` 는 `10^4`·`H_2O` 로 |
 | `htmlTables` | `--html-tables` | 모든 표를 HTML 로, 태그마다 한 줄씩 들여써서(첫 행 `<th>`) |
@@ -105,7 +105,7 @@ if (result.success) {
 | `layoutTables` | `--keep-layout-tables` | 테두리 안 보이는 틀 표 처리. 기본 `"visual"`: 보이는 대로(틀은 글, 선이 보이는 부분만 표, 칸으로 조립한 분수는 수식). `"keep"`: 원본 표 구조 그대로(`patch` 로 되돌릴 편집본은 이것으로). 이미 표로 읽은 것을 어떻게 낼지만 정하고, 무엇을 표로 읽을지는 바꾸지 않는다. PDF 에서 선 없이 글 자리만 맞춘 두 열 배치(왼쪽 "1)" "2)" 번호·이름표, 오른쪽 글)는 두 값이 같은 판정이다. 오른쪽 글이 20자 안이면 표이고, 48자를 넘거나 21~48자인데 줄 간격이 24pt 와 글자 크기 2.8배 중 큰 값을 넘으면 표가 아닌 줄 글이다. 왼쪽이 "1)" 부터 차례로 느는 번호면 그 줄 글은 목록 항목이 되고, 번호와 글 사이가 글자 크기 3배 안인 번호 목록은 글이 짧아도 목록이다. 목록 항목은 번호와 설명을 한 줄에 두고 사이에 탭을 남긴다(`blocks` 글과 Markdown 모두, #387). 이 배치를 표 블록으로 내는 옵션은 없다 |
 | `keepTrailingEmptyCols` | `--keep-empty-cols` | 표 오른쪽 끝 빈 열(서식 입력란) 보존 — `patch` 는 편집본이 이 추출에서 나왔는지 표 모양으로 알아서 맞춘다 |
 | `keepEmptyParagraphs` | `--keep-empty-paragraphs` | 빈 문단 보존 — 원문 문단 수 = 줄 수(HWPX) |
-| `includeFieldPlaceholders` | `--include-field-placeholders` | 미기입 누름틀 안내문도 출력(HWPX·HWP5) |
+| `includeFieldPlaceholders` | `--include-field-placeholders` | 미기입 누름틀 안내문도 출력(HWPX·HWP5). DOCX 는 아직 채우지 않은 콘텐츠 컨트롤(`w:showingPlcHdr`)의 안내문("텍스트를 입력하려면 여기를 클릭하세요." 등), ODT 는 채울 자리 표지 `text:placeholder` 의 글 |
 | `memos` | `--memos` | 메모(한글 메모 넣기)를 문서 끝 "메모" 절로. 메모 목록은 옵션 없이도 결과 `memos`(메모 글·붙은 글·문단·작성자·시각·블록 순번, HWPX·HWP5·DOCX 메모·XLSX 칸 메모·ODT 메모·PPTX·PPT 슬라이드 메모) |
 | `dedupeRunningHeaders` | `--dedupe-headers` | HWP5 레이아웃 표의 쪽마다 반복된 러닝 헤더 제거(붙임별 재번호도 지울 수 있어 opt-in) |
 | `inlineImages` | `--inline-images` | 이미지를 base64 data URI 로 인라인(BMP→PNG, HWP5. 쪽별 마크다운 `pages` 와 CLI `--format chunks` 청크 글에도) |

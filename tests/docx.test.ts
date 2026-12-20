@@ -796,12 +796,14 @@ describe("DOCX 쪽 번호 — Word 조판 표지(w:lastRenderedPageBreak)", () =
     const all = await parse(await createDocx(doc, opts))
     assert.equal(all.success, true)
     if (!all.success) return
-    assert.deepEqual(all.blocks.filter(b => b.type === "image").map(b => [b.text, b.pageNumber]), [["image_001.png", 2]])
+    // 칸 그림은 그 칸 글 줄 "![image](이름)" 이고 표는 2쪽
+    assert.deepEqual(all.blocks.filter(b => b.type === "image").map(b => b.text), [])
+    assert.deepEqual(all.blocks.filter(b => b.type === "table").map(b => [b.table?.cells[0][0].text, b.pageNumber]), [["![image](image_001.png)", 2]])
 
     const two = await parse(await createDocx(doc, opts), { pages: "2" })
     assert.equal(two.success, true)
     if (!two.success) return
-    assert.deepEqual(two.blocks.map(b => b.type === "table" ? "표" : b.text), ["이", "표", "image_001.png"])
+    assert.deepEqual(two.blocks.map(b => b.type === "table" ? "표" : b.text), ["이", "표"])
     assert.equal(two.images?.length, 1)
     assert.equal(two.warnings, undefined)
 
@@ -937,14 +939,70 @@ describe("DOCX 그림 대체 텍스트(imageAlt)", () => {
     }
   })
 
-  it("표 칸 안 그림(문서 끝에 붙는 그림)도 설명을 단다", async () => {
-    const r = await md(`<w:tbl><w:tr><w:tc><w:p>${pic("칸 안 그림 설명")}</w:p></w:tc></w:tr></w:tbl>`, { imageAlt: true })
-    assert.match(r.markdown, /!\[image\]\(image_001\.png\)\n\*그림: 칸 안 그림 설명\*/)
+  it("표 칸 안 그림은 그 칸에 그림 자리와 설명을 단다", async () => {
+    const tc = (body: string) => `<w:tc><w:p>${body}</w:p></w:tc>`
+    const table = `<w:tbl><w:tr>${tc("<w:r><w:t>머리</w:t></w:r>")}${tc("<w:r><w:t>그림</w:t></w:r>")}</w:tr>`
+      + `<w:tr>${tc("<w:r><w:t>세포</w:t></w:r>")}${tc(`<w:r><w:t>모식도</w:t></w:r>${pic("칸 안 그림 설명")}`)}</w:tr></w:tbl>`
+    const on = await md(table, { imageAlt: true })
+    assert.ok(on.markdown.includes("| 세포 | 모식도<br>![image](image_001.png)<br>*그림: 칸 안 그림 설명* |"), on.markdown)
+    assert.equal(on.blocks.filter(b => b.type === "image").length, 0)
+    const cell = on.blocks.find(b => b.type === "table")?.table?.cells[1][1]
+    assert.deepEqual(cell?.blocks?.map(b => [b.type, b.text, b.alt]), [["paragraph", "모식도", undefined], ["image", "image_001.png", "칸 안 그림 설명"]])
+    // 끄면 칸 글 줄만(칸 blocks 없음)
+    const off = await md(table)
+    assert.ok(off.markdown.includes("| 세포 | 모식도<br>![image](image_001.png) |"), off.markdown)
+    assert.equal(off.blocks.find(b => b.type === "table")?.table?.cells[1][1].blocks, undefined)
   })
 
   it("images: false 여도 내고, 리터럴 $ 는 \\$ 로 담는다", async () => {
     const r = await md(`<w:p>${pic("가격 $5 안내도")}</w:p>`, { imageAlt: true, images: false })
     assert.equal(r.blocks.find(b => b.type === "image")?.alt, "가격 \\$5 안내도")
     assert.match(r.markdown, /\*그림: 가격 \\\$5 안내도\*/)
+  })
+})
+
+describe("DOCX 표 칸 안 그림", () => {
+  const IMG_REL = `<Relationship Id="rId200" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>`
+    + `<Relationship Id="rId201" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>`
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const files = { "word/media/image1.png": PNG, "word/media/image2.png": new Uint8Array([...PNG, 1]) }
+  const blip = (id: string) => `<w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="${id}"/></w:drawing></w:r>`
+  const t = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`
+  const tc = (body: string, pr = "") => `<w:tc>${pr ? `<w:tcPr>${pr}</w:tcPr>` : ""}<w:p>${body}</w:p></w:tc>`
+  const tr = (...cells: string[]) => `<w:tr>${cells.join("")}</w:tr>`
+  const run = async (body: string, opts?: Record<string, unknown>) => {
+    const r = await parse(await createDocx(body, { relationships: IMG_REL, files }), opts)
+    assert.ok(r.success)
+    if (!r.success) throw new Error("parse 실패")
+    return r
+  }
+
+  it("칸 그림을 그 칸 글 뒤 줄 \"![image](이름)\" 으로 두고 문서 끝 그림 블록은 내지 않는다", async () => {
+    const r = await run(`<w:tbl>${tr(tc(t("품목")), tc(t("사진")))}${tr(tc(t("사과")), tc(t("앞면") + blip("rId200")))}${tr(tc(t("배")), tc(blip("rId201")))}</w:tbl>`)
+    assert.ok(r.markdown.includes("| 사과 | 앞면<br>![image](image_001.png) |\n| 배 | ![image](image_002.png) |"), r.markdown)
+    assert.deepEqual(r.blocks.map(b => b.type), ["table"])
+    assert.deepEqual(r.images?.map(i => i.filename), ["image_001.png", "image_002.png"])
+  })
+
+  it("본문에서 이미 쓴 그림을 칸에서 다시 쓰면 같은 이름으로 칸에도 둔다", async () => {
+    const r = await run(`<w:p>${blip("rId200")}</w:p><w:tbl>${tr(tc(t("가")), tc(t("나")))}${tr(tc(blip("rId200")), tc(t("다")))}</w:tbl>`)
+    assert.deepEqual(r.blocks.map(b => b.type), ["image", "table"])
+    assert.ok(r.markdown.includes("| ![image](image_001.png) | 다 |"), r.markdown)
+  })
+
+  it("세로 병합 아래 칸의 그림은 병합 시작 칸 글로 간다", async () => {
+    const merged = `<w:tbl>${tr(tc(t("항목")), tc(t("그림")))}${tr(tc(t("세포"), `<w:vMerge w:val="restart"/>`), tc(t("하나")))}`
+      + `${tr(tc(blip("rId200"), "<w:vMerge/>"), tc(t("둘")))}</w:tbl>`
+    const r = await run(merged)
+    const cell = r.blocks.find(b => b.type === "table")?.table?.cells[1][0]
+    assert.equal(cell?.text, "세포\n![image](image_001.png)")
+    assert.equal(cell?.rowSpan, 2)
+  })
+
+  it("images: false 여도 칸 그림 자리는 남기고, 글상자 안 그림도 칸에 둔다", async () => {
+    const box = `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox><w:txbxContent><w:p>${t("상자")}${blip("rId201")}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`
+    const r = await run(`<w:tbl>${tr(tc(t("가")), tc(t("나")))}${tr(tc(t("칸") + blip("rId200")), tc(box))}</w:tbl>`, { images: false })
+    assert.ok(r.markdown.includes("| 칸<br>![image](image_001.png) | 상자<br>![image](image_002.png) |"), r.markdown)
+    assert.equal(r.images, undefined)
   })
 })

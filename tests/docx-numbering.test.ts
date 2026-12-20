@@ -415,3 +415,92 @@ describe("DOCX bullet items in table cells", () => {
     assert.ok(r.markdown.includes("| - Outer<br>- Inner | Text |"), r.markdown)
   })
 })
+
+describe("DOCX bullet levels whose glyph is blank", () => {
+  // ECMA-376 17.9.11 lvlText: 글머리표 수준의 lvlText 는 문단 앞에 그릴 글자다. 공백뿐이면 Word 는 표지 없이 들여쓰기만 그린다
+  // (목록 항목에 딸린 둘째 문단을 이렇게 적는 문서가 있다). 그림 글머리표(w:lvlPicBulletId)는 글자가 비어도 그림을 그린다
+  const numbering = `<w:numbering ${W}>
+    <w:abstractNum w:abstractNumId="0">
+      <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+      <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>
+    </w:abstractNum>
+    <w:abstractNum w:abstractNumId="1">
+      <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val=" "/></w:lvl>
+      <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/><w:lvlText w:val=""/></w:lvl>
+      <w:lvl w:ilvl="2"><w:numFmt w:val="bullet"/><w:lvlText w:val=" "/></w:lvl>
+    </w:abstractNum>
+    <w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val=""/><w:lvlPicBulletId w:val="0"/></w:lvl></w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+    <w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
+  </w:numbering>`
+
+  it("writes a paragraph under a blank-glyph bullet level without a \"- \" marker and keeps the list numbering", async () => {
+    const buf = await docx(para("Alpha", "1") + para("Second paragraph of alpha", "2") + para("Beta", "1") + para("Inner", "1", 1)
+      + para("Empty glyph", "2", 1) + para("Full-width space", "2", 2), numbering)
+    const r = await parse(buf)
+    assert.ok(r.success)
+    const lines = r.markdown.split("\n").filter(Boolean)
+    assert.deepEqual(lines, ["1. Alpha", "Second paragraph of alpha", "2. Beta", "- Inner", "Empty glyph", "Full-width space"])
+    const blocks = r.blocks.filter(b => b.text === "Second paragraph of alpha" || b.text === "Empty glyph")
+    assert.deepEqual(blocks.map(b => b.type), ["paragraph", "paragraph"])
+  })
+
+  it("keeps the marker of a picture bullet whose level text is empty", async () => {
+    const r = await parse(await docx(para("Picture bullet", "3"), numbering))
+    assert.ok(r.success)
+    assert.ok(r.markdown.includes("- Picture bullet"), r.markdown)
+  })
+
+  it("writes no marker for a blank-glyph bullet paragraph in a table cell either", async () => {
+    const row = (...cells: string[]) => `<w:tr>${cells.map(c => `<w:tc>${c}</w:tc>`).join("")}</w:tr>`
+    const table = `<w:tbl>${row(para("Head", ""), para("Other", ""))}${row(para("Lead", "1") + para("Follow", "2"), para("x", ""))}</w:tbl>`
+    const r = await parse(await docx(table, numbering))
+    assert.ok(r.success)
+    assert.ok(r.markdown.includes("| 1. Lead<br>Follow | x |"), r.markdown)
+  })
+})
+
+describe("DOCX checkbox bullets (task lists)", () => {
+  // 글머리표 글자가 체크 상자면 상태라 남긴다. 유니코드 ☐·☑·☒ 그대로, 또는 Wingdings 글꼴 글자 0xFE(☑)·0xFD(☒)
+  const level = (ilvl: number, text: string, font = "") =>
+    `<w:lvl w:ilvl="${ilvl}"><w:numFmt w:val="bullet"/><w:lvlText w:val="${text}"/>${font ? `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/></w:rPr>` : ""}</w:lvl>`
+  const numbering = `<w:numbering ${W}>
+    <w:abstractNum w:abstractNumId="0">${level(0, "☐")}${level(1, "☐")}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="1">${level(0, "☒")}${level(1, "☑")}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="2">${level(0, "", "Wingdings")}${level(1, "ý", "Wingdings")}${level(2, "", "Wingdings")}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="3">${level(0, "", "Symbol")}${level(1, "□")}</w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+    <w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
+    <w:num w:numId="4"><w:abstractNumId w:val="3"/></w:num>
+  </w:numbering>`
+
+  it("keeps the box glyph of a task item so open and done items differ", async () => {
+    const buf = await docx(para("Open task", "1") + para("Done task", "2") + para("Sub open", "1", 1) + para("Sub done", "2", 1), numbering)
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☐ Open task", "- ☒ Done task", "- ☐ Sub open", "- ☑ Sub done"])
+  })
+
+  it("reads Wingdings checked boxes (0xFE ☑, 0xFD ☒) and drops other Wingdings bullets as before", async () => {
+    const buf = await docx(para("Checked", "3") + para("Crossed", "3", 1) + para("Square bullet", "3", 2), numbering)
+    const r = await parse(buf)
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☑ Checked", "- ☒ Crossed", "- Square bullet"])
+  })
+
+  it("leaves a non-Wingdings symbol bullet and a plain square bullet alone", async () => {
+    const r = await parse(await docx(para("Symbol font", "4") + para("Square", "4", 1), numbering))
+    assert.ok(r.success)
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- Symbol font", "- Square"])
+  })
+
+  it("keeps the box after the cell bullet marker in a table cell", async () => {
+    const row = (...cells: string[]) => `<w:tr>${cells.map(c => `<w:tc>${c}</w:tc>`).join("")}</w:tr>`
+    const table = `<w:tbl>${row(para("Head", ""), para("Other", ""))}${row(para("Open", "1") + para("Done", "2"), para("x", ""))}</w:tbl>`
+    const r = await parse(await docx(table, numbering))
+    assert.ok(r.success)
+    assert.ok(r.markdown.includes("| - ☐ Open<br>- ☒ Done | x |"), r.markdown)
+  })
+})

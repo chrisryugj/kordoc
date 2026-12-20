@@ -7,7 +7,8 @@
  * 참조: docs/biff8-spec.md §3.4, §3.5
  */
 
-import { escapeLiteralTags } from "../script-tags.js"
+import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
+import type { SstRun } from "./sst.js"
 import { escapeLiteralDollar, MAX_TABLE_CELLS } from "../table/builder.js"
 import {
   OP_NUMBER,
@@ -169,6 +170,18 @@ function decodeFormulaString(records: BiffRecord[], at: number): { text: string;
   return { text, last }
 }
 
+/** SST 글 → 칸 글: 리터럴 $·태그 모양 글자를 이스케이프하고, 첨자 run 이 있으면 run 조각마다 <sup>·<sub> 로 감싼다 */
+function sstCellText(text: string, runs: SstRun[] | undefined): string {
+  const esc = (t: string) => escapeLiteralTags(escapeLiteralDollar(t))
+  if (!runs) return esc(text)
+  let out = esc(text.slice(0, runs[0][0]))
+  for (let k = 0; k < runs.length; k++) {
+    const end = k + 1 < runs.length ? runs[k + 1][0] : text.length
+    out += wrapScript(esc(text.slice(runs[k][0], end)), runs[k][1])
+  }
+  return tidyScriptTags(out)
+}
+
 /**
  * 단일 Worksheet 서브스트림 (BOF~EOF) 의 셀 레코드 추출.
  * @param records 전체 레코드 배열
@@ -182,6 +195,7 @@ export function extractSheetCells(
   bofIndex: number,
   sst: string[],
   convertNum?: (n: number, ixfe: number) => CellValue,
+  sstRuns?: Map<number, SstRun[]>,
 ): { sheet: RawSheet; endIndex: number } {
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
@@ -252,7 +266,7 @@ export function extractSheetCells(
         if (h && rec.data.length >= 10) {
           const isst = rec.data.readUInt32LE(6)
           let value = escapedSst.get(isst)
-          if (value === undefined) escapedSst.set(isst, (value = escapeLiteralTags(escapeLiteralDollar(sst[isst] ?? "")))) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
+          if (value === undefined) escapedSst.set(isst, (value = sstCellText(sst[isst] ?? "", sstRuns?.get(isst)))) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
           add(h.row, h.col, value)
         }
         break

@@ -101,6 +101,9 @@ function parseLevel(lvl: Element, list: string): NumberingInfo {
   const lvlRestartEls = getChildElements(lvl, "lvlRestart")
   const pStyleEls = getChildElements(lvl, "pStyle")
   const lglEls = getChildElements(lvl, "isLgl")
+  const picEls = getChildElements(lvl, "lvlPicBulletId")
+  const fontEls = getChildElements(lvl, "rPr").flatMap(r => getChildElements(r, "rFonts"))
+  const font = fontEls.length > 0 ? (getAttr(fontEls[0], "ascii") ?? getAttr(fontEls[0], "hAnsi") ?? undefined) : undefined
   // w:lvlRestart: 0 은 다시 세지 않음, N 은 N 번째 수준이나 그보다 높은 수준이 나올 때만 다시 셈(MS-OI29500 17.9.10).
   // 수준 0 은 더 높은 수준이 없어 값이 뜻이 없고, 자기 수준 이상을 가리키는 값은 무시한다(기본값)
   const restartVal = lvlRestartEls.length > 0 ? (getAttr(lvlRestartEls[0], "val")?.trim() ?? "") : ""
@@ -114,6 +117,8 @@ function parseLevel(lvl: Element, list: string): NumberingInfo {
     continueAcrossHigherLevels: restartAt === 0,
     restartAfter: restartAt !== undefined && restartAt >= 1 && restartAt < ilvl ? restartAt : undefined,
     legal: lglEls.length > 0 && !/^(?:0|false|off)$/i.test(getAttr(lglEls[0], "val") ?? ""),
+    ...(picEls.length > 0 ? { picBullet: true } : {}),
+    ...(font ? { font } : {}),
     list,
   }
 }

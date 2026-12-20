@@ -2,6 +2,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const NS = "urn:oasis:names:tc:opendocument:xmlns:"
 const ns = `xmlns:o="${NS}office:1.0" xmlns:t="${NS}text:1.0" xmlns:g="${NS}table:1.0" xmlns:d="${NS}drawing:1.0" xmlns:c="${NS}chart:1.0" xmlns:l="http://www.w3.org/1999/xlink"`
@@ -114,8 +115,8 @@ describe("ODT 차트 (charts)", () => {
     const parsed = await ok(file, { charts: true })
     const elapsed = performance.now() - started
     assert.ok(parsed.warnings?.some(w => w.code === "TRUNCATED_TABLE" && w.message.includes("계열 200000개 가운데 앞 199개")))
-    // 고치기 전 이 맥에서 8초 남짓, 고친 뒤 0.5초 안팎(CI 여유 포함 상한)
-    assert.ok(elapsed < 3000, `${Math.round(elapsed)}ms`)
+    // 고치기 전 이 맥에서 8초 남짓, 고친 뒤 0.5초 안팎. CI Node 20 은 고친 뒤에도 1.9~3.4초라 CI 상한은 budget 으로 넓힌다
+    assert.ok(elapsed < budget(3000), `${Math.round(elapsed)}ms`)
   })
 
   it("차트 글의 $·태그 모양 글자는 본문처럼 이스케이프하고, 행 반복은 점 상한에서 멈춘다", async () => {

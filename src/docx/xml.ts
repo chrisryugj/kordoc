@@ -28,6 +28,97 @@ export function isRemoved(el: Element): boolean {
 }
 
 /**
+ * 아직 채우지 않은 콘텐츠 컨트롤의 안내문을 걷는다: sdtPr > showingPlcHdr(ECMA-376 §17.5.2.39)는 sdtContent 가
+ * 사용자가 적은 글이 아니라 안내문("텍스트를 입력하려면 여기를 클릭하세요." 같은 글)이라는 표지다. 한글 문서의 미기입 누름틀
+ * 안내문과 같이 빼고(ParseOptions.includeFieldPlaceholders 로 남긴다), 안내문만 든 문단은 빈 문단이 되어 빠진다.
+ * 문서를 한 번 훑어 sdtContent 를 떼므로, 이 뒤 모든 걸음(본문·표 칸·글상자)이 같은 결과를 본다.
+ * placeholderText(글로서리 docPart 이름 → 안내문 글)에서 그 컨트롤의 안내문을 찾았는데 글이 다르면 떼지 않는다:
+ * 프로그램으로 내용을 채우고 표지를 지우지 않은 문서는 채운 글이 화면과 인쇄에 그대로 나온다. 안내문을 모르면 표지를 믿는다
+ */
+export function dropPlaceholderContent(doc: Document, placeholderText?: Map<string, string>): void {
+  // 문서 차례대로 쌓기 위해 스택으로(콘텐츠 컨트롤 수천 겹도 호출 스택을 넘지 않게)
+  const stack: Node[] = doc.documentElement ? [doc.documentElement] : []
+  while (stack.length) {
+    const node = stack.pop()!
+    if (node.nodeType !== 1) continue
+    const el = node as Element
+    if (matchesLocal(el, "sdt") && showsPlaceholder(el) && !filledDespiteFlag(el, placeholderText)) {
+      // sdtContent 째로 뗀다(자식을 하나씩 떼면 자식 수의 제곱). 칸·행 단위 컨트롤은 빈 칸·행으로 바꿔 끼운다
+      for (const c of getChildElements(el, "sdtContent")) {
+        const grid = blankGrid(c)
+        if (grid) el.insertBefore(grid, c)
+        el.removeChild(c)
+      }
+      continue
+    }
+    for (let i = el.childNodes.length - 1; i >= 0; i--) stack.push(el.childNodes[i])
+  }
+}
+
+/**
+ * 칸·행 단위 컨트롤(sdtContent > tc·tr, 스키마 CT_SdtCell·CT_SdtRow)의 안내문만 뺀 새 sdtContent: 칸·행과 그 속성(tcPr·trPr·tblPrEx)만 둔다.
+ * 칸째 떼면 그 줄 뒤 칸이 앞 열로 당겨졌다. 표 모양이 아니면 null
+ */
+function blankGrid(content: Element): Element | null {
+  const kids = effectiveChildElements(content)
+  if (!kids.some(k => matchesLocal(k, "tc") || matchesLocal(k, "tr"))) return null
+  // 칸은 tcPr 만, 행은 trPr·tblPrEx 와 빈 칸만 (칸 안으로는 더 내려가지 않는다)
+  const cell = (tc: Element) => {
+    const to = tc.cloneNode(false) as Element
+    for (const c of effectiveChildElements(tc)) if (matchesLocal(c, "tcPr")) to.appendChild(c.cloneNode(true))
+    return to
+  }
+  const out = content.cloneNode(false) as Element
+  for (const k of kids) {
+    if (matchesLocal(k, "tc")) out.appendChild(cell(k))
+    else if (matchesLocal(k, "tr")) {
+      const row = out.appendChild(k.cloneNode(false) as Element)
+      for (const c of effectiveChildElements(k)) {
+        if (matchesLocal(c, "tc")) row.appendChild(cell(c))
+        else if (matchesLocal(c, "trPr") || matchesLocal(c, "tblPrEx")) row.appendChild(c.cloneNode(true))
+      }
+    }
+  }
+  return out
+}
+
+/** 요소 안 w:t 글을 공백 없이 이어 붙인 것 (안내문 대조용) */
+function squashedText(el: Element): string {
+  return findElements(el, "t").map(t => t.textContent ?? "").join("").replace(/\s+/g, "")
+}
+
+/** 글로서리 문서(word/glossary/document.xml)의 docPart 이름 → 그 안내문 글(공백 없이). sdtPr > placeholder > docPart 가 이 이름을 가리킨다(§17.5.2.25) */
+export function glossaryPlaceholderText(glossary: Document): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const part of findElements(glossary, "docPart")) {
+    const name = getChildElements(part, "docPartPr").flatMap(pr => getChildElements(pr, "name")).map(n => getAttr(n, "val"))[0]
+    const body = getChildElements(part, "docPartBody")[0]
+    if (name && body && !out.has(name)) out.set(name, squashedText(body))
+  }
+  return out
+}
+
+/** showingPlcHdr 가 켜진 컨트롤의 글이 그 안내문(docPart)과 다른가. 안내문을 모르면 false(표지를 믿는다) */
+function filledDespiteFlag(sdt: Element, placeholderText: Map<string, string> | undefined): boolean {
+  if (!placeholderText?.size) return false
+  const name = getChildElements(sdt, "sdtPr").flatMap(pr => getChildElements(pr, "placeholder")).flatMap(ph => getChildElements(ph, "docPart")).map(d => getAttr(d, "val"))[0]
+  const expected = name ? placeholderText.get(name) : undefined
+  if (expected === undefined) return false
+  return getChildElements(sdt, "sdtContent").map(squashedText).join("") !== expected
+}
+
+/** sdt 의 sdtPr 에 showingPlcHdr 가 켜져 있나 (val 이 없으면 켬, "0"·"false"·"off" 면 끔: ST_OnOff) */
+function showsPlaceholder(sdt: Element): boolean {
+  for (const pr of getChildElements(sdt, "sdtPr")) {
+    for (const flag of getChildElements(pr, "showingPlcHdr")) {
+      const val = getAttr(flag, "val")
+      if (val === null || !/^(?:0|false|off)$/i.test(val)) return true
+    }
+  }
+  return false
+}
+
+/**
  * sdt(콘텐츠 컨트롤)를 투명하게 평탄화한 직속 자식 엘리먼트.
  * `<w:sdt>`는 `<w:sdtContent>`로 실제 내용을 감싸므로(Google Docs 익스포트가
  * 본문 거의 전체를 sdt로 래핑), sdt를 만나면 sdtContent의 자식으로 펼쳐 본다.
