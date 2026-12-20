@@ -198,8 +198,9 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       lines.push(`${prefix}${own}${escapeBlockStart(escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""))))}${noteTable}`)
       if (block.children) {
         for (const child of block.children) {
-          // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로. listType 만 보면 모두 "1." 이 됐다
-          if (child.type === "list" && child.listMarker !== undefined) {
+          // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로. listType 만 보면 모두 "1." 이 됐다.
+          // 제 하위 목록이 있는 항목(PPTX·PPT 3단 이상 글머리)도 그 경로로: 아래 한 줄 경로는 하위 목록을 내지 않는다
+          if (child.type === "list" && (child.listMarker !== undefined || child.children?.length)) {
             for (const line of listToMarkdown(child, options, "  ")) lines.push(line)
             continue
           }

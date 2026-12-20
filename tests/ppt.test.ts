@@ -403,6 +403,15 @@ describe("PPT 글머리·수준 (StyleTextPropAtom·TextMasterStyleAtom)", () =>
     assert.equal(r.markdown, "## 약동학\n\n- 흡수\n  - 위장관\n  - 간 초회 통과\n- 분포")
   })
 
+  it("본문 개체 틀 문단의 수준 2 이상은 바로 위 수준 항목의 하위 목록", async () => {
+    const body = "흡수\r위장관\r소장\r간\r분포"
+    const r = await md([{
+      outline: [[BODY, body, styleOf(body, [[0], [1], [2], [1], [0]])]],
+      shapes: [shape({ ph: PT_BODY, ref: 0 })],
+    }])
+    assert.equal(r.markdown, "- 흡수\n  - 위장관\n    - 소장\n  - 간\n- 분포")
+  })
+
   it("문단이 정한 글머리: 본문 개체 틀이라도 끈 문단은 문단, 글상자라도 켠 문단은 목록", async () => {
     const body = "요약\r핵심 하나\r핵심 둘", box = "주의\r금기 확인"
     const r = await md([{

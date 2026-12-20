@@ -136,6 +136,35 @@ describe("PPTX 파서", () => {
     assert.ok(result.markdown.includes("- 장비 점검\n  - 담당 부서 확인"))
   })
 
+  it("수준 2 이상은 바로 위 수준 항목의 하위 목록: 3단·4단 글머리도 단을 지킨다", async () => {
+    const buffer = await createPptx([{ xml: slide(sp("body",
+      para("장비 점검") + para("1단 항목", { lvl: 1 }) + para("2단 항목", { lvl: 2 }) + para("3단 항목", { lvl: 3 })
+      + para("다시 1단", { lvl: 1 }) + para("다시 2단", { lvl: 2 }) + para("둘째 항목") + para("바로 2단", { lvl: 2 }),
+    )) }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes(
+      "- 장비 점검\n  - 1단 항목\n    - 2단 항목\n      - 3단 항목\n  - 다시 1단\n    - 다시 2단\n- 둘째 항목\n  - 바로 2단",
+    ), result.markdown)
+    const top = result.blocks.find(b => b.text === "장비 점검")
+    assert.deepEqual(top?.children?.map(c => c.text), ["1단 항목", "다시 1단"])
+    assert.equal(top?.children?.[0].children?.[0].children?.[0].text, "3단 항목")
+  })
+
+  it("번호 항목 아래 3단 글머리·번호도 단을 지킨다", async () => {
+    const num = (text: string, type: string, lvl = 0) =>
+      `<a:p><a:pPr${lvl ? ` lvl="${lvl}"` : ""}><a:buAutoNum type="${type}"/></a:pPr><a:r><a:rPr lang="ko-KR"/><a:t>${text}</a:t></a:r></a:p>`
+    const buffer = await createPptx([{ xml: slide(sp("body",
+      num("준비", "arabicPeriod") + para("재료", { lvl: 1 }) + num("밀가루", "alphaLcParenR", 2) + num("설탕", "alphaLcParenR", 2) + num("굽기", "arabicPeriod"),
+    )) }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    // "a)" 목록 앞 빈 줄은 렌더러의 CommonMark §5.2 규칙(1 이 아닌 번호로 시작하는 목록은 빈 줄로 띄운다)
+    assert.ok(result.markdown.includes("1. 준비\n   - 재료\n\n     a) 밀가루\n     b) 설탕\n2. 굽기"), result.markdown)
+  })
+
   it("buAutoNum 의 번호 체계·꾸밈·시작 번호를 라벨로 살리고 같은 수준에서 번호를 잇는다", async () => {
     const num = (text: string, type: string, extra = "", lvl = 0) =>
       `<a:p><a:pPr${lvl ? ` lvl="${lvl}"` : ""}><a:buAutoNum type="${type}"${extra}/></a:pPr><a:r><a:rPr lang="ko-KR"/><a:t>${text}</a:t></a:r></a:p>`

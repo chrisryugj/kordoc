@@ -349,25 +349,24 @@ function placeholderType(sp: Element): string | null {
   return ph ? getAttr(ph, "type") ?? "obj" : null
 }
 
-/** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 바로 앞 list 의 children 으로 (blocksToMarkdown 의 2단 목록) */
+/** 문단 → 블록. 글머리 문단은 list 로, 수준 1 이상은 앞 항목 가운데 수준이 더 얕은 가장 가까운 항목의 children 으로.
+ *  종전엔 수준 1 이상을 모두 맨 앞 1단 항목 아래에 두어 3단·4단 글머리가 2단으로 눌렸다(ODT 와 같이 단을 지킨다) */
 export function pushParagraphs(paras: Para[], bulletDefault: boolean, page: number, out: IRBlock[]): void {
-  let lastList: IRBlock | null = null
+  const open: Array<{ lvl: number; item: IRBlock }> = []
   const count = autoNumCounter()
   for (const para of paras) {
     const bullet = para.bullet ?? (bulletDefault ? "unordered" : "none")
     const listMarker = count(para, bullet)
     if (bullet === "none") {
       out.push({ type: "paragraph", text: para.text, pageNumber: page })
-      lastList = null
+      open.length = 0
       continue
     }
     const item: IRBlock = { type: "list", text: para.text, listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
-    if (para.lvl > 0 && lastList) {
-      ;(lastList.children ??= []).push(item)
-    } else {
-      out.push(item)
-      lastList = item
-    }
+    while (open.length && open[open.length - 1].lvl >= para.lvl) open.pop()
+    if (para.lvl > 0 && open.length) (open[open.length - 1].item.children ??= []).push(item)
+    else { out.push(item); open.length = 0 }
+    open.push({ lvl: para.lvl, item })
   }
 }
 
