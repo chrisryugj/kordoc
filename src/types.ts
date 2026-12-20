@@ -954,6 +954,7 @@ export interface InternalParseResult {
   chartRenderProxyPrefix?: string
   /** 조판에서 확인한 본문 OLE의 원본. 섹션·문단·최상위 컨트롤 순번은 0부터 센다. */
   readChartOle?: (section: number, paragraph: number, control: number, warnings: ParseWarning[], cell?: [number, number]) => Promise<Buffer | undefined>
+  completeChartOleRefs?: Map<number, Map<string, number>>
   chartAnchorPages?: Map<number, Map<number, number>>
   /** HWP5 외곽 표 안의 유일한 OLE 쪽: 섹션 → 문단 → 외곽 표 컨트롤 순번 */
   chartTableAnchorPages?: Map<number, Map<number, Map<number, number>>>

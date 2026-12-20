@@ -8,10 +8,11 @@ import JSZip from "jszip"
 import { hwpxToHwp, parse } from "../src/index.js"
 import { tbl, tc } from "../src/hwpx/gen-gongmun-extra.js"
 import { loadRhwp } from "../src/hwpx/rhwp.js"
+import { parseHwp5Document } from "../src/hwp5/parser.js"
 import { chartLayoutTesting } from "../src/render/chart-layout.js"
 import { _decryptDistributePayload, _extractAesKey } from "../src/hwp5/crypto.js"
 import { derivePasswordKey } from "../src/hwp5/pw-crypto.js"
-import { FLAG_COMPRESSED, FLAG_DISTRIBUTION, FLAG_ENCRYPTED, FLAG_TRACK_CHANGES, readRecords, TAG_PARA_HEADER, TAG_PARA_LINE_SEG } from "../src/hwp5/record.js"
+import { FLAG_COMPRESSED, FLAG_DISTRIBUTION, FLAG_ENCRYPTED, FLAG_TRACK_CHANGES, readRecords, TAG_PARA_HEADER, TAG_PARA_LINE_SEG, TAG_SHAPE_COMPONENT_OLE } from "../src/hwp5/record.js"
 import type { ParseOptions } from "../src/types.js"
 
 // 실제 OLE 차트와 Delete 기록, 작성자, 삭제 범위가 연결된 재현 문서.
@@ -379,4 +380,64 @@ test("HWP5 reads an embedded chart at the extension declared in DocInfo", async 
   const result = await parse(bytes, { charts: true })
   assert.ok(result.success)
   assert.equal(result.blocks.filter(b => b.table?.caption?.startsWith("차트")).length, 1)
+})
+
+test("HWP5 skips empty layers only when page controls account for every source OLE", async t => {
+  const rhwp = await loadRhwp()
+  assert.ok(rhwp)
+  const aligned = await oleChartDocument(true)
+  const drifted = await oleChartDocument()
+  const unaccounted = rewrite(aligned, (path, data) => {
+    if (path !== body) return data
+    const records = inflateRawSync(data)
+    const ole = readRecords(records).find(record => record.tagId === TAG_SHAPE_COMPONENT_OLE)!
+    const header = Buffer.alloc(4)
+    header.writeUInt32LE(TAG_SHAPE_COMPONENT_OLE | (6 << 10) | (ole.size << 20))
+    return deflateRawSync(Buffer.concat([records, header, ole.data]))
+  })
+  const source = parseHwp5Document(unaccounted, { chartImages: true })
+  assert.ok(source.chartAnchorPages?.size)
+  assert.equal(source.completeChartOleRefs, undefined)
+  const expected = await chartPngs(aligned)
+  assert.equal(expected.length, 1)
+  chartLayoutTesting.noWorker = true
+  t.after(() => { chartLayoutTesting.noWorker = undefined })
+  const prototype = rhwp.HwpDocument.prototype
+  const layers = t.mock.method(prototype, "getPageLayerTreeWithProfile")
+  const checkedPages = () => {
+    const pages = layers.mock.calls.map(call => call.arguments[0] + 1)
+    layers.mock.resetCalls()
+    return pages
+  }
+  assert.deepEqual(await chartPngs(aligned), expected)
+  assert.deepEqual(checkedPages(), [2])
+  assert.equal((await chartPngs(drifted)).length, 1)
+  assert.deepEqual(checkedPages(), [1, 2])
+
+  const layout = prototype.getPageControlLayout
+  const doc = new rhwp.HwpDocument(aligned)
+  const ole = JSON.parse(layout.call(doc, 1)).controls.find((control: { type: string }) => control.type === "ole")
+  doc.free()
+  assert.ok(ole)
+  for (const bad of ["{", "{}", [], [ole, ole], [{ ...ole, w: 0 }], [{ ...ole, paraIdx: ole.paraIdx + 1 }],
+    [{ ...ole, note: {} }], [{ ...ole, headerFooter: { kind: "header", outerParaIdx: 1, outerControlIdx: 0 } }]]) {
+    const mock = t.mock.method(prototype, "getPageControlLayout", function (this: typeof doc, index: number) {
+      if (index === 0) return layout.call(this, index)
+      return typeof bad === "string" ? bad : JSON.stringify({ controls: bad })
+    })
+    assert.deepEqual(await chartPngs(aligned), expected)
+    assert.deepEqual(checkedPages(), [1, 2])
+    mock.mock.restore()
+  }
+
+  let failures = 0
+  t.mock.method(prototype, "getPageControlLayout", function (this: typeof doc, index: number) {
+    if (index === 0 && !failures++) throw new Error("layout failed")
+    return layout.call(this, index)
+  })
+  const result = await parse(aligned, { chartImages: true })
+  assert.ok(result.success)
+  assert.deepEqual(result.warnings?.filter(w => w.code === "SKIPPED_IMAGE").map(w => w.page), [1])
+  assert.equal(failures, 1)
+  assert.deepEqual(checkedPages(), [2])
 })
