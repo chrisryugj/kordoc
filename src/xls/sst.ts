@@ -13,10 +13,16 @@
 
 import { decodeCompressed, decodeUtf16Le } from "./encoding.js"
 import { combineWithContinue, type BiffRecord, OP_SST } from "./record.js"
+import type { ScriptKind } from "../script-tags.js"
+
+/** 서식 run: [글자 자리 ich, 첨자 종류]. 그 자리부터 다음 run 앞까지 ([MS-XLS] 2.5.129 FormatRun) */
+export type SstRun = [number, ScriptKind | null]
 
 interface ParseStringResult {
   text: string
   consumed: number
+  /** 첨자 run 이 하나라도 있는 문자열의 run 목록 (scriptOf 를 줬을 때만) */
+  runs?: SstRun[]
 }
 
 /**
@@ -41,6 +47,7 @@ function parseString(
   offset: number,
   segments: number[],
   segCursor: { idx: number },
+  scriptOf?: (ifnt: number) => ScriptKind | null,
 ): ParseStringResult | null {
   if (offset + 3 > buf.length) return null
 
@@ -110,7 +117,17 @@ function parseString(
   // 모든 charBytes는 utf16le로 통일된 상태 → 합쳐서 디코딩
   const text = decodeUtf16Le(Buffer.concat(charBytes))
 
-  // rich runs 스킵
+  // rich runs: FormatRun = ich(2) + ifnt(2). 글자 뒤에 와서 CONTINUE 경계에 새 flags 바이트가 없다
+  let runs: SstRun[] | undefined
+  if (richSt && scriptOf && off + 4 * cRun <= buf.length) {
+    const list: SstRun[] = []
+    for (let k = 0; k < cRun; k++) {
+      const ich = buf.readUInt16LE(off + 4 * k)
+      if (ich < cch) list.push([ich, scriptOf(buf.readUInt16LE(off + 4 * k + 2))])
+    }
+    // run 은 ich 오름차순이어야 한다: 어긋난 파일도 글자가 겹치거나 빠지지 않게 정렬
+    if (list.some(([, kind]) => kind)) runs = list.sort((a, b) => a[0] - b[0])
+  }
   if (richSt) off += 4 * cRun
   // extRst 스킵
   if (extSt) off += cbExtRst
@@ -118,7 +135,7 @@ function parseString(
   // 안전장치: 경계 넘침 방지
   if (off > buf.length) off = buf.length
 
-  return { text, consumed: off - offset }
+  return { text, consumed: off - offset, ...(runs ? { runs } : {}) }
 }
 
 /** compressed (1바이트/문자) → utf16le (2바이트/문자) 패딩. */
@@ -136,11 +153,20 @@ function padToUtf16(compressed: Buffer): Buffer {
  * SST가 없으면 빈 배열 반환.
  */
 export function decodeSST(records: BiffRecord[]): string[] {
+  return decodeSSTRuns(records).strings
+}
+
+/**
+ * SST 디코딩 + 첨자 run. scriptOf 는 FontIndex → 첨자 종류(Font.sss), 주지 않으면 run 을 읽지 않는다.
+ * runs 는 첨자 run 이 든 문자열(isst)만 담는다
+ */
+export function decodeSSTRuns(records: BiffRecord[], scriptOf?: (ifnt: number) => ScriptKind | null): { strings: string[]; runs: Map<number, SstRun[]> } {
+  const runs = new Map<number, SstRun[]>()
   const sstIndex = records.findIndex(r => r.opcode === OP_SST)
-  if (sstIndex < 0) return []
+  if (sstIndex < 0) return { strings: [], runs }
 
   const { combined, segments } = combineWithContinue(records, sstIndex)
-  if (combined.length < 8) return []
+  if (combined.length < 8) return { strings: [], runs }
 
   // const cstTotal = combined.readUInt32LE(0)  // 참조 횟수 (사용 안 함)
   const cstUnique = combined.readUInt32LE(4)
@@ -149,13 +175,14 @@ export function decodeSST(records: BiffRecord[]): string[] {
   let off = 8
   const segCursor = { idx: 0 } // 문자열 간 공유 단조 커서
   for (let i = 0; i < cstUnique && off < combined.length; i++) {
-    const r = parseString(combined, off, segments, segCursor)
+    const r = parseString(combined, off, segments, segCursor, scriptOf)
     if (!r) break
+    if (r.runs) runs.set(strings.length, r.runs)
     strings.push(r.text)
     off += r.consumed
   }
 
-  return strings
+  return { strings, runs }
 }
 
 // _ unused export silencer
