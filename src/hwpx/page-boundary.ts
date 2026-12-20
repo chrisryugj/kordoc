@@ -259,7 +259,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
   fillMissingSegs(tops, body)
-  // 개체 없는 글 문단만 든 구역은 저장 줄(합성 아님)도 되감김 없이 본문을 넘으면 다음 쪽이다(pastBody). 개체가 있는 구역은 표 흐름이 쪽을 따로 센다
+  // 개체 없는 글 문단만 든 구역은 저장 줄(합성 아님)도 문단 첫 줄이 되감김 없이 본문을 넘으면 다음 쪽이다(pastBody). 한 문단 안에서 이어진 줄은
+  // 한컴 캐시가 본문 아래에도 같은 쪽에 적으니 보지 않는다. 개체가 있는 구역은 표 흐름이 쪽을 따로 센다
   // (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 되감김 없는 줄 71400 이 본문 70018 아래. issue3587 c-transport 서식 표 구역은 4쪽 그대로)
   const textOnly = tops.every(p => !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)))))
   /** 바로 앞 문단이 표 하나뿐인 빈 한 줄 문단이면 그 표 바닥(줄 자리 + 표)과 쪽 (followerNextPage) */
@@ -348,7 +349,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
       // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwp5/page-boundary.ts 와 같다)
       // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
-      const past = !brk && ((!blankPara && (numAttr(s, "flags") >= 2 ** 31 || textOnly) && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+      const past = !brk && ((!blankPara && (numAttr(s, "flags") >= 2 ** 31 || (textOnly && paraFirst)) && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
       if (brk) pageTopV = 0
       else if (past) pageTopV = v
       if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }
