@@ -4,9 +4,10 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, statSync } from "fs"
+import { spawn } from "child_process"
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, statSync } from "fs"
 import { tmpdir } from "os"
-import { dirname, join, sep } from "path"
+import { basename, dirname, join, relative, sep } from "path"
 import { fontConfigXml, prepareRasterFonts, resetRasterFontsForTest } from "../src/render/raster-fonts.js"
 import { fitTextLength } from "../src/render/rasterize.js"
 
@@ -32,6 +33,62 @@ test("더할 글꼴 폴더가 있으면 설정 파일을 쓰고 환경 변수를
   assert.equal(statSync(env.FONTCONFIG_FILE).mode & 0o077, 0)
   // 한 번만 정한다
   assert.equal(prepareRasterFonts({ KORDOC_FONT_DIRS: dir }, "linux"), false)
+})
+
+test("사용자 캐시 폴더에 못 쓰면(읽기 전용 홈) 이 프로세스만 쓰는 새 임시 폴더에 설정을 둔다", { skip: process.getuid?.() === 0 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
+  const cache = mkdtempSync(join(tmpdir(), "kordoc-fonts-ro-"))
+  chmodSync(cache, 0o500)
+  try {
+    resetRasterFontsForTest()
+    const env: NodeJS.ProcessEnv = { KORDOC_FONT_DIRS: dir }
+    assert.equal(prepareRasterFonts(env, "linux", cache), true)
+    assert.ok(env.FONTCONFIG_FILE && readFileSync(env.FONTCONFIG_FILE, "utf8").includes(`<dir>${dir}</dir>`))
+    assert.ok(!env.FONTCONFIG_FILE.startsWith(cache + sep), env.FONTCONFIG_FILE)
+    assert.ok(env.FONTCONFIG_FILE.startsWith(join(tmpdir(), "kordoc-raster-fonts-")), env.FONTCONFIG_FILE)
+    assert.equal(statSync(dirname(env.FONTCONFIG_FILE)).mode & 0o077, 0)
+    assert.equal(statSync(env.FONTCONFIG_FILE).mode & 0o077, 0)
+    assert.deepEqual(readdirSync(cache), [])
+  } finally {
+    chmodSync(cache, 0o700)
+  }
+})
+
+test("XDG_CACHE_HOME 가 상대 경로면 쓰지 않고 홈의 .cache 를 쓴다(XDG 규약)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
+  const home = mkdtempSync(join(tmpdir(), "kordoc-fonts-home-"))
+  const elsewhere = mkdtempSync(join(tmpdir(), "kordoc-fonts-xdg-"))
+  const before = process.env.HOME
+  process.env.HOME = home
+  try {
+    resetRasterFontsForTest()
+    const env: NodeJS.ProcessEnv = { KORDOC_FONT_DIRS: dir, XDG_CACHE_HOME: relative(process.cwd(), elsewhere) }
+    assert.equal(prepareRasterFonts(env, "linux"), true)
+    assert.ok(env.FONTCONFIG_FILE!.startsWith(join(home, ".cache", "kordoc", "raster-fonts") + sep), env.FONTCONFIG_FILE)
+    assert.deepEqual(readdirSync(elsewhere), [])
+  } finally {
+    process.env.HOME = before
+  }
+})
+
+test("여러 프로세스가 같은 캐시 폴더에 한꺼번에 써도 모두 같은 온전한 설정을 받고 쓰다 만 파일을 남기지 않는다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
+  const cache = mkdtempSync(join(tmpdir(), "kordoc-fonts-cache-"))
+  const mod = new URL("../src/render/raster-fonts.ts", import.meta.url).href
+  const code = `const m = await import(${JSON.stringify(mod)}); const env = { KORDOC_FONT_DIRS: ${JSON.stringify(dir)} };` +
+    ` if (!m.prepareRasterFonts(env, "linux", ${JSON.stringify(cache)})) process.exit(3); process.stdout.write(env.FONTCONFIG_FILE)`
+  const run = () => new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] })
+    let out = ""
+    child.stdout.on("data", d => { out += d })
+    child.once("error", reject)
+    child.once("exit", status => status === 0 ? resolve(out) : reject(new Error(`exit ${status}`)))
+  })
+  const files = await Promise.all(Array.from({ length: 6 }, run))
+  assert.equal(new Set(files).size, 1, files.join("\n"))
+  const folder = join(cache, "kordoc", "raster-fonts")
+  assert.equal(readFileSync(files[0]!, "utf8"), fontConfigXml([], [dir], join(folder, "cache"), "/etc/fonts/fonts.conf"))
+  assert.deepEqual(readdirSync(folder), [basename(files[0]!)])
 })
 
 test("사용자가 정한 글꼴 환경·윈도우·system 지정·없는 폴더는 건드리지 않는다", () => {

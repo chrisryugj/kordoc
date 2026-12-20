@@ -7,9 +7,9 @@
  */
 
 import { createHash } from "crypto"
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "fs"
-import { homedir } from "os"
-import { delimiter, join } from "path"
+import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "fs"
+import { homedir, tmpdir } from "os"
+import { delimiter, isAbsolute, join } from "path"
 
 /** 맥 한컴오피스 한글의 번들 글꼴 폴더 */
 export const HANCOM_MAC_FONT_ROOT = "/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF"
@@ -69,26 +69,36 @@ export function prepareRasterFonts(env: NodeJS.ProcessEnv = process.env, platfor
   const systemDirs = platform === "darwin"
     ? ["/System/Library/Fonts", "/Library/Fonts", join(home, "Library/Fonts")]
     : []
+  // 리눅스는 시스템 설정(/etc/fonts)을 그대로 들이고 폴더만 더한다
+  const xmlFor = (dir: string) => fontConfigXml(systemDirs, extra, join(dir, "cache"), platform === "darwin" ? undefined : "/etc/fonts/fonts.conf")
+  let file: string
   try {
     // 설정·글꼴 캐시는 사용자 캐시 폴더(0700)에 둔다. 모두가 쓰는 임시 폴더의 고정 이름은 다른 사용자가 먼저 만든 폴더·링크로
-    // 설정을 바꾸거나 캐시를 더럽히거나 남의 파일을 덮어쓰게 할 수 있다
-    const dir = join(cacheRoot ?? (platform === "darwin" ? join(home, "Library/Caches") : env.XDG_CACHE_HOME || join(home, ".cache")), "kordoc", "raster-fonts")
+    // 설정을 바꾸거나 캐시를 더럽히거나 남의 파일을 덮어쓰게 할 수 있다. XDG_CACHE_HOME 이 상대 경로면 규약대로 쓰지 않는다
+    const xdg = env.XDG_CACHE_HOME
+    const dir = join(cacheRoot ?? (platform === "darwin" ? join(home, "Library/Caches") : xdg && isAbsolute(xdg) ? xdg : join(home, ".cache")), "kordoc", "raster-fonts")
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    // 리눅스는 시스템 설정(/etc/fonts)을 그대로 들이고 폴더만 더한다
-    const xml = fontConfigXml(systemDirs, extra, join(dir, "cache"), platform === "darwin" ? undefined : "/etc/fonts/fonts.conf")
+    const xml = xmlFor(dir)
     // 더할 폴더가 다른 프로세스와 겹쳐 쓰지 않게 내용마다 다른 이름으로, 읽는 쪽이 반쯤 쓴 파일을 보지 않게 다 쓴 뒤 옮긴다
-    const file = join(dir, `fonts-${createHash("sha256").update(xml).digest("hex").slice(0, 16)}.conf`)
+    file = join(dir, `fonts-${createHash("sha256").update(xml).digest("hex").slice(0, 16)}.conf`)
     if (!existsSync(file)) {
       const part = `${file}.${process.pid}.tmp`
       writeFileSync(part, xml, { mode: 0o600 })
       renameSync(part, file)
     }
-    env.FONTCONFIG_FILE = file
-    if (platform === "darwin") env.PANGOCAIRO_BACKEND = "fc"
-    return true
   } catch {
-    return false
+    // 캐시 폴더에 못 쓰면(읽기 전용 홈·컨테이너) 이 프로세스만 쓰는 새 임시 폴더(0700, 이름을 남이 미리 잡을 수 없다)에 둔다
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "kordoc-raster-fonts-"))
+      file = join(dir, "fonts.conf")
+      writeFileSync(file, xmlFor(dir), { mode: 0o600 })
+    } catch {
+      return false
+    }
   }
+  env.FONTCONFIG_FILE = file
+  if (platform === "darwin") env.PANGOCAIRO_BACKEND = "fc"
+  return true
 }
 
 /** 시험용: 한 번만 정하는 표시를 지운다 */
