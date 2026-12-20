@@ -7,6 +7,7 @@
  */
 
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
+import { wingdingsChar } from "../shared/symbol-fonts.js"
 import {
   digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, cycleTable, repeatTable, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
 } from "../shared/numbering.js"
@@ -27,6 +28,8 @@ export interface LevelDef {
   legal?: boolean
   /** w:lvlPicBulletId: 그림 글머리표. lvlText 가 비어도 그림을 그린다 */
   picBullet?: boolean
+  /** 수준 글자 글꼴(w:rPr/w:rFonts 의 ascii, 없으면 hAnsi): Wingdings 글머리표 글자를 읽는 데 쓴다 */
+  font?: string
 }
 
 /** w:numFmt → 번호 글꼴 (모르는 형식은 아라비아 숫자) */
@@ -117,6 +120,24 @@ function format(n: number, numFmt: string): string {
     case "koreanDigital2": return digitByDigit(n, HANJA_DIGITS)
   }
   return formatNumber(n, FMT[numFmt] ?? ("digit" as NumFmt))
+}
+
+/** 할 일 목록의 체크 상자 글자 — 빈 상자 ☐(U+2610), 표시한 상자 ☑(U+2611)·☒(U+2612) */
+const CHECKBOXES = new Set(["\u2610", "\u2611", "\u2612"])
+
+/**
+ * 글머리표 수준의 글자가 체크 상자면 그 글자, 아니면 "". 글머리표는 모양 글자를 버리고 "- " 로 내지만 체크 상자는 항목의 상태라
+ * 버리면 한 일과 안 한 일이 같아진다. 유니코드 글자 그대로이거나, Wingdings 글꼴 글자(U+F021~F0FF 또는 0x21~0xFF)가
+ * 공용 Wingdings 표에서 ☑·☒ 인 것만 본다. 다른 모양(□·◻ 같은 네모)은 꾸밈 글머리표와 가를 수 없어 종전처럼 버린다
+ */
+export function checkboxBullet(lv: LevelDef | undefined): string {
+  if (lv?.numFmt !== "bullet" || lv.picBullet) return ""
+  const glyph = lv.lvlText.trim()
+  if (CHECKBOXES.has(glyph)) return glyph
+  if (glyph.length !== 1 || !/^\s*wingdings\s*$/i.test(lv.font ?? "")) return ""
+  const code = glyph.charCodeAt(0)
+  const mapped = code >= 0xf021 && code <= 0xf0ff ? wingdingsChar(code - 0xf000) : wingdingsChar(code)
+  return mapped && CHECKBOXES.has(mapped) ? mapped : ""
 }
 
 export class ListCounter {

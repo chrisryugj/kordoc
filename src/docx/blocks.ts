@@ -1,6 +1,6 @@
 /** DOCX 블록: 단락(제목·목록·번호), 글상자 문단, 표와 칸 글 (parser.ts 에서 나눔) */
 
-import { ListCounter } from "./numbering.js"
+import { ListCounter, checkboxBullet } from "./numbering.js"
 import type { CellContext, IRBlock } from "../types.js"
 import { buildTable, refusedTableParagraphs, type TableCellBudget } from "../table/builder.js"
 import type { NumberingInfo, StyleInfo } from "./parts.js"
@@ -85,7 +85,9 @@ export function parseParagraph(
   // 리스트 판별 — 글머리표는 종전대로, 번호는 실제 라벨로("[3] ISO 233"). "N." 꼴이면 순서 목록, 다른 꼴은 라벨을 글에 붙인 목록,
   // 번호 모양이 빈 수준은 번호 없는 문단
   if (numId && numId !== "0" && label !== "") {
-    const block: IRBlock = label == null ? { type: "list", text, listType: "unordered" }
+    // 체크 상자 글머리표(할 일 목록)는 상자 글자를 항목 글 앞에 남긴다: "- ☐ 할 일"·"- ☑ 한 일" (ODT·PPTX 는 상자가 글에 있어 이미 이 꼴)
+    const box = label == null ? checkboxBullet(numDef?.get(ilvl)) : ""
+    const block: IRBlock = label == null ? { type: "list", text: box ? `${box} ${text}` : text, listType: "unordered" }
       : { type: "list", text: `${label} ${text}`, listType: /^\d+\.$/.test(label) ? "ordered" : "unordered" }
     if (label == null) bulletItems.add(block)
     if (footnoteText) block.footnoteText = footnoteText
