@@ -264,6 +264,7 @@ export async function parseDocxDocument(
   const { imageMap, images } = await buildImageMap(zip, rels, doc, warnings, readImages)
   const linkedImages = new Set<string>()
   const withAlt = !!options?.imageAlt
+  const cellImages = { imageMap, linked: linkedImages, withAlt }
 
   const blocks: IRBlock[] = []
   const bodyEl = body[0]
@@ -335,8 +336,8 @@ export async function parseDocxDocument(
         if (graphicParts.size > 0) emitParagraphGraphics(tp, graphicParts, blocks)
       }
     } else if (localName === "tbl") {
-      for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget)) blocks.push(b)
-      // 표 칸 안 차트·SmartArt — 칸 글은 평문이라 표 바로 뒤에 낸다(표 칸 안 그림이 문서 끝 참조로 가는 것과 같은 까닭)
+      for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget, cellImages)) blocks.push(b)
+      // 표 칸 안 차트·SmartArt — 칸 글은 평문이라 표 바로 뒤에 낸다
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
     } else if (localName === "altChunk") {
       // 다른 형식 덩이(HTML·RTF·다른 문서를 그대로 넣은 것)는 읽지 않는다: 그 글이 경고 없이 빠졌다 → 알린다
@@ -355,7 +356,7 @@ export async function parseDocxDocument(
 
   depthCutWarning(doc, "DOCX word/document.xml", warnings)
 
-  // 본문 워크에서 링크되지 않은 이미지(표 셀 안 등)는 문서 끝에 참조 추가 —
+  // 본문 워크에서 링크되지 않은 이미지(머리글 등)는 문서 끝에 참조 추가 —
   // 위치는 부정확하지만 "파일만 저장되고 본문 링크 없음"을 방지
   // 설명은 그 그림을 가리키는 첫 a:blip 의 것
   const trailingAlt = new Map<string, string>()
@@ -397,6 +398,11 @@ export async function parseDocxDocument(
   if (rendered && options?.pages) {
     // 걸러진 쪽의 그림은 결과 이미지에서도 뺀다
     const shown = new Set(blocks.filter(b => b.type === "image").map(b => b.text))
+    // 표 칸 안 그림은 칸 글의 "![image](이름)" 줄로 남는다
+    for (const b of blocks) {
+      if (b.type !== "table" || !b.table) continue
+      for (const row of b.table.cells) for (const cell of row) for (const m of cell.text.matchAll(/!\[image\]\(([^()\s]+)\)/g)) shown.add(m[1])
+    }
     const shownImages = images.filter(img => shown.has(img.filename))
     images.length = 0
     for (const img of shownImages) images.push(img)

@@ -5,6 +5,7 @@ import type { CellContext, IRBlock } from "../types.js"
 import { buildTable, refusedTableParagraphs, type TableCellBudget } from "../table/builder.js"
 import type { NumberingInfo, StyleInfo } from "./parts.js"
 import { collectInline } from "./inline.js"
+import { emitParagraphImages } from "./images.js"
 import { effectiveChildElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
 
 // ─── 단락 파싱 ─────────────────────────────────────────
@@ -133,6 +134,15 @@ interface RawDocxCell {
   colSpan: number
   vMerge: "restart" | "continue" | null
   text: string
+  /** 칸 글 줄과 그림의 차례(문단·그림 블록): 설명 있는 그림이 든 칸만 IR 칸 blocks 로 단다 */
+  flow: IRBlock[]
+}
+
+/** 본문 표 칸 안 그림: 관계 id → 그림 이름, 본문에 이미 넣은 그림(문서 끝 참조에서 뺀다), 그림 설명(imageAlt) */
+export interface CellImages {
+  imageMap: Map<string, string>
+  linked: Set<string>
+  withAlt: boolean
 }
 
 export function parseTable(
@@ -143,6 +153,7 @@ export function parseTable(
   rels: Map<string, string>,
   keepEmptyCols?: boolean,
   budget?: TableCellBudget,
+  images?: CellImages,
 ): IRBlock[] {
   const trElements = getChildElements(tbl, "tr")
   if (trElements.length === 0) return []
@@ -181,8 +192,9 @@ export function parseTable(
       }
       // continue 셀도 텍스트를 수집한다 — 정상 Word는 빈 문단이지만 손상·타 생성기
       // docx는 내용이 있을 수 있고, 버리면 무음 소실 (리뷰 #18)
-      const text = collectCellText(tc, styles, numbering, footnotes, rels, 0).join("\n")
-      row.push({ col, colSpan, vMerge, text })
+      const flow: IRBlock[] = []
+      const text = collectCellText(tc, styles, numbering, footnotes, rels, 0, images, flow).join("\n")
+      row.push({ col, colSpan, vMerge, text, flow })
       col += colSpan
     }
     rawRows.push(row)
@@ -199,7 +211,9 @@ export function parseTable(
       const start = lastStart.get(cell.col)
       if (start) {
         start.text = start.text ? `${start.text}\n${cell.text}` : cell.text
+        for (const b of cell.flow) start.flow.push(b)
         cell.text = ""
+        cell.flow = []
       } else {
         cell.vMerge = null
         lastStart.set(cell.col, cell)
@@ -229,6 +243,16 @@ export function parseTable(
   const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
   if (budget && budget.refused > refused) return refusedTableParagraphs(cellRows)
   if (table.rows === 0 || table.cols === 0) return []
+  // 그림 설명은 칸 글(평문)에 실으면 기울임 표지가 글자가 된다: 설명 있는 그림이 든 칸만 칸 blocks(문단·그림 블록)로 그린다(HWPX 칸과 같은 꼴)
+  if (images?.withAlt) {
+    rawRows.forEach((row, r) => {
+      for (const cell of row) {
+        if (cell.vMerge === "continue" || !cell.flow.some(b => b.type === "image" && b.alt)) continue
+        const target = table.cells[r]?.[cell.col]
+        if (target && target.text === cell.text.trim()) target.blocks = cell.flow
+      }
+    })
+  }
   return [{ type: "table", table }]
 }
 
@@ -249,23 +273,35 @@ function collectCellText(
   footnotes: Map<string, string>,
   rels: Map<string, string>,
   depth: number,
+  images?: CellImages,
+  flow?: IRBlock[],
 ): string[] {
   const parts: string[] = []
+  const line = (text: string) => { parts.push(text); flow?.push({ type: "paragraph", text }) }
+  // 칸 안 그림은 그 문단 글 뒤에 칸 글 줄 "![image](이름)" 으로(HWPX·ODT 칸과 같은 꼴). 종전엔 문서 끝 참조로 가서 어느 칸의 그림인지 잃었다
+  const pictures = (p: Element) => {
+    if (!images || images.imageMap.size === 0) return
+    const found: IRBlock[] = []
+    emitParagraphImages(p, images.imageMap, images.linked, found, undefined, images.withAlt)
+    for (const b of found) { parts.push(`![image](${b.text})`); flow?.push(b) }
+  }
   // 더 깊은 표는 읽지 않는다: 그 자리에 생략 표시를 남긴다 (글이 경고 없이 빠졌다)
-  if (depth > 20) return ["…(표 중첩이 깊어 생략)"]
+  if (depth > 20) { line("…(표 중첩이 깊어 생략)"); return parts }
   for (const el of effectiveChildElements(tc)) {
     if (matchesLocal(el, "p")) {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
       // 칸 안 문단의 각주는 HWPX 와 같은 꼴 "(주: …)" 로 칸 글에 (글만 담아 각주가 경고 없이 빠졌다)
-      if (block?.text) parts.push(cellItemText(block) + (block.footnoteText ? ` (주: ${block.footnoteText})` : ""))
+      if (block?.text) line(cellItemText(block) + (block.footnoteText ? ` (주: ${block.footnoteText})` : ""))
+      pictures(el)
       for (const tp of collectTextboxParagraphs(el)) {
         const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
-        if (tb?.text) parts.push(cellItemText(tb))
+        if (tb?.text) line(cellItemText(tb))
+        pictures(tp)
       }
     } else if (matchesLocal(el, "tbl")) {
       for (const tr of getChildElements(el, "tr")) {
         for (const nestedTc of getChildElements(tr, "tc")) {
-          for (const t of collectCellText(nestedTc, styles, numbering, footnotes, rels, depth + 1)) parts.push(t)
+          for (const t of collectCellText(nestedTc, styles, numbering, footnotes, rels, depth + 1, images, flow)) parts.push(t)
         }
       }
     }
