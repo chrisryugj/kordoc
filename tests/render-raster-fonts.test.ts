@@ -4,9 +4,9 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync } from "fs"
+import { mkdtempSync, readFileSync, statSync } from "fs"
 import { tmpdir } from "os"
-import { join } from "path"
+import { dirname, join, sep } from "path"
 import { fontConfigXml, prepareRasterFonts, resetRasterFontsForTest } from "../src/render/raster-fonts.js"
 import { fitTextLength } from "../src/render/rasterize.js"
 
@@ -20,11 +20,16 @@ test("fontconfig 설정은 시스템 폴더 뒤에 더할 폴더를 넣고 일�
 
 test("더할 글꼴 폴더가 있으면 설정 파일을 쓰고 환경 변수를 정한다(리눅스는 백엔드를 건드리지 않는다)", () => {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
+  const cache = mkdtempSync(join(tmpdir(), "kordoc-fonts-cache-"))
   resetRasterFontsForTest()
   const env: NodeJS.ProcessEnv = { KORDOC_FONT_DIRS: dir }
-  assert.equal(prepareRasterFonts(env, "linux"), true)
+  assert.equal(prepareRasterFonts(env, "linux", cache), true)
   assert.ok(env.FONTCONFIG_FILE && readFileSync(env.FONTCONFIG_FILE, "utf8").includes(`<dir>${dir}</dir>`))
   assert.equal(env.PANGOCAIRO_BACKEND, undefined)
+  // 설정은 모두가 쓰는 임시 폴더의 고정 이름이 아니라 사용자 캐시 폴더(남은 못 읽고 못 쓰는)에 둔다
+  assert.ok(env.FONTCONFIG_FILE.startsWith(join(cache, "kordoc", "raster-fonts") + sep), env.FONTCONFIG_FILE)
+  assert.equal(statSync(dirname(env.FONTCONFIG_FILE)).mode & 0o077, 0)
+  assert.equal(statSync(env.FONTCONFIG_FILE).mode & 0o077, 0)
   // 한 번만 정한다
   assert.equal(prepareRasterFonts({ KORDOC_FONT_DIRS: dir }, "linux"), false)
 })

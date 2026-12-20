@@ -6,8 +6,9 @@
  * 사용자가 PANGOCAIRO_BACKEND·FONTCONFIG_FILE 을 이미 정했거나 KORDOC_RASTER_FONTS=system 이면 건드리지 않는다
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "fs"
-import { homedir, tmpdir } from "os"
+import { createHash } from "crypto"
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "fs"
+import { homedir } from "os"
 import { delimiter, join } from "path"
 
 /** 맥 한컴오피스 한글의 번들 글꼴 폴더 */
@@ -55,7 +56,7 @@ let prepared = false
  * 래스터 전에 한 번 부른다. pango 는 첫 글을 그릴 때 글꼴 지도를 만들므로 그 전에 환경 변수를 정한다.
  * 더할 글꼴 폴더가 없거나 윈도우(설치 글꼴을 GDI 로 찾는다)면 아무것도 하지 않는다. 정했으면 true
  */
-export function prepareRasterFonts(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+export function prepareRasterFonts(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, cacheRoot?: string): boolean {
   if (prepared) return false
   prepared = true
   if (platform === "win32" || env.KORDOC_RASTER_FONTS === "system" || env.PANGOCAIRO_BACKEND || env.FONTCONFIG_FILE) return false
@@ -69,11 +70,19 @@ export function prepareRasterFonts(env: NodeJS.ProcessEnv = process.env, platfor
     ? ["/System/Library/Fonts", "/Library/Fonts", join(home, "Library/Fonts")]
     : []
   try {
-    const dir = join(tmpdir(), "kordoc-raster-fonts")
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, "fonts.conf")
+    // 설정·글꼴 캐시는 사용자 캐시 폴더(0700)에 둔다. 모두가 쓰는 임시 폴더의 고정 이름은 다른 사용자가 먼저 만든 폴더·링크로
+    // 설정을 바꾸거나 캐시를 더럽히거나 남의 파일을 덮어쓰게 할 수 있다
+    const dir = join(cacheRoot ?? (platform === "darwin" ? join(home, "Library/Caches") : env.XDG_CACHE_HOME || join(home, ".cache")), "kordoc", "raster-fonts")
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
     // 리눅스는 시스템 설정(/etc/fonts)을 그대로 들이고 폴더만 더한다
-    writeFileSync(file, fontConfigXml(systemDirs, extra, join(dir, "cache"), platform === "darwin" ? undefined : "/etc/fonts/fonts.conf"))
+    const xml = fontConfigXml(systemDirs, extra, join(dir, "cache"), platform === "darwin" ? undefined : "/etc/fonts/fonts.conf")
+    // 더할 폴더가 다른 프로세스와 겹쳐 쓰지 않게 내용마다 다른 이름으로, 읽는 쪽이 반쯤 쓴 파일을 보지 않게 다 쓴 뒤 옮긴다
+    const file = join(dir, `fonts-${createHash("sha256").update(xml).digest("hex").slice(0, 16)}.conf`)
+    if (!existsSync(file)) {
+      const part = `${file}.${process.pid}.tmp`
+      writeFileSync(part, xml, { mode: 0o600 })
+      renameSync(part, file)
+    }
     env.FONTCONFIG_FILE = file
     if (platform === "darwin") env.PANGOCAIRO_BACKEND = "fc"
     return true
