@@ -3,7 +3,7 @@
  * 빈 미리보기 이미지. redact-hwpx.ts·redact-hwp5.ts 가 쓰고 redact-doc.ts 가 묶는다.
  */
 
-import { createRequire } from "module"
+import cfb from "cfb"
 import JSZip from "jszip"
 import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
 import { nameParticleAt } from "./redact-name-address.js"
@@ -17,8 +17,7 @@ const PNG_TEXT_MAX = 16 * 1024 * 1024
 import { readZipEntry } from "./hwpx/parser-shared.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
 
-const require = createRequire(import.meta.url)
-const CFB: { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } } = require("cfb")
+const CFB = cfb as { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } }
 
 /** 파일 안 위치 분류 (리포트용) */
 export type RedactWhere =

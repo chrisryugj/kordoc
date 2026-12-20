@@ -4,6 +4,7 @@
  * wasm 메모리 상한을 넘거나 취소 신호가 오면 스레드를 끝낸다. 부르는 쪽은 ChartLayoutStopped 를 받아 차트 그림만 접고 본문은 그대로 낸다.
  * worker 스레드를 만들 수 없는 환경(worker_threads 를 비운 번들 등)에서는 같은 스레드에서 돌고, 그때는 시간 상한이 없다
  */
+import type { ChartLayoutBatch } from "./chart-batch.js"
 import { loadRhwp, loadRhwpWorkerAssets, type RhwpWorkerAssets } from "../hwpx/rhwp.js"
 
 /** 쪽 조판 자료(레이어 트리·컨트롤 배치) JSON 글자 상한. 넘는 쪽은 차트를 찾지 않는다 */
@@ -145,12 +146,13 @@ const oleControlsOf = (${oleControlsOf.toString()})
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
 
 /** worker 조판. 만들지 못하면(worker_threads 가 없거나 스레드가 뜨지 못함) null */
-async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?: AbortSignal): Promise<ChartLayoutEngine | null> {
+async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?: AbortSignal, batch?: ChartLayoutBatch): Promise<ChartLayoutEngine | null> {
   const threads = await import("node:worker_threads").catch(() => null)
   if (!threads?.Worker || chartLayoutTesting.noWorker) return null
+  const idle = batch?.take()
   let worker: InstanceType<typeof threads.Worker>
   try {
-    worker = new threads.Worker(WORKER_SRC, {
+    worker = idle ?? new threads.Worker(WORKER_SRC, {
       eval: true,
       workerData: { url: assets.url, module: assets.module, maxChars: MAX_LAYER_CHARS, maxWasmBytes: MAX_WASM_BYTES },
       resourceLimits: { maxOldGenerationSizeMb: MAX_OLD_GENERATION_MB },
@@ -160,12 +162,17 @@ async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?
   }
   const pending = new Map<number, Pending>()
   let nextId = 1
+  let failed = false
+  let openDocs = 0
   let stopped: ChartLayoutStopped | undefined
+  const clearDeadline = (): void => {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", onAbort)
+  }
   const stop = (error: ChartLayoutStopped): void => {
     if (stopped) return
     stopped = error
-    clearTimeout(timer)
-    signal?.removeEventListener("abort", onAbort)
+    clearDeadline()
     void worker.terminate()
     for (const { reject } of pending.values()) reject(error)
     pending.clear()
@@ -177,21 +184,26 @@ async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?
   else signal?.addEventListener("abort", onAbort, { once: true })
 
   // 스레드가 뜨기를 기다린다: 뜨지 못하면 같은 스레드로 돌린다(시간 상한 때문에 뜨는 데 걸린 시간도 상한에 든다)
-  const ready = await new Promise<boolean>(resolve => {
-    const onMessage = (m: { ready?: boolean; fatal?: string }) => { worker.off("error", onError); resolve(!!m.ready) }
-    const onError = () => { worker.off("message", onMessage); resolve(false) }
+  const ready = idle || await new Promise<boolean>(resolve => {
+    const finish = (ok: boolean) => {
+      worker.off("message", onMessage)
+      worker.off("error", onError)
+      worker.off("exit", onError)
+      resolve(ok)
+    }
+    const onMessage = (m: { ready?: boolean }) => finish(!!m.ready)
+    const onError = () => finish(false)
     worker.once("message", onMessage)
     worker.once("error", onError)
     worker.once("exit", onError)
   })
+  if (stopped) throw stopped
   if (!ready) {
-    if (stopped) throw stopped
-    clearTimeout(timer)
-    signal?.removeEventListener("abort", onAbort)
+    clearDeadline()
     void worker.terminate()
     return null
   }
-  worker.on("message", (m: { id?: number; value?: unknown; error?: string; memory?: boolean }) => {
+  const onMessage = (m: { id?: number; value?: unknown; error?: string; memory?: boolean }) => {
     const call = m.id !== undefined ? pending.get(m.id) : undefined
     if (!call) return
     pending.delete(m.id!)
@@ -199,12 +211,17 @@ async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?
       const error = new ChartLayoutStopped(`차트 조판이 메모리 상한(${MAX_WASM_BYTES / 1048576}MB)을 넘어`)
       stop(error)
       call.reject(error)
-    } else if (m.error !== undefined) call.reject(new Error(m.error))
-    else call.resolve(m.value)
-  })
-  worker.on("error", (e: Error & { code?: string }) => stop(new ChartLayoutStopped(e.code === "ERR_WORKER_OUT_OF_MEMORY"
-    ? `차트 조판이 메모리 상한(${MAX_OLD_GENERATION_MB}MB)을 넘어` : "차트 조판 스레드가 멈춰")))
-  worker.on("exit", () => stop(new ChartLayoutStopped("차트 조판 스레드가 끝나")))
+    } else if (m.error !== undefined) {
+      failed = true
+      call.reject(new Error(m.error))
+    } else call.resolve(m.value)
+  }
+  const onError = (e: Error & { code?: string }) => stop(new ChartLayoutStopped(e.code === "ERR_WORKER_OUT_OF_MEMORY"
+    ? `차트 조판이 메모리 상한(${MAX_OLD_GENERATION_MB}MB)을 넘어` : "차트 조판 스레드가 멈춰"))
+  const onExit = () => stop(new ChartLayoutStopped("차트 조판 스레드가 끝나"))
+  worker.on("message", onMessage)
+  worker.on("error", onError)
+  worker.on("exit", onExit)
 
   const call = <T>(message: Record<string, unknown>, transfer?: ArrayBuffer[]): Promise<T> => {
     if (stopped) return Promise.reject(stopped)
@@ -218,24 +235,35 @@ async function workerEngine(assets: RhwpWorkerAssets, timeoutMs: number, signal?
     async open(input, password) {
       chartLayoutTesting.opened++
       const bytes = new Uint8Array(input) // 사본을 넘긴다(부르는 쪽 버퍼를 떼어 가지 않는다)
+      openDocs++
       const doc = await call<number>({ op: "open", bytes, password }, [bytes.buffer])
       return {
         pageCount: () => call<number>({ op: "pageCount", doc }),
         pageInfo: index => call<string>({ op: "pageInfo", doc, index }),
         oleControls: index => call<string | null>({ op: "oleControls", doc, index }),
         chartOperations: index => call<unknown[] | null>({ op: "chartOperations", doc, index }),
-        free: () => call<void>({ op: "free", doc }).catch(() => undefined),
+        free: () => call<void>({ op: "free", doc }).then(() => { openDocs-- }, () => undefined),
       }
     },
-    close: () => stop(new ChartLayoutStopped("차트 조판을 마쳐")),
+    close() {
+      if (stopped) return
+      const closed = new ChartLayoutStopped("차트 조판을 마쳐")
+      if (!batch || failed || openDocs || pending.size) return stop(closed)
+      stopped = closed
+      clearDeadline()
+      worker.off("message", onMessage)
+      worker.off("error", onError)
+      worker.off("exit", onExit)
+      batch.release(worker)
+    },
   }
 }
 
 /** 조판 엔진: worker 를 먼저, 못 쓰면 같은 스레드. @rhwp/core 가 없으면 null */
-export async function openChartLayout(inputBytes: number, signal?: AbortSignal): Promise<ChartLayoutEngine | null> {
+export async function openChartLayout(inputBytes: number, signal?: AbortSignal, batch?: ChartLayoutBatch): Promise<ChartLayoutEngine | null> {
   const assets = chartLayoutTesting.assets ?? await loadRhwpWorkerAssets().catch(() => null)
   if (assets) {
-    const engine = await workerEngine(assets, chartLayoutTesting.timeoutMs ?? chartLayoutTimeoutMs(inputBytes), signal)
+    const engine = await workerEngine(assets, chartLayoutTesting.timeoutMs ?? chartLayoutTimeoutMs(inputBytes), signal, batch)
     if (engine) return engine
   }
   const rhwp = await loadRhwp().catch(() => null)

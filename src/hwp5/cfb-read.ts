@@ -15,10 +15,10 @@
  * 부푸는 입력을 거른다.
  */
 
-import { createRequire } from "module"
+import cfb from "cfb"
 
-const require = createRequire(import.meta.url)
-const CFB: { parse(data: Buffer): ReadCfbContainer } = require("cfb")
+// cfb.parse가 반환한 컨테이너의 FileIndex 항목은 ReadCfbEntry 인스턴스가 아니며, 호출부는 항목 데이터만 읽는다.
+const CFB = cfb as unknown as { parse(data: Buffer): ReadCfbContainer }
 
 const ENDOFCHAIN = -2
 /** 작은 섹터 크기 */

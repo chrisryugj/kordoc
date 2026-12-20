@@ -126,6 +126,11 @@ export function faceClassForReflow(face: string | null | undefined): FaceClass {
   return "cjk"
 }
 
+/** 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 영문 이름은 한글 이름 폭표로, 폭표 없는 글꼴은 한컴 기본(hcr) 그대로 */
+export function faceClassForRaster(face: string | null | undefined): FaceClass {
+  return faceClassOf(face && (REFLOW_FACE_ALIAS[face.trim()] ?? face))
+}
+
 /**
  * 생성(v5) 전용 폭 클래스 — 렌더(reflow)는 faceClassOf 그대로(게이트 baseline 불변).
  * 실측 폭표(font-metrics.ts)가 있는 글꼴은 그 표(`font:이름`), 없으면 근사 클래스 — 굵은 고딕 계열은

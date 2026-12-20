@@ -1,6 +1,6 @@
 /** HWP 5.x 바이너리 파서 — OLE2 컨테이너 → 섹션 → Markdown */
 
-import { createRequire } from "node:module"
+import writer from "cfb"
 import { deflateRawSync } from "node:zlib"
 import {
   readRecords, decompressStream, parseFileHeader, parseDocInfo, FLAG_COMPRESSED, FLAG_ENCRYPTED,
@@ -511,6 +511,10 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
         return chartOles.get(id)!
       }
       chartSource = prepareChartRenderSource(c, sections, decodedSections, chartAnchorPages, chartTableAnchorPages, holdsChart, layoutPages ? sectionDetects : undefined)
+      if (chartSource.chartAnchorPages && !chartSource.chartRenderBuffer && metadata.pageMode === "layout" && metadata.pageCount > 1
+        && !encrypted && !c.distribution && !warnings.some(w => w.code === "PARTIAL_PARSE") && completeOleRefs(decodedSections, oleRefs)) {
+        chartSource.completeChartOleRefs = oleRefs
+      }
     }
   }
   const readChartOle: InternalParseResult["readChartOle"] = async (section, paragraph, control, renderWarnings, cell) => {
@@ -524,6 +528,22 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}) }
 }
 
+function completeOleRefs(decoded: (DecodedSection | null)[], refs: Map<number, Map<string, number>>): boolean {
+  try {
+    return decoded.every((section, index) => {
+      const addresses = refs.get(index)
+      let count = 0
+      for (const record of completeChartSection(section, false).records) {
+        if (record.tagId === TAG_SHAPE_COMPONENT_OLE) count++
+      }
+      if (addresses) for (const id of addresses.values()) if (!id) return false
+      return count === (addresses?.size ?? 0)
+    })
+  } catch {
+    return false
+  }
+}
+
 /** 조판 엔진이 ViewText의 지운 개체를 그리지 않도록 파서가 본 섹션만 담은 사본을 만든다. */
 function prepareChartRenderSource(
   c: Hwp5Container,
@@ -533,7 +553,7 @@ function prepareChartRenderSource(
   chartTableAnchorPages: Map<number, Map<number, Map<number, number>>>,
   holdsChart: (oleRecord: HwpRecord) => boolean,
   detects?: (Hwp5SectionPageDetect | null)[],
-): Pick<InternalParseResult, "chartRenderBuffer" | "chartAnchorPages" | "chartTableAnchorPages"> {
+): Pick<InternalParseResult, "chartRenderBuffer" | "chartAnchorPages" | "chartTableAnchorPages" | "completeChartOleRefs"> {
   const { cfb, lenientCfb, distribution, compressed, encrypted, header, warnings } = c
   const track = Boolean(header.flags & FLAG_TRACK_CHANGES)
   const fullPaths = cfb?.FullPaths
@@ -564,7 +584,6 @@ function prepareChartRenderSource(
     if (noOleRecords) return { chartRenderBuffer: null }
     if (!copy) return { chartAnchorPages, ...(chartTableAnchorPages.size ? { chartTableAnchorPages } : {}) }
 
-    const writer: Pick<typeof import("cfb"), "utils" | "write"> = createRequire(import.meta.url)("cfb")
     const render = writer.utils.cfb_new()
     for (const [i, originalPath] of paths.entries()) {
       const path = originalPath.toLowerCase()

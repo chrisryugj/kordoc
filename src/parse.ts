@@ -30,6 +30,7 @@ import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
 import { reflowLimitWarning, splitRowPagedTables } from "./hwp-table-page.js"
+import { chartBatch, type ChartBatchOptions } from "./render/chart-batch.js"
 import { MAX_PROBE_PAGES } from "./render/page-probe.js"
 import { attachRowPages } from "./pdf/table-pages.js"
 
@@ -289,7 +290,7 @@ function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpP
 async function withHwpImages(
   buffer: ArrayBuffer,
   doc: InternalParseResult,
-  options: ParseOptions | undefined,
+  options: (ParseOptions & ChartBatchOptions) | undefined,
   budget: PixelBudget,
   inline = false,
 ): Promise<InternalParseResult> {
@@ -306,7 +307,7 @@ async function withHwpImages(
       const { renderChartImages, placeChartImages } = await import("./render/chart-images.js")
       const input = doc.chartRenderBuffer === undefined ? buffer : doc.chartRenderBuffer
       const renderOptions = doc.chartRenderBuffer ? { pages: options.pages, signal: options.signal } : options
-      const charts = await renderChartImages(input, { pageCount, pageMode }, renderOptions, list, doc)
+      const charts = await renderChartImages(input, { pageCount, pageMode }, renderOptions, list, doc, options[chartBatch])
       if (options.dropBlankImages && charts.assets.length) {
         const rendered = charts.assets.map(asset => asset.image)
         if (await dropBlankImages([], rendered, list, budget)) {
