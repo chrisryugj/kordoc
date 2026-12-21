@@ -51,3 +51,20 @@ describe("render: 본문 아래 끝까지 덮는 용지 기준 그림", () => {
     assert.deepEqual(await pagesOf(1700), [[1, ["제목", "둘째"]]])
   })
 })
+
+describe("render: 한컴이 갈라 저장한 한 행 표의 그림 행", () => {
+  it("칸 저장 높이가 그림을 품어도 첫 쪽 몫(sz)이 이 쪽에 들면 그림과 아래 캡션은 다음 조각 맨 위", () => {
+    // 간장 기증자 중간진도보고서 한컴 2024 PDF 23·24쪽: 52230 에 앵커한 1×1 표 sz 18257·칸 36782, 세로 오프셋 −52790 그림(아래 캡션)이 24쪽 맨 위
+    const pic = `<hp:pic textWrap="TOP_AND_BOTTOM"><hp:sz width="37169" height="24791"/><hp:pos treatAsChar="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="-52790" horzOffset="1471"/>` +
+      `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:caption side="BOTTOM" gap="850"><hp:subList><hp:p><hp:run><hp:t>그림 23.</hp:t></hp:run>${seg(0)}</hp:p></hp:subList></hp:caption></hp:pic>`
+    const t = createXmlParser().parseFromString(`<hp:tbl ${hp} pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="45067" height="18257"/><hp:pos treatAsChar="0" vertRelTo="PARA"/><hp:outMargin left="283" right="283" top="283" bottom="283"/>` +
+      `<hp:tr><hp:tc><hp:subList vertAlign="CENTER"><hp:p><hp:run>${pic}</hp:run>${seg(0)}</hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/>` +
+      `<hp:cellSz width="45067" height="36782"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
+    const plan = planTableRows(t, collectCells(t), measureTableRowHeights(t), 59310, 6237, 71714, 6237)
+    assert.deepEqual(plan[0].map(p => p.page), [0, 1])
+    // 앵커 줄(과 그림)은 다음 조각부터 그린다(이어진 쪽 표 위 6237 + 283), 조각은 그림 + 캡션 + 칸 여백
+    assert.equal(plan[0][1].y, 6520)
+    assert.deepEqual([...(plan[0][1].range?.values() ?? [])], [[0, Number.POSITIVE_INFINITY]])
+    assert.equal(plan[0][1].h, 141 + 24791 + 850 + 1000 + 141)
+  })
+})

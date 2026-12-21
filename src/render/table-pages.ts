@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, collectCells, captionOf, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, collectCells, captionOf, captionExtra, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
@@ -132,11 +132,12 @@ function cellLinesWithFloats(c: CellModel, bodyH: number, floats?: FloatLine[], 
       if (!FLOAT_SHAPES.has(ln(o))) continue
       const pos = findChildByLocalName(o, "pos"), sz = findChildByLocalName(o, "sz"), om = findChildByLocalName(o, "outMargin")
       if (!pos || !sz || pos.getAttribute("treatAsChar") === "1" || (pos.getAttribute("vertRelTo") ?? "PARA") !== "PARA"
-        || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || findChildByLocalName(o, "caption")) continue
+        || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || (findChildByLocalName(o, "caption") && !(all && captionOf(o)?.side === "BOTTOM"))) continue
       const height = num(sz, "height")
       if (!(height > 0 && height < 2 ** 31)) continue
       const vo = Math.max(0, num(pos, "vertOffset") | 0)
-      const d = vo + num(om, "top") + height + num(om, "bottom")
+      // all 이면 아래 캡션도 그림과 한 덩어리다(간장 기증자 보고서 한컴 2024 PDF 24쪽: 다음 조각 맨 위 그림 아래 "그림 23." 캡션 세 줄)
+      const d = vo + num(om, "top") + height + num(om, "bottom") + (all ? captionExtra(o) : 0)
       // 줄이 앞 줄 끝에서 그림 높이만큼 내려가 있거나 칸 저장 높이가 그림을 품으면 캐시가 그림을 담았다
       // all 이면 칸이 품은 그림도 한 덩어리 줄로 더한다(그림을 다음 조각으로 넘길 행)
       if (!all && (raw - rawEnd >= d - 100 || (next !== undefined ? next - raw >= d - 100 : c.h + 100 >= raw + d + c.marginT + c.marginB))) continue
@@ -652,8 +653,14 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       // 종전대로 행째 넘긴다(rhwp issue8627 row462·two-save 한컴 2020 PDF: 라벨까지 2쪽)
       // (rhwp issue10185 haccp 한컴 2020 PDF 38·39쪽: 셋째 행(저장 21671, 그림 21082)이 바깥 아래 여백까지 40 넘쳐 38쪽에 빈 칸 틀, 그림은 39쪽 맨 위.
       // 39·40쪽 둘째 행(저장 17130, 그림 9476)·41·42쪽 첫 행(그림 32421)도 쪽 바닥에 빈 칸 틀. 행째 넘기면 표 꼬리가 길어 뒤 문단이 한 쪽씩 밀렸다)
-      const savedFits = y + savedRowH + outB <= pageBottom || (nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100)
-      const splitPics = !savedFits && rowCells.every(c => !c.sub || !Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "t" && (e.textContent ?? "").trim() !== ""))
+      const savedSplit = nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100
+      const savedFits = y + savedRowH + outB <= pageBottom || savedSplit
+      // 한컴이 갈라 저장한 한 행 표(첫 쪽 몫 sz 가 이 쪽에 든다)의 글 없는 그림 행도 그림을 칸 줄로 가른다 — 칸 저장 높이가 그림을 품어도 그림은 다음 조각 맨 위
+      // (rhwp 간장 기증자 중간진도보고서 한컴 2024 PDF 23·24쪽: 52230 에 앵커한 1×1 표 sz 18257·칸 36782, 세로 오프셋 −52790 그림이 24쪽 맨 위. 행째 다음 쪽으로
+      // 옮겨 칸 가운데에 그리면 그림이 58pt 내려가고 뒤 문단 "○ EU에서" 가 25쪽으로 밀렸다)
+      // 그림 캡션 글은 그림과 한 덩어리라 글로 세지 않는다
+      const inCaption = (e: Element, sub: Element): boolean => { for (let a = e.parentNode as Element | null; a && a !== sub; a = a.parentNode as Element | null) if (ln(a) === "caption") return true; return false }
+      const splitPics = (!savedFits || (savedSplit && y + declaredH <= pageBottom + 100)) && rowCells.every(c => !c.sub || !Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "t" && (e.textContent ?? "").trim() !== "" && (!savedFits || !inCaption(e, c.sub!))))
       const floats = new Map(rowCells.map(c => [c.el, [] as FloatLine[]] as const))
       const lines = new Map(rowCells.map(c => [c.el, savedFits || splitPics ? cellLinesWithFloats(c, BODY_H, floats.get(c.el), splitPics) : cellLines(c, BODY_H)] as const))
       // 그림 상자 위에서 갈렸는데 앵커 줄은 그 위(앞 조각)면 그림은 다음 조각 맨 위에 옮겨 그린다 — 앵커 줄 자리에 그리면 앞 쪽 바닥 밖이다
