@@ -351,7 +351,9 @@ function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: num
  *   셀/중첩 콘텐츠는 전달하지 않아 호스트의 ctx.page 를 상속한다.
  */
 export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx: Ctx, depth: number, segPages?: number[]): void {
-  if (depth > 16) { warnOnce(ctx, "depth", "중첩 깊이 16 초과 — 이하 생략"); return }
+  // 그리기 깊이(표 하나 = 표 + 칸 문단 2) 상한. 요소 깊이는 읽을 때 MAX_XML_DEPTH 로 이미 잘렸다. 표를 아홉 번 중첩한 칸 글(깊이 19)을
+  // 16 에서 잘라 한컴 PDF 네 쪽 글이 빈 칸 틀로 나왔다(docs1094 73498)
+  if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   const m = buildPara(p)
   const numText = nextParaNumber(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined)
   if (m.segs.length === 0) {

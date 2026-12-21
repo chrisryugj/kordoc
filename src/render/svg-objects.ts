@@ -63,7 +63,7 @@ export function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slac
 }
 
 export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): void {
-  if (depth > 16) { warnOnce(ctx, "depth", "중첩 깊이 16 초과 — 이하 생략"); return }
+  if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.stats.tables++
   const tblSz = findChildByLocalName(tbl, "sz")
   const cells = collectCells(tbl)
