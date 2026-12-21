@@ -284,7 +284,9 @@ export function renderSectionToPages(
             // 구역 끝 줄(뒤 줄 없음)은 바닥이 본문 아래 끝을 넘기만 해도 다음 쪽 맨 위다 — 글 있는 줄만(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF
             // 6쪽: 본문 65767 에 64656 + 1200 으로 89 넘친 끝 줄 "혜택 등을 부여하는 것으로 알려짐." 이 6쪽 맨 위. 5쪽 꼬리말 자리에 그렸다)
             // 저장 줄 그대로 쓰는 글 문단만 — 떠 있는 개체를 품은 문단 줄은 개체에 밀려 개체 바닥 아래(본문 밖)에 저장된다(쪽을 넘는 표의 앵커 줄)
-            const plainSaved = savedTop.has(p) && !buildPara(p).objs.some(o => !o.inline)
+            // 글 없는 빈 줄은 넘기지 않는다 — 한컴은 본문 아래로 넘친 끝 빈 문단으로 쪽을 늘리지 않는다(코리아 보도자료 156782384 한컴 PDF 4쪽:
+            // 본문 72850 아래 72986 에 저장된 끝 빈 문단)
+            const plainSaved = savedTop.has(p) && !buildPara(p).objs.some(o => !o.inline) && buildPara(p).chars.some(c => c.ch.trim() !== "")
             const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && buildPara(p).chars.some(c => c.ch.trim() !== "")
             // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
             // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)

@@ -81,3 +81,20 @@ describe("render: 본문 높이가 0 이하인 쪽", () => {
     assert.equal(r.pageSvgs.size, 3)
   })
 })
+
+describe("render: 본문 아래 끝 너머에 저장된 끝 빈 문단", () => {
+  it("글 없는 빈 줄은 다음 쪽으로 넘기지 않는다", async () => {
+    // 코리아 보도자료 156782384 한컴 PDF 4쪽: 본문 72850 아래 72986 에 저장된 끝 빈 문단으로 쪽이 늘지 않는다
+    const zip = await JSZip.loadAsync(await markdownToHwpx("앞 문단\n\n끝"))
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(name)!.async("string")
+    let i = 0
+    sec = sec.replace("<hp:t>끝</hp:t>", "").replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+      i++ === 0 ? `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="65000" textheight="65000" baseline="55250" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`
+        : `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="66000" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    // 앞 줄이 본문 바닥 가까이(65000)까지 차 끝 빈 문단이 그 쪽에 안 드는 꼴 — 넘기면 빈 둘째 쪽이 남았다
+    assert.equal(r.pageSvgs.size, 1)
+  })
+})
