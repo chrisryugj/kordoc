@@ -232,7 +232,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return f && { ...f, rowPage: f.rowPage.map(p => p + 1), rowEnd: f.rowEnd.map(p => p + 1), pages: f.pages + 1, share: 0, ...(f.linePages ? { linePages: f.linePages.map(ps => ps.map(p => p + 1)) } : {}) }
   }
   const synthetic = syntheticCache(t)
-  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak))
+  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak, t.zeroBreak))
   const lines = cls.map(l => l.lines)
   const rowH = rowHeights(t, lines, paged)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
@@ -272,11 +272,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 안에서 끝나는 표만 본다: 뒤 행 안에서 끝나는 표는 아래 여백 안에 행째 둔다(rhwp issue5941 native-neartop-reset 한컴 2020 PDF 46쪽: 65040 의
   // 3행 표 저장 5726 은 둘째 행 안, 셋째 행까지 46쪽)
   const shareCut = top >= 2000 && t.declared > 0 && t.declared < rowY[1] - 1000 && top + t.declared + t.outBottom >= body - 1000 && top + t.declared <= body + 100
-  // 저장 표 높이(첫 쪽 몫)가 잰 높이보다 1000 넘게 작고 표 위에서 그만큼(+ 바깥 아래 여백) 내려간 자리가 본문 바닥(300 안)이면 한컴이 쪽 바닥에서 가른
-  // 표다: 아래 여백 안에서 끝나도 가른다(rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 425·426쪽: 문단 위 3123 의 42행 표 저장 52578, 행 합
-  // 65543. 바닥 55842 = 본문 55844, 끝 행 "성적수준" 이 426쪽)
-  const shareFills = t.declared > 0 && t.declared < total - 1000 && Math.abs(top + t.declared + t.outBottom - body) <= 300
-  if (top + total <= body + slack && !splitGrown && !shareCut && !shareFills && !rowY.some((_, k) => declaredCut(k))) return plain()
+  if (top + total <= body + slack && !splitGrown && !shareCut && !rowY.some((_, k) => declaredCut(k))) return plain()
 
   const hdr = t.repeatHeader ? headerRowCount(n, t.cells) : 0
   const contTop = t.outTop + rowY[hdr]
@@ -406,10 +402,12 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 가운데·아래 정렬 칸 글은 행 높이 안에서 정렬한 자리에 놓인다: 칸마다 한 줄뿐인(가를 줄 사이가 없는) 행에서 그 자리가 이 쪽에 들지 않으면
           // 다음 쪽에 드는 행은 행째 다음 쪽(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 194·195쪽: 남는 자리 1381 에 저장 1732 가운데
           // 정렬 한 줄 칸 행, 글 바닥 1507 이 들지 않아 195쪽 맨 위. 위 정렬이면 글이 들어 이 쪽 바닥까지 둔다). 여러 줄 칸은 줄 사이에서 갈려 이 쪽에
-          // 남는다(korea-kr 데이터관계장관회의 보도자료 한컴 PDF 7쪽: 남는 자리 2464 에 저장 3138 가운데 정렬 두 줄 칸 행)
-          const aligned = rowCells.every(k => lines[k].length <= 1) && rowCells.some(k => {
+          // 남는다(korea-kr 데이터관계장관회의 보도자료 한컴 PDF 7쪽: 남는 자리 2464 에 저장 3138 가운데 정렬 두 줄 칸 행). 글 든 칸이 모두 가운데·아래
+          // 정렬일 때만 본다: 위 정렬 글 칸이 있으면 그 글은 이 쪽에 든다(rhwp issue5699 규제영향분석서 한컴 2020 PDF 49쪽: 빈 가운데 정렬 칸과 위 정렬 글 칸)
+          const texted = rowCells.filter(k => t.cells[k].paras.some(p => p.text.trim()))
+          const aligned = texted.length > 0 && rowCells.every(k => lines[k].length <= 1) && texted.every(k => !!t.cells[k].vAlign) && texted.some(k => {
             const c = t.cells[k], e = (lines[k].length ? Math.max(...lines[k].map(l => l[1])) : 0) + c.marginT + c.marginB
-            return !!c.vAlign && (c.vAlign === 1 ? (h + e) / 2 : h) > avail
+            return (c.vAlign === 1 ? (h + e) / 2 : h) > avail
           })
           if (aligned && !first && h <= body - contTop) { move(r); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
@@ -505,8 +503,10 @@ export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { de
   // PDF 1쪽, 오프셋 36247 의 뒤쪽 서식 표는 앞쪽 표에 밀린 줄 33863 이 아니라 문단 위에서)
   // 문단 위 간격을 알면 문단 위는 첫 줄 − 위 간격이다(앞 문단 끝 paraTop 은 앞 문단 아래 간격을 담지 않는다. rhwp issue6764 1613000 항공교통관제사
   // 보고서 한컴 2020 PDF 152쪽: 앞 문단 끝 5252, 아래 간격 1800, 위 간격 3000 인 앵커 줄 10052 의 288행 표는 7052 에서 시작한다. 195쪽: 글 있는
-  // 앵커 문단 첫 줄 10800 − 3000 에 오프셋 6485 인 105행 표)
-  const lead = spaceBefore !== undefined && spaceBefore > 0 && segV >= paraTop ? Math.max(paraTop, segV - spaceBefore)
+  // 앵커 문단 첫 줄 10800 − 3000 에 오프셋 6485 인 105행 표). 앞 문단 아래 간격이 있는 자리(첫 줄 − 위 간격이 앞 문단 끝보다 아래)만 본다: 쪽 첫
+  // 문단(paraTop 0)과 앞 문단 끝 바로 위 간격 아래에 저장된 줄은 줄 자리 그대로다(rhwp task2287 교육과정 지도 한컴 2022 PDF 415쪽: 쪽 나누기 문단
+  // 줄 15000 의 표. 2025 행정업무운영 편람 한컴 PDF 49·50쪽: 앞 문단 끝 36436 + 위 간격 700 인 줄 37136 의 한글 맞춤법 표, 셋째 행 50쪽)
+  const lead = spaceBefore !== undefined && spaceBefore > 0 && paraTop > 0 && segV - spaceBefore > paraTop + 100 ? segV - spaceBefore
     : hasText || !pushed ? Math.min(paraTop, segV) : segV
   return Math.max(lead + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
 }
