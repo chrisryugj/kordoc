@@ -363,3 +363,17 @@ describe("render: 제 표가 덮은 앵커 줄을 표 끝 쪽 표 아래로", ()
     assert.equal(r.pageSvgs.size, last)
   })
 })
+
+describe("render: 그림만 든 행을 가른 다음 조각 높이", () => {
+  it("그림을 다음 조각으로 넘긴 행의 다음 조각은 칸 저장 높이에서 앞 조각을 뺀 높이까지 선다", async () => {
+    // rhwp issue10185 haccp 한컴 2020 PDF 39·40쪽: 둘째 행(저장 17130)이 39쪽 바닥 4987 에 빈 칸 틀, 40쪽 조각은 그림(9710)보다 긴 12143.
+    // rhwp issue5734 cell_float_stack_stored_vpos 한컴 2020 PDF 2쪽: 다음 쪽 칸 틀이 그림 바닥까지만이면 PDF 보다 짧았다
+    const t = picTable("R", [[10000, 0, 0, ""], [20000, 8000, 0, "q"]], 30000)
+    // 첫 행 바닥 60141 → 남은 5480: 둘째 행 그림(8000 + 칸 여백) 안 들어 빈 칸 틀, 다음 쪽 조각 = 20000 − 5480
+    const r = await renderHwpxPages(await docWith(para(50000, "", "", t)))
+    const ys = [...(r.pageSvgs.get(2) ?? "").matchAll(/<line [^>]*y2="([\d.]+)"/g)].map(m => Number(m[1]))
+    const bottom = Math.max(...ys)
+    // 본문 위 113.39pt + 바깥 위 1.41pt + 조각 145.2pt 남짓
+    assert.ok(bottom > 113.39 + 1.41 + 140, `2쪽 칸 틀 바닥 ${bottom}`)
+  })
+})

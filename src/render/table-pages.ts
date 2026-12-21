@@ -693,7 +693,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           const c = rowCells.find(x => x.el === el)!
           for (const f of floats.get(el) ?? []) if (f.top === b && f.anchor < b) (movedFloats ??= new Map()).set(f.el, contTop + c.marginT + f.omT)
         }
-        page++; y = contTop; first = true; h = rem
+        // 그림을 다음 조각으로 넘긴 행은 칸 저장 높이에서 앞 조각을 뺀 높이까지 선다(rhwp issue10185 haccp 한컴 2020 PDF 40쪽: 저장 17130 행의 다음 조각
+        // 12143, 그림 바닥까지만 세면 9758. issue5734 cell_float_stack_stored_vpos PDF 2쪽 칸 틀도 같다)
+        page++; y = contTop; first = true; h = splitPics ? Math.min(Math.max(rem, savedRowH - avail), pageBottom - contTop) : rem
       }
       pieces.push({ page, y, h, range: new Map(rowCells.map(c => [c.el, [from.get(c.el) ?? 0, Number.POSITIVE_INFINITY]])), place: movedFloats })
       out.push(pieces)
