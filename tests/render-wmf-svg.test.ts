@@ -19,7 +19,7 @@ function rec(fn: number, args: number[] | Uint8Array): Uint8Array {
 
 function wmf(records: Uint8Array[]): Uint8Array {
   const head = new Uint8Array(18), v = new DataView(head.buffer)
-  v.setUint16(0, 1, true); v.setUint16(2, 9, true); v.setUint16(4, 0x300, true); v.setUint16(10, 4, true)
+  v.setUint16(0, 1, true); v.setUint16(2, 9, true); v.setUint16(4, 0x300, true); v.setUint16(10, 5, true)
   const all = [head, ...records, rec(0x0000, [])]
   const out = new Uint8Array(all.reduce((n, a) => n + a.length, 0))
   let o = 0
@@ -40,6 +40,8 @@ describe("render: 벡터 WMF → SVG", () => {
     rec(0x0325, [3, 0, 0, 500, 250, 1000, 0]),
     rec(0x02fb, font), rec(0x012d, [1]), rec(0x012e, [24]),
     rec(0x0a32, text),
+    // 파란 붓으로 PATBLT(PATCOPY 0x00F00021) — 높이 4·폭 100 을 (20, 10) 에
+    rec(0x02fc, new Uint8Array([0, 0, 0, 0, 0xff, 0, 0, 0])), rec(0x012d, [2]), rec(0x061d, [0x0021, 0x00f0, 4, 100, 10, 20]),
   ])
 
   it("창 크기 viewBox 에 펜 색·굵기 꺾은선과 글(한글 풀이·굵기·기준선)을 그린다", () => {
@@ -48,6 +50,7 @@ describe("render: 벡터 WMF → SVG", () => {
     assert.match(svg, /viewBox="0 0 1000 500"/)
     assert.match(svg, /<polyline points="0,0 500,250 1000,0" fill="none" stroke="#ff0000" stroke-width="10"\/>/)
     assert.match(svg, /<text x="50" y="200" font-size="100"[^>]*font-weight="bold"[^>]*>가A<\/text>/)
+    assert.match(svg, /<rect x="20" y="10" width="100" height="4" fill="#0000ff"\/>/)
   })
 
   it("그림 data URI 는 WMF 를 SVG 로 바꿔 싣는다", () => {

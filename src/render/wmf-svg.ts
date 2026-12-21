@@ -2,7 +2,7 @@
  * 벡터 WMF → SVG 글. 한글은 그림을 WMF 로 저장하기도 한다(선·도형·글이 든 메모 그림 등) — 브라우저와 래스터는 WMF 를 못 그려 빈 자리였다.
  * Microsoft [MS-WMF] 공개 명세의 레코드(크기 4바이트 word 수 + 함수 번호 2바이트 + 인자)를 차례로 읽어 펜·붓·글꼴·창 좌표를 따라 그린다.
  * 좌표는 처음 창(SETWINDOWORG·EXT, 없으면 배치 헤더 경계) 크기의 viewBox 로 옮기고, 그림 상자에 맞게 늘인다(preserveAspectRatio none).
- * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP), 무늬 붓(단색으로), 경로·영역 레코드.
+ * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠만), 무늬 붓(단색으로), 경로·영역 레코드.
  */
 
 import { dibToBmp } from "../image/wmf.js"
@@ -159,6 +159,15 @@ export function wmfToSvg(d: Uint8Array): string | null {
         const rot = f.escapement ? ` transform="rotate(${num(-f.escapement / 10)} ${num(mx(x))} ${num(by)})"` : ""
         const deco = [f.underline ? "underline" : "", f.strike ? "line-through" : ""].filter(Boolean).join(" ")
         out.push(`<text x="${xs}" y="${num(by)}" font-size="${num(size)}" font-family="${esc(f.face ? `'${f.face}',` : "")}sans-serif" fill="${st.textColor}"${f.weight >= 600 ? ` font-weight="bold"` : ""}${f.italic ? ` font-style="italic"` : ""}${deco ? ` text-decoration="${deco}"` : ""}${anchor}${rot} xml:space="preserve">${esc(text)}</text>`)
+        drawn++
+        break
+      }
+      case 0x061d: { // PATBLT — 사각형을 지금 붓으로 칠한다(굵은 선을 이것으로 긋는 WMF 가 많다. 검정·흰 래스터 연산은 그 색)
+        const rop = v.getUint32(p, true), h = i16(4), w = i16(6), y = i16(8), x = i16(10)
+        const color = rop === 0x00000042 ? "#000000" : rop === 0x00ff0062 ? "#ffffff" : st.brush.style === 1 ? "" : st.brush.color
+        if (!color || !w || !h) break
+        const x0 = mx(x), y0 = my(y), x1 = mx(x + w), y1 = my(y + h)
+        out.push(`<rect x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" fill="${color}"/>`)
         drawn++
         break
       }
