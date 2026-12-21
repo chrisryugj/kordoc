@@ -29,6 +29,7 @@ import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTab
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
+import { simulateWrap } from "./text-metrics.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
 import { cellParaPages, hasInlineObject, inlineObjectSlots, resetTail, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
 
@@ -261,6 +262,17 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
   fillMissingSegs(tops, body)
+  // 개체 없는 글 문단만 든 구역에서 문단마다 저장 줄이 글을 다 담았으면(글자 크기로 줄 폭에 감은 줄 수 이하) 되감김 없이 본문을 넘은 문단 첫 줄부터
+  // 다음 쪽이다(pastBody. rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 한 줄 문단 35개를 2400 간격으로 이어 적어 71400 이 본문 70018 아래).
+  // 감으면 줄이 더 나오는 문단이 있으면 한컴이 다시 조판하는 낡은 캐시라 보지 않는다(rhwp hwpx-02 한컴 2022 PDF 5쪽: 긴 글 문단도 저장 줄 하나)
+  const flatText = body > 0 && tops.length > 1 && tops.every(p => {
+    if (childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))) return false
+    const segs = linesegsOf(p), text = paraText(p)
+    if (!segs.length) return false
+    if (!text.trim()) return true
+    const width = numAttr(segs[0], "horzsize"), size = Math.max(0, ...childElements(p).filter(r => localName(r) === "run").map(r => charSize?.(r.getAttribute("charPrIDRef") ?? "") ?? 0))
+    return width > 0 && size > 0 && simulateWrap(text, width, width, size, 100, "charAll").lines <= segs.length
+  })
   /** 바로 앞 문단이 표 하나뿐인 빈 한 줄 문단이면 그 표 바닥(줄 자리 + 표)과 쪽 (followerNextPage) */
   let lastStay: { page: number; y: number } | undefined, prevStay: typeof lastStay
   for (let ord = 0; ord < tops.length; ord++) {
@@ -359,7 +371,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           || (paraFirst && !blankPara && !multiCol && prevObjLine && v > prevV && v < prevSegEnd - 100 && prevSegEnd + vs > body && body > 0 && v < body / 2)
       // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwp5/page-boundary.ts 와 같다)
       // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
-      const past = !brk && ((!blankPara && numAttr(s, "flags") >= 2 ** 31 && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+      const past = !brk && ((!blankPara && (numAttr(s, "flags") >= 2 ** 31 || (flatText && paraFirst)) && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
       if (brk) pageTopV = 0
       else if (past) pageTopV = v
       if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }

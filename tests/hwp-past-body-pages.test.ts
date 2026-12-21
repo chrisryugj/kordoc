@@ -73,6 +73,17 @@ describe("본문 높이를 넘는 자리의 쪽", () => {
     }
   })
 
+  it("parse: 글 문단만 든 구역이 문단마다 글을 다 담은 줄을 되감김 없이 이어 적으면 본문을 넘은 문단부터 다음 쪽, 긴 글을 한 줄에 담은 낡은 캐시는 그대로 (HWPX)", async () => {
+    // rhwp issue3798 page_end_trailing_spill(한컴 2020 PDF 2쪽)과 rhwp hwpx-02(한컴 2022 PDF 5쪽, 긴 글 문단도 저장 줄 하나)를 가르는 꼴.
+    // 본문 65764 에 1600 간격 한 줄 문단 50개: 42번째(67200)부터 2쪽
+    const paras = (long: boolean) => [...Array(50).keys()].map(k => para(textRun(long && k === 10 ? "가나".repeat(60) : `문단${k}`, k === 0 ? secPr : ""), [seg(1600 * k)])).join("")
+    for (const [long, pages] of [[false, 2], [true, 1]] as const) {
+      const r = await parse(await packDoc(paras(long)), { reflowPages: false })
+      assert.equal(r.success, true)
+      assert.equal(r.metadata?.pageCount, pages, String(long))
+    }
+  })
+
   it("floatPastBody: 구역 끝 문단의 본문 아래 끝을 넘는 개체만, 본문 맨 위·위로 당긴 개체·개체에 밀린 줄·뒤 문단이 있는 개체는 제외", () => {
     const pic = (height: number, vertOffset = 0) => [{ vertOffset, height, outTop: 0, outBottom: 0 }]
     assert.equal(floatPastBody(50000, pic(30000), 65764, undefined, 50000), true)
