@@ -122,6 +122,19 @@ async function readGlossaryPlaceholders(zip: JSZip, rels: Map<string, string>, w
   return file ? glossaryPlaceholderText(parseXml(await readZipEntry(file, "text"), warnings, path)) : new Map()
 }
 
+/** 본문 밖 파트(머리글·바닥글·각주·미주)의 관계 표. 관계 id 는 파트마다 따로라 본문 관계로는 찾을 수 없다.
+ *  없거나 읽지 못하면 빈 표: 관계는 링크 주소에만 쓰니 그 파트의 글은 그대로 낸다 */
+async function readPartRels(zip: JSZip, path: string, warnings: ParseWarning[]): Promise<Map<string, string>> {
+  const file = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"))
+  if (!file) return new Map()
+  try {
+    return parseRels(await readZipEntry(file, "text"), warnings, file.name)
+  } catch (err) {
+    warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 관계(${file.name}) 읽기 실패, 링크 주소 생략: ${err instanceof Error ? err.message : String(err)}` })
+    return new Map()
+  }
+}
+
 // ─── 머리글·바닥글 ──────────────────────────────────────
 
 /**
@@ -159,8 +172,7 @@ async function parseHeaderFooterBlocks(
     // Word 머리글 서식("[여기에 입력]")도 채우지 않은 콘텐츠 컨트롤 안내문이다
     if (dropPlaceholders) await dropPlaceholders(partDoc, xml)
     countText(partDoc)
-    const relsFile = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"))
-    const partRels = relsFile ? parseRels(await readZipEntry(relsFile, "text"), warnings, relsFile.name) : new Map<string, string>()
+    const partRels = await readPartRels(zip, path, warnings)
     const found: IRBlock[] = []
     for (const el of partDoc.documentElement ? effectiveChildElements(partDoc.documentElement) : []) {
       if (matchesLocal(el, "p")) {
@@ -245,7 +257,7 @@ export async function parseDocxDocument(
   const fnFile = zip.file("word/footnotes.xml")
   if (fnFile) {
     try {
-      footnotes = parseFootnotes(await readZipEntry(fnFile, "text"), warnings)
+      footnotes = parseFootnotes(await readZipEntry(fnFile, "text"), warnings, "footnote", await readPartRels(zip, fnFile.name, warnings))
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",
@@ -255,7 +267,8 @@ export async function parseDocxDocument(
   }
   if (enFile) {
     try {
-      for (const [k, v] of parseFootnotes(await readZipEntry(enFile, "text"), warnings, "endnote")) footnotes.set(k, v)
+      const endnotes = parseFootnotes(await readZipEntry(enFile, "text"), warnings, "endnote", await readPartRels(zip, enFile.name, warnings))
+      for (const [k, v] of endnotes) footnotes.set(k, v)
     } catch (err) {
       warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 미주(endnotes.xml) 읽기 실패, 미주 생략: ${err instanceof Error ? err.message : String(err)}` })
     }
