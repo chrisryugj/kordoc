@@ -208,8 +208,9 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   return y + capBottom + outB
 }
 
-/** 한컴이 쪽에서 갈라 저장한 칸의 부분 첫 줄 — 다시 짜기가 그 칸을 가를 때 이 줄은 앞 부분과 같은 쪽에 두지 않는다 */
-const savedPartStarts = new WeakSet<Element>()
+/** 한컴이 쪽에서 갈라 저장한 칸의 부분 첫 줄과 그 부분 원점(편 좌표 − 저장 vertpos) — 다시 짜기가 그 칸을 가를 때 이 줄은 앞 부분과 같은 쪽에 두지 않고,
+ *  거기서 가르면 새 쪽 줄은 저장 vertpos 로 다시 적는다(쪽 첫 줄 앞 간격을 살린다) */
+const savedPartStarts = new WeakMap<Element, number>()
 
 /** 행의 칸에 이 조각 첫 줄 뒤로 저장 갈림 부분 첫 줄이 남았나 — 행이 쪽에 다 들어도 거기서 다음 쪽으로 가른다 */
 function savedPartAhead(cells: ReturnType<typeof collectCells>, row: number, from: Map<Element, number>): boolean {
@@ -233,7 +234,7 @@ function unfoldSavedSplit(sub: Element): void {
     const lsa = findChildByLocalName(p, "linesegarray")
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
-      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.add(sg) }
+      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.set(sg, shift) }
       prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
       if (shift) sg.setAttribute("vertpos", String(v + shift))
     }
@@ -320,6 +321,9 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     }
     if (carry > 0 && cutV > carryFrom) { nb -= carry; const m = carries?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, carry); carries?.set(c.sub, m) }
     if (leadEnd !== undefined || (splitAt && cutV >= splitAt.bottom)) { const m = cutBases?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, nb); cutBases?.set(c.sub, m) }
+    // 저장 갈림 부분 첫 줄에서 가르면 새 쪽 기준은 그 부분 원점 — 줄이 저장 vertpos 자리로 돌아간다
+    const origin = savedPartStarts.get(segs[k])
+    if (origin !== undefined && leadEnd === undefined && !splitAt && carry === 0) { nb = origin; const m = cutBases?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, nb); cutBases?.set(c.sub, m) }
     cuts.push([c.el, base + lines[k][0], nb])
     rem = Math.max(rem, end + base - nb + c.marginT + c.marginB)
     // 넘어가는 줄에 앵커한 위아래 배치 개체(칸 안 표 등)는 다음 쪽 조각 바닥까지 선다 — 그리기(planTableRows 마지막 조각)와 같다
