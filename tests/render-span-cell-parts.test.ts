@@ -57,3 +57,19 @@ describe("render: 칸 안 줄이 연달아 같은 vertpos 인 캐시", () => {
     assert.deepEqual([...r.pageSvgs.entries()].map(([pg, s]) => [pg, ["첫째", "둘째", "셋째"].filter(t => s.includes(t))]), [[1, ["첫째"]], [2, ["둘째"]], [3, ["셋째"]]])
   })
 })
+
+describe("render: 행으로 나누는 표의 첫 쪽 바닥 여유", () => {
+  // 행 높이 10000·10000·9800·5000, 본문 30000. 셋째 행까지 29800(+바깥 아래 0) — 바닥까지 200 남는다
+  const t = createXmlParser().parseFromString(`<hp:tbl ${hp} pageBreak="TABLE" rowCnt="4" colCnt="1"><hp:sz width="10000" height="34800"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>` +
+    [10000, 10000, 9800, 5000].map((h, r) => `<hp:tr><hp:tc><hp:subList vertAlign="TOP">${para(0, "칸")}</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="${h}"/><hp:cellMargin left="0" right="0" top="141" bottom="141"/></hp:tc></hp:tr>`).join("") +
+    `</hp:tbl>`, "text/xml").documentElement as unknown as Element
+  const pages = (ty: number, bodyH: number) => planTableRows(t, collectCells(t), measureTableRowHeights(t), ty, 0, bodyH).map(ps => ps[0].page)
+  it("쪽 맨 위에서 시작한 표는 이어진 쪽처럼 100 넘게 남아야 그 행을 둔다", () => {
+    // rhwp issue10413 firstfrag_reserve_boundary 한컴 2020 PDF: 쪽 맨 위 표의 셋째 행이 93 남으면 다음 쪽, 103 남으면 그 쪽
+    assert.deepEqual(pages(0, 29893), [0, 0, 1, 1])
+    assert.deepEqual(pages(0, 29903), [0, 0, 0, 1])
+  })
+  it("쪽 중간에서 시작한 표의 첫 쪽은 종전대로 20", () => {
+    assert.deepEqual(pages(5000, 34893), [0, 0, 0, 1])
+  })
+})
