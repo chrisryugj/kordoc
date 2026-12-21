@@ -32,6 +32,16 @@ describe("list block markdown", () => {
     assert.equal(text("년 월 일\n시 분"), "년 월 일\n시 분")
   })
 
+  it("괄호 토큰은 균등배분 비율에서 빼고, 번호 빈칸 \"제 호\" 는 접지 않는다", () => {
+    const text = (t: string) => blocksToMarkdown([{ type: "paragraph", text: t }]).trim()
+    // 입찰 서식 칸(rhwp hwp3-sample16): 4.26.2 는 "입찰공고\n(지명)번호" 였는데 "(지명)" 이 둘째 줄 비율을 2/3 으로 떨어뜨려 접지 않았다
+    assert.equal(text("입 찰 공 고\n(지명) 번 호"), "입찰공고\n(지명)번호")
+    // 출입검사원증 서식(licbyl2 18272261): "제 호" 는 번호를 적는 빈칸이라 "년 월 일" 처럼 둔다
+    assert.equal(text("제 호\n출입검사원증\n소속"), "제 호\n출입검사원증\n소속")
+    // 괄호 아닌 낱말이 섞인 줄은 종전대로 접지 않는다
+    assert.equal(text("각 과\n및 각 안전센터"), "각 과\n및 각 안전센터")
+  })
+
   it("still prefixes other bullet symbols and plain items", () => {
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "○ 추진 배경" }]).trim(), "- ○ 추진 배경")
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "항목" }]).trim(), "- 항목")
