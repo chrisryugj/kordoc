@@ -585,11 +585,11 @@ export function renderSectionToPages(
   const numbering = pageNumbering(root, paraSegPages, ctx)
   for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
     prepareDeletedRanges(story.sub)
-    setPageFields(story.sub, numbering.numberOf(story.page))
+    setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length)
     if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
     const draw = (): void => {
       ctx.page = story.page
-      setPageFields(story.sub, numbering.numberOf(story.page)) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
+      setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
       // 문단 위(본문과 같이 앞 문단 끝 + 아래 간격, 첫 문단 0). 비어 있으면 줄을 민 위아래 개체를 줄 자리에 그렸다
       // (한컴 PDF: 바탕쪽 위아래 그림 −3136 이 영역 위 − 31.36pt, 줄 자리 기준이면 80.5pt 아래)
       const tops = new Map<Element, number>()
@@ -612,7 +612,7 @@ export function renderSectionToPages(
     // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
     for (const job of ctx.paintJobs!.slice(from)) {
       const late = job.draw
-      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page)); late() }
+      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length); late() }
     }
   }
   ctx.page = 0
@@ -771,13 +771,15 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   return { decls, hidden, numberOf }
 }
 
-/** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다 */
-function setPageFields(el: Element, n: number): void {
-  if (ln(el) === "autoNum" && el.getAttribute("numType") === "PAGE") {
+/** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다.
+ *  전체 쪽 수 필드(numType="TOTAL_PAGE")에는 total — 이 구역까지 센 쪽 수(뒤 구역 쪽은 아직 모른다)(rhwp issue9873 master-number 한컴 2020 PDF: 바탕쪽 "1/2"·"2/2", 비워 "1/" 로 찍었다) */
+function setPageFields(el: Element, n: number, total?: number): void {
+  const type = ln(el) === "autoNum" ? el.getAttribute("numType") : null
+  if (type === "PAGE" || (type === "TOTAL_PAGE" && total !== undefined)) {
     const f = findChildByLocalName(el, "autoNumFormat")
-    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(n, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
+    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(type === "PAGE" ? n : total!, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
   }
-  for (const c of elements(el)) setPageFields(c, n)
+  for (const c of elements(el)) setPageFields(c, n, total)
 }
 
 /** "쪽 번호" 스타일이 없는 문서의 쪽 번호 글자 모양: 한컴 기본 함초롬돋움 10pt */
