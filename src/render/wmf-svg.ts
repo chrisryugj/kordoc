@@ -22,6 +22,33 @@ export function isWmf(d: Uint8Array): boolean {
   return (d[0] === 1 || d[0] === 2) && d[1] === 0 && d[2] === 9 && d[3] === 0
 }
 
+/**
+ * imgDim 이 없는 WMF 그림(HWP 는 늘 없다)의 자르기 상자(imgClip) 기준 공간, HWPUNIT. 한글은 파일에서 넣은 WMF 는 제 크기(배치 헤더 경계,
+ * 없으면 처음 창 크기 × 75 = 96 dpi) 공간에, 클립보드로 넣은 WMF 는 15000 × 15000 공간에 자르기 상자를 적는다. 코퍼스 HWP·HWPX 의
+ * imgDim 없는 WMF 그림 180여 개가 모두 둘 중 하나였다(상자 오른쪽·아래가 제 크기의 1% 안이거나 15000 이하). 제 크기 쪽이면 상자
+ * 오른쪽·아래를 그림 끝으로 본다(반올림 차). 어느 쪽도 아니거나 WMF 가 아니면 null
+ */
+export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [number, number] | null {
+  if (!isWmf(d)) return null
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
+  let own: [number, number] | undefined
+  let o = 0
+  if (v.getUint32(0, true) === PLACEABLE) {
+    const inch = v.getUint16(14, true) || 1440
+    own = [Math.abs(v.getInt16(10, true) - v.getInt16(6, true)) / inch * 7200, Math.abs(v.getInt16(12, true) - v.getInt16(8, true)) / inch * 7200]
+    o = 22
+  }
+  for (o += 18; !own && o + 10 <= d.length;) {
+    const size = v.getUint32(o, true)
+    if (size < 3) break
+    if (v.getUint16(o + 4, true) === 0x020c) own = [Math.abs(v.getInt16(o + 8, true)) * 75, Math.abs(v.getInt16(o + 6, true)) * 75]
+    o += size * 2
+  }
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= b * 0.01
+  if (own && near(right, own[0]) && near(bottom, own[1])) return [right, bottom]
+  return right <= 15000 && bottom <= 15000 ? [15000, 15000] : null
+}
+
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
 

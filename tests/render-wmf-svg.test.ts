@@ -58,24 +58,44 @@ describe("render: 벡터 WMF → SVG", () => {
   })
 })
 
-describe("render: 문서 속 WMF 그림", () => {
-  it("SVG 로 싣고, 한글이 적은 자르기 상자(imgClip)는 쓰지 않고 그림 전체를 상자에 그린다", async () => {
-    // hwpspec 표본: 내용 38700 × 5400 에 자르기 15000 × 15000 — 자르면 상자 왼쪽 일부만 늘여 그렸다(한컴 PDF 는 그림 전체)
-    const JSZip = (await import("jszip")).default
-    const { markdownToHwpx } = await import("../src/hwpx/generator.js")
-    const { renderHwpxPages } = await import("../src/render/index.js")
-    const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
-    const sec = (await zip.file("Contents/section0.xml")!.async("string")).replace("<hp:t>본문</hp:t>",
-      `<hp:pic id="1" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"><hp:offset x="0" y="0"/><hp:orgSz width="38700" height="5400"/><hp:curSz width="38700" height="5400"/>` +
-      `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="38700" y="0"/><hc:pt2 x="38700" y="5400"/><hc:pt3 x="0" y="5400"/></hp:imgRect><hp:imgClip left="0" right="15000" top="0" bottom="15000"/><hp:imgDim dimwidth="38700" dimheight="5400"/>` +
-      `<hc:img binaryItemIDRef="image1" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:sz width="38700" widthRelTo="ABSOLUTE" height="5400" heightRelTo="ABSOLUTE" protect="0"/>` +
-      `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`)
-    zip.file("Contents/section0.xml", sec)
-    zip.file("BinData/image1.wmf", data)
-    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
-    const svg = r.pageSvgs.get(1)!
+/** 38700 × 5400 그림 상자에 WMF(창 1000 × 500) 하나 — imgDim·imgClip 을 받아 첫 쪽 SVG */
+async function picPage(dim: [number, number], clip: [number, number, number, number]): Promise<string> {
+  const JSZip = (await import("jszip")).default
+  const { markdownToHwpx } = await import("../src/hwpx/generator.js")
+  const { renderHwpxPages } = await import("../src/render/index.js")
+  const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
+  const sec = (await zip.file("Contents/section0.xml")!.async("string")).replace("<hp:t>본문</hp:t>",
+    `<hp:pic id="1" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"><hp:offset x="0" y="0"/><hp:orgSz width="38700" height="5400"/><hp:curSz width="38700" height="5400"/>` +
+    `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="38700" y="0"/><hc:pt2 x="38700" y="5400"/><hc:pt3 x="0" y="5400"/></hp:imgRect><hp:imgClip left="${clip[0]}" right="${clip[2]}" top="${clip[1]}" bottom="${clip[3]}"/><hp:imgDim dimwidth="${dim[0]}" dimheight="${dim[1]}"/>` +
+    `<hc:img binaryItemIDRef="image1" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:sz width="38700" widthRelTo="ABSOLUTE" height="5400" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`)
+  zip.file("Contents/section0.xml", sec)
+  zip.file("BinData/image1.wmf", data)
+  const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
+  return r.pageSvgs.get(1)!
+}
+
+describe("render: 문서 속 WMF 그림의 자르기 상자", () => {
+  const whole = /<use href="#bin\d+" x="[\d.]+" y="[\d.]+" width="387" height="54"\/>/
+  it("SVG 로 싣고, imgDim 없이 15000 × 15000 상자면 그림 전체(hwpspec 표본: 내용 38700 × 5400, 한컴 PDF 는 그림 전체)", async () => {
+    const svg = await picPage([0, 0], [0, 0, 15000, 15000])
     assert.match(svg, /data:image\/svg\+xml;base64,/)
-    assert.match(svg, /<use href="#bin\d+" x="[\d.]+" y="[\d.]+" width="387" height="54"\/>/)
+    assert.match(svg, whole)
     assert.doesNotMatch(svg, /viewBox="0 0 150 150"/)
+  })
+
+  it("imgDim 없는 WMF 의 15000 공간 자르기는 그 공간에서 자른다(hwpspec 그림 45: 위 2450 을 잘라 한컴 PDF 도형 위치와 0.2pt 안)", async () => {
+    const svg = await picPage([0, 0], [0, 2450, 15000, 15000])
+    assert.match(svg, /viewBox="0 24.5 150 125.5" preserveAspectRatio="none"><use href="#bin\d+" x="0" y="0" width="150" height="150"\/>/)
+  })
+
+  it("imgDim 없이 상자가 WMF 제 크기(창 × 75)면 제 크기 공간이다(오른쪽·아래가 끝, 위 자르기만)", async () => {
+    assert.match(await picPage([0, 0], [0, 0, 75000, 37500]), whole)
+    assert.match(await picPage([0, 0], [0, 400, 75000, 37500]), /viewBox="0 4 750 371" preserveAspectRatio="none"><use href="#bin\d+" x="0" y="0" width="750" height="375"\/>/)
+  })
+
+  it("imgDim 이 있으면 그 공간에서 자른다(156782343 화살표: 15000 공간 좌우를 잘라 한컴 PDF 그림 범위와 0.2pt 안)", async () => {
+    const svg = await picPage([15000, 15000], [702, 0, 14322, 15000])
+    assert.match(svg, /viewBox="7.02 0 136.2 150" preserveAspectRatio="none"><use href="#bin\d+" x="0" y="0" width="150" height="150"\/>/)
   })
 })

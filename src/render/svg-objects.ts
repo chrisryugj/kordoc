@@ -12,7 +12,7 @@ import { cellLineBoxes, planTableRows, repeatHeaderRows, spanPartStarts, vertpos
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
-import { isWmf } from "./wmf-svg.js"
+import { wmfClipSpace } from "./wmf-svg.js"
 import { escapeXml, pt, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type Ctx, type RenderImage } from "./svg-content.js"
 
 // ─── 표 ───────────────────────────────────────────
@@ -337,15 +337,15 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   const imgDim = findChildByLocalName(pic, "imgDim")
   const orgSz = findChildByLocalName(pic, "orgSz")
   const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight")
-  // 참조(전체 내용) 공간: imgDim 우선, 없으면 orgSz 폴백
-  const refW = dimW > 0 ? dimW : num(orgSz, "width")
-  const refH = dimH > 0 ? dimH : num(orgSz, "height")
+  // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
+  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그 밖은 orgSz 폴백
+  const wmfSpace = !(dimW > 0 && dimH > 0) && clip ? wmfClipSpace(loaded.bytes, num(clip, "right"), num(clip, "bottom")) : null
+  const refW = wmfSpace ? wmfSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
+  const refH = wmfSpace ? wmfSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
   const cl = num(clip, "left"), ct = num(clip, "top")
   const cr = num(clip, "right", refW), cb = num(clip, "bottom", refH)
-  // WMF 그림은 자르기 상자를 쓰지 않는다 — 한글이 벡터 WMF 에 적는 imgClip 은 그림 크기와 무관한 값(hwpspec 표본: 내용 38700 × 5400 에
-  // 자르기 15000 × 15000)이고, 한컴 PDF 는 그림 전체를 상자에 그린다
   const cropped =
-    refW > 0 && refH > 0 && clip != null && (cl > 0 || ct > 0 || cr < refW || cb < refH) && cr > cl && cb > ct && !isWmf(loaded.bytes)
+    refW > 0 && refH > 0 && clip != null && (cl > 0 || ct > 0 || cr < refW || cb < refH) && cr > cl && cb > ct
   const symId = imageSymbol(loaded, ctx)
   if (cropped) {
     // 참조 좌표계 viewBox로 크롭 창을 내고, 이미지는 전체 내용 크기로 깐다
