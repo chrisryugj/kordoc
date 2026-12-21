@@ -162,6 +162,13 @@ export function renderSectionToPages(
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
     let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
+    /** 최상위 줄마다 다음 최상위 줄의 저장 vertpos · 누적 저장 줄 쪽 나눔(spill)의 빼는 몫 · 앞 줄 저장 vertpos */
+    const nextRaw = new Map<Element, number>()
+    {
+      let last: Element | undefined
+      for (const q of topPs) { const l = findChildByLocalName(q, "linesegarray"); for (const sg of l ? elements(l) : []) if (ln(sg) === "lineseg") { if (last) nextRaw.set(last, num(sg, "vertpos")); last = sg } }
+    }
+    let spillBase = 0, prevRaw = Number.NEGATIVE_INFINITY
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
@@ -181,7 +188,11 @@ export function renderSectionToPages(
       const colsOf: number[] = []
       let paraFirst = true
       for (const s of segEls) {
-        const v = num(s, "vertpos")
+        // 누적으로 저장된 줄을 쪽 나눔한 뒤(아래 spill) 되돌아가지 않고 이어지는 줄은 넘긴 줄 자리를 새 쪽 0 으로 다시 적는다
+        const raw = num(s, "vertpos")
+        if (spillBase > 0) { if (raw >= prevRaw) s.setAttribute("vertpos", String(raw - spillBase)); else spillBase = 0 }
+        prevRaw = raw
+        let v = num(s, "vertpos")
         const h = num(s, "horzpos")
         if (localCols) {
           // 지역 좌표 다단 — 리셋마다 다음 단, 마지막 단 다음은 새 쪽
@@ -266,7 +277,13 @@ export function renderSectionToPages(
             // 60763 에 저장된 빈 문단부터 170쪽, 그 쪽에 앵커한 셋째 그림 아래 자리. 같은 쪽에 두어 그림 셋이 169쪽에 겹치고 한 쪽 모자랐다)
             const covered = !brk && !pbrk && !obrk && paraFirst && !multiCol && !!cover && cover.page === cur && v > prevV && v >= cover.top && v + num(s, "vertsize") <= cover.bottom &&
               num(s, "horzsize") >= BODY_W - 100
-            if ((brk && !blankKeep) || pbrk || obrk || covered) cur++
+            // 되돌아가지 않고 본문 아래 끝보다 아래에 저장된 줄(쪽마다 0 부터 세지 않고 누적한 저장)은 다음 쪽 맨 위다 — 다음 줄도 되돌아가지 않을 때만
+            // (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 본문 70018 아래 71400·73800 … 에 저장된 "다음쪽본문" 여섯 줄이 2쪽 맨 위부터.
+            // 한 쪽 캔버스를 늘려 그렸다). 다음 줄이 되돌아가면 종전대로(쪽 바닥을 넘친 줄 뒤 새 쪽)
+            const nextV = nextRaw.get(s)
+            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && v > prevV && v >= BODY_H && (nextV === undefined || nextV >= raw)
+            if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
+            if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur
             // 쪽 바닥을 넘친 줄 다음에서 쪽이 바뀌고 그다음 줄이 그 줄을 새 쪽 맨 위에 둔 자리면(vertpos = 앞 줄 높이 + 간격), 넘친 줄도 새 쪽 맨 위다
             // — 한컴은 그 줄 vertpos 를 앞 쪽 값(73135, 본문 높이 72852)으로 저장하고 PDF 에선 다음 쪽 맨 위에 찍는다

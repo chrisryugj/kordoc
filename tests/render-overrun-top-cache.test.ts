@@ -20,3 +20,25 @@ describe("render: 쪽으로 되돌아가지 않는 최상위 줄 캐시", () => 
     for (const svg of r.pageSvgs.values()) for (const m of svg.matchAll(/<text x="[-\d.]+" y="([-\d.]+)"/g)) assert.ok(Number(m[1]) < 842, `쪽 밖 글 y ${m[1]}`)
   })
 })
+
+describe("render: 본문 아래 끝을 넘어 누적 저장된 줄", () => {
+  it("한 쪽 몫 안에서 넘친 누적 줄은 저장 간격 그대로 다음 쪽 맨 위부터 잇는다", async () => {
+    // rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF: 본문 70018 아래 71400 ~ 83400 에 저장된 줄이 저장 간격 2400 그대로 2쪽 맨 위부터
+    // 여기서는 본문 65762, 줄 간격 2000(저장) — 문단 34(66000) 부터 2쪽. 다시 짜면 간격 1600 으로 한 쪽에 다 든다
+    const md = Array.from({ length: 40 }, (_, i) => `문단 ${i + 1}`).join("\n\n")
+    const zip = await JSZip.loadAsync(await markdownToHwpx(md))
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(name)!.async("string")
+    let i = 0
+    sec = sec.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+      `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${2000 * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="1000" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    assert.equal(r.pageSvgs.size, 2)
+    const yOf = (page: number, t: string) => Number(new RegExp(`<text x="[-\\d.]+" y="([-\\d.]+)"[^>]*>${t}<`).exec(r.pageSvgs.get(page) ?? "")?.[1])
+    assert.ok(yOf(1, "문단 33") > 700, String(yOf(1, "문단 33")))
+    // 2쪽 첫 줄은 본문 위(위 여백 8504 + 머리말 2835 = 113.4pt) 기준선, 다음 줄은 20pt 아래
+    assert.ok(Math.abs(yOf(2, "문단 34") - (113.39 + 8.5)) < 1, String(yOf(2, "문단 34")))
+    assert.ok(Math.abs(yOf(2, "문단 35") - yOf(2, "문단 34") - 20) < 0.1)
+  })
+})

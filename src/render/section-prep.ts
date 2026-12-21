@@ -84,14 +84,16 @@ export function staleTopCache(root: Element, BODY_H: number): boolean {
 }
 
 /** 최상위 줄이 쪽으로 되돌아가지 않고 본문 높이를 넘는 자리까지 이어지는 캐시 — 한컴 저장본은 쪽마다 0 부터 다시 센다(쪽 바닥을 넘친 줄은
- *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은 캐시 — 1쪽에 1740pt 까지 그렸다) */
+ *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이고 본문 높이 두 배를 넘는 줄까지 있으면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은
+ *  캐시 — 1쪽에 1740pt 까지 그렸다). 한 쪽 몫 안에서 넘친 누적 줄은 한컴이 저장 줄 그대로 다음 쪽에 잇는다 — 다시 짜지 않고 쪽 나눔(svg-section spill)
+ *  (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF: 본문 70018 아래 71400 ~ 83400 에 저장된 줄이 저장 간격 2400 그대로 2쪽. 다시 짜면 간격 1600 으로 1쪽) */
 export function overrunTopCache(root: Element, BODY_H: number): boolean {
   if (BODY_H <= 0) return false
   let over = 0
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { over = num(sg, "vertpos") > BODY_H ? over + 1 : 0; if (over >= 3) return true }
+    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); over = v > BODY_H ? over + 1 : 0; if (over >= 3 && v > 2 * BODY_H) return true }
   }
   return false
 }
