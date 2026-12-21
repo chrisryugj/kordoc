@@ -65,8 +65,18 @@ export function staleTopCache(root: Element, BODY_H: number): boolean {
     if (run >= 2 && sum <= BODY_H / 2) return true
     const last = segs[segs.length - 1]
     // 글자처럼 놓은 개체가 줄보다 크면(종이 기준 크기 그림 — 줄 높이는 원래 크기로 저장된다) 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
-    const tallest = maxOf(elements(p).flatMap(r => ln(r) === "run" ? elements(r) : [])
-      .filter(o => findChildByLocalName(o, "pos")?.getAttribute("treatAsChar") === "1").map(o => num(findChildByLocalName(o, "sz"), "height")), 0)
+    // 글 없는 문단의 문단 기준 떠 있는 개체도 그 높이(+ 세로 오프셋)로 센다: 쪽 높이 표 하나씩 든 앵커 문단은 줄이 모두 0 이어도 쪽마다 한 문단이다
+    // (rhwp mafra-local-agri-rd-rfp-2027 한컴 2020 PDF 29쪽: 문단마다 69732 과제 표, 표를 빼고 세어 구역을 다시 짜 43쪽이었다). 글 있는 문단은 줄이
+    // 개체에 밀려야 하니 0 에 남은 줄은 망가진 캐시다(rhwp issue2439 page_local_float_exclusion: 글 문단이 모두 0, 다시 짜야 한다)
+    const kids = elements(p).flatMap(r => ln(r) === "run" ? elements(r) : [])
+    const blank = !kids.some(c => ln(c) === "t" && (c.textContent ?? "").trim() !== "")
+    const tallest = maxOf(kids.map(o => {
+      const pos = findChildByLocalName(o, "pos")
+      if (!pos) return 0
+      const h = num(findChildByLocalName(o, "sz"), "height")
+      if (pos.getAttribute("treatAsChar") === "1") return h
+      return blank && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? Math.max(0, num(pos, "vertOffset")) + h : 0
+    }), 0)
     sum += Math.max(num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing"), tallest)
     run++
   }
@@ -115,18 +125,24 @@ export function absoluteTopCache(root: Element, ML: number, BODY_W: number): boo
  */
 export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element, number[]>, nPages: number, tableEndPage: number, BODY_H: number, lastSection: boolean): number {
   let lastContent = -1
+  /** 내용 있는 마지막 최상위 문단 바로 뒤 문단(끝 빈 문단 줄의 첫 문단) */
+  let blankHead: Element | undefined
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     const pg = paraSegPages.get(p)
     if (!pg?.length) continue
     const pm = buildPara(p)
-    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) lastContent = maxOf(pg, lastContent)
+    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
+    else blankHead ??= p
   }
   const contentOnly = lastContent
   lastContent = Math.max(lastContent, tableEndPage)
   const trail = elements(root).filter(p => ln(p) === "p" && (paraSegPages.get(p) ?? []).some(x => x > lastContent))
   const breaks = trail.some(p => p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1")
-  let keepTrail = !lastSection && breaks
+  // 끝 쪽 내용 뒤 빈 문단에 이어 쪽 나누기 빈 문단이 오면 그 쪽을 찍는다 — 40% 판정은 끝 빈 문단 줄이 쪽 나누기 문단으로 시작할 때만(parse trailBreakPages 와 같다.
+  // rhwp issue8688 심결 보고서·issue8480 한컴 PDF: 끝 쪽 목차(본문 80%) 아래 빈 문단 뒤 쪽 나누기 빈 문단, 쪽 번호만 든 끝 쪽을 찍는다)
+  let keepTrail = (!lastSection && breaks) || (lastSection && !!trail.length && trail[0].getAttribute("pageBreak") === "1" && !!blankHead &&
+    blankHead.getAttribute("pageBreak") !== "1" && !trail.includes(blankHead))
   // 쪽 나누기 빈 끝 문단도 앞 쪽 내용이 본문 위 40% 안에서 끝났으면(개체 바닥 포함) 그 쪽을 찍는다 — 한컴 PDF: 쪽 나누기 제목 문단(본문 70014 의
   // 15000~22508, 32%) 뒤 쪽 나누기 빈 문단이 빈 쪽(미주 문서는 그 쪽에 미주). 서식 표가 47% 이상 채운 법령 서식 여섯은 그 쪽 없이 끝난다
   if (!keepTrail && lastSection && trail.length && trail[0].getAttribute("pageBreak") === "1" && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly) {
