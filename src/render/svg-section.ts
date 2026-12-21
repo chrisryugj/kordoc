@@ -471,11 +471,20 @@ export function renderSectionToPages(
         // 두 쪽 표 뒤, vertpos 0 에 저장된 줄의 글자처럼 놓은 표가 279쪽 맨 위. 앵커 쪽에 두면 첫 표 위에 겹치고 쪽이 하나 모자랐다)
         // 표 아닌 떠 있는 개체(그림·도형)가 같이 앵커한 문단은 옮기지 않는다 — 그 개체는 줄 쪽을 따라 그려진다
         if (lineCovered && ownEnd && ownEnd.page > pagesOf[0] && !m0.objs.some(q => !q.inline && q.tag !== "tbl")) {
-          const d = (num(segEls[0], "vertpos") < ownEnd.y - 100 ? ownEnd.page + 1 : ownEnd.page) - pagesOf[0]
+          const v0 = num(segEls[0], "vertpos"), toNext = v0 < ownEnd.y - 100
+          const d = (toNext ? ownEnd.page + 1 : ownEnd.page) - pagesOf[0]
           for (const f of ownFloats) if (!backPlace.has(f.el)) backPlace.set(f.el, { page: f.page, y: f.y })
           for (let j = 0; j < pagesOf.length; j++) pagesOf[j] += d
           cur += d
           lastPage = pagesOf[pagesOf.length - 1]
+          // 표 끝 쪽에 남는 줄은 앵커 쪽 저장 자리가 아니라 표 바로 아래다 — 뒤 문단은 표 끝 아래 기준으로 저장됐다(rhwp pr-1674 HWPX 한컴 PDF 7쪽:
+          // 표 끝 23949 아래 "☞ 임용예정직위…" 줄과 뒤 문단. 줄을 앵커 쪽 자리 27633 에 두면 뒤 문단이 되감겨 한 쪽 늘었다)
+          if (!toNext) {
+            const dv = ownEnd.y - v0
+            for (const sg of segEls) sg.setAttribute("vertpos", String(num(sg, "vertpos") + dv))
+            prevV += dv; prevEnd += dv; lastEnd += dv
+            paraTops.set(p, ownEnd.y)
+          } else paraTops.set(p, 0)
         }
       }
       nPages = Math.max(nPages, cur + 1, pendingEnd + 1, floatEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)

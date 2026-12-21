@@ -336,3 +336,18 @@ describe("render: 다음 쪽으로 간 제 떠 있는 표와 그 쪽에 되감�
     assert.deepEqual(pagesWith("둘째줄"), [3])
   })
 })
+
+describe("render: 제 표가 덮은 앵커 줄을 표 끝 쪽 표 아래로", () => {
+  it("앵커 줄이 표 끝보다 아래에 저장됐으면 표 끝 쪽의 표 바로 아래로 옮긴다 — 저장 자리 그대로 두면 뒤 문단이 다음 쪽으로 밀린다", async () => {
+    // rhwp pr-1674 HWPX 한컴 PDF 5~7쪽: 27633 줄의 "☞ 임용예정직위…" 문단 위 3행 표(두 쪽 넘음)가 7쪽 23949 에서 끝나고 그 줄은 7쪽 표 아래,
+    // 뒤 문단도 7쪽. 줄을 7쪽 27633 에 두면 뒤 문단(표 끝 아래 저장)이 되감겨 한 쪽 늘었다
+    const anchor = `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${floatTable("A", Array(6).fill(10100))}<hp:t>앵커글</hp:t></hp:run>${seg(30000)}</hp:p>`
+    // 앞 문단 끝 30000 에서 시작한 표 60600 은 2쪽 25000 남짓에서 끝난다. 뒤 문단은 그 아래(앵커 줄 저장 자리보다 위) 27500 에 저장됐다
+    const r = await renderHwpxPages(await docWith(para(28400, "앞글") + anchor + para(27500, "뒤문단")))
+    const pagesWith = (t: string) => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n)
+    const last = Math.max(...pagesWith("A행5"))
+    assert.deepEqual(pagesWith("앵커글"), [last])
+    assert.deepEqual(pagesWith("뒤문단"), [last])
+    assert.equal(r.pageSvgs.size, last)
+  })
+})
