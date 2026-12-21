@@ -142,6 +142,9 @@ describe("본문 줄과 쪽 (HWP·HWPX)", () => {
     // 글이 든 첫 쪽 뒤 같은 자리 되돌림은 그대로 새 쪽이다(HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
     const filled = para(textRun("첫 쪽 글", secPr), [seg(0)]) + para(textRun("둘째 쪽 글"), [seg(0)])
     assert.equal((await parse(await packDoc(filled))).metadata?.pageCount, 2)
+    // 빈 문단 아래로 되감긴 줄(같은 자리가 아닌 되돌림)은 종전대로 새 쪽이다(rhwp issue5701 slice_p139 꼴: 쪽 아래쪽 빈 문단 둘 뒤 1200)
+    const sliced = para(textRun("", secPr), [seg(60000)]) + para(textRun(""), [seg(61600)]) + para(textRun("되감긴 글"), [seg(1200)])
+    assert.equal((await parse(await packDoc(sliced))).blocks.find(b => b.text === "되감긴 글")?.pageNumber, 2)
   })
 
   it("줄 캐시 없는 빈 문단은 앞 줄 끝에 채운 줄로 읽는다(섹션 근사로 떨어지지 않는다)", async () => {
