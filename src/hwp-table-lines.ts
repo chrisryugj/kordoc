@@ -50,6 +50,8 @@ export type FlowLine = [number, number, LineSrc]
 /** 칸 하나: 칸 주소·병합·저장 높이·글 폭(칸 너비 − 좌우 여백)·위아래 여백·머리 칸. key 는 호출부의 칸 식별(칸 문단 쪽을 돌려줄 때) */
 export interface FlowCellInput {
   row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
+  /** 칸 세로 정렬: 1 가운데, 2 아래(위 정렬이면 없음) */
+  vAlign?: number
   paras: FlowPara[]
   key?: unknown
 }
@@ -69,7 +71,12 @@ export interface FlowTable {
   /** 칸 문단의 [0, 0] 줄을 앞 줄 끝에 잇는다(cellLines). 칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표를 다시 흘릴 때 */
   zeroShift?: boolean
   /** 표 높이(sz)를 넘는 여러 행 칸은 행을 정하지 않는다(rowHeights). 옛 HWP 형식(5.1 미만) 저장본만 */
-  spanCap?: boolean}
+  spanCap?: boolean
+  /**
+   * 칸 문단 안 앞 줄과 같은 vertpos 줄을 캐시가 쪽에서 가른 줄로 본다(cellLines zeroBreak): 앞 줄 끝에 잇고 되돌린 줄(brk)로 흘린다.
+   * [0, 0] 줄까지 칸 되돌림으로 센 표(zeroTextBreaks)를 다시 흘릴 때
+   */
+  zeroBreak?: boolean}
 
 export interface TableFlow {
   /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */

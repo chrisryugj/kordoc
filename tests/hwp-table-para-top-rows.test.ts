@@ -1,0 +1,184 @@
+/**
+ * 쪽을 넘는 본문 표의 첫 쪽 자리와 갈린 행 (rhwp issue6764 1613000 항공교통관제사 보고서, 한컴 2020 PDF 204쪽).
+ *
+ * - 문단 기준 표는 문단 위에서 시작한다. 앵커 문단 첫 줄은 문단 위 간격 아래에 저장되고 앞 문단 끝(paraTop)은 앞 문단 아래 간격을 담지 않으니,
+ *   위 간격을 알면 문단 위 = 첫 줄 − 위 간격이다(152쪽: 앞 문단 끝 5252, 아래 간격 1800, 위 간격 3000 인 앵커 줄 10052 의 288행 표는 7052 에서 시작)
+ * - [0, 0] 줄까지 칸 되돌림으로 센 표(zeroTextBreaks)는 그 줄을 캐시가 쪽에서 가른 칸 줄로 흘린다(FlowTable.zeroBreak. 155·156쪽: 두 줄 칸의 둘째 줄을
+ *   0 에 적은 "7.2 안전 경고" 행이 두 쪽에 걸친다)
+ * - 가운데·아래 정렬 칸 글이 정렬한 자리로 남는 자리에 들지 않으면 다음 쪽에 드는 행은 행째 다음 쪽(194·195쪽: 저장 1732 가운데 정렬 한 줄 행)
+ * - 저장 높이(첫 쪽 몫)가 본문 바닥까지 차고 잰 높이보다 작은 표는 아래 여백 안에서 끝나도 가른다(rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 425쪽)
+ *
+ * 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
+ */
+
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parse } from "../src/index.js"
+import { flowTableRows, flowTop, type FlowCellInput, type FlowTable } from "../src/hwp-table-page.js"
+
+const seg = (v: number) => ({ v, vs: 1000, th: 1000, sp: 600, hs: 10000 })
+const cell = (row: number, o: Partial<FlowCellInput>): FlowCellInput =>
+  ({ row, rowSpan: 1, height: 1282, textWidth: 10000, marginT: 141, marginB: 141, header: false, paras: [{ text: "가", segs: [seg(0)] }], ...o })
+
+describe("문단 기준 표의 첫 쪽 자리: 문단 위 간격", () => {
+  const t = { declared: 43305, outTop: 283, outBottom: 283, vertOffset: 0 }
+
+  it("글 없는 앵커 문단: 첫 줄 − 위 간격(앞 문단 끝보다 아래)", () => {
+    assert.equal(flowTop(10052, 5252, false, t, 0, 3000), 7052 + 283)
+  })
+
+  it("위 간격을 모르거나 0 이면 종전대로 줄 자리", () => {
+    assert.equal(flowTop(10052, 5252, false, t), 10052 + 283)
+    assert.equal(flowTop(10052, 5252, false, t, 0, 0), 10052 + 283)
+  })
+
+  it("앞 문단 끝보다 위로는 가지 않는다", () => {
+    assert.equal(flowTop(6000, 5252, false, t, 0, 3000), 5252 + 283)
+  })
+
+  it("글 있는 앵커 문단의 오프셋 표: 문단 위(첫 줄 − 위 간격) + 오프셋", () => {
+    const o = { declared: 33240, outTop: 283, outBottom: 283, vertOffset: 6485 }
+    assert.equal(flowTop(10800, 6000, true, o, 0, 3000), 7800 + 283 + 6485)
+    assert.equal(flowTop(10800, 6000, true, o), 6000 + 283 + 6485)
+  })
+})
+
+describe("[0, 0] 줄까지 센 표: 그 줄을 캐시가 가른 칸 줄로 흘린다 (zeroBreak)", () => {
+  // 본문 10000. 0행 저장 7000, 1행 두 줄 칸(둘째 줄을 0 에 적음), 2행. 겹쳐 두면 1행이 한 줄 1282 라 2행(1282)까지 첫 쪽(바닥 9564).
+  // 둘째 줄을 이으면 1행은 2882(바닥 9882): 남는 자리 118 이 되돌린 줄 한 줄 몫보다 작아 캐시 갈림대로 둘째 줄과 2행은 다음 쪽
+  const two = { text: "가나", segs: [seg(0), seg(0)] }
+  const table = (zeroBreak: boolean): FlowTable => ({
+    rows: 4, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0, ...(zeroBreak ? { zeroBreak } : {}),
+    cells: [cell(0, { height: 7000 }), cell(1, { paras: [two] }), cell(2, {}), cell(3, { height: 5000 })],
+  })
+
+  it("이으면 행이 두 쪽에 걸치고 뒤 행은 다음 쪽", () => {
+    const f = flowTableRows(table(true), 0, 10000, 0)!
+    assert.deepEqual(f.rowPage.slice(0, 3), [0, 0, 1])
+    assert.deepEqual(f.rowEnd.slice(0, 3), [0, 1, 1])
+  })
+
+  it("종전(겹침)은 뒤 행까지 첫 쪽", () => {
+    const f = flowTableRows(table(false), 0, 10000, 0)!
+    assert.deepEqual(f.rowPage.slice(0, 3), [0, 0, 0])
+  })
+})
+
+describe("가운데·아래 정렬 칸의 행이 쪽 바닥에 걸릴 때", () => {
+  // 본문 10000. 0행 8619 아래 1행 저장 1732 한 줄 칸: 남는 자리 1381. 위 정렬이면 글(1282)이 들어 이 쪽 바닥까지,
+  // 가운데 정렬이면 글 바닥 (1732 + 1282) / 2 = 1507 이 들지 않아 행째 다음 쪽
+  const table = (vAlign?: number): FlowTable => ({
+    rows: 3, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0,
+    cells: [cell(0, { height: 8619 }), cell(1, { height: 1732, ...(vAlign ? { vAlign } : {}) }), cell(2, { height: 5000 })],
+  })
+
+  it("가운데 정렬: 행째 다음 쪽", () => {
+    assert.deepEqual(flowTableRows(table(1), 0, 10000, 0)!.rowPage, [0, 1, 1])
+  })
+
+  it("아래 정렬: 행째 다음 쪽", () => {
+    assert.deepEqual(flowTableRows(table(2), 0, 10000, 0)!.rowPage, [0, 1, 1])
+  })
+
+  it("위 정렬: 이 쪽 바닥까지", () => {
+    assert.deepEqual(flowTableRows(table(), 0, 10000, 0)!.rowPage, [0, 0, 1])
+  })
+})
+
+describe("저장 높이(첫 쪽 몫)가 본문 바닥까지 차는 표는 아래 여백 안에서 끝나도 가른다", () => {
+  // 본문 10000, 아래 여백 5000. 표 위 1000 에 행 2000 × 6(12000, 아래 여백 안 13000 에서 끝남). 저장 높이 8800 + 바깥 아래 여백 200 = 본문 바닥
+  const table = (declared: number): FlowTable => ({
+    rows: 6, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 200, declared,
+    cells: Array.from({ length: 6 }, (_, r) => cell(r, { height: 2000 })),
+  })
+
+  it("첫 쪽 몫이 본문 바닥이면 가른다", () => {
+    const f = flowTableRows(table(8800), 1000, 10000, 5000)!
+    assert.equal(f.pages, 1)
+  })
+
+  it("저장 높이가 잰 높이와 같으면(가르지 않은 표) 종전대로 아래 여백까지", () => {
+    assert.equal(flowTableRows(table(12000), 1000, 10000, 5000)!.pages, 0)
+  })
+})
+
+const ATC = "rhwp/issue6764/1613000-202200037-air-traffic-controller-cbta.hwp"
+const atcPath = fileURLToPath(new URL(`../bench/corpus/${ATC}`, import.meta.url))
+
+describe("rhwp issue6764 1613000 항공교통관제사 보고서 HWP: 한컴 2020 PDF 표 행 쪽", { skip: !existsSync(atcPath) }, () => {
+  for (const opts of [{}, { reflowPages: true }]) {
+    it(`강의계획서 표 행의 시작·끝 쪽 ${JSON.stringify(opts)}`, async () => {
+      const r = await parse(readFileSync(atcPath), { ...opts, rowPages: true })
+      assert.ok(r.success)
+      if (!r.success) return
+      assert.equal(r.metadata?.pageCount, 204)
+      const tables = r.blocks.filter(b => b.table).map(b => b.table!)
+      const at = (ti: number, row: number) => { const x = tables[ti].rowPages![row]; return `${x.start}-${x.end}` }
+      // 표 17: "2.2.3 유도로의 주간 표지" 행은 150·151쪽에 걸친다
+      assert.equal(at(17, 234), "150-151")
+      // 표 18: 첫 쪽(152)에 "1.1.1" 행 첫 줄까지, "7.2 안전 경고" 행은 155·156쪽, 다음 "8. 자료 현시화면" 행은 156쪽
+      assert.equal(at(18, 18), "152-153")
+      assert.equal(at(18, 66), "155-156")
+      assert.equal(at(18, 67), "156-156")
+      // 표 19: "6.1 수직 분리" 행 172쪽
+      assert.equal(at(19, 51).split("-")[0], "172")
+      // 표 25: 저장 1732 가운데 정렬 "2.5" 행은 195쪽 맨 위
+      assert.equal(at(25, 17), "194-194")
+      assert.equal(at(25, 18), "195-195")
+    })
+  }
+})
+
+const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
+const HEAD_NS = `xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
+
+/** 문단 모양 셋: 0 간격 없음, 1 위 간격 3000, 2 아래 간격 1800 */
+const paraPr = (id: number, prev: number, next: number) =>
+  `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="0" suppressLineNumbers="0" checked="0"><hh:align horizontal="JUSTIFY" vertical="BASELINE"/>` +
+  `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>` +
+  `<hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/></hh:paraPr>`
+
+async function pack(section: string): Promise<Buffer> {
+  const JSZip = (await import("jszip")).default
+  const zip = new JSZip()
+  zip.file("mimetype", "application/hwp+zip")
+  zip.file("META-INF/container.xml", `<?xml version="1.0" encoding="UTF-8"?><ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/></ocf:rootfiles></ocf:container>`)
+  zip.file("Contents/content.hpf", `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>`)
+  zip.file("Contents/header.xml", `<?xml version="1.0" encoding="UTF-8"?><hh:head ${HEAD_NS} version="1.4" secCnt="1"><hh:refList><hh:paraProperties itemCnt="3">${paraPr(0, 0, 0)}${paraPr(1, 3000, 0)}${paraPr(2, 0, 1800)}</hh:paraProperties></hh:refList></hh:head>`)
+  zip.file("Contents/section0.xml", `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${SEC_NS}>${section}</hs:sec>`)
+  return zip.generateAsync({ type: "nodebuffer" })
+}
+
+const lineseg = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray>`
+
+/**
+ * 본문 65764. 제목 문단(아래 간격 1800) 끝 1600, 글 없는 앵커 문단(위 간격 3000)의 줄 6400 에 30행(행 3150, 한 줄 칸) 칸 나눔 표.
+ * 문단 위 3400 에서 흘리면 19행이 차고 20째 행(행 19)은 남는 자리 2514 에 글이 들어 첫 쪽 바닥. 줄 자리 6400 에서 흘리면 행 18 이 첫 쪽 바닥이고
+ * 행 19 는 다음 쪽. 저장 높이(첫 쪽 몫)는 문단 위에서 흘린 몫 62364(19행 + 첫 쪽 바닥 2514)
+ */
+function spacedXml(): string {
+  const sec = `<hp:secPr textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0"><hp:pagePr landscape="WIDELY" width="59528" height="84188" gutterType="LEFT_ONLY"><hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/></hp:pagePr></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`
+  const tr = Array.from({ length: 30 }, (_, r) =>
+    `<hp:tr><hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">` +
+    `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>행${r}</hp:t></hp:run>${lineseg(0)}</hp:p></hp:subList>` +
+    `<hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="42520" height="3150"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc></hp:tr>`).join("")
+  const tbl = `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="30" colCnt="1" cellSpacing="0" borderFillIDRef="1" noAdjust="0">` +
+    `<hp:sz width="42520" widthRelTo="ABSOLUTE" height="62364" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+    `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="510" right="510" top="141" bottom="141"/>${tr}</hp:tbl>`
+  return `<hp:p paraPrIDRef="2" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">${sec}<hp:t>제목</hp:t></hp:run>${lineseg(0)}</hp:p>` +
+    `<hp:p paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">${tbl}</hp:run>${lineseg(6400)}</hp:p>`
+}
+
+// HWP 길은 위 1613000 HWP 가 본다(HWP 문단 모양의 간격 저장값은 HWPUNIT 의 2배. HWPX → HWP 변환기는 HWPUNIT 그대로 적어 합성 HWP 로는 볼 수 없다)
+describe("합성 HWPX: 위 간격 문단의 칸 나눔 표 첫 쪽 행", () => {
+  it("문단 위(줄 − 위 간격)에서 흘려 행 19 까지 첫 쪽", async () => {
+    const r = await parse(await pack(spacedXml()), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    const rp = r.blocks.find(b => b.table)!.table!.rowPages!
+    assert.deepEqual([rp[19].start, rp[20].start], [1, 2])
+  })
+})

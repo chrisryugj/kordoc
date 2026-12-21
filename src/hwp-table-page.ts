@@ -232,7 +232,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return f && { ...f, rowPage: f.rowPage.map(p => p + 1), rowEnd: f.rowEnd.map(p => p + 1), pages: f.pages + 1, share: 0, ...(f.linePages ? { linePages: f.linePages.map(ps => ps.map(p => p + 1)) } : {}) }
   }
   const synthetic = syntheticCache(t)
-  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift))
+  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak))
   const lines = cls.map(l => l.lines)
   const rowH = rowHeights(t, lines, paged)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
@@ -272,7 +272,11 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 안에서 끝나는 표만 본다: 뒤 행 안에서 끝나는 표는 아래 여백 안에 행째 둔다(rhwp issue5941 native-neartop-reset 한컴 2020 PDF 46쪽: 65040 의
   // 3행 표 저장 5726 은 둘째 행 안, 셋째 행까지 46쪽)
   const shareCut = top >= 2000 && t.declared > 0 && t.declared < rowY[1] - 1000 && top + t.declared + t.outBottom >= body - 1000 && top + t.declared <= body + 100
-  if (top + total <= body + slack && !splitGrown && !shareCut && !rowY.some((_, k) => declaredCut(k))) return plain()
+  // 저장 표 높이(첫 쪽 몫)가 잰 높이보다 1000 넘게 작고 표 위에서 그만큼(+ 바깥 아래 여백) 내려간 자리가 본문 바닥(300 안)이면 한컴이 쪽 바닥에서 가른
+  // 표다: 아래 여백 안에서 끝나도 가른다(rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 425·426쪽: 문단 위 3123 의 42행 표 저장 52578, 행 합
+  // 65543. 바닥 55842 = 본문 55844, 끝 행 "성적수준" 이 426쪽)
+  const shareFills = t.declared > 0 && t.declared < total - 1000 && Math.abs(top + t.declared + t.outBottom - body) <= 300
+  if (top + total <= body + slack && !splitGrown && !shareCut && !shareFills && !rowY.some((_, k) => declaredCut(k))) return plain()
 
   const hdr = t.repeatHeader ? headerRowCount(n, t.cells) : 0
   const contTop = t.outTop + rowY[hdr]
@@ -399,6 +403,15 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
           const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
           if (noCache && !first && h <= body - contTop) { move(r); break }
+          // 가운데·아래 정렬 칸 글은 행 높이 안에서 정렬한 자리에 놓인다: 칸마다 한 줄뿐인(가를 줄 사이가 없는) 행에서 그 자리가 이 쪽에 들지 않으면
+          // 다음 쪽에 드는 행은 행째 다음 쪽(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 194·195쪽: 남는 자리 1381 에 저장 1732 가운데
+          // 정렬 한 줄 칸 행, 글 바닥 1507 이 들지 않아 195쪽 맨 위. 위 정렬이면 글이 들어 이 쪽 바닥까지 둔다). 여러 줄 칸은 줄 사이에서 갈려 이 쪽에
+          // 남는다(korea-kr 데이터관계장관회의 보도자료 한컴 PDF 7쪽: 남는 자리 2464 에 저장 3138 가운데 정렬 두 줄 칸 행)
+          const aligned = rowCells.every(k => lines[k].length <= 1) && rowCells.some(k => {
+            const c = t.cells[k], e = (lines[k].length ? Math.max(...lines[k].map(l => l[1])) : 0) + c.marginT + c.marginB
+            return !!c.vAlign && (c.vAlign === 1 ? (h + e) / 2 : h) > avail
+          })
+          if (aligned && !first && h <= body - contTop) { move(r); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page
@@ -485,12 +498,17 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
  * PDF 50쪽: 14 표 아래 47887 줄 "15-1. 심사기획과" 의 오프셋 2163 인 표, 첫 쪽 몫 19682). 오프셋 없는 표는 앞 문단 끝을 믿지 않는다(문단 위가
  * 앞 표 앵커 줄 끝이라 표보다 위일 수 있다: rhwp issue1937·issue5966, 편람)
  */
-export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0): number {
+export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0, spaceBefore?: number): number {
   const pushed = t.vertOffset <= 0 || segV - paraTop >= t.vertOffset + t.outTop + t.declared + t.outBottom - 100
   if (pushed && segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
   // 밀리지 않은 줄의 오프셋 표는 문단 위에서 오프셋만큼(글 없는 문단의 줄이 앞 표에 밀려 내려가 있어도: licbyl 후천성면역결핍증검사확인서 한컴
   // PDF 1쪽, 오프셋 36247 의 뒤쪽 서식 표는 앞쪽 표에 밀린 줄 33863 이 아니라 문단 위에서)
-  return Math.max((hasText || !pushed ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
+  // 문단 위 간격을 알면 문단 위는 첫 줄 − 위 간격이다(앞 문단 끝 paraTop 은 앞 문단 아래 간격을 담지 않는다. rhwp issue6764 1613000 항공교통관제사
+  // 보고서 한컴 2020 PDF 152쪽: 앞 문단 끝 5252, 아래 간격 1800, 위 간격 3000 인 앵커 줄 10052 의 288행 표는 7052 에서 시작한다. 195쪽: 글 있는
+  // 앵커 문단 첫 줄 10800 − 3000 에 오프셋 6485 인 105행 표)
+  const lead = spaceBefore !== undefined && spaceBefore > 0 && segV >= paraTop ? Math.max(paraTop, segV - spaceBefore)
+    : hasText || !pushed ? Math.min(paraTop, segV) : segV
+  return Math.max(lead + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
 }
 
 /**
@@ -623,7 +641,7 @@ function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number,
 }
 
 export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolean }, o: {
-  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
+  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number; spaceBefore?: number
 }): { flow?: TableFlow; shift: number } | null {
   // 쪽 기준 위 정렬 표는 앵커 문단 쪽의 본문 위에서 세로 오프셋만큼 아래다(문단 자리와 상관없다)
   if (t.pageRel) {
@@ -646,7 +664,11 @@ export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolea
     const back = flowTableRows(t, Math.max(o.sameTop + t.outTop + t.vertOffset, (o.floor ?? 0) > 0 ? o.floor! + t.outTop : 0), o.body, o.slack)
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 0 }
   }
-  const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
+  const atLine = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
+  // 위 간격을 아는 문단의 표가 쪽을 넘으면 문단 위(첫 줄 − 위 간격)에서 흘린다(flowTop spaceBefore). 한 쪽에 드는 표는 줄 자리 그대로 둔다: 뒤 문단 줄과
+  // 표 바닥을 견주는 판정(overlapFloor)이 줄 자리에 놓은 표로 맞춰져 있다(rhwp issue8627 한컴 2020 PDF 2쪽: 위 간격 500 문단의 1×2 표 둘)
+  const spaced = o.spaceBefore ? flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor, o.spaceBefore), o.body, o.slack) : null
+  const flow = spaced && (spaced.pages >= 1 || (atLine?.pages ?? 0) >= 1) ? spaced : atLine
   // 줄 아래에 매단 표인데 저장 표 높이(첫 쪽 몫)가 줄 자리에서 흘린 첫 쪽 몫과 다르고, 앞 문단 끝에서 흘리면 첫 쪽 몫이 저장 높이와 맞으면 표는 앞 문단
   // 끝(줄 앞 문단 위 간격보다 위)에서 시작한다(korea-kr 국제스포츠대회 보도자료 한컴 2024 PDF: 위 간격 1000 문단의 14행 표, 첫 쪽 몫 40494 = 넷째 행까지,
   // 줄 자리에서 흘리면 넷째 행이 420 넘쳐 다음 쪽으로 밀려 7쪽이었다)

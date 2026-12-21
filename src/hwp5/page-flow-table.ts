@@ -176,6 +176,7 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     cells.push({
       row, rowSpan, height: d.readUInt32LE(20), textWidth,
       marginT: mv(28, 14), marginB: mv(30, 16), header: ((d.readUInt32LE(4) >>> 18) & 1) === 1, paras, key: x,
+      ...(((d.readUInt32LE(4) >>> 5) & 3) > 0 ? { vAlign: (d.readUInt32LE(4) >>> 5) & 3 } : {}),
     })
     x = cellEnd - 1
   }

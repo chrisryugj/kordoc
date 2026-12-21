@@ -283,13 +283,13 @@ export function blankHwp5Section(records: HwpRecord[]): boolean {
  * 섹션 레코드에서 top-level 문단별 페이지 배정을 계산한다.
  * 반환 pageAtPara의 인덱스는 parseParagraphList가 만나는 top-level 문단 순서와 같다.
  */
-export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false): Hwp5SectionPageDetect {
+export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(records, from, charSize, numberPara, spanCap)
+  let d = detectPass(records, from, charSize, numberPara, spanCap, spaceBefore)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(records, from, charSize, numberPara, spanCap)
+    d = detectPass(records, from, charSize, numberPara, spanCap, spaceBefore)
   }
   return d
 }
@@ -300,7 +300,7 @@ function capSpans(ft: FlowTable): void {
   for (const c of ft.cells) for (const p of c.paras) for (const n of p.nest ?? []) capSpans(n)
 }
 
-function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false): Hwp5SectionPageDetect & { gapHost?: number } {
+function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
   /** 본문 흐름 표(spanCap 이면 capSpans) */
   const flowTable = (k: number, ce: number): ReturnType<typeof hwp5FlowTable> => {
     const ft = hwp5FlowTable(records, k, ce, 0, charSize, numberPara)
@@ -676,12 +676,14 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       const tf = Math.max(!hasText && ft && (firstV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
         ft && !hasText ? overlapFloor(tableFloor, startPage, firstV) : 0)
       const top0 = stack && k === floats[0][0] ? stacked!.top : undefined
-      const place = () => ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop }) : null
+      const place = () => ft ? placeTable(ft, { segV: firstV, paraTop, hasText, body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop, spaceBefore: rec.data.length >= 10 ? spaceBefore?.(rec.data.readUInt16LE(8)) : undefined }) : null
       let placed = place()
       // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
       const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, placed?.flow?.pages)
       // 세지 않은 [0, 0] 줄도 칸 글 줄 자리로는 앞 줄 끝에 이어 다시 흘린다(hwpx/page-boundary.ts 와 같다)
-      if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }      const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
+      if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
+      // 센 [0, 0] 줄은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak, hwpx/page-boundary.ts 와 같다)
+      else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks) { ft.zeroBreak = true; placed = place() }      const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
       const flow = placed?.flow
       // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
       // 같은 문단 앞 표 아래로 이어 앵커 쪽 뒤 쪽에서 시작하는 표도 그 쪽(hwpx/page-boundary.ts 와 같다)

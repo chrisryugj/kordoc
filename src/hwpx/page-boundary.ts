@@ -182,13 +182,13 @@ function localColumns(root: Element, colPr: Element | null, bodyW: number): numb
  * 섹션 루트에서 top-level 문단별 페이지 배정을 계산한다.
  * 문단의 페이지 = 그 문단 내용이 시작되는 페이지 (명시 쪽나눔·첫 seg 역행 반영 후).
  */
-export function detectHwpxSectionPages(root: Element, charSize?: CharSize, trackChartPages = false, reflow?: (root: Element) => SectionPageDetect | null): SectionPageDetect {
+export function detectHwpxSectionPages(root: Element, charSize?: CharSize, trackChartPages = false, reflow?: (root: Element) => SectionPageDetect | null, spaceBefore?: (paraPrId: string) => number | undefined): SectionPageDetect {
   // 조판 캐시가 표 높이를 담지 않은 구간이 보이면 그 표의 문단부터 다음 쪽 나누기까지 다시 흘려 다시 센다(구간마다 한 번)
   const from = new Set<number>()
-  let d = detectPass(root, from, charSize, trackChartPages)
+  let d = detectPass(root, from, charSize, trackChartPages, spaceBefore)
   while (d.gapHost !== undefined && !from.has(d.gapHost) && from.size < 16) {
     from.add(d.gapHost)
-    d = detectPass(root, from, charSize, trackChartPages)
+    d = detectPass(root, from, charSize, trackChartPages, spaceBefore)
   }
   // reflowPages: 조판 캐시로 쪽을 못 센 구역은 렌더러가 다시 짜 그린 쪽으로 센다(page-reflow-fallback.ts)
   if (!d.usable && reflow) return reflow(root) ?? d
@@ -198,7 +198,7 @@ export function detectHwpxSectionPages(root: Element, charSize?: CharSize, track
 
 export type { CharSize }
 
-function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize | undefined, trackChartPages: boolean): SectionPageDetect & { gapHost?: number } {
+function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize | undefined, trackChartPages: boolean, spaceBefore?: (paraPrId: string) => number | undefined): SectionPageDetect & { gapHost?: number } {
   const section = findDescendant(root, "secPr")
   const paper = section && childElements(section).find(e => localName(e) === "pagePr")
   const colPr = findDescendant(root, "colPr")
@@ -524,14 +524,18 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const tf = Math.max(ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
           ft && paraText(p) === "" ? overlapFloor(tableFloor, startPage, segV) : 0)
         const top0 = stack && t === floats[0] ? stacked!.top : undefined
-        const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined }) : null
+        const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined, spaceBefore: spaceBefore?.(p.getAttribute("paraPrIDRef") ?? "") }) : null
         let placed = place()
         // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
         const zeroCells = placed?.flow ? tableIntraCells(t, true) : undefined
         const zeroBreaks = zeroCells ? bandBreaks(zeroCells) : strictBreaks
         const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, placed?.flow?.pages)
         // 세지 않은 [0, 0] 줄도 칸 글 줄 자리로는 앞 줄 끝에 이어 다시 흘린다(cellLines zeroShift)
-        if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
+        if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
+        // 센 [0, 0] 줄(textZero)은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak. rhwp issue6764 1613000
+        // 항공교통관제사 보고서 한컴 2020 PDF 155·156쪽: "7.2 안전 경고" 행의 두 줄 칸 둘이 둘째 줄을 0 에 적었다. 겹쳐 두면 행이 한 줄 높이라
+        // 155쪽에 다 들고 뒤 행이 한 쪽씩 당겨졌다)
+        else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks) { ft.zeroBreak = true; placed = place() }        const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
         // 같은 문단 앞 표 아래로 이어 앵커 쪽 뒤 쪽에서 시작하는 표도 그 쪽(#399: 다음 쪽 맨 위로 간 표 아래에 쌓인 표)
