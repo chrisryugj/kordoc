@@ -117,14 +117,17 @@ describe("render: 저장 첫 쪽 몫이 본문 바닥에서 끝나는 표", () =
   it("자란 행이 없어도 저장 몫 뒤에서 시작하는 행이 둘 이상이면 아래 여백에 두지 않고 가른다", async () => {
     // rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 425·426쪽: 3123 의 42행 표 저장 52578 = 본문 55844 − 3123 − 143, 잰 높이 65543.
     // 아래 여백(14172)까지 한 쪽에 그려 끝 여덟 행이 뒤 문단 위에 겹치고 쪽이 하나 모자랐다
-    const pages = async (n: number) => {
-      const doc = await docWith(para(2000, "", "", floatTable("T", Array(n).fill(1500), { declared: 65762 - 2000 - 141 - 101 })))
+    const pages = async (n: number, declared = 65762 - 2000 - 141 - 101) => {
+      const doc = await docWith(para(2000, "", "", floatTable("T", Array(n).fill(1500), { declared })))
       const r = await renderHwpxPages(doc)
       return [...r.pageSvgs].filter(([, svg]) => svg.includes(`>T행${n - 1}<`)).map(([n]) => n)
     }
     assert.deepEqual(await pages(45), [2])
-    // 저장 몫 뒤 행이 하나뿐이면 아래 여백 안에 둔다(issue5941: 둘째 행 안에서 끝나는 몫, 셋째 행까지 그 쪽)
-    assert.deepEqual(await pages(44), [1])
+    // 저장 몫 뒤 행이 하나뿐이면 아래 여백 안에 둔다(issue5941: 둘째 행 안에서 끝나는 몫이 그 행 칸 줄을 품는다(2200), 셋째 행까지 그 쪽)
+    // 몫이 43행 위 63000 에서 1400 들어가 칸 줄(1000 + 칸 여백 282)을 품는다 — 몫 뒤에서 시작하는 행은 44행 하나
+    assert.deepEqual(await pages(44, 63000 + 1400), [1])
+    // 몫이 행 안 520 에서 끝나 칸 줄을 못 품으면 그 행 위에서 갈렸다 — 그 행부터 둘이라 가른다(rhwp issue8842 hpv 한컴 2020 PDF 61·62쪽: 14행까지 + 493)
+    assert.deepEqual(await pages(44), [2])
   })
 })
 
