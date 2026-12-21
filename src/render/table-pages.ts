@@ -746,9 +746,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 칸 간격 표는 행 높이에 간격이 들어 있어 더 두지 않는다(같은 판 한컴 PDF: 간격 198 표의 마지막 행이 바닥 215 남기고 그 쪽 — 100 을 더 두면 넘겼다)
     // 칸 안 나눔 표라도 한 행 칸이 없어 칸 줄로 가를 수 없는 행(여러 행 칸만 걸친 행)은 행 바닥 + 바깥 아래 여백이 본문 바닥 안이어야 한다(rhwp issue10187
     // pps 한컴 2024 PDF 36·37쪽: 두 행 병합 칸 둘만 걸친 565 행이 앞 쪽 바닥 남은 610 에 바깥 아래 283 을 더하면 넘어 37쪽 맨 위)
-    // 쪽 맨 위에서 시작한 표의 첫 쪽도 이어진 쪽과 같이 100(rhwp issue10413 firstfrag_reserve_boundary 한컴 2020 PDF: 쪽 맨 위 6행 표들의 셋째 행이 바닥까지
+    // 쪽 맨 위(바깥 위 여백 아래 100 안)에서 시작한 표의 첫 쪽도 이어진 쪽과 같이 100(rhwp issue10413 firstfrag_reserve_boundary 한컴 2020 PDF: 쪽 맨 위 6행 표들의 셋째 행이 바닥까지
     // 93 남으면 다음 쪽, 103 남으면 그 쪽. 20 으로 50·93 남은 표의 셋째 행을 첫 쪽에 두어 두 쪽 모자랐다)
-    const topTable = page === 0 && ty - capAbove - MT < 2000
+    const topTable = page === 0 && ty - capAbove - MT - num(findChildByLocalName(tbl, "outMargin"), "top") < 100
     if (!first && y + h + (cellSplit ? (rowCells.length ? 0 : outB) : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 || topTable ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
     // 칸을 쪼개지 않는 표(나눔 TABLE)는 여러 행 칸이 묶은 행들을 쪼갤 수 없다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽
     // (한컴 PDF: 두 행 병합 칸 "3 BOM 자동 작성 정확도" 묶음의 첫 행이 앞 쪽에 들어도 두 행을 함께 다음 쪽 맨 위로)
