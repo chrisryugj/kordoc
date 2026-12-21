@@ -34,8 +34,8 @@ describe("list block markdown", () => {
 
   it("괄호 토큰은 균등배분 비율에서 빼고, 번호 빈칸 \"제 호\" 는 접지 않는다", () => {
     const text = (t: string) => blocksToMarkdown([{ type: "paragraph", text: t }]).trim()
-    // 입찰 서식 칸(rhwp hwp3-sample16): 4.26.2 는 "입찰공고\n(지명)번호" 였는데 "(지명)" 이 둘째 줄 비율을 2/3 으로 떨어뜨려 접지 않았다
-    assert.equal(text("입 찰 공 고\n(지명) 번 호"), "입찰공고\n(지명)번호")
+    // 입찰 서식 칸(rhwp hwp3-sample16): "(지명)" 이 둘째 줄 비율을 2/3 으로 떨어뜨려 접지 않았다. 접어도 괄호 토큰 옆 공백은 남는다
+    assert.equal(text("입 찰 공 고\n(지명) 번 호"), "입찰공고\n(지명) 번호")
     // 출입검사원증 서식(licbyl2 18272261): "제 호" 는 번호를 적는 빈칸이라 "년 월 일" 처럼 둔다
     assert.equal(text("제 호\n출입검사원증\n소속"), "제 호\n출입검사원증\n소속")
     // 괄호 아닌 낱말이 섞인 줄은 종전대로 접지 않는다
@@ -53,6 +53,16 @@ describe("list block markdown", () => {
     assert.equal(text("년 월 일\n신 청 인"), "년 월 일\n신청인")
     // "일 시" 만인 줄은 기입 빈칸이 아니라 이름표 "일시"
     assert.equal(text("일 시\n장 소"), "일시\n장소")
+  })
+
+  it("균등배분을 접어도 괄호 토큰 옆 공백은 남긴다", () => {
+    const text = (t: string) => blocksToMarkdown([{ type: "paragraph", text: t }]).trim()
+    // 과태료 기준 칸(licbyl-byl2 18337821 PDF): 번호 "(1)" 은 균등배분 글자가 아니다. 다 지우면 "(1)주\n단위" 가 됐다
+    assert.equal(text("(1) 주\n단 위\n보고의\n경우"), "(1) 주\n단위\n보고의\n경우")
+    assert.equal(text("류(class)\n절 (section)"), "류(class)\n절 (section)")
+    assert.equal(text("(1) 개 요 서"), "(1) 개요서")
+    // 줄 앞 공백은 괄호 토큰 앞이라도 지운다
+    assert.equal(text("신 청 인\n (시행자)"), "신청인\n(시행자)")
   })
 
   it("still prefixes other bullet symbols and plain items", () => {

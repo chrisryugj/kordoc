@@ -165,6 +165,19 @@ export function isBlankUnitLine(line: string): boolean {
   return singles.length > 0 && singles.every(t => /[년월일시분초제호]/.test(t)) && !singles.every(t => /[일시]/.test(t))
 }
 
+/**
+ * 균등배분을 접을 때 남길 공백: 괄호로 싼 토큰("(1)"·"(인)"·"(section)")과 옆 토큰 사이. 괄호 토큰은 균등배분 글자가 아니라 번호·풀이라
+ * 다 지우면 "(1) 주\n단 위" 가 "(1)주\n단위" 가 됐다. text 의 i 자리 공백 기준(이어진 공백은 건너 본다), 줄 앞뒤 공백은 남기지 않는다
+ */
+export function isParenGap(text: string, i: number): boolean {
+  const before = text.slice(0, i).match(/(\S*) *$/)![1]
+  const after = text.slice(i).match(/^ *(\S*)/)![1]
+  return before !== "" && after !== "" && (/^\(.*\)$/.test(before) || /^\(.*\)$/.test(after))
+}
+
+/** 균등배분 접기: 괄호 토큰 옆(isParenGap) 밖의 공백을 지운다 */
+const squeezeSpaces = (line: string): string => line.replace(/ /g, (_: string, i: number) => isParenGap(line, i) ? " " : "")
+
 /** HWP PUA 특수문자 및 도형 대체텍스트 제거 — 모든 포맷 공통 (roundtrip 재현도 이 함수를 쓴다) */
 export function sanitizeText(text: string): string {
   // NUL 은 글이 아니다 — 일부 PDF 글꼴이 글리프를 U+0000 에 매겨 마크다운·JSON 소비자가 끊기고 escapeGfm 의 NUL 필러와 겹친다
@@ -174,7 +187,7 @@ export function sanitizeText(text: string): string {
     .replace(/  +/g, " ")
     .trim()
   // 균등배분 스페이스 정리 ("현 장 대 응 단 장" → "현장대응단장")
-  if (isEvenlySpaced(result)) result = result.split("\n").map(line => isBlankUnitLine(line) ? line : line.replace(/ /g, "")).join("\n")
+  if (isEvenlySpaced(result)) result = result.split("\n").map(line => isBlankUnitLine(line) ? line : squeezeSpaces(line)).join("\n")
   return result
 }
 
@@ -188,7 +201,8 @@ export const JOINED_CELL_TEXTS = new WeakMap<IRBlock, string[]>()
 export function sanitizeBlockText(b: IRBlock, text: string): string {
   const out = sanitizeText(text)
   const parts = JOINED_CELL_TEXTS.get(b)
-  if (!parts || out.includes(" ") || parts.join(" ") !== text) return out
-  const cells = parts.map(p => sanitizeText(p).replace(/ /g, ""))
-  return cells.join("") === out ? cells.filter(Boolean).join(" ") : out
+  // 접은 글에 괄호 토큰 옆 밖의 공백이 남았으면 접지 않은 글이다. 칸 경계 공백이 괄호 토큰 옆이라 남은 글("(가) 상중하")도 칸마다 다시 띄운다
+  if (!parts || squeezeSpaces(out) !== out || parts.join(" ") !== text) return out
+  const cells = parts.map(p => squeezeSpaces(sanitizeText(p)))
+  return cells.join("").replace(/ /g, "") === out.replace(/ /g, "") ? cells.filter(Boolean).join(" ") : out
 }

@@ -16,7 +16,7 @@ import { deflateSync, inflateSync } from "zlib"
 const PNG_TEXT_MAX = 16 * 1024 * 1024
 import { readZipEntry } from "./hwpx/parser-shared.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
-import { isBlankUnitLine, isEvenlySpaced } from "./table/md-escape.js"
+import { isBlankUnitLine, isEvenlySpaced, isParenGap } from "./table/md-escape.js"
 
 const CFB = cfb as { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } }
 
@@ -256,7 +256,7 @@ function truncatedTail(text: string, ctx: ScrubCtx): RedactHit | null {
 }
 
 /**
- * 파서가 내보내는 모양으로 본 글과 원문 자리: sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸, 균등배분(isEvenlySpaced)은 기입 빈칸 줄 밖의 공백을 다 지운다.
+ * 파서가 내보내는 모양으로 본 글과 원문 자리: sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸, 균등배분(isEvenlySpaced)은 기입 빈칸 줄과 괄호 토큰 옆(isParenGap) 밖의 공백을 다 지운다.
  * 원문과 같으면 null
  */
 function parserView(text: string): { text: string; pos: number[] } | null {
@@ -270,7 +270,7 @@ function parserView(text: string): { text: string; pos: number[] } | null {
   let line = 0
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\n") line++
-    if (text[i] !== " " || ((!squeeze || keepLine[line]) && text[i - 1] !== " ")) pos.push(i)
+    if (text[i] !== " " || ((!squeeze || keepLine[line] || isParenGap(text, i)) && text[i - 1] !== " ")) pos.push(i)
   }
   return { text: pos.map((i) => text[i]).join(""), pos }
 }

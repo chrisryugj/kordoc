@@ -327,6 +327,9 @@ describe("리터럴 — 본문에서 찾은 값을 문맥 없는 자리까지", 
     assert.deepEqual(findPii("홍 길 동 (서명)", ctx).map((h) => h.masked), ["홍 ● ●"])
     // 기입 빈칸 줄 "제 호" 는 파서가 띄운 채 두고 이름표 줄만 붙인다 — 자리 대응이 줄마다 맞아야 한다
     assert.deepEqual(findPii("제 호\n홍 길 동", ctx).map((h) => h.masked), ["홍 ● ●"])
+    // 괄호 토큰 옆 공백도 파서가 남긴다 — 그 공백을 넘는 리터럴도 자리가 맞아야 한다
+    const paren = { ...ctx, literals: [{ norm: "(1) 홍길동", value: "(1) 홍길동", masked: "(1) 홍●●", rule: "name" as RedactRule }] }
+    assert.deepEqual(findPii("(1) 홍 길 동\n주무관", paren).map((h) => h.masked), ["(1) 홍 ● ●"])
     assert.deepEqual(findPii("홍 길 동 사 업 부 장 님", ctx).map((h) => h.masked), []) // 붙이면 "홍길동사업부장님" — 뒤가 조사 아닌 한글
     assert.deepEqual(findPii("홍 길동이 오면", ctx).map((h) => h.masked), []) // 한 글자 토큰이 70% 미만 — 파서도 붙이지 않는다
     // 두 칸 공백 — 파서는 한 칸으로 내보낸다 (토지 조서 칸의 "…아파트  204동")
