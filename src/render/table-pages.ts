@@ -106,13 +106,16 @@ function cellLines(c: CellModel, bodyH?: number): [number, number][] {
 /** 칸 안에 띄워 놓는 그림·도형 요소 */
 const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
 
+/** 칸 줄로 더한 그림 상자 — 상자 위(앵커 줄 위 + 위 오프셋), 앵커 줄 위, 바깥 위 여백 */
+interface FloatLine { el: Element; top: number; anchor: number; omT: number }
+
 /**
  * 칸 줄에 문단 기준 위아래 배치 그림·도형(글자처럼 아님, 캡션 없음)이 다음 문단 줄과 칸 저장 높이 아래로 삐져나오면(캐시가 그림 높이를 담지 않음)
  * 그 상자를 한 덩어리 줄로 더한다. 그림은 쪽에서 갈리지 않는다: 칸 나눔 행은 그림 앞 줄까지 이 쪽, 그림은 다음 쪽
  * (쪽 프리패스 hwp-table-lines cellLines 와 같은 판정. rhwp issue8627 한컴 2020 PDF: 쪽 바닥 1×2 표 칸의 라벨 줄 넷은 1쪽, 칸 저장 높이 14897 을
  * 넘는 그림 11595 는 2쪽. 행째 다음 쪽으로 옮기면 라벨이 2쪽이었다)
  */
-function cellLinesWithFloats(c: CellModel, bodyH: number): [number, number][] {
+function cellLinesWithFloats(c: CellModel, bodyH: number, floats?: FloatLine[]): [number, number][] {
   const boxes = cellLineBoxes(c, bodyH)
   const out = boxes.map(b => [b.top, b.bottom] as [number, number])
   if (!c.sub) return out
@@ -137,6 +140,7 @@ function cellLinesWithFloats(c: CellModel, bodyH: number): [number, number][] {
       // 줄이 앞 줄 끝에서 그림 높이만큼 내려가 있거나 칸 저장 높이가 그림을 품으면 캐시가 그림을 담았다
       if (raw - rawEnd >= d - 100 || (next !== undefined ? next - raw >= d - 100 : c.h + 100 >= raw + d + c.marginT + c.marginB)) continue
       out.push([anchor + vo, anchor + d])
+      floats?.push({ el: o, top: anchor + vo, anchor, omT: num(om, "top") })
       grown = true
     }
     const last = segs[segs.length - 1]
@@ -584,7 +588,11 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       // 1쪽, 쪽 높이만 1·2199 짧은 row462·row2660 은 라벨까지 2쪽, 표 sz 12057 로 갈라 저장한 gap-save 는 라벨이 1쪽)
       const savedRowH = maxOf(rowCells.map(c => c.h), 0)
       const savedFits = y + savedRowH + outB <= pageBottom || (nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100)
-      const lines = new Map(rowCells.map(c => [c.el, savedFits ? cellLinesWithFloats(c, BODY_H) : cellLines(c, BODY_H)] as const))
+      const floats = new Map(rowCells.map(c => [c.el, [] as FloatLine[]] as const))
+      const lines = new Map(rowCells.map(c => [c.el, savedFits ? cellLinesWithFloats(c, BODY_H, floats.get(c.el)) : cellLines(c, BODY_H)] as const))
+      // 그림 상자 위에서 갈렸는데 앵커 줄은 그 위(앞 조각)면 그림은 다음 조각 맨 위에 옮겨 그린다 — 앵커 줄 자리에 그리면 앞 쪽 바닥 밖이다
+      // (rhwp issue10185 haccp 한컴 2020 PDF 44·45쪽: vertOffset 1489 로 칸 빈 문단에 앵커한 그림, 44쪽 바닥에 빈 칸 조각, 그림은 45쪽 맨 위)
+      let movedFloats: Map<Element, number> | undefined
       // 행 첫 줄은 뒤 줄이 있으면 줄 간격까지 이 쪽에 들어야 한다 — 아니면 행째 다음 쪽(같은 판 한컴 PDF: 남은 19pt 에 첫 줄 12pt + 칸 여백은 들지만
       // 간격 7.2pt 를 더하면 넘치는 과태료 표 행이 다음 쪽 맨 위. 줄 하나뿐인 칸은 간격을 안 본다 — 가운데 정렬 한 줄 칸은 그 쪽에서 갈린다)
       const sp0 = new Map(rowCells.map(c => { const b = cellLineBoxes(c, BODY_H)[0]; return [c.el, b ? num(b.seg, "spacing") : 0] as const }))
@@ -623,7 +631,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
             return (va === "CENTER" ? (h + e) / 2 : va === "BOTTOM" ? h : e) <= avail
           })
           if ((nested || carry) && avail > 0) {
-            pieces.push({ page, y, h: avail, range: new Map(rowCells.map(c => [c.el, [from.get(c.el) ?? 0, Number.POSITIVE_INFINITY]])) })
+            pieces.push({ page, y, h: avail, range: new Map(rowCells.map(c => [c.el, [from.get(c.el) ?? 0, Number.POSITIVE_INFINITY]])), place: movedFloats })
+            movedFloats = undefined
             for (const c of rowCells) from.set(c.el, Number.POSITIVE_INFINITY)
             page++; y = contTop; first = true; h -= avail
             continue
@@ -638,11 +647,16 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           page++; y = contTop; first = true
           continue
         }
-        pieces.push({ page, y, h: avail, range: new Map(cuts.map(([el, a, b]) => [el, [a, b]])) })
-        for (const [el, , b] of cuts) from.set(el, b)
+        pieces.push({ page, y, h: avail, range: new Map(cuts.map(([el, a, b]) => [el, [a, b]])), place: movedFloats })
+        movedFloats = undefined
+        for (const [el, , b] of cuts) {
+          from.set(el, b)
+          const c = rowCells.find(x => x.el === el)!
+          for (const f of floats.get(el) ?? []) if (f.top === b && f.anchor < b) (movedFloats ??= new Map()).set(f.el, contTop + c.marginT + f.omT)
+        }
         page++; y = contTop; first = true; h = rem
       }
-      pieces.push({ page, y, h, range: new Map(rowCells.map(c => [c.el, [from.get(c.el) ?? 0, Number.POSITIVE_INFINITY]])) })
+      pieces.push({ page, y, h, range: new Map(rowCells.map(c => [c.el, [from.get(c.el) ?? 0, Number.POSITIVE_INFINITY]])), place: movedFloats })
       out.push(pieces)
       y += h; first = false
       continue
