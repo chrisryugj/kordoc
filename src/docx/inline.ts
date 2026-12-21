@@ -12,12 +12,17 @@ import { effectiveChildElements, findElements, getAttr, getChildElements, inline
 
 // ─── 각주 파싱 ─────────────────────────────────────────
 
-/** 각주 글 안의 인라인 수집에 넘기는 빈 표 — 각주 안 각주 참조·관계(링크 주소)는 읽지 않는다(종전과 같다) */
+/** 각주 글 안의 인라인 수집에 넘기는 빈 표: 각주 안 각주 참조는 읽지 않는다 */
 const NO_NOTES: Map<string, string> = new Map()
-const NO_RELS: Map<string, string> = new Map()
 
-/** 각주(footnotes.xml) 또는 미주(endnotes.xml, kind "endnote" — id 앞에 "e:" 를 붙여 같은 표에 둔다) */
-export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "footnote" | "endnote" = "footnote"): Map<string, string> {
+/**
+ * 각주(footnotes.xml) 또는 미주(endnotes.xml, kind "endnote" — id 앞에 "e:" 를 붙여 같은 표에 둔다).
+ * rels 는 그 파트의 관계(word/_rels/footnotes.xml.rels·endnotes.xml.rels): 각주 안 링크(w:hyperlink r:id)의 주소가 든다.
+ * 종전엔 읽지 않아 각주 출처의 주소가 경고 없이 빠졌다
+ */
+export function parseFootnotes(
+  xml: string, warnings?: ParseWarning[], kind: "footnote" | "endnote" = "footnote", rels: Map<string, string> = new Map(),
+): Map<string, string> {
   const doc = parseXml(xml, warnings, `word/${kind}s.xml`)
   const notes = new Map<string, string>()
   const fnElements = findElements(doc, kind)
@@ -29,7 +34,7 @@ export function parseFootnotes(xml: string, warnings?: ParseWarning[], kind: "fo
     const texts: string[] = []
     // mc:Fallback 은 mc:Choice 글상자의 사본이라 건너뛴다: 각주 안 글상자 글이 두 번 나왔다
     for (const p of findElements(fn, "p", true)) {
-      const t = collectInline(p, NO_NOTES, NO_RELS).text.replace(/\s*\n\s*/g, " ")
+      const t = collectInline(p, NO_NOTES, rels).text.replace(/\s*\n\s*/g, " ")
       if (t) texts.push(t)
     }
     notes.set(kind === "endnote" ? `e:${id}` : id, texts.join(" ").trim())
