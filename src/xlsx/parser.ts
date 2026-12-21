@@ -19,7 +19,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
 import { XlsxImages } from "./sheet-pictures.js"
 import { sheetComments } from "./sheet-comments.js"
-import { applySheetLinks } from "./sheet-links.js"
+import { applySheetLinks, hyperlinkFormula, type SheetLink } from "./sheet-links.js"
 import { decodeXstring } from "./xstring.js"
 import { elementChildren, localName } from "../shared/xml.js"
 import { locateMemoBlocks } from "../memo-notes.js"
@@ -564,8 +564,9 @@ function parseWorksheet(
   part?: string,
   digitXfs?: Map<number, DigitFormat>,
   percentXfs?: Map<number, PercentDigits>,
-): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number } {
+): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[] } {
   const rows = new Map<number, string[]>()
+  const links: SheetLink[] = [] // HYPERLINK 수식 칸의 주소
   let maxCol = -1
   let prevRow = -1 // 직전 행 번호 — r 부재 행의 순차 유도용 (ECMA-376: r은 optional)
   let doc: Document | undefined // 마지막 묶음 — sheetData 뒤(병합 목록)가 담긴 문서
@@ -638,8 +639,12 @@ function parseWorksheet(
         // t 없는 <v></v> 는 값을 저장하지 않는 프로그램이 쓴 꼴이라 수식, t="str" 이어도 <v> 가 아예 없으면 결과가 없어 수식이다.
         // 공유 수식은 둘째 칸부터 <f/> 에 글이 없다("=" 하나만 나갔다)
         const computedEmpty = type === "str" && vElements.length > 0
-        const formula = !value && !computedEmpty && fElements.length > 0 ? getTextContent(fElements[0]) : ""
-        if (formula.trim()) value = `=${cellText(formula)}`
+        const formula = fElements.length > 0 ? getTextContent(fElements[0]) : ""
+        const link = hyperlinkFormula(formula), uncomputed = !value && !computedEmpty && formula.trim() !== ""
+        // HYPERLINK 의 결과는 둘째 인자 그대로라 상수면 계산한 적이 없어도 화면 글을 안다
+        if (uncomputed) value = link?.label !== undefined ? cellText(link.label) : `=${cellText(formula)}`
+        // 수식 글을 낸 칸은 주소가 글에 보이니 두지 않는다. "#시트!A1" 은 이 문서 안 위치라 바깥 주소가 아니다
+        if (link && !(uncomputed && link.label === undefined) && !link.target.startsWith("#")) links.push({ row: pos.row, col: pos.col, target: link.target })
 
         // 행은 희소(Map), 행 안도 희소 — 열 끝(XFD)까지 받으니 앞 빈 칸을 채우면 먼 칸 하나가 1만 6천 칸을 깐다
         let row = rows.get(pos.row)
@@ -669,7 +674,7 @@ function parseWorksheet(
     }
   }
 
-  return { rows, merges, maxCol }
+  return { rows, merges, maxCol, links }
 }
 
 // ─── 메인 파서 ─────────────────────────────────────────
@@ -788,8 +793,8 @@ export async function parseXlsxDocument(
 
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
-      const { rows, merges, maxCol } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
-      await applySheetLinks(zip, sheetPath, sheetXml, rows)  // 칸 하이퍼링크 → "[글](주소)"
+      const { rows, merges, maxCol, links } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
+      await applySheetLinks(zip, sheetPath, sheetXml, rows, links)  // 칸 하이퍼링크·HYPERLINK 수식 → "[글](주소)"
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       for (const b of sheetBlocks) blocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
