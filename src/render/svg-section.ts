@@ -149,6 +149,8 @@ export function renderSectionToPages(
     let pendingCol = -1, pendingColY = 0
     /** 쪽을 넘는 어울림 표가 끝나는 쪽 — 뒤 문단은 옮기지 않고 쪽 수만 늘린다 */
     let floatEnd = 0
+    /** 본문 바닥을 넘어 다음 쪽 맨 위로 넘긴 그림이 차지한 쪽과 그 쪽 첫 줄 자리(그림 몫) */
+    const picPages = new Map<number, number>()
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
     let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
@@ -218,8 +220,10 @@ export function renderSectionToPages(
           } else {
             // 쪽 바닥을 넘친 줄 뒤에 그보다 조금 위(본문 아래 절반)로 저장된 빈 문단은 새 쪽이 아니다 — 쪽 바닥에 겹쳐 저장된 빈 줄
             // (한컴 PDF: 본문 55559 를 넘친 55174 빈 문단 뒤 54674 빈 문단이 같은 쪽. 새 쪽으로 읽어 편람에 빈 쪽이 넷 생겼다)
+            // 다음 쪽 맨 위로 넘긴 그림 몫 자리에 저장된 빈 문단은 그 그림 쪽 첫 문단이다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 162쪽:
+            // 앞 쪽 바닥을 넘친 빈 줄 65363 뒤 60135 빈 문단 = 넘긴 원고 그림 60135 아래)
             const tailBlank = v < prevV && paraFirst && prevEnd > BODY_H && v > BODY_H / 2 && segEls.length === 1 &&
-              !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
+              !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText) && !(Math.abs((picPages.get(cur + 1) ?? NaN) - v) <= 100)
             // 앞 문단이 개체·글 없는 빈 줄이고 이 문단(줄·떠 있는 개체)을 그 뒤에 이어도 본문에 들면 같은 vertpos 는 새 쪽이 아니다 — 한컴 캐시라면
             // 앞 줄 끝에 저장했다(rhwp stored-nested-content-flow 합성 입력 22개 한컴 2020 PDF 1쪽: 구역 정의만 든 빈 첫 문단과 다음 문단이 모두 vertpos 0)
             const blankFits = paraFirst && v === prevV && !!prevSeg && prevSeg.p !== p && p.getAttribute("columnBreak") !== "1" && (() => {
@@ -312,24 +316,31 @@ export function renderSectionToPages(
             if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
               && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H
               // 줄이 문단 맨 위에 저장됐을 때만(앞 개체에 밀려 내려간 줄은 문단 위가 아니다. rhwp issue5714 vietnam_labor_report 한컴 2020 PDF 96쪽:
-              // 표 25090 과 그림 20859 를 품은 문단 줄이 63271 에 저장, 그림은 96쪽에 들었다)
-              && v0 - (paraTops.get(p) ?? 0) <= 100) {
-              // 다음 쪽 첫 문단 = 앞 줄보다 위에 저장된 첫 최상위 문단
-              const at = topPs.indexOf(p)
-              let last = segEls.length ? num(segEls[segEls.length - 1], "vertpos") : v0, nextTop: number | undefined
-              for (let j = at + 1; j < topPs.length && nextTop === undefined; j++) {
+              // 표 25090 과 그림 20859 를 품은 문단 줄이 63271 에 저장, 그림은 96쪽에 들었다). 쪽 첫 문단은 줄 자리가 문단 위다
+              && (pagesOf[0] !== prevPage0 || v0 - (paraTops.get(p) ?? 0) <= 100)) {
+              // 앞 그림이 이미 다음 쪽을 차지했으면 그다음 쪽이다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 160~162쪽: 한 쪽 바닥에 앵커한
+              // 원고 그림 둘이 차례로 다음 두 쪽 맨 위, 두 번째 되감긴 줄 63443 = 둘째 그림 몫). 그 쪽 첫 문단 = 앞 줄보다 위에 저장된 몇 번째 최상위 문단
+              let target = pagesOf[0] + 1
+              while (picPages.has(target)) target++
+              const at = topPs.indexOf(p), resets: number[] = []
+              let last = segEls.length ? num(segEls[segEls.length - 1], "vertpos") : v0
+              for (let j = at + 1; j < topPs.length && resets.length < target - pagesOf[0]; j++) {
                 const lsa = findChildByLocalName(topPs[j], "linesegarray")
                 const ss = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
                 if (!ss.length) continue
-                if (num(ss[0], "vertpos") < last) nextTop = num(ss[0], "vertpos")
+                if (num(ss[0], "vertpos") < last) resets.push(num(ss[0], "vertpos"))
                 last = num(ss[ss.length - 1], "vertpos")
               }
+              const nextTop = resets[target - pagesOf[0] - 1]
               // 바로 뒤가 쪽 나누기 문단이어도 그림은 다음 쪽에 혼자, 쪽 나누기 문단은 그다음 쪽(rhwp issue5941 native-neartop-reset 한컴 2020 PDF
               // 128~130쪽: 54834 에 앵커한 그림 32374 가 본문 71150 을 넘어 129쪽에 혼자, 뒤 쪽 나누기 문단은 130쪽. 앵커 쪽 바닥에 그려 용지 밖으로 나갔다)
-              const breakNext = topPs[at + 1]?.getAttribute("pageBreak") === "1"
-              if ((nextTop !== undefined && Math.abs(nextTop - vo - need) <= 100) || breakNext) {
-                backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(om, "top") })
-                floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
+              const breakNext = target === pagesOf[0] + 1 && topPs[at + 1]?.getAttribute("pageBreak") === "1"
+              // 다음 쪽 첫 줄이 세로 오프셋 없이 그림 높이 자리여도 같다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 166쪽: 오프셋 2250 으로 앵커한
+              // 원고 그림 57445, 다음 쪽 첫 문단 57445)
+              if ((nextTop !== undefined && (Math.abs(nextTop - vo - need) <= 100 || Math.abs(nextTop - need) <= 100)) || breakNext) {
+                backPlace.set(o.el, { page: target, y: MT + num(om, "top") })
+                picPages.set(target, nextTop ?? NaN)
+                floatEnd = Math.max(floatEnd, target)
                 // 뒤 문단 쪽: 앵커 쪽에 이어진 문단은 그 쪽에 남고(되감기지 않은 문단), 되감긴 문단은 그림 쪽, 쪽 나누기 문단은 그다음 쪽
                 if (pagesOf[0] + 1 > pendingEnd) { pendingEnd = pagesOf[0] + 1; pendingEndY = need; pendingTopY = Number.POSITIVE_INFINITY; pendingOver = false }
               }

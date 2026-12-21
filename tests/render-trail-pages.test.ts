@@ -235,6 +235,40 @@ describe("render: 본문 바닥을 넘는 문단 기준 그림", () => {
   })
 })
 
+describe("render: 본문 바닥을 넘는 그림이 잇달 때", () => {
+  // rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 159~168쪽: 쪽 바닥에 앵커한 원고 그림(한 쪽 크기)이 잇달아 다음 쪽 맨 위로 넘어간다.
+  // 앵커 쪽 바닥에 그려 그림이 용지 밖으로 잘리고 원고 쪽이 겹쳤다
+  const pic = (id: string, h: number) => `<hp:pic id="${id}" zOrder="1" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"><hp:sz width="40000" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+    `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="${id}"/></hp:pic>`
+  const placed = async (body: string, ids: string[], texts: string[]) => {
+    const r = await renderHwpxPages(await docWith(body))
+    return [...ids.map(id => r.scene.regions.find(g => g.type === "image" && g.sourceId === id)?.page),
+      ...texts.map(t => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n))]
+  }
+
+  it("앞 그림이 다음 쪽을 차지했으면 뒤 그림은 그다음 쪽 맨 위, 그 쪽 첫 빈 문단은 앞 쪽 바닥에 겹친 줄이 아니다", async () => {
+    // 한 쪽 바닥(61541·65381)에 앵커한 그림 둘(62678·63443)이 차례로 다음 두 쪽 맨 위, 두 번째 되감긴 줄 63443 = 둘째 그림 몫.
+    // 그다음 쪽 첫 빈 문단 60135 는 앞 쪽 바닥을 넘친 줄(65363) 뒤라도 그 쪽 그림(60135) 몫 자리라 새 쪽이다
+    // 1쪽: A(60000 앵커, 52000) · B(61600 앵커, 50000) / 2쪽: A 아래 52000, 53600 에 C(45000) / 3쪽: B 아래 50000, 바닥 넘친 65000 / 4쪽: C 아래 빈 45000, 46600
+    assert.deepEqual(await placed(para(58400, "앞") + para(60000, "", "", pic("A", 52000)) + para(61600, "", "", pic("B", 50000)) +
+      para(52000, "둘째쪽") + para(53600, "", "", pic("C", 45000)) + para(50000, "셋째쪽") + para(65000) + para(45000) + para(46600, "넷째쪽"),
+      ["A", "B", "C"], ["둘째쪽", "셋째쪽", "넷째쪽"]), [2, 3, 4, [2], [3], [4]])
+  })
+
+  it("세로 오프셋을 둔 그림도 다음 쪽 첫 문단이 그림 높이 자리면 다음 쪽 맨 위", async () => {
+    // 63120 에 세로 오프셋 2250 으로 앵커한 그림 57445, 다음 쪽 첫 문단 57445(오프셋 없이 그림 높이)
+    const off = pic("E", 40000).replace(`vertOffset="0"`, `vertOffset="2250"`)
+    assert.deepEqual(await placed(para(58400, "앞") + para(60000, "", "", off) + para(40000, "둘째쪽"), ["E"], ["둘째쪽"]), [2, [2]])
+  })
+
+  it("쪽 첫 문단에 앵커한 그림도 본문 바닥을 넘으면 다음 쪽 맨 위", async () => {
+    // 쪽 첫 문단(62946, 앞 쪽에서 넘어온 그림 아래)에 앵커한 그림 61640 이 다음 쪽 맨 위, 다음 쪽 첫 문단 61640
+    assert.deepEqual(await placed(para(58400, "앞") + para(60000, "", "", pic("A", 40000)) + para(40000, "", "", pic("D", 30000)) + para(30000, "셋째쪽"),
+      ["A", "D"], ["셋째쪽"]), [2, 3, [3]])
+  })
+})
+
 describe("render: 망가진 조판 캐시 판정과 떠 있는 표", () => {
   it("vertpos 0 문단이 잇달아도 쪽 높이 떠 있는 표를 품었으면 망가진 캐시가 아니다", async () => {
     // rhwp mafra-local-agri-rd-rfp-2027 한컴 2020 PDF 29쪽: 문단마다 쪽 높이(69732) 과제 표 하나, 줄은 모두 vertpos 0. 떠 있는 표 높이를 빼고 세어
