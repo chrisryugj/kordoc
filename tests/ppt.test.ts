@@ -856,6 +856,12 @@ describe("PPT 링크·표·메모 검토", () => {
     assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup([numbered, cell([10, 0, 20, 10], "옆")])] }])), [[[["준비물\na) 시약\nb) 장갑", 1, 1], ["옆", 1, 1]]]])
   })
 
+  it("표 칸의 글머리표 문단은 '- ' 를 글 앞에, 꺼진 문단은 그대로(PPTX 표 칸과 같다)", async () => {
+    const text = "준비물\r시약\r장갑"
+    const bulleted = shape({ anchor: [0, 0, 10, 10], text: [OTHER, text], style: styleOf(text, [[0, false], [0, true], [1, true]]) })
+    assert.deepEqual(cellsOf(await md([{ shapes: [tableGroup([bulleted, cell([10, 0, 20, 10], "옆")])] }])), [[[["준비물\n- 시약\n- 장갑", 1, 1], ["옆", 1, 1]]]])
+  })
+
   it("메모가 붙은 제목의 쪽 번호 자리는 제목 블록처럼 슬라이드 번호로", async () => {
     const title = shape({ ph: PT_TITLE, text: [TITLE, "1부 *"], after: [rec(0x0fd8, u32(3))] })
     const r = await md([{ shapes: [title], tags: pp10Tags([comment({ text: "확인" })]) }])
