@@ -42,6 +42,19 @@ describe("list block markdown", () => {
     assert.equal(text("각 과\n및 각 안전센터"), "각 과\n및 각 안전센터")
   })
 
+  it("줄 하나인 글은 괄호 토큰도 종전대로 세고, 기입 빈칸 줄은 균등배분 칸 안에서도 띄운 채 둔다", () => {
+    const text = (t: string) => blocksToMarkdown([{ type: "paragraph", text: t }]).trim()
+    // 괄호 토큰을 줄 하나인 글에서도 빼면 직함과 이름이 붙었다 (연구 보고서 서명란, 공정위 의결서)
+    assert.equal(text("연구책임자 차 우 규 (인)"), "연구책임자 차 우 규 (인)")
+    assert.equal(text("(1) 개 요"), "(1) 개 요")
+    assert.equal(text("수 신 (신청인)"), "수 신 (신청인)")
+    // 출입검사원증 서식(licbyl2 18272261 PDF): 이름표 줄은 접고 번호 빈칸 "제 호" 줄은 둔다
+    assert.equal(text("제 호\n출입검사원증\n소 속\n직 급\n성 명"), "제 호\n출입검사원증\n소속\n직급\n성명")
+    assert.equal(text("년 월 일\n신 청 인"), "년 월 일\n신청인")
+    // "일 시" 만인 줄은 기입 빈칸이 아니라 이름표 "일시"
+    assert.equal(text("일 시\n장 소"), "일시\n장소")
+  })
+
   it("still prefixes other bullet symbols and plain items", () => {
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "○ 추진 배경" }]).trim(), "- ○ 추진 배경")
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "항목" }]).trim(), "- 항목")

@@ -144,14 +144,25 @@ export function isEvenlySpaced(text: string): boolean {
   const lines = text.split("\n").map(line => line.split(" ").filter(Boolean))
   const tokens = lines.flat()
   // 한글 1글자 토큰만 카운트 — ASCII 특수문자(< > & 등)는 균등배분이 아님.
-  // 괄호로 싼 토큰("(지명)"·"(한자)")은 이름표에 덧붙인 풀이라 비율에서 뺀다: "입 찰 공 고\n(지명) 번 호" 의 둘째 줄이 2/3 으로 떨어져 칸 전체를 접지 않았다
+  // 여러 줄 칸의 괄호로 싼 토큰("(지명)"·"(한자)")은 이름표에 덧붙인 풀이라 비율에서 뺀다: "입 찰 공 고\n(지명) 번 호" 의 둘째 줄이 2/3 으로 떨어져 칸 전체를 접지 않았다.
+  // 줄 하나인 글은 종전대로 센다: 빼면 "연구책임자 차 우 규 (인)" 이 3/4 로 올라 "연구책임자차우규(인)" 이 된다
+  const multiLine = lines.length > 1
   return tokens.length >= 3 && lines.every(line => {
-    const words = line.filter(t => !/^\(.*\)$/.test(t))
+    const words = multiLine ? line.filter(t => !/^\(.*\)$/.test(t)) : line
     return words.length < 2 || words.filter(isHangulSyllable).length / words.length >= 0.7
   })
     // 법령 별지서식의 기입 빈칸("년   월   일", "시   분")은 균등배분이 아니라 날짜·시각
     // 단위 사이를 비워 둔 것 — 한 글자 토큰이 전부 단위 글자면 붙이지 않는다 (v4.12.1). 번호 빈칸 "제   호" 도 같다
     && !tokens.every(t => !isHangulSyllable(t) || /[년월일시분초제호]/.test(t))
+}
+
+/**
+ * 기입 빈칸 줄("제   호", "년   월   일", "시   분"): 한 글자 토큰이 모두 날짜·시각·번호 단위 글자인 줄. 균등배분 칸 안에서도 이 줄은 띄운 채 둔다
+ * (출입검사원증 칸 "제 호\n출입검사원증\n소 속" 의 이름표만 접는다). "일 시" 만인 줄은 기입 빈칸이 아니라 이름표 "일시" 라 접는다
+ */
+export function isBlankUnitLine(line: string): boolean {
+  const singles = line.split(" ").filter(isHangulSyllable)
+  return singles.length > 0 && singles.every(t => /[년월일시분초제호]/.test(t)) && !singles.every(t => /[일시]/.test(t))
 }
 
 /** HWP PUA 특수문자 및 도형 대체텍스트 제거 — 모든 포맷 공통 (roundtrip 재현도 이 함수를 쓴다) */
@@ -163,7 +174,7 @@ export function sanitizeText(text: string): string {
     .replace(/  +/g, " ")
     .trim()
   // 균등배분 스페이스 정리 ("현 장 대 응 단 장" → "현장대응단장")
-  if (isEvenlySpaced(result)) result = result.replace(/ /g, "")
+  if (isEvenlySpaced(result)) result = result.split("\n").map(line => isBlankUnitLine(line) ? line : line.replace(/ /g, "")).join("\n")
   return result
 }
 
