@@ -42,3 +42,23 @@ describe("render: 본문 아래 끝을 넘어 누적 저장된 줄", () => {
     assert.ok(Math.abs(yOf(2, "문단 35") - yOf(2, "문단 34") - 20) < 0.1)
   })
 })
+
+describe("render: 본문 아래 끝을 조금 넘친 구역 끝 줄", () => {
+  it("뒤 줄이 없는 글 줄은 바닥이 본문을 넘으면 다음 쪽 맨 위", async () => {
+    // rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF 6쪽: 본문 65767 에 89 넘친 끝 줄이 6쪽 맨 위
+    // 여기서는 본문 65762 — 끝 줄 64800 + 1000 = 65800 (38 넘침). 넘치지 않으면 그 쪽에 남는다
+    const pages = async (last: number) => {
+      const zip = await JSZip.loadAsync(await markdownToHwpx("앞 문단\n\n끝 문단"))
+      const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+      let sec = await zip.file(name)!.async("string")
+      let i = 0
+      sec = sec.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+        `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${i++ === 0 ? 0 : last}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+      zip.file(name, sec)
+      const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+      return [...r.pageSvgs.entries()].map(([pg, s]) => [pg, ["앞 문단", "끝 문단"].filter(t => s.includes(t))])
+    }
+    assert.deepEqual(await pages(64800), [[1, ["앞 문단"]], [2, ["끝 문단"]]])
+    assert.deepEqual(await pages(64700), [[1, ["앞 문단", "끝 문단"]]])
+  })
+})

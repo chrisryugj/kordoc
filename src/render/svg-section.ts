@@ -281,7 +281,10 @@ export function renderSectionToPages(
             // (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 본문 70018 아래 71400·73800 … 에 저장된 "다음쪽본문" 여섯 줄이 2쪽 맨 위부터.
             // 한 쪽 캔버스를 늘려 그렸다). 다음 줄이 되돌아가면 종전대로(쪽 바닥을 넘친 줄 뒤 새 쪽)
             const nextV = nextRaw.get(s)
-            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && v > prevV && v >= BODY_H && (nextV === undefined || nextV >= raw)
+            // 구역 끝 줄(뒤 줄 없음)은 바닥이 본문 아래 끝을 넘기만 해도 다음 쪽 맨 위다 — 글 있는 줄만(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF
+            // 6쪽: 본문 65767 에 64656 + 1200 으로 89 넘친 끝 줄 "혜택 등을 부여하는 것으로 알려짐." 이 6쪽 맨 위. 5쪽 꼬리말 자리에 그렸다)
+            const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && buildPara(p).chars.some(c => c.ch.trim() !== "")
+            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV >= raw)) || tailOver)
             if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
             if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur
