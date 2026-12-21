@@ -419,3 +419,17 @@ describe("render: 그림만 든 행을 가른 다음 조각 높이", () => {
     assert.ok(bottom > 113.39 + 1.41 + 140, `2쪽 칸 틀 바닥 ${bottom}`)
   })
 })
+
+describe("render: 표 끝 쪽 좌표로 저장된 앵커 줄", () => {
+  it("같은 쪽 앞 문단 뒤 글 없는 문단 줄이 문단 위에서 시작한 제 표의 끝 쪽 바닥 자리면 표는 문단 위, 줄과 뒤 문단은 표 끝 쪽", async () => {
+    // rhwp issue8891 facility_pollution 한컴 2020 PDF 140~144쪽: 12행 표가 문단 위에서 시작해 144쪽 13255 에서 끝나고 앵커 줄 13273.
+    // 여기서는 문단 위 1600, 행 20000 넷(행 나눔) — 셋째 행까지 1쪽, 넷째 행이 2쪽 141 ~ 20141, 바깥 아래 141 → 앵커 줄 20282
+    const tableP = `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${floatTable("F", Array(4).fill(20000), { pageBreak: "TABLE" })}</hp:run>${seg(20282)}</hp:p>`
+    const r = await renderHwpxPages(await docWith(tableP + para(21882, "뒤문단")))
+    const at = (t: string) => [...r.pageSvgs].flatMap(([n, svg]) => { const m = new RegExp(`<text x="[-\\d.]+" y="([-\\d.]+)"[^>]*>${t}<`).exec(svg); return m ? [[n, Number(m[1])]] : [] })
+    assert.equal(at("F행0")[0][0], 1)
+    assert.ok(at("F행0")[0][1] < 150, `표 첫 행 y ${at("F행0")[0][1]}`) // 문단 위(본문 위 113.4 + 16) 근처, 줄 자리(+ 202.8)가 아니다
+    assert.equal(at("F행3")[0][0], 2)
+    assert.deepEqual(at("뒤문단").map(([n]) => n), [2])
+  })
+})

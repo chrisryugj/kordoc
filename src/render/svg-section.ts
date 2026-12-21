@@ -411,6 +411,21 @@ export function renderSectionToPages(
               continue
             }
           }
+          // 같은 쪽 앞 문단 뒤 글 없는 문단의 줄이 문단 위에서 시작한 제 위아래 배치 표가 쪽을 넘어 끝나는 자리(표 끝 쪽 좌표)면 한컴은 그 줄을 표 끝 쪽에
+          // 저장했다 — 표는 문단 위에서 시작하고 줄(과 뒤 줄)은 표 끝 쪽(rhwp issue8891 facility_pollution 한컴 2020 PDF 140~144쪽: 12행 표가 문단 위
+          // 9820 + 오프셋 153 + 위 캡션 아래에서 시작해 144쪽 13255 에서 끝나고, 앵커 줄 13273. 줄 자리에 표를 그려 34pt 아래로 밀리고 한 쪽 늘었다)
+          if (!localCols && !o.inline && segK === 0 && pushed < -100 && pagesOf[0] === prevPage0 && paraTops.has(p) && segV > paraTops.get(p)! + 1000 &&
+            (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && !m0.chars.some(c => c.ch.trim() !== "") && m0.objs.filter(q => !q.inline).length === 1) {
+            const capF = captionOf(o.el), capOffF = capF?.side === "TOP" ? capF.h + capF.gap : 0
+            const topF = MT + paraTops.get(p)! + Math.max(0, paraVertOffset(pos)) + omT
+            const fwd = tableContPages(o.el, topF + capOffF, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            if (fwd.firstPage === 0 && fwd.pages >= 1 && Math.abs(fwd.endY - MT + omB - segV) <= 300) {
+              backPlace.set(o.el, { page: pagesOf[0], y: topF })
+              for (let j = segK; j < pagesOf.length; j++) pagesOf[j] += fwd.pages
+              cur += fwd.pages; lastPage = pagesOf[pagesOf.length - 1]
+              continue
+            }
+          }
           // 한 문단의 겹침 금지 어울림 표 둘 이상은 가로로 겹치면 앞 표 아래로 쌓인다 — 남은 자리에 표째 안 들면 다음 쪽 맨 위
           // (한컴 PDF: 같은 문단에 앵커한 14행 표(쪽 높이) 아래 6행 표가 첫 행이 앞 쪽 남은 자리에 드는데도 다음 쪽 맨 위, 같은 자리에 겹쳐 그리던 것)
           const sqTop = !localCols && !o.inline ? (sqStack ??= squareStackTops(m0, ctxBase.extentMemo)).get(o.el) : undefined
