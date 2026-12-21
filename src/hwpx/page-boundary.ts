@@ -255,6 +255,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let suppressMidReset = false
   let topParas = 0
   let parasWithSegs = 0
+  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다 */
+  let leadBlank = true
 
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
@@ -293,6 +295,11 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 떠 있는 개체(글자처럼 놓지 않은 표·그림 등)가 있는 문단
     const floatObj = childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)) && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"))
     const blankPara = paraText(p).trim() === "" && !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))
+    // 구역 첫 쪽에 빈 문단만 있고 이 문단 첫 줄이 그 아래 들면 줄 되돌림은 쪽 나눔이 아니다: 한컴은 남는 자리에 드는 줄을 넘기지 않는다(rhwp
+    // stored-nested-content-flow 합성 입력 한컴 2020 PDF 1쪽: 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 표 문단). 글이 든 쪽은 종전대로.
+    // 빈 문단은 run 에 빈 글·구역 정의·단 정의만 든 문단이다(차트를 든 switch 같은 묶음 개체도 내용이다)
+    const lead = leadBlank && cur === 0 && !explicit && !multiCol
+    if (paraText(p).trim() !== "" || childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => !["t", "secPr", "ctrl"].includes(localName(o))))) leadBlank = false
     // 글자처럼 놓은 개체만 든 한 줄 문단이 저장 자리에서 아래 여백까지도 넘친다(한 쪽에는 드는 높이): 줄은 다음 쪽 맨 위다(licbyl 공익직접지불금
     // 변경등록신고서 한컴 PDF 6쪽: 가로 쪽 본문 51026 에 줄 49105 높이 48750 의 첨부서류 서식 표). 뒤 문단이 넘긴 줄 아래 자리(줄 높이 이상)로
     // 되돌아가 저장됐으면 캐시가 거기서 쪽을 넘겼으니 이 문단만 다음 쪽에 둔다(rhwp issue7235 한컴 2020 PDF 6쪽: 쪽 바닥 67373 의 높이 10377 +
@@ -327,7 +334,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         prevObjLine = inlineObj
         continue
       }
-      const brk = v < prevV
+      const brk = paraFirst && lead && body > 0 && prevSegEnd + vs <= body ? false : v < prevV
         // 쪽 아래 절반에서 줄 하나 폭(MIDPAGE_V)도 안 되게 되돌아간 빈 문단(개체 없음)은 새 쪽이 아니다(편람 바닥 빈 문단 55174 뒤 54674, 한컴 PDF
         // 같은 쪽). 크게 되돌아간 빈 문단은 앞 쪽에서 넘어온 표 꼬리 아래일 수 있어 새 쪽이다(rhwp hwp_table_test 한컴 PDF 3쪽: 62125 뒤 39759)
         ? (!multiCol || h <= prevH) && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)

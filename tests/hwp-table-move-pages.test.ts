@@ -130,6 +130,20 @@ describe("본문 줄과 쪽 (HWP·HWPX)", () => {
     }
   })
 
+  it("구역 첫 쪽에 빈 문단만 있으면 그 아래 드는 줄의 되돌림은 쪽 나눔이 아니다", async () => {
+    // rhwp stored-nested-content-flow 꼴: 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 글자처럼 놓은 그림 문단. 한컴 PDF 1쪽
+    const body = para(textRun("", secPr), [seg(0)]) + para(`<hp:run charPrIDRef="0">${inlinePic(12000)}<hp:t/></hp:run>`, [seg(0, 12000)]) +
+      para(textRun("아래 글"), [seg(12200)])
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf)
+      assert.equal(r.metadata?.pageCount, 1, fmt)
+      assert.equal(r.blocks.find(b => b.text === "아래 글")?.pageNumber, 1, fmt)
+    }
+    // 글이 든 첫 쪽 뒤 같은 자리 되돌림은 그대로 새 쪽이다(HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
+    const filled = para(textRun("첫 쪽 글", secPr), [seg(0)]) + para(textRun("둘째 쪽 글"), [seg(0)])
+    assert.equal((await parse(await packDoc(filled))).metadata?.pageCount, 2)
+  })
+
   it("줄 캐시 없는 빈 문단은 앞 줄 끝에 채운 줄로 읽는다(섹션 근사로 떨어지지 않는다)", async () => {
     const body = para(textRun("첫 쪽", secPr), [seg(0)]) + para(textRun(""), null) + para(textRun("둘째 문단"), [seg(1600)]) +
       para(textRun("둘째 쪽"), [seg(0)])
