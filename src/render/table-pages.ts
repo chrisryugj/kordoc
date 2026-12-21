@@ -187,6 +187,27 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
 }
 
 /**
+ * 쪽을 넘는 여러 행 칸의 저장 부분(칸 줄 vertpos 되돌아감)마다 시작하는 칸 틀 차례(0 부터) — tops 는 칸 틀마다 위(절대). 부분 줄에 앵커한 떠 있는 표가
+ * 쪽을 넘으면 다음 부분은 그 표가 끝나는 틀부터, 표 끝보다 위에 저장된 다음 부분이면 그다음 틀(한 행 칸 나눔과 같은 판정. rhwp issue10187 pps
+ * 한컴 2024 PDF 18~22쪽: 12행 병합 칸의 39행 표가 18~21쪽, 다음 부분 "【별표 2】" 는 22쪽. 부분 k 를 k 번째 틀에 두면 19쪽에 표와 겹쳤다)
+ */
+export function spanPartStarts(c: CellModel, bs: ReturnType<typeof cellLineBoxes>, tops: number[], floatSpan?: CellFloatSpan): number[] {
+  const nParts = bs.length ? bs[bs.length - 1].part + 1 : 1
+  const out = [0]
+  for (let k = 1; k < nParts; k++) {
+    const at = out[k - 1], nb = bs.find(b => b.part === k)
+    let next = at + 1
+    if (floatSpan && at < tops.length) for (const b of bs) {
+      if (b.part !== k - 1) continue
+      const f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
+      if (f && f.pages > 0) next = Math.max(next, at + f.pages + (nb && (tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
+    }
+    out.push(next)
+  }
+  return out
+}
+
+/**
  * 마지막 행 안에서 저장 부분이 갈리는 여러 행 칸: 칸 위에서 마지막 행 위까지가 첫 부분 내용보다 낮아 spanPartRows 가 부분 경계 행을 못 찾는 칸.
  * 부분마다 내용 높이(저장 줄 바닥 − 부분 원점 + 칸 위아래 여백, 마지막 부분은 그 부분 줄에 앵커한 위아래 배치 개체 바닥까지). 부분이 가장 많은 칸 하나
  */
@@ -707,7 +728,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 바닥에서 더 떨어져야 든다 — 이어진 쪽 100, 첫 쪽 20(칸 줄로 가르는 reflow 와 같은 값). 한컴 PDF: 5,277행 별표가 이어진 쪽마다
     // 행 바닥 + 바깥 아래 뒤로 84~135 가 남아야 그 행을 둔다(162쪽 모두 쪽마다 놓인 행이 같은 범위, 0 이면 40쪽부터 한 행씩 당겨 161쪽)
     // 칸 간격 표는 행 높이에 간격이 들어 있어 더 두지 않는다(같은 판 한컴 PDF: 간격 198 표의 마지막 행이 바닥 215 남기고 그 쪽 — 100 을 더 두면 넘겼다)
-    if (!first && y + h + (cellSplit ? 0 : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
+    // 칸 안 나눔 표라도 한 행 칸이 없어 칸 줄로 가를 수 없는 행(여러 행 칸만 걸친 행)은 행 바닥 + 바깥 아래 여백이 본문 바닥 안이어야 한다(rhwp issue10187
+    // pps 한컴 2024 PDF 36·37쪽: 두 행 병합 칸 둘만 걸친 565 행이 앞 쪽 바닥 남은 610 에 바깥 아래 283 을 더하면 넘어 37쪽 맨 위)
+    if (!first && y + h + (cellSplit ? (rowCells.length ? 0 : outB) : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
     // 칸을 쪼개지 않는 표(나눔 TABLE)는 여러 행 칸이 묶은 행들을 쪼갤 수 없다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽
     // (한컴 PDF: 두 행 병합 칸 "3 BOM 자동 작성 정확도" 묶음의 첫 행이 앞 쪽에 들어도 두 행을 함께 다음 쪽 맨 위로)
     else if (!first && tbl.getAttribute("pageBreak") === "TABLE" && r >= hdrRows && (groupEnds ??= rowGroupEnds(cells, nRows))[r] >= 0) {

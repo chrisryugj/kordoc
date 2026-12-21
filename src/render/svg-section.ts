@@ -59,9 +59,15 @@ export function renderSectionToPages(
   for (const tc of Array.from(root.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "tc")) {
     const sub = findChildByLocalName(tc, "subList")
     const paras = sub ? elements(sub).filter(q => ln(q) === "p") : []
-    const vs: number[] = []
-    for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") vs.push(num(sg, "vertpos")) }
-    if (vs.length >= 3 && (vs.every(v => v === vs[0]) || vs.some((v, i) => i >= 2 && v === vs[i - 1] && v === vs[i - 2]))) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
+    // 줄 높이나 문단에 앵커한 떠 있는 개체가 본문 절반을 넘는 줄 뒤의 같은 vertpos 는 그 줄이 쪽을 채워 생긴 쪽 나눔이다(rhwp issue10187 pps 한컴 2024 PDF
+    // 17~22쪽: 12행 병합 칸의 쪽 높이 인라인 표 줄 0·떠 있는 39행 표 앵커 줄 0·"【별표 2】" 줄 0 이 각자 다른 쪽). 그런 줄이 낀 셋은 줄이 나아가지 않은 캐시가 아니다
+    const vs: number[] = [], tall: boolean[] = []
+    for (const q of paras) {
+      const lsa = findChildByLocalName(q, "linesegarray"), segs = lsa ? elements(lsa).filter(sg => ln(sg) === "lineseg") : []
+      const floatTall = elements(q).some(r => ln(r) === "run" && elements(r).some(o => findChildByLocalName(o, "pos")?.getAttribute("treatAsChar") === "0" && num(findChildByLocalName(o, "sz"), "height") >= BODY_H / 2))
+      segs.forEach((sg, k) => { vs.push(num(sg, "vertpos")); tall.push(num(sg, "vertsize") >= BODY_H / 2 || (floatTall && k === segs.length - 1)) })
+    }
+    if (vs.length >= 3 && vs.some((v, i) => i >= 2 && v === vs[i - 1] && v === vs[i - 2] && !tall[i - 1] && !tall[i - 2])) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
     // 글만 든 칸 문단의 줄 글 높이가 글자 크기의 1.5배를 넘는 캐시 — 한컴이 저장한 줄일 수 없다(rhwp 시험 문서: 10pt 글에 글 높이 2518).
     // 한컴 PDF 는 다시 짜 칸 가운데에 놓았다(저장 기준선대로 그리면 4pt 아래). 그 칸 문단 캐시를 버리고 다시 조판한다
     else if (paras.some(q => {

@@ -8,7 +8,7 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import type { RenderBorderEdge } from "./head-styles.js"
 import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
-import { cellLineBoxes, planTableRows, repeatHeaderRows, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
+import { cellLineBoxes, planTableRows, repeatHeaderRows, spanPartStarts, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
@@ -104,7 +104,8 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   const slack = ctx.geom.PH - ctx.geom.MT - ctx.geom.BODY_H
   // 갈린 칸 안의 떠 있는 표도 쪽에서 가른다(칸 안 중첩 표 — 그 칸 계획이 이 표가 끝나는 쪽을 셌다)
   const splitHere = depth === 1 || (!!ctx.splitCell && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") !== "1")
-  const plan = splitHere ? planTableRows(tbl, cells, rowH, ty, ctx.geom.MT, ctx.geom.BODY_H, slack, cellFloatSpan(ctx.geom.MT, ctx.geom.BODY_H, ctx.extentMemo, slack), depth !== 1, depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT) : rowH.map((h, r) => [{ page: 0, y: ty + rowY[r], h }] as RowPiece[])
+  const floatSpan = cellFloatSpan(ctx.geom.MT, ctx.geom.BODY_H, ctx.extentMemo, slack)
+  const plan = splitHere ? planTableRows(tbl, cells, rowH, ty, ctx.geom.MT, ctx.geom.BODY_H, slack, floatSpan, depth !== 1, depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT) : rowH.map((h, r) => [{ page: 0, y: ty + rowY[r], h }] as RowPiece[])
   const splitSaved = ctx.splitCell
   ctx.splitCell = false
   // 지역 좌표 다단 구역의 최상위 표는 쪽 대신 다음 단에 잇는다 — 조각 k 는 시작 단 + k 번째 단(마지막 단 다음은 다음 쪽 첫 단).
@@ -135,12 +136,18 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
       if (pages.length > 1) {
         const bs = cellLineBoxes(c, ctx.geom.BODY_H)
         const partTop = (k: number) => bs.find(b => b.part === k)
-        const groups: RowPiece[] = pages.map((pg, k) => {
+        const frames = pages.map(pg => {
           const on = span.filter(pc => pc.page === pg)
-          const y0 = minOf(on.map(pc => pc.y)), y1 = maxOf(on.map(pc => pc.y + pc.h))
-          const from = k === 0 ? 0 : partTop(k)?.origin ?? Number.POSITIVE_INFINITY
-          const to = k === pages.length - 1 ? Number.POSITIVE_INFINITY : partTop(k + 1)?.top ?? Number.POSITIVE_INFINITY
-          return { page: pg, y: y0, h: y1 - y0, range: new Map([[c.el, [from, to] as [number, number]]]) }
+          return { y0: minOf(on.map(pc => pc.y)), y1: maxOf(on.map(pc => pc.y + pc.h)) }
+        })
+        const partStart = spanPartStarts(c, bs, frames.map(f => f.y0), floatSpan)
+        const groups: RowPiece[] = pages.map((pg, i) => {
+          // 이 쪽에서 시작하는 부분. 마지막 쪽 틀은 거기서나 그 뒤에서 시작하는 부분을 다 품는다(부분이 쪽보다 많을 때 종전과 같다)
+          const last = i === pages.length - 1
+          const k = last ? partStart.findIndex(s => s >= i) : partStart.indexOf(i)
+          const from = k < 0 ? Number.POSITIVE_INFINITY : k === 0 ? 0 : partTop(k)?.origin ?? Number.POSITIVE_INFINITY
+          const to = last || k < 0 ? Number.POSITIVE_INFINITY : partTop(k + 1)?.top ?? Number.POSITIVE_INFINITY
+          return { page: pg, y: frames[i].y0, h: frames[i].y1 - frames[i].y0, range: new Map([[c.el, [from, to] as [number, number]]]) }
         })
         groups.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? groups : [] }))
         continue
