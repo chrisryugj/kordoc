@@ -286,7 +286,10 @@ export function renderSectionToPages(
             // 저장 줄 그대로 쓰는 글 문단만 — 떠 있는 개체를 품은 문단 줄은 개체에 밀려 개체 바닥 아래(본문 밖)에 저장된다(쪽을 넘는 표의 앵커 줄)
             const plainSaved = savedTop.has(p) && !buildPara(p).objs.some(o => !o.inline)
             const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && buildPara(p).chars.some(c => c.ch.trim() !== "")
-            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV >= raw)) || tailOver)
+            // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
+            // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)
+            const lineEach = BODY_H <= 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
+            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV >= raw)) || tailOver)))
             if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
             if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur

@@ -62,3 +62,22 @@ describe("render: 본문 아래 끝을 조금 넘친 구역 끝 줄", () => {
     assert.deepEqual(await pages(64700), [[1, ["앞 문단", "끝 문단"]]])
   })
 })
+
+describe("render: 본문 높이가 0 이하인 쪽", () => {
+  it("줄마다 새 쪽 — 줄은 쪽마다 본문 위", async () => {
+    // rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000 용지에 위아래 여백 합 10504, 쪽마다 한 줄씩 49·12쪽
+    const zip = await JSZip.loadAsync(await markdownToHwpx("첫째\n\n둘째\n\n셋째"))
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(name)!.async("string")
+    let i = 0
+    sec = sec.replace(/<hp:pagePr ([^>]*)height="\d+"/, '<hp:pagePr $1height="9000"').replace(/<hp:margin [^>]*\/>/, '<hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="1000" bottom="1000"/>')
+      .replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+        `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${1600 * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    const at = (t: string) => [...r.pageSvgs].flatMap(([n, svg]) => { const m = new RegExp(`<text x="[-\\d.]+" y="([-\\d.]+)"[^>]*>${t}<`).exec(svg); return m ? [`${n}:${m[1]}`] : [] })
+    // 줄마다 쪽 본문 위(위 여백 1000 + 머리말 4252 + 기준선 850)
+    assert.deepEqual([...at("첫째"), ...at("둘째"), ...at("셋째")], ["1:61.02", "2:61.02", "3:61.02"])
+    assert.equal(r.pageSvgs.size, 3)
+  })
+})
