@@ -350,7 +350,16 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     if (slack > 0 && ty - MT >= 2000 && declared > 0 && declared < rowY[nRows] - 1000 && declared < savedSum - 1000 && ty + declared + outBS >= pageBottom - 1000 && ty + declared <= pageBottom + 100) {
       const crossRow = Math.max(0, rowY.findIndex(v => ty + v > pageBottom) - 1)
       const grown = byRow.some((rc, r) => r >= crossRow && rc.some(c => c.rs === 1) && rowH[r] > maxOf(rc.filter(c => c.rs === 1).map(c => c.h), 0) + 100)
-      if (grown || rowY.filter((v, k) => k < nRows && v >= declared - 2).length >= 2) slack = 0
+      // 몫이 끝나는 행의 칸이 몫 안에 첫 줄 하나도 못 넣으면(칸 위아래 여백 + 첫 줄 > 몫 끝 − 행 위) 그 행 위에서 갈렸다 — 몫 끝은 앞 행을 쪽 바닥 쪽으로
+      // 늘인 자리다(rhwp issue8842 hpv 한컴 2020 PDF 61·62쪽: 16행 표 저장 52211 = 14행까지 51718 + 493, 15·16행은 62쪽 머리 행 아래. issue5941 은
+      // 몫이 둘째 행 칸 줄을 품는다(2200))
+      let cut = declared
+      const inRow = rowY.findIndex((v, k) => k > 0 && v > declared - 2) - 1
+      if (inRow > 0 && rowY[inRow] < declared - 2) {
+        const one = byRow[inRow].filter(c => c.rs === 1)
+        if (one.length && one.every(c => { const b = cellLineBoxes(c, BODY_H)[0]; return !b || c.marginT + b.bottom + c.marginB > declared - rowY[inRow] })) cut = rowY[inRow]
+      }
+      if (grown || rowY.filter((v, k) => k < nRows && v >= cut - 2).length >= 2) slack = 0
     }
   }
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다

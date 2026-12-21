@@ -11,7 +11,7 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
@@ -157,6 +157,8 @@ export function renderSectionToPages(
     let floatEnd = 0
     /** 본문 바닥을 넘어 다음 쪽 맨 위로 넘긴 그림이 차지한 쪽과 그 쪽 첫 줄 자리(그림 몫) */
     const picPages = new Map<number, number>()
+    /** 용지 기준 어울림·위아래 배치 개체가 옆 틈 없이 본문 아래 끝 너머까지 덮는 쪽과 그 덮인 범위(본문 좌표) */
+    let cover: { page: number; top: number; bottom: number } | undefined
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
     let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
@@ -259,7 +261,12 @@ export function renderSectionToPages(
             const overflowed = brk && paraFirst && !multiCol && prevEnd + num(s, "vertsize") > BODY_H && p.getAttribute("pageBreak") !== "1" && p.getAttribute("columnBreak") !== "1" &&
               segEls.length === 1 && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
             if (paraFirst) overflowBlank = -1
-            if ((brk && !blankKeep) || pbrk || obrk) cur++
+            // 그런 개체가 덮은 범위 안에 본문 폭으로 저장된 문단 첫 줄은 개체를 피한 줄이 아니다 — 개체 아래는 본문 밖이니 다음 쪽이다(rhwp issue8842
+            // hpv_cohort_final_report 한컴 2020 PDF 169·170쪽: "[첨부 2 IRB 승인서]" 문단의 용지 기준 어울림 그림 둘(아래 끝 본문 67395 > 67184) 뒤
+            // 60763 에 저장된 빈 문단부터 170쪽, 그 쪽에 앵커한 셋째 그림 아래 자리. 같은 쪽에 두어 그림 셋이 169쪽에 겹치고 한 쪽 모자랐다)
+            const covered = !brk && !pbrk && !obrk && paraFirst && !multiCol && !!cover && cover.page === cur && v > prevV && v >= cover.top && v + num(s, "vertsize") <= cover.bottom &&
+              num(s, "horzsize") >= BODY_W - 100
+            if ((brk && !blankKeep) || pbrk || obrk || covered) cur++
             if (overflowed) overflowBlank = cur
             // 쪽 바닥을 넘친 줄 다음에서 쪽이 바뀌고 그다음 줄이 그 줄을 새 쪽 맨 위에 둔 자리면(vertpos = 앞 줄 높이 + 간격), 넘친 줄도 새 쪽 맨 위다
             // — 한컴은 그 줄 vertpos 를 앞 쪽 값(73135, 본문 높이 72852)으로 저장하고 PDF 에선 다음 쪽 맨 위에 찍는다
@@ -299,6 +306,13 @@ export function renderSectionToPages(
         const tbFloorP = tbBottom && tbBottom.page === pagesOf[0] ? tbBottom.y : 0
         const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
         for (const o of m0.objs) {
+          // 용지 기준·위 정렬 어울림(위아래 배치) 개체가 옆에 글 들 틈(SIDE_GAP_MIN) 없이 본문 아래 끝 너머까지 덮으면 앵커 쪽의 덮인 범위를 적는다(위 covered)
+          const wrapO = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM", posO = findChildByLocalName(o.el, "pos")
+          if (!o.inline && !localCols && (wrapO === "SQUARE" || wrapO === "TOP_AND_BOTTOM") && posO?.getAttribute("vertRelTo") === "PAPER" && (posO.getAttribute("vertAlign") ?? "TOP") === "TOP"
+            && sideGap(floatSpanX(o.el, o.width, BODY_W, m0.paraPrId != null ? geom0.get(m0.paraPrId) : undefined), BODY_W) < SIDE_GAP_MIN) {
+            const omO = findChildByLocalName(o.el, "outMargin"), top = paraVertOffset(posO) - paperOrigin(o.el)[1] - num(omO, "top"), bottom = top + num(omO, "top") + o.height + num(omO, "bottom")
+            if (bottom > BODY_H && top < BODY_H / 2) cover = { page: pagesOf[0], top, bottom }
+          }
           // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
           // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)
           if (o.tag === "pic" && !o.inline && p === topPs[topPs.length - 1] && !m0.chars.some(c => c.ch.trim() !== "")) {
