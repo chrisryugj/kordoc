@@ -72,3 +72,15 @@ describe("rhwp issue1891 86712 규제영향분석서 HWPX (xmlVersion 1.2, 한�
     assert.deepEqual([laid.scene.pages.length, r.success ? r.metadata?.pageCount : 0], [64, 64])
   })
 })
+
+describe("header 판 1.4 미만 HWPX 의 hp:switch 밖 여백", () => {
+  const plain = `<?xml version="1.0" encoding="UTF-8"?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" version="1.2" secCnt="1"><hh:refList><hh:paraProperties itemCnt="1">` +
+    `<hh:paraPr id="0" tabPrIDRef="0" condense="0"><hh:align horizontal="LEFT" vertical="BASELINE"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="16724" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin></hh:paraPr>` +
+    `</hh:paraProperties></hh:refList></hh:head>`
+  it("version.xml xmlVersion 이 1.4 이상이면 값 그대로, 아니면 종전대로 절반", () => {
+    // rhwp issue8160 mixed-fit-frontiers-independent(header 1.2·xmlVersion 1.4) 한컴 2020 PDF: 오른쪽 여백 16724 그대로 문단마다 두 줄
+    assert.equal(parseRenderStyles(plain, { xmlVersion: 1.4 }).paraGeom.get("0")?.marginRight, 16724)
+    assert.equal(parseRenderStyles(plain, { xmlVersion: 1.2 }).paraGeom.get("0")?.marginRight, 8362)
+    assert.equal(parseRenderStyles(plain).paraGeom.get("0")?.marginRight, 8362)
+  })
+})
