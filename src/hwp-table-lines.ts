@@ -276,8 +276,11 @@ const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 *
 /** 행 r 의 한 행 칸 저장 높이들 */
 export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(c => c.row === r && c.rowSpan === 1).map(savedHeight)
 
-/** 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거) */
-export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
+/**
+ * 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거).
+ * paged: 쪽을 걸친 여러 행 칸의 저장 높이에서 쪽 바닥 빈자리를 뺀 높이(pagedSpanHeights). 그런 칸은 저장 높이 대신 이 높이로 행을 정한다
+ */
+export function rowHeights(t: FlowTable, lines: FlowLine[][], paged?: Map<FlowCellInput, number>): number[] {
   let ratio: number | undefined
   const extent = (k: number): number => {
     const ls = lines[k], c = t.cells[k]
@@ -286,7 +289,7 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
   }
   return solveRowHeights(t.cells.map((c, k) => ({
     rowAddr: c.row, rowSpan: c.rowSpan,
-    height: c.rowSpan > 1 ? Math.max(savedHeight(c), extent(k)) : savedHeight(c),
+    height: c.rowSpan > 1 ? Math.max(paged?.get(c) ?? savedHeight(c), extent(k)) : savedHeight(c),
     contentH: staleNumberCell(c) ? savedHeight(c) : extent(k),
     // 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은
     // maxTotal). 그러지 않으면 그런 칸이 제 끝 행을 키워(rhwp task2287 교육과정 지도 5.0.5.0: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270)
@@ -294,6 +297,31 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][]): number[] {
     // 55875 > sz 40629 가 둘째 행을 31647 → 32167. rhwp issue9817 81734_reason.hwpx 한컴 2020 PDF: 4행 칸 17906 > sz 11856 이 끝 행을 4282 →
     // 4882 로 키워 표가 1쪽에서 갈린다. licbyl 18338043 순직자 분류기준표 한컴 PDF 2쪽: 18행 칸 91399 > sz 75584 의 끝 행 4941 → 6604)
   })), t.rows, t.spanCap && t.declared > 0 ? t.declared : Number.POSITIVE_INFINITY)
+}
+
+/**
+ * 쪽을 걸친 여러 행 칸의 저장 높이에서 쪽 바닥 빈자리를 뺀 높이 (flowTableRows 두 번째 흐름). 한컴은 칸 나눔 표에서 쪽을 걸친 여러 행 칸의 저장
+ * 높이에 쪽마다 놓인 칸 조각 높이를 적는다: 행째 다음 쪽으로 넘긴 행 앞 쪽의 끝 행은 쪽 바닥까지 늘어나 그 빈자리도 칸 높이다. 그래서 저장 높이가
+ * 행 합을 넘어도 그 빈자리만큼은 끝 행을 키우지 않는다. gaps: 첫 흐름이 행째 다음 쪽으로 넘긴 행 → 앞 쪽 바닥 빈자리. 칸이 걸친 행(첫 행 다음부터
+ * 끝 행까지)에서 넘긴 빈자리를 저장 높이에서 뺀다. 흐름이 행을 가른 쪽 나눔은 한컴이 가른 조각 높이를 어림할 수 없어 세지 않는다.
+ *  - rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 149·150쪽: 21행 칸 66402 = 행 합 65888 + 149쪽 끝 행을 바닥까지 늘린 518, 끝 행
+ *    "3.5 활주로 침범" 1282 그대로. 같은 PDF 199·200쪽: 11행 칸 21321 이 행 합을 561 넘고 199쪽 끝 행이 555 늘어 끝 행 "3.11" 1652 그대로
+ *  - licbyl 18338043 순직자 분류기준표 한컴 PDF 1·2쪽: 18행 칸 91399 가 걸친 쪽 나눔은 행을 갈라 빈자리가 없고 끝 행 "2-1-17" 이 4941 → 6604
+ * 옛 HWP 형식 저장본(spanCap)은 보지 않는다: rhwp task2287 교육과정 지도 한컴 2022 PDF 는 같은 원리(147쪽 바닥 빈자리 1178 이 10행 칸 47708 의
+ * 넘는 몫 1188 을 담는다)를 따르지만, 흐름이 한컴과 다르게 가르는 행(캐시 갈림을 따른 행·가른 행 조각 높이)이 많아 빈자리를 빼면 쪽 수가
+ * 415 → 414, 한컴 PDF 블록 쪽 어긋남 21 → 92 로 나빠진다. 그런 저장본은 sz 상한이 넘는 몫을 통째 빼는 근사가 더 맞다
+ */
+export function pagedSpanHeights(t: FlowTable, gaps: Map<number, number>): Map<FlowCellInput, number> {
+  const out = new Map<FlowCellInput, number>()
+  if (t.spanCap) return out
+  for (const c of t.cells) {
+    const e = Math.min(c.row + c.rowSpan, t.rows) - 1
+    if (c.rowSpan <= 1 || c.row < 0 || e <= c.row) continue
+    let gap = 0
+    for (const [r, g] of gaps) if (r > c.row && r <= e) gap += g
+    if (gap > 0) out.set(c, Math.max(0, savedHeight(c) - gap))
+  }
+  return out
 }
 
 /**
