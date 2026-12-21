@@ -35,7 +35,7 @@ import {
   type BiffRecord,
 } from "./record.js"
 import { decodeUtf16Le, decodeCompressed } from "./encoding.js"
-import { decodeHLink } from "./hlink.js"
+import { decodeHLink, hyperlinkRgce } from "./hlink.js"
 import type { SheetLink } from "../xlsx/sheet-links.js"
 
 export type CellValue = string | number | boolean | null
@@ -200,6 +200,7 @@ export function extractSheetCells(
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
   const links: SheetLink[] = []
+  const formulaLinks: SheetLink[] = [] // HYPERLINK 수식 칸의 주소: 한 칸에 둘 다 있으면 HLink 를 쓰게 뒤에 붙인다(XLSX 와 같다)
   const bofOffset = records[bofIndex].offset
   // 이스케이프한 SST 글: 같은 문자열을 가리키는 칸은 한 글을 같이 쓴다($·< 가 든 문자열을 칸마다 새로 만들면 칸 수만큼 곱으로 커졌다)
   const escapedSst = new Map<number, string>()
@@ -282,6 +283,10 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 14) {
           const result = decodeFormulaResult(rec.data.subarray(6, 14))
+          // 수식 토큰(CellParsedFormula [MS-XLS] 2.5.198.3): cce(2) · rgce(cce)
+          const link = rec.data.length > 22 && formulaLinks.length < MAX_TABLE_CELLS && h.col < BIFF8_COLS
+            ? hyperlinkRgce(rec.data.subarray(22, 22 + rec.data.readUInt16LE(20))) : null
+          if (link && !link.target.startsWith("#")) formulaLinks.push({ row: h.row, col: h.col, target: link.target })
           if (result.kind === "stringRef") {
             // 직후 String 레코드 찾기 — 공유수식 첫 셀은 ShrFmla/Array가 개재하므로 skip 탐색
             let j = i + 1
@@ -295,7 +300,8 @@ export function extractSheetCells(
               add(h.row, h.col, "")
             }
           } else {
-            const v = result.value
+            // 결과가 빈 글로 남은 칸(계산한 적 없음)도 HYPERLINK 의 결과는 둘째 인자 그대로라 상수면 화면 글을 안다
+            const v = result.value ?? (link?.label ? escapeLiteralTags(escapeLiteralDollar(link.label)) : null)
             add(h.row, h.col, convertNum && typeof v === "number" ? convertNum(v, h.ixfe) : v)
           }
         }
@@ -353,6 +359,7 @@ export function extractSheetCells(
     i++
   }
 
+  for (const l of formulaLinks) links.push(l)
   return {
     sheet: { bofOffset, cells, merges, ...(links.length ? { links } : {}), ...(capped ? { capped } : {}), ...(mergesCapped ? { mergesCapped } : {}) },
     endIndex: i,
