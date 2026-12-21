@@ -167,7 +167,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
       // (rhwp issue8891 facility_pollution 한컴 2020 PDF 91·92쪽: 캐시 없는 문단의 3행 표 둘째 행 칸이 6줄 | 18줄로 갈라 저장. 92쪽에 18줄이 다 드는데
       // 되돌아간 첫 6줄을 앞 쪽 줄로 보고 일곱째 줄에서 또 갈라 한 쪽 늘었다)
       if (y + h + outB > fl()) for (const c of cellRows[r]) if (c.ra === r && c.rs === 1 && c.sub) unfoldSavedSplit(c.sub)
-      while (y + h + outB > fl() && bodyH - outT - outB > 0) {
+      while ((y + h + outB > fl() || savedPartAhead(cellRows[r], r, from)) && bodyH - outT - outB > 0) {
         // 이어지는 쪽에서 행을 가를 때는 칸 줄이 쪽 바닥에서 100 넘게 떨어져야 든다(한컴 저장본: 이어지는 쪽에서 넘어간 줄의 남았을 여유 21~98,
         // 남은 줄은 114 이상). 첫 쪽에서는 칸 높이 고정 표(noAdjust)만 20(넘어간 줄의 남았을 여유 18, 남은 줄 23 — 고정 표 칸 줄은 여유 38 로도 남는다),
         // 고정 아닌 표는 쪽에 남는 조각(남은 높이 − 101, 아래) 안에 들어야 한다(한컴 저장본: 첫 쪽에서 넘어간 칸 줄 10개가 남았을 여유 29~96, 첫 쪽에
@@ -208,7 +208,24 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   return y + capBottom + outB
 }
 
-/** 칸 줄 vertpos 가 되돌아간 곳(한컴이 쪽에서 갈라 저장한 자리)부터 앞 줄 끝(+간격)에 이어 적는다. 칸 안 다단·단 정의 문단이 든 칸은 그대로 둔다 */
+/** 한컴이 쪽에서 갈라 저장한 칸의 부분 첫 줄 — 다시 짜기가 그 칸을 가를 때 이 줄은 앞 부분과 같은 쪽에 두지 않는다 */
+const savedPartStarts = new WeakSet<Element>()
+
+/** 행의 칸에 이 조각 첫 줄 뒤로 저장 갈림 부분 첫 줄이 남았나 — 행이 쪽에 다 들어도 거기서 다음 쪽으로 가른다 */
+function savedPartAhead(cells: ReturnType<typeof collectCells>, row: number, from: Map<Element, number>): boolean {
+  for (const c of cells) {
+    if (c.ra !== row || c.rs !== 1 || !c.sub) continue
+    const off = from.get(c.el) ?? 0
+    let first = true
+    for (const p of elements(c.sub)) if (ln(p) === "p") {
+      const lsa = findChildByLocalName(p, "linesegarray")
+      for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg" && num(sg, "vertpos") >= off) { if (!first && savedPartStarts.has(sg)) return true; first = false }
+    }
+  }
+  return false
+}
+
+/** 칸 줄 vertpos 가 되돌아간 곳(한컴이 쪽에서 갈라 저장한 자리)부터 앞 줄 끝(+간격)에 이어 적고 그 줄을 부분 첫 줄로 적어 둔다. 칸 안 다단·단 정의 문단이 든 칸은 그대로 둔다 */
 function unfoldSavedSplit(sub: Element): void {
   if (cellColumns(sub) || elements(sub).some(p => ln(p) === "p" && startsColumnZone(p))) return
   let prevV = Number.NEGATIVE_INFINITY, prevH = 0, savedEnd = 0, prevEnd = 0, shift = 0
@@ -216,7 +233,7 @@ function unfoldSavedSplit(sub: Element): void {
     const lsa = findChildByLocalName(p, "linesegarray")
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
-      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) shift = prevEnd - v
+      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.add(sg) }
       prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
       if (shift) sg.setAttribute("vertpos", String(v + shift))
     }
@@ -271,7 +288,8 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     any = true
     const lines = segs.map(sg => [num(sg, "vertpos") - base, num(sg, "vertpos") + num(sg, "vertsize") - base] as [number, number])
     const end = maxOf(lines.map(l => l[1]))
-    const k = lines.findIndex(l => c.marginT + l[1] > avail - c.marginB)
+    // 한컴이 갈라 저장한 부분 첫 줄(unfoldSavedSplit)은 앞 줄과 같은 쪽에 두지 않는다 — 저장 갈림 자리에서 가른다
+    const k = lines.findIndex((l, i) => c.marginT + l[1] > avail - c.marginB || (i > 0 && savedPartStarts.has(segs[i])))
     if (k < 0) {
       // 모든 줄을 이 쪽에 놓았다. 저장된 행의 빈 높이는 다음 쪽 내용이 아니다.
       placed = true
