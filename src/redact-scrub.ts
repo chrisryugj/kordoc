@@ -16,6 +16,7 @@ import { deflateSync, inflateSync } from "zlib"
 const PNG_TEXT_MAX = 16 * 1024 * 1024
 import { readZipEntry } from "./hwpx/parser-shared.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
+import { isEvenlySpaced } from "./table/md-escape.js"
 
 const CFB = cfb as { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } }
 
@@ -255,19 +256,13 @@ function truncatedTail(text: string, ctx: ScrubCtx): RedactHit | null {
 }
 
 /**
- * 파서가 내보내는 모양으로 본 글과 원문 자리 — table/builder.ts sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸,
- * 균등배분(30자 이하, 토큰 셋 이상, 한글 한 글자 토큰 70% 이상, 날짜·시각 단위 빈칸 "년   월   일" 은 아님)은 공백을 다 지운다.
+ * 파서가 내보내는 모양으로 본 글과 원문 자리: sanitizeText 와 같은 기준. 두 칸 이상 공백은 한 칸, 균등배분(isEvenlySpaced)은 공백을 다 지운다.
  * 원문과 같으면 null
  */
 function parserView(text: string): { text: string; pos: number[] } | null {
   if (!text.includes(" ")) return null
-  let squeeze = false
-  if (text.length <= 400) { // 한 칸으로 줄여 30자 이하여야 하므로 긴 글(바이너리 조각 등)은 셀 필요가 없다
-    const tokens = text.replace(/ {2,}/g, " ").trim().split(" ")
-    const hangul1 = (t: string): boolean => t.length === 1 && /[\uAC00-\uD7AF\u3131-\u318E]/.test(t)
-    squeeze = tokens.join(" ").length <= 30 && tokens.length >= 3 && tokens.filter(hangul1).length / tokens.length >= 0.7
-      && !tokens.every((t) => !hangul1(t) || /[년월일시분초]/.test(t))
-  }
+  // 한 칸으로 줄여 30자 이하여야 하므로 긴 글(바이너리 조각 등)은 볼 필요가 없다
+  const squeeze = text.length <= 400 && isEvenlySpaced(text.replace(/ {2,}/g, " ").trim())
   if (!squeeze && !text.includes("  ")) return null
   const pos: number[] = []
   for (let i = 0; i < text.length; i++) if (text[i] !== " " || (!squeeze && text[i - 1] !== " ")) pos.push(i)

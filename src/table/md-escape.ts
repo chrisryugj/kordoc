@@ -132,6 +132,24 @@ export function sanitizePua(text: string): string {
     .replace(/(?<!\p{L})\u00ad|\u00ad(?!\p{L})/gu, "-")
 }
 
+const isHangulSyllable = (t: string): boolean => t.length === 1 && /[\uAC00-\uD7AF\u3131-\u318E]/.test(t)
+
+/**
+ * 빈칸을 한 칸으로 줄인 글이 균등배분("현 장 대 응 단 장")인가: 30자 이하이고, 띄운 줄마다 토큰의 70% 이상이 한글 한 글자이며, 토큰이 모두 셋 이상.
+ * 줄마다 본다: 빈칸만으로 나누면 "줄 끝 강제\n다음 줄" 의 "강제\n다음" 이 토큰 하나라 비율이 3/4 로 부풀어 보통 두 줄 글이 "줄끝강제\n다음줄" 이 되고,
+ * 두 글자 이름표를 줄마다 띄운 칸 "학 생\n인 적\n사 항" 은 거꾸로 접히지 않았다. 글 전체의 비율로 보면 "무엇이 더 부\n족" 처럼 꺾인 문장이 붙는다
+ */
+export function isEvenlySpaced(text: string): boolean {
+  if (text.length > 30 || !text.includes(" ")) return false
+  const lines = text.split("\n").map(line => line.split(" ").filter(Boolean))
+  const tokens = lines.flat()
+  // 한글 1글자 토큰만 카운트 — ASCII 특수문자(< > & 등)는 균등배분이 아님
+  return tokens.length >= 3 && lines.every(line => line.length < 2 || line.filter(isHangulSyllable).length / line.length >= 0.7)
+    // 법령 별지서식의 기입 빈칸("년   월   일", "시   분")은 균등배분이 아니라 날짜·시각
+    // 단위 사이를 비워 둔 것 — 한 글자 토큰이 전부 단위 글자면 붙이지 않는다 (v4.12.1)
+    && !tokens.every(t => !isHangulSyllable(t) || /[년월일시분초]/.test(t))
+}
+
 /** HWP PUA 특수문자 및 도형 대체텍스트 제거 — 모든 포맷 공통 (roundtrip 재현도 이 함수를 쓴다) */
 export function sanitizeText(text: string): string {
   // NUL 은 글이 아니다 — 일부 PDF 글꼴이 글리프를 U+0000 에 매겨 마크다운·JSON 소비자가 끊기고 escapeGfm 의 NUL 필러와 겹친다
@@ -141,18 +159,7 @@ export function sanitizeText(text: string): string {
     .replace(/  +/g, " ")
     .trim()
   // 균등배분 스페이스 정리 ("현 장 대 응 단 장" → "현장대응단장")
-  // 짧은 텍스트(30자 이하)에서 70%+ 토큰이 한글 1글자면 균등배분으로 판단
-  if (result.length <= 30 && result.includes(" ")) {
-    const tokens = result.split(" ")
-    // 한글 1글자 토큰만 카운트 — ASCII 특수문자(< > & 등)는 균등배분이 아님
-    const koreanSingleCharCount = tokens.filter(t => t.length === 1 && /[\uAC00-\uD7AF\u3131-\u318E]/.test(t)).length
-    // 법령 별지서식의 기입 빈칸("년   월   일", "시   분")은 균등배분이 아니라 날짜·시각
-    // 단위 사이를 비워 둔 것 — 한 글자 토큰이 전부 단위 글자면 붙이지 않는다 (v4.12.1)
-    const allDateUnits = tokens.every(t => t.length !== 1 || !/[\uAC00-\uD7AF\u3131-\u318E]/.test(t) || /[년월일시분초]/.test(t))
-    if (tokens.length >= 3 && koreanSingleCharCount / tokens.length >= 0.7 && !allDateUnits) {
-      result = tokens.join("")
-    }
-  }
+  if (isEvenlySpaced(result)) result = result.replace(/ /g, "")
   return result
 }
 

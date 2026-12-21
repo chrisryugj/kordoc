@@ -16,6 +16,22 @@ describe("list block markdown", () => {
     assert.equal(blocksToMarkdown([{ type: "paragraph", text: "현 장 대 응 단 장" }]).trim(), "현장대응단장")
   })
 
+  it("균등배분은 띄운 줄마다 판정한다: 보통 두 줄 글은 그대로, 줄마다 띄운 이름표는 접는다", () => {
+    const text = (t: string) => blocksToMarkdown([{ type: "paragraph", text: t }]).trim()
+    // 빈칸만으로 토큰을 나눠 "강제\n다음" 이 한 낱말로 세어져 "줄끝강제\n다음줄" 이 됐다
+    assert.equal(text("줄 끝 강제\n다음 줄"), "줄 끝 강제\n다음 줄")
+    assert.equal(text("각 과\n및 각 안전센터"), "각 과\n및 각 안전센터")
+    // 두 글자 이름표를 줄마다 띄운 칸 (장학생 신청서 "학 생 / 인 적 / 사 항")
+    assert.equal(text("학 생\n인 적\n사 항"), "학생\n인적\n사항")
+    assert.equal(text("홍 길 동\n주무관"), "홍길동\n주무관")
+    // 칸 폭에 꺾인 문장은 한 글자 토큰이 많아도 접지 않는다
+    assert.equal(text("무엇이 더 부\n족"), "무엇이 더 부\n족")
+    // 줄 하나일 때는 종전과 같다
+    assert.equal(text("현 장 대 응 단 장"), "현장대응단장")
+    assert.equal(text("무엇이 더 부족"), "무엇이 더 부족")
+    assert.equal(text("년 월 일\n시 분"), "년 월 일\n시 분")
+  })
+
   it("still prefixes other bullet symbols and plain items", () => {
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "○ 추진 배경" }]).trim(), "- ○ 추진 배경")
     assert.equal(blocksToMarkdown([{ type: "list", listType: "unordered", text: "항목" }]).trim(), "- 항목")
