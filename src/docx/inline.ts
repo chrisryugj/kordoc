@@ -240,8 +240,12 @@ export function collectInline(
       const t = inlineRuns(el).map(r => extractRun(r).text).join("")
       if (!t) continue
       let raw: string | null = null
-      if (rId && rels.has(rId)) raw = rels.get(rId)!
-      else if (anchor) raw = `#${anchor}`
+      if (rId && rels.has(rId)) {
+        raw = rels.get(rId)!
+        // Word 는 바깥 주소의 # 조각을 w:anchor 에 따로 담기도 한다(필드 HYPERLINK "주소" \l "조각" 과 같다).
+        // 주소에 조각이 없을 때만 잇는다
+        if (anchor && !raw.includes("#")) raw = `${raw}#${anchor}`
+      } else if (anchor) raw = `#${anchor}`
       // 필드 표시 구간 안이면 평문으로 합류(중첩 링크 방지), 아니면 인라인 링크
       if (fieldActive && fieldStage === "display") fieldDisplay += t
       else parts.push(makeLink(t, raw))

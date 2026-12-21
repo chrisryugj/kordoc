@@ -573,6 +573,28 @@ describe("DOCX 하이퍼링크 (손실 수정)", () => {
     if (!result.success) return
     assert.ok(result.markdown.includes("[목차항목](#_Toc123)"), `markdown: ${result.markdown}`)
   })
+
+  it("외부 하이퍼링크의 w:anchor 조각 → [text](url#anchor)", async () => {
+    const buffer = await createDocx(
+      `<w:p><w:hyperlink r:id="rId100" w:anchor="sec-2"><w:r><w:t>절 링크</w:t></w:r></w:hyperlink></w:p>`,
+      { relationships: REL("rId100", "https://example.com/page") },
+    )
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("[절 링크](https://example.com/page#sec-2)"), `markdown: ${result.markdown}`)
+  })
+
+  it("주소에 이미 # 조각이 있으면 w:anchor 를 덧붙이지 않는다", async () => {
+    const buffer = await createDocx(
+      `<w:p><w:hyperlink r:id="rId100" w:anchor="sec-2"><w:r><w:t>절 링크</w:t></w:r></w:hyperlink></w:p>`,
+      { relationships: REL("rId100", "https://example.com/page#top") },
+    )
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.ok(result.markdown.includes("[절 링크](https://example.com/page#top)"), `markdown: ${result.markdown}`)
+  })
 })
 
 describe("DOCX 이미지 본문 링크 (누락 수정)", () => {
