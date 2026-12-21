@@ -14,6 +14,7 @@ import { completeTable } from "../src/hwpx/table-build.js"
 import { createSectionShared } from "../src/hwpx/parser-shared.js"
 import { wrapScript, tidyScriptTags } from "../src/script-tags.js"
 import type { IRBlock } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const sec = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<hs:sec ${SEC_NS}>${body}</hs:sec>`
@@ -143,6 +144,6 @@ describe("큰 실선 표 시간", () => {
       return performance.now() - t0
     }
     const plain = run(false), edges = run(true)
-    assert.ok(edges - plain < 500, `변 없음 ${plain.toFixed(0)}ms, 변 있음 ${edges.toFixed(0)}ms`)
+    assert.ok(edges - plain < budget(500), `변 없음 ${plain.toFixed(0)}ms, 변 있음 ${edges.toFixed(0)}ms`)
   })
 })
