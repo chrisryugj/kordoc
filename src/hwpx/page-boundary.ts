@@ -255,6 +255,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let suppressMidReset = false
   let topParas = 0
   let parasWithSegs = 0
+  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다. leadWide: 그 빈 문단 줄이 본문 폭보다 넓게 저장됐다(이 쪽 폭으로 조판한 캐시가 아니다) */
+  let leadBlank = true, leadWide = false
 
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
@@ -293,6 +295,16 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 떠 있는 개체(글자처럼 놓지 않은 표·그림 등)가 있는 문단
     const floatObj = childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)) && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"))
     const blankPara = paraText(p).trim() === "" && !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))
+    // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
+    // 아니다: 이 쪽 폭으로 조판하지 않은 캐시라 한컴이 다시 조판해 남는 자리에 드는 줄을 넘기지 않는다(rhwp stored-nested-content-flow 합성 입력
+    // 한컴 2020 PDF 1쪽: 본문 폭 28800 에 줄 끝 42520 인 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 표 문단). 본문 폭으로 저장된 빈 문단 뒤 같은
+    // 자리는 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 줄 끝 42520 = 본문 폭인 빈 문단·그림 문단·빈 문단이 다 0). 글이 든 쪽도 종전대로.
+    // 빈 문단 아래로 되감긴 줄도 종전대로 새 쪽이다: rhwp issue5701 slice_p139(쪽 아래쪽 61954·63942 빈 문단 뒤 1200 의 "나. 공기부양정")는
+    // 한컴 PDF 1쪽이지만 같은 쪽으로 두면 뒤 표 높이 어림이 모자라 쪽이 하나 덜 나오는 것이 드러난다(11 → 10쪽, PDF 12)
+    // 빈 문단은 run 에 빈 글·구역 정의·단 정의만 든 문단이다(차트를 든 switch 같은 묶음 개체도 내용이다)
+    const lead = leadBlank && leadWide && cur === 0 && !explicit && !multiCol
+    if (paraText(p).trim() !== "" || childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => !["t", "secPr", "ctrl"].includes(localName(o))))) leadBlank = false
+    else if (segs.some(s => numAttr(s, "horzpos") + numAttr(s, "horzsize") > bodyW + 500)) leadWide = true
     // 글자처럼 놓은 개체만 든 한 줄 문단이 저장 자리에서 아래 여백까지도 넘친다(한 쪽에는 드는 높이): 줄은 다음 쪽 맨 위다(licbyl 공익직접지불금
     // 변경등록신고서 한컴 PDF 6쪽: 가로 쪽 본문 51026 에 줄 49105 높이 48750 의 첨부서류 서식 표). 뒤 문단이 넘긴 줄 아래 자리(줄 높이 이상)로
     // 되돌아가 저장됐으면 캐시가 거기서 쪽을 넘겼으니 이 문단만 다음 쪽에 둔다(rhwp issue7235 한컴 2020 PDF 6쪽: 쪽 바닥 67373 의 높이 10377 +
@@ -327,7 +339,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         prevObjLine = inlineObj
         continue
       }
-      const brk = v < prevV
+      const brk = paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body ? false : v < prevV
         // 쪽 아래 절반에서 줄 하나 폭(MIDPAGE_V)도 안 되게 되돌아간 빈 문단(개체 없음)은 새 쪽이 아니다(편람 바닥 빈 문단 55174 뒤 54674, 한컴 PDF
         // 같은 쪽). 크게 되돌아간 빈 문단은 앞 쪽에서 넘어온 표 꼬리 아래일 수 있어 새 쪽이다(rhwp hwp_table_test 한컴 PDF 3쪽: 62125 뒤 39759)
         ? (!multiCol || h <= prevH) && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)
@@ -341,8 +353,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           // 글자처럼 놓은 개체 줄이 앞 개체 줄과 절반 넘게 겹쳐 저장됐으면 다음 쪽이다(licbyl 증권거래세법 시행규칙 주권등의 거래명세서 한컴 PDF 2쪽:
           // 앞쪽 서식 표 줄 0·높이 73291 뒤 뒤쪽 서식 표 줄 700)
           || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
-          // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwp5/page-boundary.ts 와 같다. 글 문단은 보지 않는다)
+          // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwp5/page-boundary.ts 와 같다)
           || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
+          // 글 문단도 쪽 위쪽에서 앞 개체 줄 끝보다 위에 저장됐고 앞 줄 끝에 이으면 본문을 넘으면 다음 쪽(hwp5/page-boundary.ts 와 같다)
+          || (paraFirst && !blankPara && !multiCol && prevObjLine && v > prevV && v < prevSegEnd - 100 && prevSegEnd + vs > body && body > 0 && v < body / 2)
       // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwp5/page-boundary.ts 와 같다)
       // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
       const past = !brk && ((!blankPara && numAttr(s, "flags") >= 2 ** 31 && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))

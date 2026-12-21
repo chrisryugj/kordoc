@@ -14,7 +14,7 @@ import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
-import { byRowSaved, cellLines, pagedResets, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
+import { byRowSaved, cellLines, pagedResets, pagedSpanHeights, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
@@ -218,22 +218,23 @@ export function bandBreaks(cells: Array<{ row: number; rowSpan: number; col: num
 /**
  * 표를 본문에 흘린다. top = 첫 쪽 표 위(바깥 위 여백 아래, 본문 로컬), body = 본문 높이, slack = 본문 아래 여백(꼬리말 포함).
  * saved = 칸 저장 높이를 읽을 표(칸 높이를 키운 사본을 흘릴 때 원본을 주면 키운 행을 저장 높이를 넘어 자란 행으로 본다, unsizedRowsMatter).
- * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다)
+ * 흘린 값을 믿을 근거가 없으면 null(호출부가 쪽을 더하지 않고, 용지보다 높은 표면 경고로 남긴다).
+ * paged: 쪽을 걸친 여러 행 칸의 저장 높이에서 쪽 바닥 빈자리를 뺀 높이(pagedSpanHeights). 첫 흐름이 그런 칸을 찾으면 한 번 더 흘린다
  */
-export function flowTableRows(t: FlowTable, top: number, body: number, slack: number, saved: FlowTable = t): TableFlow | null {
+export function flowTableRows(t: FlowTable, top: number, body: number, slack: number, saved: FlowTable = t, paged?: Map<FlowCellInput, number>): TableFlow | null {
   const n = t.rows
   if (n <= 0 || body <= 0 || t.cells.length === 0) return null
   // 표 위가 본문 바닥 아래면(앵커 줄 아래 세로 오프셋이 본문을 넘긴 표) 표는 통째 다음 쪽 맨 위에서 세로 오프셋 없이 시작한다(rhwp issue9698
   // moved_table_tail_line 한컴 2020 PDF 4쪽: 3쪽 62440 줄 아래 오프셋 4210 의 19행 표가 4쪽 맨 위, 앵커 문단 둘째 줄은 표 바로 아래 30624)
   // 바깥 여백이 0xFFFF 같은 깨진 값인 표는 보지 않는다(rhwp issue8692 고용서비스 보고서: 바깥 여백 65535 로 표 위가 본문 아래로 밀려 보인다)
   if (top > body && t.outTop < 0x8000 && t.outBottom < 0x8000 && t.outTop < body) {
-    const f = flowTableRows(t, t.outTop, body, slack, saved)
+    const f = flowTableRows(t, t.outTop, body, slack, saved, paged)
     return f && { ...f, rowPage: f.rowPage.map(p => p + 1), rowEnd: f.rowEnd.map(p => p + 1), pages: f.pages + 1, share: 0, ...(f.linePages ? { linePages: f.linePages.map(ps => ps.map(p => p + 1)) } : {}) }
   }
   const synthetic = syntheticCache(t)
   const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift))
   const lines = cls.map(l => l.lines)
-  const rowH = rowHeights(t, lines)
+  const rowH = rowHeights(t, lines, paged)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
   // 그런 행은 칸 안에서 갈라 줄이 되돌아간다(rhwp 규제영향분석서: 칸 저장 높이 282 에 줄 6만여, 인쇄본은 그 줄대로가 아니다).
   // 캐시가 담지 않은 중첩 표로 키운 칸 나눔 표의 행은 중첩 표 행에서 가른다
@@ -294,9 +295,12 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   /** share: 첫 쪽에 놓인 표 몫(표 위부터 첫 쪽을 떠나는 자리까지), carry: 칸 나눔으로 갈라 다음 쪽 맨 위로 넘긴 행 조각 [쪽, 높이] */
   let share: number | undefined, carry: [number, number] | undefined
   const next = (): void => { if (page === 0) share = y - top; page++; y = contTop; first = true }
+  /** 행째 다음 쪽으로 넘긴 행 → 앞 쪽 바닥(표가 갈리는 자리)에 남긴 빈자리 (pagedSpanHeights) */
+  const gaps = new Map<number, number>()
+  const move = (r: number): void => { gaps.set(r, Math.max(0, body - outB - y)); next() }
   for (let r = 0; r < n; r++) {
     let h = rowH[r]
-    if (r === cutRow && page === 0 && !first) next()
+    if (r === cutRow && page === 0 && !first) move(r)
     const rowCells = byRow[r].filter(k => t.cells[k].rowSpan === 1)
     // 쪽보다 높은 행이 여러 행 칸의 끝 행이고 그 칸을 캐시가 쪽마다 갈랐으면 그 행을 저장 부분대로 가른다: 칸 첫 행 쪽에서 첫 부분, 되돌림마다
     // 다음 쪽, 끝 쪽은 마지막 부분 내용까지(렌더 table-pages tailSplitSpan 과 같은 판정. rhwp task2287 교육과정 지도 한컴 2022 PDF 25~35쪽: 두 행 병합
@@ -394,7 +398,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 칸 글은 다 들고 행 높이만 넘친다. 남는 높이가 크면(1000 넘게) 다음 쪽 맨 위 빈 조각으로 잇고, 아니면 이 쪽 바닥까지(렌더러와 같다).
           // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
           const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
-          if (noCache && !first && h <= body - contTop) { next(); break }
+          if (noCache && !first && h <= body - contTop) { move(r); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page
@@ -410,7 +414,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           h = avail
           break
         }
-        if ((blocked || !placed) && !first) { next(); continue }
+        if ((blocked || !placed) && !first) { move(r); continue }
         if (!placed) break
         if (startPage < 0) startPage = page
         for (const [k, v, rep] of cuts) {
@@ -433,16 +437,21 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
       rowPage.push(startPage < 0 ? page : startPage)
       rowEnd.push(textEnd < 0 ? page : textEnd)
     } else {
-      if (!first && r >= hdr && y + h + (t.cellSplit ? 0 : outB + (page > 0 ? 100 : 20)) > body) next()
+      if (!first && r >= hdr && y + h + (t.cellSplit ? 0 : outB + (page > 0 ? 100 : 20)) > body) move(r)
       else if (!first && !t.cellSplit && r >= hdr) {
         const end = groupEnd(r)
-        if (end > r + 1 && y + rowY[end] - rowY[r] + outB > body && rowY[end] - rowY[r] <= body - contTop) next()
+        if (end > r + 1 && y + rowY[end] - rowY[r] + outB > body && rowY[end] - rowY[r] <= body - contTop) move(r)
       }
       rowPage.push(page)
       rowEnd.push(page)
     }
     y += h
     first = false
+  }
+  // 쪽을 걸친 여러 행 칸의 저장 높이가 쪽 바닥 빈자리까지 담았으면 그 몫을 빼고 다시 흘린다(pagedSpanHeights)
+  if (!paged && t.cellSplit && gaps.size) {
+    const adj = pagedSpanHeights(t, gaps)
+    if (adj.size && rowHeights(t, lines, adj).some((h, r) => h !== rowH[r])) return flowTableRows(t, top, body, slack, saved, adj)
   }
   // 줄마다 쪽: 행이 놓인 쪽, 칸 나눔으로 가른 줄은 가른 자리부터 다음 쪽
   const linePages = lines.map((ls, k) => ls.map(l => {

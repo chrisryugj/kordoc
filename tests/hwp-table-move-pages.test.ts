@@ -15,7 +15,7 @@ import JSZip from "jszip"
 import { DOMParser } from "../src/xml/dom.js"
 import { parse, hwpxToHwp } from "../src/index.js"
 import { flowTableRows, movedWithLine } from "../src/hwp-table-page.js"
-import { resetTail } from "../src/hwpx/page-cells.js"
+import { resetTail, tailSpills } from "../src/hwpx/page-cells.js"
 import type { FlowTable, FlowSeg } from "../src/hwp-table-lines.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
@@ -95,6 +95,16 @@ describe("표가 옮겨 가는 쪽", () => {
     assert.deepEqual(resetTail(tbl(0)), { tail: 1800 + 1000 + 800 + 282, base: 1800 + 1000 + 282 })
     assert.deepEqual(resetTail(tbl(500)), { tail: 2300 + 1000 + 282, base: 2300 + 1000 + 282 })
   })
+
+  it("빈 꼬리 조각은 넘긴 줄 간격을 더한 꼬리가 본문 바닥을 1000 넘게 넘을 때만 센다", () => {
+    // 끝 부분 칸 바닥 8000(본문 10000 아래 2000 남음), 되돌림 앞 줄 간격 sp. 넘는 몫 484(rhwp issue9833 194쪽 꼴)면 꼬리 조각 없음, 1500 이면 있음
+    const tbl = (sp: number) => new DOMParser().parseFromString(`<hp:tbl ${SEC_NS} rowCnt="1" colCnt="1"><hp:tr><hp:tc><hp:subList>` +
+      `<hp:p><hp:linesegarray>${seg(0, 1000, 800)}${seg(60000, 1000, sp)}</hp:linesegarray></hp:p>` +
+      `<hp:p><hp:linesegarray>${seg(0, 1000, 800)}${seg(6718, 1000, 800)}</hp:linesegarray></hp:p>` +
+      `</hp:subList><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
+    assert.equal(tailSpills(tbl(2484), 10000), false)
+    assert.equal(tailSpills(tbl(3500), 10000), true)
+  })
 })
 
 describe("본문 줄과 쪽 (HWP·HWPX)", () => {
@@ -107,6 +117,40 @@ describe("본문 줄과 쪽 (HWP·HWPX)", () => {
       assert.equal(r.metadata?.pageCount, 2, fmt)
       assert.equal(r.blocks.find(b => b.text === "다음 쪽")?.pageNumber, 2, fmt)
     }
+  })
+
+  it("글 문단 첫 줄이 앞 개체 줄 끝보다 위에 저장됐고 앞 줄 끝에 이으면 본문을 넘으면 다음 쪽", async () => {
+    // research-536 꼴: 0 의 높이 64872 표 줄(본문 65764) 뒤 1430 에 저장된 글 문단은 다음 쪽 맨 위다
+    const body = para(textRun("", secPr) + `<hp:run charPrIDRef="0">${inlinePic(62456)}<hp:t/></hp:run>`, [seg(0, 64872)]) +
+      para(textRun("다음 쪽 글"), [seg(1430, 1100)]) + para(textRun("그 아래"), [seg(3000)])
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf)
+      assert.equal(r.metadata?.pageCount, 2, fmt)
+      assert.equal(r.blocks.find(b => b.text === "다음 쪽 글")?.pageNumber, 2, fmt)
+    }
+  })
+
+  it("구역 첫 쪽에 빈 문단만 있으면 그 아래 드는 줄의 되돌림은 쪽 나눔이 아니다", async () => {
+    // rhwp stored-nested-content-flow 꼴: 본문 폭보다 넓게 저장된(이 쪽 폭으로 조판하지 않은) 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 글자처럼
+    // 놓은 그림 문단. 한컴 PDF 1쪽
+    const wide = seg(0).replace(`horzsize="42520"`, `horzsize="60000"`)
+    const pic = para(`<hp:run charPrIDRef="0">${inlinePic(12000)}<hp:t/></hp:run>`, [seg(0, 12000)])
+    const body = para(textRun("", secPr), [wide]) + pic + para(textRun("아래 글"), [seg(12200)])
+    for (const [fmt, buf] of await bothFormats(body)) {
+      const r = await parse(buf)
+      assert.equal(r.metadata?.pageCount, 1, fmt)
+      assert.equal(r.blocks.find(b => b.text === "아래 글")?.pageNumber, 1, fmt)
+    }
+    // 본문 폭으로 저장된 빈 문단 뒤 같은 0 은 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 빈 문단·그림 문단·빈 문단이 다 0. HWP 변환본은
+    // 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
+    const kept = para(textRun("", secPr), [seg(0)]) + pic + para(textRun(""), [seg(0)])
+    assert.equal((await parse(await packDoc(kept))).metadata?.pageCount, 3)
+    // 글이 든 첫 쪽 뒤 같은 자리 되돌림은 그대로 새 쪽이다(HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
+    const filled = para(textRun("첫 쪽 글", secPr), [seg(0)]) + para(textRun("둘째 쪽 글"), [seg(0)])
+    assert.equal((await parse(await packDoc(filled))).metadata?.pageCount, 2)
+    // 빈 문단 아래로 되감긴 줄(같은 자리가 아닌 되돌림)은 종전대로 새 쪽이다(rhwp issue5701 slice_p139 꼴: 쪽 아래쪽 빈 문단 둘 뒤 1200)
+    const sliced = para(textRun("", secPr), [seg(60000)]) + para(textRun(""), [seg(61600)]) + para(textRun("되감긴 글"), [seg(1200)])
+    assert.equal((await parse(await packDoc(sliced))).blocks.find(b => b.text === "되감긴 글")?.pageNumber, 2)
   })
 
   it("줄 캐시 없는 빈 문단은 앞 줄 끝에 채운 줄로 읽는다(섹션 근사로 떨어지지 않는다)", async () => {

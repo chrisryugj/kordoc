@@ -349,6 +349,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   let prevSegEnd = 0
   /** 앞 줄이 글자처럼 놓은 개체가 든 문단의 줄인가 */
   let prevObjLine = false
+  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다. leadWide: 그 빈 문단 줄이 본문 폭보다 넓게 저장됐다 (hwpx/page-boundary.ts 와 같다) */
+  let leadBlank = true, leadWide = false
   let first = true
   let suppressMidReset = false
   let parasWithSegs = 0
@@ -465,6 +467,11 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     }
     /** 글도 개체도 없는 빈 문단: 쪽 아래 절반에서 줄 하나 폭도 안 되게 되돌아가면 새 쪽이 아니다(hwpx/page-boundary.ts 와 같다) */
     const blankPara = !hasText && !anyObj
+    // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
+    // 아니다(hwpx/page-boundary.ts 와 같다). 빈 문단은 글도 구역·단 정의 밖의 컨트롤도 없는 문단이다
+    const lead = leadBlank && leadWide && cur === 0 && !explicit && !multiCol
+    if (hasText || records.slice(i + 1, j).some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 4 && ![CTRL_ID_COLD, CTRL_ID_SECD].includes(normalizeCtrlId(r.data.readUInt32LE(0))))) leadBlank = false
+    else for (const r of records.slice(i + 1, j)) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) + r.data.readInt32LE(off + 28) > bodyW + 500) leadWide = true
     // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치나, 뒤 문단이 되돌아가 저장됐나(hwpx/page-boundary.ts overflow·overflowAhead 와 같다)
     let overflow = false, overflowAhead = false
     if (inlineObj && !floatObj && body > 0) {
@@ -526,15 +533,18 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
           // pairs 10쌍에서 HWPX와 결과 동일 검증. 다단 HWP5에서 어긋나면 그쪽 규칙 이식
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙). 문단 첫 줄은 앞 줄이 자리를 차지했을 때만 본다(같은 규칙)
-          const brk = (v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+          const brk = !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
             // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
             // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
             // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwpx/page-boundary.ts 와 같다. rhwp issue10455 천안 폐기물 계획
-            // 한컴 2020 PDF 149쪽: 0 의 높이 63637 간지 표 줄 뒤 400 빈 문단부터 빈 쪽). 글 문단은 보지 않는다(issue9833 농업 직업교육 보고서 한컴
-            // PDF 609쪽: 0 의 개체 줄 끝 56513 위 500 에 저장된 글 문단이 같은 쪽)
+            // 한컴 2020 PDF 149쪽: 0 의 높이 63637 간지 표 줄 뒤 400 빈 문단부터 빈 쪽)
             || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
+            // 글 문단도 쪽 위쪽에서 앞 개체 줄 끝보다 위에 저장됐고 앞 줄 끝에 이으면 본문을 넘으면 다음 쪽(hwpx/page-boundary.ts, 렌더 svg-section 과
+            // 같다. rhwp issue8483 research-536 한컴 2024 PDF 34·35쪽: 0 의 높이 64872 표 줄 뒤 1430 의 "(3) 연매출액" 이 35쪽. issue9833 농업 직업교육
+            // 보고서 한컴 PDF 56·57쪽: 0 의 높이 55741 표 줄 뒤 500 의 글 문단이 57쪽)
+            || (paraFirst && !blankPara && !multiCol && prevObjLine && v > prevV && v < prevSegEnd - 100 && prevSegEnd + vs > body && body > 0 && v < body / 2))
           // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwpx/page-boundary.ts 와 같다)
           // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
           const past = !brk && ((!blankPara && (r.data.readUInt32LE(off + 32) & 0x80000000) !== 0 && pastBody(v, vs, prevV, pageTopV, body)) || (paraFirst && !hasText && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
@@ -714,12 +724,13 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         // 앵커 문단 바로 아래(표 높이 0 처럼)에 다음 문단이 저장됐나 볼 표: 한 쪽에 든 표는 위·바닥, 행 사이에서 넘는 표는 위
         // 첫 행이 앵커 쪽에 놓이는 표만(통째 다음 쪽으로 간 표 뒤 줄은 앵커 줄 바로 아래 쪽 바닥에 남는다)
         if (flow && !breaks && placed?.shift === 0 && !chain && flow.rowPage[0] === 0 && tablePushesText(r.data, bodyW)) fitBottom = { page: base, top: flow.top, bottom: flow.pages === 0 ? flow.end : undefined, hostBottom: segList.length ? segList[segList.length - 1].v + segList[segList.length - 1].vs : segEnd, hostEnd: segEnd, host: ord }
-        // 칸 줄 되돌림으로만 센 표(행 높이 흐름 없음): 끝 쪽 칸 바닥 아래 남는 자리가 1000 넘는데 쪽마다 넘긴 줄 간격을 더하면 본문 바닥을 넘으면
-        // 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 남는 자리가 327·395 인
-        // 별표·행 나눔 표는 그 쪽에서 끝난다)
+        // 칸 줄 되돌림으로만 센 표(행 높이 흐름 없음): 끝 쪽 칸 바닥 아래 남는 자리가 1000 넘는데 쪽마다 넘긴 줄 간격을 더하면 본문 바닥을 1000 넘게
+        // 넘으면 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 넘는 몫 1682. 남는 자리가
+        // 327·395 인 별표·행 나눔 표는 그 쪽에서 끝난다. rhwp issue9833 농업 직업교육 보고서 한컴 PDF 194쪽: 넘는 몫이 484 인 네 쪽 1×1 표도 그 쪽에서
+        // 끝나고 뒤 "2) 전남생명과학고" 는 195쪽)
         const outs = r.data.length >= 36 ? r.data.readUInt16LE(32) + r.data.readUInt16LE(34) : 0
         // 끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문 바닥을 넘어도 한 쪽 더(grownTailSpills, hwpx/page-boundary.ts 와 같다)
-        const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body ? 1
+        const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body + 1000 ? 1
           : breaks > 0 && ft && flow && flow.pages <= breaks && grownTailSpills(ft, body) ? 1 : 0
         // 쪽 수는 표가 시작하는 쪽(base)부터: 앞 쪽에서 넘어온 표(shift)는 적어도 한 쪽, 칸 되돌림은 그 넘김도 센다
         // 흐름이 같은 쪽에 둔 칸 줄 되돌림(옛 캐시, TableFlow.stale)은 빼고 센다(hwpx/page-boundary.ts 와 같다)
