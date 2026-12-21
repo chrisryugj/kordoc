@@ -255,8 +255,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let suppressMidReset = false
   let topParas = 0
   let parasWithSegs = 0
-  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다 */
-  let leadBlank = true
+  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다. leadWide: 그 빈 문단 줄이 본문 폭보다 넓게 저장됐다(이 쪽 폭으로 조판한 캐시가 아니다) */
+  let leadBlank = true, leadWide = false
 
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
@@ -295,13 +295,16 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 떠 있는 개체(글자처럼 놓지 않은 표·그림 등)가 있는 문단
     const floatObj = childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)) && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"))
     const blankPara = paraText(p).trim() === "" && !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))
-    // 구역 첫 쪽에 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이 아니다: 한컴은 남는
-    // 자리에 드는 줄을 넘기지 않는다(rhwp stored-nested-content-flow 합성 입력 한컴 2020 PDF 1쪽: 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 표
-    // 문단). 글이 든 쪽은 종전대로. 빈 문단 아래로 되감긴 줄은 종전대로 새 쪽이다: rhwp issue5701 slice_p139(쪽 아래쪽 61954·63942 빈 문단 뒤
-    // 1200 의 "나. 공기부양정")는 한컴 PDF 1쪽이지만 같은 쪽으로 두면 뒤 표 높이 어림이 모자라 쪽이 하나 덜 나오는 것이 드러난다(11 → 10쪽, PDF 12)
+    // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
+    // 아니다: 이 쪽 폭으로 조판하지 않은 캐시라 한컴이 다시 조판해 남는 자리에 드는 줄을 넘기지 않는다(rhwp stored-nested-content-flow 합성 입력
+    // 한컴 2020 PDF 1쪽: 본문 폭 28800 에 줄 끝 42520 인 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 표 문단). 본문 폭으로 저장된 빈 문단 뒤 같은
+    // 자리는 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 줄 끝 42520 = 본문 폭인 빈 문단·그림 문단·빈 문단이 다 0). 글이 든 쪽도 종전대로.
+    // 빈 문단 아래로 되감긴 줄도 종전대로 새 쪽이다: rhwp issue5701 slice_p139(쪽 아래쪽 61954·63942 빈 문단 뒤 1200 의 "나. 공기부양정")는
+    // 한컴 PDF 1쪽이지만 같은 쪽으로 두면 뒤 표 높이 어림이 모자라 쪽이 하나 덜 나오는 것이 드러난다(11 → 10쪽, PDF 12)
     // 빈 문단은 run 에 빈 글·구역 정의·단 정의만 든 문단이다(차트를 든 switch 같은 묶음 개체도 내용이다)
-    const lead = leadBlank && cur === 0 && !explicit && !multiCol
+    const lead = leadBlank && leadWide && cur === 0 && !explicit && !multiCol
     if (paraText(p).trim() !== "" || childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => !["t", "secPr", "ctrl"].includes(localName(o))))) leadBlank = false
+    else if (segs.some(s => numAttr(s, "horzpos") + numAttr(s, "horzsize") > bodyW + 500)) leadWide = true
     // 글자처럼 놓은 개체만 든 한 줄 문단이 저장 자리에서 아래 여백까지도 넘친다(한 쪽에는 드는 높이): 줄은 다음 쪽 맨 위다(licbyl 공익직접지불금
     // 변경등록신고서 한컴 PDF 6쪽: 가로 쪽 본문 51026 에 줄 49105 높이 48750 의 첨부서류 서식 표). 뒤 문단이 넘긴 줄 아래 자리(줄 높이 이상)로
     // 되돌아가 저장됐으면 캐시가 거기서 쪽을 넘겼으니 이 문단만 다음 쪽에 둔다(rhwp issue7235 한컴 2020 PDF 6쪽: 쪽 바닥 67373 의 높이 10377 +

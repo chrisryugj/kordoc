@@ -131,14 +131,20 @@ describe("본문 줄과 쪽 (HWP·HWPX)", () => {
   })
 
   it("구역 첫 쪽에 빈 문단만 있으면 그 아래 드는 줄의 되돌림은 쪽 나눔이 아니다", async () => {
-    // rhwp stored-nested-content-flow 꼴: 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 글자처럼 놓은 그림 문단. 한컴 PDF 1쪽
-    const body = para(textRun("", secPr), [seg(0)]) + para(`<hp:run charPrIDRef="0">${inlinePic(12000)}<hp:t/></hp:run>`, [seg(0, 12000)]) +
-      para(textRun("아래 글"), [seg(12200)])
+    // rhwp stored-nested-content-flow 꼴: 본문 폭보다 넓게 저장된(이 쪽 폭으로 조판하지 않은) 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 글자처럼
+    // 놓은 그림 문단. 한컴 PDF 1쪽
+    const wide = seg(0).replace(`horzsize="42520"`, `horzsize="60000"`)
+    const pic = para(`<hp:run charPrIDRef="0">${inlinePic(12000)}<hp:t/></hp:run>`, [seg(0, 12000)])
+    const body = para(textRun("", secPr), [wide]) + pic + para(textRun("아래 글"), [seg(12200)])
     for (const [fmt, buf] of await bothFormats(body)) {
       const r = await parse(buf)
       assert.equal(r.metadata?.pageCount, 1, fmt)
       assert.equal(r.blocks.find(b => b.text === "아래 글")?.pageNumber, 1, fmt)
     }
+    // 본문 폭으로 저장된 빈 문단 뒤 같은 0 은 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 빈 문단·그림 문단·빈 문단이 다 0. HWP 변환본은
+    // 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
+    const kept = para(textRun("", secPr), [seg(0)]) + pic + para(textRun(""), [seg(0)])
+    assert.equal((await parse(await packDoc(kept))).metadata?.pageCount, 3)
     // 글이 든 첫 쪽 뒤 같은 자리 되돌림은 그대로 새 쪽이다(HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
     const filled = para(textRun("첫 쪽 글", secPr), [seg(0)]) + para(textRun("둘째 쪽 글"), [seg(0)])
     assert.equal((await parse(await packDoc(filled))).metadata?.pageCount, 2)

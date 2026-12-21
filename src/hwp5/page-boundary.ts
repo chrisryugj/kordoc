@@ -349,8 +349,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   let prevSegEnd = 0
   /** 앞 줄이 글자처럼 놓은 개체가 든 문단의 줄인가 */
   let prevObjLine = false
-  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다 (hwpx/page-boundary.ts 와 같다) */
-  let leadBlank = true
+  /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다. leadWide: 그 빈 문단 줄이 본문 폭보다 넓게 저장됐다 (hwpx/page-boundary.ts 와 같다) */
+  let leadBlank = true, leadWide = false
   let first = true
   let suppressMidReset = false
   let parasWithSegs = 0
@@ -467,10 +467,11 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     }
     /** 글도 개체도 없는 빈 문단: 쪽 아래 절반에서 줄 하나 폭도 안 되게 되돌아가면 새 쪽이 아니다(hwpx/page-boundary.ts 와 같다) */
     const blankPara = !hasText && !anyObj
-    // 구역 첫 쪽에 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이 아니다(hwpx/page-boundary.ts
-    // 와 같다). 빈 문단은 글도 구역·단 정의 밖의 컨트롤도 없는 문단이다
-    const lead = leadBlank && cur === 0 && !explicit && !multiCol
+    // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
+    // 아니다(hwpx/page-boundary.ts 와 같다). 빈 문단은 글도 구역·단 정의 밖의 컨트롤도 없는 문단이다
+    const lead = leadBlank && leadWide && cur === 0 && !explicit && !multiCol
     if (hasText || records.slice(i + 1, j).some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 4 && ![CTRL_ID_COLD, CTRL_ID_SECD].includes(normalizeCtrlId(r.data.readUInt32LE(0))))) leadBlank = false
+    else for (const r of records.slice(i + 1, j)) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) + r.data.readInt32LE(off + 28) > bodyW + 500) leadWide = true
     // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치나, 뒤 문단이 되돌아가 저장됐나(hwpx/page-boundary.ts overflow·overflowAhead 와 같다)
     let overflow = false, overflowAhead = false
     if (inlineObj && !floatObj && body > 0) {
