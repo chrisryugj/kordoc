@@ -160,13 +160,13 @@ export function cellParaPages(
 /** 표의 내부 페이지 나눔 수: 칸마다 셀 흐름 리셋을 세어 행 묶음별로 합산(bandBreaks: 같은 행 셀들은 같은 경계에서 분할) */
 /**
  * 칸 줄 되돌림으로만 센 표의 끝 쪽 칸 바닥(칸 위아래 여백 + 마지막 줄 바닥 + 표 바깥 위아래 여백) 아래 남는 자리가 1000 넘는데 쪽마다 넘긴
- * 줄 간격을 더하면 본문 바닥을 넘나: 한컴은 빈 꼬리 조각을 한 쪽 더 그린다(hwp5/page-boundary.ts 의 spill 과 같다)
+ * 줄 간격을 더하면 본문 바닥을 1000 넘게 넘나: 한컴은 빈 꼬리 조각을 한 쪽 더 그린다(hwp5/page-boundary.ts 의 spill 과 같다)
  */
 export function tailSpills(tbl: Element, body: number): boolean {
   const om = childElements(tbl).find(e => localName(e) === "outMargin")
   const outs = om ? numAttr(om, "top") + numAttr(om, "bottom") : 0
   const { tail, base } = resetTail(tbl)
-  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body
+  return body > 0 && body - (base + outs) >= 1000 && tail + outs > body + 1000
 }
 
 /**
