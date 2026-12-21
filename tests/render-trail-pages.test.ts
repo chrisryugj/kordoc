@@ -310,3 +310,16 @@ describe("render: 쌓인 위 캡션 표의 쪽 계산", () => {
     assert.deepEqual(pagesWith("뒤문단"), [5])
   })
 })
+
+describe("render: 앞 표 위 틈에 저장된 문단의 표", () => {
+  it("줄 아래로 띄운 쪽을 넘는 표 위 틈에 저장된 문단이라도 제 표가 그 틈에 들지 않으면 앞 표가 끝나는 쪽, 앞 표 바닥 아래에서 시작한다", async () => {
+    // rhwp issue8480 prism 한컴 2024 PDF 81·82쪽: 오프셋 3703 으로 줄 아래 띄운 <표 6>(두 쪽) 위 7812 에 저장된 빈 문단의 표가 82쪽 <표 6> 꼬리 아래.
+    // 앵커 쪽 7812 에 그려 두 표가 겹쳤다
+    const r = await renderHwpxPages(await docWith(para(2000, "앞글", "", floatTable("A", Array(10).fill(8000), { vertOffset: 3000 })) + para(3600, "", "", floatTable("B", Array(3).fill(10000)))))
+    const yOf = (n: number, t: string) => Number(new RegExp(`y="([\\d.]+)"[^>]*>${t}<`).exec(r.pageSvgs.get(n) ?? "")?.[1])
+    const pagesWith = (t: string) => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n)
+    assert.deepEqual(pagesWith("A행9"), [2])
+    assert.deepEqual(pagesWith("B행0"), [2])
+    assert.ok(yOf(2, "B행0") > yOf(2, "A행9"), `B ${yOf(2, "B행0")} / A ${yOf(2, "A행9")}`)
+  })
+})

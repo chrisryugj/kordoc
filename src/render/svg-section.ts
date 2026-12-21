@@ -19,6 +19,7 @@ import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTr
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { movedTables } from "./table-pages.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
@@ -148,6 +149,8 @@ export function renderSectionToPages(
     let pendingCol = -1, pendingColY = 0
     /** 쪽을 넘는 어울림 표가 끝나는 쪽 — 뒤 문단은 옮기지 않고 쪽 수만 늘린다 */
     let floatEnd = 0
+    /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
+    let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
@@ -189,7 +192,16 @@ export function renderSectionToPages(
           // 글 앞으로·글 뒤로 놓은 표는 본문을 밀지 않는다: 뒤 문단은 저장 위치대로 흐른다(한컴 저장: 쪽 바닥에서 다음 쪽으로 이어지는 요구사항 표
           // 뒤 빈 문단들이 앵커 쪽에 이어지고, 넘친 문단은 다음 쪽 0 부터 표 꼬리 아래로 겹쳐 흐른다. 표 끝 쪽으로 보내면 되돌린 다음 문단이 한 쪽 더
           // 넘어가 표마다 1쪽씩 늘어 46 → 61쪽). 쪽 나누기 문단만 표 끝 다음 쪽이다(한컴 PDF: 글 앞 표 꼬리가 채운 쪽 다음에 쪽 나누기 "Ⅱ." 문단)
-          if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
+          // 그 틈에 저장된 문단이라도 제 위아래 배치 표가 틈(앞 표 위까지)에 들지 않으면 앵커 쪽에 남지 못한다: 앞 표가 끝나는 쪽, 앞 표 바닥 아래
+          // (rhwp issue8480 prism 한컴 2024 PDF 81·82쪽: 오프셋 3703 으로 줄 아래 띄운 <표 6>(앵커 쪽 9535 부터 두 쪽) 위 7812 에 저장된 빈 문단의
+          // 57727 표가 82쪽 <표 6> 꼬리 아래에서 시작. 앵커 쪽 7812 에 그려 두 표가 겹쳤다)
+          const gapBlocked = paraFirst && pendingEnd > cur && v > prevV && v < pendingTopY - 100 && buildPara(p).objs.some(o => {
+            const pos = findChildByLocalName(o.el, "pos")
+            return o.tag === "tbl" && !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" &&
+              v + Math.max(0, paraVertOffset(pos)) + num(findChildByLocalName(o.el, "outMargin"), "top") + Math.max(o.height, measureTableHeight(o.el, ctxBase.extentMemo)) > pendingTopY
+          })
+          if (gapBlocked) { cur = pendingEnd; pendingEnd = 0; floorPara = p }
+          else if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
             // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽.
             // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
             // 쪽 나누기 문단은 표 꼬리 쪽 다음 쪽이다. 꼬리가 쪽 위쪽에서 끝나 저장 줄이 그 아래여도(한컴 PDF: 여러 쪽 법령 표 꼬리 아래 15000 에
@@ -373,10 +385,11 @@ export function renderSectionToPages(
           const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
-          const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && segV <= tbBottom.y && tbBottom.y - segV <= 1000
-            && !m0.chars.some(c => c.ch.trim() !== "") ? MT + tbBottom.y + omT : 0
+          const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] &&
+            (floorPara === p || (segV <= tbBottom.y && tbBottom.y - segV <= 1000 && !m0.chars.some(c => c.ch.trim() !== ""))) ? MT + tbBottom.y + omT : 0
           const ty = Math.max(ty0, overFloor)
           if (overFloor > ty0) backPlace.set(o.el, { page: pagesOf[0], y: ty })
+          if (overFloor > ty0 && floorPara === p) movedTables.add(o.el)
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
           let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }

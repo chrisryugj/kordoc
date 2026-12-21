@@ -275,6 +275,12 @@ export function repeatHeaderRows(tbl: Element, cells: CellModel[], nRows: number
   return headerRowCount(nRows, cells.map(c => ({ row: c.ra, rowSpan: Math.min(c.rs, nRows - c.ra), header: c.el.getAttribute("header") === "1" })))
 }
 
+/**
+ * 쪽 계산이 저장 자리와 다른 쪽·자리로 옮겨 그리는 표. 여러 행 칸을 한컴이 쪽에서 갈라 저장한 부분(저장 자리 기준 쪽 나눔)은 옮긴 자리에서는 맞지 않는다
+ * (rhwp issue8480 prism 한컴 2024 PDF 82·83쪽: 앞 표 꼬리 아래로 옮긴 표를 저장 부분대로 갈라 83쪽 아래를 비우고 84쪽으로 넘겨 한 쪽 늘었다)
+ */
+export const movedTables = new WeakSet<Element>()
+
 /** 쪽 바닥에서 갈린 본문 표 행의 남는 높이를 다음 쪽 조각으로 잇는 최소값 */
 const ROW_CARRY_MIN = 1000
 
@@ -413,7 +419,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   if (!first && hdrRows > 0 && hdrRows < nRows && tbl.getAttribute("pageBreak") === "TABLE" && ty + rowY[hdrRows + 1] + outB + (num(tbl, "cellSpacing") > 0 ? 0 : 20) > pageBottom) {
     page = 1; y = contMT + num(findChildByLocalName(tbl, "outMargin"), "top"); first = true
   }
-  const spanStarts = cellSplit ? spanPartRows(cells, rowY, BODY_H) : new Set<number>()
+  // 저장 자리에서 옮겨 그리는 표(movedTables)는 한컴이 저장 자리 기준으로 갈라 적은 여러 행 칸 부분을 쓰지 않는다
+  const spanStarts = cellSplit && !movedTables.has(tbl) ? spanPartRows(cells, rowY, BODY_H) : new Set<number>()
   // 한컴은 행 사이에서 가른 표의 sz 에 첫 쪽 조각 높이를 적는다 — 그 높이가 첫 쪽 안쪽 행 경계와 맞으면 거기서 가른다
   // (같은 판 한컴 PDF: sz 1631 = 첫 행 1644 인 14행 서식 표가 둘째 행부터 2쪽 — 둘째 행은 1쪽에 드는데도)
   const declaredH = num(findChildByLocalName(tbl, "sz"), "height")
