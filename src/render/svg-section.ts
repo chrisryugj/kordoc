@@ -310,7 +310,10 @@ export function renderSectionToPages(
             const vo = paraVertOffset(pos), v0 = num(segEls[0], "vertpos")
             const need = num(om, "top") + o.height + captionExtra(o.el) + num(om, "bottom")
             if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
-              && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H) {
+              && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H
+              // 줄이 문단 맨 위에 저장됐을 때만(앞 개체에 밀려 내려간 줄은 문단 위가 아니다. rhwp issue5714 vietnam_labor_report 한컴 2020 PDF 96쪽:
+              // 표 25090 과 그림 20859 를 품은 문단 줄이 63271 에 저장, 그림은 96쪽에 들었다)
+              && v0 - (paraTops.get(p) ?? 0) <= 100) {
               // 다음 쪽 첫 문단 = 앞 줄보다 위에 저장된 첫 최상위 문단
               const at = topPs.indexOf(p)
               let last = segEls.length ? num(segEls[segEls.length - 1], "vertpos") : v0, nextTop: number | undefined

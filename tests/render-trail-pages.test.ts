@@ -209,7 +209,7 @@ describe("render: 본문 바닥을 넘는 문단 기준 그림", () => {
       `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1100" textheight="1100" baseline="935" spacing="552" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>` +
       `<hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="none"/></hp:pic>`
     const pages = async (nextV: number) => {
-      const r = await renderHwpxPages(await docWith(para(40000, "", "", pic) + para(41600, "같은쪽") + para(nextV, "다음쪽")))
+      const r = await renderHwpxPages(await docWith(para(38400, "앞") + para(40000, "", "", pic) + para(41600, "같은쪽") + para(nextV, "다음쪽")))
       const where = (t: string) => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n)
       return { cap: where("그림캡션"), same: where("같은쪽"), next: where("다음쪽") }
     }
@@ -224,10 +224,14 @@ describe("render: 본문 바닥을 넘는 문단 기준 그림", () => {
     const pic = `<hp:pic id="1" zOrder="1" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"><hp:sz width="40000" widthRelTo="ABSOLUTE" height="30000" heightRelTo="ABSOLUTE"/>` +
       `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
       `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="p"/></hp:pic>`
-    const r = await renderHwpxPages(await docWith(para(40000, "", "", pic) + para(500, "다음장", `pageBreak="1"`)))
-    const img = r.scene.regions.find(g => g.type === "image" && g.sourceId === "p")
-    const where = [...r.pageSvgs].filter(([, svg]) => svg.includes(">다음장<")).map(([n]) => n)
-    assert.deepEqual([img?.page, where], [2, [3]])
+    const pages = async (picV: number) => {
+      const r = await renderHwpxPages(await docWith(para(38400, "앞") + para(picV, "", "", pic) + para(500, "다음장", `pageBreak="1"`)))
+      const img = r.scene.regions.find(g => g.type === "image" && g.sourceId === "p")
+      return [img?.page, [...r.pageSvgs].filter(([, svg]) => svg.includes(">다음장<")).map(([n]) => n)]
+    }
+    assert.deepEqual(await pages(40000), [2, [3]])
+    // 줄이 앞 개체에 밀려 문단 위보다 아래에 저장됐으면(문단 위 40000, 줄 70000) 그 줄 자리로 넘침을 따지지 않는다: 종전대로 앵커 쪽
+    assert.deepEqual(await pages(70000), [1, [2]])
   })
 })
 
