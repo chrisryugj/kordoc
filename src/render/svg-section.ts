@@ -413,6 +413,18 @@ export function renderSectionToPages(
               if ((stackF ? stackF.page === 0 : span.firstPage === 0) && span.pages > 0 && !below && !linePushedBy(o, segV, pTop) && ty - MT < segV + num(segEls[0], "textheight") - 100) lineCovered = true
             }
           }
+          // 앵커 쪽에 못 들어 다음 쪽으로 간 위아래 배치 표가 놓인 쪽에 그 문단의 다음 줄이 되감겨 저장됐고 표 끝 아래에 그 줄이 들지 않으면 그 줄부터
+          // 표 끝 다음 쪽이다(rhwp issue8481 mode4 최종보고서 한컴 2024 PDF 165·166쪽: 쪽 바닥 줄 62346 에 앵커한 59120 표가 165쪽, 165쪽 0 에 저장된
+          // 다음 줄의 글자처럼 놓은 51832 표는 166쪽. 165쪽에 두어 두 표가 겹치고 끝까지 한 쪽 모자랐다)
+          if (!localCols && !o.inline && wrapP === "TOP_AND_BOTTOM" && span.firstPage > 0 && segK + 1 < pagesOf.length) {
+            const j0 = segK + 1, endPage = pagesOf[segK] + span.pages, endY = span.endY - MT + omB
+            if (pagesOf[j0] > pagesOf[segK] && pagesOf[j0] <= endPage && num(segEls[j0], "vertpos") < endY && endY + num(segEls[j0], "vertsize") > BODY_H) {
+              const d = endPage + 1 - pagesOf[j0]
+              for (let j = j0; j < pagesOf.length; j++) pagesOf[j] += d
+              cur += d
+              lastPage = pagesOf[pagesOf.length - 1]
+            }
+          }
           // 지역 좌표 다단 — 표는 쪽 대신 다음 단으로 이어진다(그리기 drawTable 의 colFlow 와 같다)
           if (localCols) {
             if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && colsOf[segK] + span.pages > pendingCol) { pendingCol = colsOf[segK] + span.pages; pendingColY = span.endY - MT }

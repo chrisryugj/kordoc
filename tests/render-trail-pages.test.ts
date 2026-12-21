@@ -323,3 +323,16 @@ describe("render: 앞 표 위 틈에 저장된 문단의 표", () => {
     assert.ok(yOf(2, "B행0") > yOf(2, "A행9"), `B ${yOf(2, "B행0")} / A ${yOf(2, "A행9")}`)
   })
 })
+
+describe("render: 다음 쪽으로 간 제 떠 있는 표와 그 쪽에 되감겨 저장된 다음 줄", () => {
+  it("앵커 줄 아래로 띄운 표가 다음 쪽으로 가면 그 쪽에 저장된 문단의 다음 줄은 표 뒤로 밀린다", async () => {
+    // rhwp issue8481 mode4 최종보고서 한컴 2024 PDF 165·166쪽: 쪽 바닥 줄 62346 에 오프셋 2660 으로 앵커한 59120 표가 165쪽, 그 문단의 다음 줄(165쪽
+    // 0 에 저장된 글자처럼 놓은 51832 표)은 166쪽. 165쪽에 두면 두 표가 겹치고 끝까지 한 쪽 모자랐다
+    const lines = `<hp:linesegarray><hp:lineseg textpos="0" vertpos="60000" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/><hp:lineseg textpos="1" vertpos="0" vertsize="40000" textheight="40000" baseline="34000" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray>`
+    const p = `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${floatTable("F", [15000, 15000], { vertOffset: 2000, pageBreak: "TABLE" })}<hp:t>둘째줄</hp:t></hp:run>${lines}</hp:p>`
+    const r = await renderHwpxPages(await docWith(p))
+    const pagesWith = (t: string) => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n)
+    assert.deepEqual(pagesWith("F행0"), [2])
+    assert.deepEqual(pagesWith("둘째줄"), [3])
+  })
+})
