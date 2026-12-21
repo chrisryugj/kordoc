@@ -32,6 +32,7 @@ import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIE
 import { extractHwpxStyles, detectHwpxHeadings } from "./styles.js"
 import { parseSectionDocument, readSectionXml } from "./section-walker.js"
 import { blankSection } from "./page-dom.js"
+import { hwpxSectionTrail } from "../page-trail-break.js"
 import { extractImagesFromZip } from "./images.js"
 import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
@@ -155,6 +156,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   let parsedSections = 0
   /** 구역마다 렌더러가 찍지 않는 문서 끝 빈 구역 후보면 그 구역이 더한 쪽 수, 아니면 -1 */
   const blankPages: number[] = []
+  /** 구역마다 마지막 구역이면 세지 않을 끝 쪽 나누기 빈 문단 쪽 수(page-trail-break.ts) */
+  const trailPages: number[] = []
   for (let si = 0; si < sectionPaths.length; si++) {
     const file = zip.file(sectionPaths[si])
     if (!file) { chartSource?.skip(sectionPaths[si]); continue }
@@ -175,6 +178,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       for (const b of section) allBlocks.push(b)
       sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length })
       blankPages[si] = si > 0 && section.length === 0 && blankSection(document.documentElement as unknown as Element) ? shared.pageState.base - baseBefore : -1
+      trailPages[si] = hwpxSectionTrail.get(document.documentElement as unknown as Element) ?? 0
       parsedSections++
       options?.onProgress?.(parsedSections, sectionPaths.length)
     } catch (secErr) {
@@ -209,7 +213,10 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(licbyl2 과세자료 제출 서식 HWPX 한컴 PDF 1쪽:
   // 서식 구역 뒤 빈 구역이 조판 캐시로 한 쪽이라 2쪽이었다)
   let tailBlank = 0
-  for (let si = sectionPaths.length - 1; si > 0 && (blankPages[si] ?? -1) >= 0; si--) tailBlank += blankPages[si]
+  let lastSec = sectionPaths.length - 1
+  for (; lastSec > 0 && (blankPages[lastSec] ?? -1) >= 0; lastSec--) tailBlank += blankPages[lastSec]
+  // 내용 있는 마지막 구역 끝의 쪽 나누기 빈 문단 쪽도 렌더처럼 세지 않는다(앞 쪽 내용이 본문 위 40% 를 넘을 때, page-trail-break.ts)
+  tailBlank += trailPages[lastSec] ?? 0
   metadata.pageCount = layoutPages ? Math.max(shared.pageState.base - tailBlank, 1) : sectionPaths.length
   if (!layoutPages) {
     // 섹션 근사 — 종전(v4.7.2까지) 의미 그대로 pageNumber = 섹션 번호

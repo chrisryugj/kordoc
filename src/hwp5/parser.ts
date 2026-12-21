@@ -18,12 +18,11 @@ import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning } from "../hwp-table-page.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
-import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
-import { isFormLabelLine, KordocError, toArrayBuffer } from "../utils.js"
-import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
+import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
-import { blankHwp5Section, detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
+import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
+import { hwp5TailPages } from "../page-trail-break.js"
 import { hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
@@ -35,6 +34,9 @@ import { clearSectionOleReferences, hwp5OleAnchorPages, hwp5OleControls, suppres
 export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type Hwp5DocState } from "./body.js"
 
 import { locateMemoBlocks } from "../memo-notes.js"
+import { extractHwp5Metadata } from "./summary-info.js"
+import { detectHwp5Headings } from "./headings.js"
+export { summaryInfoMetadata } from "./summary-info.js"
 
 /** 찾기는 컨테이너마다 경로 사전을 한 번 만드는 findCfb(라이브러리 찾기는 부를 때마다 전체 경로를 대문자로 다시 만든다) */
 type CfbContainer = ReadCfbContainer
@@ -320,9 +322,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const firstReflowed = layoutPages ? sectionDetects.findIndex(d => d?.reflowed) : -1
   const reflowFrom = firstReflowed < 0 ? undefined : sectionDetects.slice(0, firstReflowed).reduce((sum, d) => sum + d!.pages, 0) + 1
   metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
-  // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(hwpx/parser.ts 와 같다)
-  let tailBlank = 0
-  for (let si = sectionRecords.length - 1; si > 0 && sectionRecords[si] && blankHwp5Section(sectionRecords[si]!); si--) tailBlank += sectionDetects[si]?.pages ?? 0
+  // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)과 마지막 구역 끝 쪽 나누기 빈 문단 쪽은 세지 않는다. 렌더러도 찍지 않는다(page-trail-break.ts)
+  const tailBlank = hwp5TailPages(sectionRecords, sectionDetects)
   metadata.pageCount = layoutPages
     ? Math.max(sectionDetects.reduce((sum, d) => sum + (d?.pages ?? 0), 0) - tailBlank, 1)
     : sections.length
@@ -697,174 +698,6 @@ function parseDocInfoFromStream(raw: Buffer | null, compressed: boolean, warning
   } catch {
     return null
   }
-}
-
-/** 스타일 기반 헤딩 감지 — 큰 폰트 + 짧은 텍스트 → heading */
-function detectHwp5Headings(blocks: IRBlock[], docInfo: HwpDocInfo, tocTexts?: Set<string>): void {
-  // 기본(본문) 폰트 크기 = 블록 폰트 크기의 텍스트 길이 가중 최빈값.
-  // 공문서는 바탕글(10pt)과 다른 크기(13-14pt)로 본문을 쓰는 경우가 많아
-  // 바탕글 스타일을 기준으로 삼으면 본문 전체가 헤딩으로 오검출된다 (실증: 보도자료 24/24).
-  let baseFontSize = 0
-  const sizeFreq = new Map<number, number>()
-  for (const b of blocks) {
-    if (b.style?.fontSize && b.text) {
-      sizeFreq.set(b.style.fontSize, (sizeFreq.get(b.style.fontSize) || 0) + b.text.length)
-    }
-  }
-  // 동률이면 작은 크기. 본문은 제목보다 작다. 먼저 나온 크기를 쓰면 짧은 문서에서 제목·본문 글자 수가 같을 때 제목 크기가 본문이 되어,
-  // 본문에 한 글자만 더해도 제목 판정이 뒤집혔다(#242, 기안문 제목 15자·본문 15자)
-  let maxWeight = 0
-  for (const [size, weight] of sizeFreq) {
-    if (weight > maxWeight || (weight === maxWeight && size < baseFontSize)) { maxWeight = weight; baseFontSize = size }
-  }
-
-  // 블록 스타일이 전혀 없으면 "바탕글", "본문" 등 본문 스타일로 폴백
-  if (baseFontSize === 0) {
-    for (const style of docInfo.styles) {
-      const name = (style.nameKo || style.name).toLowerCase()
-      if (name.includes("바탕") || name.includes("본문") || name === "normal" || name === "body") {
-        const cs = docInfo.charShapes[style.charShapeId]
-        // cs.fontSize는 0.1pt 단위 → pt로 변환 (블록의 style.fontSize와 동일 단위)
-        if (cs?.fontSize > 0) { baseFontSize = cs.fontSize / 10; break }
-      }
-    }
-  }
-
-  if (baseFontSize <= 0) return
-
-  for (const block of blocks) {
-    // 개요 수준(outlineLevel)으로 이미 heading이 된 블록은 스킵
-    if (block.type === "heading") continue
-    if (block.type !== "paragraph" || !block.text || TOC_ENTRY_BLOCKS.has(block) || tocTexts?.has(block.text.trim())) continue
-    const text = block.text.trim()
-    if (text.length === 0 || text.length > 200) continue
-    if (/^\d+$/.test(text)) continue
-
-    let level = 0
-
-    // 폰트 크기 비율 기반 헤딩 감지 (스타일 정보가 있을 때만, 서식 입력란 줄 제외)
-    if (block.style?.fontSize && baseFontSize > 0 && !isFormLabelLine(text)) {
-      const ratio = block.style.fontSize / baseFontSize
-      if (ratio >= HEADING_RATIO_H1) level = 1
-      else if (ratio >= HEADING_RATIO_H2) level = 2
-      else if (ratio >= HEADING_RATIO_H3) level = 3
-    }
-
-    // "제N장/절/편" 패턴 → H2, "제N조" 패턴 → H3 (스타일 유무 무관)
-    if (/^제\d+[장절편]\s/.test(text) && text.length <= 50) {
-      if (level === 0) level = 2
-    } else if (/^제\d+(조의?\d*)\s*[\(（]/.test(text) && text.length <= 80) {
-      if (level === 0) level = 3
-    }
-
-    if (level > 0) {
-      block.type = "heading"
-      block.level = level
-      delete block.spans // 제목은 강조 표지 없이 (HWPX 와 같다)
-    }
-  }
-}
-
-// ─── 메타데이터 추출 (best-effort) ───────────────────
-
-const VT_I2 = 0x02, VT_LPSTR = 0x1e, VT_LPWSTR = 0x1f, VT_FILETIME = 0x40
-/** VT_LPSTR 코드 페이지 → TextDecoder 레이블 (1250~1258 은 windows-N) */
-const CODE_PAGE_LABELS: Record<number, string> = { 949: "euc-kr", 932: "shift_jis", 936: "gbk", 950: "big5", 65001: "utf-8" }
-
-/**
- * OLE2 SummaryInformation 스트림에서 제목/작성자/설명/키워드/날짜 추출.
- * HWP5는 \005HwpSummaryInformation 또는 \005SummaryInformation에 저장.
- * OLE2 Property Set 포맷의 간이 파싱 — 실패 시 조용히 무시.
- * 한컴 HwpSummaryInformation(FMTID 9FA2B660-1061-11D4-B4C6-006097C09D8C)은 코드 페이지 속성 없이 문자열을 전부
- * VT_LPWSTR 로 쓴다(코퍼스 1,435건 전부) — 종전엔 VT_LPSTR 만 읽어 제목·지은이가 한 번도 안 나왔다.
- */
-function extractHwp5Metadata(cfb: CfbContainer, metadata: DocumentMetadata): void {
-  try {
-    // HWP 전용 SummaryInformation 먼저, 없으면 표준 OLE2
-    const summaryEntry =
-      findCfb(cfb, "/\x05HwpSummaryInformation") ||
-      findCfb(cfb, "/\x05SummaryInformation")
-    if (summaryEntry?.content) summaryInfoMetadata(Buffer.from(summaryEntry.content), metadata)
-  } catch {
-    // best-effort — 실패 시 조용히 무시
-  }
-}
-
-/** OLE2 SummaryInformation 속성 집합 바이트 → 제목·지은이·설명·키워드·날짜 (HWP5·PPT 공통). 실패 시 조용히 무시 */
-export function summaryInfoMetadata(data: Buffer, metadata: DocumentMetadata): void {
-  try {
-    if (data.length < 48) return
-
-    // OLE2 Property Set Header: byte order(2) + version(2) + OS(4) + CLSID(16) + numSets(4) = 28
-    // Then FMTID(16) + offset(4)
-    const numSets = data.readUInt32LE(24)
-    if (numSets === 0) return
-
-    const setOffset = data.readUInt32LE(44)
-    if (setOffset >= data.length - 8) return
-
-    // Property Set: size(4) + numProperties(4) + [propertyId(4) + offset(4)] * N
-    const numProps = data.readUInt32LE(setOffset + 4)
-    if (numProps === 0 || numProps > 100) return
-
-    // 속성 ID → 값 위치(type 4바이트부터). 코드 페이지(1)가 문자열 뒤에 올 수 있어 표를 먼저 모은다
-    const props = new Map<number, number>()
-    for (let i = 0; i < numProps; i++) {
-      const entryOffset = setOffset + 8 + i * 8
-      if (entryOffset + 8 > data.length) break
-      const propOffset = setOffset + data.readUInt32LE(entryOffset + 4)
-      if (propOffset + 8 <= data.length) props.set(data.readUInt32LE(entryOffset), propOffset)
-    }
-    const cpAt = props.get(1) // PID_CODEPAGE (VT_I2) — VT_LPSTR 해석용
-    const codePage = cpAt !== undefined && data.readUInt32LE(cpAt) === VT_I2 ? data.readUInt16LE(cpAt + 4) : 0
-    const text = (id: number) => { const at = props.get(id); return at === undefined ? undefined : readPropString(data, at, codePage) }
-    const time = (id: number) => { const at = props.get(id); return at === undefined ? undefined : readPropFileTime(data, at) }
-
-    // SummaryInformation 번호(한컴 FMTID 도 같음): 2 제목·3 주제·4 지은이·5 키워드·6 설명·12 만든 날짜·13 마지막 저장.
-    // HWPX 짝 content.hpf 의 opf:title·subject·creator·keyword·description·CreatedDate 와 같은 값(한컴 저장 쌍 209건 실측).
-    // 설명이 비면 주제 — HWPX metadata.ts(description → subject)·PDF(Subject) 와 같은 자리
-    const title = text(2), author = text(4), description = text(6) || text(3)
-    if (title) metadata.title = title
-    if (author) metadata.author = author
-    if (description) metadata.description = description
-    const keywords = text(5)?.split(/[,;]/).map(k => k.trim()).filter(Boolean)
-    if (keywords?.length) metadata.keywords = keywords
-    const createdAt = time(12), modifiedAt = time(13)
-    if (createdAt) metadata.createdAt = createdAt
-    if (modifiedAt) metadata.modifiedAt = modifiedAt
-  } catch {
-    // best-effort — 실패 시 조용히 무시
-  }
-}
-
-/**
- * 문자열 속성 값 (at = type 위치). VT_LPWSTR: 글자 수(UTF-16 단위, NUL 포함) + UTF-16LE,
- * VT_LPSTR: 바이트 수(NUL 포함) + 코드 페이지 문자열(1200 = UTF-16LE, 없음·모름 = UTF-8 — 종전 동작).
- * 값 뒤 4바이트 정렬 패딩은 오프셋 표로 찾으므로 무관
- */
-function readPropString(data: Buffer, at: number, codePage: number): string | undefined {
-  const type = data.readUInt32LE(at)
-  const unit = type === VT_LPWSTR ? 2 : type === VT_LPSTR ? 1 : 0
-  const count = data.readUInt32LE(at + 4)
-  if (!unit || count === 0 || count > 10000 || at + 8 + count * unit > data.length) return undefined
-  const bytes = data.subarray(at + 8, at + 8 + count * unit)
-  let s: string
-  if (unit === 2 || codePage === 1200) s = bytes.toString("utf16le")
-  else {
-    const label = CODE_PAGE_LABELS[codePage] ?? (codePage >= 1250 && codePage <= 1258 ? `windows-${codePage}` : "utf-8")
-    try { s = new TextDecoder(label).decode(bytes) } catch { s = bytes.toString("utf8") } // ICU 없는 Node — 레이블 미지원
-  }
-  const nul = s.indexOf("\0")
-  return (nul >= 0 ? s.slice(0, nul) : s).trim() || undefined
-}
-
-/** VT_FILETIME — 1601-01-01 UTC 부터 100ns 단위 u64 → ISO 8601 초 단위(content.hpf CreatedDate 꼴). 0(미기록)은 undefined */
-function readPropFileTime(data: Buffer, at: number): string | undefined {
-  if (data.readUInt32LE(at) !== VT_FILETIME || at + 12 > data.length) return undefined
-  const ticks = data.readBigUInt64LE(at + 4)
-  if (ticks === 0n) return undefined
-  // 초로 먼저 나눠 정수 연산 — u64 를 double 로 옮기면 정각 값이 1초 앞당겨질 수 있다
-  return new Date((Number(ticks / 10000000n) - 11644473600) * 1000).toISOString().replace(".000Z", "Z")
 }
 
 /** 메타데이터만 추출 (전체 파싱 없이) — MCP parse_metadata용 */

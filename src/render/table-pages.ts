@@ -103,6 +103,49 @@ function cellLines(c: CellModel, bodyH?: number): [number, number][] {
   return cellLineBoxes(c, bodyH).map(b => [b.top, b.bottom])
 }
 
+/** 칸 안에 띄워 놓는 그림·도형 요소 */
+const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
+
+/**
+ * 칸 줄에 문단 기준 위아래 배치 그림·도형(글자처럼 아님, 캡션 없음)이 다음 문단 줄과 칸 저장 높이 아래로 삐져나오면(캐시가 그림 높이를 담지 않음)
+ * 그 상자를 한 덩어리 줄로 더한다. 그림은 쪽에서 갈리지 않는다: 칸 나눔 행은 그림 앞 줄까지 이 쪽, 그림은 다음 쪽
+ * (쪽 프리패스 hwp-table-lines cellLines 와 같은 판정. rhwp issue8627 한컴 2020 PDF: 쪽 바닥 1×2 표 칸의 라벨 줄 넷은 1쪽, 칸 저장 높이 14897 을
+ * 넘는 그림 11595 는 2쪽. 행째 다음 쪽으로 옮기면 라벨이 2쪽이었다)
+ */
+function cellLinesWithFloats(c: CellModel, bodyH: number): [number, number][] {
+  const boxes = cellLineBoxes(c, bodyH)
+  const out = boxes.map(b => [b.top, b.bottom] as [number, number])
+  if (!c.sub) return out
+  const segsOf = (p: Element): Element[] => { const lsa = findChildByLocalName(p, "linesegarray"); return lsa ? elements(lsa).filter(s => ln(s) === "lineseg") : [] }
+  const paras = elements(c.sub).filter(p => ln(p) === "p")
+  let rawEnd = 0, grown = false
+  paras.forEach((p, i) => {
+    const segs = segsOf(p)
+    const raw = segs.length ? num(segs[0], "vertpos") : undefined
+    const anchor = segs.length ? boxes.find(b => b.seg === segs[0])?.top : undefined
+    const nextSeg = i + 1 < paras.length ? segsOf(paras[i + 1])[0] : undefined
+    const next = nextSeg ? num(nextSeg, "vertpos") : undefined
+    if (raw !== undefined && anchor !== undefined) for (const run of elements(p)) if (ln(run) === "run") for (const o of elements(run)) {
+      if (!FLOAT_SHAPES.has(ln(o))) continue
+      const pos = findChildByLocalName(o, "pos"), sz = findChildByLocalName(o, "sz"), om = findChildByLocalName(o, "outMargin")
+      if (!pos || !sz || pos.getAttribute("treatAsChar") === "1" || (pos.getAttribute("vertRelTo") ?? "PARA") !== "PARA"
+        || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || findChildByLocalName(o, "caption")) continue
+      const height = num(sz, "height")
+      if (!(height > 0 && height < 2 ** 31)) continue
+      const vo = Math.max(0, num(pos, "vertOffset") | 0)
+      const d = vo + num(om, "top") + height + num(om, "bottom")
+      // 줄이 앞 줄 끝에서 그림 높이만큼 내려가 있거나 칸 저장 높이가 그림을 품으면 캐시가 그림을 담았다
+      if (raw - rawEnd >= d - 100 || (next !== undefined ? next - raw >= d - 100 : c.h + 100 >= raw + d + c.marginT + c.marginB)) continue
+      out.push([anchor + vo, anchor + d])
+      grown = true
+    }
+    const last = segs[segs.length - 1]
+    if (last) rawEnd = num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing")
+  })
+  if (grown) out.sort((a, b) => a[0] - b[0])
+  return out
+}
+
 /**
  * @param rowH 행 높이(그리기와 같은 값)
  * @param ty 표 위(절대), MT·BODY_H 본문 위·높이. BODY_H 0 이면 나누지 않는다
@@ -536,7 +579,12 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // (같은 판 한컴 PDF: 남은 10,527 에 행 바닥 10,389 가 들어도 바깥 아래 283 을 더하면 넘어 그 행부터 다음 쪽, 저장 sz 9,107 = 앞 쪽 몫)
     if (splittable && y + h + outB > pageBottom) {
       const from = new Map<Element, number>()
-      const lines = new Map(rowCells.map(c => [c.el, cellLines(c, BODY_H)] as const))
+      // 칸 저장 높이로 잰 행이 이 쪽에 들거나 한컴이 이 행을 갈라 저장했을 때(표 sz 가 첫 쪽 몫이라 칸 저장 높이보다 작다)만 저장 높이 밖 그림을
+      // 칸 줄로 가른다. 아니면 행째 다음 쪽이다(rhwp issue8627 한컴 2020 PDF: 같은 1×2 표(칸 14897)가 row461 은 남은 자리 14897 에 들어 라벨이
+      // 1쪽, 쪽 높이만 1·2199 짧은 row462·row2660 은 라벨까지 2쪽, 표 sz 12057 로 갈라 저장한 gap-save 는 라벨이 1쪽)
+      const savedRowH = maxOf(rowCells.map(c => c.h), 0)
+      const savedFits = y + savedRowH + outB <= pageBottom || (nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100)
+      const lines = new Map(rowCells.map(c => [c.el, savedFits ? cellLinesWithFloats(c, BODY_H) : cellLines(c, BODY_H)] as const))
       // 행 첫 줄은 뒤 줄이 있으면 줄 간격까지 이 쪽에 들어야 한다 — 아니면 행째 다음 쪽(같은 판 한컴 PDF: 남은 19pt 에 첫 줄 12pt + 칸 여백은 들지만
       // 간격 7.2pt 를 더하면 넘치는 과태료 표 행이 다음 쪽 맨 위. 줄 하나뿐인 칸은 간격을 안 본다 — 가운데 정렬 한 줄 칸은 그 쪽에서 갈린다)
       const sp0 = new Map(rowCells.map(c => { const b = cellLineBoxes(c, BODY_H)[0]; return [c.el, b ? num(b.seg, "spacing") : 0] as const }))
@@ -552,7 +600,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           const k = ls.findIndex((l, i) => c.marginT + (l[1] + (off === 0 && i === 0 && ls.length > 1 ? sp0.get(c.el) ?? 0 : 0) - off) > avail - c.marginB)
           if (k < 0) { cuts.push([c.el, off, end + 1]); continue }
           allFit = false
-          if (k > 0) placed = true
+          // 못 드는 줄이 이 조각 첫 줄과 같은 자리면(그림 상자와 그 앵커 줄) 한 줄도 못 놓은 것이다
+          if (k > 0 && ls[k][0] > off) placed = true
           // 첫 줄부터 못 놓는 칸이 있으면(그림 줄 등) 행을 가르지 않고 행째 다음 쪽 — 한컴 PDF: 섬네일 칸이 안 드는 수상작 행이 글 칸 첫 줄까지 다음 쪽
           else if (off === 0) blocked = true
           cuts.push([c.el, off, ls[k][0]])
