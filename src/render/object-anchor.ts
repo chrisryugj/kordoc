@@ -1,6 +1,6 @@
 /** 떠 있는 개체의 기준계와 문단 원점 해석. 그리기 문맥에서 필요한 기하만 받는다. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { num, measureTableHeight, captionExtra, type ParaObj, type ParaModel, type ExtentMemo } from "./para-model.js"
+import { num, measureTableHeight, captionExtra, captionOf, type ParaObj, type ParaModel, type ExtentMemo } from "./para-model.js"
 import { maxOf } from "./layout.js"
 
 interface AnchorContext {
@@ -103,7 +103,22 @@ export function linePushedBy(o: ParaObj, lineV: number, paraTop: number | undefi
   // 그림의 위·아래 캡션도 개체 몫이다(한컴 저장본: 아래 캡션 그림에 밀린 쪽 첫 줄 39136 = 바깥 위 852 + 그림 35580 + 바깥 아래 852 + 캡션 줄 1000 + 간격 852).
   // 표는 더하지 않는다: 캡션 달린 표에 더하면 제자리 줄 표를 밀린 줄로 보아 82pt 위로 올렸다(한컴 PDF 는 종전 자리)
   const cap = o.tag === "pic" ? captionExtra(o.el) : 0
-  return Math.abs(lineV - (vo + num(om, "top") + o.height + cap + num(om, "bottom")) - paraTop) <= 10
+  return Math.abs(lineV - (vo + num(om, "top") + o.height + cap + num(om, "bottom")) - paraTop) <= 10 || topCaptionPush(o, lineV, paraTop) > 0
+}
+
+/**
+ * 표 위 캡션 몫(캡션 줄 + 간격): 글 없는 문단 줄이 그 몫까지 더해 표에 밀려 저장됐을 때만, 아니면 0. 밀린 줄에서 표 자리를 되짚을 때 뺀다
+ * (rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 291쪽: 쪽 나누기 빈 문단 줄 37636 = 바깥 위 141 + 위 캡션 3100 + 표 34254 + 바깥 아래 141, 표는
+ * 쪽 맨 위. 캡션 몫을 빼고 보면 줄 아래에 표를 그려 다음 쪽으로 넘쳤다). 아래 캡션 표는 더하지 않는다(hwpspec 35쪽 표가 82pt 올라갔다)
+ */
+export function topCaptionPush(o: ParaObj, lineV: number, paraTop: number | undefined): number {
+  if (paraTop === undefined || o.tag !== "tbl") return 0
+  const capT = captionOf(o.el)
+  if (!capT || capT.side !== "TOP") return 0
+  const om = findChildByLocalName(o.el, "outMargin"), pos = findChildByLocalName(o.el, "pos")
+  const vo = (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? paraVertOffset(pos) : 0
+  const base = vo + num(om, "top") + o.height + num(om, "bottom")
+  return Math.abs(lineV - base - paraTop) > 10 && Math.abs(lineV - (base + capT.h + capT.gap) - paraTop) <= 10 ? capT.h + capT.gap : 0
 }
 
 export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, areaW: number, ctx: AnchorContext, anchorLineV?: number, stayLine: number | false = false, paraStartV?: number, lineH?: number, lineSB = 0, anchorAt: "end" | "mid" | "top" = "end"): { x: number; y: number } {
@@ -137,7 +152,7 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
     // 앵커 글자가 든 줄 기준 — 첫 줄 뒤에 앵커된 개체는 그 줄 위에 끼어 있다(reflow 와 같은 규칙, 한컴 저장본 연락처 표)
     const lineV = anchorLineV ?? baseV
     // 줄을 민 개체는 줄 바로 위에서 끝난다 — 아래 오프셋도 줄 위쪽 몫이다(문단 위 + 오프셋 + 바깥 위 + 높이 + 바깥 아래 = 줄)
-    const pushed = lineV - (vo + omT + h + omB)
+    const pushed = lineV - (vo + omT + h + omB) - topCaptionPush(o, lineV, paraStartV)
     // 글 없는 문단(위아래 개체 하나)의 줄은 제자리 — 개체는 줄 위치에서 시작한다(reflow 와 같은 규칙, 저장본 178/181). 꼬리말 글상자가 꼬리말 위로 뜨던 것
     // 글을 밀지 않은(줄 아래에 놓인) 첫 줄 앵커 개체는 문단 영역 위(앞 문단 끝, 위 간격 앞) 기준 — 한컴 PDF: 위 간격 뒤 줄 20056 의
     // 표가 앞 문단 끝 18856 + vertOffset 에 찍힌다(줄 기준이면 12pt 아래)

@@ -33,6 +33,7 @@ import { RegionCollector, type RenderRegion, type RenderScene } from "./scene.js
 import { ln, elements, findFirst, buildPara } from "./para-model.js"
 import { readSectionGeom, sniffMime, pixelLimitWarning, pruneDeepElements, splitSectionParts } from "./section-prep.js"
 import { inheritMasterParity, masterPageIds } from "../hwpx/running-stories.js"
+import { blankSection } from "../hwpx/page-dom.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
 import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
@@ -139,8 +140,9 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
   })
   let lastIdx = sections.length - 1
   // 바탕쪽을 단 빈 구역은 찍는다 — 바탕쪽 머리글이 그 쪽의 내용이다(한컴 PDF: 교재 끝 빈 구역이 다음 장 바탕쪽 머리글만 든 쪽으로 찍힘.
-  // 버리는 근거 문서 4건은 모두 masterPageCnt 0)
-  while (lastIdx > 0 && !hasContent(sections[lastIdx].root) && !sections[lastIdx].masterPages?.length) lastIdx--
+  // 버리는 근거 문서 4건은 모두 masterPageCnt 0). 단 정의 밖 컨트롤(머리말·쪽 감추기 등)이 든 빈 구역도 찍는다 — parse 의 빈 구역 판정(blankSection)과 같다
+  // (rhwp issue10045 caption_numbering 한컴 2020 PDF 3쪽: 쪽 감추기·머리말만 든 끝 구역의 빈 쪽)
+  while (lastIdx > 0 && !hasContent(sections[lastIdx].root) && blankSection(sections[lastIdx].root) && !sections[lastIdx].masterPages?.length) lastIdx--
   for (const [k, { root, index, masterPages, hasDeletionMarkers }] of sections.entries()) {
     if (k > lastIdx) break
     const geom = readSectionGeom(root)
