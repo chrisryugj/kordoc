@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN } from "./para-model.js"
+import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellMarginOf, OBJ_TAGS, elements, ln, num, tableRowCount, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -163,6 +163,10 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     if (mode === "CELL") {
       // 행을 칸 줄 경계에서 가른다 — 칸마다 쪽에 드는 줄까지 이 쪽, 나머지 줄은 다음 쪽 맨 위에서 칸 여백과 함께
       const from = new Map<Element, number>(), bases = new Map<Element, number>()
+      // 가를 행의 칸은 한컴이 갈라 저장한 줄(되돌아간 vertpos)을 이어진 자리로 편다 — 줄 vertpos 로 가르므로 되돌아간 줄이 앞 부분 줄과 섞였다
+      // (rhwp issue8891 facility_pollution 한컴 2020 PDF 91·92쪽: 캐시 없는 문단의 3행 표 둘째 행 칸이 6줄 | 18줄로 갈라 저장. 92쪽에 18줄이 다 드는데
+      // 되돌아간 첫 6줄을 앞 쪽 줄로 보고 일곱째 줄에서 또 갈라 한 쪽 늘었다)
+      if (y + h + outB > fl()) for (const c of cellRows[r]) if (c.ra === r && c.rs === 1 && c.sub) unfoldSavedSplit(c.sub)
       while (y + h + outB > fl() && bodyH - outT - outB > 0) {
         // 이어지는 쪽에서 행을 가를 때는 칸 줄이 쪽 바닥에서 100 넘게 떨어져야 든다(한컴 저장본: 이어지는 쪽에서 넘어간 줄의 남았을 여유 21~98,
         // 남은 줄은 114 이상). 첫 쪽에서는 칸 높이 고정 표(noAdjust)만 20(넘어간 줄의 남았을 여유 18, 남은 줄 23 — 고정 표 칸 줄은 여유 38 로도 남는다),
@@ -202,6 +206,21 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   splitMovedLast = moved
   splitTurns = turns
   return y + capBottom + outB
+}
+
+/** 칸 줄 vertpos 가 되돌아간 곳(한컴이 쪽에서 갈라 저장한 자리)부터 앞 줄 끝(+간격)에 이어 적는다. 칸 안 다단·단 정의 문단이 든 칸은 그대로 둔다 */
+function unfoldSavedSplit(sub: Element): void {
+  if (cellColumns(sub) || elements(sub).some(p => ln(p) === "p" && startsColumnZone(p))) return
+  let prevV = Number.NEGATIVE_INFINITY, prevH = 0, savedEnd = 0, prevEnd = 0, shift = 0
+  for (const p of elements(sub)) if (ln(p) === "p") {
+    const lsa = findChildByLocalName(p, "linesegarray")
+    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
+      const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
+      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) shift = prevEnd - v
+      prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
+      if (shift) sg.setAttribute("vertpos", String(v + shift))
+    }
+  }
 }
 
 /**
