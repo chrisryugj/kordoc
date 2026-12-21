@@ -312,17 +312,23 @@ export function renderSectionToPages(
             if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
               && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H) {
               // 다음 쪽 첫 문단 = 앞 줄보다 위에 저장된 첫 최상위 문단
+              const at = topPs.indexOf(p)
               let last = segEls.length ? num(segEls[segEls.length - 1], "vertpos") : v0, nextTop: number | undefined
-              for (let j = topPs.indexOf(p) + 1; j < topPs.length && nextTop === undefined; j++) {
+              for (let j = at + 1; j < topPs.length && nextTop === undefined; j++) {
                 const lsa = findChildByLocalName(topPs[j], "linesegarray")
                 const ss = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
                 if (!ss.length) continue
                 if (num(ss[0], "vertpos") < last) nextTop = num(ss[0], "vertpos")
                 last = num(ss[ss.length - 1], "vertpos")
               }
-              if (nextTop !== undefined && Math.abs(nextTop - vo - need) <= 100) {
+              // 바로 뒤가 쪽 나누기 문단이어도 그림은 다음 쪽에 혼자, 쪽 나누기 문단은 그다음 쪽(rhwp issue5941 native-neartop-reset 한컴 2020 PDF
+              // 128~130쪽: 54834 에 앵커한 그림 32374 가 본문 71150 을 넘어 129쪽에 혼자, 뒤 쪽 나누기 문단은 130쪽. 앵커 쪽 바닥에 그려 용지 밖으로 나갔다)
+              const breakNext = topPs[at + 1]?.getAttribute("pageBreak") === "1"
+              if ((nextTop !== undefined && Math.abs(nextTop - vo - need) <= 100) || breakNext) {
                 backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(om, "top") })
                 floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
+                // 뒤 문단 쪽: 앵커 쪽에 이어진 문단은 그 쪽에 남고(되감기지 않은 문단), 되감긴 문단은 그림 쪽, 쪽 나누기 문단은 그다음 쪽
+                if (pagesOf[0] + 1 > pendingEnd) { pendingEnd = pagesOf[0] + 1; pendingEndY = need; pendingTopY = Number.POSITIVE_INFINITY; pendingOver = false }
               }
             }
             continue

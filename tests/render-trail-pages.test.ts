@@ -217,6 +217,18 @@ describe("render: 본문 바닥을 넘는 문단 기준 그림", () => {
     // 다음 쪽 첫 문단이 그림 몫 자리가 아니면 한컴이 그림을 앵커 쪽에 둔 것이다: 종전대로
     assert.deepEqual((await pages(1000)).cap, [1])
   })
+
+  it("바로 뒤 문단이 쪽 나누기 문단이면 그림만 다음 쪽 맨 위, 쪽 나누기 문단은 그다음 쪽", async () => {
+    // rhwp issue5941 native-neartop-reset 한컴 2020 PDF 128~130쪽: 54834 에 앵커한 그림 32374(아래 캡션)가 본문 71150 을 넘어 129쪽에 혼자,
+    // 뒤 쪽 나누기 문단 "○ 꿀벌 및 장수말벌…" 은 130쪽. 앵커 쪽 바닥에 그려 용지 밖으로 나가고 쪽이 하나 모자랐다
+    const pic = `<hp:pic id="1" zOrder="1" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"><hp:sz width="40000" widthRelTo="ABSOLUTE" height="30000" heightRelTo="ABSOLUTE"/>` +
+      `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+      `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="p"/></hp:pic>`
+    const r = await renderHwpxPages(await docWith(para(40000, "", "", pic) + para(500, "다음장", `pageBreak="1"`)))
+    const img = r.scene.regions.find(g => g.type === "image" && g.sourceId === "p")
+    const where = [...r.pageSvgs].filter(([, svg]) => svg.includes(">다음장<")).map(([n]) => n)
+    assert.deepEqual([img?.page, where], [2, [3]])
+  })
 })
 
 describe("render: 망가진 조판 캐시 판정과 떠 있는 표", () => {
