@@ -36,11 +36,23 @@ describe("PPTX 자동 번호 세기", () => {
     assert.match(await markdown(await pptx(slide(shape(2, para("본문"))), rel, { "ppt/notesSlides/notesSlide1.xml": paren })), /> 발표자 노트:\n> \n> \(5\) 점검/)
   })
 
-  it("표 칸 안 번호 문단은 칸 글 앞에 번호를 단다 (DOCX 칸과 같게)", async () => {
+  it("표 칸 안 번호 문단은 칸 글 앞에 번호를, 글머리표 문단은 '- ' 를 단다 (DOCX 칸과 같게)", async () => {
     const cell = (body: string) => `<a:tc><a:txBody><a:bodyPr/>${body}</a:txBody></a:tc>`
     const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><a:graphic><a:graphicData uri="t"><a:tbl><a:tblGrid/>`
       + `<a:tr>${cell(para("구분"))}${cell(para("절차"))}</a:tr><a:tr>${cell(para("신청"))}${cell(para("작성", num(undefined, 3)) + para("제출", num(undefined, 3)) + para("붙임", '<a:buChar char="•"/>'))}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
-    assert.match(await markdown(await pptx(slide(table))), /\| 신청 \| 3\. 작성<br>4\. 제출<br>붙임 \|/)
+    assert.match(await markdown(await pptx(slide(table))), /\| 신청 \| 3\. 작성<br>4\. 제출<br>- 붙임 \|/)
+  })
+
+  it("표 칸 글머리표: 글머리를 적지 않은 문단·buNone 은 그대로, 그림 글머리표(buBlip)도 표지, 링크·첨자 앞에도", async () => {
+    const cell = (body: string) => `<a:tc><a:txBody><a:bodyPr/>${body}</a:txBody></a:tc>`
+    const char = '<a:buFont typeface="Arial"/><a:buChar char="•"/>'
+    const body = para("준비물") + para("시약", char) + para("장갑", '<a:buBlip><a:blip r:embed="b"/></a:buBlip>', 1) + `<a:p><a:pPr>${char}</a:pPr></a:p>` + para("끝", "<a:buNone/>")
+      + `<a:p><a:pPr>${char}</a:pPr><a:r><a:rPr><a:hlinkClick r:id="h"/></a:rPr><a:t>자료</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>1)</a:t></a:r></a:p>`
+    const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><a:graphic><a:graphicData uri="t"><a:tbl><a:tblGrid/>`
+      + `<a:tr>${cell(para("구분"))}${cell(para("내용"))}</a:tr><a:tr>${cell(para("실습"))}${cell(body)}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    const rel = `<Relationship Id="h" Type="${REL}/hyperlink" Target="https://example.com/a" TargetMode="External"/>`
+    assert.match(await markdown(await pptx(slide(table), rel)),
+      /\| 실습 \| 준비물<br>- 시약<br>- 장갑<br>끝<br>- \[자료\]\(https:\/\/example\.com\/a\)<sup>1\)<\/sup> \|/)
   })
 })
 

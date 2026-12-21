@@ -328,8 +328,8 @@ function autoNumLabel(scheme: string, n: number): string {
 
 /** 문단 차례대로 부르면 번호 문단의 표지("3.")를 돌려주는 셈. 같은 수준에서 같은 체계가 이어지면 번호를 잇고, 그 수준이나 더 얕은 수준의
  *  다른 문단이 오면 새로 센다(PowerPoint 와 같이). 종전엔 글머리 없는 문단이 수준과 관계없이 다 끊어, 번호 항목마다 한 수준 아래
- *  설명을 둔 덱은 모든 항목이 1번이었다. 본문·노트·표 칸(PPT 표 칸도)이 같이 쓴다 */
-export function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
+ *  설명을 둔 덱은 모든 항목이 1번이었다. 본문·노트·표 칸(cellParagraphText)이 같이 쓴다 */
+function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
   const counters = new Map<number, { key: string; n: number }>()
   return (para, bullet) => {
     const autoNum = bullet === "ordered" ? para.autoNum : undefined
@@ -341,6 +341,13 @@ export function autoNumCounter(): (para: Para, bullet: Bullet) => string | undef
     counters.set(para.lvl, { key, n })
     return autoNumLabel(autoNum.scheme, n)
   }
+}
+
+/** 표 칸 문단 → 칸 글 줄(PPT 표 칸도 같이 쓴다). 칸 글에는 목록이 없으니 번호는 라벨을, 글머리표는 "- " 를 글 앞에 적는다(DOCX 칸과 같게).
+ *  종전엔 글머리표 항목이 보통 문단과 구별되지 않았다. 글머리를 적지 않은 문단(bullet undefined)은 그대로 */
+export function cellParagraphText(paras: Para[]): string {
+  const count = autoNumCounter()
+  return paras.map(p => [count(p, p.bullet) ?? (p.bullet === "unordered" ? "-" : ""), p.text].filter(Boolean).join(" ")).join("\n")
 }
 
 /** 개체 틀 종류 — 개체 틀이 아니면 null, type 이 없으면 "obj" (OOXML 기본값) */
@@ -381,9 +388,7 @@ function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?:
     childrenByLocalName(tr, "tc").forEach((tc, c) => {
       if (getAttr(tc, "hMerge") === "1" || getAttr(tc, "vMerge") === "1") return
       const txBody = findChildByLocalName(tc, "txBody")
-      // 칸 글에는 목록이 없으니 번호는 글 앞에 적는다(DOCX 칸과 같게). 종전엔 번호가 없어졌다
-      const count = autoNumCounter()
-      const text = txBody ? bodyParagraphs(txBody, links).map(p => [count(p, p.bullet), p.text].filter(Boolean).join(" ")).join("\n") : ""
+      const text = txBody ? cellParagraphText(bodyParagraphs(txBody, links)) : ""
       cells.push({
         text,
         colSpan: Math.max(1, parseInt(getAttr(tc, "gridSpan") ?? "1", 10) || 1),
