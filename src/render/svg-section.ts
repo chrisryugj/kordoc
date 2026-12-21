@@ -194,9 +194,9 @@ export function renderSectionToPages(
           // 글 앞으로·글 뒤로 놓은 표는 본문을 밀지 않는다: 뒤 문단은 저장 위치대로 흐른다(한컴 저장: 쪽 바닥에서 다음 쪽으로 이어지는 요구사항 표
           // 뒤 빈 문단들이 앵커 쪽에 이어지고, 넘친 문단은 다음 쪽 0 부터 표 꼬리 아래로 겹쳐 흐른다. 표 끝 쪽으로 보내면 되돌린 다음 문단이 한 쪽 더
           // 넘어가 표마다 1쪽씩 늘어 46 → 61쪽). 쪽 나누기 문단만 표 끝 다음 쪽이다(한컴 PDF: 글 앞 표 꼬리가 채운 쪽 다음에 쪽 나누기 "Ⅱ." 문단)
-          // 그 틈에 저장된 문단이라도 제 위아래 배치 표가 틈(앞 표 위까지)에 들지 않으면 앵커 쪽에 남지 못한다: 앞 표가 끝나는 쪽, 앞 표 바닥 아래
-          // (rhwp issue8480 prism 한컴 2024 PDF 81·82쪽: 오프셋 3703 으로 줄 아래 띄운 <표 6>(앵커 쪽 9535 부터 두 쪽) 위 7812 에 저장된 빈 문단의
-          // 57727 표가 82쪽 <표 6> 꼬리 아래에서 시작. 앵커 쪽 7812 에 그려 두 표가 겹쳤다)
+          // 그 틈에 저장된 문단이라도 제 위아래 배치 표가 틈(앞 표 위까지)에 들지 않으면 앵커 쪽에 남지 못한다: 문단은 앞 표가 끝나는 쪽, 표는 그 다음 쪽 맨 위
+          // (rhwp issue8480 prism 한컴 2024 PDF 81~85쪽: 오프셋 3703 으로 줄 아래 띄운 <표 6>(앵커 쪽 9535 부터 두 쪽) 위 7812 에 저장된 빈 문단의
+          // 57727 표가 83쪽 맨 위에서 84쪽까지, 뒤 문단은 82쪽 <표 6> 꼬리 아래, 쪽 나누기 문단은 85쪽. 앵커 쪽 7812 에 그려 두 표가 겹쳤다)
           const gapBlocked = paraFirst && pendingEnd > cur && v > prevV && v < pendingTopY - 100 && buildPara(p).objs.some(o => {
             const pos = findChildByLocalName(o.el, "pos")
             return o.tag === "tbl" && !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" &&
@@ -407,15 +407,23 @@ export function renderSectionToPages(
           const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
-          const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] &&
-            (floorPara === p || (segV <= tbBottom.y && tbBottom.y - segV <= 1000 && !m0.chars.some(c => c.ch.trim() !== ""))) ? MT + tbBottom.y + omT : 0
+          const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && floorPara !== p &&
+            segV <= tbBottom.y && tbBottom.y - segV <= 1000 && !m0.chars.some(c => c.ch.trim() !== "") ? MT + tbBottom.y + omT : 0
           const ty = Math.max(ty0, overFloor)
           if (overFloor > ty0) backPlace.set(o.el, { page: pagesOf[0], y: ty })
-          if (overFloor > ty0 && floorPara === p) movedTables.add(o.el)
+          // 앞 표 위 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단의 표는 그 쪽 다음 쪽 맨 위에서 시작한다. 문단 흐름은 앞 표 꼬리 아래에 이어진다
+          // (rhwp issue8480 prism 한컴 2024 PDF 82~84쪽: 57727 표가 83쪽 맨 위에서 84쪽까지, 82쪽 <표 6> 꼬리 아래는 뒤 문단의 작은 표와 주석)
+          const gapNext = floorPara === p && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
           let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
             : tableContPages(o.el, ty + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+          if (gapNext) {
+            backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + omT })
+            movedTables.add(o.el)
+            const s2 = tableContPages(o.el, MT + omT + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
+          }
           // 표째 다음 쪽으로 간 위 캡션 표는 캡션도 그 쪽 맨 위, 표는 캡션 아래부터(한컴 PDF: 쪽 바닥 앵커 머리 행 되풀이 15행 표의 "<표 2>" 캡션이 다음 쪽 맨 위)
           if (capOff > 0 && !stackF && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
             backPlace.set(o.el, { page: pagesOf[segK] + span.firstPage, y: MT + omT })
