@@ -224,8 +224,10 @@ export function renderSectionToPages(
             // 앞 줄 끝에 저장했다(rhwp stored-nested-content-flow 합성 입력 22개 한컴 2020 PDF 1쪽: 구역 정의만 든 빈 첫 문단과 다음 문단이 모두 vertpos 0)
             const blankFits = paraFirst && v === prevV && !!prevSeg && prevSeg.p !== p && p.getAttribute("columnBreak") !== "1" && (() => {
               const pm = buildPara(prevSeg!.p), m = buildPara(p)
-              return !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText) &&
-                prevEnd + Math.max(num(s, "vertsize"), maxOf(m.objs.filter(o => !o.inline).map(o => o.height), 0)) <= BODY_H
+              // 글자처럼 놓은 개체가 줄 높이보다 큰 캐시(줄이 개체를 담지 않음)는 그 판단 근거가 못 된다 — 종전대로 새 쪽
+              const lineMax = maxOf(segEls.map(sg => num(sg, "vertsize")), 0), paraEnd = maxOf(segEls.map(sg => num(sg, "vertpos") + num(sg, "vertsize")), 0)
+              return !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText) && m.objs.every(o => !o.inline || o.height <= lineMax + 100) &&
+                prevEnd + Math.max(paraEnd, maxOf(m.objs.filter(o => !o.inline).map(o => o.height), 0)) <= BODY_H
             })()
             const brk = v < prevV
               ? (!multiCol || h <= prevH) && !tailBlank && !colSwitch?.has(s)

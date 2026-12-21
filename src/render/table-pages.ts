@@ -323,7 +323,10 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 52578 = 본문 55844 − 3123 − 143, 잰 높이 65543. 아래 여백 14172 까지 그려 끝 여덟 행이 뒤 문단에 겹쳤다). 자란 행 없이 몫 뒤 행이 하나뿐이면
     // 아래 여백 안에 둔다(rhwp issue5941 native-neartop-reset 한컴 2020 PDF 46쪽: 둘째 행 안에서 끝나는 몫, 셋째 행까지 그 쪽)
     const outBS = num(findChildByLocalName(tbl, "outMargin"), "bottom")
-    if (slack > 0 && ty - MT >= 2000 && declared > 0 && declared < rowY[nRows] - 1000 && ty + declared + outBS >= pageBottom - 1000 && ty + declared <= pageBottom + 100) {
+    // 저장 행 높이 합보다 작아야 첫 쪽 몫이다 — 크면 한컴이 키운 행으로 잰 표 전체 높이(rhwp issue6854 70833 HWP 한컴 PDF 18쪽: 저장 합 44087 < sz 57631,
+    // 아래 여백 안에 한 쪽)
+    const savedSum = byRow.reduce((t, rc, r) => t + (rc.some(c => c.rs === 1) ? maxOf(rc.filter(c => c.rs === 1).map(c => c.h), 0) : rowH[r]), 0)
+    if (slack > 0 && ty - MT >= 2000 && declared > 0 && declared < rowY[nRows] - 1000 && declared < savedSum - 1000 && ty + declared + outBS >= pageBottom - 1000 && ty + declared <= pageBottom + 100) {
       const crossRow = Math.max(0, rowY.findIndex(v => ty + v > pageBottom) - 1)
       const grown = byRow.some((rc, r) => r >= crossRow && rc.some(c => c.rs === 1) && rowH[r] > maxOf(rc.filter(c => c.rs === 1).map(c => c.h), 0) + 100)
       if (grown || rowY.filter((v, k) => k < nRows && v >= declared - 2).length >= 2) slack = 0

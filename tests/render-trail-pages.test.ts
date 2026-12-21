@@ -105,7 +105,7 @@ describe("render: 저장 첫 쪽 몫이 본문 바닥에서 끝나는 표", () =
     // 아래 여백까지 한 쪽에 그리면 끝 두 행이 꼬리말에 겹치고 쪽이 하나 모자랐다
     const rows = [...Array(22).fill(2752), 1366]
     const pages = async (lastLines: number) => {
-      const doc = await docWith(para(1600, "", "", floatTable("T", rows, { declared: 65762 - 1600 - 2956 - 141 - 101, vertOffset: 2956, lines: [...Array(22).fill(1), lastLines] })))
+      const doc = await docWith(para(2600, "", "", floatTable("T", rows, { declared: 65762 - 2600 - 2956 - 141 - 101, vertOffset: 2956, lines: [...Array(22).fill(1), lastLines] })))
       const r = await renderHwpxPages(doc)
       return [...r.pageSvgs].filter(([, svg]) => svg.includes(">T행22<")).map(([n]) => n)
     }
