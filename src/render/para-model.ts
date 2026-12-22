@@ -41,10 +41,10 @@ export interface Seg { textpos: number; vertpos: number; horzpos: number; horzsi
 /** tab: 탭 컨트롤 첫 슬롯(나머지 7슬롯은 필러) — 폭은 줄 조판 때 탭 정지점으로 정한다. tabW: 저장된 hp:tab width.
  * nb: 묶음 빈칸(hp:nbSpace) — 그리기는 공백, 줄바꿈은 끊지 않는 빈칸(U+00A0). br: 강제 줄바꿈(hp:lineBreak) — 폭 0, 뒤 글은 새 줄.
  * ctrlText: 컨트롤이 그리는 글(주석 머리 번호 "1)" 등 hp:autoNum, 각주·미주 본문 참조 번호) — 줄 채우기에서 그 글의 폭을 차지한다.
- * ctrlSup: 그 글을 위첨자 크기로 잰다(각주·미주 본문 참조 번호). fieldEnd: 필드 끝 컨트롤 — 넘친 줄에도 그 줄 끝에 붙는다.
+ * ctrlSup: 그 글을 위첨자 크기로 잰다(각주·미주 본문 참조 번호). pageNo: 그 글이 쪽 번호다. fieldEnd: 필드 끝 컨트롤 — 넘친 줄에도 그 줄 끝에 붙는다.
  * tabRight: 오른쪽 탭(hp:tab type 2) — 그 뒤 글은 탭 자리에 맞춰 놓인다. tabFill: 탭 채움 종류(leader 값 그대로, 없음은 두지 않는다).
  * shy: 소프트 하이픈(hp:hypen). 줄 가운데선 폭·글 없고, 그 자리에서 줄을 나누면 줄 끝에 "-" 를 그린다 */
-export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; tabFill?: string; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; fieldEnd?: boolean; note?: Element; compose?: Element; shy?: boolean }
+export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; tabFill?: string; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; pageNo?: boolean; fieldEnd?: boolean; note?: Element; compose?: Element; shy?: boolean }
 
 /** 렌더 대상 개체 태그 — 이 외(도형류)는 경고 후 생략 */
 /** 양식 컨트롤 — 글자처럼 취급하면 그 크기로 줄을 차지한다(한컴 저장본: 체크 상자 높이 1984 줄 = 1984, 기준선 85%) */
@@ -232,6 +232,7 @@ export function buildPara(p: Element, onControl?: (el: Element, index: number) =
             const note = cn === "ctrl" ? findChildByLocalName(ch, "footNote") ?? findChildByLocalName(ch, "endNote") : null
             const t = an ? pageFieldText.get(an) ?? noteAutoNumOf(an) : note ? noteRefMark(noteAttrsOf(note), sectionNoteFormats(p)[ln(note) === "endNote" ? "endnote" : "footnote"]) : ""
             if (t) slot.ctrlText = t
+            if (an && pageFieldText.has(an)) slot.pageNo = true
             if (note) { slot.ctrlSup = true; slot.note = note }
             if (cn === "ctrl" && findChildByLocalName(ch, "fieldEnd")) slot.fieldEnd = true
             // 글자 겹치기(hp:compose)는 겹친 글자 수와 상관없이 한 글자 칸(1em) 폭을 차지한다. 폭은 한글 한 글자로 잰다: 전각 빈칸은 휴먼명조·돋움·

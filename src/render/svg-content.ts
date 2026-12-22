@@ -4,7 +4,7 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
-import { glyphWidth, joinsJamo } from "./reflow.js"
+import { drawnWidth, joinsJamo } from "./reflow-glyph.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
@@ -225,10 +225,10 @@ function ctrlTextStyle(st: RenderCharStyle, sup: boolean | undefined): RenderCha
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
   const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
   if (c.ch === "" && c.ctrlText) { const cs = ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
-  // 글자 폭은 reflow 와 같은 한컴 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
+  // 글자 폭은 토막 나누기(textParts)와 같은 그리는 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
   // 옛한글 자모는 reflow 와 같이 앞 자모에 합쳐 잰다
   let w = 0, last = prev?.ch ? prev.ch.codePointAt(prev.ch.length - 1) ?? 0 : 0
-  for (const ch of c.ch) { const cp = ch.codePointAt(0)!; if (!joinsJamo(last, cp)) w += glyphWidth(ch, st).w; last = cp }
+  for (const ch of c.ch) { const cp = ch.codePointAt(0)!; if (!joinsJamo(last, cp)) w += drawnWidth(ch, st).w; last = cp }
   return w
 }
 
@@ -241,8 +241,26 @@ function lineNaturalWidth(m: ParaModel, styles: RenderStyles, start: number, end
   return { text, obj }
 }
 
-/** bu: 문단 머리(글머리표·번호 "1."·"가)") — 첫 줄 앞에 그리고 그만큼 들인다 */
-function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[] {
+/**
+ * 줄 [start, end) 의 자리 k 에 있는 오른쪽 탭의 폭. room 은 탭 앞에서 줄 끝까지 폭, saved 는 저장 탭 폭이다. 한컴 PDF 는 저장 폭 그대로다(차례 1,073줄).
+ * 쪽 번호가 든 줄(머리말)만 쪽마다 번호 폭이 달라 뒤 글이 줄 끝에서 끝나게 다시 잰다(PDF 244줄 모두. rhwp issue8485 7·17·105쪽의 한·두·세 자리 번호).
+ * 저장 폭 뒤에 글이 4분의 3도 못 들어가는 줄도 줄 끝에 맞춘다: 글꼴이 없어 앞 글이 넓어진 차례로, 한컴 PDF 는 두 자리 쪽 번호가 뒤집혀 겹친다
+ * (rhwp cheonan-waste-plan 5쪽 "13"). 뒤 글이 다음 줄로 넘어간 탭은 저장 폭만큼 채운다(prism-1420000-201200012 37쪽)
+ */
+function rightTabAdvance(m: ParaModel, styles: RenderStyles, inlineW: Map<number, number>, start: number, end: number, k: number, room: number, saved: number): number {
+  let after = 0, to = k + 1
+  for (; to < end && !m.chars[to].tab; to++) after += inlineW.get(to) ?? charW(m.chars[to], styles, m.chars[to - 1])
+  if (!(after > 0) || to < end) return saved
+  const fit = Math.max(0, room - after)
+  if (room - saved < 0.75 * after) return fit
+  // 쪽 번호 자릿수로 달라지는 폭(세 글자) 안에서만: 줄 가운데 선 오른쪽 탭은 저장 폭 그대로 둔다
+  const em = styles.charPr.get(m.chars[k].prId ?? "")?.height ?? DEFAULT_CHAR.height
+  if (Math.abs(fit - saved) < 3 * em) for (let i = start; i < end; i++) if (m.chars[i].pageNo) return fit
+  return saved
+}
+
+/** bu: 문단 머리(글머리표·번호 "1."·"가)") — 첫 줄 앞에 그리고 그만큼 들인다. oneLine: 한 줄로 입력하는 칸·문단 */
+function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = false): LinePlan[] {
   const align = (m.paraPrId != null ? styles.paraAlign.get(m.paraPrId) : undefined) ?? "JUSTIFY"
   const geom = m.paraPrId != null ? styles.paraGeom.get(m.paraPrId) : undefined
   // 줄 앞머리 — 한컴 lineseg 의 horzpos·horzsize 는 첫 줄 들여쓰기(양수 intent)·둘째 줄부터의 내어쓰기(음수 intent)·글머리표를 빼지 않는다
@@ -272,7 +290,8 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       const ow = inlineW.get(k)
       if (ow !== undefined) { x += ow; continue }
       if (!c.tab) { x += charW(c, styles, m.chars[k - 1]); continue }
-      const adv = tabAdvance(x, i === 0, geom, c.tabW)
+      const saved = tabAdvance(x, i === 0, geom, c.tabW)
+      const adv = c.tabRight ? rightTabAdvance(m, styles, inlineW, start, Math.min(end, m.chars.length), k, seg.horzsize - x, saved) : saved
       tabs.set(k, adv)
       x += adv
       fixedTo = k + 1
@@ -287,7 +306,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     // 소프트 하이픈 자리에서 나뉜 줄(문단 끝 줄 말고)은 끝에 "-" 를 그리고 그 폭까지 줄 폭에 맞춘다
     // (rhwp issue7993 soft-hyphen 한컴 2020 PDF: "… Rastede-Entscheidung Gesetz-" 줄의 "-" 끝이 본문 오른쪽 끝)
     const shyC = i + 1 < m.segs.length && textEnd > fixedTo && m.chars[textEnd - 1].shy ? m.chars[textEnd - 1] : undefined
-    const shyG = shyC ? glyphWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
+    const shyG = shyC ? drawnWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
     if (shyG) nat.text += shyG.w
     for (const o of m.objs) if (o.inline && o.index >= textEnd && o.index < end) nat.obj += o.omL + o.width + o.omR
     nat.obj += fixedW
@@ -308,7 +327,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (k >= start) {
         const c = m.chars[k], st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
         const cps = [...c.ch]
-        lastSp = glyphWidth(cps[cps.length - 1], st).sp
+        lastSp = drawnWidth(cps[cps.length - 1], st).sp
       }
       if (shyG) lastSp = shyG.sp
     }
@@ -316,9 +335,11 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
     const stretch = align === "JUSTIFY" || align === "DISTRIBUTE" || align === "DISTRIBUTE_SPACE"
     let spaceAdd = 0, charAdd = 0, spFrom = fixedTo
+    const extra = avail - nat.text + lastSp
     // 줄 앞 빈칸은 늘이지 않는다 — 컨트롤(누름틀·떠 있는 개체 앵커)이 앞에 있으면 그 뒤 빈칸은 줄 앞이 아니다
     // (같은 판 한컴 PDF: 누름틀로 시작하는 양쪽 정렬 줄의 첫 빈칸이 다른 빈칸처럼 늘어난다)
-    while (spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
+    // 넘친 줄에서도 제 폭 그대로인데(한컴 PDF 43줄), 한 줄로 입력하는 칸·문단은 앞 빈칸도 함께 줄인다(21줄)
+    while (!(oneLine && extra < 0) && spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
     // 늘이고 줄이는 몫은 글자 사이에만 든다: 줄 끝 글자 뒤에는 없다(한컴 PDF 넘친 줄 587개: 글자 몫 = 나머지 / (글자 수 − 1))
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
@@ -326,7 +347,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
-    const gaps = nG - (tail < 0 ? 0 : 1), extra = avail - nat.text + lastSp
+    const gaps = nG - (tail < 0 ? 0 : 1)
     if (nat.text > 0 && extra < 0) {
       // 넘친 줄(자연 폭 > 줄 폭)은 정렬과 공백 최소값(condense)에 상관없이 빈칸을 제 폭의 20% 까지만 줄이고 나머지는 글자마다 똑같이 줄인다.
       // 같은 판 한컴 PDF(글자마다 전진 − 자연 폭): 양쪽 정렬 3296·빈칸 7·글자 37 → 빈칸 −140(14pt 빈칸 700 의 20%)·글자 −62,
@@ -441,8 +462,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   // 16 에서 잘라 한컴 PDF 네 쪽 글이 빈 칸 틀로 나왔다(docs1094 73498)
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.fillPageFields?.(p, segPages?.[0] ?? ctx.page)
-  const m = buildPara(p)
-  const head = nextParaHead(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined, p)
+  const m = buildPara(p), geom = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined
+  const head = nextParaHead(ctx.nums, geom, p)
   if (m.segs.length === 0) {
     // 조판 캐시 없는 문단 — 개체만이라도 문단 원점에 배치. 텍스트는 무음 생략 금지
     if (m.chars.some(c => c.ch !== "")) {
@@ -454,7 +475,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     }
     return
   }
-  const plans = planLines(m, ctx.styles, head)
+  const plans = planLines(m, ctx.styles, head, !!geom?.squeeze || (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE")
   const baseV = m.segs[0].vertpos
   drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
   /** 글자 자리 → 그 자리 인라인 개체 전진폭 합. 빈 자리마다 개체 목록을 다시 훑으면 개체 수의 제곱이었다(한 문단 떠 있는 표 1만6천 개) */

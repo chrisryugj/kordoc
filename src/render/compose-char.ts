@@ -6,7 +6,7 @@
 import type { RenderCharStyle, RenderLangStyle } from "./head-styles.js"
 import { elements, ln, num } from "./para-model.js"
 import { puaDisplay } from "./pua-display.js"
-import { glyphWidth } from "./reflow-glyph.js"
+import { drawnWidth } from "./reflow-glyph.js"
 import { missingFamily } from "./text-run.js"
 import { nameTable } from "../shared/name-table.js"
 
@@ -38,7 +38,7 @@ export function drawCompose(el: Element, x: number, y: number, run: RenderCharSt
   const own = elements(el).map(e => ln(e) === "charPr" ? e.getAttribute("prIDRef") ?? "" : "").find(id => id !== "0" && styles.has(id))
   const st: RenderCharStyle = { ...(own ? styles.get(own)! : run), underline: false, strike: undefined, shade: undefined }
   const shape = SHAPES[el.getAttribute("circleType") ?? ""], text = [...(el.getAttribute("composeText") ?? "")]
-  const wOf = (ch: string, s: RenderCharStyle): number => { const g = glyphWidth(ch, s); return g.w - g.sp }
+  const wOf = (ch: string, s: RenderCharStyle): number => { const g = drawnWidth(ch, s); return g.w - g.sp }
   const cell = wOf("가", st)
   if (shape) {
     if (text.length && SHAPE_CHARS.has(text[0])) text.shift()

@@ -137,10 +137,13 @@ const RASTER_FACE_ALIAS: Record<string, string> = nameTable({
 
 /**
  * 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 조판(faceClassForReflow)과 같은 폭표다. font-family 첫 이름이 영문 시스템 이름이라
- * 한글 이름 폭표로 바꿔 찾는다("Batang" 은 다른 표라 숫자 1 이 0.87em 으로 잡혀 "1 4,626" 처럼 벌어졌다. 코리아 보도자료 156782376 1쪽)
+ * 한글 이름 폭표로 바꿔 찾는다("Batang" 은 다른 표라 숫자 1 이 0.87em 으로 잡혀 "1 4,626" 처럼 벌어졌다. 코리아 보도자료 156782376 1쪽).
+ * 폭표 없는 글꼴은 다시 짜기의 'cjk' 대신 한컴바탕이다: 글꼴이 없으면 한컴은 한컴바탕으로 찍는다(rhwp cheonan-waste-plan 24~27쪽 한컴 PDF 의
+ * 가는둥근제목체: 따옴표 0.27em·괄호 0.5em·숫자 0.583em). 쪽 SVG 의 글자 자리(render/reflow-glyph drawnWidth)도 이 폭이다
  */
 export function faceClassForRaster(face: string | null | undefined): FaceClass {
-  return faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
+  const c = faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
+  return c === "cjk" ? "font:한컴바탕" : c
 }
 
 /**

@@ -1,10 +1,10 @@
 /**
  * 글 조각(글자 모양 하나) 그리기. 한 조각을 한컴 언어 칸(한글·영문·한자·일어·기호)마다 토막으로 나눠 제 글꼴·장평·상대 크기·글자 위치로 찍는다.
- * 한 토막은 `<text>` 하나다. 폭은 조판과 같은 글자 폭(glyphWidth)이고, 장평은 글자 모양을 가로로 줄이거나 늘인다(한컴 PDF 도 글자 행렬의 가로
+ * 한 토막은 `<text>` 하나다. 폭은 그리는 글자 폭(drawnWidth)이고, 장평은 글자 모양을 가로로 줄이거나 늘인다(한컴 PDF 도 글자 행렬의 가로
  * 배율로 찍는다. 코리아 보도자료 156775902 4쪽 표의 장평 67% "유기무기화합물"). 양쪽 정렬로 늘린 몫은 빈칸에만 있어 word-spacing 으로 적는다
  */
 
-import { glyphWidth, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
+import { drawnWidth, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
 import { mulDiv } from "../hwpx/text-metrics.js"
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
@@ -15,7 +15,8 @@ const pt = (u: number): string => String(Math.round(u) / 100)
  *  anchor 는 다른 글자로 바꿔 그려 폭이 다를 수 있는 글자 하나가 제 칸에 놓이는 쪽(폭에 눌러 맞추지 않는다) */
 export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
 
-/** 다른 글꼴에 없어 한컴이 한컴바탕으로 찍는 문장부호(가운뎃점 ․‧ 등). 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469 wmf_fill_shapes 2쪽) */
+/** 다른 글꼴에 없어 한컴이 대체 글꼴(missingFamily)로 찍는 문장부호(가운뎃점 ․‧ 등). 뷰어의 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469
+ *  wmf_fill_shapes 2쪽). 칸은 글꼴마다 달라(한양신명조 ․ 1em, 한컴바탕 0.17em) 제 칸 가운데에 놓는다: 한컴 PDF 의 점은 두 칸 모두 가운데다 */
 const HANCOM_BATANG_ONLY = new Set([0x2024, 0x2027, 0x2218, 0x2023, 0x21e8, 0x3007])
 const HAS_OWN = /^(함초롬|HCR |한컴바탕|한컴돋움|Haansoft)/
 const FALLBACK_FAMILY = "'Haansoft Batang','HCR Batang','Batang',serif"
@@ -27,6 +28,9 @@ export const missingFamily = (face: string): string | undefined => HAS_OWN.test(
  *  17쪽, chungbuk-childcare-schedule-2026 1쪽) 따옴표만 따로 여는 것은 칸 오른쪽, 닫는 것은 왼쪽에 맞춘다 */
 const WIDE_QUOTE_FACE = /^(HY|휴먼|한양|신명|#|명조$|고딕$|중고딕$|견고딕$|견명조$)/
 const QUOTE_SIDE: Record<number, "start" | "end"> = { 0x2018: "end", 0x2019: "start", 0x201c: "end", 0x201d: "start" }
+/** 폭표가 글꼴 파일의 폭과 이만큼(em×1000) 넘게 다른 글자(drawnWidth 의 odd)도 제 칸에 따로 놓는다: 2024 이전 판 명조의 0.5em "·" 은 칸 가운데,
+ *  HCI Poppy 진하게 "/" 는 칸 앞에서 시작해 0.3em 칸 밖으로 나간다(한컴 PDF 156775763 3쪽) */
+const ODD_WIDTH = 150
 const HEAVY_FACE = /견고딕|태고딕|견명조|헤드라인/
 const isJamo = (cp: number): boolean => (cp >= 0x1100 && cp < 0x1200) || (cp >= 0xa960 && cp < 0xa980) || (cp >= 0xd7b0 && cp < 0xd800)
 
@@ -34,7 +38,7 @@ const isJamo = (cp: number): boolean => (cp >= 0x1100 && cp < 0x1200) || (cp >= 
 function otherFamily(cp: number, ch: string, face: string): string | undefined {
   // 옛한글은 자모를 모아 찍는 글꼴이라야 한다(없는 글꼴은 ㅎ·ㆍ·ㄴ 이 따로 놓였다)
   if (isJamo(ch.codePointAt(0)!)) return /^(함초롬|HCR )/.test(face) ? undefined : isSerifFace(face) ? "'HCR Batang','Noto Serif KR',serif" : "'HCR Dotum','Noto Sans KR',sans-serif"
-  if (HANCOM_BATANG_ONLY.has(cp)) return HAS_OWN.test(face) ? undefined : FALLBACK_FAMILY
+  if (HANCOM_BATANG_ONLY.has(cp)) return missingFamily(face)
   return cp >= 0xf0000 || (WIDE_QUOTE_FACE.test(face) && isLateEnclosed(cp)) ? missingFamily(face) : undefined
 }
 /** 옛 한글 글꼴(완성형 글자만 가진 것)에 없는 원·괄호 숫자: ⑯~⑳ ⒃~⒇ ❶~ ㉑~㉟ ㊱~㊿ */
@@ -68,10 +72,10 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
   for (let i = 0; i < chars.length; i++) {
     let ch = chars[i]
     const cp = ch.codePointAt(0)!, space = ch === " " || ch === "\u00a0"
-    const width = (c: string, at: number): { w: number; base: number } => {
-      const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g = joined ? { w: 0, sp: 0 } : glyphWidth(c, st)
+    const width = (c: string, at: number): { w: number; base: number; odd?: number } => {
+      const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g: ReturnType<typeof drawnWidth> = joined ? { w: 0, sp: 0 } : drawnWidth(c, st)
       last = code
-      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp }
+      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp, odd: g.odd }
     }
     const g = width(ch, i)
     const pua = cp >= 0xe000 ? puaDisplay(cp, chars[i + 1]?.codePointAt(0)) : undefined
@@ -86,7 +90,7 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     if (cp === 0xad) {
       // 소프트 하이픈: 브라우저와 래스터는 보이지 않는 글자로 치지만 한컴은 제 글자(대개 "-" 보다 짧은 붙임표)를 찍는다. 같은 글꼴의 "-" 를
       // 그 폭으로 좁혀 그린다. 전각 칸인 글꼴(HY 등)은 붙임표가 가운데에 있다
-      const d = glyphWidth("-", st), dash = d.w - d.sp, L = lang ?? { ...st, rel: st.rel ?? 100 }
+      const d = drawnWidth("-", st), dash = d.w - d.sp, L = lang ?? { ...st, rel: st.rel ?? 100 }
       parts.push({ text: "-", w: g.w, base: g.base, chars: 1, spaces: 0, ...(dash > g.base ? { lang: { ...L, ratio: L.ratio * g.base / dash } } : { lang, anchor: "middle" }) })
       cur = undefined; open = false
       continue
@@ -95,12 +99,15 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     let family = cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = false
     const quote = QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
     if (quote && g.base < 0.7 * st.height * (lang ?? st).ratio / 100) { family = quoteFamily(face); heavy = HEAVY_FACE.test(face) }
-    if (quote || (pua?.text !== undefined && [...ch].length === 1)) {
-      parts.push({ text: ch, lang, w: g.w, base: g.base, chars: 1, spaces: 0, anchor: quote ?? pua?.anchor ?? "middle", ...(family ? { family } : {}), ...(heavy ? { heavy } : {}) })
+    const lent = family !== undefined && HANCOM_BATANG_ONLY.has(cp)
+    if (lent && (cp === 0x2024 || cp === 0x2027)) ch = "·"
+    if (quote || lent || Math.abs(g.odd ?? 0) >= ODD_WIDTH || (pua?.text !== undefined && [...ch].length === 1)) {
+      parts.push({ text: ch, lang, w: g.w, base: g.base, chars: 1, spaces: 0, anchor: quote ?? pua?.anchor ?? (cp < 0x80 ? "start" : "middle"), ...(family ? { family } : {}), ...(heavy ? { heavy } : {}) })
       cur = undefined; open = false
       continue
     }
-    if (family === FALLBACK_FAMILY && (cp === 0x2024 || cp === 0x2027)) ch = "·"
+    // 늘이지 않는 줄 앞 빈칸은 따로 둔다: 빈칸을 늘인 몫(word-spacing)은 토막의 모든 빈칸에 걸린다
+    if (i === sp.skipLead && !open && sp.spaceAdd) cur = undefined
     const nk = family ?? lang
     if (!cur || (!space && open && nk !== key)) {
       cur = { text: "", w: 0, base: 0, chars: 0, spaces: 0 }
@@ -170,9 +177,10 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   attrs.push(`font-size="${pt(partSize(p, st))}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
-  const fit = !p.anchor && (narrow ? p.w > 0 : p.chars > 1 && p.w > 50)
+  // 글자 하나는 자간을 뺀 제 폭에 맞춘다(뒤 토막은 제 x 를 가진다). 자간까지 뺀 폭에 맞추면 글자가 눌려 안 보였다(0.17em 가운뎃점에 자간 −17%)
+  const one = p.chars === 1, len = one ? p.base : p.w + (p.cut ?? 0)
+  const fit = !p.anchor && (narrow ? len > 0 : !one && p.w > 50)
   if (fit) {
-    const len = p.w + (p.cut ?? 0)
     attrs.push(`textLength="${pt(len)}"`, `lengthAdjust="${narrow ? "spacingAndGlyphs" : "spacing"}"`)
     // 배율을 받는 값이라 배율을 되돌려 적는다
     const ls = narrow ? (len - p.base - p.spaces * sp.spaceAdd) / (p.chars * ratio) : sp.charAdd
