@@ -10,6 +10,7 @@ import { deflateSync } from "node:zlib"
 import JSZip from "jszip"
 import { markdownToHwpx, renderDocument } from "../src/index.js"
 import { rasterSvgImages } from "../src/render/rasterize.js"
+import { budget } from "./time-budget.js"
 
 function png1(): Buffer {
   const crc = (b: Buffer) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)) } return ~c >>> 0 }
@@ -48,7 +49,7 @@ test("use 를 백만 번 펼치는 SVG 그림: PNG 렌더가 끝나고 그 그�
   const r = await renderDocument(await svgDoc(useSvg(6), 1), { format: "png" })
   assert.equal(r.assets.length, 1)
   assert.ok(r.scene.warnings.some(w => /SVG 그림 하나를 그리지 못해/.test(w)), r.scene.warnings.join("\n"))
-  assert.ok(performance.now() - t0 < 20_000)
+  assert.ok(performance.now() - t0 < budget(20_000))
 })
 
 test("같은 SVG 그림이 여러 쪽에 있어도 한 번만 그린다(경고도 한 번)", async () => {

@@ -29,9 +29,10 @@ import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
-import { reflowLimitWarning, splitRowPagedTables } from "./hwp-table-page.js"
+import { splitRowPagedTables } from "./hwp-table-page.js"
+import { MAX_AUTO_REFLOW, REFLOW_NOTICES, reflowBudgetWarning, reflowFailWarning, reflowStopWarning } from "./reflow-notices.js"
 import { chartBatch, type ChartBatchOptions } from "./render/chart-batch.js"
-import { MAX_PROBE_PAGES } from "./render/page-probe.js"
+import { MAX_PROBE_MS, oversize } from "./render/page-probe.js"
 import { attachRowPages } from "./pdf/table-pages.js"
 
 // ─── 메인 API ────────────────────────────────────────
@@ -440,7 +441,9 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "hwpx", error: optionError }
   try {
-    const doc = await parseHwpxDocument(buffer, options)
+    // reflowPages 는 공개 경로에서만 기본 켬(안 주면 true, 큰 문서 상한을 보는 기본 경로). 내부 읽기(패치·세션)는 parseHwpxDocument 를 바로 불러 다시 짜지 않는다
+    const auto = options?.reflowPages === undefined
+    const doc = withoutReflowNotice(await parseHwpxDocument(buffer, auto ? { ...options, reflowPages: true } : options, false, undefined, auto), options)
     const { blocks, metadata, outline, images } = doc
     const budget = newPixelBudget()
     const ocr = await withEmbeddedImageOcr(blocks, doc.markdown, doc.warnings, undefined, options, budget)
@@ -455,6 +458,16 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   }
 }
 
+/**
+ * reflowPages 를 주지 않은(기본) parse 는 줄을 다시 짜서 센 쪽의 안내(reflowPageWarning)와 표 칸 예산으로 다시 짜지 않은 안내(reflowBudgetWarning,
+ * TRUNCATED_TABLE 이 따로 있다)를 빼고 pageMode 로만 알린다. 줄 캐시 없는 문서(프로그램이 만든 HWPX 등)마다 경고가 붙지 않게. 쪽·시간 상한과
+ * 실패로 섹션 근사가 된 경고는 남긴다. reflowPages: true 면 종전대로 다 낸다
+ */
+function withoutReflowNotice<T extends { warnings?: ParseWarning[] }>(doc: T, options?: ParseOptions): T {
+  if (options?.reflowPages !== undefined || !doc.warnings?.some(w => REFLOW_NOTICES.has(w))) return doc
+  return { ...doc, warnings: doc.warnings.filter(w => !REFLOW_NOTICES.has(w)) }
+}
+
 /** HWP 5.x 바이너리 파일을 Markdown으로 변환.
  *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
@@ -463,14 +476,26 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
   try {
     let budget = newPixelBudget()
     let doc = parseHwp5Document(Buffer.from(buffer), options, budget)
-    // reflowPages: 조판 캐시로 못 센 구역이 있으면(섹션 근사) 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다.
-    // HWPX 변환본으로 그린 쪽을 레코드 자리로 되돌리지 못하면(변환이 문단을 나눔) 레코드 어댑터로 다시 그린다
-    for (const adapter of [false, true]) {
-      if (!options?.reflowPages || doc.metadata?.pageMode !== "section") break
+    // reflowPages(기본 켬, false 면 끔): 조판 캐시로 못 센 구역이 있으면(섹션 근사) 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다.
+    // HWPX 변환본으로 그린 쪽을 레코드 자리로 되돌리지 못하면(변환이 문단을 나눔) 레코드 어댑터로 다시 그린다. 쪽·시간 상한에 닿거나 끝내 못 맞추면 섹션 근사 그대로
+    // 두고 경고로 남긴다. 안 준 기본 경로는 큰 문서(MAX_AUTO_REFLOW)를 다시 짜지 않는다
+    const deadline = performance.now() + MAX_PROBE_MS
+    let tried = false
+    // 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다(TRUNCATED_TABLE)
+    if (options?.reflowPages !== false && doc.metadata?.pageMode === "section" && doc.warnings?.some(w => w.code === "TRUNCATED_TABLE")) {
+      doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowBudgetWarning()] }
+    }
+    else if (options?.reflowPages === undefined && doc.probeSize && oversize(doc.probeSize, MAX_AUTO_REFLOW)) {
+      doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowStopWarning("size")] }
+    }
+    else for (const adapter of [false, true]) {
+      if (options?.reflowPages === false || doc.metadata?.pageMode !== "section") break
+      tried = true
       const { probeRenderedPages } = await import("./render/document.js")
-      const probe = await probeRenderedPages(buffer, "hwp", options.password, adapter)
+      const probe = await probeRenderedPages(buffer, "hwp", options?.password, adapter, deadline)
       if (probe?.stopped) {
-        doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowLimitWarning(MAX_PROBE_PAGES)] }
+        doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowStopWarning(probe.stopped)] }
+        tried = false
         break
       }
       const nextBudget = newPixelBudget()
@@ -479,6 +504,8 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
       // 변환본을 못 그려 이미 레코드 어댑터로 그렸다: 다시 그리지 않는다
       if (probe?.viaAdapter) break
     }
+    if (tried && doc.metadata?.pageMode === "section") doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowFailWarning()] }
+    doc = withoutReflowNotice(doc, options)
     const { markdown, blocks, metadata, outline, warnings, images } = doc
 
     // 배포용 HWP 5.x 감지 — 본문이 "상위 버전의 배포용 문서입니다..." 플레이스홀더뿐이면

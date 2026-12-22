@@ -14,6 +14,7 @@ import { createRequire } from "node:module"
 import { readCfb, findCfb, assertCfbLibraryInput } from "../src/hwp5/cfb-read.js"
 import { oleChartXml } from "../src/hwp5/ole-chart.js"
 import { parse, patchHwp } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const require = createRequire(import.meta.url)
 const CFB = require("cfb")
@@ -129,7 +130,7 @@ if (process.env.REVIEW63K_CFB_CHILD) {
     const desc = descCfb(13000)
     const t0 = performance.now()
     assert.equal(readCfb(desc).FileIndex.length, 4)
-    assert.ok(performance.now() - t0 < 2000)
+    assert.ok(performance.now() - t0 < budget(2000))
     assert.throws(() => assertCfbLibraryInput(desc), /섹터 수의 몇 배/)
     // 작은 내림차 사슬은 라이브러리도 감당한다: 같은 결과
     const small = descCfb(50)

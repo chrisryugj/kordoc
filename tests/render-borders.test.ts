@@ -9,6 +9,7 @@ import { renderHwpxPages } from "../src/render/svg-render.js"
 import { EdgeLines, lineSvg } from "../src/render/line-style.js"
 import { fillBrushXml } from "../src/hwp5/to-hwpx/header.js"
 import { Cur } from "../src/hwp5/to-hwpx/util.js"
+import { budget } from "./time-budget.js"
 
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:opf="http://www.idpf.org/2007/opf/"'
 /** 네 변(왼·오른·위·아래)은 "종류 굵기 색", 없으면 NONE */
@@ -122,7 +123,7 @@ describe("render: 표 테두리 선 합치기와 모서리", () => {
     let n = 0
     for (const s of lines.lines()) if (s) n++
     assert.ok(n > 40_000)
-    assert.ok(performance.now() - t0 < 6000)
+    assert.ok(performance.now() - t0 < budget(6000))
   })
 })
 
@@ -161,7 +162,7 @@ describe("render: 표 영역(hp:cellzone)", () => {
   it("영역 수를 부풀린 표도 정해진 만큼만 훑는다", async () => {
     const t0 = performance.now()
     await page(table(Array.from({ length: 40 }, () => new Array(40).fill(2)), { zones: zone(0, 0, 39, 39, 3).repeat(60_000) }), { fills })
-    assert.ok(performance.now() - t0 < 20_000)
+    assert.ok(performance.now() - t0 < budget(20_000))
   })
 })
 

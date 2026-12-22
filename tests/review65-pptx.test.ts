@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import { NS, REL, pptx, pptxOf, shape, slide } from "./review58-pptx.js"
+import { budget } from "./time-budget.js"
 
 async function markdown(file: ArrayBuffer): Promise<string> {
   const r = await parse(file)
@@ -116,6 +117,6 @@ describe("PPTX 글머리 상속 조회", () => {
     const t = performance.now()
     assert.ok((await parse(await pptx(slide(shape(2, paras))))).success)
     const ms = performance.now() - t
-    assert.ok(ms < 3000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(3000), `${ms.toFixed(0)}ms`)
   })
 })

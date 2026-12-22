@@ -114,8 +114,8 @@ async function chartTable(body: string, text: string, ...sections: string[]): Pr
 describe("HWPX 표 안 차트 그림", { skip: !(await loadRhwp()) || !(await loadSharp()) }, () => {
   const repeated = eightRowsTable().replace('repeatHeader="0"', 'repeatHeader="1"')
 
-  async function images(buf: Buffer, pages?: string) {
-    const r = await parse(buf, { charts: true, chartImages: true, pages })
+  async function images(buf: Buffer, pages?: string, opts: { reflowPages?: boolean } = {}) {
+    const r = await parse(buf, { charts: true, chartImages: true, pages, ...opts })
     assert.ok(r.success, r.success ? undefined : r.error)
     return r.images?.map(i => i.filename) ?? []
   }
@@ -151,7 +151,7 @@ describe("HWPX 표 안 차트 그림", { skip: !(await loadRhwp()) || !(await lo
 
   it("섹션 근사에서는 반복 머리 행 차트도 한 번만 나온다", async () => {
     const buf = await chartTable(eightRowsXml([repeated]), "Item", p("캐시 없는 구역", null))
-    assert.deepEqual(await images(buf), ["image_chart_1_1.png"])
+    assert.deepEqual(await images(buf, undefined, { reflowPages: false }), ["image_chart_1_1.png"])
   })
 
   it("문서 끝에 모은 OLE 차트가 표 행의 쪽을 바꾸지 않는다", async () => {
@@ -312,9 +312,9 @@ describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
       assert.equal(r.metadata?.pageCount, 1, fmt)
       assert.equal(pageOf(r.blocks, "뒤 문단"), 1, fmt)
     }
-    // 조판 캐시 없는 문서(줄 없음)는 섹션 근사 그대로
+    // 조판 캐시 없는 문서(줄 없음)는 reflowPages false 면 섹션 근사 그대로
     const bare = p("머리", null, { lead: secPr(`width="59528" height="84188"`, `header="0" footer="0" gutter="0" left="8504" right="8504" top="5668" bottom="4252"`) }) + p("뒤", null)
-    const r = await parse(await pack(bare))
+    const r = await parse(await pack(bare), { reflowPages: false })
     assert.ok(r.success)
     if (r.success) assert.equal(r.metadata?.pageMode, "section")
   })
@@ -346,7 +346,7 @@ describe("행 사이에서 쪽을 넘는 표의 쪽 복원 (#369)", () => {
   })
 
   it("섹션 근사로 되돌린 문서는 표 칸에 조판 쪽 표시를 남기지 않는다", async () => {
-    const r = await parse(await pack(eightRowsXml(), p("캐시 없는 구역", null)))
+    const r = await parse(await pack(eightRowsXml(), p("캐시 없는 구역", null)), { reflowPages: false })
     assert.ok(r.success)
     if (!r.success) return
     assert.equal(r.metadata?.pageMode, "section")
@@ -540,7 +540,7 @@ describe("칸 안 쪽 나눔과 조판 캐시 판정", () => {
   })
 
   it("쪽 나누기 없이 vertpos 0 문단이 다섯 넘게 잇다른 캐시(한컴 캐시일 수 없음)는 섹션 근사", async () => {
-    const r = await parse(await pack(["하나", "둘", "셋", "넷", "다섯", "여섯"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")))
+    const r = await parse(await pack(["하나", "둘", "셋", "넷", "다섯", "여섯"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")), { reflowPages: false })
     assert.ok(r.success)
     if (r.success) assert.equal(r.metadata?.pageMode, "section")
     // 넷까지는 문단마다 쪽(한 쪽 그림·수식 문단 표본)

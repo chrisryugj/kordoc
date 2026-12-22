@@ -55,7 +55,7 @@ export async function readRoster(buffer: ArrayBuffer, ext: string): Promise<Rost
   let grid: string[][] | undefined
   if (ext.toLowerCase() === ".csv") grid = parseCsv(new TextDecoder().decode(buffer))
   else {
-    const r = await parse(buffer)
+    const r = await parse(buffer, { reflowPages: false })
     if (!r.success) throw new KordocError(`명단 파일을 읽지 못했습니다: ${r.error}`)
     grid = firstTable(r.blocks)
   }

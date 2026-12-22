@@ -28,7 +28,7 @@ function assertTreePage(block: IRBlock, page: number) {
 
 describe("HWPX section fallback reconciles nested page numbers", () => {
   it("resets deeply nested layout pages in a single section", async () => {
-    const result = await parseHwpxDocument(await document([laidOut + para("no layout")]))
+    const result = await parseHwpxDocument(await document([laidOut + para("no layout")]), { reflowPages: false })
     assert.equal(result.metadata?.pageMode, "section")
     assert.equal(result.metadata?.pageCount, 1)
     const host = result.blocks!.find(b => b.type === "table")!
@@ -38,13 +38,13 @@ describe("HWPX section fallback reconciles nested page numbers", () => {
 
   it("uses each owning section after a later section forces fallback", async () => {
     const input = await document([laidOut, laidOut + para("no layout")])
-    const result = await parseHwpxDocument(input)
+    const result = await parseHwpxDocument(input, { reflowPages: false })
     assert.equal(result.metadata?.pageMode, "section")
     assert.equal(result.metadata?.pageCount, 2)
     const hosts = result.blocks!.filter(b => b.type === "table")
     assert.equal(hosts.length, 2)
     hosts.forEach((host, i) => assertTreePage(host, i + 1))
-    const filtered = await parseHwpxDocument(input, { pages: "2" })
+    const filtered = await parseHwpxDocument(input, { pages: "2", reflowPages: false })
     assert.deepEqual(filtered.blocks, result.blocks!.filter(b => b.pageNumber === 2))
   })
 

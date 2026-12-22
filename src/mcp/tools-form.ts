@@ -153,7 +153,7 @@ export function registerFormTools(mcp: McpServer): void {
       try {
         const { buffer } = await readValidatedFile(file_path)
         // 서식 입력란(빈 후행 열)이 필드로 잡히도록 보존 (#47)
-        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", signal })
+        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false, signal })
 
         if (!result.success) {
           return {
@@ -267,7 +267,7 @@ export function registerFormTools(mcp: McpServer): void {
           // 마스킹 verify — 채운 결과를 재파싱해 값이 실제 문서에 있는지만 확인 (값 미노출)
           let verifyLine: string | null = null
           if (mask_values && hwpxResult.filled.length > 0) {
-            const reparsed = await parse(Buffer.from(hwpxResult.buffer), { layoutTables: "keep", signal })
+            const reparsed = await parse(Buffer.from(hwpxResult.buffer), { layoutTables: "keep", reflowPages: false, signal })
             // 마크다운 이스케이프(\*,\|,\~ 등)·개행/연속공백 정규화 후 비교 — rrn:masked
             // ('900315-1******')의 * 이스케이프로 생기던 결정적 false negative 방지.
             // 빈 값은 includes('')===true 로 항상 통과하던 것을 FILLED 에서 제외한다.
@@ -303,7 +303,7 @@ export function registerFormTools(mcp: McpServer): void {
         }
 
         // ─── 일반 경로: parse → fill → output ─── (양식 입력란 보존, #47)
-        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", signal })
+        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false, signal })
         if (!result.success) {
           return {
             content: [{ type: "text", text: `파싱 실패: ${result.error}` }],

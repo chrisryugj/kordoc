@@ -15,6 +15,7 @@ import { parseHwp5Document } from "../src/hwp5/parser.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
 import { paraHeader, paraText, charShape, rec, ctrlHeader, tableRec, listHeader, ctrlIdBytes, type TextPart } from "./fixtures/hwp5-records.js"
 import { packHwp5 } from "./review48-hwp5.js"
+import { budget } from "./time-budget.js"
 
 function timed<T>(f: () => T): [T, number] { const t0 = Date.now(); const r = f(); return [r, Date.now() - t0] }
 const para = (parts: TextPart[], ...ctrls: HwpRecord[]): HwpRecord[] => [paraHeader(0), paraText(1, parts), charShape(1, [[0, 0]]), ...ctrls]
@@ -54,7 +55,7 @@ describe("HWP5 문단 단위 제곱 시간", () => {
     for (let i = 0; i < N; i++) { parts.push({ ctrl: "%hlk", ch: 3 }, `링크${i}`, { ctrl: "%hlk", ch: 4 }, " "); ctrls.push(hlkCtrl(`https://a.kr/${i}`)) }
     const buf = packHwp5([para(parts, ...ctrls)], { compressed: true })
     const [r, ms] = timed(() => parseHwp5Document(buf))
-    assert.ok(ms < 2000, `${ms}ms`)
+    assert.ok(ms < budget(2000), `${ms}ms`)
     assert.ok(r.markdown.includes("[링크0](https://a.kr/0)") && r.markdown.includes(`[링크${N - 1}](https://a.kr/${N - 1})`))
   })
 
@@ -76,7 +77,7 @@ describe("HWP5 문단 단위 제곱 시간", () => {
     const nr = 16_000, nc = 400_000
     const ranges: Array<[number, number]> = Array.from({ length: nr }, (_, k) => [nc + 10 + k * 2, nc + 11 + k * 2])
     const [, ms] = timed(() => parseHwp5Document(tracked("가".repeat(nc), ranges)))
-    assert.ok(ms < 2000, `${ms}ms`)
+    assert.ok(ms < budget(2000), `${ms}ms`)
   })
 
   it("순서가 뒤섞이고 겹친 지움 구간도 그 글자만 뺀다", () => {

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { hmlToLatex } from "../src/hwpx/equation.js"
+import { budget } from "./time-budget.js"
 
 describe("hmlToLatex — single token convert map", () => {
   it("README 예제: LEFT ⌊ a+b RIGHT ⌋", () => {
@@ -46,7 +47,7 @@ describe("hmlToLatex — frac (over)", () => {
       out = hmlToLatex(src)
       ms = Math.min(ms, performance.now() - t0)
     }
-    assert.ok(ms < 100, `${ms.toFixed(1)}ms`)
+    assert.ok(ms < budget(100), `${ms.toFixed(1)}ms`)
     assert.equal(out.split("\\frac").length - 1, n)
     assert.ok(out.startsWith("\\frac{ a0 } { b0 } \\frac{ a1 } { b1 }"), out.slice(0, 60))
   })

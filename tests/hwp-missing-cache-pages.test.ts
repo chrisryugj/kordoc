@@ -75,7 +75,7 @@ describe("줄 캐시 없는 개체 문단은 앞 문단 끝에 채운다 (HWPX)"
 
   it("캐시 없는 글 문단이 있으면 채우지 않는다(섹션 근사)", async () => {
     const body = para(`<hp:run charPrIDRef="0">${secPr}<hp:t>첫 글</hp:t></hp:run>`, [seg(0)]) + para(text("캐시 없는 글")) + para(text("끝 글"), [seg(0)])
-    const r = await parse(await packDoc(body))
+    const r = await parse(await packDoc(body), { reflowPages: false })
     assert.ok(r.success)
     if (r.success) assert.equal(r.metadata?.pageMode, "section")
   })

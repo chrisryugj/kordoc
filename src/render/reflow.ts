@@ -22,7 +22,7 @@
  */
 
 import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN } from "./para-model.js"
-import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat } from "./reflow-tables.js"
+import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
 import type { RenderStyles } from "./head-styles.js"
@@ -176,7 +176,7 @@ function reflowBlockFlow(
   styles: RenderStyles,
   areaW: number,
   mode: WrapMode,
-  counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters },
+  counter: FlowCounter,
   bodyH: number,
 ): void {
   let cursorV = 0
@@ -233,6 +233,7 @@ function reflowBlockFlow(
   const nbrBodyP = new Map(bodyPs.map((q, i) => [q, [bodyPs[i - 1], bodyPs[i + 1]]] as const))
   for (const p of elements(container)) {
     if (ln(p) !== "p") continue
+    counter.tick?.()
     if (bodyFlow) { const colW = columnWidthIn(p, counter.bodyW!); if (colW !== undefined) areaW = colW }
     else if (bodyH === 0) {
       const colW = columnWidthIn(p, cellW)
@@ -559,7 +560,7 @@ function reflowBlockFlow(
 
 /**
  * section root의 조판 캐시 없는 문단에 linesegarray를 합성 주입한다(표 셀 재귀 포함).
- * 반환: 합성한 문단 수.
+ * 반환: 합성한 문단 수. tick 은 문단마다 부른다(던지면 거기서 멈춘다).
  * (Phase 2~3: 최상위 텍스트 + 표 셀 내부. 개체 밀어내기·자동 페이지 분할은 후속.)
  */
 export function reflowSection(
@@ -567,12 +568,13 @@ export function reflowSection(
   styles: RenderStyles,
   geom: ReflowGeom,
   mode: WrapMode = "keep",
+  tick?: () => void,
 ): number {
   const doc = root.ownerDocument as unknown as Document
   // 미주는 구역 끝에 모여 놓인다 — 폭은 구역 끝의 단 폭(중간에 2단으로 바뀐 구역의 미주 lineseg 폭 = 그 단 폭)
   let endNoteW: number | undefined
   for (const p of elements(root)) if (ln(p) === "p") endNoteW = columnWidthIn(p, geom.BODY_W) ?? endNoteW
-  const counter = { n: 0, bodyW: geom.BODY_W, endNoteW, nums: new Map() as NumberCounters }
+  const counter: FlowCounter = { n: 0, bodyW: geom.BODY_W, endNoteW, nums: new Map(), tick }
   reflowBlockFlow(root, doc, styles, geom.BODY_W, mode, counter, geom.BODY_H)
   if (geom.BODY_H > 0) flowEndNotes(root, geom.BODY_H)
   return counter.n

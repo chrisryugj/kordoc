@@ -193,15 +193,16 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
  * 한컴 2024 PDF 18~22쪽: 12행 병합 칸의 39행 표가 18~21쪽, 다음 부분 "【별표 2】" 는 22쪽. 부분 k 를 k 번째 틀에 두면 19쪽에 표와 겹쳤다)
  */
 export function spanPartStarts(c: CellModel, bs: ReturnType<typeof cellLineBoxes>, tops: number[], floatSpan?: CellFloatSpan): number[] {
-  const nParts = bs.length ? bs[bs.length - 1].part + 1 : 1
+  // 부분마다 첫 줄 자리(줄은 부분 차례대로 이어진다). 부분마다 모든 줄을 다시 훑으면 되돌아감이 많은 칸에서 줄 수의 제곱이었다
+  const firsts: number[] = []
+  bs.forEach((b, i) => { if (b.part === firsts.length) firsts.push(i) })
   const out = [0]
-  for (let k = 1; k < nParts; k++) {
-    const at = out[k - 1], nb = bs.find(b => b.part === k)
+  for (let k = 1; k < firsts.length; k++) {
+    const at = out[k - 1], nb = bs[firsts[k]]
     let next = at + 1
-    if (floatSpan && at < tops.length) for (const b of bs) {
-      if (b.part !== k - 1) continue
-      const f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
-      if (f && f.pages > 0) next = Math.max(next, at + f.pages + (nb && (tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
+    if (floatSpan && at < tops.length) for (let i = firsts[k - 1]; i < firsts[k]; i++) {
+      const b = bs[i], f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
+      if (f && f.pages > 0) next = Math.max(next, at + f.pages + ((tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
     }
     out.push(next)
   }
@@ -603,7 +604,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 이 행에서 끝나는 여러 행 칸을 한컴이 이 행 안에서 쪽마다 갈라 저장했으면(첫 부분이 앞 행들보다 길다) 이 행을 그 부분대로 쪽마다 가른다.
     // 칸 틀은 쪽 바닥까지, 마지막 쪽 조각은 마지막 부분 내용까지. 한 행 칸 글은 첫 조각에 다 들어야 한다
     // (한컴 PDF: 두 행 병합 법령 칸이 둘째 행 안에서 네 번 갈려 26~30쪽. 행째 한 쪽에 두면 칸 글이 쪽 밖까지 그려졌다)
-    const tail = cellSplit && r >= hdrRows && y < pageBottom ? tailSplitSpan(cells, r, rowY, BODY_H) : undefined
+    const tail = cellSplit && r >= hdrRows && y < pageBottom ? tailSplitSpan(spanEndsAt(r), r, rowY, BODY_H) : undefined
     // 갈라 저장한 병합 칸이라도 칸 글 전체(이은 줄 바닥)가 칸 첫 행 자리부터 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다(위 staleParts 와 같다.
     // rhwp task2287 교육과정 지도 한컴 2022 PDF 153쪽: 세 행 병합 칸 여덟 줄 가운데 끝 줄을 다음 쪽 0 에 저장했는데 칸 높이 11782 가 여덟 줄을 품고,
     // PDF 는 그 줄과 다음 행까지 153쪽에 찍었다. 가르면 렌더가 한 쪽 늘었다)

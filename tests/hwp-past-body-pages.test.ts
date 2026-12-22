@@ -1,7 +1,8 @@
 /**
  * 본문 높이를 넘는 자리의 쪽 판정 (rhwp 새 샘플 한컴 PDF 대조).
  *  1. pastBody: 쪽마다 세로 위치를 되감지 않고 이어 적은 줄 캐시(다른 도구가 만든 줄)는 본문 높이에서 가른다(issue9807 narrow-portrait 6쪽)
- *  2. floatPastBody: 글 없는 문단의 문단 기준 위아래 배치 그림이 본문 아래 끝을 넘으면 그림은 다음 쪽 맨 위(issue9528 oversized_para_picture 3쪽)
+ *  2. floatPastBody: 글 없는 문단의 문단 기준 위아래 배치 그림이 본문 아래 끝을 넘으면 그림은 다음 쪽 맨 위(issue9528 oversized_para_picture 3쪽).
+ *     뒤 문단이 그 쪽에 이어 적혔어도 다음 쪽 첫 줄이 그림 높이 아래에 저장됐으면 그림은 그 쪽 맨 위(issue9698 top_caption_picture_next_page 4쪽)
  *  3. overlapFloor: 연이은 글 없는 문단의 위아래 배치 표는 서로 포개지지 않는다(issue8627)
  *  4. cellLines objs: 칸 줄 캐시가 담지 않은 칸 안 위아래 배치 그림은 한 덩어리 줄이다(issue8627)
  */
@@ -73,6 +74,17 @@ describe("본문 높이를 넘는 자리의 쪽", () => {
     }
   })
 
+  it("parse: 글 문단만 든 구역이 문단마다 글을 다 담은 줄을 되감김 없이 이어 적으면 본문을 넘은 문단부터 다음 쪽, 긴 글을 한 줄에 담은 낡은 캐시는 그대로 (HWPX)", async () => {
+    // rhwp issue3798 page_end_trailing_spill(한컴 2020 PDF 2쪽)과 rhwp hwpx-02(한컴 2022 PDF 5쪽, 긴 글 문단도 저장 줄 하나)를 가르는 꼴.
+    // 본문 65764 에 1600 간격 한 줄 문단 50개: 42번째(67200)부터 2쪽
+    const paras = (long: boolean) => [...Array(50).keys()].map(k => para(textRun(long && k === 10 ? "가나".repeat(60) : `문단${k}`, k === 0 ? secPr : ""), [seg(1600 * k)])).join("")
+    for (const [long, pages] of [[false, 2], [true, 1]] as const) {
+      const r = await parse(await packDoc(paras(long)), { reflowPages: false })
+      assert.equal(r.success, true)
+      assert.equal(r.metadata?.pageCount, pages, String(long))
+    }
+  })
+
   it("floatPastBody: 구역 끝 문단의 본문 아래 끝을 넘는 개체만, 본문 맨 위·위로 당긴 개체·개체에 밀린 줄·뒤 문단이 있는 개체는 제외", () => {
     const pic = (height: number, vertOffset = 0) => [{ vertOffset, height, outTop: 0, outBottom: 0 }]
     assert.equal(floatPastBody(50000, pic(30000), 65764, undefined, 50000), true)
@@ -96,6 +108,25 @@ describe("본문 높이를 넘는 자리의 쪽", () => {
         assert.equal(r.success, true, fmt)
         assert.equal(r.metadata?.pageCount, pages, `${fmt} ${height}`)
         assert.equal(r.blocks.find(b => b.text === "둘째 문단")?.pageNumber, 1, fmt)
+      }
+    }
+  })
+
+  it("parse: 앵커 줄 아래 본문에 들지 않은 위아래 배치 그림은 다음 쪽 첫 줄이 그림 높이 아래에 저장됐으면 그 쪽, 뒤 글은 그대로 (HWP·HWPX)", async () => {
+    // rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF 3·4쪽: 43560 줄의 높이 25380 그림은 4쪽 맨 위, 뒤 문단은 3쪽에 이어 적히고
+    // 4쪽 첫 줄은 27330. 다음 쪽 첫 줄이 밀리지 않았으면 그림은 앵커 쪽(rhwp 143E433F 한컴 PDF 1쪽). 다음 쪽 첫 줄 문단이 제 그림을 가졌으면 그 줄은
+    // 제 그림에 밀린 것일 수 있어 앞 그림은 앵커 쪽(rhwp issue10447 동해 표기 보고서 한컴 2020 PDF 75·76쪽: 쪽마다 문단 하나에 큰 고지도 그림)
+    for (const [nextTop, ownPic, picPage] of [[27330, false, 2], [0, false, 1], [27330, true, 1]] as const) {
+      const next = ownPic ? `<hp:run charPrIDRef="0">${floatPic(25380)}<hp:t>넷째 문단</hp:t></hp:run>` : textRun("넷째 문단")
+      const body = para(textRun("첫 문단", secPr), [seg(0)]) + para(textRun("둘째 문단"), [seg(41160)]) +
+        para(`<hp:run charPrIDRef="0">${floatPic(25380)}<hp:t/></hp:run>`, [seg(43560)]) +
+        para(textRun("셋째 문단"), [seg(45960)]) + para(next, [seg(nextTop)])
+      for (const [fmt, buf] of await bothFormats(body)) {
+        const r = await parse(buf, { reflowPages: false })
+        assert.equal(r.success, true, fmt)
+        assert.equal(r.metadata?.pageCount, 2, fmt)
+        const at = (t: string) => r.blocks.find(b => b.text === t)?.pageNumber
+        assert.deepEqual([r.blocks.find(b => b.type === "image")?.pageNumber, at("셋째 문단"), at("넷째 문단")], [picPage, 1, 2], `${fmt} ${nextTop} ${ownPic}`)
       }
     }
   })

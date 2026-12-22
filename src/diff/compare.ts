@@ -25,8 +25,9 @@ export async function compare(
   options?: ParseOptions
 ): Promise<DiffResult> {
   const [resultA, resultB] = await Promise.all([
-    parse(bufferA, options),
-    parse(bufferB, options),
+    // 비교는 쪽 정보를 쓰지 않는다: 줄 캐시 없는 문서를 다시 짜 그리지 않는다(reflowPages 를 주면 따른다)
+    parse(bufferA, { reflowPages: false, ...options }),
+    parse(bufferB, { reflowPages: false, ...options }),
   ])
 
   // KordocError 라야 MCP·CLI 가 까닭(암호 문서 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)

@@ -365,7 +365,7 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
       const r = await parse(cut.buffer.slice(cut.byteOffset, cut.byteOffset + cut.byteLength))
       assert.equal(typeof r.success, "boolean")
     }
-    assert.ok(Date.now() - t0 < 20_000, `퍼징 ${Date.now() - t0}ms`)
+    assert.ok(Date.now() - t0 < budget(20_000), `퍼징 ${Date.now() - t0}ms`)
   })
 })
 
@@ -624,7 +624,7 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
       const r = await parse(cut.buffer.slice(cut.byteOffset, cut.byteOffset + cut.byteLength))
       assert.equal(typeof r.success, "boolean")
     }
-    assert.ok(Date.now() - t0 < 20_000, `퍼징 ${Date.now() - t0}ms`)
+    assert.ok(Date.now() - t0 < budget(20_000), `퍼징 ${Date.now() - t0}ms`)
   })
 })
 

@@ -15,7 +15,8 @@ import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
+import { reflowPageWarning } from "../reflow-notices.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
@@ -23,7 +24,7 @@ import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { hwp5TailPages } from "../page-trail-break.js"
-import { hwp5RenderedPages } from "./page-reflow-fallback.js"
+import { hwp5ProbeSize, hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
@@ -304,7 +305,13 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   const numberPara = (id: number): boolean => docInfo?.paraShapes[id]?.headType === 2
   // 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 흐름 행 높이를 정하지 않는다(FlowTable.spanCap)
   const spanCap = c.header.versionMajor === 5 && c.header.versionMinor < 1
-  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize, numberPara, spanCap) : null)
+  // 문단 모양 id → 문단 위 간격(HWPUNIT). 글 없는 앵커 문단의 첫 줄은 위 간격 아래에 저장된다(문단 기준 표는 그 위 문단 자리에서 시작)
+  // 저장값은 HWPUNIT 의 2배다. 홀수는 글자 단위 몫 × 5(HWPX 변환 header.ts 의 HwpUnitChar 갈래와 같은 해석)
+  const spaceBefore = (id: number): number => {
+    const v = docInfo?.paraShapes[id]?.spaceBefore ?? 0
+    return v % 2 === 0 ? v / 2 : Math.trunc(v / 2) * 5
+  }
+  const sectionDetects: (Hwp5SectionPageDetect | null)[] = sectionRecords.map(r => r ? detectHwp5SectionPages(r, charSize, numberPara, spanCap, spaceBefore) : null)
   // 표 순번(sourceId) 프리패스 — 렌더 어댑터(#75)와 같은 규칙(table-ids.ts)
   const sectionTableIds: Map<number, string>[] = []
   {
@@ -526,7 +533,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       return readOle(entry.storageId)
     }
   }
-  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}) }
+  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}), ...(layoutPages ? {} : { probeSize: hwp5ProbeSize(sectionRecords) }) }
 }
 
 function completeOleRefs(decoded: (DecodedSection | null)[], refs: Map<number, Map<string, number>>): boolean {

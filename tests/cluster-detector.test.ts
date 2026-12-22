@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { detectClusterTables, findTwoColumnProseCutX, sideTabGlyphs, type ClusterItem } from "../src/pdf/cluster-detector.js"
+import { budget } from "./time-budget.js"
 
 /** 헬퍼: 간단한 텍스트 아이템 생성 */
 function item(text: string, x: number, y: number, w = 40, fontSize = 12): ClusterItem {
@@ -185,7 +186,7 @@ describe("findTwoColumnProseCutX (2단 조판 본문 판별)", () => {
     const huge = twoColumnProsePage()
     huge.push({ text: "오염", x: 1e9, y: 700, w: 10, h: 12, fontSize: 12, fontName: "T" })
     findTwoColumnProseCutX(huge)
-    assert.ok(performance.now() - t0 < 1000, "오염 좌표에서 1초 내 반환해야 함")
+    assert.ok(performance.now() - t0 < budget(1000), "오염 좌표에서 1초 내 반환해야 함")
   })
 })
 

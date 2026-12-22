@@ -14,6 +14,7 @@ import { elementAt, paraPlain, parsePara } from "../src/hwpx/template-scan.js"
 import { topLevelParagraphs } from "../src/roundtrip/structure-edit.js"
 import { registerGenerateTools } from "../src/mcp/tools-generate.js"
 import { gfmUrlEnd, isGfmUrl } from "../src/utils.js"
+import { budget } from "./time-budget.js"
 
 const entry = async (buf: ArrayBuffer | Uint8Array, name: string) => (await JSZip.loadAsync(buf)).file(name)!.async("text")
 const section = (buf: ArrayBuffer | Uint8Array) => entry(buf, "Contents/section0.xml")
@@ -120,7 +121,7 @@ describe("49차 리뷰: 문서 생성", () => {
   describe("G4 한 줄 입력의 제곱 시간", () => {
     it("닫히지 않은 <table> 줄 2만 개가 2초 안에 끝나고 글로 남는다", async () => {
       const md = Array.from({ length: 20000 }, () => "<table>").join("\n")
-      assert.ok((await ms(() => markdownToHwpx(md))) < 2000)
+      assert.ok((await ms(() => markdownToHwpx(md))) < budget(2000))
       // 닫히는 표는 그대로 표: 앞의 닫히지 않은 줄은 글
       const sec = await section(await markdownToHwpx("<table>\n\n<table><tr><td>칸</td></tr></table>"))
       assert.equal(sec.match(/<hp:tbl /g)?.length, 1)
@@ -128,13 +129,13 @@ describe("49차 리뷰: 문서 생성", () => {
     })
 
     it("한 줄에 맨 URL 2만 개가 2초 안에 끝난다", async () => {
-      assert.ok((await ms(() => markdownToHwpx("https://a.kr/x ".repeat(20000)))) < 2000)
+      assert.ok((await ms(() => markdownToHwpx("https://a.kr/x ".repeat(20000)))) < budget(2000))
     })
 
     it("닫히지 않은 '[a](' 4만 번·'[^' 4만 번·'![a](' 4만 번이 2초씩 안에 끝난다", async () => {
       for (const unit of ["[a](", "[^", "![a]("]) {
         const t = await ms(() => markdownToHwpx(unit.repeat(40000)))
-        assert.ok(t < 2000, `${unit} ${t.toFixed(0)}ms`)
+        assert.ok(t < budget(2000), `${unit} ${t.toFixed(0)}ms`)
       }
     })
 

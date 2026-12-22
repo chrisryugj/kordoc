@@ -46,7 +46,8 @@ async function longOleDocument(paragraphs: number): Promise<Buffer> {
 async function maxStall(input: Buffer): Promise<{ gap: number; result: Awaited<ReturnType<typeof parse>> }> {
   let gap = 0, last = performance.now()
   const tick = setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - last); last = now }, 5)
-  const result = await parse(input, { chartImages: true })
+  // 줄 캐시 없는 문서를 다시 짜는 쪽 세기(reflowPages 기본)도 이 스레드에서 렌더러를 돌린다: 차트 조판만 재려고 끈다
+  const result = await parse(input, { chartImages: true, reflowPages: false })
   clearInterval(tick)
   return { gap, result }
 }

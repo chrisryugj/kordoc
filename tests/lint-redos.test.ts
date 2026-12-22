@@ -8,12 +8,13 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { lintGongmunText } from "../src/hwpx/gongmun-lint.js"
 import { cleanPastedMarkdown } from "../src/hwpx/paste-clean.js"
+import { budget } from "./time-budget.js"
 
 const fast = (label: string, fn: () => unknown): void => {
   const t = performance.now()
   fn()
   const ms = performance.now() - t
-  assert.ok(ms < 1000, `${label} ${ms.toFixed(0)}ms`)
+  assert.ok(ms < budget(1000), `${label} ${ms.toFixed(0)}ms`)
 }
 
 describe("정규식 폭주 회귀", () => {
