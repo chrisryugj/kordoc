@@ -583,9 +583,14 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
           range.set(c.el, [from, next?.top ?? Number.POSITIVE_INFINITY])
           if (inK.length) ext = Math.max(ext, inK[inK.length - 1].bottom - from + c.marginT + c.marginB)
           // 마지막 조각은 그 조각 줄에 앵커한 위아래 배치 개체 바닥까지 — 한컴 PDF: 갈린 칸 둘째 쪽 끝 줄에 앵커한 6행 표(8556) 아래 칸 여백까지가 조각
+          // 앵커 줄이 표에 밀려 표 아래에 저장됐으면(앞 줄 바닥과 앵커 줄 사이에 표 몫이 든다) 표는 줄 위다. 줄 아래로 더하지 않는다(rhwp issue6795
+          // 1371000 한컴 2020 PDF 9쪽: 조직도 표 26502 에 밀린 빈 문단 줄 29784. 줄 아래로 더해 조각이 56850, 표 끝 뒤 문단이 다음 쪽으로 밀렸다)
           if (k === hParts && inK.length && c.sub) for (const f of subFloatBottoms(c.sub)) {
-            const b = bs.find(x => x.seg === f.seg)
-            if (b && b.part === k) ext = Math.max(ext, b.top + f.bottom - f.v0 - from + c.marginT + c.marginB)
+            const i = bs.findIndex(x => x.seg === f.seg), b = bs[i]
+            if (!b || b.part !== k) continue
+            const prevBottom = i > 0 && bs[i - 1].part === k ? bs[i - 1].bottom : from
+            if (b.top - (f.bottom - f.v0) >= prevBottom - 100) continue
+            ext = Math.max(ext, b.top + f.bottom - f.v0 - from + c.marginT + c.marginB)
           }
           if (inK.length && next) toNext = Math.max(toNext, next.top - from + c.marginT + c.marginB)
         }
