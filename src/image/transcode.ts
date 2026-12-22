@@ -271,6 +271,7 @@ function decodeRle(b: Uint8Array, start: number, four: boolean, width: number, h
 
 const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 const TYPE_IHDR = Uint8Array.of(0x49, 0x48, 0x44, 0x52)
+const TYPE_PLTE = Uint8Array.of(0x50, 0x4c, 0x54, 0x45)
 const TYPE_IDAT = Uint8Array.of(0x49, 0x44, 0x41, 0x54)
 const TYPE_IEND = Uint8Array.of(0x49, 0x45, 0x4e, 0x44)
 const EMPTY_BYTES = new Uint8Array(0)
@@ -320,21 +321,24 @@ function pngScanlines(width: number, height: number, pixels: Uint8Array | Uint8C
   return raw
 }
 
-function assemblePng(width: number, height: number, idat: Uint8Array): Uint8Array {
+/** 눌린 스캔라인 → PNG 파일. 여러 조각이면 조각마다 IDAT 하나(zlib 스트림 하나를 잇는다). 색표(RGB)는 색 종류 3 */
+export function assemblePng(width: number, height: number, idat: Uint8Array | Uint8Array[], bitDepth = 8, colorType = 6, palette?: Uint8Array): Uint8Array {
   // IHDR: width, height, bit depth 8, color type 6(RGBA), compression 0, filter 0, interlace 0
   const ihdr = new Uint8Array(13)
   const iv = new DataView(ihdr.buffer)
   iv.setUint32(0, width, false)
   iv.setUint32(4, height, false)
-  ihdr[8] = 8
-  ihdr[9] = 6
+  ihdr[8] = bitDepth
+  ihdr[9] = colorType
 
-  const out = new Uint8Array(PNG_SIGNATURE.length + (12 + 13) + (12 + idat.length) + 12)
+  const parts = Array.isArray(idat) ? idat : [idat]
+  const out = new Uint8Array(PNG_SIGNATURE.length + (12 + 13) + (palette ? 12 + palette.length : 0) + parts.reduce((n, p) => n + 12 + p.length, 0) + 12)
   const dv = new DataView(out.buffer)
   let o = 0
   out.set(PNG_SIGNATURE, o); o += PNG_SIGNATURE.length
   o = writeChunk(out, dv, o, TYPE_IHDR, ihdr)
-  o = writeChunk(out, dv, o, TYPE_IDAT, idat)
+  if (palette) o = writeChunk(out, dv, o, TYPE_PLTE, palette)
+  for (const p of parts) o = writeChunk(out, dv, o, TYPE_IDAT, p)
   writeChunk(out, dv, o, TYPE_IEND, EMPTY_BYTES)
   return out
 }
