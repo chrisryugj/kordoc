@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "path"
 import { Command } from "commander"
 import { sanitizeError, classifyError, KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
-import { createOutputGuard } from "./output-path.js"
+import { assertOutputExt, createOutputGuard } from "./output-path.js"
 
 export function registerConvertCommands(program: Command): void {
   program
@@ -47,6 +47,7 @@ export function registerConvertCommands(program: Command): void {
           try { assertSafeOutputs([out]) } catch (err) {
             throw err instanceof KordocError ? new KordocError(`${err.message}. -o 로 다른 경로를 지정하세요`) : err
           }
+          assertOutputExt(output, [".hwpx"], "결과는 HWPX 이니 .hwpx 로 저장하세요")
           // 같은 이름 .hwpx 는 한글로 따로 저장해 둔 문서일 수 있다 — 기본 경로로는 덮어쓰지 않는다(여럿을 바꿀 때는 건너뛴다)
           if (!output && existsSync(out)) {
             if (!batch) throw new KordocError(`${out} 이(가) 이미 있습니다 — 덮어쓰려면 -o 로 경로를 직접 지정하세요`)
