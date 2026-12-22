@@ -2,10 +2,9 @@
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { stripXmlIllegal } from "../hwpx/gen-ids.js"
-import { measureTextWidth, faceClassOf } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, docColor, type RenderStyles } from "./head-styles.js"
+import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
+import { DEFAULT_CHAR, docColor, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
 import { glyphWidth, joinsJamo } from "./reflow.js"
-import { mapPuaText } from "../shared/pua.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
@@ -17,6 +16,10 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
+import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type TextPart } from "./text-run.js"
+import { puaMarkSvg } from "./pua-display.js"
+import { drawCompose } from "./compose-char.js"
+import { lineSvg } from "./line-style.js"
 import type { RenderProbe } from "./page-probe.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
@@ -200,9 +203,16 @@ interface LinePlan {
   bullet?: { ch: string; w: number; prId: string | null }
 }
 
+/** 컨트롤이 그리는 글(자동 번호·쪽 번호·각주 참조 번호)의 글자 모양: 그 자리 run 의 모양에서 자간만 뺀다(reflow 와 같은 폭).
+ *  각주·미주 참조 번호는 글자 크기의 3/4(한컴 PDF 각주 문서 26개: 크기 0.75, 기준선 0.21·크기 위) */
+function ctrlTextStyle(st: RenderCharStyle, sup: boolean | undefined): RenderCharStyle {
+  const flat = (l: RenderLangStyle | undefined): RenderLangStyle | undefined => l && { ...l, spacing: 0 }
+  return { ...st, spacing: 0, latin: flat(st.latin), hanja: flat(st.hanja), japanese: flat(st.japanese), symbol: flat(st.symbol), ...(sup ? { height: mulDiv(st.height, 3, 4), script: undefined } : {}) }
+}
+
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
   const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
-  if (c.ch === "" && c.ctrlText) return measureTextWidth(c.ctrlText, c.ctrlSup ? Math.round(st.height * 3 / 4) : st.height, st.ratio, { spacingPct: st.spacing, faceClass: faceClassOf(st.face) })
+  if (c.ch === "" && c.ctrlText) { const cs = ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
   // 글자 폭은 reflow 와 같은 한컴 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
   // 옛한글 자모는 reflow 와 같이 앞 자모에 합쳐 잰다
   let w = 0, last = prev?.ch ? prev.ch.codePointAt(prev.ch.length - 1) ?? 0 : 0
@@ -344,6 +354,54 @@ function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: num
   return x
 }
 
+// ─── 글 조각 그리기 ────────────────────────────────
+
+/** 토막 하나 → `<text>`(또는 벡터 기호). 폭을 맞추지 않은 토막은 앞 조각과 묶을 수 있게 x 밖 속성(head)과 `<tspan>` 도 낸다. 그릴 것이 없으면 null */
+function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spaceAdd: number): { svg: string; head?: string; span?: string } | null {
+  const size = partSize(part, st)
+  // 크기 0 글자는 그리지 않는다(한컴 인쇄에 없다. 쪽 글 뽑기·나란히 비교에 안 보이는 글이 잡혔다)
+  if (!(size > 0) || !part.text.trim()) return null
+  if (part.mark) {
+    const family = partFamily(part, st)
+    return { svg: puaMarkSvg(part.mark, x, y + partShift(part, st), size, part.w, partRatio(part, st), escapeXml(st.color ?? "#000000"), family && escapeXml(family), st.bold) }
+  }
+  const { attrs, fit } = partAttrs(part, x, y, st, spaceAdd, escapeXml), body = escapeXml(part.text)
+  const svg = `<text ${attrs.join(" ")}>${body}</text>`
+  return fit ? { svg } : { svg, head: attrs.slice(1).join(" "), span: `<tspan ${attrs[0]}>${body}</tspan>` }
+}
+
+/** 한 줄 맞춤을 받지 않는 글(자동 번호·글머리·쪽 번호)을 그린다. 폭을 돌려준다 */
+export function drawText(ctx: Ctx, text: string, x: number, y: number, st: RenderCharStyle): number {
+  let px = x
+  for (const part of textParts(text, st)) {
+    const t = runText(part, px, y, st, 0)
+    if (t) { emit(ctx, t.svg); ctx.stats.texts++ }
+    px += part.w
+  }
+  const deco = decoLines(st, x, px, y)
+  if (deco) emit(ctx, deco)
+  return px - x
+}
+
+/** 글 조각의 밑줄·취소선. 밑줄 가운데는 기준선 아래 0.17·크기, 굵기 0.04·크기, 가운데 밑줄·취소선은 기준선 위 0.35·크기
+ *  (rhwp issue10416 character-lines 한컴 2024 PDF 10pt: +1.68·−3.47pt 에 0.36pt). 빈칸에도 긋는다(서식의 밑줄 친 빈 자리) */
+function decoLines(st: RenderCharStyle, x0: number, x1: number, y: number): string {
+  if (!st.underline && !st.strike || !(st.height > 0) || x1 - x0 < 1) return ""
+  const h = st.height, wOf = (shape: string): number => h / 100 * (shape === "DOUBLE_SLIM" ? 0.11 : /THICK/.test(shape) ? 0.195 : 0.04)
+  const line = (shape: string, color: string | undefined, dy: number): string => {
+    const w = wOf(shape)
+    return lineSvg(x0, y + dy, x1, y + dy, { type: shape, widthPt: w, color: escapeXml(color ?? st.color ?? "#000000") })
+  }
+  let out = ""
+  if (st.underline) {
+    const shape = st.ulShape ?? "SOLID", pos = st.ulPos ?? "BOTTOM", w = wOf(shape) * 100
+    // 아래 밑줄은 글자 상자 아래(기준선 아래 0.15·크기)에 윗변을 맞추고, 물결은 기준선 아래 0.1·크기가 가운데다
+    out += line(shape, st.ulColor, pos === "CENTER" ? -h * 0.35 : pos === "TOP" ? -h * 0.85 - w / 2 : /WAVE/.test(shape) ? h * (shape === "WAVE" ? 0.103 : 0.21) : h * 0.15 + w / 2)
+  }
+  if (st.strike) out += line(st.strike.shape, st.strike.color, -h * 0.35)
+  return out
+}
+
 // ─── 문단 드로잉 ───────────────────────────────────
 
 /**
@@ -402,11 +460,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     const glyphY = (h: number): number => y + (pva === "CENTER" ? Math.round(h * 0.35) : pva === "BOTTOM" ? -Math.round(h * 0.15) : 0)
     if (plan.bullet) {
       const bs = (plan.bullet.prId != null ? ctx.styles.charPr.get(plan.bullet.prId) : undefined) ?? DEFAULT_CHAR
-      const attrs = [`x="${pt(cursor - plan.bullet.w)}"`, `y="${pt(glyphY(bs.height))}"`, `font-size="${pt(bs.height)}"`]
-      if (bs.fontFamily) attrs.push(`font-family="${escapeXml(bs.fontFamily)}"`)
-      if (bs.color) attrs.push(`fill="${escapeXml(bs.color)}"`)
-      emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(plan.bullet.ch)}</text>`)
-      ctx.stats.texts++
+      // 문단 머리는 그 글자 모양으로 찍되 밑줄·취소선·음영은 글에만 건다
+      drawText(ctx, plan.bullet.ch, cursor - plan.bullet.w, glyphY(bs.height), { ...bs, underline: false, strike: undefined, shade: undefined })
     }
     // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
     // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.
@@ -420,7 +475,16 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       group = null
     }
     while (i < plan.end && i < m.chars.length) {
-      if (i >= plan.textEnd && m.chars[i].ch === " ") { i++; joinable = false; continue }
+      if (i >= plan.textEnd && m.chars[i].ch === " ") {
+        joinable = false
+        // 문단 끝 빈칸에도 밑줄은 긋는다(서식의 밑줄 친 빈 자리, rhwp basic/request 1쪽 "※접수자:" 뒤). 줄 오른쪽 끝을 넘지 않는다
+        const prId = m.chars[i].prId, st = (prId != null ? ctx.styles.charPr.get(prId) : undefined) ?? DEFAULT_CHAR, x0 = cursor
+        if (li < plans.length - 1 || (!st.underline && !st.strike)) { cursor += charW(m.chars[i++], ctx.styles); continue }
+        for (; i < plan.end && i < m.chars.length && m.chars[i].ch === " " && m.chars[i].prId === prId; i++) cursor += charW(m.chars[i], ctx.styles)
+        flush()
+        emit(ctx, decoLines(st, x0, Math.min(cursor, ox + seg.horzpos + seg.horzsize), glyphY(st.height)))
+        continue
+      }
       // 필러 슬롯(컨트롤·서로게이트 자리)은 그리지 않고 건너뛴다 —
       // 인라인 개체의 폭 전진은 개체 첫 슬롯에서 1회 수행
       if (m.chars[i].ch === "") {
@@ -432,14 +496,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         const ct = m.chars[i].ctrlText
         if (ct) {
           const cs0 = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
-          const sup = !!m.chars[i].ctrlSup, fh = sup ? Math.round(cs0.height * 16 / 25) : cs0.height
-          const cw = measureTextWidth(ct, sup ? Math.round(cs0.height * 3 / 4) : fh, cs0.ratio, { spacingPct: cs0.spacing, faceClass: faceClassOf(cs0.face) })
-          const attrs = [`x="${pt(cursor)}"`, `y="${pt(glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.35) : 0))}"`, `font-size="${pt(fh)}"`]
-          if (cs0.fontFamily) attrs.push(`font-family="${escapeXml(cs0.fontFamily)}"`)
-          if (cs0.color) attrs.push(`fill="${escapeXml(cs0.color)}"`)
-          emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(ct)}</text>`)
-          ctx.stats.texts++
-          cursor += cw * plan.scale
+          const sup = !!m.chars[i].ctrlSup, cs = ctrlTextStyle(cs0, sup)
+          if (m.chars[i].compose) {
+            drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
+            cursor += charW(m.chars[i], ctx.styles) * plan.scale
+          } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs) * plan.scale
         }
         if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
         for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
@@ -466,57 +527,36 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       }
       const st = (prId != null ? ctx.styles.charPr.get(prId) : undefined) ?? DEFAULT_CHAR
 
-      // 텍스트 세그먼트 1개를 렌더하고 전진폭 반환. hit=true 면 형광펜 배경 rect 를
+      // 텍스트 세그먼트 1개(at: 조각 안 시작 글자)를 렌더하고 전진폭 반환. hit=true 면 형광펜 배경 rect 를
       // 텍스트 앞에 깐다. 세그먼트마다 자체 textLength 를 쓰므로 rect(hit)와 글자가
       // 완전히 같은 폭·위치로 계산돼 형광펜이 어긋나지 않는다.
-      // 위·아래 첨자 — 크기 16/25, 위첨자 기준선은 0.44·크기 위(한컴 PDF 위첨자 61문서: 9.59pt/15pt, 올림 0.434~0.446·크기). 아래첨자 높이는 실측 없음 — 기준선 그대로
-      const fh = st.script ? Math.round(st.height * 16 / 25) : st.height
-      const raise = st.script === "sup" ? Math.round(st.height * 0.44) : 0
-      // 조각 폭 = 글자마다 한컴 폭(charW 와 같다 — 양쪽 정렬 계획과 그리기가 같은 폭을 쓴다)
-      const measure = (text: string): number => { let w = 0, last = 0; for (const ch of text) { const cp = ch.codePointAt(0)!; if (!joinsJamo(last, cp)) w += glyphWidth(ch, st).w; last = cp } return w }
-      // 늘임을 받는 빈칸 수 — 이 조각이 줄 앞 빈칸(spFrom 앞)에서 시작하면 그 빈칸은 뺀다
-      const skipLead = Math.max(0, plan.spFrom - i)
-      const spacesIn = (text: string): number => {
-        let n = 0, k = 0
-        for (const c of text) { if (c === " " && !(k < skipLead && text === piece)) n++; k++ }
-        return n
-      }
-      const renderSeg = (text: string, cx: number, hit: boolean): number => {
-        const sw = measure(text) * scale + (plan.spaceAdd && i >= plan.fixedTo ? plan.spaceAdd * spacesIn(text) : 0) + (plan.charAdd && i >= plan.fixedTo ? plan.charAdd * [...text].filter(ch => ch !== " ").length : 0)
+      const renderSeg = (text: string, at: number, cx: number, hit: boolean): number => {
+        // 토막 폭 = 글자마다 한컴 폭(charW 와 같다: 양쪽 정렬 계획과 그리기가 같은 폭을 쓴다). 줄 앞 빈칸(spFrom 앞)은 늘이지 않는다
+        const spread = i >= plan.fixedTo ? { scale, spaceAdd: plan.spaceAdd, charAdd: plan.charAdd ?? 0, skipLead: Math.max(0, plan.spFrom - i - at) } : { ...NO_SPREAD, scale }
+        const parts = textParts(text, st, spread), sw = parts.reduce((a, p) => a + p.w, 0), by = glyphY(st.height)
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
-        const join = joinable
+        let join = joinable
         joinable = false
         if (st.shade || hit) flush()
         // 글자 음영 — 글자 상자(기준선 위 0.85·크기부터 크기만큼, 한컴 PDF 13pt 글자의 음영 상자 13.07pt)
-        if (st.shade) emit(ctx, `<rect x="${pt(cx)}" y="${pt(glyphY(st.height) - Math.round(st.height * 0.85))}" width="${pt(sw)}" height="${pt(st.height)}" fill="${escapeXml(st.shade)}"/>`)
+        if (st.shade) emit(ctx, `<rect x="${pt(cx)}" y="${pt(by - Math.round(st.height * 0.85))}" width="${pt(sw)}" height="${pt(st.height)}" fill="${escapeXml(st.shade)}"/>`)
         if (hit) {
           emit(ctx, `<rect x="${pt(cx)}" y="${pt(oy + seg.vertpos)}" width="${pt(sw)}" height="${pt(seg.textheight)}" fill="#ffd54f" fill-opacity="0.45"/>`)
         }
-        // 크기 0 글자는 그리지 않는다(한컴 인쇄에 없다. 쪽 글 뽑기·나란히 비교에 안 보이는 글이 잡혔다)
-        if (text.trim().length > 0 && fh > 0) {
-          const attrs: string[] = [`x="${pt(cx)}"`, `y="${pt(glyphY(st.height) - raise)}"`, `font-size="${pt(fh)}"`]
-          if (st.fontFamily) attrs.push(`font-family="${escapeXml(st.fontFamily)}"`)
-          const fit = [...text].length > 1 && sw > 50
-          if (fit) {
-            attrs.push(`textLength="${pt(sw)}"`, `lengthAdjust="${scale < 1 ? "spacingAndGlyphs" : "spacing"}"`)
-          }
-          if (st.bold) attrs.push(`font-weight="bold"`)
-          if (st.italic) attrs.push(`font-style="italic"`)
-          if (st.underline) attrs.push(`text-decoration="underline"`)
-          if (st.color) attrs.push(`fill="${escapeXml(st.color)}"`)
-          // 한컴 기호 PUA(Wingdings 계열·보충 사용자 영역)는 파서와 같은 표로 표준 기호로 바꿔 그린다 — 폭은 원래 글자로 쟀다(뷰어에 그 글꼴이 없어 빈 상자가 되던 것)
-          const body = escapeXml(mapPuaText(text))
-          const one = `<text ${attrs.join(" ")}>${body}</text>`
+        let px = cx
+        for (const part of parts) {
+          const t = runText(part, px, by, st, spread.spaceAdd)
+          px += part.w
+          if (!t) { join = false; continue }
           // 폭 맞춤(textLength)은 <text> 전체에 걸려 묶지 않는다
-          if (fit || hit) { flush(); emit(ctx, one) }
-          else {
-            const head = attrs.slice(1).join(" ")
-            const span = `<tspan ${attrs[0]}>${body}</tspan>`
-            if (group && join && group.head === head) group.spans.push(span)
-            else { flush(); group = { head, one, spans: [span] } }
-          }
+          if (!t.span || hit) { flush(); emit(ctx, t.svg) }
+          else if (group && join && group.head === t.head) group.spans.push(t.span)
+          else { flush(); group = { head: t.head!, one: t.svg, spans: [t.span] } }
+          join = false
           ctx.stats.texts++
         }
+        const deco = decoLines(st, cx, cx + sw, by)
+        if (deco) { flush(); emit(ctx, deco) }
         return sw
       }
 
@@ -539,16 +579,16 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       }
 
       if (merged.length === 0) {
-        cursor += renderSeg(piece, cursor, false)
+        cursor += renderSeg(piece, 0, cursor, false)
       } else {
         let segCur = cursor
         let last = 0
         for (const [s, e] of merged) {
-          segCur += renderSeg(piece.slice(last, s), segCur, false)
-          segCur += renderSeg(piece.slice(s, e), segCur, true)
+          segCur += renderSeg(piece.slice(last, s), last, segCur, false)
+          segCur += renderSeg(piece.slice(s, e), s, segCur, true)
           last = e
         }
-        segCur += renderSeg(piece.slice(last), segCur, false)
+        segCur += renderSeg(piece.slice(last), last, segCur, false)
         cursor = segCur
       }
       i = j

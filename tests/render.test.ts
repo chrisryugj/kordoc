@@ -268,9 +268,9 @@ describe("render: 수식 대체 글", () => {
 })
 
 describe("render: 한컴 기호 PUA 표시", () => {
-  it("Wingdings 계열 PUA(U+F0E8)는 파서와 같은 표로 표준 기호(➔)로 그린다", async () => {
+  it("Wingdings 계열 PUA(U+F0E8 화살표)는 글꼴 없이 벡터 기호로 그린다", async () => {
     const r = await renderHwpxToSvg(new Uint8Array(await markdownToHwpx("가\uf0e8나")), { reflow: true })
-    assert.ok(r.svg.includes("➔") && !r.svg.includes("\uf0e8"), "➔ 로 그림")
+    assert.ok(/<path transform="matrix\([^>]*d="M\.324-\.761/.test(r.svg) && !r.svg.includes("\uf0e8"), "화살표로 그림")
   })
 })
 

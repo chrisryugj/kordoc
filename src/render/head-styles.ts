@@ -4,9 +4,10 @@
  */
 
 import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
+import { isRealStrikeShape } from "../hwpx/styles.js"
 
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
-export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean }
+export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
 
 export interface RenderCharStyle {
   /** 글자 크기 (1/100pt — 1000 = 10pt) */
@@ -27,7 +28,7 @@ export interface RenderCharStyle {
   /** 한글 상대크기 % (relSz hangul) — reflow 폭. 100 이면 생략 */
   rel?: number
   /** 영문 글자(한컴 언어 분류 '영문')의 글꼴·장평·자간·상대크기 — reflow 폭. 한글과 같으면 생략 */
-  latin?: { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean }
+  latin?: RenderLangStyle
   /** 한자·일어·기호 글자(한컴 언어 분류)의 글꼴·장평·자간·상대크기 — reflow 폭. 한글과 같으면 생략 */
   hanja?: RenderLangStyle
   japanese?: RenderLangStyle
@@ -38,6 +39,14 @@ export interface RenderCharStyle {
   fontSpace?: boolean
   /** 위/아래 첨자 — 한컴은 글자 폭을 크기 16/25 로 잰다 */
   script?: "sup" | "sub"
+  /** 한글 글자 위치 %(charPr offset, + 아래). 0 이면 생략 */
+  offset?: number
+  /** 밑줄 자리(BOTTOM 이면 생략)·선 종류(SOLID 이면 생략)·색(없으면 글자색) */
+  ulPos?: "CENTER" | "TOP"
+  ulShape?: string
+  ulColor?: string
+  /** 취소선 선 종류·색 */
+  strike?: { shape: string; color?: string }
   /** 글자 음영(charPr shadeColor) #RRGGBB — 없음·흰색은 생략 */
   shade?: string
   /** 글자 테두리·배경(charPr borderFillIDRef) — 테두리 위·아래 굵기만큼 줄이 높아진다 */
@@ -192,12 +201,27 @@ const FONT_ALIASES: Record<string, string> = {
   "나눔고딕": "'NanumGothic','나눔고딕'",
   "나눔명조": "'NanumMyeongjo','나눔명조'",
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
+  // HY 글꼴의 영문 이름으로 적힌 문서(rhwp k-water-rfp-2024 13쪽 제목이 대체 글꼴로 얇게 나왔다)
+  "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M'",
+  "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
+  "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
+  "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
 }
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
-function isSerifFace(face: string): boolean {
-  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송/i.test(face)
+export function isSerifFace(face: string): boolean {
+  // "신명 중고딕"·"신명 신그래픽" 은 만든 곳 이름(신명)이 앞에 붙은 고딕이다
+  if (/고딕|그래픽|디나루|돋움|굴림|Gothic|Dotum|Gulim|Sans/i.test(face)) return false
+  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI Poppy/i.test(face)
 }
+
+/** 한컴 전용(HFT) 글꼴은 다른 프로그램이 쓸 글꼴 파일이 없다. 같은 모양의 TTF 를 바로 뒤에 둔다. 한컴 PDF 글자와 그림으로 견준 차례다
+ *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양) */
+const HFT_KIN: Array<[RegExp, string]> = [
+  [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'HY중고딕'"], [/그래픽/, "'HY그래픽'"], [/궁서/, "'HY궁서'"],
+  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Times New Roman'"], [/^HCI (Hollyhock|Tulip)/, "Arial"],
+]
+const hftKin = (face: string): string => /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
 
 /** CSS font-family 토큰 인용 — 영숫자·하이픈만이면 무인용, 그 외(공백·한글)는 작은따옴표 */
 function cssQuote(name: string): string {
@@ -211,11 +235,23 @@ function cssQuote(name: string): string {
 export function hwpFaceToCssStack(face: string | null | undefined): string {
   const trimmed = (face ?? "").trim()
   if (!trimmed) return ""
+  // 글꼴이 없으면 한컴은 한컴바탕으로 찍고(한컴 PDF: -윤명조120·Arial Unicode MS 자리), 바탕·돋움 글과도 한컴바탕·한컴돋움이 가장 가깝다
+  // (그림 차이 바탕 8문서: 한컴바탕 4.2·함초롬바탕 8.5, 돋움 8문서: 한컴돋움 7.2·함초롬돋움 10.5·맑은 고딕 11.5)
   const generic = isSerifFace(trimmed)
-    ? "'HCR Batang','Batang','Noto Serif KR',serif"
-    : "'Malgun Gothic','HCR Dotum','Noto Sans KR',sans-serif"
-  const head = FONT_ALIASES[trimmed] ?? cssQuote(trimmed)
+    ? "'Haansoft Batang','Batang','HCR Batang','Noto Serif KR',serif"
+    : "'Haansoft Dotum','Dotum','HCR Dotum','Malgun Gothic','Noto Sans KR',sans-serif"
+  const kin = hftKin(trimmed), head = FONT_ALIASES[trimmed] ?? (kin ? `${cssQuote(trimmed)},${kin}` : cssQuote(trimmed))
   return `${head},${generic}`
+}
+
+/** charPr 의 밑줄·취소선 요소 → 자리·선 종류·색. 취소선은 실제 선 종류일 때만(한컴이 취소선 없는 글자에도 shape="3D" 를 적는다) */
+function lineOf(u: Element | null, s: Element | null): Partial<RenderCharStyle> {
+  const type = u?.getAttribute("type"), shape = u?.getAttribute("shape") ?? "SOLID", sShape = s?.getAttribute("shape") ?? ""
+  const uc = docColor(u?.getAttribute("color")), sc = docColor(s?.getAttribute("color"))
+  return {
+    ...(type === "CENTER" || type === "TOP" ? { ulPos: type } : {}), ...(shape !== "SOLID" ? { ulShape: shape } : {}), ...(type && type !== "NONE" && uc ? { ulColor: uc } : {}),
+    ...(isRealStrikeShape(sShape) || sShape === "DOUBLEWAVE" ? { strike: { shape: sShape, ...(sc ? { color: sc } : {}) } } : {}),
+  }
 }
 
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
@@ -406,15 +442,17 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const num = (e: Element | null, a: string, d: number): number => { const v = e?.getAttribute(a); return v == null || v === "" ? d : Number(v) }
         const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "")
         const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
-        const latin = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}) }
+        const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
+        const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
+        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
         const rel = num(relEl, "hangul", 100)
         const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.has(fontRef?.getAttribute("hangul") ?? "")
         // 한자·일어·기호 칸 — 한글 칸과 다를 때만(글꼴 칸이 목록에 없으면 한글 칸 글꼴)
         const langs: Partial<Record<"hanja" | "japanese" | "symbol", RenderLangStyle>> = {}
         for (const lang of ["hanja", "japanese", "symbol"] as const) {
           const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang]
-          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}) }
-          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft) langs[lang] = ls
+          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
+          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
         }
         styles.charPr.set(id, {
           // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
@@ -422,6 +460,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           bold: findChildByLocalName(el, "bold") != null,
           italic: findChildByLocalName(el, "italic") != null,
           underline: underlineEl != null && (underlineEl.getAttribute("type") ?? "NONE") !== "NONE",
+          ...lineOf(underlineEl, findChildByLocalName(el, "strikeout")),
+          ...(offset ? { offset } : {}),
           color: textColor !== "#000000" ? docColor(textColor) : undefined,
           ratio: Number(ratioEl?.getAttribute("hangul")) || 100,
           spacing: Number(spacingEl?.getAttribute("hangul")) || 0,
@@ -432,7 +472,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           ...(shadeColor && /^#[0-9A-Fa-f]{6}$/.test(shadeColor) && shadeColor.toUpperCase() !== "#FFFFFF" ? { shade: shadeColor } : {}),
           ...(el.getAttribute("borderFillIDRef") ? { borderFill: el.getAttribute("borderFillIDRef")! } : {}),
           ...(hftHangul.has(fontRef?.getAttribute("hangul") ?? "") ? { hft: true } : {}),
-          ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel ? { latin } : {}),
+          ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel || (latin.offset ?? 0) !== offset ? { latin } : {}),
           ...langs,
           ...(el.getAttribute("useFontSpace") === "1" ? { fontSpace: true } : {}),
           ...(findChildByLocalName(el, "supscript") ? { script: "sup" as const } : findChildByLocalName(el, "subscript") ? { script: "sub" as const } : {}),

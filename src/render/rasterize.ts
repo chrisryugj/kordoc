@@ -296,19 +296,24 @@ export function fitTextLength(svg: string): string {
     const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass }))
     const total = ems.reduce((a, b) => a + b, 0)
     if (!(total > 0)) return m
+    // letter-spacing(자간)·word-spacing(양쪽 정렬이 빈칸에 더한 몫)을 뺀 나머지가 글자 몫이다. 자간은 한컴처럼 글자 폭에 비례해 나눈다.
     // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
-    const unit = glyphs ? size / 1000 : len / total
-    let a = ["x", "textLength", "lengthAdjust"].reduce(dropAttr, attrs)
+    const ls = Number(attrOf(attrs, "letter-spacing")) || 0, ws = Number(attrOf(attrs, "word-spacing")) || 0
+    const blanks = parts.filter(p => p === " ").length, wide = ls * parts.length + ws * blanks
+    const nat = total * size / 1000, k = glyphs ? len / (nat + wide) : 1
+    const unit = glyphs ? (nat + ls * parts.length) / total : (len - ws * blanks) / total
+    if (!(k > 0) || !(unit > 0)) return m
+    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing"].reduce(dropAttr, attrs)
     if (glyphs) {
-      const k = len / (total * unit), scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
+      const scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")
       a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
     }
     let at = 0
-    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at * unit)}">${escapeText(p)}</tspan>`; at += ems[i]; return s })
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += ems[i] * unit + (p === " " ? ws : 0); return s })
     // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
     // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
-    const deco = attrOf(a, "text-decoration"), w = total * unit
+    const deco = attrOf(a, "text-decoration"), w = at
     if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
     a = dropAttr(a, "text-decoration")
     const id = `kordoc-fit-${++clipNo}`

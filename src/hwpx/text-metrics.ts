@@ -113,6 +113,8 @@ export function syntheticBoldEm(face: string | null | undefined, hft = false): n
 /** 한컴 글꼴의 영문 이름 → 한글 이름(같은 글꼴). 한컴 PDF 에 같은 이름으로 박히고 폭도 같다(Haansoft Batang 괄호 0.5em = 한컴바탕) */
 const REFLOW_FACE_ALIAS: Record<string, string> = {
   "Haansoft Batang": "한컴바탕", "Haansoft Dotum": "한컴돋움", "HCR Batang": "함초롬바탕", "HCR Dotum": "함초롬돋움",
+  // 같은 글꼴의 영문 이름(rhwp k-water-rfp-2024 13쪽: 가운뎃점이 1em 인데 0.32em 으로 재어 뒤 글자가 덮었다)
+  "HYHeadLine-Medium": "HY헤드라인M",
 }
 
 /**
@@ -126,9 +128,18 @@ export function faceClassForReflow(face: string | null | undefined): FaceClass {
   return "cjk"
 }
 
-/** 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 영문 이름은 한글 이름 폭표로, 폭표 없는 글꼴은 한컴 기본(hcr) 그대로 */
+/** 쪽 SVG 의 font-family 첫 이름(영문 시스템 이름, head-styles FONT_ALIASES) → 폭표의 한글 이름 */
+const RASTER_FACE_ALIAS: Record<string, string> = {
+  ...REFLOW_FACE_ALIAS, "Batang": "바탕", "BatangChe": "바탕체", "Dotum": "돋움", "DotumChe": "돋움체", "Gulim": "굴림", "GulimChe": "굴림체",
+  "Gungsuh": "궁서", "GungsuhChe": "궁서체", "Malgun Gothic": "맑은 고딕", "Malgun Gothic Semilight": "맑은 고딕 Semilight", "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조",
+}
+
+/**
+ * 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 조판(faceClassForReflow)과 같은 폭표다. font-family 첫 이름이 영문 시스템 이름이라
+ * 한글 이름 폭표로 바꿔 찾는다("Batang" 은 다른 표라 숫자 1 이 0.87em 으로 잡혀 "1 4,626" 처럼 벌어졌다. 코리아 보도자료 156782376 1쪽)
+ */
 export function faceClassForRaster(face: string | null | undefined): FaceClass {
-  return faceClassOf(face && (REFLOW_FACE_ALIAS[face.trim()] ?? face))
+  return faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
 }
 
 /**
@@ -173,8 +184,9 @@ function fixedPitchWidthEm1000(cp: number): number {
   return cp < 0x80 || isHalfwidthForm(cp) ? 500 : 1000
 }
 
-/** 보충 사용자 영역에서 전각으로 조판되는 한컴 기호 — U+F0000~F02FB·U+F035F~F03F4(글머리 동그라미 숫자·가운데점 등), 그 밖은 반각 */
-const isPuaFull = (cp: number): boolean => cp <= 0xf02fb || (cp >= 0xf035f && cp <= 0xf03f4)
+/** 보충 사용자 영역에서 전각으로 조판되는 한컴 기호: U+F0000~F02FB·U+F035F~F03F4(글머리 동그라미 숫자·가운데점 등)·U+F0850~F0853(따옴표,
+ *  한컴 PDF: 156775878 2쪽 15pt 88% 글의 따옴표 13.2pt), 그 밖은 반각 */
+const isPuaFull = (cp: number): boolean => cp <= 0xf02fb || (cp >= 0xf035f && cp <= 0xf03f4) || (cp >= 0xf0850 && cp <= 0xf0853)
 
 /** 폭 클래스 → advance 함수. `font:이름` 은 실측 폭표(없는 글꼴명이면 gothic 근사) */
 function widthFnOf(faceClass: FaceClass | undefined, fallback = true): (cp: number) => number {
