@@ -25,13 +25,14 @@ describe("render: 본문 아래 끝을 넘어 누적 저장된 줄", () => {
   it("한 쪽 몫 안에서 넘친 누적 줄은 저장 간격 그대로 다음 쪽 맨 위부터 잇는다", async () => {
     // rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF: 본문 70018 아래 71400 ~ 83400 에 저장된 줄이 저장 간격 2400 그대로 2쪽 맨 위부터
     // 여기서는 본문 65762, 줄 간격 2000(저장) — 문단 34(66000) 부터 2쪽. 다시 짜면 간격 1600 으로 한 쪽에 다 든다
+    // 저장 줄 폭은 지금 본문 폭 49604(옛 본문 폭으로 저장된 줄은 다시 짠다: staleWidthStart)
     const md = Array.from({ length: 40 }, (_, i) => `문단 ${i + 1}`).join("\n\n")
     const zip = await JSZip.loadAsync(await markdownToHwpx(md))
     const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(name)!.async("string")
     let i = 0
     sec = sec.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
-      `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${2000 * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="1000" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+      `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${2000 * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="1000" horzpos="0" horzsize="49604" flags="393216"/></hp:linesegarray></hp:p>`)
     zip.file(name, sec)
     const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
     assert.equal(r.pageSvgs.size, 2)
