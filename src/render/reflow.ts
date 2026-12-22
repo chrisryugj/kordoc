@@ -29,6 +29,7 @@ import type { RenderStyles } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { cachedParagraphBottom } from "./reflow-cache.js"
 import { geomMemo, ln, elements, num, type WrapZone, reflowPara } from "./reflow-para.js"
+import { carriedOver } from "./page-stories.js"
 export { joinsJamo, hancomLangOf, glyphWidth } from "./reflow-glyph.js"
 
 /** 문단의 합성 linesegarray 줄들의 vertpos를 delta만큼 이동 (페이지 로컬 리셋용) */
@@ -571,12 +572,15 @@ export function reflowSection(
   tick?: () => void,
 ): number {
   const doc = root.ownerDocument as unknown as Document
+  // 줄을 저장한 미주는 단을 넘긴 자리도 적혀 있다: 다시 흘리지 않는다
+  const saved = new Set(Array.from(root.getElementsByTagName("hp:endNote") as unknown as Element[]).map(en => findChildByLocalName(en, "subList"))
+    .filter(sub => sub && elements(sub).every(q => ln(q) !== "p" || findChildByLocalName(q, "linesegarray"))))
   // 미주는 구역 끝에 모여 놓인다 — 폭은 구역 끝의 단 폭(중간에 2단으로 바뀐 구역의 미주 lineseg 폭 = 그 단 폭)
   let endNoteW: number | undefined
   for (const p of elements(root)) if (ln(p) === "p") endNoteW = columnWidthIn(p, geom.BODY_W) ?? endNoteW
   const counter: FlowCounter = { n: 0, bodyW: geom.BODY_W, endNoteW, nums: new Map(), tick }
   reflowBlockFlow(root, doc, styles, geom.BODY_W, mode, counter, geom.BODY_H)
-  if (geom.BODY_H > 0) flowEndNotes(root, geom.BODY_H)
+  if (geom.BODY_H > 0) flowEndNotes(root, geom.BODY_H, saved)
   return counter.n
 }
 
@@ -585,7 +589,7 @@ export function reflowSection(
  * 미주는 본문 끝 줄 바닥 + 구분선 위·아래 간격에서 시작하고, 미주 사이는 앞 미주 끝 줄 바닥 + 미주 사이 간격
  * (한컴 저장본: 2단 시험지 해설 미주 46개, 단 높이 75117·미주 사이 1984 로 흘리면 단 넘김 902곳 중 894곳이 맞는다)
  */
-function flowEndNotes(root: Element, bodyH: number): void {
+function flowEndNotes(root: Element, bodyH: number, saved: Set<Element | null>): void {
   const notes: Element[] = []
   let last: Element | undefined
   for (const p of elements(root)) {
@@ -607,6 +611,17 @@ function flowEndNotes(root: Element, bodyH: number): void {
     if (ni > 0) y += num(sp, "betweenNotes", 283)
     // 첫 단 조각은 미주 첫 줄 기준(off = 미주 시작 자리), 단을 넘긴 뒤로는 그 단 맨 위 기준
     let base = y, off = y, shift = 0
+    if (saved.has(sub)) {
+      let prev: [number, number] = [Number.NEGATIVE_INFINITY, 0]
+      for (const q of elements(sub)) if (ln(q) === "p") for (const seg of elements(findChildByLocalName(q, "linesegarray")!)) if (ln(seg) === "lineseg") {
+        const at: [number, number] = [num(seg, "vertpos"), num(seg, "horzpos")], h = num(seg, "textheight")
+        if (carriedOver(at, prev)) base = 0
+        else if (base + at[0] + h > bodyH) base = -at[0]
+        prev = at
+        y = base + at[0] + h
+      }
+      return
+    }
     // 단 바닥을 넘는 위아래 배치 개체는 칸 안 나눔처럼 다음 단 맨 위로 옮겨 가고 이 단의 뒤 글은 개체에 밀리지 않는다(한컴 저장본: 그림 11694 뒤 줄이
     // 앞 줄 + 1352 에 그대로). 칸 안 나눔(CELL) 표는 드는 행만 남기고 나머지 행 + 바깥 위아래 여백이 다음 단 맨 위 — 뒤 글은 그 아래
     // (한컴 저장본: 3행 표의 첫 행 1182 가 단 바닥에 남고 다음 단 첫 줄 283 + 1182 + 1407 + 283 = 3155)

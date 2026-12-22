@@ -13,7 +13,7 @@ import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
 import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
-import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
+import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
@@ -613,6 +613,8 @@ export function renderSectionToPages(
   const ens = endNoteLayout(root, paraSegPages, geom)
   // 쪽 아래 각주도 먼저 놓는다. 쪽보다 긴 각주가 다음 쪽(들)로 이어져 늘어난 쪽에도 머리말·꼬리말이 붙는다(그리기는 본문 뒤)
   const notes = footNoteStories(root, paraSegPages, geom)
+  // 표 칸·글상자 안 각주는 그 표가 쪽마다 어디까지 찼는지 알아야 해서 개체까지 다 그린 뒤에 본문 각주와 함께 다시 놓는다
+  const hosted = hostedNotes(root)
   const ctx: Ctx = {
     ...ctxBase,
     pages: Array.from({ length: Math.max(nPages, ens?.pageCount ?? 0, notes.pageCount) }, () => []),
@@ -621,6 +623,7 @@ export function renderSectionToPages(
     pageH,
     paintJobs: [],
     regionRotations: [],
+    hosts: hosted.size ? new Map() : undefined,
   }
   if (ctx.countOnly) return { pages: ctx.pages, pageH }
   const numbering = pageNumbering(root, paraSegPages, ctx), docPages = ctx.totalPages ?? ctx.pageBase + ctx.pages.length
@@ -681,25 +684,32 @@ export function renderSectionToPages(
   ctx.colFlow = undefined
   ctx.paraTops = undefined
   // 쪽 아래 각주: 구분선과 각주 내용(본문 바닥에서 각주 영역만큼 위). 줄 단위로 쪽에 나눈 각주는 쪽 본문 좌표로 다시 적은 줄을 줄마다 쪽에
-  for (const r of notes.rules) {
-    ctx.page = r.page
-    emit(ctx, `<line x1="${pt(r.x)}" y1="${pt(r.y)}" x2="${pt(r.x + r.length)}" y2="${pt(r.y)}" stroke="${escapeXml(r.color)}" stroke-width="${(r.widthMm * 2.834645).toFixed(2)}"/>`)
+  const drawNoteRules = (rules: NoteRule[]): void => {
+    for (const r of rules) {
+      ctx.page = r.page
+      emit(ctx, lineSvg(r.x, r.y, r.x + r.length, r.y, { type: r.type, widthPt: r.widthMm * 2.834645, color: escapeXml(r.color) }))
+    }
   }
-  for (const story of notes.stories) {
-    ctx.page = story.page
-    for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x, story.y, story.width, ctx, 0)
+  const drawFootNotes = (foot: FootNotes): void => {
+    drawNoteRules(foot.rules)
+    for (const story of foot.stories) {
+      ctx.page = story.page
+      for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x, story.y, story.width, ctx, 0)
+    }
+    for (const [seg, v] of foot.moves) seg.setAttribute("vertpos", String(v))
+    for (const e of foot.paras) drawPara(e.p, ML, MT, BODY_W, ctx, 0, e.pages)
   }
-  for (const e of notes.paras) drawPara(e.p, ML, MT, BODY_W, ctx, 0, e.pages)
+  if (!hosted.size) drawFootNotes(notes)
   // 미주 — 본문 끝 뒤에 단·쪽을 넘기며 흘린다(쪽이 모자라면 늘린다 — 쪽 수는 머리말·바탕쪽 전에 정했다)
   if (ens) {
-    for (const r of ens.rules) {
-      ctx.page = r.page
-      emit(ctx, `<line x1="${pt(r.x)}" y1="${pt(r.y)}" x2="${pt(r.x + r.length)}" y2="${pt(r.y)}" stroke="${escapeXml(r.color)}" stroke-width="${(r.widthMm * 2.834645).toFixed(2)}"/>`)
-    }
-    // 미주 문단의 떠 있는 개체도 앵커 줄이 든 단 기준(미주 줄 horzpos 에 단 오프셋을 넣었다)
-    ctx.cols = multiCol ? { w: colW, gap: colGap } : undefined
+    drawNoteRules(ens.rules)
+    // 미주 문단의 떠 있는 개체도 앵커 줄이 든 단 기준(미주 줄 horzpos 에 단 오프셋을 넣었다). 단 바닥을 넘는 표는 다음 단에 잇는다
+    ctx.cols = ens.cols
+    ctx.colFlow = ens.cols && { ...ens.cols, x0: ML }
+    if (ens.floats.size) ctx.objPlace = new Map([...(ctx.objPlace ?? []), ...ens.floats])
     for (const e of ens.paras) drawPara(e.p, ML, MT, BODY_W, ctx, 0, e.pages)
     ctx.cols = undefined
+    ctx.colFlow = undefined
   }
   const wrapMirror = (bufs: string[][], from: (page: number) => number): void => {
     for (let page = 0; page < bufs.length; page++) {
@@ -732,6 +742,16 @@ export function renderSectionToPages(
     job.draw()
     ctx.bodyDx = undefined
     if (job.body && geom.mirrorDx) wrapMirror(ctx.pages, page => before[page] ?? 0)
+  }
+  if (hosted.size) {
+    const foot = footNoteStories(root, paraSegPages, geom, { notes: hosted, at: ctx.hosts! })
+    while (normal.length < foot.pageCount) normal.push([])
+    const before = normal.map(b => b.length)
+    ctx.pages = normal
+    if (geom.mirrorDx) ctx.bodyDx = mirrorDx
+    drawFootNotes(foot)
+    ctx.bodyDx = undefined
+    wrapMirror(normal, page => before[page])
   }
   // 떠 있는 표가 쪽을 넘겨 이어지면 behind/front 쪽 버퍼가 늘어난다 — 세 버퍼 중 가장 긴 쪽 수로 맞춘다
   const total = Math.max(normal.length, behind.length, front.length)

@@ -23,6 +23,7 @@ import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
 import type { PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
+import type { HostPages } from "./page-stories.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
 
@@ -59,8 +60,10 @@ export interface Ctx {
   splitContMT?: number
   /** 본문(맞쪽 이동 묶음 안)을 그리는 중 — 쪽마다 본문 가로 이동량. region·용지 기준 개체는 이만큼 보정한다 */
   bodyDx?: (page: number) => number
-  /** 행 계획이 옮긴 칸 안 떠 있는 개체의 쪽·위(절대 y) — 쪽을 넘게 쌓인 개체(planTableRows place) */
-  objPlace?: Map<Element, { page: number; y: number }>
+  /** 본문 개체를 그린 쪽. 표 칸·글상자 안 각주가 있는 구역만 모은다(각주를 놓을 쪽, page-stories.ts footNoteStories) */
+  hosts?: Map<Element, HostPages>
+  /** 행 계획이 옮긴 칸 안 떠 있는 개체의 쪽·위(절대 y) — 쪽을 넘게 쌓인 개체(planTableRows place). 다음 단으로 옮긴 미주 개체는 가로 이동(dx)도 */
+  objPlace?: Map<Element, { page: number; y: number; dx?: number }>
   /** 페이지별 SVG 버퍼 — emit()이 현재 페이지(page)로 라우팅 */
   pages: string[][]
   /** 현재 그리는 페이지 인덱스 — 최상위 문단만 갱신, 셀/중첩 콘텐츠는 호스트 페이지 상속 */
@@ -767,7 +770,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (moved) {
         const pg = ctx.page
         ctx.page = moved.page
-        drawObject(o, x, moved.y, baseV, areaW, ctx, depth)
+        drawObject(o, x + (moved.dx ?? 0), moved.y, baseV, areaW, ctx, depth)
         ctx.page = pg
       } else drawObject(o, x, y, baseV, areaW, ctx, depth)
     }
@@ -808,6 +811,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     } })
     return
   }
+  if (depth === 0) ctx.hosts?.set(o.el, new Map([[ctx.page, y + o.height]]))
   // 캡션 — 위 캡션은 개체를 캡션 높이 + 간격만큼 내리고, 아래 캡션은 개체 바닥 + 간격에, 왼쪽·오른쪽은 옆에 그린다
   const cap = captionOf(o.el), under = !!cap && !/^(TOP|LEFT|RIGHT)$/.test(cap.side)
   const caption = (cx: number, cy: number): void => { for (const cp of elements(cap!.sub)) if (ln(cp) === "p") drawPara(cp, cx, cy, cap!.width, ctx, depth + 1) }

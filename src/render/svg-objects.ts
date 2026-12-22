@@ -270,6 +270,11 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   ctx.parentStack.pop()
   emit(ctx, "</g>")
   const last = plan[nRows - 1]?.at(-1)
+  if (depth === 1 && ctx.hosts) {
+    const at = new Map<number, number>()
+    for (const pc of plan.flat()) at.set(pageAt(pc.page), Math.max(at.get(pageAt(pc.page)) ?? 0, pc.y + pc.h))
+    ctx.hosts.set(tbl, at)
+  }
   return last && last.page > 0 ? { page: pageAt(last.page), dx: dxAt(last.page), y: last.y + last.h } : undefined
 }
 
