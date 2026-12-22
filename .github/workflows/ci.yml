@@ -48,6 +48,21 @@ jobs:
           assert.equal(first.markdown, second.markdown);
           JS
 
+  # Windows: 경로 표기(짧은 이름·드라이브·역슬래시)에서만 나는 결함을 찾는다. KORDOC_ROOT 를 정하면 저장이 모두 거부되던 것을 리눅스 시험이 놓쳤다(#424)
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm test
+
   # gVisor — 테스트를 gVisor 커널 위에서 네트워크 없이 돌리고, 선택형 격리 경로(KORDOC_SANDBOX=gvisor)를 검증한다 (docs/sandbox.md)
   gvisor:
     runs-on: ubuntu-latest
