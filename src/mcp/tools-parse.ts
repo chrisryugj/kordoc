@@ -404,7 +404,8 @@ export function registerParseTools(mcp: McpServer): void {
           }
         }
 
-        const result = await parse(buffer, { signal })
+        // 표 글만 내니 줄을 다시 짜 쪽을 세지 않는다(reflowPages 기본값의 렌더 시간·메모리를 쓰지 않게)
+        const result = await parse(buffer, { signal, reflowPages: false })
 
         if (!result.success) {
           return {
