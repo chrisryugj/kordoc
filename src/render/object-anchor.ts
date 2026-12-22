@@ -22,24 +22,44 @@ export function paraVertOffset(pos: Element | null): number {
 }
 
 /**
+ * 앞에 놓인 개체 가운데 가로로 겹치는 것의 바닥 최댓값(없으면 init). 가로 범위가 같은 개체는 한 칸(바닥 최댓값)으로 모아, 같은 자리 개체가
+ * 이어지는 문단(한 문단 떠 있는 표 1만6천 개)에서 개체 수의 제곱으로 늘지 않는다. 결과는 앞 개체를 모두 훑는 셈과 같다
+ */
+function rangeFloors(): { below: (x0: number, x1: number, init: number) => number; add: (x0: number, x1: number, bottom: number) => void } {
+  const byRange = new Map<string, { x0: number; x1: number; bottom: number }>()
+  return {
+    below: (x0, x1, init) => {
+      let m = init
+      for (const r of byRange.values()) if (r.x0 < x1 && x0 < r.x1 && r.bottom > m) m = r.bottom
+      return m
+    },
+    add: (x0, x1, bottom) => {
+      const key = `${x0},${x1}`, r = byRange.get(key)
+      if (!r) byRange.set(key, { x0, x1, bottom })
+      else if (bottom > r.bottom) r.bottom = bottom
+    },
+  }
+}
+
+/**
  * 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — 개체마다 문단 위에서 잰 자리(바깥 위 여백 포함)와 바닥.
  * 문서 순서(앵커 글자 순)로, 가로로 겹치는 앞 개체 아래로만 쌓는다(옆에 나란한 개체는 제 오프셋 자리). 겹침 허용(allowOverlap=1) 개체는 쌓지 않는다.
  * 칸 안(cell)에선 위로 올린 오프셋이 문단 위에서 멈춘다. 쌓을 개체가 둘 미만이면 빈 목록
  */
 export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): { tops: Map<Element, number>; bottoms: number[]; objs: ParaObj[] } {
   const tops = new Map<Element, number>(), bottoms: number[] = [], objs: ParaObj[] = []
-  const placed: { x0: number; x1: number; bottom: number }[] = []
+  const placed = rangeFloors()
   const stackable = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && findChildByLocalName(q.el, "pos")?.getAttribute("allowOverlap") !== "1")
   for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
     const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
     const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
     // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓지 않고 제 오프셋 자리다(rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 한 문단의 표 B(오프셋
     // −2000)·C(0)가 위에서 겹치고 A(16996)는 제자리. 쌓으면 셋이 차례로 내려갔다)
-    const below = posQ?.getAttribute("flowWithText") === "0" ? Number.NEGATIVE_INFINITY : maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
+    const below = posQ?.getAttribute("flowWithText") === "0" ? Number.NEGATIVE_INFINITY : placed.below(x0, x1, 0)
     const top = Math.max(below, cell ? Math.max(0, raw) : raw)
     tops.set(q.el, top + num(omQ, "top"))
     const bottom = top + num(omQ, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(omQ, "bottom")
-    placed.push({ x0, x1, bottom }); bottoms.push(bottom); objs.push(q)
+    placed.add(x0, x1, bottom); bottoms.push(bottom); objs.push(q)
   }
   return { tops, bottoms, objs }
 }
@@ -207,16 +227,16 @@ export function squareStackTops(m: ParaModel, memo: ExtentMemo): Map<Element, nu
     return !q.inline && q.el.getAttribute("textWrap") === "SQUARE" && pos?.getAttribute("allowOverlap") === "0" && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA"
   }).sort((a, b) => a.index - b.index)
   if (sq.length < 2) return out
-  const placed: { x0: number; x1: number; bottom: number }[] = []
+  const placed = rangeFloors()
   for (const q of sq) {
     const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin")
     const x0 = num(pos, "horzOffset"), x1 = x0 + num(om, "left") + q.width + num(om, "right")
     // 앞 개체에 밀린 것만 담는다. 위로 올린 제 오프셋(쪽 영역 제한을 끈 개체)은 앞 개체가 없으면 그대로
     const own = paraVertOffset(pos)
-    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom))
+    const below = placed.below(x0, x1, Number.NEGATIVE_INFINITY)
     const top = Math.max(below, own)
     if (below > own) out.set(q.el, top)
-    placed.push({ x0, x1, bottom: top + num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom") })
+    placed.add(x0, x1, top + num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom"))
   }
   return out
 }
@@ -233,21 +253,25 @@ export function flowSquareStack(m: ParaModel, memo: ExtentMemo, paraTop: number,
   }).sort((a, b) => a.index - b.index)
   if (sq.length < 2) return out
   /** 쪽마다 놓은 개체(앵커 쪽 0) */
-  const placed: { x0: number; x1: number; bottom: number }[][] = []
+  const placed: Array<ReturnType<typeof rangeFloors>> = []
+  /** 같은 범위·높이·오프셋 개체가 마지막으로 놓인 쪽. 그 앞 쪽들은 뒤 개체도 받지 않는다(쪽은 채워지기만 한다): 쪽마다 한 장씩 넘어가는
+   *  같은 그림 수천 장도 처음 쪽부터 다시 훑지 않는다 */
+  const lastPage = new Map<string, number>()
   for (const q of sq) {
     const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin")
     const x0 = num(pos, "horzOffset"), x1 = x0 + num(om, "left") + q.width + num(om, "right")
     const h = num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom")
     // 앵커 쪽은 문단 위 + 제 오프셋, 넘어간 쪽은 본문 맨 위. 그 쪽에 가로로 겹치는 앞 개체가 있으면 그 아래
-    const own0 = paraTop + paraVertOffset(pos)
-    let page = 0, top = own0
+    const own0 = paraTop + paraVertOffset(pos), key = `${x0},${x1},${h},${own0}`
+    let page = lastPage.get(key) ?? 0, top = own0
     for (;; page++) {
       const own = page === 0 ? own0 : 0
-      top = Math.max(maxOf((placed[page] ?? []).filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom)), own)
+      top = Math.max(placed[page]?.below(x0, x1, Number.NEGATIVE_INFINITY) ?? Number.NEGATIVE_INFINITY, own)
       if (!(top > own && top + h > bodyH)) break
     }
+    lastPage.set(key, page)
     if (page > 0 || top > own0) out.set(q.el, { page, y: top + num(om, "top") })
-    ;(placed[page] ??= []).push({ x0, x1, bottom: top + h })
+    ;(placed[page] ??= rangeFloors()).add(x0, x1, top + h)
   }
   return out
 }

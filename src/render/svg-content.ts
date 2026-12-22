@@ -386,6 +386,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   }
   const plans = planLines(m, ctx.styles, numText)
   const baseV = m.segs[0].vertpos
+  /** 글자 자리 → 그 자리 인라인 개체 전진폭 합. 빈 자리마다 개체 목록을 다시 훑으면 개체 수의 제곱이었다(한 문단 떠 있는 표 1만6천 개) */
+  const inlineAdv = new Map<number, number>()
+  for (const o of m.objs) if (o.inline) inlineAdv.set(o.index, (inlineAdv.get(o.index) ?? 0) + o.omL + o.width + o.omR)
 
   // 문단 region — 실문자가 있는 문단만. 줄(lineseg) 영역의 페이지별 합집합, 페이지가 바뀌면 조각을 나눈다.
   // SVG 는 페이지 버퍼별로 <g data-kordoc-*> 래퍼를 열고 닫는다(개체는 별도 region, parentId=문단).
@@ -443,7 +446,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (m.chars[i].ch === "") {
         // 서로게이트 뒤 빈 자리(그리는 것·폭 없음)면 앞뒤 조각을 묶을 수 있다
         const prevCh = i > 0 ? m.chars[i - 1].ch : ""
-        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !m.objs.some(o => o.inline && o.index === i)
+        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !inlineAdv.has(i)
         if (!joinable) flush()
         // 글을 그리는 컨트롤(주석 머리 번호 "1)"·각주·미주 본문 참조 번호) — reflow 와 같은 폭으로 그 자리에 그린다(참조 번호는 위첨자 크기·위로)
         const ct = m.chars[i].ctrlText
@@ -470,7 +473,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           cursor += plan.shyW * plan.scale
         }
         if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
-        for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
+        cursor += inlineAdv.get(i) ?? 0
         i++
         continue
       }
