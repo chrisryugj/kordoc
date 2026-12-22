@@ -27,6 +27,7 @@ import { buildTableGrids } from "../src/pdf/line-detector.js"
 import type { LineSegment } from "../src/pdf/line-detector.js"
 import type { NormItem } from "../src/pdf/text-line.js"
 import type { IRBlock, ParseWarning } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 // ─── 헬퍼 ──────────────────────────────────────────────
 
@@ -255,7 +256,7 @@ describe("결함 6 — 상한 도달 시 resolveImgData(5초 대기)를 건너�
     const { blocks } = await extractPageImages(
       neverPage, [OPS.paintImageXObject], [["img_1"]], 1, state, warnings)
     const elapsed = Date.now() - t0
-    assert.ok(elapsed < 3000, `상한 도달 시 즉시 스킵돼야 함 (${elapsed}ms)`)
+    assert.ok(elapsed < budget(3000), `상한 도달 시 즉시 스킵돼야 함 (${elapsed}ms)`)
     assert.equal(blocks.length, 0)
     assert.ok(warnings.some(w => w.code === "SKIPPED_IMAGE" && w.message.includes("상한")),
       JSON.stringify(warnings))
@@ -330,7 +331,7 @@ describe("결함 7 — mergeVertices/groupConnectedLines 버킷 그리드", () =
     const grids = buildTableGrids(horizontals, verticals)
     const elapsed = Date.now() - t0
     // 버킷 그리드 실측 ~0.3s, 기존 O(V²) 실측 ~3s — 부하 여유 포함 2s 경계
-    assert.ok(elapsed < 2000, `O(V²) 회귀 의심 (${elapsed}ms)`)
+    assert.ok(elapsed < budget(2000), `O(V²) 회귀 의심 (${elapsed}ms)`)
     assert.equal(grids.length, 1)
     assert.equal(grids[0].rowYs.length, 250)
     assert.equal(grids[0].colXs.length, 250)

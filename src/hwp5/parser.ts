@@ -15,7 +15,8 @@ import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
+import { reflowPageWarning } from "../reflow-notices.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { IRBlock, DocumentMetadata, InternalParseResult, ParseOptions, ParseWarning, OutlineItem } from "../types.js"
 import { assertDecryptedDocInfo, assertSupportedEncryptVersion, decryptPasswordStream, readEncryptVersion } from "./pw-crypto.js"
@@ -23,7 +24,7 @@ import { KordocError, toArrayBuffer } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { detectHwp5SectionPages, type Hwp5SectionPageDetect } from "./page-boundary.js"
 import { hwp5TailPages } from "../page-trail-break.js"
-import { hwp5RenderedPages } from "./page-reflow-fallback.js"
+import { hwp5ProbeSize, hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
@@ -532,7 +533,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
       return readOle(entry.storageId)
     }
   }
-  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}) }
+  return { markdown, blocks: flatBlocks, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...chartSource, ...(oleRefs.size ? { readChartOle } : {}), ...(layoutPages ? {} : { probeSize: hwp5ProbeSize(sectionRecords) }) }
 }
 
 function completeOleRefs(decoded: (DecodedSection | null)[], refs: Map<number, Map<string, number>>): boolean {

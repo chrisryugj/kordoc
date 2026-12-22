@@ -523,6 +523,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const stacked = stackFt.length > 0 && segs.length && (stackFt.every(f => f && !f.vertOffset) || offsetStack)
       ? stackFits(stackFt as FlowTable[], [...(prevEnd !== undefined && !(offsetStack && brokeByExplicit) ? [{ top: prevEnd, page: -1 }] : []), { top: paraTop, page: 0 }], segV, numAttr(segs[0], "vertsize"), body, slack, offsetStack) : null
     const stack = !!stacked
+    const hostText = tbls.length ? paraText(p) : ""
     for (const t of tbls) {
       {
         const strictBreaks = tableIntraBreaks(t)
@@ -536,7 +537,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 앵커 줄이 앞 표에 밀려 저장됐으면 앞 표 아래에 쌓는다(followerNextPage, #399)
         // 위로 올린 오프셋(음수) 표는 앞 표 아래로 쌓이지 않고 제 자리(옆)에 놓인다(rhwp issue-986 영수증: 표 일곱이 한 쪽에 나란히)
         const upward = int32(numAttr(childElements(t).find(e => localName(e) === "pos") ?? t, "vertOffset")) < 0
-        const follow = samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) ? followerNextPage(ft, { segV, paraTop, hasText: paraText(p) !== "", body, floor, prevBottom: upward ? undefined : sameBottom, prevSum: sameSum, prevTableBottom: stayBottom }) : null
+        const follow = samePage !== undefined && !chain && ft && tablePushesText(t, bodyW) ? followerNextPage(ft, { segV, paraTop, hasText: hostText !== "", body, floor, prevBottom: upward ? undefined : sameBottom, prevSum: sameSum, prevTableBottom: stayBottom }) : null
         if (follow) {
           chain = { page: samePage! + 1, y: 0 }
           ctrlPages.set(t, chain.page)
@@ -549,10 +550,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 앵커 줄이 문단 위에서 표 높이만큼 내려가지 않았으면 표에 밀린 줄이 아니다: 표를 줄 위에 두면 앞 글과 겹친다, 앞 글 줄 바닥도 막는다
         // (2025 행정업무운영 편람 한컴 PDF 152쪽: 문단 위 29321 줄 30321 의 저장 높이 24855 큰글자 서식 표는 제목 아래에서 시작)
         const pushed = ft ? segV - paraTop >= ft.outTop + ft.declared + ft.outBottom - 100 : true
-        const tf = Math.max(ft && paraText(p).trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
-          ft && paraText(p) === "" ? overlapFloor(tableFloor, startPage, segV) : 0)
+        const tf = Math.max(ft && hostText.trim() === "" && (segV + ft.vertOffset + ft.outTop + ft.declared + ft.outBottom > body || !pushed) ? Math.max(floor, textFloor) : floor,
+          ft && hostText === "" ? overlapFloor(tableFloor, startPage, segV) : 0)
         const top0 = stack && t === floats[0] ? stacked!.top : undefined
-        const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: paraText(p) !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined, spaceBefore: spaceBefore?.(p.getAttribute("paraPrIDRef") ?? "") }) : null
+        const place = () => ft ? placeTable(ft, { segV, paraTop, hasText: hostText !== "", body, slack, chainTop: chain?.y ?? top0, prevEnd: chain || stack ? undefined : prevEnd, floor: tf, sameTop: tbls.length === 1 ? sameTop : undefined, spaceBefore: spaceBefore?.(p.getAttribute("paraPrIDRef") ?? "") }) : null
         let placed = place()
         // 글 문단의 문단 안 vertpos=0 줄도 칸 되돌림으로 셀까(zeroTextBreaks)
         const zeroCells = placed?.flow ? tableIntraCells(t, true) : undefined
@@ -590,7 +591,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 칸 줄 정보 없는 글 칸의 저장 높이로만 센 행 쪽이 칸 글 높이에 따라 흔들리는 표 (#380)
         if (ft && flow && unsizedRowsMatter(ft, flow, body, slack)) unsizedFrom ??= base + flow.rowPage[0]
         // 글 없는 앵커 문단의 하나뿐인 표가 통째 다음 쪽에서 시작하면 문단(표 블록) 쪽도 그 쪽
-        if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tbls.length === 1 && paraText(p).trim() === "") paraPage.set(p, startPage + flow.rowPage[0])
+        if (flow && !chain && !placed?.shift && flow.rowPage[0] > 0 && tbls.length === 1 && hostText.trim() === "") paraPage.set(p, startPage + flow.rowPage[0])
         if (breaks || (ft && flow)) {
           // 빈 앵커 줄만 다음 쪽에 남은 경우 표를 담은 문단의 출력 위치만 앞당긴다. cur·lastPage는 줄의 실제 쪽이다.
           if (ft && flow && !flow.pages && !flow.synthetic && !breaks && !chain && !explicit && prevEnd !== undefined
@@ -664,7 +665,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         // 행 높이로 흘리지 못한 표가 쪽을 넘었을 수 있으면 행 쪽을 모른다: 빈 목록 → 칸에 짐작 표시만(행별 쪽 범위, #373)
         const splitMode = t.getAttribute("pageBreak")
         if (ft && (splitMode === "TABLE" || splitMode === "CELL") && childElements(t).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"
-          && mayCrossPage(ft, chain?.y !== undefined ? chain.y + ft.outTop : flowTop(segV, paraTop, paraText(p) !== "", ft, floor), body)) rowPages.set(t, [])
+          && mayCrossPage(ft, chain?.y !== undefined ? chain.y + ft.outTop : flowTop(segV, paraTop, hostText !== "", ft, floor), body)) rowPages.set(t, [])
         // 행 높이 근거가 없는(또는 본문 높이를 모르는) 나눔 표만: 용지보다 높으면 경고. 글자처럼 취급하는 표는 쪽에서 가르지 않는다
         if (!paper || uncertainFrom != null) continue
         const split = t.getAttribute("pageBreak")

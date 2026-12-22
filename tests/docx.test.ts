@@ -714,11 +714,11 @@ describe("DOCX 과학 문서 보충자료 (#104·#105·#107·#108)", () => {
     assert.equal(r.blocks[2].text, "$$E=mc$$")
   })
 
-  it("#105 w:sym — Symbol 글꼴은 유니코드로, 그림 글꼴(Wingdings)은 건너뛴다", async () => {
+  it("#105 w:sym — Symbol 글꼴은 유니코드로, 코드표를 모르는 그림 글꼴(Webdings)은 건너뛴다", async () => {
     const sym = (font: string, ch: string) => `<w:r><w:sym w:font="${font}" w:char="${ch}"/></w:r>`
     const buf = await createDocx(`<w:p>${t("Molar mass in kg")}${sym("Symbol", "F0D7")}${t("mol, stored at 4 ")}` +
       `${sym("Symbol", "F0B0")}${t("C in 0.25")}${sym("Symbol", "F0B4")}${t(" PBS with 1 ")}${sym("Symbol", "F06D")}` +
-      `${t("M ")}${sym("Wingdings", "F0FC")}${sym("Times New Roman", "2264")}${sym("Symbol", "F0A3")}${sym("Symbol", "F044")}</w:p>`)
+      `${t("M ")}${sym("Webdings", "F0FC")}${sym("Times New Roman", "2264")}${sym("Symbol", "F0A3")}${sym("Symbol", "F044")}</w:p>`)
     const r = await parse(buf)
     assert.equal(r.success, true)
     if (!r.success) return

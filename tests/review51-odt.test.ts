@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
 const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
@@ -42,7 +43,7 @@ describe("리뷰51 ODT 부모 스타일 사슬", () => {
     const r = await parse(file)
     const ms = performance.now() - started
     assert.ok(r.success && r.markdown === "본문")
-    assert.ok(ms < 6_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(6_000), `${Math.round(ms)}ms`)
   })
 
   it("사슬 위 숨김은 아래로 물려받고, 중간에서 되돌리면 그 아래는 보인다. 고리는 멈춘다", async () => {

@@ -8,6 +8,7 @@ import { buildTableGrids } from "../src/pdf/table-grid.js"
 import { normalizeItems, filterHiddenText, type NormItem, type PdfTextItem } from "../src/pdf/text-line.js"
 import { createPdfImageState, extractPageImages, injectPageImageBlocks } from "../src/pdf/image-extract.js"
 import type { IRBlock, IRTable, ParseWarning } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 // ─── 합성 PDF ─────────────────────────────────────────
 
@@ -92,7 +93,7 @@ describe("PDF 견고성 — 좌표가 큰 괘선 (버킷 루프)", () => {
     const short = buildTableGrids(H.map(l => ({ ...l })), V(200))
     assert.deepEqual(long.map(g => [g.rowYs, g.colXs]), short.map(g => [g.rowYs, g.colXs]))
     assert.equal(long.length, 1)
-    assert.ok(ms < 2000, `${ms}ms`)
+    assert.ok(ms < budget(2000), `${ms}ms`)
   })
 
   it("가로 1e9·세로 ±1e9 긴 선 수백 개·400자리 좌표 문서도 표를 잃지 않는다", async () => {

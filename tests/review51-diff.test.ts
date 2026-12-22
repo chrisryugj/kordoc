@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 import { diffBlocks } from "../src/diff/compare.js"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
 import type { IRBlock, IRTable } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 const p = (text: string): IRBlock => ({ type: "paragraph", text })
 const table = (rows: string[][]): IRTable => ({
@@ -88,7 +89,7 @@ describe("큰 문서도 같은 글 기준점으로 맞춘다 (자리 짝짓기 �
     const r = diffBlocks(A, B)
     const ms = performance.now() - t0
     assert.deepEqual(r.stats, { added: 1, removed: 5, modified: 151, unchanged: n - 156 })
-    assert.ok(ms < 30_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(30_000), `${Math.round(ms)}ms`)
   })
 
   it("편집이 많아(편집 거리 2,000 초과) 유일한 글로 나눠도 짝이 맞다", () => {

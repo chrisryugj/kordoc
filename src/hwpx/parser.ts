@@ -17,9 +17,10 @@
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning, reflowLimitWarning, reflowTimeWarning, reflowFailWarning, reflowBudgetWarning, reflowSizeWarning, MAX_AUTO_REFLOW_CHARS, clearRowPages } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
+import { MAX_AUTO_REFLOW, reflowPageWarning, reflowStopWarning, reflowFailWarning, reflowBudgetWarning } from "../reflow-notices.js"
 import { renderedSectionPages } from "./page-reflow-fallback.js"
-import { MAX_PROBE_MS, MAX_PROBE_PAGES, type PageProbe } from "../render/page-probe.js"
+import { MAX_PROBE_MS, type PageProbe } from "../render/page-probe.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -70,7 +71,7 @@ export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<stri
 
 /** chartScan: chartImages 차트 준비를 미리 거르지 않는다(차트 요소를 본 뒤 다시 읽을 때).
  *  probe: reflowPages 로 렌더러가 그린 쪽(조판 캐시로 못 센 구역이 있어 다시 읽을 때).
- *  auto: 공개 parse 에 reflowPages 를 주지 않은 기본 경로(큰 문서는 다시 짜지 않는다, MAX_AUTO_REFLOW_CHARS) */
+ *  auto: 공개 parse 에 reflowPages 를 주지 않은 기본 경로(큰 문서는 다시 짜지 않는다, MAX_AUTO_REFLOW) */
 export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false, probe?: PageProbe | null, auto = false): Promise<InternalParseResult> {
   const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
@@ -193,14 +194,12 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   // 차트 파트가 빠진 차트 요소가 있었다(손상 문서): 차트 준비를 켜고 다시 읽어 생략 경고를 낸다
   if (sawChartElement) return parseHwpxDocument(buffer, options, true, probe, auto)
   // reflowPages: 조판 캐시로 못 센 구역이 있으면 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다(공개 parse·parseHwpx 는 기본 켬).
-  // 쪽·시간 상한에 닿거나 그리지 못하면 섹션 근사 그대로 두고 경고로 남긴다. 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다
+  // 쪽·시간 상한(auto 는 문서 크기 상한도)에 닿거나 그리지 못하면 섹션 근사 그대로 두고 경고로 남긴다. 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다
   if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0 && shared.tableBudget.refused) warnings.push(reflowBudgetWarning())
-  // 기본 경로(auto: 공개 parse 에 reflowPages 를 안 줌)는 글이 MAX_AUTO_REFLOW_CHARS 를 넘는 문서를 다시 짜지 않는다(렌더러 메모리, hwp-table-page.ts)
-  else if (auto && options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0 && blocksToMarkdown(allBlocks).length > MAX_AUTO_REFLOW_CHARS) warnings.push(reflowSizeWarning())
   else if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0) {
     const { probeRenderedPages } = await import("../render/document.js")
-    const rendered = await probeRenderedPages(buffer, "hwpx", options?.password, false, performance.now() + MAX_PROBE_MS)
-    if (rendered?.stopped) warnings.push(rendered.stopped === "time" ? reflowTimeWarning(MAX_PROBE_MS) : reflowLimitWarning(MAX_PROBE_PAGES))
+    const rendered = await probeRenderedPages(buffer, "hwpx", options?.password, false, performance.now() + MAX_PROBE_MS, auto ? MAX_AUTO_REFLOW : undefined)
+    if (rendered?.stopped) warnings.push(reflowStopWarning(rendered.stopped))
     else if (rendered) return parseHwpxDocument(buffer, options, chartScan, rendered, auto)
     else warnings.push(reflowFailWarning())
   }

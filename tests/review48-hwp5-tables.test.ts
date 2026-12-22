@@ -9,6 +9,7 @@ import { parseHwp5Document } from "../src/hwp5/parser.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
 import { paraHeader, paraText, charShape, rec, ctrlHeader, tableRec, listHeader } from "./fixtures/hwp5-records.js"
 import { packHwp5 } from "./review48-hwp5.js"
+import { budget } from "./time-budget.js"
 
 function timed<T>(f: () => T): [T, number] { const t0 = Date.now(); const r = f(); return [r, Date.now() - t0] }
 
@@ -35,7 +36,7 @@ describe("HWP5 표 선언 크기", () => {
     const one = () => declaredHugeTable(listHeader(2, { col: 199, row: 9999, w: 1000, h: 1000 }))
     const buf = packHwp5([[...one(), ...one(), ...one()]], { compressed: true })
     const [r, ms] = timed(() => parseHwp5Document(buf))
-    assert.ok(ms < 1500 && r.markdown.length < 200_000, `${ms}ms, markdown ${r.markdown.length}자`)
+    assert.ok(ms < budget(1500) && r.markdown.length < 200_000, `${ms}ms, markdown ${r.markdown.length}자`)
     assert.equal(r.markdown.split("x").length - 1, 3, "칸 글은 그대로")
   })
 
@@ -43,7 +44,7 @@ describe("HWP5 표 선언 크기", () => {
     const recs: HwpRecord[] = []
     for (let i = 0; i < 20; i++) recs.push(...declaredHugeTable(rec(0x48, 2, Buffer.from([1, 0])), `칸${i}`))
     const [r, ms] = timed(() => parseHwp5Document(packHwp5([recs], { compressed: true })))
-    assert.ok(ms < 1500, `${ms}ms`)
+    assert.ok(ms < budget(1500), `${ms}ms`)
     assert.ok(r.markdown.includes("칸0") && r.markdown.includes("칸19"))
   })
 
@@ -51,7 +52,7 @@ describe("HWP5 표 선언 크기", () => {
     const recs: HwpRecord[] = []
     for (let i = 0; i < 10; i++) recs.push(...declaredHugeTable(listHeader(2, { col: 0, row: 0, cs: 65535, rs: 65535, w: 1000, h: 1000 })))
     const [r, ms] = timed(() => parseHwp5Document(packHwp5([recs], { compressed: true })))
-    assert.ok(ms < 1500 && r.markdown.length < 200_000, `${ms}ms, markdown ${r.markdown.length}자`)
+    assert.ok(ms < budget(1500) && r.markdown.length < 200_000, `${ms}ms, markdown ${r.markdown.length}자`)
   })
 })
 

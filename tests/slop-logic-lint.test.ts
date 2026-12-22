@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { budget } from "./time-budget.js"
 
 const slop = (t: string) => lintSlopText(t).map((f) => f.rule)
 const logic = (t: string) => lintLogicText(t).map((f) => f.rule)
@@ -170,7 +171,7 @@ describe("공문서 게이트", () => {
     for (const s of [" ".repeat(50000) + "x", "- " + "강화 ".repeat(20000), "## " + "가".repeat(50000), "|".repeat(50000), "이는 ".repeat(20000)]) {
       const t = performance.now()
       gongmunGate(s, { preset: "보고서" })
-      assert.ok(performance.now() - t < 1500, `${s.slice(0, 10)} ${(performance.now() - t).toFixed(0)}ms`)
+      assert.ok(performance.now() - t < budget(1500), `${s.slice(0, 10)} ${(performance.now() - t).toFixed(0)}ms`)
     }
   })
 })

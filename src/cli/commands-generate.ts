@@ -9,7 +9,7 @@ import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
-import { createOutputGuard } from "./output-path.js"
+import { assertOutputExt, createOutputGuard } from "./output-path.js"
 
 /** --template 과 함께 못 쓰는 옵션 (commander 키) — 서식·쪽·이미지는 견본이 정한다 */
 const TEMPLATE_CLI_CONFLICTS = [
@@ -97,6 +97,7 @@ export function registerGenerateCommands(program: Command): void {
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
         const plain: boolean = opts.plain ?? rootOpts.plain
+        assertOutputExt(output, [".hwpx", ".hwp"], "결과는 HWPX·HWP 이니 .hwpx·.hwp 로 저장하세요", markdown === "-" ? [] : [markdown])
 
         // 입력: '-' 이면 stdin, 아니면 파일
         let md: string
@@ -476,6 +477,7 @@ export function registerGenerateCommands(program: Command): void {
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
         const absPath = resolve(file)
+        assertOutputExt(output, [".json"], "결과는 JSON 이니 .json 으로 저장하세요", [absPath])
         const { hwpxToProfile } = await import("../hwpx/extract-profile.js")
         const profile = await hwpxToProfile(await readInputFile(absPath))
         const outPath = resolve(output ?? absPath.replace(/\.hwpx$/i, "") + ".profile.json")

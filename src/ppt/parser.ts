@@ -37,6 +37,7 @@ import { KordocError, escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, newTableCellBudget, refusedTableParagraphs, sanitizePua, tableBudgetWarning, type TableCellBudget } from "../table/builder.js"
 import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
+import { checkboxGlyph } from "../shared/symbol-fonts.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { summaryInfoMetadata } from "../hwp5/parser.js"
@@ -107,7 +108,7 @@ interface TableCell { left: number; top: number; right: number; bottom: number; 
 const MSOSPT_LINE = 20
 
 /** 문단 하나의 수준(IndentLevel 0~4)·글머리·자동 번호·첨자와 Symbol 글꼴 범위. bullet 이 undefined 면 물려받는다 */
-interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; spans?: CharSpan[] }
+interface ParaStyle { lvl: number; bullet?: boolean; autoNum?: AutoNumber; spans?: CharSpan[]; check?: string }
 
 /** 문단 안 첨자·Symbol 글꼴 글의 글자 범위(문단 첫 글자부터) */
 interface CharSpan { from: number; to: number; script?: ScriptKind; symbol?: boolean }
@@ -143,6 +144,8 @@ interface Ctx {
   imageAlt?: boolean
   /** 이름이 Symbol 인 글꼴 번호(FontEntityAtom 의 recInstance) */
   symbolFonts: Set<number>
+  /** 문서 글꼴 목록: 글꼴 번호 → 이름. 글머리표 글꼴(bulletFontRef)이 Wingdings 인지 본다 */
+  fontNames: Map<number, string>
   /** 지금까지 푼 슬라이드 메모 글자 수(메모 글 상한에 견준다) */
   memoRead: number
   /** 문서의 바깥 링크:ExHyperlinkAtom 의 번호 → 살균한 주소 */
@@ -217,7 +220,7 @@ function paragraphs(text: string, styles: ParaStyle[] | undefined, slideNumber: 
     const clean = tidyScriptTags(joined.replace(/\s+/g, " ").trim())
     if (!clean) return
     const bullet: Para["bullet"] = style?.bullet === undefined ? undefined : style.bullet ? "unordered" : "none"
-    out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}) })
+    out.push({ text: clean, lvl: style?.lvl ?? 0, bullet, ...(style?.autoNum ? { autoNum: style.autoNum } : {}), ...(style?.check && bullet !== "none" ? { check: style.check } : {}) })
   })
   return out
 }
@@ -297,18 +300,23 @@ function spendItem(budget: RecordBudget): boolean {
   return true
 }
 
-/** TextPFException:mask 비트가 있는 필드만 정해진 순서로 온다. 글머리 켜짐(masks.hasBullet 이 있을 때만)과 다음 오프셋, 넘치면 null */
-function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: boolean } | null {
+/** TextPFException:mask 비트가 있는 필드만 정해진 순서로 온다. 글머리 켜짐(masks.hasBullet 이 있을 때만)과 다음 오프셋, 넘치면 null.
+ *  char·font:문단이 적은 글머리표 글자(bulletChar)와 그 글꼴 번호(bulletFontRef, bulletFlags.fBulletHasFont 가 켜졌을 때만 유효: 2.9.20) */
+function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: boolean; char?: number; font?: number } | null {
   if (at + 4 > end) return null
   const m = b.readUInt32LE(at)
   at += 4
   let bullet: boolean | undefined
+  let char: number | undefined, font: number | undefined, hasFont = false
   // bulletFlags:hasBullet·bulletHasFont·bulletHasColor·bulletHasSize 중 하나라도 있으면 온다. fHasBullet 은 masks.hasBullet 일 때만 믿는다
   if (m & 0xf) {
     if (at + 2 > end) return null
     if (m & 0x1) bullet = (b.readUInt16LE(at) & 0x1) === 1
+    hasFont = (m & 0x2) !== 0 && (b.readUInt16LE(at) & 0x2) !== 0
     at += 2
   }
+  if (m & 0x80 && at + 2 <= end) char = b.readUInt16LE(at)
+  if (m & 0x10 && hasFont && at + (m & 0x80 ? 4 : 2) <= end) font = b.readUInt16LE(at + (m & 0x80 ? 2 : 0))
   // bulletChar·bulletFontRef·bulletSize·bulletColor(4)·textAlignment·lineSpacing·spaceBefore·spaceAfter·leftMargin·indent·defaultTabSize
   at += (m & 0x80 ? 2 : 0) + (m & 0x10 ? 2 : 0) + (m & 0x40 ? 2 : 0) + (m & 0x20 ? 4 : 0) + (m & 0x800 ? 2 : 0) + (m & 0x1000 ? 2 : 0)
     + (m & 0x2000 ? 2 : 0) + (m & 0x4000 ? 2 : 0) + (m & 0x100 ? 2 : 0) + (m & 0x400 ? 2 : 0) + (m & 0x8000 ? 2 : 0)
@@ -319,7 +327,7 @@ function readPf(b: Buffer, at: number, end: number): { at: number; bullet?: bool
   }
   // fontAlign·wrapFlags(charWrap·wordWrap·overflow 중 하나)·textDirection
   at += (m & 0x10000 ? 2 : 0) + (m & 0xe0000 ? 2 : 0) + (m & 0x200000 ? 2 : 0)
-  return at <= end ? { at, bullet } : null
+  return at <= end ? { at, bullet, char, font } : null
 }
 
 /** TextCFException 하나: 다음 오프셋과 fontStyle 의 pp9rt(10~13비트, 2.9.16)·기호 글자의 글꼴(symbolFontRef, 없으면 fontRef)·
@@ -342,7 +350,7 @@ function readCf(b: Buffer, at: number, end: number): { at: number; rt: number; f
  *  text 는 NUL 을 지우기 전 글:run 의 글자 수와 맞춘다. 끝 문단 뒤 보이지 않는 문단 끝 한 글자까지 run 이 덮는다 */
 function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): ParaStyle[] {
   const b = ctx.stream
-  const runs: { start: number; end: number; lvl: number; bullet?: boolean }[] = []
+  const runs: { start: number; end: number; lvl: number; bullet?: boolean; check?: string }[] = []
   const total = text.length + 1
   let at = rec.start
   let pos = 0
@@ -351,7 +359,9 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     if (!count && !spendItem(ctx.budget)) break
     const pf = readPf(b, at + 6, rec.end)
     if (!pf) break
-    runs.push({ start: pos, end: pos + count, lvl: Math.min(b.readUInt16LE(at + 4), 4), bullet: pf.bullet })
+    // 체크 상자 글머리표는 항목의 상태라 상자 글자를 남긴다(PPTX a:buChar 와 같은 판정)
+    const check = pf.char ? checkboxGlyph(String.fromCharCode(pf.char), pf.font !== undefined ? ctx.fontNames.get(pf.font) : null) : ""
+    runs.push({ start: pos, end: pos + count, lvl: Math.min(b.readUInt16LE(at + 4), 4), bullet: pf.bullet, ...(check ? { check } : {}) })
     pos += count
     at = pf.at
   }
@@ -378,6 +388,7 @@ function paraStyles(ctx: Ctx, rec: PptRecord, text: string, prop9?: PptRecord): 
     out.push({
       lvl: run ? run.lvl : 0,
       ...(run && run.bullet !== undefined ? { bullet: run.bullet } : {}),
+      ...(run?.check ? { check: run.check } : {}),
       ...(num ? { autoNum: num } : {}),
       ...(spans.length ? { spans } : {}),
     })
@@ -510,12 +521,13 @@ function outlineProps9(ctx: Ctx, doc: PptRecord): Map<string, PptRecord> {
   return out
 }
 
-/** 문서 글꼴 목록(DocumentTextInfoContainer → FontCollectionContainer)에서 이름(lfFaceName, UTF-16 32자)이 Symbol 인 번호 */
-function symbolFonts(ctx: Ctx, environment: PptRecord): Set<number> {
-  const out = new Set<number>()
+/** 문서 글꼴 목록(DocumentTextInfoContainer → FontCollectionContainer): 글꼴 번호(FontEntityAtom 의 recInstance) → 이름(lfFaceName, UTF-16 32자).
+ *  같은 번호가 또 오면 앞의 것 */
+function fontNames(ctx: Ctx, environment: PptRecord): Map<number, string> {
+  const out = new Map<number, string>()
   const list = childOf(ctx.stream, environment, RT_FONT_COLLECTION, ctx.budget)
   for (const rec of list ? children(ctx.stream, list, ctx.budget) : []) {
-    if (rec.type === RT_FONT_ENTITY_ATOM && isSymbolFont(dataOf(ctx.stream, rec).toString("utf16le", 0, 64).replace(/\0[\s\S]*$/, ""))) out.add(rec.instance)
+    if (rec.type === RT_FONT_ENTITY_ATOM && !out.has(rec.instance)) out.set(rec.instance, dataOf(ctx.stream, rec).toString("utf16le", 0, 64).replace(/\0[\s\S]*$/, ""))
   }
   return out
 }
@@ -1043,7 +1055,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   if (!stream) throw new KordocError("PPT 본문 스트림(PowerPoint Document)이 없어 복구할 수 없습니다")
 
   const warnings: ParseWarning[] = []
-  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set(), memoRead: 0 }
+  const ctx: Ctx = { stream, budget: recordBudget(), text: textBudget("PPT"), warnings, imageAlt: options?.imageAlt === true, symbolFonts: new Set(), fontNames: new Map(), memoRead: 0 }
 
   // 1~2. 편집 사슬 → persist 표. Current User 가 없거나 틀리면 스트림의 마지막 편집으로
   let start = currentEditOffset(streamOf("Current User"))
@@ -1067,7 +1079,10 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
   ctx.hyperlinks = hyperlinks(ctx, docKids, olePersist)
   const lists = docKids.filter(r => r.type === RT_SLIDE_LIST_WITH_TEXT)
   const environment = docKids.find(r => r.type === RT_ENVIRONMENT)
-  if (environment) ctx.symbolFonts = symbolFonts(ctx, environment)
+  if (environment) {
+    ctx.fontNames = fontNames(ctx, environment)
+    for (const [index, name] of ctx.fontNames) if (isSymbolFont(name)) ctx.symbolFonts.add(index)
+  }
   const slideListRec = lists.find(r => r.instance === 0)
   const slides = slideListRec ? slideList(ctx, slideListRec, outlineProps9(ctx, doc)) : []
   if (slides.length > MAX_SLIDES) throw new KordocError(`PPT 슬라이드 수 초과: ${slides.length} (최대 ${MAX_SLIDES})`)

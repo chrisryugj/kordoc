@@ -7,6 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { FONT, HELLO, ab, buildObjStm, stream } from "./review63-pdf-helpers.js"
+import { budget } from "./time-budget.js"
 
 const deepArray = (n: number) => "[".repeat(n) + "1" + "]".repeat(n)
 const deepDict = (n: number) => "<< /A ".repeat(n) + "1" + " >>".repeat(n)
@@ -31,7 +32,7 @@ test("객체 스트림 안 Catalog 의 깊이 20,000 사전: 문서를 열어 �
   const ms = performance.now() - t
   assert.ok(r.success, r.success ? "" : r.error)
   assert.match(r.markdown, /Hello world/)
-  assert.ok(ms < 5000, `${Math.round(ms)}ms`)
+  assert.ok(ms < budget(5000), `${Math.round(ms)}ms`)
 })
 
 test("내용 스트림 피연산자의 깊이 100,000 배열 뒤 글을 읽는다", async () => {

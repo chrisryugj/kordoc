@@ -354,8 +354,8 @@ export interface ParseOptions {
   rowPages?: boolean
   /** 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 기본(안 줌·true) 켬: 다시 짠 구역이
    *  있으면 `pageMode: "reflow"`, 블록 `pageNumber`·`pageCount`·`pages` 필터가 다시 센 쪽을 따른다. true 를 주면 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE
-   *  경고를 내고, 안 주면 이 안내 없이 pageMode 로만 알린다. 안 준 기본 경로에서 섹션 근사 마크다운이 40만 자를 넘거나(렌더러 메모리, true 면
-   *  다시 짠다), 다시 짠 쪽이 500쪽이나 15초를 넘거나, 그린 쪽을 문단에 맞추지 못하거나, 표 칸 예산을 넘은 문서(TRUNCATED_TABLE)면 섹션 근사
+   *  경고를 내고, 안 주면 이 안내 없이 pageMode 로만 알린다. 안 준 기본 경로에서 글이 40만 자를 넘거나 문단·표 칸이
+   *  50,000개를 넘거나(렌더러 메모리, true 면 다시 짠다), 다시 짠 쪽이 500쪽이나 15초를 넘거나, 그린 쪽을 문단에 맞추지 못하거나, 표 칸 예산을 넘은 문서(TRUNCATED_TABLE)면 섹션 근사
    *  (`pageMode: "section"`)로 두고 그 사유를 같은 경고로 낸다.
    *  false 면 다시 짜지 않고 섹션 근사(4.26.3 까지의 기본). 조판 캐시로 모든 구역을 센 문서는 어느 값이든 출력이 같다. 글은 바뀌지 않고 쪽 정보만 바뀐다 */
   reflowPages?: boolean
@@ -962,6 +962,8 @@ export interface InternalParseResult {
   chartAnchorPages?: Map<number, Map<number, number>>
   /** HWP5 외곽 표 안의 유일한 OLE 쪽: 섹션 → 문단 → 외곽 표 컨트롤 순번 */
   chartTableAnchorPages?: Map<number, Map<number, Map<number, number>>>
+  /** HWP5 전용: 섹션 근사로 읽은 문서의 크기(글자, 문단과 표 칸). parse.ts 가 reflowPages 기본 경로 상한에 견준다 */
+  probeSize?: { chars: number; units: number }
   /** PDF 전용: 이미지 기반 PDF 여부 */
   isImageBased?: boolean
   /** PDF 전용: 페이지별 품질 신호 */

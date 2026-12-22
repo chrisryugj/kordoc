@@ -18,7 +18,8 @@ import { isEmf } from "../image/emf.js"
  */
 export function splitSectionParts(root: Element): Element[] {
   const kids = Array.from(root.childNodes as unknown as Node[])
-  const starts = kids.map((n, i) => (n.nodeType === 1 && i > 0 && ln(n as Element) === "p" && kids.slice(0, i).some(k => k.nodeType === 1 && ln(k as Element) === "p") &&
+  const first = kids.findIndex(k => k.nodeType === 1 && ln(k as Element) === "p")
+  const starts = kids.map((n, i) => (n.nodeType === 1 && i > first && ln(n as Element) === "p" &&
     elements(n as Element).some(r => ln(r) === "run" && elements(r).some(c => ln(c) === "secPr")) ? i : -1)).filter(i => i >= 0)
   if (!starts.length) return [root]
   const parts: Element[] = [root]
