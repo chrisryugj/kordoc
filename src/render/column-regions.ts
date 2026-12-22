@@ -23,6 +23,43 @@ function ownColPr(p: Element): Element | null {
   return null
 }
 
+/** 단 구분선 하나: 쪽과 본문 영역 왼쪽 위에서 잰 자리, 모양을 적은 colLine */
+export interface ColumnLine { page: number; x: number; top: number; bottom: number; style: Element }
+
+/**
+ * 단 구분선(colPr colLine): 단 사이 가운데에, 단 영역의 첫 줄 위(문단 위 간격은 뺀다)부터 그 쪽 마지막 줄 바닥까지. 각주가 있는 쪽은 본문 바닥까지다
+ * (한컴 PDF: 두 단 시험지 297.6pt·68.0 → 쪽마다 내용 끝, 미주만 이어지는 쪽도 같다. 143E433F 는 자리차지 제목 상자가 민 첫 줄 87.86 → 본문 바닥 756.13).
+ * 미주가 시작한 단은 미주 구분선 위·아래 간격(gap)만큼 더 길다(시험지 PDF 7종: 위 20mm·아래 20mm 면 113.4pt).
+ * paraPages 의 문단은 구역 차례이고 끝에 미주 문단이 온다(미주는 구역 끝의 단으로 흐른다). later = 구역 중간 단 영역도 단으로 놓였나
+ */
+export function columnLines(paraPages: ReadonlyMap<Element, number[]>, body: { w: number; h: number }, spaceBefore: (p: Element) => number, footPages?: ReadonlySet<number>, later = false, note?: { page: number; x: number; gap: number }): ColumnLine[] {
+  const out: ColumnLine[] = []
+  let zone: Zone | null = null, style: Element | null = null, spans = new Map<number, { top: number; bottom: number }>()
+  const close = (): void => {
+    if (zone && style) for (const [page, s] of spans) for (let c = 1; c < zone.nCol; c++) {
+      out.push({ page, x: c * (zone.colW + zone.gap) - zone.gap / 2, top: s.top, bottom: footPages?.has(page) ? body.h : s.bottom, style })
+    }
+  }
+  for (const [p, pages] of paraPages) {
+    if (!zone || (later && startsColumnZone(p))) {
+      close()
+      const colPr = ownColPr(p), line = colPr && findChildByLocalName(colPr, "colLine")
+      zone = zoneOf(colPr, body.w)
+      style = zone.nCol > 1 && line && (line.getAttribute("type") ?? "NONE") !== "NONE" ? line : null
+      spans = new Map()
+    }
+    if (!style) continue
+    const lsa = findChildByLocalName(p, "linesegarray"), colW = zone.colW
+    elements(lsa ?? p).filter(e => ln(e) === "lineseg").forEach((seg, k) => {
+      const page = pages[k] ?? pages[0] ?? 0, v = num(seg, "vertpos"), h = num(seg, "horzpos"), s = spans.get(page)
+      const top = Math.max(0, k ? v : v - spaceBefore(p)), bottom = v + num(seg, "vertsize") + (note && page === note.page && h >= note.x && h < note.x + colW ? note.gap : 0)
+      spans.set(page, s ? { top: Math.min(s.top, top), bottom: Math.max(s.bottom, bottom) } : { top, bottom })
+    })
+  }
+  close()
+  return out
+}
+
 /** 구역 중간 단 영역이 있으면 줄 좌표를 옮기고, 다음 단으로 넘어간 줄(쪽 나눔이 아닌 되돌아감)과 다단 영역 문단의 단 폭·간격을 돌려준다.
  *  단 폭은 그리기가 개체를 앵커 줄이 든 단에 놓는 데 쓴다(줄만 옮기면 단 안 표가 첫 단 자리에 겹쳐 그려졌다). 없으면 null */
 export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: number): { colSwitch: Set<Element>; paraCols: Map<Element, { w: number; gap: number }> } | null {

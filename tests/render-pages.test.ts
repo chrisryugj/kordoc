@@ -37,7 +37,7 @@ describe("render: 쪽 테두리·단 구분선", () => {
     const zip = await JSZip.loadAsync(await markdownToHwpx("본문입니다."))
     const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(secName)!.async("string")
-    sec = sec.replace("</hp:endNotePr>", `</hp:endNotePr><hp:pageBorderFill type="BOTH" borderFillIDRef="9" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1984" right="1984" top="5669" bottom="1984"/></hp:pageBorderFill>`)
+    sec = sec.replace("</hp:endNotePr>", `</hp:endNotePr><hp:pageBorderFill type="BOTH" borderFillIDRef="9" textBorder="CONTENT" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1984" right="1984" top="5669" bottom="1984"/></hp:pageBorderFill>`)
     sec = sec.replace(`colCount="1" sameSz="1" sameGap="0"/>`, `colCount="2" sameSz="1" sameGap="850"><hp:colLine type="SOLID" width="0.12 mm" color="#000000"/></hp:colPr>`)
     zip.file(secName, sec)
     let head = await zip.file("Contents/header.xml")!.async("string")

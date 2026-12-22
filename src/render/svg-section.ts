@@ -14,7 +14,7 @@ import { formatHeadNumber } from "./para-number.js"
 import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
-import { globalizeColumnRegions } from "./column-regions.js"
+import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
@@ -624,6 +624,7 @@ export function renderSectionToPages(
   if (ctx.countOnly) return { pages: ctx.pages, pageH }
   // 맞쪽 짝수 쪽 — 본문·각주·미주는 이동 묶음으로, 바탕쪽·머리말·꼬리말은 영역 원점을 옮긴다(용지 기준 개체는 제자리)
   const mirrorDx = (page: number): number => (geom.mirrorDx && (ctx.pageBase + page + 1) % 2 === 0 ? geom.mirrorDx : 0)
+  const spaceBefore = (p: Element): number => geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0
   const numbering = pageNumbering(root, paraSegPages, ctx), docPages = ctx.totalPages ?? ctx.pageBase + ctx.pages.length
   ctx.fillPageFields = bodyPageFields(root, numbering.numberOf, docPages)
   for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
@@ -648,6 +649,9 @@ export function renderSectionToPages(
       ctx.paraTops = tops
       for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x + mirrorDx(story.page), story.y, story.width, ctx, 0)
       ctx.paraTops = saved
+      // 단 구분선만 바탕쪽에 둔 시험지(본문 단 정의에는 구분선이 없다)
+      const paras = elements(story.sub).filter(p => ln(p) === "p").map((p): [Element, number[]] => [p, [story.page]])
+      drawColumnLines(columnLines(new Map(paras), { w: story.width, h: 0 }, spaceBefore), ctx, page => story.x + mirrorDx(page), story.y)
     }
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
     const from = ctx.paintJobs!.length
@@ -705,11 +709,13 @@ export function renderSectionToPages(
   }
   ctx.bodyDx = undefined
   wrapMirror(ctx.pages, page => bodyStart[page] ?? 0)
-  // 쪽 테두리·단 구분선(미주 쪽 포함), 쪽 번호 — 그 컨트롤이 나온 쪽부터 쪽 아래(또는 위) 여백에 "기호 N 기호". 글자 크기는 10pt 고정,
+  // 쪽 테두리, 단 구분선(미주 쪽 포함), 쪽 번호 — 그 컨트롤이 나온 쪽부터 쪽 아래(또는 위) 여백에 "기호 N 기호". 글자 크기는 10pt 고정,
   // 기준선은 아래 여백 위(한컴 PDF 실측: 글자 모양 크기와 무관하게 9.95pt, 가로 쪽 가운데, 기준선 = 쪽 높이 − 아래 여백 − 약 225). pageHiding hidePageNum 쪽은 뺀다
   const allPages = new Map(paraSegPages)
   for (const e of ens?.paras ?? []) allPages.set(e.p, e.pages)
-  drawPageDecor(root, allPages, ctx, localCols ? nCol : 1, colW, colGap)
+  const backs = drawPageDecor(root, allPages, ctx)
+  const footPages = new Set([...notes.stories.map(s => s.page), ...notes.paras.flatMap(e => e.pages)])
+  drawColumnLines(columnLines(allPages, { w: BODY_W, h: BODY_H }, spaceBefore, footPages, !!regions, ens?.start), ctx, page => ML + mirrorDx(page), MT)
   drawPageNumbers(root, numbering, ctx)
   ctx.page = 0
   const normal = ctx.pages
@@ -727,7 +733,7 @@ export function renderSectionToPages(
   }
   // 떠 있는 표가 쪽을 넘겨 이어지면 behind/front 쪽 버퍼가 늘어난다 — 세 버퍼 중 가장 긴 쪽 수로 맞춘다
   const total = Math.max(normal.length, behind.length, front.length)
-  ctx.pages = Array.from({ length: total }, (_, page) => [...(behind[page] ?? []), ...(normal[page] ?? []), ...(front[page] ?? [])])
+  ctx.pages = Array.from({ length: total }, (_, page) => [...(backs[page] ? [backs[page]] : []), ...(behind[page] ?? []), ...(normal[page] ?? []), ...(front[page] ?? [])])
   // 다음 구역은 이 구역 마지막 쪽 번호 다음부터 센다(새 번호 컨트롤이 없으면)
   ctxBase.pageNumBase = numbering.numberOf(total - 1)
   ctxBase.pageNumDecl = numbering.decls[numbering.decls.length - 1]
@@ -735,23 +741,15 @@ export function renderSectionToPages(
 }
 
 /**
- * 쪽 테두리(secPr pageBorderFill)와 단 구분선(colPr colLine).
- * 테두리는 용지 가장자리에서 오프셋만큼 안쪽 사각형(한컴 PDF 실측: 오프셋 왼쪽 1984 → x 19.84pt, 위 5669 → y 56.69pt), 쪽 짝·홀은 type 으로 고른다.
- * 단 구분선은 단 사이 가운데에 본문 위부터 그 쪽 마지막 줄 바닥까지(PDF: 두 단 시험지 297.6pt, 68.0 → 쪽마다 내용 끝)
+ * 쪽 테두리와 쪽 배경(secPr pageBorderFill).
+ * 테두리는 textBorder="CONTENT" 면 용지 가장자리에서 오프셋만큼 안쪽(한컴 PDF 실측: 오프셋 왼쪽 1984 → x 19.84pt, 위 5669 → y 56.69pt), "PAPER" 면
+ * 본문 영역에서 오프셋만큼 바깥쪽 사각형이다. 이름과 반대지만 쪽 테두리가 있는 짝 71문서가 모두 그렇다(CONTENT 51·PAPER 20). 쪽 짝·홀은 type 으로 고른다.
+ * 배경은 테두리 자리와 따로 채울 영역(fillArea)을 칠한다. 돌려주는 것은 쪽마다의 배경이고, 글 뒤 개체와 바탕쪽보다 아래에 깔아야 한다.
  */
-function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx, nCol: number, colW: number, colGap: number): void {
-  const { PW, PH, ML, MT } = ctx.geom
-  const secPr = findFirst(root, "secPr")
+function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx): string[] {
+  const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom, backs: string[] = []
+  const secPr = findFirst(root, "secPr"), pagePr = findFirst(root, "pagePr"), margin = pagePr ? findChildByLocalName(pagePr, "margin") : null
   const fills = secPr ? elements(secPr).filter(e => ln(e) === "pageBorderFill") : []
-  const pageBottoms = new Map<number, number>()
-  if (nCol > 1) for (const p of elements(root)) if (ln(p) === "p") {
-    const lsa = findChildByLocalName(p, "linesegarray"), pages = paraPages.get(p) ?? []
-    elements(lsa ?? p).filter(e => ln(e) === "lineseg").forEach((seg, k) => {
-      const pg = pages[k] ?? pages[0] ?? 0
-      pageBottoms.set(pg, Math.max(pageBottoms.get(pg) ?? 0, num(seg, "vertpos") + num(seg, "vertsize")))
-    })
-  }
-  const colPr = findFirst(root, "colPr"), colLine = colPr ? findChildByLocalName(colPr, "colLine") : null
   // 구역 visibility 의 테두리·배경 보이기(SHOW_FIRST 는 구역 첫 쪽만, HIDE_FIRST 는 첫 쪽 빼고)와 쪽 감추기(pageHiding hideBorder·hideFill)가 든 쪽
   // (rhwp issue10071 coanchored_float_order 한컴 2020 PDF: fill="SHOW_FIRST" 구역의 남색 배경은 1쪽에만, 감춘 쪽은 배경 없음)
   const vis = secPr ? findChildByLocalName(secPr, "visibility") : null
@@ -764,7 +762,7 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
     if (ph && on(ph, "hideFill")) hideFill.add(page)
   }
   for (let page = 0; page < ctx.pages.length; page++) {
-    const n = ctx.pageBase + page + 1
+    const n = ctx.pageBase + page + 1, dx = n % 2 ? 0 : ctx.geom.mirrorDx ?? 0
     // 양쪽(BOTH) 항목이 선·배경을 가지면 그것, 아니면 그 쪽 짝·홀 항목(한컴 저장본은 세 항목을 늘 쓰고, PDF 는 BOTH 테두리를 홀·짝 쪽 모두에 그린다)
     const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill || b.brush) ? b : undefined }
     const both = fills.find(f => (f.getAttribute("type") ?? "BOTH") === "BOTH"), parity = fills.find(f => f.getAttribute("type") === (n % 2 ? "ODD" : "EVEN"))
@@ -772,21 +770,28 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
     const bf = visible(pf)
     ctx.page = page
     if (pf && bf) {
-      const off = findChildByLocalName(pf, "offset")
-      const x0 = num(off, "left"), y0 = num(off, "top"), box = { x: x0, y: y0, w: PW - num(off, "right") - x0, h: PH - num(off, "bottom") - y0 }
-      const back = pf.getAttribute("fillArea") !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page) ? boxFillSvg(bf, box, ctx.paint) : ""
-      if (back) ctx.pages[page].unshift(back)
+      const off = findChildByLocalName(pf, "offset"), l = num(off, "left"), r = num(off, "right"), t = num(off, "top"), b = num(off, "bottom")
+      const body = { x: ML + dx, y: MT, w: BODY_W, h: BODY_H }
+      const head = on(pf, "headerInside") ? num(margin, "header") : 0, foot = on(pf, "footerInside") ? num(margin, "footer") : 0
+      const box = pf.getAttribute("textBorder") === "PAPER" ? { x: body.x - l, y: MT - t - head, w: BODY_W + l + r, h: BODY_H + t + b + head + foot } : { x: l, y: t, w: PW - l - r, h: PH - t - b }
+      const area = pf.getAttribute("fillArea")
+      if (area !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page)) backs[page] = boxFillSvg(bf, area === "BORDER" ? box : area === "PAGE" ? body : { x: 0, y: 0, w: PW, h: PH }, ctx.paint)
       if (shown(vis?.getAttribute("border"), page) && !hideBorder.has(page)) {
         const lines = new EdgeLines()
         addBoxEdges(lines, bf, box)
         for (const s of lines.lines()) emit(ctx, s)
       }
     }
-    const bottom = pageBottoms.get(page)
-    if (colLine && (colLine.getAttribute("type") ?? "NONE") !== "NONE" && bottom) {
-      const edge: RenderBorderEdge = { type: colLine.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(colLine.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(colLine.getAttribute("color"), "#000000")! }
-      for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, lineSvg(x, MT, x, MT + bottom, edge)) }
-    }
+  }
+  return backs
+}
+
+/** 단 구분선. (x0, y0) 는 단 영역이 든 본문·바탕쪽 영역의 왼쪽 위(HWPUNIT), 쪽마다 맞쪽 이동은 부르는 쪽이 준다 */
+function drawColumnLines(lines: ColumnLine[], ctx: Ctx, x0: (page: number) => number, y0: number): void {
+  for (const { page, x, top, bottom, style } of lines) {
+    const edge: RenderBorderEdge = { type: style.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(style.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(style.getAttribute("color"), "#000000")! }
+    ctx.page = page
+    emit(ctx, lineSvg(x0(page) + x, y0 + top, x0(page) + x, y0 + bottom, edge))
   }
 }
 
