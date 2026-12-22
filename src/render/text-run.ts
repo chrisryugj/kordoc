@@ -4,7 +4,7 @@
  * 배율로 찍는다. 코리아 보도자료 156775902 4쪽 표의 장평 67% "유기무기화합물"). 양쪽 정렬로 늘린 몫은 빈칸에만 있어 word-spacing 으로 적는다
  */
 
-import { drawnWidth, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
+import { drawnWidth, halfSpace, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
 import { firstFamily, fontBlankEm, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
@@ -57,6 +57,8 @@ export interface RunSpread {
   skipLead: number
   /** 더하는 폭이 뒤에 들지 않는 줄 끝 글자(이 조각에 없으면 음수나 글자 수 이상) */
   tail: number
+  /** 묶음 빈칸 컨트롤인 글자인가. 제 폭(반각) 그대로 따로 놓는다 */
+  nb?: (i: number) => boolean
 }
 export const NO_SPREAD: RunSpread = { spaceAdd: 0, charAdd: 0, skipLead: 0, tail: -1 }
 
@@ -73,11 +75,11 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
   const chars = [...text]
   for (let i = 0; i < chars.length; i++) {
     let ch = chars[i]
-    const cp = ch.codePointAt(0)!, space = ch === " " || ch === "\u00a0"
+    const cp = ch.codePointAt(0)!, space = ch === " " || ch === "\u00a0", nb = !!sp.nb?.(i), fixed = nb || ch === "\u2005"
     const width = (c: string, at: number): { w: number; base: number; odd?: number; joined: boolean } => {
-      const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g: ReturnType<typeof drawnWidth> = joined ? { w: 0, sp: 0 } : drawnWidth(c, st)
+      const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g: ReturnType<typeof drawnWidth> = joined ? { w: 0, sp: 0 } : drawnWidth(c, nb ? halfSpace(st) : st)
       last = code
-      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp, odd: g.odd, joined }
+      return { w: g.w + (joined || fixed || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp, odd: g.odd, joined }
     }
     const g = width(ch, i)
     const pua = cp >= 0xe000 ? puaDisplay(cp, chars[i + 1]?.codePointAt(0)) : undefined
@@ -97,8 +99,9 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       cur = undefined; open = false
       continue
     }
-    // 글에 그대로 든 U+00A0 은 따로 둔다: 한컴은 늘이지 않는데 브라우저는 word-spacing 을 여기에도 더한다
-    if (ch === "\u00a0") {
+    // 글에 그대로 든 U+00A0 은 따로 둔다: 한컴은 늘이지 않는데 브라우저는 word-spacing 을 여기에도 더한다. 묶음 빈칸도 같고, 고정폭 빈칸은
+    // 글자마다 더하는 몫이 있을 때만 다르다
+    if (ch === "\u00a0" || nb || (fixed && sp.charAdd)) {
       parts.push({ text: ch, w: g.w, base: g.base, chars: 1, spaces: 0 })
       cur = undefined; open = false
       continue

@@ -12,7 +12,7 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf } from "./layout.js"
 import { appendNarrowLineFragments } from "./reflow-fragments.js"
 import { lineBorderBox } from "./reflow-borders.js"
-import { joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
+import { charStyle, joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
 import { shadowReach } from "./pic-effects.js"
 
 /** 표 높이 측정용 새 memo — reflow 는 줄을 고쳐 쓰므로 캐시는 매번 새로, 문단 기하는 떠 있는 개체 위치(문단 위 간격 앞)에 쓴다 */
@@ -149,7 +149,7 @@ export function reflowPara(
         for (let k = i + 1; k < m.chars.length && !m.chars[k].tab; k++) {
           const ck = m.chars[k]
           if (!ck.ch) continue
-          after += glyphWidth(ck.ch, (ck.prId != null ? styles.charPr.get(ck.prId) : undefined) ?? DEFAULT_CHAR).w
+          after += glyphWidth(ck.ch, charStyle(ck, styles)).w
         }
         rightTabFit.push({ wi: widths.length, x, after })
       }
@@ -187,7 +187,7 @@ export function reflowPara(
       continue
     }
     if (c.ch === "") continue
-    const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+    const st = charStyle(c, styles)
     // 폭 테이블: 고정폭 글꼴(굴림체류)은 전용 클래스 — 함초롬 테이블(한글 0.97em)로 재면 줄당 1~2자
     // 과대적재로 wrap 이 어긋난다 (seoul 코퍼스 3건 실측). 폭표 없는 한글 글꼴은 한글 1em(faceClassForReflow).
     // 글자 폭은 한컴처럼 글자마다 4 단위로 양자화하고, 언어별 글꼴·장평·자간·상대크기와 첨자 크기를 따른다(glyphWidth)

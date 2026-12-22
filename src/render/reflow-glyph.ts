@@ -3,7 +3,8 @@
 import { drawnFace, hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, nbspEm, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
 import { fontHasGlyph } from "../hwpx/font-metrics.js"
-import type { RenderCharStyle } from "./head-styles.js"
+import { DEFAULT_CHAR, type RenderCharStyle, type RenderStyles } from "./head-styles.js"
+import type { ParaChar } from "./para-model.js"
 
 /** 조합형 자모 — 첫소리(L)·가운뎃소리(V)·끝소리(T) */
 const isJamoL = (cp: number): boolean => (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0xa960 && cp <= 0xa97c)
@@ -29,6 +30,15 @@ export function hancomLangOf(cp: number): "latin" | "hangul" | "hanja" | "japane
   if ((cp >= 0x3040 && cp < 0x3100) || (cp >= 0x31f0 && cp < 0x3200) || cp === 0x3012) return "japanese"
   if ((cp >= 0xe000 && cp < 0xf900) || cp >= 0xf0000) return "hangul"
   return "symbol"
+}
+
+/** 글꼴 빈칸(useFontSpace="1")을 쓰지 않는 꼴 */
+export const halfSpace = (st: RenderCharStyle): RenderCharStyle => st.fontSpace ? { ...st, fontSpace: false } : st
+/** 문단 글자의 글자 모양. 묶음 빈칸 컨트롤은 글꼴 빈칸을 쓰는 모양에서도 반각이다(rhwp exam_eng: 한컴 PDF 4쪽 "Contest: 11" 의 빈칸 5.4pt = 0.5em.
+ *  저장된 줄도 글꼴 빈칸으로 세면 7개가 한 낱말씩 더 들고, 반각으로 세면 모두 맞는다) */
+export function charStyle(c: ParaChar, styles: RenderStyles): RenderCharStyle {
+  const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+  return c.nb ? halfSpace(st) : st
 }
 
 /** 한양 계열 HFT 에 없어 한컴이 다른 글꼴로 찍는 글자: ㆍ 、。〃〆〒〓〞〟 */

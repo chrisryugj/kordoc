@@ -4,7 +4,7 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
-import { drawnWidth, joinsJamo } from "./reflow-glyph.js"
+import { charStyle, drawnWidth, joinsJamo } from "./reflow-glyph.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
@@ -224,7 +224,7 @@ function ctrlTextStyle(st: RenderCharStyle, sup: boolean | undefined): RenderCha
 }
 
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
-  const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+  const st = charStyle(c, styles)
   if (c.ch === "" && c.ctrlText) { const cs = ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
   // 글자 폭은 토막 나누기(textParts)와 같은 그리는 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
   // 옛한글 자모는 reflow 와 같이 앞 자모에 합쳐 잰다
@@ -344,6 +344,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
       const c = m.chars[k]
+      if (isFixedBlank(c)) continue
       if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
@@ -371,9 +372,13 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
   return plans
 }
 
+/** 묶음 빈칸·고정폭 빈칸: 줄 맞춤에서 늘지도 줄지도 않는다(한컴 PDF: exam_eng 의 묶음 빈칸은 다른 빈칸이 4.4~8.8pt 인 줄마다 5.4pt.
+ *  글자 사이로 벌리는 줄에서도 앞 글자의 몫만 든다: 고정폭 빈칸 156775822 2쪽·배분 정렬 36361137 3쪽, 묶음 빈칸은 편람의 눌린 줄) */
+const isFixedBlank = (c: ParaChar): boolean => !!c.nb || c.ch === "\u2005"
+
 /** 줄 맞춤이 글자 i 뒤에 더하는 몫 */
 function spreadAfter(plan: LinePlan, c: ParaChar, i: number): number {
-  if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail) return 0
+  if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail || isFixedBlank(c)) return 0
   return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText ? plan.charAdd : 0
 }
 
@@ -599,7 +604,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       const renderSeg = (text: string, at: number, cx: number, hit: boolean): number => {
         // 토막 폭 = 글자마다 한컴 폭(charW 와 같다: 양쪽 정렬 계획과 그리기가 같은 폭을 쓴다). 줄 앞 빈칸(spFrom 앞)은 늘이지 않는다
         // 마지막 탭 앞(부호 등)은 늘이지 않는다 — 탭 뒤 내용 시작이 정지점에 정확히 선다
-        const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at } : NO_SPREAD
+        // 묶음 빈칸은 보통 빈칸과 폭이 달라지는 줄에서만 따로 놓는다
+        const nb = plan.spaceAdd || plan.charAdd || st.fontSpace ? (k: number): boolean => !!m.chars[i + at + k]?.nb : undefined
+        const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at, nb } : { ...NO_SPREAD, nb }
         const parts = textParts(text, st, spread), sw = parts.reduce((a, p) => a + p.w, 0), by = glyphY(st.height)
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
         let join = joinable
