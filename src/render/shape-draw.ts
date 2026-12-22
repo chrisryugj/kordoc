@@ -66,6 +66,15 @@ function dashedRect(b: PaintBox, d: number, r: number, from: number): string {
   const turn = (k: number): string => `L${at(k, k + 3)}${r > 0 ? `A${pt(r)} ${pt(r)} 0 0 1 ${at(k, k + 1)}` : ""}`
   return `<path d="M${at(from, from + 1)}${[1, 2, 3, 4].map(k => turn(from + k)).join("")}Z"`
 }
+/** 점선 타원의 여는 글. 한컴은 사분원마다 2의 거듭제곱 조각으로 편 꺾은선을 오른쪽 끝 바로 앞 꼭짓점에서 시계 방향으로 켠다. 조각 수는 긴 반지름이 4배면
+ *  두 배다(PDF 점선 조각의 꼭짓점: 10.6·14pt 16조각, 21~68pt 32조각, 77pt 64조각) */
+function dashedEllipse(b: PaintBox): string {
+  const rx = b.w / 2, ry = b.h / 2, cx = b.x + rx, cy = b.y + ry
+  const t = 1 / Math.max(4, 16 * 2 ** Math.ceil(Math.log2(Math.max(rx, ry) / 1800) / 2)), s = 1 - t
+  const from: Point = [cx + rx * (s * s * (s + 3 * t) + 3 * s * t * t * KAPPA), cy - ry * (3 * s * s * t * KAPPA + t * t * (3 * s + t))]
+  const stops: Point[] = [[cx, cy + ry], [cx - rx, cy], [cx, cy - ry], from]
+  return `<path d="M${xy(from)}${stops.map(p => `A${pt(rx)} ${pt(ry)} 0 0 1 ${xy(p)}`).join("")}Z"`
+}
 /** 그림 개체의 테두리. 도형과 달리 선의 바깥 끝이 그림 상자에 맞는다(보도자료 156782482 2쪽: 0.85pt 선이 상자 안쪽에 있다) */
 export function pictureBorder(pic: Element, b: PaintBox): string {
   const pen = findChildByLocalName(pic, "lineShape") && penOf(pic, true)
@@ -147,7 +156,7 @@ export function shapeSvg(o: ParaObj, f: ShapeFrame, host: PaintHost): string {
     const r = Math.min(f.w, f.h) * Math.max(0, Math.min(50, num(el, "ratio"))) / 100
     return ringed(d => pen?.dashed ? dashedRect(f, d, r, r > 0 ? 3 : 0) : rectOpen(f, d, r), fills, pen)
   }
-  if (o.tag === "ellipse") return ringed(ellipse, fills, pen)
+  if (o.tag === "ellipse") return ringed(d => pen?.dashed ? dashedEllipse(f) : ellipse(d), fills, pen)
   if (o.tag === "arc") {
     const c = child("center"), a = child("ax1"), b = child("ax2")
     if (!c || !a || !b) return ringed(ellipse, [], pen)
