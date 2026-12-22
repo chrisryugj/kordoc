@@ -234,6 +234,12 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     ? parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion })
     : { charPr: new Map(), paraAlign: new Map(), paraGeom: new Map(), borderFill: new Map() }
   if (!headFile) warnings.push("header.xml 없음 — 기본 스타일로 렌더")
+  // header 의 구역 수(secCnt)가 구역 파일보다 적으면 한컴은 그 수만큼만 연다(rhwp hwpx-02 한컴 PDF 5쪽: secCnt 1 에 구역 파일 둘, 둘째 구역 글이 PDF 에 없다)
+  const secCnt = Number(/<(?:\w+:)?head\b[^>]*?\bsecCnt="(\d+)"/.exec(headXml ?? "")?.[1] ?? 0)
+  if (secCnt > 0 && secCnt < secFiles.length) {
+    warnings.push(`header 구역 수 ${secCnt} 보다 구역 파일이 많아(${secFiles.length}) 뒤 구역은 그리지 않음`)
+    secFiles.length = secCnt
+  }
 
   // 구역 XML 선로딩 + 크기 가드
   const secXmls: string[] = []
