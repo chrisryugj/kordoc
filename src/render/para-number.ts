@@ -117,9 +117,13 @@ export function paraHeadWidth(head: ParaHead, st: RenderCharStyle): { w: number;
 /**
  * 첫 줄과 둘째 줄부터 글이 시작하는 자리(왼쪽 여백 기준). 자동 내어쓰기 머리는 첫 줄이 들여쓰기와 머리 폭 가운데 큰 쪽에서 시작하고
  * 다음 줄은 거기서 들여쓰기를 뺀 자리다. 자동 내어쓰기가 아니면 첫 줄에만 들여쓰기와 머리 폭을 더한다
- * (한컴 2024 저장본·PDF 43문단: 보정·거리·들여쓰기 조합. 한컴 2022 저장본도 들여쓰기 295·머리 1356 을 더하지 않는다)
+ * (한컴 2024 저장본·PDF 43문단: 보정·거리·들여쓰기 조합. 한컴 2022 저장본도 들여쓰기 295·머리 1356 을 더하지 않는다).
+ * 들여쓰기나 내어쓰기를 빼면 줄 폭(lineW)이 1440(줄의 최소 폭) 보다 적게 남는 줄에는 그것을 두지 않는다. 글자 크기·정렬과는 상관없다
+ * (한컴 저장본: 1492 가 남은 줄은 들여쓰고 1424 가 남은 줄은 들여쓰지 않는다. rhwp issue7816 표본의 한컴 2020 PDF: 1500 이 남으면
+ * 들여쓰고 1050 이 남으면 왼쪽 끝에서 시작한다)
  */
-export function lineLeads(intent: number, head: ParaHead | undefined, headW: number): { first: number; cont: number } {
+export function lineLeads(intent: number, lineW: number, head: ParaHead | undefined, headW: number): { first: number; cont: number } {
+  if (lineW - Math.abs(intent) < 1440) intent = 0
   if (!head?.autoIndent) return { first: Math.max(intent, 0) + headW, cont: Math.max(-intent, 0) }
   const first = Math.max(intent, headW)
   return { first, cont: first - intent }

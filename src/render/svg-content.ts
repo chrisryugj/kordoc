@@ -270,7 +270,6 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
   const firstPr = m.chars.find(c => c.ch !== "")?.prId ?? null
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : firstPr != null ? styles.charPr.get(firstPr) : undefined) ?? DEFAULT_CHAR
   const head = bu ? paraHeadWidth(bu, bst) : undefined
-  const leads = lineLeads(geom?.marginIntent ?? 0, bu, head?.w ?? 0)
   const plans: LinePlan[] = []
   // 탭 앞 x 에는 글자처럼 취급하는 개체 폭(바깥 여백 좌우 포함)도 든다 — reflow 와 같다. 빼면 내어쓰기 자동 탭이 개체 폭만큼 더 길어진다
   // (한컴 PDF: 체크칸 사각형 978 뒤 "KZ⇥Kazakhstan" 의 탭이 내어쓰기 위치에 선다 — 빼고 재면 9.6pt 오른쪽)
@@ -282,7 +281,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
     const end = i + 1 < m.segs.length ? m.segs[i + 1].textpos : Math.max(m.chars.length, start)
     // 탭 해석 — 자연폭으로 정지점을 잡고, 마지막 탭까지는 스케일 없이 고정폭으로 둔다
     const tabs = new Map<number, number>()
-    const lead = i === 0 ? leads.first : leads.cont
+    const lead = lineLeads(geom?.marginIntent ?? 0, seg.horzsize, bu, head?.w ?? 0)[i === 0 ? "first" : "cont"]
     let x = lead // 첫 줄은 들여쓰기(양수 intent)만큼 들어가서 시작
     let fixedTo = start
     let fixedW = 0

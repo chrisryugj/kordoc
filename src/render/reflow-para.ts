@@ -237,8 +237,7 @@ export function reflowPara(
   // 문단 모양의 한 줄로 입력(breakSetting lineWrap="SQUEEZE")도 같다(한컴 저장본: 돋움체 칸 "(mansikzang@korea.kr)" 10500 이 칸 폭 9680 에 한 줄. 줄 수 +56)
   const squeeze = (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE" || !!geom.squeeze
   const NO_WRAP = 1e9
-  // 들여쓰기가 줄 폭 이상이면 한컴은 들여쓰기를 두지 않는다(한컴 저장본: 들여쓰기 32580 문단이 폭 6108 칸에 "담당 공무원" 한 줄)
-  const leads = lineLeads(geom.marginIntent >= avail ? 0 : geom.marginIntent, bu, bulletW)
+  const leads = lineLeads(geom.marginIntent, avail, bu, bulletW)
   const firstWrapWidth = squeeze ? NO_WRAP : Math.max(500, avail - leads.first)
   // 한글 2024 저장본의 번호·글머리표 문단은 공백 압축(condense) 없이 채운다(같은 문서를 압축 0 으로 바꿔 다시 조판하면 저장본 줄 나눔과 같다) —
   // 초기 빌드(early2024)는 압축한다
