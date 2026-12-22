@@ -1,7 +1,8 @@
 /**
  * 본문 높이를 넘는 자리의 쪽 판정 (rhwp 새 샘플 한컴 PDF 대조).
  *  1. pastBody: 쪽마다 세로 위치를 되감지 않고 이어 적은 줄 캐시(다른 도구가 만든 줄)는 본문 높이에서 가른다(issue9807 narrow-portrait 6쪽)
- *  2. floatPastBody: 글 없는 문단의 문단 기준 위아래 배치 그림이 본문 아래 끝을 넘으면 그림은 다음 쪽 맨 위(issue9528 oversized_para_picture 3쪽)
+ *  2. floatPastBody: 글 없는 문단의 문단 기준 위아래 배치 그림이 본문 아래 끝을 넘으면 그림은 다음 쪽 맨 위(issue9528 oversized_para_picture 3쪽).
+ *     뒤 문단이 그 쪽에 이어 적혔어도 다음 쪽 첫 줄이 그림 높이 아래에 저장됐으면 그림은 그 쪽 맨 위(issue9698 top_caption_picture_next_page 4쪽)
  *  3. overlapFloor: 연이은 글 없는 문단의 위아래 배치 표는 서로 포개지지 않는다(issue8627)
  *  4. cellLines objs: 칸 줄 캐시가 담지 않은 칸 안 위아래 배치 그림은 한 덩어리 줄이다(issue8627)
  */
@@ -107,6 +108,23 @@ describe("본문 높이를 넘는 자리의 쪽", () => {
         assert.equal(r.success, true, fmt)
         assert.equal(r.metadata?.pageCount, pages, `${fmt} ${height}`)
         assert.equal(r.blocks.find(b => b.text === "둘째 문단")?.pageNumber, 1, fmt)
+      }
+    }
+  })
+
+  it("parse: 앵커 줄 아래 본문에 들지 않은 위아래 배치 그림은 다음 쪽 첫 줄이 그림 높이 아래에 저장됐으면 그 쪽, 뒤 글은 그대로 (HWP·HWPX)", async () => {
+    // rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF 3·4쪽: 43560 줄의 높이 25380 그림은 4쪽 맨 위, 뒤 문단은 3쪽에 이어 적히고
+    // 4쪽 첫 줄은 27330. 다음 쪽 첫 줄이 밀리지 않았으면 그림은 앵커 쪽(rhwp 143E433F 한컴 PDF 1쪽)
+    for (const [nextTop, picPage] of [[27330, 2], [0, 1]] as const) {
+      const body = para(textRun("첫 문단", secPr), [seg(0)]) + para(textRun("둘째 문단"), [seg(41160)]) +
+        para(`<hp:run charPrIDRef="0">${floatPic(25380)}<hp:t/></hp:run>`, [seg(43560)]) +
+        para(textRun("셋째 문단"), [seg(45960)]) + para(textRun("넷째 문단"), [seg(nextTop)])
+      for (const [fmt, buf] of await bothFormats(body)) {
+        const r = await parse(buf, { reflowPages: false })
+        assert.equal(r.success, true, fmt)
+        assert.equal(r.metadata?.pageCount, 2, fmt)
+        const at = (t: string) => r.blocks.find(b => b.text === t)?.pageNumber
+        assert.deepEqual([r.blocks.find(b => b.type === "image")?.pageNumber, at("셋째 문단"), at("넷째 문단")], [picPage, 1, 2], `${fmt} ${nextTop}`)
       }
     }
   })

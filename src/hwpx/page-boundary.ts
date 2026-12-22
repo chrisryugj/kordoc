@@ -252,6 +252,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let prevSegEnd = 0
   /** 앞 줄이 글자처럼 놓은 개체가 든 문단의 줄인가 */
   let prevObjLine = false
+  /** 앞 쪽 글 없는 문단의 위아래 배치 개체가 앵커 줄 아래 본문에 들지 않았다: 그 개체·앵커 쪽·개체 높이(floatSpill, hwp5/page-boundary.ts 와 같다) */
+  let floatSpill: { el: Element; page: number; need: number } | undefined
   let first = true
   let suppressMidReset = false
   let topParas = 0
@@ -329,13 +331,15 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const overflowAhead = overflow && !!nextSeg && numAttr(nextSeg, "vertpos") < numAttr(s0, "vertpos") && numAttr(nextSeg, "vertpos") >= numAttr(s0, "vertsize")
       && tops[ord + 1].getAttribute("pageBreak") !== "1"
     // 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림·도형(floatPastBody, hwp5/page-boundary.ts 와 같다)과 뒤 문단 첫 줄 자리
-    const overObjs = floatObj && body > 0 && paraText(p).trim() === "" ? childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) !== "tbl" && OBJECT_TAGS.has(localName(o))))
+    // 같은 배치의 개체는 캡션이 있어도 앵커 줄 아래 본문에 드는지 본다(floatSpill)
+    const spillObjs = floatObj && body > 0 && paraText(p).trim() === "" ? childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) !== "tbl" && OBJECT_TAGS.has(localName(o))))
       .flatMap(o => {
         const ok = childElements(o), op = ok.find(e => localName(e) === "pos"), oz = ok.find(e => localName(e) === "sz"), om = ok.find(e => localName(e) === "outMargin")
         if (!op || !oz || op.getAttribute("treatAsChar") === "1" || (op.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || (op.getAttribute("vertAlign") ?? "TOP") !== "TOP"
-          || op.getAttribute("flowWithText") !== "1" || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || ok.some(e => localName(e) === "caption")) return []
-        return [{ vertOffset: int32(numAttr(op, "vertOffset")), height: numAttr(oz, "height"), outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0 }]
+          || op.getAttribute("flowWithText") !== "1" || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM") return []
+        return [{ el: o, caption: ok.some(e => localName(e) === "caption"), vertOffset: int32(numAttr(op, "vertOffset")), height: numAttr(oz, "height"), outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0 }]
       }) : []
+    const overObjs = spillObjs.filter(o => !o.caption)
     const nextFirst = overObjs.length && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
     const nextFirstV = nextFirst ? numAttr(nextFirst, "vertpos") : undefined
     for (let line = 0; line < segs.length; line++) {
@@ -419,6 +423,15 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         startPage = cur
         if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
         fitBottom = undefined
+      }
+      // 앞 쪽에서 본문에 들지 않은 위아래 배치 개체는 새 쪽 첫 줄이 그 개체 높이 아래에 저장됐으면 그 쪽 맨 위에 그려졌다(hwp5/page-boundary.ts 와 같다)
+      if (floatSpill && cur > floatSpill.page) {
+        if (cur === floatSpill.page + 1 && v >= floatSpill.need) ctrlPages.set(floatSpill.el, cur)
+        floatSpill = undefined
+      }
+      if (paraFirst && !brk && !past && !multiCol) {
+        const o = spillObjs.find(o => o.vertOffset >= 0 && v + o.vertOffset + o.outTop + o.height + o.outBottom > body)
+        if (o) floatSpill = { el: o.el, page: cur, need: o.height }
       }
       paraFirst = false
       prevV = v
