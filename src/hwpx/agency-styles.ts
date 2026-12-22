@@ -7,6 +7,8 @@
  * 원천에 규칙이 없는 항목(공통값을 쓴다). levels 는 □·ㅇ·- 순, 굵기는 원천에 없어 보통으로 그린다(원 저장소 렌더와 같음).
  */
 
+import { nameTable } from "../shared/name-table.js"
+
 export interface AgencyFont { font: string; pt: number }
 export type AgencyBullet2 = "ㅇ" | "○" | "◦" | "❍"
 
@@ -42,7 +44,7 @@ export interface AgencyStyle {
 
 export const AGENCY_COMMON: AgencyStyle = {"report":{"docs":1129,"levels":[{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"휴먼명조","pt":15},"bullet2":"ㅇ","table":{"font":"맑은 고딕","pt":12,"fill":"#DFE6F7"}},"press":{"paras":32253,"style":"para","share":0.37,"levels":[{"font":"바탕","pt":14},{"font":"휴먼명조","pt":14},{"font":"휴먼명조","pt":14}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"바탕","pt":14},"bullet2":"ㅇ"},"band":{"fill":"#000080","text":"#FFFFFF"}}
 
-export const AGENCY_STYLES: Record<string, AgencyStyle> = {
+export const AGENCY_STYLES: Record<string, AgencyStyle> = nameTable({
   "개인정보보호위원회": {"report":{"docs":10,"levels":[{"font":"HY헤드라인M","pt":15},{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"HY궁서","pt":15},"bullet2":"○","table":{"font":"맑은 고딕","pt":10,"fill":"#F2F2F2"}},"press":{"paras":455,"style":"para","share":0.17,"levels":[{"font":"바탕","pt":15},{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"바탕","pt":14},"bullet2":"○"},"band":{"fill":null,"text":"#000000"}},
   "경찰청": {"report":{"docs":4,"levels":[{"font":"휴먼명조","pt":15},{"font":"문체부 바탕체","pt":15},{"font":"문체부 바탕체","pt":15}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"휴먼명조","pt":15},"bullet2":"◦","table":{"font":"맑은 고딕","pt":12,"fill":"#DFE6F7"}},"press":{"paras":332,"style":"para","share":0.06,"levels":[{"font":"바탕","pt":14},{"font":"문체부 바탕체","pt":14},{"font":"바탕","pt":14}],"note":{"font":"한양중고딕","pt":12},"p":{"font":"바탕","pt":14},"bullet2":"○"},"band":{"fill":"#E7F4F6","text":"#000000"}},
   "고용노동부": {"report":{"docs":65,"levels":[{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":13},"p":{"font":"휴먼명조","pt":12},"bullet2":"ㅇ","table":{"font":"맑은 고딕","pt":12,"fill":"#DFE6F7"}},"press":{"paras":2104,"style":"para","share":0.28,"levels":[{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15},{"font":"한컴바탕","pt":15}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"한컴바탕","pt":14},"bullet2":"ㅇ"},"band":{"fill":"#193657","text":"#FFFFFF"}},
@@ -95,4 +97,4 @@ export const AGENCY_STYLES: Record<string, AgencyStyle> = {
   "해양수산부": {"report":{"docs":31,"levels":[{"font":"맑은 고딕","pt":15},{"font":"한양신명조","pt":14},{"font":"함초롬바탕","pt":14}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"한양신명조","pt":14},"bullet2":"ㅇ","table":{"font":"맑은 고딕","pt":11,"fill":"#DFE6F7"}},"press":{"paras":652,"style":"para","share":0.34,"levels":[{"font":"휴먼명조","pt":18},{"font":"휴먼명조","pt":18},{"font":"휴먼명조","pt":15}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"휴먼명조","pt":14},"bullet2":"ㅇ"},"band":{"fill":"#000080","text":"#FFFFFF"}},
   "행정안전부": {"report":{"docs":52,"levels":[{"font":"HY헤드라인M","pt":15},{"font":"함초롬바탕","pt":15},{"font":"함초롬바탕","pt":15}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"함초롬바탕","pt":12},"bullet2":"○","table":{"font":"맑은 고딕","pt":12,"fill":"#F2F2F2"}},"press":{"paras":1376,"style":"para","share":0.08,"levels":[{"font":"바탕","pt":15},{"font":"함초롬바탕","pt":15},{"font":"함초롬바탕","pt":15}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"바탕","pt":14},"bullet2":"○"},"band":{"fill":"#000066","text":"#FFFFFF"}},
   "행정중심복합도시건설청": {"report":{"docs":9,"levels":[{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":15},{"font":"휴먼명조","pt":13}],"note":{"font":"맑은 고딕","pt":12},"ref":{"font":"맑은 고딕","pt":12},"p":{"font":"바탕","pt":13},"bullet2":"ㅇ","table":{"font":"맑은 고딕","pt":12,"fill":"#D9D9D9"}},"press":{"paras":77,"style":"para","share":0.14,"levels":[{"font":"바탕","pt":14},{"font":"휴먼명조","pt":14},{"font":"휴먼명조","pt":13}],"note":{"font":"맑은 고딕","pt":12},"p":{"font":"바탕","pt":14},"bullet2":"ㅇ"},"band":{"fill":"#000080","text":"#FFFFFF"}},
-}
+})

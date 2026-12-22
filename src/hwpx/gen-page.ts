@@ -13,6 +13,7 @@
 
 import { A4_W_HU, A4_H_HU } from "./geometry.js"
 import { generateRuns, literalNotes } from "./md-runs.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** markdownToHwpx `page` 옵션 */
 export interface PageOptions {
@@ -45,13 +46,13 @@ export interface ResolvedPage {
 }
 
 /** 용지 프리셋 (mm) — B계열은 한컴 용지 규격(JIS) */
-const PAPER_MM: Record<string, [number, number]> = {
+const PAPER_MM: Record<string, [number, number]> = nameTable({
   A4: [210, 297],
   A3: [297, 420],
   B4: [257, 364],
   B5: [182, 257],
   Letter: [215.9, 279.4],
-}
+})
 
 /**
  * 옵션 해석 — 전부 기본값이면 null (기존 방출 경로 유지, 바이트 불변 보장).

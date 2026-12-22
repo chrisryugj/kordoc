@@ -574,6 +574,16 @@ function gfmCellText(cell: IRCell, parentId: string, nested: { table: IRTable; m
   return out
 }
 
+/** 통째로 빈 1열 표(서식의 한 칸 입력 상자)인가 — 기본 출력은 이런 표를 내지 않는다 */
+export function isEmptyColumnTable(table: IRTable): boolean {
+  return table.rows > 0 && table.cols === 1 && tableToMarkdown({ ...table, renderAsTable: undefined }) === ""
+}
+
+/** 통째로 빈 1열 표를 표로 내게 한다 (ParseOptions.keepTrailingEmptyCols — 끝 빈 열처럼 채울 자리다). 칸 안의 표는 이미 HTML 로 나온다 */
+export function showEmptyColumnTables(blocks: IRBlock[]): void {
+  for (const b of blocks) if (b.type === "table" && b.table && isEmptyColumnTable(b.table)) b.table.renderAsTable = true
+}
+
 function tableToMarkdown(table: IRTable, gfm = false): string {
   if (table.rows === 0 || table.cols === 0) return ""
 

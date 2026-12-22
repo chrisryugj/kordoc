@@ -3,7 +3,9 @@
  * 분수는 a/b, 제곱근은 √, 위·아래 첨자는 첨자 문자(없는 글자는 ^(…)·_(…)), 그리스 문자·연산 기호는 유니코드로 바꾼다.
  */
 
-const SYMBOLS: Record<string, string> = {
+import { nameTable } from "../shared/name-table.js"
+
+const SYMBOLS: Record<string, string> = nameTable({
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ",
   iota: "ι", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", upsilon: "υ",
   phi: "φ", varphi: "φ", chi: "χ", psi: "ψ", omega: "ω", Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π",
@@ -16,7 +18,7 @@ const SYMBOLS: Record<string, string> = {
   prime: "′", cdots: "⋯", ldots: "…", dots: "…", vdots: "⋮", lim: "lim", log: "log", ln: "ln", sin: "sin", cos: "cos", tan: "tan",
   sec: "sec", csc: "csc", cot: "cot", exp: "exp", max: "max", min: "min", quad: " ", qquad: "  ", ",": " ", ";": " ", "!": "",
   "{": "{", "}": "}", "|": "‖", backslash: "\\", lbrace: "{", rbrace: "}", langle: "⟨", rangle: "⟩",
-}
+})
 const SUP: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", n: "ⁿ", i: "ⁱ", x: "ˣ", "′": "′" }
 // 문자 아래 첨자(ₙ·ₖ)는 흔한 글꼴에 없어 빈 상자로 그려진다 — 숫자·기호만 첨자 문자로
 const SUB: Record<string, string> = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎" }

@@ -5,6 +5,7 @@
 
 import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
 import { isRealStrikeShape } from "../hwpx/styles.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
 export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
@@ -100,17 +101,63 @@ export interface RenderParaGeom {
   pageBreakBefore?: boolean
   /** 문단 세로 정렬(align vertical) — 줄 기준선: BASELINE 은 높이의 85%, CENTER 는 50%(한컴 저장 lineseg 실측) */
   vertAlign?: string
+  /** 문단 테두리·배경(hh:border) */
+  border?: ParaBorder
   /** 글꼴에 어울리는 줄 높이(paraPr fontLineHeight="1") — 글이 있는 줄의 높이·기준선을 글꼴의 위·아래 높이로 정한다 */
   fontLineHeight?: boolean
   /** 글머리표(heading BULLET) — 첫 줄 앞에 글머리표 글자와 간격(textOffset)이 놓인다. autoIndent 면 둘째 줄부터도 그만큼 들어간다.
    *  lineseg horzpos·horzsize 는 바뀌지 않는다(한컴 저장 lineseg 실측: ◦ 1100 + 50% → 1650 만큼 좁게 채움) */
-  bullet?: { ch: string; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean; useInstWidth?: boolean }
-  /** 문단 번호(heading NUMBER) — 번호 정의 id·수준(1부터)과 그 수준의 머리 형식(`^1.` 의 ^N 자리에 N 수준 번호). 앞머리 폭은 글머리표와 같다 */
-  number?: { id: string; level: number; heads: Map<number, NumberHead>; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }
+  bullet?: BulletHead
+  /** 문단 번호(heading NUMBER) — 번호 정의 id 와 수준(1부터). 앞머리 폭은 글머리표와 같다 */
+  number?: { id: string; level: number; heads: NumberHeads }
+  /** 개요 번호(heading OUTLINE) 수준(1부터) — 번호 정의는 구역마다 다르다(secPr outlineShapeIDRef) */
+  outline?: { level: number; defs: Map<string, NumberHeads> }
 }
 
-/** 번호 정의 한 수준(hh:paraHead) */
-export interface NumberHead { text: string; format: string; start: number }
+/** 글머리표. image 는 그림 글머리표의 그림 채움이고, 그림을 찾지 못하면 글자 ch 를 찍는다(한컴 PDF: 그림 정보가 없는 HWPX 는 같은 자리에 "●") */
+export interface BulletHead extends HeadLook { ch: string; image?: RenderBorderFill }
+
+/** 문단 머리(글머리표·번호) 모양 — hh:paraHead */
+export interface HeadLook {
+  charPrId?: string
+  /** 본문과의 거리 — offsetPct 면 머리 글자 크기의 % */
+  offset: number
+  offsetPct: boolean
+  autoIndent: boolean
+  /** 너비 보정(HWPUNIT) — 머리 글자 폭에 더한다 */
+  widthAdjust: number
+  /** 보정한 너비 안에서 머리 글자의 자리(없으면 왼쪽) */
+  align?: "CENTER" | "RIGHT"
+  /** false 면 번호 글이 길어져도 예약 폭 그대로 */
+  useInstWidth?: boolean
+}
+
+/** 번호 정의 한 수준 — 머리 형식(`^1.` 의 ^N 자리에 N 수준 번호)과 모양 */
+export interface NumberHead extends HeadLook { text: string; format: string; start: number }
+export type NumberHeads = Map<number, NumberHead>
+
+function headLook(h: Element | null): HeadLook {
+  const cpr = h?.getAttribute("charPrIDRef"), align = h?.getAttribute("align")
+  return {
+    ...(cpr && cpr !== "4294967295" ? { charPrId: cpr } : {}),
+    offset: Number(h?.getAttribute("textOffset")) || 0,
+    offsetPct: (h?.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
+    autoIndent: h?.getAttribute("autoIndent") !== "0",
+    widthAdjust: Number(h?.getAttribute("widthAdjust")) || 0,
+    ...(align === "CENTER" || align === "RIGHT" ? { align } : {}),
+    ...(h?.hasAttribute("useInstWidth") ? { useInstWidth: h.getAttribute("useInstWidth") !== "0" } : {}),
+  }
+}
+
+/** 문단 테두리·배경. 간격은 글과 테두리 사이(HWPUNIT) */
+export interface ParaBorder {
+  fillId: string
+  left: number; right: number; top: number; bottom: number
+  /** 테두리 연결: 이어진 문단이 상자 하나를 함께 쓴다 */
+  connect: boolean
+  /** 0 이면 상자가 단 폭을 다 쓰고, 1 이면 문단 여백 안쪽이다(이름과 반대로 보이지만 한컴 PDF 가 그렇다) */
+  ignoreMargin: boolean
+}
 
 export const DEFAULT_PARA_GEOM: RenderParaGeom = {
   lineSpacingType: "PERCENT", lineSpacingValue: 160,
@@ -206,7 +253,7 @@ export const DEFAULT_CHAR: RenderCharStyle = { height: 1000, bold: false, italic
 // 최소한 획 계열(바탕↔돋움)은 원본과 일치시킨다 — 공문서 제목 고딕이 바탕체로 나오던 회귀 해소.
 
 /** 자주 쓰는 글꼴의 별칭 스택 (한글명↔영문 시스템명 병기 — 뷰어 OS별 등록명 차이 흡수) */
-const FONT_ALIASES: Record<string, string> = {
+const FONT_ALIASES: Record<string, string> = nameTable({
   "함초롬바탕": "'HCR Batang','함초롬바탕','한컴바탕'",
   // 한컴바탕·한컴돋움은 함초롬과 다른 글꼴이다(한컴 PDF 에 Haansoft-Dotum 으로 박히고, 「」가 1em 이라 함초롬 0.5em 으로 그리면 간격이 줄었다).
   // 제 글꼴을 먼저, 없으면 함초롬
@@ -231,7 +278,7 @@ const FONT_ALIASES: Record<string, string> = {
   "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
   "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
   "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
-}
+})
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
 export function isSerifFace(face: string): boolean {
@@ -314,6 +361,8 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     if (!firstGroup) firstGroup = e
     if ((e.getAttribute("lang") ?? "").toUpperCase() === lang) { group = e; break }
   }
+  // 언어가 적힌 목록들에 영문 목록만 없으면 빈 맵. 호출부가 한컴 대체 글꼴로 잰다(첫 목록 글꼴이 아니다)
+  if (!group && lang === "LATIN" && firstGroup?.getAttribute("lang")) return map
   group = group ?? firstGroup
   if (!group) return map
   for (const ch of Array.from(group.childNodes)) {
@@ -440,6 +489,10 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
     g.spaceBefore = v("prev")
     g.spaceAfter = v("next")
   }
+  const bd = findDeep(el, "border"), n = (k: string): number => Number(bd!.getAttribute(k)) || 0
+  if (bd?.getAttribute("borderFillIDRef")) {
+    g.border = { fillId: bd.getAttribute("borderFillIDRef")!, left: n("offsetLeft"), right: n("offsetRight"), top: n("offsetTop"), bottom: n("offsetBottom"), connect: bd.getAttribute("connect") === "1", ignoreMargin: bd.getAttribute("ignoreMargin") === "1" }
+  }
   const va = findDeep(el, "align")?.getAttribute("vertical")
   if (va && va !== "BASELINE") g.vertAlign = va
   const bs = findDeep(el, "breakSetting")
@@ -489,9 +542,9 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   const paraTabRef = new Map<string, string>()
   const paraBullet = new Map<string, string>()
   const bullets = new Map<string, NonNullable<RenderParaGeom["bullet"]>>()
-  const paraNumber = new Map<string, { id: string; level: number }>()
-  /** 번호 정의 id → 수준 → { 머리, 앞머리 속성 } */
-  const numberings = new Map<string, Map<number, { head: NumberHead; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }>>()
+  const paraNumber = new Map<string, { id?: string; level: number }>()
+  /** 번호 정의 id → 수준 → 머리 */
+  const numberings = new Map<string, NumberHeads>()
 
   const walk = (el: Element): void => {
     const tag = (el.tagName || "").replace(/^[^:]+:/, "")
@@ -508,7 +561,10 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const face = fontId != null ? hangulFonts.get(fontId) : undefined
         const relEl = findChildByLocalName(el, "relSz")
         const num = (e: Element | null, a: string, d: number): number => { const v = e?.getAttribute(a); return v == null || v === "" ? d : Number(v) }
-        const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "")
+        // 영문 글꼴 목록(fontface LATIN)이 아예 없으면 한컴은 영문을 한컴바탕으로 잰다(rhwp issue7993 soft-hyphen 한컴 2020 PDF: 영문이 Haansoft Batang,
+        // "Bundesverfassungsgerichts" 125.15pt = 한컴바탕 12524. 한글 칸 함초롬바탕 13240 으로 재 줄마다 낱말이 일찍 넘어갔다.
+        // 영문 목록 없는 합성 문서 PDF 40건 모두 영문이 Haansoft Batang)
+        const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "") ?? (latinFonts.size === 0 && hangulFonts.size > 0 ? "한컴바탕" : undefined)
         const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
         const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
         const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
@@ -561,35 +617,23 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const heading = findDeep(el, "heading")
         if (heading?.getAttribute("type") === "BULLET") paraBullet.set(id, heading.getAttribute("idRef") ?? "")
         else if (heading?.getAttribute("type") === "NUMBER") paraNumber.set(id, { id: heading.getAttribute("idRef") ?? "", level: (Number(heading.getAttribute("level")) || 0) + 1 })
+        else if (heading?.getAttribute("type") === "OUTLINE") paraNumber.set(id, { level: (Number(heading.getAttribute("level")) || 0) + 1 })
       }
     } else if (tag === "bullet") {
-      const id = el.getAttribute("id"), head = findChildByLocalName(el, "paraHead")
-      if (id != null && el.getAttribute("useImage") !== "1") {
-        const cpr = head?.getAttribute("charPrIDRef")
-        bullets.set(id, {
-          ch: el.getAttribute("char") ?? "",
-          ...(cpr != null && cpr !== "4294967295" ? { charPrId: cpr } : {}),
-          offset: Number(head?.getAttribute("textOffset")) || 0,
-          offsetPct: (head?.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
-          autoIndent: head?.getAttribute("autoIndent") !== "0",
-          ...(head?.hasAttribute("useInstWidth") ? { useInstWidth: head.getAttribute("useInstWidth") !== "0" } : {}),
-        })
+      const id = el.getAttribute("id")
+      if (id != null) {
+        const img = el.getAttribute("useImage") === "1" ? findChildByLocalName(el, "img") : null, ref = img?.getAttribute("binaryItemIDRef")
+        // 1em 정사각형 안에 비율을 지켜 가운데 놓는다(한컴 PDF: 9pt 글에 60×60 그림이 9.00×8.99pt, 61×75 그림이 7.31×8.99pt)
+        bullets.set(id, { ch: el.getAttribute("char") ?? "", ...(img && ref ? { image: { brush: { image: { ...parseImageLook(img), ref, mode: "ZOOM" } } } } : {}), ...headLook(findChildByLocalName(el, "paraHead")) })
       }
     } else if (tag === "numbering") {
       const id = el.getAttribute("id")
       if (id != null) {
-        const levels = new Map<number, { head: NumberHead; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }>()
+        const levels: NumberHeads = new Map()
         for (let i = 0; i < el.childNodes.length; i++) {
           const h = el.childNodes[i] as Element
           if (h.nodeType !== 1 || (h.tagName || "").replace(/^[^:]+:/, "") !== "paraHead") continue
-          const cpr = h.getAttribute("charPrIDRef")
-          levels.set(Number(h.getAttribute("level")) || 1, {
-            head: { text: h.textContent ?? "", format: h.getAttribute("numFormat") ?? "DIGIT", start: Number(h.getAttribute("start") ?? 1) },
-            ...(cpr != null && cpr !== "4294967295" ? { charPrId: cpr } : {}),
-            offset: Number(h.getAttribute("textOffset")) || 0,
-            offsetPct: (h.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
-            autoIndent: h.getAttribute("autoIndent") !== "0",
-          })
+          levels.set(Number(h.getAttribute("level")) || 1, { text: h.textContent ?? "", format: h.getAttribute("numFormat") ?? "DIGIT", start: Number(h.getAttribute("start") ?? 1), ...headLook(h) })
         }
         numberings.set(id, levels)
       }
@@ -634,12 +678,13 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     if (g && autoTabPr.has(tab)) g.autoTabLeft = true
   }
   for (const [id, n] of paraNumber) {
-    const g = styles.paraGeom.get(id), levels = numberings.get(n.id), lv = levels?.get(n.level)
-    if (g && levels && lv) g.number = { id: n.id, level: n.level, heads: new Map([...levels].map(([k, v]) => [k, v.head])), ...(lv.charPrId != null ? { charPrId: lv.charPrId } : {}), offset: lv.offset, offsetPct: lv.offsetPct, autoIndent: lv.autoIndent }
+    const g = styles.paraGeom.get(id), heads = n.id !== undefined ? numberings.get(n.id) : undefined
+    if (g && n.id === undefined) g.outline = { level: n.level, defs: numberings }
+    else if (g && n.id !== undefined && heads?.has(n.level)) g.number = { id: n.id, level: n.level, heads }
   }
   for (const [id, b] of paraBullet) {
     const g = styles.paraGeom.get(id), bu = bullets.get(b)
-    if (g && bu?.ch) g.bullet = bu
+    if (g && (bu?.ch || bu?.image)) g.bullet = bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
   if (halfQuote) for (const st of styles.charPr.values()) st.halfQuote = true

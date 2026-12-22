@@ -32,6 +32,7 @@ import { crossCellPii, brokenPii, type RowCell } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
 import { normalizeForDetect, type RedactHit } from "./redact.js"
 import { readZipEntry, utf8Text } from "./hwpx/parser-shared.js"
+import { nameTable } from "./shared/name-table.js"
 
 type Pos = [number, number] | null
 
@@ -237,10 +238,10 @@ function allParagraphs(scan: ReturnType<typeof scanSectionXml>): ScanParagraph[]
   return out
 }
 
-const CONTAINER_WHERE: Record<string, RedactWhere> = {
+const CONTAINER_WHERE: Record<string, RedactWhere> = nameTable({
   header: "header", footer: "footer", footNote: "footnote", endNote: "endnote", fn: "footnote", en: "endnote",
   caption: "caption", memo: "memo", memogroup: "memo", hiddenComment: "hidden",
-}
+})
 
 /** 머리말·각주 등 컨테이너 범위 목록 — excluded 문단 위치 분류용 */
 function containerRanges(xml: string): Array<{ start: number; end: number; where: RedactWhere }> {

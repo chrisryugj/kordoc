@@ -62,16 +62,18 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const segs = reflowed(`<hp:p paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(10)}</hp:t></hp:run></hp:p>`, 42000, head)
     assert.deepEqual(segs[0].map(s => s[0]), [0]) // 종전엔 첫 줄 폭 500 이라 한 글자마다 줄이 바뀌었다
   })
-  it("2024 이전 판은 들여쓰기와 글머리표 몫 중 큰 쪽만 첫 줄을 좁힌다(2024 는 더한다)", () => {
-    const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:heading type="BULLET" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:margin><hc:intent value="1000" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
-      .replace("<hh:charProperties>", `<hh:bullets itemCnt="1"><hh:bullet id="1" char="가" useImage="0"><hh:paraHead level="0" autoIndent="1" textOffsetType="PERCENT" textOffset="50" charPrIDRef="4294967295"/></hh:bullet></hh:bullets><hh:charProperties>`)
-    const second = (appMajor: number) => {
+  it("자동 내어쓰기 글머리표는 들여쓰기와 머리 폭 가운데 큰 쪽만, 아니면 둘을 더해 첫 줄을 좁힌다(판과 상관없다)", () => {
+    const head = (auto: number) => HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:heading type="BULLET" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:margin><hc:intent value="1000" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
+      .replace("<hh:charProperties>", `<hh:bullets itemCnt="1"><hh:bullet id="1" char="가" useImage="0"><hh:paraHead level="0" autoIndent="${auto}" textOffsetType="PERCENT" textOffset="50" charPrIDRef="4294967295"/></hh:bullet></hh:bullets><hh:charProperties>`)
+    const second = (appMajor: number, auto: number) => {
       const root = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(90)}</hp:t></hp:run></hp:p></hs:sec>`, "text/xml").documentElement as unknown as Element
-      reflowSection(root, parseRenderStyles(head, { appMajor }), { BODY_W: 42000, BODY_H: 80000 })
+      reflowSection(root, parseRenderStyles(head(auto), { appMajor }), { BODY_W: 42000, BODY_H: 80000 })
       return Number((root.getElementsByTagName("hp:lineseg")[1] as unknown as Element).getAttribute("textpos"))
     }
-    assert.equal(second(13), 39) // 42000 − 1000 − (1000 + 500)
-    assert.equal(second(12), 40) // 42000 − max(1000, 1500)
+    for (const major of [12, 13]) {
+      assert.equal(second(major, 1), 40) // 42000 − max(1000, 1000 + 500)
+      assert.equal(second(major, 0), 39) // 42000 − 1000 − (1000 + 500)
+    }
   })
   it("테두리 있는 글자는 글자 상자가 테두리만큼 커서 줄을 높인다", () => {
     const head = HEAD.replace("</hh:charProperties>", `<hh:charPr id="7" height="1000" borderFillIDRef="9"><hh:fontRef hangul="0" latin="0"/></hh:charPr><hh:charPr id="8" height="1100"><hh:fontRef hangul="0" latin="0"/></hh:charPr></hh:charProperties>`)

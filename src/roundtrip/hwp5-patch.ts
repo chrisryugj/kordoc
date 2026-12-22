@@ -30,7 +30,7 @@ import {
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
-import { buildOrigUnits, diffUnitLists, patchHwpx, patchInput, fallbackPlain, type OrigUnit } from "./patcher.js"
+import { buildOrigUnits, diffUnitLists, filledBoxesAsText, patchHwpx, patchInput, fallbackPlain, type OrigUnit } from "./patcher.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
 import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
@@ -695,7 +695,7 @@ export async function patchHwp(
       // 본문 문단은 \n(재파싱 방출)과 <br>(편집)로 강제 줄바꿈 표기 규약이 달라 raw 비교가
       // 항상 잔차를 낸다 — 표기를 통일해 완전 적용된 패치를 '잔차'로 오보고하지 않게 한다 (hwp5-2)
       const normBr = (u: MdUnit): MdUnit => ({ ...u, raw: u.raw.replace(/<br\s*\/?\s*>/gi, "\n") })
-      const got = splitMarkdownUnits(reparsed.markdown).map(normBr), want = editedUnits.map(normBr)
+      const got = splitMarkdownUnits(reparsed.markdown).map(normBr), want = filledBoxesAsText(editedUnits).map(normBr)
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)

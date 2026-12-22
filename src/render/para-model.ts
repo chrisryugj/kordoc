@@ -42,8 +42,9 @@ export interface Seg { textpos: number; vertpos: number; horzpos: number; horzsi
  * nb: 묶음 빈칸(hp:nbSpace) — 그리기는 공백, 줄바꿈은 끊지 않는 빈칸(U+00A0). br: 강제 줄바꿈(hp:lineBreak) — 폭 0, 뒤 글은 새 줄.
  * ctrlText: 컨트롤이 그리는 글(주석 머리 번호 "1)" 등 hp:autoNum, 각주·미주 본문 참조 번호) — 줄 채우기에서 그 글의 폭을 차지한다.
  * ctrlSup: 그 글을 위첨자 크기로 잰다(각주·미주 본문 참조 번호). fieldEnd: 필드 끝 컨트롤 — 넘친 줄에도 그 줄 끝에 붙는다.
- * tabRight: 오른쪽 탭(hp:tab type 2) — 그 뒤 글은 탭 자리에 맞춰 놓인다 */
-export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; fieldEnd?: boolean; note?: Element; compose?: Element }
+ * tabRight: 오른쪽 탭(hp:tab type 2) — 그 뒤 글은 탭 자리에 맞춰 놓인다. tabFill: 탭 채움 종류(leader 값 그대로, 없음은 두지 않는다).
+ * shy: 소프트 하이픈(hp:hypen). 줄 가운데선 폭·글 없고, 그 자리에서 줄을 나누면 줄 끝에 "-" 를 그린다 */
+export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; tabFill?: string; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; fieldEnd?: boolean; note?: Element; compose?: Element; shy?: boolean }
 
 /** 렌더 대상 개체 태그 — 이 외(도형류)는 경고 후 생략 */
 /** 양식 컨트롤 — 글자처럼 취급하면 그 크기로 줄을 차지한다(한컴 저장본: 체크 상자 높이 1984 줄 = 1984, 기준선 85%) */
@@ -109,15 +110,16 @@ export function pushTextSlots(t: Element, chars: ParaChar[], prId: string | null
         // inline 컨트롤 8슬롯 — 첫 슬롯에 탭 표지(폭은 planLines 가 탭 정지점으로), 나머지는 필러
         if (del.deleted) pushFillers(chars, 8, prId)
         else {
-          const width = num(el, "width", -1)
-          chars.push({ ch: "", prId, tab: true, ...(width >= 0 ? { tabW: width } : {}), ...(el.getAttribute("type") === "2" ? { tabRight: true } : {}) })
+          const width = num(el, "width", -1), fill = el.getAttribute("leader") ?? ""
+          chars.push({ ch: "", prId, tab: true, ...(width >= 0 ? { tabW: width } : {}), ...(el.getAttribute("type") === "2" ? { tabRight: true } : {}), ...(/^(?:|0|NONE)$/i.test(fill) ? {} : { tabFill: fill }) })
           pushFillers(chars, 7, prId)
         }
       } else if (tag === "titleMark") {
         // 제목 차례 표시도 inline 컨트롤 8슬롯(HWP5 0x08) — 폭 없음. 0슬롯으로 세면 그 문단 줄 경계가 8씩 밀린다
         pushFillers(chars, 8, prId)
       } else if (CHAR_CTRL_1SLOT.has(tag)) {
-        chars.push(del.deleted ? { ch: "", prId } : tag === "nbSpace" ? { ch: " ", prId, nb: true } : tag === "lineBreak" ? { ch: "", prId, br: true } : { ch: tag === "fwSpace" ? "\u2005" : "", prId })
+        chars.push(del.deleted ? { ch: "", prId } : tag === "nbSpace" ? { ch: " ", prId, nb: true } : tag === "lineBreak" ? { ch: "", prId, br: true }
+          : tag === "hypen" || tag === "hyphen" ? { ch: "", prId, shy: true } : { ch: tag === "fwSpace" ? "\u2005" : "", prId })
       } else {
         pushTextSlots(el, chars, prId, depth + 1, del)
       }
@@ -304,6 +306,13 @@ export function paperOrigin(p: Element): [number, number, number] {
   return o
 }
 
+/** 머리말·꼬리말 목록의 문단에 앵커한 개체인가. 그 안에서 용지 기준(PAPER)은 용지가 아니라 머리말·꼬리말 영역이다 */
+function inRunningStory(el: Element): boolean {
+  let list = el.parentNode
+  while (list && ln(list as Element) !== "subList") list = list.parentNode
+  return !!list?.parentNode && /^(header|footer)$/.test(ln(list.parentNode as Element))
+}
+
 /**
  * 문단에 앵커한 떠 있는 개체가 흐름(폭 areaW)에서 차지하는 가로 영역 [왼쪽, 오른쪽]. 바깥 여백까지, 흐름 좌표.
  * 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽, 한컴 PDF 실측). 문단 기준(horzRelTo PARA)은 문단 왼쪽 여백과 문단 폭
@@ -315,7 +324,7 @@ export function floatSpanX(el: Element, width: number, areaW: number, g?: { marg
   const pos = findChildByLocalName(el, "pos"), om = findChildByLocalName(el, "outMargin")
   const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
   const marginL = g?.marginLeft ?? 0, avail = Math.max(1440, Math.floor(areaW / 4) * 4 - marginL - (g?.marginRight ?? 0))
-  const paper = hRel === "PAPER" ? paperOrigin(el) : null
+  const paper = hRel !== "PAPER" ? null : inRunningStory(el) ? [0, 0, areaW] : paperOrigin(el)
   const ho = num(pos, "horzOffset"), base = paper ? -paper[0] : hRel === "PARA" ? marginL : 0, span = paper ? paper[2] : hRel === "PARA" ? avail : areaW
   const x0 = base + (hAlign === "RIGHT" ? span - ho - width : hAlign === "CENTER" ? (span - width) / 2 + ho : ho)
   const omL = num(om, "left"), omR = num(om, "right")
@@ -336,11 +345,6 @@ export const DEFAULT_TAB_HU = 4000
  * 정지점(법제처 서식 "(a)⇥" 실측: 부호폭 + 탭폭 = 내어쓰기). 그 밖엔 저장된 폭(한컴이 조판 때 잰 값 —
  * 문서 고유 탭 정의를 대신한다 — 명시적 0폭도 보존), 없으면 기본 간격 배수.
  */
-/** 선택한 앞머리 폭과 본문까지의 간격. 예약 폭은 원래 글꼴, 실폭은 대체 글꼴까지 반영해 호출부에서 잰다. */
-export function paraHeadAdvance(head: NonNullable<RenderParaGeom["bullet"]>, offsetHeight: number, width: number): number {
-  return width + (head.offsetPct ? Math.trunc(offsetHeight * head.offset / 100) : head.offset)
-}
-
 export function tabAdvance(x: number, firstLine: boolean, geom: RenderParaGeom | undefined, saved?: number): number {
   const hang = geom && geom.marginIntent < 0 ? -geom.marginIntent : 0
   if (firstLine && geom?.autoTabLeft && hang > 0 && x < hang - 0.5) return hang - x

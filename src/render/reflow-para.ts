@@ -3,10 +3,10 @@
  * 감싸기 구역(`WrapZone`)을 피한 줄 배치(`reflowPara`), 그리기 개체 글 높이. XML 도우미 ln·elements·num 도 여기 둔다
  */
 
-import { buildPara, measureTableHeight, tabAdvance, paraHeadAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
+import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
-import { nextParaNumber, type NumberCounters } from "./para-number.js"
-import { simulateWrap, mulDiv, type WrapMode } from "../hwpx/text-metrics.js"
+import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
+import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, DEFAULT_PARA_GEOM, type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf } from "./layout.js"
@@ -108,7 +108,7 @@ export function reflowPara(
   const m = buildPara(p)
   const geom = styles.paraGeom.get(m.paraPrId ?? "") ?? DEFAULT_PARA_GEOM
   // 문단 번호는 조판 캐시가 있는 문단도 센다(뒤 문단 번호가 밀리지 않게)
-  const numText = nextParaNumber(nums, geom)
+  const bu = nextParaHead(nums, geom, p)
   if (m.segs.length > 0) return null // 이미 캐시 있음 — Tier-1 무회귀
 
   // 실텍스트 + UTF-16 유닛 → chars 슬롯 인덱스 매핑 (서로게이트 쌍은 슬롯 1개, 유닛 2개).
@@ -177,6 +177,14 @@ export function reflowPara(
       realIdx.push(i); widths.push(0); spacings.push(0); text += "\n"; x = Math.max(0, -geom.marginIntent)
       continue
     }
+    // 소프트 하이픈(hp:hypen)은 줄을 나눌 수 있는 자리다. 폭은 그 자리에서 나눌 때 줄 끝에 그릴 "-" 몫(줄 가운데선 simulateWrap 이 0 으로 센다)
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF 1쪽: "Gesetz-" / "gebungskompetenz". 나누지 않아 문단마다 한 줄씩 늘고 2쪽이었다)
+    if (c.shy) {
+      const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+      const g = glyphWidth("-", st)
+      realIdx.push(i); widths.push(g.w); spacings.push(g.sp); text += SOFT_HYPHEN_MARK
+      continue
+    }
     if (c.ch === "") continue
     const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
     // 폭 테이블: 고정폭 글꼴(굴림체류)은 전용 클래스 — 함초롬 테이블(한글 0.97em)로 재면 줄당 1~2자
@@ -222,25 +230,18 @@ export function reflowPara(
   // 글머리표: 글자 폭 + 간격(textOffset — % 면 글자 크기의 %)만큼 첫 줄이, autoIndent 면 둘째 줄부터도 좁게 찬다
   // (한컴 저장 lineseg 260문단: 맞는 문단 65 → 235. 간격을 글머리표 폭의 % 로 보면 224)
   // 문단 번호도 같다 — 머리 글("1."·"가)") 폭 + 간격 (한컴 저장본 번호 문단 대조)
-  const bu = geom.bullet ?? (numText && geom.number ? { ch: numText, ...geom.number } : undefined)
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : undefined) ?? domChar
-  let headW = 0
-  // 예약 폭(useInstWidth="0")도 소프트 하이픈은 글꼴 폭 — 한컴 PDF: 휴먼명조 14pt 글머리표 U+00AD + 간격 50% 뒤 글이 14.04pt(0.5em + 7pt), 1em 이면 21pt
-  if (bu) for (const ch of bu.ch) headW += glyphWidth(ch, bst, bu.useInstWidth !== false || ch === "\u00ad").w
-  const bulletW = bu ? paraHeadAdvance(bu, height, headW) : 0
-  const contBullet = bu?.autoIndent ? bulletW : 0
+  const bulletW = bu ? paraHeadWidth(bu, bst).w : 0
   // 칸 subList lineWrap="SQUEEZE"(자간 줄여 한 줄)면 글은 줄을 바꾸지 않는다 — 명시적 줄 나눔만(한컴 저장본 SQUEEZE 칸 문단 4,316개 전부 한 줄, 줄 나눔 있는 35개만 여러 줄).
   // 문단 모양의 한 줄로 입력(breakSetting lineWrap="SQUEEZE")도 같다(한컴 저장본: 돋움체 칸 "(mansikzang@korea.kr)" 10500 이 칸 폭 9680 에 한 줄. 줄 수 +56)
   const squeeze = (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE" || !!geom.squeeze
   const NO_WRAP = 1e9
-  // 2024 이전 판은 들여쓰기와 글머리표 몫 중 큰 쪽만 첫 줄을 좁힌다(한컴 2022 저장본·2022 재조판: 들여쓰기 295·글머리표 1356 문단이 45251 + 295 폭에 한 줄),
-  // 2024 는 둘을 더한다(2024 저장 글머리표 문서)
   // 들여쓰기가 줄 폭 이상이면 한컴은 들여쓰기를 두지 않는다(한컴 저장본: 들여쓰기 32580 문단이 폭 6108 칸에 "담당 공무원" 한 줄)
-  const intentPos = geom.marginIntent >= avail ? 0 : Math.max(0, geom.marginIntent)
-  const firstWrapWidth = squeeze ? NO_WRAP : Math.max(500, avail - (styles.before2024 && bulletW > 0 ? Math.max(intentPos, bulletW) : intentPos + bulletW))
+  const leads = lineLeads(geom.marginIntent >= avail ? 0 : geom.marginIntent, bu, bulletW)
+  const firstWrapWidth = squeeze ? NO_WRAP : Math.max(500, avail - leads.first)
   // 한글 2024 저장본의 번호·글머리표 문단은 공백 압축(condense) 없이 채운다(같은 문서를 압축 0 으로 바꿔 다시 조판하면 저장본 줄 나눔과 같다) —
   // 초기 빌드(early2024)는 압축한다
-  const condenseUse = !styles.before2024 && !styles.early2024 && (geom.number || geom.bullet) ? 0 : geom.condense
+  const condenseUse = !styles.before2024 && !styles.early2024 && (geom.number || geom.bullet || geom.outline) ? 0 : geom.condense
   for (const r of rightTabFit) {
     const edge = avail - bulletW
     if (r.x + widths[r.wi] + r.after > edge && edge - r.x - r.after >= 0) widths[r.wi] = edge - r.x - r.after
@@ -249,8 +250,8 @@ export function reflowPara(
   // (한컴 저장본 내어쓰기 문단 수천 개 전부 둘째 줄 horzpos = 왼쪽 여백 — 그리기가 내어쓰기만큼 민다)
   const contSegWidth = avail
   // 내어쓰기로 남는 폭이 한 글자도 안 되면(칸 7496 에 −10152) 한컴은 둘째 줄부터도 온 폭으로 채운다 — 폭 500 으로 묶으면 한 글자씩 끊긴다
-  const hang = avail + Math.min(0, geom.marginIntent) - contBullet
-  const contWidth = squeeze ? NO_WRAP : hang < height ? avail - contBullet : hang
+  const hang = avail - leads.cont
+  const contWidth = squeeze ? NO_WRAP : hang < height ? avail - (bu?.autoIndent ? bulletW : 0) : hang
   const contHorz = marginL
 
   // 문단 paraPr의 breakSetting이 있으면 그 선언(어절/글자)을 따르고, 없으면 호출자 모드
@@ -340,6 +341,10 @@ export function reflowPara(
         // 틀 표(sz 67886) 아래 앵커 줄 68223, 쪽을 되돌린 다음 줄은 표 끝 쪽(렌더 앞 패스가 표 끝 쪽으로 보낸다). 잰 높이로 밀어 앵커 줄이 203953 에 갔다.
         // 글 없는 앵커 문단 뒤 문단은 종전대로 잰 높이 아래(한컴 저장본: 줄 7128 아래 두 쪽 표 97352 뒤 문단이 표 끝 쪽 37892)
         const effTB = o.tag === "tbl" && (o.el.getAttribute("pageBreak") ?? "NONE") !== "NONE" && pageH > 0 && outT + effH + outB > pageH && o.height > 0 ? o.height : effH
+        // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓이지 않고 제 오프셋 자리라(위로 올린 오프셋도 그대로) 앵커 줄은 그 바닥들 가운데 가장 아래 밑이다
+        // (rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 표 B(−2000 + 6566)·C(0 + 3166) 뒤 제목 줄이 4566. 높이 합 9732 아래에 두었다)
+        const free = pos?.getAttribute("flowWithText") === "0"
+        if (free && voRaw <= 0 && textish) { lineFloats.push({ index: o.index, h: Math.max(0, voRaw + outT + effTB + outB), overlap: true }); continue }
         if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
@@ -432,7 +437,11 @@ export function reflowPara(
   const boxAt = (i: number): [number, number] | undefined => {
     if (!zones.length) return undefined
     if (i in lineBox) return lineBox[i]
-    const y0 = textStartV + i * pitch, y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
+    // 앞 줄의 글자처럼 놓은 개체가 줄을 키웠으면 이 줄은 그만큼 아래다(rhwp issue8282 tac_picture_square_* 한컴 2020 PDF: 그림 4447 줄 뒤 둘째 줄 5047.
+    // 줄 간격씩만 세어 용지 기준 어울림 그림 바닥 4749 위로 보고 둘째·셋째 줄까지 좁혔다). 키운 줄만 훑는다(collisionHeights 는 그런 줄에만 든다)
+    let y0 = textStartV + i * pitch
+    for (const j in collisionHeights) if (+j < i) y0 += Math.max(0, collisionHeights[+j] - height)
+    const y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
     let free: Array<[number, number]> = [[marginL, marginL + avail]], hit = false, flow = "BOTH_SIDES"
     for (const z of zones) {
       if (!(y1 > z.top && y0 < z.bottom)) continue
@@ -457,7 +466,7 @@ export function reflowPara(
         // 한글 2024 는 왼쪽 어울림 개체가 깎은 줄에서 개체 오른쪽에 문단 왼쪽 여백을 한 번 더 띄운다 — 저장 horzpos 는 개체 끝 그대로
         // (2024 저장본: 왼쪽 여백 850 문단, 개체 끝 2269·폭 35149 줄 넷의 나눔이 모두 폭 34299 로만 맞는다. 같은 문서의 한글 2022 재조판은 35149)
         const w = b ? b[1] - (!styles.before2024 && b[0] > marginL ? marginL : 0) : avail
-        return Math.max(500, i === 0 ? w - intentPos - bulletW : w + Math.min(0, geom.marginIntent) - contBullet)
+        return Math.max(500, w - (i === 0 ? leads.first : leads.cont))
       }
     : undefined
   const own = zones.slice(zoneStart)

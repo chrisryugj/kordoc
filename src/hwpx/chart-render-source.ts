@@ -8,7 +8,7 @@ import type { HwpxChartParts } from "./chart-parts.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { oleHoldsChart } from "../hwp5/ole-chart.js"
 import { createXmlParser, utf8Text, type WalkCtx } from "./parser-shared.js"
-import { inheritMasterParity, masterPageIds, masterStories, runningStories } from "./running-stories.js"
+import { inheritMasterParity, masterPageIds, masterStories, runningStories, sectionPageNumbers } from "./running-stories.js"
 import { DELETABLE_OBJECT_TAGS, orphanDeleteBegins } from "./section-shape.js"
 import { tablePageMeta } from "./table-page-meta.js"
 import { stripDtd } from "../utils.js"
@@ -113,7 +113,11 @@ export class HwpxChartRenderSource {
   private readonly proxyIds = new Map<string, number>()
   private sharedProxy = false
   private readonly anchorPages = new Map<number, Map<number, number>>()
-  private readonly sectionStories = new Map<number, ReturnType<typeof runningStories>>()
+  /** 구역마다 쪽 범위와 머리말·꼬리말 정의(렌더와 같은 기준: 찍는 쪽 번호의 홀짝, 앞 구역 정의 잇기) */
+  private readonly sectionPages: Array<{ section: number; from: number; through: number; stories: ReturnType<typeof runningStories> }> = []
+  /** 앞 구역까지의 끝 쪽 번호와 이어 쓸 머리말·꼬리말 정의 */
+  private pageNumBase = 0
+  private runningCarry: Element[] = []
   private readonly masterSections: MasterSection[] = []
 
   constructor(private readonly zip: JSZip, private readonly parts: HwpxChartParts) {}
@@ -187,10 +191,13 @@ export class HwpxChartRenderSource {
         properties, from, through: (sectionStarts[index + 1]?.from ?? endPage + 1) - 1,
         refs: masterPageIds(properties, el => hidden.has(el)),
       })).filter(part => part.refs.length)
-      const repeats = candidates.some(item => item.repeat)
-      if (repeats || masterParts.length) {
-        const stories = runningStories(root, startPage, pageOf, el => hidden.has(el))
-        if (repeats) this.sectionStories.set(section, stories)
+      // 머리말·꼬리말은 모든 구역에서 센다: 다음 구역이 이 구역 정의를 이어 쓰고 쪽 번호도 잇는다
+      const numberOf = sectionPageNumbers(root, p => ctx.paraPage?.get(p) ?? 0, el => hidden.has(el), this.pageNumBase)
+      const stories = runningStories(root, startPage, pageOf, el => hidden.has(el), this.runningCarry, page => numberOf(page - startPage))
+      this.runningCarry = stories.carry()
+      this.pageNumBase = numberOf(endPage - startPage)
+      this.sectionPages.push({ section, from: startPage, through: endPage, stories })
+      if (masterParts.length) {
         for (const { properties, from, through, refs } of masterParts) {
           const hides = stories.pageHiding(from, properties)
           const hiddenPages = new Set<number>()
@@ -405,6 +412,17 @@ export class HwpxChartRenderSource {
     return out
   }
 
+  /** 머리말·꼬리말 정의가 걸린 쪽과 그 구역(정의한 쪽부터, 뒤 구역이 이어 쓴 쪽까지). 쪽 순서 */
+  private repeatPages(repeat: Repeat): Array<{ page: number; section: number }> {
+    const out: Array<{ page: number; section: number }> = []
+    for (const { section, from, through, stories } of this.sectionPages) {
+      for (let page = Math.max(from, repeat.from); page <= Math.min(through, MAX_PAGES); page++) {
+        if (stories.active(repeat.kind, page) === repeat.el) out.push({ page, section })
+      }
+    }
+    return out
+  }
+
   async prepare(
     pagination: Required<Pick<DocumentMetadata, "pageMode" | "pageCount">>,
     pages: ParseOptions["pages"],
@@ -416,22 +434,15 @@ export class HwpxChartRenderSource {
     if (wanted?.size === 0) return { charts, legacy: null }
     const masters = await this.inspectMasters(pagination.pageMode, wanted)
     for (const item of this.candidates) {
-      if (pagination.pageMode === "section" && item.repeat) {
-        const repeating = item.repeat
-        const stories = this.sectionStories.get(item.section)
-        let visible = false
-        for (let page = repeating.from; page <= Math.min(repeating.through, MAX_PAGES); page++) {
-          if (stories?.active(repeating.kind, page) === repeating.el) { visible = true; break }
-        }
-        if (!visible) continue
-      }
-      const region = pagination.pageMode === "section"
-        ? { from: item.section, through: item.section }
-        : item.repeat ?? item.tableHeader ?? { from: item.page, through: item.page }
-      for (let page = region.from; page <= Math.min(region.through, MAX_PAGES); page++) {
+      // 머리말·꼬리말 차트는 그 정의가 걸린 쪽(뒤 구역이 이어 쓴 쪽 포함), 구역 단위면 그 쪽들의 구역
+      const places = item.repeat ? this.repeatPages(item.repeat) : undefined
+      const region = item.tableHeader ?? { from: item.page, through: item.page }
+      const targets = pagination.pageMode === "section"
+        ? (places ? [...new Set(places.map(place => place.section))] : [item.section])
+        : places ? places.map(place => place.page) : Array.from({ length: Math.max(0, Math.min(region.through, MAX_PAGES) - region.from + 1) }, (_, k) => region.from + k)
+      for (const page of targets) {
+        if (page > MAX_PAGES) break
         if (pagination.pageMode !== "section" && item.tableHeader && !item.tableHeader.pages.has(page)) continue
-        if (pagination.pageMode !== "section" && item.repeat &&
-          this.sectionStories.get(item.section)?.active(item.repeat.kind, page) !== item.repeat.el) continue
         if (wanted && !wanted.has(page)) continue
         if (item.kind === "chart") {
           charts.push({ ...item.payload, pageNumber: page })

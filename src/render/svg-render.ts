@@ -31,12 +31,14 @@ import { parseRenderStyles, hwpxAppMajor, hwpxAppBuild, hwpxXmlVersion, type Ren
 import { hasKoPubSubst, kopubSubstituted } from "./font-env.js"
 import { RegionCollector, type RenderRegion, type RenderScene } from "./scene.js"
 import { ln, elements, findFirst, buildPara } from "./para-model.js"
-import { readSectionGeom, sniffMime, pixelLimitWarning, pruneDeepElements, splitSectionParts } from "./section-prep.js"
+import { readSectionGeom, sniffMime, pruneDeepElements, splitSectionParts } from "./section-prep.js"
+import { PageImages, MAX_IMAGE_BYTES, svgDefText, type ImageLimits, type RasterPage } from "./page-images.js"
+import type { PackedImage } from "../image/packed.js"
 import { inheritMasterParity, masterPageIds } from "../hwpx/running-stories.js"
 import { blankSection } from "../hwpx/page-dom.js"
-import { readZipEntry } from "../hwpx/parser-shared.js"
+import { packedZipEntry, readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
-import { pt, ptNum, MAX_COPY_CHARS, MAX_SVG_CHARS, spendSvg, svgDefText, imageDataUri, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
+import { pt, ptNum, MAX_COPY_CHARS, MAX_SVG_CHARS, spendSvg, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { brushImageRefs, collectRefs, pickDefs, type PaintHost } from "./fill-paint.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
 import { renderSectionToPages, pageFieldsIn, type RenderedSection } from "./svg-section.js"
@@ -46,7 +48,7 @@ export { escapeXml } from "./svg-content.js"
 export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, type ParaModel, type ExtentMemo } from "./para-model.js"
 
 export interface RenderSvgOptions {
-  /** 이미지 1장당 허용 최대 바이트 (기본 40MB) */
+  /** 이미지 1장당 허용 최대 바이트 (푼 크기, 기본 200MB) */
   maxImageBytes?: number
   /** 이미지 1장의 머리에 적힌 화소 수 상한(넘으면 빼고 경고). 기본 없음(SVG·HTML 은 그림을 풀지 않고 싣는다).
    *  renderDocument 는 그림을 화소대로 푸는 PNG·JPEG·PDF 형식에 MAX_PIXELS(3,600만, PDF 그림 경로와 같은 값)를 건다 */
@@ -90,9 +92,10 @@ export interface InternalRender {
   warnings: string[]
   stats: Ctx["stats"]
   regions: RenderRegion[]
+  imageLimits: ImageLimits
 }
 
-/** 이미지 참조(binaryItemIDRef) → 그림 원본(바이트·MIME). 심볼 id 는 렌더 중 발급, data URI 는 쪽 조립 때 */
+/** 이미지 참조(binaryItemIDRef) → 압축된 채로 든 그림. 심볼 id 는 렌더 중 발급, 풀기와 data URI 는 쪽 조립 때 */
 export type RenderImages = Ctx["images"]
 
 /** 렌더할 구역 DOM — HWPX section*.xml 또는 HWP5 어댑터가 합성한 동형 DOM (hwp5-scene) */
@@ -107,6 +110,7 @@ export interface SectionRoot {
 export interface SectionRenderInput {
   styles: RenderStyles
   images: RenderImages
+  imageLimits: ImageLimits
   /** 로딩 단계 경고를 이어받아 렌더 경고를 누적한다 */
   warnings: string[]
   reflow: boolean
@@ -162,13 +166,13 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     ctxBase.pageBase += pages.length
   }
   if (rendered.length === 0) throw new KordocError("렌더할 구역이 없습니다")
-  return { sections: rendered, defs: ctxBase.defs, warnings: input.warnings, stats: ctxBase.stats, regions: ctxBase.regions.regions }
+  return { sections: rendered, defs: ctxBase.defs, warnings: input.warnings, stats: ctxBase.stats, regions: ctxBase.regions.regions, imageLimits: input.imageLimits }
 }
 
 const SVG_FONT_FAMILY = `'HCR Batang','함초롬바탕','Hancom Batang',AppleMyungjo,'Noto Serif CJK KR',serif`
 
-/** 쪽을 꺼낸 뒤에도 들고 있는 그림 data URI 글자 수 상한(6M 자, 그림 4.5MB 남짓). 넘으면 놓는다 */
-const KEEP_URI_CHARS = 6 * 1024 * 1024
+/** 렌더 옵션 → 그림 상한 */
+export const imageLimitsOf = (options?: RenderSvgOptions): ImageLimits => ({ maxBytes: options?.maxImageBytes ?? MAX_IMAGE_BYTES, maxPixels: options?.maxImagePixels })
 
 /**
  * HWPX(한컴 저장본) → 구역별 페이지 버퍼. 조판 캐시(linesegarray)가 없는 구역은 reflow 옵션으로
@@ -176,8 +180,6 @@ const KEEP_URI_CHARS = 6 * 1024 * 1024
  */
 async function renderHwpxInternal(input: ArrayBuffer | Uint8Array, options?: RenderSvgOptions): Promise<InternalRender> {
   // 압축폭탄 가드 — 파서 진입점과 동일하게 압축해제 전 central directory 선언 크기를 검사한다.
-  // 렌더 이미지 캡은 f.async 로 엔트리를 전량 압축해제한 뒤에야 크기를 보므로, 단일 BinData
-  // 압축폭탄(수 GB 선언)이 캡을 우회해 OOM 을 유발하던 것을 원천 차단한다 (reflow-1).
   const ab = input instanceof Uint8Array
     ? input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer
     : input
@@ -199,16 +201,20 @@ export interface HwpxPartReader {
   /** 파트 이름(폴더 항목 빼고, ZIP 항목 차례) */
   names: string[]
   text(name: string): Promise<string>
-  bytes(name: string): Promise<Uint8Array>
-  /** bytes 와 같되 풀린 크기가 max 를 넘으면 바이트를 쥐지 않고 그 크기만 낸다(그림 한 장 상한에 걸릴 그림) */
-  bytesUpTo?(name: string, max: number): Promise<Uint8Array | number>
+  /** 그림 파트: 압축된 채로 든다(다 푸는 것은 쪽 SVG 를 조립할 때). 같은 바이트를 가리키는 파트에는 늘 같은 객체를 준다 */
+  image(name: string): PackedImage | Promise<PackedImage>
 }
 
 function zipPartReader(zip: JSZip): HwpxPartReader {
+  const images = new Map<string, Promise<PackedImage>>()
   return {
     names: Object.keys(zip.files).filter(n => !zip.files[n].dir),
     text: name => readZipEntry(zip.file(name)!, "text"),
-    bytes: name => readZipEntry(zip.file(name)!, "uint8array"),
+    image: name => {
+      let img = images.get(name)
+      if (!img) images.set(name, img = packedZipEntry(zip.file(name)!))
+      return img
+    },
   }
 }
 
@@ -226,7 +232,6 @@ async function renderHwpxZip(zip: JSZip, options?: RenderSvgOptions): Promise<In
 
 /** HWPX 파트 → 구역 조판 */
 async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions): Promise<InternalRender> {
-  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
   const exists = new Set(src.names)
   const named = (re: RegExp): string[] => src.names.filter(n => re.test(n))
   // 모든 구역 파일 (section0, section1, … — 파서와 같은 번호 순. 이름 정렬이면 section10 이 section2 앞에 온다)
@@ -243,6 +248,12 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     ? parseRenderStyles(headXml, { appMajor, appBuild, xmlVersion })
     : { charPr: new Map(), paraAlign: new Map(), paraGeom: new Map(), borderFill: new Map() }
   if (!headFile) warnings.push("header.xml 없음 — 기본 스타일로 렌더")
+  // header 의 구역 수(secCnt)가 구역 파일보다 적으면 한컴은 그 수만큼만 연다(rhwp hwpx-02 한컴 PDF 5쪽: secCnt 1 에 구역 파일 둘, 둘째 구역 글이 PDF 에 없다)
+  const secCnt = Number(/<(?:\w+:)?head\b[^>]*?\bsecCnt="(\d+)"/.exec(headXml ?? "")?.[1] ?? 0)
+  if (secCnt > 0 && secCnt < secFiles.length) {
+    warnings.push(`header 구역 수 ${secCnt} 보다 구역 파일이 많아(${secFiles.length}) 뒤 구역은 그리지 않음`)
+    secFiles.length = secCnt
+  }
 
   // 구역 XML 선로딩 + 크기 가드
   const secXmls: string[] = []
@@ -290,55 +301,46 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     for (const m of man.matchAll(/<[^>]*\bid="([^"]+)"[^>]*\bhref="(BinData\/[^"]+)"[^>]*>/g)) binmap.set(m[1], m[2])
     for (const m of man.matchAll(/<[^>]*\bhref="(BinData\/[^"]+)"[^>]*\bid="([^"]+)"[^>]*>/g)) binmap.set(m[2], m[1])
   }
-  // 참조된 이미지만 선로딩 — 전 구역 ref 합집합 (DOM 워크 전에 async 구간 종료).
-  // 장당 캡(maxImg) 외에 개수·누적 바이트 캡 — distinct 다수/대형 반복 참조로
-  // 렌더 경로에서만 OOM 가능하던 구멍(파서 경로의 ZIP bomb 가드에 상응)
-  const MAX_IMAGE_REFS = 256
-  const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
+  // 참조된 이미지를 압축된 채로 모은다 — 전 구역 ref 합집합 (DOM 워크 전에 async 구간 종료). 푸는 양·내보내는 양의 상한은 조립할 때(page-images.ts)
   const images: Ctx["images"] = new Map(), wmf = newWmfBudget(warnings)
+  // 참조 여럿이 같은 그림을 가리키면 하나를 함께 쓴다: 머리도 크기도 한 번만 구하고 심볼 하나로 싣는다(참조 10만 개가 그림 하나를 가리키는
+  // 478KB 문서에서 참조마다 머리를 풀면 조판이 20초였다)
+  const shared = new Map<PackedImage, RenderImage>()
   const refs = new Set<string>()
   for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/binaryItemIDRef="([^"]+)"/g)) refs.add(m[1])
-  // 칸·표·쪽 배경 그림(header 의 borderFill)은 본문이 쓰는 서식 것만, 본문 그림 뒤에
-  if ([...styles.borderFill.values()].some(bf => bf.brush?.image)) {
+  // 칸·표·쪽·문단 배경 그림(header 의 borderFill)과 그림 글머리표는 본문이 쓰는 서식 것만, 본문 그림 뒤에
+  if ([...styles.borderFill.values()].some(bf => bf.brush?.image) || [...styles.paraGeom.values()].some(g => g.bullet?.image)) {
     const used = new Set<string>()
-    for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/\bborderFillIDRef="([^"]+)"/g)) used.add(m[1])
+    for (const xml of [...secXmls, ...masterXmls]) {
+      for (const m of xml.matchAll(/\bborderFillIDRef="([^"]+)"/g)) used.add(m[1])
+      for (const m of xml.matchAll(/\bparaPrIDRef="([^"]+)"/g)) {
+        const g = styles.paraGeom.get(m[1]), ref = g?.bullet?.image?.brush?.image?.ref
+        if (g?.border) used.add(g.border.fillId)
+        if (ref) refs.add(ref)
+      }
+    }
     for (const ref of brushImageRefs(styles.borderFill, used)) refs.add(ref)
   }
-  let totalImgBytes = 0
-  // 개수 한도는 찾지 못한 참조까지 시도한 참조를 센다. 이름 휴리스틱이 훑는 BinData 항목 목록은 한 번만 만든다.
+  // 매니페스트에 없는 참조는 파일 이름으로 찾는다. 찾아보는 참조 수에 한도를 두고, 훑는 BinData 항목 목록은 한 번만 만든다.
   // 찾지 못한 참조 20만 개가 참조마다 정규식을 새로 만들어 ZIP 항목 전체를 훑었다(항목 490개에 8.4초)
+  const MAX_NAME_LOOKUPS = 256
   const binNames = named(/BinData\//i)
-  let tried = 0
+  let lookups = 0
   for (const ref of refs) {
-    if (tried++ >= MAX_IMAGE_REFS) {
-      warnings.push(`이미지 ${refs.size}종 중 ${MAX_IMAGE_REFS}종만 로딩 — 개수 한도 초과분 생략`)
-      break
-    }
     let href = binmap.get(ref)
-    if (!href) {
+    if (!href && lookups++ < MAX_NAME_LOOKUPS) {
       const re = new RegExp(`BinData/.*${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i")
       href = binNames.find(n => re.test(n))
     }
     if (!href) continue
     const f = exists.has(href) ? href : exists.has("Contents/" + href) ? "Contents/" + href : undefined
     if (!f) continue
-    // 한 장 상한을 넘는 그림은 바이트 없이 풀린 크기만 온다(bytesUpTo)
-    const got = src.bytesUpTo ? await src.bytesUpTo(f, maxImg) : await src.bytes(f)
-    const bytes = typeof got === "number" ? { length: got } : got
-    if (bytes.length > maxImg) {
-      warnings.push(`이미지 ${href} ${(bytes.length / 1048576).toFixed(1)}MB — 한도 초과로 생략`)
-      continue
-    }
-    if (!(bytes instanceof Uint8Array)) continue
-    const overPixels = options?.maxImagePixels ? pixelLimitWarning(href, bytes, options.maxImagePixels) : undefined
-    if (overPixels) { warnings.push(overPixels); continue }
-    if (totalImgBytes + bytes.length > MAX_TOTAL_IMAGE_BYTES) {
-      warnings.push(`이미지 누적 ${Math.round(MAX_TOTAL_IMAGE_BYTES / 1048576)}MB 한도 초과 — 이후 생략`)
-      break
-    }
-    totalImgBytes += bytes.length
-    images.set(ref, { bytes, mime: sniffMime(href, bytes), wmf })
+    const packed = await src.image(f)
+    let image = shared.get(packed)
+    if (!image) shared.set(packed, image = { ...packed, name: href, mime: sniffMime(href, packed.head), wmf })
+    images.set(ref, image)
   }
+  if (lookups > MAX_NAME_LOOKUPS) warnings.push(`이미지 ${refs.size}종 중 ${refs.size - lookups + MAX_NAME_LOOKUPS}종만 로딩: 이름으로 찾는 개수 한도 초과분 생략`)
 
   // 구역 XML → DOM. 조판 캐시 없는 구역은 reflow 옵션이 없으면 생략
   const roots: SectionRoot[] = []
@@ -375,7 +377,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     }
     throw new KordocError("렌더할 구역이 없습니다 — HWPX가 손상되었을 수 있습니다")
   }
-  return renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
+  return renderSectionRoots(roots, { styles, images, imageLimits: imageLimitsOf(options), warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
 }
 
 /**
@@ -384,6 +386,15 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
  * 렌더 가능한 구역이 하나도 없으면 KordocError.
  */
 export async function renderHwpxToSvg(input: ArrayBuffer | Uint8Array, options?: RenderSvgOptions): Promise<RenderSvgResult> {
+  const { svg, raster: _raster, ...rest } = await layoutHwpxStack(input, options)
+  return { svg: svg(), ...rest }
+}
+
+/** 1쪽부터 n 쪽까지 */
+const pagesTo = (n: number): Set<number> => new Set(Array.from({ length: n }, (_, i) => i + 1))
+
+/** renderHwpxToSvg 의 조판까지. 크기는 바로 알고, 문서 그림을 모두 푸는 조립은 부를 때 한다(쌓은 그림이 너무 길면 쓰지 않는 쪽이 있다) */
+export async function layoutHwpxStack(input: ArrayBuffer | Uint8Array, options?: RenderSvgOptions): Promise<Omit<RenderSvgResult, "svg"> & { svg: () => string; raster: () => RasterPage }> {
   const r = await renderHwpxInternal(input, options)
   // 전 구역 페이지를 세로 스택으로 조립 (구역마다 page 크기 상이 가능 → 구역별 clip)
   const GAP = 2400 // 페이지 사이 시각 간격 (24pt)
@@ -408,10 +419,15 @@ export async function renderHwpxToSvg(input: ArrayBuffer | Uint8Array, options?:
   const totalH = Math.max(0, y - GAP)
 
   // width/height는 pt 단위 명시 — 단위 없는 px로 두면 A4 실물(96dpi 기준)보다 25% 작게 보인다 (v3.10.1)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(maxPW)} ${pt(totalH)}" width="${pt(maxPW)}pt" height="${pt(totalH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve">\n` +
-    `<defs>${clipDefs.join("")}${r.defs.map(d => svgDefText(d)).join("")}</defs>\n` +
+  const build = (uri: (img: RenderImage) => string | null): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(maxPW)} ${pt(totalH)}" width="${pt(maxPW)}pt" height="${pt(totalH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve">\n` +
+    `<defs>${clipDefs.join("")}${r.defs.reduce<string>((s, d) => s + svgDefText(d, uri), "")}</defs>\n` +
     `${groups.join("\n")}\n</svg>`
-  return { svg, width: Math.round(maxPW) / 100, height: Math.round(totalH) / 100, pageCount: pageNo, warnings: r.warnings, stats: r.stats, regions: r.regions }
+  const images = new PageImages(r.imageLimits, r.warnings, r.stats), all = pagesTo(pageNo)
+  return {
+    svg: () => images.output(all, build), raster: () => images.raster(all, build),
+    width: Math.round(maxPW) / 100, height: Math.round(totalH) / 100, pageCount: pageNo, warnings: r.warnings, stats: r.stats, regions: r.regions,
+  }
 }
 
 /** 페이지별 독립 SVG 산출 — RenderScene 과 선택 페이지의 standalone SVG (#75 Task 3) */
@@ -421,6 +437,8 @@ export interface HwpxPagesResult {
   pageSvgs: Map<number, string>
   /** 아무 쪽(1-based)이나 그때 조립한다 — 조판을 다시 하지 않는다. 없는 쪽은 undefined */
   pageSvg: (page: number) => string | undefined
+  /** pageSvg 와 같은 쪽을 래스터용으로: 그림은 글에 싣지 않고 파일로 낸다 */
+  rasterPage: (page: number) => RasterPage | undefined
   /** 한 문서에 함께 싣는 쪽 SVG(레이아웃 HTML·PDF). 쪽은 그림 심볼·defs 없이 #binN 참조만, defs 는 그 쪽들이 쓰는 것을 한 번만 */
   sharedPageSvgs: (pages: number[]) => { svgs: Map<number, string>; defs: string }
 }
@@ -439,67 +457,54 @@ export function assemblePageSvgs(
   const pageSvgs = new Map<number, string>()
   const located: Array<{ rs: RenderedSection; buf: string[] }> = []
   const pageCount = r.sections.reduce((n, rs) => n + rs.pages.length, 0)
-  const chosen = typeof select === "function" ? select(pageCount) : select
-  // 그림 심볼은 본문이 쓰는 것만 골라 그때 data URI 로 푼다(장면은 그림 원본만 든다). 바로 앞에 조립한 쪽의 data URI 만 들어 두어
-  // 모든 쪽에 같은 그림이 있는 문서가 쪽마다 base64 를 다시 만들지 않게 한다(16,384쪽 모두 3.9MB 그림: 전 쪽 SVG 65.7초 → 102.5초였다)
-  let lastUris = new Map<RenderImage, string>()
-  const usedDefs = (used: Set<string>) => {
-    const uris = new Map<RenderImage, string>()
-    const uri = (img: RenderImage) => { let s = uris.get(img) ?? lastUris.get(img); if (s === undefined) s = imageDataUri(img); uris.set(img, s); return s }
-    const out = pickDefs(r.defs, used).map(d => svgDefText(d, uri))
-    lastUris = uris
-    return out
-  }
-  /** shared 를 받으면(한 문서에 함께 싣는 쪽) 쓰는 그림 심볼을 거기 모으고 쪽에는 defs 를 싣지 않는다 */
-  const build = (rs: RenderedSection, buf: string[], pageNo: number, shared?: Set<string>) => {
+  const chosen = (typeof select === "function" ? select(pageCount) : select) ?? pagesTo(pageCount)
+  // 그림은 본문이 쓰는 것만 골라 그때 푼다(장면은 압축된 채로 든다). defs 글은 += 로 잇는다: 여러 쪽이 같은 그림 글을 함께 쓴다
+  // (쪽마다 다시 만들거나 join 으로 베끼면 6MB 그림 두 장이 번갈아 나오는 150쪽의 SVG 가 1.2GB 였다)
+  const stats: RenderScene["stats"] = { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes }
+  const images = new PageImages(r.imageLimits, r.warnings, stats)
+  const usedDefs = (used: Set<string>, uri: (img: RenderImage) => string | null): string => pickDefs(r.defs, used).reduce<string>((s, d) => s + svgDefText(d, uri), "")
+  /** uri 없이 부르면(한 문서에 함께 싣는 쪽) 쓰는 그림 id 를 used 에 모으기만 하고 쪽에는 defs 를 싣지 않는다 */
+  const build = ({ rs, buf }: { rs: RenderedSection; buf: string[] }, pageNo: number, uri?: (img: RenderImage) => string | null, used = new Set<string>()) => {
     const body = buf.join("\n")
-    const used = shared ?? new Set<string>()
     collectRefs(body, used)
-    const defs = shared ? [] : usedDefs(used)
     const clipId = `pgclip${pageNo}`
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +
-      `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${defs.join("")}</defs>\n` +
+      `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${uri ? usedDefs(used, uri) : ""}</defs>\n` +
       `<rect width="${pt(rs.PW)}" height="${pt(rs.pageH)}" fill="white"/>\n` +
       `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`
   }
-  let pageNo = 0
-  for (const rs of r.sections) {
-    for (const buf of rs.pages) {
-      pageNo++
-      located.push({ rs, buf })
-      pages.push({ page: pageNo, width: ptNum(rs.PW), height: ptNum(rs.pageH) })
-      if (chosen && !chosen.has(pageNo)) continue
-      pageSvgs.set(pageNo, build(rs, buf, pageNo))
+  images.output(chosen, uri => {
+    let pageNo = 0
+    for (const rs of r.sections) {
+      for (const buf of rs.pages) {
+        pageNo++
+        located.push({ rs, buf })
+        pages.push({ page: pageNo, width: ptNum(rs.PW), height: ptNum(rs.pageH) })
+        if (!chosen.has(pageNo)) continue
+        pageSvgs.set(pageNo, build({ rs, buf }, pageNo, uri))
+      }
     }
-  }
-  // 조립을 마치면 큰 data URI 는 놓는다: 장면을 들고 쪽을 그때그때 꺼내는 쪽(layoutDocument)이 마지막 쪽 그림의 base64 를 계속 들고 있었다
-  // (그림 64MB 쪽을 꺼낸 뒤 85MB). 작은 것(KEEP_URI_CHARS 이하)은 두어 다음 쪽이 같은 그림을 다시 base64 로 만들지 않게 한다
-  // (모든 쪽에 3.9MB 그림이 든 16,384쪽 문서를 쪽마다 꺼내면 쪽마다 5.2M 자를 다시 만들었다)
-  const settle = (): void => {
-    let n = 0
-    for (const s of lastUris.values()) n += s.length
-    if (n > KEEP_URI_CHARS) lastUris = new Map()
-  }
-  settle()
+  })
+  const pageAt = (n: number) => Number.isInteger(n) ? located[n - 1] : undefined
   const pageSvg = (n: number) => {
-    const at = Number.isInteger(n) ? located[n - 1] : undefined
-    if (!at) return undefined
-    const svg = build(at.rs, at.buf, n)
-    settle()
-    return svg
+    const at = pageAt(n)
+    return at && images.output(new Set([n]), uri => build(at, n, uri))
+  }
+  const rasterPage = (n: number): RasterPage | undefined => {
+    const at = pageAt(n)
+    return at && images.raster(new Set([n]), slot => build(at, n, slot))
   }
   // 쪽마다 그림 data URL 을 다시 실으면 30MB 그림을 20쪽에서 쓰는 문서의 HTML 이 문자열 상한을 넘었다(RangeError)
   const sharedPageSvgs = (nums: number[]) => {
     const used = new Set<string>(), svgs = new Map<number, string>()
-    for (const n of nums) { const at = Number.isInteger(n) ? located[n - 1] : undefined; if (at) svgs.set(n, build(at.rs, at.buf, n, used)) }
-    const defs = usedDefs(used).join("")
-    settle()
-    return { svgs, defs }
+    for (const n of nums) { const at = pageAt(n); if (at) svgs.set(n, build(at, n, undefined, used)) }
+    return { svgs, defs: images.output(new Set(nums), uri => usedDefs(used, uri)) }
   }
-  const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats: { texts: r.stats.texts, tables: r.stats.tables, images: r.stats.images, shapes: r.stats.shapes } }
+  const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats }
   // 함수는 열거하지 않는다 — 결과를 통째로 견주거나(deepEqual) JSON 으로 내보내는 쪽이 그대로 돈다
   const out = { scene, pageSvgs } as HwpxPagesResult
   Object.defineProperty(out, "pageSvg", { value: pageSvg, enumerable: false })
+  Object.defineProperty(out, "rasterPage", { value: rasterPage, enumerable: false })
   Object.defineProperty(out, "sharedPageSvgs", { value: sharedPageSvgs, enumerable: false })
   return out
 }

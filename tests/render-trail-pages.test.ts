@@ -15,6 +15,8 @@ async function docWith(after: string, sections: string[] = []): Promise<Uint8Arr
   const first = sec0.replace(/<\/hp:p>/, `${seg(0)}</hp:p>`).replace("</hs:sec>", `${after}</hs:sec>`)
   zip.file("Contents/section0.xml", first)
   sections.forEach((s, i) => zip.file(`Contents/section${i + 1}.xml`, s))
+  // header 구역 수도 맞춘다(한컴은 secCnt 만큼만 연다)
+  if (sections.length) zip.file("Contents/header.xml", (await zip.file("Contents/header.xml")!.async("string")).replace(/secCnt="\d+"/, `secCnt="${sections.length + 1}"`))
   return new Uint8Array(await zip.generateAsync({ type: "nodebuffer" }))
 }
 

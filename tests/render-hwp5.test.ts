@@ -116,7 +116,41 @@ describe("hwp5-scene: 레코드 → section DOM", () => {
     assert.ok(xml.includes('<hp:cellAddr colAddr="1" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="20000" height="4000"/>'))
     assert.ok(xml.includes('<hp:tc borderFillIDRef="3" header="0">'), xml.match(/<hp:tc [^>]*>/)?.[0])
     assert.ok(xml.includes('<hp:pic textWrap="SQUARE"><hp:sz width="6000" height="3000"/>') && xml.includes('<hp:img binaryItemIDRef="bin1"/>'), xml)
-    assert.ok(xml.includes('<hp:imgDim dimwidth="6000" dimheight="3000"/>') && !xml.includes("imgClip"), "크롭 없음")
+    assert.ok(!xml.includes("imgClip"), "크롭 없음")
+  })
+  /** 그림 레코드의 그림 정보(73바이트) 뒤에 tail 을 이은 그림의 XML(원래 크기부터) */
+  const picXml = (tail: Buffer): string => {
+    const picture = shapePicture(2, 1, [57646, 5579, 94619, 29280])
+    const recs = simplePara("", [{ vertpos: 0, horzsize: 48190 }], {
+      parts: [{ ctrl: "gso " }],
+      ctrls: [ctrlHeader(1, "gso ", { tac: true, w: 44325, h: 28425 }), shapeComponent(2, "$pic", { orgW: 44325, orgH: 28425 }), { ...picture, data: Buffer.concat([picture.data, tail]) }],
+    })
+    const xml = hwp5SectionToXml(recs, { tableIds: new Map(), imageRef: id => `bin${id}`, warnings: [] })
+    return /<hp:orgSz[\s\S]*?<\/hp:pic>/.exec(xml)![0]
+  }
+  const picHead = '<hp:orgSz width="44325" height="28425"/><hp:curSz width="44325" height="28425"/><hp:imgClip left="57646" top="5579" right="94619" bottom="29280"/>'
+  const noDim = `${picHead}<hp:img binaryItemIDRef="bin1"/></hp:pic>`, withDim = `${picHead}<hp:imgDim dimwidth="104940" dimheight="29280"/><hp:img binaryItemIDRef="bin1"/></hp:pic>`
+  it("그림 자르기 값은 그림 안 좌표(왼쪽·위·오른쪽·아래)다. 기준 크기는 레코드에 있을 때만 적는다", () => {
+    // 종전엔 오른쪽·아래를 가장자리에서 잘라 낸 양으로 읽고 기준을 개체 원래 크기로 적어, 자르지 않은 그림도 왼쪽 위 조각만 그렸다
+    assert.equal(picXml(Buffer.alloc(0)), noDim)
+    const dims = Buffer.alloc(17)
+    dims.writeUInt32LE(104940, 9); dims.writeUInt32LE(29280, 13)
+    assert.equal(picXml(dims), withDim)
+  })
+  it("그림 효과(그림자·네온·부드러운 가장자리·반사)가 있으면 기준 크기는 효과 자료 뒤에 있다", () => {
+    const u32 = (...v: number[]): Buffer => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeUInt32LE(x, 4 * i)); return b }
+    // 색: 종류, 값(RGB 는 4바이트, scRGB 는 12바이트), 색 효과 개수, 색 효과(8바이트씩)
+    const rgb = u32(0, 0xff8040, 0), scRgb = u32(5, 1, 2, 3, 2, 9, 9, 9, 9)
+    const shadow = Buffer.alloc(44, 0x3f), glow = Buffer.alloc(8, 0x3f), soft = u32(0x41200000), reflection = Buffer.alloc(56, 0x3f)
+    const effects = (flags: number, ...parts: Buffer[]): Buffer => Buffer.concat([Buffer.alloc(5), u32(flags), ...parts])
+    const dims = Buffer.concat([u32(104940, 29280), Buffer.of(0)])
+    for (const [flags, ...parts] of [[4, soft], [1, shadow, rgb], [2, glow, scRgb], [8, reflection], [15, shadow, scRgb, glow, rgb, soft, reflection]] as Array<[number, ...Buffer[]]>) {
+      assert.equal(picXml(Buffer.concat([effects(flags, ...parts), dims])), withDim, `깃발 ${flags}`)
+      // 옛 한글은 효과까지만 적는다(rhwp basic 의 그림자 그림 32개·부드러운 가장자리 그림)
+      assert.equal(picXml(effects(flags, ...parts)), noDim, `깃발 ${flags}, 기준 크기 없음`)
+    }
+    // 개수를 속인 색 효과
+    assert.equal(picXml(Buffer.concat([effects(1, shadow, u32(0, 0, 0xffffffff)), dims])), noDim)
   })
   it("탭·줄바꿈·묶음빈칸은 슬롯 모델대로(탭=8슬롯 hp:tab, 0x1e=nbSpace), 외부 연결 이미지는 ref 없음", () => {
     const tab = Buffer.alloc(16); tab.writeUInt16LE(9, 0); tab.writeUInt16LE(9, 14)

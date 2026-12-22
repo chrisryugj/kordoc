@@ -11,6 +11,7 @@
 import { buildParagraphSplices, type SectionScan, type ScanCell, type ScanParagraph, type ScanTable, type SpliceEdit } from "./source-map.js"
 import { paraTokens, tokenSplices, type TextTok } from "./line-break-edit.js"
 import { wordHunks, type RawEdit } from "./inline-edit.js"
+import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
 import { AUTONUM_PREFIX_RE } from "./markdown-units.js"
 
 const isWs = (c: string | undefined): boolean => c !== undefined && /\s/.test(c)
@@ -19,6 +20,8 @@ const key = (s: string): string => s.replace(/\s+/g, "")
 export interface FallbackCtx {
   scans: SectionScan[]
   sectionSplices: SpliceEdit[][]
+  /** header 글자 모양 책 — 빈 칸에 숨은 안내 색을 새 글에서 뺀다 */
+  charBook?: CharPrBook
 }
 
 function tableParagraphs(table: ScanTable, out: ScanParagraph[]): void {
@@ -202,7 +205,7 @@ export function fallbackTextEdit(ctx: FallbackCtx, origLines: string, newLines: 
 const cellKey = (c: ScanCell): string => key(c.paragraphs.map(p => p.text).join(""))
 
 /** 빈 칸에 글 넣기 — 첫 문단에 쓴다. 줄은 줄바꿈 요소로 */
-function fillEmptyCell(ctx: FallbackCtx, cell: ScanCell, text: string): boolean {
+function fillEmptyCell(ctx: FallbackCtx, table: ScanTable, cell: ScanCell, text: string): boolean {
   const para = cell.paragraphs[0]
   const xml = para && ctx.scans[para.sectionIndex]?.xml
   if (!xml) return false
@@ -211,7 +214,9 @@ function fillEmptyCell(ctx: FallbackCtx, cell: ScanCell, text: string): boolean 
   const prefix = para.runPrefix ?? para.tRanges[0]?.prefix ?? "hp"
   const br = prefix ? `<${prefix}:lineBreak/>` : "<lineBreak/>"
   // 태그를 만든 쪽은 줄바꿈 글자를 넣지 않으므로 남은 "\n" 은 글의 줄
-  return pushSplices(ctx, para.sectionIndex, sp.map(s => ({ ...s, replacement: s.replacement.replace(/\n/g, br) })))
+  const splices = sp.map(s => ({ ...s, replacement: s.replacement.replace(/\n/g, br) }))
+  recolorBlankCell(table, cell, ctx, splices)
+  return pushSplices(ctx, para.sectionIndex, splices)
 }
 
 /**
@@ -244,8 +249,8 @@ export function fallbackTableEdits(
       if (o[c] === e[c] || key(o[c]) === key(e[c])) continue
       const cell = scanRow && scanRow.length === o.length ? scanRow[c] : undefined
       let ok = false
-      if (cell) {
-        if (!key(o[c])) ok = fillEmptyCell(ctx, cell, e[c])
+      if (table && cell) {
+        if (!key(o[c])) ok = fillEmptyCell(ctx, table, cell, e[c])
         else ok = editRun(ctx, cell.paragraphs, o[c], e[c])
       }
       if (!ok && key(o[c])) {

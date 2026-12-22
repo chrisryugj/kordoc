@@ -15,14 +15,16 @@ const PLACEABLE = 0x9ac6cdd7
 const MAX_WMF_SVG_CHARS = 32 * 1024 * 1024
 /** 상태 쌓기(SAVEDC) 깊이 상한. 6바이트 레코드가 상태 객체를 새로 만든다 */
 const MAX_SAVED_STATES = 1024
+/** 문서 하나의 조판이 WMF 제 크기를 보려고 푸는 바이트 합 상한. 코퍼스 문서는 많아야 171MB */
+const MAX_WMF_PEEK = 256 * 1024 * 1024
 
 /**
  * 문서 하나가 WMF 를 바꾸는 데 쓰는 상한(푼 비트맵 화소·만든 글자). 화소만 크게 적은 압축 비트맵 300개를 넣은 22KB 그림이 3.8초, 선 레코드 100만 개를
  * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다
  */
-export interface WmfBudget { pixels: PixelBudget; chars: number; over: boolean; warnings?: string[] }
+export interface WmfBudget { pixels: PixelBudget; chars: number; peek: { left: number }; over: boolean; warnings?: string[] }
 
-export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, over: false, warnings })
+export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, peek: { left: MAX_WMF_PEEK }, over: false, warnings })
 
 function giveUp(budget: WmfBudget): null {
   if (!budget.over) budget.warnings?.push("WMF 그림을 그리는 양이 문서 상한을 넘어, 넘은 WMF 그림은 빼고 그렸습니다")
@@ -67,14 +69,9 @@ export function isWmf(d: Uint8Array): boolean {
   return (d[0] === 1 || d[0] === 2) && d[1] === 0 && d[2] === 9 && d[3] === 0
 }
 
-/**
- * imgDim 이 없는 WMF 그림(HWP 는 늘 없다)의 자르기 상자(imgClip) 기준 공간, HWPUNIT. 한글은 파일에서 넣은 WMF 는 제 크기(배치 헤더 경계,
- * 없으면 처음 창 크기 × 75 = 96 dpi) 공간에, 클립보드로 넣은 WMF 는 15000 × 15000 공간에 자르기 상자를 적는다. 코퍼스 HWP·HWPX 의
- * imgDim 없는 WMF 그림 180여 개가 모두 둘 중 하나였다(상자 오른쪽·아래가 제 크기의 1% 안이거나 15000 이하). 제 크기 쪽이면 상자
- * 오른쪽·아래를 그림 끝으로 본다(반올림 차). 어느 쪽도 아니거나 WMF 가 아니면 null
- */
-export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [number, number] | null {
-  if (!isWmf(d)) return null
+/** WMF 의 제 크기(HWPUNIT): 배치 헤더 경계, 없으면 처음 창 크기 × 75 = 96 dpi. WMF 가 아니거나 크기를 적지 않았으면 undefined */
+export function wmfOwnSize(d: Uint8Array): [number, number] | undefined {
+  if (!isWmf(d)) return undefined
   const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
   let own: [number, number] | undefined
   let o = 0
@@ -89,6 +86,16 @@ export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [num
     if (v.getUint16(o + 4, true) === 0x020c) own = [Math.abs(v.getInt16(o + 8, true)) * 75, Math.abs(v.getInt16(o + 6, true)) * 75]
     o += size * 2
   }
+  return own
+}
+
+/**
+ * imgDim 이 없는 WMF 그림(HWP 는 늘 없다)의 자르기 상자(imgClip) 기준 공간, HWPUNIT. 한글은 파일에서 넣은 WMF 는 제 크기(wmfOwnSize)
+ * 공간에, 클립보드로 넣은 WMF 는 15000 × 15000 공간에 자르기 상자를 적는다. 코퍼스 HWP·HWPX 의
+ * imgDim 없는 WMF 그림 180여 개가 모두 둘 중 하나였다(상자 오른쪽·아래가 제 크기의 1% 안이거나 15000 이하). 제 크기 쪽이면 상자
+ * 오른쪽·아래를 그림 끝으로 본다(반올림 차). 어느 쪽도 아니면 null
+ */
+export function wmfClipSpace(own: [number, number] | undefined, right: number, bottom: number): [number, number] | null {
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= b * 0.01
   if (own && near(right, own[0]) && near(bottom, own[1])) return [right, bottom]
   return right <= 15000 && bottom <= 15000 ? [15000, 15000] : null

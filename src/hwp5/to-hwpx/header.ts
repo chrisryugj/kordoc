@@ -248,15 +248,18 @@ function numbering(r: Rec, id: number): string {
   return el("hh:numbering", [["id", id], ["start", start]], inner)
 }
 
-function bullet(r: Rec, id: number): string {
+/** 글머리표 → hh:bullet. 그림 글머리표는 그림 정보를 hc:img 로(그림이 없으면 한글처럼 참조를 비운다) */
+export function bullet(r: Rec, id: number, ref: BinRef): string {
   const c = new Cur(r.data)
   const head = paraHeadAttrs(c)
   const ch = String.fromCharCode(c.u16())
   const imageId = c.i32()
-  // 체크 글자는 기록 끝 두 바이트 — 그림 글머리 정보가 4바이트인 24바이트 기록과 5바이트인 25바이트 기록이 있다
+  // 그림 글머리 정보(명암·밝기·효과·BinData id)는 5바이트고, 24바이트 기록만 id 가 한 바이트라 4바이트다
+  const image = Buffer.from(r.data.subarray(c.o, c.o + (r.data.length === 24 ? 4 : 5)))
+  // 체크 글자는 기록 끝 두 바이트. 23바이트 기록에는 없다
   const checked = r.data.length >= 24 ? r.data.readUInt16LE(r.data.length - 2) : 0
   let inner = el("hh:paraHead", [["level", 0], ...head])
-  if (imageId) inner = el("hc:img", []) + inner
+  if (imageId) inner = imgXml(new Cur(Buffer.concat([image, Buffer.alloc(5 - image.length)])), 0, ref) + inner
   // 체크 글자가 비었거나 공백이면 한글은 checkedChar 를 쓰지 않는다
   return el("hh:bullet", [["id", id], ["char", ch], ...(checked > 0x20 ? [["checkedChar", String.fromCharCode(checked)] as [string, string]] : []),
     ["useImage", imageId ? 1 : 0]], inner)
@@ -444,7 +447,7 @@ export function headerXml(recs: Rec[], linkInfo: { path: string; pageInherit: nu
   refList += list("hh:charProperties", of(TAG.CHAR_SHAPE).map((r, i) => charPr(r, i)))
   refList += list("hh:tabProperties", of(TAG.TAB_DEF).map((r, i) => tabPr(r, i)))
   refList += list("hh:numberings", of(TAG.NUMBERING).map((r, i) => numbering(r, i + 1)))
-  refList += list("hh:bullets", of(TAG.BULLET).map((r, i) => bullet(r, i + 1)))
+  refList += list("hh:bullets", of(TAG.BULLET).map((r, i) => bullet(r, i + 1, ref)))
   refList += list("hh:paraProperties", of(TAG.PARA_SHAPE).flatMap((r, i) => (paraIds.indexOf(paraIds[i]) === i ? [paraPr(r, paraIds[i])] : [])))
   refList += list("hh:styles", of(TAG.STYLE).map((r, i) => style(r, i, paraIds)))
   refList += list("hh:memoProperties", of(TAG.MEMO_SHAPE).map((r, i) => memoPr(r, i + 1)))

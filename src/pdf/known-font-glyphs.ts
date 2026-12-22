@@ -1,15 +1,16 @@
 /** 원본 글꼴 문자표와 정확히 일치한 윤곽만 식별한다. 글꼴 파일은 포함하지 않는다. */
 import { createHash } from "node:crypto"
 import { mapPuaText } from "../shared/pua.js"
+import { nameTable } from "../shared/name-table.js"
 
 export type OutlinePoint = [number, number, boolean]
 export interface GlyphOutline { contours: OutlinePoint[][]; upm: number }
 
 /** 지문을 확인한 글꼴 — PDF 글꼴 이름(PostScript 이름 또는 전체 이름) → 비트 */
-const FACES: Record<string, number> = {
+const FACES: Record<string, number> = nameTable({
   "HCRDotum": 1, "HCRDotum-Bold": 2, "HCRBatang": 4, "HCRBatang-Bold": 8,
   "Haansoft Batang": 16, "Haansoft-Batang": 16, "Haansoft Dotum": 32, "Haansoft-Dotum": 32,
-}
+})
 /**
  * sha256(JSON.stringify([upm, PDF advance(em1000), contours])) 앞 16자리 → [사설 코드, 그 지문이 cmap 에 있는 글꼴 비트].
  * HANDotum·HANDotumB·HANBatang·HANBatangB·HBatang·HDotum 글꼴의 번호 글리프 U+F0288~F029B·F02B0~F02CC
