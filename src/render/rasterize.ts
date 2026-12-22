@@ -159,7 +159,8 @@ async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: 
     page = { svg: page.replace(TAG, tag => tag.replace(IMAGE_URI, take)), images: found }
   }
   const images = await rasterImages(sharp, page, cache, warnings)
-  const text = fitTextLength(strokeSyntheticBold(page.svg))
+  let text = fitTextLength(strokeSyntheticBold(page.svg))
+  if (text.includes(HAN) && await (hollow ??= isHollow(sharp))) text = fillHollow(text)
   return scale => {
     // 자리표 사이의 글(짝수째)과 그림(홀수째)을 차례로 담는다. 그림은 base64 문자열을 따로 만들지 않고 조각마다 바로 쓴다
     const parts = thickenThinLines(text, scale).split(SLOT).map((s, i) => {
@@ -174,6 +175,21 @@ async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: 
     }
     return out
   }
+}
+
+// ─── 비어 있는 옛한글 음절 ────────────────────
+
+/**
+ * 함초롬바탕 보통 굵기 파일은 옛한글 "ᄒᆞ"·"ᄒᆞᆫ" 두 음절을 빈 글자로 합친다(자모로 만든 5,456음절을 그려 봄. 진하게와 함초롬돋움은 괜찮다).
+ * Chromium 은 text-run 이 적는 font-feature-settings 로 그 합침을 끄지만 librsvg 는 이 속성을 읽지 않는다. 같은 파일의 사용자 영역 글자는
+ * 그려지므로, 한 번 그려 보아 비었으면 그것으로 바꿔 쓴다
+ */
+export const fillHollow = (svg: string): string => svg.replace(/\u1112\u119e(?:(\u11ab)|(?![\u11a8-\u11ff\ud7cb-\ud7fb]))/g, (_m, n?: string) => n ? "\uf53a" : "\uf537")
+const HAN = "\u1112\u119e"
+let hollow: Promise<boolean> | undefined
+async function isHollow(sharp: SharpLike): Promise<boolean> {
+  const draw = (t: string): Promise<Buffer> => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text x="4" y="32" font-size="30" font-family="'HCR Batang'">${t}</text></svg>`)).png().toBuffer()
+  return (await draw(HAN)).equals(await draw(" "))
 }
 
 // ─── 합성 진하게 ────────────────────

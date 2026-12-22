@@ -104,7 +104,7 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     }
     if (pua?.text !== undefined) ch = pua.text
     const stand = pua ? undefined : hftSymbol(cp, face)
-    let family = stand ? stand.family : cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = !!stand?.heavy
+    let family = stand ? stand.family : cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = !!stand?.heavy || (isJamo(ch.codePointAt(0)!) && HEAVY_FACE.test(face))
     const quote = !stand && QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
     if (quote && g.base < 0.7 * st.height * (lang ?? st).ratio / 100) { family = quoteFamily(face); heavy = HEAVY_FACE.test(face) }
     const lent = family !== undefined && HANCOM_BATANG_ONLY.has(cp)
@@ -122,7 +122,7 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       parts.push(cur)
       open = false
     }
-    if (!space && !open) { cur.lang = lang; if (family) cur.family = family; key = nk; open = true }
+    if (!space && !open) { cur.lang = lang; if (family) cur.family = family; if (heavy) cur.heavy = heavy; key = nk; open = true }
     cur.text += ch
     cur.w += g.w; cur.base += g.base
     // 앞 글자와 한 음절로 모이는 옛한글 자모는 세지 않는다(브라우저는 음절 사이에만 폭을 나눈다)
@@ -219,6 +219,9 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   }
   if (st.bold || p.heavy) attrs.push(`font-weight="bold"`)
   if (st.italic) attrs.push(`font-style="italic"`)
+  // 함초롬바탕 보통 굵기는 "ᄒᆞ"·"ᄒᆞᆫ" 을 합친 글자가 비어 있다. 합치는 규칙을 끄면 Chromium 151 은 자모를 모아 그린다(WebKit 26.5 는 끄지 못해
+  // 이 글꼴을 설치한 PC 에서만 빈칸으로 남는다. 래스터는 rasterize 의 fillHollow)
+  if (p.text.includes("\u1112\u119e")) attrs.push(`style="font-feature-settings:'rlig' 0"`)
   // 외곽선 글자는 속을 비우고 600dpi 한 점 굵기로 둘레만 긋는다(rhwp SO-SUEOP 9쪽)
   if (st.outline) attrs.push(`fill="none"`, `stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="0.12"`)
   else if (st.color) attrs.push(`fill="${escape(st.color)}"`)
