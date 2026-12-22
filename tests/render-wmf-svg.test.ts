@@ -5,7 +5,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { wmfToSvg, isWmf, newWmfBudget } from "../src/render/wmf-svg.js"
-import { imageDataUri } from "../src/render/svg-content.js"
+import { drawableImage } from "../src/render/page-images.js"
 
 /** 레코드 하나: 크기(word) + 함수 번호 + 인자(int16 들, 또는 바이트) */
 function rec(fn: number, args: number[] | Uint8Array): Uint8Array {
@@ -53,8 +53,10 @@ describe("render: 벡터 WMF → SVG", () => {
     assert.match(svg, /<rect x="20" y="10" width="100" height="4" fill="#0000ff"\/>/)
   })
 
-  it("그림 data URI 는 WMF 를 SVG 로 바꿔 싣는다", () => {
-    assert.match(imageDataUri({ bytes: data, mime: "image/wmf" } as Parameters<typeof imageDataUri>[0]), /^data:image\/svg\+xml;base64,/)
+  it("쪽에 싣는 그림 파일은 WMF 를 SVG 로 바꾼 것이다", () => {
+    const { bytes, mime } = drawableImage({ bytes: data, mime: "image/wmf" })
+    assert.equal(mime, "image/svg+xml")
+    assert.match(Buffer.from(bytes).toString("utf8"), /viewBox="0 0 1000 500"/)
   })
 })
 
@@ -129,6 +131,11 @@ describe("render: WMF 안 비트맵", () => {
   it("SRCPAINT 로 찍는 비트맵은 검정 화소가 투명, SRCCOPY 는 그대로", async () => {
     assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00ee0086, [0, 0, 0], [255, 255, 255]))!), [0, 0, 0, 0, 255, 255, 255, 255])
     assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00cc0020))!), [255, 255, 255, 255, 255, 0, 0, 255])
+  })
+
+  it("zlib 4단계로 누른다: 네 색 잡음 비트맵을 채운 WMF 가 기본 단계로는 문서 상한에서 멈출 때까지 13.3초였다(4단계 2.3초)", () => {
+    // zlib 머리 둘째 바이트의 위 두 비트가 단계 표시다: 2~5단계는 1, 6단계는 2
+    assert.equal(Buffer.from(/image\/png;base64,([^"]+)/.exec(wmfToSvg(dibWmf(0x00cc0020))!)![1], "base64")[42] >> 6, 1)
   })
 })
 

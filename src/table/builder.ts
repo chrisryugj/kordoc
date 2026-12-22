@@ -6,7 +6,7 @@
 import type { CellContext, IRBlock, IRCell, IRTable, ParseWarning } from "../types.js"
 import { CELL_PAGES, applyCellParaPages, paraPager } from "./layout-frames.js"
 export { gfmCellMarkdown, escapeGfm, escapeBlockStart, escapeLiteralDollar, sanitizePua, sanitizeText, JOINED_CELL_TEXTS } from "./md-escape.js"
-export { flattenStructuredListItems, assignTableIds, blocksToMarkdown, hasStructuredCellContent, noteSuffix, noteTableHtml, visibleText, escapeHtmlCellText, hasInlineCellBlocks, cellToMarkdown } from "./markdown.js"
+export { flattenStructuredListItems, assignTableIds, blocksToMarkdown, isEmptyColumnTable, showEmptyColumnTables, hasStructuredCellContent, noteSuffix, noteTableHtml, visibleText, escapeHtmlCellText, hasInlineCellBlocks, cellToMarkdown } from "./markdown.js"
 export type { MarkdownOptions } from "./markdown.js"
 
 /** 테이블 열 수 상한 — 한국 공공문서 기준 충분한 값 */

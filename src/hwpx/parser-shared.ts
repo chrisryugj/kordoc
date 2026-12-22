@@ -17,6 +17,7 @@ import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
 import { MAX_XML_DEPTH, extractTextFromNode } from "../shared/xml.js"
 import { newTableCellBudget, type TableCellBudget } from "../table/builder.js"
+import { inflatedFront, inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
 
 // 256MB — rhwp 1만 건 실문서 서베이에서 section1.xml 단독 75.2MB(압축비 35:1) 정상
 // 문서가 확인됨 (rhwp #1917). 종전 100MB 총합 컷은 대형 실문서를 ZIP bomb 으로 오인 거부.
@@ -85,6 +86,30 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
       resolve(out)
     })
   })
+}
+
+/**
+ * ZIP 엔트리를 압축된 채로 든 그림으로(렌더용): 부를 때마다 푼다. 적힌 크기와 다르게 풀리는 엔트리(깨졌거나 크기를 속인 폭탄)는 적힌 크기에서
+ * 끊고 null 이다. 암호를 푼 파트(decryptHwpxInPlace 가 되돌려 넣은 바이트)는 이미 풀려 있는 그 바이트를 함께 쓴다
+ */
+export async function packedZipEntry(file: JSZip.JSZipObject): Promise<PackedImage> {
+  // 연 엔트리는 압축 바이트를 든 객체, 넣은 파트는 그 바이트의 Promise 다
+  const data = await (file as unknown as { _data?: { uncompressedSize?: unknown; compressedContent?: unknown; compression?: { magic?: unknown } } | Promise<Uint8Array> })._data
+  if (data instanceof Uint8Array) return plainImage(data)
+  const packed = data?.compressedContent, size = data?.uncompressedSize, method = data?.compression?.magic
+  if (!(packed instanceof Uint8Array) || typeof size !== "number" || (method !== "\x08\x00" && method !== "\x00\x00")) return plainImage(await readZipEntry(file, "uint8array"))
+  if (method === "\x00\x00") return { ...plainImage(packed), read: max => size > max ? size : packed.length === size ? packed : null }
+  return {
+    head: inflatedHead(packed),
+    front: n => inflatedFront(packed, n),
+    read: max => {
+      if (size > max) return size
+      try {
+        const out = inflateRawSync(packed, { maxOutputLength: Math.max(1, size), chunkSize: Math.max(64, size) })
+        return out.length === size ? out : null
+      } catch { return null }
+    },
+  }
 }
 
 export interface BinaryBudget {

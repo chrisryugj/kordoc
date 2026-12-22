@@ -6,7 +6,7 @@
 import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
-import { simulateWrap, mulDiv, type WrapMode } from "../hwpx/text-metrics.js"
+import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, DEFAULT_PARA_GEOM, type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf } from "./layout.js"
@@ -177,6 +177,14 @@ export function reflowPara(
       realIdx.push(i); widths.push(0); spacings.push(0); text += "\n"; x = Math.max(0, -geom.marginIntent)
       continue
     }
+    // 소프트 하이픈(hp:hypen)은 줄을 나눌 수 있는 자리다. 폭은 그 자리에서 나눌 때 줄 끝에 그릴 "-" 몫(줄 가운데선 simulateWrap 이 0 으로 센다)
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF 1쪽: "Gesetz-" / "gebungskompetenz". 나누지 않아 문단마다 한 줄씩 늘고 2쪽이었다)
+    if (c.shy) {
+      const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+      const g = glyphWidth("-", st)
+      realIdx.push(i); widths.push(g.w); spacings.push(g.sp); text += SOFT_HYPHEN_MARK
+      continue
+    }
     if (c.ch === "") continue
     const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
     // 폭 테이블: 고정폭 글꼴(굴림체류)은 전용 클래스 — 함초롬 테이블(한글 0.97em)로 재면 줄당 1~2자
@@ -333,6 +341,10 @@ export function reflowPara(
         // 틀 표(sz 67886) 아래 앵커 줄 68223, 쪽을 되돌린 다음 줄은 표 끝 쪽(렌더 앞 패스가 표 끝 쪽으로 보낸다). 잰 높이로 밀어 앵커 줄이 203953 에 갔다.
         // 글 없는 앵커 문단 뒤 문단은 종전대로 잰 높이 아래(한컴 저장본: 줄 7128 아래 두 쪽 표 97352 뒤 문단이 표 끝 쪽 37892)
         const effTB = o.tag === "tbl" && (o.el.getAttribute("pageBreak") ?? "NONE") !== "NONE" && pageH > 0 && outT + effH + outB > pageH && o.height > 0 ? o.height : effH
+        // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓이지 않고 제 오프셋 자리라(위로 올린 오프셋도 그대로) 앵커 줄은 그 바닥들 가운데 가장 아래 밑이다
+        // (rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 표 B(−2000 + 6566)·C(0 + 3166) 뒤 제목 줄이 4566. 높이 합 9732 아래에 두었다)
+        const free = pos?.getAttribute("flowWithText") === "0"
+        if (free && voRaw <= 0 && textish) { lineFloats.push({ index: o.index, h: Math.max(0, voRaw + outT + effTB + outB), overlap: true }); continue }
         if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
@@ -425,7 +437,11 @@ export function reflowPara(
   const boxAt = (i: number): [number, number] | undefined => {
     if (!zones.length) return undefined
     if (i in lineBox) return lineBox[i]
-    const y0 = textStartV + i * pitch, y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
+    // 앞 줄의 글자처럼 놓은 개체가 줄을 키웠으면 이 줄은 그만큼 아래다(rhwp issue8282 tac_picture_square_* 한컴 2020 PDF: 그림 4447 줄 뒤 둘째 줄 5047.
+    // 줄 간격씩만 세어 용지 기준 어울림 그림 바닥 4749 위로 보고 둘째·셋째 줄까지 좁혔다). 키운 줄만 훑는다(collisionHeights 는 그런 줄에만 든다)
+    let y0 = textStartV + i * pitch
+    for (const j in collisionHeights) if (+j < i) y0 += Math.max(0, collisionHeights[+j] - height)
+    const y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
     let free: Array<[number, number]> = [[marginL, marginL + avail]], hit = false, flow = "BOTH_SIDES"
     for (const z of zones) {
       if (!(y1 > z.top && y0 < z.bottom)) continue

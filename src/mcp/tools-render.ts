@@ -49,26 +49,27 @@ export function registerRenderTools(mcp: McpServer): void {
         const isHwp5 = resolved.toLowerCase().endsWith(".hwp")
         if (!isHwp5 && !pages && (format === "png" || format === "svg")) {
           // 종전 동작(HWPX·pages 미지정): 전 페이지 세로 스택 1장/1파일
-          const { renderHwpxToSvg } = await import("../render/index.js")
+          const { layoutHwpxStack } = await import("../render/svg-render.js")
           // reflow는 조판 캐시가 있으면 무시되므로 항상 켠다 — 한컴본·생성본 모두 커버
-          const result = await renderHwpxToSvg(buffer, { highlights, reflow: true, reflowMode: reflow_mode, password })
-          const summary = [
+          const result = await layoutHwpxStack(buffer, { highlights, reflow: true, reflowMode: reflow_mode, password })
+          // 그림 경고는 조립할 때 붙으므로 요약은 조립한 뒤에 쓴다
+          const summarize = () => [
             `렌더 완료: ${result.pageCount}페이지, ${Math.round(result.width)}x${Math.round(result.height)}pt (텍스트 ${result.stats.texts}·이미지 ${result.stats.images}·표 ${result.stats.tables})`,
             ...result.warnings.map(w => `⚠️ ${w}`),
           ]
           if (format === "svg") {
             await mkdir(dirname(outPath!), { recursive: true })
-            await writeOutputFile(outPath!, result.svg, "utf-8")
-            summary.push(`저장: ${outPath}`)
-            return { content: [{ type: "text", text: summary.join("\n") }] }
+            await writeOutputFile(outPath!, result.svg(), "utf-8")
+            return { content: [{ type: "text", text: [...summarize(), `저장: ${outPath}`].join("\n") }] }
           }
           const { rasterizeSvg } = await import("../render/rasterize.js")
           // 폭만 맞췄을 때의 배율(rasterizeSvg 와 같은 값): 쌓은 높이·크기 상한이 이보다 더 줄였는지 본다
           const full = Math.min((max_width_px ?? 1400) / result.width, 2)
           const illegible = (scale: number) => result.pageCount > 1 && scale < STACK_MIN_SCALE && scale < full * 0.99
           const raster = illegible(STACK_MAX_HEIGHT_PX / result.height) ? undefined
-            : await rasterizeSvg(result.svg, result.width, result.height, max_width_px ? { maxWidthPx: max_width_px } : undefined)
+            : await rasterizeSvg(result.raster(), result.width, result.height, max_width_px ? { maxWidthPx: max_width_px } : undefined)
           if (raster && !illegible(raster.scale)) {
+            const summary = summarize()
             for (const w of raster.warnings ?? []) summary.push(`⚠️ ${w}`)
             if (outPath) {
               await mkdir(dirname(outPath), { recursive: true })

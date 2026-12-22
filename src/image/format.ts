@@ -55,9 +55,12 @@ async function convert(sharp: () => Promise<SharpFactory | null>, img: Extracted
   return data
 }
 
-/** 그림 바이트 → PNG(쪽 래스터가 못 그리는 형식을 바꿀 때, rasterize). 못 바꾸면(EMF·벡터 WMF·손상·sharp 없음) null */
-export async function toPng(data: Uint8Array): Promise<Uint8Array | null> {
-  return convert(loadSharp, { data } as ExtractedImage, "png", undefined).catch(() => null)
+/** 그림 바이트 → PNG(쪽 래스터가 못 그리는 형식을 바꿀 때, raster-images). 못 바꾸면(EMF·벡터 WMF·손상·sharp 없음·예산 초과) null */
+export async function toPng(data: Uint8Array, budget?: PixelBudget): Promise<Uint8Array | null> {
+  // convert 는 parse 가 기본으로 풀지 않는 WebP 를 예산에 넣지 않는다. 여기서는 푼다
+  const s = budget && isFormat(data, "webp") ? await loadSharp() : null
+  if (s && !spendPixels(budget, await sharpPixels(s, data))) return null
+  return convert(loadSharp, { data } as ExtractedImage, "png", budget).catch(() => null)
 }
 
 /** 주요 LLM API 가 모두 받는 형식(PNG·JPEG·WebP)인가 */

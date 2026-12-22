@@ -16,7 +16,7 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
-import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
+import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloatTops } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
@@ -25,8 +25,9 @@ import { tabLeader } from "./tab-leader.js"
 import { drawParaBorder } from "./para-border.js"
 import { boxFillSvg, type PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
-import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
-import { wmfBitmap } from "../image/wmf.js"
+import type { HostPages } from "./page-stories.js"
+import type { WmfBudget } from "./wmf-svg.js"
+import type { PackedImage } from "../image/packed.js"
 
 export function escapeXml(s: string): string {
   // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
@@ -61,10 +62,12 @@ export interface Ctx {
   splitContMT?: number
   /** 본문(맞쪽 이동 묶음 안)을 그리는 중 — 쪽마다 본문 가로 이동량. region·용지 기준 개체는 이만큼 보정한다 */
   bodyDx?: (page: number) => number
+  /** 본문 개체를 그린 쪽. 표 칸·글상자 안 각주가 있는 구역만 모은다(각주를 놓을 쪽, page-stories.ts footNoteStories) */
+  hosts?: Map<Element, HostPages>
   /** 머리말·꼬리말을 그리는 동안 용지 기준 개체가 재는 상자(object-anchor) */
   paper?: { x: number; y: number; w: number; h: number }
-  /** 행 계획이 옮긴 칸 안 떠 있는 개체의 쪽·위(절대 y) — 쪽을 넘게 쌓인 개체(planTableRows place) */
-  objPlace?: Map<Element, { page: number; y: number }>
+  /** 행 계획이 옮긴 칸 안 떠 있는 개체의 쪽·위(절대 y) — 쪽을 넘게 쌓인 개체(planTableRows place). 다음 단으로 옮긴 미주 개체는 가로 이동(dx)도 */
+  objPlace?: Map<Element, { page: number; y: number; dx?: number }>
   /** 페이지별 SVG 버퍼 — emit()이 현재 페이지(page)로 라우팅 */
   pages: string[][]
   /** 현재 그리는 페이지 인덱스 — 최상위 문단만 갱신, 셀/중첩 콘텐츠는 호스트 페이지 상속 */
@@ -73,7 +76,7 @@ export interface Ctx {
   styles: RenderStyles
   images: Map<string, RenderImage>
   /** defs(칸 잘라 내기·그라데이션·그림 심볼·그림 채움). 그림은 심볼 하나로 두고 본문은 <use> 참조 (occurrence당 재emit 금지).
-   *  그림 항목은 원본 바이트만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
+   *  그림 항목은 압축된 그림만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
   defs: SvgDef[]
   /** 채움(그러데이션·무늬·그림)이 defs 를 더하는 자리(fill-paint.ts) */
   paint: PaintHost
@@ -104,6 +107,8 @@ export interface Ctx {
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
   pageNumDecl?: PageNumDecl
+  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry): 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
+  runningCarry?: Element[]
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null
@@ -117,8 +122,15 @@ export interface PageNumDecl { el: Element; page: number; prId: string | null }
 /** story: 머리말·꼬리말의 떠 있는 개체 */
 export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean; story?: boolean }
 
-/** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다. wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한 */
-export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number; wmf?: WmfBudget }
+/**
+ * 문서 그림 하나. 조판 장면은 압축된 채로 든다: 바이트는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 풀어 싣고 놓는다(page-images.ts).
+ * name 은 파트 이름(경고 글), placed 는 문서 쪽 번호마다 놓인 수, wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한, px·wmfSize 는 한 번 구한 화소 크기와
+ * WMF 제 크기(image-clip.ts)
+ */
+export interface RenderImage extends PackedImage {
+  name: string; mime: string; symId?: string; placed?: Map<number, number>; wmf: WmfBudget
+  px?: { w: number; h: number } | null; wmfSize?: { v?: [number, number] }
+}
 
 /**
  * 그림을 싣는 defs 항목(그림 심볼): 조립할 때 head + data URI + tail 로 푼다.
@@ -126,29 +138,6 @@ export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; 
  */
 export interface ImageDef { head: string; image: RenderImage; tail: string; symbol: string }
 export type SvgDef = string | ImageDef
-
-/** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
-export function imageDataUri(img: RenderImage): string {
-  const b = img.bytes
-  // WMF 는 브라우저·래스터가 못 그린다 — 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
-  if (isWmf(b)) {
-    let conv = wmfUriMemo.get(img)
-    if (conv === undefined) {
-      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b, img.wmf)
-      conv = bmp ? `data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}` : svg ? `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}` : null
-      wmfUriMemo.set(img, conv)
-    }
-    if (conv) return conv
-  }
-  return `data:${img.mime};base64,${Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64")}`
-}
-/** WMF 그림을 바꾼 data URI(바꾸지 못하면 null) — 쪽마다 다시 바꾸지 않는다 */
-const wmfUriMemo = new WeakMap<RenderImage, string | null>()
-
-/** defs 항목 → SVG 글. 그림 항목은 여기서 data URI 를 만든다(uri 를 주면 그 글) */
-export function svgDefText(d: SvgDef, uri?: (img: RenderImage) => string): string {
-  return typeof d === "string" ? d : d.head + (uri ?? imageDataUri)(d.image) + d.tail
-}
 
 export const pt = (u: number): string => String(Math.round(u) / 100)
 /** HWPUNIT → pt (소수 둘째 자리) */
@@ -222,6 +211,8 @@ interface LinePlan {
   textEnd: number
   /** 첫 줄 앞에 그릴 글머리표 — x 는 줄 글 시작 바로 앞 */
   bullet?: { ch: string; w: number; prId: string | null; image?: RenderBorderFill }
+  /** 소프트 하이픈 자리에서 나뉜 줄: 끝에 "-" 를 그린다 */
+  shy?: boolean
 }
 
 /** 컨트롤이 그리는 글(자동 번호·쪽 번호·각주 참조 번호)의 글자 모양: 그 자리 run 의 모양에서 자간만 뺀다(reflow 와 같은 폭).
@@ -293,6 +284,11 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     while (textEnd > fixedTo && m.chars[textEnd - 1].br) textEnd--
     while (textEnd > fixedTo && m.chars[textEnd - 1].ch === " ") textEnd--
     const nat = lineNaturalWidth(m, styles, fixedTo, textEnd)
+    // 소프트 하이픈 자리에서 나뉜 줄(문단 끝 줄 말고)은 끝에 "-" 를 그리고 그 폭까지 줄 폭에 맞춘다
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF: "… Rastede-Entscheidung Gesetz-" 줄의 "-" 끝이 본문 오른쪽 끝)
+    const shyC = i + 1 < m.segs.length && textEnd > fixedTo && m.chars[textEnd - 1].shy ? m.chars[textEnd - 1] : undefined
+    const shyG = shyC ? glyphWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
+    if (shyG) nat.text += shyG.w
     for (const o of m.objs) if (o.inline && o.index >= textEnd && o.index < end) nat.obj += o.omL + o.width + o.omR
     nat.obj += fixedW
     for (const o of m.objs) if (o.inline && o.index >= start && o.index < fixedTo) nat.obj += o.omL + o.width + o.omR
@@ -314,6 +310,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
         const cps = [...c.ch]
         lastSp = glyphWidth(cps[cps.length - 1], st).sp
       }
+      if (shyG) lastSp = shyG.sp
     }
     // 늘이기는 양쪽 정렬의 중간 줄·배분 정렬만 — 왼쪽·가운데·오른쪽 정렬은 줄마다 자연 폭으로 그 자리에 맞춘다
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
@@ -326,7 +323,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
       const c = m.chars[k]
-      if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
+      if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
     const gaps = nG - (tail < 0 ? 0 : 1), extra = avail - nat.text + lastSp
@@ -348,7 +345,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
   }
   return plans
 }
@@ -460,6 +457,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   const plans = planLines(m, ctx.styles, head)
   const baseV = m.segs[0].vertpos
   drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
+  /** 글자 자리 → 그 자리 인라인 개체 전진폭 합. 빈 자리마다 개체 목록을 다시 훑으면 개체 수의 제곱이었다(한 문단 떠 있는 표 1만6천 개) */
+  const inlineAdv = new Map<number, number>()
+  for (const o of m.objs) if (o.inline) inlineAdv.set(o.index, (inlineAdv.get(o.index) ?? 0) + o.omL + o.width + o.omR)
 
   // 문단 region — 실문자가 있는 문단만. 줄(lineseg) 영역의 페이지별 합집합, 페이지가 바뀌면 조각을 나눈다.
   // SVG 는 페이지 버퍼별로 <g data-kordoc-*> 래퍼를 열고 닫는다(개체는 별도 region, parentId=문단).
@@ -525,7 +525,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (m.chars[i].ch === "") {
         // 서로게이트 뒤 빈 자리(그리는 것·폭 없음)면 앞뒤 조각을 묶을 수 있다
         const prevCh = i > 0 ? m.chars[i - 1].ch : ""
-        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !m.objs.some(o => o.inline && o.index === i)
+        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !inlineAdv.has(i)
         if (!joinable) flush()
         // 글을 그리는 컨트롤(주석 머리 번호 "1)"·각주·미주 본문 참조 번호) — reflow 와 같은 폭으로 그 자리에 그린다(참조 번호는 위첨자 크기·위로)
         const ct = m.chars[i].ctrlText
@@ -545,7 +545,12 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (fill) emit(ctx, tabLeader(fill, cursor, x1, glyphY(st.height), st))
           cursor = x1
         }
-        for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
+        // 소프트 하이픈 자리에서 나뉜 줄 끝의 "-"
+        if (plan.shy && i === plan.textEnd - 1) {
+          const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
+          cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs)
+        }
+        cursor += inlineAdv.get(i) ?? 0
         i++
         continue
       }
@@ -729,7 +734,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       const sbA = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.spaceBefore ?? 0 : 0
       // 줄이 개체만큼 밀려 저장됐으면 제자리가 아니다 — 줄 자리에 두면 그림이 쪽 밖으로 밀려났다
       // 칸 안 문단은 칸 안 앞 문단 끝과 견준다(한컴 PDF: 칸 안 빈 문단 줄 31301 = 앞 문단 끝 7920 + 바깥 여백 + 표 23099 — 표는 줄 위)
-      if (stay && wrapA === "TOP_AND_BOTTOM" && linePushedBy(o, anchorLineV ?? baseV, pTop ?? (depth > 0 ? cellParaTop(p, ctx.styles.paraGeom) : undefined))) stay = false
+      const flowTop = pTop ?? (depth > 0 ? cellParaTop(p, ctx.styles.paraGeom) : undefined)
+      if (stay && wrapA === "TOP_AND_BOTTOM" && linePushedBy(o, anchorLineV ?? baseV, flowTop)) stay = false
+      const leadA = wrapA === "TOP_AND_BOTTOM" ? spaceAboveLine(anchorLineV ?? baseV, sbA, flowTop, paraVertOffset(findChildByLocalName(o.el, "pos"))) : sbA
       // 앵커 줄이 다음 쪽 첫 줄로 넘어간 문단의 위아래 개체는 앞 쪽, 그 줄이 앞 쪽에 이어졌을 자리(앞 줄 끝 + 줄 간격)에 남는다
       // (한컴 PDF: 인라인 표 줄 64153 뒤 둘째 줄(저장 vertpos 0, 다음 쪽)에 앵커한 글상자가 앞 쪽 표 줄 아래 — 다음 쪽 줄 자리를 앞 쪽에 쓰면 쪽 맨 위)
       let carried: number | undefined
@@ -746,7 +753,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         if (carried + need > ctx.geom.BODY_H && need <= ctx.geom.BODY_H) { carried = undefined; ownPage = segPages[anchorK] }
       }
       const firstLine = anchorLineV === undefined || anchorLineV === baseV
-      let { x, y } = anchorObject(o, ax, oy, objBaseV, aw, ctx, anchorLineV, stay ? sbA : false, (firstLine || wrapA === "SQUARE") && pTop !== undefined && pTop < baseV ? pTop : undefined, anchorLineH, firstLine ? sbA : 0,
+      let { x, y } = anchorObject(o, ax, oy, objBaseV, aw, ctx, anchorLineV, stay ? leadA : false, (firstLine || wrapA === "SQUARE") && pTop !== undefined && pTop < baseV ? pTop : undefined, anchorLineH, firstLine ? leadA : 0,
         // 문단 중간 글자 앵커인데 첫 줄부터 앵커 줄만큼 좁게 저장됐으면 개체는 문단 위에 있다(같은 판 한컴 PDF: 둘째 줄 앵커 사진, 네 줄 모두 34602)
         lastInk >= o.index && !!anchorSeg && plans.length > 0 && plans[0].seg !== anchorSeg &&
           Math.abs(plans[0].seg.horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : lastInk >= o.index ? "mid" : "end")
@@ -779,7 +786,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (moved) {
         const pg = ctx.page
         ctx.page = moved.page
-        drawObject(o, x, moved.y, baseV, areaW, ctx, depth)
+        drawObject(o, x + (moved.dx ?? 0), moved.y, baseV, areaW, ctx, depth)
         ctx.page = pg
       } else drawObject(o, x, y, baseV, areaW, ctx, depth)
     }
@@ -820,6 +827,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     } })
     return
   }
+  if (depth === 0) ctx.hosts?.set(o.el, new Map([[ctx.page, y + o.height]]))
   // 캡션 — 위 캡션은 개체를 캡션 높이 + 간격만큼 내리고, 아래 캡션은 개체 바닥 + 간격에, 왼쪽·오른쪽은 옆에 그린다
   const cap = captionOf(o.el), under = !!cap && !/^(TOP|LEFT|RIGHT)$/.test(cap.side)
   const caption = (cx: number, cy: number): void => { for (const cp of elements(cap!.sub)) if (ln(cp) === "p") drawPara(cp, cx, cy, cap!.width, ctx, depth + 1) }

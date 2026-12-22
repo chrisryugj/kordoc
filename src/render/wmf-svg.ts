@@ -14,15 +14,19 @@ const PLACEABLE = 0x9ac6cdd7
 /** 문서 하나의 WMF 를 바꿔 만드는 SVG 글자 수 상한. 코퍼스 WMF 문서 82건은 많아야 854만 자(화소는 7,018만, 상한 MAX_DOC_PIXELS) */
 const MAX_WMF_SVG_CHARS = 32 * 1024 * 1024
 /** 상태 쌓기(SAVEDC) 깊이 상한. 6바이트 레코드가 상태 객체를 새로 만든다 */
-const MAX_SAVED_STATES = 1024
+export const MAX_SAVED_STATES = 1024
+/** 메타파일 안 비트맵을 PNG 로 누르는 zlib 단계. 네 색 잡음 비트맵을 채운 그림이 문서 상한에서 멈출 때까지 기본(6)은 13.3초, 4 는 2.3초다. 코퍼스 비트맵은 4 가 2.6배 빠르고 10% 길다 */
+export const PNG_LEVEL = 4
+/** 문서 하나의 조판이 WMF 제 크기를 보려고 푸는 바이트 합 상한. 코퍼스 문서는 많아야 171MB */
+const MAX_WMF_PEEK = 256 * 1024 * 1024
 
 /**
  * 문서 하나가 WMF 를 바꾸는 데 쓰는 상한(푼 비트맵 화소·만든 글자). 화소만 크게 적은 압축 비트맵 300개를 넣은 22KB 그림이 3.8초, 선 레코드 100만 개를
- * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다
+ * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다. emf 는 EMF 를 바꾸는 데 쓰는 같은 크기의 상한이다(emf-svg)
  */
-export interface WmfBudget { pixels: PixelBudget; chars: number; over: boolean; warnings?: string[] }
+export interface WmfBudget { pixels: PixelBudget; chars: number; peek: { left: number }; over: boolean; warnings?: string[]; emf?: WmfBudget }
 
-export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, over: false, warnings })
+export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, peek: { left: MAX_WMF_PEEK }, over: false, warnings })
 
 function giveUp(budget: WmfBudget): null {
   if (!budget.over) budget.warnings?.push("WMF 그림을 그리는 양이 문서 상한을 넘어, 넘은 WMF 그림은 빼고 그렸습니다")
@@ -41,7 +45,7 @@ function dibPng(dib: Uint8Array, rop: number, budget: PixelBudget): Uint8Array |
   if (!px) return null
   const clear = rop === 0x008800c6 ? 255 : rop === 0x00ee0086 ? 0 : -1
   if (clear >= 0) for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === clear && px.data[i + 1] === clear && px.data[i + 2] === clear) px.data[i + 3] = 0
-  return encodePng(px.width, px.height, px.data)
+  return encodePng(px.width, px.height, px.data, PNG_LEVEL)
 }
 
 /** 무늬 붓 비트맵 → 섞은 색과 어두운 비율. 읽지 못하면 칠하지 않는 붓 */
@@ -67,14 +71,9 @@ export function isWmf(d: Uint8Array): boolean {
   return (d[0] === 1 || d[0] === 2) && d[1] === 0 && d[2] === 9 && d[3] === 0
 }
 
-/**
- * imgDim 이 없는 WMF 그림(HWP 는 늘 없다)의 자르기 상자(imgClip) 기준 공간, HWPUNIT. 한글은 파일에서 넣은 WMF 는 제 크기(배치 헤더 경계,
- * 없으면 처음 창 크기 × 75 = 96 dpi) 공간에, 클립보드로 넣은 WMF 는 15000 × 15000 공간에 자르기 상자를 적는다. 코퍼스 HWP·HWPX 의
- * imgDim 없는 WMF 그림 180여 개가 모두 둘 중 하나였다(상자 오른쪽·아래가 제 크기의 1% 안이거나 15000 이하). 제 크기 쪽이면 상자
- * 오른쪽·아래를 그림 끝으로 본다(반올림 차). 어느 쪽도 아니거나 WMF 가 아니면 null
- */
-export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [number, number] | null {
-  if (!isWmf(d)) return null
+/** WMF 의 제 크기(HWPUNIT): 배치 헤더 경계, 없으면 처음 창 크기 × 75 = 96 dpi. WMF 가 아니거나 크기를 적지 않았으면 undefined */
+export function wmfOwnSize(d: Uint8Array): [number, number] | undefined {
+  if (!isWmf(d)) return undefined
   const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
   let own: [number, number] | undefined
   let o = 0
@@ -89,15 +88,25 @@ export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [num
     if (v.getUint16(o + 4, true) === 0x020c) own = [Math.abs(v.getInt16(o + 8, true)) * 75, Math.abs(v.getInt16(o + 6, true)) * 75]
     o += size * 2
   }
+  return own
+}
+
+/**
+ * imgDim 이 없는 WMF 그림(HWP 는 늘 없다)의 자르기 상자(imgClip) 기준 공간, HWPUNIT. 한글은 파일에서 넣은 WMF 는 제 크기(wmfOwnSize)
+ * 공간에, 클립보드로 넣은 WMF 는 15000 × 15000 공간에 자르기 상자를 적는다. 코퍼스 HWP·HWPX 의
+ * imgDim 없는 WMF 그림 180여 개가 모두 둘 중 하나였다(상자 오른쪽·아래가 제 크기의 1% 안이거나 15000 이하). 제 크기 쪽이면 상자
+ * 오른쪽·아래를 그림 끝으로 본다(반올림 차). 어느 쪽도 아니면 null
+ */
+export function wmfClipSpace(own: [number, number] | undefined, right: number, bottom: number): [number, number] | null {
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= b * 0.01
   if (own && near(right, own[0]) && near(bottom, own[1])) return [right, bottom]
   return right <= 15000 && bottom <= 15000 ? [15000, 15000] : null
 }
 
-/** XML 1.0 에 쓸 수 없는 제어 글자. 그대로 실으면 그림 SVG 가 깨져 그림이 통째로 빠진다 */
-const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/g
-const esc = (s: string): string => s.replace(CONTROL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
+/** XML 1.0 에 쓸 수 없는 글자(제어 글자와 U+FFFE·U+FFFF). 그대로 실으면 그림 SVG 가 깨져 그림이 통째로 빠진다 */
+export const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g
+export const esc = (s: string): string => s.replace(CONTROL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+export const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
 
 /** 글꼴 문자 집합([MS-WMF] CharacterSet) → 글자 풀이 이름. 여기 없는 값(한글 129·130, 기본 1)은 euc-kr. 아랍 글꼴(178) 글이 "柬警" 으로 나왔다(licbyl2 18137797) */
 const CHARSETS: Record<number, string> = {
@@ -105,11 +114,11 @@ const CHARSETS: Record<number, string> = {
   163: "windows-1258", 177: "windows-1255", 178: "windows-1256", 186: "windows-1257", 204: "windows-1251", 222: "windows-874", 238: "windows-1250",
 }
 /** 한 글자가 두 바이트일 수 있는 문자 집합 */
-const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gbk|big5)$/.test(CHARSETS[charset] ?? "euc-kr")
+export const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gbk|big5)$/.test(CHARSETS[charset] ?? "euc-kr")
 /** 오른쪽에서 왼쪽으로 쓰는 문자 집합(히브리·아랍). 글자마다 x 를 적으면 차례가 뒤집히고 이어 쓴 꼴이 끊긴다 */
 const isRightToLeft = (charset: number): boolean => charset === 177 || charset === 178
 
-function decodeText(bytes: Uint8Array, charset: number): string {
+export function decodeText(bytes: Uint8Array, charset: number): string {
   try { return new TextDecoder(CHARSETS[charset] ?? "euc-kr").decode(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
 }
 

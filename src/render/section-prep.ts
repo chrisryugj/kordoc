@@ -10,6 +10,7 @@ import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
 import { imagePixelCount } from "../qr.js"
 import { MAX_PIXELS } from "../image/transcode.js"
+import { isEmf } from "../image/emf.js"
 
 /**
  * 구역 파일 하나에 구역 정의(secPr)가 든 최상위 문단이 여럿이면 그 문단마다 새 구역으로 가른다 — 한 구역 스트림에 구역 나누기를 거듭한 HWP
@@ -156,6 +157,8 @@ export function absoluteTopCache(root: Element, ML: number, BODY_W: number): boo
  * 그 쪽 줄(글자처럼 놓은 개체 포함)이 본문 안에 들고, 줄 끝에 빈 문단 줄을 더하면 본문을 넘을 때(한컴 PDF: 본문 67918 에 든 인라인 표 66698 뒤
  * 빈 문단 → 2쪽, 가운데 구역 끝 줄 64860 뒤 빈 문단 → 빈 쪽 다음 구역. 본문보다 큰 인라인 표 76123 뒤 → 1쪽, 쪽 높이 떠 있는 표 뒤에 저장 vertpos 0
  * 으로 넘어간 빈 문단 → 그 쪽 없이 다음 구역: 쪽마다 표 하나인 구역 열 15 → 10쪽). 가운데 구역의 나누기 문단 쪽은 찍는다(편람 양면 간지)
+ * 단 설정 말고 다른 컨트롤이 든 빈 문단은 내용이 있는 문단이다(parse page-trail-break 와 같다. hwpspec 한컴 2020 PDF 178쪽: 판권 표 쪽 뒤 쪽 나누기 빈 문단에
+ * 머리말·쪽 번호 감추기만 있고 그 빈 쪽을 찍는다)
  * 쪽 수를 돌려준다(줄인 쪽에 든 빈 문단은 마지막 쪽으로 옮긴다)
  */
 export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element, number[]>, nPages: number, tableEndPage: number, BODY_H: number, lastSection: boolean): number {
@@ -167,7 +170,8 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     const pg = paraSegPages.get(p)
     if (!pg?.length) continue
     const pm = buildPara(p)
-    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
+    const ctrl = elements(p).some(r => ln(r) === "run" && elements(r).some(c => ln(c) === "ctrl" && elements(c).some(x => ln(x) !== "colPr")))
+    if (ctrl || pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
     else blankHead ??= p
   }
   const contentOnly = lastContent
@@ -209,11 +213,14 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
       const pg = paraSegPages.get(p)
       if (!pg?.includes(lastContent)) continue
       const pm = buildPara(p)
+      // 쪽 바닥 아래에 감춰 저장된 빈 문단 줄(첫 빈 줄 감추기)은 그 쪽 내용이 넘친 것이 아니다(rhwp issue10066 고용동향 2021.12 한컴 2020 PDF 4쪽:
+      // 본문 72850 에 든 목차 표 줄 뒤 빈 문단 둘이 73683 에 감춰지고 쪽 번호 감추기 빈 문단이 다음 쪽 0, 빈 쪽을 찍는다)
+      const blank = !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
       pm.segs.forEach((sg, k) => {
         if (pg[k] !== lastContent) return
         let h = sg.textheight
         for (const o of pm.objs) if (o.inline) h = Math.max(h, o.height)
-        if (sg.vertpos + h > BODY_H) fits = false
+        if (sg.vertpos + h > BODY_H && !blank) fits = false
         lineEnd = Math.max(lineEnd, sg.vertpos + h + (sg.spacing ?? 0))
       })
       // 글자처럼 놓은 그림 같은 개체가 본문 높이보다 크면 그 쪽을 혼자 채운다(넘친 아래는 잘린다): 뒤 빈 문단은 다음 쪽에 찍힌다
@@ -299,6 +306,7 @@ export function sniffMime(name: string, bytes: Uint8Array): string {
   if (lower.endsWith(".bmp") || (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d)) return "image/bmp"
   if (lower.endsWith(".gif") || (bytes.length > 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46)) return "image/gif"
   if (lower.endsWith(".svg")) return "image/svg+xml"
+  if (isEmf(bytes)) return "image/emf"
   if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
   return "image/jpeg"
 }

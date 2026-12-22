@@ -13,7 +13,7 @@ import { decryptViewText } from "./crypto.js"
 import { trackHiddenTags, withViewTextLineSegs } from "./track-viewtext.js"
 import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
-import { blocksToMarkdown, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
+import { blocksToMarkdown, showEmptyColumnTables, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
 import { reflowPageWarning } from "../reflow-notices.js"
@@ -469,6 +469,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     flatBlocks = unframeLayoutTables(flatBlocks, !!options?.keepTrailingEmptyCols)
     liftCellPages(flatBlocks)
   }
+  if (options?.keepTrailingEmptyCols) showEmptyColumnTables(flatBlocks)
   // 페이지 레이아웃 표의 반복 러닝 헤더 중복 제거 — opt-in (기본 off).
   // 위치 정보가 없는 HWP5 특성상 정당한 번호매김 반복(붙임별 재번호)까지 오삭제할 수
   // 있어 옵션이 켜졌을 때만 수행하고, 실제 제거가 있으면 경고로 가시화한다.
