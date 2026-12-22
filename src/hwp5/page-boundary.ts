@@ -592,9 +592,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           // 앞 쪽에서 본문에 들지 않은 위아래 배치 개체는 새 쪽 첫 줄이 그 개체 높이 아래에 저장됐으면 그 쪽 맨 위에 그려졌다: 개체 블록을 그 쪽에.
           // 앞 쪽 뒤 문단은 개체 자리를 비우지 않고 앵커 줄 바로 아래에 이어 적혔다(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF 4쪽:
           // 3쪽 43560 줄의 높이 25380 캡션 그림은 4쪽 맨 위, 4쪽 첫 줄 27330. rhwp 143E433F 한컴 PDF 1쪽: 본문을 넘는 그림이 뒤 문단과 같은 쪽이면
-          // 다음 쪽 첫 줄은 밀리지 않는다)
+          // 다음 쪽 첫 줄은 밀리지 않는다). 새 쪽 첫 줄 문단이 제 개체를 가졌으면 그 줄은 제 개체에 밀린 것일 수 있어 보지 않는다(rhwp issue10447
+          // 동해 표기 보고서 한컴 2020 PDF 75·76쪽: 쪽마다 문단 하나에 큰 고지도 그림 하나)
           if (floatSpill && cur > floatSpill.page) {
-            if (cur === floatSpill.page + 1 && v >= floatSpill.need) ctrlPages.set(floatSpill.k, cur)
+            if (cur === floatSpill.page + 1 && v >= floatSpill.need && !anyObj) ctrlPages.set(floatSpill.k, cur)
             floatSpill = undefined
           }
           if (paraFirst && !brk && !past && !multiCol) {

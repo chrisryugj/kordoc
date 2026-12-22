@@ -424,9 +424,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (!brk && !brokeByExplicit && cacheMissesTable(fitBottom, cur, v)) gapHost ??= fitBottom!.host
         fitBottom = undefined
       }
-      // 앞 쪽에서 본문에 들지 않은 위아래 배치 개체는 새 쪽 첫 줄이 그 개체 높이 아래에 저장됐으면 그 쪽 맨 위에 그려졌다(hwp5/page-boundary.ts 와 같다)
+      // 앞 쪽에서 본문에 들지 않은 위아래 배치 개체는 새 쪽 첫 줄이 그 개체 높이 아래에 저장됐으면 그 쪽 맨 위에 그려졌다. 새 쪽 첫 줄 문단이 제 개체를
+      // 가졌으면 보지 않는다(hwp5/page-boundary.ts 와 같다)
       if (floatSpill && cur > floatSpill.page) {
-        if (cur === floatSpill.page + 1 && v >= floatSpill.need) ctrlPages.set(floatSpill.el, cur)
+        if (cur === floatSpill.page + 1 && v >= floatSpill.need && !inlineObj && !floatObj) ctrlPages.set(floatSpill.el, cur)
         floatSpill = undefined
       }
       if (paraFirst && !brk && !past && !multiCol) {
