@@ -41,7 +41,7 @@ export interface PageGeom { PW: number; PH: number; ML: number; MT: number; BODY
 
 export interface Ctx {
   draw: {
-    table: (tbl: Element, x: number, y: number, ctx: Ctx, depth: number) => void
+    table: (tbl: Element, x: number, y: number, ctx: Ctx, depth: number) => { page: number; dx: number; y: number } | undefined
     pic: (pic: Element, x: number, y: number, ctx: Ctx) => void
     picFrame: (pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx) => void
   }
@@ -809,19 +809,18 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     return
   }
   // 캡션 — 위 캡션은 개체를 캡션 높이 + 간격만큼 내리고, 아래 캡션은 개체 바닥 + 간격에, 왼쪽·오른쪽은 옆에 그린다
-  const cap = captionOf(o.el)
-  if (cap) {
-    const objH = o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
-    let ox = x, oy = y, cx = x, cy = y
-    if (cap.side === "TOP") oy = y + cap.h + cap.gap
-    else if (cap.side === "LEFT") ox = x + cap.width + cap.gap
-    else if (cap.side === "RIGHT") cx = x + o.width + cap.gap
-    else cy = y + objH + cap.gap
-    for (const cp of elements(cap.sub)) if (ln(cp) === "p") drawPara(cp, cx, cy, cap.width, ctx, depth + 1)
-    x = ox; y = oy
-  }
-  if (o.tag === "tbl") ctx.draw.table(o.el, x, y, ctx, depth + 1)
-  else if (o.tag === "pic") ctx.draw.pic(o.el, x, y, ctx)
+  const cap = captionOf(o.el), under = !!cap && !/^(TOP|LEFT|RIGHT)$/.test(cap.side)
+  const caption = (cx: number, cy: number): void => { for (const cp of elements(cap!.sub)) if (ln(cp) === "p") drawPara(cp, cx, cy, cap!.width, ctx, depth + 1) }
+  if (cap?.side === "TOP") { caption(x, y); y += cap.h + cap.gap }
+  else if (cap?.side === "LEFT") { caption(x, y); x += cap.width + cap.gap }
+  else if (cap?.side === "RIGHT") caption(x + o.width + cap.gap, y)
+  else if (cap && o.tag !== "tbl") caption(x, y + o.height + cap.gap)
+  if (o.tag === "tbl") {
+    const end = ctx.draw.table(o.el, x, y, ctx, depth + 1), page = ctx.page
+    // 쪽이나 단을 넘은 표의 아래 캡션은 표가 끝난 쪽의 마지막 행 아래다(rhwp hwpspec 20쪽 "표 6 제어 문자")
+    if (end && under) { ctx.page = end.page; caption(x + end.dx, end.y + cap.gap); ctx.page = page }
+    else if (under) caption(x, y + Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) + cap.gap)
+  } else if (o.tag === "pic") ctx.draw.pic(o.el, x, y, ctx)
   else if (o.tag === "container") {
     if (drawGroupByMatrix(o, x, y, baseV, areaW, ctx, depth)) return
     // 그리기개체 묶음(행렬 없음 — HWP5 장면) — 자식 개체를 컨테이너 원점 기준으로 재귀 배치

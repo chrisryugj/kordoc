@@ -6,7 +6,7 @@
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { maxOf } from "./layout.js"
-import { measureTextWidth, faceClassOf, type WrapMode } from "../hwpx/text-metrics.js"
+import { type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from "./head-styles.js"
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
@@ -17,7 +17,8 @@ import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
-import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
+import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
+import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
 import { EdgeLines, lineSvg } from "./line-style.js"
 import { boxFillSvg } from "./fill-paint.js"
@@ -622,12 +623,13 @@ export function renderSectionToPages(
     regionRotations: [],
   }
   if (ctx.countOnly) return { pages: ctx.pages, pageH }
-  // 맞쪽 짝수 쪽 — 본문·각주·미주는 이동 묶음으로, 바탕쪽·머리말·꼬리말은 영역 원점을 옮긴다(용지 기준 개체는 제자리)
-  const mirrorDx = (page: number): number => (geom.mirrorDx && (ctx.pageBase + page + 1) % 2 === 0 ? geom.mirrorDx : 0)
-  const spaceBefore = (p: Element): number => geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0
   const numbering = pageNumbering(root, paraSegPages, ctx), docPages = ctx.totalPages ?? ctx.pageBase + ctx.pages.length
+  // 맞쪽 짝수 쪽 — 본문·각주·미주는 이동 묶음으로, 바탕쪽·머리말·꼬리말은 영역 원점을 옮긴다(용지 기준 개체는 제자리). 홀짝은 찍는 쪽 번호로
+  // 정한다(rhwp 1490000-201900079 한컴 2020 PDF: 새 번호 1 인 열째 쪽 왼쪽 여백 96pt, 번호 2 인 열한째 쪽 85pt)
+  const mirrorDx = (page: number): number => (geom.mirrorDx && numbering.numberOf(page) % 2 === 0 ? geom.mirrorDx : 0)
+  const spaceBefore = (p: Element): number => geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0
   ctx.fillPageFields = bodyPageFields(root, numbering.numberOf, docPages)
-  for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
+  for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom, numbering.numberOf)) {
     prepareDeletedRanges(story.sub)
     setPageFields(story.sub, numbering.numberOf(story.page), docPages)
     if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
@@ -653,7 +655,7 @@ export function renderSectionToPages(
       const paras = elements(story.sub).filter(p => ln(p) === "p").map((p): [Element, number[]] => [p, [story.page]])
       drawColumnLines(columnLines(new Map(paras), { w: story.width, h: 0 }, spaceBefore), ctx, page => story.x + mirrorDx(page), story.y)
     }
-    if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
+    if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw: () => drawStacked(ctx, story.page, draw) }); continue }
     const from = ctx.paintJobs!.length
     draw()
     // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
@@ -713,7 +715,7 @@ export function renderSectionToPages(
   // 기준선은 아래 여백 위(한컴 PDF 실측: 글자 모양 크기와 무관하게 9.95pt, 가로 쪽 가운데, 기준선 = 쪽 높이 − 아래 여백 − 약 225). pageHiding hidePageNum 쪽은 뺀다
   const allPages = new Map(paraSegPages)
   for (const e of ens?.paras ?? []) allPages.set(e.p, e.pages)
-  const backs = drawPageDecor(root, allPages, ctx)
+  const backs = drawPageDecor(root, allPages, ctx, numbering.numberOf)
   const footPages = new Set([...notes.stories.map(s => s.page), ...notes.paras.flatMap(e => e.pages)])
   drawColumnLines(columnLines(allPages, { w: BODY_W, h: BODY_H }, spaceBefore, footPages, !!regions, ens?.start), ctx, page => ML + mirrorDx(page), MT)
   drawPageNumbers(root, numbering, ctx)
@@ -746,7 +748,7 @@ export function renderSectionToPages(
  * 본문 영역에서 오프셋만큼 바깥쪽 사각형이다. 이름과 반대지만 쪽 테두리가 있는 짝 71문서가 모두 그렇다(CONTENT 51·PAPER 20). 쪽 짝·홀은 type 으로 고른다.
  * 배경은 테두리 자리와 따로 채울 영역(fillArea)을 칠한다. 돌려주는 것은 쪽마다의 배경이고, 글 뒤 개체와 바탕쪽보다 아래에 깔아야 한다.
  */
-function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx): string[] {
+function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ctx, numberOf: (page: number) => number): string[] {
   const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom, backs: string[] = []
   const secPr = findFirst(root, "secPr"), pagePr = findFirst(root, "pagePr"), margin = pagePr ? findChildByLocalName(pagePr, "margin") : null
   const fills = secPr ? elements(secPr).filter(e => ln(e) === "pageBorderFill") : []
@@ -762,7 +764,7 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
     if (ph && on(ph, "hideFill")) hideFill.add(page)
   }
   for (let page = 0; page < ctx.pages.length; page++) {
-    const n = ctx.pageBase + page + 1, dx = n % 2 ? 0 : ctx.geom.mirrorDx ?? 0
+    const n = numberOf(page), dx = n % 2 ? 0 : ctx.geom.mirrorDx ?? 0
     // 양쪽(BOTH) 항목이 선·배경을 가지면 그것, 아니면 그 쪽 짝·홀 항목(한컴 저장본은 세 항목을 늘 쓰고, PDF 는 BOTH 테두리를 홀·짝 쪽 모두에 그린다)
     const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill || b.brush) ? b : undefined }
     const both = fills.find(f => (f.getAttribute("type") ?? "BOTH") === "BOTH"), parity = fills.find(f => f.getAttribute("type") === (n % 2 ? "ODD" : "EVEN"))
@@ -786,6 +788,21 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   return backs
 }
 
+/** 쪽 page 의 바탕쪽 하나를 본문과 같은 차례로 찍는다: 글 뒤 개체, 글, 나머지 개체(같은 층은 zOrder 차례) */
+function drawStacked(ctx: Ctx, page: number, draw: () => void): void {
+  const out = ctx.pages, text: string[][] = [], jobs: PaintJob[] = []
+  text[page] = []
+  ctx.pages = text
+  ctx.paintJobs = jobs
+  draw()
+  ctx.pages = out
+  ctx.paintJobs = null
+  jobs.sort((a, b) => a.layer - b.layer || a.z - b.z)
+  for (const job of jobs) if (job.layer < 0) job.draw()
+  text.forEach((parts, at) => { for (const s of parts) (out[at] ??= []).push(s) })
+  for (const job of jobs) if (job.layer >= 0) job.draw()
+}
+
 /** 단 구분선. (x0, y0) 는 단 영역이 든 본문·바탕쪽 영역의 왼쪽 위(HWPUNIT), 쪽마다 맞쪽 이동은 부르는 쪽이 준다 */
 function drawColumnLines(lines: ColumnLine[], ctx: Ctx, x0: (page: number) => number, y0: number): void {
   for (const { page, x, top, bottom, style } of lines) {
@@ -804,7 +821,9 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   const decls: PageNumDecl[] = ctx.pageNumDecl ? [{ ...ctx.pageNumDecl, page: 0 }] : []
   const hidden = new Set<number>()
   // 새 번호로 시작(hp:newNum numType="PAGE") — 그 컨트롤이 든 쪽부터 번호를 num 으로 다시 센다(표지·목차 뒤 본문 "- 1 -")
-  const restarts: Array<{ page: number; num: number }> = []
+  // 구역의 시작 쪽 번호(startNum page, 0 이면 앞 구역에 이어)도 구역 첫 쪽의 새 번호다(rhwp unmunsan_ch5 188쪽부터, b5-adjacent 5쪽부터)
+  const secPr = findFirst(root, "secPr"), start = num(secPr && findChildByLocalName(secPr, "startNum"), "page")
+  const restarts: Array<{ page: number; num: number }> = start > 0 ? [{ page: 0, num: start }] : []
   for (const { ctrl, run, page } of bodyControls(root, p => paraPages.get(p)?.[0] ?? 0, isDeletedControl)) {
     const pn = findChildByLocalName(ctrl, "pageNum"), ph = findChildByLocalName(ctrl, "pageHiding"), nn = findChildByLocalName(ctrl, "newNum")
     if (pn) decls.push({ el: pn, page, prId: run?.getAttribute("charPrIDRef") ?? null })
@@ -853,7 +872,7 @@ const PAGE_NUM_DEFAULT = { ...DEFAULT_CHAR, face: "함초롬돋움", fontFamily:
 
 function drawPageNumbers(root: Element, { decls, hidden, numberOf }: PageNumbering, ctx: Ctx): void {
   if (!decls.length) return
-  const { PH, ML, BODY_W } = ctx.geom
+  const { PH, BODY_W } = ctx.geom
   const pagePr = findFirst(root, "pagePr"), margin = pagePr ? findChildByLocalName(pagePr, "margin") : null
   for (let page = 0; page < ctx.pages.length; page++) {
     const decl = decls.filter(d => d.page <= page).pop()
@@ -866,19 +885,17 @@ function drawPageNumbers(root: Element, { decls, hidden, numberOf }: PageNumberi
     // 스타일이 없으면 한컴 기본인 함초롬돋움 10pt 보통 굵기다(한컴 PDF: 스타일 없는 생성 보고서 네 개 모두 HCRDotum 10pt, "- 1 -" 빈칸 0.5em).
     // 컨트롤이 든 글자 모양을 빌리면 제목 글꼴(HY헤드라인M 진하게)로 굵고 붙게 찍혔다
     const st = ctx.styles.pageNumCharPr != null ? ctx.styles.charPr.get(ctx.styles.pageNumCharPr) ?? DEFAULT_CHAR : PAGE_NUM_DEFAULT
-    const h = st.height
     const n = numberOf(page)
     const text = side ? `${side} ${formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")} ${side}` : formatHeadNumber(n, decl.el.getAttribute("formatType") ?? "DIGIT")
-    const w = measureTextWidth(text, h, 100, { faceClass: faceClassOf(st.face) })
-    // 가운데는 본문 영역 가운데(같은 판 한컴 PDF: 왼 5669·오른 6028 여백 쪽의 "- 1 -" 이 용지 가운데보다 1.8pt 왼쪽)
-    const x = /LEFT/.test(pos) ? ML : /RIGHT/.test(pos) ? ML + BODY_W - w : ML + (BODY_W - w) / 2
+    const w = textParts(text, st).reduce((a, p) => a + p.w, 0)
+    // 가운데는 본문 영역 가운데(같은 판 한컴 PDF: 왼 5669·오른 6028 여백 쪽의 "- 1 -" 이 용지 가운데보다 1.8pt 왼쪽).
+    // 바깥쪽은 홀수 쪽 오른쪽·짝수 쪽 왼쪽이고 안쪽은 그 반대다(rhwp hwpspec 20·21쪽)
+    const odd = n % 2 !== 0, ML = ctx.geom.ML + (odd ? 0 : ctx.geom.mirrorDx ?? 0)
+    const right = /RIGHT/.test(pos) || /^OUTSIDE/.test(pos) && odd || /^INSIDE/.test(pos) && !odd
+    const x = right ? ML + BODY_W - w : /LEFT|SIDE/.test(pos) ? ML : ML + (BODY_W - w) / 2
     // 아래쪽 번호는 꼬리말 영역 바닥(아래 여백 위)에 놓인다 — 꼬리말 영역이 0 이면 아래 여백 가운데 위(한컴 PDF: 아래 2834·꼬리말 0 쪽 번호 기준선 쪽 위에서 825.3pt)
     const y = /^TOP/.test(pos) ? num(margin, "top", 5668) - 225 : num(margin, "footer", 0) > 0 ? PH - num(margin, "bottom", 4252) - 225 : PH - Math.round(num(margin, "bottom", 4252) / 2) - 243
-    // 글 폭은 잰 폭으로 맞춘다(빈칸 0.5em, 글꼴 원래 빈칸 폭이면 "-1-" 처럼 붙었다)
-    const attrs = [`x="${pt(x)}"`, `y="${pt(y)}"`, `font-size="${pt(h)}"`, `textLength="${pt(w)}"`, `lengthAdjust="spacing"`]
-    if (st.fontFamily) attrs.push(`font-family="${escapeXml(st.fontFamily)}"`)
-    if (st.bold) attrs.push(`font-weight="bold"`)
     ctx.page = page
-    emit(ctx, `<text ${attrs.join(" ")}>${escapeXml(text)}</text>`)
+    drawText(ctx, text, x, y, st)
   }
 }

@@ -9,16 +9,17 @@ import { renderHwpxPages } from "../src/render/svg-render.js"
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
 const edge = (k: string): string => `<hh:${k} type="SOLID" width="0.12 mm" color="#FF0000"/>`
 const seg = (v: number, h = 1000): string => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="${h}" textheight="${h}" baseline="${h * 0.85}" spacing="0" horzpos="0" horzsize="30000"/></hp:linesegarray>`
-interface Doc { border?: string; gutter?: string; first?: string; more?: string; brush?: string; seg?: string; para?: number; master?: string }
+interface Doc { border?: string; gutter?: string; first?: string; more?: string; brush?: string; seg?: string; para?: number; master?: string; /** 짝수 쪽·홀수 쪽 바탕쪽 */ evenOdd?: [string, string]; /** 구역 시작 쪽 번호 */ start?: number }
 /** 400 × 200pt 용지, 본문은 (20, 25)~(370, 183)pt. 쪽마다 SVG */
 async function pages(o: Doc): Promise<string[]> {
   const head = `<hh:head ${ns}><hh:borderFills><hh:borderFill id="2">${edge("leftBorder")}${edge("rightBorder")}${edge("topBorder")}${edge("bottomBorder")}<hc:fillBrush>${o.brush ?? '<hc:winBrush faceColor="#1C3D62" hatchColor="#000000" alpha="0"/>'}</hc:fillBrush></hh:borderFill>` +
     `<hh:borderFill id="3"><hc:fillBrush><hc:winBrush faceColor="#00AA00" hatchColor="#000000" alpha="0"/></hc:fillBrush></hh:borderFill></hh:borderFills>` +
     `<hh:charProperties><hh:charPr id="0" height="1000"/></hh:charProperties><hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr><hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:margin><hc:prev value="200" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties></hh:head>`
-  const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="${o.para ?? 0}"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="40000" height="20000" gutterType="${o.gutter ?? "LEFT_ONLY"}"><hp:margin header="1500" footer="500" left="2000" right="3000" top="1000" bottom="1200"/></hp:pagePr>${o.border ?? ""}${o.master ? '<hp:masterPage idRef="m0"/>' : ""}</hp:secPr></hp:run>` +
+  const masters = o.master ? [["BOTH", o.master]] : o.evenOdd ? [["EVEN", o.evenOdd[0]], ["ODD", o.evenOdd[1]]] : []
+  const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="${o.para ?? 0}"><hp:run charPrIDRef="0"><hp:secPr>${o.start ? `<hp:startNum pageStartsOn="BOTH" page="${o.start}" pic="0" tbl="0" equation="0"/>` : ""}<hp:pagePr width="40000" height="20000" gutterType="${o.gutter ?? "LEFT_ONLY"}"><hp:margin header="1500" footer="500" left="2000" right="3000" top="1000" bottom="1200"/></hp:pagePr>${o.border ?? ""}${masters.map((_, k) => `<hp:masterPage idRef="m${k}"/>`).join("")}</hp:secPr></hp:run>` +
     `<hp:run charPrIDRef="0">${o.first ?? ""}<hp:t>본문</hp:t></hp:run>${o.seg ?? seg(0)}</hp:p>${o.more ?? ""}</hs:sec>`
   const z = new JSZip()
-  if (o.master) z.file("Contents/masterpage0.xml", `<hm:masterPage ${ns} xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" id="m0" type="BOTH"><hp:subList>${o.master}</hp:subList></hm:masterPage>`)
+  masters.forEach(([type, xml], k) => z.file(`Contents/masterpage${k}.xml`, `<hm:masterPage ${ns} xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" id="m${k}" type="${type}"><hp:subList>${xml}</hp:subList></hm:masterPage>`))
   z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
   return [...(await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.values()]
 }
@@ -57,12 +58,21 @@ describe("render: 쪽 배경", () => {
     assert.deepEqual(await area("BORDER"), [[15, 18, 361, 173]])
     assert.deepEqual(await area("NONE"), [])
   })
+  /** 용지 왼쪽 위에 떠 있는 한 칸 표. 칸 채움 fill: 2 는 #1C3D62, 3 은 #00AA00 */
+  const tbl = (wrap: string, z: number, fill: number): string => `<hp:tbl rowCnt="1" colCnt="1" cellSpacing="0" borderFillIDRef="1" textWrap="${wrap}" zOrder="${z}"><hp:sz width="5000" height="2000"/><hp:pos treatAsChar="0" vertRelTo="PAPER" horzRelTo="PAPER" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="0" right="0" top="0" bottom="0"/>` +
+    `<hp:tr><hp:tc borderFillIDRef="${fill}"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="5000" height="2000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
   it("글 뒤로 보낸 개체는 쪽 배경 위에 있다", async () => {
-    const tbl = `<hp:tbl rowCnt="1" colCnt="1" cellSpacing="0" borderFillIDRef="1" textWrap="BEHIND_TEXT" zOrder="1"><hp:sz width="5000" height="2000"/><hp:pos treatAsChar="0" vertRelTo="PAPER" horzRelTo="PAPER" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="0" right="0" top="0" bottom="0"/>` +
-      `<hp:tr><hp:tc borderFillIDRef="3"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="5000" height="2000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
-    const [svg] = await pages({ border: border('textBorder="PAPER" fillArea="PAPER"'), first: tbl })
+    const [svg] = await pages({ border: border('textBorder="PAPER" fillArea="PAPER"'), first: tbl("BEHIND_TEXT", 1, 3) })
     const back = svg.indexOf('fill="#1C3D62"'), cell = svg.indexOf('fill="#00AA00"')
     assert.ok(back > 0 && cell > back, `${back} ${cell}`)
+  })
+  it("바탕쪽 개체도 본문처럼 글 뒤·글·글 앞 차례, 같은 층은 zOrder 차례로 그린다. 문서 차례로 그려 띠 그림이 제목 글상자를 덮었다(rhwp unmunsan_ch5 2쪽)", async () => {
+    const order = async (...objs: string[]): Promise<string[]> => {
+      const [svg] = await pages({ master: `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${objs.join("")}<hp:t>바탕글</hp:t></hp:run>${seg(0)}</hp:p>` })
+      return [['fill="#1C3D62"', "남색"], ['fill="#00AA00"', "녹색"], [">바탕글<", "글"], [">본문<", "본문"]].map(([k, name]): [number, string] => [svg.indexOf(k), name]).sort((a, b) => a[0] - b[0]).map(e => e[1])
+    }
+    assert.deepEqual(await order(tbl("IN_FRONT_OF_TEXT", 60, 2), tbl("TOP_AND_BOTTOM", 2, 3)), ["글", "녹색", "남색", "본문"])
+    assert.deepEqual(await order(tbl("IN_FRONT_OF_TEXT", 1, 2), tbl("BEHIND_TEXT", 5, 3)), ["녹색", "글", "남색", "본문"])
   })
 })
 
@@ -95,5 +105,42 @@ describe("render: 단 구분선", () => {
   it("바탕쪽의 다단 구분선은 바탕쪽 글의 첫 줄부터 마지막 줄까지 쪽마다 긋는다(repro-equation-issue7593 시험지 99.17~972.0pt)", async () => {
     const got = await pages({ master: line(0, cols()) + line(14000), more: nextPage })
     assert.deepEqual(got.map(seps), [[[195, 25, 175]], [[195, 25, 175]]])
+  })
+})
+
+describe("render: 쪽 번호와 홀짝 쪽", () => {
+  const pageNum = (pos: string): string => `<hp:ctrl><hp:pageNum pos="${pos}" formatType="DIGIT" sideChar=""/></hp:ctrl>`
+  const newNum = (n: number): string => `<hp:ctrl><hp:newNum num="${n}" numType="PAGE"/></hp:ctrl>`
+  /** 글 하나의 왼끝(반올림) */
+  const at = (svg: string, text: string): number => {
+    const m = new RegExp(`<text x="([-\\d.]+)"[^>]*>${text}</text>`).exec(svg)
+    assert.ok(m, `글 "${text}" 이 있다`)
+    return Math.round(Number(m[1]))
+  }
+  // 본문은 20~370pt, 함초롬돋움 10pt 숫자 한 자가 5.5pt 다. 한 자리 번호가 오른쪽 끝이면 왼끝이 364.5, 세 자리면 353.4
+  it("바깥쪽(OUTSIDE) 번호는 홀수 쪽 오른쪽·짝수 쪽 왼쪽, 안쪽(INSIDE)은 그 반대다(rhwp hwpspec 20·21쪽, fire_inspection_manual)", async () => {
+    const [o1, o2] = await pages({ first: pageNum("OUTSIDE_BOTTOM"), more: nextPage })
+    assert.deepEqual([at(o1, "1"), at(o2, "2")], [364, 20])
+    const [i1, i2] = await pages({ first: pageNum("INSIDE_BOTTOM"), more: nextPage })
+    assert.deepEqual([at(i1, "1"), at(i2, "2")], [20, 364])
+  })
+  it("구역 시작 쪽 번호(startNum page)부터 센다. 새 번호 컨트롤이 있으면 그것이 이긴다(rhwp unmunsan_ch5 188쪽, b5-adjacent 5쪽, hwpctl_ParameterSetID 1쪽)", async () => {
+    const [a, b] = await pages({ start: 188, first: pageNum("OUTSIDE_BOTTOM"), more: nextPage })
+    assert.deepEqual([at(a, "188"), at(b, "189")], [20, 353])
+    at((await pages({ start: 2, first: pageNum("BOTTOM_CENTER") + newNum(1) }))[0], "1")
+  })
+  it("맞쪽 여백은 찍는 쪽 번호의 홀짝을 따른다(rhwp 1490000-201900079 10쪽: 열째 쪽이지만 새 번호 1 이라 왼쪽 여백 96pt)", async () => {
+    // 왼쪽 여백 20pt·오른쪽 여백 30pt. 옮긴 쪽은 본문이 이동 묶음 안에 있다
+    const shifted = (svg: string): boolean => /<g transform="translate\(10 0\)">/.test(svg)
+    const more = `<hp:p paraPrIDRef="0" pageBreak="1"><hp:run charPrIDRef="0">${newNum(1)}<hp:t>둘째 쪽</hp:t></hp:run>${seg(0)}</hp:p>` + nextPage
+    assert.deepEqual((await pages({ gutter: "LEFT_RIGHT", more })).map(shifted), [false, false, true])
+    assert.deepEqual((await pages({ gutter: "LEFT_RIGHT", start: 188, more: nextPage })).map(shifted), [true, false])
+    // 쪽 번호도 본문과 함께 옮긴다
+    assert.equal(at((await pages({ gutter: "LEFT_RIGHT", start: 188, first: pageNum("OUTSIDE_BOTTOM") }))[0], "188"), 30)
+  })
+  it("홀짝 바탕쪽도 찍는 쪽 번호로 고른다(rhwp unmunsan_ch5 1·2쪽: 188 이 짝수 바탕쪽)", async () => {
+    const line = (t: string): string => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${t}</hp:t></hp:run>${seg(0)}</hp:p>`
+    const got = await pages({ start: 188, evenOdd: [line("짝수바탕"), line("홀수바탕")], more: nextPage })
+    assert.deepEqual(got.map(s => [s.includes("짝수바탕"), s.includes("홀수바탕")]), [[true, false], [false, true]])
   })
 })

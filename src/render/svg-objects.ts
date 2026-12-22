@@ -62,7 +62,8 @@ export function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slac
   }
 }
 
-export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): void {
+/** 돌려주는 것은 다음 쪽이나 단으로 넘어간 표의 끝(쪽, 가로 옮김, 마지막 행 바닥). 시작 쪽에서 끝난 표는 undefined */
+export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): { page: number; dx: number; y: number } | undefined {
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.stats.tables++
   const tblSz = findChildByLocalName(tbl, "sz")
@@ -268,6 +269,8 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   ctx.splitCell = splitSaved
   ctx.parentStack.pop()
   emit(ctx, "</g>")
+  const last = plan[nRows - 1]?.at(-1)
+  return last && last.page > 0 ? { page: pageAt(last.page), dx: dxAt(last.page), y: last.y + last.h } : undefined
 }
 
 // ─── 이미지 ───────────────────────────────────────

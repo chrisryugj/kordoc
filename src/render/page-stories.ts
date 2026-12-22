@@ -5,12 +5,13 @@ import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./par
 import { docColor } from "./head-styles.js"
 
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
+/** numberOf: 구역 안 쪽(0부터) → 찍는 쪽 번호. 홀짝 바탕쪽을 그 번호로 고른다 */
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
-  geom: { ML: number; MT: number; PH: number; BODY_W: number }): PageStory[] {
+  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
   const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl)
-  const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount)
+  const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount, numberOf ? n => numberOf(n - pageBase - 1) : undefined)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
     const n = pageBase + page + 1
