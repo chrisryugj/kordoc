@@ -5,7 +5,10 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
+import sharp from "sharp"
 import { renderHwpxPages } from "../src/render/svg-render.js"
+import { boxFillSvg, type PaintHost } from "../src/render/fill-paint.js"
+import { rasterizePageSvg } from "../src/render/rasterize.js"
 import { EdgeLines, lineSvg } from "../src/render/line-style.js"
 import { fillBrushXml } from "../src/hwp5/to-hwpx/header.js"
 import { Cur } from "../src/hwp5/to-hwpx/util.js"
@@ -171,6 +174,30 @@ describe("render: 면 채움", () => {
     const svg = await page(table([[1, 1]], { own: 2 }), { fills: [{ ...all("SOLID 0.4 #000000"), brush: '<hc:winBrush faceColor="#E5E5E5" alpha="0"/>' }] })
     assert.match(svg, /<rect x="10" y="10" width="100" height="20" fill="#E5E5E5"/)
     assert.equal(linesOf(svg).length, 0)
+  })
+  it("맞닿은 같은 색 칸 사이에 옅은 줄이 없고, 색이 바뀌는 자리는 반 화소 안에서 한 번에 바뀐다(편람 249쪽)", async () => {
+    const color = (c: string): Fill => ({ brush: `<hc:winBrush faceColor="${c}" alpha="0"/>` })
+    // 칸은 50 × 20pt 이고 (10, 10)pt 에서 시작한다. 셋째 열만 색이 다르다
+    const svg = await page(table([[2, 2, 3], [2, 2, 3], [2, 2, 3]]), { fills: [color("#808080"), color("#202020")] })
+    for (const maxWidthPx of [530, 799, 1071]) {
+      const { data: png, scale } = await rasterizePageSvg(svg, 400, 200, { maxWidthPx })
+      const { data, info } = await sharp(png).greyscale().raw().toBuffer({ resolveWithObject: true }), bad: string[] = []
+      for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) {
+        const cx = (x + 0.5) / scale, cy = (y + 0.5) / scale, near = [10, 110, 160].some(v => Math.abs(cx - v) < 0.02) || [10, 70].some(v => Math.abs(cy - v) < 0.02)
+        if (near || cx < 10 || cx > 160 || cy < 10 || cy > 70) continue
+        const got = data[(y * info.width + x) * info.channels], want = cx < 110 ? 0x80 : 0x20
+        if (got !== want) bad.push(`(${cx.toFixed(1)}, ${cy.toFixed(1)}) ${got}`)
+      }
+      assert.equal(bad.length, 0, `폭 ${maxWidthPx}: ${bad.length}화소, ${bad.slice(0, 4).join(" ")}`)
+    }
+  })
+  it("무늬·그러데이션·바둑판 그림 배경도 화소에 맞추고, 가로나 세로가 3pt 보다 작은 띠는 굵기가 달라 보이지 않게 그대로 둔다", async () => {
+    const crisp = (svg: string): boolean[] => (svg.match(/<rect [^>]*fill="(?:#808080|url\(#paint\d+\))"[^>]*>/g) ?? []).map(r => r.includes(' shape-rendering="crispEdges"'))
+    const fills = [{ brush: '<hc:winBrush faceColor="#808080" hatchColor="#FF0000" hatchStyle="SLASH" alpha="0"/>' }, grad('type="LINEAR" angle="0" centerX="50" centerY="50" step="2" stepCenter="50" alpha="0"'),
+      { brush: '<hc:imgBrush mode="TILE"><hc:img binaryItemIDRef="p" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/></hc:imgBrush>' }]
+    assert.deepEqual(crisp(await page(table([[2, 3, 4]]), { fills, images: { p: bmp(20, 8) } })), [true, true, true, true])
+    const strip = (w: number, h: number): string => boxFillSvg({ fill: "#808080" }, { x: 0, y: 0, w, h }, {} as PaintHost)
+    assert.deepEqual([strip(5000, 300), strip(5000, 283), strip(288, 5000)].flatMap(crisp), [true, false, false])
   })
   it("투명도(alpha)는 불투명도로 적고, 다 투명하면 칠하지 않는다", async () => {
     const at = async (a: number): Promise<string> => page(table([[2]]), { fills: [{ brush: `<hc:winBrush faceColor="#123456" alpha="${a}"/>` }] })
