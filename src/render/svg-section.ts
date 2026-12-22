@@ -143,6 +143,8 @@ export function renderSectionToPages(
     // 앞 줄의 끝(vertpos + vertsize + spacing) — 같은 vertpos 가 다시 와도 앞 줄이 그 자리에서 끝났으면(줄간격 음수로 겹친 줄) 새 쪽이 아니다.
     // 쪽 아래쪽의 같은 vertpos 도 새 쪽이 아니다 — 첫 빈 줄 감추기로 쪽 바닥 아래에 남긴 빈 문단들은 한 자리에 겹쳐 저장된다
     let prevEnd = Number.NEGATIVE_INFINITY
+    /** 앞 줄의 글 끝(vertpos + 글 높이 + 간격). 개체 조종 글자만 든 줄은 줄 높이(vertsize)가 커도 글 높이만큼만 나아간다 */
+    let prevTextEnd = Number.NEGATIVE_INFINITY
     let cur = 0, col = 0
     /** 쪽을 넘는 표가 끝나는 쪽 — 그 뒤 첫 쪽 리셋은 여기로 */
     let pendingEnd = 0, pendingEndY = 0, pendingTopY = -1
@@ -262,9 +264,11 @@ export function renderSectionToPages(
               return !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText) && m.objs.every(o => !o.inline || o.height <= lineMax + 100) &&
                 prevEnd + Math.max(paraEnd, maxOf(m.objs.filter(o => !o.inline).map(o => o.height), 0)) <= BODY_H
             })()
+            // 문단 안 같은 vertpos 줄은 앞 줄 글이 나아간 때만 새 쪽이다(rhwp issue7333 aaaaaa 한컴 2020 PDF: 글 앞 사각형 조종 글자 줄(글 높이 1200,
+            // 간격 −1200)과 인라인 표 줄이 둘 다 7760, 같은 쪽)
             const brk = v < prevV
               ? (!multiCol || h <= prevH) && !tailBlank && !colSwitch?.has(s)
-              : (v === prevV && h <= prevH && prevEnd > v && v < BODY_H / 2 && !blankFits)
+              : (v === prevV && h <= prevH && prevEnd > v && v < BODY_H / 2 && !blankFits && (paraFirst || prevTextEnd > v))
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —
             // 한컴 PDF: 줄 64320·66927 이 표 64038·66645(+바깥 여백)에 밀린 서식 표가 둘 다 다음 쪽 맨 위
@@ -327,6 +331,7 @@ export function renderSectionToPages(
         prevV = v
         prevH = h
         prevEnd = v + num(s, "vertsize") + num(s, "spacing")
+        prevTextEnd = v + num(s, "textheight", num(s, "vertsize")) + num(s, "spacing")
       }
       paraSegPages.set(p, pagesOf)
       const prevEnd0 = lastEnd, prevPage0 = lastPage

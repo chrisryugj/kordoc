@@ -358,6 +358,17 @@ describe("render: 문단 안 같은 vertpos 줄", () => {
     const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
     assert.equal(r.pageSvgs.size, 2)
   })
+
+  it("앞 줄이 글자 높이 + 간격으로 제자리에서 끝나는 줄(개체 조종 글자만 든 줄)이면 같은 vertpos 둘째 줄도 같은 쪽이다", async () => {
+    // rhwp issue7333 aaaaaa(한컴 2020 PDF 50쪽): 글 앞 사각형 둘의 조종 글자 줄(글 높이 1200, 간격 −1200, 줄 높이 36401)과 인라인 표 줄이
+    // 둘 다 7760. 둘째 줄을 새 쪽으로 읽어 표가 다음 쪽으로 가고 쪽마다 한 쪽씩 늘어 59쪽이었다
+    const zip = await JSZip.loadAsync(await markdownToHwpx("가나"))
+    const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    const seg = (tp: number, th: number) => `<hp:lineseg textpos="${tp}" vertpos="7760" vertsize="36401" textheight="${th}" baseline="1020" spacing="-1200" horzpos="0" horzsize="42520" flags="393216"/>`
+    zip.file(secName, (await zip.file(secName)!.async("string")).replace("가나</hp:t></hp:run>", `가나</hp:t></hp:run><hp:linesegarray>${seg(0, 1200)}${seg(1, 36401)}</hp:linesegarray>`))
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    assert.equal(r.pageSvgs.size, 1)
+  })
 })
 
 describe("render: 문서 끝 빈 구역", () => {
