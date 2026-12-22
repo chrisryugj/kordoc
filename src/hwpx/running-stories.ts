@@ -27,14 +27,21 @@ export function bodyControls(root: Element, pageOf: (paragraph: Element) => numb
   return out
 }
 
+/**
+ * inherited: 앞 구역들에서 이어지는 머리말·꼬리말 정의(앞 구역 runningStories 의 carry). 구역 첫 쪽부터 걸리고, 구역이 새로 정한 것이 뒤에서 이긴다
+ * (rhwp issue10455 cheonan-waste-plan 한컴 2020 PDF: 홀수 쪽 머리말만 새로 정한 셋째 구역의 짝수 쪽 251쪽이 첫 구역 짝수 쪽 머리말, 정하기 전 246쪽이
+ * 첫 구역 홀수 쪽 머리말)
+ */
 export function runningStories(
   root: Element,
   firstPage: number,
   pageOf: (paragraph: Element) => number = () => firstPage,
   deleted: (el: Element) => boolean = () => false,
+  inherited: Element[] = [],
 ) {
   const secPr = Array.from(root.getElementsByTagName("*")).find(el => localName(el) === "secPr")
   const declarations: Record<RunningKind, Array<{ el: Element; page: number }>> = { header: [], footer: [] }
+  for (const el of inherited) { const tag = localName(el); if (tag === "header" || tag === "footer") declarations[tag].push({ el, page: firstPage }) }
   const hidden = new Map<number, Set<HiddenKind>>()
   for (const { ctrl, page } of bodyControls(root, pageOf, deleted)) {
     for (const el of elementChildren(ctrl)) {
@@ -71,6 +78,19 @@ export function runningStories(
         if (from <= page && (type === "BOTH" || type === parity)) return el
       }
       return undefined
+    },
+    /** 다음 구역에 이을 정의: 갈래(머리말·꼬리말)마다 뒤 정의에 가리지 않는 것만 차례대로(양쪽 정의 앞 것은 가려진다) */
+    carry(): Element[] {
+      const out: Element[] = []
+      for (const kind of ["header", "footer"] as const) {
+        const kept: Element[] = [], seen = new Set<string>()
+        for (let index = declarations[kind].length - 1; index >= 0 && !seen.has("BOTH"); index--) {
+          const { el } = declarations[kind][index], type = el.getAttribute("applyPageType") || "BOTH"
+          if (!seen.has(type)) { seen.add(type); kept.unshift(el) }
+        }
+        out.push(...kept)
+      }
+      return out
     },
   }
 }

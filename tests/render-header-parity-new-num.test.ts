@@ -33,3 +33,21 @@ describe("render: 쪽 번호를 다시 센 문서의 홀짝 머리말", () => {
     assert.deepEqual([1, 2, 3, 4].map(hd), ["HODD", "HODD", "HEVEN", "HODD"])
   })
 })
+
+describe("render: 앞 구역 머리말 잇기", () => {
+  it("구역이 정의하지 않은 홀짝 머리말은 앞 구역 것을 잇는다", async () => {
+    // rhwp issue10455 cheonan-waste-plan 한컴 2020 PDF: 셋째 구역(246~252쪽)은 250쪽에서 홀수 쪽 머리말만 새로 정한다. 246쪽(번호 227)은
+    // 첫 구역의 홀수 쪽 머리말, 251쪽(번호 232)은 첫 구역의 짝수 쪽 머리말을 찍는다. 렌더는 구역마다 따로 세어 두 쪽 머리말이 비었다
+    const pagePr = `<hp:pagePr width="59528" height="84189"><hp:margin header="4000" footer="0" left="5669" right="5669" top="5669" bottom="2834"/></hp:pagePr>`
+    const sec0 = `<hs:sec ${ns}>` + para(`<hp:secPr>${pagePr}</hp:secPr>${header("ODD", "HODD")}${header("EVEN", "HEVEN")}<hp:t>첫 쪽</hp:t>`) +
+      para(`<hp:t>둘째 쪽</hp:t>`, 1) + `</hs:sec>`
+    // 둘째 구역: 셋째 쪽(홀수)·넷째 쪽(짝수)은 앞 구역 머리말, 다섯째 쪽에서 홀수 쪽 머리말만 새로
+    const sec1 = `<hs:sec ${ns}>` + para(`<hp:secPr>${pagePr}</hp:secPr><hp:t>셋째 쪽</hp:t>`) + para(`<hp:t>넷째 쪽</hp:t>`, 1) +
+      para(`${header("ODD", "HODD2")}<hp:t>다섯째 쪽</hp:t>`, 1) + para(`<hp:t>여섯째 쪽</hp:t>`, 1) + `</hs:sec>`
+    const z = new JSZip()
+    z.file("Contents/header.xml", head.replace("<hh:head ", '<hh:head secCnt="2" ')); z.file("Contents/section0.xml", sec0); z.file("Contents/section1.xml", sec1)
+    const pages = (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs
+    const hd = (n: number) => pages.get(n)?.match(/>(HODD2?|HEVEN)<\/text>/)?.[1]
+    assert.deepEqual([1, 2, 3, 4, 5, 6].map(hd), ["HODD", "HEVEN", "HODD", "HEVEN", "HODD2", "HEVEN"])
+  })
+})

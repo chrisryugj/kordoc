@@ -87,6 +87,8 @@ export interface Ctx {
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
   pageNumDecl?: PageNumDecl
+  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry): 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
+  runningCarry?: Element[]
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null

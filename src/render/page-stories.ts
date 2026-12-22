@@ -5,12 +5,14 @@ import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./par
 import { docColor } from "./head-styles.js"
 
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
-/** numberOf: 구역 안 쪽(0부터) → 쪽 번호. 홀짝 머리말·꼬리말을 그 번호로 고른다 */
+/** numberOf: 구역 안 쪽(0부터) → 쪽 번호. 홀짝 머리말·꼬리말을 그 번호로 고른다.
+ *  carry: 앞 구역들에서 이어 온 머리말·꼬리말 정의. 이 구역 것을 더해 다음 구역에 넘길 것으로 바꿔 둔다 */
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
-  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number): PageStory[] {
+  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Element[] }): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
-  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl)
+  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, carry?.decls)
+  if (carry) carry.decls = running.carry()
   const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
