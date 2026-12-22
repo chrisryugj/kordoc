@@ -43,8 +43,18 @@ it("상자가 화소 크기와 같으면 그림 전체다(개체 원래 크기�
   assert.equal(await drawn("a.png", bigPng(336, 290), [39150, 38850], [0, 0, 25200, 21780]), WHOLE)
   assert.equal(await drawn("b.png", bigPng(643, 873), [96450, 130950], [0, 0, 48240, 65460]), WHOLE)
   assert.equal(await drawn("c.jpg", jpeg(826, 1168), [93000, 131460], [0, 0, 61980, 87600]), WHOLE)
-  // 끝을 한 단위(60) 작게 적은 상자(rhwp·보도자료에 있다)도 그림 전체다
-  assert.equal(await drawn("d.png", bigPng(336, 290), [39150, 38850], [0, 0, 25140, 21720]), WHOLE)
+})
+
+it("끝을 한 단위(60)나 그보다 적게 덜 적은 상자도 그만큼 자른다", async () => {
+  // rhwp issue8483 report 22쪽: 한컴 2022 PDF 는 그림을 387.15pt 로 놓고 386.79pt 만 보이고, 2024 PDF 는 859×208 화소로 잘라 싣는다
+  assert.equal(await drawn("a.png", bigPng(860, 209), [64500, 15660], [0, 0, 64440, 15600]),
+    `<svg width="100" height="50" viewBox="0 0 644.4 156" preserveAspectRatio="none"><use href="#bin0" width="645" height="156.6"/>`)
+  // 상자와 원래 크기가 같아도 같다(rhwp issue10217 5쪽: 한컴 2020 PDF 의 그림 ÷ 보이는 자리가 가로 1.00134·세로 1.00513)
+  assert.equal(await drawn("b.png", bigPng(596, 157), [44640, 11700], [0, 0, 44640, 11700]),
+    `<svg width="100" height="50" viewBox="0 0 446.4 117" preserveAspectRatio="none"><use href="#bin0" width="447" height="117.6"/>`)
+  // 60 단위로 반올림하지 않고 화소 × 75 로 적은 상자(rhwp exam_math_no 5쪽: 107.34pt 그림에서 107.22pt 를 보인다)
+  assert.equal(await drawn("c.png", bigPng(530, 990), [39750, 74250], [0, 0, 39750, 74250]),
+    `<svg width="100" height="50" viewBox="0 0 397.5 742.5" preserveAspectRatio="none"><use href="#bin0" width="397.8" height="742.8"/>`)
 })
 
 it("일부만 보이는 그림: 화소 크기 공간에서 자른다", async () => {

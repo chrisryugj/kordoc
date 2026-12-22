@@ -8,7 +8,7 @@ import { readWithin } from "../image/packed.js"
 import type { RenderImage } from "./svg-content.js"
 import { isWmf, wmfClipSpace, wmfOwnSize } from "./wmf-svg.js"
 
-/** 한글이 적는 크기의 단위(HWPUNIT). 상자 끝이 그림 끝에서 한 단위 안이면 같은 자리다(끝을 한 단위 작게 적은 문서가 있다) */
+/** 한글이 적는 크기의 단위(HWPUNIT) */
 const UNIT = 60
 /**
  * 래스터 그림의 제 크기: 화소 하나를 75 HWPUNIT(96 dpi)로 보고 60 단위로 반올림한다. 파일에 적힌 해상도는 보지 않는다
@@ -33,7 +33,11 @@ export function imagePixels(img: RenderImage): { w: number; h: number } | null {
   return img.px
 }
 
-/** 자르기 상자의 오른쪽·아래 끝으로 고른 기준 공간. 제 크기를 모르거나 상자가 그 밖으로 나가면 null(부르는 쪽이 개체 원래 크기로 잰다) */
+/**
+ * 자르기 상자의 오른쪽·아래 끝으로 고른 기준 공간. 제 크기를 모르거나 상자가 그 밖으로 한 단위 넘게 나가면 null(부르는 쪽이 개체 원래
+ * 크기로 잰다). 상자가 한 단위나 그보다 적게 작아도 자른 것이다: 한컴 PDF 는 그만큼 크게 놓은 그림을 상자로 가리거나, 끝의 한 화소를 잘라
+ * 싣는다
+ */
 export function imageClipSpace(img: RenderImage, right: number, bottom: number): [number, number] | null {
   // WMF 는 창 크기 레코드가 비트맵 뒤 수 MB 자리에 있기도 해 다 푼다
   if (isWmf(img.head)) return wmfClipSpace((img.wmfSize ??= { v: wmfOwnSize(unpacked(img)) }).v, right, bottom)
@@ -41,6 +45,5 @@ export function imageClipSpace(img: RenderImage, right: number, bottom: number):
   if (!px) return null
   const w = pixelSize(px.w), h = pixelSize(px.h)
   if (right > w + UNIT || bottom > h + UNIT) return null
-  const end = (v: number, edge: number): number => Math.abs(v - edge) <= UNIT ? v : edge
-  return [end(right, w), end(bottom, h)]
+  return [Math.max(right, w), Math.max(bottom, h)]
 }
