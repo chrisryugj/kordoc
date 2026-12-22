@@ -363,7 +363,7 @@ export function cellParagraphText(paras: Para[]): string {
 }
 
 /** 항목 글: 체크 상자 글머리표면 상자 글자를 글 앞에("☑ 한 일"). 종전엔 상자도 "- " 가 돼 한 일과 안 한 일이 같았다 */
-const itemText = (p: Para): string => (p.check && p.bullet === "unordered" ? `${p.check} ${p.text}` : p.text)
+const itemText = (p: Para, bullet: Bullet = p.bullet): string => (p.check && bullet === "unordered" ? `${p.check} ${p.text}` : p.text)
 
 /** 개체 틀 종류 — 개체 틀이 아니면 null, type 이 없으면 "obj" (OOXML 기본값) */
 function placeholderType(sp: Element): string | null {
@@ -384,7 +384,7 @@ export function pushParagraphs(paras: Para[], bulletDefault: boolean, page: numb
       open.length = 0
       continue
     }
-    const item: IRBlock = { type: "list", text: itemText(para), listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
+    const item: IRBlock = { type: "list", text: itemText(para, bullet), listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
     while (open.length && open[open.length - 1].lvl >= para.lvl) open.pop()
     if (para.lvl > 0 && open.length) (open[open.length - 1].item.children ??= []).push(item)
     else { out.push(item); open.length = 0 }
