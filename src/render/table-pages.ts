@@ -553,6 +553,8 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       const declared = num(findChildByLocalName(tbl, "sz"), "height")
       /** 부분 첫 줄에 앵커한 표로 이미 앞 쪽을 채운 줄 — 아래 '부분 줄의 표' 넘김에서 다시 세지 않는다 */
       const led = new Set<Element>()
+      /** 앞 부분 줄에 앵커한 칸 안 표가 이 부분 쪽에서 끝나는 자리(조각 위에서 잰 높이 + 칸 아래 여백). 이 부분 조각은 거기까지 선다 */
+      let floatFloor = 0
       let firstPh = 0
       for (let k = 0; k <= hParts; k++) {
         // 부분 첫 줄이 그 줄에 앵커한 쪽을 넘는 표의 끝 쪽 기준으로 저장됐으면(표 아래로 밀린 줄) 표는 이 부분 시작 쪽 맨 위부터 그리고,
@@ -605,7 +607,10 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         // 첫 쪽 조각을 뺀 만큼(조판과 같은 규칙. 같은 판 PDF: 가운데 정렬 63,539 칸의 다음 쪽 조각 305.58pt, 남은 글만 세면 304.26pt)
         // (몫이 다음 쪽에 다 들지 않으면 칸 저장 높이는 두 쪽 나눔과 맞지 않는다 — 한컴이라면 또 갈랐을 것이니 남은 글만 센다)
         const share = last && k === 1 ? maxOf(rowCells.filter(c => tbl.getAttribute("noAdjust") === "1" || /^(CENTER|BOTTOM)$/.test(c.sub?.getAttribute("vertAlign") ?? "")).map(c => c.h - firstPh).filter(v => v <= pageBottom - contTop), 0) : 0
-        const ph = last ? Math.max(ext, share) : k === 0 ? firstH : toNext > 0 ? Math.min(pageBottom - contTop, toNext) : pageBottom - contTop
+        // 앞 부분 칸 안 표가 이 쪽에서 끝나면 그 표 바닥까지 선다(rhwp issue6776 78494 한컴 2020 PDF 37쪽: 둘째 행 오른쪽 칸 안 표가 37쪽 중간에서
+        // 끝나고 셋째 행은 그 아래. 이웃 칸 둘째 부분 글 높이만 세어 셋째 행을 칸 안 표 위에 겹쳤다)
+        const ph = Math.max(last ? Math.max(ext, share) : k === 0 ? firstH : toNext > 0 ? Math.min(pageBottom - contTop, toNext) : pageBottom - contTop, floatFloor)
+        floatFloor = 0
         if (k === 0) firstPh = ph
         // 마지막 부분 줄이 쪽을 넘으면(저장 나눔 뒤에 캐시 없이 다시 짠 칸 문단이 이어진 칸 — 다시 짜기는 칸 줄을 쪽으로 가르지 않는다) 그 부분도
         // 줄 경계에서 다음 쪽으로 잇는다(한컴 PDF: 저장 캐시가 두 쪽 몫에서 끝나고 뒤 문단 13개가 줄 정보 없는 신구조문 칸이 두 쪽 더. 한 조각으로 두면 쪽 밖까지 그렸다)
@@ -622,16 +627,20 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         if (!last) {
           // 이 부분 줄에 앵커한 떠 있는 표가 쪽을 넘으면(칸 안 중첩 표) 다음 부분은 그 표가 끝나는 쪽 — 사이 쪽은 줄 없는 조각(칸 틀만).
           // 다음 부분 첫 줄이 표 끝보다 위에 저장돼 있으면 그다음 쪽(한컴 PDF: 쪽 셋에 걸친 칸 안 표 뒤 칸 글이 표 끝 쪽 아래)
-          let span = 0, spanEnd = 0
+          // 표 끝과 견주는 다음 부분 첫 줄은 그 표를 품은 칸의 것만이다. 다른 칸의 다음 부분(쪽 맨 위부터)은 표와 상관없다(rhwp issue1891
+          // external_bindata_link 한컴 2020 PDF 46쪽: 오른쪽 칸 표가 46쪽에서 끝나고 왼쪽 칸 둘째 부분도 46쪽 맨 위부터. 한 쪽을 더 건너뛰었다)
+          let span = 0, spanEnd = 0, owner: CellModel | undefined
           if (floatSpan) for (const c of rowCells) {
             const bs = byPart.get(c.el)?.[k] ?? [], from = bs[0]?.origin ?? 0
-            for (const b of bs) { if (led.has(b.seg)) continue; const f = floatSpan(b.seg, y + c.marginT + b.top - from, contTop + c.marginT); if (f && f.pages > span) { span = f.pages; spanEnd = f.endY } }
+            for (const b of bs) { if (led.has(b.seg)) continue; const f = floatSpan(b.seg, y + c.marginT + b.top - from, contTop + c.marginT); if (f && f.pages > span) { span = f.pages; spanEnd = f.endY; owner = c } }
           }
-          if (span > 0) {
-            const nextTop = minOf(rowCells.map(c => { const b = byPart.get(c.el)?.[k + 1]?.[0]; return b ? contTop + c.marginT + b.top - b.origin : Number.POSITIVE_INFINITY }))
+          if (span > 0 && owner) {
+            const nb = byPart.get(owner.el)?.[k + 1]?.[0]
+            const nextTop = nb ? contTop + owner.marginT + nb.top - nb.origin : Number.POSITIVE_INFINITY
             const skip = nextTop < spanEnd - 100 ? span + 1 : span
             for (let e = 1; e < skip; e++) pieces.push({ page: page + e, y: contTop, h: pageBottom - contTop, range: new Map(rowCells.map(c => [c.el, [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]])) })
             page += skip
+            if (skip === span) floatFloor = spanEnd - contTop + owner.marginB
           } else page++
           y = contTop; first = true
         } else h = ph
