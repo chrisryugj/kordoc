@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { getEventListeners, once } from "node:events"
 import { readFileSync } from "node:fs"
 import { afterEach, test } from "node:test"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import type { Worker } from "node:worker_threads"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
@@ -19,7 +19,7 @@ import { budget } from "./time-budget.js"
 const dependencies = { skip: !(await loadRhwp()) || !(await loadSharp()) }
 const legacy = readFileSync(new URL("./fixtures/chart-hwp5/legacy-show.hwp", import.meta.url))
 const oleControl = readFileSync(new URL("./fixtures/hwpx-chart-render/ole-control.hwpx", import.meta.url))
-const fake = (name: string) => ({ url: pathToFileURL(new URL(`./fixtures/chart-layout/${name}.mjs`, import.meta.url).pathname).href })
+const fake = (name: string) => ({ url: new URL(`./fixtures/chart-layout/${name}.mjs`, import.meta.url).href })
 const chartPngs = (r: Awaited<ReturnType<typeof parse>>) =>
   r.success ? (r.images ?? []).filter(image => image.filename.startsWith("image_chart_")).map(image => Buffer.from(image.data)) : []
 const skipped = (r: Awaited<ReturnType<typeof parse>>) => (r.warnings ?? []).filter(w => w.code === "SKIPPED_IMAGE").map(w => w.message)

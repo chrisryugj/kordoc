@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import JSZip from "jszip"
 import { convertFiles } from "../src/cli/convert.js"
+import { NO_SYMLINK } from "./symlink.js"
 
 const fixture = fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url))
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
@@ -15,7 +16,7 @@ const temp = () => mkdtempSync(join(tmpdir(), "kordoc-output-guard-"))
 const opts = { silent: true, format: "markdown" }
 
 for (const alias of ["symlink", "hardlink"] as const) {
-  test(`conversion refuses an output ${alias} alias of its input without changing bytes`, async () => {
+  test(`conversion refuses an output ${alias} alias of its input without changing bytes`, { skip: alias === "symlink" && NO_SYMLINK }, async () => {
     const dir = temp()
     try {
       const input = join(dir, "source.hwpx"), output = join(dir, "result.md")
@@ -36,7 +37,7 @@ for (const alias of ["symlink", "hardlink"] as const) {
   })
 }
 
-test("out-dir through a symlink parent cannot overwrite the same input", async () => {
+test("out-dir through a symlink parent cannot overwrite the same input", { skip: NO_SYMLINK }, async () => {
   const dir = temp()
   try {
     const sourceDir = join(dir, "source"), aliasDir = join(dir, "alias")
@@ -53,7 +54,7 @@ test("out-dir through a symlink parent cannot overwrite the same input", async (
 })
 
 for (const imageOutput of ["image_001.png", "manifest.json"]) {
-  test(`extracted ${imageOutput} cannot overwrite an input through an alias`, async () => {
+  test(`extracted ${imageOutput} cannot overwrite an input through an alias`, { skip: NO_SYMLINK }, async () => {
     const dir = temp()
     try {
       const zip = await JSZip.loadAsync(bytes)
@@ -74,7 +75,7 @@ for (const imageOutput of ["image_001.png", "manifest.json"]) {
 }
 
 for (const jobs of ["1", "2"]) {
-  test(`batch jobs=${jobs} protects every input from other documents' destinations`, () => {
+  test(`batch jobs=${jobs} protects every input from other documents' destinations`, { skip: NO_SYMLINK }, () => {
     const dir = temp()
     try {
       const first = join(dir, "first.hwpx"), second = join(dir, "second.hwpx"), outDir = join(dir, "out")
@@ -94,7 +95,7 @@ for (const jobs of ["1", "2"]) {
   })
 }
 
-test("unrelated output symlinks and existing files remain valid destinations", async () => {
+test("unrelated output symlinks and existing files remain valid destinations", { skip: NO_SYMLINK }, async () => {
   const dir = temp()
   try {
     const input = join(dir, "source.hwpx"), target = join(dir, "existing.md"), output = join(dir, "alias.md")

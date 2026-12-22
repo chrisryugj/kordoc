@@ -13,6 +13,7 @@ import { VERSION } from "../src/utils.js"
 import { toParseOptions, externalizeImages, runParseWorkerV2, WorkerProtocolError, WIRE_OPTION_KEYS } from "../src/cli/parse-worker-v2.js"
 import type { IRBlock, ParseResult } from "../src/types.js"
 import { IMAGE_BYTES, imageDocx, gfmTablesHwpx, badXrefPdf } from "./fixtures/sdk-docs.js"
+import { NO_SYMLINK } from "./symlink.js"
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const FIXTURES = fileURLToPath(new URL("../sdk/fixtures/protocol-v2.json", import.meta.url))
@@ -289,7 +290,7 @@ describe("parse-worker protocol 2 — 이미지 전송", () => {
     assert.equal(new Set(readdirSync(dir!)).size, 5)
   }))
 
-  test("externalizeImages — assetsDir 가 링크여도 그 밖으로 쓰지 않고, 실패하면 만든 디렉터리를 지운다", () => withDir(async (root) => {
+  test("externalizeImages — assetsDir 가 링크여도 그 밖으로 쓰지 않고, 실패하면 만든 디렉터리를 지운다", { skip: NO_SYMLINK }, () => withDir(async (root) => {
     const real = join(root, "real")
     mkdirSync(real)
     symlinkSync(real, join(root, "link"))

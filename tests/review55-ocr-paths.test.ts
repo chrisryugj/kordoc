@@ -4,7 +4,7 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { parse } from "../src/index.js"
@@ -12,6 +12,7 @@ import { DEFAULT_BUILTIN_OCR, builtinOcrConfig, recognizeOcrPage } from "../src/
 import { detInputSize, type OcrPageStats } from "../src/ocr/engine.js"
 import { OCR_DET_MODEL, OCR_REC_DICT, OCR_REC_MODEL, getOcrModelsDir } from "../src/ocr/models.js"
 import { scanPdf } from "./fixtures/scan-pdf.js"
+import { linkOrCopy } from "./symlink.js"
 
 
 /** 새 임시 모델 캐시(KORDOC_MODEL_CACHE)와 가로챈 fetch(부른 주소를 적고 503) 아래에서 돈다. ppocr 폴더를 setup 이 채운다 */
@@ -60,8 +61,8 @@ describe("자동 OCR 은 모델을 받지 않는다 (55차 리뷰 M1)", () => {
     const det = join(real, OCR_DET_MODEL.filename), dict = join(real, OCR_REC_DICT.filename)
     if (!existsSync(det) || !existsSync(dict)) { t.skip("OCR 모델 미설치"); return }
     await isolated(ppocr => {
-      symlinkSync(det, join(ppocr, OCR_DET_MODEL.filename))
-      symlinkSync(dict, join(ppocr, OCR_REC_DICT.filename))
+      linkOrCopy(det, join(ppocr, OCR_DET_MODEL.filename))
+      linkOrCopy(dict, join(ppocr, OCR_REC_DICT.filename))
       writeFileSync(join(ppocr, "rec_korean_hw.onnx"), "truncated\n")
     }, async fetched => {
       // 확신도 낮은 쪽(.5)을 내는 가짜 엔진: 손글씨 rec 로 다시 읽을 쪽이다
@@ -139,7 +140,7 @@ describe("빈 쪽과 손글씨 rec 받기 (55차 리뷰 M2)", () => {
   const realBase = () => {
     const real = getOcrModelsDir()
     const files = [OCR_DET_MODEL, OCR_REC_MODEL, OCR_REC_DICT].map(s => join(real, s.filename))
-    return files.every(f => existsSync(f)) ? (ppocr: string) => { for (const f of files) symlinkSync(f, join(ppocr, basename(f))) } : null
+    return files.every(f => existsSync(f)) ? (ppocr: string) => { for (const f of files) linkOrCopy(f, join(ppocr, basename(f))) } : null
   }
 
   it("ocr: true 로 빈 스캔 쪽 2개를 읽어도 손글씨 rec 를 받으러 나가지 않는다 (모델 있을 때만)", { timeout: 60_000 }, async (t) => {

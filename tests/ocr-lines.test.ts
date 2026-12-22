@@ -21,7 +21,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,6 +37,7 @@ import { DEFAULT_OCR_TUNING } from "../src/ocr/engine.js"
 import { rotateRgba } from "../src/ocr/deskew.js"
 import type { ParseOptions } from "../src/types.js"
 import { SCAN_SVG, figurePdf, scanFixtures } from "./fixtures/sdk-docs.js"
+import { linkOrCopy } from "./symlink.js"
 
 const HEX = "a".repeat(64)
 
@@ -412,12 +413,6 @@ describe("기울기 보정 쪽 좌표 → 입력 좌표 (문서의 식)", () => 
     assert.ok(Math.hypot(x - x0, y - y0) > 2, "돌린 래스터에서는 자리가 다르다")
   })
 })
-
-/** 링크를 만들고, 못 만들면(윈도우 비관리자 EPERM) 복사한다 — 만든 경로를 돌려준다 */
-function linkOrCopy(src: string, dst: string): string {
-  try { symlinkSync(src, dst) } catch { copyFileSync(src, dst) }
-  return dst
-}
 
 /** 환경 변수를 잠시 바꿔 fn 을 돈다 */
 async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
