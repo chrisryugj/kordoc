@@ -1,0 +1,22 @@
+# 임시: 느린 Windows PC 에서 쪽 제한 시간에 걸리는 수식 쪽(#56). main 에 넣지 않는다
+name: Page limit bench (temporary)
+on:
+  push:
+    branches: [bench-ort-threads]
+    paths: ["bench/page-limit.mjs"]
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - run: curl -sSL -o bench-sample.pdf https://arxiv.org/pdf/2609.14430
+      - run: node bench/page-limit.mjs bench-sample.pdf
