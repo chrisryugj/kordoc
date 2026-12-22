@@ -141,6 +141,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(syntheticBoldEm("휴먼명조", true), 50) // HFT 휴먼명조는 굵은 글꼴이 없다
     assert.deepEqual([syntheticBoldEm("휴먼고딕"), syntheticBoldEm("휴먼고딕", true)], [0, 50]) // 휴먼고딕도 TTF 는 굵은 글꼴이 있다
     assert.equal(syntheticBoldEm("#세나루", true), 50) // HWP 3 문서의 HFT 영문 글꼴
+    for (const face of ["신명 태고딕", "신명 순명조", "신명 신그래픽", "신명 세고딕"]) assert.deepEqual([syntheticBoldEm(face, true), syntheticBoldEm(face)], [50, 0], face) // 한컴 PDF 의 진하게 글자 폭
     assert.equal(syntheticBoldEm("HCI Poppy", true), 0) // 굵은 글꼴이 있는 HFT 는 그대로
     // 진하게 HFT HCI Tulip 영문은 굵은 글꼴 폭(a 0.499·r 0.443em, 보통체 0.443·0.332) — 획 넓히기 50 을 더하지 않는다
     assert.deepEqual(["a", "r", "c"].map(c => fontAdvanceEm1000("HCI Tulip Bold", c.codePointAt(0)!)), [499, 443, 443])

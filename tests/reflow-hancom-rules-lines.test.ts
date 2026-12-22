@@ -317,7 +317,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
   it("폭표가 없던 글꼴도 보정표로 새 표를 연다 — 시스템 숫자 0.485em, 배달의민족 도현 한글 0.96em", () => {
     assert.equal(faceClassForReflow("시스템"), "font:시스템")
     assert.equal(fontAdvanceEm1000("시스템", 0x30), 485)
-    assert.equal(fontAdvanceEm1000("시스템", 0x7e), 500) // 표에 없는 영문은 반각
+    assert.equal(fontAdvanceEm1000("시스템", 0x7e), 550) // 표에 없는 영문은 함초롬 폭
     assert.equal(fontAdvanceEm1000("배달의민족 도현", 0xac00), 960)
   })
   it("고정폭 빈칸(fwSpace)은 1/4em 이고 줄을 끊지 않는다 (한컴 저장본 칸 \"변경 전\" 한 줄)", () => {

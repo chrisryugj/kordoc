@@ -5,10 +5,10 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
-import { DEFAULT_CHAR, hwpFaceToCssStack, type RenderCharStyle } from "../src/render/head-styles.js"
+import { DEFAULT_CHAR, hwpFaceToCssStack, parseRenderStyles, type RenderCharStyle } from "../src/render/head-styles.js"
 import { drawnWidth, glyphWidth } from "../src/render/reflow-glyph.js"
 import { NO_SPREAD, partAttrs, textParts, type RunSpread, type TextPart } from "../src/render/text-run.js"
-import { faceClassForRaster, faceClassForReflow, firstFamily, fontBlankEm, measureTextWidth } from "../src/hwpx/text-metrics.js"
+import { faceClassForRaster, faceClassForReflow, firstFamily, fontBlankEm, fontSpaceOf, measureTextWidth } from "../src/hwpx/text-metrics.js"
 import { fitTextLength, strokeSyntheticBold } from "../src/render/rasterize.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 
@@ -67,6 +67,93 @@ describe("render: 폭표 없는 글꼴의 글자 자리", () => {
   })
 })
 const measured = (ch: string, face: string): number => 4 * Math.round(measureTextWidth(ch, 1000, 100, { faceClass: faceClassForRaster(face) }) / 4)
+
+describe("render: 영문 이름으로 적힌 글꼴과 폭표가 없던 글꼴", () => {
+  const em = (face: string, ch: string): number => measureTextWidth(ch, 1000, 100, { faceClass: faceClassForReflow(face) })
+  const SAME = [["Malgun Gothic", "맑은 고딕"], ["BatangChe", "바탕체"], ["DotumChe", "돋움체"], ["GulimChe", "굴림체"], ["Gungsuh", "궁서"], ["GungsuhChe", "궁서체"], ["HYHeadLine M", "HY헤드라인M"],
+    ["HYGothic-Extra", "HY견고딕"], ["HYGothic-Medium", "HY중고딕"], ["HYMyeongJo-Extra", "HY견명조"], ["New Gulim", "굴림"], ["새굴림", "굴림"]] as const
+  it("같은 글꼴의 영문 이름은 다시 짜기도 한글 이름의 폭표로 잰다", () => {
+    for (const [en, ko] of SAME) {
+      assert.notEqual(faceClassForReflow(ko), "cjk", ko)
+      assert.equal(faceClassForReflow(en), faceClassForReflow(ko), en)
+      assert.equal(faceClassForRaster(en), faceClassForReflow(ko), en)
+    }
+    // 영문 이름으로 따로 맞춘 표는 그대로다
+    for (const face of ["Batang", "Dotum", "Gulim", "HYSinMyeongJo-Medium"]) assert.equal(faceClassForReflow(face), `font:${face}`)
+  })
+  it("영문 이름으로 적힌 한양 HFT 글꼴은 대체 글꼴 칸의 한글 이름이다(rhwp issue10520 의 HY Junggothic)", () => {
+    const st = (type: string): RenderCharStyle => parseRenderStyles(`<hh:head ${ns}><hh:fontfaces>${LANGS.map(l => `<hh:fontface lang="${l.toUpperCase()}"><hh:font id="0" face="HY Junggothic" type="${type}"><hh:substFont face="한양중고딕" type="HFT"/></hh:font></hh:fontface>`).join("")}</hh:fontfaces>` +
+      `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(0)}/></hh:charPr></hh:charProperties></hh:head>`).charPr.get("0")!
+    assert.deepEqual([st("HFT").face, st("HFT").hft, st("TTF").face], ["한양중고딕", true, "HY Junggothic"])
+    assert.equal(glyphWidth("․", st("HFT")).w, 1000)
+  })
+  it("HY 글꼴의 영문 이름은 한글 이름을 바로 뒤에 두고, 새굴림이 없으면 굴림으로 그린다", () => {
+    for (const [en, ko] of SAME.filter(([en]) => /^HY/.test(en))) assert.ok(hwpFaceToCssStack(en).replace(/'/g, "").startsWith(`${en},${ko},`), hwpFaceToCssStack(en))
+    for (const face of ["새굴림", "New Gulim"]) assert.match(hwpFaceToCssStack(face), /^'New Gulim','새굴림','Gulim','굴림',/)
+  })
+  it("제 글꼴로 찍힌 한컴 PDF 의 폭: 고정폭 영문 글꼴과 Arial Black", () => {
+    for (const ch of "iMe.é") near(em("Courier New", ch), 600.1, 0.1, ch)
+    for (const ch of "iW(\"") near(em("Lucida Console", ch), 602.5, 0.1, ch)
+    for (const [ch, want] of [["A", 777], ["P", 722], ["a", 666], ["i", 333], ["t", 443], ["w", 943], ["5", 666], [" ", 500]] as const) near(em("Arial Black", ch), want, 1, ch)
+    for (const [ch, want] of [["A", 719], ["0", 594], ["m", 884]] as const) near(em("Arial Rounded MT Bold", ch), want, 1, ch)
+  })
+  it("영문을 일부만 잰 글꼴의 나머지는 함초롬 폭이고 빈칸은 모르는 것으로 둔다. 영문이 반각인 HFT 는 반각이다", () => {
+    assert.deepEqual([em("시스템", "%"), em("휴먼옛체", "A"), fontSpaceOf("시스템")], [830, 706, undefined])
+    for (const face of ["고딕", "산세리프", "신명 태그래픽"]) for (const ch of "%Am") assert.equal(em(face, ch), 500, `${face} ${ch}`)
+  })
+  it("제 글꼴로 찍힌 한컴 PDF 의 폭: 휴먼·HY·한컴 글꼴", () => {
+    for (const [face, ch, want] of [["휴먼엑스포", "0", 863], ["휴먼엑스포", ".", 203], ["휴먼엑스포", "가", 1000], ["HY수평선B", "2", 625], ["휴먼둥근헤드라인", "4", 714], ["휴먼옛체", "3", 535],
+      ["한컴 윤고딕 760", "T", 644], ["한컴 솔잎 M", ".", 350], ["한컴 솔잎 M", "가", 900]] as const) assert.equal(em(face, ch), want, `${face} ${ch}`)
+  })
+  it("영문 글꼴의 로마자 부호·그리스 글자는 전각이 아니라 제 폭이다", () => {
+    for (const [ch, want] of [["é", 443.8], ["§", 500], ["·", 333], ["×", 564], ["α", 523.9], ["&", 777.8], ["~", 541]] as const) near(em("Times New Roman", ch), want, 0.3, ch)
+    for (const [ch, want] of [["ü", 556.2], ["§", 556.2], ["@", 1015.1], ["[", 277.8], ["β", 575.2]] as const) near(em("Arial", ch), want, 0.3, ch)
+  })
+  it("한컴바탕·바탕의 중괄호와 로마자 부호도 제 폭이다. 글꼴에 없는 ⁃ 는 한컴바탕 폭이다", () => {
+    for (const [face, ch, want] of [["한컴바탕", "{", 583], ["한컴바탕", "`", 583], ["한컴바탕", "é", 541], ["한컴바탕", "§", 500], ["한컴바탕", "α", 540], ["바탕", "}", 500], ["바탕", "÷", 812.5], ["돋움", "▪", 375],
+      ["함초롬바탕", "⦁", 970], ["함초롬바탕", "⁝", 291], ["휴먼명조", "⁃", 223], ["휴먼명조", "ᐧ", 575], ["휴먼명조", "‑", 360], ["한양중고딕", "∘", 1000]] as const) assert.equal(em(face, ch), want, `${face} ${ch}`)
+  })
+  it("표에 빠져 근사 폭으로 재던 글자도 한컴 PDF 의 폭이다", () => {
+    for (const [face, ch, want] of [["한컴바탕", "#", 833], ["바탕", "≥", 812], ["바탕", "Ω", 716], ["돋움", ";", 339], ["돋움", "≥", 833], ["맑은 고딕", "【", 518], ["함초롬돋움", "∘", 970], ["함초롬돋움", "￭", 485],
+      ["나눔고딕", "%", 1090], ["나눔고딕", "Y", 666], ["KoPub돋움체 Bold", ".", 300], ["궁서", "€", 708], ["궁서", "№", 959], ["Palatino Linotype", "“", 500], ["Palatino Linotype", "·", 250],
+      ["한컴 고딕", "×", 800], ["한컴 윤고딕 240", "!", 408], ["HY그래픽", "%", 958], ["휴먼고딕", "W", 835], ["휴먼고딕", "=", 500]] as const) near(em(face, ch), want, 1, `${face} ${ch}`)
+  })
+  it("부호가 붙은 로마자는 밑글자의 폭이고, 글꼴에 없으면 한컴바탕 밑글자의 폭이다", () => {
+    for (const [face, text, want] of [["함초롬바탕", "éöüş", 536 + 588 + 635 + 496], ["함초롬돋움", "ōø", 582 * 2], ["맑은 고딕", "éøú", 535.2 + 599.1 + 578.1], ["Times New Roman", "ė", 443.8], ["Arial", "ô", 556.2],
+      ["한컴바탕", "ộậĐị", 541 + 500 + 708 + 291], ["바탕", "éäü", 541 + 500 + 541], ["휴먼명조", "ö", 541], ["HY중고딕", "é", 541], ["없는 글꼴", "é", 541]] as const) near([...text].reduce((a, ch) => a + em(face, ch), 0), want, 1, `${face} ${text}`)
+    assert.equal(em("한컴바탕", "×"), em("한컴바탕", "÷")) // 글자가 아닌 부호는 그대로
+  })
+  it("저장된 줄 나눔이 가리키는 폭: 전각이나 반각으로 재던 부호", () => {
+    for (const [face, ch, want] of [["HCI Poppy", "´", 376], ["한양견고딕", "‘", 300], ["한양견고딕", "’", 300], ["한양신명조", "￭", 1000], ["한양중고딕", "‣", 1000], ["휴먼고딕", "•", 464], ["휴먼명조", "․", 176],
+      ["한컴바탕", "…", 830], ["한컴바탕", "․", 173]] as const) assert.equal(em(face, ch), want, `${face} ${ch}`)
+  })
+  it("글에 든 U+00A0 은 글꼴의 제 폭이다: 함초롬 0.3em, 맑은 고딕 0.35em, 바탕 0.5em. 컨트롤로 넣은 묶음 빈칸은 다른 빈칸과 같다", () => {
+    const nb = String.fromCharCode(0xa0)
+    for (const [face, want] of [["함초롬바탕", 300], ["함초롬돋움", 300], ["맑은 고딕", 352], ["바탕", 500], ["한양신명조", 500], ["휴먼명조", 500]] as const) {
+      near(glyphWidth(nb, style(face)).w, want, 4, face)
+      near(drawnWidth(nb, style(face)).w, want, 4, face)
+      assert.equal(glyphWidth(" ", style(face)).w, 500, face)
+    }
+    // 영문 칸의 글자다: 글꼴·상대 크기·장평·자간을 모두 영문 칸 것으로 받는다
+    const g = glyphWidth(nb, style("휴먼명조", { ratio: 90, latin: { face: "함초롬바탕", ratio: 80, spacing: -10, rel: 150, fontFamily: hwpFaceToCssStack("함초롬바탕") } }))
+    near(g.w, 1500 * 0.3 * 0.8 * 0.9, 4)
+    near(g.sp, -1500 * 0.3 * 0.8 * 0.1, 4)
+  })
+})
+
+describe("render: HFT 글꼴에 없어 한컴이 빌려 찍는 글자", () => {
+  const w = (face: string, ch: string, bold = false): number => glyphWidth(ch, style(face, { hft: true, bold })).w
+  it("신명 계열의 따옴표는 제 폭이고, 기호는 빌려 찍는 한컴바탕의 폭이다(rhwp hft-sinmyeong 시험지 3편)", () => {
+    for (const [face, ch, want] of [["신명 중고딕", "‘", 200], ["신명 중고딕", "”", 300], ["신명 순명조", "’", 200], ["신명 순명조", "“", 400], ["신명 순명조", "·", 384], ["한양견명조", "‘", 300],
+      ["신명 신명조", "·", 384], ["신명 신신명조", "‘", 200], ["신명 신신명조", "“", 300], ["신명 신신명조", "”", 300], ["신명 태명조", "’", 200], ["신명 태명조", "”", 400]] as const) near(w(face, ch), want, 4, `${face} ${ch}`)
+    for (const face of ["신명 중고딕", "신명 순명조", "신명 신명조"]) for (const [ch, want] of [["…", 830], ["※", 761], ["\u3000", 500], ["‧", 173], ["○", 1000]] as const) near(w(face, ch), want, 4, `${face} ${ch}`)
+  })
+  it("빌려 찍는 글자는 진하게여도 폭이 그대로다: 신명 계열은 기호 칸 전부, 한양 계열은 ㆍ 와 、。〒〓", () => {
+    for (const ch of "…※○→「、㎡") assert.equal(w("신명 순명조", ch, true), w("신명 순명조", ch), ch)
+    for (const face of ["한양신명조", "한양견고딕"]) for (const ch of "ㆍ、。〒〓") assert.equal(w(face, ch, true), w(face, ch), `${face} ${ch}`)
+    for (const [face, ch] of [["신명 순명조", "가"], ["신명 순명조", "‘"], ["한양신명조", "※"], ["한양신명조", "가"]] as const) near(w(face, ch, true) - w(face, ch), 50, 4, `${face} ${ch}`)
+  })
+})
 
 describe("render: 글자 하나짜리 토막", () => {
   it("장평이 걸린 글자 하나는 자간을 뺀 제 폭에 맞춘다. 자간까지 뺀 폭이면 눌려 안 보였다", () => {
@@ -254,6 +341,27 @@ describe("render: 저장 판에 따라 폭이 다른 글자", () => {
     assert.match(attrsOf(dot, old), /text-anchor="middle"/)
     assert.equal(textParts("가·나", now)[1].base, 1000)
     assert.deepEqual(textParts("가·나", style("휴먼명조")).map(p => p.text), ["가·나"])
+  })
+  it("2024 초기 빌드(3050) 저장본은 휴먼명조 ‘ ’ 를 1em 으로 잰다. 새 빌드는 0.312em 이고 다른 글꼴과 “ ” 는 그대로다", () => {
+    const HEAD = `<hh:head ${ns}><hh:fontfaces>${LANGS.map(l => `<hh:fontface lang="${l.toUpperCase()}"><hh:font id="0" face="휴먼명조" type="TTF"/></hh:fontface>`).join("")}</hh:fontfaces>` +
+      `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(0)}/><hh:ratio ${all(100)}/><hh:relSz ${all(100)}/></hh:charPr></hh:charProperties></hh:head>`
+    const st = (appMajor?: number, appBuild?: number): RenderCharStyle => parseRenderStyles(HEAD, { appMajor, appBuild }).charPr.get("0")!
+    const quotes = (s: RenderCharStyle): number[] => [..."‘’“"].map(ch => glyphWidth(ch, s).w)
+    assert.deepEqual([quotes(st(13, 3050)), quotes(st(13, 3901)), quotes(st(12, 4426))], [[1000, 1000, 1000], [312, 312, 500], [1000, 1000, 1000]])
+    assert.equal(drawnWidth("‘", st(13, 3050)).w, 1000)
+    // 빌드를 모르는 문서(만든 HWPX 등)는 폭표 그대로다
+    assert.deepEqual(quotes(st()), quotes(style("휴먼명조")))
+    assert.notEqual(quotes(st())[0], 1000)
+    assert.equal(glyphWidth("‘", { ...st(13, 3050), face: "바탕", latin: undefined }).w, glyphWidth("‘", style("바탕")).w)
+  })
+  it("KoPub바탕체 ‧ 는 다시 짤 때 0.173em 이고 그릴 때는 제 글자의 0.9em 이다(rhwp 1490000-201900079 의 저장된 줄 60문단과 한컴 PDF)", () => {
+    // 그 문서는 한글 8.0 저장본이다. 저장 판이 2024 이전이어도 같은 폭이다
+    for (const face of ["KoPub바탕체 Light", "KoPub바탕체 Medium"]) for (const before2024 of [false, true]) {
+      const st = style(face, { before2024 })
+      assert.deepEqual([glyphWidth("‧", st).w, drawnWidth("‧", st).w], [172, 900], `${face} ${before2024}`)
+    }
+    assert.equal(glyphWidth("·", style("KoPub바탕체 Light")).w, 440)
+    near(glyphWidth("‧", style("KoPub돋움체 Light")).w, 174, 4)
   })
   it("폭이 거의 같은 글자는 토막을 나누지 않는다", () => {
     const old = style("휴먼명조", { before2024: true })

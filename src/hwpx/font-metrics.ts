@@ -589,7 +589,7 @@ const FONTS: Record<string, FontMetrics> = {
       574,688,652,496,625,676,660,934,711,672,598,320,313,320,363,500,324,508,543,484,508,523,391,516,555,250,266,523,250,797,551,512,539,539,402,410,340,539,539,723,488,512,453,293,203,293,500],
     // U+00AD(소프트 하이픈 — 글머리표로 쓰인다)는 반각: 한컴 PDF 휴먼명조 14pt 글머리표 + 간격 50% = 14.04pt(1em 으로 재 첫 줄이 두 글자 일찍 끊겼다)
     ex: {
-      0xad:500, 0xb7:990, 0x200b:700, 0x2018:220, 0x2019:590, 0x2022:530, 0x2024:1030, 0x2027:420, 0x25a1:1060, 0x25aa:1104, 0x25e6:1010, 0x318d:1010, 0xff62:300,
+      0xad:500, 0xb7:990, 0x200b:700, 0x2018:220, 0x2019:590, 0x2022:530, 0x2024:176, 0x2027:420, 0x25a1:1060, 0x25aa:1104, 0x25e6:1010, 0x318d:1010, 0xff62:300,
       0xff63:630, 0xff65:530,
     },
   },
@@ -707,10 +707,27 @@ for (const [face, w] of Object.entries(HFT_LATIN)) {
   FONTS[face] = m ? { ...m, ascii: [m.ascii[0], ...w] } : { cjk: 1000, ascii: [500, ...w], ex: {} }
 }
 
+/** 함초롬바탕의 ASCII 0x20~0x7E advance (em×1000). 0x20은 useFontSpace=1일 때의 글꼴값(300) */
+export const HCR_ASCII = [
+  300, 320, 320, 610, 610, 830, 724, 320, 320, 320, 550, 550, 320, 550, 320, 550, // 0x20-0x2F
+  550, 550, 550, 550, 550, 550, 550, 550, 550, 550, 320, 320, 550, 550, 550, 550, // 0x30-0x3F
+  830, 706, 605, 685, 719, 627, 617, 683, 734, 305, 315, 660, 605, 839, 734, 732, // 0x40-0x4F
+  603, 705, 660, 627, 664, 731, 706, 910, 705, 705, 626, 320, 550, 320, 550, 550, // 0x50-0x5F
+  320, 569, 597, 552, 597, 536, 356, 562, 635, 287, 288, 582, 287, 907, 635, 588, // 0x60-0x6F
+  597, 579, 478, 496, 356, 635, 563, 720, 542, 543, 486, 320, 320, 320, 550,      // 0x70-0x7E
+]
+/** 영문이 반각 고정폭인 HFT 글꼴 */
+const HALF_LATIN = new Set(["고딕", "산세리프", "신명 태그래픽"])
+
+// 신명 계열 HFT 에는 기호가 없다. 한컴은 한컴바탕의 글자를 그 폭(한컴 PDF /W: … 830·※ 761·전각 빈칸 500)으로 찍는다(rhwp hft-sinmyeong 시험지 3편).
+// 영문 칸에 놓이는 ·‘’“” 는 그 글꼴의 글자다. 한컴 PDF 글자 간격(신명조·순명조·중고딕·중명조·태명조 8문서): · 384, ‘’ 200, “” 300(순명조·태명조만 400)
+const SINMYEONG_EX = { 0xb7: 384, 0x2018: 200, 0x2019: 200, 0x201c: 300, 0x201d: 300, 0x2026: 830, 0x203b: 761, 0x3000: 500 }
+for (const face of Object.keys(HFT_LATIN)) if (face.startsWith("신명 ")) FONTS[face] = { ...FONTS[face], ex: { ...FONTS[face].ex, ...SINMYEONG_EX } }
+
 // 글꼴별 글자 폭 보정(face-width-fix.ts)이 위 표보다 우선 — 같은 표를 나눠 쓰는 굵기(KoPub Light·Medium …)는 따로 복사한다
 for (const [face, fix] of Object.entries(FACE_WIDTH_FIX)) {
-  // 폭표가 없던 글꼴은 표를 새로 연다 — 표에 없는 영문은 반각
-  const m = FONTS[face] ?? { cjk: FACE_CJK[face] ?? 1000, ascii: new Array(95).fill(500), ex: {} }, ascii = [...m.ascii], ex = { ...m.ex }
+  // 폭표가 없던 글꼴은 표를 새로 연다. 표에 없는 영문은 함초롬 폭이다(글자를 일부라도 잰 글꼴 31종에서 잰 글자와의 평균 차이: 반각 0.132em, 함초롬 0.078em)
+  const m = FONTS[face] ?? { cjk: FACE_CJK[face] ?? 1000, ascii: HALF_LATIN.has(face) ? new Array(95).fill(500) : [500, ...HCR_ASCII.slice(1)], ex: {} }, ascii = [...m.ascii], ex = { ...m.ex }
   for (const [c, w] of Object.entries(fix)) {
     const cp = Number(c)
     if (cp >= 0x20 && cp <= 0x7e) ascii[cp - 0x20] = w
@@ -768,10 +785,10 @@ export function fontAdvanceEm1000(face: string, cp: number): number | null {
 /**
  * 글꼴에 없는 글자의 대체 폭(em×1000) — 한컴은 그 글자를 한컴바탕(Haansoft Batang)으로 찍는다(한컴 PDF: 바탕·윤고딕·휴먼명조 줄 안의
  * 가운뎃점 ‧ 이 Haansoft Batang 0.173em 으로 303번). 표에 그 글자가 따로 있으면(실측 글꼴이 가진 글자) 표 값이 먼저다.
- * – ⇨ ∘ ‣ 〇 도 다른 글꼴 문단 안에서 한컴바탕으로 찍힌다(대체 글자 수집: 윤고딕·HY헤드라인M·돋움체·바탕) — 폭은 한컴바탕 /W
+ * – ⇨ ∘ ‣ 〇 ᐧ ⁃ ‑ 도 다른 글꼴 문단 안에서 한컴바탕으로 찍힌다(대체 글자 수집: 윤고딕·HY헤드라인M·돋움체·바탕). 폭은 한컴바탕 /W
  * U+F0A7은 Wingdings-Regular 대체다 — 돋움체·맑은 고딕 PDF의 임베드 hmtx937/upem2048(정수 /W457).
  */
-export const HANCOM_FALLBACK_W: Record<number, number> = { 0x2024: 173, 0x2027: 173, 0x2013: 430, 0x21e8: 1000, 0x2218: 500, 0x2023: 465, 0x3007: 1000, 0xf0a7: 937 / 2048 * 1000, 0xf09f: 937 / 2048 * 1000, 0xf06e: 1529 / 2048 * 1000 }
+export const HANCOM_FALLBACK_W: Record<number, number> = { 0x1427: 575, 0x2011: 360, 0x2043: 223, 0x2024: 173, 0x2027: 173, 0x2013: 430, 0x21e8: 1000, 0x2218: 500, 0x2023: 465, 0x3007: 1000, 0xf0a7: 937 / 2048 * 1000, 0xf09f: 937 / 2048 * 1000, 0xf06e: 1529 / 2048 * 1000 }
 /**
  * 기호 글꼴 사적 영역(U+F020~F0FF, 워드 기호 글꼴 글자)은 글꼴에 없으면 Wingdings-Regular 로 찍힌다 — 그 진행폭(hmtx, unitsPerEm 2048)이
  * 대체 폭이다(짝 PDF 20개의 이 영역 글자 전부 Wingdings-Regular: 맑은 고딕 문단 "영양기능성분" 의 F09E 가 1em 이 아니라 0.313em 이라
@@ -788,6 +805,21 @@ const WINGDINGS_ADV: Record<number, string> = { 641:"9e a0", 789:"fa", 937:"73 9
 for (const [adv, list] of Object.entries(WINGDINGS_ADV)) for (const c of list.split(" ")) {
   const cp = 0xf000 + parseInt(c, 16)
   if (cp !== 0xf0a0 && !(cp in HANCOM_FALLBACK_W)) HANCOM_FALLBACK_W[cp] = Number(adv) / 2048 * 1000
+}
+
+/** 부호가 붙은 로마자(é·ö·ộ)의 밑글자 코드. 아니면 undefined */
+export function latinBase(cp: number): number | undefined {
+  if (cp < 0xc0 || (cp > 0x24f && (cp < 0x1e00 || cp > 0x1eff))) return undefined
+  const base = String.fromCodePoint(cp).normalize("NFD").charCodeAt(0)
+  return base < 0x7f ? base : undefined
+}
+// 부호가 붙은 로마자는 밑글자와 폭이 같다(한컴 PDF /W: 함초롬·맑은 고딕·Times·Arial·한컴바탕 41자 가운데 39자). 이 글자가 없는 글꼴은 한컴바탕으로 찍고,
+// 바탕의 것도 한컴바탕 폭이다(é 541·ä 500, 바탕의 e 는 576)
+for (let cp = 0xc0; cp <= 0x1eff; cp = cp === 0x24f ? 0x1e00 : cp + 1) {
+  const base = latinBase(cp)
+  if (base === undefined) continue
+  HANCOM_FALLBACK_W[cp] = FONTS["한컴바탕"].ascii[base - 0x20]
+  for (const face of ["함초롬돋움", "맑은 고딕", "Times New Roman", "Arial"]) FONTS[face].ex[cp] ??= FONTS[face].ascii[base - 0x20]
 }
 
 /** CJK 통합 한자(확장 A·호환 포함) */

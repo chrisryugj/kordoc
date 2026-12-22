@@ -60,6 +60,8 @@ export interface RenderCharStyle {
   borderFill?: string
   /** 한글 2024 이전 판으로 저장된 문서(version.xml appVersion 13 미만) — 조판 규칙 일부가 2024 와 다르다 */
   before2024?: boolean
+  /** 한글 2024 초기 빌드(3622 미만) 저장본 */
+  early2024?: boolean
   /** 큰따옴표 “ ” 를 반각으로 재는 새 빌드 저장본(한글 2022 4605·2024 3901 이상, hwpxQuoteHalf) */
   halfQuote?: boolean
 }
@@ -275,9 +277,13 @@ const FONT_ALIASES: Record<string, string> = nameTable({
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
   // HY 글꼴의 영문 이름으로 적힌 문서(rhwp k-water-rfp-2024 13쪽 제목이 대체 글꼴로 얇게 나왔다)
   "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M'",
+  "HYHeadLine M": "'HYHeadLine M','HY헤드라인M'",
   "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
+  "HYGothic-Medium": "HYGothic-Medium,'HY중고딕'",
   "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
   "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
+  "새굴림": "'New Gulim','새굴림','Gulim','굴림'",
+  "New Gulim": "'New Gulim','새굴림','Gulim','굴림'",
 })
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
@@ -375,7 +381,8 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     // 한양 글꼴은 HFT 로만 있다 — 글꼴 항목이 TTF 면 한컴은 그 이름의 TTF 를 못 찾아 대체 글꼴(substFont)로 조판한다
     // (한컴 저장 lineseg: 한양중고딕 TTF → HY중고딕·한컴바탕 등. 두 줄 이상 문단 줄 시작 +53)
     // KoPub 글꼴이 없는 PC 에서 작성·인쇄한 문서는 대체 글꼴로 조판됐다 — 렌더가 저장 줄 나눔으로 판정해 substKoPub 를 켠다(kopubSubstituted)
-    if (face && type === "TTF" && (/^한양/.test(face) || (substKoPub && /^KoPub/.test(face)))) {
+    // 영문 이름으로 적힌 한양 HFT 항목(HY Sinmyeongjo·HY Junggothic …)은 대체 글꼴 칸에 한글 이름이 있다(rhwp issue10520 1312000-201400067)
+    if (face && (type === "TTF" ? /^한양/.test(face) || (substKoPub && /^KoPub/.test(face)) : type === "HFT" && /^HY [A-Z]/.test(face))) {
       const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined
       const sf = sub?.getAttribute("face")
       if (sf) { face = sf; type = sub!.getAttribute("type") }
@@ -689,6 +696,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     if (g && (bu?.ch || bu?.image)) g.bullet = bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
+  if (early2024) for (const st of styles.charPr.values()) st.early2024 = true
   if (halfQuote) for (const st of styles.charPr.values()) st.halfQuote = true
   return styles
 }

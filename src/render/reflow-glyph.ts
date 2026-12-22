@@ -1,6 +1,6 @@
 /** reflow 글자 폭(reflow.ts 에서 나눔): 조합형 자모 잇기, 한컴 언어 분류, 글자 하나의 폭(`glyphWidth`) */
 
-import { hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
+import { hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, nbspEm, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
 import { fontHasGlyph } from "../hwpx/font-metrics.js"
 import type { RenderCharStyle } from "./head-styles.js"
@@ -31,6 +31,11 @@ export function hancomLangOf(cp: number): "latin" | "hangul" | "hanja" | "japane
   return "symbol"
 }
 
+/** 한양 계열 HFT 에 없어 한컴이 다른 글꼴로 찍는 글자: ㆍ 、。〃〆〒〓〞〟 */
+const HANYANG_LENT = new Set([0x318d, 0x3001, 0x3002, 0x3003, 0x3006, 0x3012, 0x3013, 0x301e, 0x301f])
+/** HFT 글꼴에 없어 빌려 찍는 글자. 진하게여도 폭이 넓어지지 않는다(한컴 PDF: 진하게 한양신명조·한양견고딕의 ㆍ 8문서, rhwp 신명 순명조 진하게 시험지의 기호 68자) */
+const lentToHft = (cp: number, face: string | undefined): boolean => !!face && (/^한양/.test(face) ? HANYANG_LENT.has(cp) : /^신명 /.test(face) && hancomLangOf(cp) === "symbol")
+
 /**
  * 한컴 조판의 글자 폭과 그 중 자간 몫(HWPUNIT). 글자는 제 언어(한글/영문)의 글꼴·장평·상대크기로, 첨자는 크기 16/25 로 잰다.
  * 공백은 한글 크기·장평으로 재고 자간만 영문 값을 쓴다(한컴 저장본과 같은 규칙). drawn 이면 그리는 폭(drawnWidth)이고, 래스터가 쓸 폭표와
@@ -38,7 +43,7 @@ export function hancomLangOf(cp: number): "latin" | "hangul" | "hanja" | "japane
  */
 export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, drawn = false): { w: number; sp: number; odd?: number } {
   const cp = ch.codePointAt(0)!
-  const space = cp === 0x20 || cp === 0xa0
+  const space = cp === 0x20
   const lang = space ? "hangul" : hancomLangOf(cp)
   const L = space || lang === "hangul" ? undefined : st[lang]
   const rel = space ? st.rel ?? 100 : L ? L.rel : st.rel ?? 100
@@ -52,11 +57,20 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
   // text_footnote_tail_overpagination 한컴 2024 PDF: Batang 괄호 0.377em·숫자 0.596em)
   const face1 = L?.face ?? st.face
   const face0 = face1 === "Batang" ? st.before2024 || drawn ? "바탕" : "한컴바탕" : face1
+  // 글에 그대로 든 U+00A0 은 빈칸이 아니라 영문 칸 글꼴의 글자다(컨트롤로 넣은 묶음 빈칸은 " " 로 온다)
+  if (cp === 0xa0) {
+    const em = nbspEm(face0), b = hancomEmWidth(em, h, ratio, 0), w = hancomEmWidth(em, h, ratio, spacing)
+    return { w, sp: w - b }
+  }
   const boldFace = !space && st.bold && (L ? L.hft : st.hft) && face0 && fontHasGlyph(`${face0} Bold`, cp) ? `${face0} Bold` : undefined
   // 한글 2024 이전 판은 일부 기호 폭이 2024 와 다르다(BEFORE_2024_WIDTH) — 그 폭(em×1000)으로 잰다
   // 2024 새 빌드는 휴먼명조 ‘ ’ 도 같은 폭 312(한컴 저장본: 2024 3901 저장 휴먼명조 문단 — 종전 216·588 이면 ‘강력’ 줄이 한 글자 일찍 끊긴다)
   // 휴먼명조 ‧(U+2027)은 2024 초기 빌드(“ ” 반각 전, 3901 미만)도 옛 폭 0.173em(한컴 저장본: 2024 빌드 2725 문단이 그 폭으로 한 줄)
-  const oldEm = st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp] : !st.halfQuote && face0 === "휴먼명조" && cp === 0x2027 ? BEFORE_2024_WIDTH[face0]?.[cp] : undefined
+  // KoPub바탕체 ‧ 는 찍을 때만 제 글자 폭(0.9em)이다. rhwp 1490000-201900079: 한컴 2024 PDF 는 0.898em 인데 저장된 줄은 60문단 모두 0.173em
+  const oldEm = !drawn && cp === 0x2027 && face0?.startsWith("KoPub바탕체") ? 173 : st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp]
+    // 2024 3050 저장본(해양수산부 보도자료 12편)은 휴먼명조 ‘ ’ 도 옛 폭 1em 이다: 줄 시작이 맞는 문단 57 → 66(70개 중)
+    : face0 === "휴먼명조" && (cp === 0x2027 ? !st.halfQuote : st.early2024 && (cp === 0x2018 || cp === 0x2019)) ? BEFORE_2024_WIDTH[face0]?.[cp]
+    : undefined
   const fc = (drawn ? faceClassForRaster : faceClassForReflow)(boldFace ?? face0)
   // 글꼴 빈칸(useFontSpace="1"): 반각이 아니라 영문 칸 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다 — 4·MulDiv(빈칸 폭, ⌊크기/4⌋, 1000).
   // 한글 글꼴의 빈칸이 아니다(한컴 PDF: 휴먼명조 + HCI Poppy 0.251em, 휴먼명조 + AmeriGarmnd BT 0.243em, 함초롬바탕 + 굴림 0.333em.
@@ -71,7 +85,7 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
       return { w: b + s, sp: s }
     }
   }
-  const bAdd = !space && st.bold && !boldFace ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
+  const bAdd = !space && st.bold && !boldFace && !lentToHft(cp, face1) ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
   if (oldEm !== undefined) {
     const b0 = hancomEmWidth(oldEm + bAdd, h, ratio, 0), w0 = spacing ? hancomEmWidth(oldEm + bAdd, h, ratio, spacing) : b0
     return drawn ? { w: w0, sp: w0 - b0, odd: oldEm + bAdd - rasterEm(ch, face0) } : { w: w0, sp: w0 - b0 }
