@@ -146,7 +146,7 @@ test("굵은 글꼴 파일이 없는 한컴 글꼴의 진하게는 한컴처럼 
   for (const f of ["'Batang','바탕'", "'DotumChe','돋움체'", "'Gulim','굴림'", "GungsuhChe,'Haansoft Batang'", "'New Gulim','새굴림'"]) assert.match(strokeSyntheticBold(t(f)), / stroke="#000000" stroke-width="0.5">/, f)
 })
 
-test("HFT 글꼴의 진하게는 획을 크기 2% 만큼 두껍게 한다. HCI 글꼴은 굵은 모양이 따로 있어 그대로다", async () => {
+test("HFT 글꼴의 진하게는 획을 크기 2% 만큼 두껍게 한다. HCI 글꼴은 쪽 SVG 가 이미 테두리로 적는다", async () => {
   const { strokeSyntheticBold } = await import("../src/render/rasterize.js")
   const t = (family: string) => `<text x="0" y="20" font-size="20" font-family="${family}" font-weight="bold">제목</text>`
   for (const f of ["한양신명조", "한양중고딕", "신명 태고딕", "#태고딕", "명조", "견고딕"]) assert.match(strokeSyntheticBold(t(`'${f}','Haansoft Batang'`)), / stroke-width="0.4">/, f)

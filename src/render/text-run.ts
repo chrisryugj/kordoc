@@ -181,6 +181,11 @@ export function effectCopies(p: TextPart, st: RenderCharStyle): Array<{ dx: numb
   return out
 }
 
+/** 진하게를 테두리로 그리는 글꼴: 한컴 안에만 있는 영문 HFT. 대신 쓰는 Times New Roman·Arial 은 굵은 파일이 따로 있어 font-weight 로 두면 세로획이 0.155·0.144em
+ *  까지 굵어진다. 한컴 PDF 의 진하게는 다른 HFT 처럼 보통 글자에 크기 2% 를 더한 굵기다(HCI Poppy 8문서 38자: n·u·b 0.082 → 0.103em, D 0.093 → 0.114em.
+ *  HCI Hollyhock 5문서 19자: 1 0.094 → 0.109em, P 0.097 → 0.116em) */
+const INKED_BOLD = /^HCI /
+
 /** 굵은 파일이 따로 있는 글꼴의 진하게에 장평을 걸면 한컴은 글자 모양을 장평보다 좁게 찍는다(글자가 나아가는 폭은 장평 그대로). 그 배율은 보통 굵기와
  *  굵은 파일의 평균 글자 폭(OS/2 xAvgCharWidth) 비율과 같다. 한컴 PDF: 맑은 고딕 24문서 641자 0.948, Verdana 0.895, Times New Roman 은 같은
  *  문서의 보통 굵기보다 0.943 배(Arial 은 표본이 없어 글꼴 파일의 비율이다). 두 파일의 평균 폭이 같은 함초롬·한컴 고딕은 장평 그대로다 */
@@ -226,7 +231,8 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
     const ws = gap ? (gap.w + sp.spaceAdd - each) / back - fontBlankEm(firstFamily(family)) * em : 0
     if (Math.abs(ws) >= 0.5) attrs.push(`word-spacing="${pt(ws)}"`)
   }
-  if (st.bold || p.heavy) attrs.push(`font-weight="bold"`)
+  const bold = st.bold || p.heavy, inked = bold && !st.outline && INKED_BOLD.test((p.lang ?? st).face ?? "")
+  if (bold && !inked) attrs.push(`font-weight="bold"`)
   if (st.italic) attrs.push(`font-style="italic"`)
   // 함초롬바탕 보통 굵기는 "ᄒᆞ"·"ᄒᆞᆫ" 을 합친 글자가 비어 있다. 합치는 규칙을 끄면 Chromium 151 은 자모를 모아 그린다(WebKit 26.5 는 끄지 못해
   // 이 글꼴을 설치한 PC 에서만 빈칸으로 남는다. 래스터는 rasterize 의 fillHollow)
@@ -234,5 +240,6 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   // 외곽선 글자는 속을 비우고 600dpi 한 점 굵기로 둘레만 긋는다(rhwp SO-SUEOP 9쪽)
   if (st.outline) attrs.push(`fill="none"`, `stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="0.12"`)
   else if (st.color) attrs.push(`fill="${escape(st.color)}"`)
+  if (inked) attrs.push(`stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="${pt(size * (p.zoom ?? 1) * 0.02)}"`)
   return { attrs, fit }
 }

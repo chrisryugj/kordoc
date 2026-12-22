@@ -9,7 +9,7 @@ import { DEFAULT_CHAR, hwpFaceToCssStack, type RenderCharStyle } from "../src/re
 import { drawnWidth, glyphWidth } from "../src/render/reflow-glyph.js"
 import { NO_SPREAD, partAttrs, textParts, type RunSpread, type TextPart } from "../src/render/text-run.js"
 import { faceClassForRaster, faceClassForReflow, firstFamily, fontBlankEm, measureTextWidth } from "../src/hwpx/text-metrics.js"
-import { fitTextLength } from "../src/render/rasterize.js"
+import { fitTextLength, strokeSyntheticBold } from "../src/render/rasterize.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 
 const style = (face: string, more: Partial<RenderCharStyle> = {}): RenderCharStyle => ({ ...DEFAULT_CHAR, face, fontFamily: hwpFaceToCssStack(face), height: 1000, ...more })
@@ -84,6 +84,31 @@ describe("render: 글자 하나짜리 토막", () => {
     near(num(at, "textLength")!, p.w / 100, 0.01)
     assert.ok(num(at, "letter-spacing")! < 0)
     near(Number(/matrix\(([\d.]+) /.exec(fitTextLength(`<text ${at}>가나</text>`))![1]), 0.9, 0.01)
+  })
+})
+
+describe("render: 진하게 HCI 글꼴", () => {
+  it("굵은 파일로 그리지 않고 보통 글자에 크기 2% 테두리를 두른다. Times New Roman 굵은 파일은 세로획이 한컴 PDF 의 1.4배였다(rhwp hwp3-sample16 1쪽 (RFP))", () => {
+    const latin = { face: "HCI Poppy", ratio: 100, spacing: 0, rel: 100, fontFamily: hwpFaceToCssStack("HCI Poppy"), hft: true as const }
+    const st = style("한양신명조", { bold: true, hft: true, height: 2600, latin }), [ko, en] = textParts("서(RFP)", st).map(p => attrsOf(p, st))
+    assert.match(ko, /font-weight="bold"/)
+    assert.doesNotMatch(en, /font-weight/)
+    assert.match(en, / stroke="#000000" stroke-width="0\.52"/)
+    assert.match(attrsOf(textParts("RFP", st)[0], { ...st, color: "#C00000" }), / fill="#C00000" stroke="#C00000" stroke-width="0\.52"/)
+    // 래스터가 테두리를 더하지 않는다
+    assert.equal(strokeSyntheticBold(`<text ${en}>(RFP)</text>`), `<text ${en}>(RFP)</text>`)
+  })
+  it("외곽선 글자는 테두리가 둘레 선 하나다. 보통 굵기와 다른 영문 글꼴은 그대로다", () => {
+    for (const face of ["HCI Poppy", "HCI Hollyhock", "HCI Tulip"]) {
+      const st = style(face, { bold: true, hft: true, outline: true }), at = attrsOf(textParts("RFP", st)[0], st)
+      assert.equal([...at.matchAll(/ stroke="/g)].length, 1, face)
+      assert.match(at, / stroke-width="0\.12"/, face)
+      assert.match(attrsOf(textParts("RFP", st)[0], { ...st, outline: undefined }), / stroke="#000000" stroke-width="0\.2"/, face)
+      assert.doesNotMatch(attrsOf(textParts("RFP", style(face, { hft: true }))[0], style(face, { hft: true })), /stroke/, face)
+    }
+    const times = style("Times New Roman", { bold: true }), at = attrsOf(textParts("RFP", times)[0], times)
+    assert.match(at, /font-weight="bold"/)
+    assert.doesNotMatch(at, /stroke/)
   })
 })
 
