@@ -8,7 +8,11 @@
  */
 
 import { Worker } from "node:worker_threads"
-import { KordocError } from "../utils.js"
+import JSZip from "jszip"
+import { KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
+import { assertNotLockedHwpx } from "./crypto.js"
+import { readZipEntry } from "./parser-shared.js"
+import { resolveSectionPaths } from "./zip-sections.js"
 import { loadRhwp, loadRhwpWorkerAssets, type RhwpWorkerAssets } from "./rhwp.js"
 
 export interface HwpxToHwpOptions {
@@ -94,8 +98,38 @@ function pushLosses(lossJson: string, options?: HwpxToHwpOptions): void {
   }
 }
 
+const ONE_COLUMN = '<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>'
+
+/**
+ * rhwp 가 경고 없이 빠뜨리는 두 경우를 옮기기 전에 고친다. 머리(header.xml)의 구역 수 secCnt 가 실제보다 적으면 뒤 구역이 통째로 빠지고(한글도
+ * 적힌 수만큼만 읽는다. 옛 rhwp 가 저장한 여러 구역 문서가 이렇다), 단 정의 colPr 가 하나도 없는 구역은 용지·여백이 기본값이 된다.
+ * 고칠 것이 없거나 읽지 못하는 ZIP 이면 받은 바이트 그대로 넘긴다(오류는 rhwp 가 낸다)
+ */
+async function repairForRhwp(data: Uint8Array): Promise<Uint8Array> {
+  try {
+    const zip = await JSZip.loadAsync(data)
+    const paths = await resolveSectionPaths(zip)
+    let changed = false
+    const edit = async (file: JSZip.JSZipObject | null, fix: (xml: string) => string): Promise<void> => {
+      if (!file) return
+      const xml = await readZipEntry(file, "text"), fixed = fix(xml)
+      if (fixed === xml) return
+      zip.file(file.name, Buffer.from(fixed, "utf8"))
+      changed = true
+    }
+    await edit(zip.file("Contents/header.xml"), xml => xml.replace(/(<hh:head\b[^>]*\bsecCnt=")(\d+)/, (all, lead: string, n: string) => Number(n) < paths.length ? lead + paths.length : all))
+    for (const path of paths) await edit(zip.file(path), xml => xml.includes("<hp:colPr") ? xml : xml.replace("</hp:secPr>", `</hp:secPr>${ONE_COLUMN}`))
+    return changed ? await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }) : data
+  } catch {
+    return data
+  }
+}
+
 export async function hwpxToHwp(hwpx: Uint8Array | ArrayBuffer, options?: HwpxToHwpOptions): Promise<Uint8Array> {
-  const data = hwpx instanceof Uint8Array ? hwpx : new Uint8Array(hwpx)
+  const src = hwpx instanceof Uint8Array ? hwpx : new Uint8Array(hwpx)
+  // 이 함수는 열기 암호를 받지 않는다. rhwp 에 넘기면 rhwp 함수 이름을 안내하는 오류로 끝난다
+  await assertNotLockedHwpx(src).catch((e: Error) => { throw new KordocError(e.message.replace(PASSWORD_OPTION_HINT, "한글에서 암호를 해제해 저장한 사본으로 다시 시도하세요.")) })
+  const data = await repairForRhwp(src)
   if (options?.worker) {
     const { loss, bytes } = await convertInWorker(data, options)
     pushLosses(loss, options)
@@ -103,8 +137,9 @@ export async function hwpxToHwp(hwpx: Uint8Array | ArrayBuffer, options?: HwpxTo
   }
   const rhwp = await loadRhwp()
   if (!rhwp) throw new KordocError(MISSING)
-  const doc = new rhwp.HwpDocument(data)
+  let doc: InstanceType<typeof rhwp.HwpDocument> | undefined
   try {
+    doc = new rhwp.HwpDocument(data)
     const out = doc.exportHwpWithReport()
     try {
       pushLosses(out.contentLoss(), options)
@@ -112,7 +147,10 @@ export async function hwpxToHwp(hwpx: Uint8Array | ArrayBuffer, options?: HwpxTo
     } finally {
       out.free()
     }
+  } catch (e) {
+    // wasm 은 Error 가 아니라 문자열을 던져 받는 쪽의 message 가 비었다. worker 경로처럼 Error 로 바꾼다
+    throw e instanceof Error ? e : new Error(String(e))
   } finally {
-    doc.free()
+    doc?.free()
   }
 }
