@@ -57,6 +57,18 @@ describe("54차 도장: 자리", () => {
     assert.ok(Math.abs(landscape.posXMm - portrait.posXMm - 87) < 1, `세로 ${portrait.posXMm}mm · 가로 ${landscape.posXMm}mm`)
   })
 
+  it("저장 폭이 높이보다 큰 NARROWLY 용지도 폭·높이를 바꾼 용지다(rhwp issues/2809 주보 한컴 2020 PDF: 59528 × 42236 이 세로 쪽)", async () => {
+    // 가로(NARROWLY) A4 를 폭 84188 · 높이 59528 로 적으면 한컴은 폭 59528 세로 용지로 연다 = 세로 A4 의 도장 자리
+    const portrait = await markdownToHwpx(right, { gongmun: official })
+    const zip = await JSZip.loadAsync(portrait)
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    const xml = await zip.file(name)!.async("string")
+    const w = /<hp:pagePr\b[^>]*\bwidth="(\d+)"/.exec(xml)![1], h = /<hp:pagePr\b[^>]*\bheight="(\d+)"/.exec(xml)![1]
+    zip.file(name, xml.replace(/<hp:pagePr\b[^>]*>/, t => t.replace(/landscape="\w+"/, 'landscape="NARROWLY"').replace(`width="${w}"`, `width="${h}"`).replace(`height="${h}"`, `height="${w}"`)))
+    const swapped = await seal(await zip.generateAsync({ type: "arraybuffer" }) as never)
+    assert.ok(Math.abs(swapped.posXMm - (await seal(portrait)).posXMm) < 1, `${swapped.posXMm}mm`)
+  })
+
   it("줄이 넘어가는 120자 문단 끝 도장은 용지 안·셋째 줄이고 경고를 단다 (종전 posX 425mm, 경고 없음)", async () => {
     const md = "가".repeat(120) + " (인)"
     const p = await seal(await markdownToHwpx(md))

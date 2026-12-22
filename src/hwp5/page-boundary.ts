@@ -318,7 +318,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
   const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
   const slack = pd(20) + pd(28)
-  const bodyW = (landscape ? Math.max(pd(0), pd(4)) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
+  const bodyW = (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(hwpx/page-boundary.ts 와 같다) */

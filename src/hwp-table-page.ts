@@ -837,8 +837,9 @@ export function sideGap(left: number, right: number, bodyW: number): number {
   return Math.max(left, bodyW - right)
 }
 
-/** 본문 높이: 용지 높이에서 위·머리말·아래·꼬리말 여백(위아래 제본 여백 포함)을 뺀다. 가로 용지(세로 치수로 저장)는 너비가 높이 */
+/** 본문 높이: 용지 높이에서 위·머리말·아래·꼬리말 여백(위아래 제본 여백 포함)을 뺀다. 가로 용지(세로 치수로 저장)는 너비가 높이다. 저장 너비가 높이보다
+ *  커도 같다(render/section-prep.ts readSectionGeom: rhwp issues/2809 주보 한컴 2020 PDF) */
 export function bodyHeight(g: { width: number; height: number; landscape: boolean; top: number; bottom: number; header: number; footer: number; gutterTop: number }): number {
-  const ph = g.landscape && g.width < g.height ? g.width : g.height
+  const ph = g.landscape ? g.width : g.height
   return ph - g.top - g.header - g.bottom - g.footer - g.gutterTop
 }

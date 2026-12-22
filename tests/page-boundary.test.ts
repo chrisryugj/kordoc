@@ -16,6 +16,16 @@ import { detectHwpxSectionPages } from "../src/hwpx/page-boundary.js"
 import { detectHwp5SectionPages } from "../src/hwp5/page-boundary.js"
 import { parseSection } from "../src/hwp5/parser.js"
 import type { HwpRecord } from "../src/hwp5/record.js"
+import { bodyHeight } from "../src/hwp-table-page.js"
+
+describe("본문 높이: 가로 용지", () => {
+  const m = { top: 1000, bottom: 2000, header: 0, footer: 0, gutterTop: 0 }
+  it("가로(NARROWLY)면 저장 폭과 높이의 크기와 상관없이 폭이 용지 높이다(렌더 readSectionGeom 과 같다)", () => {
+    assert.equal(bodyHeight({ width: 59528, height: 84188, landscape: true, ...m }), 56528)
+    assert.equal(bodyHeight({ width: 59528, height: 42236, landscape: true, ...m }), 56528)
+    assert.equal(bodyHeight({ width: 59528, height: 84188, landscape: false, ...m }), 81188)
+  })
+})
 
 // ─── HWPX 유닛 ──────────────────────────────────────
 
