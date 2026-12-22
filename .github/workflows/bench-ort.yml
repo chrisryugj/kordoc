@@ -1,0 +1,29 @@
+name: ORT thread bench (temporary)
+
+on:
+  push:
+    branches: [bench-ort-threads]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm run build
+      - run: curl -sSL -o bench-sample.pdf https://arxiv.org/pdf/2609.14430
+      - run: node bench/ort-threads.mjs bench-sample.pdf 2
