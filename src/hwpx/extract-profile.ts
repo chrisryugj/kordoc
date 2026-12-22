@@ -85,8 +85,9 @@ function parseCharPrs(headerDoc: Document, hangulFonts: Map<string, string>): Ma
     if (h) def.height_hwpunit = h
     const color = cp.getAttribute("textColor")
     if (color) def.textColor = color
-    if (cp.getAttribute("bold") === "1") def.bold = true
-    if (cp.getAttribute("italic") === "1") def.italic = true
+    // 한컴 파일은 굵게·기울임을 속성이 아니라 자식 요소로 적는다 (파서 styles.ts 와 같은 규칙: 둘 다 인정)
+    if (cp.getAttribute("bold") === "1" || findChildByLocalName(cp, "bold")) def.bold = true
+    if (cp.getAttribute("italic") === "1" || findChildByLocalName(cp, "italic")) def.italic = true
     // 판별자는 type: 한컴은 밑줄 없는 charPr 에도 <hh:underline type="NONE"> 을 넣는다 (파서 styles.ts 와 같은 규칙: BOTTOM 만)
     if (findChildByLocalName(cp, "underline")?.getAttribute("type") === "BOTTOM") def.underline = true
     const fontRef = findChildByLocalName(cp, "fontRef")

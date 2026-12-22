@@ -300,6 +300,20 @@ describe("hwpxToProfile — 추출", () => {
     const prof = await hwpxToProfile(await markdownToHwpx(nested))
     assert.equal(prof.tables.length, 1, "top-level 표 1개만")
   })
+
+  it("한컴 파일처럼 요소로만 적은 굵게·기울임도 뽑고, 다시 만든 표의 칸 글이 그 모양이다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("| **굵은 칸** | *기운 칸* |\n| --- | --- |\n| 보통 칸 | 값 |"))
+    const header = await zip.file("Contents/header.xml")!.async("text")
+    zip.file("Contents/header.xml", header.replace(/\s(?:bold|italic)="1"/g, ""))
+    const prof = await hwpxToProfile(await zip.generateAsync({ type: "arraybuffer" }))
+    const t = prof.tables[0], defOf = (row: number, col: number) => t.used_char_prs![t.cells.find(c => c.row === row && c.col === col)!.charPrIDRef!]
+    assert.deepEqual([defOf(0, 0).bold, defOf(0, 0).italic, defOf(0, 1).italic, defOf(1, 0).bold, defOf(1, 0).italic], [true, undefined, true, undefined, undefined])
+    const again = await parts(await markdownToHwpx("| 굵은 칸 | 기운 칸 |\n| --- | --- |\n| 새 글 | 새 값 |", { profile: prof }))
+    const shape = (text: string) => new RegExp(`<hh:charPr id="${new RegExp(`charPrIDRef="(\\d+)"[^>]*><hp:t>${text}`).exec(again.section)![1]}"[\\s\\S]*?</hh:charPr>`).exec(again.header)![0]
+    assert.match(shape("굵은 칸"), /<hh:bold\/>/)
+    assert.match(shape("기운 칸"), /<hh:italic\/>/)
+    assert.doesNotMatch(shape("새 글"), /<hh:(?:bold|italic)\/>/)
+  })
 })
 
 describe("round-trip — generate(profile) → hwpxToProfile → 재생성", () => {
