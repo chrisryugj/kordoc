@@ -574,6 +574,14 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     const top = ctx.paraTops?.get(p)
     ctx.escOrigin = top !== undefined ? { x: ox, y: oy + top, w: areaW } : undefined
   }
+  /** 문단에 떠 있는 개체가 있을 때 한 번만 구하는 값: 문단 기준 위아래 배치 개체 수, 글도 인라인 개체도 없는 문단인가, 마지막 글자 자리(개체마다 문단 전체를
+   *  다시 훑으면 개체 수의 제곱이다. 한 문단에 떠 있는 표 4천 개 8초) */
+  let tbFloats = 0, noInk = false, lastInk = -1
+  if (m.objs.some(q => !q.inline)) {
+    tbFloats = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA").length
+    noInk = !m.objs.some(q => q.inline) && !m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")
+    m.chars.forEach((c, i) => { if (c.ch.trim() !== "") lastInk = i })
+  }
   for (const o of m.objs) {
     if (o.inline) {
       let planIdx = 0
@@ -641,8 +649,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         // 칸 안 문단의 글 뒤·앞·어울림 개체는 위 간격 앞(칸 안 문단 영역 위)이 원점이다(같은 판 한컴 PDF: 위 간격 500 칸 문단의 vertOffset 0 글 뒤 그림이 줄보다 5pt 위)
         else if (depth > 0 && start > top0 && Math.abs(baseV - start) <= 100) { objBaseV = top0; if (anchorLineV === baseV) anchorLineV = top0 }
       }
-      const tbFloats = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA").length
-      let stay = tbFloats < 2 && !m.objs.some(q => q.inline) && !m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")
+      let stay = tbFloats < 2 && noInk
       // 제자리 줄 문단의 개체는 문단 영역 위(위 간격 앞)에 놓인다 — reflow 와 같다(한컴 PDF: 위 간격 1000 문단의 표가 줄보다 10pt 위)
       const sbA = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.spaceBefore ?? 0 : 0
       // 줄이 개체만큼 밀려 저장됐으면 제자리가 아니다 — 줄 자리에 두면 그림이 쪽 밖으로 밀려났다
@@ -666,8 +673,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       const firstLine = anchorLineV === undefined || anchorLineV === baseV
       let { x, y } = anchorObject(o, ax, oy, objBaseV, aw, ctx, anchorLineV, stay ? sbA : false, (firstLine || wrapA === "SQUARE") && pTop !== undefined && pTop < baseV ? pTop : undefined, anchorLineH, firstLine ? sbA : 0,
         // 문단 중간 글자 앵커인데 첫 줄부터 앵커 줄만큼 좁게 저장됐으면 개체는 문단 위에 있다(같은 판 한컴 PDF: 둘째 줄 앵커 사진, 네 줄 모두 34602)
-        m.chars.slice(o.index).some(c => c.ch.trim() !== "") && !!anchorSeg && plans.length > 0 && plans[0].seg !== anchorSeg &&
-          Math.abs(plans[0].seg.horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : m.chars.slice(o.index).some(c => c.ch.trim() !== "") ? "mid" : "end")
+        lastInk >= o.index && !!anchorSeg && plans.length > 0 && plans[0].seg !== anchorSeg &&
+          Math.abs(plans[0].seg.horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : lastInk >= o.index ? "mid" : "end")
       if (carried !== undefined) {
         y = oy + carried + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
       }

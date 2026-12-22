@@ -4,10 +4,12 @@ import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { solveRowHeights, maxOf } from "./layout.js"
+import { solveRowHeights } from "./layout.js"
 
-type BlockFlow = (container: Element, doc: Document, styles: RenderStyles, areaW: number, mode: WrapMode,
-  counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters }, bodyH: number) => void
+/** 구역 하나를 다시 짜는 동안 흐름(칸 안 흐름 포함)이 함께 쓰는 값. n: 다시 짠 문단 수, tick: 문단마다 부른다(시간 상한에 닿으면 던진다) */
+export interface FlowCounter { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters; tick?: () => void }
+
+type BlockFlow = (container: Element, doc: Document, styles: RenderStyles, areaW: number, mode: WrapMode, counter: FlowCounter, bodyH: number) => void
 
 /**
  * 글 없는 문단에 앵커된 떠 있는 위아래 배치 표(문단 기준)가 lim 을 넘으면 행 단위로 쪽을 나눠, 마지막 쪽에서 표 바닥(outMargin 아래 포함)을 돌려준다.
@@ -102,6 +104,34 @@ export let splitMovedLast = false
 /** 마지막 splitTableRows 가 쪽을 넘긴 횟수 · 마지막 splitFloatTableRemainder 가 고른 표의 그 횟수(1 이면 다음 쪽에서 끝난다) */
 let splitTurns = 0
 export let splitTurnsLast = 0
+/** 칸 바로 아래 문단들의 줄: 위(v)·바닥(end)·다음 글 자리(next: 바닥 + 줄 간격 + 문단 끝 줄이면 문단 아래 간격)·저장 갈림 부분 첫 줄(part). last 는 가장 아래 바닥 */
+interface CellLines { segs: Element[]; v: number[]; end: number[]; next: number[]; part: boolean[]; last: number }
+/** 표 하나를 가르는 동안 기억해 두는 칸 줄·칸 안 개체. 쪽마다 칸의 모든 줄을 DOM 에서 다시 읽으면 줄 수 × 쪽 수다(한 칸에 문단 3만 개 48초).
+ *  줄 자리를 고쳤으면 lines·floats, 칸 안 표만 다시 갈랐으면 floats 에서 그 칸을 지운다 */
+interface CellReads { styles?: RenderStyles; lines: Map<Element, CellLines>; floats: Map<Element, SubFloat[]> }
+function cellLines(r: CellReads, sub: Element): CellLines {
+  let l = r.lines.get(sub)
+  if (l) return l
+  l = { segs: [], v: [], end: [], next: [], part: [], last: 0 }
+  for (const p of elements(sub)) {
+    if (ln(p) !== "p") continue
+    const lsa = findChildByLocalName(p, "linesegarray"), segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
+    for (const [i, sg] of segs.entries()) {
+      const v = num(sg, "vertpos"), end = v + num(sg, "vertsize")
+      l.segs.push(sg); l.v.push(v); l.end.push(end); l.part.push(savedPartStarts.has(sg)); l.last = Math.max(l.last, end)
+      // 쪽이 바뀌면 앞 문단 아래 간격은 새 쪽에 남지 않는다(다음 문단 위 간격만 남는다. 한컴 저장본: 아래 간격 570 문단 뒤에서 갈린 칸의 다음 쪽 첫 줄 0)
+      l.next.push(end + num(sg, "spacing") + (i === segs.length - 1 ? r.styles?.paraGeom.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0 : 0))
+    }
+  }
+  r.lines.set(sub, l)
+  return l
+}
+function cellFloats(r: CellReads, sub: Element): SubFloat[] {
+  let f = r.floats.get(sub)
+  if (!f) r.floats.set(sub, f = subFloatBottoms(sub))
+  return f
+}
+
 function noteBottom(fn: Element): number {
   const sub = findChildByLocalName(fn, "subList")
   let bottom = 0
@@ -157,6 +187,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
   const carries = new Map<Element, Map<number, number>>()
   /** 칸 안 표가 갈려 넘어간 줄의 새 쪽 기준(cellRowRemainder 가 자를 때 잰 값) — 다시 적을 때 다시 재지 않는다 */
   const cutBases = new Map<Element, Map<number, number>>()
+  const reads: CellReads = { styles, lines: new Map(), floats: new Map() }
   for (let r = 0; r < rows.length; r++) {
     let h = rows[r]
     for (const ls of rowNoteLines[r]) if (nN === 0 && ls.length) { nN = 1; nS = ls[Math.min(1, ls.length - 1)] }
@@ -167,7 +198,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
       // (rhwp issue8891 facility_pollution 한컴 2020 PDF 91·92쪽: 캐시 없는 문단의 3행 표 둘째 행 칸이 6줄 | 18줄로 갈라 저장. 92쪽에 18줄이 다 드는데
       // 되돌아간 첫 6줄을 앞 쪽 줄로 보고 일곱째 줄에서 또 갈라 한 쪽 늘었다)
       if (y + h + outB > fl()) for (const c of cellRows[r]) if (c.ra === r && c.rs === 1 && c.sub) unfoldSavedSplit(c.sub)
-      while ((y + h + outB > fl() || savedPartAhead(cellRows[r], r, from)) && bodyH - outT - outB > 0) {
+      while ((y + h + outB > fl() || savedPartAhead(cellRows[r], r, from, reads)) && bodyH - outT - outB > 0) {
         // 이어지는 쪽에서 행을 가를 때는 칸 줄이 쪽 바닥에서 100 넘게 떨어져야 든다(한컴 저장본: 이어지는 쪽에서 넘어간 줄의 남았을 여유 21~98,
         // 남은 줄은 114 이상). 첫 쪽에서는 칸 높이 고정 표(noAdjust)만 20(넘어간 줄의 남았을 여유 18, 남은 줄 23 — 고정 표 칸 줄은 여유 38 로도 남는다),
         // 고정 아닌 표는 쪽에 남는 조각(남은 높이 − 101, 아래) 안에 들어야 한다(한컴 저장본: 첫 쪽에서 넘어간 칸 줄 10개가 남았을 여유 29~96, 첫 쪽에
@@ -177,7 +208,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
         // 조각이 남은 높이 − 101~102 인 표 52곳은 모두 고정 아님, − 2 인 표 10곳은 모두 고정. 고정 표는 칸 저장 높이를 쪽마다 나눠 가져
         // 위 정렬 칸도 저장 높이 − 조각이 다음 쪽 몫이다(위 정렬 29,198 칸 = 첫 쪽 11,058 + 다음 쪽 18,140 — 남은 글만 세면 797 모자람)
         const fixedRows = tbl.getAttribute("noAdjust") === "1"
-        const rem = cellRowRemainder(cellRows[r], r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, record, bases, carries, styles, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows, cutBases)
+        const rem = cellRowRemainder(cellRows[r], r, fl() - outB - y - (moved ? 100 : fixedRows ? 20 : 101) - 2 * sp, from, reads, record, bases, carries, bodyH - outT - outB, fl() - outB - y - (fixedRows ? 2 : 101) - 2 * sp, fixedRows, cutBases)
         // 마지막 행의 칸 줄이 이 쪽에 다 들면(넘는 것은 저장된 행의 빈 높이뿐) 표는 이 쪽에서 끝난다 — 다음 쪽에 바깥 여백만 남기지 않는다
         // (한컴 저장본: 글이 다 든 21090 행이 쪽 바닥을 넘는 3행 표 뒤 빈 문단이 다음 쪽 0, 종전 566)
         if (rem === 0 && r === rows.length - 1) break
@@ -200,7 +231,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     if (y + need + outB > fl() && !(moved && y === outT + headH)) { if (!moved && r === 0) splitWhole = true; y = outT + headH; floor = bodyH; moved = true; placed += nS; nN = 0; nS = 0; turns++ }
     y += h
   }
-  if (record) rebaseSplitCells(record, carries, styles, cutBases)
+  if (record) rebaseSplitCells(record, reads, carries, cutBases)
   // 앞 쪽들에 놓고 온 몫을 뺀 표 안 각주는 표가 끝나는 쪽 각주로 남긴다(뒤 문단의 쪽 바닥)
   if (moved) splitNotesLast = { n: allN, s: Math.max(0, allS - placed) }
   splitMovedLast = moved
@@ -211,17 +242,16 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
 /** 한컴이 쪽에서 갈라 저장한 칸의 부분 첫 줄과 그 부분 원점(편 좌표 − 저장 vertpos) — 다시 짜기가 그 칸을 가를 때 이 줄은 앞 부분과 같은 쪽에 두지 않고,
  *  거기서 가르면 새 쪽 줄은 저장 vertpos 로 다시 적는다(쪽 첫 줄 앞 간격을 살린다) */
 const savedPartStarts = new WeakMap<Element, number>()
+/** 그런 줄이 있는 칸(subList) */
+const savedPartCells = new WeakSet<Element>()
 
 /** 행의 칸에 이 조각 첫 줄 뒤로 저장 갈림 부분 첫 줄이 남았나 — 행이 쪽에 다 들어도 거기서 다음 쪽으로 가른다 */
-function savedPartAhead(cells: ReturnType<typeof collectCells>, row: number, from: Map<Element, number>): boolean {
+function savedPartAhead(cells: ReturnType<typeof collectCells>, row: number, from: Map<Element, number>, reads: CellReads): boolean {
   for (const c of cells) {
-    if (c.ra !== row || c.rs !== 1 || !c.sub) continue
-    const off = from.get(c.el) ?? 0
+    if (c.ra !== row || c.rs !== 1 || !c.sub || !savedPartCells.has(c.sub)) continue
+    const off = from.get(c.el) ?? 0, L = cellLines(reads, c.sub)
     let first = true
-    for (const p of elements(c.sub)) if (ln(p) === "p") {
-      const lsa = findChildByLocalName(p, "linesegarray")
-      for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg" && num(sg, "vertpos") >= off) { if (!first && savedPartStarts.has(sg)) return true; first = false }
-    }
+    for (let i = 0; i < L.v.length; i++) if (L.v[i] >= off) { if (!first && L.part[i]) return true; first = false }
   }
   return false
 }
@@ -234,7 +264,7 @@ function unfoldSavedSplit(sub: Element): void {
     const lsa = findChildByLocalName(p, "linesegarray")
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
-      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.set(sg, shift) }
+      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.set(sg, shift); savedPartCells.add(sub) }
       prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
       if (shift) sg.setAttribute("vertpos", String(v + shift))
     }
@@ -245,7 +275,7 @@ function unfoldSavedSplit(sub: Element): void {
  * 칸 안 나눔(CELL) 행을 쪽에 남은 높이 avail 에서 가를 때 다음 쪽으로 넘어가는 행 높이. 칸마다 (칸 위 여백 + 줄 바닥) ≤ avail − 칸 아래 여백 인 줄까지
  * 이 쪽에 두고, 남은 줄(첫 남은 줄 위 ~ 내용 끝)에 칸 위아래 여백을 더한다. 어느 칸도 한 줄을 못 넣으면 undefined(행째 다음 쪽)
  */
-function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, avail: number, from: Map<Element, number>, record?: Map<Element, number[]>, bases?: Map<Element, number>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles, contH = 0, piece = Infinity, fixedRows = false, cutBases?: Map<Element, Map<number, number>>): number | undefined {
+function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, avail: number, from: Map<Element, number>, reads: CellReads, record?: Map<Element, number[]>, bases?: Map<Element, number>, carries?: Map<Element, Map<number, number>>, contH = 0, piece = Infinity, fixedRows = false, cutBases?: Map<Element, Map<number, number>>): number | undefined {
   // from: 칸마다 앞 쪽들에 이미 놓은 내용 위치 — 그 위치부터의 줄만 이 쪽에 채운다(가른 뒤 갱신)
   // bases: 그 쪽 조각의 기준 — 자르기 직전 줄의 끝(줄 위치 + 높이 + 간격). 넘어간 줄은 그만큼 올라와 0 부터 다시 적힌다(rebaseSplitCells)
   let rem = 0, any = false, placed = false
@@ -259,7 +289,7 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     let carry = 0, carryFrom = Infinity
     let splitAt: { bottom: number; rem: number } | undefined
     for (let guard = 0; guard < 16; guard++) {
-      const f = subFloatBottoms(c.sub).find(f => f.v0 >= off && f.lineBottom <= limAbs && f.bottom > limAbs && f.v0 < carryFrom)
+      const f = cellFloats(reads, c.sub).find(f => f.v0 >= off && f.lineBottom <= limAbs && f.bottom > limAbs && f.v0 < carryFrom)
       if (!f) break
       // 나뉘는 표는 이 쪽에 드는 행까지 남기고 나머지 행만 다음 쪽 맨 위로 — 뒤 글은 그 아래(한컴 저장본: 첫 행 2797 이 쪽 바닥 74837 까지 들고
       // 나머지 7행 34766 + 바깥 140×2 = 다음 쪽 첫 줄 35046)
@@ -271,26 +301,33 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
         // 표는 같은 나눔으로 재귀해 쪽마다 가르고(칸 안 나눔은 칸 줄 경계에서, 여러 쪽이면 쪽마다), 마지막 쪽의 표 바닥 아래에서 뒤 글이 이어진다 —
         // 중첩 칸 줄도 쪽마다 다시 적힌다(한컴 저장본: 머리 행 반복 70행 표가 두 쪽을 넘겨 끝난 뒤 다음 줄 10132). 첫 행부터 안 드는 TABLE 표는 표째 옮긴다
         if ((k > 0 || f.el?.getAttribute("pageBreak") === "CELL") && contH > 0 && f.el) {
-          const nested = splitTableRows(f.el, f.bottom - f.carry - base, avail - c.marginB - c.marginT, contH - c.marginT - c.marginB, styles)
+          const nested = splitTableRows(f.el, f.bottom - f.carry - base, avail - c.marginB - c.marginT, contH - c.marginT - c.marginB, reads.styles)
+          reads.floats.delete(c.sub)
           const rem = nested ?? (k > 0 ? f.outT! + f.rows.slice(k).reduce((a, b) => a + b, 0) + f.outB! : undefined)
           if (rem !== undefined) { splitAt = { bottom: f.bottom, rem }; carryFrom = f.v0; break }
         }
       }
       const delta = f.bottom - f.hostEnd
-      if (delta > 0) for (const p of elements(c.sub)) if (ln(p) === "p") { const lsa = findChildByLocalName(p, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg" && num(sg, "vertpos") >= f.bottom) sg.setAttribute("vertpos", String(num(sg, "vertpos") - delta)) }
+      if (delta > 0) {
+        const { segs, v } = cellLines(reads, c.sub)
+        segs.forEach((sg, i) => { if (v[i] >= f.bottom) sg.setAttribute("vertpos", String(v[i] - delta)) })
+        reads.lines.delete(c.sub); reads.floats.delete(c.sub)
+      }
       carry = Math.max(carry, f.carry); carryFrom = f.v0
     }
-    const segs: Element[] = []
-    for (const p of elements(c.sub)) if (ln(p) === "p") {
-      const lsa = findChildByLocalName(p, "linesegarray")
-      for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg" && num(sg, "vertpos") >= off) segs.push(sg)
+    // 앞 쪽들에 놓지 않은 줄(v ≥ off) 가운데 이 쪽을 처음 넘는 줄 k, 그 앞 줄 prev(없으면 −1), 가장 아래 바닥 end
+    const L = cellLines(reads, c.sub)
+    let k = -1, prev = -1, end = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < L.v.length; i++) {
+      if (L.v[i] < off) continue
+      end = Math.max(end, L.end[i] - base)
+      if (k >= 0) continue
+      // 한컴이 갈라 저장한 부분 첫 줄(unfoldSavedSplit)은 앞 줄과 같은 쪽에 두지 않는다 — 저장 갈림 자리에서 가른다
+      if (c.marginT + L.end[i] - base > avail - c.marginB || (prev >= 0 && L.part[i])) k = i
+      else prev = i
     }
-    if (segs.length === 0) continue
+    if (end === Number.NEGATIVE_INFINITY) continue
     any = true
-    const lines = segs.map(sg => [num(sg, "vertpos") - base, num(sg, "vertpos") + num(sg, "vertsize") - base] as [number, number])
-    const end = maxOf(lines.map(l => l[1]))
-    // 한컴이 갈라 저장한 부분 첫 줄(unfoldSavedSplit)은 앞 줄과 같은 쪽에 두지 않는다 — 저장 갈림 자리에서 가른다
-    const k = lines.findIndex((l, i) => c.marginT + l[1] > avail - c.marginB || (i > 0 && savedPartStarts.has(segs[i])))
     if (k < 0) {
       // 모든 줄을 이 쪽에 놓았다. 저장된 행의 빈 높이는 다음 쪽 내용이 아니다.
       placed = true
@@ -302,34 +339,35 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
       if (splitAt) rem = Math.max(rem, c.marginT + splitAt.rem + c.marginB)
       cuts.push([c.el, base + end + 1, base]); continue
     }
-    if (k > 0) placed = true
-    let nb = k > 0 ? num(segs[k - 1], "vertpos") + num(segs[k - 1], "vertsize") + num(segs[k - 1], "spacing") + spaceAfterAt(segs[k - 1], styles) : base
-    const cutV = num(segs[k], "vertpos")
-    for (const f of subFloatBottoms(c.sub)) if (f.v0 >= off && f.v0 < cutV && f.bottom <= cutV) nb = Math.max(nb, f.bottom)
+    if (prev >= 0) placed = true
+    let nb = prev >= 0 ? L.next[prev] : base
+    const cutV = L.v[k]
+    for (const f of cellFloats(reads, c.sub)) if (f.v0 >= off && f.v0 < cutV && f.bottom <= cutV) nb = Math.max(nb, f.bottom)
     // 자르는 줄이 공백 호스트 줄(앵커한 표 아래로 밀린 줄)이고 그 표가 한 쪽보다 큰 나눔 표면, 표는 다음 쪽 맨 위부터 쪽마다 갈리고 줄은 표가 끝나는
     // 쪽의 표 나머지 아래로 간다 — 그리기(planTableRows 의 앞 표 조각)와 같다(한컴 저장본: 칸이 갈린 뒤 첫 줄 30744 = 네 쪽에 걸친 26행 표 끝 쪽 아래.
     // 표째 앞 부분에 둔 것으로 쳐 줄을 새 쪽 0 에 두고 표 네 쪽을 잃어, 큰 칸 마지막 조각이 뒤 표와 겹쳐 그려졌다)
-    const lead = splitAt ? undefined : subFloatBottoms(c.sub).find(f => f.bottom === cutV && f.v0 >= off && !!f.rows?.length && !!f.el && f.carry > contH - c.marginT - c.marginB)
-    const leadEnd = lead && contH > 0 ? splitTableRows(lead.el!, 0, contH - c.marginT - c.marginB, contH - c.marginT - c.marginB, styles) : undefined
+    const lead = splitAt ? undefined : cellFloats(reads, c.sub).find(f => f.bottom === cutV && f.v0 >= off && !!f.rows?.length && !!f.el && f.carry > contH - c.marginT - c.marginB)
+    const leadEnd = lead && contH > 0 ? splitTableRows(lead.el!, 0, contH - c.marginT - c.marginB, contH - c.marginT - c.marginB, reads.styles) : undefined
+    if (lead) reads.floats.delete(c.sub)
     if (leadEnd !== undefined) nb = cutV - leadEnd
     if (splitAt && cutV >= splitAt.bottom) {
       nb = Math.max(nb, splitAt.bottom); carry = splitAt.rem - (cutV - splitAt.bottom)
       // 표 나머지 아래에 그 줄이 안 들면 줄은 그다음 쪽 맨 위(0) — 그리기는 다음 부분 첫 줄이 표 끝보다 위면 한 쪽 더 넘긴다
       // (한컴 저장본: 바닥 74626 에서 끝난 칸 안 부속서 표 뒤 문단이 다음 쪽 0. 74626 에 두어 빈 쪽이 생겼다)
       // 이어진 쪽이라 바닥에서 100 넘게 떨어져야 든다(위 splitTableRows 의 이어진 쪽 칸 줄 여유)
-      if (contH > 0 && carry + lines[k][1] - lines[k][0] > contH - c.marginT - c.marginB - 100) carry = 0
+      if (contH > 0 && carry + L.end[k] - cutV > contH - c.marginT - c.marginB - 100) carry = 0
     }
     if (carry > 0 && cutV > carryFrom) { nb -= carry; const m = carries?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, carry); carries?.set(c.sub, m) }
     if (leadEnd !== undefined || (splitAt && cutV >= splitAt.bottom)) { const m = cutBases?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, nb); cutBases?.set(c.sub, m) }
     // 저장 갈림 부분 첫 줄에서 가르면 새 쪽 기준은 그 부분 원점 — 줄이 저장 vertpos 자리로 돌아간다
-    const origin = savedPartStarts.get(segs[k])
+    const origin = savedPartStarts.get(L.segs[k])
     if (origin !== undefined && leadEnd === undefined && !splitAt && carry === 0) { nb = origin; const m = cutBases?.get(c.sub) ?? new Map<number, number>(); m.set(cutV, nb); cutBases?.set(c.sub, m) }
-    cuts.push([c.el, base + lines[k][0], nb])
+    cuts.push([c.el, cutV, nb])
     rem = Math.max(rem, end + base - nb + c.marginT + c.marginB)
     // 넘어가는 줄에 앵커한 위아래 배치 개체(칸 안 표 등)는 다음 쪽 조각 바닥까지 선다 — 그리기(planTableRows 마지막 조각)와 같다
     // (한컴 저장본: 둘째 줄 묶음에 앵커한 6행 표 바닥 24516 이 다음 쪽 11344 + 칸 여백, 줄 바닥만 세면 표 뒤 문단이 1861 위로 올라와 빈 쪽이 생겼다)
     // 다음 쪽에도 다 들지 않는 개체는 그 쪽에서 다시 가른다(개체째 몫으로 세지 않는다 — 칸 하나가 쪽 여럿인 표)
-    for (const f of subFloatBottoms(c.sub)) if (f.v0 >= cutV && f.v0 >= off && f.bottom - nb + c.marginT + c.marginB <= contH) rem = Math.max(rem, f.bottom - nb + c.marginT + c.marginB)
+    for (const f of cellFloats(reads, c.sub)) if (f.v0 >= cutV && f.v0 >= off && f.bottom - nb + c.marginT + c.marginB <= contH) rem = Math.max(rem, f.bottom - nb + c.marginT + c.marginB)
     // 가운데·아래 정렬 칸(과 칸 높이 고정 표의 모든 칸)은 글이 덜 차도 저장 높이만큼 선다 — 처음 가르는 칸은 저장 높이에서 이 쪽 조각(piece)을 뺀 만큼이 다음 쪽 몫
     // (한컴 저장본: 가운데 정렬 83,780 칸이 첫 쪽 55,937 + 다음 쪽 27,843 — 남은 글만 세면 24,176 이라 뒤 문단이 3,667 위로 올라왔다)
     if (off === 0 && (fixedRows || /^(CENTER|BOTTOM)$/.test(c.sub.getAttribute("vertAlign") ?? ""))) rem = Math.max(rem, c.h - piece)
@@ -342,9 +380,7 @@ function cellRowRemainder(cells: ReturnType<typeof collectCells>, row: number, a
     if (v === undefined) continue
     const list = record.get(c.sub) ?? []
     // 끝까지 다 든 칸(줄 끝 + 1)은 자른 자리가 아니다
-    let last = 0
-    for (const p of elements(c.sub)) if (ln(p) === "p") { const lsa = findChildByLocalName(p, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") last = Math.max(last, num(sg, "vertpos") + num(sg, "vertsize")) }
-    if (v <= last && !list.includes(v)) { list.push(v); record.set(c.sub, list) }
+    if (v <= cellLines(reads, c.sub).last && !list.includes(v)) { list.push(v); record.set(c.sub, list) }
   }
   return rem
 }
@@ -367,6 +403,7 @@ export function subFloatBottoms(sub: Element): SubFloat[] {
     const lsa = findChildByLocalName(p, "linesegarray"), segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : [], seg = segs[0]
     if (!seg) continue
     const last = segs[segs.length - 1], hostEnd = num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing")
+    let spaces: boolean | undefined // 문단에 한 번만 본다(표마다 문단 글을 다시 읽어 표 4,000개인 칸 문단이 33초였다)
     for (const run of elements(p)) {
       if (ln(run) !== "run") continue
       for (const o of elements(run)) {
@@ -380,7 +417,7 @@ export function subFloatBottoms(sub: Element): SubFloat[] {
         const split = ln(o) === "tbl" && (o.getAttribute("pageBreak") === "CELL" || o.getAttribute("pageBreak") === "TABLE")
         const rowInfo = split ? { rows: measureTableRowHeights(o), outT: num(om, "top"), outB: num(om, "bottom"), el: o } : {}
         // 공백만 있는 호스트는 줄이 개체 아래에 있다 — 개체 자리는 그 줄 위(옮겨 가면 줄도 제자리로 올라온다)
-        if (spacesHost(p)) { const top0 = v0 - voS - carry; out.push({ v0: top0, bottom: v0, carry, hostEnd: top0, lineBottom: top0 + num(seg, "vertsize"), ...rowInfo, seg }); continue }
+        if (spaces ??= spacesHost(p)) { const top0 = v0 - voS - carry; out.push({ v0: top0, bottom: v0, carry, hostEnd: top0, lineBottom: top0 + num(seg, "vertsize"), ...rowInfo, seg }); continue }
         out.push({ v0, bottom: v0 + voS + carry, carry, hostEnd, lineBottom: v0 + num(seg, "vertsize"), ...rowInfo, seg })
       }
     }
@@ -390,27 +427,14 @@ export function subFloatBottoms(sub: Element): SubFloat[] {
 
 /** 칸 안에서 쪽이 갈린 칸의 줄을 조각마다 다시 적는다 — 넘어간 줄은 자르기 직전 줄의 끝(줄 위치 + 높이 + 간격)을 0 으로
  *  (한컴 저장본: 쪽을 넘는 큰 칸의 줄 vertpos 가 쪽마다 0 부터 — 문단 위 간격 1500 인 문단이 새 쪽 1500) */
-/** 문단 마지막 줄이면 그 문단의 아래 간격 — 쪽이 바뀌면 앞 문단 아래 간격은 새 쪽에 남지 않는다(다음 문단 위 간격만 남는다)
- *  (한컴 저장본: 아래 간격 570 문단 뒤에서 갈린 칸의 다음 쪽 첫 줄 0) */
-function spaceAfterAt(sg: Element, styles?: RenderStyles): number {
-  if (!styles) return 0
-  const lsa = sg.parentNode as Element | null, p = lsa?.parentNode as Element | null
-  if (!lsa || !p) return 0
-  const segs = elements(lsa).filter(e => ln(e) === "lineseg")
-  if (segs[segs.length - 1] !== sg) return 0
-  return styles.paraGeom.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0
-}
-
-function rebaseSplitCells(record: Map<Element, number[]>, carries?: Map<Element, Map<number, number>>, styles?: RenderStyles, cutBases?: Map<Element, Map<number, number>>): void {
+function rebaseSplitCells(record: Map<Element, number[]>, reads: CellReads, carries?: Map<Element, Map<number, number>>, cutBases?: Map<Element, Map<number, number>>): void {
   for (const [sub, cuts] of record) {
-    const segs: Element[] = []
-    for (const p of elements(sub)) if (ln(p) === "p") { const lsa = findChildByLocalName(p, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") segs.push(sg) }
-    const old = segs.map(sg => num(sg, "vertpos"))
-    const floats = subFloatBottoms(sub)
+    const { segs, v: old, next } = cellLines(reads, sub)
+    const floats = cellFloats(reads, sub)
     const sorted = [...cuts].sort((a, b) => a - b)
     const bases = sorted.map(c => {
       let base = 0
-      segs.forEach((sg, i) => { if (old[i] < c) base = Math.max(base, old[i] + num(sg, "vertsize") + num(sg, "spacing") + spaceAfterAt(sg, styles)) })
+      for (let i = 0; i < old.length; i++) if (old[i] < c) base = Math.max(base, next[i])
       for (const f of floats) if (f.v0 < c && f.bottom <= c) base = Math.max(base, f.bottom)
       // 갈린 칸 안 표 언저리의 자르기는 자를 때 잰 기준 그대로 — 안쪽 표가 제 칸을 다시 적고 나면 다시 잰 표 바닥이 자르기 자리를 넘어 빠진다
       // (한컴 저장본: 다섯 쪽에 걸친 칸 안 부속서 표 뒤 문단이 표 끝 쪽 다음 쪽. 빠지면 앞 부분에 남아 큰 칸 마지막 조각이 네 쪽 높이로 겹쳐 그려졌다)
@@ -467,7 +491,7 @@ export function columnWidthIn(p: Element, bodyW: number): number | undefined {
  * 도형 글상자(drawText)와 표 캡션은 저장된 글 영역 폭(lastWidth, 글상자는 안 여백을 뺀다).
  * 종전엔 건너뛰어 캐시 없는 문서에서 이 안의 글이 줄 정보 없이 남았다
  */
-export function reflowSubListsIn(p: Element, doc: Document, styles: RenderStyles, mode: WrapMode, counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters }, flow: BlockFlow, noteW = counter.bodyW): void {
+export function reflowSubListsIn(p: Element, doc: Document, styles: RenderStyles, mode: WrapMode, counter: FlowCounter, flow: BlockFlow, noteW = counter.bodyW): void {
   const visit = (el: Element): void => {
     for (const ch of elements(el)) {
       const t = ln(ch)
@@ -493,7 +517,7 @@ export function reflowSubListsIn(p: Element, doc: Document, styles: RenderStyles
 }
 
 /** 문단 run 안의 표를 찾아 각 셀 subList를 셀 로컬로 reflow (중첩 재귀) */
-export function reflowTablesIn(p: Element, doc: Document, styles: RenderStyles, mode: WrapMode, counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters }, flow: BlockFlow): void {
+export function reflowTablesIn(p: Element, doc: Document, styles: RenderStyles, mode: WrapMode, counter: FlowCounter, flow: BlockFlow): void {
   for (const run of elements(p)) {
     if (ln(run) !== "run") continue
     for (const obj of elements(run)) {
