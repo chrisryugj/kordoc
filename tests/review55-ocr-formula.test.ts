@@ -163,3 +163,80 @@ describe("수식 OCR 파이프라인 수명과 실패 보고 (55차 리뷰 L1)",
     }
   })
 })
+
+describe("수식 OCR 쪽 제한 시간", () => {
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  it("시간을 넘긴 쪽은 신호를 꺼 뒤에서 하던 인식도 멈추고, 다음 쪽은 읽는다", async () => {
+    const signals: AbortSignal[] = [], failures: Array<{ page: number; message: string }> = []
+    const p = Object.create(FormulaPipeline.prototype)
+    p.opts = { scale: 2, maxRegionsPerPage: 50, pageTimeoutMs: 40 }
+    p.pdfiumMod = pdfiumMod
+    p.processPage = async (pageNumber: number, _page: unknown, _failures: unknown, signal: AbortSignal) => {
+      signals.push(signal)
+      if (pageNumber === 1) await sleep(200)
+      return { pageNumber, regions: [] }
+    }
+    const pages = await p.runOnBuffer(textPdf(2), null, undefined, failures)
+    assert.deepEqual(pages.map((r: { pageNumber: number }) => r.pageNumber), [2])
+    assert.deepEqual(failures.map(f => f.page), [1])
+    assert.match(failures[0].message, /제한 시간 0\.04초 초과/)
+    assert.deepEqual(signals.map(s => s.aborted), [true, false])
+  })
+
+  /** 영역 상자(검출기 768 좌표의 가운데 x·y, 너비, 높이)만 정해 두고, 디코더가 끝 토큰(2)을 내지 않아 멈추지 않으면 식마다 512단계를 푸는 파이프라인 */
+  async function endlessPipeline(boxes: number[][], display: boolean, onStep: (step: number) => void) {
+    const tensor = (dims: number[], data: Float32Array) => ({ type: "float32", dims, data })
+    const n = { encoded: 0, steps: 0 }
+    const p = Object.create(FormulaPipeline.prototype)
+    p.opts = { scale: 2, maxRegionsPerPage: 50, pageTimeoutMs: 60_000 }
+    p.sharp = (await import("sharp")).default
+    p.ort = { Tensor: class { constructor(readonly type: string, readonly data: unknown, readonly dims: number[]) {} } }
+    const rows = [0, 1, 2, 3].flatMap(k => boxes.map(b => b[k]))
+    p.mfd = { run: async () => ({ output: tensor([1, 6, boxes.length], new Float32Array([...rows, ...boxes.map(() => display ? 0 : 0.9), ...boxes.map(() => display ? 0.9 : 0)])) }) }
+    p.encoder = { run: async () => { n.encoded++; return { last_hidden_state: tensor([1, 1, 384], new Float32Array(384)) } } }
+    p.decoder = { run: async () => { onStep(++n.steps); return { logits: tensor([1, 1, 4], new Float32Array([0, 0, 0, 1])) } } }
+    p.tokenizer = { decode: () => "x" }
+    return { p, n }
+  }
+  const white = (w: number, h: number) => ({ width: w, height: h, data: new Uint8Array(w * h * 4).fill(255) })
+
+  it("꺼진 신호를 보면 풀던 식을 그만두고 남은 영역도 읽지 않는다. 신호가 없으면 끝까지 읽는다", async () => {
+    const stop = new AbortController(), failures: Array<{ page: number; message: string }> = []
+    const { p, n } = await endlessPipeline([[200, 100, 80, 30], [200, 300, 80, 30]], false, s => { if (s === 5) stop.abort() })
+    await assert.rejects(p.recognizeFrame(white(768, 768), 1, 2, failures, stop.signal), { name: "AbortError" })
+    assert.deepEqual(n, { encoded: 1, steps: 5 })
+    assert.deepEqual(failures, [])
+    // 이미지 OCR 은 신호 없이 부른다
+    assert.equal((await p.recognizeFrame(white(768, 768), 1, 2)).length, 2)
+    assert.equal(n.encoded, 3)
+  })
+
+  it("마지막 식에서 꺼져도 인식 실패로 적지 않는다 (제한 시간 경고와 겹치지 않게)", async () => {
+    const stop = new AbortController(), failures: Array<{ page: number; message: string }> = []
+    const { p } = await endlessPipeline([[200, 100, 80, 30]], false, s => { if (s === 5) stop.abort() })
+    await assert.rejects(p.recognizeFrame(white(768, 768), 1, 2, failures, stop.signal), { name: "AbortError" })
+    assert.deepEqual(failures, [])
+  })
+
+  it("줄마다 나눠 읽는 여러 줄 식도 줄 안에서 멈춘다", async () => {
+    const stop = new AbortController()
+    const { p, n } = await endlessPipeline([[200, 200, 300, 300]], true, s => { if (s === 5) stop.abort() })
+    // 높이 20 인 글줄 여섯
+    const f = white(768, 768)
+    for (let line = 0; line < 6; line++) for (let y = 70 + line * 45; y < 90 + line * 45; y++) for (let x = 80; x < 320; x++) f.data.fill(0, (y * 768 + x) * 4, (y * 768 + x) * 4 + 3)
+    await assert.rejects(p.recognizeFrame(f, 1, 2, undefined, stop.signal), { name: "AbortError" })
+    assert.deepEqual(n, { encoded: 1, steps: 5 })
+    n.steps = 100
+    await p.recognizeFrame(f, 1, 2)
+    assert.equal(n.encoded, 7)
+  })
+
+  it("쪽 처리는 받은 신호를 인식에 넘긴다", async () => {
+    const stop = new AbortController(), seen: unknown[] = []
+    const p = stubPipeline([])
+    p.recognizeFrame = async (...args: unknown[]) => { seen.push(args[4]); return [] }
+    await p.processPage(1, fakePage(595, 842, []), undefined, stop.signal)
+    assert.deepEqual(seen, [stop.signal])
+  })
+})

@@ -39,10 +39,43 @@ export function ortProvidersSetting(): string | null {
 }
 
 /**
+ * 모델 계산에 쓸 CPU 스레드 수(`KORDOC_ORT_THREADS`, 1 이상의 정수). 안 주거나 다른 값이면 onnxruntime 기본값(물리 코어 수)이다.
+ * 문서를 여러 프로세스로 나눠 읽거나 뒤에서 돌릴 때 CPU 를 덜 쓰게 한다.
+ */
+export function ortThreads(
+  raw: string | undefined = typeof process !== "undefined" ? process.env?.KORDOC_ORT_THREADS : undefined,
+): number | undefined {
+  return positiveInt(raw)
+}
+
+/**
+ * OCR 이 쪽 하나에 쓰는 제한 시간(ms). `KORDOC_OCR_PAGE_TIMEOUT_SEC`(초)를 주면 기본값 대신 쓴다. 우선순위를 낮춰 뒤에서
+ * 돌리면 같은 쪽도 몇 배가 걸려, 기본값으로는 멀쩡한 쪽을 건너뛴다.
+ */
+export function ocrPageTimeoutMs(
+  defaultMs: number,
+  raw: string | undefined = typeof process !== "undefined" ? process.env?.KORDOC_OCR_PAGE_TIMEOUT_SEC : undefined,
+): number {
+  const sec = positiveInt(raw)
+  return sec ? sec * 1000 : defaultMs
+}
+
+const positiveInt = (raw: string | undefined): number | undefined => /^\s*[1-9]\d{0,4}\s*$/.test(raw ?? "") ? Number(raw) : undefined
+
+/**
+ * 할 일이 없는 계산 스레드를 재운다. onnxruntime 기본값은 일감이 올 때까지 CPU 를 돌리며 기다려(spinning), 수식 OCR 이 걸린
+ * 시간의 다섯 배 넘는 CPU 를 썼다. 끄면 결과와 걸린 시간은 거의 같고 CPU 는 절반이다. onnxruntime 설정 설명
+ * (onnxruntime_session_options_config_keys.h)도 사용자 기기에서 도는 작업은 꺼 두는 쪽을 기본으로 삼는다
+ */
+const NO_SPINNING = { session: { intra_op: { allow_spinning: "0" } } }
+
+/**
  * EP 후보를 차례로 시도해 세션을 만든다 — 앞 후보가 실패하면 다음으로, 마지막 후보의 에러는 그대로 던진다.
- * DirectML 은 메모리 패턴 최적화를 켜 두면 세션 생성이 실패해 끈다.
+ * DirectML 은 메모리 패턴 최적화를 켜 두면 세션 생성이 실패해 끈다. 부르는 쪽이 스레드 수를 주면 그 값이 환경 변수보다 앞선다.
  */
 export async function createOrtSession<O extends object, S>(create: (opts: O) => Promise<S>, opts: O): Promise<S> {
+  const threads = ortThreads()
+  opts = { extra: NO_SPINNING, ...(threads ? { intraOpNumThreads: threads } : {}), ...opts }
   const candidates = ortProviderCandidates()
   for (let i = 0; ; i++) {
     const eps = candidates[i]

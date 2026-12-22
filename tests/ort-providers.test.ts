@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { ortProviderCandidates } from "../src/ocr/runtime-env.js"
+import { createOrtSession, ocrPageTimeoutMs, ortProviderCandidates, ortThreads } from "../src/ocr/runtime-env.js"
 
 let fixture: string
 const engineUrl = new URL("../src/ocr/engine.ts", import.meta.url).href
@@ -111,5 +111,41 @@ describe("KORDOC_ORT_PROVIDERS", () => {
       await engine.destroy();
     `, "dml,cpu")
     assert.equal(result.status, 0, String(result.stderr))
+  })
+})
+
+describe("idle inference threads", () => {
+  it("sleep instead of spinning, in every session", async () => {
+    const opts = await createOrtSession(async (o: { extra?: unknown }) => o, {})
+    assert.deepEqual(opts.extra, { session: { intra_op: { allow_spinning: "0" } } })
+  })
+})
+
+describe("KORDOC_OCR_PAGE_TIMEOUT_SEC", () => {
+  it("replaces the default page limit with a positive number of seconds", () => {
+    assert.equal(ocrPageTimeoutMs(60_000, "300"), 300_000)
+    for (const v of [undefined, "", "0", "-5", "90s"]) assert.equal(ocrPageTimeoutMs(60_000, v), 60_000)
+  })
+})
+
+describe("KORDOC_ORT_THREADS", () => {
+  it("accepts a positive integer only", () => {
+    assert.deepEqual(["1", " 2 ", "16"].map(v => ortThreads(v)), [1, 2, 16])
+    assert.deepEqual(["", "0", "-1", "1.5", "2x", "auto", "1e3"].map(v => ortThreads(v)), Array(7).fill(undefined))
+  })
+
+  it("limits sessions, and an explicit thread count wins", async () => {
+    const before = process.env.KORDOC_ORT_THREADS
+    const options = (opts: { intraOpNumThreads?: number }) => createOrtSession(async o => o, opts)
+    try {
+      delete process.env.KORDOC_ORT_THREADS
+      assert.ok(!("intraOpNumThreads" in await options({})))
+      process.env.KORDOC_ORT_THREADS = "2"
+      assert.equal((await options({})).intraOpNumThreads, 2)
+      assert.equal((await options({ intraOpNumThreads: 3 })).intraOpNumThreads, 3)
+    } finally {
+      if (before === undefined) delete process.env.KORDOC_ORT_THREADS
+      else process.env.KORDOC_ORT_THREADS = before
+    }
   })
 })
