@@ -2,7 +2,8 @@
  * 벡터 WMF → SVG 글. 한글은 그림을 WMF 로 저장하기도 한다(선·도형·글이 든 메모 그림 등) — 브라우저와 래스터는 WMF 를 못 그려 빈 자리였다.
  * Microsoft [MS-WMF] 공개 명세의 레코드(크기 4바이트 word 수 + 함수 번호 2바이트 + 인자)를 차례로 읽어 펜·붓·글꼴·창 좌표를 따라 그린다.
  * 좌표는 처음 창(SETWINDOWORG·EXT, 없으면 배치 헤더 경계) 크기의 viewBox 로 옮기고, 그림 상자에 맞게 늘인다(preserveAspectRatio none).
- * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(칠하지 않는다), 점·경로·영역 레코드.
+ * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명, 무늬 붓의 비치는 칠만), 점·경로·영역 레코드.
+ * 무늬 붓과 해칭 붓은 화소를 섞은 색으로 칠한다(한컴 PDF 의 무늬 한 화소가 0.14~0.24pt 라 눈에는 고른 색이다).
  */
 
 import { dibToBmp } from "../image/wmf.js"
@@ -43,11 +44,21 @@ function dibPng(dib: Uint8Array, rop: number, budget: PixelBudget): Uint8Array |
   return encodePng(px.width, px.height, px.data)
 }
 
+/** 무늬 붓 비트맵 → 섞은 색과 어두운 비율. 읽지 못하면 칠하지 않는 붓 */
+function patternBrush(dib: Uint8Array, budget: PixelBudget): Brush {
+  const bmp = dibToBmp(dib), px = bmp && bmpToRgba(bmp, budget)
+  if (!px) return { style: 1, color: "#ffffff" }
+  const sum = [0, 0, 0], n = px.data.length / 4
+  for (let i = 0; i < px.data.length; i++) if (i % 4 < 3) sum[i % 4] += px.data[i]
+  return { style: 3, color: `#${sum.map(s => Math.round(s / n).toString(16).padStart(2, "0")).join("")}`, shade: 1 - (sum[0] + sum[1] + sum[2]) / (765 * n) }
+}
+
 interface Pen { style: number; width: number; color: string }
-interface Brush { style: number; color: string }
+/** shade: 무늬 붓의 어두운 비율(검정 화소뿐이면 1) */
+interface Brush { style: number; color: string; shade?: number }
 interface Font { height: number; weight: number; italic: boolean; underline: boolean; strike: boolean; charset: number; face: string; escapement: number }
 type Obj = { kind: "pen"; v: Pen } | { kind: "brush"; v: Brush } | { kind: "font"; v: Font } | { kind: "other" }
-interface State { pen: Pen; brush: Brush; font: Font; textColor: string; bkColor: string; bkOpaque: boolean; textAlign: number; polyFill: number; orgX: number; orgY: number; extX: number; extY: number }
+interface State { pen: Pen; brush: Brush; font: Font; textColor: string; bkColor: string; bkOpaque: boolean; textAlign: number; polyFill: number; rop2: number; orgX: number; orgY: number; extX: number; extY: number }
 
 /** WMF 머리(배치 헤더 또는 표준 헤더)인가 */
 export function isWmf(d: Uint8Array): boolean {
@@ -116,7 +127,7 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
   let st: State = {
     pen: { style: 0, width: 0, color: "#000000" }, brush: { style: 0, color: "#ffffff" },
     font: { height: 12, weight: 400, italic: false, underline: false, strike: false, charset: 129, face: "", escapement: 0 },
-    textColor: "#000000", bkColor: "#ffffff", bkOpaque: true, textAlign: 0, polyFill: 1,
+    textColor: "#000000", bkColor: "#ffffff", bkOpaque: true, textAlign: 0, polyFill: 1, rop2: 13,
     orgX: bbox ? bbox[0] : 0, orgY: bbox ? bbox[1] : 0, extX: bbox ? bbox[2] - bbox[0] : 0, extY: bbox ? bbox[3] - bbox[1] : 0,
   }
   const stack: State[] = []
@@ -139,7 +150,28 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
     const dash = (p.style & 0xf) === 1 ? ` stroke-dasharray="${num(w * 4)},${num(w * 2)}"` : (p.style & 0xf) === 2 ? ` stroke-dasharray="${num(w)},${num(w)}"` : (p.style & 0xf) >= 3 && (p.style & 0xf) <= 4 ? ` stroke-dasharray="${num(w * 4)},${num(w)},${num(w)},${num(w)}"` : ""
     return ` stroke="${p.color}" stroke-width="${num(w)}"${dash}`
   }
-  const fillAttr = (): string => (st.brush.style === 1 ? ` fill="none"` : ` fill="${st.brush.color}" fill-rule="${st.polyFill === 2 ? "nonzero" : "evenodd"}"`)
+  // Office 는 비치는 칠을 세 걸음으로 적는다: 붓 색으로 뒤집기(PATINVERT), 검정·흰 무늬 붓으로 AND, 다시 뒤집기. 무늬의 검정 화소만 그 색이 되고 나머지는
+  // 밑그림 그대로다. veil 은 뒤집어 둔 색과 사각형이고, AND 하는 칠(masked)을 무늬의 어두운 비율만큼 비치는 그 색으로 그린다
+  let veil: { color: string; box: number[] } | undefined
+  const paintAttr = (masked: boolean): string => {
+    const { style, color, shade } = st.brush
+    if (style === 1) return ` fill="none"`
+    const mask = masked && style === 3
+    return ` fill="${mask ? veil?.color ?? "#000000" : color}"${mask || style === 2 ? ` fill-opacity="${num(shade ?? 1)}"` : ""}`
+  }
+  const fillAttr = (): string => paintAttr(st.rop2 === 9) + (st.brush.style === 1 ? "" : ` fill-rule="${st.polyFill === 2 ? "nonzero" : "evenodd"}"`)
+  /** 비트맵 없이 지금 붓으로 사각형을 칠하는 래스터 연산. PATBLT(굵은 선을 이것으로 긋는 WMF 가 많다)와 비트맵 없는 DIBBITBLT·DIBSTRETCHBLT */
+  const patBlt = (rop: number, h: number, w: number, y: number, x: number): void => {
+    let box = [Math.min(mx(x), mx(x + w)), Math.min(my(y), my(y + h)), Math.max(mx(x), mx(x + w)), Math.max(my(y), my(y + h))]
+    if (rop === 0x005a0049) { veil = veil ? undefined : { color: st.brush.color, box }; return }
+    const and = rop === 0x00a000c9
+    if (rop === 0x00aa0029 || (and && !(veil && st.brush.style === 3))) return
+    if (and) box = box.map((e, k) => (k < 2 ? Math.max : Math.min)(e, veil!.box[k]))
+    const fill = rop === 0x00000042 ? ` fill="#000000"` : rop === 0x00ff0062 ? ` fill="#ffffff"` : paintAttr(and)
+    if (fill === ` fill="none"` || box[2] <= box[0] || box[3] <= box[1]) return
+    emit(`<rect x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2] - box[0])}" height="${num(box[3] - box[1])}"${fill}/>`)
+    drawn++
+  }
   const pts = (at: number, n: number): string => {
     const a: string[] = []
     for (let k = 0; k < n; k++) a.push(`${num(mx(v.getInt16(at + k * 4, true)))},${num(my(v.getInt16(at + k * 4 + 2, true)))}`)
@@ -168,14 +200,22 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
       case 0x012e: st.textAlign = u16(0); break // SETTEXTALIGN
       case 0x0106: st.polyFill = u16(0); break // SETPOLYFILLMODE
       case 0x02fa: put({ kind: "pen", v: { style: u16(0), width: i16(2), color: color(6) } }); break // CREATEPENINDIRECT
-      case 0x02fc: put({ kind: "brush", v: { style: u16(0), color: color(2) } }); break // CREATEBRUSHINDIRECT
+      // CREATEBRUSHINDIRECT. 해칭 붓(style 2)은 8화소마다 한 줄, 십자(HatchStyle 4·5)는 두 줄이다
+      case 0x02fc: put({ kind: "brush", v: { style: u16(0), color: color(2), shade: u16(6) >= 4 ? 15 / 64 : 1 / 8 } }); break
       case 0x02fb: { // CREATEFONTINDIRECT
         const faceBytes = d.subarray(p + 18, Math.min(end, p + 50))
         const z = faceBytes.indexOf(0)
         put({ kind: "font", v: { height: i16(0), escapement: i16(4), weight: i16(8), italic: !!d[p + 10], underline: !!d[p + 11], strike: !!d[p + 12], charset: d[p + 13] ?? 0, face: decodeText(faceBytes.subarray(0, z < 0 ? faceBytes.length : z), d[p + 13] ?? 0) } })
         break
       }
-      case 0x01f9: case 0x0142: put({ kind: "brush", v: { style: 1, color: "#ffffff" } }); break // 무늬 붓은 칠하지 않는다(앞 붓 색으로 칠하면 밑그림을 덮는다)
+      case 0x0142: { // DIBCREATEPATTERNBRUSH: 색 표가 팔레트 번호(ColorUsage 1)면 칠하지 않는다
+        const brush = patternBrush(u16(2) === 1 ? new Uint8Array() : d.subarray(p + 4, end), budget.pixels)
+        if (budget.pixels.over) return giveUp(budget)
+        put({ kind: "brush", v: brush })
+        break
+      }
+      case 0x01f9: put({ kind: "brush", v: { style: 1, color: "#ffffff" } }); break // CREATEPATTERNBRUSH(코퍼스에 없다)는 칠하지 않는다(앞 붓 색으로 칠하면 밑그림을 덮는다)
+      case 0x0104: st.rop2 = u16(0); break // SETROP2
       case 0x00f7: case 0x06ff: put({ kind: "other" }); break // 팔레트·영역 — 자리만
       case 0x012d: { const ob = objs[u16(0)]; if (ob?.kind === "pen") st.pen = ob.v; else if (ob?.kind === "brush") st.brush = ob.v; else if (ob?.kind === "font") st.font = ob.v; break } // SELECTOBJECT
       case 0x01f0: { const k = u16(0); if (k < objs.length) objs[k] = undefined; break } // DELETEOBJECT
@@ -273,16 +313,10 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
         drawn++
         break
       }
-      case 0x061d: { // PATBLT — 사각형을 지금 붓으로 칠한다(굵은 선을 이것으로 긋는 WMF 가 많다. 검정·흰 래스터 연산은 그 색)
-        const rop = u32(0), h = i16(4), w = i16(6), y = i16(8), x = i16(10)
-        const fill = rop === 0x00000042 ? "#000000" : rop === 0x00ff0062 ? "#ffffff" : st.brush.style === 1 ? "" : st.brush.color
-        if (!fill || !w || !h) break
-        const x0 = mx(x), y0 = my(y), x1 = mx(x + w), y1 = my(y + h)
-        emit(`<rect x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" fill="${fill}"/>`)
-        drawn++
-        break
-      }
+      case 0x061d: patBlt(u32(0), i16(4), i16(6), i16(8), i16(10)); break // PATBLT
       case 0x0940: case 0x0f43: case 0x0b41: { // DIBBITBLT·STRETCHDIB·DIBSTRETCHBLT — 대상 사각형에 비트맵
+        // 비트맵이 없는 꼴은 크기가 함수 번호 윗바이트 + 3 이고 대상 높이·폭·위·왼쪽이 맨 뒤다
+        if (size === (fn >> 8) + 3) { const last = fn === 0x0b41 ? 14 : 10; patBlt(u32(0), i16(last), i16(last + 2), i16(last + 4), i16(last + 6)); break }
         const at = fn === 0x0f43 ? 22 : fn === 0x0b41 ? 20 : 16
         const [hOff, wOff, yOff, xOff] = fn === 0x0f43 ? [14, 16, 18, 20] : fn === 0x0b41 ? [12, 14, 16, 18] : [8, 10, 12, 14]
         if (p + at >= end) break
