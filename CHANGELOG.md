@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP·CLI: `KORDOC_ROOT` 를 정한 Windows 에서 저장이 모두 "허용 폴더 밖" 으로 거부되던 것. 폴더 이름의 짧은 표기(`RUNNER~1`)와 실제 이름을 다른 폴더로 보았다. macOS 에서 대소문자나 한글 자모 표기(NFC·NFD)가 다른 경로도 같다. 설정 폴더 쓰기 금지도 짧은 이름(`CLAUDE~1`)을 알아본다 (#424, @heeoneie 의 제보)
 - 시험: Windows 에서 실패하던 시험 37건을 0건으로 줄였다. 위 저장 거부가 29건이고, 나머지는 경로 표기와 유닉스 전용 글꼴을 쓴 시험이다. 이제 CI 도 Windows 에서 전체 시험을 돌린다
 - 시험: 별표 규칙을 무작위 글로 확인하던 시험이 서로 다른 글을 1,397개만 만들던 것을 12만 개 넘게 만들도록 고쳤다
+- 잠금 파일의 `hono` 4.13.18 → 4.13.28 (MCP SDK 가 쓰는 패키지, GHSA-fchq-xxfc-3c5m). kordoc 은 문제가 된 AWS Lambda 어댑터를 쓰지 않는다
 
 ## [4.26.5] - 2026-12-23
 
