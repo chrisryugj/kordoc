@@ -2,7 +2,7 @@
 
 import { encodePng } from "../image/transcode.js"
 import { mulAffine, type Affine } from "./shape-geometry.js"
-import type { WmfBudget } from "./wmf-svg.js"
+import { PNG_LEVEL, type WmfBudget } from "./wmf-svg.js"
 
 export type Box = [number, number, number, number]
 export type Point = [number, number]
@@ -168,7 +168,7 @@ const rgb = (c: number[]): string => `#${c.map(v => Math.max(0, Math.min(255, Ma
 
 // ─── 비트맵 화소 ───
 
-export const pngUri = (px: Pixels): string => `data:image/png;base64,${Buffer.from(encodePng(px.width, px.height, px.data)).toString("base64")}`
+export const pngUri = (px: Pixels): string => `data:image/png;base64,${Buffer.from(encodePng(px.width, px.height, px.data, PNG_LEVEL)).toString("base64")}`
 
 /** 한 색을 투명으로 */
 export function clear(px: Pixels, [r, g, b]: number[]): void {

@@ -285,9 +285,9 @@ function writeChunk(out: Uint8Array, dv: DataView, offset: number, type: Uint8Ar
   return offset + 12 + data.length
 }
 
-/** 8bit RGBA 픽셀 버퍼 → PNG (PDF 이미지 XObject 추출에서도 사용) */
-export function encodePng(width: number, height: number, rgba: Uint8Array): Uint8Array {
-  return assemblePng(width, height, deflateSync(pngScanlines(width, height, rgba, 4)))
+/** 8bit RGBA 픽셀 버퍼 → PNG (PDF 이미지 XObject 추출에서도 사용). level 은 zlib 단계(안 주면 zlib 기본) */
+export function encodePng(width: number, height: number, rgba: Uint8Array, level?: number): Uint8Array {
+  return assemblePng(width, height, deflateSync(pngScanlines(width, height, rgba, 4), { level }))
 }
 
 /** PDF 전용 — 같은 스캔라인을 zlib 스레드 풀에서 압축하고, 실패하면 동기로 다시 시도한다 */

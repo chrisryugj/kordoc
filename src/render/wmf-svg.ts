@@ -14,6 +14,8 @@ const PLACEABLE = 0x9ac6cdd7
 const MAX_WMF_SVG_CHARS = 32 * 1024 * 1024
 /** 상태 쌓기(SAVEDC) 깊이 상한. 6바이트 레코드가 상태 객체를 새로 만든다 */
 export const MAX_SAVED_STATES = 1024
+/** 메타파일 안 비트맵을 PNG 로 누르는 zlib 단계. 네 색 잡음 비트맵을 채운 그림이 문서 상한에서 멈출 때까지 기본(6)은 13.3초, 4 는 2.3초다. 코퍼스 비트맵은 4 가 2.6배 빠르고 10% 길다 */
+export const PNG_LEVEL = 4
 
 /**
  * 문서 하나가 WMF 를 바꾸는 데 쓰는 상한(푼 비트맵 화소·만든 글자). 화소만 크게 적은 압축 비트맵 300개를 넣은 22KB 그림이 3.8초, 선 레코드 100만 개를
@@ -40,7 +42,7 @@ function dibPng(dib: Uint8Array, rop: number, budget: PixelBudget): Uint8Array |
   if (!px) return null
   const clear = rop === 0x008800c6 ? 255 : rop === 0x00ee0086 ? 0 : -1
   if (clear >= 0) for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === clear && px.data[i + 1] === clear && px.data[i + 2] === clear) px.data[i + 3] = 0
-  return encodePng(px.width, px.height, px.data)
+  return encodePng(px.width, px.height, px.data, PNG_LEVEL)
 }
 
 interface Pen { style: number; width: number; color: string }

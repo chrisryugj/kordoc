@@ -293,6 +293,12 @@ describe("render: EMF 변환 상한과 손상", () => {
     assert.ok(few.over)
   })
 
+  it("비트맵과 무늬는 zlib 4단계로 누른다: 네 색 잡음 비트맵을 채운 EMF 가 기본 단계로는 문서 상한에서 멈출 때까지 13.3초였다(4단계 2.3초)", () => {
+    // zlib 머리 둘째 바이트의 위 두 비트가 단계 표시다: 2~5단계는 1, 6단계는 2
+    const levels = [...svgOf([stretch([[R, G]], [0, 0, 9, 9]), monoBrush(8, 8), select(6), rec(43, [0, 0, 9, 9])]).matchAll(/image\/png;base64,([^"]+)/g)].map(m => Buffer.from(m[1], "base64")[42] >> 6)
+    assert.deepEqual(levels.sort(), [1, 1])
+  })
+
   it("만든 글자 수·상태 쌓기·화소 상한에서 멈추고 경고는 문서에 한 번", () => {
     const warnings: string[] = [], budget = newWmfBudget(warnings)
     budget.chars = 10_000
