@@ -432,7 +432,11 @@ export function reflowPara(
   const boxAt = (i: number): [number, number] | undefined => {
     if (!zones.length) return undefined
     if (i in lineBox) return lineBox[i]
-    const y0 = textStartV + i * pitch, y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
+    // 앞 줄의 글자처럼 놓은 개체가 줄을 키웠으면 이 줄은 그만큼 아래다(rhwp issue8282 tac_picture_square_* 한컴 2020 PDF: 그림 4447 줄 뒤 둘째 줄 5047.
+    // 줄 간격씩만 세어 용지 기준 어울림 그림 바닥 4749 위로 보고 둘째·셋째 줄까지 좁혔다). 키운 줄만 훑는다(collisionHeights 는 그런 줄에만 든다)
+    let y0 = textStartV + i * pitch
+    for (const j in collisionHeights) if (+j < i) y0 += Math.max(0, collisionHeights[+j] - height)
+    const y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
     let free: Array<[number, number]> = [[marginL, marginL + avail]], hit = false, flow = "BOTH_SIDES"
     for (const z of zones) {
       if (!(y1 > z.top && y0 < z.bottom)) continue
