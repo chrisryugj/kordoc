@@ -36,7 +36,7 @@ import { inheritMasterParity, masterPageIds } from "../hwpx/running-stories.js"
 import { blankSection } from "../hwpx/page-dom.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
-import { pt, ptNum, MAX_SVG_CHARS, spendSvg, svgDefText, imageDataUri, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
+import { pt, ptNum, MAX_COPY_CHARS, MAX_SVG_CHARS, spendSvg, svgDefText, imageDataUri, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { brushImageRefs, collectRefs, pickDefs, type PaintHost } from "./fill-paint.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
 import { renderSectionToPages, pageFieldsIn, type RenderedSection } from "./svg-section.js"
@@ -125,7 +125,7 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
     draw: { table: drawTable, pic: drawPic, picFrame: drawPicFrame },
     styles: input.styles, images: input.images, defs, paint,
     highlights: (input.highlights ?? []).map(s => s.trim().toLowerCase()).filter(s => s.length > 0),
-    warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS },
+    warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS, copies: MAX_COPY_CHARS },
     extentMemo: { cell: new WeakMap(), table: new WeakMap(), paraGeom: input.styles.paraGeom },
     regions: new RegionCollector(), parentStack: [], pageBase: 0, pageNumBase: 0, nums: new Map(),
     ...(input.probe ? { probe: input.probe } : {}),

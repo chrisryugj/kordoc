@@ -17,7 +17,7 @@ import { maxOf } from "./layout.js"
 import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
-import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
+import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
@@ -80,8 +80,8 @@ export interface Ctx {
   warnings: string[]
   warned: Set<string>
   stats: { texts: number; images: number; tables: number; shapes: number }
-  /** 남은 SVG 그리기 글자(MAX_SVG_CHARS 부터): 전 구역 공유 */
-  svgBudget: { left: number }
+  /** 남은 SVG 그리기 글자(MAX_SVG_CHARS 부터)와 그 밖에 글자 그림자에 쓸 몫(MAX_COPY_CHARS 부터): 전 구역 공유 */
+  svgBudget: { left: number; copies: number }
   /** 셀/표 측정 메모 — 중첩표 지수 재계산 캡 (렌더 1회 공유) */
   extentMemo: ExtentMemo
   /** 개체 region 수집 — 그리는 순서로 결정적 id (#75). 전 구역 공유 */
@@ -173,6 +173,8 @@ export function parentId(ctx: Ctx): string | undefined {
  * 코퍼스 표본 50건 가운데 가장 큰 384쪽 편람이 그리기 570만 자라 그 10배 남짓
  */
 export const MAX_SVG_CHARS = 64 * 1024 * 1024
+/** 문서 하나의 글자 그림자(양각·음각 포함) 상한 */
+export const MAX_COPY_CHARS = 8 * 1024 * 1024
 
 export function emit(ctx: Ctx, s: string): void {
   spendSvg(ctx.svgBudget, s.length)
@@ -381,10 +383,25 @@ function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spre
   return fit ? { svg } : { svg, head: attrs.slice(1).join(" "), span: `<tspan ${attrs[0]}>${body}</tspan>` }
 }
 
+/** 그림자·양각·음각: 같은 글을 옮긴 자리에 먼저 찍는다. 연속 그림자는 글 하나를 수십 번 찍으므로 본문 몫(MAX_SVG_CHARS)과 따로 세고, 다 쓰면 본문만 그린다 */
+function drawCopies(ctx: Ctx, parts: TextPart[], x: number, y: number, st: RenderCharStyle, spread: RunSpread): void {
+  if (!st.shadow && !st.relief) return
+  let out = "", px = x
+  for (const part of parts) {
+    for (const c of effectCopies(part, st)) out += runText(part, px + c.dx, y + c.dy, { ...st, color: c.color }, spread)?.svg ?? ""
+    px += part.w
+  }
+  if (!out) return
+  if ((ctx.svgBudget.copies -= out.length) < 0) { warnOnce(ctx, "copies", "글자 그림자가 너무 많아 일부를 그리지 않음"); return }
+  ctx.pages[ctx.page].push(`<g aria-hidden="true">${out}</g>`)
+}
+
 /** 한 줄 맞춤을 받지 않는 글(자동 번호·글머리·쪽 번호)을 그린다. 폭을 돌려준다 */
 export function drawText(ctx: Ctx, text: string, x: number, y: number, st: RenderCharStyle): number {
   let px = x
-  for (const part of textParts(text, st)) {
+  const parts = textParts(text, st)
+  drawCopies(ctx, parts, x, y, st, NO_SPREAD)
+  for (const part of parts) {
     const t = runText(part, px, y, st, NO_SPREAD)
     if (t) { emit(ctx, t.svg); ctx.stats.texts++ }
     px += part.w
@@ -549,12 +566,13 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
         let join = joinable
         joinable = false
-        if (st.shade || hit) flush()
+        if (st.shade || hit || st.shadow || st.relief) flush()
         // 글자 음영 — 글자 상자(기준선 위 0.85·크기부터 크기만큼, 한컴 PDF 13pt 글자의 음영 상자 13.07pt)
         if (st.shade) emit(ctx, `<rect x="${pt(cx)}" y="${pt(by - Math.round(st.height * 0.85))}" width="${pt(sw)}" height="${pt(st.height)}" fill="${escapeXml(st.shade)}"/>`)
         if (hit) {
           emit(ctx, `<rect x="${pt(cx)}" y="${pt(oy + seg.vertpos)}" width="${pt(sw)}" height="${pt(seg.textheight)}" fill="#ffd54f" fill-opacity="0.45"/>`)
         }
+        drawCopies(ctx, parts, cx, by, st, spread)
         let px = cx
         for (const part of parts) {
           const t = runText(part, px, by, st, spread)
