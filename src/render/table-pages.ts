@@ -461,9 +461,11 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   let page = 0, y = ty, first = !flows || ty - capAbove - MT < 2000
   // 나누지 않는 표(pageBreak NONE)는 쪽 위가 아닌 자리에서 넘치면 한 쪽에 드는 한 표째 다음 쪽 맨 위로 — 조판(splitTableRows)도 가르지 않는다
   // (한컴 PDF: 쪽 바닥 77049 에 앵커한 7행 방화 등급표가 첫 행만 남기지 않고 다음 쪽 맨 위에서 시작)
+  // 본문보다 조금 커도 아래 여백 안에서 끝나면 가르지 않고 다음 쪽 한 쪽에 그린다. 첫 쪽 표의 넘침 여유(plain)와 같다(rhwp issue6795 1341000
+  // 한컴 PDF 13쪽: 본문 53292 에 바깥 여백까지 54697 인 "B. 수익용기본재산" 표가 본문 바닥 아래로 넘쳐 한 쪽. 끝 두 행을 갈라 한 쪽 늘었다)
   if (!first && (tbl.getAttribute("pageBreak") ?? "NONE") === "NONE") {
     const outT = num(findChildByLocalName(tbl, "outMargin"), "top")
-    if (outT + rowY[nRows] + outB <= BODY_H) return rowH.map((h, r) => [{ page: 1, y: contMT + outT + rowY[r], h }])
+    if (outT + rowY[nRows] + outB <= BODY_H || outT + rowY[nRows] <= BODY_H + slack) return rowH.map((h, r) => [{ page: 1, y: contMT + outT + rowY[r], h }])
   }
   // 같은 문단에 앞 위아래 배치 개체와 함께 앵커해 그 아래 쌓인 표는 한 쪽에 다 들면 가르지 않고 표째 다음 쪽 맨 위로
   // (한컴 PDF: 쪽 높이 표 아래 쌓인 21행 표가 1쪽에 머리 행만 남기지 않고 2쪽 본문 위 + 바깥 위 여백에서 시작,

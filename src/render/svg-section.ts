@@ -572,7 +572,11 @@ export function renderSectionToPages(
           // 같은 문단의 앞 표가 이미 앵커 쪽을 넘어 이어졌으면 앵커 쪽에 뒤 글 자리가 없다: 뒤 글은 종전 규칙대로 표 끝 쪽(rhwp issue10071
           // coanchored_float_order 한컴 2020 PDF: 쪽을 넘는 표 뒤에 쌓여 4쪽 맨 위로 간 그림 표, 뒤 빈 문단들과 "제2장" 표는 5쪽. 앵커 쪽에 두면 첫 표 위에 겹쳤다)
           const movedNext = span.firstPage > 0 && !o.inline && !anchorFilled
-          if (span.pages > 0 && o.el.getAttribute("pageBreak") !== "NONE" && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : anchorFilled ? anchorTopY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT" }
+          // 나누지 않는 표도 다음 쪽 맨 위로 통째 간 위아래 배치 표면 같다: 앵커 쪽에 이어 저장된 뒤 문단은 앵커 쪽, 쪽을 되돌린 문단부터 표 쪽(표 끝 아래에
+          // 안 들면 그다음 쪽). rhwp issue6795 1341000 한컴 PDF 12~14쪽: 앵커 줄 51636 의 54417 표가 13쪽에 혼자, vertpos 0 에 저장된 다음 문단의
+          // 49691 인라인 표는 14쪽. 13쪽에 두어 두 표가 겹치고 끝까지 한 쪽 모자랐다
+          const noneMoved = movedNext && wrapP === "TOP_AND_BOTTOM"
+          if (span.pages > 0 && (o.el.getAttribute("pageBreak") !== "NONE" || noneMoved) && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : anchorFilled ? anchorTopY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT" }
           if (!anchorFilled && !o.inline && wrapP === "TOP_AND_BOTTOM" && span.firstPage === 0 && span.pages > 0) { anchorFilled = true; anchorTopY = below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
         }
         // 앵커 쪽에서 시작해 쪽을 넘는 제 위아래 배치 표가 첫 줄 자리를 덮으면(줄이 표 아래로 밀려 저장되지 않았다) 줄은 표들이 끝난 뒤다 — 표 끝 아래에
