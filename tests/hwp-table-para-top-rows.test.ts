@@ -6,7 +6,8 @@
  *   7052 에서 시작). 앞 문단 끝 바로 위 간격 아래 줄과 쪽 첫 문단은 줄 자리 그대로(2025 행정업무운영 편람 한컴 PDF 50쪽, rhwp task2287 한컴 2022 PDF)
  * - [0, 0] 줄까지 칸 되돌림으로 센 표(zeroTextBreaks)는 그 줄을 캐시가 쪽에서 가른 칸 줄로 흘린다(FlowTable.zeroBreak. 155·156쪽: 두 줄 칸의 둘째 줄을
  *   0 에 적은 "7.2 안전 경고" 행이 두 쪽에 걸친다)
- * - 가운데·아래 정렬 칸 글이 정렬한 자리로 남는 자리에 들지 않으면 다음 쪽에 드는 행은 행째 다음 쪽(194·195쪽: 저장 1732 가운데 정렬 한 줄 행)
+ * - 저장 표 높이(첫 쪽 몫)가 끝나는 행은 글 든 칸 첫 줄이 그 몫에 들지 않으면 행째 다음 쪽(194·195쪽: 몫 1280 에 첫 줄 1282 인 행). 들면 그 쪽에
+ *   남는다(rhwp issue8149 rowfit·issue10242 울산 교육청 헌장·aift 한컴 PDF: 가운데 정렬 글도 든 조각 안에 놓인다)
  *
  * 코퍼스(bench/corpus, gitignore) 문서가 없으면 그 시험만 건너뛴다.
  */
@@ -68,24 +69,47 @@ describe("[0, 0] 줄까지 센 표: 그 줄을 캐시가 가른 칸 줄로 흘�
   })
 })
 
-describe("가운데·아래 정렬 칸의 행이 쪽 바닥에 걸릴 때", () => {
-  // 본문 10000. 0행 8619 아래 1행 저장 1732 한 줄 칸: 남는 자리 1381. 위 정렬이면 글(1282)이 들어 이 쪽 바닥까지,
-  // 가운데 정렬이면 글 바닥 (1732 + 1282) / 2 = 1507 이 들지 않아 행째 다음 쪽
-  const table = (vAlign?: number): FlowTable => ({
-    rows: 3, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 0,
-    cells: [cell(0, { height: 8619 }), cell(1, { height: 1732, ...(vAlign ? { vAlign } : {}) }), cell(2, { height: 5000 })],
+describe("저장 표 높이(첫 쪽 몫)가 끝나는 행: 그 몫에 칸 첫 줄이 드는지", () => {
+  // 본문 10000. 0행 8619 아래 1행 저장 1732 한 줄 칸(첫 줄과 위아래 여백 1282): 흐름으로 남는 자리는 1381
+  const table = (declared: number): FlowTable => ({
+    rows: 3, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared,
+    cells: [cell(0, { height: 8619 }), cell(1, { height: 1732 }), cell(2, { height: 5000 })],
   })
 
-  it("가운데 정렬: 행째 다음 쪽", () => {
-    assert.deepEqual(flowTableRows(table(1), 0, 10000, 0)!.rowPage, [0, 1, 1])
+  it("몫 1280 에 첫 줄 1282 가 들지 않으면 행째 다음 쪽(1613000 194·195쪽)", () => {
+    assert.deepEqual(flowTableRows(table(8619 + 1280), 0, 10000, 0)!.rowPage, [0, 1, 1])
   })
 
-  it("아래 정렬: 행째 다음 쪽", () => {
-    assert.deepEqual(flowTableRows(table(2), 0, 10000, 0)!.rowPage, [0, 1, 1])
+  it("몫 1295 에 첫 줄이 들면 이 쪽 바닥까지(rowfit 29쪽)", () => {
+    assert.deepEqual(flowTableRows(table(8619 + 1295), 0, 10000, 0)!.rowPage, [0, 0, 1])
   })
 
-  it("위 정렬: 이 쪽 바닥까지", () => {
-    assert.deepEqual(flowTableRows(table(), 0, 10000, 0)!.rowPage, [0, 0, 1])
+  it("저장 높이가 행 경계 밖(몫 없음)이면 흐름대로 이 쪽 바닥까지", () => {
+    assert.deepEqual(flowTableRows(table(0), 0, 10000, 0)!.rowPage, [0, 0, 1])
+  })
+
+  it("몫에 첫 줄이 들고 넘치는 높이가 1000 넘는 행은 몫에서 가르고 글은 이 쪽(issue10242 울산 교육청 헌장 15쪽)", () => {
+    // 몫 2353 에 저장 3521 행: 넘치는 높이 1168 이라 가르고 다음 행은 다음 쪽
+    const split: FlowTable = {
+      rows: 3, cellSplit: true, repeatHeader: false, outTop: 0, outBottom: 0, declared: 7647 + 2353,
+      cells: [cell(0, { height: 7647 }), cell(1, { height: 3521 }), cell(2, { height: 3000 })],
+    }
+    const f = flowTableRows(split, 0, 10000, 0)!
+    assert.deepEqual([f.rowPage, f.rowEnd], [[0, 0, 1], [0, 0, 1]])
+  })
+})
+
+const AIFT = "rhwp/aift.hwp"
+const aiftPath = fileURLToPath(new URL(`../bench/corpus/${AIFT}`, import.meta.url))
+
+describe("rhwp aift 사업계획서 HWP: 한컴 PDF 74쪽", { skip: !existsSync(aiftPath) }, () => {
+  it("저장 칸 11753 가운데 정렬 한 줄 1×1 표는 24쪽에서 갈리고 글은 24쪽", async () => {
+    const r = await parse(readFileSync(aiftPath), { rowPages: true })
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.metadata?.pageCount, 74)
+    const t = r.blocks.filter(b => b.table && b.table.cells[0]?.[0]?.text.includes("고도화 진행도 이미지화"))
+    assert.deepEqual(t.map(b => b.pageNumber), [24, 24])
   })
 })
 

@@ -50,8 +50,6 @@ export type FlowLine = [number, number, LineSrc]
 /** 칸 하나: 칸 주소·병합·저장 높이·글 폭(칸 너비 − 좌우 여백)·위아래 여백·머리 칸. key 는 호출부의 칸 식별(칸 문단 쪽을 돌려줄 때) */
 export interface FlowCellInput {
   row: number; rowSpan: number; height: number; textWidth: number; marginT: number; marginB: number; header: boolean
-  /** 칸 세로 정렬: 1 가운데, 2 아래(위 정렬이면 없음) */
-  vAlign?: number
   paras: FlowPara[]
   key?: unknown
 }

@@ -399,24 +399,22 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
           const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
           if (noCache && !first && h <= body - contTop) { move(r); break }
-          // 가운데·아래 정렬 칸 글은 행 높이 안에서 정렬한 자리에 놓인다: 칸마다 한 줄뿐인(가를 줄 사이가 없는) 행에서 그 자리가 이 쪽에 들지 않으면
-          // 다음 쪽에 드는 행은 행째 다음 쪽(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 194·195쪽: 남는 자리 1381 에 저장 1732 가운데
-          // 정렬 한 줄 칸 행, 글 바닥 1507 이 들지 않아 195쪽 맨 위. 위 정렬이면 글이 들어 이 쪽 바닥까지 둔다). 여러 줄 칸은 줄 사이에서 갈려 이 쪽에
-          // 남는다(korea-kr 데이터관계장관회의 보도자료 한컴 PDF 7쪽: 남는 자리 2464 에 저장 3138 가운데 정렬 두 줄 칸 행). 글 든 칸이 모두 가운데·아래
-          // 정렬일 때만 본다: 위 정렬 글 칸이 있으면 그 글은 이 쪽에 든다(rhwp issue5699 규제영향분석서 한컴 2020 PDF 49쪽: 빈 가운데 정렬 칸과 위 정렬 글 칸)
-          const texted = rowCells.filter(k => t.cells[k].paras.some(p => p.text.trim()))
-          const aligned = texted.length > 0 && rowCells.every(k => lines[k].length <= 1) && texted.every(k => !!t.cells[k].vAlign) && texted.some(k => {
-            const c = t.cells[k], e = (lines[k].length ? Math.max(...lines[k].map(l => l[1])) : 0) + c.marginT + c.marginB
-            return (c.vAlign === 1 ? (h + e) / 2 : h) > avail
-          })
-          if (aligned && !first && h <= body - contTop) { move(r); break }
+          // 저장 표 높이(첫 쪽 몫)가 이 행 안에서 끝나면 한컴이 첫 쪽에서 가른 자리다(#381 한컴 2020 재저장본: 8행 표 저장 높이 57581 은 다섯째 행의
+          // 9581 까지, 다음 쪽 조각 2419 아래 행 넷과 바깥 여백 뒤 앵커 줄 52019)
+          const share = top + t.declared - y
+          const shared = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail
+          // 그 몫에 글 든 칸마다 첫 줄(칸 위아래 여백 포함)이 들지 않으면 첫 쪽 조각에 놓인 글이 없어 행은 통째 다음 쪽이다. 칸 글은 세로 정렬과
+          // 상관없이 든 조각 안에서 정렬한다(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 194·195쪽: 몫 1280 에 첫 줄 1282 인 "2.5" 행은
+          // 195쪽 맨 위에 저장 1732 그대로. rhwp issue8149 rowfit 한컴 2020 PDF 29쪽: 몫 1295 에 첫 줄 1282 인 가운데 정렬 행 글은 29쪽 조각 가운데.
+          // rhwp issue10242 울산 교육청 헌장 한컴 2020 PDF 15쪽: 몫 2353 의 가운데 정렬 행 글은 15쪽. rhwp aift 한컴 PDF 24쪽: 몫 6194 의 저장 칸 11753
+          // 가운데 정렬 1×1 표 글은 24쪽)
+          const texted = rowCells.filter(k => lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
+          if (shared && !first && texted.length && h <= body - contTop
+            && texted.every(k => t.cells[k].marginT + Math.min(...lines[k].map(l => l[1])) + t.cells[k].marginB > share)) { move(r); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page
-            // 저장 표 높이(첫 쪽 몫)가 이 행 안에서 끝나면 한컴이 첫 쪽에서 가른 자리다(#381 한컴 2020 재저장본: 8행 표 저장 높이 57581 은 다섯째 행의
-            // 9581 까지, 다음 쪽 조각 2419 아래 행 넷과 바깥 여백 뒤 앵커 줄 52019)
-            const share = top + t.declared - y
-            const cut = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail ? share : avail
+            const cut = shared ? share : avail
             next()
             h -= cut
             carry = [page, h]
