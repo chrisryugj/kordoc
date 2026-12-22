@@ -7,7 +7,7 @@ import type { FillInput } from "../index.js"
 import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
-import { createOutputGuard } from "./output-path.js"
+import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
 
 
@@ -251,12 +251,7 @@ export function registerDocCommands(program: Command): void {
           if (explicitFormat && before !== outputFormat) {
             process.stderr.write(`[kordoc] ⚠️ --format ${before} 가 출력 확장자(${ext})와 충돌합니다 — 확장자 기준 ${outputFormat} 로 진행\n`)
           }
-          // 결과는 HWPX·HWP·마크다운뿐이다. 종전엔 "-o 결과.docx" 에 HWPX 를 써서 워드가 못 여는 파일을 만들고 exit 0 이었다
-          // (MCP fill_form·patch·redact 도 저장 확장자를 검사한다. fill 은 확장자 없는 이름도 종전대로 받는다)
-          const allowed = outputFormat === "markdown" ? [".md", ".markdown", ".txt"] : [".hwpx", ".hwp"]
-          if (ext && !allowed.includes(ext) && !opts.dryRun) {
-            throw new KordocError(`-o 확장자(${extname(opts.output)})로는 저장하지 못합니다. 결과는 HWPX·HWP·마크다운이니 .hwpx·.hwp·.md 로 저장하세요`)
-          }
+          if (!opts.dryRun) assertOutputExt(opts.output, outputFormat === "markdown" ? [".md", ".markdown", ".txt"] : [".hwpx", ".hwp"], "결과는 HWPX·HWP·마크다운이니 .hwpx·.hwp·.md 로 저장하세요")
         }
 
         // -o 결과.hwp — 채운 HWPX 를 HWP 5.x 로 바꿔 쓴다 (종전엔 zip 을 .hwp 이름으로 써서 한글이 못 열었다)
@@ -415,6 +410,7 @@ export function registerDocCommands(program: Command): void {
           process.exit(1)
         }
         await assertNotLockedHwpx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
+        assertOutputExt(output, [".hwpx"], "결과는 HWPX 이니 .hwpx 로 저장하세요", [file, opts.image])
         const imgPath = resolve(opts.image)
         const imgSize = statSync(imgPath).size
         if (imgSize > 500 * 1024 * 1024) {
@@ -507,6 +503,7 @@ export function registerDocCommands(program: Command): void {
           process.exit(1)
         }
         await assertNotLockedHwpx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer)
+        assertOutputExt(output, [".hwpx"], "결과는 HWPX 이니 .hwpx 로 저장하세요", [file])
         const occurrence = Number(opts.occurrence)
         if (!Number.isInteger(occurrence) || occurrence < 0) {
           process.stderr.write(`[kordoc] --occurrence 값이 잘못됐습니다: ${opts.occurrence} (0 이상 정수)\n`)

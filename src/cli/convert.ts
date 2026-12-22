@@ -7,7 +7,7 @@ import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import type { OptionValues } from "commander"
 import { detectFormat, detectZipFormat, inspectOle2Format, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import type { ParseOptions } from "../types.js"
-import { toArrayBuffer, sanitizeError, classifyError } from "../utils.js"
+import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { toPlainMarkdown } from "../plain-markdown.js"
 import { toHtmlTables } from "../html-tables.js"
@@ -77,6 +77,11 @@ async function convertSequentially(
   const showProgress = !opts.silent && !writeBatchDiagnostic
   const writeDiagnostic = writeBatchDiagnostic ?? (text => { process.stderr.write(text) })
   let failed = false
+  // -o 문서.hwpx 는 글이 아니라 HWPX 문서로 쓴다. 다른 문서 이름(결과.docx·결과.hwp·결과.pdf)에 글을 쓰면 열리지 않는 파일이라 만들지 않는다:
+  // 종전엔 마크다운을 그 이름으로 쓰고 exit 0 이었다. 그 밖의 확장자는 글 파일 이름으로 보고 종전대로 쓴다
+  const single = files.length === 1 && opts.output ? String(opts.output) : ""
+  const toHwpx = /\.hwpx$/i.test(single) && opts.format !== "json" && opts.format !== "chunks"
+  const docExt = toHwpx ? undefined : /\.(?:hwpx?|hml|docx?|pdf|xlsx?|pptx?)$/i.exec(single)?.[0]
   for (let fi = 0; fi < files.length; fi++) {
     const filePath = files[fi]
     const absPath = resolve(filePath)
@@ -85,6 +90,10 @@ async function convertSequentially(
     let detectedFormat: ReturnType<typeof detectFormat> = "unknown"
 
     try {
+      if (docExt) {
+        assertSafeOutputs([single])
+        throw new KordocError(`-o 확장자(${docExt})로는 저장하지 못합니다. 결과는 마크다운·JSON·HWPX 이니 .md·.json·.hwpx 로 저장하세요`)
+      }
       const fileSize = statSync(absPath).size
       if (fileSize > 500 * 1024 * 1024) {
         writeDiagnostic(`\n[kordoc] SKIP: ${fileName} — 파일이 너무 큽니다 (${(fileSize / 1024 / 1024).toFixed(1)}MB)\n`)
@@ -276,7 +285,7 @@ async function convertSequentially(
 
       // -o 문서.hwpx — 마크다운 글을 .hwpx 이름으로 쓰면 한글이 못 연다. HWP 계열은 서식 그대로 바꾸고, 그 밖(PDF·DOCX 등)은
       // 읽은 마크다운으로 HWPX 를 만들어 그림까지 담는다
-      if (opts.output && files.length === 1 && /\.hwpx$/i.test(opts.output) && opts.format !== "json" && opts.format !== "chunks") {
+      if (toHwpx) {
         assertSafeOutputs([opts.output])
         let hwpx: Uint8Array
         if (result.fileType === "hwpx") hwpx = new Uint8Array(arrayBuffer)

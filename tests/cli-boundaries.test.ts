@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import JSZip from "jszip"
+import { hwpxToHwp } from "../src/index.js"
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const DUMMY = fileURLToPath(new URL("./fixtures/dummy.hwpx", import.meta.url))
@@ -119,6 +120,74 @@ test("fill --dry-run 은 저장하지 않으므로 -o 확장자를 따지지 않
     assert.equal(r.error, undefined)
     assert.equal(r.status, 0, r.stderr)
     assert.equal(await savedAs(output), "없음")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** CLI 를 부른다. 원고·입력·도장 파일 이름과 -o 이름은 dir 안 경로로 바꾼다 */
+const runIn = (dir: string, args: string[], name: string) => spawnSync(process.execPath,
+  ["--import", "tsx", CLI, ...args.map(a => /^(원고|입력|도장)\./.test(a) ? join(dir, a) : a), "-o", join(dir, name)], { encoding: "utf-8", timeout: 60000 })
+
+/** "(인)" 이 든 HWPX 와 그 원고 마크다운, 도장 그림을 dir 에 둔다 */
+function sources(dir: string): void {
+  writeFileSync(join(dir, "원고.md"), "# 제목\n\n신청인 홍길동 (인)\n\n| 가 | 나 |\n|---|---|\n| 1 | 2 |\n")
+  const r = runIn(dir, ["generate", "원고.md", "--plain"], "입력.hwpx")
+  assert.equal(r.status, 0, r.stderr)
+  // 1×1 PNG
+  writeFileSync(join(dir, "도장.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
+}
+
+// 결과 형식이 정해진 명령: 그 확장자가 아니면 만들지 않는다. 종전엔 열리지 않는 파일을 그 이름으로 쓰고 exit 0 이었다
+const OUTPUT_NAMES: Array<[label: string, args: string[], bad: string[], good: string[]]> = [
+  ["generate", ["generate", "원고.md"], ["결과.docx", "결과.pdf"], ["결과.hwpx", "결과"]],
+  ["generate --plain", ["generate", "원고.md", "--plain"], ["결과.md"], []],
+  ["generate --template", ["generate", "원고.md", "--template", "입력.hwpx"], ["결과.docx"], []],
+  ["to-hwpx", ["to-hwpx", "입력.hwp"], ["결과.docx", "결과.hwp"], ["결과.hwpx"]],
+  ["memo", ["memo", "입력.hwpx", "--anchor", "신청인", "--text", "확인"], ["결과.docx", "결과.hwp"], ["결과.hwpx"]],
+  ["seal", ["seal", "입력.hwpx", "--image", "도장.png"], ["결과.docx", "결과.hwp"], ["결과.hwpx"]],
+  ["profile", ["profile", "입력.hwpx"], ["결과.hwpx"], ["결과.json"]],
+  ["tables", ["tables", "입력.hwpx"], ["결과.hwpx"], ["결과.json"]],
+  ["render", ["render", "입력.hwpx"], ["결과.pdf", "결과.png"], ["결과.svg"]],
+  ["render --format html", ["render", "입력.hwpx", "--format", "html"], ["결과.pdf"], ["결과.html", "결과.HTM"]],
+  ["변환", ["입력.hwpx"], ["결과.docx", "결과.hwp", "결과.pdf"], ["결과.md", "결과.hwpx", "결과_2026.12.22", "결과"]],
+  ["변환 --format json", ["입력.hwpx", "--format", "json"], ["결과.hwpx"], ["결과.json"]],
+]
+
+test("결과 형식과 다른 -o 확장자는 어느 명령이든 만들지 않고 exit 1·2, 맞는 확장자는 종전대로 저장한다", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-out-ext-"))
+  try {
+    sources(dir)
+    writeFileSync(join(dir, "입력.hwp"), Buffer.from(await hwpxToHwp(readFileSync(join(dir, "입력.hwpx")))))
+    for (const [label, args, bad, good] of OUTPUT_NAMES) {
+      for (const name of bad) {
+        const r = runIn(dir, args, name)
+        assert.ok(!existsSync(join(dir, name)), `${label} -o ${name}: 파일을 남기지 않아야 함. stderr: ${r.stderr}`)
+        assert.ok(r.status === 1 || r.status === 2, `${label} -o ${name}: exit ${r.status} ${r.stderr}`)
+        assert.ok(r.stderr.includes(`-o 확장자(${name.slice(name.lastIndexOf("."))})`), `${label} -o ${name}: ${r.stderr}`)
+      }
+      for (const name of good) {
+        const r = runIn(dir, args, name)
+        assert.equal(r.status, 0, `${label} -o ${name}: ${r.stderr}`)
+        assert.ok(existsSync(join(dir, name)), `${label} -o ${name}`)
+        rmSync(join(dir, name))
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("결과 형식과 다른 -o 확장자는 같은 이름의 기존 파일을 건드리지 않는다", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kordoc-out-keep-"))
+  try {
+    sources(dir)
+    writeFileSync(join(dir, "계약.docx"), "원래 있던 파일")
+    for (const args of [["generate", "원고.md"], ["memo", "입력.hwpx", "--anchor", "신청인", "--text", "확인"], ["입력.hwpx"], ["render", "입력.hwpx"]]) {
+      const r = runIn(dir, args, "계약.docx")
+      assert.notEqual(r.status, 0, args.join(" "))
+      assert.equal(readFileSync(join(dir, "계약.docx"), "utf-8"), "원래 있던 파일", args.join(" "))
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
