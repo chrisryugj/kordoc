@@ -229,10 +229,13 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
       // 위·아래첨자 — a:rPr baseline(1/1000 %, 양수 위·음수 아래). 펴면 "10⁴" 가 "104" 로 값이 바뀐다 (DOCX·HWPX 와 같은 표지)
       const rPr = findChildByLocalName(child, "rPr")
       const baseline = Number(rPr ? getAttr(rPr, "baseline") ?? 0 : 0)
-      // 기호 글자(U+F0xx)의 글꼴은 a:sym, 없으면 a:latin
-      const font = rPr ? findChildByLocalName(rPr, "sym") ?? findChildByLocalName(rPr, "latin") : null
+      // 기호 글자(U+F0xx)의 글꼴은 a:sym, 없으면 a:latin. ASCII 글자의 글꼴은 a:latin: Symbol 이면 "a" 가 화면에서 α 다
+      const latin = rPr ? findChildByLocalName(rPr, "latin") : null
+      const font = rPr ? findChildByLocalName(rPr, "sym") ?? latin : null
+      const latinSymbol = !!latin && isSymbolFont(getAttr(latin, "typeface"))
       const raw = t ? rawTextContent(t) : ""
-      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(font && isSymbolFont(getAttr(font, "typeface")) ? symbolText(raw) : raw)), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
+      const shown = latinSymbol || (font && isSymbolFont(getAttr(font, "typeface"))) ? symbolText(raw, latinSymbol) : raw
+      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(shown)), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
       const hl = rPr && links ? findChildByLocalName(rPr, "hlinkClick") : null
       const href = hl ? links!.get(getRelId(hl) ?? "") ?? null : null
       if (href !== linkHref) flush()

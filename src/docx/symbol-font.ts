@@ -26,9 +26,11 @@ export function symbolChar(font: string | null, char: string | null): string {
 }
 
 /** Symbol 글꼴로 적은 글의 U+F020~F0FF 를 Symbol 글꼴표로(모르는 글리프는 그대로). 글꼴을 보지 않는 공통 규칙(shared/pua.ts)은 한컴 문서
- *  실측대로 이 구간을 Wingdings 로 바꾸므로, 글꼴을 아는 PPTX·PPT 는 그 전에 건다: 종전엔 "pH ≤ 7, 25°C" 가 "pH ○ 7, 25⯐C" 였다 */
-export function symbolText(text: string): string {
-  return text.replace(/[\uf020-\uf0ff]/g, c => symbolChar("Symbol", c.charCodeAt(0).toString(16)) || c)
+ *  실측대로 이 구간을 Wingdings 로 바꾸므로, 글꼴을 아는 PPTX·PPT 는 그 전에 건다: 종전엔 "pH ≤ 7, 25°C" 가 "pH ○ 7, 25⯐C" 였다.
+ *  `ascii` 면 ASCII 글자(0x21~0x7E)도 같은 표로: 라틴 글꼴이 Symbol 인 run 은 "a" 를 α 로 그린다(Symbol 은 글자 코드 0x20~0xFF 자리에
+ *  기호를 둔 글꼴이라 U+0061 과 U+F061 이 같은 글리프다). 종전엔 "α-amylase" 가 "a-amylase" 였다 */
+export function symbolText(text: string, ascii = false): string {
+  return text.replace(ascii ? /[\u0021-\u007e\uf020-\uf0ff]/g : /[\uf020-\uf0ff]/g, c => symbolChar("Symbol", c.charCodeAt(0).toString(16)) || c)
 }
 
 /** 글꼴 이름이 Symbol 인지 */
