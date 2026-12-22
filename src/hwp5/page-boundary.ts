@@ -704,7 +704,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       // 센 [0, 0] 줄은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak, hwpx/page-boundary.ts 와 같다)
       // 옛 HWP 형식(5.1 미만) 저장본은 빼고: 흐름 행 자리가 한컴과 어긋나는 일이 많아(pagedSpanHeights 와 같은 까닭) 같은 쪽에 든 [0, 0] 줄도
       // 쪽에서 가른 줄로 읽었다(rhwp issue5679 위임전결규정 5.0 한컴 2020 PDF 29쪽: 두 줄 칸 "부서별 정원관리" 가 한 쪽에 든다. 가르면 104쪽)
-      else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks && !ft.spanCap) { ft.zeroBreak = true; placed = place() }      const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
+      else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks && !ft.spanCap) { ft.zeroBreak = true; placed = place() }
+      const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
       const flow = placed?.flow
       // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽
       // 같은 문단 앞 표 아래로 이어 앵커 쪽 뒤 쪽에서 시작하는 표도 그 쪽(hwpx/page-boundary.ts 와 같다)
