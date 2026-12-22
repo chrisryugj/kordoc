@@ -565,7 +565,8 @@ export function simulateWrap(
     // 소프트 하이픈 자리로 끝나는 단위: 그 자리에서 줄을 나누면 줄 끝에 "-" 가 서니 그 몫(자리 표지 폭)까지 들어야 놓고, 줄 가운데선 폭 0 이다
     const hy = u.endsWith(SOFT_HYPHEN_MARK) ? charWAt(pos + u.length - 1, SOFT_HYPHEN_MARK) : 0
     // 소프트 하이픈으로 나뉜 영문 낱말의 끝 조각도 "-" 몫이 남아야 놓는다(issue7993 한컴 2020 PDF: "… Verwaltungsgerichts-" / "ordnung …",
-    // 끝 조각까지 놓은 줄 자연 폭 47928 은 줄 폭 48188 안인데 다음 줄로 갔다. "-" 832 를 더하면 넘친다). 한글 글자 단위 줄은 근거가 없어 그대로 둔다
+    // 끝 조각까지 놓은 줄 자연 폭 47928 은 줄 폭 48188 안인데 다음 줄로 갔다. "-" 832 를 더하면 넘친다). 근거는 합성 견본 한 줄이다(그 문서 나머지 37줄과는
+    // 어긋나지 않는다). 한글 글자 단위 줄은 근거가 없어 그대로 둔다
     const tailHy = !hy && pos > 0 && text[pos - 1] === SOFT_HYPHEN_MARK && /^[\x21-\x7e\u00a1-\u024f\u2018-\u201f]/.test(u) ? charWAt(pos - 1, SOFT_HYPHEN_MARK) : 0
     if (lineW + w + tailHy - lastSp(pos, pos + u.length) <= cap()) {
       lineW += w - hy
