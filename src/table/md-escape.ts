@@ -59,7 +59,12 @@ export function escapeGfm(text: string, inCell = false): string {
     // 원문의 리터럴 역슬래시 + ASCII 구두점은 CommonMark 가 이스케이프로 읽어 역슬래시를 지운다("C:\.Pls"·
     // "cd \!*"·"{} \;") → \\ 로. IR 규약 이스케이프 \$(escapeLiteralDollar)·\|(convertTableToText)·태그 모양 원문 글자 \<sub>
     // (script-tags escapeLiteralTags)는 그대로 (v4.14.3, #122)
-    .replace(/\\(?=[!-#%-\/:-@\[-\x60{}~])(?!<\/?(?:u|sup|sub)>)/g, "\\\\")
+    // 줄 끝·글 끝 역슬래시도 \\ 로 — 줄 끝 "\" 는 CommonMark 강제 줄바꿈이라 글자가 사라지고, 글 끝 "\" 는 뒤에 붙는
+    // 표 칸 줄바꿈 <br>·강조 닫힘 ** 를 이스케이프했다("C:\<br>D:" 가 글자 "<br>" 로 보였다)
+    .replace(/\\(?=[!-#%-\/:-@\[-\x60{}~]|[\r\n]|$)(?!<\/?(?:u|sup|sub)>)/g, "\\\\")
+    // 원문의 HTML 문자 참조 모양("&lt;"·"&copy;"·"&#65;")은 CommonMark 가 글자로 풀어 "<"·"©"·"A" 가 됐다 → \&
+    // 링크 라벨의 &#91;·&#93;(utils escapeLinkLabel 이 칸·슬라이드 글에 넣는다)는 kordoc 표기라 그대로
+    .replace(/&(?!#9[13];)(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, "\\&")
     .replace(/([~*`])/g, "\\$1")
     // _ 묶음은 양옆이 글자·숫자(단어 안)거나 양옆이 공백·줄 끝(빈칸 선 "성명: ______")이면 CommonMark 에서 강조를 열지도 닫지도
     // 못해 그대로 둔다("snake_case"·"MY_VAR") — 단어 끝에 붙은 "_강조_"·"__init__" 와 밑줄뿐인 줄(가로줄이 된다)은 이스케이프한다
