@@ -34,7 +34,7 @@ async function pack(...sections: string[]): Promise<Buffer> {
   const items = sections.map((_, i) => `<opf:item id="section${i}" href="Contents/section${i}.xml" media-type="application/xml"/>`).join("")
   const refs = sections.map((_, i) => `<opf:itemref idref="section${i}"/>`).join("")
   zip.file("Contents/content.hpf", `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>${items}</opf:manifest><opf:spine>${refs}</opf:spine></opf:package>`)
-  zip.file("Contents/header.xml", HEAD)
+  zip.file("Contents/header.xml", HEAD.replace('secCnt="1"', `secCnt="${sections.length}"`))
   sections.forEach((body, i) => zip.file(`Contents/section${i}.xml`, `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${SEC_NS}>${body}</hs:sec>`))
   return zip.generateAsync({ type: "nodebuffer" })
 }

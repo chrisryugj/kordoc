@@ -264,6 +264,8 @@ describe("render: 구역 순서", () => {
     const sec0 = (await zip.file("Contents/section0.xml")!.async("string")).replace("구역0</hp:t></hp:run>", `구역0</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray>`)
     zip.file("Contents/section0.xml", sec0)
     for (let i = 1; i <= 10; i++) zip.file(`Contents/section${i}.xml`, sec0.replace("구역0", `구역${i}`))
+    // header 구역 수도 맞춘다(한컴은 secCnt 만큼만 연다)
+    zip.file("Contents/header.xml", (await zip.file("Contents/header.xml")!.async("string")).replace(/secCnt="\d+"/, 'secCnt="11"'))
     const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
     const order = [...r.pageSvgs].map(([, svg]) => /구역(\d+)/.exec(svg)?.[1])
     assert.deepEqual(order, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"])
@@ -377,6 +379,7 @@ describe("render: 문서 끝 빈 구역", () => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
       const sec0 = await zip.file("Contents/section0.xml")!.async("string")
       texts.forEach((t, i) => zip.file(`Contents/section${i}.xml`, sec0.replace("본문</hp:t>", `${t}</hp:t>`)))
+      zip.file("Contents/header.xml", (await zip.file("Contents/header.xml")!.async("string")).replace(/secCnt="\d+"/, `secCnt="${texts.length}"`))
       return (await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })).pageSvgs.size
     }
     assert.equal(await build(["본문", "", ""]), 1)
@@ -388,6 +391,7 @@ describe("render: 문서 끝 빈 구역", () => {
     const sec0 = await zip.file("Contents/section0.xml")!.async("string")
     zip.file("Contents/section1.xml", sec0.replace("본문</hp:t>", "</hp:t>").replace(/(<hp:secPr\b[^>]*>)/, '$1<hp:masterPage idRef="mp0"/>'))
     zip.file("Contents/masterpage0.xml", '<?xml version="1.0" encoding="UTF-8"?><hm:masterPage xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" id="mp0" type="BOTH" pageNumber="0" pageDuplicate="0" pageFront="0"><hp:subList></hp:subList></hm:masterPage>')
+    zip.file("Contents/header.xml", (await zip.file("Contents/header.xml")!.async("string")).replace(/secCnt="\d+"/, 'secCnt="2"'))
     const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
     assert.equal(r.pageSvgs.size, 2)
   })
