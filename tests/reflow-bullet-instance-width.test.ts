@@ -36,8 +36,9 @@ describe("본문 기호 실폭과 자동 글머리표 예약 폭", () => {
   it("자동 내어쓰기를 끄면 다음 줄에는 예약 폭을 빼지 않는다", () => {
     assert.deepEqual(lines('useInstWidth="0"', 0), [0, 2, 5])
   })
-  it("일반 하이픈을 1em으로 넓히지 않고 원래 글꼴 폭으로 예약한다", () => {
-    assert.deepEqual(lines('useInstWidth="0"', 1, "-"), lines('useInstWidth="1"', 1, "-"))
+  it("하이픈 같은 U+0100 아래 글자는 글꼴 폭과 상관없이 0.5em 을 예약한다", () => {
+    // 한컴 PDF: 함초롬바탕 14pt "-" + 간격 50% 뒤 본문이 14pt(0.5em + 7pt). 글꼴의 "-" 폭으로 재면 0.5em 보다 좁거나 넓다
+    for (const face of ["한컴돋움", "맑은 고딕", "휴먼명조"]) assert.deepEqual(lines('useInstWidth="0"', 1, "-", face), [0, 3])
   })
   it("굴림체·돋움체 본문의 반각 기호는 0.5em 이고 예약 폭(useInstWidth=0)은 1em 이다", () => {
     const st = (face: string) => ({ height: 1000, face, bold: false, italic: false, underline: false, ratio: 100, spacing: 0 })

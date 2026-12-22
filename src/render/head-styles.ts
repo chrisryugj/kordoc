@@ -90,13 +90,44 @@ export interface RenderParaGeom {
   fontLineHeight?: boolean
   /** 글머리표(heading BULLET) — 첫 줄 앞에 글머리표 글자와 간격(textOffset)이 놓인다. autoIndent 면 둘째 줄부터도 그만큼 들어간다.
    *  lineseg horzpos·horzsize 는 바뀌지 않는다(한컴 저장 lineseg 실측: ◦ 1100 + 50% → 1650 만큼 좁게 채움) */
-  bullet?: { ch: string; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean; useInstWidth?: boolean }
-  /** 문단 번호(heading NUMBER) — 번호 정의 id·수준(1부터)과 그 수준의 머리 형식(`^1.` 의 ^N 자리에 N 수준 번호). 앞머리 폭은 글머리표와 같다 */
-  number?: { id: string; level: number; heads: Map<number, NumberHead>; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }
+  bullet?: HeadLook & { ch: string }
+  /** 문단 번호(heading NUMBER) — 번호 정의 id 와 수준(1부터). 앞머리 폭은 글머리표와 같다 */
+  number?: { id: string; level: number; heads: NumberHeads }
+  /** 개요 번호(heading OUTLINE) 수준(1부터) — 번호 정의는 구역마다 다르다(secPr outlineShapeIDRef) */
+  outline?: { level: number; defs: Map<string, NumberHeads> }
 }
 
-/** 번호 정의 한 수준(hh:paraHead) */
-export interface NumberHead { text: string; format: string; start: number }
+/** 문단 머리(글머리표·번호) 모양 — hh:paraHead */
+export interface HeadLook {
+  charPrId?: string
+  /** 본문과의 거리 — offsetPct 면 머리 글자 크기의 % */
+  offset: number
+  offsetPct: boolean
+  autoIndent: boolean
+  /** 너비 보정(HWPUNIT) — 머리 글자 폭에 더한다 */
+  widthAdjust: number
+  /** 보정한 너비 안에서 머리 글자의 자리(없으면 왼쪽) */
+  align?: "CENTER" | "RIGHT"
+  /** false 면 번호 글이 길어져도 예약 폭 그대로 */
+  useInstWidth?: boolean
+}
+
+/** 번호 정의 한 수준 — 머리 형식(`^1.` 의 ^N 자리에 N 수준 번호)과 모양 */
+export interface NumberHead extends HeadLook { text: string; format: string; start: number }
+export type NumberHeads = Map<number, NumberHead>
+
+function headLook(h: Element | null): HeadLook {
+  const cpr = h?.getAttribute("charPrIDRef"), align = h?.getAttribute("align")
+  return {
+    ...(cpr && cpr !== "4294967295" ? { charPrId: cpr } : {}),
+    offset: Number(h?.getAttribute("textOffset")) || 0,
+    offsetPct: (h?.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
+    autoIndent: h?.getAttribute("autoIndent") !== "0",
+    widthAdjust: Number(h?.getAttribute("widthAdjust")) || 0,
+    ...(align === "CENTER" || align === "RIGHT" ? { align } : {}),
+    ...(h?.hasAttribute("useInstWidth") ? { useInstWidth: h.getAttribute("useInstWidth") !== "0" } : {}),
+  }
+}
 
 export const DEFAULT_PARA_GEOM: RenderParaGeom = {
   lineSpacingType: "PERCENT", lineSpacingValue: 160,
@@ -386,9 +417,9 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   const paraTabRef = new Map<string, string>()
   const paraBullet = new Map<string, string>()
   const bullets = new Map<string, NonNullable<RenderParaGeom["bullet"]>>()
-  const paraNumber = new Map<string, { id: string; level: number }>()
-  /** 번호 정의 id → 수준 → { 머리, 앞머리 속성 } */
-  const numberings = new Map<string, Map<number, { head: NumberHead; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }>>()
+  const paraNumber = new Map<string, { id?: string; level: number }>()
+  /** 번호 정의 id → 수준 → 머리 */
+  const numberings = new Map<string, NumberHeads>()
 
   const walk = (el: Element): void => {
     const tag = (el.tagName || "").replace(/^[^:]+:/, "")
@@ -453,35 +484,19 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const heading = findDeep(el, "heading")
         if (heading?.getAttribute("type") === "BULLET") paraBullet.set(id, heading.getAttribute("idRef") ?? "")
         else if (heading?.getAttribute("type") === "NUMBER") paraNumber.set(id, { id: heading.getAttribute("idRef") ?? "", level: (Number(heading.getAttribute("level")) || 0) + 1 })
+        else if (heading?.getAttribute("type") === "OUTLINE") paraNumber.set(id, { level: (Number(heading.getAttribute("level")) || 0) + 1 })
       }
     } else if (tag === "bullet") {
-      const id = el.getAttribute("id"), head = findChildByLocalName(el, "paraHead")
-      if (id != null && el.getAttribute("useImage") !== "1") {
-        const cpr = head?.getAttribute("charPrIDRef")
-        bullets.set(id, {
-          ch: el.getAttribute("char") ?? "",
-          ...(cpr != null && cpr !== "4294967295" ? { charPrId: cpr } : {}),
-          offset: Number(head?.getAttribute("textOffset")) || 0,
-          offsetPct: (head?.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
-          autoIndent: head?.getAttribute("autoIndent") !== "0",
-          ...(head?.hasAttribute("useInstWidth") ? { useInstWidth: head.getAttribute("useInstWidth") !== "0" } : {}),
-        })
-      }
+      const id = el.getAttribute("id")
+      if (id != null && el.getAttribute("useImage") !== "1") bullets.set(id, { ch: el.getAttribute("char") ?? "", ...headLook(findChildByLocalName(el, "paraHead")) })
     } else if (tag === "numbering") {
       const id = el.getAttribute("id")
       if (id != null) {
-        const levels = new Map<number, { head: NumberHead; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }>()
+        const levels: NumberHeads = new Map()
         for (let i = 0; i < el.childNodes.length; i++) {
           const h = el.childNodes[i] as Element
           if (h.nodeType !== 1 || (h.tagName || "").replace(/^[^:]+:/, "") !== "paraHead") continue
-          const cpr = h.getAttribute("charPrIDRef")
-          levels.set(Number(h.getAttribute("level")) || 1, {
-            head: { text: h.textContent ?? "", format: h.getAttribute("numFormat") ?? "DIGIT", start: Number(h.getAttribute("start") ?? 1) },
-            ...(cpr != null && cpr !== "4294967295" ? { charPrId: cpr } : {}),
-            offset: Number(h.getAttribute("textOffset")) || 0,
-            offsetPct: (h.getAttribute("textOffsetType") ?? "PERCENT") === "PERCENT",
-            autoIndent: h.getAttribute("autoIndent") !== "0",
-          })
+          levels.set(Number(h.getAttribute("level")) || 1, { text: h.textContent ?? "", format: h.getAttribute("numFormat") ?? "DIGIT", start: Number(h.getAttribute("start") ?? 1), ...headLook(h) })
         }
         numberings.set(id, levels)
       }
@@ -518,8 +533,9 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     if (g && autoTabPr.has(tab)) g.autoTabLeft = true
   }
   for (const [id, n] of paraNumber) {
-    const g = styles.paraGeom.get(id), levels = numberings.get(n.id), lv = levels?.get(n.level)
-    if (g && levels && lv) g.number = { id: n.id, level: n.level, heads: new Map([...levels].map(([k, v]) => [k, v.head])), ...(lv.charPrId != null ? { charPrId: lv.charPrId } : {}), offset: lv.offset, offsetPct: lv.offsetPct, autoIndent: lv.autoIndent }
+    const g = styles.paraGeom.get(id), heads = n.id !== undefined ? numberings.get(n.id) : undefined
+    if (g && n.id === undefined) g.outline = { level: n.level, defs: numberings }
+    else if (g && n.id !== undefined && heads?.has(n.level)) g.number = { id: n.id, level: n.level, heads }
   }
   for (const [id, b] of paraBullet) {
     const g = styles.paraGeom.get(id), bu = bullets.get(b)
