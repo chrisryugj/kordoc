@@ -193,15 +193,16 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
  * 한컴 2024 PDF 18~22쪽: 12행 병합 칸의 39행 표가 18~21쪽, 다음 부분 "【별표 2】" 는 22쪽. 부분 k 를 k 번째 틀에 두면 19쪽에 표와 겹쳤다)
  */
 export function spanPartStarts(c: CellModel, bs: ReturnType<typeof cellLineBoxes>, tops: number[], floatSpan?: CellFloatSpan): number[] {
-  const nParts = bs.length ? bs[bs.length - 1].part + 1 : 1
+  // 부분마다 첫 줄 자리(줄은 부분 차례대로 이어진다). 부분마다 모든 줄을 다시 훑으면 되돌아감이 많은 칸에서 줄 수의 제곱이었다
+  const firsts: number[] = []
+  bs.forEach((b, i) => { if (b.part === firsts.length) firsts.push(i) })
   const out = [0]
-  for (let k = 1; k < nParts; k++) {
-    const at = out[k - 1], nb = bs.find(b => b.part === k)
+  for (let k = 1; k < firsts.length; k++) {
+    const at = out[k - 1], nb = bs[firsts[k]]
     let next = at + 1
-    if (floatSpan && at < tops.length) for (const b of bs) {
-      if (b.part !== k - 1) continue
-      const f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
-      if (f && f.pages > 0) next = Math.max(next, at + f.pages + (nb && (tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
+    if (floatSpan && at < tops.length) for (let i = firsts[k - 1]; i < firsts[k]; i++) {
+      const b = bs[i], f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
+      if (f && f.pages > 0) next = Math.max(next, at + f.pages + ((tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
     }
     out.push(next)
   }
