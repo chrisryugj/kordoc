@@ -233,7 +233,7 @@ await markdownToHwpx(md, {
 
 ### Layout-preserving render
 
-Draws documents exactly as laid out, from the typesetting cache Hancom stores in HWPX (no Hancom on the server). Files without a cache (generated files) are typeset by the built-in reflow engine. Equation objects are not rendered yet.
+Draws documents exactly as laid out, from the typesetting cache Hancom stores in HWPX (no Hancom on the server). Files without a cache (generated files) are typeset by the built-in reflow engine. Equation objects are typeset (fractions, scripts, radicals, matrices) in the place of their stored box.
 
 ```typescript
 import { renderHwpxToSvg, renderDocument, extractRenderedRegions } from "kordoc"
