@@ -122,12 +122,40 @@ describe("HWPX 미기입 누름틀 안내문 — IR 에 표시, 마크다운에�
   })
 })
 
+/** 옛 꼴 명령(안내문;메모;)의 누름틀: 매개변수가 Command 하나뿐이다 (rhwp issue1893 "계급;발신명의자 계급;") */
+const oldClickHere = (command: string, value: string, dirty: "0" | "1"): string => clickHere("", value, dirty)
+  .replace(/<hp:stringParam name="Command".*<\/hp:stringParam>/, () => `<hp:stringParam name="Command">${command}</hp:stringParam>`)
+
+describe("옛 꼴 명령(안내문;메모;)의 누름틀도 같은 판정이다", () => {
+  const read = async (field: string) => (await parse(para(`<hp:t>소속 </hp:t>${field}<hp:t> 서명</hp:t>`)))
+
+  it("고친 적 없고 글이 첫 토큰과 같으면 뺀다. 블록 글에는 안내문 표시로 남는다", async () => {
+    for (const [command, guide] of [["죄명;", "죄명"], ["계급;발신명의자 계급;", "계급"], ["0000-000000;0000-000000\\;charshape=b;", "0000-000000"]]) {
+      const r = await read(oldClickHere(command, guide, "0"))
+      assert.ok(!r.markdown.includes(guide) && r.markdown.includes("소속") && r.markdown.includes("서명"), r.markdown)
+      assert.deepEqual(r.blocks[0].spans?.filter(s => s.placeholder).map(s => s.text), [guide])
+    }
+  })
+  it("토큰 안의 \\; 는 글자 ; 이다", async () => {
+    assert.ok(!(await read(oldClickHere("시·군\\;구;메모;", "시·군;구", "0"))).markdown.includes("시·군"))
+  })
+  it("글이 다르거나(메모와 같은 글 포함) 고친 필드면 둔다", async () => {
+    assert.ok((await read(oldClickHere("계급;발신명의자 계급;", "경감", "0"))).markdown.includes("경감"))
+    assert.ok((await read(oldClickHere("계급;발신명의자 계급;", "발신명의자 계급", "0"))).markdown.includes("발신명의자 계급"))
+    assert.ok((await read(oldClickHere("계급;발신명의자 계급;", "계급", "1"))).markdown.includes("계급"))
+  })
+  it("안내문이 빈 명령과, 안내문 항목이 없는 새 꼴 명령은 안내문이 없다", async () => {
+    assert.ok((await read(oldClickHere(";;", ";", "0"))).markdown.includes(";"))
+    assert.ok((await read(oldClickHere("Clickhere:set:24:HelpState:wstring:0:", "Clickhere:set:24:HelpState:wstring:0:", "0"))).markdown.includes("Clickhere"))
+  })
+})
+
 describe("patch — 미기입 누름틀 자리에 쓴 값은 누름틀에 채운다 (한글에서 눌러 입력한 것과 같은 꼴)", () => {
-  async function form(): Promise<Uint8Array> {
+  async function form(field = clickHere("여기에 입력", "여기에 입력", "0")): Promise<Uint8Array> {
     const zip = await JSZip.loadAsync(await markdownToHwpx("머리 문단\n\n성명 자리\n\n끝 문단"))
     const xml = await zip.file("Contents/section0.xml")!.async("string")
     assert.ok(xml.includes("<hp:t>성명 자리</hp:t>"))
-    zip.file("Contents/section0.xml", xml.replace("<hp:t>성명 자리</hp:t>", `<hp:t>성명 : </hp:t>${clickHere("여기에 입력", "여기에 입력", "0")}`))
+    zip.file("Contents/section0.xml", xml.replace("<hp:t>성명 자리</hp:t>", `<hp:t>성명 : </hp:t>${field}`))
     return zip.generateAsync({ type: "uint8array" })
   }
   const markdown = async (d: Uint8Array) => (await parseHwpxDocument(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer, { layoutTables: "keep" })).markdown
@@ -142,6 +170,14 @@ describe("patch — 미기입 누름틀 자리에 쓴 값은 누름틀에 채운
     const xml = await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string")
     assert.match(xml, /<hp:t>성명 : <\/hp:t><hp:ctrl><hp:fieldBegin [^>]*dirty="1"[^>]*>.*?<\/hp:fieldBegin><\/hp:ctrl><hp:t>홍길동<\/hp:t><hp:ctrl><hp:fieldEnd /s)
     assert.ok(!xml.includes("여기에 입력</hp:t>"))
+  })
+
+  it("옛 꼴 명령의 누름틀도 같다", async () => {
+    const src = await form(oldClickHere("여기에 입력;이름을 적는 자리;", "여기에 입력", "0"))
+    const r = await patchHwpx(src, (await markdown(src)).replace("성명 :", "성명 : 홍길동"))
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    const xml = await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string")
+    assert.match(xml, /<hp:fieldBegin [^>]*dirty="1"[^>]*>.*?<\/hp:fieldBegin><\/hp:ctrl><hp:t>홍길동<\/hp:t><hp:ctrl><hp:fieldEnd /s)
   })
 
   it("누름틀만 든 표 칸(마크다운에선 빈칸)에 쓴 값도 누름틀에 채운다", async () => {

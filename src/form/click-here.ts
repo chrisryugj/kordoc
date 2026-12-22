@@ -22,6 +22,7 @@ import { normalizeLabel, type ValueCursor } from "./match.js"
 import type { FormField } from "../types.js"
 import { precheckZipSize } from "../utils.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
+import { clickHereCommandGuide } from "../shared/field-command.js"
 
 /** 문서에서 발견한 누름틀 필드 */
 export interface ClickHereField {
@@ -57,17 +58,14 @@ function attrOf(attrs: string, name: string): string | undefined {
   return m ? m[1] : undefined
 }
 
-/** Clickhere Command 파라미터에서 안내문 추출 — `Direction:wstring:<N>:` 뒤 N자(UTF-16) */
+/** 누름틀의 안내문: 파서(section-nodes clickHereGuide)와 같은 순서로 stringParam Direction, 없으면 Command 의 안내문 */
 function extractPlaceholder(fieldBeginXml: string): string | undefined {
-  // 파서(section-walker clickHereGuide)와 같은 순서 — stringParam Direction, 없으면 Command 의 Direction
-  const d = fieldBeginXml.match(/<(?:[A-Za-z0-9_]+:)?stringParam\b[^>]*\bname="Direction"[^>]*>([^<]*)</)
-  if (d) return decodeXmlEntities(d[1]) || undefined
-  const m = fieldBeginXml.match(/Direction:wstring:(\d+):/)
-  if (!m) return undefined
-  const start = (m.index ?? 0) + m[0].length
-  const n = parseInt(m[1], 10)
-  if (!Number.isFinite(n) || n < 0 || n > 1000) return undefined
-  return decodeXmlEntities(fieldBeginXml.slice(start, start + n))
+  const param = (name: string): string | undefined => {
+    const m = fieldBeginXml.match(new RegExp(`<(?:[A-Za-z0-9_]+:)?stringParam\\b[^<>]*\\bname="${name}"[^<>]*>([^<]*)<`))
+    return m ? decodeXmlEntities(m[1]) : undefined
+  }
+  const direction = param("Direction")
+  return direction !== undefined ? direction || undefined : clickHereCommandGuide(param("Command") ?? "")
 }
 
 /** 사이 영역의 표시 텍스트 — 태그 제거, lineBreak/br→\n, tab→\t */

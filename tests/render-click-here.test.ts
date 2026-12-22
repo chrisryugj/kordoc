@@ -52,6 +52,13 @@ describe("render: 값을 안 채운 누름틀", () => {
     const other = field(1, "번호", "번호").replace('type="CLICK_HERE"', 'type="USER_INFO"')
     assert.deepEqual((await drawn(other + text("끝"))).map(t => t[1]), ["번호", "끝"])
   })
+  it("옛 꼴 명령(안내문;메모;)도 같다", async () => {
+    const old = (command: string, value: string, attrs = 'dirty="0"'): string => field(1, "", value, attrs, false)
+      .replace(/(name="Command">).*?(<\/hp:stringParam>)/, (_, a: string, b: string) => a + command + b)
+    assert.deepEqual(await drawn(text("제") + old("0000-000000;0000-000000\\;charshape=b;", "0000-000000") + text("호")), [[10, "제"], [19.72, "호"]])
+    assert.deepEqual((await drawn(old("계급;발신명의자 계급;", "경감") + text("끝"))).map(t => t[1]), ["경감", "끝"])
+    assert.deepEqual((await drawn(old("계급;발신명의자 계급;", "계급", 'dirty="1"') + text("끝"))).map(t => t[1]), ["계급", "끝"])
+  })
   const open = (id: number, guide: string): string => field(id, guide, "").replace(/<hp:run charPrIDRef="0"><hp:ctrl><hp:fieldEnd.*$/, "")
   const end = (id: number | string): string => run(`<hp:ctrl><hp:fieldEnd beginIDRef="${id}"/></hp:ctrl>`)
   it("필드 둘이 엇갈려 끝나도 제 시작과 짝짓는다", async () => {

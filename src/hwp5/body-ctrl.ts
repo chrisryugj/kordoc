@@ -3,6 +3,7 @@
 import {
   TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_LIST_HEADER, TAG_MEMO_LIST, fileTimeText, extractText, type HwpRecord,
 } from "./record.js"
+import { clickHereCommandGuide, firstCommandToken } from "../shared/field-command.js"
 import type { MemoNote } from "../types.js"
 import type { Hwp5Ctx, ParsedCtrl } from "./body-state.js"
 
@@ -133,20 +134,12 @@ export function applyFieldEffect(ctrl: ParsedCtrl): void {
 export function unfilledClickHereGuide(ctrlData: Buffer): string | undefined {
   if (ctrlData.length < 8 || normalizeCtrlId(ctrlData.readUInt32LE(0)) !== FIELD_CLK || ctrlData.readUInt32LE(4) & (1 << 15)) return undefined
   const command = parseFieldCommand(ctrlData)
-  return command ? clickHereGuide(command) : undefined
+  return command ? clickHereCommandGuide(command) : undefined
 }
 
 /** 누름틀 값 자리 글이 안내문 그대로인가 (끝 공백 차이는 같다고 본다) */
 export function isClickHereGuideText(text: string, guide: string): boolean {
   return text === guide || text.trimEnd() === guide
-}
-
-/** 누름틀 command 의 안내문 — `Direction:wstring:<N>:` 뒤 N자 (UTF-16) */
-function clickHereGuide(command: string): string | undefined {
-  const m = /Direction:wstring:(\d+):/.exec(command)
-  if (!m) return undefined
-  const start = m.index + m[0].length
-  return command.slice(start, start + Number(m[1])) || undefined
 }
 
 /** 필드 CTRL_HEADER 데이터에서 command 추출 — ctrl_id(4) + 속성(4) + 기타(1) + len(u16) + UTF-16LE */
@@ -162,17 +155,6 @@ function parseFieldCommand(data: Buffer): string | null {
 
 /** %hlk command에서 URL 추출 — 첫 ';' 구분 토큰 ('\;' 이스케이프 존중). mailto/책갈피(#) 포함 */
 function hyperlinkUrlFromCommand(command: string): string | null {
-  let url = ""
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === "\\" && i + 1 < command.length) {
-      url += command[i + 1]
-      i++
-      continue
-    }
-    if (c === ";") break
-    url += c
-  }
-  url = url.trim()
+  const url = firstCommandToken(command).trim()
   return url.length > 0 && url.length < 2000 ? url : null
 }
