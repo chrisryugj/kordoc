@@ -379,8 +379,21 @@ export function ringBullet(gray: Uint8Array, w: number, h: number, ink: InkStats
     const d = Math.abs((c.x0 + c.x1) / 2 - cx)
     if (c.y1 - c.y0 >= bh * 0.3 && d < bestD) { bestD = d; best = c }
   }
-  if (!best) return null
-  const c = best, cw = c.x1 - c.x0, ch = c.y1 - c.y0
+  return best && classifyRing(best, label, w, bandT, bh)
+}
+
+/** 숫자 0을 ○로 바꾸지 않도록 줄 머리의 서로 다른 두 성분이 비슷한 폭의 가는 고리인지 확인한다. */
+export function leadingRingPair(gray: Uint8Array, w: number, h: number, ink: InkStats): boolean {
+  if (h < 10) return false
+  const { comps, label } = components(gray, w, h, ink, "tight")
+  const [a, b] = comps.filter(c => c.y1 - c.y0 >= h * 0.6).sort((a, b) => a.x0 - b.x0)
+  if (!b || a.x0 > h * 0.2 || b.x0 < a.x1 || b.x0 > h * 1.2) return false
+  if (Math.abs((a.x1 - a.x0) - (b.x1 - b.x0)) > h * 0.1) return false
+  return [a, b].every(c => classifyRing(c, label, w, 0, h) === "○")
+}
+
+function classifyRing(c: Comp, label: Int32Array, w: number, bandT: number, bh: number): "\u25cb" | "\u3147" | "o" | null {
+  const cw = c.x1 - c.x0, ch = c.y1 - c.y0
   if (cw < ch * 0.85 || cw > ch * 1.2) return null
   const runs = (xs: number[], at: (k: number) => boolean) => {
     let n = 0, len = 0, mx = 0, mn = Infinity

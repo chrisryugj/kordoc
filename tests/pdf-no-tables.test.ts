@@ -244,15 +244,33 @@ describe("PDF 텍스트 워터마크와 표 읽기 순서 (OCR 끔)", () => {
     assert.equal(doc.pages?.[0].markdown, doc.markdown)
   })
 
-  it("본문을 가로지르는 반투명 대각선 문구는 표와 분리한다", async () => {
+  it("스캔 첫 줄에서 찾은 숫자 워터마크도 같은 문단 끝의 쪽번호와 구분한다", async () => {
+    const doc = await parsePdfDocument(buildSyntheticPdf(scan + watermark.replace("DRAFT", "- 12 -")), {
+      ocrWatermark: true, ocr: async () => "- 12 -\nScanned body.\n- 12 -",
+    })
+    assert.equal(doc.markdown, "- 12 -\nScanned body.")
+    assert.equal(doc.pages?.[0].markdown, doc.markdown)
+  })
+
+  it("워터마크가 줄표 하나여도 스캔의 다음 줄 쪽번호를 함께 남기지 않는다", async () => {
+    const doc = await parsePdfDocument(buildSyntheticPdf(scan + watermark.replace("DRAFT", "-")), {
+      ocrWatermark: true, ocr: async () => "-\n- 12 -\nScanned body.",
+    })
+    assert.equal(doc.markdown, "-\nScanned body.")
+    assert.equal(doc.pages?.[0].markdown, doc.markdown)
+  })
+
+  it("본문을 가로지르는 반투명 대각선 문구는 OCR 설정과 무관하게 표와 분리한다", async () => {
     const clean = await read(body)
     const mark = untagged("DRAFT")
     for (const stream of [mark + body, body + mark, body + "q 2.12 -2.12 2.12 2.12 145 650 cm /Fade gs /Mark Do Q\n"]) {
       const bytes = buildSyntheticPdf(stream, form)
-      const doc = await parsePdfDocument(bytes, { ocr: false })
-      assert.equal(doc.markdown, "DRAFT\n\n" + clean.markdown)
-      assert.deepEqual(doc.blocks.slice(1), clean.blocks)
-      assert.equal(doc.pageQuality?.[0]?.textChars, 54)
+      for (const ocrWatermark of [undefined, false, true]) {
+        const doc = await parsePdfDocument(bytes, { ocr: false, ocrWatermark })
+        assert.equal(doc.markdown, "DRAFT\n\n" + clean.markdown)
+        assert.deepEqual(doc.blocks.slice(1), clean.blocks)
+        assert.equal(doc.pageQuality?.[0]?.textChars, 54)
+      }
     }
   })
 

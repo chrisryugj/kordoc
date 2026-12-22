@@ -290,6 +290,50 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Uint
   return assemblePng(width, height, deflateSync(pngScanlines(width, height, rgba, 4)))
 }
 
+const SCAN_DEFLATE = { level: 5 }
+
+/** 보정본의 16곳에서 zlib 창 한 개(32 KiB)만큼 뽑아 세로 차분(Up)이 유리한지 본다. */
+function preferUpFilter(pixels: Uint8Array, stride: number): boolean {
+  const size = 32 * 1024, block = size / 16
+  if (pixels.length - stride < size) return false
+  const sample = new Uint8Array(size), delta = new Uint8Array(size)
+  let changed = 0
+  for (let i = 0; i < size; i += block) {
+    const offset = stride + 4 * Math.floor((pixels.length - stride - block) * (i + block / 2) / (size * 4))
+    sample.set(pixels.subarray(offset, offset + block), i)
+    for (let j = 0; j < block; j++) {
+      delta[i + j] = sample[i + j] - pixels[offset + j - stride]
+      if (delta[i + j]) changed++
+    }
+  }
+  // 단색 여백이 많으면 비교 압축도 생략한다. 표본 오차를 감안해 5% 이상 작아져야 바꾼다.
+  return changed > size / 4 && deflateSync(delta, SCAN_DEFLATE).length <= deflateSync(sample).length * 0.95
+}
+
+/** 보정할 때만 PNG 스캔라인의 뒤쪽을 RGBA 사본으로 빌려 쓴다. */
+export function encodeEditedPng(width: number, height: number,
+  edit: (copy: (source: Uint8Array) => Uint8Array) => Uint8Array): Uint8Array {
+  let raw: Uint8Array | undefined
+  const pixels = edit(source => {
+    raw = new Uint8Array(pngScanlineBytes(width, height))
+    const copy = raw.subarray(height)
+    copy.set(source.subarray(0, copy.length))
+    return copy
+  })
+  if (!raw || pixels.buffer !== raw.buffer) return encodePng(width, height, pixels)
+  const stride = width * 4
+  const up = preferUpFilter(pixels, stride)
+  // 참조할 윗행을 덮지 않도록 끝에서부터 차분한다. 첫 행은 그대로 둔다.
+  if (up) for (let p = pixels.length - 1; p >= stride; p--) pixels[p] -= pixels[p - stride]
+  // 앞에 남긴 height 바이트를 각 행의 필터 바이트로 나눈다. 위에서부터 옮기면 다음 행은 덮지 않는다.
+  for (let y = 0; y < height; y++) {
+    const src = height + y * stride, dst = y * (stride + 1)
+    raw[dst] = up && y > 0 ? 2 : 0
+    raw.copyWithin(dst + 1, src, src + stride)
+  }
+  return assemblePng(width, height, deflateSync(raw, up ? SCAN_DEFLATE : undefined))
+}
+
 /** PDF 전용 — 같은 스캔라인을 zlib 스레드 풀에서 압축하고, 실패하면 동기로 다시 시도한다 */
 export async function encodePngAsync(width: number, height: number, pixels: Uint8Array | Uint8ClampedArray, channels: 3 | 4 = 4): Promise<Uint8Array> {
   const raw = pngScanlines(width, height, pixels, channels)

@@ -267,6 +267,12 @@ export function rotateQuarter(rgba: Uint8Array, width: number, height: number, r
   return { rgba: out, width: height, height: width }
 }
 
+/** 워터마크 보정이 없으면 원본과 인식 입력이 같은 버퍼다. 한 번만 돌리고 그 관계를 유지한다. */
+export function rotateOcrPage(rgba: Uint8Array, input: Uint8Array, width: number, height: number, rot: 90 | 180 | 270) {
+  const page = rotateQuarter(rgba, width, height, rot)
+  return { ...page, input: input === rgba ? page.rgba : rotateQuarter(input, width, height, rot).rgba }
+}
+
 /**
  * 중심 기준 회전 (deg, 양수 = 화면상 반시계), 같은 캔버스 크기, bilinear, 바깥 흰색.
  * 출력 픽셀 (x,y) 는 입력의 역회전 위치에서 표본.

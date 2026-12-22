@@ -7,11 +7,106 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { closeOpenTableEdges, preprocessLines } from "../src/pdf/line-detector.js"
+import { PageArtwork } from "../src/ocr/page-artwork.js"
+import { closeOpenTableEdges, extractLines, preprocessLines } from "../src/pdf/line-detector.js"
 import type { LineSegment } from "../src/pdf/line-detector.js"
+import { OPS } from "../src/pdf/ops.js"
 
 const h = (y: number): LineSegment => ({ x1: 100, y1: y, x2: 500, y2: y, lineWidth: 0.5 })
 const v = (x: number, y1: number, y2: number): LineSegment => ({ x1: x, y1, x2: x, y2, lineWidth: 0.5 })
+
+describe("extractLines — 같은 색 채움에 가려진 괘선", () => {
+  function drawing() {
+    const ops: number[] = [], args: unknown[][] = []
+    function fill(...boxes: number[][]) {
+      ops.push(OPS.constructPath, OPS.fill)
+      args.push([boxes.map(() => OPS.rectangle), boxes.flat()], [])
+    }
+    return { ops, args, fill }
+  }
+
+  it("기운 칸은 복원하고 같은 색 글자 윤곽에 나란한 획은 보정한 채 둔다", () => {
+    for (const neighbor of ["없음", "앞", "뒤", "다른 색", "멀리", "수평"]) {
+      const rise = neighbor === "수평" ? 0 : 1
+      const art = new PageArtwork(64, 64)
+      const draw = (points: number[], shade = 204) => {
+        const path = [OPS.moveTo, ...new Array(points.length / 2 - 1).fill(OPS.lineTo), OPS.closePath]
+        return extractLines([OPS.setFillRGBColor, OPS.constructPath, OPS.fill],
+          [[shade, shade, shade], [path, points], []], art.fill)
+      }
+      const outline = () => {
+        const y = neighbor === "멀리" ? 46 : 33
+        draw([16, y, 40, y, 40, y + 4, 20, y + 4, 20, y + 12, 16, y + 12], neighbor === "다른 색" ? 180 : 204)
+      }
+      if (neighbor === "앞") outline()
+      const { fillRects } = draw([16, 24, 40, 24 + rise, 40, 30 + rise, 16, 30])
+      if (neighbor !== "없음" && neighbor !== "앞") outline()
+      assert.equal(fillRects.length, 1) // 표 추출에는 기존 기울기 허용 오차를 쓴다.
+      assert.ok(art.prepare([]))
+      const data = new Uint8Array(64 * 64 * 4).fill(255)
+      const out = data.slice()
+      for (let x = 16; x < 40; x++) {
+        const top = 34 - (x >= 28 ? rise : 0)
+        for (let y = top; y < top + 6; y++) data.set([204, 204, 204], (y * 64 + x) * 4)
+      }
+      art.keepShading(data, out, 64, 64)
+      if (neighbor === "앞" || neighbor === "뒤") assert.ok(out.every(v => v === 255), neighbor)
+      else assert.deepEqual(out, data, neighbor)
+    }
+  })
+
+  it("작은 사각형이 많은 그림에서 매번 앞의 모든 사각형을 읽지 않는다", () => {
+    const { ops, args, fill } = drawing()
+    const count = 2048
+    for (let i = 0; i < count; i++) fill([(i % 64) * 9, Math.floor(i / 64) * 9, 5, 5])
+    // 벽시계 대신 채움 좌표를 읽은 횟수를 센다. 이전 전수 비교는 x1만 400만 번 넘게 읽었다.
+    let reads = 0
+    const { fillRects } = extractLines(ops, args, r => {
+      assert.ok(!Array.isArray(r))
+      const x = r.x1
+      Object.defineProperty(r, "x1", { get() { reads++; return x } })
+    })
+    assert.equal(fillRects.length, count)
+    assert.ok(reads < count * 256, `왼쪽 좌표를 ${reads}번 읽음`)
+  })
+
+  it("색과 그리기 순서, 0.5pt 경계와 넓은 채움을 구별한다", () => {
+    const { ops, args, fill } = drawing()
+    for (let i = 0; i < 300; i++) fill([i * 8, 400, 5, 5])
+    fill([32.25, 32.25, 15.125, 8])
+    fill([31.75, 31.75, 16.125, 1]) // 양끝이 허용 오차에 걸림
+    fill([31.625, 33, 16, 1]) // 왼쪽이 오차 밖
+    fill([100, 40, 32, 10], [101, 44, 25, 1]) // 같은 경로끼리는 가리지 않음
+    fill([101, 47, 25, 1])
+    fill([5000, 100, -10000, 20])
+    fill([-34, 106, 22, 1])
+    fill([-64, 140, 23, 600])
+    fill([-60, 200, 18, 1])
+    ops.push(OPS.setFillRGBColor)
+    args.push([0, 0, 180])
+    fill([32, 37, 15, 1]) // 다른 색
+    const { horizontals } = extractLines(ops, args)
+    const rules = horizontals.filter(l => l.y1 % 1 === 0.5).map(l => [l.x1, l.y1, l.x2])
+    assert.deepEqual(rules, [[31.625, 33.5, 47.625], [101, 44.5, 126], [32, 37.5, 47]])
+  })
+
+  it("먼저 칠한 배경 뒤에 쌓인 사각형과 두 축 모두 긴 채움을 찾는다", () => {
+    const { ops, args, fill } = drawing()
+    fill([0, 0, 800, 600])
+    for (let i = 0; i < 300; i++) fill([i, 100, 12, 8])
+    fill([780, 100, 20.5, 8])
+    fill([785, 101, 16, 1]) // 첫 배경 밖으로 1pt 나와도 직전 채움에 가려짐
+    fill([-32.25, -40, 26, 7.5])
+    fill([-32, -32, 21, 0.25]) // 왼쪽 아래는 경계에 있지만 윗변은 허용 오차 밖
+    fill([-32, -33, 21, 1]) // 윗변이 정확히 경계
+    fill([100, 101, 15, 1])
+    fill([-1e9, -1e9, 2e9, 2e9])
+    fill([-99, -200, 100, 1])
+    const { horizontals } = extractLines(ops, args)
+    const lines = horizontals.filter(l => l.y1 % 1 !== 0).map(l => [l.x1, l.y1, l.x2])
+    assert.deepEqual(lines, [[-32.25, -32.5, -6.25], [-32, -31.875, -11]])
+  })
+})
 
 describe("closeOpenTableEdges — 상하 스택 표 용접 방지", () => {
   it("스택된 두 개방변 표를 사이 본문 관통 테두리로 용접하지 않는다", () => {

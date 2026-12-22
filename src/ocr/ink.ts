@@ -66,9 +66,10 @@ export type Comp = { x0: number; x1: number; y0: number; y1: number; id: number 
 /**
  * 글자 잉크 연결 성분(8-이웃) — 성분마다 bbox, label 은 픽셀별 성분 번호(0 = 배경). 박스를 관통하는 칸 경계
  * 괘선 성분(박스 높이·폭의 85%+, inkBounds 와 같은 기준)은 글자가 아니라 뺀다 — 괘선이 가장 큰 성분이 되면
- * 글자 높이가 부풀어 숫자들이 "점"으로 잡혔다(goesan-budget-2013 두 칸을 문 박스 "8,000 │ 1,000")
+ * 글자 높이가 부풀어 숫자들이 "점"으로 잡혔다(goesan-budget-2013 두 칸을 문 박스 "8,000 │ 1,000").
+ * 잉크 외곽에 맞춘 상자(tight)에서는 글자도 높이를 다 채우므로 폭으로만 괘선을 거른다.
  */
-export function components(gray: Uint8Array, w: number, h: number, ink: InkStats): { comps: Comp[]; label: Int32Array } {
+export function components(gray: Uint8Array, w: number, h: number, ink: InkStats, crop: "detected" | "tight" = "detected"): { comps: Comp[]; label: Int32Array } {
   const isInk = (v: number) => (ink.darkInk ? v <= ink.threshold : v > ink.threshold)
   const comps: Comp[] = []
   const label = new Int32Array(w * h)
@@ -92,7 +93,7 @@ export function components(gray: Uint8Array, w: number, h: number, ink: InkStats
         if (!label[q] && isInk(gray[q])) { label[q] = c.id; stack.push(q) }
       }
     }
-    if (c.y1 - c.y0 < h * 0.85 && c.x1 - c.x0 < w * 0.85) comps.push(c)
+    if ((crop === "tight" || c.y1 - c.y0 < h * 0.85) && c.x1 - c.x0 < w * 0.85) comps.push(c)
   }
   return { comps, label }
 }

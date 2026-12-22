@@ -12,6 +12,8 @@
  * - 페이지 단위 실패는 본문 오염 대신 warnings(OCR_FAILED) 로 기록하고 계속.
  */
 
+import { orderWatermarkRows, restoreWatermarkLeads } from "./watermark-lines.js"
+import { WatermarkFilter } from "./watermark.js"
 import { splitStackedOcrRows, unframeOcrLayoutTables } from "./ocr-stacked-rows.js"
 import { splitOcrNameValueColumns } from "./ocr-name-value-columns.js"
 import type { IRBlock, OcrLine, OcrPageLines, OcrProvider, ParseOptions, ParseWarning } from "../types.js"
@@ -20,8 +22,8 @@ import type { LineSegment } from "../pdf/line-types.js"
 import { extractPageBlocksWithLines } from "../pdf/page-blocks.js"
 import { UNRULED_REGION_TABLES } from "../pdf/ocr-region-merge.js"
 import { detectRulingLines, rulingToPdfLines, type RulingLines } from "./ruling-lines.js"
-import { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
-import { deskewPage, rotateQuarter, verticalsStraightened } from "./deskew.js"
+import { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type PageRecognizer, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
+import { deskewPage, rotateOcrPage, verticalsStraightened } from "./deskew.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
 import { copyOcrTextGaps, ocrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 import { escapeLiteralDollar } from "../table/builder.js"
@@ -53,6 +55,7 @@ export type OcrMode = "builtin" | OcrProvider
 
 /** 내장 엔진 설정 — 모델 선택·튜닝·줄 내보내기 (ParseOptions 의 ocrDet·ocrDetLongSide·ocrRec·ocrRecDict·ocrLines) */
 export interface BuiltinOcrConfig {
+  watermark?: boolean
   models: OcrModelSelection
   tuning: Readonly<OcrTuning>
   /** 줄 내보내기 — undefined 면 끔(종전과 같은 일만 한다) */
@@ -89,12 +92,13 @@ const DEFAULT_BUILTIN_OCR_FETCH: Readonly<BuiltinOcrConfig> = Object.freeze({ ..
 
 /** ParseOptions → 내장 엔진 설정. 옵션이 없으면 기본 설정 객체 그대로. 잘못된 옵션은 throw — parse() 는 먼저 걸러 실패 결과로 낸다 */
 export function builtinOcrConfig(o: ParseOptions | undefined): Readonly<BuiltinOcrConfig> {
-  if (!o || (o.ocrDet === undefined && o.ocrDetLongSide === undefined && o.ocrRec === undefined && o.ocrRecDict === undefined && !o.ocrLines)) return o?.ocr ? DEFAULT_BUILTIN_OCR_FETCH : DEFAULT_BUILTIN_OCR
+  if (!o || (o.ocrWatermark === undefined && o.ocrDet === undefined && o.ocrDetLongSide === undefined && o.ocrRec === undefined && o.ocrRecDict === undefined && !o.ocrLines)) return o?.ocr ? DEFAULT_BUILTIN_OCR_FETCH : DEFAULT_BUILTIN_OCR
   const bad = validateOcrOptions(o)
   if (bad) throw new KordocError(bad)
   const models = resolveOcrModels(o)
   return {
     models,
+    ...(o.ocrWatermark ? { watermark: true } : {}),
     ...(o.ocrRec === "auto" ? { handwriting: handwritingFallbackModels(models), autoRec: AUTO_REC }
       : o.ocrRec === undefined ? { handwriting: handwritingFallbackModels(models), autoRec: o.ocr ? { ...DEFAULT_AUTO_REC, fetch: true as const } : DEFAULT_AUTO_REC } : {}),
     tuning: o.ocrDetLongSide === undefined && !o.ocrLineCandidates && !o.ocrChars ? DEFAULT_OCR_TUNING
@@ -106,7 +110,7 @@ export function builtinOcrConfig(o: ParseOptions | undefined): Readonly<BuiltinO
 
 /** 쪽 인식 — 손글씨 rec 가 있으면(기본·`ocrRec: "auto"`) 확신도 낮은 쪽을 손글씨 rec 로 다시 읽어 더 확신하는 쪽을 쓴다(stats 도 고른 쪽 것으로) */
 export async function recognizeOcrPage(
-  engine: Awaited<ReturnType<typeof getOcrEngine>>, config: Readonly<BuiltinOcrConfig>, tuning: Readonly<OcrTuning>,
+  engine: PageRecognizer, config: Readonly<BuiltinOcrConfig>, tuning: Readonly<OcrTuning>,
   rgba: Uint8Array, width: number, height: number, stats: OcrPageStats,
   cellRules?: Array<{ x1: number; y1: number; y2: number; thicknessPx: number }>, rowRules?: Array<{ x1: number; x2: number; y1: number; thicknessPx: number }>,
 ): Promise<OcrItem[]> {
@@ -188,9 +192,10 @@ export function toOcrLine(it: OcrItem, dropped = false): OcrLine {
 
 /** 쪽 줄 묶음 — 블록에 쓴 줄 + (all) 버린 줄을 위→아래, 왼→오른 순으로 */
 export function pageLines(pageNumber: number, width: number, height: number, scale: number, deskewAngle: number,
-  kept: OcrItem[], dropped: OcrItem[] = [], regionsOnly = false, dewarp?: OcrPageLines["dewarp"]): OcrPageLines {
+  kept: OcrItem[], dropped: OcrItem[] = [], regionsOnly = false, dewarp?: OcrPageLines["dewarp"], filtered = false): OcrPageLines {
   const lines = [...kept.map(it => toOcrLine(it)), ...dropped.map(it => toOcrLine(it, true))]
     .sort((a, b) => (a.box.y - b.box.y) || (a.box.x - b.box.x))
+  if (filtered) orderWatermarkRows(lines)
   return { pageNumber, width, height, scale, deskewAngle, ...(dewarp ? { dewarp } : {}), ...(regionsOnly ? { regionsOnly: true as const } : {}), lines }
 }
 
@@ -257,6 +262,7 @@ export async function runPdfOcr(
   const pdfium = await pdfiumMod.PDFiumLibrary.init()
   const doc = await pdfium.loadDocument(new Uint8Array(buffer))
   try {
+    const filter = config.watermark ? new WatermarkFilter() : undefined
     let done = 0
     // 대상 쪽만 연다 — doc.pages() 는 모든 쪽을 불러오고, 쪽은 render() 가 끝에서만 닫아 대상 밖 쪽이 문서를 닫을 때까지 남았다
     // (changwon 328쪽 문서의 한 쪽 OCR: 6ms·26MB → 전 쪽 순회 970ms·330MB). pdfium 쪽 번호는 0-based — 대외 계약(1-based)으로 환산
@@ -266,7 +272,7 @@ export async function runPdfOcr(
       onProgress?.(++done, targets.size)
       try {
         const { blocks, lines, raster } = await withPageTimeout(
-          ocrOnePage(page, pageNo, mode, engine, warnings, detectTables, vectorOps?.get(pageNo), imageRegions?.get(pageNo), config, !!rastersOut),
+          ocrOnePage(page, pageNo, mode, engine, warnings, detectTables, vectorOps?.get(pageNo), imageRegions?.get(pageNo), config, !!rastersOut, filter),
           PAGE_TIMEOUT_MS,
           `OCR 페이지 ${pageNo} 타임아웃 (${PAGE_TIMEOUT_MS / 1000}초)`,
           gate,
@@ -291,10 +297,10 @@ export async function runPdfOcr(
 }
 
 export async function ocrOnePage(
-  page: import("@hyzyla/pdfium").PDFiumPage,
+  page: Pick<import("@hyzyla/pdfium").PDFiumPage, "getOriginalSize" | "render">,
   pageNo: number,
   mode: OcrMode,
-  engine: Awaited<ReturnType<typeof getOcrEngine>> | null,
+  engine: PageRecognizer | null,
   warnings: ParseWarning[],
   detectTables: boolean,
   vectorOps?: PageOps,
@@ -302,6 +308,7 @@ export async function ocrOnePage(
   config: Readonly<BuiltinOcrConfig> = DEFAULT_BUILTIN_OCR,
   /** 읽은 래스터도 돌려준다 (pageImages) */
   wantRaster = false,
+  filter?: WatermarkFilter,
 ): Promise<{ blocks: IRBlock[]; lines?: OcrPageLines; raster?: PageRaster }> {
   let { originalWidth: pdfW, originalHeight: pdfH } = page.getOriginalSize()
   const renderScale = Math.min(OCR_RENDER_SCALE, Math.sqrt(MAX_OCR_PIXELS / Math.max(1, pdfW * pdfH)))
@@ -331,27 +338,31 @@ export async function ocrOnePage(
     let ruling = vectorOps ? undefined : detectRulingLines(upright, rw, rh, rh / pdfH, { slopeTolerant: angle === 0 && verticalsStraightened(dewarp, rh) })
     // 그림 영역만 읽는 쪽은 표 행 경계 보강선(isolated)을 뺀다 — 도해 상자·화살표 선이 행 경계로 잡혀 이름표 읽기 순서가 흔들렸다(ODL 055 팜유 흐름도)
     if (ruling && regions) ruling = { ...ruling, horizontals: ruling.horizontals.filter(h => !h.isolated) }
+    let input = filter && !regions && !vectorOps ? filter.apply(upright, rw, rh) : upright
     // 눕힌 쪽 판정은 쪽 래스터 전체를 읽을 때만 — 벡터 글자 쪽은 벡터 괘선, 그림 영역은 PDF 좌표를 그대로 써야 한다
-    const tuning = regions ? regionTuning(config.tuning) : vectorOps ? { ...config.tuning, orientPage: false } : config.tuning
+    const tuning = regions ? regionTuning(config.tuning) : vectorOps ? { ...config.tuning, orientPage: false }
+      : input !== upright ? { ...config.tuning, retryWatermarkRows: true } : config.tuning
     // 검출 박스가 표 칸 경계를 가로지르면 그 선에서 가른다 — 연한 칸 구분선(cellDividers)만이 아니라 진한 칸 경계도. 촘촘한 표에서
     // 검출기가 이웃 칸 글을 한 줄로 묶었다(검정고시 계획 과목 표). 칸 경계 = 위아래 끝이 모두 가로 괘선에 닿는 세로선 — 끝이 떠 있는
     // 여백선·단 구분선은 글줄을 가르면 안 된다(속기록 2단)
     // 위아래 두 행을 한 박스로 묶은 검출도 그 사이 행 경계(양끝이 세로 괘선에 닿는 가로선)에서 가른다
-    let items = await recognizeOcrPage(engine!, config, tuning, upright, rw, rh, stats, ruling ? [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)] : undefined,
+    let items = await recognizeOcrPage(engine!, config, tuning, input, rw, rh, stats, ruling ? [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)] : undefined,
       ruling ? cellEdgeHorizontals(ruling) : undefined)
     // 가로 표를 눕혀 찍은 쪽 — 래스터를 세워 괘선부터 다시 읽는다. 쪽 가로·세로도 바꿔 블록 상자는 세운 쪽 기준이다
     if (stats.pageRotation) {
-      ({ rgba: upright, width: rw, height: rh } = rotateQuarter(upright, rw, rh, stats.pageRotation));
-      [pdfW, pdfH] = [pdfH, pdfW]
+      ({ rgba: upright, input, width: rw, height: rh } = rotateOcrPage(upright, input, rw, rh, stats.pageRotation))
+      ;[pdfW, pdfH] = [pdfH, pdfW]
       delete stats.pageRotation
       // 편 기준점은 세우기 전 행 기준이라 세운 래스터 좌표에 맞지 않는다 — 싣지 않는다
       dewarp = undefined
       ruling = detectRulingLines(upright, rw, rh, rh / pdfH)
-      items = await recognizeOcrPage(engine!, config, { ...tuning, orientPage: false }, upright, rw, rh, stats,
+      items = await recognizeOcrPage(engine!, config, { ...tuning, orientPage: false }, input, rw, rh, stats,
         [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)], cellEdgeHorizontals(ruling))
     }
     // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다(empty-cell-rescue). 그림 영역·벡터 글자 쪽은 쪽 래스터를 다 읽지 않는다
     if (ruling && !regions && !vectorOps && config.tuning.postprocess) items = [...items, ...await rescueEmptyCells(engine!, tuning, upright, rw, rh, ruling, items)]
+    const filtered = input !== upright && config.tuning.postprocess
+    if (filtered) restoreWatermarkLeads(items, upright, rw)
     if (stats.droppedLowConf > 0) {
       warnings.push({
         page: pageNo,
@@ -367,8 +378,8 @@ export async function ocrOnePage(
     // 줄 좌표의 기준 래스터 — 기울기·눕힌 페이지를 바로잡은 것
     const withLines = (blocks: IRBlock[], kept: OcrItem[], regionsOnly = false) => {
       if (wantRaster) swapRedBlue(upright)
-      const raster = wantRaster ? { raster: { data: upright, width: rw, height: rh } } : undefined
-      return config.lines ? { blocks, lines: pageLines(pageNo, rw, rh, scale, angle, kept, stats.dropped, regionsOnly, dewarp), ...raster } : { blocks, ...raster }
+      const raster = wantRaster ? { raster: { data: upright, width: rw, height: rh, transformed: upright !== rgba } } : undefined
+      return config.lines ? { blocks, lines: pageLines(pageNo, rw, rh, scale, angle, kept, stats.dropped, regionsOnly, dewarp, filtered), ...raster } : { blocks, ...raster }
     }
     // 텍스트층이 있는 쪽의 그림 영역만 읽을 때는 영역마다 그 안 글줄로 따로 블록을 만든다 — 쪽 전체로 묶으면 본문 줄과 그림 글이
     // 한 문단으로 합쳐져 영역 판정(mergeOcrImageRegions)에서 빠진다
@@ -435,7 +446,7 @@ export async function ocrOnePage(
     return { blocks, ...raster }
   }
 
-  const png = await encode(rgba, rw, rh)
+  const png = await encode(filter && !vectorOps ? filter.apply(rgba, rw, rh, "provider") : rgba, rw, rh)
   const text = await mode(new Uint8Array(png), pageNo, "image/png")
   if (!text.trim()) {
     warnings.push({ page: pageNo, message: `페이지 ${pageNo} OCR 결과 없음`, code: "OCR_FAILED" })
@@ -535,7 +546,7 @@ function cropRegion(
 async function closerReads(
   rgba: Uint8Array, rw: number, rh: number, pdfH: number, hi: number,
   regions: Array<{ x1: number; y1: number; x2: number; y2: number }>,
-  engine: NonNullable<Awaited<ReturnType<typeof getOcrEngine>>>,
+  engine: PageRecognizer,
   tuning: Readonly<OcrTuning> = REGION_TUNING,
 ): Promise<Array<OcrItem[] | null>> {
   const out: Array<OcrItem[] | null> = []

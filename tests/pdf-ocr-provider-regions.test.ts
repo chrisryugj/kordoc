@@ -121,15 +121,17 @@ it("스캔 위의 짧은 금액과 OCR 글자 수를 비교할 때 첫 줄의 �
   assert.ok(off.success && off.markdown.includes("7002 USD"))
   assert.ok(off.warnings?.some(w => w.code === "NEEDS_OCR"))
   let calls = 0
-  for (const text of ["CONFIDENTIAL", "CONFIDENTIAL\r\nREF", "CONFIDENTIAL\rREF"]) {
-    const r = await parse(pdf, { ocr: async () => { calls++; return text } })
-    assert.ok(r.success)
-    assert.equal(r.markdown, off.markdown)
-    assert.equal(r.pageQuality?.[0].textChars, 7)
-    assert.ok(!r.pageQuality?.[0].ocrApplied && !r.warnings?.some(w => w.code === "OCR_APPLIED"))
+  for (const ocrWatermark of [false, true]) {
+    for (const text of ["CONFIDENTIAL", "CONFIDENTIAL\r\nREF", "CONFIDENTIAL\rREF"]) {
+      const r = await parse(pdf, { ocr: async () => { calls++; return text }, ocrWatermark })
+      assert.ok(r.success)
+      assert.equal(r.markdown, off.markdown)
+      assert.equal(r.pageQuality?.[0].textChars, 7)
+      assert.ok(!r.pageQuality?.[0].ocrApplied && !r.warnings?.some(w => w.code === "OCR_APPLIED"))
+    }
   }
-  assert.equal(calls, 3)
-  const more = await parse(pdf, { ocr: async () => "CONFIDENTIAL\n7002 USD received" })
+  assert.equal(calls, 6)
+  const more = await parse(pdf, { ocr: async () => "CONFIDENTIAL\n7002 USD received", ocrWatermark: true })
   assert.ok(more.success && more.pageQuality?.[0].ocrApplied)
   assert.ok(more.markdown.includes("7002 USD received"))
 })
@@ -142,7 +144,7 @@ it("스캔 쪽을 읽지 못하면 워터마크와 원본 그림을 남기고 OC
   assert.ok(off.success)
   assert.equal(off.markdown, "DRAFT\n\n![image](image_001.png)")
   for (const text of [" ", "DRAFT"]) {
-    const empty = await parse(pdf, { ocr: async () => text })
+    const empty = await parse(pdf, { ocr: async () => text, ocrWatermark: true })
     assert.ok(empty.success)
     assert.equal(empty.markdown, off.markdown)
     assert.deepEqual(empty.images, off.images)
@@ -151,6 +153,75 @@ it("스캔 쪽을 읽지 못하면 워터마크와 원본 그림을 남기고 OC
     assert.ok(empty.warnings?.some(w => w.code === "NEEDS_OCR"))
     assert.ok(!empty.pageQuality?.[0].ocrApplied)
   }
+})
+
+it("스캔의 원점·회전과 1pt 이내의 여백은 허용하고 잘린 그림과 본문의 같은 제목은 보존한다", async t => {
+  const jpeg = await chartJpeg(120, 170)
+  if (!jpeg) { t.skip("sharp 미설치"); return }
+  const body = "DRAFT\nComplete text from the image."
+  for (const [prefix, box, full, header = ""] of [
+    ["1 0 0 1 37 53 cm", "[37 53 632 895]", true],
+    ["0 1 -1 0 879 53 cm", "[37 53 879 648] /Rotate 90", true],
+    ["0.999 0 0 0.999 0.4 0.4 cm", undefined, true],
+    ["0.98 0 0 0.98 6 8 cm", undefined, false],
+    ["0 0 420 600 re W n", undefined, false],
+    ["", undefined, false, "BT /F1 14 Tf 70 710 Td (DRAFT) Tj ET\n"],
+  ] as const) {
+    const pdf = onePagePdf(`q ${prefix}\n${scan}${header}${mark("DRAFT")}Q`, jpeg, 120, 170, box)
+    const r = await parse(pdf, { ocr: async () => body, ocrWatermark: true })
+    assert.ok(r.success && r.pageQuality?.[0].ocrApplied, prefix)
+    assert.deepEqual(r.blocks.filter(b => b.type === "paragraph").map(b => b.text), full ? [body] : ["DRAFT", body], prefix)
+  }
+})
+
+it("워터마크 보정을 켜면 스캔 첫 줄과 같은 문구는 다시 붙이지 않고 나머지 글은 보존한다", async t => {
+  const jpeg = await chartJpeg(120, 170)
+  if (!jpeg) { t.skip("sharp 미설치"); return }
+  const pdf = taggedScan(jpeg, "$<sub>")
+  const label = "\\$\\<sub>"
+  const ocr = async () => "$<sub>\r\n$<sub> bulletin\n$<sub>\nBody"
+  const off = await parse(pdf, { ocr, images: false })
+  const on = await parse(pdf, { ocr, images: false, ocrWatermark: true })
+  assert.ok(off.success && on.success)
+  assert.equal(off.blocks[0].text, label)
+  assert.deepEqual(on.blocks, off.blocks.slice(1))
+  assert.equal(on.blocks[0].text, `${label}\r\n${label} bulletin\n${label}\nBody`)
+  assert.equal(on.images, undefined)
+  assert.equal(on.pages?.[0].markdown, on.markdown)
+})
+
+it("스캔의 OCR 첫 줄을 링크 없는 문구와 비교하고 한 번만 링크를 붙인다", async t => {
+  const jpeg = await chartJpeg(120, 170)
+  if (!jpeg) { t.skip("sharp 미설치"); return }
+  const url = "https://example.org/report"
+  const box = `[0 0 ${W} ${H}] /Annots [<< /Type /Annot /Subtype /Link /Rect [175 405 360 460] /A << /S /URI /URI (${url}) >> >>]`
+  const pdf = onePagePdf(scan + mark("DRAFT"), jpeg, 120, 170, box)
+  const doc = await parse(pdf, { ocrWatermark: true, ocr: async () => "DRAFT\r\nScanned body." })
+  assert.ok(doc.success && doc.pageQuality?.[0].ocrApplied)
+  assert.deepEqual(doc.blocks.filter(b => b.type === "paragraph").map(b => b.text), [`[DRAFT](${url})\r\nScanned body.`])
+  const empty = await parse(pdf, { ocrWatermark: true, ocr: async () => "DRAFT" })
+  assert.ok(empty.success && !empty.pageQuality?.[0].ocrApplied)
+  assert.equal(empty.markdown, `[DRAFT](${url})\n\n![image](image_001.png)`)
+})
+
+it("본문의 같은 단어나 첫 줄이 아닌 표식은 따로 남긴다", async t => {
+  const jpeg = await chartJpeg(120, 170)
+  if (!jpeg) { t.skip("sharp 미설치"); return }
+  const body = "DRAFT bulletin\nDRAFT\n42"
+  const r = await parse(taggedScan(jpeg, "DRAFT"), { ocr: async () => body, ocrWatermark: true })
+  assert.ok(r.success)
+  assert.deepEqual(r.blocks.filter(b => b.type === "paragraph").map(b => b.text), ["DRAFT", body])
+})
+
+it("그림만 잘라 읽은 문구가 워터마크와 같아도 두 곳의 글을 남긴다", async t => {
+  const jpeg = await chartJpeg(120, 170)
+  if (!jpeg) { t.skip("sharp 미설치"); return }
+  const text = "Native body with an ordinary chart."
+  const chart = "q 240 0 0 100 110 210 cm /Im0 Do Q\n"
+  const pdf = onePagePdf(`BT /F1 11 Tf 70 710 Td (${text}) Tj ET\n${chart}${mark("DRAFT")}`, jpeg, 120, 170)
+  const r = await parse(pdf, { ocr: async () => "DRAFT", ocrWatermark: true })
+  assert.ok(r.success && r.pageQuality?.[0].ocrApplied)
+  assert.deepEqual(r.blocks.filter(b => b.type === "paragraph").map(b => b.text), ["DRAFT", text, "DRAFT"])
 })
 
 async function tableChartPdfOrNull(): Promise<ArrayBuffer | null> {
