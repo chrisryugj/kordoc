@@ -189,6 +189,10 @@ export function renderSectionToPages(
         const at = prevEnd + lastSA + (geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0)
         if (reserve > 0 && at + num(segEls[0], "vertsize") + num(segEls[0], "spacing") <= BODY_H - reserve) segEls[0].setAttribute("vertpos", String(at))
       }
+      // 문단의 글·떠 있는 개체 여부는 문단마다 한 번 — 줄마다 buildPara 를 다시 짜면 줄 수 × 글자 수라 20만 줄 문단에서 멈췄다
+      let paraText: boolean | undefined, paraFloat: boolean | undefined
+      const hasText = (): boolean => (paraText ??= buildPara(p).chars.some(c => c.ch.trim() !== ""))
+      const hasFloat = (): boolean => (paraFloat ??= buildPara(p).objs.some(o => !o.inline))
       const pagesOf: number[] = []
       /** 지역 좌표 다단에서 줄마다 단(쪽 × 단 수 + 단) */
       const colsOf: number[] = []
@@ -294,8 +298,8 @@ export function renderSectionToPages(
             // 저장 줄 그대로 쓰는 글 문단만 — 떠 있는 개체를 품은 문단 줄은 개체에 밀려 개체 바닥 아래(본문 밖)에 저장된다(쪽을 넘는 표의 앵커 줄)
             // 글 없는 빈 줄은 넘기지 않는다 — 한컴은 본문 아래로 넘친 끝 빈 문단으로 쪽을 늘리지 않는다(코리아 보도자료 156782384 한컴 PDF 4쪽:
             // 본문 72850 아래 72986 에 저장된 끝 빈 문단)
-            const plainSaved = savedTop.has(p) && !buildPara(p).objs.some(o => !o.inline) && buildPara(p).chars.some(c => c.ch.trim() !== "")
-            const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && buildPara(p).chars.some(c => c.ch.trim() !== "")
+            const plainSaved = savedTop.has(p) && !hasFloat() && hasText()
+            const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && hasText()
             // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
             // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)
             // 용지 높이가 32비트 부호 범위를 넘어 음수로 읽힌 입력은 한컴 PDF 근거가 없어 넘기지 않는다(rhwp issue10093 pagepr_height_beyond_signed
