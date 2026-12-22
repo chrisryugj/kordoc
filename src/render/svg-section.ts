@@ -16,7 +16,7 @@ import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
 import { movedTables } from "./table-pages.js"
@@ -347,6 +347,7 @@ export function renderSectionToPages(
       if (segEls.length) {
         const m0 = buildPara(p)
         let sqStack: Map<Element, number> | undefined
+        let sqFlow: Map<Element, { page: number; y: number }> | undefined
         let tbStackP: Map<Element, number> | undefined
         let tbFlowP: ReturnType<typeof flowStackedFloats> | undefined
         /** 이 문단의 앞 표가 앵커 쪽에서 시작해 다음 쪽으로 이어졌다(앵커 쪽 뒤 글 자리를 그 표가 채운다) · 그 표로 정한 뒤 문단 위 한계 */
@@ -364,6 +365,17 @@ export function renderSectionToPages(
             && sideGap(floatSpanX(o.el, o.width, BODY_W, m0.paraPrId != null ? geom0.get(m0.paraPrId) : undefined), BODY_W) < SIDE_GAP_MIN) {
             const omO = findChildByLocalName(o.el, "outMargin"), top = paraVertOffset(posO) - paperOrigin(o.el)[1] - num(omO, "top"), bottom = top + num(omO, "top") + o.height + num(omO, "bottom")
             if (bottom > BODY_H && top < BODY_H / 2) cover = { page: pagesOf[0], top, bottom }
+          }
+          // 한 문단의 겹침 금지 어울림 그림 둘 이상은 가로로 겹치는 앞 그림 아래로 쌓이고, 남은 자리에 안 들면 다음 쪽 본문 맨 위에서 이어 쌓인다
+          // (rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 211~234쪽: 한 문단에 자리 0/0 으로 앵커한 42520×60110 그림 24장이 쪽마다 한 장,
+          // 둘째부터 본문 맨 위. 저장 줄도 쪽마다 그림 옆 3480 폭이다. 앵커 자리에 24장을 겹쳐 그려 212쪽부터 비었다)
+          if (o.tag === "pic" && !o.inline && !localCols) {
+            const f = (sqFlow ??= flowSquareStack(m0, ctxBase.extentMemo, paraTops.get(p) ?? 0, BODY_H)).get(o.el)
+            if (f) {
+              backPlace.set(o.el, { page: pagesOf[0] + f.page, y: MT + f.y })
+              floatEnd = Math.max(floatEnd, pagesOf[0] + f.page)
+              continue
+            }
           }
           // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
           // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)

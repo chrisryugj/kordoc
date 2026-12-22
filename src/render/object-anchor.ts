@@ -220,3 +220,34 @@ export function squareStackTops(m: ParaModel, memo: ExtentMemo): Map<Element, nu
   }
   return out
 }
+
+/**
+ * squareStackTops 의 쌓기를 쪽에 흘린 자리. 문단 위(paraTop, 본문 좌표)에서 쌓다가 앞 개체에 밀린 개체가 본문 아래 끝(bodyH)을 넘으면
+ * 다음 쪽 본문 맨 위에서 이어 쌓는다. 앞 개체에 밀린 개체만 담는다: 앵커 쪽에서 센 쪽 수와 본문 위 기준 위(바깥 위 여백 뒤)
+ */
+export function flowSquareStack(m: ParaModel, memo: ExtentMemo, paraTop: number, bodyH: number): Map<Element, { page: number; y: number }> {
+  const out = new Map<Element, { page: number; y: number }>()
+  const sq = m.objs.filter(q => {
+    const pos = findChildByLocalName(q.el, "pos")
+    return !q.inline && q.el.getAttribute("textWrap") === "SQUARE" && pos?.getAttribute("allowOverlap") === "0" && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA"
+  }).sort((a, b) => a.index - b.index)
+  if (sq.length < 2) return out
+  /** 쪽마다 놓은 개체(앵커 쪽 0) */
+  const placed: { x0: number; x1: number; bottom: number }[][] = []
+  for (const q of sq) {
+    const pos = findChildByLocalName(q.el, "pos"), om = findChildByLocalName(q.el, "outMargin")
+    const x0 = num(pos, "horzOffset"), x1 = x0 + num(om, "left") + q.width + num(om, "right")
+    const h = num(om, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(om, "bottom")
+    // 앵커 쪽은 문단 위 + 제 오프셋, 넘어간 쪽은 본문 맨 위. 그 쪽에 가로로 겹치는 앞 개체가 있으면 그 아래
+    const own0 = paraTop + paraVertOffset(pos)
+    let page = 0, top = own0
+    for (;; page++) {
+      const own = page === 0 ? own0 : 0
+      top = Math.max(maxOf((placed[page] ?? []).filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom)), own)
+      if (!(top > own && top + h > bodyH)) break
+    }
+    if (page > 0 || top > own0) out.set(q.el, { page, y: top + num(om, "top") })
+    ;(placed[page] ??= []).push({ x0, x1, bottom: top + h })
+  }
+  return out
+}
