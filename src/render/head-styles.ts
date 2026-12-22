@@ -101,12 +101,15 @@ export interface RenderParaGeom {
   fontLineHeight?: boolean
   /** 글머리표(heading BULLET) — 첫 줄 앞에 글머리표 글자와 간격(textOffset)이 놓인다. autoIndent 면 둘째 줄부터도 그만큼 들어간다.
    *  lineseg horzpos·horzsize 는 바뀌지 않는다(한컴 저장 lineseg 실측: ◦ 1100 + 50% → 1650 만큼 좁게 채움) */
-  bullet?: HeadLook & { ch: string }
+  bullet?: BulletHead
   /** 문단 번호(heading NUMBER) — 번호 정의 id 와 수준(1부터). 앞머리 폭은 글머리표와 같다 */
   number?: { id: string; level: number; heads: NumberHeads }
   /** 개요 번호(heading OUTLINE) 수준(1부터) — 번호 정의는 구역마다 다르다(secPr outlineShapeIDRef) */
   outline?: { level: number; defs: Map<string, NumberHeads> }
 }
+
+/** 글머리표. image 는 그림 글머리표의 그림 채움이고, 그림을 찾지 못하면 글자 ch 를 찍는다(한컴 PDF: 그림 정보가 없는 HWPX 는 같은 자리에 "●") */
+export interface BulletHead extends HeadLook { ch: string; image?: RenderBorderFill }
 
 /** 문단 머리(글머리표·번호) 모양 — hh:paraHead */
 export interface HeadLook {
@@ -596,7 +599,11 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
       }
     } else if (tag === "bullet") {
       const id = el.getAttribute("id")
-      if (id != null && el.getAttribute("useImage") !== "1") bullets.set(id, { ch: el.getAttribute("char") ?? "", ...headLook(findChildByLocalName(el, "paraHead")) })
+      if (id != null) {
+        const img = el.getAttribute("useImage") === "1" ? findChildByLocalName(el, "img") : null, ref = img?.getAttribute("binaryItemIDRef")
+        // 1em 정사각형 안에 비율을 지켜 가운데 놓는다(한컴 PDF: 9pt 글에 60×60 그림이 9.00×8.99pt, 61×75 그림이 7.31×8.99pt)
+        bullets.set(id, { ch: el.getAttribute("char") ?? "", ...(img && ref ? { image: { brush: { image: { ...parseImageLook(img), ref, mode: "ZOOM" } } } } : {}), ...headLook(findChildByLocalName(el, "paraHead")) })
+      }
     } else if (tag === "numbering") {
       const id = el.getAttribute("id")
       if (id != null) {
@@ -655,7 +662,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   }
   for (const [id, b] of paraBullet) {
     const g = styles.paraGeom.get(id), bu = bullets.get(b)
-    if (g && bu?.ch) g.bullet = bu
+    if (g && (bu?.ch || bu?.image)) g.bullet = bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
   if (halfQuote) for (const st of styles.charPr.values()) st.halfQuote = true

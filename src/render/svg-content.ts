@@ -3,7 +3,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, docColor, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
+import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
 import { glyphWidth, joinsJamo } from "./reflow.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
@@ -21,7 +21,7 @@ import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
 import { drawParaBorder } from "./para-border.js"
-import type { PaintHost } from "./fill-paint.js"
+import { boxFillSvg, type PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
@@ -215,7 +215,7 @@ interface LinePlan {
   /** 줄 끝 공백을 뺀 끝 — 줄 끝 공백은 걸리기만 하고(hang) 정렬·그리기에서 빠진다 */
   textEnd: number
   /** 첫 줄 앞에 그릴 글머리표 — x 는 줄 글 시작 바로 앞 */
-  bullet?: { ch: string; w: number; prId: string | null }
+  bullet?: { ch: string; w: number; prId: string | null; image?: RenderBorderFill }
 }
 
 /** 컨트롤이 그리는 글(자동 번호·쪽 번호·각주 참조 번호)의 글자 모양: 그 자리 run 의 모양에서 자간만 뺀다(reflow 와 같은 폭).
@@ -342,7 +342,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}) })
   }
   return plans
 }
@@ -472,8 +472,10 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     const glyphY = (h: number): number => y + (pva === "CENTER" ? Math.round(h * 0.35) : pva === "BOTTOM" ? -Math.round(h * 0.15) : 0)
     if (plan.bullet) {
       const bs = (plan.bullet.prId != null ? ctx.styles.charPr.get(plan.bullet.prId) : undefined) ?? DEFAULT_CHAR
+      const hx = cursor - plan.bullet.w, hy = glyphY(bs.height), image = plan.bullet.image
+      if (image && ctx.images.has(image.brush!.image!.ref)) emit(ctx, boxFillSvg(image, { x: hx, y: hy - bs.height * 0.85, w: bs.height, h: bs.height }, ctx.paint))
       // 문단 머리는 그 글자 모양으로 찍되 밑줄·취소선·음영은 글에만 건다
-      drawText(ctx, plan.bullet.ch, cursor - plan.bullet.w, glyphY(bs.height), { ...bs, underline: false, strike: undefined, shade: undefined })
+      else drawText(ctx, plan.bullet.ch, hx, hy, { ...bs, underline: false, strike: undefined, shade: undefined })
     }
     // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
     // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.

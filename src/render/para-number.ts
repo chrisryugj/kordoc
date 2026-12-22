@@ -4,7 +4,7 @@
  * 번호는 문서 순서로 센다 — 어떤 수준이 나오면 그 수준이 하나 늘고 더 깊은 수준은 처음부터 다시 센다.
  */
 
-import type { HeadLook, NumberHead, NumberHeads, RenderCharStyle, RenderParaGeom } from "./head-styles.js"
+import type { HeadLook, NumberHead, NumberHeads, RenderBorderFill, RenderCharStyle, RenderParaGeom } from "./head-styles.js"
 import { findFirst } from "./para-model.js"
 import { glyphWidth } from "./reflow-glyph.js"
 import { formatNumber, formatHwpNumber, numberCounts, expandLevelPath } from "../hwp5/numbering.js"
@@ -52,7 +52,7 @@ export function formatHeadNumber(n: number, format: string): string {
 }
 
 /** 줄 앞에 찍는 문단 머리. cells 는 예약 폭(useInstWidth="0")이 차지하는 반각 칸 수 */
-export interface ParaHead extends HeadLook { ch: string; cells?: number }
+export interface ParaHead extends HeadLook { ch: string; cells?: number; image?: RenderBorderFill }
 
 /** 예약 폭의 칸 수 — 반각 글자 1, 전각 글자 2(소프트 하이픈도 반각) */
 const cellsOf = (t: string): number => { let n = 0; for (const c of t) n += c.codePointAt(0)! < 0x100 ? 1 : 2; return n }
@@ -77,7 +77,7 @@ function numberOf(geom: RenderParaGeom, p: Element): { id: string; level: number
 /** 문단 하나의 머리. 번호 문단이면 그 수준 번호를 하나 늘린다. 머리가 없거나 찍을 글이 없으면 undefined */
 export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | undefined, p: Element): ParaHead | undefined {
   if (!geom) return undefined
-  if (geom.bullet) return geom.bullet.useInstWidth === false ? { ...geom.bullet, cells: cellsOf(geom.bullet.ch) } : geom.bullet
+  if (geom.bullet) return geom.bullet.image || geom.bullet.useInstWidth === false ? { ...geom.bullet, cells: geom.bullet.image ? 2 : cellsOf(geom.bullet.ch) } : geom.bullet
   const num = numberOf(geom, p)
   if (!num) return undefined
   const cur = numberCounts(counters, num.id, num.level), head = num.heads.get(num.level)!

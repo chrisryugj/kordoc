@@ -298,12 +298,16 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   const images: Ctx["images"] = new Map(), wmf = newWmfBudget(warnings)
   const refs = new Set<string>()
   for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/binaryItemIDRef="([^"]+)"/g)) refs.add(m[1])
-  // 칸·표·쪽·문단 배경 그림(header 의 borderFill)은 본문이 쓰는 서식 것만, 본문 그림 뒤에
-  if ([...styles.borderFill.values()].some(bf => bf.brush?.image)) {
+  // 칸·표·쪽·문단 배경 그림(header 의 borderFill)과 그림 글머리표는 본문이 쓰는 서식 것만, 본문 그림 뒤에
+  if ([...styles.borderFill.values()].some(bf => bf.brush?.image) || [...styles.paraGeom.values()].some(g => g.bullet?.image)) {
     const used = new Set<string>()
     for (const xml of [...secXmls, ...masterXmls]) {
       for (const m of xml.matchAll(/\bborderFillIDRef="([^"]+)"/g)) used.add(m[1])
-      for (const m of xml.matchAll(/\bparaPrIDRef="([^"]+)"/g)) { const id = styles.paraGeom.get(m[1])?.border?.fillId; if (id) used.add(id) }
+      for (const m of xml.matchAll(/\bparaPrIDRef="([^"]+)"/g)) {
+        const g = styles.paraGeom.get(m[1]), ref = g?.bullet?.image?.brush?.image?.ref
+        if (g?.border) used.add(g.border.fillId)
+        if (ref) refs.add(ref)
+      }
     }
     for (const ref of brushImageRefs(styles.borderFill, used)) refs.add(ref)
   }
