@@ -23,7 +23,7 @@ import {
 import { patchTableRows, type InsertCell } from "./table-rows.js"
 import { buildEmbeddedLineSplices } from "./embedded-line-patch.js"
 import { minimalTextSplices, styledInline, trimStyled, flagsPerChar, restyledKept, type InsertStyle } from "./inline-edit.js"
-import type { CharPrBook } from "./char-pr.js"
+import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
 import { isDatePlaceholder } from "../form/recognize.js"
 import { hasInlineCellBlocks } from "../table/builder.js"
 import { clickHereEditSplices } from "../form/click-here.js"
@@ -560,7 +560,10 @@ export function applyCellEdit(
     // 새 줄의 첨자·강조는 그 줄 마크다운 조각대로 (평문이 같은 줄만)
     const st = cellStyledLines(after).map(trimStyled)
     const styles = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)) }
-    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, ctx.sectionSplices, normForMatch, styles)
+    const staged = ctx.sectionSplices.map(() => [] as SpliceEdit[])
+    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, staged, normForMatch, styles)
+    if (done && nonEmpty.length === 0) recolorBlankCell(scanTable, cell, gridR, gridC, ctx, staged[scanTable.sectionIndex])
+    staged.forEach((s, i) => ctx.sectionSplices[i].push(...s))
     if (done && cellLinesRestyled(cellStyledLines(before), st, false)) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
     if (done !== null) return done
   }
@@ -595,6 +598,7 @@ export function applyCellEdit(
       if (sp === null) return skip("셀 문단에 텍스트 노드를 만들 수 없음")
     }
     splices.push(...sp)
+    recolorBlankCell(scanTable, cell, gridR, gridC, ctx, splices)
     sectionIndex = target.sectionIndex
     if (newLines.length > 1) {
       ctx.skipped.push({ reason: "셀 내 줄 추가는 문단 생성 미지원 — 한 문단으로 병합 적용", after: summarize(after), partial: true })

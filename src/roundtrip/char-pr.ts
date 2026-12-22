@@ -4,7 +4,8 @@
  */
 
 import { isRealStrikeShape } from "../hwpx/styles.js"
-import { EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, EMPH_SUP, EMPH_SUB } from "./inline-edit.js"
+import { EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, EMPH_SUP, EMPH_SUB, runOpenAt } from "./inline-edit.js"
+import type { ScanCell, ScanParagraph, ScanTable, SectionScan, SpliceEdit } from "./source-map.js"
 
 const CHAR_PR_RE = /<hh:charPr\b[^>]{0,4096}?(?:\/>|>[\s\S]{0,16384}?<\/hh:charPr>)/g
 const ELEM = (tag: string): RegExp => new RegExp(`<hh:${tag}\\b[^>]{0,512}?(?:\\/>|>\\s*<\\/hh:${tag}>)`, "g")
@@ -150,4 +151,84 @@ export function charPrBook(headerXml: string): CharPrBook {
         .replace(/(<hh:charProperties\b[^>]{0,1024}?\bitemCnt=")(\d+)"/, (_, a: string, n: string) => `${a}${Number(n) + added.length}"`)
     },
   }
+}
+
+/** 칸에 보이는 첫 글의 글자 모양 id */
+export function shownCharPr(cell: ScanCell, xml: string): string | undefined {
+  for (const p of cell.paragraphs) {
+    if (p.inTextbox) continue
+    const t = p.tRanges.find(r => !r.selfClosing && xml.slice(r.contentStart, r.contentEnd).trim())
+    if (t) return /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p.start, t.contentStart)?.tag ?? "")?.[1]
+  }
+  return undefined
+}
+
+/** 빈 문단에 글을 쓸 run 의 여는 태그 (자기닫힘 빈 run 이면 그 태그) */
+function blankRun(para: ScanParagraph, xml: string): { start: number; tag: string; selfClosed: boolean } | undefined {
+  const selfClosed = para.tRanges.length === 0 && para.runInsertPos === undefined ? para.selfCloseRun : undefined
+  if (selfClosed) return { start: selfClosed.start, tag: xml.slice(selfClosed.start, selfClosed.end), selfClosed: true }
+  const pos = para.tRanges[0]?.contentStart ?? para.runInsertPos
+  const run = pos !== undefined ? runOpenAt(xml, para.start, pos) : undefined
+  return run && { start: run.start, tag: run.tag, selfClosed: false }
+}
+
+/** 빈 문단에 글을 쓸 run 의 글자 모양 id */
+function blankCharPr(para: ScanParagraph, xml: string): string | undefined {
+  return /\bcharPrIDRef="(\d{1,10})"/.exec(blankRun(para, xml)?.tag ?? "")?.[1]
+}
+
+/** 빈 값 칸에 새로 쓴 글의 run 글자 색을 이름표 글자 색(from)으로 — 색만 다른 글자 모양 id 로 run 여는 태그를 바꾼다(splices 에 더하거나,
+ *  자기닫힘 빈 run 은 그 태그를 펼치는 splice 를 고친다). 색이 같거나 run 을 못 찾으면 그대로 */
+export function recolorRun(para: ScanParagraph, xml: string, from: string, book: CharPrBook, splices: SpliceEdit[]): void {
+  const run = blankRun(para, xml)
+  const id = run && /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1]
+  const color = book.colorOf(from)
+  if (!run || id === undefined || color === undefined || book.colorOf(id) === color) return
+  const nid = book.recolor(id, color)
+  if (nid === undefined || nid === id) return
+  const swap = (s: string): string => s.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${nid}"`)
+  if (!run.selfClosed) { splices.push({ start: run.start, end: run.start + run.tag.length, replacement: swap(run.tag) }); return }
+  const sp = splices.find(s => s.start === run.start)
+  if (sp) sp.replacement = swap(sp.replacement)
+}
+
+/** 빈 칸의 이름표 글자 모양 — 같은 행 왼쪽으로 가장 가까운 글 있는 칸, 없으면 같은 열 위쪽 */
+function labelCharPr(scanTable: ScanTable, gridR: number, gridC: number, xml: string): string | undefined {
+  // 병합 칸은 시작 칸 좌표로만 찾히므로 이 자리를 덮는 시작 칸까지 거슬러 간다
+  const at = (r: number, c: number): ScanCell | undefined => {
+    for (let r0 = r; r0 >= 0; r0--) {
+      const hit = scanTable.cellByAnchor.get(`${r0},${c}`)
+      if (hit) return r0 + hit.rowSpan > r ? hit : undefined
+    }
+    return undefined
+  }
+  for (let c = gridC - 1; c >= 0; c--) {
+    const cell = at(gridR, c), id = cell && shownCharPr(cell, xml)
+    if (id !== undefined) return id
+  }
+  for (let r = gridR - 1; r >= 0; r--) {
+    const cell = scanTable.cellByAnchor.get(`${r},${gridC}`), id = cell && shownCharPr(cell, xml)
+    if (id !== undefined) return id
+  }
+  return undefined
+}
+
+/**
+ * 빈 칸에 새로 쓴 글(splices)의 색 — 서식의 빈 칸에는 지운 안내 글의 색(회색·파랑)이 빈 run 에 남아 있어, 그대로 쓰면 값이 흐리게 나온다.
+ * 이름표가 검정일 때만 검정으로 바꾼다: 이름표도 검정이 아니면 칸 색이 서식의 뜻일 수 있다(어두운 바탕의 흰 글)
+ */
+export function recolorBlankCell(
+  scanTable: ScanTable, cell: ScanCell, gridR: number, gridC: number,
+  ctx: { scans: SectionScan[]; charBook?: CharPrBook }, splices: SpliceEdit[],
+): void {
+  const book = ctx.charBook, para = cell.paragraphs[0], xml = para && ctx.scans[para.sectionIndex]?.xml
+  if (!book || !xml) return
+  const id = blankCharPr(para, xml), color = id === undefined ? undefined : book.colorOf(id)
+  if (color === undefined || color === "#000000") return
+  const label = labelCharPr(scanTable, gridR, gridC, xml)
+  if (label === undefined || book.colorOf(label) !== "#000000") return
+  // 강조로 나뉜 run 과 줄마다 복제한 문단은 splice 글 안에 제 글자 모양을 갖는다
+  for (const sp of splices) sp.replacement = sp.replacement.replace(/\bcharPrIDRef="(\d{1,10})"/g, (all, own: string) =>
+    book.colorOf(own) === color ? `charPrIDRef="${book.recolor(own, "#000000") ?? own}"` : all)
+  recolorRun(para, xml, label, book, splices)
 }

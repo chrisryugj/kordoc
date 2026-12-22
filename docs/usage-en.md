@@ -360,6 +360,7 @@ npx kordoc patch original.hwpx edited.md -o patched.hwpx
 
 To fill empty cells at the right end of a form row (`대표자 | (empty)`), extract with `--keep-empty-cols` as well — the default extraction trims that column.
 Empty input boxes (single-cell tables) also appear only in this extraction, as `<table><tr><th></th></tr></table>`. Text written inside `<th>` (lines separated by `<br>`) goes into that box, and the original box stays even if you delete it from the Markdown.
+When an empty cell keeps the color of a removed hint (gray, blue) but its label is black, HWPX output writes the new text in black.
 Added table rows (`<tr>` or `|` rows) clone the format and merges of a neighbouring data row, and changed rows only rewrite the cells of the original row in the same place (several records in a form's single empty row).
 
 HWPX patches also apply added and deleted paragraphs (`--no-structure` turns this off). HWP 5.x patches skip them in place and also write a rewrite (`<output>.rewrite.hwpx`): the original converted to HWPX with its format intact, with these edits applied. A new paragraph clones the nearest original paragraph with the same item marker (□·ㅇ·-·※·1.·가.) and replaces only its text, so indent, font and weight match the neighbouring lines; a line whose marker changed is re-dressed in that marker's paragraph format. Deleted paragraphs are removed whole (paragraphs holding section definitions, objects or page breaks are emptied instead). Reordering blocks is not supported.

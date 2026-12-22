@@ -1,6 +1,6 @@
 /**
  * 서식의 빈 자리를 마크다운으로 채워 patch 하기: 통째로 빈 1열 표(입력 상자)는 keepTrailingEmptyCols 추출에 표로 나와 그 안에
- * 쓸 수 있다.
+ * 쓸 수 있고, 빈 칸에 숨은 안내 색(회색·파랑)은 검은 이름표 옆이면 새 글에 남지 않는다.
  */
 
 import { describe, it } from "node:test"
@@ -36,6 +36,13 @@ const FORM = { layoutTables: "keep", keepTrailingEmptyCols: true } as const
 const md = async (u: Uint8Array, wide = true): Promise<string> => (await parseHwpxDocument(ab(u), wide ? FORM : { layoutTables: "keep" })).markdown
 const part = async (u: Uint8Array, name: string): Promise<string> => (await JSZip.loadAsync(u)).file(`Contents/${name}.xml`)!.async("text")
 const BOX = "<table>\n<tr><th></th></tr>\n</table>"
+
+/** 글을 담은 run 의 글자 색과 크기 */
+async function look(u: Uint8Array, value: string): Promise<{ color?: string; height?: string }> {
+  const id = new RegExp(`charPrIDRef="(\\d+)"><hp:t>${value}`).exec(await part(u, "section0"))?.[1]
+  const pr = new RegExp(`<hh:charPr id="${id}"[^>]*>`).exec(await part(u, "header"))?.[0] ?? ""
+  return { color: /textColor="([^"]*)"/.exec(pr)?.[1], height: /height="([^"]*)"/.exec(pr)?.[1] }
+}
 
 describe("빈 입력 상자(통째로 빈 1열 표)", () => {
   const form = () => hwpx(text("필요성"), tbl([[blank()]]), text("목표"))
@@ -112,5 +119,54 @@ describe("빈 입력 상자(통째로 빈 1열 표)", () => {
     assert.equal(r.applied, 1, JSON.stringify(r.skipped))
     assert.deepEqual(r.verification?.diffs, [])
     assert.equal(read(r.data!), "필요성\n\n상자 글\n\n목표")
+  })
+})
+
+describe("빈 칸에 숨은 안내 글자 색", () => {
+  const fill = async (cells: string[][], from: string, to: string) => {
+    const doc = await hwpx(tbl(cells))
+    const r = await patchHwpx(doc, (await md(doc)).replace(from, to))
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    return r.data!
+  }
+
+  it("검은 이름표 오른쪽 회색 빈 칸에 쓴 글은 검정, 크기는 칸 그대로", async () => {
+    for (const cell of [blank(1), text("", 1), text(" ", 1)]) {
+      const out = await fill([[text("성명"), cell], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 김하늘 |")
+      assert.deepEqual(await look(out, "김하늘"), { color: "#000000", height: "1100" })
+    }
+  })
+
+  it("왼쪽이 비었으면 위 머리 칸을 본다", async () => {
+    const out = await fill([[text("품명"), text("금액")], [blank(1), blank(1)]], "|  |  |", "|  | 5,000 |")
+    assert.equal((await look(out, "5,000")).color, "#000000")
+  })
+
+  it("여러 줄이면 더한 문단도 같은 색이다", async () => {
+    const out = await fill([[text("성명"), blank(1)], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 서울특별시 광진구<br>자양로 117 |")
+    assert.equal((await look(out, "서울특별시 광진구")).color, "#000000")
+    assert.equal((await look(out, "자양로 117")).color, "#000000")
+  })
+
+  it("글자를 띄운 값(공백 정규화로 달라지는 글)도 같은 색이다", async () => {
+    const form = [[text("성명"), blank(1)], [text("주소"), blank()]]
+    assert.equal((await look(await fill(form, "| 성명 |  |", "| 성명 | 홍 길 동 |"), "홍 길 동")).color, "#000000")
+    const lines = await fill(form, "| 성명 |  |", "| 성명 | 한 줄<br>두 줄 |")
+    assert.match(await part(lines, "section0"), /<hp:t>한 줄<hp:lineBreak\/>두 줄<\/hp:t>/)
+    assert.equal((await look(lines, "한 줄")).color, "#000000")
+    const white = [[text("성명", 2), blank(2)], [text("주소"), blank()]]
+    assert.equal((await look(await fill(white, "| 성명 |  |", "| 성명 | 홍 길 동 |"), "홍 길 동")).color, "#FFFFFF")
+  })
+
+  it("이름표도 검정이 아니면 칸 색을 둔다 (어두운 바탕의 흰 글)", async () => {
+    const out = await fill([[text("성명", 2), blank(2)], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 김하늘 |")
+    assert.equal((await look(out, "김하늘")).color, "#FFFFFF")
+    const gray = await fill([[text("성명", 2), blank(1)], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 김하늘 |")
+    assert.equal((await look(gray, "김하늘")).color, "#999999")
+  })
+
+  it("글이 있던 칸을 고치면 그 글의 색을 둔다", async () => {
+    const out = await fill([[text("성명"), text("예시", 1)], [text("주소"), blank()]], "예시", "김하늘")
+    assert.equal((await look(out, "김하늘")).color, "#999999")
   })
 })
