@@ -12,7 +12,7 @@ import { cellLineBoxes, planTableRows, repeatHeaderRows, spanPartStarts, vertpos
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
-import { wmfClipSpace } from "./wmf-svg.js"
+import { imageClipSpace } from "./image-clip.js"
 import { escapeXml, pt, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type Ctx, type RenderImage } from "./svg-content.js"
 
 // ─── 표 ───────────────────────────────────────────
@@ -330,6 +330,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
     return
   }
   ctx.stats.images++
+  const on = pageNo(ctx), placed = (loaded.placed ??= new Map())
+  placed.set(on, (placed.get(on) ?? 0) + 1)
   // imgClip 좌표계는 imgDim(이미지 내용 상자) 기준이다 — orgSz(최초 삽입 크기)가 아니다.
   // 실측(데모 코퍼스 pic 267개): clip==dim 254개(크롭 없음)·실제 크롭 8개 모두 dim 기준.
   // orgSz 로 비교하면 리사이즈된 로고(dim<org)가 좌상단 코너로 잘못 잘려 로고가 깨진다.
@@ -337,11 +339,11 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   const imgDim = findChildByLocalName(pic, "imgDim")
   const orgSz = findChildByLocalName(pic, "orgSz")
   const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight")
-  // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
-  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그 밖은 orgSz 폴백
-  const wmfSpace = !(dimW > 0 && dimH > 0) && clip ? wmfClipSpace(loaded.bytes, num(clip, "right"), num(clip, "bottom")) : null
-  const refW = wmfSpace ? wmfSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
-  const refH = wmfSpace ? wmfSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
+  // 참조(전체 내용) 공간: imgDim 우선, 없으면 그림의 제 크기(imageClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
+  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그것도 모르면 orgSz 폴백
+  const ownSpace = !(dimW > 0 && dimH > 0) && clip ? imageClipSpace(loaded, num(clip, "right"), num(clip, "bottom")) : null
+  const refW = ownSpace ? ownSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
+  const refH = ownSpace ? ownSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
   const cl = num(clip, "left"), ct = num(clip, "top")
   const cr = num(clip, "right", refW), cb = num(clip, "bottom", refH)
   const cropped =

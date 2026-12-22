@@ -22,8 +22,10 @@ import type { WrapMode } from "../hwpx/text-metrics.js"
 import type { RenderScene, RenderSourceFormat } from "./scene.js"
 import { renderSceneToHtml } from "./html.js"
 import { rasterizePageSvg } from "./rasterize.js"
+import type { SvgImageCache } from "./raster-images.js"
 import { renderHtmlToPdf } from "./pdf.js"
 import { MAX_PIXELS } from "../image/transcode.js"
+import { plainImage } from "../image/packed.js"
 
 export type RenderFormat = "svg" | "html" | "png" | "jpeg" | "pdf"
 
@@ -217,12 +219,9 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
 }
 
 /**
- * HWP 변환본 파트 → 렌더 파트 읽기. 글은 문자열 그대로, 그림은 렌더가 읽을 때 푼 바이트 그대로 준다(ZIP 객체에 넣고 다시 읽으면 한 벌씩
- * 더 쥐었다). 그림 한 장 상한을 넘는 그림은 다 풀어 들지 않고 크기만 낸다(bytesUpTo)
+ * HWP 변환본 파트 → 렌더 파트 읽기. 글은 문자열 그대로, 그림은 압축된 채로 준다(ZIP 객체에 넣고 다시 읽으면 한 벌씩 더 쥐었다)
  */
 function partsReader(parts: Map<string, HwpxPart>): HwpxPartReader {
-  // 더 큰 버퍼의 조각이면 떼어 준다(장면이 그림을 들 때 문서 버퍼를 붙잡지 않게)
-  const bytesOf = (d: Uint8Array | string): Uint8Array => typeof d === "string" ? Buffer.from(d, "utf8") : d.byteLength < d.buffer.byteLength ? new Uint8Array(d) : d
   return {
     names: [...parts.keys()],
     // 묶은 사본은 글을 UTF-8 로 담았다 읽어 짝 없는 대리 문자가 U+FFFD 였다: 같게
@@ -230,11 +229,9 @@ function partsReader(parts: Map<string, HwpxPart>): HwpxPartReader {
       const d = parts.get(name)!.data
       return typeof d === "string" ? (d as string & { toWellFormed(): string }).toWellFormed() : Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString("utf8")
     },
-    bytes: async name => bytesOf(parts.get(name)!.data),
-    bytesUpTo: async (name, max) => {
+    image: name => {
       const p = parts.get(name)!
-      const r = p.upTo ? await p.upTo(max) : p.data
-      return typeof r === "number" ? r : bytesOf(r)
+      return p.image ?? plainImage(typeof p.data === "string" ? Buffer.from(p.data, "utf8") : p.data)
     },
   }
 }
@@ -271,17 +268,37 @@ async function renderPages(input: RenderInput, options: SceneRenderOptions, sele
     : await renderHwpxPages(buffer, { ...renderOptions, password: options.password }, select)
 }
 
+/** 조판만 하고 고른 쪽 번호를 낸다. 쪽 SVG 는 부르는 쪽이 한 장씩(래스터) 또는 한 번에(HTML·PDF) 조립한다 */
+export async function layoutPages(input: RenderInput, options: SceneRenderOptions): Promise<{ r: HwpxPagesResult; pages: number[] }> {
+  const select = pageSelect(options)
+  let chosen: Set<number> | undefined
+  const r = await renderPages(input, options, pageCount => { chosen = select?.(pageCount); return new Set() })
+  return { r, pages: chosen ? [...chosen].sort((a, b) => a - b) : r.scene.pages.map(p => p.page) }
+}
+
 /**
  * 한 문서(레이아웃 HTML·PDF)에 함께 싣는 선택 쪽 SVG. 쪽은 그림 심볼 없이 #binN 참조만 두고 심볼·defs 는 defs 로 한 번만 싣는다.
  * 쪽마다 독립 SVG 를 차례로 넣으면 그림 data URL 을 쪽 수만큼 되실어 30MB 그림을 20쪽에서 쓰는 문서가 RangeError(문자열 상한)였다
  */
 async function renderSharedPages(input: RenderInput, options: SceneRenderOptions): Promise<SceneRenderResult & { defs: string }> {
-  const select = pageSelect(options)
-  let chosen: Set<number> | undefined
-  // 선택만 받아 두고 독립 쪽 SVG 는 만들지 않는다(조립은 아래에서 한 번에)
-  const r = await renderPages(input, options, pageCount => { chosen = select?.(pageCount); return new Set() })
-  const { svgs, defs } = r.sharedPageSvgs(chosen ? [...chosen].sort((a, b) => a - b) : r.scene.pages.map(p => p.page))
+  const { r, pages } = await layoutPages(input, options)
+  const { svgs, defs } = r.sharedPageSvgs(pages)
   return { scene: r.scene, pageSvgs: svgs, defs }
+}
+
+/** 고른 쪽을 한 장씩 조립해 그리고 놓는다. 쪽 SVG 를 다 만들어 두면 고른 쪽 그림의 base64 를 한꺼번에 들고, 내보내는 양의 상한도 함께 썼다 */
+async function rasterizePages(input: RenderInput, options: RenderDocumentOptions & { format: "png" | "jpeg" }): Promise<RenderDocumentResult> {
+  const { r: { scene, rasterPage }, pages } = await layoutPages(input, options)
+  const assets: RenderAsset[] = []
+  // 쪽 안 SVG 그림은 문서에 한 번 미리 래스터한다(못 그린 그림은 빼고 장면 경고로)
+  const svgImages: SvgImageCache = new Map()
+  for (const n of pages) {
+    const p = scene.pages[n - 1]
+    const r = await rasterizePageSvg(rasterPage(n)!, p.width, p.height, { format: options.format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
+    if (r.warnings) scene.warnings.push(...r.warnings.map(w => `${n}쪽: ${w}`))
+    assets.push({ format: options.format, page: n, data: r.data, width: r.widthPx, height: r.heightPx, scale: r.scale, mimeType: r.mimeType })
+  }
+  return { scene, assets }
 }
 
 /** 한 번 조판한 문서 — 쪽 SVG 는 부를 때 조립한다(미리보기처럼 쪽을 차례로 넘기는 쓰임) */
@@ -293,8 +310,8 @@ export interface LaidOutDocument {
 
 /**
  * 문서를 한 번 조판해 두고 쪽 SVG 를 그때그때 꺼낸다. renderDocumentToScene 은 부를 때마다 문서 전체를 다시 조판하므로
- * 쪽을 몇 장씩 나눠 그리는 미리보기는 이것을 들고 있는다(쪽 버퍼·그림 원본은 이미 메모리에 있어 조립만 한다. 그림 data URI 는
- * 꺼내는 쪽이 쓰는 그림만 그때 만든다).
+ * 쪽을 몇 장씩 나눠 그리는 미리보기는 이것을 들고 있는다(쪽 버퍼는 이미 메모리에 있어 조립만 한다. 그림은 압축된 채로 들고 있다가
+ * 꺼내는 쪽이 쓰는 그림만 그때 푼다).
  */
 export async function layoutDocument(input: RenderInput, options: Omit<SceneRenderOptions, "pages"> = {}): Promise<LaidOutDocument> {
   const buffer = await loadBuffer(input)
@@ -310,6 +327,7 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
   // PNG·JPEG·PDF 는 그림을 화소대로 푼다(래스터는 이 프로세스, PDF 는 Chromium). 머리에 적힌 화소 수가 PDF 그림 경로와 같은 상한을 넘는 그림은 빼고 경고한다.
   // 20000×20000 1비트 PNG(48KB) 하나로 PNG 렌더 RSS 가 3.6GB 였다. SVG·HTML 은 그림을 풀지 않고 그대로 싣는다
   if ((options.format === "png" || options.format === "jpeg" || options.format === "pdf") && options.maxImagePixels === undefined) options = { ...options, maxImagePixels: MAX_PIXELS }
+  if (options.format === "png" || options.format === "jpeg") return rasterizePages(input, { ...options, format: options.format })
   const shared = options.format === "html" || options.format === "pdf" ? await renderSharedPages(input, options) : undefined
   const { scene, pageSvgs } = shared ?? await renderDocumentToScene(input, options)
   const pageNos = [...pageSvgs.keys()].sort((a, b) => a - b)
@@ -322,18 +340,6 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
     case "html":
       assets.push({ format: "html", data: renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs }), mimeType: "text/html" })
       break
-    case "png":
-    case "jpeg": {
-      // 쪽 안 SVG 그림은 문서에 한 번 미리 래스터한다(못 그린 그림은 빼고 장면 경고로)
-      const svgImages = new Map<string, string>()
-      for (const n of pageNos) {
-        const p = sizeOf(n)
-        const r = await rasterizePageSvg(pageSvgs.get(n)!, p.width, p.height, { format: options.format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
-        if (r.warnings) scene.warnings.push(...r.warnings.map(w => `${n}쪽: ${w}`))
-        assets.push({ format: options.format, page: n, data: r.data, width: r.widthPx, height: r.heightPx, scale: r.scale, mimeType: r.mimeType })
-      }
-      break
-    }
     case "pdf": {
       const html = renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs })
       assets.push({ format: "pdf", data: await renderHtmlToPdf(html, { browserExecutablePath: options.browserExecutablePath }), mimeType: "application/pdf" })

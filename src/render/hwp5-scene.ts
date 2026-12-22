@@ -30,13 +30,12 @@ import {
 } from "../hwp5/record.js"
 import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData } from "../hwp5/parser.js"
 import { indexHwp5Tables } from "../hwp5/table-ids.js"
-import { detectImageMime } from "../hwp5/images.js"
+import { detectImageMime, packedBin } from "../hwp5/images.js"
 import { mapPuaText } from "../shared/pua.js"
 import { createXmlParser } from "../hwpx/parser-shared.js"
 import { hwpFaceToCssStack, DEFAULT_PARA_GEOM, type RenderStyles, type RenderBorderEdge, type RenderBorderFill, type ParaAlign } from "./head-styles.js"
-import { renderSectionRoots, assemblePageSvgs, escapeXml, type RenderSvgOptions, type HwpxPagesResult, type SectionRoot, type RenderImages } from "./svg-render.js"
+import { renderSectionRoots, assemblePageSvgs, escapeXml, imageLimitsOf, type RenderSvgOptions, type HwpxPagesResult, type SectionRoot, type RenderImages } from "./svg-render.js"
 import { KordocError } from "../utils.js"
-import { pixelLimitWarning } from "./section-prep.js"
 import { newWmfBudget } from "./wmf-svg.js"
 import type { ParseWarning } from "../types.js"
 
@@ -532,8 +531,8 @@ export interface RenderHwp5Options extends RenderSvgOptions {
 }
 
 /**
- * 레코드 단위 렌더 — 컨테이너를 이미 연 호출자(테스트·재사용)용. `secRecords` 의 null 구역은 생략.
- * 이미지는 참조된 BinData 만 원본 바이트로 싣는다(HWPX 경로와 같은 장당·누적 한도, data URI 는 쪽 조립 때).
+ * 레코드 단위 렌더. 컨테이너를 이미 연 호출자(테스트·재사용)용이고 `secRecords` 의 null 구역은 생략한다.
+ * 이미지는 참조된 BinData 만 압축된 채로 들고, 쪽을 조립할 때 푼다(HWPX 경로와 같은 상한).
  */
 export function renderHwp5Records(
   docInfo: HwpDocInfo | null,
@@ -544,10 +543,7 @@ export function renderHwp5Records(
   select?: Set<number> | ((pageCount: number) => Set<number>),
   warnings: string[] = [],
 ): HwpxPagesResult {
-  const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
-  const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
   const images: RenderImages = new Map(), wmf = newWmfBudget(warnings)
-  let totalImgBytes = 0
   const imageRef = (binDataId: number): string | null => {
     if (binDataId <= 0) return null
     const item = docInfo?.binData[binDataId - 1]
@@ -557,14 +553,8 @@ export function renderHwp5Records(
     if (images.has(ref)) return ref
     const entry = binData.get(storageId)
     if (!entry) return ref // 누락은 렌더러가 placeholder + 경고
-    if (entry.data.length > maxImg) { warnings.push(`이미지 ${entry.name} ${(entry.data.length / 1048576).toFixed(1)}MB — 한도 초과로 생략`); return ref }
-    const overPixels = options?.maxImagePixels ? pixelLimitWarning(entry.name, entry.data, options.maxImagePixels) : undefined
-    if (overPixels) { warnings.push(overPixels); return ref }
-    if (totalImgBytes + entry.data.length > MAX_TOTAL_IMAGE_BYTES) { warnings.push(`이미지 누적 ${Math.round(MAX_TOTAL_IMAGE_BYTES / 1048576)}MB 한도 초과 — 이후 생략`); return ref }
-    totalImgBytes += entry.data.length
-    // 원본 바이트만 든다(data URI 는 쪽 조립 때). 더 큰 버퍼의 조각이면 떼어 들어 장면이 문서 파일 버퍼를 붙잡지 않게 한다
-    const bytes = entry.data.byteLength < entry.data.buffer.byteLength ? new Uint8Array(entry.data) : entry.data
-    images.set(ref, { bytes, mime: detectImageMime(entry.data) ?? "image/jpeg", wmf })
+    const packed = packedBin(entry)
+    images.set(ref, { ...packed, name: entry.name, mime: detectImageMime(packed.head) ?? "image/jpeg", wmf })
     return ref
   }
   const roots: SectionRoot[] = []
@@ -582,7 +572,7 @@ export function renderHwp5Records(
     roots.push({ root, index: si })
   }
   if (roots.length === 0) throw new KordocError("렌더할 구역이 없습니다 — HWP 가 손상되었을 수 있습니다")
-  const r = renderSectionRoots(roots, { styles, images, warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
+  const r = renderSectionRoots(roots, { styles, images, imageLimits: imageLimitsOf(options), warnings, reflow: !!options?.reflow, reflowMode: options?.reflowMode ?? "keep", highlights: options?.highlights, probe: options?.probe })
   return assemblePageSvgs(r, "hwp", select)
 }
 

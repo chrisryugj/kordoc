@@ -3,7 +3,9 @@
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
 import { faceClassForRaster, measureTextWidth } from "../hwpx/text-metrics.js"
 import { prepareRasterFonts } from "./raster-fonts.js"
-import { toPng } from "../image/format.js"
+import { flushHeifCache, toBuffer, type SharpCache } from "../image/webp.js"
+import { SLOT, type ImageFile, type RasterPage } from "./page-images.js"
+import { rasterImages, type SvgImageCache } from "./raster-images.js"
 
 export interface RasterizeOptions {
   /** 출력 최대 폭 px (기본 1400) */
@@ -25,13 +27,14 @@ export interface RasterizeResult {
 }
 
 /** sharp 최소 타입 — optional 의존이라 정적 import 없이 동적 로드 */
-export type SharpLike = (input: Buffer, opts?: { density?: number; limitInputPixels?: number; unlimited?: boolean }) => {
-  png(): { toBuffer(): Promise<Buffer> }
-  jpeg(opts?: { quality?: number }): { toBuffer(): Promise<Buffer> }
+export type SharpLike = ((input: Buffer, opts?: { density?: number; limitInputPixels?: number; unlimited?: boolean; ignoreIcc?: boolean }) => {
+  png(opts?: { compressionLevel?: number }): { toBuffer(): Promise<Buffer> }
+  jpeg(opts?: { quality?: number; chromaSubsampling?: string; optimizeCoding?: boolean }): { toBuffer(): Promise<Buffer> }
   extract(region: { left: number; top: number; width: number; height: number }): ReturnType<SharpLike>
+  resize(width: number, height: number, opts?: { fit?: "fill" }): ReturnType<SharpLike>
   toBuffer(): Promise<Buffer>
-  metadata(): Promise<{ width?: number; height?: number }>
-}
+  metadata(): Promise<{ width?: number; height?: number; space?: string; hasAlpha?: boolean }>
+}) & SharpCache
 
 /**
  * pt 단위 SVG 의 density 배율 지수 — libvips/rsvg 조합에 따라 `density: 72×s` 가 s px/pt(선형)를 내기도,
@@ -65,7 +68,7 @@ async function probeDensityExponent(sharp: SharpLike): Promise<number> {
  * 전체가 실패했다(1.5MB 넘는 실문서 HWPX 133건 가운데 21건). DOCTYPE 이 있으면(우리가 만든 쪽 SVG 에는 없다) 엔티티 확장
  * 공격을 막는 한도라 그대로 둔다
  */
-const isUnlimited = (svg: string): boolean => !svg.includes("<!DOCTYPE")
+const isUnlimited = (svg: string | RasterPage): boolean => !(typeof svg === "string" ? svg : svg.svg).includes("<!DOCTYPE")
 
 /** 요청 배율(px/pt) → sharp density */
 function densityFor(scale: number, exponent: number): number {
@@ -97,9 +100,9 @@ export async function loadSharp(): Promise<SharpLike> {
   }
 }
 
-/** SVG 문자열을 PNG로 래스터. widthPt/heightPt는 SVG 캔버스 크기(pt). */
+/** SVG 문자열(또는 그림을 떼어 낸 SVG)을 PNG로 래스터. widthPt/heightPt는 SVG 캔버스 크기(pt). */
 export async function rasterizeSvg(
-  svg: string,
+  svg: string | RasterPage,
   widthPt: number,
   heightPt: number,
   options?: RasterizeOptions,
@@ -112,12 +115,13 @@ export async function rasterizeSvg(
 
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, new Map(), warnings)))
+  const source = await rasterSource(sharp, svg, new Map(), warnings)
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
-    const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
+    const png = await sharp(source, { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
       .png()
       .toBuffer()
+    flushHeifCache(sharp) // rasterizePageSvg 와 같다
     const { w, h } = await actualSize(sharp, png, Math.round(widthPt * scale), Math.round(heightPt * scale))
     return { png, widthPx: w, heightPx: h, scale: w / widthPt }
   }
@@ -135,105 +139,37 @@ export async function rasterizeSvg(
   return warnings.length ? { ...result, warnings } : result
 }
 
-// ─── 쪽 안 SVG 그림 ────────────────────
-
-/** SVG 그림 하나를 래스터하는 시간 상한(ms) */
-const SVG_IMAGE_TIMEOUT_MS = 3000
-/** 문서 하나(같은 cache)의 SVG 그림 래스터 시간 합 상한(ms) */
-const SVG_IMAGES_BUDGET_MS = 20_000
-const svgImageSpent = new WeakMap<SvgImageCache, number>()
-/** 미리 래스터한 SVG 그림의 긴 변 목표(px) */
-const SVG_IMAGE_SIDE = 1600
-/** 쪽 SVG 의 그림 data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓰는 글자) */
-const IMAGE_URI = /data:image\/([\w.+-]+);base64,([A-Za-z0-9+/=]+)/g
-
-/** 같은 문서의 쪽들이 함께 쓰는 그림 래스터 결과: base64 → PNG data URI(못 그린 SVG 그림은 "", 바꾸지 못해 그대로 둔 그림은 KEEP) */
-export type SvgImageCache = Map<string, string>
-const KEEP = "keep"
-
-/** base64 그림이 XML(SVG) 인가: 앞 몇 바이트만 푼다(BOM·공백 다음 "<") */
-function looksXml(b64: string): boolean {
-  const head = Buffer.from(b64.slice(0, 64), "base64").toString("utf8").replace(/^﻿/, "").trimStart()
-  return head.startsWith("<")
-}
+// ─── 쪽 → librsvg 입력 ────────────────────
 
 /**
- * 쪽 래스터(librsvg)가 그리는 그림인가: PNG·JPEG 뿐이고 MIME 도 바이트와 맞아야 한다(2.63 실측: BMP·GIF·WebP·TIFF·JPEG 로 적힌 PNG 는
- * 빈 자리). 바이트로 PNG·JPEG·SVG·그 밖을 가른다
+ * 태그(속성 값 속 ">" 까지. 속성 수는 정규식 스택이 넘치지 않게 999개까지)와 그 안의 그림 data URI. 본문에 적힌 같은 꼴의 글은 태그 밖이라 그대로
+ * 둔다. base64 가 값 끝까지 이어질 때만(줄을 바꿔 적은 것 포함) 떼어 낸다: 퍼센트로 적은 글자에서 끊긴 앞 조각만 풀면 그림이 깨진다. 그런 그림은
+ * librsvg 가 그대로 읽는다
  */
-function imageKind(b64: string): "png" | "jpeg" | "svg" | "other" {
-  const h = Buffer.from(b64.slice(0, 16), "base64")
-  if (h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47) return "png"
-  if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return "jpeg"
-  return looksXml(b64) ? "svg" : "other"
-}
+const TAG = /<[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*){0,999}>/g, IMAGE_URI = /data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)(?=["')])/g
+/** base64 로 한 번에 바꾸는 바이트(3의 배수) */
+const BASE64_PIECE = 3 * 256 * 1024
 
-/** SVG 그림 바이트 → PNG(긴 변 SVG_IMAGE_SIDE 안팎). 시간 상한을 넘거나 그리지 못하면 null */
-async function svgImagePng(sharp: SharpLike, bytes: Buffer): Promise<Buffer | null> {
-  const work = (async () => {
-    const meta = await sharp(bytes, { limitInputPixels: 268402689 }).metadata()
-    const side = Math.max(meta.width ?? 0, meta.height ?? 0)
-    const k = side > 0 ? Math.min(2, Math.max(0.05, SVG_IMAGE_SIDE / side)) : 1
-    return sharp(bytes, { density: 72 * k, limitInputPixels: 268402689 }).png().toBuffer()
-  })()
-  // 시간 상한에서 기다리기를 멈춘다(그리던 일은 뒤에서 끝난다: 그 결과·오류는 버린다)
-  work.catch(() => undefined)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SVG_IMAGE_TIMEOUT_MS) })
-  try {
-    return await Promise.race([work, timeout])
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
+/** 쪽 → librsvg 에 넘길 바이트. 그림을 뗀 글만 고치고 그림은 끝에 한 번 담는다: 그림 글이 6,400만 자인 쪽은 글을 고칠 때마다 그만큼을 베꼈다 */
+async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: SvgImageCache, warnings: string[]): Promise<Buffer> {
+  if (typeof page === "string") {
+    const found: ImageFile[] = []
+    const take = (_uri: string, mime: string, b64: string): string => `${SLOT}${found.push({ mime, bytes: Buffer.from(b64, "base64") }) - 1}${SLOT}`
+    page = { svg: page.replace(TAG, tag => tag.replace(IMAGE_URI, take)), images: found }
   }
-}
-
-/**
- * 쪽 SVG 안 SVG 그림(data URI, MIME 과 상관없이 바이트가 XML 이면)을 미리 PNG 로 바꾼다. 쪽 래스터(rsvg)가 쪽마다 그림 SVG 를
- * 다시 그리면 use 를 백만 번 펼치는 2KB 그림 하나가 쪽 렌더 전체를 실패시키거나("SVG rendering failed") 장마다 0.5초를 더했다.
- * 그림마다 한 번(cache), SVG_IMAGE_TIMEOUT_MS 안에 그린 것만 PNG 로 넣고, 못 그린 그림은 빼고(href 비움) warnings 에 적는다.
- * 래스터가 못 그리는 비트맵(BMP·GIF·WebP·TIFF·WMF 안 비트맵 등, 꼬리말 BMP 로고가 PNG 에서 빠지던 것)도 그림마다 한 번 PNG 로 바꾸고,
- * 바꾸지 못한 그림(EMF·상한을 넘은 WMF·손상)은 그대로 두고 warnings 에 적는다. MIME 만 틀린 PNG·JPEG 는 MIME 을 고쳐 적는다.
- * SVG·HTML 출력은 바꾸지 않는다(래스터 직전에만 부른다)
- */
-export async function rasterSvgImages(svg: string, cache: SvgImageCache, warnings?: string[]): Promise<string> {
-  if (!svg.includes(";base64,")) return svg
-  const todo = new Set<string>(), bitmaps = new Map<string, string>()
-  let relabel = false
-  for (const m of svg.matchAll(IMAGE_URI)) {
-    const kind = imageKind(m[2])
-    if (kind === "png" || kind === "jpeg") { if (m[1] !== kind) relabel = true; continue }
-    if (cache.has(m[2])) continue
-    if (kind === "svg") todo.add(m[2])
-    else bitmaps.set(m[2], m[1])
-  }
-  for (const [b64, mime] of bitmaps) {
-    const png = await toPng(new Uint8Array(Buffer.from(b64, "base64")))
-    cache.set(b64, png ? `data:image/png;base64,${Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")}` : KEEP)
-    if (!png) warnings?.push(`그림 하나(${mime})를 PNG 로 바꾸지 못해 래스터에서 빠질 수 있습니다`)
-  }
-  if (todo.size) {
-    const sharp = await loadSharp()
-    for (const b64 of todo) {
-      // 문서(cache) 하나의 SVG 그림 래스터 시간 합 상한: 넘은 뒤의 SVG 그림은 그리지 않고 뺀다
-      const spent = svgImageSpent.get(cache) ?? 0
-      const t0 = Date.now()
-      const png = spent < SVG_IMAGES_BUDGET_MS ? await svgImagePng(sharp, Buffer.from(b64, "base64")) : null
-      svgImageSpent.set(cache, spent + Date.now() - t0)
-      cache.set(b64, png ? `data:image/png;base64,${png.toString("base64")}` : "")
-      if (!png) warnings?.push(spent < SVG_IMAGES_BUDGET_MS
-        ? `SVG 그림 하나를 그리지 못해(그리기 오류 또는 시간 상한 ${SVG_IMAGE_TIMEOUT_MS / 1000}초) 빼고 그렸습니다`
-        : `SVG 그림 래스터 시간 합이 ${SVG_IMAGES_BUDGET_MS / 1000}초를 넘어 남은 SVG 그림 하나를 빼고 그렸습니다`)
-    }
-  }
-  if (!cache.size && !relabel) return svg
-  return svg.replace(IMAGE_URI, (m, mime: string, b64: string) => {
-    const kind = imageKind(b64)
-    if (kind === "png" || kind === "jpeg") return mime === kind ? m : `data:image/${kind};base64,${b64}`
-    const v = cache.get(b64)
-    return v === undefined || v === KEEP ? m : v
+  const images = await rasterImages(sharp, page, cache, warnings)
+  // 자리표 사이의 글(짝수째)과 그림(홀수째)을 차례로 담는다. 그림은 base64 문자열을 따로 만들지 않고 조각마다 바로 쓴다
+  const parts = fitTextLength(strokeSyntheticBold(page.svg)).split(SLOT).map((s, i) => {
+    const img = i % 2 ? images[Number(s)] : undefined
+    return img ? { head: `data:${img.mime};base64,`, bytes: toBuffer(img.bytes) } : { head: i % 2 ? "" : s }
   })
+  const out = Buffer.allocUnsafe(parts.reduce((n, p) => n + Buffer.byteLength(p.head) + (p.bytes ? Math.ceil(p.bytes.length / 3) * 4 : 0), 0))
+  let at = 0
+  for (const { head, bytes } of parts) {
+    at += out.write(head, at)
+    for (let o = 0; bytes && o < bytes.length; o += BASE64_PIECE) at += out.write(bytes.toString("base64", o, o + BASE64_PIECE), at, "latin1")
+  }
+  return out
 }
 
 // ─── 합성 진하게 ────────────────────
@@ -350,7 +286,7 @@ export interface PageRasterResult {
  * 페이지 standalone SVG 1장 → PNG/JPEG. 두 포맷은 같은 SVG·같은 배율을 쓴다.
  * 픽셀 크기·scale 은 산출 이미지에서 읽은 실제값(crop 은 이 scale 로만 환산).
  */
-export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: number, options: PageRasterOptions = {}): Promise<PageRasterResult> {
+export async function rasterizePageSvg(svg: string | RasterPage, widthPt: number, heightPt: number, options: PageRasterOptions = {}): Promise<PageRasterResult> {
   const sharp = await loadSharp()
   if (!(widthPt > 0) || !(heightPt > 0)) throw new KordocError(`잘못된 페이지 크기: ${widthPt}x${heightPt}pt`)
   const maxW = options.maxWidthPx ?? 1400
@@ -359,9 +295,10 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const format = options.format ?? "png"
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)))
-  const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
+  const pipeline = sharp(await rasterSource(sharp, svg, options.svgImages ?? new Map(), warnings), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
+  // libvips 연산 캐시는 읽은 SVG(그림 글과 푼 그림)를 쪽 열댓 장까지 붙잡고 그 메모리를 제 한도에 세지 않는다
+  flushHeifCache(sharp)
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))
   return { data, mimeType: format === "jpeg" ? "image/jpeg" : "image/png", widthPx: w, heightPx: h, scale: w / widthPt, ...(warnings.length ? { warnings } : {}) }
 }

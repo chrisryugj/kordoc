@@ -53,9 +53,9 @@ test("쪽 SVG: 그 쪽이 쓰는 그림만 원본 그대로 data URI 로 싣고,
   const { hwpx, uri } = await fixture(64 * 1024)
   const doc = await layoutDocument(hwpx)
   const [p1, p2] = [doc.pageSvg(1)!, doc.pageSvg(2)!]
-  // 그림 채움 무늬(black)는 종전처럼 쪽마다 싣는다
+  // 그림 채움 무늬(black)도 그 무늬를 쓰는 1쪽에만 싣는다
   assert.deepEqual(uris(p1), [uri.photo, uri.black].sort())
-  assert.deepEqual(uris(p2), [uri.second, uri.black].sort())
+  assert.deepEqual(uris(p2), [uri.second])
   assert.equal(sha(doc.pageSvg(1)!), sha(p1))
   const once = await renderDocumentToScene(hwpx)
   assert.deepEqual([sha(once.pageSvgs.get(1)!), sha(once.pageSvgs.get(2)!)], [sha(p1), sha(p2)])
