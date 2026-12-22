@@ -6,7 +6,7 @@
 import { buildPara, measureTableHeight, tabAdvance, paraHeadAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
 import { nextParaNumber, type NumberCounters } from "./para-number.js"
-import { simulateWrap, mulDiv, type WrapMode } from "../hwpx/text-metrics.js"
+import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, DEFAULT_PARA_GEOM, type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf } from "./layout.js"
@@ -175,6 +175,14 @@ export function reflowPara(
     if (c.br) {
       // 강제 줄바꿈 — 그 뒤 글은 새 줄(simulateWrap 이 \n 에서 끊는다)
       realIdx.push(i); widths.push(0); spacings.push(0); text += "\n"; x = Math.max(0, -geom.marginIntent)
+      continue
+    }
+    // 소프트 하이픈(hp:hypen)은 줄을 나눌 수 있는 자리다. 폭은 그 자리에서 나눌 때 줄 끝에 그릴 "-" 몫(줄 가운데선 simulateWrap 이 0 으로 센다)
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF 1쪽: "Gesetz-" / "gebungskompetenz". 나누지 않아 문단마다 한 줄씩 늘고 2쪽이었다)
+    if (c.shy) {
+      const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+      const g = glyphWidth("-", st)
+      realIdx.push(i); widths.push(g.w); spacings.push(g.sp); text += SOFT_HYPHEN_MARK
       continue
     }
     if (c.ch === "") continue

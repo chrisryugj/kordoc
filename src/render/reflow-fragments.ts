@@ -9,7 +9,7 @@ export function appendNarrowLineFragments(parent: Element, seg: Element, free: A
   const parts = free.filter(([a, b]) => b - a >= 1440)
   if (parts.length < 2 || parts.at(-1)![0] !== box[0] || parts.at(-1)![1] - box[0] !== box[1]) return false
   const { text, widths, spacings, slots, start, end } = flow
-  if (/[\t\n\u00a0\u2005\ufdd0\ufffc]/.test(text.slice(start, end))) return false
+  if (/[\t\n\u00a0\u2005\ufdd0\ufdd4\ufffc]/.test(text.slice(start, end))) return false
   let ink = start
   while (ink < end && (text[ink] === " " || text[ink] === "\u2060" && widths[ink] === 0)) ink++
   if (text.slice(ink, end).includes("\u2060")) return false

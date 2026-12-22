@@ -198,6 +198,8 @@ interface LinePlan {
   textEnd: number
   /** 첫 줄 앞에 그릴 글머리표 — x 는 줄 글 시작 바로 앞 */
   bullet?: { ch: string; w: number; prId: string | null }
+  /** 소프트 하이픈 자리에서 나뉜 줄 끝에 그릴 "-" 의 폭 */
+  shyW?: number
 }
 
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
@@ -264,6 +266,11 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     while (textEnd > fixedTo && m.chars[textEnd - 1].br) textEnd--
     while (textEnd > fixedTo && m.chars[textEnd - 1].ch === " ") textEnd--
     const nat = lineNaturalWidth(m, styles, fixedTo, textEnd)
+    // 소프트 하이픈 자리에서 나뉜 줄(문단 끝 줄 말고)은 끝에 "-" 를 그리고 그 폭까지 줄 폭에 맞춘다
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF: "… Rastede-Entscheidung Gesetz-" 줄의 "-" 끝이 본문 오른쪽 끝)
+    const shyC = i + 1 < m.segs.length && textEnd > fixedTo && m.chars[textEnd - 1].shy ? m.chars[textEnd - 1] : undefined
+    const shyG = shyC ? glyphWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
+    if (shyG) nat.text += shyG.w
     for (const o of m.objs) if (o.inline && o.index >= textEnd && o.index < end) nat.obj += o.omL + o.width + o.omR
     nat.obj += fixedW
     for (const o of m.objs) if (o.inline && o.index >= start && o.index < fixedTo) nat.obj += o.omL + o.width + o.omR
@@ -286,6 +293,7 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
         const cps = [...c.ch]
         lastSp = glyphWidth(cps[cps.length - 1], st).sp
       }
+      if (shyG) lastSp = shyG.sp
     }
     // 늘이기는 양쪽 정렬의 중간 줄·배분 정렬만 — 왼쪽·가운데·오른쪽 정렬은 줄마다 자연 폭으로 그 자리에 맞춘다
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
@@ -328,7 +336,7 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     }
     if (!Number.isFinite(scale) || scale <= 0) scale = 1
     scale = Math.min(4, Math.max(0.25, scale))
-    plans.push({ seg, xoff: xoff + lead, scale, spaceAdd, spFrom: spaceFrom, ...(charAdd ? { charAdd } : {}), start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: bulletW, prId: bu.charPrId ?? firstPr } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, scale, spaceAdd, spFrom: spaceFrom, ...(charAdd ? { charAdd } : {}), start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: bulletW, prId: bu.charPrId ?? firstPr } } : {}), ...(shyG ? { shyW: shyG.w } : {}) })
   }
   return plans
 }
@@ -441,6 +449,17 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           ctx.stats.texts++
           cursor += cw * plan.scale
         }
+        // 소프트 하이픈 자리에서 나뉜 줄 끝의 "-"
+        if (plan.shyW && i === plan.textEnd - 1 && m.chars[i].shy) {
+          const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
+          const attrs = [`x="${pt(cursor)}"`, `y="${pt(glyphY(hs.height))}"`, `font-size="${pt(hs.height)}"`]
+          if (hs.fontFamily) attrs.push(`font-family="${escapeXml(hs.fontFamily)}"`)
+          if (hs.bold) attrs.push(`font-weight="bold"`)
+          if (hs.color) attrs.push(`fill="${escapeXml(hs.color)}"`)
+          emit(ctx, `<text ${attrs.join(" ")}>-</text>`)
+          ctx.stats.texts++
+          cursor += plan.shyW * plan.scale
+        }
         if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
         for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
         i++
@@ -497,6 +516,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           const attrs: string[] = [`x="${pt(cx)}"`, `y="${pt(glyphY(st.height) - raise)}"`, `font-size="${pt(fh)}"`]
           if (st.fontFamily) attrs.push(`font-family="${escapeXml(st.fontFamily)}"`)
           const fit = [...text].length > 1 && sw > 50
+          // 양쪽 정렬의 늘임은 빈칸에만 준다. 한컴은 낱말 사이만 벌린다(textLength 만 주면 뷰어가 낱말 안 글자 사이까지 고르게 벌린다)
+          const nSp = plan.spaceAdd && i >= plan.fixedTo ? spacesIn(text) : 0
+          if (nSp > 0 && nSp === text.split(" ").length - 1) attrs.push(`word-spacing="${pt(plan.spaceAdd)}"`)
           if (fit) {
             attrs.push(`textLength="${pt(sw)}"`, `lengthAdjust="${scale < 1 ? "spacingAndGlyphs" : "spacing"}"`)
           }
@@ -505,7 +527,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (st.underline) attrs.push(`text-decoration="underline"`)
           if (st.color) attrs.push(`fill="${escapeXml(st.color)}"`)
           // 한컴 기호 PUA(Wingdings 계열·보충 사용자 영역)는 파서와 같은 표로 표준 기호로 바꿔 그린다 — 폭은 원래 글자로 쟀다(뷰어에 그 글꼴이 없어 빈 상자가 되던 것)
-          const body = escapeXml(mapPuaText(text))
+          // 글로 적힌 소프트 하이픈(U+00AD)은 한컴이 보이는 하이픈으로 그린다(뷰어는 그리지 않아 빈칸처럼 보였다). 폭은 글꼴의 U+00AD 폭으로 쟀다
+          const body = escapeXml(mapPuaText(text).replace(/\u00ad/g, "-"))
           const one = `<text ${attrs.join(" ")}>${body}</text>`
           // 폭 맞춤(textLength)은 <text> 전체에 걸려 묶지 않는다
           if (fit || hit) { flush(); emit(ctx, one) }

@@ -297,18 +297,20 @@ export function fitTextLength(svg: string): string {
     const total = ems.reduce((a, b) => a + b, 0)
     if (!(total > 0)) return m
     // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
-    const unit = glyphs ? size / 1000 : len / total
-    let a = ["x", "textLength", "lengthAdjust"].reduce(dropAttr, attrs)
+    // 빈칸 늘임(word-spacing, 양쪽 정렬)은 빈칸 뒤 자리에만 더하고 나머지 폭을 글자 비율로 나눈다(한컴은 낱말 사이만 벌린다)
+    const ws = glyphs ? 0 : Number(attrOf(attrs, "word-spacing")) || 0
+    const unit = glyphs ? size / 1000 : (len - ws * parts.filter(p => p === " ").length) / total
+    let a = ["x", "textLength", "lengthAdjust", ...(ws ? ["word-spacing"] : [])].reduce(dropAttr, attrs)
     if (glyphs) {
       const k = len / (total * unit), scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")
       a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
     }
-    let at = 0
-    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at * unit)}">${escapeText(p)}</tspan>`; at += ems[i]; return s })
+    let at = 0, wsAt = 0
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at * unit + wsAt)}">${escapeText(p)}</tspan>`; at += ems[i]; if (p === " ") wsAt += ws; return s })
     // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
     // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
-    const deco = attrOf(a, "text-decoration"), w = total * unit
+    const deco = attrOf(a, "text-decoration"), w = total * unit + wsAt
     if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
     a = dropAttr(a, "text-decoration")
     const id = `kordoc-fit-${++clipNo}`

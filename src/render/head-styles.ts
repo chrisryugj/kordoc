@@ -243,6 +243,8 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     if (!firstGroup) firstGroup = e
     if ((e.getAttribute("lang") ?? "").toUpperCase() === lang) { group = e; break }
   }
+  // 언어가 적힌 목록들에 영문 목록만 없으면 빈 맵. 호출부가 한컴 대체 글꼴로 잰다(첫 목록 글꼴이 아니다)
+  if (!group && lang === "LATIN" && firstGroup?.getAttribute("lang")) return map
   group = group ?? firstGroup
   if (!group) return map
   for (const ch of Array.from(group.childNodes)) {
@@ -404,7 +406,10 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const face = fontId != null ? hangulFonts.get(fontId) : undefined
         const relEl = findChildByLocalName(el, "relSz")
         const num = (e: Element | null, a: string, d: number): number => { const v = e?.getAttribute(a); return v == null || v === "" ? d : Number(v) }
-        const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "")
+        // 영문 글꼴 목록(fontface LATIN)이 아예 없으면 한컴은 영문을 한컴바탕으로 잰다(rhwp issue7993 soft-hyphen 한컴 2020 PDF: 영문이 Haansoft Batang,
+        // "Bundesverfassungsgerichts" 125.15pt = 한컴바탕 12524. 한글 칸 함초롬바탕 13240 으로 재 줄마다 낱말이 일찍 넘어갔다.
+        // 영문 목록 없는 합성 문서 PDF 40건 모두 영문이 Haansoft Batang)
+        const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "") ?? (latinFonts.size === 0 && hangulFonts.size > 0 ? "한컴바탕" : undefined)
         const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
         const latin = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}) }
         const rel = num(relEl, "hangul", 100)
