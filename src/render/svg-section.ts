@@ -140,6 +140,8 @@ export function renderSectionToPages(
   {
     let prevV = Number.NEGATIVE_INFINITY
     let prevH = Number.NEGATIVE_INFINITY
+    /** 앞 줄 오른쪽 끝(horzpos + horzsize) */
+    let prevHEnd = Number.NEGATIVE_INFINITY
     // 앞 줄의 끝(vertpos + vertsize + spacing) — 같은 vertpos 가 다시 와도 앞 줄이 그 자리에서 끝났으면(줄간격 음수로 겹친 줄) 새 쪽이 아니다.
     // 쪽 아래쪽의 같은 vertpos 도 새 쪽이 아니다 — 첫 빈 줄 감추기로 쪽 바닥 아래에 남긴 빈 문단들은 한 자리에 겹쳐 저장된다
     let prevEnd = Number.NEGATIVE_INFINITY
@@ -266,9 +268,12 @@ export function renderSectionToPages(
             })()
             // 문단 안 같은 vertpos 줄은 앞 줄 글이 나아간 때만 새 쪽이다(rhwp issue7333 aaaaaa 한컴 2020 PDF: 글 앞 사각형 조종 글자 줄(글 높이 1200,
             // 간격 −1200)과 인라인 표 줄이 둘 다 7760, 같은 쪽)
+            // horzpos 가 앞 줄보다 큰 같은 vertpos 줄은 어울림 줄 조각·다음 단·앞 문단 옆에 놓인 문단이라 넘기지 않는데, 1단 구역의 문단 첫 줄이 앞 줄
+            // 가로 범위 안에서 시작하면 옆에 놓일 수 없다(들여 쓴 것): 새 쪽(rhwp issue8677 1411000 한컴 2020 PDF 83·85쪽: 왼쪽 여백 200 인 쪽만 한 서식
+            // 표 문단이 폭 42524 인 앞 서식 문단과 같은 vertpos 0, 앞 쪽에 겹쳐 그렸다. 문단을 나란히 놓은 issue2019 floating_form 66곳은 앞 줄 끝 뒤)
             const brk = v < prevV
               ? (!multiCol || h <= prevH) && !tailBlank && !colSwitch?.has(s)
-              : (v === prevV && h <= prevH && prevEnd > v && v < BODY_H / 2 && !blankFits && (paraFirst || prevTextEnd > v))
+              : (v === prevV && (h <= prevH || (paraFirst && !multiCol && !colSwitch?.has(s) && h < prevHEnd)) && prevEnd > v && v < BODY_H / 2 && !blankFits && (paraFirst || prevTextEnd > v))
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —
             // 한컴 PDF: 줄 64320·66927 이 표 64038·66645(+바깥 여백)에 밀린 서식 표가 둘 다 다음 쪽 맨 위
@@ -330,6 +335,7 @@ export function renderSectionToPages(
         maxTopV = Math.max(maxTopV, v + num(s, "textheight", 1000))
         prevV = v
         prevH = h
+        prevHEnd = h + num(s, "horzsize")
         prevEnd = v + num(s, "vertsize") + num(s, "spacing")
         prevTextEnd = v + num(s, "textheight", num(s, "vertsize")) + num(s, "spacing")
       }
