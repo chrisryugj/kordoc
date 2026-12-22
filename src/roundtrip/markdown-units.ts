@@ -748,27 +748,43 @@ function tableSkeleton(raw: string): string | null {
   return null
 }
 
+/** 뼈대마다 표 수 — 빈 입력 상자(1×1)는 두 추출이 뼈대가 아니라 개수로 갈릴 수 있다 */
+function skeletonCounts(md: string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const u of splitMarkdownUnits(md)) {
+    const s = tableSkeleton(u.raw)
+    if (s !== null) counts.set(s, (counts.get(s) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** 남은 표가 있으면 하나 쓴다 */
+function takeOne(counts: Map<string, number>, skeleton: string): boolean {
+  const n = counts.get(skeleton) ?? 0
+  if (n > 0) counts.set(skeleton, n - 1)
+  return n > 0
+}
+
 /**
  * 편집본 표가 모두 끝 빈 열을 자른 추출(trimmed)의 표 뼈대와 같은가. 그렇다면 editedFromWideCols 는 늘 false 라 끝 빈 열 보존
  * 추출을 따로 파싱하지 않아도 된다(큰 표 문서에서 패치가 같은 문서를 한 번 더 파싱하던 것)
  */
 export function tableShapesKnown(trimmedMarkdown: string, editedMarkdown: string): boolean {
-  const known = new Set(splitMarkdownUnits(trimmedMarkdown).map(u => tableSkeleton(u.raw)))
-  return splitMarkdownUnits(editedMarkdown).every(u => { const s = tableSkeleton(u.raw); return s === null || known.has(s) })
+  const known = skeletonCounts(trimmedMarkdown)
+  return splitMarkdownUnits(editedMarkdown).every(u => { const s = tableSkeleton(u.raw); return s === null || takeOne(known, s) })
 }
 
 /** 편집본이 끝 빈 열 보존(keepTrailingEmptyCols) 추출에서 나왔나 — 채운 표는 어느 추출 원문과도 같지 않으니 칸 글을 비운
  *  표 뼈대(행·칸 수·병합)로 견준다 (#144) */
 export function editedFromWideCols(trimmedMarkdown: string, wideMarkdown: string, editedMarkdown: string): boolean {
   if (trimmedMarkdown === wideMarkdown) return false
-  const shapes = (md: string) => new Set(splitMarkdownUnits(md).map(u => tableSkeleton(u.raw)).filter((s): s is string => s !== null))
-  const trimmed = shapes(trimmedMarkdown), wide = shapes(wideMarkdown)
+  const trimmed = skeletonCounts(trimmedMarkdown), wide = skeletonCounts(wideMarkdown)
   let t = 0, w = 0
   for (const u of splitMarkdownUnits(editedMarkdown)) {
     const s = tableSkeleton(u.raw)
     if (s === null) continue
-    if (trimmed.has(s)) t++
-    if (wide.has(s)) w++
+    if (takeOne(trimmed, s)) t++
+    if (takeOne(wide, s)) w++
   }
   return w > t
 }

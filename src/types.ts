@@ -340,6 +340,7 @@ export interface ParseOptions {
   tableFormat?: "gfm"
   /** 표 오른쪽 끝의 빈 열(서식 문서의 입력란) 보존 (#47).
    *  기본 false: 마크다운 가독성을 위해 후행 빈 열을 트림.
+   *  HWPX·HWP 5.x 는 통째로 빈 1열 표(한 칸 입력 상자)도 HTML 표로 낸다 — 기본은 내지 않는다.
    *  양식 인식 경로(parse_form·fill)는 내부적으로 항상 켠다. */
   keepTrailingEmptyCols?: boolean
   /** 테두리가 안 보이는 틀 표 처리 (v4.17.0). 기본 `"visual"`: 보이는 대로 — 선이 없는 틀은 글로 풀고 선이 보이는 부분만 표로,

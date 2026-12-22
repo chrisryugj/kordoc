@@ -15,7 +15,7 @@
  */
 
 import JSZip from "jszip"
-import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
+import { blocksToMarkdown, showEmptyColumnTables, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
 import { MAX_AUTO_REFLOW, reflowPageWarning, reflowStopWarning, reflowFailWarning, reflowBudgetWarning } from "../reflow-notices.js"
@@ -255,6 +255,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   stampCellParaPages(blocks)
   const shown = options?.layoutTables === "keep" ? blocks : unframeLayoutTables(blocks, !!options?.keepTrailingEmptyCols)
   if (options?.layoutTables !== "keep") liftCellPages(shown)
+
+  if (options?.keepTrailingEmptyCols) showEmptyColumnTables(shown)
 
   // 스타일 기반 헤딩 감지
   detectHwpxHeadings(shown, styleMap, shared.tocTexts)

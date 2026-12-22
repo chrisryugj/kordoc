@@ -16,9 +16,9 @@
 
 import JSZip from "jszip"
 import { parseHwpxDocument } from "../hwpx/parser.js"
-import { blocksToMarkdown } from "../table/builder.js"
+import { blocksToMarkdown, isEmptyColumnTable } from "../table/builder.js"
 import { normalizedSimilarity } from "../diff/text-diff.js"
-import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult, BlockDiff } from "../types.js"
+import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult, BlockDiff } from "../types.js"
 import {
   scanSectionXml, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities,
   type SectionScan, type ScanParagraph, type ScanCell, type ScanTable, type SpliceEdit,
@@ -197,7 +197,10 @@ export async function patchHwpx(
       applied += restyled ?? modifyUnit(oi, orig, edited, ctx)
     } else if (oi !== null) {
       lastOi = oi
-      if (struct) applied += struct.remove(oi)
+      // 상자를 내지 않던 추출의 편집본에는 상자가 없다. 지우라는 뜻인지 알 수 없어 입력 자리를 남긴다
+      const table = origBlocks[origUnits[oi].blockIdx]?.table
+      if (table && isEmptyColumnTable(table)) skipped.push({ reason: "빈 입력 상자 삭제는 미지원 — 원본 유지", before: summarize(origUnits[oi].raw) })
+      else if (struct) applied += struct.remove(oi)
       else skipped.push({ reason: "블록 삭제는 미지원 (structure: false) — 원본 유지", before: summarize(origUnits[oi].raw) })
     } else if (ei !== null) {
       if (struct) {
@@ -264,9 +267,10 @@ export async function patchHwpx(
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
       const got = splitMarkdownUnits((await reparse(data)).markdown)
-      verification = diffUnitLists(got, editedUnits)
+      const want = filledBoxesAsText(editedUnits)
+      verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
-      noteMovedParas(skipped, got, editedUnits, added)
+      noteMovedParas(skipped, got, want, added)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }
@@ -980,6 +984,19 @@ export function diffUnitLists(a: MdUnit[], b: MdUnit[]): DiffResult {
     }
   }
   return { stats, diffs }
+}
+
+/** 글을 채운 1열 HTML 표(빈 입력 상자)를 다시 읽을 때 나오는 글 유닛으로 — 상자는 비어 있을 때만 표로 나온다. 유닛 수는 그대로 */
+export function filledBoxesAsText(units: MdUnit[]): MdUnit[] {
+  return units.map(u => {
+    const rows = u.kind === "html-table" ? parseHtmlTable(u.raw) : null
+    if (!rows?.length || rows.some(r => r.cells.length !== 1 || r.cells[0].colSpan > 1 || r.cells[0].rowSpan > 1)) return u
+    const cells = rows.map(r => htmlCellInnerToLines(r.cells[0].inner))
+    if (cells.some(c => c.hadNonText)) return u
+    const table: IRTable = { rows: rows.length, cols: 1, hasHeader: false, cells: cells.map(c => [{ text: c.lines.join("\n"), colSpan: 1, rowSpan: 1 }]) }
+    const text = splitMarkdownUnits(blocksToMarkdown([{ type: "table", table }]))
+    return text.length === 1 ? text[0] : u
+  })
 }
 
 /** 비교용 마크다운 — 파서가 홑 물결을 \~ 로 내보내지만(escapeGfm) 편집자가 맨 ~ 로 써도 같은 글이다 (홑 ~ 는 취소선이 아님) */
