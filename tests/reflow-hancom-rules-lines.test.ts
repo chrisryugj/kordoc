@@ -321,9 +321,9 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(fontAdvanceEm1000("배달의민족 도현", 0xac00), 960)
   })
   it("고정폭 빈칸(fwSpace)은 1/4em 이고 줄을 끊지 않는다 (한컴 저장본 칸 \"변경 전\" 한 줄)", () => {
-    const q = hancomCharWidth("\u2005", 1000, 100, 0, "cjk")
+    const q = hancomCharWidth("\u2005", 1000, 100, 0, "font:바탕")
     assert.equal(q, 248) // 4·⌊1000/16⌋ — 공백(500)의 절반
-    assert.equal(hancomCharWidth("\u2005", 1000, 100, -11, "cjk"), 220) // 자간은 공백처럼 받는다: 248 + 4·MulDiv(62, −11, 100) = 248 − 28
+    assert.equal(hancomCharWidth("\u2005", 1000, 100, -11, "font:바탕"), 220) // 자간은 공백처럼 받는다: 248 + 4·MulDiv(62, −11, 100) = 248 − 28
     const ga = hancomCharWidth("가", 1000, 100, 0, faceClassForReflow("바탕"))
     const body = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가가<hp:fwSpace/>가</hp:t></hp:run></hp:p>`
     assert.equal(reflowed(body, 3 * ga + q + 4)[0].length, 1) // 0.5em 공백이면 넘쳐 두 줄

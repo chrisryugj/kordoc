@@ -74,7 +74,7 @@ export const SPACE_EM_FONT = 300
  * (bench/verify-linebreak.mjs seoul 코퍼스 실측: fixedPitch 테이블로 74/75 일치. 한컴 저장본 HFT 명조 문단 1,782개 중 1,776개·고딕 89개 중 83개 일치).
  */
 const FIXED_PITCH_FACES = /^(굴림체|돋움체|바탕체|궁서체|명조|고딕)$/
-export type FaceClass = "hcr" | "fixedPitch" | "gothic" | "cjk" | `font:${string}`
+export type FaceClass = "hcr" | "fixedPitch" | "gothic" | `font:${string}`
 
 /**
  * HWP 글꼴명 → 폭 테이블 클래스. 미상/미지정은 hcr (기존 동작 불변).
@@ -112,34 +112,42 @@ const REFLOW_FACE_ALIAS: Record<string, string> = nameTable({
   "Malgun Gothic": "맑은 고딕", "BatangChe": "바탕체", "DotumChe": "돋움체", "GulimChe": "굴림체", "Gungsuh": "궁서", "GungsuhChe": "궁서체",
   // 새굴림의 글자 폭은 굴림과 같다(rhwp 156086935_none_image_fill 등 한컴 PDF /W 135자)
   "새굴림": "굴림", "New Gulim": "굴림",
+  "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조", "나눔명조 ExtraBold": "나눔명조",
+  // 한글 폭은 굵기마다 같고 영문만 평균 0.02~0.035em 다르다
+  "나눔스퀘어 Bold": "나눔스퀘어", "나눔스퀘어 ExtraBold": "나눔스퀘어", "Pretendard Medium": "Pretendard",
+  // 두 글꼴은 폭이 같다(rhwp cheonan-waste-plan 의 150문단에서 줄 시작이 모두 맞는 것: 한컴바탕 폭 10, 가는각진제목체 폭 136)
+  "가는둥근제목체": "가는각진제목체",
 })
 
 /**
- * reflow(조판 캐시 없는 문단) 폭 클래스 — 실측 폭표·고정폭은 faceClassOf 와 같고, 폭표 없는 한글 글꼴은 'cjk'(한글 1em).
- * 함초롬만 함초롬 폭으로 둔다. 한컴 저장본 두 줄 이상 문단 22,577개 대조: 줄 시작 전부 일치 39.4% → 49.8%(이 클래스만)
+ * reflow(조판 캐시 없는 문단) 폭 클래스: 실측 폭표와 고정폭은 faceClassOf 와 같고, 함초롬만 함초롬 폭으로 둔다.
+ * 폭표 없는 글꼴은 한컴바탕이다. 글꼴이 없는 PC 의 한컴은 한컴바탕으로 줄을 짜고 찍는다(한컴 저장본: -윤명조120 문단 491개,
+ * 산돌명조 L 210개, 문체부 바탕체 42개, -소망M 89개의 줄 시작이 모두 맞는다)
  */
 export function faceClassForReflow(face: string | null | undefined): FaceClass {
   face = face && (REFLOW_FACE_ALIAS[face.trim()] ?? face)
   const c = faceClassOf(face)
-  if (c !== "hcr" || !face || /^함초롬/.test(face.trim())) return c
-  return "cjk"
+  return c !== "hcr" || !face || /^함초롬/.test(face.trim()) ? c : "font:한컴바탕"
 }
 
 /** 쪽 SVG 의 font-family 첫 이름(영문 시스템 이름, head-styles FONT_ALIASES) → 폭표의 한글 이름 */
 const RASTER_FACE_ALIAS: Record<string, string> = nameTable({
   ...REFLOW_FACE_ALIAS, "Batang": "바탕", "Dotum": "돋움", "Gulim": "굴림",
-  "Malgun Gothic Semilight": "맑은 고딕 Semilight", "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조",
+  "Malgun Gothic Semilight": "맑은 고딕 Semilight",
 })
+
+/** 글자를 찍는 폭의 글꼴. 저장된 줄로 조판 폭을 아는 이 글꼴들도 한컴 PDF 는 모두 글꼴이 없는 PC 에서 만들어 한컴바탕으로 찍혔다
+ *  (rhwp cheonan-waste-plan 24~27쪽의 가는둥근제목체: 따옴표 0.27em·괄호 0.5em·숫자 0.583em) */
+export const drawnFace = (face: string | null | undefined): string | null | undefined => (/^\s*(가는둥근제목체|나눔명조|NanumMyeongjo|나눔스퀘어|Pretendard)/.test(face ?? "") ? "한컴바탕" : face)
 
 /**
  * 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 조판(faceClassForReflow)과 같은 폭표다. font-family 첫 이름이 영문 시스템 이름이라
  * 한글 이름 폭표로 바꿔 찾는다("Batang" 은 다른 표라 숫자 1 이 0.87em 으로 잡혀 "1 4,626" 처럼 벌어졌다. 코리아 보도자료 156782376 1쪽).
- * 폭표 없는 글꼴은 다시 짜기의 'cjk' 대신 한컴바탕이다: 글꼴이 없으면 한컴은 한컴바탕으로 찍는다(rhwp cheonan-waste-plan 24~27쪽 한컴 PDF 의
- * 가는둥근제목체: 따옴표 0.27em·괄호 0.5em·숫자 0.583em). 쪽 SVG 의 글자 자리(render/reflow-glyph drawnWidth)도 이 폭이다
+ * 쪽 SVG 의 글자 자리(render/reflow-glyph drawnWidth)도 이 폭이다
  */
 export function faceClassForRaster(face: string | null | undefined): FaceClass {
-  const c = faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
-  return c === "cjk" ? "font:한컴바탕" : c
+  face = drawnFace(face)
+  return faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
 }
 
 /** font-family 목록의 첫 글꼴 이름(따옴표를 벗긴 것) */
@@ -156,9 +164,10 @@ export function fontSpaceOf(face: string | null | undefined): number | undefined
 export const nbspEm = (face: string | null | undefined): number => (/^(함초롬|HCR |맑은 고딕|Malgun Gothic|Times New Roman$|Arial$)/.test(face ?? "") ? fontSpaceOf(face) : undefined) ?? 500
 
 /** 쪽 SVG 글꼴(font-family 첫 이름) 파일의 빈칸 폭(em×1000): 브라우저가 빈칸에 주는 폭. 한컴 조판의 빈칸(대개 0.5em)과의 차이는 word-spacing 으로
- *  적는다. 모르는 글꼴은 1/3em(HY·한컴·굴림·궁서 등 설치 글꼴 대부분이 333). HFT 이름도 그렇다: 한컴 안에만 있는 글꼴이라 뒤에 적은 HY 글꼴로 그려진다 */
+ *  적는다. 모르는 글꼴과 drawnFace 의 글꼴은 1/3em(HY·한컴·굴림·궁서 등 설치 글꼴 대부분이 333). HFT 이름도 그렇다: 한컴 안에만 있는 글꼴이라 뒤에 적은
+ *  HY 글꼴로 그려진다 */
 export function fontBlankEm(face: string | null | undefined): number {
-  return (/^(#|한양(?!해서)|신명 |(명조|고딕)$)/.test(face ?? "") ? undefined : fontSpaceOf(face)) ?? 1000 / 3
+  return (/^(#|한양(?!해서)|신명 |(명조|고딕)$)/.test(face ?? "") || drawnFace(face) !== face ? undefined : fontSpaceOf(face)) ?? 1000 / 3
 }
 
 /**
@@ -192,12 +201,6 @@ function gothicWidthEm1000(cp: number): number {
   return 500
 }
 
-/** 폭표 없는 한글 글꼴 advance(em×1000) — 자모·한글·한자·전각 기호(U+1100 이후)는 1em, 그 아래(ASCII·라틴)는 함초롬 폭.
- *  실측 한글 글꼴(바탕·돋움·한양신명조·HY신명조·한컴바탕 …)의 음절 폭은 1em 이고 함초롬 계열만 0.97em 이다 */
-function cjkWidthEm1000(cp: number): number {
-  return isHalfwidthForm(cp) ? 500 : cp >= 0x1100 ? 1000 : charWidthEm1000(cp)
-}
-
 /** 고정폭 글꼴 advance(em×1000) — ASCII 반각 500, 그 외 전각 1000 */
 function fixedPitchWidthEm1000(cp: number): number {
   return cp < 0x80 || isHalfwidthForm(cp) ? 500 : 1000
@@ -220,15 +223,14 @@ function widthFnOf(faceClass: FaceClass | undefined, fallback = true): (cp: numb
   // 기호 사설 영역의 U+F0A0(워드 기호 글꼴의 묶음 빈칸)은 그 글꼴의 빈칸 폭 — 한컴 PDF: 함초롬바탕 14pt 자간 −8 칸 글 안의 U+F0A0 이
   // U+00A0 로 3.96pt(= 0.3em 빈칸 388 + 격자). 1em 으로 재면 한 줄 칸 글이 두 줄로 꺾였다
   const f = (cp: number): number => (cp >= 0xf0000 ? (isPuaFull(cp) ? 1000 : 500) : cp === 0xf0a0 ? base(0x20) : !hcr && cp >= 0x2776 && cp <= 0x2793 ? 1000 : base(cp))
-  // 실측 폭표 없는 reflow 근사 클래스(고정폭·한글 1em)도 글꼴에 없는 글자는 한컴바탕 대체 폭 — 함초롬(hcr)은 그 글자를 가진다
-  if (fallback && (faceClass === "fixedPitch" || faceClass === "cjk")) return cp => (isZeroWidthCp(cp) ? 0 : HANCOM_FALLBACK_W[cp] ?? f(cp))
+  // 고정폭 클래스도 글꼴에 없는 글자는 한컴바탕 대체 폭이다. 함초롬(hcr)은 그 글자를 가진다
+  if (fallback && faceClass === "fixedPitch") return cp => (isZeroWidthCp(cp) ? 0 : HANCOM_FALLBACK_W[cp] ?? f(cp))
   return cp => (isZeroWidthCp(cp) ? 0 : f(cp))
 }
 
 function baseWidthFnOf(faceClass: FaceClass | undefined, fallback = true): (cp: number) => number {
   if (faceClass === "fixedPitch") return fixedPitchWidthEm1000
   if (faceClass === "gothic") return cp => (isHalfwidthForm(cp) ? 500 : gothicWidthEm1000(cp))
-  if (faceClass === "cjk") return cjkWidthEm1000
   if (faceClass?.startsWith("font:")) {
     const face = faceClass.slice(5)
     return fontWidthFn(face, fallback) ?? gothicWidthEm1000

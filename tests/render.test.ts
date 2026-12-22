@@ -355,7 +355,7 @@ describe("render: 양쪽 정렬 늘임", () => {
 describe("render: 고정폭 빈칸 폭", () => {
   it("measureTextWidth 는 고정폭 빈칸(U+2005)을 글꼴과 무관하게 1/4em 으로 잰다", async () => {
     const { measureTextWidth, faceClassOf } = await import("../src/hwpx/text-metrics.js")
-    for (const fc of ["hcr", "fixedPitch", "gothic", "cjk", faceClassOf("HY헤드라인M"), faceClassOf("한컴 윤고딕 230")] as const)
+    for (const fc of ["hcr", "fixedPitch", "gothic", faceClassOf("HY헤드라인M"), faceClassOf("한컴 윤고딕 230")] as const)
       assert.equal(measureTextWidth("\u2005", 1000, 100, { faceClass: fc }), 250, String(fc))
   })
 })

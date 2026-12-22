@@ -44,13 +44,31 @@ describe("render: 폭표 없는 글꼴의 글자 자리", () => {
     const em = (ch: string): number => drawnWidth(ch, st).w / 1000
     for (const [ch, want] of [["‘", 0.27], ["’", 0.27], [",", 0.291], ["(", 0.5], [")", 0.5], ["2", 0.583], ["~", 0.79], ["-", 0.833], ["기", 1], [" ", 0.5]] as const) near(em(ch), want, 0.004, ch)
   })
-  it("다시 짜기가 쓰는 폭은 그대로다", () => {
-    assert.equal(glyphWidth("‘", st).w, 1000)
-    assert.equal(glyphWidth("2", st).w, 552)
+  it("다시 짤 때도 같은 폭이다. 그 글꼴이 없던 PC 의 저장된 줄이 모두 맞는다(rhwp online-search-rfp·research-536·prism-1351000-202000035)", () => {
+    for (const face of ["문체부 바탕체", "문체부 돋음체", "-윤명조120", "산돌명조 L", "-소망M"]) {
+      const s = style(face)
+      for (const [ch, want] of [["‘", 268], ["(", 500], ["2", 584], ["-", 832], ["기", 1000]] as const) assert.deepEqual([glyphWidth(ch, s).w, drawnWidth(ch, s).w], [want, want], `${face} ${ch}`)
+    }
+  })
+  it("가는둥근제목체는 다시 짤 때만 가는각진제목체의 폭이다. 그 글꼴로 저장된 줄은 한글이 0.8em 이고, 글꼴이 없는 PC 의 PDF 는 1em 이다(rhwp cheonan-waste-plan)", () => {
+    assert.deepEqual(["기", "2", "("].map(ch => glyphWidth(ch, st).w), [800, 580, 400])
+  })
+  it("나눔명조·나눔스퀘어·Pretendard 는 다시 짤 때 글꼴 파일의 폭이다(저장된 줄: 21761835 의 118문단, rhwp title-table-after-empty-paragraph·issue-986-receipt)", () => {
+    const chs = [..."가1A(·“○ "]
+    for (const [names, want] of [["나눔명조|나눔명조 ExtraBold|NanumMyeongjo", [950, 537, 727, 365, 289, 440, 950, 300]],
+      ["나눔스퀘어|나눔스퀘어 Bold|나눔스퀘어 ExtraBold", [910, 600, 658, 313, 421, 350, 910, 250]], ["Pretendard|Pretendard Medium", [864, 438, 646, 341, 254, 439, 871, 251]]] as const) {
+      for (const face of names.split("|")) {
+        const s = style(face, { fontSpace: true })
+        chs.forEach((ch, i) => near(glyphWidth(ch, s).w, want[i], 4, `${face} ${ch}`))
+        // 한컴 PDF 는 모두 그 글꼴이 없는 PC 의 것이라 한컴바탕 폭으로 찍혔다
+        assert.deepEqual(chs.map(ch => drawnWidth(ch, s).w), chs.map(ch => drawnWidth(ch, style("한컴바탕", { fontSpace: true })).w), face)
+        assert.equal(fontBlankEm(face), 1000 / 3, face)
+      }
+    }
+    assert.equal(glyphWidth("가", style("NanumGothic")).w, glyphWidth("가", style("나눔고딕")).w)
   })
   it("래스터 폭표도 같은 폭이라 토막 안 글자 자리가 조판 자리와 같다", () => {
     assert.equal(faceClassForRaster("가는둥근제목체"), "font:한컴바탕")
-    assert.equal(faceClassForReflow("가는둥근제목체"), "cjk")
     for (const s of [st, style("가는둥근제목체", { ratio: 90, spacing: -5 })]) {
       const parts = textParts("‘기본구상’, 2", s)
       assert.equal(parts.length, 1)
@@ -74,7 +92,7 @@ describe("render: 영문 이름으로 적힌 글꼴과 폭표가 없던 글꼴",
     ["HYGothic-Extra", "HY견고딕"], ["HYGothic-Medium", "HY중고딕"], ["HYMyeongJo-Extra", "HY견명조"], ["New Gulim", "굴림"], ["새굴림", "굴림"]] as const
   it("같은 글꼴의 영문 이름은 다시 짜기도 한글 이름의 폭표로 잰다", () => {
     for (const [en, ko] of SAME) {
-      assert.notEqual(faceClassForReflow(ko), "cjk", ko)
+      assert.notEqual(faceClassForReflow(ko), "font:한컴바탕", ko)
       assert.equal(faceClassForReflow(en), faceClassForReflow(ko), en)
       assert.equal(faceClassForRaster(en), faceClassForReflow(ko), en)
     }
@@ -86,6 +104,17 @@ describe("render: 영문 이름으로 적힌 글꼴과 폭표가 없던 글꼴",
       `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(0)}/></hh:charPr></hh:charProperties></hh:head>`).charPr.get("0")!
     assert.deepEqual([st("HFT").face, st("HFT").hft, st("TTF").face], ["한양중고딕", true, "HY Junggothic"])
     assert.equal(glyphWidth("․", st("HFT")).w, 1000)
+  })
+  it("한컴·윈도우에 없는 글꼴에 대체 글꼴이 적혀 있으면 그 글꼴이 없는 PC 에서 짠 줄이라 대체 글꼴로 잰다(rhwp cheongju-taxi-report-173p 의 378문단, prism-1351000-202000035)", () => {
+    const st = (face: string, sub: string): RenderCharStyle => parseRenderStyles(`<hh:head ${ns}><hh:fontfaces>${LANGS.map(l => `<hh:fontface lang="${l.toUpperCase()}"><hh:font id="0" face="${face}" type="TTF">${sub && `<hh:substFont face="${sub}" type="TTF"/>`}</hh:font></hh:fontface>`).join("")}</hh:fontfaces>` +
+      `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(0)}/></hh:charPr></hh:charProperties></hh:head>`).charPr.get("0")!
+    for (const [face, own] of [["가는둥근제목체", 800], ["나눔명조", 952]] as const) {
+      assert.deepEqual([st(face, "한컴바탕").face, st(face, "").face], ["한컴바탕", face])
+      assert.deepEqual([glyphWidth("기", st(face, "한컴바탕")).w, glyphWidth("기", st(face, "")).w], [1000, own], face)
+    }
+    assert.equal(st("하이텔울릉도제목체", "HCR Batang").face, "HCR Batang")
+    // 그 글꼴이 있는 PC 도 대체 글꼴을 적는다: 이 글꼴들의 저장된 줄은 제 폭이라야 맞는다
+    for (const face of ["휴먼명조", "나눔고딕", "Pretendard"]) assert.equal(st(face, "한컴바탕").face, face)
   })
   it("HY 글꼴의 영문 이름은 한글 이름을 바로 뒤에 두고, 새굴림이 없으면 굴림으로 그린다", () => {
     for (const [en, ko] of SAME.filter(([en]) => /^HY/.test(en))) assert.ok(hwpFaceToCssStack(en).replace(/'/g, "").startsWith(`${en},${ko},`), hwpFaceToCssStack(en))

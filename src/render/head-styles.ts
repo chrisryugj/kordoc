@@ -380,9 +380,12 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     let type = e.getAttribute("type")
     // 한양 글꼴은 HFT 로만 있다 — 글꼴 항목이 TTF 면 한컴은 그 이름의 TTF 를 못 찾아 대체 글꼴(substFont)로 조판한다
     // (한컴 저장 lineseg: 한양중고딕 TTF → HY중고딕·한컴바탕 등. 두 줄 이상 문단 줄 시작 +53)
+    // 한컴·윈도우에 들어 있지 않은 가는둥근제목체·나눔명조·하이텔울릉도제목체도 대체 글꼴이 적혀 있으면 그 글꼴이 없는 PC 에서 짠 줄이고, 한컴 PDF 도 대체
+    // 글꼴로 찍혔다(줄 시작이 모두 맞는 문단: rhwp cheongju-taxi-report-173p 의 가는둥근제목체 378개 가운데 제 폭 36, 대체 글꼴 폭 340.
+    // prism-1351000-202000035 의 나눔명조 12개 가운데 3, 12). 글꼴이 있는 PC 도 대체 글꼴을 적으므로 다른 글꼴은 그대로 둔다(모두 바꾸면 20,408 → 8,088)
     // KoPub 글꼴이 없는 PC 에서 작성·인쇄한 문서는 대체 글꼴로 조판됐다 — 렌더가 저장 줄 나눔으로 판정해 substKoPub 를 켠다(kopubSubstituted)
     // 영문 이름으로 적힌 한양 HFT 항목(HY Sinmyeongjo·HY Junggothic …)은 대체 글꼴 칸에 한글 이름이 있다(rhwp issue10520 1312000-201400067)
-    if (face && (type === "TTF" ? /^한양/.test(face) || (substKoPub && /^KoPub/.test(face)) : type === "HFT" && /^HY [A-Z]/.test(face))) {
+    if (face && (type === "TTF" ? /^(한양|가는둥근제목체|나눔명조|하이텔)/.test(face) || (substKoPub && /^KoPub/.test(face)) : type === "HFT" && /^HY [A-Z]/.test(face))) {
       const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined
       const sf = sub?.getAttribute("face")
       if (sf) { face = sf; type = sub!.getAttribute("type") }

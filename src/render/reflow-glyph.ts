@@ -1,6 +1,6 @@
 /** reflow 글자 폭(reflow.ts 에서 나눔): 조합형 자모 잇기, 한컴 언어 분류, 글자 하나의 폭(`glyphWidth`) */
 
-import { hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, nbspEm, syntheticBoldEm } from "../hwpx/text-metrics.js"
+import { drawnFace, hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, nbspEm, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
 import { fontHasGlyph } from "../hwpx/font-metrics.js"
 import type { RenderCharStyle } from "./head-styles.js"
@@ -67,7 +67,7 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
   // 2024 새 빌드는 휴먼명조 ‘ ’ 도 같은 폭 312(한컴 저장본: 2024 3901 저장 휴먼명조 문단 — 종전 216·588 이면 ‘강력’ 줄이 한 글자 일찍 끊긴다)
   // 휴먼명조 ‧(U+2027)은 2024 초기 빌드(“ ” 반각 전, 3901 미만)도 옛 폭 0.173em(한컴 저장본: 2024 빌드 2725 문단이 그 폭으로 한 줄)
   // KoPub바탕체 ‧ 는 찍을 때만 제 글자 폭(0.9em)이다. rhwp 1490000-201900079: 한컴 2024 PDF 는 0.898em 인데 저장된 줄은 60문단 모두 0.173em
-  const oldEm = !drawn && cp === 0x2027 && face0?.startsWith("KoPub바탕체") ? 173 : st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp]
+  const oldEm = !drawn && cp === 0x2027 && face0?.startsWith("KoPub바탕체") ? 173 : st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 ? BEFORE_2024_WIDTH[face0]?.[cp]
     // 2024 3050 저장본(해양수산부 보도자료 12편)은 휴먼명조 ‘ ’ 도 옛 폭 1em 이다: 줄 시작이 맞는 문단 57 → 66(70개 중)
     : face0 === "휴먼명조" && (cp === 0x2027 ? !st.halfQuote : st.early2024 && (cp === 0x2018 || cp === 0x2019)) ? BEFORE_2024_WIDTH[face0]?.[cp]
     : undefined
@@ -78,7 +78,7 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
   // 영문 글꼴의 빈칸 폭을 모르면 한글 글꼴의 것, 그것도 모르면 반각이다. 그릴 때 폭표 없는 글꼴은 다른 글자처럼 한컴바탕으로 잰다
   if (space && st.fontSpace) {
     const E = st.latin ?? st
-    const em = fontSpaceOf(E.face) ?? fontSpaceOf(drawn && faceClassForRaster(E.face) === "font:한컴바탕" ? "한컴바탕" : st.face)
+    const em = fontSpaceOf(drawn ? drawnFace(E.face) : E.face) ?? fontSpaceOf(drawn && faceClassForRaster(E.face) === "font:한컴바탕" ? "한컴바탕" : st.face)
     if (em !== undefined) {
       const q = Math.trunc(mulDiv(st.height, E.rel ?? 100, 100) / 4), b = E.ratio === 100 ? 4 * mulDiv(em, q, 1000) : 4 * Math.trunc(em * q * E.ratio / 100000)
       const s = spacing ? 4 * mulDiv(Math.trunc(b / 4), spacing, 100) : 0
