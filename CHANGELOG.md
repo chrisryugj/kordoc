@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.26.5] - 2026-12-23
 
 ### Changed
 
@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `patch`, `generate`, HTML 표 출력도 새 표기를 되돌려 읽는다. 4.26.4 로 뽑은 마크다운으로 `patch` 해도 고치지 않은 곳은 바뀌지 않는다
 - `generate`: 문서 제목·요약·보고 정보 옵션(`docHead.title`·`summary`·`reportInfo`)의 글도 본문처럼 마크다운으로 읽는다
 - 글 OCR·수식 OCR·개인정보 모델: 할 일이 없는 계산 스레드를 재운다. 종전에는 다음 일감을 기다리는 동안에도 CPU 를 돌렸다. 인식 결과는 같다. 10코어 M4 에서 두 번씩 재어 평균하면 수식 OCR(논문 3쪽)의 CPU 시간 124 → 62초, 걸린 시간 23.7 → 20.4초이고, 글 OCR 은 회의록 3쪽이 29.0 → 19.1초(걸린 시간 7.8 → 7.2초), 기록물 문서 4쪽이 15.8 → 13.1초(4.7 → 5.3초)다
+  - 여러 프로세스가 CPU 를 나눠 쓸 때 차이가 크다. 4코어 리눅스(GitHub 러너)에서 네 프로세스를 함께 돌리면 논문 3쪽 수식 156 → 97초, 글 34 → 24초이고, 쪽 제한 시간 60초를 넘겨 빠지던 수식이 모두 나온다. 4코어 Windows 러너에서는 빠지는 쪽이 3쪽 가운데 3 → 2쪽이다(더 줄이려면 아래 두 환경 변수를 쓴다). 한 프로세스로 글만 읽으면 같은 리눅스 러너에서 9.3 → 11.1초로 느려진다
 
 ### Added
 
