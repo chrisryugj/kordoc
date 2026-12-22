@@ -4,10 +4,11 @@
  */
 
 import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
+import { isRealStrikeShape } from "../hwpx/styles.js"
 import { nameTable } from "../shared/name-table.js"
 
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
-export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean }
+export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
 
 export interface RenderCharStyle {
   /** 글자 크기 (1/100pt — 1000 = 10pt) */
@@ -28,7 +29,7 @@ export interface RenderCharStyle {
   /** 한글 상대크기 % (relSz hangul) — reflow 폭. 100 이면 생략 */
   rel?: number
   /** 영문 글자(한컴 언어 분류 '영문')의 글꼴·장평·자간·상대크기 — reflow 폭. 한글과 같으면 생략 */
-  latin?: { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean }
+  latin?: RenderLangStyle
   /** 한자·일어·기호 글자(한컴 언어 분류)의 글꼴·장평·자간·상대크기 — reflow 폭. 한글과 같으면 생략 */
   hanja?: RenderLangStyle
   japanese?: RenderLangStyle
@@ -39,6 +40,14 @@ export interface RenderCharStyle {
   fontSpace?: boolean
   /** 위/아래 첨자 — 한컴은 글자 폭을 크기 16/25 로 잰다 */
   script?: "sup" | "sub"
+  /** 한글 글자 위치 %(charPr offset, + 아래). 0 이면 생략 */
+  offset?: number
+  /** 밑줄 자리(BOTTOM 이면 생략)·선 종류(SOLID 이면 생략)·색(없으면 글자색) */
+  ulPos?: "CENTER" | "TOP"
+  ulShape?: string
+  ulColor?: string
+  /** 취소선 선 종류·색 */
+  strike?: { shape: string; color?: string }
   /** 글자 음영(charPr shadeColor) #RRGGBB — 없음·흰색은 생략 */
   shade?: string
   /** 글자 테두리·배경(charPr borderFillIDRef) — 테두리 위·아래 굵기만큼 줄이 높아진다 */
@@ -86,6 +95,8 @@ export interface RenderParaGeom {
   pageBreakBefore?: boolean
   /** 문단 세로 정렬(align vertical) — 줄 기준선: BASELINE 은 높이의 85%, CENTER 는 50%(한컴 저장 lineseg 실측) */
   vertAlign?: string
+  /** 문단 테두리·배경(hh:border) */
+  border?: ParaBorder
   /** 글꼴에 어울리는 줄 높이(paraPr fontLineHeight="1") — 글이 있는 줄의 높이·기준선을 글꼴의 위·아래 높이로 정한다 */
   fontLineHeight?: boolean
   /** 글머리표(heading BULLET) — 첫 줄 앞에 글머리표 글자와 간격(textOffset)이 놓인다. autoIndent 면 둘째 줄부터도 그만큼 들어간다.
@@ -129,6 +140,16 @@ function headLook(h: Element | null): HeadLook {
   }
 }
 
+/** 문단 테두리·배경. 간격은 글과 테두리 사이(HWPUNIT) */
+export interface ParaBorder {
+  fillId: string
+  left: number; right: number; top: number; bottom: number
+  /** 테두리 연결: 이어진 문단이 상자 하나를 함께 쓴다 */
+  connect: boolean
+  /** 0 이면 상자가 단 폭을 다 쓰고, 1 이면 문단 여백 안쪽이다(이름과 반대로 보이지만 한컴 PDF 가 그렇다) */
+  ignoreMargin: boolean
+}
+
 export const DEFAULT_PARA_GEOM: RenderParaGeom = {
   lineSpacingType: "PERCENT", lineSpacingValue: 160,
   marginLeft: 0, marginRight: 0, marginIntent: 0, spaceBefore: 0, spaceAfter: 0,
@@ -149,7 +170,26 @@ export interface RenderBorderFill {
   bottom?: RenderBorderEdge
   /** 배경색 #RRGGBB (없으면 undefined) */
   fill?: string
+  /** 선이 없는(NONE) 왼·오른 변에 적힌 굵기(pt). 위·아래 선이 이 굵기의 절반만큼 더 나간다 */
+  hidden?: { left?: number; right?: number }
+  /** 면색 위에 겹치는 무늬·그러데이션·그림(fill-paint.ts). 면색뿐이면 없다 */
+  brush?: RenderBrush
+  /** 대각선(hh:diagonal 의 선)과 그 모양: "\\"(back)·"/"(slash), 꺾은선, 가로·세로 가운데선 */
+  diag?: { e: RenderBorderEdge; back: boolean; slash: boolean; crooked: boolean; midH: boolean; midV: boolean }
 }
+
+/** 채움(hc:fillBrush). 겹치는 차례는 면색, 무늬, 그러데이션, 그림 */
+export interface RenderBrush {
+  color?: string
+  /** 면색의 불투명도(투명도 속성 alpha 0~255) */
+  opacity?: number
+  hatch?: { style: string; color: string }
+  grad?: { type: string; angle: number; cx: number; cy: number; step: number; mid: number; colors: string[]; opacity: number }
+  image?: ImageLook & { ref: string; mode: string }
+}
+
+/** 그림 효과(hc:img): 밝기·명암 −100~100, 효과(REAL_PIC·GRAY_SCALE·BLACK_WHITE), 불투명도 */
+export interface ImageLook { bright: number; contrast: number; effect: string; opacity: number }
 
 export interface RenderStyles {
   charPr: Map<string, RenderCharStyle>
@@ -224,12 +264,27 @@ const FONT_ALIASES: Record<string, string> = nameTable({
   "나눔고딕": "'NanumGothic','나눔고딕'",
   "나눔명조": "'NanumMyeongjo','나눔명조'",
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
+  // HY 글꼴의 영문 이름으로 적힌 문서(rhwp k-water-rfp-2024 13쪽 제목이 대체 글꼴로 얇게 나왔다)
+  "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M'",
+  "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
+  "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
+  "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
 })
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
-function isSerifFace(face: string): boolean {
-  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송/i.test(face)
+export function isSerifFace(face: string): boolean {
+  // "신명 중고딕"·"신명 신그래픽" 은 만든 곳 이름(신명)이 앞에 붙은 고딕이다
+  if (/고딕|그래픽|디나루|돋움|굴림|Gothic|Dotum|Gulim|Sans/i.test(face)) return false
+  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI Poppy/i.test(face)
 }
+
+/** 한컴 전용(HFT) 글꼴은 다른 프로그램이 쓸 글꼴 파일이 없다. 같은 모양의 TTF 를 바로 뒤에 둔다. 한컴 PDF 글자와 그림으로 견준 차례다
+ *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양) */
+const HFT_KIN: Array<[RegExp, string]> = [
+  [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'HY중고딕'"], [/그래픽/, "'HY그래픽'"], [/궁서/, "'HY궁서'"],
+  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Times New Roman'"], [/^HCI (Hollyhock|Tulip)/, "Arial"],
+]
+const hftKin = (face: string): string => /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
 
 /** CSS font-family 토큰 인용 — 영숫자·하이픈만이면 무인용, 그 외(공백·한글)는 작은따옴표 */
 function cssQuote(name: string): string {
@@ -243,11 +298,23 @@ function cssQuote(name: string): string {
 export function hwpFaceToCssStack(face: string | null | undefined): string {
   const trimmed = (face ?? "").trim()
   if (!trimmed) return ""
+  // 글꼴이 없으면 한컴은 한컴바탕으로 찍고(한컴 PDF: -윤명조120·Arial Unicode MS 자리), 바탕·돋움 글과도 한컴바탕·한컴돋움이 가장 가깝다
+  // (그림 차이 바탕 8문서: 한컴바탕 4.2·함초롬바탕 8.5, 돋움 8문서: 한컴돋움 7.2·함초롬돋움 10.5·맑은 고딕 11.5)
   const generic = isSerifFace(trimmed)
-    ? "'HCR Batang','Batang','Noto Serif KR',serif"
-    : "'Malgun Gothic','HCR Dotum','Noto Sans KR',sans-serif"
-  const head = FONT_ALIASES[trimmed] ?? cssQuote(trimmed)
+    ? "'Haansoft Batang','Batang','HCR Batang','Noto Serif KR',serif"
+    : "'Haansoft Dotum','Dotum','HCR Dotum','Malgun Gothic','Noto Sans KR',sans-serif"
+  const kin = hftKin(trimmed), head = FONT_ALIASES[trimmed] ?? (kin ? `${cssQuote(trimmed)},${kin}` : cssQuote(trimmed))
   return `${head},${generic}`
+}
+
+/** charPr 의 밑줄·취소선 요소 → 자리·선 종류·색. 취소선은 실제 선 종류일 때만(한컴이 취소선 없는 글자에도 shape="3D" 를 적는다) */
+function lineOf(u: Element | null, s: Element | null): Partial<RenderCharStyle> {
+  const type = u?.getAttribute("type"), shape = u?.getAttribute("shape") ?? "SOLID", sShape = s?.getAttribute("shape") ?? ""
+  const uc = docColor(u?.getAttribute("color")), sc = docColor(s?.getAttribute("color"))
+  return {
+    ...(type === "CENTER" || type === "TOP" ? { ulPos: type } : {}), ...(shape !== "SOLID" ? { ulShape: shape } : {}), ...(type && type !== "NONE" && uc ? { ulColor: uc } : {}),
+    ...(isRealStrikeShape(sShape) || sShape === "DOUBLEWAVE" ? { strike: { shape: sShape, ...(sc ? { color: sc } : {}) } } : {}),
+  }
 }
 
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
@@ -314,6 +381,39 @@ function parseEdge(el: Element | null): RenderBorderEdge | undefined {
   return { type, widthPt: borderWidthPt(el.getAttribute("width")), color: docColor(el.getAttribute("color"), "#000000")! }
 }
 
+const HATCH = /^(HORIZONTAL|VERTICAL|BACK_SLASH|SLASH|CROSS|CROSS_DIAGONAL)$/
+/** 그러데이션 색 상한. 한글 저장본(코퍼스)은 모두 2색이다 */
+const MAX_GRAD_COLORS = 64
+
+const attr = (e: Element, k: string, d = 0): number => { const v = Number(e.getAttribute(k) ?? d); return Number.isFinite(v) ? v : d }
+/** 투명도 속성 alpha(0 = 불투명, 255 = 투명) → 불투명도 */
+const opacity = (e: Element): number => Math.round((1 - Math.max(0, Math.min(255, attr(e, "alpha"))) / 255) * 1000) / 1000
+
+/** hc:img 의 밝기·명암·효과·투명도 */
+export function parseImageLook(img: Element): ImageLook {
+  const pct = (k: string): number => Math.max(-100, Math.min(100, attr(img, k)))
+  return { bright: pct("bright"), contrast: pct("contrast"), effect: img.getAttribute("effect") ?? "REAL_PIC", opacity: opacity(img) }
+}
+
+/** hc:fillBrush → 채움. 칠할 것이 없으면 undefined */
+export function parseBrush(el: Element | null | undefined): RenderBrush | undefined {
+  if (!el) return undefined
+  const br: RenderBrush = {}, win = findChildByLocalName(el, "winBrush"), grad = findChildByLocalName(el, "gradation"), img = findChildByLocalName(el, "imgBrush")
+  if (win) {
+    const color = docColor(win.getAttribute("faceColor")), o = opacity(win), style = win.getAttribute("hatchStyle") ?? "", ink = docColor(win.getAttribute("hatchColor"))
+    if (color && o > 0) { br.color = color; if (o < 1) br.opacity = o }
+    if (HATCH.test(style) && ink) br.hatch = { style, color: ink }
+  }
+  if (grad) {
+    const colors: string[] = []
+    for (let c = grad.firstChild; c && colors.length < MAX_GRAD_COLORS; c = c.nextSibling) if (c.nodeType === 1 && /(^|:)color$/.test((c as Element).tagName)) colors.push(docColor((c as Element).getAttribute("value"), "#000000")!)
+    if (colors.length) br.grad = { type: grad.getAttribute("type") ?? "LINEAR", angle: attr(grad, "angle"), cx: attr(grad, "centerX"), cy: attr(grad, "centerY"), step: attr(grad, "step", 255), mid: attr(grad, "stepCenter", 50), colors, opacity: opacity(grad) }
+  }
+  const pic = img && findChildByLocalName(img, "img")
+  if (img && pic) br.image = { ref: pic.getAttribute("binaryItemIDRef") ?? "", mode: img.getAttribute("mode") ?? "TOTAL", ...parseImageLook(pic) }
+  return br.color || br.hatch || br.grad || br.image ? br : undefined
+}
+
 /** 서브트리에서 localName이 일치하는 첫 요소를 재귀 탐색 (switch/case 래핑 대응) */
 function findDeep(el: Element, name: string, depth = 0): Element | null {
   if (depth > 32) return null
@@ -367,6 +467,10 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
     g.marginIntent = v("intent")
     g.spaceBefore = v("prev")
     g.spaceAfter = v("next")
+  }
+  const bd = findDeep(el, "border"), n = (k: string): number => Number(bd!.getAttribute(k)) || 0
+  if (bd?.getAttribute("borderFillIDRef")) {
+    g.border = { fillId: bd.getAttribute("borderFillIDRef")!, left: n("offsetLeft"), right: n("offsetRight"), top: n("offsetTop"), bottom: n("offsetBottom"), connect: bd.getAttribute("connect") === "1", ignoreMargin: bd.getAttribute("ignoreMargin") === "1" }
   }
   const va = findDeep(el, "align")?.getAttribute("vertical")
   if (va && va !== "BASELINE") g.vertAlign = va
@@ -438,15 +542,17 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const num = (e: Element | null, a: string, d: number): number => { const v = e?.getAttribute(a); return v == null || v === "" ? d : Number(v) }
         const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "")
         const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
-        const latin = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}) }
+        const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
+        const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
+        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
         const rel = num(relEl, "hangul", 100)
         const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.has(fontRef?.getAttribute("hangul") ?? "")
         // 한자·일어·기호 칸 — 한글 칸과 다를 때만(글꼴 칸이 목록에 없으면 한글 칸 글꼴)
         const langs: Partial<Record<"hanja" | "japanese" | "symbol", RenderLangStyle>> = {}
         for (const lang of ["hanja", "japanese", "symbol"] as const) {
           const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang]
-          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}) }
-          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft) langs[lang] = ls
+          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
+          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
         }
         styles.charPr.set(id, {
           // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
@@ -454,6 +560,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           bold: findChildByLocalName(el, "bold") != null,
           italic: findChildByLocalName(el, "italic") != null,
           underline: underlineEl != null && (underlineEl.getAttribute("type") ?? "NONE") !== "NONE",
+          ...lineOf(underlineEl, findChildByLocalName(el, "strikeout")),
+          ...(offset ? { offset } : {}),
           color: textColor !== "#000000" ? docColor(textColor) : undefined,
           ratio: Number(ratioEl?.getAttribute("hangul")) || 100,
           spacing: Number(spacingEl?.getAttribute("hangul")) || 0,
@@ -464,7 +572,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           ...(shadeColor && /^#[0-9A-Fa-f]{6}$/.test(shadeColor) && shadeColor.toUpperCase() !== "#FFFFFF" ? { shade: shadeColor } : {}),
           ...(el.getAttribute("borderFillIDRef") ? { borderFill: el.getAttribute("borderFillIDRef")! } : {}),
           ...(hftHangul.has(fontRef?.getAttribute("hangul") ?? "") ? { hft: true } : {}),
-          ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel ? { latin } : {}),
+          ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel || (latin.offset ?? 0) !== offset ? { latin } : {}),
           ...langs,
           ...(el.getAttribute("useFontSpace") === "1" ? { fontSpace: true } : {}),
           ...(findChildByLocalName(el, "supscript") ? { script: "sup" as const } : findChildByLocalName(el, "subscript") ? { script: "sub" as const } : {}),
@@ -509,11 +617,19 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           top: parseEdge(findChildByLocalName(el, "topBorder")),
           bottom: parseEdge(findChildByLocalName(el, "bottomBorder")),
         }
-        const fillBrush = findChildByLocalName(el, "fillBrush")
-        const winBrush = fillBrush ? findChildByLocalName(fillBrush, "winBrush") : null
-        const face = winBrush?.getAttribute("faceColor")
-        const fill = docColor(face)
-        if (fill) bf.fill = fill
+        if ((bf.top || bf.bottom) && !(bf.left && bf.right)) {
+          const width = (name: string): number => borderWidthPt(findChildByLocalName(el, name)?.getAttribute("width"))
+          bf.hidden = { ...(bf.left ? {} : { left: width("leftBorder") }), ...(bf.right ? {} : { right: width("rightBorder") }) }
+        }
+        const br = parseBrush(findChildByLocalName(el, "fillBrush"))
+        if (br?.color) bf.fill = br.color
+        if (br && (br.hatch || br.grad || br.image || br.opacity !== undefined)) bf.brush = br
+        // 대각선·가운데선은 선 모양(hh:diagonal)이 있을 때만 그려진다
+        const e = parseEdge(findChildByLocalName(el, "diagonal"))
+        const on = (name: string): boolean => (findChildByLocalName(el, name)?.getAttribute("type") ?? "NONE") !== "NONE"
+        const crook = Number(findChildByLocalName(el, "slash")?.getAttribute("Crooked")) || 0, center = (el.getAttribute("centerLine") ?? "NONE") !== "NONE"
+        const back = on("backSlash"), slash = on("slash")
+        if (e && (back || slash || center)) bf.diag = { e, back, slash, crooked: !center && crook > 0, midH: center && (crook & 1) > 0, midV: center && (crook & 2) > 0 }
         styles.borderFill.set(id, bf)
       }
     }

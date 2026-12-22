@@ -36,7 +36,8 @@ import { inheritMasterParity, masterPageIds } from "../hwpx/running-stories.js"
 import { blankSection } from "../hwpx/page-dom.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
-import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
+import { pt, ptNum, MAX_SVG_CHARS, spendSvg, svgDefText, imageDataUri, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
+import { brushImageRefs, collectRefs, pickDefs, type PaintHost } from "./fill-paint.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
 import { renderSectionToPages, pageFieldsIn, type RenderedSection } from "./svg-section.js"
 import { newWmfBudget } from "./wmf-svg.js"
@@ -119,9 +120,10 @@ export interface SectionRenderInput {
  * 전 구역에 누적된다 — 이미지 심볼 dataURI 중복 방지·전역 페이지 번호·결정적 region id.
  */
 export function renderSectionRoots(sections: SectionRoot[], input: SectionRenderInput, countOnly = false): InternalRender {
+  const defs: SvgDef[] = [], paint: PaintHost = { defs, images: input.images, ids: new Map(), spend: n => spendSvg(ctxBase.svgBudget, n), warn: (key, text) => warnOnce(ctxBase, key, text) }
   const ctxBase: Omit<Ctx, "pages" | "page" | "geom" | "pageH" | "paintJobs" | "regionRotations"> = {
     draw: { table: drawTable, pic: drawPic, picFrame: drawPicFrame },
-    styles: input.styles, images: input.images, defs: [],
+    styles: input.styles, images: input.images, defs, paint,
     highlights: (input.highlights ?? []).map(s => s.trim().toLowerCase()).filter(s => s.length > 0),
     warnings: input.warnings, warned: new Set(), stats: { texts: 0, images: 0, tables: 0, shapes: 0 }, svgBudget: { left: MAX_SVG_CHARS },
     extentMemo: { cell: new WeakMap(), table: new WeakMap(), paraGeom: input.styles.paraGeom },
@@ -296,6 +298,15 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   const images: Ctx["images"] = new Map(), wmf = newWmfBudget(warnings)
   const refs = new Set<string>()
   for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/binaryItemIDRef="([^"]+)"/g)) refs.add(m[1])
+  // 칸·표·쪽·문단 배경 그림(header 의 borderFill)은 본문이 쓰는 서식 것만, 본문 그림 뒤에
+  if ([...styles.borderFill.values()].some(bf => bf.brush?.image)) {
+    const used = new Set<string>()
+    for (const xml of [...secXmls, ...masterXmls]) {
+      for (const m of xml.matchAll(/\bborderFillIDRef="([^"]+)"/g)) used.add(m[1])
+      for (const m of xml.matchAll(/\bparaPrIDRef="([^"]+)"/g)) { const id = styles.paraGeom.get(m[1])?.border?.fillId; if (id) used.add(id) }
+    }
+    for (const ref of brushImageRefs(styles.borderFill, used)) refs.add(ref)
+  }
   let totalImgBytes = 0
   // 개수 한도는 찾지 못한 참조까지 시도한 참조를 센다. 이름 휴리스틱이 훑는 BinData 항목 목록은 한 번만 만든다.
   // 찾지 못한 참조 20만 개가 참조마다 정규식을 새로 만들어 ZIP 항목 전체를 훑었다(항목 490개에 8.4초)
@@ -438,7 +449,7 @@ export function assemblePageSvgs(
   const usedDefs = (used: Set<string>) => {
     const uris = new Map<RenderImage, string>()
     const uri = (img: RenderImage) => { let s = uris.get(img) ?? lastUris.get(img); if (s === undefined) s = imageDataUri(img); uris.set(img, s); return s }
-    const out = r.defs.filter(d => typeof d === "string" || d.symbol === undefined || used.has(d.symbol)).map(d => svgDefText(d, uri))
+    const out = pickDefs(r.defs, used).map(d => svgDefText(d, uri))
     lastUris = uris
     return out
   }
@@ -446,7 +457,7 @@ export function assemblePageSvgs(
   const build = (rs: RenderedSection, buf: string[], pageNo: number, shared?: Set<string>) => {
     const body = buf.join("\n")
     const used = shared ?? new Set<string>()
-    for (const m of body.matchAll(/href="#(bin\d+)"/g)) used.add(m[1])
+    collectRefs(body, used)
     const defs = shared ? [] : usedDefs(used)
     const clipId = `pgclip${pageNo}`
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +

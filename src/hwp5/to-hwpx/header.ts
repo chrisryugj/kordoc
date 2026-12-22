@@ -105,7 +105,7 @@ export function fillBrushXml(c: Cur, ref: BinRef): string {
   const imgAlpha = type & 2 ? c.u8() : 0
   if (type & 1) {
     win = el("hc:winBrush", [["faceColor", color(winFace)], ["hatchColor", color(winHatch)],
-      ...(hatchStyle >= 0 ? [["hatchStyle", pick(HATCHES, hatchStyle)] as [string, string]] : []), ["alpha", winAlpha]])
+      ...(HATCHES[hatchStyle] ? [["hatchStyle", HATCHES[hatchStyle]] as [string, string]] : []), ["alpha", winAlpha]])
   }
   if (type & 4) {
     grad = el("hc:gradation", [...gradAttrs, ["stepCenter", stepCenter], ["alpha", gradAlpha]],
@@ -117,7 +117,8 @@ export function fillBrushXml(c: Cur, ref: BinRef): string {
   }
   return `<hc:fillBrush>${win}${grad}${img}</hc:fillBrush>`
 }
-const HATCHES = ["HORIZONTAL", "VERTICAL", "BACK_SLASH", "SLASH", "CROSS", "CROSS_DIAGONAL"] as const
+/** 무늬 값 2 는 "\\", 3 은 "/" 모양인데 HWPX 이름은 각각 SLASH·BACK_SLASH 다(한글 2024 가 바꿔 저장한 rhwp issue8978 fill-patterns-0-6). 6 부터는 무늬가 없다 */
+const HATCHES = ["HORIZONTAL", "VERTICAL", "SLASH", "BACK_SLASH", "CROSS", "CROSS_DIAGONAL"] as const
 
 function fontFaces(recs: Rec[], counts: number[]): string {
   let k = 0

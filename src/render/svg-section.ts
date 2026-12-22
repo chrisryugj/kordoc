@@ -18,7 +18,10 @@ import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
-import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { EdgeLines, lineSvg } from "./line-style.js"
+import { boxFillSvg } from "./fill-paint.js"
+import { addBoxEdges } from "./table-borders.js"
 import { movedTables } from "./table-pages.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
 
@@ -649,8 +652,9 @@ export function renderSectionToPages(
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
     const from = ctx.paintJobs!.length
     draw()
-    // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
+    // 머리말·꼬리말의 떠 있는 글상자는 나중에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
     for (const job of ctx.paintJobs!.slice(from)) {
+      job.story = true
       const late = job.draw
       job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), docPages); late() }
     }
@@ -714,17 +718,22 @@ export function renderSectionToPages(
   ctx.paintJobs = null
   const behind = Array.from({ length: ctx.pages.length }, () => [] as string[])
   const front = Array.from({ length: ctx.pages.length }, () => [] as string[])
+  // 머리말·꼬리말은 글 앞 개체까지 본문보다 먼저 그린다(한컴 PDF 짝 11건 40쪽. hwpctl 14쪽: 꼬리말 띠를 본문 문단 배경이 덮는다)
+  const story = Array.from({ length: ctx.pages.length }, () => [] as string[])
   for (const job of jobs.sort((a, b) => a.layer - b.layer || a.z - b.z)) {
-    ctx.pages = job.layer < 0 ? behind : front
+    ctx.pages = job.layer < 0 ? behind : job.story ? story : front
     const before = ctx.pages.map(b => b.length)
     ctx.bodyDx = job.body ? mirrorDx : undefined
     job.draw()
     ctx.bodyDx = undefined
     if (job.body && geom.mirrorDx) wrapMirror(ctx.pages, page => before[page] ?? 0)
   }
-  // 떠 있는 표가 쪽을 넘겨 이어지면 behind/front 쪽 버퍼가 늘어난다 — 세 버퍼 중 가장 긴 쪽 수로 맞춘다
-  const total = Math.max(normal.length, behind.length, front.length)
-  ctx.pages = Array.from({ length: total }, (_, page) => [...(behind[page] ?? []), ...(normal[page] ?? []), ...(front[page] ?? [])])
+  // 떠 있는 표가 쪽을 넘겨 이어지면 쪽 버퍼가 늘어난다 — 버퍼 중 가장 긴 쪽 수로 맞춘다
+  const total = Math.max(normal.length, behind.length, front.length, story.length)
+  ctx.pages = Array.from({ length: total }, (_, page) => {
+    const own = normal[page] ?? [], at = bodyStart[page] ?? own.length
+    return [...(behind[page] ?? []), ...own.slice(0, at), ...(story[page] ?? []), ...own.slice(at), ...(front[page] ?? [])]
+  })
   // 다음 구역은 이 구역 마지막 쪽 번호 다음부터 센다(새 번호 컨트롤이 없으면)
   ctxBase.pageNumBase = numbering.numberOf(total - 1)
   ctxBase.pageNumDecl = numbering.decls[numbering.decls.length - 1]
@@ -763,25 +772,26 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   for (let page = 0; page < ctx.pages.length; page++) {
     const n = ctx.pageBase + page + 1
     // 양쪽(BOTH) 항목이 선·배경을 가지면 그것, 아니면 그 쪽 짝·홀 항목(한컴 저장본은 세 항목을 늘 쓰고, PDF 는 BOTH 테두리를 홀·짝 쪽 모두에 그린다)
-    const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill) ? b : undefined }
+    const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill || b.brush) ? b : undefined }
     const both = fills.find(f => (f.getAttribute("type") ?? "BOTH") === "BOTH"), parity = fills.find(f => f.getAttribute("type") === (n % 2 ? "ODD" : "EVEN"))
     const pf = visible(both) ? both : parity
     const bf = visible(pf)
     ctx.page = page
-    if (pf && bf && (bf.top || bf.bottom || bf.left || bf.right || bf.fill)) {
+    if (pf && bf) {
       const off = findChildByLocalName(pf, "offset")
-      const x0 = num(off, "left"), y0 = num(off, "top"), x1 = PW - num(off, "right"), y1 = PH - num(off, "bottom")
-      if (bf.fill && pf.getAttribute("fillArea") !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page)) ctx.pages[page].unshift(`<rect x="${pt(x0)}" y="${pt(y0)}" width="${pt(x1 - x0)}" height="${pt(y1 - y0)}" fill="${escapeXml(bf.fill)}"/>`)
-      const edges = shown(vis?.getAttribute("border"), page) && !hideBorder.has(page)
-      if (edges && bf.top) emit(ctx, edgeLine(x0, y0, x1, y0, bf.top))
-      if (edges && bf.bottom) emit(ctx, edgeLine(x0, y1, x1, y1, bf.bottom))
-      if (edges && bf.left) emit(ctx, edgeLine(x0, y0, x0, y1, bf.left))
-      if (edges && bf.right) emit(ctx, edgeLine(x1, y0, x1, y1, bf.right))
+      const x0 = num(off, "left"), y0 = num(off, "top"), box = { x: x0, y: y0, w: PW - num(off, "right") - x0, h: PH - num(off, "bottom") - y0 }
+      const back = pf.getAttribute("fillArea") !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page) ? boxFillSvg(bf, box, ctx.paint) : ""
+      if (back) ctx.pages[page].unshift(back)
+      if (shown(vis?.getAttribute("border"), page) && !hideBorder.has(page)) {
+        const lines = new EdgeLines()
+        addBoxEdges(lines, bf, box)
+        for (const s of lines.lines()) emit(ctx, s)
+      }
     }
     const bottom = pageBottoms.get(page)
     if (colLine && (colLine.getAttribute("type") ?? "NONE") !== "NONE" && bottom) {
       const edge: RenderBorderEdge = { type: colLine.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(colLine.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(colLine.getAttribute("color"), "#000000")! }
-      for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, edgeLine(x, MT, x, MT + bottom, edge)) }
+      for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, lineSvg(x, MT, x, MT + bottom, edge)) }
     }
   }
 }

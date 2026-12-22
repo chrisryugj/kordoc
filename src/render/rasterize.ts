@@ -115,7 +115,7 @@ export async function rasterizeSvg(
   svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, new Map(), warnings)))
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
-    const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
+    const png = await sharp(Buffer.from(thickenThinLines(svg, scale)), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
       .png()
       .toBuffer()
     const { w, h } = await actualSize(sharp, png, Math.round(widthPt * scale), Math.round(heightPt * scale))
@@ -296,19 +296,25 @@ export function fitTextLength(svg: string): string {
     const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass }))
     const total = ems.reduce((a, b) => a + b, 0)
     if (!(total > 0)) return m
+    // letter-spacing·word-spacing(양쪽 정렬이 빈칸에 더한 몫)을 뺀 나머지가 글자 몫이다. letter-spacing 은 spacingAndGlyphs 면 자간이라 한컴처럼
+    // 글자 폭에 비례해 나누고, spacing 이면 줄 맞춤이 글자마다 똑같이 더한 폭이다.
     // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
-    const unit = glyphs ? size / 1000 : len / total
-    let a = ["x", "textLength", "lengthAdjust"].reduce(dropAttr, attrs)
+    const ls = Number(attrOf(attrs, "letter-spacing")) || 0, ws = Number(attrOf(attrs, "word-spacing")) || 0
+    const blanks = parts.filter(p => p === " ").length, wide = ls * parts.length + ws * blanks
+    const nat = total * size / 1000, k = glyphs ? len / (nat + wide) : 1
+    const unit = glyphs ? (nat + ls * parts.length) / total : (len - wide) / total
+    if (!(k > 0) || !(unit > 0)) return m
+    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing"].reduce(dropAttr, attrs)
     if (glyphs) {
-      const k = len / (total * unit), scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
+      const scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")
       a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
     }
     let at = 0
-    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at * unit)}">${escapeText(p)}</tspan>`; at += ems[i]; return s })
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += ems[i] * unit + (glyphs ? 0 : ls) + (p === " " ? ws : 0); return s })
     // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
     // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
-    const deco = attrOf(a, "text-decoration"), w = total * unit
+    const deco = attrOf(a, "text-decoration"), w = at
     if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
     a = dropAttr(a, "text-decoration")
     const id = `kordoc-fit-${++clipNo}`
@@ -318,6 +324,26 @@ export function fitTextLength(svg: string): string {
   })
 }
 let clipNo = 0
+
+// ─── 가는 선 ────────────────────
+
+/** 도형 요소의 선 굵기(글자 테두리는 뺀다) */
+const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"/g
+
+/**
+ * 한 화소보다 가는 선은 한 화소 굵기로 긋는다. 한컴 PDF 의 0.1mm 칸 선(0.24pt)은 100dpi 에서 1/3 화소인데 PDF 뷰어는 한 화소 검은 선으로
+ * 그린다(licbyl 15971359 1쪽). librsvg 는 덮은 넓이만큼 옅게 칠해 표 선이 회색으로 흐렸다. 가로·세로 선은 화소 줄에 맞춰 또렷하게(crispEdges).
+ * 그림 심볼·무늬(defs)는 제 좌표계라 손대지 않는다
+ */
+export function thickenThinLines(svg: string, scale: number): string {
+  const px = 1 / scale, at = svg.lastIndexOf("</defs>") + 1
+  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string) => {
+    // 제 배율이 걸린 글자 조각(pua-display)은 em 좌표라 뺀다
+    if (!(Number(w) < px) || attrs.includes(" transform=")) return m
+    const flat = tag === "line" && (attrOf(attrs, "x1") === attrOf(attrs, "x2") || attrOf(attrs, "y1") === attrOf(attrs, "y2"))
+    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"` : ""}`
+  })
+}
 
 // ─── 페이지 단위 래스터 (#75 Task 5) ────────────────────
 
@@ -359,7 +385,7 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const format = options.format ?? "png"
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)))
+  svg = thickenThinLines(fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings))), scale)
   const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))

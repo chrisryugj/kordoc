@@ -45,7 +45,8 @@ describe("render: 쪽 테두리·단 구분선", () => {
     head = head.replace(/<hh:borderFills itemCnt="(\d+)">/, (_m, n) => `<hh:borderFills itemCnt="${Number(n) + 1}"><hh:borderFill id="9" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">${edge("leftBorder")}${edge("rightBorder")}${edge("topBorder")}${edge("bottomBorder")}</hh:borderFill>`)
     zip.file("Contents/header.xml", head)
     const r = await renderHwpxToSvg(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
-    assert.ok(r.svg.includes(`x1="19.84" y1="56.69" x2="575.44" y2="56.69"`), "위 테두리")
+    // 가로선은 세로선 굵기(0.34pt)의 절반만큼 더 나간다(rhwp 143E433F503322BD33 한컴 PDF)
+    assert.ok(r.svg.includes(`x1="19.67" y1="56.69" x2="575.61" y2="56.69"`), "위 테두리")
     assert.ok(r.svg.includes(`x1="19.84" y1="56.69" x2="19.84" y2="822.04"`), "왼쪽 테두리")
     // 단 구분선 x = 왼 여백 5670 + 단 폭 (49606 − 850) / 2 + 간격 / 2 = 30473, 본문 위(위 여백 + 머리말 = 11339)부터
     assert.ok(r.svg.includes(`<line x1="304.73" y1="113.39" x2="304.73"`), "단 구분선")
