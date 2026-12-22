@@ -13,13 +13,13 @@ const PLACEABLE = 0x9ac6cdd7
 /** 문서 하나의 WMF 를 바꿔 만드는 SVG 글자 수 상한. 코퍼스 WMF 문서 82건은 많아야 854만 자(화소는 7,018만, 상한 MAX_DOC_PIXELS) */
 const MAX_WMF_SVG_CHARS = 32 * 1024 * 1024
 /** 상태 쌓기(SAVEDC) 깊이 상한. 6바이트 레코드가 상태 객체를 새로 만든다 */
-const MAX_SAVED_STATES = 1024
+export const MAX_SAVED_STATES = 1024
 
 /**
  * 문서 하나가 WMF 를 바꾸는 데 쓰는 상한(푼 비트맵 화소·만든 글자). 화소만 크게 적은 압축 비트맵 300개를 넣은 22KB 그림이 3.8초, 선 레코드 100만 개를
- * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다
+ * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다. emf 는 EMF 를 바꾸는 데 쓰는 같은 크기의 상한이다(emf-svg)
  */
-export interface WmfBudget { pixels: PixelBudget; chars: number; over: boolean; warnings?: string[] }
+export interface WmfBudget { pixels: PixelBudget; chars: number; over: boolean; warnings?: string[]; emf?: WmfBudget }
 
 export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, over: false, warnings })
 
@@ -83,10 +83,10 @@ export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [num
   return right <= 15000 && bottom <= 15000 ? [15000, 15000] : null
 }
 
-/** XML 1.0 에 쓸 수 없는 제어 글자. 그대로 실으면 그림 SVG 가 깨져 그림이 통째로 빠진다 */
-const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/g
-const esc = (s: string): string => s.replace(CONTROL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
+/** XML 1.0 에 쓸 수 없는 글자(제어 글자와 U+FFFE·U+FFFF). 그대로 실으면 그림 SVG 가 깨져 그림이 통째로 빠진다 */
+export const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g
+export const esc = (s: string): string => s.replace(CONTROL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+export const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
 
 /** 글꼴 문자 집합([MS-WMF] CharacterSet) → 글자 풀이 이름. 여기 없는 값(한글 129·130, 기본 1)은 euc-kr. 아랍 글꼴(178) 글이 "柬警" 으로 나왔다(licbyl2 18137797) */
 const CHARSETS: Record<number, string> = {
@@ -94,11 +94,11 @@ const CHARSETS: Record<number, string> = {
   163: "windows-1258", 177: "windows-1255", 178: "windows-1256", 186: "windows-1257", 204: "windows-1251", 222: "windows-874", 238: "windows-1250",
 }
 /** 한 글자가 두 바이트일 수 있는 문자 집합 */
-const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gbk|big5)$/.test(CHARSETS[charset] ?? "euc-kr")
+export const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gbk|big5)$/.test(CHARSETS[charset] ?? "euc-kr")
 /** 오른쪽에서 왼쪽으로 쓰는 문자 집합(히브리·아랍). 글자마다 x 를 적으면 차례가 뒤집히고 이어 쓴 꼴이 끊긴다 */
 const isRightToLeft = (charset: number): boolean => charset === 177 || charset === 178
 
-function decodeText(bytes: Uint8Array, charset: number): string {
+export function decodeText(bytes: Uint8Array, charset: number): string {
   try { return new TextDecoder(CHARSETS[charset] ?? "euc-kr").decode(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
 }
 

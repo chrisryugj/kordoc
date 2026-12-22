@@ -19,7 +19,9 @@ import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBound
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
 import type { RenderProbe } from "./page-probe.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
+import { metafileEmfSvg } from "./emf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
+import { isEmf } from "../image/emf.js"
 
 export function escapeXml(s: string): string {
   // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
@@ -118,11 +120,11 @@ export type SvgDef = string | ImageDef
 /** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
 export function imageDataUri(img: RenderImage): string {
   const b = img.bytes
-  // WMF 는 브라우저·래스터가 못 그린다 — 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
-  if (isWmf(b)) {
+  // WMF·EMF 는 브라우저·래스터가 못 그린다 — EMF(WMF 안에 든 원본도)는 SVG, 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
+  if (isWmf(b) || isEmf(b)) {
     let conv = wmfUriMemo.get(img)
     if (conv === undefined) {
-      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b, img.wmf)
+      const emf = metafileEmfSvg(b, img.wmf), bmp = emf ? null : wmfBitmap(b), svg = emf ?? (bmp ? null : wmfToSvg(b, img.wmf))
       conv = bmp ? `data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}` : svg ? `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}` : null
       wmfUriMemo.set(img, conv)
     }

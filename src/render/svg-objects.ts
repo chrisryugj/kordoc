@@ -5,6 +5,7 @@
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
+import { emfClipSpace } from "../image/emf.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import type { RenderBorderEdge } from "./head-styles.js"
 import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
@@ -337,9 +338,10 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   const imgDim = findChildByLocalName(pic, "imgDim")
   const orgSz = findChildByLocalName(pic, "orgSz")
   const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight")
-  // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
+  // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF·EMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
   // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그 밖은 orgSz 폴백
-  const wmfSpace = !(dimW > 0 && dimH > 0) && clip ? wmfClipSpace(loaded.bytes, num(clip, "right"), num(clip, "bottom")) : null
+  const right = num(clip, "right"), bottom = num(clip, "bottom")
+  const wmfSpace = !(dimW > 0 && dimH > 0) && clip ? emfClipSpace(loaded.bytes, right, bottom) ?? wmfClipSpace(loaded.bytes, right, bottom) : null
   const refW = wmfSpace ? wmfSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
   const refH = wmfSpace ? wmfSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
   const cl = num(clip, "left"), ct = num(clip, "top")

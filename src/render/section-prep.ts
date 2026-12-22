@@ -10,6 +10,7 @@ import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
 import { imagePixelCount } from "../qr.js"
 import { MAX_PIXELS } from "../image/transcode.js"
+import { isEmf } from "../image/emf.js"
 
 /**
  * 구역 파일 하나에 구역 정의(secPr)가 든 최상위 문단이 여럿이면 그 문단마다 새 구역으로 가른다 — 한 구역 스트림에 구역 나누기를 거듭한 HWP
@@ -298,6 +299,7 @@ export function sniffMime(name: string, bytes: Uint8Array): string {
   if (lower.endsWith(".bmp") || (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d)) return "image/bmp"
   if (lower.endsWith(".gif") || (bytes.length > 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46)) return "image/gif"
   if (lower.endsWith(".svg")) return "image/svg+xml"
+  if (isEmf(bytes)) return "image/emf"
   if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
   return "image/jpeg"
 }
