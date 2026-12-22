@@ -5,6 +5,7 @@
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark, readSectionNoteFormats } from "../hwpx/notes.js"
+import { clickHereGuide } from "../hwpx/section-nodes.js"
 import { toInt32, solveRowHeights } from "./layout.js"
 import { type RenderParaGeom } from "./head-styles.js"
 
@@ -43,8 +44,8 @@ export interface Seg { textpos: number; vertpos: number; horzpos: number; horzsi
  * ctrlText: 컨트롤이 그리는 글(주석 머리 번호 "1)" 등 hp:autoNum, 각주·미주 본문 참조 번호) — 줄 채우기에서 그 글의 폭을 차지한다.
  * ctrlSup: 그 글을 위첨자 크기로 잰다(각주·미주 본문 참조 번호). pageNo: 그 글이 쪽 번호다. fieldEnd: 필드 끝 컨트롤 — 넘친 줄에도 그 줄 끝에 붙는다.
  * tabRight: 오른쪽 탭(hp:tab type 2) — 그 뒤 글은 탭 자리에 맞춰 놓인다. tabFill: 탭 채움 종류(leader 값 그대로, 없음은 두지 않는다).
- * shy: 소프트 하이픈(hp:hypen). 줄 가운데선 폭·글 없고, 그 자리에서 줄을 나누면 줄 끝에 "-" 를 그린다 */
-export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; tabFill?: string; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; pageNo?: boolean; fieldEnd?: boolean; note?: Element; compose?: Element; shy?: boolean }
+ * shy: 소프트 하이픈(hp:hypen). 줄 가운데선 폭·글 없고, 그 자리에서 줄을 나누면 줄 끝에 "-" 를 그린다. field: 필드 머리·끝 요소(hp:fieldBegin·fieldEnd) */
+export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW?: number; tabRight?: boolean; tabFill?: string; nb?: boolean; ctrl?: boolean; br?: boolean; ctrlText?: string; ctrlSup?: boolean; pageNo?: boolean; fieldEnd?: boolean; field?: Element; note?: Element; compose?: Element; shy?: boolean }
 
 /** 렌더 대상 개체 태그 — 이 외(도형류)는 경고 후 생략 */
 /** 양식 컨트롤 — 글자처럼 취급하면 그 크기로 줄을 차지한다(한컴 저장본: 체크 상자 높이 1984 줄 = 1984, 기준선 85%) */
@@ -234,7 +235,9 @@ export function buildPara(p: Element, onControl?: (el: Element, index: number) =
             if (t) slot.ctrlText = t
             if (an && pageFieldText.has(an)) slot.pageNo = true
             if (note) { slot.ctrlSup = true; slot.note = note }
-            if (cn === "ctrl" && findChildByLocalName(ch, "fieldEnd")) slot.fieldEnd = true
+            const fe = cn === "ctrl" ? findChildByLocalName(ch, "fieldEnd") : null, field = fe ?? (cn === "ctrl" ? findChildByLocalName(ch, "fieldBegin") : null)
+            if (fe) slot.fieldEnd = true
+            if (field) slot.field = field
             // 글자 겹치기(hp:compose)는 겹친 글자 수와 상관없이 한 글자 칸(1em) 폭을 차지한다. 폭은 한글 한 글자로 잰다: 전각 빈칸은 휴먼명조·돋움·
             // HY헤드라인M 에서 반각이라 뒤 글이 겹친 글자를 덮었다(한컴 PDF: licbyl 17703131 ⑯ 9.72pt = 10pt 97%, issue9228 20쪽 ⑮ 15.0pt)
             // (한컴 저장본: 겹치기 문서 16개 두 줄 이상 문단 +14. 폭 0 이면 그 문단 첫 줄에 글자가 더 들어갔다)
@@ -263,6 +266,31 @@ export function buildPara(p: Element, onControl?: (el: Element, index: number) =
     if (segs.slice(1).some(s => s.textpos < lead)) segs = segs.map((s, k) => k > 0 ? { ...s, textpos: s.textpos + secSlots } : s)
   }
   return { chars, segs, objs, paraPrId: p.getAttribute("paraPrIDRef"), runs }
+}
+
+/**
+ * 값을 안 채운 누름틀의 안내문을 그릴 글에서 뺀다(폭도 0). 한컴은 안내문을 본문 글로 저장해 두고 화면에만 보이며 인쇄에서는 없는 글로 친다
+ * (한컴 PDF 짝 24문서의 안내문 필드 모두. rhwp issue1893_clickhere_field_roundtrip 의 "제 [0000-000000] 호" 가 "제  호"). 판정은 파서와 같다:
+ * 고친 적 없고(clickHereGuide) 값 자리 글이 안내문 그대로인 필드. 끝은 제 시작(beginIDRef)과, 짝이 없으면 마지막에 연 필드와 짝짓는다.
+ * 함께 열린 필드는 64개까지만 본다(겹친 필드마다 안쪽 글을 다시 읽어 필드 수의 제곱이 된다)
+ */
+export function dropFieldGuides(m: ParaModel): void {
+  const open: { id: string | null; guide?: string; at: number }[] = [], hidden: [number, number][] = []
+  for (let i = 0; i < m.chars.length; i++) {
+    const el = m.chars[i].field
+    if (!el) continue
+    if (ln(el) === "fieldBegin") {
+      if (open.length >= 64) open.shift()
+      open.push({ id: el.getAttribute("id"), guide: clickHereGuide(el), at: i + 1 })
+      continue
+    }
+    const own = open.map(o => o.id).lastIndexOf(el.getAttribute("beginIDRef")), f = open.splice(own < 0 ? open.length - 1 : own, 1)[0]
+    if (f?.guide === undefined) continue
+    let text = ""
+    for (let k = f.at; k < i; k++) text += m.chars[k].br ? "\n" : m.chars[k].tab ? "\t" : m.chars[k].ch
+    if (text === f.guide || text.trimEnd() === f.guide) hidden.push([f.at, i])
+  }
+  for (const [from, to] of hidden) for (let k = from; k < to; k++) m.chars[k].ch = ""
 }
 
 /**

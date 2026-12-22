@@ -11,7 +11,7 @@ import { layoutFractions } from "./equation-layout.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
-import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
+import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, dropFieldGuides, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
@@ -469,6 +469,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.fillPageFields?.(p, segPages?.[0] ?? ctx.page)
   const m = buildPara(p), geom = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined
+  dropFieldGuides(m)
   const head = nextParaHead(ctx.nums, geom, p)
   if (m.segs.length === 0) {
     // 조판 캐시 없는 문단 — 개체만이라도 문단 원점에 배치. 텍스트는 무음 생략 금지
