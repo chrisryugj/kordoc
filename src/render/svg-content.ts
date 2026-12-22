@@ -104,6 +104,8 @@ export interface Ctx {
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
   pageNumDecl?: PageNumDecl
+  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry): 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
+  runningCarry?: Element[]
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null
@@ -222,6 +224,8 @@ interface LinePlan {
   textEnd: number
   /** 첫 줄 앞에 그릴 글머리표 — x 는 줄 글 시작 바로 앞 */
   bullet?: { ch: string; w: number; prId: string | null; image?: RenderBorderFill }
+  /** 소프트 하이픈 자리에서 나뉜 줄: 끝에 "-" 를 그린다 */
+  shy?: boolean
 }
 
 /** 컨트롤이 그리는 글(자동 번호·쪽 번호·각주 참조 번호)의 글자 모양: 그 자리 run 의 모양에서 자간만 뺀다(reflow 와 같은 폭).
@@ -293,6 +297,11 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     while (textEnd > fixedTo && m.chars[textEnd - 1].br) textEnd--
     while (textEnd > fixedTo && m.chars[textEnd - 1].ch === " ") textEnd--
     const nat = lineNaturalWidth(m, styles, fixedTo, textEnd)
+    // 소프트 하이픈 자리에서 나뉜 줄(문단 끝 줄 말고)은 끝에 "-" 를 그리고 그 폭까지 줄 폭에 맞춘다
+    // (rhwp issue7993 soft-hyphen 한컴 2020 PDF: "… Rastede-Entscheidung Gesetz-" 줄의 "-" 끝이 본문 오른쪽 끝)
+    const shyC = i + 1 < m.segs.length && textEnd > fixedTo && m.chars[textEnd - 1].shy ? m.chars[textEnd - 1] : undefined
+    const shyG = shyC ? glyphWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
+    if (shyG) nat.text += shyG.w
     for (const o of m.objs) if (o.inline && o.index >= textEnd && o.index < end) nat.obj += o.omL + o.width + o.omR
     nat.obj += fixedW
     for (const o of m.objs) if (o.inline && o.index >= start && o.index < fixedTo) nat.obj += o.omL + o.width + o.omR
@@ -314,6 +323,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
         const cps = [...c.ch]
         lastSp = glyphWidth(cps[cps.length - 1], st).sp
       }
+      if (shyG) lastSp = shyG.sp
     }
     // 늘이기는 양쪽 정렬의 중간 줄·배분 정렬만 — 왼쪽·가운데·오른쪽 정렬은 줄마다 자연 폭으로 그 자리에 맞춘다
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
@@ -326,7 +336,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
       const c = m.chars[k]
-      if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
+      if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
     const gaps = nG - (tail < 0 ? 0 : 1), extra = avail - nat.text + lastSp
@@ -348,7 +358,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
   }
   return plans
 }
@@ -460,6 +470,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   const plans = planLines(m, ctx.styles, head)
   const baseV = m.segs[0].vertpos
   drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
+  /** 글자 자리 → 그 자리 인라인 개체 전진폭 합. 빈 자리마다 개체 목록을 다시 훑으면 개체 수의 제곱이었다(한 문단 떠 있는 표 1만6천 개) */
+  const inlineAdv = new Map<number, number>()
+  for (const o of m.objs) if (o.inline) inlineAdv.set(o.index, (inlineAdv.get(o.index) ?? 0) + o.omL + o.width + o.omR)
 
   // 문단 region — 실문자가 있는 문단만. 줄(lineseg) 영역의 페이지별 합집합, 페이지가 바뀌면 조각을 나눈다.
   // SVG 는 페이지 버퍼별로 <g data-kordoc-*> 래퍼를 열고 닫는다(개체는 별도 region, parentId=문단).
@@ -525,7 +538,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (m.chars[i].ch === "") {
         // 서로게이트 뒤 빈 자리(그리는 것·폭 없음)면 앞뒤 조각을 묶을 수 있다
         const prevCh = i > 0 ? m.chars[i - 1].ch : ""
-        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !m.objs.some(o => o.inline && o.index === i)
+        joinable = !m.chars[i].ctrlText && !m.chars[i].tab && (prevCh.codePointAt(0) ?? 0) > 0xffff && !inlineAdv.has(i)
         if (!joinable) flush()
         // 글을 그리는 컨트롤(주석 머리 번호 "1)"·각주·미주 본문 참조 번호) — reflow 와 같은 폭으로 그 자리에 그린다(참조 번호는 위첨자 크기·위로)
         const ct = m.chars[i].ctrlText
@@ -545,7 +558,12 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (fill) emit(ctx, tabLeader(fill, cursor, x1, glyphY(st.height), st))
           cursor = x1
         }
-        for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
+        // 소프트 하이픈 자리에서 나뉜 줄 끝의 "-"
+        if (plan.shy && i === plan.textEnd - 1) {
+          const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
+          cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs)
+        }
+        cursor += inlineAdv.get(i) ?? 0
         i++
         continue
       }

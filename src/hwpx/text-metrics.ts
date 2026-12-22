@@ -332,7 +332,27 @@ export function prepareWrap(text: string, mode: WrapMode, opts?: MeasureOptions)
   return { units: splitWrapUnits(text, mode), advances, steps }
 }
 
+/** 소프트 하이픈 컨트롤(hp:hypen) 자리. reflow 가 비문자로 넣는다. 글로 적힌 U+00AD 는 한컴이 보이는 글자로 그리고 재므로 이것과 다르다 */
+export const SOFT_HYPHEN_MARK = "\ufdd4"
+
+/** 소프트 하이픈 자리 바로 뒤에서 단위를 끊는다(그 자리가 낱말 안 줄 나눔 자리다). 혼자 남은 자리 표지는 앞 단위 끝에 붙인다 */
+function splitAtSoftHyphens(units: string[]): string[] {
+  const out: string[] = []
+  for (const u of units) {
+    for (const part of u.split(/(?<=\ufdd4)/u)) {
+      if (part === SOFT_HYPHEN_MARK && out.length && !/[ \u2005\ufdd4]$/.test(out[out.length - 1])) out[out.length - 1] += part
+      else out.push(part)
+    }
+  }
+  return out
+}
+
 function splitWrapUnits(text: string, mode: WrapMode, latinBreak = false): string[] {
+  const units = splitWrapUnitsRaw(text, mode, latinBreak)
+  return text.includes(SOFT_HYPHEN_MARK) ? splitAtSoftHyphens(units) : units
+}
+
+function splitWrapUnitsRaw(text: string, mode: WrapMode, latinBreak = false): string[] {
   // 영문 단어 끊기(breakLatinWord="BREAK_WORD" — 영문은 이름 그대로): 영문 글자도 한 글자씩 끊는다
   // 글자 단위에서 폭 없는 컨트롤(U+2060 — 하이퍼링크 필드 시작 등)은 뒤 글자와 한 단위 — 한컴은 그 컨트롤을 다음 줄 머리에 둔다
   // (한컴 저장 lineseg: 각주 끝 " " 뒤 하이퍼링크 URL 의 줄 시작이 필드 시작 컨트롤 자리. 두 줄 이상 문단 +32)
@@ -555,8 +575,14 @@ export function simulateWrap(
     if (u === "\u3000" && !empty() && lineW + rangeW(pos, pos + 1) - lastSp(pos, pos + 1) > cap()) { lineW += rangeW(pos, pos + 1); placed++; pos += u.length; continue }
     if (lineEnded) breakAt(pos, 0)
     const w = rangeW(pos, pos + u.length)
-    if (lineW + w - lastSp(pos, pos + u.length) <= cap()) {
-      lineW += w
+    // 소프트 하이픈 자리로 끝나는 단위: 그 자리에서 줄을 나누면 줄 끝에 "-" 가 서니 그 몫(자리 표지 폭)까지 들어야 놓고, 줄 가운데선 폭 0 이다
+    const hy = u.endsWith(SOFT_HYPHEN_MARK) ? charWAt(pos + u.length - 1, SOFT_HYPHEN_MARK) : 0
+    // 소프트 하이픈으로 나뉜 영문 낱말의 끝 조각도 "-" 몫이 남아야 놓는다(issue7993 한컴 2020 PDF: "… Verwaltungsgerichts-" / "ordnung …",
+    // 끝 조각까지 놓은 줄 자연 폭 47928 은 줄 폭 48188 안인데 다음 줄로 갔다. "-" 832 를 더하면 넘친다). 근거는 합성 견본 한 줄이다(그 문서 나머지 37줄과는
+    // 어긋나지 않는다). 한글 글자 단위 줄은 근거가 없어 그대로 둔다
+    const tailHy = !hy && pos > 0 && text[pos - 1] === SOFT_HYPHEN_MARK && /^[\x21-\x7e\u00a1-\u024f\u2018-\u201f]/.test(u) ? charWAt(pos - 1, SOFT_HYPHEN_MARK) : 0
+    if (lineW + w + tailHy - lastSp(pos, pos + u.length) <= cap()) {
+      lineW += w - hy
       realSeen = true
       placed++
       pos += u.length
@@ -580,6 +606,7 @@ export function simulateWrap(
       continue
     }
     breakBefore(pos, w)
+    lineW -= hy
     placed++
     pos += u.length
   }

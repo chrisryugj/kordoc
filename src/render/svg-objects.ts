@@ -191,30 +191,36 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
         const free = pc.h - c.marginT - c.marginB - maxOf(bottoms)
         return Math.max(0, va === "CENTER" ? free / 2 : free)
       })
-      for (const p of elements(c.sub)) {
-        if (ln(p) !== "p") continue
+      // 칸 문단 줄을 모두 조각 좌표로 바꿔 둔 뒤 그리고 끝에 되돌린다. 문단 원점은 그 문단 첫 줄이 든 조각 칸 위라 줄 자리가 조각 안 저장 자리(음수 아님)다.
+      // 문단마다 첫 조각 기준으로 바꿨다 되돌리면 뒤 조각 줄이 음수가 되고 앞 문단 끝(cellParaTop)은 저장 좌표로 읽혀, 표에 밀려 저장된 빈 문단 줄의
+      // 표를 줄 아래에 그렸다(rhwp issue6795 1371000 한컴 2020 PDF 9쪽: 칸 셋째 부분의 조직도 표는 밀린 줄 29784 위, 부분 맨 위)
+      const laid = elements(c.sub).filter(p => ln(p) === "p").map(p => {
         const lsa = findChildByLocalName(p, "linesegarray"), segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
         const saved = segs.map(sg => sg.getAttribute("vertpos")), savedH = segs.map(sg => sg.getAttribute("horzpos"))
+        const pBase = segs.length ? g.pieces![pieceOf(contV.get(segs[0]) ?? num(segs[0], "vertpos"))].y + c.marginT : base
         const pages = segs.map(sg => {
           const v = contV.get(sg) ?? num(sg, "vertpos")
           const k = pieceOf(v)
           const pc = g.pieces![k], from = pc.range?.get(c.el)?.[0] ?? 0
-          sg.setAttribute("vertpos", String(v - from + pc.y + c.marginT + pieceOff[k] - base))
+          sg.setAttribute("vertpos", String(v - from + pc.y + c.marginT + pieceOff[k] - pBase))
           // 다음 단에 놓인 조각의 줄은 단만큼 오른쪽(첫 조각 칸 왼쪽 기준으로 그린다)
           const dx = dxAt(pc.page) - dxAt(g.pieces![0].page)
           if (dx) sg.setAttribute("horzpos", String(num(sg, "horzpos") + Math.round(dx)))
           return pageAt(pc.page)
         })
+        return { p, segs, saved, savedH, pages, pBase }
+      })
+      for (const { p, pages, pBase } of laid) {
         ctx.splitCell = splitHere
         // 이 칸 안 표가 이어지는 쪽의 시작 — 바깥 표의 이어진 쪽 위(머리 행 아래) + 칸 위 여백
         const contMTSaved = ctx.splitContMT
         // 겹친 중첩이면 바깥 겹이 이어진 쪽에서 시작하는 자리부터 쌓는다(이 표가 갈린 칸 안 표면 그 칸 내용 위)
         ctx.splitContMT = (depth > 1 && contMTSaved !== undefined ? contMTSaved : ctx.geom.MT) + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[hdrRows] + c.marginT
-        drawPara(p, g.x + c.marginL, base, g.w - c.marginL - c.marginR, ctx, depth + 1, pages)
+        drawPara(p, g.x + c.marginL, pBase, g.w - c.marginL - c.marginR, ctx, depth + 1, pages)
         ctx.splitContMT = contMTSaved
         ctx.splitCell = false
-        segs.forEach((sg, i) => { sg.setAttribute("vertpos", saved[i] ?? "0"); if (savedH[i] != null) sg.setAttribute("horzpos", savedH[i]!) })
       }
+      for (const { segs, saved, savedH } of laid) segs.forEach((sg, i) => { sg.setAttribute("vertpos", saved[i] ?? "0"); if (savedH[i] != null) sg.setAttribute("horzpos", savedH[i]!) })
       continue
     }
     // 칸보다 넓은 인라인 개체는 칸 경계에서 잘린다(한컴 PDF: 칸 폭 157pt 칸의 167pt 사진이 칸 안쪽까지만 보인다)

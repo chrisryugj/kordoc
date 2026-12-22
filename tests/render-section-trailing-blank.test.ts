@@ -30,6 +30,13 @@ describe("render: 가운데 구역 끝의 빈 문단 쪽", () => {
     assert.equal(await pages(para("가0", 0, secPr) + lines + para("", 0)), 3)
   })
 
+  it("쪽 바닥 아래에 감춰 저장된 빈 문단 줄이 있어도 내용 줄이 본문에 들면 넘어간 빈 문단 쪽을 찍는다", async () => {
+    // rhwp issue10066 고용동향 2021.12 한컴 2020 PDF 4쪽: 본문 72850 에 든 목차 표 줄(72683) 뒤 빈 문단 둘이 73683 에 감춰지고, 쪽 번호 감추기 빈
+    // 문단이 다음 쪽 0. 감춘 빈 줄이 본문을 넘는다고 보아 그 쪽을 지워 다음 구역이 한 쪽 앞이었다
+    const lines = Array.from({ length: 5 }, (_, i) => para(`가${i + 1}`, (i + 1) * 1600)).join("")
+    assert.equal(await pages(para("가0", 0, secPr) + lines + para("", 9200) + para("", 9200) + para("", 0)), 3)
+  })
+
   it("쪽 높이 떠 있는 표 뒤에 저장 vertpos 0 으로 넘어간 빈 문단 쪽은 찍지 않는다", async () => {
     assert.equal(await pages(para("", 0, secPr + table) + para("", 0)), 2)
   })

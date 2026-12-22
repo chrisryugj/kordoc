@@ -209,11 +209,14 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
       const pg = paraSegPages.get(p)
       if (!pg?.includes(lastContent)) continue
       const pm = buildPara(p)
+      // 쪽 바닥 아래에 감춰 저장된 빈 문단 줄(첫 빈 줄 감추기)은 그 쪽 내용이 넘친 것이 아니다(rhwp issue10066 고용동향 2021.12 한컴 2020 PDF 4쪽:
+      // 본문 72850 에 든 목차 표 줄 뒤 빈 문단 둘이 73683 에 감춰지고 쪽 번호 감추기 빈 문단이 다음 쪽 0, 빈 쪽을 찍는다)
+      const blank = !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
       pm.segs.forEach((sg, k) => {
         if (pg[k] !== lastContent) return
         let h = sg.textheight
         for (const o of pm.objs) if (o.inline) h = Math.max(h, o.height)
-        if (sg.vertpos + h > BODY_H) fits = false
+        if (sg.vertpos + h > BODY_H && !blank) fits = false
         lineEnd = Math.max(lineEnd, sg.vertpos + h + (sg.spacing ?? 0))
       })
       // 글자처럼 놓은 그림 같은 개체가 본문 높이보다 크면 그 쪽을 혼자 채운다(넘친 아래는 잘린다): 뒤 빈 문단은 다음 쪽에 찍힌다
