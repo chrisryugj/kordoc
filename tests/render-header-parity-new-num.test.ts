@@ -50,4 +50,29 @@ describe("render: 앞 구역 머리말 잇기", () => {
     const hd = (n: number) => pages.get(n)?.match(/>(HODD2?|HEVEN)<\/text>/)?.[1]
     assert.deepEqual([1, 2, 3, 4, 5, 6].map(hd), ["HODD", "HEVEN", "HODD", "HEVEN", "HODD2", "HEVEN"])
   })
+
+  it("본문 폭이 다른 구역으로 이으면 그 구역 폭으로 다시 짠다", async () => {
+    // rhwp issue9833 agri_vocational_education_report 한컴 2020 PDF: 가로 구역(본문 폭 63892)에서 정한 짝수 쪽 꼬리말의 가운데 정렬 도형이 뒤 세로 구역
+    // (39232) 34~588쪽에서 왼쪽 여백 + (39232 − 37984) / 2 자리다. 저장된 줄 폭 63892 로 맞추면 123pt 오른쪽이었다
+    const right = head.replace(`</hh:paraPr>`, `</hh:paraPr><hh:paraPr id="1"><hh:align horizontal="RIGHT"/></hh:paraPr>`).replace("<hh:head ", '<hh:head secCnt="3" ')
+    const line = (w: number) => seg.replace(`horzsize="9000"`, `horzsize="${w}"`)
+    const own = (type: string, text: string, w: number, pr = 1) => header(type, "").replace(para("<hp:t></hp:t>"), `<hp:p paraPrIDRef="${pr}"><hp:run charPrIDRef="0"><hp:t>${text}</hp:t></hp:run>${line(w)}</hp:p>`)
+    const sec = (land: boolean, ctrl: string, right = 5000) => `<hs:sec ${ns}>` + para(`<hp:secPr><hp:pagePr landscape="${land ? "NARROWLY" : "WIDELY"}" width="59528" height="84189">` +
+      `<hp:margin header="4000" footer="0" left="5000" right="${right}" top="5669" bottom="2834"/></hp:pagePr></hp:secPr>${ctrl}<hp:t>첫 쪽</hp:t>`) + para(`<hp:t>다음 쪽</hp:t>`, 1) + `</hs:sec>`
+    const z = new JSZip()
+    // 세로 구역(1·2쪽)의 짝수 쪽 머리말과 가로 구역(3·4쪽)의 홀수 쪽 머리말이 끝까지 이어진다. 5·6쪽은 다시 세로 구역이고 본문 폭이 0.5pt 좁다
+    z.file("Contents/header.xml", right); z.file("Contents/section0.xml", sec(false, own("EVEN", `<hp:tab width="2500" leader="0" type="1"/>가<hp:tab width="26500" leader="0" type="2"/>PORT`, 49528, 0) + own("ODD", "OLD", 49528)))
+    z.file("Contents/section1.xml", sec(true, own("ODD", "LAND", 74189))); z.file("Contents/section2.xml", sec(false, "", 5050))
+    const pages = (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs
+    /** 머리말 글의 왼쪽·오른쪽 끝(pt) */
+    const ends = (n: number, text: string) => {
+      const tag = new RegExp(`<text [^>]*>${text}</text>`).exec(pages.get(n) ?? "")?.[0] ?? "", x = Number(/ x="([\d.]+)"/.exec(tag)?.[1])
+      return [x, x + Number(/ textLength="([\d.]+)"/.exec(tag)?.[1])].map(Math.round)
+    }
+    assert.deepEqual([ends(3, "LAND")[1], ends(5, "LAND")[1]], [792, 545])
+    // 오른쪽 탭의 저장 폭은 정의한 구역의 폭으로 잰 값이다: 넓은 구역에서는 뒤 글이 그 구역 줄 끝에서 끝난다(rhwp issue8685 1311000-201100125
+    // 한컴 PDF 163쪽 꼬리말). 왼쪽 탭은 저장 폭 그대로고, 제 폭으로 돌아오면 저장된 줄과 탭 그대로다
+    assert.deepEqual([ends(2, "PORT")[0], ends(4, "PORT")[1], ends(6, "PORT")[0]], [350, 792, 350])
+    assert.deepEqual([2, 4, 6].map(n => ends(n, "가")[0]), [75, 75, 75])
+  })
 })

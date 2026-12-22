@@ -724,11 +724,11 @@ export function renderSectionToPages(
   const mirrorDx = (page: number): number => (geom.mirrorDx && numbering.numberOf(page) % 2 === 0 ? geom.mirrorDx : 0)
   const spaceBefore = (p: Element): number => geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0
   ctx.fillPageFields = bodyPageFields(root, numbering.numberOf, docPages)
-  const runningCarry = { decls: ctxBase.runningCarry ?? [] }
+  const runningCarry = { decls: ctxBase.runningCarry ?? new Map<Element, number>() }
   for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom, numbering.numberOf, runningCarry)) {
     prepareDeletedRanges(story.sub)
     setPageFields(story.sub, numbering.numberOf(story.page), docPages)
-    if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
+    if (doReflow || story.unlaid) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
     const draw = (): void => {
       ctx.page = story.page
       setPageFields(story.sub, numbering.numberOf(story.page), docPages) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다

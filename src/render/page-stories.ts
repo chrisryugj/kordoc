@@ -5,16 +5,17 @@ import { buildPara, captionExtra, elements, findFirst, isDeletedControl, ln, num
 import { paraVertOffset } from "./object-anchor.js"
 import { docColor } from "./head-styles.js"
 
-export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number }
+export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number; /** 줄을 뗀 사본의 첫 쪽: 그리기 전에 width 로 줄을 짠다 */ unlaid?: boolean }
 /** numberOf: 구역 안 쪽(0부터) → 찍는 쪽 번호. 홀짝 머리말·꼬리말·바탕쪽을 그 번호로 고른다.
- *  carry: 앞 구역들에서 이어 온 머리말·꼬리말 정의. 이 구역 것을 더해 다음 구역에 넘길 것으로 바꿔 둔다 */
+ *  carry: 앞 구역들에서 이어 온 머리말·꼬리말 정의 → 그 줄을 짠 본문 폭. 이 구역 것을 더해 다음 구역에 넘길 것으로 바꿔 둔다 */
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
-  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Element[] }): PageStory[] {
+  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Map<Element, number> }): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
   const printed = numberOf && ((n: number): number => numberOf(n - pageBase - 1))
-  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, carry?.decls, printed)
-  if (carry) carry.decls = running.carry()
+  const laid = carry?.decls ?? new Map<Element, number>(), copies = new Map<Element, Element>()
+  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, [...laid.keys()], printed)
+  if (carry) carry.decls = new Map(running.carry().map(decl => [decl, laid.get(decl) ?? geom.BODY_W]))
   const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount, printed)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
@@ -25,11 +26,29 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
     }
     for (const kind of ["header", "footer"] as const) {
       const decl = running.active(kind, n)
-      const sub = decl && findChildByLocalName(decl, "subList")
-      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W, area: num(margin, kind) })
+      let sub = decl && findChildByLocalName(decl, "subList"), unlaid = false
+      // 본문 폭이 1pt 넘게 다른 구역에서 이어 온 정의는 줄을 뗀 사본을 이 구역 폭으로 다시 짠다(rhwp issue9833 agri_vocational_education_report
+      // 한컴 2020 PDF: 가로 구역 꼬리말의 가운데 정렬 도형이 뒤 세로 구역 쪽에서는 세로 본문 폭의 가운데다)
+      if (sub && Math.abs((laid.get(decl!) ?? geom.BODY_W) - geom.BODY_W) > 100) {
+        unlaid = !copies.has(sub)
+        if (unlaid) copies.set(sub, unlaidCopy(sub))
+        sub = copies.get(sub)!
+      }
+      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W, area: num(margin, kind), ...(unlaid ? { unlaid } : {}) })
     }
   }
   return out
+}
+
+/** 저장된 줄을 뗀 사본. 오른쪽 탭의 저장 폭도 그 줄 폭으로 잰 값이라 함께 뗀다(안쪽 표 칸의 줄과 탭은 그대로) */
+function unlaidCopy(sub: Element): Element {
+  const copy = sub.cloneNode(true) as Element
+  for (const p of elements(copy)) {
+    const lsa = findChildByLocalName(p, "linesegarray")
+    if (lsa) p.removeChild(lsa)
+    for (const run of elements(p)) for (const t of elements(run)) for (const tab of elements(t)) if (ln(tab) === "tab" && tab.getAttribute("type") === "2") tab.removeAttribute("width")
+  }
+  return copy
 }
 
 /** 각주·미주 구분선 */

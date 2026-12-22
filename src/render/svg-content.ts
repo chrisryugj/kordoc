@@ -108,8 +108,8 @@ export interface Ctx {
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
   pageNumDecl?: PageNumDecl
-  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry): 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
-  runningCarry?: Element[]
+  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry) → 그 줄을 짠 본문 폭: 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
+  runningCarry?: Map<Element, number>
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null
@@ -246,14 +246,15 @@ function lineNaturalWidth(m: ParaModel, styles: RenderStyles, start: number, end
  * 줄 [start, end) 의 자리 k 에 있는 오른쪽 탭의 폭. room 은 탭 앞에서 줄 끝까지 폭, saved 는 저장 탭 폭이다. 한컴 PDF 는 저장 폭 그대로다(차례 1,073줄).
  * 쪽 번호가 든 줄(머리말)만 쪽마다 번호 폭이 달라 뒤 글이 줄 끝에서 끝나게 다시 잰다(PDF 244줄 모두. rhwp issue8485 7·17·105쪽의 한·두·세 자리 번호).
  * 저장 폭 뒤에 글이 4분의 3도 못 들어가는 줄도 줄 끝에 맞춘다: 글꼴이 없어 앞 글이 넓어진 차례로, 한컴 PDF 는 두 자리 쪽 번호가 뒤집혀 겹친다
- * (rhwp cheonan-waste-plan 5쪽 "13"). 뒤 글이 다음 줄로 넘어간 탭은 저장 폭만큼 채운다(prism-1420000-201200012 37쪽)
+ * (rhwp cheonan-waste-plan 5쪽 "13"). 저장 폭이 없는 탭(다른 구역 폭으로 다시 짠 머리말)도 같다.
+ * 뒤 글이 다음 줄로 넘어간 탭은 저장 폭만큼 채운다(prism-1420000-201200012 37쪽)
  */
 function rightTabAdvance(m: ParaModel, styles: RenderStyles, inlineW: Map<number, number>, start: number, end: number, k: number, room: number, saved: number): number {
   let after = 0, to = k + 1
   for (; to < end && !m.chars[to].tab; to++) after += inlineW.get(to) ?? charW(m.chars[to], styles, m.chars[to - 1])
   if (!(after > 0) || to < end) return saved
   const fit = Math.max(0, room - after)
-  if (room - saved < 0.75 * after) return fit
+  if (room - saved < 0.75 * after || m.chars[k].tabW === undefined) return fit
   // 쪽 번호 자릿수로 달라지는 폭(세 글자) 안에서만: 줄 가운데 선 오른쪽 탭은 저장 폭 그대로 둔다
   const em = styles.charPr.get(m.chars[k].prId ?? "")?.height ?? DEFAULT_CHAR.height
   if (Math.abs(fit - saved) < 3 * em) for (let i = start; i < end; i++) if (m.chars[i].pageNo) return fit
