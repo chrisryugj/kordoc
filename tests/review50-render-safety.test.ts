@@ -12,6 +12,7 @@ import { staleTopCache } from "../src/render/section-prep.js"
 import { maxOf, minOf } from "../src/render/layout.js"
 import { createXmlParser } from "../src/hwpx/parser-shared.js"
 import { hwpx, section, SECPR, para, tbl, tc } from "./review50-render.js"
+import { budget } from "./time-budget.js"
 
 const U = "url(http://127.0.0.1:9/track.svg#p)"
 const eq = (script: string, color: string) => `<hp:equation id="9" textColor="${color}" baseUnit="1000" baseLine="85"><hp:sz width="6000" height="1200"/><hp:pos treatAsChar="1" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:script>${script}</hp:script></hp:equation>`
@@ -116,6 +117,6 @@ describe("R9 렌더 호출 스택 넘침", () => {
     const a = Math.max(await run(50_000), 50)
     const b = await run(200_000)
     assert.ok(b / a < 10, `5만 쪽 ${Math.round(a)}ms → 20만 쪽 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
-    assert.ok(b < 60_000, `${Math.round(b)}ms`)
+    assert.ok(b < budget(60_000), `${Math.round(b)}ms`)
   })
 })

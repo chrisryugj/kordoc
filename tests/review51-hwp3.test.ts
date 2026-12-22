@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process"
 import { parseHwp3Document } from "../src/hwp3/parser.js"
 import { hwp3CellGrid } from "../src/hwp3/table.js"
 import { docOfTables, staircase, type CellSpec } from "./review51-hwp3.js"
+import { budget } from "./time-budget.js"
 
 const child = join(dirname(fileURLToPath(import.meta.url)), "review51-hwp3-child.ts")
 interface ChildOut { ok: boolean; fileKB: number; ms: number; baseRssMB: number; maxRssMB: number; tables: number; marks: number; warnings: string[] }
@@ -34,7 +35,7 @@ describe("HWP3 계단꼴 표 격자 폭증", () => {
     assert.equal(r.tables, 0, "계단꼴 표는 표로 세우지 않는다")
     assert.equal(r.marks, 4 * 10_200, "칸 글은 모두 남는다")
     assert.ok(r.warnings.some(w => w.startsWith("TRUNCATED_TABLE 표 4개는 격자 칸 수가 셀 수의 64배")), String(r.warnings))
-    assert.ok(r.maxRssMB - r.baseRssMB < 200 && r.ms < 5_000, `입력 ${r.fileKB}KB → 최대 RSS ${r.maxRssMB}MB(시작 ${r.baseRssMB}MB), ${r.ms}ms`)
+    assert.ok(r.maxRssMB - r.baseRssMB < 200 && r.ms < budget(5_000), `입력 ${r.fileKB}KB → 최대 RSS ${r.maxRssMB}MB(시작 ${r.baseRssMB}MB), ${r.ms}ms`)
   })
 
   it("비율 안의 표도 문서 칸 예산(200만 칸)을 넘으면 그 뒤 표는 문단으로", () => {

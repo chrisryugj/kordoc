@@ -218,6 +218,8 @@ export interface HwpParaShape {
   paraLevel: number
   /** 번호/글머리표 ID (1-based) — headType=2면 numbering, 3이면 bullet 인덱스 */
   numberingId: number
+  /** 문단 위 간격 저장값(i32@16, HWPUNIT 의 2배. 홀수는 글자 단위 몫). 쪽 프리패스가 문단 기준 표의 자리를 잰다(hwp5/parser.ts spaceBefore) */
+  spaceBefore: number
 }
 
 /** DocInfo BIN_DATA 항목 — binDataId(1-based 레코드 순서) → BinData 스토리지 매핑 */
@@ -338,7 +340,8 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
       const headType = (attr1 >>> 23) & 0x03
       const paraLevel = (attr1 >>> 25) & 0x07
       const numberingId = rec.data.length >= 32 ? rec.data.readUInt16LE(30) : 0
-      paraShapes.push({ headType, paraLevel, numberingId })
+      const spaceBefore = rec.data.length >= 20 ? rec.data.readInt32LE(16) : 0
+      paraShapes.push({ headType, paraLevel, numberingId, spaceBefore })
     }
 
     // BIN_DATA — binDataId(레코드 순서 1-based) → 스토리지 ID(16진)/확장자 매핑

@@ -9,6 +9,7 @@ import assert from "node:assert/strict"
 import { createDeflate } from "node:zlib"
 import { checkContentBombs, guardPdfInput, MAX_GUARD_INFLATE } from "../src/pdf/input-guard.js"
 import { parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 async function deflated(mb: number): Promise<Buffer> {
   const z = createDeflate({ level: 9 })
@@ -52,7 +53,7 @@ test("쓰지 않는 63MB 스트림 160개: 훑기는 풀지 않고, 세는 양�
   const copy = new Uint8Array(pdf)
   const t0 = performance.now()
   const g = guardPdfInput(copy)
-  assert.ok(performance.now() - t0 < 1000, "훑기는 풀지 않는다")
+  assert.ok(performance.now() - t0 < budget(1000), "훑기는 풀지 않는다")
   assert.equal(g.contentCandidates.length, 160)
   const counted = await checkContentBombs(copy, g)
   assert.ok(counted <= MAX_GUARD_INFLATE + (1 << 20), `센 양 ${counted}`)

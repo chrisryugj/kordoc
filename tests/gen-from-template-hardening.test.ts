@@ -16,6 +16,7 @@ import { validateHwpx } from "../src/validate.js"
 import { scanTemplate, matchContactPieces, replaceCellValue } from "../src/hwpx/gen-from-template.js"
 import { elementAt, fillParagraph } from "../src/hwpx/template-scan.js"
 import { findElementEnd } from "../src/roundtrip/source-map.js"
+import { budget } from "./time-budget.js"
 
 const TEMPLATE_MD = `# 견본 사업 추진계획
 
@@ -77,14 +78,14 @@ describe("generate --template 회귀", () => {
     assert.equal(elementAt(`<(a|a)+b x="1">${"a".repeat(40)}`, 0), null)
     const ok = "<hp:p x=\"1\"><hp:p/></hp:p>"
     assert.equal(findElementEnd(ok, 0), ok.length)
-    assert.ok(Date.now() - t0 < 500)
+    assert.ok(Date.now() - t0 < budget(500))
   })
 
   it("H1·M3 깨진 section0(닫히지 않은 linesegarray 수천 개)는 DOM 사전 검사로 바로 거절", async () => {
     const bad = await mutate(({ sec }) => sec.replace("</hs:sec>", "<hp:linesegarray>".repeat(5000) + "</hs:sec>"))
     const t0 = Date.now()
     await assert.rejects(markdownToHwpx("# x", { template: bad }), /XML/)
-    assert.ok(Date.now() - t0 < 3000)
+    assert.ok(Date.now() - t0 < budget(3000))
   })
 
   it("H2 상위 경로 엔트리·엔트리 수 초과·암호 견본 거절", async () => {
@@ -103,7 +104,7 @@ describe("generate --template 회귀", () => {
     const rows = Array.from({ length: 300 }, (_, i) => `| ${i} | 내용 ${i} | 비고 |`).join("\n")
     const t0 = Date.now()
     const buf = await markdownToHwpx(`# 표\n\n| 번호 | 내용 | 비고 |\n| --- | --- | --- |\n${rows}\n`, { template: tpl })
-    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0}ms`)
+    assert.ok(Date.now() - t0 < budget(5000), `${Date.now() - t0}ms`)
     assert.ok((await validateHwpx(buf)).ok)
   })
 

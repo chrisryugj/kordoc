@@ -5,7 +5,7 @@ import { dirname, resolve } from "path"
 import { VERSION, toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
-import { createOutputGuard } from "./output-path.js"
+import { assertOutputExt, createOutputGuard } from "./output-path.js"
 
 // 옵션 값은 렌더 전에 옵션 이름을 적어 거절한다. 종전엔 --max-width abc·0·-100 이 래스터에서 "문서 처리 중 오류" 로만 끝났고,
 // --padding -5000 은 1×1 화소 조각을 썼고, --reflow-mode charall(오타)은 말없이 keep 으로 돌았다
@@ -51,6 +51,9 @@ export function registerRenderCommands(program: Command): void {
         const fmt: string = opts.format ?? (rootOpts.format && rootOpts.format !== "markdown" ? rootOpts.format : "svg")
         const pages: string | undefined = opts.pages ?? rootOpts.pages
         if (!["svg", "html", "png", "jpeg", "pdf"].includes(fmt)) throw new KordocError(`--format 은 svg|html|png|jpeg|pdf 중 하나: ${fmt}`)
+        // -d 로 쪽마다 낼 때는 -o 를 쓰지 않는다(html·pdf 는 -d 가 있어도 -o 한 파일)
+        const exts = { svg: [".svg"], html: [".html", ".htm"], png: [".png"], jpeg: [".jpg", ".jpeg"], pdf: [".pdf"] }[fmt]!
+        if (!outDir || fmt === "html" || fmt === "pdf") assertOutputExt(output, exts, `--format ${fmt} 결과이니 ${exts.join("·")} 로 저장하거나 --format 을 확장자에 맞춰 주세요`, [file])
         const maxWidthPx = maxWidthOption(opts.maxWidth), reflowMode = reflowModeOption(opts.reflowMode)
         const highlights = opts.highlight ? String(opts.highlight).split(",") : undefined
         const absPath = resolve(file)
@@ -178,6 +181,7 @@ export function registerRenderCommands(program: Command): void {
         const cropFmt = String(opts.cropFormat)
         if (!["png", "jpeg"].includes(cropFmt)) throw new KordocError(`--crop-format 은 png|jpeg: ${cropFmt}`)
         const paddingPt = paddingOption(opts.padding)
+        assertOutputExt(output, [".json"], "결과는 JSON 이니 .json 으로 저장하세요", [file])
         const { extractTables } = await import("../table/visual.js")
         const tables = await extractTables(resolve(file), { policy: policy as "none" | "non-tabular" | "non-tabular-and-uncertain" | "all", format: cropFmt as "png" | "jpeg", paddingPt })
         const dir = outDir ? resolve(outDir) : undefined

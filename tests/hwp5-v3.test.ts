@@ -617,11 +617,12 @@ describe("STYLE 레코드 off-by-one 수정", () => {
     assert.equal(docInfo.styles[0].charShapeId, 6)
   })
 
-  it("PARA_SHAPE: headType(bits23-24)/paraLevel(bits25-27)/numberingId(@30) 추출", () => {
+  it("PARA_SHAPE: headType(bits23-24)/paraLevel(bits25-27)/numberingId(@30)·문단 위 간격(@16) 추출", () => {
     const data = Buffer.alloc(34)
     data.writeUInt32LE((2 << 23) | (1 << 25), 0) // headType=2(번호), paraLevel=1
+    data.writeInt32LE(6000, 16) // 문단 위 간격 저장값(HWPUNIT 의 2배)
     data.writeUInt16LE(3, 30) // numberingId
     const docInfo = parseDocInfo(readRecords(rec(TAG_DOC_PARA_SHAPE, 0, data)))
-    assert.deepEqual(docInfo.paraShapes[0], { headType: 2, paraLevel: 1, numberingId: 3 })
+    assert.deepEqual(docInfo.paraShapes[0], { headType: 2, paraLevel: 1, numberingId: 3, spaceBefore: 6000 })
   })
 })

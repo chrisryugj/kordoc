@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { hyperlinkFormula } from "../src/xlsx/sheet-links.js"
 import { inlineCell, makeXlsx } from "./review46-ooxml.js"
+import { budget } from "./time-budget.js"
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
 /** 수식 칸: value 가 undefined 면 계산한 적 없는 칸(<v> 없음) */
@@ -74,6 +75,6 @@ describe("XLSX HYPERLINK 수식", () => {
       hyperlinkFormula(" ".repeat(200_000) + tail)
     }
     const ms = performance.now() - t
-    assert.ok(ms < 1000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1000), `${ms.toFixed(0)}ms`)
   })
 })

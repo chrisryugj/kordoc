@@ -16,7 +16,7 @@ import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, pagedResets, pagedSpanHeights, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
-export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
+export { applyLineMarks, grownTailSpills, linePageMarks, paraFirstZero } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
@@ -47,23 +47,6 @@ export function tableUnsizedWarning(page: number): ParseWarning {
     code: "PAGE_BOUNDARY_APPROXIMATE",
     page,
     message: `${page}쪽에서 시작하는 표의 칸에 줄 배치 정보가 없어 저장된 칸 높이로 쪽을 셌습니다. 칸 글이 그보다 높게 배치되면 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 실제와 다를 수 있습니다.`,
-  }
-}
-
-/** reflowPages: 조판 캐시로 쪽을 세지 못해 줄을 다시 짜서 센 첫 구역의 첫 쪽. 그 쪽부터는 한컴이 아닌 kordoc 조판으로 센 쪽이다 */
-export function reflowPageWarning(page: number): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    page,
-    message: `${page}쪽부터는 문서에 조판 정보가 없어 줄을 다시 짜서 쪽을 셌습니다. 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 한글에서 연 쪽과 다를 수 있습니다.`,
-  }
-}
-
-/** reflowPages: 다시 짜 그린 쪽이 상한(pages)을 넘어 그만두고 섹션 근사로 둔 문서 */
-export function reflowLimitWarning(pages: number): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: `줄을 다시 짜 그린 쪽이 ${pages}쪽을 넘어 reflowPages 를 그만두고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.`,
   }
 }
 
@@ -232,7 +215,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return f && { ...f, rowPage: f.rowPage.map(p => p + 1), rowEnd: f.rowEnd.map(p => p + 1), pages: f.pages + 1, share: 0, ...(f.linePages ? { linePages: f.linePages.map(ps => ps.map(p => p + 1)) } : {}) }
   }
   const synthetic = syntheticCache(t)
-  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift))
+  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak))
   const lines = cls.map(l => l.lines)
   const rowH = rowHeights(t, lines, paged)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면
@@ -399,13 +382,22 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
           // 줄 캐시가 없는 글 칸은 놓일 자리를 모르니 다음 쪽에 드는 행이면 행째 다음 쪽(#369 8행 표 인쇄본: 칸 높이 12000 행이 다음 쪽 맨 위)
           const noCache = rowCells.some(k => !lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
           if (noCache && !first && h <= body - contTop) { move(r); break }
+          // 저장 표 높이(첫 쪽 몫)가 이 행 안에서 끝나면 한컴이 첫 쪽에서 가른 자리다(#381 한컴 2020 재저장본: 8행 표 저장 높이 57581 은 다섯째 행의
+          // 9581 까지, 다음 쪽 조각 2419 아래 행 넷과 바깥 여백 뒤 앵커 줄 52019)
+          const share = top + t.declared - y
+          const shared = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail
+          // 그 몫에 글 든 칸마다 첫 줄(칸 위아래 여백 포함)이 들지 않으면 첫 쪽 조각에 놓인 글이 없어 행은 통째 다음 쪽이다. 칸 글은 세로 정렬과
+          // 상관없이 든 조각 안에서 정렬한다(rhwp issue6764 1613000 항공교통관제사 보고서 한컴 2020 PDF 194·195쪽: 몫 1280 에 첫 줄 1282 인 "2.5" 행은
+          // 195쪽 맨 위에 저장 1732 그대로. rhwp issue8149 rowfit 한컴 2020 PDF 29쪽: 몫 1295 에 첫 줄 1282 인 가운데 정렬 행 글은 29쪽 조각 가운데.
+          // rhwp issue10242 울산 교육청 헌장 한컴 2020 PDF 15쪽: 몫 2353 의 가운데 정렬 행 글은 15쪽. rhwp aift 한컴 PDF 24쪽: 몫 6194 의 저장 칸 11753
+          // 가운데 정렬 1×1 표 글은 24쪽)
+          const texted = rowCells.filter(k => lines[k].length && t.cells[k].paras.some(p => p.text.trim()))
+          if (shared && !first && texted.length && h <= body - contTop
+            && texted.every(k => t.cells[k].marginT + Math.min(...lines[k].map(l => l[1])) + t.cells[k].marginB > share)) { move(r); break }
           if (h - avail > 1000 && h <= body - contTop && avail > 0) {
             if (startPage < 0) startPage = page
             if (textEnd < 0) textEnd = page
-            // 저장 표 높이(첫 쪽 몫)가 이 행 안에서 끝나면 한컴이 첫 쪽에서 가른 자리다(#381 한컴 2020 재저장본: 8행 표 저장 높이 57581 은 다섯째 행의
-            // 9581 까지, 다음 쪽 조각 2419 아래 행 넷과 바깥 여백 뒤 앵커 줄 52019)
-            const share = top + t.declared - y
-            const cut = page === 0 && t.declared < total - 1000 && share > 0 && share <= avail ? share : avail
+            const cut = shared ? share : avail
             next()
             h -= cut
             carry = [page, h]
@@ -485,12 +477,19 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
  * PDF 50쪽: 14 표 아래 47887 줄 "15-1. 심사기획과" 의 오프셋 2163 인 표, 첫 쪽 몫 19682). 오프셋 없는 표는 앞 문단 끝을 믿지 않는다(문단 위가
  * 앞 표 앵커 줄 끝이라 표보다 위일 수 있다: rhwp issue1937·issue5966, 편람)
  */
-export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0): number {
+export function flowTop(segV: number, paraTop: number, hasText: boolean, t: { declared: number; outTop: number; outBottom: number; vertOffset: number }, floor = 0, spaceBefore?: number): number {
   const pushed = t.vertOffset <= 0 || segV - paraTop >= t.vertOffset + t.outTop + t.declared + t.outBottom - 100
   if (pushed && segV - (t.outTop + t.declared + t.outBottom) >= -100 && segV - t.declared - t.outBottom - t.outTop >= floor - 100) return segV - t.declared - t.outBottom
   // 밀리지 않은 줄의 오프셋 표는 문단 위에서 오프셋만큼(글 없는 문단의 줄이 앞 표에 밀려 내려가 있어도: licbyl 후천성면역결핍증검사확인서 한컴
   // PDF 1쪽, 오프셋 36247 의 뒤쪽 서식 표는 앞쪽 표에 밀린 줄 33863 이 아니라 문단 위에서)
-  return Math.max((hasText || !pushed ? Math.min(paraTop, segV) : segV) + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
+  // 문단 위 간격을 알면 문단 위는 첫 줄 − 위 간격이다(앞 문단 끝 paraTop 은 앞 문단 아래 간격을 담지 않는다. rhwp issue6764 1613000 항공교통관제사
+  // 보고서 한컴 2020 PDF 152쪽: 앞 문단 끝 5252, 아래 간격 1800, 위 간격 3000 인 앵커 줄 10052 의 288행 표는 7052 에서 시작한다. 195쪽: 글 있는
+  // 앵커 문단 첫 줄 10800 − 3000 에 오프셋 6485 인 105행 표). 앞 문단 아래 간격이 있는 자리(첫 줄 − 위 간격이 앞 문단 끝보다 아래)만 본다: 쪽 첫
+  // 문단(paraTop 0)과 앞 문단 끝 바로 위 간격 아래에 저장된 줄은 줄 자리 그대로다(rhwp task2287 교육과정 지도 한컴 2022 PDF 415쪽: 쪽 나누기 문단
+  // 줄 15000 의 표. 2025 행정업무운영 편람 한컴 PDF 49·50쪽: 앞 문단 끝 36436 + 위 간격 700 인 줄 37136 의 한글 맞춤법 표, 셋째 행 50쪽)
+  const lead = spaceBefore !== undefined && spaceBefore > 0 && paraTop > 0 && segV - spaceBefore > paraTop + 100 ? segV - spaceBefore
+    : hasText || !pushed ? Math.min(paraTop, segV) : segV
+  return Math.max(lead + t.outTop + t.vertOffset, floor > 0 ? floor + t.outTop : 0)
 }
 
 /**
@@ -623,7 +622,7 @@ function firstShareFills(t: FlowTable & { vertOffset: number }, prevEnd: number,
 }
 
 export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolean }, o: {
-  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number
+  segV: number; paraTop: number; hasText: boolean; body: number; slack: number; chainTop?: number; prevEnd?: number; floor?: number; sameTop?: number; spaceBefore?: number
 }): { flow?: TableFlow; shift: number } | null {
   // 쪽 기준 위 정렬 표는 앵커 문단 쪽의 본문 위에서 세로 오프셋만큼 아래다(문단 자리와 상관없다)
   if (t.pageRel) {
@@ -646,7 +645,11 @@ export function placeTable(t: FlowTable & { vertOffset: number; pageRel?: boolea
     const back = flowTableRows(t, Math.max(o.sameTop + t.outTop + t.vertOffset, (o.floor ?? 0) > 0 ? o.floor! + t.outTop : 0), o.body, o.slack)
     if (back && back.pages >= 1 && Math.abs(back.end - o.segV) <= 300) return { flow: back, shift: 0 }
   }
-  const flow = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
+  const atLine = flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), o.body, o.slack)
+  // 위 간격을 아는 문단의 표가 쪽을 넘으면 문단 위(첫 줄 − 위 간격)에서 흘린다(flowTop spaceBefore). 한 쪽에 드는 표는 줄 자리 그대로 둔다: 뒤 문단 줄과
+  // 표 바닥을 견주는 판정(overlapFloor)이 줄 자리에 놓은 표로 맞춰져 있다(rhwp issue8627 한컴 2020 PDF 2쪽: 위 간격 500 문단의 1×2 표 둘)
+  const spaced = o.spaceBefore ? flowTableRows(t, flowTop(o.segV, o.paraTop, o.hasText, t, o.floor, o.spaceBefore), o.body, o.slack) : null
+  const flow = spaced && (spaced.pages >= 1 || (atLine?.pages ?? 0) >= 1) ? spaced : atLine
   // 줄 아래에 매단 표인데 저장 표 높이(첫 쪽 몫)가 줄 자리에서 흘린 첫 쪽 몫과 다르고, 앞 문단 끝에서 흘리면 첫 쪽 몫이 저장 높이와 맞으면 표는 앞 문단
   // 끝(줄 앞 문단 위 간격보다 위)에서 시작한다(korea-kr 국제스포츠대회 보도자료 한컴 2024 PDF: 위 간격 1000 문단의 14행 표, 첫 쪽 몫 40494 = 넷째 행까지,
   // 줄 자리에서 흘리면 넷째 행이 420 넘쳐 다음 쪽으로 밀려 7쪽이었다)
@@ -771,8 +774,9 @@ export function sideGap(left: number, right: number, bodyW: number): number {
   return Math.max(left, bodyW - right)
 }
 
-/** 본문 높이: 용지 높이에서 위·머리말·아래·꼬리말 여백(위아래 제본 여백 포함)을 뺀다. 가로 용지(세로 치수로 저장)는 너비가 높이 */
+/** 본문 높이: 용지 높이에서 위·머리말·아래·꼬리말 여백(위아래 제본 여백 포함)을 뺀다. 가로 용지(세로 치수로 저장)는 너비가 높이다. 저장 너비가 높이보다
+ *  커도 같다(render/section-prep.ts readSectionGeom: rhwp issues/2809 주보 한컴 2020 PDF) */
 export function bodyHeight(g: { width: number; height: number; landscape: boolean; top: number; bottom: number; header: number; footer: number; gutterTop: number }): number {
-  const ph = g.landscape && g.width < g.height ? g.width : g.height
+  const ph = g.landscape ? g.width : g.height
   return ph - g.top - g.header - g.bottom - g.footer - g.gutterTop
 }

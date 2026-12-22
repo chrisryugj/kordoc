@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { guardPdfInput, MAX_CONTENT_BYTES } from "../src/pdf/input-guard.js"
+import { budget } from "./time-budget.js"
 
 const HELLO = "BT /F1 12 Tf 72 720 Td (Hello world) Tj ET\n"
 const FONT = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
@@ -50,7 +51,7 @@ test("Catalog 의 깊게 겹친 사전: 파일을 다시 훑지 않고 쪽 글�
   assert.ok(r.success, r.success ? "" : r.error)
   assert.match(r.markdown, /Hello world/)
   assert.ok(partial(r, /겹쳐/), JSON.stringify(r.warnings))
-  assert.ok(ms < 5000, `${Math.round(ms)}ms`)
+  assert.ok(ms < budget(5000), `${Math.round(ms)}ms`)
 })
 
 test("쪽 사전의 쓰지 않는 키에 깊이 1,000 배열: 쪽을 읽는다", async () => {

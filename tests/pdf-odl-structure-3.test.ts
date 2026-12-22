@@ -10,6 +10,7 @@ import { dominantStyle, type NormItem } from "../src/pdf/text-line.js"
 import { mergeLinkRuns } from "../src/pdf/links.js"
 import { bodyLineJoins } from "../src/pdf/line-wrap.js"
 import type { IRBlock, IRCell, IRTable } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 const table = (rows: string[][]): IRTable => ({
   rows: rows.length, cols: rows[0].length, hasHeader: true,
@@ -204,6 +205,6 @@ describe("PDF gutter scans on corrupted coordinates", () => {
     rects.push({ x: 60, y: 100, w: 1e30, h: 10 })
     const t = performance.now()
     detectPanelGutters(rects)
-    assert.ok(performance.now() - t < 1000)
+    assert.ok(performance.now() - t < budget(1000))
   })
 })

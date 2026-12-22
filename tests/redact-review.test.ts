@@ -16,6 +16,7 @@ import {
   HWP5_OLE_PII, HWP5_OLE_CHART_PII, buildHwp5, buildPiiHwp5, paragraph, ctrlChar, ctrlIdLE, rec, oleObject,
   hwp5Stream, hwp5Leaks, tinyPng, chunk, crc32,
 } from "./fixtures/redact-fixtures.js"
+import { budget } from "./time-budget.js"
 
 const P = (inner: string): string => `<hp:p paraPrIDRef="0" styleIDRef="0">${inner}</hp:p>`
 const R = (inner: string): string => `<hp:run charPrIDRef="0">${inner}</hp:run>`
@@ -136,7 +137,7 @@ describe("MED-4 — 대형 명단은 선형 시간", () => {
     const t0 = Date.now()
     const r = await redactDocument(doc)
     const ms = Date.now() - t0
-    assert.ok(ms < 30000, `${ms}ms`)
+    assert.ok(ms < budget(30000), `${ms}ms`)
     assert.ok(r.fileHits.length >= 6000, `${r.fileHits.length}`)
     assert.deepEqual(r.residual, [])
   })

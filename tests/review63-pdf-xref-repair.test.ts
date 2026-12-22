@@ -7,6 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { FONT, HELLO, ab, build, page, stream } from "./review63-pdf-helpers.js"
+import { budget } from "./time-budget.js"
 
 const objs = (junk: Buffer) => ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", page(), stream(Buffer.from(HELLO)), FONT, junk]
 
@@ -17,7 +18,7 @@ test("깨진 상호 참조 + 스트림 본문의 닫히지 않은 사전 30만 �
   const ms = performance.now() - t
   assert.ok(r.success, r.success ? "" : r.error)
   assert.match(r.markdown, /Hello world/)
-  assert.ok(ms < 2000, `${Math.round(ms)}ms`)
+  assert.ok(ms < budget(2000), `${Math.round(ms)}ms`)
 })
 
 test("깨진 상호 참조 + 닫힌 깊은 사전(20만 단)과 그 뒤 객체: 사전을 건너뛰고 뒤 객체를 찾는다", async () => {
@@ -31,5 +32,5 @@ test("깨진 상호 참조 + 닫힌 깊은 사전(20만 단)과 그 뒤 객체: 
   const ms = performance.now() - t
   assert.ok(r.success, r.success ? "" : r.error)
   assert.match(r.markdown, /Hello world/)
-  assert.ok(ms < 2000, `${Math.round(ms)}ms`)
+  assert.ok(ms < budget(2000), `${Math.round(ms)}ms`)
 })

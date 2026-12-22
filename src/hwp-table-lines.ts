@@ -69,7 +69,12 @@ export interface FlowTable {
   /** 칸 문단의 [0, 0] 줄을 앞 줄 끝에 잇는다(cellLines). 칸 되돌림으로 세지 않은 [0, 0] 줄이 있는 표를 다시 흘릴 때 */
   zeroShift?: boolean
   /** 표 높이(sz)를 넘는 여러 행 칸은 행을 정하지 않는다(rowHeights). 옛 HWP 형식(5.1 미만) 저장본만 */
-  spanCap?: boolean}
+  spanCap?: boolean
+  /**
+   * 칸 문단 안 앞 줄과 같은 vertpos 줄을 캐시가 쪽에서 가른 줄로 본다(cellLines zeroBreak): 앞 줄 끝에 잇고 되돌린 줄(brk)로 흘린다.
+   * [0, 0] 줄까지 칸 되돌림으로 센 표(zeroTextBreaks)를 다시 흘릴 때. 글 문단 첫 줄을 앞 줄과 같은 자리에 적은 표는 빼고(paraFirstZero)
+   */
+  zeroBreak?: boolean}
 
 export interface TableFlow {
   /** 행마다 표 시작 쪽에서 센 쪽 차이(행이 갈리면 첫 조각 쪽) */
@@ -98,8 +103,26 @@ export interface TableFlow {
 }
 
 /**
+ * 칸에 글 문단 첫 줄을 앞 문단 줄과 같은 vertpos 에 적은 자리가 있는 표인가(빈 문단 뒤 제목 문단을 같은 0 에 적음). 그 [0, 0] 줄은 문단이 다음 쪽 맨
+ * 위에서 시작한 자리인데 흘림으로 가르면 쪽이 한컴과 어긋나, 칸 되돌림 셈 길 그대로 둔다(FlowTable.zeroBreak 를 켜지 않는다. licbyl 지방교부세법
+ * 시행규칙 별표 한컴 PDF 3쪽 "2. 세입 확충", 친환경농어업법 시행규칙 허용물질 별표 한컴 PDF 17쪽: 흘림으로 가르면 줄 캐시 없는 칸이 든 행을 행째
+ * 넘겨 18쪽이었다). rhwp issue6764 1613000 항공교통관제사 보고서의 표들은 문단 안 [0, 0] 줄만 있다
+ */
+export function paraFirstZero(t: FlowTable): boolean {
+  return t.cells.some(c => {
+    let prevV = -1
+    return c.paras.some(p => {
+      const hit = p.segs.length > 0 && prevV >= 0 && p.segs[0].v === prevV && p.segs[0].vs > 0 && p.text.trim() !== ""
+      if (p.segs.length) prevV = p.segs[p.segs.length - 1].v
+      return hit
+    })
+  })
+}
+
+/**
  * 칸 줄 [위, 아래]. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇는다. 합성 캐시면 글자 폭으로 줄 수를 다시 잰다.
- * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다. zeroBreak: 문단 안에서 앞 줄과 같은 vertpos 인 줄도 되돌아간 줄로 본다(tableBoxes)
+ * grown: 캐시가 담지 않은 중첩 표를 행(줄 상자)으로 넣었다. zeroBreak: 문단 안에서 앞 줄과 같은 vertpos 인 줄도 되돌아간 줄로 본다(tableBoxes,
+ * FlowTable.zeroBreak)
  */
 export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = false, zeroBreak = false): { lines: FlowLine[]; grown: boolean } {
   const out: FlowLine[] = []

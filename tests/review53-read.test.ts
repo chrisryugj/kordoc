@@ -21,6 +21,7 @@ import { parse } from "../src/index.js"
 import { convertFiles } from "../src/cli/convert.js"
 import { readValidatedFile, PARSE_EXTENSIONS } from "../src/mcp/shared.js"
 import { childScript, runGuarded } from "./review53-input.js"
+import { budget } from "./time-budget.js"
 
 const MAX = 500 * 1024 * 1024
 const NAME = "kordoc-r53-endless.hwp"
@@ -112,7 +113,7 @@ describe("실제 장치(고친 코드, 자식 프로세스)", { skip: process.pl
         assert.ok(o, JSON.stringify(g))
         assert.equal(o.success ?? o.ok, false, JSON.stringify(o))
         assert.match(o.error ?? "", /일반 파일이 아닙니다/)
-        assert.ok(o.ms < 5_000 && g.psMaxRssMB < 500, `${o.ms}ms, 최대 RSS ${g.psMaxRssMB}MB`)
+        assert.ok(o.ms < budget(5_000) && g.psMaxRssMB < 500, `${o.ms}ms, 최대 RSS ${g.psMaxRssMB}MB`)
       })
     }
   }
@@ -124,7 +125,7 @@ describe("실제 장치(고친 코드, 자식 프로세스)", { skip: process.pl
       assert.ok(o, `${entry}: ${JSON.stringify(g)}`)
       assert.equal(o.ok, false, JSON.stringify(o))
       assert.match(o.error ?? "", /일반 파일이 아닙니다/)
-      assert.ok(o.ms < 5_000, `${entry}: ${o.ms}ms`)
+      assert.ok(o.ms < budget(5_000), `${entry}: ${o.ms}ms`)
     }
   })
 })

@@ -9,6 +9,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { hwpx, section, tbl, tc, pic, pagePara, fakePng, bigPng, renderInChild } from "./review50-render.js"
 import { renderDocumentToScene } from "../src/render/document.js"
+import { budget } from "./time-budget.js"
 
 describe("R1 렌더 표 칸 주소 예산", () => {
   it("rowAddr 1,000만 칸 하나 표: 행 배열을 그만큼 잡지 않는다", async () => {
@@ -68,6 +69,6 @@ describe("R8 찾지 못한 그림 참조", () => {
     const r = renderInChild("refs-490.hwpx", await hwpx(section("", refs), pad), "scene")
     assert.ok(r.ok, JSON.stringify(r))
     assert.ok(r.warnings!.some(w => /200000종 중 256종만/.test(w)), JSON.stringify(r.warnings))
-    assert.ok(r.ms < 3000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(3000), `${r.ms}ms`)
   })
 })

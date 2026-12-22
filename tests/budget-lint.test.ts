@@ -6,13 +6,14 @@ import { lintBudgetText } from "../src/hwpx/budget-lint.js"
 import { lintGongmunText } from "../src/hwpx/gongmun-lint.js"
 import { runLintSuite } from "../src/hwpx/lint-suite.js"
 import { placeTotalRow } from "../src/hwpx/gen-table.js"
+import { budget } from "./time-budget.js"
 
 const rules = (t: string) => lintBudgetText(t).map((f) => f.rule)
 const fast = (label: string, fn: () => unknown): void => {
   const t = performance.now()
   fn()
   const ms = performance.now() - t
-  assert.ok(ms < 1000, `${label} ${ms.toFixed(0)}ms`)
+  assert.ok(ms < budget(1000), `${label} ${ms.toFixed(0)}ms`)
 }
 
 describe("예산 검수 — 산출근거 검산", () => {

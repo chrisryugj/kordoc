@@ -239,7 +239,7 @@ function cellLeftOffsetMm(xml: string, table: ScanTable, cell: ScanCell): number
 
 /**
  * 본문 단 폭과 오른쪽 여백(mm): secPr pagePr(용지에서 좌우 여백·제본 여백을 뺀 폭), 실패 시 150mm(오른쪽 여백은 모름 = 무한). 렌더
- * (section-prep readSectionGeom)와 같은 규칙: 용지 치수는 세로 방향으로 저장되고 landscape="NARROWLY" 가 가로라 폭·높이를 바꾼다(종전엔
+ * (section-prep readSectionGeom)와 같은 규칙: 용지 치수는 세로 방향으로 저장되고 landscape="NARROWLY" 면 저장 폭이 높이보다 커도 폭·높이를 바꾼다(종전엔
  * 가로 용지에서도 세로 폭을 써 오른쪽 정렬 도장이 87mm 왼쪽에 찍혔다). 제본 여백은 TOP_BOTTOM 이 아니면 왼쪽에 더한다
  */
 function bodyColumnMm(xml: string): { width: number; right: number } {
@@ -248,7 +248,7 @@ function bodyColumnMm(xml: string): { width: number; right: number } {
   const pw = Number(page && attrOf(page[0], "width"))
   if (!page || !(pw > 0)) return unknown
   const ph = Number(attrOf(page[0], "height"))
-  const paperW = attrOf(page[0], "landscape") === "NARROWLY" && ph > pw ? ph : pw
+  const paperW = attrOf(page[0], "landscape") === "NARROWLY" && ph > 0 ? ph : pw
   const marginRe = /<[A-Za-z0-9]+:margin\b[^>]*>/g
   marginRe.lastIndex = page.index
   const margin = marginRe.exec(xml)?.[0] ?? ""

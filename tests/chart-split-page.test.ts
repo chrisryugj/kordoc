@@ -23,7 +23,7 @@ async function splitFixture() {
 }
 
 async function chart(input: Buffer, pages: number[], chartImages: boolean) {
-  const result = await parse(input, { charts: true, chartImages, pages })
+  const result = await parse(input, { charts: true, chartImages, pages, reflowPages: false })
   assert.ok(result.success, result.success ? undefined : result.error)
   assert.equal(result.metadata.pageMode, "layout")
   assert.equal(result.metadata.pageCount, 2)
@@ -135,14 +135,14 @@ test("chart tables follow explicit chart-only page breaks without saved lines", 
   const { zip, xml } = await explicitChartBreakFixture()
   zip.file(sectionPath, xml)
   const input = await zip.generateAsync({ type: "nodebuffer" })
-  const result = await parse(input, { charts: true, pages: [2] })
+  const result = await parse(input, { charts: true, pages: [2], reflowPages: false })
   assert.ok(result.success)
   assert.equal(result.metadata.pageCount, 2)
   assert.match(result.markdown, /Second chart/)
   assert.doesNotMatch(result.markdown, /First chart/)
   assert.deepEqual(result.blocks.map(block => block.pageNumber), [2])
 
-  const defaultParse = await parse(input, { pages: [2] })
+  const defaultParse = await parse(input, { pages: [2], reflowPages: false })
   assert.ok(defaultParse.success)
   assert.equal(defaultParse.metadata.pageMode, "section")
   assert.equal(defaultParse.metadata.pageCount, 1)
@@ -172,7 +172,7 @@ test("missing lines and ambiguous chart breaks retain section pagination", async
     xml.replace("</hp:p>", '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0"/></hp:linesegarray></hp:p>'),
   ]) {
     zip.file(sectionPath, ambiguous)
-    const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { charts: true, pages: [1] })
+    const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { charts: true, pages: [1], reflowPages: false })
     assert.ok(result.success)
     assert.equal(result.metadata.pageMode, "section")
     assert.equal(result.metadata.pageCount, 1)
@@ -186,7 +186,7 @@ test("an empty inactive chart compatibility branch preserves explicit page break
   const wrapped = xml.replace(/<hp:chart\b[\s\S]*?<\/hp:chart>/g,
     '<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/ooxmlchart">$&</hp:case><hp:default/></hp:switch>')
   zip.file(sectionPath, wrapped)
-  const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { charts: true, pages: [2] })
+  const result = await parse(await zip.generateAsync({ type: "nodebuffer" }), { charts: true, pages: [2], reflowPages: false })
   assert.ok(result.success)
   assert.equal(result.metadata.pageCount, 2)
   assert.deepEqual(result.blocks.filter(block => block.type === "table").map(block => block.pageNumber), [2])
@@ -212,24 +212,24 @@ async function wrappedChartPages(height: number) {
 
 test("tall inline charts in the selected switch branch preserve saved pages", async () => {
   const input = await wrappedChartPages(49000)
-  const result = await parse(input, { charts: true, pages: [5] })
+  const result = await parse(input, { charts: true, pages: [5], reflowPages: false })
   assert.ok(result.success)
   assert.equal(result.metadata.pageMode, "layout")
   assert.equal(result.metadata.pageCount, 5)
-  const untracked = await parse(input, { pages: [5] })
+  const untracked = await parse(input, { pages: [5], reflowPages: false })
   assert.ok(untracked.success)
   assert.equal(untracked.metadata.pageMode, "section")
 })
 
 test("a tall inactive chart cannot make short repeated lines a usable page cache", async () => {
-  const result = await parse(await wrappedChartPages(3000), { charts: true, pages: [5] })
+  const result = await parse(await wrappedChartPages(3000), { charts: true, pages: [5], reflowPages: false })
   assert.ok(result.success)
   assert.equal(result.metadata.pageMode, "section")
   assert.equal(result.metadata.pageCount, 1)
 })
 
 test("page five exports its wrapped inline chart", dependencies, async () => {
-  const result = await parse(await wrappedChartPages(49000), { chartImages: true, pages: [5] })
+  const result = await parse(await wrappedChartPages(49000), { chartImages: true, pages: [5], reflowPages: false })
   assert.ok(result.success)
   assert.deepEqual(result.images?.map(image => image.filename), ["image_chart_5_1.png"])
 })

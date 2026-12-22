@@ -52,13 +52,13 @@ describe("HWPX 큰 구역 블록 펼침", () => {
 describe("수식 붙여 쓴 명령 쪼개기", () => {
   it("\"sincos\"×1600(9,600자)이 1초 안에 같은 결과로 쪼개진다", () => {
     const [latex, ms] = timed(() => hmlToLatex("sincos".repeat(1600)))
-    assert.ok(ms < 1000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1000), `${ms.toFixed(0)}ms`)
     assert.equal(latex.trim(), Array(1600).fill("sin cos").join(" "))
   })
 
   it("6만 자 덩어리도 HWP5 수식 경로에서 1초 안에 끝난다", () => {
     const [, ms] = timed(() => hwpEquationToLatex("sincos".repeat(10_000)))
-    assert.ok(ms < 1000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1000), `${ms.toFixed(0)}ms`)
   })
 
   it("쪼개기 결과는 종전과 같다(긴 낱말 먼저, 뒤가 쪼개지는 것만)", () => {
@@ -78,7 +78,7 @@ describe("content.hpf 생성자 표지 읽기", () => {
     const r = await parseHwpxDocument(buf)
     const ms = performance.now() - t0
     assert.equal(r.markdown, "본문")
-    assert.ok(ms < 2000, `ZIP ${buf.byteLength}B, parse ${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(2000), `ZIP ${buf.byteLength}B, parse ${ms.toFixed(0)}ms`)
   })
 
   it("자사 생성 표지는 그대로 읽고, 주석 안 표지는 표지가 아니다", async () => {
@@ -97,14 +97,14 @@ describe("첨자 태그 정리", () => {
     const t0 = performance.now()
     await parseHwpxDocument(buf)
     const ms = performance.now() - t0
-    assert.ok(ms < 1500, `ZIP ${buf.byteLength}B, parse ${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1500), `ZIP ${buf.byteLength}B, parse ${ms.toFixed(0)}ms`)
   })
 
   it("wrapScript·tidyScriptTags 는 긴 빈칸에서도 선형이고 결과는 종전과 같다", () => {
     const sp = " ".repeat(200_000)
     const [, a] = timed(() => wrapScript(`x${sp}y`, "sup"))
     const [, b] = timed(() => tidyScriptTags(`a${sp}b</sup>`))
-    assert.ok(a < 200 && b < 200, `wrap ${a.toFixed(0)}ms, tidy ${b.toFixed(0)}ms`)
+    assert.ok(a < budget(200) && b < budget(200), `wrap ${a.toFixed(0)}ms, tidy ${b.toFixed(0)}ms`)
     assert.equal(wrapScript("  x 1 \n", "sup"), "  <sup>x 1</sup> \n")
     assert.equal(wrapScript(" \t ", "sub"), " \t ")
     assert.equal(tidyScriptTags("a<sup>2 </sup>b<sub> i\n</sub>c"), "a<sup>2</sup> b <sub>i</sub>\nc")

@@ -29,3 +29,18 @@ export function wingdingsChar(code: number): string | undefined {
   if (code < 0x21 || code > 0xff) return undefined
   return WINGDINGS[code - 0x21] || undefined
 }
+
+/** 할 일 목록의 체크 상자 글자: 빈 상자 ☐(U+2610), 표시한 상자 ☑(U+2611)·☒(U+2612) */
+const CHECKBOXES = new Set(["\u2610", "\u2611", "\u2612"])
+
+/**
+ * 글머리표 글자가 체크 상자면 그 글자, 아니면 "" (DOCX 번호 수준·PPTX a:buChar 가 같이 쓴다). 유니코드 글자 그대로이거나, Wingdings 글꼴
+ * 글자(U+F021~F0FF 또는 0x21~0xFF)가 Wingdings 표에서 ☑·☒ 인 것만 본다. 다른 모양(□·◻ 같은 네모)은 꾸밈 글머리표와 가를 수 없어 ""
+ */
+export function checkboxGlyph(glyph: string, font: string | null | undefined): string {
+  if (CHECKBOXES.has(glyph)) return glyph
+  if (glyph.length !== 1 || !/^\s*wingdings\s*$/i.test(font ?? "")) return ""
+  const code = glyph.charCodeAt(0)
+  const mapped = code >= 0xf021 && code <= 0xf0ff ? wingdingsChar(code - 0xf000) : wingdingsChar(code)
+  return mapped && CHECKBOXES.has(mapped) ? mapped : ""
+}
