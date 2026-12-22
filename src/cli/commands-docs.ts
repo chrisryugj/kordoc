@@ -251,6 +251,12 @@ export function registerDocCommands(program: Command): void {
           if (explicitFormat && before !== outputFormat) {
             process.stderr.write(`[kordoc] ⚠️ --format ${before} 가 출력 확장자(${ext})와 충돌합니다 — 확장자 기준 ${outputFormat} 로 진행\n`)
           }
+          // 결과는 HWPX·HWP·마크다운뿐이다. 종전엔 "-o 결과.docx" 에 HWPX 를 써서 워드가 못 여는 파일을 만들고 exit 0 이었다
+          // (MCP fill_form·patch·redact 도 저장 확장자를 검사한다. fill 은 확장자 없는 이름도 종전대로 받는다)
+          const allowed = outputFormat === "markdown" ? [".md", ".markdown", ".txt"] : [".hwpx", ".hwp"]
+          if (ext && !allowed.includes(ext) && !opts.dryRun) {
+            throw new KordocError(`-o 확장자(${extname(opts.output)})로는 저장하지 못합니다. 결과는 HWPX·HWP·마크다운이니 .hwpx·.hwp·.md 로 저장하세요`)
+          }
         }
 
         // -o 결과.hwp — 채운 HWPX 를 HWP 5.x 로 바꿔 쓴다 (종전엔 zip 을 .hwp 이름으로 써서 한글이 못 열었다)
