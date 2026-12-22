@@ -6,6 +6,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { ln, elements, num, findFirst, buildPara, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
+import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
 import { imagePixelCount } from "../qr.js"
 import { MAX_PIXELS } from "../image/transcode.js"
@@ -49,6 +50,37 @@ export function absoluteSizes(root: Element, g: PageGeom): void {
       sz.setAttribute(`${dim}RelTo`, "ABSOLUTE")
     }
   }
+}
+
+/**
+ * 여백을 바꾸기 전 본문 폭으로 저장된 글 문단 줄이 시작하는 최상위 문단 순번, 없으면 −1. 한컴은 열 때 지금 본문 폭으로 다시 나누고 옛 쪽 경계를
+ * 따르지 않는다(rhwp issue10032 stale_body_width_lines 한컴 2020·2024 PDF 14쪽: 문단 51~141 의 저장 줄 폭 42520 = 좌우 여백 30mm 때 본문 폭,
+ * 지금 본문 48188. 저장 줄대로 15쪽).
+ * 개체 없는 글 문단의 줄 오른쪽 끝(horzpos + horzsize)이 모두 한 값이고 지금 오른쪽 끝(본문 폭 − 문단 오른쪽 여백)보다 1000 넘게 왼쪽인 문단부터,
+ * 그 뒤 개체 없는 글 문단이 모두 같은 옛 끝이고 열 개 이상일 때만. 줄 폭 0(폭을 적지 않은 저장)·지금 폭보다 넓은 줄과 다단·글 옆 개체 구역은 보지 않는다
+ */
+export function staleWidthStart(root: Element, BODY_W: number, styles: RenderStyles): number {
+  if (Array.from(root.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "colPr" && num(e, "colCount") > 1)) return -1
+  const ps = elements(root).filter(p => ln(p) === "p")
+  for (const p of ps) for (const r of elements(p)) if (ln(r) === "run") for (const o of elements(r)) {
+    const pos = findChildByLocalName(o, "pos")
+    if (pos && pos.getAttribute("treatAsChar") !== "1" && /^(SQUARE|TIGHT|THROUGH)$/.test(o.getAttribute("textWrap") ?? "")) return -1
+  }
+  const colW = Math.floor(BODY_W / 4) * 4
+  let start = -1, old = 0, count = 0
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i], lsa = findChildByLocalName(p, "linesegarray")
+    const segs = lsa ? elements(lsa).filter(s => ln(s) === "lineseg") : []
+    const m = buildPara(p)
+    if (!segs.length || m.objs.length || !m.chars.some(c => c.ch.trim() !== "")) continue
+    const right = num(segs[0], "horzpos") + num(segs[0], "horzsize")
+    const exp = colW - (styles.paraGeom.get(p.getAttribute("paraPrIDRef") ?? "")?.marginRight ?? 0)
+    const stale = right > 0 && right < exp - 1000 && segs.every(s => Math.abs(num(s, "horzpos") + num(s, "horzsize") - right) <= 8)
+    if (start < 0) { if (stale) { start = i; old = right; count = 1 } continue }
+    if (!stale || Math.abs(right - old) > 8) return -1
+    count++
+  }
+  return count >= 10 ? start : -1
 }
 
 /** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하 */

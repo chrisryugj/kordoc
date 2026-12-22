@@ -15,7 +15,7 @@ import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDelet
 import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -86,6 +86,12 @@ export function renderSectionToPages(
   if (absolute) {
     for (const lsa of Array.from(root.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "linesegarray")) lsa.parentNode?.removeChild(lsa)
     ctxBase.warnings.push("조판 캐시가 쪽 기준 좌표로 적혀 있어 다시 조판해 렌더")
+  }
+  // 여백을 바꾸기 전 본문 폭으로 저장된 글 문단 줄: 그 문단부터 구역 끝까지 최상위 캐시를 버리고 지금 본문 폭으로 다시 짠다(staleWidthStart)
+  const staleFrom = degenerate || absolute ? -1 : staleWidthStart(root, BODY_W, ctxBase.styles)
+  if (staleFrom >= 0) {
+    elements(root).filter(p => ln(p) === "p").slice(staleFrom).forEach(p => { const lsa = findChildByLocalName(p, "linesegarray"); if (lsa) p.removeChild(lsa) })
+    ctxBase.warnings.push("옛 본문 폭으로 저장된 조판 캐시를 지금 본문 폭으로 다시 조판해 렌더")
   }
   // 캐시 없는 최상위 문단이 섞인 문서(한컴 저장본에 개체만 든 문단 하나가 캐시 없이 남은 경우 등) — reflow 는 캐시 있는 문단은 그대로 두고
   // 없는 문단만 흐름 위치에 채운다. 종전엔 그 문단 개체를 쪽 맨 위(문단 원점)에 그렸다(보도자료 끝 로고 표가 1쪽 위에)
