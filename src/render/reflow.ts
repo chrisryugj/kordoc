@@ -21,7 +21,9 @@
  * 이 파일은 문단·개체 세로 흐름, 각주·미주 배치, 구역 진입(reflowSection)을 맡는다
  */
 
-import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN } from "./para-model.js"
+import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, collectCells, measureTableRowHeights, type ExtentMemo } from "./para-model.js"
+import { planTableRows } from "./table-pages.js"
+import { paraVertOffset } from "./object-anchor.js"
 import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
@@ -45,6 +47,8 @@ function shiftParaVert(p: Element, delta: number): void {
 export interface ReflowGeom {
   BODY_W: number
   BODY_H: number
+  /** 본문 아래 넘침 여유(아래 여백 + 꼬리말). 저장 줄 문단의 표가 끝나는 자리를 그리기 쪽 계획(planTableRows)과 같게 잰다 */
+  slack?: number
 }
 
 /** 쪽이 넘어갈 때 — 쪽 바닥을 넘는 문단 기준 어울림 개체는 다음 쪽 위로 옮겨 그 쪽의 줄을 좁힌다(나머지 영역은 버린다).
@@ -113,6 +117,29 @@ function pageTopBand(p: Element): [number, number] {
   return bot > 0 ? [top, bot] : [0, 0]
 }
 
+/**
+ * 저장 줄 하나만 든 글 없는 문단의 문단 기준 위아래 배치 표가 끝나는 쪽(0 = 이 쪽)과 그 쪽 바닥(바깥 아래 여백 포함, 본문 좌표). 줄이 표에 밀려
+ * 저장되지 않은(앞 내용 바닥 prevBottom 에서 표 높이만큼 내려가지 않은) 문단만. 밀린 줄은 이미 표 아래다. 그리기 쪽 계획(planTableRows)과 같은
+ * 행 조각으로 잰다(표 위 = 줄 − 위 간격 + 바깥 위 여백 + 오프셋, 쪽 프리패스의 제자리 줄 표와 같다). 그런 표가 없으면 undefined
+ */
+function cachedFloatEnd(p: Element, lsa: Element, spaceBefore: number, prevBottom: number, bodyH: number, slack: number, memo: ExtentMemo): { page: number; y: number } | undefined {
+  const segs = elements(lsa).filter(e => ln(e) === "lineseg"), m = buildPara(p)
+  if (segs.length !== 1 || m.chars.some(c => c.ch.trim() !== "")) return undefined
+  let end: { page: number; y: number } | undefined
+  for (const o of m.objs) {
+    if (o.inline || o.tag !== "tbl" || (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM") continue
+    const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
+    const vo = paraVertOffset(pos), omT = num(om, "top")
+    if ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || num(segs[0], "vertpos") >= prevBottom + vo + omT + o.height - 100) continue
+    const pcs = planTableRows(o.el, collectCells(o.el), measureTableRowHeights(o.el, memo), num(segs[0], "vertpos") - spaceBefore + omT + vo, 0, bodyH, slack).flat()
+    if (!pcs.length) continue
+    const last = pcs.reduce((a, b) => (b.page > a.page || (b.page === a.page && b.y + b.h > a.y + a.h) ? b : a))
+    const e = { page: last.page, y: last.y + last.h + num(om, "bottom") }
+    if (!end || e.page > end.page || (e.page === end.page && e.y > end.y)) end = e
+  }
+  return end
+}
+
 /** 구역 각주 모양의 간격(secPr footNotePr noteSpacing) — 구분선 위·아래, 각주 사이 */
 function footNoteSpacing(root: Element): { above: number; below: number; between: number } {
   const pr = root.getElementsByTagName("hp:footNotePr")[0] as unknown as Element | undefined
@@ -178,6 +205,7 @@ function reflowBlockFlow(
   mode: WrapMode,
   counter: { n: number; bodyW?: number; endNoteW?: number; nums?: NumberCounters },
   bodyH: number,
+  slack = 0,
 ): void {
   let cursorV = 0
   let prevSpaceAfter = 0
@@ -302,6 +330,13 @@ function reflowBlockFlow(
           // 그 줄 아래(줄 높이 + 간격)부터(한컴 PDF: 본문 69786 을 넘은 빈 줄 70746 뒤 줄 정보 없는 문단이 새 쪽 둘째 줄 25.2pt 아래)
           if (bodyFlow && lastL && num(lastL, "vertpos") + num(lastL, "vertsize") > bodyH) { cursorV = num(lastL, "vertsize") + num(lastL, "spacing"); prevSpaceAfter = 0 }
         }
+        // 저장 줄 아래로 띄운 위아래 배치 표가 든 글 없는 문단 뒤에 다시 짜는 문단이 오면 그 문단은 표 아래부터, 표가 쪽을 넘으면 다음 쪽 표 나머지 아래
+        // (rhwp issue9983 deleted-row 한컴 2024 PDF 6·7쪽: 67678 줄 아래 448 띄운 칸 나눔 표가 7쪽으로 갈리고 줄 정보 없는 "② 이해관계자 의견수렴" 은
+        // 7쪽 표 나머지 바로 아래. 저장 줄 바로 뒤 68278 에 짜 6쪽 표 위에 겹치거나 7쪽 바닥에 그렸다)
+        const nextQ = nbrBodyP.get(p)?.[1]
+        const end = bodyFlow && nextQ && !findChildByLocalName(nextQ, "linesegarray") ? cachedFloatEnd(p, lsa, g?.spaceBefore ?? 0, cursorBefore, bodyH, slack, geomMemo(styles)) : undefined
+        if (end && end.page > 0) { cursorV = 0; floatFloor = end.y; zones.length = 0 }
+        else if (end) floatFloor = end.y
       }
       continue
     }
@@ -573,7 +608,7 @@ export function reflowSection(
   let endNoteW: number | undefined
   for (const p of elements(root)) if (ln(p) === "p") endNoteW = columnWidthIn(p, geom.BODY_W) ?? endNoteW
   const counter = { n: 0, bodyW: geom.BODY_W, endNoteW, nums: new Map() as NumberCounters }
-  reflowBlockFlow(root, doc, styles, geom.BODY_W, mode, counter, geom.BODY_H)
+  reflowBlockFlow(root, doc, styles, geom.BODY_W, mode, counter, geom.BODY_H, geom.slack)
   if (geom.BODY_H > 0) flowEndNotes(root, geom.BODY_H)
   return counter.n
 }

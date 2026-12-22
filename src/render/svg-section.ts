@@ -101,7 +101,7 @@ export function renderSectionToPages(
   const uncachedTop = elements(root).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
   /** 한컴 저장 줄을 그대로 쓰는 최상위 문단(다시 짜기는 줄 없는 문단만 채운다) */
   const savedTop = new Set(elements(root).filter(p => ln(p) === "p" && !!findChildByLocalName(p, "linesegarray")))
-  if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H }, reflowMode)
+  if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H, slack: PH - MT - BODY_H }, reflowMode)
 
   // 페이지 분할 프리패스 — 최상위 lineseg vertpos는 페이지 로컬(페이지마다 0부터)이라
   // 역행 지점이 곧 페이지 경계다. 다단(colCount>1)은 단 이동도 vertpos가 리셋되지만
