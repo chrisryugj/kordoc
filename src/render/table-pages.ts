@@ -399,8 +399,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   }
   // 칸이 모두 다시 짠(저장 줄 없는) 문단뿐이고 행이 칸 저장 높이대로(자라지 않음), 표 높이가 저장 높이(sz)와 같은데 본문 바닥을 넘으면 아래 여백에
   // 두지 않는다: 한컴도 그 높이로 새로 짜서 가른다. 아래 여백에 두는 근거(법령 서식)는 한컴이 저장한 표다
-  // (rhwp issue8690 float_line_rowspan_infront 한컴 2020 PDF: 쪽 맨 위 14행 표 70000(행 5000)이 본문 65762 를 넘자 끝 행이 2쪽)
-  if (slack > 0 && ty + rowY[nRows] > pageBottom && Math.abs(szH - rowY[nRows]) <= 2
+  // (rhwp issue8690 float_line_rowspan_infront 한컴 2020 PDF: 쪽 맨 위 14행 표 70000(행 5000)이 본문 65762 를 넘자 끝 행이 2쪽).
+  // 나누지 않는 표(NONE)는 한컴도 가르지 않는다(rhwp issue8471 pushed_none 한컴 2020 PDF 3쪽: 본문을 넘는 40행 NONE 표 73960 이 아래 여백까지 한 쪽)
+  if (slack > 0 && (tbl.getAttribute("pageBreak") ?? "NONE") !== "NONE" && ty + rowY[nRows] > pageBottom && Math.abs(szH - rowY[nRows]) <= 2
     && cells.every(c => !c.sub || elements(c.sub).filter(e => ln(e) === "p").every(p => reflowedParas.has(p)))
     && byRow.every((rc, r) => { const one = rc.filter(c => c.rs === 1); return !one.length || rowH[r] <= maxOf(one.map(c => c.h), 0) + 2 })) slack = 0
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다

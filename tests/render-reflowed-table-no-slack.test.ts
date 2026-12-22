@@ -20,21 +20,22 @@ const secPr = `<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="841
 const seg = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="30000"/></hp:linesegarray>`
 
 /** 14행 표(행 5000, 표 70000) 뒤 "END". cached 면 칸·본문 문단에 줄 캐시를 둔다 */
-function doc(cached: boolean): string {
+function doc(cached: boolean, pageBreak = "CELL"): string {
   const rows = Array.from({ length: 14 }, (_, r) => `<hp:tr><hp:tc><hp:subList vertAlign="TOP"><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>R${r}</hp:t></hp:run>${cached ? seg(0) : ""}</hp:p></hp:subList>` +
     `<hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="30000" height="5000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc></hp:tr>`).join("")
-  const tbl = `<hp:tbl id="9" textWrap="TOP_AND_BOTTOM" pageBreak="CELL" rowCnt="14" colCnt="1"><hp:sz width="30000" height="70000"/>` +
+  const tbl = `<hp:tbl id="9" textWrap="TOP_AND_BOTTOM" pageBreak="${pageBreak}" rowCnt="14" colCnt="1"><hp:sz width="30000" height="70000"/>` +
     `<hp:pos treatAsChar="0" flowWithText="1" allowOverlap="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${rows}</hp:tbl>`
   // 저장본은 표 하나짜리 서식(아래 여백에 두는 근거와 같은 꼴): 뒤 문단 없이
   return `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr}${tbl}</hp:run>${cached ? seg(0) : ""}</hp:p>` +
     (cached ? "" : `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>END</hp:t></hp:run></hp:p>`) + `</hs:sec>`
 }
 
-async function pages(cached: boolean): Promise<number> {
+async function render(cached: boolean, pageBreak = "CELL"): Promise<string[]> {
   const z = new JSZip()
-  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", doc(cached))
-  return (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }), cached ? undefined : { reflow: true })).pageSvgs.size
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", doc(cached, pageBreak))
+  return [...(await renderHwpxPages(await z.generateAsync({ type: "uint8array" }), cached ? undefined : { reflow: true })).pageSvgs.values()]
 }
+const pages = async (cached: boolean): Promise<number> => (await render(cached)).length
 
 describe("render: 다시 짠 표가 저장 높이대로 본문 바닥을 넘을 때", () => {
   it("아래 여백에 두지 않고 갈라 2쪽", async () => {
@@ -43,5 +44,12 @@ describe("render: 다시 짠 표가 저장 높이대로 본문 바닥을 넘을 
 
   it("한컴이 저장한 같은 표는 종전대로 아래 여백 안이면 한 쪽", async () => {
     assert.equal(await pages(true), 1)
+  })
+
+  // 나누지 않는 표는 한컴도 가르지 않는다(rhwp issue8471 pushed_none 한컴 2020 PDF 3쪽: 본문 65762 를 넘는 40행 NONE 표 73960 이
+  // 아래 여백까지 한 쪽. 갈라서 끝 다섯 행을 다음 쪽 "N1 끝" 옆에 그렸다)
+  it("나누지 않는 표는 다시 짰어도 아래 여백 안이면 한 쪽에 다 그린다", async () => {
+    const svgs = await render(false, "NONE")
+    assert.ok(svgs[0].includes(">R13<"))
   })
 })

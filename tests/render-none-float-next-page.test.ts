@@ -50,7 +50,25 @@ async function tallPages(): Promise<string[][]> {
   return [...r.pageSvgs.values()].map(s => ["앞글", "인라인", "행1", "행2", "뒷글"].filter(t => s.includes(`>${t}<`)))
 }
 
+/** 줄 캐시 없는(다시 짜는) 문서: 채움 20줄 뒤 빈 문단에 남은 자리에 안 드는 나누지 않는 표 52000, 뒤 "끝", 쪽 나누기 "다음". 쪽마다 든 글 */
+async function reflowPages(): Promise<string[][]> {
+  const plain = (t: string, pb = "0", lead = "") => `<hp:p paraPrIDRef="0" pageBreak="${pb}"><hp:run charPrIDRef="0">${lead}<hp:t>${t}</hp:t></hp:run></hp:p>`
+  const fills = Array.from({ length: 20 }, (_, k) => plain(`채움${k + 1}`)).join("")
+  const anchor = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl("표칸", 52000, "0").replace(seg(0), "")}<hp:t></hp:t></hp:run></hp:p>`
+  const sec = `<hs:sec ${ns}>${plain("머리", "0", secPr)}${fills}${anchor}${plain("끝")}${plain("다음", "1")}</hs:sec>`
+  const z = new JSZip()
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
+  const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }), { reflow: true })
+  return [...r.pageSvgs.values()].map(s => ["머리", "표칸", "다음"].filter(t => s.includes(`>${t}<`)))
+}
+
 describe("render: 다음 쪽으로 통째 간 나누지 않는 위아래 배치 표 뒤 문단", () => {
+  // 다시 짠 문단에는 걸지 않는다: 다시 짜기는 표를 앵커 자리 높이로 세어 뒤 문단을 새 쪽 0 에 짠다. 되돌린 문단으로 읽어 표 쪽 다음으로 보내면
+  // 한 쪽 늘었다(rhwp issue8471 pushed_none 한컴 2020 PDF 8쪽: 채움 20줄 뒤 30행 NONE 표가 7쪽, 쪽 나누기 "N4 머리" 는 8쪽. 렌더 9쪽)
+  it("다시 짠 뒤 문단은 표 쪽 다음으로 보내지 않는다", async () => {
+    assert.deepEqual(await reflowPages(), [["머리"], ["표칸"], ["다음"]])
+  })
+
   // 본문보다 조금 큰 표도 가르지 않고 다음 쪽 맨 위에서 아래 여백으로 넘쳐 그린다(같은 1341000 한컴 PDF 13쪽: 본문 53292 에 바깥 여백까지 54697 인
   // "B. 수익용기본재산" 표가 본문 바닥 아래 약 1265 까지 한 쪽. 끝 두 행을 다음 쪽으로 갈라 한 쪽 늘었다)
   it("본문보다 조금 큰 나누지 않는 표는 다음 쪽 한 쪽에 다 그린다", async () => {
