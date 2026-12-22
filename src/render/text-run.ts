@@ -220,6 +220,7 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   attrs.push(`font-size="${pt(size * (p.zoom ?? 1))}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
+  if (st.kern) attrs.push(`data-kern="1"`)
   if (fit) {
     // each: 빈칸 아닌 글자마다 글꼴의 제 폭에 더한 몫(자간·줄 맞춤·획 넓힘·좁게 찍은 모양의 빈자리)의 평균. back: 장평 배율을 받는 값이라 되돌려 적는 몫
     const back = narrow ? ratio : 1, glyphs = narrow && !scaled, em = size / 1000

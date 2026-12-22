@@ -38,6 +38,8 @@ export interface RenderCharStyle {
   hft?: boolean
   /** 빈칸을 글꼴의 빈칸 폭으로 잰다(charPr useFontSpace="1") — 아니면 반각 */
   fontSpace?: boolean
+  /** 커닝을 켠 글자 모양(charPr useKerning="1") */
+  kern?: boolean
   /** 위/아래 첨자 — 한컴은 글자 폭을 크기 16/25 로 잰다 */
   script?: "sup" | "sub"
   /** 한글 글자 위치 %(charPr offset, + 아래). 0 이면 생략 */
@@ -614,6 +616,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel || (latin.offset ?? 0) !== offset ? { latin } : {}),
           ...langs,
           ...(el.getAttribute("useFontSpace") === "1" ? { fontSpace: true } : {}),
+          ...(el.getAttribute("useKerning") === "1" ? { kern: true } : {}),
           ...(findChildByLocalName(el, "supscript") ? { script: "sup" as const } : findChildByLocalName(el, "subscript") ? { script: "sub" as const } : {}),
         })
       }
