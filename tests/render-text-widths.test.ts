@@ -165,6 +165,10 @@ describe("render: 대체 글꼴로 찍는 문장부호", () => {
       near(ratio === 100 ? num(at, "x")! : Number(/matrix\([\d.]+ 0 0 1 ([\d.]+) /.exec(at)![1]), 10 + parts[1].base / 200, 0.01)
     }
   })
+  it("한양중고딕의 ․(U+2024)도 한양신명조처럼 1em 칸이다", () => {
+    // 저장된 줄 635개(66문서): 0.173em 으로 재면 30줄에 다음 낱말이 더 들고, 1em 이면 7줄. 한컴 PDF(chungbuk-childcare-schedule-2026 6쪽)도 1em
+    for (const face of ["한양신명조", "한양중고딕"]) assert.equal(glyphWidth("․", style(face, { hft: true })).w, 1000, face)
+  })
   it("글꼴에 없는 문장부호의 대체 글꼴은 글꼴 갈래를 따른다(맑은 고딕은 함초롬돋움, 돋움은 한컴돋움)", () => {
     const family = (face: string, ch: string): string => attrsOf(textParts(ch, style(face))[0], style(face))
     assert.match(family("맑은 고딕", "∘"), /font-family="'HCR Dotum'/)
