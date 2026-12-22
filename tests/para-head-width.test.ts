@@ -79,7 +79,7 @@ describe("문단 머리 폭", () => {
 
 describe("개요 번호", () => {
   const paraHead = (level: number, text: string, format = "DIGIT") => `<hh:paraHead start="1" level="${level}" align="LEFT" useInstWidth="0" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="${format}" charPrIDRef="4294967295">${text}</hh:paraHead>`
-  const head = `<hh:head ${NS}><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface></hh:fontfaces><hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0"/></hh:charPr></hh:charProperties>` +
+  const head = `<hh:head ${NS}><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface><hh:fontface lang="LATIN"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface></hh:fontfaces><hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0" latin="0"/></hh:charPr></hh:charProperties>` +
     `<hh:numberings><hh:numbering id="1">${paraHead(1, "^1.")}${paraHead(2, "^2)", "HANGUL_SYLLABLE")}</hh:numbering><hh:numbering id="2">${paraHead(1, "제^1장", "ROMAN_CAPITAL")}</hh:numbering></hh:numberings>` +
     `<hh:paraProperties>${[0, 1, 2].map(l => `<hh:paraPr id="${l}"><hh:align horizontal="LEFT"/><hh:heading type="OUTLINE" idRef="0" level="${l}"/><hh:breakSetting breakNonLatinWord="BREAK_WORD"/></hh:paraPr>`).join("")}</hh:paraProperties></hh:head>`
   async function texts(outline: string, levels: number[]) {
