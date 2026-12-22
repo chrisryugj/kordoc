@@ -86,6 +86,8 @@ function carryStrip(z: WrapZone, turns: number, end: number, bodyH: number, whol
 const STALE_SLACK = 500
 /** 캐시 없는 문단 뒤 캐시 문단을 다시 짠 바닥 아래로 옮기는 최대 차이 — 쪽 넘김 차이(수만)는 넘는다. 위로 옮기는 것은 제한하지 않는다 */
 const STALE_CACHE_SHIFT = 2000
+/** 본문 맨 위 근처. 다시 짠 문단 뒤 저장 줄이 이보다 아래면 옛 자리가 새 쪽 맨 위가 아니다(그보다 크게 옮겨도 같은 쪽) */
+const STALE_TOP_V = 2000
 
 /** 문단에 든 글자처럼 취급 표 중 캐시 없는 칸 문단이 있는 표 — 칸 글을 다시 짜므로 저장 높이보다 자랄 수 있다 */
 function regrownInlineTables(p: Element): Element[] {
@@ -241,6 +243,8 @@ function reflowBlockFlow(
   let staleRest = false
   /** 앞 문단을 다시 짰다 · 뒤 캐시 문단에 줄 이동량 · 앞 캐시 문단의 저장 바닥 */
   let prevReflowed = false, cacheShift = 0, lastStored = 0
+  /** 이어 다시 짠 문단들의 첫 문단이 시작한 자리 */
+  let reflowRunTop = 0
   /** 본문 다단의 지금 단(0 부터) — 쪽 나누기면 0, 줄이 넘치거나 단 나누기면 다음 단(마지막 단 다음은 0). 같은 쪽의 다음 단이면 참 */
   let flowCol = 0
   const nextColumn = (pageBreak: boolean): boolean => {
@@ -314,7 +318,10 @@ function reflowBlockFlow(
         const segs = elements(lsa).filter(e => ln(e) === "lineseg")
         const vs = segs.map(e => num(e, "vertpos")), v0 = vs[0] ?? 0
         const mono = vs.every((v, i) => i === 0 || v >= vs[i - 1])
-        if (prevReflowed) { const d = startV - v0; cacheShift = mono && v0 > 0 && d <= STALE_CACHE_SHIFT ? d : 0 }
+        // 다시 짠 끝보다 크게 위라도 옛 자리가 본문 맨 위 근처가 아니고 다시 짠 문단이 시작한 자리보다 아래면 같은 쪽이다. 다시 짠 끝 아래로 옮긴다
+        // (rhwp issue8282 tac_picture_square_textbox_left_overlap 한컴 2020 PDF 1쪽: 여섯 줄로 다시 짠 문단 끝 13047, 두 줄 적게 센 "다음 문단" 저장 9847.
+        // 쪽 넘김으로 읽어 2쪽이었다)
+        if (prevReflowed) { const d = startV - v0; cacheShift = mono && v0 > 0 && (d <= STALE_CACHE_SHIFT || (v0 >= STALE_TOP_V && v0 >= reflowRunTop)) ? d : 0 }
         else if (cacheShift && (!mono || v0 < lastStored)) cacheShift = 0
         if (segs.length) lastStored = vs[vs.length - 1] + num(segs[segs.length - 1], "vertsize")
         if (cacheShift) shiftParaVert(p, cacheShift)
@@ -341,6 +348,7 @@ function reflowBlockFlow(
       continue
     }
     const paraH = res.paraBottom - startV
+    if (!prevReflowed) reflowRunTop = startV
     prevReflowed = true
     // 페이지 넘김은 줄 단위다: 줄 vertpos + vertsize 가 본문 높이를 넘으면 그 줄부터 다음 쪽 맨 위(0)에서 이어진다
     // (간격 몫은 넣지 않는다 — 한컴 저장본에서 쪽에 걸친 문단 97개 중 86개, 나머지는 칸 안 쪽 나눔). 문단 첫 줄은 쪽보다 높아도
