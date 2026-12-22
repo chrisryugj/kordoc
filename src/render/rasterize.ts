@@ -267,8 +267,8 @@ let clipNo = 0
 
 // ─── 가는 선 ────────────────────
 
-/** 도형 요소의 선 굵기(글자 테두리는 뺀다) */
-const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"/g
+/** 도형 요소의 선 굵기(글자 테두리는 뺀다)와 뒤이은 점선 무늬(line-style.ts dashAttrs) */
+const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"((?: stroke-linecap="round")? stroke-dasharray="([\d.,]+)")?/g
 
 /**
  * 한 화소보다 가는 선은 한 화소 굵기로 긋는다. 한컴 PDF 의 0.1mm 칸 선(0.24pt)은 100dpi 에서 1/3 화소인데 PDF 뷰어는 한 화소 검은 선으로
@@ -277,12 +277,25 @@ const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-widt
  */
 export function thickenThinLines(svg: string, scale: number): string {
   const px = 1 / scale, at = svg.lastIndexOf("</defs>") + 1
-  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string) => {
+  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string, tail = "", dash?: string) => {
     // 제 배율이 걸린 글자 조각(pua-display)은 em 좌표라 뺀다
     if (!(Number(w) < px) || attrs.includes(" transform=")) return m
     const flat = tag === "line" && (attrOf(attrs, "x1") === attrOf(attrs, "x2") || attrOf(attrs, "y1") === attrOf(attrs, "y2"))
-    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"` : ""}`
+    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"${dash ? ` stroke-dasharray="${crispDash(dash.split(",").map(Number), px)}"` : ""}` : tail}`
   })
+}
+
+/**
+ * 화소 줄에 맞춰 긋는 점선의 켬·끔. 화소는 가운데가 덮여야 칠해져 한 화소보다 짧은 점은 자리에 따라 통째로 빠진다(폭 1000 PNG 의 0.12mm
+ * 점선은 점이 서른 개쯤마다 뭉텅이로 비고, 0.2mm 원형 점선은 긴 파선이 됐다). PDF 뷰어처럼 점을 한 화소로 늘리고 그만큼 틈을 줄여 점 수를
+ * 지킨다. 틈도 한 화소는 남긴다
+ */
+function crispDash(dash: number[], px: number): string {
+  return dash.flatMap((v, i) => {
+    if (i % 2) return []
+    const on = Math.max(px, v)
+    return [on.toFixed(5), Math.max(px, v + dash[i + 1] - on).toFixed(5)]
+  }).join(",")
 }
 
 // ─── 페이지 단위 래스터 (#75 Task 5) ────────────────────
