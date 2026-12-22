@@ -12,7 +12,7 @@ import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
 import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
-import { bodyControls } from "../hwpx/running-stories.js"
+import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
@@ -843,21 +843,14 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   // 위치가 여럿이면 그 쪽까지 나온 마지막 것이 이긴다(한컴 PDF: 첫 문단에 없음(NONE), 이어 아래 가운데가 든 문서가 번호를 찍는다)
   const decls: PageNumDecl[] = ctx.pageNumDecl ? [{ ...ctx.pageNumDecl, page: 0 }] : []
   const hidden = new Set<number>()
-  // 새 번호로 시작(hp:newNum numType="PAGE") — 그 컨트롤이 든 쪽부터 번호를 num 으로 다시 센다(표지·목차 뒤 본문 "- 1 -")
-  const restarts: Array<{ page: number; num: number }> = []
-  for (const { ctrl, run, page } of bodyControls(root, p => paraPages.get(p)?.[0] ?? 0, isDeletedControl)) {
-    const pn = findChildByLocalName(ctrl, "pageNum"), ph = findChildByLocalName(ctrl, "pageHiding"), nn = findChildByLocalName(ctrl, "newNum")
+  const pageOf = (p: Element): number => paraPages.get(p)?.[0] ?? 0
+  for (const { ctrl, run, page } of bodyControls(root, pageOf, isDeletedControl)) {
+    const pn = findChildByLocalName(ctrl, "pageNum"), ph = findChildByLocalName(ctrl, "pageHiding")
     if (pn) decls.push({ el: pn, page, prId: run?.getAttribute("charPrIDRef") ?? null })
     if (ph && num(ph, "hidePageNum")) hidden.add(page)
-    if (nn && (nn.getAttribute("numType") ?? "PAGE") === "PAGE") restarts.push({ page, num: num(nn, "num", 1) })
   }
-  // 새 번호가 없으면 앞 구역 번호를 잇는다. 쪽 수 누계로 세면 표지 뒤 1 부터 다시 센 본문 다음 구역이 2 대신 3 이 됐다(한컴 PDF 는 잇는다)
-  const base = ctx.pageNumBase
-  const numberOf = (page: number): number => {
-    const restart = restarts.filter(r => r.page <= page).pop()
-    return restart ? restart.num + page - restart.page : base + page + 1
-  }
-  return { decls, hidden, numberOf }
+  // 새 번호(hp:newNum)로 다시 세고, 없으면 앞 구역 번호를 잇는다(sectionPageNumbers, 파서 머리말 차트와 같은 셈)
+  return { decls, hidden, numberOf: sectionPageNumbers(root, pageOf, isDeletedControl, ctx.pageNumBase) }
 }
 
 /** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다.

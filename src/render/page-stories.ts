@@ -11,7 +11,8 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
   geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Element[] }): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
-  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, carry?.decls)
+  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, carry?.decls,
+    numberOf ? n => numberOf(n - pageBase - 1) : undefined)
   if (carry) carry.decls = running.carry()
   const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount)
   const out: PageStory[] = []
@@ -22,7 +23,7 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
       if (sub) out.push({ sub, page, x: geom.ML, y: geom.MT, width: geom.BODY_W, layer: num(master, "pageFront") ? 2 : -2 })
     }
     for (const kind of ["header", "footer"] as const) {
-      const decl = running.active(kind, n, numberOf?.(page))
+      const decl = running.active(kind, n)
       const sub = decl && findChildByLocalName(decl, "subList")
       if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W })
     }
