@@ -1,7 +1,7 @@
 /** SVG → PNG/JPEG 래스터 — sharp optional 의존 (미설치 시 KordocError, SVG 경로는 sharp 불필요) */
 
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
-import { faceClassForRaster, measureTextWidth } from "../hwpx/text-metrics.js"
+import { faceClassForRaster, firstFamily, fontBlankEm, measureTextWidth } from "../hwpx/text-metrics.js"
 import { prepareRasterFonts } from "./raster-fonts.js"
 import { flushHeifCache, toBuffer, type SharpCache } from "../image/webp.js"
 import { SLOT, type ImageFile, type RasterPage } from "./page-images.js"
@@ -231,29 +231,30 @@ export function fitTextLength(svg: string): string {
     const parts = [...graphemes.segment(unescapeXml(body))].map(s => s.segment)
     // 묶음 폭 = 첫 글자의 그 글 글꼴(font-family 첫 이름) 폭표 폭(em×1000), 폭표가 없으면 한컴 기본 폭. 옛한글 자모 묶음·결합 부호는 글자 하나 몫.
     // 한컴 기본 폭으로만 나누면 전각 부호를 쓰는 글꼴(HY견고딕 가운뎃점 1em)의 부호 자리가 좁아 다음 글자가 부호를 덮었다
-    const faceClass = faceClassForRaster(attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, ""))
-    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass }))
-    const total = ems.reduce((a, b) => a + b, 0)
+    const face = firstFamily(attrOf(attrs, "font-family")), faceClass = faceClassForRaster(face), spaceEm = fontBlankEm(face)
+    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass, spaceEm }))
+    const total = ems.reduce((a, b) => a + b, 0), n = parts.length, blanks = parts.filter(p => p === " ").length
     if (!(total > 0)) return m
-    // letter-spacing·word-spacing(양쪽 정렬이 빈칸에 더한 몫)을 뺀 나머지가 글자 몫이다. letter-spacing 은 spacingAndGlyphs 면 자간이라 한컴처럼
-    // 글자 폭에 비례해 나누고, spacing 이면 줄 맞춤이 글자마다 똑같이 더한 폭이다.
-    // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
-    const ls = Number(attrOf(attrs, "letter-spacing")) || 0, ws = Number(attrOf(attrs, "word-spacing")) || 0
-    const blanks = parts.filter(p => p === " ").length, wide = ls * parts.length + ws * blanks
-    const nat = total * size / 1000, k = glyphs ? len / (nat + wide) : 1
-    const unit = glyphs ? (nat + ls * parts.length) / total : (len - wide) / total
+    // 빈칸 폭은 브라우저와 같이 센다: 글꼴 빈칸 + letter-spacing + word-spacing + (spacing 이면) 남는 폭을 글자 사이(n − 1)로 나눈 몫(more).
+    // 나머지가 글자 몫이고 글자 폭에 비례해 나눈다(한컴의 자간, 브라우저는 똑같이 나눈다). 줄 맞춤이 글자마다 똑같이 더한 폭(data-gap)은 뺀다.
+    // spacingAndGlyphs 는 폭표 폭 자리에 가로 배율 k 를 건다
+    const extra = (name: string): number => Number(attrOf(attrs, name)) || 0
+    const ls = extra("letter-spacing"), ws = extra("word-spacing"), even = extra("data-gap"), wide = ls * n + ws * blanks
+    const em = size > 0 ? size / 1000 : (len - wide) / total, nat = total * em + wide, k = glyphs ? len / nat : 1
+    const more = glyphs || n < 2 ? 0 : (len - nat) / (n - 1), blank = spaceEm * em + ls + ws + more
+    const inked = total - spaceEm * blanks, unit = inked > 0 ? ((glyphs ? nat : len + more) - blank * blanks - even * (n - blanks)) / inked : em
     if (!(k > 0) || !(unit > 0)) return m
-    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing"].reduce(dropAttr, attrs)
+    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing", "data-gap"].reduce(dropAttr, attrs)
     if (glyphs) {
       const scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")
       a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
     }
     let at = 0
-    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += ems[i] * unit + (glyphs ? 0 : ls) + (p === " " ? ws : 0); return s })
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += p === " " ? blank : ems[i] * unit + even; return s })
     // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
     // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
-    const deco = attrOf(a, "text-decoration"), w = at
+    const deco = attrOf(a, "text-decoration"), w = at - more
     if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
     a = dropAttr(a, "text-decoration")
     const id = `kordoc-fit-${++clipNo}`

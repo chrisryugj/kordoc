@@ -48,7 +48,7 @@ describe("render: 넘친 가운데 정렬 줄", () => {
 })
 
 describe("render: 배분 정렬·빈칸 없는 양쪽 정렬 줄 벌리기", () => {
-  /** 한 문단(줄마다 글 하나)을 래스터 직전 꼴로 바꿔 글자마다 x(pt, 줄 왼쪽 끝 기준). 양쪽 정렬이 벌리는 폭은 letter-spacing 에 담긴다 */
+  /** 한 문단(줄마다 글 하나)을 래스터 직전 꼴로 바꿔 글자마다 x(pt, 줄 왼쪽 끝 기준) */
   async function glyphX(align: string, lines: string[], width: number): Promise<string> {
     let at = 0
     const segs = lines.map((l, i) => { const t = seg(at, 1600 * (i + 1), width); at += l.length; return t }).join("")
@@ -68,7 +68,8 @@ describe("render: 배분 정렬·빈칸 없는 양쪽 정렬 줄 벌리기", () 
     assert.equal(await glyphX("JUSTIFY", ["가나", "다라"], 3944), "가0.0 나29.7 다0.0 라9.7")
   })
   it("나눔 정렬은 빈칸에만 나누고, 빈칸 없는 마지막 줄은 제 폭 그대로다(rhwp 21_언어_기출 2쪽 '<보 기>')", async () => {
-    assert.equal(await glyphX("DISTRIBUTE_SPACE", ["가나다"], 6416), "가0.0 나9.7 다19.4")
-    assert.equal(await glyphX("DISTRIBUTE_SPACE", ["가나 다"], 6416), "가0.0 나9.7 다54.4")
+    // 글꼴 폭 970 과 조판 폭 972 의 차이만큼 끝 글자가 0.02pt 뒤(19.44 → 19.46, 54.44 → 54.46)다
+    assert.equal(await glyphX("DISTRIBUTE_SPACE", ["가나다"], 6416), "가0.0 나9.7 다19.5")
+    assert.equal(await glyphX("DISTRIBUTE_SPACE", ["가나 다"], 6416), "가0.0 나9.7 다54.5")
   })
 })

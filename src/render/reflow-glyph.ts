@@ -34,7 +34,7 @@ export function hancomLangOf(cp: number): "latin" | "hangul" | "hanja" | "japane
 /**
  * 한컴 조판의 글자 폭과 그 중 자간 몫(HWPUNIT). 글자는 제 언어(한글/영문)의 글꼴·장평·상대크기로, 첨자는 크기 16/25 로 잰다.
  * 공백은 한글 크기·장평으로 재고 자간만 영문 값을 쓴다(한컴 저장본과 같은 규칙). drawn 이면 그리는 폭(drawnWidth)이고, 래스터가 쓸 폭표와
- * 다르게 잰 글자(저장 판의 폭, 진하게 HFT 의 굵은 폭표)에는 그 차이(odd, em×1000)도 준다
+ * 다르게 잰 글자(저장 판의 폭, 진하게 HFT 의 굵은 폭표나 획 넓힘)에는 그 차이(odd, em×1000)도 준다
  */
 export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, drawn = false): { w: number; sp: number; odd?: number } {
   const cp = ch.codePointAt(0)!
@@ -72,15 +72,28 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
   const bAdd = !space && st.bold && !boldFace ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
   if (oldEm !== undefined) {
     const b0 = hancomEmWidth(oldEm + bAdd, h, ratio, 0), w0 = spacing ? hancomEmWidth(oldEm + bAdd, h, ratio, spacing) : b0
-    return drawn ? { w: w0, sp: w0 - b0, odd: oldEm - rasterEm(ch, face0) } : { w: w0, sp: w0 - b0 }
+    return drawn ? { w: w0, sp: w0 - b0, odd: oldEm + bAdd - rasterEm(ch, face0) } : { w: w0, sp: w0 - b0 }
   }
   const base = hancomCharWidth(ch, h, ratio, 0, fc, bAdd, fallback)
   const w = spacing ? hancomCharWidth(ch, h, ratio, spacing, fc, bAdd, fallback) : base
-  return drawn && boldFace ? { w, sp: w - base, odd: rasterEm(ch, boldFace) - rasterEm(ch, face0) } : { w, sp: w - base }
+  return drawn ? { w, sp: w - base, odd: boldFace ? rasterEm(ch, boldFace) - rasterEm(ch, face0) : bAdd } : { w, sp: w - base }
 }
 
 /** 래스터 폭표의 글자 폭(em×1000) */
 const rasterEm = (ch: string, face: string | null | undefined): number => measureTextWidth(ch, 1000, 100, { faceClass: faceClassForRaster(face) })
 
+type DrawnGlyph = Readonly<ReturnType<typeof glyphWidth>>
+/** 글자 모양마다 이미 잰 그리는 폭. 줄 폭·줄 맞춤·토막 나누기가 같은 글자를 세 번 넘게 잰다 */
+const measured = new WeakMap<RenderCharStyle, Map<string, DrawnGlyph>>()
 /** 쪽 그림에 글자를 놓는 폭. 래스터 글 폭 맞춤(fitTextLength)과 같은 폭표라 토막 안 글자 자리가 어긋나지 않는다. 폭표 있는 글꼴은 다시 짜기의 폭과 같다 */
-export const drawnWidth = (ch: string, st: RenderCharStyle): { w: number; sp: number; odd?: number } => glyphWidth(ch, st, true, true)
+export function drawnWidth(ch: string, st: RenderCharStyle): DrawnGlyph {
+  let seen = measured.get(st)
+  if (!seen) measured.set(st, seen = new Map())
+  let g = seen.get(ch)
+  if (!g) {
+    // 기본 글자 모양은 문서가 끝나도 남는다
+    if (seen.size >= 4096) seen.clear()
+    seen.set(ch, g = glyphWidth(ch, st, true, true))
+  }
+  return g
+}

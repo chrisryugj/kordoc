@@ -17,7 +17,7 @@
  * 이 테이블로 근사한다(오차 수 % 이내 — 공문서 본문은 어차피 함초롬바탕 관행).
  */
 
-import { HANCOM_FALLBACK_W, fontWidthFn, hasFontMetrics, isHalfwidthForm } from "./font-metrics.js"
+import { HANCOM_FALLBACK_W, fontSpaceEm, fontWidthFn, hasFontMetrics, isHalfwidthForm } from "./font-metrics.js"
 import { nameTable } from "../shared/name-table.js"
 
 /** ASCII 0x20~0x7E advance (em×1000). 0x20은 useFontSpace=1일 때의 글꼴값(300) */
@@ -144,6 +144,16 @@ const RASTER_FACE_ALIAS: Record<string, string> = nameTable({
 export function faceClassForRaster(face: string | null | undefined): FaceClass {
   const c = faceClassForReflow(face && (RASTER_FACE_ALIAS[face.trim()] ?? face))
   return c === "cjk" ? "font:한컴바탕" : c
+}
+
+/** font-family 목록의 첫 글꼴 이름(따옴표를 벗긴 것) */
+export const firstFamily = (list: string | null | undefined): string | undefined => list?.split(",")[0].trim().replace(/^['"]|['"]$/g, "")
+
+/** 쪽 SVG 글꼴(font-family 첫 이름) 파일의 빈칸 폭(em×1000): 브라우저가 빈칸에 주는 폭. 한컴 조판의 빈칸(대개 0.5em)과의 차이는 word-spacing 으로
+ *  적는다. 모르는 글꼴은 1/3em(HY·한컴·굴림·궁서 등 설치 글꼴 대부분이 333) */
+export function fontBlankEm(face: string | null | undefined): number {
+  const f = face ? RASTER_FACE_ALIAS[face.trim()] ?? face.trim() : ""
+  return fontSpaceEm(f) ?? (FIXED_PITCH_FACES.test(f) ? 500 : 1000 / 3)
 }
 
 /**

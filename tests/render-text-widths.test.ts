@@ -7,19 +7,34 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { DEFAULT_CHAR, hwpFaceToCssStack, type RenderCharStyle } from "../src/render/head-styles.js"
 import { drawnWidth, glyphWidth } from "../src/render/reflow-glyph.js"
-import { NO_SPREAD, partAttrs, textParts, type TextPart } from "../src/render/text-run.js"
-import { faceClassForRaster, faceClassForReflow, measureTextWidth } from "../src/hwpx/text-metrics.js"
+import { NO_SPREAD, partAttrs, textParts, type RunSpread, type TextPart } from "../src/render/text-run.js"
+import { faceClassForRaster, faceClassForReflow, firstFamily, fontBlankEm, measureTextWidth } from "../src/hwpx/text-metrics.js"
 import { fitTextLength } from "../src/render/rasterize.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 
 const style = (face: string, more: Partial<RenderCharStyle> = {}): RenderCharStyle => ({ ...DEFAULT_CHAR, face, fontFamily: hwpFaceToCssStack(face), height: 1000, ...more })
 const esc = (s: string): string => s
-const attrsOf = (p: TextPart, st: RenderCharStyle): string => partAttrs(p, 1000, 5000, st, NO_SPREAD, esc).attrs.join(" ")
+const attrsOf = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): string => partAttrs(p, 1000, 5000, st, sp, esc).attrs.join(" ")
 const num = (attrs: string, name: string): number | undefined => { const m = new RegExp(`(?:^| )${name}="(-?[\\d.]+)"`).exec(attrs); return m ? Number(m[1]) : undefined }
+/** transform 의 가로 배율과 옮김(matrix)을 안쪽부터 건 x */
+const placed = (svg: string, x: number): number => [...svg.matchAll(/matrix\(([\d.]+) 0 0 1 (-?[\d.]+) -?[\d.]+\)/g)].reverse().reduce((v, m) => v * Number(m[1]) + Number(m[2]), x)
 /** 토막을 래스터 글로 바꿨을 때 글자마다의 x(pt). 배율이 걸린 글은 배율 뒤 자리 */
-const rasterXs = (p: TextPart, st: RenderCharStyle): number[] => {
-  const out = fitTextLength(`<text ${attrsOf(p, st)}>${p.text}</text>`), m = /matrix\(([\d.]+) 0 0 1 (-?[\d.]+) 0\)/.exec(out)
-  return [...out.matchAll(/<tspan x="(-?[\d.]+)"/g)].map(t => m ? Number(t[1]) * Number(m[1]) + Number(m[2]) : Number(t[1]))
+const rasterXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): number[] => {
+  const out = fitTextLength(`<text ${attrsOf(p, st, sp)}>${p.text}</text>`)
+  return [...out.matchAll(/<tspan x="(-?[\d.]+)"/g)].map(t => placed(out, Number(t[1])))
+}
+/** 브라우저가 같은 토막을 놓는 글자마다의 x(pt): 글꼴의 제 폭에 letter-spacing 을, 빈칸과 U+00A0 에는 word-spacing 도 더한다. textLength 와의 차이는
+ *  spacing 이면 글자 사이(n − 1)에 똑같이 나누고 spacingAndGlyphs 면 전체에 배율을 건다(Chromium 151·WebKit 26.5 에 그려 잰 규칙) */
+const browserXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): number[] => {
+  const at = attrsOf(p, st, sp), size = num(at, "font-size")!, len = num(at, "textLength"), ls = num(at, "letter-spacing") ?? 0, ws = num(at, "word-spacing") ?? 0
+  const face = firstFamily(/font-family="([^"]*)"/.exec(at)![1]), faceClass = faceClassForRaster(face)
+  const adv = [...p.text].map(ch => ls + (/[ \u00a0]/.test(ch) ? fontBlankEm(face) * size / 1000 + ws : measureTextWidth(ch, 1000, 100, { faceClass }) * size / 1000))
+  const nat = adv.reduce((a, b) => a + b, 0), glyphs = at.includes("spacingAndGlyphs")
+  const k = len !== undefined && glyphs ? len / nat : 1, more = len !== undefined && !glyphs ? (len - nat) / (adv.length - 1) : 0
+  // 간격만 맞출 때 끝 글자 뒤 letter-spacing 을 Chromium 은 글 폭에 넣고 WebKit 은 뺀다
+  if (!glyphs) assert.equal(ls, 0, `간격만 맞추는 글에 letter-spacing (${at})`)
+  let x = num(at, "x")!
+  return adv.map(a => { const r = placed(at, x); x += (a + more) * k; return r })
 }
 const near = (a: number, b: number, tol: number, what = ""): void => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} ≈ ${b}`)
 
@@ -69,6 +84,67 @@ describe("render: 글자 하나짜리 토막", () => {
     near(num(at, "textLength")!, p.w / 100, 0.01)
     assert.ok(num(at, "letter-spacing")! < 0)
     near(Number(/matrix\(([\d.]+) /.exec(fitTextLength(`<text ${at}>가나</text>`))![1]), 0.9, 0.01)
+  })
+})
+
+describe("render: 빈칸 폭", () => {
+  const latin = { face: "바탕", ratio: 100, spacing: 0, rel: 100, fontFamily: hwpFaceToCssStack("바탕") }
+  const spread: RunSpread = { spaceAdd: 300, charAdd: 100, skipLead: 0, tail: -1 }
+  const HAN = "가나다 라 마바", ENG = "in the end"
+  /** 글자마다의 조판 자리(글꼴 빈칸이 아니라 한컴의 빈칸)를 차례로 더한 x(pt) */
+  const wanted = (p: TextPart, st: RenderCharStyle, sp: RunSpread): number[] => {
+    let at = 10
+    return [...p.text].map(ch => { const r = at; at += (drawnWidth(ch, st).w + (ch === " " ? sp.spaceAdd : sp.charAdd)) / 100; return r })
+  }
+  const cases: [string, string, RenderCharStyle, RunSpread?][] = [
+    ["조판 0.5em, 글꼴 0.333em", HAN, style("바탕")],
+    ["글꼴 빈칸을 쓰는 문서(useFontSpace)", HAN, style("KoPub바탕체 Light", { fontSpace: true })],
+    ["고정폭", HAN, style("돋움체")],
+    ["장평과 자간", HAN, style("바탕", { ratio: 80, spacing: -10 })],
+    ["넓은 자간", HAN, style("바탕", { spacing: 50 })],
+    ["영문 칸만 장평이 다름", ENG, style("바탕", { ratio: 80, latin: { ...latin, ratio: 120 } })],
+    ["영문 칸만 상대 크기가 다름", ENG, style("바탕", { latin: { ...latin, rel: 140 } })],
+    ["첨자", HAN, style("바탕", { script: "sup" })],
+    ["진하게 HFT", HAN, style("한양신명조", { hft: true, bold: true })],
+    ["진하게 HFT, 장평", HAN, style("한양신명조", { hft: true, bold: true, ratio: 80 })],
+    ["줄 맞춤", HAN, style("바탕"), spread],
+    ["장평과 줄 맞춤", HAN, style("바탕", { ratio: 80 }), spread],
+    ["장평과 작은 줄 맞춤", HAN, style("바탕", { ratio: 80 }), { ...spread, charAdd: -10, spaceAdd: -90 }],
+  ]
+  for (const [name, text, st, sp = NO_SPREAD] of cases)
+    it(`브라우저와 래스터가 모두 조판 자리에 놓는다: ${name}`, () => {
+      const parts = textParts(text, st, sp)
+      assert.equal(parts.length, 1)
+      const want = wanted(parts[0], st, sp), at = attrsOf(parts[0], st, sp)
+      for (const [who, xs] of [["래스터", rasterXs(parts[0], st, sp)], ["브라우저", browserXs(parts[0], st, sp)]] as const) {
+        assert.equal(xs.length, want.length)
+        xs.forEach((x, i) => near(x, want[i], 0.06, `${who} ${i}번째 "${parts[0].text[i]}" (${at})`))
+      }
+    })
+  it("줄 맞춤이 글자마다 더한 몫은 장평 토막에서도 글자 폭과 상관없이 같다. 래스터가 폭에 비례해 나눠 배분 정렬 칸의 쉼표 뒤가 밀렸다", () => {
+    const st = style("바탕", { ratio: 80 }), sp = { ...spread, charAdd: 2000 }, [p] = textParts("사망,나", st, sp), want = wanted(p, st, sp)
+    for (const xs of [rasterXs(p, st, sp), browserXs(p, st, sp)]) xs.forEach((x, i) => near(x, want[i], 0.06, `${i}`))
+    assert.match(attrsOf(p, st, sp), /transform="matrix\(0\.8 0 0 1 10 50\)"/)
+  })
+  it("글에 그대로 든 U+00A0 은 따로 놓는다. 브라우저는 word-spacing 을 여기에도 더하는데 한컴은 늘이지 않는다", () => {
+    const st = style("바탕"), parts = textParts("가\u00a0나 다", st, spread)
+    assert.deepEqual(parts.map(p => p.text), ["가", "\u00a0", "나 다"])
+    assert.equal(parts[1].w, 500 + spread.charAdd)
+  })
+  it("옛한글 자모 묶음은 글자 하나로 센다. 자모마다 세면 자간의 평균이 작아져 빈칸 폭이 틀린다", () => {
+    const st = style("함초롬바탕", { spacing: 40 }), [p] = textParts("\u1112\u119e\u11ab글 말", st), w = (ch: string): number => drawnWidth(ch, st).w / 100
+    assert.equal(p.chars, 4)
+    const xs = rasterXs(p, st)
+    assert.equal(xs.length, 4)
+    near(xs[3], 10 + w("\u1112") + w("글") + w(" "), 0.06)
+  })
+  it("밑줄 친 빈칸뿐인 글도 래스터에서 밑줄이 폭 끝까지 간다", () => {
+    const out = fitTextLength(`<text x="10" y="20" font-size="10" font-family="'Batang'" text-decoration="underline" textLength="40" lengthAdjust="spacing">    </text>`)
+    assert.match(out, /<clipPath[^>]*><rect x="10" y="-100000" width="40"/)
+  })
+  it("글꼴 파일의 빈칸 폭: 영문 이름도 같은 값이고 고정폭은 0.5em, 모르는 글꼴은 1/3em", () => {
+    for (const [face, want] of [["Batang", 333], ["바탕", 333], ["HCR Batang", 300], ["Malgun Gothic", 351.6], ["KoPub바탕체 Light", 312], ["DotumChe", 500], ["바탕체", 500], ["휴먼명조", 500], ["없는글꼴", 333.3], [undefined, 333.3]] as const) near(fontBlankEm(face), want, 0.1, String(face))
+    assert.equal(firstFamily("'Haansoft Batang','Batang',serif"), "Haansoft Batang")
   })
 })
 
@@ -147,15 +223,15 @@ describe("render: 줄 앞 빈칸과 오른쪽 탭", () => {
   it("늘인 줄의 앞 빈칸은 제 폭이고 글이 거기서 시작한다. 한 토막이면 늘인 몫이 앞 빈칸에도 걸려 앞 글자가 밀렸다", async () => {
     const list = await texts(" 가 나 다라마바", seg(0, 0, 9000) + seg(6, 1600, 9000), "JUSTIFY"), t = found(list, "가 나 다")
     near(t.x, 15, 0.01)
-    // 90 − (빈칸 5 + 글 40) = 45 를 빈칸 둘에 나눈다
-    near(num(t.attrs, "word-spacing")!, 22.5, 0.01)
+    // 90 − (빈칸 5 + 글 40) = 45 를 빈칸 둘에 나눈다. 조판의 빈칸 5 와 글꼴의 빈칸 3.33 의 차이도 함께 적는다
+    near(num(t.attrs, "word-spacing")!, 22.5 + 5 - 3.33, 0.01)
   })
   it("넘친 줄도 앞 빈칸은 제 폭 그대로다. 한 줄로 입력하는 칸·문단은 앞 빈칸도 20% 까지 함께 줄인다", async () => {
     // 자연 폭 5 + 10 + 5 + 30 = 50pt 를 49pt 에: 앞 빈칸을 빼면 뒤 빈칸이 1pt, 함께면 둘이 0.5pt 씩 준다
     for (const [squeeze, text, x, ws] of [[undefined, "가 나다라", 15, -1], ["칸", " 가 나다라", 10, -0.5], ["문단", " 가 나다라", 10, -0.5]] as const) {
       const t = found(await texts(" 가 나다라", seg(0, 0, 4900), "LEFT", { squeeze }), text)
       near(t.x, x, 0.01, squeeze ?? "보통 칸")
-      near(num(t.attrs, "word-spacing")!, ws, 0.01, squeeze ?? "보통 칸")
+      near(num(t.attrs, "word-spacing")!, ws + 5 - 3.33, 0.01, squeeze ?? "보통 칸")
     }
   })
   // "제목" 20pt, 줄 끝 390pt, 숫자 하나 5.96pt
@@ -163,10 +239,10 @@ describe("render: 줄 앞 빈칸과 오른쪽 탭", () => {
   const line = (w: number, after: string): ReturnType<typeof texts> => texts(tab(w, after), seg(0, 0, 38000), "LEFT")
   it("오른쪽 탭은 저장 폭 그대로다. 조금 넘친 뒤 글은 줄 끝까지 눌린다(한컴 PDF 차례 1,073줄)", async () => {
     near(found(await line(30000, "217"), "217").x, 330, 0.01)
-    // 14pt 자리에 17.9pt: 줄인 몫은 글자 사이 둘에만 든다(textLength 는 끝 글자 뒤 몫까지)
+    // 14pt 자리에 17.9pt: 줄인 몫은 글자 사이 둘에만 든다
     const t = found(await line(34600, "217"), "217")
     near(t.x, 376, 0.01)
-    near(num(t.attrs, "textLength")! - num(t.attrs, "letter-spacing")!, 14, 0.02)
+    near(num(t.attrs, "textLength")!, 14, 0.02)
   })
   it("저장 폭 뒤에 글이 4분의 3도 못 들어가면 줄 끝에 맞춘다. 두 자리 쪽 번호가 겹쳐 읽을 수 없었다", async () => {
     for (const w of [35200, 36500]) {

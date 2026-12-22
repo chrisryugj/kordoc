@@ -5,7 +5,7 @@
  */
 
 import { drawnWidth, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
-import { mulDiv } from "../hwpx/text-metrics.js"
+import { firstFamily, fontBlankEm, mulDiv } from "../hwpx/text-metrics.js"
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
 
@@ -13,7 +13,7 @@ const pt = (u: number): string => String(Math.round(u) / 100)
 
 /** 같은 언어 칸의 이어진 글자들. base 는 자간·늘인 몫을 뺀 글자 폭 합, mark 는 글꼴 없이 그리는 한컴 기호(네모 안 숫자 등) 하나,
  *  anchor 는 다른 글자로 바꿔 그려 폭이 다를 수 있는 글자 하나가 제 칸에 놓이는 쪽(폭에 눌러 맞추지 않는다) */
-export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
+export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** base 가 래스터 폭표로 잰 폭보다 넓은 몫(em×1000, 진하게 HFT 의 획 넓힘 등) */ odd?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
 
 /** 다른 글꼴에 없어 한컴이 대체 글꼴(missingFamily)로 찍는 문장부호(가운뎃점 ․‧ 등). 뷰어의 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469
  *  wmf_fill_shapes 2쪽). 칸은 글꼴마다 달라(한양신명조 ․ 1em, 한컴바탕 0.17em) 제 칸 가운데에 놓는다: 한컴 PDF 의 점은 두 칸 모두 가운데다 */
@@ -72,10 +72,10 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
   for (let i = 0; i < chars.length; i++) {
     let ch = chars[i]
     const cp = ch.codePointAt(0)!, space = ch === " " || ch === "\u00a0"
-    const width = (c: string, at: number): { w: number; base: number; odd?: number } => {
+    const width = (c: string, at: number): { w: number; base: number; odd?: number; joined: boolean } => {
       const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g: ReturnType<typeof drawnWidth> = joined ? { w: 0, sp: 0 } : drawnWidth(c, st)
       last = code
-      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp, odd: g.odd }
+      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp, odd: g.odd, joined }
     }
     const g = width(ch, i)
     const pua = cp >= 0xe000 ? puaDisplay(cp, chars[i + 1]?.codePointAt(0)) : undefined
@@ -92,6 +92,12 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       // 그 폭으로 좁혀 그린다. 전각 칸인 글꼴(HY 등)은 붙임표가 가운데에 있다
       const d = drawnWidth("-", st), dash = d.w - d.sp, L = lang ?? { ...st, rel: st.rel ?? 100 }
       parts.push({ text: "-", w: g.w, base: g.base, chars: 1, spaces: 0, ...(dash > g.base ? { lang: { ...L, ratio: L.ratio * g.base / dash } } : { lang, anchor: "middle" }) })
+      cur = undefined; open = false
+      continue
+    }
+    // 글에 그대로 든 U+00A0 은 따로 둔다: 한컴은 늘이지 않는데 브라우저는 word-spacing 을 여기에도 더한다
+    if (ch === "\u00a0") {
+      parts.push({ text: ch, w: g.w, base: g.base, chars: 1, spaces: 0 })
       cur = undefined; open = false
       continue
     }
@@ -116,7 +122,10 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     }
     if (!space && !open) { cur.lang = lang; if (family) cur.family = family; key = nk; open = true }
     cur.text += ch
-    cur.w += g.w; cur.base += g.base; cur.chars++
+    cur.w += g.w; cur.base += g.base
+    // 앞 글자와 한 음절로 모이는 옛한글 자모는 세지 않는다(브라우저는 음절 사이에만 폭을 나눈다)
+    if (!g.joined) cur.chars++
+    if (g.odd) cur.odd = (cur.odd ?? 0) + g.odd
     if (ch === " ") cur.spaces++
     if (i === sp.tail) cur.cut = sp.charAdd
   }
@@ -165,27 +174,36 @@ export function effectCopies(p: TextPart, st: RenderCharStyle): Array<{ dx: numb
 
 /**
  * 토막 하나의 `<text>` 속성(x 가 첫 번째). fit 은 폭을 맞춘(textLength) 토막이다. 장평이 100 이 아니면 글자 모양까지 맞추고(spacingAndGlyphs)
- * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다. 장평 100 인 토막의 letter-spacing 은 줄 맞춤이 글자마다 더하는
- * 폭이다. textLength 에는 끝 글자 뒤의 letter-spacing 도 든다(브라우저가 그렇게 잰다)
+ * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다(이때 textLength 에는 끝 글자 뒤의 letter-spacing 도 든다).
+ * 장평 100 이면 간격만 맞춘다(spacing). 브라우저 규칙은 Chromium 151·WebKit 26.5 에 그려 잰 것이다
  */
 export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle, sp: RunSpread, escape: (s: string) => string): { attrs: string[]; fit: boolean } {
   const ratio = partRatio(p, st), family = partFamily(p, st)
   const narrow = ratio > 0 && Math.abs(ratio - 1) > 0.001
-  // 제 칸의 한쪽·가운데에 놓는 글자는 폭을 맞추지 않고 장평만 배율로 건다. 칸은 자간을 뺀 폭이다(자간은 글자 뒤에 붙는다)
-  const ax = pt(p.anchor === "middle" ? x + p.base / 2 : p.anchor === "end" ? x + p.base : x), ay = pt(y + partShift(p, st)), scaled = !!p.anchor && narrow
+  // 글자 하나는 자간을 뺀 제 폭에 맞춘다(뒤 토막은 제 x 를 가진다). 자간까지 뺀 폭에 맞추면 글자가 눌려 안 보였다(0.17em 가운뎃점에 자간 −17%)
+  const size = partSize(p, st), one = p.chars === 1, len = one ? p.base : p.w + (p.cut ?? 0)
+  const fit = !p.anchor && (narrow ? len > 0 : !one && p.w > 50)
+  // 장평을 transform 배율로 거는 토막: 제 칸의 한쪽·가운데에 놓는 글자(폭을 맞추지 않는다. 칸은 자간을 뺀 폭이다), 줄 맞춤이 글자마다 더한 몫이 큰 토막
+  // (폭 맞춤으로 걸면 래스터가 그 몫을 자간처럼 글자 폭에 비례해 나눠, 배분 정렬 칸의 "사망," 이 6.7·13.4pt 밀렸다. rhwp text_footnote_tail 201쪽)
+  const scaled = narrow && (!!p.anchor || (!one && Math.abs(sp.charAdd) * p.chars >= size / 2))
+  const ax = pt(p.anchor === "middle" ? x + p.base / 2 : p.anchor === "end" ? x + p.base : x), ay = pt(y + partShift(p, st))
   const attrs = scaled ? [`x="0"`, `y="0"`, `transform="matrix(${Math.round(ratio * 1000) / 1000} 0 0 1 ${ax} ${ay})"`] : [`x="${ax}"`, `y="${ay}"`]
-  attrs.push(`font-size="${pt(partSize(p, st))}"`)
+  attrs.push(`font-size="${pt(size)}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
-  // 글자 하나는 자간을 뺀 제 폭에 맞춘다(뒤 토막은 제 x 를 가진다). 자간까지 뺀 폭에 맞추면 글자가 눌려 안 보였다(0.17em 가운뎃점에 자간 −17%)
-  const one = p.chars === 1, len = one ? p.base : p.w + (p.cut ?? 0)
-  const fit = !p.anchor && (narrow ? len > 0 : !one && p.w > 50)
   if (fit) {
-    attrs.push(`textLength="${pt(len)}"`, `lengthAdjust="${narrow ? "spacingAndGlyphs" : "spacing"}"`)
-    // 배율을 받는 값이라 배율을 되돌려 적는다
-    const ls = narrow ? (len - p.base - p.spaces * sp.spaceAdd) / (p.chars * ratio) : sp.charAdd
-    if (Math.abs(ls) >= 0.5) attrs.push(`letter-spacing="${pt(ls)}"`)
-    const ws = p.spaces ? (narrow ? sp.spaceAdd / ratio : sp.spaceAdd - sp.charAdd) : 0
+    // each: 빈칸 아닌 글자마다 글꼴의 제 폭에 더한 몫(자간·줄 맞춤·획 넓힘)의 평균. back: 장평 배율을 받는 값이라 되돌려 적는 몫
+    const back = narrow ? ratio : 1, glyphs = narrow && !scaled, em = size / 1000
+    const gap = p.spaces ? drawnWidth(" ", st) : undefined, own = p.chars - p.spaces
+    const each = own > 0 ? (len - p.base + (p.odd ?? 0) * em * back - (gap ? p.spaces * (gap.sp + sp.spaceAdd) : 0)) / own : 0
+    // 간격만 맞추는 글은 letter-spacing 없이 끝 글자의 끝까지를 적는다. 브라우저는 남는 폭을 글자 사이(n − 1)에 똑같이 나누는데, 끝 글자 뒤의
+    // letter-spacing 을 Chromium 은 글 폭에 넣고 WebKit 은 빼서 배분 정렬 칸의 끝 글자가 한쪽에서 그 몫만큼 밀렸다
+    attrs.push(`textLength="${pt(glyphs ? len : (len - each) / back)}"`, `lengthAdjust="${glyphs ? "spacingAndGlyphs" : "spacing"}"`)
+    // data-gap: 그 가운데 줄 맞춤이 글자마다 똑같이 더한 몫. 자간은 글자 폭에 비례하므로 래스터(fitTextLength)가 둘을 나눠 놓는다
+    const add = (glyphs ? each : sp.charAdd) / back
+    if (Math.abs(add) >= 0.5) attrs.push(`${glyphs ? "letter-spacing" : "data-gap"}="${pt(add)}"`)
+    // 조판의 빈칸은 대개 0.5em 인데 글꼴 파일의 빈칸은 0.25~0.35em 이다. 그 차이를 빈칸에 적지 않으면 브라우저가 글자 사이마다 나눠 벌린다
+    const ws = gap ? (gap.w + sp.spaceAdd - each) / back - fontBlankEm(firstFamily(family)) * em : 0
     if (Math.abs(ws) >= 0.5) attrs.push(`word-spacing="${pt(ws)}"`)
   }
   if (st.bold || p.heavy) attrs.push(`font-weight="bold"`)
