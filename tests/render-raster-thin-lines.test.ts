@@ -71,3 +71,9 @@ test("빗금은 굵기만 올리고, 굵은 선·글자 조각·그림 정의(de
   assert.equal(thickenThinLines(keep, 2), keep)
   assert.equal(thickenThinLines(`<line x1="0" y1="0" x2="9" y2="9" stroke="#000" stroke-width="0.28" stroke-dasharray="0.4,0.6"/>`, 2), `<line x1="0" y1="0" x2="9" y2="9" stroke="#000" stroke-width="0.500" stroke-dasharray="0.4,0.6"/>`)
 })
+
+test("둥근 끝 점선은 굵기를 올려도 틈이 남는다. 끝까지 잰 길이로 켜고 끝을 평평하게 한다(rhwp mogef-family-announcement-2026 4쪽 그림 테두리가 이어진 검은 선이 됐다)", () => {
+  const round = (dash: string): string => thickenThinLines(`<path d="M0 0L9 0" stroke-width="0.24" stroke-linecap="round" stroke-dasharray="${dash}" stroke-dashoffset="-0.24"/>`, 2)
+  assert.equal(round("0.48,0.48"), `<path d="M0 0L9 0" stroke-width="0.500" stroke-dasharray="0.72,0.24" stroke-dashoffset="-0.24"/>`)
+  assert.equal(round("0,0.54"), `<path d="M0 0L9 0" stroke-width="0.500" stroke-dasharray="0.24,0.3" stroke-dashoffset="-0.24"/>`)
+})

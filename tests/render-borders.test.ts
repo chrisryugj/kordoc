@@ -271,6 +271,10 @@ describe("render: 그림 채움과 그림 효과", () => {
     assert.deepEqual(rects(await pic(border('width="100" style="SOLID"'))), ['<rect x="10.5" y="10.5" width="39" height="19" fill="none" stroke="#203A7B" stroke-width="1.00"/>'])
     assert.deepEqual(rects(await pic(border('width="100" style="NONE"'))), [])
     assert.deepEqual(rects(await pic("")), [])
+    // 점선(DASH)은 도형과 달리 둥근 끝까지 굵기의 3배를 켜고 1배를 끈다. 오른쪽 위에서 아래로 돌고 첫 켬은 굵기의 반을 띄운다
+    // (156775717 16쪽 1.13pt: 켬 3.24·주기 4.32, rhwp mogef-family-announcement-2026 4쪽 0.28pt: 켬 0.72·주기 0.96)
+    const dashed = /<path d="M49\.46 10\.54L[^>]*>/.exec(await pic(border('width="113" style="DASH" endCap="ROUND"')))?.[0]
+    assert.equal(dashed, '<path d="M49.46 10.54L49.46 29.46L10.54 29.46L10.54 10.54L49.46 10.54Z" fill="none" stroke="#203A7B" stroke-width="1.08" stroke-linecap="round" stroke-dasharray="2.16,2.16" stroke-dashoffset="-1.08"/>')
   })
   it("imgDim 없는 그림의 자르기 값은 화소 × 75 공간이다(보도자료 156765983: 376×98 화소에 28200 × 7380). 종전엔 orgSz 로 보아 로고가 확대되거나 작아졌다", async () => {
     const cut = async (org: string, clip: string): Promise<string[]> => {

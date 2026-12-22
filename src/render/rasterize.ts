@@ -299,7 +299,9 @@ export function thickenThinLines(svg: string, scale: number): string {
     // 제 배율이 걸린 글자 조각(pua-display)은 em 좌표라 뺀다
     if (!(Number(w) < px) || attrs.includes(" transform=")) return m
     const flat = tag === "line" && (attrOf(attrs, "x1") === attrOf(attrs, "x2") || attrOf(attrs, "y1") === attrOf(attrs, "y2"))
-    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"${dash ? ` stroke-dasharray="${crispDash(dash.split(",").map(Number), px)}"` : ""}` : tail}`
+    // 둥근 끝은 굵기를 올린 만큼 길어져 틈을 메운다. 끝까지 잰 길이로 켜고 끝은 평평하게 한다
+    const rest = dash && tail.includes("linecap") ? ` stroke-dasharray="${dash.split(",").map((v, i) => Number((Number(v) + (i % 2 ? -1 : 1) * Number(w)).toFixed(3))).join(",")}"` : tail
+    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"${dash ? ` stroke-dasharray="${crispDash(dash.split(",").map(Number), px)}"` : ""}` : rest}`
   })
 }
 
