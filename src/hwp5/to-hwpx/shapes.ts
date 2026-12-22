@@ -138,6 +138,36 @@ function shapeHref(comp: RecNode): string {
   return typeof v === "string" ? v.replace(/\\:/g, ":") : ""
 }
 
+const ALIGN_STYLES = ["TOP_LEFT", "TOP", "TOP_RIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOM_LEFT", "BOTTOM", "BOTTOM_RIGHT"] as const
+
+/**
+ * 그림 효과 — 깃발에 적힌 것만 그림자(1)·네온(2)·부드러운 가장자리(4)·반사(8) 차례로 있고 길이가 저마다 다르다. 다 지나야 기준 크기가 나온다.
+ * 네온·반사와 RGB 가 아닌 색은 코퍼스에 없어 지나가기만 한다
+ */
+function pictureEffectsXml(p: Cur): string {
+  const flags = p.u32(), f = (): string => num6(p.f32())
+  /** 색: 종류, 값(RGB·CMYK·번호는 4바이트, scRGB·HSL 은 12바이트), 8바이트짜리 색 효과들 */
+  const effectsColor = (): string => {
+    const type = p.u32(), v = p.u32()
+    if (type > 4) p.skip(8)
+    p.skip(8 * p.u32())
+    return type ? "" : el("hp:effectsColor", [["type", "RGB"], ["schemeIdx", -1], ["systemIdx", -1], ["presetIdx", -1]], el("hp:rgb", [["r", bits(v, 16, 8)], ["g", bits(v, 8, 8)], ["b", bits(v, 0, 8)]]))
+  }
+  let xml = ""
+  if (flags & 1) {
+    const attrs: Array<[string, string | number]> = [["style", pick(["OUTSIDE", "INSIDE"], p.u32())], ["alpha", f()], ["radius", f()], ["direction", f()], ["distance", f()],
+      ["alignStyle", pick(ALIGN_STYLES, p.u32())]]
+    const skew = el("hp:skew", [["x", f()], ["y", f()]]), scale = el("hp:scale", [["x", f()], ["y", f()]])
+    attrs.push(["rotationStyle", p.u32()])
+    const c = effectsColor()
+    if (c) xml += el("hp:shadow", attrs, skew + scale + c)
+  }
+  if (flags & 2) { p.skip(8); effectsColor() }
+  if (flags & 4) xml += el("hp:softEdge", [["radius", f()]])
+  if (flags & 8) p.skip(56)
+  return xml ? `<hp:effects>${xml}</hp:effects>` : "<hp:effects/>"
+}
+
 /** 개체 하나 — 개체 공통 속성(o)이 없으면 묶음 안 자식 */
 function shapeXml(comp: RecNode, o: ObjCommon | null, description: string, ctx: ConvertContext, caption: string): string {
   const k = readComponent(comp)
@@ -162,16 +192,15 @@ function shapeXml(comp: RecNode, o: ObjCommon | null, description: string, ctx: 
     const contrast = p.i8(), bright = p.i8(), effect = p.u8(), binId = p.u16()
     p.u8()
     const instId = p.u32()
-    p.skip(4)
-    const dimW = p.u32(), dimH = p.u32()
-    const alpha = p.rest >= 1 ? p.d[p.d.length - 1] : 0
+    const effects = pictureEffectsXml(p)
+    const dimW = p.u32(), dimH = p.u32(), alpha = p.u8()
     const img = el("hc:img", [["binaryItemIDRef", binId ? ctx.binRef(binId) : ""], ["bright", bright], ["contrast", contrast],
       ["effect", pick(["REAL_PIC", "GRAY_SCALE", "BLACK_WHITE", "PATTERN8x8"], effect)], ["alpha", alpha]])
     const rect = `<hp:imgRect>${[0, 1, 2, 3].map(i => el(`hc:pt${i}`, [["x", xs[i]], ["y", ys[i]]])).join("")}</hp:imgRect>`
     return el("hp:pic", [...head, ["href", href], ["groupLevel", k.groupLevel], ["instid", instId], ["reverse", 0]],
       common + img + border + rect + el("hp:imgClip", [["left", cl], ["right", cr], ["top", ct], ["bottom", cb]])
       + el("hp:inMargin", [["left", m[0]], ["right", m[1]], ["top", m[2]], ["bottom", m[3]]]) + el("hp:imgDim", [["dimwidth", dimW], ["dimheight", dimH]])
-      + "<hp:effects/>" + tail)
+      + effects + tail)
   }
 
   if (k.kind === "$ole") return oleXml(comp, k, head, common, o, caption, comment, ctx)

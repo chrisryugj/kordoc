@@ -11,8 +11,8 @@ import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
-import { nextParaNumber, type NumberCounters } from "./para-number.js"
-import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, paraHeadAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
+import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
+import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
@@ -225,19 +225,17 @@ function lineNaturalWidth(m: ParaModel, styles: RenderStyles, start: number, end
   return { text, obj }
 }
 
-/** numText: 문단 번호 머리 글("1."·"가)") — 글머리표처럼 첫 줄 앞에 그리고 그만큼 들인다 */
-function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[] {
+/** bu: 문단 머리(글머리표·번호 "1."·"가)") — 첫 줄 앞에 그리고 그만큼 들인다 */
+function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[] {
   const align = (m.paraPrId != null ? styles.paraAlign.get(m.paraPrId) : undefined) ?? "JUSTIFY"
   const geom = m.paraPrId != null ? styles.paraGeom.get(m.paraPrId) : undefined
-  const hang = geom && geom.marginIntent < 0 ? -geom.marginIntent : 0
   // 줄 앞머리 — 한컴 lineseg 의 horzpos·horzsize 는 첫 줄 들여쓰기(양수 intent)·둘째 줄부터의 내어쓰기(음수 intent)·글머리표를 빼지 않는다
   // (들여쓰기 문단 645개·내어쓰기 문단 수천 개 전부 horzpos = 왼쪽 여백). 글은 그만큼 들어가서 시작하고, 양쪽 정렬도 남는 폭에 맞춘다.
   // 글머리표는 autoIndent 면 둘째 줄부터도 들인다
-  const bu = geom?.bullet ?? (numText && geom?.number ? { ch: numText, ...geom.number } : undefined)
   const firstPr = m.chars.find(c => c.ch !== "")?.prId ?? null
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : firstPr != null ? styles.charPr.get(firstPr) : undefined) ?? DEFAULT_CHAR
-  const headW = bu?.useInstWidth === false ? [...bu.ch].reduce((w, ch) => w + glyphWidth(ch, bst, ch === "\u00ad").w, 0) : bu ? measureTextWidth(bu.ch, bst.height, bst.ratio, { spacingPct: bst.spacing, faceClass: faceClassOf(bst.face) }) : 0
-  const bulletW = bu ? paraHeadAdvance(bu, bst.height, headW) : 0
+  const head = bu ? paraHeadWidth(bu, bst) : undefined
+  const leads = lineLeads(geom?.marginIntent ?? 0, bu, head?.w ?? 0)
   const plans: LinePlan[] = []
   // 탭 앞 x 에는 글자처럼 취급하는 개체 폭(바깥 여백 좌우 포함)도 든다 — reflow 와 같다. 빼면 내어쓰기 자동 탭이 개체 폭만큼 더 길어진다
   // (한컴 PDF: 체크칸 사각형 978 뒤 "KZ⇥Kazakhstan" 의 탭이 내어쓰기 위치에 선다 — 빼고 재면 9.6pt 오른쪽)
@@ -249,8 +247,8 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     const end = i + 1 < m.segs.length ? m.segs[i + 1].textpos : Math.max(m.chars.length, start)
     // 탭 해석 — 자연폭으로 정지점을 잡고, 마지막 탭까지는 스케일 없이 고정폭으로 둔다
     const tabs = new Map<number, number>()
-    const lead = i === 0 ? Math.max(geom?.marginIntent ?? 0, 0) + bulletW : hang + (bu?.autoIndent ? bulletW : 0)
-    let x = (i === 0 ? Math.max(geom?.marginIntent ?? 0, 0) : hang) + (i === 0 || bu?.autoIndent ? bulletW : 0) // 첫 줄은 들여쓰기(양수 intent)만큼 들어가서 시작
+    const lead = i === 0 ? leads.first : leads.cont
+    let x = lead // 첫 줄은 들여쓰기(양수 intent)만큼 들어가서 시작
     let fixedTo = start
     let fixedW = 0
     for (let k = start; k < end && k < m.chars.length; k++) {
@@ -334,7 +332,7 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     }
     if (!Number.isFinite(scale) || scale <= 0) scale = 1
     scale = Math.min(4, Math.max(0.25, scale))
-    plans.push({ seg, xoff: xoff + lead, scale, spaceAdd, spFrom: spaceFrom, ...(charAdd ? { charAdd } : {}), start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: bulletW, prId: bu.charPrId ?? firstPr } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, scale, spaceAdd, spFrom: spaceFrom, ...(charAdd ? { charAdd } : {}), start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr } } : {}) })
   }
   return plans
 }
@@ -362,7 +360,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.fillPageFields?.(p, segPages?.[0] ?? ctx.page)
   const m = buildPara(p)
-  const numText = nextParaNumber(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined)
+  const head = nextParaHead(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined, p)
   if (m.segs.length === 0) {
     // 조판 캐시 없는 문단 — 개체만이라도 문단 원점에 배치. 텍스트는 무음 생략 금지
     if (m.chars.some(c => c.ch !== "")) {
@@ -374,7 +372,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     }
     return
   }
-  const plans = planLines(m, ctx.styles, numText)
+  const plans = planLines(m, ctx.styles, head)
   const baseV = m.segs[0].vertpos
 
   // 문단 region — 실문자가 있는 문단만. 줄(lineseg) 영역의 페이지별 합집합, 페이지가 바뀌면 조각을 나눈다.

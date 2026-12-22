@@ -9,6 +9,7 @@
 import { CHAR_NORMAL, PARA_NORMAL, escapeXml } from "./gen-ids.js"
 import { CONVERT_MAP, MIDDLE_CONVERT_MAP } from "./equation.js"
 import { measureEquation } from "./equation-metrics.js"
+import { nameTable } from "../shared/name-table.js"
 
 // 비신뢰 입력 가드 — markdownToHwpx는 MCP/CLI로 임의 입력을 받는다 (리뷰 #39 ·2).
 const MAX_EQUATION_SOURCE = 10_000
@@ -16,7 +17,7 @@ const MAX_GROUP_DEPTH = 64
 
 // LaTeX 명령 → EqEdit 토큰. 값은 반드시 읽기 맵(CONVERT_MAP)이 같은 LaTeX로
 // 되돌리는 토큰이어야 한다 (왕복 테스트가 전 항목 검증 — 리뷰 #39 ·3).
-export const COMMAND_MAP: Record<string, string> = {
+export const COMMAND_MAP: Record<string, string> = nameTable({
   // 읽기 맵의 소문자 별칭(therefore·because, #148)이 역인덱스의 이름 일치로 정준형을 빼앗지 않게 대문자를 명시
   therefore: "THEREFORE",
   because: "BECAUSE",
@@ -104,7 +105,7 @@ export const COMMAND_MAP: Record<string, string> = {
   // 없으면 따옴표 폴백 "perp"·"square" 로 글자가 찍혔다(시험지 수식 생성 왕복)
   perp: "BOT",
   square: "□",
-}
+})
 
 /**
  * EqEdit 함수 키워드 — 렌더러가 로만체 함수명으로 아는 어휘. 되읽기(hmlToLatex)가
@@ -149,7 +150,7 @@ const EQEDIT_FUNCTIONS = new Set([
 
 // 악센트도 왕복 정합: 값 토큰을 hmlToLatex가 되돌린 명령이 다시 이 맵의 키여야
 // 한다 (bar → \overline → bar 고정점. overrightarrow는 vec의 되읽기 별칭).
-export const ACCENT_COMMANDS: Record<string, string> = {
+export const ACCENT_COMMANDS: Record<string, string> = nameTable({
   bar: "bar",
   overline: "bar",
   vec: "vec",
@@ -163,7 +164,7 @@ export const ACCENT_COMMANDS: Record<string, string> = {
   underline: "under",
   // 네모 상자 — 빈칸 문제의 ㈎·㈏ 칸(시험지 해설). 없으면 "boxed" 글자로 찍혔다
   boxed: "BOX",
-}
+})
 
 // EqEdit이 명령으로 해석하는 어휘 = 읽기 맵 키 + 구조 키워드. 첨자/위첨자의
 // 리터럴 단어가 이와 충돌하면 따옴표 보호 (T_{int}의 int가 ∫로 렌더되는 것 방지).

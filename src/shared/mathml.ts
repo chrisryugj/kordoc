@@ -8,15 +8,16 @@
  */
 import { ACCENT_MAP, FUNC_NAMES, NARY_MAP } from "../docx/equation.js"
 import { elementChildren, markDepthCut, MAX_XML_DEPTH } from "./xml.js"
+import { nameTable } from "./name-table.js"
 
 export const MATHML_NS = "http://www.w3.org/1998/Math/MathML"
 
 /** 띄어 쓴 악센트 글자(mover·munder 의 mo) → 명령. 결합 문자는 DOCX 표(ACCENT_MAP)를 같이 쓴다 */
-const SPACING_ACCENTS: Record<string, string> = {
+const SPACING_ACCENTS: Record<string, string> = nameTable({
   "^": "\\hat", "ˆ": "\\hat", "~": "\\tilde", "˜": "\\tilde", "¯": "\\bar", "‾": "\\overline", "˙": "\\dot", "¨": "\\ddot",
   "ˇ": "\\check", "˘": "\\breve", "´": "\\acute", "`": "\\grave", "→": "\\vec", "⃗": "\\vec",
-}
-const UNDER_ACCENTS: Record<string, string> = { "_": "\\underline", "̲": "\\underline", "‾": "\\underline", "¯": "\\underline" }
+})
+const UNDER_ACCENTS: Record<string, string> = nameTable({ "_": "\\underline", "̲": "\\underline", "‾": "\\underline", "¯": "\\underline" })
 
 /** 수식 글자(LaTeX 문법이 아니라 글자): # % & { } \ 를 글자로 */
 function literal(s: string): string {

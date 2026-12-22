@@ -24,6 +24,7 @@ import {
   elementChildren as eachChild,
   markDepthCut,
 } from "../shared/xml.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** <m:r> 내부 <m:t> 텍스트 집계. 원문 글자는 LaTeX 문법이 아니라 글자다 */
 function runToLatex(r: Element): string {
@@ -79,7 +80,7 @@ export const FUNC_NAMES = new Set([
 ])
 
 /** acc/char → LaTeX accent */
-export const ACCENT_MAP: Record<string, string> = {
+export const ACCENT_MAP: Record<string, string> = nameTable({
   "̂": "\\hat",           // U+0302 COMBINING CIRCUMFLEX
   "̃": "\\tilde",         // U+0303
   "̄": "\\bar",           // U+0304
@@ -91,10 +92,10 @@ export const ACCENT_MAP: Record<string, string> = {
   "̌": "\\check",         // U+030C
   "⃗": "\\vec",           // U+20D7 COMBINING RIGHT ARROW ABOVE
   "→": "\\vec",
-}
+})
 
 /** n-ary 연산자 (m:nary) chr → LaTeX */
-export const NARY_MAP: Record<string, string> = {
+export const NARY_MAP: Record<string, string> = nameTable({
   "∑": "\\sum",
   "∏": "\\prod",
   "∐": "\\coprod",
@@ -109,7 +110,7 @@ export const NARY_MAP: Record<string, string> = {
   "⨁": "\\bigoplus",
   "⨂": "\\bigotimes",
   "⨀": "\\bigodot",
-}
+})
 
 /** 한 글자 속성(ST_Char: m:begChr·m:endChr·m:sepChr·m:chr 의 m:val): 첫 글자만 쓴다. 속성이 없으면 null.
  *  긴 글을 그대로 쓰면 구분자가 항목마다 되풀이돼 1.7KB DOCX 가 990만 자, 2.6KB 가 3GB 를 넘었다 */

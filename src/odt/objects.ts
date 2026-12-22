@@ -6,14 +6,15 @@ import { depthCutWarning, elementChildren } from "../shared/xml.js"
 import { MAX_COLS } from "../table/builder.js"
 import type { ParseWarning } from "../types.js"
 import { CHART, child, DRAW, integer, literal, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
+import { nameTable } from "../shared/name-table.js"
 
 // ─── 차트 ────────────────────────────────────────
 
 /** chart:class 값 → 캡션 종류 이름(DrawingML 차트 표와 같은 낱말) */
-const CHART_KIND_LABEL: Record<string, string> = {
+const CHART_KIND_LABEL: Record<string, string> = nameTable({
   bar: "막대형", line: "꺾은선형", area: "영역형", circle: "원형", ring: "도넛형", scatter: "분산형",
   radar: "방사형", "filled-radar": "방사형", bubble: "거품형", stock: "주식형", surface: "표면형",
-}
+})
 /** DrawingML 에 3차원 꼴이 있는 종류(bar3DChart·line3DChart·pie3DChart·area3DChart·surface3DChart) */
 const THREE_D_KINDS = new Set(["bar", "line", "circle", "area", "surface"])
 

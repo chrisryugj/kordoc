@@ -20,6 +20,7 @@
 
 import { HU_PER_MM } from "./geometry.js"
 import { stripXmlIllegal } from "./gen-ids.js"
+import { nameTable } from "../shared/name-table.js"
 
 const XML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" }
 const xmlEscape = (s: string): string => stripXmlIllegal(s).replace(/[&<>]/g, c => XML_ESC[c])
@@ -61,7 +62,7 @@ const CHART_TYPES: Record<number, ChartTypeSpec> = {
   19: { el: "area3DChart", grp: "stacked" },
 }
 
-const CHART_ALIAS: Record<string, number> = {
+const CHART_ALIAS: Record<string, number> = nameTable({
   column: 0, col: 0, 세로막대: 0, 막대: 0,
   column_stacked: 1, 세로막대_누적: 1,
   line: 2, 선: 2, 꺾은선: 2,
@@ -76,7 +77,7 @@ const CHART_ALIAS: Record<string, number> = {
   radar: 11, 방사형: 11,
   bar3d: 12, column3d: 12,
   pie3d: 16,
-}
+})
 
 function chartSpec(t: string | undefined): ChartTypeSpec {
   if (!t) return CHART_TYPES[0]

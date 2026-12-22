@@ -18,6 +18,7 @@ import { topLevelParagraphs, markerClass } from "../roundtrip/structure-edit.js"
 import { mapPuaText } from "../shared/pua.js"
 import { escapeTextXml } from "./gen-ids.js"
 import { isColorEmphasis } from "./styles.js"
+import { nameTable } from "../shared/name-table.js"
 
 // ─── XML 원자 ─────────────────────────────────────────
 
@@ -73,7 +74,7 @@ export function removeElements(xml: string, names: string[]): string {
   return splices.length ? applySplices(xml, splices) : xml
 }
 
-const ENTITY: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'" }
+const ENTITY: Record<string, string> = nameTable({ lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'" })
 function decodeXml(s: string): string {
   return s.replace(/&(#x[0-9a-f]{1,8}|#\d{1,10}|\w{1,10});/gi, (m, e: string) => {
     if (e[0] !== "#") return ENTITY[e] ?? m
@@ -92,7 +93,7 @@ interface RunPart { name: string; el: El; toks: Tok[] }
 interface Run { charPr: string; el: El; parts: RunPart[] }
 export interface ParaModel { el: El; runs: Run[] }
 
-const INLINE_CH: Record<string, string> = { tab: "\t", fwSpace: " ", nbSpace: " ", lineBreak: "\n", hyphen: "-" }
+const INLINE_CH: Record<string, string> = nameTable({ tab: "\t", fwSpace: " ", nbSpace: " ", lineBreak: "\n", hyphen: "-" })
 
 export function parsePara(xml: string, p: El): ParaModel {
   const runs: Run[] = []
@@ -127,9 +128,9 @@ export function paraPlain(m: ParaModel): string {
  * 부호 부류 → 역할. 부류는 패치의 같은 부호 문단 복제(structure-edit markerClass)와 같은 갈래를 쓴다 —
  * 견본 고쳐 쓰기(patch)와 견본으로 새로 쓰기(generate --template)가 같은 문단을 같은 부호로 본다.
  */
-const FAMILY_ROLE: Record<string, RoleKey> = {
+const FAMILY_ROLE: Record<string, RoleKey> = nameTable({
   "□": "L0", "■": "L0", "○": "L1", "●": "L1", "-": "L2", "▪": "L2", "ㆍ": "L3", "▸": "L3", "※": "ref",
-}
+})
 /** markerClass 갈래 밖의 소제목 부호 — 기호(\p{S})와 여는 괄호 【〔〈《. ( [ 「 “ 는 본문 첫 글자로 흔해 뺀다 */
 const SYM_EXTRA = /^(?:\p{S}|[【〔〈《])$/u
 /** 제목 밑 부제 "- … -" — 줄표 항목이 아니다 */

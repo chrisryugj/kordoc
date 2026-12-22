@@ -18,6 +18,7 @@
  */
 
 import { HANCOM_FALLBACK_W, fontWidthFn, hasFontMetrics, isHalfwidthForm } from "./font-metrics.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** ASCII 0x20~0x7E advance (em×1000). 0x20은 useFontSpace=1일 때의 글꼴값(300) */
 const ASCII_W = [
@@ -111,9 +112,9 @@ export function syntheticBoldEm(face: string | null | undefined, hft = false): n
 }
 
 /** 한컴 글꼴의 영문 이름 → 한글 이름(같은 글꼴). 한컴 PDF 에 같은 이름으로 박히고 폭도 같다(Haansoft Batang 괄호 0.5em = 한컴바탕) */
-const REFLOW_FACE_ALIAS: Record<string, string> = {
+const REFLOW_FACE_ALIAS: Record<string, string> = nameTable({
   "Haansoft Batang": "한컴바탕", "Haansoft Dotum": "한컴돋움", "HCR Batang": "함초롬바탕", "HCR Dotum": "함초롬돋움",
-}
+})
 
 /**
  * reflow(조판 캐시 없는 문단) 폭 클래스 — 실측 폭표·고정폭은 faceClassOf 와 같고, 폭표 없는 한글 글꼴은 'cjk'(한글 1em).

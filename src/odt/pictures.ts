@@ -7,22 +7,23 @@ import { pushCapped } from "../shared/warning-cap.js"
 import type { ExtractedImage, ParseWarning } from "../types.js"
 import { isScriptedSvg, partExtension } from "../utils.js"
 import { child, DRAW, literal, packagePath, SVG, XLINK } from "./common.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 그림 확장자 → MIME (DOCX 그림 표와 같은 형식에 WebP) */
-export const IMAGE_MIME_BY_EXT: Record<string, string> = {
+export const IMAGE_MIME_BY_EXT: Record<string, string> = nameTable({
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
   tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml", webp: "image/webp",
-}
+})
 /** manifest:media-type → MIME. 확장자 없는 그림 파트를 형식으로 가린다 */
-const IMAGE_MIME_BY_TYPE: Record<string, string> = {
+const IMAGE_MIME_BY_TYPE: Record<string, string> = nameTable({
   "image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif", "image/bmp": "image/bmp",
   "image/wmf": "image/wmf", "image/x-wmf": "image/wmf", "image/emf": "image/emf", "image/x-emf": "image/emf",
   "image/tiff": "image/tiff", "image/svg+xml": "image/svg+xml", "image/webp": "image/webp",
-}
-const EXT_BY_MIME: Record<string, string> = {
+})
+const EXT_BY_MIME: Record<string, string> = nameTable({
   "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/bmp": "bmp", "image/wmf": "wmf", "image/emf": "emf",
   "image/tiff": "tif", "image/svg+xml": "svg", "image/webp": "webp",
-}
+})
 
 /** 미리 푼 그림 파트. error 가 있으면 쓸 수 없는 파트(없음·그림 아님·풀기 실패)이고 그 까닭이다 */
 export interface OdtPicture { mimeType: string; ext: string; data?: Uint8Array; error?: string }

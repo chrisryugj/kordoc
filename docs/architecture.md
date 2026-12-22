@@ -210,6 +210,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/shared/chart-xml.ts` | DrawingML 차트(c:chartSpace) → 캡션 달린 표(항목 열 + 계열 열, 값 캐시 기준), SmartArt 데이터 → 중첩 목록. PPTX·DOCX·XLSX·HWPX(`Chart/chartN.xml`)·HWP(OLE 안 OOXML 차트, `hwp5/ole-chart.ts`) 공용. 재현율은 `bench/chart-recall.mjs` |
 | `src/shared/mathml.ts` | 표현 MathML(W3C MathML 3.0 3장 요소) → LaTeX. ODT 수식 개체(`Object N/content.xml` 의 math)를 DOCX 수식과 같은 `$…$`·`$$…$$` 로. semantics 의 annotation 은 읽지 않고, 큰 연산자·함수 이름·악센트 표는 docx/equation.ts 와 같이 씀, 깊이 상한에서 안쪽을 버리고 PARTIAL_PARSE |
 | `src/shared/read-lines.ts` | NDJSON 한 줄씩 읽기 `readLines`: \n(0x0A) 바이트로만 자르고 상한을 넘은 줄은 `tooLarge`. parse-worker protocol 1·2 와 render-worker 의 요청, `kordoc serve` 가 받는 워커 응답 공용(node:readline 은 U+2028·U+2029 에서도 줄을 나눈다) |
+| `src/shared/name-table.ts` | 문서·사용자가 적은 이름(글꼴·번호 형식·엔티티·LaTeX 명령·확장자 등)으로 찾는 표 `nameTable`: 프로토타입 없는 객체라 "constructor"·"toString" 이 내장 함수로 읽히지 않는다. 이름으로 찾는 새 표는 이것이나 Map 으로 만든다 |
 | `src/shared/warning-cap.ts` | 반복 경고 상한 `pushCapped`(XLSX·XLS·PPT·PPTX·DOCX·ODT·HWPX·HWP·HWP3 그림 경고와 HWPX 건너뛴 도형): 같은 경고 목록(문서 하나)에서 같은 머리·코드·사유는 처음 10건만 싣고 그 뒤는 그 자리 요약 한 줄("<머리> 경고 N건 생략 (같은 사유: …)")의 수만 늘린다. 머리마다 사유가 20가지를 넘으면 나머지는 "그 밖 사유" 한 줄 |
 | `src/page-range.ts` | 페이지 범위 문자열 파싱 (`"1-3,5"` → `Set<number>`). `firstPages` 는 쪽 수를 모를 때 작은 번호부터 n 쪽(MCP render_document 가 응답에 담을 쪽만 렌더) |
 | `src/page-markdown.ts` | 페이지별 마크다운 사영 (#68) — `IRBlock.pageNumber` 로 갈라 페이지마다 `blocksToMarkdown()`. `parse()` 가 `ParseSuccess.pages` 로 붙인다 |

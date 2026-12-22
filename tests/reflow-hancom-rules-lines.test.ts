@@ -104,7 +104,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(T.hancomCharWidth("·", 1000, 100, 0, kp), 452)
   })
   it("문단 번호 — 수준별로 문서 순서대로 세고, 머리 글 폭 + 간격만큼 좁게 채운다", async () => {
-    const { nextParaNumber, formatHeadNumber } = await import("../src/render/para-number.js")
+    const { nextParaHead, formatHeadNumber } = await import("../src/render/para-number.js")
     const { DEFAULT_PARA_GEOM: DEFAULT_GEOM } = await import("../src/render/head-styles.js")
     // 하 다음은 거(가~하를 ㅏ·ㅓ·ㅗ… 차례로, rhwp format_hangul_ganada 와 파서 hangulOrdinal 과 같다. 종전 렌더는 가로 되풀이)
     assert.deepEqual([1, 2, 14, 15, 29].map(n => formatHeadNumber(n, "HANGUL_SYLLABLE")), ["가", "나", "하", "거", "고"])
@@ -118,13 +118,14 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.deepEqual([1, 10, 11].map(n => formatHeadNumber(n, "CIRCLED_IDEOGRAPH")), ["㊀", "㊉", "㊀"])
     assert.deepEqual([1, 3, 10, 11].map(n => formatHeadNumber(n, "DECAGON_CIRCLE")), ["갑", "병", "계", "갑"])
     assert.deepEqual([1, 3, 10, 11].map(n => formatHeadNumber(n, "DECAGON_CIRCLE_HANJA")), ["甲", "丙", "癸", "甲"])
-    const heads = new Map([[1, { text: "^1.", format: "DIGIT", start: 1 }], [2, { text: "^1.^2)", format: "HANGUL_SYLLABLE", start: 1 }]])
-    const g = (level: number) => ({ ...DEFAULT_GEOM, number: { id: "1", level, heads, offset: 50, offsetPct: true, autoIndent: true } })
+    const look = { offset: 50, offsetPct: true, autoIndent: true, widthAdjust: 0 }, para = {} as Element
+    const heads = new Map([[1, { text: "^1.", format: "DIGIT", start: 1, ...look }], [2, { text: "^1.^2)", format: "HANGUL_SYLLABLE", start: 1, ...look }]])
+    const g = (level: number) => ({ ...DEFAULT_GEOM, number: { id: "1", level, heads } })
     const c = new Map()
-    assert.deepEqual([g(1), g(2), g(2), g(1), g(2)].map(x => nextParaNumber(c, x)), ["1.", "1.가)", "1.나)", "2.", "2.가)"])
+    assert.deepEqual([g(1), g(2), g(2), g(1), g(2)].map(x => nextParaHead(c, x, para)?.ch), ["1.", "1.가)", "1.나)", "2.", "2.가)"])
     // 수준 숫자 없는 ^ 는 찍지 않는다 — 머리 "^  □" 는 "  □"
-    const lone = new Map([[1, { text: "^  □", format: "DIGIT", start: 1 }]])
-    assert.equal(nextParaNumber(new Map(), { ...DEFAULT_GEOM, number: { id: "2", level: 1, heads: lone, offset: 50, offsetPct: true, autoIndent: true } }), "  □")
+    const lone = new Map([[1, { text: "^  □", format: "DIGIT", start: 1, ...look }]])
+    assert.equal(nextParaHead(new Map(), { ...DEFAULT_GEOM, number: { id: "2", level: 1, heads: lone } }, para)?.ch, "  □")
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:heading type="NUMBER" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/></hh:paraPr></hh:paraProperties>`)
       .replace("<hh:charProperties>", `<hh:numberings itemCnt="1"><hh:numbering id="1" start="0"><hh:paraHead start="1" level="1" autoIndent="1" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295">가^1</hh:paraHead></hh:numbering></hh:numberings><hh:charProperties>`)
     // 머리 "가1" — 바탕 한글 1000 + 숫자 + 간격 500 → 첫 줄과 둘째 줄 모두 42자 미만
