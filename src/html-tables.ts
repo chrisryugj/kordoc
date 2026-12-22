@@ -7,7 +7,8 @@
 const TABLE_TAG = /(<\/?(?:table|tr|th|td)\b[^>]*>)/i
 /** kordoc 이 칸에 넣는 그림 태그의 정확한 꼴(print/renderer SAFE_RAW_TAG 와 같다) — 문서 글의 `\<img onerror=…>` 는 여기 안 걸려 이스케이프된다 */
 const KORDOC_IMG = String.raw`<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.(?:png|jpe?g|gif|webp|bmp)" alt="image">`
-const KEEP_TAG = new RegExp(String.raw`((?<!\\)<br>|(?<!\\)<\/?(?:u|sup|sub)>|(?<!\\)${KORDOC_IMG})`, "i")
+/** 앞 역슬래시가 짝수 개인 태그만(CELL_BR 과 같다): "C:\\<br>" 의 <br> 은 줄바꿈이고 "\<br>" 은 글자다 */
+const KEEP_TAG = new RegExp(String.raw`(<(?<=(?<!\\)(?:\\\\)*<)(?:br>|\/?(?:u|sup|sub)>|${KORDOC_IMG.slice(1)}))`, "i")
 
 const escapeText = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
@@ -20,7 +21,7 @@ function pipeCellToHtml(cell: string): string {
     .split(KEEP_TAG)
     .map((part, i) => i % 2 ? part : part
       .split(/(?<!\\)<(https?:\/\/[^\s<>]*)>/i)
-      .map((seg, k) => escapeText(k % 2 ? seg.replace(/\\\|/g, "|") : seg.replace(/\\([\\`*_{}[\]()#+\-.!|~<>$])/g, "$1")))
+      .map((seg, k) => escapeText(k % 2 ? seg.replace(/\\\|/g, "|") : seg.replace(/\\([\\`*_{}[\]()#+\-.!|~<>$=&])/g, "$1")))
       .join(""))
     .join("")
 }

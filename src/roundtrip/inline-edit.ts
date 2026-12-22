@@ -9,6 +9,7 @@
  */
 
 import { unescapeItemHead } from "./markdown-units.js"
+import { GFM_ESCAPED } from "../table/md-escape.js"
 import { paraTText, buildRangeSplices, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, type ScanParagraph, type SpliceEdit } from "./source-map.js"
 
 interface Tok {
@@ -23,7 +24,7 @@ interface Tok {
   code?: boolean
 }
 
-const ESCAPABLE = new Set(["~", "*", "_", "`", "|", "#", "<", "$", "\\", ">", "-", "="])
+const ESCAPABLE = new Set(GFM_ESCAPED)
 const isWs = (c: string | undefined): boolean => c !== undefined && /\s/.test(c)
 
 /** 서식 비트 — 강조 표지(parseEmphasis kinds)와 첨자 태그(styledInline) */

@@ -11,6 +11,7 @@
 
 import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
@@ -145,7 +146,7 @@ function htmlCellRuns(text: string, charPr: number): string {
 }
 
 function markdownCellLines(text: string): string[] {
-  return text.split(/<br\s*\/?>/i).map((seg) => {
+  return text.split(CELL_BR).map((seg) => {
     // 평문은 인라인 파서의 모든 전처리·강조·링크 패턴과 무관하다.
     if (!/[\\`*_!\[<~\x00]/.test(seg)) return seg.trim()
     return parseInlineMarkdown(seg.replace(IMAGE_RE, "")).map((span) => span.text).join("").trim()
@@ -363,7 +364,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
     const map = style ? (id: number) => (id === CHAR_NORMAL ? style.charPr : id === CHAR_BOLD ? style.boldCharPr : id) : undefined
     const charPr = style ? style.charPr : CHAR_NORMAL
     return rows.map((row) => {
-      const runs = generateRuns(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(/<br\s*\/?>/gi, " "), CHAR_NORMAL, map)
+      const runs = generateRuns(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(CELL_BR, " "), CHAR_NORMAL, map)
       return `<hp:p paraPrIDRef="0" styleIDRef="0">${runs || `<hp:run charPrIDRef="${charPr}"><hp:t></hp:t></hp:run>`}</hp:p>`
     }).join("")
   }
@@ -441,7 +442,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
       // <br>은 kordoc GFM 셀 규약(파서가 셀 내 개행을 <br>로 방출) — 문단 분리로 복원.
       // 셀 안 이미지 참조는 placeholder <hp:pic>로 보존 (v4.0.5 — alt 텍스트 각인이
       // 이미지 열을 빈 열로 만들어 재파싱 후행 열 트림을 유발하던 결함)
-      const p = cell.split(/<br\s*\/?>/i).map((seg) => {
+      const p = cell.split(CELL_BR).map((seg) => {
         let picRuns = ""
         if (images) {
           const { text: rest, urls } = splitImageRefs(seg)

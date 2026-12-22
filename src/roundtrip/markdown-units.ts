@@ -10,6 +10,7 @@
 
 import type { IRTable } from "../types.js"
 import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
+import { CELL_BR, GFM_UNESCAPE } from "../table/md-escape.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
 import { clampSpan } from "../hwpx/parser-shared.js"
 import { normalizedSimilarity, similarityCost } from "../diff/text-diff.js"
@@ -309,9 +310,15 @@ export function normForMatch(text: string): string {
   return sanitizeText(unescapeItemHead(text).replace(/\\\$/g, "$").replace(/\\(?=<\/?(?:u|sup|sub)>)/g, "")).replace(/\s+/g, " ").trim()
 }
 
+/** 비교용 마크다운: 파서는 홑 물결을 \~, 문자 참조 모양 글을 \&copy;, 줄 끝 역슬래시를 \\ 로 내보내지만(escapeGfm) 편집자나 옛 판이 이스케이프
+ *  없이 쓴 것도 같은 글이다 (홑 ~ 는 취소선이 아님). HTML 표 칸의 \ 는 이스케이프가 아니라 글자다 */
+export function looseRaw(raw: string): string {
+  return raw.startsWith("<table") ? raw : raw.replace(/\\([~&])/g, "$1").replace(/\\\\(?=\n|$|<br| \|)/g, "\\")
+}
+
 /** 편집된 마크다운 텍스트 → 평문 (escapeGfm 역변환 — \| \# \< \$ \\ 포함, 없으면 hp:t 에 백슬래시가 샌다) */
 export function unescapeGfm(text: string): string {
-  return unescapeItemHead(text).replace(AUTOLINK, "$1").replace(/\\([~*_`|#<$\\>=-])/g, "$1")
+  return unescapeItemHead(text).replace(AUTOLINK, "$1").replace(GFM_UNESCAPE, "$1")
 }
 
 /** 줄머리 목록 부호 이스케이프 풀기 — builder escapeItemHead 역(공문 "\- 소항목"·"1\) 세부", 목록 항목 글 "\- …") */
@@ -441,7 +448,7 @@ export function parseGfmTable(lines: string[]): string[][] {
 
 /** GFM 셀 텍스트 → 평문 */
 export function unescapeGfmCell(text: string): string {
-  return text.replace(/(?<!\\)<br\s*\/?>/gi, "\n").replace(AUTOLINK, "$1").replace(/\\\|/g, "|").replace(/\\([~*_`#<$\\>=-])/g, "$1")
+  return text.replace(CELL_BR, "\n").replace(AUTOLINK, "$1").replace(GFM_UNESCAPE, "$1")
 }
 
 // ─── HTML 표 — 좌표 추적 렌더 재현 + 파서 ───────────
@@ -613,8 +620,20 @@ export function stripShownHeadMarker(blockText: string, plain: string): string {
   return shown && plain.startsWith(shown + " ") ? plain.slice(shown.length + 1) : plain
 }
 
-/** HTML 셀 inner → 평문 라인 — <br> 분리, <img>/중첩표 토큰 제외, 엔티티 복원(builder escapeHtmlCellText 의 역) */
-export function htmlCellInnerToLines(inner: string): { lines: string[]; hadNonText: boolean; imgSrcs: string[] } {
+/** 원본 HTML 칸(표) 글에 있는 마크다운 표지(\ * ` ~~)를 찾는 정규식. HTML 칸에는 강조 표기를 내지 않으므로 모두 글자다(\$ 는 리터럴 $ 표기라 뺀다) */
+export function literalMarks(html: string): RegExp {
+  const text = html.replace(/<[^<>]*>/g, "")
+  const own = [/\\(?!\$)/, /\*/, /`/, /~(?=~)|(?<=~)~/].filter(re => re.test(text))
+  return new RegExp(own.map(re => re.source).join("|") || "(?!)", "g")
+}
+
+/**
+ * HTML 셀 inner → 평문 라인: <br> 분리, <img>/중첩표 토큰 제외, 엔티티 복원(builder escapeHtmlCellText 의 역).
+ * literal(원본 칸의 literalMarks)을 주면 칸 편집용: 부르는 쪽이 줄을 마크다운으로 읽으므로(styledInline) 글자인 표지와 태그 꼴 글자를 이스케이프해
+ * 넘긴다. 종전엔 병합 칸의 다른 낱말만 고쳐도 가린 이름 "홍**,김**" 의 별표와 "`25년, `26년" 의 따옴표가 사라지고 글이 굵어졌다.
+ * 원본 칸에 없던 표지는 편집자가 쓴 강조라 그대로 두어 서식이 된다
+ */
+export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: string[]; hadNonText: boolean; imgSrcs: string[] } {
   let hadNonText = false
   let work = inner
   const imgSrcs: string[] = []
@@ -640,7 +659,8 @@ export function htmlCellInnerToLines(inner: string): { lines: string[]; hadNonTe
     const text = unescapeHtml(t)
     return gfmUrlEnd(text) === text.length && sanitizeHref(gfmUrlHref(text)) === unescapeHtml(h) ? t : `[${escapeLinkLabel(t)}](${h})`
   })
-  const lines = work.split(/<br\s*\/?>/gi).map(s => unescapeHtml(s).trim()).filter(s => s.length > 0)
+  const asMarkdown = (s: string): string => literal ? s.replace(literal, "\\$&").replace(/&lt;(?=(?:\/?(?:u|sup|sub)|br\s*\/?)&gt;)/gi, "\\&lt;") : s
+  const lines = work.split(/<br\s*\/?>/gi).map(s => unescapeHtml(asMarkdown(s)).trim()).filter(s => s.length > 0)
   return { lines, hadNonText, imgSrcs }
 }
 

@@ -29,6 +29,7 @@ import { escapeLiteralTags } from "../script-tags.js"
 import { similarity } from "../diff/text-diff.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, resolveOcrModels, unreadyOcrModels, type OcrModelSelection } from "./models.js"
 import { ModelFetchGate, withPageTimeout } from "./fetch-gate.js"
+import { ocrPageTimeoutMs } from "./runtime-env.js"
 import { validateOcrOptions } from "./options.js"
 import { chartPlotItems } from "./ocr-chart-axes.js"
 import { splitOcrContactColumns } from "./ocr-contact-columns.js"
@@ -46,7 +47,7 @@ const OCR_RENDER_SCALE = 3
  */
 export const MAX_OCR_PIXELS = 24_000_000
 /** 페이지 하나당 OCR 타임아웃 — det+rec 수십 라인 기준 넉넉히 */
-const PAGE_TIMEOUT_MS = 120_000
+const PAGE_TIMEOUT_MS = ocrPageTimeoutMs(120_000)
 
 export type OcrMode = "builtin" | OcrProvider
 

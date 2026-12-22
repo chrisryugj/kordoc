@@ -15,9 +15,9 @@ import {
   type SectionScan, type ScanCell, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
-  normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
+  looseRaw, normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
   replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, replicateColumnTable,
-  replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables,
+  replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables,
   splitCellNote, type MdUnit, type HtmlRowInfo, type MappedCell,
 } from "./markdown-units.js"
 import { patchTableRows, type InsertCell } from "./table-rows.js"
@@ -26,6 +26,7 @@ import { minimalTextSplices, styledInline, trimStyled, flagsPerChar, restyledKep
 import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
 import { isDatePlaceholder } from "../form/recognize.js"
 import { hasInlineCellBlocks } from "../table/builder.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { clickHereEditSplices } from "../form/click-here.js"
 import { noteEditSplices } from "./note-edit.js"
 import { restructureCellLines } from "./structure-edit.js"
@@ -81,7 +82,7 @@ function patchGfmRowPair(
   }
   let applied = 0
   for (let c = 0; c < origRows[r].length; c++) {
-    if (origRows[r][c] === editedRows[er][c]) continue
+    if (looseRaw(origRows[r][c]) === looseRaw(editedRows[er][c])) continue
     const { gridR, gridC } = replica[r][c]
     // 이미지/플레이스홀더 토큰은 본문 텍스트가 아님 — 변경 불가, 적용 시 제외
     const origTokens = extractCellTokens(origRows[r][c])
@@ -107,7 +108,7 @@ function patchGfmRowPair(
 /** GFM 칸 → 평문 줄: 그림 토큰을 떼고 줄(<br>)마다 강조 표지를 걷어 역이스케이프한다 — 표지는 builder 가 칸 span 서식으로 단
  *  표기라 hp:t 에 쓰면 안 된다 */
 function gfmCellLines(md: string): string[] {
-  return stripCellTokens(md).split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain.trim()).filter(Boolean)
+  return stripCellTokens(md).split(CELL_BR).map(l => styledInline(l).plain.trim()).filter(Boolean)
 }
 
 /** 새 행 칸 줄: gfmCellLines 와 같은 평문 줄과 줄마다 서식 조각 (styledInline) */
@@ -118,7 +119,7 @@ function styledCellLines(lines: string[]): Pick<InsertCell, "lines" | "styles"> 
 
 /** 칸 마크다운 → 줄(<br>·줄바꿈)마다 강조 표지·첨자 태그를 걷은 평문과 서식 비트 (빈 줄 제외) — 새 글 서식과 강조 변경 알림의 줄 단위 */
 export function cellStyledLines(md: string): Array<{ plain: string; segs: string[]; flags: number[] }> {
-  return md.split(/\n|(?<!\\)<br\s*\/?>/i).map(l => styledInline(stripCellTokens(l))).filter(l => l.plain.trim())
+  return md.replace(CELL_BR, "\n").split("\n").map(l => styledInline(stripCellTokens(l))).filter(l => l.plain.trim())
 }
 
 /** 칸 줄의 강조가 바뀌었는데 새 글 서식을 못 맞췄거나(좌표·글자 모양) 바뀐 자리 밖 글의 강조를 바꿨는가 — 부분 적용으로 알린다 */
@@ -182,7 +183,7 @@ function patchGfmTableRows(
       const cells: InsertCell[] = []
       for (const cellMd of editedRows[ei]) {
         if (extractCellTokens(cellMd)) return null
-        cells.push({ ...styledCellLines(stripCellTokens(cellMd).split(/(?<!\\)<br\s*\/?>/i)), colSpan: 1, rowSpan: 1 })
+        cells.push({ ...styledCellLines(stripCellTokens(cellMd).split(CELL_BR)), colSpan: 1, rowSpan: 1 })
       }
       return cells
     },
@@ -265,8 +266,9 @@ function patchHtmlRowPair(
     }
     if (oc.inner === ec.inner) continue
 
-    const origContent = htmlCellInnerToLines(oc.inner)
-    const editedContent = htmlCellInnerToLines(ec.inner)
+    const literal = literalMarks(oc.inner)
+    const origContent = htmlCellInnerToLines(oc.inner, literal)
+    const editedContent = htmlCellInnerToLines(ec.inner, literal)
     if (origContent.hadNonText || editedContent.hadNonText) {
       // 이미지 변경 불가
       if (extractImgTags(oc.inner) !== extractImgTags(ec.inner)) {
@@ -287,7 +289,7 @@ function patchHtmlRowPair(
     // 텍스트 라인 변경 (중첩표/이미지 제외분) — 강조 표지는 걷는다(글자로 박히지 않게, 서식은 applyCellEdit 가 줄마다 맞춘다)
     if (origContent.lines.join("\n") !== editedContent.lines.join("\n")) {
       const newLines = editedContent.lines.map(l => styledInline(l).plain)
-      applied += applyCellEdit(table, scanTable, oc.gridR!, oc.gridC!, newLines, ctx, oc.inner, ec.inner, origContent.lines.length)
+      applied += applyCellEdit(table, scanTable, oc.gridR!, oc.gridC!, newLines, ctx, origContent.lines.join("<br>"), editedContent.lines.join("<br>"), origContent.lines.length)
     }
   }
   return applied
@@ -302,6 +304,8 @@ function patchHtmlTableRows(
   if (replica.length !== table.rows || replica.some((row, r) => row.cells.some(c => c.gridR !== r))) {
     return skip("표 렌더 행과 격자 행 불일치 (병합 소실 행) — 행 추가/삭제 미지원")
   }
+  // 새 행 칸은 견줄 원본 칸이 없어 표 전체에 있던 표지를 글자로 본다
+  const literal = literalMarks(replica.map(row => row.cells.map(c => c.inner).join("\n")).join("\n"))
   const key = (row: HtmlRowInfo) =>
     row.cells.map(c => `${c.colSpan}x${c.rowSpan}:${c.inner}`).join("\u0000")
   return patchTableRows({
@@ -311,7 +315,7 @@ function patchHtmlTableRows(
     editedCells: ei => {
       const cells: InsertCell[] = []
       for (const cell of editedRows[ei].cells) {
-        const content = htmlCellInnerToLines(cell.inner)
+        const content = htmlCellInnerToLines(cell.inner, literal)
         if (content.hadNonText) return null
         // 강조·첨자 표지는 걷어 조각 서식으로 (글자로 쓰면 "<sup>" 가 칸 글에 남았다)
         cells.push({ ...styledCellLines(content.lines), colSpan: cell.colSpan, rowSpan: cell.rowSpan })

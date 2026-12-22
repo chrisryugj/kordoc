@@ -14,7 +14,8 @@
 import { tc, para } from "./gen-gongmun-extra.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
 import { escapeXml, type BorderSide } from "./gen-ids.js"
-import { StyleRegistry } from "./style-registry.js"
+import { StyleRegistry, inlineMapper } from "./style-registry.js"
+import { boxPara, inlinePlain } from "./md-runs.js"
 import { fitOneLine, fitParagraph } from "./fit-line.js"
 import { simulateWrap, measureTextWidth, faceClassForGen } from "./text-metrics.js"
 import { EXTRA_TABLE_ID_BASE } from "./geometry.js"
@@ -344,12 +345,13 @@ export function buildBangchimSummary(text: string, ctx: FrameCtx): { xml: string
   const pad = 566, left = 500
   const avail = w - 2 * pad - left
   const p = reg.para({ align: "JUSTIFY", lineSp: 140, left })
-  const c = reg.char({ font: frame.summaryFont, pt: frame.summaryPt, bold: true })
-  const bodies = text.split("\n").map((l) => l.trim().replace(/^[□■○ㅇ◦●\-–ㆍ·•]\s*/u, "")).filter(Boolean)
+  const base = { font: frame.summaryFont, pt: frame.summaryPt, bold: true }
+  const c = reg.char(base)
+  const bodies = summaryLines(text)
   let lines = 0
-  for (const b of bodies) lines += simulateWrap(b, avail, avail, frame.summaryPt * 100, 100, "keep", { faceClass: faceClassForGen(frame.summaryFont) }).lines
+  for (const b of bodies) lines += simulateWrap(inlinePlain(b), avail, avail, frame.summaryPt * 100, 100, "keep", { faceClass: faceClassForGen(frame.summaryFont) }).lines
   const h = lines * Math.round(frame.summaryPt * 100 * 1.4) + 2 * pad
-  const row = tc({ bf: bf.get({ t: "thick", b: "thick", l: "thick", r: "thick", ...(frame.summaryFill !== "none" ? { fill: frame.summaryFill } : {}) }), row: 0, col: 0, w, h, paras: bodies.map((b) => para(b, p, c)).join(""), name: "__kordoc_summary" })
+  const row = tc({ bf: bf.get({ t: "thick", b: "thick", l: "thick", r: "thick", ...(frame.summaryFill !== "none" ? { fill: frame.summaryFill } : {}) }), row: 0, col: 0, w, h, paras: bodies.map((b) => boxPara(b, p, c, inlineMapper(reg, base))).join(""), name: "__kordoc_summary" })
     .replace('<hp:cellMargin left="141" right="141" top="141" bottom="141"/>', `<hp:cellMargin left="${pad}" right="${pad}" top="${pad}" bottom="${pad}"/>`)
   return { xml: host(ftbl([row], w, h, 1, { bottomGap: 600 }), reg.para({ align: "CENTER", lineSp: 100 }), c), lines }
 }
@@ -458,13 +460,14 @@ export function buildCalloutBox(text: string, kind: "conclusion" | "ref", ctx: F
   const pad = 600
   const avail = w - 282 - 2 * pad
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean)
-  const c = reg.char({ font: st.font, pt: st.pt, ...(st.bold ? { bold: true } : {}) })
+  const base = { font: st.font, pt: st.pt, bold: !!st.bold }
+  const c = reg.char(base)
   const p = reg.para({ align: "JUSTIFY", lineSp: 150, left: pad, right: pad })
   let n = 0
-  for (const l of lines) n += simulateWrap(l, avail, avail, st.pt * 100, 100, "keep", { faceClass: faceClassForGen(st.font) }).lines
+  for (const l of lines) n += simulateWrap(inlinePlain(l), avail, avail, st.pt * 100, 100, "keep", { faceClass: faceClassForGen(st.font) }).lines
   const h = Math.max(1, n) * Math.round(st.pt * 100 * 1.5) + 282 + 400
   const fill = kind === "conclusion" ? "#FFFAEB" : "#F2F2F2"
-  const row = tc({ bf: bf.get({ t: DOT02, b: DOT02, l: DOT02, r: DOT02, fill }), row: 0, col: 0, w, h, paras: lines.map((l) => para(l, p, c)).join(""), name: kind === "conclusion" ? "__kordoc_conclusion" : "__kordoc_refbox" })
+  const row = tc({ bf: bf.get({ t: DOT02, b: DOT02, l: DOT02, r: DOT02, fill }), row: 0, col: 0, w, h, paras: lines.map((l) => boxPara(l, p, c, inlineMapper(reg, base))).join(""), name: kind === "conclusion" ? "__kordoc_conclusion" : "__kordoc_refbox" })
   return host(ftbl([row], w, h, 1, { bottomGap: 400 }), reg.para({ align: "CENTER", lineSp: 100, before: 300 }), c)
 }
 
@@ -489,6 +492,10 @@ export function summaryWarnings(text: string, lines: number): string[] {
   return out
 }
 
+/** 요약 줄: 줄 머리의 부호 하나는 벗긴다. "○○구"·"-3%" 처럼 글의 일부인 것은 둔다 */
+export const summaryLines = (text: string): string[] =>
+  text.split("\n").map((l) => l.trim().replace(/^(?:([▪□■○ㅇ◦●ㆍ·•])(?!\1)|[-–](?!\d))\s*/u, "")).filter(Boolean)
+
 /** 요약박스 문단 좌우 여백(HWPUNIT) — 실측 1000/1000 55% */
 const SUMMARY_PAD = 1000
 
@@ -501,13 +508,14 @@ export function buildSummaryBox(text: string, ctx: FrameCtx): { xml: string; lin
   const p = reg.para({ align: "JUSTIFY", lineSp: 160, left: SUMMARY_PAD, right: SUMMARY_PAD })
   // 요약은 한 문장(쉼표 허용) 3줄 이내 "…하고자 함" — 선두 □·ㅇ·- 부호는 벗긴다. 줄이 넘어오면 호출부가 경고.
   // 문장 꼬리 고아 줄("함" 한 글자)은 자간 축소로 끌어올린다
-  const bodies = text.split("\n").map((l) => l.trim().replace(/^[□■○ㅇ◦●\-–ㆍ·•]\s*/u, "")).filter(Boolean)
+  const bodies = summaryLines(text)
   let lines = 0
   const paras = bodies.map((b) => {
-    const f = fitParagraph(b, frame.summaryFont, frame.summaryPt, avail, avail)
-    const c = reg.char({ font: frame.summaryFont, pt: frame.summaryPt, bold: true, ratio: f?.ratio ?? 100, spacing: f?.spacing ?? 0 })
-    lines += simulateWrap(b, avail * 0.995, avail * 0.995, frame.summaryPt * 100, f?.ratio ?? 100, "keep", { faceClass: faceClassForGen(frame.summaryFont), spacingPct: f?.spacing ?? 0 }).lines
-    return para(b, p, c)
+    const t = inlinePlain(b)
+    const f = fitParagraph(t, frame.summaryFont, frame.summaryPt, avail, avail)
+    const base = { font: frame.summaryFont, pt: frame.summaryPt, bold: true, ratio: f?.ratio ?? 100, spacing: f?.spacing ?? 0 }
+    lines += simulateWrap(t, avail * 0.995, avail * 0.995, frame.summaryPt * 100, f?.ratio ?? 100, "keep", { faceClass: faceClassForGen(frame.summaryFont), spacingPct: f?.spacing ?? 0 }).lines
+    return boxPara(b, p, reg.char(base), inlineMapper(reg, base))
   })
   const h = lines * Math.round(frame.summaryPt * 100 * 1.6) + 280 + 600
   // 바탕 "none" 은 바탕 없음(광진구 보고서), 테두리는 프레임 값(기본 0.4mm)

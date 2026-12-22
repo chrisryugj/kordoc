@@ -11,6 +11,7 @@ import {
 import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { inlineMatches, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
@@ -159,9 +160,9 @@ export function buildPrvText(blocks: MdBlock[]): string {
     let text = b.text || (b.rows ? b.rows.map(r => r.join(" ")).join("\n") : "")
     if (b.type === "code_block" && (b.lang || "").toLowerCase() === "chart") text = "[차트]" // DSL 원문 노출 방지
     else if (b.type === "html_table") text = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
-    // 문단·칸의 <br> 은 줄바꿈이다 — 미리보기 글에 태그 글자로 넣지 않는다 (#250)
-    else if (b.type !== "code_block") text = text.split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(/<br\s*\/?>/gi, "\n"))).join("")
-    if (!text) continue
+    // 문단·칸의 <br> 은 줄바꿈이다. 미리보기 글에 태그 글자로 넣지 않는다 (#250). 강조·이스케이프 표지와 그림도 걷는다(앞 1KB 만 쓰므로 그만큼만 읽는다)
+    else if (b.type !== "code_block") text = inlinePlain(text.slice(0, 4096).replace(MD_IMAGE_REF_RE, "").split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(CELL_BR, "\n"))).join(""))
+    if (!text.trim()) continue
     lines.push(text)
     bytes += text.length * 3
     if (bytes > 1024) break
@@ -577,7 +578,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   // 센티널로 마스킹 — 강조/링크 정규식이 이스케이프된 문자를 델리미터로 오인해
   // 소비하는 것을 차단. span 조립 후 리터럴로 복원한다.
   const literals: string[] = []
-  text = text.replace(/\x00/g, "").replace(/\\([\\`*_{}[\]()#+\-.!|<>~$=])/g, (_, c: string) => {
+  text = text.replace(/\x00/g, "").replace(/\\([\\`*_{}[\]()#+\-.!|<>~$=&])/g, (_, c: string) => {
     literals.push(c)
     return `\x00${literals.length - 1}\x00`  // 인덱스 내장 — 전처리가 일부 구간을 버려도 정렬 유지
   })
@@ -783,8 +784,24 @@ function footnoteXml(note: string, mapCharId?: (id: number) => number): string {
     `</hp:subList></hp:footNote></hp:ctrl>`
 }
 
+/** 글자만 담는 자리(제목 표·띠·목차)와 폭 계산에 쓰는 글: 강조·링크·이스케이프 표지를 걷고 그림은 대체 글로 */
+export function inlinePlain(text: string): string {
+  // 인라인 수식(opt-in) span 은 글자로 나가므로 $…$ 로 되감싼다. 꺼졌을 때와 같은 글
+  return parseInlineMarkdown(text).map((s) => (s.math ? `$${s.text}$` : s.text)).join("")
+}
+
+/** 요약·참고 상자의 문단: 강조·링크·각주·첨자는 본문처럼 넣고 그림만 대체 글로 */
+export function boxPara(text: string, paraPrId: number, charPrId: number, mapCharId: (id: number) => number): string {
+  return `<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${generateRuns(text.replace(MD_IMAGE_REF_RE, "$1"), charPrId, mapCharId)}</hp:p>`
+}
+
+/** 원문 글자 "<br>"(\<br>)의 < 뒤에 두는 표시. 이스케이프를 푼 뒤에도 줄바꿈 태그와 구별된다 */
+const LITERAL_BR = "\uFDD5"
+const markLiteralBr = (text: string): string =>
+  text.includes("\\<") ? text.replace(/\\([\s\S])(?=(br\s*\/?>)?)/gi, (m, c: string, br: string | undefined) => c === "<" && br ? m + LITERAL_BR : m) : text
+
 export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, mapCharId?: (id: number) => number): string {
-  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts, pics: true })
+  const spans = parseInlineMarkdown(markLiteralBr(text), { scripts: inlineDoc?.scripts, pics: true })
   const mapped = (id: number) => (mapCharId ? mapCharId(id) : id)
   const out: string[] = []
   // 연속 동일 href span 묶음을 fieldBegin/fieldEnd ctrl-run으로 감싼다 (extent = anchor)
@@ -821,7 +838,7 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
       continue
     }
     // 문단 안 <br> 은 한 문단 안 줄바꿈(hp:lineBreak)이다. 종전엔 "&lt;br&gt;" 글자로 들어갔다 (#250). 표 칸은 gen-table 이 먼저 문단으로 가른다
-    const body = span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")
+    const body = (span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")).replaceAll(LITERAL_BR, "")
     // 첨자 run 은 표시만 단다. 첨자 글자 모양은 header 가 다 모인 뒤 resolveScriptRuns 가 만든다
     out.push(`<hp:run charPrIDRef="${mapped(charId)}"><hp:t${span.script ? ` ${SCRIPT_RUN_ATTR}="${span.script}"` : ""}>${body}</hp:t></hp:run>`)
   }

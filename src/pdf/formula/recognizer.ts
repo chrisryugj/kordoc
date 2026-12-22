@@ -35,10 +35,12 @@ export interface RecognizeDeps {
 /**
  * 단일 수식 crop 을 LaTeX 로 인식.
  * 입력 frame 은 이미 해당 영역만 잘린 RGBA 이미지이어야 한다 (recognizer 가 resize 수행).
+ * signal 이 꺼지면 다음 토큰을 풀기 전에 멈추고 던진다.
  */
 export async function recognizeFormula(
   deps: RecognizeDeps,
   crop: PixelFrame,
+  signal?: AbortSignal,
 ): Promise<string> {
   const tensor = deitPreprocess(crop, MFR_IMG_SIZE)
   const { ort, encoder, decoder, tokenizer } = deps
@@ -67,6 +69,7 @@ export async function recognizeFormula(
   const tokens: number[] = [MFR_EOS_ID] // decoder_start_token_id
 
   for (let step = 0; step < MFR_MAX_NEW_TOKENS; step++) {
+    signal?.throwIfAborted()
     const seqLen = tokens.length
     const idsArr = BigInt64Array.from(tokens.map((t) => BigInt(t)))
     const idsTensor = new ort.Tensor("int64", idsArr, [1, seqLen])
