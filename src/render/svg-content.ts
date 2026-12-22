@@ -14,7 +14,7 @@ import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaH
 import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
-import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
+import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
 import { shadowReach } from "./pic-effects.js"
 import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloatTops } from "./object-anchor.js"
@@ -927,13 +927,14 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
  */
 function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): boolean {
   const top = renderingMatrix(o.el)
-  const leaves: Element[] = []
-  const collect = (el: Element): boolean => {
+  const leaves: Array<[Element, [number, number]]> = []
+  const collect = (el: Element, up?: [number, number]): boolean => {
+    const flips = flipSigns(el, up)
     for (const ch of elements(el)) {
       const tag = ln(ch)
       if (!OBJ_TAGS.has(tag)) continue
-      if (tag === "container") { if (!collect(ch)) return false }
-      else if (renderingMatrix(ch)) leaves.push(ch)
+      if (tag === "container") { if (!collect(ch, flips)) return false }
+      else if (renderingMatrix(ch)) leaves.push([ch, flips])
       else return false
     }
     return true
@@ -942,14 +943,14 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
   const org = findChildByLocalName(o.el, "orgSz")
   const box = rotatedBounds({ x: 0, y: 0, w: num(org, "width"), h: num(org, "height") }, [top])
   const base: Affine = [1, 0, 0, 1, x - box.x, y - box.y]
-  for (const leaf of leaves) {
+  for (const [leaf, flips] of leaves) {
     const m = mulAffine(base, renderingMatrix(leaf)!)
     const tag = ln(leaf), lorg = findChildByLocalName(leaf, "orgSz")
     const w = num(lorg, "width") || num(findChildByLocalName(leaf, "curSz"), "width")
     const h = num(lorg, "height") || num(findChildByLocalName(leaf, "curSz"), "height")
     const sub: ParaObj = { el: leaf, tag, index: 0, inline: true, width: w, height: h, omL: 0, omR: 0 }
     // 도형은 배율을 곱한 틀에 바로 그린다: 선 굵기·글은 묶음 배율을 받지 않는다
-    if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m); continue }
+    if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m, flips); continue }
     ctx.regionRotations.push(m)
     emit(ctx, `<g transform="matrix(${m.slice(0, 4).map(v => Math.round(v * 1e6) / 1e6).join(" ")} ${pt(m[4])} ${pt(m[5])})">`)
     if (tag === "pic") ctx.draw.picFrame(leaf, 0, 0, w, h, "", ctx)
@@ -961,9 +962,9 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
 }
 
 // ─── 그리기 도형 ───────────────────────────────────
-/** page — 묶음 안 도형의 원본 → 쪽 행렬(shapeFrame) */
-function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, page?: Affine): void {
-  const geometry = shapeFrame(o, x, y, page)
+/** page·up: 묶음 안 도형의 원본 → 쪽 행렬과 그 묶음들의 뒤집기(shapeFrame) */
+function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, page?: Affine, up?: [number, number]): void {
+  const geometry = shapeFrame(o, x, y, page, up)
   // Transform original corners through every ancestor and this shape's rotation
   // before bounding once. An intermediate axis-aligned box inflates nested crops.
   const b = geometry
