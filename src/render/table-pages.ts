@@ -337,11 +337,15 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   // 갈린 칸 안의 표는 아래 여백으로 넘치지 않는다 — 본문 바닥에서 가른다(한컴 PDF: 칸 안 서식 표가 본문 바닥 아래 34pt 를 다음 쪽 맨 위에)
   if (nested) slack = 0
   const nRows = rowH.length
+  const pageBottom = MT + BODY_H
+  const byRow = cellsByRow(cells, nRows)
+  // 1행 표의 행을 저장 표 높이(sz)로 줄였어도(measureTableRowHeights 의 마지막 행 줄임) 표 위에서 sz 만큼 내려간 자리가 본문 바닥 근처(1000 안)이고
+  // 칸 저장 높이가 sz 보다 1000 넘게 크면 sz 는 한컴이 그 행 안을 가른 첫 쪽 몫이다: 줄이지 않은 칸 저장 높이로 잰다(아래 첫 행 몫 판정이 가른다)
+  const szH = num(findChildByLocalName(tbl, "sz"), "height"), saved0 = nRows === 1 && !nested ? maxOf(byRow[0].filter(c => c.rs === 1).map(c => c.h), 0) : 0
+  if (saved0 > rowH[0] + 1000 && Math.abs(rowH[0] - szH) <= 2 && ty - MT >= 2000 && ty + szH + num(findChildByLocalName(tbl, "outMargin"), "bottom") >= pageBottom - 1000 && ty + szH <= pageBottom + 100) rowH = [saved0]
   const rowY = [0]
   for (const h of rowH) rowY.push(rowY[rowY.length - 1] + h)
   const plain = (): RowPiece[][] => rowH.map((h, r) => [{ page: 0, y: ty + rowY[r], h }])
-  const pageBottom = MT + BODY_H
-  const byRow = cellsByRow(cells, nRows)
   // 첫 쪽에서 표 전체가 아래 여백 안에서 끝나면 가르지 않는다(한컴 PDF: 쪽보다 조금 큰 서식 표 하나짜리 문서가 1쪽)
   // 겹치지 않게 쌓이는 칸 안 개체가 행보다 높으면 쌓은 높이로 판정한다(아래 쌓기 조각)
   const stackOver = tbl.getAttribute("pageBreak") === "CELL" && rowH.some((h, r) => {
@@ -387,7 +391,9 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
         const one = byRow[inRow].filter(c => c.rs === 1)
         if (one.length && one.every(c => { const b = cellLineBoxes(c, BODY_H)[0]; return !b || c.marginT + b.bottom + c.marginB > declared - rowY[inRow] })) cut = rowY[inRow]
       }
-      if (grown || rowY.filter((v, k) => k < nRows && v >= cut - 2).length >= 2) slack = 0
+      // 몫이 첫 행 안에서 끝나면 한컴이 그 행 안을 가른 것이다: 남은 행 조각이 다음 쪽(parse shareCut 과 같다. rhwp issue5699 37787 한컴 2020 PDF
+      // 13·14쪽: 53851 의 1행 표 저장 18755, 칸 높이 20219. 남은 조각이 14쪽 맨 위라 14쪽이 빈 쪽, 문단 앞 쪽 나눔 제목은 15쪽)
+      if (grown || rowY.filter((v, k) => k < nRows && v >= cut - 2).length >= 2 || declared < rowY[1] - 1000) slack = 0
     }
   }
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다
