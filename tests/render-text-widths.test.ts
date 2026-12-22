@@ -185,7 +185,8 @@ describe("render: 저장 판에 따라 폭이 다른 글자", () => {
     const dot = textParts("가·나", old)[1]
     assert.equal(dot.base, 500)
     assert.match(attrsOf(dot, old), /text-anchor="middle"/)
-    assert.deepEqual(textParts("가·나", now).map(p => p.text), ["가·나"])
+    assert.equal(textParts("가·나", now)[1].base, 1000)
+    assert.deepEqual(textParts("가·나", style("휴먼명조")).map(p => p.text), ["가·나"])
   })
   it("폭이 거의 같은 글자는 토막을 나누지 않는다", () => {
     const old = style("휴먼명조", { before2024: true })

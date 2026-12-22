@@ -5,15 +5,16 @@
  */
 
 import { drawnWidth, hancomLangOf, joinsJamo } from "./reflow-glyph.js"
-import { firstFamily, fontBlankEm, mulDiv } from "../hwpx/text-metrics.js"
+import { firstFamily, fontBlankEm, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
+import { hftSymbol } from "./hft-symbols.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 
 /** 같은 언어 칸의 이어진 글자들. base 는 자간·늘인 몫을 뺀 글자 폭 합, mark 는 글꼴 없이 그리는 한컴 기호(네모 안 숫자 등) 하나,
  *  anchor 는 다른 글자로 바꿔 그려 폭이 다를 수 있는 글자 하나가 제 칸에 놓이는 쪽(폭에 눌러 맞추지 않는다) */
-export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** base 가 래스터 폭표로 잰 폭보다 넓은 몫(em×1000, 진하게 HFT 의 획 넓힘 등) */ odd?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
+export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** base 가 래스터 폭표로 잰 폭보다 넓은 몫(em×1000, 진하게 HFT 의 획 넓힘 등) */ odd?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end"; /** 바꾼 글꼴 글자의 크기 배율 */ zoom?: number; /** 바꾼 글꼴 글자를 기준선 위로 올리는 몫(em) */ lift?: number }
 
 /** 다른 글꼴에 없어 한컴이 대체 글꼴(missingFamily)로 찍는 문장부호(가운뎃점 ․‧ 등). 뷰어의 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469
  *  wmf_fill_shapes 2쪽). 칸은 글꼴마다 달라(한양신명조 ․ 1em, 한컴바탕 0.17em) 제 칸 가운데에 놓는다: 한컴 PDF 의 점은 두 칸 모두 가운데다 */
@@ -102,13 +103,14 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       continue
     }
     if (pua?.text !== undefined) ch = pua.text
-    let family = cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = false
-    const quote = QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
+    const stand = pua ? undefined : hftSymbol(cp, face)
+    let family = stand ? stand.family : cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = !!stand?.heavy
+    const quote = !stand && QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
     if (quote && g.base < 0.7 * st.height * (lang ?? st).ratio / 100) { family = quoteFamily(face); heavy = HEAVY_FACE.test(face) }
     const lent = family !== undefined && HANCOM_BATANG_ONLY.has(cp)
     if (lent && (cp === 0x2024 || cp === 0x2027)) ch = "·"
-    if (quote || lent || Math.abs(g.odd ?? 0) >= ODD_WIDTH || (pua?.text !== undefined && [...ch].length === 1)) {
-      parts.push({ text: ch, lang, w: g.w, base: g.base, chars: 1, spaces: 0, anchor: quote ?? pua?.anchor ?? (cp < 0x80 ? "start" : "middle"), ...(family ? { family } : {}), ...(heavy ? { heavy } : {}) })
+    if (stand || quote || lent || Math.abs(g.odd ?? 0) >= ODD_WIDTH || (pua?.text !== undefined && [...ch].length === 1)) {
+      parts.push({ text: ch, lang, w: g.w, base: g.base, odd: g.odd, chars: 1, spaces: 0, anchor: stand?.anchor ?? quote ?? pua?.anchor ?? (cp < 0x80 ? "start" : "middle"), ...(family ? { family } : {}), ...(heavy ? { heavy } : {}), ...(stand?.zoom ? { zoom: stand.zoom } : {}), ...(stand?.lift ? { lift: stand.lift } : {}) })
       cur = undefined; open = false
       continue
     }
@@ -146,6 +148,12 @@ export function partShift(p: TextPart, st: RenderCharStyle): number {
 
 export const partRatio = (p: TextPart, st: RenderCharStyle): number => (p.lang ? p.lang.ratio : st.ratio) / 100
 export const partFamily = (p: TextPart, st: RenderCharStyle): string | undefined => p.family ?? (p.lang ? p.lang.fontFamily : st.fontFamily)
+
+/** 진하게 HFT 글자마다 폭에 더한 획 넓힌 몫(em×1000). 굵은 폭표로 잰 글자에는 없다 */
+function boldWiden(p: TextPart, st: RenderCharStyle): number {
+  const { face, hft } = p.lang ?? st, own = p.chars - p.spaces
+  return st.bold && own > 0 ? Math.max(0, Math.min(syntheticBoldEm(face, hft), (p.odd ?? 0) / own)) : 0
+}
 
 /** 그림자·양각의 거리를 재는 높이 ÷ 글자 크기. 줄 높이(ascent + descent)가 1em 인 글꼴은 1 이고, 넘으면 넘는 몫을 두 번 더한 값이다. 한컴 PDF:
  *  HY헤드라인M 14~46pt 5~8% 는 크기의 그 %, 함초롬바탕 22pt 10% 3.48pt·한컴 고딕 14pt 10% 2.24pt, 한컴 윤체 B 20pt 13% 4.68pt,
@@ -186,9 +194,11 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   // 장평을 transform 배율로 거는 토막: 제 칸의 한쪽·가운데에 놓는 글자(폭을 맞추지 않는다. 칸은 자간을 뺀 폭이다), 줄 맞춤이 글자마다 더한 몫이 큰 토막
   // (폭 맞춤으로 걸면 래스터가 그 몫을 자간처럼 글자 폭에 비례해 나눠, 배분 정렬 칸의 "사망," 이 6.7·13.4pt 밀렸다. rhwp text_footnote_tail 201쪽)
   const scaled = narrow && (!!p.anchor || (!one && Math.abs(sp.charAdd) * p.chars >= size / 2))
-  const ax = pt(p.anchor === "middle" ? x + p.base / 2 : p.anchor === "end" ? x + p.base : x), ay = pt(y + partShift(p, st))
+  // 넓힌 몫은 글자 뒤에 있어 제 칸은 그 앞까지다(한컴 PDF 의 진하게 기호 21종은 보통 굵기와 가운데가 같다)
+  const wide = boldWiden(p, st) * size / 1000, cell = p.base - wide * ratio
+  const ax = pt(p.anchor === "middle" ? x + cell / 2 : p.anchor === "end" ? x + cell : x), ay = pt(y + partShift(p, st) - size * (p.lift ?? 0))
   const attrs = scaled ? [`x="0"`, `y="0"`, `transform="matrix(${Math.round(ratio * 1000) / 1000} 0 0 1 ${ax} ${ay})"`] : [`x="${ax}"`, `y="${ay}"`]
-  attrs.push(`font-size="${pt(size)}"`)
+  attrs.push(`font-size="${pt(size * (p.zoom ?? 1))}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
   if (fit) {
