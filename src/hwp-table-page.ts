@@ -50,69 +50,6 @@ export function tableUnsizedWarning(page: number): ParseWarning {
   }
 }
 
-/** reflowPageWarning·reflowBudgetWarning 이 만든 안내. reflowPages 를 주지 않은(기본) parse 는 이 안내를 빼고 pageMode 로만 알린다(parse.ts) */
-export const REFLOW_NOTICES = new WeakSet<ParseWarning>()
-
-/** reflowPages: 조판 캐시로 쪽을 세지 못해 줄을 다시 짜서 센 첫 구역의 첫 쪽. 그 쪽부터는 한컴이 아닌 kordoc 조판으로 센 쪽이다 */
-export function reflowPageWarning(page: number): ParseWarning {
-  const w: ParseWarning = {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    page,
-    message: `${page}쪽부터는 문서에 조판 정보가 없어 줄을 다시 짜서 쪽을 셌습니다. 이 쪽부터의 쪽 번호와 전체 쪽수, pages 필터 결과가 한글에서 연 쪽과 다를 수 있습니다.`,
-  }
-  REFLOW_NOTICES.add(w)
-  return w
-}
-
-/** reflowPages: 다시 짜 그린 쪽이 상한(pages)을 넘어 그만두고 섹션 근사로 둔 문서 */
-export function reflowLimitWarning(pages: number): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: `줄을 다시 짜 그린 쪽이 ${pages}쪽을 넘어 reflowPages 를 그만두고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.`,
-  }
-}
-
-/**
- * reflowPages 를 주지 않은(기본) parse 가 다시 짜는 문서의 섹션 근사 마크다운 길이 상한. 다시 짜면 렌더러가 문서 전체를 조판해 메모리가 글 1천 자에
- * 약 1MB 늘어난다(실측 최대 RSS: 글 9만~11만 자 HWP 세 건 +89~128MB, 표 많은 33만 자 보도자료 +281MB, rhwp issue8481 mode4 61만 자 +651MB).
- * 1GB 머신의 MCP 서버가 기본 parse 한 번에 400MB 넘게 늘지 않게 한다. reflowPages: true 는 이 상한을 보지 않는다
- */
-export const MAX_AUTO_REFLOW_CHARS = 400_000
-
-/** reflowPages 기본 경로: 섹션 근사 마크다운이 MAX_AUTO_REFLOW_CHARS 를 넘어 다시 짜지 않고 섹션 근사로 둔 문서 */
-export function reflowSizeWarning(): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: `글이 ${MAX_AUTO_REFLOW_CHARS / 10_000}만 자를 넘는 문서라 기본 경로에서는 줄을 다시 짜지 않고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다. reflowPages: true 를 주면 다시 짭니다.`,
-  }
-}
-
-/** reflowPages: 다시 짜 그리기가 시간 상한(ms)을 넘어 그만두고 섹션 근사로 둔 문서 */
-export function reflowTimeWarning(ms: number): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: `줄을 다시 짜 그리기가 ${Math.round(ms / 1000)}초를 넘어 reflowPages 를 그만두고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.`,
-  }
-}
-
-/** reflowPages: 표 칸 예산을 넘은 문서(렌더러로 다시 짜도 그만큼 무겁다)라 다시 짜지 않고 섹션 근사로 둔 문서 */
-export function reflowBudgetWarning(): ParseWarning {
-  const w: ParseWarning = {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: "표 칸 예산을 넘은 문서라 reflowPages 로 줄을 다시 짜지 않고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.",
-  }
-  REFLOW_NOTICES.add(w)
-  return w
-}
-
-/** reflowPages: 줄을 다시 짜 그리지 못했거나 그린 쪽을 문단 자리에 되돌리지 못해 섹션 근사로 둔 문서 */
-export function reflowFailWarning(): ParseWarning {
-  return {
-    code: "PAGE_BOUNDARY_APPROXIMATE",
-    message: "줄을 다시 짜 그린 쪽을 문단에 맞추지 못해 reflowPages 를 그만두고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다.",
-  }
-}
-
 /**
  * 줄 정보 없는 글 칸 한 줄 높이의 위 끝: 글자 크기의 3배. 한컴은 글꼴에 따라 줄 높이를 글자 크기의 1.7배까지 잡고(#381 한컴 2020 재저장본: 글자 1000 에
  * 줄 1692) 기본 줄 간격 160% 를 더한다. 쪽 계산에 쓰지 않고 쪽이 흔들릴 수 있나만 본다

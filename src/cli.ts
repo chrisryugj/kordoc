@@ -79,7 +79,7 @@ program
   .option("--html-cell-links", "HTML 표 셀의 [텍스트](URL)·URL 을 <a href> 로 (뷰어에서 클릭, 기본 꺼짐)")
   .option("--table-format <format>", "표 출력 형식: gfm — 모든 표를 HTML 없이 GFM 파이프 표로, 셀 안 표는 부모 뒤 독립 표 + 관계 표지(<!-- <table … /> -->) (RAG 색인용, --html-tables 와 함께 못 씀)")
   .option("--row-pages", "표 행마다 원본 쪽 범위(start·end·근거)를 --format json 의 표 rowPages, chunks 의 표 요약에 (#373, PDF·조판 쪽 HWP·HWPX, 기본 꺼짐)")
-  .option("--reflow-pages", "조판 캐시가 없어 쪽을 세지 못한 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 쪽을 센다 (pageMode reflow, 다시 짠 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고). 기본 켬, 글 40만 자 넘는 문서는 이 옵션을 줄 때만 다시 짠다")
+  .option("--reflow-pages", "조판 캐시가 없어 쪽을 세지 못한 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 쪽을 센다 (pageMode reflow, 다시 짠 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고). 기본 켬, 글 40만 자나 문단·표 칸 50,000개를 넘는 문서는 이 옵션을 줄 때만 다시 짠다")
   .option("--no-reflow-pages", "줄을 다시 짜지 않고 그런 구역의 쪽을 섹션 단위로 근사 (pageMode section, 종전 기본)")
   .option("--keep-layout-tables", "테두리가 안 보이는 틀 표도 원본 표 구조 그대로 (기본: 보이는 대로 — 틀은 글, 칸으로 조립한 분수는 수식). patch 로 되돌릴 편집본은 이 옵션으로 뽑는다")
   .option("--script-tags", "위·아래첨자를 <sup>·<sub> 로 표기 — PDF 는 기본 끔(논문·수식 PDF 에 권장), HWPX·HWP·DOCX 는 기본 켬")

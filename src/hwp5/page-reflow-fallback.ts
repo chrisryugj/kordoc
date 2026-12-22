@@ -5,12 +5,26 @@
  * 개수가 다르면 그 부분은 쓰지 않는다(최상위 문단 수가 다르면 구역 전체)
  */
 
-import { TAG_LIST_HEADER, TAG_PARA_HEADER, TAG_TABLE, type HwpRecord } from "./record.js"
+import { extractText, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_TABLE, type HwpRecord } from "./record.js"
 import type { Hwp5SectionPageDetect } from "./page-boundary.js"
 import type { CellParaPage } from "../hwp-table-lines.js"
-import type { ProbedSection } from "../render/page-probe.js"
+import type { ProbedSection, ProbeSize } from "../render/page-probe.js"
 import { renderedSectionPages } from "../hwpx/page-reflow-fallback.js"
 import { childElements, localName, numAttr } from "../hwpx/page-dom.js"
+
+/** 기본 경로 상한(reflow-notices.ts MAX_AUTO_REFLOW)과 비교할 문서 크기. HWPX 로 바꾸기 전에 레코드로 구한다: 바꾼 HWPX 를 렌더러가 읽을 때 구하면
+ *  변환에 이미 메모리를 쓴 뒤다(rhwp issue8481 mode4 최대 RSS 727MB, 여기서 구하면 276MB). 단위는 PageProbe.section 과 같은 문단과 표 칸이다.
+ *  칸은 TABLE 레코드 뒤 같은 레벨의 리스트 헤더다(캡션은 TABLE 앞에 오고, 글상자·각주에는 TABLE 이 없다) */
+export function hwp5ProbeSize(sections: (HwpRecord[] | null)[]): ProbeSize {
+  const size: ProbeSize = { chars: 0, units: 0 }, inTable: boolean[] = []
+  for (const records of sections) for (const r of records ?? []) {
+    if (r.tagId === TAG_CTRL_HEADER) inTable[r.level + 1] = false
+    else if (r.tagId === TAG_TABLE) inTable[r.level] = true
+    else if (r.tagId === TAG_PARA_HEADER || (r.tagId === TAG_LIST_HEADER && inTable[r.level])) size.units++
+    else if (r.tagId === TAG_PARA_TEXT) size.chars += extractText(r.data).length
+  }
+  return size
+}
 
 /** 표 컨트롤(CTRL_HEADER 자리 k)의 칸 문단 리스트 헤더 자리를 칸 주소("행,열", 열 u16@8·행 u16@10)로: 렌더 어댑터 tableXml 의 칸 나누기와 같다.
  *  HWPX 변환본은 칸을 행 주소로 다시 묶어 칸 차례가 레코드 차례와 다를 수 있어 주소로 짝짓는다. 같은 주소가 둘이면 없음 */

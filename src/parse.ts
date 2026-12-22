@@ -29,9 +29,10 @@ import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
-import { MAX_AUTO_REFLOW_CHARS, REFLOW_NOTICES, reflowBudgetWarning, reflowFailWarning, reflowLimitWarning, reflowSizeWarning, reflowTimeWarning, splitRowPagedTables } from "./hwp-table-page.js"
+import { splitRowPagedTables } from "./hwp-table-page.js"
+import { MAX_AUTO_REFLOW, REFLOW_NOTICES, reflowBudgetWarning, reflowFailWarning, reflowStopWarning } from "./reflow-notices.js"
 import { chartBatch, type ChartBatchOptions } from "./render/chart-batch.js"
-import { MAX_PROBE_MS, MAX_PROBE_PAGES } from "./render/page-probe.js"
+import { MAX_PROBE_MS, oversize } from "./render/page-probe.js"
 import { attachRowPages } from "./pdf/table-pages.js"
 
 // ─── 메인 API ────────────────────────────────────────
@@ -476,17 +477,16 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
     let budget = newPixelBudget()
     let doc = parseHwp5Document(Buffer.from(buffer), options, budget)
     // reflowPages(기본 켬, false 면 끔): 조판 캐시로 못 센 구역이 있으면(섹션 근사) 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다.
-    // HWPX 변환본으로 그린 쪽을 레코드 자리로 되돌리지 못하면(변환이 문단을 나눔) 레코드 어댑터로 다시 그린다. 쪽·시간 상한에 닿거나 끝내 못 맞추면
-    // 섹션 근사 그대로 두고 경고로 남긴다
+    // HWPX 변환본으로 그린 쪽을 레코드 자리로 되돌리지 못하면(변환이 문단을 나눔) 레코드 어댑터로 다시 그린다. 쪽·시간 상한에 닿거나 끝내 못 맞추면 섹션 근사 그대로
+    // 두고 경고로 남긴다. 안 준 기본 경로는 큰 문서(MAX_AUTO_REFLOW)를 다시 짜지 않는다
     const deadline = performance.now() + MAX_PROBE_MS
     let tried = false
     // 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다(TRUNCATED_TABLE)
     if (options?.reflowPages !== false && doc.metadata?.pageMode === "section" && doc.warnings?.some(w => w.code === "TRUNCATED_TABLE")) {
       doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowBudgetWarning()] }
     }
-    // 기본 경로(안 줌)는 글이 MAX_AUTO_REFLOW_CHARS 를 넘는 문서를 다시 짜지 않는다(렌더러 메모리, hwp-table-page.ts)
-    else if (options?.reflowPages === undefined && doc.metadata?.pageMode === "section" && doc.markdown.length > MAX_AUTO_REFLOW_CHARS) {
-      doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowSizeWarning()] }
+    else if (options?.reflowPages === undefined && doc.probeSize && oversize(doc.probeSize, MAX_AUTO_REFLOW)) {
+      doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowStopWarning("size")] }
     }
     else for (const adapter of [false, true]) {
       if (options?.reflowPages === false || doc.metadata?.pageMode !== "section") break
@@ -494,7 +494,7 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
       const { probeRenderedPages } = await import("./render/document.js")
       const probe = await probeRenderedPages(buffer, "hwp", options?.password, adapter, deadline)
       if (probe?.stopped) {
-        doc = { ...doc, warnings: [...(doc.warnings ?? []), probe.stopped === "time" ? reflowTimeWarning(MAX_PROBE_MS) : reflowLimitWarning(MAX_PROBE_PAGES)] }
+        doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowStopWarning(probe.stopped)] }
         tried = false
         break
       }
