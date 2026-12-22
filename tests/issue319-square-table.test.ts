@@ -35,10 +35,10 @@ async function render(width: number, anchorBreak = false): Promise<Map<number, s
 interface Txt { page: number; x: number; y: number; w: number; t: string }
 function texts(pages: Map<number, string>): Txt[] {
   const out: Txt[] = []
-  // 줄 폭(textLength)이 없는 글(한 글자 줄)은 반각 6pt 씩으로 잰다
+  // 줄 폭(textLength)이 없는 글(한 글자 줄)은 반각 6pt 씩으로 잰다. textLength 는 끝 글자 뒤 자간까지 든 값이라 그 몫을 뺀다
   for (const [page, svg] of pages) for (const m of svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"([^>]*)>([^<]*)<\/text>/g)) {
-    const w = m[3].match(/textLength="([\d.]+)"/)
-    out.push({ page, x: +m[1], y: +m[2], w: w ? +w[1] : m[4].length * 6, t: m[4] })
+    const w = m[3].match(/textLength="([\d.]+)"/), ls = m[3].match(/letter-spacing="([\d.]+)"/)
+    out.push({ page, x: +m[1], y: +m[2], w: w ? +w[1] - (ls ? +ls[1] : 0) : m[4].length * 6, t: m[4] })
   }
   return out
 }

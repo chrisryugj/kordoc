@@ -8,16 +8,17 @@ import { elements, ln, num } from "./para-model.js"
 import { puaDisplay } from "./pua-display.js"
 import { glyphWidth } from "./reflow-glyph.js"
 import { missingFamily } from "./text-run.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 두르는 도형 글자와 그 도형 안 글(70%)의 기준선 올림(em). HWP5 에서 옮긴 글은 도형 글자가 맨 앞에 들어 있다 */
-const SHAPES: Record<string, { ch: string; up: number; reverse?: boolean }> = {
+const SHAPES = nameTable<{ ch: string; up: number; reverse?: boolean }>({
   SHAPE_CIRCLE: { ch: "◯", up: 0.12 }, SHAPE_REVERSAL_CIRCLE: { ch: "●", up: 0.096, reverse: true },
   SHAPE_RECTANGLE: { ch: "□", up: 0.096 }, SHAPE_REVERSAL_RECTANGLE: { ch: "■", up: 0.096, reverse: true },
   SHAPE_TRIANGLE: { ch: "△", up: 0.084 }, SHAPE_REVERSAL_TIRANGLE: { ch: "▲", up: 0.084, reverse: true },
   SHAPE_LIGHT: { ch: "☼", up: 0.096 }, SHAPE_RHOMBUS: { ch: "◇", up: 0.096 }, SHAPE_REVERSAL_RHOMBUS: { ch: "◆", up: 0.096, reverse: true },
   SHAPE_ROUNDED_RECTANGLE: { ch: "▢", up: 0.096 }, SHAPE_EMPTY_CIRCULATE_TRIANGLE: { ch: "♲", up: 0.12 },
   SHAPE_THIN_CIRCULATE_TRIANGLE: { ch: "♺", up: 0.12 }, SHAPE_THICK_CIRCULATE_TRIANGLE: { ch: "♻", up: 0.12 },
-}
+})
 const SHAPE_CHARS = new Set(["○", ...Object.values(SHAPES).map(s => s.ch)])
 
 /** 도형 안 번호 조각(원·네모, 흰·검은, 한~세 자리) 묶음의 첫 코드. 묶음마다 0~9 가 이어진다(십의 자리 네모는 1~9) */

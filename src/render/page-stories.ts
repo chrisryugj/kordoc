@@ -5,12 +5,13 @@ import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./par
 import { docColor } from "./head-styles.js"
 
 export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number }
+/** numberOf: 구역 안 쪽(0부터) → 찍는 쪽 번호. 홀짝 바탕쪽을 그 번호로 고른다 */
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
-  geom: { ML: number; MT: number; PH: number; BODY_W: number }): PageStory[] {
+  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
   const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl)
-  const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount)
+  const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount, numberOf ? n => numberOf(n - pageBase - 1) : undefined)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
     const n = pageBase + page + 1
@@ -174,7 +175,7 @@ function noteLinesByPage(
  * 단(colPr)을 채우면 다음 단, 마지막 단이면 다음 쪽 맨 위로 줄 단위로 넘어간다. 미주 하위 목록 lineseg 는 미주마다 0 부터인 지역 좌표라
  * 여기서 쪽 로컬 vertpos 와 단 오프셋을 더한 horzpos 로 다시 쓴다(한컴 PDF: 2단 시험지 미주 구분선 = 본문 끝 줄 바닥, 첫 미주 = 그 아래 576)
  */
-export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, geom: { ML: number; MT: number; BODY_W: number; BODY_H: number }): { paras: Array<{ p: Element; pages: number[] }>; rules: NoteRule[]; pageCount: number } | null {
+export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, geom: { ML: number; MT: number; BODY_W: number; BODY_H: number }): { paras: Array<{ p: Element; pages: number[] }>; rules: NoteRule[]; pageCount: number; start: { page: number; x: number; gap: number } } | null {
   const notes: Element[] = []
   let last: { seg: Element; page: number } | null = null
   /** 구역 끝에 걸린 단 정의 — 미주는 구역 끝의 단으로 흐른다(한컴 PDF: 1단으로 시작해 2단으로 바뀐 구역의 미주가 두 단) */
@@ -199,6 +200,8 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
   let page = last.page
   let col = nCol > 1 ? Math.min(nCol - 1, Math.max(0, Math.round(num(last.seg, "horzpos") / (colW + gap)))) : 0
   let y = num(last.seg, "vertpos") + num(last.seg, "vertsize") + above
+  /** 미주가 시작한 단(본문 왼쪽에서)과 구분선 위·아래 간격 */
+  const start = { page, x: col * (colW + gap), gap: above + below }
   const rules: NoteRule[] = []
   const lenAttr = num(line, "length", -1), widthMm = Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12
   if ((line?.getAttribute("type") ?? "SOLID") !== "NONE") rules.push({ page, x: geom.ML + col * (colW + gap), y: geom.MT + y, length: lenAttr > 0 ? lenAttr : 14173, widthMm, color: docColor(line?.getAttribute("color"), "#000000")! })
@@ -231,6 +234,6 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
       out.push({ p: q, pages })
     }
   })
-  return { paras: out, rules, pageCount: page + 1 }
+  return { paras: out, rules, pageCount: page + 1, start }
 }
 

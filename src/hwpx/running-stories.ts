@@ -99,7 +99,9 @@ export function inheritMasterParity(masters: Element[], previous: Map<string, El
   return masters
 }
 
-export function masterStories(masters: Element[], firstPage: number, lastPage: number) {
+/** 쪽(문서 차례) → 그 쪽 바탕쪽들. printed: 쪽 → 그 쪽에 찍는 쪽 번호. 홀짝 바탕쪽은 이 번호로 고른다(없으면 쪽 차례. rhwp unmunsan_ch5 한컴 2020 PDF:
+ *  188쪽부터 세는 문서의 첫 쪽이 짝수 바탕쪽) */
+export function masterStories(masters: Element[], firstPage: number, lastPage: number, printed: (page: number) => number = page => page) {
   const regular = new Map<string, Element>()
   const special = new Map<number, Element>()
   for (const master of masters) {
@@ -109,7 +111,7 @@ export function masterStories(masters: Element[], firstPage: number, lastPage: n
     else regular.set(type, master)
   }
   return (page: number): Element[] => {
-    const normal = regular.get(page % 2 ? "ODD" : "EVEN") ?? regular.get("BOTH")
+    const normal = regular.get(printed(page) % 2 ? "ODD" : "EVEN") ?? regular.get("BOTH")
     const specific = special.get(page)
     if (specific && (!normal || !isSet(specific, "pageDuplicate"))) return [specific]
     if (normal && specific) return [normal, specific]

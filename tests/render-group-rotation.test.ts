@@ -104,7 +104,8 @@ test("text in a resized group keeps its own size (only the group's rotation appl
     `<hp:renderingInfo>${ident("transMatrix")}<hc:scaMatrix e1="1.15" e2="0" e3="0" e4="0" e5="1.6" e6="0"/>${ident("rotMatrix")}</hp:renderingInfo>` +
     `<hp:sz width="4600" height="3200"/>${floatingPos(20000, 20000)}${child}</hp:container>`
   const { pageSvgs, scene } = await renderHwpxPages(await occlusionFixture([cachedPara(group, 1600)]))
-  assert.match(pageSvgs.get(1)!, /<g transform="matrix\(1\.15 0 0 1\.6 [^)]*\)">[\s\S]*?<g transform="scale\(0\.869\d* 0\.625\)">/)
+  assert.match(pageSvgs.get(1)!, /<rect x="200" y="200" width="46" height="32"[\s\S]*?font-size="\d+"[^>]*>55</)
+  assert.doesNotMatch(pageSvgs.get(1)!, /matrix\(|scale\(/)
   const shape = scene.regions.find(r => r.type === "shape")!.regions[0]
   assert.deepEqual([shape.width, shape.height], [46, 32])
 })

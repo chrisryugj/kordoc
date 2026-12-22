@@ -235,6 +235,55 @@ describe("render: 그림 채움과 그림 효과", () => {
     assert.match(await at('bright="0" contrast="0" effect="BLACK_WHITE" alpha="0"'), /<feFuncR type="discrete" tableValues="0 1"\/>/)
     assert.ok(!(await at('bright="0" contrast="0" effect="REAL_PIC" alpha="0"')).includes("filter"))
   })
+
+  /** (10, 10)pt 에 놓인 40 × 20pt 그림 */
+  const pic = (inner: string): Promise<string> => page(`<hp:pic><hp:sz width="4000" height="2000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/>${inner}</hp:pic>`, { images: { p: bmp(4, 4) } })
+  const rects = (svg: string): string[] => svg.match(/<rect [^>]*fill="none"[^>]*\/>/g) ?? []
+  it("그림 개체의 테두리는 바깥 끝이 그림 상자에 맞는다(보도자료 156782482 2쪽: 0.85pt 선이 상자 안쪽). 종전엔 긋지 않았다", async () => {
+    const border = (o: string): string => `<hp:lineShape color="#203A7B" ${o}/>`
+    assert.deepEqual(rects(await pic(border('width="100" style="SOLID"'))), ['<rect x="10.5" y="10.5" width="39" height="19" fill="none" stroke="#203A7B" stroke-width="1.00"/>'])
+    assert.deepEqual(rects(await pic(border('width="100" style="NONE"'))), [])
+    assert.deepEqual(rects(await pic("")), [])
+  })
+  it("imgDim 없는 그림의 자르기 값은 화소 × 75 공간이다(보도자료 156765983: 376×98 화소에 28200 × 7380). 종전엔 orgSz 로 보아 로고가 확대되거나 작아졌다", async () => {
+    const cut = async (org: string, clip: string): Promise<string[]> => {
+      const svg = await page(`<hp:pic><hp:orgSz ${org}/><hp:sz width="4000" height="2000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/><hp:imgClip ${clip}/><hp:imgDim dimwidth="0" dimheight="0"/></hp:pic>`, { images: { p: bmp(40, 20) } })
+      return [/<svg x="[^>]*viewBox="([^"]*)"/.exec(svg)?.[1] ?? "", /<use href="#bin\d+" ([^/]*)\/>/.exec(svg)![1]]
+    }
+    const whole = ["", 'x="10" y="10" width="40" height="20"'], part = ["0 3 30 9", 'x="0" y="0" width="30" height="15"']
+    assert.deepEqual(await cut('width="6000" height="3000"', 'left="0" right="3000" top="0" bottom="1500"'), whole)
+    assert.deepEqual(await cut('width="2000" height="1000"', 'left="0" right="3000" top="300" bottom="1200"'), part)
+    // 위·오른쪽 값이 바뀐 변환본은 한컴도 온 그림을 그린다(rhwp 156564340-ip-dispute-mediation, 156638890-logo-textbox)
+    assert.deepEqual(await cut('width="2000" height="1000"', 'left="0" right="300" top="3000" bottom="1200"'), whole)
+    // 그림을 다른 것으로 바꿔 넣은 문서(화소보다 자르기 상자가 크다)는 orgSz 를 본다(rhwp wmf_fill_shapes)
+    assert.deepEqual(await cut('width="8000" height="4000"', 'left="0" right="4000" top="0" bottom="4000"'), ["0 0 40 40", 'x="0" y="0" width="80" height="40"'])
+  })
+  const shadow = (o = "", inner ='<hp:skew x="0" y="0"/><hp:scale x="1" y="1"/>'): string =>
+    `<hp:effects><hp:shadow style="OUTSIDE" alpha="0.8" radius="400" direction="45" distance="1000" ${o}>${inner}<hp:effectsColor type="RGB"><hp:rgb r="16" g="32" b="48"/></hp:effectsColor></hp:shadow></hp:effects>`.replace(/ (\w+)="[^"]*"(?=[^>]* \1=")/g, "")
+  it("그림 그림자는 방향으로 옮긴 상자를 반지름만큼 흐리고 투명도를 건다(rhwp aift 25쪽, Worldcup_FIFA2010_32). 종전엔 그리지 않았다", async () => {
+    const svg = await pic(shadow()), at = svg.indexOf("<g transform=\"translate(17.47 17.47)\"><rect")
+    assert.ok(at > 0 && at < svg.indexOf("<use "), svg)
+    assert.match(svg, /<rect width="39.2" height="19.2" fill="#102030" fill-opacity="0.2" filter="url\(#(paint\d+)\)"\/>/)
+    assert.match(svg, /<filter id="paint\d+" filterUnits="userSpaceOnUse" x="-6" y="-6" width="51.2" height="31.2"[^>]*><feGaussianBlur stdDeviation="2"\/>/)
+    assert.match(await pic(shadow('direction="90" distance="300"')), /<g transform="translate\(10.4 13.4\)"><rect/)
+  })
+  it("표본이 없어 뜻을 확인하지 못한 그림자(안쪽·크기·기울기)와 터무니없는 반지름은 그리지 않는다", async () => {
+    for (const s of [shadow('style="INSIDE"'), shadow("", '<hp:skew x="0" y="0"/><hp:scale x="2" y="1"/>'), shadow("", '<hp:skew x="10" y="0"/><hp:scale x="1" y="1"/>'), shadow('radius="1e9"'), shadow('distance="NaN"'), shadow('alpha="1"'), shadow().replace('type="RGB"', 'type="SCHEME"')])
+      assert.ok(!(await pic(s)).includes("<filter"), s)
+  })
+  it("부드러운 가장자리는 반지름의 0.62배 안쪽에서 절반으로 옅어진다(rhwp interview 1쪽·picture_soft_edge)", async () => {
+    const svg = await pic('<hp:effects><hp:softEdge radius="500"/></hp:effects>')
+    assert.match(svg, /<g mask="url\(#(paint\d+)\)">\s*<use href="#bin/)
+    assert.match(svg, /<mask id="paint\d+" maskUnits="userSpaceOnUse" x="10" y="10" width="40" height="20"><g transform="translate\(13.1 13.1\)"><rect width="33.8" height="13.8" fill="#fff" filter="url\(#paint\d+\)"\/>/)
+    assert.match(svg, /<feGaussianBlur stdDeviation="1.5"\/>/)
+  })
+  it("흐릴 넓이는 문서마다 A4 서른 쪽까지다. 넘으면 그림자와 흐림만 빼고 그림은 그린다(큰 그림 수백 장이면 래스터가 수십 초 걸린다)", async () => {
+    const one = `<hp:pic><hp:sz width="80000" height="80000"/><hp:pos treatAsChar="1"/><hc:img binaryItemIDRef="p"/>`, images = { p: bmp(4, 4) }
+    const shades = await page(`${one}${shadow()}</hp:pic>`.repeat(60), { images }), soft = await page(`${one}<hp:effects><hp:softEdge radius="500"/></hp:effects></hp:pic>`.repeat(60), { images })
+    const count = (svg: string, what: string): number => svg.split(what).length - 1
+    assert.deepEqual([count(shades, "<use href=\"#bin"), count(shades, " filter=\"url(")], [60, 22])
+    assert.deepEqual([count(soft, "<use href=\"#bin"), count(soft, "<g mask=")], [60, 23])
+  })
 })
 
 describe("render: 쪽마다 쓰는 정의만 싣는다", () => {

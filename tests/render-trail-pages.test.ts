@@ -56,7 +56,7 @@ describe("render: 쪽 테두리·배경 보이기", () => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
       let sec = await zip.file("Contents/section0.xml")!.async("string")
       sec = sec.replace(/border="SHOW_ALL" fill="SHOW_ALL"/, `border="${border}" fill="${fill}"`)
-        .replace("</hp:secPr>", `<hp:pageBorderFill type="BOTH" borderFillIDRef="9" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1984" right="1984" top="5669" bottom="1984"/></hp:pageBorderFill></hp:secPr>`)
+        .replace("</hp:secPr>", `<hp:pageBorderFill type="BOTH" borderFillIDRef="9" textBorder="CONTENT" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1984" right="1984" top="5669" bottom="1984"/></hp:pageBorderFill></hp:secPr>`)
         .replace(/<\/hp:p>/, `${seg(0)}</hp:p>`)
         .replace("</hs:sec>", para(0, "둘째", `pageBreak="1"`) + para(0, "셋째", `pageBreak="1"`, `<hp:ctrl><hp:pageHiding hideHeader="0" hideFooter="0" hideMasterPage="0" hideBorder="1" hideFill="1" hidePageNum="0"/></hp:ctrl>`) + "</hs:sec>")
       zip.file("Contents/section0.xml", sec)

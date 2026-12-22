@@ -50,6 +50,12 @@ export interface RenderCharStyle {
   strike?: { shape: string; color?: string }
   /** 글자 음영(charPr shadeColor) #RRGGBB — 없음·흰색은 생략 */
   shade?: string
+  /** 글자 그림자. solid 는 연속 그림자, dx·dy 는 글자 크기의 %(+ 오른쪽·아래) */
+  shadow?: { solid: boolean; color: string; dx: number; dy: number }
+  /** 양각·음각 */
+  relief?: "emboss" | "engrave"
+  /** 외곽선 글자 */
+  outline?: boolean
   /** 글자 테두리·배경(charPr borderFillIDRef) — 테두리 위·아래 굵기만큼 줄이 높아진다 */
   borderFill?: string
   /** 한글 2024 이전 판으로 저장된 문서(version.xml appVersion 13 미만) — 조판 규칙 일부가 2024 와 다르다 */
@@ -320,6 +326,16 @@ function lineOf(u: Element | null, s: Element | null): Partial<RenderCharStyle> 
   }
 }
 
+/** charPr 의 그림자·양각·음각·외곽선 */
+function effectOf(el: Element): Pick<RenderCharStyle, "shadow" | "relief" | "outline"> {
+  const s = findChildByLocalName(el, "shadow"), type = s?.getAttribute("type"), pct = (a: string): number => Math.max(-100, Math.min(100, Number(s?.getAttribute(a)) || 0))
+  return {
+    ...(type === "DROP" || type === "CONTINUOUS" ? { shadow: { solid: type === "CONTINUOUS", color: docColor(s!.getAttribute("color"), "#C0C0C0")!, dx: pct("offsetX"), dy: pct("offsetY") } } : {}),
+    ...(findChildByLocalName(el, "emboss") ? { relief: "emboss" as const } : findChildByLocalName(el, "engrave") ? { relief: "engrave" as const } : {}),
+    ...((findChildByLocalName(el, "outline")?.getAttribute("type") ?? "NONE") !== "NONE" ? { outline: true } : {}),
+  }
+}
+
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
 function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>, substKoPub = false, kopubFallback?: string): Map<string, string> {
   const map = new Map<string, string>()
@@ -564,6 +580,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           italic: findChildByLocalName(el, "italic") != null,
           underline: underlineEl != null && (underlineEl.getAttribute("type") ?? "NONE") !== "NONE",
           ...lineOf(underlineEl, findChildByLocalName(el, "strikeout")),
+          ...effectOf(el),
           ...(offset ? { offset } : {}),
           color: textColor !== "#000000" ? docColor(textColor) : undefined,
           ratio: Number(ratioEl?.getAttribute("hangul")) || 100,

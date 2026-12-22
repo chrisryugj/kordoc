@@ -10,11 +10,13 @@
  *    SLIM_THICK 은 1:1:2, THICK_SLIM 은 2:1:1(1.0mm ∓0.90pt 에 0.72·1.44pt), SLIM_THICK_SLIM 은 2:2:5:2:2(rhwp 대각선샘플 5mm)
  */
 
+import { nameTable } from "../shared/name-table.js"
+
 const pt = (u: number): string => String(Math.round(u) / 100)
 const n2 = (v: number): string => String(Math.round(v * 100) / 100)
 
 /** 점선 한 벌(켬·끔을 u 로). 여기 없는 종류는 점선이 아니다 */
-const DASH: Record<string, number[]> = { DASH: [1, 1.5], DOT: [5, 3], LONG_DASH: [10, 3], DASH_DOT: [10, 3, 1, 3], DASH_DOT_DOT: [10, 3, 1, 3, 1, 3] }
+const DASH = nameTable<number[]>({ DASH: [1, 1.5], DOT: [5, 3], LONG_DASH: [10, 3], DASH_DOT: [10, 3, 1, 3], DASH_DOT_DOT: [10, 3, 1, 3, 1, 3] })
 
 /** 점선 속성(선 굵기 w pt). 점선이 아니면 "" */
 export function dashAttrs(type: string, w: number): string {
@@ -24,12 +26,12 @@ export function dashAttrs(type: string, w: number): string {
 }
 
 /** 여러 줄 선의 줄마다 [가운데에서 떨어진 거리, 굵기](W 에 대한 비율). 가로선은 위, 세로선은 왼쪽이 − */
-const STRANDS: Record<string, Array<[number, number]>> = {
+const STRANDS = nameTable<Array<[number, number]>>({
   DOUBLE_SLIM: [[-0.375, 0.25], [0.375, 0.25]],
   SLIM_THICK: [[-0.375, 0.25], [0.25, 0.5]],
   THICK_SLIM: [[-0.25, 0.5], [0.375, 0.25]],
   SLIM_THICK_SLIM: [[-0.423, 0.154], [0, 0.384], [0.423, 0.154]],
-}
+})
 export const strandsOf = (type: string): Array<[number, number]> | undefined => STRANDS[type]
 
 /** 물결선: 굵기 w 인 톱니(높이 h·반 주기 half pt, 꼭대기마다 짧은 평평한 자리) */

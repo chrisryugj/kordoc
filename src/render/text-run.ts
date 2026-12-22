@@ -83,6 +83,14 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       cur = undefined; open = false
       continue
     }
+    if (cp === 0xad) {
+      // 소프트 하이픈: 브라우저와 래스터는 보이지 않는 글자로 치지만 한컴은 제 글자(대개 "-" 보다 짧은 붙임표)를 찍는다. 같은 글꼴의 "-" 를
+      // 그 폭으로 좁혀 그린다. 전각 칸인 글꼴(HY 등)은 붙임표가 가운데에 있다
+      const d = glyphWidth("-", st), dash = d.w - d.sp, L = lang ?? { ...st, rel: st.rel ?? 100 }
+      parts.push({ text: "-", w: g.w, base: g.base, chars: 1, spaces: 0, ...(dash > g.base ? { lang: { ...L, ratio: L.ratio * g.base / dash } } : { lang, anchor: "middle" }) })
+      cur = undefined; open = false
+      continue
+    }
     if (pua?.text !== undefined) ch = pua.text
     let family = cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = false
     const quote = QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
@@ -123,6 +131,31 @@ export function partShift(p: TextPart, st: RenderCharStyle): number {
 export const partRatio = (p: TextPart, st: RenderCharStyle): number => (p.lang ? p.lang.ratio : st.ratio) / 100
 export const partFamily = (p: TextPart, st: RenderCharStyle): string | undefined => p.family ?? (p.lang ? p.lang.fontFamily : st.fontFamily)
 
+/** 그림자·양각의 거리를 재는 높이 ÷ 글자 크기. 줄 높이(ascent + descent)가 1em 인 글꼴은 1 이고, 넘으면 넘는 몫을 두 번 더한 값이다. 한컴 PDF:
+ *  HY헤드라인M 14~46pt 5~8% 는 크기의 그 %, 함초롬바탕 22pt 10% 3.48pt·한컴 고딕 14pt 10% 2.24pt, 한컴 윤체 B 20pt 13% 4.68pt,
+ *  한컴 윤고딕 250 41pt 10% 7.8pt, Wingdings 11pt 10% 1.32pt·Monotype Corsiva 60pt 2% 1.44pt */
+const effectHeight = (face: string): number => /^(함초롬|HCR |한컴 고딕|Hancom Gothic|맑은 고딕|Malgun Gothic)/.test(face) ? 1.6
+  : /^한컴 윤체/.test(face) ? 1.8 : /^한컴 윤고딕/.test(face) ? 1.9 : /^(Wingdings|Monotype Corsiva)/.test(face) ? 1.2 : 1
+/** 연속 그림자의 한 칸(HWPUNIT)과 칸 수 상한. 한컴 PDF 는 0.12pt(600dpi 한 점)씩 옮겨 찍는다. 세 점씩이면 200% 화면에서도 계단이 한 점이다 */
+const SOLID_STEP = 36, MAX_SOLID_STEPS = 40
+
+/** 본문 글보다 먼저 찍는 같은 글의 옮김(HWPUNIT, + 오른쪽·아래)과 색: 그림자, 양각(오른쪽 아래 회색·왼쪽 위 흰색)·음각(그 반대, 거리는 크기의 2%).
+ *  상대 크기는 거리에 들지 않는다(HY헤드라인M 38pt·90% 8% 가 3.0pt) */
+export function effectCopies(p: TextPart, st: RenderCharStyle): Array<{ dx: number; dy: number; color: string }> {
+  const h = (st.script ? st.height * 16 / 25 : st.height) * effectHeight((p.lang ?? st).face ?? ""), s = st.shadow
+  const out: Array<{ dx: number; dy: number; color: string }> = []
+  if (s) {
+    const dx = h * s.dx / 100, dy = h * s.dy / 100
+    const n = s.solid ? Math.min(MAX_SOLID_STEPS, Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / SOLID_STEP))) : 1
+    for (let i = 1; i <= n; i++) out.push({ dx: dx * i / n, dy: dy * i / n, color: s.color })
+  }
+  if (st.relief) {
+    const d = h * 0.02, [under, over] = st.relief === "emboss" ? ["#999999", "#FFFFFF"] : ["#FFFFFF", "#999999"]
+    out.push({ dx: d, dy: d, color: under }, { dx: -d, dy: -d, color: over })
+  }
+  return out
+}
+
 /**
  * 토막 하나의 `<text>` 속성(x 가 첫 번째). fit 은 폭을 맞춘(textLength) 토막이다. 장평이 100 이 아니면 글자 모양까지 맞추고(spacingAndGlyphs)
  * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다. 장평 100 인 토막의 letter-spacing 은 줄 맞춤이 글자마다 더하는
@@ -149,6 +182,8 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   }
   if (st.bold || p.heavy) attrs.push(`font-weight="bold"`)
   if (st.italic) attrs.push(`font-style="italic"`)
-  if (st.color) attrs.push(`fill="${escape(st.color)}"`)
+  // 외곽선 글자는 속을 비우고 600dpi 한 점 굵기로 둘레만 긋는다(rhwp SO-SUEOP 9쪽)
+  if (st.outline) attrs.push(`fill="none"`, `stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="0.12"`)
+  else if (st.color) attrs.push(`fill="${escape(st.color)}"`)
   return { attrs, fit }
 }

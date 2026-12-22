@@ -130,10 +130,10 @@ export function faceClassForReflow(face: string | null | undefined): FaceClass {
 }
 
 /** 쪽 SVG 의 font-family 첫 이름(영문 시스템 이름, head-styles FONT_ALIASES) → 폭표의 한글 이름 */
-const RASTER_FACE_ALIAS: Record<string, string> = {
+const RASTER_FACE_ALIAS: Record<string, string> = nameTable({
   ...REFLOW_FACE_ALIAS, "Batang": "바탕", "BatangChe": "바탕체", "Dotum": "돋움", "DotumChe": "돋움체", "Gulim": "굴림", "GulimChe": "굴림체",
   "Gungsuh": "궁서", "GungsuhChe": "궁서체", "Malgun Gothic": "맑은 고딕", "Malgun Gothic Semilight": "맑은 고딕 Semilight", "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조",
-}
+})
 
 /**
  * 래스터 글 폭 맞춤(rasterize fitTextLength) 폭 클래스: 조판(faceClassForReflow)과 같은 폭표다. font-family 첫 이름이 영문 시스템 이름이라

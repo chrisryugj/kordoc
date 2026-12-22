@@ -4,6 +4,7 @@
  */
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
+import { probeImageSize } from "../hwpx/gen-image.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
@@ -13,6 +14,8 @@ import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
 import { wmfClipSpace } from "./wmf-svg.js"
 import { imageLookAttrs, imageSymbol } from "./fill-paint.js"
+import { pictureEffects } from "./pic-effects.js"
+import { pictureBorder } from "./shape-draw.js"
 import { parseImageLook } from "./head-styles.js"
 import { drawTableFills, drawTableLines, type CellFrame } from "./table-borders.js"
 import { pt, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type Ctx } from "./svg-content.js"
@@ -59,7 +62,8 @@ export function cellFloatSpan(MT: number, BODY_H: number, memo: ExtentMemo, slac
   }
 }
 
-export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): void {
+/** 돌려주는 것은 다음 쪽이나 단으로 넘어간 표의 끝(쪽, 가로 옮김, 마지막 행 바닥). 시작 쪽에서 끝난 표는 undefined */
+export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth: number): { page: number; dx: number; y: number } | undefined {
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.stats.tables++
   const tblSz = findChildByLocalName(tbl, "sz")
@@ -265,6 +269,8 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   ctx.splitCell = splitSaved
   ctx.parentStack.pop()
   emit(ctx, "</g>")
+  const last = plan[nRows - 1]?.at(-1)
+  return last && last.page > 0 ? { page: pageAt(last.page), dx: dxAt(last.page), y: last.y + last.h } : undefined
 }
 
 // ─── 이미지 ───────────────────────────────────────
@@ -301,17 +307,22 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   const clip = findChildByLocalName(pic, "imgClip")
   const imgDim = findChildByLocalName(pic, "imgDim")
   const orgSz = findChildByLocalName(pic, "orgSz")
-  const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight")
+  const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight"), noDim = !(dimW > 0 && dimH > 0)
+  // 오른쪽·아래가 왼쪽·위보다 앞선 상자는 한컴도 무시하고 온 그림을 그린다(rhwp 156564340·156638890: left 0·right 304·top 6240·bottom 2619)
+  const cl = num(clip, "left"), ct = num(clip, "top"), cr = num(clip, "right"), cb = num(clip, "bottom")
   // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
-  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그 밖은 orgSz 폴백
-  const wmfSpace = !(dimW > 0 && dimH > 0) && clip ? wmfClipSpace(loaded.bytes, num(clip, "right"), num(clip, "bottom")) : null
-  const refW = wmfSpace ? wmfSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
-  const refH = wmfSpace ? wmfSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
-  const cl = num(clip, "left"), ct = num(clip, "top")
-  const cr = num(clip, "right", refW), cb = num(clip, "bottom", refH)
+  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 화소 그림은 화소 × 75(imgDim 없는 HWPX 그림 523개 가운데 502개가 그 전체, 21개가 그 안의
+  // 자르기), 그 밖은 orgSz 폴백. 화소 공간은 한 화소까지의 차를 자르기로 보지 않는다
+  const wmfSpace = noDim && clip ? wmfClipSpace(loaded.bytes, cr, cb) : null
+  const px = noDim && clip && !wmfSpace ? probeImageSize(loaded.bytes) : null, byPixel = px != null && cr <= px.w * 75 + 75 && cb <= px.h * 75 + 75
+  const refW = wmfSpace ? wmfSpace[0] : byPixel ? px.w * 75 : dimW > 0 ? dimW : num(orgSz, "width")
+  const refH = wmfSpace ? wmfSpace[1] : byPixel ? px.h * 75 : dimH > 0 ? dimH : num(orgSz, "height")
+  const slack = byPixel ? 75 : 0
   const cropped =
-    refW > 0 && refH > 0 && clip != null && (cl > 0 || ct > 0 || cr < refW || cb < refH) && cr > cl && cb > ct
-  const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint)
+    refW > 0 && refH > 0 && clip != null && (cl > slack || ct > slack || cr < refW - slack || cb < refH - slack) && cr > cl && cb > ct
+  const box = { x, y, w, h }, fx = pictureEffects(pic, box, ctx.paint)
+  if (fx.under) emit(ctx, fx.under)
+  const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint) + fx.attrs
   if (look) emit(ctx, `<g${look}>`)
   if (cropped) {
     // 참조 좌표계 viewBox로 크롭 창을 내고, 이미지는 전체 내용 크기로 깐다
@@ -323,5 +334,7 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
     emit(ctx, `<use href="#${symId}" x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}"/>`)
   }
   if (look) emit(ctx, "</g>")
+  const border = pictureBorder(pic, box)
+  if (border) emit(ctx, border)
   emit(ctx, close)
 }

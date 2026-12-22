@@ -24,6 +24,8 @@ export interface PaintHost {
   images: Map<string, RenderImage>
   /** 같은 채움을 되쓰는 표: 내용 → defs id */
   ids: Map<string, string>
+  /** 지금까지 흐린 넓이(pt²) — 그림 그림자·부드러운 가장자리의 상한(pic-effects) */
+  blurred?: number
   /** SVG 글자 상한에서 그만큼 쓴다(넘으면 던진다) */
   spend: (chars: number) => void
   warn: (key: string, text: string) => void
@@ -53,7 +55,7 @@ export function imageSymbol(loaded: RenderImage, defs: SvgDef[]): string {
 }
 
 /** key 의 defs 항목을 한 번만 만든다 */
-function defOnce(host: PaintHost, key: string, make: (id: string) => string): string {
+export function defOnce(host: PaintHost, key: string, make: (id: string) => string): string {
   let id = host.ids.get(key)
   if (id === undefined) {
     id = `paint${host.defs.length}`

@@ -66,7 +66,8 @@ export function docInfo(o: { shapes?: Shape[]; numberings?: Numbering[]; section
   const counts = Buffer.alloc(72)
   counts.writeInt32LE(1, 36); counts.writeInt32LE(numberings.length, 44); counts.writeInt32LE(shapes.length, 52)
   const cs = Buffer.alloc(74)
-  cs.writeUInt32LE(1000, 42)
+  // 장평·상대 크기 100%, 음영 없음. 0 이면 한컴처럼 글이 점으로 줄어 그려지지 않는다
+  cs.fill(100, 14, 21); cs.fill(100, 28, 35); cs.writeUInt32LE(1000, 42); cs.writeUInt32LE(0xffffffff, 60)
   const out = [rec(0x10, 0, Buffer.concat([u16(o.sections ?? 1, 1, 1, 1, 1, 1, 1), u32(0, 0, 0)])), rec(0x11, 0, counts), ...(o.extra ?? []), rec(0x15, 1, cs)]
   for (const n of numberings) {
     const p = Array.from({ length: 7 }, (_, l) => { const f = n.formats[l] ?? ""; return Buffer.concat([u32((n.codes?.[l] ?? 0) << 5), u16(0, 0), u32(0xffffffff), u16(f.length), wstr(f)]) })

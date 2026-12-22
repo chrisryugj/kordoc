@@ -51,11 +51,11 @@ const head = `<hh:head ${ns}><hh:refList><hh:fontfaces><hh:fontface lang="HANGUL
   `<hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="JUSTIFY"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>`
 const seg = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="49000" flags="393216"/></hp:linesegarray>`
 const OM = 141, ROW = 2000
-function tbl(name: string, rows: number, opts: { vo?: number; caption?: string; header?: boolean } = {}): string {
+function tbl(name: string, rows: number, opts: { vo?: number; caption?: string; side?: string; header?: boolean } = {}): string {
   const tc = (r: number) => `<hp:tr><hp:tc header="${opts.header && r === 0 ? 1 : 0}"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${name}-${r}</hp:t></hp:run>` +
     `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="46000" flags="393216"/></hp:linesegarray></hp:p></hp:subList>` +
     `<hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="47000" height="${ROW}"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc></hp:tr>`
-  const cap = opts.caption ? `<hp:caption side="TOP" fullSz="0" width="8504" gap="850" lastWidth="47000"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${opts.caption}</hp:t></hp:run>${seg(0)}</hp:p></hp:subList></hp:caption>` : ""
+  const cap = opts.caption ? `<hp:caption side="${opts.side ?? "TOP"}" fullSz="0" width="8504" gap="850" lastWidth="47000"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${opts.caption}</hp:t></hp:run>${seg(0)}</hp:p></hp:subList></hp:caption>` : ""
   return `<hp:tbl id="${name}" textWrap="TOP_AND_BOTTOM" pageBreak="TABLE" repeatHeader="${opts.header ? 1 : 0}" rowCnt="${rows}" colCnt="1" cellSpacing="0">` +
     `<hp:sz width="47000" widthRelTo="ABSOLUTE" height="${rows * ROW}" heightRelTo="ABSOLUTE"/>` +
     `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="${opts.vo ?? 0}" horzOffset="0"/>` +
@@ -98,5 +98,18 @@ describe("render: 여러 쪽 표 뒤 쪽 나누기 문단과 표째 넘어간 �
     // 캡션은 머리 행 위
     const y = (t: string) => Number(pageSvgs.get(2)!.match(new RegExp(`y="([-\\d.]+)"[^>]*>${t}</text>`))![1])
     assert.ok(y("CAP") < y("T1-0") && y("T1-3") < y("Tail"), `CAP ${y("CAP")} T1-0 ${y("T1-0")} Tail ${y("Tail")}`)
+  })
+
+  it("쪽을 넘은 표의 아래 캡션은 표가 끝나는 쪽의 마지막 행 아래에 찍는다. 첫 쪽에서 표 높이만큼 내려 용지 밖에 있었다(rhwp hwpspec 20쪽 '표 6 제어 문자')", async () => {
+    const y = (svg: string, t: string): number => Number(svg.match(new RegExp(`y="([-\\d.]+)"[^>]*>${t}</text>`))![1])
+    const doc = (rows: number, extra = {}) => hwpx(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl("T1", rows, { caption: "CAP", side: "BOTTOM", ...extra })}<hp:t/></hp:run>${seg(1600)}</hp:p>`)
+    const { pageSvgs } = await renderHwpxPages(await doc(40))
+    assert.deepEqual([pageOf(pageSvgs, "CAP"), pageOf(pageSvgs, "T1-39")], [[2], [2]])
+    // 행 글 기준선에서 행 바닥까지 20 − 1.41 − 8.5 = 10.09pt, 그 아래 간격 8.5pt + 캡션 기준선 8.5pt
+    const gap = (svg: string, last: string): number => Math.round((y(svg, "CAP") - y(svg, last)) * 10) / 10
+    assert.equal(gap(pageSvgs.get(2)!, "T1-39"), 27.1)
+    // 한 쪽에 다 드는 표도 같은 거리다
+    const one = (await renderHwpxPages(await doc(3))).pageSvgs
+    assert.deepEqual([one.size, gap(one.get(1)!, "T1-2")], [1, 27.1])
   })
 })
