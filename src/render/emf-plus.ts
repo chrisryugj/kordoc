@@ -125,7 +125,7 @@ function readPicture(obj: Bytes, budget: WmfBudget): Picture | null {
   if (!size || !pixels || pixels > MAX_PIXELS) return null
   // 화소의 가운데가 정수 좌표다
   const body = `<image x="-0.5" y="-0.5" width="${size.w}" height="${size.h}" preserveAspectRatio="none" href="data:image/${type};base64,${Buffer.from(file.buffer, file.byteOffset, file.length).toString("base64")}"/>`
-  // 파일에 든 PNG·JPEG 을 그대로 싣는 글은 파일 크기에 매이므로 처음 한 번은 세지 않는다(코리아 보도자료 156775838 은 그림 17장이 2,130만 자)
+  // 파일에 든 PNG·JPEG 을 그대로 싣는 글은 파일 크기에 매이므로 처음 한 번은 세지 않는다(rhwp 156793334 는 그림 24장의 글 243만 자 가운데 214만 자)
   return { body, view: [-0.5, -0.5, size.w - 0.5, size.h - 0.5], pixels, free: body.length }
 }
 
