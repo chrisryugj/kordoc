@@ -25,3 +25,18 @@ describe("render: 쪽 번호 새로 시작(hp:newNum)", () => {
     assert.deepEqual([1, 2, 3, 4].map(label), ["- 1 -", "- 2 -", "- 1 -", "- 2 -"])
   })
 })
+
+describe("render: 머리말의 전체 쪽 수 필드(autoNum TOTAL_PAGE)", () => {
+  it("쪽 번호 필드 옆 전체 쪽 수 필드에 구역까지의 쪽 수를 적는다", async () => {
+    // rhwp issue9873 master-number 한컴 2020 PDF: 바탕쪽 "바탕쪽 1/2"·"2/2" — 전체 쪽 수 필드를 비워 "1/" 로 찍었다
+    const field = (type: string) => `<hp:ctrl><hp:autoNum num="1" numType="${type}"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl>`
+    const header = `<hp:ctrl><hp:header id="0" applyPageType="BOTH"><hp:subList vertAlign="TOP">${para(`<hp:t>머리 </hp:t>${field("PAGE")}<hp:t>/</hp:t>${field("TOTAL_PAGE")}`)}</hp:subList></hp:header></hp:ctrl>`
+    const sec = `<hs:sec ${ns}>` +
+      para(`<hp:secPr><hp:pagePr width="59528" height="84189"><hp:margin header="4000" footer="0" left="5669" right="5669" top="5669" bottom="2834"/></hp:pagePr></hp:secPr>${header}<hp:t>첫 쪽</hp:t>`) +
+      para(`<hp:t>둘째 쪽</hp:t>`, 1) + para(`<hp:t>셋째 쪽</hp:t>`, 1) + `</hs:sec>`
+    const z = new JSZip()
+    z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
+    const pages = (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs
+    assert.deepEqual([1, 2, 3].map(n => [...(pages.get(n) ?? "").matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map(m => m[1]).join("").match(/머리 ?\d+\/\d*/)?.[0].replace(/ /g, "")), ["머리1/3", "머리2/3", "머리3/3"])
+  })
+})

@@ -117,14 +117,17 @@ describe("render: 저장 첫 쪽 몫이 본문 바닥에서 끝나는 표", () =
   it("자란 행이 없어도 저장 몫 뒤에서 시작하는 행이 둘 이상이면 아래 여백에 두지 않고 가른다", async () => {
     // rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 425·426쪽: 3123 의 42행 표 저장 52578 = 본문 55844 − 3123 − 143, 잰 높이 65543.
     // 아래 여백(14172)까지 한 쪽에 그려 끝 여덟 행이 뒤 문단 위에 겹치고 쪽이 하나 모자랐다
-    const pages = async (n: number) => {
-      const doc = await docWith(para(2000, "", "", floatTable("T", Array(n).fill(1500), { declared: 65762 - 2000 - 141 - 101 })))
+    const pages = async (n: number, declared = 65762 - 2000 - 141 - 101) => {
+      const doc = await docWith(para(2000, "", "", floatTable("T", Array(n).fill(1500), { declared })))
       const r = await renderHwpxPages(doc)
       return [...r.pageSvgs].filter(([, svg]) => svg.includes(`>T행${n - 1}<`)).map(([n]) => n)
     }
     assert.deepEqual(await pages(45), [2])
-    // 저장 몫 뒤 행이 하나뿐이면 아래 여백 안에 둔다(issue5941: 둘째 행 안에서 끝나는 몫, 셋째 행까지 그 쪽)
-    assert.deepEqual(await pages(44), [1])
+    // 저장 몫 뒤 행이 하나뿐이면 아래 여백 안에 둔다(issue5941: 둘째 행 안에서 끝나는 몫이 그 행 칸 줄을 품는다(2200), 셋째 행까지 그 쪽)
+    // 몫이 43행 위 63000 에서 1400 들어가 칸 줄(1000 + 칸 여백 282)을 품는다 — 몫 뒤에서 시작하는 행은 44행 하나
+    assert.deepEqual(await pages(44, 63000 + 1400), [1])
+    // 몫이 행 안 520 에서 끝나 칸 줄을 못 품으면 그 행 위에서 갈렸다 — 그 행부터 둘이라 가른다(rhwp issue8842 hpv 한컴 2020 PDF 61·62쪽: 14행까지 + 493)
+    assert.deepEqual(await pages(44), [2])
   })
 })
 
@@ -414,5 +417,19 @@ describe("render: 그림만 든 행을 가른 다음 조각 높이", () => {
     const bottom = Math.max(...ys)
     // 본문 위 113.39pt + 바깥 위 1.41pt + 조각 145.2pt 남짓
     assert.ok(bottom > 113.39 + 1.41 + 140, `2쪽 칸 틀 바닥 ${bottom}`)
+  })
+})
+
+describe("render: 표 끝 쪽 좌표로 저장된 앵커 줄", () => {
+  it("같은 쪽 앞 문단 뒤 글 없는 문단 줄이 문단 위에서 시작한 제 표의 끝 쪽 바닥 자리면 표는 문단 위, 줄과 뒤 문단은 표 끝 쪽", async () => {
+    // rhwp issue8891 facility_pollution 한컴 2020 PDF 140~144쪽: 12행 표가 문단 위에서 시작해 144쪽 13255 에서 끝나고 앵커 줄 13273.
+    // 여기서는 문단 위 1600, 행 20000 넷(행 나눔) — 셋째 행까지 1쪽, 넷째 행이 2쪽 141 ~ 20141, 바깥 아래 141 → 앵커 줄 20282
+    const tableP = `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${floatTable("F", Array(4).fill(20000), { pageBreak: "TABLE" })}</hp:run>${seg(20282)}</hp:p>`
+    const r = await renderHwpxPages(await docWith(tableP + para(21882, "뒤문단")))
+    const at = (t: string) => [...r.pageSvgs].flatMap(([n, svg]) => { const m = new RegExp(`<text x="[-\\d.]+" y="([-\\d.]+)"[^>]*>${t}<`).exec(svg); return m ? [[n, Number(m[1])]] : [] })
+    assert.equal(at("F행0")[0][0], 1)
+    assert.ok(at("F행0")[0][1] < 150, `표 첫 행 y ${at("F행0")[0][1]}`) // 문단 위(본문 위 113.4 + 16) 근처, 줄 자리(+ 202.8)가 아니다
+    assert.equal(at("F행3")[0][0], 2)
+    assert.deepEqual(at("뒤문단").map(([n]) => n), [2])
   })
 })

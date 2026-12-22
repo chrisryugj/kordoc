@@ -18,6 +18,8 @@ import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
 import type { RenderProbe } from "./page-probe.js"
+import { isWmf, wmfToSvg } from "./wmf-svg.js"
+import { wmfBitmap } from "../image/wmf.js"
 
 export function escapeXml(s: string): string {
   // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
@@ -110,8 +112,20 @@ export type SvgDef = string | ImageDef
 /** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
 export function imageDataUri(img: RenderImage): string {
   const b = img.bytes
+  // WMF 는 브라우저·래스터가 못 그린다 — 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
+  if (isWmf(b)) {
+    let conv = wmfUriMemo.get(img)
+    if (conv === undefined) {
+      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b)
+      conv = bmp ? `data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}` : svg ? `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}` : null
+      wmfUriMemo.set(img, conv)
+    }
+    if (conv) return conv
+  }
   return `data:${img.mime};base64,${Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64")}`
 }
+/** WMF 그림을 바꾼 data URI(바꾸지 못하면 null) — 쪽마다 다시 바꾸지 않는다 */
+const wmfUriMemo = new WeakMap<RenderImage, string | null>()
 
 /** defs 항목 → SVG 글. 그림 항목은 여기서 data URI 를 만든다(uri 를 주면 그 글) */
 export function svgDefText(d: SvgDef, uri?: (img: RenderImage) => string): string {
@@ -337,7 +351,9 @@ function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: num
  *   셀/중첩 콘텐츠는 전달하지 않아 호스트의 ctx.page 를 상속한다.
  */
 export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx: Ctx, depth: number, segPages?: number[]): void {
-  if (depth > 16) { warnOnce(ctx, "depth", "중첩 깊이 16 초과 — 이하 생략"); return }
+  // 그리기 깊이(표 하나 = 표 + 칸 문단 2) 상한. 요소 깊이는 읽을 때 MAX_XML_DEPTH 로 이미 잘렸다. 표를 아홉 번 중첩한 칸 글(깊이 19)을
+  // 16 에서 잘라 한컴 PDF 네 쪽 글이 빈 칸 틀로 나왔다(docs1094 73498)
+  if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   const m = buildPara(p)
   const numText = nextParaNumber(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined)
   if (m.segs.length === 0) {

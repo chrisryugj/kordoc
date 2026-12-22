@@ -50,7 +50,7 @@ function scan(d: Uint8Array): { draws: number; dibs: Uint8Array[] } | null {
 }
 
 /** DIB(BITMAPINFO + 픽셀) 앞에 BITMAPFILEHEADER 를 붙여 BMP 파일로 만든다 */
-function dibToBmp(dib: Uint8Array): Uint8Array | null {
+export function dibToBmp(dib: Uint8Array): Uint8Array | null {
   if (dib.length < 12) return null
   const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength), hs = v.getUint32(0, true)
   let colors: number, entry: number, masks = 0

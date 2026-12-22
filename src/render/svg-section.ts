@@ -11,11 +11,11 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, trimTrailingBlankPages } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
 import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -59,9 +59,15 @@ export function renderSectionToPages(
   for (const tc of Array.from(root.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "tc")) {
     const sub = findChildByLocalName(tc, "subList")
     const paras = sub ? elements(sub).filter(q => ln(q) === "p") : []
-    const vs: number[] = []
-    for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") vs.push(num(sg, "vertpos")) }
-    if (vs.length >= 3 && (vs.every(v => v === vs[0]) || vs.some((v, i) => i >= 2 && v === vs[i - 1] && v === vs[i - 2]))) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
+    // 줄 높이나 문단에 앵커한 떠 있는 개체가 본문 절반을 넘는 줄 뒤의 같은 vertpos 는 그 줄이 쪽을 채워 생긴 쪽 나눔이다(rhwp issue10187 pps 한컴 2024 PDF
+    // 17~22쪽: 12행 병합 칸의 쪽 높이 인라인 표 줄 0·떠 있는 39행 표 앵커 줄 0·"【별표 2】" 줄 0 이 각자 다른 쪽). 그런 줄이 낀 셋은 줄이 나아가지 않은 캐시가 아니다
+    const vs: number[] = [], tall: boolean[] = []
+    for (const q of paras) {
+      const lsa = findChildByLocalName(q, "linesegarray"), segs = lsa ? elements(lsa).filter(sg => ln(sg) === "lineseg") : []
+      const floatTall = elements(q).some(r => ln(r) === "run" && elements(r).some(o => findChildByLocalName(o, "pos")?.getAttribute("treatAsChar") === "0" && num(findChildByLocalName(o, "sz"), "height") >= BODY_H / 2))
+      segs.forEach((sg, k) => { vs.push(num(sg, "vertpos")); tall.push(num(sg, "vertsize") >= BODY_H / 2 || (floatTall && k === segs.length - 1)) })
+    }
+    if (vs.length >= 3 && vs.some((v, i) => i >= 2 && v === vs[i - 1] && v === vs[i - 2] && !tall[i - 1] && !tall[i - 2])) for (const q of paras) { const lsa = findChildByLocalName(q, "linesegarray"); if (lsa) q.removeChild(lsa) }
     // 글만 든 칸 문단의 줄 글 높이가 글자 크기의 1.5배를 넘는 캐시 — 한컴이 저장한 줄일 수 없다(rhwp 시험 문서: 10pt 글에 글 높이 2518).
     // 한컴 PDF 는 다시 짜 칸 가운데에 놓았다(저장 기준선대로 그리면 4pt 아래). 그 칸 문단 캐시를 버리고 다시 조판한다
     else if (paras.some(q => {
@@ -80,6 +86,12 @@ export function renderSectionToPages(
   if (absolute) {
     for (const lsa of Array.from(root.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "linesegarray")) lsa.parentNode?.removeChild(lsa)
     ctxBase.warnings.push("조판 캐시가 쪽 기준 좌표로 적혀 있어 다시 조판해 렌더")
+  }
+  // 여백을 바꾸기 전 본문 폭으로 저장된 글 문단 줄: 그 문단부터 구역 끝까지 최상위 캐시를 버리고 지금 본문 폭으로 다시 짠다(staleWidthStart)
+  const staleFrom = degenerate || absolute ? -1 : staleWidthStart(root, BODY_W, ctxBase.styles)
+  if (staleFrom >= 0) {
+    elements(root).filter(p => ln(p) === "p").slice(staleFrom).forEach(p => { const lsa = findChildByLocalName(p, "linesegarray"); if (lsa) p.removeChild(lsa) })
+    ctxBase.warnings.push("옛 본문 폭으로 저장된 조판 캐시를 지금 본문 폭으로 다시 조판해 렌더")
   }
   // 캐시 없는 최상위 문단이 섞인 문서(한컴 저장본에 개체만 든 문단 하나가 캐시 없이 남은 경우 등) — reflow 는 캐시 있는 문단은 그대로 두고
   // 없는 문단만 흐름 위치에 채운다. 종전엔 그 문단 개체를 쪽 맨 위(문단 원점)에 그렸다(보도자료 끝 로고 표가 1쪽 위에)
@@ -151,9 +163,18 @@ export function renderSectionToPages(
     let floatEnd = 0
     /** 본문 바닥을 넘어 다음 쪽 맨 위로 넘긴 그림이 차지한 쪽과 그 쪽 첫 줄 자리(그림 몫) */
     const picPages = new Map<number, number>()
+    /** 용지 기준 어울림·위아래 배치 개체가 옆 틈 없이 본문 아래 끝 너머까지 덮는 쪽과 그 덮인 범위(본문 좌표) */
+    let cover: { page: number; top: number; bottom: number } | undefined
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
     let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
+    /** 최상위 줄마다 다음 최상위 줄의 저장 vertpos · 누적 저장 줄 쪽 나눔(spill)의 빼는 몫 · 앞 줄 저장 vertpos */
+    const nextRaw = new Map<Element, number>()
+    {
+      let last: Element | undefined
+      for (const q of topPs) { const l = findChildByLocalName(q, "linesegarray"); for (const sg of l ? elements(l) : []) if (ln(sg) === "lineseg") { if (last) nextRaw.set(last, num(sg, "vertpos")); last = sg } }
+    }
+    let spillBase = 0, prevRaw = Number.NEGATIVE_INFINITY
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
@@ -168,12 +189,20 @@ export function renderSectionToPages(
         const at = prevEnd + lastSA + (geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0)
         if (reserve > 0 && at + num(segEls[0], "vertsize") + num(segEls[0], "spacing") <= BODY_H - reserve) segEls[0].setAttribute("vertpos", String(at))
       }
+      // 문단의 글·떠 있는 개체 여부는 문단마다 한 번 — 줄마다 buildPara 를 다시 짜면 줄 수 × 글자 수라 20만 줄 문단에서 멈췄다
+      let paraText: boolean | undefined, paraFloat: boolean | undefined
+      const hasText = (): boolean => (paraText ??= buildPara(p).chars.some(c => c.ch.trim() !== ""))
+      const hasFloat = (): boolean => (paraFloat ??= buildPara(p).objs.some(o => !o.inline))
       const pagesOf: number[] = []
       /** 지역 좌표 다단에서 줄마다 단(쪽 × 단 수 + 단) */
       const colsOf: number[] = []
       let paraFirst = true
       for (const s of segEls) {
-        const v = num(s, "vertpos")
+        // 누적으로 저장된 줄을 쪽 나눔한 뒤(아래 spill) 되돌아가지 않고 이어지는 줄은 넘긴 줄 자리를 새 쪽 0 으로 다시 적는다
+        const raw = num(s, "vertpos")
+        if (spillBase > 0) { if (raw >= prevRaw) s.setAttribute("vertpos", String(raw - spillBase)); else spillBase = 0 }
+        prevRaw = raw
+        let v = num(s, "vertpos")
         const h = num(s, "horzpos")
         if (localCols) {
           // 지역 좌표 다단 — 리셋마다 다음 단, 마지막 단 다음은 새 쪽
@@ -253,7 +282,32 @@ export function renderSectionToPages(
             const overflowed = brk && paraFirst && !multiCol && prevEnd + num(s, "vertsize") > BODY_H && p.getAttribute("pageBreak") !== "1" && p.getAttribute("columnBreak") !== "1" &&
               segEls.length === 1 && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)
             if (paraFirst) overflowBlank = -1
-            if ((brk && !blankKeep) || pbrk || obrk) cur++
+            // 그런 개체가 덮은 범위 안에 본문 폭으로 저장된 문단 첫 줄은 개체를 피한 줄이 아니다 — 개체 아래는 본문 밖이니 다음 쪽이다(rhwp issue8842
+            // hpv_cohort_final_report 한컴 2020 PDF 169·170쪽: "[첨부 2 IRB 승인서]" 문단의 용지 기준 어울림 그림 둘(아래 끝 본문 67395 > 67184) 뒤
+            // 60763 에 저장된 빈 문단부터 170쪽, 그 쪽에 앵커한 셋째 그림 아래 자리. 같은 쪽에 두어 그림 셋이 169쪽에 겹치고 한 쪽 모자랐다)
+            const covered = !brk && !pbrk && !obrk && paraFirst && !multiCol && !!cover && cover.page === cur && v > prevV && v >= cover.top && v + num(s, "vertsize") <= cover.bottom &&
+              num(s, "horzsize") >= BODY_W - 100
+            // 되돌아가지 않고 본문 아래 끝보다 아래에 저장된 줄(쪽마다 0 부터 세지 않고 누적한 저장)은 다음 쪽 맨 위다 — 다음 줄도 되돌아가지 않을 때만
+            // (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 본문 70018 아래 71400·73800 … 에 저장된 "다음쪽본문" 여섯 줄이 2쪽 맨 위부터.
+            // 한 쪽 캔버스를 늘려 그렸다). 다음 줄이 되돌아가면 종전대로(쪽 바닥을 넘친 줄 뒤 새 쪽)
+            // 다음 줄이 같은 자리를 되풀이해도(한컴 쪽 나눔 표지) 종전대로다. rhwp issue5870 한컴 저장본: 본문 70014 아래 70840 의 줄 뒤 다음 문단 첫 줄도
+            // 70840, 그다음 3220. 넘기면 그 줄 혼자 한 쪽이 되어 rhwp 시험의 63쪽이 64쪽이었다
+            const nextV = nextRaw.get(s)
+            // 구역 끝 줄(뒤 줄 없음)은 바닥이 본문 아래 끝을 넘기만 해도 다음 쪽 맨 위다 — 글 있는 줄만(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF
+            // 6쪽: 본문 65767 에 64656 + 1200 으로 89 넘친 끝 줄 "혜택 등을 부여하는 것으로 알려짐." 이 6쪽 맨 위. 5쪽 꼬리말 자리에 그렸다)
+            // 저장 줄 그대로 쓰는 글 문단만 — 떠 있는 개체를 품은 문단 줄은 개체에 밀려 개체 바닥 아래(본문 밖)에 저장된다(쪽을 넘는 표의 앵커 줄)
+            // 글 없는 빈 줄은 넘기지 않는다 — 한컴은 본문 아래로 넘친 끝 빈 문단으로 쪽을 늘리지 않는다(코리아 보도자료 156782384 한컴 PDF 4쪽:
+            // 본문 72850 아래 72986 에 저장된 끝 빈 문단)
+            const plainSaved = savedTop.has(p) && !hasFloat() && hasText()
+            const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && hasText()
+            // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
+            // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)
+            // 용지 높이가 32비트 부호 범위를 넘어 음수로 읽힌 입력은 한컴 PDF 근거가 없어 넘기지 않는다(rhwp issue10093 pagepr_height_beyond_signed
+            // 높이 3000000000: 9쪽이 333쪽이 됐다)
+            const lineEach = BODY_H <= 0 && PH > 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
+            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV > raw)) || tailOver)))
+            if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
+            if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur
             // 쪽 바닥을 넘친 줄 다음에서 쪽이 바뀌고 그다음 줄이 그 줄을 새 쪽 맨 위에 둔 자리면(vertpos = 앞 줄 높이 + 간격), 넘친 줄도 새 쪽 맨 위다
             // — 한컴은 그 줄 vertpos 를 앞 쪽 값(73135, 본문 높이 72852)으로 저장하고 PDF 에선 다음 쪽 맨 위에 찍는다
@@ -293,6 +347,13 @@ export function renderSectionToPages(
         const tbFloorP = tbBottom && tbBottom.page === pagesOf[0] ? tbBottom.y : 0
         const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
         for (const o of m0.objs) {
+          // 용지 기준·위 정렬 어울림(위아래 배치) 개체가 옆에 글 들 틈(SIDE_GAP_MIN) 없이 본문 아래 끝 너머까지 덮으면 앵커 쪽의 덮인 범위를 적는다(위 covered)
+          const wrapO = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM", posO = findChildByLocalName(o.el, "pos")
+          if (!o.inline && !localCols && (wrapO === "SQUARE" || wrapO === "TOP_AND_BOTTOM") && posO?.getAttribute("vertRelTo") === "PAPER" && (posO.getAttribute("vertAlign") ?? "TOP") === "TOP"
+            && sideGap(floatSpanX(o.el, o.width, BODY_W, m0.paraPrId != null ? geom0.get(m0.paraPrId) : undefined), BODY_W) < SIDE_GAP_MIN) {
+            const omO = findChildByLocalName(o.el, "outMargin"), top = paraVertOffset(posO) - paperOrigin(o.el)[1] - num(omO, "top"), bottom = top + num(omO, "top") + o.height + num(omO, "bottom")
+            if (bottom > BODY_H && top < BODY_H / 2) cover = { page: pagesOf[0], top, bottom }
+          }
           // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
           // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)
           if (o.tag === "pic" && !o.inline && p === topPs[topPs.length - 1] && !m0.chars.some(c => c.ch.trim() !== "")) {
@@ -366,6 +427,21 @@ export function renderSectionToPages(
             if (back.pages >= 1 && Math.abs(back.endY - MT + omB - segV) <= 300) {
               backPlace.set(o.el, { page: prevPage0, y: MT + prevEnd0 + omT })
               if (back.pages > 1) { for (let j = segK; j < pagesOf.length; j++) pagesOf[j] += back.pages - 1; cur += back.pages - 1; lastPage = pagesOf[pagesOf.length - 1] }
+              continue
+            }
+          }
+          // 같은 쪽 앞 문단 뒤 글 없는 문단의 줄이 문단 위에서 시작한 제 위아래 배치 표가 쪽을 넘어 끝나는 자리(표 끝 쪽 좌표)면 한컴은 그 줄을 표 끝 쪽에
+          // 저장했다 — 표는 문단 위에서 시작하고 줄(과 뒤 줄)은 표 끝 쪽(rhwp issue8891 facility_pollution 한컴 2020 PDF 140~144쪽: 12행 표가 문단 위
+          // 9820 + 오프셋 153 + 위 캡션 아래에서 시작해 144쪽 13255 에서 끝나고, 앵커 줄 13273. 줄 자리에 표를 그려 34pt 아래로 밀리고 한 쪽 늘었다)
+          if (!localCols && !o.inline && segK === 0 && pushed < -100 && pagesOf[0] === prevPage0 && paraTops.has(p) && segV > paraTops.get(p)! + 1000 &&
+            (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && !m0.chars.some(c => c.ch.trim() !== "") && m0.objs.filter(q => !q.inline).length === 1) {
+            const capF = captionOf(o.el), capOffF = capF?.side === "TOP" ? capF.h + capF.gap : 0
+            const topF = MT + paraTops.get(p)! + Math.max(0, paraVertOffset(pos)) + omT
+            const fwd = tableContPages(o.el, topF + capOffF, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            if (fwd.firstPage === 0 && fwd.pages >= 1 && Math.abs(fwd.endY - MT + omB - segV) <= 300) {
+              backPlace.set(o.el, { page: pagesOf[0], y: topF })
+              for (let j = segK; j < pagesOf.length; j++) pagesOf[j] += fwd.pages
+              cur += fwd.pages; lastPage = pagesOf[pagesOf.length - 1]
               continue
             }
           }
@@ -543,11 +619,11 @@ export function renderSectionToPages(
   const numbering = pageNumbering(root, paraSegPages, ctx)
   for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
     prepareDeletedRanges(story.sub)
-    setPageFields(story.sub, numbering.numberOf(story.page))
+    setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length)
     if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
     const draw = (): void => {
       ctx.page = story.page
-      setPageFields(story.sub, numbering.numberOf(story.page)) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
+      setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
       // 문단 위(본문과 같이 앞 문단 끝 + 아래 간격, 첫 문단 0). 비어 있으면 줄을 민 위아래 개체를 줄 자리에 그렸다
       // (한컴 PDF: 바탕쪽 위아래 그림 −3136 이 영역 위 − 31.36pt, 줄 자리 기준이면 80.5pt 아래)
       const tops = new Map<Element, number>()
@@ -570,7 +646,7 @@ export function renderSectionToPages(
     // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
     for (const job of ctx.paintJobs!.slice(from)) {
       const late = job.draw
-      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page)); late() }
+      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length); late() }
     }
   }
   ctx.page = 0
@@ -729,13 +805,15 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   return { decls, hidden, numberOf }
 }
 
-/** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다 */
-function setPageFields(el: Element, n: number): void {
-  if (ln(el) === "autoNum" && el.getAttribute("numType") === "PAGE") {
+/** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다.
+ *  전체 쪽 수 필드(numType="TOTAL_PAGE")에는 total — 이 구역까지 센 쪽 수(뒤 구역 쪽은 아직 모른다)(rhwp issue9873 master-number 한컴 2020 PDF: 바탕쪽 "1/2"·"2/2", 비워 "1/" 로 찍었다) */
+function setPageFields(el: Element, n: number, total?: number): void {
+  const type = ln(el) === "autoNum" ? el.getAttribute("numType") : null
+  if (type === "PAGE" || (type === "TOTAL_PAGE" && total !== undefined)) {
     const f = findChildByLocalName(el, "autoNumFormat")
-    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(n, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
+    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(type === "PAGE" ? n : total!, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
   }
-  for (const c of elements(el)) setPageFields(c, n)
+  for (const c of elements(el)) setPageFields(c, n, total)
 }
 
 /** "쪽 번호" 스타일이 없는 문서의 쪽 번호 글자 모양: 한컴 기본 함초롬돋움 10pt */

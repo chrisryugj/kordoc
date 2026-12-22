@@ -443,6 +443,18 @@ describe("render: 가로(landscape) 문서 페이지 방향", () => {
     // A4 세로 595.28×841.88 → 가로 841.88×…
     assert.equal(r.width, 841.88, `가로 문서 페이지 폭이 회전되지 않음: ${r.width}`)
   })
+
+  it('landscape="NARROWLY" 는 저장 폭이 높이보다 커도 폭·높이를 바꾼다', async () => {
+    // rhwp issues/2809 주보(한컴 저장본): NARROWLY 59528 × 42236, 한컴 2020 PDF 는 422 × 595pt 세로 쪽, 저장 줄 폭 34300 = 42236 − 좌우 여백 3968×2.
+    // 폭이 높이보다 크다고 바꾸지 않아 가로 쪽(본문 폭 51592)에 그려 7쪽이었다(PDF 6쪽)
+    const zip = await JSZip.loadAsync(await markdownToHwpx("주보 본문"))
+    const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(secName)!.async("string")
+    sec = sec.replace(/<hp:pagePr [^>]*>/, '<hp:pagePr landscape="NARROWLY" width="59528" height="42236" gutterType="LEFT_ONLY">')
+    zip.file(secName, sec)
+    const r = await renderHwpxToSvg(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
+    assert.deepEqual([r.width, r.height], [422.36, 595.28])
+  })
 })
 
 describe("render: 실파일 e2e (corpus 존재 시)", { skip: !existsSync(CORPUS) }, () => {

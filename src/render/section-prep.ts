@@ -6,6 +6,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { ln, elements, num, findFirst, buildPara, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
+import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
 import { imagePixelCount } from "../qr.js"
 import { MAX_PIXELS } from "../image/transcode.js"
@@ -51,6 +52,37 @@ export function absoluteSizes(root: Element, g: PageGeom): void {
   }
 }
 
+/**
+ * 여백을 바꾸기 전 본문 폭으로 저장된 글 문단 줄이 시작하는 최상위 문단 순번, 없으면 −1. 한컴은 열 때 지금 본문 폭으로 다시 나누고 옛 쪽 경계를
+ * 따르지 않는다(rhwp issue10032 stale_body_width_lines 한컴 2020·2024 PDF 14쪽: 문단 51~141 의 저장 줄 폭 42520 = 좌우 여백 30mm 때 본문 폭,
+ * 지금 본문 48188. 저장 줄대로 15쪽).
+ * 개체 없는 글 문단의 줄 오른쪽 끝(horzpos + horzsize)이 모두 한 값이고 지금 오른쪽 끝(본문 폭 − 문단 오른쪽 여백)보다 1000 넘게 왼쪽인 문단부터,
+ * 그 뒤 개체 없는 글 문단이 모두 같은 옛 끝이고 열 개 이상일 때만. 줄 폭 0(폭을 적지 않은 저장)·지금 폭보다 넓은 줄과 다단·글 옆 개체 구역은 보지 않는다
+ */
+export function staleWidthStart(root: Element, BODY_W: number, styles: RenderStyles): number {
+  if (Array.from(root.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "colPr" && num(e, "colCount") > 1)) return -1
+  const ps = elements(root).filter(p => ln(p) === "p")
+  for (const p of ps) for (const r of elements(p)) if (ln(r) === "run") for (const o of elements(r)) {
+    const pos = findChildByLocalName(o, "pos")
+    if (pos && pos.getAttribute("treatAsChar") !== "1" && /^(SQUARE|TIGHT|THROUGH)$/.test(o.getAttribute("textWrap") ?? "")) return -1
+  }
+  const colW = Math.floor(BODY_W / 4) * 4
+  let start = -1, old = 0, count = 0
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i], lsa = findChildByLocalName(p, "linesegarray")
+    const segs = lsa ? elements(lsa).filter(s => ln(s) === "lineseg") : []
+    const m = buildPara(p)
+    if (!segs.length || m.objs.length || !m.chars.some(c => c.ch.trim() !== "")) continue
+    const right = num(segs[0], "horzpos") + num(segs[0], "horzsize")
+    const exp = colW - (styles.paraGeom.get(p.getAttribute("paraPrIDRef") ?? "")?.marginRight ?? 0)
+    const stale = right > 0 && right < exp - 1000 && segs.every(s => Math.abs(num(s, "horzpos") + num(s, "horzsize") - right) <= 8)
+    if (start < 0) { if (stale) { start = i; old = right; count = 1 } continue }
+    if (!stale || Math.abs(right - old) > 8) return -1
+    count++
+  }
+  return count >= 10 ? start : -1
+}
+
 /** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하 */
 export function staleTopCache(root: Element, BODY_H: number): boolean {
   if (BODY_H <= 0) return false
@@ -84,14 +116,16 @@ export function staleTopCache(root: Element, BODY_H: number): boolean {
 }
 
 /** 최상위 줄이 쪽으로 되돌아가지 않고 본문 높이를 넘는 자리까지 이어지는 캐시 — 한컴 저장본은 쪽마다 0 부터 다시 센다(쪽 바닥을 넘친 줄은
- *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은 캐시 — 1쪽에 1740pt 까지 그렸다) */
+ *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이고 본문 높이 두 배를 넘는 줄까지 있으면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은
+ *  캐시 — 1쪽에 1740pt 까지 그렸다). 한 쪽 몫 안에서 넘친 누적 줄은 한컴이 저장 줄 그대로 다음 쪽에 잇는다 — 다시 짜지 않고 쪽 나눔(svg-section spill)
+ *  (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF: 본문 70018 아래 71400 ~ 83400 에 저장된 줄이 저장 간격 2400 그대로 2쪽. 다시 짜면 간격 1600 으로 1쪽) */
 export function overrunTopCache(root: Element, BODY_H: number): boolean {
   if (BODY_H <= 0) return false
   let over = 0
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { over = num(sg, "vertpos") > BODY_H ? over + 1 : 0; if (over >= 3) return true }
+    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); over = v > BODY_H ? over + 1 : 0; if (over >= 3 && v > 2 * BODY_H) return true }
   }
   return false
 }
@@ -202,7 +236,9 @@ export function readSectionGeom(root: Element): PageGeom {
   // 용지 방향 — width/height는 용지 원방향(세로) 치수로 저장되고 landscape="NARROWLY"가
   // 가로(90° 회전)를 뜻한다(WIDELY=세로). 무시하면 가로 문서의 오른쪽이 잘린다
   // (실측: 가로 A4 문서 lineseg 줄폭 78520 = 84188 − 좌우마진, 세로폭 59528 초과).
-  if (pagePr?.getAttribute("landscape") === "NARROWLY" && PW < PH) {
+  // 저장 폭이 높이보다 커도 바꾼다(rhwp issues/2809 주보 한컴 2020 PDF: NARROWLY 59528 × 42236 이 422 × 595pt 세로 쪽, 저장 줄 폭 34300 =
+  // 42236 − 좌우 여백 3968×2. 바꾸지 않아 가로 쪽에 7쪽, PDF 6쪽)
+  if (pagePr?.getAttribute("landscape") === "NARROWLY") {
     const t = PW; PW = PH; PH = t
   }
   // 제본 여백(gutter) — 왼쪽(LEFT_ONLY·맞쪽 홀수 쪽) 또는 위(TOP_BOTTOM)에 더해 본문을 줄인다

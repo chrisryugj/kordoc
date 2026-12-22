@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, collectCells, captionOf, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, collectCells, captionOf, captionExtra, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
@@ -132,11 +132,12 @@ function cellLinesWithFloats(c: CellModel, bodyH: number, floats?: FloatLine[], 
       if (!FLOAT_SHAPES.has(ln(o))) continue
       const pos = findChildByLocalName(o, "pos"), sz = findChildByLocalName(o, "sz"), om = findChildByLocalName(o, "outMargin")
       if (!pos || !sz || pos.getAttribute("treatAsChar") === "1" || (pos.getAttribute("vertRelTo") ?? "PARA") !== "PARA"
-        || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || findChildByLocalName(o, "caption")) continue
+        || (o.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM" || (findChildByLocalName(o, "caption") && !(all && captionOf(o)?.side === "BOTTOM"))) continue
       const height = num(sz, "height")
       if (!(height > 0 && height < 2 ** 31)) continue
       const vo = Math.max(0, num(pos, "vertOffset") | 0)
-      const d = vo + num(om, "top") + height + num(om, "bottom")
+      // all 이면 아래 캡션도 그림과 한 덩어리다(간장 기증자 보고서 한컴 2024 PDF 24쪽: 다음 조각 맨 위 그림 아래 "그림 23." 캡션 세 줄)
+      const d = vo + num(om, "top") + height + num(om, "bottom") + (all ? captionExtra(o) : 0)
       // 줄이 앞 줄 끝에서 그림 높이만큼 내려가 있거나 칸 저장 높이가 그림을 품으면 캐시가 그림을 담았다
       // all 이면 칸이 품은 그림도 한 덩어리 줄로 더한다(그림을 다음 조각으로 넘길 행)
       if (!all && (raw - rawEnd >= d - 100 || (next !== undefined ? next - raw >= d - 100 : c.h + 100 >= raw + d + c.marginT + c.marginB))) continue
@@ -182,6 +183,27 @@ export function spanPartRows(cells: CellModel[], rowY: number[], bodyH?: number)
       if (r >= c.ra + c.rs) break
       out.add(r); s = r
     }
+  }
+  return out
+}
+
+/**
+ * 쪽을 넘는 여러 행 칸의 저장 부분(칸 줄 vertpos 되돌아감)마다 시작하는 칸 틀 차례(0 부터) — tops 는 칸 틀마다 위(절대). 부분 줄에 앵커한 떠 있는 표가
+ * 쪽을 넘으면 다음 부분은 그 표가 끝나는 틀부터, 표 끝보다 위에 저장된 다음 부분이면 그다음 틀(한 행 칸 나눔과 같은 판정. rhwp issue10187 pps
+ * 한컴 2024 PDF 18~22쪽: 12행 병합 칸의 39행 표가 18~21쪽, 다음 부분 "【별표 2】" 는 22쪽. 부분 k 를 k 번째 틀에 두면 19쪽에 표와 겹쳤다)
+ */
+export function spanPartStarts(c: CellModel, bs: ReturnType<typeof cellLineBoxes>, tops: number[], floatSpan?: CellFloatSpan): number[] {
+  const nParts = bs.length ? bs[bs.length - 1].part + 1 : 1
+  const out = [0]
+  for (let k = 1; k < nParts; k++) {
+    const at = out[k - 1], nb = bs.find(b => b.part === k)
+    let next = at + 1
+    if (floatSpan && at < tops.length) for (const b of bs) {
+      if (b.part !== k - 1) continue
+      const f = floatSpan(b.seg, tops[at] + c.marginT + b.top - b.origin, (tops[at + 1] ?? tops[at]) + c.marginT)
+      if (f && f.pages > 0) next = Math.max(next, at + f.pages + (nb && (tops[at + f.pages] ?? tops[tops.length - 1]) + c.marginT + nb.top - nb.origin < f.endY - 100 ? 1 : 0))
+    }
+    out.push(next)
   }
   return out
 }
@@ -329,7 +351,16 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     if (slack > 0 && ty - MT >= 2000 && declared > 0 && declared < rowY[nRows] - 1000 && declared < savedSum - 1000 && ty + declared + outBS >= pageBottom - 1000 && ty + declared <= pageBottom + 100) {
       const crossRow = Math.max(0, rowY.findIndex(v => ty + v > pageBottom) - 1)
       const grown = byRow.some((rc, r) => r >= crossRow && rc.some(c => c.rs === 1) && rowH[r] > maxOf(rc.filter(c => c.rs === 1).map(c => c.h), 0) + 100)
-      if (grown || rowY.filter((v, k) => k < nRows && v >= declared - 2).length >= 2) slack = 0
+      // 몫이 끝나는 행의 칸이 몫 안에 첫 줄 하나도 못 넣으면(칸 위아래 여백 + 첫 줄 > 몫 끝 − 행 위) 그 행 위에서 갈렸다 — 몫 끝은 앞 행을 쪽 바닥 쪽으로
+      // 늘인 자리다(rhwp issue8842 hpv 한컴 2020 PDF 61·62쪽: 16행 표 저장 52211 = 14행까지 51718 + 493, 15·16행은 62쪽 머리 행 아래. issue5941 은
+      // 몫이 둘째 행 칸 줄을 품는다(2200))
+      let cut = declared
+      const inRow = rowY.findIndex((v, k) => k > 0 && v > declared - 2) - 1
+      if (inRow > 0 && rowY[inRow] < declared - 2) {
+        const one = byRow[inRow].filter(c => c.rs === 1)
+        if (one.length && one.every(c => { const b = cellLineBoxes(c, BODY_H)[0]; return !b || c.marginT + b.bottom + c.marginB > declared - rowY[inRow] })) cut = rowY[inRow]
+      }
+      if (grown || rowY.filter((v, k) => k < nRows && v >= cut - 2).length >= 2) slack = 0
     }
   }
   // 칸을 쪽 나눔으로 저장했고 칸 저장 높이가 표 높이(첫 쪽 조각)보다 크면 표가 이 쪽에 드는 것처럼 보여도 저장 자리에서 가른다
@@ -622,8 +653,14 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
       // 종전대로 행째 넘긴다(rhwp issue8627 row462·two-save 한컴 2020 PDF: 라벨까지 2쪽)
       // (rhwp issue10185 haccp 한컴 2020 PDF 38·39쪽: 셋째 행(저장 21671, 그림 21082)이 바깥 아래 여백까지 40 넘쳐 38쪽에 빈 칸 틀, 그림은 39쪽 맨 위.
       // 39·40쪽 둘째 행(저장 17130, 그림 9476)·41·42쪽 첫 행(그림 32421)도 쪽 바닥에 빈 칸 틀. 행째 넘기면 표 꼬리가 길어 뒤 문단이 한 쪽씩 밀렸다)
-      const savedFits = y + savedRowH + outB <= pageBottom || (nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100)
-      const splitPics = !savedFits && rowCells.every(c => !c.sub || !Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "t" && (e.textContent ?? "").trim() !== ""))
+      const savedSplit = nRows === 1 && declaredH > 0 && declaredH < savedRowH - 100
+      const savedFits = y + savedRowH + outB <= pageBottom || savedSplit
+      // 한컴이 갈라 저장한 한 행 표(첫 쪽 몫 sz 가 이 쪽에 든다)의 글 없는 그림 행도 그림을 칸 줄로 가른다 — 칸 저장 높이가 그림을 품어도 그림은 다음 조각 맨 위
+      // (rhwp 간장 기증자 중간진도보고서 한컴 2024 PDF 23·24쪽: 52230 에 앵커한 1×1 표 sz 18257·칸 36782, 세로 오프셋 −52790 그림이 24쪽 맨 위. 행째 다음 쪽으로
+      // 옮겨 칸 가운데에 그리면 그림이 58pt 내려가고 뒤 문단 "○ EU에서" 가 25쪽으로 밀렸다)
+      // 그림 캡션 글은 그림과 한 덩어리라 글로 세지 않는다
+      const inCaption = (e: Element, sub: Element): boolean => { for (let a = e.parentNode as Element | null; a && a !== sub; a = a.parentNode as Element | null) if (ln(a) === "caption") return true; return false }
+      const splitPics = (!savedFits || (savedSplit && y + declaredH <= pageBottom + 100)) && rowCells.every(c => !c.sub || !Array.from(c.sub.getElementsByTagName("*") as unknown as Element[]).some(e => ln(e) === "t" && (e.textContent ?? "").trim() !== "" && (!savedFits || !inCaption(e, c.sub!))))
       const floats = new Map(rowCells.map(c => [c.el, [] as FloatLine[]] as const))
       const lines = new Map(rowCells.map(c => [c.el, savedFits || splitPics ? cellLinesWithFloats(c, BODY_H, floats.get(c.el), splitPics) : cellLines(c, BODY_H)] as const))
       // 그림 상자 위에서 갈렸는데 앵커 줄은 그 위(앞 조각)면 그림은 다음 조각 맨 위에 옮겨 그린다 — 앵커 줄 자리에 그리면 앞 쪽 바닥 밖이다
@@ -707,7 +744,12 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
     // 바닥에서 더 떨어져야 든다 — 이어진 쪽 100, 첫 쪽 20(칸 줄로 가르는 reflow 와 같은 값). 한컴 PDF: 5,277행 별표가 이어진 쪽마다
     // 행 바닥 + 바깥 아래 뒤로 84~135 가 남아야 그 행을 둔다(162쪽 모두 쪽마다 놓인 행이 같은 범위, 0 이면 40쪽부터 한 행씩 당겨 161쪽)
     // 칸 간격 표는 행 높이에 간격이 들어 있어 더 두지 않는다(같은 판 한컴 PDF: 간격 198 표의 마지막 행이 바닥 215 남기고 그 쪽 — 100 을 더 두면 넘겼다)
-    if (!first && y + h + (cellSplit ? 0 : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
+    // 칸 안 나눔 표라도 한 행 칸이 없어 칸 줄로 가를 수 없는 행(여러 행 칸만 걸친 행)은 행 바닥 + 바깥 아래 여백이 본문 바닥 안이어야 한다(rhwp issue10187
+    // pps 한컴 2024 PDF 36·37쪽: 두 행 병합 칸 둘만 걸친 565 행이 앞 쪽 바닥 남은 610 에 바깥 아래 283 을 더하면 넘어 37쪽 맨 위)
+    // 쪽 맨 위(바깥 위 여백 아래 100 안)에서 시작한 표의 첫 쪽도 이어진 쪽과 같이 100(rhwp issue10413 firstfrag_reserve_boundary 한컴 2020 PDF: 쪽 맨 위 6행 표들의 셋째 행이 바닥까지
+    // 93 남으면 다음 쪽, 103 남으면 그 쪽. 20 으로 50·93 남은 표의 셋째 행을 첫 쪽에 두어 두 쪽 모자랐다)
+    const topTable = page === 0 && ty - capAbove - MT - num(findChildByLocalName(tbl, "outMargin"), "top") < 100
+    if (!first && y + h + (cellSplit ? (rowCells.length ? 0 : outB) : outB + (num(tbl, "cellSpacing") > 0 ? 0 : page > 0 || topTable ? 100 : 20)) > pageBottom && r >= hdrRows) { page++; y = contTop; first = true }
     // 칸을 쪼개지 않는 표(나눔 TABLE)는 여러 행 칸이 묶은 행들을 쪼갤 수 없다 — 묶음 첫 행에서 묶음 전체가 이 쪽에 안 들면 묶음째 다음 쪽
     // (한컴 PDF: 두 행 병합 칸 "3 BOM 자동 작성 정확도" 묶음의 첫 행이 앞 쪽에 들어도 두 행을 함께 다음 쪽 맨 위로)
     else if (!first && tbl.getAttribute("pageBreak") === "TABLE" && r >= hdrRows && (groupEnds ??= rowGroupEnds(cells, nRows))[r] >= 0) {

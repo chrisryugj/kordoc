@@ -369,7 +369,9 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   if (!root) return styles
 
   const hv = Number.parseFloat(root.getAttribute("version") ?? "")
-  const oldUnit = Number.isFinite(hv) && hv < 1.4
+  // version.xml xmlVersion 이 1.4 이상이면 header 판이 낮아도 옛 단위가 아니다(rhwp issue8160 mixed-fit-frontiers-independent: header 1.2·xmlVersion 1.4,
+  // 한컴 2020 PDF 는 hp:switch 밖 오른쪽 여백 16724 를 그대로 써 문단마다 두 줄. 절반으로 읽어 한 줄씩 1쪽이었다). 코퍼스에서 두 판이 어긋난 HWPX 는 이 한 건
+  const oldUnit = Number.isFinite(hv) && hv < 1.4 && !(opts?.xmlVersion !== undefined && opts.xmlVersion >= 1.4)
   const legacyCase = opts?.xmlVersion !== undefined && opts.xmlVersion < 1.3
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
   const hftHangul = new Set<string>(), hftLatin = new Set<string>()
