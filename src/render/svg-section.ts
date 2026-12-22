@@ -670,7 +670,7 @@ export function renderSectionToPages(
   // 맞쪽 짝수 쪽 — 본문·각주·미주는 이동 묶음으로, 바탕쪽·머리말·꼬리말은 영역 원점을 옮긴다(용지 기준 개체는 제자리)
   const mirrorDx = (page: number): number => (geom.mirrorDx && (ctx.pageBase + page + 1) % 2 === 0 ? geom.mirrorDx : 0)
   const numbering = pageNumbering(root, paraSegPages, ctx)
-  for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
+  for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom, numbering.numberOf)) {
     prepareDeletedRanges(story.sub)
     setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length)
     if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)

@@ -59,9 +59,11 @@ export function runningStories(
   return {
     hides,
     pageHiding,
-    active(kind: RunningKind, page: number): Element | undefined {
+    /** printed: 그 쪽의 쪽 번호(새 번호로 다시 센 번호). 홀짝 머리말·꼬리말은 이 번호의 홀짝으로 고른다(없으면 쪽 차례)
+     *  (rhwp issue10455 cheonan-waste-plan 한컴 2020 PDF: 새 번호 뒤 23쪽(번호 4)·25쪽(번호 6)이 짝수 쪽 머리말, 24쪽(번호 5)이 홀수 쪽 머리말) */
+    active(kind: RunningKind, page: number, printed?: number): Element | undefined {
       if (hides(kind === "header" ? "Header" : "Footer", page)) return undefined
-      const parity = page % 2 ? "ODD" : "EVEN"
+      const parity = (printed ?? page) % 2 ? "ODD" : "EVEN"
       const entries = declarations[kind]
       for (let index = entries.length - 1; index >= 0; index--) {
         const { el, page: from } = entries[index]
