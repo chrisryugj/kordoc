@@ -33,8 +33,12 @@ export interface ProbedSection {
   obj(i: number): number | undefined
 }
 
-/** 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다 */
-export const MAX_PROBE_PAGES = 400
+/**
+ * 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다.
+ * 쪽 수는 문서 전체를 조판한 뒤 보니 상한이 아껴 주는 몫은 쪽 그리기뿐이다(rhwp issue8481 mode4 431쪽 HWP 최대 RSS: 1쪽에서 멈춤 817MB, 400쪽 914MB,
+ * 다 그림 987MB). 431쪽 보고서가 다 그려지게 500쪽으로 둔다
+ */
+export const MAX_PROBE_PAGES = 500
 
 /** 다시 짜 그리기 시간 상한(밀리초): 넘으면 그리기를 멈춘다(stopped "time"). reflowPages 는 기본으로 켜지니 parse 가 렌더 한 번에 묶이지 않게 한다 */
 export const MAX_PROBE_MS = 15000

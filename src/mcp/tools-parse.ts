@@ -335,7 +335,7 @@ export function registerParseTools(mcp: McpServer): void {
       pages: z.string().min(1).describe("페이지 범위 (예: '1-3', '1,3,5-7')"),
       ocr: z.boolean().optional().describe("이미지 글자 인식 여부. false면 모델을 내려받지 않습니다."),
       reflow_pages: z.boolean().optional()
-        .describe("조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 실제 쪽에 가깝게 셉니다(pageMode=reflow, 기본 켬, false 면 섹션 근사 pageMode=section, CLI --no-reflow-pages 대응). 쪽 번호는 kordoc 조판 추정이라 한글에서 연 쪽과 다를 수 있습니다"),
+        .describe("조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 실제 쪽에 가깝게 셉니다(pageMode=reflow, 기본 켬, 글 40만 자 넘는 문서는 true 를 줄 때만 다시 짬, false 면 섹션 근사 pageMode=section, CLI --no-reflow-pages 대응). 쪽 번호는 kordoc 조판 추정이라 한글에서 연 쪽과 다를 수 있습니다"),
     },
     async ({ file_path, pages, ocr, reflow_pages }, extra) => heavyTool(extra, async (signal) => {
       try {
@@ -501,7 +501,7 @@ export function registerParseTools(mcp: McpServer): void {
       row_pages: z.boolean().optional()
         .describe("표 청크에 행마다 원본 쪽 범위 rowPages({start, end, source}: measured·layout·inferred). 여러 쪽에 걸친 표의 행을 쪽과 함께 인용할 때 (#373, PDF·조판 쪽 HWP·HWPX, 기본 off, CLI --row-pages 대응). 청크 하나가 응답 상한을 넘으면 rowPages 를 빼고 row_pages_truncated 를 단다"),
       reflow_pages: z.boolean().optional()
-        .describe("조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 청크 pageNumber 를 실제 쪽에 가깝게 셉니다(기본 켬, false 면 섹션 근사, CLI --no-reflow-pages 대응)"),
+        .describe("조판 캐시가 없는 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 청크 pageNumber 를 실제 쪽에 가깝게 셉니다(기본 켬, 글 40만 자 넘는 문서는 true 를 줄 때만 다시 짬, false 면 섹션 근사, CLI --no-reflow-pages 대응)"),
       chunk_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 청크부터 답합니다. 앞 응답의 next_offset 을 넣어 이어 받기"),
     },
     async ({ file_path, granularity, include_table_cells, row_pages, reflow_pages, chunk_offset }, extra) => heavyTool(extra, async (signal) => {

@@ -72,6 +72,21 @@ export function reflowLimitWarning(pages: number): ParseWarning {
   }
 }
 
+/**
+ * reflowPages 를 주지 않은(기본) parse 가 다시 짜는 문서의 섹션 근사 마크다운 길이 상한. 다시 짜면 렌더러가 문서 전체를 조판해 메모리가 글 1천 자에
+ * 약 1MB 늘어난다(실측 최대 RSS: 글 9만~11만 자 HWP 세 건 +89~128MB, 표 많은 33만 자 보도자료 +281MB, rhwp issue8481 mode4 61만 자 +651MB).
+ * 1GB 머신의 MCP 서버가 기본 parse 한 번에 400MB 넘게 늘지 않게 한다. reflowPages: true 는 이 상한을 보지 않는다
+ */
+export const MAX_AUTO_REFLOW_CHARS = 400_000
+
+/** reflowPages 기본 경로: 섹션 근사 마크다운이 MAX_AUTO_REFLOW_CHARS 를 넘어 다시 짜지 않고 섹션 근사로 둔 문서 */
+export function reflowSizeWarning(): ParseWarning {
+  return {
+    code: "PAGE_BOUNDARY_APPROXIMATE",
+    message: `글이 ${MAX_AUTO_REFLOW_CHARS / 10_000}만 자를 넘는 문서라 기본 경로에서는 줄을 다시 짜지 않고 조판 정보가 없는 구역의 쪽을 섹션 단위로 근사했습니다. reflowPages: true 를 주면 다시 짭니다.`,
+  }
+}
+
 /** reflowPages: 다시 짜 그리기가 시간 상한(ms)을 넘어 그만두고 섹션 근사로 둔 문서 */
 export function reflowTimeWarning(ms: number): ParseWarning {
   return {

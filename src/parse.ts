@@ -29,7 +29,7 @@ import { convertImages } from "./image/format.js"
 import { dropBlankImages } from "./image/blank.js"
 import { classifyTableTree } from "./table/analyze.js"
 import { blocksToPages } from "./page-markdown.js"
-import { REFLOW_NOTICES, reflowBudgetWarning, reflowFailWarning, reflowLimitWarning, reflowTimeWarning, splitRowPagedTables } from "./hwp-table-page.js"
+import { MAX_AUTO_REFLOW_CHARS, REFLOW_NOTICES, reflowBudgetWarning, reflowFailWarning, reflowLimitWarning, reflowSizeWarning, reflowTimeWarning, splitRowPagedTables } from "./hwp-table-page.js"
 import { chartBatch, type ChartBatchOptions } from "./render/chart-batch.js"
 import { MAX_PROBE_MS, MAX_PROBE_PAGES } from "./render/page-probe.js"
 import { attachRowPages } from "./pdf/table-pages.js"
@@ -440,8 +440,9 @@ export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Pr
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "hwpx", error: optionError }
   try {
-    // reflowPages 는 공개 경로에서만 기본 켬(안 주면 true). 내부 읽기(패치·세션)는 parseHwpxDocument 를 바로 불러 다시 짜지 않는다
-    const doc = withoutReflowNotice(await parseHwpxDocument(buffer, options?.reflowPages === undefined ? { ...options, reflowPages: true } : options), options)
+    // reflowPages 는 공개 경로에서만 기본 켬(안 주면 true, 큰 문서 상한을 보는 기본 경로). 내부 읽기(패치·세션)는 parseHwpxDocument 를 바로 불러 다시 짜지 않는다
+    const auto = options?.reflowPages === undefined
+    const doc = withoutReflowNotice(await parseHwpxDocument(buffer, auto ? { ...options, reflowPages: true } : options, false, undefined, auto), options)
     const { blocks, metadata, outline, images } = doc
     const budget = newPixelBudget()
     const ocr = await withEmbeddedImageOcr(blocks, doc.markdown, doc.warnings, undefined, options, budget)
@@ -482,6 +483,10 @@ export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Pro
     // 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다(TRUNCATED_TABLE)
     if (options?.reflowPages !== false && doc.metadata?.pageMode === "section" && doc.warnings?.some(w => w.code === "TRUNCATED_TABLE")) {
       doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowBudgetWarning()] }
+    }
+    // 기본 경로(안 줌)는 글이 MAX_AUTO_REFLOW_CHARS 를 넘는 문서를 다시 짜지 않는다(렌더러 메모리, hwp-table-page.ts)
+    else if (options?.reflowPages === undefined && doc.metadata?.pageMode === "section" && doc.markdown.length > MAX_AUTO_REFLOW_CHARS) {
+      doc = { ...doc, warnings: [...(doc.warnings ?? []), reflowSizeWarning()] }
     }
     else for (const adapter of [false, true]) {
       if (options?.reflowPages === false || doc.metadata?.pageMode !== "section") break

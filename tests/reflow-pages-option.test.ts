@@ -4,6 +4,7 @@
  * - 안 주거나 켜면 다시 짠 구역이 있는 문서는 pageMode "reflow" 이고, 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고(쪽 번호는 kordoc 조판 추정)
  * - false 면 종전 계약 그대로: 캐시 없는 문서는 섹션 근사(pageMode "section")
  * - 쪽·시간 상한에 닿거나 그린 쪽을 문단에 맞추지 못하면 섹션 근사로 두고 사유를 같은 경고로 낸다. 글은 어느 경우든 같다
+ * - 안 준 기본 경로는 글(섹션 근사 마크다운)이 40만 자를 넘는 문서를 다시 짜지 않는다(렌더러 메모리). true 면 다시 짠다
  * - 조판 캐시로 모든 구역을 센 문서는 어느 값이든 결과가 같다
  *
  * 합성 문서: 10pt 글 한 줄 문단 100개, 줄 캐시 없음. 줄 높이 1000 + 줄 간격 160%(600) = 1600, 본문 높이 65764 에 41줄씩 든다(1~41·42~82·83~100).
@@ -204,15 +205,34 @@ describe("reflowPages: CLI --reflow-pages·--no-reflow-pages", () => {
   })
 })
 
-describe("reflowPages: 다시 짜 그릴 쪽 상한(400쪽)", () => {
-  it("한 줄 문단 17000개(415쪽 남짓)는 그리기를 멈추고 섹션 근사 + 경고(기본값도 같다)", async () => {
-    const buf = await pack(uncached(17000))
+describe("reflowPages: 다시 짜 그릴 쪽 상한(500쪽)", () => {
+  it("한 줄 문단 21000개(513쪽 남짓)는 그리기를 멈추고 섹션 근사 + 경고(기본값도 같다)", async () => {
+    const buf = await pack(uncached(21000))
     for (const opts of [{ reflowPages: true }, {}]) {
       const r = await parse(buf, opts)
       assert.ok(r.success)
       if (!r.success) return
       assert.equal(r.metadata?.pageMode, "section")
-      assert.ok(approx(r).some(w => /400쪽을 넘어/.test(w.message)), JSON.stringify(r.warnings))
+      assert.ok(approx(r).some(w => /500쪽을 넘어/.test(w.message)), JSON.stringify(r.warnings))
+    }
+  })
+})
+
+describe("reflowPages: 기본 경로는 큰 문서를 다시 짜지 않는다", () => {
+  // 다시 짜면 렌더러가 문서 전체를 조판해 늘어나는 메모리가 글 1천 자에 약 1MB 다(rhwp issue8481 mode4 431쪽 HWP: 글 61만 자, 최대 RSS
+  // 336 → 987MB). 기본 경로(안 줌)는 섹션 근사 마크다운이 40만 자를 넘으면 다시 짜지 않고 사유를 경고로 낸다. true 는 다시 짠다
+  it("마크다운 40만 자를 넘는 줄 캐시 없는 문서: 기본은 섹션 근사 + 경고, true 는 다시 짬, 글은 같다 (HWPX·HWP)", async () => {
+    const long = Array.from({ length: 205 }, (_, i) => para(`${label(i + 1)} ${"가".repeat(2000)}`, null, i === 0 ? secPr : "")).join("")
+    for (const [fmt, buf] of await both(await pack(long))) {
+      const auto = await parse(buf), on = await parse(buf, { reflowPages: true })
+      assert.ok(auto.success && on.success, fmt)
+      if (!auto.success || !on.success) return
+      assert.ok(auto.markdown.length > 400_000, String(auto.markdown.length))
+      assert.equal(auto.metadata?.pageMode, "section", fmt)
+      assert.ok(approx(auto).some(w => /40만 자/.test(w.message)), `${fmt} ${JSON.stringify(auto.warnings)}`)
+      assert.equal(on.metadata?.pageMode, "reflow", fmt)
+      assert.ok(!approx(on).some(w => /40만 자/.test(w.message)), fmt)
+      assert.equal(auto.markdown, on.markdown, fmt)
     }
   })
 })
