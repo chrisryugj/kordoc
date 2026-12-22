@@ -8,6 +8,7 @@ import { writeFile, symlink, mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { markdownToHwpx } from "../src/index.js"
 import { call, withRoot } from "./review46-mcp.js"
+import { NO_SYMLINK } from "./symlink.js"
 
 test("출력 경로 방어", async () => {
   await withRoot(async root => {
@@ -16,11 +17,12 @@ test("출력 경로 방어", async () => {
     const outside = join(root, "..", `outside-${Date.now()}`)
     await mkdir(outside, { recursive: true })
     await writeFile(join(outside, "victim.hwpx"), "keep")
-    await symlink(join(outside, "victim.hwpx"), join(root, "link.hwpx"))
-    await symlink(outside, join(root, "linkdir"))
+    if (!NO_SYMLINK) {
+      await symlink(join(outside, "victim.hwpx"), join(root, "link.hwpx"))
+      await symlink(outside, join(root, "linkdir"))
+    }
     const cases: Record<string, string> = {
-      "링크 끝": join(root, "link.hwpx"),
-      "링크 조상": join(root, "linkdir", "new", "x.hwpx"),
+      ...(!NO_SYMLINK && { "링크 끝": join(root, "link.hwpx"), "링크 조상": join(root, "linkdir", "new", "x.hwpx") }),
       "루트 밖": join(outside, "y.hwpx"),
       "숨김 폴더": join(root, ".claude", "x.hwpx"),
     }
