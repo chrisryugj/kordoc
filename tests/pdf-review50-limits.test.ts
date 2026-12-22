@@ -9,6 +9,7 @@ import assert from "node:assert/strict"
 import { deflateRawSync, constants } from "node:zlib"
 import { parse } from "../src/index.js"
 import type { ParseWarning } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 /** 스트림 객체 본문 */
 function stream(dict: string, data: string | Buffer, flate = false): Buffer {
@@ -84,7 +85,7 @@ describe("50차 P1 PDF 폼 겹침 증폭과 문서 일 상한", () => {
       assert.ok(r.success)
       assert.match(r.markdown, /PAGE TEXT/, `${draw}: ${JSON.stringify(r.warnings)}`)
       assert.ok(partial(r.warnings, /페이지 1 해석이 일 상한/), JSON.stringify(r.warnings))
-      assert.ok(ms < 10_000, `${draw}: ${Math.round(ms)}ms`)
+      assert.ok(ms < budget(10_000), `${draw}: ${Math.round(ms)}ms`)
     }
   })
 
@@ -94,7 +95,7 @@ describe("50차 P1 PDF 폼 겹침 증폭과 문서 일 상한", () => {
     const r = await parse(pdf, { ocr: false })
     const ms = performance.now() - t0
     assert.ok(r.success)
-    assert.ok(ms < 10_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(10_000), `${Math.round(ms)}ms`)
     assert.match(r.markdown, /PAGE TEXT/)
     assert.ok(partial(r.warnings, /쪽부터 읽지 않았습니다/), JSON.stringify(r.warnings))
     // 남은 쪽마다 경고를 쌓지 않는다
@@ -132,7 +133,7 @@ describe("50차 P1 PDF 폼 겹침 증폭과 문서 일 상한", () => {
     assert.ok(r.success)
     assert.match(r.markdown, /PAGE TEXT/, JSON.stringify(r.warnings))
     assert.equal(r.images?.length, 1, JSON.stringify(r.warnings))
-    assert.ok(ms < 20_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(20_000), `${Math.round(ms)}ms`)
   })
 })
 

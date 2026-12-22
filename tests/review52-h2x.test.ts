@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process"
 import JSZip from "jszip"
 import { hwpToHwpx, convertToHwpx, parse } from "../src/index.js"
 import * as H from "./review52-h2x.js"
+import { budget } from "./time-budget.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 interface ChildOut { inputKB: number; ms: number; baseRssMB: number; maxRssMB: number; headerChars: number; sectionChars: number }
@@ -28,7 +29,7 @@ describe("52차 HWP→HWPX: 레코드의 수 하나가 출력·메모리를 키�
   it("테두리 그러데이션 색 수 0x7fffffff(3KB 문서)에 힙을 다 쓰지 않고, 레코드에 없는 색은 쓰지 않는다", async () => {
     const r = child("gradation", 0x7fffffff, 256)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < 3000 && r.out!.headerChars < 10_000, JSON.stringify(r.out))
+    assert.ok(r.out!.maxRssMB - r.out!.baseRssMB < 100 && r.out!.ms < budget(3000) && r.out!.headerChars < 10_000, JSON.stringify(r.out))
     assert.match(await part(await hwpToHwpx(H.gradationDoc(0x7fffffff)), "Contents/header.xml"), /<hc:gradation [^>]*colorNum="0"[^>]*><\/hc:gradation>/)
   })
 
@@ -67,7 +68,7 @@ describe("52차 HWP→HWPX: 레코드의 수 하나가 출력·메모리를 키�
   it("연결 글상자 사슬 30만 개(895KB)를 셀 때 사슬 길이 제곱으로 돌지 않는다", () => {
     const r = child("chain", 300_000, 2048)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.ms < budget(3000), JSON.stringify(r.out))
   })
 
   it("연결 글상자의 다음 몫 안에 같은 목록 id 글상자가 또 있어도 호출 스택을 넘기지 않는다", async () => {
@@ -84,19 +85,19 @@ describe("52차 HWP→HWPX: 레코드의 수 하나가 출력·메모리를 키�
   it("글자 모양 구간 16만 개 문단(270KB)이 구간 × 토큰으로 돌지 않는다", () => {
     const r = child("runs", 160_000, 1024)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.ms < budget(3000), JSON.stringify(r.out))
   })
 
   it("글자 스타일 영역 16만 개도 토큰마다 영역을 다 훑지 않는다", () => {
     const r = child("styles", 160_000, 1024)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.ms < budget(3000), JSON.stringify(r.out))
   })
 
   it("컨트롤 16만 개 뒤마다 빈 글을 끼우는 것이 컨트롤 수 × 토큰 수로 돌지 않는다(압축 13KB)", () => {
     const r = child("ctrls", 160_000, 1024)
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.out!.ms < 3000, JSON.stringify(r.out))
+    assert.ok(r.out!.ms < budget(3000), JSON.stringify(r.out))
   })
 
   it("컨트롤 뒤 빈 글 자리는 그대로다", async () => {

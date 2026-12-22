@@ -34,7 +34,7 @@ test("hwpxToHwp worker: 칸 1.4만 개 표(원고 3만 자)를 옮기는 동안 
   const out = await hwpxToHwp(hwpx, { worker: true })
   clearTimeout(tick)
   // 고치기 전(같은 스레드): 3.9초 동안 타이머가 돌지 못했다
-  assert.ok(lag > 0 && lag < 1000, `타이머 지연 ${Math.round(lag)}ms`)
+  assert.ok(lag > 0 && lag < budget(1000), `타이머 지연 ${Math.round(lag)}ms`)
   assert.ok(out.byteLength > 0)
 })
 

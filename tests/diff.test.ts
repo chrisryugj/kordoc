@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { similarity, normalizedSimilarity, textDiff, textProfile, similarityUpperBound } from "../src/diff/text-diff.js"
 import { diffBlocks } from "../src/diff/compare.js"
 import type { IRBlock } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 describe("text-diff: similarity", () => {
   it("동일 문자열 → 1.0", () => {
@@ -156,6 +157,6 @@ describe("diffBlocks — 글자 구성 상한 필터", () => {
     const ms = performance.now() - t0
     assert.equal(r.stats.unchanged, 900)
     assert.equal(r.stats.added + r.stats.modified, 100)
-    assert.ok(ms < 10_000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(10_000), `${ms.toFixed(0)}ms`)
   })
 })

@@ -12,6 +12,7 @@ import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
 import { attempts, fixture, poll, start, submitJob, testOptions } from "./review62-serve-helpers.ts"
+import { budget } from "./time-budget.js"
 
 const posix = { ...testOptions, skip: testOptions.skip || (process.platform === "win32" && "orderly shutdown test requires POSIX signals") }
 
@@ -62,7 +63,7 @@ test("serve: 잇달아 보낸 조회를 읽지 않고 끊어도 결과 파일을
 
     const stopping = Date.now()
     assert.equal(await server.stop(), 0, server.stderr())
-    assert.ok(Date.now() - stopping < 4_000, `shutdown took ${Date.now() - stopping}ms`) // 요청 대기 상한(5초)에 기대지 않는다
+    assert.ok(Date.now() - stopping < budget(4_000), `shutdown took ${Date.now() - stopping}ms`) // 요청 대기 상한(5초)에 기대지 않는다
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite")
     const db = new DatabaseSync(join(dir, "jobs.sqlite"))
     try {

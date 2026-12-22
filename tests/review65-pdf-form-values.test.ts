@@ -5,6 +5,7 @@ import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
 import { fieldsWithoutAppearance } from "../src/pdf/form-values.js"
 import { makePdf, text } from "./review65-pdf-helpers.js"
+import { budget } from "./time-budget.js"
 
 const u16 = (s: string) => "<FEFF" + [...s].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join("") + ">"
 const rows: Array<[string, string]> = [["성명", "홍길동"], ["접수번호", "2026-1234"], ["신청 금액", "3,500,000"]]
@@ -47,6 +48,6 @@ describe("모양 없는 양식 값", () => {
   it("양식이 아닌 큰 파일·닫히지 않은 객체도 오래 걸리지 않는다", () => {
     const t0 = performance.now()
     assert.deepEqual(fieldsWithoutAppearance(Buffer.from("/AcroForm /ObjStm /V ( 1 0 obj ".repeat(200_000))), [])
-    assert.ok(performance.now() - t0 < 3000)
+    assert.ok(performance.now() - t0 < budget(3000))
   })
 })

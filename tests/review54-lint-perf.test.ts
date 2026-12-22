@@ -13,6 +13,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { runGuarded } from "./review53-input.js"
+import { budget } from "./time-budget.js"
 
 const CHILD = fileURLToPath(new URL("./review54-lint-child.ts", import.meta.url))
 interface Out { ms: number; chars: number; baseRssMB: number; maxRssMB: number; findings: number; review: number }
@@ -38,7 +39,7 @@ describe("54차 lint: 긴 공백 줄의 정규식이 제곱으로 돌지 않는�
   ] as const) {
     it(`${label}: ${n.toLocaleString()}칸이 0.3초 안`, async () => {
       const r = await child(kind, n)
-      assert.ok(r.ms < 300 * SLACK, `${r.chars}자에 ${r.ms}ms`)
+      assert.ok(r.ms < budget(300) * SLACK, `${r.chars}자에 ${r.ms}ms`)
     })
   }
 })
@@ -46,15 +47,15 @@ describe("54차 lint: 긴 공백 줄의 정규식이 제곱으로 돌지 않는�
 describe("54차 lint: 모으기·대조가 입력 크기의 제곱으로 돌지 않는다", () => {
   it("윤문 연도 약칭 줄 7.6만 개(99만 자)가 1.5초 안", async () => {
     const r = await child("slop-yq", 76_000)
-    assert.ok(r.ms < 1500 * SLACK, `${r.chars}자에 ${r.ms}ms`)
+    assert.ok(r.ms < budget(1500) * SLACK, `${r.chars}자에 ${r.ms}ms`)
   })
   it("수치 대조: 칸마다 '(억원)' 인 2만 칸 표가 0.5초 안", async () => {
     const r = await child("numbers-unit", 20_000)
-    assert.ok(r.ms < 500 * SLACK, `${r.chars}자에 ${r.ms}ms`)
+    assert.ok(r.ms < budget(500) * SLACK, `${r.chars}자에 ${r.ms}ms`)
   })
   it("블록 검수: 행마다 칸 1천 개 × 40행, 칸마다 지적 하나가 1초 안이고 지적은 칸마다", async () => {
     const r = await child("blocks-wide", 40_000)
-    assert.ok(r.ms < 1000 * SLACK, `${r.ms}ms`)
+    assert.ok(r.ms < budget(1000) * SLACK, `${r.ms}ms`)
     assert.equal(r.findings, 40_000)
   })
 })
@@ -67,7 +68,7 @@ describe("54차 lint: 메모리", () => {
   })
   it("블록 검수: 대각선 칸 4천 개(열은 1천마다 되풀이, 펼치면 400만 칸)가 RSS 300MB·1초 안", async () => {
     const r = await child("blocks-diagonal", 4_000)
-    assert.ok(r.maxRssMB < 300 && r.ms < 1000 * SLACK, `RSS ${r.maxRssMB}MB·${r.ms}ms`)
+    assert.ok(r.maxRssMB < 300 && r.ms < budget(1000) * SLACK, `RSS ${r.maxRssMB}MB·${r.ms}ms`)
   })
   it("블록 검수: MCP·워커 상한 안(블록 2만·행 1만·열 1천)이 검수를 다 켜도 RSS 400MB 안", async () => {
     const r = await child("blocks-capped", 20_000, { munche: true, slop: true, logic: true, numbers: true, budget: true })

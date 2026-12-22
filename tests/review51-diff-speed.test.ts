@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { diffBlocks } from "../src/diff/compare.js"
 import type { IRBlock } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 /** 결정적 난수 (시드 고정, 32비트 곱셈) */
 function rng(seed: number): () => number {
@@ -36,7 +37,7 @@ describe("기준점 사이만 유사도를 잰다", () => {
     B[20] = p(A[20].text!.slice(0, 2_390) + "수정된 끝 문장")
     const [r, ms] = timed(() => diffBlocks(A, B))
     assert.deepEqual(r.stats, { added: 0, removed: 0, modified: 1, unchanged: 39 })
-    assert.ok(ms < 5_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(5_000), `${Math.round(ms)}ms`)
   })
 
   it("문단 660개·숫자 표 100개 문서에서 마지막 표 칸 하나를 고친 비교가 수 초 안", { timeout: 120_000 }, () => {
@@ -54,7 +55,7 @@ describe("기준점 사이만 유사도를 잰다", () => {
     last.cells[5][3].text += "1"
     const [r, ms] = timed(() => diffBlocks(blocks, B))
     assert.deepEqual(r.stats, { added: 0, removed: 0, modified: 1, unchanged: 759 })
-    assert.ok(ms < 5_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(5_000), `${Math.round(ms)}ms`)
   })
 
   it("기준점이 하나도 없어도(2,400자 문단 40개 모두 수정) 계산 예산 안에서 끝나고 짝은 맞는다", { timeout: 120_000 }, () => {
@@ -63,7 +64,7 @@ describe("기준점 사이만 유사도를 잰다", () => {
     const B = A.map(b => p(b.text!.slice(0, 2_390) + "수정된 끝 문장"))
     const [r, ms] = timed(() => diffBlocks(A, B))
     assert.deepEqual(r.stats, { added: 0, removed: 0, modified: 40, unchanged: 0 })
-    assert.ok(ms < 15_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(15_000), `${Math.round(ms)}ms`)
   })
 
   it("기준점이 드문 6만 문단(490개마다 하나 그대로, 나머지 끝 글자 수정)도 예산 안에서 모두 modified 로 짝짓는다", { timeout: 120_000 }, () => {
@@ -73,7 +74,7 @@ describe("기준점 사이만 유사도를 잰다", () => {
     const B = A.map((b, i) => i % 490 === 0 ? b : p(b.text!.slice(0, -1) + "끝"))
     const [r, ms] = timed(() => diffBlocks(A, B))
     assert.deepEqual(r.stats, { added: 0, removed: 0, modified: 59_877, unchanged: 123 })
-    assert.ok(ms < 15_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(15_000), `${Math.round(ms)}ms`)
   })
 
   it("전혀 다른 1만 문단끼리도 계산 예산 안에서 끝난다 (모두 삭제+추가)", { timeout: 120_000 }, () => {
@@ -83,6 +84,6 @@ describe("기준점 사이만 유사도를 잰다", () => {
     const [r, ms] = timed(() => diffBlocks(A, B))
     assert.equal(r.stats.unchanged, 0)
     assert.equal(r.stats.added + r.stats.modified, 10_000)
-    assert.ok(ms < 15_000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(15_000), `${Math.round(ms)}ms`)
   })
 })

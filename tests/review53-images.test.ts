@@ -12,6 +12,7 @@ import assert from "node:assert/strict"
 import * as transcode from "../src/image/transcode.js"
 import { pcxToRgba } from "../src/image/pcx.js"
 import { childScript, pcxBomb, rleBmp, runGuarded, type Guarded } from "./review53-input.js"
+import { budget } from "./time-budget.js"
 
 const child = childScript("review53-images-child.ts")
 const run = (mode: string, kind: string, count: number, w: number, h: number, opts: object = {}): Promise<Guarded> =>
@@ -36,27 +37,27 @@ describe("RLE BMP 화소 폭탄", () => {
     assert.deepEqual(r.images!.map(i => i[1]), Array(8).fill("image/bmp"), JSON.stringify(r.images))
     assert.equal(r.warnings!.filter(w => SKIP.test(w)).length, 1, JSON.stringify(r.warnings))
     assert.equal(SKIP.exec(r.warnings!.find(w => SKIP.test(w))!)![1], "8")
-    assert.ok(r.ms < 1000 && r.maxRssMB - r.baseRssMB < 200, `${r.ms}ms, 최대 RSS ${r.maxRssMB}MB(시작 ${r.baseRssMB}MB)`)
+    assert.ok(r.ms < budget(1000) && r.maxRssMB - r.baseRssMB < 200, `${r.ms}ms, 최대 RSS ${r.maxRssMB}MB(시작 ${r.baseRssMB}MB)`)
   })
 
   it("빈 그림 빼기(dropBlankImages)도 폭탄을 풀지 않고 남긴다", async () => {
     const r = out(await run("parse", "bmp", 8, 6000, 6000, { dropBlankImages: true }))
     assert.equal(r.images!.length, 8)
     assert.equal(r.warnings!.filter(w => SKIP.test(w)).length, 1, JSON.stringify(r.warnings))
-    assert.ok(r.ms < 1000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(1000), `${r.ms}ms`)
   })
 
   it("WMF 속 RLE DIB 도 같은 상한(비트맵 하나만 그리는 WMF 는 BMP 디코더로 간다)", async () => {
     const r = out(await run("parse", "wmf", 4, 6000, 6000))
     assert.deepEqual(r.images!.map(i => i[1]), Array(4).fill("image/wmf"), JSON.stringify(r.images))
     assert.ok(r.warnings!.some(w => SKIP.test(w)), JSON.stringify(r.warnings))
-    assert.ok(r.ms < 1000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(1000), `${r.ms}ms`)
   })
 
   it("그림 인라인(inlineImagesIntoMarkdown, HWP·HWP3 inlineImages)은 폭탄을 원본 BMP 로 싣는다", async () => {
     const r = out(await run("inline", "bmp", 8, 6000, 6000))
     assert.deepEqual(r.uris, Array(8).fill("image/bmp"))
-    assert.ok(r.ms < 1000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(1000), `${r.ms}ms`)
   })
 })
 
