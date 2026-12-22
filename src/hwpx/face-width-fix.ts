@@ -470,13 +470,20 @@ export const FACE_CJK: Record<string, number> = {
   "휴먼모음T": 820, "가는각진제목체": 800, "MD개성체": 949, "학교안심 산뜻돋움 M": 900, "Noto Sans KR": 920, "Noto Serif KR": 966,
 }
 
-/** 글꼴의 빈칸(U+0020) 폭(em×1000) — 글자 모양이 글꼴 빈칸을 쓸 때(useFontSpace="1"). 없는 글꼴은 반각 */
+/**
+ * 글꼴의 빈칸(U+0020) 폭(em×1000) — 글자 모양이 글꼴 빈칸을 쓸 때(useFontSpace="1"). 빈칸이 든 폭표(font-metrics FONTS)가 있는 글꼴은 적지 않는다.
+ * HFT 글꼴은 한컴 PDF 에서 잰 값: HCI Poppy 0.251em(34곳), 신명 신명조 0.40em(16곳), 한양신명조 0.499em(37곳). #디나루는 저장된 줄로 정했다: 한 줄은
+ * 0.354em 이상이라야 다음 낱말이 넘어가고 다른 줄은 0.422em 이하라야 든다(2020 PDF 는 영문을 돋움으로 바꿔 찍어 0.334em 이다)
+ */
 export const FACE_SPACE: Record<string, number> = nameTable({
   "맑은 고딕": 351.5625, "배달의민족 도현": 320, "한컴 윤고딕 230": 350, "휴먼명조": 500, "HY헤드라인M": 333.0078125, "HY견명조": 333.0078125,
   "HY신명조": 333.0078125, "HYSinMyeongJo-Medium": 333.0078125, "KBL 점프체 B TTF": 200, "KBL 점프체 R TTF": 200, "바탕": 333.0078125,
   "돋움": 333.984375, "굴림": 333.0078125, "함초롬바탕": 300, "함초롬돋움": 300, "한컴돋움": 333.0078125, "Arial": 277.83203125, "Times New Roman": 250,
   "KoPub바탕체 Light": 312, "KoPub바탕체 Medium": 312, "KoPub바탕체 Bold": 312, "KoPubWorld바탕체 Light": 312,
   "KoPub돋움체 Light": 290, "KoPub돋움체 Medium": 290, "KoPub돋움체 Bold": 290, "KoPubWorld돋움체 Light": 290,
+  "HCI Poppy": 250, "#디나루": 400, "신명 신명조": 400, "한양신명조": 500, "AmeriGarmnd BT": 248, "HY견고딕": 333.0078125, "한양해서": 333.0078125,
+  "HY울릉도B": 333.0078125, "한컴 소망 B": 450, "한컴 소망 M": 450, "한컴 윤고딕 720": 290, "한컴 윤고딕 740": 290, "한컴 윤고딕 760": 300,
+  "한컴 쿨재즈 B": 250, "Courier New": 600.09765625, "Arial Black": 333.49609375, "Tahoma": 312.5, "Palatino Linotype": 250,
 })
 
 /**

@@ -1,8 +1,8 @@
 /** reflow 글자 폭(reflow.ts 에서 나눔): 조합형 자모 잇기, 한컴 언어 분류, 글자 하나의 폭(`glyphWidth`) */
 
-import { hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, measureTextWidth, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
+import { hancomCharWidth, hancomEmWidth, faceClassForRaster, faceClassForReflow, fontSpaceOf, measureTextWidth, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { BEFORE_2024_WIDTH } from "../hwpx/face-width-fix.js"
-import { fontSpaceEm, fontHasGlyph } from "../hwpx/font-metrics.js"
+import { fontHasGlyph } from "../hwpx/font-metrics.js"
 import type { RenderCharStyle } from "./head-styles.js"
 
 /** 조합형 자모 — 첫소리(L)·가운뎃소리(V)·끝소리(T) */
@@ -58,16 +58,18 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
   // 휴먼명조 ‧(U+2027)은 2024 초기 빌드(“ ” 반각 전, 3901 미만)도 옛 폭 0.173em(한컴 저장본: 2024 빌드 2725 문단이 그 폭으로 한 줄)
   const oldEm = st.halfQuote && face0 === "휴먼명조" && (cp === 0x201c || cp === 0x201d) ? 500 : st.halfQuote && !st.before2024 && face0 === "휴먼명조" && (cp === 0x2018 || cp === 0x2019) ? 312 : st.before2024 && face0 && !(face0 === "신명조" && (st.halfQuote || (L?.face ? L.hft : st.hft))) ? BEFORE_2024_WIDTH[face0]?.[cp] : !st.halfQuote && face0 === "휴먼명조" && cp === 0x2027 ? BEFORE_2024_WIDTH[face0]?.[cp] : undefined
   const fc = (drawn ? faceClassForRaster : faceClassForReflow)(boldFace ?? face0)
-  // 글꼴 빈칸(useFontSpace="1"): 빈칸도 글자처럼 4·MulDiv(글꼴 빈칸 폭, ⌊크기/4⌋, 1000) — 반각이 아니다
-  // 한글 글꼴에 빈칸 폭이 없으면(HFT 신명 계열 등) 영문 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다
-  // (한컴 저장본: 신명 중명조 + Times New Roman 106% 영어 지문의 빈칸 304 = 0.25em × 1219 — 반각 544 로 재면 줄마다 두세 낱말 일찍 끊겼다)
-  const fsLatin = space && st.fontSpace && fontSpaceEm(st.face) === undefined && st.latin?.face ? st.latin : undefined
-  const fsEm = space && st.fontSpace ? fontSpaceEm(fsLatin?.face ?? st.face) : undefined
-  if (fsEm !== undefined) {
-    const hS = fsLatin ? mulDiv(st.height, fsLatin.rel, 100) : h, rS = fsLatin ? fsLatin.ratio : ratio
-    const q = Math.trunc(hS / 4), b = rS === 100 ? 4 * mulDiv(fsEm, q, 1000) : 4 * Math.trunc(fsEm * q * rS / 100000)
-    const s = spacing ? 4 * mulDiv(Math.trunc(b / 4), spacing, 100) : 0
-    return { w: b + s, sp: s }
+  // 글꼴 빈칸(useFontSpace="1"): 반각이 아니라 영문 칸 글꼴의 빈칸을 영문 상대 크기·장평으로 잰다 — 4·MulDiv(빈칸 폭, ⌊크기/4⌋, 1000).
+  // 한글 글꼴의 빈칸이 아니다(한컴 PDF: 휴먼명조 + HCI Poppy 0.251em, 휴먼명조 + AmeriGarmnd BT 0.243em, 함초롬바탕 + 굴림 0.333em.
+  // 저장된 줄: 신명 중명조 + Times New Roman 106% 는 304 = 0.25em × 1219, 휴먼명조 + HCI Poppy 54줄은 0.5em 으로 0줄·0.25em 으로 47줄 맞는다).
+  // 영문 글꼴의 빈칸 폭을 모르면 한글 글꼴의 것, 그것도 모르면 반각이다. 그릴 때 폭표 없는 글꼴은 다른 글자처럼 한컴바탕으로 잰다
+  if (space && st.fontSpace) {
+    const E = st.latin ?? st
+    const em = fontSpaceOf(E.face) ?? fontSpaceOf(drawn && faceClassForRaster(E.face) === "font:한컴바탕" ? "한컴바탕" : st.face)
+    if (em !== undefined) {
+      const q = Math.trunc(mulDiv(st.height, E.rel ?? 100, 100) / 4), b = E.ratio === 100 ? 4 * mulDiv(em, q, 1000) : 4 * Math.trunc(em * q * E.ratio / 100000)
+      const s = spacing ? 4 * mulDiv(Math.trunc(b / 4), spacing, 100) : 0
+      return { w: b + s, sp: s }
+    }
   }
   const bAdd = !space && st.bold && !boldFace ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
   if (oldEm !== undefined) {

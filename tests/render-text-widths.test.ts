@@ -146,6 +146,11 @@ describe("render: 빈칸 폭", () => {
     for (const [face, want] of [["Batang", 333], ["바탕", 333], ["HCR Batang", 300], ["Malgun Gothic", 351.6], ["KoPub바탕체 Light", 312], ["DotumChe", 500], ["바탕체", 500], ["휴먼명조", 500], ["없는글꼴", 333.3], [undefined, 333.3]] as const) near(fontBlankEm(face), want, 0.1, String(face))
     assert.equal(firstFamily("'Haansoft Batang','Batang',serif"), "Haansoft Batang")
   })
+  it("폭표에 빈칸이 있는 글꼴은 그 값이고, 한컴 안에만 있는 HFT 이름은 1/3em 이다(뒤에 적은 HY 글꼴로 그려진다)", () => {
+    assert.equal(fontBlankEm("KoPubWorld돋움체 Bold"), 290)
+    assert.equal(fontBlankEm("한양해서"), 333.0078125)
+    for (const face of ["한양신명조", "신명 신명조", "#디나루", "명조", "고딕"]) assert.equal(fontBlankEm(face), 1000 / 3, face)
+  })
 })
 
 describe("render: 대체 글꼴로 찍는 문장부호", () => {

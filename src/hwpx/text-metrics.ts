@@ -149,11 +149,16 @@ export function faceClassForRaster(face: string | null | undefined): FaceClass {
 /** font-family 목록의 첫 글꼴 이름(따옴표를 벗긴 것) */
 export const firstFamily = (list: string | null | undefined): string | undefined => list?.split(",")[0].trim().replace(/^['"]|['"]$/g, "")
 
-/** 쪽 SVG 글꼴(font-family 첫 이름) 파일의 빈칸 폭(em×1000): 브라우저가 빈칸에 주는 폭. 한컴 조판의 빈칸(대개 0.5em)과의 차이는 word-spacing 으로
- *  적는다. 모르는 글꼴은 1/3em(HY·한컴·굴림·궁서 등 설치 글꼴 대부분이 333) */
-export function fontBlankEm(face: string | null | undefined): number {
+/** 글꼴의 빈칸 폭(em×1000). 영문 이름은 같은 글꼴의 한글 이름으로 찾는다. 모르는 글꼴은 undefined */
+export function fontSpaceOf(face: string | null | undefined): number | undefined {
   const f = face ? RASTER_FACE_ALIAS[face.trim()] ?? face.trim() : ""
-  return fontSpaceEm(f) ?? (FIXED_PITCH_FACES.test(f) ? 500 : 1000 / 3)
+  return fontSpaceEm(f) ?? (FIXED_PITCH_FACES.test(f) ? 500 : undefined)
+}
+
+/** 쪽 SVG 글꼴(font-family 첫 이름) 파일의 빈칸 폭(em×1000): 브라우저가 빈칸에 주는 폭. 한컴 조판의 빈칸(대개 0.5em)과의 차이는 word-spacing 으로
+ *  적는다. 모르는 글꼴은 1/3em(HY·한컴·굴림·궁서 등 설치 글꼴 대부분이 333). HFT 이름도 그렇다: 한컴 안에만 있는 글꼴이라 뒤에 적은 HY 글꼴로 그려진다 */
+export function fontBlankEm(face: string | null | undefined): number {
+  return (/^(#|한양(?!해서)|신명 |(명조|고딕)$)/.test(face ?? "") ? undefined : fontSpaceOf(face)) ?? 1000 / 3
 }
 
 /**

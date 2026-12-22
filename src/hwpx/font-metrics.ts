@@ -737,9 +737,13 @@ for (const [face, wm] of Object.entries(seoulFontWidths())) {
   FONTS[face] = m ? { ...m, ex } : { cjk: 1000, ascii, ex }
 }
 
-/** 글꼴 빈칸 폭(em×1000) — useFontSpace="1" 글자 모양용. 모르는 글꼴은 undefined(반각으로 잰다) */
+/** 글꼴 빈칸 폭(em×1000) — useFontSpace="1" 글자 모양용. 모르는 글꼴은 undefined */
 export function fontSpaceEm(face: string | null | undefined): number | undefined {
-  return face ? FACE_SPACE[face.trim()] : undefined
+  const f = face?.trim() ?? ""
+  if (FACE_SPACE[f] !== undefined || !hasFontMetrics(f)) return FACE_SPACE[f]
+  // 빈칸을 안 잰 폭표는 그 자리를 0 이나 반각으로 채워 두었다
+  const w = FONTS[f].ascii[0]
+  return w === 0 || w === 500 ? undefined : w
 }
 
 /** 실측 폭표가 있는 글꼴인지 */
