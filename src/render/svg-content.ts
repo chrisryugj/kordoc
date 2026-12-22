@@ -59,6 +59,8 @@ export interface Ctx {
   splitContMT?: number
   /** 본문(맞쪽 이동 묶음 안)을 그리는 중 — 쪽마다 본문 가로 이동량. region·용지 기준 개체는 이만큼 보정한다 */
   bodyDx?: (page: number) => number
+  /** 머리말·꼬리말을 그리는 동안 용지 기준 개체가 재는 상자(object-anchor) */
+  paper?: { x: number; y: number; w: number; h: number }
   /** 행 계획이 옮긴 칸 안 떠 있는 개체의 쪽·위(절대 y) — 쪽을 넘게 쌓인 개체(planTableRows place) */
   objPlace?: Map<Element, { page: number; y: number }>
   /** 페이지별 SVG 버퍼 — emit()이 현재 페이지(page)로 라우팅 */

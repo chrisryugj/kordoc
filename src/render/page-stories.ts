@@ -4,7 +4,7 @@ import { masterStories, runningStories } from "../hwpx/running-stories.js"
 import { buildPara, elements, findFirst, isDeletedControl, ln, num } from "./para-model.js"
 import { docColor } from "./head-styles.js"
 
-export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2 }
+export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number }
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
   geom: { ML: number; MT: number; PH: number; BODY_W: number }): PageStory[] {
   const secPr = findFirst(root, "secPr")
@@ -21,7 +21,7 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
     for (const kind of ["header", "footer"] as const) {
       const decl = running.active(kind, n)
       const sub = decl && findChildByLocalName(decl, "subList")
-      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W })
+      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W, area: num(margin, kind) })
     }
   }
   return out

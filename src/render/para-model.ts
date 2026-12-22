@@ -304,6 +304,13 @@ export function paperOrigin(p: Element): [number, number, number] {
   return o
 }
 
+/** 머리말·꼬리말 목록의 문단에 앵커한 개체인가. 그 안에서 용지 기준(PAPER)은 용지가 아니라 머리말·꼬리말 영역이다 */
+function inRunningStory(el: Element): boolean {
+  let list = el.parentNode
+  while (list && ln(list as Element) !== "subList") list = list.parentNode
+  return !!list?.parentNode && /^(header|footer)$/.test(ln(list.parentNode as Element))
+}
+
 /**
  * 문단에 앵커한 떠 있는 개체가 흐름(폭 areaW)에서 차지하는 가로 영역 [왼쪽, 오른쪽]. 바깥 여백까지, 흐름 좌표.
  * 개체 자리 = 오프셋 + 바깥 왼쪽(오른쪽 정렬은 − 바깥 오른쪽, 한컴 PDF 실측). 문단 기준(horzRelTo PARA)은 문단 왼쪽 여백과 문단 폭
@@ -315,7 +322,7 @@ export function floatSpanX(el: Element, width: number, areaW: number, g?: { marg
   const pos = findChildByLocalName(el, "pos"), om = findChildByLocalName(el, "outMargin")
   const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
   const marginL = g?.marginLeft ?? 0, avail = Math.max(1440, Math.floor(areaW / 4) * 4 - marginL - (g?.marginRight ?? 0))
-  const paper = hRel === "PAPER" ? paperOrigin(el) : null
+  const paper = hRel !== "PAPER" ? null : inRunningStory(el) ? [0, 0, areaW] : paperOrigin(el)
   const ho = num(pos, "horzOffset"), base = paper ? -paper[0] : hRel === "PARA" ? marginL : 0, span = paper ? paper[2] : hRel === "PARA" ? avail : areaW
   const x0 = base + (hAlign === "RIGHT" ? span - ho - width : hAlign === "CENTER" ? (span - width) / 2 + ho : ho)
   const omL = num(om, "left"), omR = num(om, "right")

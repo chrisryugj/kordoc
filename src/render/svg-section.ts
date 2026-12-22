@@ -11,9 +11,9 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent } from "./para-model.js"
 import { bodyControls } from "../hwpx/running-stories.js"
-import { endNoteLayout, footNoteStories, pageStories } from "./page-stories.js"
+import { endNoteLayout, footNoteStories, pageStories, type PageStory } from "./page-stories.js"
 import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
@@ -646,7 +646,12 @@ export function renderSectionToPages(
       }
       const saved = ctx.paraTops
       ctx.paraTops = tops
-      for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, story.x + mirrorDx(story.page), story.y, story.width, ctx, 0)
+      const x = story.x + mirrorDx(story.page), y = story.y + storyShift(story, ctx)
+      // 머리말·꼬리말 안의 용지 기준 개체는 용지가 아니라 그 영역에서 잰다(한컴 PDF: 용지 기준 245·1066 인 머리말 그림이 왼쪽 여백 5669 + 245, 위 여백 2834 + 1066.
+      // 용지에서 재면 꼬리말 로고가 쪽 왼쪽 위 구석에 그려졌다). 바탕쪽은 용지 그대로다
+      if (story.area !== undefined) ctx.paper = { x, y, w: story.width, h: story.area }
+      for (const p of elements(story.sub)) if (ln(p) === "p") drawPara(p, x, y, story.width, ctx, 0)
+      ctx.paper = undefined
       ctx.paraTops = saved
     }
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
@@ -794,6 +799,15 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
       for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, lineSvg(x, MT, x, MT + bottom, edge)) }
     }
   }
+}
+
+/** 머리말·꼬리말 목록의 세로 정렬: 영역에서 내용 높이를 뺀 만큼 내린다. 내용이 영역보다 크면 그대로다
+ *  (한컴 PDF 꼬리말 13문서: 영역 4819 에 마지막 줄 바닥 3500 이면 13.19pt 아래. 내용 높이에는 문단에 걸린 어울림 그림도 든다) */
+function storyShift(story: PageStory, ctx: Ctx): number {
+  const va = story.sub.getAttribute("vertAlign")
+  if (story.area === undefined || (va !== "BOTTOM" && va !== "CENTER")) return 0
+  const free = Math.max(0, story.area - cellContentExtent({ el: story.sub, ca: 0, ra: 0, cs: 1, rs: 1, w: 0, h: 0, bfId: null, sub: story.sub, marginL: 0, marginR: 0, marginT: 0, marginB: 0 }, ctx.extentMemo))
+  return va === "CENTER" ? free / 2 : free
 }
 
 interface PageNumbering { decls: PageNumDecl[]; hidden: Set<number>; numberOf: (page: number) => number }

@@ -8,6 +8,8 @@ interface AnchorContext {
   extentMemo: ExtentMemo
   bodyDx?: (page: number) => number
   page: number
+  /** 용지 기준(PAPER) 개체가 재는 상자. 머리말·꼬리말을 그릴 때만 그 영역이고, 없으면 용지 */
+  paper?: { x: number; y: number; w: number; h: number }
 }
 
 /**
@@ -122,7 +124,7 @@ export function topCaptionPush(o: ParaObj, lineV: number, paraTop: number | unde
 }
 
 export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, areaW: number, ctx: AnchorContext, anchorLineV?: number, stayLine: number | false = false, paraStartV?: number, lineH?: number, lineSB = 0, anchorAt: "end" | "mid" | "top" = "end"): { x: number; y: number } {
-  const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom
+  const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom, paper = ctx.paper ?? { x: 0, y: 0, w: PW, h: PH }
   const pos = findChildByLocalName(o.el, "pos")
   const om = findChildByLocalName(o.el, "outMargin")
   const omT = num(om, "top"), omB = num(om, "bottom")
@@ -143,7 +145,7 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
   let y: number
   if (vrel === "PAPER") {
     // 용지 기준 세로도 가로처럼 바깥 여백을 더한다(한컴 PDF: 바깥 위 852 인 용지 기준 그림이 vertOffset 5720 보다 8.5pt 아래)
-    y = va === "BOTTOM" ? PH - h - vo - omB : va === "CENTER" ? (PH - h) / 2 + vo : vo + omT
+    y = paper.y + (va === "BOTTOM" ? paper.h - h - vo - omB : va === "CENTER" ? (paper.h - h) / 2 + vo : vo + omT)
   } else if (vrel === "PAGE") {
     y = va === "BOTTOM" ? MT + BODY_H - h - vo : va === "CENTER" ? MT + (BODY_H - h) / 2 + vo : MT + vo
   } else if (wrap === "TOP_AND_BOTTOM") {
@@ -185,7 +187,7 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
     x = ha === "RIGHT" ? ML + BODY_W - w - ho - omR : ha === "CENTER" ? ML + (BODY_W - w) / 2 + ho : ML + ho + omL
   } else if (hrel === "PAPER") {
     // 용지 기준은 맞쪽 이동 묶음 밖 좌표 — 묶음 이동만큼 되돌린다
-    x = (ha === "RIGHT" ? PW - w - ho - omR : ha === "CENTER" ? (PW - w) / 2 + ho : ho + omL) - (ctx.bodyDx?.(ctx.page) ?? 0)
+    x = paper.x + (ha === "RIGHT" ? paper.w - w - ho - omR : ha === "CENTER" ? (paper.w - w) / 2 + ho : ho + omL) - (ctx.bodyDx?.(ctx.page) ?? 0)
   } else {
     // PARA/COLUMN — 현재 텍스트 영역 기준 (셀 안이면 셀 내부 폭. COLUMN을 페이지
     // 단으로 읽으면 셀 안 개체가 페이지 왼쪽으로 튄다 — 사진대지 우측 셀 실측)
