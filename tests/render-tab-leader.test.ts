@@ -57,13 +57,26 @@ describe("render: 탭 채움", () => {
   it("글자색은 이스케이프한다", () => {
     assert.ok(tabLeader("3", 0, 9000, 5000, { ...st, color: '"><script>' }).includes("&quot;&gt;&lt;script&gt;"))
   })
-  it("본문 탭의 leader 를 탭 자리에 그린다", async () => {
+  /** 10pt 글 한 줄(본문 왼쪽 위 (10, 10)pt) */
+  async function page(charPr: string, t: string): Promise<string> {
     const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"'
     const z = new JSZip()
-    z.file("Contents/header.xml", `<hh:head ${ns}><hh:charProperties><hh:charPr id="0" height="1000" textColor="#0000FF"/></hh:charProperties><hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr></hh:paraProperties></hh:head>`)
+    z.file("Contents/header.xml", `<hh:head ${ns}><hh:charProperties>${charPr}</hh:charProperties><hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr></hh:paraProperties></hh:head>`)
     z.file("Contents/section0.xml", `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="40000" height="20000"><hp:margin header="0" footer="0" left="1000" right="1000" top="1000" bottom="1000"/></hp:pagePr></hp:secPr></hp:run>` +
-      `<hp:run charPrIDRef="0"><hp:t>개요<hp:tab width="20000" leader="3" type="2"/>7<hp:tab width="4000" leader="0" type="1"/>끝</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="38000"/></hp:linesegarray></hp:p></hs:sec>`)
-    const svg = (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.get(1)!
+      `<hp:run charPrIDRef="0"><hp:t>${t}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="38000"/></hp:linesegarray></hp:p></hs:sec>`)
+    return (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.get(1)!
+  }
+  it("밑줄은 탭 폭에도 긋는다(1382000 설문지 21쪽의 밑줄 빈칸)", async () => {
+    const ul = (type: string): string => `<hh:charPr id="0" height="1000"><hh:underline type="${type}" shape="SOLID" color="#FF0000"/></hh:charPr>`
+    const t = '가<hp:tab width="3000" leader="0" type="1"/>나'
+    const spans = [...(await page(ul("BOTTOM"), t)).matchAll(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)"[^>]*#FF0000/g)].map(m => m.slice(1, 4).map(Number))
+    assert.equal(spans.length, 3)
+    assert.deepEqual([spans[0][0], spans[0][2], spans[1][2] - spans[1][0]], [10, spans[1][0], 30])
+    assert.equal(spans[1][2], spans[2][0]); assert.equal(new Set(spans.map(s => s[1])).size, 1)
+    assert.ok(!(await page(ul("NONE"), t)).includes("<line"))
+  })
+  it("본문 탭의 leader 를 탭 자리에 그린다", async () => {
+    const svg = await page('<hh:charPr id="0" height="1000" textColor="#0000FF"/>', '개요<hp:tab width="20000" leader="3" type="2"/>7<hp:tab width="4000" leader="0" type="1"/>끝')
     const lines = [...svg.matchAll(/<line [^>]*stroke-dasharray="0,[^>]*>/g)]
     assert.equal(lines.length, 1)
     const l = read(lines[0][0]), tab = Number(/<text x="([\d.]+)"[^>]*>7</.exec(svg)![1]) - 200

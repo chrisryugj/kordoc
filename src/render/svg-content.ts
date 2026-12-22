@@ -520,12 +520,13 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
           cursor += spreadAfter(plan, m.chars[i], i)
         }
-        const fill = m.chars[i].tabFill
-        if (fill) {
-          const st = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
-          emit(ctx, tabLeader(fill, cursor, cursor + (plan.tabs.get(i) ?? 0), glyphY(st.height), st))
+        if (m.chars[i].tab) {
+          const st = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR, fill = m.chars[i].tabFill, x1 = cursor + (plan.tabs.get(i) ?? 0)
+          // 밑줄·취소선은 탭 폭에도 긋는다(rhwp 1382000 설문지 21쪽 "자녀수/성별/연령:" 뒤 밑줄 빈칸의 탭 17.5·27.9pt)
+          emit(ctx, decoLines(st, cursor, x1, glyphY(st.height)))
+          if (fill) emit(ctx, tabLeader(fill, cursor, x1, glyphY(st.height), st))
+          cursor = x1
         }
-        if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
         for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
         i++
         continue
