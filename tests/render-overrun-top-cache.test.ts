@@ -41,6 +41,22 @@ describe("render: 본문 아래 끝을 넘어 누적 저장된 줄", () => {
     assert.ok(Math.abs(yOf(2, "문단 34") - (113.39 + 8.5)) < 1, String(yOf(2, "문단 34")))
     assert.ok(Math.abs(yOf(2, "문단 35") - yOf(2, "문단 34") - 20) < 0.1)
   })
+
+  it("다음 문단 첫 줄이 같은 자리를 되풀이하면(한컴 쪽 나눔 표지) 그 앞 줄은 넘기지 않는다", async () => {
+    // rhwp issue5870 empty_host_float_flow_advance(한컴 저장본, rhwp 시험 63쪽): 본문 70014 아래 70840 의 "⑤ …" 줄 뒤 "제9조 …" 첫 줄도 70840,
+    // 다음 줄 3220. 쪽 나눔은 "⑤" 뒤다. "⑤" 를 넘기면 그 줄 혼자 한 쪽이 되어 64쪽이었다
+    const zip = await JSZip.loadAsync(await markdownToHwpx("앞 문단\n\n끝 줄\n\n다음 문단"))
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(name)!.async("string")
+    const segs = [[0], [66000], [66000, 3000]]
+    let i = 0
+    sec = sec.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+      `</hp:run><hp:linesegarray>${segs[i++].map(v => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/>`).join("")}</hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    assert.deepEqual([...r.pageSvgs.entries()].map(([pg, s]) => [pg, ["앞 문단", "끝 줄", "다음 문단"].filter(t => s.includes(t))]),
+      [[1, ["앞 문단", "끝 줄"]], [2, ["다음 문단"]]])
+  })
 })
 
 describe("render: 본문 아래 끝을 조금 넘친 구역 끝 줄", () => {

@@ -280,6 +280,8 @@ export function renderSectionToPages(
             // 되돌아가지 않고 본문 아래 끝보다 아래에 저장된 줄(쪽마다 0 부터 세지 않고 누적한 저장)은 다음 쪽 맨 위다 — 다음 줄도 되돌아가지 않을 때만
             // (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 본문 70018 아래 71400·73800 … 에 저장된 "다음쪽본문" 여섯 줄이 2쪽 맨 위부터.
             // 한 쪽 캔버스를 늘려 그렸다). 다음 줄이 되돌아가면 종전대로(쪽 바닥을 넘친 줄 뒤 새 쪽)
+            // 다음 줄이 같은 자리를 되풀이해도(한컴 쪽 나눔 표지) 종전대로다. rhwp issue5870 한컴 저장본: 본문 70014 아래 70840 의 줄 뒤 다음 문단 첫 줄도
+            // 70840, 그다음 3220. 넘기면 그 줄 혼자 한 쪽이 되어 rhwp 시험의 63쪽이 64쪽이었다
             const nextV = nextRaw.get(s)
             // 구역 끝 줄(뒤 줄 없음)은 바닥이 본문 아래 끝을 넘기만 해도 다음 쪽 맨 위다 — 글 있는 줄만(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF
             // 6쪽: 본문 65767 에 64656 + 1200 으로 89 넘친 끝 줄 "혜택 등을 부여하는 것으로 알려짐." 이 6쪽 맨 위. 5쪽 꼬리말 자리에 그렸다)
@@ -293,7 +295,7 @@ export function renderSectionToPages(
             // 용지 높이가 32비트 부호 범위를 넘어 음수로 읽힌 입력은 한컴 PDF 근거가 없어 넘기지 않는다(rhwp issue10093 pagepr_height_beyond_signed
             // 높이 3000000000: 9쪽이 333쪽이 됐다)
             const lineEach = BODY_H <= 0 && PH > 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
-            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV >= raw)) || tailOver)))
+            const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV > raw)) || tailOver)))
             if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
             if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur
