@@ -16,7 +16,7 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
-import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type TextPart } from "./text-run.js"
+import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
@@ -190,19 +190,19 @@ interface LinePlan {
   seg: Seg
   /** 줄 시작 x 보정 (정렬) */
   xoff: number
-  /** 텍스트 조각 폭 스케일 */
-  scale: number
   /** 양쪽 정렬 줄의 빈칸마다 더하는 폭(HWPUNIT) — 한컴은 남는 폭을 빈칸에만 나눈다 */
   spaceAdd: number
-  /** spaceAdd 를 받는 빈칸의 시작(줄 앞 빈칸 뒤) */
+  /** 빈칸 아닌 글자마다 더하는 폭(HWPUNIT): 넘친 줄에서 빈칸이 줄 수 있는 몫을 넘은 나머지(음수), 빈칸 없는 줄·배분 정렬이 벌리는 몫 */
+  charAdd: number
+  /** spaceAdd·charAdd 를 받는 글자의 시작(줄 앞 빈칸 뒤) */
   spFrom: number
-  /** 넘친 양쪽 정렬 줄에서 빈칸 아닌 글자마다 더하는 폭(HWPUNIT, 음수) — 빈칸이 줄 수 있는 몫을 넘은 나머지 */
-  charAdd?: number
+  /** 더하는 폭이 뒤에 들지 않는 줄 끝 글자(그 뒤에 개체가 있으면 -1) */
+  tail: number
   start: number
   end: number
-  /** 탭 슬롯 → 전진폭(HWPUNIT, 스케일 불변) */
+  /** 탭 슬롯 → 전진폭(HWPUNIT) */
   tabs: Map<number, number>
-  /** 이 인덱스 앞(줄의 마지막 탭까지)은 스케일 없이 — 양쪽 정렬은 마지막 탭 뒤 글에만 걸린다 */
+  /** 이 인덱스 앞(줄의 마지막 탭까지)은 늘이지 않는다 — 양쪽 정렬은 마지막 탭 뒤 글에만 걸린다 */
   fixedTo: number
   /** 줄 끝 공백을 뺀 끝 — 줄 끝 공백은 걸리기만 하고(hang) 정렬·그리기에서 빠진다 */
   textEnd: number
@@ -289,7 +289,6 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     for (let k = start; k < end && k < m.chars.length; k++) if (m.chars[k].br) brEnd = true
     const isLast = i === m.segs.length - 1 || brEnd
     let xoff = 0
-    let scale = 1
     const lineW = seg.horzsize - lead
     const avail = lineW - nat.obj
     // 줄 끝 글자 뒤에는 자간을 두지 않는다 — 정렬·늘이기 폭에서 마지막 글자의 자간 몫을 뺀다(조판 넘침 판정과 같다)
@@ -307,55 +306,53 @@ function planLines(m: ParaModel, styles: RenderStyles, numText = ""): LinePlan[]
     // 늘이기는 양쪽 정렬의 중간 줄·배분 정렬만 — 왼쪽·가운데·오른쪽 정렬은 줄마다 자연 폭으로 그 자리에 맞춘다
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
     const stretch = align === "JUSTIFY" || align === "DISTRIBUTE" || align === "DISTRIBUTE_SPACE"
-    let spaceAdd = 0, spaceFrom = fixedTo, charAdd = 0
-    // 넘친 줄(자연 폭 > 줄 폭)은 빈칸을 제 폭의 20% 까지만 줄이고 나머지는 빈칸 아닌 글자마다 똑같이 줄인다 — 정렬과 공백 최소값(condense)에
-    // 상관없다. 같은 판 한컴 PDF 넘친 줄 90여 개(글자마다 PDF 전진 − 자연 폭): 빈칸 몫은 −140(14pt 빈칸 700 의 20%)에서 멈추고
-    // 글자 몫 = (모자람 − 빈칸 몫) / 글자 수 — 양쪽 정렬 3296·빈칸 7·글자 37 → −62(PDF −62), 가운데 정렬 마지막 줄 936·글자 10 → −93(PDF −93),
-    // 왼쪽 정렬 3252·빈칸 13·글자 38 → −44(PDF −44). 모자람이 빈칸 몫 안이면 빈칸만(536·빈칸 10 → −54, PDF −52·글자 0)
-    const squeeze = (spFrom: number): void => {
-      const short = nat.text - lastSp - avail
-      let nSp = 0, cap = 0, nG = 0
-      for (let k = spFrom; k < textEnd; k++) { const c = m.chars[k]; if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if (c.ch && !c.tab) nG++ }
-      if (nSp > 0) { spaceAdd = -Math.min(short, cap) / nSp; spaceFrom = spFrom }
-      if (short > cap && nG > 0) charAdd = -(short - (nSp > 0 ? cap : 0)) / nG
+    let spaceAdd = 0, charAdd = 0, spFrom = fixedTo
+    // 줄 앞 빈칸은 늘이지 않는다 — 컨트롤(누름틀·떠 있는 개체 앵커)이 앞에 있으면 그 뒤 빈칸은 줄 앞이 아니다
+    // (같은 판 한컴 PDF: 누름틀로 시작하는 양쪽 정렬 줄의 첫 빈칸이 다른 빈칸처럼 늘어난다)
+    while (spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
+    // 늘이고 줄이는 몫은 글자 사이에만 든다: 줄 끝 글자 뒤에는 없다(한컴 PDF 넘친 줄 587개: 글자 몫 = 나머지 / (글자 수 − 1))
+    let nSp = 0, nG = 0, cap = 0, tail = -1
+    for (let k = spFrom; k < textEnd; k++) {
+      const c = m.chars[k]
+      if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
-    if (nat.text > 0 && stretch && (!isLast || align === "DISTRIBUTE" || align === "DISTRIBUTE_SPACE")) {
-      // 줄바꿈이 고정된 중간 줄·배분정렬 — 줄 영역 폭에 맞춰 고정 (원본 조판 재현). 양쪽 정렬·빈칸 배분은 남는 폭을 빈칸에만 나눈다
-      // (한컴 PDF: 양쪽 정렬 줄 30개 모두 빈칸 아닌 글자의 늘임 0~5 HWPUNIT, 늘임은 빈칸에). 빈칸 없는 줄·배분 정렬은 글자 전체를 늘인다
-      let nSp = 0, spFrom = fixedTo
-      // 줄 앞 빈칸은 늘이지 않는다 — 컨트롤(누름틀·떠 있는 개체 앵커)이 앞에 있으면 그 뒤 빈칸은 줄 앞이 아니다
-      // (같은 판 한컴 PDF: 누름틀로 시작하는 양쪽 정렬 줄의 첫 빈칸이 다른 빈칸처럼 늘어난다)
-      while (spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
-      for (let k = spFrom; k < textEnd; k++) if (m.chars[k].ch === " ") nSp++
-      if (nSp > 0 && align !== "DISTRIBUTE") {
-        spaceAdd = (avail - nat.text + lastSp) / nSp; spaceFrom = spFrom
-        if (spaceAdd < 0) squeeze(spFrom)
-      }
-      else scale = avail > 0 ? avail / nat.text : 1
-    } else if (nat.text + nat.obj > 0 && (isLast || !stretch)) {
+    if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
+    const gaps = nG - (tail < 0 ? 0 : 1), extra = avail - nat.text + lastSp
+    if (nat.text > 0 && extra < 0) {
+      // 넘친 줄(자연 폭 > 줄 폭)은 정렬과 공백 최소값(condense)에 상관없이 빈칸을 제 폭의 20% 까지만 줄이고 나머지는 글자마다 똑같이 줄인다.
+      // 같은 판 한컴 PDF(글자마다 전진 − 자연 폭): 양쪽 정렬 3296·빈칸 7·글자 37 → 빈칸 −140(14pt 빈칸 700 의 20%)·글자 −62,
+      // 왼쪽 정렬 3252·빈칸 13·글자 38 → −44. 모자람이 빈칸 몫 안이면 빈칸만(536·빈칸 10 → −54). 저장 줄 나눔이 그렇게 한 줄에 넣은 것이다
+      if (nSp > 0) spaceAdd = Math.max(extra, -cap) / nSp
+      if (-extra > cap && gaps > 0) charAdd = Math.max((extra + cap) / gaps, -0.75 * nat.text / (nG + nSp))
+    } else if (nat.text > 0 && stretch && (!isLast || align !== "JUSTIFY")) {
+      // 줄바꿈이 고정된 중간 줄·배분·나눔 정렬은 줄 폭에 맞춘다. 양쪽·나눔 정렬은 남는 폭을 빈칸에만 나누고(한컴 PDF: 양쪽 정렬 줄 30개 모두 빈칸 아닌
+      // 글자의 늘임 0~5 HWPUNIT), 배분 정렬은 빈칸도 글자처럼 모든 글자 사이에, 빈칸 없는 양쪽 정렬 줄은 글자 사이에 똑같이 나눈다
+      // (배분 정렬 24문서 324줄·빈칸 없는 중간 줄 48문서 178줄의 글자 자리 차이 0.05~0.2pt). 나눔 정렬 마지막 줄에 빈칸이 없으면 제 폭 그대로다
+      if (align === "DISTRIBUTE") { if (gaps + nSp > 0) spaceAdd = charAdd = extra / (gaps + nSp) }
+      else if (nSp > 0) spaceAdd = extra / nSp
+      else if (!isLast && gaps > 0) charAdd = extra / gaps
+    } else if (nat.text + nat.obj > 0) {
       const w = nat.text + nat.obj - lastSp
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    // 늘이지 않는 줄(왼쪽·가운데·오른쪽 정렬, 마지막 줄)도 넘치면 같은 규칙으로 줄인다 — 저장 줄 나눔이 그렇게 한 줄에 넣은 것이다
-    if (spaceAdd === 0 && charAdd === 0 && scale === 1 && nat.text - lastSp > avail) {
-      let spFrom = fixedTo
-      while (spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
-      squeeze(spFrom)
-    }
-    if (!Number.isFinite(scale) || scale <= 0) scale = 1
-    scale = Math.min(4, Math.max(0.25, scale))
-    plans.push({ seg, xoff: xoff + lead, scale, spaceAdd, spFrom: spaceFrom, ...(charAdd ? { charAdd } : {}), start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: bulletW, prId: bu.charPrId ?? firstPr } } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: bulletW, prId: bu.charPrId ?? firstPr } } : {}) })
   }
   return plans
 }
 
-/** 줄 안 [start, upto) 구간의 전진폭 (텍스트×스케일 + 인라인 개체 — TAC 표는 outMargin 좌/우 포함) */
+/** 줄 맞춤이 글자 i 뒤에 더하는 몫 */
+function spreadAfter(plan: LinePlan, c: ParaChar, i: number): number {
+  if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail) return 0
+  return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText ? plan.charAdd : 0
+}
+
+/** 줄 안 [start, upto) 구간의 전진폭 (글자 폭 + 줄 맞춤 몫 + 인라인 개체 — TAC 표는 outMargin 좌/우 포함) */
 function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: number): number {
   let x = 0
   for (let i = plan.start; i < upto && i < m.chars.length; i++) {
-    const c = m.chars[i], inStretch = i >= plan.spFrom && i < plan.textEnd
-    x += c.tab ? plan.tabs.get(i) ?? 0 : charW(c, styles, m.chars[i - 1]) * (i < plan.fixedTo ? 1 : plan.scale) + (inStretch && c.ch === " " ? plan.spaceAdd : 0) + (inStretch && plan.charAdd && c.ch && c.ch !== " " ? plan.charAdd : 0)
+    const c = m.chars[i]
+    x += c.tab ? plan.tabs.get(i) ?? 0 : charW(c, styles, m.chars[i - 1]) + spreadAfter(plan, c, i)
   }
   for (const o of m.objs) if (o.inline && o.index >= plan.start && o.index < upto) x += o.omL + o.width + o.omR
   return x
@@ -364,7 +361,7 @@ function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: num
 // ─── 글 조각 그리기 ────────────────────────────────
 
 /** 토막 하나 → `<text>`(또는 벡터 기호). 폭을 맞추지 않은 토막은 앞 조각과 묶을 수 있게 x 밖 속성(head)과 `<tspan>` 도 낸다. 그릴 것이 없으면 null */
-function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spaceAdd: number): { svg: string; head?: string; span?: string } | null {
+function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spread: RunSpread): { svg: string; head?: string; span?: string } | null {
   const size = partSize(part, st)
   // 크기 0 글자는 그리지 않는다(한컴 인쇄에 없다. 쪽 글 뽑기·나란히 비교에 안 보이는 글이 잡혔다)
   if (!(size > 0) || !part.text.trim()) return null
@@ -372,7 +369,7 @@ function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spac
     const family = partFamily(part, st)
     return { svg: puaMarkSvg(part.mark, x, y + partShift(part, st), size, part.w, partRatio(part, st), escapeXml(st.color ?? "#000000"), family && escapeXml(family), st.bold) }
   }
-  const { attrs, fit } = partAttrs(part, x, y, st, spaceAdd, escapeXml), body = escapeXml(part.text)
+  const { attrs, fit } = partAttrs(part, x, y, st, spread, escapeXml), body = escapeXml(part.text)
   const svg = `<text ${attrs.join(" ")}>${body}</text>`
   return fit ? { svg } : { svg, head: attrs.slice(1).join(" "), span: `<tspan ${attrs[0]}>${body}</tspan>` }
 }
@@ -381,7 +378,7 @@ function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spac
 export function drawText(ctx: Ctx, text: string, x: number, y: number, st: RenderCharStyle): number {
   let px = x
   for (const part of textParts(text, st)) {
-    const t = runText(part, px, y, st, 0)
+    const t = runText(part, px, y, st, NO_SPREAD)
     if (t) { emit(ctx, t.svg); ctx.stats.texts++ }
     px += part.w
   }
@@ -506,16 +503,15 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           const sup = !!m.chars[i].ctrlSup, cs = ctrlTextStyle(cs0, sup)
           if (m.chars[i].compose) {
             drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
-            cursor += charW(m.chars[i], ctx.styles) * plan.scale
-          } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs) * plan.scale
+            cursor += charW(m.chars[i], ctx.styles)
+          } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
+          cursor += spreadAfter(plan, m.chars[i], i)
         }
         if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
         for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
         i++
         continue
       }
-      // 마지막 탭 앞(부호 등)은 양쪽 정렬 스케일 없이 — 탭 뒤 내용 시작이 정지점에 정확히 선다
-      const scale = i < plan.fixedTo ? 1 : plan.scale
       const prId = m.chars[i].prId
       let j = i
       let piece = ""
@@ -539,7 +535,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       // 완전히 같은 폭·위치로 계산돼 형광펜이 어긋나지 않는다.
       const renderSeg = (text: string, at: number, cx: number, hit: boolean): number => {
         // 토막 폭 = 글자마다 한컴 폭(charW 와 같다: 양쪽 정렬 계획과 그리기가 같은 폭을 쓴다). 줄 앞 빈칸(spFrom 앞)은 늘이지 않는다
-        const spread = i >= plan.fixedTo ? { scale, spaceAdd: plan.spaceAdd, charAdd: plan.charAdd ?? 0, skipLead: Math.max(0, plan.spFrom - i - at) } : { ...NO_SPREAD, scale }
+        // 마지막 탭 앞(부호 등)은 늘이지 않는다 — 탭 뒤 내용 시작이 정지점에 정확히 선다
+        const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at } : NO_SPREAD
         const parts = textParts(text, st, spread), sw = parts.reduce((a, p) => a + p.w, 0), by = glyphY(st.height)
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
         let join = joinable
@@ -552,7 +549,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         }
         let px = cx
         for (const part of parts) {
-          const t = runText(part, px, by, st, spread.spaceAdd)
+          const t = runText(part, px, by, st, spread)
           px += part.w
           if (!t) { join = false; continue }
           // 폭 맞춤(textLength)은 <text> 전체에 걸려 묶지 않는다

@@ -13,7 +13,7 @@ const pt = (u: number): string => String(Math.round(u) / 100)
 
 /** 같은 언어 칸의 이어진 글자들. base 는 자간·늘인 몫을 뺀 글자 폭 합, mark 는 글꼴 없이 그리는 한컴 기호(네모 안 숫자 등) 하나,
  *  anchor 는 다른 글자로 바꿔 그려 폭이 다를 수 있는 글자 하나가 제 칸에 놓이는 쪽(폭에 눌러 맞추지 않는다) */
-export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
+export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end" }
 
 /** 다른 글꼴에 없어 한컴이 한컴바탕으로 찍는 문장부호(가운뎃점 ․‧ 등). 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469 wmf_fill_shapes 2쪽) */
 const HANCOM_BATANG_ONLY = new Set([0x2024, 0x2027, 0x2218, 0x2023, 0x21e8, 0x3007])
@@ -43,16 +43,16 @@ const quoteFamily = (face: string): string => isSerifFace(face) ? FALLBACK_FAMIL
 
 /** 줄 맞춤이 글자·빈칸에 더하는 몫 */
 export interface RunSpread {
-  /** 글자 폭 배율(배분 정렬·빈칸 없는 양쪽 정렬 줄) */
-  scale: number
   /** 빈칸마다 더하는 폭 */
   spaceAdd: number
   /** 빈칸 아닌 글자마다 더하는 폭 */
   charAdd: number
   /** 이 개수만큼의 앞 빈칸은 늘이지 않는다(줄 앞 빈칸) */
   skipLead: number
+  /** 더하는 폭이 뒤에 들지 않는 줄 끝 글자(이 조각에 없으면 음수나 글자 수 이상) */
+  tail: number
 }
-export const NO_SPREAD: RunSpread = { scale: 1, spaceAdd: 0, charAdd: 0, skipLead: 0 }
+export const NO_SPREAD: RunSpread = { spaceAdd: 0, charAdd: 0, skipLead: 0, tail: -1 }
 
 function langOf(cp: number, st: RenderCharStyle): RenderLangStyle | undefined {
   const l = hancomLangOf(cp)
@@ -69,9 +69,9 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     let ch = chars[i]
     const cp = ch.codePointAt(0)!, space = ch === " " || ch === "\u00a0"
     const width = (c: string, at: number): { w: number; base: number } => {
-      const code = c.codePointAt(0)!, g = joinsJamo(last, code) ? { w: 0, sp: 0 } : glyphWidth(c, st)
+      const code = c.codePointAt(0)!, joined = joinsJamo(last, code), g = joined ? { w: 0, sp: 0 } : glyphWidth(c, st)
       last = code
-      return { w: g.w * sp.scale + (c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp }
+      return { w: g.w + (joined || at === sp.tail ? 0 : c === " " ? (at >= sp.skipLead ? sp.spaceAdd : 0) : sp.charAdd), base: g.w - g.sp }
     }
     const g = width(ch, i)
     const pua = cp >= 0xe000 ? puaDisplay(cp, chars[i + 1]?.codePointAt(0)) : undefined
@@ -103,6 +103,7 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
     cur.text += ch
     cur.w += g.w; cur.base += g.base; cur.chars++
     if (ch === " ") cur.spaces++
+    if (i === sp.tail) cur.cut = sp.charAdd
   }
   return parts
 }
@@ -124,9 +125,10 @@ export const partFamily = (p: TextPart, st: RenderCharStyle): string | undefined
 
 /**
  * 토막 하나의 `<text>` 속성(x 가 첫 번째). fit 은 폭을 맞춘(textLength) 토막이다. 장평이 100 이 아니면 글자 모양까지 맞추고(spacingAndGlyphs)
- * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다
+ * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다. 장평 100 인 토막의 letter-spacing 은 줄 맞춤이 글자마다 더하는
+ * 폭이다. textLength 에는 끝 글자 뒤의 letter-spacing 도 든다(브라우저가 그렇게 잰다)
  */
-export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle, spaceAdd: number, escape: (s: string) => string): { attrs: string[]; fit: boolean } {
+export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle, sp: RunSpread, escape: (s: string) => string): { attrs: string[]; fit: boolean } {
   const ratio = partRatio(p, st), family = partFamily(p, st)
   const narrow = ratio > 0 && Math.abs(ratio - 1) > 0.001
   // 제 칸의 한쪽·가운데에 놓는 글자는 폭을 맞추지 않고 장평만 배율로 건다. 칸은 자간을 뺀 폭이다(자간은 글자 뒤에 붙는다)
@@ -137,13 +139,12 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
   const fit = !p.anchor && (narrow ? p.w > 0 : p.chars > 1 && p.w > 50)
   if (fit) {
-    attrs.push(`textLength="${pt(p.w)}"`, `lengthAdjust="${narrow ? "spacingAndGlyphs" : "spacing"}"`)
+    const len = p.w + (p.cut ?? 0)
+    attrs.push(`textLength="${pt(len)}"`, `lengthAdjust="${narrow ? "spacingAndGlyphs" : "spacing"}"`)
     // 배율을 받는 값이라 배율을 되돌려 적는다
-    if (narrow) {
-      const ls = (p.w - p.base - p.spaces * spaceAdd) / (p.chars * ratio)
-      if (Math.abs(ls) >= 0.5) attrs.push(`letter-spacing="${pt(ls)}"`)
-    }
-    const ws = p.spaces ? spaceAdd / (narrow ? ratio : 1) : 0
+    const ls = narrow ? (len - p.base - p.spaces * sp.spaceAdd) / (p.chars * ratio) : sp.charAdd
+    if (Math.abs(ls) >= 0.5) attrs.push(`letter-spacing="${pt(ls)}"`)
+    const ws = p.spaces ? (narrow ? sp.spaceAdd / ratio : sp.spaceAdd - sp.charAdd) : 0
     if (Math.abs(ws) >= 0.5) attrs.push(`word-spacing="${pt(ws)}"`)
   }
   if (st.bold || p.heavy) attrs.push(`font-weight="bold"`)
