@@ -276,6 +276,22 @@ describe("PDF 견고성 — 암호·쪽 범위·쪽 마크다운", () => {
     assert.ok(!codes(r.warnings).includes("NEEDS_OCR"))
   })
 
+  it("여러 쪽을 이은 표를 쪽별로 나눠도 워터마크는 각 쪽 맨 앞에 둔다", async () => {
+    const grid = [80, 285, 530].map(x => `${x} 50 m ${x} 750 l S\n`).join("") +
+      [50, 190, 330, 470, 610, 750].map(y => `80 ${y} m 530 ${y} l S\n`).join("")
+    const labels = ["COPY 1", "COPY 2", "- 12 -"]
+    const pdf = simplePdf(labels.map((label, p) => ({
+      box: "/MediaBox [0 0 612 792]",
+      content: grid + text(100, 725, "Item") + text(311, 725, "Amount") +
+        [1, 2, 3, 4].map(i => text(100, 725 - 140 * i, `Item ${4 * p + i}`) + text(311, 725 - 140 * i, `${7000 + 4 * p + i} USD`)).join("") +
+        "/Artifact << /Subtype /Watermark >> BDC\n" + text(110, 430, label, 44) + "EMC\n",
+    })))
+    const r = await ok(pdf, { ocr: false })
+    assert.deepEqual(r.blocks.filter(b => b.table).map(b => b.table?.rows), [13])
+    assert.deepEqual(r.pages?.map(p => p.markdown.split("\n")[0]), labels)
+    assert.ok(r.markdown.endsWith("COPY 2\n\n- 12 -"))
+  })
+
   it("pages[].markdown 도 문서 마크다운과 같은 PDF 마무리(쪽번호 줄 제거 등)를 거친다", async () => {
     const pg = (body: string, num: string): Pg => ({ content: text(72, 700, body) + text(280, 40, num, 10) })
     const r = await ok(simplePdf([pg("Body one", "1 / 2"), pg("Body two", "2 / 2")]))

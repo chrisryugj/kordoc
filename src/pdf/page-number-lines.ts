@@ -14,9 +14,10 @@ const EDGE = 0.1
 interface Candidate { block: IRBlock; page: number; band: "top" | "bottom" | "middle" | "unknown"; value: number; total?: number; plain: boolean; cy: number; h: number; x1: number; x2: number }
 
 /** 쪽 번호 줄을 뺀 블록 목록. pageCount 는 문서 전체 쪽 수 */
-export function dropPageNumberLines(blocks: IRBlock[], pageHeights: Map<number, number>, pageCount: number): IRBlock[] {
+export function dropPageNumberLines(blocks: IRBlock[], pageHeights: Map<number, number>, pageCount: number, watermarks?: ReadonlyMap<number, IRBlock>): IRBlock[] {
+  const body = watermarks?.size ? blocks.filter(b => watermarks.get(b.pageNumber ?? 0) !== b) : blocks
   const all: Candidate[] = []
-  for (const block of blocks) {
+  for (const block of body) {
     const m = block.type === "paragraph" || block.type === "list" ? PAGE_NUMBER_LINE.exec(block.text?.trim() ?? "") : null
     if (!m) continue
     const page = block.pageNumber ?? 0, ph = pageHeights.get(page), b = block.bbox
@@ -42,8 +43,8 @@ export function dropPageNumberLines(blocks: IRBlock[], pageHeights: Map<number, 
   // 옆 번호("2 업무편람")는 쪽 번호다
   const shape = (b: IRBlock) => b.text?.trim().replace(/\d+/g, "#") ?? ""
   const titlePages = new Map<string, Set<number>>()
-  for (const b of blocks) if (b.text && b.pageNumber) (titlePages.get(shape(b)) ?? titlePages.set(shape(b), new Set()).get(shape(b))!).add(b.pageNumber)
-  const titled = (c: Candidate) => blocks.some(b => b.pageNumber === c.page && !!b.bbox && b.bbox.x >= c.x2 && /\p{L}/u.test(b.text ?? "") &&
+  for (const b of body) if (b.text && b.pageNumber) (titlePages.get(shape(b)) ?? titlePages.set(shape(b), new Set()).get(shape(b))!).add(b.pageNumber)
+  const titled = (c: Candidate) => body.some(b => b.pageNumber === c.page && !!b.bbox && b.bbox.x >= c.x2 && /\p{L}/u.test(b.text ?? "") &&
     Math.abs(b.bbox.y + b.bbox.height / 2 - c.cy) <= 0.5 * Math.max(c.h, b.bbox.height) && titlePages.get(shape(b))!.size === 1)
   const drop = new Set<IRBlock>()
   for (const c of edge) {

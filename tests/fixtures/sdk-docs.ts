@@ -112,8 +112,8 @@ export function tinyBmp(): Buffer {
   return out
 }
 
-/** 글자 없이 JPEG 한 장만 찍힌 한 쪽 PDF (스캔본 꼴) — 쪽 w×h pt, 그림은 그 두 배 픽셀 */
-export function imagePdf(jpeg: Buffer, w: number, h: number): Buffer {
+/** 한 쪽짜리 PDF에 JPEG 한 장과 선택적으로 본문 글꼴을 넣는다. */
+export function jpegPagePdf(contentText: string, jpeg: Buffer, iw: number, ih: number, box: string, withFont = true): Buffer {
   const parts: Buffer[] = []
   const offsets: number[] = []
   let len = 0
@@ -124,44 +124,34 @@ export function imagePdf(jpeg: Buffer, w: number, h: number): Buffer {
     if (stream) { push("\nstream\n"); push(stream); push("\nendstream") }
     push("\nendobj\n")
   }
-  const content = Buffer.from(`q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`, "latin1")
+  const content = Buffer.from(contentText, "latin1")
+  const font = withFont ? "/Font << /F1 6 0 R >> " : ""
   push("%PDF-1.4\n")
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
   obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`)
-  obj(4, `<< /Type /XObject /Subtype /Image /Width ${w * 2} /Height ${h * 2} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg)
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox ${box} /Resources << ${font}/XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`)
+  obj(4, `<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg)
   obj(5, `<< /Length ${content.length} >>`, content)
-  const xref = len
-  push(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}`)
-  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+  if (withFont) obj(6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+  const xref = len, size = offsets.length
+  push(`xref\n0 ${size}\n0000000000 65535 f \n${offsets.slice(1).map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}`)
+  push(`trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
   return Buffer.concat(parts)
 }
 
+/** 글자 없이 JPEG 한 장만 찍힌 한 쪽 PDF (스캔본 꼴) — 쪽 w×h pt, 그림은 그 두 배 픽셀 */
+export function imagePdf(jpeg: Buffer, w: number, h: number): Buffer {
+  return jpegPagePdf(`q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`, jpeg, w * 2, h * 2, `[0 0 ${w} ${h}]`, false)
+}
+
 /** 텍스트층 글 두 줄 + 아래쪽에 글 그림(JPEG 840×260) 한 장인 한 쪽 PDF(420×300pt) — 그림 영역만 읽는 쪽(regionsOnly) */
-export function figurePdf(jpeg: Buffer): Buffer {
-  const parts: Buffer[] = []
-  const offsets: number[] = []
-  let len = 0
-  const push = (b: Buffer | string) => { const buf = typeof b === "string" ? Buffer.from(b, "latin1") : b; parts.push(buf); len += buf.length }
-  const obj = (n: number, body: string, stream?: Buffer) => {
-    offsets[n] = len
-    push(`${n} 0 obj\n${body}`)
-    if (stream) { push("\nstream\n"); push(stream); push("\nendstream") }
-    push("\nendobj\n")
-  }
+export function figurePdf(jpeg: Buffer, scale = 1, captionY?: number, rotate = false): Buffer {
   // 텍스트층 글이 20자를 넘어야 low_text(쪽 전체 OCR)가 아니라 그림 영역만 읽는 쪽이 된다
-  const content = Buffer.from("BT /F1 16 Tf 30 250 Td (Native text layer line) Tj 0 -24 Td (with enough characters to count) Tj ET q 420 0 0 130 0 20 cm /Im0 Do Q", "latin1")
-  push("%PDF-1.4\n")
-  obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
-  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-  obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Resources << /Font << /F1 6 0 R >> /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>")
-  obj(4, `<< /Type /XObject /Subtype /Image /Width 840 /Height 260 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg)
-  obj(5, `<< /Length ${content.length} >>`, content)
-  obj(6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-  const xref = len
-  push(`xref\n0 7\n0000000000 65535 f \n${offsets.slice(1).map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}`)
-  push(`trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
-  return Buffer.concat(parts)
+  const box = rotate ? "[37 53 337 473] /Rotate 90" : "[0 0 420 300]"
+  const turn = rotate ? "0 1 -1 0 337 53 cm " : ""
+  const caption = captionY === undefined ? "" : ` BT /F1 10 Tf 165 ${captionY} Td (Profile) Tj ET`
+  const content = `${turn}BT /F1 16 Tf 30 250 Td (Native text layer line) Tj 0 -24 Td (with enough characters to count) Tj ET q ${420 * scale} 0 0 ${130 * scale} ${210 * (1 - scale)} ${20 + 120 * (1 - scale)} cm /Im0 Do Q${caption}`
+  return jpegPagePdf(content, jpeg, 840, 260, box)
 }
 
 /** OCR 줄 대조용 글 두 줄 그림 (840×260 px) */

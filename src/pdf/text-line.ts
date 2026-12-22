@@ -17,6 +17,8 @@ export interface PdfTextItem {
   width: number
   height: number
   fontName?: string
+  /** 본문과 분리할 워터마크·식별 표식. inferred는 글자 수와 OCR 판정에 남긴다 */
+  watermark?: true | "inferred" | number
   /** 공백 글리프 없이 글자 틈(0.1~0.6em)만으로 띄운 자리: 조각의 낱말 수, [앞 낱말 수, 틈 시작, 틈 끝](조각 시작에서 잰 거리)의 나열, 낱말 안
    *  글자 틈 최댓값(em). 제작기가 칸마다 글 상태를 감싸지 않으면(BT … ET 만) 이웃 칸 글이 이 틈으로 한 조각이 된다 (cell-text splitAcrossCells) */
   gaps?: { words: number; at: number[]; tight: number }

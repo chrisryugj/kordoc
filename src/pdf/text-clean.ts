@@ -122,12 +122,15 @@ export function joinLatinCellWraps(blocks: IRBlock[]): void {
   }
 }
 
+export const DASHED_PAGE_NUMBER = /^\s*(?:[-–—]\s*)?[-–—]\s*\d{1,4}\s*[-–—]\s*$/gm
+
 /**
  * @param opts.keepLoneNumbers 홀로 선 숫자 줄("- 10023"·"9/15" 까지)을 남긴다. 파서가 쪽 가장자리 띠의 쪽번호 문단을 이미 뺐을 때(본문 한가운데 차트 축
  *  눈금·장 번호·수험번호·날짜는 글이다, page-number-lines.ts). 양쪽에 줄표를 두른 "- 2 -" 는 본문에 쓰는 일이 없어 어디서든 뺀다
  * @param opts.keepPageNumbers "- 2 -" 도 남긴다 (removeHeaderFooter: false)
+ * @param opts.keepFirstPageNumber 워터마크로 확인한 첫 줄만 남긴다 (외부 OCR 한 문단 안에 쪽번호도 있을 수 있다)
  */
-export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; keepPageNumbers?: boolean }): string {
+export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; keepPageNumbers?: boolean; keepFirstPageNumber?: boolean }): string {
   let clean = normalizeAraea(stripControlChars(text))
   if (!opts?.keepLoneNumbers) {
     clean = clean
@@ -142,7 +145,11 @@ export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; k
   if (!opts?.keepLoneNumbers) clean = clean.replace(/^#{1,6}\s*\d{1,4}\s*$/gm, "")
   // "- 2 -" 스타일 페이지 번호 (독립 라인 및 목록 항목 형태 포함)
   if (opts?.keepLoneNumbers) {
-    if (!opts.keepPageNumbers) clean = clean.replace(/^\s*(?:[-–—]\s*)?[-–—]\s*\d{1,4}\s*[-–—]\s*$/gm, "")
+    if (!opts.keepPageNumbers) {
+      // 공백에 줄바꿈도 포함되므로 첫 줄의 줄표 하나가 다음 줄 쪽번호에 딸려가지 않게 한다.
+      const start = opts.keepFirstPageNumber ? clean.search(/[\r\n]/) : 0
+      if (start >= 0) clean = clean.slice(0, start) + clean.slice(start).replace(DASHED_PAGE_NUMBER, "")
+    }
   } else {
     clean = clean
       .replace(/^[\s]*[-–—]\s*[-–—]?\d+[-–—]?[\s]*[-–—]?[\s]*$/gm, "")

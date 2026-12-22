@@ -744,6 +744,8 @@ export interface PageQuality {
   puaRatio: number
   needsOcr: boolean
   ocrReason?: "vector_text" | "low_text" | "high_pua" | "high_control" | "high_replacement" | "garbled_hangul"
+  /** 이 쪽의 본문에 OCR 결과를 반영했으면 true */
+  ocrApplied?: boolean
 }
 
 /** 문서 단위 품질 요약 (PDF 전용). */

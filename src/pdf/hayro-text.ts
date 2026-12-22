@@ -5,10 +5,12 @@
  */
 
 import { normalizeUnicode } from "./ops.js"
+import { transformedRect } from "./image-regions.js"
 import { bidi } from "./bidi.js"
 import type { HayroDoc } from "./hayro.js"
 import type { PdfTextItem } from "./text-line.js"
 import { pdfString } from "./hayro-meta.js"
+import { uprightTurn, turnedTransform, type PageTurn } from "./page-rotation.js"
 
 export const EV = { GLYPH: 1, SAVE: 2, RESTORE: 3, BEGIN_TEXT: 4, END_TEXT: 5, FONT: 6, XOBJECT: 7, MARK_BEGIN: 8, MARK_END: 9,
   CLIP_PUSH: 10, CLIP_POP: 11, RUN_END: 12, TEXT_MATRIX: 13, PATH: 20, IMAGE: 21, FORM_BEGIN: 22, FORM_END: 23, FONT_KEY: 24,
@@ -21,7 +23,7 @@ export const EV = { GLYPH: 1, SAVE: 2, RESTORE: 3, BEGIN_TEXT: 4, END_TEXT: 5, F
   /** 연산자 목록의 CTM 에 곱할 행렬(주석 appearance 앞뒤) */
   CTM: 29 } as const
 const { GLYPH, SAVE, RESTORE, FONT, XOBJECT, MARK_BEGIN, MARK_END } = EV
-const FIXED: Record<number, number> = { 1: 32, 6: 4, 7: 2, 8: 4, 21: 11, 22: 11, 24: 2, 27: 2, 28: 2, 29: 7 }
+const FIXED: Record<number, number> = { 1: 32, 6: 4, 7: 2, 8: 5, 21: 11, 22: 11, 24: 2, 27: 2, 28: 2, 29: 7 }
 
 /** 경로 조각 수(또는 사각형 표시 −1)부터 쓰는 수의 개수. 조각: 0 MoveTo·1 LineTo·2 2차 곡선·3 3차 곡선·4 닫기·5 `re` 로 시작한 MoveTo */
 export function pathLength(ev: ArrayLike<number>, at: number): number {
@@ -44,15 +46,29 @@ const TRACKING = 0.102, NOT_A_SPACE = 0.03, NEGATIVE = -0.2, IN_FLOW_MIN = 0.102
 /** pdfjs getCharUnicodeCategory 의 식 — 1번째 묶음이 공백 글자, 3번째 묶음이 서식 문자 */
 const SPECIAL_CHAR = /^(\s)|(\p{Mn})|(\p{Cf})$/u
 
-export interface HayroTextPage {
+export interface LabelRange { first: number; last: number }
+
+interface PageText {
   items: PdfTextItem[]
-  /** 쪽 사건열과 문자열 표 — 그리기 명령 어댑터(hayro-ops)가 같은 것을 쓴다 */
-  events: ArrayLike<number>
-  strings: string[]
+  /** 원래 쪽 범위와 회전, 본문 방향을 따라 글과 선에 적용할 변환. 글 조각은 아직 원 좌표다. */
+  view: number[]
+  rotate: number
+  turn: PageTurn | null
+  /** 태그 문구와 쪽 번호 외에 큰 반투명 사선만 있을 때. 쪽 전체가 그림이면 그 문구가 본문 OCR을 막지 않게 한다. */
+  scanLabel?: LabelRange
+  labelIfUnlinked?: PdfTextItem & LabelRange
   /** 콘텐츠 순서의 Tf 글꼴 열쇠 — pdfjs setFont 순서와 짝지어 loadedName 으로 바꾼다 */
   fonts: string[]
   /** 글꼴 열쇠 → BaseFont */
   fontNames: Map<string, string>
+  /** 쪽 밖(또는 자리가 NaN)에 찍혀 버린 글자 수. 큰 cm·Tc 뒤 글은 보이는 자리에 없다 */
+  offPage: number
+}
+
+export interface HayroTextPage extends PageText {
+  /** 쪽 사건열과 문자열 표 — 그리기 명령 어댑터(hayro-ops)가 같은 것을 쓴다 */
+  events: ArrayLike<number>
+  strings: string[]
   /** 일 상한에 닿아 쪽 뒷부분(또는 주석·소프트 마스크)을 읽지 않았다 */
   cut: boolean
   /** MAX_GLYPH_TEXT 자를 넘어 자른 글리프 글(문자열 표 항목) 수 */
@@ -65,8 +81,6 @@ export interface HayroTextPage {
   aborted: boolean
   /** 이 쪽에서 처음 푼 스트림 가운데 풀린 크기 상한을 넘어 읽지 않은 것의 수 */
   decodeLimits: number
-  /** 쪽 밖(또는 자리가 NaN)에 찍혀 버린 글자 수. 큰 cm·Tc 뒤 글은 보이는 자리에 없다 */
-  offPage: number
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -147,13 +161,16 @@ function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number
 }
 
 /** 쪽(1부터)의 글 조각과 사건열 */
-export function hayroTextPage(doc: HayroDoc, pageNumber: number): HayroTextPage {
+export function hayroTextPage(doc: HayroDoc, pageNumber: number, diagonals?: Map<number, string>): HayroTextPage {
   const { events, strings, cut, ops, aborted, decodeLimits } = doc.events(pageNumber - 1)
   // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서 자른다
   const { clipped: clippedGlyphTexts, hasActualText, hasDraw } = prepareEvents(events, strings)
   if (hasActualText) applyActualText(events, strings)
+  const context = cut || aborted || decodeLimits || clippedGlyphTexts ? undefined : diagonals
+  const page = buildItems(events, strings, doc.pageView(pageNumber - 1), doc.pageRotate(pageNumber - 1), pageNumber, context)
+  if (diagonals?.size) diagonals.delete(pageNumber)
   // 첫 연산자에서 멈춘 쪽은 센 일이 0 이어도 내용 스트림이 있다
-  return { ...buildItems(events, strings, doc.pageView(pageNumber - 1)), events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !hasDraw,
+  return { ...page, events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !hasDraw,
     emptyContent: ops === 0 && !aborted, aborted, decodeLimits }
 }
 
@@ -200,8 +217,242 @@ function wordGaps(str: string[], gaps: number[], tight: number): PdfTextItem["ga
 /** 글자 사건에서 pdf.js 셈 값이 시작하는 자리 — [시작 행렬 6, 끝자리 2, CTM a·b, Tlm a·b, 글자 크기, 폭, 폭 × Tz] (rust/hayro-pdf Pj::glyph) */
 const PJ = 16
 
+function watermarkGap(prev: PdfTextItem, next: PdfTextItem, width = prev.width): number | undefined {
+  if (prev.watermark !== next.watermark || prev.width <= 0 || next.width <= 0 || !prev.height) return
+  const [a, b, c, d, x, y] = prev.transform, t = next.transform
+  if (a !== t[0] || b !== t[1] || c !== t[2] || d !== t[3]) return
+  const dx = t[4] - x, dy = t[5] - y, scale = Math.hypot(a, b)
+  if (!scale || Math.abs(dx * b - dy * a) > scale * prev.height * NOT_A_SPACE) return
+  const gap = (dx * a + dy * b) / scale - width
+  if (gap >= -prev.height * NOT_A_SPACE && gap <= prev.height * IN_FLOW_MAX) return gap
+}
+
+export function joinWatermarkRuns(items: PdfTextItem[]): void {
+  if (items.length < 2) return
+  let count = 0, space = false
+  for (const it of items) {
+    if (!it.str.trim()) { space ||= !!it.str; continue }
+    const prev = items[count - 1]
+    const gap = prev && watermarkGap(prev, it)
+    if (gap === undefined) items[count++] = it
+    else {
+      const sep = space || gap >= prev.height * IN_FLOW_MIN ? " " : ""
+      items[count - 1] = { ...prev, str: prev.str + sep + it.str, width: prev.width + gap + it.width }
+    }
+    space = false
+  }
+  items.length = count
+}
+
+const ROTATION_ROUNDING_PT = 0.01
+const MAX_REPEATED_LABEL_CHARS = 256
+
+function diagonalLabel(items: PdfTextItem[], first: number, last: number, count: number) {
+  const mark = items[first], a = Math.abs(mark.transform[0]), b = Math.abs(mark.transform[1])
+  const minor = Math.min(a, b), major = Math.max(a, b)
+  if (mark.watermark || mark.height + ROTATION_ROUNDING_PT < 36 || minor * 4 < major) return
+  let width = mark.width, parts = 1
+  for (let j = first + 1; j <= last; j++) {
+    const it = items[j]
+    if (!it.str.trim()) continue
+    parts++
+    const gap = watermarkGap(mark, it, width)
+    if (gap === undefined) return
+    width += gap + it.width
+  }
+  if (parts !== count || width < 2 * mark.height) return
+  let before = first - 1, after = last + 1
+  while (before >= 0 && !items[before].str.trim()) before--
+  while (after < items.length && !items[after].str.trim()) after++
+  if (before >= 0 && watermarkGap(items[before], mark) !== undefined) return
+  if (after < items.length && watermarkGap(mark, items[after], width) !== undefined) return
+  return { ...mark, width, first, last, nearAxis: minor * 2 < major }
+}
+
+/** 쪽 번호는 세운 쪽의 위·아래 여백 중앙에 쪽 차례와 같은 수 하나가 있을 때만 허용한다. 숫자 자체는 본문에 남긴다. */
+function loneScanLabel(mark: PdfTextItem & LabelRange, items: PdfTextItem[], view: number[], turn: PageTurn | null, pageNumber: number): boolean {
+  let numbered = false
+  for (let i = 0; i < items.length; i++) {
+    if (i >= mark.first && i <= mark.last) continue
+    const it = items[i]
+    if (it.watermark || !it.str.trim()) continue
+    if (numbered || it.str.trim() !== String(pageNumber) || !it.height || it.height * 3 > mark.height) return false
+    const [a, b, , d, x, y] = turn ? turnedTransform(it.transform, turn) : it.transform
+    if (a <= 0 || b !== 0 || d <= 0 || it.width <= 0) return false
+    const cx = x + it.width / 2, cy = y + it.height / 2
+    if (Math.abs(cx - (view[0] + view[2]) / 2) > (view[2] - view[0]) * 0.1 ||
+        Math.min(cy - view[1], view[3] - cy) > (view[3] - view[1]) * 0.1) return false
+    numbered = true
+  }
+  return true
+}
+
+/** 곡선은 양 끝점과 제어점이 이루는 볼록 껍질을 벗어나지 않는다. 경로를 펼치지 않고
+ * 모든 점이 문구와 떨어져 있는 쪽의 채움만 통과시킨다. */
+function fillBounds(ev: ArrayLike<number>, at: number, ctm: number[]) {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
+  let k = at + 1
+  for (let j = 0; j < ev[at]; j++) {
+    const op = ev[k++]
+    if (op === 4) continue
+    const points = op === 0 || op === 1 || op === 5 ? 1 : op === 2 ? 2 : op === 3 ? 3 : 0
+    if (!points) return
+    for (let p = 0; p < points; p++) {
+      const x = ev[k++], y = ev[k++]
+      x1 = Math.min(x1, x); x2 = Math.max(x2, x)
+      y1 = Math.min(y1, y); y2 = Math.max(y2, y)
+    }
+  }
+  if (!Number.isFinite(x1 + x2 + y1 + y2)) return
+  const box = transformedRect(ctm, x1, y1, x2 - x1, y2 - y1)
+  if (Number.isFinite(box.x1 + box.x2 + box.y1 + box.y2)) return box
+}
+
+/** 사선 뒤에 그린 표지 그림·배경이 글자를 가릴 수 있다. */
+function coveredUnderlay(mark: PdfTextItem, ev: ArrayLike<number>, start: number, end: number): boolean {
+  const [a, b] = mark.transform
+  const label = transformedRect(mark.transform, 0, 0, mark.width / Math.hypot(a, b), 1)
+  for (let i = start; i < end; i += eventLength(ev, i)) {
+    const type = ev[i]
+    if (type === EV.PATH || type === EV.IMAGE) {
+      const image = type === EV.IMAGE
+      const j = i + (image ? 3 : 7)
+      const ctm = [ev[j], ev[j + 1], ev[j + 2], ev[j + 3], ev[j + 4], ev[j + 5]]
+      let box
+      if (image) box = transformedRect(ctm, 0, 0, ev[i + 1], ev[i + 2])
+      else if (ev[i + 13] === -1) box = transformedRect(ctm, ev[i + 14], ev[i + 15], ev[i + 16], ev[i + 17])
+      else if (ev[i + 13] === 5 && ev[i + 14] === 5) {
+        // re 한 개가 M L L L Z로 풀린 경우 (hayro-ops의 pathArgs).
+        const x = ev[i + 15], y = ev[i + 16]
+        box = transformedRect(ctm, x, y, ev[i + 18] - x, ev[i + 22] - y)
+      } else if (ev[i + 1] === 1 || ev[i + 1] === 2) {
+        // 긋기는 굵기와 모서리 모양 때문에 제어점 밖까지 닿을 수 있다.
+        box = fillBounds(ev, i + 13, ctm)
+        if (!box) return true
+      } else return true
+      if (box.x1 <= label.x2 && box.x2 >= label.x1 && box.y1 <= label.y2 && box.y2 >= label.y1) return true
+    }
+  }
+  return false
+}
+
+/** 긴 본문 세 줄과 사선의 교차. 글자를 따로 그린 줄은 낱말 간격 이내의 조각만 잇는다. */
+function crossesProse(mark: PdfTextItem, items: PdfTextItem[], view: number[], turn: PageTurn | null, underlay = false) {
+  const [a, b, c, d, x, y] = turn ? turnedTransform(mark.transform, turn) : mark.transform
+  const scale = mark.width / Math.hypot(a, b), endX = x + a * scale, endY = y + b * scale
+  if (underlay && Math.hypot(x + endX - view[0] - view[2], y + endY - view[1] - view[3]) > 2 * mark.height) return false
+  const lo = Math.min(y, endY), hi = Math.max(y, endY)
+  if (Math.min(x, endX) + Math.min(0, c) < view[0] || Math.max(x, endX) + Math.max(0, c) > view[2] ||
+      lo + Math.min(0, d) < view[1] || hi + Math.max(0, d) > view[3]) return false
+
+  const hits = new Set<number>()
+  let low = Infinity, high = -Infinity
+  let left = 0, right = 0, baseline = -Infinity, height = 0
+  let lineHeight = 0, letters = false
+  for (const it of items) {
+    if (it.watermark || !it.height || it.height * 3 > mark.height || !it.str.trim()) continue
+    const [, tilt, , , u, v] = turn ? turnedTransform(it.transform, turn) : it.transform
+    if (tilt || it.width <= 0) continue
+    const key = Math.round(v), gap = u - right, em = Math.min(height, it.height)
+    if (key !== baseline || gap < -em * NOT_A_SPACE || gap > em * IN_FLOW_MAX) {
+      left = u
+      lineHeight = 0
+      letters = false
+    }
+    right = u + it.width
+    baseline = key
+    height = it.height
+    lineHeight = Math.max(lineHeight, height)
+    // 큰 문구보다 폭이 좁은 단도 본문 글꼴로 12em 이상이고 한 글자 이상 겹치면 센다.
+    const requireText = underlay || right - left < 2 * mark.height
+    if (requireText) {
+      letters ||= /\p{L}/u.test(it.str)
+      if (!letters || right - left < 12 * lineHeight) continue
+    }
+    // 본문 높이 v에서 사선의 기준선부터 윗변까지 잘라 남는 구간을 구한다.
+    // t는 글자 높이 방향의 비율이다. 글자 행렬의 부호가 바뀌면 양 끝도 뒤집힌다.
+    if (v < lo + Math.min(0, d) || v > hi + Math.max(0, d)) continue
+    const t0 = d ? Math.max(0, (v - (d > 0 ? hi : lo)) / d) : 0
+    const t1 = d ? Math.min(1, (v - (d > 0 ? lo : hi)) / d) : 1
+    const cut = x + (v - y) * a / b, shift = c - d * a / b
+    const from = cut + t0 * shift, to = cut + t1 * shift
+    const overlap = Math.min(right, Math.max(from, to)) - Math.max(left, Math.min(from, to))
+    if (overlap >= (requireText ? lineHeight : 0)) {
+      hits.add(key)
+      low = Math.min(low, key); high = Math.max(high, key)
+    }
+  }
+  if (hits.size < 3 || high - low < mark.height / 2) return false
+  for (const key of hits) if (key > low + 3 && key < high - 3) return true
+  return false
+}
+
+function diagonalPlacement(mark: PdfTextItem, items: PdfTextItem[], view: number[], turn: PageTurn | null, checkColumns = false): "crossing" | "body" | "blank" | undefined {
+  const [a, b, c, d, x, y] = turn ? turnedTransform(mark.transform, turn) : mark.transform
+  const scale = mark.width / Math.hypot(a, b), endX = x + a * scale, endY = y + b * scale
+  const centered = Math.hypot(x + endX - view[0] - view[2], y + endY - view[1] - view[3]) <= 2 * mark.height
+  if (checkColumns && !centered) return crossesProse(mark, items, view, turn) ? "crossing" : undefined
+  const lo = Math.min(y, endY), hi = Math.max(y, endY)
+  const rows = new Map<number, { left: boolean; right: boolean; hit: boolean; width: number; first: number; last: number }>()
+  let near = false, bottom = Infinity, top = -Infinity
+  let direct: number | undefined
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
+  for (const it of items) {
+    if (it.watermark) continue
+    const [, tilt, , , u, v] = turn ? turnedTransform(it.transform, turn) : it.transform
+    if (tilt || !it.height || it.height * 3 > mark.height || !it.str.trim()) continue
+    if (it.width >= 2 * it.height) {
+      x1 = Math.min(x1, u); y1 = Math.min(y1, v)
+      x2 = Math.max(x2, u + it.width); y2 = Math.max(y2, v + it.height)
+      if (v >= lo - mark.height && v <= hi + mark.height) near = true
+      // 중앙 문구의 윗변이 기준선 중점과 같은 x에 걸친 본문 글을 가로지르면 그 줄도 센다.
+      const mid = v + it.height / 2 - d, upper = x + c + (mid - y) * a / b
+      const centerX = (x + endX) / 2
+      if (centered && mid >= lo && mid <= hi && u <= upper && upper <= u + it.width && u <= centerX && centerX <= u + it.width) {
+        bottom = Math.min(bottom, v); top = Math.max(top, v)
+      }
+    }
+    if (v < lo || v > hi) continue
+    const cut = x + (v - y) * a / b, key = Math.round(v)
+    let row = rows.get(key)
+    if (!row) rows.set(key, row = { left: false, right: false, hit: false, width: 0, first: Infinity, last: -Infinity })
+    const left = u <= cut, right = u + it.width >= cut
+    row.left ||= left
+    row.right ||= right
+    if (row.left && row.right) { bottom = Math.min(bottom, v); top = Math.max(top, v) }
+    if (checkColumns && centered && it.width >= 2 * it.height) {
+      if (u + it.width < cut) row.first = Math.min(row.first, Math.round(u))
+      if (u > cut) row.last = Math.max(row.last, Math.round(u))
+    }
+    // 직전 쪽의 근거는 본문 두 줄을 직접 가른 문구로 한정한다. 짧은 눈금 값은 줄 폭이 모자란다.
+    row.hit ||= left && right && it.width >= it.height
+    row.width += it.width
+    if (centered && row.hit && row.width >= 2 * mark.height) {
+      if (direct !== undefined && Math.abs(v - direct) > 3) return "crossing"
+      direct ??= v
+    }
+  }
+  if (checkColumns && centered && top - bottom > 3) {
+    const columns = new Map<string, number>()
+    for (const { first, last } of rows.values()) {
+      if (first >= last) continue
+      const key = `${first},${last}`
+      const count = (columns.get(key) ?? 0) + 1
+      if (count >= 3) return "crossing"
+      columns.set(key, count)
+    }
+  }
+  if (checkColumns && crossesProse(mark, items, view, turn)) return "crossing"
+  if (top - bottom > 3) return "body"
+  if (centered && !near && !rows.size) return "blank"
+  // 빈칸에 걸쳐 글줄이 없을 때는 쪽 중심에서 1em 안이고, 돌린 문구 전체가 본문 범위 안이어야 한다. 짧은 눈금은 범위에서 뺀다.
+  if (near && centered &&
+    x1 <= Math.min(x, endX) + Math.min(0, c) && x2 >= Math.max(x, endX) + Math.max(0, c) &&
+    y1 <= Math.min(y, endY) + Math.min(0, d) && y2 >= Math.max(y, endY) + Math.max(0, d)) return "body"
+}
+
 /** @param view pdfjs page.view [x0,y0,x1,y1] — 이 상자 밖에 찍히는 글자는 pdfjs 처럼 버린다(자리만 나아가고 조각·끝자리는 그대로) */
-function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit<HayroTextPage, "events" | "strings" | "cut" | "clippedGlyphTexts" | "unread" | "emptyContent" | "aborted" | "decodeLimits"> {
+function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotate: number, pageNumber: number, diagonals?: Map<number, string>): PageText {
   const items: PdfTextItem[] = []
   let offPage = 0
   const fonts: string[] = []
@@ -210,6 +461,10 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
   let font: string | null = null, res: string | null = null, size = 0
   const stack: Array<[string | null, string | null, number]> = []
   let item: Item | null = null
+  let visibility = 0, frontLabel = false, firstFaint = -1, lastFaint = -1, faintCount = 0
+  let firstMedium = -1, lastMedium = -1, mediumCount = 0
+  let lastUnderlay = -1, underlayCount = 0, underlayStart = 0, coverEnd = 0
+  let stamps: Set<PdfTextItem> | undefined
   let tci = freshTci()
   const last = [" ", " "]; let lastPos = 0
   const saveLastChar = (c: string) => { const next = (lastPos + 1) % 2; const r = last[lastPos] !== " " && last[next] === " "; last[lastPos] = c; lastPos = next; return r }
@@ -220,6 +475,22 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
     tci.totalWidth += tci.width * tci.scale
     // pdfjs runBidiTransform — normalizeUnicode 로 합자(ﬁ ﬂ)·호환 문자를 풀고, bidi 로 오른쪽에서 왼쪽으로 쓰는 글자를 논리 순서로 되돌린다
     const it: PdfTextItem & { hasEOL?: boolean } = { str: bidi(normalizeUnicode(item.str.join(""))).str, transform: item.t, width: tci.totalWidth, height: tci.height, fontName: item.fontName }
+    if (res === "arXivStAmP" && /^arXiv:\d{4}\.\d{4,5}v\d+\b/.test(it.str)) (stamps ??= new Set()).add(it)
+    if (visibility === 3 && !markDepth && it.str.trim()) {
+      if (!mediumCount) firstMedium = items.length
+      lastMedium = items.length
+      mediumCount++
+    }
+    // 공백 조각은 세지 않는다. 맨 앞부터 여기까지 다른 글이 섞였는지는 diagonalLabel에서 확인한다.
+    if (visibility === 4 && !markDepth && it.str.trim()) {
+      lastUnderlay = items.length
+      underlayCount++
+    }
+    if (visibility === 2 && it.str.trim()) {
+      if (!faintCount) firstFaint = items.length
+      lastFaint = items.length
+      faintCount++
+    }
     if (item.gaps) it.gaps = wordGaps(item.str, item.gaps, item.tight)
     if (eol) it.hasEOL = true
     items.push(it)
@@ -240,6 +511,11 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
   let maskDepth = 0, tmLive = false
   // pdfjs 는 폼 XObject 를 새 getTextContent 호출로 읽는다 — 안에서는 새 textContentItem 이고, 끝나면 바깥 것으로 돌아온다
   const tciStack: Tci[] = []
+  // MARK_BEGIN = [종류, 태그, MCID, ActualText, 워터마크]. 닫힌 최외곽 범위만 한 번 표시한다.
+  // 폼 안의 불균형한 EMC가 호출한 쪽의 표식을 닫거나, 닫히지 않은 표식이 다음 본문으로 새지 않도록 한다.
+  let depth = 0, base = 0, markDepth = 0, markStart = 0
+  let beforeMarkIndex = -1, beforeMarkCount = 0
+  const bases: number[] = []
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
     const type = ev[i]!
     if (type === EV.SMASK_BEGIN) { maskDepth++; continue }
@@ -269,10 +545,32 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
         if (font === prevKey) font = key
         if (item?.fontName === prevKey) { item.fontName = key; tci.fontName = key }
       }
-    } else if (type === XOBJECT || type === MARK_BEGIN || type === MARK_END) flush()
-    else if (type === EV.FORM_BEGIN) { flush(); resetLastChars(); tciStack.push(tci); tci = freshTci() }
-    else if (type === EV.FORM_END) { flush(); resetLastChars(); tci = tciStack.pop() ?? freshTci() }
-    else if (type === GLYPH) {
+    } else if (type === XOBJECT) flush()
+    else if (type === MARK_BEGIN) {
+      flush()
+      depth++
+      if (!markDepth && ev[i + 4]) {
+        markDepth = depth; markStart = items.length
+        beforeMarkIndex = lastFaint; beforeMarkCount = faintCount
+      }
+    } else if (type === MARK_END) {
+      flush()
+      if (depth <= base) continue
+      if (depth === markDepth) {
+        for (let j = markStart; j < items.length; j++) items[j].watermark = markStart + 1
+        // 닫힌 태그 안의 반투명 글은 태그 없는 문구의 후보 수에서 뺀다.
+        lastFaint = beforeMarkIndex; faintCount = beforeMarkCount
+        markDepth = 0
+      }
+      depth--
+    } else if (type === EV.FORM_BEGIN) {
+      flush(); resetLastChars(); tciStack.push(tci); tci = freshTci()
+      bases.push(base); base = depth
+    } else if (type === EV.FORM_END) {
+      flush(); resetLastChars(); tci = tciStack.pop() ?? freshTci()
+      if (markDepth > base) markDepth = 0
+      depth = base; base = bases.pop() ?? 0
+    } else if (type === GLYPH) {
       const cp = ev[i + 1]!
       // 유니코드 없음(cp 0)은 pdf.js 처럼 글자 코드를 글자로(크레이트 shadow.rs 의 폭 셈과 같게). 이 글자로 quality 가 NEEDS_OCR 을 판정한다
       let u = cp === 0x110000 ? "\u0000" : cp > 0 ? String.fromCodePoint(cp) : cp < 0 ? strs[-cp - 1] ?? "" : String.fromCharCode(ev[i + 2]!)
@@ -334,15 +632,65 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[]): Omit
       // pdfjs ensureTextContentItem — 조각을 열 때 자리·높이·배율·문턱(글자 크기)을 잡는다
       if (!item) {
         item = { str: [], t, fontName: font ?? "", tight: 0 }
+        visibility = ev[i + 13]!
+        // 공백·쪽 밖 글리프 때문에 가림 검사가 일찍 끝나지 않게 실제 글 조각의 시작점을 쓴다.
+        if (!items.length) underlayStart = i
+        else if (underlayCount > 0 && !coverEnd && visibility !== 4) {
+          // 보이지 않는 OCR 글을 먼저 쓰고 그 위에 스캔을 올리기도 한다. 이때는 쪽 끝까지 가림을 본다.
+          coverEnd = visibility === 1 ? ev.length : i
+        }
+        // FONT_KEY가 쪽 안의 자원 이름을 글꼴 객체 열쇠로 바꾼 경우에만 다른 쪽과 대조한다.
+        if (visibility === 2) frontLabel = !!font && !!res && font !== `hy_${res}`
         tci.fontName = item.fontName; tci.width = tci.totalWidth = 0; tci.height = Math.hypot(t[2]!, t[3]!); tci.scale = scale(); tci.fs = fs
-      }
+      } else if (visibility !== ev[i + 13]) visibility = 0
       tci.width += sdx
       // 폭이 0 인 글자는 끝자리(prevTransform)를 바꾸지 않는다
       if (sdx) tci.prev = [t[0]!, t[1]!, t[2]!, t[3]!, endX, endY]
       if (saveLastChar(u)) item.str.push(" ")
       item.str.push(u)
-    }
+    } else if (frontLabel && (type === EV.PATH || type === EV.IMAGE)) frontLabel = false
   }
   flush()
-  return { items, fonts, fontNames, offPage }
+  // 본문 방향으로 세워 문구를 판정하되 가림·글리프 복원이 끝날 때까지 원 좌표를 유지한다.
+  const turn = uprightTurn(items, ((rotate % 360) + 360) % 360, view, stamps)
+  if (stamps) for (const it of stamps) {
+    const t = turn ? turnedTransform(it.transform, turn) : it.transform
+    if (t[1] !== 0 && !it.watermark) it.watermark = true
+  }
+  const page: PageText = { items, fonts, fontNames, offPage, view, rotate, turn }
+  if (!faintCount && !mediumCount) {
+    if (!underlayCount || !coverEnd) return page
+    const mark = diagonalLabel(items, 0, lastUnderlay, underlayCount)
+    const upright = turn ? [0, 0, turn.width, turn.height] : view
+    if (mark && !mark.nearAxis && crossesProse(mark, items, upright, turn, true) && !coveredUnderlay(mark, ev, underlayStart, coverEnd)) {
+      page.labelIfUnlinked = mark
+    }
+    return page
+  }
+
+  const mark = faintCount ? diagonalLabel(items, firstFaint, lastFaint, faintCount)
+    : diagonalLabel(items, firstMedium, lastMedium, mediumCount)
+  if (!mark) return page
+  const upright = turn ? [0, 0, turn.width, turn.height] : view
+  if (!faintCount || mark.nearAxis) {
+    const crossing = diagonalPlacement(mark, items, upright, turn, true) === "crossing"
+    page.labelIfUnlinked = crossing ? mark : undefined
+    return page
+  }
+  if (loneScanLabel(mark, items, upright, turn, pageNumber)) {
+    page.scanLabel = mark
+    return page
+  }
+  const placement = diagonalPlacement(mark, items, upright, turn)
+  // 본문 두 줄을 직접 가른 마지막 한 조각만 바로 다음 쪽의 빈 곳에 다시 찍힌 문구의 근거로 쓴다.
+  if (diagonals && frontLabel && mark.first === mark.last && mark.last === items.length - 1 &&
+      (placement === "crossing" || placement === "blank") && mark.str.length <= MAX_REPEATED_LABEL_CHARS) {
+    const key = JSON.stringify([view, rotate, !!turn, mark.transform, mark.width, mark.fontName, mark.str])
+    if (placement === "crossing") diagonals.set(pageNumber + 1, key)
+    else if (diagonals.get(pageNumber) === key) page.labelIfUnlinked = mark
+  }
+  if (placement === "crossing" || placement === "body") {
+    for (let j = mark.first; j <= mark.last; j++) items[j].watermark = "inferred"
+  }
+  return page
 }

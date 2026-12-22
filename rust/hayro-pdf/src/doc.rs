@@ -361,6 +361,11 @@ impl<'a> Events<'_, 'a> {
             Item::EndText => self.buf.push(END_TEXT),
             Item::TextMatrix => self.buf.push(TEXT_MATRIX),
             Item::FormEnd => self.buf.push(FORM_END),
+            Item::WatermarkBegin => {
+                let tag = self.s("Artifact".into());
+                self.buf.extend_from_slice(&[MARK_BEGIN, tag, -1.0, 0.0, 1.0]);
+            }
+            Item::WatermarkEnd => self.buf.push(MARK_END),
             Item::Font(n, size, b) => { let n = self.s(n); let b = self.s(b); self.buf.extend_from_slice(&[FONT, n, size as f64, b]) }
             Item::FontKey(fd) => {
                 let key = fd.obj_id().map(|id| format!("hy_{}_{}", id.obj_number, id.gen_number)).unwrap_or_default();
@@ -513,7 +518,7 @@ impl<'a> Device<'a> for Events<'_, 'a> {
     }
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
         let Some(it) = self.next("draw_glyph_run", false) else { return };
-        let (pm, plan, rec) = match it { Item::Run { mode, glyphs, mask } => (mode, glyphs, mask), it => return self.mismatch("draw_glyph_run", &it) };
+        let Item::Run { mode: pm, fill_only, glyphs: plan, mask: rec } = it else { return self.mismatch("draw_glyph_run", &it) };
         let m = match mode { DrawMode::Fill(_) => RUN_FILL, DrawMode::Stroke(_) => RUN_STROKE, DrawMode::Invisible => RUN_INVISIBLE, DrawMode::FillAndStroke(..) => 9 };
         let gs = run.glyphs();
         if m != pm || gs.len() != plan.len() { return self.fail(format!("p{}: glyph run differs from the plan (mode {}/{}, {} glyphs vs {})", self.page, m, pm, gs.len(), plan.len())) }
@@ -521,11 +526,22 @@ impl<'a> Device<'a> for Events<'_, 'a> {
             if g.char_code() != p.code.value || !same_affine(&g.transform(), &p.t) { return self.fail(format!("p{}: glyph code {} differs from the plan code {} (or its transform)", self.page, g.char_code(), p.code.value)) }
         }
         self.mask(props.soft_mask.as_ref(), rec.as_ref());
-        // 채우고 긋기(Tr 2)는 같은 묶음이 채우기·긋기로 두 번 온다 — 글은 한 번만 낸다(pdfjs 와 같게)
+        // 채우고 긋기(2·6 Tr)는 같은 묶음이 채우기·긋기로 두 번 온다 — 글은 한 번만 낸다(pdfjs 와 같게)
         let sig = gs.first().map(|g| { let p = (props.transform * g.transform()).as_coeffs(); (gs.len(), p[4], p[5]) });
         if matches!(mode, DrawMode::Stroke(_)) && sig.is_some() && sig == self.last_fill { self.last_fill = None; return }
         self.last_fill = if matches!(mode, DrawMode::Fill(_)) { sig } else { None };
-        let invisible = if matches!(mode, DrawMode::Invisible) { 1.0 } else { 0.0 };
+        // GLYPH[13]은 보통 0, 보이지 않으면 1이다. 채우기만 하는 사선 글(0 Tr)은 알파에 따라 구분한다.
+        let visibility = if m == RUN_INVISIBLE { 1.0 }
+        else if fill_only && plan.first().is_some_and(|p| p.pj[1] != 0.0 && p.pj[0] != 0.0) {
+            let [r, g, b, alpha] = paint_rgba(&props.paint);
+            match alpha as u8 {
+                1..=85 => 2.0,
+                86..=128 => 3.0,
+                // 흰 종이에 25% 이하로 검정을 덧칠한 것만큼 밝은 불투명 글자. 순백·패턴은 제외한다.
+                255 if (192.0..255.0).contains(&r.min(g).min(b)) => 4.0,
+                _ => 0.0,
+            }
+        } else { 0.0 };
         for (g, p) in gs.iter().zip(plan.iter()) {
             let t: Affine = props.transform * g.transform();
             let c = t.as_coeffs();
@@ -537,7 +553,7 @@ impl<'a> Device<'a> for Events<'_, 'a> {
                 }
             };
             let n = props.transform * p.next;
-            self.buf.extend_from_slice(&[GLYPH, cp, g.char_code() as f64, c[0], c[1], c[2], c[3], c[4], c[5], n.x, n.y, p.aw as f64, p.at as f64, invisible, p.gid as f64, p.raw as f64]);
+            self.buf.extend_from_slice(&[GLYPH, cp, g.char_code() as f64, c[0], c[1], c[2], c[3], c[4], c[5], n.x, n.y, p.aw as f64, p.at as f64, visibility, p.gid as f64, p.raw as f64]);
             self.buf.extend_from_slice(&p.pj);
             self.buf.push(p.tj);
         }
@@ -582,7 +598,11 @@ impl<'a> Device<'a> for Events<'_, 'a> {
         let t = self.s(String::from_utf8_lossy(tag).into_owned());
         // /ActualText 는 PDF 글 문자열의 바이트를 글자 하나씩으로 싣는다(디코딩은 src/pdf/hayro-meta.ts pdfString). 없으면 0, 있으면 문자열 번호 + 1
         let actual = props.and_then(|d| d.get::<hayro_syntax::object::String<'_>>(b"ActualText".as_ref())).map(|s| { let v: String = s.to_vec().iter().map(|&b| b as char).collect(); self.s(v) + 1.0 }).unwrap_or(0.0);
-        self.buf.extend_from_slice(&[MARK_BEGIN, t, mcid, actual]);
+        // /Artifact 하나로는 머리말·바닥글·장식과 워터마크를 구분할 수 없다.
+        // 해석기가 /Properties 이름을 푼 사전에서도 같은 Subtype을 읽는다.
+        let watermark = tag == b"Artifact" && props.and_then(|d| d.get::<Name<'_>>(b"Subtype"))
+            .is_some_and(|n| n.as_ref() == b"Watermark");
+        self.buf.extend_from_slice(&[MARK_BEGIN, t, mcid, actual, if watermark { 1.0 } else { 0.0 }]);
     }
     fn end_marked_content(&mut self) {
         let Some(it) = self.next("end_marked_content", false) else { return };

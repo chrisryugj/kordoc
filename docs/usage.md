@@ -338,6 +338,8 @@ await parse("인쇄 스캔.pdf", { ocr: true, ocrRec: "printed" })              
 
 ### PDF 텍스트 품질 신호
 
+PDF 텍스트층에서 [워터마크로 판정한 문구](pdf-watermark-validation.md)는 쪽의 첫 문단으로 남깁니다. 본문 줄과 표를 나눌 때는 이 문구를 제외합니다. OCR을 꺼도 적용됩니다. 태그가 없는 본문 위의 사선 문구는 쪽 품질을 계산할 때 글자 수에 포함합니다.
+
 `parsePdf` 는 쪽별 품질 신호를 줍니다 — 텍스트층이 깨진 쪽을 골라 OCR 로 보낼 수 있습니다.
 
 ```typescript
