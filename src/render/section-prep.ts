@@ -156,6 +156,8 @@ export function absoluteTopCache(root: Element, ML: number, BODY_W: number): boo
  * 그 쪽 줄(글자처럼 놓은 개체 포함)이 본문 안에 들고, 줄 끝에 빈 문단 줄을 더하면 본문을 넘을 때(한컴 PDF: 본문 67918 에 든 인라인 표 66698 뒤
  * 빈 문단 → 2쪽, 가운데 구역 끝 줄 64860 뒤 빈 문단 → 빈 쪽 다음 구역. 본문보다 큰 인라인 표 76123 뒤 → 1쪽, 쪽 높이 떠 있는 표 뒤에 저장 vertpos 0
  * 으로 넘어간 빈 문단 → 그 쪽 없이 다음 구역: 쪽마다 표 하나인 구역 열 15 → 10쪽). 가운데 구역의 나누기 문단 쪽은 찍는다(편람 양면 간지)
+ * 단 설정 말고 다른 컨트롤이 든 빈 문단은 내용이 있는 문단이다(parse page-trail-break 와 같다. hwpspec 한컴 2020 PDF 178쪽: 판권 표 쪽 뒤 쪽 나누기 빈 문단에
+ * 머리말·쪽 번호 감추기만 있고 그 빈 쪽을 찍는다)
  * 쪽 수를 돌려준다(줄인 쪽에 든 빈 문단은 마지막 쪽으로 옮긴다)
  */
 export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element, number[]>, nPages: number, tableEndPage: number, BODY_H: number, lastSection: boolean): number {
@@ -167,7 +169,8 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     const pg = paraSegPages.get(p)
     if (!pg?.length) continue
     const pm = buildPara(p)
-    if (pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
+    const ctrl = elements(p).some(r => ln(r) === "run" && elements(r).some(c => ln(c) === "ctrl" && elements(c).some(x => ln(x) !== "colPr")))
+    if (ctrl || pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
     else blankHead ??= p
   }
   const contentOnly = lastContent

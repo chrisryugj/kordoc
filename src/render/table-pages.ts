@@ -331,15 +331,40 @@ export function repeatHeaderRows(tbl: Element, cells: CellModel[], nRows: number
  */
 export const movedTables = new WeakSet<Element>()
 
+/**
+ * 앞 표의 바닥에 밀려 저장된 줄에 앵커해 줄 자리까지 내려간 표의 내려간 몫(spaceAboveLine). 한컴은 첫 쪽에 남길 행을 내려가기 전 자리(문단 영역 위 +
+ * 세로 오프셋)에서 정한다(hwpspec 한컴 2020 PDF: 줄 자리에서 재면 383 까지 넘치는 행이 첫 쪽에 남았고 483 넘치는 행은 넘어갔다, 위 간격 500).
+ * ty = 그 값이 맞는 표 위(다른 자리로 옮겨 그리는 표에는 쓰지 않는다)
+ */
+export const pushedLeads = new WeakMap<Element, { ty: number; lead: number }>()
+
 /** 쪽 바닥에서 갈린 본문 표 행의 남는 높이를 다음 쪽 조각으로 잇는 최소값 */
 const ROW_CARRY_MIN = 1000
 
 export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, MT: number, BODY_H: number, slack = 0, floatSpan?: CellFloatSpan, nested = false, contMT = MT): RowPiece[][] {
+  const at = pushedLeads.get(tbl), lead = at && Math.abs(at.ty - ty) < 1 ? at.lead : 0
+  const plan = (top: number): RowPiece[][] => planRows(tbl, cells, rowH, top, MT, BODY_H, slack, floatSpan, nested, contMT)
+  const rows = plan(ty - lead)
+  if (lead <= 0) return rows
+  // 그렇게 정한 조각이 줄 자리에서 바깥 아래 여백까지 본문에 들지 않으면 줄 자리에서 다시 정한다(rhwp issue8627 한컴 2020 PDF: 1행 표의 저장 높이가 줄
+  // 자리 아래 남은 14897 에 꼭 드는 row461 은 1쪽, 본문이 1 작은 row462 는 표째 2쪽)
+  const first = rows.flat().filter(q => q.page === 0)
+  if (maxOf(first.map(q => q.y + q.h), 0) + lead + num(findChildByLocalName(tbl, "outMargin"), "bottom") > MT + BODY_H) return plan(ty)
+  for (const q of first) { q.y += lead; if (q.place) q.place = new Map([...q.place].map(([el, y]) => [el, y + lead])) }
+  return rows
+}
+
+function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, MT: number, BODY_H: number, slack: number, floatSpan: CellFloatSpan | undefined, nested: boolean, contMT: number): RowPiece[][] {
   // 갈린 칸 안의 표는 아래 여백으로 넘치지 않는다 — 본문 바닥에서 가른다(한컴 PDF: 칸 안 서식 표가 본문 바닥 아래 34pt 를 다음 쪽 맨 위에)
   if (nested) slack = 0
   const nRows = rowH.length
   const pageBottom = MT + BODY_H
   const byRow = cellsByRow(cells, nRows)
+  // 아래 캡션 표는 캡션을 그리지 않는 쪽에서도 캡션 자리(줄 + 간격)를 비워 두고 행을 놓는다(한컴 저장본: 아래 캡션 표 첫 쪽 몫 47개 중 44개가 캡션 몫까지
+  // 더해 맞고, 더하지 않으면 1개. 한컴 PDF 의 가운데 쪽도 같다: rhwp issue1921 59043 18쪽은 남은 2465 에 1757 행이 들지만 캡션 1050 을 빼면
+  // 들지 않아 그 행부터 19쪽). 표 전체가 드는지도 캡션과 바깥 아래 여백까지 본문 안이어야 하고, 아래 여백으로 넘치지 않는다(hwpspec 한컴 2020 PDF
+  // 34·35쪽: 본문 바닥을 3500 넘는 5행 표가 캡션째 35쪽 맨 위. 아래 여백에 두면 꼬리말 쪽 번호와 겹친다)
+  const cap = captionOf(tbl), capBelow = cap?.side === "BOTTOM" && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") !== "1" ? cap.h + cap.gap : 0
   // 1행 표의 행을 저장 표 높이(sz)로 줄였어도(measureTableRowHeights 의 마지막 행 줄임) 표 위에서 sz 만큼 내려간 자리가 본문 바닥 근처(1000 안)이고
   // 칸 저장 높이가 sz 보다 1000 넘게 크면 sz 는 한컴이 그 행 안을 가른 첫 쪽 몫이다: 줄이지 않은 칸 저장 높이로 잰다(아래 첫 행 몫 판정이 가른다)
   const szH = num(findChildByLocalName(tbl, "sz"), "height"), saved0 = nRows === 1 && !nested ? maxOf(byRow[0].filter(c => c.rs === 1).map(c => c.h), 0) : 0
@@ -358,10 +383,10 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   // 칸 안 위아래 배치 그림이 칸 저장 높이 아래로 삐져나온 칸 나눔 표(캐시가 그림 높이를 담지 않음)도 아래 여백으로 넘치지 않는다: 그림은 다음 쪽
   // (parse cellLines 의 그림 줄과 같다. rhwp issue8627 한컴 2020 PDF: 쪽 바닥 1×2 표 칸의 그림 11595 는 2쪽)
   const floatOver = slack > 0 && tbl.getAttribute("pageBreak") === "CELL" && cells.some(c => !!c.sub && subFloatBottoms(c.sub).some(f => !f.rows && f.bottom + c.marginT + c.marginB > c.h + 100))
-  if (floatOver) slack = 0
+  if (floatOver || capBelow > 0) slack = 0
   // 그런 표는 행 바닥 + 표 바깥 아래 여백이 본문 바닥 안이어야 이 쪽에 다 놓인다 — 칸 줄 나눔(아래)과 같은 판정
   // (rhwp issue8627 two-save·issue10185 haccp 한컴 2020 PDF: 행 바닥은 본문에 들고 바깥 아래 여백을 더하면 넘친 표가 그 쪽에 다 놓이지 않았다)
-  const outBF = floatOver ? num(findChildByLocalName(tbl, "outMargin"), "bottom") : 0
+  const outBF = floatOver || capBelow > 0 ? num(findChildByLocalName(tbl, "outMargin"), "bottom") + capBelow : 0
   // 한컴이 칸 줄을 쪽에서 갈라 저장한 표(칸 안 줄 vertpos 가 되돌아감)는 아래 여백으로 넘치지 않는다 — 저장본이 이미 다음 쪽 조각을 적었다
   // (한컴 PDF: 아래 여백 안에서 끝날 서식 표가 칸 줄 되돌아간 자리부터 2쪽)
   if (slack > 0 && ty + rowY[nRows] > pageBottom && ty + rowY[nRows] <= pageBottom + slack && cells.some(c => cellLineBoxes(c, BODY_H).some(b => b.part > 0))) slack = 0
@@ -454,7 +479,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   // 이어진 쪽의 표는 본문 위 + 표 바깥 위 여백에서 다시 시작한다(한컴 PDF: 바깥 위 여백 283 인 표의 이어진 쪽 칸 틀이 본문 위 아래 2.8pt)
   // 갈린 칸 안의 표는 이어진 쪽에서 그 칸 내용 위(contMT)부터 — 한컴 PDF: 바깥 표 여백 141·칸 위 여백 283 아래 안쪽 표 여백 141 에서 다시 시작
   const contTop = contMT + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[hdrRows]
-  const outB = num(findChildByLocalName(tbl, "outMargin"), "bottom")
+  const outB = num(findChildByLocalName(tbl, "outMargin"), "bottom") + capBelow
   const cellSplit = tbl.getAttribute("pageBreak") === "CELL"
   const out: RowPiece[][] = []
   /** 행마다 묶음 끝(rowGroupEnds)·그 행에서 끝나는 여러 행 칸. 처음 쓸 때 한 번만 만든다 */
@@ -471,7 +496,7 @@ export function planTableRows(tbl: Element, cells: CellModel[], rowH: number[], 
   const flows = (findChildByLocalName(tbl, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA"
   // 위 캡션 표는 캡션이 쪽 맨 위에 있으면 쪽 맨 위 표다 — ty 는 캡션 아래 표 위(rhwp issue9833 농업 직업교육 보고서 한컴 2020 PDF 277쪽: 쪽을 넘는 표 아래
   // 쌓여 쪽 맨 위로 간 위 캡션 44행 표가 캡션 바로 아래에서 시작. 캡션만큼 내려간 표를 쪽 중간 표로 보아 다음 쪽으로 또 넘겨 캡션만 남았다)
-  const capT = captionOf(tbl), capAbove = capT?.side === "TOP" ? capT.h + capT.gap : 0
+  const capAbove = cap?.side === "TOP" ? cap.h + cap.gap : 0
   let page = 0, y = ty, first = !flows || ty - capAbove - MT < 2000
   // 나누지 않는 표(pageBreak NONE)는 쪽 위가 아닌 자리에서 넘치면 한 쪽에 드는 한 표째 다음 쪽 맨 위로 — 조판(splitTableRows)도 가르지 않는다
   // (한컴 PDF: 쪽 바닥 77049 에 앵커한 7행 방화 등급표가 첫 행만 남기지 않고 다음 쪽 맨 위에서 시작)

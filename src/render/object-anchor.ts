@@ -145,6 +145,18 @@ export function topCaptionPush(o: ParaObj, lineV: number, paraTop: number | unde
   return Math.abs(lineV - base - paraTop) > 10 && Math.abs(lineV - (base + capT.h + capT.gap) - paraTop) <= 10 ? capT.h + capT.gap : 0
 }
 
+/**
+ * 위아래 배치 개체 자리를 구할 때 앵커 줄에서 뺄 몫. 문단 영역 위는 줄 − 위 간격이고 개체는 거기서 세로 오프셋만큼 아래다. 앞 표의 바닥에 밀려 저장된
+ * 줄은 그 바닥이 줄 자리라, 개체는 앞 표와 겹치지 않게 줄 자리까지만 올라간다(오프셋이 위 간격보다 작으면 줄 자리).
+ * hwpspec 한컴 2020 PDF 의 아래 캡션 표 107개(오프셋 0): 앞 문단 끝에 이어진 72개는 줄 − 위 간격 500, 앞 표 바닥에 밀린 35개는 줄 자리.
+ * rhwp issue9817 156488864 한컴 PDF: 앞 표 바닥 20384 에 밀린 줄, 오프셋 1966 인 표는 줄 − 위 간격 1000 + 1966.
+ * paraTop = 같은 쪽 앞 문단 끝(아래 간격 포함), 모르면 undefined
+ */
+export function spaceAboveLine(lineV: number, spaceBefore: number, paraTop: number | undefined, vertOffset: number): number {
+  const top = lineV - spaceBefore
+  return paraTop === undefined || Math.abs(top - paraTop) <= 100 || Math.abs(top) <= 100 ? spaceBefore : Math.min(spaceBefore, vertOffset)
+}
+
 export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, areaW: number, ctx: AnchorContext, anchorLineV?: number, stayLine: number | false = false, paraStartV?: number, lineH?: number, lineSB = 0, anchorAt: "end" | "mid" | "top" = "end"): { x: number; y: number } {
   const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom, paper = ctx.paper ?? { x: 0, y: 0, w: PW, h: PH }
   const pos = findChildByLocalName(o.el, "pos")

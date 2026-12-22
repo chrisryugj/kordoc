@@ -16,14 +16,14 @@ import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, pageStories, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
 import { EdgeLines, lineSvg } from "./line-style.js"
 import { boxFillSvg } from "./fill-paint.js"
 import { addBoxEdges } from "./table-borders.js"
-import { movedTables } from "./table-pages.js"
+import { movedTables, pushedLeads } from "./table-pages.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
@@ -550,7 +550,8 @@ export function renderSectionToPages(
             const s = tableContPages(el, MT + y + (c?.side === "TOP" ? c.h + c.gap : 0), MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
             return { pages: s.pages, endY: s.endY - MT }
           }, tbAheadP)).get(o.el) : undefined
-          const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? sbP : 0) : stay ? segV - sbP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          const leadP = wrapP === "TOP_AND_BOTTOM" ? spaceAboveLine(segV, sbP, pTop, voP) : sbP
+          const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? leadP : 0) : stay ? segV - leadP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
           const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && floorPara !== p &&
@@ -562,6 +563,8 @@ export function renderSectionToPages(
           const gapNext = floorPara === p && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
+          // 앞 표에 밀린 줄의 표는 줄 자리에 그리지만 첫 쪽에 남길 행은 줄 − 위 간격에서 잰다(planTableRows)
+          if (stay && !o.inline && leadP < sbP && ty === ty0) pushedLeads.set(o.el, { ty: ty + capOff, lead: sbP - leadP })
           let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
             : tableContPages(o.el, ty + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
           if (gapNext) {
@@ -586,16 +589,20 @@ export function renderSectionToPages(
             span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
           }
           // 표째 다음 쪽으로 간 위 캡션 표는 캡션도 그 쪽 맨 위, 표는 캡션 아래부터(한컴 PDF: 쪽 바닥 앵커 머리 행 되풀이 15행 표의 "<표 2>" 캡션이 다음 쪽 맨 위)
-          if (capOff > 0 && !stackF && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
-            backPlace.set(o.el, { page: pagesOf[segK] + span.firstPage, y: MT + omT })
-            const s2 = tableContPages(o.el, MT + omT + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
-            span = { pages: span.firstPage + s2.pages, endY: s2.endY, firstPage: span.firstPage }
+          // 앞 문단의 표가 끝나는 쪽으로 표째 넘어가면 그 표 아래에 쌓는다(hwpspec 한컴 2020 PDF 52쪽: 51쪽 바닥 줄 65395·67495 에 앵커한 16행 표 둘이 52쪽 위부터
+          // 차례로, 뒤 문단 줄 47660 = 두 표 몫 23830 × 2. 둘 다 쪽 맨 위에 두면 포개진다)
+          const ahead = nTb === 1 && !gapNext && tbBottom && tbBottom.page === pagesOf[segK] + span.firstPage ? tbBottom.y : 0
+          if ((capOff > 0 || ahead > 0) && !stackF && !o.inline && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
+            const y2 = MT + ahead + omT, page2 = span.firstPage
+            const s2 = tableContPages(o.el, y2 + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            backPlace.set(o.el, { page: pagesOf[segK] + page2, y: y2 })
+            span = { pages: page2 + s2.pages, endY: s2.endY, firstPage: page2 + s2.firstPage }
           }
           // 흘린 자리가 쌓은 자리와 다르면 그리기도 그 쪽·자리에(같으면 종전 그리기 그대로)
           if (stackF && (stackF.page > 0 || Math.abs(stackF.y - ((pTop ?? 0) + stackT!)) > 0.5)) backPlace.set(o.el, { page: (pagesOf[0] ?? cur) + stackF.page, y: ty })
           // 뒤 문단 쌓기의 바닥(flowStackedFloats floor): 위아래 배치 표가 끝나는 쪽·바닥. 제 줄이 표에 덮였는지는 줄을 미는 어울림 표도 본다
           if (pushLike) {
-            const pg = (stackF ? pagesOf[0] ?? cur : pagesOf[segK]) + span.pages, y = span.pages ? span.endY - MT + omB : ty - MT + h + omB
+            const pg = (stackF ? pagesOf[0] ?? cur : pagesOf[segK]) + span.pages, y = (span.pages ? span.endY - MT : ty - MT + h) + (capTop?.side === "BOTTOM" ? capTop.h + capTop.gap : 0) + omB
             if (wrapP === "TOP_AND_BOTTOM" && (!tbBottom || pg > tbBottom.page || (pg === tbBottom.page && y > tbBottom.y))) tbBottom = { page: pg, y }
             // 글·글자처럼 놓은 개체가 든 첫 줄 하나 쪽 문단의 표: 아래(문단 끝)에서 줄이 표에 덮였는지 본다
             if (!localCols && segK === 0 && pagesOf.every(q => q === pagesOf[0]) && hasInk) {
