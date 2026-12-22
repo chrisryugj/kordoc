@@ -83,6 +83,12 @@ export interface Ctx {
   parentStack: string[]
   /** 앞선 구역들의 페이지 수 누계 — 전역 1-based 페이지 = pageBase + page + 1 */
   pageBase: number
+  /** 문서 전체 쪽 수(전체 쪽 수 필드가 있고 구역이 여럿인 문서만). 없으면 이 구역까지의 쪽 수가 전체다 */
+  totalPages?: number
+  /** 쪽 수만 구한다: 구역을 쪽으로 나누고 그리지 않는다 */
+  countOnly?: boolean
+  /** 문단을 그리기 전에 그 문단의 쪽 번호·전체 쪽 수 필드 글을 그리는 쪽의 값으로 적는다 */
+  fillPageFields?: (p: Element, page: number) => void
   /** 앞선 구역에서 이어지는 찍는 쪽 번호 누계: 새 번호(newNum)로 다시 센 구역 뒤는 쪽 수 누계(pageBase)와 다르다 */
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
@@ -354,6 +360,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   // 그리기 깊이(표 하나 = 표 + 칸 문단 2) 상한. 요소 깊이는 읽을 때 MAX_XML_DEPTH 로 이미 잘렸다. 표를 아홉 번 중첩한 칸 글(깊이 19)을
   // 16 에서 잘라 한컴 PDF 네 쪽 글이 빈 칸 틀로 나왔다(docs1094 73498)
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
+  ctx.fillPageFields?.(p, segPages?.[0] ?? ctx.page)
   const m = buildPara(p)
   const numText = nextParaNumber(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined)
   if (m.segs.length === 0) {

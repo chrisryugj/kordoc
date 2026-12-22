@@ -38,7 +38,7 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwpx/crypto.js"
 import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
-import { renderSectionToPages, type RenderedSection } from "./svg-section.js"
+import { renderSectionToPages, pageFieldsIn, type RenderedSection } from "./svg-section.js"
 import { newWmfBudget } from "./wmf-svg.js"
 import type { RenderProbe } from "./page-probe.js"
 export { escapeXml } from "./svg-content.js"
@@ -118,7 +118,7 @@ export interface SectionRenderInput {
  * 구역 DOM 들 → 페이지 버퍼 (포맷 무관 공용 단계). 공유 자원(styles/images/defs/warnings/stats/region)은
  * 전 구역에 누적된다 — 이미지 심볼 dataURI 중복 방지·전역 페이지 번호·결정적 region id.
  */
-export function renderSectionRoots(sections: SectionRoot[], input: SectionRenderInput): InternalRender {
+export function renderSectionRoots(sections: SectionRoot[], input: SectionRenderInput, countOnly = false): InternalRender {
   const ctxBase: Omit<Ctx, "pages" | "page" | "geom" | "pageH" | "paintJobs" | "regionRotations"> = {
     draw: { table: drawTable, pic: drawPic, picFrame: drawPicFrame },
     styles: input.styles, images: input.images, defs: [],
@@ -144,6 +144,13 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
   // 버리는 근거 문서 4건은 모두 masterPageCnt 0). 단 정의 밖 컨트롤(머리말·쪽 감추기 등)이 든 빈 구역도 찍는다 — parse 의 빈 구역 판정(blankSection)과 같다
   // (rhwp issue10045 caption_numbering 한컴 2020 PDF 3쪽: 쪽 감추기·머리말만 든 끝 구역의 빈 쪽)
   while (lastIdx > 0 && !hasContent(sections[lastIdx].root) && blankSection(sections[lastIdx].root) && !sections[lastIdx].masterPages?.length) lastIdx--
+  // 머리말·바탕쪽·본문의 전체 쪽 수는 뒤 구역까지 나눠 봐야 안다. 그 필드가 있고 구역이 여럿이면 사본을 먼저 나눠 쪽 수만 구한다
+  // (나누기가 줄 좌표를 고쳐 적으므로 사본으로 한다)
+  if (countOnly) ctxBase.countOnly = true
+  else if (lastIdx > 0 && sections.slice(0, lastIdx + 1).some(s => [s.root, ...(s.masterPages ?? [])].some(r => pageFieldsIn(r, true).length > 0))) {
+    const copies = sections.slice(0, lastIdx + 1).map(s => ({ ...s, root: s.root.cloneNode(true) as Element, ...(s.masterPages ? { masterPages: s.masterPages.map(m => m.cloneNode(true) as Element) } : {}) }))
+    ctxBase.totalPages = renderSectionRoots(copies, { ...input, warnings: [], probe: undefined }, true).sections.reduce((n, s) => n + s.pages.length, 0)
+  }
   for (const [k, { root, index, masterPages, hasDeletionMarkers }] of sections.entries()) {
     if (k > lastIdx) break
     const geom = readSectionGeom(root)

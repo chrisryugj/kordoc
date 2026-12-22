@@ -614,16 +614,18 @@ export function renderSectionToPages(
     paintJobs: [],
     regionRotations: [],
   }
+  if (ctx.countOnly) return { pages: ctx.pages, pageH }
   // 맞쪽 짝수 쪽 — 본문·각주·미주는 이동 묶음으로, 바탕쪽·머리말·꼬리말은 영역 원점을 옮긴다(용지 기준 개체는 제자리)
   const mirrorDx = (page: number): number => (geom.mirrorDx && (ctx.pageBase + page + 1) % 2 === 0 ? geom.mirrorDx : 0)
-  const numbering = pageNumbering(root, paraSegPages, ctx)
+  const numbering = pageNumbering(root, paraSegPages, ctx), docPages = ctx.totalPages ?? ctx.pageBase + ctx.pages.length
+  ctx.fillPageFields = bodyPageFields(root, numbering.numberOf, docPages)
   for (const story of pageStories(root, masters, paraSegPages, ctx.pages.length, ctx.pageBase, geom)) {
     prepareDeletedRanges(story.sub)
-    setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length)
+    setPageFields(story.sub, numbering.numberOf(story.page), docPages)
     if (doReflow) reflowSection(story.sub, ctx.styles, { BODY_W: story.width, BODY_H: 0 }, reflowMode)
     const draw = (): void => {
       ctx.page = story.page
-      setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
+      setPageFields(story.sub, numbering.numberOf(story.page), docPages) // 바탕쪽은 여러 쪽이 같은 요소를 나중에 그린다
       // 문단 위(본문과 같이 앞 문단 끝 + 아래 간격, 첫 문단 0). 비어 있으면 줄을 민 위아래 개체를 줄 자리에 그렸다
       // (한컴 PDF: 바탕쪽 위아래 그림 −3136 이 영역 위 − 31.36pt, 줄 자리 기준이면 80.5pt 아래)
       const tops = new Map<Element, number>()
@@ -646,7 +648,7 @@ export function renderSectionToPages(
     // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
     for (const job of ctx.paintJobs!.slice(from)) {
       const late = job.draw
-      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), ctx.pageBase + ctx.pages.length); late() }
+      job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), docPages); late() }
     }
   }
   ctx.page = 0
@@ -806,14 +808,31 @@ function pageNumbering(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
 }
 
 /** 머리말·꼬리말·바탕쪽 안 쪽 번호 필드(autoNum numType="PAGE")에 그 쪽 번호를 적는다. 빈 글이면 "○○고등학교 [쪽 번호]" 꼬리말이 이름만 찍혔다.
- *  전체 쪽 수 필드(numType="TOTAL_PAGE")에는 total — 이 구역까지 센 쪽 수(뒤 구역 쪽은 아직 모른다)(rhwp issue9873 master-number 한컴 2020 PDF: 바탕쪽 "1/2"·"2/2", 비워 "1/" 로 찍었다) */
-function setPageFields(el: Element, n: number, total?: number): void {
+ *  전체 쪽 수 필드(numType="TOTAL_PAGE")에는 문서 쪽 수 total(rhwp issue9873 master-number 한컴 2020 PDF: 바탕쪽 "1/2"·"2/2", 비워 "1/" 로 찍었다) */
+function setPageFields(el: Element, n: number, total: number): void {
   const type = ln(el) === "autoNum" ? el.getAttribute("numType") : null
-  if (type === "PAGE" || (type === "TOTAL_PAGE" && total !== undefined)) {
+  if (type === "PAGE" || type === "TOTAL_PAGE") {
     const f = findChildByLocalName(el, "autoNumFormat")
-    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(type === "PAGE" ? n : total!, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
+    pageFieldText.set(el, (f?.getAttribute("prefixChar") ?? "") + formatHeadNumber(type === "PAGE" ? n : total, f?.getAttribute("type") ?? "DIGIT") + (f?.getAttribute("suffixChar") ?? ""))
   }
   for (const c of elements(el)) setPageFields(c, n, total)
+}
+
+/** 구역 안 요소에 쪽 번호·전체 쪽 수 필드가 있나 */
+export function pageFieldsIn(root: Element, total = false): Element[] {
+  return Array.from(root.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "autoNum" && (e.getAttribute("numType") === "TOTAL_PAGE" || (!total && e.getAttribute("numType") === "PAGE")))
+}
+
+/** 본문·칸·글상자 문단 안 쪽 필드를 그 문단을 그릴 때 채우는 함수(필드가 없으면 undefined). 비워 두어 칸 글이 "-  /  -" 로 찍혔다
+ *  (rhwp issue6986 cell-page-and-total-page 한컴 2020 PDF "- 1 / 1 -") */
+function bodyPageFields(root: Element, numberOf: (page: number) => number, total: number): ((p: Element, page: number) => void) | undefined {
+  const byPara = new Map<Element, Element[]>()
+  for (const f of pageFieldsIn(root)) {
+    let p = f.parentNode as Element | null
+    while (p && ln(p) !== "p") p = p.parentNode as Element | null
+    if (p) byPara.set(p, [...(byPara.get(p) ?? []), f])
+  }
+  return byPara.size ? (p, page) => { for (const f of byPara.get(p) ?? []) setPageFields(f, numberOf(page), total) } : undefined
 }
 
 /** "쪽 번호" 스타일이 없는 문서의 쪽 번호 글자 모양: 한컴 기본 함초롬돋움 10pt */
