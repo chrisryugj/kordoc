@@ -16,6 +16,7 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
+import { shadowReach } from "./pic-effects.js"
 import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloatTops } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
@@ -697,12 +698,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       // 개체가 줄보다 낮으면 baseline 위에 얹고, 줄을 채우는 개체(th==h)는 줄 상단
       // 수식은 제 기준선(높이 × baseLine%)을 줄 기준선에 맞춘다
       // 그림은 높이의 85% 가 기준선 위, 15% 는 아래(한컴 PDF: 기준선 2960 줄의 그림 2834·3276·3482 위가 줄 위 아래 551·175·0 — reflow 기준선 모델과 같다)
-      // 그림자 있는 사진은 그림자까지 든 높이로 줄을 짠다 — 줄 높이가 사진보다 크고 기준선이 그 85% 면 사진은 줄 맨 위(같은 판 한컴 PDF:
-      // 그림자 거리 300 인 34978 사진의 줄 35962·기준선 30568 = 0.85 × 35962, 사진 위가 줄 위)
-      const shadowed = o.tag === "pic" && !!findChildByLocalName(findChildByLocalName(o.el, "effects") ?? o.el, "shadow") && plan.seg.textheight > o.height && Math.abs(plan.seg.baseline - Math.round(plan.seg.textheight * 0.85)) <= 2
+      // 그림자가 있으면 그림자가 번진 데까지 든 상자를 그렇게 얹는다
+      const [above, below] = o.tag === "pic" ? shadowReach(o.el) : [0, 0]
       // 표는 그려질 높이(칸 글로 자란 실효 높이)로 얹는다 — reflow 가 그 높이로 줄을 짜는데 저장 sz 로 얹으면 자란 만큼 아래로 내려가
       // 위에 빈 자리가 생기고 뒤 문단과 겹쳤다(패치로 칸 글만 늘어난 표, sz 10601 → 그려진 표 20534)
-      const eqAsc = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Math.round(o.height * Number(o.el.getAttribute("baseLine")) / 100) : shadowed ? Math.round(plan.seg.textheight * 0.85) : o.tag === "pic" ? Math.round(o.height * 0.85)
+      const eqAsc = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Math.round(o.height * Number(o.el.getAttribute("baseLine")) / 100) : o.tag === "pic" ? Math.round((above + o.height + below) * 0.85) - above
         : o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
       // 바깥 여백: 개체(+아래 여백)는 기준선 위에 얹되 줄 위 + 위 여백보다 위로는 안 간다(한컴 PDF: 줄을 채우는 인라인 표 = 줄 위 + outMargin 위)
       const iom = findChildByLocalName(o.el, "outMargin"), iomT = num(iom, "top"), iomB = num(iom, "bottom")

@@ -10,6 +10,7 @@
  */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { defOnce, type PaintBox, type PaintHost } from "./fill-paint.js"
+import { num } from "./para-model.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 /** 흐림 반지름 상한(100pt). 래스터는 흐린 데를 화소로 펴므로 더 크면 그리지 않는다 */
@@ -37,6 +38,19 @@ function shadowSvg(sh: Element, b: PaintBox, host: PaintHost): string {
   if (sh.getAttribute("style") !== "OUTSIDE" || !plain || !rgb || !(alpha >= 0 && alpha < 1) || !(radius >= 0 && radius <= MAX_RADIUS) || !Number.isFinite(box.x + box.y) || !(box.w > 0 && box.h > 0)) return ""
   const hex = ["r", "g", "b"].map(k => Math.max(0, Math.min(255, Math.round(real(rgb, k)) || 0)).toString(16).padStart(2, "0")).join("")
   return blurredBox(box, radius / 2, ` fill="#${hex}" fill-opacity="${Math.round((1 - alpha) * 1000) / 1000}"`, host)
+}
+
+/** 글자처럼 취급한 그림이 줄에서 위·아래로 더 차지하는 높이. 줄은 그림자가 번진 데까지 담는다: 위는 번짐 − 아래로 옮긴 거리, 아래는 번짐 + 옮긴 거리
+ *  (그림 안쪽이면 0)이고 테두리가 있으면 위아래로 굵기의 1.7배씩 더 든다. 가로는 그림 폭만 쓴다
+ *  (저장된 줄과 한컴 PDF: rhwp Worldcup_FIFA2010_32 의 600·45도·300 그림 32개는 줄 = 그림 + 387 + 812, 그림 위 = 줄 위 + 3.9pt.
+ *  보도자료 156782470 의 300·90도·300·테두리 113 그림은 줄 = 그림 + 192 + 792, 그림 위 = 줄 위 + 1.9pt) */
+export function shadowReach(pic: Element): [above: number, below: number] {
+  const fx = findChildByLocalName(pic, "effects"), sh = fx && findChildByLocalName(fx, "shadow")
+  if (sh?.getAttribute("style") !== "OUTSIDE") return [0, 0]
+  const [radius, turn, far] = ["radius", "direction", "distance"].map(k => real(sh, k)), down = far * Math.sin(turn * Math.PI / 180), line = findChildByLocalName(pic, "lineShape")
+  if (!(radius >= 0 && radius <= MAX_RADIUS && Math.abs(down) <= MAX_RADIUS)) return [0, 0]
+  const pen = line && line.getAttribute("style") !== "NONE" ? num(line, "width") * 1.7 : 0
+  return [Math.trunc(Math.max(0, radius - down) + pen), Math.trunc(Math.max(0, radius + down) + pen)]
 }
 
 /** 그림 상자 b 의 효과: under 는 그림보다 먼저 그릴 것, attrs 는 그림을 감싸는 <g> 의 속성. 없으면 "" */
