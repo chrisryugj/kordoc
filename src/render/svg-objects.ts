@@ -72,18 +72,14 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 
   const nCols = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0)
   const nRows = tableRowCount(cells)
-  const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w }))
-  // 행마다 칸 너비 합이 다르게 저장된 표는 칸을 이은 가장 긴 길이 표 너비에 닿으면 그 경계(tableColumnBoundaries) —
-  // 모든 열을 덮는 행 중 칸 너비 합이 표 너비와 같은 행이 있는지도 넘긴다
+  // 넓혀 조판한 표의 칸은 적어도 좌우 여백 + 1mm 다(licbyl 18280793: 여백 1020 인 849 칸이 PDF 에서 1303)
+  const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w, min: c.marginL + c.marginR + 283 }))
   const tblW = num(tblSz, "width")
-  const rowSum = new Map<number, { cover: number; w: number }>()
-  for (const c of cells) { const r = rowSum.get(c.ra) ?? { cover: 0, w: 0 }; r.cover += c.cs; r.w += c.w; rowSum.set(c.ra, r) }
-  const noExactRow = ![...rowSum.values()].some(r => r.cover === nCols && Math.abs(r.w - tblW) <= 2)
   // 칸 간격(cellSpacing) — 표 너비 = 칸 너비 합 + 간격 × (열 + 1)인데(행정업무운영 편람 16행 표 255), 한컴 PDF 는 첫 칸을 표 왼끝에 붙이고
   // 칸 사이에만 간격을 둔다(가장자리 몫은 오른쪽에 남는다). 열 경계는 간격을 뺀 너비로 풀고 칸마다 앞 칸 사이 간격만큼 민다 — 간격을 칸 너비에
   // 나눠 섞으면 열마다 2.5pt 씩 왼쪽으로 밀렸다. 세로는 칸 위마다 간격(행 높이가 품는다)
   const sp = num(tbl, "cellSpacing")
-  const colX = tableColumnBoundaries(colCons, nCols, (tblW && sp > 0 ? tblW - sp * (nCols + 1) : tblW) || undefined, noExactRow)
+  const colX = tableColumnBoundaries(colCons, nCols, (tblW && sp > 0 ? tblW - sp * (nCols + 1) : tblW) || undefined)
   // 행 높이는 쪽 프리패스(tableContPages)·재배치와 같은 모델 — 칸 간격(cellSpacing)도 행에 든다
   const rowH = measureTableRowHeights(tbl, ctx.extentMemo)
   const rowY: number[] = [0]
