@@ -124,6 +124,12 @@ describe("render: 쪽 번호와 홀짝 쪽", () => {
     const [i1, i2] = await pages({ first: pageNum("INSIDE_BOTTOM"), more: nextPage })
     assert.deepEqual([at(i1, "1"), at(i2, "2")], [20, 364])
   })
+  it("바깥쪽 위(OUTSIDE_TOP)·안쪽 위(INSIDE_TOP) 번호는 다른 위쪽 자리와 같은 높이다. 아래쪽에 찍혔다", async () => {
+    const y = async (pos: string): Promise<number> => Number(/<text x="[^"]*" y="([^"]*)"[^>]*>1<\/text>/.exec((await pages({ first: pageNum(pos) }))[0])![1])
+    const top = await y("TOP_CENTER")
+    assert.ok(top < 50 && await y("BOTTOM_CENTER") > 150, `용지 높이 200pt, 위쪽 번호 ${top}`)
+    assert.deepEqual([await y("OUTSIDE_TOP"), await y("INSIDE_TOP"), await y("TOP_LEFT")], [top, top, top])
+  })
   it("구역 시작 쪽 번호(startNum page)부터 센다. 새 번호 컨트롤이 있으면 그것이 이긴다(rhwp unmunsan_ch5 188쪽, b5-adjacent 5쪽, hwpctl_ParameterSetID 1쪽)", async () => {
     const [a, b] = await pages({ start: 188, first: pageNum("OUTSIDE_BOTTOM"), more: nextPage })
     assert.deepEqual([at(a, "188"), at(b, "189")], [20, 353])
