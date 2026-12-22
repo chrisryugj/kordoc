@@ -175,6 +175,12 @@ describe("render: WMF 글", () => {
     assert.deepEqual(texts(page([...setFont(0), text(10, 20, [0x41, 0x00, 0x42])])), [["10", "20", "AB"]])
   })
 
+  it("폭 0 인 \"?\" 는 그리지 않는다(문자 집합에 없는 폭 없는 글자를 바꿔 적은 것. rhwp 156793334 한컴 PDF 4쪽 도표 이름 \"소멸일자리\")", () => {
+    assert.deepEqual(texts(page([...setFont(0), text(0, 20, [0x41, 0x3f, 0x42], [7, 0, 7])])), [["0 7", "20", "AB"]])
+    assert.deepEqual(texts(page([...setFont(0), rec(0x0325, [2, 0, 0, 5, 5]), text(0, 20, [0x3f], [0])])), [])
+    assert.deepEqual(texts(page([...setFont(0), text(0, 20, [0x41, 0x3f], [7, 7])])), [["0 7", "20", "A?"]])
+  })
+
   it("현재 자리에 쓰는 글(TA_UPDATECP)은 쓴 폭만큼 현재 자리를 옮긴다([MS-WMF] TextAlignmentMode)", () => {
     const svg = page([...setFont(129), rec(0x012e, [1]), rec(0x0214, [30, 100]), text(0, 0, [0xb8, 0xf0, 0xbe, 0xe7], [6, 6, 6, 6]), text(0, 0, [0x20, 0x31], [6, 6])])
     assert.deepEqual(texts(svg).map(t => [t[0], t[2]]), [["100 112", "모양"], ["124 130", " 1"]])

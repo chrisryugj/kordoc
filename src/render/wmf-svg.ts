@@ -248,18 +248,21 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
         // 글자를 세워 아래로 쌓는다
         const vertical = f.face.startsWith("@")
         const bx = mx(x) - (!vertical || va === 8 ? 0 : va === 24 ? size * 0.2 : size), by = my(y) + (vertical ? size * 0.81 : va === 24 ? 0 : va === 8 ? -size * 0.12 : size * 0.88)
-        // 글자마다 간격(dx)이 있으면 글자 x 를 하나씩 적는다(바이트 간격이라 2바이트 글자는 두 칸을 더한다). 제어 글자는 자리만 차지한다
+        // 글자마다 간격(dx)이 있으면 글자 x 를 하나씩 적는다(바이트 간격이라 2바이트 글자는 두 칸을 더한다). 제어 글자는 자리만 차지하고, 폭 0 인 "?" 는
+        // 이 문자 집합에 없는 폭 없는 글자를 바꿔 적은 것이라 그리지 않는다(rhwp 156793334 한컴 PDF 4쪽 도표의 "소멸일자리" 뒤)
         let xs = num(bx), ys = num(by)
-        if (vertical || (dx.length && ha === 0 && !isRightToLeft(f.charset))) {
+        if (vertical || dx.length) {
           const xl: string[] = [], yl: string[] = [], kept: string[] = []
           let cx = x, down = 0, bi = 0
           for (const ch of text) {
-            if (ch.replace(CONTROL, "")) { xl.push(num(vertical ? bx : mx(cx))); yl.push(num(by + down)); kept.push(ch) }
             let w = 0
             for (let k = wide && ch > "\x7f" ? 2 : 1; k > 0; k--) w += dx[bi++] ?? 0
+            if (ch.replace(CONTROL, "") && (ch !== "?" || w || !dx.length)) { xl.push(num(vertical ? bx : mx(cx))); yl.push(num(by + down)); kept.push(ch) }
             if (vertical) down += dx.length ? w * vs : size; else cx += w
           }
-          xs = xl.join(" "); text = kept.join("")
+          text = kept.join("")
+          if (!text) break
+          if (vertical || (ha === 0 && !isRightToLeft(f.charset))) xs = xl.join(" ")
           if (vertical) ys = yl.join(" ")
         }
         const anchor = ha === 6 ? ` text-anchor="middle"` : ha === 2 ? ` text-anchor="end"` : ""
