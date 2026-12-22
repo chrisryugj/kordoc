@@ -115,7 +115,7 @@ export async function rasterizeSvg(
   svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, new Map(), warnings)))
   const render = async (scale: number): Promise<RasterizeResult> => {
     // sharp 의 SVG 기본 밀도 72DPI 기준. 배율 지수는 프로브 값, 픽셀 크기·실배율은 산출물에서 읽는다
-    const png = await sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
+    const png = await sharp(Buffer.from(thickenThinLines(svg, scale)), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
       .png()
       .toBuffer()
     const { w, h } = await actualSize(sharp, png, Math.round(widthPt * scale), Math.round(heightPt * scale))
@@ -324,6 +324,26 @@ export function fitTextLength(svg: string): string {
 }
 let clipNo = 0
 
+// ─── 가는 선 ────────────────────
+
+/** 도형 요소의 선 굵기(글자 테두리는 뺀다) */
+const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"/g
+
+/**
+ * 한 화소보다 가는 선은 한 화소 굵기로 긋는다. 한컴 PDF 의 0.1mm 칸 선(0.24pt)은 100dpi 에서 1/3 화소인데 PDF 뷰어는 한 화소 검은 선으로
+ * 그린다(licbyl 15971359 1쪽). librsvg 는 덮은 넓이만큼 옅게 칠해 표 선이 회색으로 흐렸다. 가로·세로 선은 화소 줄에 맞춰 또렷하게(crispEdges).
+ * 그림 심볼·무늬(defs)는 제 좌표계라 손대지 않는다
+ */
+export function thickenThinLines(svg: string, scale: number): string {
+  const px = 1 / scale, at = svg.lastIndexOf("</defs>") + 1
+  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string) => {
+    // 제 배율이 걸린 글자 조각(pua-display)은 em 좌표라 뺀다
+    if (!(Number(w) < px) || attrs.includes(" transform=")) return m
+    const flat = tag === "line" && (attrOf(attrs, "x1") === attrOf(attrs, "x2") || attrOf(attrs, "y1") === attrOf(attrs, "y2"))
+    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"` : ""}`
+  })
+}
+
 // ─── 페이지 단위 래스터 (#75 Task 5) ────────────────────
 
 export type RasterFormat = "png" | "jpeg"
@@ -364,7 +384,7 @@ export async function rasterizePageSvg(svg: string, widthPt: number, heightPt: n
   const format = options.format ?? "png"
   const exponent = await probeDensityExponent(sharp)
   const warnings: string[] = []
-  svg = fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings)))
+  svg = thickenThinLines(fitTextLength(strokeSyntheticBold(await rasterSvgImages(svg, options.svgImages ?? new Map(), warnings))), scale)
   const pipeline = sharp(Buffer.from(svg), { density: densityFor(scale, exponent), limitInputPixels: 268402689, unlimited: isUnlimited(svg) })
   const data = format === "jpeg" ? await pipeline.jpeg({ quality: options.quality ?? 85 }).toBuffer() : await pipeline.png().toBuffer()
   const { w, h } = await actualSize(sharp, data, Math.round(widthPt * scale), Math.round(heightPt * scale))

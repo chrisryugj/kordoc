@@ -126,7 +126,26 @@ export interface RenderBorderFill {
   bottom?: RenderBorderEdge
   /** 배경색 #RRGGBB (없으면 undefined) */
   fill?: string
+  /** 선이 없는(NONE) 왼·오른 변에 적힌 굵기(pt). 위·아래 선이 이 굵기의 절반만큼 더 나간다 */
+  hidden?: { left?: number; right?: number }
+  /** 면색 위에 겹치는 무늬·그러데이션·그림(fill-paint.ts). 면색뿐이면 없다 */
+  brush?: RenderBrush
+  /** 대각선(hh:diagonal 의 선)과 그 모양: "\\"(back)·"/"(slash), 꺾은선, 가로·세로 가운데선 */
+  diag?: { e: RenderBorderEdge; back: boolean; slash: boolean; crooked: boolean; midH: boolean; midV: boolean }
 }
+
+/** 채움(hc:fillBrush). 겹치는 차례는 면색, 무늬, 그러데이션, 그림 */
+export interface RenderBrush {
+  color?: string
+  /** 면색의 불투명도(투명도 속성 alpha 0~255) */
+  opacity?: number
+  hatch?: { style: string; color: string }
+  grad?: { type: string; angle: number; cx: number; cy: number; step: number; mid: number; colors: string[]; opacity: number }
+  image?: ImageLook & { ref: string; mode: string }
+}
+
+/** 그림 효과(hc:img): 밝기·명암 −100~100, 효과(REAL_PIC·GRAY_SCALE·BLACK_WHITE), 불투명도 */
+export interface ImageLook { bright: number; contrast: number; effect: string; opacity: number }
 
 export interface RenderStyles {
   charPr: Map<string, RenderCharStyle>
@@ -316,6 +335,39 @@ function parseEdge(el: Element | null): RenderBorderEdge | undefined {
   const type = el.getAttribute("type") ?? "NONE"
   if (type === "NONE") return undefined
   return { type, widthPt: borderWidthPt(el.getAttribute("width")), color: docColor(el.getAttribute("color"), "#000000")! }
+}
+
+const HATCH = /^(HORIZONTAL|VERTICAL|BACK_SLASH|SLASH|CROSS|CROSS_DIAGONAL)$/
+/** 그러데이션 색 상한. 한글 저장본(코퍼스)은 모두 2색이다 */
+const MAX_GRAD_COLORS = 64
+
+const attr = (e: Element, k: string, d = 0): number => { const v = Number(e.getAttribute(k) ?? d); return Number.isFinite(v) ? v : d }
+/** 투명도 속성 alpha(0 = 불투명, 255 = 투명) → 불투명도 */
+const opacity = (e: Element): number => Math.round((1 - Math.max(0, Math.min(255, attr(e, "alpha"))) / 255) * 1000) / 1000
+
+/** hc:img 의 밝기·명암·효과·투명도 */
+export function parseImageLook(img: Element): ImageLook {
+  const pct = (k: string): number => Math.max(-100, Math.min(100, attr(img, k)))
+  return { bright: pct("bright"), contrast: pct("contrast"), effect: img.getAttribute("effect") ?? "REAL_PIC", opacity: opacity(img) }
+}
+
+/** hc:fillBrush → 채움. 칠할 것이 없으면 undefined */
+export function parseBrush(el: Element | null | undefined): RenderBrush | undefined {
+  if (!el) return undefined
+  const br: RenderBrush = {}, win = findChildByLocalName(el, "winBrush"), grad = findChildByLocalName(el, "gradation"), img = findChildByLocalName(el, "imgBrush")
+  if (win) {
+    const color = docColor(win.getAttribute("faceColor")), o = opacity(win), style = win.getAttribute("hatchStyle") ?? "", ink = docColor(win.getAttribute("hatchColor"))
+    if (color && o > 0) { br.color = color; if (o < 1) br.opacity = o }
+    if (HATCH.test(style) && ink) br.hatch = { style, color: ink }
+  }
+  if (grad) {
+    const colors: string[] = []
+    for (let c = grad.firstChild; c && colors.length < MAX_GRAD_COLORS; c = c.nextSibling) if (c.nodeType === 1 && /(^|:)color$/.test((c as Element).tagName)) colors.push(docColor((c as Element).getAttribute("value"), "#000000")!)
+    if (colors.length) br.grad = { type: grad.getAttribute("type") ?? "LINEAR", angle: attr(grad, "angle"), cx: attr(grad, "centerX"), cy: attr(grad, "centerY"), step: attr(grad, "step", 255), mid: attr(grad, "stepCenter", 50), colors, opacity: opacity(grad) }
+  }
+  const pic = img && findChildByLocalName(img, "img")
+  if (img && pic) br.image = { ref: pic.getAttribute("binaryItemIDRef") ?? "", mode: img.getAttribute("mode") ?? "TOTAL", ...parseImageLook(pic) }
+  return br.color || br.hatch || br.grad || br.image ? br : undefined
 }
 
 /** 서브트리에서 localName이 일치하는 첫 요소를 재귀 탐색 (switch/case 래핑 대응) */
@@ -533,11 +585,19 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           top: parseEdge(findChildByLocalName(el, "topBorder")),
           bottom: parseEdge(findChildByLocalName(el, "bottomBorder")),
         }
-        const fillBrush = findChildByLocalName(el, "fillBrush")
-        const winBrush = fillBrush ? findChildByLocalName(fillBrush, "winBrush") : null
-        const face = winBrush?.getAttribute("faceColor")
-        const fill = docColor(face)
-        if (fill) bf.fill = fill
+        if ((bf.top || bf.bottom) && !(bf.left && bf.right)) {
+          const width = (name: string): number => borderWidthPt(findChildByLocalName(el, name)?.getAttribute("width"))
+          bf.hidden = { ...(bf.left ? {} : { left: width("leftBorder") }), ...(bf.right ? {} : { right: width("rightBorder") }) }
+        }
+        const br = parseBrush(findChildByLocalName(el, "fillBrush"))
+        if (br?.color) bf.fill = br.color
+        if (br && (br.hatch || br.grad || br.image || br.opacity !== undefined)) bf.brush = br
+        // 대각선·가운데선은 선 모양(hh:diagonal)이 있을 때만 그려진다
+        const e = parseEdge(findChildByLocalName(el, "diagonal"))
+        const on = (name: string): boolean => (findChildByLocalName(el, name)?.getAttribute("type") ?? "NONE") !== "NONE"
+        const crook = Number(findChildByLocalName(el, "slash")?.getAttribute("Crooked")) || 0, center = (el.getAttribute("centerLine") ?? "NONE") !== "NONE"
+        const back = on("backSlash"), slash = on("slash")
+        if (e && (back || slash || center)) bf.diag = { e, back, slash, crooked: !center && crook > 0, midH: center && (crook & 1) > 0, midV: center && (crook & 2) > 0 }
         styles.borderFill.set(id, bf)
       }
     }

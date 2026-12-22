@@ -6,21 +6,18 @@
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
-import type { RenderBorderEdge } from "./head-styles.js"
 import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
 import { cellLineBoxes, planTableRows, repeatHeaderRows, spanPartStarts, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
 import { wmfClipSpace } from "./wmf-svg.js"
-import { escapeXml, pt, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type Ctx, type RenderImage } from "./svg-content.js"
+import { imageLookAttrs, imageSymbol } from "./fill-paint.js"
+import { parseImageLook } from "./head-styles.js"
+import { drawTableFills, drawTableLines, type CellFrame } from "./table-borders.js"
+import { pt, pageNo, bboxOf, regionOpenTag, parentId, emit, warnOnce, drawPara, cellParaTop, type Ctx } from "./svg-content.js"
 
 // ─── 표 ───────────────────────────────────────────
-
-export function edgeLine(x1: number, y1: number, x2: number, y2: number, e: RenderBorderEdge): string {
-  const dash = /DASH|DOT/.test(e.type) ? ` stroke-dasharray="${e.type.includes("DOT") ? "1,1.5" : "3,1.5"}"` : ""
-  return `<line x1="${pt(x1)}" y1="${pt(y1)}" x2="${pt(x2)}" y2="${pt(y2)}" stroke="${escapeXml(e.color)}" stroke-width="${e.widthPt.toFixed(2)}"${dash}/>`
-}
 
 /**
  * 본문 표가 이어지는 쪽 수 — drawTable 과 같은 행 조각 계획(planTableRows: 행 단위 넘김, CELL 표는 칸 줄 경계에서 가름).
@@ -119,14 +116,14 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   const contParts = [...new Set(plan.flat().map(pc => pc.page).filter(pg => pg > 0))]
   while (ctx.pages.length <= maxOf(contParts.map(pageAt), startPage)) ctx.pages.push([])
   // 1패스: 배경 → 2패스: 콘텐츠 → 3패스: 테두리 (테두리가 배경/콘텐츠 위)
-  type CellGeom = { c: typeof cells[number]; page: number; x: number; y: number; w: number; h: number; pieces?: RowPiece[] }
+  type CellGeom = CellFrame & { c: typeof cells[number]; pieces?: RowPiece[] }
   const xw = (c: typeof cells[number], pg = 0) => ({ x: tx + dxAt(pg) + colX[c.ca] + sp * c.ca, w: colX[Math.min(c.ca + c.cs, nCols)] - colX[c.ca] + sp * (c.cs - 1) })
   const geom: CellGeom[] = []
   for (const c of cells) {
     const pcs = plan[c.ra]
     if (c.rs === 1 && pcs.length > 1) {
       // 갈린 행 — 조각마다 칸 틀, 내용은 첫 조각에서 조각별로 나눠 그린다
-      pcs.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? pcs : [] }))
+      pcs.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), part: pc.page, ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? pcs : [] }))
       continue
     }
     // 쪽을 넘는 여러 행 칸 — 쪽마다 그 쪽에 놓인 행만큼 칸 틀, 저장 부분(칸 줄 vertpos 되돌아감)을 쪽 순서대로 나눠 그린다.
@@ -150,26 +147,22 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
           const to = last || k < 0 ? Number.POSITIVE_INFINITY : partTop(k + 1)?.top ?? Number.POSITIVE_INFINITY
           return { page: pg, y: frames[i].y0, h: frames[i].y1 - frames[i].y0, range: new Map([[c.el, [from, to] as [number, number]]]) }
         })
-        groups.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? groups : [] }))
+        groups.forEach((pc, k) => geom.push({ c, page: pageAt(pc.page), part: pc.page, ...xw(c, pc.page), y: pc.y, h: pc.h, pieces: k === 0 ? groups : [] }))
         continue
       }
     }
     const h = c.rs === 1 ? pcs[0].h : rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra]
-    geom.push({ c, page: pageAt(pcs[0].page), ...xw(c, pcs[0].page), y: pcs[0].y, h })
+    geom.push({ c, page: pageAt(pcs[0].page), part: pcs[0].page, ...xw(c, pcs[0].page), y: pcs[0].y, h })
   }
   // 반복 머리 행은 이어진 쪽 표 위에 — 갈린 칸 안 표면 그 칸 내용 위(splitContMT)에서
   const contBase = depth !== 1 && ctx.splitContMT !== undefined ? ctx.splitContMT : ctx.geom.MT
   const hdrCells = hdrRows > 0 ? cells.filter(c => c.ra < hdrRows) : []
   // 머리 행 자체가 놓인 쪽(표째 다음 쪽으로 옮긴 표)에는 다시 그리지 않는다
   const hdrPages = new Set(plan.slice(0, hdrRows).flat().map(pc => pc.page))
-  for (const pg of contParts) if (!hdrPages.has(pg)) for (const c of hdrCells) geom.push({ c, page: pageAt(pg), ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
+  for (const pg of contParts) if (!hdrPages.has(pg)) for (const c of hdrCells) geom.push({ c, page: pageAt(pg), part: pg, head: true, ...xw(c, pg), y: contBase + num(findChildByLocalName(tbl, "outMargin"), "top") + rowY[c.ra], h: rowY[Math.min(c.ra + c.rs, nRows)] - rowY[c.ra] })
   // 행 높이(measureTableRowHeights)는 칸 위 간격을 품고 마지막 행은 아래 간격까지 품는다 — 칸 틀은 그 간격을 뺀 자리
   if (sp > 0) for (const g of geom) { g.y += sp; g.h -= sp + (g.c.ra + g.c.rs >= nRows ? sp : 0) }
-  for (const g of geom) {
-    ctx.page = g.page
-    const bf = g.c.bfId != null ? ctx.styles.borderFill.get(g.c.bfId) : undefined
-    if (bf?.fill) emit(ctx, `<rect x="${pt(g.x)}" y="${pt(g.y)}" width="${pt(g.w)}" height="${pt(g.h)}" fill="${escapeXml(bf.fill)}"/>`)
-  }
+  drawTableFills(tbl, geom, ctx)
   for (const g of geom) {
     const { c } = g
     if (!c.sub || (g.pieces && g.pieces.length === 0)) continue
@@ -267,15 +260,7 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
     for (const [sg, v] of zoneMoved) sg.setAttribute("vertpos", v ?? "0")
     if (overWide) { ctx.page = g.page; emit(ctx, "</g>") }
   }
-  for (const g of geom) {
-    ctx.page = g.page
-    const bf = g.c.bfId != null ? ctx.styles.borderFill.get(g.c.bfId) : undefined
-    if (!bf) continue
-    if (bf.top) emit(ctx, edgeLine(g.x, g.y, g.x + g.w, g.y, bf.top))
-    if (bf.bottom) emit(ctx, edgeLine(g.x, g.y + g.h, g.x + g.w, g.y + g.h, bf.bottom))
-    if (bf.left) emit(ctx, edgeLine(g.x, g.y, g.x, g.y + g.h, bf.left))
-    if (bf.right) emit(ctx, edgeLine(g.x + g.w, g.y, g.x + g.w, g.y + g.h, bf.right))
-  }
+  drawTableLines(tbl, geom, ctx)
   ctx.page = startPage
   ctx.splitCell = splitSaved
   ctx.parentStack.pop()
@@ -283,26 +268,6 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 }
 
 // ─── 이미지 ───────────────────────────────────────
-
-/**
- * 이미지 심볼 등록(바이너리당 1회) — dataURI를 defs에 한 번만 넣고 <use>로 참조한다.
- * occurrence마다 dataURI를 재emit하면 반복 참조 문서에서 SVG 문자열이 기하급수로
- * 커져 RangeError/OOM (소형 입력 DoS). viewBox 100×100 + preserveAspectRatio none
- * 이라 <use width/height>가 기존 <image width/height> stretch와 동일하게 스케일된다.
- * 심볼은 그림 원본만 가리키고 data URI 는 쪽 조립 때 만든다(svgDefText): 장면이 그림을 base64 로 풀어 들면
- * 그림 많은 96MB HWP 하나를 짜 두기만 해도 그림 바이트의 1.33배를 쥐었다
- */
-function imageSymbol(loaded: RenderImage, ctx: Ctx): string {
-  if (!loaded.symId) {
-    loaded.symId = `bin${ctx.defs.length}`
-    ctx.defs.push({
-      symbol: loaded.symId, image: loaded,
-      head: `<symbol id="${loaded.symId}" viewBox="0 0 100 100" preserveAspectRatio="none"><image width="100" height="100" preserveAspectRatio="none" href="`,
-      tail: `"/></symbol>`,
-    })
-  }
-  return loaded.symId
-}
 
 export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
   const sz = findChildByLocalName(pic, "sz")
@@ -346,7 +311,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   const cr = num(clip, "right", refW), cb = num(clip, "bottom", refH)
   const cropped =
     refW > 0 && refH > 0 && clip != null && (cl > 0 || ct > 0 || cr < refW || cb < refH) && cr > cl && cb > ct
-  const symId = imageSymbol(loaded, ctx)
+  const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint)
+  if (look) emit(ctx, `<g${look}>`)
   if (cropped) {
     // 참조 좌표계 viewBox로 크롭 창을 내고, 이미지는 전체 내용 크기로 깐다
     emit(ctx,
@@ -356,5 +322,6 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   } else {
     emit(ctx, `<use href="#${symId}" x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}"/>`)
   }
+  if (look) emit(ctx, "</g>")
   emit(ctx, close)
 }

@@ -18,7 +18,10 @@ import { globalizeColumnRegions } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
 import { flowStackedFloats, linePushedBy, paraVertOffset, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, type PageGeom, type Ctx, type PageNumDecl } from "./svg-content.js"
-import { edgeLine, tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { tableContPages, cellFloatSpan } from "./svg-objects.js"
+import { EdgeLines, lineSvg } from "./line-style.js"
+import { boxFillSvg } from "./fill-paint.js"
+import { addBoxEdges } from "./table-borders.js"
 import { movedTables } from "./table-pages.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
 
@@ -757,25 +760,26 @@ function drawPageDecor(root: Element, paraPages: Map<Element, number[]>, ctx: Ct
   for (let page = 0; page < ctx.pages.length; page++) {
     const n = ctx.pageBase + page + 1
     // 양쪽(BOTH) 항목이 선·배경을 가지면 그것, 아니면 그 쪽 짝·홀 항목(한컴 저장본은 세 항목을 늘 쓰고, PDF 는 BOTH 테두리를 홀·짝 쪽 모두에 그린다)
-    const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill) ? b : undefined }
+    const visible = (f: Element | undefined) => { const b = f ? ctx.styles.borderFill.get(f.getAttribute("borderFillIDRef") ?? "") : undefined; return b && (b.top || b.bottom || b.left || b.right || b.fill || b.brush) ? b : undefined }
     const both = fills.find(f => (f.getAttribute("type") ?? "BOTH") === "BOTH"), parity = fills.find(f => f.getAttribute("type") === (n % 2 ? "ODD" : "EVEN"))
     const pf = visible(both) ? both : parity
     const bf = visible(pf)
     ctx.page = page
-    if (pf && bf && (bf.top || bf.bottom || bf.left || bf.right || bf.fill)) {
+    if (pf && bf) {
       const off = findChildByLocalName(pf, "offset")
-      const x0 = num(off, "left"), y0 = num(off, "top"), x1 = PW - num(off, "right"), y1 = PH - num(off, "bottom")
-      if (bf.fill && pf.getAttribute("fillArea") !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page)) ctx.pages[page].unshift(`<rect x="${pt(x0)}" y="${pt(y0)}" width="${pt(x1 - x0)}" height="${pt(y1 - y0)}" fill="${escapeXml(bf.fill)}"/>`)
-      const edges = shown(vis?.getAttribute("border"), page) && !hideBorder.has(page)
-      if (edges && bf.top) emit(ctx, edgeLine(x0, y0, x1, y0, bf.top))
-      if (edges && bf.bottom) emit(ctx, edgeLine(x0, y1, x1, y1, bf.bottom))
-      if (edges && bf.left) emit(ctx, edgeLine(x0, y0, x0, y1, bf.left))
-      if (edges && bf.right) emit(ctx, edgeLine(x1, y0, x1, y1, bf.right))
+      const x0 = num(off, "left"), y0 = num(off, "top"), box = { x: x0, y: y0, w: PW - num(off, "right") - x0, h: PH - num(off, "bottom") - y0 }
+      const back = pf.getAttribute("fillArea") !== "NONE" && shown(vis?.getAttribute("fill"), page) && !hideFill.has(page) ? boxFillSvg(bf, box, ctx.paint) : ""
+      if (back) ctx.pages[page].unshift(back)
+      if (shown(vis?.getAttribute("border"), page) && !hideBorder.has(page)) {
+        const lines = new EdgeLines()
+        addBoxEdges(lines, bf, box)
+        for (const s of lines.lines()) emit(ctx, s)
+      }
     }
     const bottom = pageBottoms.get(page)
     if (colLine && (colLine.getAttribute("type") ?? "NONE") !== "NONE" && bottom) {
       const edge: RenderBorderEdge = { type: colLine.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(colLine.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(colLine.getAttribute("color"), "#000000")! }
-      for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, edgeLine(x, MT, x, MT + bottom, edge)) }
+      for (let c = 1; c < nCol; c++) { const x = ML + c * (colW + colGap) - colGap / 2; emit(ctx, lineSvg(x, MT, x, MT + bottom, edge)) }
     }
   }
 }

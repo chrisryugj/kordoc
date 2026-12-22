@@ -20,6 +20,7 @@ import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textP
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
+import type { PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
@@ -69,6 +70,8 @@ export interface Ctx {
   /** defs(칸 잘라 내기·그라데이션·그림 심볼·그림 채움). 그림은 심볼 하나로 두고 본문은 <use> 참조 (occurrence당 재emit 금지).
    *  그림 항목은 원본 바이트만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
   defs: SvgDef[]
+  /** 채움(그러데이션·무늬·그림)이 defs 를 더하는 자리(fill-paint.ts) */
+  paint: PaintHost
   /** 검색어 형광펜 (소문자 정규화, 빈 문자열 제거) */
   highlights: string[]
   /** 문단 번호 카운터 — 그리는 순서(문서 순서)로 센다. 전 구역 공유 */
@@ -165,11 +168,15 @@ export function parentId(ctx: Ctx): string | undefined {
 export const MAX_SVG_CHARS = 64 * 1024 * 1024
 
 export function emit(ctx: Ctx, s: string): void {
-  if ((ctx.svgBudget.left -= s.length) < 0) throw new KordocError(`SVG 그리기 총량이 문서 상한(${MAX_SVG_CHARS.toLocaleString("en-US")}자)을 넘었습니다`)
+  spendSvg(ctx.svgBudget, s.length)
   ctx.pages[ctx.page].push(s)
 }
+/** 그리기 글자 상한에서 chars 만큼 쓴다. defs 에 더하는 그러데이션·무늬도 센다 */
+export function spendSvg(budget: Ctx["svgBudget"], chars: number): void {
+  if ((budget.left -= chars) < 0) throw new KordocError(`SVG 그리기 총량이 문서 상한(${MAX_SVG_CHARS.toLocaleString("en-US")}자)을 넘었습니다`)
+}
 
-export function warnOnce(ctx: Ctx, key: string, msg: string): void {
+export function warnOnce(ctx: Pick<Ctx, "warned" | "warnings">, key: string, msg: string): void {
   if (ctx.warned.has(key)) return
   ctx.warned.add(key)
   ctx.warnings.push(msg)

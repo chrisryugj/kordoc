@@ -65,7 +65,7 @@ describe("render: 쪽 테두리·배경 보이기", () => {
       head = head.replace(/<hh:borderFills itemCnt="(\d+)">/, (_m, n) => `<hh:borderFills itemCnt="${Number(n) + 1}"><hh:borderFill id="9" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">${edge("leftBorder")}${edge("rightBorder")}${edge("topBorder")}${edge("bottomBorder")}<hc:fillBrush xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"><hc:winBrush faceColor="#203864" hatchColor="#000000" alpha="0"/></hc:fillBrush></hh:borderFill>`)
       zip.file("Contents/header.xml", head)
       const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
-      return [...r.pageSvgs.values()].map(svg => `${/fill="#203864"/i.test(svg) ? "F" : "-"}${svg.includes(`x1="19.84" y1="56.69" x2="575.44" y2="56.69"`) ? "B" : "-"}`)
+      return [...r.pageSvgs.values()].map(svg => `${/fill="#203864"/i.test(svg) ? "F" : "-"}${svg.includes(`x1="19.67" y1="56.69" x2="575.61" y2="56.69"`) ? "B" : "-"}`)
     }
     assert.deepEqual(await pages("SHOW_ALL", "SHOW_ALL"), ["FB", "FB", "--"])
     assert.deepEqual(await pages("HIDE_FIRST", "SHOW_FIRST"), ["F-", "-B", "--"])
