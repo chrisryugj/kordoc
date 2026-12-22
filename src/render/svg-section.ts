@@ -167,6 +167,8 @@ export function renderSectionToPages(
     let floatEnd = 0
     /** 본문 바닥을 넘어 다음 쪽 맨 위로 넘긴 그림이 차지한 쪽과 그 쪽 첫 줄 자리(그림 몫) */
     const picPages = new Map<number, number>()
+    /** 쪽마다 첫 줄 저장 vertpos · 그 쪽에 놓은 용지 기준 위 정렬 어울림·위아래 배치 개체의 바닥(본문 좌표) */
+    const pageFirstV = new Map<number, number>(), paperBottoms = new Map<number, number[]>()
     /** 용지 기준 어울림·위아래 배치 개체가 옆 틈 없이 본문 아래 끝 너머까지 덮는 쪽과 그 덮인 범위(본문 좌표) */
     let cover: { page: number; top: number; bottom: number } | undefined
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
@@ -330,6 +332,7 @@ export function renderSectionToPages(
         }
         paraFirst = false
         pagesOf.push(cur)
+        if (!pageFirstV.has(cur)) pageFirstV.set(cur, v)
         colsOf.push(cur * nCol + col)
         prevSeg = { s, p, pages: pagesOf, idx: pagesOf.length - 1, vs: num(s, "vertsize"), sp: num(s, "spacing") }
         maxTopV = Math.max(maxTopV, v + num(s, "textheight", 1000))
@@ -365,6 +368,22 @@ export function renderSectionToPages(
             && sideGap(floatSpanX(o.el, o.width, BODY_W, m0.paraPrId != null ? geom0.get(m0.paraPrId) : undefined), BODY_W) < SIDE_GAP_MIN) {
             const omO = findChildByLocalName(o.el, "outMargin"), top = paraVertOffset(posO) - paperOrigin(o.el)[1] - num(omO, "top"), bottom = top + num(omO, "top") + o.height + num(omO, "bottom")
             if (bottom > BODY_H && top < BODY_H / 2) cover = { page: pagesOf[0], top, bottom }
+          }
+          // 용지 기준 위 정렬 어울림·위아래 배치 개체의 바닥(본문 좌표)을 놓인 쪽에 적는다. 새 쪽 첫 줄에 앵커한 그림인데 앞 쪽 첫 줄이 이 바닥 자리에
+          // 저장됐고 앞 쪽에 놓인 개체로는 그 자리가 설명되지 않으면 그림은 앞 쪽이다. 한컴은 문단을 앞 쪽에서 짜며 그림을 먼저 놓고, 그림에 밀린 앞 쪽 줄
+          // 뒤에 앵커 줄이 들지 않아 줄만 다음 쪽으로 보냈다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 172쪽: 첫 줄 61656 = image81 바닥
+          // 7187 + 62969 − 본문 위 8500, 앵커 줄은 173쪽 62532. 앵커 쪽에 그려 172쪽이 비고 173쪽에 그림 둘이 겹쳤다)
+          if (!o.inline && !multiCol && !localCols && posO?.getAttribute("vertRelTo") === "PAPER" && (posO.getAttribute("vertAlign") ?? "TOP") === "TOP" && (wrapO === "SQUARE" || wrapO === "TOP_AND_BOTTOM")) {
+            const omO = findChildByLocalName(o.el, "outMargin"), voO = num(posO, "vertOffset"), topO = (voO >= 2 ** 31 ? voO - 2 ** 32 : voO) + num(omO, "top")
+            const botO = topO + o.height + num(omO, "bottom") - MT, fv = pageFirstV.get(prevPage0)
+            const kO = Math.max(0, m0.segs.findIndex((sg, k) => sg.textpos <= o.index && (k === m0.segs.length - 1 || m0.segs[k + 1].textpos > o.index)))
+            if (o.tag === "pic" && kO === 0 && pagesOf[0] === prevPage0 + 1 && pageFirstV.get(pagesOf[0]) === num(segEls[0], "vertpos") && fv !== undefined &&
+              Math.abs(fv - botO) <= 10 && !(paperBottoms.get(prevPage0) ?? []).some(b => Math.abs(b - fv) <= 10)) {
+              backPlace.set(o.el, { page: prevPage0, y: topO })
+              paperBottoms.set(prevPage0, [...(paperBottoms.get(prevPage0) ?? []), botO])
+              continue
+            }
+            paperBottoms.set(pagesOf[kO], [...(paperBottoms.get(pagesOf[kO]) ?? []), botO])
           }
           // 한 문단의 겹침 금지 어울림 그림 둘 이상은 가로로 겹치는 앞 그림 아래로 쌓이고, 남은 자리에 안 들면 다음 쪽 본문 맨 위에서 이어 쌓인다
           // (rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 211~234쪽: 한 문단에 자리 0/0 으로 앵커한 42520×60110 그림 24장이 쪽마다 한 장,
