@@ -566,6 +566,21 @@ export function renderSectionToPages(
             const s2 = tableContPages(o.el, MT + omT + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
             span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
           }
+          // 쪽 맨 위 나누지 않는(NONE) 위아래 배치 표가 잰 높이로 본문에 안 들고, 한컴 저장본이 뒤 문단을 표 아래로 밀지 않고 앵커 줄 바로 뒤(표 자리 안)에
+          // 이어 저장했으면 한컴은 표를 다음 쪽 맨 위로 넘겼다. 뒤 문단은 앵커 쪽에 남는다(아래 movedNext). rhwp task2097 none_table_declared_fits
+          // 한컴 2020 PDF 2쪽: 선언 69700 인 3행 NONE 표가 끝 행 글로 자라 본문 70018 을 넘자 2쪽 맨 위, 1000 에 저장된 "AFTER TABLE" 은 1쪽.
+          // 1쪽에 그려 그 글과 겹치고 1쪽이었다. 다시 짠 문단은 뒤 문단 자리가 한컴 것이 아니라 보지 않는다. 다단 구역은 단 흐름이 따로라 걸지 않고,
+          // 뒤 줄이 쪽·단 나누기 문단이면 그 자리는 옮긴 표지가 아니다(쪽 나누기 문단은 1500 같은 값으로도 저장된다)
+          const nextV = segEls.length === 1 ? nextRaw.get(segEls[0]) : undefined
+          if (!gapNext && !stackF && !multiCol && !localCols && capOff === 0 && span.pages === 0 && savedTop.has(p) && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 &&
+            (o.el.getAttribute("pageBreak") ?? "NONE") === "NONE" && ty - MT < 2000 && nextV !== undefined && nextV > segV && nextV < ty - MT + o.height - 100 &&
+            ty - MT + measureTableHeight(o.el, ctxBase.extentMemo) + omB > BODY_H &&
+            !((q?: Element) => q?.getAttribute("pageBreak") === "1" || q?.getAttribute("columnBreak") === "1")(topPs.slice(topPs.indexOf(p) + 1).find(q => !!findChildByLocalName(q, "linesegarray")))) {
+            backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + omT })
+            movedTables.add(o.el)
+            const s2 = tableContPages(o.el, MT + omT, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
+          }
           // 표째 다음 쪽으로 간 위 캡션 표는 캡션도 그 쪽 맨 위, 표는 캡션 아래부터(한컴 PDF: 쪽 바닥 앵커 머리 행 되풀이 15행 표의 "<표 2>" 캡션이 다음 쪽 맨 위)
           if (capOff > 0 && !stackF && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
             backPlace.set(o.el, { page: pagesOf[segK] + span.firstPage, y: MT + omT })

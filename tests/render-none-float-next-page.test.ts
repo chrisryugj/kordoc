@@ -62,7 +62,41 @@ async function reflowPages(): Promise<string[][]> {
   return [...r.pageSvgs.values()].map(s => ["머리", "표칸", "다음"].filter(t => s.includes(`>${t}<`)))
 }
 
+/** 쪽 맨 위 빈 문단에 선언 69300(68800 + 500)인 두 행 NONE 표, 끝 행 글 줄 1200 으로 잰 높이가 본문 70000 을 넘는다. 뒤 문단을 1000 에 저장 */
+async function topPages(nextBreak = false, lead = ""): Promise<string[][]> {
+  const row = (t: string, r: number, h: number, lh: number) => `<hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${t}</hp:t></hp:run>` +
+    `<hp:linesegarray>${line(0, 0, lh)}</hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/>` +
+    `<hp:cellSz width="9000" height="${h}"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc></hp:tr>`
+  const t = `<hp:tbl id="11" textWrap="TOP_AND_BOTTOM" pageBreak="NONE" rowCnt="2" colCnt="1"><hp:sz width="9000" height="69300"/>` +
+    `<hp:pos treatAsChar="0" vertRelTo="PARA" horzRelTo="COLUMN" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${row("큰행", 0, 68800, 1000)}${row("끝행", 1, 500, 1200)}</hp:tbl>`
+  const anchor = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr}${lead}${t}<hp:t></hp:t></hp:run>${seg(0)}</hp:p>`
+  const next = nextBreak ? para("뒷글", 1000).replace('<hp:p paraPrIDRef="0">', '<hp:p paraPrIDRef="0" pageBreak="1">') : para("뒷글", 1000)
+  const sec = `<hs:sec ${ns}>${anchor}${next}</hs:sec>`
+  const z = new JSZip()
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
+  const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))
+  return [...r.pageSvgs.values()].map(s => ["뒷글", "큰행", "끝행"].filter(x => s.includes(`>${x}<`)))
+}
+
 describe("render: 다음 쪽으로 통째 간 나누지 않는 위아래 배치 표 뒤 문단", () => {
+  // 쪽 맨 위 표도 잰 높이가 본문을 넘고, 한컴 저장본이 뒤 문단을 표 아래로 밀지 않고 앵커 줄 바로 뒤에 이어 저장했으면 표는 다음 쪽 맨 위
+  // (rhwp task2097 none_table_declared_fits 한컴 2020 PDF 2쪽: 선언 69700 인 NONE 표가 끝 행 글로 본문 70018 을 넘자 2쪽, "AFTER TABLE" 은 1쪽)
+  it("쪽 맨 위 나누지 않는 표가 본문을 넘고 뒤 문단이 이어 저장됐으면 표만 다음 쪽", async () => {
+    assert.deepEqual(await topPages(), [["뒷글"], ["큰행", "끝행"]])
+  })
+
+  // 뒤 문단이 쪽 나누기면 저장 자리가 표 자리 안이어도 한컴이 표를 옮겼다는 표지가 아니다(쪽 나누기 문단은 1500 같은 값으로도 저장된다).
+  // 옮기면 1쪽이 비고 2쪽에서 표와 뒤 문단이 겹쳤다
+  it("뒤 문단이 쪽 나누기면 표를 옮기지 않는다", async () => {
+    assert.deepEqual(await topPages(true), [["큰행", "끝행"], ["뒷글"]])
+  })
+
+  // 다단 구역은 단 흐름이 따로라 이 규칙을 걸지 않는다. 지역 좌표 2단에서 옮긴 표가 없는 쪽을 가리켜 그리기가 예외로 멈췄다
+  it("2단 구역에서는 표를 옮기지 않고 그리기가 멈추지 않는다", async () => {
+    const colPr2 = `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="2" sameSz="1" sameGap="1000"/></hp:ctrl>`
+    assert.deepEqual(await topPages(false, colPr2), [["뒷글", "큰행", "끝행"]])
+  })
+
   // 다시 짠 문단에는 걸지 않는다: 다시 짜기는 표를 앵커 자리 높이로 세어 뒤 문단을 새 쪽 0 에 짠다. 되돌린 문단으로 읽어 표 쪽 다음으로 보내면
   // 한 쪽 늘었다(rhwp issue8471 pushed_none 한컴 2020 PDF 8쪽: 채움 20줄 뒤 30행 NONE 표가 7쪽, 쪽 나누기 "N4 머리" 는 8쪽. 렌더 9쪽)
   it("다시 짠 뒤 문단은 표 쪽 다음으로 보내지 않는다", async () => {
