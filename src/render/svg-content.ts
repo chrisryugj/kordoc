@@ -20,6 +20,7 @@ import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textP
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
+import { tabLeader } from "./tab-leader.js"
 import { drawParaBorder } from "./para-border.js"
 import { boxFillSvg, type PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
@@ -518,6 +519,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
             cursor += charW(m.chars[i], ctx.styles)
           } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
           cursor += spreadAfter(plan, m.chars[i], i)
+        }
+        const fill = m.chars[i].tabFill
+        if (fill) {
+          const st = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
+          emit(ctx, tabLeader(fill, cursor, cursor + (plan.tabs.get(i) ?? 0), glyphY(st.height), st))
         }
         if (m.chars[i].tab) cursor += plan.tabs.get(i) ?? 0
         for (const o of m.objs) if (o.inline && o.index === i) cursor += o.omL + o.width + o.omR
