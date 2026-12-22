@@ -94,6 +94,8 @@ export interface RenderParaGeom {
   pageBreakBefore?: boolean
   /** 문단 세로 정렬(align vertical) — 줄 기준선: BASELINE 은 높이의 85%, CENTER 는 50%(한컴 저장 lineseg 실측) */
   vertAlign?: string
+  /** 문단 테두리·배경(hh:border) */
+  border?: ParaBorder
   /** 글꼴에 어울리는 줄 높이(paraPr fontLineHeight="1") — 글이 있는 줄의 높이·기준선을 글꼴의 위·아래 높이로 정한다 */
   fontLineHeight?: boolean
   /** 글머리표(heading BULLET) — 첫 줄 앞에 글머리표 글자와 간격(textOffset)이 놓인다. autoIndent 면 둘째 줄부터도 그만큼 들어간다.
@@ -101,6 +103,16 @@ export interface RenderParaGeom {
   bullet?: { ch: string; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean; useInstWidth?: boolean }
   /** 문단 번호(heading NUMBER) — 번호 정의 id·수준(1부터)과 그 수준의 머리 형식(`^1.` 의 ^N 자리에 N 수준 번호). 앞머리 폭은 글머리표와 같다 */
   number?: { id: string; level: number; heads: Map<number, NumberHead>; charPrId?: string; offset: number; offsetPct: boolean; autoIndent: boolean }
+}
+
+/** 문단 테두리·배경. 간격은 글과 테두리 사이(HWPUNIT) */
+export interface ParaBorder {
+  fillId: string
+  left: number; right: number; top: number; bottom: number
+  /** 테두리 연결: 이어진 문단이 상자 하나를 함께 쓴다 */
+  connect: boolean
+  /** 0 이면 상자가 단 폭을 다 쓰고, 1 이면 문단 여백 안쪽이다(이름과 반대로 보이지만 한컴 PDF 가 그렇다) */
+  ignoreMargin: boolean
 }
 
 /** 번호 정의 한 수준(hh:paraHead) */
@@ -423,6 +435,10 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
     g.marginIntent = v("intent")
     g.spaceBefore = v("prev")
     g.spaceAfter = v("next")
+  }
+  const bd = findDeep(el, "border"), n = (k: string): number => Number(bd!.getAttribute(k)) || 0
+  if (bd?.getAttribute("borderFillIDRef")) {
+    g.border = { fillId: bd.getAttribute("borderFillIDRef")!, left: n("offsetLeft"), right: n("offsetRight"), top: n("offsetTop"), bottom: n("offsetBottom"), connect: bd.getAttribute("connect") === "1", ignoreMargin: bd.getAttribute("ignoreMargin") === "1" }
   }
   const va = findDeep(el, "align")?.getAttribute("vertical")
   if (va && va !== "BASELINE") g.vertAlign = va

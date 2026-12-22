@@ -20,6 +20,7 @@ import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textP
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
 import { lineSvg } from "./line-style.js"
+import { drawParaBorder } from "./para-border.js"
 import type { PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
@@ -109,7 +110,8 @@ export interface Ctx {
 }
 /** 쪽 번호 위치 컨트롤과 그것이 든 쪽(구역 안 0부터)·run 글자 모양 */
 export interface PageNumDecl { el: Element; page: number; prId: string | null }
-export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean }
+/** story: 머리말·꼬리말의 떠 있는 개체 */
+export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean; story?: boolean }
 
 /** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다. wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한 */
 export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number; wmf?: WmfBudget }
@@ -438,6 +440,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   }
   const plans = planLines(m, ctx.styles, numText)
   const baseV = m.segs[0].vertpos
+  drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
 
   // 문단 region — 실문자가 있는 문단만. 줄(lineseg) 영역의 페이지별 합집합, 페이지가 바뀌면 조각을 나눈다.
   // SVG 는 페이지 버퍼별로 <g data-kordoc-*> 래퍼를 열고 닫는다(개체는 별도 region, parentId=문단).

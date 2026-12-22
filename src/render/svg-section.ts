@@ -652,8 +652,9 @@ export function renderSectionToPages(
     if (story.layer !== undefined) { ctx.paintJobs!.push({ page: story.page, layer: story.layer, z: 0, draw }); continue }
     const from = ctx.paintJobs!.length
     draw()
-    // 머리말·꼬리말의 떠 있는 글상자는 본문 뒤에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
+    // 머리말·꼬리말의 떠 있는 글상자는 나중에 그린다: 그때도 그 쪽 번호를 다시 적는다(모든 쪽이 구역 마지막 쪽 번호로 찍히던 것)
     for (const job of ctx.paintJobs!.slice(from)) {
+      job.story = true
       const late = job.draw
       job.draw = () => { setPageFields(story.sub, numbering.numberOf(story.page), docPages); late() }
     }
@@ -717,17 +718,22 @@ export function renderSectionToPages(
   ctx.paintJobs = null
   const behind = Array.from({ length: ctx.pages.length }, () => [] as string[])
   const front = Array.from({ length: ctx.pages.length }, () => [] as string[])
+  // 머리말·꼬리말은 글 앞 개체까지 본문보다 먼저 그린다(한컴 PDF 짝 11건 40쪽. hwpctl 14쪽: 꼬리말 띠를 본문 문단 배경이 덮는다)
+  const story = Array.from({ length: ctx.pages.length }, () => [] as string[])
   for (const job of jobs.sort((a, b) => a.layer - b.layer || a.z - b.z)) {
-    ctx.pages = job.layer < 0 ? behind : front
+    ctx.pages = job.layer < 0 ? behind : job.story ? story : front
     const before = ctx.pages.map(b => b.length)
     ctx.bodyDx = job.body ? mirrorDx : undefined
     job.draw()
     ctx.bodyDx = undefined
     if (job.body && geom.mirrorDx) wrapMirror(ctx.pages, page => before[page] ?? 0)
   }
-  // 떠 있는 표가 쪽을 넘겨 이어지면 behind/front 쪽 버퍼가 늘어난다 — 세 버퍼 중 가장 긴 쪽 수로 맞춘다
-  const total = Math.max(normal.length, behind.length, front.length)
-  ctx.pages = Array.from({ length: total }, (_, page) => [...(behind[page] ?? []), ...(normal[page] ?? []), ...(front[page] ?? [])])
+  // 떠 있는 표가 쪽을 넘겨 이어지면 쪽 버퍼가 늘어난다 — 버퍼 중 가장 긴 쪽 수로 맞춘다
+  const total = Math.max(normal.length, behind.length, front.length, story.length)
+  ctx.pages = Array.from({ length: total }, (_, page) => {
+    const own = normal[page] ?? [], at = bodyStart[page] ?? own.length
+    return [...(behind[page] ?? []), ...own.slice(0, at), ...(story[page] ?? []), ...own.slice(at), ...(front[page] ?? [])]
+  })
   // 다음 구역은 이 구역 마지막 쪽 번호 다음부터 센다(새 번호 컨트롤이 없으면)
   ctxBase.pageNumBase = numbering.numberOf(total - 1)
   ctxBase.pageNumDecl = numbering.decls[numbering.decls.length - 1]

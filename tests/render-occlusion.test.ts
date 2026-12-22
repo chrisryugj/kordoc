@@ -41,11 +41,12 @@ for (const [name, opts] of [["gradient", { fill: gradient }], ["image brush", { 
     }
   })
 }
-test("master page and header front objects participate in page painting", async () => {
-  for (const input of [
-    await occlusionFixture([cachedPara(photo(), 1600)], { master: cachedPara(cover()) }),
-    await occlusionFixture([cachedPara(`<hp:ctrl><hp:header applyPageType="BOTH"><hp:subList>${cachedPara(cover())}</hp:subList></hp:header></hp:ctrl>`, 800), cachedPara(photo(), 1600)]),
-  ]) assert.deepEqual(await redPixels(input), [0])
+test("master page front objects cover the body, header front objects stay under it", async () => {
+  assert.deepEqual(await redPixels(await occlusionFixture([cachedPara(photo(), 1600)], { master: cachedPara(cover()) })), [0])
+  // 한컴 PDF 는 머리말·꼬리말을 글 앞 개체까지 본문보다 먼저 그린다(hwpctl 14쪽 꼬리말 띠, svg_picture_repro 2·3쪽 머리말 그림, exam_social)
+  const header = await occlusionFixture([cachedPara(`<hp:ctrl><hp:header applyPageType="BOTH"><hp:subList>${cachedPara(cover())}</hp:subList></hp:header></hp:ctrl>`, 800), cachedPara(photo(), 1600)])
+  assert.deepEqual(await redPixels(header), await redPixels(await occlusionFixture([cachedPara("", 800), cachedPara(photo(), 1600)])))
+  assert.ok((await redPixels(header))[0] > 1000)
 })
 test("uncached decoration objects keep their declared PAPER anchor without reflow", async () => {
   const uncached = cachedPara(cover()).replace(/<hp:linesegarray>.*?<\/hp:linesegarray>/, "")
