@@ -30,7 +30,28 @@ async function pages(v: number): Promise<string[][]> {
   return [...r.pageSvgs.values()].map(s => ["가나", "다음"].filter(t => s.includes(t)))
 }
 
+/** 본문 대부분을 채우는 다시 짤 앞글 뒤, 쪽 아래 붙임 위아래 배치 표(30000, 결재란 꼴)가 든 "다음" 끝 문단을 3200 에 저장. 쪽마다 든 글 */
+async function bottomTablePages(): Promise<string[][]> {
+  // 앞글은 본문 48000 쯤까지(서른 줄), 표 위(40000) 아래다
+  const p0 = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${secPr}<hp:t>${long.repeat(8)}</hp:t></hp:run></hp:p>`
+  const cell =`<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>결재</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="19000"/></hp:linesegarray></hp:p></hp:subList>` +
+    `<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="19000" height="30000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
+  const tbl = `<hp:tbl id="5" textWrap="TOP_AND_BOTTOM" pageBreak="NONE" rowCnt="1" colCnt="1"><hp:sz width="19000" height="30000"/>` +
+    `<hp:pos treatAsChar="0" flowWithText="0" vertRelTo="PAGE" horzRelTo="PAGE" vertAlign="BOTTOM" horzAlign="LEFT" vertOffset="0" horzOffset="500"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr>${cell}</hp:tr></hp:tbl>`
+  const p1 = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}<hp:t>다음</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="3200" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="19000"/></hp:linesegarray></hp:p>`
+  const z = new JSZip()
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", `<hs:sec ${ns}>${p0}${p1}</hs:sec>`)
+  const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))
+  return [...r.pageSvgs.values()].map(s => ["가나", "다음", "결재"].filter(t => s.includes(t)))
+}
+
 describe("render: 다시 짠 문단 뒤 낡은 저장 줄", () => {
+  // 옮긴 문단이 쪽 아래 붙임 개체 위에 들지 않으면 같은 쪽이 아니다: 종전대로 저장 자리(되돌림)로 두어 쪽 프리패스가 개체와 함께 다음 쪽으로 보낸다
+  // (아차산메아리 게재 요청 공문: 다시 짠 본문 끝이 쪽 아래쪽인데 3200 대에 저장된 끝 문단을 그 아래로 옮겨, 쪽 아래 결재란 표가 "붙임" 줄 위에 겹쳤다)
+  it("쪽 아래 붙임 개체 위에 들지 않으면 옮기지 않고 다음 쪽", async () => {
+    assert.deepEqual(await bottomTablePages(), [["가나"], ["다음", "결재"]])
+  })
+
   it("다시 짠 끝보다 2000 넘게 위에 저장됐어도 본문 맨 위 근처가 아니면 같은 쪽", async () => {
     assert.deepEqual(await pages(3200), [["가나", "다음"]])
   })

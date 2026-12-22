@@ -321,8 +321,14 @@ function reflowBlockFlow(
         const mono = vs.every((v, i) => i === 0 || v >= vs[i - 1])
         // 다시 짠 끝보다 크게 위라도 옛 자리가 본문 맨 위 근처가 아니고 다시 짠 문단이 시작한 자리보다 아래면 같은 쪽이다. 다시 짠 끝 아래로 옮긴다
         // (rhwp issue8282 tac_picture_square_textbox_left_overlap 한컴 2020 PDF 1쪽: 여섯 줄로 다시 짠 문단 끝 13047, 두 줄 적게 센 "다음 문단" 저장 9847.
-        // 쪽 넘김으로 읽어 2쪽이었다)
-        if (prevReflowed) { const d = startV - v0; cacheShift = mono && v0 > 0 && (d <= STALE_CACHE_SHIFT || (v0 >= STALE_TOP_V && v0 >= reflowRunTop)) ? d : 0 }
+        // 쪽 넘김으로 읽어 2쪽이었다). 쪽 아래 붙임 위아래 배치 개체(결재란 꼴)가 든 문단은 옮긴 자리가 그 개체 위에 들 때만이다. 안 들면 저장 자리
+        // (되돌림)로 두어 쪽 프리패스가 개체와 함께 다음 쪽으로 보낸다(아차산메아리 게재 요청 공문: 쪽 아래쪽까지 다시 짠 본문 뒤 18380 에 저장된 끝 문단을
+        // 그 아래로 옮겨 쪽 아래 결재란 표 27207 이 "붙임" 줄 위에 겹쳤다)
+        if (prevReflowed) {
+          const d = startV - v0, reserve = bodyH > 0 ? pageBottomReserve(p) : 0, last = segs[segs.length - 1]
+          const fitsReserve = reserve <= 0 || !last || startV + vs[vs.length - 1] - v0 + num(last, "vertsize") + num(last, "spacing") <= bodyH - reserve
+          cacheShift = mono && v0 > 0 && (d <= STALE_CACHE_SHIFT || (v0 >= STALE_TOP_V && v0 >= reflowRunTop && fitsReserve)) ? d : 0
+        }
         else if (cacheShift && (!mono || v0 < lastStored)) cacheShift = 0
         if (segs.length) lastStored = vs[vs.length - 1] + num(segs[segs.length - 1], "vertsize")
         if (cacheShift) shiftParaVert(p, cacheShift)
