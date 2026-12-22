@@ -532,7 +532,9 @@ export function renderSectionToPages(
             if (!localCols && segK === 0 && pagesOf.every(q => q === pagesOf[0]) && (m0.objs.some(q => q.inline) || m0.chars.some(c => c.ch.trim() !== ""))) {
               ownFloats.push({ el: o.el, page: pagesOf[0] + (stackF?.page ?? 0), y: ty })
               if (!ownEnd || pg > ownEnd.page || (pg === ownEnd.page && y > ownEnd.y)) ownEnd = { page: pg, y }
-              if ((stackF ? stackF.page === 0 : span.firstPage === 0) && span.pages > 0 && !below && !linePushedBy(o, segV, pTop) && ty - MT < segV + num(segEls[0], "textheight") - 100) lineCovered = true
+              // 줄을 덮은 표가 앵커 쪽에서 끝나도 그 아래 쌓인 제 표가 다음 쪽으로 가면 줄은 표들 뒤다. 아래 옮기기는 표들 끝 쪽(ownEnd)이 앵커 쪽 뒤일 때만
+              // (rhwp issue6946 44529 한컴 2020 PDF 7~9쪽: 신고서 앞쪽 표 67751 이 7쪽, 쌓인 뒤쪽 표가 8쪽, 줄 0 의 글자처럼 놓은 명령서 표는 9쪽)
+              if ((stackF ? stackF.page === 0 : span.firstPage === 0) && !below && !linePushedBy(o, segV, pTop) && ty - MT < segV + num(segEls[0], "textheight") - 100) lineCovered = true
             }
           }
           // 앵커 쪽에 못 들어 다음 쪽으로 간 위아래 배치 표가 놓인 쪽에 그 문단의 다음 줄이 되감겨 저장됐고 표 끝 아래에 그 줄이 들지 않으면 그 줄부터
