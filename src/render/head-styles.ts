@@ -7,8 +7,10 @@ import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
 import { isRealStrikeShape } from "../hwpx/styles.js"
 import { nameTable } from "../shared/name-table.js"
 
+/** 글꼴 항목이 한컴 HFT 글꼴. "drawn" 은 찍을 때만이다(같은 이름의 HFT 가 대체로 적힌 TTF 항목, collectHangulFonts) */
+type HftUse = true | "drawn"
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
-export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
+export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: HftUse; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
 
 export interface RenderCharStyle {
   /** 글자 크기 (1/100pt — 1000 = 10pt) */
@@ -35,7 +37,7 @@ export interface RenderCharStyle {
   japanese?: RenderLangStyle
   symbol?: RenderLangStyle
   /** 한글 글꼴 항목이 한컴 HFT 글꼴(fontface font type="HFT") — 같은 이름의 TTF 와 조판이 다를 수 있다 */
-  hft?: boolean
+  hft?: HftUse
   /** 빈칸을 글꼴의 빈칸 폭으로 잰다(charPr useFontSpace="1") — 아니면 반각 */
   fontSpace?: boolean
   /** 커닝을 켠 글자 모양(charPr useKerning="1") */
@@ -347,7 +349,7 @@ function effectOf(el: Element): Pick<RenderCharStyle, "shadow" | "relief" | "out
 }
 
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
-function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>, substKoPub = false, kopubFallback?: string): Map<string, string> {
+function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Map<string, HftUse>, substKoPub = false, kopubFallback?: string): Map<string, string> {
   const map = new Map<string, string>()
   const findFaces = (el: Element, depth: number): Element | null => {
     if (depth > 24) return null
@@ -389,15 +391,18 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     // prism-1351000-202000035 의 나눔명조 12개 가운데 3, 12). 글꼴이 있는 PC 도 대체 글꼴을 적으므로 다른 글꼴은 그대로 둔다(모두 바꾸면 20,408 → 8,088)
     // KoPub 글꼴이 없는 PC 에서 작성·인쇄한 문서는 대체 글꼴로 조판됐다 — 렌더가 저장 줄 나눔으로 판정해 substKoPub 를 켠다(kopubSubstituted)
     // 영문 이름으로 적힌 한양 HFT 항목(HY Sinmyeongjo·HY Junggothic …)은 대체 글꼴 칸에 한글 이름이 있다(rhwp issue10520 1312000-201400067)
+    const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined, sf = sub?.getAttribute("face")
+    // 같은 이름의 HFT 가 대체로 적힌 TTF 항목(휴먼명조·휴먼고딕)은 저장한 PC 에 그 TTF 가 없어 한컴이 HFT 로 찍는다. 저장한 판과 한컴 PDF 를 만든 판이
+    // 같은 문서 56개 가운데 54개의 진하게 글자가 폭 1.05em 이다(대체 글꼴이 다른 TTF 항목은 51개 모두 1em. 보도자료 156776048 3쪽). 저장된 줄에는 TTF 가
+    // 있는 PC 에서 짠 것이 섞여 있어(여러 줄 문단 639개 가운데 줄 시작이 맞는 것 1em 508, 1.05em 555) 줄 나눔은 TTF 폭 그대로 둔다
+    const drawn = type === "TTF" && face === sf && sub?.getAttribute("type") === "HFT"
     if (face && (type === "TTF" ? /^(한양|가는둥근제목체|나눔명조|하이텔)/.test(face) || (substKoPub && /^KoPub/.test(face)) : type === "HFT" && /^HY [A-Z]/.test(face))) {
-      const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined
-      const sf = sub?.getAttribute("face")
       if (sf) { face = sf; type = sub!.getAttribute("type") }
       // 대체 글꼴 항목이 없는 KoPub 은 호출부가 준 기본 대체 글꼴(kopubFallback)로
       else if (kopubFallback && /^KoPub/.test(face)) face = kopubFallback
     }
     if (id != null && face) map.set(id, face)
-    if (id != null && hftIds && type === "HFT") hftIds.add(id)
+    if (id != null && hftIds && (type === "HFT" || drawn)) hftIds.set(id, type === "HFT" || "drawn")
   }
   return map
 }
@@ -547,11 +552,11 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   /** 바탕글(첫 스타일)의 글자 모양. 글자 모양은 문단 모양보다 앞에 적힌다 */
   const baseChar = findDeep(root, "style")?.getAttribute("charPrIDRef") ?? ""
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
-  const hftHangul = new Set<string>(), hftLatin = new Set<string>()
+  const hftHangul = new Map<string, HftUse>(), hftLatin = new Map<string, HftUse>()
   const sk = !!opts?.substKoPub, fb = opts?.kopubFallback
   const hangulFonts = collectHangulFonts(root, "HANGUL", hftHangul, sk, fb)
   const latinFonts = collectHangulFonts(root, "LATIN", hftLatin, sk, fb)
-  const hftHanja = new Set<string>(), hftJapanese = new Set<string>(), hftSymbol = new Set<string>()
+  const hftHanja = new Map<string, HftUse>(), hftJapanese = new Map<string, HftUse>(), hftSymbol = new Map<string, HftUse>()
   const langFonts = { hanja: [collectHangulFonts(root, "HANJA", hftHanja, sk, fb), hftHanja], japanese: [collectHangulFonts(root, "JAPANESE", hftJapanese, sk, fb), hftJapanese], symbol: [collectHangulFonts(root, "SYMBOL", hftSymbol, sk, fb), hftSymbol] } as const
   // 탭 정의 — 문단의 tabPrIDRef 는 워크가 끝난 뒤 해석(순서 무관)
   const autoTabPr = new Set<string>()
@@ -581,18 +586,18 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         // "Bundesverfassungsgerichts" 125.15pt = 한컴바탕 12524. 한글 칸 함초롬바탕 13240 으로 재 줄마다 낱말이 일찍 넘어갔다.
         // 영문 목록 없는 합성 문서 PDF 40건 모두 영문이 Haansoft Batang)
         const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "") ?? (latinFonts.size === 0 && hangulFonts.size > 0 ? "한컴바탕" : undefined)
-        const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
+        const latinHft = hftLatin.get(fontRef?.getAttribute("latin") ?? "")
         const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
         const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
-        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
+        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: latinHft } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
         const rel = num(relEl, "hangul", 100)
-        const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.has(fontRef?.getAttribute("hangul") ?? "")
+        const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.get(fontRef?.getAttribute("hangul") ?? "")
         // 한자·일어·기호 칸 — 한글 칸과 다를 때만(글꼴 칸이 목록에 없으면 한글 칸 글꼴)
         const langs: Partial<Record<"hanja" | "japanese" | "symbol", RenderLangStyle>> = {}
         for (const lang of ["hanja", "japanese", "symbol"] as const) {
-          const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang]
-          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
-          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
+          const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang], hft = fonts.has(ref) ? hfts.get(ref) : hangulHft
+          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...(hft ? { hft } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
+          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
         }
         styles.charPr.set(id, {
           // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
@@ -612,7 +617,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           // 흰 음영은 흰 바탕에서 보이지 않고 색 칸 위에서만 흰 상자가 된다 — 확인 전이라 그리지 않는다
           ...(shadeColor && /^#[0-9A-Fa-f]{6}$/.test(shadeColor) && shadeColor.toUpperCase() !== "#FFFFFF" ? { shade: shadeColor } : {}),
           ...(el.getAttribute("borderFillIDRef") ? { borderFill: el.getAttribute("borderFillIDRef")! } : {}),
-          ...(hftHangul.has(fontRef?.getAttribute("hangul") ?? "") ? { hft: true } : {}),
+          ...(hangulHft ? { hft: hangulHft } : {}),
           ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel || (latin.offset ?? 0) !== offset ? { latin } : {}),
           ...langs,
           ...(el.getAttribute("useFontSpace") === "1" ? { fontSpace: true } : {}),

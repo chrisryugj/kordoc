@@ -72,7 +72,8 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
     const em = nbspEm(face0), b = hancomEmWidth(em, h, ratio, 0), w = hancomEmWidth(em, h, ratio, spacing)
     return { w, sp: w - b }
   }
-  const boldFace = !space && st.bold && (L ? L.hft : st.hft) && face0 && fontHasGlyph(`${face0} Bold`, cp) ? `${face0} Bold` : undefined
+  const use = L ? L.hft : st.hft, hft = use === true || (drawn && !!use)
+  const boldFace = !space && st.bold && hft && face0 && fontHasGlyph(`${face0} Bold`, cp) ? `${face0} Bold` : undefined
   // 한글 2024 이전 판은 일부 기호 폭이 2024 와 다르다(BEFORE_2024_WIDTH) — 그 폭(em×1000)으로 잰다
   // 2024 새 빌드는 휴먼명조 ‘ ’ 도 같은 폭 312(한컴 저장본: 2024 3901 저장 휴먼명조 문단 — 종전 216·588 이면 ‘강력’ 줄이 한 글자 일찍 끊긴다)
   // 휴먼명조 ‧(U+2027)은 2024 초기 빌드(“ ” 반각 전, 3901 미만)도 옛 폭 0.173em(한컴 저장본: 2024 빌드 2725 문단이 그 폭으로 한 줄)
@@ -95,7 +96,7 @@ export function glyphWidth(ch: string, st: RenderCharStyle, fallback = true, dra
       return { w: b + s, sp: s }
     }
   }
-  const bAdd = !space && st.bold && !boldFace && !lentToHft(cp, face1) ? syntheticBoldEm(L?.face ?? st.face, L ? L.hft : st.hft) : 0
+  const bAdd = !space && st.bold && !boldFace && !lentToHft(cp, face1) ? syntheticBoldEm(L?.face ?? st.face, hft) : 0
   if (oldEm !== undefined) {
     const b0 = hancomEmWidth(oldEm + bAdd, h, ratio, 0), w0 = spacing ? hancomEmWidth(oldEm + bAdd, h, ratio, spacing) : b0
     return drawn ? { w: w0, sp: w0 - b0, odd: oldEm + bAdd - rasterEm(ch, face0) } : { w: w0, sp: w0 - b0 }

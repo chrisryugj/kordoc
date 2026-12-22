@@ -157,7 +157,7 @@ export const partFamily = (p: TextPart, st: RenderCharStyle): string | undefined
 /** 진하게 HFT 글자마다 폭에 더한 획 넓힌 몫(em×1000). 굵은 폭표로 잰 글자에는 없다 */
 function boldWiden(p: TextPart, st: RenderCharStyle): number {
   const { face, hft } = p.lang ?? st, own = p.chars - p.spaces
-  return st.bold && own > 0 ? Math.max(0, Math.min(syntheticBoldEm(face, hft), (p.odd ?? 0) / own)) : 0
+  return st.bold && own > 0 ? Math.max(0, Math.min(syntheticBoldEm(face, !!hft), (p.odd ?? 0) / own)) : 0
 }
 
 /** 그림자·양각의 거리를 재는 높이 ÷ 글자 크기. 줄 높이(ascent + descent)가 1em 인 글꼴은 1 이고, 넘으면 넘는 몫을 두 번 더한 값이다. 한컴 PDF:

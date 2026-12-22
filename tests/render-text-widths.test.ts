@@ -116,6 +116,29 @@ describe("render: 영문 이름으로 적힌 글꼴과 폭표가 없던 글꼴",
     // 그 글꼴이 있는 PC 도 대체 글꼴을 적는다: 이 글꼴들의 저장된 줄은 제 폭이라야 맞는다
     for (const face of ["휴먼명조", "나눔고딕", "Pretendard"]) assert.equal(st(face, "한컴바탕").face, face)
   })
+  it("같은 이름의 HFT 가 대체로 적힌 TTF 글꼴의 진하게 글자는 찍을 때만 HFT 폭이다(보도자료 156776048 3쪽 한컴 PDF 의 휴먼명조 1.05em)", () => {
+    const st = (face: string, type: string, sub = "", subType = "HFT", bold = "<hh:bold/>"): RenderCharStyle => parseRenderStyles(`<hh:head ${ns}><hh:fontfaces>${LANGS.map(l => `<hh:fontface lang="${l.toUpperCase()}"><hh:font id="0" face="${face}" type="${type}">${sub && `<hh:substFont face="${sub}" type="${subType}"/>`}</hh:font></hh:fontface>`).join("")}</hh:fontfaces>` +
+      `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(0)}/>${bold}</hh:charPr></hh:charProperties></hh:head>`).charPr.get("0")!
+    const TEXT = "가나1b※", widths = (s: RenderCharStyle, of: typeof drawnWidth): number[] => [...TEXT].map(ch => of(ch, s).w), xs = (s: RenderCharStyle): number[] => textParts("가1나.다", s).flatMap(p => rasterXs(p, s))
+    for (const face of ["휴먼명조", "휴먼고딕", "HCI Poppy"]) {
+      const hft = st(face, "HFT"), ttf = st(face, "TTF"), same = st(face, "TTF", face)
+      assert.notDeepEqual(widths(hft, drawnWidth), widths(ttf, drawnWidth), face)
+      assert.deepEqual([widths(same, drawnWidth), xs(same)], [widths(hft, drawnWidth), xs(hft)], face)
+      // 저장된 줄은 TTF 가 있는 PC 에서 짠 것이 섞여 있다: 다시 짜는 폭은 그대로
+      assert.deepEqual(widths(same, glyphWidth), widths(ttf, glyphWidth), face)
+      // 다른 글꼴이나 TTF 가 대체로 적힌 항목은 그 글꼴이 있는 PC 도 적는다. 보통 굵기는 두 글꼴의 폭이 같다
+      for (const s of [st(face, "TTF", "한양신명조"), st(face, "TTF", face, "TTF")]) assert.deepEqual(widths(s, drawnWidth), widths(ttf, drawnWidth), face)
+      assert.deepEqual(widths(st(face, "TTF", face, "HFT", ""), drawnWidth), widths(st(face, "TTF", "", "", ""), drawnWidth), face)
+    }
+    // 언어 칸마다 제 글꼴 항목대로다: 한글·영문은 그런 TTF, 한자는 HFT, 기호는 대체 글꼴이 없는 TTF
+    const entry = (id: number, face: string, type: string, sub = false): string => `<hh:font id="${id}" face="${face}" type="${type}">${sub ? `<hh:substFont face="${face}" type="HFT"/>` : ""}</hh:font>`
+    const mixed = parseRenderStyles(`<hh:head ${ns}><hh:fontfaces>${LANGS.map(l => `<hh:fontface lang="${l.toUpperCase()}">${entry(0, "휴먼명조", "TTF", true)}${entry(1, "휴먼명조", "TTF")}${entry(2, "휴먼명조", "HFT")}${entry(3, "HCI Poppy", "TTF", true)}</hh:fontface>`).join("")}</hh:fontfaces>` +
+      `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef ${all(1).replace('hangul="1" latin="1" hanja="1"', 'hangul="0" latin="3" hanja="2"')}/><hh:bold/></hh:charPr></hh:charProperties></hh:head>`).charPr.get("0")!
+    for (const [ch, face, drawnWide, laidWide] of [["가", "휴먼명조", true, false], ["b", "HCI Poppy", true, false], ["漢", "휴먼명조", true, true], ["※", "휴먼명조", false, false]] as const) {
+      const plain = glyphWidth(ch, st(face, "TTF")).w
+      assert.deepEqual([drawnWidth(ch, mixed).w > plain, glyphWidth(ch, mixed).w > plain], [drawnWide, laidWide], ch)
+    }
+  })
   it("HY 글꼴의 영문 이름은 한글 이름을 바로 뒤에 두고, 새굴림이 없으면 굴림으로 그린다", () => {
     for (const [en, ko] of SAME.filter(([en]) => /^HY/.test(en))) assert.ok(hwpFaceToCssStack(en).replace(/'/g, "").startsWith(`${en},${ko},`), hwpFaceToCssStack(en))
     for (const face of ["새굴림", "New Gulim"]) assert.match(hwpFaceToCssStack(face), /^'New Gulim','새굴림','Gulim','굴림',/)
