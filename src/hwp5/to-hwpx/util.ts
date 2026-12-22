@@ -34,6 +34,7 @@ export class Cur {
   i16(): number { const v = this.u16(); return v > 32767 ? v - 65536 : v }
   u32(): number { const v = this.o + 4 <= this.d.length ? this.d.readUInt32LE(this.o) : 0; this.o += 4; return v }
   i32(): number { return this.u32() | 0 }
+  f32(): number { const v = this.o + 4 <= this.d.length ? this.d.readFloatLE(this.o) : 0; this.o += 4; return v }
   /** WORD 글자 수 + UTF-16LE 글 */
   str(): string {
     const n = this.u16()
