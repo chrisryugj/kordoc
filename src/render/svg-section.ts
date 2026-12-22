@@ -396,6 +396,21 @@ export function renderSectionToPages(
               continue
             }
           }
+          // 구역 끝 문단의 문단 기준·위 정렬·쪽 영역 안(flowWithText 1) 글 앞으로·글 뒤로 개체와 위아래 배치 도형(그림·표 밖)도 본문 아래 끝을 넘으면
+          // 개체만 다음 쪽 본문 맨 위다. 앵커 문단 글은 제자리(rhwp issue8660 한컴 2020 PDF: 30줄 뒤 마지막 문단 "ANCHOR" 줄 48000 에 오프셋 15770 으로
+          // 앵커한 글 앞으로 그림 2067 이 본문 65762 를 75 넘자 그림만 2쪽 맨 위, 15695 로 꼭 맞으면 1쪽. 같은 자리 위아래 배치 사각형도 2쪽 맨 위.
+          // 쪽 영역 제한을 끈 그림은 넘쳐도 1쪽)
+          if (!o.inline && o.tag !== "tbl" && p === topPs[topPs.length - 1] && !findChildByLocalName(o.el, "caption") &&
+            (wrapO === "IN_FRONT_OF_TEXT" || wrapO === "BEHIND_TEXT" || (wrapO === "TOP_AND_BOTTOM" && o.tag !== "pic"))) {
+            const omP = findChildByLocalName(o.el, "outMargin"), vo = paraVertOffset(posO), v0 = num(segEls[0], "vertpos")
+            const need = num(omP, "top") + o.height + num(omP, "bottom")
+            if (posO?.getAttribute("vertRelTo") === "PARA" && (posO.getAttribute("vertAlign") ?? "TOP") === "TOP" && posO.getAttribute("flowWithText") === "1"
+              && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H) {
+              backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(omP, "top") })
+              floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
+              continue
+            }
+          }
           // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
           // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)
           if (o.tag === "pic" && !o.inline && p === topPs[topPs.length - 1] && !m0.chars.some(c => c.ch.trim() !== "")) {
