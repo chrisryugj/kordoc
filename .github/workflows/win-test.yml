@@ -18,3 +18,18 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm test
+  # 관리자 권한도 개발자 모드도 없는 계정처럼 링크 만들기를 막고
+  no-symlink:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - shell: bash
+        run: node --import ./bench/no-symlink.mjs --import tsx --test $(grep -l symlink tests/*.test.ts)
