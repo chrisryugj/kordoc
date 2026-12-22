@@ -117,7 +117,7 @@ public final class ParseResult {
         return List.copyOf(pages);
     }
 
-    /** OCR 경로가 읽은 페이지 래스터 ({@code pageImages(true)}·{@code pageImages("webp")}, PDF·이미지 입력). 쪽 번호 순, 옵션을 안 줬으면 빈 목록 */
+    /** OCR을 꺼도 내보낼 수 있는 쪽 그림 ({@code pageImages(true)}·{@code pageImages("webp")}·{@code pageImages("watermark-reduced")}, PDF·이미지 입력). 쪽 번호 순, 옵션을 안 줬으면 빈 목록 */
     public List<PageImage> pageImages() {
         List<PageImage> out = new ArrayList<>();
         for (JsonNode p : raw.path("pageImages")) out.add(new PageImage(p.path("pageNumber").asInt(), p.path("width").asInt(), p.path("height").asInt(), new Image(p, assetsDir)));

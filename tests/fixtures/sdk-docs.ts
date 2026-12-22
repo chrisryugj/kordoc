@@ -169,6 +169,12 @@ export async function scanFixtures(): Promise<{ png: Buffer; pdf: Buffer } | nul
   }
 }
 
+async function watermarkedScan(): Promise<Buffer> {
+  const sharp = (await import("sharp")).default
+  const svg = SCAN_SVG.replace("<text", '<path d="M180 230L380 30" stroke="#c4c4c4" stroke-width="12"/><text')
+  return sharp(Buffer.from(svg)).png().toBuffer()
+}
+
 /** 내장 OCR 대조 — 모델이 캐시에 있을 때만(CI 는 모델이 없어 빠진다). 로컬 rec 파일 옵션까지 SDK 를 지나게 캐시의 rec 를 그 SHA-256 으로 준다 */
 async function ocrCases(): Promise<typeof SDK_CASES> {
   if (!(await ocrModelsCached())) return []
@@ -179,6 +185,7 @@ async function ocrCases(): Promise<typeof SDK_CASES> {
   return [
     { name: "pdf-ocr-lines", file: "스캔 문서.pdf", build: () => scan.pdf,
       options: { ocr: true, ocrLines: "all", ocrDet: "mobile", ocrDetLongSide: 1280, ocrRec: { path: rec, sha256 } } },
+    { name: "image-ocr-watermark", file: "워터마크.png", build: watermarkedScan, options: { ocr: true, ocrWatermark: true, ocrLines: true } },
     { name: "image-ocr-lines", file: "스캔 그림.png", build: () => scan.png, options: { ocrLines: true } },
     { name: "image-ocr-candidates", file: "스캔 그림.png", build: () => scan.png, options: { ocrLines: "all", ocrLineCandidates: 3 } },
     { name: "image-ocr-chars", file: "스캔 그림.png", build: () => scan.png, options: { ocrLines: "all", ocrChars: 3 } },
@@ -194,6 +201,7 @@ async function pageImageCases(): Promise<typeof SDK_CASES> {
   try { await import("sharp"); await import("@hyzyla/pdfium") } catch { return [] }
   return [
     { name: "image-page-images", file: "페이지.bmp", build: tinyBmp, options: { ocr: false, pageImages: true } },
+    { name: "image-watermark-reduced", file: "워터마크.png", build: watermarkedScan, options: { ocr: false, pageImages: "watermark-reduced" } },
     { name: "pdf-page-images-webp", file: "페이지.pdf", build: () => textPdf([[300, 300], [200, 100]]), options: { ocr: false, pageImages: "webp" } },
   ]
 }

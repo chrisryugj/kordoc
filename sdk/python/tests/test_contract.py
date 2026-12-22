@@ -22,7 +22,7 @@ def test_requests_match_fixture() -> None:
     assert parse_request(2, "/abs/문서.hwpx", {"table_format": "gfm", "ocr": False}) == reqs[1]
     assert parse_request(3, "/abs/doc.docx", {}, image_transport="files", assets_dir="/abs/assets") == reqs[2]
     assert parse_request(4, "/abs/scan.pdf", {
-        "ocr": True, "ocr_lines": "all", "ocr_det": "server", "ocr_det_long_side": 1920,
+        "ocr": True, "ocr_watermark": True, "ocr_lines": "all", "ocr_det": "server", "ocr_det_long_side": 1920,
         "ocr_rec": OcrModelFile("/abs/models/rec.onnx", "a" * 64)}) == reqs[3]
     # 손글씨 rec 프리셋은 문자열 그대로(경로로 바꾸지 않는다)
     assert parse_request(5, "/abs/수기 신청서.pdf", {"ocr": True, "ocr_rec": "handwriting"}) == reqs[4]
@@ -30,6 +30,7 @@ def test_requests_match_fixture() -> None:
     assert parse_request(7, "/abs/scan.pdf", {"page_images": "webp"}, image_transport="files", assets_dir="/abs/assets") == reqs[6]
     assert parse_request(8, "/abs/scan.pdf", {"ocr": True, "ocr_lines": "all", "ocr_line_candidates": 3}) == reqs[7]
     assert parse_request(9, "/abs/scan.pdf", {"ocr": True, "ocr_lines": "all", "ocr_chars": 2}) == reqs[8]
+    assert parse_request(10, "/abs/scan.pdf", {"ocr": False, "page_images": "watermark-reduced"}) == reqs[9]
 
 
 def test_option_names_cover_worker_allowlist() -> None:

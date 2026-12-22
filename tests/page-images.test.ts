@@ -63,11 +63,13 @@ describe("pageImages 옵션 값", () => {
     assert.match(direct.success ? "" : direct.error, /pageImages.*"jpeg"/)
     assert.throws(() => toParseOptions({ pageImages: "gif" }, "/x"), (e: unknown) => e instanceof WorkerProtocolError && e.code === "INVALID_OPTIONS")
     assert.deepEqual(toParseOptions({ pageImages: "webp" }, "/x"), { filePath: "/x", pageImages: "webp" })
+    assert.deepEqual(toParseOptions({ pageImages: "watermark-reduced" }, "/x"), { filePath: "/x", pageImages: "watermark-reduced" })
   })
 
   it("CLI 플래그 → ParseOptions (형식은 받은 글 그대로 넘겨 parse() 가 거부)", () => {
     assert.deepEqual(cliOcrEngineOptions({}), {})
     assert.deepEqual(cliOcrEngineOptions({ pageImages: "webp" }), { pageImages: "webp" })
+    assert.deepEqual(cliOcrEngineOptions({ pageImages: "watermark-reduced" }), { pageImages: "watermark-reduced" })
     assert.match(validateOcrOptions(cliOcrEngineOptions({ pageImages: "gif" })) ?? "", /pageImages.*"gif"/)
   })
 })

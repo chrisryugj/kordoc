@@ -138,7 +138,7 @@ class OcrDewarp:
 
 @dataclass(frozen=True)
 class PageImage:
-    """엔진의 OCR 경로가 읽은 페이지 래스터(``page_images``). ``OcrPageLines`` 좌표가 가리키는 이미지이고 바이트는 ``image.read()``."""
+    """PDF·이미지에서 내보낸 쪽 그림. 내장 OCR의 ``OcrPageLines``와 같은 좌표를 쓰며 바이트는 ``image.read()``로 읽는다."""
 
     page_number: int
     width: int
@@ -203,7 +203,7 @@ class ParseResult:
 
     @property
     def page_images(self) -> list[PageImage]:
-        """OCR 경로가 읽은 페이지 래스터(``page_images=True``·``"png"``·``"webp"``, PDF·이미지 입력). 쪽 번호 순, 옵션을 안 줬으면 빈 목록."""
+        """OCR을 꺼도 내보낼 수 있는 쪽 그림(``page_images=True``·``"png"``·``"webp"``·``"watermark-reduced"``, PDF·이미지 입력). 쪽 번호 순, 옵션을 안 줬으면 빈 목록."""
         return [PageImage(p["pageNumber"], p["width"], p["height"], Image(p, self.assets_dir)) for p in self.raw.get("pageImages") or []]
 
     @property

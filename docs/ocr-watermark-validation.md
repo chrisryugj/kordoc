@@ -9,6 +9,13 @@
 | 외부 OCR로 읽기 | `{ ocr: provider, ocrWatermark: true }` | 전체 쪽을 보정하면 외부 함수가 PNG를 받는다. 쪽 안의 개별 그림 영역은 제외한다. |
 | 본문과 보정 그림을 함께 받기 | `{ ocr: true, ocrWatermark: true, pageImages: "watermark-reduced" }` | OCR이 기울기를 바로잡은 경우 그 좌표계에서 보정 PNG를 만든다. |
 
+CLI에서 OCR을 확실히 끄려면 `--ocr-mode off`를 지정한다. 쪽 그림은 JSON 결과의 `pageImages`에 담긴다.
+
+```sh
+kordoc scan.pdf --ocr-mode off --format json --page-images watermark-reduced
+kordoc scan.pdf --ocr-mode on --ocr-watermark
+```
+
 ## 적용 범위
 
 - 짧은 변이 256픽셀 이상이고 전체가 1,200만 픽셀 이하인 쪽을 검사한다. 보정 PNG는 1,200만 초과 2,400만 픽셀 이하에서도 반복된 옅은 유색 사선을 검사한다. 크기 기준은 필터가 받은 그림에 적용한다.

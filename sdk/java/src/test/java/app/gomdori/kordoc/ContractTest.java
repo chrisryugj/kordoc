@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /** 공유 wire fixture(sdk/fixtures/protocol-v2.json) — 옵션 인코딩·응답 해독. 엔진 없이 돈다 */
@@ -27,7 +29,7 @@ class ContractTest {
         assertTrue(ParseOptions.defaults().wireOptions().isEmpty(), "지정하지 않으면 키가 없다(엔진 기본값)");
         assertEquals("[1,3]", ParseOptions.builder().pages(List.of(1, 3)).build().wireOptions().get("pages").toString());
         assertEquals("force", ParseOptions.builder().ocrForce().build().wireOptions().get("ocr").asText());
-        assertEquals(reqs.get(3).get("options"), ParseOptions.builder().ocr(true).ocrLinesAll().ocrDet("server").ocrDetLongSide(1920)
+        assertEquals(reqs.get(3).get("options"), ParseOptions.builder().ocr(true).ocrWatermark(true).ocrLinesAll().ocrDet("server").ocrDetLongSide(1920)
                 .ocrRec(new OcrModelFile(Path.of("/abs/models/rec.onnx"), "a".repeat(64))).build().wireOptions());
         // 손글씨 rec 프리셋은 문자열 그대로(경로로 바꾸지 않는다)
         assertEquals(reqs.get(4).get("options"), ParseOptions.builder().ocr(true).ocrRec("handwriting").build().wireOptions());
@@ -35,6 +37,7 @@ class ContractTest {
         assertEquals(reqs.get(6).get("options"), ParseOptions.builder().pageImages("webp").build().wireOptions());
         assertEquals(reqs.get(7).get("options"), ParseOptions.builder().ocr(true).ocrLinesAll().ocrLineCandidates(3).build().wireOptions());
         assertEquals(reqs.get(8).get("options"), ParseOptions.builder().ocr(true).ocrLinesAll().ocrChars(2).build().wireOptions());
+        assertEquals(reqs.get(9).get("options"), ParseOptions.builder().ocr(false).pageImages("watermark-reduced").build().wireOptions());
         assertTrue(ParseOptions.builder().ocrChars(true).build().wireOptions().get("ocrChars").isBoolean());
     }
 
@@ -51,21 +54,31 @@ class ContractTest {
         assertThrows(NullPointerException.class, () -> new OcrModelFile(Path.of("/m/rec.onnx"), null));
     }
 
+    private static Set<String> optionKeys() throws IOException {
+        Set<String> keys = new TreeSet<>();
+        fixture().get("options").forEach(n -> keys.add(n.asText()));
+        return keys;
+    }
+
     @Test
-    void allAllowlistOptionsHaveBuilders() {
+    void allAllowlistOptionsHaveBuilders() throws IOException {
         ObjectNode all = ParseOptions.builder().tableFormat("gfm").htmlTables(false).htmlCellLinks(true).layoutTables("keep").classifyTables(true)
-                .tables(false).plain(true).scriptTags(false).removeHeaderFooter(false).dedupeRunningHeaders(true)
-                .keepTrailingEmptyCols(true).keepEmptyParagraphs(true).includeFieldPlaceholders(true).pages("1-2")
-                .images(false).inlineImages(true).qrCodes(true).charts(true).chartImages(true).imageFormat("webp").imagePlacement("flow").dropBlankImages(true).ocr(true).formulaOcr(false).password("pw")
-                .ocrLines(true).ocrDet("server").ocrDetLongSide(1920).ocrRec(new OcrModelFile(Path.of("/m/rec.onnx"), "a".repeat(64)))
+                .rowPages(true).tables(false).plain(true).scriptTags(false).removeHeaderFooter(false).dedupeRunningHeaders(true)
+                .keepTrailingEmptyCols(true).keepEmptyParagraphs(true).includeFieldPlaceholders(true).memos(true).pages("1-2").reflowPages(true)
+                .images(false).inlineImages(true).qrCodes(true).imageAlt(true).xlsxPercent(true).xlsxImages(true).pptxOrder("position")
+                .charts(true).chartImages(true).imageFormat("webp").imagePlacement("flow").dropBlankImages(true)
+                .maxImages(3).maxImageBytes(5_000_000_000L).ocr(true).formulaOcr(false).password("pw")
+                .ocrWatermark(true).ocrLines(true).ocrDet("server").ocrDetLongSide(1920).ocrRec(new OcrModelFile(Path.of("/m/rec.onnx"), "a".repeat(64)))
                 .ocrRecDict(new OcrModelFile(Path.of("/m/rec.yml"), "a".repeat(64))).pageImages("webp").ocrLineCandidates(3).ocrChars(3).build().wireOptions();
-        assertEquals(33, all.size());
+        Set<String> keys = new TreeSet<>();
+        all.fieldNames().forEachRemaining(keys::add);
+        assertEquals(optionKeys(), keys);
     }
 
     /** 빌더 메서드가 내는 wire 키 전체가 엔진 허용 목록의 사본(fixture options)과 같다. 58차 리뷰: imageAlt·xlsxPercent·pptxOrder·maxImages·maxImageBytes·memos 가 없었다 */
     @Test
     void builderOptionKeysMatchEngineAllowlist() throws Exception {
-        java.util.Set<String> keys = new java.util.TreeSet<>();
+        Set<String> keys = new TreeSet<>();
         for (java.lang.reflect.Method m : ParseOptions.Builder.class.getMethods()) {
             if (m.getDeclaringClass() != ParseOptions.Builder.class || m.getReturnType() != ParseOptions.Builder.class) continue;
             Object[] args = new Object[m.getParameterCount()];
@@ -80,9 +93,7 @@ class ContractTest {
             m.invoke(b, args);
             b.build().wireOptions().fieldNames().forEachRemaining(keys::add);
         }
-        java.util.Set<String> want = new java.util.TreeSet<>();
-        fixture().get("options").forEach(n -> want.add(n.asText()));
-        assertEquals(want, keys);
+        assertEquals(optionKeys(), keys);
         ObjectNode w = ParseOptions.builder().imageAlt(true).xlsxPercent(true).pptxOrder("position").maxImages(3).maxImageBytes(5_000_000_000L).memos(true).build().wireOptions();
         assertEquals("{\"imageAlt\":true,\"xlsxPercent\":true,\"pptxOrder\":\"position\",\"maxImages\":3,\"maxImageBytes\":5000000000,\"memos\":true}", w.toString());
     }

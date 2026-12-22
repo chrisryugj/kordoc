@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 import { parse, type ParseOptions } from "../src/index.js"
 import { encodePng } from "../src/image/transcode.js"
 import { PageImageSink } from "../src/ocr/page-images.js"
+import { cliOcrEngineOptions } from "../src/cli/convert.js"
 import { builtinOcrConfig } from "../src/ocr/pdf-ocr.js"
 import { validateOcrOptions } from "../src/ocr/options.js"
 import { rotateQuarter } from "../src/ocr/deskew.js"
@@ -528,6 +529,7 @@ describe("스캔 워터마크 전처리", () => {
   it("옵션을 켰을 때만 활성화하고 잘못된 값은 거부한다", () => {
     assert.equal(builtinOcrConfig({ ocr: true }).watermark, undefined)
     assert.equal(builtinOcrConfig({ ocrWatermark: true }).watermark, true)
+    assert.equal(cliOcrEngineOptions({ ocrWatermark: true }).ocrWatermark, true)
     assert.match(validateOcrOptions({ ocrWatermark: "on" as never })!, /ocrWatermark/)
   })
 

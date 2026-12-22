@@ -437,7 +437,7 @@ describe("toParseOptions — 허용 목록과 false·미지정 구분", () => {
       plain: true, scriptTags: false, removeHeaderFooter: false, dedupeRunningHeaders: true,
       keepTrailingEmptyCols: true, keepEmptyParagraphs: true, includeFieldPlaceholders: true,
       pages: "1-3", images: false, inlineImages: true, chartImages: true, ocr: true, formulaOcr: false, password: "pw",
-      ocrLines: "all", ocrDet: "server", ocrDetLongSide: 1920,
+      ocrWatermark: true, ocrLines: "all", ocrDet: "server", ocrDetLongSide: 1920,
       ocrRec: { path: "/m/rec.onnx", sha256: "a".repeat(64) }, ocrRecDict: { path: "/m/rec.yml", sha256: "b".repeat(64) },
       pageImages: "webp", ocrLineCandidates: 3, ocrChars: 3,
     }
