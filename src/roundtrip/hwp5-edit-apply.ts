@@ -9,7 +9,8 @@ import { textUnitStyled, fallbackPlain, tableUnitCells, hiddenCellEdits, HIDDEN_
 import { stageCellLines } from "./hwp5-cell-lines.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, planRunEdits, prepareFallback } from "./text-fallback.js"
-import { alignUnits, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateColumnTable, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
@@ -123,7 +124,8 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
   if (orig.kind === "text") {
     if (edit(fallbackPlain(orig.raw, block), fallbackPlain(edited.raw, block), range.occ, Math.max(range.total, 1), range.scope)) applied = 1
   } else {
-    const o = tableUnitCells(orig), e = tableUnitCells(edited)
+    const literal = literalMarks(orig.raw)
+    const o = tableUnitCells(orig, literal), e = tableUnitCells(edited, literal)
     if (o && e && o.length === e.length && o.every((r, i) => r.length === e[i].length)) {
       const table = ctx.tableMap.get(orig.blockIdx)
       const scope = table ? [...table.cells.values()].flatMap(c => c.paras).sort((a, b) => a.headerIdx - b.headerIdx) : range.scope
@@ -153,6 +155,9 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
 
 // ── 문단 ──
 
+/** 강제 줄바꿈 <br> 표식(비문자)과 그 묶음 */
+const BR_MARK = "\uFDD4", BR_RUN = /(?:\s*\uFDD4\s*)+/g
+
 function patchParagraph(
   block: IRBlock, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
   skip: (reason: string) => number,
@@ -164,12 +169,14 @@ function patchParagraph(
   // textUnitToPlain이 공백으로 접으므로, 본문 문단의 강제 줄바꿈은 <br>로만 표현·수정한다.
   // 연속 <br> 는 단일 \n 으로 접는다 — <br><br>(빈 줄)이 \n\n 으로 기록되면 재파싱 시
   // 한 문단이 둘로 분열돼 이후 영구 수정불가(fragment)가 되는 것을 방지 (hwp5-4)
-  const restoreBr = (s: string): string => s.replace(/(?:\s*<br\s*\/?\s*>\s*)+/gi, "\n")
+  // 원문 글자 "<br>"(\<br>)는 줄바꿈이 아니라서, 이스케이프를 풀기 전에 진짜 <br> 만 표식 글자로 바꿔 둔다
+  const styledOf = (raw: string) => textUnitStyled(raw.replace(CELL_BR, BR_MARK), block, sep)
+  const restoreBr = (s: string): string => s.replace(BR_RUN, "\n")
   // 강조 표지·첨자 태그는 걷는다(원문 PARA_TEXT 엔 없다) — 서식 비트는 새 글을 마크다운 서식대로 넣는 데 쓴다.
   // 강제 줄바꿈 문단은 마크다운이 줄바꿈을 맨 줄바꿈으로 내므로 줄을 "\n" 으로 잇는다 (HWPX patchLineBreakParagraph 와 같다)
   const sep = block.text?.includes("\n") ? "\n" : " "
-  const editedStyled = textUnitStyled(edited.raw, block, sep)
-  const origStyled = textUnitStyled(orig.raw, block, sep)
+  const editedStyled = styledOf(edited.raw)
+  const origStyled = styledOf(orig.raw)
   let newPlain = restoreBr(editedStyled.plain)
   // 원본이 다중줄인데 새 값에 줄바꿈 표기가 없으면 — soft-wrap 접힘과 줄바꿈 제거 의도를
   // 구분할 수 없어 줄바꿈 위치 보존 불가 (기존 v1 전면 가드의 정밀화)
@@ -285,7 +292,7 @@ function patchGfmCells(
 
   for (let r = 0; r < origRows.length; r++) {
     for (let c = 0; c < origRows[r].length; c++) {
-      if (origRows[r][c] === editedRows[r][c]) continue
+      if (looseRaw(origRows[r][c]) === looseRaw(editedRows[r][c])) continue
       const cellSkip = (reason: string) => {
         ctx.skipped.push({ reason, before: summarize(origRows[r][c]), after: summarize(editedRows[r][c]) })
         return 0
@@ -295,8 +302,8 @@ function patchGfmCells(
 
       // 셀 내 여러 문단은 GFM에서 <br>로 이어진다 — 분할해 각 문단과 1:1 매핑한다.
       // (단일 문단 셀도 분할 1개로 동일 경로. 문단 수가 다르면 추가/삭제이므로 미지원.)
-      const beforeParts = origRows[r][c].split(/<br\s*\/?>/i)
-      const afterParts = editedRows[r][c].split(/<br\s*\/?>/i)
+      const beforeParts = origRows[r][c].split(CELL_BR)
+      const afterParts = editedRows[r][c].split(CELL_BR)
       // 글자 모양을 못 맞춘 강조·첨자는 알린다 (applyCellEdit5 와 같다): 글도 고쳤으면 부분 적용, 강조만 바꿨으면 건너뜀
       const beforeStyled = cellStyledLines(origRows[r][c]), afterStyled = cellStyledLines(editedRows[r][c])
       const noteEmphasis = () => ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(origRows[r][c]), after: summarize(editedRows[r][c]), partial: true })
@@ -414,14 +421,15 @@ function patchHtmlCells5Raw(
     const eds = editedRows
     const sameRows = replica.length === scanTable.rows && replica.every((row, r) => row.cells.every(c => c.gridR === r))
     const key = (cells: Array<{ inner: string }>) => cells.map(c => c.inner).join("\u0001")
+    const literal = literalMarks(origRaw)
     const plan = sameRows ? rowOpsFromPairs(alignUnits(replica.map(r => key(r.cells)), eds.map(r => key(r.cells))), e => {
       const row = eds[e].cells
       if (row.length !== scanTable.cols || row.some(c => c.colSpan !== 1 || c.rowSpan !== 1)) return null
-      const lines = row.map(c => htmlCellInnerToLines(c.inner))
+      const lines = row.map(c => htmlCellInnerToLines(c.inner, literal))
       if (lines.some(l => l.hadNonText || l.lines.some(t => /!\[|\]\(/.test(t)))) return null
       // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
       return lines.map(l => l.lines.map(t => styledInline(t).plain))
-    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner).lines))) : null
+    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines))) : null
     // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
     const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook) : null
     if (n === null || !plan) return skip("표 행 추가/삭제는 미지원 (표 구조 변경)")
@@ -444,8 +452,9 @@ function patchHtmlCells5Raw(
       }
       if (oc.inner === ec.inner) continue
 
-      const origContent = htmlCellInnerToLines(oc.inner)
-      const editedContent = htmlCellInnerToLines(ec.inner)
+      const literal = literalMarks(oc.inner)
+      const origContent = htmlCellInnerToLines(oc.inner, literal)
+      const editedContent = htmlCellInnerToLines(ec.inner, literal)
       if (origContent.hadNonText || editedContent.hadNonText) {
         if (extractImgTags(oc.inner) !== extractImgTags(ec.inner)) {
           skip("셀 내 이미지 변경은 미지원")
@@ -474,7 +483,7 @@ function patchHtmlCells5Raw(
       // 텍스트 라인 변경 (중첩표/이미지 제외분) — 강조 표지는 걷는다(글자로 박히지 않게, 서식은 applyCellEdit5 가 줄마다 맞춘다)
       if (origContent.lines.join("\n") !== editedContent.lines.join("\n")) {
         const newLines = editedContent.lines.map(l => styledInline(l).plain)
-        applied += applyCellEdit5(table, scanTable, oc.gridR!, oc.gridC!, newLines, ctx, oc.inner, ec.inner, origContent.lines.length)
+        applied += applyCellEdit5(table, scanTable, oc.gridR!, oc.gridC!, newLines, ctx, origContent.lines.join("<br>"), editedContent.lines.join("<br>"), origContent.lines.length)
       }
     }
   }
@@ -608,7 +617,7 @@ function gfmCellToPlain(md: string): string | null {
   // 서식으로 못 받아 글 찾기(text-fallback)로 넘어가 "10<sup>4</sup>" 가 평문 "104" 로 들어갔다
   if (/<(?!br\s*\/?>|\/?(?:u|sup|sub)>)[a-zA-Z/]/i.test(t)) return null
   // 강조 표지(파서가 칸 글자 모양으로 단 ** · * · ~~ · <u>)는 걷고 역이스케이프한다 — PARA_TEXT 에 없는 표기
-  return t.split(/(?<!\\)<br\s*\/?>/i).map(l => styledInline(l).plain).join("\n")
+  return t.split(CELL_BR).map(l => styledInline(l).plain).join("\n")
 }
 
 // ─── 한컴 압축 스트림 꼬리 ───────────────────────────

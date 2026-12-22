@@ -8,6 +8,7 @@
  * 새 문단 줄 나눔 정보는 한글이 다시 짠다. 짝지어진 행 쌍은 돌려주어 호출자가 칸 글 고치기(종전 경로)를 한다.
  */
 import { alignUnits } from "./markdown-units.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { groupEnd, newParagraph, firstCharShape, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
 import { EMPH_SCRIPT, styledInline, trimStyled } from "./inline-edit.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
@@ -179,7 +180,7 @@ export function stageTableRows(
 ): RowsResult | null {
   if (origRows.length !== table.rows || origRows.some(r => r.length !== table.cols) || editedRows.some(r => r.length !== table.cols)) return null
   const key = (r: string[]) => r.join("\u0001")
-  const mdLines = (e: number) => editedRows[e].map(c => c.split(/<br\s*\/?>/i))
+  const mdLines = (e: number) => editedRows[e].map(c => c.split(CELL_BR))
   const plan = rowOpsFromPairs(alignUnits(origRows.map(key), editedRows.map(key)), e => {
     const lines = mdLines(e).map(ls => ls.map(l => toPlain(l)))
     return lines.some(ls => ls.some(l => l === null)) ? null : lines as string[][]

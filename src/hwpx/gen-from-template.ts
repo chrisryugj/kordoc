@@ -25,6 +25,7 @@ import { cleanPastedMarkdown } from "./paste-clean.js"
 import { computeColWidths, colRoles, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
 import { claimTableRows, fitGfmRows, noteFoldedCells, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
 import { MAX_COLS } from "../table/builder.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { escapeTextXml } from "./gen-ids.js"
 import { parseHtmlTable, htmlCellInnerToLines } from "../roundtrip/markdown-units.js"
@@ -80,7 +81,7 @@ function gridFromRows(rows: string[][]): Grid {
   const colCnt = maxOf(rows.map((r) => r.length), 1)
   const cells: GCell[] = []
   rows.forEach((row, r) => {
-    for (let c = 0; c < colCnt; c++) cells.push({ r, c, rs: 1, cs: 1, lines: (row[c] ?? "").split(/<br\s*\/?>/i).map((l) => plainInline(l.trim())) })
+    for (let c = 0; c < colCnt; c++) cells.push({ r, c, rs: 1, cs: 1, lines: (row[c] ?? "").split(CELL_BR).map((l) => plainInline(l.trim())) })
   })
   return { rowCnt: rows.length, colCnt, cells }
 }
@@ -640,7 +641,7 @@ function emitBody(ctx: EmitCtx, blocks: MdBlock[], head: { contact: string | nul
           const fitted = fitGfmRows(placeTotalRow(b.rows, ctx.totalRow))
           // 문서 표 칸 예산을 다 썼다: 행마다 칸 글을 이어 본문 문단으로
           if (!fitted) {
-            for (const row of b.rows) out.push(bodyPara(ctx, plainInline(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(/<br\s*\/?>/gi, " "))))
+            for (const row of b.rows) out.push(bodyPara(ctx, plainInline(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(CELL_BR, " "))))
             break
           }
           const g = gridFromRows(fitted)

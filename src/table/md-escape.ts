@@ -5,6 +5,8 @@ import { maskProtected } from "./gfm-protect.js"
 import { mapPuaText } from "../shared/pua.js"
 
 const WORD_CHAR = /[\p{L}\p{N}]/u
+/** 가림 표지(NUL 번호 NUL) 바로 앞 역슬래시 */
+const BEFORE_SPAN = /\\(?=\u0000(\d+)\u0000)/g
 
 /**
  * 목록 항목 글 첫머리의 블록 표지 — 항목 표지 뒤에 다시 목록 표지("1. "·"- "·"+ ")나 인용(">")이 오면 마크다운이 항목 안에
@@ -26,9 +28,22 @@ export function gfmCellMarkdown(text: string): string {
 }
 
 /**
+ * escapeGfm·escapeBlockStart 가 앞에 \ 를 넣는 글자 전부. 되돌리는 쪽(unescapeGfm·unescapeGfmCell·inline-edit)이 모두 이 목록을 쓴다:
+ * 목록을 자리마다 따로 적어 두면 빠진 글자의 \ 가 패치한 문서에 글자로 들어갔다("\[이름]: 주소"). 줄머리 "\+"·"1\." 는 unescapeItemHead 몫
+ */
+export const GFM_ESCAPED = "\\~*_`|#<>$=&[]-"
+/** GFM_ESCAPED 글자 앞의 \ 를 푼다: replace(GFM_UNESCAPE, "$1") */
+export const GFM_UNESCAPE = new RegExp("\\\\([" + GFM_ESCAPED.replace(/[\\\]-]/g, "\\$&") + "])", "g")
+
+/**
+ * 표 칸 안 줄바꿈 <br>. 앞에 선 역슬래시가 짝수 개면 글자 역슬래시로 끝난 줄 뒤의 줄바꿈("C:\\<br>D:\\"), 홀수 개면 글자 "<br>"(\<br>) 다.
+ * 뒤보기를 "<br" 다음에 두어 역슬래시만 긴 글에서 자리마다 거슬러 읽지 않는다
+ */
+export const CELL_BR = /<br(?<=(?<!\\)(?:\\\\)*<br)\s*\/?>/gi
+
+/**
  * 마크다운 GFM 특수문자 이스케이프 — remark-gfm 오해석 방지. 라운드트립(markdown-units)이 표 재현
- * 드리프트 검사에 같은 함수를 쓰는 SSOT — 규칙을 바꾸면 그쪽 역변환(unescapeGfm·unescapeGfmCell)도
- * 같이 바꾼다.
+ * 드리프트 검사에 같은 함수를 쓰는 SSOT. 새 글자를 이스케이프하면 GFM_ESCAPED 에 넣는다(시험: escape-backslash-entity 의 무작위 왕복).
  */
 export function escapeGfm(text: string, inCell = false): string {
   // ~ → \~ (GFM strikethrough 방지), * → \* (emphasis/HR·마스킹 별표 "******" 방지),
@@ -62,6 +77,8 @@ export function escapeGfm(text: string, inCell = false): string {
     // 줄 끝·글 끝 역슬래시도 \\ 로 — 줄 끝 "\" 는 CommonMark 강제 줄바꿈이라 글자가 사라지고, 글 끝 "\" 는 뒤에 붙는
     // 표 칸 줄바꿈 <br>·강조 닫힘 ** 를 이스케이프했다("C:\<br>D:" 가 글자 "<br>" 로 보였다)
     .replace(/\\(?=[!-#%-\/:-@\[-\x60{}~]|[\r\n]|$)(?!<\/?(?:u|sup|sub)>)/g, "\\\\")
+    // 가린 링크 주소 "](…)"·그림 참조 "![…](…)" 바로 앞도: "[C:\](주소)" 의 \ 가 ] 를 이스케이프해 링크가 글자로 보였다
+    .replace(BEFORE_SPAN, (m, n: string) => /^[\]!]/.test(spans[Number(n)]) ? "\\\\" : m)
     // 원문의 HTML 문자 참조 모양("&lt;"·"&copy;"·"&#65;")은 CommonMark 가 글자로 풀어 "<"·"©"·"A" 가 됐다 → \&
     // 링크 라벨의 &#91;·&#93;(utils escapeLinkLabel 이 칸·슬라이드 글에 넣는다)는 kordoc 표기라 그대로
     .replace(/&(?!#9[13];)(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, "\\&")

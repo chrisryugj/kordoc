@@ -23,7 +23,7 @@ import {
   escapeXml, escapeTextXml, headingParaPrId, headingCharPrId,
   type ResolvedTheme,
 } from "./gen-ids.js"
-import { type MdBlock, generateParagraph, generateRuns } from "./md-runs.js"
+import { type MdBlock, generateParagraph, generateRuns, inlinePlain } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { type GongmunFitPlan, type GongmunListPlan, variantMapper, precomputeGongmunList } from "./gen-gongmun-fit.js"
 import { generateTable, generateHtmlTableXml, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
@@ -229,17 +229,18 @@ function buildPreamble(blocks: MdBlock[], ctx: SectionCtx): void {
   if (plainTitleIdx >= 0) ctx.coverH1Idx = plainTitleIdx
   if (gongmun && (gongmun.cover || gongmun.toc || plainTitleIdx >= 0)) {
     const h1Idx = blocks.findIndex((b) => b.type === "heading" && (b.level ?? 1) === 1)
-    let coverTitle = plainTitleIdx >= 0 ? (blocks[plainTitleIdx].text || "").trim() : ""
+    // 표지·목차·제목 상자·장 머리는 글자만 담는다: 강조·링크·이스케이프 표지를 걷는다("1\~2월" 의 역슬래시가 찍히던 것)
+    let coverTitle = plainTitleIdx >= 0 ? inlinePlain(blocks[plainTitleIdx].text || "").trim() : ""
     // 표지·목차 페이지 쪽번호 숨김 (실측 GT3: pageHiding hidePageNum=1 ×2) — 페이지 첫 문단 run에 주입
     const hide = (xml: string, hideHeader: boolean) =>
       gongmun!.pageNumbers ? xml.replace(/<hp:run charPrIDRef="(\d+)">/, `<hp:run charPrIDRef="$1">${pageHidingCtrl(hideHeader)}`) : xml
     if (gongmun.cover && h1Idx >= 0) {
-      coverTitle = (blocks[h1Idx].text || "").trim()
+      coverTitle = inlinePlain(blocks[h1Idx].text || "").trim()
       const meta = coverMetaBlocks(blocks, h1Idx, gongmun)
       const cover = {
         ...gongmun.cover,
         date: meta.dateText ?? gongmun.cover.date,
-        org: meta.org !== undefined ? (blocks[meta.org].text || "").trim() : gongmun.cover.org,
+        org: meta.org !== undefined ? inlinePlain(blocks[meta.org].text || "").trim() : gongmun.cover.org,
       }
       for (const i of [meta.date, meta.org]) if (i !== undefined) ctx.coverMetaIdxs.add(i)
       const coverPart = buildGaejosikCover(coverTitle, { ...gongmun, cover }, gjBodyW)
@@ -255,7 +256,7 @@ function buildPreamble(blocks: MdBlock[], ctx: SectionCtx): void {
       .map((b, i) => (b.type === "heading" && (b.level ?? 1) <= 2 && i !== ctx.coverH1Idx ? i : -1))
       .filter((i) => i >= 0)
     if (gongmun.toc && ctx.gjChapterIdxs.length > 0) {
-      const chapters = ctx.gjChapterIdxs.map((i) => stripChapterNumber(blocks[i].text || ""))
+      const chapters = ctx.gjChapterIdxs.map((i) => stripChapterNumber(inlinePlain(blocks[i].text || "")))
       const tocPart = buildGaejosikToc(chapters, gongmun, gjBodyW)
       tocPart[0] = hide(tocPart[0], false)
       preamble.push(...tocPart)
@@ -340,11 +341,11 @@ function renderHeading(block: MdBlock, blockIdx: number, ctx: SectionCtx): strin
       // 번호는 장 목록 SSOT(gjChapterIdxs — 목차와 공유)에서 조회 (P1-3)
       const no = ctx.gjChapterIdxs.indexOf(blockIdx)
       ctx.chapterNo = no >= 0 ? no + 1 : ctx.chapterNo + 1
-      return buildGaejosikChapter(ctx.chapterNo, stripChapterNumber(block.text || ""), gongmun!, gjBodyW, lvl)
+      return buildGaejosikChapter(ctx.chapterNo, stripChapterNumber(inlinePlain(block.text || "")), gongmun!, gjBodyW, lvl)
     } else if (lvl === 3) {
       // h3 "1. 제목" → 절 띠(번호칸·제목 밑줄), 번호 없는 h3 → □ 대항목 (HY헤드라인M 16pt)
       const sec = gjSection((block.text || "").trim())
-      if (sec && ctx.gjChars && bfReg) return buildGaejosikSection(sec[0], sec[1], gjBodyW, bfReg, ctx.gjChars.sectionNum, GJ_CHAR_DAE)
+      if (sec && ctx.gjChars && bfReg) return buildGaejosikSection(sec[0], inlinePlain(sec[1]), gjBodyW, bfReg, ctx.gjChars.sectionNum, GJ_CHAR_DAE)
       return markedParagraph("□", block.text || "", GONGMUN_LIST_BASE, GJ_CHAR_DAE, gongmun!.bodyHeight / 2,
         (id) => (id === CHAR_BOLD ? GJ_CHAR_DAE_BOLD : id))
     }

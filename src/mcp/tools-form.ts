@@ -271,7 +271,7 @@ export function registerFormTools(mcp: McpServer): void {
             // 마크다운 이스케이프(\*,\|,\~ 등)·개행/연속공백 정규화 후 비교 — rrn:masked
             // ('900315-1******')의 * 이스케이프로 생기던 결정적 false negative 방지.
             // 빈 값은 includes('')===true 로 항상 통과하던 것을 FILLED 에서 제외한다.
-            const norm = (s: string): string => s.replace(/\\([\\`*_{}[\]()#+.!|~>-])/g, "$1").replace(/\s+/g, " ")
+            const norm = (s: string): string => s.replace(/\\([\\`*_{}[\]()#+.!|~<>$=&-])/g, "$1").replace(/\s+/g, " ")
             const normMd = reparsed.success ? norm(reparsed.markdown) : ""
             const okCount = reparsed.success
               ? hwpxResult.filled.filter(f => f.value !== "" && normMd.includes(norm(f.value))).length

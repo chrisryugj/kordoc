@@ -16,9 +16,8 @@
  */
 
 import { tc, para } from "./gen-gongmun-extra.js"
-import { ftbl, host, type FrameCtx } from "./gen-frame-seoul.js"
-import { generateRuns } from "./md-runs.js"
-import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { ftbl, host, summaryLines, type FrameCtx } from "./gen-frame-seoul.js"
+import { generateRuns, inlinePlain as plain } from "./md-runs.js"
 import { escapeXml, escapeTextXml, type BorderSide } from "./gen-ids.js"
 import { fitOneLine } from "./fit-line.js"
 import { markerLayout, markerRunXml } from "./gen-marker.js"
@@ -46,8 +45,8 @@ export const MINISTRY = {
 
 const NONE = "none" as const
 
-/** 선두 (키워드)·[키워드] — 실측: □ 뒤 파랑 bold, ㅇ 뒤 검정 bold, 9대 과제 [ ] 파랑 bold. 20자 이내 */
-const KEYWORD_RE = /^(\([^()\n]{1,24}\)|\[[^[\]\n]{1,24}\])\s*/u
+/** 선두 (키워드)·[키워드]. 실측: □ 뒤 파랑 bold, ㅇ 뒤 검정 bold, 9대 과제 [ ] 파랑 bold. 20자 이내. 링크 [글](주소)·각주 [^1] 은 키워드가 아니다 */
+const KEYWORD_RE = /^(\([^()\n]{1,24}\)|\[(?!\^)[^[\]\n]{1,24}\](?!\())\s*/u
 
 export interface KeywordRunStyle {
   font: string
@@ -71,15 +70,10 @@ export function ministryRuns(marker: string, text: string, ctx: FrameCtx, base: 
   const m = KEYWORD_RE.exec(text)
   if (m) {
     const kw = reg.char({ ...base, bold: true, color: keywordColor ?? base.color })
-    out += `<hp:run charPrIDRef="${kw}"><hp:t>${escapeTextXml(m[1] + " ")}</hp:t></hp:run>`
+    out += `<hp:run charPrIDRef="${kw}"><hp:t>${escapeTextXml(plain(m[1]) + " ")}</hp:t></hp:run>`
     text = text.slice(m[0].length)
   }
   return out + generateRuns(text, baseId, mapper)
-}
-
-/** 렌더 텍스트(강조 문법 제거): 폭 계산·띠 제목용. 띠 안 그림은 대체 글(원문 "![로고](a.png)" 이 찍히던 것) */
-function plain(text: string): string {
-  return text.replace(MD_IMAGE_REF_RE, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
 }
 
 function textW(text: string, font: string, pt: number): number {
@@ -280,7 +274,7 @@ export function buildMinistrySummaryBox(text: string, ctx: FrameCtx): string {
       h += Math.round(s.refPt * 100 * 1.3) * simulateWrap(line, avail - lay.hang, avail - lay.hang, s.refPt * 100, 100, "keep", { faceClass: faceClassForGen(MINISTRY.refFont) }).lines
       return `<hp:p paraPrIDRef="${pRef}" styleIDRef="0">${generateRuns(line, cRef, inlineMapper(reg, { font: MINISTRY.refFont, pt: s.refPt, bold: false }))}</hp:p>`
     }
-    const body = line.replace(/^[▪■□○ㅇ●\-–ㆍ·•]\s*/u, "")
+    const body = summaryLines(line)[0] ?? ""
     h += Math.round(s.pt * 100 * 1.4) * simulateWrap(plain(body), avail - lay.hang, avail - lay.hang, s.pt * 100, 100, "keep", { faceClass: faceClassForGen(MINISTRY.bodyFont) }).lines
     return `<hp:p paraPrIDRef="${pItem}" styleIDRef="0">${markerRunXml("▪", reg.char(baseItem), lay)}${ministryRuns("", body, ctx, baseItem, MINISTRY.blue)}</hp:p>`
   })

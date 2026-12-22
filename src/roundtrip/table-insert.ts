@@ -13,6 +13,7 @@
 
 import { escapeXmlText, type SpliceEdit } from "./source-map.js"
 import { unescapeGfmCell } from "./markdown-units.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { styledInline } from "./inline-edit.js"
 
 // 표 기본 치수 (HWPUnit) — generator.ts generateTable과 동일
@@ -106,7 +107,7 @@ function cellStyledRuns(raw: string): Array<{ text: string; flags: number }> {
     if (last && last.flags === flags) last.text += text
     else if (text) runs.push({ text, flags })
   }
-  raw.replace(/(?<!\\)<(https?:\/\/[^\s<>]*)>/gi, "$1").split(/(?<!\\)<br\s*\/?>/i).forEach(line => {
+  raw.replace(/(?<!\\)<(https?:\/\/[^\s<>]*)>/gi, "$1").split(CELL_BR).forEach(line => {
     const st = styledInline(line.trim())
     if (!st.plain.trim()) return
     if (runs.length) add(" ", 0)

@@ -27,10 +27,11 @@ import { noteFormatFrom, noteRefMark, type NoteNumberFormat } from "../hwpx/note
 import { patchZipEntries } from "./zip-patch.js"
 import { checkPatchIntegrity } from "./integrity.js"
 import { stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans,
-  splitMarkdownUnits, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines,
+  splitMarkdownUnits, looseRaw, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, type MdUnit,
 } from "./markdown-units.js"
+import { CELL_BR } from "../table/md-escape.js"
 import { patchGfmTable, patchHtmlTable, patchTextChunkTable, EMPHASIS_NOTE } from "./table-patch.js"
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "./border-variants.js"
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
@@ -602,20 +603,20 @@ export function fallbackScope<P extends { sectionIndex: number; pageText?: "head
 /** 글로 찾아 고치기용 평문(줄은 "\n") — 강조 표지·첨자 태그·그림 줄을 걷는다 (원문 hp:t 에 없는 표기) */
 export function fallbackPlain(raw: string, block: IRBlock | undefined): string {
   const inline = block ? textUnitInline(raw, block, "\n") : raw.split("\n").map(l => l.trim()).filter(Boolean).join("\n")
-  return parseEmphasis(inline.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/<br\s*\/?>/gi, "\n")).plain.replace(/<\/?(?:sup|sub)>/g, "")
+  return parseEmphasis(inline.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(CELL_BR, "\n")).plain.replace(/<\/?(?:sup|sub)>/g, "")
 }
 
-/** 표 유닛 → 행별 칸 평문 (GFM·HTML). 칸 안 그림·중첩표는 null 칸 글로 */
-export function tableUnitCells(u: MdUnit): string[][] | null {
+/** 표 유닛 → 행별 칸 평문 (GFM·HTML). 칸 안 그림·중첩표는 null 칸 글로. literal 은 원본 HTML 표의 literalMarks */
+export function tableUnitCells(u: MdUnit, literal: RegExp): string[][] | null {
   const cell = (t: string) => parseEmphasis(t).plain.replace(/<\/?(?:sup|sub)>/g, "").trim()
   if (u.kind === "gfm-table") {
-    return parseGfmTable(u.raw.split("\n")).map(r => r.map(c => cell(c.replace(/(?<!\\)<br\s*\/?>/gi, "\n").replace(/\\\|/g, "|"))))
+    return parseGfmTable(u.raw.split("\n")).map(r => r.map(c => cell(c.replace(CELL_BR, "\n").replace(/\\\|/g, "|"))))
   }
   if (u.kind === "html-table") {
     const rows = parseHtmlTable(u.raw)
     if (!rows) return null
     return rows.map(r => r.cells.map(c => {
-      const { lines, hadNonText } = htmlCellInnerToLines(c.inner)
+      const { lines, hadNonText } = htmlCellInnerToLines(c.inner, literal)
       return hadNonText ? "\u0000" + lines.join("\n") : cell(lines.join("\n"))
     }))
   }
@@ -665,7 +666,8 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
     const origPlain = fallbackPlain(orig.raw, block)
     if (fallbackTextEdit(ctx, origPlain, fallbackPlain(edited.raw, block), range.occ, Math.max(range.total, 1), range.scope)) applied = 1
   } else {
-    const o = tableUnitCells(orig), e = tableUnitCells(edited)
+    const literal = literalMarks(orig.raw)
+    const o = tableUnitCells(orig, literal), e = tableUnitCells(edited, literal)
     if (o && e && o.length === e.length && o.every((r, i) => r.length === e[i].length)
       && o.every((r, i) => r.every((c, j) => !c.startsWith("\u0000") || c === e[i][j]))) {
       const ordinal = ctx.obTableOrdinals.size === ctx.scanTables.length ? ctx.obTableOrdinals.get(orig.blockIdx) : undefined
@@ -997,11 +999,6 @@ export function filledBoxesAsText(units: MdUnit[]): MdUnit[] {
     const text = splitMarkdownUnits(blocksToMarkdown([{ type: "table", table }]))
     return text.length === 1 ? text[0] : u
   })
-}
-
-/** 비교용 마크다운 — 파서가 홑 물결을 \~ 로 내보내지만(escapeGfm) 편집자가 맨 ~ 로 써도 같은 글이다 (홑 ~ 는 취소선이 아님) */
-export function looseRaw(raw: string): string {
-  return raw.replace(/\\~/g, "~")
 }
 
 function unitToBlock(u: MdUnit): IRBlock {

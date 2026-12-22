@@ -7,11 +7,11 @@ import { type ResolvedGongmun } from "./gongmun.js"
 import { TOC_GEOM, formatGaejosikDate, gaejosikSizes, coverGeom, chapterGeom, tocBannerGeom, bodyTitleGeom, GAEJOSIK_BASE_WIDTH } from "./gaejosik.js"
 import { simulateWrap, measureTextWidth, faceClassForGen } from "./text-metrics.js"
 import { GJ_TABLE_ID_BASE } from "./geometry.js"
-import { type MdBlock, generateRuns } from "./md-runs.js"
+import { type MdBlock, generateRuns, inlinePlain } from "./md-runs.js"
 import { fitParagraph } from "./fit-line.js"
 import { polishGongmunText } from "./gongmun-typo.js"
 import { leadsWithDate } from "../shared/numbering.js"
-import { summaryWarnings } from "./gen-frame-seoul.js"
+import { summaryLines, summaryWarnings } from "./gen-frame-seoul.js"
 import type { TableBfRegistry } from "./gen-table-bf.js"
 import {
   GONGMUN_CENTER, PARA_NORMAL, CHAR_NORMAL,
@@ -209,9 +209,6 @@ export interface GaejosikSummaryPlan {
   warnings: string[]
 }
 
-/** 폭 계산용 맨 글 — 강조 표지를 걷고 링크는 글만 (URL 길이가 줄 수에 들어가지 않게) */
-const stripInline = (s: string): string => s.replace(/(?<!!)\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/\*\*|~~|`/g, "")
-
 /**
  * 제목(h1, gaejosikTitleH1) 바로 뒤 — 첫 장 헤더 전 — 인용문, 또는 summary 옵션을 요약 상자로 (서울 실결재 제목 아래 요약 상자 53개 전부 1×1).
  * 제목 h1 이 없으면(h1 이 장) 인용문은 종전대로 ※ 참고. summary 옵션이 있으면 그것이 상자, 인용문은 ※ 참고(v5 보고서와 같음)
@@ -263,18 +260,18 @@ export function planGaejosikSummary(blocks: MdBlock[], g: ResolvedGongmun, bodyW
     const next = h1 >= 0 ? blocks[at] : undefined
     if (next?.type === "blockquote" && next.text?.trim()) { text = next.text; quoteIdx = at }
   }
-  const paras = text.split("\n").map((l) => l.trim().replace(/^[□■○ㅇ◦●\-–ㆍ·•]\s*/u, "")).filter(Boolean)
+  const paras = summaryLines(text)
   if (!paras.length) return null
   const width = bodyWidth - 566
   const avail = width - 2 * SUMMARY_CELL_MARGIN - 2 * SUMMARY_PAD
   const height = g.bodyHeight
   const pt = height / 100
   // 한 문단이면 꼬리 고아 줄을 장평·자간으로 끌어올린다(보고서 요약박스와 같음). 여러 문단은 charPr 하나라 100%
-  const f = paras.length === 1 ? fitParagraph(stripInline(paras[0]), GJ_SUMMARY_FONT, pt, avail, avail) : null
+  const f = paras.length === 1 ? fitParagraph(inlinePlain(paras[0]), GJ_SUMMARY_FONT, pt, avail, avail) : null
   const ratio = f?.ratio ?? 100, spacing = f?.spacing ?? 0
   const faceClass = faceClassForGen(GJ_SUMMARY_FONT)
-  const lines = paras.reduce((n, p) => n + simulateWrap(stripInline(p), avail * 0.995, avail * 0.995, height, ratio, "keep", { faceClass, spacingPct: spacing }).lines, 0)
-  return { paras, quoteIdx, height, ratio, spacing, lines, width, warnings: summaryWarnings(paras.join("\n"), lines) }
+  const lines = paras.reduce((n, p) => n + simulateWrap(inlinePlain(p), avail * 0.995, avail * 0.995, height, ratio, "keep", { faceClass, spacingPct: spacing }).lines, 0)
+  return { paras, quoteIdx, height, ratio, spacing, lines, width, warnings: summaryWarnings(inlinePlain(paras.join("\n")), lines) }
 }
 
 /** 요약 상자 1×1 — #DFE6F7 음영·0.4mm 검정 테두리, 한컴돋움 굵게 양쪽 160% (보고서 요약박스 실측) */

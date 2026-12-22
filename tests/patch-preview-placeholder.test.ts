@@ -82,6 +82,6 @@ describe("generate 본문 문단 <br> (#250)", () => {
     assert.match(xml, /a&lt;br&gt;b/)
     const prv = await zip.file("Preview/PrvText.txt")!.async("string")
     assert.match(prv, /첫째 줄\n둘째 줄/)
-    assert.match(prv, /`a<br>b`/)
+    assert.match(prv, /코드 a<br>b 그대로/)
   })
 })
