@@ -145,7 +145,7 @@ async function convertSequentially(
       if (opts.tableFormat === "gfm") parseOptions.tableFormat = "gfm"
       if (opts.keepLayoutTables) parseOptions.layoutTables = "keep"
       if (opts.rowPages) parseOptions.rowPages = true
-      if (opts.reflowPages) parseOptions.reflowPages = true
+      if (opts.reflowPages !== undefined) parseOptions.reflowPages = opts.reflowPages as boolean
       if (showProgress) {
         parseOptions.onProgress = (current: number, total: number) => {
           process.stderr.write(`\r[kordoc] ${filePrefix}${fileName} (${shown ?? format}) [${current}/${total}]`)

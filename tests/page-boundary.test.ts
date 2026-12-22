@@ -158,12 +158,12 @@ describe("parseHwpx — 실제 페이지 메타데이터·필터 (#66)", () => {
     assert.ok(!r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE"))
   })
 
-  it("조판 캐시 없는 문서: pageMode=section + pages 필터 시 근사 경고", async () => {
+  it("조판 캐시 없는 문서(reflowPages false): pageMode=section + pages 필터 시 근사 경고", async () => {
     const buf = await buildHwpx([
       para([], { text: "캐시 없는 문단" }),
       para([], { text: "둘째 문단" }),
     ].join(""))
-    const r = await parseHwpx(buf, { pages: "1" })
+    const r = await parseHwpx(buf, { pages: "1", reflowPages: false })
     assert.equal(r.success, true)
     if (!r.success) return
     assert.equal(r.metadata?.pageMode, "section")

@@ -175,7 +175,7 @@ export function registerDocCommands(program: Command): void {
 
         // --dry-run: 필드 목록만 출력 — 서식 입력란(빈 후행 열)이 목록에 나오도록 보존 (#47). 값을 함께 주면 아래에서 대상 칸을 낸다
         if (opts.dryRun && !opts.json && !opts.fields) {
-          const result = await parse(arrayBuffer, { keepTrailingEmptyCols: true, layoutTables: "keep" })
+          const result = await parse(arrayBuffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false })
           if (!result.success) {
             process.stderr.write(`[kordoc] 파싱 실패: ${result.error}\n`)
             process.exit(1)
@@ -310,7 +310,7 @@ export function registerDocCommands(program: Command): void {
         }
 
         // ─── 일반 경로: parse → fill → output ─── (양식 입력란 보존, #47)
-        const result = await parse(arrayBuffer, { keepTrailingEmptyCols: true, layoutTables: "keep" })
+        const result = await parse(arrayBuffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false })
         if (!result.success) {
           process.stderr.write(`[kordoc] 파싱 실패: ${result.error}\n`)
           process.exit(1)

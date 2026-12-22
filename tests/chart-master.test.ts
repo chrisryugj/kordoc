@@ -101,7 +101,7 @@ test("visible master charts follow section-mode page filters without repeating",
   const { zip, section, writeMaster, withRefs } = await masterFixture()
   writeMaster(0, "BOTH")
   zip.file(sectionPath, withRefs(section.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, ""), 0))
-  const result = await read(zip, { chartImages: true, pages: [1] })
+  const result = await read(zip, { chartImages: true, pages: [1], reflowPages: false })
   assert.equal(result.mode, "section")
   assert.deepEqual(result.pages, [1])
 })

@@ -247,7 +247,7 @@ export interface DocumentMetadata {
    * HWP/HWPX는 행 사이에서 쪽을 넘는 표를 행 높이로 흘려 쪽을 센다(#369). 행 높이 근거가 없는 용지보다 높은 표가 있으면
    * "layout"에서도 PAGE_BOUNDARY_APPROXIMATE 경고를 내고, 경고의 page부터 쪽 번호와 전체 pageCount가 부정확할 수 있다.
    * 조판 캐시가 본문 표 높이를 담지 않은 구간은 표 행 높이로 다시 흘려 쪽을 센다. 그 구간에 행 높이를 잴 수 없는 표가 있으면 같은 경고를 그 쪽부터 낸다(#373)
-   * "reflow": `reflowPages` 를 켠 HWP/HWPX 에서 조판 캐시로 쪽을 못 센 구역의 줄을 kordoc 렌더러로 다시 짜서 센 실제 페이지 추정
+   * "reflow": HWP/HWPX 에서 조판 캐시로 쪽을 못 센 구역의 줄을 kordoc 렌더러로 다시 짜서 센 실제 페이지 추정(`reflowPages` 기본 켬, false 면 "section")
    * (나머지 구역은 "layout" 과 같이 조판 캐시로 센다). 다시 짠 첫 구역의 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고를 낸다
    */
   pageMode?: "layout" | "section" | "reflow"
@@ -352,9 +352,11 @@ export interface ParseOptions {
   /** 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages` 에 단다 (#373). 여러 쪽에 걸친 표에서 행 하나를 쪽과 함께 인용할 때.
    *  PDF 와 조판 쪽(`pageMode: "layout"`·`"reflow"`)의 HWP·HWPX. 기본 false, 끄면 출력 불변. 마크다운·쪽별 `pages` 는 켜도 그대로 */
   rowPages?: boolean
-  /** 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 기본 false(끄면 출력 불변:
-   *  그런 문서는 섹션 근사 `pageMode: "section"`). 켜고 다시 짠 구역이 있으면 `pageMode: "reflow"`, 블록 `pageNumber`·`pageCount`·`pages` 필터가
-   *  다시 센 쪽을 따르고, 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고를 낸다. 조판 캐시로 모든 구역을 센 문서는 켜도 출력이 같다 */
+  /** 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 기본(안 줌·true) 켬: 다시 짠 구역이
+   *  있으면 `pageMode: "reflow"`, 블록 `pageNumber`·`pageCount`·`pages` 필터가 다시 센 쪽을 따른다. true 를 주면 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE
+   *  경고를 내고, 안 주면 이 안내 없이 pageMode 로만 알린다. 다시 짠 쪽이 400쪽이나 15초를 넘거나 그린 쪽을 문단에 맞추지 못하거나 표 칸 예산을 넘은
+   *  문서(TRUNCATED_TABLE)면 섹션 근사(`pageMode: "section"`)로 두고 그 사유를 같은 경고로 낸다.
+   *  false 면 다시 짜지 않고 섹션 근사(4.26.3 까지의 기본). 조판 캐시로 모든 구역을 센 문서는 어느 값이든 출력이 같다. 글은 바뀌지 않고 쪽 정보만 바뀐다 */
   reflowPages?: boolean
   /** 빈 문단(텍스트 없는 hp:p) 보존 (#57). 기본 false: 종전대로 빈 문단 제거.
    *  켜면 본문은 `text: ""` paragraph 블록으로, 표 셀은 빈 줄로 순서대로 보존해

@@ -36,6 +36,9 @@ export interface ProbedSection {
 /** 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다 */
 export const MAX_PROBE_PAGES = 400
 
+/** 다시 짜 그리기 시간 상한(밀리초): 넘으면 그리기를 멈춘다(stopped "time"). reflowPages 는 기본으로 켜지니 parse 가 렌더 한 번에 묶이지 않게 한다 */
+export const MAX_PROBE_MS = 15000
+
 /** 쪽 상한에 닿아 그리기를 멈출 때 던진다 */
 export class ProbeStopped extends Error {}
 
@@ -61,8 +64,8 @@ export function elementOrder(root: Element): Element[] {
 interface Sec { names: string[]; copy?: Element; start: number; pages: number; lines: Array<number[] | undefined>; objs: Array<number | undefined> }
 
 export class PageProbe implements RenderProbe {
-  /** 쪽 상한(MAX_PROBE_PAGES)에 닿아 멈췄다: 기록을 쓰지 않는다 */
-  stopped = false
+  /** 상한에 닿아 멈췄다: "pages" 쪽 수(MAX_PROBE_PAGES), "time" 시간(deadline). 기록을 쓰지 않는다 */
+  stopped: false | "pages" | "time" = false
   /** HWP 를 레코드 어댑터로 그렸다(HWPX 변환본 길이 아니다) */
   viaAdapter = false
   private readonly secs = new Map<string, Sec>()
@@ -70,7 +73,13 @@ export class PageProbe implements RenderProbe {
   private readonly owner = new WeakMap<Element, Sec>()
   private readonly closed = new WeakSet<Element>()
 
-  constructor(private readonly keepCopy = false) {}
+  /** deadline: 이 시각(performance.now 기준)을 넘으면 멈춘다 */
+  constructor(private readonly keepCopy = false, private readonly deadline = Number.POSITIVE_INFINITY) {}
+
+  private stop(why: "pages" | "time"): never {
+    this.stopped = why
+    throw new ProbeStopped()
+  }
 
   section(key: string, root: Element): void {
     const order = elementOrder(root)
@@ -93,11 +102,13 @@ export class PageProbe implements RenderProbe {
   }
 
   paged(total: number): void {
-    if (total > MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+    if (total > MAX_PROBE_PAGES) this.stop("pages")
+    if (performance.now() > this.deadline) this.stop("time")
   }
 
   line(p: Element, page: number, li: number): void {
-    if (page >= MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+    if (page >= MAX_PROBE_PAGES) this.stop("pages")
+    if (performance.now() > this.deadline) this.stop("time")
     const a = this.at.get(p)
     if (!a || this.closed.has(p)) return
     let l = a.sec.lines[a.i]

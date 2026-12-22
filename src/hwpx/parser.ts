@@ -17,9 +17,9 @@
 import JSZip from "jszip"
 import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
-import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning, reflowLimitWarning, clearRowPages } from "../hwp-table-page.js"
+import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, reflowPageWarning, reflowLimitWarning, reflowTimeWarning, reflowFailWarning, reflowBudgetWarning, clearRowPages } from "../hwp-table-page.js"
 import { renderedSectionPages } from "./page-reflow-fallback.js"
-import { MAX_PROBE_PAGES, type PageProbe } from "../render/page-probe.js"
+import { MAX_PROBE_MS, MAX_PROBE_PAGES, type PageProbe } from "../render/page-probe.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -191,12 +191,15 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   }
   // 차트 파트가 빠진 차트 요소가 있었다(손상 문서): 차트 준비를 켜고 다시 읽어 생략 경고를 낸다
   if (sawChartElement) return parseHwpxDocument(buffer, options, true, probe)
-  // reflowPages: 조판 캐시로 못 센 구역이 있으면 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다
-  if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0) {
+  // reflowPages: 조판 캐시로 못 센 구역이 있으면 문서를 렌더러로 다시 짜 그린 쪽을 모아 한 번 더 읽는다(공개 parse·parseHwpx 는 기본 켬).
+  // 쪽·시간 상한에 닿거나 그리지 못하면 섹션 근사 그대로 두고 경고로 남긴다. 표 칸 예산을 넘은 문서는 렌더러도 그만큼 무거워 다시 짜지 않는다
+  if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0 && shared.tableBudget.refused) warnings.push(reflowBudgetWarning())
+  else if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0) {
     const { probeRenderedPages } = await import("../render/document.js")
-    const rendered = await probeRenderedPages(buffer, "hwpx", options.password)
-    if (rendered?.stopped) warnings.push(reflowLimitWarning(MAX_PROBE_PAGES))
+    const rendered = await probeRenderedPages(buffer, "hwpx", options?.password, false, performance.now() + MAX_PROBE_MS)
+    if (rendered?.stopped) warnings.push(rendered.stopped === "time" ? reflowTimeWarning(MAX_PROBE_MS) : reflowLimitWarning(MAX_PROBE_PAGES))
     else if (rendered) return parseHwpxDocument(buffer, options, chartScan, rendered)
+    else warnings.push(reflowFailWarning())
   }
   // 칸 예산으로 표 대신 칸 글을 문단으로 낸 표가 있으면 경고 하나
   const budgetWarning = tableBudgetWarning(shared.tableBudget)
@@ -210,6 +213,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const reflowFrom = layoutPages ? shared.pageState.reflowFrom : undefined
   if (reflowFrom != null) warnings.push(reflowPageWarning(reflowFrom))
   metadata.pageMode = reflowFrom != null ? "reflow" : layoutPages ? "layout" : "section"
+  // 다시 그린 쪽으로 읽었는데도 섹션 근사면(그린 쪽을 문단에 맞추지 못함) 경로를 경고로 남긴다
+  if (probe && !layoutPages) warnings.push(reflowFailWarning())
   // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(licbyl2 과세자료 제출 서식 HWPX 한컴 PDF 1쪽:
   // 서식 구역 뒤 빈 구역이 조판 캐시로 한 쪽이라 2쪽이었다)
   let tailBlank = 0

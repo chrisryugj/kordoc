@@ -108,7 +108,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const maskChar = options?.maskChar ?? "●"
   const format = await preciseFormat(buffer)
 
-  const parsed = await parse(buffer, options?.filePath ? { filePath: options.filePath } : undefined)
+  const parsed = await parse(buffer, { reflowPages: false, ...(options?.filePath ? { filePath: options.filePath } : {}) })
   // KordocError 라야 MCP·CLI 가 까닭(암호 HWP·HWP3 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
   if (!parsed.success) throw new KordocError(`파싱 실패: ${parsed.error}`)
   // 이미지 data URI 줄은 마스킹 대상이 아니라 모델에도 넣지 않는다 (같은 길이 공백으로 — 오프셋 유지)
@@ -165,7 +165,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
       const copy = r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength) as ArrayBuffer
       // 재검사가 결과 파일 바이트와 맞춰 본(verified) 글만 쓴다
       const verified = new Map([...texts].flatMap(([name, t]): Array<[string, string]> => (t.verified ? [[name, t.text]] : [])))
-      const re = await parse(format === "hwpx" ? withKnownEntryTexts(copy, verified) : copy)
+      const re = await parse(format === "hwpx" ? withKnownEntryTexts(copy, verified) : copy, { reflowPages: false })
       texts.clear()
       if (re.success) residual.push(...markdownLeftovers(re.markdown, ctx))
       else unscanned.push(`결과 파일 재파싱 실패 (${re.error}) — 결과 본문을 검증하지 못했습니다`)
