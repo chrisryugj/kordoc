@@ -562,7 +562,7 @@ export function applyCellEdit(
     const styles = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)) }
     const staged = ctx.sectionSplices.map(() => [] as SpliceEdit[])
     const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, staged, normForMatch, styles)
-    if (done && nonEmpty.length === 0) recolorBlankCell(scanTable, cell, gridR, gridC, ctx, staged[scanTable.sectionIndex])
+    if (done && nonEmpty.length === 0) recolorBlankCell(scanTable, cell, ctx, staged[scanTable.sectionIndex])
     staged.forEach((s, i) => ctx.sectionSplices[i].push(...s))
     if (done && cellLinesRestyled(cellStyledLines(before), st, false)) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
     if (done !== null) return done
@@ -598,7 +598,7 @@ export function applyCellEdit(
       if (sp === null) return skip("셀 문단에 텍스트 노드를 만들 수 없음")
     }
     splices.push(...sp)
-    recolorBlankCell(scanTable, cell, gridR, gridC, ctx, splices)
+    recolorBlankCell(scanTable, cell, ctx, splices)
     sectionIndex = target.sectionIndex
     if (newLines.length > 1) {
       ctx.skipped.push({ reason: "셀 내 줄 추가는 문단 생성 미지원 — 한 문단으로 병합 적용", after: summarize(after), partial: true })

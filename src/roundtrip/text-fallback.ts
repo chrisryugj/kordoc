@@ -215,12 +215,7 @@ function fillEmptyCell(ctx: FallbackCtx, table: ScanTable, cell: ScanCell, text:
   const br = prefix ? `<${prefix}:lineBreak/>` : "<lineBreak/>"
   // 태그를 만든 쪽은 줄바꿈 글자를 넣지 않으므로 남은 "\n" 은 글의 줄
   const splices = sp.map(s => ({ ...s, replacement: s.replacement.replace(/\n/g, br) }))
-  for (const [at, c] of table.cellByAnchor) {
-    if (c !== cell) continue
-    const [r, col] = at.split(",").map(Number)
-    recolorBlankCell(table, cell, r, col, ctx, splices)
-    break
-  }
+  recolorBlankCell(table, cell, ctx, splices)
   return pushSplices(ctx, para.sectionIndex, splices)
 }
 

@@ -11,6 +11,7 @@ import { parseHwp5Document } from "../src/hwp5/parser.js"
 import { patchHwpx } from "../src/roundtrip/patcher.js"
 import { patchHwp } from "../src/roundtrip/hwp5-patch.js"
 import { buildHwp, paragraph, rec } from "./fixtures/hwp5-patch-fixture.js"
+import { budget } from "./time-budget.js"
 
 const NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const COLORS = ["#000000", "#999999", "#FFFFFF"]
@@ -163,6 +164,37 @@ describe("빈 칸에 숨은 안내 글자 색", () => {
     assert.equal((await look(out, "김하늘")).color, "#FFFFFF")
     const gray = await fill([[text("성명", 2), blank(1)], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 김하늘 |")
     assert.equal((await look(gray, "김하늘")).color, "#999999")
+  })
+
+  it("병합된 이름표도 그 칸이 덮는 행의 이름표다", async () => {
+    // 이름표가 두 행 두 열을 덮는다. 셋째 행 빈 칸의 이름표는 위 행에서 시작한 그 검은 칸이고, 둘째 열 위쪽의 흰 머리 글이 아니다
+    const cell = (c: string, x: number, y: number, cs = 1, rs = 1): string =>
+      `<hp:tc borderFillIDRef="0"><hp:subList id="">${c}</hp:subList><hp:cellAddr colAddr="${x}" rowAddr="${y}"/><hp:cellSpan colSpan="${cs}" rowSpan="${rs}"/><hp:cellSz width="2000" height="500"/></hp:tc>`
+    const rows = [[cell(text("구분", 2), 0, 0), cell(text("항목", 2), 1, 0), cell(text("내용", 2), 2, 0)], [cell(text("성명"), 0, 1, 2, 2), cell(text("한글", 2), 2, 1)], [cell(blank(1), 2, 2)]]
+    const doc = await hwpx(p(`<hp:run charPrIDRef="0"><hp:tbl rowCnt="3" colCnt="3">${rows.map(r => `<hp:tr>${r.join("")}</hp:tr>`).join("")}</hp:tbl></hp:run>`))
+    const r = await patchHwpx(doc, (await md(doc)).replace("<td></td>", "<td>김하늘</td>"))
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    assert.equal((await look(r.data!, "김하늘")).color, "#000000")
+  })
+
+  it("값 글에 적힌 charPrIDRef 는 바꾸지 않는다", async () => {
+    const form = [[text("속성"), blank(1)], [text("주소"), blank()]]
+    for (const value of [`charPrIDRef="1" 자리`, `띄 운 글 charPrIDRef="1"`]) {
+      const out = await fill(form, "| 속성 |  |", `| 속성 | ${value} |`)
+      assert.ok((await part(out, "section0")).includes(`<hp:t>${value}</hp:t>`), value)
+      assert.equal((await look(out, value)).color, "#000000")
+    }
+  })
+
+  it("회색 빈 칸 수천 개를 채워도 칸 수만큼만 걸린다", async () => {
+    const n = 4000
+    const doc = await hwpx(tbl([["가", "나", "다", "라"].map(t => text(t)), ...Array.from({ length: n }, () => [0, 1, 2, 3].map(() => blank(1)))]))
+    let k = 0
+    const edited = (await md(doc)).split("\n").map((l, i) => i >= 2 && l.startsWith("|") ? `| ${++k} | 나${k} | 다${k} | 라${k} |` : l).join("\n")
+    const t = performance.now(), r = await patchHwpx(doc, edited), ms = performance.now() - t
+    assert.equal(r.applied, n * 4, JSON.stringify(r.skipped.slice(0, 3)))
+    assert.equal((await look(r.data!, "라4000")).color, "#000000")
+    assert.ok(ms < budget(5000), `${Math.round(ms)}ms`)
   })
 
   it("글이 있던 칸을 고치면 그 글의 색을 둔다", async () => {
