@@ -9,6 +9,7 @@ import { firstFamily, fontBlankEm, mulDiv, syntheticBoldEm } from "../hwpx/text-
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
 import { hftSymbol } from "./hft-symbols.js"
+import { nameTable } from "../shared/name-table.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 
@@ -180,16 +181,23 @@ export function effectCopies(p: TextPart, st: RenderCharStyle): Array<{ dx: numb
   return out
 }
 
+/** 굵은 파일이 따로 있는 글꼴의 진하게에 장평을 걸면 한컴은 글자 모양을 장평보다 좁게 찍는다(글자가 나아가는 폭은 장평 그대로). 그 배율은 보통 굵기와
+ *  굵은 파일의 평균 글자 폭(OS/2 xAvgCharWidth) 비율과 같다. 한컴 PDF: 맑은 고딕 24문서 641자 0.948, Verdana 0.895, Times New Roman 은 같은
+ *  문서의 보통 굵기보다 0.943 배(Arial 은 표본이 없어 글꼴 파일의 비율이다). 두 파일의 평균 폭이 같은 함초롬·한컴 고딕은 장평 그대로다 */
+const BOLD_SQUEEZE: Record<string, number> = nameTable({ "맑은 고딕": 0.948, "Malgun Gothic": 0.948, "Arial": 0.922, "Times New Roman": 0.939, "Verdana": 0.895 })
+
 /**
  * 토막 하나의 `<text>` 속성(x 가 첫 번째). fit 은 폭을 맞춘(textLength) 토막이다. 장평이 100 이 아니면 글자 모양까지 맞추고(spacingAndGlyphs)
  * 자간 몫은 letter-spacing 으로 따로 적어 글자 배율이 장평 그대로가 되게 한다(이때 textLength 에는 끝 글자 뒤의 letter-spacing 도 든다).
  * 장평 100 이면 간격만 맞춘다(spacing). 브라우저 규칙은 Chromium 151·WebKit 26.5 에 그려 잰 것이다
  */
 export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle, sp: RunSpread, escape: (s: string) => string): { attrs: string[]; fit: boolean } {
-  const ratio = partRatio(p, st), family = partFamily(p, st)
-  const narrow = ratio > 0 && Math.abs(ratio - 1) > 0.001
+  const set = partRatio(p, st), family = partFamily(p, st)
+  const narrow = set > 0 && Math.abs(set - 1) > 0.001
+  // 글자 모양의 가로 배율. 진하게면 장평보다 좁은 글꼴이 있다
+  const squeeze = narrow && st.bold && !p.family ? BOLD_SQUEEZE[(p.lang ?? st).face ?? ""] ?? 1 : 1, ratio = set * squeeze
   // 글자 하나는 자간을 뺀 제 폭에 맞춘다(뒤 토막은 제 x 를 가진다). 자간까지 뺀 폭에 맞추면 글자가 눌려 안 보였다(0.17em 가운뎃점에 자간 −17%)
-  const size = partSize(p, st), one = p.chars === 1, len = one ? p.base : p.w + (p.cut ?? 0)
+  const size = partSize(p, st), one = p.chars === 1, len = one ? p.base * squeeze : p.w + (p.cut ?? 0)
   const fit = !p.anchor && (narrow ? len > 0 : !one && p.w > 50)
   // 장평을 transform 배율로 거는 토막: 제 칸의 한쪽·가운데에 놓는 글자(폭을 맞추지 않는다. 칸은 자간을 뺀 폭이다), 줄 맞춤이 글자마다 더한 몫이 큰 토막
   // (폭 맞춤으로 걸면 래스터가 그 몫을 자간처럼 글자 폭에 비례해 나눠, 배분 정렬 칸의 "사망," 이 6.7·13.4pt 밀렸다. rhwp text_footnote_tail 201쪽)
@@ -202,10 +210,11 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
   if (fit) {
-    // each: 빈칸 아닌 글자마다 글꼴의 제 폭에 더한 몫(자간·줄 맞춤·획 넓힘)의 평균. back: 장평 배율을 받는 값이라 되돌려 적는 몫
+    // each: 빈칸 아닌 글자마다 글꼴의 제 폭에 더한 몫(자간·줄 맞춤·획 넓힘·좁게 찍은 모양의 빈자리)의 평균. back: 장평 배율을 받는 값이라 되돌려 적는 몫
     const back = narrow ? ratio : 1, glyphs = narrow && !scaled, em = size / 1000
     const gap = p.spaces ? drawnWidth(" ", st) : undefined, own = p.chars - p.spaces
-    const each = own > 0 ? (len - p.base + (p.odd ?? 0) * em * back - (gap ? p.spaces * (gap.sp + sp.spaceAdd) : 0)) / own : 0
+    const slack = (p.base - (gap ? p.spaces * (gap.w - gap.sp) : 0)) * (1 - squeeze)
+    const each = own > 0 ? (len - p.base + slack + (p.odd ?? 0) * em * back - (gap ? p.spaces * (gap.sp + sp.spaceAdd) : 0)) / own : 0
     // 간격만 맞추는 글은 letter-spacing 없이 끝 글자의 끝까지를 적는다. 브라우저는 남는 폭을 글자 사이(n − 1)에 똑같이 나누는데, 끝 글자 뒤의
     // letter-spacing 을 Chromium 은 글 폭에 넣고 WebKit 은 빼서 배분 정렬 칸의 끝 글자가 한쪽에서 그 몫만큼 밀렸다
     attrs.push(`textLength="${pt(glyphs ? len : (len - each) / back)}"`, `lengthAdjust="${glyphs ? "spacingAndGlyphs" : "spacing"}"`)

@@ -87,6 +87,31 @@ describe("render: 글자 하나짜리 토막", () => {
   })
 })
 
+describe("render: 진하게와 장평", () => {
+  /** 래스터가 글자 모양에 거는 가로 배율(토막마다) */
+  const scales = (text: string, st: RenderCharStyle, sp?: RunSpread): number[] =>
+    textParts(text, st, sp).map(p => Number(/matrix\(([\d.]+) /.exec(fitTextLength(`<text ${attrsOf(p, st, sp)}>${p.text}</text>`))?.[1] ?? 1))
+  const is = (got: number[], want: number[]): void => { assert.equal(got.length, want.length); got.forEach((g, i) => near(g, want[i], 0.004)) }
+  it("굵은 파일이 따로 있는 글꼴은 글자 모양이 장평보다 좁다. 장평대로 그리면 쉼표가 앞 글자에 닿았다(rhwp 1192000_hydrogen_policy_research 12쪽)", () => {
+    const st = style("맑은 고딕", { bold: true, ratio: 90 })
+    for (const text of ["가", "가나", "3개소, 나"]) is(scales(text, st), [0.9 * 0.948])
+    // 글자 하나는 줄인 폭에 맞춘다. 제 폭에 맞추고 간격으로 줄이면 끝 글자 뒤 간격을 빼는 WebKit 에서 줄지 않는다
+    assert.doesNotMatch(attrsOf(textParts("가", st)[0], st), /letter-spacing/)
+    is(scales("가나", { ...st, spacing: -5 }), [0.9 * 0.948])
+    is(scales("가 나", st, { spaceAdd: 300, charAdd: 2000, skipLead: 0, tail: -1 }), [0.9 * 0.948])
+  })
+  it("보통 굵기·장평 100·평균 폭이 같은 글꼴은 장평 그대로다", () => {
+    is(scales("가나", style("맑은 고딕", { ratio: 90 })), [0.9])
+    is(scales("가나", style("맑은 고딕", { bold: true })), [1])
+    for (const face of ["함초롬돋움", "함초롬바탕", "휴먼명조"]) is(scales("가나", style(face, { bold: true, ratio: 90 })), [0.9])
+  })
+  it("언어 칸마다 제 글꼴로 보고, 글꼴에 없어 빌린 글자는 줄이지 않는다", () => {
+    const latin = { face: "Times New Roman", ratio: 90, spacing: 0, rel: 100, fontFamily: hwpFaceToCssStack("Times New Roman") }
+    is(scales("가A나", style("함초롬바탕", { bold: true, ratio: 90, latin })), [0.9, 0.9 * 0.939, 0.9])
+    is(scales("가\u2024나", style("맑은 고딕", { bold: true, ratio: 90 })), [0.9 * 0.948, 0.9, 0.9 * 0.948])
+  })
+})
+
 describe("render: 빈칸 폭", () => {
   const latin = { face: "바탕", ratio: 100, spacing: 0, rel: 100, fontFamily: hwpFaceToCssStack("바탕") }
   const spread: RunSpread = { spaceAdd: 300, charAdd: 100, skipLead: 0, tail: -1 }
@@ -107,6 +132,9 @@ describe("render: 빈칸 폭", () => {
     ["첨자", HAN, style("바탕", { script: "sup" })],
     ["진하게 HFT", HAN, style("한양신명조", { hft: true, bold: true })],
     ["진하게 HFT, 장평", HAN, style("한양신명조", { hft: true, bold: true, ratio: 80 })],
+    ["진하게 맑은 고딕", HAN, style("맑은 고딕", { bold: true })],
+    ["진하게 맑은 고딕, 장평", HAN, style("맑은 고딕", { bold: true, ratio: 90 })],
+    ["진하게 맑은 고딕, 장평과 줄 맞춤", HAN, style("맑은 고딕", { bold: true, ratio: 90 }), spread],
     ["줄 맞춤", HAN, style("바탕"), spread],
     ["장평과 줄 맞춤", HAN, style("바탕", { ratio: 80 }), spread],
     ["장평과 작은 줄 맞춤", HAN, style("바탕", { ratio: 80 }), { ...spread, charAdd: -10, spaceAdd: -90 }],
