@@ -2,12 +2,27 @@
  * 벡터 WMF → SVG 글. 한글은 그림을 WMF 로 저장하기도 한다(선·도형·글이 든 메모 그림 등) — 브라우저와 래스터는 WMF 를 못 그려 빈 자리였다.
  * Microsoft [MS-WMF] 공개 명세의 레코드(크기 4바이트 word 수 + 함수 번호 2바이트 + 인자)를 차례로 읽어 펜·붓·글꼴·창 좌표를 따라 그린다.
  * 좌표는 처음 창(SETWINDOWORG·EXT, 없으면 배치 헤더 경계) 크기의 viewBox 로 옮기고, 그림 상자에 맞게 늘인다(preserveAspectRatio none).
- * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠만), 무늬 붓(단색으로), 경로·영역 레코드.
+ * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(단색으로), 경로·영역 레코드.
  */
 
 import { dibToBmp } from "../image/wmf.js"
+import { bmpToRgba, encodePng } from "../image/transcode.js"
 
 const PLACEABLE = 0x9ac6cdd7
+
+/**
+ * WMF 안 비트맵(DIB) → PNG. 쪽 래스터(librsvg)는 그림 SVG 안 BMP 를 그리지 못해 빈 자리였다. 마스크 두 장으로 투명 그림을 찍는 꼴
+ * (SRCPAINT 흑백 마스크 뒤 SRCAND 그림: Office 도표 WMF)은 SRCAND 그림의 흰 화소·SRCPAINT 마스크의 검정 화소가 바닥을 바꾸지 않으므로
+ * 그 화소를 투명으로 둔다(rhwp 156793334 한컴 PDF 5쪽 원·막대 도표). 그 밖 래스터 연산은 그대로 덮는다. 읽지 못하면 null
+ */
+function dibPng(dib: Uint8Array, rop: number): Uint8Array | null {
+  const bmp = dibToBmp(dib)
+  const px = bmp && bmpToRgba(bmp)
+  if (!px) return null
+  const clear = rop === 0x008800c6 ? 255 : rop === 0x00ee0086 ? 0 : -1
+  if (clear >= 0) for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === clear && px.data[i + 1] === clear && px.data[i + 2] === clear) px.data[i + 3] = 0
+  return encodePng(px.width, px.height, px.data)
+}
 
 interface Pen { style: number; width: number; color: string }
 interface Brush { style: number; color: string }
@@ -202,10 +217,10 @@ export function wmfToSvg(d: Uint8Array): string | null {
         const at = fn === 0x0f43 ? 22 : fn === 0x0b41 ? 20 : 16
         const [hOff, wOff, yOff, xOff] = fn === 0x0f43 ? [14, 16, 18, 20] : fn === 0x0b41 ? [12, 14, 16, 18] : [8, 10, 12, 14]
         if (p + at >= end) break
-        const bmp = dibToBmp(d.subarray(p + at, end))
-        if (!bmp) break
+        const png = dibPng(d.subarray(p + at, end), v.getUint32(p, true))
+        if (!png) break
         const x0 = mx(i16(xOff)), y0 = my(i16(yOff)), x1 = mx(i16(xOff) + i16(wOff)), y1 = my(i16(yOff) + i16(hOff))
-        out.push(`<image x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" preserveAspectRatio="none" href="data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}"/>`)
+        out.push(`<image x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/>`)
         drawn++
         break
       }

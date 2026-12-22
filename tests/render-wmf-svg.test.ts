@@ -99,3 +99,34 @@ describe("render: 문서 속 WMF 그림의 자르기 상자", () => {
     assert.match(svg, /viewBox="7.02 0 136.2 150" preserveAspectRatio="none"><use href="#bin\d+" x="0" y="0" width="150" height="150"\/>/)
   })
 })
+
+describe("render: WMF 안 비트맵", () => {
+  /** 2×1 24비트 DIB(왼쪽·오른쪽 BGR)를 래스터 연산 rop 으로 (0,0) 에 100 × 50 으로 늘여 찍는 DIBSTRETCHBLT 한 레코드 WMF */
+  const dibWmf = (rop: number, left = [255, 255, 255], right = [0, 0, 255]): Uint8Array => {
+    const dib = new Uint8Array(40 + 8), dv = new DataView(dib.buffer)
+    dv.setUint32(0, 40, true); dv.setInt32(4, 2, true); dv.setInt32(8, 1, true); dv.setUint16(12, 1, true); dv.setUint16(14, 24, true)
+    dib.set([...left, ...right, 0, 0], 40) // 줄 끝 4바이트 맞춤 2바이트
+    const head = new Uint8Array(20), hv = new DataView(head.buffer)
+    hv.setUint32(0, rop, true); hv.setInt16(4, 1, true); hv.setInt16(6, 2, true); hv.setInt16(12, 50, true); hv.setInt16(14, 100, true)
+    const body = new Uint8Array(head.length + dib.length); body.set(head); body.set(dib, head.length)
+    return wmf([rec(0x020b, [0, 0]), rec(0x020c, [50, 100]), rec(0x0b41, body)])
+  }
+  /** SVG 안 첫 PNG data URI 의 RGBA 화소(필터 없음 스캔라인) */
+  const pngPixels = async (svg: string): Promise<number[]> => {
+    const m = /href="data:image\/png;base64,([^"]+)"/.exec(svg)
+    assert.ok(m, svg.slice(0, 300))
+    const png = Buffer.from(m[1], "base64"), { inflateSync } = await import("node:zlib")
+    const chunks: Buffer[] = []
+    for (let o = 8; o < png.length;) { const n = png.readUInt32BE(o), t = png.toString("latin1", o + 4, o + 8); if (t === "IDAT") chunks.push(png.subarray(o + 8, o + 8 + n)); o += 12 + n }
+    return [...inflateSync(Buffer.concat(chunks)).subarray(1, 9)]
+  }
+
+  it("PNG 로 싣고, SRCAND 로 찍는 비트맵의 흰 화소는 투명이다(마스크 두 장으로 투명 그림을 찍는 도표, rhwp 156793334 한컴 PDF 5쪽 원·막대 도표)", async () => {
+    assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x008800c6))!), [255, 255, 255, 0, 255, 0, 0, 255])
+  })
+
+  it("SRCPAINT 로 찍는 비트맵은 검정 화소가 투명, SRCCOPY 는 그대로", async () => {
+    assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00ee0086, [0, 0, 0], [255, 255, 255]))!), [0, 0, 0, 0, 255, 255, 255, 255])
+    assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00cc0020))!), [255, 255, 255, 255, 255, 0, 0, 255])
+  })
+})
