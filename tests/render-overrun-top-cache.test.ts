@@ -80,6 +80,21 @@ describe("render: 본문 높이가 0 이하인 쪽", () => {
     assert.deepEqual([...at("첫째"), ...at("둘째"), ...at("셋째")], ["1:61.02", "2:61.02", "3:61.02"])
     assert.equal(r.pageSvgs.size, 3)
   })
+
+  it("용지 높이가 32비트 부호 범위를 넘어 음수로 읽힌 입력은 줄마다 넘기지 않는다", async () => {
+    // rhwp issue10093 pagepr_height_beyond_signed: 높이 3000000000 이 음수로 읽혀 본문이 0 아래. 한컴 PDF 근거가 없어 종전(저장 줄 그대로)대로
+    // (줄마다 넘기면 9쪽 문서가 333쪽이었다)
+    const zip = await JSZip.loadAsync(await markdownToHwpx("첫째\n\n둘째\n\n셋째"))
+    const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+    let sec = await zip.file(name)!.async("string")
+    let i = 0
+    sec = sec.replace(/<hp:pagePr ([^>]*)height="\d+"/, '<hp:pagePr $1height="3000000000"')
+      .replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+        `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${1600 * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+    assert.equal(r.pageSvgs.size, 1)
+  })
 })
 
 describe("render: 본문 아래 끝 너머에 저장된 끝 빈 문단", () => {

@@ -290,7 +290,9 @@ export function renderSectionToPages(
             const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && buildPara(p).chars.some(c => c.ch.trim() !== "")
             // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
             // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)
-            const lineEach = BODY_H <= 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
+            // 용지 높이가 32비트 부호 범위를 넘어 음수로 읽힌 입력은 한컴 PDF 근거가 없어 넘기지 않는다(rhwp issue10093 pagepr_height_beyond_signed
+            // 높이 3000000000: 9쪽이 333쪽이 됐다)
+            const lineEach = BODY_H <= 0 && PH > 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
             const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV >= raw)) || tailOver)))
             if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
             if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
