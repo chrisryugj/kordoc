@@ -288,15 +288,20 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
   const sz = findChildByLocalName(pic, "sz")
   let w = num(sz, "width", 5669), h = num(sz, "height", 5669)
-  // 돌린 사진 — sz 는 돌린 외접 상자, 그림은 curSz 틀로 그 상자 중심에 놓고 돌린다 (objectGeometry, #116)
-  const cur = findChildByLocalName(pic, "curSz")
-  const rotated = objectGeometry(pic, x, y, num(cur, "width") || w, num(cur, "height") || h, w, h)
+  // 돌린 사진: sz 는 돌린 외접 상자, 그림은 curSz 틀(원래 크기 그대로면 0)로 그 상자 중심에 놓고 돌린다 (objectGeometry, #116)
+  const cur = findChildByLocalName(pic, "curSz"), org = findChildByLocalName(pic, "orgSz"), flip = findChildByLocalName(pic, "flip")
+  const cw = num(cur, "width"), ch = num(cur, "height")
+  const rotated = objectGeometry(pic, x, y, Math.abs(cw) || num(org, "width") || w, Math.abs(ch) || num(org, "height") || h, w, h)
   if (rotated.rotation) { x = rotated.x; y = rotated.y; w = rotated.w; h = rotated.h; ctx.regionRotations.push(rotated.rotation) }
-  drawPicFrame(pic, x, y, w, h, rotated.transform, ctx)
+  let flipX = flip?.getAttribute("horizontal") === "1", flipY = flip?.getAttribute("vertical") === "1"
+  // 음수 크기는 돌리거나 뒤집은 그림에서만 거꾸로다(한컴 PDF: 14177679 6쪽의 180도 돌린 그림은 좌우만 바뀌고, 돌리지 않은 보도자료 로고는 바로 선다)
+  if (rotated.rotation || flipX || flipY) { flipX = flipX !== cw < 0; flipY = flipY !== ch < 0 }
+  drawPicFrame(pic, x, y, w, h, rotated.transform, ctx, flipX, flipY)
   if (rotated.rotation) ctx.regionRotations.pop()
 }
 
-export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx): void {
+/** 묶음 안 그림은 행렬(transform)에 뒤집기까지 들어 있다 */
+export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx, flipX = false, flipY = false): void {
   const img = findFirst(pic, "img")
   const ref = img?.getAttribute("binaryItemIDRef")
   const loaded = ref != null ? ctx.images.get(ref) : undefined
@@ -333,6 +338,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   if (fx.under) emit(ctx, fx.under)
   const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint) + fx.attrs
   if (look) emit(ctx, `<g${look}>`)
+  // 자른 뒤에 뒤집는다(rhwp exam_eng 4쪽: 원본 위에서 28px 를 자른 그림이 한컴 PDF 에서 위아래로 뒤집혀 있다)
+  if (flipX || flipY) emit(ctx, `<g transform="matrix(${flipX ? -1 : 1} 0 0 ${flipY ? -1 : 1} ${flipX ? pt(2 * x + w) : 0} ${flipY ? pt(2 * y + h) : 0})">`)
   if (cropped) {
     // 참조 좌표계 viewBox로 크롭 창을 내고, 이미지는 전체 내용 크기로 깐다
     emit(ctx,
@@ -342,6 +349,7 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   } else {
     emit(ctx, `<use href="#${symId}" x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}"/>`)
   }
+  if (flipX || flipY) emit(ctx, "</g>")
   if (look) emit(ctx, "</g>")
   const border = pictureBorder(pic, box)
   if (border) emit(ctx, border)
