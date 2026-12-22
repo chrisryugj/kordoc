@@ -16,7 +16,7 @@ import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { byRowSaved, cellLines, pagedResets, pagedSpanHeights, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
-export { applyLineMarks, grownTailSpills, linePageMarks } from "./hwp-table-lines.js"
+export { applyLineMarks, grownTailSpills, linePageMarks, paraFirstZero } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
 
 /** #369: 방향·여백을 추정하지 않고 용지 긴 변보다 큰 절대 높이만 고려한다. */
@@ -278,7 +278,7 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
     return f && { ...f, rowPage: f.rowPage.map(p => p + 1), rowEnd: f.rowEnd.map(p => p + 1), pages: f.pages + 1, share: 0, ...(f.linePages ? { linePages: f.linePages.map(ps => ps.map(p => p + 1)) } : {}) }
   }
   const synthetic = syntheticCache(t)
-  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak, t.zeroBreak))
+  const cls = t.cells.map(c => cellLines(c, synthetic, t.zeroShift, t.zeroBreak))
   const lines = cls.map(l => l.lines)
   const rowH = rowHeights(t, lines, paged)
   // 행 높이 근거가 없거나(높이 0 인 행), 한 쪽보다 높은 행인데 칸 안 줄이 되돌아가지 않았으면 흘리지 않는다. 한컴이 쪽에 짠 캐시라면

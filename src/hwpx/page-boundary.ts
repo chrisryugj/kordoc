@@ -25,7 +25,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
@@ -560,8 +560,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
         // 센 [0, 0] 줄(textZero)은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak. rhwp issue6764 1613000
         // 항공교통관제사 보고서 한컴 2020 PDF 155·156쪽: "7.2 안전 경고" 행의 두 줄 칸 둘이 둘째 줄을 0 에 적었다. 겹쳐 두면 행이 한 줄 높이라
-        // 155쪽에 다 들고 뒤 행이 한 쪽씩 당겨졌다)
-        else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks) { ft.zeroBreak = true; placed = place() }
+        // 155쪽에 다 들고 뒤 행이 한 쪽씩 당겨졌다). 글 문단 첫 줄을 앞 줄과 같은 자리에 적은 표는 칸 되돌림 셈 길 그대로(paraFirstZero)
+        else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks && !paraFirstZero(ft)) { ft.zeroBreak = true; placed = place() }
         const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
         const flow = placed?.flow
         // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽

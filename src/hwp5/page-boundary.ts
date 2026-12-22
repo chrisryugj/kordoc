@@ -16,7 +16,7 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -701,10 +701,11 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       const textZero = zeroTextBreaks(strictBreaks, zeroBreaks, placed?.flow?.pages)
       // 세지 않은 [0, 0] 줄도 칸 글 줄 자리로는 앞 줄 끝에 이어 다시 흘린다(hwpx/page-boundary.ts 와 같다)
       if (ft && placed?.flow && !textZero && zeroBreaks > strictBreaks) { ft.zeroShift = true; placed = place() }
-      // 센 [0, 0] 줄은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak, hwpx/page-boundary.ts 와 같다)
+      // 센 [0, 0] 줄은 캐시가 쪽에서 가른 칸 줄이다: 앞 줄 끝에 잇고 되돌린 줄로 흘린다(FlowTable.zeroBreak, hwpx/page-boundary.ts 와 같다).
+      // 글 문단 첫 줄을 앞 줄과 같은 자리에 적은 표는 칸 되돌림 셈 길 그대로(paraFirstZero)
       // 옛 HWP 형식(5.1 미만) 저장본은 빼고: 흐름 행 자리가 한컴과 어긋나는 일이 많아(pagedSpanHeights 와 같은 까닭) 같은 쪽에 든 [0, 0] 줄도
       // 쪽에서 가른 줄로 읽었다(rhwp issue5679 위임전결규정 5.0 한컴 2020 PDF 29쪽: 두 줄 칸 "부서별 정원관리" 가 한 쪽에 든다. 가르면 104쪽)
-      else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks && !ft.spanCap) { ft.zeroBreak = true; placed = place() }
+      else if (ft && placed?.flow && textZero && zeroBreaks > strictBreaks && !ft.spanCap && !paraFirstZero(ft)) { ft.zeroBreak = true; placed = place() }
       const base = chain ? chain.page : top0 !== undefined ? startPage + stacked!.page : startPage - (placed?.shift ?? 0)
       const flow = placed?.flow
       // 쌓은 표가 앵커 문단 쪽이 아닌 쪽에서 시작하면(앵커 줄이 표 뒤 쪽으로 넘어갔으면 모든 표) 표 블록과 안 블록도 표가 시작하는 쪽

@@ -99,6 +99,31 @@ describe("저장 표 높이(첫 쪽 몫)가 끝나는 행: 그 몫에 칸 첫 �
   })
 })
 
+describe("글 문단 첫 줄을 앞 줄과 같은 자리에 적은 표는 칸 되돌림 셈 길 (licbyl 별표 한컴 PDF)", () => {
+  // 빈 문단 뒤 제목 문단을 같은 0 에 적은 칸(다음 쪽 맨 위에서 시작한 제목)이 든 표는 [0, 0] 줄을 흘림으로 가르지 않는다(FlowTable.zeroBreak 끔)
+  const LIBS: Array<[string, (r: Awaited<ReturnType<typeof parse>>) => void]> = [
+    // 허용물질 별표 한컴 PDF 17쪽: "나. 유기축산물" 7쪽, "가. 무농약농산물" 16쪽(흘림으로 가르면 줄 캐시 없는 칸 행을 행째 넘겨 18쪽)
+    ["licbyl-byl/18244299_농림축산식품부 소관 친환경농어업 육성 및 유기식품 등의 관리ㆍ지원에 관한 법률 시행규칙_허용물질(제3조제1항 관련)", r => {
+      assert.equal(r.metadata?.pageCount, 17)
+      const at = (t: string) => r.success ? r.blocks.find(b => b.text?.startsWith(t))?.pageNumber : undefined
+      assert.deepEqual([at("나. 유기축산물"), at("가. 무농약농산물")], [7, 16])
+    }],
+    // 지방교부세법 시행규칙 별표 한컴 PDF 3쪽 맨 위 "2. 세입 확충"
+    ["licbyl-byl2/17920825_지방교부세법 시행규칙_자체노력 반영항목 및 산정기준(제8조 관련)", r => {
+      assert.equal(r.metadata?.pageCount, 4)
+      assert.equal(r.success ? r.blocks.find(b => b.text === "2. 세입 확충")?.pageNumber : undefined, 3)
+    }],
+  ]
+  for (const [stem, check] of LIBS) for (const ext of ["hwp", "hwpx"]) {
+    const path = fileURLToPath(new URL(`../bench/corpus/${stem}.${ext}`, import.meta.url))
+    it(`${stem.split("/")[1].slice(0, 30)}… ${ext}`, { skip: !existsSync(path) }, async () => {
+      const r = await parse(readFileSync(path), { reflowPages: false })
+      assert.ok(r.success)
+      check(r)
+    })
+  }
+})
+
 const AIFT = "rhwp/aift.hwp"
 const aiftPath = fileURLToPath(new URL(`../bench/corpus/${AIFT}`, import.meta.url))
 
