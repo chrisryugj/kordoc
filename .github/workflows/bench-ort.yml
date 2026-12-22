@@ -1,8 +1,6 @@
 name: ORT thread bench (temporary)
 
-on:
-  push:
-    branches: [bench-ort-threads]
+on: workflow_dispatch
 
 permissions:
   contents: read
