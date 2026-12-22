@@ -290,14 +290,16 @@ const FONT_ALIASES: Record<string, string> = nameTable({
 export function isSerifFace(face: string): boolean {
   // "신명 중고딕"·"신명 신그래픽" 은 만든 곳 이름(신명)이 앞에 붙은 고딕이다
   if (/고딕|그래픽|디나루|돋움|굴림|Gothic|Dotum|Gulim|Sans/i.test(face)) return false
-  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI Poppy/i.test(face)
+  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI (Poppy|Tulip)/i.test(face)
 }
 
 /** 한컴 전용(HFT) 글꼴은 다른 프로그램이 쓸 글꼴 파일이 없다. 같은 모양의 TTF 를 바로 뒤에 둔다. 한컴 PDF 글자와 그림으로 견준 차례다
- *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양) */
+ *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양. 영문 글꼴은 글자마다 겹쳐 다른
+ *  넓이가 em² 의 몇 % 인지다: HCI Poppy 87자 Palatino Linotype 3.2·Palatino 3.5·Times New Roman 7.5, HCI Tulip 58자 Times New Roman 3.6·Arial 10.2,
+ *  HCI Hollyhock 61자 Arial 3.2. 셋 다 글자 폭도 그 글꼴과 같다) */
 const HFT_KIN: Array<[RegExp, string]> = [
   [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'HY중고딕'"], [/그래픽/, "'HY그래픽'"], [/궁서/, "'HY궁서'"],
-  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Times New Roman'"], [/^HCI (Hollyhock|Tulip)/, "Arial"],
+  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Palatino Linotype',Palatino,'Times New Roman'"], [/^HCI Tulip/, "'Times New Roman'"], [/^HCI Hollyhock/, "Arial"],
 ]
 const hftKin = (face: string): string => /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
 

@@ -172,6 +172,11 @@ describe("render: 글꼴 이름", () => {
     assert.match(hwpFaceToCssStack("한양견고딕"), /^'한양견고딕','HY견고딕'/)
     assert.match(hwpFaceToCssStack("HYHeadLine-Medium"), /^HYHeadLine-Medium,'HY헤드라인M'/)
   })
+  it("영문 HFT 는 글자 폭과 모양이 같은 글꼴로 그린다. HCI Poppy 는 Palatino, HCI Tulip 은 Times New Roman 이다(한컴 PDF 글자 87종·58종)", () => {
+    assert.match(hwpFaceToCssStack("HCI Poppy"), /^'HCI Poppy','Palatino Linotype',Palatino,'Times New Roman','Haansoft Batang',.*,serif$/)
+    assert.match(hwpFaceToCssStack("HCI Tulip"), /^'HCI Tulip','Times New Roman','Haansoft Batang',.*,serif$/)
+    assert.match(hwpFaceToCssStack("HCI Hollyhock"), /^'HCI Hollyhock',Arial,'Haansoft Dotum',.*,sans-serif$/)
+  })
   it("래스터 글자 자리는 조판과 같은 폭표로 잡는다. 영문 이름 Batang 은 다른 표라 숫자가 벌어졌다(156782376 1쪽)", () => {
     for (const [en, ko] of [["Batang", "바탕"], ["Dotum", "돋움"], ["Malgun Gothic", "맑은 고딕"], ["Gulim", "굴림"]]) assert.deepEqual(faceClassForRaster(en), faceClassForReflow(ko))
   })

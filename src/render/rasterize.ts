@@ -249,7 +249,7 @@ export function fitTextLength(svg: string): string {
     const parts = [...graphemes.segment(unescapeXml(body))].map(s => s.segment)
     // 묶음 폭 = 첫 글자의 그 글 글꼴(font-family 첫 이름) 폭표 폭(em×1000), 폭표가 없으면 한컴 기본 폭. 옛한글 자모 묶음·결합 부호는 글자 하나 몫.
     // 한컴 기본 폭으로만 나누면 전각 부호를 쓰는 글꼴(HY견고딕 가운뎃점 1em)의 부호 자리가 좁아 다음 글자가 부호를 덮었다
-    const face = firstFamily(attrOf(attrs, "font-family")), faceClass = faceClassForRaster(face), spaceEm = fontBlankEm(face)
+    const face = firstFamily(attrOf(attrs, "font-family")), faceClass = faceClassForRaster(attrOf(attrs, "data-face") ?? face), spaceEm = fontBlankEm(face)
     const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass, spaceEm }))
     const total = ems.reduce((a, b) => a + b, 0), n = parts.length, blanks = parts.filter(p => p === " ").length
     if (!(total > 0)) return m
@@ -262,7 +262,7 @@ export function fitTextLength(svg: string): string {
     const more = glyphs || n < 2 ? 0 : (len - nat) / (n - 1), blank = spaceEm * em + ls + ws + more
     const inked = total - spaceEm * blanks, unit = inked > 0 ? ((glyphs ? nat : len + more) - blank * blanks - even * (n - blanks)) / inked : em
     if (!(k > 0) || !(unit > 0)) return m
-    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing", "data-gap"].reduce(dropAttr, attrs)
+    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing", "data-gap", "data-face"].reduce(dropAttr, attrs)
     if (glyphs) {
       const scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")

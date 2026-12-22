@@ -27,8 +27,8 @@ const rasterXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): 
  *  spacing 이면 글자 사이(n − 1)에 똑같이 나누고 spacingAndGlyphs 면 전체에 배율을 건다(Chromium 151·WebKit 26.5 에 그려 잰 규칙) */
 const browserXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): number[] => {
   const at = attrsOf(p, st, sp), size = num(at, "font-size")!, len = num(at, "textLength"), ls = num(at, "letter-spacing") ?? 0, ws = num(at, "word-spacing") ?? 0
-  const face = firstFamily(/font-family="([^"]*)"/.exec(at)![1]), faceClass = faceClassForRaster(face)
-  const adv = [...p.text].map(ch => ls + (/[ \u00a0]/.test(ch) ? fontBlankEm(face) * size / 1000 + ws : measureTextWidth(ch, 1000, 100, { faceClass }) * size / 1000))
+  const face = firstFamily(/font-family="([^"]*)"/.exec(at)![1]), faceClass = faceClassForRaster(/data-face="([^"]*)"/.exec(at)?.[1] ?? face)
+  const adv =[...p.text].map(ch => ls + (/[ \u00a0]/.test(ch) ? fontBlankEm(face) * size / 1000 + ws : measureTextWidth(ch, 1000, 100, { faceClass }) * size / 1000))
   const nat = adv.reduce((a, b) => a + b, 0), glyphs = at.includes("spacingAndGlyphs")
   const k = len !== undefined && glyphs ? len / nat : 1, more = len !== undefined && !glyphs ? (len - nat) / (adv.length - 1) : 0
   // 간격만 맞출 때 끝 글자 뒤 letter-spacing 을 Chromium 은 글 폭에 넣고 WebKit 은 뺀다
@@ -273,6 +273,8 @@ describe("render: 빈칸 폭", () => {
     ["첨자", HAN, style("바탕", { script: "sup" })],
     ["진하게 HFT", HAN, style("한양신명조", { hft: true, bold: true })],
     ["진하게 HFT, 장평", HAN, style("한양신명조", { hft: true, bold: true, ratio: 80 })],
+    ["굵은 Arial 로 그리는 한양견고딕의 영문", "Certificate fill", style("한양견고딕", { hft: true })],
+    ["굵은 Arial 로 그리는 한양견고딕의 진하게 영문, 장평", "Certificate fill", style("한양견고딕", { hft: true, bold: true, ratio: 90 })],
     ["진하게 맑은 고딕", HAN, style("맑은 고딕", { bold: true })],
     ["진하게 맑은 고딕, 장평", HAN, style("맑은 고딕", { bold: true, ratio: 90 })],
     ["진하게 맑은 고딕, 장평과 줄 맞춤", HAN, style("맑은 고딕", { bold: true, ratio: 90 }), spread],
@@ -290,6 +292,13 @@ describe("render: 빈칸 폭", () => {
         xs.forEach((x, i) => near(x, want[i], 0.06, `${who} ${i}번째 "${parts[0].text[i]}" (${at})`))
       }
     })
+  it("굵은 Arial 로 그리는 한양견고딕의 글자 하나도 장평 그대로 좁힌다. Arial 보통 굵기의 폭으로 재면 t 가 1.2배로 넓어진다", () => {
+    const st = style("한양견고딕", { hft: true, ratio: 90 }), at = attrsOf(textParts("t", st)[0], st)
+    near(num(at, "textLength")!, 3, 0.05)
+    const out = fitTextLength(`<text ${at}>t</text>`)
+    near(Number(/matrix\(([\d.]+) /.exec(out)![1]), 0.9, 0.02)
+    assert.doesNotMatch(out, /data-/)
+  })
   it("줄 맞춤이 글자마다 더한 몫은 장평 토막에서도 글자 폭과 상관없이 같다. 래스터가 폭에 비례해 나눠 배분 정렬 칸의 쉼표 뒤가 밀렸다", () => {
     const st = style("바탕", { ratio: 80 }), sp = { ...spread, charAdd: 2000 }, [p] = textParts("사망,나", st, sp), want = wanted(p, st, sp)
     for (const xs of [rasterXs(p, st, sp), browserXs(p, st, sp)]) xs.forEach((x, i) => near(x, want[i], 0.06, `${i}`))
@@ -401,13 +410,13 @@ describe("render: 저장 판에 따라 폭이 다른 글자", () => {
     for (const [ch, want] of [["(", 0.377], [")", 0.377], ["1", 0.596]] as const) near(drawnWidth(ch, st).w / 1000, want, 0.004, ch)
     assert.equal(glyphWidth("(", st).w, 500)
   })
-  it("진하게 HFT 의 굵은 폭표와 폭이 크게 다른 글자(HCI Poppy \"/\")는 제 칸 앞에서 제 폭으로 찍는다", () => {
-    const st = style("HCI Poppy", { bold: true, hft: true }), parts = textParts("a/b", st)
-    assert.deepEqual(parts.map(p => p.text), ["a", "/", "b"])
+  it("진하게 HFT 의 굵은 폭표와 폭이 크게 다른 글자(HCI Tulip \"%\")는 제 칸 앞에서 제 폭으로 찍는다", () => {
+    const st = style("HCI Tulip", { bold: true, hft: true }), parts = textParts("a%b", st)
+    assert.deepEqual(parts.map(p => p.text), ["a", "%", "b"])
     const at = attrsOf(parts[1], st)
     assert.equal(num(at, "x"), 10)
     assert.doesNotMatch(at, /textLength|text-anchor/)
-    assert.deepEqual(textParts("a/b", style("HCI Poppy", { hft: true })).map(p => p.text), ["a/b"])
+    assert.deepEqual(textParts("a%b", style("HCI Tulip", { hft: true })).map(p => p.text), ["a%b"])
   })
 })
 

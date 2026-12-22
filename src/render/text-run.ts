@@ -8,14 +8,14 @@ import { drawnWidth, halfSpace, hancomLangOf, joinsJamo } from "./reflow-glyph.j
 import { firstFamily, fontBlankEm, mulDiv, syntheticBoldEm } from "../hwpx/text-metrics.js"
 import { isSerifFace, type RenderCharStyle, type RenderLangStyle } from "./head-styles.js"
 import { puaDisplay, type PuaMark } from "./pua-display.js"
-import { hftSymbol } from "./hft-symbols.js"
+import { BOLD_LATIN, hftSymbol } from "./hft-symbols.js"
 import { nameTable } from "../shared/name-table.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 
 /** 같은 언어 칸의 이어진 글자들. base 는 자간·늘인 몫을 뺀 글자 폭 합, mark 는 글꼴 없이 그리는 한컴 기호(네모 안 숫자 등) 하나,
  *  anchor 는 다른 글자로 바꿔 그려 폭이 다를 수 있는 글자 하나가 제 칸에 놓이는 쪽(폭에 눌러 맞추지 않는다) */
-export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** base 가 래스터 폭표로 잰 폭보다 넓은 몫(em×1000, 진하게 HFT 의 획 넓힘 등) */ odd?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end"; /** 바꾼 글꼴 글자의 크기 배율 */ zoom?: number; /** 바꾼 글꼴 글자를 기준선 위로 올리는 몫(em) */ lift?: number }
+export interface TextPart { text: string; lang?: RenderLangStyle; w: number; base: number; chars: number; spaces: number; /** 줄 끝 글자라 w 에서 뺀, 줄 맞춤이 글자마다 더하는 폭 */ cut?: number; /** base 가 래스터 폭표로 잰 폭보다 넓은 몫(em×1000, 진하게 HFT 의 획 넓힘 등) */ odd?: number; /** 글자 모양의 글꼴 대신 쓰는 글꼴 */ family?: string; /** 굵은 글꼴 자리의 바꾼 글꼴 글자(진하게 찍어 둘레와 맞춘다) */ heavy?: boolean; mark?: PuaMark; anchor?: "start" | "middle" | "end"; /** 바꾼 글꼴 글자의 크기 배율 */ zoom?: number; /** 바꾼 글꼴 글자를 기준선 위로 올리는 몫(em) */ lift?: number; /** 오른쪽으로 옮기는 몫(em) */ shift?: number; /** 기울여 찍는다 */ italic?: boolean }
 
 /** 다른 글꼴에 없어 한컴이 대체 글꼴(missingFamily)로 찍는 문장부호(가운뎃점 ․‧ 등). 뷰어의 대체 글꼴에 맡기면 "-"·"." 로 나왔다(rhwp issue6469
  *  wmf_fill_shapes 2쪽). 칸은 글꼴마다 달라(한양신명조 ․ 1em, 한컴바탕 0.17em) 제 칸 가운데에 놓는다: 한컴 PDF 의 점은 두 칸 모두 가운데다 */
@@ -31,7 +31,7 @@ export const missingFamily = (face: string): string | undefined => HAS_OWN.test(
 const WIDE_QUOTE_FACE = /^(HY|휴먼|한양|신명|#|명조$|고딕$|중고딕$|견고딕$|견명조$)/
 const QUOTE_SIDE: Record<number, "start" | "end"> = { 0x2018: "end", 0x2019: "start", 0x201c: "end", 0x201d: "start" }
 /** 폭표가 글꼴 파일의 폭과 이만큼(em×1000) 넘게 다른 글자(drawnWidth 의 odd)도 제 칸에 따로 놓는다: 2024 이전 판 명조의 0.5em "·" 은 칸 가운데,
- *  HCI Poppy 진하게 "/" 는 칸 앞에서 시작해 0.3em 칸 밖으로 나간다(한컴 PDF 156775763 3쪽) */
+ *  HCI Tulip 진하게 "%" 같은 아스키는 칸 앞에 놓는다(한컴 PDF 156775763 3쪽의 HCI Poppy 진하게 "/" 는 0.3em 칸 앞에서 시작해 뒤 글자를 덮는다) */
 const ODD_WIDTH = 150
 const HEAVY_FACE = /견고딕|태고딕|견명조|헤드라인/
 const isJamo = (cp: number): boolean => (cp >= 0x1100 && cp < 0x1200) || (cp >= 0xa960 && cp < 0xa980) || (cp >= 0xd7b0 && cp < 0xd800)
@@ -107,14 +107,15 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       continue
     }
     if (pua?.text !== undefined) ch = pua.text
-    const stand = pua ? undefined : hftSymbol(cp, face)
-    let family = stand ? stand.family : cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = !!stand?.heavy || (isJamo(ch.codePointAt(0)!) && HEAVY_FACE.test(face))
+    const stand = pua ? undefined : hftSymbol(cp, face), latin = !stand && !space && cp < 0x80 ? BOLD_LATIN[face] : undefined
+    if (stand?.ch) ch = stand.ch
+    let family = stand ? stand.family : latin ?? (cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined), heavy = !!stand?.heavy || !!latin || (isJamo(ch.codePointAt(0)!) && HEAVY_FACE.test(face))
     const quote = !stand && QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined
     if (quote && g.base < 0.7 * st.height * (lang ?? st).ratio / 100) { family = quoteFamily(face); heavy = HEAVY_FACE.test(face) }
     const lent = family !== undefined && HANCOM_BATANG_ONLY.has(cp)
     if (lent && (cp === 0x2024 || cp === 0x2027)) ch = "·"
     if (stand || quote || lent || Math.abs(g.odd ?? 0) >= ODD_WIDTH || (pua?.text !== undefined && [...ch].length === 1)) {
-      parts.push({ text: ch, lang, w: g.w, base: g.base, odd: g.odd, chars: 1, spaces: 0, anchor: stand?.anchor ?? quote ?? pua?.anchor ?? (cp < 0x80 ? "start" : "middle"), ...(family ? { family } : {}), ...(heavy ? { heavy } : {}), ...(stand?.zoom ? { zoom: stand.zoom } : {}), ...(stand?.lift ? { lift: stand.lift } : {}) })
+      parts.push({ text: ch, lang, w: g.w, base: g.base, odd: g.odd, chars: 1, spaces: 0, anchor: stand?.anchor ?? quote ?? pua?.anchor ?? (cp < 0x80 && !stand ? "start" : "middle"), ...(family ? { family } : {}), ...(heavy ? { heavy } : {}), ...(stand?.zoom ? { zoom: stand.zoom } : {}), ...(stand?.lift ? { lift: stand.lift } : {}), ...(stand?.shift ? { shift: stand.shift } : {}), ...(stand?.italic ? { italic: true } : {}) })
       cur = undefined; open = false
       continue
     }
@@ -184,10 +185,12 @@ export function effectCopies(p: TextPart, st: RenderCharStyle): Array<{ dx: numb
   return out
 }
 
-/** 진하게를 테두리로 그리는 글꼴: 한컴 안에만 있는 영문 HFT. 대신 쓰는 Times New Roman·Arial 은 굵은 파일이 따로 있어 font-weight 로 두면 세로획이 0.155·0.144em
- *  까지 굵어진다. 한컴 PDF 의 진하게는 다른 HFT 처럼 보통 글자에 크기 2% 를 더한 굵기다(HCI Poppy 8문서 38자: n·u·b 0.082 → 0.103em, D 0.093 → 0.114em.
+/** 진하게를 테두리로 그리는 글꼴: 한컴 안에만 있는 영문 HFT. 대신 쓰는 TTF 는 굵은 파일이 따로 있어 font-weight 로 두면 세로획이 Times New Roman 0.155·Arial
+ *  0.144em 까지 굵어진다. 한컴 PDF 의 진하게는 다른 HFT 처럼 보통 글자에 크기 2% 를 더한 굵기다(HCI Poppy 8문서 38자: n·u·b 0.082 → 0.103em, D 0.093 → 0.114em.
  *  HCI Hollyhock 5문서 19자: 1 0.094 → 0.109em, P 0.097 → 0.116em) */
 const INKED_BOLD = /^HCI /
+/** 한양 HFT 의 글자를 대신 그리는 글꼴 가운데 굵은 파일이 따로 있는 것. 진하게는 위와 같다 */
+const INKED_FAMILY = /^(Arial|'Times New Roman'),/
 
 /** 굵은 파일이 따로 있는 글꼴의 진하게에 장평을 걸면 한컴은 글자 모양을 장평보다 좁게 찍는다(글자가 나아가는 폭은 장평 그대로). 그 배율은 보통 굵기와
  *  굵은 파일의 평균 글자 폭(OS/2 xAvgCharWidth) 비율과 같다. 한컴 PDF: 맑은 고딕 24문서 641자 0.948, Verdana 0.895, Times New Roman 은 같은
@@ -200,10 +203,10 @@ const BOLD_SQUEEZE: Record<string, number> = nameTable({ "맑은 고딕": 0.948,
  * 장평 100 이면 간격만 맞춘다(spacing). 브라우저 규칙은 Chromium 151·WebKit 26.5 에 그려 잰 것이다
  */
 export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle, sp: RunSpread, escape: (s: string) => string): { attrs: string[]; fit: boolean } {
-  const set = partRatio(p, st), family = partFamily(p, st)
+  const set = partRatio(p, st), family = partFamily(p, st), face = (p.lang ?? st).face ?? ""
   const narrow = set > 0 && Math.abs(set - 1) > 0.001
   // 글자 모양의 가로 배율. 진하게면 장평보다 좁은 글꼴이 있다
-  const squeeze = narrow && st.bold && !p.family ? BOLD_SQUEEZE[(p.lang ?? st).face ?? ""] ?? 1 : 1, ratio = set * squeeze
+  const squeeze = narrow && st.bold && !p.family ? BOLD_SQUEEZE[face] ?? 1 : 1, ratio = set * squeeze
   // 글자 하나는 자간을 뺀 제 폭에 맞춘다(뒤 토막은 제 x 를 가진다). 자간까지 뺀 폭에 맞추면 글자가 눌려 안 보였다(0.17em 가운뎃점에 자간 −17%)
   const size = partSize(p, st), one = p.chars === 1, len = one ? p.base * squeeze : p.w + (p.cut ?? 0)
   const fit = !p.anchor && (narrow ? len > 0 : !one && p.w > 50)
@@ -212,7 +215,7 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   const scaled = narrow && (!!p.anchor || (!one && Math.abs(sp.charAdd) * p.chars >= size / 2))
   // 넓힌 몫은 글자 뒤에 있어 제 칸은 그 앞까지다(한컴 PDF 의 진하게 기호 21종은 보통 굵기와 가운데가 같다)
   const wide = boldWiden(p, st) * size / 1000, cell = p.base - wide * ratio
-  const ax = pt(p.anchor === "middle" ? x + cell / 2 : p.anchor === "end" ? x + cell : x), ay = pt(y + partShift(p, st) - size * (p.lift ?? 0))
+  const ax = pt((p.anchor === "middle" ? x + cell / 2 : p.anchor === "end" ? x + cell : x) + (p.shift ?? 0) * size * ratio), ay = pt(y + partShift(p, st) - size * (p.lift ?? 0))
   const attrs = scaled ? [`x="0"`, `y="0"`, `transform="matrix(${Math.round(ratio * 1000) / 1000} 0 0 1 ${ax} ${ay})"`] : [`x="${ax}"`, `y="${ay}"`]
   attrs.push(`font-size="${pt(size * (p.zoom ?? 1))}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
@@ -230,13 +233,15 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
     const even = sp.charAdd / back + wide
     if (glyphs && Math.abs(each / back) >= 0.5) attrs.push(`letter-spacing="${pt(each / back)}"`)
     if (Math.abs(even) >= 0.5) attrs.push(`data-gap="${pt(even)}"`)
+    // data-face: 래스터는 font-family 첫 이름의 폭표로 글자 자리를 나누는데, 굵은 Arial 로 그리는 글의 폭은 원래 글꼴의 것이다
+    if (p.family && BOLD_LATIN[face]) attrs.push(`data-face="${escape(face)}"`)
     // 조판의 빈칸은 대개 0.5em 인데 글꼴 파일의 빈칸은 0.25~0.35em 이다. 그 차이를 빈칸에 적지 않으면 브라우저가 글자 사이마다 나눠 벌린다
     const ws = gap ? (gap.w + sp.spaceAdd - each) / back - fontBlankEm(firstFamily(family)) * em : 0
     if (Math.abs(ws) >= 0.5) attrs.push(`word-spacing="${pt(ws)}"`)
   }
-  const bold = st.bold || p.heavy, inked = bold && !st.outline && INKED_BOLD.test((p.lang ?? st).face ?? "")
-  if (bold && !inked) attrs.push(`font-weight="bold"`)
-  if (st.italic) attrs.push(`font-style="italic"`)
+  const inked = st.bold && !st.outline && (INKED_BOLD.test(face) || INKED_FAMILY.test(p.family ?? ""))
+  if (p.heavy || (st.bold && !inked)) attrs.push(`font-weight="bold"`)
+  if (st.italic || p.italic) attrs.push(`font-style="italic"`)
   // 함초롬바탕 보통 굵기는 "ᄒᆞ"·"ᄒᆞᆫ" 을 합친 글자가 비어 있다. 합치는 규칙을 끄면 Chromium 151 은 자모를 모아 그린다(WebKit 26.5 는 끄지 못해
   // 이 글꼴을 설치한 PC 에서만 빈칸으로 남는다. 래스터는 rasterize 의 fillHollow)
   if (p.text.includes("\u1112\u119e")) attrs.push(`style="font-feature-settings:'rlig' 0"`)

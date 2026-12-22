@@ -29,8 +29,22 @@ const INK: Record<string, Record<string, [...Box, number]>> = {
     "〈": [.52, .89, -.07, .80, 1], "〉": [.12, .49, -.07, .80, 1], "《": [.54, .93, -.08, .81, 1], "》": [.07, .46, -.08, .81, 1],
     "…": [.13, .87, .30, .42, 1], "①": [.05, .95, -.09, .81, 1], "㎜": [.07, .93, -.02, .47, 1], "㎞": [.12, .895, -.02, .63, 1], "㎏": [.12, .92, -.18, .63, 1],
   },
-  "Times New Roman": { "‘": [.09, .24, .42, .67, .333], "’": [.09, .24, .43, .68, .333], "“": [.03, .42, .40, .64, .444], "”": [.03, .42, .39, .64, .444] },
+  "Palatino Linotype": {
+    "‘": [.025, .21, .44, .695, .278], "’": [.025, .21, .44, .695, .278], "“": [.055, .45, .44, .695, .5], "”": [.03, .42, .44, .695, .5],
+    "+": [.015, .485, .075, .542, .5], "=": [.015, .485, .207, .41, .5], "<": [.015, .485, .058, .56, .5], ">": [.015, .485, .058, .56, .5], "%": [.045, .795, -.035, .72, .84],
+  },
+  "HCR Batang": { "/": [.018, .53, -.145, .77, .55] },
+  "Times New Roman": { "~": [.01, .53, .195, .33, .541], "<": [.018, .542, .092, .573, .564], ">": [.018, .542, .092, .573, .564] },
+  "Times New Roman|i": { "'": [.133, .26, .393, .677, .214], "\"": [.142, .453, .393, .677, .42] },
+  Arial: { "’": [.055, .155, .49, .723, .222], ")": [.063, .297, -.21, .728, .335], "%": [.058, .828, -.028, .728, .89] },
+  "Arial|i": { "'": [.128, .258, .463, .715, .191], "\"": [.135, .427, .463, .715, .355] },
+  "Arial|b": { "~": [.033, .552, .255, .45, .584] },
+  "Arial|i|b": { "'": [.152, .328, .463, .715, .238] },
+  "HY견고딕": { "(": [.115, .393, -.085, .85, .458], ")": [.048, .328, -.085, .85, .458], "[": [.145, .40, -.085, .85, .458], "]": [.055, .31, -.085, .85, .458], "-": [.105, .563, .333, .45, .665], "/": [.01, .40, -.085, .85, .415] },
 }
+/** 한컴바탕·한컴돋움의 아스키 부호 */
+Object.assign(INK["Haansoft Batang"], { "*": [.072, .42, .158, .56, .5] })
+Object.assign(INK["Haansoft Dotum"], { "~": [.087, .693, .287, .417, .79], "*": [.105, .475, .195, .54, .583], "<": [.063, .563, .063, .64, .625], ">": [.063, .563, .063, .64, .625], "[": [.168, .347, -.105, .81, .5], "]": [.15, .33, -.105, .81, .5] })
 /** 조각 하나가 그려질 잉크 상자(em). 글자 크기 10pt, 조각은 x 10pt·기준선 50pt 에 놓는다 */
 function inkOf(face: string, ch: string, more: Partial<RenderCharStyle> = {}): { box: Box; family: string; cell: number } {
   const st = style(face, more), parts = textParts(`가${ch}나`, st), at = parts.findIndex(p => p.text !== "가")
@@ -41,7 +55,8 @@ function inkOf(face: string, ch: string, more: Partial<RenderCharStyle> = {}): {
   const m = /matrix\(([\d.]+) 0 0 1 ([\d.]+) ([\d.]+)\)/.exec(attrs), k = m ? Number(m[1]) : 1
   const x = m ? Number(m[2]) : Number(attr("x")), y = m ? Number(m[3]) : Number(attr("y")), size = Number(attr("font-size"))
   // HFT 이름의 글꼴 파일은 어디에도 없어 그다음 이름으로 그려진다
-  const family = attr("font-family")!.split(",").map(f => f.replace(/'/g, "")).find(f => !/^(한양|신명|HCI)/.test(f))!, ink = INK[family]?.[p.text]
+  const family = attr("font-family")!.split(",").map(f => f.replace(/'/g, "")).find(f => !/^(한양|신명|HCI)/.test(f))!
+  const ink = (INK[family + (attr("font-style") ? "|i" : "") + (attr("font-weight") ? "|b" : "")] ?? INK[family])?.[p.text]
   assert.ok(ink, `${face} ${ch}: ${family} 의 상자를 모른다`)
   const from = attr("text-anchor") === "middle" ? -ink[4] / 2 : attr("text-anchor") === "end" ? -ink[4] : 0
   const X = (v: number): number => (x + (from + v) * size * k - 10) / 10, Y = (v: number): number => (50 - y + v * size) / 10
@@ -103,9 +118,55 @@ describe("render: 한양 HFT 글꼴의 기호", () => {
     const gothic: Record<string, Box> = { "‘": [.07, .17, .54, .78], "’": [.06, .16, .55, .79], "“": [.07, .32, .54, .78], "”": [.06, .31, .55, .79] }
     for (const [ch, want] of Object.entries(serif)) close(inkOf("한양신명조", ch).box, want, .032, `신명조 ${ch}`)
     for (const [ch, want] of Object.entries(gothic)) close(inkOf("한양중고딕", ch).box, want, .032, `중고딕 ${ch}`)
-    // HCI Poppy 의 따옴표는 Times New Roman 으로 그리는데 글자 높이의 0.05~0.08 만큼 낮았다
-    close(inkOf("HCI Poppy", "’").box, [.01, .20, .47, .73], .05, "Poppy ’")
-    close(inkOf("HCI Poppy", "“").box, [.03, .41, .47, .73], .032, "Poppy “")
+    // HCI Poppy 의 따옴표는 Palatino 의 것과 모양이 같고 0.035em 높다(한컴 PDF 40문서)
+    const poppy: Record<string, Box> = { "‘": [.01, .21, .47, .73], "’": [.01, .21, .46, .73], "“": [.03, .41, .47, .73], "”": [.03, .41, .47, .73] }
+    for (const [ch, want] of Object.entries(poppy)) close(inkOf("HCI Poppy", ch).box, want, ch === "“" ? .045 : .016, `Poppy ${ch}`)
+  })
+  it("영문 HCI 글꼴의 ' 와 ` 는 둥근 따옴표다. 대신 그리는 글꼴의 곧은 획으로 그려 '24 의 어깻점이 달랐다(156782269 6쪽)", () => {
+    close(inkOf("HCI Poppy", "'").box, [.02, .21, .46, .72], .016, "Poppy '")
+    close(inkOf("HCI Hollyhock", "'").box, [.06, .17, .47, .73], .021, "Hollyhock '")
+    for (const face of ["HCI Poppy", "HCI Hollyhock", "HCI Tulip"]) assert.deepEqual(textParts("('24`)", style(face)).map(p => p.text), ["(", "’", "24", "‘", ")"], face)
+    // 다른 글꼴의 것은 그대로다
+    assert.deepEqual(textParts("('24`)", style("Palatino Linotype", { hft: undefined })).map(p => p.text), ["('24`)"])
+  })
+  it("영문 HCI 글꼴의 + = < > / % 는 대신 그리는 글꼴의 것보다 크거나 좁다. HCI Poppy 의 / 는 칸을 채우는데 Palatino Linotype 의 것은 칸 왼쪽 절반에 있었다(156776048 3쪽)", () => {
+    const poppy: Record<string, [Box, number]> = { "+": [[.04, .59, .07, .60], .04], "=": [[.04, .59, .24, .48], .04], "<": [[.04, .56, .08, .60], .02], ">": [[.04, .56, .08, .60], .02], "/": [[.04, .50, -.22, .71], .036], "%": [[.11, .74, -.04, .72], .06] }
+    for (const [ch, [want, tol]] of Object.entries(poppy)) close(inkOf("HCI Poppy", ch).box, want, tol, `Poppy ${ch}`)
+    // 진하게 / 는 칸이 0.3em 으로 좁아도 같은 자리에서 시작한다
+    close(inkOf("HCI Poppy", "/", { bold: true }).box, inkOf("HCI Poppy", "/").box, .001, "진하게 /")
+    close(inkOf("HCI Hollyhock", ")").box, [.01, .25, -.23, .72], .026, "Hollyhock )")
+    close(inkOf("HCI Hollyhock", "%").box, [.09, .80, -.01, .71], .02, "Hollyhock %")
+  })
+  it("한양 글꼴의 아스키 부호는 제 모양과 높이로 그린다. 휴먼명조의 \" 는 “ 모양이고 ~ 는 글자 가운데, * 는 글자 위쪽이었다", () => {
+    const serif: Record<string, Box> = { "'": [.13, .26, .43, .71], "\"": [.06, .37, .44, .72], "~": [.02, .49, .59, .72], "<": [.07, .67, .01, .69], ">": [.07, .67, .01, .69], "*": [.07, .45, .14, .55] }
+    const gothic: Record<string, Box> = { "'": [.06, .18, .47, .70], "\"": [.08, .35, .47, .71], "~": [.03, .49, .59, .72], "<": [.05, .54, .11, .60], ">": [.05, .54, .11, .60], "*": [.04, .32, .21, .49], "[": [.07, .23, -.08, .79], "]": [.04, .20, -.09, .79] }
+    const heavy: Record<string, Box> = { "'": [.06, .20, .45, .71], "~": [.01, .49, .53, .73], "(": [.07, .35, -.10, .79], ")": [.03, .32, -.10, .79], "[": [.06, .32, -.10, .79], "]": [.03, .28, -.10, .79], "-": [.04, .50, .29, .42], "/": [.01, .37, -.10, .78] }
+    for (const [ch, want] of Object.entries(serif)) close(inkOf("한양신명조", ch).box, want, .045, `신명조 ${ch}`)
+    for (const [ch, want] of Object.entries(gothic)) close(inkOf("한양중고딕", ch).box, want, .042, `중고딕 ${ch}`)
+    for (const [ch, want] of Object.entries(heavy)) close(inkOf("한양견고딕", ch).box, want, .03, `견고딕 ${ch}`)
+    // 장평을 걸면 옮긴 몫도 준다
+    const [left, right, ...height] = inkOf("한양신명조", "\"").box
+    close(inkOf("한양신명조", "\"", { ratio: 80 }).box, [left * .8, right * .8, ...height], .002, "장평 80% \"")
+  })
+  it("한양견고딕의 영문과 숫자는 Arial 의 굵은 글꼴로 그린다. HY견고딕의 것은 더 크고 넓다", () => {
+    const st = style("한양견고딕"), parts = textParts("제1조 A, 2(가)", st), at = parts.map(p => partAttrs(p, 0, 0, st, NO_SPREAD, s => s).attrs.join(" "))
+    assert.deepEqual(parts.map(p => p.text), ["제", "1", "조 ", "A, 2", "(", "가", ")"])
+    for (const [i, bold] of [false, true, false, true, false, false, false].entries()) {
+      assert.match(at[i], bold ? /font-family="Arial,/ : /font-family="'한양견고딕','HY견고딕',/)
+      assert.equal(at[i].includes(`font-weight="bold"`), bold, parts[i].text)
+    }
+    assert.deepEqual(textParts("제1조 A, 2(가)", style("HY견고딕", { hft: undefined })).map(p => p.text), ["제1조 A, 2(가)"])
+  })
+  it("대신 그리는 Arial·Times New Roman 의 진하게는 굵은 파일이 아니라 크기 2% 의 테두리다(한컴 PDF 의 진하게 한양견고딕 40자: 굵은 Arial 만 쓰면 다른 넓이 6.1%, 테두리까지 4.9%)", () => {
+    const at = (face: string, ch: string, bold: boolean): string => { const st = style(face, { bold }); return partAttrs(textParts(ch, st)[0], 0, 0, st, NO_SPREAD, s => s).attrs.join(" ") }
+    for (const [face, ch, heavy, width] of [["한양견고딕", "A", true, "0.2"], ["한양견고딕", "~", true, "0.19"], ["한양신명조", "\"", false, "0.2"], ["한양신명조", "<", false, "0.25"], ["한양중고딕", "'", false, "0.19"]] as const) {
+      const bold = at(face, ch, true)
+      assert.equal(bold.includes(`font-weight="bold"`), heavy, `${face} ${ch}`)
+      assert.ok(bold.endsWith(`stroke="#000000" stroke-width="${width}"`), bold)
+      assert.doesNotMatch(at(face, ch, false), /stroke/)
+    }
+    // 한컴바탕·한컴돋움으로 그리는 것은 래스터가 테두리로 바꾼다
+    assert.ok(at("한양중고딕", "~", true).endsWith(`font-weight="bold"`))
   })
   it("진하게 HFT 글자의 넓힌 폭(0.05em)은 기호 뒤에 있다. 한컴 PDF 의 진하게 □·※·○·‘ 는 보통 굵기와 가운데가 같다(21종, 차이 0.002em)", () => {
     for (const ch of "□※○‘’」→×") close(inkOf("한양신명조", ch, { bold: true }).box, inkOf("한양신명조", ch).box, .003, `진하게 ${ch}`)

@@ -8,11 +8,13 @@
 
 import { hancomLangOf } from "./reflow-glyph.js"
 import { isSerifFace } from "./head-styles.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 글자 하나를 제 칸에 놓는 꼴. family 가 없으면 글자 모양의 글꼴 그대로 */
-export interface StandIn { family?: string; /** 글자 크기 배율 */ zoom?: number; /** 기준선 위로 올리는 몫(em) */ lift?: number; /** 칸에서 놓는 쪽(기본 가운데) */ anchor?: "start" | "middle"; /** 획이 굵어 진하게 찍는다 */ heavy?: boolean }
+export interface StandIn { family?: string; /** 바꿔 그리는 글자 */ ch?: string; /** 글자 크기 배율 */ zoom?: number; /** 기준선 위로 올리는 몫(em) */ lift?: number; /** 오른쪽으로 옮기는 몫(em) */ shift?: number; /** 칸에서 놓는 쪽(기본 가운데) */ anchor?: "start" | "middle"; /** 획이 굵어 진하게 찍는다 */ heavy?: boolean; /** 기울여 찍는다 */ italic?: boolean }
 
 const BATANG = "'Haansoft Batang','HCR Batang','Batang',serif", DOTUM = "'Haansoft Dotum','HCR Dotum','Dotum',sans-serif"
+const TIMES = `'Times New Roman',${BATANG}`, ARIAL = `Arial,${DOTUM}`
 /** 얇은 괄호와 고딕 단위 기호. 궁서는 굴림과 같은 괄호를 가진다 */
 const GULIM = `'Gulim','Gungsuh',${BATANG}`
 
@@ -45,8 +47,38 @@ const GOTHIC = table([
   ["㎜㎝㎏㎡㎢㎥", 1, 0.12, GULIM], ["㎞", 1, 0.19, GULIM],
   ["ㆍ", 1, 0, "'Dotum','Haansoft Dotum','DotumChe',sans-serif"],
 ])
-/** HCI Poppy 의 따옴표: 글처럼 Times New Roman 이고 그 글꼴의 것보다 높이 있다(한컴 PDF 9문서) */
-const POPPY = new Map<number, StandIn>([[0x2018, { zoom: 1.1 }], [0x2019, { zoom: 1.1 }], [0x201c, { lift: 0.08, anchor: "start" }], [0x201d, { lift: 0.08, anchor: "start" }]])
+/** HCI Poppy 의 따옴표: 글처럼 Palatino 의 모양이고 그 글꼴의 것보다 조금 높다(한컴 PDF 40문서) */
+const POPPY = new Map<number, StandIn>([0x2018, 0x2019, 0x201c, 0x201d].map(cp => [cp, { lift: 0.035 }]))
+/** 글자 모양의 글꼴 그대로 제 칸 왼쪽에서 */
+const OWN: StandIn = { family: undefined, anchor: "start" }
+/** 한양 HFT 의 아스키 부호 가운데 글을 대신 그리는 글꼴의 것과 모양이나 높이가 다른 것(한컴 PDF 40문서의 잉크 상자). 따옴표는 기운 획이고 ~ 는 글자
+ *  위쪽, * 는 글자 가운데에 있다. 한양중고딕의 괄호 [ ] 는 칸이 0.25em 인데 한컴돋움의 것은 0.5em 이라 뒤 글자를 덮었다 */
+const ASCII: Record<string, Map<number, StandIn>> = nameTable({
+  "한양신명조": table([
+    ["'", 1, 0.035, TIMES, { italic: true, anchor: "start" }], ["\"", 1, 0.035, TIMES, { italic: true, anchor: "start", shift: -0.075 }],
+    ["~", 0.9, 0.415, TIMES], ["<>", 1.25, -0.07, TIMES], ["*", 1.05, -0.03],
+  ]),
+  "한양중고딕": table([
+    ["'", 0.95, 0.03, ARIAL, { italic: true, anchor: "start", shift: -0.06 }], ["\"", 0.95, 0.03, ARIAL, { italic: true, anchor: "start", shift: -0.05 }],
+    ["~", 0.8, 0.36, DOTUM], ["<>", 0.95, 0.01, DOTUM], ["*", 0.8, 0.05, DOTUM], ["[]", 1, 0, DOTUM, { shift: 0.01 }],
+  ]),
+  // 괄호와 빗금·붙임표는 HY견고딕의 것을 0.95배로 줄인 모양이다(그대로 두면 다른 넓이가 em² 의 3.3~15.6%, 줄이고 옮기면 1.4~2.4%)
+  "한양견고딕": table([
+    ["'\"", 0.9, 0.06, ARIAL, { italic: true, heavy: true, anchor: "start", shift: -0.075 }], ["~", 0.95, 0.3, ARIAL, { heavy: true }],
+    ["(", 0.95, 0, undefined, { ...OWN, shift: -0.04 }], ["[", 0.95, 0, undefined, { ...OWN, shift: -0.07 }], [")]/", 0.95, 0, undefined, { ...OWN, shift: -0.01 }],
+    ["-", 0.95, -0.015, undefined, { ...OWN, shift: -0.05 }],
+  ]),
+  // 글자는 닮은 TTF 와 0.02em 안에서 같고 이 부호들만 크기나 자리가 다르다(다른 넓이가 em² 의 % 로 + 10.0 → 2.5, = 13.5 → 6.8, < 6.0 → 2.1, / 11.6 → 3.4, % 12.1 → 8.1)
+  "HCI Poppy": table([
+    ["+", 1.1, 0.02, undefined, { ...OWN, shift: 0.03 }], ["=", 1.1, 0.01, undefined, { ...OWN, shift: 0.02 }], ["<>", 1.08, 0, undefined, { ...OWN, shift: 0.03 }],
+    // 진하게 / 의 칸은 0.3em 인데 글자는 보통 굵기처럼 칸 앞에서 시작해 뒤 글자를 덮는다(한컴 PDF 156775763 3쪽 등 7문서)
+    ["%", 0.9, 0.05, undefined, { ...OWN, shift: 0.05 }], ["/", 1, -0.07, `'HCR Batang',${TIMES}`, { anchor: "start", shift: -0.01 }],
+  ]),
+  "HCI Hollyhock": table([[")", 1.05, -0.02, undefined, { ...OWN, shift: -0.06 }], ["%", 0.95, 0.02, undefined, { ...OWN, shift: 0.03 }]]),
+})
+/** 영문·숫자만 다른 글꼴로 진하게 그리는 HFT. 한양견고딕의 것은 모양과 폭이 Arial 의 굵은 글꼴과 같다(한컴 PDF 51자의 다른 넓이가 em² 의 5.0%.
+ *  HY견고딕의 것은 7% 크고 칸도 넓어 10.1%) */
+export const BOLD_LATIN: Record<string, string> = nameTable({ "한양견고딕": ARIAL })
 
 /** 글꼴 파일이 없는 한글 HFT 글꼴의 이름. HCI 영문 글꼴은 닮은 TTF 가 글자까지 맞아 뺀다 */
 export const HFT = /^(한양|신명 |#|명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/
@@ -57,6 +89,9 @@ const isSymbol = (cp: number): boolean => cp === 0xb7 || cp === 0xb1 || cp === 0
 
 /** 글꼴 face 의 글자 cp 를 다른 꼴로 그려야 하면 그 꼴 */
 export function hftSymbol(cp: number, face: string): StandIn | undefined {
+  // 영문 HCI 글꼴의 ' 와 ` 는 둥근 따옴표다(한컴 PDF: HCI Poppy 의 ' 10자는 Palatino 의 ’ 와 같은 글자)
+  if ((cp === 0x27 || cp === 0x60) && /^HCI /.test(face)) return { ch: cp === 0x27 ? "’" : "‘", ...(/^HCI Poppy/.test(face) ? POPPY.get(0x2019) : {}) }
+  if (cp < 0x80) return ASCII[face]?.get(cp)
   if (cp < 0xb1 || (cp >= 0x3400 && cp < 0xff01)) return undefined
   if (cp >= 0x2018 && cp <= 0x201d && /^HCI Poppy/.test(face)) return POPPY.get(cp)
   if (!HFT.test(face)) return undefined
