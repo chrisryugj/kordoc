@@ -340,6 +340,10 @@ export function reflowPara(
         // 틀 표(sz 67886) 아래 앵커 줄 68223, 쪽을 되돌린 다음 줄은 표 끝 쪽(렌더 앞 패스가 표 끝 쪽으로 보낸다). 잰 높이로 밀어 앵커 줄이 203953 에 갔다.
         // 글 없는 앵커 문단 뒤 문단은 종전대로 잰 높이 아래(한컴 저장본: 줄 7128 아래 두 쪽 표 97352 뒤 문단이 표 끝 쪽 37892)
         const effTB = o.tag === "tbl" && (o.el.getAttribute("pageBreak") ?? "NONE") !== "NONE" && pageH > 0 && outT + effH + outB > pageH && o.height > 0 ? o.height : effH
+        // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓이지 않고 제 오프셋 자리라(위로 올린 오프셋도 그대로) 앵커 줄은 그 바닥들 가운데 가장 아래 밑이다
+        // (rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 표 B(−2000 + 6566)·C(0 + 3166) 뒤 제목 줄이 4566. 높이 합 9732 아래에 두었다)
+        const free = pos?.getAttribute("flowWithText") === "0"
+        if (free && voRaw <= 0 && textish) { lineFloats.push({ index: o.index, h: Math.max(0, voRaw + outT + effTB + outB), overlap: true }); continue }
         if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB

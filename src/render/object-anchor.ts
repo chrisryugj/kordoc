@@ -33,7 +33,9 @@ export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): 
   for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
     const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
     const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
-    const below = maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
+    // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓지 않고 제 오프셋 자리다(rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 한 문단의 표 B(오프셋
+    // −2000)·C(0)가 위에서 겹치고 A(16996)는 제자리. 쌓으면 셋이 차례로 내려갔다)
+    const below = posQ?.getAttribute("flowWithText") === "0" ? Number.NEGATIVE_INFINITY : maxOf(placed.filter(r => r.x0 < x1 && x0 < r.x1).map(r => r.bottom), 0)
     const top = Math.max(below, cell ? Math.max(0, raw) : raw)
     tops.set(q.el, top + num(omQ, "top"))
     const bottom = top + num(omQ, "top") + (q.tag === "tbl" ? Math.max(q.height, measureTableHeight(q.el, memo)) : q.height) + num(omQ, "bottom")
