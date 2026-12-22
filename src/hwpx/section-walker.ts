@@ -63,7 +63,7 @@ export function parseSectionDocument(doc: Document, hasDeleteBegins: boolean, st
 
   // 실제 페이지 프리패스 (#66) — 조판 캐시로 top-level 문단별 페이지 배정.
   // 신뢰 불가(usable=false) 섹션이 하나라도 있으면 호출자(parser.ts)가 섹션 근사로 되돌린다. reflowPages 면 캐시로 못 센 구역을 다시 짠 사본에서 센다.
-  const detect = detectHwpxSectionPages(doc.documentElement as unknown as Element, id => { const pt = styleMap?.charProperties.get(id)?.fontSize; return pt ? Math.round(pt * 100) : undefined }, ctx.shared.chartCases || !!inspectChartSource, ctx.shared.reflowPages)
+  const detect = detectHwpxSectionPages(doc.documentElement as unknown as Element, id => { const pt = styleMap?.charProperties.get(id)?.fontSize; return pt ? Math.round(pt * 100) : undefined }, ctx.shared.chartCases || !!inspectChartSource, ctx.shared.reflowPages, styleMap?.spaceBefore)
   const ps = ctx.shared.pageState
   if (!detect.usable) ps.allUsable = false
   ctx.paraPage = detect.paraPage

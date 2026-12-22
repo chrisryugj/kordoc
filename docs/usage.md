@@ -78,7 +78,7 @@ if (result.success) {
 ```
 
 - `pages` 는 블록에 쪽 번호가 붙는 포맷(HWP·HWPX·PDF, XLS(X)는 시트 = 한 쪽, PPT·PPTX 는 슬라이드 = 한 쪽, DOCX 는 Word 가 저장한 조판 쪽)에서만 나옵니다. DOCX 는 조판 쪽 나눔 표지(`w:lastRenderedPageBreak`)로 센 쪽 수가 `docProps/app.xml` 의 `Pages` 와 같을 때만 쪽을 매기고, 표지가 없거나(Word 밖에서 만든 문서) 쪽 수가 다르면 필드를 생략합니다.
-- 쪽 경계 신뢰도는 `metadata.pageMode`: `"layout"`(조판 캐시 기반 실제 쪽) / `"section"`(섹션 근사) / `"reflow"`(`reflowPages` 를 켜서 조판 캐시 없는 구역의 줄을 다시 짜서 센 쪽, 아래 표).
+- 쪽 경계 신뢰도는 `metadata.pageMode`: `"layout"`(조판 캐시 기반 실제 쪽) / `"section"`(섹션 근사) / `"reflow"`(조판 캐시 없는 구역의 줄을 다시 짜서 센 쪽, `reflowPages` 기본 켬, 아래 표).
 
 **파싱 옵션** (`parse(buffer, options)` · CLI 플래그)
 
@@ -122,7 +122,7 @@ if (result.success) {
 | `chartImages` | `--chart-images` | HWP 5.x·HWPX 차트를 그림(`image_chart_쪽_순번.png`)으로 그려 `images` 와 그 쪽 끝 그림 블록·Markdown 그림 자리로. 쪽은 저장된 문단·표 행의 쪽을 따르고, 조판 쪽 수가 달라 자리를 확인할 수 없는 OLE 차트는 전체 변환이면 문서 끝에 모으고 `pages` 를 주면 뺀다(`SKIPPED_IMAGE` 경고). 값으로 다시 그린 차트는 글꼴·배치가 원본과 다를 수 있음. 문서당 200개·128MB·앞 1,000쪽까지. 문서 조판은 차트를 담은 개체가 있을 때만 worker 스레드에서 실행하고, 시간 상한(30초 + 입력 1MB 마다 10초, 많아야 5분)·메모리 상한(wasm 1.5GB, JS 힙 512MB)·`signal` 취소에 스레드를 끝내 남은 차트 그림만 뺀다(`SKIPPED_IMAGE` 경고, 본문은 그대로). worker 스레드를 만들 수 없는 환경에서는 같은 스레드에서 상한 없이 실행한다. optional peer `@rhwp/core` 와 optional dependency `sharp` 필요(없으면 `SKIPPED_IMAGE` 경고만), `imageFormat` 으로 PNG·WebP, `charts` 와 함께 켜면 값 표도 낸다. `images: false` 면 끈다. 기본 끔(끄면 출력 불변) |
 | `classifyTables` | — | 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 |
 | `rowPages` | `--row-pages` | 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages`(길이 = 행 수, 행마다 `{ start, end, source }`, 쪽은 1부터 양 끝 포함)에 단다(#373). 여러 쪽에 걸친 표의 행 하나를 쪽과 함께 인용할 때 쓴다. 행 글이 쪽 경계에서 갈려 다음 쪽으로 넘어갔으면 `start < end`. `source` 는 근거: `"measured"`(PDF, 쪽 넘김 잇기가 행 조각이 그려진 쪽을 확인), `"layout"`(조판 쪽 HWP·HWPX, 저장 칸 높이·줄 자리로 행을 쪽에 흘려 셈), `"inferred"`(직접 근거가 없어 표 시작 쪽이나 윗행 쪽으로 미룸. 잇기가 행 자리를 맞추지 못한 표, 칸이 모두 윗행 세로 병합에 덮인 행, `PAGE_BOUNDARY_APPROXIMATE` 경고 쪽부터의 HWP·HWPX 표). 블록 `pageNumber` 는 표 시작 쪽 그대로이고, 쪽 넘김 잇기가 뺀 되풀이 머리 행은 행이 아니다(머리 행은 처음 나온 쪽). PDF 와 `pageMode: "layout"` 인 HWP·HWPX 만, 칸 안 중첩 표에는 달지 않는다. `--format chunks`·MCP `parse_chunks`(`row_pages`)는 표 청크 `table.rowPages` 로 낸다. 기본 끔(끄면 출력 불변, 켜도 마크다운·`pages` 는 그대로) |
-| `reflowPages` | `--reflow-pages` | 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역(프로그램이 만든 문서, 줄 정보가 빠지거나 모두 같은 자리인 문단)을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 다시 짠 구역이 있으면 `metadata.pageMode` 는 `"reflow"` 이고 블록 `pageNumber`·`pageCount`·`pages` 필터·쪽별 `pages` 결과가 다시 센 쪽을 따른다. 다시 짠 첫 구역의 첫 쪽부터 `PAGE_BOUNDARY_APPROXIMATE` 경고를 낸다(쪽 번호가 한글에서 연 쪽과 다를 수 있다. `rowPages` 는 그 쪽부터 `"inferred"`). 다시 짜도 셀 수 없는 구역이 있으면 종전처럼 `"section"`. 조판 캐시로 모든 구역을 센 문서는 켜도 출력이 같다. MCP `parse_pages`·`parse_chunks` 는 `reflow_pages`. 기본 끔(끄면 출력 불변: 그런 문서는 섹션 근사) |
+| `reflowPages` | `--reflow-pages` | 조판 캐시(줄 배치 정보)가 없어 쪽을 세지 못한 HWP·HWPX 구역(프로그램이 만든 문서, 줄 정보가 빠지거나 모두 같은 자리인 문단)을 kordoc 렌더러로 줄을 다시 짜서 쪽을 센다. 다시 짠 구역이 있으면 `metadata.pageMode` 는 `"reflow"` 이고 블록 `pageNumber`·`pageCount`·`pages` 필터·쪽별 `pages` 결과가 다시 센 쪽을 따른다. `reflowPages: true` 를 주면 다시 짠 첫 구역의 첫 쪽부터 `PAGE_BOUNDARY_APPROXIMATE` 경고를 낸다(쪽 번호가 한글에서 연 쪽과 다를 수 있다. 안 주면 이 안내 경고 없이 `pageMode` 로만 알린다. `rowPages` 는 그 쪽부터 `"inferred"`). 안 준 기본 경로에서 글(섹션 근사 마크다운)이 40만 자를 넘거나(다시 짜면 렌더러 메모리가 글 1천 자에 약 1MB 늘어난다. `true` 를 주면 다시 짠다), 다시 짠 쪽이 500쪽이나 15초를 넘거나 그린 쪽을 문단에 맞추지 못하거나 표 칸 예산을 넘은 문서(`TRUNCATED_TABLE`)면 `"section"` 으로 두고 그 사유를 `PAGE_BOUNDARY_APPROXIMATE` 경고로 낸다. 조판 캐시로 모든 구역을 센 문서는 어느 값이든 출력이 같고, 글(마크다운·블록 글)은 어느 값이든 같다(쪽 정보만 다르다). MCP `parse_pages`·`parse_chunks` 는 `reflow_pages`. 기본 켬(안 주거나 `true`). `false`(CLI `--no-reflow-pages`)면 다시 짜지 않고 섹션 근사(4.26.3 까지의 기본) |
 | `onProgress` | — | 진행률 콜백 `(current, total)` |
 | `signal` | 없음 | 취소 신호(`AbortSignal`). 읽기 전, 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이, 파서가 끝난 뒤에 보고 취소되면 결과 대신 `signal.reason` 으로 거부합니다. 수식 OCR 한 쪽처럼 쪽 사이가 아닌 일은 끝난 뒤 멈춥니다. `parse()` 전용(형식별 함수는 보지 않음) |
 
@@ -563,7 +563,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_document` | HWP/HWPX/PDF/XLSX/DOCX/PPTX/PPT/ODT → Markdown (메타데이터 포함) |
 | `detect_format` | 매직 바이트로 포맷 감지 |
 | `parse_metadata` | 메타데이터만 빠르게 |
-| `parse_pages` | 특정 쪽 범위만. `reflow_pages` 를 켜면 조판 캐시 없는 HWP·HWPX 도 줄을 다시 짜서 센 쪽으로 |
+| `parse_pages` | 특정 쪽 범위만. 조판 캐시 없는 HWP·HWPX 도 줄을 다시 짜서 센 쪽으로(`reflow_pages=false` 면 섹션 근사) |
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
 | `compare_documents` | 두 문서 비교 (교차 포맷) |

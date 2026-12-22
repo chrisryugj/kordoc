@@ -134,13 +134,14 @@ async function renderHwp(buffer: ArrayBuffer, options: Parameters<typeof renderH
 /**
  * 파서 reflowPages: 문서를 렌더러로 다시 짜 그리며 문단 줄·개체를 그린 쪽을 모은다(page-probe.ts, 쪽 SVG 는 조립하지 않는다).
  * HWP 는 renderHwp 와 같은 길(HWPX 로 바꿔 그리고, 못 바꾸거나 못 그리면 레코드 어댑터)이다. adapter 면 바로 레코드 어댑터로 그린다
- * (변환본이 문단 하나를 둘로 나눠 레코드 자리로 되돌릴 수 없을 때). 그리지 못하면 null, 쪽 상한(MAX_PROBE_PAGES)에 닿으면 stopped 인 기록
+ * (변환본이 문단 하나를 둘로 나눠 레코드 자리로 되돌릴 수 없을 때). 그리지 못하면 null, 쪽 상한(MAX_PROBE_PAGES)이나 시각 deadline(performance.now
+ * 기준)에 닿으면 stopped 인 기록
  */
-export async function probeRenderedPages(buffer: ArrayBuffer, source: "hwp" | "hwpx", password?: string, adapter = false): Promise<PageProbe | null> {
+export async function probeRenderedPages(buffer: ArrayBuffer, source: "hwp" | "hwpx", password?: string, adapter = false, deadline = Number.POSITIVE_INFINITY): Promise<PageProbe | null> {
   const none = (): Set<number> => new Set()
   try {
     if (source === "hwpx") {
-      const probe = new PageProbe()
+      const probe = new PageProbe(false, deadline)
       try {
         await renderHwpxPages(buffer, { reflow: true, password, probe }, none)
       } catch (err) {
@@ -151,7 +152,7 @@ export async function probeRenderedPages(buffer: ArrayBuffer, source: "hwp" | "h
     let conv: { src: HwpxPartReader } | null = null
     if (!adapter) try { conv = await hwpxLikeAdapter(buffer, password) } catch { conv = null }
     if (conv) {
-      const probe = new PageProbe(true)
+      const probe = new PageProbe(true, deadline)
       try {
         await renderHwpxPartsPages(conv.src, { reflow: true, probe }, none)
         return probe
@@ -160,7 +161,7 @@ export async function probeRenderedPages(buffer: ArrayBuffer, source: "hwp" | "h
         if (probe.stopped) return probe
       }
     }
-    const probe = new PageProbe(true)
+    const probe = new PageProbe(true, deadline)
     probe.viaAdapter = true
     try {
       renderHwp5Pages(buffer, { reflow: true, password, probe }, none)
