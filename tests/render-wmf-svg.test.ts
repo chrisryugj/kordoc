@@ -205,6 +205,14 @@ describe("render: WMF 호·부채꼴·활꼴", () => {
   })
 })
 
+describe("render: WMF 무늬 붓", () => {
+  it("무늬 붓을 고르면 앞 붓 색으로 칠하지 않는다(rhwp wmf_fill_shapes 한컴 PDF 2쪽: 앞 붓의 색이 아이콘을 덮었다)", () => {
+    const blue = rec(0x02fc, new Uint8Array([0, 0, 0, 0, 0xff, 0, 0, 0])), rectAt = rec(0x041b, [50, 60, 10, 20])
+    const svg = wmfToSvg(wmf([rec(0x020b, [0, 0]), rec(0x020c, [500, 1000]), blue, rec(0x012d, [0]), rectAt, rec(0x0142, new Uint8Array(48)), rec(0x012d, [1]), rectAt, rec(0x012d, [0]), rectAt]))!
+    assert.deepEqual([...svg.matchAll(/<rect [^>]*?fill="([^"]+)"/g)].map(m => m[1]), ["#0000ff", "none", "#0000ff"])
+  })
+})
+
 describe("render: WMF 변환 상한", () => {
   const many = (n: number, r: Uint8Array): Uint8Array => {
     const head = wmf([rec(0x020b, [0, 0]), rec(0x020c, [500, 1000])]), body = new Uint8Array(head.length + r.length * n)

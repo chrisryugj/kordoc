@@ -6,6 +6,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { applySplices, type SpliceEdit } from "../src/roundtrip/source-map.js"
+import { budget } from "./time-budget.js"
 
 /** 종전 구현 그대로 — 대조 기준 */
 function applySplicesOld(xml: string, splices: SpliceEdit[]): string {
@@ -66,6 +67,6 @@ describe("applySplices — 선형 재구성", () => {
     const out = applySplices(xml, splices)
     const ms = performance.now() - t0
     assert.equal(out.length, xml.length - splices.length * "<hp:linesegarray><hp:lineseg/></hp:linesegarray>".length)
-    assert.ok(ms < 1000, `${ms.toFixed(0)}ms`)
+    assert.ok(ms < budget(1000), `${ms.toFixed(0)}ms`)
   })
 })

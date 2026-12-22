@@ -11,6 +11,7 @@ import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, readZipEntr
 import type { ScriptKind } from "../script-tags.js"
 import type { Edges } from "../table/layout-frames.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
+import { hwpxXmlVersion, parseRenderStyles } from "../render/head-styles.js"
 
 // ─── HWPX 스타일 정보 ──────────────────────────────
 
@@ -77,6 +78,8 @@ export interface HwpxStyleMap {
   paraHeadings: Map<string, ParaHeadingRef>  // paraPr id → heading 참조
   paraIndents: Map<string, { left: number; intent: number }>  // paraPr id → 들여쓰기(HWPUNIT, v4.0.4)
   borderEdges: Map<string, Edges>        // borderFill id → 보이는 변 (보이지 않는 틀 표 풀기, v4.17.0)
+  /** paraPr id → 문단 위 간격(HWPUNIT, 렌더러 문단 기하와 같은 단위 해석). 쪽 프리패스가 문단 기준 표 자리를 잴 때 처음 부르면 header 를 읽는다 */
+  spaceBefore?: (paraPrId: string) => number | undefined
 }
 
 /** head.xml 또는 header.xml에서 스타일 정보 추출 */
@@ -106,6 +109,10 @@ export async function extractHwpxStyles(zip: JSZip, decompressed?: { total: numb
       const parser = createXmlParser()
       const doc = parser.parseFromString(stripDtd(xml), "text/xml")
       if (!doc.documentElement) continue
+      const verFile = zip.file("version.xml")
+      const xmlVersion = verFile ? hwpxXmlVersion(await readZipEntry(verFile, "text", decompressed?.total).catch(() => undefined)) : undefined
+      let geom: ReturnType<typeof parseRenderStyles>["paraGeom"] | undefined
+      result.spaceBefore = id => (geom ??= parseRenderStyles(stripDtd(xml), { xmlVersion }).paraGeom).get(id)?.spaceBefore
       const domDoc = doc as unknown as Document
 
       // charProperties 파싱

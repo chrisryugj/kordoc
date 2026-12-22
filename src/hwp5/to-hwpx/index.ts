@@ -373,7 +373,7 @@ export async function convertToHwpx(input: Uint8Array | ArrayBuffer, options?: H
   }
   const { parse } = await import("../../index.js")
   const { markdownToHwpx } = await import("../../hwpx/generator.js")
-  const parsed = await parse(ab, { password: options?.password })
+  const parsed = await parse(ab, { password: options?.password, reflowPages: false })
   if (!parsed.success) throw new KordocError(parsed.error ?? "문서를 읽지 못했습니다")
   return {
     data: new Uint8Array(await markdownToHwpx(parsed.markdown)),

@@ -15,7 +15,7 @@ export interface RenderProbe {
   alias(part: Element, key: string): void
   /** 조각 하나를 그렸다: 전역 0-based 첫 쪽과 쪽 수 */
   placed(root: Element, from: number, pages: number): void
-  /** 조각 하나의 쪽을 나눴다(그리기 전): 전역 쪽 수 누계 */
+  /** 조각 하나의 쪽을 나눴다(그리기 전): 전역 쪽 수 누계. 조각을 조판하는 동안에도 문단마다 앞 조각까지의 누계로 부른다(시간 상한) */
   paged(total: number): void
   /** 문단 p 의 li 번째 줄을 전역 0-based 쪽에 그렸다 */
   line(p: Element, page: number, li: number): void
@@ -33,8 +33,16 @@ export interface ProbedSection {
   obj(i: number): number | undefined
 }
 
-/** 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다 */
-export const MAX_PROBE_PAGES = 400
+/**
+ * 다시 짜 그릴 쪽 상한: 넘으면 그리기를 멈춘다(stopped). 렌더러는 쪽마다 수 MB 를 써(칸 나눔 표 162쪽 HWP 830MB) 큰 문서가 워커 메모리를 넘지 않게 한다.
+ * 쪽 수는 문서 전체를 조판한 뒤 보니 상한이 아껴 주는 몫은 쪽 그리기뿐이다(rhwp issue8481 mode4 431쪽 HWP 최대 RSS: 1쪽에서 멈춤 817MB, 400쪽 914MB,
+ * 다 그림 987MB). 431쪽 보고서가 다 그려지게 500쪽으로 둔다
+ * 조판하는 동안에는 시간 상한만 본다: 넘긴 쪽을 어림해 멈추면 2단이나 쪽보다 큰 행에서 실제보다 많이 잡혀 261쪽 문서도 멈췄다
+ */
+export const MAX_PROBE_PAGES = 500
+
+/** 다시 짜 그리기 시간 상한(밀리초): 넘으면 그리기를 멈춘다(stopped "time"). reflowPages 는 기본으로 켜지니 parse 가 렌더 한 번에 묶이지 않게 한다 */
+export const MAX_PROBE_MS = 15000
 
 /** 쪽 상한에 닿아 그리기를 멈출 때 던진다 */
 export class ProbeStopped extends Error {}
@@ -60,21 +68,39 @@ export function elementOrder(root: Element): Element[] {
 
 interface Sec { names: string[]; copy?: Element; start: number; pages: number; lines: Array<number[] | undefined>; objs: Array<number | undefined> }
 
+/** 문서 크기: 글자(hp:t) 수, 문단(빈 문단·칸 안 포함)과 표 칸을 더한 수 */
+export interface ProbeSize { chars: number; units: number }
+export const oversize = (s: ProbeSize, max: ProbeSize): boolean => s.chars > max.chars || s.units > max.units
+
 export class PageProbe implements RenderProbe {
-  /** 쪽 상한(MAX_PROBE_PAGES)에 닿아 멈췄다: 기록을 쓰지 않는다 */
-  stopped = false
+  /** 상한에 닿아 멈췄다: "pages" 쪽 수(MAX_PROBE_PAGES), "time" 시간(deadline), "size" 문서 크기(maxSize). 기록을 쓰지 않는다 */
+  stopped: false | "pages" | "time" | "size" = false
   /** HWP 를 레코드 어댑터로 그렸다(HWPX 변환본 길이 아니다) */
   viaAdapter = false
   private readonly secs = new Map<string, Sec>()
   private readonly at = new WeakMap<Element, { sec: Sec; i: number }>()
   private readonly owner = new WeakMap<Element, Sec>()
   private readonly closed = new WeakSet<Element>()
+  private readonly size: ProbeSize = { chars: 0, units: 0 }
 
-  constructor(private readonly keepCopy = false) {}
+  /** deadline: 이 시각(performance.now 기준)을 넘으면 멈춘다. maxSize: 읽은 구역들의 크기 합이 넘으면 조판하기 전에 멈춘다 */
+  constructor(private readonly keepCopy = false, private readonly deadline = Number.POSITIVE_INFINITY, private readonly maxSize?: ProbeSize) {}
+
+  private stop(why: "pages" | "time" | "size"): never {
+    this.stopped = why
+    throw new ProbeStopped()
+  }
 
   section(key: string, root: Element): void {
-    const order = elementOrder(root)
-    const sec: Sec = { names: order.map(nameOf), ...(this.keepCopy ? { copy: root.cloneNode(true) as Element } : {}), start: -1, pages: 0, lines: [], objs: [] }
+    const order = elementOrder(root), names = order.map(nameOf)
+    if (this.maxSize) {
+      names.forEach((n, i) => {
+        if (n === "p" || n === "tc") this.size.units++
+        else if (n === "t") this.size.chars += order[i].textContent?.length ?? 0
+      })
+      if (oversize(this.size, this.maxSize)) this.stop("size")
+    }
+    const sec: Sec = { names, ...(this.keepCopy ? { copy: root.cloneNode(true) as Element } : {}), start: -1, pages: 0, lines: [], objs: [] }
     order.forEach((el, i) => this.at.set(el, { sec, i }))
     this.secs.set(key.toLowerCase(), sec)
     this.owner.set(root, sec)
@@ -93,11 +119,13 @@ export class PageProbe implements RenderProbe {
   }
 
   paged(total: number): void {
-    if (total > MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+    if (total > MAX_PROBE_PAGES) this.stop("pages")
+    if (performance.now() > this.deadline) this.stop("time")
   }
 
   line(p: Element, page: number, li: number): void {
-    if (page >= MAX_PROBE_PAGES) { this.stopped = true; throw new ProbeStopped() }
+    if (page >= MAX_PROBE_PAGES) this.stop("pages")
+    if (performance.now() > this.deadline) this.stop("time")
     const a = this.at.get(p)
     if (!a || this.closed.has(p)) return
     let l = a.sec.lines[a.i]
@@ -107,6 +135,7 @@ export class PageProbe implements RenderProbe {
   }
 
   obj(el: Element, page: number): void {
+    if (performance.now() > this.deadline) this.stop("time")
     const a = this.at.get(el)
     if (a && a.sec.objs[a.i] === undefined) a.sec.objs[a.i] = page
   }

@@ -101,7 +101,8 @@ export function renderSectionToPages(
   const uncachedTop = elements(root).some(p => ln(p) === "p" && !findChildByLocalName(p, "linesegarray"))
   /** 한컴 저장 줄을 그대로 쓰는 최상위 문단(다시 짜기는 줄 없는 문단만 채운다) */
   const savedTop = new Set(elements(root).filter(p => ln(p) === "p" && !!findChildByLocalName(p, "linesegarray")))
-  if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H }, reflowMode)
+  const { probe, pageBase } = ctxBase
+  if (doReflow || degenerate || absolute || mixed) reflowSection(root, ctxBase.styles, { BODY_W, BODY_H }, reflowMode, probe && (() => probe.paged(pageBase)))
 
   // 페이지 분할 프리패스 — 최상위 lineseg vertpos는 페이지 로컬(페이지마다 0부터)이라
   // 역행 지점이 곧 페이지 경계다. 다단(colCount>1)은 단 이동도 vertpos가 리셋되지만
@@ -346,6 +347,10 @@ export function renderSectionToPages(
         let ownEnd: { page: number; y: number } | undefined
         const tbFloorP = tbBottom && tbBottom.page === pagesOf[0] ? tbBottom.y : 0
         const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
+        /** 문단의 위아래 배치 개체 수 · 글도 인라인 개체도 없는 문단인가 · 글이나 인라인 개체가 있나(개체마다 문단을 다시 훑으면 개체 수의 제곱이다) */
+        const nTb = m0.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM").length
+        const noInk = m0.objs.length > 0 && !m0.objs.some(q => q.inline) && !m0.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")
+        const hasInk = m0.objs.length > 0 && (m0.objs.some(q => q.inline) || m0.chars.some(c => c.ch.trim() !== ""))
         for (const o of m0.objs) {
           // 용지 기준·위 정렬 어울림(위아래 배치) 개체가 옆에 글 들 틈(SIDE_GAP_MIN) 없이 본문 아래 끝 너머까지 덮으면 앵커 쪽의 덮인 범위를 적는다(위 covered)
           const wrapO = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM", posO = findChildByLocalName(o.el, "pos")
@@ -458,12 +463,11 @@ export function renderSectionToPages(
             if (place.page + spanS.pages > pendingEnd) { pendingEnd = place.page + spanS.pages; pendingEndY = spanS.endY - MT; pendingTopY = -1; pendingOver = false }
             continue
           }
-          const nTb = m0.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM").length
           // 글을 밀지 않는 개체(어울림·글 앞뒤)는 그리기와 같이 문단 시작 기준(첫 줄이 개체 아래로 밀려 저장됐으면 문단 영역 위 + 위 간격)
           const wrapP = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
           const pTop = paraTops.get(p), sbP = m0.paraPrId != null ? geom0.get(m0.paraPrId)?.spaceBefore ?? 0 : 0
           // 글 없는 문단의 줄 제자리 — 그리기(svg-content)와 같이 개체만큼 밀려 저장된 줄은 빼고
-          const stay = nTb < 2 && !m0.objs.some(q => q.inline) && !m0.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") &&
+          const stay = nTb < 2 && noInk &&
             !(!o.inline && wrapP === "TOP_AND_BOTTOM" && linePushedBy(o, segV, pTop))
           const nonPush = wrapP !== "TOP_AND_BOTTOM" && pTop !== undefined && segV > pTop + sbP + 100 ? pTop + sbP : undefined
           const voP = paraVertOffset(pos)
@@ -513,7 +517,7 @@ export function renderSectionToPages(
             const pg = (stackF ? pagesOf[0] ?? cur : pagesOf[segK]) + span.pages, y = span.pages ? span.endY - MT + omB : ty - MT + h + omB
             if (!tbBottom || pg > tbBottom.page || (pg === tbBottom.page && y > tbBottom.y)) tbBottom = { page: pg, y }
             // 글·글자처럼 놓은 개체가 든 첫 줄 하나 쪽 문단의 표: 아래(문단 끝)에서 줄이 표에 덮였는지 본다
-            if (!localCols && segK === 0 && pagesOf.every(q => q === pagesOf[0]) && (m0.objs.some(q => q.inline) || m0.chars.some(c => c.ch.trim() !== ""))) {
+            if (!localCols && segK === 0 && pagesOf.every(q => q === pagesOf[0]) && hasInk) {
               ownFloats.push({ el: o.el, page: pagesOf[0] + (stackF?.page ?? 0), y: ty })
               if (!ownEnd || pg > ownEnd.page || (pg === ownEnd.page && y > ownEnd.y)) ownEnd = { page: pg, y }
               if ((stackF ? stackF.page === 0 : span.firstPage === 0) && span.pages > 0 && !below && !linePushedBy(o, segV, pTop) && ty - MT < segV + num(segEls[0], "textheight") - 100) lineCovered = true

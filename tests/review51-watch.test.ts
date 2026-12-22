@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { postWebhookToAddress, createTaskQueue } from "../src/watch.js"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
+import { budget } from "./time-budget.js"
 
 const LOCAL = { address: "127.0.0.1", family: 4 }
 const settleWithin = <T>(promise: Promise<T>, ms: number) =>
@@ -79,7 +80,7 @@ describe("웹훅 응답 판정과 기한", () => {
       const started = performance.now()
       const state = await settleWithin(postWebhookToAddress(new URL(`http://hook.example.test:${slow.port}/notify`), LOCAL, "{}", 1_500), 8_000)
       assert.equal(state, "rejected")
-      assert.ok(performance.now() - started < 6_000)
+      assert.ok(performance.now() - started < budget(6_000))
     } finally {
       slow.close()
     }
@@ -91,7 +92,7 @@ test("대기 큐에 파일 8만 개를 넣어도 수 초 안 (종전 배열 incl
   const started = performance.now()
   for (let i = 0; i < 80_000; i++) enqueue(`incoming/2026/12/민원접수_${String(i).padStart(6, "0")}.hwpx`)
   const ms = performance.now() - started
-  assert.ok(ms < 3_000, `${Math.round(ms)}ms`)
+  assert.ok(ms < budget(3_000), `${Math.round(ms)}ms`)
 })
 
 // ─── kordoc watch 전체 경로 ───────────────────────────

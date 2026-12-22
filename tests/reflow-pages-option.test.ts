@@ -1,9 +1,11 @@
 /**
- * reflowPages 옵션: 조판 캐시로 쪽을 세지 못한 HWP·HWPX 구역을 렌더러가 줄을 다시 짜 그린 쪽으로 센다(기본 끔).
+ * reflowPages 옵션: 조판 캐시로 쪽을 세지 못한 HWP·HWPX 구역을 렌더러가 줄을 다시 짜 그린 쪽으로 센다(기본 켬, 4.26.3 까지는 기본 끔).
  *
- * - 끄면(기본) 종전 계약 그대로: 캐시 없는 문서는 섹션 근사(pageMode "section")
- * - 켜면 다시 짠 구역이 있는 문서는 pageMode "reflow" 이고, 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고(쪽 번호는 kordoc 조판 추정)
- * - 조판 캐시로 모든 구역을 센 문서는 켜도 결과가 같다
+ * - 안 주거나 켜면 다시 짠 구역이 있는 문서는 pageMode "reflow" 이고, 다시 짠 첫 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고(쪽 번호는 kordoc 조판 추정)
+ * - false 면 종전 계약 그대로: 캐시 없는 문서는 섹션 근사(pageMode "section")
+ * - 쪽·시간 상한에 닿거나 그린 쪽을 문단에 맞추지 못하면 섹션 근사로 두고 사유를 같은 경고로 낸다. 글은 어느 경우든 같다
+ * - 안 준 기본 경로는 글이 40만 자를 넘거나 문단·표 칸이 50,000개를 넘는 문서를 다시 짜지 않는다(렌더러 메모리). true 면 다시 짠다
+ * - 조판 캐시로 모든 구역을 센 문서는 어느 값이든 결과가 같다
  *
  * 합성 문서: 10pt 글 한 줄 문단 100개, 줄 캐시 없음. 줄 높이 1000 + 줄 간격 160%(600) = 1600, 본문 높이 65764 에 41줄씩 든다(1~41·42~82·83~100).
  * 코퍼스 문서(bench/corpus, gitignore)는 없으면 그 시험만 건너뛴다. 기대 쪽 수는 짝 한컴 PDF 쪽 수다.
@@ -20,6 +22,12 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse, hwpxToHwp } from "../src/index.js"
 import { probeRenderedPages } from "../src/render/document.js"
+import { MAX_PROBE_PAGES, PageProbe, ProbeStopped } from "../src/render/page-probe.js"
+import { parseHwpxDocument } from "../src/hwpx/parser.js"
+import { parseHwp5Document } from "../src/hwp5/parser.js"
+import { hwp5ProbeSize } from "../src/hwp5/page-reflow-fallback.js"
+import { TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_TABLE, type HwpRecord } from "../src/hwp5/record.js"
+import { hwpxDoc, hwpxTable, staircase } from "./review51-hwp5.js"
 import type { IRBlock, ParseResult } from "../src/types.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
@@ -34,7 +42,7 @@ async function pack(...sections: string[]): Promise<Buffer> {
   const items = sections.map((_, i) => `<opf:item id="section${i}" href="Contents/section${i}.xml" media-type="application/xml"/>`).join("")
   const refs = sections.map((_, i) => `<opf:itemref idref="section${i}"/>`).join("")
   zip.file("Contents/content.hpf", `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>${items}</opf:manifest><opf:spine>${refs}</opf:spine></opf:package>`)
-  zip.file("Contents/header.xml", HEAD)
+  zip.file("Contents/header.xml", HEAD.replace('secCnt="1"', `secCnt="${sections.length}"`))
   sections.forEach((body, i) => zip.file(`Contents/section${i}.xml`, `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${SEC_NS}>${body}</hs:sec>`))
   return zip.generateAsync({ type: "nodebuffer" })
 }
@@ -69,13 +77,28 @@ async function both(hwpx: Buffer): Promise<Array<[string, Buffer]>> {
 }
 
 describe("reflowPages: 줄 캐시 없는 구역 (HWPX·HWP)", () => {
-  it("기본(끔)은 섹션 근사 그대로", async () => {
+  it("false 면 섹션 근사 그대로", async () => {
     for (const [fmt, buf] of await both(await pack(uncached(100)))) {
-      const r = await parse(buf)
+      const r = await parse(buf, { reflowPages: false })
       assert.ok(r.success, fmt)
       if (!r.success) continue
       assert.deepEqual([r.metadata?.pageMode, r.metadata?.pageCount], ["section", 1], fmt)
       assert.equal(pageOf(r.blocks, label(100)), 1, fmt)
+    }
+  })
+
+  it("안 주면(기본) 켠 것과 같은 쪽이고 안내 경고만 뺀다, 글은 false 와 같다", async () => {
+    for (const [fmt, buf] of await both(await pack(uncached(100)))) {
+      const auto = await parse(buf), on = await parse(buf, { reflowPages: true }), off = await parse(buf, { reflowPages: false })
+      assert.ok(auto.success && on.success && off.success, fmt)
+      if (!auto.success || !on.success || !off.success) continue
+      assert.deepEqual([auto.metadata?.pageMode, auto.metadata?.pageCount], ["reflow", 3], fmt)
+      assert.deepEqual(auto.blocks, on.blocks, fmt)
+      assert.deepEqual(auto.pages, on.pages, fmt)
+      assert.deepEqual(approx(auto), [], fmt)
+      assert.equal(approx(on).length, 1, fmt)
+      assert.equal(auto.markdown, off.markdown, fmt)
+      assert.deepEqual(auto.blocks.map(b => b.text), off.blocks.map(b => b.text), fmt)
     }
   })
 
@@ -154,10 +177,11 @@ describe("reflowPages: 줄 캐시 없는 표 (HWPX·HWP)", () => {
 describe("reflowPages: 조판 캐시로 센 문서는 켜도 결과가 같다", () => {
   it("캐시 있는 2쪽 문서", async () => {
     for (const [fmt, buf] of await both(await pack(cached))) {
-      const off = await parse(buf)
+      const off = await parse(buf, { reflowPages: false })
       const on = await parse(buf, { reflowPages: true })
       assert.ok(off.success && off.metadata?.pageMode === "layout", fmt)
       assert.deepEqual(on, off, fmt)
+      assert.deepEqual(await parse(buf), off, fmt)
     }
   })
   const saved = fileURLToPath(new URL("../bench/corpus/rhwp/task1749/saved_bounds_cumulative_page_break.hwp", import.meta.url))
@@ -169,27 +193,146 @@ describe("reflowPages: 조판 캐시로 센 문서는 켜도 결과가 같다", 
   })
 })
 
-describe("reflowPages: CLI --reflow-pages", () => {
-  it("--format json 결과가 pageMode reflow", async () => {
+describe("reflowPages: CLI --reflow-pages·--no-reflow-pages", () => {
+  it("--format json 결과가 기본·--reflow-pages 는 pageMode reflow, --no-reflow-pages 는 section", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kordoc-reflow-pages-"))
     const file = join(dir, "uncached.hwpx")
     writeFileSync(file, await pack(uncached(100)))
     const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
     const run = (...flags: string[]) => spawnSync(process.execPath, ["--import", "tsx", cli, file, "--format", "json", "--silent", ...flags], { encoding: "utf-8", timeout: 60000 })
-    const off = run(), on = run("--reflow-pages")
+    const off = run("--no-reflow-pages"), on = run("--reflow-pages"), auto = run()
     assert.equal(on.status, 0, on.stderr)
     assert.equal(JSON.parse(off.stdout).metadata.pageMode, "section")
     assert.deepEqual([JSON.parse(on.stdout).metadata.pageMode, JSON.parse(on.stdout).metadata.pageCount], ["reflow", 3])
+    assert.deepEqual([JSON.parse(auto.stdout).metadata.pageMode, JSON.parse(auto.stdout).metadata.pageCount], ["reflow", 3])
   })
 })
 
-describe("reflowPages: 다시 짜 그릴 쪽 상한(400쪽)", () => {
-  it("한 줄 문단 17000개(415쪽 남짓)는 그리기를 멈추고 섹션 근사 + 경고", async () => {
-    const r = await parse(await pack(uncached(17000)), { reflowPages: true })
-    assert.ok(r.success)
-    if (!r.success) return
-    assert.equal(r.metadata?.pageMode, "section")
-    assert.ok(approx(r).some(w => /400쪽을 넘어/.test(w.message)), JSON.stringify(r.warnings))
+describe("reflowPages: 다시 짜 그릴 쪽 상한(500쪽)", () => {
+  it("한 줄 문단 21000개(513쪽 남짓)는 그리기를 멈추고 섹션 근사 + 경고(기본값도 같다)", async () => {
+    const buf = await pack(uncached(21000))
+    for (const opts of [{ reflowPages: true }, {}]) {
+      const r = await parse(buf, opts)
+      assert.ok(r.success)
+      if (!r.success) return
+      assert.equal(r.metadata?.pageMode, "section")
+      assert.ok(approx(r).some(w => /500쪽을 넘어/.test(w.message)), JSON.stringify(r.warnings))
+    }
+  })
+})
+
+describe("reflowPages: 기본 경로는 큰 문서를 다시 짜지 않는다", () => {
+  // 다시 짜면 렌더러가 문서 전체를 조판해 메모리가 는다(rhwp issue8481 mode4 431쪽 HWP: 글 41만 자, 최대 RSS 336 → 987MB). 기본 경로(안 줌)는
+  // 글이 40만 자를 넘으면 다시 짜지 않고 사유를 경고로 낸다. true 는 다시 짠다
+  const long = (n: number) => Array.from({ length: n }, (_, i) => para(`${label(i + 1)} ${"가".repeat(2000)}`, null, i === 0 ? secPr : "")).join("")
+  it("글 40만 자를 넘는 줄 캐시 없는 문서: 기본은 섹션 근사 + 경고, true 는 다시 짬, 글은 같다 (HWPX·HWP)", async () => {
+    for (const [fmt, buf] of await both(await pack(long(205)))) {
+      const auto = await parse(buf), on = await parse(buf, { reflowPages: true })
+      assert.ok(auto.success && on.success, fmt)
+      if (!auto.success || !on.success) return
+      assert.equal(auto.metadata?.pageMode, "section", fmt)
+      assert.ok(approx(auto).some(w => /40만 자/.test(w.message)), `${fmt} ${JSON.stringify(auto.warnings)}`)
+      assert.equal(on.metadata?.pageMode, "reflow", fmt)
+      assert.ok(!approx(on).some(w => /40만 자/.test(w.message)), fmt)
+      assert.equal(auto.markdown, on.markdown, fmt)
+    }
+  })
+
+  // 다시 짜기는 pages 를 줘도 문서 전체를 그린다. 고른 구역의 글만 재면 상한을 지나 쪽 번호가 pages 를 안 준 때와 달랐다
+  it("pages 로 작은 구역만 골라도 문서 전체 크기로 본다 (HWPX·HWP)", async () => {
+    for (const [fmt, buf] of await both(await pack(uncached(3), long(205)))) {
+      const r = await parse(buf, { pages: "1" })
+      assert.ok(r.success, fmt)
+      if (!r.success) return
+      assert.equal(r.metadata?.pageMode, "section", fmt)
+      assert.ok(approx(r).some(w => /40만 자/.test(w.message)), `${fmt} ${JSON.stringify(r.warnings)}`)
+      assert.ok(r.markdown.includes(label(3)) && r.markdown.length < 100, fmt)
+    }
+  })
+
+  // 글이 짧아도 칸이나 빈 문단이 많으면 메모리가 는다(한 글자 칸 2만 4천 개 HWP +442MB). 줄 캐시 없는 코퍼스 문서 950건 가운데 가장 큰 것이 39,432개
+  it("글자 수와 문단(빈 문단·칸 안 포함)·표 칸 수: HWPX 는 넘으면 조판하기 전에 멈추고, HWP 는 HWPX 로 바꾸기 전에 같은 값으로 잰다", async () => {
+    // 표 앞 글 + 빈 문단 + 표를 든 문단 + 표 뒤 글 = 4, 칸 3개와 칸 안 문단 4개 = 7. 글자는 "표 앞 글" 5 + "가나다" 3 + "표 뒤 글" 5
+    const doc = tableDoc([["가", "나"], ["다"], [""]]).replace(para("표 뒤 글", null), para("", null) + para("표 뒤 글", null))
+    const more = Number.POSITIVE_INFINITY
+    const [[, hwpx], [, hwp]] = await both(await pack(doc))
+    const ab = hwpx.buffer.slice(hwpx.byteOffset, hwpx.byteOffset + hwpx.byteLength) as ArrayBuffer
+    const stopped = async (chars: number, units: number) => (await probeRenderedPages(ab, "hwpx", undefined, false, undefined, { chars, units }))?.stopped
+    assert.equal(await stopped(more, 11), false)
+    assert.equal(await stopped(more, 10), "size")
+    assert.equal(await stopped(13, more), false)
+    assert.equal(await stopped(12, more), "size")
+    assert.deepEqual(parseHwp5Document(hwp).probeSize, { chars: 13, units: 11 })
+  })
+
+  it("HWP: 겹친 표의 칸도 세고, 캡션·각주·글상자 문단은 문단으로만 센다", () => {
+    const rec = (tagId: number, level: number, data = Buffer.alloc(0)): HwpRecord => ({ tagId, level, size: data.length, data })
+    const p = (level: number, text: string) => [rec(TAG_PARA_HEADER, level), rec(TAG_PARA_TEXT, level + 1, Buffer.from(text, "utf16le"))]
+    const ctrl = (level: number) => rec(TAG_CTRL_HEADER, level), list = (level: number) => rec(TAG_LIST_HEADER, level), tbl = (level: number) => rec(TAG_TABLE, level)
+    const inner = [ctrl(3), tbl(4), list(4), ...p(4, "안"), list(4), ...p(4, "쪽")]
+    const records = [
+      ...p(0, "표 문단"), ctrl(1), list(2), ...p(2, "캡션"), tbl(2), list(2), ...p(2, "칸"), ...inner, list(2), ...p(2, "끝 칸"),
+      ...p(0, "각주 문단"), ctrl(1), list(2), ...p(2, "각주"),
+    ]
+    // 문단 8 = 표 문단·캡션·칸·안·쪽·끝 칸·각주 문단·각주, 표 칸 4 = 바깥 2 + 안쪽 2
+    assert.deepEqual(hwp5ProbeSize([records, null]), { chars: 4 + 2 + 1 + 1 + 1 + 3 + 5 + 2, units: 12 })
+    assert.deepEqual(hwp5ProbeSize([records, records]).units, 24)
+  })
+
+  it("구역이 여럿이면 크기를 더해 본다", async () => {
+    const buf = await pack(uncached(6), uncached(6))
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
+    const stopped = async (chars: number, units: number) => (await probeRenderedPages(ab, "hwpx", undefined, false, undefined, { chars, units }))?.stopped
+    assert.equal(await stopped(60, 12), false)
+    assert.equal(await stopped(60, 11), "size")
+    assert.equal(await stopped(59, 12), "size")
+  })
+
+  it("빈 문단 50,100개 문서: 기본은 섹션 근사 + 문단·표 칸 상한 경고, 글은 끈 것과 같다", async () => {
+    const buf = await pack(para("첫 글", null, secPr) + para("", null).repeat(50_100))
+    const auto = await parse(buf), off = await parse(buf, { reflowPages: false })
+    assert.ok(auto.success && off.success)
+    if (!auto.success || !off.success) return
+    assert.equal(auto.metadata?.pageMode, "section")
+    assert.ok(approx(auto).some(w => /문단·표 칸 50,000개/.test(w.message)), JSON.stringify(auto.warnings))
+    assert.equal(auto.markdown, off.markdown)
+    assert.deepEqual(auto.blocks, off.blocks)
+  })
+})
+
+describe("reflowPages: 표 칸 예산을 넘은 문서는 다시 짜지 않는다", () => {
+  // 계단꼴 표(격자가 칸 수의 64배 넘음)는 TRUNCATED_TABLE 로 칸 글만 낸다. 렌더러로 그려도 그만큼 무거워 섹션 근사 그대로
+  it("기본은 안내 없이 섹션 근사, true 면 사유 경고 (HWPX)", async () => {
+    const buf = await hwpxDoc([hwpxTable(staircase(300))])
+    const auto = await parse(buf), on = await parse(buf, { reflowPages: true })
+    assert.ok(auto.success && on.success)
+    if (!auto.success || !on.success) return
+    assert.deepEqual([auto.metadata?.pageMode, on.metadata?.pageMode], ["section", "section"])
+    assert.deepEqual(auto.warnings?.map(w => w.code), ["TRUNCATED_TABLE"])
+    assert.ok(approx(on).some(w => /표 칸 예산을 넘은 문서/.test(w.message)), JSON.stringify(on.warnings))
+    assert.equal(auto.markdown, on.markdown)
+  })
+})
+
+describe("reflowPages: 시간 상한과 맞추지 못한 그리기는 섹션 근사로", () => {
+  it("탐침은 시각 상한을 넘으면 멈추고 사유(time)를 남긴다", () => {
+    const p = new PageProbe(false, performance.now() - 1)
+    assert.throws(() => p.paged(1), ProbeStopped)
+    assert.equal(p.stopped, "time")
+    const q = new PageProbe()
+    assert.throws(() => q.paged(MAX_PROBE_PAGES + 1), ProbeStopped)
+    assert.equal(q.stopped, "pages")
+  })
+
+  it("그린 쪽을 문단에 맞추지 못하면(빈 기록) 섹션 근사 + 경고, 글은 같다 (HWPX)", async () => {
+    const buf = await pack(uncached(100))
+    const off = await parse(buf, { reflowPages: false })
+    const doc = await parseHwpxDocument(buf, {}, false, new PageProbe())
+    assert.ok(off.success)
+    if (!off.success) return
+    assert.equal(doc.metadata?.pageMode, "section")
+    assert.ok((doc.warnings ?? []).some(w => /맞추지 못해/.test(w.message)), JSON.stringify(doc.warnings))
+    assert.equal(doc.markdown, off.markdown)
   })
 })
 
@@ -224,14 +367,17 @@ describe("reflowPages: 코퍼스 한컴 PDF 쪽 수", () => {
   ]
   for (const [name, pages] of cases) {
     const path = fileURLToPath(new URL(`../bench/corpus/${name}`, import.meta.url))
-    it(`${name}: 끄면 섹션 근사, 켜면 ${pages}쪽`, { skip: !existsSync(path) }, async () => {
+    it(`${name}: false 면 섹션 근사, 기본·켜면 ${pages}쪽`, { skip: !existsSync(path) }, async () => {
       const buf = readFileSync(path)
-      const off = await parse(buf)
+      const off = await parse(buf, { reflowPages: false })
       const on = await parse(buf, { reflowPages: true })
-      assert.ok(off.success && on.success)
-      if (!off.success || !on.success) return
+      const auto = await parse(buf)
+      assert.ok(off.success && on.success && auto.success)
+      if (!off.success || !on.success || !auto.success) return
       assert.equal(off.metadata?.pageMode, "section")
       assert.deepEqual([on.metadata?.pageMode, on.metadata?.pageCount], ["reflow", pages])
+      assert.deepEqual([auto.metadata?.pageMode, auto.metadata?.pageCount], ["reflow", pages])
+      assert.equal(auto.markdown, off.markdown)
     })
   }
 })

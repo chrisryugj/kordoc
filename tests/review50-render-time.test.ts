@@ -9,6 +9,7 @@ import assert from "node:assert/strict"
 import { hwpx, section, tbl, tc, para, renderInChild } from "./review50-render.js"
 import { solveBoundaries, longestPathBoundaries, solveRowHeights } from "../src/render/layout.js"
 import { cellsByRow, rowGroupEnds } from "../src/render/para-model.js"
+import { budget } from "./time-budget.js"
 
 const timed = <T>(f: () => T): [T, number] => { const t0 = performance.now(); const r = f(); return [r, performance.now() - t0] }
 
@@ -52,7 +53,7 @@ describe("R2 쪽을 넘는 칸", () => {
     const r = renderInChild("long-cell.hwpx", await hwpx(section(tbl([[cell]], 2000, 1000, ' pageBreak="CELL"'))), "scene")
     assert.ok(r.ok, JSON.stringify(r))
     assert.ok(r.pages! > 100, `${r.pages}쪽`)
-    assert.ok(r.ms < 5000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(5000), `${r.ms}ms`)
   })
 })
 
@@ -61,14 +62,14 @@ describe("R2 표 풀이", () => {
     const n = 40_000
     const [lp, ms] = timed(() => longestPathBoundaries(Array.from({ length: n }, (_, i) => ({ a: i, b: i + 1, size: 10 })), n))
     assert.equal(lp?.x[n], 10 * n)
-    assert.ok(ms < 1000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 
   it("열 경계 전파: 거꾸로 적힌 너비 없는 1행 40,000칸", () => {
     const n = 40_000
     const [x, ms] = timed(() => solveBoundaries(Array.from({ length: n }, (_, i) => ({ a: n - 1 - i, b: n - i, size: 10 })), n))
     assert.equal(x[n], 10 * n)
-    assert.ok(ms < 1000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 
   it("행 높이: 아래에서 위로만 풀리는 두 행 병합 칸 사슬 20,000행", () => {
@@ -77,7 +78,7 @@ describe("R2 표 풀이", () => {
     for (let r = 0; r < n - 1; r++) cells.push({ rowAddr: r, rowSpan: 2, height: 2000 })
     const [h, ms] = timed(() => solveRowHeights(cells, n))
     assert.ok(h.every(v => v === 1000))
-    assert.ok(ms < 1000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 
   it("행마다 칸 목록·행 묶음 끝은 칸을 하나씩 훑은 결과와 같다", () => {
@@ -104,6 +105,6 @@ describe("R3 조판 캐시 없는 긴 문단", () => {
   it("한 문단 40만 자", async () => {
     const r = renderInChild("long-para.hwpx", await hwpx(section("", para("가".repeat(400_000)))), "scene")
     assert.ok(r.ok, JSON.stringify(r))
-    assert.ok(r.ms < 6000, `${r.ms}ms`)
+    assert.ok(r.ms < budget(6000), `${r.ms}ms`)
   })
 })

@@ -6,6 +6,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { changedLinesegRemovalSplices, type SpliceEdit } from "../src/roundtrip/source-map.js"
 import { runWatched } from "./review53-watch.js"
+import { budget } from "./time-budget.js"
 
 /** 결정적 난수 (시드 고정) */
 function rng(seed: number): () => number {
@@ -18,7 +19,7 @@ describe("줄 배치 캐시 지우기는 편집 수에 거의 선형 (53차 M4)"
     const r = await runWatched(["lineseg", "32000"])
     assert.ok(!r.killed, `RSS ${r.maxRssMB}MB 에서 멈춤`)
     assert.equal(r.out.removed, 32_000)
-    assert.ok((r.out.ms as number) < 1_000, `${r.out.ms}ms`)
+    assert.ok((r.out.ms as number) < budget(1_000), `${r.out.ms}ms`)
   })
 
   it("편집 범위에 통째로 든 캐시만 빼고 글이 바뀐 문단 캐시는 모두 고른다 (무작위 대조)", () => {

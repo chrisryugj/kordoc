@@ -149,11 +149,11 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
   // (rhwp issue10045 caption_numbering 한컴 2020 PDF 3쪽: 쪽 감추기·머리말만 든 끝 구역의 빈 쪽)
   while (lastIdx > 0 && !hasContent(sections[lastIdx].root) && blankSection(sections[lastIdx].root) && !sections[lastIdx].masterPages?.length) lastIdx--
   // 머리말·바탕쪽·본문의 전체 쪽 수는 뒤 구역까지 나눠 봐야 안다. 그 필드가 있고 구역이 여럿이면 사본을 먼저 나눠 쪽 수만 구한다
-  // (나누기가 줄 좌표를 고쳐 적으므로 사본으로 한다)
+  // (나누기가 줄 좌표를 고쳐 적으므로 사본으로 한다). 쪽만 모으는 탐침은 필드 글을 쓰지 않는다
   if (countOnly) ctxBase.countOnly = true
-  else if (lastIdx > 0 && sections.slice(0, lastIdx + 1).some(s => [s.root, ...(s.masterPages ?? [])].some(r => pageFieldsIn(r, true).length > 0))) {
+  else if (!input.probe && lastIdx > 0 && sections.slice(0, lastIdx + 1).some(s => [s.root, ...(s.masterPages ?? [])].some(r => pageFieldsIn(r, true).length > 0))) {
     const copies = sections.slice(0, lastIdx + 1).map(s => ({ ...s, root: s.root.cloneNode(true) as Element, ...(s.masterPages ? { masterPages: s.masterPages.map(m => m.cloneNode(true) as Element) } : {}) }))
-    ctxBase.totalPages = renderSectionRoots(copies, { ...input, warnings: [], probe: undefined }, true).sections.reduce((n, s) => n + s.pages.length, 0)
+    ctxBase.totalPages = renderSectionRoots(copies, { ...input, warnings: [] }, true).sections.reduce((n, s) => n + s.pages.length, 0)
   }
   for (const [k, { root, index, masterPages, hasDeletionMarkers }] of sections.entries()) {
     if (k > lastIdx) break

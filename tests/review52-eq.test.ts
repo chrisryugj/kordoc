@@ -20,6 +20,7 @@ import type { HwpRecord } from "../src/hwp5/record.js"
 import { paraHeader, paraText, charShape, rec, ctrlHeader, type TextPart } from "./fixtures/hwp5-records.js"
 import { packHwp5 } from "./review48-hwp5.js"
 import { runCase } from "./review52.js"
+import { budget } from "./time-budget.js"
 
 const md = new MarkdownIt({ html: true })
 /** markdown-it(html 켬)이 살아 있는 태그로 그리는가 */
@@ -144,20 +145,20 @@ describe("escapeGfm 수식 스팬 방어", () => {
 describe("E1·E2 앞 연산자 사슬", () => {
   it("\"sqrt \" 1만 3천 번(65KB)이 호출 스택을 넘지 않고 같은 꼴로 바뀐다", () => {
     const r = runCase("sqrt-chain")
-    assert.ok(r.ms < 3000, JSON.stringify(r))
+    assert.ok(r.ms < budget(3000), JSON.stringify(r))
     assert.equal(r.len, "\\sqrt { ".length * 13_000 + 1 + " }".length * 13_000)
     assert.equal(hmlToLatex("sqrt sqrt sqrt x"), "\\sqrt { \\sqrt { \\sqrt { x } } }")
   })
 
   it("HWP5 경로도", () => {
     const r = runCase("sqrt-chain-hwp5")
-    assert.ok(r.ms < 3000, JSON.stringify(r))
+    assert.ok(r.ms < budget(3000), JSON.stringify(r))
   })
 
   it("bar·root 사슬 2만 4천 번도 1초 남짓", () => {
     for (const name of ["bar-chain", "root-chain"]) {
       const r = runCase(name)
-      assert.ok(r.ms < 3000, `${name} ${JSON.stringify(r)}`)
+      assert.ok(r.ms < budget(3000), `${name} ${JSON.stringify(r)}`)
     }
   })
 
@@ -180,7 +181,7 @@ describe("E3 수식 변환 뒤 단계 한 번 훑기", () => {
   for (const [name, piece, n] of cases) {
     it(`${name}: "${piece.trim()}" ${n}번이 3초 안, 결과는 한 조각 결과를 이은 것`, () => {
       const r = runCase(name)
-      assert.ok(r.ms < 3000, JSON.stringify(r))
+      assert.ok(r.ms < budget(3000), JSON.stringify(r))
       assert.equal(r.len, unit(piece) * n + (n - 1))
     })
   }
@@ -188,7 +189,7 @@ describe("E3 수식 변환 뒤 단계 한 번 훑기", () => {
   it("rootof·겹친 cases·겹친 묶음마다 over(26만 자)도 3초 안", () => {
     for (const name of ["rootof-130k", "nested-cases", "nested-over"]) {
       const r = runCase(name)
-      assert.ok(r.ms < 3000, `${name} ${JSON.stringify(r)}`)
+      assert.ok(r.ms < budget(3000), `${name} ${JSON.stringify(r)}`)
     }
   })
 

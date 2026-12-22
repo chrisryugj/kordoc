@@ -29,6 +29,7 @@ import { isSymbolFont, symbolText } from "../docx/symbol-font.js"
 import { mathSpan } from "../math-span.js"
 import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { checkboxGlyph } from "../shared/symbol-fonts.js"
 import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget } from "../text-budget.js"
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
@@ -229,10 +230,13 @@ function paragraphText(p: Element, links?: Map<string, string>): string {
       // 위·아래첨자 — a:rPr baseline(1/1000 %, 양수 위·음수 아래). 펴면 "10⁴" 가 "104" 로 값이 바뀐다 (DOCX·HWPX 와 같은 표지)
       const rPr = findChildByLocalName(child, "rPr")
       const baseline = Number(rPr ? getAttr(rPr, "baseline") ?? 0 : 0)
-      // 기호 글자(U+F0xx)의 글꼴은 a:sym, 없으면 a:latin
-      const font = rPr ? findChildByLocalName(rPr, "sym") ?? findChildByLocalName(rPr, "latin") : null
+      // 기호 글자(U+F0xx)의 글꼴은 a:sym, 없으면 a:latin. ASCII 글자의 글꼴은 a:latin: Symbol 이면 "a" 가 화면에서 α 다
+      const latin = rPr ? findChildByLocalName(rPr, "latin") : null
+      const font = rPr ? findChildByLocalName(rPr, "sym") ?? latin : null
+      const latinSymbol = !!latin && isSymbolFont(getAttr(latin, "typeface"))
       const raw = t ? rawTextContent(t) : ""
-      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(font && isSymbolFont(getAttr(font, "typeface")) ? symbolText(raw) : raw)), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
+      const shown = latinSymbol || (font && isSymbolFont(getAttr(font, "typeface"))) ? symbolText(raw, latinSymbol) : raw
+      const piece = t ? wrapScript(escapeLiteralTags(escapeLiteralDollar(shown)), baseline > 0 ? "sup" : baseline < 0 ? "sub" : null) : ""
       const hl = rPr && links ? findChildByLocalName(rPr, "hlinkClick") : null
       const href = hl ? links!.get(getRelId(hl) ?? "") ?? null : null
       if (href !== linkHref) flush()
@@ -260,10 +264,11 @@ export type Bullet = "none" | "ordered" | "unordered" | undefined
 /** a:buAutoNum: 번호 체계(type)와 시작 번호(startAt) */
 interface AutoNum { scheme: string; startAt: number }
 
-export interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum }
+/** check: 체크 상자 글머리표(☐·☑·☒)의 상자 글자. 글머리표 항목 글 앞에 남긴다 */
+export interface Para { text: string; lvl: number; bullet: Bullet; autoNum?: AutoNum; check?: string }
 
 /** 글머리 속성 하나 (a:pPr·a:lvlNpPr 의 buNone·buAutoNum·buChar·buBlip) */
-interface BulletProp { bullet: Exclude<Bullet, undefined>; autoNum?: AutoNum }
+interface BulletProp { bullet: Exclude<Bullet, undefined>; autoNum?: AutoNum; check?: string }
 /** 수준(0~8)별 글머리: a:lstStyle·p:bodyStyle 의 a:lvl1pPr~a:lvl9pPr. 적지 않은 수준은 undefined(더 위에서 물려받음) */
 type LevelBullets = Array<BulletProp | undefined>
 
@@ -276,7 +281,14 @@ function bulletProp(pPr: Element | null): BulletProp | undefined {
     const startAt = parseInt(getAttr(buAutoNum, "startAt") ?? "1", 10)
     return { bullet: "ordered", autoNum: { scheme: getAttr(buAutoNum, "type") ?? "arabicPeriod", startAt: startAt >= 1 ? startAt : 1 } }
   }
-  if (findChildByLocalName(pPr, "buChar") || findChildByLocalName(pPr, "buBlip")) return { bullet: "unordered" }
+  const buChar = findChildByLocalName(pPr, "buChar")
+  if (buChar) {
+    // 체크 상자 글머리표는 항목의 상태라 상자 글자를 남긴다(DOCX 와 같은 판정). 글꼴은 같은 속성에 적힌 a:buFont 만 본다
+    const buFont = findChildByLocalName(pPr, "buFont")
+    const check = checkboxGlyph(getAttr(buChar, "char") ?? "", buFont ? getAttr(buFont, "typeface") : null)
+    return { bullet: "unordered", ...(check ? { check } : {}) }
+  }
+  if (findChildByLocalName(pPr, "buBlip")) return { bullet: "unordered" }
   return undefined
 }
 
@@ -302,7 +314,7 @@ function bodyParagraphs(txBody: Element, links?: Map<string, string>): Para[] {
     const prop = bulletProp(pPr)
     // 수준은 0~8(ST_TextIndentLevelType): 문단마다 다른 큰 수를 적은 파일이 번호 세기를 제곱으로 늘리지 않게 자른다
     const lvl = Math.min(8, Math.max(0, parseInt(pPr ? getAttr(pPr, "lvl") ?? "0" : "0", 10) || 0))
-    out.push({ text, lvl, bullet: prop?.bullet, ...(prop?.autoNum ? { autoNum: prop.autoNum } : {}) })
+    out.push({ text, lvl, bullet: prop?.bullet, ...(prop?.autoNum ? { autoNum: prop.autoNum } : {}), ...(prop?.check ? { check: prop.check } : {}) })
   }
   return out
 }
@@ -347,8 +359,11 @@ function autoNumCounter(): (para: Para, bullet: Bullet) => string | undefined {
  *  종전엔 글머리표 항목이 보통 문단과 구별되지 않았다. 글머리를 적지 않은 문단(bullet undefined)은 그대로 */
 export function cellParagraphText(paras: Para[]): string {
   const count = autoNumCounter()
-  return paras.map(p => [count(p, p.bullet) ?? (p.bullet === "unordered" ? "-" : ""), p.text].filter(Boolean).join(" ")).join("\n")
+  return paras.map(p => [count(p, p.bullet) ?? (p.bullet === "unordered" ? "-" : ""), itemText(p)].filter(Boolean).join(" ")).join("\n")
 }
+
+/** 항목 글: 체크 상자 글머리표면 상자 글자를 글 앞에("☑ 한 일"). 종전엔 상자도 "- " 가 돼 한 일과 안 한 일이 같았다 */
+const itemText = (p: Para, bullet: Bullet = p.bullet): string => (p.check && bullet === "unordered" ? `${p.check} ${p.text}` : p.text)
 
 /** 개체 틀 종류 — 개체 틀이 아니면 null, type 이 없으면 "obj" (OOXML 기본값) */
 function placeholderType(sp: Element): string | null {
@@ -369,7 +384,7 @@ export function pushParagraphs(paras: Para[], bulletDefault: boolean, page: numb
       open.length = 0
       continue
     }
-    const item: IRBlock = { type: "list", text: para.text, listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
+    const item: IRBlock = { type: "list", text: itemText(para, bullet), listType: bullet, pageNumber: page, ...(listMarker ? { listMarker } : {}) }
     while (open.length && open[open.length - 1].lvl >= para.lvl) open.pop()
     if (para.lvl > 0 && open.length) (open[open.length - 1].item.children ??= []).push(item)
     else { out.push(item); open.length = 0 }
@@ -643,6 +658,7 @@ function inheritBullets(paras: Para[], sp: Element, inherited: InheritedPlacehol
     if (!prop) continue
     para.bullet = prop.bullet
     if (prop.autoNum) para.autoNum = prop.autoNum
+    if (prop.check) para.check = prop.check
   }
 }
 
@@ -834,7 +850,7 @@ export function notesBody(paras: Para[]): string {
     indents[lvl] ??= lvl === 0 ? 0 : indents[lvl - 1]
     const marker = `${number ?? "-"} `
     if (out) out += prevList ? "\n" : "\n\n"
-    out += " ".repeat(indents[lvl]) + marker + clean(para.text)
+    out += " ".repeat(indents[lvl]) + marker + clean(itemText(para))
     indents[lvl + 1] = indents[lvl] + marker.length
     prevList = true
   }

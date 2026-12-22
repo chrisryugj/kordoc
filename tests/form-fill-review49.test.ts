@@ -25,6 +25,7 @@ import { markdownToHwpx, parse, fillForm, fillHwpx, fillFormFields, extractFormS
 import { normalizeValues, resolveUnmatched, fillPlan } from "../src/form/match.js"
 import { escapeXmlText } from "../src/roundtrip/source-map.js"
 import type { IRBlock, IRTable } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const KEEP = { layoutTables: "keep", keepTrailingEmptyCols: true } as const
@@ -190,11 +191,11 @@ describe("49차 리뷰: 양식 채우기", () => {
     const u = resolveUnmatched(normalizeValues(values), new Set(), values)
     assert.equal(u.length, 16000)
     assert.equal(u[0], "없는 키 0")
-    assert.ok(performance.now() - t < 1000, `${(performance.now() - t).toFixed(0)}ms`)
+    assert.ok(performance.now() - t < budget(1000), `${(performance.now() - t).toFixed(0)}ms`)
     const filled = Array.from({ length: 30000 }, (_, i) => ({ label: "성명", value: "v" + i, row: i, col: 1, key: "성명", target: { table: 0, row: i % 29999, col: 1 } }))
     t = performance.now()
     const plan = fillPlan({ 성명: filled.map(f => f.value) }, filled, [], [])
-    assert.ok(performance.now() - t < 1000, `${(performance.now() - t).toFixed(0)}ms`)
+    assert.ok(performance.now() - t < budget(1000), `${(performance.now() - t).toFixed(0)}ms`)
     assert.equal(plan.targets[0].overwrittenBy, "성명", "같은 칸을 뒤 기록이 다시 쓰면 overwrittenBy")
     assert.equal(plan.targets[1].overwrittenBy, undefined)
   })

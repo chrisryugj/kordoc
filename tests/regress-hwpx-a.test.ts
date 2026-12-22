@@ -31,6 +31,7 @@ import { KordocError } from "../src/utils.js"
 import { simulateWrap, measureTextWidth } from "../src/hwpx/text-metrics.js"
 import { extractImagesFromZip } from "../src/hwpx/images.js"
 import type { IRBlock, IRCell, IRTable } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 // ─── 픽스처 헬퍼 (hwpx-v3.test.ts 컨벤션) ─────────────
 
@@ -91,7 +92,7 @@ describe("regress-a 1: containsInlineMath ReDoS", () => {
     const t0 = performance.now()
     const md = blocksToMarkdown([mergedTableBlock(payload)])
     const elapsed = performance.now() - t0
-    assert.ok(elapsed < 100, `blocksToMarkdown ${elapsed.toFixed(0)}ms — ReDoS 재발`)
+    assert.ok(elapsed < budget(100), `blocksToMarkdown ${elapsed.toFixed(0)}ms — ReDoS 재발`)
     assert.ok(md.length > 0)
   })
 

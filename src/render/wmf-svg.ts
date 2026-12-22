@@ -2,7 +2,7 @@
  * 벡터 WMF → SVG 글. 한글은 그림을 WMF 로 저장하기도 한다(선·도형·글이 든 메모 그림 등) — 브라우저와 래스터는 WMF 를 못 그려 빈 자리였다.
  * Microsoft [MS-WMF] 공개 명세의 레코드(크기 4바이트 word 수 + 함수 번호 2바이트 + 인자)를 차례로 읽어 펜·붓·글꼴·창 좌표를 따라 그린다.
  * 좌표는 처음 창(SETWINDOWORG·EXT, 없으면 배치 헤더 경계) 크기의 viewBox 로 옮기고, 그림 상자에 맞게 늘인다(preserveAspectRatio none).
- * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(단색으로), 점·경로·영역 레코드.
+ * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(칠하지 않는다), 점·경로·영역 레코드.
  */
 
 import { dibToBmp } from "../image/wmf.js"
@@ -182,7 +182,8 @@ export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): str
         put({ kind: "font", v: { height: i16(0), escapement: i16(4), weight: i16(8), italic: !!d[p + 10], underline: !!d[p + 11], strike: !!d[p + 12], charset: d[p + 13] ?? 0, face: decodeText(faceBytes.subarray(0, z < 0 ? faceBytes.length : z), d[p + 13] ?? 0) } })
         break
       }
-      case 0x00f7: case 0x01f9: case 0x0142: case 0x06ff: put({ kind: "other" }); break // 팔레트·무늬 붓·영역 — 자리만
+      case 0x01f9: case 0x0142: put({ kind: "brush", v: { style: 1, color: "#ffffff" } }); break // 무늬 붓은 칠하지 않는다(앞 붓 색으로 칠하면 밑그림을 덮는다)
+      case 0x00f7: case 0x06ff: put({ kind: "other" }); break // 팔레트·영역 — 자리만
       case 0x012d: { const ob = objs[u16(0)]; if (ob?.kind === "pen") st.pen = ob.v; else if (ob?.kind === "brush") st.brush = ob.v; else if (ob?.kind === "font") st.font = ob.v; break } // SELECTOBJECT
       case 0x01f0: { const k = u16(0); if (k < objs.length) objs[k] = undefined; break } // DELETEOBJECT
       case 0x0214: curY = i16(0); curX = i16(2); break // MOVETO

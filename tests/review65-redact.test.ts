@@ -10,6 +10,7 @@ import JSZip from "jszip"
 import { hwpxToHwp, markdownToHwpx, parse, redactKeepMatcher, redactMarkdown, redactText } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import type { RedactRule } from "../src/redact.js"
+import { budget } from "./time-budget.js"
 
 const CFB = createRequire(import.meta.url)("cfb")
 const ab = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
@@ -344,7 +345,7 @@ describe("65차 가: 가림표·밑줄이 길게 이어진 글은 글자 수에 
       assert.deepEqual(redactText(s).hits, [])
       assert.deepEqual(redactMarkdown(s).hits, [])
     }
-    assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0}ms`)
+    assert.ok(Date.now() - t0 < budget(10_000), `${Date.now() - t0}ms`)
   })
   it("이미 가린 로컬파트 꼬리에서 시작하지 않고, 글머리 가림표 뒤 주소는 가린다", () => {
     assert.equal(masked("전자우편 j*********5@example.com"), "전자우편 j*********5@example.com")

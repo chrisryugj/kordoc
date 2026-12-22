@@ -13,6 +13,7 @@ import { redactDocument } from "../src/redact-doc.js"
 import { scrubHwpx } from "../src/redact-hwpx.js"
 import { previewPii, scrubImageMeta, crc32, type ScrubCtx } from "../src/redact-scrub.js"
 import { buildHwp5, paragraph, rec, hancomDeflate, hwp5Leaks, hwp5Stream, hwpxLeaks, chunk } from "./fixtures/redact-fixtures.js"
+import { budget } from "./time-budget.js"
 
 const CFB = createRequire(import.meta.url)("cfb")
 const NAME_RULES: RedactRule[] = [...DEFAULT_REDACT_RULES, "name"]
@@ -322,7 +323,7 @@ describe("R49-M3 삽입 그림 EXIF 글", () => {
     const ctx: ScrubCtx = { rules: DEFAULT_REDACT_RULES, maskChar: "●", literals: [] }
     const t0 = Date.now()
     assert.equal(scrubImageMeta(png, ctx, "mask", () => {}), true)
-    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0}ms`)
+    assert.ok(Date.now() - t0 < budget(5000), `${Date.now() - t0}ms`)
     assert.ok(!png.includes(Buffer.from("2345-6789")))
   })
 

@@ -24,7 +24,7 @@ async function fixtureOle() {
 }
 
 async function chart(input: ArrayBuffer, pages?: number[]) {
-  const result = await parse(input, { charts: true, chartImages: true, pages })
+  const result = await parse(input, { charts: true, chartImages: true, pages, reflowPages: false })
   assert.ok(result.success, result.success ? undefined : result.error)
   assert.deepEqual(result.warnings?.filter(warning => warning.code === "SKIPPED_IMAGE") ?? [], [])
   return { result, images: result.images?.filter(image => image.filename.startsWith("image_chart_")) ?? [] }

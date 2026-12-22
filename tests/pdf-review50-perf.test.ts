@@ -12,6 +12,7 @@ import { hayroTextPage } from "../src/pdf/hayro-text.js"
 import { normalizeItems } from "../src/pdf/text-line.js"
 import { byY } from "../src/pdf/y-window.js"
 import { minOf, maxOf, pushAll } from "../src/pdf/large-arrays.js"
+import { budget } from "./time-budget.js"
 
 /** 한 쪽 PDF: 내용은 눌러 담는다 */
 function onePage(content: string): Buffer {
@@ -53,7 +54,7 @@ describe("50차 P3 쪽 안 판정의 제곱 시간", () => {
     const t0 = performance.now()
     const items = normalizeItems(page.items)
     const ms = performance.now() - t0
-    assert.ok(ms < 6000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(6000), `${Math.round(ms)}ms`)
     // 낱말은 다 남고 공백 조각 자리는 전과 같은 낱말 경계 표시가 된다
     assert.equal(items.length, 88_000)
     assert.equal(items.filter(it => it.hasSpaceBefore).length, 59_158)
@@ -65,7 +66,7 @@ describe("50차 P3 쪽 안 판정의 제곱 시간", () => {
     parts.push("BT /F1 12 Tf 72 836 Td (TITLE LINE) Tj ET")
     const { r, ms } = await timedParse(parts.join("\n"))
     assert.ok(r.success)
-    assert.ok(ms < 8000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(8000), `${Math.round(ms)}ms`)
     assert.match(r.markdown, /TITLE LINE/)
   })
 
@@ -80,7 +81,7 @@ describe("50차 P3 쪽 안 판정의 제곱 시간", () => {
     for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) parts.push(`BT /F1 ${fs.toFixed(3)} Tf 1 0 0 1 ${(x0 + c * cw + 1).toFixed(3)} ${(y0 + r * rh + rh * 0.3).toFixed(3)} Tm (${(r * C + c) % 100}) Tj ET`)
     const { r, ms } = await timedParse(parts.join("\n"))
     assert.ok(r.success)
-    assert.ok(ms < 4000, `${Math.round(ms)}ms`)
+    assert.ok(ms < budget(4000), `${Math.round(ms)}ms`)
     assert.match(r.markdown, /\| 99 /)
   })
 

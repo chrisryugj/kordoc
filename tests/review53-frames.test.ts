@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import { unframeLayoutTables, CELL_EDGES } from "../src/table/layout-frames.js"
 import type { IRCell, IRTable } from "../src/types.js"
 import { runWatched } from "./review53-watch.js"
+import { budget } from "./time-budget.js"
 
 const ALL = { t: true, b: true, l: true, r: true }
 const cell = (text: string, colSpan = 1): IRCell => {
@@ -25,7 +26,7 @@ describe("틀 표 후행 빈 열 접기는 칸 수에 선형 (53차 M3)", () => 
     assert.deepEqual([big.out.rows, big.out.cols], [2500, 1])
     const a = Math.max(small.out.ms as number, 20), b = big.out.ms as number
     assert.ok(b / a < 10, `2,500×100 ${a}ms → 2,500×400 ${b}ms (${(b / a).toFixed(1)}배)`)
-    assert.ok(b < 30_000, `${b}ms`)
+    assert.ok(b < budget(30_000), `${b}ms`)
   })
 
   it("빈 열까지 걸친 칸은 남은 폭으로 줄이고, 글 있는 칸이 시작하는 열에서 멈춘다", () => {
