@@ -83,6 +83,14 @@ export function textParts(text: string, st: RenderCharStyle, sp: RunSpread = NO_
       cur = undefined; open = false
       continue
     }
+    if (cp === 0xad) {
+      // 소프트 하이픈: 브라우저와 래스터는 보이지 않는 글자로 치지만 한컴은 제 글자(대개 "-" 보다 짧은 붙임표)를 찍는다. 같은 글꼴의 "-" 를
+      // 그 폭으로 좁혀 그린다. 전각 칸인 글꼴(HY 등)은 붙임표가 가운데에 있다
+      const d = glyphWidth("-", st), dash = d.w - d.sp, L = lang ?? { ...st, rel: st.rel ?? 100 }
+      parts.push({ text: "-", w: g.w, base: g.base, chars: 1, spaces: 0, ...(dash > g.base ? { lang: { ...L, ratio: L.ratio * g.base / dash } } : { lang, anchor: "middle" }) })
+      cur = undefined; open = false
+      continue
+    }
     if (pua?.text !== undefined) ch = pua.text
     let family = cp >= 0x1100 && !(cp >= 0xac00 && cp < 0xd7b0) ? otherFamily(cp, ch, face) : undefined, heavy = false
     const quote = QUOTE_SIDE[cp] && WIDE_QUOTE_FACE.test(face) ? QUOTE_SIDE[cp] : undefined

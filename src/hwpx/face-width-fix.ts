@@ -453,6 +453,13 @@ export const FACE_WIDTH_FIX: Record<string, Record<number, number>> = {
     0x2018:224, 0x2019:224, 0x201a:292, 0x201c:375, 0x201d:375,
   },
 }
+/**
+ * 소프트 하이픈(U+00AD)의 폭. 폭표에 없어 전각으로 잡히던 글꼴만 적는다. 한컴 PDF 의 다음 글자까지 거리: 한컴바탕 soft-hyphen-2024, 맑은 고딕
+ * hcar-001, 굴림 1660000-201400009, 한양중고딕 156776047, HCI Hollyhock 1790387_policy_progress. 나머지는 글꼴 파일의 폭
+ */
+for (const [face, w] of Object.entries({ "한컴바탕": 375, "한양신명조": 375, "굴림": 500, "한컴돋움": 500, "한양중고딕": 500, "HCI Hollyhock": 500, "맑은 고딕": 410.15625, "궁서": 437.5, "Arial": 333.0078125, "Arial Narrow": 273 })) {
+  (FACE_WIDTH_FIX[face] ??= {})[0xad] = w
+}
 
 /** 위 표 중 폭표가 없던 글꼴의 한글 음절 폭(em×1000) — 없으면 1000 */
 export const FACE_CJK: Record<string, number> = {

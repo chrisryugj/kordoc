@@ -103,6 +103,26 @@ describe("render: 한컴 기호 글자", () => {
     near(open.x, find(svg, "나").x)
     assert.ok(!/text-anchor/.test(close.attrs))
   })
+  it("소프트 하이픈(U+00AD)은 제 폭의 짧은 붙임표로 찍는다. 보이지 않는 글자라 음수 부호가 사라졌다(코리아 보도자료 156775701 5쪽 '−7,445')", async () => {
+    const svg = await page(run("가\u00ad나") + run("다\u00ad라", 1), [{}, { font: 3 }])
+    assert.ok(!svg.includes("\u00ad"))
+    const [narrow, wide] = texts(svg).filter(t => t.text === "-")
+    // 바탕: "-"(0.624em)를 소프트 하이픈 폭 0.376em 으로 좁힌다
+    near(narrow.x, find(svg, "가").x + 10)
+    assert.match(narrow.attrs, /textLength="3\.76" lengthAdjust="spacingAndGlyphs"/)
+    near(find(svg, "나").x, narrow.x + 3.76)
+    // HY견고딕: 소프트 하이픈이 전각이라 칸 가운데에 둔다
+    near(wide.x, find(svg, "다").x + 15)
+    assert.match(wide.attrs, /text-anchor="middle"/)
+    near(find(svg, "라").x, find(svg, "다").x + 20)
+  })
+  it("소프트 하이픈의 폭은 글꼴마다 다르다. 폭표에 없는 글꼴이 전각으로 잡혀 뒤 글이 밀렸다(rhwp soft-hyphen-2024·hcar-001, 1790387_policy_progress 55쪽)", () => {
+    const w = (face: string): number => Math.round(fontAdvanceEm1000(face, 0xad)!)
+    assert.deepEqual(["한컴바탕", "한양신명조", "HCI Poppy"].map(w), [375, 375, 375])
+    assert.deepEqual(["굴림", "한컴돋움", "한양중고딕", "HCI Hollyhock", "돋움"].map(w), [500, 500, 500, 500, 500])
+    assert.deepEqual(["맑은 고딕", "Arial"].map(w), [410, 333])
+    assert.equal(w("HY견고딕"), 1000)
+  })
 })
 
 describe("render: 컨트롤이 그리는 글·밑줄", () => {
