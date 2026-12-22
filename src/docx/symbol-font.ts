@@ -3,19 +3,28 @@
  *
  * `<w:sym w:font="Symbol" w:char="F0B0"/>` 처럼 글자가 w:t 가 아니라 글꼴 코드로 저장된다.
  * Symbol 글꼴은 하위 바이트가 Adobe Symbol 인코딩(Unicode VENDORS/ADOBE/symbol.txt)이다.
+ * Wingdings 글꼴은 하위 바이트를 공용 Wingdings 표로 읽는다.
  */
+
+import { wingdingsChar } from "../shared/symbol-fonts.js"
 
 /** Adobe Symbol 0x20–0x7E · 0xA0–0xFE (한 글자씩, "\0" 은 대응 글자 없음 — 근호 연장선·미정의) */
 const SYMBOL_LO = " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_\0αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"
 const SYMBOL_HI = "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪\0⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"
 
-/** 그림 글꼴 — 글자가 아니라 건너뛴다 */
+/** 코드표가 따로인 그림 글꼴: 표가 없어 건너뛴다(Wingdings 2·3 도 여기에 걸린다. Wingdings 는 아래에서 먼저 가른다) */
 const DINGBAT_FONT_RE = /^\s*(?:wingdings|webdings|marlett|zapf\s*dingbats)/i
+/** Wingdings(2·3 아님): 공용 Wingdings 표(shared/symbol-fonts.ts)로 읽는다 */
+const WINGDINGS_FONT_RE = /^\s*wingdings\s*$/i
 
 /** w:sym 한 개의 글자 — 모르는 글리프는 "" */
 export function symbolChar(font: string | null, char: string | null): string {
   const code = parseInt(char ?? "", 16)
-  if (!(code >= 0x20 && code <= 0xffff) || DINGBAT_FONT_RE.test(font ?? "")) return ""
+  if (!(code >= 0x20 && code <= 0xffff)) return ""
+  // Wingdings 기호는 PDF·HWP 와 같은 공용 표의 글자로: 서식의 ☑·◻, 절차의 →, ✔ 가 빠지면 고른 칸과 안 고른 칸이 같아진다.
+  // 글리프 자리(U+F021~F0FF)나 하위 바이트(0x21~0xFF)만 읽고, 표에 없는 자리는 종전처럼 건너뛴다
+  if (WINGDINGS_FONT_RE.test(font ?? "")) return (code >= 0xf000 ? code <= 0xf0ff : code <= 0xff) ? wingdingsChar(code & 0xff) ?? "" : ""
+  if (DINGBAT_FONT_RE.test(font ?? "")) return ""
   if (isSymbolFont(font)) {
     const lo = code & 0xff
     const c = lo >= 0x20 && lo <= 0x7e ? SYMBOL_LO[lo - 0x20] : lo >= 0xa0 && lo <= 0xfe ? SYMBOL_HI[lo - 0xa0] : ""
