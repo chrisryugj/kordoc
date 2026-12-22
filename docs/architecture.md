@@ -166,6 +166,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/render/svg-render.ts` | 레이아웃 보존 렌더: HWPX 조판 캐시(lineseg·cellAddr·pos)를 SVG 절대배치로. 문단·표·이미지·도형 region 기록 + `<g data-kordoc-*>` 래퍼. 포맷 무관 단계 `renderSectionRoots`(구역 DOM→페이지 버퍼)·`assemblePageSvgs`(페이지별 standalone SVG) 를 HWPX·HWP5 어댑터가 공유 (#75). HWPX 파트는 `HwpxPartReader` 로 읽는다(HWPX ZIP 또는 묶지 않은 HWP 변환본) |
 | `src/render/svg-section.ts` · `svg-objects.ts` | 구역 하나 → 쪽 버퍼(쪽 나눔 프리패스·본문·바탕쪽·머리말·각주·미주·쪽 테두리·쪽 번호) · 표·그림 그리기(`drawTable`·`drawPic`, 쪽을 넘는 표의 쪽 계산 `tableContPages`) |
 | `src/render/page-images.ts` | 쪽 SVG 에 싣는 그림. 조판 장면은 그림을 압축된 채로 들고(`PackedImage`, src/image/packed.ts), 출력 하나(쪽 하나·고른 쪽 전부·함께 싣는 defs·래스터할 쪽)를 조립할 때 그 출력이 쓰는 그림만 푼다(`PageImages`). 상한은 한 장을 푼 크기 200MB·출력에 싣는 파일 합 128MB·푸는 양 합 1GB 이고, 넘은 그림은 회색 상자로 두고 경고한다. 256KB 넘는 BMP 는 PNG(`bmpRowsToPng`, src/image/bmp-png.ts), WMF 는 SVG 로 바꿔 싣는다 |
+| `src/render/image-clip.ts` | 기준 크기(`imgDim`)가 없는 그림의 자르기 상자를 재는 공간 `imageClipSpace`: 래스터 그림은 화소 하나 = 75 HWPUNIT(파일에 적힌 해상도는 보지 않는다), WMF 는 제 크기나 15000 × 15000(`wmfClipSpace`). 크기를 알 만큼만 푼다 |
 | `src/render/para-model.ts` | 렌더 문단 모델(슬롯 스트림: 글자·필러·탭)·탭 정지점(`tabAdvance`: autoTabLeft 첫 줄 = 내어쓰기, 기본 40pt)·표 실효 높이. svg-render·reflow 공유(그리기 코드 비의존) |
 | `src/render/scene.ts` | RenderScene 계약 — 1-based 페이지·페이지 로컬 pt bbox·결정적 region id(`table-000017`)·다중 페이지 조각·parentId·sourceId |
 | `src/render/document.ts` | 통합 렌더 API `renderDocument`/`renderDocumentToScene` — 포맷 감지(hwpx→svg-render / hwp→hwp5-scene)→페이지 선택→svg/html/png/jpeg/pdf 자산 |

@@ -17,7 +17,7 @@ import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
 import { MAX_XML_DEPTH, extractTextFromNode } from "../shared/xml.js"
 import { newTableCellBudget, type TableCellBudget } from "../table/builder.js"
-import { inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
+import { inflatedFront, inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
 
 // 256MB — rhwp 1만 건 실문서 서베이에서 section1.xml 단독 75.2MB(압축비 35:1) 정상
 // 문서가 확인됨 (rhwp #1917). 종전 100MB 총합 컷은 대형 실문서를 ZIP bomb 으로 오인 거부.
@@ -101,6 +101,7 @@ export async function packedZipEntry(file: JSZip.JSZipObject): Promise<PackedIma
   if (method === "\x00\x00") return { ...plainImage(packed), read: max => size > max ? size : packed.length === size ? packed : null }
   return {
     head: inflatedHead(packed),
+    front: n => inflatedFront(packed, n),
     read: max => {
       if (size > max) return size
       try {

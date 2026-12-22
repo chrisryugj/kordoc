@@ -476,6 +476,20 @@ function gsoXml(records: HwpRecord[], c: CtrlRef, level: number, ctx: Hwp5Sectio
   return shapeElement(records, sc, scIdx, geomEnd, common.posXml, drawText, ctx, common.wrap)
 }
 
+/** 그림 레코드의 기준 크기(imgDim) 자리: 효과 깃발(78)에 적힌 그림자(1)·네온(2)·부드러운 가장자리(4)·반사(8) 자료 뒤 */
+function pictureDimAt(p: Buffer): number {
+  const u32 = (at: number): number => at + 4 <= p.length ? p.readUInt32LE(at) : 0
+  // 색: 종류, 값(scRGB·HSL 은 12바이트, 나머지는 4바이트), 색 효과 개수, 8바이트짜리 색 효과들
+  const color = (at: number): number => { const n = at + (u32(at) > 4 ? 16 : 8); return n + 4 + 8 * u32(n) }
+  const flags = u32(78)
+  let at = 82
+  if (flags & 1) at = color(at + 44)
+  if (flags & 2) at = color(at + 8)
+  if (flags & 4) at += 4
+  if (flags & 8) at += 56
+  return at
+}
+
 /** chid 별 개체 요소. geometry 레코드는 [scIdx, end) 에서 찾는다 */
 function shapeElement(records: HwpRecord[], sc: ShapeComp, scIdx: number, end: number, posXml: string, drawText: string, ctx: Hwp5SectionXmlContext, wrap?: string): string {
   const sizes = `<hp:orgSz width="${sc.orgW}" height="${sc.orgH}"/><hp:curSz width="${sc.curW}" height="${sc.curH}"/>`
@@ -489,11 +503,12 @@ function shapeElement(records: HwpRecord[], sc: ShapeComp, scIdx: number, end: n
       const ref = ctx.imageRef(p.readUInt16LE(71))
       img = ref ? `<hp:img binaryItemIDRef="${ref}"/>` : "<hp:img/>"
       const cl = p.readInt32LE(44), ct = p.readInt32LE(48), cr = p.readInt32LE(52), cb = p.readInt32LE(56)
-      if ((cl > 0 || ct > 0 || cr > 0 || cb > 0) && sc.orgW - cr > cl && sc.orgH - cb > ct) {
-        clip = `<hp:imgClip left="${Math.max(0, cl)}" top="${Math.max(0, ct)}" right="${sc.orgW - Math.max(0, cr)}" bottom="${sc.orgH - Math.max(0, cb)}"/>`
-      }
+      // 자르기 값은 그림 안 좌표다. 기준 크기(imgDim)는 새 한글만 레코드 뒤에 적고, 없으면 그리는 쪽이 그림 크기로 고른다(image-clip.ts)
+      if (cr > cl && cb > ct) clip = `<hp:imgClip left="${cl}" top="${ct}" right="${cr}" bottom="${cb}"/>`
+      const dim = pictureDimAt(p)
+      if (dim + 8 <= p.length) clip += `<hp:imgDim dimwidth="${p.readUInt32LE(dim)}" dimheight="${p.readUInt32LE(dim + 4)}"/>`
     }
-    return `<hp:pic${wa}>${posXml}${sizes}<hp:imgDim dimwidth="${sc.orgW}" dimheight="${sc.orgH}"/>${clip}${img}</hp:pic>`
+    return `<hp:pic${wa}>${posXml}${sizes}${clip}${img}</hp:pic>`
   }
   const line = `<hp:lineShape color="#000000" width="12" style="SOLID"/>`
   if (sc.chid === CHID_LIN) {

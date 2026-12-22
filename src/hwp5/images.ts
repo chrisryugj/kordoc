@@ -11,7 +11,7 @@ import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./rec
 import { CfbReadLimitError, type LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 import { pushCapped } from "../shared/warning-cap.js"
-import { inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
+import { inflatedFront, inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
 
 /** CFB FileIndex 엔트리 (cfb 모듈 호환 최소 형태) */
 export interface BinCfbEntry { name?: string; content?: Buffer | Uint8Array }
@@ -137,6 +137,7 @@ function packBin(bin: { data: Buffer; name: string }): PackedImage {
   const bmpSize = head.length >= 6 && head[0] === 0x42 && head[1] === 0x4d ? Buffer.from(head.buffer).readUInt32LE(2) : 0
   return {
     head,
+    front: n => inflatedFront(raw, n, inflate),
     read: max => {
       try {
         const out = inflate(raw, { maxOutputLength: Math.max(1, max), chunkSize: Math.max(1 << 16, Math.min(bmpSize || raw.length, max) + 64) })

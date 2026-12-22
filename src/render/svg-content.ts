@@ -107,12 +107,12 @@ export interface PaintJob { page: number; layer: number; z: number; draw: () => 
 
 /**
  * 문서 그림 하나. 조판 장면은 압축된 채로 든다: 바이트는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 풀어 싣고 놓는다(page-images.ts).
- * name 은 파트 이름(경고 글), placed 는 문서 쪽 번호마다 놓인 수, wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한, wmfSize 는 한 번 구한 WMF 제 크기
- * (image-clip.ts)
+ * name 은 파트 이름(경고 글), placed 는 문서 쪽 번호마다 놓인 수, wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한, px·wmfSize 는 한 번 구한 화소 크기와
+ * WMF 제 크기(image-clip.ts)
  */
 export interface RenderImage extends PackedImage {
   name: string; mime: string; symId?: string; placed?: Map<number, number>; wmf: WmfBudget
-  wmfSize?: { v?: [number, number] }
+  px?: { w: number; h: number } | null; wmfSize?: { v?: [number, number] }
 }
 
 /**
