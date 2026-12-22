@@ -194,7 +194,7 @@ async function svgImagePng(sharp: SharpLike, bytes: Buffer): Promise<Buffer | nu
  * 다시 그리면 use 를 백만 번 펼치는 2KB 그림 하나가 쪽 렌더 전체를 실패시키거나("SVG rendering failed") 장마다 0.5초를 더했다.
  * 그림마다 한 번(cache), SVG_IMAGE_TIMEOUT_MS 안에 그린 것만 PNG 로 넣고, 못 그린 그림은 빼고(href 비움) warnings 에 적는다.
  * 래스터가 못 그리는 비트맵(BMP·GIF·WebP·TIFF·WMF 안 비트맵 등, 꼬리말 BMP 로고가 PNG 에서 빠지던 것)도 그림마다 한 번 PNG 로 바꾸고,
- * 바꾸지 못한 그림(EMF·벡터 WMF·손상)은 그대로 두고 warnings 에 적는다. MIME 만 틀린 PNG·JPEG 는 MIME 을 고쳐 적는다.
+ * 바꾸지 못한 그림(EMF·상한을 넘은 WMF·손상)은 그대로 두고 warnings 에 적는다. MIME 만 틀린 PNG·JPEG 는 MIME 을 고쳐 적는다.
  * SVG·HTML 출력은 바꾸지 않는다(래스터 직전에만 부른다)
  */
 export async function rasterSvgImages(svg: string, cache: SvgImageCache, warnings?: string[]): Promise<string> {

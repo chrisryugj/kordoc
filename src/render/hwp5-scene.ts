@@ -37,6 +37,7 @@ import { hwpFaceToCssStack, DEFAULT_PARA_GEOM, type RenderStyles, type RenderBor
 import { renderSectionRoots, assemblePageSvgs, escapeXml, type RenderSvgOptions, type HwpxPagesResult, type SectionRoot, type RenderImages } from "./svg-render.js"
 import { KordocError } from "../utils.js"
 import { pixelLimitWarning } from "./section-prep.js"
+import { newWmfBudget } from "./wmf-svg.js"
 import type { ParseWarning } from "../types.js"
 
 // record.ts 미정의 태그 (HWPTAG_BEGIN = 0x10)
@@ -545,7 +546,7 @@ export function renderHwp5Records(
 ): HwpxPagesResult {
   const maxImg = options?.maxImageBytes ?? 40 * 1024 * 1024
   const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
-  const images: RenderImages = new Map()
+  const images: RenderImages = new Map(), wmf = newWmfBudget(warnings)
   let totalImgBytes = 0
   const imageRef = (binDataId: number): string | null => {
     if (binDataId <= 0) return null
@@ -563,7 +564,7 @@ export function renderHwp5Records(
     totalImgBytes += entry.data.length
     // 원본 바이트만 든다(data URI 는 쪽 조립 때). 더 큰 버퍼의 조각이면 떼어 들어 장면이 문서 파일 버퍼를 붙잡지 않게 한다
     const bytes = entry.data.byteLength < entry.data.buffer.byteLength ? new Uint8Array(entry.data) : entry.data
-    images.set(ref, { bytes, mime: detectImageMime(entry.data) ?? "image/jpeg" })
+    images.set(ref, { bytes, mime: detectImageMime(entry.data) ?? "image/jpeg", wmf })
     return ref
   }
   const roots: SectionRoot[] = []

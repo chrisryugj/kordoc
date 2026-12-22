@@ -39,6 +39,7 @@ import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwp
 import { pt, ptNum, MAX_SVG_CHARS, svgDefText, imageDataUri, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
 import { renderSectionToPages, type RenderedSection } from "./svg-section.js"
+import { newWmfBudget } from "./wmf-svg.js"
 import type { RenderProbe } from "./page-probe.js"
 export { escapeXml } from "./svg-content.js"
 export { buildPara, measureTableHeight, tabAdvance, type Seg, type ParaChar, type ParaModel, type ExtentMemo } from "./para-model.js"
@@ -285,7 +286,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   // 렌더 경로에서만 OOM 가능하던 구멍(파서 경로의 ZIP bomb 가드에 상응)
   const MAX_IMAGE_REFS = 256
   const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024
-  const images: Ctx["images"] = new Map()
+  const images: Ctx["images"] = new Map(), wmf = newWmfBudget(warnings)
   const refs = new Set<string>()
   for (const xml of [...secXmls, ...masterXmls]) for (const m of xml.matchAll(/binaryItemIDRef="([^"]+)"/g)) refs.add(m[1])
   let totalImgBytes = 0
@@ -321,7 +322,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
       break
     }
     totalImgBytes += bytes.length
-    images.set(ref, { bytes, mime: sniffMime(href, bytes) })
+    images.set(ref, { bytes, mime: sniffMime(href, bytes), wmf })
   }
 
   // 구역 XML → DOM. 조판 캐시 없는 구역은 reflow 옵션이 없으면 생략

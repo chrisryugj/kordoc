@@ -2,22 +2,41 @@
  * 벡터 WMF → SVG 글. 한글은 그림을 WMF 로 저장하기도 한다(선·도형·글이 든 메모 그림 등) — 브라우저와 래스터는 WMF 를 못 그려 빈 자리였다.
  * Microsoft [MS-WMF] 공개 명세의 레코드(크기 4바이트 word 수 + 함수 번호 2바이트 + 인자)를 차례로 읽어 펜·붓·글꼴·창 좌표를 따라 그린다.
  * 좌표는 처음 창(SETWINDOWORG·EXT, 없으면 배치 헤더 경계) 크기의 viewBox 로 옮기고, 그림 상자에 맞게 늘인다(preserveAspectRatio none).
- * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(단색으로), 경로·영역 레코드.
+ * 그리지 않는 것: 자르기 영역, 래스터 연산(ROP, PATBLT 의 검정·흰 칠과 비트맵의 SRCAND·SRCPAINT 투명만), 무늬 붓(단색으로), 점·경로·영역 레코드.
  */
 
 import { dibToBmp } from "../image/wmf.js"
-import { bmpToRgba, encodePng } from "../image/transcode.js"
+import { bmpToRgba, encodePng, newPixelBudget, type PixelBudget } from "../image/transcode.js"
 
 const PLACEABLE = 0x9ac6cdd7
+
+/** 문서 하나의 WMF 를 바꿔 만드는 SVG 글자 수 상한. 코퍼스 WMF 문서 82건은 많아야 854만 자(화소는 7,018만, 상한 MAX_DOC_PIXELS) */
+const MAX_WMF_SVG_CHARS = 32 * 1024 * 1024
+/** 상태 쌓기(SAVEDC) 깊이 상한. 6바이트 레코드가 상태 객체를 새로 만든다 */
+const MAX_SAVED_STATES = 1024
+
+/**
+ * 문서 하나가 WMF 를 바꾸는 데 쓰는 상한(푼 비트맵 화소·만든 글자). 화소만 크게 적은 압축 비트맵 300개를 넣은 22KB 그림이 3.8초, 선 레코드 100만 개를
+ * 넣은 9.8MB 그림이 73MB 글을 만들었다. 넘으면 그 그림은 그리지 않고 warnings 에 문서마다 한 번 적는다
+ */
+export interface WmfBudget { pixels: PixelBudget; chars: number; over: boolean; warnings?: string[] }
+
+export const newWmfBudget = (warnings?: string[]): WmfBudget => ({ pixels: newPixelBudget(), chars: MAX_WMF_SVG_CHARS, over: false, warnings })
+
+function giveUp(budget: WmfBudget): null {
+  if (!budget.over) budget.warnings?.push("WMF 그림을 그리는 양이 문서 상한을 넘어, 넘은 WMF 그림은 빼고 그렸습니다")
+  budget.over = true
+  return null
+}
 
 /**
  * WMF 안 비트맵(DIB) → PNG. 쪽 래스터(librsvg)는 그림 SVG 안 BMP 를 그리지 못해 빈 자리였다. 마스크 두 장으로 투명 그림을 찍는 꼴
  * (SRCPAINT 흑백 마스크 뒤 SRCAND 그림: Office 도표 WMF)은 SRCAND 그림의 흰 화소·SRCPAINT 마스크의 검정 화소가 바닥을 바꾸지 않으므로
  * 그 화소를 투명으로 둔다(rhwp 156793334 한컴 PDF 5쪽 원·막대 도표). 그 밖 래스터 연산은 그대로 덮는다. 읽지 못하면 null
  */
-function dibPng(dib: Uint8Array, rop: number): Uint8Array | null {
+function dibPng(dib: Uint8Array, rop: number, budget: PixelBudget): Uint8Array | null {
   const bmp = dibToBmp(dib)
-  const px = bmp && bmpToRgba(bmp)
+  const px = bmp && bmpToRgba(bmp, budget)
   if (!px) return null
   const clear = rop === 0x008800c6 ? 255 : rop === 0x00ee0086 ? 0 : -1
   if (clear >= 0) for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === clear && px.data[i + 1] === clear && px.data[i + 2] === clear) px.data[i + 3] = 0
@@ -64,17 +83,27 @@ export function wmfClipSpace(d: Uint8Array, right: number, bottom: number): [num
   return right <= 15000 && bottom <= 15000 ? [15000, 15000] : null
 }
 
-const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+/** XML 1.0 에 쓸 수 없는 제어 글자. 그대로 실으면 그림 SVG 가 깨져 그림이 통째로 빠진다 */
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/g
+const esc = (s: string): string => s.replace(CONTROL, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 const colorOf = (v: DataView, o: number): string => `#${[0, 1, 2].map(k => v.getUint8(o + k).toString(16).padStart(2, "0")).join("")}`
 
-/** 글꼴 문자 집합 → 글자 풀이(한글 129·130 은 euc-kr, 기호 2 는 latin1, 나머지 windows-1252) */
+/** 글꼴 문자 집합([MS-WMF] CharacterSet) → 글자 풀이 이름. 여기 없는 값(한글 129·130, 기본 1)은 euc-kr. 아랍 글꼴(178) 글이 "柬警" 으로 나왔다(licbyl2 18137797) */
+const CHARSETS: Record<number, string> = {
+  0: "windows-1252", 2: "latin1", 77: "macintosh", 128: "shift_jis", 134: "gbk", 136: "big5", 161: "windows-1253", 162: "windows-1254",
+  163: "windows-1258", 177: "windows-1255", 178: "windows-1256", 186: "windows-1257", 204: "windows-1251", 222: "windows-874", 238: "windows-1250",
+}
+/** 한 글자가 두 바이트일 수 있는 문자 집합 */
+const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gbk|big5)$/.test(CHARSETS[charset] ?? "euc-kr")
+/** 오른쪽에서 왼쪽으로 쓰는 문자 집합(히브리·아랍). 글자마다 x 를 적으면 차례가 뒤집히고 이어 쓴 꼴이 끊긴다 */
+const isRightToLeft = (charset: number): boolean => charset === 177 || charset === 178
+
 function decodeText(bytes: Uint8Array, charset: number): string {
-  const label = charset === 129 || charset === 130 ? "euc-kr" : charset === 2 ? "latin1" : charset === 0 ? "windows-1252" : "euc-kr"
-  try { return new TextDecoder(label).decode(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
+  try { return new TextDecoder(CHARSETS[charset] ?? "euc-kr").decode(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
 }
 
-/** WMF → SVG 글. WMF 가 아니거나 그릴 것이 없거나 손상되면 null */
-export function wmfToSvg(d: Uint8Array): string | null {
+/** WMF → SVG 글. WMF 가 아니거나 그릴 것이 없거나 손상되거나 상한(budget)을 넘으면 null */
+export function wmfToSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): string | null {
   if (!isWmf(d)) return null
   const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
   let o = 0
@@ -93,7 +122,10 @@ export function wmfToSvg(d: Uint8Array): string | null {
   const stack: State[] = []
   let first: { orgX: number; orgY: number; extX: number; extY: number } | undefined = st.extX && st.extY ? { orgX: st.orgX, orgY: st.orgY, extX: st.extX, extY: st.extY } : undefined
   const out: string[] = []
+  const emit = (t: string): void => { budget.chars -= t.length; out.push(t) }
   let curX = 0, curY = 0
+  /** 앞 글 레코드가 두 바이트 글자의 앞 바이트 하나뿐이었으면 그 바이트와 자리 */
+  let lead: { byte: number; x: number; y: number } | undefined
   // 첫 창 크기 기준 좌표로(창이 바뀌면 그 창 기준으로 늘인다)
   const W = (): number => Math.abs(first?.extX || 1), H = (): number => Math.abs(first?.extY || 1)
   const mx = (x: number): number => (st.extX ? (x - st.orgX) * W() / st.extX : x - st.orgX)
@@ -121,19 +153,22 @@ export function wmfToSvg(d: Uint8Array): string | null {
     const p = o + 6, end = o + size * 2
     const i16 = (k: number): number => (p + k + 2 <= end ? v.getInt16(p + k, true) : 0)
     const u16 = (k: number): number => (p + k + 2 <= end ? v.getUint16(p + k, true) : 0)
+    const u32 = (k: number): number => (p + k + 4 <= end ? v.getUint32(p + k, true) : 0)
+    const color = (k: number): string => (p + k + 3 <= end ? colorOf(v, p + k) : "#000000")
+    if (budget.chars < 0 || stack.length > MAX_SAVED_STATES) return giveUp(budget)
     switch (fn) {
       case 0x0000: o = d.length; continue // EOF
       case 0x001e: stack.push({ ...st }); break // SAVEDC
       case 0x0127: { const n = i16(0); for (let k = 0; k < (n < 0 ? -n : 1) && stack.length; k++) st = stack.pop()!; break } // RESTOREDC
       case 0x020b: st.orgY = i16(0); st.orgX = i16(2); break // SETWINDOWORG
       case 0x020c: st.extY = i16(0); st.extX = i16(2); if (!first && st.extX && st.extY) first = { orgX: st.orgX, orgY: st.orgY, extX: st.extX, extY: st.extY }; break // SETWINDOWEXT
-      case 0x0209: st.textColor = colorOf(v, p); break // SETTEXTCOLOR
-      case 0x0201: st.bkColor = colorOf(v, p); break // SETBKCOLOR
+      case 0x0209: st.textColor = color(0); break // SETTEXTCOLOR
+      case 0x0201: st.bkColor = color(0); break // SETBKCOLOR
       case 0x0102: st.bkOpaque = u16(0) === 2; break // SETBKMODE
       case 0x012e: st.textAlign = u16(0); break // SETTEXTALIGN
       case 0x0106: st.polyFill = u16(0); break // SETPOLYFILLMODE
-      case 0x02fa: put({ kind: "pen", v: { style: u16(0), width: i16(2), color: colorOf(v, p + 6) } }); break // CREATEPENINDIRECT
-      case 0x02fc: put({ kind: "brush", v: { style: u16(0), color: colorOf(v, p + 2) } }); break // CREATEBRUSHINDIRECT
+      case 0x02fa: put({ kind: "pen", v: { style: u16(0), width: i16(2), color: color(6) } }); break // CREATEPENINDIRECT
+      case 0x02fc: put({ kind: "brush", v: { style: u16(0), color: color(2) } }); break // CREATEBRUSHINDIRECT
       case 0x02fb: { // CREATEFONTINDIRECT
         const faceBytes = d.subarray(p + 18, Math.min(end, p + 50))
         const z = faceBytes.indexOf(0)
@@ -144,23 +179,37 @@ export function wmfToSvg(d: Uint8Array): string | null {
       case 0x012d: { const ob = objs[u16(0)]; if (ob?.kind === "pen") st.pen = ob.v; else if (ob?.kind === "brush") st.brush = ob.v; else if (ob?.kind === "font") st.font = ob.v; break } // SELECTOBJECT
       case 0x01f0: { const k = u16(0); if (k < objs.length) objs[k] = undefined; break } // DELETEOBJECT
       case 0x0214: curY = i16(0); curX = i16(2); break // MOVETO
-      case 0x0213: { const y = i16(0), x = i16(2); out.push(`<line x1="${num(mx(curX))}" y1="${num(my(curY))}" x2="${num(mx(x))}" y2="${num(my(y))}"${strokeAttr()}/>`); curX = x; curY = y; drawn++; break } // LINETO
-      case 0x0325: { const n = u16(0); if (p + 2 + n * 4 <= end) { out.push(`<polyline points="${pts(p + 2, n)}" fill="none"${strokeAttr()}/>`); drawn++ } break } // POLYLINE
-      case 0x0324: { const n = u16(0); if (p + 2 + n * 4 <= end) { out.push(`<polygon points="${pts(p + 2, n)}"${fillAttr()}${strokeAttr()}/>`); drawn++ } break } // POLYGON
+      case 0x0213: { const y = i16(0), x = i16(2); emit(`<line x1="${num(mx(curX))}" y1="${num(my(curY))}" x2="${num(mx(x))}" y2="${num(my(y))}"${strokeAttr()}/>`); curX = x; curY = y; drawn++; break } // LINETO
+      case 0x0325: { const n = u16(0); if (p + 2 + n * 4 <= end) { emit(`<polyline points="${pts(p + 2, n)}" fill="none"${strokeAttr()}/>`); drawn++ } break } // POLYLINE
+      case 0x0324: { const n = u16(0); if (p + 2 + n * 4 <= end) { emit(`<polygon points="${pts(p + 2, n)}"${fillAttr()}${strokeAttr()}/>`); drawn++ } break } // POLYGON
       case 0x0538: { // POLYPOLYGON
         const n = u16(0), counts = Array.from({ length: n }, (_, k) => u16(2 + k * 2))
         let at = p + 2 + n * 2
         const parts: string[] = []
         for (const c of counts) { if (at + c * 4 > end) break; parts.push(`M${pts(at, c).replace(/ /g, " L")}Z`); at += c * 4 }
-        if (parts.length) { out.push(`<path d="${parts.join(" ")}"${fillAttr()}${strokeAttr()}/>`); drawn++ }
+        if (parts.length) { emit(`<path d="${parts.join(" ")}"${fillAttr()}${strokeAttr()}/>`); drawn++ }
         break
       }
       case 0x041b: case 0x0418: case 0x061c: { // RECTANGLE·ELLIPSE·ROUNDRECT
         const off = fn === 0x061c ? 4 : 0
         const b = i16(off), r = i16(off + 2), t = i16(off + 4), l = i16(off + 6)
         const x0 = Math.min(mx(l), mx(r)), y0 = Math.min(my(t), my(b)), w = Math.abs(mx(r) - mx(l)), h = Math.abs(my(b) - my(t))
-        if (fn === 0x0418) out.push(`<ellipse cx="${num(x0 + w / 2)}" cy="${num(y0 + h / 2)}" rx="${num(w / 2)}" ry="${num(h / 2)}"${fillAttr()}${strokeAttr()}/>`)
-        else out.push(`<rect x="${num(x0)}" y="${num(y0)}" width="${num(w)}" height="${num(h)}"${fn === 0x061c ? ` rx="${num(Math.abs(i16(2) * sc()) / 2)}" ry="${num(Math.abs(i16(0) * sc()) / 2)}"` : ""}${fillAttr()}${strokeAttr()}/>`)
+        if (fn === 0x0418) emit(`<ellipse cx="${num(x0 + w / 2)}" cy="${num(y0 + h / 2)}" rx="${num(w / 2)}" ry="${num(h / 2)}"${fillAttr()}${strokeAttr()}/>`)
+        else emit(`<rect x="${num(x0)}" y="${num(y0)}" width="${num(w)}" height="${num(h)}"${fn === 0x061c ? ` rx="${num(Math.abs(i16(2) * sc()) / 2)}" ry="${num(Math.abs(i16(0) * sc()) / 2)}"` : ""}${fillAttr()}${strokeAttr()}/>`)
+        drawn++
+        break
+      }
+      case 0x0817: case 0x081a: case 0x0830: { // ARC·PIE·CHORD: 상자에 맞는 타원에서 시작 반지름부터 끝 반지름까지 반시계
+        const x0 = mx(i16(14)), y0 = my(i16(12)), x1 = mx(i16(10)), y1 = my(i16(8))
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2
+        if (!rx || !ry) break
+        const from = Math.atan2((my(i16(4)) - cy) / ry, (mx(i16(6)) - cx) / rx), to = Math.atan2((my(i16(0)) - cy) / ry, (mx(i16(2)) - cx) / rx)
+        const sweep = (from - to + 4 * Math.PI) % (2 * Math.PI)
+        const fill = fn === 0x0817 ? ` fill="none"` : fillAttr()
+        const at = (a: number): string => `${num(cx + rx * Math.cos(a))},${num(cy + ry * Math.sin(a))}`
+        // 시작과 끝이 같으면 타원 전체
+        if (sweep < 1e-6) emit(`<ellipse cx="${num(cx)}" cy="${num(cy)}" rx="${num(rx)}" ry="${num(ry)}"${fill}${strokeAttr()}/>`)
+        else emit(`<path d="M${at(from)} A${num(rx)},${num(ry)} 0 ${sweep > Math.PI ? 1 : 0} 0 ${at(to)}${fn === 0x081a ? ` L${num(cx)},${num(cy)} Z` : fn === 0x0830 ? " Z" : ""}"${fill}${strokeAttr()}/>`)
         drawn++
         break
       }
@@ -176,40 +225,56 @@ export function wmfToSvg(d: Uint8Array): string | null {
           const n = u16(4), opts = u16(6)
           let sp = p + 8
           if (opts & 0x6) {
-            if (opts & 0x2 && sp + 8 <= end) { const l = v.getInt16(sp, true), t = v.getInt16(sp + 2, true), r = v.getInt16(sp + 4, true), b = v.getInt16(sp + 6, true); out.push(`<rect x="${num(Math.min(mx(l), mx(r)))}" y="${num(Math.min(my(t), my(b)))}" width="${num(Math.abs(mx(r) - mx(l)))}" height="${num(Math.abs(my(b) - my(t)))}" fill="${st.bkColor}"/>`) }
+            if (opts & 0x2 && sp + 8 <= end) { const l = v.getInt16(sp, true), t = v.getInt16(sp + 2, true), r = v.getInt16(sp + 4, true), b = v.getInt16(sp + 6, true); emit(`<rect x="${num(Math.min(mx(l), mx(r)))}" y="${num(Math.min(my(t), my(b)))}" width="${num(Math.abs(mx(r) - mx(l)))}" height="${num(Math.abs(my(b) - my(t)))}" fill="${st.bkColor}"/>`) }
             sp += 8
           }
           bytes = d.subarray(sp, Math.min(end, sp + n))
           let at = sp + n + (n % 2)
           for (let k = 0; k < n && at + 2 <= end; k++, at += 2) dx.push(v.getInt16(at, true))
         }
-        if (st.textAlign & 1) { x = curX; y = curY }
-        const text = decodeText(bytes, st.font.charset)
+        // TA_UPDATECP(명세 TextAlignmentMode): 현재 자리에 쓰고 쓴 폭만큼 현재 자리를 옮긴다
+        if (st.textAlign & 1) { x = curX; y = curY; for (const w of dx) curX += w }
+        const f = st.font, wide = isDoubleByte(f.charset)
+        // 두 바이트 글자의 바이트를 레코드 둘에 하나씩 적은 글(Office 도표의 세로 축 이름)은 합쳐 앞 바이트 자리에 쓴다(코리아 보도자료 156775902
+        // 한컴 PDF 1쪽 도표의 "경기"·"충남": 바이트마다 풀어 모두 "�" 였다)
+        if (wide && bytes.length === 1 && lead) { bytes = Uint8Array.of(lead.byte, bytes[0]); x = lead.x; y = lead.y; dx = []; lead = undefined }
+        else if (wide && bytes.length === 1 && bytes[0] > 0x80) { lead = { byte: bytes[0], x, y }; break }
+        else lead = undefined
+        let text = decodeText(bytes, f.charset)
         if (!text.trim()) break
-        const f = st.font, size = Math.abs(f.height || 12) * (f.height > 0 ? 0.85 : 1) * Math.abs(H() / (st.extY || H()))
+        const vs = Math.abs(H() / (st.extY || H())), size = Math.abs(f.height || 12) * (f.height > 0 ? 0.85 : 1) * vs
         const ha = st.textAlign & 6, va = st.textAlign & 24
-        const by = my(y) + (va === 24 ? 0 : va === 8 ? -size * 0.12 : size * 0.88)
-        // 글자마다 간격(dx)이 있으면 글자 x 를 하나씩 적는다(바이트 간격이라 2바이트 글자는 두 칸을 더한다)
-        let xs = num(mx(x))
-        if (dx.length && ha === 0) {
-          const chars = Array.from(text), list: string[] = []
-          let cx = x, bi = 0
-          for (const ch of chars) { list.push(num(mx(cx))); const nb = new TextEncoder().encode(ch).length > 1 && f.charset !== 0 ? 2 : 1; for (let k = 0; k < nb; k++) cx += dx[bi++] ?? 0 }
-          xs = list.join(" ")
+        // "@" 글꼴은 세로쓰기다: 기준점이 첫 글자 위·세로 기준선이고(코리아 보도자료 156775902 한컴 PDF 4쪽 도표 이름: 글자 크기의 0.81 아래·0.2 왼쪽)
+        // 글자를 세워 아래로 쌓는다
+        const vertical = f.face.startsWith("@")
+        const bx = mx(x) - (!vertical || va === 8 ? 0 : va === 24 ? size * 0.2 : size), by = my(y) + (vertical ? size * 0.81 : va === 24 ? 0 : va === 8 ? -size * 0.12 : size * 0.88)
+        // 글자마다 간격(dx)이 있으면 글자 x 를 하나씩 적는다(바이트 간격이라 2바이트 글자는 두 칸을 더한다). 제어 글자는 자리만 차지한다
+        let xs = num(bx), ys = num(by)
+        if (vertical || (dx.length && ha === 0 && !isRightToLeft(f.charset))) {
+          const xl: string[] = [], yl: string[] = [], kept: string[] = []
+          let cx = x, down = 0, bi = 0
+          for (const ch of text) {
+            if (ch.replace(CONTROL, "")) { xl.push(num(vertical ? bx : mx(cx))); yl.push(num(by + down)); kept.push(ch) }
+            let w = 0
+            for (let k = wide && ch > "\x7f" ? 2 : 1; k > 0; k--) w += dx[bi++] ?? 0
+            if (vertical) down += dx.length ? w * vs : size; else cx += w
+          }
+          xs = xl.join(" "); text = kept.join("")
+          if (vertical) ys = yl.join(" ")
         }
         const anchor = ha === 6 ? ` text-anchor="middle"` : ha === 2 ? ` text-anchor="end"` : ""
-        const rot = f.escapement ? ` transform="rotate(${num(-f.escapement / 10)} ${num(mx(x))} ${num(by)})"` : ""
+        const rot = f.escapement && !vertical ? ` transform="rotate(${num(-f.escapement / 10)} ${num(mx(x))} ${num(by)})"` : ""
         const deco = [f.underline ? "underline" : "", f.strike ? "line-through" : ""].filter(Boolean).join(" ")
-        out.push(`<text x="${xs}" y="${num(by)}" font-size="${num(size)}" font-family="${esc(f.face ? `'${f.face}',` : "")}sans-serif" fill="${st.textColor}"${f.weight >= 600 ? ` font-weight="bold"` : ""}${f.italic ? ` font-style="italic"` : ""}${deco ? ` text-decoration="${deco}"` : ""}${anchor}${rot} xml:space="preserve">${esc(text)}</text>`)
+        emit(`<text x="${xs}" y="${ys}" font-size="${num(size)}" font-family="${esc(f.face ? `'${f.face.replace(/^@/, "")}',` : "")}sans-serif" fill="${st.textColor}"${f.weight >= 600 ? ` font-weight="bold"` : ""}${f.italic ? ` font-style="italic"` : ""}${deco ? ` text-decoration="${deco}"` : ""}${anchor}${rot} xml:space="preserve">${esc(text)}</text>`)
         drawn++
         break
       }
       case 0x061d: { // PATBLT — 사각형을 지금 붓으로 칠한다(굵은 선을 이것으로 긋는 WMF 가 많다. 검정·흰 래스터 연산은 그 색)
-        const rop = v.getUint32(p, true), h = i16(4), w = i16(6), y = i16(8), x = i16(10)
-        const color = rop === 0x00000042 ? "#000000" : rop === 0x00ff0062 ? "#ffffff" : st.brush.style === 1 ? "" : st.brush.color
-        if (!color || !w || !h) break
+        const rop = u32(0), h = i16(4), w = i16(6), y = i16(8), x = i16(10)
+        const fill = rop === 0x00000042 ? "#000000" : rop === 0x00ff0062 ? "#ffffff" : st.brush.style === 1 ? "" : st.brush.color
+        if (!fill || !w || !h) break
         const x0 = mx(x), y0 = my(y), x1 = mx(x + w), y1 = my(y + h)
-        out.push(`<rect x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" fill="${color}"/>`)
+        emit(`<rect x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" fill="${fill}"/>`)
         drawn++
         break
       }
@@ -217,16 +282,17 @@ export function wmfToSvg(d: Uint8Array): string | null {
         const at = fn === 0x0f43 ? 22 : fn === 0x0b41 ? 20 : 16
         const [hOff, wOff, yOff, xOff] = fn === 0x0f43 ? [14, 16, 18, 20] : fn === 0x0b41 ? [12, 14, 16, 18] : [8, 10, 12, 14]
         if (p + at >= end) break
-        const png = dibPng(d.subarray(p + at, end), v.getUint32(p, true))
-        if (!png) break
+        const png = dibPng(d.subarray(p + at, end), u32(0), budget.pixels)
+        if (!png) { if (budget.pixels.over) return giveUp(budget); break }
         const x0 = mx(i16(xOff)), y0 = my(i16(yOff)), x1 = mx(i16(xOff) + i16(wOff)), y1 = my(i16(yOff) + i16(hOff))
-        out.push(`<image x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/>`)
+        emit(`<image x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/>`)
         drawn++
         break
       }
     }
     o = end
   }
+  if (budget.chars < 0) return giveUp(budget)
   if (!drawn || !first) return null
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${num(W())} ${num(H())}" preserveAspectRatio="none">${out.join("")}</svg>`
 }

@@ -18,7 +18,7 @@ import { maxOf } from "./layout.js"
 import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
 import type { RenderProbe } from "./page-probe.js"
-import { isWmf, wmfToSvg } from "./wmf-svg.js"
+import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
 import { wmfBitmap } from "../image/wmf.js"
 
 export function escapeXml(s: string): string {
@@ -99,8 +99,8 @@ export interface Ctx {
 export interface PageNumDecl { el: Element; page: number; prId: string | null }
 export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean }
 
-/** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다 */
-export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number }
+/** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다. wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한 */
+export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number; wmf?: WmfBudget }
 
 /**
  * 그림을 싣는 defs 항목(그림 심볼·그림 채움 무늬): 조립할 때 head + data URI + tail 로 푼다.
@@ -116,7 +116,7 @@ export function imageDataUri(img: RenderImage): string {
   if (isWmf(b)) {
     let conv = wmfUriMemo.get(img)
     if (conv === undefined) {
-      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b)
+      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b, img.wmf)
       conv = bmp ? `data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}` : svg ? `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}` : null
       wmfUriMemo.set(img, conv)
     }
