@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 import { hwpFaceToCssStack } from "../src/render/head-styles.js"
+import { fontAdvanceEm1000 } from "../src/hwpx/font-metrics.js"
 import { faceClassForRaster, faceClassForReflow } from "../src/hwpx/text-metrics.js"
 import { fitTextLength } from "../src/render/rasterize.js"
 
@@ -55,6 +56,22 @@ describe("render: 언어 칸마다 다른 글꼴·장평", () => {
     assert.match(t.attrs, /textLength="46.76"/)
     // 래스터도 글자마다 가로 배율을 건다(librsvg 는 textLength 를 무시한다)
     assert.match(fitTextLength(svg), /matrix\(0\.6[67]\d* 0 0 1/)
+  })
+  it("프라임(′)은 글꼴마다 폭이 다르다. 폭표에 없어 전각으로 잡힌 글꼴은 한컴 PDF 의 폭으로(rhwp Worldcup_FIFA2010_32 제목이 ′ 뒤로 밀렸다)", () => {
+    const w = (face: string, text = "′"): number[] => [...text].map(c => fontAdvanceEm1000(face, c.codePointAt(0)!)!)
+    assert.deepEqual([...w("돋움"), ...w("Dotum"), ...w("한컴 고딕"), ...w("궁서", "′″")], [335, 335, 486, 333, 525])
+    assert.deepEqual(w("한컴 소망 B", "′2010[남"), [280, 663, 796, 450, 796, 430, 1000])
+    assert.deepEqual(w("한컴 소망 M", "3,:("), [687, 400, 400, 413])
+    // HY·한양 글꼴은 전각 그대로다(rhwp 36483048_approval_body, licbyl 18194945)
+    assert.deepEqual([...w("HY헤드라인M"), ...w("한양신명조")], [1000, 1000])
+  })
+  it("한글이 1em 보다 좁은 글꼴도 PDF 폭으로 잰다(rhwp BookReview 1쪽 '월급쟁이,' 글자 사이가 1.5배로 벌어졌다)", () => {
+    const w = (face: string, text: string): number[] => [...text].map(c => fontAdvanceEm1000(face, c.codePointAt(0)!)!)
+    assert.deepEqual(w("한컴 쿨재즈 B", "월,"), [650, 230])
+    assert.deepEqual(w("휴먼모음T", "가1:Ⅱ"), [820, 550, 265, 1000])
+    assert.deepEqual(w("가는각진제목체", "가1℃"), [800, 580, 800])
+    assert.deepEqual([...w("나눔고딕 ExtraBold", "가1"), ...w("나눔고딕 Light", "가")], [940, 606, 940])
+    assert.deepEqual([...w("한컴 윤고딕 720", "가"), ...w("한컴 윤체 B", "가K"), ...w("Noto Serif KR", "가A")], [880, 850, 591, 966, 707])
   })
   it("글자 위치 −7% 는 기준선을 크기의 7% 올린다(156782485 3쪽)", async () => {
     const svg = await page(run("가") + run("나", 1), [{ height: 1600 }, { height: 1600, offset: -7 }])

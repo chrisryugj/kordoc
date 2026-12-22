@@ -199,7 +199,8 @@ describe("경계 사례 — 별표 강조·두 자리 번호·표지 묶음 빈�
     const xml = `<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:compose circleType="CHAR" composeType="OVERLAP" composeText="가나"/><hp:t>다</hp:t></hp:run></hp:p></hs:sec>`
     const root = new DOMParser().parseFromString(xml, "text/xml").documentElement as unknown as Element
     const chars = buildPara(root.getElementsByTagName("hp:p")[0]).chars
-    assert.deepEqual([chars.length, chars[0].ctrl, chars[0].ctrlText, chars[8].ch], [9, true, "\u3000", "다"])
+    // 칸 폭은 그 글꼴의 한글 한 글자로 잰다(전각 빈칸은 1em 이 아닌 글꼴이 많다)
+    assert.deepEqual([chars.length, chars[0].ctrl, chars[0].ctrlText, chars[8].ch], [9, true, "가", "다"])
   })
 
   it("제목 차례 표시(hp:titleMark)는 폭 없는 8슬롯 — 뒤 글의 textpos 가 8 밀린다", () => {

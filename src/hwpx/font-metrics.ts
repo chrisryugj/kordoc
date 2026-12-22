@@ -691,7 +691,7 @@ const FONTS: Record<string, FontMetrics> = {
   "휴먼고딕": PDF_휴먼고딕,
   "한컴 윤고딕 240": PDF_한컴_윤고딕_240,
   "한컴 윤고딕 250": PDF_한컴_윤고딕_250,
-  "나눔고딕": PDF_나눔고딕,
+  "나눔고딕": PDF_나눔고딕, "나눔고딕 Light": PDF_나눔고딕, "나눔고딕 ExtraBold": PDF_나눔고딕,
   "HY울릉도M": PDF_HY울릉도M,
   "HY그래픽": PDF_HY그래픽,
   "경기천년바탕 Regular": PDF_경기천년바탕_Regular,
