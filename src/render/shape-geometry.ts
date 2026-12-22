@@ -1,12 +1,9 @@
-/** HWPX drawing geometry and paints, shared by the page renderer's shape regions. */
+/** HWPX drawing geometry, shared by the page renderer's shape regions. Paints live in shape-draw.ts */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { elements, ln, num, type ParaObj } from "./para-model.js"
-import { docColor } from "./head-styles.js"
-import type { RenderImage, SvgDef } from "./svg-content.js"
 
 const pt = (u: number): string => String(Math.round(u) / 100)
-const esc = (s: string): string => s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-export const SHAPE_TAGS = new Set(["rect", "ellipse", "line", "polygon", "curv", "curve", "arc"])
+export const SHAPE_TAGS = new Set(["rect", "ellipse", "line", "connectLine", "polygon", "curv", "curve", "arc"])
 export interface RegionRotation { angle: number; cx: number; cy: number }
 /** SVG matrix(a b c d e f) — x' = a·x + c·y + e, y' = b·x + d·y + f (HWPUNIT) */
 export type Affine = [number, number, number, number, number, number]
@@ -78,92 +75,55 @@ export function objectGeometry(el: Element, x: number, y: number, w: number, h: 
   return { x: fx, y: fy, w, h, bbox: rotatedBounds({ x: fx, y: fy, w, h }, [rotation]), rotation, transform: `rotate(${angle} ${pt(cx)} ${pt(cy)})` }
 }
 
-interface PaintImage extends RenderImage { paintId?: string }
-function shapeFill(el: Element, defs: SvgDef[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void): string {
-  const brush = findChildByLocalName(el, "fillBrush")
-  const win = brush && findChildByLocalName(brush, "winBrush")
-  const face = win?.getAttribute("faceColor")
-  if (docColor(face)) return esc(face!)
-  const grad = brush && findChildByLocalName(brush, "gradation")
-  if (grad) {
-    const colors = elements(grad).filter(c => ln(c) === "color").map(c => docColor(c.getAttribute("value"), "#000000")!)
-    if (!colors.length) return "none"
-    const type = grad.getAttribute("type") ?? "LINEAR"
-    if (type !== "LINEAR" && type !== "RADIAL") {
-      warn(`gradient:${type}`, `그라데이션(${type}) 미지원 — 첫 색으로 채움`)
-      return esc(colors[0])
-    }
-    const id = `paint${defs.length}`
-    const opacity = Math.max(0, Math.min(1, 1 - num(grad, "alpha") / 255))
-    const stops = colors.map((color, i) => `<stop offset="${colors.length === 1 ? 0 : i / (colors.length - 1)}" stop-color="${esc(color)}" stop-opacity="${opacity}"/>`).join("")
-    if (type === "RADIAL") defs.push(`<radialGradient id="${id}" cx="${num(grad, "centerX", 50)}%" cy="${num(grad, "centerY", 50)}%">${stops}</radialGradient>`)
-    else {
-      const a = num(grad, "angle") * Math.PI / 180, dx = Math.cos(a) / 2, dy = -Math.sin(a) / 2
-      defs.push(`<linearGradient id="${id}" x1="${0.5 - dx}" y1="${0.5 - dy}" x2="${0.5 + dx}" y2="${0.5 + dy}">${stops}</linearGradient>`)
-    }
-    return `url(#${id})`
-  }
-  const imgBrush = brush && findChildByLocalName(brush, "imgBrush")
-  const img = imgBrush && findChildByLocalName(imgBrush, "img")
-  if (imgBrush && img) {
-    const ref = img.getAttribute("binaryItemIDRef") ?? ""
-    const loaded = images.get(ref)
-    if (!loaded) { warn(`brush-image:${ref}`, `그림 채움 이미지(${ref}) 없음 — 채움 생략`); return "none" }
-    const mode = imgBrush.getAttribute("mode") ?? "TOTAL"
-    if (mode !== "TOTAL") { warn(`brush-mode:${mode}`, `그림 채움(${mode}) 미지원 — 채움 생략`); return "none" }
-    if (loaded.paintId) return `url(#${loaded.paintId})`
-    const id = `paint${defs.length}`
-    // Embed in the paint definition; standalone page assembly can discard unused
-    // image symbols without accidentally removing a pattern's referenced image.
-    // 무늬도 그림 원본만 가리키고 data URI 는 쪽 조립 때 만든다(svgDefText. data URI 글자는 XML 이스케이프할 것이 없다)
-    defs.push({ image: loaded, head: `<pattern id="${id}" width="1" height="1" patternContentUnits="objectBoundingBox"><image href="`, tail: `" width="1" height="1" preserveAspectRatio="none"/></pattern>` })
-    loaded.paintId = id
-    return `url(#${id})`
-  }
-  return "none"
+/** 도형의 틀: 배율까지 곱한 회전 앞 상자와 그 상자에 거는 회전 */
+export interface ShapeFrame extends Omit<ObjectGeometry, "rotation"> {
+  rotation?: RegionRotation | Affine
+  /** 원본(orgSz) 좌표 → 틀 좌표(회전 앞) */
+  at: (px: number, py: number) => [number, number]
 }
 
-/** local — 묶음 안 개체를 원본(orgSz) 좌표로 그린다(배율·회전은 바깥 renderingInfo 행렬 그룹이 맡는다) */
-export function shapeGeometry(o: ParaObj, boxX: number, boxY: number, defs: SvgDef[], images: Map<string, PaintImage>, warn: (key: string, text: string) => void, local = false): ObjectGeometry & { svg: string } {
-  const el = o.el, org = findChildByLocalName(el, "orgSz"), cur = findChildByLocalName(el, "curSz")
-  const ow = num(org, "width"), oh = num(org, "height")
-  const w = (local ? ow : num(cur, "width")) || ow || num(cur, "width") || o.width
-  const h = (local ? oh : num(cur, "height")) || oh || num(cur, "height") || o.height
-  const geometry: ObjectGeometry = local ? { x: boxX, y: boxY, w, h, bbox: { x: boxX, y: boxY, w, h }, transform: "" }
-    : objectGeometry(el, boxX, boxY, w, h, o.width || w, o.height || h)
-  const { x, y } = geometry
-  const sx = ow > 0 ? w / ow : 1, sy = oh > 0 ? h / oh : 1
-  const line = findChildByLocalName(el, "lineShape"), style = line?.getAttribute("style") ?? "SOLID"
-  const color = esc(docColor(line?.getAttribute("color"), "#000000")!)
-  const strokeW = style === "NONE" ? 0 : Math.max(0.2, (num(line, "width", 33) / 100) * 2.834645)
-  const dash = /DASH|DOT/.test(style) ? ` stroke-dasharray="${style.includes("DOT") ? "1,1.5" : "3,1.5"}"` : ""
-  // 묶음 행렬 안(local)에서는 선 굵기를 배율로 늘리지 않는다 — 한컴은 묶음 크기를 바꿔도 선 굵기가 그대로
-  const keepWidth = local ? ` vector-effect="non-scaling-stroke"` : ""
-  const stroke = strokeW ? ` stroke="${color}" stroke-width="${strokeW.toFixed(2)}"${dash}${keepWidth}` : ""
-  const fill = ` fill="${shapeFill(el, defs, images, warn)}"`
-  let svg = ""
-  if (o.tag === "rect") svg = `<rect x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}"${fill}${stroke}/>`
-  else if (o.tag === "ellipse") svg = `<ellipse cx="${pt(x + w / 2)}" cy="${pt(y + h / 2)}" rx="${pt(w / 2)}" ry="${pt(h / 2)}"${fill}${stroke}/>`
-  else if (o.tag === "line") {
-    const s = findChildByLocalName(el, "startPt"), e = findChildByLocalName(el, "endPt")
-    svg = `<line x1="${pt(x + num(s, "x") * sx)}" y1="${pt(y + num(s, "y") * sy)}" x2="${pt(x + num(e, "x") * sx)}" y2="${pt(y + num(e, "y") * sy)}" stroke="${color}" stroke-width="${(strokeW || 0.3).toFixed(2)}"${dash}${keepWidth}/>`
-  } else if (o.tag === "polygon" || o.tag === "curv") {
-    const pts = elements(el).filter(c => ln(c) === "pt").map(c => `${pt(x + num(c, "x") * sx)},${pt(y + num(c, "y") * sy)}`)
-    if (pts.length >= 2) svg = `<polygon points="${pts.join(" ")}"${fill}${stroke}/>`
-  } else if (o.tag === "curve") {
-    // CURVE 조각도 점을 잇는다 — 한컴은 곡선을 촘촘한 점(약 200 HWPUNIT 간격)으로 펴서 조각마다 담는다(위례선 트램 보도자료 실측).
-    // 종전엔 CURVE 조각이 하나라도 있으면 통째 생략해, 곡선 덮개가 가리던 자리가 드러났다(#116)
-    const segs = elements(el).filter(c => ln(c) === "seg")
-    if (segs.length) {
-      let path = "", lastX: number | undefined, lastY: number | undefined
-      for (const s of segs) {
-        const x1 = num(s, "x1"), y1 = num(s, "y1"), x2 = num(s, "x2"), y2 = num(s, "y2")
-        if (x1 !== lastX || y1 !== lastY) path += `M${pt(x + x1 * sx)} ${pt(y + y1 * sy)}`
-        path += `L${pt(x + x2 * sx)} ${pt(y + y2 * sy)}`
-        lastX = x2; lastY = y2
-      }
-      svg = `<path d="${path}"${fill}${stroke}/>`
-    }
-  } else if (o.tag === "arc") svg = `<ellipse cx="${pt(x + w / 2)}" cy="${pt(y + h / 2)}" rx="${pt(w / 2)}" ry="${pt(h / 2)}" fill="none"${stroke || ` stroke="${color}" stroke-width="0.3"`}/>`
-  return { ...geometry, svg }
+/** 두 크기가 같은 상자인가(한컴이 적는 반올림 차까지) */
+const sameSize = (w: number, h: number, boxW: number, boxH: number): boolean =>
+  Math.abs(w - boxW) <= Math.max(20, boxW * 0.01) && Math.abs(h - boxH) <= Math.max(20, boxH * 0.01)
+
+/**
+ * 도형을 그릴 틀. 배율은 좌표에 곱하고 회전만 SVG 에 맡긴다: 선 굵기·점선 간격·글은 배율을 받지 않는다.
+ *  - 크기의 정본은 renderingInfo 행렬 × orgSz 다. 떠 있는 도형 4,362개 가운데 3,885개는 이 크기가 sz 와 같고, sz 가 낡은 477개는
+ *    curSz 와 같다(한컴 PDF 도 그 크기: 26곳 가운데 확인한 23곳 모두). 원본이 100×100 인 가로선은 세로 배율이 0 이다
+ *  - 행렬이 sz·curSz 어느 쪽과도 맞지 않는 문서(단위 행렬만 적은 생성 문서)와 행렬이 없는 문서는 curSz·rotationInfo 를 쓴다
+ * page 는 묶음 안 도형의 원본 → 쪽 행렬
+ */
+export function shapeFrame(o: ParaObj, boxX: number, boxY: number, page?: Affine): ShapeFrame {
+  const el = o.el, org = findChildByLocalName(el, "orgSz"), cur = findChildByLocalName(el, "curSz"), flip = findChildByLocalName(el, "flip")
+  const ow = num(org, "width"), oh = num(org, "height"), cw = num(cur, "width"), ch = num(cur, "height")
+  // 가로선·세로선은 한쪽 크기가 정말 0 이다. 그 밖의 도형은 0 인 쪽을 원본·sz 로 읽는다
+  const thin = o.tag === "line" || o.tag === "connectLine"
+  const w0 = cw > 0 ? cw : thin && ch > 0 ? 0 : ow || o.width, h0 = ch > 0 ? ch : thin && cw > 0 ? 0 : oh || o.height
+  let fx = flip?.getAttribute("horizontal") === "1" ? -1 : 1, fy = flip?.getAttribute("vertical") === "1" ? -1 : 1
+  const m = page ?? (ow > 0 || oh > 0 ? renderingMatrix(el) : null)
+  const placed = m && rotatedBounds({ x: 0, y: 0, w: ow, h: oh }, [m])
+  const attrs = objectGeometry(el, boxX, boxY, w0, h0, o.width || w0, o.height || h0)
+  if (!m || !placed || (!page && !sameSize(placed.w, placed.h, o.width, o.height) && sameSize(attrs.bbox.w, attrs.bbox.h, o.width, o.height))) {
+    const sx = ow > 0 ? w0 / ow : 1, sy = oh > 0 ? h0 / oh : 1
+    return { ...attrs, at: (px, py) => [attrs.x + (fx < 0 ? ow - px : px) * sx, attrs.y + (fy < 0 ? oh - py : py) * sy] }
+  }
+  const [a, b, c, d] = m, sx = Math.hypot(a, b), sy = Math.hypot(c, d), w = ow * sx, h = oh * sy
+  // 뒤집기는 축을 거꾸로 읽고, 남은 것이 회전이다. 뒤집기 표시가 행렬과 어긋나면(묶음을 뒤집은 도형) 글이 바로 서는 쪽을 고른다
+  if ((a * d - b * c) * fx * fy < 0) { fy = d < 0 ? -1 : 1; fx = a * d < b * c ? -fy : fy }
+  const ux = sx > 1e-9 ? [a * fx / sx, b * fx / sx] : sy > 1e-9 ? [d * fy / sy, -c * fy / sy] : [1, 0]
+  const uy = sy > 1e-9 ? [c * fy / sy, d * fy / sy] : [-ux[1], ux[0]]
+  const cx = page ? m[0] * ow / 2 + m[2] * oh / 2 + m[4] : boxX + placed.w / 2, cy = page ? m[1] * ow / 2 + m[3] * oh / 2 + m[5] : boxY + placed.h / 2
+  const x = cx - w / 2, y = cy - h / 2
+  const angle = Math.round(Math.atan2(ux[1], ux[0]) * 180 / Math.PI * 1000) / 1000
+  let rotation: RegionRotation | Affine | undefined, transform = ""
+  if (Math.abs(ux[0] * uy[0] + ux[1] * uy[1]) > 2e-3) {
+    // 돌린 뒤 한쪽으로 늘인 묶음의 도형은 비뚤어진다
+    rotation = [ux[0], ux[1], uy[0], uy[1], cx - ux[0] * cx - uy[0] * cy, cy - ux[1] * cx - uy[1] * cy]
+    transform = `matrix(${rotation.slice(0, 4).map(v => Math.round(v * 1e6) / 1e6).join(" ")} ${pt(rotation[4])} ${pt(rotation[5])})`
+  } else if (Math.abs(angle) >= 0.01) {
+    rotation = { angle, cx, cy }
+    transform = `rotate(${angle} ${pt(cx)} ${pt(cy)})`
+  }
+  return { x, y, w, h, bbox: rotation ? rotatedBounds({ x, y, w, h }, [rotation]) : { x, y, w, h }, transform, rotation,
+    at: (px, py) => [x + (fx < 0 ? ow - px : px) * sx, y + (fy < 0 ? oh - py : py) * sy] }
 }

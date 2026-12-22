@@ -14,7 +14,8 @@ import { nextParaNumber, type NumberCounters } from "./para-number.js"
 import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, paraHeadAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
-import { mulAffine, objectGeometry, renderingMatrix, shapeGeometry, rotatedBounds, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
+import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
+import { shapeSvg } from "./shape-draw.js"
 import { anchorObject, linePushedBy, paraVertOffset, stackedFloatTops } from "./object-anchor.js"
 import { NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
@@ -115,10 +116,10 @@ export interface PaintJob { page: number; layer: number; z: number; draw: () => 
 export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number; wmf?: WmfBudget }
 
 /**
- * 그림을 싣는 defs 항목(그림 심볼·그림 채움 무늬): 조립할 때 head + data URI + tail 로 푼다.
- * symbol 은 그림 심볼 id(binN)로, 쪽 조립이 그 쪽 본문이 쓰는 심볼만 고른다. 그림 채움 무늬는 없다(종전처럼 쪽마다 싣는다)
+ * 그림을 싣는 defs 항목(그림 심볼): 조립할 때 head + data URI + tail 로 푼다.
+ * symbol 은 그림 심볼 id(binN)로, 쪽 조립이 그 쪽 본문과 그림 채움 무늬가 쓰는 심볼만 고른다
  */
-export interface ImageDef { head: string; image: RenderImage; tail: string; symbol?: string }
+export interface ImageDef { head: string; image: RenderImage; tail: string; symbol: string }
 export type SvgDef = string | ImageDef
 
 /** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
@@ -790,7 +791,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     return
   }
   // 캡션 — 위 캡션은 개체를 캡션 높이 + 간격만큼 내리고, 아래 캡션은 개체 바닥 + 간격에, 왼쪽·오른쪽은 옆에 그린다
-  const cap = o.tag === "tbl" || o.tag === "pic" ? captionOf(o.el) : null
+  const cap = captionOf(o.el)
   if (cap) {
     const objH = o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
     let ox = x, oy = y, cx = x, cy = y
@@ -881,11 +882,12 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
     const tag = ln(leaf), lorg = findChildByLocalName(leaf, "orgSz")
     const w = num(lorg, "width") || num(findChildByLocalName(leaf, "curSz"), "width")
     const h = num(lorg, "height") || num(findChildByLocalName(leaf, "curSz"), "height")
+    const sub: ParaObj = { el: leaf, tag, index: 0, inline: true, width: w, height: h, omL: 0, omR: 0 }
+    // 도형은 배율을 곱한 틀에 바로 그린다: 선 굵기·글은 묶음 배율을 받지 않는다
+    if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m); continue }
     ctx.regionRotations.push(m)
     emit(ctx, `<g transform="matrix(${m.slice(0, 4).map(v => Math.round(v * 1e6) / 1e6).join(" ")} ${pt(m[4])} ${pt(m[5])})">`)
-    const sub: ParaObj = { el: leaf, tag, index: 0, inline: true, width: w, height: h, omL: 0, omR: 0 }
     if (tag === "pic") ctx.draw.picFrame(leaf, 0, 0, w, h, "", ctx)
-    else if (SHAPE_TAGS.has(tag)) drawShape(sub, 0, 0, ctx, depth + 1, [Math.hypot(m[0], m[1]) || 1, Math.hypot(m[2], m[3]) || 1])
     else drawObject(sub, 0, 0, baseV, areaW, ctx, depth + 1)
     emit(ctx, "</g>")
     ctx.regionRotations.pop()
@@ -894,9 +896,9 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
 }
 
 // ─── 그리기 도형 ───────────────────────────────────
-/** groupScale — 묶음 행렬 안에서 원본 좌표로 그릴 때 그 행렬의 가로·세로 배율. 글상자 글은 배율을 되돌려 그린다(아래) */
-function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, groupScale?: [number, number]): void {
-  const geometry = shapeGeometry(o, x, y, ctx.defs, ctx.images, (key, msg) => warnOnce(ctx, key, msg), !!groupScale)
+/** page — 묶음 안 도형의 원본 → 쪽 행렬(shapeFrame) */
+function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, page?: Affine): void {
+  const geometry = shapeFrame(o, x, y, page)
   // Transform original corners through every ancestor and this shape's rotation
   // before bounding once. An intermediate axis-aligned box inflates nested crops.
   const b = geometry
@@ -906,15 +908,12 @@ function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, gr
   emit(ctx, regionOpenTag(shapeId, "shape", pageNo(ctx)))
   ctx.parentStack.push(shapeId)
   if (geometry.transform) emit(ctx, `<g transform="${geometry.transform}">`)
-  emit(ctx, geometry.svg)
+  emit(ctx, shapeSvg(o, geometry, ctx.paint))
   const dt = findChildByLocalName(o.el, "drawText")
   const sub = dt ? findChildByLocalName(dt, "subList") : null
-  // 글은 틀 자리(돌린 도형은 외접 상자 안으로 옮긴 틀, objectGeometry)에서. 묶음 안 도형은 글 줄 배치(lineseg)가 이미 배율 뒤
-  // 단위라 행렬의 배율만 되돌린다 — 글자는 늘어나지 않고 회전만 따른다 (한컴: 묶음 크기를 바꿔도 글자 크기는 그대로)
+  // 글은 틀 자리에서(돌린 도형은 외접 상자 안으로 옮긴 틀). 글 줄 배치(lineseg)는 묶음 배율 뒤 단위라 틀 좌표에 그대로 맞는다
+  // (한컴: 묶음 크기를 바꿔도 글자 크기는 그대로)
   if (sub) {
-    const [sx, sy] = groupScale ?? [1, 1]
-    const unscale = sx !== 1 || sy !== 1
-    if (unscale) { emit(ctx, `<g transform="scale(${1 / sx} ${1 / sy})">`); ctx.regionRotations.push([1 / sx, 0, 0, 1 / sy, 0, 0]) }
     // 글상자 안 여백(drawText textMargin) — 글은 틀 안쪽 여백만큼 들어간 자리에서(한컴 PDF: 여백 283 글상자의 로고 표 x = 틀 + 2.83pt)
     const tm = dt ? findChildByLocalName(dt, "textMargin") : null
     const mL = num(tm, "left"), mR = num(tm, "right"), mT = num(tm, "top"), mB = num(tm, "bottom")
@@ -926,13 +925,12 @@ function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, gr
     const floats = elements(sub).some(q => ln(q) === "p" && buildPara(q).objs.some(ob => !ob.inline))
     if (!floats && (va === "CENTER" || va === "BOTTOM")) {
       const extent = cellContentExtent({ el: dt!, ca: 0, ra: 0, cs: 1, rs: 1, w: 0, h: 0, bfId: null, sub, marginL: 0, marginR: 0, marginT: 0, marginB: 0 }, ctx.extentMemo)
-      const free = geometry.h * sy - mT - mB - extent
+      const free = geometry.h - mT - mB - extent
       yoff = Math.max(0, va === "CENTER" ? free / 2 : free)
     }
-    // 안 여백·세로 정렬 몫은 묶음 배율을 받지 않는다 — 배율을 되돌린 좌표에 그대로 더한다
+    // 안 여백·세로 정렬 몫은 묶음 배율을 받지 않는다
     // (한컴 PDF: 세로 3.68배로 늘린 묶음 글상자의 글이 안 위 여백 283 만큼만 아래, 배율을 곱하면 7.8pt 더 내려갔다)
-    for (const p of elements(sub)) if (ln(p) === "p") drawPara(p, geometry.x * sx + mL, geometry.y * sy + mT + yoff, geometry.w * sx - mL - mR, ctx, depth + 1)
-    if (unscale) { ctx.regionRotations.pop(); emit(ctx, "</g>") }
+    for (const p of elements(sub)) if (ln(p) === "p") drawPara(p, geometry.x + mL, geometry.y + mT + yoff, geometry.w - mL - mR, ctx, depth + 1)
   }
   if (geometry.rotation) ctx.regionRotations.pop()
   if (geometry.transform) emit(ctx, "</g>")

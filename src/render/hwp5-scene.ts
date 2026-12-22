@@ -496,7 +496,7 @@ function shapeElement(records: HwpRecord[], sc: ShapeComp, scIdx: number, end: n
     }
     return `<hp:pic${wa}>${posXml}${sizes}<hp:imgDim dimwidth="${sc.orgW}" dimheight="${sc.orgH}"/>${clip}${img}</hp:pic>`
   }
-  const line = `<hp:lineShape color="#000000" width="12" style="SOLID"/>`
+  const line = `<hp:lineShape color="#000000" width="34" style="SOLID"/>`
   if (sc.chid === CHID_LIN) {
     const l = find(TAG_SHAPE_COMPONENT_LINE)
     const pts = l && l.length >= 16
