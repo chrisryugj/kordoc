@@ -28,10 +28,17 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(v(30000), 5000) // 틈 22000 에 폭 30000 표가 안 들어 그림 바닥 5000 부터
     assert.equal(v(15000), 1600) // 드는 표는 그림 옆 제자리
   })
-  it("문단 여백 unit=\"CHAR\" 값은 5배를 HWPUNIT 으로 읽는다", () => {
+  it("문단 여백 unit=\"CHAR\" 값 하나는 바탕글 글자 크기의 1/200 이다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="400" unit="CHAR"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="53" unit="CHAR"/><hc:next value="0" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
-    const g = parseRenderStyles(head).paraGeom.get("1")!
-    assert.deepEqual([g.marginLeft, g.spaceBefore], [2000, 265]) // 한컴 저장본: 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265
+    const of = (h: string): number[] => { const g = parseRenderStyles(h).paraGeom.get("1")!; return [g.marginLeft, g.spaceBefore] }
+    assert.deepEqual(of(head), [2000, 265]) // 한컴 저장본: 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265
+    // 한컴 2020 PDF(rhwp issue7816 base_style_charpr_20pt): 바탕글이 20pt 면 두 배다. 글자 모양 0 이나 다른 스타일의 크기는 보지 않는다
+    const base = (ref: number): string => head.replace("</hh:charProperties>", `<hh:charPr id="2" height="2000"><hh:fontRef hangul="0" latin="0"/></hh:charPr></hh:charProperties>`)
+      .replace("</hh:refList>", `<hh:styles><hh:style id="0" type="PARA" name="바탕글" paraPrIDRef="0" charPrIDRef="${ref}"/><hh:style id="1" type="PARA" name="본문" paraPrIDRef="0" charPrIDRef="${2 - ref}"/></hh:styles></hh:refList>`)
+    assert.deepEqual([of(base(2)), of(base(0))], [[4000, 530], [2000, 265]])
+    // 한컴 저장 lineseg: 바탕글 14pt 문서(kps-ai)의 왼쪽 100 은 700, 12pt 문서(1051000-201000050)는 600. 줄 기록에 적으므로 정수로 만든다(10.5pt 의 53 은 278.25)
+    const at = (height: number): number[] => of(base(2).replace('height="2000"', `height="${height}"`))
+    assert.deepEqual([at(1400), at(1200), at(1050)], [[2800, 371], [2400, 318], [2100, 278]])
   })
   it("글자처럼 취급하는 수식은 outMargin 좌우까지 폭으로 친다", () => {
     const eq = (om: number) => `<hp:equation baseLine="85"><hp:sz width="900" height="1000"/><hp:pos treatAsChar="1"/><hp:outMargin left="${om}" right="${om}" top="0" bottom="0"/><hp:script>x</hp:script></hp:equation>`

@@ -451,8 +451,8 @@ function findDeep(el: Element, name: string, depth = 0): Element | null {
   return null
 }
 
-/** paraPr 요소 → 문단 기하 (margin·lineSpacing은 hp:switch/case 안이라 재귀 탐색) */
-function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): RenderParaGeom {
+/** paraPr 요소 → 문단 기하 (margin·lineSpacing은 hp:switch/case 안이라 재귀 탐색). charUnit: 글자 단위 여백 하나의 HWPUNIT */
+function parseParaGeom(el: Element, oldUnit: boolean, legacyCase: boolean, charUnit: number): RenderParaGeom {
   const g: RenderParaGeom = { ...DEFAULT_PARA_GEOM }
   const condense = Number(el.getAttribute("condense")) || 0
   if (condense > 0) g.condense = condense
@@ -470,17 +470,17 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
     // (한컴 저장 lineseg: 1.2·1.3 문서의 그런 문단 첫 줄 horzpos = left/2 가 262개 중 243개. hp:case 안·1.4 이상(생성기 포함)은 값 그대로)
     const parentTag = ((margin.parentNode as Element | null)?.tagName ?? "").replace(/^[^:]+:/, "")
     const plain = oldUnit && parentTag === "paraPr"
-    // version.xml xmlVersion 1.3 미만 문서의 hp:case 여백 값은 옛 표기다: 짝수 V 는 V/2 HWPUNIT, 홀수는 글자 단위 trunc(V/2) × 5(unit 속성은 보지 않는다).
+    // version.xml xmlVersion 1.3 미만 문서의 hp:case 여백 값은 옛 표기다: 짝수 V 는 V/2 HWPUNIT, 홀수는 글자 단위 (V − 1)/2(unit 속성은 보지 않는다).
     // 한컴 2020·2022 PDF: rhwp issue1891 80168 HWPX(xmlVersion 1.2) 내어쓰기 짝수 −2336·−2420 은 절반, 홀수 −2437 은 2.5배(둘째 줄 61pt)로 들어간다
     const legacy = legacyCase && parentTag === "case"
+    // 글자 단위 값 하나는 바탕글 글자 크기의 1/200 이다. 문단의 글자 크기와는 상관없다(rhwp issue7816 base_style_charpr_20pt 의 한컴 2020 PDF: 바탕글
+    // 20pt 면 들여쓰기 500 이 50pt. 한컴 저장 lineseg: 바탕글 10pt 문서는 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265, 14pt 문서는 100 → 700)
+    const chars = (n: number): number => Math.round(n * charUnit)
     const v = (n: string): number => {
       const c = findDeep(margin, n)
-      if (legacy) {
-        const raw = c ? Number(c.getAttribute("value")) || 0 : 0
-        return raw % 2 === 0 ? raw / 2 : Math.trunc(raw / 2) * 5
-      }
-      // unit="CHAR" 값은 5배가 HWPUNIT 이다(한컴 저장 lineseg: 왼쪽 400 → horzpos 2000, 100 → 500, 위 간격 53 → 첫 줄 265 — 글자 크기 1000~1200 모두)
-      const x = c ? (Number(c.getAttribute("value")) || 0) * (c.getAttribute("unit") === "CHAR" ? 5 : 1) : 0
+      const raw = c ? Number(c.getAttribute("value")) || 0 : 0
+      if (legacy) return raw % 2 === 0 ? raw / 2 : chars(Math.floor(raw / 2))
+      const x = c?.getAttribute("unit") === "CHAR" ? chars(raw) : raw
       return plain ? Math.trunc(x / 2) : x
     }
     g.marginLeft = v("left")
@@ -530,6 +530,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   // 한컴 2020 PDF 는 hp:switch 밖 오른쪽 여백 16724 를 그대로 써 문단마다 두 줄. 절반으로 읽어 한 줄씩 1쪽이었다). 코퍼스에서 두 판이 어긋난 HWPX 는 이 한 건
   const oldUnit = Number.isFinite(hv) && hv < 1.4 && !(opts?.xmlVersion !== undefined && opts.xmlVersion >= 1.4)
   const legacyCase = opts?.xmlVersion !== undefined && opts.xmlVersion < 1.3
+  /** 바탕글(첫 스타일)의 글자 모양. 글자 모양은 문단 모양보다 앞에 적힌다 */
+  const baseChar = findDeep(root, "style")?.getAttribute("charPrIDRef") ?? ""
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
   const hftHangul = new Set<string>(), hftLatin = new Set<string>()
   const sk = !!opts?.substKoPub, fb = opts?.kopubFallback
@@ -611,7 +613,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
       if (id != null) {
         const align = findChildByLocalName(el, "align")
         styles.paraAlign.set(id, (align?.getAttribute("horizontal") as ParaAlign) || "JUSTIFY")
-        styles.paraGeom.set(id, parseParaGeom(el, oldUnit, legacyCase))
+        styles.paraGeom.set(id, parseParaGeom(el, oldUnit, legacyCase, (styles.charPr.get(baseChar)?.height || 1000) / 200))
         const tab = el.getAttribute("tabPrIDRef")
         if (tab != null) paraTabRef.set(id, tab)
         const heading = findDeep(el, "heading")
