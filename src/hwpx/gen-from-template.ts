@@ -26,6 +26,7 @@ import { computeColWidths, colRoles, placeTotalRow, resolveTotalRow, TOTAL_LABEL
 import { claimTableRows, fitGfmRows, noteFoldedCells, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
 import { MAX_COLS } from "../table/builder.js"
 import { CELL_BR } from "../table/md-escape.js"
+import { closeAtBreaks } from "../table/break-marks.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { escapeTextXml } from "./gen-ids.js"
 import { parseHtmlTable, htmlCellInnerToLines } from "../roundtrip/markdown-units.js"
@@ -81,7 +82,7 @@ function gridFromRows(rows: string[][]): Grid {
   const colCnt = maxOf(rows.map((r) => r.length), 1)
   const cells: GCell[] = []
   rows.forEach((row, r) => {
-    for (let c = 0; c < colCnt; c++) cells.push({ r, c, rs: 1, cs: 1, lines: (row[c] ?? "").split(CELL_BR).map((l) => plainInline(l.trim())) })
+    for (let c = 0; c < colCnt; c++) cells.push({ r, c, rs: 1, cs: 1, lines: closeAtBreaks(row[c] ?? "").split(CELL_BR).map((l) => plainInline(l.trim())) })
   })
   return { rowCnt: rows.length, colCnt, cells }
 }

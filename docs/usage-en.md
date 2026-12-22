@@ -364,6 +364,9 @@ Empty input boxes (single-cell tables) also appear only in this extraction, as `
 When an empty cell keeps the color of a removed hint (gray, blue) but its label is black, HWPX output writes the new text in black.
 Added table rows (`<tr>` or `|` rows) clone the format and merges of a neighbouring data row, and changed rows only rewrite the cells of the original row in the same place (several records in a form's single empty row).
 
+New text takes its Markdown formatting: `**bold**`, `*italic*`, `~~strikethrough~~`, `<u>underline</u>`, `<sup>` and `<sub>`. `<br>` in a paragraph or cell is a line break. Text that was already there keeps its original formatting; an edit that changes only the formatting of existing text is not applied and is reported as skipped.
+You can also edit text and add or remove lines in cells that hold pictures or nested tables. The pictures and nested tables stay where they were, and an edit that moves them is reported as skipped.
+
 HWPX patches also apply added and deleted paragraphs (`--no-structure` turns this off). HWP 5.x patches skip them in place and also write a rewrite (`<output>.rewrite.hwpx`): the original converted to HWPX with its format intact, with these edits applied. A new paragraph clones the nearest original paragraph with the same item marker (□·ㅇ·-·※·1.·가.) and replaces only its text, so indent, font and weight match the neighbouring lines; a line whose marker changed is re-dressed in that marker's paragraph format. Deleted paragraphs are removed whole (paragraphs holding section definitions, objects or page breaks are emptied instead). Reordering blocks is not supported.
 
 To replace a picture, change only the path of its image line in the edited Markdown, including pictures inside table cells (`![image](new.png)`). The object's size, position and border stay and only the picture changes (HWPX and HWP 5.x; PNG, JPG, GIF, BMP).
@@ -374,7 +377,7 @@ To keep the original line positions in HWP 5.x, pass `--keep-lineseg` — the ne
 
 **Copying a template's format** — writing a new document in the look of a sample document uses the same path. Read the sample with `--keep-layout-tables`, keep the cover/approval tables, title, image lines, item markers, `**` emphasis and table notation, rewrite only the content, then run `patch sample.hwpx new.md -o new.hwpx`. `generate` re-lays the document in kordoc's own format, so the sample's logos, approval box and fonts do not carry over.
 
-4.18.8 preserves actual CRLF/CR/LF inside a single cell paragraph when editing the same number of nonempty lines. Blank lines, added/deleted lines, literal `<br>` and complex mappings remain unsupported. The CLI exits with code 2 when any edit is skipped.
+Edits that could not be applied are listed in `skipped` with a reason, and the CLI exits with code 2 when there is any.
 
 ## 💻 CLI
 

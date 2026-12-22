@@ -267,6 +267,7 @@ export function profileCharPrXml(id: number, def: CharPrDef, namedFontId?: numbe
   }
   const boldAttr = def.bold ? ` bold="1"` : ""
   const italicAttr = def.italic ? ` italic="1"` : ""
+  const shapeEl = (def.italic ? "<hh:italic/>" : "") + (def.bold ? "<hh:bold/>" : "")
   const underline = def.underline
     ? `\n        <hh:underline type="BOTTOM" shape="SOLID" color="${color}"/>`
     : ""
@@ -275,7 +276,7 @@ export function profileCharPrXml(id: number, def: CharPrDef, namedFontId?: numbe
         <hh:ratio hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
         <hh:spacing hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>
         <hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
-        <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${underline}
+        <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${shapeEl}${underline}
       </hh:charPr>`
 }
 

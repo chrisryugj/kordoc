@@ -8,10 +8,13 @@
  */
 
 import { scanSectionXml, findElementEnd, applySplices, buildParagraphSplices, markerRunSplices, paraTText, type ScanParagraph, type ScanTable, type SectionScan, type SpliceEdit } from "./source-map.js"
-import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flagsPerChar, EMPH_SCRIPT, EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, type InsertStyle } from "./inline-edit.js"
+import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flagsPerChar, EMPH_SCRIPT, EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, type InsertStyle, textCharPrs } from "./inline-edit.js"
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
 import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
+import { markBreaks } from "../table/break-marks.js"
 import type { DiffResult, IRBlock, PatchSkip } from "../types.js"
+import type { CellPlan } from "./cell-plan.js"
+import { paraLines, paraPrefix, putBreaks } from "./line-break-edit.js"
 
 const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarray>)/g
 
@@ -118,6 +121,8 @@ export interface Donor {
 export interface CloneStyle {
   flags: number[]
   book: Pick<InsertStyle, "flagsOf" | "variant">
+  /** 견본 문단에 있던 글자 모양 (styleParagraphRuns own) */
+  own?: string[]
   missed?: number
 }
 
@@ -233,7 +238,7 @@ export function cloneParagraphXml(
   // 제목 등)는 견본 run 그대로
   const p2 = scanSectionXml(marked, donor.sectionIndex).bodyParagraphs[0]
   const known = EMPH_SCRIPT | (donor.flags ?? []).reduce((a, b) => a | b, 0)
-  const styled = p2 && p2.start === 0 ? styleParagraphRuns(marked, p2, newPlain, newSegs, style.flags, known, style.book) : null
+  const styled = p2 && p2.start === 0 ? styleParagraphRuns(marked, p2, newPlain, newSegs, style.flags, known, style.book, style.own) : null
   if (!styled) {
     if (style.flags.some(Boolean)) style.missed = (style.missed ?? 0) + 1
     return marked
@@ -310,6 +315,9 @@ export const newParaAfterObject = (what: "표" | "그림" | "글상자"): string
 /** 앞뒤 원본 블록의 자리를 모두 몰라 더 앞 문단 뒤에 넣은 새 문단 */
 export const NEW_PARA_EARLY = "블록 추가: 앞 블록(링크 글·그림 등)의 원문 자리를 몰라 새 문단이 그보다 앞에 들어갔습니다"
 
+/** 본뜰 제목 문단이 없어 가까운 본문 문단 모양으로 넣은 새 제목 */
+export const NEW_HEADING_PLAIN = "블록 추가: 원본에 본뜰 제목 문단이 없어 새 제목을 본문 모양으로 넣음"
+
 /** 강제 줄바꿈으로 여러 블록이 된 한 문단의 줄 사이에 넣은 새 문단 */
 export const NEW_PARA_IN_LINES = "블록 추가: 한 문단의 줄 사이에 넣은 문단은 그 문단 뒤에 들어갑니다"
 
@@ -369,7 +377,7 @@ function inlineStyled(text: string): { plain: string; segs: string[]; marks: boo
 
 /** 편집 유닛 → 평문·서식 조각·헤딩 수준 */
 function editedInline(raw: string): { plain: string; segs: string[]; marks: boolean[]; flags: number[]; level?: number } {
-  let text = raw.split("\n").map(l => l.trim()).filter(Boolean).join(" ")
+  let text = markBreaks(raw).split("\n").map(l => l.trim()).filter(Boolean).join(" ")
   const hm = /^(#{1,6})\s+/.exec(text)
   if (hm) text = text.slice(hm[0].length)
   return { ...inlineStyled(text), level: hm ? hm[1].length : undefined }
@@ -505,7 +513,7 @@ export function createStructureEditor(env: StructureEnv) {
       if (clone === null) return null
       noteMissed(style, edited.raw)
       const xml = env.scans[top.sectionIndex].xml
-      env.sectionSplices[top.sectionIndex].push({ start: top.start, end: top.end, replacement: keepBreaks(clone, xml.slice(top.start, xml.indexOf(">", top.start) + 1)) })
+      env.sectionSplices[top.sectionIndex].push({ start: top.start, end: top.end, replacement: keepBreaks(putBreaks(clone, donor.para), xml.slice(top.start, xml.indexOf(">", top.start) + 1)) })
       removed[top.sectionIndex].push(top)
       mark(top.sectionIndex, top.start)
       return 1
@@ -596,6 +604,8 @@ export function createStructureEditor(env: StructureEnv) {
         const style = styleOf(ed.flags)
         fragment = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
         if (fragment === null) return skip("견본 문단 복제 실패 — 추가 미지원", undefined, edited.raw)
+        fragment = putBreaks(fragment, donor.para)
+        if (ed.level && !donor.cls.startsWith("h")) env.skipped.push({ reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
         noteMissed(style, edited.raw)
       }
       env.sectionSplices[at.sectionIndex].push({ start: at.pos, end: at.pos, replacement: fragment })
@@ -654,6 +664,69 @@ function ownCacheSplice(xml: string, start: number, end: number): SpliceEdit | n
   return open >= 0 ? { start: start + open, end: start + head.length, replacement: "" } : null
 }
 
+/** 줄 짝에서 "이 문단은 그대로" */
+const HOLD = -1
+/** 문단에 쓸 글(강제 줄바꿈은 "\n")과 그 서식 조각 */
+interface ParaText { text: string; styled?: { segs: string[]; flags: number[] } }
+
+/** 칸 줄 계획을 문단 짝으로 모은다. 문단 안 줄이 바뀐 문단은 그 문단 글 전체를 texts 끝에 더해 가리키고, 글이 다 빠진 문단은 [번호, null] */
+function planPairs(plan: CellPlan, paras: string[][], texts: ParaText[], norm: (t: string) => string): Array<[number | null, number | null]> {
+  const old = paras.flat()
+  const pairs: Array<[number | null, number | null]> = []
+  for (const s of plan.steps) {
+    if (s.kind === "add" && s.owner === undefined) { pairs.push([null, s.to]); continue }
+    if (pairs.some(([o]) => o === s.owner)) continue
+    const k = s.owner!, own = plan.steps.filter(x => x.owner === k)
+    /** 이 문단의 새 줄: 새 줄 번호, 그대로 두는 줄은 옛 글 */
+    const lines = own.flatMap((x): Array<string | number> => {
+      if (x.kind === "add") return [x.to]
+      if (x.line === undefined || x.kind === "text" && x.to === null) return []
+      return x.kind === "text" && norm(texts[x.to!].text) !== norm(old[x.line]) ? [x.to!] : [norm(old[x.line])]
+    })
+    const was = paras[k].map(norm)
+    if (lines.length === was.length && lines.every((l, i) => l === was[i])) pairs.push([k, HOLD])
+    else if (!lines.length) pairs.push([k, null])
+    else {
+      const parts = lines.map((l): Required<ParaText> => {
+        const t = typeof l === "number" ? texts[l] : { text: l }
+        return { text: t.text, styled: t.styled ?? { segs: [t.text], flags: [0] } }
+      })
+      const join = <T>(pick: (p: Required<ParaText>) => T[], sep: T) => parts.flatMap((p, i) => (i ? [sep, ...pick(p)] : pick(p)))
+      texts.push({ text: parts.map(p => p.text).join("\n"), styled: { segs: join(p => p.styled.segs, "\n"), flags: join(p => p.styled.flags, 0) } })
+      pairs.push([k, texts.length - 1])
+    }
+  }
+  return pairs
+}
+
+/** 글 문단이 없는 칸(그림뿐)의 견본: p 의 문단 모양·스타일과 첫 글자 모양을 딴 글 문단 하나 */
+function textParagraphLike(xml: string, p: ScanParagraph): { xml: string; donor: Donor } | null {
+  const frag = xml.slice(p.start, Math.max(p.start, findElementEnd(xml, p.start)))
+  const open = /^<((?:\w+:)?)p\b[^>]*[^/]>/.exec(frag), charPr = /<(?:\w+:)?run\b[^>]*?\bcharPrIDRef="(\d+)"/.exec(frag)
+  if (!open || !charPr) return null
+  const [tag, ns] = open, made = `${tag}<${ns}run charPrIDRef="${charPr[1]}"><${ns}t>글</${ns}t></${ns}run></${ns}p>`
+  const para = scanSectionXml(made, p.sectionIndex).bodyParagraphs[0]
+  return para ? { xml: made, donor: { cls: "", unitIdx: 0, sectionIndex: p.sectionIndex, para, plain: "글", segs: ["글"], flags: [0] } } : null
+}
+
+/**
+ * 빈 문단에 글을 넣는 splice(fill)를 마크다운 서식대로: 글을 넣은 문단에서 조각마다 글자 모양 run 으로 갈라 문단째 바꾼다. 서식이 없으면
+ * fill 그대로. 개체가 든 문단이거나 글 좌표를 못 맞추면 평문으로 넣고 missed (호출자가 부분 적용으로 알린다)
+ */
+export function styledFill(
+  p: ScanParagraph, xml: string, fill: SpliceEdit[], st: { plain: string; segs: string[]; flags: number[] }, book: CloneStyle["book"] | undefined,
+): { splices: SpliceEdit[]; missed: boolean } {
+  if (!st.flags.some(Boolean)) return { splices: fill, missed: false }
+  const end = findElementEnd(xml, p.start), frag = xml.slice(p.start, Math.max(p.start, end))
+  if (book && frag && isRemovableParagraph(frag.replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) {
+    const made = applySplices(frag, fill.map(s => ({ ...s, start: s.start - p.start, end: s.end - p.start })))
+    const para = scanSectionXml(made, p.sectionIndex).bodyParagraphs[0]
+    const styled = para?.start === 0 ? styleParagraphRuns(made, para, st.plain, st.segs, st.flags, EMPH_SCRIPT, book) : null
+    if (styled) return { splices: [{ start: p.start, end, replacement: styled.xml }], missed: styled.missed > 0 }
+  }
+  return { splices: fill, missed: true }
+}
+
 /**
  * 표 칸 안 줄 수가 바뀐 편집 — 칸 문단과 새 줄을 정렬(LCS)해 짝은 글만 고치고, 남는 원본 문단은 지우고(칸에 하나는 남김),
  * 새 줄은 같은 칸 안 같은 부호 문단을 복제해 넣는다. 본문이 통째로 틀 표 칸에 든 문서(보도자료·소식지·서식, 코퍼스 17%)의
@@ -663,12 +736,19 @@ function ownCacheSplice(xml: string, start: number, end: number): SpliceEdit | n
 export function restructureCellLines(
   cellParas: ScanParagraph[], newLines: string[], scans: SectionScan[], sectionSplices: SpliceEdit[][],
   norm: (t: string) => string,
-  /** 새 줄마다 서식 조각(평문이 그 줄과 같을 때만)과 header 글자 모양 책. 첨자·강조 조각을 그 비트의 글자 모양으로 */
-  styles?: { lines: Array<{ segs: string[]; flags: number[] } | undefined>; book: CloneStyle["book"] },
+  /**
+   * 새 줄마다 서식 조각(평문이 그 줄과 같을 때만)과 header 글자 모양 책. 첨자·강조 조각을 그 비트의 글자 모양으로.
+   * shown 은 칸 문단마다 마크다운에 보이던 서식 비트: 굵은 머리("**제목** 설명")를 본뜬 평문 줄이 굵어지지 않게 새 글에서 뺀다.
+   * missed 는 못 옮긴 서식이 있는지 (여기서 채운다)
+   */
+  styles?: { lines: Array<{ segs: string[]; flags: number[] } | undefined>; shown?: ReadonlyMap<ScanParagraph, number>; book: CloneStyle["book"]; missed?: boolean },
+  /** 그림·강제 줄바꿈이 든 칸의 줄 계획 (owner 는 글상자 문단을 뺀 칸 문단 번호). newLines 는 계획의 새 줄 */
+  plan?: CellPlan,
 ): number | null {
-  const lineStyle = (k: number): { segs: string[]; style: CloneStyle } | undefined => {
-    const st = styles?.lines[k]
-    return st && styles ? { segs: st.segs, style: { flags: st.flags, book: styles.book } } : undefined
+  const texts: ParaText[] = newLines.map((text, i) => ({ text, styled: styles?.lines[i] }))
+  const lineStyle = (k: number, donor?: Donor): { segs: string[]; style: CloneStyle } | undefined => {
+    const st = texts[k].styled
+    return st && styles ? { segs: st.segs, style: { flags: st.flags, book: styles.book, own: donor && textCharPrs(donor.para, from) } } : undefined
   }
   // 칸 안 글상자 문단은 칸 문단이 아니다 (그 뒤에 넣으면 글상자 안으로, 지우면 글상자가 빈다)
   cellParas = cellParas.filter(p => !p.inTextbox)
@@ -676,46 +756,70 @@ export function restructureCellLines(
   const sectionIndex = cellParas[0].sectionIndex
   const xml = scans[sectionIndex].xml
   const nonEmpty = cellParas.filter(p => norm(p.text) !== "")
-  const olds = nonEmpty.length ? nonEmpty : [cellParas[0]]
+  const linesOf = cellParas.map(p => (plan ? paraLines(p, xml) : [p.text]))
+  const olds = plan ? cellParas : nonEmpty.length ? nonEmpty : [cellParas[0]]
   const range = (p: ScanParagraph): { start: number; end: number } => ({ start: p.start, end: findElementEnd(xml, p.start) })
   if (olds.some(p => range(p).end < 0)) return null
   const donors: Donor[] = olds.flatMap((p, i) => {
     const r = range(p)
     if (!isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) return []
     const plain = norm(p.text)
-    return [{ cls: markerClass(plain), unitIdx: i, sectionIndex, para: p, plain, segs: [plain] }]
+    if (plan && (!plain || linesOf[i].length > 1)) return []  // 새 문단은 한 줄짜리 글 문단을 본뜬다
+    return [{ cls: markerClass(plain), unitIdx: i, sectionIndex, para: p, plain, segs: [plain], flags: [styles?.shown?.get(p) ?? 0] }]
   })
-  if (donors.length === 0) return null
+  /** 견본 문단이 든 XML */
+  let from = xml
+  if (donors.length === 0) {
+    const made = plan && textParagraphLike(xml, nonEmpty[0] ?? olds.find((_, i) => plan.objects[i] > 0) ?? olds[0])
+    if (!made) return null
+    donors.push(made.donor)
+    from = made.xml
+  }
 
   // 빈 칸: 첫 줄은 그 빈 문단에, 나머지는 복제해 뒤로 (정렬에 맡기면 빈 문단이 줄 사이에 남는다)
-  const pairs: Array<[number | null, number | null]> = nonEmpty.length
+  const pairs: Array<[number | null, number | null]> = plan
+    ? planPairs(plan, linesOf, texts, norm)
+    : nonEmpty.length
     ? alignUnits(olds.map(p => norm(p.text)), newLines.map(norm))
     : newLines.map((_, k) => (k === 0 ? [0, 0] : [null, k]) as [number | null, number | null])
   const out: SpliceEdit[] = []
   let first = Infinity, remaining = cellParas.length, lastOld: number | null = null
   for (const [oi, ei] of pairs) {
-    if (oi !== null && ei !== null) {
+    if (oi !== null && ei === HOLD) {  // 그림과 빈 문단은 그대로
       lastOld = oi
-      const p = olds[oi], line = newLines[ei]
-      if (norm(p.text) === norm(line)) continue
+    } else if (oi !== null && ei !== null) {
+      lastOld = oi
+      const p = olds[oi], line = texts[ei].text
+      if (!plan && norm(p.text) === norm(line)) continue
       const cls = markerClass(line)
       const r = range(p)
+      // 칸 문단의 강제 줄바꿈 줄 수가 바뀌면 뒤 문단의 캐시가 낡는다
+      const was = plan ? linesOf[oi].map(norm).join("\n") : norm(p.text)
+      if (was.split("\n").length !== line.split("\n").length) first = Math.min(first, r.start)
       // 갈아입히기는 통째로 바꿔도 되는 문단만 (그림·각주·누름틀이 든 문단은 글만 고친다)
-      const donor = cls !== markerClass(norm(p.text)) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
+      const donor = !(was + line).includes("\n") && cls !== markerClass(was) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
         ? pickDonor(donors, cls, oi, oi) : undefined
-      const ls = lineStyle(ei)
-      const clone = donor ? cloneParagraphXml(xml, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style) : null
+      const ls = lineStyle(ei, donor)
+      const clone = donor ? cloneParagraphXml(from, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style) : null
       if (clone !== null) {
+        if (ls?.style.missed) styles!.missed = true
         out.push({ start: r.start, end: r.end, replacement: keepBreaks(clone, xml.slice(r.start, xml.indexOf(">", r.start) + 1)) })
         first = Math.min(first, r.start)
         continue
       }
       const ins: InsertStyle | undefined = ls && styles
-        ? { flags: flagsPerChar(ls.segs, ls.style.flags), known: EMPH_SCRIPT, flagsOf: id => styles.book.flagsOf(id), variant: (id, f) => styles.book.variant(id, f) }
+        ? { flags: flagsPerChar(ls.segs, ls.style.flags), known: EMPH_SCRIPT | (styles.shown?.get(p) ?? 0), flagsOf: id => styles.book.flagsOf(id), variant: (id, f) => styles.book.variant(id, f) }
         : undefined
-      const sp = minimalTextSplices(p, xml, norm(p.text), line, undefined, undefined, ins) ?? buildParagraphSplices(p, line, xml)
+      let sp = minimalTextSplices(p, xml, was, line, undefined, undefined, ins) ?? buildParagraphSplices(p, line, xml)
       if (sp === null) return null
-      out.push(...sp)
+      if (!was && ls && styles) {
+        const filled = styledFill(p, xml, sp, { plain: line, segs: ls.segs, flags: ls.style.flags }, styles.book)
+        sp = filled.splices
+        if (filled.missed) styles.missed = true
+      } else if (ins?.missed) styles!.missed = true
+      // 태그를 만든 쪽은 줄바꿈 글자를 넣지 않으므로 남은 "\n" 은 글의 줄
+      const br = `<${paraPrefix(p)}lineBreak/>`
+      out.push(...sp.map(s => ({ ...s, replacement: s.replacement.replace(/\n/g, br) })))
     } else if (oi !== null) {
       lastOld = oi
       const p = olds[oi], r = range(p)
@@ -729,13 +833,13 @@ export function restructureCellLines(
         out.push(...sp)
       }
     } else if (ei !== null) {
-      const line = newLines[ei]
-      if (!norm(line)) continue
+      const line = texts[ei].text
       const near = lastOld === null ? -0.5 : lastOld + 0.5
       const donor = pickDonor(donors, markerClass(line), near) ?? pickDonor(donors, "", near) ?? pickDonor(donors, donors[0].cls, near)
-      const ls = lineStyle(ei)
-      const clone = donor && cloneParagraphXml(xml, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style)
+      const ls = lineStyle(ei, donor)
+      const clone = donor && cloneParagraphXml(from, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style)
       if (!clone) return null
+      if (ls?.style.missed) styles!.missed = true
       const at = lastOld === null ? olds[0].start : range(olds[lastOld]).end
       out.push({ start: at, end: at, replacement: clone })
       first = Math.min(first, at)

@@ -55,7 +55,7 @@ describe("computeColWidths — 역할 가중", () => {
     assert.ok(w[2] >= 12000 + 1200, `근거 열 ${w[2]} 이 최장 어절+패딩 미만`)
   })
   it("무작위 역할 500케이스에서 합=totalWidth·전 열 양의 정수 유지", () => {
-    const lcg = (seed: number) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+    const lcg = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
     const rnd = lcg(20260906)
     for (let t = 0; t < 500; t++) {
       const colCnt = 1 + Math.floor(rnd() * 10)

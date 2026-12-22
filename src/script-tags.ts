@@ -59,7 +59,8 @@ export function tidyScriptTags(text: string): string {
  */
 export function plainScripts(md: string): string {
   if (!md.includes("<su")) return md
-  return md.replace(/(?<!\\)<(sup|sub)>([^<\n]*)<\/\1>/g, (_, kind: string, body: string) => {
+  // 안쪽 글에 꺾쇠가 있어도 짝을 찾는다("<sup><시행령 제2조></sup>")
+  return md.replace(/(?<!\\)<(sup|sub)>([^<\n]*(?:<(?!\/?su[pb]>)[^<\n]*)*)<\/\1>/g, (_, kind: string, body: string) => {
     const mark = kind === "sup" ? "^" : "_"
     return /^(?:[+\-−]?[\p{L}\p{N}]+|[*∗†‡§¶]+)$/u.test(body) ? mark + body : `${mark}(${body})`
   })

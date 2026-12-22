@@ -22,7 +22,7 @@ const rules = (t: string, opts: Parameters<typeof lintGongmunText>[1] = { docume
 /** 시드 고정 난수 글. 고친 훑기가 예전 정규식과 같은 결과인지 많이 견준다 */
 function randomTexts(alphabet: string[], count: number, maxLen: number): string[] {
   let seed = 54
-  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 2147483648
   return Array.from({ length: count }, () => Array.from({ length: 1 + Math.floor(rnd() * maxLen) }, () => alphabet[Math.floor(rnd() * alphabet.length)]).join(""))
 }
 

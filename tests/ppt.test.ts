@@ -353,7 +353,7 @@ describe("PPT (PowerPoint 97-2003) 읽기", () => {
     const built = buildStream(basic())
     const good = Buffer.from(pptFile(built))
     let seed = 12345
-    const rand = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const rand = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 16) % n }
     const docAt = good.indexOf(built.doc.subarray(0, 32))
     assert.ok(docAt > 0)
     const t0 = Date.now()
@@ -610,7 +610,7 @@ describe("PPT 그림 (BStore·Pictures 스트림)", () => {
     const built = buildStream([{ shapes: [shape({ pib: 1 }), shape({ pib: 2 }), shape({ pib: 3 }), shape({ pib: 1 })] }], { bstore, pictures })
     const good = Buffer.from(pptFile(built))
     let seed = 777
-    const rand = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const rand = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 16) % n }
     const docAt = good.indexOf(built.doc.subarray(0, 32)), picAt = good.indexOf(pictures.subarray(0, 32))
     assert.ok(docAt > 0 && picAt > 0)
     const t0 = Date.now()

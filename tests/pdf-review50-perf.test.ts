@@ -87,7 +87,7 @@ describe("50차 P3 쪽 안 판정의 제곱 시간", () => {
 
   it("y 창 찾기는 다 훑은 결과와 같은 조각을 같은 차례로 준다(y 가 수가 아닌 조각 포함)", () => {
     let seed = 11
-    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+    const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
     const list = Array.from({ length: 3000 }, (_, k) => ({ k, y: k % 97 === 0 ? NaN : Math.round(rnd() * 400) / 4, wild: k % 89 === 0 }))
     const near = byY(list, t => t.y, t => t.wild)
     for (let q = 0; q < 300; q++) {
@@ -102,7 +102,7 @@ describe("50차 P3 쪽 안 판정의 제곱 시간", () => {
 describe("50차 P4 큰 배열 펼치기", () => {
   it("흩뿌린 글 조각 16만 개 쪽의 글이 호출 스택 넘침으로 빠지지 않는다", async () => {
     let seed = 7
-    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+    const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
     const parts: string[] = []
     for (let i = 0; i < 160_000; i++) parts.push(`BT /F1 2 Tf 1 0 0 1 ${(10 + rnd() * 570).toFixed(2)} ${(10 + rnd() * 820).toFixed(2)} Tm (w${i % 1000}) Tj ET`)
     const { r } = await timedParse(parts.join("\n"))

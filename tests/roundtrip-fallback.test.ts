@@ -12,8 +12,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { markdownToHwpx, parseHwpx, patchHwpx } from "../src/index.js"
 import { scanSectionXml, applySplices, type SpliceEdit } from "../src/roundtrip/source-map.js"
-import { fallbackTextEdit, fallbackTableEdits } from "../src/roundtrip/text-fallback.js"
+import { fallbackTextEdit, fallbackTableEdits, styledText } from "../src/roundtrip/text-fallback.js"
 import { needsRewrite, rebaseEdits, rewriteEdited, rewritePath } from "../src/roundtrip/rewrite-fallback.js"
+import { budget } from "./time-budget.js"
 
 async function withSection(md: string, edit: (xml: string) => string): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(await markdownToHwpx(md))
@@ -94,12 +95,26 @@ describe("원문 글로 찾아 고치기 (text-fallback)", () => {
       + `<hp:tr>${cell(1, 0, p("연락처"))}${cell(1, 1, p("010"))}</hp:tr></hp:tbl></hs:sec>`
     const scan = scanSectionXml(xml, 0)
     const ctx = { scans: [scan], sectionSplices: [[]] as SpliceEdit[][] }
-    const r = fallbackTableEdits(ctx, scan.tables[0], [["성명", ""], ["연락처", "010"]], [["성명", "홍길동"], ["연락처", "010-1234"]])
+    const cells = (rows: string[][]) => rows.map(r => r.map(styledText))
+    const r = fallbackTableEdits(ctx, scan.tables[0], cells([["성명", ""], ["연락처", "010"]]), cells([["성명", "홍길동"], ["연락처", "010-1234"]]))
     assert.equal(r.applied, 2)
     assert.deepEqual(r.failed, [])
     const out = applySplices(xml, ctx.sectionSplices[0])
     assert.ok(out.includes("<hp:t>홍길동</hp:t>"), out)
     assert.ok(out.includes("<hp:t>010-1234</hp:t>"), out)
+  })
+
+  it("행이 많은 표도 행 수만큼만 걸린다", () => {
+    const n = 10_000, texts = Array.from({ length: n }, (_, r) => [`행 ${r}`, "같은 글"])
+    const xml = `<hs:sec xmlns:hs="x" xmlns:hp="y"><hp:tbl rowCnt="${n}" colCnt="2">${texts.map((t, r) => `<hp:tr>${t.map((x, c) => cell(r, c, p(x))).join("")}</hp:tr>`).join("")}</hp:tbl></hs:sec>`
+    const scan = scanSectionXml(xml, 0), ctx = { scans: [scan], sectionSplices: [[]] as SpliceEdit[][] }
+    const orig = texts.map(r => r.map(styledText)), next = orig.map((r, i) => (i === 7_000 ? [r[0], styledText("고친 글")] : r))
+    const t0 = performance.now()
+    const r = fallbackTableEdits(ctx, scan.tables[0], orig, next)
+    const ms = performance.now() - t0
+    assert.deepEqual([r.applied, r.failed], [1, []])
+    assert.ok(applySplices(xml, ctx.sectionSplices[0]).includes("<hp:t>행 7000</hp:t></hp:run></hp:p></hp:subList>"))
+    assert.ok(ms < budget(2_000), `${Math.round(ms)}ms`)
   })
 
   it("이미 고친 자리와 겹치면 쓰지 않는다", () => {

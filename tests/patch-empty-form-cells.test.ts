@@ -159,6 +159,14 @@ describe("빈 칸에 숨은 안내 글자 색", () => {
     assert.equal((await look(await fill(white, "| 성명 |  |", "| 성명 | 홍 길 동 |"), "홍 길 동")).color, "#FFFFFF")
   })
 
+  it("굵은 낱말이 섞인 값도 낱말마다 검정이다", async () => {
+    for (const cell of [blank(1), text("", 1), text(" ", 1)]) {
+      const out = await fill([[text("성명"), cell], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | **김하늘** 주무관 |")
+      assert.deepEqual([(await look(out, "김하늘")).color, (await look(out, " 주무관")).color], ["#000000", "#000000"])
+      assert.match(await md(out), /\| 성명 \| \*\*김하늘\*\* 주무관 +\|/)
+    }
+  })
+
   it("이름표도 검정이 아니면 칸 색을 둔다 (어두운 바탕의 흰 글)", async () => {
     const out = await fill([[text("성명", 2), blank(2)], [text("주소"), blank()]], "| 성명 |  |", "| 성명 | 김하늘 |")
     assert.equal((await look(out, "김하늘")).color, "#FFFFFF")

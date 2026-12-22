@@ -113,7 +113,7 @@ describe("v4.0.5 목차·장헤더 번호 SSOT (P1-3)", () => {
 
 describe("computeColWidths — 불변식 property test (v4.0.4)", () => {
   // 결정적 LCG — 실행마다 같은 500케이스
-  const lcg = (seed: number) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  const lcg = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
 
   it("무작위 500케이스에서 합=totalWidth·전 열 양의 정수·80%캡(합 불변식 우선) 유지", async () => {
     const { computeColWidths } = await import("../src/hwpx/gen-table.js")

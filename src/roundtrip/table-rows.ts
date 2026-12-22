@@ -19,7 +19,7 @@ import {
 import { alignUnits, sanitizeText, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
-import { styleParagraphRuns, EMPH_SCRIPT } from "./inline-edit.js"
+import { styleParagraphRuns, textCharPrs, EMPH_SCRIPT } from "./inline-edit.js"
 
 /** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처 */
 export interface InsertCell {
@@ -41,6 +41,8 @@ export interface RowOpsInput {
   editedKeys: string[]
   /** 편집 행 ei의 셀 콘텐츠 (셀 순서). null = 삽입 불가 콘텐츠(이미지/중첩표 포함) */
   editedCells: (ei: number) => InsertCell[] | null
+  /** 원본 행 oi 의 c 번째 칸에서 마크다운에 보이던 서식 비트. 그 행을 본뜬 새 칸 글은 표지를 쓴 만큼만 그 서식을 받는다 */
+  shownBits: (oi: number, c: number) => number
   /** 정렬된 행 쌍의 셀 단위 패치 (기존 경로 재사용) — 적용 건수 반환 */
   patchMatched: (oi: number, ei: number) => number
 }
@@ -211,7 +213,7 @@ export function patchTableRows(input: RowOpsInput): number {
   const borders = ctx.borders ? rowBorders(xml, scanTable, ctx.borders) : null
   for (const plan of insertPlans) {
     const finalRow = finalIndex.get(plan.entry)!
-    let fragment = buildRowFragment(xml, scanTable, plan.template, plan.cells, finalRow, hasExplicitAddr, ctx)
+    let fragment = buildRowFragment(xml, scanTable, plan.template, plan.cells, finalRow, hasExplicitAddr, ctx, c => input.shownBits(plan.template, c))
     if (fragment === null) return skip("행 복제 실패 (셀 문단 구조 미지원)")
     if (borders) fragment = borders.inserted(fragment, plan.template, finalRow === lastFinal)
     const p = plan.entry.insertAt!
@@ -302,7 +304,7 @@ const FRAG_CLOSE = "</hp:tbl>"
  */
 function buildRowFragment(
   xml: string, scanTable: ScanTable, template: number, cells: InsertCell[],
-  finalRow: number, hasExplicitAddr: boolean, ctx: TablePatchCtx,
+  finalRow: number, hasExplicitAddr: boolean, ctx: TablePatchCtx, shown: (c: number) => number,
 ): string | null {
   const rr = scanTable.rowRanges[template]
   const wrapped = FRAG_OPEN + xml.slice(rr.start, rr.end) + FRAG_CLOSE
@@ -356,7 +358,7 @@ function buildRowFragment(
       const paras = prow[i]?.paragraphs ?? []
       if (!st || lines.length > paras.length) continue
       for (let p = Math.min(paras.length, st.length) - 1; p >= 0; p--) {
-        const r = styleParagraphRuns(patched, paras[p], lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT, book)
+        const r = styleParagraphRuns(patched, paras[p], lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT | shown(i), book, textCharPrs(row[i].paragraphs[p], wrapped))
         if (r) patched = r.xml
         if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
       }

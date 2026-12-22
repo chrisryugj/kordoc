@@ -9,8 +9,8 @@
  */
 import { alignUnits } from "./markdown-units.js"
 import { CELL_BR } from "../table/md-escape.js"
-import { groupEnd, newParagraph, firstCharShape, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
-import { EMPH_SCRIPT, styledInline, trimStyled } from "./inline-edit.js"
+import { groupEnd, newParagraph, newTextRuns, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
+import { flagsPerChar, styledInline, trimStyled } from "./inline-edit.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanCell5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
 
@@ -33,21 +33,6 @@ export interface RowLineStyle { segs: string[]; flags: number[] }
  * 그 비트의 글자 모양 구간으로 쓴다)
  */
 export type RowOp = { kind: "keep"; o: number } | { kind: "del"; o: number } | { kind: "add"; lines: string[][]; styles?: Array<Array<RowLineStyle | undefined>> }
-
-/** 새 행 칸 문단의 글자 모양 구간: 본뜬 칸 첫 글자 모양에서 첨자 비트는 조각대로, 그 밖 비트는 더하기만 (못 구하면 본뜬 모양) */
-function styledRuns(base: number, st: RowLineStyle | undefined, book: HwpCharBook | undefined): Array<[number, number]> | undefined {
-  const bf = book?.flagsOf(base)
-  if (!st || !book || bf === undefined) return undefined
-  const runs: Array<[number, number]> = []
-  let pos = 0
-  st.segs.forEach((seg, k) => {
-    const want = (bf & ~EMPH_SCRIPT) | st.flags[k]
-    const id = want === bf ? base : book.variant(base, want) ?? base
-    if (seg && (!runs.length || runs[runs.length - 1][1] !== id)) runs.push([pos, id])
-    pos += seg.length
-  })
-  return runs
-}
 
 /** 행 작업을 스테이징한다. 못 하는 표·행이면 null(아무것도 바꾸지 않는다) */
 export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[], book?: HwpCharBook): number | null {
@@ -104,7 +89,10 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[],
     const cells = tplRow.map((x, c) => {
       const lines = op.lines[c].length ? op.lines[c] : [""]
       const tpl = x.cell.paras[0]
-      const paras = lines.map((t, li) => newParagraph(scan, tpl, t.trim(), level, styledRuns(firstCharShape(scan, tpl), op.styles?.[c]?.[li], book)))
+      const paras = lines.map((t, li) => {
+        const st = op.styles?.[c]?.[li]
+        return newParagraph(scan, tpl, t.trim(), level, newTextRuns(scan, tpl, st ? flagsPerChar(st.segs, st.flags) : new Array<number>(t.trim().length).fill(0), book).runs)
+      })
       paras.forEach((p, k) => p.header.writeUInt32LE(((p.header.readUInt32LE(0) & ~LAST) | (k === paras.length - 1 ? LAST : 0)) >>> 0, 0))
       const head = Buffer.from(records[x.cell.listHeaderIdx].data)
       head.writeUInt16LE(paras.length, 0)

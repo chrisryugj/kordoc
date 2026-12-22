@@ -10,11 +10,51 @@
  *   \*(?=\S)(?:[^*]|\*{2}(?:[^*]|\*(?!\*))+\*{2})+(?<=\S)\*
  *   (?<![^\s\p{P}\p{S}\x00])(?<!_)_{2}(?=\S)[^_]+(?<=\S)_{2}(?!_)(?![^\s\p{P}\p{S}\x00])
  *   (?<![^\s\p{P}\p{S}\x00])(?<!_)_(?=\S)[^_]+(?<=\S)_(?!_)(?![^\s\p{P}\p{S}\x00])
+ * 다만 여는 자리가 아닌 별 묶음(opensEmphasis)은 통째로 건너뛰고, 별 셋이 안팎 표지 둘로 갈리는 꼴("**내용 *중요***"·"***중요** 내용*")은
+ * 바깥 짝까지 잡는다(정규식은 별 하나를 글자로 남겼다)
  */
 
 const WS_CHAR = /\s/
 /** 밑줄 강조 바깥 경계 글자: 공백·구두점·기호·이스케이프 센티널 */
 const FLANK_CHAR = /[\s\p{P}\p{S}\x00]/u
+
+const WORD_CHAR = /[\p{L}\p{N}]/u
+/** 여는 별 바로 뒤의 문장부호. "<" 는 뺀다: 파서가 기울인 글자를 "제3조*<신설>*" 로 낸다 */
+const PUNCT_CHAR = /(?!<)[\p{P}\p{S}]/u
+const VARIABLE_THEN_STAR = /[(["']?[A-Za-z\u0370-\u03ff]+[)\]"']?\*(?![*A-Za-z0-9])/y
+/** 가린 이름 목록의 다음 이름까지: "홍**, 김**" 의 ", 김**" */
+const NEXT_MASKED_NAME = /[,/·ㆍ、]\s*\p{L}{1,2}\*\*(?!\*)/uy
+
+/**
+ * 가린 번호의 별 묶음 [i, j) 인가: "010-****-1234"·"900101-1******"·"110-***-123456"·"ab****@naver.com". 여는 표지도 닫는 표지도 아니다.
+ * 굵은 글 둘이 맞붙은 "**가****나**" 의 별 넷은 표지다
+ */
+export function isMaskStars(s: string, i: number, j: number): boolean {
+  const n = j - i, a = s[i - 1] ?? " ", b = s[j] ?? " "
+  if (n < 4) return n === 3 && /[\d-]/.test(a) && /[\d-]/.test(b)
+  return n > 4 || /[\d@-]/.test(a) || /[\s\d@-]/.test(b)
+}
+
+/**
+ * 별 묶음 [i, j) 이 강조를 열 수 있는가. 낱말 바로 뒤의 별은 가린 이름·각주 표시·곱하기일 때가 많은데, 종전엔 그런 별 둘이 짝을 이뤄 별이
+ * 사라지고 사이 글이 기울거나 굵어졌다("홍*동, 김*수" → "홍동, 김수", "단가*, 수량*", "가로*세로*높이"). CommonMark 도 낱말과 문장부호
+ * 사이의 별은 열지 않는다. 낱말 속 홑별은 "CR*k*" 처럼 로마자·그리스 글자만 감쌀 때 연다.
+ * 낱말 뒤 ** 는 파서가 "공급하고**, 국산화 확대**" 처럼 실제로 내므로 가린 이름 목록("홍**, 김**")과 가린 번호("9001**-1")만 막는다
+ */
+export function opensEmphasis(s: string, i: number, j: number): boolean {
+  const next = s[j], prev = s[i - 1]
+  if (next === undefined || WS_CHAR.test(next)) return false
+  if (prev === undefined || !WORD_CHAR.test(prev)) return true
+  if (j - i === 2) {
+    NEXT_MASKED_NAME.lastIndex = j
+    return !(next === "-" && /\d/.test(prev)) && !NEXT_MASKED_NAME.test(s)
+  }
+  const punct = PUNCT_CHAR.test(next)
+  if (j - i === 3) return !punct
+  if (!punct && !WORD_CHAR.test(next)) return true
+  VARIABLE_THEN_STAR.lastIndex = j
+  return VARIABLE_THEN_STAR.test(s)
+}
 
 /** 정규식 \S 자리: i 에 글자가 있고 공백이 아니다(공백 글자는 모두 BMP 라 코드 단위로 본다) */
 const nonWs = (s: string, i: number): boolean => i >= 0 && i < s.length && !WS_CHAR.test(s[i])
@@ -75,18 +115,29 @@ export function inlineMatches(s: string): Array<[number, number]> {
     }
     if (c === "*") {
       if (s[i + 1] === "*" && s[i + 2] === "*" && nonWs(s, i + 3)) {
-        const e = s.indexOf("***", i + 3)
-        if (e >= i + 4 && !WS_CHAR.test(s[e - 1])) return e + 3
+        const e = s.indexOf("***", i + 3), mid = s.indexOf("**", i + 3)
+        // 그 앞에서 ** 가 먼저 닫히면 셋이 통째 짝이 아니다: "***가:** 나*, ***다***"
+        const closed = mid < e && !WS_CHAR.test(s[mid - 1]) && WS_CHAR.test(s[mid + 2])
+        if (e >= i + 4 && !closed && !WS_CHAR.test(s[e - 1])) return e + 3
+      }
+      const single = (): number => {
+        if (!best) fillChains()
+        const first = chainNext![i + 1]
+        const j = first >= 0 ? best![first] : -1
+        return j >= 0 ? j + 1 : -1
       }
       if (s[i + 1] === "*" && nonWs(s, i + 2)) {
         const e = s.indexOf("**", i + 2)
-        if (e >= i + 3 && !WS_CHAR.test(s[e - 1])) return e + 2
+        if (e >= i + 3 && !WS_CHAR.test(s[e - 1])) {
+          // 여는 별 셋 중 하나가 바깥 기울임인 꼴 "***중요** 내용*": 안쪽 굵게를 한 단위로 건너는 홑별 짝이 더 바깥에서 닫힌다
+          if (s[i + 2] === "*" && s.indexOf("*", i + 3) === e) return Math.max(e + 2, single())
+          // 닫는 별 셋의 첫째가 안쪽 기울임을 닫는 꼴 "**내용 *중요***"
+          const inner = s.lastIndexOf("*", e - 1)
+          if (s[e + 2] === "*" && s[e + 3] !== "*" && inner > i + 1 && s.slice(i + 2, e).split("*").length % 2 === 0 && opensEmphasis(s, inner, inner + 1)) return e + 3
+          return e + 2
+        }
       }
-      if (!nonWs(s, i + 1)) return -1
-      if (!best) fillChains()
-      const first = chainNext![i + 1]
-      const j = first >= 0 ? best![first] : -1
-      return j >= 0 ? j + 1 : -1
+      return nonWs(s, i + 1) ? single() : -1
     }
     if (c === "_") {
       if (!flankBefore(s, i) || (i > 0 && s[i - 1] === "_")) return -1
@@ -102,6 +153,11 @@ export function inlineMatches(s: string): Array<[number, number]> {
     return -1
   }
   for (let i = 0; i < n; i++) {
+    if (s[i] === "*" && s[i - 1] !== "*") {
+      let j = i + 1
+      while (s[j] === "*") j++
+      if (!opensEmphasis(s, i, j)) { i = j - 1; continue }
+    }
     const end = at(i)
     if (end > i) {
       out.push([i, end])

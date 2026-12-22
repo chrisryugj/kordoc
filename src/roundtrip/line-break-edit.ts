@@ -7,7 +7,8 @@
  */
 
 import { decodeXmlEntities, escapeXmlText, type ScanParagraph, type SpliceEdit } from "./source-map.js"
-import { alignedTextEdits, type RawEdit } from "./inline-edit.js"
+import { alignedTextEdits, styleSplice, type InsertStyle, type RawEdit } from "./inline-edit.js"
+import { BR_MARK } from "../table/break-marks.js"
 
 /** 문단 글 낱자 — text[from, to) 가 XML [start, end) 에서 왔다 */
 export interface TextTok { from: number; to: number; start: number; end: number }
@@ -45,6 +46,15 @@ export function paraTokens(para: ScanParagraph, xml: string, base = 0): ParaToke
   return { text, toks, br }
 }
 
+/** 이 문단 글 요소의 네임스페이스 접두 ("hp:") */
+export const paraPrefix = (p: ScanParagraph): string => { const ns = p.runPrefix ?? p.tRanges[0]?.prefix ?? "hp"; return ns && `${ns}:` }
+
+/** 새 글에 남은 줄바꿈 표식(markBreaks)을 이 문단의 줄바꿈 요소로 */
+export const putBreaks = (s: string, para: ScanParagraph): string => s.replaceAll(BR_MARK, `<${paraPrefix(para)}lineBreak/>`)
+
+/** 문단 글을 강제 줄바꿈으로 나눈 줄. 스캔 글(para.text)은 줄바꿈 요소를 공백으로 편다 */
+export const paraLines = (para: ScanParagraph, xml: string): string[] => (paraTokens(para, xml)?.text ?? para.text).split("\n")
+
 /** 글 좌표 편집을 낱자 splice 로: 범위에 든 첫 낱자 자리에 새 글, 나머지 낱자는 지운다. "\n" 은 br 로 쓴다 */
 export function tokenSplices(toks: TextTok[], edits: RawEdit[], br: string): SpliceEdit[] | null {
   const out: SpliceEdit[] = []
@@ -72,10 +82,18 @@ export function tokenSplices(toks: TextTok[], edits: RawEdit[], br: string): Spl
   return out
 }
 
-export function lineBreakTextSplices(para: ScanParagraph, xml: string, origNorm: string, newNorm: string): SpliceEdit[] | null {
+/** 줄바꿈이 든 문단의 바뀐 자리만 고치는 splice. style 을 주면 새 글을 마크다운 서식대로 (minimalTextSplices 와 같다) */
+export function lineBreakTextSplices(para: ScanParagraph, xml: string, origNorm: string, newNorm: string, style?: InsertStyle): SpliceEdit[] | null {
   const pt = paraTokens(para, xml)
   if (!pt || !pt.br) return null
   const edits = alignedTextEdits(pt.text, origNorm, newNorm)
   if (!edits || edits.length === 0) return null
-  return tokenSplices(pt.toks, edits, pt.br)
+  const out: SpliceEdit[] = []
+  for (const e of edits) {
+    const sp = tokenSplices(pt.toks, [e], pt.br)
+    if (!sp) return null
+    const styled = style && e.text && e.at !== undefined ? styleSplice(sp[0], e.text, e.at, para, xml, style, pt.br) : null
+    out.push(...(styled ?? [sp[0]]), ...sp.slice(1))
+  }
+  return out
 }

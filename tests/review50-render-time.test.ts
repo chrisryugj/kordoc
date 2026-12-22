@@ -83,7 +83,7 @@ describe("R2 표 풀이", () => {
 
   it("행마다 칸 목록·행 묶음 끝은 칸을 하나씩 훑은 결과와 같다", () => {
     let seed = 7
-    const rnd = (k: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k }
+    const rnd = (k: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 16) % k }
     for (let t = 0; t < 2000; t++) {
       const n = 1 + rnd(12)
       const cells = Array.from({ length: rnd(20) }, () => ({ ra: rnd(n), rs: 1 + (rnd(2) ? rnd(4) : 0) }))

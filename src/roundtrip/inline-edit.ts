@@ -10,6 +10,7 @@
 
 import { unescapeItemHead } from "./markdown-units.js"
 import { GFM_ESCAPED } from "../table/md-escape.js"
+import { isMaskStars, opensEmphasis } from "../hwpx/md-emphasis.js"
 import { paraTText, buildRangeSplices, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, type ScanParagraph, type SpliceEdit } from "./source-map.js"
 
 interface Tok {
@@ -17,6 +18,10 @@ interface Tok {
   text: string
   /** star 표지 길이 (1 이탤릭·2 굵게·3 굵은 이탤릭) */
   n?: number
+  /** 표지가 시작하는 자리 */
+  at?: number
+  /** 여는 세 별을 안팎 표지 둘로 나눴을 때 바깥 몫(이 표지 바로 앞에 선다) */
+  outside?: Tok
   /** 짝을 찾은 표지 */
   paired?: boolean
   /** 짝의 여는 쪽 */
@@ -50,13 +55,21 @@ export function parseEmphasis(text: string): { plain: string; segs: string[]; ma
       const close = text.indexOf("`", i + 1)
       if (close > i + 1) { pushText(text.slice(i + 1, close), true); i = close + 1; continue }
     }
-    if (text.startsWith("<u>", i)) { toks.push({ kind: "u-open", text: "<u>" }); i += 3; continue }
-    if (text.startsWith("</u>", i)) { toks.push({ kind: "u-close", text: "</u>" }); i += 4; continue }
-    if (text.startsWith("~~", i)) { toks.push({ kind: "strike", text: "~~" }); i += 2; continue }
+    if (text.startsWith("<u>", i)) { toks.push({ kind: "u-open", text: "<u>", at: i }); i += 3; continue }
+    if (text.startsWith("</u>", i)) { toks.push({ kind: "u-close", text: "</u>", at: i }); i += 4; continue }
+    if (c === "~") {
+      let j = i
+      while (text[j] === "~") j++
+      if (j - i === 2) toks.push({ kind: "strike", text: "~~", at: i })
+      else pushText(text.slice(i, j))
+      i = j
+      continue
+    }
     if (c === "*") {
       let j = i
       while (text[j] === "*") j++
-      toks.push({ kind: "star", text: text.slice(i, j), n: j - i })
+      if (j - i > 3 || isMaskStars(text, i, j)) pushText(text.slice(i, j))
+      else toks.push({ kind: "star", text: text.slice(i, j), n: j - i, at: i })
       i = j
       continue
     }
@@ -64,34 +77,47 @@ export function parseEmphasis(text: string): { plain: string; segs: string[]; ma
     i++
   }
 
-  // 짝 맞추기: 스택 맨 위와만 짝짓는다(표지는 <u>~~**…**~~</u> 처럼 대칭으로 중첩)
-  const charBefore = (k: number): string | undefined => {
-    const t = toks[k - 1]
-    return t?.kind === "text" ? t.text[t.text.length - 1] : t ? "x" : undefined
+  // 짝 맞추기: 표지는 <u>~~**…**~~</u> 처럼 대칭으로 중첩하므로 가장 안쪽에 열린 것과만 짝짓는다. 홑별은 글자로 쓴 별("**600*900 크기**")이
+  // 섞여 있어 따로 쌓는다: 바깥 표지의 짝을 막지 않고, 못 닫힌 채 그 안에 남은 홑별은 글자다
+  const outer: Tok[] = [], stars: Tok[] = [], out: Tok[] = []
+  const last = (l: Tok[]): Tok | undefined => l[l.length - 1]
+  const listOf = (t: Tok): Tok[] => t.kind === "star" && t.n === 1 ? stars : outer
+  const close = (t: Tok): boolean => {
+    const list = listOf(t), top = last(list)
+    if (!top || (list === stars && (last(outer)?.at ?? -1) > top.at!)) return false
+    if (t.kind === "u-close" ? top.kind !== "u-open" : top.kind !== t.kind || top.n !== t.n) return false
+    list.pop()
+    while ((last(stars)?.at ?? -1) > top.at!) stars.pop()
+    top.paired = top.opener = t.paired = true
+    return true
   }
-  const charAfter = (k: number): string | undefined => {
-    const t = toks[k + 1]
-    return t?.kind === "text" ? t.text[0] : t ? "x" : undefined
-  }
-  const stack: number[] = []
-  for (let k = 0; k < toks.length; k++) {
-    const t = toks[k]
+  for (const t of toks) {
+    out.push(t)
     if (t.kind === "text") continue
-    const top = stack.length ? toks[stack[stack.length - 1]] : undefined
-    const canClose = t.kind === "u-close" || ((t.kind === "star" || t.kind === "strike") && charBefore(k) !== undefined && !isWs(charBefore(k)))
-    const matches = top && (
-      (t.kind === "u-close" && top.kind === "u-open")
-      || (t.kind === "strike" && top.kind === "strike")
-      || (t.kind === "star" && top.kind === "star" && top.n === t.n))
-    if (canClose && matches) {
-      top!.paired = true
-      top!.opener = true
-      t.paired = true
-      stack.pop()
+    const end = t.at! + t.text.length, before = text[t.at! - 1]
+    const canClose = t.kind === "u-close" || (t.kind !== "u-open" && before !== undefined && !isWs(before))
+    const canOpen = t.kind === "u-open" || (t.kind === "star" ? opensEmphasis(text, t.at!, end) : t.kind === "strike" && end < text.length && !isWs(text[end]))
+    if (canClose && close(t)) continue
+    const inner = (last(stars)?.at ?? -1) > (last(outer)?.at ?? -1) ? last(stars)! : last(outer)
+    if (canClose && t.n === 3 && inner?.kind === "star") {
+      // 세 별이 둘로 나뉘는 꼴: "**가***나***다**"(굵게·기울임·굵게, 파서가 낸다)·"**가 *나***"
+      const rest: Tok = { kind: "star", text: "*".repeat(3 - inner.n!), n: 3 - inner.n!, at: t.at! + inner.n! }
+      t.text = "*".repeat(t.n = inner.n!)
+      out.push(rest)
+      close(t)
+      if (!close(rest) && end < text.length && !isWs(text[end])) listOf(rest).push(rest)
       continue
     }
-    const canOpen = t.kind === "u-open" || ((t.kind === "star" || t.kind === "strike") && charAfter(k) !== undefined && !isWs(charAfter(k)))
-    if (canOpen) stack.push(k)
+    if (canClose && t.kind === "star" && t.n! < 3 && inner?.kind === "star" && inner.n === 3) {
+      // 여는 세 별이 둘로 나뉘는 꼴: "***중요한* 내용**". 안쪽 표지만 닫고 나머지 별은 바깥 표지로 열린 채 둔다
+      listOf(inner).pop()
+      inner.outside = { kind: "star", text: "*".repeat(3 - t.n!), n: 3 - t.n!, at: inner.at }
+      inner.text = "*".repeat(inner.n = t.n!)
+      listOf(inner.outside).push(inner.outside)
+      inner.paired = inner.opener = t.paired = true
+      continue
+    }
+    if (canOpen) listOf(t).push(t)
   }
 
   // 조각: 짝 맞은 표지가 서식 경계, 짝 없는 표지는 글자
@@ -102,7 +128,7 @@ export function parseEmphasis(text: string): { plain: string; segs: string[]; ma
     : ((t.n ?? 0) & 2 ? EMPH_BOLD : 0) | ((t.n ?? 0) & 1 ? EMPH_ITALIC : 0)
   const push = (s: string): void => { segs.push(s); marks.push(open.length > 0); kinds.push(open.reduce((a, b) => a | b, 0)) }
   const cut = (): void => { if (cur) push(cur); cur = "" }
-  for (const t of toks) {
+  for (const t of out.flatMap(t => t.outside ? [t.outside, t] : [t])) {
     if (t.kind !== "text" && t.paired) { cut(); if (t.opener) open.push(kindOf(t)); else open.pop(); continue }
     if (t.code) { cut(); push(t.text); continue }
     cur += t.text
@@ -118,7 +144,7 @@ const SUP_OPEN = "\uFDD0", SUP_CLOSE = "\uFDD1", SUB_OPEN = "\uFDD2", SUB_CLOSE 
  * 모양이라 원문 글에 태그가 없다(파서가 IR 글에 넣는 표기)
  */
 export function styledInline(text: string): { plain: string; segs: string[]; flags: number[] } {
-  // 짝이 맞는 표지만 첨자로: 닫는 표지는 가장 가까운 같은 이름의 여는 표지와 짝짓고, 짝 없는 표지는 글자로 둔다(생성기와 같다).
+  // 짝이 맞는 표지만 첨자로: 닫는 표지는 가장 가까운 같은 이름의 여는 표지와 짝짓고, 짝 없는 표지는 글자로 둔다.
   // 종전엔 닫히지 않은 <sup> 이 문단 끝까지 위첨자였다
   const tags = [...text.matchAll(/(?<!\\)(\\*)<(\/?)(sup|sub)>/g)].filter(m => m[1].length % 2 === 0)
   const paired = new Set<number>(), open: number[] = []
@@ -205,11 +231,11 @@ export function restyledKept(o: { segs: string[]; flags: number[] }, n: { segs: 
 }
 
 /**
- * 낱말 LCS 로 나눈 diff 덩어리 — a 좌표 범위 [s, e) 와 b 의 글(b 의 t 자리부터). 덩어리마다 글자 단위로 앞뒤 공통을 깎는다: tailFirst 면
+ * 낱말 LCS 로 나눈 diff 덩어리(줄바꿈도 낱말 하나로 본다. 빼면 두 줄을 합친 편집이 "바뀐 낱말 없음" 이 된다): a 좌표 범위 [s, e) 와 b 의 글(b 의 t 자리부터). 덩어리마다 글자 단위로 앞뒤 공통을 깎는다: tailFirst 면
  * 꼬리부터(낱말을 덧붙인 덩어리 " " → " 고침 " 이 앞 낱말 끝에 붙게 — 문단 묶음 글 찾기), 아니면 앞부터(commonEnds 와 같은 자리)
  */
 export function wordHunks(a: string, b: string, tailFirst = true): Array<{ s: number; e: number; text: string; t: number }> {
-  const words = (s: string) => [...s.matchAll(/\S+/g)].map(m => ({ w: m[0], s: m.index!, e: m.index! + m[0].length }))
+  const words = (s: string) => [...s.matchAll(/\n|\S+/g)].map(m => ({ w: m[0], s: m.index!, e: m.index! + m[0].length }))
   const A = words(a), B = words(b)
   const n = A.length, m = B.length
   const raw: Array<{ s: number; e: number; text: string; t: number }> = []
@@ -351,9 +377,9 @@ export function runOpenAt(xml: string, from: number, pos: number): { start: numb
 
 /**
  * 글을 싣는 splice 하나를 서식대로 가른다 — 새 글 조각마다 바라는 비트((run 비트 − 보이는 비트) + 조각 비트)가 run 과 다르면
- * 그 비트의 글자 모양 run 으로. 다를 게 없으면 null (원래 splice 그대로)
+ * 그 비트의 글자 모양 run 으로. 새 글의 "\n" 은 br(줄바꿈 요소)로 쓴다. 다를 게 없으면 null (원래 splice 그대로)
  */
-export function styleSplice(sp: SpliceEdit, text: string, at: number, para: ScanParagraph, xml: string, style: InsertStyle): SpliceEdit[] | null {
+export function styleSplice(sp: SpliceEdit, text: string, at: number, para: ScanParagraph, xml: string, style: InsertStyle, br = "\n"): SpliceEdit[] | null {
   const run = runOpenAt(xml, para.start, sp.start)
   const charPr: string | undefined = run ? /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1] : undefined
   const runFlags: number | undefined = charPr !== undefined ? style.flagsOf(charPr) : undefined
@@ -378,8 +404,9 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
   const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= sp.start && sp.start <= r.contentEnd)
   if (!t) return null
   const tOpen = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
+  const written = (body: string): string => escapeXmlText(body).replace(/\n/g, br)
   const runWith = (id: string, body: string): string =>
-    `${run.tag.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${id}"`)}<${P}t>${escapeXmlText(body)}</${P}t></${P}run>`
+    `${run.tag.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${id}"`)}<${P}t>${written(body)}</${P}t></${P}run>`
   // 새 글 끝이 run 끝(hp:t 끝 바로 뒤 run 닫힘)이면 다른 서식 꼬리 조각은 run 뒤에 새 run 으로 — 빈 run 을 남기지 않게
   const tail = `</${P}t></${P}run>`
   let k = pieces.length
@@ -393,8 +420,15 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
   return [{ start: sp.start, end: sp.end, replacement: inline(pieces) }]
   /** run 안 자리의 글 — 다른 서식 조각은 run 을 닫고 새 run 으로 넣은 뒤 원래 run·hp:t 를 다시 연다 */
   function inline(list: typeof pieces): string {
-    return list.map(p => p.charPr === charPr ? escapeXmlText(p.text) : `</${P}t></${P}run>${runWith(p.charPr, p.text)}${run!.tag}${tOpen}`).join("")
+    return list.map(p => p.charPr === charPr ? written(p.text) : `</${P}t></${P}run>${runWith(p.charPr, p.text)}${run!.tag}${tOpen}`).join("")
   }
+}
+
+/** 문단에서 글이 있는 run 의 글자 모양 id (차례대로, 되풀이 없이) */
+export function textCharPrs(para: ScanParagraph, xml: string): string[] {
+  const ids = para.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
+    .flatMap(t => /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, para.start, t.contentStart)?.tag ?? "")?.[1] ?? [])
+  return [...new Set(ids)]
 }
 
 /** 마크다운에 늘 보이는 서식 비트: 파서가 첨자는 칸·제목 안에서도 태그로 낸다(굵게는 통째 굵은 칸·제목에서 숨는다) */
@@ -404,11 +438,12 @@ export const EMPH_SCRIPT = EMPH_SUP | EMPH_SUB
  * 새로 쓴 문단(견본 복제·복제 행 칸)의 글을 서식 조각대로 글자 모양 run 으로 가른다. 조각마다 바라는 비트((run 비트 − known) | 조각
  * 비트)가 run 과 다르면 그 비트의 글자 모양(variant)으로. 조각 앞뒤 빈칸은 둘레 run 에 남긴다. 견본 run 서식을 물려받아 첨자 표지가
  * 걷힌 채 평문으로 들어가거나("10<sup>4</sup>" → "104"), 첨자 run 에 쓴 새 글이 통째로 위첨자가 되던 것.
+ * own 은 견본 문단에 있던 글자 모양(textCharPrs): 그 비트의 모양이 있으면 새로 만들지 않고 그것을 쓴다(색 든 굵은 머리 뒤 평문은 견본 평문 색으로).
  * 글 좌표를 못 맞추면 null, 맞는 글자 모양을 못 구한 조각은 그대로 두고 missed 로 센다
  */
 export function styleParagraphRuns(
   xml: string, para: ScanParagraph, plain: string, segs: string[], flags: number[], known: number,
-  book: Pick<InsertStyle, "flagsOf" | "variant">,
+  book: Pick<InsertStyle, "flagsOf" | "variant">, own: string[] = [],
 ): { xml: string; missed: number } | null {
   const map = paraTCharMap(para, xml)
   const pos = alignToRaw(map.text, plain)
@@ -430,7 +465,7 @@ export function styleParagraphRuns(
       if (!run || charPr === undefined || runFlags === undefined) { if (flags[k]) missed++; continue }
       const want = (runFlags & ~known) | flags[k]
       if (want === runFlags) continue
-      const id = book.variant(charPr, want)
+      const id = own.find(o => book.flagsOf(o) === want) ?? book.variant(charPr, want)
       if (id === undefined) { missed++; continue }
       const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= start && stop <= r.contentEnd)
       if (!t) { missed++; continue }

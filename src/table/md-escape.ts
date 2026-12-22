@@ -41,6 +41,19 @@ export const GFM_UNESCAPE = new RegExp("\\\\([" + GFM_ESCAPED.replace(/[\\\]-]/g
  */
 export const CELL_BR = /<br(?<=(?<!\\)(?:\\\\)*<br)\s*\/?>/gi
 
+/** 그림 참조와 주소가 있는 링크. "[별표 1](제3조 관련)" 은 글이다 */
+export const MD_LINK = /!\[[^[\]\n]*\]\([^()\n]*\)|\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|www\.|#)[^()\n]*\)/i
+/**
+ * HTML 태그·자동 링크(<https://…>). CommonMark 처럼 태그·속성 이름이 로마자로 시작해야 한다: 파서가 글자로 이스케이프하는 것보다 좁아서
+ * "<A형>"·"<AI 활용 사례>"·"x<y" 는 글이다. 밑줄·첨자 표지와 <br> 은 뺀다
+ */
+const TAG = /<(?!br\s*\/?>|\/?(?:u|sup|sub)>)(?:\/?[a-z][a-z0-9-]*(?:\s+[a-z_:][^<>]*)?\s*\/?|https?:[^<>\s]*|[^<>\s@]+@[^<>\s@]+)>/i
+/** 글로 실을 수 없는 표기(링크·그림·태그)가 든 마크다운인가 */
+export function hasNonTextMarkup(md: string): boolean {
+  const bare = md.replace(/\\[\\`*_{}[\]()#+\-.!|<>$~&=]/g, "")
+  return MD_LINK.test(bare) || TAG.test(bare)
+}
+
 /**
  * 마크다운 GFM 특수문자 이스케이프 — remark-gfm 오해석 방지. 라운드트립(markdown-units)이 표 재현
  * 드리프트 검사에 같은 함수를 쓰는 SSOT. 새 글자를 이스케이프하면 GFM_ESCAPED 에 넣는다(시험: escape-backslash-entity 의 무작위 왕복).

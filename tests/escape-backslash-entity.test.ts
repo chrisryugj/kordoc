@@ -12,7 +12,7 @@ import { CELL_BR, GFM_ESCAPED, escapeBlockStart, escapeItemHead, escapeLiteralDo
 import { escapeLiteralTags } from "../src/script-tags.js"
 import { htmlCellInnerToLines, literalMarks, splitGfmRow, unescapeGfm, unescapeGfmCell } from "../src/roundtrip/markdown-units.js"
 import { styledInline } from "../src/roundtrip/inline-edit.js"
-import { fallbackPlain, tableUnitCells } from "../src/roundtrip/patcher.js"
+import { fallbackText, tableUnitCells } from "../src/roundtrip/patcher.js"
 import { parseInlineMarkdown } from "../src/hwpx/md-runs.js"
 import { plainLine } from "../src/hwpx/writing-profile.js"
 import { budget } from "./time-budget.js"
@@ -245,9 +245,9 @@ describe("패치: 고치지 않은 글자는 문서에 그대로 남는다", () 
   })
 
   it("글로 찾아 고치는 경로의 평문도 글자 <br> 과 줄바꿈을 가린다", () => {
-    assert.equal(fallbackPlain("하나 \\<br> 둘째<br>셋째", undefined), "하나 <br> 둘째\n셋째")
+    assert.equal(fallbackText("하나 \\<br> 둘째<br>셋째", undefined).plain, "하나 <br> 둘째\n셋째")
     const unit = { kind: "gfm-table" as const, raw: "| 하나 \\<br> 둘째 | C:\\\\<br>D |\n| --- | --- |\n| 다 | 라 |", lines: [] }
-    assert.deepEqual(tableUnitCells(unit, literalMarks("")), [["하나 <br> 둘째", "C:\\\nD"], ["다", "라"]])
+    assert.deepEqual(tableUnitCells(unit, literalMarks(""))!.map(r => r.map(c => c.plain)), [["하나 <br> 둘째", "C:\\\nD"], ["다", "라"]])
   })
 
   it("병합 칸에 새로 쓴 강조는 서식이 되고, 원본에 별표가 있던 칸·표에서는 글자다", async () => {

@@ -73,6 +73,15 @@ describe("gen-profile 단위", () => {
     assert.match(xml, /hangul="1"/)  // charPr()과 달리 볼드→2 강제치환 없음
   })
 
+  it("굵게·기울임을 스키마에 있는 요소로 적는다 (속성은 스키마에 없다)", async () => {
+    assert.match(profileCharPrXml(11, { bold: true, italic: true, underline: true }), /<hh:offset [^>]*\/><hh:italic\/><hh:bold\/>\s*<hh:underline /)
+    const { header, section } = await parts(await markdownToHwpx("앞 *기운 글* 과 ***굵고 기운 글*** 뒤"))
+    const shape = (text: string) => new RegExp(`<hh:charPr id="${new RegExp(`charPrIDRef="(\\d+)"[^>]*><hp:t>${text}`).exec(section)![1]}"[\\s\\S]*?</hh:charPr>`).exec(header)![0]
+    assert.match(shape("기운 글"), /<hh:italic\/>\s*<\/hh:charPr>/)
+    assert.match(shape("굵고 기운 글"), /<hh:italic\/><hh:bold\/>\s*<\/hh:charPr>/)
+    assert.doesNotMatch(shape(" 뒤"), /<hh:(?:italic|bold)\/>/)
+  })
+
   it("profileCharPrXml — 생성 header에 없는 fontface 순번은 0으로 접는다 (dangling IDREF 방지)", () => {
     // 원본 문서 fontfaces 순번 7 — 생성 header는 HANGUL 3종(0~2)뿐
     const xml = profileCharPrXml(11, { fontRef_hangul: "7" })

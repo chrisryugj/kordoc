@@ -12,7 +12,6 @@
  */
 
 import { escapeXmlText, type SpliceEdit } from "./source-map.js"
-import { unescapeGfmCell } from "./markdown-units.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { styledInline } from "./inline-edit.js"
 
@@ -84,21 +83,9 @@ export function injectCellBorderFill(headerXml: string, newId: number): BorderFi
   return { borderFillId: newId, headerSplices: splices }
 }
 
-/** GFM/HTML 셀 마크다운 → 셀 평문 (인라인 서식 제거, 줄바꿈은 공백 병합) */
-function cellPlainText(raw: string): string {
-  let t = unescapeGfmCell(raw) // <br>→\n, \|→|, \~→~
-  // 인라인 마크다운 평문화 — 원본 header에 대응 charPr가 없으므로 서식 없이 텍스트만
-  t = t.replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-  // 셀 내 줄바꿈은 한 문단으로 (셀당 단일 hp:p)
-  return t.replace(/\s*\n\s*/g, " ").trim()
-}
-
 /**
  * 칸 마크다운 → 서식 조각 run (글·서식 비트): 강조·첨자 표지를 걷어 조각 비트로 둔다(styledInline). 줄바꿈은 공백 병합,
- * 자동 링크는 주소만 (cellPlainText 와 같은 글)
+ * 자동 링크는 주소만
  */
 function cellStyledRuns(raw: string): Array<{ text: string; flags: number }> {
   const runs: Array<{ text: string; flags: number }> = []
@@ -131,7 +118,7 @@ export interface BuildTableOptions {
   tableId: number
   /**
    * 서식 비트(inline-edit EMPH_*)의 칸 글자 모양 id: 주면 칸 글의 강조·첨자 표지를 걷어 그 글자 모양 run 으로 쓴다(못 구하면
-   * cellCharPrId). 없으면 표지를 지우지 않던 평문 그대로
+   * cellCharPrId). 없으면 표지를 걷은 평문만
    */
   charPrFor?: (flags: number) => string | undefined
 }
@@ -153,18 +140,15 @@ export function buildTableParagraphXml(rows: string[][], opts: BuildTableOptions
     const cells = row.length < colCnt ? [...row, ...Array(colCnt - row.length).fill("")] : row
     const isHeaderRow = rowIdx === 0
     const tdElements = cells.map((cell, colIdx) => {
-      let runsXml = `<hp:run charPrIDRef="${cellCharPrId}"><hp:t>${escapeXmlText(cellPlainText(cell))}</hp:t></hp:run>`
-      if (opts.charPrFor) {
-        const runs: Array<{ id: string; text: string }> = []
-        for (const r of cellStyledRuns(cell)) {
-          const id = (r.flags ? opts.charPrFor(r.flags) : undefined) ?? String(cellCharPrId)
-          const last = runs[runs.length - 1]
-          if (last && last.id === id) last.text += r.text
-          else runs.push({ id, text: r.text })
-        }
-        runsXml = runs.length ? runs.map(r => `<hp:run charPrIDRef="${r.id}"><hp:t>${escapeXmlText(r.text)}</hp:t></hp:run>`).join("")
-          : `<hp:run charPrIDRef="${cellCharPrId}"><hp:t></hp:t></hp:run>`
+      const runs: Array<{ id: string; text: string }> = []
+      for (const r of cellStyledRuns(cell)) {
+        const id = (r.flags ? opts.charPrFor?.(r.flags) : undefined) ?? String(cellCharPrId)
+        const last = runs[runs.length - 1]
+        if (last && last.id === id) last.text += r.text
+        else runs.push({ id, text: r.text })
       }
+      const runsXml = runs.length ? runs.map(r => `<hp:run charPrIDRef="${r.id}"><hp:t>${escapeXmlText(r.text)}</hp:t></hp:run>`).join("")
+        : `<hp:run charPrIDRef="${cellCharPrId}"><hp:t></hp:t></hp:run>`
       const cellP = `<hp:p paraPrIDRef="${cellParaPrId}" styleIDRef="0">${runsXml}</hp:p>`
       return `<hp:tc name="" header="${isHeaderRow ? 1 : 0}" hasMargin="0" protect="0" editable="1" dirty="0" borderFillIDRef="${borderFillId}">`
         + `<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${cellP}</hp:subList>`
