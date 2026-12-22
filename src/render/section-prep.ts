@@ -204,7 +204,9 @@ export function readSectionGeom(root: Element): PageGeom {
   // 용지 방향 — width/height는 용지 원방향(세로) 치수로 저장되고 landscape="NARROWLY"가
   // 가로(90° 회전)를 뜻한다(WIDELY=세로). 무시하면 가로 문서의 오른쪽이 잘린다
   // (실측: 가로 A4 문서 lineseg 줄폭 78520 = 84188 − 좌우마진, 세로폭 59528 초과).
-  if (pagePr?.getAttribute("landscape") === "NARROWLY" && PW < PH) {
+  // 저장 폭이 높이보다 커도 바꾼다(rhwp issues/2809 주보 한컴 2020 PDF: NARROWLY 59528 × 42236 이 422 × 595pt 세로 쪽, 저장 줄 폭 34300 =
+  // 42236 − 좌우 여백 3968×2. 바꾸지 않아 가로 쪽에 7쪽, PDF 6쪽)
+  if (pagePr?.getAttribute("landscape") === "NARROWLY") {
     const t = PW; PW = PH; PH = t
   }
   // 제본 여백(gutter) — 왼쪽(LEFT_ONLY·맞쪽 홀수 쪽) 또는 위(TOP_BOTTOM)에 더해 본문을 줄인다

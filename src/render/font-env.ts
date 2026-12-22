@@ -33,7 +33,7 @@ function matchCount(xml: string, saved: Array<string | null>, styles: RenderStyl
   if (!pagePr) return 0
   const margin = pagePr.getElementsByTagName("hp:margin")[0] as unknown as Element | undefined
   let PW = num(pagePr, "width", 59528), PH = num(pagePr, "height", 84188)
-  if (pagePr.getAttribute("landscape") === "NARROWLY" && PW < PH) [PW, PH] = [PH, PW]
+  if (pagePr.getAttribute("landscape") === "NARROWLY") [PW, PH] = [PH, PW]
   const gutterTB = pagePr.getAttribute("gutterType") === "TOP_BOTTOM", gutter = num(margin ?? null, "gutter", 0)
   const BODY_W = PW - num(margin ?? null, "left", 8504) - num(margin ?? null, "right", 8504) - (gutterTB ? 0 : gutter)
   const BODY_H = PH - num(margin ?? null, "top", 5668) - num(margin ?? null, "header", 0) - num(margin ?? null, "bottom", 4252) - num(margin ?? null, "footer", 0) - (gutterTB ? gutter : 0)
