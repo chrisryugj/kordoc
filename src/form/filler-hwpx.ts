@@ -40,7 +40,7 @@ import {
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
 import { refreshHwpxPreview } from "../roundtrip/preview-text.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { charPrBook, type CharPrBook } from "../roundtrip/char-pr.js"
+import { charPrBook, recolorRun, shownCharPr, type CharPrBook } from "../roundtrip/char-pr.js"
 import { styleSplice, runOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, type InsertStyle } from "../roundtrip/inline-edit.js"
 
 /** 채우기 결과 */
@@ -271,15 +271,6 @@ export async function fillHwpx(
 
     /** 값 칸 쓰기 (전략 1·2, 나중 쓰기 우선은 v3.0 replaceCellText 와 같다). 앞서 이 칸에 쓴 값은 덮이므로 그 기록을 filled 에서 빼
      *  overwrites 로 옮긴다. 칸 끝 날인·단위와 칸 안 이름표는 두고 값 자리만 바꾼다 (cellValueSlot) */
-    /** 칸에 보이는 첫 글의 글자 모양 id */
-    const shownCharPr = (cell: ScanCell): string | undefined => {
-      for (const p of cell.paragraphs) {
-        if (p.inTextbox) continue
-        const t = p.tRanges.find(r => !r.selfClosing && xml.slice(r.contentStart, r.contentEnd).trim())
-        if (t) return /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p.start, t.contentStart)?.tag ?? "")?.[1]
-      }
-      return undefined
-    }
     const writeCell = (cell: ScanCell, value: string, record: FormField, labelCell?: ScanCell): void => {
       for (const p of cell.paragraphs) {
         const l = ledger.get(p)
@@ -306,7 +297,7 @@ export async function fillHwpx(
         const l0 = led(cell.paragraphs[0])
         l0.fullText = value
         // 빈 칸의 빈 run 에 서식에서 보이지 않던 색(파랑·빨강)이 남은 공개 서식이 있다(별지 268개 중 33개): 값은 이름표 글자 색으로
-        if (lines.length === 0 && labelCell) l0.colorFrom = shownCharPr(labelCell)
+        if (lines.length === 0 && labelCell) l0.colorFrom = shownCharPr(labelCell, xml)
         l0.filledIdx.push(filled.length)
         l0.matchKeys.push(record.key!)
         for (let k = 1; k < cell.paragraphs.length; k++) led(cell.paragraphs[k]).fullText = ""
@@ -737,25 +728,6 @@ export async function fillHwpx(
     unmatched,
     ...(warnings.length > 0 ? { warnings } : {}),
   }
-}
-
-/** 빈 값 칸에 새로 쓴 글의 run 글자 색을 이름표 글자 색(from)으로 — 색만 다른 글자 모양 id 로 run 여는 태그를 바꾼다(splices 에 더하거나,
- *  자기닫힘 빈 run 은 그 태그를 펼치는 splice 를 고친다). 색이 같거나 run 을 못 찾으면 그대로 */
-function recolorRun(para: ScanParagraph, xml: string, from: string, book: CharPrBook, splices: SpliceEdit[]): void {
-  const selfClosed = para.tRanges.length === 0 && para.runInsertPos === undefined ? para.selfCloseRun : undefined
-  const pos = para.tRanges[0]?.contentStart ?? para.runInsertPos
-  const run = selfClosed
-    ? { start: selfClosed.start, tag: xml.slice(selfClosed.start, selfClosed.end) }
-    : pos !== undefined ? runOpenAt(xml, para.start, pos) : undefined
-  const id = run && /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1]
-  const color = book.colorOf(from)
-  if (!run || id === undefined || color === undefined || book.colorOf(id) === color) return
-  const nid = book.recolor(id, color)
-  if (nid === undefined || nid === id) return
-  const swap = (s: string): string => s.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${nid}"`)
-  if (!selfClosed) { splices.push({ start: run.start, end: run.start + run.tag.length, replacement: swap(run.tag) }); return }
-  const sp = splices.find(s => s.start === selfClosed.start)
-  if (sp) sp.replacement = swap(sp.replacement)
 }
 
 /** para.text 좌표(엔티티를 푼 글)의 범위 치환을 원문 범위로 옮긴다. 좌표계가 para.text 와 다르거나(PUA 등) 옮길 수 없으면 null */
