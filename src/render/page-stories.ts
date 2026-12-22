@@ -35,10 +35,10 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
 /** 각주·미주 구분선 */
 export interface NoteRule { page: number; x: number; y: number; length: number; type: string; widthMm: number; color: string }
 /** noteLine 대로 구분선을 rules 에 넣는 함수. 길이 −1 은 기본 5cm(한컴 PDF 실측 14173), 단보다 긴 길이(미주 기본값 14692344)는 단 폭까지다
- *  (rhwp endnote-01 PDF: 본문 왼끝 56.6 ~ 오른끝 538.4) */
+ *  (rhwp endnote-01 PDF: 본문 왼끝 56.6 ~ 오른끝 538.4). 색 none 은 흰 선이다(한컴 PDF 4문서) */
 function noteRuler(line: Element | null, width: number, rules: NoteRule[]): (page: number, x: number, y: number) => void {
-  const type = line?.getAttribute("type") ?? "SOLID", len = num(line, "length", -1)
-  const look = { length: Math.min(len > 0 ? len : 14173, width), type, widthMm: Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12, color: docColor(line?.getAttribute("color"), "#000000")! }
+  const type = line?.getAttribute("type") ?? "SOLID", len = num(line, "length", -1), ink = line?.getAttribute("color")
+  const look = { length: Math.min(len > 0 ? len : 14173, width), type, widthMm: Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12, color: ink === "none" ? "#FFFFFF" : docColor(ink, "#000000")! }
   return (page, x, y) => { if (type !== "NONE") rules.push({ page, x, y, ...look }) }
 }
 
