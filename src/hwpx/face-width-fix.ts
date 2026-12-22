@@ -1,3 +1,5 @@
+import { nameTable } from "../shared/name-table.js"
+
 /**
  * 글꼴별 글자 폭 보정(em×1000) — font-metrics.ts 의 폭표 위에 덮어쓴다. TTF 글꼴은 글꼴 단위 폭 ÷ unitsPerEm 을 반올림하지 않은
  * 소수 그대로 둔다(595.703125 = 610/1024): 한컴은 글자 폭을 4·MulDiv(글꼴 폭, ⌊크기/4⌋, unitsPerEm) 로 재므로 em×1000 정수로 줄이면
@@ -419,13 +421,13 @@ export const FACE_WIDTH_FIX: Record<string, Record<number, number>> = {
 export const FACE_CJK: Record<string, number> = { "배달의민족 도현": 960, "학교안심 포스터 B": 980, "양재튼튼체B": 1024, "KBL 점프체 B TTF": 930, "IM혜민 Bold": 930 }
 
 /** 글꼴의 빈칸(U+0020) 폭(em×1000) — 글자 모양이 글꼴 빈칸을 쓸 때(useFontSpace="1"). 없는 글꼴은 반각 */
-export const FACE_SPACE: Record<string, number> = {
+export const FACE_SPACE: Record<string, number> = nameTable({
   "맑은 고딕": 351.5625, "배달의민족 도현": 320, "한컴 윤고딕 230": 350, "휴먼명조": 500, "HY헤드라인M": 333.0078125, "HY견명조": 333.0078125,
   "HY신명조": 333.0078125, "HYSinMyeongJo-Medium": 333.0078125, "KBL 점프체 B TTF": 200, "KBL 점프체 R TTF": 200, "바탕": 333.0078125,
   "돋움": 333.984375, "굴림": 333.0078125, "함초롬바탕": 300, "함초롬돋움": 300, "한컴돋움": 333.0078125, "Arial": 277.83203125, "Times New Roman": 250,
   "KoPub바탕체 Light": 312, "KoPub바탕체 Medium": 312, "KoPub바탕체 Bold": 312, "KoPubWorld바탕체 Light": 312,
   "KoPub돋움체 Light": 290, "KoPub돋움체 Medium": 290, "KoPub돋움체 Bold": 290, "KoPubWorld돋움체 Light": 290,
-}
+})
 
 /**
  * 한글 2024 이전 판으로 저장된 문서의 글자 폭(em×1000) — 2024 와 다른 것만. 한글 2022 줄 나눔(같은 글자 반복 문단, 크기 1000~1700,

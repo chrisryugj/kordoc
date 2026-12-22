@@ -12,6 +12,7 @@ import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flags
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
 import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
 import type { DiffResult, IRBlock, PatchSkip } from "../types.js"
+import { nameTable } from "../shared/name-table.js"
 
 const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarray>)/g
 
@@ -19,13 +20,13 @@ const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarra
 const OBJECT_RE = /<(?:\w+:)?(?:secPr|ctrl|tbl|pic|container|rect|ellipse|arc|polygon|curve|line|connectLine|textart|ole|equation|chart|video|drawText|switch)\b/
 
 /** 같은 부류로 보는 항목 부호 — 원문자·이응·동그라미는 한 부류, 줄표 계열도 한 부류 */
-const SYMBOL_FAMILY: Record<string, string> = {
+const SYMBOL_FAMILY: Record<string, string> = nameTable({
   "○": "○", "ㅇ": "○", "◦": "○", "❍": "○", "o": "○", "●": "●",
   "-": "-", "–": "-", "―": "-", "—": "-", "－": "-",
   "·": "ㆍ", "ㆍ": "ㆍ", "∙": "ㆍ", "•": "ㆍ",
   "□": "□", "■": "■", "◇": "◇", "◆": "◆", "▣": "▣", "※": "※", "*": "*",
   "▶": "▶", "▷": "▷", "►": "▶", "▸": "▸", "▪": "▪", "✓": "✓", "⇒": "⇒", "↳": "↳",
-}
+})
 
 /**
  * 문단 평문의 항목 부호 부류: "○", "N.", "K)", "①" … 부호가 없으면 "". 헤딩이면 "h2:" 처럼 수준을 앞에 붙인다.

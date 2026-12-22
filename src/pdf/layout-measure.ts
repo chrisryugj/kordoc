@@ -12,6 +12,7 @@ import { hayroOps, hayroFontData } from "./hayro-ops.js"
 import { restoreUnmappedGlyphs, spaceMappedDots } from "./symbol-glyphs.js"
 import { restoreNamedGlyphs } from "./glyph-names.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
+import { nameTable } from "../shared/name-table.js"
 
 // ─── 쪽 표본 ─────────────────────────────────────
 
@@ -67,14 +68,14 @@ const snapPt = (v: number) => Math.round(v * 2) / 2
 // ─── 글꼴 이름 ─────────────────────────────────────
 
 /** 한컴이 PDF 에 적는 영문 글꼴 이름 → 한컴 글꼴 이름 */
-const PDF_FONT_FACES: Record<string, string> = {
+const PDF_FONT_FACES: Record<string, string> = nameTable({
   H2hdrM: "HY헤드라인M", H2gtrE: "HY견고딕", H2gtrM: "HY중고딕", H2mjrE: "HY견명조", H2mjsM: "HY신명조", H2gsrB: "HY그래픽",
   "Haansoft Batang": "한컴바탕", "Haansoft Dotum": "한컴돋움", HCRBatang: "함초롬바탕", HCRDotum: "함초롬돋움",
   HaanYGodic23: "한컴 윤고딕 230", HaanYGodic24: "한컴 윤고딕 240", HaanYGodic25: "한컴 윤고딕 250",
   MalgunGothic: "맑은 고딕", Batang: "바탕", Dotum: "돋움", Gulim: "굴림", GulimChe: "굴림체", Gungsuh: "궁서",
   HYwulM: "HY울릉도M", HanSantteutDotum: "한컴 산뜻돋움",
   "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조",
-}
+})
 /** 한글 이름으로만 실리는 한컴 글꼴 — CP949 이름이 깨진 꼴로 와서 이 목록과 맞춘다 */
 const KOREAN_FACES = ["휴먼명조", "휴먼고딕", "휴먼옛체", "한양신명조", "한양중고딕", "한양견명조", "한양견고딕", "신명 신명조", "신명 중고딕", "양재튼튼체B", "HY울릉도M", "한컴돋움", "한컴바탕", "맑은 고딕", "바탕", "굴림", "돋움", "궁서"]
 

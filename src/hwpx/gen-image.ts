@@ -12,6 +12,7 @@
 
 import { PIC_ID_BASE } from "./geometry.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 1×1 24bit 흰색 BMP (58바이트) — .bmp 참조용 */
 const PLACEHOLDER_BMP = Uint8Array.from([
@@ -31,10 +32,10 @@ const PLACEHOLDER_PNG = Uint8Array.from([
   0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ])
 
-const IMAGE_EXT_MIME: Record<string, string> = {
+const IMAGE_EXT_MIME: Record<string, string> = nameTable({
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
   bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff",
-}
+})
 
 /** 등록된 이미지 파트 — ZIP·manifest 등재용 */
 export interface ImagePart {

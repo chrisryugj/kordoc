@@ -17,6 +17,7 @@ import { MAX_DOC_TEXT } from "../text-budget.js"
 import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
 import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
 import { loadObjects, type OdtFormula } from "./objects.js"
+import { nameTable } from "../shared/name-table.js"
 
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
@@ -127,11 +128,11 @@ const NUM_FORMATS: Record<string, NumFmt> = {
  * "하나, 둘, 셋, ..." 은 고유어 수사, "(ko-x-digital)"·"(ko)" 가 붙은 것은 자리 단위 없이 자리마다 쓴다
  * (LibreOffice 는 10 을 "일영"·"一零" 으로 낸다. 붙지 않은 "일, 이, 삼, ..."·"一, 二, 三, ..." 은 "십"·"十").
  */
-const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = {
+const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = nameTable({
   "하나, 둘, 셋, ...": "nativeKorean",
   "일, 이, 삼, ... (ko-x-digital)": "hangulDigits",
   "一, 二, 三, ... (ko)": "hanjaDigits",
-}
+})
 
 /**
  * style:num-format 값 "甲, 乙, 丙, ..."(천간)·"子, 丑, 寅, ..."(지지). 표(10·12자)를 넘는 번호는

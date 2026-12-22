@@ -10,15 +10,16 @@
 import { OPS, normalizeUnicode } from "./ops.js"
 import type { NormItem, PdfTextItem } from "./text-line.js"
 import { pushAll } from "./large-arrays.js"
+import { nameTable } from "../shared/name-table.js"
 
-const NAMED: Record<string, string> = {
+const NAMED: Record<string, string> = nameTable({
   zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9",
   period: ".", comma: ",", colon: ":", semicolon: ";", hyphen: "-", endash: "–", emdash: "—", space: " ",
   parenleft: "(", parenright: ")", bracketleft: "[", bracketright: "]", slash: "/", ampersand: "&",
   quoteleft: "‘", quoteright: "’", quotedblleft: "“", quotedblright: "”", quotesingle: "'", quotedbl: "\"",
   bullet: "•", openbullet: "◦", whitebullet: "◦",
   question: "?", exclam: "!", percent: "%", dollar: "$", numbersign: "#", asterisk: "*", plus: "+", equal: "=",
-}
+})
 
 /** 글리프 이름 → 글자 (모르는 이름은 undefined) */
 export function glyphNameText(name: string): string | undefined {
@@ -66,9 +67,9 @@ interface OpGlyph { originalCharCode?: number; unicode?: string; width?: number 
  * Symbols 는 라틴-1 이름에 기호를 얹었고(thorn "+", onequarter "=", eth "(", Thorn ")", onehalf "[", C138 "]" — 정답 문맥 대조)
  * "C숫자" 이름은 TeX cmsy 원래 코드(0 −, 1 ·, 2 ×, 6 ±, 24 ∼). Italic 은 cmmi 인코딩이라 0x3A 가 ".", 0x3D 가 "/".
  */
-const TEX_CM_SYMBOL_NAMES: Record<string, string> = {
+const TEX_CM_SYMBOL_NAMES: Record<string, string> = nameTable({
   thorn: "+", onequarter: "=", eth: "(", Thorn: ")", onehalf: "[", C138: "]", C0: "−", C1: "·", C2: "×", C6: "±", C24: "∼",
-}
+})
 const TEX_CM_ITALIC_CODES: Record<number, string> = { 58: ".", 61: "/" }
 const texCmGlyph = (face: string | undefined, code: number, name: string | undefined): string | undefined =>
   !face ? undefined

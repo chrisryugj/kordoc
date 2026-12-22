@@ -24,6 +24,7 @@ import { decodeXstring } from "./xstring.js"
 import { elementChildren, localName } from "../shared/xml.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { percentDecimals, percentText, type PercentDigits } from "./percent-format.js"
+import { nameTable } from "../shared/name-table.js"
 export { percentDecimals, percentText, type PercentDigits }
 
 // ─── 상수 ────────────────────────────────────────────
@@ -96,7 +97,7 @@ function parseXml(text: string, warnings?: ParseWarning[], part = ""): Document 
 
 // ─── 공유 문자열 파싱 ──────────────────────────────────
 
-const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }
+const NAMED: Record<string, string> = nameTable({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })
 const TAG_RE: Record<string, RegExp> = {}
 
 /** xml 에서 이름이 name 인 요소(접두사 무관)마다 [여는 태그 시작, 안쪽 시작, 안쪽 끝, 닫는 태그 끝]. 자기 닫는 요소는 안쪽이 빈 구간.

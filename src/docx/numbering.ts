@@ -11,6 +11,7 @@ import { checkboxGlyph } from "../shared/symbol-fonts.js"
 import {
   digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, cycleTable, repeatTable, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
 } from "../shared/numbering.js"
+import { nameTable } from "../shared/name-table.js"
 
 export interface LevelDef {
   numFmt: string; lvlText: string; start: number
@@ -33,13 +34,13 @@ export interface LevelDef {
 }
 
 /** w:numFmt → 번호 글꼴 (모르는 형식은 아라비아 숫자) */
-const FMT: Record<string, NumFmt> = {
+const FMT: Record<string, NumFmt> = nameTable({
   upperRoman: "romanUpper", lowerRoman: "romanLower", koreanCounting: "hangulNum", ideographDigital: "hanjaNum",
   // ECMA-376 ST_NumberFormat 의 한자로 세는 형식(chineseCounting·japaneseCounting·taiwaneseCounting 류)은 一·十·十一 로 낸다.
   // 100 이상과 ...Thousand 형식은 아래 countingFormat. 라틴·가나다·초성·원 숫자는 아래 글자 표(REPEAT_TABLES·IDEOGRAPH_TABLES)
   chineseCounting: "hanjaNum", chineseCountingThousand: "hanjaNum", japaneseCounting: "hanjaNum",
   taiwaneseCounting: "hanjaNum", taiwaneseCountingThousand: "hanjaNum",
-}
+})
 
 const HANJA_ONES = "零一二三四五六七八九"
 
@@ -73,31 +74,31 @@ function countingFormat(n: number, numFmt: string): string | undefined {
 // ideographTraditional = 천간(甲乙丙…), ideographZodiac = 지지(子丑寅…), ideographEnclosedCircle = U+3220~U+3229(㈠~㈩, 예시 ㈩, 11),
 // decimalEnclosedCircle = U+2460~U+2473(①~⑳, 예시 ⑳, 21). decimalEnclosedCircleChinese 는 명세에서 decimalEnclosedCircle 과 같다
 const CIRCLED_DIGITS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
-const IDEOGRAPH_TABLES: Record<string, string> = {
+const IDEOGRAPH_TABLES: Record<string, string> = nameTable({
   ideographTraditional: GAPEUL_HANJA,
   ideographZodiac: ZODIAC_HANJA,
   ideographEnclosedCircle: "㈠㈡㈢㈣㈤㈥㈦㈧㈨㈩",
   decimalEnclosedCircle: CIRCLED_DIGITS,
   decimalEnclosedCircleChinese: CIRCLED_DIGITS,
-}
+})
 
 // 표를 다 쓸 때마다 같은 글자를 하나씩 더 겹쳐 쓰는 형식(명세 예시 Z, AA, BB · 하, 가가, 나나 · ｦ, ﾝ, ｱｱ, ｲｲ).
 // aiueoFullWidth 의 명세 글자 목록에는 ヰ(U+30F0)·ヱ(U+30F1)까지 48자가 있지만 설명은 "1~46 자리, 46 을 넘으면 처음부터"라
 // 반각 aiueo(46자)와 같이 둘을 뺀 46자를 쓴다
-const REPEAT_TABLES: Record<string, string> = {
+const REPEAT_TABLES: Record<string, string> = nameTable({
   upperLetter: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
   lowerLetter: "abcdefghijklmnopqrstuvwxyz",
   ganada: "가나다라마바사아자차카타파하",
   chosung: "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ",
   aiueo: "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ",
   aiueoFullWidth: "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン",
-}
+})
 
 // iroha(ｲﾛﾊ…)·irohaFullWidth(イロハ…)는 48자를 다 쓰면 처음 글자로 돌아간다(명세: 48 을 빼고 남은 값의 글자, 예시 ｽ, ﾝ, ｲ, ﾛ)
-const CYCLE_TABLES: Record<string, string> = {
+const CYCLE_TABLES: Record<string, string> = nameTable({
   iroha: "ｲﾛﾊﾆﾎﾍﾄﾁﾘﾇﾙｦﾜｶﾖﾀﾚｿﾂﾈﾅﾗﾑｳヰﾉｵｸﾔﾏｹﾌｺｴﾃｱｻｷﾕﾒﾐｼヱﾋﾓｾｽﾝ",
   irohaFullWidth: "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン",
-}
+})
 
 function format(n: number, numFmt: string): string {
   const table = IDEOGRAPH_TABLES[numFmt]

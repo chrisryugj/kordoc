@@ -4,6 +4,7 @@
  */
 
 import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
 export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean }
@@ -172,7 +173,7 @@ export const DEFAULT_CHAR: RenderCharStyle = { height: 1000, bold: false, italic
 // 최소한 획 계열(바탕↔돋움)은 원본과 일치시킨다 — 공문서 제목 고딕이 바탕체로 나오던 회귀 해소.
 
 /** 자주 쓰는 글꼴의 별칭 스택 (한글명↔영문 시스템명 병기 — 뷰어 OS별 등록명 차이 흡수) */
-const FONT_ALIASES: Record<string, string> = {
+const FONT_ALIASES: Record<string, string> = nameTable({
   "함초롬바탕": "'HCR Batang','함초롬바탕','한컴바탕'",
   // 한컴바탕·한컴돋움은 함초롬과 다른 글꼴이다(한컴 PDF 에 Haansoft-Dotum 으로 박히고, 「」가 1em 이라 함초롬 0.5em 으로 그리면 간격이 줄었다).
   // 제 글꼴을 먼저, 없으면 함초롬
@@ -192,7 +193,7 @@ const FONT_ALIASES: Record<string, string> = {
   "나눔고딕": "'NanumGothic','나눔고딕'",
   "나눔명조": "'NanumMyeongjo','나눔명조'",
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
-}
+})
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
 function isSerifFace(face: string): boolean {

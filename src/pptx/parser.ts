@@ -33,6 +33,7 @@ import { checkboxGlyph } from "../shared/symbol-fonts.js"
 import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget } from "../text-budget.js"
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
+import { nameTable } from "../shared/name-table.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -55,11 +56,11 @@ const REL_NOTES = "/notesSlide"
 const REL_IMAGE = "/image"
 const SLIDE_PART_RE = /^ppt\/slides\/slide(\d+)\.xml$/
 
-const IMAGE_MIME: Record<string, string> = {
+const IMAGE_MIME: Record<string, string> = nameTable({
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
   gif: "image/gif", bmp: "image/bmp", wmf: "image/wmf", emf: "image/emf",
   tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml",
-}
+})
 
 // ─── XML 헬퍼 ──────────────────────────────────────────
 
