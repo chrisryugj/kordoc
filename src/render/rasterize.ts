@@ -6,6 +6,7 @@ import { prepareRasterFonts } from "./raster-fonts.js"
 import { flushHeifCache, toBuffer, type SharpCache } from "../image/webp.js"
 import { SLOT, type ImageFile, type RasterPage } from "./page-images.js"
 import { rasterImages, type SvgImageCache } from "./raster-images.js"
+import { HFT } from "./hft-symbols.js"
 
 export interface RasterizeOptions {
   /** 출력 최대 폭 px (기본 1400) */
@@ -177,13 +178,14 @@ async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: 
 
 // ─── 합성 진하게 ────────────────────
 
-/** 굵은 글꼴 파일이 없는 한컴 글꼴(font-family 첫 이름): HY 계열·휴먼 계열·한컴돋움·한컴바탕 */
-const NO_BOLD_FACE = /^(HY|휴먼|Haansoft (Dotum|Batang)$|한컴(돋움|바탕)$)/
+/** 굵은 글꼴 파일이 없는 글꼴(font-family 첫 이름): HY 계열·휴먼 계열·한컴돋움·한컴바탕, 바탕·돋움·굴림·궁서와 그 고정폭 */
+const NO_BOLD_FACE = /^(HY|휴먼|Haansoft (Dotum|Batang)$|한컴(돋움|바탕)$|(Batang|Dotum|Gulim|Gungsuh)(Che)?$|New Gulim$)/
 const TEXT_OPEN = /<text\b([^>]*)>/g
 
 /**
  * 굵은 글꼴 파일이 없는 글꼴의 진하게를 한컴처럼 그린다: 글을 채운 뒤 같은 색 테두리를 글자 크기 2.5% 두께로 긋는다
- * (한컴 PDF 의 진하게 글이 모두 채움+테두리(2 Tr), 선 두께 = 크기 × 0.025: HY헤드라인M 17·20·25pt, 한컴돋움 12·15pt, HY견고딕 17pt 같은 비율).
+ * (한컴 PDF 의 진하게 글이 모두 채움+테두리(2 Tr), 선 두께 = 크기 × 0.025: HY헤드라인M 17·20·25pt, 한컴돋움 12·15pt, HY견고딕 17pt 같은 비율.
+ * 돋움체 22문서·바탕 8·돋움 7·굴림 2·바탕체 2문서도 같다). HFT 글꼴의 진하게는 가로획·세로획이 똑같이 크기 2% 만큼 두껍다(한양신명조·한양중고딕 7문서 16자).
  * librsvg 의 font-weight 합성 진하게(fontconfig embolden)는 그 1.7배쯤 두꺼워 제목 글자가 뭉쳤다
  */
 export function strokeSyntheticBold(svg: string): string {
@@ -191,10 +193,10 @@ export function strokeSyntheticBold(svg: string): string {
   return svg.replace(TEXT_OPEN, (m, attrs: string) => {
     if (!attrs.includes('font-weight="bold"')) return m
     const face = attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, "")
-    const size = Number(attrOf(attrs, "font-size"))
-    if (!face || !NO_BOLD_FACE.test(face) || !(size > 0) || attrOf(attrs, "stroke") !== undefined) return m
+    const size = Number(attrOf(attrs, "font-size")), grow = !face ? 0 : NO_BOLD_FACE.test(face) ? 0.025 : HFT.test(face) ? 0.02 : 0
+    if (!grow || !(size > 0) || attrOf(attrs, "stroke") !== undefined) return m
     const color = attrOf(attrs, "fill") ?? "#000000"
-    return `<text${dropAttr(attrs, "font-weight")} stroke="${color}" stroke-width="${svgNum(size * 0.025)}">`
+    return `<text${dropAttr(attrs, "font-weight")} stroke="${color}" stroke-width="${svgNum(size * grow)}">`
   })
 }
 

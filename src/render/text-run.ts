@@ -209,9 +209,10 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
     // 간격만 맞추는 글은 letter-spacing 없이 끝 글자의 끝까지를 적는다. 브라우저는 남는 폭을 글자 사이(n − 1)에 똑같이 나누는데, 끝 글자 뒤의
     // letter-spacing 을 Chromium 은 글 폭에 넣고 WebKit 은 빼서 배분 정렬 칸의 끝 글자가 한쪽에서 그 몫만큼 밀렸다
     attrs.push(`textLength="${pt(glyphs ? len : (len - each) / back)}"`, `lengthAdjust="${glyphs ? "spacingAndGlyphs" : "spacing"}"`)
-    // data-gap: 그 가운데 줄 맞춤이 글자마다 똑같이 더한 몫. 자간은 글자 폭에 비례하므로 래스터(fitTextLength)가 둘을 나눠 놓는다
-    const add = (glyphs ? each : sp.charAdd) / back
-    if (Math.abs(add) >= 0.5) attrs.push(`${glyphs ? "letter-spacing" : "data-gap"}="${pt(add)}"`)
+    // data-gap: 그 가운데 줄 맞춤과 진하게 HFT 의 획 넓힘이 글자마다 똑같이 더한 몫. 자간은 글자 폭에 비례하므로 래스터(fitTextLength)가 둘을 나눠 놓는다
+    const even = sp.charAdd / back + wide
+    if (glyphs && Math.abs(each / back) >= 0.5) attrs.push(`letter-spacing="${pt(each / back)}"`)
+    if (Math.abs(even) >= 0.5) attrs.push(`data-gap="${pt(even)}"`)
     // 조판의 빈칸은 대개 0.5em 인데 글꼴 파일의 빈칸은 0.25~0.35em 이다. 그 차이를 빈칸에 적지 않으면 브라우저가 글자 사이마다 나눠 벌린다
     const ws = gap ? (gap.w + sp.spaceAdd - each) / back - fontBlankEm(firstFamily(family)) * em : 0
     if (Math.abs(ws) >= 0.5) attrs.push(`word-spacing="${pt(ws)}"`)

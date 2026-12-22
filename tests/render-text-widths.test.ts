@@ -126,6 +126,20 @@ describe("render: 빈칸 폭", () => {
     for (const xs of [rasterXs(p, st, sp), browserXs(p, st, sp)]) xs.forEach((x, i) => near(x, want[i], 0.06, `${i}`))
     assert.match(attrsOf(p, st, sp), /transform="matrix\(0\.8 0 0 1 10 50\)"/)
   })
+  it("진하게 HFT 글자의 넓힌 몫(0.05em)은 글자마다 같다. 래스터가 폭에 비례해 나눠 좁은 괄호·쉼표가 0.04em 까지 밀렸다", () => {
+    for (const face of ["한양신명조", "한양중고딕", "신명 태고딕"]) for (const more of [{}, { ratio: 90 }, { spacing: -5 }]) {
+      const st = style(face, { bold: true, hft: true, ...more }), [p] = textParts("(가), 나[다].라", st)
+      let at = 10
+      const want = [...p.text].map(ch => { const x = at; at += drawnWidth(ch, st).w / 100; return x })
+      // 자간은 래스터가 글자 폭에 비례해, 브라우저는 똑같이 나눠 둘이 조금 다르다
+      for (const [who, xs] of [["래스터", rasterXs(p, st)], ["브라우저", browserXs(p, st)]] as const) xs.forEach((x, i) => near(x, want[i], more.spacing && who === "브라우저" ? 0.4 : 0.08, `${face} ${JSON.stringify(more)} ${who} ${i}번째 "${p.text[i]}"`))
+    }
+  })
+  it("굵은 모양이 따로 있는 HCI 글꼴에는 글자마다 더한 몫이 없다", () => {
+    const st = style("HCI Poppy", { bold: true, hft: true }), [p] = textParts("xvr {x}", st)
+    assert.ok((p.odd ?? 0) < -50, `굵은 폭이 보통 폭보다 좁은 글자들: ${p.odd}`)
+    assert.doesNotMatch(attrsOf(p, st), /data-gap/)
+  })
   it("글에 그대로 든 U+00A0 은 따로 놓는다. 브라우저는 word-spacing 을 여기에도 더하는데 한컴은 늘이지 않는다", () => {
     const st = style("바탕"), parts = textParts("가\u00a0나 다", st, spread)
     assert.deepEqual(parts.map(p => p.text), ["가", "\u00a0", "나 다"])
