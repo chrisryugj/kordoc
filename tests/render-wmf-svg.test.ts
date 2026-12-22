@@ -5,7 +5,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { wmfToSvg, isWmf, newWmfBudget } from "../src/render/wmf-svg.js"
-import { imageDataUri } from "../src/render/svg-content.js"
+import { drawableImage } from "../src/render/page-images.js"
 
 /** 레코드 하나: 크기(word) + 함수 번호 + 인자(int16 들, 또는 바이트) */
 function rec(fn: number, args: number[] | Uint8Array): Uint8Array {
@@ -53,8 +53,10 @@ describe("render: 벡터 WMF → SVG", () => {
     assert.match(svg, /<rect x="20" y="10" width="100" height="4" fill="#0000ff"\/>/)
   })
 
-  it("그림 data URI 는 WMF 를 SVG 로 바꿔 싣는다", () => {
-    assert.match(imageDataUri({ bytes: data, mime: "image/wmf" } as Parameters<typeof imageDataUri>[0]), /^data:image\/svg\+xml;base64,/)
+  it("쪽에 싣는 그림 파일은 WMF 를 SVG 로 바꾼 것이다", () => {
+    const { bytes, mime } = drawableImage({ bytes: data, mime: "image/wmf" })
+    assert.equal(mime, "image/svg+xml")
+    assert.match(Buffer.from(bytes).toString("utf8"), /viewBox="0 0 1000 500"/)
   })
 })
 

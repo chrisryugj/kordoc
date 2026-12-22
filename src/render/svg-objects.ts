@@ -4,7 +4,6 @@
  */
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
-import { probeImageSize } from "../hwpx/gen-image.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
 import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone } from "./para-model.js"
@@ -12,7 +11,7 @@ import { cellLineBoxes, planTableRows, repeatHeaderRows, spanPartStarts, vertpos
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
 import { linePushedBy } from "./object-anchor.js"
-import { wmfClipSpace } from "./wmf-svg.js"
+import { imageClipSpace } from "./image-clip.js"
 import { imageLookAttrs, imageSymbol } from "./fill-paint.js"
 import { pictureEffects } from "./pic-effects.js"
 import { pictureBorder } from "./shape-draw.js"
@@ -307,25 +306,24 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
     return
   }
   ctx.stats.images++
+  const on = pageNo(ctx), placed = (loaded.placed ??= new Map())
+  placed.set(on, (placed.get(on) ?? 0) + 1)
   // imgClip 좌표계는 imgDim(이미지 내용 상자) 기준이다 — orgSz(최초 삽입 크기)가 아니다.
   // 실측(데모 코퍼스 pic 267개): clip==dim 254개(크롭 없음)·실제 크롭 8개 모두 dim 기준.
   // orgSz 로 비교하면 리사이즈된 로고(dim<org)가 좌상단 코너로 잘못 잘려 로고가 깨진다.
   const clip = findChildByLocalName(pic, "imgClip")
   const imgDim = findChildByLocalName(pic, "imgDim")
   const orgSz = findChildByLocalName(pic, "orgSz")
-  const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight"), noDim = !(dimW > 0 && dimH > 0)
+  const dimW = num(imgDim, "dimwidth"), dimH = num(imgDim, "dimheight")
   // 오른쪽·아래가 왼쪽·위보다 앞선 상자는 한컴도 무시하고 온 그림을 그린다(rhwp 156564340·156638890: left 0·right 304·top 6240·bottom 2619)
   const cl = num(clip, "left"), ct = num(clip, "top"), cr = num(clip, "right"), cb = num(clip, "bottom")
-  // 참조(전체 내용) 공간: imgDim 우선, 없으면 WMF 는 자르기 상자로 고른 공간(wmfClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
-  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 화소 그림은 화소 × 75(imgDim 없는 HWPX 그림 523개 가운데 502개가 그 전체, 21개가 그 안의
-  // 자르기), 그 밖은 orgSz 폴백. 화소 공간은 한 화소까지의 차를 자르기로 보지 않는다
-  const wmfSpace = noDim && clip ? wmfClipSpace(loaded.bytes, cr, cb) : null
-  const px = noDim && clip && !wmfSpace ? probeImageSize(loaded.bytes) : null, byPixel = px != null && cr <= px.w * 75 + 75 && cb <= px.h * 75 + 75
-  const refW = wmfSpace ? wmfSpace[0] : byPixel ? px.w * 75 : dimW > 0 ? dimW : num(orgSz, "width")
-  const refH = wmfSpace ? wmfSpace[1] : byPixel ? px.h * 75 : dimH > 0 ? dimH : num(orgSz, "height")
-  const slack = byPixel ? 75 : 0
+  // 참조(전체 내용) 공간: imgDim 우선, 없으면 그림의 제 크기(imageClipSpace — orgSz 로 보면 hwpspec 표본 내용 38700 × 5400 에
+  // 15000 × 15000 상자가 왼쪽 일부만 늘여 그렸다), 그것도 모르면 orgSz 폴백
+  const ownSpace = !(dimW > 0 && dimH > 0) && clip ? imageClipSpace(loaded, cr, cb) : null
+  const refW = ownSpace ? ownSpace[0] : dimW > 0 ? dimW : num(orgSz, "width")
+  const refH = ownSpace ? ownSpace[1] : dimH > 0 ? dimH : num(orgSz, "height")
   const cropped =
-    refW > 0 && refH > 0 && clip != null && (cl > slack || ct > slack || cr < refW - slack || cb < refH - slack) && cr > cl && cb > ct
+    refW > 0 && refH > 0 && clip != null && (cl > 0 || ct > 0 || cr < refW || cb < refH) && cr > cl && cb > ct
   const box = { x, y, w, h }, fx = pictureEffects(pic, box, ctx.paint)
   if (fx.under) emit(ctx, fx.under)
   const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint) + fx.attrs

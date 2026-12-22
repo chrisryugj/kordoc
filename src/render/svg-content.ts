@@ -25,8 +25,8 @@ import { tabLeader } from "./tab-leader.js"
 import { drawParaBorder } from "./para-border.js"
 import { boxFillSvg, type PaintHost } from "./fill-paint.js"
 import type { RenderProbe } from "./page-probe.js"
-import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
-import { wmfBitmap } from "../image/wmf.js"
+import type { WmfBudget } from "./wmf-svg.js"
+import type { PackedImage } from "../image/packed.js"
 
 export function escapeXml(s: string): string {
   // XML 1.0 에 쓸 수 없는 글자를 지운다: C0 제어문자(탭 0x09·개행 0x0A·CR 0x0D는 유지), U+FFFE·U+FFFF, 짝 없는 대리 쌍.
@@ -73,7 +73,7 @@ export interface Ctx {
   styles: RenderStyles
   images: Map<string, RenderImage>
   /** defs(칸 잘라 내기·그라데이션·그림 심볼·그림 채움). 그림은 심볼 하나로 두고 본문은 <use> 참조 (occurrence당 재emit 금지).
-   *  그림 항목은 원본 바이트만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
+   *  그림 항목은 압축된 그림만 들고 data URI 는 쪽 SVG 를 조립할 때 만든다(svgDefText) */
   defs: SvgDef[]
   /** 채움(그러데이션·무늬·그림)이 defs 를 더하는 자리(fill-paint.ts) */
   paint: PaintHost
@@ -119,8 +119,15 @@ export interface PageNumDecl { el: Element; page: number; prId: string | null }
 /** story: 머리말·꼬리말의 떠 있는 개체 */
 export interface PaintJob { page: number; layer: number; z: number; draw: () => void; body?: boolean; story?: boolean }
 
-/** 그림 원본(바이트·MIME). 조판 장면은 이것만 든다: data URI(base64 로 1.33배)는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 만든다. wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한 */
-export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; orgW?: number; orgH?: number; wmf?: WmfBudget }
+/**
+ * 문서 그림 하나. 조판 장면은 압축된 채로 든다: 바이트는 쪽 SVG 를 조립할 때 그 쪽이 쓰는 그림만 풀어 싣고 놓는다(page-images.ts).
+ * name 은 파트 이름(경고 글), placed 는 문서 쪽 번호마다 놓인 수, wmf 는 문서 그림이 함께 쓰는 WMF 변환 상한, px·wmfSize 는 한 번 구한 화소 크기와
+ * WMF 제 크기(image-clip.ts)
+ */
+export interface RenderImage extends PackedImage {
+  name: string; mime: string; symId?: string; placed?: Map<number, number>; wmf: WmfBudget
+  px?: { w: number; h: number } | null; wmfSize?: { v?: [number, number] }
+}
 
 /**
  * 그림을 싣는 defs 항목(그림 심볼): 조립할 때 head + data URI + tail 로 푼다.
@@ -128,29 +135,6 @@ export interface RenderImage { bytes: Uint8Array; mime: string; symId?: string; 
  */
 export interface ImageDef { head: string; image: RenderImage; tail: string; symbol: string }
 export type SvgDef = string | ImageDef
-
-/** 그림 원본 → data URI(MIME 은 고정 낱말, base64 는 XML 에 그대로 쓸 수 있는 글자뿐) */
-export function imageDataUri(img: RenderImage): string {
-  const b = img.bytes
-  // WMF 는 브라우저·래스터가 못 그린다 — 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
-  if (isWmf(b)) {
-    let conv = wmfUriMemo.get(img)
-    if (conv === undefined) {
-      const bmp = wmfBitmap(b), svg = bmp ? null : wmfToSvg(b, img.wmf)
-      conv = bmp ? `data:image/bmp;base64,${Buffer.from(bmp).toString("base64")}` : svg ? `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}` : null
-      wmfUriMemo.set(img, conv)
-    }
-    if (conv) return conv
-  }
-  return `data:${img.mime};base64,${Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64")}`
-}
-/** WMF 그림을 바꾼 data URI(바꾸지 못하면 null) — 쪽마다 다시 바꾸지 않는다 */
-const wmfUriMemo = new WeakMap<RenderImage, string | null>()
-
-/** defs 항목 → SVG 글. 그림 항목은 여기서 data URI 를 만든다(uri 를 주면 그 글) */
-export function svgDefText(d: SvgDef, uri?: (img: RenderImage) => string): string {
-  return typeof d === "string" ? d : d.head + (uri ?? imageDataUri)(d.image) + d.tail
-}
 
 export const pt = (u: number): string => String(Math.round(u) / 100)
 /** HWPUNIT → pt (소수 둘째 자리) */

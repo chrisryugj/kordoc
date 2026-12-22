@@ -9,7 +9,8 @@ import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"
 import JSZip from "jszip"
 import { markdownToHwpx, renderDocument } from "../src/index.js"
-import { rasterSvgImages } from "../src/render/rasterize.js"
+import { loadSharp } from "../src/render/rasterize.js"
+import { rasterSvgImages, type SvgImageCache } from "../src/render/raster-images.js"
 import { budget } from "./time-budget.js"
 
 function png1(): Buffer {
@@ -59,27 +60,25 @@ test("같은 SVG 그림이 여러 쪽에 있어도 한 번만 그린다(경고�
 })
 
 test("rasterSvgImages: SVG 그림(MIME 이 달라도 바이트가 XML)은 PNG 로, 다른 그림은 그대로, 같은 그림은 cache 로 한 번", async () => {
-  const svg64 = Buffer.from(useSvg(1)).toString("base64")
-  const png64 = png1().toString("base64")
-  const page = `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,${svg64}"/><image href="data:image/jpeg;base64,${svg64}"/><image href="data:image/png;base64,${png64}"/></svg>`
-  const cache = new Map<string, string>()
-  const warnings: string[] = []
-  const out = await rasterSvgImages(page, cache, warnings)
+  const svg = Buffer.from(useSvg(1)), png = png1()
+  const images = [{ mime: "image/svg+xml", bytes: svg }, { mime: "image/jpeg", bytes: svg }, { mime: "image/png", bytes: png }]
+  const cache: SvgImageCache = new Map()
+  const warnings: string[] = [], sharp = await loadSharp()
+  const out = await rasterSvgImages(sharp, images, cache, warnings)
   assert.equal(cache.size, 1)
   assert.equal(warnings.length, 0)
-  assert.equal(out.match(/data:image\/png;base64,/g)!.length, 3)
-  assert.ok(!out.includes(svg64))
-  assert.ok(out.includes(png64))
-  cache.set(svg64, "data:image/png;base64,QUJD")
-  assert.ok((await rasterSvgImages(page, cache)).includes("QUJD"), "cache 에 있으면 다시 그리지 않는다")
+  assert.deepEqual(out.map(i => i?.mime), ["image/png", "image/png", "image/png"])
+  assert.ok(out.every(i => i!.bytes[0] === 0x89 && i!.bytes[1] === 0x50))
+  assert.equal(out[2]!.bytes, png)
+  const made = { mime: "image/png", bytes: Buffer.from("ABC") }
+  cache.set([...cache.keys()][0], made)
+  assert.equal((await rasterSvgImages(sharp, images, cache, []))[0], made, "cache 에 있으면 다시 그리지 않는다")
   // 그림 없는 쪽은 그대로
-  assert.equal(await rasterSvgImages("<svg/>", cache), "<svg/>")
+  assert.deepEqual(await rasterSvgImages(sharp, [], cache, []), [])
 })
 
-test("못 그리는 SVG 그림은 href 를 비운다", async () => {
-  const bad = Buffer.from(useSvg(7)).toString("base64")
+test("못 그리는 SVG 그림은 뺀다", async () => {
   const warnings: string[] = []
-  const out = await rasterSvgImages(`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,${bad}"/></svg>`, new Map(), warnings)
-  assert.equal(out, `<svg xmlns="http://www.w3.org/2000/svg"><image href=""/></svg>`)
+  assert.deepEqual(await rasterSvgImages(await loadSharp(), [{ mime: "image/svg+xml", bytes: Buffer.from(useSvg(7)) }], new Map(), warnings), [null])
   assert.equal(warnings.length, 1)
 })

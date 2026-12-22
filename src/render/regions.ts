@@ -6,8 +6,9 @@
 
 import { KordocError } from "../utils.js"
 import type { PageBBox, RenderObjectType, RenderRegion } from "./scene.js"
-import { renderDocumentToScene, type RenderInput, type SceneRenderOptions } from "./document.js"
+import { layoutPages, type RenderInput, type SceneRenderOptions } from "./document.js"
 import { loadSharp, rasterizePageSvg, type RasterFormat } from "./rasterize.js"
+import type { SvgImageCache } from "./raster-images.js"
 
 export interface ExtractRegionOptions extends Pick<SceneRenderOptions, "pages" | "reflow" | "reflowMode"> {
   /** 기본 전 유형 */
@@ -53,21 +54,22 @@ export function cropRect(bbox: PageBBox, scale: number, pageWidthPx: number, pag
 
 /** 렌더러가 아는 개체(표·이미지·문단·도형)를 페이지 이미지에서 잘라낸다. 페이지당 래스터 1회 */
 export async function extractRenderedRegions(input: RenderInput, options: ExtractRegionOptions = {}): Promise<RegionAsset[]> {
-  const { scene, pageSvgs } = await renderDocumentToScene(input, { pages: options.pages, reflow: options.reflow, reflowMode: options.reflowMode })
+  const { r: { scene, rasterPage }, pages } = await layoutPages(input, { pages: options.pages, reflow: options.reflow, reflowMode: options.reflowMode })
   const types = options.types ? new Set(options.types) : null
   const format = options.format ?? "png"
   const wanted = scene.regions.filter(r => (!types || types.has(r.type)) && (!options.filter || options.filter(r)))
   const byPage = new Map<number, Array<{ region: RenderRegion; bbox: PageBBox }>>()
-  for (const r of wanted) for (const b of r.regions) if (pageSvgs.has(b.page)) (byPage.get(b.page) ?? byPage.set(b.page, []).get(b.page)!).push({ region: r, bbox: b })
+  const chosen = new Set(pages)
+  for (const r of wanted) for (const b of r.regions) if (chosen.has(b.page)) (byPage.get(b.page) ?? byPage.set(b.page, []).get(b.page)!).push({ region: r, bbox: b })
   if (byPage.size === 0) return []
   const sharp = await loadSharp()
   const out: RegionAsset[] = []
   // 쪽 안 SVG 그림은 문서에 한 번 미리 래스터한다(시간 상한에 걸린 그림은 빼고 그린다)
-  const svgImages = new Map<string, string>()
+  const svgImages: SvgImageCache = new Map()
   for (const [page, items] of [...byPage.entries()].sort((a, b) => a[0] - b[0])) {
     const meta = scene.pages.find(p => p.page === page)
     if (!meta) throw new KordocError(`페이지 ${page} 메타 없음`)
-    const raster = await rasterizePageSvg(pageSvgs.get(page)!, meta.width, meta.height, { format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
+    const raster = await rasterizePageSvg(rasterPage(page)!, meta.width, meta.height, { format, maxWidthPx: options.maxWidthPx, quality: options.quality, svgImages })
     for (const { region, bbox } of items) {
       const rect = cropRect(bbox, raster.scale, raster.widthPx, raster.heightPx, options.paddingPt ?? 0)
       const pipeline = sharp(raster.data).extract(rect)

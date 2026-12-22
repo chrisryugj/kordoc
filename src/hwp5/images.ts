@@ -6,12 +6,12 @@
  *   블록 트리(셀 내부 blocks 포함)의 image 블록과 매칭해 ExtractedImage로 변환한다.
  */
 
-import { createInflate, createInflateRaw, inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
-import type { Transform } from "stream"
+import { inflateRawSync, inflateSync, constants as zlibConstants } from "zlib"
 import { decompressStream, isOutputLimitError, MAX_DECOMPRESS_SIZE } from "./record.js"
 import { CfbReadLimitError, type LenientCfbContainer } from "./cfb-lenient.js"
 import type { ExtractedImage, IRBlock, ParseWarning } from "../types.js"
 import { pushCapped } from "../shared/warning-cap.js"
+import { inflatedFront, inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
 
 /** CFB FileIndex 엔트리 (cfb 모듈 호환 최소 형태) */
 export interface BinCfbEntry { name?: string; content?: Buffer | Uint8Array }
@@ -99,78 +99,56 @@ const BIN_RAW = Symbol("hwp5BinRaw")
 function lazyBin(raw: Buffer, name: string, budget: BinBudget, release?: () => void): { data: Buffer; name: string } {
   let data: Buffer | undefined
   let src: Buffer | undefined = raw
-  /** BIN_UPTO 가 상한을 넘었다고 센 풀린 크기(누적 예산에 이미 더했다) */
-  let over: number | undefined
-  const keep = (d: Buffer): Buffer => {
-    data = d
-    if (release) {
-      src = undefined
-      delete (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]
-      release()
-    }
-    return d
-  }
   const bin = {
     name,
     get data(): Buffer {
       if (data !== undefined) return data
-      if (over !== undefined) { budget.used -= over; over = undefined }
-      return keep(normalizeBinPayload(src!, budget, name))
-    },
-    /** data 와 같되 풀린 크기가 max 를 넘으면 바이트를 쥐지 않고 그 크기만 낸다(그림 한 장 상한에 걸릴 그림을 다 풀어 들지 않게) */
-    async [BIN_UPTO](max: number): Promise<Buffer | number> {
-      if (over !== undefined) return over
-      if (data !== undefined || detectImageMime(src!)) return bin.data
-      const left = MAX_BIN_TOTAL - budget.used
-      const cap = Math.min(MAX_DECOMPRESS_SIZE, left)
-      // 누적·항목 상한이 더 좁으면 종전 길(normalizeBinPayload)이 원본을 낸다. 풀 수 없거나 항목 상한을 넘어도 종전 길로
-      if (left <= 0 || max >= cap) return bin.data
-      const r = await inflateUpTo(src!, max, cap)
-      if (r === undefined) return bin.data
-      budget.used += typeof r === "number" ? r : r.length
-      if (typeof r === "number") return (over = r)
-      return keep(r.length > 0 ? r : src!)
+      data = normalizeBinPayload(src!, budget, name)
+      if (release) {
+        src = undefined
+        delete (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]
+        release()
+      }
+      return data
     },
     [BIN_RAW]: raw,
   }
   return bin as { data: Buffer; name: string }
 }
 
-const BIN_UPTO = Symbol("hwp5BinUpTo")
-
-/** 늦게 푸는 BinData 항목을 max 바이트까지만 쥐고 푼다: 넘으면 풀린 크기(number). 늦게 푸는 항목이 아니면 data */
-export function binDataUpTo(bin: { data: Buffer; name: string }, max: number): Promise<Buffer | number> {
-  const upTo = (bin as { [BIN_UPTO]?: (max: number) => Promise<Buffer | number> })[BIN_UPTO]
-  return upTo ? upTo(max) : Promise.resolve(bin.data)
-}
+const packedBins = new WeakMap<object, PackedImage>()
 
 /**
- * decompressStream(data, cap) 과 같은 바이트를 풀되 max 바이트까지만 모은다: 넘으면 모은 조각을 버리고 풀린 크기만 센다(number).
- * cap 을 넘거나 풀 수 없으면 undefined
+ * BinData 항목을 압축된 채로 든 그림으로(렌더용): 누적 해제 상한(MAX_BIN_TOTAL)을 쓰지 않고, 한 장·한 번에 푸는 양은 읽는 쪽이 묶는다.
+ * 눌리지 않은 그림과 풀리지 않는 항목은 원본이 곧 그림이다(normalizeBinPayload 와 같다). 같은 항목에는 늘 같은 객체를 준다
  */
-async function inflateUpTo(data: Buffer, max: number, cap: number): Promise<Buffer | number | undefined> {
-  const run = (z: Transform) => new Promise<Buffer | number | undefined | "error">(resolve => {
-    let chunks: Buffer[] = []
-    let n = 0
-    z.on("data", (c: Buffer) => {
-      n += c.length
-      if (n > cap) { resolve(undefined); z.destroy(); return }
-      if (n <= max) chunks.push(c)
-      else chunks = []
-    })
-    z.on("error", () => resolve("error"))
-    z.on("end", () => resolve(n > max ? n : Buffer.concat(chunks, n)))
-    z.end(data)
-  })
-  // 조각은 크게(1MB): 기본 16KB 조각이면 72MB 그림 하나에 조각 4,600개
-  const chunkSize = 1 << 20
-  // decompressStream 과 같은 차례: zlib 머리면 zlib 으로, 상한 초과가 아닌 실패면 raw deflate 로
-  if (data.length >= 2 && data[0] === 0x78) {
-    const r = await run(createInflate({ chunkSize }))
-    if (r !== "error") return r
+export function packedBin(bin: { data: Buffer; name: string }): PackedImage {
+  let img = packedBins.get(bin)
+  if (!img) packedBins.set(bin, img = packBin(bin))
+  return img
+}
+
+function packBin(bin: { data: Buffer; name: string }): PackedImage {
+  const raw = (bin as { [BIN_RAW]?: Buffer })[BIN_RAW]
+  if (!raw || detectImageMime(raw)) return plainImage(raw ?? bin.data)
+  const inflate = raw[0] === 0x78 && inflatedHead(raw, inflateSync).length ? inflateSync : inflateRawSync, head = inflatedHead(raw, inflate)
+  if (!head.length) return plainImage(raw)
+  // 풀린 크기는 BMP 머리에만 적혀 있다. 그 크기로 버퍼를 한 번에 잡는다(기본 16KB 조각이면 72MB 그림이 조각과 이은 것 두 벌)
+  const bmpSize = head.length >= 6 && head[0] === 0x42 && head[1] === 0x4d ? Buffer.from(head.buffer).readUInt32LE(2) : 0
+  return {
+    head,
+    front: n => inflatedFront(raw, n, inflate),
+    read: max => {
+      try {
+        const out = inflate(raw, { maxOutputLength: Math.max(1, max), chunkSize: Math.max(1 << 16, Math.min(bmpSize || raw.length, max) + 64) })
+        // 머리에 적힌 크기보다 훨씬 작으면(크기를 속인 BMP) 크게 잡은 버퍼를 놓게 옮겨 담는다
+        return out.length * 2 < out.buffer.byteLength ? Buffer.from(out) : out
+      } catch (err) {
+        if (isOutputLimitError(err)) return bmpSize > max ? bmpSize : Infinity
+        return detectImageMime(head) ? null : raw
+      }
+    },
   }
-  const r = await run(createInflateRaw({ chunkSize }))
-  return r === "error" ? undefined : r
 }
 
 /** 아직 풀지 않은 BinData 항목의 압축 바이트 수. 이미 풀었거나 늦게 푸는 항목이 아니면 undefined */

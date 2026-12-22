@@ -7,7 +7,7 @@ import { readInputFile } from "../shared/input-file.js"
 import { parse } from "../index.js"
 import type { IRBlock, IRTable, TableClassificationSummary } from "../types.js"
 import type { PageBBox } from "../render/scene.js"
-import { renderDocumentToScene } from "../render/document.js"
+import { layoutDocument } from "../render/document.js"
 import { extractRenderedRegions } from "../render/regions.js"
 import { KordocError, toArrayBuffer } from "../utils.js"
 import { collectTableBlocks } from "./classifier.js"
@@ -66,7 +66,7 @@ export async function extractTables(input: string | ArrayBuffer | Buffer, option
   }
   // region 조인 — sourceId 1:1. 중복·미매칭은 경고
   let scene
-  try { scene = (await renderDocumentToScene(buffer, { reflow: true })).scene } catch (e) {
+  try { scene = (await layoutDocument(buffer)).scene } catch (e) {
     for (const t of out) t.warnings.push(`렌더 실패 — region 없음: ${e instanceof Error ? e.message : String(e)}`)
     return out
   }

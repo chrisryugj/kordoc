@@ -12,7 +12,7 @@
  *    바둑판은 제 크기 그대로 위·왼쪽부터 되풀이한다(rhwp 2025 행정업무운영 편람 255쪽 TILE_VERT_RIGHT)
  */
 
-import { probeImageSize } from "../hwpx/gen-image.js"
+import { imagePixels } from "./image-clip.js"
 import type { ImageLook, RenderBorderFill, RenderBrush } from "./head-styles.js"
 import type { RenderImage, SvgDef } from "./svg-content.js"
 
@@ -171,7 +171,7 @@ function hatchDef(h: NonNullable<RenderBrush["hatch"]>, b: PaintBox, id: string)
 type ImageBrush = NonNullable<RenderBrush["image"]>
 /** 그림이 상자 안에 놓이는 자리. tile 이면 그 자리부터 되풀이하는 방향 */
 function placeImage(im: ImageBrush, img: RenderImage, b: PaintBox): PaintBox & { tile?: "x" | "y" | "xy" } {
-  const size = im.mode === "TOTAL" || im.mode === "FIT" ? null : probeImageSize(img.bytes)
+  const size = im.mode === "TOTAL" || im.mode === "FIT" ? null : imagePixels(img)
   if (!size || !(size.w > 0) || !(size.h > 0)) return { ...b }
   const nw = size.w * 75, nh = size.h * 75
   /** 상자보다 큰 그림은 왼쪽·위에 붙고 넘친 데는 잘린다. at 0 = 앞, 0.5 = 가운데, 1 = 끝 */
