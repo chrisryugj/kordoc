@@ -132,6 +132,11 @@ describe("render: WMF 안 비트맵", () => {
     assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00ee0086, [0, 0, 0], [255, 255, 255]))!), [0, 0, 0, 0, 255, 255, 255, 255])
     assert.deepEqual(await pngPixels(wmfToSvg(dibWmf(0x00cc0020))!), [255, 255, 255, 255, 255, 0, 0, 255])
   })
+
+  it("zlib 4단계로 누른다: 네 색 잡음 비트맵을 채운 WMF 가 기본 단계로는 문서 상한에서 멈출 때까지 13.3초였다(4단계 2.3초)", () => {
+    // zlib 머리 둘째 바이트의 위 두 비트가 단계 표시다: 2~5단계는 1, 6단계는 2
+    assert.equal(Buffer.from(/image\/png;base64,([^"]+)/.exec(wmfToSvg(dibWmf(0x00cc0020))!)![1], "base64")[42] >> 6, 1)
+  })
 })
 
 describe("render: WMF 글", () => {

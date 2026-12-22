@@ -5,8 +5,10 @@
  */
 
 import { bmpRowsToPng } from "../image/bmp-png.js"
+import { isEmf } from "../image/emf.js"
 import { readWithin } from "../image/packed.js"
 import { wmfBitmap } from "../image/wmf.js"
+import { metafileEmfSvg } from "./emf-svg.js"
 import { pixelLimitWarning } from "./section-prep.js"
 import type { RenderImage, SvgDef } from "./svg-content.js"
 import { isWmf, wmfToSvg, type WmfBudget } from "./wmf-svg.js"
@@ -35,11 +37,11 @@ const KEEP_BYTES = 4 * 1024 * 1024
  */
 const BMP_TO_PNG_BYTES = 256 * 1024
 
-/** 문서 그림 → 싣는 파일. WMF 는 BMP·SVG 로, 큰 BMP 는 PNG 로 바꾸고 나머지는 그대로다. maxBytes 를 넘는 PNG 는 만들지 않는다 */
+/** 문서 그림 → 싣는 파일. EMF 는 SVG 로, WMF 는 BMP·SVG 로, 큰 BMP 는 PNG 로 바꾸고 나머지는 그대로다. maxBytes 를 넘는 PNG 는 만들지 않는다 */
 export function drawableImage(img: ImageFile, wmf?: WmfBudget, maxBytes = Infinity): ImageFile {
-  // WMF 는 브라우저·래스터가 못 그린다 — 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
-  if (isWmf(img.bytes)) {
-    const bmp = wmfBitmap(img.bytes), svg = bmp ? null : wmfToSvg(img.bytes, wmf)
+  // WMF·EMF 는 브라우저·래스터가 못 그린다 — EMF(WMF 안에 든 원본도)는 SVG, 비트맵 하나만 든 WMF 는 그 BMP, 벡터 WMF 는 SVG 로 바꿔 싣는다(rhwp issue5866 memo_field 의 메모 그림 WMF 가 빈 자리였다)
+  if (isWmf(img.bytes) || isEmf(img.bytes)) {
+    const emf = metafileEmfSvg(img.bytes, wmf), bmp = emf ? null : wmfBitmap(img.bytes), svg = emf ?? (bmp ? null : wmfToSvg(img.bytes, wmf))
     if (bmp) img = { bytes: bmp, mime: "image/bmp" }
     else if (svg) return { bytes: Buffer.from(svg, "utf8"), mime: "image/svg+xml" }
   }
@@ -137,8 +139,8 @@ export class PageImages {
 
   private unpack(img: RenderImage, budget: OutputBudget): ImageFile | null {
     const { maxBytes, maxPixels } = this.limits, { room, many } = budget, h = img.head
-    // BMP 는 PNG 로, WMF 는 SVG 로 줄여 싣는다. 그 밖의 그림은 그대로 실으므로 한 장도 싣는 양의 상한 안이어야 하고, 남은 몫(room)에 드는 데까지만 푼다
-    const shrinks = (h[0] === 0x42 && h[1] === 0x4d) || isWmf(h)
+    // BMP 는 PNG 로, WMF·EMF 는 SVG 로 줄여 싣는다. 그 밖의 그림은 그대로 실으므로 한 장도 싣는 양의 상한 안이어야 하고, 남은 몫(room)에 드는 데까지만 푼다
+    const shrinks = (h[0] === 0x42 && h[1] === 0x4d) || isWmf(h) || isEmf(h)
     const one = shrinks ? maxBytes : Math.min(maxBytes, MAX_OUTPUT_BYTES), left = budget.left, max = Math.min(one, left, shrinks ? Infinity : room)
     const bytes = readWithin(img, budget, max)
     if (bytes === null) return this.skip(`이미지 ${img.name}: 압축을 풀지 못해 생략`)
@@ -150,11 +152,11 @@ export class PageImages {
     if (overPixels) return this.skip(overPixels)
     if (this.rawWmfs.has(img)) return { bytes, mime: img.mime }
     const file = drawableImage({ bytes, mime: img.mime }, img.wmf, room)
-    if (!isWmf(bytes)) return file
+    if (!isWmf(bytes) && !isEmf(bytes)) return file
     if (file.mime === "image/svg+xml") this.vectors.set(img, file)
     if (file.bytes !== bytes) return file
-    // 문서 상한을 넘어 바꾸지 못한 WMF 는 어디서도 그릴 수 없다: 그 경고 글대로 뺀다
-    if (img.wmf.over) { this.vectors.set(img, null); return null }
+    // 문서 상한을 넘어 바꾸지 못한 WMF·EMF 는 어디서도 그릴 수 없다: 그 경고 글대로 뺀다
+    if (isEmf(bytes) ? img.wmf.emf?.over : img.wmf.over) { this.vectors.set(img, null); return null }
     this.rawWmfs.add(img)
     return file
   }

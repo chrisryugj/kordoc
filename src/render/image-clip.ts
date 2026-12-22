@@ -4,6 +4,7 @@
  */
 
 import { probeImageSize } from "../hwpx/gen-image.js"
+import { emfClipSpace, isEmf } from "../image/emf.js"
 import { readWithin } from "../image/packed.js"
 import type { RenderImage } from "./svg-content.js"
 import { isWmf, wmfClipSpace, wmfOwnSize } from "./wmf-svg.js"
@@ -39,6 +40,7 @@ export function imagePixels(img: RenderImage): { w: number; h: number } | null {
  * 싣는다
  */
 export function imageClipSpace(img: RenderImage, right: number, bottom: number): [number, number] | null {
+  if (isEmf(img.head)) return emfClipSpace(img.head, right, bottom)
   // WMF 는 창 크기 레코드가 비트맵 뒤 수 MB 자리에 있기도 해 다 푼다
   if (isWmf(img.head)) return wmfClipSpace((img.wmfSize ??= { v: wmfOwnSize(unpacked(img)) }).v, right, bottom)
   const px = imagePixels(img)
