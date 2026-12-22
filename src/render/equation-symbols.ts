@@ -17,7 +17,7 @@ const EXACT = nameTable<string>({
   larrow: "←", rarrow: "→", uparrow: "↑", downarrow: "↓", lrarrow: "↔", udarrow: "↕",
   LARROW: "⇐", RARROW: "⇒", UPARROW: "⇑", DOWNARROW: "⇓", LRARROW: "⇔", UDARROW: "⇕",
   leftarrow: "←", rightarrow: "→", to: "→", gets: "←", leftrightarrow: "↔", Leftarrow: "⇐", Rightarrow: "⇒", Leftrightarrow: "⇔", iff: "⇔", implies: "⇒",
-  MINUSPLUS: "∓", image: "≒", IMAGE: "≒", reimage: "≓", REIMAGE: "≓", vert: "|", VERT: "‖", lvert: "|", rvert: "|", lVert: "‖", rVert: "‖", DEG: "˚",
+  MINUSPLUS: "∓", image: "≒", IMAGE: "≒", reimage: "≓", REIMAGE: "≓", vert: "|", VERT: "‖", Vert: "‖", lvert: "|", rvert: "|", lVert: "‖", rVert: "‖", DEG: "˚",
 })
 
 /** 대소문자를 안 가리는 이름 */
@@ -86,8 +86,8 @@ const EQN_SYMBOL_W = nameTable<number>({ "×": 795, "÷": 795, "−": 795 })
 
 const SYMBOL_W = nameTable<number>({
   "+": 795, "=": 795, "−": 774, "<": 864, ">": 864, "×": 831, "÷": 831, "±": 831, "(": 398, ")": 398, "[": 283, "]": 283, "{": 594, "}": 594, "|": 205,
-  // ˚ 는 DEG. 직접 적은 ° 와 모양이 같고 자리만 넓다
-  ",": 283, ".": 283, ":": 283, ";": 283, "!": 283, "'": 163, "′": 275, "°": 410, "˚": 768, "/": 512, "%": 853, "*": 512, "ϵ": 455, "ϑ": 587, "ϖ": 848, "ϱ": 530, "ς": 370, "ϒ": 635, "ϕ": 670,
+  // ˚ 는 DEG. 직접 적은 ° 와 모양이 같고 자리만 넓다. 프라임과 가운뎃점 ‧․ 는 수식 글꼴에 없어 한컴바탕의 폭이다
+  ",": 283, ".": 283, ":": 283, ";": 283, "!": 283, "'": 163, "′": 275, "″": 447, "‴": 565, "°": 410, "˚": 768, "/": 512, "%": 853, "*": 512, "§": 512, "‧": 178, "․": 178, "ϵ": 455, "ϑ": 587, "ϖ": 848, "ϱ": 530, "ς": 370, "ϒ": 635, "ϕ": 670,
 })
 /** 화면 화소에 맞춘 폭이 반올림 값보다 1px 넓은 글자(그 크기에서만) */
 const WIDER = nameTable<{ it: string; rm: string }>({ 12: { it: "B", rm: "DGJOQVWbdeghijklnopquvwz" }, 16: { it: "′", rm: "′" } }), EQN_WIDER = nameTable<{ it: string; rm: string }>({ 12: { it: "M", rm: "MUV" } })
@@ -114,7 +114,7 @@ const OLD_LETTER: Record<EqFace, string> = {
   it: "eccccccd66dceccbccaddddeda" + "988986995585ea888865a8c888",
   rm: "ecccccce68ecgeccccadeegdda" + "898986a955a5e98996869aea98",
 }
-const OLD_SYMBOL = nameTable<number>({ ...Object.fromEntries([..."+−=⋅≤≥△․%"].map(c => [c, 16])), "×": 10, ...Object.fromEntries([..."/.,<>"].map(c => [c, 8])), ...Object.fromEntries([...":()[]′"].map(c => [c, 6])) })
+const OLD_SYMBOL = nameTable<number>({ ...Object.fromEntries([..."+−=⋅≤≥△․‧%"].map(c => [c, 16])), "″": 12, "×": 10, ...Object.fromEntries([..."/.,<>"].map(c => [c, 8])), ...Object.fromEntries([...":()[]′"].map(c => [c, 6])) })
 function oldWidth1024(c: string, face: EqFace): number {
   const at = /^[A-Z]$/.test(c) ? c.charCodeAt(0) - 0x41 : /^[a-z]$/.test(c) ? c.charCodeAt(0) - 0x61 + 26 : -1
   return at >= 0 ? parseInt(OLD_LETTER[face][at], 36) * 64 : (OLD_SYMBOL[c] ?? 0) * 64 || width1024(c, face, 0)
@@ -132,7 +132,7 @@ export function advance(c: string, face: EqFace, size: number, { old, eqn }: { o
 
 /** 수식 글꼴에 없어 대체 글꼴로 찍히는 글자: 한글, 원문자, 도형 기호. 인쇄 폭은 1em 인데 저장된 상자에는 만든 컴퓨터의 대체 글꼴 폭이 들어 있다 */
 export const isForeign = (c: string): boolean => /^[①-ⓩ■-◿ㄱ-ㆎ㈀-㏿가-힣一-鿿！-￮∾∽]$/u.test(c)
-/** 그 글자의 칸을 0.6em 까지 줄여도 옆 글자에 닿지 않는 여백(em). 도형은 잉크 폭이 0.81, 한글은 0.9 다 */
+/** 그 글자의 칸을 0.58배까지 줄여도 옆 글자에 닿지 않는 여백(em). 도형은 잉크 폭이 0.81, 한글은 0.9 다 */
 export const sideBearing = (c: string): number => (/^[■-◿∾∽]$/.test(c) ? 0.15 : 0.08)
 
 /** 폭을 1024 분율로 준 기호의 전진폭: 큰 연산자·근호 */
@@ -141,11 +141,11 @@ export const advanceOf = (w1024: number, size: number): number => Math.floor(w10
 /** 글자 한 줄의 높이(HWPUNIT): 화소로 반올림한 크기 */
 export const lineHeight = (u: number): number => Math.max(1, Math.round(u / PX)) * PX
 
-/** 앞뒤 간격의 갈래: bin 이항(+ × ≠ ∼), rel 관계(= ≤), open·close 괄호, punct 쉼표, ord 나머지 */
+/** 앞뒤 간격의 갈래: bin 이항(+ × ≠ ≡ ∼), rel 관계(= ≤), open·close 괄호, punct 쉼표, ord 나머지 */
 export type EqClass = "bin" | "rel" | "open" | "close" | "punct" | "ord"
 const CLASS = nameTable<EqClass>({
-  ...Object.fromEntries([..."+−±∓×÷∙≠∼∉"].map(c => [c, "bin" as const])),
-  ...Object.fromEntries([..."=<>≤≥:≈≡∝⊂⊃⊆⊇⊤∥⋯"].map(c => [c, "rel" as const])),
+  ...Object.fromEntries([..."+−±∓×÷∙≠≡∼∉"].map(c => [c, "bin" as const])),
+  ...Object.fromEntries([..."=<>≤≥:≈∝⊂⊃⊆⊇⊤∥⋯"].map(c => [c, "rel" as const])),
   "(": "open", "[": "open", "{": "open", ")": "close", "]": "close", "}": "close", ",": "punct",
 })
 export const glyphClass = (c: string): EqClass => CLASS[c] ?? "ord"

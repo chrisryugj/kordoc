@@ -1,7 +1,7 @@
 /**
  * 수식 나무를 상자로 조판한다. 단위는 HWPUNIT.
  *
- * 상자는 가운데 선(축, 글자 기준선보다 0.36em 위)을 기준으로 위(up)·아래(dn) 높이를 갖는다. 분수의 가로줄, 이항 연산자, 큰 괄호가 모두 이 선에 놓인다.
+ * 상자는 가운데 선(축, 글자 기준선보다 0.36em 위)을 기준으로 위(up)·아래(dn) 높이를 갖는다. 이항 연산자와 큰 괄호는 이 선에 놓이고 분수의 가로줄은 0.05em 아래다(옛 판은 이 선).
  * 치수는 저장된 수식 상자(hp:sz 폭·높이, baseLine)에서, 안쪽 글자 자리는 한컴 PDF 에서 쟀다. 화면과 인쇄가 같은 전진폭을 쓴다.
  */
 
@@ -11,11 +11,11 @@ import { isBracket, isWideArrow, THIN } from "./equation-paths.js"
 import { isGreek } from "./equation-tokens.js"
 import type { EqNode, EqScript } from "./equation-parse.js"
 
-/** 글자 크기 p 와 그 줄의 높이·간격을 재는 크기 u(첨자는 화소로 맞춘 값). cell 은 대체 글꼴 글자의 칸을 줄인 폭(em, 저장된 상자가 좁을 때만), old 는 옛 판(version 이 빈 수식)일 때만 있고 식 크기 ÷ 10pt 다. eqn 은 글꼴이 HancomEQN 인 식, packed 는 CASES 칸 안 */
+/** 글자 크기 p 와 그 줄의 높이·간격을 재는 크기 u(첨자는 화소로 맞춘 값). cell 은 대체 글꼴 글자의 칸을 줄이는 비율(저장된 상자가 좁을 때만), old 는 옛 판(version 이 빈 수식)일 때만 있고 식 크기 ÷ 10pt 다. eqn 은 글꼴이 HancomEQN 인 식, packed 는 CASES 칸 안 */
 export interface EqSize { u: number; p: number; cell?: number; old?: number; eqn?: boolean; packed?: boolean }
 
-/** 직접 그리는 모양: 괄호·근호·큰 연산자·장식 */
-export interface EqShape { k: "shape"; name: string; x: number; y: number; w: number; h: number; u: number }
+/** 직접 그리는 모양: 괄호·근호·큰 연산자·장식. old 는 옛 판의 괄호 */
+export interface EqShape { k: "shape"; name: string; x: number; y: number; w: number; h: number; u: number; old?: boolean }
 export type EqPart =
   | { k: "box"; x: number; y: number; box: EqBox }
   /** x 는 글자 자리의 왼쪽, y 는 기준선 */
@@ -89,8 +89,8 @@ function item(n: EqNode, z: EqSize): Item {
 }
 
 function glyph(s: string, face: EqFace, z: EqSize, bold?: boolean): EqBox {
-  const cell = isForeign(s) ? z.cell : undefined, size = cell ? z.p * Math.min(1, cell + sideBearing(s)) : z.p
-  const w = (cell ? Math.round(z.p * cell / 75) * 75 : advance(s, face, z.p, z)) + (bold ? 75 : 0), h = lineOf(z) / 2
+  const cell = (isForeign(s) && z.cell) || 1, slot = advance(s, face, z.p, z) * cell, size = cell < 1 ? Math.min(z.p, slot + sideBearing(s) * z.p) : z.p
+  const w = slot + (bold ? 75 : 0), h = lineOf(z) / 2
   // 옛 판의 수식 글꼴은 한글과 그리스 글자(본문 글꼴)보다 0.06em 위에 놓인다. △ 같은 도형 기호도 수식 글꼴과 같은 줄이다
   return { w, up: h, dn: h, parts: [{ k: "glyph", x: 0, y: axisOf(z) - (z.old && !/[ㄱ-ㆎ가-힣一-鿿]/.test(s) && !isGreek(s) ? 0.06 * z.p : 0), w, s, size, face, bold }] }
 }
@@ -128,7 +128,7 @@ export function layout(n: EqNode, z: EqSize): EqBox {
   // BIGG 를 단 괄호와 빗금은 폭은 그대로 두고 그 줄의 높이까지 늘인다
   list.forEach((c, i) => {
     const b = items[i].box
-    if (c.k === "ch" && c.tall && (isBracket(c.s) || c.s === "/") && height(out) > height(b)) b.parts = [{ k: "shape", name: c.s, x: 0, y: -out.up, w: b.w, h: height(out), u: z.p }]
+    if (c.k === "ch" && c.tall && (isBracket(c.s) || c.s === "/") && height(out) > height(b)) b.parts = [{ k: "shape", name: c.s, x: 0, y: -out.up, w: b.w, h: height(out), u: z.p, old: !!z.old }]
   })
   return out
 }
@@ -174,7 +174,9 @@ function fraction(how: "over" | "atop" | "choose", top: EqBox, bottom: EqBox, z:
   const inner = Math.max(a.w, b.w, (how === "over" ? 0.5 : 0.6) * u), side = how === "choose" ? advance("(", "rm", u) : (z.old ? 0.3 : 0.25) * u, w = inner + side * 2
   const gap = (z.old ? -0.03 : how === "over" ? 0.15 : how === "atop" ? 0.05 : 0.075) * u
   const out: EqBox = { w, up: height(a) + gap, dn: height(b) + gap, parts: [place(b, (w - b.w) / 2, gap + b.up), place(a, (w - a.w) / 2, -gap - a.dn)] }
-  if (how === "over") out.parts.push({ k: "rule", x1: 0.104 * u, y1: 0, x2: w - 0.104 * u, y2: 0, t: THIN * u })
+  // 가로줄은 축보다 0.05em 아래에 있다(한컴 PDF 29건의 537줄). 옛 판은 축에 있다
+  const y = z.old ? 0 : 0.05 * u
+  if (how === "over") out.parts.push({ k: "rule", x1: 0.104 * u, y1: y, x2: w - 0.104 * u, y2: y, t: THIN * u })
   if (how === "choose") out.parts.push(...brackets("(", ")", out, side, z))
   return out
 }
@@ -184,7 +186,7 @@ export const bracketWidth = (c: string, size: number): number => (!c ? 0 : c ===
 export function brackets(l: string, r: string, b: EqBox, side: number, z: EqSize): EqPart[] {
   // 늘여 그리는 괄호가 아니면(LEFT / 같은 것) 글자 그대로 둔다
   const one = (c: string, x: number): EqPart => isBracket(c)
-    ? { k: "shape", name: c, x, y: -b.up, w: side, h: height(b), u: z.p }
+    ? { k: "shape", name: c, x, y: -b.up, w: side, h: height(b), u: z.p, old: !!z.old }
     : { k: "glyph", x, y: axisOf(z), w: side, s: c, size: z.p, face: "rm" }
   return [...(l ? [one(l, 0)] : []), ...(r ? [one(r, b.w - side)] : [])]
 }
@@ -203,7 +205,7 @@ function root(bodyNode: EqNode, indexNode: EqNode | undefined, z: EqSize): EqBox
   const index = indexNode && layout(indexNode, { ...z, u: u / 2, p: u / 2 }), lead = index ? Math.max(0, index.w - em / 2) : 0
   const out: EqBox = { w: lead + em + body.w + (z.old ? 0 : 0.17 * u), up: body.up + band, dn: body.dn, parts: [place(body, lead + em, 0)] }
   out.parts.push({ k: "shape", name: "√", x: lead, y: -out.up + 0.05 * u, w: em, h: height(out) - 0.05 * u, u: z.p })
-  out.parts.push({ k: "rule", x1: lead + 0.984 * em, y1: -out.up + 0.075 * u, x2: out.w, y2: -out.up + 0.075 * u, t: THIN * u })
+  out.parts.push({ k: "rule", x1: lead + 0.984 * em, y1: -out.up + 0.075 * u, x2: out.w - (z.old ? 0 : 0.03 * u), y2: -out.up + 0.075 * u, t: THIN * u })
   if (index) {
     const y = out.dn - height(out) / 2 - index.dn
     out.parts.push(place(index, lead + em / 2 - index.w, y))

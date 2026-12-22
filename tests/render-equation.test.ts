@@ -39,6 +39,8 @@ const RULES: Record<string, Stored[]> = {
   "큰 연산자": [["INT", 900, 1179, 1698, 66], ["SUM", 900, 1200, 1238, 76], ["lim_x->0 f(x)", 1500, 5610, 2850, 51], ["lim _{n->inf} {S  _{n}}", 900, 2475, 1650, 51],
     // 바로 뒤의 {…} 가 분자면 큰 연산자의 본체가 아니다
     ["lim_{x``->``1} {f(x) -1} over {x-1} `", 900, 5369, 2172, 63], ["=0+ sum _{k=2} ^{10} {1} over {(k-1)k}", 900, 7083, 2438, 63]],
+  // § 는 반 글자, ‧(U+2027)는 1px 이다
+  "본문 글꼴의 기호": [["LEFT ( pile{§#47} RIGHT )", 600, 1050, 1290, 67], ["LEFT ( pile{민법#§664} RIGHT )", 600, 1650, 1290, 67], ["LEFT ( pile{제10장#제3절,4‧라} RIGHT )", 600, 3117, 1290, 67]],
   "큰 괄호": [["LEFT ( x RIGHT )", 900, 1275, 900, 86], ["LEFT ( x OVER y RIGHT )", 1500, 2775, 3450, 66], ["LEFT ( x ^{3} +3 RIGHT ) ^5", 900, 3306, 1197, 89], ["X= LEFT { x``|``x RIGHT .", 900, 3826, 900, 86]],
   "격자": [["MATRIX{a & b # c & d}", 1500, 1875, 3225, 67], ["PMATRIX{a & b # c & d}", 1500, 3075, 3225, 67], ["DMATRIX{a & b # c & d}", 1500, 3375, 3225, 67], ["PILE{a # b # c}", 1500, 825, 4950, 61], ["EQALIGN{x &= 1 # y &= 2}", 1500, 3405, 3150, 41],
     ["= {cases{`-2x+a``&(x LEQ a)#`ax-6&(x>a)}}", 900, 8175, 1935, 67],
@@ -117,11 +119,20 @@ describe("수식 조판: 옛 판 수식의 그리기", () => {
     assert.deepEqual([0.92, 0.84].map(k => equationSvg("B=x", frame(Math.round(2.78 * 800 * k), 960, 84, 800))!.includes("transform")), [false, true])
     assert.match(equationSvg("B=x", frame(1200, 960, 84, 800))!, /^<g transform="matrix\(0\.\d+ 0 0 1 /)
   })
-  it("로마자와 괄호는 1.1배로 찍히고 숫자는 바닥이 기준선보다 낮다", () => {
-    const svg = equationSvg("2 A(b)=c", frame(6000, 1200, 84, 1000))!
-    assert.deepEqual([..."2A(b)=c"].map(c => size(svg, c)), [10, 11, 11, 11, 11, 10, 11])
+  it("글자와 연산 기호는 1.1배로, × 와 문장부호는 제 크기로 찍힌다. 곧은 글자는 새 판처럼 올려 그리고 마침표와 쉼표만 기준선에 둔다(좌표전환계산부·각주 표본의 인쇄)", () => {
+    const svg = equationSvg("2.5 A(b)=c × 3+4-6/7,8", frame(18000, 1200, 84, 1000))!
+    assert.deepEqual([..."25A(b)=c3+−/.×,"].map(c => size(svg, c)), [...Array(12).fill(11), 10, 10, 10])
     const y = (c: string): number => spans(svg).find(s => s[0] === c)![2]
-    assert.ok(Math.abs(y("2") - y("A") - 0.3) < 0.011, `${y("2")} ${y("A")}`)
+    for (const c of "2(=+−/") assert.ok(Math.abs(y("A") - y(c) - 0.35) < 0.011, `${c} ${y(c)} ${y("A")}`)
+    for (const c of ".,") assert.equal(y(c), y("A"), c)
+    // = 는 폭이 0.75em 인 글꼴, × 는 0.41em 인 글꼴이다
+    assert.ok(tag(svg, "=").includes(`font-family="'HancomEQN'`) && tag(svg, "×").includes(`font-family="'Times New Roman'`))
+  })
+  it("소괄호는 칸(0.375em) 가운데보다 안쪽 글자 가까이 놓인다(소비자물가·각주 표본의 인쇄)", () => {
+    const own = layout(parseEquation("(가)", true)!, { u: 1000, p: 1000, old: 1 }).w, at = spans(equationSvg("(가)", frame(own + 1000 * 2 / 9, 1200, 84, 1000))!).sort((a, b) => a[1] - b[1]).map(s => s[1])
+    // 여는 괄호 칸 0.375, 뒤 1/9, 한글 1, 앞 0.5/9, 닫는 괄호 칸 0.375
+    assert.ok(Math.abs(at[1] - at[0] - (1.875 + 10 / 9 + 5 - 0.45)) < 0.02, `${at}`)
+    assert.ok(Math.abs(at[2] - at[1] - (5 + 5 / 9 + 1.875 - 0.4)) < 0.02, `${at}`)
   })
   it("글자 자리의 비율(상자 폭을 1 로)이 한컴 인쇄와 같다. 묶음의 앞은 1.5/9em, 뒤는 1/9em 이고 묶음 사이에 연산자만 있으면 그 뒤는 2/9em 이다", () => {
     const PRINT: Array<[string, ...number[]]> = [
@@ -138,6 +149,9 @@ describe("수식 조판: 옛 판 수식의 그리기", () => {
     const wide = (script: string): number => layout(parseEquation(script, true)!, { u: 1000, p: 1000, old: 1 }).w
     // × 는 앞뒤 간격이 없다(배출량 산정 기준의 ×10: 0.631em)
     assert.ok(Math.abs(wide("3 TIMES 1") - 1631) < 10)
+    // 가운뎃점 두 글자는 새 판에서는 좁지만 옛 판에서는 한 글자 폭이다. ″ 는 ′ 두 개로 찍힌다(좌표전환계산부의 31.″7245)
+    assert.equal(wide("a‧b"), wide("a․b"))
+    assert.equal(wide("a″b"), wide("a′′b"))
     // 앞에 글꼴 전환만 있는 묶음은 식의 처음이다
     assert.equal(wide("rm {A}"), wide("{rm A}"))
   })
@@ -159,8 +173,8 @@ describe("수식 조판: 옛 판 수식의 그리기", () => {
     const [ga, eq, na] = oldGlyphs("가=나").map(g => g[2]), [w, , theta] = oldGlyphs("W = theta").map(g => g[2])
     assert.ok(Math.abs(ga - eq - 0.06) < 0.001 && na === ga, `${ga} ${eq}`)
     assert.ok(Math.abs(theta - w - 0.06) < 0.001, `θ ${theta} ${w}`)
-    const [percent, triangle, dot] = oldGlyphs("%△․").map(g => g[2])
-    assert.ok(triangle === percent && dot === percent, `△ ${triangle} % ${percent}`)
+    const [percent, ...rest] = oldGlyphs("%△․‧").map(g => g[2])
+    assert.ok(rest.length === 3 && rest.every(y => y === percent), `△․‧ ${rest} % ${percent}`)
   })
   it("상자 높이가 식보다 커도 상자 맨 위에서부터 놓는다. 저장된 기준선은 쓰지 않는다(격자 표본의 인쇄)", () => {
     for (const [size, h, want] of [[900, 2106, 8.5], [1200, 2808, 11.37], [1800, 4212, 17.08]]) {
@@ -187,7 +201,7 @@ describe("수식 조판: 옛 판 수식의 그리기", () => {
   })
   it("그리스 글자는 곧은 본문 글꼴, U+2024 는 가운뎃점이다", () => {
     const svg = equationSvg("b = beta ․ C", frame(5000, 1200, 84, 1000))!
-    assert.ok(!tag(svg, "β").includes("italic") && tag(svg, "β").includes("'HCR Batang'") && !tag(svg, "β").includes("HYhwpEQ"))
+    assert.ok(!tag(svg, "β").includes("italic") && tag(svg, "β").includes(`font-family="'Haansoft Batang'`) && !tag(svg, "β").includes("HYhwpEQ"))
     assert.ok(tag(svg, "b").includes("italic") && svg.includes(">·</tspan>") && !svg.includes("․"))
   })
   it("한글이 든 식은 저장된 폭에 맞춰 칸을 줄인다. 오른쪽이 비어 있어도 넘치지 않는다", () => {
@@ -228,12 +242,47 @@ describe("수식 조판: 한컴 PDF 글자 자리(em)", () => {
     const gap = (s: string): number => { const g = glyphs(s); return g.find(x => x[0] === "+")![1] - g.find(x => x[0] === "b")![1] }
     near(gap("X_{ab}^2 +1"), gap("x_{ab}^2 +1"), "넓은 아래첨자 뒤")
   })
-  it("분수: 분자 기준선은 0.65 위, 분모는 0.65 아래(축에서), 가로줄은 축에", () => {
+  it("분수: 분자 기준선은 0.65 위, 분모는 0.65 아래(축에서), 가로줄은 식 안에서 수평", () => {
     const g = glyphs("9 over 2"), top = g.find(x => x[0] === "9")!, bottom = g.find(x => x[0] === "2")!
     near(top[2], -0.65, "분자")
     near(bottom[2], 0.65, "분모")
     const rule = parts(build("9 over 2", 900)).find(p => p.k === "rule")
     assert.ok(rule && rule.k === "rule" && rule.y1 === rule.y2 && rule.x1 > 0 && rule.x2 < 900)
+  })
+  it("가로줄: 분수 줄은 축에서 0.05 아래(옛 판은 축), 근호 줄은 오른쪽 끝에서 0.03·윗줄은 0.07 안쪽, 화살표는 0.04 밖까지", () => {
+    /** 화살촉 끝은 두 획이 꺾이는 곳이라 길의 끝보다 이만큼 더 나가 칠해진다 */
+    const tip = 0.02 / Math.sin(Math.atan2(0.11, 0.13))
+    /** 가로로 긋는 것마다 길의 [식 왼쪽 끝에서, 식 오른쪽 끝에서, 축에서](em) */
+    const strokes = (script: string, old?: number): number[][] => {
+      const box = layout(parseEquation(script, old !== undefined)!, { u: 1000, p: 1000, old }), out: number[][] = []
+      const go = (b: EqBox, x: number, y: number): void => b.parts.forEach(p => {
+        if (p.k === "box") go(p.box, x + p.x, y + p.y)
+        else if (p.k === "rule") out.push([x + p.x1, x + p.x2, y + p.y1])
+        else if (p.k === "shape") for (const ink of shapeInk({ ...p, x: x + p.x, y: y + p.y })) {
+          const q = [...ink.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => [Number(m[1]) * 100, Number(m[2]) * 100]), xs = q.map(v => v[0])
+          out.push([Math.min(...xs), Math.max(...xs), q[0][1]])
+        }
+      })
+      go(box, 0, 0)
+      return out.map(([a, b, y]) => [a / 1000, (b - box.w) / 1000, y / 1000])
+    }
+    near(strokes("9 over 2")[0][2], 0.05, "분수 줄")
+    near(strokes("9 over 2", 1)[0][2], 0, "옛 판 분수 줄")
+    near(strokes("9 over 2")[0][0], 0.104, "분수 줄 왼쪽")
+    near(strokes("9 over 2")[0][1], -0.104, "분수 줄 오른쪽")
+    near(strokes("sqrt{2x}").at(-1)![1], -0.03, "근호 줄 끝")
+    // 옛 판의 근호는 상자가 본문에서 끝나므로 줄도 끝까지 간다
+    assert.equal(strokes("sqrt{2x}", 1).at(-1)![1], 0)
+    const [bar] = strokes("bar{rm AB}"), [vec] = strokes("vec{rm AB}"), [dyad] = strokes("dyad{rm AB}")
+    for (const [got, left, right, what] of [[bar, 0.05, -0.07, "윗줄"], [vec, 0.03, 0.04 - tip, "화살표"], [dyad, -0.03 + tip, 0.06 - tip, "양쪽 화살표"]] as Array<[number[], number, number, string]>) {
+      near(got[0], left, `${what} 왼쪽`)
+      near(got[1], right, `${what} 오른쪽`)
+    }
+    near(bar[2] - vec[2], 0.1, "화살표는 윗줄보다 위")
+    near(dyad[2], bar[2], "양쪽 화살표는 윗줄 높이")
+    // 촉은 길이 0.13·반높이 0.11(칠해진 반높이 0.129)
+    const [start, , upper, end, lower] = points("vec", 0.2, 1)
+    for (const wing of [upper, lower]) { near(end[0] - wing[0], 0.13, "촉 길이"); near(Math.abs(wing[1] - start[1]), 0.11, "촉 반높이") }
   })
   it("적분은 첨자를 오른쪽에, 합은 위아래 가운데에 둔다", () => {
     const int = glyphs("int _{0} ^{1}"), sum = glyphs("sum _{3} ^{5}")
@@ -286,6 +335,21 @@ describe("수식 조판: 한컴 PDF 글자 자리(em)", () => {
   it("한컴처럼 initial 은 in 과 it 로 나눠 읽는다(PDF 의 (A-h_{initial}) 이 ∈ial)", () => {
     assert.equal(glyphs("initial").map(g => g[0]).join(""), "∈ial")
     assert.equal(glyphs("final").map(g => g[0]).join(""), "final")
+  })
+  it("명령 이름은 모두 대문자, 모두 소문자, 첫 글자만 대문자일 때만 읽는다. Vert 는 겹줄, vert 는 한 줄이다", () => {
+    const drawn = (s: string): string => parts(build(s, 1100)).map(p => (p.k === "glyph" ? p.s : p.k === "shape" ? `<${p.name}>` : "-")).join("")
+    assert.deepEqual(["Vert x Vert", "VERT", "vert", "vErT", "Rm A", "rM A", "a iT B", "1 Over 2", "1 oVer 2", "Bar {x}", "bAr {x}"].map(drawn), ["‖x‖", "‖", "|", "vErT", "A", "rMA", "aiTB", "21-", "1oVer2", "x<bar>", "bArx"])
+  })
+  it("== 는 앞뒤를 = 보다 좁은 0.14em 띄운다. 수식 글꼴에 없는 가운뎃점(U+2024·2027)과 프라임은 한컴바탕의 폭, § 는 0.5em 이다", () => {
+    const at = (s: string, c: string): number => glyphs(s, 1500).find(g => g[0] === c)![1], s = "s _{j.c.m} ^{2007} ``` == `` {c _{j.m} ^{2007}} over {x _{j} ^{2007}}"
+    near(at(s, "≡") - at(s, "s"), 2.56, "≡ 앞")
+    near(at(s, "x") - at(s, "s"), 4.2, "≡ 뒤")
+    /** 둘째 글자의 칸(em) */
+    const slot = (script: string, size: number): number => { const g = glyphs(script, size); return g[2][1] - g[1][1] }
+    // 저장된 상자는 6pt 에서 1px, PDF 본문은 15pt 에서 0.176em
+    for (const dot of "․‧") { near(slot(`4${dot}가`, 600), 0.125, `6pt ${dot}`); near(slot(`4${dot}가`, 1200), 0.1875, `12pt ${dot}`) }
+    for (const [c, em] of [["′", 0.27], ["″", 0.44], ["‴", 0.55]] as Array<[string, number]>) near(slot(`4${c}가`, 2400), em, c)
+    near(slot("4§가", 600), 0.5, "§(PDF 311쪽)")
   })
   it("행렬은 줄마다 칸 수가 달라도 칸을 차례대로 채운다", () => {
     const order = (s: string): string => {
@@ -446,7 +510,7 @@ describe("수식 조판: 큰 괄호의 자리(한컴 PDF 잉크, em)", () => {
   const INK: Array<[string, number, number, number, number]> = [
     ["(", 2.3, 0.4, 0.1, 0.337], [")", 2.3, 0.4, 0.051, 0.288], ["(", 4, 0.4, 0.036, 0.42], [")", 4, 0.4, -0.036, 0.356],
     ["{", 2.3, 0.5, 0.111, 0.439], ["}", 2.3, 0.5, 0.112, 0.44], ["{", 4.6, 0.5, 0.013, 0.447], ["}", 4.6, 0.5, 0.013, 0.44],
-    ["[", 1, 0.5, 0.119, 0.255], ["]", 1, 0.5, 0.016, 0.156], ["[", 2.1, 0.5, 0.219, 0.439], ["]", 2.1, 0.5, 0.06, 0.28], ["|", 2.1, 0.5, 0.219, 0.279],
+    ["[", 1, 0.5, 0.247, 0.383], ["]", 1, 0.5, 0.143, 0.283], ["[", 2.1, 0.5, 0.219, 0.439], ["]", 2.1, 0.5, 0.06, 0.28], ["|", 2.1, 0.5, 0.219, 0.279],
   ]
   for (const [name, em, w, x0, x1] of INK) {
     it(`${name} 높이 ${em}em`, () => {
@@ -455,6 +519,37 @@ describe("수식 조판: 큰 괄호의 자리(한컴 PDF 잉크, em)", () => {
       near(b, x1, "오른쪽")
     })
   }
+  it("한글이 조각을 쌓아 그리는 높은 괄호는 식의 위아래 끝보다 짧다", () => {
+    // [괄호, 높이, 위에서 빈 만큼, 아래에서 빈 만큼]. 세로줄은 식보다 조금 아래로 내려온다. PDF 에서 글자 하나인 가장 높은 것과 조각을 쌓은 가장 낮은 것을 넣었다
+    for (const [name, em, top, bottom] of [
+      ["(", 2.61, 0, 0], [")", 2.61, 0, 0], ["(", 3.9, 0.2, 0.193], [")", 3.9, 0.2, 0.193],
+      ["{", 2.51, 0, 0], ["}", 2.51, 0, 0], ["{", 3.2, 0.231, 0.211], ["}", 3.2, 0.231, 0.211], ["{", 4.75, 0.226, 0.202], ["}", 4.75, 0.226, 0.202],
+      ["[", 1.17, 0, 0], ["]", 1.17, 0, 0], ["[", 2.15, 0.077, 0.041], ["]", 2.15, 0.077, 0.041], ["|", 1.2, 0.016, -0.016], ["|", 2.3, 0.03, -0.036], ["‖", 2.3, 0.03, -0.036],
+    ] as Array<[string, number, number, number]>) {
+      const [ink] = shapeInk({ k: "shape", name, x: 0, y: 0, w: 500, h: em * 1000, u: 1000 }), t = (ink.t ?? 0) / 2000, ys = points(name, em, 0.5).map(p => p[1])
+      assert.ok(Math.abs(Math.min(...ys) - t - top) < 0.025 && Math.abs(em - Math.max(...ys) - t - bottom) < 0.025, `${name} ${em}: ${Math.min(...ys) - t} ${em - Math.max(...ys) - t}`)
+    }
+  })
+  it("옛 판의 늘인 괄호는 보통 글자를 세로로만 늘인 것이라 식 아래 끝까지 내려오지 않는다", () => {
+    // 분수를 싼 LEFT ( … RIGHT ): 축에서 위 1.163em, 아래 0.863em. 소괄호의 가로 자리는 글자와 같다
+    const [open, close] = parts(layout(parseEquation("left( L over 80 right)", true)!, { u: 1000, p: 1000, old: 1 })).filter(p => p.k === "shape")
+    for (const [p, x0, x1] of [[open, 0.067, 0.378], [close, 0, 0.31]] as Array<[Extract<EqPart, { k: "shape" }>, number, number]>) {
+      const at = shapeInk(p).flatMap(i => [...i.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => [Number(m[1]) / 10 - p.x / 1000, Number(m[2]) / 10])), xs = at.map(q => q[0]), ys = at.map(q => q[1])
+      near(Math.min(...ys), -1.163, "위"); near(Math.max(...ys), 0.863, "아래")
+      near(Math.min(...xs), x0, "왼쪽"); near(Math.max(...xs), x1, "오른쪽")
+    }
+    // 새 판의 분수 괄호는 식 높이를 다 쓴다. BIGG 를 단 괄호도 판을 따른다
+    const last = (p: Extract<EqPart, { k: "shape" }>): number => Math.max(...shapeInk(p).flatMap(i => [...i.d.matchAll(/ (-?[\d.]+)/g)].map(m => Number(m[1]) * 100))) - p.y - p.h
+    for (const s of ["left( L over 80 right)", "BIGG ( {L over 80}"]) for (const old of [undefined, 1]) {
+      const p = parts(layout(parseEquation(s, !!old)!, { u: 1000, p: 1000, old })).find(q => q.k === "shape")!
+      near(last(p as Extract<EqPart, { k: "shape" }>) / 1000, old ? -0.307 : 0, `${s} ${old ? "옛 판" : "새 판"}`)
+    }
+    // 식이 아무리 높아도 조각을 쌓은 모양이 되지 않는다
+    for (const c of "([{|") {
+      const [ink] = shapeInk({ k: "shape", name: c, x: 0, y: 0, w: 500, h: 5000, u: 1000, old: true }), ys = [...ink.d.matchAll(/ (-?[\d.]+)/g)].map(m => Number(m[1]) / 10), t = (ink.t ?? 0) / 2000
+      near(Math.min(...ys) - t, 0, `${c} 위`); near(Math.max(...ys) + t, 5 * 0.87, `${c} 아래`)
+    }
+  })
   it("닫는 괄호는 여는 괄호를 좌우로 뒤집은 모양이다", () => {
     for (const pair of ["()", "{}", "[]", "⌈⌉", "⌊⌋", "⟨⟩"]) for (const h of [1.4, 5]) {
       const [l, r] = [...pair].map(c => { const p = points(c, h, 0.5), xs = p.map(q => q[0]), a = Math.min(...xs), w = Math.max(...xs) - a; return p.map(q => [(q[0] - a) / w, q[1]]) })
@@ -492,7 +587,7 @@ describe("수식 조판: 쪽에 그리기", () => {
     // 곧은 글자는 0.035em 올려 그린다
     assert.ok(Math.abs(at("x")[2] - at("=")[2] - 0.35) < 0.011, `${at("x")[2]} ${at("=")[2]}`)
     assert.ok(Math.abs(at("9")[1] - at("2")[1]) < 0.01, "분자와 분모는 가운데가 같다")
-    assert.match(svg, /<path d="M[\d. ]+L[\d. ]+" fill="none" stroke="#000000" stroke-width="0\.45"\/>/)
+    assert.match(svg, /<path d="M[\d. ]+L[\d. ]+" fill="none" stroke="#000000" stroke-width="0\.4"\/>/)
     assert.ok(!svg.includes(">9/2"), "한 줄 글로 눌러 그리지 않는다")
     // 본문 글과 수식의 기준선이 같다
     const text = /<text x="[\d.]+" y="([\d.]+)"[^>]*>본문/.exec(svg)
@@ -513,11 +608,15 @@ describe("수식 조판: 쪽에 그리기", () => {
     assert.ok(Math.abs(at("[", "[") - (1.5 + 0.6)) < 0.02)
     assert.ok(Math.abs(at("]", "]") - (1.5 - 0.35)) < 0.02)
     assert.match(equationSvg("a*b", f)!, /font-family="'Times New Roman'[^"]*" text-anchor="middle"><tspan x="[\d.]+">\*</)
+    // 마침표와 쉼표도 곧은 글자라 0.035em 올린다
+    const y = (c: string): number => spans(equationSvg("x.,=", f)!).find(g => g[0] === c)![2]
+    assert.ok(y(".") === y("=") && y(",") === y("=") && y("x") > y("="))
   })
-  it("글꼴 차례는 PDF 글자와 가장 가까운 순서다. 숫자·덧뺄셈은 HancomEQN, 로마자·등호는 HYhwpEQ, 이탤릭은 기울임체가 있는 글꼴", () => {
+  it("글꼴 차례는 PDF 글자와 가장 가까운 순서다. 숫자·덧뺄셈은 HancomEQN, 로마자·등호는 HYhwpEQ, 이탤릭은 기울임체가 있는 글꼴, 수식 글꼴에 없는 한글·원문자·도형·프라임은 한컴바탕", () => {
     const f = { x: 0, y: 0, w: 9000, h: 1000, baseLine: 86, size: 1000, color: "#000000" }
     const first = (s: string, c: string): string => /font-family="'([^']+)'/.exec([...equationSvg(s, f)!.matchAll(/<text ([^>]*)>(.*?)<\/text>/g)].find(m => m[2].includes(`>${c}</tspan>`))![1])![1]
-    for (const [s, c, want] of [["7", "7", "HancomEQN"], ["a+b", "+", "HancomEQN"], ["a-b", "−", "HancomEQN"], ["a=b", "=", "HYhwpEQ"], ["a<b", "&lt;", "HYhwpEQ"], ["a<b", "a", "Times New Roman"], ["rm A", "A", "HYhwpEQ"], ["a leq b", "≤", "HYhwpEQ"], ["theta", "θ", "Times New Roman"], ["가", "가", "HCR Batang"], ["triangle", "△", "HCR Batang"], ["∾", "∾", "HCR Batang"]]) assert.equal(first(s, c), want, `${s} 의 ${c}`)
+    for (const [s, c, want] of [["7", "7", "HancomEQN"], ["a+b", "+", "HancomEQN"], ["a-b", "−", "HancomEQN"], ["a=b", "=", "HYhwpEQ"], ["a<b", "&lt;", "HYhwpEQ"], ["a<b", "a", "Times New Roman"], ["rm A", "A", "HYhwpEQ"], ["a leq b", "≤", "HYhwpEQ"], ["theta", "θ", "Times New Roman"], ["가", "가", "Haansoft Batang"], ["triangle", "△", "Haansoft Batang"], ["①", "①", "Haansoft Batang"], ["∾", "∾", "Haansoft Batang"], ["f prime", "′", "Haansoft Batang"], ["f″", "″", "Haansoft Batang"], ["f‴", "‴", "Haansoft Batang"], ["a‧b", "·", "Haansoft Batang"], ["a․b", "·", "Haansoft Batang"], ["a TIMES b", "×", "HYhwpEQ"]]) assert.equal(first(s, c), want, `${s} 의 ${c}`)
+    assert.match(equationSvg("가", f)!, /font-family="'Haansoft Batang','HCR Batang',/)
   })
   it("글꼴이 HancomEQN 이면 그 글꼴의 폭으로 놓는다", async () => {
     const step = async (font: string): Promise<number> => { const [a, b] = spans(await draw("MM", `baseLine="86" baseUnit="900" font="${font}"`, 1800, 900)); return Math.round((b[1] - a[1]) / 0.75) }
@@ -537,6 +636,28 @@ describe("수식 조판: 쪽에 그리기", () => {
     assert.ok(!/[()√∫]<\/tspan>/.test(svg))
     assert.ok([...svg.matchAll(/<path d="([^"]*)" fill="#000000"\/>/g)].length >= 1)
   })
+  it("hat·check·tilde·arch 는 몸통 폭에 비례해 늘어난다(한컴 PDF 와 명세 그림의 잉크 폭과 가운데)", () => {
+    /** 장식 잉크의 [폭, 몸통 가운데에서 오른쪽으로 벗어난 거리](em) */
+    const ink = (s: string, u: number): [number, number] => {
+      const svg = equationSvg(s, { x: 0, y: 0, w: 0, h: 0, baseLine: 0, size: u, color: "#000000" })!, w = build(s, u).w / u
+      const xs = [...(/<path d="([^"]*)"/.exec(svg)![1]).matchAll(/(-?[\d.]+) -?[\d.]+/g)].map(m => Number(m[1]) * 100 / u)
+      return [Math.max(...xs) - Math.min(...xs), (Math.max(...xs) + Math.min(...xs) - w) / 2]
+    }
+    // PDF 두 문서: 15pt 에서 0.32em·0.97em, 12pt 에서 1.1em
+    for (const [s, u, width] of [["hat x", 1500, 0.32], ["hat{s _{c.m} ^{2007}}", 1500, 0.97], ["{hat{tau _{MSM}}}", 1200, 1.1]] as Array<[string, number, number]>) {
+      const [got, shift] = ink(s, u)
+      assert.ok(Math.abs(got - width) < 0.1 && shift > 0.02 && shift < 0.1, `${s} ${got} ${shift}`)
+    }
+    // 띠 위에서 0.04em 부터 0.17em 까지. i 처럼 좁은 글자 위에서도 0.3em 은 된다
+    const roof = points("hat", 0.2, 1).map(p => p[1])
+    near(Math.min(...roof), 0.04, "hat 위"); near(Math.max(...roof), 0.17, "hat 아래"); near(ink("hat i", 1000)[0], 0.3, "좁은 글자")
+    // 명세 그림: 글자 크기 20px, A 하나가 15px
+    for (const [how, px] of [["hat", [8, 14, 21]], ["check", [7, 14, 22]], ["arch", [11, 20, 30]], ["tilde", [10, 20, 30]]] as Array<[string, number[]]>)
+      px.forEach((want, k) => {
+        const [got, shift] = ink(`${how} {${"A".repeat(k + 1)}}`, 1500)
+        assert.ok(Math.abs(got * 20 - want) < 3.1 && shift > -0.03 && shift < 0.08, `${how} ${k + 1}글자 ${got * 20} ≠ ${want}, 가운데에서 ${shift}`)
+      })
+  })
   it("상자 높이가 저장값과 다르면 저장된 기준선에, 같으면 상자 위에서 잰 자리에 놓는다", () => {
     const y = (h: number, baseLine: number): number => spans(equationSvg("x", { x: 0, y: 1000, w: 0, h, baseLine, size: 1000, color: "#000000" })!)[0][2]
     // 한 줄 식은 13px(9.75pt) 이고 기준선은 그 위에서 8.475pt 아래다
@@ -553,18 +674,37 @@ describe("수식 조판: 쪽에 그리기", () => {
     const hangul = equationSvg("가나다라", { ...f, w: 2700 })!
     assert.ok(!hangul.includes("transform"), "3/4 폭 자리에 넣고 누르지 않는다")
     assert.match(hangul, /font-size="[67]\.\d+"/)
-    // 조금 모자라면 조금만 줄인다(칸 0.9em 에 글자 0.98em)
-    assert.match(equationSvg("가나다라", { ...f, w: 3300 })!, /font-size="8\.82"/)
+    // 조금 모자라면 모자란 만큼만 줄인다: 네 칸이 상자(와 1px)를 채우고 글자는 여백이 남아 제 크기다
+    const little = equationSvg("가나다라", { ...f, w: 3300 })!, at = spans(little).map(s => s[1])
+    assert.match(little, /font-size="9"/)
+    assert.ok(Math.abs(at[3] - at[0] - 33.75 * 3 / 4) < 0.02, `${at}`)
     assert.ok(!equationSvg("가나다라", { ...f, w: 3600 })!.includes("transform"))
-    // 8pt 는 칸 0.9em 이 제 칸과 같은 10px 다. 그래도 0.6em 까지 줄여 본다(10px 일곱 칸 5250 → 6px 일곱 칸 3150)
-    assert.ok(!equationSvg("가나다라마바사", { ...f, size: 800, w: 3150 })!.includes("transform"))
+    // 칸은 0.58배까지 줄인다(8pt 의 10px 일곱 칸 5250 → 3045). 상자가 그보다 좁으면 그 크기로 두고 누른다
+    assert.deepEqual([3000, 2950].map(w => equationSvg("가나다라마바사", { ...f, size: 800, w })!.includes("transform")), [false, true])
+    assert.match(equationSvg("가나다라마바사", { ...f, size: 800, w: 2000 })!, /font-size="4\.99"/)
+  })
+  it("분모처럼 줄지 않는 쪽이 폭을 정하는 식은 한글을 상자에 드는 가장 큰 크기까지만 줄인다", () => {
+    // 끝의 값은 [한글 크기, 누르는가]. 넷째는 상자가 분모보다도 좁아 식을 누르지만, 분모 폭에 드는 한글은 줄이지 않는다
+    for (const [s, size, w, want, squeeze] of [
+      ["{가나다} over {abcdef}", 900, 2950, 9, false], ["{건축면적} over {A _{1} +A _{2}}", 1000, 4065, 9.9, false], ["{시료채취량} over {W TIMES 1000}", 1000, 4755, 9.46, false], ["{가나다} over {abcdef}", 900, 2500, 9, true],
+    ] as Array<[string, number, number, number, boolean]>) {
+      const svg = equationSvg(s, { x: 0, y: 0, w, h: 2000, baseLine: 66, size, color: "#000000" })!
+      const got = [...svg.matchAll(/font-size="([\d.]+)" font-family="'Haansoft Batang'/g)].map(m => Number(m[1]))
+      assert.ok(got.length === 1 && Math.abs(got[0] - want) < 0.03 && svg.includes("transform") === squeeze, `${s} 폭 ${w}: ${got} ≠ ${want}`)
+    }
+  })
+  it("상자가 조금 좁은 한글 식의 글자 자리는 한컴 인쇄와 0.1em 안에서 같다(저장 폭 9705, 제 폭 9873)", () => {
+    const svg = equationSvg("참석비율`= {참여횟수} over {개최횟수}  TIMES 100%", { x: 0, y: 0, w: 9705, h: 1890, baseLine: 65, size: 800, color: "#000000" })!
+    const x = (c: string): number => spans(svg).find(s => s[0] === c)![1] / 8
+    // 한컴 PDF 에서 첫 글자부터 잰 자리(em)
+    for (const [c, want] of [["비", 1.87], ["율", 2.82], ["개", 5.29], ["여", 6.23], ["최", 6.23]] as Array<[string, number]>) assert.ok(Math.abs(x(c) - x("석") - (want - 0.94)) < 0.1, `${c} ${x(c) - x("석")}`)
   })
   it("대체 글꼴 기호가 든 식은 기호 칸의 여백부터 줄이고 나머지만 누른다(한글이 저장한 rm triangle ABC 폭 2100)", () => {
     const f = { x: 0, y: 0, w: 2100, h: 1125, baseLine: 78, size: 900, color: "#000000" }
     const size = (svg: string, c: string): number => Number([...svg.matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*>(.*?)<\/text>/g)].find(m => m[2].includes(`>${c}<`))![1])
     const svg = equationSvg("rm triangle ABC", f)!, k = Number(/^<g transform="matrix\(([\d.]+) 0 0 1 /.exec(svg)![1])
-    // 칸 0.6em 에 글자 0.75em(잉크 0.61em)이라 옆 글자에 닿지 않는다
-    assert.ok(Math.abs(size(svg, "△") - 6.75) < 0.01 && size(svg, "A") === 9, `△ ${size(svg, "△")}`)
+    // 칸 0.58em 에 글자 0.73em(잉크 0.59em)이라 옆 글자에 닿지 않는다
+    assert.ok(Math.abs(size(svg, "△") - 6.57) < 0.01 && size(svg, "A") === 9, `△ ${size(svg, "△")}`)
     assert.ok(k > 0.85 && k < 1, `배율 ${k}`)
     // 오른쪽이 비어 있으면 한컴 인쇄처럼 제 폭(1em)으로 놓는다. 자리가 모자라면 누른다
     const free = equationSvg("rm triangle ABC", { ...f, room: () => 2800 })!

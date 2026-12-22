@@ -9,8 +9,8 @@ import type { EqShape } from "./equation-box.js"
 /** 길 하나: t 가 있으면 그 굵기(HWPUNIT)로 긋고 없으면 채운다 */
 export interface EqInk { d: string; t?: number }
 
-/** 가는 선 굵기(em) */
-export const THIN = 0.045
+/** 가는 선 굵기(em): 한컴 PDF 의 분수 줄·윗줄·근호 줄 */
+export const THIN = 0.04
 
 const pt = (u: number): string => String(Math.round(u) / 100)
 /** 0~1 로 적은 길을 (x, y) 에서 폭 w·높이 h 로 옮긴다. 음수 크기는 뒤집는다 */
@@ -36,21 +36,27 @@ function leftStroke(name: string, r: number): string {
   }
 }
 const MIRROR = nameTable<string>({ ")": "(", "]": "[", "}": "{", "⌉": "⌈", "⌋": "⌊", "⟩": "⟨" })
-/** 괄호 잉크의 [왼쪽 끝, 오른쪽 끝, 선 굵기](em, 칸 왼쪽에서). 차례로 낮은 것과 높은 것, 셋째 값은 높은 쪽으로 넘어가는 높이 */
-type BracketInk = [[number, number, number], [number, number, number], number]
-const SQUARE_L: BracketInk = [[0.119, 0.255, 0.04], [0.219, 0.439, 0.06], 1.5], SQUARE_R: BracketInk = [[0.017, 0.156, 0.04], [0.06, 0.28, 0.06], 1.5]
+/**
+ * 괄호 잉크의 [왼쪽 끝, 오른쪽 끝, 선 굵기](em, 칸 왼쪽에서). 차례로 낮은 것과 높은 것, 셋째 값은 높은 쪽으로 넘어가는 높이,
+ * 넷째·다섯째는 높은 것이 식의 위와 아래 끝에서 비는 길이다(한글은 높은 괄호를 조각을 쌓아 그려 끝에 닿지 않는다. 세로줄은 조금 아래로 내려온다)
+ */
+type BracketInk = [[number, number, number], [number, number, number], number, number, number]
+const SQUARE_L: BracketInk = [[0.247, 0.383, 0.04], [0.219, 0.439, 0.06], 1.5, 0.077, 0.041], SQUARE_R: BracketInk = [[0.143, 0.283, 0.04], [0.06, 0.28, 0.06], 1.5, 0.077, 0.041]
 const BRACKET_INK = nameTable<BracketInk>({
-  "(": [[0.1, 0.337, 0], [0.036, 0.42, 0.048], 3], ")": [[0.051, 0.288, 0], [-0.036, 0.356, 0.048], 3],
-  "{": [[0.111, 0.439, 0.056], [0.013, 0.447, 0.046], 3], "}": [[0.112, 0.44, 0.056], [0.013, 0.44, 0.046], 3],
+  "(": [[0.1, 0.337, 0], [0.036, 0.42, 0.048], 3, 0.2, 0.19], ")": [[0.051, 0.288, 0], [-0.036, 0.356, 0.048], 3, 0.2, 0.19],
+  "{": [[0.111, 0.439, 0.056], [0.013, 0.447, 0.046], 3, 0.22, 0.21], "}": [[0.112, 0.44, 0.056], [0.013, 0.44, 0.046], 3, 0.22, 0.21],
   "[": SQUARE_L, "⌈": SQUARE_L, "⌊": SQUARE_L, "]": SQUARE_R, "⌉": SQUARE_R, "⌋": SQUARE_R,
-  "⟨": [[0.14, 0.38, THIN], [0.14, 0.38, THIN], 0], "⟩": [[0.12, 0.36, THIN], [0.12, 0.36, THIN], 0],
-  "|": [[0.219, 0.279, 0.06], [0.219, 0.279, 0.06], 0], "‖": [[0.17, 0.33, THIN], [0.17, 0.33, THIN], 0],
+  "⟨": [[0.14, 0.38, THIN], [0.14, 0.38, THIN], 0, 0, 0], "⟩": [[0.12, 0.36, THIN], [0.12, 0.36, THIN], 0, 0, 0],
+  "|": [[0.219, 0.279, 0.06], [0.219, 0.279, 0.06], 0, 0.025, -0.025], "‖": [[0.17, 0.33, THIN], [0.17, 0.33, THIN], 0, 0.025, -0.025],
 })
+/** 옛 판은 높은 괄호도 보통 글자를 세로로만 늘여 찍는다(한컴 PDF 의 분수 괄호): 소괄호의 잉크와, 식의 아래 끝에서 비는 비율 */
+const OLD_PAREN = nameTable<[number, number, number]>({ "(": [0.067, 0.378, 0], ")": [0, 0.31, 0] }), OLD_SHORT = 0.13
 /** 늘여 그릴 수 있는 괄호인가: 아니면 부르는 쪽이 글자로 둔다 */
 export const isBracket = (c: string): boolean => c in BRACKET_INK
 
-function bracket(name: string, { x, y, h, u }: EqShape): EqInk {
-  const [low, high, from] = BRACKET_INK[name], [a, b, thick] = h > from * u ? high : low
+function bracket(name: string, { x, y: y0, h: full, u, old }: EqShape): EqInk {
+  const [low, high, from, top, bottom] = BRACKET_INK[name], tall = full > from * u, [a, b, thick] = (old && OLD_PAREN[name]) || (tall ? high : low)
+  const y = y0 + (tall && !old ? top * u : 0), h = full - (old ? OLD_SHORT * full : tall ? (top + bottom) * u : 0)
   const left = MIRROR[name] ?? name, x0 = x + (left === name ? a : b) * u, ink = (left === name ? b - a : a - b) * u
   // 낮은 소괄호는 가운데로 갈수록 굵은 초승달
   if (!thick) return { d: fit("M1 0C0.42 0.16 0 0.31 0 0.5C0 0.69 0.42 0.84 1 1L1 0.985C0.62 0.82 0.25 0.68 0.25 0.5C0.25 0.32 0.62 0.18 1 0.015Z", x0, y, ink, h) }
@@ -90,7 +96,7 @@ function operator(name: string, { x, y, w, h, u }: EqShape): EqInk[] {
 
 /** 화살표: 자리 (x, y)~(x+w, y) 의 줄과 열린 촉. 두 줄 화살표는 줄 사이를 띄운다 */
 function arrow(name: string, x: number, y: number, w: number, u: number): EqInk {
-  const twin = "⇐⇒⇔".includes(name), g = twin ? 0.05 * u : 0, a = 0.17 * u, b = (twin ? 0.13 : 0.085) * u
+  const twin = "⇐⇒⇔".includes(name), g = twin ? 0.05 * u : 0, a = (twin ? 0.17 : 0.13) * u, b = (twin ? 0.13 : 0.11) * u
   const right = !"←⇐".includes(name), left = "←⇐↔⇔".includes(name), p = (px: number, py: number): string => `${pt(px)} ${pt(py)}`
   const inset = twin ? 0.08 * u : 0, x1 = left ? x + inset : x, x2 = right ? x + w - inset : x + w
   let d = twin ? `M${p(x1, y - g)}L${p(x2, y - g)}M${p(x1, y + g)}L${p(x2, y + g)}` : `M${p(x, y)}L${p(x + w, y)}`
@@ -102,23 +108,24 @@ const ARROWS = "←→↔⇐⇒⇔"
 /** 가로로 늘여 그릴 수 있는 화살표인가 */
 export const isWideArrow = (c: string): boolean => c.length === 1 && ARROWS.includes(c)
 
-/** 글자 위 장식: 폭에 맞춰 늘이지 않는 것은 가운데에 제 크기로 */
+/** 글자 위 장식: 가운데에 놓는다. hat·check·tilde·arch 의 잉크는 몸통 폭에 비례하고(hat 은 한컴 PDF, 나머지는 명세 그림), acute·grave·dot·ddot 은 제 크기다 */
 function accent(name: string, { x, y, w, h, u }: EqShape): EqInk {
-  const mid = x + w / 2, t = THIN * u, wide = Math.max(0.42 * u, Math.min(w * 0.9, 1.6 * u))
+  const mid = x + w / 2, t = THIN * u, wide = Math.max(0.3 * u, (name === "hat" ? 0.53 : name === "check" ? 0.5 : 0.65) * w), left = mid - wide / 2
   switch (name) {
-    case "hat": return { d: fit("M0 1L0.5 0L1 1", mid - wide / 2, y + 0.02 * u, wide, 0.15 * u), t }
-    case "check": return { d: fit("M0 0L0.5 1L1 0", mid - wide / 2, y + 0.02 * u, wide, 0.15 * u), t }
-    case "tilde": return { d: fit("M0 1C0.12 0.1 0.3 -0.1 0.5 0.5C0.7 1.1 0.88 0.9 1 0", mid - wide / 2, y + 0.04 * u, wide, 0.12 * u), t }
+    case "hat": return { d: fit("M0 1L0.5 0L1 1", left + 0.05 * u, y + 0.04 * u, wide, 0.13 * u), t }
+    case "check": return { d: fit("M0 0L0.5 1L1 0", left + 0.05 * u, y + 0.02 * u, wide, 0.15 * u), t }
+    case "tilde": return { d: fit("M0 1C0.12 0.1 0.3 -0.1 0.5 0.5C0.7 1.1 0.88 0.9 1 0", left, y + 0.04 * u, wide, 0.12 * u), t }
     case "acute": return { d: fit("M0 1L1 0", mid - 0.06 * u, y, 0.17 * u, 0.17 * u), t: 0.06 * u }
     case "grave": return { d: fit("M0 0L1 1", mid - 0.11 * u, y, 0.17 * u, 0.17 * u), t: 0.06 * u }
     case "dot": case "ddot": {
       const r = 0.06 * u, at = name === "dot" ? [0] : [-0.13 * u, 0.13 * u]
       return { d: at.map(dx => fit(RING, mid + dx - r, y + 0.04 * u, 2 * r, 2 * r)).join("") }
     }
-    case "arch": return { d: fit("M0 1C0.2 -0.25 0.8 -0.25 1 1", x + 0.04 * u, y + 0.03 * u, w - 0.08 * u, 0.16 * u), t }
-    case "vec": return arrow("→", x + 0.03 * u, y + 0.06 * u, w - 0.04 * u, u)
-    case "dyad": return arrow("↔", x + 0.03 * u, y + 0.06 * u, w - 0.06 * u, u)
-    default: return { d: fit("M0 0L1 0", x + 0.04 * u, y + 0.45 * h, w - 0.08 * u, 0), t }
+    case "arch": return { d: fit("M0 1C0.2 -0.25 0.8 -0.25 1 1", left, y + 0.03 * u, wide, 0.16 * u), t }
+    // 촉의 꺾인 끝은 0.03em 더 나가 칠해진다
+    case "vec": return arrow("→", x + 0.03 * u, y, w - 0.02 * u, u)
+    case "dyad": return arrow("↔", x, y + 0.11 * u, w + 0.03 * u, u)
+    default: return { d: fit("M0 0L1 0", x + 0.05 * u, y + 0.52 * h, w - 0.12 * u, 0), t }
   }
 }
 
