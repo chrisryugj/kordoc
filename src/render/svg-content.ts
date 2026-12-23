@@ -1001,9 +1001,8 @@ function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, pa
     // (한컴 PDF: 안쪽 6804 에 내용 5860 인 가운데 정렬 글상자의 글이 4.7pt 아래)
     const va = sub.getAttribute("vertAlign") ?? "TOP"
     let yoff = 0
-    // 떠 있는 개체가 든 글상자는 내용 높이를 잴 근거가 없어 맞추지 않는다(한컴 PDF: 떠 있는 안쪽 글상자를 품은 가운데 글상자가 제자리)
-    const floats = elements(sub).some(q => ln(q) === "p" && buildPara(q).objs.some(ob => !ob.inline))
-    if (!floats && (va === "CENTER" || va === "BOTTOM")) {
+    // 내용 높이는 떠 있는 개체의 바닥까지다(rhwp textbox_stored_center_front_v0 한컴 PDF: 안쪽 29434 에 표 바닥 12635 인 글상자의 글이 84.0pt 아래)
+    if (va === "CENTER" || va === "BOTTOM") {
       const extent = cellContentExtent({ el: dt!, ca: 0, ra: 0, cs: 1, rs: 1, w: 0, h: 0, bfId: null, sub, marginL: 0, marginR: 0, marginT: 0, marginB: 0 }, ctx.extentMemo)
       const free = geometry.h - mT - mB - extent
       yoff = Math.max(0, va === "CENTER" ? free / 2 : free)

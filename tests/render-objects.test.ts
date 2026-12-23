@@ -250,6 +250,27 @@ describe("render: 글상자", () => {
     assert.ok(Math.abs(await withVa("BOTTOM") - yTop - 40) < 0.02)
   })
   it("글상자 안 문단에 조판 캐시가 없으면 그 문단만 다시 조판해 그린다(본문 캐시는 그대로)", async () => {
+  it("떠 있는 개체가 든 글상자는 개체 바닥(바깥 아래 여백까지)과 마지막 줄 가운데 낮은 쪽까지를 내용 높이로 맞춘다", async () => {
+    const yOf = async (va: string, inner: string): Promise<number[]> => {
+      const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
+      const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
+      const outer = box("100", "0").replace("<hp:subList>", `<hp:subList vertAlign="${va}">`).replace("상자글</hp:t>", `상자글</hp:t>${inner}`)
+      const sec = (await zip.file(secName)!.async("string")).replace("본문</hp:t>", `본문</hp:t>${outer}`).replace(/<\/hp:p>(?![\s\S]*<\/hp:p>)/, `<hp:linesegarray><hp:lineseg textpos="0" vertpos="3000" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
+      zip.file(secName, sec)
+      const r = await renderHwpxToSvg(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
+      return ["상자글", "안쪽글"].map(t => Number(new RegExp(`<text x="[\\d.]+" y="([\\d.]+)"[^>]*>${t}<`).exec(r.svg)![1]))
+    }
+    // 바깥 상자의 안쪽 높이 5000 − 100 × 2. 안쪽 상자는 오프셋 500 + 높이 2000 + 바깥 아래 여백 300 → 내용 2800
+    const nested = box("0", "500").replace("상자글", "안쪽글").replace('height="5000"', 'height="2000"').replace('bottom="0"/><hp:drawText', 'bottom="300"/><hp:drawText')
+    const [t, tIn] = await yOf("TOP", nested)
+    for (const [va, want] of [["CENTER", 10], ["BOTTOM", 20]] as const) {
+      const [c, cIn] = await yOf(va, nested)
+      assert.ok(Math.abs(c - t - want) < 0.02 && Math.abs(cIn - tIn - want) < 0.02, `${va} ${t},${tIn} → ${c},${cIn}`)
+    }
+    // 개체가 줄 바닥보다 위에서 끝나면 줄이 내용 높이다
+    const small = nested.replace('height="2000"', 'height="200"').replace('vertOffset="500"', 'vertOffset="0"')
+    assert.ok(Math.abs((await yOf("CENTER", small))[0] - (await yOf("TOP", small))[0] - 19) < 0.02)
+  })
     const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
     const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(secName)!.async("string")
