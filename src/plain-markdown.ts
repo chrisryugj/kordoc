@@ -52,7 +52,8 @@ function unlinkUrls(s: string): string {
     const sc = scheme.exec(s)
     const k = sc ? dest(j + 2 + sc[0].length) : -1
     return k >= 0 && s[k] === ")" ? k + 1 : -1
-  }, i => s.slice(i + 1, text(i + 1)))
+    // 링크 글의 대괄호 표기 &#91;·&#93;(HTML 표 칸에서는 &amp;#91;)는 링크를 걷으면 글자다. 종전엔 표기째 남아 글만 저장한 결과에 "&#91;" 가 보였다
+  }, i => s.slice(i + 1, text(i + 1)).replace(/(?<!\\)&(?:amp;)?#9([13]);/g, (_, d: string) => (d === "1" ? "[" : "]")))
 }
 
 /** /(?<!\\)\*\*(?=\S)([^\n]*?\S)(?<!\\)\*\*\/g → "$1": 여는 ** 뒤 같은 줄에서 가장 가까운, 빈칸·역슬래시 아닌 글자 뒤 ** 까지 */

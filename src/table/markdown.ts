@@ -9,7 +9,7 @@ import { escapeItemHead, gfmCellMarkdown, escapeGfm, escapeBlockStart, sanitizeP
  * 왕복 채널 run-span → 강조 마커 재방출. 마커는 텍스트에 밀착해야 유효하므로
  * span 가장자리 공백은 마커 밖으로 옮긴다. 코드 span 내부는 이스케이프 없이 원문.
  */
-function spansToMarkdown(spans: IRSpan[], inCell = false): string {
+function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string {
   let out = ""
   for (const s of spans) {
     if (s.placeholder) continue // 미기입 누름틀 안내문 — 인쇄되지 않는 글 (IR 글에는 남는다)
@@ -22,7 +22,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
     if (s.strike && !s.code) marker = `~~${marker}` // 닫힘은 아래 close 에서 역순 조합 (~~**…**~~)
     const uWrap = !!s.underline && !s.code // 밑줄은 태그 쌍이라 역순 조합 불가 — 별도 최외곽 래핑
     if (!marker && !uWrap) {
-      out += escapeGfm(text, inCell)
+      out += escapeGfm(text, inCell, label)
       continue
     }
     // 앞뒤 빈칸은 trim 이 걷는 글자(정규식 \s 와 같다). 종전 /^(\s*)([\s\S]*?)(\s*)$/ 는 가운데 긴 빈칸에서 제곱으로 되짚었다
@@ -42,7 +42,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false): string {
       close = pad + "`".repeat(run + 1)
     }
     if (uWrap) { open = "<u>" + open; close = close + "</u>" } // <u>~~**…**~~</u>
-    out += lead + open + (s.code ? core : escapeGfm(core, inCell)) + close + tail
+    out += lead + open + (s.code ? core : escapeGfm(core, inCell, label)) + close + tail
   }
   return out
 }
@@ -249,7 +249,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       if (block.spans?.length) {
         // 링크 라벨이 될 글의 [·] 는 문자 참조로 (escapeLinkLabel): 코드 span 안 괄호는 링크를 닫지 못해 그대로
         const href = block.href ? sanitizeHref(block.href) : null
-        let rendered = spansToMarkdown(href ? block.spans.map(s => s.code ? s : { ...s, text: escapeLinkLabel(s.text ?? "") }) : block.spans)
+        let rendered = href ? spansToMarkdown(block.spans.map(s => s.code ? s : { ...s, text: escapeLinkLabel(s.text ?? "") }), false, true) : spansToMarkdown(block.spans)
         if (href) rendered = `[${rendered}](${href})`
         if (block.footnoteText) rendered += noteTable || escapeGfm(` (주: ${block.footnoteText})`)
         lines.push(block.quote ? "> " + escapeBlockStart(rendered) : listHead(escapeBlockStart(rendered)), "")

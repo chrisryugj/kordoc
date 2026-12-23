@@ -57,8 +57,9 @@ export function hasNonTextMarkup(md: string): boolean {
 /**
  * 마크다운 GFM 특수문자 이스케이프 — remark-gfm 오해석 방지. 라운드트립(markdown-units)이 표 재현
  * 드리프트 검사에 같은 함수를 쓰는 SSOT. 새 글자를 이스케이프하면 GFM_ESCAPED 에 넣는다(시험: escape-backslash-entity 의 무작위 왕복).
+ * label: 글 전체가 링크 글이다(문단 전체 링크의 조각 글). 그 안의 &#91;·&#93; 는 모두 대괄호 표기라 그대로 둔다
  */
-export function escapeGfm(text: string, inCell = false): string {
+export function escapeGfm(text: string, inCell = false, label = false): string {
   // ~ → \~ (GFM strikethrough 방지), * → \* (emphasis/HR·마스킹 별표 "******" 방지),
   // _ → \_ (emphasis 방지, 단어 안 _ 는 그대로), ` → \` (inline code 방지).
   // | → \| — 문단 글의 리터럴 파이프는 GFM 표 구분자와 구별이 안 된다(줄 안 "| 이형식 |").
@@ -83,6 +84,26 @@ export function escapeGfm(text: string, inCell = false): string {
   const src = text.includes(NUL) ? text.replace(/\u0000/g, () => NUL + (spans.push(NUL) - 1) + NUL) : text
   const masked = maskProtected(src, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
   let ruleLineEnd = -1, ruleLine = false // 아래 _ 묶음이 든 줄의 끝과 그 줄이 밑줄뿐인가
+  // 가린 링크 주소 "](…)" 앞의 라벨 구간("[" 다음부터 표지 앞까지). 문자 참조를 볼 때 처음 한 번만 찾고, 왼쪽부터 차례로 견준다
+  let labels: Array<[number, number]> | null = null, labelAt = 0
+  const inLabel = (s: string, at: number): boolean => {
+    if (label) return true
+    if (!labels) {
+      labels = []
+      const linkMarker = new RegExp(NUL + "(\\d+)" + NUL, "g")
+      let floor = 0
+      for (let m: RegExpExecArray | null; (m = linkMarker.exec(s));) {
+        if (!spans[Number(m[1])].startsWith("](")) continue
+        // 라벨에는 대괄호·줄바꿈이 없다(escapeLinkLabel). 앞 링크 주소보다 앞으로는 거슬러 가지 않아 글 전체를 한 번만 훑는다
+        let k = m.index - 1
+        while (k >= floor && s[k] !== "[" && s[k] !== "]" && s[k] !== "\n") k--
+        if (k >= floor && s[k] === "[") labels.push([k + 1, m.index])
+        floor = linkMarker.lastIndex
+      }
+    }
+    while (labelAt < labels.length && labels[labelAt][1] <= at) labelAt++
+    return labelAt < labels.length && labels[labelAt][0] <= at
+  }
   const escaped = masked
     // 원문의 리터럴 역슬래시 + ASCII 구두점은 CommonMark 가 이스케이프로 읽어 역슬래시를 지운다("C:\.Pls"·
     // "cd \!*"·"{} \;") → \\ 로. IR 규약 이스케이프 \$(escapeLiteralDollar)·\|(convertTableToText)·태그 모양 원문 글자 \<sub>
@@ -93,8 +114,10 @@ export function escapeGfm(text: string, inCell = false): string {
     // 가린 링크 주소 "](…)"·그림 참조 "![…](…)" 바로 앞도: "[C:\](주소)" 의 \ 가 ] 를 이스케이프해 링크가 글자로 보였다
     .replace(BEFORE_SPAN, (m, n: string) => /^[\]!]/.test(spans[Number(n)]) ? "\\\\" : m)
     // 원문의 HTML 문자 참조 모양("&lt;"·"&copy;"·"&#65;")은 CommonMark 가 글자로 풀어 "<"·"©"·"A" 가 됐다 → \&
-    // 링크 라벨의 &#91;·&#93;(utils escapeLinkLabel 이 칸·슬라이드 글에 넣는다)는 kordoc 표기라 그대로
-    .replace(/&(?!#9[13];)(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, "\\&")
+    // 링크 라벨 안의 &#91;·&#93;(utils escapeLinkLabel 이 칸·슬라이드 글에 넣는다)는 kordoc 표기라 그대로. 라벨 밖의 같은 꼴은
+    // 원문 글자다: 종전엔 라벨 밖에서도 그대로 두어 원문 "&#91;" 가 렌더러에서 "[" 로 보이고 표기와 가를 수 없었다
+    .replace(/&(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, (m: string, at: number, s: string) =>
+      s[at + 2] === "9" && (s[at + 3] === "1" || s[at + 3] === "3") && s[at + 4] === ";" && inLabel(s, at) ? m : "\\&")
     .replace(/([~*`])/g, "\\$1")
     // _ 묶음은 양옆이 글자·숫자(단어 안)거나 양옆이 공백·줄 끝(빈칸 선 "성명: ______")이면 CommonMark 에서 강조를 열지도 닫지도
     // 못해 그대로 둔다("snake_case"·"MY_VAR") — 단어 끝에 붙은 "_강조_"·"__init__" 와 밑줄뿐인 줄(가로줄이 된다)은 이스케이프한다
