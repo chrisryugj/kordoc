@@ -39,14 +39,14 @@ export function splitSectionParts(root: Element): Element[] {
 export function absoluteSizes(root: Element, g: PageGeom): void {
   const nCol = Math.max(1, num(findFirst(root, "colPr"), "colCount", 1))
   const colW = (g.BODY_W - (nCol - 1) * num(findFirst(root, "colPr"), "sameGap", 0)) / nCol
-  const base: Record<string, Record<string, number>> = {
-    width: { PAPER: g.PW, PAGE: g.BODY_W, COLUMN: colW, PARA: colW },
-    height: { PAPER: g.PH, PAGE: g.BODY_H, COLUMN: g.BODY_H, PARA: g.BODY_H },
+  const base = {
+    width: new Map([["PAPER", g.PW], ["PAGE", g.BODY_W], ["COLUMN", colW], ["PARA", colW]]),
+    height: new Map([["PAPER", g.PH], ["PAGE", g.BODY_H], ["COLUMN", g.BODY_H], ["PARA", g.BODY_H]]),
   }
   for (const sz of Array.from(root.getElementsByTagName("*") as unknown as Element[])) {
     if (ln(sz) !== "sz") continue
     for (const dim of ["width", "height"] as const) {
-      const ref = base[dim][sz.getAttribute(`${dim}RelTo`) ?? "ABSOLUTE"]
+      const ref = base[dim].get(sz.getAttribute(`${dim}RelTo`) ?? "ABSOLUTE")
       if (!ref) continue
       sz.setAttribute(dim, String(Math.round(num(sz, dim) * ref / 10000)))
       sz.setAttribute(`${dim}RelTo`, "ABSOLUTE")
