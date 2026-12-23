@@ -275,9 +275,9 @@ export function buildPara(p: Element, onControl?: (el: Element, index: number) =
  * 값을 안 채운 누름틀의 안내문을 그릴 글에서 뺀다(폭도 0). 한컴은 안내문을 본문 글로 저장해 두고 화면에만 보이며 인쇄에서는 없는 글로 친다
  * (한컴 PDF 짝 24문서의 안내문 필드 모두. rhwp issue1893_clickhere_field_roundtrip 의 "제 [0000-000000] 호" 가 "제  호"). 판정은 파서와 같다:
  * 고친 적 없고(clickHereGuide) 값 자리 글이 안내문 그대로인 필드. 끝은 제 시작(beginIDRef)과, 짝이 없으면 마지막에 연 필드와 짝짓는다.
- * 함께 열린 필드는 64개까지만 본다(겹친 필드마다 안쪽 글을 다시 읽어 필드 수의 제곱이 된다)
+ * 함께 열린 필드는 64개까지만 본다(겹친 필드마다 안쪽 글을 다시 읽어 필드 수의 제곱이 된다). 뺀 안내문이 있으면 참
  */
-export function dropFieldGuides(m: ParaModel): void {
+export function dropFieldGuides(m: ParaModel): boolean {
   const open: { id: string | null; guide?: string; at: number }[] = [], hidden: [number, number][] = []
   for (let i = 0; i < m.chars.length; i++) {
     const el = m.chars[i].field
@@ -294,6 +294,7 @@ export function dropFieldGuides(m: ParaModel): void {
     if (text === f.guide || text.trimEnd() === f.guide) hidden.push([f.at, i])
   }
   for (const [from, to] of hidden) for (let k = from; k < to; k++) m.chars[k].ch = ""
+  return hidden.length > 0
 }
 
 /**
@@ -618,6 +619,9 @@ export function rowGroupEnds(cells: Array<{ ra: number; rs: number }>, nRows: nu
 
 /** 다시 짜기(reflow)가 줄을 만들어 넣은 문단 — 한컴이 저장한 줄과 가른다(표 행 유지 판정) */
 export const reflowedParas = new WeakSet<Element>()
+
+/** 글은 그대로고 놓일 자리만 달라져 저장된 줄을 버린 문단의 그 줄. 줄 폭이 같으면 다시 짜기도 저장된 자리에서 줄을 나눈다 */
+export const storedBreaks = new WeakMap<Element, Seg[]>()
 
 export function measureTableRowHeights(tbl: Element, memo?: ExtentMemo): number[] {
   const cells = collectCells(tbl)

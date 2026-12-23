@@ -25,6 +25,7 @@ import { boxFillSvg } from "./fill-paint.js"
 import { addBoxEdges } from "./table-borders.js"
 import { movedTables, pushedLeads } from "./table-pages.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
+import { rewrapGuideParas } from "./guide-lines.js"
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
 export interface RenderedSection { pages: string[][]; PW: number; pageH: number; clipId: string }
@@ -97,6 +98,7 @@ export function renderSectionToPages(
     elements(root).filter(p => ln(p) === "p").slice(staleFrom).forEach(p => { const lsa = findChildByLocalName(p, "linesegarray"); if (lsa) p.removeChild(lsa) })
     ctxBase.warnings.push("옛 본문 폭으로 저장된 조판 캐시를 지금 본문 폭으로 다시 조판해 렌더")
   }
+  rewrapGuideParas(root, ctxBase.styles, reflowMode)
   // 캐시 없는 최상위 문단이 섞인 문서(한컴 저장본에 개체만 든 문단 하나가 캐시 없이 남은 경우 등) — reflow 는 캐시 있는 문단은 그대로 두고
   // 없는 문단만 흐름 위치에 채운다. 종전엔 그 문단 개체를 쪽 맨 위(문단 원점)에 그렸다(보도자료 끝 로고 표가 1쪽 위에)
   // 칸·글상자·머리말 안 문단도 본다(한컴 저장본 꼬리말 글상자 문단이 캐시 없이 남아 그 안 표가 바깥 여백 없이 그려지던 것)

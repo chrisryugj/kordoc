@@ -3,7 +3,7 @@
  * 감싸기 구역(`WrapZone`)을 피한 줄 배치(`reflowPara`), 그리기 개체 글 높이. XML 도우미 ln·elements·num 도 여기 둔다
  */
 
-import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
+import { buildPara, dropFieldGuides, measureTableHeight, tabAdvance, captionExtra, reflowedParas, storedBreaks, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
 import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
@@ -112,6 +112,7 @@ export function reflowPara(
   // 문단 번호는 조판 캐시가 있는 문단도 센다(뒤 문단 번호가 밀리지 않게)
   const bu = nextParaHead(nums, geom, p)
   if (m.segs.length > 0) return null // 이미 캐시 있음 — Tier-1 무회귀
+  dropFieldGuides(m)
 
   // 실텍스트 + UTF-16 유닛 → chars 슬롯 인덱스 매핑 (서로게이트 쌍은 슬롯 1개, 유닛 2개).
   // 폭은 글자마다 제 charPr(글꼴·크기·장평·자간)로 — 부호 run 과 압축된 내용 run 이 섞인 문단도 한컴과 같게.
@@ -510,9 +511,14 @@ export function reflowPara(
       lineBox.length = 0; lineParts.length = 0
     }
   }
+  // 자리만 다시 놓는 문단은 저장된 줄에서 나눈다(옆을 흐르는 개체가 없고 줄 폭이 그대로일 때)
+  const was = zones.length ? undefined : storedBreaks.get(p)
+  let at = 0
+  const kept = was?.every(s => Math.abs(s.horzsize - avail) < 4)
+    ? { starts: was.map((s, i) => { while (i && at < realIdx.length && realIdx[at] < s.textpos) at++; return at }) } : undefined
   const wrapLines = () => text.length === 0
     ? { lines: 1, starts: [0], lastLineWidth: 0 }
-    : simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, lineWidth, latinBreak: geom.latinBreak , rightTabs })
+    : kept ?? simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, lineWidth, latinBreak: geom.latinBreak , rightTabs })
   let wrap = wrapLines()
   // 그림이 밀려난 줄도 충돌을 발견한 높이는 유지한다. 다시 넓혀 같은 그림을 끌어오는 진동을 막는다.
   if (zones.length) for (let pass = 0; pass < text.length; pass++) {
