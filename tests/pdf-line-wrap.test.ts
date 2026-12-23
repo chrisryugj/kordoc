@@ -7,6 +7,7 @@ import { extractPageBlocksFallback } from "../src/pdf/page-blocks.js"
 import { detectClusterTables, type ClusterItem } from "../src/pdf/cluster-detector.js"
 import { joinClusterCellLines } from "../src/pdf/cluster-cell-text.js"
 import type { NormItem } from "../src/pdf/text-line.js"
+import { budget } from "./time-budget.js"
 
 /** 문서 줄 안 글을 쌓은 어휘 사전 */
 function lexOf(...lines: string[]): WrapLexicon {
@@ -679,6 +680,49 @@ describe("joinPageBreakWraps — 쪽 끝 문단이 다음 쪽 첫 문단으로 �
     assert.deepEqual(splitPageBreakWraps(blocks).map(x => [x.pageNumber, x.text]), [
       [1, "첫 쪽 끝 문장이 이어"], [2, "지고 둘째 쪽을 다 채운 뒤 또"], [3, "셋째 쪽으로 넘어간다."],
     ])
+  })
+  it("뒤 쪽 글이 짧아도 그다음 쪽까지 이은 글이 길면 제목으로 보지 않는다", () => {
+    const mk = (page: number, text: string, fontSize: number): IRBlock => {
+      const b: IRBlock = { type: "paragraph", text, pageNumber: page, bbox: { page, x: 72, y: 80, width: 458, height: 10 }, style: { fontSize } }
+      PARA_LAST_LINE.set(b.bbox!, { right: 530, width: 458, fontSize })
+      return b
+    }
+    const third = "셋째 쪽에서도 같은 문단의 글이 마흔 자를 넘도록 길게 이어지고 여기에서 비로소 끝난다."
+    const long = [mk(1, "첫 쪽 끝 문장이", 10), mk(2, "둘째 쪽으로 넘어가", 11), mk(3, third, 11)]
+    joinPageBreakWraps(long)
+    assert.deepEqual(long.map(b => b.text), [`첫 쪽 끝 문장이 둘째 쪽으로 넘어가 ${third}`])
+    // 이어지는 쪽이 없으면 글자 크기가 다른 짧은 글은 제목이다
+    const title = [mk(1, "첫 쪽 끝 문장이", 10), mk(2, "둘째 쪽으로 넘어가", 11)]
+    joinPageBreakWraps(title)
+    assert.equal(title.length, 2)
+  })
+  it("이음자가 바뀐 자리부터는 가르지 않는다", () => {
+    const mk = (page: number, text: string): IRBlock => {
+      const b: IRBlock = { type: "paragraph", text, pageNumber: page, bbox: { page, x: 72, y: 80, width: 458, height: 10 }, style: { fontSize: 10 } }
+      PARA_LAST_LINE.set(b.bbox!, { right: 530, width: 458, fontSize: 10 })
+      return b
+    }
+    const blocks = [mk(1, "첫 쪽 문장이"), mk(2, "둘째 쪽을 지나"), mk(3, "셋째 쪽에 닿는다")]
+    joinPageBreakWraps(blocks)
+    assert.equal(blocks[0].text, "첫 쪽 문장이 둘째 쪽을 지나 셋째 쪽에 닿는다")
+    blocks[0].text = blocks[0].text!.replace("문장이 둘째", "문장이\n둘째")
+    assert.deepEqual(splitPageBreakWraps(blocks).map(b => [b.pageNumber, b.text]), [[1, "첫 쪽 문장이"], [2, "둘째 쪽을 지나 셋째 쪽에 닿는다"]])
+  })
+  it("쪽 3,000개가 모두 이어져도 글이 쪽 수의 제곱으로 쌓이지 않는다", () => {
+    const pages = Array.from({ length: 3000 }, (_, i): IRBlock => ({
+      type: "paragraph", text: `${i} ${"본문이 쪽 끝까지 이어지는 글 ".repeat(50)}끝`, pageNumber: i + 1, bbox: { page: i + 1, x: 72, y: 80, width: 458, height: 600 }, style: { fontSize: 10 },
+    }))
+    for (const b of pages) PARA_LAST_LINE.set(b.bbox!, { right: 530, width: 458, fontSize: 10 })
+    const texts = pages.map(b => b.text!), blocks = [...pages]
+    const start = performance.now()
+    joinPageBreakWraps(blocks)
+    const split = splitPageBreakWraps(blocks)
+    const ms = performance.now() - start
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].text!.length, texts.reduce((n, t) => n + t.length, 0) + texts.length - 1)
+    assert.deepEqual(split.map(b => [b.pageNumber, b.text]), texts.map((t, i) => [i + 1, t]))
+    // 종전에는 쪽마다 앞뒤 글 전체를 복사해 두어 수 초와 수 GB 가 들었다
+    assert.ok(ms < budget(700), `${Math.round(ms)}ms`)
   })
   it("이음 뒤 글이 앞부분에서 바뀌었으면 가르지 않는다 (잘못 가르느니 종전대로)", () => {
     const blocks = pages(530, "들은 인공지능을")
