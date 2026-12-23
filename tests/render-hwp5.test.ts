@@ -232,9 +232,12 @@ describe("hwp5-scene: 통합 렌더(renderHwp5Records)", () => {
     assert.equal(scene.pages.length, 2)
     assert.deepEqual([...pageSvgs.keys()], [2])
   })
-  it("이미지 바이너리 누락은 placeholder + 경고, 표 순번은 구역 누적", () => {
-    const { scene } = renderHwp5Records(docInfo(), styles(), [sectionRecords(), sectionRecords()], new Map())
+  it("이미지 바이너리 누락은 빈 자리 + 경고, 표 순번은 구역 누적", () => {
+    const { scene, pageSvgs } = renderHwp5Records(docInfo(), styles(), [sectionRecords(), sectionRecords()], new Map())
     assert.ok(scene.warnings.some(w => w.includes("이미지 바이너리 누락")))
+    // 한컴 PDF(rhwp missing_picture_print, 36483048_approval_body)는 자료가 없는 그림 자리에 아무것도 그리지 않는다. 영역은 남는다
+    assert.ok(![...pageSvgs.values()].some(s => String(s).includes("#eee")), "회색 상자")
+    assert.ok(scene.regions.some(r => r.type === "image"))
     assert.deepEqual(scene.regions.filter(r => r.type === "table").map(r => r.sourceId), ["t1", "t2"])
     assert.equal(scene.pages.length, 2)
   })

@@ -16,16 +16,17 @@ type Line = [height: number, baseline: number] | null
 const segs = (vertpos: number, line: Line): string => line
   ? `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${vertpos}" vertsize="${line[0]}" textheight="${line[0]}" baseline="${line[1]}" spacing="600" horzpos="0" horzsize="49000"/></hp:linesegarray>` : ""
 
-/** 글자처럼 취급한 사진 하나뿐인 줄과 글 한 줄. 사진 위와 다음 문단 기준선을 줄 맨 위(5pt)부터 잰 pt 로 돌려준다. 사진 바이너리는 없어 자리 상자로 그린다 */
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
+/** 글자처럼 취급한 사진 하나뿐인 줄과 글 한 줄. 사진 위와 다음 문단 기준선을 줄 맨 위(5pt)부터 잰 pt 로 돌려준다 */
 async function draw(width: number, height: number, fx: string, line: Line): Promise<{ top: number; next: number }> {
-  const pic = `<hp:pic textWrap="TOP_AND_BOTTOM">${fx}<hp:sz width="${width}" height="${height}"/><hp:pos treatAsChar="1" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="none"/></hp:pic>`
+  const pic = `<hp:pic textWrap="TOP_AND_BOTTOM">${fx}<hp:sz width="${width}" height="${height}"/><hp:pos treatAsChar="1" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/></hp:pic>`
   const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="50000" height="80000"><hp:margin header="0" footer="0" left="500" right="500" top="500" bottom="500"/></hp:pagePr></hp:secPr>${pic}<hp:t/></hp:run>${segs(0, line)}</hp:p>` +
     `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>NEXT</hp:t></hp:run>${segs((line?.[0] ?? 0) + 600, line && [1000, 850])}</hp:p></hs:sec>`
   const z = new JSZip()
-  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec); z.file("BinData/p.png", png)
   const svg = String((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }), { reflow: !line })).pageSvgs.get(1) ?? "")
   const y = (re: RegExp): number => Math.round(Number(svg.match(re)?.[1]) * 100 - 500) / 100
-  return { top: y(new RegExp(`<rect x="[-\\d.]+" y="([-\\d.]+)" width="${width / 100}" height="${height / 100}" fill="#eee"`)), next: y(/<text x="[-\d.]+" y="([-\d.]+)"[^>]*>NEXT/) }
+  return { top: y(new RegExp(`<use href="#[^"]*" x="[-\\d.]+" y="([-\\d.]+)" width="${width / 100}" height="${height / 100}"`)), next: y(/<text x="[-\d.]+" y="([-\d.]+)"[^>]*>NEXT/) }
 }
 
 describe("render: 그림자 있는 인라인 사진", () => {

@@ -86,12 +86,13 @@ describe("render: 묶음 빈칸·고정폭 빈칸은 줄 맞춤에서 제 폭 �
       `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${first}</hp:t></hp:run><hp:run charPrIDRef="1"><hp:t>${second}</hp:t></hp:run><hp:run charPrIDRef="0"><hp:t>끝</hp:t></hp:run><hp:linesegarray>${seg(0, 1600, width)}${seg(at, 3200, width)}</hp:linesegarray></hp:p></hs:sec>`
     const z = new JSZip()
     z.file("Contents/header.xml", head.replace('horizontal="JUSTIFY"', `horizontal="${align}"`)); z.file("Contents/section0.xml", sec)
+    z.file("BinData/p.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
     const svg = String((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }), { highlights })).pageSvgs.get(1) ?? "")
     const x = (v: string): number => Math.round((Number(v) - 5) * 100) / 100
     return {
       texts: [...svg.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].filter(t => t[2] !== "끝").map(t => [t[2], x(t[1])]),
       marks: [...svg.matchAll(/<rect x="([\d.]+)"[^>]* width="([\d.]+)"[^>]*fill="#ffd54f"/g)].flatMap(r => [x(r[1]), Number(r[2])]),
-      pics: [...svg.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="7"/g)].map(r => x(r[1])),
+      pics: [...svg.matchAll(/<use href="#[^"]*" x="([\d.]+)" y="[\d.]+" width="7"/g)].map(r => x(r[1])),
     }
   }
   const texts = async (...a: Parameters<typeof drawn>): Promise<[string, number][]> => (await drawn(...a)).texts
@@ -116,7 +117,7 @@ describe("render: 묶음 빈칸·고정폭 빈칸은 줄 맞춤에서 제 폭 �
   })
   it("줄 끝 그림의 자리에도 묶음 빈칸의 몫은 없다", async () => {
     // 972 × 3 + 묶음 빈칸 500 + 보통 빈칸 500 + 남는 폭 600
-    const pic = `</hp:t><hp:pic><hp:sz width="700" height="700"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="none"/></hp:pic><hp:t>`
+    const pic = `</hp:t><hp:pic><hp:sz width="700" height="700"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/></hp:pic><hp:t>`
     assert.deepEqual((await drawn(`가${NB}나 다`, pic, 5216)).pics, [45.16])
   })
   it("형광펜 낱말은 묶음 빈칸을 넘어서도 한 덩이로 칠한다", async () => {

@@ -66,11 +66,12 @@ describe("글꼴 빈칸을 쓰는 글자 모양의 묶음 빈칸 컨트롤(hp:nb
   const drawn = async (text: string, pr: number): Promise<[string, number][]> => {
     const z = new JSZip(), sec = `<hp:secPr><hp:pagePr width="44000" height="20000"><hp:margin header="0" footer="0" left="1000" right="1000" top="1000" bottom="1000"/></hp:pagePr></hp:secPr>`
     z.file("Contents/header.xml", head)
+    z.file("BinData/p.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
     z.file("Contents/section0.xml", `<hs:sec ${NS}>${para(text, pr, `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42000" flags="393216"/></hp:linesegarray>`).replace("<hp:t>", sec + "<hp:t>")}</hs:sec>`)
     const svg = (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.get(1) ?? ""
     const at = (x: string): number => Math.round((Number(x) - 10) * 100) / 100
     return [...[...svg.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].map(m => [m[2], at(m[1])] as [string, number]),
-      ...[...svg.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="7"/g)].map(m => ["그림", at(m[1])] as [string, number])]
+      ...[...svg.matchAll(/<use href="#[^"]*" x="([\d.]+)" y="[\d.]+" width="7"/g)].map(m => ["그림", at(m[1])] as [string, number])]
   }
   it("그릴 때: 묶음 빈칸 뒤의 글은 반각 뒤에서, 보통 빈칸 뒤의 글은 글꼴 빈칸 뒤에서 시작한다", async () => {
     assert.deepEqual(await drawn(`가${NB}나`, 5), [["가", 0], ["나", 15]])
@@ -79,7 +80,7 @@ describe("글꼴 빈칸을 쓰는 글자 모양의 묶음 빈칸 컨트롤(hp:nb
   })
   it("그릴 때: 탭 앞의 묶음 빈칸도, 글자처럼 취급하는 그림 앞의 묶음 빈칸도 반각이다", async () => {
     assert.deepEqual(await drawn(`가${NB}나<hp:tab width="500" leader="0" type="1"/>다`, 5), [["가", 0], ["나", 15], ["다", 30]])
-    const pic = `<hp:pic><hp:sz width="700" height="700"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="none"/></hp:pic>`
+    const pic = `<hp:pic><hp:sz width="700" height="700"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/></hp:pic>`
     assert.deepEqual(await drawn(`가${NB}</hp:t>${pic}<hp:t>나`, 5), [["가", 0], ["나", 22], ["그림", 15]])
   })
   it("글꼴 빈칸을 쓰지 않는 글자 모양은 토막을 나누지 않는다", async () => {

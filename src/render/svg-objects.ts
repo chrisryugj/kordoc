@@ -305,8 +305,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   emit(ctx, regionOpenTag(imgId, "image", pageNo(ctx)))
   const close = transform ? "</g></g>" : "</g>"
   if (transform) emit(ctx, `<g transform="${transform}">`)
+  // 문서에 자료가 없는 그림은 자리만 비운다(한컴 PDF: rhwp missing_picture_print, 36483048_approval_body). 자료는 있는데 못 푼 그림의 상자는 page-images.ts
   if (!loaded) {
-    emit(ctx, `<rect x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}" fill="#eee" stroke="#c00" stroke-width="0.5"/>`)
     warnOnce(ctx, `img:${ref}`, `이미지 바이너리 누락: ${ref ?? "(ref 없음)"}`)
     emit(ctx, close)
     return

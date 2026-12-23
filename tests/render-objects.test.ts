@@ -122,11 +122,12 @@ describe("render: 글자처럼 취급한 그림의 기준선", () => {
     const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
     const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(secName)!.async("string")
-    const pic = `<hp:pic><hp:sz width="4000" height="2000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="none"/></hp:pic>`
+    const pic = `<hp:pic><hp:sz width="4000" height="2000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" binaryItemIDRef="p"/></hp:pic>`
+    zip.file("BinData/p.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
     sec = sec.replace("본문</hp:t>", `본문</hp:t>${pic}`).replace(/<\/hp:p>/, `<hp:linesegarray><hp:lineseg textpos="0" vertpos="3000" vertsize="3000" textheight="3000" baseline="2550" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
     zip.file(secName, sec)
     const r = await renderHwpxToSvg(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
-    const ty = Number(r.svg.match(/<text x="[\d.]+" y="([\d.]+)"[^>]*>본문/)![1]), py = Number(r.svg.match(/<rect x="[\d.]+" y="([\d.]+)" width="40" height="20"/)![1])
+    const ty = Number(r.svg.match(/<text x="[\d.]+" y="([\d.]+)"[^>]*>본문/)![1]), py = Number(r.svg.match(/<use href="#[^"]*" x="[\d.]+" y="([\d.]+)" width="40" height="20"/)![1])
     assert.ok(Math.abs(py - (ty - 25.5 + 8.5)) < 0.02, `그림 위 ${py} 기준선 ${ty}`) // 줄 위 + (2550 − 0.85 × 2000)
   })
 })
@@ -249,7 +250,6 @@ describe("render: 글상자", () => {
     assert.ok(Math.abs(yc - yTop - 20) < 0.02, `${yTop} → ${yc}`)
     assert.ok(Math.abs(await withVa("BOTTOM") - yTop - 40) < 0.02)
   })
-  it("글상자 안 문단에 조판 캐시가 없으면 그 문단만 다시 조판해 그린다(본문 캐시는 그대로)", async () => {
   it("떠 있는 개체가 든 글상자는 개체 바닥(바깥 아래 여백까지)과 마지막 줄 가운데 낮은 쪽까지를 내용 높이로 맞춘다", async () => {
     const yOf = async (va: string, inner: string): Promise<number[]> => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
@@ -271,6 +271,7 @@ describe("render: 글상자", () => {
     const small = nested.replace('height="2000"', 'height="200"').replace('vertOffset="500"', 'vertOffset="0"')
     assert.ok(Math.abs((await yOf("CENTER", small))[0] - (await yOf("TOP", small))[0] - 19) < 0.02)
   })
+  it("글상자 안 문단에 조판 캐시가 없으면 그 문단만 다시 조판해 그린다(본문 캐시는 그대로)", async () => {
     const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
     const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(secName)!.async("string")

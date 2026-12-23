@@ -567,7 +567,7 @@ export function renderHwp5Records(
     const ref = `bin${storageId}`
     if (images.has(ref)) return ref
     const entry = binData.get(storageId)
-    if (!entry) return ref // 누락은 렌더러가 placeholder + 경고
+    if (!entry) return ref // 누락은 렌더러가 자리를 비우고 경고
     const packed = packedBin(entry)
     images.set(ref, { ...packed, name: entry.name, mime: detectImageMime(packed.head) ?? "image/jpeg", wmf })
     return ref

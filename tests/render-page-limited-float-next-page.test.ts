@@ -19,7 +19,8 @@ const head = `<hh:head ${ns}><hh:refList><hh:fontfaces><hh:fontface lang="HANGUL
 const secPr = `<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="84186"><hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/></hp:pagePr></hp:secPr>`
 const seg = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520"/></hp:linesegarray>`
 const obj = (tag: string, wrap: string, vo: number, flow = "1") => `<hp:${tag} id="7" textWrap="${wrap}"><hp:sz width="1908" height="2067"/>` +
-  `<hp:pos treatAsChar="0" flowWithText="${flow}" allowOverlap="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="${vo}" horzOffset="20000"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:${tag}>`
+  `<hp:pos treatAsChar="0" flowWithText="${flow}" allowOverlap="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="${vo}" horzOffset="20000"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${tag === "pic" ? `<hc:img binaryItemIDRef="p"/>` : ""}</hp:${tag}>`
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
 
 /** 쪽마다 개체 자리(y pt) */
 async function objPages(o: string): Promise<string[][]> {
@@ -27,9 +28,9 @@ async function objPages(o: string): Promise<string[][]> {
   const lines = Array.from({ length: 30 }, (_, k) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${k ? "" : secPr}<hp:t>L${k}</hp:t></hp:run>${seg(k * 1600)}</hp:p>`).join("")
   const last = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${o}<hp:t>ANCHOR</hp:t></hp:run>${seg(48000)}</hp:p>`
   const z = new JSZip()
-  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", `<hs:sec ${ns}>${lines}${last}</hs:sec>`)
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", `<hs:sec ${ns}>${lines}${last}</hs:sec>`); z.file("BinData/p.png", png)
   const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))
-  return [...r.pageSvgs.values()].map(s => [...s.matchAll(/data-kordoc-type="(?:image|shape)"[^>]*>\s*<(?:rect|path|g)[^>]*?\by="([\d.]+)"/g)].map(m => m[1]))
+  return [...r.pageSvgs.values()].map(s => [...s.matchAll(/data-kordoc-type="(?:image|shape)"[^>]*>\s*<(?:rect|path|g|use)[^>]*?\by="([\d.]+)"/g)].map(m => m[1]))
 }
 
 describe("render: 구역 끝 쪽 영역 안 개체가 본문 바닥을 넘을 때", () => {

@@ -20,7 +20,8 @@ const head = `<hh:head ${ns}><hh:refList><hh:fontfaces><hh:fontface lang="HANGUL
 // A4, 위 5668 + 머리말 4252 = 본문 위 9920, 본문 높이 65762
 const secPr = `<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="84186"><hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/></hp:pagePr></hp:secPr>`
 /** 용지 기준 7000 에 놓은 높이 50000 그림: 바닥 57000 − 본문 위 9920 = 본문 좌표 47080 */
-const pic = (k: number) => `<hp:pic id="${k}" textWrap="SQUARE"><hp:sz width="40000" height="50000"/><hp:pos treatAsChar="0" flowWithText="1" allowOverlap="1" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="7000" horzOffset="${7000 + k}"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`
+const pic = (k: number) => `<hp:pic id="${k}" textWrap="SQUARE"><hp:sz width="40000" height="50000"/><hp:pos treatAsChar="0" flowWithText="1" allowOverlap="1" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="7000" horzOffset="${7000 + k}"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hc:img binaryItemIDRef="p"/></hp:pic>`
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
 const p = (t: string, v: number, pics = "", lead = "") => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${lead}${pics}<hp:t>${t}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520"/></hp:linesegarray></hp:p>`
 
 /** 쪽마다 그림 자리(x,y pt). 그림마다 가로 자리를 1 HWPUNIT 씩 달리했다 */
@@ -31,9 +32,9 @@ async function picsByPage(ownOnC: boolean): Promise<string[][]> {
     // 셋째 쪽 첫 줄에 앵커한 그림 A
     p("ANCHOR", 0, pic(2)), p("D1", 1600)]
   const z = new JSZip()
-  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", `<hs:sec ${ns}>${ps.join("")}</hs:sec>`)
+  z.file("Contents/header.xml", head); z.file("Contents/section0.xml", `<hs:sec ${ns}>${ps.join("")}</hs:sec>`); z.file("BinData/p.png", png)
   const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))
-  return [...r.pageSvgs.values()].map(s => [...s.matchAll(/data-kordoc-type="image"[^>]*>\s*<rect x="([\d.]+)" y="([\d.]+)"/g)].map(m => `${m[1]},${m[2]}`))
+  return [...r.pageSvgs.values()].map(s => [...s.matchAll(/data-kordoc-type="image"[^>]*>\s*<use href="#[^"]*" x="([\d.]+)" y="([\d.]+)"/g)].map(m => `${m[1]},${m[2]}`))
 }
 
 describe("render: 앞 쪽 줄을 민 용지 기준 그림", () => {
