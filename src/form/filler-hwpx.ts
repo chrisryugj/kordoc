@@ -22,12 +22,12 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -355,6 +355,8 @@ export async function fillHwpx(
       return true
     }
 
+    /** 표마다 칸 안 이름표 줄(isInCellLabelRow): 전략 3 이 그 칸 문단을 인라인 이름표로 읽는다 */
+    const inCellRowsAll = new Map<ScanTable, Set<ScanCell[]>>()
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
       const firstRowAllLabels = table.rows.length >= 2 && table.rows[0].length > 0 && table.rows[0].every(cell => {
@@ -388,6 +390,16 @@ export async function fillHwpx(
         skipRows.add(h - 1)
       }
 
+      // 1열 표: 이름표 아래 빈 행이 값 자리 (singleColumnHeads, 인식과 같은 규칙). 종전엔 첫 행 이름표만 채웠다
+      const singleHeads = table.rows.length >= 2 && table.rows.every(row => row.length === 1 && row[0].colSpan === table.rows[0][0].colSpan)
+        ? singleColumnHeads(table.rows.map(row => cellLabelText(row[0]))) : []
+      // 칸마다 이름과 쌍점만 있는 줄: 열 머리 행(아래가 값 자리)이 아니면 칸 안 쌍점 뒤가 값 자리
+      const inCellRows = new Set(table.rows.filter((row, r) => !skipRows.has(r) && isInCellLabelRow(row.map(cellLabelText))))
+      inCellRowsAll.set(table, inCellRows)
+
+      // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙). 병합 없는 고른 격자만
+      const pairValues = pairValueCells(table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : [])
+
       /** 처리 절차 그림 행(processChartRows)은 격자 행 번호로 본다 */
       const inProcess = (rowIdx: number): boolean => process.get(table)?.has(table.rows[rowIdx]?.[0]?.rowAddr ?? rowIdx) ?? false
       // 전략 1: 인접 라벨-값 셀
@@ -398,9 +410,13 @@ export async function fillHwpx(
         // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
         const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
         if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
+        // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸 안 쌍점 뒤가 값 자리다: 옆 칸에 쓰지 않고 전략 3(cellColonParas)이 채운다
+        if (inCellRows.has(cells)) continue
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
+          if (pairValues.has(colIdx)) continue
           const labelText = cellLabelText(cells[colIdx])
-          if (!isLabelCell(labelText)) continue
+          // 단위 괄호 이름표("면적(㎡)")는 옆 칸이 값 꼴일 때만 이름표다 (isUnitLabelBeside)
+          if (!isLabelCell(labelText) && !(cells[colIdx + 1] && isUnitLabelBeside(labelText, cellLabelText(cells[colIdx + 1])))) continue
 
           const normalizedCellLabel = normalizeLabel(labelText)
           if (!normalizedCellLabel) continue
@@ -499,7 +515,7 @@ export async function fillHwpx(
       // 전략 2: 열 머리 행 + 그 아래 데이터 행 (첫 행이 전부 라벨인 표 포함). 값 칸은 행 순번이 아니라 칸 좌표로 맞춘다.
       // 왼쪽에 구역 라벨 rowSpan 칸이 있으면 데이터 행 칸이 하나 적어 순번 대응은 값이 한 칸씩 밀린다.
       // 배열은 다음 머리 행 전까지 행마다, 스칼라는 첫 데이터 행만
-      const verticalRows = new Set(headerRows)
+      const verticalRows = new Set([...headerRows, ...singleHeads])
       if (firstRowAllLabels) verticalRows.add(0)
       for (const h of [...verticalRows].sort((a, b) => a - b)) {
         if (inProcess(h)) continue
@@ -596,7 +612,7 @@ export async function fillHwpx(
     for (const t of allTables) {
       if (boxOf.has(t.rows[0]?.[0]?.paragraphs[0])) continue
       for (const row of t.rows) for (const c of row) {
-        if (!isRightmost(t, c) || c.tables.length > 0) continue
+        if ((!isRightmost(t, c) && !inCellRowsAll.get(t)?.has(row)) || c.tables.length > 0) continue
         for (const p of c.paragraphs) if (!p.inTextbox && /^\s*[^:：\s][^:：]{0,24}[:：]\s*$/.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
       }
     }

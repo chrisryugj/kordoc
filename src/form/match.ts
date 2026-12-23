@@ -1,6 +1,6 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell } from "./recognize.js"
+import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 
@@ -215,7 +215,8 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
 /** 라벨 정규화 — 콜론/공백/특수문자 제거, 비교용 */
 export function normalizeLabel(label: string): string {
   // 첨자 태그(<sup>·<sub>, 파서가 칸 글에 넣음)는 걷는다 — 이름표 "면적(m<sup>2</sup>)" 가 입력 키 "면적(m2)" 와 맞게
-  return label.trim().replace(/<\/?su[bp]>/g, "").replace(/[:：\s()（）·]/g, "")
+  // 원문 글자 태그 꼴(IR 표기 "m\<sup>2\</sup>")도 같게 걷는다
+  return label.trim().replace(/\\?<\/?su[bp]>/g, "").replace(/[:：\s()（）·]/g, "")
 }
 
 /** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
@@ -623,6 +624,33 @@ function hasLabelKeyword(text: string): boolean {
 function isLabelValuePairs(texts: string[], rowHead: boolean): boolean {
   const cells = texts.slice(rowHead ? 1 : 0)
   return cells.length >= 2 && cells.every((t, i) => (i % 2 === 0) === hasLabelKeyword(t))
+}
+
+/**
+ * 이름표·값·이름표·값 꼴 표("부서명 | 총무과 | 담당자 | 김가온", "참석 여부 | 참석 | 참석 인원 | 3")의 값 열 번호. rows 는 행마다의 칸 글이고
+ * 병합 없는 고른 격자(모든 행의 칸 수가 같은 짝수, 넷 이상)만 본다. 모든 행에서 이름 열 칸이 이름표이고 값 열 칸에 키워드 라벨·번호 항목명·
+ * 이름 하위 이름표("업체명"·"상호")가 없으며, 값 열에 이름표 꼴이 아닌 칸(숫자·빈칸·긴 글)이 하나라도 있거나 어느 행의 이름 열이 모두
+ * 키워드 라벨일 때. 값 열 칸은 짧은 한글 값이 이름표 꼴이어도 이름표로 읽지 않는다: 종전엔 인식이 "총무과 → 담당자" 같은 값·다음 이름표
+ * 짝을 냈고, 채우기는 값 칸을 이름표로 보고 다음 이름표 칸에 썼다. 인식과 두 채우기 경로가 같이 쓴다.
+ * 줄 하나만 보고 정하면 병합이 섞인 법령 서식의 칸 안 이름표 줄("접수번호 | 접수일 | 처리기간 | 30일")에서 "접수일" 이 빠진다(코퍼스 실측)
+ */
+export function pairValueCells(rows: string[][]): Set<number> {
+  const n = rows[0]?.length ?? 0
+  if (n < 4 || n % 2 !== 0 || rows.some(r => r.length !== n)) return new Set()
+  let evidence = false
+  for (const row of rows) {
+    for (let i = 0; i < n; i++) {
+      const t = row[i].trim()
+      if (i % 2 === 0) {
+        if (!t || !isLabelCell(t) || isDatePlaceholder(t)) return new Set()
+      } else {
+        if (hasLabelKeyword(t) || isItemHead(t) || isNameSubLabel(2, t)) return new Set()
+        if (!isLabelCell(t)) evidence = true
+      }
+    }
+    if (row.every((t, i) => i % 2 === 1 || hasLabelKeyword(t))) evidence = true
+  }
+  return evidence ? new Set(Array.from({ length: n / 2 }, (_, k) => 2 * k + 1)) : new Set()
 }
 
 /** 입력 값 하나를 채울 글로. 숫자·참거짓은 글로 바꾼다: 종전엔 30 을 주면 칸이 있어도 "매칭 실패" 로 보고했다.
