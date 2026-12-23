@@ -131,7 +131,8 @@ it("스캔 위의 짧은 금액과 OCR 글자 수를 비교할 때 첫 줄의 �
   assert.equal(calls, 3)
   const more = await parse(pdf, { ocr: async () => "CONFIDENTIAL\n7002 USD received" })
   assert.ok(more.success && more.pageQuality?.[0].ocrApplied)
-  assert.ok(more.markdown.includes("7002 USD received"))
+  assert.deepEqual(more.blocks.filter(b => b.type === "paragraph").map(b => b.text), ["CONFIDENTIAL", "7002 USD received"])
+  assert.equal(more.markdown.match(/CONFIDENTIAL/g)?.length, 1)
 })
 
 it("스캔 쪽을 읽지 못하면 워터마크와 원본 그림을 남기고 OCR 적용으로 세지 않는다", async t => {

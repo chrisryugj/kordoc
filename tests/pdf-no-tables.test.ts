@@ -598,6 +598,20 @@ describe("PDF 텍스트 워터마크와 표 읽기 순서 (OCR 끔)", () => {
     }
   })
 
+  it("추론한 표시 문구를 빼고 양쪽 본문 길이를 비교해 더 많이 읽은 OCR만 채택한다", async () => {
+    const short = "BT /F1 12 Tf 190 620 Td (7002) Tj ET\nBT /F1 12 Tf 215 645 Td (8003) Tj ET\n"
+    const pdf = buildSyntheticPdf(scan + short + untagged("DRAFT"), form)
+    for (const prefix of ["DRAFT\n", ""]) {
+      const more = await parsePdfDocument(pdf, { ocr: async () => prefix + "7002 8003 OK" })
+      assert.equal(more.pageQuality?.[0].textChars, 13)
+      assert.equal(more.blocks[0].text, "DRAFT")
+      assert.ok(more.pageQuality?.[0].ocrApplied, more.markdown)
+      assert.equal(more.blocks[1].text, "7002 8003 OK")
+      const same = await parsePdfDocument(pdf, { ocr: async () => prefix + "7002 8003" })
+      assert.ok(!same.pageQuality?.[0].ocrApplied)
+    }
+  })
+
   it("본문 두 줄에 걸친 임의 문구는 이스케이프하고 외부 OCR을 부르지 않는다", async () => {
     const prose = "BT /F1 12 Tf 50 618 Td (A long paragraph crossing the seal, from a plain registration form.) Tj ET\n" +
       "BT /F1 12 Tf 50 590 Td (Payment due today. Retain your receipt for verification.) Tj ET\n"

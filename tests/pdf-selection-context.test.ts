@@ -87,6 +87,14 @@ describe("PDF selected-page running header context", () => {
 const margin = (text: string, page: number, x = 72): IRBlock => ({ type: "paragraph", text, pageNumber: page,
   bbox: { page, x, y: 750, width: 70, height: 10 }, style: { fontSize: 10, fontName: "Body" } })
 
+it("워터마크의 기호 글꼴도 본문과 같은 글자로 읽는다", async () => {
+  const fonts = [" /Wing << /Type /Font /Subtype /Type1 /BaseFont /Wingdings /Encoding /WinAnsiEncoding >>"]
+  const symbol = "BT /F1 20 Tf 120 410 Td (A) Tj /Wing 20 Tf <FC> Tj /F1 20 Tf (B) Tj ET"
+  const page = "/Artifact << /Subtype /Watermark >> BDC " + symbol + " EMC " + line("Title", 620)
+  const doc = await parsePdfDocument(pdf([page], { fonts }), { ocr: false })
+  assert.equal(doc.blocks[0].text, "A✔B")
+})
+
 describe("반복된 반투명 사선과 직전 쪽의 본문", () => {
   const sparse = line("Invoice 123 - 6800 USD.", 620, 16)
   const crossed = (x = 225, y = 330) => [
@@ -110,6 +118,15 @@ describe("반복된 반투명 사선과 직전 쪽의 본문", () => {
       assert.deepEqual(doc.blocks, (await read(marked, pages)).blocks)
       assert.equal(doc.pageQuality?.at(-1)?.textChars, "Invoice123-6800USD.SALES".length)
       if (pages) assert.ok(doc.blocks.every(b => b.pageNumber === 2))
+    }
+  })
+
+  it("머리글을 남길 때도 선택한 쪽과 전체 문서에서 같은 사선을 분리한다", async () => {
+    const bytes = sample(first, seal)
+    for (const pages of [undefined, "2"]) {
+      const doc = await parsePdfDocument(bytes, { ocr: false, removeHeaderFooter: false, pages })
+      const texts = doc.blocks.filter(b => b.pageNumber === 2).map(b => b.text)
+      assert.deepEqual(texts, ["SALES", "Invoice 123 - 6800 USD."])
     }
   })
 
