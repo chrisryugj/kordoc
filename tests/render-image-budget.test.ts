@@ -57,7 +57,10 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
   const child = (mode: "svg" | "page" | "png", doc: Uint8Array): { ms: number; grownMB: number; images: number; boxes: number; warnings: string[] } => {
     const file = join(dir, `d${++files}`)
     writeFileSync(file, doc)
-    const r = spawnSync(process.execPath, ["--max-old-space-size=2048", "--import", "tsx", fileURLToPath(import.meta.url)], { env: { ...process.env, RENDER_IMAGE_BUDGET_CHILD: `${mode}|${file}` }, encoding: "utf8", timeout: 240_000, maxBuffer: 64 * MB })
+    // 리눅스의 maxRSS 는 fork 한 부모의 RSS 를 exec 뒤에도 이어받아, 시험 프로세스가 크면 그 크기가 자식의 최대치로 나온다. 셸이 다시 띄운 프로세스는 셸 크기에서 시작한다
+    const args = [process.execPath, "--max-old-space-size=2048", "--import", "tsx", fileURLToPath(import.meta.url)]
+    const [cmd, ...rest] = process.platform === "win32" ? args : ["/bin/sh", "-c", '"$@"; exit $?', "sh", ...args]
+    const r = spawnSync(cmd, rest, { env: { ...process.env, RENDER_IMAGE_BUDGET_CHILD: `${mode}|${file}` }, encoding: "utf8", timeout: 240_000, maxBuffer: 64 * MB })
     assert.equal(r.status, 0, `${r.signal} ${r.stderr.slice(0, 2000)}`)
     return JSON.parse(r.stdout.trim().split("\n").pop()!)
   }
