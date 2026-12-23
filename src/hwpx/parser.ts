@@ -20,7 +20,7 @@ import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
 import { MAX_AUTO_REFLOW, reflowPageWarning, reflowStopWarning, reflowFailWarning, reflowBudgetWarning } from "../reflow-notices.js"
 import { renderedSectionPages } from "./page-reflow-fallback.js"
-import { MAX_PROBE_MS, type PageProbe } from "../render/page-probe.js"
+import { MAX_PROBE_MS, sectionProbeSize, type PageProbe, type ProbeSize } from "../render/page-probe.js"
 import { splitRowPagedTables } from "../hwp-table-page.js"
 import type { DocumentMetadata, InternalParseResult, IRBlock, OutlineItem, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, precheckZipSize } from "../utils.js"
@@ -161,6 +161,9 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   const blankPages: number[] = []
   /** 구역마다 마지막 구역이면 세지 않을 끝 쪽 나누기 빈 문단 쪽 수(page-trail-break.ts) */
   const trailPages: number[] = []
+  /** 기본 경로(auto)의 다시 짜기 크기 상한에 쓸 구역 크기(ZIP 항목 이름별): 렌더러가 같은 구역을 DOM 으로 짓기 전에 상한을 본다.
+   *  2만 행 표 구역(XML 69MB)은 크기를 세려고 구역 글과 DOM 을 한 번 더 들어 살아 있는 힙이 574MB 였다(다시 짜기를 끈 parse 는 238MB) */
+  const probeSizes = auto && options?.reflowPages && !probe ? new Map<string, ProbeSize>() : undefined
   /** 구역 하나를 읽어 블록을 더한다. 따로 둔 함수라 구역 원문과 DOM 이 이 구역을 다 읽으면 놓인다: 구역 고리 안에 두면 await 로 멈춘
    *  parseHwpxDocument 가 마지막 구역의 원문과 DOM 을 끝까지(다시 짜 그리기와 그림 읽기 동안) 쥐고 있었다 */
   const readSection = async (si: number, file: JSZip.JSZipObject): Promise<void> => {
@@ -174,6 +177,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     if (scanCharts) sawChartElement = CHART_ELEMENT.test(src.xml!)
     const start = allBlocks.length
     const document = sectionSourceDocument(src, warnings)
+    if (probeSizes && document.documentElement) probeSizes.set(file.name, sectionProbeSize(document.documentElement as unknown as Element))
     // reflowPages 두 번째 읽기: 조판 캐시로 못 센 구역은 렌더러가 그린 쪽으로(page-reflow-fallback.ts)
     if (probe) shared.reflowPages = root => renderedSectionPages(root, probe.get(sectionPaths[si]))
     if (chartParts) await chartParts.readDocument(document)
@@ -208,7 +212,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0 && shared.tableBudget.refused) warnings.push(reflowBudgetWarning())
   else if (options?.reflowPages && !probe && !shared.pageState.allUsable && parsedSections > 0) {
     const { probeRenderedPages } = await import("../render/document.js")
-    const rendered = await probeRenderedPages(buffer, "hwpx", options?.password, false, performance.now() + MAX_PROBE_MS, auto ? MAX_AUTO_REFLOW : undefined)
+    const rendered = await probeRenderedPages(buffer, "hwpx", options?.password, false, performance.now() + MAX_PROBE_MS, auto ? MAX_AUTO_REFLOW : undefined, probeSizes)
     if (rendered?.stopped) warnings.push(reflowStopWarning(rendered.stopped))
     else if (rendered) return parseHwpxDocument(buffer, options, chartScan, rendered, auto)
     else warnings.push(reflowFailWarning())

@@ -1,13 +1,17 @@
 /**
- * 큰 표 문서의 메모리 고침 구조 시험: 큰 구역을 UTF-8 바이트째 읽어도 글로 풀어 읽은 것과 DOM·결과가 같다. 입력은 모두 시험 안에서 합성한다.
+ * 큰 표 문서의 메모리 고침 구조 시험: 큰 구역을 UTF-8 바이트째 읽어도 글로 풀어 읽은 것과 DOM·결과가 같고,
+ * 기본 경로의 다시 짜기 크기 상한은 렌더러가 구역 DOM 을 짓기 전에 걸린다. 입력은 모두 시험 안에서 합성한다.
  */
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { DOMParser } from "../src/xml/dom.js"
+import { parse } from "../src/index.js"
 import { parseHwpxDocument } from "../src/hwpx/parser.js"
 import { BYTES_SECTION_MIN, readSectionSource, sectionSourceDocument } from "../src/hwpx/section-source.js"
+import { elementOrder, nameOf, PageProbe, ProbeStopped, sectionProbeSize } from "../src/render/page-probe.js"
+import { MAX_AUTO_REFLOW } from "../src/reflow-notices.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const sec = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<hs:sec ${SEC_NS}>${body}</hs:sec>`
@@ -126,5 +130,68 @@ describe("HWPX 큰 구역: 바이트째 읽기", () => {
     assert.deepEqual(viaBytes.warnings, viaText.warnings)
     assert.ok(viaBytes.markdown.includes(`사업 ${ROWS - 1}호 A&B 추진`) || viaBytes.markdown.includes(`사업 ${ROWS - 1}호 A&amp;B 추진`))
     assert.ok(viaBytes.markdown.includes("확인 😀 완료"))
+  })
+})
+
+describe("기본 경로 다시 짜기: 크기 상한을 구역 DOM 을 짓기 전에 본다", () => {
+  it("sectionProbeSize 는 요소 목록으로 세던 값과 같다", () => {
+    const root = new DOMParser().parseFromString(tableSection(40, p(`<hp:t>겹친 <hp:t>글</hp:t></hp:t>`)), "text/xml").documentElement as unknown as Element
+    const order = elementOrder(root), names = order.map(nameOf)
+    let units = 0, chars = 0
+    names.forEach((n, i) => {
+      if (n === "p" || n === "tc") units++
+      else if (n === "t") chars += order[i].textContent?.length ?? 0
+    })
+    assert.deepEqual(sectionProbeSize(root), { chars, units })
+  })
+  it("미리 아는 구역은 sized 에서 멈추고, 모르는 구역은 section 에서 센다", () => {
+    const root = new DOMParser().parseFromString(tableSection(4), "text/xml").documentElement as unknown as Element
+    const size = sectionProbeSize(root)
+    const max = { chars: 1_000_000, units: size.units + 1 }
+    // 구역 하나는 상한 안, 둘이면 넘는다
+    const known = new PageProbe(false, Number.POSITIVE_INFINITY, max, new Map([["a.xml", size], ["b.xml", size]]))
+    known.sized("a.xml")
+    known.section("a.xml", root)
+    assert.equal(known.stopped, false, "sized 로 더한 구역을 section 이 한 번 더 세지 않는다")
+    assert.throws(() => known.sized("b.xml"), ProbeStopped)
+    assert.equal(known.stopped, "size")
+    const unknown = new PageProbe(false, Number.POSITIVE_INFINITY, max)
+    unknown.sized("a.xml")
+    unknown.section("a.xml", root)
+    unknown.sized("b.xml")
+    assert.equal(unknown.stopped, false)
+    assert.throws(() => unknown.section("b.xml", root), ProbeStopped)
+    assert.equal(unknown.stopped, "size")
+  })
+  it("상한을 넘는 줄 캐시 없는 문서: 구역 XML 을 DOM 으로 한 번만 짓고 종전과 같은 경고를 낸다", async () => {
+    // 글로 읽는 작은 구역(문단 5만여 개)과 바이트째 읽는 큰 구역(표 칸 5만여 개) 둘 다
+    const paras: string[] = []
+    for (let i = 0; i <= MAX_AUTO_REFLOW.units; i++) paras.push(`<hp:p><hp:run><hp:t>글</hp:t></hp:run></hp:p>`)
+    const small = sec(paras.join("")), large = tableSection(Math.ceil(MAX_AUTO_REFLOW.units / 12) + 10)
+    assert.ok(Buffer.byteLength(small, "utf8") < BYTES_SECTION_MIN && Buffer.byteLength(large, "utf8") >= BYTES_SECTION_MIN)
+    const proto = DOMParser.prototype
+    const fromString = proto.parseFromString, fromBytes = proto.parseFromBytes
+    let sectionBuilds = 0
+    proto.parseFromString = function (source: string, mime?: string) {
+      if (source.includes("<hs:sec")) sectionBuilds++
+      return fromString.call(this, source, mime)
+    }
+    proto.parseFromBytes = function (bytes) {
+      sectionBuilds++
+      return fromBytes.call(this, bytes)
+    }
+    try {
+      for (const xml of [small, large]) {
+        sectionBuilds = 0
+        const r = await parse(await makeHwpx(xml))
+        assert.ok(r.success)
+        assert.equal(sectionBuilds, 1)
+        assert.equal(r.metadata?.pageMode, "section")
+        assert.ok(r.warnings?.some(w => w.code === "PAGE_BOUNDARY_APPROXIMATE" && w.message.includes("기본 경로에서는 줄을 다시 짜지 않고")))
+      }
+    } finally {
+      proto.parseFromString = fromString
+      proto.parseFromBytes = fromBytes
+    }
   })
 })

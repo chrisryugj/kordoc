@@ -362,6 +362,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
       warnings.push(`구역 ${si}: 조판 캐시 없음 — reflow 옵션 필요, 생략`)
       continue
     }
+    options?.probe?.sized?.(secFiles[si])
     const doc = createXmlParser().parseFromString(secXml, "text/xml")
     const whole = doc.documentElement as unknown as Element
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }

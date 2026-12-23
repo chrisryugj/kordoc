@@ -9,6 +9,8 @@
 
 /** 렌더러가 부르는 자리(svg-render renderHwpxParts·renderSectionRoots, hwp5-scene, svg-section, svg-content drawPara·drawObject) */
 export interface RenderProbe {
+  /** 구역 XML 을 DOM 으로 짓기 직전(key: 구역 파트 이름): 크기를 이미 아는 구역은 여기서 크기 상한을 본다 */
+  sized?(key: string): void
   /** 구역 XML 을 읽은 직후의 뿌리(key: 구역 파트 이름) */
   section(key: string, root: Element): void
   /** 한 구역을 나눠 그리는 조각 뿌리(구역 중간 구역 정의) */
@@ -72,6 +74,21 @@ interface Sec { names: string[]; copy?: Element; start: number; pages: number; l
 export interface ProbeSize { chars: number; units: number }
 export const oversize = (s: ProbeSize, max: ProbeSize): boolean => s.chars > max.chars || s.units > max.units
 
+/** 구역 뿌리의 크기. 요소 목록을 만들지 않고 센다(파서도 제 DOM 으로 같은 값을 구해 PageProbe 에 미리 알린다) */
+export function sectionProbeSize(root: Element): ProbeSize {
+  const size: ProbeSize = { chars: 0, units: 0 }
+  const stack: Element[] = [root]
+  while (stack.length) {
+    const el = stack.pop()!
+    const n = nameOf(el)
+    if (n === "p" || n === "tc") size.units++
+    else if (n === "t") size.chars += el.textContent?.length ?? 0
+    const kids = el.childNodes
+    for (let i = (kids?.length ?? 0) - 1; i >= 0; i--) if (kids[i].nodeType === 1) stack.push(kids[i] as Element)
+  }
+  return size
+}
+
 export class PageProbe implements RenderProbe {
   /** 상한에 닿아 멈췄다: "pages" 쪽 수(MAX_PROBE_PAGES), "time" 시간(deadline), "size" 문서 크기(maxSize). 기록을 쓰지 않는다 */
   stopped: false | "pages" | "time" | "size" = false
@@ -83,23 +100,34 @@ export class PageProbe implements RenderProbe {
   private readonly closed = new WeakSet<Element>()
   private readonly size: ProbeSize = { chars: 0, units: 0 }
 
-  /** deadline: 이 시각(performance.now 기준)을 넘으면 멈춘다. maxSize: 읽은 구역들의 크기 합이 넘으면 조판하기 전에 멈춘다 */
-  constructor(private readonly keepCopy = false, private readonly deadline = Number.POSITIVE_INFINITY, private readonly maxSize?: ProbeSize) {}
+  /** sized 가 이미 크기를 더한 구역 */
+  private readonly presized = new Set<string>()
+
+  /** deadline: 이 시각(performance.now 기준)을 넘으면 멈춘다. maxSize: 읽은 구역들의 크기 합이 넘으면 조판하기 전에 멈춘다.
+   *  knownSizes: 파서가 같은 구역 XML 을 읽어 미리 센 크기(파트 이름 → sectionProbeSize). 그 구역은 렌더러가 DOM 을 짓기 전에 상한을 본다 */
+  constructor(private readonly keepCopy = false, private readonly deadline = Number.POSITIVE_INFINITY, private readonly maxSize?: ProbeSize, private readonly knownSizes?: ReadonlyMap<string, ProbeSize>) {}
 
   private stop(why: "pages" | "time" | "size"): never {
     this.stopped = why
     throw new ProbeStopped()
   }
 
+  private grow(s: ProbeSize): void {
+    this.size.chars += s.chars
+    this.size.units += s.units
+    if (oversize(this.size, this.maxSize!)) this.stop("size")
+  }
+
+  sized(key: string): void {
+    const known = this.maxSize && !this.presized.has(key) ? this.knownSizes?.get(key) : undefined
+    if (!known) return
+    this.presized.add(key)
+    this.grow(known)
+  }
+
   section(key: string, root: Element): void {
+    if (this.maxSize && !this.presized.has(key)) this.grow(sectionProbeSize(root))
     const order = elementOrder(root), names = order.map(nameOf)
-    if (this.maxSize) {
-      names.forEach((n, i) => {
-        if (n === "p" || n === "tc") this.size.units++
-        else if (n === "t") this.size.chars += order[i].textContent?.length ?? 0
-      })
-      if (oversize(this.size, this.maxSize)) this.stop("size")
-    }
     const sec: Sec = { names, ...(this.keepCopy ? { copy: root.cloneNode(true) as Element } : {}), start: -1, pages: 0, lines: [], objs: [] }
     order.forEach((el, i) => this.at.set(el, { sec, i }))
     this.secs.set(key.toLowerCase(), sec)
