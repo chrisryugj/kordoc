@@ -346,6 +346,22 @@ describe("어두운 사선 워터마크", () => {
     return data
   }
 
+  it("등록한 삽화 안의 짙은 사선 문구를 보존하고 밖의 획은 보정한다", async () => {
+    const sink = new PageImageSink("watermark-reduced")
+    const art = sink.beginArtwork(300, 300)!
+    sink.protectFigures(1, art, [{ x1: 50, y1: 60, x2: 250, y2: 260 }])
+    for (const data of [scan("letters"), sheetWithBleed([26, 46, 145], scan("letters"))]) {
+      const out = new WatermarkFilter().apply(data, side, side, "export", undefined, art)
+      for (let y = 80; y < 480; y++) {
+        const begin = pos(100, y), end = pos(500, y)
+        assert.deepEqual(out.subarray(begin, end), data.subarray(begin, end))
+      }
+      assert.ok(out.some((v, i) => data[i] === 127 && v > 127))
+      const png = await sink.encode(1, { width: side, height: side, data })
+      assert.deepEqual(png.data, encodePng(side, side, out))
+    }
+  })
+
   it("양쪽 기울기에서 긴 문구만 약하게 하고 원본과 교차한 본문은 보존한다", () => {
     const clean = scan("plain")
     for (const dir of [1, -1]) for (const mode of ["provider", "export"] as const) {
