@@ -58,6 +58,7 @@ function wasm(): Engine | null {
 const XMLNS_NS = "http://www.w3.org/2000/xmlns/"
 const XML_NS = "http://www.w3.org/XML/1998/namespace"
 const EMPTY: XNode[] = []
+const EMPTY_DECL: readonly string[] = []
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -405,7 +406,10 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
   // 선언된 접두사 — 선언 안 된 접두사는 엄격 모드면 거절, 복구 모드면 네임스페이스 없이 두고 알린다
   let unboundSeen = false
   const bound = new Map<string, number>()
-  const declared: string[][] = []
+  const unbound = (pf: string | null) => pf !== null && pf !== "xml" && pf !== "xmlns" && !bound.get(pf)
+  /** 열린 요소마다 그 요소가 선언한 접두사 목록. 선언이 없는 요소(거의 모두)는 빈 목록 하나(EMPTY_DECL)를 함께 쓴다:
+   *  요소마다 빈 배열 둘과 판정 함수 하나를 새로 만들어 요소 60만 개 구역(1만 행 표)에서 DOM 짓기의 할당이 294MB 였다(지금 76MB) */
+  const declared: Array<readonly string[]> = []
   /** 열린 요소마다 채운 자식 수 (문서 자식은 넣기만 한다: 루트 뒤 글을 버리므로 센 수와 다를 수 있다) */
   const fill: number[] = []
   let element = 0
@@ -426,10 +430,9 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
       i += 2
       const at = i
       const n = ops[i++]!
-      const decl: string[] = []
-      const unbound = (pf: string | null) => pf !== null && pf !== "xml" && pf !== "xmlns" && !bound.get(pf)
+      let decl: string[] | undefined
       // 속성 이름은 xmlns: 선언이거나 접두사가 있을 때만 문자열로 꺼낸다
-      const keys: string[] = []
+      let keys: string[] | undefined
       for (let k = 0; k < n; k++, i += 4) {
         const ka = ops[i]!, kb = ops[i + 1]!
         const len = kb & 0x7fffffff
@@ -438,13 +441,13 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
         for (let j = ka; j < ka + len && !colon; j++) colon = s.charCodeAt(j) === 58
         if (!colon) continue
         const key = str(ka, kb)
-        keys.push(key)
-        if (key.startsWith("xmlns:")) { const pf = key.slice(6); decl.push(pf); bound.set(pf, (bound.get(pf) ?? 0) + 1) }
+        ;(keys ??= []).push(key)
+        if (key.startsWith("xmlns:")) { const pf = key.slice(6); (decl ??= []).push(pf); bound.set(pf, (bound.get(pf) ?? 0) + 1) }
       }
       let bad = unbound(prefixOf(name))
-      for (let k = 0; k < keys.length && !bad; k++) bad = unbound(prefixOf(keys[k]!))
+      if (keys) for (let k = 0; k < keys.length && !bad; k++) bad = unbound(prefixOf(keys[k]!))
       if (bad) { if (!issues) return null; unboundSeen = true }
-      declared.push(decl)
+      declared.push(decl ?? EMPTY_DECL)
       const el = new XElement(doc, name, null, at)
       add(cur, el)
       // 자식 수만큼 잡은 배열 (아주 많으면 V8 이 느린 사전 배열로 만들므로 넣으며 늘린다)
@@ -453,7 +456,8 @@ function build(w: Engine, text: string, issues?: Issue[]): XDocument | null {
       fill.push(0)
       cur = el
     } else if (op === 1) {
-      for (const pf of declared.pop() ?? []) bound.set(pf, bound.get(pf)! - 1)
+      const decl = declared.pop()
+      if (decl && decl.length) for (const pf of decl) bound.set(pf, bound.get(pf)! - 1)
       fill.pop()
       cur = cur.parentNode!
     } else if (op === 2) {
