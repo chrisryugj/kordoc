@@ -125,6 +125,8 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
   else if (hValid) useHorizontal = true
   else if (vValid) useHorizontal = false
   else return splitEdgeSpannedColumns(items, gapThreshold, depth, lex) ?? leaf(items, wrapped) // 분할 불가 → 리프 노드
+  // 양끝에 벌려 쓴 머리 줄은 그 줄 아래에서 먼저 가른다 (splitsHeadRow)
+  if (!useHorizontal && hValid && splitsHeadRow(items, hCut.position, vCut.position)) useHorizontal = true
 
   if (useHorizontal) {
     const upper = items.filter(i => i.y > hCut.position)
@@ -232,6 +234,20 @@ function markerColumnHead(head: NormItem, rows: NormItem[], right: NormItem[]): 
   if (!Number.isFinite(headRight) || Math.abs(head.x - minOf(rows.map(l => l.x))) > em) return false
   if (head.y - rows[0]!.y > 2 * (rows[0]!.y - rows[1]!.y)) return false
   return rows.every(l => Math.abs(rowStart(l) - headRight) <= em)
+}
+
+/**
+ * 양끝에 벌려 쓴 머리 줄 — 맨 윗줄이 세로 컷 양쪽에 걸쳐 있고 한쪽에는 그 줄 조각뿐이면 두 단이 아니라 왼쪽 끝·오른쪽 끝에 나눠 쓴 한 줄이다.
+ * 세로로 먼저 자르면 오른쪽 끝 조각이 왼쪽 아래 글 뒤로 밀렸다(기관 이름 … 과목 번호 한 줄 아래 가운데 제목: "기관 / 제목 / 과목 번호").
+ * 가장 큰 가로 틈이 바로 그 윗줄 아래일 때만 — 문단 첫 줄(틈이 줄 간격)이나 아래쪽 절 경계에서는 종전대로 세로 먼저
+ */
+function splitsHeadRow(items: NormItem[], cutY: number, cutX: number): boolean {
+  const rows = groupByY([...items].sort((a, b) => b.y - a.y || a.x - b.x))
+  if (rows.length < 2) return false
+  const left = (i: NormItem) => i.x + i.w / 2 < cutX
+  const head = rows[0], rest = rows.slice(1).flat()
+  if (head.some(i => i.y <= cutY) || rest.some(i => i.y > cutY)) return false
+  return head.some(left) && !head.every(left) && (rest.every(left) || !rest.some(left))
 }
 
 function staggeredSides(items: NormItem[], cutX: number): boolean {
