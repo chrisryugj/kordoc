@@ -37,6 +37,7 @@ import { restoreGlyphs, ringAsks, ringGlyph, trimInklessEnds } from "./glyph-res
 import type { RingRead } from "./glyph-restore.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
 import { bandBoxes, splitBoxAtCellRules, splitBoxAtRowRules, lineCrop, type Box, REC_HEIGHT } from "./crop.js"
+import { mergeRowOverlaps } from "./row-merge.js"
 import { createOrtSession, disableOrtTelemetry, ortProvidersSetting } from "./runtime-env.js"
 import { findOcrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 import { ctcCandidates } from "./ctc-beam.js"
@@ -205,7 +206,9 @@ export class OcrEngine {
         }
       }
     }
-    const rows = rowRules.length ? detected.flatMap(b => splitBoxAtRowRules(b, rowRules)) : detected
+    // 검출기가 글자 중간에서 끊은 글줄은 가르기 전에 다시 잇는다(row-merge.ts) — 칸 경계를 넘어 이어진 상자는 아래에서 경계선에 다시 갈린다
+    const lines = tuning.postprocess ? mergeRowOverlaps(rgba, width, detected) : detected
+    const rows = rowRules.length ? lines.flatMap(b => splitBoxAtRowRules(b, rowRules)) : lines
     const boxes = cellRules.length ? rows.flatMap(b => splitBoxAtCellRules(b, cellRules)) : rows
     const footer = tuning.postprocess ? footerInkBox(rgba, width, height, boxes) : null
 
