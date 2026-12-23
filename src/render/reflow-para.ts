@@ -171,12 +171,17 @@ export function reflowPara(
         const st0 = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
         // 주석 번호 폭은 한글 2024 가 진하게를 빼고 잰다(2024 저장 시험지 미주 +15) — 2024 이전 판은 진하게 그대로(한글 2022 재조판)
         // 덧말의 본말은 보통 글이라 그 자리 글자 모양 그대로 잰다
-        const st1a = styles.before2024 || c.ruby ? st0 : { ...st0, bold: false }
+        // 한글 2024 의 미주 머리 번호는 진하게 폭 그대로 재되 뒤 장식 문자(")")는 재지 않는다. 찍을 때는 장식 문자까지 찍고 그 줄 빈칸을 줄인다
+        // (rhwp SO-SUEOP 2024 저장본 미주 115문단 첫 줄: 한양신명조 10pt 진하게 번호 1·2·3자리가 들 수 있는 폭은 (520, 732]·(1044, 1116]·(1644, 1676] 로
+        // 진하게 숫자 552씩일 때만 다 든다. 진하게를 빼고 괄호까지 잰 876·1376·1876 은 92문단만 맞았다. 한컴 PDF 는 "7)" 을 980 폭으로 찍고 그 줄 빈칸
+        // 352 를 320 으로 줄였다. 두 줄 이상 문단 +24). 각주는 종전대로다(같은 판 저장본 각주 100여 문단은 괄호까지 재야 맞는다)
+        const tail = !styles.before2024 && c.ctrlTail ? c.ctrlTail : 0
+        const st1a = styles.before2024 || c.ruby || tail ? st0 : { ...st0, bold: false }
         // 주석 머리 번호("17)")에는 자간을 매기지 않는다(한글 2022 줄 나눔: 바탕 9pt 자간 −5 각주 130개 — 자간을 넣으면 두 자리 번호 문단이 한 글자 더 든다)
         const st1 = c.ctrlSup || c.ruby ? st1a : { ...st1a, spacing: 0, ...(st1a.latin ? { latin: { ...st1a.latin, spacing: 0 } } : {}) }
         // 각주·미주 본문 참조 번호는 글자 크기의 3/4 로 잰다(한글 2022 줄 나눔: 번호 1~3자리 모두 75~77% 에서 맞는다. 위첨자 16/25 는 좁다)
         const st = c.ctrlSup ? { ...st1, height: mulDiv(st1.height, 3, 4) } : st1
-        for (const ch of c.ctrlText) w += glyphWidth(ch, st).w
+        for (const ch of tail ? c.ctrlText.slice(0, -tail) : c.ctrlText) w += glyphWidth(ch, st).w
       }
       realIdx.push(i); widths.push(w); spacings.push(0); text += w > 0 ? "\ufffc" : c.fieldEnd ? "\ufdd0" : "\u2060"; x += w
       continue

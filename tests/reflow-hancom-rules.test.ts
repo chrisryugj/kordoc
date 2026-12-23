@@ -267,6 +267,18 @@ describe("reflow: 한글 2024 이전 판 저장 문서", () => {
     }
     assert.deepEqual([lines(), lines(13), lines(12)], [1, 1, 2])
   })
+  it("한글 2024 의 미주 머리 번호는 진하게 숫자만 재고 뒤 장식 문자는 재지 않는다 — 각주는 괄호까지 잰다", () => {
+    // 단 폭 20600 에 바탕 "가" 20자(20000): 미주 번호는 진하게 고딕 "1" 552 만 차지해 한 줄, 진하게 뺀 "1)" 1000 으로 재면 넘친다
+    const note = (tag: string, type: string, n: number) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:colPr colCount="1"/></hp:ctrl><hp:ctrl><hp:${tag}><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="2"><hp:ctrl><hp:autoNum num="1" numType="${type}"><hp:autoNumFormat type="DIGIT" suffixChar=")"/></hp:autoNum></hp:ctrl></hp:run><hp:run charPrIDRef="0"><hp:t>${"가".repeat(n)}</hp:t></hp:run></hp:p></hp:subList></hp:${tag}></hp:ctrl><hp:t>본문</hp:t></hp:run></hp:p>`
+    const lines = (tag: string, type: string, n: number, appMajor?: number) => {
+      const root = createXmlParser().parseFromString(`<hs:sec ${NS}>${note(tag, type, n)}</hs:sec>`, "text/xml").documentElement as unknown as Element
+      reflowSection(root, parseRenderStyles(head, { appMajor }), { BODY_W: 20600, BODY_H: 80000 })
+      return root.getElementsByTagName(`hp:${tag}`)[0].getElementsByTagName("hp:p")[0].getElementsByTagName("hp:lineseg").length
+    }
+    assert.deepEqual([lines("endNote", "ENDNOTE", 20), lines("endNote", "ENDNOTE", 20, 13)], [1, 1]) // 552 + 20000 ≤ 20600
+    assert.equal(lines("footNote", "FOOTNOTE", 20, 13), 2) // 각주: 진하게 뺀 "1)" 1000 + 20000 > 20600
+    assert.equal(lines("endNote", "ENDNOTE", 20, 12), 2) // 2024 이전 판: 진하게 "1)" 1100 + 20000 > 20600
+  })
   it("2024 이전 판은 내린 글자도 줄머리 금지면 한 글자 더 내리고, 영문 단어 안 쪼개기엔 금칙이 없다", () => {
     const text = "가".repeat(9) + "…」가", widths = Array(12).fill(100)
     assert.deepEqual(wrap(text, 1000, 1000, 1000, 100, "charAll", { widths, kinsoku: "hancom" }).starts, [0, 9]) // "…」" 를 함께 내린다
