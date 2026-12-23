@@ -78,9 +78,16 @@ describe("hwp5-scene: DocInfo → RenderStyles", () => {
     const d = Buffer.alloc(54)
     d.writeUInt32LE(0, 0) // 속성1 아래 2비트 = 0(비율 자리표)
     d.writeUInt32LE(3, 46) // 속성3 = 최소
-    d.writeUInt32LE(1200, 50)
+    d.writeUInt32LE(2400, 50)
     const st = buildHwp5RenderStyles([{ tagId: 0x19, level: 0, data: d, size: d.length } as never])
     assert.deepEqual([st.paraGeom.get("0")!.lineSpacingType, st.paraGeom.get("0")!.lineSpacingValue], ["AT_LEAST", 1200])
+  })
+  it("paraGeom: 여백·간격은 저장값의 절반(HWPUNIT 의 두 배로 저장), 홀수는 글자 단위. 비율 줄간격은 그대로", () => {
+    const d = Buffer.alloc(54)
+    ;[4000, 1000, -2437, 6000, 0].forEach((v, i) => d.writeInt32LE(v, 4 + i * 4)) // 왼쪽·오른쪽·들여쓰기·위·아래
+    d.writeUInt32LE(160, 50)
+    const g = buildHwp5RenderStyles([docCharShape({ baseSize: 1000 }), { tagId: 0x19, level: 0, data: d, size: d.length } as never]).paraGeom.get("0")!
+    assert.deepEqual([g.marginLeft, g.marginRight, g.marginIntent, g.spaceBefore, g.spaceAfter, g.lineSpacingValue], [2000, 500, -1219 * 5, 3000, 0, 160])
   })
   it("borderFill: 1-based id, 변 type/width(mm→pt)/색, NONE 은 생략, 배경색 COLORREF→#RRGGBB", () => {
     const st = buildHwp5RenderStyles(docInfoRecords())

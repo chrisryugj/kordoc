@@ -146,6 +146,10 @@ export function buildHwp5RenderStyles(records: HwpRecord[]): RenderStyles {
   }
   const paraAlign: RenderStyles["paraAlign"] = new Map()
   const paraGeom: RenderStyles["paraGeom"] = new Map()
+  const styles = parseDocInfo(records).styles
+  // 여백·간격은 HWPUNIT 의 두 배로 저장된다. 홀수 V 는 글자 단위 (V − 1)/2 이고 한 글자는 바탕글 글자 크기의 1/200 (변환기 header.ts·parseParaGeom 과 같은 규칙)
+  const charUnit = (charPr.get(String(styles[0]?.charShapeId))?.height ?? 1000) / 200
+  const half = (v: number): number => v % 2 ? Math.round(Math.floor(v / 2) * charUnit) : v / 2
   let pi = 0
   for (const r of records) {
     if (r.tagId !== TAG_DOC_PARA_SHAPE) continue
@@ -154,20 +158,21 @@ export function buildHwp5RenderStyles(records: HwpRecord[]): RenderStyles {
     if (d.length < 28) { paraAlign.set(id, "JUSTIFY"); paraGeom.set(id, { ...DEFAULT_PARA_GEOM }); continue }
     const attr1 = d.readUInt32LE(0)
     paraAlign.set(id, PARA_ALIGNS[(attr1 >>> 2) & 7] ?? "JUSTIFY")
+    // 새 꼴 레코드(54바이트+)는 줄간격 종류가 속성3 아래 5비트다. 속성1 아래 2비트는 옛 자리표라 "최소"(3)가 비율로 읽혀
+    // hwpunit 값이 % 가 됐다(변환기 header.ts 와 같은 규칙)
+    const lineSpacingType = LINE_SPACING_TYPES[d.length >= 54 ? d.readUInt32LE(46) & 0x1f : attr1 & 3] ?? "PERCENT"
+    const spacing = d.length >= 54 ? d.readUInt32LE(50) : d.readInt32LE(24)
     paraGeom.set(id, {
-      // 새 꼴 레코드(54바이트+)는 줄간격 종류가 속성3 아래 5비트다 — 속성1 아래 2비트는 옛 자리표라 "최소"(3)가 비율로 읽혀
-      // hwpunit 값이 % 가 됐다(변환기 header.ts 와 같은 규칙)
-      lineSpacingType: LINE_SPACING_TYPES[d.length >= 54 ? d.readUInt32LE(46) & 0x1f : attr1 & 3] ?? "PERCENT",
-      lineSpacingValue: d.length >= 54 ? d.readUInt32LE(50) : d.readInt32LE(24),
-      marginLeft: d.readInt32LE(4), marginRight: d.readInt32LE(8), marginIntent: d.readInt32LE(12),
-      spaceBefore: d.readInt32LE(16), spaceAfter: d.readInt32LE(20),
+      lineSpacingType, lineSpacingValue: lineSpacingType === "PERCENT" ? spacing : Math.trunc(spacing / 2),
+      marginLeft: half(d.readInt32LE(4)), marginRight: half(d.readInt32LE(8)), marginIntent: half(d.readInt32LE(12)),
+      spaceBefore: half(d.readInt32LE(16)), spaceAfter: half(d.readInt32LE(20)),
     })
   }
   const borderFill: RenderStyles["borderFill"] = new Map()
   let bi = 0
   for (const r of records) if (r.tagId === TAG_BORDER_FILL) borderFill.set(String(++bi), borderFillOf(r.data))
   // "쪽 번호" 스타일 글자 모양 — 한컴은 쪽 번호를 이 글꼴로 찍는다(HWPX 와 같다)
-  const pnStyle = parseDocInfo(records).styles.find(st => [st.name, st.nameKo].some(n => n === "쪽 번호" || n === "Page Number"))
+  const pnStyle = styles.find(st => [st.name, st.nameKo].some(n => n === "쪽 번호" || n === "Page Number"))
   return { charPr, paraAlign, paraGeom, borderFill, ...(pnStyle ? { pageNumCharPr: String(pnStyle.charShapeId) } : {}) }
 }
 
