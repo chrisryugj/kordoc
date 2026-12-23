@@ -20,6 +20,14 @@ const TEMPLATE_CLI_CONFLICTS = [
   "imageDir", "inlineMath",
 ]
 
+/**
+ * lint 가 문서를 읽는 parse 옵션. 쪽 수는 견본 대비 검수(--pack·--writing)만 쓰므로 그 밖에는 줄을 다시 짜지 않는다(reflowPages: false):
+ * 줄 캐시 없는 문서를 검수할 때마다 렌더러가 문서 전체를 한 번 더 읽고 조판했다. 검수하는 글과 표는 다시 짜도 같다
+ */
+export function lintParseOptions(filePath: string | undefined, needPages: boolean): { filePath?: string; reflowPages?: false } {
+  return { ...(filePath ? { filePath } : {}), ...(needPages ? {} : { reflowPages: false as const }) }
+}
+
 export function registerGenerateCommands(program: Command): void {
   program
     .command("generate <markdown>")
@@ -523,7 +531,7 @@ export function registerGenerateCommands(program: Command): void {
         if (kind === "unknown") text = raw.toString("utf-8")
         else {
           const { parse } = await import("../index.js")
-          const parsed = await parse(ab, file === "-" ? undefined : { filePath: resolve(file) })
+          const parsed = await parse(ab, lintParseOptions(file === "-" ? undefined : resolve(file), !!(opts.pack || opts.writing)))
           if (!parsed.success) {
             process.stderr.write(`[kordoc] 오류: ${kind} 문서를 읽지 못했습니다 — ${parsed.error}\n`)
             process.exit(1)
