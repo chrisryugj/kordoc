@@ -7,7 +7,7 @@ import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, ty
 import { charStyle, drawnWidth, joinsJamo } from "./reflow-glyph.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
-import { layoutFractions } from "./equation-layout.js"
+import { equationSvg, lineRoom } from "./equation-svg.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
@@ -789,31 +789,23 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
       drawObject(sub, x + num(off, "x"), y + num(off, "y"), baseV, areaW, ctx, depth + 1)
     }
   } else if (o.tag === "equation") {
-    // 수식 — 수식 조판 대신 스크립트를 한 줄 유니코드 글(a/b·√·첨자)로 상자 폭에 맞춰 그린다. 기준선 = 상자 위 + 높이 × baseLine%
-    const script = findChildByLocalName(o.el, "script")?.textContent ?? ""
-    const latex = script ? hwpEquationToLatex(script) : ""
-    const text = latex ? latexToPlain(latex) : ""
-    const frac = text && o.width > 0 && o.height > 0 ? layoutFractions(latex) : null
-    if (frac) {
-      // 분수가 든 수식 — 분자·가로선·분모로 쌓아 상자에 맞춘다(배율은 폭·높이 가운데 작은 쪽, 기준선은 상자의 baseLine)
-      const bl = Number(o.el.getAttribute("baseLine")), size = num(o.el, "baseUnit", 1000)
-      const k = Math.min(o.width / (frac.w * size), o.height / ((frac.a + frac.d) * size)), em = size * Math.max(0.5, Math.min(1.5, k))
-      const by = y + Math.round(o.height * (Number.isFinite(bl) && bl > 0 ? bl / 100 : frac.a / (frac.a + frac.d)))
-      const x0 = x + Math.max(0, (o.width - frac.w * em) / 2)
-      // 글색은 #RRGGBB 만(docColor). 칠 속성에 url(…) 이 그대로 나가면 쪽 SVG 를 연 브라우저가 바깥 주소를 받아 간다
-      const color = docColor(o.el.getAttribute("textColor")), fill = color && color !== "#000000" ? escapeXml(color) : null
-      for (const op of frac.ops) {
-        const ox = x0 + op.x * em, oy = by - op.y * em
-        if (op.rule) emit(ctx, `<line x1="${pt(ox)}" y1="${pt(oy)}" x2="${pt(ox + op.rule * em)}" y2="${pt(oy)}" stroke="${fill ?? "#000"}" stroke-width="${pt(em * 0.05)}"/>`)
-        else if (op.text) {
-          emit(ctx, `<text x="${pt(ox)}" y="${pt(oy)}" font-size="${pt(em)}" font-family="'Times New Roman','HCR Batang','Noto Serif KR',serif"${fill ? ` fill="${fill}"` : ""}>${escapeXml(op.text)}</text>`)
-          ctx.stats.texts++
-        }
-      }
+    // 수식: 스크립트를 조판해 상자에 놓는다(equation-svg). 조판할 수 없으면 한 줄 유니코드 글(a/b·√·첨자)로 상자 폭에 맞춘다. 기준선 = 상자 위 + 높이 × baseLine%
+    const script = findChildByLocalName(o.el, "script")?.textContent ?? "", bl = Number(o.el.getAttribute("baseLine")), size = Math.max(0, num(o.el, "baseUnit", 1000)) || 1000
+    // 글색은 #RRGGBB 만(docColor). 칠 속성에 url(…) 이 그대로 나가면 쪽 SVG 를 연 브라우저가 바깥 주소를 받아 간다
+    const color = docColor(o.el.getAttribute("textColor"))
+    // 단 오른쪽 끝까지의 폭(칸·글상자 안은 모른다). 단 걸음은 소수이고 저장된 줄 자리는 정수라 1 을 더해 나눈다
+    const inBody = x - ctx.geom.ML, column = depth > 0 ? undefined : ctx.cols ? ctx.cols.w + 1 - (inBody + 1) % (ctx.cols.w + ctx.cols.gap) : areaW - inBody
+    // version 이 적혀 있고 비어 있으면 옛 판이다
+    const old = o.el.hasAttribute("version") && !o.el.getAttribute("version"), eqn = o.el.getAttribute("font") === "HancomEQN"
+    // 옆으로 글이 흐르는 떠 있는 수식은 상자 밖에 쓸 자리가 없다(room). 조판한 그림은 스크립트의 수십 배라, 식 하나가 남은 그리기 몫의 1/256(처음에 26만 자, 표본의 가장 긴 식은 9천 자)을 넘으면
+    // 문서가 상한에 걸리기 전에 한 줄 글로 바꾼다(max)
+    const drawn = equationSvg(script, { x, y, w: o.width, h: o.height, baseLine: bl, size, color: color ?? "#000000", old, eqn, room: () => (o.inline ? lineRoom(o.el, column) : 0), max: ctx.svgBudget.left / 256 })
+    const text = drawn === null ? latexToPlain(hwpEquationToLatex(script)) : ""
+    if (drawn) {
+      emit(ctx, drawn)
+      ctx.stats.texts++
     } else if (text && o.width > 0) {
-      const bl = Number(o.el.getAttribute("baseLine")), size = num(o.el, "baseUnit", 1000)
       const by = y + Math.round(o.height * (Number.isFinite(bl) && bl > 0 ? bl / 100 : 0.85))
-      const color = docColor(o.el.getAttribute("textColor"))
       const attrs = [`x="${pt(x)}"`, `y="${pt(by)}"`, `font-size="${pt(size)}"`, `font-family="'Times New Roman','HCR Batang','Noto Serif KR',serif"`]
       if ([...text].length > 1) attrs.push(`textLength="${pt(o.width)}"`, `lengthAdjust="spacingAndGlyphs"`)
       if (color && color !== "#000000") attrs.push(`fill="${escapeXml(color)}"`)
