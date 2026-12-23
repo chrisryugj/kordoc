@@ -368,6 +368,17 @@ export function renderSectionToPages(
             }
           }
         }
+        // 쪽 나누기 문단이 되돌아가지 않고 앞 쪽에 이어지는 자리에 저장됐는데 제 개체에 밀린 자리도 아니면 낡은 값이다: 새 쪽 맨 위로 옮긴다(rhwp issue2063
+        // continuation_bottom_reserve 한컴 PDF 4·7·10쪽: 5440 에 저장된 쪽 나누기 문단의 44042 표가 쪽 맨 위. 표본 2,976문서에서 개체가 하나인 다른 쪽
+        // 나누기 문단은 제 표에 밀린 자리거나 용지 기준 개체다). 개체가 여럿인 문단은 밀린 몫을 가릴 근거가 없어 그대로 둔다
+        if (paraFirst && !multiCol && !localCols && p.getAttribute("pageBreak") === "1" && savedTop.has(p) && prevV !== Number.NEGATIVE_INFINITY && v >= prevV) {
+          const sb = geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0, fl = buildPara(p).objs.filter(o => !o.inline)
+          if (v > sb + 300 && fl.length <= 1 && !fl.some(o => (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || linePushedBy(o, v, sb) || linePushedBy(o, v, 0))) {
+            spillBase += v - sb
+            s.setAttribute("vertpos", String(sb))
+            v = sb
+          }
+        }
         paraFirst = false
         pagesOf.push(cur)
         if (!pageFirstV.has(cur)) pageFirstV.set(cur, v)

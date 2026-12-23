@@ -53,6 +53,22 @@ describe("render: 같은 문단이나 앞 문단의 표와 겹쳐 그리던 떠 
     assert.deepEqual(r.at("둘째"), [[4, 850]])
   })
 
+  it("문단 끝 줄에 앵커한 글 앞 표는 그 줄 아래에 놓이고, 뒤에 글이 있으면 문단 위에서 잰다", async () => {
+    // 줄을 채운 글자처럼 놓은 표 10000 뒤의 빈칸이 둘째 줄 10600 으로 간다. 글 앞 표를 문단 위에 두어 앞 표를 덮었다
+    const doc = (after: string) => draw(newPage(tbl([row("앞표", 10000)], { inline: true }) + t("      ") + tbl([row("글앞", 5000)], { wrap: "IN_FRONT_OF_TEXT", vo: 700 }) + t(after), segs([0, 0], [10, 10600])))
+    assert.deepEqual((await doc("")).at("글앞"), [[2, 12150]])
+    assert.deepEqual((await doc("뒷글")).at("글앞"), [[2, 1550]])
+  })
+
+  it("앞 쪽에 이어지는 자리로 저장된 쪽 나누기 문단은 새 쪽 맨 위에서 시작하고, 제 표에 밀린 자리면 표가 맨 위다", async () => {
+    // 1600 은 5000 짜리 표에 밀린 자리가 아니라 앞 쪽 줄 다음 자리다. 뒤 문단 3200 도 그만큼 올라간다
+    const doc = (v: number, next: number) => draw(para(pagePr + t("머리"), segs([0, 0])) + para(tbl([row("표글", 5000)], { wrap: "SQUARE" }) + t(""), segs([0, v]), 'pageBreak="1"') + para(t("다음"), segs([0, next])))
+    const stale = await doc(1600, 3200)
+    assert.deepEqual([stale.at("표글"), stale.at("다음")], [[[2, 850]], [[2, 2450]]])
+    const pushed = await draw(newPage(tbl([row("표글", 5000)]) + t(""), segs([0, 5000])) + para(t("다음"), segs([0, 6600])))
+    assert.deepEqual([pushed.at("표글"), pushed.at("다음")], [[[2, 850]], [[2, 7450]]])
+  })
+
   it("글 뒤 표는 앵커 줄이 다음 쪽으로 간 줄이면 그 쪽 그 줄 자리에 놓인다", async () => {
     const r = await draw(newPage(tbl([row("앞표", 38000)], { inline: true }) + tbl([row("뒷표", 5000)], { wrap: "BEHIND_TEXT", vo: 700 }) + t(""), segs([0, 0], [8, 0])))
     assert.deepEqual(r.at("앞표").map(x => x[0]), [2])

@@ -10,7 +10,7 @@ import { latexToPlain } from "./equation-text.js"
 import { equationSvg, lineRoom } from "./equation-svg.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
-import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
+import { headStyle, nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
 import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, dropFieldGuides, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
@@ -217,7 +217,7 @@ interface LinePlan {
   /** 줄 끝 공백을 뺀 끝 — 줄 끝 공백은 걸리기만 하고(hang) 정렬·그리기에서 빠진다 */
   textEnd: number
   /** 첫 줄 앞에 그릴 글머리표 — x 는 줄 글 시작 바로 앞 */
-  bullet?: { ch: string; w: number; prId: string | null; image?: RenderBorderFill }
+  bullet?: { head: ParaHead; w: number; prId: string | null }
   /** 소프트 하이픈 자리에서 나뉜 줄: 끝에 "-" 를 그린다 */
   shy?: boolean
 }
@@ -379,7 +379,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, objs, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, objs, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { head: bu, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr } } : {}), ...(shyG ? { shy: true } : {}) })
   }
   return plans
 }
@@ -532,10 +532,10 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     const glyphY = (h: number): number => y + (pva === "CENTER" ? Math.round(h * 0.35) : pva === "BOTTOM" ? -Math.round(h * 0.15) : 0)
     if (plan.bullet) {
       const bs = (plan.bullet.prId != null ? ctx.styles.charPr.get(plan.bullet.prId) : undefined) ?? DEFAULT_CHAR
-      const hx = cursor - plan.bullet.w, hy = glyphY(bs.height), image = plan.bullet.image
+      const hx = cursor - plan.bullet.w, hy = glyphY(bs.height), image = plan.bullet.head.image
       if (image && ctx.images.has(image.brush!.image!.ref)) emit(ctx, boxFillSvg(image, { x: hx, y: hy - bs.height * 0.85, w: bs.height, h: bs.height }, ctx.paint))
       // 문단 머리는 그 글자 모양으로 찍되 밑줄·취소선·음영은 글에만 건다
-      else drawText(ctx, plan.bullet.ch, hx, hy, { ...bs, underline: false, strike: undefined, shade: undefined })
+      else drawText(ctx, plan.bullet.head.ch, hx, hy, { ...headStyle(plan.bullet.head, bs), underline: false, strike: undefined, shade: undefined })
     }
     // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
     // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.

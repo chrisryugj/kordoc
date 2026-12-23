@@ -51,8 +51,12 @@ export function formatHeadNumber(n: number, format: string): string {
   }
 }
 
-/** 줄 앞에 찍는 문단 머리. cells 는 예약 폭(useInstWidth="0")이 차지하는 반각 칸 수 */
-export interface ParaHead extends HeadLook { ch: string; cells?: number; image?: RenderBorderFill }
+/** 줄 앞에 찍는 문단 머리. cells 는 예약 폭(useInstWidth="0")이 차지하는 반각 칸 수, latinDot 은 "•" 를 영문 칸 글꼴로 찍는 번호 머리 */
+export interface ParaHead extends HeadLook { ch: string; cells?: number; image?: RenderBorderFill; latinDot?: boolean }
+
+/** 머리 글자의 글자 모양. 번호·개요 머리의 "•" 는 기호 칸이 아니라 영문 칸 HFT 글꼴로 찍힌다
+ *  (rhwp issue8483 report: 한컴 2024 PDF 의 개요 머리 "•" 는 HCI Poppy 0.462em. 같은 글꼴 짝의 본문 "•" 는 한양신명조 1em) */
+export const headStyle = (head: ParaHead, st: RenderCharStyle): RenderCharStyle => head.latinDot && st.latin?.hft ? { ...st, symbol: st.latin } : st
 
 /** 예약 폭의 칸 수 — 반각 글자 1, 전각 글자 2(소프트 하이픈도 반각) */
 const cellsOf = (t: string): number => { let n = 0; for (const c of t) n += c.codePointAt(0)! < 0x100 ? 1 : 2; return n }
@@ -93,7 +97,7 @@ export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | un
     cells += cellsOf(n.slice(0, 1)) // 번호는 자릿수와 상관없이 한 글자 몫
     return n
   }).join("")
-  return ch ? { ...head, ch, ...(head.useInstWidth === false ? { cells } : {}) } : undefined
+  return ch ? { ...head, ch, ...(head.useInstWidth === false ? { cells } : {}), ...(ch.includes("•") ? { latinDot: true } : {}) } : undefined
 }
 
 /**
@@ -104,6 +108,7 @@ export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | un
  * 폭은 0 아래로 내려가지 않는다(한컴 2024 PDF: 보정 −1000·거리 0 인 10pt 머리는 본문과 같은 자리)
  */
 export function paraHeadWidth(head: ParaHead, st: RenderCharStyle): { w: number; at: number } {
+  st = headStyle(head, st)
   let own = 0, last = 0
   if (head.cells !== undefined) own = head.cells * st.height / 2
   // 실제 폭: 마지막 글자 뒤에는 자간을 두지 않는다(한컴 PDF: 함초롬돋움 95%·−5% "1." 0.753em, 양재 튼튼B 90%·−5% "(가)" 1.46em)

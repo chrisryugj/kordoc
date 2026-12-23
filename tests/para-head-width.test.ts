@@ -63,6 +63,15 @@ describe("문단 머리 폭", () => {
     assert.ok(Math.abs(w("1.", char(1000, { bold: true, ratio: 95, spacing: -5 })) - 753) <= 5)
     assert.ok(Math.abs(w("2.", char(1000, { face: "돋움", spacing: -10 })) - 894) <= 10)
   })
+  it("번호 머리의 • 는 영문 칸 글꼴의 폭이고 글머리표와 다른 기호는 기호 칸 글꼴의 폭이다", () => {
+    // rhwp issue8483 report 한컴 2024 PDF: 휴먼명조·HCI Poppy·한양신명조 11pt 개요 머리 "•" 뒤의 글이 0.462em + 0.5em 에서 시작한다
+    const slot = (face: string) => ({ face, hft: true, ratio: 100, spacing: 0, rel: 100, fontFamily: face })
+    const st = char(1100, { face: "휴먼명조", hft: true, latin: slot("HCI Poppy"), symbol: slot("한양신명조") })
+    const w = (head: Parameters<typeof paraHeadWidth>[0]) => paraHeadWidth(head, st).w
+    assert.ok(Math.abs(w(numberHead("•", { useInstWidth: true })) - 1058) <= 4)
+    assert.equal(w(numberHead("□", { useInstWidth: true })), 1650)
+    assert.equal(w({ ...LOOK, useInstWidth: true, ch: "•" }), 1650)
+  })
   it("거리 %는 머리 글자 크기의 % 이고 보정이 커도 폭은 0 아래로 내려가지 않는다", () => {
     const h = (over: Partial<HeadLook>) => ({ ...LOOK, ch: "○", cells: 2, ...over })
     assert.equal(paraHeadWidth(h({ offset: 30 }), char(1500)).w, 1950)

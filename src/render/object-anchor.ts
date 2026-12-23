@@ -261,9 +261,10 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
     const origin = vrel === "PARA" && wrap === "SQUARE" ? paraStartV ?? baseV : baseV
     // 첫 줄 뒤 줄에 앵커한 어울림 개체는 그 줄 위 + 오프셋(위아래 배치의 나중 줄 앵커와 같다 — 같은 판 한컴 PDF: 여섯째 줄 24640 에 앵커한
     // vertOffset 2080 사진이 24640 + 2080, 문단 위 + 오프셋이면 20.5pt 위)
+    // 글 앞·글 뒤 개체도 같다(rhwp issue7482 margin1034 한컴 2020 PDF: 줄을 채운 표 뒤 빈칸이 간 둘째 줄에 앵커한 글 앞 결재 표가 앞 표 아래. 문단 위에 두어 앞 표를 덮었다)
     // 문단 끝(뒤 글 없음)에 앵커한 것만 그 줄 기준. 문단 중간 글자 앵커는 앵커 줄보다 위로 못 가지만, 첫 줄부터 앵커 줄만큼 좁게 저장된
     // 문단(anchorAt "top")은 문단 위 기준(같은 판 한컴 PDF: 둘째 줄 글자에 앵커한 vertOffset 0 사진이 첫 줄 자리)
-    const later = vrel === "PARA" && wrap === "SQUARE" && anchorAt === "end" && anchorLineV !== undefined && anchorLineV > baseV
+    const later = vrel === "PARA" && anchorAt === "end" && anchorLineV !== undefined && anchorLineV > baseV
     const midLater = vrel === "PARA" && wrap === "SQUARE" && anchorAt === "top" && anchorLineV !== undefined && anchorLineV > baseV
     y = later ? oy + anchorLineV + vo + omT : oy + Math.max(origin + vo, wrap === "SQUARE" && !midLater && anchorLineV !== undefined ? anchorLineV : -Infinity) + omT
   }
