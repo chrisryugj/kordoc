@@ -191,6 +191,8 @@ export interface RenderBorderFill {
   brush?: RenderBrush
   /** 대각선(hh:diagonal 의 선)과 그 모양: "\\"(back)·"/"(slash), 꺾은선, 가로·세로 가운데선 */
   diag?: { e: RenderBorderEdge; back: boolean; slash: boolean; crooked: boolean; midH: boolean; midV: boolean }
+  /** 셀 나눔선(breakCellSeparateLine)을 쓰는 표 서식: 쪽에서 잘린 칸의 자른 자리에 긋는 선. 선 모양(hh:diagonal)이 없으면 null(긋지 않음) */
+  cut?: RenderBorderEdge | null
 }
 
 /** 채움(hc:fillBrush). 겹치는 차례는 면색, 무늬, 그러데이션, 그림 */
@@ -683,6 +685,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const crook = Number(findChildByLocalName(el, "slash")?.getAttribute("Crooked")) || 0, center = (el.getAttribute("centerLine") ?? "NONE") !== "NONE"
         const back = on("backSlash"), slash = on("slash")
         if (e && (back || slash || center)) bf.diag = { e, back, slash, crooked: !center && crook > 0, midH: center && (crook & 1) > 0, midV: center && (crook & 2) > 0 }
+        if (el.getAttribute("breakCellSeparateLine") === "1") bf.cut = e ?? null
         styles.borderFill.set(id, bf)
       }
     }
