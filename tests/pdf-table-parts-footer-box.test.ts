@@ -47,6 +47,37 @@ describe("꼬리말 상자를 사이에 둔 표 조각", () => {
     assert.equal(plain.blocks.length, 4)
   })
 
+  // 새 표 판정(restartsTable)은 사슬 첫 조각의 첫 행과 견준다. 쪽마다 꼬리말 상자가 끼어도 사슬은 표 첫 쪽까지 거슬러 올라가야 한다
+  const H3 = new Map([[1, 842], [2, 842], [3, 842]])
+  const rowYs = (b: IRBlock, ys: number[]): IRBlock => { TABLE_ROWYS.set(b.table!, ys); return b }
+
+  it("세 쪽에 걸친 표의 값이 되풀이되는 데이터 행은 꼬리말 상자가 끼어도 표 첫 행과 견준다", () => {
+    const xs = [58, 95, 171, 271, 534]
+    const f = [footer(1), footer(2), footer(3)]
+    const blocks: IRBlock[] = [
+      clipBlock(grid(2, 4, [[0, 0, "순번"], [0, 1, "평가항목"], [0, 2, "구분"], [0, 3, "평가방법"], [1, 0, "1"], [1, 1, "정확도"], [1, 2, "1차년도"], [1, 3, "내부평가"]]), xs, 1, 70, 400), f[0],
+      rowYs(clipBlock(grid(1, 4, [[0, 0, "3"], [0, 1, "BOM"], [0, 2, "1차년도"], [0, 3, "내부평가"]]), xs, 2, 70, 700), [770, 70]), f[1],
+      rowYs(clipBlock(grid(1, 4, [[0, 0, "4"], [0, 1, "검색"], [0, 2, "1차년도"], [0, 3, "내부평가"]]), xs, 3, 600, 200), [800, 600]), f[2],
+    ]
+    mergeCrossPageTables(blocks, H3, undefined, new Set(f))
+    assert.deepEqual(blocks.map(b => `${b.table!.rows}x${b.table!.cols}`), ["4x4", "1x3", "1x3", "1x3"])
+  })
+
+  it("서식 되풀이는 꼬리말 상자가 끼어도 앞 서식 첫 행과 견줘 새 표로 둔다", () => {
+    const form = (no: string): IRTable => grid(2, 4, [[0, 0, "품목번호"], [0, 1, no], [0, 2, "분류"], [0, 3, "중분류"], [1, 0, "□ 개념", 4]])
+    const xs = [60, 150, 300, 360, 530]
+    const f = [footer(1), footer(2), footer(3)]
+    const blocks: IRBlock[] = [
+      clipBlock(form("A-01"), xs, 1, 70, 700), f[0],
+      // 앞 서식 끝 조각이 꼬리말 상자 바로 위(남은 자리 20pt)에서 끝나고 다음 서식 첫 행은 30pt 다
+      rowYs(clipBlock(grid(2, 1, [[0, 0, "ㅇ 개발내용"], [1, 0, "지원기간"]]), [60, 530], 2, 88, 680), [768, 428, 88]), f[1],
+      rowYs(clipBlock(form("A-02"), xs, 3, 70, 700), [770, 740, 70]), f[2],
+    ]
+    mergeCrossPageTables(blocks, H3, undefined, new Set(f))
+    assert.equal(blocks.filter(b => b.table!.cols !== 3).length, 2)
+    assert.equal(blocks[3].table!.cells[0][1].text, "A-02")
+  })
+
   it("꼬리말 상자는 다음 쪽 표의 앞 조각이 되지 않는다", () => {
     const f1 = footer(1)
     const next = clipBlock(grid(2, 3, [[0, 0, "구분"], [0, 1, "내용"], [0, 2, "비고"], [1, 0, "가"]]), [59, 200, 400, 525], 2, 600, 170)
