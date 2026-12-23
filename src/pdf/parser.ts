@@ -854,8 +854,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 쪽을 넘는 칸의 1칸 조각을 앞 쪽 표 그 칸에 붙인 뒤(행으로 갈리지 않게) 페이지 걸친 표 병합 —
     // 머리글/바닥글 제거 후 인접해진 표를 하나로 (ODL TableBorderProcessor.checkNeighborTables 포팅)
     mergeContinuedCells(blocks, pageHeights)
-    // 머리말·꼬리말 상자는 병합 뒤에 지우되(아래), 병합은 그 상자를 표 조각으로 보지 않고 꼬리말 상자까지 찬 조각만 건너 잇는다
-    const furniture = options?.removeHeaderFooter !== false && parsedPageCount >= 3
+    // 머리말·꼬리말 상자는 병합 뒤에 지우되(아래), 병합은 그 상자를 표 조각으로 보지 않고 꼬리말 상자까지 찬 조각만 건너 잇는다.
+    // 상자 판정은 지우기 옵션과 따로 한다 — 머리말·꼬리말을 남겨도(removeHeaderFooter: false) 본문 표의 짜임은 같아야 한다
+    const furniture = parsedPageCount >= 3
       ? new Set(removeHeaderFooterBlocks(blocks, pageHeights, [], noteMarks, true).map(bi => blocks[bi])) : undefined
     mergeCrossPageTables(blocks, pageHeights, wrapLexicon, furniture)
     // 괘선 상자 머리말·꼬리말(표 블록) — 쪽 넘김 표 병합 뒤라야 상자가 갈라 두던 이웃 쪽 표를 잇지 않는다 (block-detect.ts)

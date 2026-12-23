@@ -9,6 +9,9 @@ import { mergeCrossPageTables } from "../src/pdf/table-parts.js"
 import { TABLE_ROWYS } from "../src/pdf/table-meta.js"
 import type { IRBlock, IRTable } from "../src/types.js"
 import { grid, clipBlock, PAGE_H } from "./helpers/pdf-table-parts.js"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parse } from "../src/index.js"
 
 describe("꼬리말 상자를 사이에 둔 표 조각", () => {
   const X = [58, 296, 534]
@@ -37,14 +40,30 @@ describe("꼬리말 상자를 사이에 둔 표 조각", () => {
     assert.deepEqual(blocks.map(b => `${b.table!.rows}x${b.table!.cols}`), ["4x2", "1x3", "4x2", "1x3"])
   })
 
-  it("뒤 조각 행 높이를 모르거나 꼬리말 상자를 알려 주지 않으면 종전대로 잇지 않는다", () => {
+  it("뒤 조각 행 높이를 모르면 종전대로 잇지 않는다", () => {
     const unknown = pages(75)
     TABLE_ROWYS.delete(unknown.blocks[2].table!)
     mergeCrossPageTables(unknown.blocks, PAGE_H, undefined, unknown.boxes)
     assert.equal(unknown.blocks.length, 4)
+  })
+
+  it("쪽 번호 상자는 목록으로 알려 주지 않아도(두 쪽만 파싱) 같게 건너 잇는다", () => {
     const plain = pages(75)
     mergeCrossPageTables(plain.blocks, PAGE_H)
-    assert.equal(plain.blocks.length, 4)
+    assert.deepEqual(plain.blocks.map(b => `${b.table!.rows}x${b.table!.cols}`), ["8x2", "1x3", "1x3"])
+    const roomy = pages(129)
+    mergeCrossPageTables(roomy.blocks, PAGE_H)
+    assert.equal(roomy.blocks.length, 4)
+  })
+
+  it("쪽 번호가 아닌 글의 아래 띠 상자와 쪽 높이를 모르는 호출은 목록 없이 건너 잇지 않는다", () => {
+    const named = pages(75)
+    named.blocks[1].table!.cells[0][1].text = "질병관리청"
+    mergeCrossPageTables(named.blocks, PAGE_H)
+    assert.equal(named.blocks.length, 4)
+    const blind = pages(75)
+    mergeCrossPageTables(blind.blocks)
+    assert.equal(blind.blocks.length, 4)
   })
 
   // 새 표 판정(restartsTable)은 사슬 첫 조각의 첫 행과 견준다. 쪽마다 꼬리말 상자가 끼어도 사슬은 표 첫 쪽까지 거슬러 올라가야 한다
@@ -84,5 +103,22 @@ describe("꼬리말 상자를 사이에 둔 표 조각", () => {
     const blocks = [f1, next]
     mergeCrossPageTables(blocks, PAGE_H, undefined, new Set([f1]))
     assert.equal(blocks.length, 2)
+  })
+})
+
+describe("의료방사선 보도참고자료 카드뉴스 표 (쪽마다 쪽 번호 상자, 한컴 PDF 11쪽)", () => {
+  const dir = fileURLToPath(new URL("../bench/corpus/korea-kr-pairs2/", import.meta.url))
+  const name = existsSync(dir) ? readdirSync(dir).find(f => f.startsWith("156775838_") && f.endsWith(".pdf")) : undefined
+  it("머리말·꼬리말을 남기거나 두 쪽만 파싱해도 7~8쪽 표는 한 표 8×2 다", { skip: !name }, async () => {
+    const buf = readFileSync(dir + name)
+    for (const opt of [{}, { removeHeaderFooter: false }, { pages: "7-8" }]) {
+      const r = await parse(buf, { ocr: false, ...opt })
+      assert.ok(r.success)
+      if (!r.success) return
+      const cards = r.blocks.filter(b => b.type === "table" && b.pageNumber === 7 && b.table!.cells[0][0].text.includes("1장"))
+      assert.deepEqual(cards.map(b => `${b.table!.rows}x${b.table!.cols}`), ["8x2"], JSON.stringify(opt))
+      // 다음 붙임의 9쪽 표는 꼬리말 상자 위에 자리가 남아 10쪽 표와 따로다
+      if (!("pages" in opt)) assert.equal(r.blocks.find(b => b.type === "table" && b.pageNumber === 9)?.table?.rows, 4, JSON.stringify(opt))
+    }
   })
 })

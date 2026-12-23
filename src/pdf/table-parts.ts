@@ -142,11 +142,34 @@ function hasBoxTitle(t: IRTable): boolean {
   return !!body && body[0].colSpan === t.cols && !!body[0].text.trim()
 }
 
+/** 쪽 번호 상자의 띠 — 쪽 아래 이 비율 안에 통째로 든 표 (block-detect 머리말·꼬리말 띠 ZONE_RATIO 와 같다) */
+const PAGE_NUMBER_BOX_BAND = 0.12
+
+/**
+ * 머리말·꼬리말 상자 목록에 쪽 번호 상자를 더한다 — 되풀이 판정(removeHeaderFooterBlocks)은 3쪽 이상 파싱할 때만 돌아, 두 쪽만 뽑으면
+ * (-p 7-8) 전체를 파싱할 때 이어지던 표가 상자에 막혀 두 표로 남았다(의료방사선 카드뉴스 표: 전체 8×2, 7~8쪽만 4×2 둘). 쪽 아래 띠
+ * 안에 통째로 든 표의 칸 글이 쪽 번호 한 줄("- | 7 -")이면 되풀이를 못 봐도 쪽 번호 상자다. 쪽 첫머리 띠는 보지 않는다 — 수 하나만
+ * 넘어온 쪼개진 끝 행 조각과 못 가르고, 건너 이을지는 앞 쪽 꼬리말 상자로만 잰다(filledToFooter). 쪽 높이를 모르면 더하지 않는다
+ */
+function withPageNumberBoxes(blocks: IRBlock[], pageHeights?: Map<number, number>, furniture?: ReadonlySet<IRBlock>): ReadonlySet<IRBlock> | undefined {
+  if (!pageHeights) return furniture
+  let out: Set<IRBlock> | undefined
+  for (const b of blocks) {
+    if (b.type !== "table" || !b.table || !b.bbox || !b.pageNumber || furniture?.has(b)) continue
+    const h = pageHeights.get(b.pageNumber)
+    if (!h || b.bbox.y + b.bbox.height > h * PAGE_NUMBER_BOX_BAND) continue
+    const texts = b.table.cells.flat().map(c => c.text.trim()).filter(Boolean)
+    if (texts.length > 0 && texts.length <= 4 && PAGE_NUMBER_TEXT.test(texts.join(" "))) (out ??= new Set(furniture)).add(b)
+  }
+  return out ?? furniture
+}
+
 /**
  * @param furniture 쪽마다 되풀이되는 머리말·꼬리말 상자 표(removeHeaderFooterBlocks 표 판정) — 표 조각이 못 되고, 두 조각 사이에 끼어도
- *  꼬리말 상자 위에 뒤 조각 첫 행이 들어갈 자리가 없을 때만(filledToFooter) 건너 잇는다
+ *  꼬리말 상자 위에 뒤 조각 첫 행이 들어갈 자리가 없을 때만(filledToFooter) 건너 잇는다. 쪽 번호 상자는 목록에 없어도 같게 본다
  */
 export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number, number>, lex?: WrapLexicon, furniture?: ReadonlySet<IRBlock>): void {
+  furniture = withPageNumberBoxes(blocks, pageHeights, furniture)
   mergeColumnFlow(blocks, pageHeights, lex, furniture)
   for (let i = blocks.length - 2; i >= 0; i--) {
     if (furniture?.has(blocks[i])) continue
