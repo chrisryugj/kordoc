@@ -209,6 +209,11 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     // 앞 쪽이 개체 없는 글 문단으로 끝났으면 얼마나 찼든 그 쪽을 찍는다. 찍지 않는 것은 서식 표로 끝난 쪽뿐이다(한컴 2024 PDF: rhwp 80250_regulatory_analysis
     // 본문 66% 에서 끝난 글 뒤 쪽 나누기 빈 문단이 쪽 번호만 든 17쪽, docs1198 fund-forms 93% 에서 끝난 「귀하」 줄 뒤 빈 6쪽. 40% 판정으로 그 쪽을 떼어
     // 16·5쪽이었다. 한컴 PDF 짝에서 끝 쪽 나누기 빈 문단이 새 쪽에 놓인 문서 11개: 글로 끝난 넷은 모두 찍고, 표로 끝난 법령 서식 다섯(47 ~ 146%)은 안 찍는다)
+    // 근거의 한계: 이 갈림은 PDF 를 만든 프로그램과 겹친다. 찍은 문서는 모두 한글 프로그램이 낸 PDF(Creator 가 Hwp 2020 11.0.0.9172 · Hwp 2022 12.0.0.4426 ·
+    // Hwp 2024 13.0.0.564 · 13.0.0.4225)이고, 안 찍은 법령 서식은 모두 법령 서식 변환기가 낸 PDF(Creator 가 Hwp 2020 1.0.0.0)다. 글로 끝났는데 변환기 PDF 인
+    // 문서와 표가 40% 넘게 채웠는데 한글 프로그램 PDF 인 문서는 짝 4,692쌍에 없다(판권 표 뒤 hwpspec 은 빈 문단에 감추기 컨트롤이 있어 내용 문단이다).
+    // 문서에 적힌 저장 판으로도 못 가른다: 찍는 master-number 와 안 찍는 법령 서식의 HWPX 가 같은 11.0.0.3524 저장본이고, HWP 판 5.0.3.4 도 양쪽에 있다.
+    // 표로 끝난 문서의 한글 프로그램 PDF 가 생기면 「표냐 글이냐」가 아니라 「변환기가 빈 끝 쪽을 떼는 것」인지 다시 본다
     const lastPm = lastPara && paraSegPages.get(lastPara)!.includes(lastContent) ? buildPara(lastPara) : undefined
     keepTrail = bottom <= BODY_H * 0.4 || (!!lastPm && !lastPm.objs.length && lastPm.chars.some(c => c.ch.trim() !== ""))
   }
