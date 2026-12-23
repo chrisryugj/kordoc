@@ -10,6 +10,7 @@ import { DOMParser } from "../src/xml/dom.js"
 import { parse } from "../src/index.js"
 import { parseHwpxDocument } from "../src/hwpx/parser.js"
 import { BYTES_SECTION_MIN, readSectionSource, sectionSourceDocument } from "../src/hwpx/section-source.js"
+import { readZipEntry } from "../src/hwpx/parser-shared.js"
 import { elementOrder, nameOf, PageProbe, ProbeStopped, sectionProbeSize } from "../src/render/page-probe.js"
 import { MAX_AUTO_REFLOW } from "../src/reflow-notices.js"
 
@@ -193,5 +194,23 @@ describe("기본 경로 다시 짜기: 크기 상한을 구역 DOM 을 짓기 �
       proto.parseFromString = fromString
       proto.parseFromBytes = fromBytes
     }
+  })
+})
+
+describe("ZIP 항목 풀기: 64MB 넘는 항목", () => {
+  it("압축 바이트로 낼 수 있는 크기면 한 조각으로 풀고 바이트는 같다", async () => {
+    // 4KB 무늬를 되풀이한 64MB 남짓: 압축 바이트의 1,032배 안이라 선언 크기 한 조각으로 푸는 길
+    const piece = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 131 + (i >> 3)) & 0xff))
+    const size = (64 << 20) + 12345
+    const data = Buffer.alloc(size)
+    for (let o = 0; o < size; o += piece.length) piece.copy(data, o, 0, Math.min(piece.length, size - o))
+    const zip = new JSZip()
+    zip.file("Contents/section0.xml", data)
+    const file = (await JSZip.loadAsync(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }))).file("Contents/section0.xml")!
+    const packed = (file as unknown as { _data: { compressedContent: Uint8Array } })._data.compressedContent
+    assert.ok(size > 64 << 20 && size <= packed.length * 1032)
+    const out = await readZipEntry(file, "uint8array")
+    assert.equal(out.length, size)
+    assert.equal(Buffer.compare(Buffer.from(out.buffer, out.byteOffset, out.length), data), 0)
   })
 })
