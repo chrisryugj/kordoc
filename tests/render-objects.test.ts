@@ -93,6 +93,8 @@ describe("reflow: 칸 줄 폭은 그 열에서 가장 넓은 칸 기준", () => 
     let k = 0
     const sec = (await src.file(secName)!.async("string"))
       .replace(/<hp:cellSz width="22000"/g, () => `<hp:cellSz width="${k++ === 3 ? 22396 : 22393}"`)
+      // 이 칸 너비가 나온 문서들의 표 너비는 두 열의 합 44789 다
+      .replace(/<hp:sz width="44000"/, '<hp:sz width="44789"')
       .replace(/<hp:cellMargin left="141" right="141"/g, '<hp:cellMargin left="566" right="566"').replace(/hasMargin="0"/g, 'hasMargin="1"')
     const root = createXmlParser().parseFromString(sec, "text/xml").documentElement as unknown as Element
     reflowSection(root, parseRenderStyles(await src.file("Contents/header.xml")!.async("string")), { BODY_W: 48188, BODY_H: 0 })
