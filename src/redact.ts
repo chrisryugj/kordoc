@@ -114,10 +114,13 @@ export function normalizeForDetect(text: string): string {
 function maskMatch(orig: string, norm: string, start: number, x: Match, v: Variant, maskChar: string): string {
   const chars = orig.split("")
   const idx = x.m.indices?.groups
+  // 칸 안 문단 경계(<br>)를 넘는 걸림(문단을 나눠 적은 주소)은 태그 글자를 그대로 둔다
+  const tags = orig.includes("<br>") ? [...orig.matchAll(/<br>/g)].map((t) => t.index as number) : []
   for (const name of v.mask) {
     const r = idx?.[name]
     if (!r) continue
     for (let i = r[0] - start; i < r[1] - start; i++) {
+      if (tags.some((t) => i >= t && i < t + 4)) continue
       if (v.maskAll || /[\p{L}\p{N}]/u.test(norm[start + i])) chars[i] = maskChar
     }
   }

@@ -300,9 +300,16 @@ export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[
     }
     const value = rawValue.split("").filter((_, k) => !drop.has(k)).join("")
     const masked = h.masked.split("").filter((_, k) => !drop.has(k)).join("")
-    const norm = normalizeForDetect(value)
-    if (tooShortLiteral(h.rule, norm) || out.has(norm)) continue
-    out.set(norm, { norm, value, masked, rule: h.rule })
+    // 칸 안 문단 경계(<br>)를 넘은 걸림은 문단마다 따로: 파일에는 문단이 나뉘어 있어 이은 값으로는 찾지 못한다
+    let at = 0
+    for (const piece of value.split("<br>")) {
+      const from = at + (piece.length - piece.trimStart().length)
+      const part = piece.trim()
+      at += piece.length + 4
+      const norm = normalizeForDetect(part)
+      if (tooShortLiteral(h.rule, norm) || out.has(norm) || masked.slice(from, from + part.length) === part) continue
+      out.set(norm, { norm, value: part, masked: masked.slice(from, from + part.length), rule: h.rule })
+    }
   }
   return [...out.values()]
 }
