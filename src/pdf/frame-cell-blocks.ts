@@ -174,7 +174,7 @@ export function buildFrameCellBlocks(cellItems: TextItem[], nested: IRBlock[], p
     const paragraphs: IRBlock[] = []
     pushLineParagraphs(paragraphs, mergeSuperscriptLines(groupByY(source)), pageNum, lex)
     for (const block of paragraphs) {
-      block.text = cleanCellText(block.text ?? "")
+      block.text = cleanCellText(block.text ?? "", lex)
       if (block.text) blocks.push(block)
     }
   }

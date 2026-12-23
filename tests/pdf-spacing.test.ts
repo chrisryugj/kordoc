@@ -4,7 +4,7 @@
  */
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { collapseEvenSpacing, mergeLineSimple, type NormItem } from "../src/pdf/text-line.js"
+import { collapseEvenSpacing, mergeLineSimple, typedSpacePairs, type NormItem } from "../src/pdf/text-line.js"
 import { cleanPdfText } from "../src/pdf/text-clean.js"
 import { detectHeadings } from "../src/pdf/block-detect.js"
 import { extractWithColumns } from "../src/pdf/columns.js"
@@ -104,6 +104,80 @@ describe("열 표(extractWithColumns) 칸 글 — 글꼴 바뀜으로 쪼개진 
     const out = extractWithColumns(lines, [50, 200, 350])
     assert.match(out, /입력하면/)
     assert.doesNotMatch(out, /입 력하 면/)
+  })
+})
+
+describe("공백 글리프로 띄어 친 한 글자 무리 — 균등배분 공백 정리에서 뺀다", () => {
+  // 한컴 PDF 는 친 공백을 공백 글리프로, 균등배분은 글자 틈으로만 찍는다. 문자열 안전망은 둘을 못 갈라 한 글자 낱말·띄어 쓴 이름을 붙였다
+  // (감염병 보도자료 "야외활동 시 긴 옷 착용" → "시긴옷", 외교부 인사 "서 만 교" → "서만교", 행정업무운영 편람 "( 제 목 )" → "(제목)")
+  const lex = new WrapLexicon()
+  const typedLine = (chars: string[], x0 = 100): NormItem[] => chars.map((c, k) => item(c, x0 + k * 20, 10, 700, 10, k ? { hasSpaceBefore: true, syntheticSpace: false, typedSpace: true } : {}))
+  for (const line of [typedLine(["시", "긴", "옷"]), typedLine(["서", "만", "교"]), typedLine(["(", "제", "목", ")"]), typedLine(["년", "월", "일"]), typedLine(["성", "명", ":"]), typedLine(["할", "수"])]) {
+    for (const pair of typedSpacePairs(line, mergeLineSimple(line))) lex.addTypedPair(pair)
+  }
+  const typed = (pair: string) => lex.isTypedPair(pair)
+
+  it("typedSpacePairs: 공백 글리프로 확인된 한 글자 짝만 — 합성 공백·확인 못 한 공백·두 글자 조각은 뺀다", () => {
+    const pairs = (line: NormItem[]) => typedSpacePairs(line, mergeLineSimple(line))
+    assert.deepEqual(pairs(typedLine(["시", "긴", "옷"])), ["시 긴", "긴 옷"])
+    const synthetic = ["보", "험", "업"].map((c, k) => item(c, 100 + k * 20, 10, 700, 10, k ? { hasSpaceBefore: true, syntheticSpace: true } : {}))
+    assert.deepEqual(pairs(synthetic), [])
+    const unknown = ["가", "나", "다"].map((c, k) => item(c, 100 + k * 20, 10, 700, 10, k ? { hasSpaceBefore: true, syntheticSpace: false } : {}))
+    assert.deepEqual(pairs(unknown), [])
+    const words = [item("야외활동", 100, 40), item("시", 150, 10, 700, 10, { hasSpaceBefore: true, typedSpace: true }), item("긴", 170, 10, 700, 10, { hasSpaceBefore: true, typedSpace: true })]
+    assert.deepEqual(pairs(words), ["시 긴"])
+  })
+
+  it("typedSpacePairs: 글자마다 따로 찍힌 낱말의 끝·머리 조각은 한 글자 낱말이 아니다", () => {
+    // "야|외|활|동 ␣시 ␣긴 ␣옷 ␣착|용" — "동 시"·"옷 착" 은 낱말 조각과 맞닿은 짝이라 증거로 넣지 않는다
+    const sp = { hasSpaceBefore: true, syntheticSpace: false, typedSpace: true }
+    const line = [item("야", 100, 10), item("외", 110, 10), item("활", 120, 10), item("동", 130, 10), item("시", 145, 10, 700, 10, sp),
+      item("긴", 160, 10, 700, 10, sp), item("옷", 175, 10, 700, 10, sp), item("착", 190, 10, 700, 10, sp), item("용", 200, 10)]
+    assert.equal(mergeLineSimple(line), "야외활동 시 긴 옷 착용")
+    assert.deepEqual(typedSpacePairs(line, mergeLineSimple(line)), ["시 긴", "긴 옷"])
+  })
+
+  it("띄어 친 무리는 그대로, 증거 없는 무리는 종전대로 붙인다", () => {
+    assert.equal(collapseEvenSpacing("- 성묘·벌초, 농작업 등 야외활동 시 긴 옷 착용", false, typed), "- 성묘·벌초, 농작업 등 야외활동 시 긴 옷 착용")
+    assert.equal(collapseEvenSpacing("주홍콩총영사 서 만 교 (현 부의장)", false, typed), "주홍콩총영사 서 만 교 (현 부의장)")
+    assert.equal(collapseEvenSpacing("홍 보 담 당 관", false, typed), "홍보담당관")
+    assert.equal(collapseEvenSpacing("- 성묘·벌초, 농작업 등 야외활동 시 긴 옷 착용", false), "- 성묘·벌초, 농작업 등 야외활동 시긴옷 착용")
+  })
+
+  it("무리 가운데 띄어 친 자리에서 갈라 남은 조각만 본다 — 글자 틈 자리 하나로 무리 전체를 붙이지 않는다", () => {
+    // 인구주택 채용 공고 서식 칸: "202 년 월 일" 줄과 "성 명 : (서명)" 줄이 이어진 글 — "일"·"성" 사이만 줄 이음 공백
+    assert.equal(collapseEvenSpacing("202 년 월 일 성 명 : (서명)", false, typed), "202 년 월 일 성 명 : (서명)")
+    // 띄어 친 짝 뒤에 글자 틈 무리(셋 이상)가 이어지면 그 조각은 붙인다
+    assert.equal(collapseEvenSpacing("서 만 교 홍 보 반", false, typed), "서 만 교 홍보반")
+  })
+
+  it("줄 전체 한 글자 비율 규칙(칸 글)도 이웃한 한 글자 짝에 띄어 친 자리가 있는 줄은 건너뛴다", () => {
+    assert.equal(collapseEvenSpacing("( 제 목 )", true, typed), "( 제 목 )")
+    assert.equal(collapseEvenSpacing("• 할 수 있습니다.", true, typed), "• 할 수 있습니다.")
+    assert.equal(collapseEvenSpacing("서 만 교", true, typed), "서 만 교")
+    assert.equal(collapseEvenSpacing("성 명 : (서명)", true, typed), "성 명 : (서명)")
+    // 띄어 친 짝이 없으면 종전대로
+    assert.equal(collapseEvenSpacing("기 본 현 황", true, typed), "기본현황")
+    // 띄어 친 이름표 뒤 균등배분 이름: 이름표는 그대로, 이름만 붙인다
+    assert.equal(collapseEvenSpacing("성 명 홍 길 동", true, typed), "성 명 홍길동")
+    assert.equal(collapseEvenSpacing("( 제 목 )", true), "(제목)")
+    assert.equal(cleanCellText("성 명 : (서명)", lex), "성 명 : (서명)")
+    assert.equal(cleanCellText("성 명 : (서명)"), "성명:(서명)")
+  })
+
+  it("cleanCellText: 줄 하나가 공통 정리의 균등배분 꼴이면 띄어 친 것이어도 종전대로 붙인다 (원본 문단도 그렇게 나온다)", () => {
+    // 일정표 칸 "○ 개 회 식\n- 국민의례, …": 원본(HWPX) 문단 "○ 개 회 식" 은 공통 정리가 "○개회식" 으로 낸다 — 칸 통째(30자 초과)로는 붙지 않는다
+    const lex2 = new WrapLexicon()
+    for (const pair of ["○ 개", "개 회", "회 식", "서 만", "만 교"]) lex2.addTypedPair(pair)
+    assert.equal(cleanCellText("○ 개 회 식\n- 국민의례, 행사일정 및 내·외빈 소개", lex2), "○개회식\n- 국민의례, 행사일정 및 내·외빈 소개")
+    assert.equal(cleanCellText("서 만 교", lex2), "서만교")
+    // 그 꼴이 아닌 줄(한글 한 글자 토큰 70% 미만·30자 초과)은 친 공백을 지킨다
+    assert.equal(cleanCellText("주홍콩총영사 서 만 교 (현 민주평화통일자문회의 중국지역회의 부의장)", lex2), "주홍콩총영사 서 만 교 (현 민주평화통일자문회의 중국지역회의 부의장)")
+  })
+
+  it("cleanPdfText: 마크다운 최종 정리가 표 칸·본문 줄의 띄어 친 무리를 남긴다", () => {
+    assert.equal(cleanPdfText("| 구분 | 서 만 교 |\n| --- | --- |\n| 가 | 홍 보 반 |", { keepLoneNumbers: true, typedPair: typed }), "| 구분 | 서 만 교 |\n| --- | --- |\n| 가 | 홍보반 |")
+    assert.equal(cleanPdfText("야외활동 시 긴 옷 착용", { keepLoneNumbers: true, typedPair: typed }), "야외활동 시 긴 옷 착용")
   })
 })
 

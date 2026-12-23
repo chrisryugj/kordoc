@@ -222,7 +222,7 @@ export function extractBlocksWithGrids(
       const soft: number[] = []
       const rawText = cellTextToString(cellItems, { box: cell.bbox, lex, soft })
       irGrid[cell.row][cell.col] = {
-        text: cleanCellText(rawText),
+        text: cleanCellText(rawText, lex),
         colSpan: cell.colSpan,
         rowSpan: cell.rowSpan,
         bbox: cellBox(cell),
@@ -323,7 +323,7 @@ export function extractBlocksWithGrids(
           const o = kept.get(i)
           return row.map((rawText, c) => {
             const src = o === undefined ? undefined : irGrid[o]?.[c]
-            return { text: cleanCellText(rawText), colSpan: src?.colSpan ?? 1, rowSpan: src ? spanRows(o!, src.rowSpan) : 1, ...(src?.bbox ? { bbox: src.bbox } : {}) }
+            return { text: cleanCellText(rawText, lex), colSpan: src?.colSpan ?? 1, rowSpan: src ? spanRows(o!, src.rowSpan) : 1, ...(src?.bbox ? { bbox: src.bbox } : {}) }
           })
         })
         finalRows = finalGrid.length

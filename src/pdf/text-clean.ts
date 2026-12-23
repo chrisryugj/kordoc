@@ -129,8 +129,9 @@ export const DASHED_PAGE_NUMBER = /^\s*(?:[-–—]\s*)?[-–—]\s*\d{1,4}\s*[-
  *  눈금·장 번호·수험번호·날짜는 글이다, page-number-lines.ts). 양쪽에 줄표를 두른 "- 2 -" 는 본문에 쓰는 일이 없어 어디서든 뺀다
  * @param opts.keepPageNumbers "- 2 -" 도 남긴다 (removeHeaderFooter: false)
  * @param opts.keepFirstPageNumber 워터마크로 확인한 첫 줄만 남긴다 (외부 OCR 한 문단 안에 쪽번호도 있을 수 있다)
+ * @param opts.typedPair 한 글자 짝이 원문이 공백 글리프로 띄어 친 것인가 — 균등배분 공백 정리에서 뺀다 (collapseEvenSpacing typed)
  */
-export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; keepPageNumbers?: boolean; keepFirstPageNumber?: boolean }): string {
+export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; keepPageNumbers?: boolean; keepFirstPageNumber?: boolean; typedPair?: (pair: string) => boolean }): string {
   let clean = normalizeAraea(stripControlChars(text))
   if (!opts?.keepLoneNumbers) {
     clean = clean
@@ -171,11 +172,11 @@ export function cleanPdfText(text: string, opts?: { keepLoneNumbers?: boolean; k
       // 표 행은 칸마다(칸 안 <br> 줄마다) — 행 전체를 한 줄로 세면 칸 구분자 "|" 가 한 글자 토큰으로 잡혀 짧은 칸이 늘어선 머리 행이
       // 통째로 붙었다("| 시 간 | 분 | 내 용 | 비 고 |" → "|시간|분|내용|비고|", 보도자료 세부 일정표 — 원문 칸 글은 "시 간", 86문서)
       if (line.startsWith("|")) {
-        return line.replace(/(?:\\.|[^|\\])+/g, cell => cell.split("<br>").map(seg => seg.replace(/\S(?:.*\S)?/, t => collapseEvenSpacing(t, false))).join("<br>"))
+        return line.replace(/(?:\\.|[^|\\])+/g, cell => cell.split("<br>").map(seg => seg.replace(/\S(?:.*\S)?/, t => collapseEvenSpacing(t, false, opts?.typedPair))).join("<br>"))
       }
       // 마크다운 머리 표지("# "·"- ")는 한 글자 토큰으로 세지 않는다 — "# 목 차" 가 "#목차"(헤딩 표지 깨짐)로 붙던 것
       const mark = /^(?:#{1,6}|-) /.exec(line)?.[0] ?? ""
-      return mark + collapseEvenSpacing(line.slice(mark.length), false)
+      return mark + collapseEvenSpacing(line.slice(mark.length), false, opts?.typedPair)
     })
     // (종전 "마커 뒤 2글자 균등배분 합침" — "□ 일 시" → "□ 일시" — 은 뺐다: 원문(HWPX)이 공백을 쳐서 띄운 표제라 hwpx↔pdf 에서
     // 붙이면 틀린 곳이 맞는 곳보다 많았다(규칙을 빼면 11문서 나아지고 1문서 나빠짐). 뒤 글자가 긴 낱말 머리면 "□ 본 보도자료" →

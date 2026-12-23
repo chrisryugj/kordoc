@@ -73,6 +73,8 @@ export function restoreTrackedSpacing(items: PdfTextItem[], fnArray: ArrayLike<n
  * 균등배분 판정은 "명시적 공백 글리프"에서만 run 을 끊어야 하는데(Type3 한 글자씩 배치 + 공백 글리프, "아침 브리핑"), 합성 공백까지
  * 경계로 보면 배분 정렬 칸 "보 [-777.8] 험 [-777.8] 업" 이 틈마다 끊겨 "보 험 업" 으로 남았다(해외직접투자 보도자료).
  * 공백만 든 아이템을 제 글꼴 흐름의 커서 자리 글리프와 맞춘다: 공백 글리프면 진짜, 아니면 합성. 흐름이 어긋나는 글꼴은 손대지 않는다.
+ * 공백 글리프와 맞은 아이템에는 synthetic = false 를 적는다(표시 없음 = 모름) — 원문이 친 공백인 것이 확인된 자리만 균등배분 공백 정리에서
+ * 뺀다(text-line typedSpacePairs).
  */
 export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<number>, argsArray: ArrayLike<unknown>): void {
   if (!items.some(it => typeof it.str === "string" && it.str.length > 0 && !it.str.trim())) return
@@ -96,6 +98,7 @@ export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<num
   const cursor = new Map<string, number>()
   const failed = new Set<string>()
   const marks: PdfTextItem[] = []
+  const typed: PdfTextItem[] = []
   const glyphSpaced = items.some(it => (it as PdfTextItem & { glyphSpace?: boolean }).glyphSpace)
   for (const it of items) {
     const f = it.fontName ?? ""
@@ -108,6 +111,7 @@ export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<num
       if ((it as PdfTextItem & { glyphSpace?: boolean }).glyphSpace) {
         while (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) gi++
         cursor.set(f, gi)
+        typed.push(it)
       } else marks.push(it)
       continue
     }
@@ -115,6 +119,7 @@ export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<num
       if (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) {
         while (gi < glyphs.length && /^\s+$/.test(glyphs[gi])) gi++
         cursor.set(f, gi)
+        typed.push(it)
       } else marks.push(it)
       continue
     }
@@ -126,6 +131,7 @@ export function markSyntheticSpaces(items: PdfTextItem[], fnArray: ArrayLike<num
     cursor.set(f, gi)
   }
   for (const it of marks) if (!failed.has(it.fontName ?? "")) (it as PdfTextItem & { synthetic?: boolean }).synthetic = true
+  for (const it of typed) if (!failed.has(it.fontName ?? "")) (it as PdfTextItem & { synthetic?: boolean }).synthetic = false
 }
 
 /**

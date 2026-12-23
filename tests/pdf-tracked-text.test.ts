@@ -83,6 +83,23 @@ describe("markSyntheticSpaces — pdfjs 가 글자 틈에 만든 공백과 진�
     markSyntheticSpaces(items, [OPS.setFont, OPS.showText], [["F1", 9], [glyphs("다라")]])
     assert.deepEqual(flag(items), [false, false, false])
   })
+  it("공백 글리프와 맞은 공백 아이템은 synthetic === false(친 공백으로 확인), 흐름이 어긋난 글꼴은 표시 없음(모름)", async () => {
+    const { normalizeItems } = await import("../src/pdf/text-line.js")
+    const at = (str: string, x: number, fontName = "F1"): PdfTextItem => ({ str, transform: [11, 0, 0, 11, x, 40], width: str.trim() ? 11 : 3, height: 11, fontName })
+    // 한컴 PDF 본문 "시 긴 옷": 글자마다 따로 찍고 사이에 공백 글리프
+    const typed = [at("시", 100), at(" ", 111), at("긴", 114), at(" ", 125), at("옷", 128)]
+    markSyntheticSpaces(typed, [OPS.setFont, OPS.showText], [["F1", 11], [glyphs("시 긴 옷")]])
+    assert.deepEqual(typed.map(i => (i as { synthetic?: boolean }).synthetic), [undefined, false, undefined, false, undefined])
+    assert.deepEqual(normalizeItems(typed).map(i => [i.text, !!i.typedSpace]), [["시", false], ["긴", true], ["옷", true]])
+    // 글자 틈으로 만든 공백(균등배분)은 친 공백이 아니다
+    const spread = [at("보", 100), at(" ", 111), at("험", 120), at(" ", 131), at("업", 140)]
+    markSyntheticSpaces(spread, [OPS.setFont, OPS.showText], [["F1", 11], [[{ unicode: "보" }, -777.8, { unicode: "험" }, -777.8, { unicode: "업" }]]])
+    assert.deepEqual(normalizeItems(spread).map(i => !!i.typedSpace), [false, false, false])
+    const unknown = [at("가", 100), at(" ", 111), at("나", 114)]
+    markSyntheticSpaces(unknown, [OPS.setFont, OPS.showText], [["F1", 11], [glyphs("다 라")]])
+    assert.deepEqual(unknown.map(i => (i as { synthetic?: boolean }).synthetic), [undefined, undefined, undefined])
+    assert.deepEqual(normalizeItems(unknown).map(i => !!i.typedSpace), [false, false])
+  })
 })
 
 describe("markTrailingSpaceGlyphs — 줄 끝 아이템 뒤 공백 글리프(어절 경계 꺾임)", () => {

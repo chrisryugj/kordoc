@@ -19,7 +19,7 @@ import { isTextRunClipStrip } from "./grid-classify.js"
 import { extractLines, preprocessLines, filterPageBorderLines, closeOpenTableEdges, bridgeSplitColumnVerticals, buildTableGrids, type TableGrid, type LineSegment } from "./line-detector.js"
 import { extendStraddledVerticals } from "./ocr-straddle-verticals.js"
 import { sideTabGlyphs } from "./cluster-detector.js"
-import { type NormItem, dominantStyle, groupByY, mergeLineSimple } from "./text-line.js"
+import { type NormItem, dominantStyle, groupByY, mergeLineSimple, typedSpacePairs } from "./text-line.js"
 import { fillBlanks } from "./blank-fills.js"
 import { markUnderlineItems, wrapUnderlineRuns } from "./underline.js"
 import { foldFractionBars, maskBars } from "./fraction-bars.js"
@@ -88,7 +88,9 @@ export function extractPageBlocksWithLines(
   {
     let prev: { y: number; fs: number } | null = null
     for (const line of streamLines(items)) {
-      lex.addLine(mergeLineSimple(line))
+      const lineText = mergeLineSimple(line)
+      lex.addLine(lineText)
+      for (const pair of typedSpacePairs(line, lineText)) lex.addTypedPair(pair)
       // 넓은 줄(글자 크기 12배 이상) 사이 기준선 간격 — 줄 둘뿐인 묶음의 꺾임 판정 근거(bodyLineJoins)
       const fs = dominantStyle(line)?.fontSize ?? 0
       const left = minOf(line.map(i => i.x)), right = maxOf(line.map(i => i.x + i.w))

@@ -65,6 +65,8 @@ export class WrapLexicon {
   private readonly heads = new Set<string>()
   /** 줄 안 이웃 어절의 앞 어절 한글 꼬리 + 뒤 어절 첫 음절("지식재산 보") — 어절 머리 증거의 거부권 */
   private readonly spacedHeads = new Set<string>()
+  /** 공백 글리프로 띄어 친 한 글자 짝("시 긴") — 균등배분 공백 정리가 원문이 친 공백을 지우지 않게 한다(isTypedPair) */
+  private readonly typedPairs = new Set<string>()
   /** 줄 안 조문 인용 이음 — 앞 단위(조·항·호)별 붙여 쓴 "제3조제1항"·띄운 "제3조 제1항" 수. 문서마다, 단위마다 표기가 갈린다
    *  ("제17조제2항 제8호" — 조·항은 붙이고 항·호는 띄움, 퇴직공직자 취업심사 보도자료) */
   private readonly cites = new Map<string, { joined: number; spaced: number }>()
@@ -98,6 +100,16 @@ export class WrapLexicon {
     const val = ps.length >= 4 ? (ps.sort((a, b) => a - b), ps[ps.length >> 1]) : undefined
     ;(this.pitchCache ??= new Map()).set(fontSize, val)
     return val
+  }
+
+  /** 공백 글리프로 띄어 친 한 글자 짝을 더한다 (text-line typedSpacePairs) */
+  addTypedPair(pair: string): void {
+    this.typedPairs.add(pair)
+  }
+
+  /** 한 글자 짝("시 긴")이 이 문서에서 공백 글리프로 띄어 친 것으로 확인됐는가 */
+  isTypedPair(pair: string): boolean {
+    return this.typedPairs.has(pair)
   }
 
   /** 줄 글 한 줄을 증거로 더한다 — 탭(큰 갭)으로 나뉜 조각은 다른 칸·단이라 조각 사이는 어절 경계 증거로 쓰지 않는다 */

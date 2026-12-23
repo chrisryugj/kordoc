@@ -17,14 +17,21 @@ import { tagScripts } from "./script-items.js"
 export const REGION_LABELS = new Set(["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주", "전국"])
 import { type WrapLexicon, cellLineWraps, cellLineFills, softWrapPair, startsNewItem, wrapJoiner } from "./line-wrap.js"
 import { maxOf, minOf } from "./large-arrays.js"
+import { isEvenlySpaced } from "../table/md-escape.js"
 
 /** 셀 경계 내부 판별 여유 (텍스트 매핑용) */
 const CELL_PADDING = 2
 
-/** 셀 텍스트 정리 — 페이지 번호 표시 제거 + 줄별 균등배분 공백 정리 */
-export function cleanCellText(text: string): string {
+/**
+ * 셀 텍스트 정리 — 페이지 번호 표시 제거 + 줄별 균등배분 공백 정리. 문서 어휘 증거가 있으면 공백 글리프로 띄어 친 한 글자 무리는 그대로 둔다.
+ * 줄 하나가 모든 포맷 공통 정리(sanitizeText)의 균등배분 꼴(30자 이하, 한글 한 글자 토큰 70% 이상)이면 띄어 친 것이어도 종전대로 붙인다 —
+ * 원본 문단 하나가 그 꼴이면 HWPX·HWP 출력도 붙여 내는데, 칸 글은 문단이 줄로만 남아 마크다운 단계의 칸 통째 판정으로는 붙지 않는다
+ * (일정표 칸 "○ 개 회 식\n- 국민의례, …" 의 첫 줄 — 원본은 "○개회식")
+ */
+export function cleanCellText(text: string, lex?: WrapLexicon): string {
   const stripped = text.replace(/^[\s]*[-–—]\s*\d+\s*[-–—][\s]*$/gm, "").trim()
-  return stripped.split("\n").map(line => collapseEvenSpacing(line)).join("\n")
+  const typed = lex ? (pair: string) => lex.isTypedPair(pair) : undefined
+  return stripped.split("\n").map(line => collapseEvenSpacing(line, true, typed && !isEvenlySpaced(line.replace(/  +/g, " ").trim()) ? typed : undefined)).join("\n")
 }
 
 /**

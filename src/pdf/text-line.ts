@@ -41,6 +41,8 @@ export interface NormItem {
   hasSpaceBefore?: boolean
   /** 직전 공백이 pdfjs 가 글자 틈으로 만든 것뿐(글리프 흐름에 공백 글리프 없음, tracked-text markSyntheticSpaces) — 균등배분 run 을 끊지 않는다 */
   syntheticSpace?: boolean
+  /** 직전 공백이 글리프 흐름의 공백 글리프와 맞은 것(markSyntheticSpaces 가 확인) — 원문이 친 공백이다. 없으면 모름 (typedSpacePairs) */
+  typedSpace?: boolean
   /** 직전 낱말 폭(0.2em 이상) 공백 글리프의 시작 x(반올림 전) — 반올림 좌표뿐인 PDF 에서 틈이 0 이 된 자리를 낱말 경계로 본다(mergeLineSimple) */
   wideSpace?: number
   /** 줄 끝 아이템 뒤 글리프가 공백 글리프인가(tracked-text markTrailingSpaceGlyphs) — true 면 이 줄의 꺾임은 어절 경계, false 는 줄 끝 공백을
@@ -146,8 +148,12 @@ export function filterHiddenText(items: NormItem[], pageWidth: number, pageHeigh
  * pdfjs가 이미 합친 "홍 보 담 당 관" 같은 TextItem 문자열에 적용.
  * @param whole 줄 전체 한 글자 비율 규칙(1)까지 쓸지 — false 면 홀로 선 한 글자 셋 이상 연속(2)만. 마크다운 최종 정리·헤딩은 false
  *   (1이 기호·쌍점·등호 토큰까지 한 글자로 세어 "□ 개 요"·"N = 잠수펌프의 수" 의 원문 띄어쓰기를 통째로 지웠다)
+ * @param typed 한 글자 짝("시 긴")이 원문이 공백 글리프로 띄어 친 것인가 — 참인 자리는 붙이지 않는다. 균등배분은 공백 글리프 없이
+ *   글자 틈만 벌리므로, 공백 글리프로 띄운 한 글자 낱말("야외활동 시 긴 옷 착용" → "시긴옷")·띄어 쓴 이름("서 만 교")은 원문 그대로다.
+ *   (1)은 이웃한 한 글자 토큰 짝에 그런 자리가 있는 줄("( 제 목 )"·"• 할 수 있습니다.")을 건너뛴다. 띄어 친 짧은 이름표 줄을 붙이는 것은
+ *   모든 포맷 공통 정리(table/md-escape sanitizeText)의 몫이다
  */
-export function collapseEvenSpacing(text: string, whole = true): string {
+export function collapseEvenSpacing(text: string, whole = true, typed?: (pair: string) => boolean): string {
   // 1. 전체가 균등배분: 토큰의 70%가 1글자
   if (whole) {
     const tokens = text.split(" ")
@@ -159,7 +165,7 @@ export function collapseEvenSpacing(text: string, whole = true): string {
     // 띄운 줄("· 샘씨엔에스 , 후 성 ,")은 접는다
     const wordy = visible.reduce((n, t) => n + (t.match(/[가-힣]{3,}/g) ?? []).reduce((m, w) => m + w.length, 0), 0) >= singleCharCount &&
       visible.every(t => t.length !== 1 || /[가-힣]/.test(t))
-    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible)) return tokens.join("")
+    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible) && !typedSingles(visible, typed)) return tokens.join("")
   }
 
   // 2. 부분 균등배분: 한글 1자가 3개+ 연속 (2자 단어는 건드리지 않음)
@@ -176,6 +182,22 @@ export function collapseEvenSpacing(text: string, whole = true): string {
       const after = text.slice(offset + match.length).replace(/^(?:<\/?u>|~~)+/, "")
       if (/\S$/.test(before) || /^\S/.test(after)) return match
       if (isDateUnitBlank(match.split(" "))) return match
+      // 원문이 공백 글리프로 띄어 친 자리에 닿은 글자는 띄어 쓴 낱말이다 — 그런 글자를 빼고 남은 조각(한 글자 셋 이상)만 다시 본다
+      // ("년 월 일 성 명" 은 "일"·"성" 사이만 줄 이음 공백이라 그대로, "서 만 교 홍 보 반" 은 "서 만 교 홍보반")
+      if (typed) {
+        const toks = match.split(" ")
+        const gap = toks.map((t, i) => i > 0 && typed(toks[i - 1] + " " + t))
+        if (gap.some(Boolean)) {
+          const groups: { toks: string[]; typed: boolean }[] = []
+          toks.forEach((t, i) => {
+            const own = gap[i] || !!gap[i + 1]
+            const last = groups[groups.length - 1]
+            if (last && last.typed === own) last.toks.push(t)
+            else groups.push({ toks: [t], typed: own })
+          })
+          return groups.map(g => !g.typed && g.toks.length >= 3 ? collapseEvenSpacing(g.toks.join(" "), false) : g.toks.join(" ")).join(" ")
+        }
+      }
       // 무리 맨 앞·맨 끝의 "및" 은 접속어다. 떼고 남은 한 글자가 셋 이상일 때만 붙인다("각 과 및 안전센터" 의 "각 과" 는 두 낱말)
       const edge = /^및 | 및$/.exec(match)
       if (edge) {
@@ -188,6 +210,35 @@ export function collapseEvenSpacing(text: string, whole = true): string {
       return parts.length > 1 ? parts.map(p => p.replace(/ /g, "")).join(" 및 ") : match.replace(/ /g, "")
     },
   )
+}
+
+/** 줄의 이웃한 한 글자 토큰 짝 가운데 원문이 공백 글리프로 띄어 친 것이 있는가 — 있으면 줄 전체를 붙이지 않고 무리 규칙 (2)로 본다 */
+function typedSingles(tokens: string[], typed?: (pair: string) => boolean): boolean {
+  if (!typed) return false
+  for (let i = 1; i < tokens.length; i++) {
+    if ([...tokens[i - 1]].length === 1 && [...tokens[i]].length === 1 && typed(tokens[i - 1] + " " + tokens[i])) return true
+  }
+  return false
+}
+
+/**
+ * 줄 조각에서 공백 글리프로 띄어 친 한 글자 짝("시 긴"·"긴 옷"·"( 제") — 앞뒤 조각이 한 글자이고 사이 공백이 글리프 흐름의
+ * 공백 글리프로 확인된 자리(NormItem.typedSpace). 문서 어휘 증거(WrapLexicon.addTypedPair)에 모아 균등배분 공백 정리가 원문 공백을
+ * 지우지 않게 한다. 글자 틈으로 만든 공백(합성)과 확인하지 못한 글꼴의 공백은 넣지 않는다. 글자마다 따로 찍힌 낱말의 끝·머리 조각
+ * ("야|외|활|동 시 긴 옷 착|용" 의 "동 시"·"옷 착")은 한 글자 낱말이 아니다 — 줄 글(lineText)에서 두 글자가 홀로 선 토큰으로 이웃한 짝만
+ */
+export function typedSpacePairs(items: readonly { text: string; x: number; typedSpace?: boolean }[], lineText: string): string[] {
+  let any = false
+  for (const it of items) if (it.typedSpace) { any = true; break }
+  if (!any) return []
+  const sorted = [...items].sort((a, b) => a.x - b.x)
+  const spaced = " " + lineText.replace(/\s+/g, " ") + " "
+  const out: string[] = []
+  for (let k = 1; k < sorted.length; k++) {
+    const a = sorted[k - 1].text, b = sorted[k].text
+    if (sorted[k].typedSpace && [...a].length === 1 && [...b].length === 1 && spaced.includes(" " + a + " " + b + " ")) out.push(a + " " + b)
+  }
+  return out
 }
 
 /** 별지서식 기입 빈칸 "년   월   일"·"시   분" — 한 글자 토큰이 전부 날짜·시각 단위면 균등배분이 아니다 (v4.12.1) */
@@ -387,6 +438,7 @@ export function normalizeItems(rawItems: PdfTextItem[]): NormItem[] {
         // 진짜 공백이 하나라도 닿으면 진짜 경계
         nearest.syntheticSpace = (nearest.hasSpaceBefore ? nearest.syntheticSpace === true : true) && sp.synthetic === true
         nearest.hasSpaceBefore = true
+        if (sp.synthetic === false) nearest.typedSpace = true
         // 다음 글자와 공백 폭 절반 넘게 겹치는 공백은 거꾸로 찍은 글리프 틈이다(수식 "(" 뒤 4.87pt 공백이 "N" 을 덮음, ODL 031)
         if (sp.wide && nearest.fx !== undefined && sp.wide.end - nearest.fx <= sp.wide.w * 0.5) nearest.wideSpace = sp.wide.start
         // 폭이 거의 없는 공백 글리프도 다음 글자까지 낱말 틈(0.07em 이상)을 두면 낱말 경계다. 양끝 맞춘 빽빽한 줄의 틈 1pt 가
