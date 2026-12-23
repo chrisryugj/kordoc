@@ -399,20 +399,20 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
 }
 
 /**
- * 자리 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000"·"0##-####-####") 한 구역 → 칸 모양(자리 0·#·? 와 글자). 자리와 구분 글자
+ * 자리 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000"·"0##-####-####") 한 구역 → 칸 모양(자리 0·# 과 글자). 자리와 구분 글자
  * (줄표·빈칸·괄호·빗금, 따옴표·역슬래시로 적은 글자, 폭 맞춤 "_x" 는 빈칸, 채움 "*x" 는 없음)만 든 구역만. 엑셀에 01023456789 를 치면
  * 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음).
  * 따옴표·이스케이프 밖 점은 소수점이고 쉼표는 천 단위라 받지 않는다(0.000 서식의 1234). hash 가 false 면 # 자리가 든 구역도 받지 않는다.
- * 자리 글자의 뜻은 ECMA-376 Part 1 §18.8.31: 0 은 숫자가 없으면 0, # 은 비움, ? 는 빈칸
+ * 자리 글자의 뜻은 ECMA-376 Part 1 §18.8.31: 0 은 숫자가 없으면 0, # 은 비움
  */
 export function digitPattern(code: string, hash = false): string | null {
   if (!code || code.includes(";")) return null
-  const literal = (s: string) => s.replace(/0/g, "\u0000").replace(/#/g, "\u0001").replace(/\?/g, "\u0002") // 글자로 적은 0·#·? 는 자리가 아니다
+  const literal = (s: string) => s.replace(/0/g, "\u0000").replace(/#/g, "\u0001") // 글자로 적은 0·# 은 자리가 아니다
   let out = ""
   let zeros = 0
   for (let i = 0; i < code.length; i++) {
     const c = code[i]
-    if (c === "0" || (hash && (c === "#" || c === "?"))) { out += c; zeros++ }
+    if (c === "0" || (hash && c === "#")) { out += c; zeros++ }
     else if (c === "\\" && i + 1 < code.length) out += literal(code[++i])
     else if (c === '"') {
       const end = code.indexOf('"', i + 1)
@@ -429,10 +429,10 @@ export function digitPattern(code: string, hash = false): string | null {
 /** 정수 값을 자리 채움 모양에 오른쪽부터 채운다. 자리보다 길거나 정수가 아니면 null */
 export function fillDigits(raw: string, pattern: string): string | null {
   if (!/^\d+$/.test(raw)) return null
-  const slots = (pattern.match(/[0#?]/g) ?? []).length
+  const slots = (pattern.match(/[0#]/g) ?? []).length
   if (raw.length > slots) return null
   let k = raw.length - slots
-  return pattern.replace(/[0#?]/g, c => raw[k++] ?? (c === "0" ? "0" : c === "?" ? " " : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#").replace(/\u0002/g, "?")
+  return pattern.replace(/[0#]/g, c => raw[k++] ?? (c === "0" ? "0" : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#")
 }
 
 /** 서식 코드를 따옴표·역슬래시 밖의 ";" 에서 구역으로 가른다 */
@@ -468,7 +468,10 @@ function sectionHead(section: string): { test?: (v: number) => boolean; body: st
  * 조건이 있으면("[<=9999999]###-####;(0##) ###-####") 조건이 맞는 첫 구역, 맞는 것이 없으면 조건 없는 다음 구역. 조건이 없으면 양수는
  * 첫 구역, 0 은 셋째 구역(없으면 첫 구역). 값은 음이 아닌 정수만 받으므로 음수 구역은 쓰이지 않는다.
  * # 자리가 든 구역("0##-####-####")은 숫자가 모자라면 자리를 비운다. 그래서 줄표·빗금으로 시작하게 되는 짧은 값은 음수·분수로 읽히니 원시값으로 둔다.
- * 종전엔 한 구역 서식에서 # 자리를 받지 않아 "0##-####-####" 칸의 01012345678 이 1012345678 로 나왔다
+ * 종전엔 한 구역 서식에서 # 자리를 받지 않아 "0##-####-####" 칸의 01012345678 이 1012345678 로 나왔다.
+ * 조건 없는 서식은 맨 앞 자리가 0 인 것만 받는다(앞자리 0 을 채워 원시값에 없는 숫자가 생기는 번호 서식). 맨 앞이 # 인 서식
+ * ("# ##0" 빈칸 천 단위·"####-##-##"·"###-##-#####")은 원시값에 숫자가 다 있고 구분 글자만 더하는 것이라 종전대로 원시값을 낸다:
+ * 숫자 칸은 값 그대로 내는 것이 기본 계약이고(formats 게이트 xlsxNumRecall), 이것까지 바꾸면 통계표의 수가 "6 117 784" 로 나온다
  */
 export type DigitFormat = (raw: string) => string | null
 export function digitFormat(code: string): DigitFormat | null {
@@ -485,12 +488,13 @@ export function digitFormat(code: string): DigitFormat | null {
   // 값이 갈 구역 가운데 채울 수 있는 것이 하나도 없으면 숫자 자리 서식이 아니다
   if (!sections.some((s, i) => s.pattern && (conditional || i === 0 || i === 2))) return null
   if (!conditional && !sections[0].pattern) return null
+  if (!conditional && sections.some((s, i) => (i === 0 || i === 2) && s.pattern && /^[^0#]*#/.test(s.pattern))) return null
   return raw => {
     if (!/^\d+$/.test(raw)) return null
     const pattern = pick(Number(raw))
     if (!pattern) return null
     const text = fillDigits(raw, pattern)
-    if (text === null || !/[#?]/.test(pattern)) return text
+    if (text === null || !pattern.includes("#")) return text
     const shown = text.trim()
     return shown && !/^[-/]/.test(shown) ? shown : null
   }
