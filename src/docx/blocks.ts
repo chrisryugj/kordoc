@@ -136,6 +136,29 @@ interface RawDocxCell {
   text: string
   /** 칸 글 줄과 그림의 차례(문단·그림 블록): 설명 있는 그림이 든 칸만 IR 칸 blocks 로 단다 */
   flow: IRBlock[]
+  /** colSpan 끝쪽에서 바로 뒤의 지운 칸(w:cellDel)이 넘겨준 열 수 */
+  taken?: number
+}
+
+/** 어느 행에도 남은 칸이 없고 지운 칸(w:cellDel)만 있는 열을 뺀다: 표 비교에서 열을 통째로 지운 자리다. gone 은 앞 칸이 없는 지운 칸의 열 범위 */
+function dropDeletedColumns(rows: RawDocxCell[][], gone: Array<[number, number]>): void {
+  let width = 0
+  for (const [, to] of gone) width = Math.max(width, to)
+  for (const row of rows) for (const c of row) width = Math.max(width, c.col + c.colSpan)
+  if (rows.length * width > 2_000_000) return // 칸 예산을 넘어 문단으로 푸는 표
+  const live = new Uint8Array(width), deleted = new Uint8Array(width), at = new Int32Array(width + 1)
+  for (const [from, to] of gone) deleted.fill(1, from, to)
+  for (const row of rows) for (const c of row) {
+    const end = c.col + c.colSpan, own = end - (c.taken ?? 0)
+    live.fill(1, c.col, own)
+    deleted.fill(1, own, end)
+  }
+  for (let x = 0; x < width; x++) at[x + 1] = at[x] + (deleted[x] && !live[x] ? 0 : 1)
+  for (const row of rows) for (const c of row) {
+    const end = at[c.col + c.colSpan]
+    c.col = at[c.col]
+    c.colSpan = end - c.col
+  }
 }
 
 /** 본문 표 칸 안 그림: 관계 id → 그림 이름, 본문에 이미 넣은 그림(문서 끝 참조에서 뺀다), 그림 설명(imageAlt) */
@@ -159,6 +182,8 @@ export function parseTable(
   if (trElements.length === 0) return []
 
   const rawRows: RawDocxCell[][] = []
+  const gone: Array<[number, number]> = []
+  let anyDeleted = false
   for (const tr of trElements) {
     const row: RawDocxCell[] = []
     // w:trPr/w:gridBefore — 행 앞에서 건너뛴 그리드 열 수. 안 읽으면 그리드가 왼쪽으로
@@ -176,8 +201,6 @@ export function parseTable(
       let colSpan = 1
       let vMerge: RawDocxCell["vMerge"] = null
       const tcPrEls = getChildElements(tc, "tcPr")
-      // 변경 추적으로 지운 칸(w:tcPr/w:cellDel)은 지운 행(w:trPr/w:del)처럼 뺀다. 뒤 칸은 그 자리로 당겨진다(모든 변경을 받아들인 표와 같다)
-      if (tcPrEls.length > 0 && getChildElements(tcPrEls[0], "cellDel").length > 0) continue
       if (tcPrEls.length > 0) {
         const gridSpanEls = getChildElements(tcPrEls[0], "gridSpan")
         if (gridSpanEls.length > 0) {
@@ -189,6 +212,16 @@ export function parseTable(
           // val 없는 <w:vMerge/>는 계속 셀 (OOXML 기본값)
           vMerge = getAttr(vMergeEls[0], "val") === "restart" ? "restart" : "continue"
         }
+        // 변경 추적으로 지운 칸(w:cellDel)은 글을 빼고 그 열은 바로 앞 칸이 차지한다. 뒤 칸은 제 열에 남는다(변경을 받아들이는 방법을 적은
+        // Microsoft 문서 ee836138: 이어진 지운 칸들의 너비만큼 앞 칸의 gridSpan 을 늘린다). 행 맨 앞이면 빈자리로 둔다
+        if (getChildElements(tcPrEls[0], "cellDel").length > 0) {
+          const prev = row[row.length - 1]
+          if (prev) { prev.colSpan += colSpan; prev.taken = (prev.taken ?? 0) + colSpan }
+          else gone.push([col, col + colSpan])
+          anyDeleted = true
+          col += colSpan
+          continue
+        }
       }
       // continue 셀도 텍스트를 수집한다 — 정상 Word는 빈 문단이지만 손상·타 생성기
       // docx는 내용이 있을 수 있고, 버리면 무음 소실 (리뷰 #18)
@@ -199,6 +232,7 @@ export function parseTable(
     }
     rawRows.push(row)
   }
+  if (anyDeleted) dropDeletedColumns(rawRows, gone)
 
   // 내용 있는 continue 셀 보존: 위쪽 시작 셀이 있으면 텍스트 합류, 없으면(restart
   // 없는 고아 continue) 일반 셀로 승격해 병합 흡수에서 제외
