@@ -8,9 +8,12 @@
  */
 
 import { isDatePlaceholder } from "../form/recognize.js"
-import { mapPuaText, pairedNumber } from "../shared/pua.js"
+import { composeText, mapPuaText, pairedNumber } from "../shared/pua.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { MATH_MARK } from "../math-span.js"
+import { DOMParser } from "../xml/dom.js"
+import { formButtonText, formFieldText } from "../hwpx/section-nodes.js"
+import { findChildByLocalName } from "../shared/xml.js"
 
 // ─── 타입 ───────────────────────────────────────────
 
@@ -24,10 +27,10 @@ export interface TRange {
   prefix?: string
 }
 
-/** 파서가 낸 글과 맞댈 문단 글: 수식 자리에 파서처럼 앞뒤 빈칸을 둔 MATH_MARK (maskMath 를 거친 IR 글과 같은 꼴) */
+/** 파서가 낸 글과 맞댈 문단 글: 개체가 그리는 글을 제자리에 넣는다. 수식은 파서처럼 앞뒤 빈칸을 둔 MATH_MARK (maskMath 를 거친 IR 글과 같은 꼴) */
 export function shownText(p: ScanParagraph): string {
   let out = "", from = 0
-  for (const e of p.equations ?? []) { out += `${p.text.slice(from, e.textAt)} ${MATH_MARK} `; from = e.textAt }
+  for (const e of p.drawn ?? []) { out += p.text.slice(from, e.textAt) + (e.text ?? ` ${MATH_MARK} `); from = e.textAt }
   return out + p.text.slice(from)
 }
 
@@ -36,6 +39,16 @@ function printsEquation(xml: string): boolean {
   const script = /<(?:[\w-]+:)?script\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?script>/.exec(xml)
   if (!script) return false
   try { return hwpEquationToLatex(tContentToText(script[1])).trim() !== "" } catch { return false }
+}
+
+/** 겹친 글자·덧말·양식 개체가 그리는 글. 파서(section-walker)와 같은 글이고, 덧말 앞 빈칸은 앞 글(before)에 달렸다 */
+function objectText(local: string, xml: string, before: string): string {
+  const el = new DOMParser().parseFromString(xml, "text/xml").documentElement as unknown as Element | null
+  if (!el) return ""
+  if (local === "compose") return mapPuaText(composeText(el.getAttribute("composeText") ?? "", (el.getAttribute("circleType") ?? "CHAR") !== "CHAR"))
+  if (local !== "dutmal") return local === "checkBtn" || local === "radioBtn" ? formButtonText(el, local === "radioBtn") : formFieldText(el, local)
+  const main = findChildByLocalName(el, "mainText")?.textContent ?? "", sub = findChildByLocalName(el, "subText")?.textContent ?? "", lead = main || before
+  return main + (sub && lead && !/\s$/.test(lead) ? " " : "") + sub
 }
 
 export type ScanParaKind = "body" | "cell" | "draw" | "excluded"
@@ -69,10 +82,11 @@ export interface ScanParagraph {
    */
   deleted?: boolean
   /**
-   * 글 사이의 수식 개체(파서가 `$…$` 로 내는 것만). [start, end) 는 요소 범위, at 은 앞에 있는 tRanges 수, textAt 은 text 안 자리,
-   * prefix 는 네임스페이스 접두("hp:"). text 에는 수식이 없다. 수식까지 든 글은 shownText
+   * 글 사이에서 글을 그리는 개체: 수식(파서가 `$…$` 로 내는 것만), 겹친 글자, 덧말, 양식 개체. [start, end) 는 요소 범위, at 은 앞에 있는
+   * tRanges 수, textAt 은 문단 text 안 자리, prefix 는 네임스페이스 접두("hp:"), text 는 그리는 글(수식은 없음).
+   * 문단 text 에는 이 글이 없다. 이 글까지 든 글은 shownText
    */
-  equations?: Array<{ start: number; end: number; at: number; textAt: number; prefix: string }>
+  drawn?: Array<{ start: number; end: number; at: number; textAt: number; prefix: string; text?: string }>
   /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
   pageText?: "header" | "footer"
 }
@@ -208,6 +222,8 @@ const PARA_CONTAINER = new Set([
 
 /** 각주·미주 요소 — 본문 문단을 달린 문단의 notes 로 모은다 */
 const NOTE_ELEMENT = new Set(["footNote", "endNote", "fn", "en"])
+/** 글 사이에서 제 글을 그리는 개체 (ScanParagraph.drawn) */
+const DRAWN_OBJECT = new Set(["equation", "compose", "dutmal", "checkBtn", "radioBtn", "btn", "comboBox", "edit"])
 
 /** 표 분류 시 "최상위"가 아니게 만드는 조상 */
 const TABLE_BARRIER = new Set([
@@ -253,7 +269,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   const trStartStack: number[] = []     // 테이블별 진행 중 <hp:tr> 시작 위치 (-1 = 없음)
   const cellStack: ScanCell[] = []
   let pendingT: { para: ScanParagraph; contentStart: number } | null = null
-  let pendingEq: { para: ScanParagraph; start: number; prefix: string } | null = null
+  let pendingObj: { local: string; para: ScanParagraph; start: number; prefix: string } | null = null
   const ctrlSubStack: OpenCtrlSub[] = []
   const noteStack: ScanParagraph[][] = [] // 열린 각주·미주마다 본문 문단 목록
 
@@ -299,6 +315,12 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
     return true
   }
 
+  /** 글을 그리는 개체를 그 문단에 적는다 (파서가 글을 내지 않는 것은 뺀다) */
+  const addDrawn = ({ local, para, start, prefix }: { local: string; para: ScanParagraph; start: number; prefix: string }, end: number): void => {
+    const el = xml.slice(start, end), text = local === "equation" ? undefined : objectText(local, el, shownText(para))
+    if (text ?? printsEquation(el)) (para.drawn ??= []).push({ start, end, at: para.tRanges.length, textAt: para.text.length, prefix, text })
+  }
+
   /** ctrl 내부 header/footer 수집 컨텍스트 */
   const currentCtrlSub = (): OpenCtrlSub | null =>
     ctrlSubStack.length > 0 ? ctrlSubStack[ctrlSubStack.length - 1] : null
@@ -341,10 +363,9 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
         para.text += tContentToText(xml.slice(contentStart, m.index))
         pendingT = null
       }
-      if (local === "equation" && pendingEq) {
-        const { para, start, prefix } = pendingEq, end = m.index + full.length
-        if (printsEquation(xml.slice(start, end))) (para.equations ??= []).push({ start, end, at: para.tRanges.length, textAt: para.text.length, prefix })
-        pendingEq = null
+      if (pendingObj?.local === local) {
+        addDrawn(pendingObj, m.index + full.length)
+        pendingObj = null
       }
 
       // 스택 pop (불일치 태그 관용 처리 — 일치하는 프레임까지 pop)
@@ -427,6 +448,9 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
         // 한컴 빈 문단 패턴: <hp:run charPrIDRef="..."/> — t 삽입 시 펼칠 수 있도록 기록
         const para = owningPara()
         if (para && !para.selfCloseRun) para.selfCloseRun = { start: m.index, end: m.index + full.length }
+      } else if (DRAWN_OBJECT.has(local) && deleteDepth === 0) {
+        const para = owningPara()
+        if (para) addDrawn({ local, para, start: m.index, prefix: qname.slice(0, qname.length - local.length) }, contentStart)
       } else if (local === "cellAddr") {
         const cell = cellStack[cellStack.length - 1]
         if (cell && insideCurrentTable(stack, tableStack)) {
@@ -455,9 +479,9 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       stack.push({ local, qname, contentStart })
       continue
     }
-    if (local === "equation" && deleteDepth === 0) {
-      const para = owningPara(), prefix = prefixOf(qname)
-      if (para) pendingEq = { para, start: m.index, prefix: prefix && `${prefix}:` }
+    if (DRAWN_OBJECT.has(local) && deleteDepth === 0) {
+      const para = owningPara()
+      if (para) pendingObj = { local, para, start: m.index, prefix: qname.slice(0, qname.length - local.length) }
     }
 
     stack.push({ local, qname, contentStart })

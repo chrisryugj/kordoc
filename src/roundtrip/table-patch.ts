@@ -18,7 +18,7 @@ import {
   looseRaw, normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
   CELL_TABLE, replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, boxLines, columnCellEdits,
   replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables,
-  splitCellNote, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
+  splitCellNote, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
 } from "./markdown-units.js"
 import { patchTableRows, type InsertCell } from "./table-rows.js"
 import { buildEmbeddedLineSplices } from "./embedded-line-patch.js"
@@ -487,7 +487,7 @@ export function cellTextMatchesScan(irCell: IRCell, scanJoined: string): boolean
 }
 
 /** 수식이 든 칸의 줄 수를 바꾼 편집을 건너뛴 사유 */
-export const MATH_LINES_SKIP = "수식이 든 칸의 줄 추가·삭제는 미지원"
+export const DRAWN_LINES_SKIP = "수식·겹친 글자·양식 개체가 든 칸의 줄 추가·삭제는 미지원"
 export const CELL_COMPLEX_SKIP = "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가"
 
 /**
@@ -518,11 +518,11 @@ function lineOwners(lines: string[], paras: ScanParagraph[]): Array<ScanParagrap
 }
 
 /** 수식이 든 칸: 수식 개체는 그대로 두고 앞뒤 글만 고친다. 줄마다 제 문단에, 강제 줄바꿈이 섞여 줄과 문단이 어긋나면 칸 글 전체를 맞댄다 */
-function editMathCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after: string, skip: (reason: string) => number): number {
+function editDrawnCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after: string, skip: (reason: string) => number): number {
   const b = maskMath(before), a = maskMath(after)
   if (!sameMaths(b.maths, a.maths)) return skip(MATH_EDIT_SKIP)
   const was = cellStyledLines(b.text).map(trimStyled), now = cellStyledLines(a.text).map(trimStyled)
-  if (was.length !== now.length) return skip(MATH_LINES_SKIP)
+  if (was.length !== now.length) return skip(DRAWN_LINES_SKIP)
   const paras = cell.paragraphs.filter(p => !p.deleted && normForMatch(shownText(p)) !== "")
   const owners = lineOwners(was.map(l => l.plain), paras)
   if (!owners) {
@@ -542,7 +542,7 @@ function editMathCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after:
       flags: flagsPerChar(now[i].segs, now[i].flags), known: was[i].flags.reduce((x, y) => x | y, 0), flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
     }
     const sp = xml ? lineBreakTextSplices(p, xml, was[i].plain, now[i].plain, style) : null
-    if (!sp) return skip(CELL_COMPLEX_SKIP)
+    if (!sp) return skip(DRAWN_ALIGN_SKIP)
     if (cellEmphasisMissed(was[i], now[i], style, true)) missed = true
     staged.push([p.sectionIndex, sp])
   }
@@ -591,7 +591,7 @@ function editCell(
     if (notes.every(n => normForMatch(n.before) === normForMatch(n.after))) return noteApplied ? 1 : 0
   }
 
-  if (cell.paragraphs.some(p => p.equations && !p.deleted)) return editMathCell(cell, ctx, before, newLines.join("\n") === gfmCellLines(after).join("\n") ? after : newLines.join("<br>"), skip)
+  if (cell.paragraphs.some(p => p.drawn && !p.deleted)) return editDrawnCell(cell, ctx, before, newLines.join("\n") === gfmCellLines(after).join("\n") ? after : newLines.join("<br>"), skip)
 
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)

@@ -51,15 +51,19 @@ describe("개체 글만 든 표 칸은 고치지 않고 알린다 (65차)", () =
     it(`HWP 수식 칸: ${name}`, async () => assertSkipped(await hwpxToHwp(await withObject(md, EQ)), "$0.9979$", "$0.5$", patchHwp))
   }
 
-  it("HwpxSession: 잠근 칸으로 알리고 편집하면 건너뛴다", async () => {
+  it("HwpxSession: 상자를 바꾼 편집은 건너뛰고, 상자 뒤에 더한 글은 넣는다", async () => {
     const s = await HwpxSession.open(await withObject(GFM, box("안전대책")))
     const bi = s.blocks.findIndex(b => b.type === "table")
-    assert.equal(s.capability(bi).cells![1][1].editable, false)
+    assert.equal(s.capability(bi).cells![1][1].editable, true)
     assert.equal(s.capability(bi).cells![1][0].editable, true)
     const r = await s.patchBlocks([{ blockIndex: bi, cells: [{ row: 1, col: 1, text: "☑ 안전대책" }] }])
     assert.equal(r.applied, 0)
     assert.equal(r.skipped.length, 1)
+    assert.match(r.skipped[0].reason, /양식 개체/)
     assert.equal(s.blocks[bi].table!.cells[1][1].text, "☐ 안전대책")
+    const added = await s.patchBlocks([{ blockIndex: bi, cells: [{ row: 1, col: 1, text: "☐ 안전대책 (해당 없음)" }] }])
+    assert.deepEqual(added.skipped, [])
+    assert.equal(s.blocks[bi].table!.cells[1][1].text, "☐ 안전대책 (해당 없음)")
   })
 
   it("선택 상자가 든 행을 본떠 새 행을 넣지 않는다 (새 행에 옛 상자가 함께 복제됐다)", async () => {

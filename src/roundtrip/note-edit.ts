@@ -31,7 +31,7 @@ export function noteEditSplices(host: ScanParagraph, xml: string | undefined, or
       continue
     }
     // 문단 통째 쓰기로는 가지 않는다: 각주 첫 문단은 번호 개체 뒤 공백 hp:t 로 시작해, 통째로 쓰면 번호와 글 사이가 붙는다
-    const p = paras[one.index], sp = p.equations ? lineBreakTextSplices(p, xml, one.before, one.after) : minimalTextSplices(p, xml, one.before, one.after)
+    const p = paras[one.index], sp = p.drawn ? lineBreakTextSplices(p, xml, one.before, one.after) : minimalTextSplices(p, xml, one.before, one.after)
     if (!sp) return "각주 문단을 원문과 맞대지 못함 — 각주 글 수정 미적용"
     out.push(...sp)
   }

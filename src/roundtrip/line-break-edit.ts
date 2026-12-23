@@ -11,7 +11,7 @@ import { alignedTextEdits, styleSplice, type InsertStyle, type RawEdit } from ".
 import { BR_MARK } from "../table/break-marks.js"
 import { MATH_MARK } from "../math-span.js"
 
-/** 문단 글 낱자. text[from, to) 가 XML [start, end) 에서 왔다. eq 는 수식 개체의 표지와 그 앞뒤 빈칸(폭 0)이고 값은 네임스페이스 접두 */
+/** 문단 글 낱자. text[from, to) 가 XML [start, end) 에서 왔다. eq 는 글을 그리는 개체(수식 표지와 그 앞뒤 폭 0 빈칸, 겹친 글자·덧말의 글)이고 값은 네임스페이스 접두 */
 export interface TextTok { from: number; to: number; start: number; end: number; eq?: string }
 
 export interface ParaTokens {
@@ -26,14 +26,14 @@ export function paraTokens(para: ScanParagraph, xml: string, base = 0): ParaToke
   const toks: TextTok[] = []
   let text = ""
   let br = ""
-  const equationsAt = (k: number): void => {
-    for (const e of para.equations ?? []) if (e.at === k) for (const [ch, start, end] of [[" ", e.start, e.start], [MATH_MARK, e.start, e.end], [" ", e.end, e.end]] as const) {
-      toks.push({ from: base + text.length, to: base + text.length + 1, start, end, eq: e.prefix })
+  const drawnAt = (k: number): void => {
+    for (const e of para.drawn ?? []) if (e.at === k) for (const [ch, start, end] of e.text ? [[e.text, e.start, e.end] as const] : [[" ", e.start, e.start], [MATH_MARK, e.start, e.end], [" ", e.end, e.end]] as const) {
+      toks.push({ from: base + text.length, to: base + text.length + ch.length, start, end, eq: e.prefix })
       text += ch
     }
   }
   for (const [k, t] of para.tRanges.entries()) {
-    equationsAt(k)
+    drawnAt(k)
     if (t.selfClosing) continue
     const raw = xml.slice(t.contentStart, t.contentEnd)
     if (!br) {
@@ -51,7 +51,7 @@ export function paraTokens(para: ScanParagraph, xml: string, base = 0): ParaToke
       text += ch
     }
   }
-  equationsAt(para.tRanges.length)
+  drawnAt(para.tRanges.length)
   return { text, toks, br }
 }
 
@@ -107,14 +107,25 @@ export function tokenSplices(toks: TextTok[], edits: RawEdit[], br: string): Spl
   return out
 }
 
-/** 수식 표지에서 자른 조각. 앞뒤 수식 수가 같으면 수식 사이 글끼리만 맞댄다 */
-const mathSegs = (s: string): string[] => s.split(new RegExp(`(${MATH_MARK})`))
+/** 글을 개체가 그린 글(수식 표지·겹친 글자·덧말) 앞뒤에서 자른 조각. 앞뒤 글에 그 글이 다 있으면 그 사이 글끼리만 맞댄다. 하나라도 없으면 undefined */
+export function segsAround(plain: string, drawn: string[]): string[] | undefined {
+  const out: string[] = []
+  let from = 0
+  for (const t of drawn) {
+    const at = plain.indexOf(t, from)
+    if (at < 0) return undefined
+    out.push(plain.slice(from, at), t)
+    from = at + t.length
+  }
+  return [...out, plain.slice(from)]
+}
 
-/** 줄바꿈·수식이 든 문단의 바뀐 자리만 고치는 splice. style 을 주면 새 글을 마크다운 서식대로 (minimalTextSplices 와 같다) */
+/** 줄바꿈이나 글을 그리는 개체가 든 문단의 바뀐 자리만 고치는 splice. style 을 주면 새 글을 마크다운 서식대로 (minimalTextSplices 와 같다) */
 export function lineBreakTextSplices(para: ScanParagraph, xml: string, origNorm: string, newNorm: string, style?: InsertStyle): SpliceEdit[] | null {
   const pt = paraTokens(para, xml)
-  if (!pt || !pt.br && !para.equations) return null
-  const edits = alignedTextEdits(pt.text, origNorm, newNorm, ...(para.equations ? [mathSegs(origNorm), mathSegs(newNorm)] : []))
+  if (!pt || !pt.br && !para.drawn) return null
+  const drawn = para.drawn?.map(e => e.text?.trim() || MATH_MARK)
+  const edits = alignedTextEdits(pt.text, origNorm, newNorm, drawn && segsAround(origNorm, drawn), drawn && segsAround(newNorm, drawn))
   if (!edits || edits.length === 0) return null
   const out: SpliceEdit[] = []
   for (const e of edits) {

@@ -29,7 +29,7 @@ import { checkPatchIntegrity } from "./integrity.js"
 import { stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans,
   splitMarkdownUnits, joinBoxLines, boxLines, looseRaw, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
-  coarsePairDoubtful, COARSE_PAIR_SKIP, MATH_EDIT_SKIP, type MdUnit,
+  coarsePairDoubtful, COARSE_PAIR_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit,
 } from "./markdown-units.js"
 import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
@@ -653,7 +653,6 @@ export function hiddenCellEdits(orig: MdUnit, edited: MdUnit): Array<{ before: s
   return out
 }
 /** 수식이 든 문단·칸의 글을 원문과 맞대지 못했다 */
-export const MATH_ALIGN_SKIP = "수식이 든 글을 원문과 맞대지 못함: 미지원"
 export const HIDDEN_CELL_SKIP = "중첩표·그림이 든 칸은 이 경로로 고치지 못함. 이 칸만 미적용"
 
 /**
@@ -770,7 +769,7 @@ function convertParagraphToTable(
   if (!mapping?.para) return skip("문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역) — 표 변환 불가")
   const para = mapping.para
   if (para.kind !== "body") return skip("본문 외 영역(표 셀/글상자) 문단의 표 변환은 미지원")
-  if (para.equations) return skip("수식이 든 문단의 표 변환은 미지원 (수식 개체가 사라짐)")
+  if (para.drawn) return skip("수식·겹친 글자·양식 개체가 든 문단의 표 변환은 미지원 (그 개체가 사라짐)")
 
   const scan = ctx.scans[para.sectionIndex]
   if (!scan) return skip("섹션 매핑 실패")
@@ -836,7 +835,7 @@ function patchParagraphUnit(
 
   // 편집 마크다운 → 평문 + 서식 조각 (강조 표지·첨자 태그는 걷는다: 조각 경계가 run 서식 경계, 원문 hp:t 엔 태그가 없다)
   // 수식 개체는 그대로 두고 앞뒤 글만 고친다: 양쪽 수식을 같은 표지로 바꿔 맞댄다
-  const eq = !!mapping.para.equations || !!mapping.para.notes?.some(ps => ps.some(p => p.equations)), om = eqInline(orig.raw, block, eq), nm = eqInline(markBreaks(edited.raw), block, eq)
+  const eq = !!mapping.para.drawn || !!mapping.para.notes?.some(ps => ps.some(p => p.drawn)), om = eqInline(orig.raw, block, eq), nm = eqInline(markBreaks(edited.raw), block, eq)
   if (!sameMaths(om.maths, nm.maths)) return skip(MATH_EDIT_SKIP)
   const origInline = styledInline(om.text)
   const newInline = styledInline(nm.text)
@@ -912,10 +911,10 @@ function patchParagraphUnit(
     flags: flagsPerChar(newInline.segs, newInline.flags).slice(off), known: origInline.flags.reduce((a, b) => a | b, 0),
     flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
   } : undefined
-  if (mapping.para.equations) {
+  if (mapping.para.drawn) {
     // 문단 통째 쓰기는 수식 앞뒤 글을 섞으므로 바뀐 자리만
     const sp = xml ? lineBreakTextSplices(mapping.para, xml, origPlain, breaksToLines(newPlain), style) : null
-    if (!sp) return Math.max(skip(MATH_ALIGN_SKIP), noteApplied ? 1 : 0)
+    if (!sp) return Math.max(skip(DRAWN_ALIGN_SKIP), noteApplied ? 1 : 0)
     ctx.sectionSplices[mapping.para.sectionIndex].push(...sp)
     if (style ? style.missed || restyledKept(origInline, newInline, origInline.plain, newInline.plain) : newInline.flags.some(Boolean)) {
       ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(orig.raw), after: summarize(edited.raw), partial: true })
@@ -945,7 +944,7 @@ function patchLineBreakParagraph(
     return skip("강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원")
   }
   const inline = (raw: string) => {
-    const { text, maths } = eqInline(markBreaks(raw), block, !!mapping.para!.equations, "\n"), st = styledInline(text)
+    const { text, maths } = eqInline(markBreaks(raw), block, !!mapping.para!.drawn, "\n"), st = styledInline(text)
     return { plain: breaksToLines(st.plain), segs: st.segs.map(breaksToLines), flags: st.flags, maths }
   }
   const o = inline(orig.raw), n = inline(edited.raw)

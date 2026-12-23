@@ -1,6 +1,6 @@
 /**
- * 수식·겹친 글자가 든 문단과 칸의 글 patch. 마크다운에는 수식이 `$…$` 로 나오지만 원문에서는 글이 아니라 개체다(HWPX hp:equation, HWP 5.x 는 컨트롤
- * 문자 + EQEDIT). 수식 앞뒤 글을 고친 편집은 그 글만 바꾸고 개체를 그대로 두며, 수식을 고치거나 지운 편집은 이유를 알리고 건너뛴다
+ * 글을 그리는 개체(수식·겹친 글자·덧말·선택 상자)가 든 문단과 칸의 글 patch. 마크다운에는 수식이 `$…$` 로 나오지만 원문에서는 글이 아니라 개체다
+ * (HWPX hp:equation, HWP 5.x 는 컨트롤 문자 + EQEDIT). 개체 앞뒤 글을 고친 편집은 그 글만 바꾸고 개체를 그대로 두며, 개체의 글을 고치거나 지운 편집은 이유를 알리고 건너뛴다
  */
 
 import { describe, it } from "node:test"
@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx, openHwpxDocument, parse, patchHwp, patchHwpx } from "../src/index.js"
 import { readRecords, type HwpRecord } from "../src/hwp5/record.js"
-import { MATH_EDIT_SKIP } from "../src/roundtrip/markdown-units.js"
+import { DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "../src/roundtrip/markdown-units.js"
 import { charShape, ctrlHeader, ctrlIdBytes, listHeader, paraHeader, paraText, rec, tableRec, type TextPart } from "./fixtures/hwp5-records.js"
 import { CFB, packHwp5 } from "./review48-hwp5.js"
 
@@ -95,6 +95,56 @@ describe("patch hwpx: 수식 앞뒤 글", () => {
     assert.match(await markdown(r.data!), /본문 {1,2}\$a\+b\$ {1,2}끝난 글/)
     const bad = await s.patchBlocks([{ blockIndex: i, newText: "본문 $c$ 끝 글" }])
     assert.equal(bad.applied, 0)
+  })
+})
+
+describe("patch hwpx: 겹친 글자·덧말·선택 상자 앞뒤 글", () => {
+  const compose = (text: string, type = "CHAR"): string => `<hp:compose circleType="${type}" charSz="-3" composeType="SPREAD" charPrCnt="1" composeText="${text}"><hp:charPr prIDRef="0"/></hp:compose>`
+  const OBJECTS: Record<string, string> = {
+    "@원@": compose("&#xF0289;&#xF0298;"), "@도형@": compose("12", "SHAPE_CIRCLE"), "@짧은@": compose("가").replace(/><hp:charPr.*$/, "/>"),
+    "@덧말@": `<hp:dutmal posType="TOP" szRatio="0" option="0" styleIDRef="0" align="CENTER"><hp:mainText>팀단위 훈련</hp:mainText><hp:subText>전술 &amp; 현지</hp:subText></hp:dutmal>`,
+    "@상자@": `<hp:checkBtn caption="안전대책" value="UNCHECKED" name="CheckBox1"><hp:sz width="6519" height="1700"/></hp:checkBtn>`,
+  }
+  const load = async (md: string): Promise<Uint8Array> => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(md))
+    let xml = await zip.file("Contents/section0.xml")!.async("string")
+    for (const [mark, el] of Object.entries(OBJECTS)) xml = xml.replaceAll(mark, `</hp:t>${el}<hp:t>`)
+    zip.file("Contents/section0.xml", xml)
+    return zip.generateAsync({ type: "uint8array" })
+  }
+  const MD = "잔존기간 @원@견고 @도형@비견고\n\n앞줄 @짧은@ 뒷줄\n\n| 항목 | 값 |\n|---|---|\n| @원@ 매수 | 최대 @도형@ 이하 |\n| @덧말@ 50% | @상자@ 비고 |\n\n끝"
+  const objects = async (doc: Uint8Array): Promise<string[]> =>
+    (await (await JSZip.loadAsync(doc)).file("Contents/section0.xml")!.async("string")).match(/<hp:(compose|dutmal|checkBtn)\b(?:[^>]*\/>|[\s\S]*?<\/hp:\1>)/g) ?? []
+
+  it("문단과 칸에서 앞뒤 글만 고치고 개체는 그대로 둔다", async () => {
+    const doc = await load(MD), before = await objects(doc), md = await markdown(doc)
+    assert.equal(before.length, 7)
+    assert.ok(md.includes("잔존기간 ⑯견고 ⑫비견고") && md.includes("팀단위 훈련 전술 & 현지 50%") && md.includes("☐ 안전대책"), md)
+    for (const edit of [["견고 ", "튼튼 "], ["비견고", "안 튼튼"], ["앞줄 가", "윗줄 가"], ["매수", "매도"], ["이하", "미만"], ["50%", "60%"], ["비고", "참고"]] as Array<[string, string]>) {
+      assert.deepEqual(await objects(await applies(patchHwpx, doc, [edit])), before, edit[0])
+    }
+    await applies(patchHwpx, doc, [["잔존기간", "남은 기간"], ["비견고", "안 튼튼"], ["매수", "매도"], ["비고", "참고"]], 3)
+  })
+
+  it("개체가 그리는 글을 고치거나 지운 편집은 이유를 알리고 건너뛴다", async () => {
+    const doc = await load(MD)
+    for (const [from, to] of [["⑯견고", "⑰견고"], ["⑫비견고", "비견고"], ["| ⑯ ", "| "], ["팀단위", "개인"], ["☐ 안전대책", "☑ 안전대책"]]) await refuses(patchHwpx, doc, from, to, DRAWN_ALIGN_SKIP)
+  })
+
+  it("openHwpxDocument: 겹친 글자가 든 블록과 칸", async () => {
+    const s = await openHwpxDocument(await load(MD)), i = s.blocks.findIndex(b => b.text?.includes("잔존기간"))
+    const r = await s.patchBlocks([{ blockIndex: i, newText: s.blocks[i].text!.replace("잔존기간", "남은 기간") }])
+    assert.deepEqual(r.skipped, [])
+    assert.ok((await markdown(r.data!)).includes("남은 기간 ⑯견고"))
+  })
+
+  it("openHwpxDocument: 한컴 사용자 영역 기호가 글자로 든 문단은 그 글자를 그대로 두고 고친다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("@기호@ 추진 배경\n\n끝"))
+    zip.file("Contents/section0.xml", (await zip.file("Contents/section0.xml")!.async("string")).replace("@기호@", "\u{F08C}"))
+    const s = await openHwpxDocument(await zip.generateAsync({ type: "uint8array" }))
+    const r = await s.patchBlocks([{ blockIndex: 0, newText: s.blocks[0].text!.replace("배경", "근거") }])
+    assert.deepEqual(r.skipped, [])
+    assert.ok((await (await JSZip.loadAsync(r.data!)).file("Contents/section0.xml")!.async("string")).includes("\u{F08C} 추진 근거"))
   })
 })
 

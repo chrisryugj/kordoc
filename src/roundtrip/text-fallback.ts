@@ -245,7 +245,7 @@ export function runSplices(paras: ScanParagraph[], xml: string, origPlain: strin
     if (!sp) return null
     // 새 글을 싣는 첫 splice 만 서식대로 가른다 (나머지는 지우기)
     const para = style && e.text && paras.find(p => p.tRanges.some(t => !t.selfClosing && t.contentStart <= sp[0].start && sp[0].start <= t.contentEnd)
-      || p.equations?.some(q => q.start === sp[0].start || q.end === sp[0].start))
+      || p.drawn?.some(q => q.start === sp[0].start || q.end === sp[0].start))
     splices.push(...((para && styleSplice(sp[0], e.text, e.at!, para, xml, style, br)) || [sp[0]]), ...sp.slice(1))
   }
   return splices

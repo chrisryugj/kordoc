@@ -337,6 +337,8 @@ export { sanitizeText }
 
 /** 수식을 고치거나 더하거나 지운 편집을 건너뛴 사유 */
 export const MATH_EDIT_SKIP = "수식 고치기·넣기·지우기는 미지원: 수식 앞뒤 글만 고칠 수 있음"
+/** 글을 그리는 개체(수식·겹친 글자·덧말·양식 개체)가 든 글에서 바뀐 자리를 못 잡았거나 그 개체의 글을 고친 편집 */
+export const DRAWN_ALIGN_SKIP = "수식·겹친 글자·양식 개체가 든 글을 원문과 맞대지 못함: 그 앞뒤 글만 고칠 수 있음"
 
 /** 매칭용 정규화 — sanitize + 공백 붕괴. 스캔 텍스트(IR 변환 전)와 IR 텍스트 양쪽에 적용.
  *  IR 은 리터럴 $ 를 \$ 로(escapeLiteralDollar), 태그 꼴 글자 "<sub>" 를 \<sub> 로(escapeLiteralTags) 담으므로 원문 쪽과 같게 푼다 */

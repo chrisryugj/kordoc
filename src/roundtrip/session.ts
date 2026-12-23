@@ -27,12 +27,13 @@ import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import {
   resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
-  MATH_ALIGN_SKIP, type ParaMapping,
+  type ParaMapping,
 } from "./patcher.js"
 import { noteObjectMove } from "./cell-plan.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
-import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, MATH_EDIT_SKIP } from "./markdown-units.js"
+import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
 import { maskMath, sameMaths } from "../math-span.js"
+import { mapPuaText } from "../shared/pua.js"
 import { lineBreakTextSplices } from "./line-break-edit.js"
 import { charPrBook } from "./char-pr.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
@@ -175,7 +176,7 @@ function mappedParas(scan: SectionScan): ScanParagraph[] {
 
 /** 블록 글 → 문단에 쓰는 평문: 표지·이스케이프를 걷고 각주 참조 부호·자동번호 접두를 뗀다 (patchParagraphPlain 의 원래 글과 같은 규칙) */
 function corePlain(text: string, mapping: ParaMapping): string {
-  let plain = irInline(mapping.para?.equations ? maskMath(text).text : text).plain
+  let plain = irInline(mapPuaText(mapping.para?.drawn ? maskMath(text).text : text)).plain
   if (mapping.noteMarks?.length) plain = removeNoteMarks(plain, mapping.noteMarks).text
   if (mapping.prefixStripped) plain = stripShownHeadMarker(text, plain)
   return plain
@@ -524,11 +525,12 @@ export class HwpxSession {
     // 표지를 서식 조각으로 걷어 원문 hp:t 와 같은 평문 좌표에 둔다. 종전엔 IR 글 그대로 맞대 늘 어긋나 문단을 통째로 다시 썼다
     // (역슬래시·태그가 본문 글자로 들어가고 고친 글이 첫 run 에 몰림, 53차 리뷰)
     // 수식 개체는 그대로 두고 앞뒤 글만 고친다 (patcher 와 같다)
-    const joined = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.equations
+    const joined = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.drawn
     const nm = maskMath(joined), om = maskMath(block.text ?? "")
     if (eq && !sameMaths(om.maths, nm.maths)) return skip(MATH_EDIT_SKIP)
-    const newInline = irInline(eq ? nm.text : joined)
-    const origInline = irInline(eq ? om.text : block.text ?? "")
+    // 한컴 사용자 영역 기호는 patchHwpx 가 받는 마크다운처럼 표시 글자로 맞댄다. 종전엔 그 기호가 든 문단의 편집을 모두 건너뛰었다
+    const newInline = irInline(mapPuaText(eq ? nm.text : joined))
+    const origInline = irInline(mapPuaText(eq ? om.text : block.text ?? ""))
     let newPlain = newInline.plain
     // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 평문
     let origPlain = origInline.plain
@@ -570,7 +572,7 @@ export class HwpxSession {
     const xml = st.scans[mapping.para.sectionIndex]?.xml
     const splices = eq ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
-    if (splices === null) return skip(eq ? MATH_ALIGN_SKIP : "문단에 텍스트 노드를 만들 수 없음")
+    if (splices === null) return skip(eq ? DRAWN_ALIGN_SKIP : "문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
     checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1

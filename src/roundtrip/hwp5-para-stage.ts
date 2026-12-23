@@ -5,6 +5,7 @@
 
 import { createParaTextState, appendParaText, isExtendedOnlyCtrlChar, TAG_PARA_TEXT } from "../hwp5/record.js"
 import { alignedTextEdits } from "./inline-edit.js"
+import { segsAround } from "./line-break-edit.js"
 import { restyleInserted, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { mathCodesIn } from "./hwp5-math.js"
 import { MATH_EDIT_SKIP } from "./markdown-units.js"
@@ -360,7 +361,8 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   if (text !== para.rawText) return false
   // 보이는 글이 비었으면(누름틀만 든 칸 등) 맨 앞에 넣는 편집 — alignedTextEdits 는 빈 글을 맞대지 않는다
   // 컨트롤이 그린 글은 그대로이니 그 사이 글끼리만 맞댄다("⑫견고" → "⑫튼튼" 의 낱말 덩어리에 ⑫ 가 들지 않게)
-  const segs = para.ctrlTexts && [segsAround(origPlain, para.ctrlTexts), segsAround(newPlain, para.ctrlTexts)]
+  const drawn = para.ctrlTexts && [...para.ctrlTexts].sort((a, b) => a[0] - b[0]).map(x => x[1])
+  const segs = drawn && [segsAround(origPlain, drawn), segsAround(newPlain, drawn)]
   const found = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1])
   if (!found?.length || found.some(e => ctrlsIn(e.text))) return false
   /** 보이는 글 편집 → PARA_TEXT 바이트 범위. 넣기는 이웃 글자 경계, 바꾸기는 일반 글자만 덮을 때(사이에 제어 문자·안내문 없음) */
@@ -410,19 +412,6 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   const range = byteRange(e)
   if (!range) return false
   return stageTextBytes(scan, para, [{ ...range, text: e.text, at: e.at ?? 0 }], visibleAfter([e]), keepLineseg, false, style)
-}
-
-/** 글을 컨트롤이 그린 글(수식·겹친 글자) 앞뒤에서 자른 조각. 그 글이 차례대로 다 있지 않으면 undefined */
-function segsAround(plain: string, drawn: Map<number, string>): string[] | undefined {
-  const out: string[] = []
-  let from = 0
-  for (const [, t] of [...drawn].sort((x, y) => x[0] - y[0])) {
-    const at = plain.indexOf(t, from)
-    if (at < 0) return undefined
-    out.push(plain.slice(from, at), t)
-    from = at + t.length
-  }
-  return [...out, plain.slice(from)]
 }
 
 /** PARA_TEXT 바이트 편집 — at 은 새 평문(style.flags) 좌표, landing 은 새 글이 받을 글자 자리(원문 WCHAR 좌표) */
