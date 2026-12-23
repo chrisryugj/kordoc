@@ -670,7 +670,8 @@ function fillEdges(pageLuma: Uint8Array, width: number, height: number, scale: n
     }
   }
   const c = (v: number) => v * k + (k - 1) / 2
-  for (const s of detectBands(div, w, h, 1, true, solid)) out.verticals.push({ x1: c(s.x1), y1: c(s.y1), x2: c(s.x2), y2: c(s.y2), thicknessPx: 1 })
+  // 밝은 줄이 블록 경계에 걸치면 두 블록에 나뉘어 담긴다(cbe 2쪽 "페이지 | 주요 내용": 픽셀 653·654 가 208·222, 블록 217·218) — 두 블록 폭까지 받는다
+  for (const s of detectBands(div, w, h, 2, true, solid)) out.verticals.push({ x1: c(s.x1), y1: c(s.y1), x2: c(s.x2), y2: c(s.y2), thicknessPx: 1 })
   return out
 }
 
