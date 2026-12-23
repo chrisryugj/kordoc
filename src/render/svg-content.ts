@@ -63,6 +63,8 @@ export interface Ctx {
   /** 갈린 칸 안 내용이 놓이는 자리: 이어진 쪽에서 다시 시작하는 위(바깥 표의 이어진 쪽 위 + 칸 위 여백)와 쪽마다 내려갈 수 있는 맨 아래(tableCutBottom − 칸 아래 여백).
    *  leads 는 쪽마다 세로 가운데·아래 정렬로 그 조각을 내린 몫, notes 는 바깥 표가 시작한 쪽과 그 쪽 각주 영역(그 쪽에서는 이만큼 더 위에서 끝난다) */
   splitFrame?: { top: number; bottom: number; leads: Map<number, number>; notes?: { page: number; h: number } }
+  /** 그리는 칸에서 그림이 보이는 범위: 칸 바깥 변 사이, 행이 자라지 않는 표는 칸 안쪽 아래 변까지(drawPic 이 넘는 그림만 자른다) */
+  cellBox?: { x0: number; x1: number; y1: number }
   /** 본문(맞쪽 이동 묶음 안)을 그리는 중 — 쪽마다 본문 가로 이동량. region·용지 기준 개체는 이만큼 보정한다 */
   bodyDx?: (page: number) => number
   /** 본문 개체를 그린 쪽. 표 칸·글상자 안 각주가 있는 구역만 모은다(각주를 놓을 쪽, page-stories.ts footNoteStories) */
@@ -905,7 +907,10 @@ function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, pa
     }
     // 안 여백·세로 정렬 몫은 묶음 배율을 받지 않는다
     // (한컴 PDF: 세로 3.68배로 늘린 묶음 글상자의 글이 안 위 여백 283 만큼만 아래, 배율을 곱하면 7.8pt 더 내려갔다)
+    const cell = ctx.cellBox
+    ctx.cellBox = undefined
     for (const p of elements(sub)) if (ln(p) === "p") drawPara(p, geometry.x + mL, geometry.y + mT + yoff, geometry.w - mL - mR, ctx, depth + 1)
+    ctx.cellBox = cell
   }
   if (geometry.rotation) ctx.regionRotations.pop()
   if (geometry.transform) emit(ctx, "</g>")
