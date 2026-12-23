@@ -77,8 +77,10 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
       first = false
       prevV = v
       prevH = hz
-      prevSavedEnd = v + num(sg, "vertsize") + num(sg, "spacing")
-      const top = v + shift, bottom = top + num(sg, "vertsize")
+      // 줄 높이는 textheight 다. 글자처럼 취급하는 개체가 다음 줄로 간 줄은 vertsize 에 개체 높이가 남아 있다(reflow 의 줄 높이와 같은 규칙)
+      const lineH = num(sg, "textheight", num(sg, "vertsize"))
+      prevSavedEnd = v + lineH + num(sg, "spacing")
+      const top = v + shift, bottom = top + lineH
       prevEnd = bottom + num(sg, "spacing")
       // origin = 이 부분(쪽)의 저장 좌표 0 의 연속 좌표 — 쪽 안 줄 위치는 저장 vertpos 그대로(앞 간격 포함)
       out.push({ seg: sg, top, bottom, part, origin: shift })

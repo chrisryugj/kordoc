@@ -16,6 +16,12 @@ describe("render: 쪽 바닥에서 갈린 행의 조각 높이", () => {
     const from = (top: number) => spanTextRanges(c, cellLineBoxes(c, BODY), [top, 0], undefined, 9899)[0][1]
     assert.deepEqual([from(3817), from(3818)], [6400, 4800])
   })
+  it("칸 줄의 바닥은 저장 줄 높이가 아니라 글 높이까지다(다음 줄로 간 표의 높이가 남은 줄)", () => {
+    const sub = para([0, 1600]).replace('vertpos="1600" vertsize="1000"', 'vertpos="1600" vertsize="4000"')
+    assert.match(sub, /vertsize="4000"/)
+    const c = collectCells(tblOf(host(table(1, [{ row: 0, col: 0, h: 3000, sub }]))))[0]
+    assert.deepEqual(cellLineBoxes(c, BODY).map(b => [b.top, b.bottom]), [[0, 1000], [1600, 2600]])
+  })
   it("병합 칸이 끝나는 행은 앞 행들을 뺀 저장 높이와 한 행 칸의 여백 가운데 큰 쪽까지 선다", () => {
     const xml = table(4, [{ row: 0, col: 0, h: 3000 }, { row: 1, col: 0, h: 3000, sub: para([[0, 5000]]) }, { row: 2, col: 0, span: 2, h: 3000 },
       { row: 0, col: 1, span: 3, h: 6100 }, { row: 3, col: 1, h: 2000 }])

@@ -22,6 +22,15 @@ describe("render: 표 높이가 칸 저장 높이 합과 같은 표", () => {
   it("sz 가 키운 높이와 같은 표(칸 높이만 낡음)는 종전대로 키운다", () => {
     assert.deepEqual(measureTableRowHeights(table(19557, true)), [19557])
   })
+  it("키운 몫을 병합 칸의 나머지 행이 내주면 합이 같아도 키운다(별지 서식 한컴 PDF: 저장 282 인 두 줄 행 28.7pt, 다음 행 31.6pt)", () => {
+    const cell = (row: number, col: number, h: number, lines: number, span = 1): string =>
+      `<hp:tc><hp:subList vertAlign="CENTER"><hp:p><hp:run><hp:t>가나</hp:t></hp:run><hp:linesegarray>${Array.from({ length: lines }, (_, i) =>
+        `<hp:lineseg textpos="${i}" vertpos="${i * 1300}" vertsize="1000" textheight="1000" baseline="850" spacing="300" horzpos="0" horzsize="5000"/>`).join("")}</hp:linesegarray></hp:p></hp:subList>` +
+      `<hp:cellAddr colAddr="${col}" rowAddr="${row}"/><hp:cellSpan colSpan="1" rowSpan="${span}"/><hp:cellSz width="5000" height="${h}"/><hp:cellMargin left="283" right="283" top="283" bottom="283"/></hp:tc>`
+    const t = createXmlParser().parseFromString(`<hp:tbl ${hp} rowCnt="2" colCnt="2"><hp:sz width="10000" height="6018"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>` +
+      `<hp:tr>${cell(0, 0, 6018, 1, 2)}${cell(0, 1, 282, 2)}</hp:tr><hp:tr>${cell(1, 1, 2332, 1)}</hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
+    assert.deepEqual(measureTableRowHeights(t), [2866, 3152])
+  })
 })
 
 describe("render: 떠 있는 표", () => {

@@ -664,13 +664,21 @@ export function measureTableRowHeights(tbl: Element, memo?: ExtentMemo): number[
   // (넘친 내용은 잘린다). 한컴 PDF: sz 20856 = 1582 + 19274 인 차트 표의 그림 19275·둘째 줄 그림이 행을 키우지 않은 자리(두 차트 간격 258.5pt).
   // 같은 문서에서 넘치는 칸이 든 글자처럼 취급 표 66개 중 sz 가 칸 높이 합과 같은 20개가 이 자리, sz 가 키운 높이와 같은 46개는 종전대로 내용으로 키운다.
   // 줄이 없는 칸(채움·패치로 글이 바뀐 칸)은 한컴이 다시 짜니 키운다. 글자처럼 취급하는 표만 본다 — 쪽에서 갈리지 않아 sz 가 언제나 표 전체 높이다
-  // (떠 있는 표는 쪽을 넘으면 sz·칸 높이가 첫 쪽 몫뿐이다 — 한컴 저장본: 칸 글로 세 쪽에 걸친 틀 표 sz 67886 = 칸 높이)
-  const keepAll = declared > 0 && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1" && Math.abs(solveRowHeights(cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: c.h - sp * (c.rs - 1) })), nRows, Number.POSITIVE_INFINITY, false, minRow).reduce((x, y) => x + y, 0) - declared) <= 2
+  // (떠 있는 표는 쪽을 넘으면 sz·칸 높이가 첫 쪽 몫뿐이다 — 한컴 저장본: 칸 글로 세 쪽에 걸친 틀 표 sz 67886 = 칸 높이).
+  // 내용으로 키운 행의 합도 sz 와 같으면(늘어난 몫을 병합 칸의 나머지 행이 내준다) sz 로는 알 수 없고 한컴은 키운다(별지 서식 한컴 PDF: 저장 높이 282 인
+  // 두 줄 행이 28.7pt, 2행 병합 칸 6018 의 나머지 행이 31.6pt)
+  const plain = cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: c.h - sp * (c.rs - 1) }))
+  // 여러 행 칸은 내용(+ 칸 여백)이 저장 높이보다 크면 내용 높이로 — 솔버가 모자란 만큼 그 칸 마지막 행을 키운다
+  // (같은 판 PDF: 두 줄 든 2행 병합 칸 내용 2882 > 저장 2564 → 둘째 행이 318 자라고 첫 행은 그대로)
+  const grown = cells.map((c, i) => {
+    const contentH = cellContentExtent(c, memo) + c.marginT + c.marginB
+    return { ...plain[i], height: Math.max(plain[i].height, c.rs > 1 ? contentH - sp * (c.rs - 1) : 0), contentH }
+  })
+  const isSz = (list: typeof plain): boolean => Math.abs(solveRowHeights(list, nRows, Number.POSITIVE_INFINITY, false, minRow).reduce((x, y) => x + y, 0) - declared) <= 2
+  const keepAll = declared > 0 && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1" && isSz(plain) && !isSz(grown)
   const keep = (c: CellModel): boolean => keepAll && !!c.sub && elements(c.sub).every(q => ln(q) !== "p" || (!!findChildByLocalName(q, "linesegarray") && !reflowedParas.has(q)))
   const rows = solveRowHeights(
-    // 여러 행 칸은 내용(+ 칸 여백)이 저장 높이보다 크면 내용 높이로 — 솔버가 모자란 만큼 그 칸 마지막 행을 키운다
-    // (같은 판 PDF: 두 줄 든 2행 병합 칸 내용 2882 > 저장 2564 → 둘째 행이 318 자라고 첫 행은 그대로)
-    cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: (c.rs > 1 && !keep(c) ? Math.max(c.h, cellContentExtent(c, memo) + c.marginT + c.marginB) : c.h) - sp * (c.rs - 1), contentH: keep(c) ? undefined : cellContentExtent(c, memo) + c.marginT + c.marginB })),
+    cells.map((c, i) => keep(c) ? plain[i] : grown[i]),
     nRows,
     declared || Number.POSITIVE_INFINITY,
     !inCell(tbl) && !cells.some(c => c.ra + c.rs === nRows && splitSaved(c)),
