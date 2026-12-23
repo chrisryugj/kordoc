@@ -34,11 +34,15 @@ let engine: Engine | null | undefined
  *  남아서, 곧바로 다시 파싱하면(가리기가 원본과 결과를 읽는다) 33MB 구역에서 새 인스턴스가 메모리를 또 잡았다.
  *  그래서 버린 큰 인스턴스는 약한 참조로 두어, GC 가 아직 거두지 않았으면(메모리가 아직 남아 있으면) 다음 파싱이 이어 쓴다 */
 const ENGINE_MEMORY_CAP = 32 * 1024 * 1024
+/** 이보다 큰 메모리는 약한 참조로도 두지 않는다: WeakRef 는 만든 일(동기 실행 한 토막)이 끝날 때까지 대상을 붙잡는데, 호출자는 DOM 을 받은
+ *  그 토막에서 구역을 다 걷는다. 69MB 구역의 wasm 메모리 200MB 남짓이 걷는 내내 남아 최고 RSS 에 얹혔다 */
+const ENGINE_LINGER_CAP = 128 * 1024 * 1024
 let lingering: WeakRef<Engine> | undefined
 function releaseBigEngine(w: Engine): void {
-  if (w.memory.buffer.byteLength <= ENGINE_MEMORY_CAP) return
+  const size = w.memory.buffer.byteLength
+  if (size <= ENGINE_MEMORY_CAP) return
   engine = undefined
-  lingering = new WeakRef(w)
+  lingering = size <= ENGINE_LINGER_CAP ? new WeakRef(w) : undefined
 }
 function wasm(): Engine | null {
   if (engine === undefined) {
