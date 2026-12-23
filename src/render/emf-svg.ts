@@ -69,7 +69,7 @@ const shown = (s: string, f: Font): string => {
 
 /**
  * 따로 든 EMF 나 WMF 안에 든 EMF → SVG 글. EMF 가 없거나 그리지 못하면 null(WMF 는 겉 레코드로 그린다). 상한은 문서의 WMF 상한과 따로 쓴다: EMF 가 상한을 넘어도 겉 WMF 와
- * 뒤 WMF 는 그려야 한다. 코퍼스 문서의 EMF 는 많아야 910만 자(코리아 보도자료 156775838)·1억 697만 화소(rhwp 156793334)다
+ * 뒤 WMF 는 그려야 한다. 코퍼스 문서의 EMF 는 많아야 1,011만 자(코리아 보도자료 156775838)·1억 697만 화소(rhwp 156793334)다
  */
 export function metafileEmfSvg(d: Uint8Array, budget: WmfBudget = newWmfBudget()): string | null {
   const own = budget.emf ??= newWmfBudget(budget.warnings)
