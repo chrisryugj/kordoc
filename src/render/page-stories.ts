@@ -1,7 +1,7 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { masterStories, runningStories } from "../hwpx/running-stories.js"
-import { buildPara, captionExtra, columnAt, columnGeom, columnLeft, columnWidth, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
+import { buildPara, captionExtra, columnAt, columnGeom, columnLeft, columnWidth, elements, findFirst, isDeletedControl, lineSplitNotes, ln, num, type ParaObj } from "./para-model.js"
 import { paraVertOffset } from "./object-anchor.js"
 import { docColor } from "./head-styles.js"
 
@@ -77,7 +77,7 @@ function floatsBelow(p: Element): Array<{ o: ParaObj; at: number; h: number; omT
 interface NoteLine { p: Element; seg: Element; i: number; v: number; vs: number; h: number }
 /** 각주 조각: 줄들과 그 조각의 위(온 각주는 0 = 하위 목록 맨 위, 넘어온 조각은 첫 줄 위). next: 다음 쪽 각주 자리로 이어진 조각.
  *  host: 각주보다 먼저 자리를 차지한 그 각주의 표(표 칸 각주면 그 표)가 쪽마다 놓인 바닥 */
-interface NotePiece { ls: NoteLine[]; v0: number; next?: NotePiece; host?: HostPages }
+interface NotePiece { ls: NoteLine[]; v0: number; next?: NotePiece; host?: HostPages; /** 다시 짜기가 줄 단위로 가르기로 한 각주(lineSplitNotes) */ cut?: boolean }
 
 /** 줄 자리 [vertpos, horzpos] 가 앞 줄에서 되돌아갔거나 앞 줄과 같다(개체 옆에 나란한 조각은 뺀다): 다음 쪽이나 단에서 이어진 줄이다 */
 export const carriedOver = (at: [number, number], prev: [number, number]): boolean => at[0] < prev[0] || (at[0] === prev[0] && at[1] <= prev[1])
@@ -86,7 +86,7 @@ export const carriedOver = (at: [number, number], prev: [number, number]): boole
  *  1490000-201600081·1051000-201000050·labor_standards_report 등 9문서의 되돌아간 줄 32곳이 모두 다음 쪽 구분선 바로 아래, 그 쪽 각주 앞).
  *  줄 높이는 textheight 다. vertsize 에는 옛 높이가 남은 줄이 있다(저장본 212문서에서 둘이 다른 줄 1,863개의 다음 줄이 모두 textheight + 간격 아래) */
 function notePiece(sub: Element, host?: HostPages): NotePiece {
-  const first: NotePiece = { ls: [], v0: 0, host }
+  const first: NotePiece = { ls: [], v0: 0, host, cut: lineSplitNotes.has(sub) }
   let cur = first, prev: [number, number] = [Number.NEGATIVE_INFINITY, 0]
   for (const q of elements(sub)) if (ln(q) === "p") {
     const lsa = findChildByLocalName(q, "linesegarray")
@@ -254,13 +254,15 @@ function noteLinesByPage(
       const over = used + gap + h - room
       if (over <= 0 || (over <= sp.above && h > blank - bottomOf(page + 1, pc))) { take.push(pc); used += gap + h }
       else {
-        if (h <= blank) { carry.push(pc); continue }
+        // 다시 짜기가 참조 줄을 이 쪽에 두고 가르기로 한 각주는 빈 쪽에 다 들어도 드는 줄까지 이 쪽에 둔다(rhwp issue9014 footnote-30-lines 한컴 2020 PDF:
+        // 30줄 각주의 15줄이 참조 줄 아래, 나머지 15줄이 다음 쪽)
+        if (h <= blank && !pc.cut) { carry.push(pc); continue }
         j = 0
         while (j < pc.ls.length && used + gap + pc.ls[j].v + pc.ls[j].h - pc.v0 <= room) j++
         if (j === 0 && !take.length && room === blank) j = 1
         if (j > 0) { take.push({ ls: pc.ls.slice(0, j), v0: pc.v0 }); used += gap + heightOf({ ls: pc.ls.slice(0, j), v0: pc.v0 }) }
       }
-      if (j < pc.ls.length) carry.push({ ls: pc.ls.slice(j), v0: pc.ls[j].v, next: pc.next, host: pc.host })
+      if (j < pc.ls.length) carry.push({ ls: pc.ls.slice(j), v0: pc.ls[j].v, next: pc.next, host: pc.host, cut: pc.cut })
       else if (pc.next) carry.push(pc.next)
     }
     if (take.length) {

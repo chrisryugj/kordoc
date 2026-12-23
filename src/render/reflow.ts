@@ -21,7 +21,7 @@
  * 이 파일은 문단·개체 세로 흐름, 각주·미주 배치, 구역 진입(reflowSection)을 맡는다
  */
 
-import { buildPara, findFirst, hasControl, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { buildPara, findFirst, hasControl, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas, lineSplitNotes } from "./para-model.js"
 import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, subFloatBottoms, noteBottom, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, notesLeft, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter, type SplitNotes } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
@@ -171,6 +171,19 @@ export function noteAreas(root: Element): { add(p: Element, pages: number[]): vo
       return hs.length ? sp.above + sp.below + hs.reduce((a, b) => a + b, 0) + sp.between * (hs.length - 1) : 0
     },
   }
+}
+
+/** 글만 든 문단의 마지막 각주가 줄 단위로 가를 수 있는 글 각주(둘째 줄이 있고 떠 있는 개체가 없다)면 그 하위 목록·줄과 첫 줄 뒤에 남는 높이 */
+function tailNoteCut(p: Element, fns: number[]): { sub: Element; rest: number; segs: Element[] } | undefined {
+  const m = buildPara(p)
+  if (m.objs.length) return undefined
+  const fn = [...m.chars].reverse().find(c => c.note && ln(c.note) === "footNote")?.note
+  const sub = fn && !isDeletedControl(fn) ? findChildByLocalName(fn, "subList") : null
+  if (!sub || subFloatBottoms(sub).length || noteBottom(fn!) !== fns[fns.length - 1]) return undefined
+  const segs = elements(sub).filter(q => ln(q) === "p").flatMap(q => elements(findChildByLocalName(q, "linesegarray") ?? q).filter(e => ln(e) === "lineseg"))
+  if (segs.length < 2 || segs.some((sg, i) => i > 0 && num(sg, "vertpos") <= num(segs[i - 1], "vertpos"))) return undefined
+  const rest = fns[fns.length - 1] - (num(segs[0], "vertpos") + num(segs[0], "textheight", num(segs[0], "vertsize")))
+  return rest > 0 ? { sub, rest, segs } : undefined
 }
 
 /** 문단에 든 각주마다 높이(noteBottom). 문단 안 표 칸·글상자에 붙은 각주도 그 쪽 각주다 */
@@ -434,9 +447,18 @@ function reflowBlockFlow(
     // 쪽 아래 각주 영역은 본문 바닥을 올린다 — 이 쪽에 놓인 문단의 각주 + 이 문단의 각주, 구분선 위·아래 간격과 각주 사이 간격 포함
     // (한컴 저장본: 각주 900·2072 둘인 쪽은 본문 71714 − (850 + 567 + 2972 + 283) = 67042 까지, 68136 에 닿는 줄은 다음 쪽)
     const fns = bodyH > 0 ? footNoteHeights(p) : []
+    const base = reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit
+    // 긴 각주는 참조 줄을 그 쪽에 두고 쪽 바닥에서 줄 단위로 갈라 다음 쪽 각주 자리로 잇는다: 문단의 마지막 각주가 통째로는 안 들어도 첫 줄까지 들면 문단은
+    // 제자리고, 이 쪽 각주 영역은 첫 줄 몫으로 잰다(rhwp issue9014 한컴 2020 PDF: 본문 65763 의 26번째 줄에 단 30·45·60·100줄 각주가 모두 그 쪽에
+    // 15줄, 나머지는 다음 쪽부터. 각주가 통째로 들 때까지 참조 줄을 넘겨 45줄 문서가 3쪽이었다, PDF 2쪽). 글만 든 문단의 글 각주만 가른다
+    const noteCut = bodyH > 0 && fns.length && lines.length && startV > 0 && !explicitBreak ? tailNoteCut(p, fns) : undefined
+    if (noteCut) {
+      const last = lines[lines.length - 1], bottom = num(last, "vertpos") + lineHeight(last) + 1, n = pageNotes + fns.length, s = pageFoot + sumOf(fns)
+      if (bottom > Math.min(base, bodyH - footArea(n, s)) && bottom <= Math.min(base, bodyH - footArea(n, s - noteCut.rest))) { fns[fns.length - 1] -= noteCut.rest; lineSplitNotes.add(noteCut.sub) }
+      else noteCut.rest = 0
+    }
     const fnSum = fns.reduce((a, b) => a + b, 0)
     const limFoot = bodyH - footArea(pageNotes + fns.length, pageFoot + fnSum)
-    const base = reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit
     const lim = Math.min(base, limFoot)
     // 쪽에서 갈리는 떠 있는 표의 칸 안 각주는 앵커 줄과 함께 세지 않는다 — 표를 행으로 가를 때 행이 놓인 쪽의 각주로 센다
     // (한컴 저장본: 칸 안 각주 6개인 7행 표의 빈 앵커 줄 53532 는 제자리)
@@ -444,6 +466,7 @@ function reflowBlockFlow(
     const limOwn = fnsOwn.length < fns.length ? Math.min(base, bodyH - footArea(pageNotes + fnsOwn.length, pageFoot + ownSum)) : lim
     // 줄마다 쪽 바닥 — 그 줄까지 참조된 각주만 이 쪽 각주 영역에 든다(쪽에 걸친 문단: 뒤 줄의 각주는 다음 쪽)
     const refs = bodyH > 0 && fns.length ? footNoteRefs(p) : []
+    if (noteCut?.rest && refs.length) refs[refs.length - 1][0] -= noteCut.rest
     // 이 문단의 표를 가르는 바닥과 각주
     const splitOn = tableNotes(p, refs), [limTbl, notesTbl] = splitOn(pageNotes, pageFoot, base)
     const only = bodyFlow && areaW === counter.bodyW ? soloTable(p, g) : undefined
@@ -805,6 +828,15 @@ function reflowBlockFlow(
       if (lastRefs.length && lineBottom(last) > bodyH - footArea(pageNotes + fns.length, pageFoot + fnSum)) {
         pageNotes += fns.length - lastRefs.length; pageFoot += fnSum - lastSum; carryNotes += lastRefs.length; carryFoot += lastSum
       } else { pageNotes += fns.length; pageFoot += fnSum }
+    }
+    // 가른 각주는 이 쪽 각주 영역을 바닥까지 채우고 넘친다: 뒤 문단은 다음 쪽이고, 넘친 몫(이 쪽에 안 드는 첫 줄부터 끝까지)은 그 쪽 각주 자리로 이어진다
+    // (위 excess 가 그 몫이 되게 이 쪽 각주 합을 맞춘다). 문단이 다음 쪽으로 갔으면 각주는 온 높이다
+    if (noteCut?.rest) {
+      const last = segsOf().pop(), room = bodyH - (last ? num(last, "vertpos") + lineHeight(last) : 0), full = fns[fns.length - 1] + noteCut.rest
+      const before = footArea(pageNotes, pageFoot - fns[fns.length - 1])
+      const over = noteCut.segs.find(sg => before + num(sg, "vertpos") + num(sg, "textheight", num(sg, "vertsize")) > room)
+      if (moved || !over) pageFoot += noteCut.rest
+      else pageFoot += room - before + full - num(over, "vertpos") - fns[fns.length - 1]
     }
     if (moved && !soloIn) {
       pageNotes += endNotes.n; pageFoot += endNotes.s; carryNotes += endNotes.left.length; carryFoot += sumOf(endNotes.left)
