@@ -372,8 +372,14 @@ function reflowBlockFlow(
       }
       prevReflowed = false
       if (lsa) {
-        // 저장 줄이 앞 줄보다 위면 새 쪽이라 앞 쪽 바닥의 띠는 지났다
+        // 저장 줄 문단에 앵커한 쪽 아래 붙임 위아래 배치 개체도 그 쪽 바닥을 올린다: 뒤에 다시 짜는 문단은 개체 위까지만 든다
+        // (rhwp issue8525 band_host_spacing_24 한컴 2020 PDF 2쪽: 줄이 저장된 둘째 문단의 쪽 아래 표 7593 위에 「채움 23」까지 들고 「채움 24」는 2쪽.
+        // 다시 짠 문단의 개체만 세어 24줄을 모두 1쪽에 두고 끝 줄이 표에 겹쳤다)
+        // 저장 줄이 앞 줄보다 위면 새 쪽이라 앞 쪽 개체 몫과 앞 쪽 바닥의 띠는 지났다
         const band = pendingBand(zones, bodyH), s0 = elements(lsa).find(e => ln(e) === "lineseg")
+        const reserveC = bodyFlow ? pageBottomReserve(p) : 0
+        if (bodyFlow && s0 && num(s0, "vertpos") < cursorBefore) pageLimit = bodyH
+        if (reserveC > 0) pageLimit = bodyH - reserveC
         if (bodyFlow && band && s0 && num(s0, "vertpos") < cursorBefore) zones.splice(zones.indexOf(band), 1)
         const bottom = cachedParagraphBottom(lsa, bodyFlow)
         if (Number.isFinite(bottom)) {

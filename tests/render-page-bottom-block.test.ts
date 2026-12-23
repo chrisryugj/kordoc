@@ -37,3 +37,30 @@ describe("render: 쪽 아래 붙임 개체를 품은 끝 문단의 저장 줄 0"
     assert.equal((await pages(28000)).n, 2)
   })
 })
+
+describe("render: 저장 줄 문단의 쪽 아래 붙임 개체 위에 다시 짜는 문단", () => {
+  /** k 번째 채움 문단의 글(한글만: 숫자는 다른 글꼴 조각으로 갈려 그려진다) */
+  const label = (k: number): string => `채움${String.fromCharCode(0xac00 + k * 28)}`
+  /** 줄이 저장된 첫 문단(쪽 아래 붙임 표의 앵커, withBlock) 뒤에 줄 캐시 없는 문단 n 개. 글이 놓인 쪽 */
+  async function fillers(n: number, withBlock: boolean): Promise<{ n: number; pageOf: (t: string) => number }> {
+    const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="20000" height="40000"><hp:margin header="0" footer="0" left="500" right="500" top="500" bottom="500"/></hp:pagePr></hp:secPr>` +
+      `${withBlock ? block : ""}<hp:t>처음</hp:t></hp:run><hp:linesegarray>${seg(0)}</hp:linesegarray></hp:p>` +
+      Array.from({ length: n }, (_, k) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${label(k)}</hp:t></hp:run></hp:p>`).join("") + `</hs:sec>`
+    const z = new JSZip()
+    z.file("Contents/header.xml", head); z.file("Contents/section0.xml", sec)
+    const r = await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))
+    return { n: r.pageSvgs.size, pageOf: t => [...r.pageSvgs].find(([, svg]) => new RegExp(`<text[^>]*>[^<]*${t}`).test(svg))?.[0] ?? 0 }
+  }
+  it("뒤 문단은 개체 위까지만 들고 나머지는 다음 쪽", async () => {
+    // rhwp issue8525 band_host_spacing_24 한컴 2020 PDF 2쪽(22·23 은 1쪽): 쪽 아래 표 위에 안 드는 끝 줄이 2쪽. 다시 짠 문단의 개체만 세어 모두 1쪽이었다
+    // 본문 39000 에 표 10000: 줄 20개(줄마다 1000 이상)는 표가 없으면 한 쪽에 들고, 표가 있으면 29000 위에 드는 줄까지만 1쪽
+    const free = await fillers(20, false)
+    assert.equal(free.n, 1)
+    const r = await fillers(20, true)
+    assert.equal(r.n, 2)
+    assert.equal(r.pageOf(label(0)), 1)
+    assert.equal(r.pageOf(label(19)), 2)
+    // 몇 줄뿐이면 그대로 한 쪽
+    assert.equal((await fillers(5, true)).n, 1)
+  })
+})
