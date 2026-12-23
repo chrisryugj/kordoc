@@ -399,53 +399,100 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
 }
 
 /**
- * 0 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000") → 칸 모양(0 자리와 글자). 0 과 구분 글자(줄표·빈칸·괄호·빗금,
- * 따옴표·역슬래시로 적은 글자)만 든 한 구역 서식만. 엑셀에 01023456789 를 치면 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면
- * 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음). 따옴표·이스케이프 밖 점은 소수점이다(0.000 서식의 1234).
+ * 자리 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000"·"0##-####-####") 한 구역 → 칸 모양(자리 0·#·? 와 글자). 자리와 구분 글자
+ * (줄표·빈칸·괄호·빗금, 따옴표·역슬래시로 적은 글자, 폭 맞춤 "_x" 는 빈칸, 채움 "*x" 는 없음)만 든 구역만. 엑셀에 01023456789 를 치면
+ * 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음).
+ * 따옴표·이스케이프 밖 점은 소수점이고 쉼표는 천 단위라 받지 않는다(0.000 서식의 1234). hash 가 false 면 # 자리가 든 구역도 받지 않는다.
+ * 자리 글자의 뜻은 ECMA-376 Part 1 §18.8.31: 0 은 숫자가 없으면 0, # 은 비움, ? 는 빈칸
  */
 export function digitPattern(code: string, hash = false): string | null {
   if (!code || code.includes(";")) return null
-  const literal = (s: string) => s.replace(/0/g, "\u0000").replace(/#/g, "\u0001") // 글자로 적은 0·# 은 자리가 아니다
+  const literal = (s: string) => s.replace(/0/g, "\u0000").replace(/#/g, "\u0001").replace(/\?/g, "\u0002") // 글자로 적은 0·#·? 는 자리가 아니다
   let out = ""
   let zeros = 0
   for (let i = 0; i < code.length; i++) {
     const c = code[i]
-    if (c === "0" || (hash && c === "#")) { out += c; zeros++ }
+    if (c === "0" || (hash && (c === "#" || c === "?"))) { out += c; zeros++ }
     else if (c === "\\" && i + 1 < code.length) out += literal(code[++i])
     else if (c === '"') {
       const end = code.indexOf('"', i + 1)
       if (end < 0) return null
       out += literal(code.slice(i + 1, end))
       i = end
-    } else if ("- ()/".includes(c)) out += c
+    } else if (hash && (c === "_" || c === "*") && i + 1 < code.length) { out += c === "_" ? " " : ""; i++ }
+    else if ("- ()/".includes(c)) out += c
     else return null
   }
   return zeros >= 4 ? out : null
 }
 
-/** 정수 값을 0 채움 모양에 채운다. 자리보다 길거나 정수가 아니면 null */
+/** 정수 값을 자리 채움 모양에 오른쪽부터 채운다. 자리보다 길거나 정수가 아니면 null */
 export function fillDigits(raw: string, pattern: string): string | null {
   if (!/^\d+$/.test(raw)) return null
-  const slots = (pattern.match(/[0#]/g) ?? []).length
+  const slots = (pattern.match(/[0#?]/g) ?? []).length
   if (raw.length > slots) return null
   let k = raw.length - slots
-  return pattern.replace(/[0#]/g, c => raw[k++] ?? (c === "0" ? "0" : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#")
+  return pattern.replace(/[0#?]/g, c => raw[k++] ?? (c === "0" ? "0" : c === "?" ? " " : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#").replace(/\u0002/g, "?")
+}
+
+/** 서식 코드를 따옴표·역슬래시 밖의 ";" 에서 구역으로 가른다 */
+function formatSections(code: string): string[] {
+  const out: string[] = []
+  let from = 0
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]
+    if (c === "\\") i++
+    else if (c === '"') { const end = code.indexOf('"', i + 1); if (end < 0) break; i = end }
+    else if (c === ";") { out.push(code.slice(from, i)); from = i + 1 }
+  }
+  out.push(code.slice(from))
+  return out
+}
+
+/** 구역 머리의 대괄호 표지: 조건("[<=9999999]")은 값 판정 함수로, 색("[Red]"·"[빨강]"·"[Color3]")과 언어("[$-412]")는 걷는다.
+ *  경과 시간("[h]")·통화 기호("[$₩-412]")처럼 숫자 자리 서식이 아닌 표지면 null */
+function sectionHead(section: string): { test?: (v: number) => boolean; body: string } | null {
+  let body = section, test: ((v: number) => boolean) | undefined
+  for (let m; (m = /^\[([^\]]*)\]/.exec(body)); body = body.slice(m[0].length)) {
+    const cond = /^(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)$/.exec(m[1])
+    if (cond) {
+      const n = Number(cond[2]), op = cond[1]
+      test = v => (op === "<" ? v < n : op === "<=" ? v <= n : op === ">" ? v > n : op === ">=" ? v >= n : op === "=" ? v === n : v !== n)
+    } else if (!/^\$-[0-9A-Fa-f]+$/.test(m[1]) && (/^[hms]+$/i.test(m[1]) || !/^(?:[A-Za-z]+|[가-힣]+)\s?\d*$/.test(m[1]))) return null
+  }
+  return { test, body }
 }
 
 /**
- * 엑셀 "전화번호" 기본 서식 "[<=9999999]###-####;(0##) ###-####" 처럼 값의 크기로 두 구역을 고르는 서식까지 값 → 칸 글(못 채우면 null).
- * 이 서식은 # 자리가 있다: 숫자가 모자라면 자리를 비우고, 그래서 줄표로 시작하게 되는 짧은 값은 음수로 읽히니 원시값으로 둔다
+ * 자리 채움 숫자 서식 → 값을 칸 글로 바꾸는 함수(못 채우면 null 을 돌려 원시값을 쓴다). 엑셀이 구역을 고르는 규칙(ECMA-376 Part 1 §18.8.31)대로:
+ * 조건이 있으면("[<=9999999]###-####;(0##) ###-####") 조건이 맞는 첫 구역, 맞는 것이 없으면 조건 없는 다음 구역. 조건이 없으면 양수는
+ * 첫 구역, 0 은 셋째 구역(없으면 첫 구역). 값은 음이 아닌 정수만 받으므로 음수 구역은 쓰이지 않는다.
+ * # 자리가 든 구역("0##-####-####")은 숫자가 모자라면 자리를 비운다. 그래서 줄표·빗금으로 시작하게 되는 짧은 값은 음수·분수로 읽히니 원시값으로 둔다.
+ * 종전엔 한 구역 서식에서 # 자리를 받지 않아 "0##-####-####" 칸의 01012345678 이 1012345678 로 나왔다
  */
 export type DigitFormat = (raw: string) => string | null
 export function digitFormat(code: string): DigitFormat | null {
-  const two = /^\[<(=?)(\d+)\]([^;]+);([^;]+)$/.exec(code)
-  const low = digitPattern(two ? two[3] : code, !!two), high = two && digitPattern(two[4], true)
-  if (!low || (two && !high)) return null
-  if (!two || !high) return raw => fillDigits(raw, low)
-  const limit = Number(two[2]) + (two[1] ? 1 : 0)
+  const heads = formatSections(code).map(sectionHead)
+  if (heads.length > 4 || heads.some(h => !h)) return null
+  const sections = (heads as Array<NonNullable<typeof heads[number]>>).map(h => ({ test: h.test, pattern: digitPattern(h.body, true) }))
+  const conditional = sections.some(s => s.test)
+  // 조건 구역은 앞의 한두 구역에만 온다. 그 밖의 꼴(조건 없는 구역 뒤의 조건)은 엑셀이 암묵 조건을 넣어 읽으므로 받지 않는다
+  if (conditional && (!sections[0].test || sections.length > 3 || sections.slice(1).some((s, i) => s.test && !sections[i].test))) return null
+  const pick = (v: number): string | null | undefined => {
+    if (conditional) return (sections.find(s => s.test?.(v)) ?? sections.find(s => !s.test))?.pattern
+    return (v === 0 && sections.length >= 3 ? sections[2] : sections[0]).pattern
+  }
+  // 값이 갈 구역 가운데 채울 수 있는 것이 하나도 없으면 숫자 자리 서식이 아니다
+  if (!sections.some((s, i) => s.pattern && (conditional || i === 0 || i === 2))) return null
+  if (!conditional && !sections[0].pattern) return null
   return raw => {
-    const text = fillDigits(raw, Number(raw) < limit ? low : high)?.trim()
-    return text && !/^[-/]/.test(text) ? text : null
+    if (!/^\d+$/.test(raw)) return null
+    const pattern = pick(Number(raw))
+    if (!pattern) return null
+    const text = fillDigits(raw, pattern)
+    if (text === null || !/[#?]/.test(pattern)) return text
+    const shown = text.trim()
+    return shown && !/^[-/]/.test(shown) ? shown : null
   }
 }
 

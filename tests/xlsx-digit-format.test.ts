@@ -54,4 +54,39 @@ describe("XLSX 0 채움 숫자 서식", () => {
     assert.ok(!redactMarkdown("휴대전화 (010) 2345-6789").text.includes("2345"))
     assert.equal(digitFormat("[<=100]#,##0;0"), null)
   })
+  it("0 과 # 이 섞인 한 구역 서식(0##-####-####)도 엑셀처럼 오른쪽부터 채운다", async () => {
+    // 종전엔 한 구역 서식의 # 자리를 받지 않아 원시값 1012345678 이 그대로 나왔다
+    assert.equal(digitFormat("0##-####-####")!("1012345678"), "010-1234-5678")
+    assert.equal(digitFormat("0##\\-####\\-####")!("212345678"), "02-1234-5678")
+    assert.equal(digitFormat('0##"-"###"-"####')!("316001234"), "031-600-1234")
+    assert.equal(digitFormat("(0##) ####-####")!("1012345678"), "(010) 1234-5678")
+    // # 자리만 있어 줄표로 시작하게 되는 짧은 값, 자리보다 긴 값은 원시값으로
+    assert.equal(digitFormat("###-####")!("4501234"), "450-1234")
+    assert.equal(digitFormat("###-####")!("123"), null)
+    assert.equal(digitFormat("0##-####-####")!("123456789012"), null)
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0##-####-####"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>`
+    const r = await parseXlsx(await xlsx(`<sheetData><row r="1"><c r="A1" s="1"><v>1012345678</v></c><c r="B1"><v>1012345678</v></c></row></sheetData>`, styles))
+    assert.equal(r.success, true)
+    if (r.success) assert.deepEqual(r.blocks.find(b => b.type === "table")?.table?.cells[0].map(c => c.text), ["010-1234-5678", "1012345678"])
+  })
+
+  it("구역 고르기: 조건 없는 여러 구역은 양수가 첫 구역·0 이 셋째 구역, 조건은 맞는 첫 구역 (ECMA-376 §18.8.31)", () => {
+    const read = (code: string, ...values: string[]) => values.map(v => digitFormat(code)?.(v) ?? null)
+    // 글 구역(@)·음수 구역이 붙어도 양수는 첫 구역
+    assert.deepEqual(read("000-0000-0000;@", "1012345678"), ["010-1234-5678"])
+    assert.deepEqual(read('000000-0000000;-000000-0000000;"-";@', "101231234567", "0"), ["010123-1234567", null])
+    // 색·언어 표지는 걷는다
+    assert.deepEqual(read("[$-412]0##-####-####", "1012345678"), ["010-1234-5678"])
+    assert.deepEqual(read("[Blue]000-0000-0000", "1012345678"), ["010-1234-5678"])
+    // 조건 둘: 맞는 첫 구역, 없으면 조건 없는 구역
+    const three = "[<=9999999]###-####;[<=9999999999]0##-###-####;0##-####-####"
+    assert.deepEqual(read(three, "4501234", "212345678", "1012345678", "10123456789"), ["450-1234", "021-234-5678", "101-234-5678", "101-2345-6789"])
+    // 따옴표 글과 폭 맞춤(_x)·자리 ?
+    assert.deepEqual(read('"T."0##-####-####', "1012345678"), ["T.010-1234-5678"])
+    assert.deepEqual(read("0##-####-####_)", "1012345678"), ["010-1234-5678"])
+    assert.equal(digitFormat("??0-0000")!("1234"), "0-1234")
+    // 날짜·경과 시간·천 단위·소수 서식은 자리 채움이 아니다
+    for (const code of ["[h]:mm:ss", "#,##0", "0.00", "yyyy-mm-dd", "[$₩-412]#,##0", "General"]) assert.equal(digitFormat(code), null, code)
+  })
 })
