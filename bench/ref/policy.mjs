@@ -42,7 +42,7 @@ export const WHITELIST = [
   { id: "compose-text", desc: "글자 겹치기(hp:compose)는 한컴이 composeText 속성의 글을 겹쳐 그린다 — 참조가 속성으로 글을 재구성하고, 둘러싼 도형(원·사각형 …) 안 1~2자리 숫자는 원 숫자로(파서와 같은 표면). PDF 커버리지 합의에서는 글 순서로 떨어진 짝 없는 일의 자리 번호 조각을 자리표시로 뺀다(pdf-consensus)" },
   { id: "note-presence-host", desc: "fnPresence 모수 = 비어 있지 않은 주석을 가진 문단 수 — 파서는 한 문단의 주석을 '(주: 1) …; 2) …)' 하나로 담는다(IRBlock.footnoteText 단일 문자열, HWP5 동일). 주석 글 자체는 recall(주석 유닛)이 채점" },
   { id: "page-text-parts", desc: "머리말·꼬리말은 조각(문단 글·표 셀·글상자, 문서 순서) 단위로 이어 찾는다 — 파서가 머리말 표를 ' / '·줄바꿈으로 평탄화. 전 머리말을 1회씩 소비한 뒤 재등장만 위반. 본문 문자 6자 미만은 문서 첫머리(머리말)·끝(꼬리말) 구간에서만 소비" },
-  { id: "clickhere-placeholder", desc: "미기입 누름틀(CLICK_HERE·dirty≠1)의 값 자리 글이 안내문(Direction) 그대로면 한컴이 화면에만 흐리게 보이고 인쇄하지 않는다 — 파서는 IR 글에 placeholder span 으로 표시하고 마크다운에서 뺀다, 참조도 모수 제외(표 채점은 placeholder span 을 뺀 칸 글). rhwp form-01·form-02·issue1893 (v4.14.3)" },
+  { id: "clickhere-placeholder", desc: "미기입 누름틀(CLICK_HERE·dirty≠1)의 값 자리 글이 안내문(Direction) 그대로면 한컴이 화면에만 흐리게 보이고 인쇄하지 않는다 — 파서는 IR 글에 placeholder span 으로 표시하고 마크다운에서 뺀다, 참조도 모수 제외(표 채점은 placeholder span 을 뺀 칸 글). rhwp form-01·form-02·issue1893 (v4.14.3). 명령이 'Clickhere:' 로 시작하지 않는 옛 꼴 '안내문;메모;' 도 같다: 검찰사건사무규칙 별지·rhwp issue1893 한컴 PDF 에 안내문이 없다" },
   { id: "autonum-forms", desc: "자동번호 phantom 관용·셀 장식 관용에 한컴 번호 서식 전 계열 — 자모(ㄱ.)·괄호형((1)·(가))·로마자(I.) 추가, OUTLINE(개요) 문단도 자동부호 문단 (한컴 2020 PDF '1. 3. 단계별…')" },
   // v4.17.0 채점 기준 변경 — 정답 표 = 원본 한글 문서에서 눈에 보이는 표 (ref/visible-tables.mjs 정의, 파서와 독립 구현)
   { id: "visible-tables", desc: "표 채점 정답은 hp:tbl 이 아니라 보이는 표 — 칸 테두리(borderFill)가 그리는 행 띠만 표, 선이 안 보이는 틀 행은 글(칸 글은 재현율 유닛 그대로, 표 번호 없음). 보이는 변 밖 빈 들여쓰기 칸은 버리고 유령 격자선은 접는다. 칸 안 틀 표에서 풀린 글은 부모 칸 글. 법령 별표 272건 중 103건이 본문 전체를 틀 표에 담는다" },

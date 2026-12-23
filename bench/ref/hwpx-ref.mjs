@@ -154,7 +154,8 @@ function bump(counters, tag) {
 }
 
 /** 미기입 누름틀의 안내문 — CLICK_HERE·dirty≠1 일 때만 (whitelist: clickhere-placeholder, 파서와 독립 구현).
- *  stringParam Direction, 없으면 Command 의 "Direction:wstring:<N>:" 뒤 N자 */
+ *  stringParam Direction, 없으면 Command 의 "Direction:wstring:<N>:" 뒤 N자. "Clickhere:" 로 시작하지 않는 Command 는 전자결재·경찰 서식의
+ *  옛 꼴 "안내문;메모;" 다: 첫 ";" 앞까지고, 안내문 안의 ";" 는 "\;" 로 적혀 있다 */
 function clickHereGuide(fb) {
   if ((fb.attrs?.type ?? "").toUpperCase() !== "CLICK_HERE" || fb.attrs?.dirty === "1") return undefined
   let fromCommand
@@ -167,6 +168,11 @@ function clickHereGuide(fb) {
       if (c.attrs?.name === "Command") {
         const m = /Direction:wstring:(\d+):/.exec(t)
         if (m) fromCommand = t.slice(m.index + m[0].length, m.index + m[0].length + Number(m[1])) || undefined
+        else if (!/^clickhere:/i.test(t)) {
+          let end = 0
+          while (end < t.length && t[end] !== ";") end += t[end] === "\\" ? 2 : 1
+          if (end < t.length) fromCommand = t.slice(0, end).replaceAll("\\;", ";") || undefined
+        }
       }
     }
   }
