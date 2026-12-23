@@ -45,13 +45,30 @@ test("DOCX 문단 안 mc:AlternateContent 2,000겹 안 실행 글·수식도 제
   assert.ok((r.markdown ?? "").includes("본안쪽$z$끝"), r.markdown)
 })
 
-test("DOCX 표 칸 지움 표시(w:cellDel)가 있는 칸은 빼고 넣은 칸(w:cellIns)은 둔다", async () => {
+test("DOCX 표 칸 지움 표시(w:cellDel)가 있는 칸은 빼고 넣은 칸(w:cellIns)은 제 열에 둔다", async () => {
+  const del = '<w:cellDel w:id="1" w:author="x"/>', span = (n: number) => `<w:gridSpan w:val="${n}"/>`
   const tc = (t: string, pr = "") => `<w:tc>${pr ? `<w:tcPr>${pr}</w:tcPr>` : ""}<w:p>${R(t)}</w:p></w:tc>`
-  const r = await parse(await docx(`<w:tbl><w:tr>${tc("A")}${tc("지운칸", '<w:cellDel w:id="1" w:author="x"/>')}${tc("넣은칸", '<w:cellIns w:id="2" w:author="x"/>')}</w:tr><w:tr>${tc("B")}${tc("C")}</w:tr></w:tbl>`))
-  const table = r.blocks?.find(b => b.type === "table")?.table
-  assert.ok(table, r.markdown)
-  assert.deepEqual(table.cells.map(row => row.map(c => c.text)), [["A", "넣은칸"], ["B", "C"]])
-  assert.ok(!(r.markdown ?? "").includes("지운칸"), r.markdown)
+  const grid = async (...rows: string[][]) => {
+    const r = await parse(await docx(`<w:tbl>${rows.map(cells => `<w:tr>${cells.join("")}</w:tr>`).join("")}</w:tbl>`))
+    const table = r.blocks?.find(b => b.type === "table")?.table
+    assert.ok(table, r.markdown)
+    assert.ok(!(r.markdown ?? "").includes("지운칸"), r.markdown)
+    return table.cells.map(row => row.map(c => c.colSpan > 1 ? `${c.text}×${c.colSpan}` : c.text))
+  }
+  const head = ["가", "나", "다", "라"].map(t => tc(t)), gone = tc("지운칸", del)
+  // 지운 칸의 열은 바로 앞 칸이 차지하고 뒤 칸은 제 열에 남는다. 이어진 지운 칸과 너비가 있는 지운 칸도 같다
+  assert.deepEqual(await grid(head.slice(0, 3), [tc("A"), gone, tc("넣은칸", '<w:cellIns w:id="2" w:author="x"/>')]), [["가", "나", "다"], ["A×2", "", "넣은칸"]])
+  assert.deepEqual(await grid(head, [tc("A"), gone, gone, tc("B")]), [["가", "나", "다", "라"], ["A×3", "", "", "B"]])
+  assert.deepEqual(await grid(head, [tc("A"), tc("지운칸", span(2) + del), tc("B")]), [["가", "나", "다", "라"], ["A×3", "", "", "B"]])
+  // 행 맨 앞이면 빈자리다
+  assert.deepEqual(await grid(head.slice(0, 3), [gone, tc("B"), tc("C")]), [["가", "나", "다"], ["", "B", "C"]])
+  // 지운 세로 병합 칸과 아래 이어진 칸
+  assert.deepEqual(await grid(head.slice(0, 3), [tc("A"), tc("지운칸", '<w:vMerge w:val="restart"/>' + del), tc("C")], [tc("D"), tc("", "<w:vMerge/>" + del), tc("F")]), [["가", "나", "다"], ["A×2", "", "C"], ["D×2", "", "F"]])
+  // 모든 행에서 지운 열은 열째 없다(앞·가운데·뒤)
+  for (const at of [0, 1, 2]) {
+    const rows = [["가", "나"], ["1", "2"]].map(row => { const cells = row.map(t => tc(t)); cells.splice(at, 0, gone); return cells })
+    assert.deepEqual(await grid(...rows), [["가", "나"], ["1", "2"]], `지운 열 ${at}`)
+  }
 })
 
 test("DOCX 글상자 안 글상자 50겹: 층마다 글이 한 번씩 나온다", async () => {
