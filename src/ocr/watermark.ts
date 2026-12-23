@@ -48,7 +48,7 @@ export class WatermarkFilter {
     // 색지는 반복 사선만 검사하고 다음 쪽의 반복 근거로 쓰지 않는다.
     const paleOnly = large || cast
     // 짙은 회색 문구를 밝히면 내장 OCR이 맞게 읽은 글자도 달라져 그 경로는 원본을 유지한다.
-    if (count < 24) return builtin || paleOnly ? data : darkDiagonal(data, width, height, step, copy)
+    if (count < 24) return builtin || paleOnly ? data : darkDiagonal(data, width, height, step, copy, art)
     // 유색 막 때문에 음영 상한을 넘은 경우에도 나머지 음영은 14%를 넘을 수 없다.
     // 내장 OCR에서만 짧은 변 기준 6% 이내의 유색 격자를 검사하고 쪽 간 근거로 쓰지 않는다.
     const shadeLimit = n * 0.14
@@ -249,7 +249,7 @@ export class WatermarkFilter {
       }
     }
     // 옅은 성분을 보존한 경우에도 이전에 검사하지 않던 짙은 사선을 새로 지우지 않는다.
-    if (!result) return builtin || keptShade ? data : darkDiagonal(data, width, height, step, copy)
+    if (!result) return builtin || keptShade ? data : darkDiagonal(data, width, height, step, copy, art)
     // 이웃 격자에서 번진 보정만 되돌린다. 채움과 농도가 다른 문구는 표 안에서도 보정한다.
     if (fills) for (const [x0, y0, x1, y1, tone] of fills) {
       for (let y = y0; y < y1; y++) {

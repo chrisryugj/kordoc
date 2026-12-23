@@ -133,7 +133,8 @@ it("스캔 위의 짧은 금액과 OCR 글자 수를 비교할 때 첫 줄의 �
   assert.equal(calls, 6)
   const more = await parse(pdf, { ocr: async () => "CONFIDENTIAL\n7002 USD received", ocrWatermark: true })
   assert.ok(more.success && more.pageQuality?.[0].ocrApplied)
-  assert.ok(more.markdown.includes("7002 USD received"))
+  assert.deepEqual(more.blocks.filter(b => b.type === "paragraph").map(b => b.text), ["CONFIDENTIAL", "7002 USD received"])
+  assert.equal(more.markdown.match(/CONFIDENTIAL/g)?.length, 1)
 })
 
 it("스캔 쪽을 읽지 못하면 워터마크와 원본 그림을 남기고 OCR 적용으로 세지 않는다", async t => {
@@ -170,11 +171,11 @@ it("스캔의 원점·회전과 1pt 이내의 여백은 허용하고 잘린 그�
     const pdf = onePagePdf(`q ${prefix}\n${scan}${header}${mark("DRAFT")}Q`, jpeg, 120, 170, box)
     const r = await parse(pdf, { ocr: async () => body, ocrWatermark: true })
     assert.ok(r.success && r.pageQuality?.[0].ocrApplied, prefix)
-    assert.deepEqual(r.blocks.filter(b => b.type === "paragraph").map(b => b.text), full ? [body] : ["DRAFT", body], prefix)
+    assert.deepEqual(r.blocks.filter(b => b.type === "paragraph").map(b => b.text), full ? ["DRAFT", "Complete text from the image."] : ["DRAFT", body], prefix)
   }
 })
 
-it("워터마크 보정을 켜면 스캔 첫 줄과 같은 문구는 다시 붙이지 않고 나머지 글은 보존한다", async t => {
+it("보정 여부와 관계없이 스캔 첫 줄의 표식만 독립 문단으로 남긴다", async t => {
   const jpeg = await chartJpeg(120, 170)
   if (!jpeg) { t.skip("sharp 미설치"); return }
   const pdf = taggedScan(jpeg, "$<sub>")
@@ -184,8 +185,8 @@ it("워터마크 보정을 켜면 스캔 첫 줄과 같은 문구는 다시 붙�
   const on = await parse(pdf, { ocr, images: false, ocrWatermark: true })
   assert.ok(off.success && on.success)
   assert.equal(off.blocks[0].text, label)
-  assert.deepEqual(on.blocks, off.blocks.slice(1))
-  assert.equal(on.blocks[0].text, `${label}\r\n${label} bulletin\n${label}\nBody`)
+  assert.deepEqual(on.blocks, off.blocks)
+  assert.equal(on.blocks[1].text, `${label} bulletin\n${label}\nBody`)
   assert.equal(on.images, undefined)
   assert.equal(on.pages?.[0].markdown, on.markdown)
 })
@@ -198,7 +199,7 @@ it("스캔의 OCR 첫 줄을 링크 없는 문구와 비교하고 한 번만 링
   const pdf = onePagePdf(scan + mark("DRAFT"), jpeg, 120, 170, box)
   const doc = await parse(pdf, { ocrWatermark: true, ocr: async () => "DRAFT\r\nScanned body." })
   assert.ok(doc.success && doc.pageQuality?.[0].ocrApplied)
-  assert.deepEqual(doc.blocks.filter(b => b.type === "paragraph").map(b => b.text), [`[DRAFT](${url})\r\nScanned body.`])
+  assert.deepEqual(doc.blocks.filter(b => b.type === "paragraph").map(b => b.text), [`[DRAFT](${url})`, "Scanned body."])
   const empty = await parse(pdf, { ocrWatermark: true, ocr: async () => "DRAFT" })
   assert.ok(empty.success && !empty.pageQuality?.[0].ocrApplied)
   assert.equal(empty.markdown, `[DRAFT](${url})\n\n![image](image_001.png)`)

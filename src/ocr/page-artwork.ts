@@ -196,6 +196,20 @@ export class PageArtwork {
     }
   }
 
+  /** 짙은 사선은 여러 획을 한꺼번에 보정하므로 삽화 안의 화소만 따로 보호한다. */
+  keepFigures(data: Uint8Array, result: Uint8Array, width: number, height: number): void {
+    const sx = width / this.width, sy = height / this.height
+    for (const r of this.images) {
+      const x0 = Math.max(0, Math.floor(r.x1 * sx)), x1 = Math.min(width, Math.ceil(r.x2 * sx))
+      const y0 = Math.max(0, Math.floor((this.height - r.y2) * sy)), y1 = Math.min(height, Math.ceil((this.height - r.y1) * sy))
+      if (x0 >= x1) continue
+      for (let y = y0; y < y1; y++) {
+        const start = (y * width + x0) * 4
+        result.set(data.subarray(start, (y * width + x1) * 4), start)
+      }
+    }
+  }
+
   /** PDF 좌하단 기준 좌표를 격자로 옮긴다. 한 칸의 번짐만 허용해 삽화를 벗어나는 획은 계속 처리한다. */
   project(width: number, height: number, step: number, tones: Uint8Array, colors: Uint8Array, tolerance: number) {
     const cols = Math.floor(width / step), rows = Math.floor(height / step)
