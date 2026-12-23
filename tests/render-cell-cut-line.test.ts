@@ -63,6 +63,22 @@ describe("render: 셀 나눔선", () => {
     // 머리 행의 위 변과 아래 변은 두 쪽 모두 제 테두리, 그 아래 칸은 시작한 쪽에만 위 변이 있다
     assert.deepEqual([got[0], got[1][0], got[1][2]], [[[blue], [], [EDGE, blue]], [blue], [blue]])
   })
+  it("되풀이한 머리 행 바로 아래는 머리 행의 선만 긋는다. 머리 행이 처음 놓인 쪽에서는 아래 칸의 위 변도 긋는다", async () => {
+    // 한컴 PDF: 두 선이 다른 2,406칸(새 행 1,252·이어진 칸 1,154). 표본 1342000 의 겹줄 머리 행 아래에 칸 선이 하나 더 있었다
+    const top = cell(0, 0, 1, 1, 'header="1"').replace(`borderFillIDRef="${CELL}"`, `borderFillIDRef="${HEAD}"`), blue = EDGE.replace("#000000", "#0000FF")
+    const cutRow = [cell(0, 1, 1, 9)], newRow = [cell(0, 1, 1, 4).replace('height="1000"', 'height="6500"'), cell(0, 2, 1, 2)]
+    for (const own of [OFF, BLANK, LINE]) for (const rows of [cutRow, newRow]) {
+      const got = await cuts(table(own, [top, ...rows], 1, 'repeatHeader="1"'))
+      assert.equal(got.length, 2)
+      assert.deepEqual([got[0][2], got[1][0], got[1][2]], [[EDGE, blue], [blue], [blue]], `${own} ${rows.length}`)
+    }
+    // 머리 행이 둘이면 사이 선은 그대로 두고 둘째 행 바로 아래만
+    const two = [top, top.replace('rowAddr="0"', 'rowAddr="1"'), cell(0, 2, 1, 8)]
+    for (const own of [OFF, BLANK]) assert.deepEqual((await cuts(table(own, two, 1, 'repeatHeader="1"')))[1], [[blue], [EDGE], [blue, blue]], `${own}`)
+    // 그 아래 행부터는 두 칸의 선을 모두 긋는다
+    const last = cell(0, 3, 1, 1).replace(`borderFillIDRef="${CELL}"`, `borderFillIDRef="${HEAD}"`)
+    assert.deepEqual((await cuts(table(OFF, [top, ...newRow, last], 1, 'repeatHeader="1"')))[1], [[blue], [blue], [EDGE, blue, blue]])
+  })
   it("표 안의 표는 제 표 서식을 따른다", async () => {
     const nest = (outer: number, inner: number): string => table(outer, [cell(0, 0, 1, 0, "", p(table(inner, [cell(0, 0, 1, 7)]), 0))])
     // 둘째 쪽 맨 위는 바깥 칸과 안쪽 칸의 자른 자리다

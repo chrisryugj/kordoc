@@ -95,6 +95,10 @@ export function drawTableLines(tbl: Element, frames: CellFrame[], ctx: Ctx): voi
     const [from, to] = span.get(c) ?? [part, part]
     span.set(c, [Math.min(from, part), Math.max(to, part)])
   }
+  /** 되풀이한 머리 행이 끝나는 자리. 그 바로 아래 칸은 위 변도 나눔선도 긋지 않는다
+   *  (한컴 PDF: 머리 행의 아래 변과 선이 다른 2,428칸 가운데 2,406칸이 머리 행의 선만, 나머지는 다른 선과 겹쳐 가리지 못했다) */
+  const headEnd = new Map<number, number>()
+  for (const { part, head, y, h } of frames) if (head) headEnd.set(part, Math.max(headEnd.get(part) ?? 0, y + h))
   for (const f of frames) {
     const bf = f.c.bfId != null ? ctx.styles.borderFill.get(f.c.bfId) : undefined
     if (!bf) continue
@@ -103,7 +107,7 @@ export function drawTableLines(tbl: Element, frames: CellFrame[], ctx: Ctx): voi
     let lines = pages.get(f.page)
     if (!lines) pages.set(f.page, lines = new EdgeLines())
     const [from, to] = span.get(f.c) ?? [f.part, f.part]
-    addBoxEdges(lines, from === to ? bf : { ...bf, top: f.part > from ? cut ?? undefined : bf.top, bottom: f.part < to ? cut ?? undefined : bf.bottom }, f)
+    addBoxEdges(lines, from === to ? bf : { ...bf, top: f.part > from ? cut ?? undefined : bf.top, bottom: f.part < to ? cut ?? undefined : bf.bottom }, f, Math.abs(f.y - (headEnd.get(f.part) ?? Infinity)) > 1)
   }
   for (const [page, lines] of pages) { ctx.page = page; for (const s of lines.lines()) emit(ctx, s) }
   for (const z of zoneFrames(tbl, frames, ctx)) {
