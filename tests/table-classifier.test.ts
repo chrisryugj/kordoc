@@ -99,3 +99,30 @@ describe("table classifier — uncertain", () => {
     assert.notEqual(s.kind, "semantic-table", JSON.stringify(s))
   })
 })
+
+/** sheet(500) 의 분류 결과: 고치기 전 분류기가 낸 값 그대로 */
+const EXPECT_500: TableClassificationSummary = { kind: "semantic-table", confidence: 0.82, semanticScore: 0.83, nonTabularScore: 0, reasons: ["grid-regularity", "high-active-density", "column-type-consistency"] }
+
+describe("table classifier — 큰 표", () => {
+  /** 행 수 n 의 8열 명단 꼴 표: 빈 행·긴 글·숫자·날짜가 섞인다 */
+  const sheet = (n: number): IRTable => tbl([
+    ["번호", "성명", "부서", "입사일", "금액", "비고", "주소", "연락처"],
+    ...Array.from({ length: n }, (_, i) => (i % 97 === 5 ? ["", "", "", "", "", "", "", ""]
+      : [String(i + 1), `이름${i}`, i % 3 ? "총무과" : "", `2026-01-${String(i % 28 + 1).padStart(2, "0")}`, `${i * 1000}`, i % 5 ? "" : "해당 없음에 대한 긴 설명 글입니다", `가온시 한빛로 ${i}`, "02-000-0000"])),
+  ])
+  it("반복 행 서명은 행마다 앵커 전체를 다시 거르지 않는다 (8배 크기에 시간 32배 미만)", () => {
+    // 종전엔 행 수 × 칸 수로 5만 행 × 8열 시트의 extractTables 가 36초였다(parse 는 2.3초)
+    const time = (t: IRTable): number => {
+      let best = Infinity
+      for (let k = 0; k < 3; k++) { const t0 = performance.now(); classifyTable(t); best = Math.min(best, performance.now() - t0) }
+      return best
+    }
+    const small = sheet(3000), big = sheet(24000)
+    time(small)
+    const a = time(small), b = time(big)
+    assert.ok(b < a * 32, `3,000행 ${a.toFixed(1)}ms, 24,000행 ${b.toFixed(1)}ms`)
+  })
+  it("큰 표의 분류 결과는 종전과 같다", () => {
+    assert.deepEqual(classifyTable(sheet(500)), EXPECT_500)
+  })
+})

@@ -89,9 +89,12 @@ export function classifyTable(table: IRTable, ctx: ClassifyContext = {}): TableC
   if (table.rows >= 3) {
     const sigs = new Map<string, number>()
     let n = 0
+    // 본문 행마다의 내용 있는 앵커를 한 번에 묶는다(A 는 행·열 차례). 행마다 A 전체를 거르면 행 수 × 칸 수라 5만 행 × 8열 시트에 34초였다
+    const byRow = new Map<number, Anchor[]>()
+    for (const a of A) if (a.r > 0 && a.type !== "empty") (byRow.get(a.r) ?? byRow.set(a.r, []).get(a.r)!).push(a)
     for (let r = 1; r < table.rows; r++) {
-      const rowA = A.filter(a => a.r === r && a.type !== "empty")
-      if (!rowA.length) continue
+      const rowA = byRow.get(r)
+      if (!rowA) continue
       const sig = rowA.map(a => `${a.c}:${a.type === "long" ? "short" : a.type}`).join("|")
       sigs.set(sig, (sigs.get(sig) ?? 0) + 1); n++
     }
