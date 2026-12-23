@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.7] - 2026-12-23
+
+### Added
+
+- `parse`(스캔 PDF·이미지): 스캔에 합성된 워터마크를 OCR 입력에서만 옅게 하는 선택 옵션 `ocrWatermark`(CLI `--ocr-watermark`). 실험적이며 기본은 꺼짐이다. 공문서 14쪽을 스캔처럼 만들어 문구를 합성했을 때 글자 일치율(F1)이 회색 사선 문구에서 0.879 → 0.895, 붉은 사선 문구에서 0.878 → 0.919 로 올랐다. 문구가 없는 스캔은 0.921 로 그대로고, 작은 문구를 여러 번 찍은 스캔은 나아지지 않았다(0.822 → 0.821) (#426, #427, @LimePencil)
+- `pageImages: "watermark-reduced"`(CLI `--page-images watermark-reduced`): 워터마크를 옅게 한 쪽 그림을 PNG 로 낸다. OCR 을 꺼도 되고, 원본 그림과 기존 `"png"`·`"webp"` 출력은 그대로다. 연한 글씨나 도안도 옅어질 수 있다 (#426, #427, @LimePencil)
+- Python·Java SDK 소스: 위 두 옵션(`ocr_watermark`·`ocrWatermark`, `page_images`·`pageImages`). PyPI 의 0.2.1 에는 아직 없다 (#427, @LimePencil)
+
+### Changed
+
+- `parse`(PDF): 글자로 찍힌 워터마크를 본문과 표에서 떼어 그 쪽의 첫 문단으로 낸다. OCR 을 꺼도 같다. 종전에는 문구가 표의 행을 둘로 나누거나 문장 가운데 들어가고 제목으로 잡혔다. 실제 공문서 PDF 150건의 모든 쪽에 사선 문구를 넣고 넣지 않은 PDF 와 비교하면, 문구 말고는 결과가 같은 문서가 반투명 문구 67 → 149건, `/Artifact` 태그 문구 67 → 150건, 글 밑에 깔린 연회색 문구 67 → 143건이다. 표가 모두 그대로인 문서는 132 → 150·150·146건이다 (#425, @LimePencil)
+  - 떼는 것은 `/Watermark` 주석, `/Artifact` 에 `/Subtype /Watermark` 를 적은 글, 본문을 가로지르는 큰 반투명·연회색 사선 문구, 논문 여백의 arXiv 표시다. 진한 사선 제목과 링크가 걸린 문구는 그대로 둔다. 본문 줄이 적은 쪽(양식 등)에서는 문구가 종전처럼 남을 수 있다
+  - 워터마크가 없는 문서는 그대로다. PDF 7,488건에서 마크다운과 블록이 바뀐 것은 0건이다
+  - 스캔 위에 문구만 글자로 찍힌 쪽을 OCR 로 읽으면 문구를 본문 앞에 따로 남긴다. 종전에는 OCR 결과로 바꾸면서 문구가 빠졌다
+  - 쪽 품질(`pageQuality`)의 글자 수에서 태그 문구, 스캔 위의 문구, arXiv 표시를 뺀다
+- `parse`(PDF): OCR 이 아무 글도 읽지 못한 쪽은 원래 내용을 두고, 그런 쪽뿐이면 `OCR_APPLIED` 경고를 내지 않는다. 종전에는 "0개 페이지에 OCR 적용" 이라고 알렸다 (#425, @LimePencil)
+
+### Fixed
+
+- `parse`(PDF): 본문 문단이 쪽마다 다음 쪽으로 이어지는 긴 문서에서 메모리와 시간이 쪽 수의 제곱으로 늘던 것. 1,500쪽 문서에서 최대 메모리가 2,474MB → 303MB, 시간이 5.2초 → 3.1초다. 3,000쪽 문서는 종전에 메모리 부족으로 프로세스가 죽었고, 이제 383MB·7.1초에 끝난다. 결과는 같다
+
 ## [4.26.6] - 2026-12-23
 
 ### Changed
