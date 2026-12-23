@@ -113,9 +113,10 @@ class EngineTest {
                 if (opt == null) continue;
                 Path doc = Support.fixtures().resolve(c.get("file").asText());
                 if (first == null) first = doc;
-                String ext = "webp".equals(opt.asText()) ? "webp" : "png";
+                String mode = opt.isTextual() ? opt.asText() : "png";
+                String ext = "webp".equals(mode) ? "webp" : "png";
                 ParseResult inline = client.parse(doc, Support.optionsOf(c.get("options")));
-                ParseResult files = client.parse(doc, ParseOptions.builder().ocr(false).fileImageTransport(assets).pageImages(ext).build());
+                ParseResult files = client.parse(doc, ParseOptions.builder().ocr(false).fileImageTransport(assets).pageImages(mode).build());
                 JsonNode raw = inline.raw().get("pageImages");
                 assertTrue(raw.size() > 0, c.get("name").asText());
                 assertEquals(raw.size(), inline.pageImages().size());

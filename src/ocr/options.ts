@@ -1,14 +1,21 @@
 /**
- * 내장 OCR 엔진 옵션(ocrLines·ocrLineCandidates·ocrChars·ocrDet·ocrDetLongSide·ocrRec·ocrRecDict·pageImages) 값 검증 — parse()·parse-worker 가 함께 쓴다.
+ * 내장 OCR 엔진 옵션 검증 — parse()·parse-worker 가 함께 쓴다.
  * 모델·다운로드 모듈을 끌어오지 않게 따로 둔다(OCR 을 안 쓰는 파싱도 이 검증은 지난다).
  */
 
 import { isAbsolute } from "path"
 import type { ParseOptions } from "../types.js"
 
+export const PAGE_IMAGE_MODES = ["png", "webp", "watermark-reduced"] as const
+
+export type OcrEngineOptions = Pick<ParseOptions,
+  "ocrWatermark" | "ocrLines" | "ocrLineCandidates" | "ocrChars" |
+  "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages">
+
 /** OCR 엔진 옵션 검증 — 잘못이면 사유 문자열(parse() 실패 결과·워커 INVALID_OPTIONS 가 그대로 쓴다), 맞으면 null */
-export function validateOcrOptions(o: Pick<ParseOptions, "ocrLines" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages" | "ocrLineCandidates" | "ocrChars"> | undefined): string | null {
+export function validateOcrOptions(o: OcrEngineOptions | undefined): string | null {
   if (!o) return null
+  if (o.ocrWatermark !== undefined && typeof o.ocrWatermark !== "boolean") return "ocrWatermark 는 true·false 입니다"
   // 후보 수 상한 5 — 빔 폭(ctc-beam.ts 32)과 함께 줄마다의 일을 묶는다
   const n = o.ocrLineCandidates
   if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 5)) return `ocrLineCandidates 는 0~5 정수입니다 (받은 값: ${JSON.stringify(n)})`
@@ -17,7 +24,9 @@ export function validateOcrOptions(o: Pick<ParseOptions, "ocrLines" | "ocrDet" |
   const ch = o.ocrChars
   if (ch !== undefined && typeof ch !== "boolean" && (typeof ch !== "number" || !Number.isInteger(ch) || ch < 0 || ch > 5)) return `ocrChars 는 true·false 또는 0~5 정수입니다 (받은 값: ${JSON.stringify(ch)})`
   if (ch && !o.ocrLines) return "ocrChars 는 ocrLines 와 함께 씁니다 (글자는 ocrLines 의 줄에 실립니다)"
-  if (o.pageImages !== undefined && typeof o.pageImages !== "boolean" && o.pageImages !== "png" && o.pageImages !== "webp") return `pageImages 는 true·false·"png"·"webp" 입니다 (받은 값: ${JSON.stringify(o.pageImages)})`
+  if (o.pageImages !== undefined && typeof o.pageImages !== "boolean" && !PAGE_IMAGE_MODES.includes(o.pageImages)) {
+    return `pageImages 는 true·false·"png"·"webp"·"watermark-reduced" 입니다 (받은 값: ${JSON.stringify(o.pageImages)})`
+  }
   if (o.ocrLines !== undefined && typeof o.ocrLines !== "boolean" && o.ocrLines !== "all") return `ocrLines 는 true·false·"all" 입니다 (받은 값: ${JSON.stringify(o.ocrLines)})`
   const det = o.ocrDet
   if (det !== undefined && det !== "mobile" && det !== "server" && det !== "medium") {

@@ -3,7 +3,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { inflateSync } from "node:zlib"
-import { bmpToPng, bmpToRgba, createImageInliner, inlineImagesIntoMarkdown, newPixelBudget } from "../src/image/transcode.js"
+import { bmpToPng, bmpToRgba, createImageInliner, encodeEditedPng, encodePng, inlineImagesIntoMarkdown, newPixelBudget } from "../src/image/transcode.js"
 
 /** 24bpp BI_RGB(bottom-up) BMP 합성 — pixelsTopDown 은 [r,g,b] 배열(행 우선, 0행=최상단) */
 function makeBmp24(width: number, height: number, pixelsTopDown: number[][]): Uint8Array {
@@ -51,6 +51,46 @@ function inflateIdat(png: Uint8Array): Buffer {
   }
   return inflateSync(Buffer.concat(parts))
 }
+
+describe("encodeEditedPng", () => {
+  it("행 사이 변화가 작은 보정본은 투명도까지 무손실로 압축하고 원본은 그대로 둔다", () => {
+    const width = 257, height = 259, stride = width * 4
+    const data = new Uint8Array(stride * height)
+    let seed = 1
+    for (let i = 0; i < data.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      data[i] = i < stride ? seed >>> 24 : data[i - stride] + (seed >>> 30) - 2
+    }
+    const original = data.slice()
+    const expected = data.slice()
+    expected[0] = expected[expected.length - 1] = 0
+    const png = encodeEditedPng(width, height, copy => {
+      const pixels = copy(data)
+      pixels[0] = pixels[pixels.length - 1] = 0
+      return pixels
+    })
+    const raw = inflateIdat(png)
+    assert.ok(png.length < encodePng(width, height, expected).length)
+    const restored = new Uint8Array(data.length)
+    for (let y = 0; y < height; y++) {
+      const p = y * (stride + 1)
+      assert.equal(raw[p], y === 0 ? 0 : 2)
+      for (let x = 0; x < stride; x++) {
+        restored[y * stride + x] = raw[p + 1 + x] + (y ? restored[(y - 1) * stride + x] : 0)
+      }
+    }
+    assert.deepEqual(restored, expected)
+    assert.deepEqual(data, original)
+    assert.deepEqual(encodeEditedPng(width, height, () => data), encodePng(width, height, data))
+  })
+
+  it("단색이나 한 줄짜리 보정본은 기존 PNG 결과와 같다", () => {
+    for (const [w, h] of [[256, 256], [9000, 1], [1, 1]]) {
+      const pixels = new Uint8Array(w * h * 4).fill(255)
+      assert.deepEqual(encodeEditedPng(w, h, copy => copy(pixels)), encodePng(w, h, pixels))
+    }
+  })
+})
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 

@@ -100,9 +100,18 @@ export function occludedTextItems(items: PdfTextItem[], fnArray: ArrayLike<numbe
     if (!t) continue
     // 아이템 글이 연산자 글과 이 지점까지 어긋나면 이후는 짚을 수 없다
     if (drawn.slice(start, pos) !== t) break
-    const [a, b, , , e, f] = it.transform
+    const [a, b, c, d, e, f] = it.transform
     const size = Math.hypot(a, b) || it.height
     const r: Rect = { x1: e, y1: f, x2: e + it.width, y2: f + size }
+    // 워터마크는 진행·높이 벡터가 만드는 네 꼭짓점으로 영역을 잰다. 두 벡터가 평행하면 기존 상자를 쓴다.
+    // 음수 Tf·Tz의 진행 방향은 이미 행렬에 반영되어 있어 폭은 절댓값을 쓴다.
+    if (it.watermark && size && a * d !== b * c) {
+      const scale = Math.abs(it.width) / size, dx = a * scale, dy = b * scale
+      r.x1 = e + Math.min(0, dx) + Math.min(0, c)
+      r.x2 = e + Math.max(0, dx) + Math.max(0, c)
+      r.y1 = f + Math.min(0, dy) + Math.min(0, d)
+      r.y2 = f + Math.max(0, dy) + Math.max(0, d)
+    }
     if (covers.some(c => c.at >= pos && r.x1 >= c.rect.x1 - 1 && r.x2 <= c.rect.x2 + 1 && r.y1 >= c.rect.y1 - 1 && r.y2 <= c.rect.y2 + 1)) hidden.add(it)
   }
   return hidden

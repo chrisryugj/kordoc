@@ -3,7 +3,7 @@
  * 칸 테두리에 묻혀 상자가 아예 안 나온다(같은 칸을 잘라 읽으면 세 줄 다 잡힌다). 괘선으로 네 변이 닫힌 칸 가운데 안쪽에 잉크가 있는데
  * 읽힌 글과 겹치지 않는 칸만 잘라 제 해상도로 다시 검출·인식한다. 쪽 전체 해상도를 올리면 글·손글씨가 나빠졌다(긴 변 1280 일괄 반려)
  */
-import type { OcrEngine, OcrItem, OcrPageStats, OcrTuning } from "./engine.js"
+import type { PageRecognizer, OcrItem, OcrPageStats, OcrTuning } from "./engine.js"
 import type { RulingLines } from "./ruling-lines.js"
 
 /** 쪽마다 다시 읽는 칸 상한 — 빈 서식 칸이 많은 쪽에서 시간이 늘지 않게 */
@@ -12,7 +12,7 @@ const TOL = 3
 const PAD = 16
 
 export async function rescueEmptyCells(
-  engine: OcrEngine, tuning: Readonly<OcrTuning>, rgba: Uint8Array, width: number, height: number,
+  engine: PageRecognizer, tuning: Readonly<OcrTuning>, rgba: Uint8Array, width: number, height: number,
   ruling: RulingLines, items: OcrItem[],
 ): Promise<OcrItem[]> {
   const hs = ruling.horizontals, vs = ruling.verticals

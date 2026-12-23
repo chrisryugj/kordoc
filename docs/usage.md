@@ -89,7 +89,8 @@ if (result.success) {
 | `ocrLines` | `--ocr-lines` · `--ocr-lines-all` | 내장 OCR 이 읽은 줄(상자·신뢰도)을 결과 `ocrLines` 로(PDF·이미지). `"all"` 은 저신뢰로 버린 줄도 `dropped: true` 로 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
 | `ocrLineCandidates` | `--ocr-line-candidates <n>` | `ocrLines` 의 연장 — 줄마다 인식 모델의 상위 읽기 후보 n 개(1~5)를 `candidates: [{ text, probability }]` 로. `ocrLines` 와 함께 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
 | `ocrChars` | `--ocr-chars [n]` | `ocrLines` 의 연장 — 줄마다 글자별 신뢰도·상자를 `chars: [{ text, box, confidence }]` 로. `n`(1~5)을 주면 글자마다 대안 n 개를 `alternatives` 로 함께. `ocrLines` 와 함께 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
-| `pageImages` | `--page-images png\|webp` | 기존 OCR 경로가 읽은 페이지를 그대로 결과 `pageImages` 로(PDF·이미지). `true`·`"png"` 는 PNG, `"webp"` 는 무손실 WebP. `ocr: false` 여도 냄 — 아래 [OCR 줄·모델 선택](#ocr-줄모델-선택) |
+| `pageImages` | `--page-images png\|webp\|watermark-reduced` | PDF·이미지의 쪽 그림을 내보낸다. `true`·`"png"`는 PNG, `"webp"`는 무손실 WebP, `"watermark-reduced"`는 워터마크를 완화한 PNG다. `ocr: false`에서도 쓸 수 있다. [OCR 줄·모델 선택](#ocr-줄모델-선택) |
+| `ocrWatermark` | `--ocr-watermark` | 실험적, 기본 끔. 스캔 PDF·이미지의 전체 쪽 OCR 입력에서 워터마크를 완화한다. OCR 켜기는 별도(`ocr: true` 또는 `--ocr-mode on`). 원본 이미지와 `pageImages`는 유지하며 외부 OCR 함수에는 보정 시 PNG를 준다. 반복 근거가 없는 작은 세로 문구 보정은 내장 OCR에서만 적용한다. 연한 글씨·도안도 바뀔 수 있으므로 중요 숫자는 원본과 대조한다. |
 | `ocrDet` · `ocrDetLongSide` | `--ocr-det` · `--ocr-det-long-side` | 글줄 검출 모델 `"mobile"`(기본)·`"server"`(~88MB, 첫 사용 시 다운로드)·`"medium"`(PP-OCRv6, ~62MB, 첫 사용 시 다운로드 — 기울임·흐림·스캔 입력용)·로컬 파일 `{path, sha256}`, 검출 입력 긴 변(32~4096, 기본 960) |
 | `ocrRec` · `ocrRecDict` | `--ocr-rec` · `--ocr-rec-dict` (+ `--ocr-*-sha256`) | 글자 인식 모델 — 기본은 기본 rec 로 읽고 뚜렷한 손글씨 쪽만 손글씨 rec 로 다시 읽음. `"printed"`(기본 rec 만)·`"handwriting"`(수기 서류용 한국어 손글씨 rec, ~15MB, 첫 사용 시 다운로드)·`"auto"`(기본보다 너그러운 문턱으로 손글씨 쪽을 다시 읽음)·로컬 파일 `{path, sha256}`(미세조정 rec 등), 사전은 로컬 파일. SHA-256 이 다르면 로드하지 않음 |
 | `formulaOcr` | `--formula-ocr` | PDF·이미지 수식 OCR(MFD+MFR, 모델 ~155MB) — 감지한 수식을 `$…$`·`$$…$$` 로(이미지는 그 자리 OCR 글을 수식으로 바꾼다) |
@@ -325,6 +326,15 @@ await parse("인쇄 스캔.pdf", { ocr: true, ocrRec: "printed" })              
   EXIF 방향대로 세운 이미지(OCR 이 기울기를 보정했거나 행마다 폈으면 그렇게 한 것), PDF 는 OCR 배율로 렌더링한 페이지이고 OCR 하지 않은 페이지와 `ocr: false` 에서도 나옵니다.
   `"webp"` 는 무손실이며 `sharp` 가 없거나 한 변이 16,383px 를 넘는 페이지는 PNG 로 냅니다(`mimeType` 으로 구분). 누적 128MB·래스터 픽셀 합계 10억(1,000페이지)에
   닿은 뒤의 페이지는 빼고 `SKIPPED_IMAGE` 로 경고합니다 — PDF 는 OCR 한 페이지를 먼저 담습니다. 이미지 입력은 같은 페이지가 `images` 에도 실리므로 응답이 크면 `images: false` 를 함께 줍니다.
+- OCR 없이 워터마크를 완화한 쪽 그림이 필요하면 `parse(buffer, { ocr: false, pageImages: "watermark-reduced" })`를 씁니다.
+  CLI에서는 `kordoc scan.pdf --ocr-mode off --page-images watermark-reduced --format json`을 실행합니다.
+  이미지에만 있는 글자는 읽지 않으므로 스캔에는 `NEEDS_OCR` 경고가 남을 수 있습니다.
+  쪽 그림은 앞쪽에 같은 무늬가 있는지와 관계없이 한 쪽씩 처리합니다. 조건이 맞지 않으면 보정하지 않은 PNG를 냅니다. 연한 도안도 바뀔 수 있으니 원본 파일을 보관하세요.
+- OCR로 본문을 읽을 때는 `parse(buffer, { ocr: true, ocrWatermark: true })` 또는 `kordoc scan.pdf --ocr-mode on --ocr-watermark`를 씁니다.
+  `ocrWatermark`만 켜면 OCR이 시작되지는 않습니다. OCR 입력과 내보낸 그림을 모두 보정하려면 `pageImages: "watermark-reduced"`도 지정합니다.
+  `pageImages: "png"`는 OCR의 워터마크 보정을 반영하지 않습니다.
+- 보정은 짧은 변이 256픽셀 이상인 쪽에서 시도합니다. 1,200만 픽셀까지는 옅은 표시를 찾고, 외부 OCR 함수와 보정 PNG는 본문을 가로지르는 짙은 회색 사선도 검사합니다. 내장 OCR은 짙은 사선 보정 때 정상 글자도 틀린 사례가 있어 이 단계를 건너뜁니다.
+  보정 PNG는 2,400만 픽셀까지 반복되는 옅은 유색 사선을 검사합니다. 보정할 근거가 부족하거나 크기 상한을 넘으면 원래 픽셀을 씁니다. [스캔 검증 결과와 한계](ocr-watermark-validation.md)를 참고하세요.
 - 로컬 모델 파일은 절대 경로 + SHA-256 이 필수이며, 엔진이 바이트를 읽어 대조한 뒤 그 바이트로 엽니다. rec 출력 클래스 수가 사전 + 2 가 아니면 거부합니다.
   내장 모델(`"server"`·`"handwriting"` 포함)은 `~/.cache/kordoc/models/ppocr/` 에 받고, `KORDOC_OFFLINE` 이면 받지 않습니다. 자동 OCR(`ocr` 미지정)은 고른 모델 파일이 있을 때만 돕니다.
 - `ocrRec: "handwriting"` 은 PP-OCRv5 korean rec 를 손글씨·공문서 데이터로 추가 학습한 공개 모델([korean-handwriting-rec](https://github.com/VerifiedIdiot/korean-handwriting-rec), Apache-2.0)입니다.
@@ -337,6 +347,8 @@ await parse("인쇄 스캔.pdf", { ocr: true, ocrRec: "printed" })              
 - 모델 선택마다 엔진 세션을 하나씩 캐시합니다(상주 워커에서 여러 조합을 쓰면 그만큼 메모리를 씁니다).
 
 ### PDF 텍스트 품질 신호
+
+PDF 텍스트층에서 [워터마크로 판정한 문구](pdf-watermark-validation.md)는 쪽의 첫 문단으로 남깁니다. 본문 줄과 표를 나눌 때는 이 문구를 제외합니다. OCR을 꺼도 적용됩니다. 태그가 없는 본문 위의 사선 문구는 쪽 품질을 계산할 때 글자 수에 포함합니다.
 
 `parsePdf` 는 쪽별 품질 신호를 줍니다 — 텍스트층이 깨진 쪽을 골라 OCR 로 보낼 수 있습니다.
 

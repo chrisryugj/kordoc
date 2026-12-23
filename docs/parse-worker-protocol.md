@@ -50,7 +50,7 @@ stdout 이 닫히면(EPIPE) 남은 요청을 버리고, stdin EOF 를 기다리�
 | 텍스트·서식 | `plain`, `scriptTags`, `removeHeaderFooter`, `dedupeRunningHeaders` |
 | 빈 내용·입력란·메모 | `keepTrailingEmptyCols`, `keepEmptyParagraphs`, `includeFieldPlaceholders`, `memos` |
 | 범위·이미지 | `pages`(문자열 또는 양의 정수 배열), `reflowPages`, `images`, `inlineImages`, `qrCodes`, `imageAlt`, `xlsxPercent`, `xlsxImages`, `pptxOrder`(`"xml"`·`"position"`), `charts`, `chartImages`, `imageFormat`(`"png"`·`"webp"`), `imagePlacement`(`"page-end"`·`"flow"`), `dropBlankImages`, `maxImages`·`maxImageBytes`(양의 정수) |
-| OCR·암호 | `ocr`(`true`·`false`·`"force"`), `ocrLines`(`true`·`false`·`"all"`), `ocrLineCandidates`(0~5 정수, `ocrLines` 와 함께), `ocrChars`(`true`·`false` 또는 0~5 정수, `ocrLines` 와 함께), `ocrDet`(`"mobile"`·`"server"`·`"medium"`·`{path, sha256}`), `ocrDetLongSide`(32~4096 정수), `ocrRec`(`"handwriting"`·`"auto"`·`"printed"`·`{path, sha256}`), `ocrRecDict`(`{path, sha256}`), `pageImages`(`true`·`false`·`"png"`·`"webp"`), `formulaOcr`, `password` |
+| OCR·암호 | `ocr`(`true`·`false`·`"force"`), `ocrWatermark`(실험적 스캔 전처리, 기본 꺼짐), `ocrLines`(`true`·`false`·`"all"`), `ocrLineCandidates`(0~5 정수, `ocrLines` 와 함께), `ocrChars`(`true`·`false` 또는 0~5 정수, `ocrLines` 와 함께), `ocrDet`(`"mobile"`·`"server"`·`"medium"`·`{path, sha256}`), `ocrDetLongSide`(32~4096 정수), `ocrRec`(`"handwriting"`·`"auto"`·`"printed"`·`{path, sha256}`), `ocrRecDict`(`{path, sha256}`), `pageImages`(`true`·`false`·`"png"`·`"webp"`·`"watermark-reduced"`, 마지막 값은 OCR과 별개로 워터마크를 완화한 PNG), `formulaOcr`, `password` |
 
 - 키를 빼면 엔진 기본값입니다. `false` 를 주면 실제로 `false` 를 넘깁니다(예: `ocr: false` 는 OCR 끔).
 - 목록에 없는 키, 잘못된 타입, `htmlTables: true` 와 `tableFormat` 동시 지정은 `INVALID_OPTIONS` 입니다. `htmlTables: false` 는 `tableFormat` 과 함께 줘도 됩니다.

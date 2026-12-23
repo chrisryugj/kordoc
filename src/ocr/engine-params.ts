@@ -52,6 +52,8 @@ export interface OcrTuning {
   /** 한 줄 박스에 걸린 이웃 줄 끝자락·상자 테두리를 지운 crop 도 인식 (line-split edgeTrim). 그림 영역만 읽을 때는 끈다 —
    *  쪽 배율·두 배 재인식 중 평균 신뢰도로 한쪽을 통째로 고르는데 지운 판이 한쪽 신뢰도만 올려 선택이 뒤집혔다(ODL 073) */
   trimEdges: boolean
+  /** 워터마크를 보정한 래스터에서 겹쳐 잡힌 빈 글줄만 좁혀 다시 읽는다 */
+  retryWatermarkRows?: boolean
   /** 이 대비(전경/배경 평균 휘도 차) 미만 박스는 글자가 아님 — 0 이면 끔 */
   minInkContrast: number
   /** 기호·따옴표 복원 + 점류 조각 폐기 */

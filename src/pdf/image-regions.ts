@@ -21,7 +21,7 @@ function multiplyTransform(m: number[], t: number[]): number[] {
   ]
 }
 
-function transformedRect(ctm: number[], x: number, y: number, w: number, h: number): ImageRegion {
+export function transformedRect(ctm: number[], x: number, y: number, w: number, h: number): ImageRegion {
   const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]
   const xs = corners.map(([u, v]) => ctm[0] * u + ctm[2] * v + ctm[4])
   const ys = corners.map(([u, v]) => ctm[1] * u + ctm[3] * v + ctm[5])
