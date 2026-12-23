@@ -341,8 +341,9 @@ function particleContinues(left: string, rightWord: string): boolean {
   // 하다·되다 어간("통과되")은 홀로 어절이 못 된다. -아/-어 뒤 지다는 붙여 쓴다(높아지다)
   if (/[가-힣][하되]$/.test(h) && STEM_ENDING.test(right)) return true
   if (/[가-힣][아어여]$/.test(h) && AUX_JIDA.test(right)) return true
-  // 줄을 넘어온 문장 끝 — "…만족해야 한⏎다;<개정 2008. 9. 8>" (문장 부호 뒤에 붙은 개정 표기까지 한 어절)
-  if (/^다[.;:!?]/.test(right)) return true
+  // 줄을 넘어온 문장 끝 — "…만족해야 한⏎다;<개정 2008. 9. 8>" (문장 부호 뒤에 붙은 개정 표기까지 한 어절),
+  // 괄호 속 문장 끝 "(이하 “부도 등”이라 한⏎다)의 상태"
+  if (/^다[.;:!?)]/.test(right)) return true
   // 두 음절 조사가 줄에서 갈린 것 — "국외에⏎서 처리", "서면이⏎나 전자수단"
   if (SPLIT_PARTICLE.some(([a, b]) => last === a && b.test(right))) return true
   if (PARTICLE_AFTER_CONS.test(right)) return hasBatchim(last)
@@ -360,9 +361,41 @@ const CLAUSE_END = /[가-힣](?:하고|하며|하여|되고|되며|으로|에서
  *  단위 괄호는 앞 낱말에 붙는 글이다(규제영향분석서 칸 "분석대상기간⏎(년)", 담당부서 칸 "담당부서⏎(과)") */
 const KO_ITEM = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호구누두루무부수우주추쿠투푸후"
 const ITEM_HEAD = new RegExp(`^(?:[□■◆◇○●◎◦▪▫•※▶▷►❍❏❑✓✔➢➤☞]|[①-⑳]|[-–·∙ㆍ*#](?=\\s)|\\(?\\d{1,2}[.)](?!\\d)|\\(?[${KO_ITEM}][.)]|\\((?:[${KO_ITEM}\\d]|[가-하\\d]{2})\\)|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|제\\d+[조항호장절])`)
+/**
+ * 앞 줄에서 연 괄호를 줄 머리가 닫는가 — "(이하 “부도 등”이라 한⏎다)의 상태", "(2.2.2.2 참⏎조)", "<개정 2008.⏎9. 8>" 의 줄 머리는 항목 번호
+ * 꼴("다)"·"조)"·"9.")이지만 괄호 속 글의 끝이다. 줄 머리 가까이(12자 안)에서 닫고, 그 앞에 같은 괄호를 새로 열지 않으며("(가) …" 는 항목),
+ * 닫은 바로 뒤가 글자이거나 줄 끝이어야 한다 — 반괄호 번호는 뒤를 띄운다("…포함한⏎가) 첫째 항목"). "<" 는 한글이 바로 따를 때만 여는
+ * 괄호다("pH < 5.8" 은 부등호)
+ */
+function closesOpenBracket(prev: string, t: string): boolean {
+  const paren = prev.lastIndexOf("("), angle = prev.search(/<(?=[가-힣])[^<>]*$/)
+  const open = Math.max(paren, angle)
+  if (open < 0) return false
+  const close = prev[open] === "(" ? ")" : ">"
+  if (prev.indexOf(close, open) >= 0) return false
+  const at = t.indexOf(close)
+  return at >= 0 && at <= 12 && !t.slice(0, at).includes(prev[open]) && !/^\s+\S/.test(t.slice(at + 1))
+}
+
+/** 조문 인용 단위 하나 — "제8조"·"제5조의2"·"제1항"·"제3호" ("제5조의2" 의 "제5조" 만 떼어 읽지 않는다) */
+const CITE_UNIT = "제\\d+(?:조의\\d+|조(?!의\\d)|항|호)"
+/** 인용으로 여는 줄 머리 — 단위가 이어진 뒤 조사·쉼표가 바로 붙는다("제8조제1항에 따른", "제3호, 제4호"). 조 제목("제3조(목적)"·"제5조의2(과징금)")과
+ *  안건·삭제 줄("제2호 의안 …", "제5조 삭제")은 인용이 아니다 */
+const CITE_HEAD = new RegExp(`^${CITE_UNIT}(?:\\s?${CITE_UNIT})*(?:[에의을를은는과와,]|으로|\\s(?:및|또는|내지)\\s)`)
+
+/**
+ * 문장 가운데서 꺾여 조문 인용으로 여는 줄인가 — "…받은 기업은 법⏎제8조제1항에 따른", "…제2호,⏎제3호에 따른". 줄 머리 "제8조" 는 조항 머리
+ * 꼴이지만 앞 줄이 문장 끝이 아니고 인용 뒤에 조사가 바로 붙으면 이어진 문장이다
+ */
+function lawCiteWrap(prevText: string, nextText: string): boolean {
+  const prev = prevText.replace(MARKUP, "").trimEnd(), next = nextText.replace(MARKUP, "").trimStart()
+  return CITE_HEAD.test(next) && !SENTENCE_END.test(prev) && !/[:：>\]]$/.test(prev)
+}
+
 export function startsNewItem(prevText: string, nextText: string): boolean {
   const t = nextText.replace(MARKUP, "").trimStart()
   const prev = prevText.replace(MARKUP, "").trimEnd()
+  if (closesOpenBracket(prev, t)) return false
   // 괄호 안 수에서 꺾인 줄("공모전’(4.1⏎6.~5.16.)")의 "6." 은 항목 번호가 아니라 수의 뒷자리다.
   // 조문 인용으로 끝난 줄 뒤 하위 단위("제42조⏎제1항”으로")는 인용이 이어진 것이다
   return ITEM_HEAD.test(t) && !(/^다\./.test(t) && /[가-힣]$/.test(prev)) && !(/\(\d+\.\d*$/.test(prev) && /^\d/.test(t))
@@ -786,7 +819,8 @@ export function bodyLineJoins(lines: WrapLine[], lex?: WrapLexicon): string[] {
       && a.right - a.left >= BODY_MIN_WIDTH_EM * fs
       && a.y - b.y > 0 && (a.y - b.y < maxPitch || indentedCjkFirstLine(a, b, fs))
       && Math.abs(b.fontSize - fs) <= 0.15 * fs
-      && !startsNewItem(a.text, b.text)
+      // 찬 줄 뒤 조문 인용("…기업은 법⏎제8조제1항에 따른")은 조항 머리 꼴이어도 이어진 문장이다
+      && (!startsNewItem(a.text, b.text) || (full(a) && lawCiteWrap(a.text, b.text)))
       // 문장이 끝난 찬 줄 뒤 다단계 번호 줄도 새 조항 — "…참조할 수 있다." ⏎ "7.3.4 명명법" (KS 표준안)
       && !(SENTENCE_END.test(a.text.trimEnd()) && MULTI_LEVEL_NUMBER.test(b.text.trimStart()))
     // 어절 단위 줄넘김은 띄우되 중·일문의 글자 단위 꺾임에는 공백을 넣지 않는다

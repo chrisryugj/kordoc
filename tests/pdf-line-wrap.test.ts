@@ -269,6 +269,47 @@ describe("startsNewItem — 줄 머리 새 항목", () => {
 const line = (text: string, left: number, right: number, y: number, fontSize = 10): WrapLine => ({ text, left, right, y, fontSize })
 
 describe("bodyLineJoins — 본문 꺾임 기하", () => {
+  it("앞 줄에서 연 괄호를 닫는 줄 머리는 항목 번호가 아니다 (한⏎다)의, 참⏎조), <개정 2008.⏎9. 8>)", () => {
+    // 고속선 코드·용역 제안요청서 실측: 찬 줄 뒤 두세 글자 꼬리 줄이 "다)"·"조)"·"9." 꼴이라 새 항목으로 보고 문단을 갈랐다
+    assert.equal(startsNewItem("정리절차 개시 신청, 파산신청, 부도, 금융기관 거래정지등(이하 “부도 등”이라 한", "다)의 상태에 있는 경우"), false)
+    assert.equal(startsNewItem("구조적 방화 관련 요건을 만족하여야 한다. (2.2.2.2 참", "조)"), false)
+    assert.equal(startsNewItem("항해 중 모든 조건에서 허용되어야 한다.<개정 2008.", "9. 8>"), false)
+    assert.deepEqual(bodyLineJoins([
+      line("수면 위에 있도록 배치되어야 하며 다음을 만족해야 한다.<개정 2008.", 72, 530, 700),
+      line("9. 8>", 72, 100, 684),
+    ]), [" "])
+    assert.deepEqual(bodyLineJoins([
+      line("파산신청, 부도, 금융기관 거래정지등(이하 “부도 등”이라 한", 72, 530, 700),
+      line("다)의 상태에 있는 경우", 72, 250, 684),
+    ]), [""])
+    // 앞 줄 괄호가 닫혔거나 줄 머리가 괄호를 새로 여는 항목이면 종전대로 새 항목이다
+    assert.equal(startsNewItem("다. 목표시스템 구성도(예시)", "1) 전체 구성도"), true)
+    assert.equal(startsNewItem("다음 각 목의 어느 하나에 해당하는 경우(단서 조항을 포함한", "(가) 첫째 항목"), true)
+    assert.equal(startsNewItem("값이 기준 < 3 인 경우", "1) 전체 구성도"), true)
+    // 반괄호 번호는 뒤를 띄운다. 부등호 "<" 는 여는 괄호가 아니다. 줄 머리에서 멀리(12자 밖) 닫는 괄호는 보지 않는다
+    assert.equal(startsNewItem("다음 각 목의 어느 하나에 해당하는 경우(단서 조항을 포함한", "가) 첫째 항목"), true)
+    assert.equal(startsNewItem("가) pH < 5.8", "나) pH > 8.6"), true)
+    assert.equal(startsNewItem("다음 각 목의 어느 하나에 해당하는 경우(단서 조항을 포함한", "1. 첫째 항목은 다음과 같이 정한다)"), true)
+  })
+
+  it("찬 줄 뒤 조문 인용으로 여는 줄은 조항 머리가 아니라 이어진 문장이다 (법⏎제8조제1항에 따른)", () => {
+    assert.deepEqual(bodyLineJoins([
+      line("혁신형 제약기업으로 인증을 받은 기업은 법", 72, 530, 700),
+      line("제8조제1항에 따른 인증의 유효기간이 끝나기 전에", 72, 480, 684),
+    ]), [" "])
+    assert.deepEqual(bodyLineJoins([
+      line("국가계약법 시행령 제47조 제1항 제2호,", 72, 530, 700),
+      line("제3호에 따른 과업내용 변경 시", 72, 300, 684),
+    ]), [" "])
+    // 조 제목("제5조의2(과징금)")·안건 줄("제2호 의안")은 인용이 아니다
+    assert.deepEqual(bodyLineJoins([line("필요한 사항은 대통령령으로 정한다 <개정 2020. 2. 4>", 72, 530, 700), line("제5조의2(과징금) ① 위원회는 다음 각 호의", 72, 400, 684)]), ["\n"])
+    assert.deepEqual(bodyLineJoins([line("제1호 의안 제12기 재무제표 및 영업보고서 승인의 건", 72, 530, 700), line("제2호 의안 정관 변경의 건", 72, 300, 684)]), ["\n"])
+    // 문장이 끝난 줄 뒤·조 제목 괄호·덜 찬 줄 뒤는 종전대로 새 조항이다
+    assert.deepEqual(bodyLineJoins([line("일부를 다음과 같이 개정한다.", 72, 530, 700), line("제4조 중 “별표와”를 “별표 1과”로 한다.", 72, 400, 684)]), ["\n"])
+    assert.deepEqual(bodyLineJoins([line("이 규칙에서 정하는 바에 따르며 그 밖의 사항은", 72, 530, 700), line("제3조(정의) 이 규칙에서 사용하는 용어", 72, 400, 684)]), ["\n"])
+    assert.deepEqual(bodyLineJoins([line("혁신형 제약기업으로 인증을 받은 기업은 법", 72, 400, 700), line("제8조제1항에 따른 인증의 유효기간이 끝나기 전에 신청한다", 72, 530, 684)]), ["\n"])
+  })
+
   it("오른끝까지 찬 넓은 줄 다음 줄은 잇는다 (어절 중간이면 붙임)", () => {
     const joins = bodyLineJoins([
       line("사망자 또는 행방불명자의 배우자 또", 72, 530, 700),
