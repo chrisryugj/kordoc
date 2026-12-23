@@ -65,9 +65,30 @@ function unbold(s: string): string {
   }, (i, e) => s.slice(i + 2, e - 2))
 }
 
+/**
+ * HTML 표 덩어리("<table>" 줄부터 짝이 맞는 "</table>" 까지) 밖의 줄에만 f 를 건다. HTML 표의 칸 글은 굵게 표지 없이 나가므로
+ * (table/markdown cellInnerHtml) 그 안의 ** 는 모두 원문 글자다: 한 행이 한 줄이라 서로 다른 칸의 가림 별표("이름**"·"# 홍길동**")가
+ * 굵게 짝으로 읽혀 지워졌다. 칸 안 원문 글자 "<table>" 은 &lt;table&gt; 로 나가 태그 수에 들지 않는다
+ */
+function outsideHtmlTables(s: string, f: (part: string) => string): string {
+  if (!s.includes("<table>")) return f(s)
+  const out: string[] = []
+  let buf: string[] = [], depth = 0
+  const flush = (): void => { if (buf.length) { out.push(f(buf.join("\n"))); buf = [] } }
+  for (const line of s.split("\n")) {
+    if (depth === 0 && line !== "<table>") { buf.push(line); continue }
+    flush()
+    out.push(line)
+    depth += (line.match(/<table>/g)?.length ?? 0) - (line.match(/<\/table>/g)?.length ?? 0)
+    if (depth < 0) depth = 0
+  }
+  flush()
+  return out.join("\n")
+}
+
 export function toPlainMarkdown(md: string): string {
   const unlinked = unlinkUrls(dropImgTags(dropImageRefs(plainScripts(md))))
-  return unbold(unlinked.replace(/(?<!\\)<\/?u>/g, ""))
+  return outsideHtmlTables(unlinked.replace(/(?<!\\)<\/?u>/g, ""), unbold)
     // 묶음 머리에서만 시도한다(묶음 안 자리마다 끝까지 다시 세어 빈칸 10만 개에 19초였다)
     .replace(/(?<!<br>)(<br>)+(?=<\/t[dh]>)/g, "")
     .replace(/(?<![ \t])[ \t]+$/gm, "")
