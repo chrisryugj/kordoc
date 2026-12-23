@@ -375,6 +375,9 @@ const STOP_WORDS = new Set([
   "오른쪽", "인계자", "인수자", "인계인", "인수인", "심판관", "서명란", "도장란", "날인란",
   // 외자 이름·"귀하" 앞 이름을 받으며 걸러야 하는 낱말: 받는 쪽("임직원 귀하"), 기재 안내("성명: 정자"), 서약서 서명란
   "임직원", "정자", "서약",
+  // 줄·칸 끝의 역할어·라벨 뒤 두 글자 명사("성명 표기"·"성명 정정"·"증인 선서"·"대표자 유고")와 이름 라벨 옆 머리 칸("성명 | 지분")
+  "표기", "정정", "도용", "오기", "공통", "전부", "지분", "소계", "유고", "유무", "선서", "조력", "고지", "전세", "임차", "조건",
+  "구조", "성격", "전기", "차기", "공제", "배점", "석차", "연차", "연번", "주간", "주기", "전직", "공적", "원적", "배분", "배당",
 ])
 /** 이름 뒤 조사로 보이는 조각이 이름 자리를 다 차지한 것 ("주에서"의 "에서", "지라도"의 "라도") */
 const PARTICLE_GIVEN = new Set(["에서", "에게", "부터", "까지", "라도", "처럼", "보다", "께서", "한테", "으로", "이다", "에는", "에도", "이나", "이랑"])
@@ -425,15 +428,26 @@ const afterName = (x: Match, k = 2): string => {
 const closedAfter = (x: Match): boolean => /^(?:[은는이가의도와과,，)）(（]|께|에게|한테)/.test(afterName(x))
 /**
  * 이름 뒤가 글 단위의 끝 — 줄·칸 끝, 서명 표지("(인)"), "귀하". 라벨·역할어 뒤 외자 이름("신청인 허준"·"대표자 김 구")을 받는 자리:
- * 조사가 붙지 않은 두 글자는 역할어가 꾸미는 명사("피해자 구제 조치")와 갈리지 않아 뒤에 글이 더 없을 때만 이름으로 본다
+ * 조사가 붙지 않은 두 글자는 역할어가 꾸미는 명사("피해자 구제 조치")와 갈리지 않아 뒤에 글이 더 없을 때만 이름으로 본다(loneNameSlot)
  */
 const UNIT_END_RE = /^[ \t]*(?:[\r\n|]|<\/t[dh]>|<br>|귀하(?![가-힣])|[(（]\s?(?:서\s?명|날\s?인|인|印)[\s)）]|㊞)/
-const unitEnd = (x: Match): boolean => {
+const SIGN_AFTER_RE = /^[ \t]*(?:[(（]\s?(?:서\s?명|날\s?인|인|印)[\s)）]|㊞)/
+/** 문맥어가 글 단위의 머리인가 — 줄·칸 머리에서 기호·번호·"위"만 건너 바로 문맥어("위 신청인 허준"·"2029. 8. 15.  대표자 김구") */
+const UNIT_START_RE = /(?:^|[\n|>])[^가-힣A-Za-z\n|>]*(?:위[ \t]+)?$/
+/**
+ * 조사 없는 외자 이름을 받는 자리 — 이름 뒤에 글이 더 없고(UNIT_END_RE), 서명 표지가 따르거나 문맥어가 글 단위의 머리다. 문장·제목 속의
+ * 역할어 + 두 글자 명사("…에 대한 증인 선서"·"개명에 따른 성명 정정")는 줄 끝에 와도 이름이 아니다
+ */
+const loneNameSlot = (x: Match): boolean => {
   const n = span(x)
   if (!n) return false
-  const tail = x.m.input!.slice(n[1], n[1] + 16)
-  return UNIT_END_RE.test(tail) || (n[1] + tail.length >= x.m.input!.length && tail.trim() === "")
+  const s = x.m.input!
+  const tail = s.slice(n[1], n[1] + 16)
+  if (!UNIT_END_RE.test(tail) && !(n[1] + tail.length >= s.length && tail.trim() === "")) return false
+  return SIGN_AFTER_RE.test(tail) || UNIT_START_RE.test(s.slice(Math.max(0, x.m.index! - 40), x.m.index!))
 }
+/** 라벨 칸 옆 칸이 머리 칸(<th>)인가 — 머리 행의 낱말("성명 | 지분")은 값이 아니다 */
+const thValueCell = (x: Match): boolean => /<th[^>]*>\s*$/.test(g(x, "sep") + g(x, "sep2") + g(x, "rsep"))
 /** 이름 바로 뒤 여는 괄호 ("유다온(010-…)") */
 const parenAfter = (x: Match): boolean => nextIs(x, /^[(（]/)
 /** 이름 바로 뒤 여격 조사 — 받는 사람 자리("담당 주무관 한솔에게"). 직함 뒤 두 글자 이름의 조건 */
@@ -606,19 +620,19 @@ export const NAME_VARIANTS: readonly Variant[] = [
   { // 라벨·역할어 뒤 띄어 쓴 외자 이름 — "성명: 허 준", "| 성명 | 이 산 |", "대표자 김 구". 쌍점·칸 경계가 없으면 흔한 성이고 뒤에 글이 더 없을 때만
     re: new RegExp(`(?:${NAME_LABEL}|(?:${ROLE_RE})(?<rsep>[ \\t]{0,2}[:：]?[ \\t]{1,4}))(?<n>${SPACED_NAME2})`, "dg"),
     span: "n", mask: NAME_MASK,
-    ok: (x) => nameOk(x, 1) && (/[:：|>]/.test(g(x, "sep") + g(x, "sep2") + g(x, "rsep")) || (COMMON_SURNAMES.includes(g(x, "sur")) && unitEnd(x))),
+    ok: (x) => nameOk(x, 1) && !thValueCell(x) && (/[:：|>]/.test(g(x, "sep") + g(x, "sep2") + g(x, "rsep")) || (COMMON_SURNAMES.includes(g(x, "sur")) && loneNameSlot(x))),
   },
   { // 라벨 뒤 — "성명: 홍길동", "| 성명 | 홍길동 |", "이름: 남궁현"
     // 쌍점 없는 라벨 뒤 외자 이름("성명 허준")은 뒤에 글이 더 없을 때만, 라틴 이름은 라벨의 영문 병기가 아닐 때("성명 HONG GILDONG")
     re: new RegExp(`${NAME_LABEL}(?<n>${hangulName(ALL_SURNAMES, tailPlain)}|${LATIN_LABEL_NAME}${FOREIGN_FOLLOW}|${CJK_NAME}${FOREIGN_FOLLOW})`, "dg"),
     span: "n", mask: NAME_MASK,
     ok: (x) => g(x, "latin") ? !LATIN_LABEL_WORD.test(g(x, "latin"))
-      : nameOk(x, /[:：]/.test(g(x, "sep") + g(x, "sep2")) ? 2 : 1, unitEnd(x)),
+      : nameOk(x, /[:：]/.test(g(x, "sep") + g(x, "sep2")) ? 2 : 1, loneNameSlot(x) && !thValueCell(x)),
   },
   { // 당사자 역할어 뒤 — "피고인 최지훈은", "대표이사 오세진)", "작성자 한서율,"
     re: new RegExp(`(?:${ROLE_RE})${SEP}(?<n>${hangulName(ALL_SURNAMES, tailRole)}|${LATIN_NAME}${FOREIGN_FOLLOW}|${CJK_NAME}${FOREIGN_FOLLOW})`, "dg"),
     span: "n", mask: NAME_MASK,
-    ok: (x) => nameOk(x, g(x, "latin") || g(x, "cjk") ? 2 : 1, closedAfter(x) || unitEnd(x)),
+    ok: (x) => nameOk(x, g(x, "latin") || g(x, "cjk") ? 2 : 1, closedAfter(x) || loneNameSlot(x)),
   },
   { // 서명 표지 앞 — "홍길동 (인)", "홍길동(서명 또는 인)", "홍 길 동 ㊞". 역할어 없이 이름만 적는 서명란
     re: new RegExp(`${NB}(?<!(?<![가-힣])[가-힣][ \\t]{1,4})(?:(?<n>${SPACED_NAME})(?=${SIGN_MARK}))`, "dg"),
