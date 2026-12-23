@@ -90,7 +90,7 @@ export function registerRenderTools(mcp: McpServer): void {
         const MAX_PAGES = 8
         // 파일로 저장하지 않는 PNG·JPEG 는 응답에 담을 앞 8쪽만 래스터한다: 144쪽 문서 pages "1-200" 이 PNG 145장(11.2초)을 만들고 8장만 담았다
         const imageOnly = !outPath && (format === "png" || format === "jpeg")
-        const { renderDocument } = await import("../render/index.js")
+        const { renderDocument, assertSvgFilesSize } = await import("../render/index.js")
         const { scene, assets } = await renderDocument(buffer, { format, pages: imageOnly ? firstPages(pages ?? `1-${MAX_PAGES}`, MAX_PAGES) : pages, highlights, reflow: true, reflowMode: reflow_mode, maxWidthPx: max_width_px, password })
         const summary = [
           `렌더 완료: 문서 ${scene.pages.length}페이지 중 ${assets.filter(a => a.page !== undefined).length || 1}건 (텍스트 ${scene.stats.texts}·이미지 ${scene.stats.images}·표 ${scene.stats.tables}·도형 ${scene.stats.shapes})`,
@@ -101,6 +101,7 @@ export function registerRenderTools(mcp: McpServer): void {
         if (outPath) {
           const files = assets.map(a => a.page === undefined || assets.length === 1 ? outPath : suffixed(outPath, a.page))
           await assertNotInput(files, [resolved])
+          assertSvgFilesSize(assets)
           await mkdir(dirname(outPath), { recursive: true })
           for (const [i, a] of assets.entries()) {
             await writeOutputFile(files[i], a.data as Buffer | string)

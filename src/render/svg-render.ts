@@ -440,6 +440,8 @@ export interface HwpxPagesResult {
   scene: RenderScene
   /** 페이지 번호(1-based) → standalone SVG. 선택된 페이지만 조립 */
   pageSvgs: Map<number, string>
+  /** pageSvgs 와 같은 쪽을 부를 때마다 새 문자열로 이어 낸다. 받은 글을 다 쓰고 놓으면 그 메모리가 풀린다 */
+  freshPageSvg: (page: number) => string | undefined
   /** 아무 쪽(1-based)이나 그때 조립한다 — 조판을 다시 하지 않는다. 없는 쪽은 undefined */
   pageSvg: (page: number) => string | undefined
   /** pageSvg 와 같은 쪽을 래스터용으로: 그림은 글에 싣지 않고 파일로 낸다 */
@@ -460,6 +462,7 @@ export function assemblePageSvgs(
 ): HwpxPagesResult {
   const pages: RenderScene["pages"] = []
   const pageSvgs = new Map<number, string>()
+  const parts = new Map<number, [string, string]>()
   const located: Array<{ rs: RenderedSection; buf: string[] }> = []
   const pageCount = r.sections.reduce((n, rs) => n + rs.pages.length, 0)
   const chosen = (typeof select === "function" ? select(pageCount) : select) ?? pagesTo(pageCount)
@@ -469,15 +472,16 @@ export function assemblePageSvgs(
   const images = new PageImages(r.imageLimits, r.warnings, stats)
   const usedDefs = (used: Set<string>, uri: (img: RenderImage) => string | null): string => pickDefs(r.defs, used).reduce<string>((s, d) => s + svgDefText(d, uri), "")
   /** uri 없이 부르면(한 문서에 함께 싣는 쪽) 쓰는 그림 id 를 used 에 모으기만 하고 쪽에는 defs 를 싣지 않는다 */
-  const build = ({ rs, buf }: { rs: RenderedSection; buf: string[] }, pageNo: number, uri?: (img: RenderImage) => string | null, used = new Set<string>()) => {
+  const buildParts = ({ rs, buf }: { rs: RenderedSection; buf: string[] }, pageNo: number, uri?: (img: RenderImage) => string | null, used = new Set<string>()): [string, string] => {
     const body = buf.join("\n")
     collectRefs(body, used)
     const clipId = `pgclip${pageNo}`
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" style="${SVG_ROOT_STYLE}" xml:space="preserve" data-page="${pageNo}">\n` +
-      `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${uri ? usedDefs(used, uri) : ""}</defs>\n` +
+    return [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" style="${SVG_ROOT_STYLE}" xml:space="preserve" data-page="${pageNo}">\n` +
+      `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${uri ? usedDefs(used, uri) : ""}</defs>\n`,
       `<rect width="${pt(rs.PW)}" height="${pt(rs.pageH)}" fill="white"/>\n` +
-      `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`
+      `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`]
   }
+  const build = (...args: Parameters<typeof buildParts>): string => { const [head, tail] = buildParts(...args); return head + tail }
   images.output(chosen, uri => {
     let pageNo = 0
     for (const rs of r.sections) {
@@ -486,7 +490,9 @@ export function assemblePageSvgs(
         located.push({ rs, buf })
         pages.push({ page: pageNo, width: ptNum(rs.PW), height: ptNum(rs.pageH) })
         if (!chosen.has(pageNo)) continue
-        pageSvgs.set(pageNo, build({ rs, buf }, pageNo, uri))
+        const [head, tail] = buildParts({ rs, buf }, pageNo, uri)
+        parts.set(pageNo, [head, tail])
+        pageSvgs.set(pageNo, head + tail)
       }
     }
   })
@@ -508,6 +514,7 @@ export function assemblePageSvgs(
   const scene: RenderScene = { format, pages, regions: r.regions, warnings: r.warnings, stats }
   // 함수는 열거하지 않는다 — 결과를 통째로 견주거나(deepEqual) JSON 으로 내보내는 쪽이 그대로 돈다
   const out = { scene, pageSvgs } as HwpxPagesResult
+  Object.defineProperty(out, "freshPageSvg", { value: (n: number) => { const p = parts.get(n); return p && p[0] + p[1] }, enumerable: false })
   Object.defineProperty(out, "pageSvg", { value: pageSvg, enumerable: false })
   Object.defineProperty(out, "rasterPage", { value: rasterPage, enumerable: false })
   Object.defineProperty(out, "sharedPageSvgs", { value: sharedPageSvgs, enumerable: false })

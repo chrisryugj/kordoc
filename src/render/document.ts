@@ -302,6 +302,28 @@ async function rasterizePages(input: RenderInput, options: RenderDocumentOptions
   return { scene, assets }
 }
 
+/**
+ * 쪽 SVG 자산. data 는 읽을 때마다 새로 이은 문자열이다. 문자열은 파일에 쓰거나 훑으면 펴진 채로 남아 쪽마다 그림 글을 따로 들고, assets 배열이 그것을
+ * 끝까지 붙잡는다: 4MB 머리말 그림이 16,384쪽에 나오는 HWP(10MB)는 힙 3GB 에서 600쪽을 못 넘기고 죽었다
+ */
+function svgAsset(page: number, width: number, height: number, text: () => string): RenderAsset {
+  return {
+    format: "svg", page,
+    get data() { return text() },
+    set data(value) { Object.defineProperty(this, "data", { value, writable: true, enumerable: true, configurable: true }) },
+    width, height, mimeType: "image/svg+xml",
+  }
+}
+
+/** 한 번에 파일로 쓰는 쪽 SVG 글의 합 상한. 코퍼스의 실제 문서는 많아야 145MB(384쪽)다 */
+export const MAX_SVG_FILES_LENGTH = 4_000_000_000
+
+/** 쪽 SVG 를 파일로 쓰기 전에 합을 본다: 그림을 쪽마다 되풀이하는 10MB HWP 하나의 합이 85GB 다 */
+export function assertSvgFilesSize(assets: RenderAsset[]): void {
+  const total = assets.reduce((n, a) => n + (a.format === "svg" ? a.data.length : 0), 0)
+  if (total > MAX_SVG_FILES_LENGTH) throw new KordocError(`쪽 SVG ${assets.length}장의 합이 ${(total / 1e9).toFixed(1)}GB 라 쓰지 않았습니다(상한 ${MAX_SVG_FILES_LENGTH / 1e9}GB). 같은 그림이 쪽마다 되풀이되는 문서입니다. 쪽을 나눠 고르거나 그림을 한 번만 싣는 html 로 내세요`)
+}
+
 /** 한 번 조판한 문서 — 쪽 SVG 는 부를 때 조립한다(미리보기처럼 쪽을 차례로 넘기는 쓰임) */
 export interface LaidOutDocument {
   scene: RenderScene
@@ -329,15 +351,15 @@ export async function renderDocument(input: RenderInput, options: RenderDocument
   // 20000×20000 1비트 PNG(48KB) 하나로 PNG 렌더 RSS 가 3.6GB 였다. SVG·HTML 은 그림을 풀지 않고 그대로 싣는다
   if ((options.format === "png" || options.format === "jpeg" || options.format === "pdf") && options.maxImagePixels === undefined) options = { ...options, maxImagePixels: MAX_PIXELS }
   if (options.format === "png" || options.format === "jpeg") return rasterizePages(input, { ...options, format: options.format })
+  if (options.format === "svg") {
+    const { scene, pageSvgs, freshPageSvg } = await renderPages(input, options, pageSelect(options))
+    const pageNos = [...pageSvgs.keys()].sort((a, b) => a - b)
+    return { scene, assets: pageNos.map(n => svgAsset(n, scene.pages[n - 1].width, scene.pages[n - 1].height, () => freshPageSvg(n)!)) }
+  }
   const shared = options.format === "html" || options.format === "pdf" ? await renderSharedPages(input, options) : undefined
   const { scene, pageSvgs } = shared ?? await renderDocumentToScene(input, options)
-  const pageNos = [...pageSvgs.keys()].sort((a, b) => a - b)
-  const sizeOf = (n: number) => scene.pages.find(p => p.page === n)!
   const assets: RenderAsset[] = []
   switch (options.format) {
-    case "svg":
-      for (const n of pageNos) { const p = sizeOf(n); assets.push({ format: "svg", page: n, data: pageSvgs.get(n)!, width: p.width, height: p.height, mimeType: "image/svg+xml" }) }
-      break
     case "html":
       assets.push({ format: "html", data: renderSceneToHtml(scene, pageSvgs, { title: options.title, defs: shared?.defs }), mimeType: "text/html" })
       break

@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { deflateRawSync } from "node:zlib"
 import JSZip from "jszip"
-import { layoutDocument, renderDocument, renderDocumentToScene } from "../src/render/index.js"
+import { assertSvgFilesSize, layoutDocument, renderDocument, renderDocumentToScene } from "../src/render/index.js"
 import { renderHwpxToSvg } from "../src/render/svg-render.js"
 import { hwpToHwpxParts } from "../src/hwp5/to-hwpx/index.js"
 import { zipHwpxParts } from "../src/hwp5/to-hwpx/zip-out.js"
@@ -41,6 +41,11 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
       const { scene, assets } = await renderDocument(input, { format: "svg" })
       // 첫 쪽과 끝 쪽만 센다: 세려고 쪽 글을 펴는 메모리는 재지 않는다
       done(scene.warnings, () => { count(String(assets[0].data)); count(String(assets.at(-1)!.data)) })
+    } else if (mode === "files") {
+      // 쪽 파일을 쓰는 것처럼 모든 쪽의 글을 차례로 편다
+      const { scene, assets } = await renderDocument(input, { format: "svg" })
+      for (const a of assets) count(String(a.data))
+      done(scene.warnings)
     } else if (mode === "png") {
       done((await renderDocument(input, { format: "png" })).scene.warnings)
     } else {
@@ -54,7 +59,7 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-render-image-budget-"))
   after(() => rmSync(dir, { recursive: true, force: true }))
   let files = 0
-  const child = (mode: "svg" | "page" | "png", doc: Uint8Array): { ms: number; grownMB: number; images: number; boxes: number; warnings: string[] } => {
+  const child = (mode: "svg" | "files" | "page" | "png", doc: Uint8Array): { ms: number; grownMB: number; images: number; boxes: number; warnings: string[] } => {
     const file = join(dir, `d${++files}`)
     writeFileSync(file, doc)
     // 리눅스의 maxRSS 는 fork 한 부모의 RSS 를 exec 뒤에도 이어받아, 시험 프로세스가 크면 그 크기가 자식의 최대치로 나온다. 셸이 다시 띄운 프로세스는 셸 크기에서 시작한다
@@ -176,6 +181,32 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
       const { scene, pageSvgs } = await renderDocumentToScene(zip)
       const all = [...pageSvgs.values()].join("")
       assert.equal(new Set([...all.matchAll(/href="(data:[^"]+)"/g)].map(m => m[1])).size, 300, JSON.stringify(imageWarnings(scene.warnings)))
+    })
+  })
+
+  describe("그림이 쪽마다 되풀이되는 문서의 쪽 SVG", () => {
+    it("모든 쪽의 글을 차례로 펴도 메모리가 쪽 수만큼 늘지 않는다", async () => {
+      const r = child("files", await hwpx(Array.from({ length: 500 }, () => ["img1"]), { "img1.png": fakePng(3 * MB) }))
+      assert.deepEqual([r.images, r.boxes, r.warnings], [500, 0, []])
+      assert.ok(r.grownMB < 900, `RSS ${r.grownMB}MB 늘어남(쪽 글의 합 2,000MB)`)
+    })
+
+    it("자산은 종전처럼 베끼고 JSON 으로 내고 data 를 바꿔 쓸 수 있다", async () => {
+      const { assets: [a, b] } = await renderDocument(await hwpx([["img1"], ["img1"]], { "img1.png": fakePng(100) }), { format: "svg" })
+      const { pageSvgs } = await renderDocumentToScene(await hwpx([["img1"], ["img1"]], { "img1.png": fakePng(100) }))
+      assert.deepEqual([a.data, b.data], [pageSvgs.get(1), pageSvgs.get(2)])
+      assert.equal({ ...a }.data, a.data)
+      assert.equal(JSON.parse(JSON.stringify(a)).data, a.data)
+      assert.deepEqual(Object.keys(a), ["format", "page", "data", "width", "height", "mimeType"])
+      a.data = "<svg/>"
+      assert.deepEqual([a.data, { ...a }.data], ["<svg/>", "<svg/>"])
+      assert.match(String(b.data), /data-page="2"/)
+    })
+
+    it("파일로 쓸 글의 합이 4GB 를 넘으면 쓰기 전에 거절한다", () => {
+      const data = "x".repeat(500_000_000), pages = (n: number) => Array.from({ length: n }, (_, i) => ({ format: "svg" as const, page: i + 1, data }))
+      assert.doesNotThrow(() => assertSvgFilesSize(pages(8)))
+      assert.throws(() => assertSvgFilesSize(pages(9)), /쪽 SVG 9장의 합이 4\.5GB/)
     })
   })
 

@@ -74,7 +74,7 @@ export function registerRenderCommands(program: Command): void {
           }
           return
         }
-        const { renderDocument } = await import("../render/index.js")
+        const { renderDocument, assertSvgFilesSize } = await import("../render/index.js")
         const { scene, assets } = await renderDocument(absPath, {
           format: fmt as "svg" | "html" | "png" | "jpeg" | "pdf", pages, highlights, reflow: opts.reflow, reflowMode,
           maxWidthPx, title: opts.title, browserExecutablePath: opts.browser, password: rootOpts.password,
@@ -92,6 +92,7 @@ export function registerRenderCommands(program: Command): void {
           const outPaths = assets.map(a => resolve(outDir, `page_${String(a.page).padStart(3, "0")}.${ext}`))
           // 쓰기 전에 모든 쪽 파일을 함께 본다 (하나라도 입력이면 아무것도 쓰지 않는다)
           createOutputGuard([absPath])(outPaths)
+          assertSvgFilesSize(assets)
           mkdirSync(resolve(outDir), { recursive: true })
           assets.forEach((a, i) => {
             writeFileSync(outPaths[i], a.data)
