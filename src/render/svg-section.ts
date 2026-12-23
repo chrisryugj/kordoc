@@ -11,7 +11,7 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
 import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
@@ -127,8 +127,7 @@ export function renderSectionToPages(
   const multiCol = num(colPr, "colCount", 1) > 1
   // 다단 lineseg 의 horzpos 는 단 기준 지역 좌표일 수 있다(한컴 저장 2단 시험지: 오른쪽 단도 horzpos 0) — 그러면 vertpos 리셋마다 단을 세고
   // 단 오프셋을 더해 그린다. 단 오프셋이 이미 든 문서(오른쪽 단 horzpos ≥ 단 폭)는 종전대로 horzpos 가 왼쪽으로 돌아올 때 새 쪽
-  const nCol = multiCol ? num(colPr, "colCount", 1) : 1, colGap = multiCol ? num(colPr, "sameGap", 0) : 0
-  const colW = (BODY_W - colGap * (nCol - 1)) / nCol
+  const { n: nCol, w: colW, gap: colGap } = columnGeom(multiCol ? colPr : null, BODY_W)
   let localCols = multiCol && !colSwitch
   if (localCols) for (const p of elements(root)) {
     if (ln(p) !== "p") continue

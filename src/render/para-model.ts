@@ -441,6 +441,25 @@ export function cellHasText(c: CellModel): boolean {
   return !!c.sub && elements(c.sub).some(p => ln(p) === "p" && elements(p).some(run => ln(run) === "run" && elements(run).some(t => ln(t) === "t" && (t.textContent ?? "").trim() !== "")))
 }
 
+/**
+ * 단 정의(colPr) → 단 수·단 폭·단 사이 간격(HWPUNIT). 너비가 같은 단은 (본문 폭 − 간격 × (단 수 − 1)) ÷ 단 수다.
+ * 너비를 따로 적은 단(sameSz="0")은 colSz 마다 폭과 간격이 있고 sameGap 은 0 이다. 그 값은 본문 폭을 32768 로 나눈 몫이다(HWP 5.0 단 정의의
+ * WORD 배열. rhwp issue8352 editable-import-ir-edited: 15685·1397 + 15686·0 = 32768, 본문 66545 에서 둘째 단이 34690 = 한컴 PDF 의 오른쪽 단 자리).
+ * 합이 32768 이 아니면 HWPUNIT 로 읽는다. 단 자리는 첫 단의 폭·간격으로 센다: 두 단과 너비가 같은 단에서 맞다
+ */
+export function columnGeom(colPr: Element | null, bodyW: number): { n: number; w: number; gap: number } {
+  const n = Math.max(1, num(colPr, "colCount", 1))
+  if (n === 1 || !colPr) return { n, w: bodyW, gap: 0 }
+  const sizes = colPr.getAttribute("sameSz") === "0" ? elements(colPr).filter(e => ln(e) === "colSz") : []
+  if (sizes.length === n && num(sizes[0], "width") > 0) {
+    const total = sizes.reduce((s, e) => s + num(e, "width") + num(e, "gap"), 0)
+    const unit = Math.abs(total - 32768) <= n ? bodyW / 32768 : 1
+    return { n, w: num(sizes[0], "width") * unit, gap: num(sizes[0], "gap") * unit }
+  }
+  const gap = num(colPr, "sameGap", 0)
+  return { n, w: (bodyW - gap * (n - 1)) / n, gap }
+}
+
 /** 칸 안 다단(subList 첫 문단의 colPr colCount ≥ 2) — 단 수·간격. 다단 칸은 줄 vertpos 가 되돌아가면 다음 단이다(쪽 나눔이 아니다) */
 export function cellColumns(sub: Element | null): { n: number; gap: number } | null {
   const p0 = sub ? elements(sub).find(q => ln(q) === "p") : undefined

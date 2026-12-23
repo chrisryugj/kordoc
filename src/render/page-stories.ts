@@ -1,7 +1,7 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { masterStories, runningStories } from "../hwpx/running-stories.js"
-import { buildPara, captionExtra, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
+import { buildPara, captionExtra, columnGeom, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
 import { paraVertOffset } from "./object-anchor.js"
 import { docColor } from "./head-styles.js"
 
@@ -320,8 +320,7 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
   const pr = findFirst(root, "endNotePr")
   const sp = pr ? findChildByLocalName(pr, "noteSpacing") : null, line = pr ? findChildByLocalName(pr, "noteLine") : null
   const above = num(sp, "aboveLine", 0), below = num(sp, "belowLine", 567), between = num(sp, "betweenNotes", 283)
-  const colPr = endColPr ?? findFirst(root, "colPr"), nCol = Math.max(1, num(colPr, "colCount", 1)), gap = nCol > 1 ? num(colPr, "sameGap", 0) : 0
-  const colW = (geom.BODY_W - gap * (nCol - 1)) / nCol
+  const colPr = endColPr ?? findFirst(root, "colPr"), { n: nCol, w: colW, gap } = columnGeom(colPr, geom.BODY_W)
   let page = last.page
   let col = nCol > 1 ? Math.min(nCol - 1, Math.max(0, Math.round(num(last.seg, "horzpos") / (colW + gap)))) : 0
   let y = num(last.seg, "vertpos") + num(last.seg, "vertsize") + above

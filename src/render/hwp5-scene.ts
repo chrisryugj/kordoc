@@ -278,10 +278,15 @@ function paragraphXml(records: HwpRecord[], i: number, j: number, level: number,
         // 단 정의(HWP 5.0 공개 문서 표 141): ctrl id 뒤 속성 UINT16(bit0-1 종류·bit2-9 단 수·bit12 너비 같음), 단 사이 간격 HWPUNIT16.
         // 간격을 빼면 렌더가 단 폭을 본문 반으로 잡아 오른쪽 단 줄을 새 쪽으로 셌다(2단 시험지 20쪽이 10쪽)
         const d = records[c.idx].data
-        const attr = d.length >= 6 ? d.readUInt16LE(4) : 0, gap = d.length >= 8 ? d.readUInt16LE(6) : 0
+        const attr = d.length >= 6 ? d.readUInt16LE(4) : 0, count = Math.max(1, (attr >>> 2) & 0xff), same = !!(attr & 0x1000) || count === 1
+        const gap = same && d.length >= 8 ? d.readUInt16LE(6) : 0
         const type = ["NEWSPAPER", "BALANCED_NEWSPAPER", "PARALLEL"][attr & 3] ?? "NEWSPAPER"
+        // 너비를 따로 적은 단은 간격 자리에 속성 2 가 오고 그 뒤에 단마다 폭·간격(WORD, 본문 폭 ÷ 32768)이 온다. 간격 자리를 그대로 읽으면 0 이라
+        // 단 폭이 본문 반이 돼 오른쪽 단이 간격 반만큼 왼쪽에 놓였다(rhwp issue8352 editable-import-ir-edited: 한컴 PDF 보다 14pt 왼쪽)
+        let sizes = ""
+        if (!same) for (let i = 0, o = 8; i < count && o + 4 <= d.length; i++, o += 4) sizes += `<hp:colSz width="${d.readUInt16LE(o)}" gap="${d.readUInt16LE(o + 2)}"/>`
         // HWPX 처럼 ctrl 안에 둔다 (쪽 나눔·글자 자리 세기가 ctrl 안의 colPr 를 본다)
-        return `<hp:ctrl><hp:colPr type="${type}" colCount="${Math.max(1, (attr >>> 2) & 0xff)}" sameSz="${attr & 0x1000 ? 1 : 0}" sameGap="${gap}"/></hp:ctrl>`
+        return `<hp:ctrl><hp:colPr type="${type}" colCount="${count}" sameSz="${attr & 0x1000 ? 1 : 0}" sameGap="${gap}"${sizes ? `>${sizes}</hp:colPr>` : "/>"}</hp:ctrl>`
       }
       case CTRL_EQED: { const oc = objCommon(records[c.idx].data); return `<hp:equation textWrap="${oc.wrap}">${oc.posXml}</hp:equation>` }
       default: return "<hp:ctrl/>"

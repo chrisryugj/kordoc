@@ -4,7 +4,7 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst, buildPara, hasControl, measureTableHeight } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
@@ -38,8 +38,7 @@ export function splitSectionParts(root: Element): Element[] {
  * 그대로 읽으면 150×78mm 그림이 돼 세 문단이 한 쪽에 들었다. 문단 기준은 단 폭으로 잰다
  */
 export function absoluteSizes(root: Element, g: PageGeom): void {
-  const nCol = Math.max(1, num(findFirst(root, "colPr"), "colCount", 1))
-  const colW = (g.BODY_W - (nCol - 1) * num(findFirst(root, "colPr"), "sameGap", 0)) / nCol
+  const colW = columnGeom(findFirst(root, "colPr"), g.BODY_W).w
   const base = {
     width: new Map([["PAPER", g.PW], ["PAGE", g.BODY_W], ["COLUMN", colW], ["PARA", colW]]),
     height: new Map([["PAPER", g.PH], ["PAGE", g.BODY_H], ["COLUMN", g.BODY_H], ["PARA", g.BODY_H]]),

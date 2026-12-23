@@ -6,15 +6,14 @@
  * 쪽 나눔 앞 패스는 구역의 첫 단 정의만 보고 vertpos 가 되돌아가면 새 쪽으로 읽어 단마다 쪽이 하나씩 늘었다(한컴 PDF 2쪽 문서가 4쪽).
  * 여기서 그런 영역의 줄을 쪽 좌표(영역 위 + vertpos, 단 오프셋 + horzpos)로 옮긴다. 영역 줄이 이미 쪽 좌표로 저장됐으면(되돌아가지 않음) 그대로 둔다.
  */
-import { elements, findFirst, ln, num, startsColumnZone } from "./para-model.js"
+import { columnGeom, elements, findFirst, ln, num, startsColumnZone } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 
 interface Zone { nCol: number; colW: number; gap: number }
 
 function zoneOf(colPr: Element | null, BODY_W: number): Zone {
-  const nCol = Math.max(1, num(colPr, "colCount", 1))
-  const gap = nCol > 1 ? num(colPr, "sameGap", 0) : 0
-  return { nCol, colW: (BODY_W - gap * (nCol - 1)) / nCol, gap }
+  const g = columnGeom(colPr, BODY_W)
+  return { nCol: g.n, colW: g.w, gap: g.gap }
 }
 
 /** 문단 run 의 단 정의 (칸 안 문단 것은 아니다: 최상위 문단만 부른다) */
