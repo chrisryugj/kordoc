@@ -25,4 +25,12 @@ describe("머리 행을 다시 쳐 넣은 다음 쪽 표", () => {
       assert.deepEqual(blocks.map(b => b.table!.rows), [8], `dx ${dx}`)
     }
   })
+
+  it("글 없는 머리 칸의 경계는 견주지 않는다 (그 자리 경계는 쪽마다 그 쪽 본문 행에서 온다)", () => {
+    // 머리 행 "구 분 | (빈 칸 둘) | 내용": 글 있는 두 칸의 경계는 두 쪽이 같고, 빈 칸 사이 경계만 본문 행 짜임 따라 150 / 151 로 다르다
+    const part = (first: string): IRTable => grid(3, 4, [[0, 0, "구 분"], [0, 3, "내용"], [1, 0, `${first} 1`, 2], [1, 2, "가", 2], [2, 0, `${first} 2`, 2], [2, 2, "나", 2]])
+    const blocks = [clipBlock(part("쇼핑"), [58, 108, 150, 200, 539], 1, 73, 343), clipBlock(part("관광지"), [58, 108, 151, 200, 539], 2, 94, 675)]
+    mergeCrossPageTables(blocks, PAGE_H)
+    assert.deepEqual(blocks.map(b => b.table!.rows), [5])
+  })
 })

@@ -121,6 +121,7 @@ const HEAD_X_TOL = 0.5
  * 칸이라 좌표가 같다(클립 좌표 0.05pt 안, 짝·홀 쪽 여백으로 표가 통째로 옮겨진 거리는 왼끝 차로 뺀다). 경계가 어긋난 같은 글 머리 행은
  * 다음 쪽에 새로 만든 표의 머리다. 세금포인트 보도자료 사용처 표: 7쪽 17×4("구 분 | 내용", 경계 108.06·151.48·183.50) 뒤 8쪽 33×4
  * (108.54·150.52·184.46)가 한 표 49×4 로 이어졌다(HWPX 두 표). 칸 클립 격자끼리만 본다 — 선 격자 좌표는 그만큼 정밀하지 않다.
+ * 글 있는 머리 칸만 견준다 — 글 없는 머리 칸은 클립이 없어 그 자리 경계가 그 쪽 본문 행에서 온 것이라 쪽마다 다를 수 있다.
  * part-join unionCoords 의 1pt 짝짓기는 이 문서를 한 표로 이을 때 넣은 것인데, 이 문서는 이제 그 길을 타지 않는다
  */
 function retypedHeader(pt: IRTable, ct: IRTable): boolean {
@@ -130,7 +131,7 @@ function retypedHeader(pt: IRTable, ct: IRTable): boolean {
   const depth = repeatedHeaderRows(pt, ct)
   if (depth <= 0) return false
   const dx = px[0] - cx[0]
-  return anchorsOf(ct, depth).some(a => Math.abs(px[a.c] - cx[a.c] - dx) > HEAD_X_TOL || Math.abs(px[a.c + a.cs] - cx[a.c + a.cs] - dx) > HEAD_X_TOL)
+  return anchorsOf(ct, depth).some(a => a.cell.text.trim() !== "" && (Math.abs(px[a.c] - cx[a.c] - dx) > HEAD_X_TOL || Math.abs(px[a.c + a.cs] - cx[a.c + a.cs] - dx) > HEAD_X_TOL))
 }
 
 /** 빈 여백 칸 사이 제목 하나와, 그 아래 온 폭 본문으로 이루어진 상자. */
