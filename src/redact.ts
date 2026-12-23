@@ -278,9 +278,38 @@ export function redactText(text: string, options?: RedactOptions): RedactTextRes
   const rules = options?.rules ?? DEFAULT_REDACT_RULES
   const keep = redactKeepMatcher(options?.keep)
   if (text === "" || rules.length === 0) return { text, hits: [], ...(keep ? { kept: 0 } : {}) }
-  const found = detectWithout(text, invisibleRanges(text), rules, maskChar, undefined, options?.modelSpans)
+  const found = withLineJoints(text, detectWithout(text, invisibleRanges(text), rules, maskChar, undefined, options?.modelSpans), rules, maskChar)
   const hits = keep ? withoutKept(text, invisibleRanges(text), found, keep) : found
   return { text: applyHits(text, hits), hits, ...(keep ? { kept: found.length - hits.length } : {}) }
+}
+
+/** 줄 끝이나 줄 머리가 하이픈·@ 인 줄바꿈 — 번호·전자우편이 줄을 넘어 이어지는 자리 ("010-1234-⏎5678"·"gildong@⏎korea.kr") */
+const LINE_JOINT_RE = /(?<=[0-9A-Za-z][-@] ?)\r?\n(?= ?[0-9A-Za-z])|(?<=[0-9A-Za-z] ?)\r?\n(?= ?[-@][0-9A-Za-z])/g
+
+/**
+ * 줄이 바뀐 번호를 더한다. 탐지는 구분자 옆 빈칸만 받아("010-1234- 5678") 줄 끝 하이픈에서 줄이 바뀐 번호는 0곳이었다(파일·마크다운
+ * 경로는 redact-doc 의 lineJoints 가 본다). 그 줄바꿈을 빈칸으로 본 사본에서 다시 찾아, 줄바꿈을 넘고 이미 걸린 곳과 겹치지 않는 것만
+ * 더한다. 하이픈·@ 없이 줄만 바뀐 숫자("010⏎1234⏎5678")는 줄마다 따로 적은 값이라 잇지 않는다. 이름·주소는 줄을 넘겨 찾지 않는다
+ */
+function withLineJoints(text: string, found: RedactHit[], rules: readonly RedactRule[], maskChar: string): RedactHit[] {
+  if (!text.includes("\n")) return found
+  const numeric = rules.filter((r) => r !== "name" && r !== "address")
+  const joints: number[] = []
+  for (const m of normalizeForDetect(text).matchAll(LINE_JOINT_RE)) for (let k = 0; k < m[0].length; k++) joints.push((m.index as number) + k)
+  if (!joints.length || !numeric.length) return found
+  const chars = text.split("")
+  for (const j of joints) chars[j] = " "
+  const flat = chars.join("")
+  const added: RedactHit[] = []
+  for (const h of detectWithout(flat, invisibleRanges(flat), numeric, maskChar)) {
+    const end = h.index + h.length
+    if (!joints.some((j) => j >= h.index && j < end) || found.some((o) => h.index < o.index + o.length && o.index < end)) continue
+    // 가린 글의 줄바꿈 자리는 원문 글자로 되돌린다
+    const masked = h.masked.split("")
+    for (const j of joints) if (j >= h.index && j < end) masked[j - h.index] = text[j]
+    added.push({ ...h, masked: masked.join("") })
+  }
+  return added.length ? [...found, ...added].sort((a, b) => a.index - b.index) : found
 }
 
 // ─── 마크다운 인라인 표지 (표 머리글 문맥은 redact-table.ts) ──
