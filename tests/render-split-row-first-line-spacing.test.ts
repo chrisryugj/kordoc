@@ -10,12 +10,14 @@ const table = (vs: number[]) => createXmlParser().parseFromString(
   `<hp:tbl ${hp} pageBreak="CELL" rowCnt="2" colCnt="1"><hp:sz width="10000" height="6006"/><hp:pos treatAsChar="0" vertRelTo="PARA"/>${row(0, 2000, [0])}${row(1, 4006, vs)}</hp:tbl>`, "text/xml").documentElement as unknown as Element
 
 describe("render: 쪽 바닥에서 갈리는 표 행의 첫 줄", () => {
-  it("뒤 줄이 있으면 첫 줄 간격까지 이 쪽에 들어야 한다 — 아니면 행째 다음 쪽, 줄 하나뿐인 칸은 간격을 안 본다", async () => {
+  it("칸 위 여백 + 첫 줄 + 칸 아래 여백이 들면 이 쪽에서 가른다. 줄 간격은 보지 않는다", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
-    const pages = (t: Element) => planTableRows(t, collectCells(t), measureTableRowHeights(t), 0, 0, 3815)[1].map(p => p.page)
-    // 둘째 행 위 2000, 남은 1815: 칸 위 283 + 첫 줄 1200 은 1815 − 283 안이지만 + 간격 720 이면 넘친다
-    assert.deepEqual(pages(table([0, 1920])), [1])
-    assert.deepEqual(pages(table([0])), [0])
+    const pages = (t: Element, room: number) => planTableRows(t, collectCells(t), measureTableRowHeights(t), 0, 0, 2000 + room + 101)[1].map(p => p.page)
+    // 둘째 행 위 2000, 쪽 맨 아래(쪽 바닥 − 101)까지 room. 첫 줄 몫 283 + 1200 + 283 = 1766 이고 줄 간격 720 은 넣지 않는다
+    for (const lines of [[0, 1920], [0]]) {
+      assert.deepEqual(pages(table(lines), 1766), [0, 1])
+      assert.deepEqual(pages(table(lines), 1765), [1])
+    }
   })
 })

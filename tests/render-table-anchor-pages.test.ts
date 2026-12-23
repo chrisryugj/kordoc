@@ -45,19 +45,19 @@ const rowsOf = (r: Rendered, id: string) => [...r.pageSvgs].flatMap(([page, svg]
 
 describe("render: 아래 캡션 표의 쪽 나눔", () => {
   it("캡션을 그리지 않는 쪽에서도 캡션 자리(줄 1000 + 간격 850)를 비우고 행을 놓는다", async () => {
-    // 1쪽: 표 위 45141, 바깥 아래 141 을 뺀 20480 에 1282 행 15개, 캡션 1850 도 빼면 14개. 2쪽: 65480 에 51개, 캡션을 빼면 49개
+    // 1쪽: 표 위 45141, 바깥 아래 141 과 101 을 뺀 20379 에 1282 행 15개, 캡션 1850 도 빼면 14개. 2쪽: 65379 에 50개, 캡션을 빼면 49개
     const rows = async (caption?: string) => rowsOf(await render(para(45000, table("가", 69, 1282, { caption }))), "가")
-    assert.deepEqual(await rows(), [[1, 0, 14, 45141], [2, 15, 65, 141], [3, 66, 68, 141]])
+    assert.deepEqual(await rows(), [[1, 0, 14, 45141], [2, 15, 64, 141], [3, 65, 68, 141]])
     assert.deepEqual(await rows("BOTTOM"), [[1, 0, 13, 45141], [2, 14, 62, 141], [3, 63, 68, 141]])
   })
 
   it("표 전체가 아래 여백에서 끝나는 표도 아래 캡션이 있으면 그 쪽에 다 두지 않는다", async () => {
-    // 표 위 61141, 5행 6410 이 아래 여백(본문 바닥 65762 아래 1789)에서 끝난다. 캡션이 있으면 65762 − 61141 − 141 − 1850 = 2630 에 드는 두 행만
-    const rows = async (caption?: string) => rowsOf(await render(para(61000, table("가", 5, 1282, { caption }))), "가")
-    assert.deepEqual(await rows(), [[1, 0, 4, 61141]])
-    assert.deepEqual(await rows("BOTTOM"), [[1, 0, 1, 61141], [2, 2, 4, 141]])
+    // 표 위 61041, 5행 6410 이 아래 여백(본문 바닥 65762 아래 1689)에서 끝난다. 캡션이 있으면 65762 − 61041 − 141 − 1850 − 101 = 2629 에 드는 두 행만
+    const rows = async (caption?: string) => rowsOf(await render(para(60900, table("가", 5, 1282, { caption }))), "가")
+    assert.deepEqual(await rows(), [[1, 0, 4, 61041]])
+    assert.deepEqual(await rows("BOTTOM"), [[1, 0, 1, 61041], [2, 2, 4, 141]])
     // 세 행은 본문에 들지만 캡션은 들지 않는 표: 끝 행이 캡션과 함께 다음 쪽
-    assert.deepEqual(rowsOf(await render(para(61000, table("가", 3, 1282, { caption: "BOTTOM" }))), "가"), [[1, 0, 1, 61141], [2, 2, 2, 141]])
+    assert.deepEqual(rowsOf(await render(para(60900, table("가", 3, 1282, { caption: "BOTTOM" }))), "가"), [[1, 0, 1, 61041], [2, 2, 2, 141]])
   })
 })
 
@@ -82,13 +82,13 @@ describe("render: 위 간격이 있는 문단에 앵커한 표", () => {
   })
 
   it("밀린 줄의 표가 첫 쪽에 남길 행은 줄 − 위 간격에서 정하고 줄 자리에 그린다", async () => {
-    // 줄 45882: 줄 자리에서 재면 65762 − 46023 − 141 − 캡션 1850 = 17748, 위 간격만큼 위에서 재면 18248 이라 1300 행이 13개가 아니라 14개(18200)
-    assert.deepEqual(rowsOf(await render(pushed(22, table("나", 20, 1300, { caption: "BOTTOM" }))), "나"), [[1, 0, 13, 46023], [2, 14, 19, 141]])
+    // 줄 45882: 줄 자리에서 재면 65762 − 46023 − 141 − 캡션 1850 − 101 = 17647, 위 간격만큼 위에서 재면 18147 이라 1295 행이 13개가 아니라 14개(18130)
+    assert.deepEqual(rowsOf(await render(pushed(22, table("나", 20, 1295, { caption: "BOTTOM" }))), "나"), [[1, 0, 13, 46023], [2, 14, 19, 141]])
   })
 
   it("그 행이 줄 자리에서 본문에 들지 않으면 줄 자리에서 다시 정한다", async () => {
-    // 줄 45882, 캡션 없음: 바깥 아래 여백을 빼고 줄 자리에서 남은 19598, 위 간격만큼 위에서 재면 20098. 1310 행 15개(19650)는 위에서 재면 들지만 줄
-    // 자리에서는 14개만 든다
+    // 줄 45882, 캡션 없음: 바깥 아래 여백과 101 을 빼고 줄 자리에서 남은 19497, 위 간격만큼 위에서 재면 19997. 1310 행 15개(19650)는 위에서 재면 들지만
+    // 줄 자리에서는 14개만 든다
     assert.deepEqual(rowsOf(await render(pushed(22, table("나", 25, 1310))), "나"), [[1, 0, 13, 46023], [2, 14, 24, 141]])
     // rhwp issue8627 row461·row462 한컴 2020 PDF: 칸 그림이 저장 높이를 넘는 1행 표는 저장 높이가 줄 자리에 꼭 들면 그 쪽, 1 이 모자라면 표째 다음 쪽
     const rows = async (h: number) => rowsOf(await render(pushed(22, table("나", 1, h, { pic: true }))), "나").map(([page]) => page)

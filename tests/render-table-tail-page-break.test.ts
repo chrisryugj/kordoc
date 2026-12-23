@@ -24,11 +24,11 @@ describe("render: 쪽을 넘는 표 행 계획", () => {
     const tbl = parse(`<hp:tbl ${hp} pageBreak="CELL" rowCnt="2" colCnt="2"><hp:sz width="20000" height="7000"/><hp:pos treatAsChar="0" vertRelTo="PARA"/>` +
       `<hp:tr>${cell(0, 0, 2, 34000, [0, 1600, 3200, 4800, 0, 1600, 0])}${cell(0, 1, 1, 2000, [0])}</hp:tr><hp:tr>${cell(1, 1, 1, 32000, [0])}</hp:tr></hp:tbl>`)
     const plan = planTableRows(tbl, collectCells(tbl), measureTableRowHeights(tbl), 0, 0, 7000).map(ps => ps.map(p => [p.page, p.y, p.h]))
-    // 둘째 행: 1쪽 남은 자리 5000, 2쪽 한 쪽, 3쪽은 마지막 부분 한 줄 + 칸 여백(1000 + 282)
-    assert.deepEqual(plan, [[[0, 0, 2000]], [[0, 2000, 5000], [1, 0, 7000], [2, 0, 1282]]])
+    // 둘째 행: 1쪽은 쪽 맨 아래(7000 − 101)까지, 2쪽 한 쪽, 3쪽은 마지막 부분 한 줄 + 칸 여백(1000 + 282)
+    assert.deepEqual(plan, [[[0, 0, 2000]], [[0, 2000, 4899], [1, 0, 6899], [2, 0, 1282]]])
   })
 
-  it("행 나눔 표의 되풀이 머리 행(첫 칸만 머리 칸이어도)은 첫 몸 행이 안 들면 혼자 남지 않고 표째 다음 쪽", async () => {
+  it("행 나눔 표의 되풀이 머리 행(첫 칸만 머리 칸이어도)은 제가 들면 첫 몸 행이 안 들어도 이 쪽에 남고, 제가 안 들면 표째 다음 쪽", async () => {
     const { planTableRows, repeatHeaderRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const tbl = parse(`<hp:tbl ${hp} pageBreak="TABLE" repeatHeader="1" rowCnt="3" colCnt="2"><hp:sz width="20000" height="6000"/><hp:pos treatAsChar="0" vertRelTo="PARA"/>` +
@@ -36,8 +36,10 @@ describe("render: 쪽을 넘는 표 행 계획", () => {
     const cells = collectCells(tbl)
     assert.equal(repeatHeaderRows(tbl, cells, 3), 1)
     const plan = (ty: number) => planTableRows(tbl, cells, measureTableRowHeights(tbl), ty, 0, 7000).map(ps => ps.map(p => [p.page, p.y]))
-    // 표 위 3000: 머리 행(2000)은 들지만 첫 몸 행이 7000 을 넘는다
-    assert.deepEqual(plan(3000), [[[1, 0]], [[1, 2000]], [[1, 4000]]])
+    // 표 위 3000: 머리 행(2000)은 들지만 첫 몸 행이 7000 을 넘는다. 다음 쪽 몸 행은 되풀이한 머리 행 아래 2000 부터
+    assert.deepEqual(plan(3000), [[[0, 3000]], [[1, 2000]], [[1, 4000]]])
+    // 표 위 5001: 머리 행도 안 든다
+    assert.deepEqual(plan(5001), [[[1, 0]], [[1, 2000]], [[1, 4000]]])
     // 표 위 1000: 몸 행 둘이 든다. 종전대로 이 쪽에서 가른다
     assert.deepEqual(plan(1000).map(ps => ps[0][0]), [0, 0, 0])
   })
@@ -83,10 +85,10 @@ describe("render: 여러 쪽 표 뒤 쪽 나누기 문단과 표째 넘어간 �
     assert.deepEqual(pageOf(pageSvgs, "Next"), [3])
   })
 
-  it("머리 행만 남길 자리의 위 캡션 표는 캡션째 다음 쪽 맨 위, 앵커 쪽 뒤 문단은 앵커 쪽, 되돌린 문단은 표 아래", async () => {
-    // 앵커 줄 68000, 표 위 = 줄 + 바깥 위 141 + 오프셋 980, 캡션 1000 + 간격 850 아래 머리 행은 들지만 첫 몸 행은 안 든다
+  it("머리 행도 안 드는 자리의 위 캡션 표는 캡션째 다음 쪽 맨 위, 앵커 쪽 뒤 문단은 앵커 쪽, 되돌린 문단은 표 아래", async () => {
+    // 앵커 줄 68000, 표 위 = 줄 + 바깥 위 141 + 오프셋 2980, 캡션 1000 + 간격 850 아래 머리 행 바닥 74971 이 본문 74267 을 넘는다
     const capH = 1000 + 850, bottom = OM + capH + 4 * ROW + OM
-    const doc = await hwpx(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl("T1", 4, { vo: 980, caption: "CAP", header: true })}<hp:t/></hp:run>${seg(68000)}</hp:p>` +
+    const doc = await hwpx(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl("T1", 4, { vo: 2980, caption: "CAP", header: true })}<hp:t/></hp:run>${seg(68000)}</hp:p>` +
       `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>Stay</hp:t></hp:run>${seg(69600)}</hp:p>` +
       `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>Tail</hp:t></hp:run>${seg(bottom)}</hp:p>`)
     const { pageSvgs } = await renderHwpxPages(doc)

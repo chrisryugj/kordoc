@@ -11,12 +11,11 @@ const table = (vertAlign: string) => {
 }
 
 describe("render: 두 쪽에 갈린 행의 다음 쪽 조각", () => {
-  it("가운데·아래 정렬 칸은 칸 저장 높이에서 첫 쪽 조각을 뺀 만큼, 위 정렬 칸은 남은 글만", async () => {
+  it("칸 저장 높이에서 첫 쪽 조각을 뺀 만큼 선다. 칸 세로 정렬은 상관없다", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const plan = (t: Element) => planTableRows(t, collectCells(t), measureTableRowHeights(t), 2000, 0, 7000).map(ps => ps.map(p => [p.page, p.y, p.h]))
-    assert.deepEqual(plan(table("CENTER")), [[[0, 2000, 5000], [1, 0, 4000]]]) // 9000 − 5000
-    assert.deepEqual(plan(table("BOTTOM")), [[[0, 2000, 5000], [1, 0, 4000]]])
-    assert.deepEqual(plan(table("TOP")), [[[0, 2000, 5000], [1, 0, 2882]]]) // 둘째 줄 바닥 2600 + 칸 여백
+    // 첫 조각은 표 sz(5000)대로면 7000 이지만 쪽 맨 아래 6899 까지, 나머지는 9000 − 4899
+    for (const va of ["TOP", "CENTER", "BOTTOM"]) assert.deepEqual(plan(table(va)), [[[0, 2000, 4899], [1, 0, 4101]]])
   })
 })

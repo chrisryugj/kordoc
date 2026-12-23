@@ -72,12 +72,15 @@ describe("R2 표 풀이", () => {
     assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 
-  it("행 높이: 아래에서 위로만 풀리는 두 행 병합 칸 사슬 20,000행", () => {
+  it("행 높이: 엇갈려 병합한 두 열 20,000행(한 행 칸은 끝 행에만)", () => {
+    // 왼 열 0~1, 2~3 …, 오른 열 0~2, 3~4 …: 행 끝마다 칸 하나가 끝난다. 첫 행 끝에서 끝나는 칸은 없어 둘째 행이 첫 칸 높이를 다 받는다
     const n = 20_000
-    const cells = [{ rowAddr: n - 1, rowSpan: 1, height: 1000 }]
-    for (let r = 0; r < n - 1; r++) cells.push({ rowAddr: r, rowSpan: 2, height: 2000 })
+    const cells = [{ rowAddr: 0, rowSpan: 3, height: 3000 }, { rowAddr: n - 1, rowSpan: 1, height: 1000 }]
+    for (let r = 0; r < n; r += 2) cells.push({ rowAddr: r, rowSpan: 2, height: 2000 })
+    for (let r = 3; r < n - 1; r += 2) cells.push({ rowAddr: r, rowSpan: 2, height: 2000 })
     const [h, ms] = timed(() => solveRowHeights(cells, n))
-    assert.ok(h.every(v => v === 1000))
+    assert.deepEqual(h.slice(0, 2), [0, 2000])
+    assert.ok(h.slice(2).every(v => v === 1000))
     assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 

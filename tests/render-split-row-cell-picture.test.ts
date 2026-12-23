@@ -1,6 +1,5 @@
 /**
- * render: 칸 나눔 표 행의 칸 안 위아래 배치 그림이 칸 저장 높이 아래로 삐져나오면(캐시가 그림 높이를 담지 않음) 그림을 한 덩어리 줄로 보고
- * 그림 앞 줄까지 이 쪽, 그림은 다음 쪽에 둔다. 쪽 프리패스(hwp-table-lines cellLines)와 같은 판정.
+ * render: 칸 나눔 표 행의 칸 안 위아래 배치 그림이 이 쪽에 안 들면 앵커 줄까지 이 쪽, 그림만 다음 쪽 조각 맨 위에 둔다.
  *
  * rhwp issue8627 row461·gap-save, issue8472 cell_picture_row_split(한컴 2020 PDF 2쪽): 쪽 바닥 1×2 표 칸의 라벨 줄은 1쪽, 칸 저장 높이를 넘는
  * 그림은 2쪽. 렌더는 행째 2쪽으로 옮겨 라벨까지 2쪽이었다(쪽 수는 맞고 블록 쪽이 어긋남).
@@ -22,14 +21,15 @@ const table = (picH: number, caption = "", sz = 4000) => createXmlParser().parse
   "text/xml").documentElement as unknown as Element
 
 describe("render: 칸 저장 높이를 넘는 칸 안 그림의 칸 나눔", () => {
-  it("라벨 줄은 이 쪽, 그림 줄부터 다음 쪽", async () => {
+  it("라벨 줄과 앵커 줄은 이 쪽, 그림은 다음 쪽 조각 맨 위", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const t = table(6000)
     const tc = collectCells(t)[0].el
-    // 표 위 5000, 본문 10000: 라벨 두 줄(바닥 2240)은 남은 5000 에 들고 그림 줄(2880 + 6000)은 안 든다
+    const picEl = (t as unknown as { getElementsByTagName(n: string): ArrayLike<Element> }).getElementsByTagName("hp:pic")[0]
+    // 표 위 5000, 본문 10000: 라벨 두 줄과 앵커 줄(바닥 3680)은 남은 5000 에 들고 그림(2880 + 6000)은 안 든다
     const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 5000, 0, 10000)[0]
-    assert.deepEqual(pieces.map(p => [p.page, p.range?.get(tc)]), [[0, [0, 2880]], [1, [2880, Number.POSITIVE_INFINITY]]])
+    assert.deepEqual(pieces.map(p => [p.page, p.range?.get(tc), p.place?.get(picEl)]), [[0, [0, 3681], undefined], [1, [3681, Number.POSITIVE_INFINITY], 0]])
   })
   it("칸 저장 높이(4000)째로도 이 쪽에 안 들면 행째 다음 쪽(라벨 줄은 다 들어도)", async () => {
     // rhwp issue8627 row2660·row462 한컴 2020 PDF: 쪽 높이만 짧은 같은 표가 라벨까지 2쪽
@@ -60,15 +60,15 @@ describe("render: 칸 저장 높이를 넘는 칸 안 그림의 칸 나눔", () 
     const tc = collectCells(t)[0].el
     const picEl = (t as unknown as { getElementsByTagName(n: string): ArrayLike<Element> }).getElementsByTagName("hp:pic")[0]
     const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 5000, 0, 10000)[0]
-    assert.deepEqual(pieces.map(p => [p.page, p.range?.get(tc)]), [[0, [0, 1500]], [1, [1500, Number.POSITIVE_INFINITY]]])
+    assert.deepEqual(pieces.map(p => [p.page, p.range?.get(tc)]), [[0, [0, 801]], [1, [801, Number.POSITIVE_INFINITY]]])
     assert.equal(pieces[0].place?.get(picEl), undefined)
     assert.equal(pieces[1].place?.get(picEl), 0)
   })
-  it("캡션 있는 그림은 그대로(행째 다음 쪽)", async () => {
+  it("캡션 있는 그림도 같다", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const t = table(6000, `<hp:caption side="BOTTOM"><hp:subList/></hp:caption>`)
     const pieces = planTableRows(t, collectCells(t), measureTableRowHeights(t), 5000, 0, 10000)[0]
-    assert.deepEqual(pieces.map(p => p.page), [1])
+    assert.deepEqual(pieces.map(p => p.page), [0, 1])
   })
 })

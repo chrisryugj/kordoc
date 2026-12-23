@@ -8,15 +8,15 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { maxOf } from "./layout.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from "./head-styles.js"
-import { reflowSection } from "./reflow.js"
+import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent } from "./para-model.js"
+import { ln, elements, num, findFirst, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
 import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -24,6 +24,7 @@ import { EdgeLines, lineSvg } from "./line-style.js"
 import { boxFillSvg } from "./fill-paint.js"
 import { addBoxEdges } from "./table-borders.js"
 import { movedTables, pushedLeads } from "./table-pages.js"
+import { noneFlows } from "./reflow-float.js"
 import { staleNumberCellCache } from "./stale-cell-cache.js"
 
 /** 렌더된 구역 — 페이지 버퍼 + 페이지 크기(구역별 pagePr 상이 가능) */
@@ -157,10 +158,12 @@ export function renderSectionToPages(
     let pendingEnd = 0, pendingEndY = 0, pendingTopY = -1
     /** pendingEnd 를 정한 표가 글 앞으로·글 뒤로 놓였다: 본문을 밀지 않는다 */
     let pendingOver = false
+    /** 그 표의 바닥(아래 캡션과 바깥 아래 여백까지). 다시 짜기는 표 뒤 문단을 이 자리에 둔다 */
+    let pendingBottom = Number.NaN
     let lastEnd = 0, lastPage = -1
     /** 앞 문단 아래 간격 — 문단 영역 위는 앞 문단 끝 + 이 간격(한컴 저장본: 아래 간격 600 뒤 문단의 떠 있는 표가 그 자리 + vertOffset) */
     let lastSA = 0
-    /** 앞 문단까지 위아래 배치 표가 끝난 쪽·바닥(본문 로컬). 쌓인 개체의 문단 위 판정(flowStackedFloats floor) */
+    /** 앞 문단까지 위아래 배치 표·그림·도형이 끝난 쪽·바닥(본문 로컬). 문단 위와 쌓인 개체의 문단 위 판정(flowStackedFloats floor) */
     let tbBottom: { page: number; y: number } | undefined
     /** 바로 앞 줄 — 쪽 바닥을 넘친 줄을 새 쪽으로 옮길 때 */
     let prevSeg: { s: Element; p: Element; pages: number[]; idx: number; vs: number; sp: number } | undefined
@@ -179,6 +182,22 @@ export function renderSectionToPages(
     /** 앞 문단 표 위 틈에 저장됐지만 제 위아래 배치 표가 그 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단 — 그 표는 앞 표 바닥 아래에서 시작한다 */
     let floorPara: Element | undefined
     const topPs = elements(root).filter(q => ln(q) === "p")
+    /** 쪽마다 나온 본문 각주의 영역 */
+    const noteArea = noteAreas(root)
+    /** 문단 p(줄 쪽 pages)의 표 tbl 이 page 쪽에서 시작할 때 비켜야 하는 각주 영역의 높이. 쪽 영역 제한을 끈 표(flowWithText 0)는 각주 위로도 내려간다
+     *  (rhwp issue8520 scaffold_table_footnote 한컴 2024 PDF: 제한한 표는 두 행이 각주 영역 위에서 끝나고, 제한만 끈 같은 표는 다섯 행이 각주와 겹친다).
+     *  글자처럼 취급하는 표는 줄 자리에 통째로 놓인다 */
+    const notesFor = (tbl: Element, p: Element, pages: number[], page: number): number => {
+      const pos = findChildByLocalName(tbl, "pos")
+      return multiCol || localCols || pos?.getAttribute("treatAsChar") === "1" || pos?.getAttribute("flowWithText") === "0" ? 0 : noteArea.before(tbl, p, pages, page)
+    }
+    /** 그 표가 y(절대)에서 시작할 때 이어지는 쪽 수. 각주 영역과 줄 위로 올려 재는 몫(lead)을 그리기에도 남긴다(pushedLeads) */
+    const planTable = (tbl: Element, p: Element, pages: number[], page: number, y: number, lead = 0): ReturnType<typeof tableContPages> => {
+      const notes = notesFor(tbl, p, pages, page)
+      if (lead || notes) pushedLeads.set(tbl, { ty: y, lead, notes })
+      else pushedLeads.delete(tbl)
+      return tableContPages(tbl, y, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+    }
     /** 최상위 줄마다 다음 최상위 줄의 저장 vertpos · 누적 저장 줄 쪽 나눔(spill)의 빼는 몫 · 앞 줄 저장 vertpos */
     const nextRaw = new Map<Element, number>()
     {
@@ -242,8 +261,20 @@ export function renderSectionToPages(
             return o.tag === "tbl" && !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" &&
               v + Math.max(0, paraVertOffset(pos)) + num(findChildByLocalName(o.el, "outMargin"), "top") + Math.max(o.height, measureTableHeight(o.el, ctxBase.extentMemo)) > pendingTopY
           })
-          if (gapBlocked) { cur = pendingEnd; pendingEnd = 0; floorPara = p }
-          else if (paraFirst && pendingEnd > cur && !(v > prevV && v < pendingTopY - 100) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
+          // 앞 줄에 이어지는 자리가 아니라 표 바닥에 꼭 맞춰 저장된 문단은 표 위 틈에 든 것이 아니다: 앵커 줄보다 아래 자리여도 표가 끝나는 쪽이다. 표째 다음 쪽으로
+          // 간 표가 앵커 줄보다 낮은 데서 끝나면 이렇다(rhwp issue8688 1079930 한컴 저장본: 36032 줄에 앵커해 세 쪽 뒤 43942 에서 끝나는 표 뒤 빈 문단 43942.
+          // 표 뒤 쪽에서 끝나는 표 다음 문단 2,299개 가운데 앵커 쪽에 남은 190개는 모두 앞 줄 끝에 이어진다). 다시 짜기가 표 바로 아래에 둔 문단(belowSplit)도 같다
+          const underTable = paraFirst && pendingEnd > cur && (belowSplit.has(p) || (Math.abs(v - pendingBottom) <= 100 &&
+            Math.abs(v - prevEnd - lastSA - (geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceBefore ?? 0)) > 100))
+          const from = paraFirst ? floatFrom.get(p) : undefined
+          if (from) {
+            // 다시 짠 문단의 첫 줄이 제 표가 끝난 쪽에 있다. 표는 다시 짜기가 둔 자리에서 시작한다
+            const omF = findChildByLocalName(from.tbl, "outMargin"), page = !from.turn ? cur : pendingEnd > cur ? pendingEnd + from.turn - 1 : cur + 1
+            backPlace.set(from.tbl, { page, y: MT + from.top + num(omF, "top") + paraVertOffset(findChildByLocalName(from.tbl, "pos")) })
+            cur = page + from.pages
+            pendingEnd = 0
+          } else if (gapBlocked && !underTable) { cur = pendingEnd; pendingEnd = 0; floorPara = p }
+          else if (paraFirst && pendingEnd > cur && (underTable || !(v > prevV && v < pendingTopY - 100)) && !(pendingOver && p.getAttribute("pageBreak") !== "1")) {
             // 앞 문단의 표가 쪽을 넘어 pendingEnd 쪽에서 끝났다 — 이 문단은 그 쪽(표 끝 아래), 표 끝보다 위에 저장돼 있으면 다음 쪽.
             // 쪽 아래 절반에 저장된 문단은 다음 쪽 맨 위가 아니다(표 끝을 조금 낮게 잰 것: 쪽 바닥까지 채운 표 끝 41389, 한컴 표 바닥 41272 아래 41288 문단)
             // 쪽 나누기 문단은 표 꼬리 쪽 다음 쪽이다. 꼬리가 쪽 위쪽에서 끝나 저장 줄이 그 아래여도(한컴 PDF: 여러 쪽 법령 표 꼬리 아래 15000 에
@@ -283,10 +314,10 @@ export function renderSectionToPages(
               : (v === prevV && (h <= prevH || (paraFirst && !multiCol && !colSwitch?.has(s) && h < prevHEnd)) && prevEnd > v && v < BODY_H / 2 && !blankFits && (paraFirst || prevTextEnd > v))
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —
-            // 한컴 PDF: 줄 64320·66927 이 표 64038·66645(+바깥 여백)에 밀린 서식 표가 둘 다 다음 쪽 맨 위
-            const pbrk = !brk && paraFirst && prevV !== Number.NEGATIVE_INFINITY && p.getAttribute("pageBreak") === "1" &&
+            // 한컴 PDF: 줄 64320·66927 이 표 64038·66645(+바깥 여백)에 밀린 서식 표가 둘 다 다음 쪽 맨 위. 다시 짜기가 새 쪽에서 시작한 문단은 늘 새 쪽이다
+            const pbrk = !brk && paraFirst && prevV !== Number.NEGATIVE_INFINITY && (turnedParas.has(p) || p.getAttribute("pageBreak") === "1" &&
               (v < BODY_H / 2 || buildPara(p).objs.some(o => !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" &&
-                (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && linePushedBy(o, v, 0)))
+                (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && linePushedBy(o, v, 0))))
             // 쪽 위쪽에서 앞 줄 끝보다 위에 시작하는 첫 줄은, 둘을 합치면 본문 높이를 넘으면 새 쪽이다 — 한컴은 쪽마다 쪽을 채우는
             // 인라인 표를 vertpos 0·700 으로 저장한다(한컴 PDF 2쪽, 0 으로 되돌아가지 않아 1쪽에 겹쳐 그리던 것)
             const obrk = !brk && !pbrk && !multiCol && paraFirst && v > prevV && v < prevEnd - 100 && prevEnd + num(s, "vertsize") > BODY_H && v < BODY_H / 2
@@ -349,7 +380,11 @@ export function renderSectionToPages(
       }
       paraSegPages.set(p, pagesOf)
       const prevEnd0 = lastEnd, prevPage0 = lastPage
-      if (segEls.length) paraTops.set(p, pagesOf[0] === lastPage ? lastEnd + lastSA : 0)
+      // 문단 위는 앞 문단 끝 + 아래 간격이고, 앞 문단의 위아래 배치 개체가 그보다 아래로 뻗어 첫 줄이 그 바닥 아래에 저장됐으면 그 바닥이다(rhwp issue5714
+      // vietnam_labor_report 한컴 2020 PDF 76·94쪽: 표 바닥 45171 뒤 빈 문단 줄 66753 = 45171 + 제 그림 21582, 그림은 줄 위. 앞 줄 끝에서 재면 밀린 줄인 줄 몰라
+      // 그림을 줄 아래, 쪽 밖에 그렸다)
+      const flowTop = pagesOf[0] === lastPage ? lastEnd + lastSA : 0
+      if (segEls.length) paraTops.set(p, tbBottom?.page === pagesOf[0] && tbBottom.y > flowTop && num(segEls[0], "vertpos") >= tbBottom.y - 10 ? tbBottom.y : flowTop)
       if (segEls.length) { const ls = segEls[segEls.length - 1]; lastEnd = num(ls, "vertpos") + num(ls, "vertsize") + num(ls, "spacing"); lastPage = pagesOf[pagesOf.length - 1]; lastSA = geom0.get(p.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0 }
       // 이 문단의 본문 표가 쪽을 넘어 이어지면, 다음 쪽 리셋은 표가 끝나는 쪽으로
       if (segEls.length) {
@@ -358,6 +393,7 @@ export function renderSectionToPages(
         let sqFlow: Map<Element, { page: number; y: number }> | undefined
         let tbStackP: Map<Element, number> | undefined
         let tbFlowP: ReturnType<typeof flowStackedFloats> | undefined
+        let floatAt: ReturnType<typeof floatPlacer> | undefined
         /** 이 문단의 앞 표가 앵커 쪽에서 시작해 다음 쪽으로 이어졌다(앵커 쪽 뒤 글 자리를 그 표가 채운다) · 그 표로 정한 뒤 문단 위 한계 */
         let anchorFilled = false, anchorTopY = -1
         /** 첫 줄에 앵커한 위아래 배치 표가 그 줄 자리를 덮고 쪽을 넘었나, 그런 표들이 놓인 자리(그리기 고정)와 끝(쪽·바닥) */
@@ -405,76 +441,33 @@ export function renderSectionToPages(
               continue
             }
           }
-          // 구역 끝 문단의 문단 기준·위 정렬·쪽 영역 안(flowWithText 1) 글 앞으로·글 뒤로 개체와 위아래 배치 도형(그림·표 밖)도 본문 아래 끝을 넘으면
-          // 개체만 다음 쪽 본문 맨 위다. 앵커 문단 글은 제자리(rhwp issue8660 한컴 2020 PDF: 30줄 뒤 마지막 문단 "ANCHOR" 줄 48000 에 오프셋 15770 으로
-          // 앵커한 글 앞으로 그림 2067 이 본문 65762 를 75 넘자 그림만 2쪽 맨 위, 15695 로 꼭 맞으면 1쪽. 같은 자리 위아래 배치 사각형도 2쪽 맨 위.
-          // 쪽 영역 제한을 끈 그림은 넘쳐도 1쪽)
-          if (!o.inline && o.tag !== "tbl" && p === topPs[topPs.length - 1] && !findChildByLocalName(o.el, "caption") &&
-            (wrapO === "IN_FRONT_OF_TEXT" || wrapO === "BEHIND_TEXT" || (wrapO === "TOP_AND_BOTTOM" && o.tag !== "pic"))) {
-            const omP = findChildByLocalName(o.el, "outMargin"), vo = paraVertOffset(posO), v0 = num(segEls[0], "vertpos")
-            const need = num(omP, "top") + o.height + num(omP, "bottom")
-            if (posO?.getAttribute("vertRelTo") === "PARA" && (posO.getAttribute("vertAlign") ?? "TOP") === "TOP" && posO.getAttribute("flowWithText") === "1"
-              && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H) {
-              backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(omP, "top") })
-              floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
-              continue
+          if (o.tag !== "tbl") {
+            if (o.inline || multiCol || regions?.paraCols.has(p) || (posO?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
+            const omO = findChildByLocalName(o.el, "outMargin"), need = num(omO, "top") + o.height + captionExtra(o.el) + num(omO, "bottom")
+            const at = (floatAt ??= floatPlacer(p, m0, ML, MT, BODY_W, { geom, extentMemo: ctxBase.extentMemo, styles: ctxBase.styles, paraTops, page: pagesOf[0] }, 0, pagesOf))(o)
+            let page = at.page ?? pagesOf[0], top = at.y - MT - num(omO, "top")
+            // 쪽 영역 안으로 제한한 그림·도형은 바깥 여백과 캡션까지 본문 아래 끝에 들지 않으면 그 개체만 세로 오프셋 없이 다음 쪽 본문 맨 위다. 앵커 문단의 글은
+            // 제자리고, 배치(어울림·위아래·글 앞뒤)와 앵커 문단의 글 여부는 상관없다. 한컴 PDF 짝에서 본문 바닥 근처에 놓인 그림 230개 가운데 다음 쪽 맨 위에
+            // 찍힌 12개가 모두 넘치는 그림이고, 바닥에 꼭 맞는 그림 약 20개는 제자리다. 제한을 끈 그림은 넘쳐도 그 쪽에 남는다
+            // (rhwp issue8660 한컴 2020 PDF: 본문 65762 를 75 넘은 그림은 2쪽, 꼭 맞으면 1쪽)
+            if (posO?.getAttribute("flowWithText") !== "0" && top > 0 && top + need > BODY_H) {
+              page++; top = 0
+              if (wrapO === "TOP_AND_BOTTOM") {
+                // 위아래 배치끼리는 겹치지 않는다: 그 쪽에 먼저 넘어간 개체 아래, 거기도 안 들면 또 다음 쪽(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF
+                // 160~162쪽: 한 쪽 바닥에 앵커한 원고 그림 둘이 차례로 다음 두 쪽 맨 위)
+                if (tbBottom && tbBottom.page >= page) { page = tbBottom.page; top = tbBottom.y; if (top + need > BODY_H) { page++; top = 0 } }
+                picPages.set(page, top + need)
+                // 뒤 문단: 앵커 쪽에 이어 저장된 문단은 그 쪽, 되돌아간 문단은 그림 쪽의 그림 아래, 쪽 나누기 문단은 그다음 쪽(rhwp issue9698 top_caption_picture_next_page
+                // 한컴 2020 PDF 3·4쪽: 43560 에 앵커한 위 캡션 그림 27330 이 4쪽 맨 위, 4쪽 첫 문단 27330. issue5941 native-neartop-reset 128~130쪽: 129쪽에 그림
+                // 혼자, 뒤 쪽 나누기 문단은 130쪽)
+                if (pagesOf[0] + 1 > pendingEnd) { pendingEnd = pagesOf[0] + 1; pendingEndY = need; pendingTopY = Number.POSITIVE_INFINITY; pendingOver = false; pendingBottom = Number.NaN }
+              }
+              backPlace.set(o.el, { page, y: MT + top + num(omO, "top") })
+              floatEnd = Math.max(floatEnd, page)
             }
-          }
-          // 구역 끝 글 없는 문단의 문단 기준·위 정렬·쪽 영역 안·위아래 배치 그림이 본문 아래 끝을 넘으면 그림만 다음 쪽 본문 맨 위(parse 의
-          // floatPastBody 와 같다. rhwp issue9528 oversized_para_picture 한컴 2020 PDF 3쪽)
-          if (o.tag === "pic" && !o.inline && p === topPs[topPs.length - 1] && !m0.chars.some(c => c.ch.trim() !== "")) {
-            const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
-            const vo = paraVertOffset(pos), v0 = num(segEls[0], "vertpos")
-            if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
-              && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && !findChildByLocalName(o.el, "caption")
-              && vo >= 0 && v0 + vo > 0 && v0 + vo + num(om, "top") + o.height + num(om, "bottom") > BODY_H) {
-              backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + num(om, "top") })
-              floatEnd = Math.max(floatEnd, pagesOf[0] + 1)
-            }
+            if (wrapO === "TOP_AND_BOTTOM" && (!tbBottom || page > tbBottom.page || (page === tbBottom.page && top + need > tbBottom.y))) tbBottom = { page, y: top + need }
             continue
           }
-          // 구역 중간도 글 없는 문단의 그런 그림이 본문 아래 끝을 넘고, 다음 쪽 첫 문단(되감긴 줄)이 그림 몫(바깥 여백·위아래 캡션 포함) 자리에 저장됐으면
-          // 그림은 다음 쪽 본문 맨 위다 — 앵커 쪽 뒤 문단은 그 쪽에 남는다(rhwp issue9698 top_caption_picture_next_page 한컴 2020 PDF 3·4쪽: 43560 에 앵커한
-          // 위 캡션 그림 25380 + 캡션 1950, 4쪽 첫 문단 27330. 앵커 쪽에 그려 그림이 용지 밖으로 잘리고 뒤 문단 "7) [싱가폴]" 을 덮었다)
-          if (o.tag === "pic" && !o.inline && !m0.chars.some(c => c.ch.trim() !== "")) {
-            const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
-            const vo = paraVertOffset(pos), v0 = num(segEls[0], "vertpos")
-            const need = num(om, "top") + o.height + captionExtra(o.el) + num(om, "bottom")
-            if (pos?.getAttribute("vertRelTo") === "PARA" && pos.getAttribute("vertAlign") === "TOP" && pos.getAttribute("flowWithText") === "1"
-              && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && vo >= 0 && v0 + vo > 0 && v0 + vo + need > BODY_H && need <= BODY_H
-              // 줄이 문단 맨 위에 저장됐을 때만(앞 개체에 밀려 내려간 줄은 문단 위가 아니다. rhwp issue5714 vietnam_labor_report 한컴 2020 PDF 96쪽:
-              // 표 25090 과 그림 20859 를 품은 문단 줄이 63271 에 저장, 그림은 96쪽에 들었다). 쪽 첫 문단은 줄 자리가 문단 위다
-              && (pagesOf[0] !== prevPage0 || v0 - (paraTops.get(p) ?? 0) <= 100)) {
-              // 앞 그림이 이미 다음 쪽을 차지했으면 그다음 쪽이다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 160~162쪽: 한 쪽 바닥에 앵커한
-              // 원고 그림 둘이 차례로 다음 두 쪽 맨 위, 두 번째 되감긴 줄 63443 = 둘째 그림 몫). 그 쪽 첫 문단 = 앞 줄보다 위에 저장된 몇 번째 최상위 문단
-              let target = pagesOf[0] + 1
-              while (picPages.has(target)) target++
-              const at = topPs.indexOf(p), resets: number[] = []
-              let last = segEls.length ? num(segEls[segEls.length - 1], "vertpos") : v0
-              for (let j = at + 1; j < topPs.length && resets.length < target - pagesOf[0]; j++) {
-                const lsa = findChildByLocalName(topPs[j], "linesegarray")
-                const ss = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
-                if (!ss.length) continue
-                if (num(ss[0], "vertpos") < last) resets.push(num(ss[0], "vertpos"))
-                last = num(ss[ss.length - 1], "vertpos")
-              }
-              const nextTop = resets[target - pagesOf[0] - 1]
-              // 바로 뒤가 쪽 나누기 문단이어도 그림은 다음 쪽에 혼자, 쪽 나누기 문단은 그다음 쪽(rhwp issue5941 native-neartop-reset 한컴 2020 PDF
-              // 128~130쪽: 54834 에 앵커한 그림 32374 가 본문 71150 을 넘어 129쪽에 혼자, 뒤 쪽 나누기 문단은 130쪽. 앵커 쪽 바닥에 그려 용지 밖으로 나갔다)
-              const breakNext = target === pagesOf[0] + 1 && topPs[at + 1]?.getAttribute("pageBreak") === "1"
-              // 다음 쪽 첫 줄이 세로 오프셋 없이 그림 높이 자리여도 같다(rhwp issue8842 hpv_cohort_final_report 한컴 2020 PDF 166쪽: 오프셋 2250 으로 앵커한
-              // 원고 그림 57445, 다음 쪽 첫 문단 57445)
-              if ((nextTop !== undefined && (Math.abs(nextTop - vo - need) <= 100 || Math.abs(nextTop - need) <= 100)) || breakNext) {
-                backPlace.set(o.el, { page: target, y: MT + num(om, "top") })
-                picPages.set(target, nextTop ?? NaN)
-                floatEnd = Math.max(floatEnd, target)
-                // 뒤 문단 쪽: 앵커 쪽에 이어진 문단은 그 쪽에 남고(되감기지 않은 문단), 되감긴 문단은 그림 쪽, 쪽 나누기 문단은 그다음 쪽
-                if (pagesOf[0] + 1 > pendingEnd) { pendingEnd = pagesOf[0] + 1; pendingEndY = need; pendingTopY = Number.POSITIVE_INFINITY; pendingOver = false }
-              }
-            }
-            continue
-          }
-          if (o.tag !== "tbl") continue
           const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
           if (!o.inline && (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
           // 앵커 글자가 든 줄(떠 있는 개체도 — anchorObject 와 같다)
@@ -482,7 +475,15 @@ export function renderSectionToPages(
           const segV = num(segEls[segK], "vertpos")
           // 떠 있는 표 위치는 anchorObject 와 같은 규칙 — 글을 밀어낸 표(줄이 표 아래에 있음)는 줄 위쪽
           const h = Math.max(o.height, measureTableHeight(o.el, ctxBase.extentMemo)), omT = num(om, "top"), omB = num(om, "bottom")
-          const pushed = segV - (omT + h + omB) - topCaptionPush(o, segV, paraTops.get(p))
+          if (floatFrom.get(p)?.tbl === o.el) {
+            // 자리는 줄을 읽을 때 정했다. 그 쪽의 각주 높이를 그리기에 넘긴다
+            const at = backPlace.get(o.el)!, cap = captionOf(o.el)
+            planTable(o.el, p, pagesOf, at.page, at.y + (cap?.side === "TOP" ? cap.h + cap.gap : 0))
+            continue
+          }
+          // 다시 짠 문단은 다시 짜기가 둔 표 자리 그대로다
+          const lead0 = segK === 0 && !localCols && !o.inline ? floatLead.get(o.el) : undefined
+          const pushed = lead0 !== undefined ? segV - lead0 : segV - (omT + h + omB) - topCaptionPush(o, segV, paraTops.get(p))
           // 줄을 아래로 미는 떠 있는 표: 위아래 배치와 옆에 글 들 틈(SIDE_GAP_MIN) 없는 어울림 표(rhwp issue1891 external_bindata_link 한컴 2020
           // PDF 27~30쪽: 온 폭 어울림 표 문단의 글 줄이 표 끝 쪽 표 끝 자리에 저장됐다)
           const wrap0 = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
@@ -491,7 +492,7 @@ export function renderSectionToPages(
           // 새 쪽 첫 줄에 앵커한 위아래 표가 앵커 줄보다 높고, 앞 쪽 끝(앞 문단 끝)에서 시작해 가르면 그 끝이 앵커 줄 바로 위면 — 한컴은 표를 앞 쪽 끝에서
           // 시작해 이 쪽으로 넘기고 앵커 줄을 표 끝 아래에 저장한다(한컴 PDF: 21행 연락처 표가 앞 쪽 13행·이 쪽 8행, 앵커 줄 13086 = 8행 + 바깥 여백)
           if (!localCols && !o.inline && segK === 0 && pushed < -100 && prevPage0 >= 0 && pagesOf[0] === prevPage0 + 1 && pushLike) {
-            const back = tableContPages(o.el, MT + prevEnd0 + omT, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const back = planTable(o.el, p, pagesOf, prevPage0, MT + prevEnd0 + omT)
             // 표가 앞 쪽 끝에서 두 쪽 넘게 이어지면 앵커 줄(과 뒤 줄)은 표가 끝나는 쪽이다 — 저장 리셋은 한 쪽만 넘긴 것으로 보인다
             // (한컴 PDF: 앞 문단 끝 27633 에서 시작한 3행 표가 두 쪽 넘어 23666 + 바깥 아래 283 = 앵커 줄 23949 에서 끝나는 HWP 저장본 — 한 쪽만 보면
             // 앵커 줄 쪽에 표를 다시 그려 한 쪽이 늘었다. 같은 내용 HWPX 저장본은 줄을 표 위에 두어 35쪽)
@@ -508,7 +509,7 @@ export function renderSectionToPages(
             pushLike && !m0.chars.some(c => c.ch.trim() !== "") && m0.objs.filter(q => !q.inline).length === 1) {
             const capF = captionOf(o.el), capOffF = capF?.side === "TOP" ? capF.h + capF.gap : 0
             const topF = MT + paraTops.get(p)! + Math.max(0, paraVertOffset(pos)) + omT
-            const fwd = tableContPages(o.el, topF + capOffF, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const fwd = planTable(o.el, p, pagesOf, pagesOf[0], topF + capOffF)
             if (fwd.firstPage === 0 && fwd.pages >= 1 && Math.abs(fwd.endY - MT + omB - segV) <= 300) {
               backPlace.set(o.el, { page: pagesOf[0], y: topF })
               for (let j = segK; j < pagesOf.length; j++) pagesOf[j] += fwd.pages
@@ -525,8 +526,8 @@ export function renderSectionToPages(
             const next = y0 + Math.max(o.height, measureTableHeight(o.el, ctxBase.extentMemo)) > BODY_H
             const place = next ? { page: anchorPage + 1, y: MT + num(om, "top") } : { page: anchorPage, y: MT + y0 }
             backPlace.set(o.el, place)
-            const spanS = tableContPages(o.el, place.y, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
-            if (place.page + spanS.pages > pendingEnd) { pendingEnd = place.page + spanS.pages; pendingEndY = spanS.endY - MT; pendingTopY = -1; pendingOver = false }
+            const spanS = planTable(o.el, p, pagesOf, place.page, place.y)
+            if (place.page + spanS.pages > pendingEnd) { pendingEnd = place.page + spanS.pages; pendingEndY = spanS.endY - MT; pendingTopY = -1; pendingOver = false; pendingBottom = Number.NaN }
             continue
           }
           // 글을 밀지 않는 개체(어울림·글 앞뒤)는 그리기와 같이 문단 시작 기준(첫 줄이 개체 아래로 밀려 저장됐으면 문단 영역 위 + 위 간격)
@@ -544,33 +545,32 @@ export function renderSectionToPages(
           // 줄 아래로 보면 쪽 바닥을 넘어 다음 쪽 나누기 문단 앞에 빈 쪽이 생겼다)
           const stackT = nTb >= 2 && !o.inline && wrapP === "TOP_AND_BOTTOM" ? (tbStackP ??= stackedFloatTops(m0, ctxBase.extentMemo).tops).get(o.el) : undefined
           // 쌓인 개체를 쪽에 흘린 자리(flowStackedFloats). 문단 위를 앞 문단 표 아래로 바로잡고, 남은 자리에 안 드는 뒤 표는 다음 쪽 맨 위에서 이어 쌓는다
-          const stackF = stackT !== undefined && !localCols ? (tbFlowP ??= flowStackedFloats(m0, ctxBase.extentMemo, pTop ?? 0, tbFloorP, num(segEls[0], "vertpos"), BODY_H, (el, y) => {
+          const stackF = stackT !== undefined && !localCols ? (tbFlowP ??= flowStackedFloats(m0, ctxBase.extentMemo, flowTop, tbFloorP, num(segEls[0], "vertpos"), (el, pg) => BODY_H - notesFor(el, p, pagesOf, pagesOf[0] + pg), (el, y, page) => {
             // 위 캡션 표는 그리기(drawObject)와 같이 캡션 아래에서 행을 놓는다
             const c = captionOf(el)
-            const s = tableContPages(el, MT + y + (c?.side === "TOP" ? c.h + c.gap : 0), MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const s = planTable(el, p, pagesOf, pagesOf[0] + page, MT + y + (c?.side === "TOP" ? c.h + c.gap : 0))
             return { pages: s.pages, endY: s.endY - MT }
           }, tbAheadP)).get(o.el) : undefined
           const leadP = wrapP === "TOP_AND_BOTTOM" ? spaceAboveLine(segV, sbP, pTop, voP) : sbP
-          const ty0 = stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? leadP : 0) : stay ? segV - leadP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          const ty0 = lead0 !== undefined ? MT + pushed + omT + voP : stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? leadP : 0) : stay ? segV - leadP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
           const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && floorPara !== p &&
             segV <= tbBottom.y && tbBottom.y - segV <= 1000 && !m0.chars.some(c => c.ch.trim() !== "") ? MT + tbBottom.y + omT : 0
           const ty = Math.max(ty0, overFloor)
-          if (overFloor > ty0) backPlace.set(o.el, { page: pagesOf[0], y: ty })
+          if (overFloor > ty0 || lead0 !== undefined) backPlace.set(o.el, { page: pagesOf[0], y: ty })
           // 앞 표 위 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단의 표는 그 쪽 다음 쪽 맨 위에서 시작한다. 문단 흐름은 앞 표 꼬리 아래에 이어진다
           // (rhwp issue8480 prism 한컴 2024 PDF 82~84쪽: 57727 표가 83쪽 맨 위에서 84쪽까지, 82쪽 <표 6> 꼬리 아래는 뒤 문단의 작은 표와 주석)
           const gapNext = floorPara === p && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
           // 앞 표에 밀린 줄의 표는 줄 자리에 그리지만 첫 쪽에 남길 행은 줄 − 위 간격에서 잰다(planTableRows)
-          if (stay && !o.inline && leadP < sbP && ty === ty0) pushedLeads.set(o.el, { ty: ty + capOff, lead: sbP - leadP })
           let span = stackF ? { pages: stackF.page + stackF.pages, endY: MT + stackF.endY, firstPage: stackF.page }
-            : tableContPages(o.el, ty + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            : planTable(o.el, p, pagesOf, pagesOf[segK], ty + capOff, lead0 === undefined && stay && !o.inline && leadP < sbP && ty === ty0 ? sbP - leadP : 0)
           if (gapNext) {
             backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + omT })
             movedTables.add(o.el)
-            const s2 = tableContPages(o.el, MT + omT + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const s2 = planTable(o.el, p, pagesOf, pagesOf[0] + 1, MT + omT + capOff)
             span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
           }
           // 쪽 맨 위 나누지 않는(NONE) 위아래 배치 표가 잰 높이로 본문에 안 들고, 한컴 저장본이 뒤 문단을 표 아래로 밀지 않고 앵커 줄 바로 뒤(표 자리 안)에
@@ -579,24 +579,27 @@ export function renderSectionToPages(
           // 1쪽에 그려 그 글과 겹치고 1쪽이었다. 다시 짠 문단은 뒤 문단 자리가 한컴 것이 아니라 보지 않는다. 다단 구역은 단 흐름이 따로라 걸지 않고,
           // 뒤 줄이 쪽·단 나누기 문단이면 그 자리는 옮긴 표지가 아니다(쪽 나누기 문단은 1500 같은 값으로도 저장된다)
           const nextV = segEls.length === 1 ? nextRaw.get(segEls[0]) : undefined
-          if (!gapNext && !stackF && !multiCol && !localCols && capOff === 0 && span.pages === 0 && savedTop.has(p) && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 &&
-            (o.el.getAttribute("pageBreak") ?? "NONE") === "NONE" && ty - MT < 2000 && nextV !== undefined && nextV > segV && nextV < ty - MT + o.height - 100 &&
-            ty - MT + measureTableHeight(o.el, ctxBase.extentMemo) + omB > BODY_H &&
-            !((q?: Element) => q?.getAttribute("pageBreak") === "1" || q?.getAttribute("columnBreak") === "1")(topPs.slice(topPs.indexOf(p) + 1).find(q => !!findChildByLocalName(q, "linesegarray")))) {
+          const noneOver = !gapNext && !stackF && !multiCol && !localCols && capOff === 0 && span.pages === 0 && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 &&
+            (o.el.getAttribute("pageBreak") ?? "NONE") === "NONE" && ty - MT < 2000 && ty - MT + measureTableHeight(o.el, ctxBase.extentMemo) + omB > BODY_H
+          // 다시 짠 문단의 표는 다시 짜기(floatPlanEnd)가 뒤 문단을 앵커 쪽에 이어 짰다
+          if (noneOver && (lead0 !== undefined ? !capTop && noneFlows(o.el) : savedTop.has(p) && nextV !== undefined && nextV > segV && nextV < ty - MT + o.height - 100 &&
+            !((q?: Element) => q?.getAttribute("pageBreak") === "1" || q?.getAttribute("columnBreak") === "1")(topPs.slice(topPs.indexOf(p) + 1).find(q => !!findChildByLocalName(q, "linesegarray"))))) {
             backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + omT })
             movedTables.add(o.el)
-            const s2 = tableContPages(o.el, MT + omT, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const s2 = planTable(o.el, p, pagesOf, pagesOf[0] + 1, MT + omT)
             span = { pages: 1 + s2.pages, endY: s2.endY, firstPage: 1 }
           }
           // 표째 다음 쪽으로 간 위 캡션 표는 캡션도 그 쪽 맨 위, 표는 캡션 아래부터(한컴 PDF: 쪽 바닥 앵커 머리 행 되풀이 15행 표의 "<표 2>" 캡션이 다음 쪽 맨 위)
           // 앞 문단의 표가 끝나는 쪽으로 표째 넘어가면 그 표 아래에 쌓는다(hwpspec 한컴 2020 PDF 52쪽: 51쪽 바닥 줄 65395·67495 에 앵커한 16행 표 둘이 52쪽 위부터
-          // 차례로, 뒤 문단 줄 47660 = 두 표 몫 23830 × 2. 둘 다 쪽 맨 위에 두면 포개진다)
+          // 차례로, 뒤 문단 줄 47660 = 두 표 몫 23830 × 2. 둘 다 쪽 맨 위에 두면 포개진다).
+          // 표째 넘어간 표의 행은 새 쪽에서 다시 정한다: 새 쪽에 다 드는 표는 쪽 바닥에 비우는 높이(cutSpare) 없이 놓인다
           const ahead = nTb === 1 && !gapNext && tbBottom && tbBottom.page === pagesOf[segK] + span.firstPage ? tbBottom.y : 0
-          if ((capOff > 0 || ahead > 0) && !stackF && !o.inline && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
+          if (!stackF && !gapNext && !o.inline && span.firstPage > 0 && wrapP === "TOP_AND_BOTTOM") {
             const y2 = MT + ahead + omT, page2 = span.firstPage
-            const s2 = tableContPages(o.el, y2 + capOff, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
+            const s2 = planTable(o.el, p, pagesOf, pagesOf[segK] + page2, y2 + capOff)
             backPlace.set(o.el, { page: pagesOf[segK] + page2, y: y2 })
             span = { pages: page2 + s2.pages, endY: s2.endY, firstPage: page2 + s2.firstPage }
+            floatEnd = Math.max(floatEnd, pagesOf[segK] + span.pages)
           }
           // 흘린 자리가 쌓은 자리와 다르면 그리기도 그 쪽·자리에(같으면 종전 그리기 그대로)
           if (stackF && (stackF.page > 0 || Math.abs(stackF.y - ((pTop ?? 0) + stackT!)) > 0.5)) backPlace.set(o.el, { page: (pagesOf[0] ?? cur) + stackF.page, y: ty })
@@ -634,7 +637,13 @@ export function renderSectionToPages(
           // 리셋 뒤 줄은 표가 다 끝난 뒤의 쪽 기준으로 저장한다(한컴 PDF: 칸 글로 세 쪽에 걸친 틀 표(sz 67886) 아래 68223 앵커 줄 뒤
           // 리셋 줄의 인라인 틀 표가 4쪽 맨 위). 리셋이 없는 문단은 다음 문단을 표 끝 쪽으로 보내는 종전 규칙. 표 위 = 앵커 줄 − sz − 바깥 아래 여백
           const anchorPage = pagesOf[segK]
-          const sp = !o.inline && !stay && nonPush === undefined && segV - (omT + o.height + omB) >= -100 && pagesOf.some((pg, j) => j > segK && pg > anchorPage)
+          // 다시 짠 문단에서 앞 쪽에 다 못 든 줄은 표가 끝나는 쪽의 표 아래다
+          if (lead0 !== undefined && span.pages > 1 && pagesOf[pagesOf.length - 1] > anchorPage) {
+            for (let j = segK + 1; j < pagesOf.length; j++) if (pagesOf[j] > anchorPage) pagesOf[j] += span.pages - 1
+            cur += span.pages - 1
+            lastPage = pagesOf[pagesOf.length - 1]
+          }
+          const sp = lead0 === undefined && !o.inline && !stay && nonPush === undefined && segV - (omT + o.height + omB) >= -100 && pagesOf.some((pg, j) => j > segK && pg > anchorPage)
             ? tableContPages(o.el, MT + segV - o.height - omB, MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H, cellFloatSpan(MT, BODY_H, ctxBase.extentMemo, PH - MT - BODY_H))
             : undefined
           if (sp && sp.pages > 0) {
@@ -664,10 +673,10 @@ export function renderSectionToPages(
           // 나누지 않는 표도 다음 쪽 맨 위로 통째 간 위아래 배치 표면 같다: 앵커 쪽에 이어 저장된 뒤 문단은 앵커 쪽, 쪽을 되돌린 문단부터 표 쪽(표 끝 아래에
           // 안 들면 그다음 쪽). rhwp issue6795 1341000 한컴 PDF 12~14쪽: 앵커 줄 51636 의 54417 표가 13쪽에 혼자, vertpos 0 에 저장된 다음 문단의
           // 49691 인라인 표는 14쪽. 13쪽에 두어 두 표가 겹치고 끝까지 한 쪽 모자랐다.
-          // 한컴 저장 줄 문단만이다. 다시 짜기는 표를 앵커 자리 높이로 세어 뒤 문단을 새 쪽 0 에 짜므로, 되돌린 문단으로 읽으면 한 쪽 늘었다
-          // (rhwp issue8471 pushed_none 한컴 2020 PDF 8쪽: 채움 20줄 뒤 30행 NONE 표가 7쪽, 쪽 나누기 "N4 머리" 는 8쪽. 렌더 9쪽)
-          const noneMoved = movedNext && wrapP === "TOP_AND_BOTTOM" && savedTop.has(p)
-          if (span.pages > 0 && (o.el.getAttribute("pageBreak") !== "NONE" || noneMoved) && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : anchorFilled ? anchorTopY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT" }
+          // 저장 줄 문단과, 뒤 글을 같은 규칙으로 짠 다시 짠 문단(lead0)만이다. 그 밖의 다시 짜기는 표를 앵커 자리 높이로 쳐 뒤 문단을 새 쪽 0 에 짜므로,
+          // 되돌린 문단으로 읽으면 한 쪽 늘었다(rhwp issue8471 pushed_none 한컴 2020 PDF 8쪽: 채움 20줄 뒤 30행 NONE 표가 7쪽, 쪽 나누기 "N4 머리" 는 8쪽)
+          const noneMoved = movedNext && wrapP === "TOP_AND_BOTTOM" && (savedTop.has(p) || lead0 !== undefined)
+          if (span.pages > 0 && (o.el.getAttribute("pageBreak") !== "NONE" || noneMoved) && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : anchorFilled ? anchorTopY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT"; pendingBottom = pendingEndY + (capTop?.side === "BOTTOM" ? capTop.h + capTop.gap : 0) + omB }
           if (!anchorFilled && !o.inline && wrapP === "TOP_AND_BOTTOM" && span.firstPage === 0 && span.pages > 0) { anchorFilled = true; anchorTopY = below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
         }
         // 앵커 쪽에서 시작해 쪽을 넘는 제 위아래 배치 표가 첫 줄 자리를 덮으면(줄이 표 아래로 밀려 저장되지 않았다) 줄은 표들이 끝난 뒤다 — 표 끝 아래에
@@ -691,6 +700,7 @@ export function renderSectionToPages(
           } else paraTops.set(p, 0)
         }
       }
+      noteArea.add(p, pagesOf)
       nPages = Math.max(nPages, cur + 1, pendingEnd + 1, floatEnd + 1, pendingCol >= 0 ? Math.floor(pendingCol / nCol) + 1 : 0)
       tableEndPage = Math.max(tableEndPage, pendingEnd, floatEnd, pendingCol >= 0 ? Math.floor(pendingCol / nCol) : -1)
     }

@@ -36,8 +36,11 @@ export function staleNumberCellCache(tc: Element, doc: Document, styles: RenderS
   const side = (s: string): number => { const d = num(inM, s, 141), x = cm ? num(cm, s, d) : d; return x >= 0x8000 ? d : x }
   const csz = findChildByLocalName(tc, "cellSz")
   // 저장 높이가 캐시 줄을 다 품지 못하고(50 넘게) 끝 줄 하나는 품는 칸(parse staleNumberCell 과 같은 판정)
-  const fit = overfullCacheFit(num(csz, "height"), side("top") + side("bottom"), v, vs)
-  if (fit < 0) return false
+  const mTB = side("top") + side("bottom")
+  if (overfullCacheFit(num(csz, "height"), mTB, v, vs) < 0) return false
+  // 같은 행 다른 칸의 저장 높이가 더 크면 행 높이는 그 값이다(같은 문서 PDF 220쪽: 칸 5633, 옆 칸 6482 인 행에 캐시 여섯 줄 대신 다섯 줄, 행은 6482)
+  const rowH = Math.max(...elements(tc.parentNode as Element).filter(c => ln(c) === "tc" && num(findChildByLocalName(c, "cellSpan"), "rowSpan", 1) === 1).map(c => num(findChildByLocalName(c, "cellSz"), "height")))
+  const fit = v.filter((x, i) => x + vs[i] + mTB <= rowH + 50).length
   // 사본을 칸 글 폭으로 다시 짜 줄 수가 캐시보다 적고 저장 높이가 품는 줄 수 안이면 낡은 캐시다
   const areaW = num(csz, "width") - side("left") - side("right")
   let n = 0

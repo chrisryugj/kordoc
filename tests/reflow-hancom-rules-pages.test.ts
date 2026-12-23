@@ -43,6 +43,39 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(sixth(false), 8000) // 8000 + 1000 ≤ 10000
     assert.equal(sixth(true), 0) // 각주 영역 850 + 567 + 1000 → 바닥 7583, 9000 에 닿는 여섯째 줄은 다음 쪽
   })
+  it("각주의 마지막 문단이 떠 있는 표면 표 바닥까지가 각주 높이다", () => {
+    const box = `<hp:tbl textWrap="TOP_AND_BOTTOM" rowCnt="1" colCnt="1"><hp:sz width="10000" height="3000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSz width="10000" height="3000"/></hp:tc></hp:tr></hp:tbl>`
+    const note = (tail: string) => `<hp:ctrl><hp:footNote number="1"><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>주</hp:t></hp:run></hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tail}</hp:run></hp:p></hp:subList></hp:footNote></hp:ctrl>`
+    const firstOnNext = (tail: string) => {
+      const paras = Array.from({ length: 6 }, (_, i) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>줄${i}</hp:t>${i === 0 ? note(tail) : ""}</hp:run></hp:p>`).join("")
+      const root = createXmlParser().parseFromString(`<hs:sec ${NS}>${paras}</hs:sec>`, "text/xml").documentElement as unknown as Element
+      reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 10000 })
+      const own = (p: Element) => Array.from(p.childNodes as unknown as Element[]).find(c => c.nodeName === "hp:linesegarray")!
+      const tops = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").map(p => Number((own(p).getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos")))
+      return tops.findIndex((v, i) => i > 0 && v === 0)
+    }
+    // 각주 둘째 문단이 글이면 줄 바닥 2600: 본문 바닥 5983 에 네 줄(5800)
+    assert.equal(firstOnNext("<hp:t>둘</hp:t>"), 4)
+    // 표면 표 바닥 1600 + 3000: 본문 바닥 3983 에 두 줄(2600). 줄 바닥만 보면 네 줄이 들어 표가 용지 아래쪽 바깥 여백까지 내려간다
+    assert.equal(firstOnNext(`${box}<hp:t/>`), 2)
+  })
+  it("저장 줄이 있는 앵커 문단의 칸 나눔 표가 칸 안 표 때문에 쪽을 넘으면 다시 짜는 뒤 문단은 그 표가 끝나는 자리 아래다", () => {
+    const line = (v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42000"/></hp:linesegarray>`
+    const para = (v: number, body: string) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${body}</hp:run>${line(v)}</hp:p>`
+    const cells = (hs: number[], sub: string) => hs.map((h, r) => `<hp:tr><hp:tc><hp:subList vertAlign="TOP">${sub}</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="9000" height="${h}"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc></hp:tr>`).join("")
+    const float = (hs: number[], sub: string) => `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="CELL" rowCnt="${hs.length}" colCnt="1"><hp:sz width="9000" height="${hs.reduce((a, b) => a + b)}"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>${cells(hs, sub)}</hp:tbl><hp:t/>`
+    const next = (inner: number[]) => {
+      const box = float([1000], para(0, float(inner, para(0, "<hp:t>칸</hp:t>"))))
+      const root = createXmlParser().parseFromString(`<hs:sec ${NS}>${para(0, "<hp:t>앞</hp:t>")}${para(1600, box)}<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>뒤</hp:t></hp:run></hp:p></hs:sec>`, "text/xml").documentElement as unknown as Element
+      reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 10000 })
+      const last = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").at(-1)!
+      return Number((last.getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos"))
+    }
+    // 바깥 표 위 1600, 안쪽 표 위 1741: 2500 짜리 두 행은 6741 + 칸 여백 141 에서 끝난다
+    assert.equal(next([2500, 2500]), 6882)
+    // 다섯 행이면 셋째 행까지(9241) 첫 쪽, 나머지 두 행은 다음 쪽 141 부터 5141 + 141
+    assert.equal(next([2500, 2500, 2500, 2500, 2500]), 5282)
+  })
   it("고정 줄 간격 문단은 글자처럼 취급한 표 줄도 그 간격만 나아간다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:lineSpacing type="FIXED" value="1800"/></hh:paraPr></hh:paraProperties>`)
     const doc = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="1"><hp:run charPrIDRef="0">${tbl(10000).replace('height="2000"', 'height="20000"').replace('height="2000"', 'height="20000"')}<hp:t/></hp:run></hp:p></hs:sec>`, "text/xml")
@@ -167,7 +200,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
       return Number((ps[1].getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos"))
     }
     assert.equal(nextV("TABLE"), 4141) // 1쪽 6행(6000 + 141 ≤ 7000, 7행이면 넘침), 2쪽 4행 4000 + outMargin 아래 141
-    assert.equal(nextV("NONE"), 0) // 나누지 않는 표는 종전대로 — 다음 문단이 새 쪽 맨 위
+    assert.equal(nextV("NONE"), 1600) // 나누지 않는 표는 쪽보다 높아도 통째로 다음 쪽, 다음 문단은 앵커 쪽에 이어진다(rhwp none_table_declared_fits 한컴 2020 PDF)
     assert.equal(nextV("TABLE", "SQUARE"), 4141) // 본문 폭 어울림 표도 같은 행 나눔
     // 글 있는 문단의 띠 표(오프셋 > 0)도 — 글은 제자리, 다음 문단은 다음 쪽 남은 행 아래
     const band = tbl("TABLE").replace('vertOffset="0"', 'vertOffset="2000"')

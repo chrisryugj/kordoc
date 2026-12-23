@@ -14,9 +14,9 @@ describe("render: 병합 칸 저장 부분이 시작하는 행", () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const t = table()
-    // 둘째 행(병합 칸 첫 줄과 둘째 줄 사이를 쪽 나눔으로 저장)이 쪽 바닥에서 갈려 다음 쪽에 나머지 1000 — 셋째 행은 그 아래(종전엔 한 쪽 더 넘김)
+    // 둘째 행(병합 칸 첫 줄과 둘째 줄 사이를 쪽 나눔으로 저장)이 쪽 맨 아래(6899)에서 갈려 다음 쪽에 저장 높이 나머지 3200 − 1899. 셋째 행은 그 아래(종전엔 한 쪽 더 넘김)
     const plan = planTableRows(t, collectCells(t), measureTableRowHeights(t), 3000, 0, 7000).map(ps => ps.map(p => [p.page, p.y]))
-    assert.deepEqual(plan, [[[0, 3000]], [[0, 5000], [1, 0]], [[1, 1000]]])
+    assert.deepEqual(plan, [[[0, 3000]], [[0, 5000], [1, 0]], [[1, 1301]]])
   })
   it("쪽 나눔으로 저장한 병합 칸은 첫 부분만 이 쪽에 들면 행을 이 쪽에 둔다", async () => {
     const { planTableRows } = await import("../src/render/table-pages.js")

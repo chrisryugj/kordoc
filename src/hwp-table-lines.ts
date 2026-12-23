@@ -2,10 +2,10 @@
  * 쪽을 넘는 본문 표의 칸 줄과 행 높이 (#369, #373). 쪽 흐름(hwp-table-page.ts flowTableRows)이 쓰는 칸 줄 모형과 흘린 뒤 칸 문단·중첩 표 행의 쪽.
  *  - 칸 줄: 칸 직접 문단의 줄. 칸 안 쪽 나눔으로 되돌아간 줄은 앞 줄 끝에 잇고, 합성 캐시면 글자 폭으로 줄 수를 다시 잰다
  *  - 조판 캐시가 담지 않은 칸 안 중첩 표(위아래 배치)는 그 표의 행(틀 표면 그 안 줄까지)을 줄 상자로 넣고 뒤 줄을 그 아래로 민다
- *  - 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버
+ *  - 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 hwp-row-solver.ts
  */
 
-import { solveRowHeights } from "./render/layout.js"
+import { solveFlowRowHeights } from "./hwp-row-solver.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { headerRowCount } from "./hwp-table-page.js"
 
@@ -300,7 +300,7 @@ const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 *
 export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(c => c.row === r && c.rowSpan === 1).map(savedHeight)
 
 /**
- * 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 렌더러 솔버. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거).
+ * 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 hwp-row-solver.ts. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거).
  * paged: 쪽을 걸친 여러 행 칸의 저장 높이에서 쪽 바닥 빈자리를 뺀 높이(pagedSpanHeights). 그런 칸은 저장 높이 대신 이 높이로 행을 정한다
  */
 export function rowHeights(t: FlowTable, lines: FlowLine[][], paged?: Map<FlowCellInput, number>): number[] {
@@ -310,12 +310,12 @@ export function rowHeights(t: FlowTable, lines: FlowLine[][], paged?: Map<FlowCe
     if (!ls.length && c.paras.some(p => p.text.trim())) return uncachedExtent(c, ratio ??= pitchRatio(t))
     return (ls.length ? Math.max(...ls.map(l => l[1])) : 0) + c.marginT + c.marginB
   }
-  return solveRowHeights(t.cells.map((c, k) => ({
+  return solveFlowRowHeights(t.cells.map((c, k) => ({
     rowAddr: c.row, rowSpan: c.rowSpan,
     height: c.rowSpan > 1 ? Math.max(paged?.get(c) ?? savedHeight(c), extent(k)) : savedHeight(c),
     contentH: staleNumberCell(c) ? savedHeight(c) : extent(k),
-    // 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 쪽을 걸친 칸이라 행을 정하지 않는다(렌더 measureTableRowHeights 와 같은
-    // maxTotal). 그러지 않으면 그런 칸이 제 끝 행을 키워(rhwp task2287 교육과정 지도 5.0.5.0: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270)
+    // 옛 HWP 형식(5.1 미만) 저장본은 표 높이(sz)를 넘는 여러 행 칸이 쪽을 걸친 칸이라 행을 정하지 않는다(maxTotal).
+    // 그러지 않으면 그런 칸이 제 끝 행을 키워(rhwp task2287 교육과정 지도 5.0.5.0: 10행 병합 칸 47708 > sz 46348 이 끝 행을 4082 → 5270)
     // 쪽 나눔이 한 행씩 앞당겨졌다. 5.1 저장본·HWPX 는 한컴이 모자란 만큼 끝 행을 키운다(rhwp issue10286 민원 기준표 한컴 2020 PDF 24쪽: 2행 칸
     // 55875 > sz 40629 가 둘째 행을 31647 → 32167. rhwp issue9817 81734_reason.hwpx 한컴 2020 PDF: 4행 칸 17906 > sz 11856 이 끝 행을 4282 →
     // 4882 로 키워 표가 1쪽에서 갈린다. licbyl 18338043 순직자 분류기준표 한컴 PDF 2쪽: 18행 칸 91399 > sz 75584 의 끝 행 4941 → 6604)

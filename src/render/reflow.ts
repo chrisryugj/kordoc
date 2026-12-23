@@ -21,10 +21,8 @@
  * 이 파일은 문단·개체 세로 흐름, 각주·미주 배치, 구역 진입(reflowSection)을 맡는다
  */
 
-import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, collectCells, measureTableRowHeights, type ExtentMemo } from "./para-model.js"
-import { planTableRows } from "./table-pages.js"
-import { paraVertOffset } from "./object-anchor.js"
-import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, splitFloatTableRemainder, subFloatBottoms, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter } from "./reflow-tables.js"
+import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, subFloatBottoms, noteBottom, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, notesLeft, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter, type SplitNotes } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
 import type { RenderStyles } from "./head-styles.js"
@@ -32,6 +30,7 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { cachedParagraphBottom } from "./reflow-cache.js"
 import { geomMemo, ln, elements, num, type WrapZone, reflowPara } from "./reflow-para.js"
 import { carriedOver } from "./page-stories.js"
+import { cachedFloatEnd, endNotesOf, floatPlanEnd, floatRemainder, noneFlows, pendingBand, soloTable, sumOf, topBand, type EndNotes } from "./reflow-float.js"
 export { joinsJamo, hancomLangOf, glyphWidth } from "./reflow-glyph.js"
 
 /** 문단의 합성 linesegarray 줄들의 vertpos를 delta만큼 이동 (페이지 로컬 리셋용) */
@@ -48,7 +47,7 @@ function shiftParaVert(p: Element, delta: number): void {
 export interface ReflowGeom {
   BODY_W: number
   BODY_H: number
-  /** 본문 아래 넘침 여유(아래 여백 + 꼬리말). 저장 줄 문단의 표가 끝나는 자리를 그리기 쪽 계획(planTableRows)과 같게 잰다 */
+  /** 본문 아래 넘침 여유(아래 여백 + 꼬리말). 저장 줄 문단의 표가 끝나는 자리를 그리기 쪽 계획(tableContPages)과 같게 잰다 */
   slack?: number
 }
 
@@ -66,6 +65,12 @@ function carryZones(zones: WrapZone[], bodyH: number, oneColumn: boolean, samePa
   zones.length = 0
   zones.push(...kept, ...moved)
 }
+
+/**
+ * 다시 짠 줄이 쪽에서 차지하는 높이. 저장 줄 높이(vertsize)가 아니라 글 높이(textheight)다. 글자처럼 놓은 표가 폭에 안 들어 다음 줄로 간 컨트롤 줄은
+ * vertsize 에 그 표 높이가 남는다(한컴 저장본: 표 아래 68223 줄이 vertsize 68525·textheight 1100 으로 본문 70018 쪽에 남고 그 표 줄은 다음 쪽 0)
+ */
+const lineHeight = (seg: Element | null): number => num(seg, "textheight")
 
 /** 쪽 바닥을 넘는 어울림 개체 영역 중 옆에 글 들 틈(SIDE_GAP_MIN 이상, 쪽 나눔과 같은 판정)을 남긴 것. 뒤 문단은 쪽마다 그 틈에 흐른다 */
 function stripZone(zones: WrapZone[], bodyH: number, areaW: number): WrapZone | undefined {
@@ -120,29 +125,6 @@ function pageTopBand(p: Element): [number, number] {
   return bot > 0 ? [top, bot] : [0, 0]
 }
 
-/**
- * 저장 줄 하나만 든 글 없는 문단의 문단 기준 위아래 배치 표가 끝나는 쪽(0 = 이 쪽)과 그 쪽 바닥(바깥 아래 여백 포함, 본문 좌표). 줄이 표에 밀려
- * 저장되지 않은(앞 내용 바닥 prevBottom 에서 표 높이만큼 내려가지 않은) 문단만. 밀린 줄은 이미 표 아래다. 그리기 쪽 계획(planTableRows)과 같은
- * 행 조각으로 잰다(표 위 = 줄 − 위 간격 + 바깥 위 여백 + 오프셋, 쪽 프리패스의 제자리 줄 표와 같다). 그런 표가 없으면 undefined
- */
-function cachedFloatEnd(p: Element, lsa: Element, spaceBefore: number, prevBottom: number, bodyH: number, slack: number, memo: ExtentMemo): { page: number; y: number } | undefined {
-  const segs = elements(lsa).filter(e => ln(e) === "lineseg"), m = buildPara(p)
-  if (segs.length !== 1 || m.chars.some(c => c.ch.trim() !== "")) return undefined
-  let end: { page: number; y: number } | undefined
-  for (const o of m.objs) {
-    if (o.inline || o.tag !== "tbl" || (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") !== "TOP_AND_BOTTOM") continue
-    const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
-    const vo = paraVertOffset(pos), omT = num(om, "top")
-    if ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || num(segs[0], "vertpos") >= prevBottom + vo + omT + o.height - 100) continue
-    const pcs = planTableRows(o.el, collectCells(o.el), measureTableRowHeights(o.el, memo), num(segs[0], "vertpos") - spaceBefore + omT + vo, 0, bodyH, slack).flat()
-    if (!pcs.length) continue
-    const last = pcs.reduce((a, b) => (b.page > a.page || (b.page === a.page && b.y + b.h > a.y + a.h) ? b : a))
-    const e = { page: last.page, y: last.y + last.h + num(om, "bottom") }
-    if (!end || e.page > end.page || (e.page === end.page && e.y > end.y)) end = e
-  }
-  return end
-}
-
 /** 구역 각주 모양의 간격(secPr footNotePr noteSpacing) — 구분선 위·아래, 각주 사이 */
 function footNoteSpacing(root: Element): { above: number; below: number; between: number } {
   const pr = root.getElementsByTagName("hp:footNotePr")[0] as unknown as Element | undefined
@@ -150,47 +132,60 @@ function footNoteSpacing(root: Element): { above: number; below: number; between
   return { above: num(sp, "aboveLine", 850), below: num(sp, "belowLine", 567), between: num(sp, "betweenNotes", 283) }
 }
 
-/** 각주 하위 목록 높이 — lineseg 바닥(이미 reflow 된 것) */
-function footNoteBottom(fn: Element): number {
-  const sub = findChildByLocalName(fn, "subList")
-  let bottom = 0
-  for (const q of sub ? elements(sub) : []) {
-    if (ln(q) !== "p") continue
-    const lsa = findChildByLocalName(q, "linesegarray")
-    for (const seg of lsa ? elements(lsa) : []) if (ln(seg) === "lineseg") bottom = Math.max(bottom, num(seg, "vertpos") + num(seg, "vertsize"))
-  }
-  return bottom
-}
-
-/** 문단에 든 각주마다 [높이, 참조 글자 자리] — 본문 참조는 그 컨트롤 칸, 표 칸·글상자 안 각주는 그 개체 칸 */
-function footNoteRefs(p: Element): Array<[number, number]> {
+/** 문단에 든 각주마다 [높이, 참조 글자 자리, 문단 글에 바로 단 각주인가]. 본문 참조는 그 컨트롤 칸, 표 칸·글상자 안 각주는 그 개체 칸 */
+function footNoteRefs(p: Element): Array<[number, number, boolean]> {
   const m = buildPara(p)
-  const out: Array<[number, number]> = []
-  m.chars.forEach((c, i) => { if (c.note && ln(c.note) === "footNote") out.push([footNoteBottom(c.note), i]) })
-  for (const o of m.objs) for (const fn of Array.from(o.el.getElementsByTagName("hp:footNote") as unknown as Element[])) out.push([footNoteBottom(fn), o.index])
+  const out: Array<[number, number, boolean]> = []
+  m.chars.forEach((c, i) => { if (c.note && ln(c.note) === "footNote") out.push([noteBottom(c.note), i, true]) })
+  for (const o of m.objs) for (const fn of Array.from(o.el.getElementsByTagName("hp:footNote") as unknown as Element[])) out.push([noteBottom(fn), o.index, false])
   return out
 }
 
-/** 문단에 든 각주마다 높이 — 하위 목록 lineseg 바닥(이미 reflow 된 것). 문단 안 표 칸·글상자에 붙은 각주도 그 쪽 각주다 */
+/**
+ * 본문을 차례로 훑으며 쪽마다 나온 본문 각주의 높이를 모은다. 쪽을 넘는 본문 표의 첫 쪽 조각은 그 쪽에 먼저 나온 각주의 영역 위에서 끝난다(pushedLeads notes).
+ * 표 뒤에 단 각주와 표 칸·글상자 안 각주는 표를 막지 않고 표 조각 아래에 자리가 없으면 다음 쪽으로 간다(footNoteStories. 간장 기증자 보고서 한컴 2020 PDF
+ * 94·95쪽: 표 제목에 단 각주 147)이 94쪽 바닥까지 찬 표 뒤 95쪽 아래)
+ */
+export function noteAreas(root: Element): { add(p: Element, pages: number[]): void; before(tbl: Element, p: Element, pages: number[], page: number): number } {
+  const sp = footNoteSpacing(root), seen = new Map<number, number[]>()
+  const any = root.getElementsByTagName("hp:footNote").length > 0
+  /** 문단 글의 각주마다 [참조 글자가 든 줄의 쪽, 높이, 참조 글자 자리] */
+  const notesOf = (p: Element, pages: number[]): Array<[number, number, number]> => {
+    if (!any || !p.getElementsByTagName("hp:footNote").length) return []
+    const m = buildPara(p), out: Array<[number, number, number]> = []
+    m.chars.forEach((c, i) => {
+      if (!c.note || ln(c.note) !== "footNote" || isDeletedControl(c.note)) return
+      let k = 0
+      m.segs.forEach((sg, j) => { if (sg.textpos <= i) k = j })
+      out.push([pages[k] ?? pages[0] ?? 0, noteBottom(c.note), i])
+    })
+    return out
+  }
+  return {
+    add(p, pages) {
+      for (const [page, h] of notesOf(p, pages)) { const hs = seen.get(page); if (hs) hs.push(h); else seen.set(page, [h]) }
+    },
+    before(tbl, p, pages, page) {
+      const own = notesOf(p, pages), at = own.length ? buildPara(p).objs.find(o => o.el === tbl)?.index ?? 0 : 0
+      const hs = [...seen.get(page) ?? [], ...own.filter(([pg, , i]) => pg === page && i < at).map(([, h]) => h)]
+      return hs.length ? sp.above + sp.below + hs.reduce((a, b) => a + b, 0) + sp.between * (hs.length - 1) : 0
+    },
+  }
+}
+
+/** 문단에 든 각주마다 높이(noteBottom). 문단 안 표 칸·글상자에 붙은 각주도 그 쪽 각주다 */
 function footNoteHeights(p: Element, ownOnly = false): number[] {
   const out: number[] = []
   // (한컴 저장본: 그림 표 칸 안 각주 4줄이 있는 쪽은 본문 바닥이 그만큼 올라 다음 제목이 새 쪽으로)
   for (const fn of Array.from(p.getElementsByTagName("hp:footNote") as unknown as Element[])) {
-    const sub = findChildByLocalName(fn, "subList")
-    if (!sub) continue
+    if (!findChildByLocalName(fn, "subList")) continue
     // ownOnly: 쪽에서 갈리는 떠 있는 표(CELL·TABLE) 칸 안의 각주는 뺀다
     if (ownOnly) {
       let a: Node | null = fn.parentNode, inSplit = false
       while (a && a !== p) { const e = a as Element; if (ln(e) === "tbl" && (e.getAttribute("pageBreak") === "CELL" || e.getAttribute("pageBreak") === "TABLE") && findChildByLocalName(e, "pos")?.getAttribute("treatAsChar") !== "1") inSplit = true; a = a.parentNode }
       if (inSplit) continue
     }
-    let bottom = 0
-    for (const q of elements(sub)) {
-      if (ln(q) !== "p") continue
-      const lsa = findChildByLocalName(q, "linesegarray")
-      for (const seg of lsa ? elements(lsa) : []) if (ln(seg) === "lineseg") bottom = Math.max(bottom, num(seg, "vertpos") + num(seg, "vertsize"))
-    }
-    out.push(bottom)
+    out.push(noteBottom(fn))
   }
   return out
 }
@@ -222,7 +217,14 @@ function reflowBlockFlow(
   let contentBottom = 0
   /** 떠 있는 표가 쪽 바닥을 넘어 나뉘어 이 문단 뒤로 새 쪽이 시작됐다 — 앞 쪽 각주는 새 쪽 각주 영역에 들지 않는다 */
   let splitPage = false
+  /** 앞 문단의 표가 뒤 쪽에서 끝나 이 문단이 그 쪽에서 시작한다 */
+  let below = false
+  /** 쪽을 넘는 표가 끝나는 쪽의 각주. 글은 아직 표가 시작한 쪽에 있다 */
+  let endNotes: EndNotes = { n: 0, s: 0, left: [] }
+  /** 표가 끝난 쪽에 서지 못하고 그다음 쪽으로 간 글: 그 쪽 각주는 표가 끝난 쪽에 안 든 것뿐이다 */
+  const pastEnd = (e: EndNotes): EndNotes => ({ n: e.left.length, s: sumOf(e.left), left: [] })
   const footSp = footNoteSpacing(container)
+  const footArea = (n: number, sum: number): number => (n > 0 ? footSp.above + footSp.below + sum + footSp.between * (n - 1) : 0)
   /** 이 흐름에 앵커된 어울림 개체 영역 — 뒤 문단의 줄도 피해 간다 */
   const zones: WrapZone[] = []
   /** 이 쪽에서 글이 내려갈 수 있는 바닥 — 쪽 아래에 붙은 위아래 배치 개체(결재란 표 등)가 있으면 그만큼 올라온다 */
@@ -255,12 +257,29 @@ function reflowBlockFlow(
   }
   /** 글 있는 앵커 문단 p 의 어울림 나눔 표가 옆에 글 들 틈을 남기면(from 뒤에 넣은 제 영역) 표를 top 에서 행 단위로 갈라 그 틈을 표가 끝나는
    *  쪽까지 잇는다(빈 앵커 문단과 같은 carryStrip). 위아래 배치 개체가 함께 든 문단과 다단은 그대로 */
-  const textAnchorStrip = (p: Element, from: number, top: number, lim: number, notes?: Parameters<typeof splitFloatTableRemainder>[6]): void => {
+  const textAnchorStrip = (p: Element, from: number, top: number, lim: number, notes: SplitNotes): void => {
     if (bodyH <= 0 || areaW !== counter.bodyW || hasTbFloat(p) || !buildPara(p).chars.some(c => c.ch !== "")) return
     const strip = stripZone(zones.slice(from), bodyH, areaW)
-    const end = strip ? splitFloatTableRemainder(p, top, lim, bodyH, styles, true, notes) : undefined
+    const end = strip ? floatRemainder(p, top, lim, bodyH, styles, true, notes) : undefined
     if (strip && end !== undefined && splitMovedLast) carryStrip(strip, splitTurnsLast, end, bodyH, splitWhole)
   }
+  /**
+   * 문단 p(각주 refs)의 표를 가르는 바닥과 각주. 표보다 먼저 나온 각주의 영역 위까지고, 표 뒤에 단 각주와 칸 안 각주는 표를 막지 않는다(noteAreas).
+   * 쪽 영역 제한을 끈 표(flowWithText 0)는 각주 위로도 내려간다(svg-section notesFor). n·sum 은 앞 문단까지 그 쪽에 놓인 각주, bottom 은 각주를 뺀 바닥
+   */
+  const tableNotes = (p: Element, refs: ReturnType<typeof footNoteRefs>) => {
+    const tbl = m0Objs(p), at = tbl ? buildPara(p).objs.find(o => o.el === tbl)!.index : -1
+    const free = !!tbl && findChildByLocalName(tbl, "pos")?.getAttribute("flowWithText") === "0"
+    const own = refs.filter(r => r[2]), ahead = own.filter(r => r[1] < at), after = own.filter(r => r[1] > at).map(r => r[0])
+    return (n: number, sum: number, bottom: number): [number, SplitNotes] => {
+      const n0 = n + ahead.length, s0 = ahead.reduce((a, r) => a + r[0], sum)
+      return [free ? bottom : Math.min(bottom, bodyH - footArea(n0, s0)), { n0, s0, after, area: footArea }]
+    }
+  }
+  /** 줄 정보가 없는 문단이 섞인 본문에서는 저장 줄 문단의 각주도 뒤에 다시 짜는 문단의 바닥을 올린다. lastLine 은 앞 줄의 [세로, 가로] 자리 */
+  const count = (tag: string): number => container.getElementsByTagName(tag).length
+  const trackNotes = bodyFlow && count("hp:footNote") > 0 && count("hp:p") > count("hp:linesegarray")
+  let lastLine: [number, number] = [-1, 0]
   /** 본문 문단마다 앞·뒤 문단 — 떠 있는 표 뒤 빈 단 나누기 문단은 뒤가 쪽 나누기·구역 끝이면 넘기지 않는다(아래 explicitBreak) */
   const bodyPs = bodyFlow ? elements(container).filter(e => ln(e) === "p") : []
   const nbrBodyP = new Map(bodyPs.map((q, i) => [q, [bodyPs[i - 1], bodyPs[i + 1]]] as const))
@@ -307,6 +326,7 @@ function reflowBlockFlow(
       }
     }
     if (!res) {
+      below = false
       // 캐시 보유 문단(Tier-1) — 한컴 실좌표로 커서를 전진시킨다. 혼합 캐시 문서
       // (한컴 저장본을 프로그램 편집해 일부 문단만 캐시가 없는 경우)에서 캐시 없는
       // 문단이 흐름 위치 대신 0에 겹쳐 그려지던 결함 수정 (36264961 실측: 캐시 문단
@@ -336,6 +356,9 @@ function reflowBlockFlow(
       }
       prevReflowed = false
       if (lsa) {
+        // 저장 줄이 앞 줄보다 위면 새 쪽이라 앞 쪽 바닥의 띠는 지났다
+        const band = pendingBand(zones, bodyH), s0 = elements(lsa).find(e => ln(e) === "lineseg")
+        if (bodyFlow && band && s0 && num(s0, "vertpos") < cursorBefore) zones.splice(zones.indexOf(band), 1)
         const bottom = cachedParagraphBottom(lsa, bodyFlow)
         if (Number.isFinite(bottom)) {
           cursorV = bottom
@@ -344,18 +367,47 @@ function reflowBlockFlow(
           // 쪽 바닥을 넘친 끝 줄 — 한컴은 그 줄을 다음 쪽 맨 위에 그린다(그리기의 넘친 줄 옮기기와 같은 조건). 뒤에 다시 짜는 문단은 새 쪽의
           // 그 줄 아래(줄 높이 + 간격)부터(한컴 PDF: 본문 69786 을 넘은 빈 줄 70746 뒤 줄 정보 없는 문단이 새 쪽 둘째 줄 25.2pt 아래)
           if (bodyFlow && lastL && num(lastL, "vertpos") + num(lastL, "vertsize") > bodyH) { cursorV = num(lastL, "vertsize") + num(lastL, "spacing"); prevSpaceAfter = 0 }
+          contentBottom = Math.max(0, cursorV - num(lastL ?? null, "spacing"))
         }
         // 저장 줄 아래로 띄운 위아래 배치 표가 든 글 없는 문단 뒤에 다시 짜는 문단이 오면 그 문단은 표 아래부터, 표가 쪽을 넘으면 다음 쪽 표 나머지 아래
         // (rhwp issue9983 deleted-row 한컴 2024 PDF 6·7쪽: 67678 줄 아래 448 띄운 칸 나눔 표가 7쪽으로 갈리고 줄 정보 없는 "② 이해관계자 의견수렴" 은
         // 7쪽 표 나머지 바로 아래. 저장 줄 바로 뒤 68278 에 짜 6쪽 표 위에 겹치거나 7쪽 바닥에 그렸다)
-        const nextQ = nbrBodyP.get(p)?.[1]
-        const end = bodyFlow && nextQ && !findChildByLocalName(nextQ, "linesegarray") ? cachedFloatEnd(p, lsa, g?.spaceBefore ?? 0, cursorBefore, bodyH, slack, geomMemo(styles)) : undefined
-        if (end && end.page > 0) { cursorV = 0; floatFloor = end.y; zones.length = 0 }
-        else if (end) floatFloor = end.y
+        const nextQ = nbrBodyP.get(p)?.[1], loose = bodyFlow && nextQ && !findChildByLocalName(nextQ, "linesegarray")
+        if (loose || trackNotes) {
+          // 줄이 되돌아간 자리부터 새 쪽이라 앞 쪽 각주는 빠진다
+          let from = 0
+          for (const sg of elements(lsa)) if (ln(sg) === "lineseg") {
+            const at: [number, number] = [num(sg, "vertpos"), num(sg, "horzpos")]
+            if (carriedOver(at, lastLine)) { pageNotes = endNotes.n; pageFoot = endNotes.s; endNotes = { n: 0, s: 0, left: [] }; from = num(sg, "textpos") }
+            lastLine = at
+          }
+          const refs = footNoteRefs(p).filter(r => r[1] >= from), [limC, notesC] = tableNotes(p, refs)(pageNotes, pageFoot, bodyH)
+          const end = cachedFloatEnd(p, lsa, g?.spaceBefore ?? 0, cursorBefore, bodyH, slack, geomMemo(styles), bodyH - limC)
+          let placed = refs.map(r => r[0])
+          const band = loose && areaW === counter.bodyW
+          if (end && end.page > 0) {
+            // 쪽을 넘는 표의 각주는 첫 쪽 조각 아래에 드는 만큼 그 쪽, 나머지는 표가 끝나는 쪽이다
+            const cells = refs.filter(r => !r[2]).map(r => r[0]), own = refs.filter(r => r[2]).map(r => r[0]), later = [...cells, ...notesC.after]
+            const left = notesLeft(later, end.first, bodyH, notesC.n0, notesC.s0, footArea)
+            if (band) {
+              // 다시 짜는 뒤 문단은 표 위에 들면 이 쪽, 안 들면 표가 끝난 쪽의 표 아래다. 표째 넘어갔으면 이 쪽에 이어진다(laySolo 와 같다)
+              placed = end.whole ? own : [...own.slice(0, own.length - notesC.after.length), ...later.slice(0, later.length - left.length)]
+              endNotes = endNotesOf([], end.whole ? cells : left, end.y, bodyH, footArea)
+              zones.push({ top: end.whole ? -1 : end.top, bottom: end.whole ? -1 : bodyH + 1, left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: end.y, tbl: true, ...(end.whole ? { nextPage: true } : {}) })
+            } else {
+              placed = left
+              pageNotes = 0; pageFoot = 0; lastLine = [-1, 0]
+              if (loose) { cursorV = 0; floatFloor = end.y; zones.length = 0; below = true }
+            }
+          } else if (end && band && cursorV + prevSpaceAfter < end.top) zones.push({ top: end.top, bottom: end.y, left: -1e9, right: 1e9, flow: "BOTH_SIDES" })
+          else if (end && loose) floatFloor = end.y
+          pageNotes += placed.length; pageFoot = placed.reduce((a, b) => a + b, pageFoot)
+        }
       }
       continue
     }
-    const paraH = res.paraBottom - startV
+    if (below) { belowSplit.add(p); below = false }
+    let paraH = res.paraBottom - startV
     if (!prevReflowed) reflowRunTop = startV
     prevReflowed = true
     // 페이지 넘김은 줄 단위다: 줄 vertpos + vertsize 가 본문 높이를 넘으면 그 줄부터 다음 쪽 맨 위(0)에서 이어진다
@@ -371,101 +423,247 @@ function reflowBlockFlow(
       !Array.from(p.getElementsByTagName("hp:t") as unknown as Element[]).some(t => (t.textContent ?? "").trim() !== "") && !elements(p).some(r => ln(r) === "run" && elements(r).some(o => OBJ_TAGS.has(ln(o))))
     const colBreak = p.getAttribute("columnBreak") === "1" && !idleColBreak
     const explicitBreak = bodyH > 0 && startV > 0 && (p.getAttribute("pageBreak") === "1" || colBreak || !!g?.pageBreakBefore)
-    const lines = bodyH > 0 ? elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg") : []
+    const segsOf = (): Element[] => elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg")
+    let lines = bodyH > 0 ? segsOf() : []
     // 쪽 아래에 붙은 위아래 배치 개체(vertRelTo=PAGE·vertAlign=BOTTOM)는 그 쪽 바닥을 개체 몫만큼 올린다 — 앵커 문단이 그 위에 못 들어가면
     // 문단째(개체와 함께) 다음 쪽으로(한컴 저장본: 결재란 표 26793 이 붙은 끝 문단이 새 쪽 0 에서 시작)
     const reserve = bodyH > 0 ? pageBottomReserve(p) : 0
     // 쪽 아래 각주 영역은 본문 바닥을 올린다 — 이 쪽에 놓인 문단의 각주 + 이 문단의 각주, 구분선 위·아래 간격과 각주 사이 간격 포함
     // (한컴 저장본: 각주 900·2072 둘인 쪽은 본문 71714 − (850 + 567 + 2972 + 283) = 67042 까지, 68136 에 닿는 줄은 다음 쪽)
     const fns = bodyH > 0 ? footNoteHeights(p) : []
-    const footArea = (n: number, sum: number): number => (n > 0 ? footSp.above + footSp.below + sum + footSp.between * (n - 1) : 0)
     const fnSum = fns.reduce((a, b) => a + b, 0)
     const limFoot = bodyH - footArea(pageNotes + fns.length, pageFoot + fnSum)
-    const lim = Math.min(reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit, limFoot)
+    const base = reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit
+    const lim = Math.min(base, limFoot)
     // 쪽에서 갈리는 떠 있는 표의 칸 안 각주는 앵커 줄과 함께 세지 않는다 — 표를 행으로 가를 때 행이 놓인 쪽의 각주로 센다
-    // (한컴 저장본: 칸 안 각주 6개인 7행 표의 빈 앵커 줄 53532 는 제자리, 표는 행마다 각주 영역을 올리며 갈린다)
+    // (한컴 저장본: 칸 안 각주 6개인 7행 표의 빈 앵커 줄 53532 는 제자리)
     const fnsOwn = fns.length ? footNoteHeights(p, true) : fns, ownSum = fnsOwn.reduce((a, b) => a + b, 0)
-    const limOwn = fnsOwn.length < fns.length ? Math.min(reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit, bodyH - footArea(pageNotes + fnsOwn.length, pageFoot + ownSum)) : lim
+    const limOwn = fnsOwn.length < fns.length ? Math.min(base, bodyH - footArea(pageNotes + fnsOwn.length, pageFoot + ownSum)) : lim
     // 줄마다 쪽 바닥 — 그 줄까지 참조된 각주만 이 쪽 각주 영역에 든다(쪽에 걸친 문단: 뒤 줄의 각주는 다음 쪽)
     const refs = bodyH > 0 && fns.length ? footNoteRefs(p) : []
+    // 이 문단의 표를 가르는 바닥과 각주
+    const splitOn = tableNotes(p, refs), [limTbl, notesTbl] = splitOn(pageNotes, pageFoot, base)
+    const only = bodyFlow && areaW === counter.bodyW ? soloTable(p, g) : undefined
+    /** solo 표를 앵커한 줄. 둘째 줄 이후면 표가 그 줄 아래로 내려 놓인 때만 가른다(줄이 표에 밀리지 않는다) */
+    const soloLine = only ? Math.max(0, lines.filter(seg => num(seg, "textpos") <= only.index).length - 1) : 0
+    const solo = only && soloLine > 0 && only.vo + only.outT < lineHeight(lines[soloLine]) ? undefined : only
+    /** 문단 영역 위에서 solo 표의 원점까지. 첫 줄 앵커는 0, 둘째 줄 이후는 그 줄 위 */
+    const soloLead = soloLine > 0 ? num(lines[soloLine], "vertpos") - num(lines[0], "vertpos") + (g?.spaceBefore ?? 0) : 0
+    /** 문단을 v(위 간격 뒤)에서 다시 짠다(번호는 이미 셌으니 세기 직전 상태로). skip 은 자리를 따로 정한 표 */
+    const layAt = (v: number, skip?: Element): NonNullable<ReturnType<typeof reflowPara>> => {
+      const lsa = findChildByLocalName(p, "linesegarray")
+      if (lsa) p.removeChild(lsa)
+      return reflowPara(p, doc, styles, areaW, v, mode, zones, new Map([...numsBefore].map(([k, w]) => [k, w.slice()])), true, bodyH, skip)!
+    }
+    /** 새 쪽에서 앞 쪽부터 이어진 표가 바닥 가까이에서 끝나 첫 줄이 그 아래에 안 드는가. 그러면 또 다음 쪽 맨 위다 */
+    const noRoomBelow = (n: number, s: number): boolean => {
+      const f = segsOf()[0], v = f ? num(f, "vertpos") : 0, top = topBand(zones)
+      return !!f && top > 0 && v >= top && v + lineHeight(f) + 1 > bodyH - footArea(n, s)
+    }
+    /** 쪽을 넘는 solo 표를 갈랐나(here: 문단 첫 줄은 표가 시작한 쪽, end: 표가 끝난 쪽) · 표가 끝나는 쪽의 각주 */
+    let soloIn = "" as "" | "here" | "end"
+    /** solo 표의 각주: 표가 끝나는 쪽(바닥 y)에 남는 칸 각주와, 그 쪽으로 가는 표 뒤 각주. 표가 이 쪽에 다 들면 그 아래에 안 드는 칸 각주(over) */
+    let soloLeft = { cells: [] as number[], after: [] as number[], y: 0, here: 0, over: [] as number[], far: false, stacked: false }
+    const ownRefs = refs.filter(r => r[2]), inCells = refs.filter(r => !r[2]).map(r => r[0])
+    /**
+     * solo 표를 v 에서 시작하는 문단에 놓고, 쪽을 넘으면 갈라 표 자리부터 쪽 바닥까지 막는 띠를 둔다. 그 위에 드는 글은 이 쪽, 나머지는 표가 끝난 쪽의
+     * 표 아래다. 표째 다음 쪽으로 가면 이 쪽은 막지 않는다. 빈 앵커 문단의 줄은 띠와 상관없이 제자리다. 표가 이 쪽에 다 들면 undefined
+     * (한컴 2024 PDF issue8573 picture-cell-page-boundary: 오프셋 0 인 표가 2쪽에서 끝나면 앵커 글 X 도 2쪽 표 바로 아래. issue8485 police_university_plan
+     * 49쪽: 표째 넘어가면 앵커 줄과 뒤 문단은 앞 쪽에 이어진다)
+     */
+    const laySolo = (v: number, from: number, lim: number, notes: SplitNotes, turn = 0): ReturnType<typeof reflowPara> | undefined => {
+      const { tbl, vo, outT, ink } = solo!, sb = g?.spaceBefore ?? 0, top = v - sb + soloLead + vo
+      const planAt = (y: number, notes: number): ReturnType<typeof floatPlanEnd> => floatPlanEnd(tbl, y + outT, bodyH, 0, geomMemo(styles), notes)
+      // 앵커 줄이 다음 쪽으로 가면 표도 그 줄과 함께다
+      if (soloLine > 0 && top - vo + lineHeight(lines[soloLine]) + 1 > lim) return undefined
+      let e = planAt(top, bodyH - lim)
+      const ahead = pendingBand(zones.slice(0, from), bodyH)
+      if (!e || (e.y > bodyH && !(e.whole && noneFlows(tbl)))) return undefined
+      if (e.page === 0) soloLeft.over = notesLeft(inCells, e.y, bodyH, notes.n0 + notes.after.length, notes.s0 + sumOf(notes.after), footArea)
+      if (e.page === 0 && !(ahead && !ahead.nextPage && e.y > ahead.top)) {
+        // 이 쪽에 드는 표도 빈 앵커 줄보다 아래에 떠 있으면 뒤 문단이 그 위 빈자리부터 채운다(글 있는 앵커의 띠와 같다)
+        const first = segsOf()[0]
+        if (ink || !first || v + lineHeight(first) + num(first, "spacing") + (g?.spaceAfter ?? 0) >= top) return undefined
+        zones.length = from
+        const r = layAt(v, tbl)
+        zones.push({ top, bottom: e.y, left: -1e9, right: 1e9, flow: "BOTH_SIDES" })
+        return r
+      }
+      // 표째 넘어가는데 앵커 줄도 안 들면 문단째 다음 쪽이다
+      if (e.whole && ink && v + lineHeight(segsOf()[0] ?? null) + 1 > lim) return undefined
+      zones.length = from
+      let band = ahead
+      soloLeft = { cells: inCells, after: [], y: e.y, here: 0, over: [], far: false, stacked: !!band }
+      if (band) {
+        // 앞에서 넘어간 표·그림 아래로 쌓인다
+        const at = band.carry!, cut = floatRemainder(p, at - vo, bodyH, bodyH, styles, true)
+        band.carry = planAt(at, 0)?.y ?? cut ?? at
+      } else {
+        const cut = floatRemainder(p, top - vo, lim, bodyH, styles, true, notes), moved = cut !== undefined && splitMovedLast
+        // 칸 줄을 쪽마다 다시 적으면 행 높이가 달라진다. 그리기처럼 가른 뒤의 쪽 수로
+        if (moved) e = planAt(top, bodyH - lim) ?? e
+        if (moved) {
+          // 표째 넘어가면 앵커 줄과 그 각주는 앞 쪽에 남는다
+          const k = Math.max(0, splitNotesLast.length - notes.after.length)
+          soloLeft.cells = splitNotesLast.slice(0, k)
+          if (!e.whole) soloLeft.after = splitNotesLast.slice(k)
+        }
+        soloLeft.y = e.y
+        if (!e.whole) soloLeft.here = inCells.length + notes.after.length - notesLeft([...inCells, ...notes.after], e.first, bodyH, notes.n0, notes.s0, footArea).length
+        band = { top: e.whole ? -1 : top + outT, bottom: e.whole ? -1 : bodyH + 1, left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: e.y, tbl: true, ...(e.whole ? { nextPage: true } : {}) }
+        if (ink) zones.push(band)
+      }
+      soloIn = "here"
+      let r = layAt(v, tbl)
+      const first = segsOf()[0]
+      if (ink && !band.nextPage && first && num(first, "vertpos") >= band.bottom) {
+        carryZones(zones, bodyH, true)
+        r = layAt(sb, tbl)
+        soloIn = "end"
+        const at = endNotesOf(ownRefs.map(q => q[0]), soloLeft.cells, e.y, bodyH, footArea), far = noRoomBelow(at.n, at.s)
+        if (far) { carryZones(zones, bodyH, true); r = layAt(sb, tbl); soloLeft.far = true }
+        floatLead.delete(tbl)
+        if (!ahead) floatFrom.set(p, { tbl, top: v - sb, pages: e.page + (far ? 1 : 0), turn })
+      } else if (!ahead) {
+        if (!ink) zones.push(band)
+        // 뒤 문단은 바깥 위 여백 앞까지다
+        if (!band.nextPage) band.top = top
+      }
+      return r
+    }
+    // 표와 상관없이 첫 줄부터 안 드는 문단은 아래에서 새 쪽으로 옮긴 뒤 가른다
+    if (solo && !explicitBreak && lines.length) {
+      const h0 = lineHeight(lines[0])
+      const over = startV > 0 && startV + h0 + 1 > Math.min(limOwn, limTbl) && (!solo.ink || solo.vo + solo.outT >= h0)
+      const r = over ? undefined : laySolo(startV, zonesBefore, limTbl, notesTbl)
+      if (r) { res = r; paraH = res.paraBottom - startV; lines = segsOf() }
+    }
     const tpOf = (seg: Element): number => num(seg, "textpos")
     const limAt = (i: number): number => {
       if (!refs.length) return lim
       const end = i + 1 < lines.length ? tpOf(lines[i + 1]) : Number.POSITIVE_INFINITY
       // 둘째 줄부터는 그 줄 자신의 각주를 빼고 잰다 — 줄은 들고 각주만 안 들면 줄은 이 쪽, 각주는 다음 쪽(아래)
       const inn = refs.filter(([, at]) => at < (i > 0 ? tpOf(lines[i]) : end))
-      const base = reserve > 0 ? Math.min(pageLimit, bodyH - reserve) : pageLimit
       return Math.min(base, bodyH - footArea(pageNotes + inn.length, pageFoot + inn.reduce((a, [h]) => a + h, 0)))
     }
     // 줄 바닥이 쪽 바닥과 같으면 넘친 것으로 본다(+1) — 저장본에 본문 높이에서 딱 끝나는 줄은 없고, 그런 줄은 다음 쪽 맨 위(한컴 저장본: 68718 + 1300 = 70018 인 줄이 새 쪽 0)
-    const lineBottom = (seg: Element): number => num(seg, "vertpos") + num(seg, "vertsize") + (reserve > 0 ? num(seg, "spacing") : 0) + 1
-    let firstOver = lines.length > 0 && startV > 0 && lineBottom(lines[0]) > (limOwn !== lim ? limOwn : limAt(0))
+    const lineBottom = (seg: Element): number => num(seg, "vertpos") + lineHeight(seg) + (reserve > 0 ? num(seg, "spacing") : 0) + 1
+    let firstOver = lines.length > 0 && startV > 0 && soloIn !== "end" && lineBottom(lines[0]) > (limOwn !== lim ? limOwn : limAt(0))
     // 글머리표 빈 호스트의 줄은 표 아래 — 넘침은 줄이 아니라 표(행 나눔)로 본다
     const BUH = bodyH > 0 && bulletEmptyHost(p, g)
     if (firstOver && BUH) firstOver = false
     let hidden = false
-    if (firstOver && hideFirstEmpty && lines.length === 1 && hidPrev < 2) {
-      const pm = buildPara(p)
-      if (pm.objs.length === 0 && !pm.chars.some(c => c.ch.trim() !== "")) { firstOver = false; hidden = true }
-    }
+    // 앞 쪽에서 넘어온 표·그림이 새 쪽 위를 차지하면 그 아래 빈 줄은 쪽의 첫 줄이 아니라 감추지 않는다
+    // (rhwp synam-001 한컴 저장본: 쪽을 넘은 표가 14956 에서 끝나고 빈 문단 14956, 다음 글 15716)
+    const hides = firstOver && !explicitBreak && hideFirstEmpty && lines.length === 1 && hidPrev < 2 && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "")
+    if (hides && !pendingBand(zones, bodyH)) { firstOver = false; hidden = true }
+    /** 새 쪽에서 시작한 첫 문단: 이 문단이거나 함께 옮긴 '다음 문단과 함께' 앞 문단 */
+    let turnedFirst = p
     /** 줄 단위 쪽 넘김으로 뒤 줄들이 옮겨 간 양(음수) — 0 이면 쪽이 안 나뉘었다 */
     let off = 0
     // 넘치는 첫 줄 번호 — 외톨이줄 보호면 쪽 끝 첫 줄 하나만 남기지 않고(문단째), 다음 쪽에 마지막 줄 하나만 보내지 않는다(한 줄 앞에서)
     let cut = -1
-    if (!explicitBreak && !firstOver && lines.length > 1) {
-      cut = lines.findIndex((seg, i) => i > 0 && lineBottom(seg) > limAt(i) && num(seg, "vertsize") <= bodyH)
-      if (cut > 0 && g?.widowOrphan && lines.length >= 3 && cut === lines.length - 1) cut--
+    if (!explicitBreak && !firstOver && lines.length > 1 && soloIn !== "end") {
+      cut = lines.findIndex((seg, i) => i > 0 && lineBottom(seg) > limAt(i) && lineHeight(seg) <= bodyH)
+      if (cut > 0 && g?.widowOrphan && !soloIn && lines.length >= 3 && cut === lines.length - 1) cut--
     }
     // 외톨이줄 보호로 첫 줄만 남거나, 문단 보호(keepLines)면 쪽에 걸치지 않고 문단째 넘긴다
-    const orphan = (cut === 1 && !!g?.widowOrphan) || (cut > 0 && !!g?.keepLines)
+    const orphan = !soloIn && ((cut === 1 && !!g?.widowOrphan) || (cut > 0 && !!g?.keepLines))
     /** cut 번째 줄부터 다음 쪽 맨 위로 — 그 뒤에도 쪽 바닥을 넘는 줄마다 또 다음 쪽. 뒤 줄들이 옮겨 간 양(음수)을 돌려준다 */
     const splitFrom = (segs: Element[], cut: number): number => {
       let o = 0
       for (let i = cut; i < segs.length; i++) {
         const seg = segs[i]
         let vp = num(seg, "vertpos") + o
-        const vs = num(seg, "vertsize")
-        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) { o -= vp; vp = 0; carryZones(zones, bodyH, areaW === counter.bodyW, nextColumn(false)) }
+        const vs = lineHeight(seg)
+        if (i === cut || (vp > 0 && vp + vs > bodyH && vs <= bodyH)) {
+          carryZones(zones, bodyH, areaW === counter.bodyW, nextColumn(false))
+          if (topBand(zones) + vs > bodyH) carryZones(zones, bodyH, areaW === counter.bodyW)
+          const top = topBand(zones)
+          o += top - vp
+          vp = top
+        }
         seg.setAttribute("vertpos", String(vp))
+      }
+      // 넘어간 줄에 앵커한 개체는 그 줄을 따라간다
+      const late = res!.late, at = late ? segs.filter(seg => tpOf(seg) <= late.index).length - 1 : -1
+      if (late && at >= cut) {
+        const top = num(segs[at], "vertpos") + late.vo, over = !late.tbl && top + late.h > bodyH && late.h <= bodyH
+        zones.push({ top: over ? -1 : top, bottom: over ? -1 : top + late.h, left: -1e9, right: 1e9, flow: "BOTH_SIDES", ...(over ? { carry: late.h, nextPage: true } : {}) })
       }
       return o
     }
     /** 새 쪽 맨 위로 옮긴 문단도 그 쪽 바닥을 넘는 줄부터 다시 쪽을 나눈다 (한컴 저장본: 쪽 나누기 문단에 쪽 크기 그림 둘 → 두 줄 모두 vertpos 0) */
     const splitMoved = (): number => {
       const segs = elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg")
-      const c = segs.findIndex((seg, i) => i > 0 && num(seg, "vertpos") > 0 && lineBottom(seg) > bodyH && num(seg, "vertsize") <= bodyH)
+      const c = segs.findIndex((seg, i) => i > 0 && num(seg, "vertpos") > 0 && lineBottom(seg) > bodyH && lineHeight(seg) <= bodyH)
       return c > 0 ? splitFrom(segs, c) : 0
     }
     // 글 있는 앵커 문단의 어울림 나눔 표도 옆에 글 들 틈이 남으면 빈 앵커 문단(아래)처럼 쪽마다 그 틈을 표가 끝나는 쪽까지 잇는다. 문단 줄을
     // 쪽으로 가르기 전에 잇는다. 종전엔 틈 영역을 한 쪽만 옮겨(표 높이만큼) 셋째 쪽부터 뒤 문단이 온 폭으로 표 위에 그려졌다(60차 리뷰)
-    if (!explicitBreak && !firstOver && !orphan) textAnchorStrip(p, zonesBefore, startV - (g?.spaceBefore ?? 0), limOwn, { n0: pageNotes + fnsOwn.length, s0: pageFoot + ownSum, area: footArea })
+    if (!explicitBreak && !firstOver && !orphan) textAnchorStrip(p, zonesBefore, startV - (g?.spaceBefore ?? 0), limTbl, notesTbl)
     if (cut > 0 && !orphan) off = splitFrom(lines, cut)
-    if (explicitBreak || firstOver || orphan || (bodyH > 0 && startV > 0 && lines.length === 0 && res.paraBottom > bodyH && paraH <= bodyH)) {
+    /** 새 쪽에 d 만큼 옮겨 놓은 문단 r 의 끝. 제 표·그림 아래에서 시작하는 뒤 문단은 위 간격을 더하지 않는다(한컴 저장본: 떠 있는 표 뒤 문단 261곳 모두 첫 줄 = 표 바닥) */
+    const settle = (r: { paraBottom: number; floatFloor: number; textBottom: number }, d = 0): void => {
+      const o = splitMoved(), own = r.floatFloor > 0 && o === 0
+      cursorV = (own ? r.textBottom : r.paraBottom) + d + o
+      if (own) floatFloor = r.floatFloor + d
+    }
+    if (soloIn === "end") cursorV = res.paraBottom + splitMoved()
+    else if (explicitBreak || firstOver || orphan || (bodyH > 0 && startV > 0 && lines.length === 0 && res.paraBottom > bodyH && paraH <= bodyH)) {
       // 다음 쪽으로 옮기는 문단이 옛 자리에서 넣은 제 개체 영역은 버린다 — 새 쪽에서 다시 조판하면 새 자리에 다시 생긴다(남기면 넘어간 개체로 새 쪽 위를 막는다.
       // 한컴 PDF: 쪽 나누기 빈 문단의 어울림 표 55942 가 새 쪽 맨 위, 줄도 0)
-      const own = zones.length > zonesBefore
-      zones.length = zonesBefore
-      const samePage = nextColumn(p.getAttribute("pageBreak") === "1" || !!g?.pageBreakBefore)
-      if (zones.length || own) {
+      const own = zones.length > zonesBefore, onNewPage = p.getAttribute("pageBreak") === "1" || !!g?.pageBreakBefore
+      if (!soloIn) zones.length = zonesBefore
+      // 쪽 나누기 문단은 앞 쪽에서 이어진 표·그림이 끝난 다음 쪽이다
+      const ahead = onNewPage ? pendingBand(zones, bodyH) : undefined
+      if (ahead) { zones.splice(zones.indexOf(ahead), 1); endNotes = pastEnd(endNotes) }
+      const samePage = nextColumn(onNewPage)
+      // 새 쪽에서 이 문단의 표를 가르는 바닥과 각주. 앞 쪽에서 이어진 표·각주의 몫이 먼저다
+      const newPage = (): ReturnType<typeof splitOn> => splitOn(carryNotes + endNotes.n, carryFoot + endNotes.s, bodyH)
+      let [limNew, notesNew] = newPage()
+      // 앞 문단이 '다음 문단과 함께'면 그 문단도 새 쪽으로. 앞 문단을 새 쪽 위에 두고 이 문단을 그 아래로
+      const kept = prevPlaced?.keepWithNext && prevPlaced.startV > prevPlaced.top ? prevPlaced : undefined, under = kept ? kept.top + kept.h + kept.spaceAfter : 0
+      const sb1 = g?.spaceBefore ?? 0, e1 = solo && !soloIn && !zones.length ? floatPlanEnd(solo.tbl, under + soloLead + solo.vo + solo.outT, bodyH, 0, geomMemo(styles), bodyH - limNew) : undefined
+      soloLeft.over = e1?.page === 0 ? notesLeft(inCells, e1.y, bodyH, ownRefs.length, sumOf(ownRefs.map(r => r[0])), footArea) : []
+      if (e1 && (e1.page > 0 || (!solo!.ink && solo!.vo > sb1 + lineHeight(lines[0] ?? null)))) {
+        // 새 쪽에서도 쪽을 넘는 표
+        if (kept) { turnedFirst = kept.p; shiftParaVert(kept.p, kept.top - kept.startV) }
+        res = laySolo(under + sb1, 0, limNew, notesNew, kept ? 0 : onNewPage ? 2 : 1) ?? layAt(under + sb1)
+        settle(res)
+      } else if (zones.length || own || ahead) {
         // 앞 쪽의 어울림 개체는 새 쪽 줄을 좁히지 않는다 — 비우고 새 쪽 상단에서 다시 조판(쪽 바닥을 넘어 옮겨지는 개체만 남긴다)
         carryZones(zones, bodyH, areaW === counter.bodyW, samePage)
-        const lsa = findChildByLocalName(p, "linesegarray")
-        if (lsa) p.removeChild(lsa)
-        const zb = zones.length
-        const sb0 = g?.spaceBefore ?? 0
-        let moveRes = reflowPara(p, doc, styles, areaW, sb0, mode, zones, new Map([...numsBefore].map(([k, v]) => [k, v.slice()])), true, bodyH)! // 번호는 이미 셌다 — 센 직전 상태로 다시
+        let zb = zones.length
+        const sb0 = g?.spaceBefore ?? 0, skip = soloIn ? solo!.tbl : undefined
+        let moveRes = layAt(sb0, skip)
+        const far = noRoomBelow(endNotes.n + fnsOwn.length, endNotes.s + ownSum)
+        // 넘어온 표가 쪽 바닥 가까이에서 끝나 빈 줄이 안 들면 그 쪽에 감춘다
+        // (rhwp synam-001 한컴 2020 PDF 17·18쪽: 표 뒤 빈 문단 둘을 감춰 18쪽은 제목 표부터)
+        hidden = far && hides
+        if (far && !hidden) {
+          zones.length = zb
+          carryZones(zones, bodyH, areaW === counter.bodyW)
+          endNotes = pastEnd(endNotes)
+          ;[limNew, notesNew] = newPage()
+          zb = zones.length
+          moveRes = layAt(sb0, skip)
+        }
         // 옮겨 온 개체 띠에 밀린 첫 줄이면 앵커 표도 그 아래로(위 띠 규칙과 같다)
         const lsaM = findChildByLocalName(p, "linesegarray"), sM = lsaM ? elements(lsaM).find(e => ln(e) === "lineseg") : undefined
         const vM = sM ? num(sM, "vertpos") : sb0
-        if (vM > sb0 && zones.slice(0, zb).some(z => z.left <= -1e8 && z.bottom === vM && z.top < vM) && hasTbFloat(p)) {
-          p.removeChild(lsaM!); zones.length = zb
-          moveRes = reflowPara(p, doc, styles, areaW, vM, mode, zones, new Map([...numsBefore].map(([k, v]) => [k, v.slice()])), true, bodyH)!
+        if (!soloIn && vM > sb0 && zones.slice(0, zb).some(z => z.left <= -1e8 && z.bottom === vM && z.top < vM) && hasTbFloat(p)) {
+          zones.length = zb
+          moveRes = layAt(vM)
         }
-        textAnchorStrip(p, zb, 0, bodyH)
-        cursorV = moveRes.paraBottom + splitMoved()
+        if (soloIn) soloIn = "end"
+        else if (solo) moveRes = laySolo(Math.max(vM, sb0), zb, limNew, notesNew, far ? 2 : 1) ?? moveRes
+        textAnchorStrip(p, zb, 0, limNew, notesNew)
+        if (hidden) cursorV = topBand(zones)
+        else settle(moveRes)
         // 새 쪽 맨 위로 옮긴 글 없는 문단의 어울림 표가 그 쪽보다 길면 그 쪽부터 행 단위로 나눈다
-        if (bodyH > 0 && squareTableOver(p, 0, bodyH)) {
-          const split2 = splitFloatTableRemainder(p, 0, bodyH, bodyH, styles)
+        if (bodyH > 0 && squareTableOver(p, 0, limNew)) {
+          const split2 = floatRemainder(p, 0, limNew, bodyH, styles, false, notesNew)
           // 표 옆에 글 들 틈(1440 이상)이 남으면 뒤 문단은 쪽마다 그 틈에 흐르고, 다음 쪽 띠는 표가 끝나는 자리까지(carry)
           // (한컴 저장본: 폭 48053 어울림 표 옆 틈 2699 에 빈 문단이 첫 쪽 39줄·다음 쪽 36줄, 그 뒤 문단이 표 아래 63216)
           const strip = split2 !== undefined ? stripZone(zones.slice(zb), bodyH, areaW) : undefined
@@ -476,19 +674,13 @@ function reflowBlockFlow(
         // 새 페이지 상단으로 이동 → 프리패스가 vertpos 역행 감지. 문단 위 간격은 새 쪽에서도 남는다(한컴 저장본: 새 쪽 첫 줄 vertpos = prev 1200)
         const top = g?.spaceBefore ?? 0
         shiftParaVert(p, top - startV)
-        cursorV = paraH + top + splitMoved()
+        settle(res, top - startV)
         // 새 쪽으로 옮겨서도 쪽보다 높으면(쪽 나누기 문단의 긴 떠 있는 표) 그 표를 그 쪽부터 나눈다
-        if (bodyH > 0 && (top + paraH > bodyH || squareTableOver(p, top, bodyH))) {
-          const split2 = splitFloatTableRemainder(p, top, bodyH, bodyH, styles)
+        if (bodyH > 0 && (top + paraH > limNew || squareTableOver(p, top, limNew))) {
+          const split2 = floatRemainder(p, top, limNew, bodyH, styles, false, notesNew)
           if (split2 !== undefined) { cursorV = 0; floatFloor = split2; zones.length = 0; splitPage = true }
         }
-        // 앞 문단이 '다음 문단과 함께'면 그 문단도 새 쪽으로 — 앞 문단을 새 쪽 위에 두고 이 문단을 그 아래로
-        if (prevPlaced?.keepWithNext && prevPlaced.startV > prevPlaced.top) {
-          shiftParaVert(prevPlaced.p, prevPlaced.top - prevPlaced.startV)
-          const base = prevPlaced.top + prevPlaced.h + prevPlaced.spaceAfter
-          shiftParaVert(p, base)
-          cursorV += base
-        }
+        if (kept) { turnedFirst = kept.p; shiftParaVert(kept.p, kept.top - kept.startV); shiftParaVert(p, under); cursorV += under; if (floatFloor) floatFloor += under }
       }
     } else {
       cursorV = (res.floatFloor > 0 && off === 0 ? res.textBottom : res.paraBottom) + off
@@ -497,12 +689,7 @@ function reflowBlockFlow(
       // (한컴 저장본: 1쪽에 행 바닥 + outMargin 아래가 본문 높이 안에 드는 22행, 2쪽에 8행 × 1482 + 141 = 다음 문단 vertpos 11997)
       // 표는 문단 위 여백 앞에서 가른다 — 글머리표 빈 호스트 경로와 같다(한컴 저장본: 위 여백 500 문단의 2행 칸 안 나눔 표의 첫 조각
       // 11,058(= 저장 표 높이 12,840 − 앞 행 1,782)은 위 여백 앞에서 재야 쪽 바닥 안에 든다)
-      const split = bodyH > 0 && off === 0 && (res.paraBottom > lim || squareTableOver(p, startV, lim)) ? splitFloatTableRemainder(p, startV - (g?.spaceBefore ?? 0), limOwn, bodyH, styles, false, { n0: pageNotes + fnsOwn.length, s0: pageFoot + ownSum, area: footArea }) : undefined
-      // 오프셋 둔 표가 첫 행부터 안 들어 통째로 다음 쪽 맨 위로 가면(다음 쪽에 다 들 때) 이 쪽은 표 자리부터 띠 — 그 위에 드는 뒤 글은 이 쪽에 남고,
-      // 다음 쪽 글은 그 표 아래에서(한컴 저장본: 오프셋 3022 그림 표 23062 의 빈 앵커 59941 뒤 문단 61941 은 제자리, 그다음은 새 쪽 23628 = 283 + 23062 + 283)
-      const tEl = split !== undefined && splitWhole ? m0Objs(p) : undefined
-      const tVo = tEl ? num(findChildByLocalName(tEl, "pos"), "vertOffset") : 0
-      const tOm = tEl ? findChildByLocalName(tEl, "outMargin") : null
+      const split = bodyH > 0 && off === 0 && !soloIn && (res.paraBottom > limTbl || squareTableOver(p, startV, limTbl)) ? floatRemainder(p, startV - (g?.spaceBefore ?? 0), limTbl, bodyH, styles, false, notesTbl) : undefined
       // 옆에 글 들 틈(1440 이상)이 남은 어울림 표가 이 쪽에서 갈리면 뒤 문단은 새 쪽 맨 위로 옮긴 앵커 문단(위)처럼 쪽마다 그 틈에 흐른다.
       // 셋 이상 쪽에 걸치면 가운데 쪽은 온 높이로 막는다(#319: 넷째 쪽에서 끝나는 표 뒤 문단을 넷째 쪽 표 아래 자리로 잡아, 쪽 나눔은 한 쪽만
       // 넘긴 둘째 쪽 표 위에 겹쳤다. 한컴 저장본: 옆 틈 1806 인 네 쪽 표의 빈 앵커 줄 1440 뒤 빈 문단 4660·6900 이 첫 쪽 표 옆 틈)
@@ -510,11 +697,7 @@ function reflowBlockFlow(
       // 첫 행부터 안 들어 표째 다음 쪽으로 간 표도 같다: 이 쪽은 막지 않고 다음 쪽부터 틈을 잇는다(60차 리뷰: 표 끝 쪽 아래 자리로 잡은 뒤 문단을
       // 쪽 나눔은 옆 자리가 있다고 보고 밀지 않아 둘째·셋째 쪽 표 위에 겹쳤다)
       const strip = split !== undefined && splitMovedLast && areaW === counter.bodyW && !hasTbFloat(p) ? stripZone(zones.slice(zonesBefore), bodyH, areaW) : undefined
-      if (tEl && tVo > 0 && tVo < 2 ** 31 && num(tOm, "top") + measureTableHeight(tEl) + num(tOm, "bottom") <= bodyH) {
-        const tTop = startV - (g?.spaceBefore ?? 0) + tVo
-        zones.push({ top: tTop, bottom: Math.max(bodyH + 1, tTop + 1), left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: split })
-        floatFloor = 0; cursorV = res.textBottom
-      } else if (strip) carryStrip(strip, splitTurnsLast, split!, bodyH, !!tEl)
+      if (strip) carryStrip(strip, splitTurnsLast, split!, bodyH, splitWhole)
       else if (split !== undefined && splitMovedLast) {
         cursorV = 0; floatFloor = split; zones.length = 0; splitPage = true
         // 줄이 표 아래에 있는 호스트(글머리표 빈 문단)는 줄도 마지막 쪽의 표 나머지 아래로
@@ -527,8 +710,8 @@ function reflowBlockFlow(
       }
       // 글 있는 앵커 문단도 옆에 글 들 폭이 없는 어울림 나눔 표가 쪽 바닥을 넘으면 행 단위로 나뉘고, 문단 글은 마지막 쪽의 표 아래로 간다
       // (한컴 저장본: 폭 47903 표가 다음 쪽에서 끝난 뒤 앵커 글 줄이 표 바닥 아래, 다음 문단도 그 아래)
-      else if (bodyH > 0 && off === 0 && squareTableOver(p, startV, lim, true, areaW, g)) {
-        const split3 = splitFloatTableRemainder(p, startV, lim, bodyH, styles, true)
+      else if (bodyH > 0 && off === 0 && squareTableOver(p, startV, limTbl, true, areaW, g)) {
+        const split3 = floatRemainder(p, startV, limTbl, bodyH, styles, true, notesTbl)
         const lsa = findChildByLocalName(p, "linesegarray")
         const own = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
         // 글 줄이 표 위끝(문단 위 + 세로 오프셋 + 바깥 여백 위)보다 위에서 끝나면 글은 제자리, 다음 문단만 마지막 쪽의 표 나머지 아래로
@@ -545,12 +728,11 @@ function reflowBlockFlow(
       }
       // 글 있는 문단의 띠(글 아래 오프셋) 위아래 배치 표가 쪽 바닥을 넘으면 행 단위로 나뉜다 — 문단 글은 제자리(띠 위), 다음 문단은 마지막 쪽의 표 아래
       // (한컴 저장본: 오프셋 2636 표의 앵커 "조직 및 인력" 7100 은 제자리, 다음 문단은 다음 쪽 표 나머지 아래 68152). 넘침은 칸 내용 높이로 본다(묵은 칸 높이는 안 봄)
-      else if (bodyH > 0 && off === 0 && bandTableOver(p, startV - (g?.spaceBefore ?? 0), lim)) {
-        const BU = BUH
-        const split4 = splitFloatTableRemainder(p, startV - (g?.spaceBefore ?? 0), BU ? limOwn : lim, bodyH, styles, true, BU ? { n0: pageNotes + fnsOwn.length, s0: pageFoot + ownSum, area: footArea } : undefined)
+      else if (bodyH > 0 && off === 0 && !soloIn && bandTableOver(p, startV - (g?.spaceBefore ?? 0), limTbl)) {
+        const split4 = floatRemainder(p, startV - (g?.spaceBefore ?? 0), limTbl, bodyH, styles, true, notesTbl)
         if (split4 !== undefined) {
           cursorV = 0; floatFloor = split4; zones.length = 0; splitPage = true
-          const own = BU && splitMovedLast ? elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg") : []
+          const own = BUH && splitMovedLast ? elements(findChildByLocalName(p, "linesegarray") ?? p).filter(e => ln(e) === "lineseg") : []
           if (own.length) {
             const d = split4 - num(own[0], "vertpos")
             for (const sg of own) sg.setAttribute("vertpos", String(num(sg, "vertpos") + d))
@@ -561,13 +743,36 @@ function reflowBlockFlow(
     }
     // 쪽 바닥 아래에 감춘 빈 문단은 높이를 차지하지 않는다 — 커서·아래 간격을 그 문단 앞 그대로 둔다
     // (한컴 저장본: 감춘 빈 문단이 이어지면 56197·56197 처럼 겹치고, 위 간격 800 인 감춘 문단 55899 뒤 위 간격 0 문단은 55099)
-    const keepCursor = hidden && !explicitBreak
+    const keepCursor = hidden && !firstOver
     hidPrev = hidden ? hidPrev + 1 : 0
     prevPlaced = off === 0 && !(explicitBreak || firstOver || orphan) ? { p, startV, top: g?.spaceBefore ?? 0, h: paraH, spaceAfter: res.spaceAfter, keepWithNext: !!g?.keepWithNext } : undefined
     // 새 쪽으로 넘어갔으면 바닥을 되돌리고, 이 문단의 쪽 아래 개체가 있는 쪽이면 그 몫을 남긴다
-    const moved = explicitBreak || firstOver || orphan || off !== 0
+    const moved = explicitBreak || firstOver || orphan || off !== 0 || soloIn === "end"
     pageLimit = reserve > 0 ? bodyH - reserve : moved ? bodyH : Math.min(pageLimit, reserve > 0 ? bodyH - reserve : pageLimit)
-    if (moved && refs.length && cut > 0 && !orphan && !explicitBreak && !firstOver) {
+    // 새 쪽 맨 위를 막은 표 바로 아래에서 시작한 문단
+    if (moved && off === 0 && num(segsOf()[0] ?? null, "vertpos") > 0 && zones.some(z => z.tbl && z.top <= 0 && !z.nextPage && z.bottom === num(segsOf()[0], "vertpos"))) belowSplit.add(p)
+    const onNew = explicitBreak || firstOver || orphan
+    // 위아래 배치 개체를 여럿 쌓은 문단은 줄이 제 개체들에 밀려 바닥을 넘었을 뿐, 앞 개체는 이 쪽에 남는다(rhwp issue8312 order 한컴 2020 PDF: 쪽 높이에 가까운
+    // 표 셋을 쌓은 문단의 첫 표가 앞 문단과 같은 1쪽). 어느 쪽에 놓을지는 그릴 때 정한다(flowStackedFloats)
+    const stackHere = !explicitBreak && startV + lineHeight(lines[0] ?? null) + 1 <= limOwn && buildPara(p).objs.filter(o => !o.inline && o.el.getAttribute("textWrap") === "TOP_AND_BOTTOM").length > 1
+    if (onNew && !stackHere && bodyFlow && areaW === counter.bodyW) turnedParas.add(turnedFirst)
+    if (soloIn) {
+      // 표가 시작한 쪽에는 그 쪽 조각 아래에 놓인 각주, 표가 끝나는 쪽에는 그 쪽 글의 각주와 표 아래에 드는 나머지. 글이 아직 앞 쪽이면 뒤로 미룬다
+      const past = soloIn === "end" ? -1 : off !== 0 ? tpOf(lines[cut]) : Number.POSITIVE_INFINITY
+      const must = ownRefs.filter(r => r[1] >= past).map(r => r[0]), rest = past < Number.POSITIVE_INFINITY ? soloLeft.cells : [...soloLeft.cells, ...soloLeft.after]
+      let at = endNotesOf(must, rest, soloLeft.y, bodyH, footArea)
+      if (soloLeft.far) at = { n: must.length + at.left.length, s: sumOf(must) + sumOf(at.left), left: [] }
+      const prev = onNew ? endNotes : { n: pageNotes, s: pageFoot, left: [] as number[] }
+      if (past < Number.POSITIVE_INFINITY) { pageNotes = at.n; pageFoot = at.s; carryNotes = at.left.length; carryFoot = sumOf(at.left); endNotes = { n: 0, s: 0, left: [] } }
+      else {
+        // 앵커 쪽: 표째 넘어갔으면 이 문단 글의 각주만, 갈렸으면 표 앞 각주와 첫 조각 아래에 든 것
+        const after = notesTbl.after, own = ownRefs.map(r => r[0])
+        const mine = soloLeft.here || soloLeft.after.length ? [...own.slice(0, own.length - after.length), ...[...inCells, ...after].slice(0, soloLeft.here)] : own
+        pageNotes = prev.n + mine.length; pageFoot = prev.s + sumOf(mine)
+        if (onNew) { carryNotes = prev.left.length; carryFoot = sumOf(prev.left) }
+        endNotes = soloLeft.stacked && !onNew ? { n: endNotes.n + at.n, s: endNotes.s + at.s, left: [...endNotes.left, ...at.left] } : at
+      }
+    } else if (moved && refs.length && cut > 0 && !orphan && !explicitBreak && !firstOver) {
       // 쪽에 걸친 문단: 넘어간 줄의 각주만 새 쪽 각주
       // 쪽 끝 줄의 각주가 그 줄과 함께 안 들면(줄만 남았으면) 그 각주도 다음 쪽
       // (한컴 저장본: 각주 900 참조 줄 68915 는 각주 영역 850 + 567 + 900 과 함께 본문 71714 에 안 들지만 그 쪽 끝 줄로 남는다)
@@ -578,16 +783,17 @@ function reflowBlockFlow(
       const from = pushed ? fromKept : tpOf(lines[cut]), mv = refs.filter(([, at]) => at >= from)
       pageNotes = mv.length; pageFoot = mv.reduce((a, [h]) => a + h, 0)
       pageNotes += carryNotes; pageFoot += carryFoot; carryNotes = 0; carryFoot = 0
+    } else if (splitPage) { pageNotes = splitNotesLast.length; pageFoot = sumOf(splitNotesLast); carryNotes = 0; carryFoot = 0
     } else if (moved) {
       // 앞 쪽 각주가 그 쪽 내용 바닥 아래에 다 안 들면 남는 몫은 다음 쪽 각주 영역으로 이어진다(본문이 먼저 — 각주 많은 표가 그 쪽에 다 들고,
       // 한컴 저장본: 칸 안 각주 18개 표 다음 쪽은 본문이 30000 근처에서 끊긴다)
       {
-        const prevBottom = off !== 0 && cut > 0 ? num(lines[cut - 1], "vertpos") + num(lines[cut - 1], "vertsize") : contentBottom
+        const prevBottom = off !== 0 && cut > 0 ? num(lines[cut - 1], "vertpos") + lineHeight(lines[cut - 1]) : contentBottom
         const excess = footArea(pageNotes, pageFoot) - (bodyH - prevBottom)
         if (excess > 0 && pageNotes > 0) { carryNotes += 1; carryFoot += excess }
       }
       pageNotes = fns.length + carryNotes; pageFoot = fnSum + carryFoot; carryNotes = 0; carryFoot = 0
-    } else if (splitPage) { pageNotes = splitNotesLast.n; pageFoot = splitNotesLast.s; carryNotes = 0; carryFoot = 0 } else {
+    } else {
       // 쪽 끝 줄이 제 각주와 함께 안 드는데 문단이 그 쪽에서 끝났으면 그 각주는 다음 쪽 각주 영역으로 넘어간다
       const last = lines[lines.length - 1]
       const lastRefs = last && lines.length > 1 ? refs.filter(([, at]) => at >= tpOf(last)) : []
@@ -596,14 +802,23 @@ function reflowBlockFlow(
         pageNotes += fns.length - lastRefs.length; pageFoot += fnSum - lastSum; carryNotes += lastRefs.length; carryFoot += lastSum
       } else { pageNotes += fns.length; pageFoot += fnSum }
     }
+    if (moved && !soloIn) {
+      pageNotes += endNotes.n; pageFoot += endNotes.s; carryNotes += endNotes.left.length; carryFoot += sumOf(endNotes.left)
+      endNotes = { n: 0, s: 0, left: [] }
+    }
+    if (!soloIn && soloLeft.over.length) {
+      const n = soloLeft.over.length, h = sumOf(soloLeft.over)
+      pageNotes -= n; pageFoot -= h; carryNotes += n; carryFoot += h
+    }
     {
       const lsa2 = findChildByLocalName(p, "linesegarray"), segs2 = lsa2 ? elements(lsa2).filter(e => ln(e) === "lineseg") : [], lastSeg = segs2[segs2.length - 1]
-      const lb = lastSeg ? num(lastSeg, "vertpos") + num(lastSeg, "vertsize") : 0
+      const lb = lastSeg ? num(lastSeg, "vertpos") + lineHeight(lastSeg) : 0
       contentBottom = splitPage ? floatFloor : keepCursor ? contentBottom : Math.max(lb, res.floatFloor > 0 && off === 0 ? floatFloor : 0)
+      lastLine = splitPage || !lastSeg ? [-1, 0] : [num(lastSeg, "vertpos"), num(lastSeg, "horzpos")]
     }
-    splitPage = false
+    below = splitPage; splitPage = false
     if (keepCursor) cursorV = cursorBefore
-    else prevSpaceAfter = res.spaceAfter
+    else prevSpaceAfter = hidden ? 0 : res.spaceAfter
     counter.n++
   }
 }

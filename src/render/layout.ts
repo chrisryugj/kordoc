@@ -65,7 +65,7 @@ export function solveBoundaries(constraints: SpanConstraint[], count: number, to
 }
 
 /** 작은 수부터 꺼내는 이진 힙. 되풀이 훑기를 사건 차례(바퀴, 번호)로 바꾼 두 풀이가 쓴다 */
-function minHeap(): { push: (k: number) => void; pop: () => number; size: () => number } {
+export function minHeap(): { push: (k: number) => void; pop: () => number; size: () => number } {
   const a: number[] = []
   return {
     size: () => a.length,
@@ -156,104 +156,35 @@ export function tableColumnBoundaries(constraints: SpanConstraint[], count: numb
 }
 
 /**
- * 표 행 높이 솔버 — rowSpan=1 셀의 max가 기본, rowSpan>1은 잔여 균등분배.
- * h=1 더미 셀(헤어라인 행 장식)이 섞이므로 열과 달리 max 방식이 안전.
- * grow: 셀 콘텐츠(사진 등)가 설계 높이를 넘으면 초과분만큼 행이 자란다 —
- * 사진대지 실측: 설계 16441 + 사진 22209 → 행 22209, 표 sz 합치 정확 일치.
+ * 표 행 높이. 행의 끝은 그 행에서 끝나는 칸들의 (첫 행 위 + 칸 높이) 가운데 가장 큰 값이다. 칸 높이는 저장 높이와 내용(contentH) 중 큰 값.
+ * 한컴 저장본과 PDF 의 병합 표가 이 규칙대로다:
+ *  - 칸 내용으로 자란 행이 있으면 병합 칸의 끝 행은 그만큼 준다(4행 병합 칸 17749 안의 사진 행이 10419 → 10690, 끝 행은 384 가 아니라 100)
+ *  - 병합 칸이 걸친 행들보다 높으면 모자란 만큼 끝 행이 자란다(rhwp table_scattered_header_rowbreak 한컴 PDF 23쪽: 5행 칸 26620 의 끝 행 6066 → 6548)
+ *  - 한 행 칸이 없는 행은 거기서 끝나는 병합 칸이 정한다(1342000 한컴 2022 PDF 209쪽: 4행 칸 11352 가 끝 행을 886 키운 뒤라 10행 칸 26063 에는 끝 행 몫이 없다)
+ *  - 몫이 없는 행도 minRow 만큼은 선다(para-model minRowHeight)
+ * 쪽을 넘는 표에서 병합 칸이 쓰는 높이는 쪽 계획이 다시 구한다(row-shares).
+ * 행 합이 표 높이(maxTotal, 저장 sz)를 넘으면 마지막 행이 줄어 표 높이에 맞는다(shrinkLast): 마지막 행에서 끝나는 칸의 내용이 줄인 칸에 다 들 때만.
+ * 쪽을 넘는 표의 sz 는 첫 쪽 조각이라 줄이면 내용이 안 든다. 본문 표만이고 칸 안 표는 줄지 않고 넘친다(한컴 PDF: 칸 안 빈 서식 표 뒤 빈 쪽).
+ * 한컴 PDF: 칸 16425 세 행 사진 표(sz 48016)의 마지막 행 15166, 17행 병합 칸이 끝나는 마지막 행 2149 − 488
  */
 export function solveRowHeights(
   cells: { rowAddr: number; rowSpan: number; height: number; contentH?: number }[],
   rowCount: number,
   maxTotal = Number.POSITIVE_INFINITY,
   shrinkLast = false,
+  minRow = 0,
 ): number[] {
-  const h = new Array<number>(rowCount).fill(0)
-  for (const c of cells) {
-    if (c.rowSpan === 1 && c.rowAddr >= 0 && c.rowAddr < rowCount) {
-      h[c.rowAddr] = Math.max(h[c.rowAddr], c.height)
-    }
-  }
-  // 콘텐츠 초과 성장 (rowSpan=1 셀만 — 사진 셀 케이스). 여러 행 칸의 잔여 분배보다 먼저 — 자란 행만큼 잔여가 준다
-  // (한컴 PDF: 4행 병합 칸 17749 안의 사진 행이 10419 → 10690 으로 자라 병합 칸 마지막 행이 100, 먼저 나누면 384)
-  for (const c of cells) {
-    if (c.rowSpan === 1 && c.contentH != null && c.rowAddr >= 0 && c.rowAddr < rowCount) {
-      if (c.contentH > h[c.rowAddr]) h[c.rowAddr] = c.contentH
-    }
-  }
-  // rowSpan>1 셀 — 포함 행 중 미확정(0) 행에 잔여를 준다. 미확정 행이 하나뿐인 칸부터 되풀이해 풀고(엇갈려 병합한 표는 그것만으로
-  // 행 높이가 다 정해진다), 더 못 풀 때만 남은 칸을 문서 순서로 균등 분배한다
-  const spans = cells.filter(c => c.rowSpan > 1).map(c => {
-    const rows: number[] = []
-    for (let r = c.rowAddr; r < Math.min(c.rowAddr + c.rowSpan, rowCount); r++) rows.push(r)
-    return { c, rows }
+  const endsAt: Array<typeof cells> = Array.from({ length: rowCount }, () => [])
+  for (const c of cells) if (c.rowAddr >= 0 && c.rowAddr < rowCount) endsAt[Math.min(c.rowAddr + c.rowSpan, rowCount) - 1].push(c)
+  const y = [0]
+  endsAt.forEach((ends, r) => {
+    let end = y[r] + minRow
+    for (const c of ends) end = Math.max(end, y[c.rowAddr] + Math.max(c.height, c.contentH ?? 0))
+    y.push(end)
   })
-  const done = new Set<number>()
-  const solve = (k: number, evenOnly: boolean): boolean => {
-    const { c, rows } = spans[k]
-    const known = rows.reduce((s, r) => s + h[r], 0)
-    const missing = rows.filter(r => h[r] === 0)
-    if (missing.length === 0) { done.add(k); return false }
-    if (evenOnly && missing.length !== 1) return false
-    // 저장 높이가 표 높이(sz, 첫 쪽 조각)보다 큰 칸은 쪽을 걸친 칸이라 행을 정하지 않는다 — 같은 행에서 끝나는 다른 칸이 정한다
-    // (같은 판 한컴 PDF: 3·4쪽에 걸친 3행 칸 71182 가 셋째 행을 284pt 로 정했는데, 한컴은 그 행과 다음 행을 2행 병합 칸 내용 28646 에 맞춤)
-    if (evenOnly && c.height > maxTotal) return false
-    done.add(k)
-    if (c.height <= known) return false
-    const each = (c.height - known) / missing.length
-    for (const r of missing) h[r] = each
-    return true
-  }
-  // 미확정 행은 위에서부터 — 그 행에서 끝나는 여러 행 칸의 (저장 높이 − 앞 행 합) 중 큰 값(앞 행이 다 정해진 칸만). 문서 순서로 풀면
-  // 위에서 시작한 큰 병합 칸이 아래 행을 먼저 정했다(같은 판 PDF: 13행 칸 22322 가 정한 28행 1953 대신 2행 칸 1666 − 27행 1382 = 284,
-  // 29행은 3행 칸 3866 에 맞춰 2200 — 칸 틀 16.5pt·22.1pt)
-  // 행마다 그 행에서 끝나는 칸만 본다. 행마다 모든 여러 행 칸을 훑으면 행 수 × 칸 수였다
-  const endsAt: Array<typeof spans> = Array.from({ length: rowCount }, () => [])
-  for (const s of spans) if (s.rows.length && s.rows[s.rows.length - 1] >= 0) endsAt[s.rows[s.rows.length - 1]].push(s)
-  for (let r = 0; r < rowCount; r++) {
-    if (h[r] !== 0) continue
-    let need = 0
-    for (const { c, rows } of endsAt[r]) if (rows.slice(0, -1).every(q => h[q] > 0) && c.height <= maxTotal) need = Math.max(need, c.height - rows.slice(0, -1).reduce((t, q) => t + h[q], 0))
-    if (need > 0) h[r] = need
-  }
-  // 미확정 행이 하나뿐인 칸을 문서 차례로 되풀이해 훑으며 푸는 것과 같은 결과를 사건 차례(바퀴, 칸 번호)로 낸다. 행이 정해지면 그 행이 든 칸만
-  // 같은 바퀴의 뒤 번호면 그 바퀴, 아니면 다음 바퀴에 다시 본다. 되풀이 훑기는 아래에서 위로만 풀리는 병합 칸 사슬(2만 행)이 바퀴마다 한 칸이라 7초였다
-  const missingN = spans.map(({ rows }) => rows.reduce((n, r) => n + (h[r] === 0 ? 1 : 0), 0))
-  const spansOf: number[][] = Array.from({ length: rowCount }, () => [])
-  spans.forEach(({ rows }, k) => { for (const r of rows) if (r >= 0) spansOf[r].push(k) })
-  const S = spans.length, events = minHeap()
-  for (let k = 0; k < S; k++) events.push(S + k)
-  while (events.size()) {
-    const key = events.pop(), pass = Math.floor(key / S), k = key - pass * S
-    // 미확정 행이 둘 이상인 칸은 solve 가 그대로 돌아온다
-    if (done.has(k) || missingN[k] > 1) continue
-    const row = spans[k].rows.find(r => h[r] === 0)
-    if (!solve(k, true) || row === undefined || row < 0) continue
-    for (const j of spansOf[row]) { missingN[j]--; events.push((j > k ? pass : pass + 1) * S + j) }
-  }
-  for (let k = 0; k < spans.length; k++) if (!done.has(k)) solve(k, false)
-  // 여러 행 칸의 저장 높이가 (한 행 칸으로 이미 정해진) 그 행들 합보다 크면 모자란 만큼 마지막 행이 자란다 — 끝 행이 위인 칸부터
-  // 채워 겹친 칸이 같은 모자람을 두 번 키우지 않게 하고, 표 높이(maxTotal, 저장 sz)를 넘겨 키우지 않는다(쪽을 넘는 표의 sz 는 첫 쪽 조각).
-  // 한컴 저장 표 sz: 이런 칸이 있는 표 105개 중 78개가 키운 합과 같고, 키우지 않은 합과 같은 표는 없다
-  // (같은 판 PDF: 2행 병합 칸 882 의 두 행이 2 + 782 → 8.75pt)
-  let total = h.reduce((s, x) => s + x, 0)
-  const overSz = total > maxTotal
-  for (const { c, rows } of [...spans].sort((a, b) => a.rows[a.rows.length - 1] - b.rows[b.rows.length - 1] || b.rows[0] - a.rows[0])) {
-    const known = rows.reduce((s, r) => s + h[r], 0)
-    // 행 합이 이미 표 높이를 넘은(쪽을 넘는) 표라도 칸 내용이 넘쳐 키우는 칸은 키운다 — 내용은 쪽 조각과 무관하다
-    // (한컴 PDF: 84행 3쪽 표의 3행 병합 칸 내용 6942 > 저장 5786, 마지막 행 2254 → 3700). 저장 높이가 표 높이(첫 쪽 조각)의 절반 이하인
-    // 칸도 저장 높이로 키운다 — 쪽 조각일 수 없는 칸이다(같은 표의 4행 칸 9448 > 행 합 8547 → 마지막 행 +901, PDF 27.6pt).
-    // 쪽 경계를 걸친 35행 칸 61900(쪽 조각)은 한컴도 남은 모자람을 키우지 않았다
-    const add = Math.min(c.height - known, overSz && ((c.contentH != null && c.contentH >= c.height) || c.height <= maxTotal / 2) ? Number.POSITIVE_INFINITY : maxTotal - total)
-    if (rows.length && add > 0) { h[rows[rows.length - 1]] += add; total += add }
-  }
-  // 칸 저장 높이로 쌓은 행 합이 표 높이(sz)를 넘으면 마지막 행이 줄어 표 높이에 맞는다 — 마지막 행 칸 내용이 줄인 행에 다 들 때만
-  // (쪽을 넘는 표의 sz 는 첫 쪽 조각이라 줄이면 내용이 안 든다). 본문 표만 — 칸 안 표는 줄지 않고 넘친다(같은 판 PDF: 칸 안 빈 서식 표 뒤 빈 쪽). 같은 판 한컴 PDF: 칸 16425 세 행 사진 표(sz 48016)의 마지막 행 15166,
-  // 칸 21090 인 마지막 행(sz 22537 − 앞 행 1764 = 20773, PDF 20749~20773)
-  const last = rowCount - 1, over = total - maxTotal
-  const lastCells = cells.filter(c => c.rowAddr + c.rowSpan - 1 === last)
-  // 마지막 행까지 내려오는 여러 행 칸은 그 칸 내용이 줄인 칸 높이(행 합 − 넘침)에 들면 된다(같은 판 PDF: 17행 "계속" 칸이 걸친 표의 마지막 행 2149 − 488)
-  const spanH = (c: { rowAddr: number; rowSpan: number }) => h.slice(c.rowAddr, c.rowAddr + c.rowSpan).reduce((t, x) => t + x, 0)
-  if (shrinkLast && over > 0 && last >= 0 && lastCells.length && lastCells.every(c => c.contentH != null && c.contentH <= (c.rowSpan === 1 ? h[last] : spanH(c)) - over)) h[last] -= over
+  const h = endsAt.map((_, r) => y[r + 1] - y[r]), over = y[rowCount] - maxTotal
+  const lastCells = endsAt[rowCount - 1] ?? []
+  if (shrinkLast && over > 0 && lastCells.length && lastCells.every(c => c.contentH != null && c.contentH <= y[rowCount] - y[c.rowAddr] - over)) h[rowCount - 1] -= over
   return h
 }
 

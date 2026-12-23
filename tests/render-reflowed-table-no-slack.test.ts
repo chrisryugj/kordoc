@@ -47,9 +47,11 @@ describe("render: 다시 짠 표가 저장 높이대로 본문 바닥을 넘을 
   })
 
   // 나누지 않는 표는 한컴도 가르지 않는다(rhwp issue8471 pushed_none 한컴 2020 PDF 3쪽: 본문 65762 를 넘는 40행 NONE 표 73960 이
-  // 아래 여백까지 한 쪽. 갈라서 끝 다섯 행을 다음 쪽 "N1 끝" 옆에 그렸다)
-  it("나누지 않는 표는 다시 짰어도 아래 여백 안이면 한 쪽에 다 그린다", async () => {
+  // 아래 여백까지 한 쪽. 갈라서 끝 다섯 행을 다음 쪽 "N1 끝" 옆에 그렸다). 쪽 맨 위에서도 본문을 넘으면 통째로 다음 쪽이고 뒤 문단은 앵커 쪽에 남는다
+  // (rhwp none_table_declared_fits 한컴 2020 PDF 1·2쪽)
+  it("다시 짠 나누지 않는 표가 본문을 넘으면 통째로 다음 쪽, 뒤 문단은 앵커 쪽", async () => {
     const svgs = await render(false, "NONE")
-    assert.ok(svgs[0].includes(">R13<"))
+    assert.deepEqual(["R0", "R13", "END"].map(t => svgs.findIndex(svg => svg.includes(`>${t}<`))), [1, 1, 0])
+    assert.equal(svgs.length, 2)
   })
 })

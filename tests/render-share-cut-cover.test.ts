@@ -62,9 +62,10 @@ describe("render: 한컴이 갈라 저장한 한 행 표의 그림 행", () => {
       `<hp:cellSz width="45067" height="36782"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
     const plan = planTableRows(t, collectCells(t), measureTableRowHeights(t), 59310, 6237, 71714, 6237)
     assert.deepEqual(plan[0].map(p => p.page), [0, 1])
-    // 앵커 줄(과 그림)은 다음 조각부터 그린다(이어진 쪽 표 위 6237 + 283), 조각은 그림 + 캡션 + 칸 여백
+    // 빈 앵커 줄은 앞 조각, 그림은 다음 조각 맨 위다(이어진 쪽 표 위 6237 + 283, 칸 위 여백 141). 조각은 그림 + 캡션 + 칸 여백
     assert.equal(plan[0][1].y, 6520)
-    assert.deepEqual([...(plan[0][1].range?.values() ?? [])], [[0, Number.POSITIVE_INFINITY]])
+    assert.deepEqual([...(plan[0][1].range?.values() ?? [])], [[1001, Number.POSITIVE_INFINITY]])
+    assert.deepEqual([plan[0][0].place?.size ?? 0, ...(plan[0][1].place?.values() ?? [])], [0, 6520 + 141])
     assert.equal(plan[0][1].h, 141 + 24791 + 850 + 1000 + 141)
   })
 })

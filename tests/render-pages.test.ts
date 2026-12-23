@@ -91,9 +91,15 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     const { planTableRows } = await import("../src/render/table-pages.js")
     const { collectCells, measureTableRowHeights } = await import("../src/render/para-model.js")
     const show = (t: Element, ty: number) => planTableRows(t, collectCells(t), measureTableRowHeights(t), ty, 0, 7000).map(ps => ps.map(p => [p.page, p.y, p.h]))
-    // 줄 0·1600·…·14400(10줄), 표 위 0, 쪽 7000: 141 + 바닥 ≤ 7000 − 141 인 4줄 → 다음 쪽 6400 부터 4줄 → 12800 부터 2줄
+    // 줄 0·1600·…·14400(10줄), 표 위 0, 조각의 맨 아래 6899(쪽 7000 − 101): 141 + 바닥 ≤ 6899 − 141 인 4줄 → 다음 쪽 6400 부터 4줄 → 12800 부터 2줄
     const ten = Array.from({ length: 10 }, (_, i) => i * 1600)
-    assert.deepEqual(show(tbl("CELL", ten), 0), [[[0, 0, 7000], [1, 0, 7000], [2, 0, 2882]]])
+    // 조각은 끝 줄 바닥 + 칸 여백(5800 + 282)에서 끝나고, 칸 저장 높이가 남아 있으면 맨 아래까지 내려간다
+    assert.deepEqual(show(tbl("CELL", ten), 0), [[[0, 0, 6082], [1, 0, 6082], [2, 0, 2882]]])
+    assert.deepEqual(show(tbl("CELL", ten, 15682), 0), [[[0, 0, 6899], [1, 0, 6899], [2, 0, 2882]]])
+    // 칸 높이 고정(noAdjust) 표는 2 만 비운다
+    const fixed = tbl("CELL", ten, 15682)
+    fixed.setAttribute("noAdjust", "1")
+    assert.deepEqual(show(fixed, 0), [[[0, 0, 6998], [1, 0, 6998], [2, 0, 2882]]])
     // 행 단위(TABLE) 표는 가르지 않는다(쪽 맨 위 행은 넘치게 둔다)
     assert.deepEqual(show(tbl("TABLE", ten), 0), [[[0, 0, 15682]]])
     // 행 단위 표는 행 바닥 + 표 바깥 아래 여백이 쪽 바닥을 넘으면 그 행부터 다음 쪽(행 바닥만 들어도) — 칸 안 나눔 표는 이 판정을 쓰지 않는다
@@ -102,19 +108,21 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     assert.deepEqual(show(rowsT("TABLE"), 900), [[[0, 900, 3000]], [[1, 0, 3000]], [[1, 3000, 3000]]]) // 3900 + 3000 = 6900 ≤ 7000 이지만 + 141 > 7000
     assert.deepEqual(show(rowsT("TABLE"), 800), [[[0, 800, 3000]], [[0, 3800, 3000]], [[1, 0, 3000]]]) // 3800 + 3000 + 141 = 6941 ≤ 7000
     // 저장본이 3줄 뒤 0 으로 되돌아가면(한컴이 거기서 갈랐다) 그 자리에서 가른다 — 칸 높이는 갈린 행 전체(한컴 저장 cellSz), 2번째 조각은 3줄 + 칸 여백
-    assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000), 2000), [[[0, 2000, 5000], [1, 0, 4482]]])
+    assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000), 2000), [[[0, 2000, 4899], [1, 0, 4482]]])
     // 저장 나눔 뒤 마지막 부분이 쪽을 넘게 이어지면(캐시 없이 다시 짠 칸 문단이 뒤에 붙은 칸) 그 부분도 다시 짠 문단 줄 경계에서 다음 쪽으로 잇는다 —
-    // 둘째 부분 7줄: 쪽 6718 안 4줄, 남은 3줄 + 칸 여백이 셋째 쪽(종전: 둘째 쪽 한 조각 10882 로 쪽 밖까지 그렸다)
+    // 둘째 부분 7줄: 6899 − 282 안 4줄, 남은 3줄 + 칸 여백이 셋째 쪽(종전: 둘째 쪽 한 조각 10882 로 쪽 밖까지 그렸다)
     const { reflowedParas } = await import("../src/render/para-model.js")
     const tail = tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 8000)
     const subT = tail.getElementsByTagName("hp:subList")[0]
     const p2 = createXmlParser().parseFromString(`<hp:p xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:run><hp:t>나</hp:t></hp:run><hp:linesegarray>${[4800, 6400, 8000, 9600].map(v => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/>`).join("")}</hp:linesegarray></hp:p>`, "text/xml").documentElement
     subT.appendChild(p2 as never)
-    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 10882]]]) // 저장 줄만이면 한컴이 그 쪽에 둔 자리 — 가르지 않는다
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 4899], [1, 0, 10882]]]) // 저장 줄만이면 한컴이 그 쪽에 둔 자리다. 가르지 않는다
     reflowedParas.add(p2 as unknown as Element)
-    assert.deepEqual(show(tail, 2000), [[[0, 2000, 5000], [1, 0, 7000], [2, 0, 4482]]])
-    // 칸 글은 다 들어가고 행 높이만 넘치면 행은 이 쪽 바닥까지
-    assert.deepEqual(show(tbl("CELL", [0], 9000), 3000), [[[0, 3000, 4000]]])
+    assert.deepEqual(show(tail, 2000), [[[0, 2000, 4899], [1, 0, 6899], [2, 0, 4482]]])
+    // 칸 글은 다 들어가고 행 높이만 넘치면 행은 이 쪽 맨 아래까지, 남은 높이가 1282 이상이면 다음 쪽 맨 위 빈 조각으로
+    assert.deepEqual(show(tbl("CELL", [0], 9000), 3000), [[[0, 3000, 3899], [1, 0, 5101]]])
+    assert.deepEqual(show(tbl("CELL", [0], 3899 + 1282), 3000), [[[0, 3000, 3899], [1, 0, 1282]]])
+    assert.deepEqual(show(tbl("CELL", [0], 3899 + 1281), 3000), [[[0, 3000, 3899]]])
     // 이어진 쪽은 본문 위 + 표 바깥 위 여백(283)에서 다시 시작한다
     const om = tbl("CELL", ten); om.insertBefore(createXmlParser().parseFromString(`<hp:outMargin xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" left="0" right="0" top="283" bottom="0"/>`, "text/xml").documentElement as never, om.firstChild)
     assert.deepEqual(show(om, 0)[0].map(p => p[1]), [0, 283, 283])
@@ -128,16 +136,17 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     const bandT = createXmlParser().parseFromString(`<hp:tbl xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="5282"/><hp:tr><hp:tc><hp:subList><hp:p><hp:run>${band}<hp:t/></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="5282"/><hp:cellMargin left="0" right="0" top="141" bottom="141"/></hp:tc></hp:tr></hp:tbl>`, "text/xml").documentElement as unknown as Element
     assert.deepEqual(planTableRows(bandT, collectCells(bandT), measureTableRowHeights(bandT), 1000, 0, 7000).map(ps => ps.map(p => [p.page, p.y, p.h])), [[[0, 1000, 5282]]])
     // 갈린 칸 부분의 첫 줄이 그 줄에 앵커한 쪽을 넘는 표의 끝 쪽 기준이면(표 아래로 밀린 줄) 표는 부분 시작 쪽 맨 위, 줄은 표가 끝나는 쪽
-    const leadT = tbl("CELL", [0, 1600, 3200, 4800, 0, 1600])
+    const leadT = tbl("CELL", [0, 1600, 3200, 4800, 2000, 3600])
     const firstOfPart1 = Array.from(leadT.getElementsByTagName("hp:lineseg") as unknown as Element[])[4]
     const fake = leadT.getElementsByTagName("hp:p")[0] as unknown as Element
-    const lp = planTableRows(leadT, collectCells(leadT), measureTableRowHeights(leadT), 0, 0, 7000, 0, (seg) => seg === firstOfPart1 ? { pages: 2, endY: 141, el: fake } : undefined)[0]
-    assert.deepEqual(lp.map(p => p.page), [0, 1, 2, 3])
+    const lp = planTableRows(leadT, collectCells(leadT), measureTableRowHeights(leadT), 0, 0, 7000, 0, (seg) => seg === firstOfPart1 ? { pages: 2, endY: 2141, ends: [6500, 6700, 2141], el: fake } : undefined)[0]
+    // 표만 있는 쪽의 칸 틀은 표 조각이 끝나는 자리 + 칸 아래 여백까지다
+    assert.deepEqual(lp.map(p => [p.page, p.h]), [[0, 6082], [1, 6641], [2, 6841], [3, 4882]])
     assert.deepEqual([...(lp[1].place ?? new Map())], [[fake, 141]])
     // 갈린 칸 안의 표(nested)는 남는 행 높이를 다음 쪽 맨 위에 잇고, 아래 여백(slack)으로 넘치지 않는다
     const nestedPlan = (t: Element, ty: number, h: number, slack = 0) => planTableRows(t, collectCells(t), measureTableRowHeights(t), ty, 0, h, slack, undefined, true).map(ps => ps.map(p => [p.page, p.y, p.h]))
-    assert.deepEqual(nestedPlan(tbl("CELL", [0], 9000), 3000, 7000), [[[0, 3000, 4000], [1, 0, 5000]]])
-    assert.deepEqual(nestedPlan(tbl("CELL", ten), 0, 15000, 1000), [[[0, 0, 15000], [1, 0, 1282]]]) // 마지막 줄(14400~15400)만 다음 쪽
+    assert.deepEqual(nestedPlan(tbl("CELL", [0], 9000), 3000, 7000), [[[0, 3000, 3899], [1, 0, 5101]]])
+    assert.deepEqual(nestedPlan(tbl("CELL", ten), 0, 15000, 1000), [[[0, 0, 14082], [1, 0, 1282]]]) // 마지막 줄(14400~15400)만 다음 쪽
     // 표 전체가 아래 여백(slack) 안에서 끝나면 가르지 않는다 — 쪽보다 조금 큰 서식 표 하나짜리 문서
     const plan = planTableRows(tbl("CELL", ten), collectCells(tbl("CELL", ten)), measureTableRowHeights(tbl("CELL", ten)), 0, 0, 15000, 1000)
     assert.deepEqual(plan.map(ps => ps.map(p => [p.page, p.y, p.h])), [[[0, 0, 15682]]])
@@ -154,16 +163,16 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     // 0·1600·3200 다음 0 은 앞 줄 끝 4800 에 이어 4800·6400·8000 → 내용 9000 + 칸 여백 282
     assert.equal(measureTableRowHeights(tbl("CELL", [0, 1600, 3200, 0, 1600, 3200], 1000))[0], 9282)
     // 갈린 뒤 부분의 원점은 저장 좌표 0 — 다음 쪽 첫 줄 vertpos 1000(앞 간격)을 살려 조각 높이 = 1000 + 2줄 + 칸 여백
-    assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 1000, 2600], 8000), 2000), [[[0, 2000, 5000], [1, 0, 3882]]])
-    // 첫 쪽 조각 높이는 저장된 표 sz 높이(한컴이 첫 쪽 높이를 담는다), 가운데 쪽은 다음 쪽 첫 줄 위까지 + 칸 여백, 마지막 쪽은 내용 + 칸 여백
+    assert.deepEqual(show(tbl("CELL", [0, 1600, 3200, 1000, 2600], 8000), 2000), [[[0, 2000, 4899], [1, 0, 3882]]])
+    // 첫 쪽 조각 높이는 저장된 표 sz 높이(한컴이 첫 쪽 높이를 담는다), 저장 높이를 다 쓴 뒤 쪽은 끝 줄 바닥 + 칸 여백
     const three = tbl("CELL", [0, 1600, 1000, 1600, 1000], 3500)
-    assert.deepEqual(planTableRows(three, collectCells(three), measureTableRowHeights(three), 0, 0, 6000).map(ps => ps.map(p => [p.page, p.y, p.h])), [[[0, 0, 3500], [1, 0, 3482], [2, 0, 2282]]])
-    // 칸 글은 다 들어가도 떠 있는 그림 칸이 남은 높이보다 크면 행째 다음 쪽(가를 수 없는 그림) — 그림 없으면 이 쪽 바닥에서 갈라 남는 1500 은 다음 쪽 맨 위
+    assert.deepEqual(planTableRows(three, collectCells(three), measureTableRowHeights(three), 0, 0, 6000).map(ps => ps.map(p => [p.page, p.y, p.h])), [[[0, 0, 3500], [1, 0, 2882], [2, 0, 2282]]])
+    // 칸 글은 다 들어가도 떠 있는 그림 칸이 남은 높이보다 크면 행째 다음 쪽(가를 수 없는 그림). 그림 없으면 이 쪽 맨 아래(5899)에서 갈라 남는 1601 은 다음 쪽 맨 위
     const twoRows = (pic: boolean) => createXmlParser().parseFromString(`<hp:tbl xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" pageBreak="CELL" rowCnt="2" colCnt="1"><hp:sz width="10000" height="7500"/>` +
       [3000, 4500].map((h, r) => `<hp:tr><hp:tc><hp:subList><hp:p><hp:run>${pic && r === 1 ? `<hp:pic><hp:sz width="5000" height="4000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>` : ""}<hp:t>가</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="${h}"/><hp:cellMargin left="0" right="0" top="141" bottom="141"/></hp:tc></hp:tr>`).join("") + `</hp:tbl>`, "text/xml").documentElement as unknown as Element
     const plan2 = (pic: boolean) => { const t = twoRows(pic); return planTableRows(t, collectCells(t), measureTableRowHeights(t), 0, 0, 6000).map(ps => ps.map(p => [p.page, p.y, p.h])) }
     assert.deepEqual(plan2(true)[1], [[1, 0, 4500]])
-    assert.deepEqual(plan2(false)[1], [[0, 3000, 3000], [1, 0, 1500]])
+    assert.deepEqual(plan2(false)[1], [[0, 3000, 2899], [1, 0, 1601]])
   })
 
   it("한컴이 갈라 저장한 세로 가운데 칸은 조각마다 그 조각 내용을 조각 안에서 가운데 맞추고, 쪽 첫 줄 저장 vertpos 를 살린다", async () => {
@@ -176,8 +185,9 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
         .replace(/(<hp:t>가나다<\/hp:t><\/hp:run>)/, `$1<hp:linesegarray>${segs}</hp:linesegarray>`)
       const k = sec.indexOf("가나다"), j = sec.lastIndexOf("<hp:subList", k)
       sec = sec.slice(0, j) + sec.slice(j).replace(/vertAlign="\w+"/, `vertAlign="${va}"`)
-      sec = sec.replace(/(<hp:t>가나다<\/hp:t>[\s\S]*?<hp:cellSz width="\d+" height=")\d+/, "$1200000")
-        .replace(/(<hp:tbl\b[\s\S]*?<hp:sz width="\d+" widthRelTo="\w+" height=")\d+/, "$150000") // 한컴은 갈라 저장한 표 sz 에 첫 쪽 높이를 담는다
+      // 칸 저장 높이 62000 은 첫 쪽 조각이 거의 다 써서(남는 1039 는 끝 조각 내용보다 작다) 끝 조각은 내용 높이다
+      sec = sec.replace(/(<hp:t>가나다<\/hp:t>[\s\S]*?<hp:cellSz width="\d+" height=")\d+/, "$162000")
+        .replace(/(<hp:tbl\b[\s\S]*?<hp:sz width="\d+" widthRelTo="\w+" height=")\d+/, "$150000")
       zip.file(secName, sec)
       const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
       const ys = (n: number) => [...r.pageSvgs.get(n)!.matchAll(/<text x="[-\d.]+" y="([-\d.]+)"[^>]*>([^<]+)</g)].map(m => [m[2], Number(m[1])] as const)
@@ -196,9 +206,9 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     assert.ok(Math.abs(da(mid) - da(top)) < 0.05, `마지막 조각 ${da(mid)} vs ${da(top)}`)
   })
 
-  it("세 쪽에 갈라 저장한 세로 가운데 칸의 가운데 조각은 다시 맞추지 않고 저장 vertpos 자리에 그린다", async () => {
-    // 한컴 PDF(같은 판이 저장·인쇄): 둘째 쪽부터 칸 글이 저장 자리 — 조각 끝 줄 간격만큼 비는 몫을 가운데로 나누면 3pt 내려온다
-    const build = async (va: string) => {
+  it("세 쪽에 갈라 저장한 세로 가운데 칸은 가운데 조각도 제 틀 안에서 맞춘다", async () => {
+    // 한컴 PDF(칸 나눔 표가 쪽을 넘는 633개 문서): 남는 높이가 큰 가운데 조각 161개가 모두 가운데 정렬. 저장 높이를 다 쓴 조각은 틀이 글에 맞게 끝나 그대로다
+    const build = async (va: string, height = 200000) => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("| 머리 |\n|---|\n| 가나다라마 |"))
       const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
       let sec = await zip.file(secName)!.async("string")
@@ -207,7 +217,7 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
         .replace(/(<hp:t>가나다라마<\/hp:t><\/hp:run>)/, `$1<hp:linesegarray>${segs}</hp:linesegarray>`)
       const k = sec.indexOf("가나다라마"), j = sec.lastIndexOf("<hp:subList", k)
       sec = sec.slice(0, j) + sec.slice(j).replace(/vertAlign="\w+"/, `vertAlign="${va}"`)
-      sec = sec.replace(/(<hp:t>가나다라마<\/hp:t>[\s\S]*?<hp:cellSz width="\d+" height=")\d+/, "$1200000")
+      sec = sec.replace(/(<hp:t>가나다라마<\/hp:t>[\s\S]*?<hp:cellSz width="\d+" height=")\d+/, `$1${height}`)
         .replace(/(<hp:tbl\b[\s\S]*?<hp:sz width="\d+" widthRelTo="\w+" height=")\d+/, "$150000")
       zip.file(secName, sec)
       const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })), { reflow: true })
@@ -217,7 +227,11 @@ describe("render: 쪽을 넘는 표 행 조각 (planTableRows)", () => {
     const top = await build("TOP"), mid = await build("CENTER")
     assert.equal(top.pages, 3)
     assert.ok(mid.ga - top.ga > 1, `첫 조각은 가운데 ${mid.ga} vs ${top.ga}`)
-    assert.ok(Math.abs(mid.da - top.da) < 0.05 && Math.abs(mid.ra - top.ra) < 0.05, `가운데 조각 ${mid.da}·${mid.ra} vs ${top.da}·${top.ra}`)
+    // 본문 65762 에서 표 바깥 아래 여백 1600 과 101 을 뺀 틀에 글 바닥 41000 과 칸 위아래 여백 282: 남는 22779 의 절반
+    const shift = (a: number, b: number) => Math.round((a - b) * 10) / 10
+    assert.deepEqual([shift(mid.da, top.da), shift(mid.ra, top.ra)], [113.9, 113.9])
+    const [topLow, midLow] = [await build("TOP", 1000), await build("CENTER", 1000)]
+    assert.deepEqual([shift(midLow.da, topLow.da), shift(midLow.ra, topLow.ra)], [0, 0])
   })
 })
 
@@ -299,8 +313,8 @@ describe("render: 갈린 칸 안의 쪽을 넘는 표", () => {
     const render = async (afterV: number) => {
       // 안쪽 표 6행 × 30000 — 쪽 셋에 걸친다(셋째 쪽 표 끝 < 쪽 위 + 60000)
       const inner = tbl(Array.from({ length: 6 }, (_, i) => cell(para(`<hp:t>행${i}</hp:t>`, 0), 40000, 30000, i)), 40000, 180000)
-      // 바깥 1칸 틀: 앵커 줄(5000)·채움 줄(78000) 뒤 칸 글이 한컴이 가른 다음 부분(vertpos 가 되돌아감)
-      const frame = tbl([cell(para(`${inner}<hp:t>앵커</hp:t>`, 5000) + para("<hp:t>채움</hp:t>", 78000) + para("<hp:t>뒤글</hp:t>", afterV), 42000, 1000)], 42000, 1000)
+      // 바깥 1칸 틀: 앵커 줄(5000)·채움 줄(60000) 뒤 칸 글이 한컴이 가른 다음 부분(vertpos 가 되돌아감)
+      const frame = tbl([cell(para(`${inner}<hp:t>앵커</hp:t>`, 5000) + para("<hp:t>채움</hp:t>", 60000) + para("<hp:t>뒤글</hp:t>", afterV), 42000, 1000)], 42000, 1000)
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
       const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
       zip.file(secName, (await zip.file(secName)!.async("string")).replace(/<hp:t>본문<\/hp:t><\/hp:run>/, `<hp:t>본문</hp:t>${frame}</hp:run>${seg(0)}`))
@@ -308,9 +322,9 @@ describe("render: 갈린 칸 안의 쪽을 넘는 표", () => {
       const pageOf = (t: string) => [...r.pageSvgs].filter(([, svg]) => svg.includes(`>${t}<`)).map(([n]) => n)
       return { rows: Array.from({ length: 6 }, (_, i) => pageOf(`행${i}`)[0]), after: pageOf("뒤글") }
     }
-    const below = await render(72000)
+    const below = await render(58000)
     assert.deepEqual(below.rows, [1, 1, 2, 2, 2, 3]) // 행4 글은 2쪽 바닥에 들고 남는 행 높이가 3쪽 맨 위로 이어진다
-    assert.deepEqual(below.after, [3]) // 표 끝(60000) 아래에 저장 — 표가 끝나는 쪽
+    assert.deepEqual(below.after, [3]) // 표 끝(54722) 아래에 저장: 표가 끝나는 쪽
     assert.deepEqual((await render(2000)).after, [4]) // 표 끝보다 위 — 그다음 쪽
   })
 })

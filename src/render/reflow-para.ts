@@ -3,7 +3,7 @@
  * 감싸기 구역(`WrapZone`)을 피한 줄 배치(`reflowPara`), 그리기 개체 글 높이. XML 도우미 ln·elements·num 도 여기 둔다
  */
 
-import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
+import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatLead, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
 import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
@@ -68,10 +68,12 @@ function staleTableSz(tbl: Element): boolean {
   return rows.size > 0 && sum + 1000 < num(findChildByLocalName(tbl, "sz"), "height")
 }
 
+/** 둘째 줄 이후 앵커 줄에서 vo 만큼 내려 놓은 위아래 배치 개체. h 는 바깥 여백·캡션까지 높이 */
+export interface LateFloat { index: number; vo: number; h: number; tbl: boolean }
 /** 어울림(SQUARE·TIGHT·THROUGH) 개체가 글 흐름에서 차지하는 영역 — 그 흐름(본문·칸) 좌표 */
 /** paper: 용지 기준 개체의 띠 — 자리가 용지에 고정이라 앵커 줄을 따라 내려가지 않는다 */
 /** fullPages: 쪽 바닥을 넘어 다음 쪽으로 옮길 때 carry 높이 앞에 온 쪽으로 막는 쪽 수(셋 이상 쪽에 걸친 나눔 표의 가운데 쪽) */
-export interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean; paper?: boolean; fullPages?: number }
+export interface WrapZone { top: number; bottom: number; left: number; right: number; flow: string; anchor?: number; carry?: number; nextPage?: boolean; paper?: boolean; fullPages?: number; tbl?: boolean }
 
 /** 줄 pitch(다음 줄 vertpos 증분, HWPUNIT) — lineSpacing type별 */
 function pitchFor(height: number, geom: RenderParaGeom): number {
@@ -104,7 +106,9 @@ export function reflowPara(
   bodyFlow = true,
   /** 쪽 본문 높이(본문 흐름일 때) — 쪽 바닥을 넘는 어울림 개체는 통째로 다음 쪽 위로 */
   pageH = 0,
-): { paraBottom: number; floatFloor: number; textBottom: number; spaceAfter: number } | null {
+  /** 자리를 따로 정한 떠 있는 표. 없는 것으로 보고 줄을 짠다(쪽을 넘는 표는 띠로 막는다) */
+  skip?: Element,
+): { paraBottom: number; floatFloor: number; textBottom: number; spaceAfter: number; late?: LateFloat } | null {
   const m = buildPara(p)
   const geom = styles.paraGeom.get(m.paraPrId ?? "") ?? DEFAULT_PARA_GEOM
   // 문단 번호는 조판 캐시가 있는 문단도 센다(뒤 문단 번호가 밀리지 않게)
@@ -272,6 +276,8 @@ export function reflowPara(
   const stackParts: Array<{ tbl: boolean; vo: number; h: number; overlap: boolean }> = []
   /** 앵커 글자가 첫 줄 뒤에 있는 위아래 배치 개체(앵커 칸 위치·높이) — 그 앵커 줄 앞에 낀다 */
   const lineFloats: Array<{ index: number; h: number; overlap: boolean }> = []
+  /** 둘째 줄 이후에 앵커해 그 줄보다 아래로 내려 놓은 위아래 배치 개체. 자리는 문단 위가 아니라 앵커 줄 위에서 구한다 */
+  let late: LateFloat | undefined
   let objBottom = startV
   // 글자처럼 취급하는 글상자는 안 글이 sz 보다 길면 그 글 높이만큼 자란다(한컴 저장본: sz 1249 인 조건 상자 줄 높이 = 안 글 바닥 7629 + 안 여백 425×2)
   // 표 sz 가 칸 저장 높이로 쌓은 행 합보다 크게 남았으면(칸 내용을 지운 편집본) 한컴은 행 합으로 다시 짠다(같은 판 PDF: 칸 282 세 칸 표의 sz 11565 가 한 줄 높이)
@@ -288,8 +294,21 @@ export function reflowPara(
   // 글머리표 문단인 빈 호스트에 위아래 배치 표만 있으면 줄도 표 아래로 간다(한컴 저장본: 그런 문단 5개 모두 줄이 표 아래, 글머리표 없는 빈 호스트 345개 중 줄 위 306)
   const spacesText = bodyFlow && (spacesOnly || !!OVP || bulletEmptyHost(p, geom))
   const textish = m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "") || m.objs.some(o => o.inline) || spacesText
+  const nTopBottom = m.objs.filter(o => !o.inline && o.el.getAttribute("textWrap") === "TOP_AND_BOTTOM").length
+  /** 앵커 글자가 첫 줄 뒤에 있는가 */
+  const startsBelowFirst = (index: number): boolean => {
+    if (!m.chars.slice(0, index).some(c => c.ch !== "" && c.ch.trim() !== "")) return false
+    const next = simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, latinBreak: geom.latinBreak, rightTabs }).starts[1]
+    return next !== undefined && next < realIdx.length && realIdx[next] <= index
+  }
+  /** 쪽 바닥을 넘는 그림·글상자를 다음 쪽 맨 위로. 앞에서 넘어간 개체가 있으면 그 아래로 쌓인다 */
+  const toNextPage = (h: number): void => {
+    const ahead = zones.find(z => z.left === -1e9 && z.carry !== undefined && !z.paper && (z.nextPage || z.bottom > pageH))
+    if (ahead) ahead.carry! += h
+    else zones.push({ top: -1, bottom: -1, left: -1e9, right: 1e9, flow: "BOTH_SIDES", carry: h, nextPage: true })
+  }
   for (const o of m.objs) {
-    if (o.inline) continue
+    if (o.inline || o.el === skip) continue
     const pos = findChildByLocalName(o.el, "pos")
     const om = findChildByLocalName(o.el, "outMargin")
     const outT = num(om, "top"), outB = num(om, "bottom")
@@ -344,6 +363,11 @@ export function reflowPara(
         // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓이지 않고 제 오프셋 자리라(위로 올린 오프셋도 그대로) 앵커 줄은 그 바닥들 가운데 가장 아래 밑이다
         // (rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 표 B(−2000 + 6566)·C(0 + 3166) 뒤 제목 줄이 4566. 높이 합 9732 아래에 두었다)
         const free = pos?.getAttribute("flowWithText") === "0"
+        // 쪽 바닥을 넘는 그림·글상자는 통째로 다음 쪽 맨 위로 가고(세로 오프셋은 버린다) 이 쪽에는 자리를 남기지 않는다. 앵커 글과 뒤 문단은 이 쪽에
+        // 드는 만큼 이어진다(그리기 svg-section 과 같은 규칙. 한컴 2024 PDF picture_top_and_bottom: 그림 2067 + 오프셋 16595 는 2쪽 위, 뒤 글 열 줄은 1쪽)
+        const placeH = outT + effH + outB, areaY = startV - (geom.spaceBefore ?? 0)
+        if (!free && voSigned + outT >= height && nTopBottom === 1 && startsBelowFirst(o.index)) { late = { index: o.index, vo: voSigned, h: placeH, tbl: o.tag === "tbl" }; continue }
+        if (o.tag !== "tbl" && !free && pageH > 0 && areaY > 0 && placeH <= pageH && areaY + voSigned + placeH > pageH) { toNextPage(placeH); continue }
         if (free && voRaw <= 0 && textish) { lineFloats.push({ index: o.index, h: Math.max(0, voRaw + outT + effTB + outB), overlap: true }); continue }
         if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
@@ -434,22 +458,33 @@ export function reflowPara(
   /** 줄 i 가 양쪽에 걸친 어울림 개체 사이에 남긴 조각들(왼쪽부터) — 둘 이상일 때만 */
   const lineParts: Array<Array<[number, number]> | undefined> = []
   const collisionHeights: number[] = []
+  /** 옆에 글 들 틈(SIDE_GAP_MIN)이 없는 영역에 닿아 그 아래로 내려간 줄 [번호, 줄 위]. 첫 줄은 위에서 정했다(textStartV) */
+  const lineFloors: Array<[number, number]> = []
   const boxAt = (i: number): [number, number] | undefined => {
     if (!zones.length) return undefined
     if (i in lineBox) return lineBox[i]
     // 앞 줄의 글자처럼 놓은 개체가 줄을 키웠으면 이 줄은 그만큼 아래다(rhwp issue8282 tac_picture_square_* 한컴 2020 PDF: 그림 4447 줄 뒤 둘째 줄 5047.
     // 줄 간격씩만 세어 용지 기준 어울림 그림 바닥 4749 위로 보고 둘째·셋째 줄까지 좁혔다). 키운 줄만 훑는다(collisionHeights 는 그런 줄에만 든다)
-    let y0 = textStartV + i * pitch
-    for (const j in collisionHeights) if (+j < i) y0 += Math.max(0, collisionHeights[+j] - height)
-    const y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
-    let free: Array<[number, number]> = [[marginL, marginL + avail]], hit = false, flow = "BOTH_SIDES"
-    for (const z of zones) {
-      if (!(y1 > z.top && y0 < z.bottom)) continue
-      hit = true; flow = z.flow
-      free = free.flatMap(([a, b]): Array<[number, number]> => {
-        const parts: Array<[number, number]> = z.right <= a || z.left >= b ? [[a, b]] : [[a, Math.max(a, z.left)], [Math.min(b, z.right), b]]
-        return parts.filter(([c, d]) => d - c > 0)
-      })
+    const [from, base] = lineFloors.filter(f => f[0] < i).pop() ?? [0, textStartV]
+    let y0 = base + (i - from) * pitch
+    for (const j in collisionHeights) if (+j < i && +j >= from) y0 += Math.max(0, collisionHeights[+j] - height)
+    let free: Array<[number, number]> = [], hit = false, flow = "BOTH_SIDES"
+    for (let guard = 0; guard < 8; guard++) {
+      const y1 = y0 + Math.max(height, collisionHeights[i] ?? 0)
+      let bottom = 0
+      free = [[marginL, marginL + avail]]; hit = false; flow = "BOTH_SIDES"
+      for (const z of zones) {
+        if (!(y1 > z.top && y0 < z.bottom)) continue
+        hit = true; flow = z.flow; bottom = Math.max(bottom, z.bottom)
+        free = free.flatMap(([a, b]): Array<[number, number]> => {
+          const parts: Array<[number, number]> = z.right <= a || z.left >= b ? [[a, b]] : [[a, Math.max(a, z.left)], [Math.min(b, z.right), b]]
+          return parts.filter(([c, d]) => d - c > 0)
+        })
+      }
+      if (i === 0 || !hit || free.some(([a, b]) => b - a >= Math.min(SIDE_GAP_MIN, avail))) break
+      y0 = bottom
+      if (lineFloors[lineFloors.length - 1]?.[0] === i) lineFloors.pop()
+      lineFloors.push([i, y0])
     }
     let box: [number, number] | undefined
     if (hit) {
@@ -475,10 +510,10 @@ export function reflowPara(
     // (한컴 저장본: vertOffset 0 인 그림이 셋째 줄에 앵커되면 첫 두 줄은 온 폭, 셋째 줄부터 좁다. 어울림 문단 줄 시작 일치 20 → 61 / 73)
     const keep = zones.slice(0, zoneStart)
     const saved = zones.splice(0, zones.length, ...keep)
-    lineBox.length = 0
+    lineBox.length = 0; lineFloors.length = 0
     const pre = simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, lineWidth: zones.length ? lineWidth : undefined, latinBreak: geom.latinBreak , rightTabs })
     zones.splice(0, zones.length, ...saved)
-    lineBox.length = 0
+    lineBox.length = 0; lineFloors.length = 0
     for (const z of own) {
       const k = realIdx.indexOf(z.anchor!)
       // 용지 기준 개체는 앵커 줄과 무관하게 용지 자리 — 본문 위로 삐져나온 띠를 줄 위로 끌어내리지 않는다
@@ -505,7 +540,7 @@ export function reflowPara(
       }
       if (bottom < 0 || free.some(([a, b]) => b - a >= 1440)) break
       textStartV = bottom
-      lineBox.length = 0; lineParts.length = 0
+      lineBox.length = 0; lineParts.length = 0; lineFloors.length = 0
     }
   }
   const wrapLines = () => text.length === 0
@@ -524,7 +559,7 @@ export function reflowPara(
       if (h > Math.max(height, collisionHeights[li] ?? 0)) { collisionHeights[li] = h; changed = true }
     }
     if (!changed) break
-    lineBox.length = 0; lineParts.length = 0
+    lineBox.length = 0; lineParts.length = 0; lineFloors.length = 0
     wrap = wrapLines()
   }
 
@@ -629,6 +664,8 @@ export function reflowPara(
     const spBase = lineObjLs[li] || geom.lineSpacingType === "FIXED" || geom.lineSpacingType === "AT_LEAST" ? lineH : textH
     const spacing = pitchFor(spBase, geom) - spBase
     if (band && v < band[1] && v + lineH > band[0]) v = band[1]
+    boxAt(li)
+    v = Math.max(v, lineFloors.find(f => f[0] === li)?.[1] ?? v)
     // 이 줄에 앵커된(첫 줄이 아니면) 위아래 배치 개체는 줄 위에 끼고 줄은 그 아래 — 첫 줄 앵커는 종전대로 문단 위를 차지
     let lineOverlap = 0
     for (const lf of lineFloats) if (lineOf(lf.index) === li) {
@@ -637,6 +674,12 @@ export function reflowPara(
     }
     if (lineOverlap > 0) { if (li > 0) v += lineOverlap; else { firstAcc = Math.max(firstAcc, lineOverlap); v = Math.max(v, areaTop + firstAcc) } }
     const vertpos = v
+    if (late && lineOf(late.index) === li) {
+      // 앵커 줄과 그 위에 드는 줄은 제자리, 닿는 줄부터 개체 아래다(한컴 저장본: 둘째 줄 이후에 앵커해 내려 놓은 표·그림 7종의 다음 문단이 모두
+      // 앵커 줄 위 + 오프셋 + 개체 높이. 줄 38432 에 오프셋 2896 인 표 13963 뒤 문단 55291)
+      if (!late.tbl && pageH > 0 && vertpos + lineH <= pageH && late.h <= pageH && vertpos + late.vo + late.h > pageH) { toNextPage(late.h); late = undefined }
+      else band = [vertpos + late.vo, vertpos + late.vo + late.h]
+    }
     // 다음 줄 첫 글자가 큰 run의 시작이면 앞줄 점유 상자에도 든다. 글높이·기준선·줄 전진은 자체 높이를 유지한다.
     const nextStart = textposOf[li + 1], nextChar = m.chars[nextStart]
     const boundaryH = !m.objs.length && !geom.fontLineHeight && nextChar?.ch.trim() &&
@@ -676,6 +719,11 @@ export function reflowPara(
     }
   }
   p.appendChild(lsa)
+  if (bodyFlow && nFloat === 1) for (const o of m.objs) {
+    if (o.inline || o.tag !== "tbl" || o.el.getAttribute("textWrap") !== "TOP_AND_BOTTOM") continue
+    if (lineOf(o.index) === 0 && lsa.firstChild) floatLead.set(o.el, num(lsa.firstChild as Element, "vertpos") - areaTop)
+    else floatLead.delete(o.el)
+  }
 
   // 문단 바닥 = 텍스트 줄 흐름(float 개체 아래부터)과 개체 바닥 중 큰 쪽.
   // 표는 셀 콘텐츠 성장으로 선언 sz보다 커질 수 있어 drawTable과 같은 실효 높이를 쓴다
@@ -684,7 +732,7 @@ export function reflowPara(
   // 칸 안 개체 바닥은 다음 문단의 하한이다 — 문단 아래·위 간격을 그 위에 더하지 않는다(한컴 저장본: 아래 간격 300 문단의 표 바닥 25319 = 다음 문단 첫 줄)
   if (cellFloatBottom > 0) floatFloor = Math.max(floatFloor, startV + cellFloatBottom)
   if (band) zones.push({ top: band[0], bottom: band[1], left: -1e9, right: 1e9, flow: "BOTH_SIDES" })
-  return { paraBottom: Math.max(textBottom, objBottom), floatFloor, textBottom, spaceAfter: geom.spaceAfter }
+  return { paraBottom: Math.max(textBottom, objBottom), floatFloor, textBottom, spaceAfter: geom.spaceAfter, late }
 }
 
 /** 문단에 앵커된, 쪽 위에 붙은 위아래 배치 개체가 차지하는 띠 [위, 아래](바깥 여백 포함). 없으면 [0, 0] */

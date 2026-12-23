@@ -16,7 +16,7 @@ import { planTableRows } from "./table-pages.js"
 import { maxOf } from "./layout.js"
 import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
-import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloatTops } from "./object-anchor.js"
+import { anchorObject, floatPlacer } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
@@ -58,8 +58,9 @@ export interface Ctx {
   colFlow?: { n: number; w: number; gap: number; x0: number }
   /** 쪽에서 갈린 본문 표 칸의 문단을 그리는 중 — 그 문단의 떠 있는 표도 쪽에서 가른다 */
   splitCell?: boolean
-  /** 갈린 칸 안 표가 이어지는 쪽에서 다시 시작하는 자리(바깥 표의 이어진 쪽 위 + 칸 위 여백) */
-  splitContMT?: number
+  /** 갈린 칸 안 내용이 놓이는 자리: 이어진 쪽에서 다시 시작하는 위(바깥 표의 이어진 쪽 위 + 칸 위 여백)와 쪽마다 내려갈 수 있는 맨 아래(tableCutBottom − 칸 아래 여백).
+   *  leads 는 쪽마다 세로 가운데·아래 정렬로 그 조각을 내린 몫, notes 는 바깥 표가 시작한 쪽과 그 쪽 각주 영역(그 쪽에서는 이만큼 더 위에서 끝난다) */
+  splitFrame?: { top: number; bottom: number; leads: Map<number, number>; notes?: { page: number; h: number } }
   /** 본문(맞쪽 이동 묶음 안)을 그리는 중 — 쪽마다 본문 가로 이동량. region·용지 기준 개체는 이만큼 보정한다 */
   bodyDx?: (page: number) => number
   /** 본문 개체를 그린 쪽. 표 칸·글상자 안 각주가 있는 구역만 모은다(각주를 놓을 쪽, page-stories.ts footNoteStories) */
@@ -647,21 +648,12 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
 
   // 개체 배치 — 인라인은 소속 줄 위치, 앵커는 hp:pos 해석. 개체 region 의 부모는 문단(없으면 상위)
   if (paraRegionId) ctx.parentStack.push(paraRegionId)
-  /** 위아래 배치 개체 쌓기 — 개체마다 문단 영역 위에서 센 위치 */
-  let tbStack: Map<Element, number> | undefined
-  let tbStackTop: number | undefined
   if (depth === 0) {
     const top = ctx.paraTops?.get(p)
     ctx.escOrigin = top !== undefined ? { x: ox, y: oy + top, w: areaW } : undefined
   }
-  /** 문단에 떠 있는 개체가 있을 때 한 번만 구하는 값: 문단 기준 위아래 배치 개체 수, 글도 인라인 개체도 없는 문단인가, 마지막 글자 자리(개체마다 문단 전체를
-   *  다시 훑으면 개체 수의 제곱이다. 한 문단에 떠 있는 표 4천 개 8초) */
-  let tbFloats = 0, noInk = false, lastInk = -1
-  if (m.objs.some(q => !q.inline)) {
-    tbFloats = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA").length
-    noInk = !m.objs.some(q => q.inline) && !m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")
-    m.chars.forEach((c, i) => { if (c.ch.trim() !== "") lastInk = i })
-  }
+  /** 떠 있는 개체 자리. 문단마다 한 번만 만든다 */
+  let placeOf: ReturnType<typeof floatPlacer> | undefined
   for (const o of m.objs) {
     if (o.inline) {
       let planIdx = 0
@@ -701,87 +693,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         drawObject(o, x, y, baseV, areaW, ctx, depth)
         continue
       }
-      // 다단 본문의 단·문단 기준 개체는 앵커 첫 줄이 든 단을 영역으로(한컴 PDF 실측: 오른쪽 단 문단의 CENTER 개체 = 오른쪽 단 + (단 폭 − 폭)/2 + 오프셋)
-      let ax = ox, aw = areaW
-      if (depth === 0 && ctx.cols && plans[0]) {
-        const col = Math.floor((plans[0].seg.horzpos + 1) / (ctx.cols.w + ctx.cols.gap))
-        ax = ox + col * (ctx.cols.w + ctx.cols.gap); aw = ctx.cols.w
-      }
-      // 문단 기준(horzRelTo PARA) 가로 위치는 문단 왼쪽·오른쪽 여백 안에서 잰다(같은 판 한컴 PDF: 왼쪽 여백 1500 문단의 표가 본문 왼쪽 + 15pt + 바깥 여백)
-      if (findChildByLocalName(o.el, "pos")?.getAttribute("horzRelTo") === "PARA" && m.paraPrId != null) {
-        const g = ctx.styles.paraGeom.get(m.paraPrId)
-        if (g) { ax += g.marginLeft; aw -= g.marginLeft + g.marginRight }
-      }
-      // 어울림(SQUARE) 개체 위 = max(문단 위 + vertOffset, 앵커 줄 위) — reflow 의 zoneStart 와 같은 규칙
-      let anchorLineV: number | undefined
-      let anchorLineH = 0
-      let anchorSeg: Seg | undefined
-      let anchorK = -1
-      plans.forEach((pl, k) => { if (pl.start <= o.index) { anchorLineV = pl.seg.vertpos; anchorLineH = pl.seg.textheight; anchorSeg = pl.seg; anchorK = k } })
-      // 첫 줄이 개체 아래로 밀려 저장된 문단(줄이 문단 영역 위 + 위 간격보다 아래) — 글을 밀지 않는 개체는 문단 시작 기준
-      let objBaseV = baseV
-      const pTop = depth === 0 ? ctx.paraTops?.get(p) : undefined
-      const wrapA = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
-      const top0 = pTop ?? (depth > 0 && wrapA !== "TOP_AND_BOTTOM" ? cellParaTop(p, ctx.styles.paraGeom) : undefined)
-      if (top0 !== undefined && wrapA !== "TOP_AND_BOTTOM") {
-        const start = top0 + (m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.spaceBefore ?? 0 : 0)
-        if (baseV > start + 100) { objBaseV = start; if (anchorLineV === baseV) anchorLineV = start }
-        // 칸 안 문단의 글 뒤·앞·어울림 개체는 위 간격 앞(칸 안 문단 영역 위)이 원점이다(같은 판 한컴 PDF: 위 간격 500 칸 문단의 vertOffset 0 글 뒤 그림이 줄보다 5pt 위)
-        else if (depth > 0 && start > top0 && Math.abs(baseV - start) <= 100) { objBaseV = top0; if (anchorLineV === baseV) anchorLineV = top0 }
-      }
-      let stay = tbFloats < 2 && noInk
-      // 제자리 줄 문단의 개체는 문단 영역 위(위 간격 앞)에 놓인다 — reflow 와 같다(한컴 PDF: 위 간격 1000 문단의 표가 줄보다 10pt 위)
-      const sbA = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.spaceBefore ?? 0 : 0
-      // 줄이 개체만큼 밀려 저장됐으면 제자리가 아니다 — 줄 자리에 두면 그림이 쪽 밖으로 밀려났다
-      // 칸 안 문단은 칸 안 앞 문단 끝과 견준다(한컴 PDF: 칸 안 빈 문단 줄 31301 = 앞 문단 끝 7920 + 바깥 여백 + 표 23099 — 표는 줄 위)
-      const flowTop = pTop ?? (depth > 0 ? cellParaTop(p, ctx.styles.paraGeom) : undefined)
-      if (stay && wrapA === "TOP_AND_BOTTOM" && linePushedBy(o, anchorLineV ?? baseV, flowTop)) stay = false
-      const leadA = wrapA === "TOP_AND_BOTTOM" ? spaceAboveLine(anchorLineV ?? baseV, sbA, flowTop, paraVertOffset(findChildByLocalName(o.el, "pos"))) : sbA
-      // 앵커 줄이 다음 쪽 첫 줄로 넘어간 문단의 위아래 개체는 앞 쪽, 그 줄이 앞 쪽에 이어졌을 자리(앞 줄 끝 + 줄 간격)에 남는다
-      // (한컴 PDF: 인라인 표 줄 64153 뒤 둘째 줄(저장 vertpos 0, 다음 쪽)에 앵커한 글상자가 앞 쪽 표 줄 아래 — 다음 쪽 줄 자리를 앞 쪽에 쓰면 쪽 맨 위)
-      let carried: number | undefined
-      /** 앞 쪽에 들지 않아 앵커 줄 쪽에 둘 개체의 쪽 */
-      let ownPage: number | undefined
-      if (segPages && anchorK > 0 && segPages[anchorK] !== segPages[0] && segPages[anchorK - 1] === segPages[0] && wrapA === "TOP_AND_BOTTOM" &&
-        (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA") {
-        const s0 = plans[anchorK - 1].seg
-        carried = s0.vertpos + s0.textheight + (s0.spacing ?? 0)
-        // 앞 쪽 남은 자리에 개체(오프셋·바깥 여백·캡션 포함)가 들지 않으면 앞 쪽으로 끌어오지 않는다: 앵커 줄 쪽에서 그 쪽 맨 위를 문단 위로 본다
-        // (한컴 PDF: 쪽을 넘긴 문단 10째 줄에 오프셋 8400 으로 앵커한 363pt 그림이 다음 쪽 본문 위 + 84pt. 앞 쪽에 두면 캡션까지 용지 밖)
-        const posK = findChildByLocalName(o.el, "pos"), omK = findChildByLocalName(o.el, "outMargin")
-        const need = paraVertOffset(posK) + num(omK, "top") + o.height + captionExtra(o.el) + num(omK, "bottom")
-        if (carried + need > ctx.geom.BODY_H && need <= ctx.geom.BODY_H) { carried = undefined; ownPage = segPages[anchorK] }
-      }
-      const firstLine = anchorLineV === undefined || anchorLineV === baseV
-      let { x, y } = anchorObject(o, ax, oy, objBaseV, aw, ctx, anchorLineV, stay ? leadA : false, (firstLine || wrapA === "SQUARE") && pTop !== undefined && pTop < baseV ? pTop : undefined, anchorLineH, firstLine ? leadA : 0,
-        // 문단 중간 글자 앵커인데 첫 줄부터 앵커 줄만큼 좁게 저장됐으면 개체는 문단 위에 있다(같은 판 한컴 PDF: 둘째 줄 앵커 사진, 네 줄 모두 34602)
-        lastInk >= o.index && !!anchorSeg && plans.length > 0 && plans[0].seg !== anchorSeg &&
-          Math.abs(plans[0].seg.horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : lastInk >= o.index ? "mid" : "end")
-      if (carried !== undefined) {
-        y = oy + carried + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
-      }
-      if (ownPage !== undefined) {
-        ctx.page = ownPage
-        y = oy + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
-      }
-      // 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — reflow 와 같은 규칙
-      // (한컴 PDF: 보도자료 머리 표 셋 3481·2797·12846 이 쪽 위부터 차례로, 첫 줄 20822 는 그 아래)
-      // 칸 안 문단도 같다 — 문단 위는 칸 안 앞 문단 끝(같은 판 한컴 PDF: 칸 첫 문단의 vertOffset 2072·6986·17070 표 셋이 칸 위부터 그 자리에)
-      let stackTop = depth === 0 ? pTop ?? 0 : cellParaTop(p, ctx.styles.paraGeom)
-      if (tbFloats >= 2 && wrapA === "TOP_AND_BOTTOM" && stackTop !== undefined) {
-        if (!tbStack) {
-          // 문서 순서로, 가로로 겹치는 앞 개체 아래로만 쌓는다(stackedFloatTops — 쪽 앞 패스와 같은 자리)
-          // (한컴 PDF: 겹침 허용 글상자 둘은 같은 자리에 겹친다, 옆에 나란한 개체(가로 오프셋 24181, 세로 −1630)는 제 오프셋 자리)
-          const st = stackedFloatTops(m, ctx.extentMemo, depth > 0)
-          tbStack = st.tops
-          // 칸 안: 줄이 쌓은 개체 아래로 밀려 저장됐으면 문단 위 = 줄 − 쌓은 높이 — 앞 문단의 떠 있는 표가 칸 안 앞 문단 끝보다 아래로 뻗었다
-          // (같은 판 PDF: 앞 문단 끝 1600, 줄 4532 − 쌓은 1700 = 2832 에 두 표)
-          if (depth > 0 && st.bottoms.length) tbStackTop = Math.max(stackTop, baseV - maxOf(st.bottoms))
-        }
-        if (depth > 0 && tbStackTop !== undefined) stackTop = tbStackTop
-        const st = tbStack.get(o.el)
-        if (st !== undefined) y = oy + stackTop + st
-      }
+      const { x, y, page } = (placeOf ??= floatPlacer(p, m, ox, oy, areaW, ctx, depth, segPages))(o)
+      if (page !== undefined) ctx.page = page
       const moved = ctx.objPlace?.get(o.el)
       if (moved) {
         const pg = ctx.page
@@ -793,21 +706,6 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   }
   if (paraRegionId) ctx.parentStack.pop()
 }
-
-/** hp:pos 기준계 해석 → 개체 좌상단 절대좌표 (tac=0) */
-/** 칸 안 문단의 영역 위 — 앞 문단 끝 줄(vertpos + 높이 + 간격) + 앞 문단 아래 간격, 첫 문단은 0. 앞 문단 줄이 없으면 모른다.
- *  글을 밀지 않는 개체가 첫 줄을 덮어 줄이 개체 아래로 저장된 칸 문단도 개체는 문단 위 기준이다(한컴 PDF: 칸 안 글 뒤 앵커 그림 −80 이 칸 위에, 글 줄 2551 은 그 아래) */
-export function cellParaTop(p: Element, geom: RenderStyles["paraGeom"]): number | undefined {
-  let prev = p.previousSibling as Element | null
-  while (prev && ln(prev) !== "p") prev = prev.previousSibling as Element | null
-  if (!prev) return 0
-  const lsa = findChildByLocalName(prev, "linesegarray")
-  const segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
-  if (!segs.length) return undefined
-  const last = segs[segs.length - 1]
-  return num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing") + (geom.get(prev.getAttribute("paraPrIDRef") ?? "")?.spaceAfter ?? 0)
-}
-
 
 function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): void {
   ctx.probe?.obj(o.el, ctx.pageBase + ctx.page)

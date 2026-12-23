@@ -25,16 +25,17 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     })
     assert.deepEqual(vps, [0, 3400]) // 호스트 줄은 제자리, 다음 문단 = 200 + 100 + 3000 + 100(종전엔 줄 끝 1600)
   })
-  it("오프셋 둔 표가 첫 행부터 안 들어 통째로 다음 쪽으로 가면 이 쪽은 표 자리부터 띠, 다음 쪽 글은 표 아래", () => {
+  it("오프셋 둔 표가 첫 행부터 안 들어 통째로 다음 쪽으로 가면 뒤 문단은 이 쪽 바닥까지 이어지고, 다음 쪽 글은 표 아래", () => {
     const row = `<hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="5000" height="5000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr>`
     const t = `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="TABLE" rowCnt="1" colCnt="1"><hp:sz width="5000" height="5000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="3000"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${row}</hp:tbl>`
     const para = (inner: string) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${inner}</hp:run></hp:p>`
-    // 쪽 높이 6000: 빈 앵커 0, 표 자리 3000~(첫 행 5000 이 안 든다) → 표는 다음 쪽 0~5000. 뒤 문단 1600~2600 은 띠(3000) 위에 들어 제자리, 그다음(3200)은 띠에 걸려 다음 쪽 표 아래 5000
-    const root = createXmlParser().parseFromString(`<hs:sec ${NS}>${para(`${t}<hp:t/>`)}${para("<hp:t>가</hp:t>")}${para("<hp:t>나</hp:t>")}</hs:sec>`, "text/xml").documentElement as unknown as Element
-    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 6000 })
+    // 쪽 높이 6100: 빈 앵커 0, 표 자리 3000~(첫 행 5000 이 안 든다) → 표는 다음 쪽 0~5000. 뒤 문단 1600·3200·4800 은 표 자리를 지나 쪽 바닥까지, 그다음은 다음 쪽 표 아래 5000
+    // (한컴 저장본: 통째로 넘어간 표 뒤 글이 이어질 자리가 있던 24곳 모두 표 자리 아래까지 이어진다. rhwp text_footnote_tail 의 61500 자리 표 뒤 일곱 줄이 72940 까지, 다음 쪽 첫 줄 35328 = 표 끝)
+    const root = createXmlParser().parseFromString(`<hs:sec ${NS}>${para(`${t}<hp:t/>`)}${["가", "나", "다", "라"].map(x => para(`<hp:t>${x}</hp:t>`)).join("")}</hs:sec>`, "text/xml").documentElement as unknown as Element
+    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 6100 })
     const ps = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p")
     const v = (q: Element) => { const lsa = Array.from(q.childNodes as unknown as Element[]).find(c => c.nodeName === "hp:linesegarray")!; return Number((lsa.getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos")) }
-    assert.deepEqual([v(ps[1]), v(ps[2])], [1600, 5000]) // 종전엔 둘 다 다음 쪽 표 아래
+    assert.deepEqual(ps.slice(1).map(v), [1600, 3200, 4800, 5000])
   })
   it("앞 문단의 띠에 밀린 문단은 앵커 표도 띠 아래로 함께 옮긴다", () => {
     const t = (vo: number, h: number) => `<hp:tbl textWrap="TOP_AND_BOTTOM" rowCnt="1" colCnt="1"><hp:sz width="5000" height="${h}"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="${vo}"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="5000" height="${h}"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
@@ -135,7 +136,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     // 문단 간격 2600(줄 1000 + 간격 600 + 아래 1000): 0·2600·5200·7800 뒤 다음 쪽 첫 줄은 0(종전엔 앞 문단 아래 간격 1000)
     assert.deepEqual(vps, [0, 2600, 5200, 7800, 0, 2600])
   })
-  it("칸 안 나눔의 이어지는 쪽에서 행을 가를 때는 쪽 바닥 100 안쪽에 닿는 줄도 다음 쪽으로", () => {
+  it("칸 안 나눔에서 갈린 칸 줄은 첫 쪽도 이어진 쪽도 쪽 바닥 위 101(칸 높이 고정 표는 2)까지만 남는다", () => {
     const paras = Array.from({ length: 14 }, (_, i) => `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸${i}</hp:t></hp:run></hp:p>`).join("")
     const tbl = (fixed: boolean) => `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="CELL"${fixed ? ' noAdjust="1"' : ""} rowCnt="1" colCnt="1"><hp:sz width="10000" height="30000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList>${paras}</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="30000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
     const vps = (bodyH: number, fixed = true) => {
@@ -145,14 +146,12 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
       const sub = root.getElementsByTagName("hp:subList")[0] as unknown as Element
       return Array.from(sub.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").map(q => Number((q.getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos")))
     }
-    // 칸 높이 고정 표: 첫 쪽은 바닥에서 20 떨어진 줄(8000 + 1000 = 9020 − 20)까지, 이어지는 쪽은 그 줄을 다음 쪽으로(100 안쪽 — 종전엔 둘째 쪽도 8000 줄까지)
-    assert.deepEqual(vps(9020), [0, 1600, 3200, 4800, 6400, 8000, 0, 1600, 3200, 4800, 6400, 0, 1600, 3200])
-    // 첫 쪽도 바닥에서 20 안쪽에 닿는 줄은 다음 쪽(한컴 저장본: 남았을 여유 18 인 칸 줄이 다음 쪽 0)
-    assert.deepEqual(vps(9010).slice(0, 7), [0, 1600, 3200, 4800, 6400, 0, 1600])
-    // 고정 아닌 표의 첫 쪽 줄은 쪽에 남는 조각(남은 높이 − 101) 안에 — 여유 20 인 8000 줄은 다음 쪽, 101 이면 남는다
-    // (한컴 저장본: 첫 쪽에서 넘어간 칸 줄의 남았을 여유 29~96, 첫 쪽에 남은 줄은 모두 101 이상)
-    assert.deepEqual(vps(9020, false).slice(0, 6), [0, 1600, 3200, 4800, 6400, 0])
-    assert.deepEqual(vps(9101, false).slice(0, 7), [0, 1600, 3200, 4800, 6400, 8000, 0])
+    // 갈라 저장한 칸 줄 1만 1천여 개: 고정 표에서 남은 줄은 바깥 아래 여백 위로 10 이상, 넘어간 줄은 −11 이하. 고정 아닌 표에서 남은 줄은 102 이상,
+    // 넘어간 줄은 98 이하. 첫 쪽과 이어진 쪽이 같다
+    assert.deepEqual(vps(9002), [0, 1600, 3200, 4800, 6400, 8000, 0, 1600, 3200, 4800, 6400, 8000, 0, 1600])
+    assert.deepEqual(vps(9001), [0, 1600, 3200, 4800, 6400, 0, 1600, 3200, 4800, 6400, 0, 1600, 3200, 4800])
+    assert.deepEqual(vps(9101, false), vps(9002))
+    assert.deepEqual(vps(9100, false), vps(9001))
   })
   it("칸 안 나뉘는 표가 여러 쪽에 걸치면 마지막 쪽의 표 바닥 아래에서 다음 글이 이어진다", () => {
     const row = (r: number) => `<hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>행</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="5000" height="1000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr>`
@@ -161,7 +160,8 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="CELL" rowCnt="1" colCnt="1"><hp:sz width="10000" height="30000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList>${paras}</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="30000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc></hp:tr></hp:tbl>`
     const doc = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}<hp:t/></hp:run></hp:p></hs:sec>`, "text/xml")
     const root = doc.documentElement as unknown as Element
-    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 9101 })
+    // 안쪽 표는 바깥 칸이 비우는 101 아래로 또 101 을 비운다: 9202 − 202 = 9000
+    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 9202 })
     const sub = root.getElementsByTagName("hp:subList")[0] as unknown as Element
     const ps = Array.from(sub.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p")
     const lsa = Array.from(ps[1].childNodes as unknown as Element[]).find(c => c.nodeName === "hp:linesegarray")!
@@ -223,7 +223,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
       const head = pageBreak ? `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>앞</hp:t></hp:run></hp:p>` : ""
       const doc = createXmlParser().parseFromString(`<hs:sec ${NS}>${head}<hp:p paraPrIDRef="0" pageBreak="${pageBreak ? 1 : 0}"><hp:run charPrIDRef="0">${tbl(rep)}<hp:t/></hp:run></hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>다음</hp:t></hp:run></hp:p></hs:sec>`, "text/xml")
       const root = doc.documentElement as unknown as Element
-      reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 7000 })
+      reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 7100 }) // 쪽 맨 위에서 시작한 행 나눔 표는 쪽 바닥 100 을 비운다
       const ps = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p")
       return Number((ps[ps.length - 1].getElementsByTagName("hp:lineseg")[0] as unknown as Element).getAttribute("vertpos"))
     }
@@ -368,19 +368,27 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     // 다음 쪽은 셋째 행의 각주 몫만큼 바닥이 8000 → 7000 — 뒤 문단 2000·3600·5200, 6800(+ 1000 > 7000)은 그다음 쪽
     assert.deepEqual(vps(), [0, 1600, 3200, 4800, 6400, 2000, 3600, 5200, 0])
   })
-  it("갈리는 표의 칸 안 각주는 본문이 먼저 — 쪽의 첫 각주만 앞 두 줄 몫으로 바닥을 올린다", () => {
+  it("갈리는 표의 칸 안 각주는 행을 막지 않는다. 첫 쪽 조각 아래에 드는 각주까지 그 쪽, 나머지는 표가 끝나는 쪽의 바닥을 올린다", () => {
     const para = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가</hp:t></hp:run></hp:p>`
     const fn = (lines: number) => `<hp:ctrl><hp:footNote number="1"><hp:subList>${para.repeat(lines)}</hp:subList></hp:footNote></hp:ctrl>`
-    const tc = (r: number) => `<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${r === 0 ? fn(4) : r === 1 ? fn(2) : ""}<hp:t>가</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="2000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
-    const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="TABLE" rowCnt="5" colCnt="1"><hp:sz width="10000" height="10000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${[0, 1, 2, 3, 4].map(r => `<hp:tr>${tc(r)}</hp:tr>`).join("")}</hp:tbl>`
-    const sec = `<hp:secPr><hp:footNotePr><hp:noteSpacing betweenNotes="0" belowLine="0" aboveLine="0"/></hp:footNotePr></hp:secPr>`
-    const doc = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${sec}<hp:t>가</hp:t></hp:run></hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}<hp:t/></hp:run></hp:p>${para}</hs:sec>`, "text/xml")
-    const root = doc.documentElement as unknown as Element
-    reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 12000 })
-    const vps = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").map(p => Number((Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).filter(s => s.parentNode?.parentNode === p)[0])?.getAttribute("vertpos")))
-    // 첫 각주(네 줄, 줄 1000·간격 600)는 앞 두 줄 2600 만 첫 쪽 바닥을 올리고(12000 → 9400), 둘째 각주는 바닥을 안 올린다 —
-    // 행 바닥 3600·5600·7600 까지 첫 쪽, 넷째 행(9600 > 9400)부터 다음 쪽 0~4000
-    assert.deepEqual(vps, [0, 1600, 4000])
+    const tc = (r: number, note: string) => `<hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${note}<hp:t>가</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="10000" height="2000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`
+    /** 1600 에서 시작하는 높이 2000 인 다섯 행 표. 첫 두 행 칸에 줄 수가 notes 인 각주. 최상위 문단마다 첫 줄 자리 */
+    const vps = (notes: number[], bodyH: number, tail = "<hp:t/>") => {
+      const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM" pageBreak="TABLE" rowCnt="5" colCnt="1"><hp:sz width="10000" height="10000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/>${[0, 1, 2, 3, 4].map(r => `<hp:tr>${tc(r, notes[r] ? fn(notes[r]) : "")}</hp:tr>`).join("")}</hp:tbl>`
+      const sec = `<hp:secPr><hp:footNotePr><hp:noteSpacing betweenNotes="0" belowLine="0" aboveLine="0"/></hp:footNotePr></hp:secPr>`
+      const doc = createXmlParser().parseFromString(`<hs:sec ${NS}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${sec}<hp:t>가</hp:t></hp:run></hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${tbl}${tail}</hp:run></hp:p>${para.repeat(6)}</hs:sec>`, "text/xml")
+      const root = doc.documentElement as unknown as Element
+      reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: bodyH })
+      return Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").map(p => Number((Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).filter(s => s.parentNode?.parentNode === p)[0])?.getAttribute("vertpos")))
+    }
+    // 본문 10000: 네 행(9600)까지 첫 쪽, 표는 둘째 쪽 2000 에서 끝난다. 각주 높이는 두 줄 2600, 한 줄 1000 이라 첫 쪽 400 에 안 들고 둘째 쪽 바닥이 6400
+    assert.deepEqual(vps([2, 1], 10000), [0, 1600, 2000, 3600, 5200, 0, 1600, 3200])
+    // 본문 11400: 첫 쪽 조각 아래 1800 에 한 줄 각주(1000)만 들고, 두 줄 각주는 둘째 쪽 바닥을 8800 으로 올린다
+    assert.deepEqual(vps([1, 2], 11400), [0, 1600, 2000, 3600, 5200, 6800, 0, 1600])
+    // 첫 각주가 안 들면 뒤 각주도 다음 쪽이다(둘째 쪽 바닥 7800)
+    assert.deepEqual(vps([2, 1], 11400), [0, 1600, 2000, 3600, 5200, 0, 1600, 3200])
+    // 같은 문단에서 표 뒤에 단 각주도 칸 안 각주 다음 차례로 함께 넘어간다
+    assert.deepEqual(vps([1], 10000, fn(2) + "<hp:t/>"), [0, 1600, 2000, 3600, 5200, 0, 1600, 3200])
   })
   it("쪽 내용 바닥 아래에 다 안 드는 각주는 남는 몫이 다음 쪽 각주 영역으로 이어진다", () => {
     const para = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가</hp:t></hp:run></hp:p>`

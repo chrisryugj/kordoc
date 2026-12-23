@@ -373,7 +373,11 @@ export interface ExtentMemo {
   paraGeom?: Map<string, RenderParaGeom>
 }
 
-/** 셀 콘텐츠 세로 범위 — 줄(vp+th) + 인라인 개체(중첩표·treatAsChar) + PARA 앵커 개체(anchor+h) 최대값 */
+/** 칸 문단에 제 글이 있나(그림 캡션, 칸 안 표·글상자의 글은 치지 않는다) */
+export function cellHasText(c: CellModel): boolean {
+  return !!c.sub && elements(c.sub).some(p => ln(p) === "p" && elements(p).some(run => ln(run) === "run" && elements(run).some(t => ln(t) === "t" && (t.textContent ?? "").trim() !== "")))
+}
+
 /** 칸 안 다단(subList 첫 문단의 colPr colCount ≥ 2) — 단 수·간격. 다단 칸은 줄 vertpos 가 되돌아가면 다음 단이다(쪽 나눔이 아니다) */
 export function cellColumns(sub: Element | null): { n: number; gap: number } | null {
   const p0 = sub ? elements(sub).find(q => ln(q) === "p") : undefined
@@ -382,7 +386,11 @@ export function cellColumns(sub: Element | null): { n: number; gap: number } | n
   return n > 1 ? { n, gap: num(cp, "sameGap") } : null
 }
 
-export function cellContentExtent(cell: CellModel, memo?: ExtentMemo): number {
+/**
+ * 셀 콘텐츠 세로 범위: 줄(vp+th) + 인라인 개체(중첩표·treatAsChar) + PARA 앵커 개체(anchor+h) 최대값.
+ * ownCut: 쪽 바닥에서 제 행이 갈리는 안쪽 표(나눔 CELL·TABLE)는 뺀다. 이때 memo 는 주지 않는다
+ */
+export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = false): number {
   if (!cell.sub) return 0
   const hit = memo?.cell.get(cell.el)
   if (hit !== undefined) return hit
@@ -417,6 +425,7 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo): number {
         ext = Math.max(ext, (lineTops[line] ?? baseV) + h)
         continue
       }
+      if (ownCut && o.tag === "tbl" && /^(CELL|TABLE)$/.test(o.el.getAttribute("pageBreak") ?? "")) continue
       const pos = findChildByLocalName(o.el, "pos")
       // 쪽 영역 안으로 제한을 끈 개체는 칸을 벗어난다 — 칸을 키우지 않는다(한컴 PDF: 그림 328pt 를 품은 칸의 행이 저장 높이 174.8pt 그대로)
       if ((pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA" || pos?.getAttribute("flowWithText") === "0") continue
@@ -586,19 +595,36 @@ export function rowGroupEnds(cells: Array<{ ra: number; rs: number }>, nRows: nu
 
 /** 다시 짜기(reflow)가 줄을 만들어 넣은 문단 — 한컴이 저장한 줄과 가른다(표 행 유지 판정) */
 export const reflowedParas = new WeakSet<Element>()
+/** 다시 짜기가 칸을 쪽에서 가르며 다음 쪽 기준으로 다시 적은 첫 줄(reflow-tables rebaseSplitCells). 저장된 줄이 되돌아간 자리와 가른다 */
+export const cutPartStarts = new WeakSet<Element>()
+/** 다시 짜기가 앞 문단의 표가 끝나는 뒤 쪽에 놓은 문단. 앵커 줄 끝과 표 바닥이 같은 높이면 줄 자리만으로는 앵커 쪽에 이어지는 문단과 가를 수 없다 */
+export const belowSplit = new WeakSet<Element>()
+/** 다시 짜기가 새 쪽 맨 위에서 시작한 문단. 제 표에 밀린 첫 줄은 앞 쪽 끝 줄보다 아래일 수 있어 줄 자리로는 쪽 넘김을 알 수 없다 */
+export const turnedParas = new WeakSet<Element>()
+/** 본문에서 다시 짠 문단의 떠 있는 위아래 배치 표: 첫 줄에서 문단 영역 위까지의 높이. 표에 밀린 줄과 제자리에 남은 줄을 줄 자리만으로는 가를 수 없어 다시 짜기가 적는다 */
+export const floatLead = new WeakMap<Element, number>()
+/** 다시 짠 문단의 첫 줄이 제 표가 끝난 쪽으로 갔을 때 그 표: 시작한 자리(top: 문단 영역 위), 첫 줄까지 넘긴 쪽 수(pages), 시작한 쪽(turn 0: 앞 문단과 같은 쪽,
+ *  1: 다음 쪽이나 앞 표가 끝난 쪽, 2: 앞 표가 끝난 다음 쪽) */
+export const floatFrom = new WeakMap<Element, { tbl: Element; top: number; pages: number; turn: number }>()
+
+/**
+ * 표의 행이 가질 수 있는 가장 낮은 높이: 칸 높이 고정(noAdjust) 표는 1, 그 밖은 100. 병합 칸이 끝나는 행처럼 제 몫이 0 인 행도 이만큼 선다
+ * (행이 100 보다 낮게 풀리는 한컴 저장 표 가운데 이 값으로 표 높이가 갈리는 68개가 다 저장 sz 와 꼭 같다: 고정 52, 그 밖 16)
+ */
+export const minRowHeight = (tbl: Element): number => tbl.getAttribute("noAdjust") === "1" ? 1 : 100
 
 export function measureTableRowHeights(tbl: Element, memo?: ExtentMemo): number[] {
   const cells = collectCells(tbl)
   if (cells.length === 0 || cells.length > MAX_TABLE_CELLS) return []
   const nRows = tableRowCount(cells)
-  const sp = num(tbl, "cellSpacing")
+  const sp = num(tbl, "cellSpacing"), minRow = minRowHeight(tbl)
   const declared = num(findChildByLocalName(tbl, "sz"), "height") - (sp > 0 ? sp * (nRows + 1) : 0)
   // 글자처럼 취급하는 표의 높이(sz)가 칸 저장 높이로 푼 행 합과 같으면 한컴이 그 높이로 조판했다 — 줄이 저장된 칸은 내용이 넘쳐도 행을 키우지 않는다
   // (넘친 내용은 잘린다). 한컴 PDF: sz 20856 = 1582 + 19274 인 차트 표의 그림 19275·둘째 줄 그림이 행을 키우지 않은 자리(두 차트 간격 258.5pt).
   // 같은 문서에서 넘치는 칸이 든 글자처럼 취급 표 66개 중 sz 가 칸 높이 합과 같은 20개가 이 자리, sz 가 키운 높이와 같은 46개는 종전대로 내용으로 키운다.
   // 줄이 없는 칸(채움·패치로 글이 바뀐 칸)은 한컴이 다시 짜니 키운다. 글자처럼 취급하는 표만 본다 — 쪽에서 갈리지 않아 sz 가 언제나 표 전체 높이다
   // (떠 있는 표는 쪽을 넘으면 sz·칸 높이가 첫 쪽 몫뿐이다 — 한컴 저장본: 칸 글로 세 쪽에 걸친 틀 표 sz 67886 = 칸 높이)
-  const keepAll = declared > 0 && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1" && Math.abs(solveRowHeights(cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: c.h - sp * (c.rs - 1) })), nRows).reduce((x, y) => x + y, 0) - declared) <= 2
+  const keepAll = declared > 0 && findChildByLocalName(tbl, "pos")?.getAttribute("treatAsChar") === "1" && Math.abs(solveRowHeights(cells.map(c => ({ rowAddr: c.ra, rowSpan: c.rs, height: c.h - sp * (c.rs - 1) })), nRows, Number.POSITIVE_INFINITY, false, minRow).reduce((x, y) => x + y, 0) - declared) <= 2
   const keep = (c: CellModel): boolean => keepAll && !!c.sub && elements(c.sub).every(q => ln(q) !== "p" || (!!findChildByLocalName(q, "linesegarray") && !reflowedParas.has(q)))
   const rows = solveRowHeights(
     // 여러 행 칸은 내용(+ 칸 여백)이 저장 높이보다 크면 내용 높이로 — 솔버가 모자란 만큼 그 칸 마지막 행을 키운다
@@ -607,6 +633,7 @@ export function measureTableRowHeights(tbl: Element, memo?: ExtentMemo): number[
     nRows,
     declared || Number.POSITIVE_INFINITY,
     !inCell(tbl) && !cells.some(c => c.ra + c.rs === nRows && splitSaved(c)),
+    minRow,
   )
   if (sp > 0) { for (let r = 0; r < rows.length; r++) rows[r] += sp; rows[rows.length - 1] += sp }
   return rows
