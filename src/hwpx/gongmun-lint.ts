@@ -191,10 +191,22 @@ function hangulToNumber(s: string): number | null {
 /** 숫자 금액과 병기한 한글 금액 대조 — 다르면 바른 병기 */
 function moneyHangulCheck(m: RegExpMatchArray): string | null {
   const n = Number(m[1].replace(/,/g, ""))
-  const h = hangulToNumber(m[2].replace(/\s/g, ""))
+  const h = hangulToNumber(m[4].replace(/\s/g, ""))
   if (!Number.isFinite(n) || h === null || h === n) return null
-  return `금${m[1]}원(금${hangulAmount(n)}원)`
+  // 덧말·"일금"·"정" 이 없는 병기는 종전 꼴 그대로, 있으면 적은 덧말을 살려 한글 금액만 바꾼다
+  const [between, head, tail] = [m[2], m[3], m[5]]
+  if (between.trim() === "" && !head.startsWith("일") && /^\s*원?$/.test(tail)) return `금${m[1]}원(금${hangulAmount(n)}원)`
+  return `금${m[1]}원${between}(${head || "금"}${hangulAmount(n)}${tail.trimStart() || "원"})`
 }
+
+/** 한글 금액 글자 */
+const HANGUL_NUM = "[일이삼사오육칠팔구십백천만억조영]"
+/**
+ * 병기한 한글 금액 괄호 — "(금삼십만원)"·"(일금 삼십만원정)"·"(금삼십만원 이내)". 묶음: 머리("금"·"일금"), 한글 금액, 꼬리("원"·"원정"·덧말).
+ * 한글 금액은 글자 묶음 사이에만 공백(공백 수량자가 겹치면 닫는 괄호 없는 긴 공백 줄에서 폭주했다: 160칸 9.8초), 끝 "원" 앞 공백도 "원" 과
+ * 한 묶음으로. 덧말은 "원" 뒤에만 받는다: "원" 없이 받으면 "삼십만 이내" 의 "이" 를 금액 글자로 읽는다
+ */
+const MONEY_HANGUL_PAREN = `[(（]\\s*((?:일?금\\s*)?)(${HANGUL_NUM}+(?:\\s+${HANGUL_NUM}+)*)((?:\\s*원정?(?:\\s?[가-힣]{1,4})?)?)\\s*[)）]`
 
 // 규칙 순서·코드·문구는 편람 기준 원전(gonmun_lint.py) 유지 — 대조 검증 용이성
 const RULES: LintRule[] = [
@@ -258,10 +270,13 @@ const RULES: LintRule[] = [
   // 금액 한글 병기 — 규정 시행규칙 제2조: 아라비아 숫자 다음 괄호 안에 한글로 적는다
   // 한글 금액은 글자 묶음 사이에만 공백. 공백 수량자가 겹치면 닫는 괄호 없는 긴 공백 줄에서 폭주했다(160칸 9.8초).
   // 끝 "원" 앞뒤 공백도 "원" 과 한 묶음으로(\s*원?\s* 는 "원" 이 없으면 공백 둘이 맞닿아 6.4만 칸 2.2초)
-  { code: "MONEY_HANGUL_MISMATCH", severity: "error", pattern: /금\s?(\d[\d,]*)원\s*[(（]\s*(?:금\s*)?([일이삼사오육칠팔구십백천만억조영]+(?:\s+[일이삼사오육칠팔구십백천만억조영]+)*)(?:\s*원)?\s*[)）]/g,
+  // 금액 뒤 짧은 덧말 다음 괄호도 병기다: "금300,000원정도(금오십만원정도)"·"금300,000원 이내(금삼십만원 이내)"·"…원으로 (일금 삼십만원)".
+  // 종전엔 숫자 바로 뒤 괄호만 대조해 덧말이 낀 병기는 한글 금액이 달라도 지나쳤다
+  { code: "MONEY_HANGUL_MISMATCH", severity: "error", pattern: new RegExp(`금\\s?(\\d[\\d,]*)원((?:\\s?[가-힣]{1,4})?\\s*)${MONEY_HANGUL_PAREN}`, "g"),
     check: moneyHangulCheck, message: "병기한 한글 금액이 숫자와 다름" },
-  // 금액 뒤 짧은 덧말 다음 괄호가 한글 금액이면 병기한 것이다: "금300,000원정도(금삼십만원정도)"
-  { code: "MONEY_NO_HANGUL", severity: "warning", pattern: /금\d[\d,]*원(?![\s]*[(（])(?!\s?[가-힣]{1,4}\s?[(（]\s?(?:금\s?)?[일이삼사오육칠팔구십백천만억조영])/g,
+  // 금액 뒤 짧은 덧말 다음 괄호가 한글 금액이면 병기한 것이다: "금300,000원정도(금삼십만원정도)". 괄호가 한글 수로 시작해도 병기 꼴이
+  // 아니면("금300,000원정도(이백만원 상당 물품 제외)") 병기가 없는 것이다
+  { code: "MONEY_NO_HANGUL", severity: "warning", pattern: new RegExp(`금\\d[\\d,]*원(?![\\s]*[(（])(?!\\s?[가-힣]{1,4}\\s?${MONEY_HANGUL_PAREN})`, "g"),
     message: "금액은 숫자 다음 괄호 안에 한글 병기", suggest: "예) 금113,560원(금일십일만삼천오백육십원)" },
   // 물결표 앞뒤 붙여쓰기 — 기간·범위는 "2. 20.∼2. 24." 처럼 붙여 씀. 숫자·날짜·시각 범위(앞은 숫자·
   // 온점·괄호·년월일시분, 뒤는 숫자·연도 생략부호)에만 건다 — "기간( 부터 ~ 까지)" 기입란·"~ ※ 비고"·
