@@ -284,9 +284,9 @@ function paraPr(r: Rec, id: number): string {
     ? `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/paragraph">${el("hh:heading", [["type", headType], ["idRef", headId], ["level", level]])}</hp:case>`
       + `<hp:default>${el("hh:heading", [["type", "NONE"], ["idRef", 0], ["level", 0]])}</hp:default></hp:switch>`
     : el("hh:heading", [["type", headType], ["idRef", headId], ["level", level]])
-  // HwpUnitChar 갈래는 값의 절반 — 반으로 안 나뉘는 홀수 값은 한글이 글자 단위(CHAR)로 적는다
+  // HwpUnitChar 갈래는 값의 절반 — 반으로 안 나뉘는 홀수 값 V 는 한글이 글자 단위(CHAR) (V − 1)/2 로 적는다(−1579 → −790)
   const margins = (div: number): string => {
-    const m = (tag: string, x: number): string => el(tag, [["value", div === 1 ? x : Math.trunc(x / div)], ["unit", div !== 1 && x % 2 ? "CHAR" : "HWPUNIT"]])
+    const m = (tag: string, x: number): string => el(tag, [["value", Math.floor(x / div)], ["unit", div !== 1 && x % 2 ? "CHAR" : "HWPUNIT"]])
     return "<hh:margin>" + m("hc:intent", indent) + m("hc:left", left) + m("hc:right", right) + m("hc:prev", prev) + m("hc:next", next) + "</hh:margin>"
   }
   const lineSpacing = (div: number): string => el("hh:lineSpacing", [["type", pick(LINE_SPACINGS, spType)],

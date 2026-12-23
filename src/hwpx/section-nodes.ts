@@ -5,6 +5,7 @@
 
 import { sanitizeHref } from "../utils.js"
 import { formButtonLabel } from "../shared/form-object.js"
+import { clickHereCommandGuide } from "../shared/field-command.js"
 import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
 
@@ -83,7 +84,7 @@ export const PH_CLOSE = "\x1D"
 /**
  * 미기입 누름틀의 안내문 — CLICK_HERE 이고 수정 안 됨(dirty≠1)일 때만. 이런 필드의 값 자리 글이 안내문과
  * 같으면 한컴은 화면에만 흐리게 보이고 인쇄하지 않는다(한컴 PDF 실측, HWP5 body.ts 수정 비트 규칙과 같은 판정).
- * 안내문은 stringParam Direction, 없으면 Command 의 "Direction:wstring:<N>:" 뒤 N자.
+ * 안내문은 stringParam Direction, 없으면 Command 의 안내문(shared/field-command.ts).
  */
 export function clickHereGuide(fieldBegin: Element): string | undefined {
   if ((fieldBegin.getAttribute("type") || "").toUpperCase() !== "CLICK_HERE") return undefined
@@ -98,11 +99,7 @@ export function clickHereGuide(fieldBegin: Element): string | undefined {
     if (tag !== "stringParam") continue
     const name = ch.getAttribute("name")
     if (name === "Direction") return ch.textContent || undefined
-    if (name === "Command") {
-      const cmd = ch.textContent || ""
-      const m = /Direction:wstring:(\d+):/.exec(cmd)
-      if (m) fromCommand = cmd.slice(m.index + m[0].length, m.index + m[0].length + Number(m[1])) || undefined
-    }
+    if (name === "Command") fromCommand = clickHereCommandGuide(ch.textContent || "")
   }
   return fromCommand
 }

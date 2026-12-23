@@ -83,9 +83,22 @@ export function addBoxEdges(lines: EdgeLines, bf: RenderBorderFill, { x, y, w, h
   if (bf.left) lines.add(x, y, x, y + h, bf.left, true)
 }
 
-/** 내용 뒤에: 칸 대각선 → 칸 테두리 → 표 영역 테두리·대각선 */
+/**
+ * 내용 뒤에: 칸 대각선 → 칸 테두리 → 표 영역 테두리·대각선. 표 서식이 셀 나눔선을 쓰면(cut) 쪽에서 잘려 이어지는 칸의 자른 자리(앞 쪽 아래 변, 다음 쪽 위 변)는
+ * 칸 테두리가 아니라 그 선이다(한컴 PDF 101짝: 나눔선에 선 모양이 없는 표의 자른 자리 1,369곳 모두 선 없음, rhwp 16418295_square_rowbreak_table 1·2쪽)
+ */
 export function drawTableLines(tbl: Element, frames: CellFrame[], ctx: Ctx): void {
-  const pages = new Map<number, EdgeLines>()
+  const pages = new Map<number, EdgeLines>(), cut = ctx.styles.borderFill.get(tbl.getAttribute("borderFillIDRef") ?? "")?.cut
+  /** 칸마다 처음 놓인 차례와 끝난 차례. 되풀이한 머리 행은 잘린 것이 아니다 */
+  const span = new Map<CellFrame["c"], [number, number]>()
+  if (cut !== undefined) for (const { c, part, head } of frames) if (!head) {
+    const [from, to] = span.get(c) ?? [part, part]
+    span.set(c, [Math.min(from, part), Math.max(to, part)])
+  }
+  /** 되풀이한 머리 행이 끝나는 자리. 그 바로 아래 칸은 위 변도 나눔선도 긋지 않는다
+   *  (한컴 PDF: 머리 행의 아래 변과 선이 다른 2,428칸 가운데 2,406칸이 머리 행의 선만, 나머지는 다른 선과 겹쳐 가리지 못했다) */
+  const headEnd = new Map<number, number>()
+  for (const { part, head, y, h } of frames) if (head) headEnd.set(part, Math.max(headEnd.get(part) ?? 0, y + h))
   for (const f of frames) {
     const bf = f.c.bfId != null ? ctx.styles.borderFill.get(f.c.bfId) : undefined
     if (!bf) continue
@@ -93,7 +106,8 @@ export function drawTableLines(tbl: Element, frames: CellFrame[], ctx: Ctx): voi
     if (diag) { ctx.page = f.page; emit(ctx, diag) }
     let lines = pages.get(f.page)
     if (!lines) pages.set(f.page, lines = new EdgeLines())
-    addBoxEdges(lines, bf, f)
+    const [from, to] = span.get(f.c) ?? [f.part, f.part]
+    addBoxEdges(lines, from === to ? bf : { ...bf, top: f.part > from ? cut ?? undefined : bf.top, bottom: f.part < to ? cut ?? undefined : bf.bottom }, f, Math.abs(f.y - (headEnd.get(f.part) ?? Infinity)) > 1)
   }
   for (const [page, lines] of pages) { ctx.page = page; for (const s of lines.lines()) emit(ctx, s) }
   for (const z of zoneFrames(tbl, frames, ctx)) {

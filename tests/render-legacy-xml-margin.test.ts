@@ -1,5 +1,5 @@
 /**
- * version.xml xmlVersion 이 1.3 미만인 HWPX 의 hp:case 여백 값은 옛 표기로 읽는다: 짝수 값 V 는 V/2 HWPUNIT, 홀수 값은 글자 단위 trunc(V/2) × 5.
+ * version.xml xmlVersion 이 1.3 미만인 HWPX 의 hp:case 여백 값은 옛 표기로 읽는다: 짝수 값 V 는 V/2 HWPUNIT, 홀수 값은 글자 단위 (V − 1)/2 개.
  *
  * rhwp 가 HWP 를 바꾼 issue1891 80168·86712 HWPX(xmlVersion 1.2, case 값 = HWP 문단 모양 값의 절반)를 한컴 2020·2022 가 찍은 PDF 에서
  * 내어쓰기 짝수 값(−2336·−2420 등)은 절반, 홀수 값(−2437 등)은 2.5배로 들어간다(80168 paraPr 36 둘째 줄 61pt). 같은 문단 모양의 원본 HWP PDF 는
@@ -31,7 +31,12 @@ describe("xmlVersion 1.3 미만 HWPX 의 case 여백 값", () => {
   })
   it("1.2: 짝수는 절반, 홀수는 글자 단위", () => {
     const s = parseRenderStyles(head, { xmlVersion: 1.2 })
-    assert.deepEqual([s.paraGeom.get("36")?.marginIntent, s.paraGeom.get("38")?.marginIntent], [-6090, -1168])
+    assert.deepEqual([s.paraGeom.get("36")?.marginIntent, s.paraGeom.get("38")?.marginIntent], [-6095, -1168])
+    // 글자 단위는 바탕글 글자 크기의 1/200 이다
+    const big = head.replace("<hh:refList>", `<hh:refList><hh:charProperties><hh:charPr id="7" height="1200"/></hh:charProperties>`)
+      .replace("</hh:refList>", `<hh:styles><hh:style id="0" type="PARA" name="바탕글" charPrIDRef="7"/></hh:styles></hh:refList>`)
+    const b = parseRenderStyles(big, { xmlVersion: 1.2 })
+    assert.deepEqual([b.paraGeom.get("36")?.marginIntent, b.paraGeom.get("38")?.marginIntent], [-7314, -1168])
   })
   it("1.31·1.5·모름: 값 그대로", () => {
     for (const xmlVersion of [1.31, 1.5, undefined]) {

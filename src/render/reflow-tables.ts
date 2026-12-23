@@ -137,7 +137,7 @@ export function noteBottom(fn: Element): number {
   for (const q of elements(sub)) {
     if (ln(q) !== "p") continue
     const lsa = findChildByLocalName(q, "linesegarray")
-    for (const seg of lsa ? elements(lsa) : []) if (ln(seg) === "lineseg") bottom = Math.max(bottom, num(seg, "vertpos") + num(seg, "vertsize"))
+    for (const seg of lsa ? elements(lsa) : []) if (ln(seg) === "lineseg") bottom = Math.max(bottom, num(seg, "vertpos") + num(seg, "textheight", num(seg, "vertsize")))
   }
   return bottom
 }

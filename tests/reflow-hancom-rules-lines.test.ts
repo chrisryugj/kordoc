@@ -28,10 +28,17 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(v(30000), 5000) // 틈 22000 에 폭 30000 표가 안 들어 그림 바닥 5000 부터
     assert.equal(v(15000), 1600) // 드는 표는 그림 옆 제자리
   })
-  it("문단 여백 unit=\"CHAR\" 값은 5배를 HWPUNIT 으로 읽는다", () => {
+  it("문단 여백 unit=\"CHAR\" 값 하나는 바탕글 글자 크기의 1/200 이다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="400" unit="CHAR"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="53" unit="CHAR"/><hc:next value="0" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
-    const g = parseRenderStyles(head).paraGeom.get("1")!
-    assert.deepEqual([g.marginLeft, g.spaceBefore], [2000, 265]) // 한컴 저장본: 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265
+    const of = (h: string): number[] => { const g = parseRenderStyles(h).paraGeom.get("1")!; return [g.marginLeft, g.spaceBefore] }
+    assert.deepEqual(of(head), [2000, 265]) // 한컴 저장본: 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265
+    // 한컴 2020 PDF(rhwp issue7816 base_style_charpr_20pt): 바탕글이 20pt 면 두 배다. 글자 모양 0 이나 다른 스타일의 크기는 보지 않는다
+    const base = (ref: number): string => head.replace("</hh:charProperties>", `<hh:charPr id="2" height="2000"><hh:fontRef hangul="0" latin="0"/></hh:charPr></hh:charProperties>`)
+      .replace("</hh:refList>", `<hh:styles><hh:style id="0" type="PARA" name="바탕글" paraPrIDRef="0" charPrIDRef="${ref}"/><hh:style id="1" type="PARA" name="본문" paraPrIDRef="0" charPrIDRef="${2 - ref}"/></hh:styles></hh:refList>`)
+    assert.deepEqual([of(base(2)), of(base(0))], [[4000, 530], [2000, 265]])
+    // 한컴 저장 lineseg: 바탕글 14pt 문서(kps-ai)의 왼쪽 100 은 700, 12pt 문서(1051000-201000050)는 600. 줄 기록에 적으므로 정수로 만든다(10.5pt 의 53 은 278.25)
+    const at = (height: number): number[] => of(base(2).replace('height="2000"', `height="${height}"`))
+    assert.deepEqual([at(1400), at(1200), at(1050)], [[2800, 371], [2400, 318], [2100, 278]])
   })
   it("글자처럼 취급하는 수식은 outMargin 좌우까지 폭으로 친다", () => {
     const eq = (om: number) => `<hp:equation baseLine="85"><hp:sz width="900" height="1000"/><hp:pos treatAsChar="1"/><hp:outMargin left="${om}" right="${om}" top="0" bottom="0"/><hp:script>x</hp:script></hp:equation>`
@@ -261,8 +268,10 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const [p] = reflowed(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가가 ${"a".repeat(100)}</hp:t></hp:run></hp:p>`)
     assert.equal(p.map(sg => sg[0])[1], 3) // "가가 " 다음 줄부터 URL — 첫 줄 남은 자리에서 쪼개지 않는다
   })
-  it("기호 사설 영역 U+F0A0 은 그 글꼴의 빈칸 폭으로 잰다 — 함초롬 0.3em", () => {
-    assert.equal(hancomCharWidth("\uf0a0", 1400, 100, -8, "hcr"), 388) // 4·MulDiv(300, 350, 1000) = 420, 자간 4·MulDiv(105, −8, 100) = −32
+  it("기호 글꼴 자리의 U+F0A0(작은 네모 ▪)은 어느 글꼴 문단에서나 Wingdings 폭 0.313em 이다", () => {
+    // 한컴 PDF 6문서: 함초롬바탕 14pt 4.4pt, 맑은 고딕 11pt 3.5pt, 바탕 14pt 4.4pt. 글꼴의 빈칸 폭으로 재면 맑은 고딕·바탕은 0.5em 이었다
+    const w = (faceClass: "hcr" | "fixedPitch" | "font:맑은 고딕") => hancomCharWidth(String.fromCodePoint(0xf0a0), 1400, 100, -8, faceClass)
+    assert.deepEqual([w("hcr"), w("fixedPitch"), w("font:맑은 고딕")], [404, 404, 404]) // 4·MulDiv(312.99, 350, 1000) = 440, 자간 4·MulDiv(110, −8, 100) = −36
   })
   it("문단 모양이 한 줄로 입력(lineWrap=SQUEEZE)이면 넘쳐도 줄을 바꾸지 않는다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD" lineWrap="SQUEEZE"/></hh:paraPr></hh:paraProperties>`)
@@ -310,13 +319,13 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
   it("폭표가 없던 글꼴도 보정표로 새 표를 연다 — 시스템 숫자 0.485em, 배달의민족 도현 한글 0.96em", () => {
     assert.equal(faceClassForReflow("시스템"), "font:시스템")
     assert.equal(fontAdvanceEm1000("시스템", 0x30), 485)
-    assert.equal(fontAdvanceEm1000("시스템", 0x7e), 500) // 표에 없는 영문은 반각
+    assert.equal(fontAdvanceEm1000("시스템", 0x7e), 550) // 표에 없는 영문은 함초롬 폭
     assert.equal(fontAdvanceEm1000("배달의민족 도현", 0xac00), 960)
   })
   it("고정폭 빈칸(fwSpace)은 1/4em 이고 줄을 끊지 않는다 (한컴 저장본 칸 \"변경 전\" 한 줄)", () => {
-    const q = hancomCharWidth("\u2005", 1000, 100, 0, "cjk")
+    const q = hancomCharWidth("\u2005", 1000, 100, 0, "font:바탕")
     assert.equal(q, 248) // 4·⌊1000/16⌋ — 공백(500)의 절반
-    assert.equal(hancomCharWidth("\u2005", 1000, 100, -11, "cjk"), 220) // 자간은 공백처럼 받는다: 248 + 4·MulDiv(62, −11, 100) = 248 − 28
+    assert.equal(hancomCharWidth("\u2005", 1000, 100, -11, "font:바탕"), 220) // 자간은 공백처럼 받는다: 248 + 4·MulDiv(62, −11, 100) = 248 − 28
     const ga = hancomCharWidth("가", 1000, 100, 0, faceClassForReflow("바탕"))
     const body = `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가가<hp:fwSpace/>가</hp:t></hp:run></hp:p>`
     assert.equal(reflowed(body, 3 * ga + q + 4)[0].length, 1) // 0.5em 공백이면 넘쳐 두 줄

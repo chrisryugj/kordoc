@@ -97,6 +97,13 @@ describe("render: 미주가 단을 넘는 자리", () => {
     const pages = await draw(section(`<hp:noteLine length="14692344" type="THICK_SLIM" width="0.7 mm" color="#59B859"/>`, p(t("BODY") + endNote(p(t("N1"), [0])), [2000])))
     assert.deepEqual(rulesOf(pages[0]), ["5 37.5 95 0.99", "5 38.74 95 0.50"])
   })
+  it("구분선 색 none 은 흰 선이다. 검은 선으로 그어 한컴 PDF 에 안 보이는 선이 나왔다(rhwp title-table-then-inline-table)", async () => {
+    const stroke = async (color: string): Promise<string[]> => {
+      const pages = await draw(section(`<hp:noteLine length="4000" type="SOLID" width="0.12 mm"${color}/>`, p(t("BODY") + endNote(p(t("N1"), [0])), [2000])))
+      return [...pages[0].matchAll(/<line x1="5" y1="38" x2="45" y2="38" stroke="([^"]*)"/g)].map(m => m[1].toLowerCase())
+    }
+    assert.deepEqual([await stroke(` color="none"`), await stroke(` color="#000000"`), await stroke("")], [["#ffffff"], ["#000000"], ["#000000"]])
+  })
 })
 
 describe("reflow: 줄이 저장된 미주", () => {

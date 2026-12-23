@@ -7,8 +7,10 @@ import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
 import { isRealStrikeShape } from "../hwpx/styles.js"
 import { nameTable } from "../shared/name-table.js"
 
+/** 글꼴 항목이 한컴 HFT 글꼴. "drawn" 은 찍을 때만이다(같은 이름의 HFT 가 대체로 적힌 TTF 항목, collectHangulFonts) */
+type HftUse = true | "drawn"
 /** 언어 칸(영문·한자·일어·기호) 하나의 글꼴·장평·자간·상대크기 */
-export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: boolean; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
+export interface RenderLangStyle { face?: string; ratio: number; spacing: number; rel: number; hft?: HftUse; /** 글자 위치 %(+ 아래) */ offset?: number; /** CSS font-family 스택 */ fontFamily?: string }
 
 export interface RenderCharStyle {
   /** 글자 크기 (1/100pt — 1000 = 10pt) */
@@ -35,9 +37,11 @@ export interface RenderCharStyle {
   japanese?: RenderLangStyle
   symbol?: RenderLangStyle
   /** 한글 글꼴 항목이 한컴 HFT 글꼴(fontface font type="HFT") — 같은 이름의 TTF 와 조판이 다를 수 있다 */
-  hft?: boolean
+  hft?: HftUse
   /** 빈칸을 글꼴의 빈칸 폭으로 잰다(charPr useFontSpace="1") — 아니면 반각 */
   fontSpace?: boolean
+  /** 커닝을 켠 글자 모양(charPr useKerning="1") */
+  kern?: boolean
   /** 위/아래 첨자 — 한컴은 글자 폭을 크기 16/25 로 잰다 */
   script?: "sup" | "sub"
   /** 한글 글자 위치 %(charPr offset, + 아래). 0 이면 생략 */
@@ -60,6 +64,8 @@ export interface RenderCharStyle {
   borderFill?: string
   /** 한글 2024 이전 판으로 저장된 문서(version.xml appVersion 13 미만) — 조판 규칙 일부가 2024 와 다르다 */
   before2024?: boolean
+  /** 한글 2024 초기 빌드(3622 미만) 저장본 */
+  early2024?: boolean
   /** 큰따옴표 “ ” 를 반각으로 재는 새 빌드 저장본(한글 2022 4605·2024 3901 이상, hwpxQuoteHalf) */
   halfQuote?: boolean
 }
@@ -185,6 +191,8 @@ export interface RenderBorderFill {
   brush?: RenderBrush
   /** 대각선(hh:diagonal 의 선)과 그 모양: "\\"(back)·"/"(slash), 꺾은선, 가로·세로 가운데선 */
   diag?: { e: RenderBorderEdge; back: boolean; slash: boolean; crooked: boolean; midH: boolean; midV: boolean }
+  /** 셀 나눔선(breakCellSeparateLine)을 쓰는 표 서식: 쪽에서 잘린 칸의 자른 자리에 긋는 선. 선 모양(hh:diagonal)이 없으면 null(긋지 않음) */
+  cut?: RenderBorderEdge | null
 }
 
 /** 채움(hc:fillBrush). 겹치는 차례는 면색, 무늬, 그러데이션, 그림 */
@@ -208,6 +216,8 @@ export interface RenderStyles {
   borderFill: Map<string, RenderBorderFill>
   /** "쪽 번호"(Page Number) 스타일의 글자 모양 id — 한컴은 쪽 번호를 이 글꼴로 찍는다 */
   pageNumCharPr?: string
+  /** 스타일 id → 글자 모양 id */
+  styleCharPr?: Map<string, string>
   /** 한글 2024 이전 판으로 저장된 문서 — 판을 모르면(생성 문서 등) 2024 규칙 */
   before2024?: boolean
   /** 한글 2024 초기 빌드(3622 미만) 저장본 — 번호·글머리표 문단도 공백 압축(condense)으로 채운다 */
@@ -275,23 +285,29 @@ const FONT_ALIASES: Record<string, string> = nameTable({
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
   // HY 글꼴의 영문 이름으로 적힌 문서(rhwp k-water-rfp-2024 13쪽 제목이 대체 글꼴로 얇게 나왔다)
   "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M'",
+  "HYHeadLine M": "'HYHeadLine M','HY헤드라인M'",
   "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
+  "HYGothic-Medium": "HYGothic-Medium,'HY중고딕'",
   "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
   "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
+  "새굴림": "'New Gulim','새굴림','Gulim','굴림'",
+  "New Gulim": "'New Gulim','새굴림','Gulim','굴림'",
 })
 
 /** 명조/바탕 계열(serif) 여부 — 아니면 고딕/돋움(sans)으로 본다 */
 export function isSerifFace(face: string): boolean {
   // "신명 중고딕"·"신명 신그래픽" 은 만든 곳 이름(신명)이 앞에 붙은 고딕이다
   if (/고딕|그래픽|디나루|돋움|굴림|Gothic|Dotum|Gulim|Sans/i.test(face)) return false
-  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI Poppy/i.test(face)
+  return /바탕|명조|Batang|Myeong|Mincho|궁서|Gungsuh|Serif|신명|순명|Song|송|Times|Roman|Garamond|Georgia|Cambria|Century|CentSch|Palatino|Bookman|HCI (Poppy|Tulip)/i.test(face)
 }
 
 /** 한컴 전용(HFT) 글꼴은 다른 프로그램이 쓸 글꼴 파일이 없다. 같은 모양의 TTF 를 바로 뒤에 둔다. 한컴 PDF 글자와 그림으로 견준 차례다
- *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양) */
+ *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양. 영문 글꼴은 글자마다 겹쳐 다른
+ *  넓이가 em² 의 몇 % 인지다: HCI Poppy 87자 Palatino Linotype 3.2·Palatino 3.5·Times New Roman 7.5, HCI Tulip 58자 Times New Roman 3.6·Arial 10.2,
+ *  HCI Hollyhock 61자 Arial 3.2. 셋 다 글자 폭도 그 글꼴과 같다) */
 const HFT_KIN: Array<[RegExp, string]> = [
   [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'HY중고딕'"], [/그래픽/, "'HY그래픽'"], [/궁서/, "'HY궁서'"],
-  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Times New Roman'"], [/^HCI (Hollyhock|Tulip)/, "Arial"],
+  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Palatino Linotype',Palatino,'Times New Roman'"], [/^HCI Tulip/, "'Times New Roman'"], [/^HCI Hollyhock/, "Arial"],
 ]
 const hftKin = (face: string): string => /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
 
@@ -337,7 +353,7 @@ function effectOf(el: Element): Pick<RenderCharStyle, "shadow" | "relief" | "out
 }
 
 /** fontfaces 테이블에서 HANGUL 그룹의 font id → 글꼴명 맵 (없으면 첫 그룹) */
-function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>, substKoPub = false, kopubFallback?: string): Map<string, string> {
+function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Map<string, HftUse>, substKoPub = false, kopubFallback?: string): Map<string, string> {
   const map = new Map<string, string>()
   const findFaces = (el: Element, depth: number): Element | null => {
     if (depth > 24) return null
@@ -374,16 +390,23 @@ function collectHangulFonts(root: Element, lang = "HANGUL", hftIds?: Set<string>
     let type = e.getAttribute("type")
     // 한양 글꼴은 HFT 로만 있다 — 글꼴 항목이 TTF 면 한컴은 그 이름의 TTF 를 못 찾아 대체 글꼴(substFont)로 조판한다
     // (한컴 저장 lineseg: 한양중고딕 TTF → HY중고딕·한컴바탕 등. 두 줄 이상 문단 줄 시작 +53)
+    // 한컴·윈도우에 들어 있지 않은 가는둥근제목체·나눔명조·하이텔울릉도제목체도 대체 글꼴이 적혀 있으면 그 글꼴이 없는 PC 에서 짠 줄이고, 한컴 PDF 도 대체
+    // 글꼴로 찍혔다(줄 시작이 모두 맞는 문단: rhwp cheongju-taxi-report-173p 의 가는둥근제목체 378개 가운데 제 폭 36, 대체 글꼴 폭 340.
+    // prism-1351000-202000035 의 나눔명조 12개 가운데 3, 12). 글꼴이 있는 PC 도 대체 글꼴을 적으므로 다른 글꼴은 그대로 둔다(모두 바꾸면 20,408 → 8,088)
     // KoPub 글꼴이 없는 PC 에서 작성·인쇄한 문서는 대체 글꼴로 조판됐다 — 렌더가 저장 줄 나눔으로 판정해 substKoPub 를 켠다(kopubSubstituted)
-    if (face && type === "TTF" && (/^한양/.test(face) || (substKoPub && /^KoPub/.test(face)))) {
-      const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined
-      const sf = sub?.getAttribute("face")
+    // 영문 이름으로 적힌 한양 HFT 항목(HY Sinmyeongjo·HY Junggothic …)은 대체 글꼴 칸에 한글 이름이 있다(rhwp issue10520 1312000-201400067)
+    const sub = Array.from(e.childNodes).find(c => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "substFont") as Element | undefined, sf = sub?.getAttribute("face")
+    // 같은 이름의 HFT 가 대체로 적힌 TTF 항목(휴먼명조·휴먼고딕)은 저장한 PC 에 그 TTF 가 없어 한컴이 HFT 로 찍는다. 저장한 판과 한컴 PDF 를 만든 판이
+    // 같은 문서 56개 가운데 54개의 진하게 글자가 폭 1.05em 이다(대체 글꼴이 다른 TTF 항목은 51개 모두 1em. 보도자료 156776048 3쪽). 저장된 줄에는 TTF 가
+    // 있는 PC 에서 짠 것이 섞여 있어(여러 줄 문단 639개 가운데 줄 시작이 맞는 것 1em 508, 1.05em 555) 줄 나눔은 TTF 폭 그대로 둔다
+    const drawn = type === "TTF" && face === sf && sub?.getAttribute("type") === "HFT"
+    if (face && (type === "TTF" ? /^(한양|가는둥근제목체|나눔명조|하이텔)/.test(face) || (substKoPub && /^KoPub/.test(face)) : type === "HFT" && /^HY [A-Z]/.test(face))) {
       if (sf) { face = sf; type = sub!.getAttribute("type") }
       // 대체 글꼴 항목이 없는 KoPub 은 호출부가 준 기본 대체 글꼴(kopubFallback)로
       else if (kopubFallback && /^KoPub/.test(face)) face = kopubFallback
     }
     if (id != null && face) map.set(id, face)
-    if (id != null && hftIds && type === "HFT") hftIds.add(id)
+    if (id != null && hftIds && (type === "HFT" || drawn)) hftIds.set(id, type === "HFT" || "drawn")
   }
   return map
 }
@@ -451,8 +474,8 @@ function findDeep(el: Element, name: string, depth = 0): Element | null {
   return null
 }
 
-/** paraPr 요소 → 문단 기하 (margin·lineSpacing은 hp:switch/case 안이라 재귀 탐색) */
-function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): RenderParaGeom {
+/** paraPr 요소 → 문단 기하 (margin·lineSpacing은 hp:switch/case 안이라 재귀 탐색). charUnit: 글자 단위 여백 하나의 HWPUNIT */
+function parseParaGeom(el: Element, oldUnit: boolean, legacyCase: boolean, charUnit: number): RenderParaGeom {
   const g: RenderParaGeom = { ...DEFAULT_PARA_GEOM }
   const condense = Number(el.getAttribute("condense")) || 0
   if (condense > 0) g.condense = condense
@@ -470,17 +493,17 @@ function parseParaGeom(el: Element, oldUnit = false, legacyCase = false): Render
     // (한컴 저장 lineseg: 1.2·1.3 문서의 그런 문단 첫 줄 horzpos = left/2 가 262개 중 243개. hp:case 안·1.4 이상(생성기 포함)은 값 그대로)
     const parentTag = ((margin.parentNode as Element | null)?.tagName ?? "").replace(/^[^:]+:/, "")
     const plain = oldUnit && parentTag === "paraPr"
-    // version.xml xmlVersion 1.3 미만 문서의 hp:case 여백 값은 옛 표기다: 짝수 V 는 V/2 HWPUNIT, 홀수는 글자 단위 trunc(V/2) × 5(unit 속성은 보지 않는다).
+    // version.xml xmlVersion 1.3 미만 문서의 hp:case 여백 값은 옛 표기다: 짝수 V 는 V/2 HWPUNIT, 홀수는 글자 단위 (V − 1)/2(unit 속성은 보지 않는다).
     // 한컴 2020·2022 PDF: rhwp issue1891 80168 HWPX(xmlVersion 1.2) 내어쓰기 짝수 −2336·−2420 은 절반, 홀수 −2437 은 2.5배(둘째 줄 61pt)로 들어간다
     const legacy = legacyCase && parentTag === "case"
+    // 글자 단위 값 하나는 바탕글 글자 크기의 1/200 이다. 문단의 글자 크기와는 상관없다(rhwp issue7816 base_style_charpr_20pt 의 한컴 2020 PDF: 바탕글
+    // 20pt 면 들여쓰기 500 이 50pt. 한컴 저장 lineseg: 바탕글 10pt 문서는 왼쪽 400 → horzpos 2000, 위 간격 53 → 첫 줄 265, 14pt 문서는 100 → 700)
+    const chars = (n: number): number => Math.round(n * charUnit)
     const v = (n: string): number => {
       const c = findDeep(margin, n)
-      if (legacy) {
-        const raw = c ? Number(c.getAttribute("value")) || 0 : 0
-        return raw % 2 === 0 ? raw / 2 : Math.trunc(raw / 2) * 5
-      }
-      // unit="CHAR" 값은 5배가 HWPUNIT 이다(한컴 저장 lineseg: 왼쪽 400 → horzpos 2000, 100 → 500, 위 간격 53 → 첫 줄 265 — 글자 크기 1000~1200 모두)
-      const x = c ? (Number(c.getAttribute("value")) || 0) * (c.getAttribute("unit") === "CHAR" ? 5 : 1) : 0
+      const raw = c ? Number(c.getAttribute("value")) || 0 : 0
+      if (legacy) return raw % 2 === 0 ? raw / 2 : chars(Math.floor(raw / 2))
+      const x = c?.getAttribute("unit") === "CHAR" ? chars(raw) : raw
       return plain ? Math.trunc(x / 2) : x
     }
     g.marginLeft = v("left")
@@ -530,12 +553,14 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   // 한컴 2020 PDF 는 hp:switch 밖 오른쪽 여백 16724 를 그대로 써 문단마다 두 줄. 절반으로 읽어 한 줄씩 1쪽이었다). 코퍼스에서 두 판이 어긋난 HWPX 는 이 한 건
   const oldUnit = Number.isFinite(hv) && hv < 1.4 && !(opts?.xmlVersion !== undefined && opts.xmlVersion >= 1.4)
   const legacyCase = opts?.xmlVersion !== undefined && opts.xmlVersion < 1.3
+  /** 바탕글(첫 스타일)의 글자 모양. 글자 모양은 문단 모양보다 앞에 적힌다 */
+  const baseChar = findDeep(root, "style")?.getAttribute("charPrIDRef") ?? ""
   // fontfaces(HANGUL) 선파싱 — charPr fontRef 해석에 쓴다
-  const hftHangul = new Set<string>(), hftLatin = new Set<string>()
+  const hftHangul = new Map<string, HftUse>(), hftLatin = new Map<string, HftUse>()
   const sk = !!opts?.substKoPub, fb = opts?.kopubFallback
   const hangulFonts = collectHangulFonts(root, "HANGUL", hftHangul, sk, fb)
   const latinFonts = collectHangulFonts(root, "LATIN", hftLatin, sk, fb)
-  const hftHanja = new Set<string>(), hftJapanese = new Set<string>(), hftSymbol = new Set<string>()
+  const hftHanja = new Map<string, HftUse>(), hftJapanese = new Map<string, HftUse>(), hftSymbol = new Map<string, HftUse>()
   const langFonts = { hanja: [collectHangulFonts(root, "HANJA", hftHanja, sk, fb), hftHanja], japanese: [collectHangulFonts(root, "JAPANESE", hftJapanese, sk, fb), hftJapanese], symbol: [collectHangulFonts(root, "SYMBOL", hftSymbol, sk, fb), hftSymbol] } as const
   // 탭 정의 — 문단의 tabPrIDRef 는 워크가 끝난 뒤 해석(순서 무관)
   const autoTabPr = new Set<string>()
@@ -565,18 +590,18 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         // "Bundesverfassungsgerichts" 125.15pt = 한컴바탕 12524. 한글 칸 함초롬바탕 13240 으로 재 줄마다 낱말이 일찍 넘어갔다.
         // 영문 목록 없는 합성 문서 PDF 40건 모두 영문이 Haansoft Batang)
         const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "") ?? (latinFonts.size === 0 && hangulFonts.size > 0 ? "한컴바탕" : undefined)
-        const latinHft = hftLatin.has(fontRef?.getAttribute("latin") ?? "")
+        const latinHft = hftLatin.get(fontRef?.getAttribute("latin") ?? "")
         const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
         const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
-        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: true } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
+        const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: latinHft } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
         const rel = num(relEl, "hangul", 100)
-        const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.has(fontRef?.getAttribute("hangul") ?? "")
+        const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.get(fontRef?.getAttribute("hangul") ?? "")
         // 한자·일어·기호 칸 — 한글 칸과 다를 때만(글꼴 칸이 목록에 없으면 한글 칸 글꼴)
         const langs: Partial<Record<"hanja" | "japanese" | "symbol", RenderLangStyle>> = {}
         for (const lang of ["hanja", "japanese", "symbol"] as const) {
-          const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang]
-          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...((fonts.has(ref) ? hfts.has(ref) : hangulHft) ? { hft: true } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
-          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || !!ls.hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
+          const ref = fontRef?.getAttribute(lang) ?? "", [fonts, hfts] = langFonts[lang], hft = fonts.has(ref) ? hfts.get(ref) : hangulHft
+          const ls: RenderLangStyle = { face: fonts.get(ref) ?? face, ratio: num(ratioEl, lang, 100), spacing: num(spacingEl, lang, 0), rel: num(relEl, lang, 100), ...(hft ? { hft } : {}), ...draw(fonts.get(ref) ?? face, num(offsetEl, lang, 0)) }
+          if (ls.face !== face || ls.ratio !== hangulRatio || ls.spacing !== hangulSpacing || ls.rel !== rel || hft !== hangulHft || (ls.offset ?? 0) !== offset) langs[lang] = ls
         }
         styles.charPr.set(id, {
           // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
@@ -596,10 +621,11 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           // 흰 음영은 흰 바탕에서 보이지 않고 색 칸 위에서만 흰 상자가 된다 — 확인 전이라 그리지 않는다
           ...(shadeColor && /^#[0-9A-Fa-f]{6}$/.test(shadeColor) && shadeColor.toUpperCase() !== "#FFFFFF" ? { shade: shadeColor } : {}),
           ...(el.getAttribute("borderFillIDRef") ? { borderFill: el.getAttribute("borderFillIDRef")! } : {}),
-          ...(hftHangul.has(fontRef?.getAttribute("hangul") ?? "") ? { hft: true } : {}),
+          ...(hangulHft ? { hft: hangulHft } : {}),
           ...(latin.face !== face || latin.ratio !== (Number(ratioEl?.getAttribute("hangul")) || 100) || latin.spacing !== (Number(spacingEl?.getAttribute("hangul")) || 0) || latin.rel !== rel || (latin.offset ?? 0) !== offset ? { latin } : {}),
           ...langs,
           ...(el.getAttribute("useFontSpace") === "1" ? { fontSpace: true } : {}),
+          ...(el.getAttribute("useKerning") === "1" ? { kern: true } : {}),
           ...(findChildByLocalName(el, "supscript") ? { script: "sup" as const } : findChildByLocalName(el, "subscript") ? { script: "sub" as const } : {}),
         })
       }
@@ -611,7 +637,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
       if (id != null) {
         const align = findChildByLocalName(el, "align")
         styles.paraAlign.set(id, (align?.getAttribute("horizontal") as ParaAlign) || "JUSTIFY")
-        styles.paraGeom.set(id, parseParaGeom(el, oldUnit, legacyCase))
+        styles.paraGeom.set(id, parseParaGeom(el, oldUnit, legacyCase, (styles.charPr.get(baseChar)?.height || 1000) / 200))
         const tab = el.getAttribute("tabPrIDRef")
         if (tab != null) paraTabRef.set(id, tab)
         const heading = findDeep(el, "heading")
@@ -659,8 +685,13 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const crook = Number(findChildByLocalName(el, "slash")?.getAttribute("Crooked")) || 0, center = (el.getAttribute("centerLine") ?? "NONE") !== "NONE"
         const back = on("backSlash"), slash = on("slash")
         if (e && (back || slash || center)) bf.diag = { e, back, slash, crooked: !center && crook > 0, midH: center && (crook & 1) > 0, midV: center && (crook & 2) > 0 }
+        if (el.getAttribute("breakCellSeparateLine") === "1") bf.cut = e ?? null
         styles.borderFill.set(id, bf)
       }
+    }
+    if (tag === "style") {
+      const id = el.getAttribute("id"), cp = el.getAttribute("charPrIDRef")
+      if (id != null && cp != null) (styles.styleCharPr ??= new Map()).set(id, cp)
     }
     if (tag === "style" && (el.getAttribute("engName") === "Page Number" || el.getAttribute("name") === "쪽 번호")) {
       const cp = el.getAttribute("charPrIDRef")
@@ -687,6 +718,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     if (g && (bu?.ch || bu?.image)) g.bullet = bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
+  if (early2024) for (const st of styles.charPr.values()) st.early2024 = true
   if (halfQuote) for (const st of styles.charPr.values()) st.halfQuote = true
   return styles
 }

@@ -28,9 +28,9 @@ describe("reflow 한컴 조판 규칙", () => {
     for (const [ch, h] of [["가", 1000], ["A", 1100], [" ", 1300]] as const) assert.equal(hancomCharWidth(ch, h, 100, 0, "hcr") % 4, 0)
   })
 
-  it("폭표 없는 한글 글꼴은 한글 1em, 함초롬은 함초롬 폭, 명조·고딕은 고정폭", () => {
-    assert.equal(faceClassForReflow("HY엽서M"), "cjk")
-    assert.equal(faceClassForReflow("신명조"), "cjk")
+  it("폭표 없는 글꼴은 한컴바탕 폭, 함초롬은 함초롬 폭, 명조·고딕은 고정폭", () => {
+    assert.equal(faceClassForReflow("HY엽서M"), "font:한컴바탕")
+    assert.equal(faceClassForReflow("신명조"), "font:한컴바탕")
     assert.equal(faceClassForReflow("바탕"), "font:바탕") // 한컴 저장본 맞춤 폭표
     assert.equal(faceClassForReflow("명조"), "fixedPitch") // 옛 HFT 기본 글꼴은 고정폭
     assert.equal(faceClassForReflow("고딕"), "font:고딕") // 고정폭 표 + ‘’“” 반각
@@ -44,12 +44,10 @@ describe("reflow 한컴 조판 규칙", () => {
     assert.equal(faceClassForReflow("돋움체"), "font:돋움체") // 굴림체와 같은 폭표
     assert.equal(faceClassForReflow("바탕체"), "fixedPitch")
     assert.equal(faceClassForReflow("KoPub바탕체 Light"), "font:KoPub바탕체 Light")
-    assert.equal(hancomCharWidth("가", 1000, 100, 0, "cjk"), 1000)
-    assert.equal(hancomCharWidth("A", 1000, 100, 0, "cjk"), hancomCharWidth("A", 1000, 100, 0, "hcr"))
   })
 
   it("반각 형태(｢ ｣ ･)는 표에 따로 없으면 반각, 옛한글 조합 자모는 한 글자 폭", () => {
-    for (const fc of ["cjk", "fixedPitch", "hcr", "font:HY견고딕"] as const) assert.equal(hancomCharWidth("｢", 1000, 100, 0, fc), 500, fc)
+    for (const fc of ["font:한컴바탕", "fixedPitch", "hcr", "font:HY견고딕"] as const) assert.equal(hancomCharWidth("｢", 1000, 100, 0, fc), 500, fc)
     // ᄒ+ᆞ+ᆫ 세 자모가 한 글자 — 41자 폭(41000)에 꼭 차고 넘치지 않는다
     const old = "ᄒᆞᆫ"
     assert.deepEqual(reflowed(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${old.repeat(42)}</hp:t></hp:run></hp:p>`)[0].map(s => s[0]), [0])

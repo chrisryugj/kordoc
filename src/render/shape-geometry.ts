@@ -86,20 +86,27 @@ export interface ShapeFrame extends Omit<ObjectGeometry, "rotation"> {
 const sameSize = (w: number, h: number, boxW: number, boxH: number): boolean =>
   Math.abs(w - boxW) <= Math.max(20, boxW * 0.01) && Math.abs(h - boxH) <= Math.max(20, boxH * 0.01)
 
+/** 뒤집기 표시의 부호 [좌우, 상하]. up 은 바깥 묶음의 부호다. 뒤집은 묶음은 안쪽 도형의 행렬에만 적히고 도형의 flip 은 그대로라, 모으지 않으면 좌우와 상하로
+ *  함께 뒤집은 묶음의 글이 180도 돌아간다(rhwp issue9833 agri_vocational_education_report 한컴 2020 PDF: 그런 꼬리말 묶음의 쪽 번호가 바로 선다) */
+export function flipSigns(el: Element, up: [number, number] = [1, 1]): [number, number] {
+  const flip = findChildByLocalName(el, "flip")
+  return [flip?.getAttribute("horizontal") === "1" ? -up[0] : up[0], flip?.getAttribute("vertical") === "1" ? -up[1] : up[1]]
+}
+
 /**
  * 도형을 그릴 틀. 배율은 좌표에 곱하고 회전만 SVG 에 맡긴다: 선 굵기·점선 간격·글은 배율을 받지 않는다.
  *  - 크기의 정본은 renderingInfo 행렬 × orgSz 다. 떠 있는 도형 4,362개 가운데 3,885개는 이 크기가 sz 와 같고, sz 가 낡은 477개는
  *    curSz 와 같다(한컴 PDF 도 그 크기: 26곳 가운데 확인한 23곳 모두). 원본이 100×100 인 가로선은 세로 배율이 0 이다
  *  - 행렬이 sz·curSz 어느 쪽과도 맞지 않는 문서(단위 행렬만 적은 생성 문서)와 행렬이 없는 문서는 curSz·rotationInfo 를 쓴다
- * page 는 묶음 안 도형의 원본 → 쪽 행렬
+ * page 는 묶음 안 도형의 원본 → 쪽 행렬, up 은 그 도형을 담은 묶음들의 뒤집기(flipSigns)
  */
-export function shapeFrame(o: ParaObj, boxX: number, boxY: number, page?: Affine): ShapeFrame {
-  const el = o.el, org = findChildByLocalName(el, "orgSz"), cur = findChildByLocalName(el, "curSz"), flip = findChildByLocalName(el, "flip")
+export function shapeFrame(o: ParaObj, boxX: number, boxY: number, page?: Affine, up?: [number, number]): ShapeFrame {
+  const el = o.el, org = findChildByLocalName(el, "orgSz"), cur = findChildByLocalName(el, "curSz")
   const ow = num(org, "width"), oh = num(org, "height"), cw = num(cur, "width"), ch = num(cur, "height")
   // 가로선·세로선은 한쪽 크기가 정말 0 이다. 그 밖의 도형은 0 인 쪽을 원본·sz 로 읽는다
   const thin = o.tag === "line" || o.tag === "connectLine"
   const w0 = cw > 0 ? cw : thin && ch > 0 ? 0 : ow || o.width, h0 = ch > 0 ? ch : thin && cw > 0 ? 0 : oh || o.height
-  let fx = flip?.getAttribute("horizontal") === "1" ? -1 : 1, fy = flip?.getAttribute("vertical") === "1" ? -1 : 1
+  let [fx, fy] = flipSigns(el, up)
   const m = page ?? (ow > 0 || oh > 0 ? renderingMatrix(el) : null)
   const placed = m && rotatedBounds({ x: 0, y: 0, w: ow, h: oh }, [m])
   const attrs = objectGeometry(el, boxX, boxY, w0, h0, o.width || w0, o.height || h0)
@@ -108,7 +115,7 @@ export function shapeFrame(o: ParaObj, boxX: number, boxY: number, page?: Affine
     return { ...attrs, at: (px, py) => [attrs.x + (fx < 0 ? ow - px : px) * sx, attrs.y + (fy < 0 ? oh - py : py) * sy] }
   }
   const [a, b, c, d] = m, sx = Math.hypot(a, b), sy = Math.hypot(c, d), w = ow * sx, h = oh * sy
-  // 뒤집기는 축을 거꾸로 읽고, 남은 것이 회전이다. 뒤집기 표시가 행렬과 어긋나면(묶음을 뒤집은 도형) 글이 바로 서는 쪽을 고른다
+  // 뒤집기는 축을 거꾸로 읽고, 남은 것이 회전이다. 뒤집기 표시가 행렬과 어긋나면 글이 바로 서는 쪽을 고른다
   if ((a * d - b * c) * fx * fy < 0) { fy = d < 0 ? -1 : 1; fx = a * d < b * c ? -fy : fy }
   const ux = sx > 1e-9 ? [a * fx / sx, b * fx / sx] : sy > 1e-9 ? [d * fy / sy, -c * fy / sy] : [1, 0]
   const uy = sy > 1e-9 ? [c * fy / sy, d * fy / sy] : [-ux[1], ux[0]]

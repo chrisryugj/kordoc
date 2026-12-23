@@ -18,11 +18,11 @@ const n2 = (v: number): string => String(Math.round(v * 100) / 100)
 /** 점선 한 벌(켬·끔을 u 로). 여기 없는 종류는 점선이 아니다 */
 const DASH = nameTable<number[]>({ DASH: [1, 1.5], DOT: [5, 3], LONG_DASH: [10, 3], DASH_DOT: [10, 3, 1, 3], DASH_DOT_DOT: [10, 3, 1, 3, 1, 3] })
 
-/** 점선 속성(선 굵기 w pt). 점선이 아니면 "" */
-export function dashAttrs(type: string, w: number): string {
-  if (type === "CIRCLE") return ` stroke-linecap="round" stroke-dasharray="0,${n2(Math.max(w, 0.05) * 2)}"`
+/** 점선 속성(선 굵기 w, 켬·끔의 단위 u, CIRCLE 점 간격 step. 모두 pt). 점선이 아니면 "". 기본값은 테두리의 것이고 도형은 shape-draw.ts 가 준다 */
+export function dashAttrs(type: string, w: number, u = 1.417 * w, step = 2 * w): string {
+  if (type === "CIRCLE") return ` stroke-linecap="round" stroke-dasharray="0,${n2(Math.max(step, 0.1))}"`
   const d = DASH[type]
-  return d ? ` stroke-dasharray="${d.map(v => n2(Math.max(v * 1.417 * w, 0.1))).join(",")}"` : ""
+  return d ? ` stroke-dasharray="${d.map(v => n2(Math.max(v * u, 0.1))).join(",")}"` : ""
 }
 
 /** 여러 줄 선의 줄마다 [가운데에서 떨어진 거리, 굵기](W 에 대한 비율). 가로선은 위, 세로선은 왼쪽이 − */

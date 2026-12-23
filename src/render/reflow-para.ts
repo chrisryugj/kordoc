@@ -3,7 +3,7 @@
  * 감싸기 구역(`WrapZone`)을 피한 줄 배치(`reflowPara`), 그리기 개체 글 높이. XML 도우미 ln·elements·num 도 여기 둔다
  */
 
-import { buildPara, measureTableHeight, tabAdvance, captionExtra, reflowedParas, floatLead, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
+import { buildPara, dropFieldGuides, measureTableHeight, tabAdvance, captionExtra, reflowedParas, storedBreaks, floatLead, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
 import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
@@ -12,7 +12,9 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf } from "./layout.js"
 import { appendNarrowLineFragments } from "./reflow-fragments.js"
 import { lineBorderBox } from "./reflow-borders.js"
-import { joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
+import { charStyle, joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
+import { shadowReach } from "./pic-effects.js"
+import { rubyBox } from "./ruby-text.js"
 
 /** 표 높이 측정용 새 memo — reflow 는 줄을 고쳐 쓰므로 캐시는 매번 새로, 문단 기하는 떠 있는 개체 위치(문단 위 간격 앞)에 쓴다 */
 export const geomMemo = (styles: RenderStyles): ExtentMemo => ({ cell: new WeakMap(), table: new WeakMap(), paraGeom: styles.paraGeom })
@@ -114,6 +116,7 @@ export function reflowPara(
   // 문단 번호는 조판 캐시가 있는 문단도 센다(뒤 문단 번호가 밀리지 않게)
   const bu = nextParaHead(nums, geom, p)
   if (m.segs.length > 0) return null // 이미 캐시 있음 — Tier-1 무회귀
+  dropFieldGuides(m)
 
   // 실텍스트 + UTF-16 유닛 → chars 슬롯 인덱스 매핑 (서로게이트 쌍은 슬롯 1개, 유닛 2개).
   // 폭은 글자마다 제 charPr(글꼴·크기·장평·자간)로 — 부호 run 과 압축된 내용 run 이 섞인 문단도 한컴과 같게.
@@ -152,7 +155,7 @@ export function reflowPara(
         for (let k = i + 1; k < m.chars.length && !m.chars[k].tab; k++) {
           const ck = m.chars[k]
           if (!ck.ch) continue
-          after += glyphWidth(ck.ch, (ck.prId != null ? styles.charPr.get(ck.prId) : undefined) ?? DEFAULT_CHAR).w
+          after += glyphWidth(ck.ch, charStyle(ck, styles)).w
         }
         rightTabFit.push({ wi: widths.length, x, after })
       }
@@ -166,9 +169,10 @@ export function reflowPara(
       if (c.ctrlText) {
         const st0 = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
         // 주석 번호 폭은 한글 2024 가 진하게를 빼고 잰다(2024 저장 시험지 미주 +15) — 2024 이전 판은 진하게 그대로(한글 2022 재조판)
-        const st1a = styles.before2024 ? st0 : { ...st0, bold: false }
+        // 덧말의 본말은 보통 글이라 그 자리 글자 모양 그대로 잰다
+        const st1a = styles.before2024 || c.ruby ? st0 : { ...st0, bold: false }
         // 주석 머리 번호("17)")에는 자간을 매기지 않는다(한글 2022 줄 나눔: 바탕 9pt 자간 −5 각주 130개 — 자간을 넣으면 두 자리 번호 문단이 한 글자 더 든다)
-        const st1 = c.ctrlSup ? st1a : { ...st1a, spacing: 0, ...(st1a.latin ? { latin: { ...st1a.latin, spacing: 0 } } : {}) }
+        const st1 = c.ctrlSup || c.ruby ? st1a : { ...st1a, spacing: 0, ...(st1a.latin ? { latin: { ...st1a.latin, spacing: 0 } } : {}) }
         // 각주·미주 본문 참조 번호는 글자 크기의 3/4 로 잰다(한글 2022 줄 나눔: 번호 1~3자리 모두 75~77% 에서 맞는다. 위첨자 16/25 는 좁다)
         const st = c.ctrlSup ? { ...st1, height: mulDiv(st1.height, 3, 4) } : st1
         for (const ch of c.ctrlText) w += glyphWidth(ch, st).w
@@ -190,7 +194,7 @@ export function reflowPara(
       continue
     }
     if (c.ch === "") continue
-    const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
+    const st = charStyle(c, styles)
     // 폭 테이블: 고정폭 글꼴(굴림체류)은 전용 클래스 — 함초롬 테이블(한글 0.97em)로 재면 줄당 1~2자
     // 과대적재로 wrap 이 어긋난다 (seoul 코퍼스 3건 실측). 폭표 없는 한글 글꼴은 한글 1em(faceClassForReflow).
     // 글자 폭은 한컴처럼 글자마다 4 단위로 양자화하고, 언어별 글꼴·장평·자간·상대크기와 첨자 크기를 따른다(glyphWidth)
@@ -240,8 +244,7 @@ export function reflowPara(
   // 문단 모양의 한 줄로 입력(breakSetting lineWrap="SQUEEZE")도 같다(한컴 저장본: 돋움체 칸 "(mansikzang@korea.kr)" 10500 이 칸 폭 9680 에 한 줄. 줄 수 +56)
   const squeeze = (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE" || !!geom.squeeze
   const NO_WRAP = 1e9
-  // 들여쓰기가 줄 폭 이상이면 한컴은 들여쓰기를 두지 않는다(한컴 저장본: 들여쓰기 32580 문단이 폭 6108 칸에 "담당 공무원" 한 줄)
-  const leads = lineLeads(geom.marginIntent >= avail ? 0 : geom.marginIntent, bu, bulletW)
+  const leads = lineLeads(geom.marginIntent, avail, bu, bulletW)
   const firstWrapWidth = squeeze ? NO_WRAP : Math.max(500, avail - leads.first)
   // 한글 2024 저장본의 번호·글머리표 문단은 공백 압축(condense) 없이 채운다(같은 문서를 압축 0 으로 바꿔 다시 조판하면 저장본 줄 나눔과 같다) —
   // 초기 빌드(early2024)는 압축한다
@@ -281,7 +284,7 @@ export function reflowPara(
   let objBottom = startV
   // 글자처럼 취급하는 글상자는 안 글이 sz 보다 길면 그 글 높이만큼 자란다(한컴 저장본: sz 1249 인 조건 상자 줄 높이 = 안 글 바닥 7629 + 안 여백 425×2)
   // 표 sz 가 칸 저장 높이로 쌓은 행 합보다 크게 남았으면(칸 내용을 지운 편집본) 한컴은 행 합으로 다시 짠다(같은 판 PDF: 칸 282 세 칸 표의 sz 11565 가 한 줄 높이)
-  const effHOf = (o: ParaObj): number => (o.tag === "tbl" ? (staleTableSz(o.el) ? measureTableHeight(o.el, geomMemo(styles)) : Math.max(o.height, measureTableHeight(o.el, geomMemo(styles)))) : o.inline ? Math.max(o.height, drawTextHeight(o.el)) : o.height) + captionExtra(o.el)
+  const effHOf = (o: ParaObj): number => (o.tag === "tbl" ? (staleTableSz(o.el) ? measureTableHeight(o.el, geomMemo(styles)) : Math.max(o.height, measureTableHeight(o.el, geomMemo(styles)))) : o.inline ? Math.max(shadowReach(o.el).reduce((h, v) => h + v, o.height), drawTextHeight(o.el)) : o.height) + captionExtra(o.el)
   let cellFloatBottom = 0, cellTextBelow = 0
   // 칸 안 위아래 배치 개체의 호스트가 공백뿐이면 그 줄은 개체 아래로 내려간다(빈 문단은 제자리) — 한컴 저장본: 칸 안 공백 호스트 8개 중 7개가
   // 개체 바닥 아래(18538 + 1920 + 바깥 283×2 + 표 8328 = 29352), 글자 없는 호스트는 130개가 제자리
@@ -334,7 +337,6 @@ export function reflowPara(
       continue
     }
     if (vertRel === "PAGE" || vertRel === "PAPER") continue
-    const vo = Math.max(0, num(pos, "vertOffset"))
     // vertOffset 은 부호 없는 32비트로 저장된다(4294960072 = −7224) — 위로 올린 개체는 문단 위에서 멈춘다
     const voRaw = num(pos, "vertOffset"), voSigned = Math.max(0, voRaw >= 2 ** 31 ? voRaw - 2 ** 32 : voRaw)
     const effH = effHOf(o)
@@ -543,9 +545,14 @@ export function reflowPara(
       lineBox.length = 0; lineParts.length = 0; lineFloors.length = 0
     }
   }
+  // 자리만 다시 놓는 문단은 저장된 줄에서 나눈다(옆을 흐르는 개체가 없고 줄 폭이 그대로일 때)
+  const was = zones.length ? undefined : storedBreaks.get(p)
+  let at = 0
+  const kept = was?.every(s => Math.abs(s.horzsize - avail) < 4)
+    ? { starts: was.map((s, i) => { while (i && at < realIdx.length && realIdx[at] < s.textpos) at++; return at }) } : undefined
   const wrapLines = () => text.length === 0
     ? { lines: 1, starts: [0], lastLineWidth: 0 }
-    : simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, lineWidth, latinBreak: geom.latinBreak , rightTabs })
+    : kept ?? simulateWrap(text, firstWrapWidth, contWidth, height, 100, paraMode, { widths, spacings, condensePct: condenseUse, kinsoku: "hancom", before2024: styles.before2024, lineWidth, latinBreak: geom.latinBreak , rightTabs })
   let wrap = wrapLines()
   // 그림이 밀려난 줄도 충돌을 발견한 높이는 유지한다. 다시 넓혀 같은 그림을 끌어오는 진동을 막는다.
   if (zones.length) for (let pass = 0; pass < text.length; pass++) {
@@ -629,13 +636,22 @@ export function reflowPara(
       if (!st) continue
       const cp = c.ch.codePointAt(0)!
       const font = c.ch !== " " && st.latin && isLatinCp(cp) ? st.latin : st
-      const fm = fontLineMetrics(font.face, font.hft)
+      const fm = fontLineMetrics(font.face, font.hft === true)
       any = true
       // 글꼴 줄 높이 = 반올림한 ascent + 버린 descent(한컴 저장본: 맑은 고딕 1100 → 1198 + 266 = 1464, 1200 → 1307 + 291 = 1598)
       h = Math.max(h, fm ? Math.round(st.height * fm[0]) + (fm[2] ? Math.round : Math.trunc)(st.height * fm[1]) : st.height)
       b = Math.max(b, fm ? Math.round(st.height * fm[0]) : Math.round(st.height * BASELINE_RATIO))
     }
     return any ? [h, b] : undefined
+  }
+  /** 줄 li 의 덧말까지 든 글의 [높이, 기준선]. 덧말이 없으면 0 */
+  const rubyOf = (li: number): [number, number] => {
+    let h = 0, b = 0
+    for (let k = textposOf[li], e = li === wrap.starts.length - 1 ? m.chars.length : textposOf[li + 1]; k < e; k++) {
+      const c = m.chars[k]
+      if (c.ruby) { const r = rubyBox(c.ruby, heightOf(c.prId) || height); h = Math.max(h, r[0]); b = Math.max(b, r[1]) }
+    }
+    return [h, b]
   }
   const natW = widths.reduce((a, w) => a + w, 0) + spacings.reduce((a, w) => a + w, 0)
   for (let li = 0; li < wrap.starts.length; li++) {
@@ -647,7 +663,8 @@ export function reflowPara(
     // (한컴 저장본: 1000 글자 0.15mm 테두리 → 1042·1084, 1200 글자 0.1mm → 1228·1256, 1100 줄의 1000 테두리 글자는 그대로)
     const [boxTop, boxAll, emptyBorder] = lineBorderBox(m, styles, textposOf[li], textposOf[li + 1] ?? m.chars.length)
     const textH0 = fl ? Math.max(fl[0], lineTextH(li)) : lineTextH(li)
-    const textH = Math.max(textH0, boxAll)
+    const [rubyH, rubyAsc] = rubyOf(li)
+    const textH = Math.max(textH0, boxAll, rubyH)
     // 글 없이 수식만 든 줄은 수식이 글자보다 낮아도 줄 높이가 수식 높이다 — 줄 간격은 글자 높이로(한컴 저장본: 높이 32 수식 줄 vertsize 32, spacing 720 = 1200 × 60%)
     const objOnly = lineObjH[li] > 0 && lineObjH[li] < textH && (() => { const s0 = textposOf[li], e = li === wrap.starts.length - 1 ? m.chars.length : textposOf[li + 1]; for (let k = s0; k < e; k++) { const c = m.chars[k]; if (c.ch && c.ch.trim() !== "") return false } return m.objs.some(o => o.inline && o.tag === "equation" && lineOf(o.index) === li) })()
     // 글 없이 표만 든 문단 끝 줄은 줄 높이가 표(바깥 여백 포함)와 문단 끝 run 의 글자 크기 중 큰 것 — 표를 담은 run 의 글자 크기는 줄 높이에
@@ -695,7 +712,7 @@ export function reflowPara(
     // 기준선 = 글자(높이의 85%)와 개체 윗부분 중 가장 높은 것 — 줄 높이는 그 둘의 합이 아니라 가장 큰 높이다(수식 1650·1050 줄 → 1650, 기준선 924).
     // 문단 세로 정렬이 가운데면 기준선이 줄 가운데(개체 줄 2817 → 1408, 글 줄 1100 → 550), 아래면 줄 바닥(1100 → 1100)
     // 위 정렬이면 0(한컴 저장본: 세로 정렬 TOP 문단의 줄 668개 모두 baseline 0)
-    seg.setAttribute("baseline", String(geom.vertAlign === "TOP" ? 0 : geom.vertAlign === "CENTER" || verticalCenter && (!geom.vertAlign || geom.vertAlign === "BASELINE") ? Math.floor(lineH / 2) : geom.vertAlign === "BOTTOM" ? lineH : endH >= 0 ? Math.max(Math.round(endH * BASELINE_RATIO), lineObjAsc[li]) : Math.max(fl ? fl[1] : Math.round(textH0 * BASELINE_RATIO), boxTop > textH0 ? Math.round(boxTop * BASELINE_RATIO) : 0, lineObjAsc[li])))
+    seg.setAttribute("baseline", String(geom.vertAlign === "TOP" ? 0 : geom.vertAlign === "CENTER" || verticalCenter && (!geom.vertAlign || geom.vertAlign === "BASELINE") ? Math.floor(lineH / 2) : geom.vertAlign === "BOTTOM" ? lineH : endH >= 0 ? Math.max(Math.round(endH * BASELINE_RATIO), lineObjAsc[li]) : Math.max(fl ? fl[1] : Math.round(textH0 * BASELINE_RATIO), boxTop > textH0 ? Math.round(boxTop * BASELINE_RATIO) : 0, lineObjAsc[li], rubyAsc)))
     seg.setAttribute("spacing", String(spacing))
     let box = boxAt(li)
     // 한 줄 문단이 양쪽에 빈 자리를 남긴 어울림 개체 옆에 오고 글이 왼쪽 조각에 다 들면, 왼쪽 조각에 두고 남은 조각마다

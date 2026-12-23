@@ -3,6 +3,10 @@
  *
  * 한컴 PDF 를 재서 정한 모양:
  *  - 선 굵기는 lineShape 의 width 가 HWPUNIT 이다(33 → 0.36, 283 → 2.88, 850 → 8.52pt, 0 은 0.12pt). 묶음 배율을 받지 않는다
+ *  - 점선은 굵기를 0.12pt(600dpi 한 점) 단위로 맞춘 w 로 잰다. 켬·끔의 단위가 1.5w 라 DASH 는 1.5w·2.25w, DOT 은 7.5w·4.5w 이고 CIRCLE 의 점은 2.25w 마다다
+ *    (굵기 0.33~8.5pt 의 선·사각형 23문서와 타원 24문서. 표 테두리는 단위가 1.417w, 점 간격이 2w 다). 사각형은 왼쪽 아래, 둥근 사각형은 오른쪽 아래에서
+ *    시계 방향으로 켠다(PDF 조각이 적힌 차례). 그림 테두리의 DASH 는 오른쪽 위에서 돌며 둥근 끝까지 3w 켜고 w 끈다(156775717 16쪽,
+ *    rhwp mogef-family-announcement-2026 4쪽·evaluation_form_200dpi_scan)
  *  - 둥근 사각형의 반지름은 짧은 변 × ratio %(50 이면 양 끝이 반원, 보도자료 156793334 11쪽 제목 상자)
  *  - 여러 줄 선은 사각형·타원에서 첫 줄이 바깥이고 선에서는 첫 줄이 위·왼쪽이다
  *  - 다각형은 끝 점이 첫 점과 다르면 선을 닫지 않는다. 채움은 닫힌 모양이다(rhwp KTX 2쪽)
@@ -25,15 +29,17 @@ const pointList = (ps: Point[]): string => ps.map(p => `${pt(p[0])},${pt(p[1])}`
 const KAPPA = 0.5522847498
 const toward = (p: Point, q: Point, k: number): Point => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]
 
-interface Pen { type: string; w: number; color: string; attrs: string }
+interface Pen { type: string; w: number; color: string; dashed: boolean; attrs: string }
 
-/** 도형 선. 선이 없으면 null */
-function penOf(el: Element): Pen | null {
+/** 도형 선(picture 면 그림 테두리). 선이 없으면 null */
+function penOf(el: Element, picture = false): Pen | null {
   const line = findChildByLocalName(el, "lineShape"), type = line?.getAttribute("style") ?? "SOLID"
   if (type === "NONE") return null
-  const w = Math.max(0.12, num(line, "width", 33) / 100), color = docColor(line?.getAttribute("color"), "#000000")!
-  const round = type === "SOLID" && line?.getAttribute("endCap") === "ROUND" ? ` stroke-linecap="round" stroke-linejoin="round"` : ""
-  return { type, w, color, attrs: ` stroke="${color}" stroke-width="${w.toFixed(2)}"${dashAttrs(type, w)}${round}` }
+  const width = Math.max(0.12, num(line, "width", 33) / 100), color = docColor(line?.getAttribute("color"), "#000000")!
+  const dot = Math.round(width / 0.12) * 0.12
+  const dash = picture && type === "DASH" ? ` stroke-linecap="round" stroke-dasharray="${pt(dot * 200)},${pt(dot * 200)}" stroke-dashoffset="${pt(-dot * 100)}"` : dashAttrs(type, dot, dot * 1.5, dot * 2.25)
+  const w = dash ? dot : width, round = type === "SOLID" && line?.getAttribute("endCap") === "ROUND" ? ` stroke-linecap="round" stroke-linejoin="round"` : ""
+  return { type, w, color, dashed: !!dash, attrs: ` stroke="${color}" stroke-width="${w.toFixed(2)}"${dash}${round}` }
 }
 
 /** 채움을 겹치고 마지막 채움과 선은 한 요소로 낸다. open 은 그 모양의 여는 글(`<path d="…"`) */
@@ -52,10 +58,27 @@ function ringed(shape: (d: number) => string, fills: string[], pen: Pen | null):
 /** 사각형의 여는 글. 네 변에서 d 만큼 안쪽 */
 const rectOpen = (b: PaintBox, d: number, r = 0): string =>
   `<rect x="${pt(b.x + d)}" y="${pt(b.y + d)}" width="${pt(Math.max(0, b.w - 2 * d))}" height="${pt(Math.max(0, b.h - 2 * d))}"${r > 0 ? ` rx="${pt(Math.max(0, r - d))}"` : ""}`
+/** 점선 사각형의 여는 글. 켬은 path 의 첫 점부터라 from 번째 모서리(왼쪽 아래가 0, 시계 방향)에서 시작한다. 둥글면 그 모서리의 호를 지난 자리다 */
+function dashedRect(b: PaintBox, d: number, r: number, from: number): string {
+  const x = b.x + d, y = b.y + d, X = Math.max(x, b.x + b.w - d), Y = Math.max(y, b.y + b.h - d), ps: Point[] = [[x, Y], [x, y], [X, y], [X, Y]]
+  /** 모서리 i 에서 모서리 j 쪽으로 반지름만큼 간 점 */
+  const at = (i: number, j: number): string => { const p = ps[i % 4], q = ps[j % 4]; return xy(toward(p, q, r / Math.max(1, Math.hypot(q[0] - p[0], q[1] - p[1])))) }
+  const turn = (k: number): string => `L${at(k, k + 3)}${r > 0 ? `A${pt(r)} ${pt(r)} 0 0 1 ${at(k, k + 1)}` : ""}`
+  return `<path d="M${at(from, from + 1)}${[1, 2, 3, 4].map(k => turn(from + k)).join("")}Z"`
+}
+/** 점선 타원의 여는 글. 한컴은 사분원마다 2의 거듭제곱 조각으로 편 꺾은선을 오른쪽 끝 바로 앞 꼭짓점에서 시계 방향으로 켠다. 조각 수는 긴 반지름이 4배면
+ *  두 배다(PDF 점선 조각의 꼭짓점: 10.6·14pt 16조각, 21~68pt 32조각, 77pt 64조각) */
+function dashedEllipse(b: PaintBox): string {
+  const rx = b.w / 2, ry = b.h / 2, cx = b.x + rx, cy = b.y + ry
+  const t = 1 / Math.max(4, 16 * 2 ** Math.ceil(Math.log2(Math.max(rx, ry) / 1800) / 2)), s = 1 - t
+  const from: Point = [cx + rx * (s * s * (s + 3 * t) + 3 * s * t * t * KAPPA), cy - ry * (3 * s * s * t * KAPPA + t * t * (3 * s + t))]
+  const stops: Point[] = [[cx, cy + ry], [cx - rx, cy], [cx, cy - ry], from]
+  return `<path d="M${xy(from)}${stops.map(p => `A${pt(rx)} ${pt(ry)} 0 0 1 ${xy(p)}`).join("")}Z"`
+}
 /** 그림 개체의 테두리. 도형과 달리 선의 바깥 끝이 그림 상자에 맞는다(보도자료 156782482 2쪽: 0.85pt 선이 상자 안쪽에 있다) */
 export function pictureBorder(pic: Element, b: PaintBox): string {
-  const pen = findChildByLocalName(pic, "lineShape") && penOf(pic)
-  return pen ? ringed(d => rectOpen(b, d + pen.w * 50), [], pen) : ""
+  const pen = findChildByLocalName(pic, "lineShape") && penOf(pic, true)
+  return pen ? ringed(d => pen.dashed ? dashedRect(b, d + pen.w * 50, 0, 2) : rectOpen(b, d + pen.w * 50), [], pen) : ""
 }
 
 const TIP_SIZE = nameTable<number>({ SMALL: 2, MEDIUM: 4, LARGE: 6 })
@@ -131,9 +154,9 @@ export function shapeSvg(o: ParaObj, f: ShapeFrame, host: PaintHost): string {
   const ellipse = (d: number): string => `<ellipse cx="${pt(f.x + f.w / 2)}" cy="${pt(f.y + f.h / 2)}" rx="${pt(Math.max(0, f.w / 2 - d))}" ry="${pt(Math.max(0, f.h / 2 - d))}"`
   if (o.tag === "rect") {
     const r = Math.min(f.w, f.h) * Math.max(0, Math.min(50, num(el, "ratio"))) / 100
-    return ringed(d => rectOpen(f, d, r), fills, pen)
+    return ringed(d => pen?.dashed ? dashedRect(f, d, r, r > 0 ? 3 : 0) : rectOpen(f, d, r), fills, pen)
   }
-  if (o.tag === "ellipse") return ringed(ellipse, fills, pen)
+  if (o.tag === "ellipse") return ringed(d => pen?.dashed ? dashedEllipse(f) : ellipse(d), fills, pen)
   if (o.tag === "arc") {
     const c = child("center"), a = child("ax1"), b = child("ax2")
     if (!c || !a || !b) return ringed(ellipse, [], pen)

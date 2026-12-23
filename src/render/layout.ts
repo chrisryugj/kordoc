@@ -26,11 +26,12 @@ export function minOf(values: Iterable<number>, init = Number.POSITIVE_INFINITY)
   return m
 }
 
-/** 셀 하나가 주는 경계 제약: boundary[a] + size = boundary[b] */
+/** 셀 하나가 주는 경계 제약: boundary[a] + size = boundary[b]. min 은 표를 넓혀 풀 때 그 칸이 갖는 가장 좁은 폭 */
 export interface SpanConstraint {
   a: number
   b: number
   size: number
+  min?: number
 }
 
 /**
@@ -114,45 +115,38 @@ function propagateBoundaries(constraints: SpanConstraint[], count: number, x: Ar
   }
 }
 
+/** 한컴이 넓혀 조판한 표에서 가장 좁은 열 */
+const MIN_COL = 100
+
 /**
- * 열 경계 = 칸을 왼쪽부터 이은 가장 긴 길(x[b] = max(x[a] + 칸 너비), 열 너비는 음수가 아니다). 행마다 칸 너비 합이 다르게 저장된
- * 표에서 한컴은 경계마다 거기서 끝나는 칸 중 가장 먼 끝을 잡는다 — 그 길의 끝이 표 sz 너비와 같다. 전체 폭 칸은 끝만 정하므로 빼고
- * 잰다(빼지 않으면 그 칸 하나로 끝이 늘 표 너비가 된다). tight[k] 는 경계 k 가 그 가장 긴 길 위에 있는가(x[k] + 끝까지 가장 긴 길 = 끝).
- * 닿지 않는 경계가 있으면 null
+ * 칸을 왼쪽부터 이은 가장 긴 길: 경계마다 거기서 끝나는 칸 중 가장 먼 끝(열 너비는 음수가 아니다). widen 이면 열은 100, 칸은 제 하한(min)까지
+ * 넓힌다
  */
-export function longestPathBoundaries(constraints: SpanConstraint[], count: number): { x: number[]; tight: boolean[] } | null {
-  // 경계마다 거기서 끝나는·시작하는 칸만 본다. 경계마다 모든 칸을 훑으면 1행 64,000칸 표가 8초였다
+export function longestPathBoundaries(constraints: SpanConstraint[], count: number, widen = false): number[] {
+  // 경계마다 거기서 끝나는 칸만 본다. 경계마다 모든 칸을 훑으면 1행 64,000칸 표가 8초였다
   const byEnd: SpanConstraint[][] = Array.from({ length: count + 1 }, () => [])
-  const byStart: SpanConstraint[][] = Array.from({ length: count + 1 }, () => [])
-  for (const c of constraints) if (c.a >= 0 && c.b <= count && c.a < c.b && !(c.a === 0 && c.b === count)) { byEnd[c.b].push(c); byStart[c.a].push(c) }
-  const x = new Array<number>(count + 1).fill(Number.NEGATIVE_INFINITY)
-  x[0] = 0
+  for (const c of constraints) if (c.a >= 0 && c.b <= count && c.a < c.b) byEnd[c.b].push(c)
+  const x = [0]
   for (let k = 1; k <= count; k++) {
-    for (const c of byEnd[k]) if (x[c.a] > Number.NEGATIVE_INFINITY) x[k] = Math.max(x[k], x[c.a] + c.size)
-    if (x[k] === Number.NEGATIVE_INFINITY) return null
-    x[k] = Math.max(x[k], x[k - 1])
+    let end = x[k - 1] + (widen ? MIN_COL : 0)
+    for (const c of byEnd[k]) end = Math.max(end, x[c.a] + (widen ? Math.max(c.size, c.min ?? 0) : c.size))
+    x.push(end)
   }
-  const y = new Array<number>(count + 1).fill(Number.NEGATIVE_INFINITY)
-  y[count] = 0
-  for (let k = count - 1; k >= 0; k--) {
-    y[k] = y[k + 1]
-    for (const c of byStart[k]) if (y[c.b] > Number.NEGATIVE_INFINITY) y[k] = Math.max(y[k], c.size + y[c.b])
-  }
-  return { x, tight: x.map((v, k) => Math.abs(v + y[k] - x[count]) <= 2) }
+  return x
 }
 
 /**
- * 표 열 경계 — 기본은 전파식(solveBoundaries). 가장 긴 길의 끝이 표 sz 너비(total)와 같고 전파식과 다른 경계가 모두 그 길 위에
- * 있으면 가장 긴 길을 쓴다(같은 판 PDF: 통계표 열 경계 9개가 0.1pt 안, 전파식은 먼저 나온 칸 너비로 4~23pt 어긋났다 — 코퍼스 표
- * 10,968개 중 46개가 이 조건)
+ * 표 열 경계. 행마다 칸 너비 합이 다르게 저장된 표가 있고, 한컴은 그런 표를 좁은 열과 칸을 넓혀 조판하기도 저장된 너비 그대로 조판하기도 한다.
+ * 어느 쪽인지는 표 너비(total)가 알려 준다: 넓혀 푼 끝이 표 너비와 같으면 그 경계, 아니면 저장된 너비로 푼 끝이 같을 때 그 경계다.
+ * 저장된 줄 폭에서 실제 칸 폭을 구한 표 226개에서 풀이에 따라 폭이 갈리는 칸 5,634개 중 5,591개가 이 경계다(종전 풀이 3,917개, 하한을 50 이나
+ * 200 으로 하면 4,152개·4,004개). 어느 끝도 표 너비가 아니면 표 너비를 오른쪽 끝으로 두고 칸 너비를 전파한다
  */
-export function tableColumnBoundaries(constraints: SpanConstraint[], count: number, total?: number, noExactRow = false): number[] {
-  const prop = solveBoundaries(constraints, count, total)
-  if (!total || total <= 0) return prop
-  const lp = longestPathBoundaries(constraints, count)
-  // 칸 너비 합이 표 너비와 같은 행이 없으면(표 너비가 가장 긴 길에서 나왔으면) 길 위에 있지 않은 경계도 가장 긴 길 값 —
-  // 같은 판 PDF: 그런 서식 표의 열 경계 11개가 다 가장 긴 길(전파식 7개). 같은 행이 있으면 종전대로 길 위 경계만(원자력 서식은 전파식이 맞다)
-  return lp && Math.abs(lp.x[count] - total) <= 2 && (noExactRow || lp.x.every((v, k) => Math.abs(v - prop[k]) <= 2 || lp.tight[k])) ? lp.x : prop
+export function tableColumnBoundaries(constraints: SpanConstraint[], count: number, total?: number): number[] {
+  if (total) for (const widen of [true, false]) {
+    const x = longestPathBoundaries(constraints, count, widen)
+    if (Math.abs(x[count] - total) <= 2) return x
+  }
+  return solveBoundaries(constraints, count, total)
 }
 
 /**

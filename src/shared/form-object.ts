@@ -30,6 +30,9 @@ export function formProps(s: string): Map<string, string> {
   return out
 }
 
+/** 단추 이름표의 "&&" 는 "&" 하나로 찍힌다(form-002: "R&&D 자율성트랙(일반)" → "R&D 자율성트랙(일반)") */
+export const formCaption = (raw: string): string => raw.replaceAll("&&", "&")
+
 /** 양식 단추 캡션을 그리는 최소 개체 폭 (HWPUNIT): 상자(≈1,300)에 글자 한 자 이상이 들어갈 때만 한컴이 캡션을 인쇄한다.
  *  폭 1,297 인 선택 상자는 기본 캡션 "선택 상자"가 PDF 에 안 나온다(rhwp issue2470), 폭 4,000 이상은 캡션이 나온다(form-002·서울 결재) */
 export const FORM_CAPTION_MIN_WIDTH = 2300

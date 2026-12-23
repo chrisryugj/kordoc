@@ -1,11 +1,12 @@
 /** SVG → PNG/JPEG 래스터 — sharp optional 의존 (미설치 시 KordocError, SVG 경로는 sharp 불필요) */
 
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
-import { faceClassForRaster, measureTextWidth } from "../hwpx/text-metrics.js"
+import { faceClassForRaster, firstFamily, fontBlankEm, measureTextWidth } from "../hwpx/text-metrics.js"
 import { prepareRasterFonts } from "./raster-fonts.js"
 import { flushHeifCache, toBuffer, type SharpCache } from "../image/webp.js"
 import { SLOT, type ImageFile, type RasterPage } from "./page-images.js"
 import { rasterImages, type SvgImageCache } from "./raster-images.js"
+import { HFT } from "./hft-symbols.js"
 
 export interface RasterizeOptions {
   /** 출력 최대 폭 px (기본 1400) */
@@ -158,7 +159,8 @@ async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: 
     page = { svg: page.replace(TAG, tag => tag.replace(IMAGE_URI, take)), images: found }
   }
   const images = await rasterImages(sharp, page, cache, warnings)
-  const text = fitTextLength(strokeSyntheticBold(page.svg))
+  let text = fitTextLength(strokeSyntheticBold(page.svg))
+  if (text.includes(HAN) && await (hollow ??= isHollow(sharp))) text = fillHollow(text)
   return scale => {
     // 자리표 사이의 글(짝수째)과 그림(홀수째)을 차례로 담는다. 그림은 base64 문자열을 따로 만들지 않고 조각마다 바로 쓴다
     const parts = thickenThinLines(text, scale).split(SLOT).map((s, i) => {
@@ -175,15 +177,31 @@ async function rasterSource(sharp: SharpLike, page: string | RasterPage, cache: 
   }
 }
 
+// ─── 비어 있는 옛한글 음절 ────────────────────
+
+/**
+ * 함초롬바탕 보통 굵기 파일은 옛한글 "ᄒᆞ"·"ᄒᆞᆫ" 두 음절을 빈 글자로 합친다(자모로 만든 5,456음절을 그려 봄. 진하게와 함초롬돋움은 괜찮다).
+ * Chromium 은 text-run 이 적는 font-feature-settings 로 그 합침을 끄지만 librsvg 는 이 속성을 읽지 않는다. 같은 파일의 사용자 영역 글자는
+ * 그려지므로, 한 번 그려 보아 비었으면 그것으로 바꿔 쓴다
+ */
+export const fillHollow = (svg: string): string => svg.replace(/\u1112\u119e(?:(\u11ab)|(?![\u11a8-\u11ff\ud7cb-\ud7fb]))/g, (_m, n?: string) => n ? "\uf53a" : "\uf537")
+const HAN = "\u1112\u119e"
+let hollow: Promise<boolean> | undefined
+async function isHollow(sharp: SharpLike): Promise<boolean> {
+  const draw = (t: string): Promise<Buffer> => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text x="4" y="32" font-size="30" font-family="'HCR Batang'">${t}</text></svg>`)).png().toBuffer()
+  return (await draw(HAN)).equals(await draw(" "))
+}
+
 // ─── 합성 진하게 ────────────────────
 
-/** 굵은 글꼴 파일이 없는 한컴 글꼴(font-family 첫 이름): HY 계열·휴먼 계열·한컴돋움·한컴바탕 */
-const NO_BOLD_FACE = /^(HY|휴먼|Haansoft (Dotum|Batang)$|한컴(돋움|바탕)$)/
+/** 굵은 글꼴 파일이 없는 글꼴(font-family 첫 이름): HY 계열·휴먼 계열·한컴돋움·한컴바탕, 바탕·돋움·굴림·궁서와 그 고정폭 */
+const NO_BOLD_FACE = /^(HY|휴먼|Haansoft (Dotum|Batang)$|한컴(돋움|바탕)$|(Batang|Dotum|Gulim|Gungsuh)(Che)?$|New Gulim$)/
 const TEXT_OPEN = /<text\b([^>]*)>/g
 
 /**
  * 굵은 글꼴 파일이 없는 글꼴의 진하게를 한컴처럼 그린다: 글을 채운 뒤 같은 색 테두리를 글자 크기 2.5% 두께로 긋는다
- * (한컴 PDF 의 진하게 글이 모두 채움+테두리(2 Tr), 선 두께 = 크기 × 0.025: HY헤드라인M 17·20·25pt, 한컴돋움 12·15pt, HY견고딕 17pt 같은 비율).
+ * (한컴 PDF 의 진하게 글이 모두 채움+테두리(2 Tr), 선 두께 = 크기 × 0.025: HY헤드라인M 17·20·25pt, 한컴돋움 12·15pt, HY견고딕 17pt 같은 비율.
+ * 돋움체 22문서·바탕 8·돋움 7·굴림 2·바탕체 2문서도 같다). HFT 글꼴의 진하게는 가로획·세로획이 똑같이 크기 2% 만큼 두껍다(한양신명조·한양중고딕 7문서 16자).
  * librsvg 의 font-weight 합성 진하게(fontconfig embolden)는 그 1.7배쯤 두꺼워 제목 글자가 뭉쳤다
  */
 export function strokeSyntheticBold(svg: string): string {
@@ -191,10 +209,10 @@ export function strokeSyntheticBold(svg: string): string {
   return svg.replace(TEXT_OPEN, (m, attrs: string) => {
     if (!attrs.includes('font-weight="bold"')) return m
     const face = attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, "")
-    const size = Number(attrOf(attrs, "font-size"))
-    if (!face || !NO_BOLD_FACE.test(face) || !(size > 0) || attrOf(attrs, "stroke") !== undefined) return m
+    const size = Number(attrOf(attrs, "font-size")), grow = !face ? 0 : NO_BOLD_FACE.test(face) ? 0.025 : HFT.test(face) ? 0.02 : 0
+    if (!grow || !(size > 0) || attrOf(attrs, "stroke") !== undefined) return m
     const color = attrOf(attrs, "fill") ?? "#000000"
-    return `<text${dropAttr(attrs, "font-weight")} stroke="${color}" stroke-width="${svgNum(size * 0.025)}">`
+    return `<text${dropAttr(attrs, "font-weight")} stroke="${color}" stroke-width="${svgNum(size * grow)}">`
   })
 }
 
@@ -231,29 +249,30 @@ export function fitTextLength(svg: string): string {
     const parts = [...graphemes.segment(unescapeXml(body))].map(s => s.segment)
     // 묶음 폭 = 첫 글자의 그 글 글꼴(font-family 첫 이름) 폭표 폭(em×1000), 폭표가 없으면 한컴 기본 폭. 옛한글 자모 묶음·결합 부호는 글자 하나 몫.
     // 한컴 기본 폭으로만 나누면 전각 부호를 쓰는 글꼴(HY견고딕 가운뎃점 1em)의 부호 자리가 좁아 다음 글자가 부호를 덮었다
-    const faceClass = faceClassForRaster(attrOf(attrs, "font-family")?.split(",")[0].trim().replace(/^['"]|['"]$/g, ""))
-    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass }))
-    const total = ems.reduce((a, b) => a + b, 0)
+    const face = firstFamily(attrOf(attrs, "font-family")), faceClass = faceClassForRaster(attrOf(attrs, "data-face") ?? face), spaceEm = fontBlankEm(face)
+    const ems = parts.map(p => measureTextWidth(String.fromCodePoint(p.codePointAt(0)!), 1000, 100, { faceClass, spaceEm }))
+    const total = ems.reduce((a, b) => a + b, 0), n = parts.length, blanks = parts.filter(p => p === " ").length
     if (!(total > 0)) return m
-    // letter-spacing·word-spacing(양쪽 정렬이 빈칸에 더한 몫)을 뺀 나머지가 글자 몫이다. letter-spacing 은 spacingAndGlyphs 면 자간이라 한컴처럼
-    // 글자 폭에 비례해 나누고, spacing 이면 줄 맞춤이 글자마다 똑같이 더한 폭이다.
-    // spacing: textLength 를 글자 비율로 나눈 자리. spacingAndGlyphs: 폭표 폭 자리에 가로 배율 k(배율 뒤 자리 = 같은 비율 자리)
-    const ls = Number(attrOf(attrs, "letter-spacing")) || 0, ws = Number(attrOf(attrs, "word-spacing")) || 0
-    const blanks = parts.filter(p => p === " ").length, wide = ls * parts.length + ws * blanks
-    const nat = total * size / 1000, k = glyphs ? len / (nat + wide) : 1
-    const unit = glyphs ? (nat + ls * parts.length) / total : (len - wide) / total
+    // 빈칸 폭은 브라우저와 같이 센다: 글꼴 빈칸 + letter-spacing + word-spacing + (spacing 이면) 남는 폭을 글자 사이(n − 1)로 나눈 몫(more).
+    // 나머지가 글자 몫이고 글자 폭에 비례해 나눈다(한컴의 자간, 브라우저는 똑같이 나눈다). 줄 맞춤이 글자마다 똑같이 더한 폭(data-gap)은 뺀다.
+    // spacingAndGlyphs 는 폭표 폭 자리에 가로 배율 k 를 건다
+    const extra = (name: string): number => Number(attrOf(attrs, name)) || 0
+    const ls = extra("letter-spacing"), ws = extra("word-spacing"), even = extra("data-gap"), wide = ls * n + ws * blanks
+    const em = size > 0 ? size / 1000 : (len - wide) / total, nat = total * em + wide, k = glyphs ? len / nat : 1
+    const more = glyphs || n < 2 ? 0 : (len - nat) / (n - 1), blank = spaceEm * em + ls + ws + more
+    const inked = total - spaceEm * blanks, unit = inked > 0 ? ((glyphs ? nat : len + more) - blank * blanks - even * (n - blanks)) / inked : em
     if (!(k > 0) || !(unit > 0)) return m
-    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing"].reduce(dropAttr, attrs)
+    let a = ["x", "textLength", "lengthAdjust", "letter-spacing", "word-spacing", "data-gap", "data-face"].reduce(dropAttr, attrs)
     if (glyphs) {
       const scale = `matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${svgNum(x0 * (1 - k))} 0)`
       const t = attrOf(a, "transform")
       a = t === undefined ? `${a} transform="${scale}"` : a.replace(/\stransform="[^"]*"/, ` transform="${t} ${scale}"`)
     }
     let at = 0
-    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += ems[i] * unit + (glyphs ? 0 : ls) + (p === " " ? ws : 0); return s })
+    const spans = parts.map((p, i) => { const s = `<tspan x="${svgNum(x0 + at)}">${escapeText(p)}</tspan>`; at += p === " " ? blank : ems[i] * unit + even; return s })
     // 밑줄: librsvg 는 자리를 준 tspan 에 부모 글의 밑줄을 긋지 않고, tspan 에 걸면 글자 원래 폭에서 끊긴다. 같은 글꼴의 빈칸(잉크 없음)
     // 줄을 x 에서 놓아 밑줄만 긋고 글 폭(textLength) 끝에서 자른다. 빈칸은 0.15em 이상으로 보고 넉넉히 놓는다
-    const deco = attrOf(a, "text-decoration"), w = at
+    const deco = attrOf(a, "text-decoration"), w = at - more
     if (!deco || !(size > 0)) return `<text${a}>${spans.join("")}</text>`
     a = dropAttr(a, "text-decoration")
     const id = `kordoc-fit-${++clipNo}`
@@ -266,8 +285,8 @@ let clipNo = 0
 
 // ─── 가는 선 ────────────────────
 
-/** 도형 요소의 선 굵기(글자 테두리는 뺀다) */
-const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"/g
+/** 도형 요소의 선 굵기(글자 테두리는 뺀다)와 뒤이은 점선 무늬(line-style.ts dashAttrs) */
+const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-width="([\d.]+)"((?: stroke-linecap="round")? stroke-dasharray="([\d.,]+)")?/g
 
 /**
  * 한 화소보다 가는 선은 한 화소 굵기로 긋는다. 한컴 PDF 의 0.1mm 칸 선(0.24pt)은 100dpi 에서 1/3 화소인데 PDF 뷰어는 한 화소 검은 선으로
@@ -276,12 +295,27 @@ const STROKE = /<(line|rect|path|ellipse|polyline|polygon)\b([^>]*?) stroke-widt
  */
 export function thickenThinLines(svg: string, scale: number): string {
   const px = 1 / scale, at = svg.lastIndexOf("</defs>") + 1
-  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string) => {
+  return svg.slice(0, at) + svg.slice(at).replace(STROKE, (m, tag: string, attrs: string, w: string, tail = "", dash?: string) => {
     // 제 배율이 걸린 글자 조각(pua-display)은 em 좌표라 뺀다
     if (!(Number(w) < px) || attrs.includes(" transform=")) return m
     const flat = tag === "line" && (attrOf(attrs, "x1") === attrOf(attrs, "x2") || attrOf(attrs, "y1") === attrOf(attrs, "y2"))
-    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"` : ""}`
+    // 둥근 끝은 굵기를 올린 만큼 길어져 틈을 메운다. 끝까지 잰 길이로 켜고 끝은 평평하게 한다
+    const rest = dash && tail.includes("linecap") ? ` stroke-dasharray="${dash.split(",").map((v, i) => Number((Number(v) + (i % 2 ? -1 : 1) * Number(w)).toFixed(3))).join(",")}"` : tail
+    return `<${tag}${attrs} stroke-width="${px.toFixed(3)}"${flat ? ` shape-rendering="crispEdges"${dash ? ` stroke-dasharray="${crispDash(dash.split(",").map(Number), px)}"` : ""}` : rest}`
   })
+}
+
+/**
+ * 화소 줄에 맞춰 긋는 점선의 켬·끔. 화소는 가운데가 덮여야 칠해져 한 화소보다 짧은 점은 자리에 따라 통째로 빠진다(폭 1000 PNG 의 0.12mm
+ * 점선은 점이 서른 개쯤마다 뭉텅이로 비고, 0.2mm 원형 점선은 긴 파선이 됐다). PDF 뷰어처럼 점을 한 화소로 늘리고 그만큼 틈을 줄여 점 수를
+ * 지킨다. 틈도 한 화소는 남긴다
+ */
+function crispDash(dash: number[], px: number): string {
+  return dash.flatMap((v, i) => {
+    if (i % 2) return []
+    const on = Math.max(px, v)
+    return [on.toFixed(5), Math.max(px, v + dash[i + 1] - on).toFixed(5)]
+  }).join(",")
 }
 
 // ─── 페이지 단위 래스터 (#75 Task 5) ────────────────────

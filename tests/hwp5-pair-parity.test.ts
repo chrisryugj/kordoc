@@ -73,8 +73,7 @@ function cell(L: number, col: number, row: number, text: string, cs = 1, rs = 1)
   return [rec(TAG_LIST_HEADER, L, cellLH(col, row, cs, rs)), rec(TAG_PARA_HEADER, L, paraHeaderData()), ...(text ? [rec(TAG_PARA_TEXT, L + 1, utf16(text))] : [])]
 }
 /** 누름틀(%clk) CTRL_HEADER — ctrl_id + 속성(4) + 기타(1) + command 길이(2) + command + id(4) */
-function clkCtrlData(guide: string, modified: boolean): Buffer {
-  const command = `Clickhere:set:${guide.length + 38}:Direction:wstring:${guide.length}:${guide} HelpState:wstring:0:  `
+function clkCtrlData(guide: string, modified: boolean, command = `Clickhere:set:${guide.length + 38}:Direction:wstring:${guide.length}:${guide} HelpState:wstring:0:  `): Buffer {
   const head = Buffer.alloc(7)
   head.writeUInt32LE(modified ? 1 << 15 : 1, 0)
   head.writeUInt16LE(command.length, 5)
@@ -274,10 +273,10 @@ describe("채움(리더) 탭 — 보통 탭과 같이 뒤 글을 남긴다 (HWPX
 })
 
 describe("누름틀 안내문 — 미기입(수정 비트 0) + 안내문과 같은 글이면 값이 아니다 (한컴 PDF 에 없음)", () => {
-  const clkPara = (value: string, guide: string, modified: boolean): Buffer[] => [
+  const clkPara = (value: string, guide: string, modified: boolean, command?: string): Buffer[] => [
     rec(TAG_PARA_HEADER, 0, paraHeaderData()),
     rec(TAG_PARA_TEXT, 1, Buffer.concat([utf16("근거 "), extCtrlChar(0x03, "klc%"), utf16(value), extCtrlChar(0x04, "klc%"), utf16(" 끝")])),
-    rec(TAG_CTRL_HEADER, 1, clkCtrlData(guide, modified)),
+    rec(TAG_CTRL_HEADER, 1, clkCtrlData(guide, modified, command)),
   ]
 
   it("미기입 안내문 run 제거", () => {
@@ -286,6 +285,16 @@ describe("누름틀 안내문 — 미기입(수정 비트 0) + 안내문과 같�
   it("수정된 필드·안내문과 다른 값은 그대로", () => {
     assert.equal(parse(clkPara("적용이면 O표시", "적용이면 O표시", true)).blocks[0].text, "근거 적용이면 O표시 끝")
     assert.equal(parse(clkPara("해당없음", "적용이면 O표시", false)).blocks[0].text, "근거 해당없음 끝")
+  })
+  it("옛 꼴 명령(안내문;메모;)은 첫 토큰이 안내문이다. 메모와 같은 글, 다른 글, 고친 필드의 글은 값이다", () => {
+    const old = (value: string, modified: boolean, command = "계급;발신명의자 계급;") => parse(clkPara(value, "", modified, command)).blocks[0].text
+    assert.equal(old("계급", false), "근거  끝")
+    assert.equal(old("0000-000000", false, "0000-000000;0000-000000\\;charshape=b;"), "근거  끝")
+    assert.equal(old("시·군;구", false, "시·군\\;구;메모;"), "근거  끝")
+    assert.equal(old("경감", false), "근거 경감 끝")
+    assert.equal(old("발신명의자 계급", false), "근거 발신명의자 계급 끝")
+    assert.equal(old("계급", true), "근거 계급 끝")
+    assert.equal(old(";", false, ";;"), "근거 ; 끝")
   })
 })
 

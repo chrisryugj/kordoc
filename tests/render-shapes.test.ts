@@ -62,8 +62,34 @@ describe("render: 도형 선과 모서리", () => {
     assert.equal((await one(shape({ attrs: 'ratio="10"' }))).a.rx, "4")
     assert.equal((await one(shape({ attrs: 'ratio="0"' }))).a.rx, undefined)
   })
-  it("점선은 표 테두리와 같은 켬·끔이고 둥근 끝은 그대로 옮긴다", async () => {
-    assert.equal((await one(shape({ line: line('style="DASH"') }))).a["stroke-dasharray"], "1.42,2.13")
+  it("점선은 0.12pt 단위로 맞춘 굵기 w 의 1.5배씩 켠다. 표 테두리보다 조금 길고 굵다(편람 4쪽 0.57pt: 굵기 0.6·켬 0.9·끔 1.35, rhwp group-box DOT, table_giant_cell_overfill DASH_DOT, BookReview CIRCLE)", async () => {
+    const dash = async (o: string): Promise<string[]> => { const a = (await one(shape({ line: line(o) }))).a; return [a["stroke-width"], a["stroke-dasharray"]] }
+    assert.deepEqual(await dash('style="DASH" width="57"'), ["0.60", "0.9,1.35"])
+    assert.deepEqual(await dash('style="DOT" width="33"'), ["0.36", "2.7,1.62"])
+    assert.deepEqual(await dash('style="DASH_DOT" width="84"'), ["0.84", "12.6,3.78,1.26,3.78"])
+    assert.deepEqual(await dash('style="CIRCLE" width="141"'), ["1.44", "0,3.24"])
+    assert.deepEqual(await dash('style="DASH" width="0"'), ["0.12", "0.18,0.27"])
+  })
+  it("점선은 사각형의 왼쪽 아래에서, 둥근 사각형은 오른쪽 아래에서 시계 방향으로 켠다(PDF 조각이 적힌 차례: rhwp group-box·d-pi4-import, hwp3-sample16·보도자료 156775932)", async () => {
+    const dashed = async (o: Shape): Promise<{ el: string; a: Record<string, string> }> => one(shape({ ...o, line: line('style="DASH"') }))
+    assert.equal((await dashed({})).a.d, "M50 90L50 50L150 50L150 90L50 90Z")
+    assert.equal((await dashed({ attrs: 'ratio="10"' })).a.d, "M146 90L54 90A4 4 0 0 1 50 86L50 54A4 4 0 0 1 54 50L146 50A4 4 0 0 1 150 54L150 86A4 4 0 0 1 146 90Z")
+    assert.equal((await one(shape())).el, "rect")
+  })
+  it("타원의 점선은 사분원을 2의 거듭제곱 조각으로 편 꺾은선의 오른쪽 끝 바로 앞 꼭짓점에서 시계 방향으로 켠다(rhwp semanticist21-20261124-rework oval-*, 46551_road_traffic_rule_amendment 13쪽, missing_picture_print 2쪽의 PDF 조각)", async () => {
+    const oval = async (w: number, h: number, style = "DASH"): Promise<{ el: string; a: Record<string, string> }> => one(shape({ tag: "ellipse", org: [w, h], line: line(`style="${style}"`) }))
+    // 가운데 (100, 70), 반지름 50 × 20
+    assert.equal((await oval(10000, 4000)).a.d, "M149.93 68.97A50 20 0 0 1 100 90A50 20 0 0 1 50 70A50 20 0 0 1 100 50A50 20 0 0 1 149.93 68.97Z")
+    /** 시작점이 오른쪽 끝에서 돌아간 각도 */
+    const start = async (w: number, h: number): Promise<number> => {
+      const [x, y] = nums((await oval(w, h)).a.d)
+      return Math.round(Math.atan2((y - 50 - h / 200) / h, (x - 50 - w / 200) / w) * 180 / Math.PI)
+    }
+    // 16조각이면 5.87도, 32조각 2.95도, 64조각 1.48도 앞이다. 긴 반지름으로 정한다
+    assert.deepEqual([await start(2120, 2080), await start(2960, 2800), await start(4240, 4240), await start(7980, 13600), await start(15500, 13600)], [-6, -6, -3, -3, -1])
+    assert.equal((await oval(10000, 4000, "SOLID")).el, "ellipse")
+  })
+  it("이어진 선의 둥근 끝은 그대로 옮긴다", async () => {
     const round = (await one(shape({ line: line('endCap="ROUND"') }))).a
     assert.deepEqual([round["stroke-linecap"], round["stroke-linejoin"]], ["round", "round"])
   })

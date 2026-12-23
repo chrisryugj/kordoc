@@ -4,22 +4,24 @@ import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
-import { glyphWidth, joinsJamo } from "./reflow.js"
+import { charStyle, drawnWidth, joinsJamo } from "./reflow-glyph.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { layoutFractions } from "./equation-layout.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
-import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
+import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, dropFieldGuides, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
-import { maxOf } from "./layout.js"
-import { mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
+import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
+import { shadowReach } from "./pic-effects.js"
 import { anchorObject, floatPlacer } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
+import { drawRuby } from "./ruby-text.js"
+import { formDrawing } from "./form-draw.js"
 import { lineSvg } from "./line-style.js"
 import { tabLeader } from "./tab-leader.js"
 import { drawParaBorder } from "./para-border.js"
@@ -108,8 +110,8 @@ export interface Ctx {
   pageNumBase: number
   /** 앞선 구역의 쪽 번호 위치(pageNum): 위치 컨트롤이 없는 구역은 이것을 잇는다 */
   pageNumDecl?: PageNumDecl
-  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry): 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
-  runningCarry?: Element[]
+  /** 앞선 구역들에서 이어지는 머리말·꼬리말 정의(runningStories carry) → 그 줄을 짠 본문 폭: 구역이 정의하지 않은 홀짝은 이것을 잇는다 */
+  runningCarry?: Map<Element, number>
   /** 이 구역 페이지의 실높이(HWPUNIT) — 단일 페이지 캔버스 연장 포함. region 하단 클램프용 */
   pageH: number
   paintJobs: PaintJob[] | null
@@ -202,6 +204,8 @@ interface LinePlan {
   spFrom: number
   /** 더하는 폭이 뒤에 들지 않는 줄 끝 글자(그 뒤에 개체가 있으면 -1) */
   tail: number
+  /** charAdd 를 글자처럼 받는 개체의 자리(배분 정렬 줄만) */
+  objs?: Map<number, number>
   start: number
   end: number
   /** 탭 슬롯 → 전진폭(HWPUNIT) */
@@ -224,12 +228,12 @@ function ctrlTextStyle(st: RenderCharStyle, sup: boolean | undefined): RenderCha
 }
 
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
-  const st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
-  if (c.ch === "" && c.ctrlText) { const cs = ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
-  // 글자 폭은 reflow 와 같은 한컴 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
+  const st = charStyle(c, styles)
+  if (c.ch === "" && c.ctrlText) { const cs = c.ruby ? st : ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
+  // 글자 폭은 토막 나누기(textParts)와 같은 그리는 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
   // 옛한글 자모는 reflow 와 같이 앞 자모에 합쳐 잰다
   let w = 0, last = prev?.ch ? prev.ch.codePointAt(prev.ch.length - 1) ?? 0 : 0
-  for (const ch of c.ch) { const cp = ch.codePointAt(0)!; if (!joinsJamo(last, cp)) w += glyphWidth(ch, st).w; last = cp }
+  for (const ch of c.ch) { const cp = ch.codePointAt(0)!; if (!joinsJamo(last, cp)) w += drawnWidth(ch, st).w; last = cp }
   return w
 }
 
@@ -242,8 +246,27 @@ function lineNaturalWidth(m: ParaModel, styles: RenderStyles, start: number, end
   return { text, obj }
 }
 
-/** bu: 문단 머리(글머리표·번호 "1."·"가)") — 첫 줄 앞에 그리고 그만큼 들인다 */
-function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[] {
+/**
+ * 줄 [start, end) 의 자리 k 에 있는 오른쪽 탭의 폭. room 은 탭 앞에서 줄 끝까지 폭, saved 는 저장 탭 폭이다. 한컴 PDF 는 저장 폭 그대로다(차례 1,073줄).
+ * 쪽 번호가 든 줄(머리말)만 쪽마다 번호 폭이 달라 뒤 글이 줄 끝에서 끝나게 다시 잰다(PDF 244줄 모두. rhwp issue8485 7·17·105쪽의 한·두·세 자리 번호).
+ * 저장 폭 뒤에 글이 4분의 3도 못 들어가는 줄도 줄 끝에 맞춘다: 글꼴이 없어 앞 글이 넓어진 차례로, 한컴 PDF 는 두 자리 쪽 번호가 뒤집혀 겹친다
+ * (rhwp cheonan-waste-plan 5쪽 "13"). 저장 폭이 없는 탭(다른 구역 폭으로 다시 짠 머리말)도 같다.
+ * 뒤 글이 다음 줄로 넘어간 탭은 저장 폭만큼 채운다(prism-1420000-201200012 37쪽)
+ */
+function rightTabAdvance(m: ParaModel, styles: RenderStyles, inlineW: Map<number, number>, start: number, end: number, k: number, room: number, saved: number): number {
+  let after = 0, to = k + 1
+  for (; to < end && !m.chars[to].tab; to++) after += inlineW.get(to) ?? charW(m.chars[to], styles, m.chars[to - 1])
+  if (!(after > 0) || to < end) return saved
+  const fit = Math.max(0, room - after)
+  if (room - saved < 0.75 * after || m.chars[k].tabW === undefined) return fit
+  // 쪽 번호 자릿수로 달라지는 폭(세 글자) 안에서만: 줄 가운데 선 오른쪽 탭은 저장 폭 그대로 둔다
+  const em = styles.charPr.get(m.chars[k].prId ?? "")?.height ?? DEFAULT_CHAR.height
+  if (Math.abs(fit - saved) < 3 * em) for (let i = start; i < end; i++) if (m.chars[i].pageNo) return fit
+  return saved
+}
+
+/** bu: 문단 머리(글머리표·번호 "1."·"가)") — 첫 줄 앞에 그리고 그만큼 들인다. oneLine: 한 줄로 입력하는 칸·문단 */
+function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = false): LinePlan[] {
   const align = (m.paraPrId != null ? styles.paraAlign.get(m.paraPrId) : undefined) ?? "JUSTIFY"
   const geom = m.paraPrId != null ? styles.paraGeom.get(m.paraPrId) : undefined
   // 줄 앞머리 — 한컴 lineseg 의 horzpos·horzsize 는 첫 줄 들여쓰기(양수 intent)·둘째 줄부터의 내어쓰기(음수 intent)·글머리표를 빼지 않는다
@@ -252,7 +275,6 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
   const firstPr = m.chars.find(c => c.ch !== "")?.prId ?? null
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : firstPr != null ? styles.charPr.get(firstPr) : undefined) ?? DEFAULT_CHAR
   const head = bu ? paraHeadWidth(bu, bst) : undefined
-  const leads = lineLeads(geom?.marginIntent ?? 0, bu, head?.w ?? 0)
   const plans: LinePlan[] = []
   // 탭 앞 x 에는 글자처럼 취급하는 개체 폭(바깥 여백 좌우 포함)도 든다 — reflow 와 같다. 빼면 내어쓰기 자동 탭이 개체 폭만큼 더 길어진다
   // (한컴 PDF: 체크칸 사각형 978 뒤 "KZ⇥Kazakhstan" 의 탭이 내어쓰기 위치에 선다 — 빼고 재면 9.6pt 오른쪽)
@@ -264,7 +286,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     const end = i + 1 < m.segs.length ? m.segs[i + 1].textpos : Math.max(m.chars.length, start)
     // 탭 해석 — 자연폭으로 정지점을 잡고, 마지막 탭까지는 스케일 없이 고정폭으로 둔다
     const tabs = new Map<number, number>()
-    const lead = i === 0 ? leads.first : leads.cont
+    const lead = lineLeads(geom?.marginIntent ?? 0, seg.horzsize, bu, head?.w ?? 0)[i === 0 ? "first" : "cont"]
     let x = lead // 첫 줄은 들여쓰기(양수 intent)만큼 들어가서 시작
     let fixedTo = start
     let fixedW = 0
@@ -273,7 +295,8 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       const ow = inlineW.get(k)
       if (ow !== undefined) { x += ow; continue }
       if (!c.tab) { x += charW(c, styles, m.chars[k - 1]); continue }
-      const adv = tabAdvance(x, i === 0, geom, c.tabW)
+      const saved = tabAdvance(x, i === 0, geom, c.tabW)
+      const adv = c.tabRight ? rightTabAdvance(m, styles, inlineW, start, Math.min(end, m.chars.length), k, seg.horzsize - x, saved) : saved
       tabs.set(k, adv)
       x += adv
       fixedTo = k + 1
@@ -288,7 +311,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     // 소프트 하이픈 자리에서 나뉜 줄(문단 끝 줄 말고)은 끝에 "-" 를 그리고 그 폭까지 줄 폭에 맞춘다
     // (rhwp issue7993 soft-hyphen 한컴 2020 PDF: "… Rastede-Entscheidung Gesetz-" 줄의 "-" 끝이 본문 오른쪽 끝)
     const shyC = i + 1 < m.segs.length && textEnd > fixedTo && m.chars[textEnd - 1].shy ? m.chars[textEnd - 1] : undefined
-    const shyG = shyC ? glyphWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
+    const shyG = shyC ? drawnWidth("-", (shyC.prId != null ? styles.charPr.get(shyC.prId) : undefined) ?? DEFAULT_CHAR) : undefined
     if (shyG) nat.text += shyG.w
     for (const o of m.objs) if (o.inline && o.index >= textEnd && o.index < end) nat.obj += o.omL + o.width + o.omR
     nat.obj += fixedW
@@ -309,7 +332,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (k >= start) {
         const c = m.chars[k], st = (c.prId != null ? styles.charPr.get(c.prId) : undefined) ?? DEFAULT_CHAR
         const cps = [...c.ch]
-        lastSp = glyphWidth(cps[cps.length - 1], st).sp
+        lastSp = drawnWidth(cps[cps.length - 1], st).sp
       }
       if (shyG) lastSp = shyG.sp
     }
@@ -317,24 +340,32 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
     // (한컴 PDF: 가운데 정렬 문단의 첫 줄이 가운데, 종전엔 중간 줄을 정렬과 무관하게 줄 폭에 늘였다)
     const stretch = align === "JUSTIFY" || align === "DISTRIBUTE" || align === "DISTRIBUTE_SPACE"
     let spaceAdd = 0, charAdd = 0, spFrom = fixedTo
+    const extra = avail - nat.text + lastSp
     // 줄 앞 빈칸은 늘이지 않는다 — 컨트롤(누름틀·떠 있는 개체 앵커)이 앞에 있으면 그 뒤 빈칸은 줄 앞이 아니다
     // (같은 판 한컴 PDF: 누름틀로 시작하는 양쪽 정렬 줄의 첫 빈칸이 다른 빈칸처럼 늘어난다)
-    while (spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
+    // 넘친 줄에서도 제 폭 그대로인데(한컴 PDF 43줄), 한 줄로 입력하는 칸·문단은 앞 빈칸도 함께 줄인다(21줄)
+    // 글자처럼 취급하는 개체가 맨 앞이면 그 뒤 빈칸도 줄 앞이 아니다(한컴 PDF: gumi-public-work-notice-2026 1·4쪽, 36388711 4쪽)
+    while (!(oneLine && extra < 0) && spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl && !inlineW.has(spFrom)) spFrom++
+    // 배분 정렬은 개체도 글자 하나로 쳐서 벌린다(rhwp basic/request.hwp 의 라디오 단추 네 줄). 양쪽 정렬과 넘친 줄은 아니다
+    // (textbox_tac_tables_two_lines, moe-digital-safety-2026 4쪽)
+    const objs = align === "DISTRIBUTE" && extra >= 0 ? inlineW : undefined
     // 늘이고 줄이는 몫은 글자 사이에만 든다: 줄 끝 글자 뒤에는 없다(한컴 PDF 넘친 줄 587개: 글자 몫 = 나머지 / (글자 수 − 1))
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
       const c = m.chars[k]
+      if (isFixedBlank(c)) continue
+      if (objs?.has(k)) { nG++; tail = k; continue }
       if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
-    const gaps = nG - (tail < 0 ? 0 : 1), extra = avail - nat.text + lastSp
+    const gaps = nG - (tail < 0 ? 0 : 1)
     if (nat.text > 0 && extra < 0) {
       // 넘친 줄(자연 폭 > 줄 폭)은 정렬과 공백 최소값(condense)에 상관없이 빈칸을 제 폭의 20% 까지만 줄이고 나머지는 글자마다 똑같이 줄인다.
       // 같은 판 한컴 PDF(글자마다 전진 − 자연 폭): 양쪽 정렬 3296·빈칸 7·글자 37 → 빈칸 −140(14pt 빈칸 700 의 20%)·글자 −62,
       // 왼쪽 정렬 3252·빈칸 13·글자 38 → −44. 모자람이 빈칸 몫 안이면 빈칸만(536·빈칸 10 → −54). 저장 줄 나눔이 그렇게 한 줄에 넣은 것이다
       if (nSp > 0) spaceAdd = Math.max(extra, -cap) / nSp
       if (-extra > cap && gaps > 0) charAdd = Math.max((extra + cap) / gaps, -0.75 * nat.text / (nG + nSp))
-    } else if (nat.text > 0 && stretch && (!isLast || align !== "JUSTIFY")) {
+    } else if ((nat.text > 0 || objs) && stretch && (!isLast || align !== "JUSTIFY")) {
       // 줄바꿈이 고정된 중간 줄·배분·나눔 정렬은 줄 폭에 맞춘다. 양쪽·나눔 정렬은 남는 폭을 빈칸에만 나누고(한컴 PDF: 양쪽 정렬 줄 30개 모두 빈칸 아닌
       // 글자의 늘임 0~5 HWPUNIT), 배분 정렬은 빈칸도 글자처럼 모든 글자 사이에, 빈칸 없는 양쪽 정렬 줄은 글자 사이에 똑같이 나눈다
       // (배분 정렬 24문서 324줄·빈칸 없는 중간 줄 48문서 178줄의 글자 자리 차이 0.05~0.2pt). 나눔 정렬 마지막 줄에 빈칸이 없으면 제 폭 그대로다
@@ -346,15 +377,19 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead): LinePlan[
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, objs, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
   }
   return plans
 }
 
+/** 묶음 빈칸·고정폭 빈칸: 줄 맞춤에서 늘지도 줄지도 않는다(한컴 PDF: exam_eng 의 묶음 빈칸은 다른 빈칸이 4.4~8.8pt 인 줄마다 5.4pt.
+ *  글자 사이로 벌리는 줄에서도 앞 글자의 몫만 든다: 고정폭 빈칸 156775822 2쪽·배분 정렬 36361137 3쪽, 묶음 빈칸은 편람의 눌린 줄) */
+const isFixedBlank = (c: ParaChar): boolean => !!c.nb || c.ch === "\u2005"
+
 /** 줄 맞춤이 글자 i 뒤에 더하는 몫 */
 function spreadAfter(plan: LinePlan, c: ParaChar, i: number): number {
-  if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail) return 0
-  return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText ? plan.charAdd : 0
+  if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail || isFixedBlank(c)) return 0
+  return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText || plan.objs?.has(i) ? plan.charAdd : 0
 }
 
 /** 줄 안 [start, upto) 구간의 전진폭 (글자 폭 + 줄 맞춤 몫 + 인라인 개체 — TAC 표는 outMargin 좌/우 포함) */
@@ -442,8 +477,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   // 16 에서 잘라 한컴 PDF 네 쪽 글이 빈 칸 틀로 나왔다(docs1094 73498)
   if (depth > 64) { warnOnce(ctx, "depth", "중첩 깊이 64 초과: 이하 생략"); return }
   ctx.fillPageFields?.(p, segPages?.[0] ?? ctx.page)
-  const m = buildPara(p)
-  const head = nextParaHead(ctx.nums, m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined, p)
+  const m = buildPara(p), geom = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId) : undefined
+  dropFieldGuides(m)
+  const head = nextParaHead(ctx.nums, geom, p)
   if (m.segs.length === 0) {
     // 조판 캐시 없는 문단 — 개체만이라도 문단 원점에 배치. 텍스트는 무음 생략 금지
     if (m.chars.some(c => c.ch !== "")) {
@@ -455,7 +491,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     }
     return
   }
-  const plans = planLines(m, ctx.styles, head)
+  const plans = planLines(m, ctx.styles, head, !!geom?.squeeze || (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE")
   const baseV = m.segs[0].vertpos
   drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
   /** 글자 자리 → 그 자리 인라인 개체 전진폭 합. 빈 자리마다 개체 목록을 다시 훑으면 개체 수의 제곱이었다(한 문단 떠 있는 표 1만6천 개) */
@@ -536,7 +572,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (m.chars[i].compose) {
             drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
             cursor += charW(m.chars[i], ctx.styles)
-          } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
+          } else if (m.chars[i].ruby) cursor += drawRuby(m.chars[i].ruby!, ct, cursor, glyphY(cs0.height), cs0, ctx.styles, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
+          else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
           cursor += spreadAfter(plan, m.chars[i], i)
         }
         if (m.chars[i].tab) {
@@ -551,7 +588,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
           cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs)
         }
-        cursor += inlineAdv.get(i) ?? 0
+        cursor += (inlineAdv.get(i) ?? 0) + (plan.objs?.has(i) ? spreadAfter(plan, m.chars[i], i) : 0)
         i++
         continue
       }
@@ -579,7 +616,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       const renderSeg = (text: string, at: number, cx: number, hit: boolean): number => {
         // 토막 폭 = 글자마다 한컴 폭(charW 와 같다: 양쪽 정렬 계획과 그리기가 같은 폭을 쓴다). 줄 앞 빈칸(spFrom 앞)은 늘이지 않는다
         // 마지막 탭 앞(부호 등)은 늘이지 않는다 — 탭 뒤 내용 시작이 정지점에 정확히 선다
-        const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at } : NO_SPREAD
+        // 묶음 빈칸은 보통 빈칸과 폭이 달라지는 줄에서만 따로 놓는다
+        const nb = plan.spaceAdd || plan.charAdd || st.fontSpace ? (k: number): boolean => !!m.chars[i + at + k]?.nb : undefined
+        const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at, nb } : { ...NO_SPREAD, nb }
         const parts = textParts(text, st, spread), sw = parts.reduce((a, p) => a + p.w, 0), by = glyphY(st.height)
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
         let join = joinable
@@ -668,12 +707,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       // 개체가 줄보다 낮으면 baseline 위에 얹고, 줄을 채우는 개체(th==h)는 줄 상단
       // 수식은 제 기준선(높이 × baseLine%)을 줄 기준선에 맞춘다
       // 그림은 높이의 85% 가 기준선 위, 15% 는 아래(한컴 PDF: 기준선 2960 줄의 그림 2834·3276·3482 위가 줄 위 아래 551·175·0 — reflow 기준선 모델과 같다)
-      // 그림자 있는 사진은 그림자까지 든 높이로 줄을 짠다 — 줄 높이가 사진보다 크고 기준선이 그 85% 면 사진은 줄 맨 위(같은 판 한컴 PDF:
-      // 그림자 거리 300 인 34978 사진의 줄 35962·기준선 30568 = 0.85 × 35962, 사진 위가 줄 위)
-      const shadowed = o.tag === "pic" && !!findChildByLocalName(findChildByLocalName(o.el, "effects") ?? o.el, "shadow") && plan.seg.textheight > o.height && Math.abs(plan.seg.baseline - Math.round(plan.seg.textheight * 0.85)) <= 2
+      // 그림자가 있으면 그림자가 번진 데까지 든 상자를 그렇게 얹는다
+      const [above, below] = o.tag === "pic" ? shadowReach(o.el) : [0, 0]
       // 표는 그려질 높이(칸 글로 자란 실효 높이)로 얹는다 — reflow 가 그 높이로 줄을 짜는데 저장 sz 로 얹으면 자란 만큼 아래로 내려가
       // 위에 빈 자리가 생기고 뒤 문단과 겹쳤다(패치로 칸 글만 늘어난 표, sz 10601 → 그려진 표 20534)
-      const eqAsc = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Math.round(o.height * Number(o.el.getAttribute("baseLine")) / 100) : shadowed ? Math.round(plan.seg.textheight * 0.85) : o.tag === "pic" ? Math.round(o.height * 0.85)
+      const eqAsc = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Math.round(o.height * Number(o.el.getAttribute("baseLine")) / 100) : o.tag === "pic" ? Math.round((above + o.height + below) * 0.85) - above
         : o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
       // 바깥 여백: 개체(+아래 여백)는 기준선 위에 얹되 줄 위 + 위 여백보다 위로는 안 간다(한컴 PDF: 줄을 채우는 인라인 표 = 줄 위 + outMargin 위)
       const iom = findChildByLocalName(o.el, "outMargin"), iomT = num(iom, "top"), iomB = num(iom, "bottom")
@@ -784,8 +822,18 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     }
   } else if (SHAPE_TAGS.has(o.tag)) {
     drawShape(o, x, y, ctx, depth)
-  } else if (!FORM_TAGS.has(o.tag)) {
-    // 양식 컨트롤(체크 상자 등)은 줄에서 자리만 차지하고 그리지 않는다(종전과 같이)
+  } else if (FORM_TAGS.has(o.tag)) {
+    const { svg, label } = formDrawing(o, x, y, ctx.styles.charPr)
+    if (svg) emit(ctx, svg)
+    if (!label) return
+    if (label.clip) {
+      const cid = `cclip${ctx.defs.length}`, [cx, cy, cw, ch] = label.clip.map(pt)
+      ctx.defs.push(`<clipPath id="${cid}"><rect x="${cx}" y="${cy}" width="${cw}" height="${ch}"/></clipPath>`)
+      emit(ctx, `<g clip-path="url(#${cid})">`)
+    }
+    drawText(ctx, label.text, label.x, label.y, label.st)
+    if (label.clip) emit(ctx, "</g>")
+  } else {
     warnOnce(ctx, `shape:${o.tag}`, `개체(${o.tag}) 렌더 미지원 — 생략`)
   }
 }
@@ -797,13 +845,14 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
  */
 function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): boolean {
   const top = renderingMatrix(o.el)
-  const leaves: Element[] = []
-  const collect = (el: Element): boolean => {
+  const leaves: Array<[Element, [number, number]]> = []
+  const collect = (el: Element, up?: [number, number]): boolean => {
+    const flips = flipSigns(el, up)
     for (const ch of elements(el)) {
       const tag = ln(ch)
       if (!OBJ_TAGS.has(tag)) continue
-      if (tag === "container") { if (!collect(ch)) return false }
-      else if (renderingMatrix(ch)) leaves.push(ch)
+      if (tag === "container") { if (!collect(ch, flips)) return false }
+      else if (renderingMatrix(ch)) leaves.push([ch, flips])
       else return false
     }
     return true
@@ -812,14 +861,14 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
   const org = findChildByLocalName(o.el, "orgSz")
   const box = rotatedBounds({ x: 0, y: 0, w: num(org, "width"), h: num(org, "height") }, [top])
   const base: Affine = [1, 0, 0, 1, x - box.x, y - box.y]
-  for (const leaf of leaves) {
+  for (const [leaf, flips] of leaves) {
     const m = mulAffine(base, renderingMatrix(leaf)!)
     const tag = ln(leaf), lorg = findChildByLocalName(leaf, "orgSz")
     const w = num(lorg, "width") || num(findChildByLocalName(leaf, "curSz"), "width")
     const h = num(lorg, "height") || num(findChildByLocalName(leaf, "curSz"), "height")
     const sub: ParaObj = { el: leaf, tag, index: 0, inline: true, width: w, height: h, omL: 0, omR: 0 }
     // 도형은 배율을 곱한 틀에 바로 그린다: 선 굵기·글은 묶음 배율을 받지 않는다
-    if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m); continue }
+    if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m, flips); continue }
     ctx.regionRotations.push(m)
     emit(ctx, `<g transform="matrix(${m.slice(0, 4).map(v => Math.round(v * 1e6) / 1e6).join(" ")} ${pt(m[4])} ${pt(m[5])})">`)
     if (tag === "pic") ctx.draw.picFrame(leaf, 0, 0, w, h, "", ctx)
@@ -831,9 +880,9 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
 }
 
 // ─── 그리기 도형 ───────────────────────────────────
-/** page — 묶음 안 도형의 원본 → 쪽 행렬(shapeFrame) */
-function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, page?: Affine): void {
-  const geometry = shapeFrame(o, x, y, page)
+/** page·up: 묶음 안 도형의 원본 → 쪽 행렬과 그 묶음들의 뒤집기(shapeFrame) */
+function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, page?: Affine, up?: [number, number]): void {
+  const geometry = shapeFrame(o, x, y, page, up)
   // Transform original corners through every ancestor and this shape's rotation
   // before bounding once. An intermediate axis-aligned box inflates nested crops.
   const b = geometry
@@ -856,9 +905,8 @@ function drawShape(o: ParaObj, x: number, y: number, ctx: Ctx, depth: number, pa
     // (한컴 PDF: 안쪽 6804 에 내용 5860 인 가운데 정렬 글상자의 글이 4.7pt 아래)
     const va = sub.getAttribute("vertAlign") ?? "TOP"
     let yoff = 0
-    // 떠 있는 개체가 든 글상자는 내용 높이를 잴 근거가 없어 맞추지 않는다(한컴 PDF: 떠 있는 안쪽 글상자를 품은 가운데 글상자가 제자리)
-    const floats = elements(sub).some(q => ln(q) === "p" && buildPara(q).objs.some(ob => !ob.inline))
-    if (!floats && (va === "CENTER" || va === "BOTTOM")) {
+    // 내용 높이는 떠 있는 개체의 바닥까지다(rhwp textbox_stored_center_front_v0 한컴 PDF: 안쪽 29434 에 표 바닥 12635 인 글상자의 글이 84.0pt 아래)
+    if (va === "CENTER" || va === "BOTTOM") {
       const extent = cellContentExtent({ el: dt!, ca: 0, ra: 0, cs: 1, rs: 1, w: 0, h: 0, bfId: null, sub, marginL: 0, marginR: 0, marginT: 0, marginB: 0 }, ctx.extentMemo)
       const free = geometry.h - mT - mB - extent
       yoff = Math.max(0, va === "CENTER" ? free / 2 : free)

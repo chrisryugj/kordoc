@@ -387,7 +387,7 @@ describe("patchHwp: 균등 띄어쓰기·글자 모양 run (바뀐 자리만 고
 
 describe("patchHwp — 미기입 누름틀 문단 (안내문은 파서처럼 빼고 맞대고, 그 자리에 쓴 값은 누름틀에 채운다)", () => {
   const GUIDE = "이곳을 마우스로 누르고 내용을 입력하세요."
-  function clickHereParagraph(label: string, level = 0): Buffer {
+  function clickHereParagraph(label: string, level = 0, command = `Clickhere:set:${GUIDE.length + 38}:Direction:wstring:${GUIDE.length}:${GUIDE} HelpState:wstring:0:  `): Buffer {
     const ext = (ch: number): Buffer => { const b = Buffer.alloc(16); b.writeUInt16LE(ch, 0); b.write("klc%", 2, "ascii"); b.writeUInt16LE(ch, 14); return b }
     const textData = Buffer.concat([utf16(label), ext(0x03), utf16(GUIDE), ext(0x04), Buffer.from([0x0d, 0x00])])
     const header = Buffer.alloc(24)
@@ -400,7 +400,6 @@ describe("patchHwp — 미기입 누름틀 문단 (안내문은 파서처럼 빼
     cs.writeUInt32LE(0, 0); cs.writeUInt32LE(0, 4)
     cs.writeUInt32LE(label.length + 8, 8); cs.writeUInt32LE(7, 12)
     cs.writeUInt32LE(label.length + 8 + GUIDE.length, 16); cs.writeUInt32LE(0, 20)
-    const command = `Clickhere:set:${GUIDE.length + 38}:Direction:wstring:${GUIDE.length}:${GUIDE} HelpState:wstring:0:  `
     const head = Buffer.alloc(7)
     head.writeUInt32LE(1, 0) // 속성 bit 15(내용 수정됨) 꺼짐 — 미기입
     head.writeUInt16LE(command.length, 5)
@@ -476,6 +475,17 @@ describe("patchHwp — 미기입 누름틀 문단 (안내문은 파서처럼 빼
     const recs = section(r.data!)
     assert.ok(!recs.some(x => x.tagId === TAG_PARA_TEXT && x.data.toString("utf16le").includes(GUIDE)))
     assert.ok(recs.find(x => x.tagId === 0x47 && x.data.subarray(0, 4).toString("ascii") === "klc%")!.data.readUInt32LE(4) & (1 << 15))
+  })
+
+  it("옛 꼴 명령(안내문;메모;)의 누름틀에도 채운다", async () => {
+    const hwp = buildHwp([clickHereParagraph("성명 : ", 0, `${GUIDE};성명을 적는 자리;`)])
+    const md = parseHwp5Document(Buffer.from(hwp)).markdown
+    assert.ok(md.includes("성명 :") && !md.includes(GUIDE), md)
+    const r = await patchHwp(hwp, md.replace("성명 :", "성명 : 홍길동"))
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    const recs = section(r.data!)
+    assert.ok(!recs.find(x => x.tagId === TAG_PARA_TEXT)!.data.toString("utf16le").includes(GUIDE))
+    assert.ok(recs.find(x => x.tagId === 0x47)!.data.readUInt32LE(4) & (1 << 15))
   })
 
   it("누름틀과 떨어진 자리를 고치면 안내문은 그대로 둔다", async () => {

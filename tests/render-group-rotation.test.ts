@@ -10,6 +10,7 @@ import { extractRenderedRegions } from "../src/render/regions.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 import { buildPara, prepareDeletedRanges } from "../src/render/para-model.js"
 import { renderingMatrix } from "../src/render/shape-geometry.js"
+import { maxOf, minOf } from "../src/render/layout.js"
 import { createXmlParser } from "../src/hwpx/parser-shared.js"
 import { cachedPara, floatingPos, occlusionFixture, photo, solid } from "./fixtures/render-occlusion-fixture.js"
 import { seg } from "./fixtures/render-fixture.js"
@@ -44,6 +45,38 @@ test("Hancom rotated picture — drawn as its curSz frame turned inside the sz b
   const { pageSvgs, scene } = await renderHwpxPages(await occlusionFixture([cachedPara(pic, 1600)]))
   assert.match(pageSvgs.get(1)!, /<g transform="rotate\(90 162\.5 250\)">\s*<use href="#[^"]+" x="62\.5" y="187\.5" width="200" height="125"\/>/)
   assert.deepEqual(scene.regions.find(r => r.type === "image")!.regions[0], { page: 1, x: 100, y: 150, width: 125, height: 200 })
+})
+
+test("flipped and turned pictures — cropped, then flipped in their own frame, then turned", async () => {
+  // 200×125pt 사진을 (100, 150)에 놓는다. 위쪽 100/250 을 잘라 빨강이 오른쪽 위에 온다. 돌려주는 값은 빨강의 쪽 위 상자(왼쪽·위·오른쪽·아래 pt)
+  const red = async (geometry: string, sz = `width="20000" height="12500"`): Promise<number[]> => {
+    const pic = `<hp:pic id="p" zOrder="1" textWrap="TOP_AND_BOTTOM"><hp:orgSz width="20000" height="12500"/>${geometry}<hp:sz ${sz}/>${floatingPos(10000, 15000)}` +
+      `<hc:img binaryItemIDRef="photo"/><hp:imgClip left="0" top="100" right="400" bottom="250"/><hp:imgDim dimwidth="400" dimheight="250"/></hp:pic>`
+    const [{ data: png, bbox }] = await extractRenderedRegions(await occlusionFixture([cachedPara(pic, 1600)]), { types: ["image"], maxWidthPx: 2381 })
+    const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const xs: number[] = [], ys: number[] = []
+    for (let i = 0; i < info.width * info.height; i++) {
+      const [r, g, b] = data.subarray(i * info.channels)
+      if (r > 180 && g < 80 && b < 80) { xs.push(i % info.width); ys.push(Math.floor(i / info.width)) }
+    }
+    const px = (v: number): number => Math.round(bbox.x + v * bbox.width / info.width), py = (v: number): number => Math.round(bbox.y + v * bbox.height / info.height)
+    return xs.length ? [px(minOf(xs)), py(minOf(ys)), px(maxOf(xs) + 1), py(maxOf(ys) + 1)] : []
+  }
+  const cur = (w: number, h: number) => `<hp:curSz width="${w >>> 0}" height="${h >>> 0}"/>`
+  const flip = (h: number, v: number) => `<hp:flip horizontal="${h}" vertical="${v}"/>`, turn = (angle: number) => `<hp:rotationInfo angle="${angle}"/>`
+  assert.deepEqual(await red(cur(20000, 12500) + flip(0, 0)), [200, 150, 280, 225])
+  assert.deepEqual(await red(cur(20000, 12500) + flip(1, 0)), [120, 150, 200, 225])
+  assert.deepEqual(await red(cur(20000, 12500) + flip(0, 1)), [200, 200, 280, 275])
+  // rhwp exam_eng 4쪽 틀(접힌 모서리가 한컴 PDF 에서 왼쪽 위), 보도자료 156782406 2쪽 화살표
+  assert.deepEqual(await red(cur(20000, 12500) + flip(1, 1)), [120, 200, 200, 275])
+  // 돌리지도 뒤집지도 않은 그림은 크기가 음수여도 바로 선다(보도자료 로고들)
+  assert.deepEqual(await red(cur(-20000, -12500) + flip(0, 0)), [200, 150, 280, 225])
+  // 14177679 6쪽: 180도 돌린 그림의 높이가 음수면 한컴 PDF 는 좌우만 바꿔 찍는다. 폭이 음수면 위아래만 바뀐다
+  assert.deepEqual(await red(cur(20000, -12500) + turn(180)), [120, 150, 200, 225])
+  assert.deepEqual(await red(cur(-20000, 12500) + turn(180)), [200, 200, 280, 275])
+  // rhwp hang_job_01 9쪽: 크기를 바꾸지 않은 그림은 curSz 가 0 이고, 돌린 상자(sz)가 아니라 원래 크기가 제 틀이다.
+  // 위아래로 뒤집어 90도 돌리면 저장된 행렬처럼 가로와 세로가 바뀐다
+  assert.deepEqual(await red(cur(0, 0) + flip(0, 1) + turn(90), `width="12500" height="20000"`), [100, 250, 175, 330])
 })
 
 test("CURVE segments are drawn through their flattened points (a curve cover is no longer dropped)", async () => {
@@ -108,6 +141,34 @@ test("text in a resized group keeps its own size (only the group's rotation appl
   assert.doesNotMatch(pageSvgs.get(1)!, /matrix\(|scale\(/)
   const shape = scene.regions.find(r => r.type === "shape")!.regions[0]
   assert.deepEqual([shape.width, shape.height], [46, 32])
+})
+
+test("text of a shape in a flipped group stays upright (Hancom flips the outline only)", async () => {
+  // rhwp issue9833 agri_vocational_education_report 한컴 2020 PDF: 좌우와 상하로 함께 뒤집은 꼬리말 묶음 안 쪽 번호가 바로 선다. 행렬만 보면 180도 돌린 것과 같다
+  const flip = (h: number, v: number) => `<hp:flip horizontal="${h}" vertical="${v}"/>`
+  // 묶음 40×20pt. m = 묶음과 도형이 함께 받는 행렬(e1 e2 / e4 e5), 옮김은 상자가 제자리에 오게
+  const drawn = async (outer: string, child: string, m: [number, number, number, number], nest = (s: string) => s): Promise<string> => {
+    const e3 = Math.max(0, -m[0] * 4000) + Math.max(0, -m[1] * 2000), e6 = Math.max(0, -m[2] * 4000) + Math.max(0, -m[3] * 2000)
+    const info = `<hp:renderingInfo>${ident("transMatrix")}${ident("scaMatrix")}<hc:rotMatrix e1="${m[0]}" e2="${m[1]}" e3="${e3}" e4="${m[2]}" e5="${m[3]}" e6="${e6}"/></hp:renderingInfo>`
+    const size = `<hp:orgSz width="4000" height="2000"/><hp:curSz width="4000" height="2000"/>`
+    const rect = `<hp:rect id="cv" zOrder="0" groupLevel="1"><hp:offset x="0" y="0"/>${size}${child}${info}<hp:lineShape style="SOLID"/>${textBox("55")}</hp:rect>`
+    const group = `<hp:container id="g" zOrder="5" textWrap="IN_FRONT_OF_TEXT">${size}${outer}${info}<hp:sz width="4000" height="2000"/>${floatingPos(20000, 20000)}${nest(rect)}</hp:container>`
+    const { pageSvgs } = await renderHwpxPages(await occlusionFixture([cachedPara(group, 1600)]))
+    const before = pageSvgs.get(1)!.split(">55<")[0]
+    return /<g transform="([^"]+)">\s*$/.exec(before.slice(0, before.lastIndexOf("<rect ")))?.[1] ?? "바로"
+  }
+  assert.equal(await drawn(flip(1, 1), flip(0, 0), [-1, 0, 0, -1]), "바로")
+  assert.equal(await drawn(flip(1, 0), flip(0, 0), [-1, 0, 0, 1]), "바로")
+  // 묶음을 180도 돌린 것은 도는 대로 거꾸로 선다. 묶음을 뒤집고 도형도 다시 뒤집으면 제자리다
+  assert.equal(await drawn(flip(0, 0), flip(0, 0), [-1, 0, 0, -1]), "rotate(180 220 210)")
+  assert.equal(await drawn(flip(1, 1), flip(1, 1), [1, 0, 0, 1]), "바로")
+  // 겹친 묶음은 바깥 묶음의 뒤집기도 모은다
+  const inner = (s: string) => `<hp:container id="g2" zOrder="0" groupLevel="1">${flip(0, 0)}${s}</hp:container>`
+  assert.equal(await drawn(flip(1, 1), flip(0, 0), [-1, 0, 0, -1], inner), "바로")
+  // 뒤집은 묶음 안에서 돌아간 도형의 글은 도는 쪽이 반대다(좌우로 뒤집은 묶음의 120도, 상하로 뒤집은 묶음의 90도)
+  const [c, s] = [Math.cos(Math.PI / 3), Math.sin(Math.PI / 3)]
+  assert.match(await drawn(flip(1, 0), flip(0, 0), [c, s, s, -c]), /^rotate\(-120 /)
+  assert.match(await drawn(flip(0, 1), flip(0, 0), [0, -1, -1, 0]), /^rotate\(-90 /)
 })
 
 test("text margins of a box in a resized group are not scaled by the group", async () => {

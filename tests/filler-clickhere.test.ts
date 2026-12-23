@@ -9,6 +9,7 @@ import { fillHwpx } from "../src/form/filler-hwpx.js"
 import { extractClickHereFields } from "../src/form/click-here.js"
 import { BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate, readBuiltinTemplateSample } from "../src/form/templates.js"
 import { parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const GIAN = fileURLToPath(new URL("../templates/일반기안문_서식.hwpx", import.meta.url))
 const GIAN_SAMPLE = fileURLToPath(new URL("../templates/일반기안문_예시값.json", import.meta.url))
@@ -115,6 +116,45 @@ describe("fillHwpx — 누름틀 채우기 (내장 표준 서식)", () => {
     assert.equal(result.filled.length, 2)
     const after = await extractClickHereFields(result.buffer)
     assert.equal(after.find(f => f.name === "경유")!.value, "")
+  })
+})
+
+describe("안내문(placeholder)은 파서와 같은 값이다", () => {
+  /** 명령만 있는 누름틀(안내문을 따로 적지 않은 문서) */
+  const docWith = async (commands: string[], value = ""): Promise<ArrayBuffer> => {
+    const zip = new JSZip()
+    zip.file("mimetype", "application/hwp+zip")
+    const field = (c: string, i: number) => `<hp:p id="${i}" paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:fieldBegin id="${i}" type="CLICK_HERE" name="f${i}" editable="1" dirty="0"><hp:parameters cnt="1" name=""><hp:stringParam name="Command" xml:space="preserve">${c}</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl>` +
+      `${value ? `<hp:t>${value}</hp:t>` : ""}<hp:ctrl><hp:fieldEnd beginIDRef="${i}"/></hp:ctrl></hp:run></hp:p>`
+    zip.file("Contents/section0.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">${commands.map(field).join("")}</hs:sec>`)
+    return zip.generateAsync({ type: "arraybuffer" })
+  }
+  const guides = async (...commands: string[]) => (await extractClickHereFields(await docWith(commands))).map(f => f.placeholder)
+
+  it("옛 꼴 명령(안내문;메모;)은 첫 토큰, 토큰 안의 \\; 는 글자 ; 이다", async () => {
+    assert.deepEqual(await guides("계급;발신명의자 계급;", "본문을 입력하세요;", "0000-000000;0000-000000\\;charshape=b;", "시·군\\;구;메모;"),
+      ["계급", "본문을 입력하세요", "0000-000000", "시·군;구"])
+  })
+  it("안내문이 빈 명령과, 안내문 항목이 없는 새 꼴 명령은 안내문이 없다", async () => {
+    assert.deepEqual(await guides(";;", "Clickhere:set:48:Direction:wstring:0: HelpState:wstring:0:  ", "Clickhere:set:24:HelpState:wstring:2:도움  "), [undefined, undefined, undefined])
+    // 빈 안내문을 따로 적은 문서
+    assert.deepEqual(await guides('본문;</hp:stringParam><hp:stringParam name="Direction">'), [undefined])
+  })
+  it("새 꼴의 글자 수는 XML 이스케이프를 푼 글로 센다", async () => {
+    assert.deepEqual(await guides("Clickhere:set:41:Direction:wstring:3:A&amp;B HelpState:wstring:0:  ", "A&amp;B;메모;"), ["A&B", "A&B"])
+  })
+  it("닫히지 않은 매개변수 태그가 많아도 수의 제곱으로 늘지 않는다", { timeout: budget(60000) }, async () => {
+    const src = await docWith(["<hp:stringParam ".repeat(40000)]), t0 = performance.now()
+    assert.equal((await extractClickHereFields(src))[0].placeholder, undefined)
+    assert.ok(performance.now() - t0 < budget(2000), `${Math.round(performance.now() - t0)}ms`)
+  })
+  it("옛 꼴 누름틀을 안내문과 같은 값으로 채워도 본문으로 읽힌다", async () => {
+    const src = await docWith(["계급;발신명의자 계급;"], "계급")
+    assert.ok(!(await parse(Buffer.from(src))).markdown?.includes("계급"))
+    const filled = await fillHwpx(src, { f0: "계급" })
+    assert.equal(filled.filled.length, 1)
+    assert.ok((await parse(Buffer.from(filled.buffer))).markdown?.includes("계급"))
   })
 })
 

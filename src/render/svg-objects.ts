@@ -79,18 +79,14 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 
   const nCols = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0)
   const nRows = tableRowCount(cells)
-  const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w }))
-  // 행마다 칸 너비 합이 다르게 저장된 표는 칸을 이은 가장 긴 길이 표 너비에 닿으면 그 경계(tableColumnBoundaries) —
-  // 모든 열을 덮는 행 중 칸 너비 합이 표 너비와 같은 행이 있는지도 넘긴다
+  // 넓혀 조판한 표의 칸은 적어도 좌우 여백 + 1mm 다(licbyl 18280793: 여백 1020 인 849 칸이 PDF 에서 1303)
+  const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w, min: c.marginL + c.marginR + 283 }))
   const tblW = num(tblSz, "width")
-  const rowSum = new Map<number, { cover: number; w: number }>()
-  for (const c of cells) { const r = rowSum.get(c.ra) ?? { cover: 0, w: 0 }; r.cover += c.cs; r.w += c.w; rowSum.set(c.ra, r) }
-  const noExactRow = ![...rowSum.values()].some(r => r.cover === nCols && Math.abs(r.w - tblW) <= 2)
   // 칸 간격(cellSpacing) — 표 너비 = 칸 너비 합 + 간격 × (열 + 1)인데(행정업무운영 편람 16행 표 255), 한컴 PDF 는 첫 칸을 표 왼끝에 붙이고
   // 칸 사이에만 간격을 둔다(가장자리 몫은 오른쪽에 남는다). 열 경계는 간격을 뺀 너비로 풀고 칸마다 앞 칸 사이 간격만큼 민다 — 간격을 칸 너비에
   // 나눠 섞으면 열마다 2.5pt 씩 왼쪽으로 밀렸다. 세로는 칸 위마다 간격(행 높이가 품는다)
   const sp = num(tbl, "cellSpacing")
-  const colX = tableColumnBoundaries(colCons, nCols, (tblW && sp > 0 ? tblW - sp * (nCols + 1) : tblW) || undefined, noExactRow)
+  const colX = tableColumnBoundaries(colCons, nCols, (tblW && sp > 0 ? tblW - sp * (nCols + 1) : tblW) || undefined)
   // 행 높이는 쪽 프리패스(tableContPages)·재배치와 같은 모델 — 칸 간격(cellSpacing)도 행에 든다
   const rowH = measureTableRowHeights(tbl, ctx.extentMemo)
   const rowY: number[] = [0]
@@ -303,15 +299,20 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
   const sz = findChildByLocalName(pic, "sz")
   let w = num(sz, "width", 5669), h = num(sz, "height", 5669)
-  // 돌린 사진 — sz 는 돌린 외접 상자, 그림은 curSz 틀로 그 상자 중심에 놓고 돌린다 (objectGeometry, #116)
-  const cur = findChildByLocalName(pic, "curSz")
-  const rotated = objectGeometry(pic, x, y, num(cur, "width") || w, num(cur, "height") || h, w, h)
+  // 돌린 사진: sz 는 돌린 외접 상자, 그림은 curSz 틀(원래 크기 그대로면 0)로 그 상자 중심에 놓고 돌린다 (objectGeometry, #116)
+  const cur = findChildByLocalName(pic, "curSz"), org = findChildByLocalName(pic, "orgSz"), flip = findChildByLocalName(pic, "flip")
+  const cw = num(cur, "width"), ch = num(cur, "height")
+  const rotated = objectGeometry(pic, x, y, Math.abs(cw) || num(org, "width") || w, Math.abs(ch) || num(org, "height") || h, w, h)
   if (rotated.rotation) { x = rotated.x; y = rotated.y; w = rotated.w; h = rotated.h; ctx.regionRotations.push(rotated.rotation) }
-  drawPicFrame(pic, x, y, w, h, rotated.transform, ctx)
+  let flipX = flip?.getAttribute("horizontal") === "1", flipY = flip?.getAttribute("vertical") === "1"
+  // 음수 크기는 돌리거나 뒤집은 그림에서만 거꾸로다(한컴 PDF: 14177679 6쪽의 180도 돌린 그림은 좌우만 바뀌고, 돌리지 않은 보도자료 로고는 바로 선다)
+  if (rotated.rotation || flipX || flipY) { flipX = flipX !== cw < 0; flipY = flipY !== ch < 0 }
+  drawPicFrame(pic, x, y, w, h, rotated.transform, ctx, flipX, flipY)
   if (rotated.rotation) ctx.regionRotations.pop()
 }
 
-export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx): void {
+/** 묶음 안 그림은 행렬(transform)에 뒤집기까지 들어 있다 */
+export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx, flipX = false, flipY = false): void {
   const img = findFirst(pic, "img")
   const ref = img?.getAttribute("binaryItemIDRef")
   const loaded = ref != null ? ctx.images.get(ref) : undefined
@@ -319,8 +320,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   emit(ctx, regionOpenTag(imgId, "image", pageNo(ctx)))
   const close = transform ? "</g></g>" : "</g>"
   if (transform) emit(ctx, `<g transform="${transform}">`)
+  // 문서에 자료가 없는 그림은 자리만 비운다(한컴 PDF: rhwp missing_picture_print, 36483048_approval_body). 자료는 있는데 못 푼 그림의 상자는 page-images.ts
   if (!loaded) {
-    emit(ctx, `<rect x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}" fill="#eee" stroke="#c00" stroke-width="0.5"/>`)
     warnOnce(ctx, `img:${ref}`, `이미지 바이너리 누락: ${ref ?? "(ref 없음)"}`)
     emit(ctx, close)
     return
@@ -348,6 +349,8 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   if (fx.under) emit(ctx, fx.under)
   const symId = imageSymbol(loaded, ctx.defs), look = imageLookAttrs(parseImageLook(img!), ctx.paint) + fx.attrs
   if (look) emit(ctx, `<g${look}>`)
+  // 자른 뒤에 뒤집는다(rhwp exam_eng 4쪽: 원본 위에서 28px 를 자른 그림이 한컴 PDF 에서 위아래로 뒤집혀 있다)
+  if (flipX || flipY) emit(ctx, `<g transform="matrix(${flipX ? -1 : 1} 0 0 ${flipY ? -1 : 1} ${flipX ? pt(2 * x + w) : 0} ${flipY ? pt(2 * y + h) : 0})">`)
   if (cropped) {
     // 참조 좌표계 viewBox로 크롭 창을 내고, 이미지는 전체 내용 크기로 깐다
     emit(ctx,
@@ -357,6 +360,7 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   } else {
     emit(ctx, `<use href="#${symId}" x="${pt(x)}" y="${pt(y)}" width="${pt(w)}" height="${pt(h)}"/>`)
   }
+  if (flipX || flipY) emit(ctx, "</g>")
   if (look) emit(ctx, "</g>")
   const border = pictureBorder(pic, box)
   if (border) emit(ctx, border)

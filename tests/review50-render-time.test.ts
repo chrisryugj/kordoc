@@ -60,8 +60,8 @@ describe("R2 쪽을 넘는 칸", () => {
 describe("R2 표 풀이", () => {
   it("열 경계 가장 긴 길: 1행 40,000칸", () => {
     const n = 40_000
-    const [lp, ms] = timed(() => longestPathBoundaries(Array.from({ length: n }, (_, i) => ({ a: i, b: i + 1, size: 10 })), n))
-    assert.equal(lp?.x[n], 10 * n)
+    const [x, ms] = timed(() => longestPathBoundaries(Array.from({ length: n }, (_, i) => ({ a: i, b: i + 1, size: 10 })), n))
+    assert.equal(x[n], 10 * n)
     assert.ok(ms < budget(1000), `${Math.round(ms)}ms`)
   })
 

@@ -57,10 +57,15 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const segs = Array.from(root.getElementsByTagName("hp:lineseg") as unknown as Element[]).map(e => [Number(e.getAttribute("vertpos")), Number(e.getAttribute("vertsize"))])
     assert.deepEqual(segs, [[0, 32], [632, 1000]]) // 32 + 간격 600(1000 × 60%) — 종전엔 1000 줄로 1600
   })
-  it("들여쓰기가 줄 폭 이상이면 들여쓰기를 두지 않는다", () => {
-    const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:margin><hc:intent value="50000" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
-    const segs = reflowed(`<hp:p paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(10)}</hp:t></hp:run></hp:p>`, 42000, head)
-    assert.deepEqual(segs[0].map(s => s[0]), [0]) // 종전엔 첫 줄 폭 500 이라 한 글자마다 줄이 바뀌었다
+  it("들여쓰기나 내어쓰기를 빼고 줄 폭이 1440 보다 적게 남으면 그것을 두지 않는다", () => {
+    const lines = (intent: number, n: number): number[] => {
+      const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
+      return reflowed(`<hp:p paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(n)}</hp:t></hp:run></hp:p>`, 42000, head)[0].map(s => s[0])
+    }
+    assert.deepEqual(lines(50000, 10), [0]) // 종전엔 첫 줄 폭 500 이라 한 글자마다 줄이 바뀌었다
+    // 남는 폭 1440 이면 들여쓰고 1439 면 온 줄을 채운다. 종전엔 줄 폭을 넘지 않는 한 들여써 첫 줄에 한 글자만 들어갔다
+    assert.deepEqual([lines(40560, 10), lines(40561, 10)], [[0, 1], [0]])
+    assert.deepEqual([lines(-40560, 45), lines(-40561, 45)], [[0, 42, 43, 44], [0, 42]])
   })
   it("자동 내어쓰기 글머리표는 들여쓰기와 머리 폭 가운데 큰 쪽만, 아니면 둘을 더해 첫 줄을 좁힌다(판과 상관없다)", () => {
     const head = (auto: number) => HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:heading type="BULLET" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/><hh:margin><hc:intent value="1000" unit="HWPUNIT"/></hh:margin></hh:paraPr></hh:paraProperties>`)
@@ -126,7 +131,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(numbered.length, 2) // "1)" 몫만큼 넘친다
   })
   it("글꼴에 없는 가운뎃점(‧ ․)은 한컴바탕 대체 폭으로 잰다", () => {
-    for (const fc of ["cjk", "fixedPitch", "font:한컴 윤고딕 240"] as const) assert.equal(hancomCharWidth("‧", 1000, 100, 0, fc), 172, fc) // 4·MulDiv(173, 250, 1000)
+    for (const fc of ["font:한컴바탕", "fixedPitch", "font:한컴 윤고딕 240"] as const) assert.equal(hancomCharWidth("‧", 1000, 100, 0, fc), 172, fc) // 4·MulDiv(173, 250, 1000)
     assert.equal(hancomCharWidth("‧", 1000, 100, 0, "font:휴먼명조"), 420) // 그 글자를 가진 글꼴은 제 폭
   })
   it("굵은 글꼴이 없는 옛 HFT 글꼴의 진하게는 글자마다 폭을 넓힌다", () => {
@@ -136,6 +141,7 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     assert.equal(syntheticBoldEm("휴먼명조", true), 50) // HFT 휴먼명조는 굵은 글꼴이 없다
     assert.deepEqual([syntheticBoldEm("휴먼고딕"), syntheticBoldEm("휴먼고딕", true)], [0, 50]) // 휴먼고딕도 TTF 는 굵은 글꼴이 있다
     assert.equal(syntheticBoldEm("#세나루", true), 50) // HWP 3 문서의 HFT 영문 글꼴
+    for (const face of ["신명 태고딕", "신명 순명조", "신명 신그래픽", "신명 세고딕"]) assert.deepEqual([syntheticBoldEm(face, true), syntheticBoldEm(face)], [50, 0], face) // 한컴 PDF 의 진하게 글자 폭
     assert.equal(syntheticBoldEm("HCI Poppy", true), 0) // 굵은 글꼴이 있는 HFT 는 그대로
     // 진하게 HFT HCI Tulip 영문은 굵은 글꼴 폭(a 0.499·r 0.443em, 보통체 0.443·0.332) — 획 넓히기 50 을 더하지 않는다
     assert.deepEqual(["a", "r", "c"].map(c => fontAdvanceEm1000("HCI Tulip Bold", c.codePointAt(0)!)), [499, 443, 443])

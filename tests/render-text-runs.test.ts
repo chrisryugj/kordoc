@@ -6,6 +6,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { renderHwpxPages } from "../src/render/svg-render.js"
+import { renderSceneToHtml } from "../src/render/html.js"
+import type { RenderScene } from "../src/render/scene.js"
 import { hwpFaceToCssStack } from "../src/render/head-styles.js"
 import { fontAdvanceEm1000 } from "../src/hwpx/font-metrics.js"
 import { faceClassForRaster, faceClassForReflow } from "../src/hwpx/text-metrics.js"
@@ -15,8 +17,8 @@ const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://
 const FACES = ["바탕", "휴먼명조", "돋움", "HY견고딕", "맑은 고딕"]
 const LANGS = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"]
 const langs = (v: number | Record<string, number>): string => ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"].map(l => `${l}="${typeof v === "number" ? v : v[l] ?? v.hangul}"`).join(" ")
-interface Char { height?: number; font?: number | Record<string, number>; ratio?: number | Record<string, number>; spacing?: number; offset?: number; extra?: string }
-const charPr = (id: number, c: Char): string => `<hh:charPr id="${id}" height="${c.height ?? 1000}"><hh:fontRef ${langs(c.font ?? 0)}/><hh:ratio ${langs(c.ratio ?? 100)}/>` +
+interface Char { height?: number; font?: number | Record<string, number>; ratio?: number | Record<string, number>; spacing?: number; offset?: number; attr?: string; extra?: string }
+const charPr = (id: number, c: Char): string => `<hh:charPr id="${id}" height="${c.height ?? 1000}"${c.attr ?? ""}><hh:fontRef ${langs(c.font ?? 0)}/><hh:ratio ${langs(c.ratio ?? 100)}/>` +
   `<hh:spacing ${langs(c.spacing ?? 0)}/><hh:relSz ${langs(100)}/><hh:offset ${langs(c.offset ?? 0)}/>${c.extra ?? ""}</hh:charPr>`
 
 /** run 들로 된 한 문단짜리 쪽의 SVG. chars[0] 이 run 기본 글자 모양 */
@@ -76,6 +78,11 @@ describe("render: 언어 칸마다 다른 글꼴·장평", () => {
   it("글자 위치 −7% 는 기준선을 크기의 7% 올린다(156782485 3쪽)", async () => {
     const svg = await page(run("가") + run("나", 1), [{ height: 1600 }, { height: 1600, offset: -7 }])
     near(find(svg, "가").y - find(svg, "나").y, 1.12)
+  })
+  it("커닝을 켠 글자 모양의 글에만 표시를 달고, HTML 은 나머지 글의 커닝을 끈다. 한컴은 켠 글에만 커닝을 건다(156782480 1쪽: 맑은 고딕 P 다음 A 가 0.565em)", async () => {
+    const svg = await page(run("AVA") + run("TOY", 1), [{}, { attr: ' useKerning="1"' }])
+    assert.deepEqual(texts(svg).map(t => [t.text, / data-kern="1"/.test(t.attrs)]), [["AVA", false], ["TOY", true]])
+    assert.ok(renderSceneToHtml({ pages: [] } as unknown as RenderScene, new Map([[1, svg]])).includes("\n.kordoc-page text:not([data-kern]) { font-kerning: none; }\n"))
   })
 })
 
@@ -171,6 +178,11 @@ describe("render: 글꼴 이름", () => {
     assert.match(hwpFaceToCssStack("돋움"), /^'Dotum','돋움','Haansoft Dotum'/)
     assert.match(hwpFaceToCssStack("한양견고딕"), /^'한양견고딕','HY견고딕'/)
     assert.match(hwpFaceToCssStack("HYHeadLine-Medium"), /^HYHeadLine-Medium,'HY헤드라인M'/)
+  })
+  it("영문 HFT 는 글자 폭과 모양이 같은 글꼴로 그린다. HCI Poppy 는 Palatino, HCI Tulip 은 Times New Roman 이다(한컴 PDF 글자 87종·58종)", () => {
+    assert.match(hwpFaceToCssStack("HCI Poppy"), /^'HCI Poppy','Palatino Linotype',Palatino,'Times New Roman','Haansoft Batang',.*,serif$/)
+    assert.match(hwpFaceToCssStack("HCI Tulip"), /^'HCI Tulip','Times New Roman','Haansoft Batang',.*,serif$/)
+    assert.match(hwpFaceToCssStack("HCI Hollyhock"), /^'HCI Hollyhock',Arial,'Haansoft Dotum',.*,sans-serif$/)
   })
   it("래스터 글자 자리는 조판과 같은 폭표로 잡는다. 영문 이름 Batang 은 다른 표라 숫자가 벌어졌다(156782376 1쪽)", () => {
     for (const [en, ko] of [["Batang", "바탕"], ["Dotum", "돋움"], ["Malgun Gothic", "맑은 고딕"], ["Gulim", "굴림"]]) assert.deepEqual(faceClassForRaster(en), faceClassForReflow(ko))

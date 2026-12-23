@@ -229,18 +229,22 @@ function brushFills(br: RenderBrush, b: PaintBox, host: PaintHost): string[] {
   return out
 }
 
+/** 이보다 작은 띠(1mm 색 띠)는 화소에 맞추지 않는다. 배율에 따라 같은 띠가 3화소로도 4화소로도 그려진다 */
+const CRISP_MIN = 300
+
 /** 상자(칸·표 영역·표·쪽) 배경: 면색 → 무늬 → 그러데이션 → 그림. 칠할 것이 없으면 "" */
 export function boxFillSvg(bf: RenderBorderFill | undefined, b: PaintBox, host: PaintHost): string {
   if (!bf || !(b.w > 0) || !(b.h > 0)) return ""
-  const br = bf.brush, size = `width="${pt(b.w)}" height="${pt(b.h)}"`
-  let s = bf.fill ? `<rect x="${pt(b.x)}" y="${pt(b.y)}" ${size} fill="${bf.fill}"${br?.opacity !== undefined ? ` fill-opacity="${br.opacity}"` : ""}/>` : ""
+  // 칸 경계가 화소 가운데를 지나면 맞닿은 두 칸이 그 화소를 반씩 칠해, 같은 색 칸 사이에 옅은 줄이 보였다(편람 249쪽 회색 줄: 187 이어야 할 화소가 203)
+  const br = bf.brush, size = `width="${pt(b.w)}" height="${pt(b.h)}"`, edge = Math.min(b.w, b.h) >= CRISP_MIN ? ` shape-rendering="crispEdges"` : ""
+  let s = bf.fill ? `<rect x="${pt(b.x)}" y="${pt(b.y)}" ${size} fill="${bf.fill}"${br?.opacity !== undefined ? ` fill-opacity="${br.opacity}"` : ""}${edge}/>` : ""
   if (!br) return s
   // 같은 크기 칸들이 그러데이션·무늬 하나를 함께 쓰게 상자를 원점에 두고 옮긴다
-  for (const f of brushFills(br, { x: 0, y: 0, w: b.w, h: b.h }, host)) s += `<rect transform="translate(${pt(b.x)} ${pt(b.y)})" ${size}${f}/>`
+  for (const f of brushFills(br, { x: 0, y: 0, w: b.w, h: b.h }, host)) s += `<rect transform="translate(${pt(b.x)} ${pt(b.y)})" ${size}${f}${edge}/>`
   const img = br.image && loadedImage(br.image, host)
   if (br.image && img) {
     const p = placeImage(br.image, img, b)
-    if (p.tile) return s + `<rect x="${pt(b.x)}" y="${pt(b.y)}" ${size} fill="url(#${imagePattern(br.image, img, b, host)})"/>`
+    if (p.tile) return s + `<rect x="${pt(b.x)}" y="${pt(b.y)}" ${size} fill="url(#${imagePattern(br.image, img, b, host)})"${edge}/>`
     const pic = withLook(br.image, useSvg(imageSymbol(img, host.defs), p), host)
     s += p.w > b.w + 1 || p.h > b.h + 1 ? `<svg x="${pt(b.x)}" y="${pt(b.y)}" ${size} viewBox="${pt(b.x)} ${pt(b.y)} ${pt(b.w)} ${pt(b.h)}" preserveAspectRatio="none">${pic}</svg>` : pic
   }

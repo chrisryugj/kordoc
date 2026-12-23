@@ -71,9 +71,17 @@ describe("문단 머리 폭", () => {
   })
   it("첫 줄과 다음 줄의 시작 자리", () => {
     const auto = { ...LOOK, ch: "○" }, manual = { ...auto, autoIndent: false }
-    assert.deepEqual([0, 1000, 2000, -1200].map(i => lineLeads(i, auto, 1500)), [{ first: 1500, cont: 1500 }, { first: 1500, cont: 500 }, { first: 2000, cont: 0 }, { first: 1500, cont: 2700 }])
-    assert.deepEqual([0, 1000, -1200].map(i => lineLeads(i, manual, 1500)), [{ first: 1500, cont: 0 }, { first: 2500, cont: 0 }, { first: 1500, cont: 1200 }])
-    assert.deepEqual([700, -700].map(i => lineLeads(i, undefined, 0)), [{ first: 700, cont: 0 }, { first: 0, cont: 700 }])
+    assert.deepEqual([0, 1000, 2000, -1200].map(i => lineLeads(i, 42000, auto, 1500)), [{ first: 1500, cont: 1500 }, { first: 1500, cont: 500 }, { first: 2000, cont: 0 }, { first: 1500, cont: 2700 }])
+    assert.deepEqual([0, 1000, -1200].map(i => lineLeads(i, 42000, manual, 1500)), [{ first: 1500, cont: 0 }, { first: 2500, cont: 0 }, { first: 1500, cont: 1200 }])
+    assert.deepEqual([700, -700].map(i => lineLeads(i, 42000, undefined, 0)), [{ first: 700, cont: 0 }, { first: 0, cont: 700 }])
+  })
+  it("들여쓰기나 내어쓰기를 빼고 1440 이 안 남는 줄에는 두지 않는다", () => {
+    const W = 45356, none = { first: 0, cont: 0 }
+    assert.deepEqual([43106, 43916, 43917, 44306, W, 51110].map(i => lineLeads(i, W, undefined, 0)), [{ first: 43106, cont: 0 }, { first: 43916, cont: 0 }, none, none, none, none])
+    assert.deepEqual([-43916, -43917, -51110].map(i => lineLeads(i, W, undefined, 0)), [{ first: 0, cont: 43916 }, none, none])
+    assert.deepEqual(lineLeads(-43917, W, { ...LOOK, ch: "○" }, 1500), { first: 1500, cont: 1500 })
+    // 한컴 저장본: 줄 폭 2492 에 들여쓰기 1000 은 두고, 줄 폭 1440 에 들여쓰기 16 은 두지 않는다
+    assert.deepEqual([lineLeads(1000, 2492, undefined, 0), lineLeads(16, 1440, undefined, 0)], [{ first: 1000, cont: 0 }, none])
   })
 })
 

@@ -158,6 +158,14 @@ export function spaceAboveLine(lineV: number, spaceBefore: number, paraTop: numb
   return paraTop === undefined || Math.abs(top - paraTop) <= 100 || Math.abs(top) <= 100 ? spaceBefore : Math.min(spaceBefore, vertOffset)
 }
 
+/**
+ * 길이 box 인 영역에 맞춘 개체의 자리. 한컴은 바깥 여백(앞 before, 뒤 after)까지 합친 상자를 맞춘다. 한컴 PDF: 바깥 왼쪽 283 인 왼쪽 맞춤 표는
+ * 왼 여백 + 2.83pt, 쪽 기준 위 맞춤 표와 글상자는 13문서 모두 위 여백만큼 아래(rhwp issue6101 36501883 여백 138), 아래 맞춤은 아래 여백만큼 위
+ * (exam_science 바탕쪽 표 141), 가운데 맞춤은 앞뒤 여백 차의 절반만큼 옆(Hyper(hwp2010) 왼쪽·위 283, 오른쪽·아래 0)
+ */
+const alignIn = (align: string, box: number, size: number, offset: number, before: number, after: number): number =>
+  align === "RIGHT" || align === "BOTTOM" ? box - size - after - offset : align === "CENTER" ? (box - size + before - after) / 2 + offset : before + offset
+
 export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, areaW: number, ctx: AnchorContext, anchorLineV?: number, stayLine: number | false = false, paraStartV?: number, lineH?: number, lineSB = 0, anchorAt: "end" | "mid" | "top" = "end"): { x: number; y: number } {
   const { PW, PH, ML, MT, BODY_W, BODY_H } = ctx.geom, paper = ctx.paper ?? { x: 0, y: 0, w: PW, h: PH }
   const pos = findChildByLocalName(o.el, "pos")
@@ -179,10 +187,9 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
 
   let y: number
   if (vrel === "PAPER") {
-    // 용지 기준 세로도 가로처럼 바깥 여백을 더한다(한컴 PDF: 바깥 위 852 인 용지 기준 그림이 vertOffset 5720 보다 8.5pt 아래)
-    y = paper.y + (va === "BOTTOM" ? paper.h - h - vo - omB : va === "CENTER" ? (paper.h - h) / 2 + vo : vo + omT)
+    y = paper.y + alignIn(va, paper.h, h, vo, omT, omB)
   } else if (vrel === "PAGE") {
-    y = va === "BOTTOM" ? MT + BODY_H - h - vo : va === "CENTER" ? MT + (BODY_H - h) / 2 + vo : MT + vo
+    y = MT + alignIn(va, BODY_H, h, vo, omT, omB)
   } else if (wrap === "TOP_AND_BOTTOM") {
     // PARA 밀어내기 역산 — 호스트 문단 vp가 개체(여백 포함)만큼 밀렸다는 모델 (실측 일치).
     // 음수면 밀지 않은 개체(빈 호스트 줄 등)로 보고 현재 흐름 y 사용.
@@ -216,17 +223,16 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
   }
 
   let x: number
-  // 바깥 여백: 왼쪽 정렬은 오프셋 + 바깥 왼쪽, 오른쪽 정렬은 − 바깥 오른쪽(한컴 PDF: 바깥 왼쪽 283 인 떠 있는 표 x = 왼 여백 + 2.83pt)
   const omL = num(om, "left"), omR = num(om, "right")
   if (hrel === "PAGE") {
-    x = ha === "RIGHT" ? ML + BODY_W - w - ho - omR : ha === "CENTER" ? ML + (BODY_W - w) / 2 + ho : ML + ho + omL
+    x = ML + alignIn(ha, BODY_W, w, ho, omL, omR)
   } else if (hrel === "PAPER") {
     // 용지 기준은 맞쪽 이동 묶음 밖 좌표 — 묶음 이동만큼 되돌린다
-    x = paper.x + (ha === "RIGHT" ? paper.w - w - ho - omR : ha === "CENTER" ? (paper.w - w) / 2 + ho : ho + omL) - (ctx.bodyDx?.(ctx.page) ?? 0)
+    x = paper.x + alignIn(ha, paper.w, w, ho, omL, omR) - (ctx.bodyDx?.(ctx.page) ?? 0)
   } else {
     // PARA/COLUMN — 현재 텍스트 영역 기준 (셀 안이면 셀 내부 폭. COLUMN을 페이지
     // 단으로 읽으면 셀 안 개체가 페이지 왼쪽으로 튄다 — 사진대지 우측 셀 실측)
-    x = ha === "RIGHT" ? ox + areaW - w - ho - omR : ha === "CENTER" ? ox + (areaW - w) / 2 + ho : ox + ho + omL
+    x = ox + alignIn(ha, areaW, w, ho, omL, omR)
   }
   return { x, y }
 }

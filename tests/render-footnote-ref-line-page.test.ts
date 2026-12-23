@@ -62,6 +62,29 @@ describe("render: 다음 쪽·단으로 이어진 각주·미주 줄", () => {
     assert.deepEqual(kept.at, [[[0, 69100, 0]], [[3, 69100, 0]]])
     assert.deepEqual([kept.ruleAt, kept.pageCount], [[[0, 68533], [3, 68533]], 4])
   })
+  it("떠 있는 표로 끝나는 각주의 높이는 표 바닥까지다. 줄 바닥만 재면 표가 본문 바닥 아래로 내려갔다(rhwp 1130000-201900011 130쪽 한컴 PDF)", () => {
+    // 글 한 줄(0) 뒤 문단(1172)에 표: 바깥 여백 100 + 자리 240 + 높이 5000 + 바깥 여백 100 → 바닥 6612
+    const table = (text: string, v: number, wrap = "TOP_AND_BOTTOM", h = 5000) => lines("footNote", 0).replace("</hp:subList>", `<hp:p><hp:run><hp:tbl textWrap="${wrap}">` +
+      `<hp:sz width="9000" height="${h}"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="240"/><hp:outMargin left="0" right="0" top="100" bottom="100"/></hp:tbl>${text}</hp:run>` +
+      `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="900" textheight="900" baseline="765" spacing="272" horzpos="0" horzsize="0"/></hp:linesegarray></hp:p></hp:subList>`)
+    const top = (note: string) => { const { stories, ruleAt } = foot(2000, note); return [stories[0].y, ruleAt[0][1]] }
+    assert.deepEqual(top(table("", 1172)), [70000 - 6612, 70000 - 6612 - 567])
+    // 위아래 캡션은 표 높이에 더한다(줄 900 + 간격 283)
+    const caption = `<hp:caption side="BOTTOM" width="9000" gap="283"><hp:subList><hp:p><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="900" textheight="900" baseline="765" spacing="272" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList></hp:caption>`
+    assert.deepEqual(top(table("", 1172).replace("</hp:tbl>", caption + "</hp:tbl>")), [70000 - 7795, 70000 - 7795 - 567])
+    // 글이 있는 문단은 줄이 이미 표 아래에 저장돼 있고, 글과 겹치는 표와 쪽 기준으로 놓은 표는 각주 자리를 차지하지 않는다
+    assert.deepEqual(top(table("<hp:t>표 아래 글</hp:t>", 6612)), [70000 - 7512, 70000 - 7512 - 567])
+    assert.deepEqual(top(table("", 1172, "IN_FRONT_OF_TEXT")), [70000 - 2072, 70000 - 2072 - 567])
+    assert.deepEqual(top(table("", 1172).replace(`vertRelTo="PARA"`, `vertRelTo="PAGE"`)), [70000 - 2072, 70000 - 2072 - 567])
+    // 표까지 드는 자리가 없으면 다음 쪽(본문 바닥 65000, 남은 자리 3583)
+    assert.deepEqual(foot(65000, table("", 1172)).at, [[[1, 70000 - 6612, 0]], [[1, 70000 - 6612 + 1172, 0]]])
+    // 쪽보다 긴 각주는 표가 들지 않는 줄부터 다음 쪽(글 한 줄은 제 쪽 맨 아래, 표 68440 은 다음 쪽)
+    assert.deepEqual(foot(2000, table("", 1172, "TOP_AND_BOTTOM", 68000)).at, [[[0, 70000 - 900, 0]], [[1, 70000 - 68440, 0]]])
+    // 줄마다 0 으로 적은 캐시에서 표 문단 뒤 줄은 표 바닥(6612)에 이어 놓는다
+    const after = `<hp:p><hp:run><hp:t>뒤</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="900" textheight="900" baseline="765" spacing="272" horzpos="0" horzsize="9000"/></hp:linesegarray></hp:p></hp:subList>`
+    for (const v0 of [1172, 0]) assert.deepEqual(foot(2000, table("", v0).replace("</hp:subList>", after)).at, [0, 1172, 6612].map(v => [[0, 70000 - 7512 + v, 0]]))
+    assert.deepEqual(foot(2000, table("", 0)).at, [0, 1172].map(v => [[0, 70000 - 6612 + v, 0]]))
+  })
   it("개체 옆으로 나란히 놓인 같은 줄 조각은 이어진 줄이 아니다", () => {
     const { stories, paras } = foot(65000, lines("footNote", 0, [0, 5000], 1172))
     assert.deepEqual([stories.length, paras.length], [1, 0])

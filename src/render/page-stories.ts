@@ -1,20 +1,21 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { masterStories, runningStories } from "../hwpx/running-stories.js"
-import { buildPara, captionExtra, elements, findFirst, isDeletedControl, ln, num } from "./para-model.js"
+import { buildPara, captionExtra, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
 import { paraVertOffset } from "./object-anchor.js"
 import { docColor } from "./head-styles.js"
 
-export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number }
+export interface PageStory { sub: Element; page: number; x: number; y: number; width: number; layer?: -2 | 2; /** 머리말·꼬리말 영역 높이 */ area?: number; /** 줄을 뗀 사본의 첫 쪽: 그리기 전에 width 로 줄을 짠다 */ unlaid?: boolean }
 /** numberOf: 구역 안 쪽(0부터) → 찍는 쪽 번호. 홀짝 머리말·꼬리말·바탕쪽을 그 번호로 고른다.
- *  carry: 앞 구역들에서 이어 온 머리말·꼬리말 정의. 이 구역 것을 더해 다음 구역에 넘길 것으로 바꿔 둔다 */
+ *  carry: 앞 구역들에서 이어 온 머리말·꼬리말 정의 → 그 줄을 짠 본문 폭. 이 구역 것을 더해 다음 구역에 넘길 것으로 바꿔 둔다 */
 export function pageStories(root: Element, masters: Element[], paraPages: Map<Element, number[]>, pageCount: number, pageBase: number,
-  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Element[] }): PageStory[] {
+  geom: { ML: number; MT: number; PH: number; BODY_W: number }, numberOf?: (page: number) => number, carry?: { decls: Map<Element, number> }): PageStory[] {
   const secPr = findFirst(root, "secPr")
   const pagePr = secPr && findChildByLocalName(secPr, "pagePr"), margin = pagePr && findChildByLocalName(pagePr, "margin")
   const printed = numberOf && ((n: number): number => numberOf(n - pageBase - 1))
-  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, carry?.decls, printed)
-  if (carry) carry.decls = running.carry()
+  const laid = carry?.decls ?? new Map<Element, number>(), copies = new Map<Element, Element>()
+  const running = runningStories(root, pageBase + 1, p => pageBase + (paraPages.get(p)?.[0] ?? 0) + 1, isDeletedControl, [...laid.keys()], printed)
+  if (carry) carry.decls = new Map(running.carry().map(decl => [decl, laid.get(decl) ?? geom.BODY_W]))
   const mastersOnPage = masterStories(masters, pageBase + 1, pageBase + pageCount, printed)
   const out: PageStory[] = []
   for (let page = 0; page < pageCount; page++) {
@@ -25,24 +26,55 @@ export function pageStories(root: Element, masters: Element[], paraPages: Map<El
     }
     for (const kind of ["header", "footer"] as const) {
       const decl = running.active(kind, n)
-      const sub = decl && findChildByLocalName(decl, "subList")
-      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W, area: num(margin, kind) })
+      let sub = decl && findChildByLocalName(decl, "subList"), unlaid = false
+      // 본문 폭이 1pt 넘게 다른 구역에서 이어 온 정의는 줄을 뗀 사본을 이 구역 폭으로 다시 짠다(rhwp issue9833 agri_vocational_education_report
+      // 한컴 2020 PDF: 가로 구역 꼬리말의 가운데 정렬 도형이 뒤 세로 구역 쪽에서는 세로 본문 폭의 가운데다)
+      if (sub && Math.abs((laid.get(decl!) ?? geom.BODY_W) - geom.BODY_W) > 100) {
+        unlaid = !copies.has(sub)
+        if (unlaid) copies.set(sub, unlaidCopy(sub))
+        sub = copies.get(sub)!
+      }
+      if (sub) out.push({ sub, page, x: geom.ML, y: kind === "header" ? num(margin, "top", 5668) : geom.PH - num(margin, "bottom", 4252) - num(margin, "footer"), width: geom.BODY_W, area: num(margin, kind), ...(unlaid ? { unlaid } : {}) })
     }
   }
   return out
 }
 
+/** 저장된 줄을 뗀 사본. 오른쪽 탭의 저장 폭도 그 줄 폭으로 잰 값이라 함께 뗀다(안쪽 표 칸의 줄과 탭은 그대로) */
+function unlaidCopy(sub: Element): Element {
+  const copy = sub.cloneNode(true) as Element
+  for (const p of elements(copy)) {
+    const lsa = findChildByLocalName(p, "linesegarray")
+    if (lsa) p.removeChild(lsa)
+    for (const run of elements(p)) for (const t of elements(run)) for (const tab of elements(t)) if (ln(tab) === "tab" && tab.getAttribute("type") === "2") tab.removeAttribute("width")
+  }
+  return copy
+}
+
 /** 각주·미주 구분선 */
 export interface NoteRule { page: number; x: number; y: number; length: number; type: string; widthMm: number; color: string }
 /** noteLine 대로 구분선을 rules 에 넣는 함수. 길이 −1 은 기본 5cm(한컴 PDF 실측 14173), 단보다 긴 길이(미주 기본값 14692344)는 단 폭까지다
- *  (rhwp endnote-01 PDF: 본문 왼끝 56.6 ~ 오른끝 538.4) */
+ *  (rhwp endnote-01 PDF: 본문 왼끝 56.6 ~ 오른끝 538.4). 색 none 은 흰 선이다(한컴 PDF 4문서) */
 function noteRuler(line: Element | null, width: number, rules: NoteRule[]): (page: number, x: number, y: number) => void {
-  const type = line?.getAttribute("type") ?? "SOLID", len = num(line, "length", -1)
-  const look = { length: Math.min(len > 0 ? len : 14173, width), type, widthMm: Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12, color: docColor(line?.getAttribute("color"), "#000000")! }
+  const type = line?.getAttribute("type") ?? "SOLID", len = num(line, "length", -1), ink = line?.getAttribute("color")
+  const look = { length: Math.min(len > 0 ? len : 14173, width), type, widthMm: Number.parseFloat(line?.getAttribute("width") ?? "0.12") || 0.12, color: ink === "none" ? "#FFFFFF" : docColor(ink, "#000000")! }
   return (page, x, y) => { if (type !== "NONE") rules.push({ page, x, y, ...look }) }
 }
 
-interface NoteLine { p: Element; seg: Element; i: number; v: number; vs: number }
+/** 글 없는 문단에 단 떠 있는 위아래 배치 개체(문단 기준). at: 문단 첫 줄에서 잰 위, h: 바깥 여백과 캡션을 더한 높이. 글 있는 문단의 개체는 줄 위에 있다 */
+function floatsBelow(p: Element): Array<{ o: ParaObj; at: number; h: number; omT: number }> {
+  const m = buildPara(p)
+  if (!m.objs.length || m.objs.some(o => o.inline) || m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")) return []
+  return m.objs.flatMap(o => {
+    const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin"), omT = num(om, "top")
+    if (o.el.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") return []
+    return [{ o, at: paraVertOffset(pos), h: omT + o.height + captionExtra(o.el) + num(om, "bottom"), omT }]
+  })
+}
+
+/** vs: 줄 높이. h: 자리 높이, 떠 있는 개체(floatsBelow)가 달린 첫 줄이면 그 바닥까지다. 표로 끝나는 각주의 표 바닥이 본문 바닥이다(rhwp 1130000-201900011
+ *  130쪽 한컴 PDF: 줄 바닥 1980, 표 바닥 6804 인 각주의 구분선이 본문 바닥에서 568 + 6804 위) */
+interface NoteLine { p: Element; seg: Element; i: number; v: number; vs: number; h: number }
 /** 각주 조각: 줄들과 그 조각의 위(온 각주는 0 = 하위 목록 맨 위, 넘어온 조각은 첫 줄 위). next: 다음 쪽 각주 자리로 이어진 조각.
  *  host: 각주보다 먼저 자리를 차지한 그 각주의 표(표 칸 각주면 그 표)가 쪽마다 놓인 바닥 */
 interface NotePiece { ls: NoteLine[]; v0: number; next?: NotePiece; host?: HostPages }
@@ -61,13 +93,14 @@ function notePiece(sub: Element, host?: HostPages): NotePiece {
     ;(lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []).forEach((seg, i) => {
       const at: [number, number] = [num(seg, "vertpos"), num(seg, "horzpos")]
       if (carriedOver(at, prev)) cur = cur.next = { ls: [], v0: 0, host }
-      cur.ls.push({ p: q, seg, i, v: at[0], vs: num(seg, "textheight", num(seg, "vertsize")) })
+      const vs = num(seg, "textheight", num(seg, "vertsize"))
+      cur.ls.push({ p: q, seg, i, v: at[0], vs, h: i ? vs : floatsBelow(q).reduce((a, f) => Math.max(a, f.at + f.h), vs) })
       prev = at
     })
   }
   return first
 }
-const heightOf = (pc: NotePiece): number => pc.ls.reduce((a, l) => Math.max(a, l.v + l.vs), 0) - pc.v0
+const heightOf = (pc: NotePiece): number => pc.ls.reduce((a, l) => Math.max(a, l.v + l.h), 0) - pc.v0
 
 /** 글을 위아래로 미는 표 */
 const pushesText = (el: Element): boolean => ln(el) === "tbl" && el.getAttribute("textWrap") === "TOP_AND_BOTTOM"
@@ -105,7 +138,7 @@ export interface FootNotes { stories: PageStory[]; rules: NoteRule[]; paras: Arr
 /**
  * 쪽 아래 각주 — 쪽마다 그 쪽에 놓인 문단의 각주를 모아 본문 바닥에서 각주 영역만큼 위에 놓는다(reflow 의 쪽 바닥 계산과 같은 모양):
  * 영역 = 구분선 위 간격(aboveLine) + 구분선 아래 간격(belowLine) + 각주 높이 합 + 각주 사이 간격(betweenNotes) × (개수 − 1).
- * 구분선은 왼쪽 여백에서 길이만큼(length −1 = 기본 5cm, 한컴 PDF 실측 14173). 각주 높이는 하위 목록 lineseg 바닥.
+ * 구분선은 왼쪽 여백에서 길이만큼(length −1 = 기본 5cm, 한컴 PDF 실측 14173). 각주 높이는 하위 목록 lineseg 와 떠 있는 표의 바닥.
  * 영역이 그 쪽 본문 글 아래 남은 자리보다 크면 드는 각주까지 그 쪽에 두고 나머지는 다음 쪽 각주 자리로 넘긴다(쪽보다 긴 각주는 줄
  * 단위로 가른다, noteLinesByPage: paras·pageCount). 종전엔 영역을 본문 바닥에서 위로만 잡아 구분선이 위 여백·용지 밖으로 나가고 각주가 본문 글에 겹쳤다
  *
@@ -213,8 +246,8 @@ function noteLinesByPage(
       // 쪽이 차서 넘어간 줄이면 남은 자리가 다음 줄 두 줄보다 작다(쪽 흐름이 PDF 와 같은 26곳에서 가장 큰 남은 자리 1565, 다음 줄 1100). 더
       // 넉넉하면 줄마다 0 으로 적은 캐시라 앞 줄 아래에 이어 놓는다
       while (pc.next && room - used - gap - h >= 2 * pc.next.ls[0].vs) {
-        const end = pc.ls[pc.ls.length - 1], d = end.v + end.vs + num(end.seg, "spacing") - pc.next.ls[0].v
-        for (const l of pc.next.ls) { l.v += d; pc.ls.push(l); h = Math.max(h, l.v + l.vs - pc.v0) }
+        const end = pc.ls[pc.ls.length - 1], d = end.v + (end.h > end.vs ? end.h : end.vs + num(end.seg, "spacing")) - pc.next.ls[0].v
+        for (const l of pc.next.ls) { l.v += d; pc.ls.push(l); h = Math.max(h, l.v + l.h - pc.v0) }
         pc.next = pc.next.next
       }
       let j = pc.ls.length
@@ -223,7 +256,7 @@ function noteLinesByPage(
       else {
         if (h <= blank) { carry.push(pc); continue }
         j = 0
-        while (j < pc.ls.length && used + gap + pc.ls[j].v + pc.ls[j].vs - pc.v0 <= room) j++
+        while (j < pc.ls.length && used + gap + pc.ls[j].v + pc.ls[j].h - pc.v0 <= room) j++
         if (j === 0 && !take.length && room === blank) j = 1
         if (j > 0) { take.push({ ls: pc.ls.slice(0, j), v0: pc.v0 }); used += gap + heightOf({ ls: pc.ls.slice(0, j), v0: pc.v0 }) }
       }
@@ -303,20 +336,14 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
   /** 다음 단 맨 위로 옮긴 개체 높이: 다음 단 첫 줄은 그 아래에 놓인다 */
   let carry = 0, far = page
   const next = (): void => { if (++col >= nCol) { col = 0; page++ } y = carry; carry = 0 }
-  /** 글 없는 문단(첫 줄 v)에 단 떠 있는 위아래 배치 개체가 단 바닥에 안 들면 다음 단 맨 위로 옮긴다. 이 단의 뒤 줄은 개체에 밀리지 않는다
-   *  (한컴 2024 PDF 시험지 해설: 줄 70860 의 그림 11694 가 오른쪽 단 맨 위, 다음 미주는 그 아래 117pt). 글 있는 문단의 개체는 줄 위에 있고, 표는 그릴 때
-   *  행으로 갈라 다음 단에 잇는다 */
+  /** 문단(첫 줄 v)에 단 떠 있는 개체(floatsBelow)가 단 바닥에 안 들면 다음 단 맨 위로 옮긴다. 이 단의 뒤 줄은 개체에 밀리지 않는다
+   *  (한컴 2024 PDF 시험지 해설: 줄 70860 의 그림 11694 가 오른쪽 단 맨 위, 다음 미주는 그 아래 117pt). 표는 그릴 때 행으로 갈라 다음 단에 넘긴다 */
   const moveFloats = (p: Element, v: number): void => {
-    const m = buildPara(p)
-    if (!m.objs.length || m.objs.some(o => o.inline) || m.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")) return
-    for (const o of m.objs) {
-      const pos = findChildByLocalName(o.el, "pos"), om = findChildByLocalName(o.el, "outMargin")
-      if (o.tag === "tbl" || o.el.getAttribute("textWrap") !== "TOP_AND_BOTTOM" || (pos?.getAttribute("vertRelTo") ?? "PARA") !== "PARA") continue
-      const h = num(om, "top") + o.height + captionExtra(o.el) + num(om, "bottom")
-      if (v + paraVertOffset(pos) + h <= geom.BODY_H || h > geom.BODY_H) continue
+    for (const { o, at, h, omT } of floatsBelow(p)) {
+      if (o.tag === "tbl" || v + at + h <= geom.BODY_H || h > geom.BODY_H) continue
       const right = col + 1 < nCol
       far = right ? page : page + 1
-      floats.set(o.el, { page: far, dx: (right ? 1 : -col) * (colW + gap), y: geom.MT + carry + num(om, "top") })
+      floats.set(o.el, { page: far, dx: (right ? 1 : -col) * (colW + gap), y: geom.MT + carry + omT })
       carry += h
     }
   }
