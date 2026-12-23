@@ -11,6 +11,9 @@ import { basename, dirname, join, relative, sep } from "path"
 import { fontConfigXml, prepareRasterFonts, resetRasterFontsForTest } from "../src/render/raster-fonts.js"
 import { fitTextLength } from "../src/render/rasterize.js"
 
+/** 글꼴 설정 파일을 쓰는 경로는 윈도우에서 타지 않는다(설치 글꼴을 GDI 로 찾는다): 권한 비트·읽기 전용 폴더·HOME 이 없다 */
+const UNIX_ONLY = process.platform === "win32" && "윈도우는 글꼴 설정 파일을 쓰지 않음"
+
 test("fontconfig 설정은 시스템 폴더 뒤에 더할 폴더를 넣고 일반 이름을 한컴 기본 글꼴로 먼저 찾는다", () => {
   const xml = fontConfigXml(["/System/Library/Fonts"], ["/fonts/A&B"], "/tmp/c", undefined)
   assert.match(xml, /<dir>\/System\/Library\/Fonts<\/dir><dir>\/fonts\/A&amp;B<\/dir><cachedir>\/tmp\/c<\/cachedir>/)
@@ -19,7 +22,7 @@ test("fontconfig 설정은 시스템 폴더 뒤에 더할 폴더를 넣고 일�
   assert.match(fontConfigXml([], ["/f"], "/c", "/etc/fonts/fonts.conf"), /<include ignore_missing="yes">\/etc\/fonts\/fonts\.conf<\/include><dir>\/f<\/dir>/)
 })
 
-test("더할 글꼴 폴더가 있으면 설정 파일을 쓰고 환경 변수를 정한다(리눅스는 백엔드를 건드리지 않는다)", () => {
+test("더할 글꼴 폴더가 있으면 설정 파일을 쓰고 환경 변수를 정한다(리눅스는 백엔드를 건드리지 않는다)", { skip: UNIX_ONLY }, () => {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
   const cache = mkdtempSync(join(tmpdir(), "kordoc-fonts-cache-"))
   resetRasterFontsForTest()
@@ -35,7 +38,7 @@ test("더할 글꼴 폴더가 있으면 설정 파일을 쓰고 환경 변수를
   assert.equal(prepareRasterFonts({ KORDOC_FONT_DIRS: dir }, "linux"), false)
 })
 
-test("사용자 캐시 폴더에 못 쓰면(읽기 전용 홈) 이 프로세스만 쓰는 새 임시 폴더에 설정을 둔다", { skip: process.getuid?.() === 0 }, () => {
+test("사용자 캐시 폴더에 못 쓰면(읽기 전용 홈) 이 프로세스만 쓰는 새 임시 폴더에 설정을 둔다", { skip: UNIX_ONLY || process.getuid?.() === 0 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
   const cache = mkdtempSync(join(tmpdir(), "kordoc-fonts-ro-"))
   chmodSync(cache, 0o500)
@@ -54,7 +57,7 @@ test("사용자 캐시 폴더에 못 쓰면(읽기 전용 홈) 이 프로세스�
   }
 })
 
-test("XDG_CACHE_HOME 가 상대 경로면 쓰지 않고 홈의 .cache 를 쓴다(XDG 규약)", () => {
+test("XDG_CACHE_HOME 가 상대 경로면 쓰지 않고 홈의 .cache 를 쓴다(XDG 규약)", { skip: UNIX_ONLY }, () => {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-fonts-"))
   const home = mkdtempSync(join(tmpdir(), "kordoc-fonts-home-"))
   const elsewhere = mkdtempSync(join(tmpdir(), "kordoc-fonts-xdg-"))

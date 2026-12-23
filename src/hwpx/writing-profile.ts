@@ -70,9 +70,9 @@ export interface WritingProfile {
 /** 파싱 마크다운 한 줄을 평문으로: 제목 #·굵게·밑줄·이스케이프를 걷는다 */
 export function plainLine(line: string): string {
   return mapPuaText(line)
-    .replace(/<\/?(?:u|b|strong|em|i|sup|sub)>/gi, "")
+    .replace(/(?<!\\)<\/?(?:u|b|strong|em|i|sup|sub)>/gi, "")
     .replace(/\*\*/g, "")
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>$=&])/g, "$1")
     .replace(/^[\s　]*#{1,6}[\s　]+/, "")
     // 앞뒤 공백 걷기는 trim(정규식 \s 와 같은 공백, 　 포함). [\s　]+$ 는 줄 가운데 긴 공백에서 자리마다 끝까지 훑어 제곱이었다
     .trim()

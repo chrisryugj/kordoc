@@ -243,7 +243,8 @@ export function stageParaPatch(
 
     const newHeader = Buffer.from(headerRec.data)
     newHeader.writeUInt32LE(((para.nCharsRaw & 0x80000000) | (newPlain.length + nCharsLow)) >>> 0, 0)
-    const cs = rebuildCharShape(charShapeRec.data, 0)
+    const base = rebuildCharShape(charShapeRec.data, 0)
+    const cs = restyleInserted(base.buf, 0, newPlain, 0, style, 0, nCharsLow === 1) ?? base
     scan.repl.set(para.charShapeIdx, cs.buf)
     newHeader.writeUInt16LE(cs.count, 12)
     stageLineSegs(scan, para, newHeader, newPlain, 0, newPlain.length + nCharsLow, keepLineseg)
@@ -298,11 +299,17 @@ export function stageParaPatch(
   // 새 글 글자 모양 — 앞 자리부터 새 좌표(앞 편집들의 길이 차를 더한 자리)로. 문단 끝에 붙인 글은 끝 표시 말고 마지막 글자 것을
   // 받고(끝 표시만 위첨자인 문단), 마크다운 서식이 다르면 서식만 다른 짝으로
   let delta = 0
+  const endMark = seg.suffix.length === 2 && seg.suffix.readUInt16LE(0) === 0x0d
+  // 빈 문단에 쓰거나 통째 바꾼 글도 첫 글자 모양에서 마크다운 서식대로 가른다
+  if (!desc) {
+    const at = seg.prefixUnits + (newRaw === newPlain ? 0 : lead.length)
+    cs = restyleInserted(cs.buf, at, newPlain, 0, style, at, endMark && at + newPlain.length === seg.prefixUnits + newRaw.length) ?? cs
+  }
   for (const e of desc ? [...desc].reverse() : []) {
     const at = e.start + delta
     if (e.text) {
       const landing = e.start === e.end && e.start === para.rawText.length && at > 0 ? at - 1 : at
-      const toEnd = e.end === para.rawText.length && seg.suffix.length === 2 && seg.suffix.readUInt16LE(0) === 0x0d
+      const toEnd = e.end === para.rawText.length && endMark
       cs = restyleInserted(cs.buf, seg.prefixUnits + at, e.text, e.at ?? 0, style, seg.prefixUnits + landing, toEnd) ?? cs
     }
     delta += e.text.length - (e.end - e.start)

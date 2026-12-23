@@ -29,6 +29,7 @@ import {
   resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
   type ParaMapping,
 } from "./patcher.js"
+import { noteObjectMove } from "./cell-plan.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans } from "./markdown-units.js"
 import { charPrBook } from "./char-pr.js"
@@ -388,7 +389,11 @@ export class HwpxSession {
           }
           const newLines = irCellLines(cellEdit.text)
           const origLines = irCellLines(sanitizeText(irCell.text))
-          if (newLines.join("\n") === origLines.join("\n") && !scriptsChanged(irCell.text, cellEdit.text)) continue // 무변경
+          if (newLines.join("\n") === origLines.join("\n") && !scriptsChanged(irCell.text, cellEdit.text)) {
+            // 글은 그대로: 그림만 옮긴 편집이면 알린다
+            noteObjectMove(skipped, 0, skipped.length, irToMarkdown(irCell.text), irToMarkdown(cellEdit.text))
+            continue
+          }
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
           if (scanCell && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {

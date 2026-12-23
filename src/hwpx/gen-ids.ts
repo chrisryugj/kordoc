@@ -143,9 +143,9 @@ export function charPr(
   // 참조는 v4.0.1 QA에서 "정체모를 폰트"로 확정된 결함 (실측 양식들도 원 폰트에
   // bold 요소만 얹는다). 굵기는 아래 <hh:bold/> 정본 요소가 담당.
   const effFont = fontId
-  // 볼드 정본은 <hh:bold/> 자식 요소 — 실측 한컴 파일은 속성 없이 요소만 쓴다.
+  // 굵게·기울임 정본은 <hh:bold/>·<hh:italic/> 자식 요소: 공개 스키마에 속성은 없고, 한컴 파일도 요소만 쓴다.
   // 속성(bold="1")은 하위 호환으로 병기 (Windows 한컴 구버전이 속성을 읽던 경로 유지).
-  const boldEl = bold ? `<hh:bold/>` : ""
+  const shapeEl = (italic ? `<hh:italic/>` : "") + (bold ? `<hh:bold/>` : "")
   // 장평(ratio): 공문서 본문은 95%로 가로 압축 — 한두 글자만 다음 줄로 넘어가는
   // orphan을 줄여 한 줄에 담는다(실제 공문서 관행). 한글·라틴만, 나머지는 100.
   return `      <hh:charPr id="${id}" height="${height}" textColor="${escapeXml(textColor)}" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="1"${boldAttr}${italicAttr}>
@@ -153,7 +153,7 @@ export function charPr(
         <hh:ratio hangul="${ratioPct}" latin="${ratioPct}" hanja="${ratioPct}" japanese="${restRatio}" other="${restRatio}" symbol="${restRatio}" user="${restRatio}"/>
         <hh:spacing hangul="${spacingPct}" latin="${spacingPct}" hanja="${spacingPct}" japanese="${restSpacing}" other="${restSpacing}" symbol="${restSpacing}" user="${restSpacing}"/>
         <hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
-        <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${boldEl}
+        <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${shapeEl}
       </hh:charPr>`
 }
 

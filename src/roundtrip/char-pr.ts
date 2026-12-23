@@ -253,5 +253,6 @@ export function recolorBlankCell(
   // 강조로 나뉜 run 과 줄마다 복제한 문단은 splice 글 안에 제 글자 모양을 갖는다. 값 글에 적힌 charPrIDRef="1" 은 글이라 태그 안만 바꾼다
   for (const sp of splices) sp.replacement = sp.replacement.replace(/<[^<>]*>/g, tag => tag.replace(/\bcharPrIDRef="(\d{1,10})"/, (all, own: string) =>
     book.colorOf(own) === color ? `charPrIDRef="${book.recolor(own, "#000000") ?? own}"` : all))
+  if (splices.some(s => s.start === para.start && s.end > s.start)) return  // 문단째 바꾼 글(styledFill)은 빈 run 태그도 위에서 바꿨다
   recolorRun(para, xml, label, book, splices)
 }

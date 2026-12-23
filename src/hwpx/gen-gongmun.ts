@@ -12,7 +12,7 @@
  *   - charPr/paraPr는 StyleRegistry 동적 발급 — 손계산 id 파티션 없음.
  */
 
-import { type MdBlock, generateParagraph, generateRuns, parseInlineMarkdown } from "./md-runs.js"
+import { type MdBlock, generateParagraph, generateRuns, inlinePlain as plain } from "./md-runs.js"
 import { type ResolvedGongmun, GongmunNumberer, computeSuppression, mmToHwpunit } from "./gongmun.js"
 import { type Scheme, type LevelStyle, pickScheme, taHu } from "./gongmun-scheme.js"
 import { buildOutline, CHAPTER_LABEL_RE, legalMarkerDepth, type Outline, type OutlineNode } from "./outline.js"
@@ -26,7 +26,6 @@ import { polishGongmunText } from "./gongmun-typo.js"
 import { generateTable, generateHtmlTableXml, requiredTableWidth, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
 import { type ProfileRemap } from "./gen-profile.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
-import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { type ResolvedPage } from "./gen-page.js"
 import { type ChartPart, generateSecPr } from "./gen-section.js"
 import { generateEquationParagraph } from "./equation-generate.js"
@@ -71,12 +70,6 @@ export interface GongmunEngineResult {
 const ROMAN = ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"]
 export function chapterLabel(index: number, style: "roman" | "number"): string {
   return style === "roman" ? `${ROMAN[(index - 1) % 12]}.` : `${index}.`
-}
-
-/** 렌더 텍스트(강조 문법 제거) — 폭 계산용 */
-function plain(text: string): string {
-  // 인라인 수식(opt-in) span 은 평문 자리(목차·장 제목)에 글자로 나가므로 $…$ 로 되감싼다 — 꺼졌을 때와 같은 글
-  return parseInlineMarkdown(text).map((span) => (span.math ? `$${span.text}$` : span.text)).join("")
 }
 
 export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmun, deps: GongmunEngineDeps, theme: import("./gen-ids.js").ResolvedTheme): GongmunEngineResult {
@@ -179,7 +172,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   const pushSummary = (t: string) => {
     frontKind = "summary"
     const box = (isBangchim ? buildBangchimSummary : buildSummaryBox)(polishGongmunText(t), frame)
-    warnings.push(...summaryWarnings(t, box.lines))
+    warnings.push(...summaryWarnings(plain(t), box.lines))
     paras.push(box.xml)
   }
   /** 공고문 두문·결문(공고번호 좌 굵게·날짜 우·발신명의 우 굵게): 본문 글꼴·크기(스펙 (h)), 서식 번호는 레지스트리 발급 */
@@ -188,9 +181,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     char: reg.char({ font: scheme.body.font, pt: scheme.body.pt }), bold: reg.char({ font: scheme.body.font, pt: scheme.body.pt, bold: true }),
   })
   // ─── 전면부 ───────────────────────────────────────
-  // 제목 표·소제목·참고 상자는 글자만 담는다: 그림 참조는 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
-  const noPic = (t: string): string => t.replace(MD_IMAGE_REF_RE, "$1")
-  const docTitle = noPic(polishGongmunText(g.docHead?.title ?? outline.title ?? ""))
+  // 제목 표·소제목은 글자만 담는다: 강조·링크·이스케이프 표지를 걷고 그림은 대체 글로("1\~2월"·"![로고](a.png)" 이 그대로 찍히던 것)
+  const titleMd = polishGongmunText(g.docHead?.title ?? outline.title ?? "")
+  const docTitle = plain(titleMd)
   const reportInfo = g.reportInfo && polishGongmunText(g.reportInfo)
   if (preset === "official") {
     if (g.docHead) paras.push(buildDocHeadTable({ ...g.docHead, title: docTitle }, frame))
@@ -217,7 +210,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       pendingPageBreak = true
     }
     if (!g.cover && !g.toc && docTitle) {
-      paras.push(generateParagraph(docTitle, reg.para({ align: "CENTER", lineSp: scheme.lineSp, after: lineHu(scheme.body) }), reg.char({ font: scheme.frame.titleFont, pt: 20 }), undefined, 1))
+      paras.push(generateParagraph(titleMd, reg.para({ align: "CENTER", lineSp: scheme.lineSp, after: lineHu(scheme.body) }), reg.char({ font: scheme.frame.titleFont, pt: 20 }), undefined, 1))
       frontKind = "title"
     }
   } else if (isReport) {
@@ -245,7 +238,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     if (g.toc && outline.chapters > 0) {
       const chs = outline.nodes.filter((n): n is Extract<OutlineNode, { kind: "chapter" }> => n.kind === "chapter")
         .map((n) => ({ label: n.label ?? chapterLabel(n.index, "roman").replace(/\.$/, ""), title: n.label ? plain(n.text).replace(CHAPTER_LABEL_RE, "") : plain(n.text) }))
-      const toc = buildBangchimToc(chs, frame, outline.nodes.filter((n) => n.kind === "attach").map((n) => n.text))
+      const toc = buildBangchimToc(chs, frame, outline.nodes.filter((n) => n.kind === "attach").map((n) => plain(n.text)))
       if (g.pageNumbers) toc[0] = toc[0].replace(/<hp:run charPrIDRef="(\d+)">/, `<hp:run charPrIDRef="$1">${pageHidingCtrl()}`)
       if (pendingPageBreak) toc[0] = toc[0].replace(/^<hp:p /, `<hp:p pageBreak="1" `)
       paras.push(...toc)
@@ -254,9 +247,10 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       pendingPageBreak = true
     }
     if (docTitle) {
-      const t = isBangchim ? buildBangchimTitleTable(docTitle, bangchimSub, reportInfo ?? bangchimContact, frame)
-        : isGwangjin ? buildGwangjinTitleTable(docTitle, gwangjinDate && polishGongmunText(gwangjinDate), reportInfo ?? (gwangjinContact && polishGongmunText(gwangjinContact)), frame)
-        : buildReportTitleTable(docTitle, reportInfo, frame)
+      const contact = reportInfo ?? (isBangchim ? bangchimContact : gwangjinContact && polishGongmunText(gwangjinContact))
+      const t = isBangchim ? buildBangchimTitleTable(docTitle, bangchimSub && plain(bangchimSub), contact && plain(contact), frame)
+        : isGwangjin ? buildGwangjinTitleTable(docTitle, gwangjinDate && polishGongmunText(gwangjinDate), contact && plain(contact), frame)
+        : buildReportTitleTable(docTitle, contact && plain(contact), frame)
       if (t.overflow) warnings.push(`제목이 길어 한 줄에 담지 못했습니다(20pt·장평 85%까지 축소) — 제목을 줄이세요: "${docTitle.slice(0, 30)}…"`)
       const bodyMark = tocMarks ? "<!--kordoc-toc:body-->" : ""
       if (pendingPageBreak) { paras.push(bodyMark + t.xml.replace(/^<hp:p /, `<hp:p pageBreak="1" `).replace(/<hp:run charPrIDRef="(\d+)">/, `<hp:run charPrIDRef="$1">${newPageNumCtrl(1)}`)); pendingPageBreak = false }
@@ -543,7 +537,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
             const band = buildBangchimSectionBand(++sectionSeq, plain(node.text), frame, before)
             if (band.overflow) warnings.push(`절 제목이 띠 한 줄에 담기지 않아 축소했습니다 — 제목을 줄이세요: "${node.text.slice(0, 30)}…"`)
             xml = band.xml
-          } else xml = buildBangchimSubhead(++subheadSeq, noPic(node.text), frame, prevKind === "heading" ? 0 : Math.round(before / 2))
+          } else xml = buildBangchimSubhead(++subheadSeq, plain(node.text), frame, prevKind === "heading" ? 0 : Math.round(before / 2))
           lastItemFromHeading = true
           lastTextNode = node
           break
@@ -574,7 +568,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       case "callout": {
         const ref = node.box === "ref"
         const text = ref && !/^※/.test(node.text) ? `※ ${node.text}` : node.text
-        xml = buildCalloutBox(noPic(text), node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
+        xml = buildCalloutBox(text, node.box, frame, ref ? { font: scheme.ref.font, pt: scheme.ref.pt } : { font: scheme.frame.summaryFont, pt: scheme.levels[1].pt, bold: true })
         break
       }
       // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 원고가 "2." 로 이어 쓴 목록은 numberer.next 의 written 이 잇는다. 헤딩(##/###)에서 온

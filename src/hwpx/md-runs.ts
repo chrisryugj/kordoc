@@ -8,10 +8,11 @@ import {
   PARA_NORMAL, PARA_CODE,
   escapeXml, escapeTextXml,
 } from "./gen-ids.js"
-import { sanitizeHref, BARE_URL, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
+import { sanitizeHref, BARE_URL, gfmUrlEnd, isGfmUrl, unescapeHtml, unescapeLinkLabel } from "../utils.js"
 import { generateEquationXml, latexLikeToEqEdit } from "./equation-generate.js"
 import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
-import { inlineMatches, stripInline } from "./md-emphasis.js"
+import { CELL_BR } from "../table/md-escape.js"
+import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
@@ -159,9 +160,9 @@ export function buildPrvText(blocks: MdBlock[]): string {
     let text = b.text || (b.rows ? b.rows.map(r => r.join(" ")).join("\n") : "")
     if (b.type === "code_block" && (b.lang || "").toLowerCase() === "chart") text = "[차트]" // DSL 원문 노출 방지
     else if (b.type === "html_table") text = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
-    // 문단·칸의 <br> 은 줄바꿈이다 — 미리보기 글에 태그 글자로 넣지 않는다 (#250)
-    else if (b.type !== "code_block") text = text.split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(/<br\s*\/?>/gi, "\n"))).join("")
-    if (!text) continue
+    // 문단·칸의 <br> 은 줄바꿈이다. 미리보기 글에 태그 글자로 넣지 않는다 (#250). 강조·이스케이프 표지와 그림도 걷는다(앞 1KB 만 쓰므로 그만큼만 읽는다)
+    else if (b.type !== "code_block") text = inlinePlain(text.slice(0, 4096).replace(MD_IMAGE_REF_RE, "").split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(CELL_BR, "\n"))).join(""))
+    if (!text.trim()) continue
     lines.push(text)
     bytes += text.length * 3
     if (bytes > 1024) break
@@ -521,13 +522,18 @@ export function resolveScriptRuns(headerXml: string, sectionXml: string): { head
 const SCRIPT_MARK = { sup: ["﷐", "﷑"], sub: ["﷒", "﷓"] } as const
 const SCRIPT_MARK_RE = /[﷐-﷓]/
 
+/** 첨자 센티널 → 태그 글 */
+export const scriptMarksToTags = (text: string): string =>
+  text.replace(/[﷐-﷓]/g, c => ({ "﷐": "<sup>", "﷑": "</sup>", "﷒": "<sub>", "﷓": "</sub>" })[c]!)
+export const stripScriptMarks = (text: string): string => text.replace(/[﷐-﷓]/g, "")
+
 /** span 글의 첨자 센티널로 span 을 가르고 첨자 표시를 단다. 코드·수식 span 은 태그 글로 되돌린다 */
 function splitScriptSpans(spans: InlineSpan[]): InlineSpan[] {
   let cur: InlineSpan["script"]
   const out: InlineSpan[] = []
   for (const span of spans) {
     if (span.code || span.math) {
-      out.push({ ...span, text: span.text.replace(/[﷐-﷓]/g, c => ({ "﷐": "<sup>", "﷑": "</sup>", "﷒": "<sub>", "﷓": "</sub>" })[c]!) })
+      out.push({ ...span, text: scriptMarksToTags(span.text) })
       continue
     }
     if (!SCRIPT_MARK_RE.test(span.text)) { out.push(cur ? { ...span, script: cur } : span); continue }
@@ -560,16 +566,31 @@ const PLAIN_LINK_RE = new RegExp(String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g
 export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
 export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
+const STARS_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|(\\*{3,})", "g")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
 /** 수식·그림 센티널 \x00mN\x00·\x00pN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
 const PIC_SENTINEL = /(?<!\x00\d+)\x00p(\d+)\x00/
 
+/** 첨자 태그 한 쌍. 안쪽 글에 꺾쇠가 있어도 된다("<sup><시행령 제2조></sup>") */
+const SCRIPT_TAG = /(?<!\\)<(sup|sub)>([^<]*(?:<(?!\/?su[pb]>)[^<]*)*)<\/\1>/g
+
 /** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
 export function flattenScripts(text: string): string {
   if (!text.includes("<su")) return text
-  return text.replace(/(?<!\\)<(sup|sub)>([^<]*)<\/\1>/g, (tag, _kind, body: string) =>
+  return text.replace(SCRIPT_TAG, (tag, _kind, body: string) =>
     /\p{N}/u.test(body) ? plainScripts(tag) : body)
+}
+
+/**
+ * HTML 표 원문의 첨자 태그를 센티널로: 칸 글은 마크다운이 아니라 글자 그대로라, 센티널로 날라 htmlCellRuns 가 첨자 run 으로 만든다.
+ * <br> 을 넘는 첨자는 줄마다 닫고 다시 연다. 다른 칸으로 넘어간 짝은 칸마다 짝이 없어 태그 글로 돌아간다
+ */
+export function markHtmlScripts(html: string): string {
+  return html.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => {
+    const [open, close] = SCRIPT_MARK[kind]
+    return open + body.replace(/<br\s*\/?>/gi, `${close}$&${open}`) + close
+  })
 }
 
 export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pics?: boolean }): InlineSpan[] {
@@ -577,7 +598,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   // 센티널로 마스킹 — 강조/링크 정규식이 이스케이프된 문자를 델리미터로 오인해
   // 소비하는 것을 차단. span 조립 후 리터럴로 복원한다.
   const literals: string[] = []
-  text = text.replace(/\x00/g, "").replace(/\\([\\`*_{}[\]()#+\-.!|<>~$=])/g, (_, c: string) => {
+  text = text.replace(/\x00/g, "").replace(/\\([\\`*_{}[\]()#+\-.!|<>~$=&])/g, (_, c: string) => {
     literals.push(c)
     return `\x00${literals.length - 1}\x00`  // 인덱스 내장 — 전처리가 일부 구간을 버려도 정렬 유지
   })
@@ -589,7 +610,17 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       return `[\x00${literals.length - 1}\x00](${sanitizeHref(auto)})`
     }
     if (!url || !isGfmUrl(url, s, at + url.length)) return m
-    literals.push(url)
+    // GFM 이 링크 밖으로 빼는 끝 문자는 돌려준다: "**문의: www.ntis.go.kr**" 의 닫는 ** 까지 주소로 가려 두 표지가 글자로 찍혔다
+    const n = gfmUrlEnd(url)
+    literals.push(url.slice(0, n))
+    return `\x00${literals.length - 1}\x00${url.slice(n)}`
+  })
+  // 가린 번호의 별("010-****-1234")은 강조 표지가 아니라 글자다
+  let masked = false
+  text = text.replace(STARS_IN_MARKDOWN, (m: string, stars: string | undefined, at: number, s: string) => {
+    if (!stars || !isMaskStars(s, at, at + m.length)) return m
+    masked = true
+    literals.push(m)
     return `\x00${literals.length - 1}\x00`
   })
   // 인라인 수식(opt-in) — 강조·링크 정규식보다 먼저 센티널로 떼어 낸다(수식 안 _·*·[ 보호). 강조 플래그는 span 분할로 물려받는다
@@ -609,16 +640,17 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     const xml = opts?.pics ? inlineDoc?.pic?.(url, inlineDoc.picW) : null
     return xml ? `\x00p${pics.push(xml) - 1}\x00` : alt
   })
-  // 전처리: ~~취소선~~ → 텍스트만
-  text = text.replace(/~~([^~]+)~~/g, "$1")
+  // 전처리: ~~취소선~~ → 텍스트만. GFM 처럼 물결 셋 이상이나 안쪽이 빈칸인 쪽은 표지가 아니다(LaTeX 의 "& ~~~ x")
+  text = text.replace(/(?<!~)~~(?=[^\s~])((?:[^~]|~(?!~))*[^\s~])~~(?!~)/g, "$1")
   // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
-  text = text.replace(/<u>([^<]*)<\/u>/g, "$1")
+  // 안쪽에 꺾쇠 글("<u><신  설></u>")이나 첨자 태그가 있어도 짝을 찾는다(종전엔 태그가 글자로 찍혔다)
+  text = text.replace(/<u>([^<]*(?:<(?!\/?u>)[^<]*)*)<\/u>/g, "$1")
   // 첨자: run 을 만드는 쪽(scripts)은 센티널로 두었다가 span 을 가르고, 글만 쓰는 쪽은 "10^4" 꼴로 편다
   const scripts = !!opts?.scripts && text.includes("<su")
   text = scripts
-    ? text.replace(/(?<!\\)<(sup|sub)>([^<]*)<\/\1>/g, (_, kind: "sup" | "sub", body: string) => SCRIPT_MARK[kind][0] + body + SCRIPT_MARK[kind][1])
+    ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => SCRIPT_MARK[kind][0] + body + SCRIPT_MARK[kind][1])
     : flattenScripts(text)
-  text = rewrapStrippedBold(text)
+  if (!masked) text = rewrapStrippedBold(text)
 
   let spans: InlineSpan[]
   if (inlineDoc) {
@@ -713,16 +745,11 @@ function emphasisSpans(text: string, depth = 0): InlineSpan[] {
     if (raw.startsWith("`")) {
       spans.push({ text: raw.slice(1, -1), bold: false, italic: false, code: true })
     } else {
-      let inner: string
-      let bold = false
-      let italic = false
-      if (raw.startsWith("***") || raw.startsWith("___")) {
-        inner = raw.slice(3, -3); bold = true; italic = true
-      } else if (raw.startsWith("**") || raw.startsWith("__")) {
-        inner = raw.slice(2, -2); bold = true
-      } else {
-        inner = raw.slice(1, -1); italic = true
-      }
+      // 표지 길이는 여는 쪽과 닫는 쪽이 같은 만큼: "***가** 나*" 에서 잡힌 "***가**" 는 ** 짝이고 셋째 별은 안쪽 글이다
+      // (종전엔 여는 쪽 별 셋만 보고 양끝을 세 글자씩 잘라 안쪽 글이 한 글자 빠졌다)
+      let n = 1
+      while (n < 3 && raw[n] === raw[0] && raw[raw.length - 1 - n] === raw[0]) n++
+      const inner = raw.slice(n, -n), bold = n > 1, italic = n !== 2
       if (depth < 3 && /[`*_]/.test(inner)) {
         for (const child of emphasisSpans(inner, depth + 1)) {
           spans.push(child.code ? child : { ...child, bold: child.bold || bold, italic: child.italic || italic })
@@ -783,8 +810,24 @@ function footnoteXml(note: string, mapCharId?: (id: number) => number): string {
     `</hp:subList></hp:footNote></hp:ctrl>`
 }
 
+/** 글자만 담는 자리(제목 표·띠·목차)와 폭 계산에 쓰는 글: 강조·링크·이스케이프 표지를 걷고 그림은 대체 글로 */
+export function inlinePlain(text: string): string {
+  // 인라인 수식(opt-in) span 은 글자로 나가므로 $…$ 로 되감싼다. 꺼졌을 때와 같은 글
+  return parseInlineMarkdown(text).map((s) => (s.math ? `$${s.text}$` : s.text)).join("")
+}
+
+/** 요약·참고 상자의 문단: 강조·링크·각주·첨자는 본문처럼 넣고 그림만 대체 글로 */
+export function boxPara(text: string, paraPrId: number, charPrId: number, mapCharId: (id: number) => number): string {
+  return `<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${generateRuns(text.replace(MD_IMAGE_REF_RE, "$1"), charPrId, mapCharId)}</hp:p>`
+}
+
+/** 원문 글자 "<br>"(\<br>)의 < 뒤에 두는 표시. 이스케이프를 푼 뒤에도 줄바꿈 태그와 구별된다 */
+const LITERAL_BR = "\uFDD5"
+const markLiteralBr = (text: string): string =>
+  text.includes("\\<") ? text.replace(/\\([\s\S])(?=(br\s*\/?>)?)/gi, (m, c: string, br: string | undefined) => c === "<" && br ? m + LITERAL_BR : m) : text
+
 export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, mapCharId?: (id: number) => number): string {
-  const spans = parseInlineMarkdown(text, { scripts: inlineDoc?.scripts, pics: true })
+  const spans = parseInlineMarkdown(markLiteralBr(text), { scripts: inlineDoc?.scripts, pics: true })
   const mapped = (id: number) => (mapCharId ? mapCharId(id) : id)
   const out: string[] = []
   // 연속 동일 href span 묶음을 fieldBegin/fieldEnd ctrl-run으로 감싼다 (extent = anchor)
@@ -821,7 +864,7 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
       continue
     }
     // 문단 안 <br> 은 한 문단 안 줄바꿈(hp:lineBreak)이다. 종전엔 "&lt;br&gt;" 글자로 들어갔다 (#250). 표 칸은 gen-table 이 먼저 문단으로 가른다
-    const body = span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")
+    const body = (span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")).replaceAll(LITERAL_BR, "")
     // 첨자 run 은 표시만 단다. 첨자 글자 모양은 header 가 다 모인 뒤 resolveScriptRuns 가 만든다
     out.push(`<hp:run charPrIDRef="${mapped(charId)}"><hp:t${span.script ? ` ${SCRIPT_RUN_ATTR}="${span.script}"` : ""}>${body}</hp:t></hp:run>`)
   }

@@ -7,6 +7,7 @@ import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import type { OptionValues } from "commander"
 import { detectFormat, detectZipFormat, inspectOle2Format, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import type { ParseOptions } from "../types.js"
+import type { OcrEngineOptions } from "../ocr/options.js"
 import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
 import { detectImageMime } from "../hwp5/images.js"
 import { toPlainMarkdown } from "../plain-markdown.js"
@@ -22,8 +23,10 @@ export const ocrModes = new Map<string, boolean | "force" | undefined>([
   ["force", "force"],
 ])
 
-export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> {
-  const out: Pick<ParseOptions, "ocr" | "ocrLines" | "ocrLineCandidates" | "ocrChars" | "ocrDet" | "ocrDetLongSide" | "ocrRec" | "ocrRecDict" | "pageImages"> = {}
+type CliOcrOptions = OcrEngineOptions & Pick<ParseOptions, "ocr">
+
+export function cliOcrEngineOptions(opts: OptionValues): CliOcrOptions {
+  const out: CliOcrOptions = {}
   let mode: string | undefined = opts.ocrMode
   if (mode === undefined) {
     if (opts.ocr === false) mode = "off"
@@ -33,6 +36,7 @@ export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocr
   const ocr = ocrModes.get(mode ?? "auto")
   if (ocr !== undefined) out.ocr = ocr
   const file = (path: string, sha256: unknown) => ({ path: resolve(path), sha256: typeof sha256 === "string" ? sha256 : "" })
+  if (opts.ocrWatermark) out.ocrWatermark = true
   if (opts.ocrLinesAll) out.ocrLines = "all"
   else if (opts.ocrLines) out.ocrLines = true
   // 숫자가 아니면 받은 글 그대로 넘겨 parse() 가 그 값을 들어 거부한다
@@ -40,7 +44,7 @@ export function cliOcrEngineOptions(opts: OptionValues): Pick<ParseOptions, "ocr
   // 값 없이 주면(--ocr-chars) true
   if (opts.ocrChars !== undefined) out.ocrChars = opts.ocrChars === true ? true : /^\d+$/.test(String(opts.ocrChars)) ? Number(opts.ocrChars) : opts.ocrChars as number
   // 받은 글 그대로 넘겨 parse() 가 그 값을 들어 거부한다
-  if (opts.pageImages !== undefined) out.pageImages = opts.pageImages as "png" | "webp"
+  if (opts.pageImages !== undefined) out.pageImages = opts.pageImages as ParseOptions["pageImages"]
   if (opts.ocrDet !== undefined) {
     out.ocrDet = opts.ocrDet === "mobile" || opts.ocrDet === "server" || opts.ocrDet === "medium" ? opts.ocrDet : file(String(opts.ocrDet), opts.ocrDetSha256)
   }

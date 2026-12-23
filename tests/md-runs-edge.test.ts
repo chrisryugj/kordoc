@@ -174,10 +174,13 @@ describe("별 강조 — 여는 별 뒤·닫는 별 앞이 비공백일 때만 (
   })
   it("붙여 쓴 강조는 종전대로", () => {
     assert.equal(plain("**굵게** 와 *기울임*"), "B:굵게| 와 |I:기울임")
-    assert.equal(plain("단어*안*쪽"), "단어|I:안|쪽")
+    assert.equal(plain("집중도 CR*k*가"), "집중도 CR|I:k|가")
     assert.equal(plain("**a *b* c**"), "B:a |B:I:b|B: c")
   })
   it("앞뒤가 공백인 별(곱셈)은 글자", () => {
     assert.equal(plain("2 * 3 * 4"), "2 * 3 * 4")
+  })
+  it("낱말 속 홑별은 가린 이름·곱하기라 글자 (종전 단어*안*쪽 은 기울임이었고 \"가로*세로*높이\" 의 별이 사라졌다)", () => {
+    for (const s of ["단어*안*쪽", "가로*세로*높이", "600*900*1200", "홍*동, 김*수", "L*W*H"]) assert.equal(plain(s), s)
   })
 })

@@ -7,7 +7,7 @@
 
 import { TAG_DOC_CHAR_SHAPE } from "../hwp5/record.js"
 import { hasRealStrike, hasRealUnderline } from "../hwp5/body.js"
-import { EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, EMPH_SUP, EMPH_SUB, flagsPerChar } from "./inline-edit.js"
+import { EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, flagsPerChar, trimStyled } from "./inline-edit.js"
 import { cellStyledLines } from "./table-patch.js"
 
 /** CHAR_SHAPE 속성 u32 위치 (글꼴 id 7×2 · 장평·자간·상대 크기·위치 7×1 씩 · 기준 크기 4 뒤) */
@@ -138,16 +138,16 @@ export function restyleInserted(
 }
 
 /**
- * 칸 줄마다 새 글 서식 — 편집 칸 마크다운(after)·원본(before)을 줄(<br>·줄바꿈)로 나눠 styledInline. 줄 i 의 평문이 그 문단에 쓸 글과
- * 같을 때만(앞 공백은 뗀다). 보이는 비트는 그 줄 것만(칸 문단은 통째 굵으면 표지를 숨긴다 — HWPX table-patch 와 같다)
+ * 칸 줄마다 새 글 서식: 편집 칸 마크다운(after)·원본(before)을 줄(<br>·줄바꿈)로 나눠 styledInline. 줄 i 부터의 평문이 그 문단에 쓸 글
+ * (여러 줄이면 "\n" 으로 이은 글)과 같을 때만(앞뒤 공백은 뗀다). 보이는 비트는 그 줄 것만(칸 문단은 통째 굵으면 표지를 숨긴다. HWPX
+ * table-patch 와 같다). 빈 칸은 보이는 비트가 없으니 늘 태그로 내는 첨자만
  */
 export function cellLineStyles(before: string, after: string, book: HwpCharBook | undefined): (i: number, text: string) => HwpInsertStyle | undefined {
   if (!book) return () => undefined
   const a = cellStyledLines(after), b = cellStyledLines(before)
   return (i, text) => {
-    const st = a[i]
-    if (!st || !b[i] || st.plain.trim() !== text) return undefined
-    const lead = st.plain.length - st.plain.trimStart().length
-    return { flags: flagsPerChar(st.segs, st.flags).slice(lead), known: b[i].flags.reduce((x, y) => x | y, 0), book }
+    const st = a.slice(i, i + text.split("\n").length).map(trimStyled)
+    if (!st.length || b.length && !b[i] || st.map(l => l.plain).join("\n") !== text) return undefined
+    return { flags: st.flatMap((l, k) => [...(k ? [0] : []), ...flagsPerChar(l.segs, l.flags)]), known: b.length ? b[i].flags.reduce((x, y) => x | y, 0) : EMPH_SCRIPT, book }
   }
 }

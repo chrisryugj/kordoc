@@ -7,7 +7,7 @@ import { markdownToHwpx, patchHwpx, parse } from "../src/index.js"
 import { alignUnitsEx } from "../src/roundtrip/markdown-units.js"
 
 let seed = 57
-const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
 const L = 500
 const base = Array.from({ length: L }, () => String.fromCharCode(0xac00 + Math.floor(rnd() * 40))).join("")
 const variant = (k: number, salt: number) => {

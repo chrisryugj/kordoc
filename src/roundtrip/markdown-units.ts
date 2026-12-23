@@ -10,6 +10,8 @@
 
 import type { IRTable } from "../types.js"
 import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
+import { CELL_BR, GFM_UNESCAPE } from "../table/md-escape.js"
+import { closeAtBreaks } from "../table/break-marks.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
 import { clampSpan } from "../hwpx/parser-shared.js"
 import { normalizedSimilarity, similarityCost } from "../diff/text-diff.js"
@@ -24,6 +26,8 @@ export interface MdUnit {
   raw: string
   /** 라인 배열 */
   lines: string[]
+  /** 바로 앞줄과 빈 줄 없이 이어진 유닛 */
+  glued?: true
 }
 
 /** blocksToMarkdown 출력 호환 마크다운 블록 분할 */
@@ -35,6 +39,7 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
   while (i < lines.length) {
     const line = lines[i]
     if (!line.trim()) { i++; continue }
+    const glued = i > 0 && lines[i - 1].trim() ? { glued: true as const } : undefined
 
     // HTML 표 — <table> ~ 짝이 맞는 </table>
     if (line.trim().startsWith("<table>")) {
@@ -48,7 +53,7 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
         i++
         if (depth <= 0) break
       }
-      units.push({ kind: "html-table", raw: collected.join("\n"), lines: collected })
+      units.push({ kind: "html-table", raw: collected.join("\n"), lines: collected, ...glued })
       continue
     }
 
@@ -59,13 +64,13 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
         collected.push(lines[i])
         i++
       }
-      units.push({ kind: "gfm-table", raw: collected.join("\n"), lines: collected })
+      units.push({ kind: "gfm-table", raw: collected.join("\n"), lines: collected, ...glued })
       continue
     }
 
     // 구분선
     if (/^-{3,}\s*$/.test(line.trim())) {
-      units.push({ kind: "separator", raw: line.trim(), lines: [line.trim()] })
+      units.push({ kind: "separator", raw: line.trim(), lines: [line.trim()], ...glued })
       i++
       continue
     }
@@ -73,7 +78,7 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
     // 이미지 단독 라인 — 파서가 내는 ![image](...) 뿐 아니라 사용자가
     // 쓴 ![대체 텍스트](...) 도 그림 단위 (미지 원이라 SKIP — #272)
     if (/^!\[[^\]]*\]\([^)]*\)\s*$/.test(line.trim())) {
-      units.push({ kind: "image", raw: line.trim(), lines: [line.trim()] })
+      units.push({ kind: "image", raw: line.trim(), lines: [line.trim()], ...glued })
       i++
       continue
     }
@@ -86,10 +91,47 @@ export function splitMarkdownUnits(md: string): MdUnit[] {
       collected.push(lines[i].trim())
       i++
     }
-    units.push({ kind: "text", raw: collected.join("\n"), lines: collected })
+    units.push({ kind: "text", raw: collected.join("\n"), lines: collected, ...glued })
   }
 
   return units
+}
+
+/**
+ * 빈 줄 없이 이어진 그림·글 유닛 묶음을 한 유닛으로. 1×1·1열 표는 칸 줄을 빈 줄 없이 내므로 칸이 그림으로 시작하면 그림 줄이 따로
+ * 갈라진다. 종전엔 원본과 편집본의 유닛이 어긋나, 그림 앞줄을 지운 편집에서 상자를 그림째 지웠다. pictures 를 주면 그 그림 줄이 든 묶음만
+ */
+export function joinBoxLines(units: MdUnit[], pictures?: ReadonlySet<string>): MdUnit[] {
+  const box = (u: MdUnit): boolean => u.kind === "image" || u.kind === "text"
+  const out: MdUnit[] = []
+  for (let i = 0, j = 1; i < units.length; i = j++) {
+    while (j < units.length && units[j].glued && box(units[j - 1]) && box(units[j])) j++
+    const run = units.slice(i, j), lines = run.flatMap(u => u.lines)
+    if (run.length === 1 || pictures && !lines.some(l => pictures.has(l))) out.push(...run)
+    else out.push({ ...run[0], kind: run.every(u => u.kind === "image") ? "image" : "text", raw: lines.join("\n"), lines })
+  }
+  return out
+}
+
+/** 1칸·1열 표의 편집 줄 하나 → 칸 줄들. 이 표들은 칸 줄을 줄로 내지만 사용자는 <br> 로도 줄을 나눈다 */
+export const boxLines = (line: string): string[] => closeAtBreaks(line).split(CELL_BR).map(l => l.trim()).filter(Boolean)
+
+/**
+ * 1열 표(텍스트 청크) 편집을 칸별 편집으로 나눈다. 같은 줄·비슷한 줄은 그 줄의 칸, 더한 줄은 바로 앞줄의 칸(맨 앞이면 첫 칸)이다.
+ * 종전엔 줄 수가 달라지면 표를 통째로 건너뛰고 글 찾기로 넘어가 더한 줄이 앞줄 끝에 말없이 이어졌다. 표를 재현하지 못하면 null
+ */
+export function columnCellEdits(table: IRTable, orig: MdUnit, edited: MdUnit): Array<{ gridR: number; before: string[]; after: string[] }> | null {
+  const replica = replicateColumnTable(table), lines = replica.map(x => x.line)
+  if (!lines.length || lines.join("\n") !== orig.lines.join("\n")) return null
+  const cells = new Map(replica.map(x => [x.gridR, { gridR: x.gridR, before: [] as string[], after: [] as string[] }]))
+  for (const x of replica) cells.get(x.gridR)!.before.push(x.line)
+  const pairs = lines.length === edited.lines.length ? lines.map((_, i): AlignedPair => [i, i]) : alignUnits(lines, edited.lines)
+  let cell = cells.get(replica[0].gridR)!
+  for (const [oi, ei] of pairs) {
+    if (oi !== null) cell = cells.get(replica[oi].gridR)!
+    if (ei !== null) cell.after.push(...boxLines(edited.lines[ei]))
+  }
+  return [...cells.values()].filter(c => c.before.join("\n") !== c.after.join("\n"))
 }
 
 /**
@@ -309,9 +351,15 @@ export function normForMatch(text: string): string {
   return sanitizeText(unescapeItemHead(text).replace(/\\\$/g, "$").replace(/\\(?=<\/?(?:u|sup|sub)>)/g, "")).replace(/\s+/g, " ").trim()
 }
 
+/** 비교용 마크다운: 파서는 홑 물결을 \~, 문자 참조 모양 글을 \&copy;, 줄 끝 역슬래시를 \\ 로 내보내지만(escapeGfm) 편집자나 옛 판이 이스케이프
+ *  없이 쓴 것도 같은 글이다 (홑 ~ 는 취소선이 아님). HTML 표 칸의 \ 는 이스케이프가 아니라 글자다 */
+export function looseRaw(raw: string): string {
+  return raw.startsWith("<table") ? raw : raw.replace(/\\([~&])/g, "$1").replace(/\\\\(?=\n|$|<br| \|)/g, "\\")
+}
+
 /** 편집된 마크다운 텍스트 → 평문 (escapeGfm 역변환 — \| \# \< \$ \\ 포함, 없으면 hp:t 에 백슬래시가 샌다) */
 export function unescapeGfm(text: string): string {
-  return unescapeItemHead(text).replace(AUTOLINK, "$1").replace(/\\([~*_`|#<$\\>=-])/g, "$1")
+  return unescapeItemHead(text).replace(AUTOLINK, "$1").replace(GFM_UNESCAPE, "$1")
 }
 
 /** 줄머리 목록 부호 이스케이프 풀기 — builder escapeItemHead 역(공문 "\- 소항목"·"1\) 세부", 목록 항목 글 "\- …") */
@@ -324,7 +372,7 @@ const AUTOLINK = /(?<!\\)<(https?:\/\/[^\s<>]*)>/gi
 
 /** 스킵 보고용 내용 요약 (최대 80자) */
 export function summarize(text: string): string {
-  const t = text.replace(/\s+/g, " ").trim()
+  const t = text.replace(/\u0002/g, "[표]").replace(/\s+/g, " ").trim()
   return t.length > 80 ? t.slice(0, 77) + "..." : t
 }
 
@@ -379,7 +427,9 @@ export function replicateGfmTable(table: IRTable): MappedCell[][] | null {
   for (let r = 0; r < display.length; r++) {
     const row = display[r]
     if (row.every(cell => cell.text === "") && row.some((_, c) => skip.has(`${r},${c}`))) continue
-    uniqueRows.push(row)
+    // 파서(splitGfmRow)처럼 칸 앞뒤 빈칸을 뗀다. 빈칸 뒤에 밑줄·굵은 글이 오는 칸("  <u>신설</u>", 신구조문 대비표)이 하나만 있어도
+    // 재현이 어긋난 표로 보아 행을 더하거나 뺄 수 없었다
+    uniqueRows.push(row.map(cell => ({ ...cell, text: cell.text.trim() })))
   }
   return uniqueRows.length > 0 ? uniqueRows : null
 }
@@ -434,14 +484,14 @@ export function parseGfmTable(lines: string[]): string[][] {
     // 구분 행 — builder는 셀당 '---'만 방출. '| - | - |' 같은 단일 대시 데이터 행
     // ('해당없음' 표기)을 구분 행으로 오인하지 않도록 셀 패턴으로 판정
     if (cells.every(c => /^:?-{3,}:?$/.test(c))) continue
-    rows.push(cells)
+    rows.push(cells.map(closeAtBreaks))
   }
   return rows
 }
 
 /** GFM 셀 텍스트 → 평문 */
 export function unescapeGfmCell(text: string): string {
-  return text.replace(/(?<!\\)<br\s*\/?>/gi, "\n").replace(AUTOLINK, "$1").replace(/\\\|/g, "|").replace(/\\([~*_`#<$\\>=-])/g, "$1")
+  return text.replace(CELL_BR, "\n").replace(AUTOLINK, "$1").replace(GFM_UNESCAPE, "$1")
 }
 
 // ─── HTML 표 — 좌표 추적 렌더 재현 + 파서 ───────────
@@ -613,15 +663,32 @@ export function stripShownHeadMarker(blockText: string, plain: string): string {
   return shown && plain.startsWith(shown + " ") ? plain.slice(shown.length + 1) : plain
 }
 
-/** HTML 셀 inner → 평문 라인 — <br> 분리, <img>/중첩표 토큰 제외, 엔티티 복원(builder escapeHtmlCellText 의 역) */
-export function htmlCellInnerToLines(inner: string): { lines: string[]; hadNonText: boolean; imgSrcs: string[] } {
+/** 원본 HTML 칸(표) 글에 있는 마크다운 표지(\ * ` ~~)를 찾는 정규식. HTML 칸에는 강조 표기를 내지 않으므로 모두 글자다(\$ 는 리터럴 $ 표기라 뺀다) */
+export function literalMarks(html: string): RegExp {
+  const text = html.replace(/<[^<>]*>/g, "")
+  const own = [/\\(?!\$)/, /\*/, /`/, /~(?=~)|(?<=~)~/].filter(re => re.test(text))
+  return new RegExp(own.map(re => re.source).join("|") || "(?!)", "g")
+}
+
+/** HTML 칸 inner 의 <br> 한 구간: 그림을 뺀 글과 그 구간의 그림 주소. markdown 은 그림을 제자리에 GFM 표기로 남긴 글. 중첩 표는 CELL_TABLE 한 줄 */
+export interface HtmlCellRow { text: string; images: string[]; markdown: string }
+const IMG_MARK = "\u0001"
+/** 칸 마크다운에서 중첩 표 하나를 대신하는 글자 */
+export const CELL_TABLE = "\u0002"
+
+/**
+ * HTML 셀 inner → 평문 라인: <br>·중첩 표에서 나누고 <img>·중첩 표는 빼며, 엔티티 복원(builder escapeHtmlCellText 의 역).
+ * literal(원본 칸의 literalMarks)을 주면 칸 편집용: 부르는 쪽이 줄을 마크다운으로 읽으므로(styledInline) 글자인 표지와 태그 꼴 글자를 이스케이프해
+ * 넘긴다. 종전엔 병합 칸의 다른 낱말만 고쳐도 가린 이름 "홍**,김**" 의 별표와 "`25년, `26년" 의 따옴표가 사라지고 글이 굵어졌다.
+ * 원본 칸에 없던 표지는 편집자가 쓴 강조라 그대로 두어 서식이 된다. rows 는 글·그림·중첩 표를 칸에 놓인 차례대로 (빈 구간 제외)
+ */
+export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: string[]; hadNonText: boolean; rows: HtmlCellRow[] } {
   let hadNonText = false
   let work = inner
   const imgSrcs: string[] = []
   if (/<table[\s>]/i.test(work)) {
     hadNonText = true
-    // 중첩 표 통째 제거 (짝 맞는 닫힘까지)
-    work = removeNestedTables(work)
+    work = markNestedTables(work)
   }
   if (/<img\s/i.test(work)) {
     hadNonText = true
@@ -631,7 +698,7 @@ export function htmlCellInnerToLines(inner: string): { lines: string[]; hadNonTe
       const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
       const src = m?.[1] ?? m?.[2]
       if (src) imgSrcs.push(unescapeHtml(src))
-      return ""
+      return src ? IMG_MARK : ""
     })
   }
   // htmlCellLinks 가 낸 링크 <a href="H">T</a> → 원래 셀 텍스트: URL 그대로 링크한 것이면 T, 아니면 [T](H).
@@ -640,8 +707,14 @@ export function htmlCellInnerToLines(inner: string): { lines: string[]; hadNonTe
     const text = unescapeHtml(t)
     return gfmUrlEnd(text) === text.length && sanitizeHref(gfmUrlHref(text)) === unescapeHtml(h) ? t : `[${escapeLinkLabel(t)}](${h})`
   })
-  const lines = work.split(/<br\s*\/?>/gi).map(s => unescapeHtml(s).trim()).filter(s => s.length > 0)
-  return { lines, hadNonText, imgSrcs }
+  if (literal) work = closeAtBreaks(work.replace(literal, "\\$&").replace(/&lt;(?=(?:\/?(?:u|sup|sub)|br\s*\/?)&gt;)/gi, "\\&lt;"))
+  let taken = 0
+  const rows = work.split(/<br\s*\/?>/gi).map((s): HtmlCellRow => {
+    if (s === CELL_TABLE) return { text: "", images: [], markdown: s }
+    const parts = unescapeHtml(s).split(IMG_MARK), images = imgSrcs.slice(taken, (taken += parts.length - 1))
+    return { text: parts.join("").trim(), images, markdown: parts.map((t, i) => (i ? `![image](${images[i - 1]})${t}` : t)).join("").trim() }
+  }).filter(r => r.markdown)
+  return { lines: rows.map(r => r.text).filter(Boolean), hadNonText, rows }
 }
 
 /**
@@ -713,7 +786,8 @@ export function extractTopLevelTables(html: string): string[] {
   return result
 }
 
-function removeNestedTables(html: string): string {
+/** 중첩 표를 통째로(짝 맞는 닫힘까지) CELL_TABLE 한 줄로 */
+function markNestedTables(html: string): string {
   let result = ""
   let depth = 0
   const re = /<(\/?)table(?:[\s>]|>)/gi
@@ -725,7 +799,7 @@ function removeNestedTables(html: string): string {
       depth++
     } else {
       depth--
-      if (depth === 0) last = m.index + m[0].length
+      if (depth === 0) { last = m.index + m[0].length; result += `<br>${CELL_TABLE}<br>` }
       if (depth < 0) depth = 0
     }
   }

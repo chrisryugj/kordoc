@@ -131,7 +131,7 @@ describe("diffBlocks", () => {
 /** 결정적 난수 (시드 고정) */
 function rng(seed: number): () => number {
   let x = seed
-  return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32)
+  return () => ((x = (Math.imul(x, 1103515245) + 12345) >>> 0) / 2 ** 32)
 }
 
 describe("diffBlocks — 글자 구성 상한 필터", () => {

@@ -9,12 +9,14 @@
  * 최우선 — 프로필 미매칭 셀만 기본/공문서 문법으로 채운다.
  */
 
-import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
+import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlCellRow, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
+import { CELL_BR } from "../table/md-escape.js"
+import { closeAtBreaks } from "../table/break-marks.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { flattenScripts, generateRuns, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
+import { generateRuns, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
@@ -137,15 +139,15 @@ const cellPicW = (cellW: number): number => Math.max(cellW - 1020, 100)
 const HTML_CELL_LINK = /(?<!!)(\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|#)[^)\s]*\))/gi
 const escapeMarkdown = (s: string): string => s.replace(/[\\`*_{}[\]()#+\-.!|~<>$]/g, "\\$&")
 
-/** HTML 칸 줄 → 런. 칸 글은 마크다운이 아니라 링크만 하이퍼링크로, 나머지는 글 그대로 */
+/** HTML 칸 줄 → 런. 칸 글은 마크다운이 아니라 링크는 하이퍼링크로, 첨자(markHtmlScripts 센티널)는 첨자 글자 모양으로, 나머지는 글 그대로 */
 function htmlCellRuns(text: string, charPr: number): string {
   const parts = text.split(HTML_CELL_LINK)
-  if (parts.length === 1) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(text)}</hp:t></hp:run>`
-  return generateRuns(parts.map((p, i) => i % 2 ? p.replace(/^\[([^[\]\n]*)\]/, (_, l: string) => `[${escapeMarkdown(l)}]`) : escapeMarkdown(p)).join(""), charPr)
+  if (parts.length === 1 && stripScriptMarks(text) === text) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(text)}</hp:t></hp:run>`
+  return generateRuns(scriptMarksToTags(parts.map((p, i) => i % 2 ? p.replace(/^\[([^[\]\n]*)\]/, (_, l: string) => `[${escapeMarkdown(l)}]`) : escapeMarkdown(p)).join("")), charPr)
 }
 
 function markdownCellLines(text: string): string[] {
-  return text.split(/<br\s*\/?>/i).map((seg) => {
+  return closeAtBreaks(text).split(CELL_BR).map((seg) => {
     // 평문은 인라인 파서의 모든 전처리·강조·링크 패턴과 무관하다.
     if (!/[\\`*_!\[<~\x00]/.test(seg)) return seg.trim()
     return parseInlineMarkdown(seg.replace(IMAGE_RE, "")).map((span) => span.text).join("").trim()
@@ -363,7 +365,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
     const map = style ? (id: number) => (id === CHAR_NORMAL ? style.charPr : id === CHAR_BOLD ? style.boldCharPr : id) : undefined
     const charPr = style ? style.charPr : CHAR_NORMAL
     return rows.map((row) => {
-      const runs = generateRuns(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(/<br\s*\/?>/gi, " "), CHAR_NORMAL, map)
+      const runs = generateRuns(row.map((c) => c.trim()).filter(Boolean).join(" ").replace(CELL_BR, " "), CHAR_NORMAL, map)
       return `<hp:p paraPrIDRef="0" styleIDRef="0">${runs || `<hp:run charPrIDRef="${charPr}"><hp:t></hp:t></hp:run>`}</hp:p>`
     }).join("")
   }
@@ -441,7 +443,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
       // <br>은 kordoc GFM 셀 규약(파서가 셀 내 개행을 <br>로 방출) — 문단 분리로 복원.
       // 셀 안 이미지 참조는 placeholder <hp:pic>로 보존 (v4.0.5 — alt 텍스트 각인이
       // 이미지 열을 빈 열로 만들어 재파싱 후행 열 트림을 유발하던 결함)
-      const p = cell.split(/<br\s*\/?>/i).map((seg) => {
+      const p = closeAtBreaks(cell).split(CELL_BR).map((seg) => {
         let picRuns = ""
         if (images) {
           const { text: rest, urls } = splitImageRefs(seg)
@@ -588,9 +590,10 @@ const MAX_HTML_TABLE_DEPTH = 16
  * @param depth 중첩 단계 (맨 바깥 0): MAX_HTML_TABLE_DEPTH 에 닿으면 칸 안 표를 글로 (1,500겹 표에서 호출 스택이 넘쳤다)
  */
 export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false, depth = 0): string | null {
-  // 밑줄은 글만 남기고 숫자 첨자는 문단과 같이 ^·_ 로 구분한다.
-  // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다
-  const rows = parseHtmlTable(flattenScripts(rawHtml.replace(/(?<!\\)<\/?u>/g, "")))
+  // 밑줄은 글만 남기고 첨자는 문단·GFM 칸처럼 첨자 글자 모양으로(종전엔 "m^2" 로 폈다).
+  // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다. 파서가 글자 $ 를 적는 "\$" 는 푼다(종전엔 왕복할 때마다 역슬래시가
+  // 하나씩 늘었다). 중첩 표는 맨 바깥 호출에서 이미 바뀐 글이다
+  const rows = parseHtmlTable(depth ? rawHtml : markHtmlScripts(rawHtml.replace(/(?<!\\)<\/?u>/g, "")).replace(/\\\$/g, "$"))
   if (!rows || rows.length === 0) return null
   const { placed, rowCnt, colCnt } = layoutHtmlRows(rows)
   if (rowCnt === 0 || colCnt === 0) return null
@@ -611,8 +614,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   const colMax = Array(colCnt).fill(0)
   const colMaxBody = Array(colCnt).fill(0)
   const colMinWord = Array(colCnt).fill(0)
-  const cellParsed = placed.map((cell) => htmlCellInnerToLines(cell.inner))
-  const cellLines = cellParsed.map((p) => p.lines)
+  const cellLines = placed.map((cell) => htmlCellInnerToLines(cell.inner).lines.map(stripScriptMarks))
   placed.forEach((cell, i) => {
     // 줄이 수십만 개인 칸(예산 밖 행 글을 합친 칸)에서 Math.max(...배열) 이 호출 스택을 넘지 않게 reduce
     const w = cellLines[i].reduce((m, l) => Math.max(m, measureTextWidth(l.trim(), measureH, 100, { faceClass: curFace })), 0) / cell.colSpan
@@ -681,7 +683,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       }
       return nestedXml
     })
-    const segLines = segTexts.map((t) => htmlCellInnerToLines(t).lines)
+    const segRows = segTexts.map((t) => htmlCellInnerToLines(t).rows)
     // 셀폭 기준 줄바꿈 수 — <br> 분리 각 줄이 폭을 넘으면 추가로 접힌다
     const usable = Math.max(spanW(cell) - CELL_PAD, 1000)
     let wrapLines = 0
@@ -691,12 +693,12 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     const cellHeight = Math.max(prof?.cellH.get(`${cell.r},${cell.c}`) ?? 0, contentH)
     const perRow = Math.ceil(cellHeight / rowSpan)
     for (let r = cell.r; r < cell.r + rowSpan; r++) tableRowHeights[r] = Math.max(tableRowHeights[r], perRow)
-    return { cell, rowSpan, lines, nestedXmls, segLines, imgSrcs: cellParsed[i].imgSrcs }
+    return { cell, rowSpan, lines, nestedXmls, segRows }
   })
 
   // Pass 2 — 확정된 행높이로 셀 XML 생성. 셀 높이 = 점유 행들의 확정 높이 합이라
   //   같은 행 셀들의 높이가 일치하고 열별 합이 hp:sz(tableH)와 정확히 맞는다.
-  const tcXmls = meta.map(({ cell, rowSpan, nestedXmls, segLines, imgSrcs }) => {
+  const tcXmls = meta.map(({ cell, rowSpan, nestedXmls, segRows }) => {
     const k = `${cell.r},${cell.c}`
     const isHeader = cell.isHeader
     const baseCharPr = style ? style.charPr : CHAR_NORMAL
@@ -707,40 +709,33 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     const paraPrId = style
       ? (centered ? (reg ? (style.tblCenterParaPr ?? style.centerParaPr) : style.centerParaPr) : (reg ? (style.tblLeftParaPr ?? PARA_NORMAL) : PARA_NORMAL))
       : PARA_NORMAL
-    // 셀 이미지 — <img src>(imgSrcs)와 라인 내 마크다운 참조를 placeholder pic으로 (v4.0.5)
-    const picUrls: string[] = images ? [...imgSrcs] : []
     const paras: string[] = []
-    const pushTextLine = (line: string) => {
-      let text = line
+    /** <br> 한 구간 = 문단 하나. <img src> 와 글 안 마크다운 참조는 GFM 칸처럼 그 문단의 글 뒤에 pic 으로 (v4.0.5) */
+    const pushRow = (row: HtmlCellRow) => {
+      let text = row.text, pics = ""
       if (images) {
+        const urls = [...row.images]
         // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식)는 GFM 칸처럼 대체 글로 남긴다
         text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
           const url = imageRefUrl(dest)
           if (!images.take(url)) return alt
-          picUrls.push(url)
+          urls.push(url)
           return ""
         })
+        pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(spanW(cell))) : "" }).join("")
       }
-      // 이미지 참조만으로 구성된 라인은 텍스트 문단 생략 — 아래 pic 문단이 대체
-      if (!images || text.trim() || picUrls.length === 0) {
-        paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${htmlCellRuns(text, charPrId)}</hp:p>`)
-      }
+      if (!text.trim() && !pics) return
+      paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${text.trim() ? htmlCellRuns(text, charPrId) : ""}${pics && `<hp:run charPrIDRef="${charPrId}">${pics}</hp:run>`}</hp:p>`)
     }
-    // 텍스트 조각·중첩표를 원문 배치 순서대로 방출 (#49) — 종전 텍스트 전량 선방출은
-    // 표가 앞선 원문에서 순서를 역전시켰다. segLines[i] = i번째 중첩표 앞 텍스트
-    segLines.forEach((seg, si) => {
-      for (const line of seg) pushTextLine(line)
+    // 글·그림·중첩표를 원문 배치 순서대로 방출 (#49). 종전 텍스트 전량 선방출은 표가 앞선 원문에서 순서를 역전시켰고, 그림은
+    // 칸의 모든 글과 표 뒤에 한 문단으로 모았다. segRows[i] = i번째 중첩표 앞 구간
+    segRows.forEach((seg, si) => {
+      for (const row of seg) pushRow(row)
       const nestedXml = nestedXmls[si]
       if (nestedXml) {
         paras.push(`<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${nestedXml}</hp:run></hp:p>`)
       }
     })
-    if (images && picUrls.length > 0) {
-      const pics = picUrls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part, cellPicW(spanW(cell))) : null }).filter(Boolean)
-      if (pics.length > 0) {
-        paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0"><hp:run charPrIDRef="${charPrId}">${pics.join("")}</hp:run></hp:p>`)
-      }
-    }
     if (paras.length === 0) {
       paras.push(`<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0"><hp:run charPrIDRef="${charPrId}"><hp:t></hp:t></hp:run></hp:p>`)
     }

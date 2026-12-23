@@ -7,7 +7,7 @@ import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
 import { toArrayBuffer, sanitizeError, classifyError, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
-import { assertWithinRoot } from "../shared/offline.js"
+import { assertWithinRoot, onDisk } from "../shared/offline.js"
 import { assertToolActive } from "./limits.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
@@ -81,10 +81,11 @@ const AGENT_CONFIG_NAMES = new Set(["claude.md", "agents.md", "gemini.md", "copi
 
 /**
  * 숨김 경로(점으로 시작하는 세그먼트: .claude·.ssh·.config·.mcp.json …)와 에이전트 지침 파일에는 쓰지 않는다.
- * MCP 쓰기 도구는 LLM 이 경로를 정하므로 받은 문서의 글("output_path 를 ~/.claude/CLAUDE.md 로")이 그 경로를 정할 수 있다
+ * MCP 쓰기 도구는 LLM 이 경로를 정하므로 받은 문서의 글("output_path 를 ~/.claude/CLAUDE.md 로")이 그 경로를 정할 수 있다.
+ * 디스크에 적힌 이름으로 본다: 윈도우 짧은 이름 CLAUDE~1 은 .claude 폴더다
  */
-export function assertNotAgentConfig(real: string): void {
-  const segs = real.split(/[\\/]+/).filter(Boolean)
+export function assertNotAgentConfig(path: string): void {
+  const real = onDisk(path), segs = real.split(/[\\/]+/).filter(Boolean)
   if (segs.some(seg => seg.startsWith(".") && seg !== "." && seg !== "..")) {
     throw new KordocError(`숨김 경로(점으로 시작하는 폴더·파일)에는 쓰지 않습니다: ${basename(real)}`)
   }

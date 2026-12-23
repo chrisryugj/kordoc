@@ -6,8 +6,10 @@
  * 빼기: 원문의 맨 문단(컨트롤·누름틀·각주 없음, 섹션 맨 위 레벨)만 레코드를 지운다. 구역 정의가 든 첫 문단은 컨트롤이 있어 지우지 않는다.
  * 끝나면 섹션 마지막 문단 표시를 다시 맞춘다(fixTopLevelLastMark).
  */
-import { deleteParagraph, firstCharShape, groupEnd, insertParagraph, newParagraph, NEW_TEXT_CTRL } from "./hwp5-cell-lines.js"
-import { styledInline } from "./inline-edit.js"
+import { deleteParagraph, groupEnd, insertParagraph, newParagraph, newTextRuns, NEW_TEXT_CTRL } from "./hwp5-cell-lines.js"
+import { EMPH_SCRIPT, flagsPerChar, styledInline } from "./inline-edit.js"
+import { breaksToLines, markBreaks } from "../table/break-marks.js"
+import { hasNonTextMarkup } from "../table/md-escape.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
@@ -72,16 +74,16 @@ export interface NewText { text: string; segs: string[]; flags: number[] }
  * 그 밖 글자("[붙임 1]", "a_b", "1 | 2")는 그대로, 역슬래시 이스케이프는 푼다
  */
 export function newBlockText(raw: string): NewText | null {
-  const t = raw.trim()
+  const t = markBreaks(raw.trim())
   if (!t || t.includes("\n")) return null
   if (/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|!\[)/.test(t)) return null
   // 구분선(---·***·___)은 글 문단이 아니다 (글자 "---" 문단으로 들어갔다)
   if (/^([-*_])(\s*\1){2,}$/.test(t)) return null
   const bare = t.replace(/\\[\\`*_{}[\]()#+\-.!|<>$~]/g, "")  // 이스케이프된 글자는 서식 판정에서 뺀다
-  if (/`|\$|\[[^\]]*\]\([^)]*\)|<(?!\/?(?:u|sup|sub)>)\/?[A-Za-z][^>]*>/.test(bare)) return null
+  if (hasNonTextMarkup(t) || /`|\$(?![\s$])[^$]*[^\s$]\$(?!\d)/.test(bare)) return null
   const st = styledInline(t)
   if (!st.plain.trim() || st.plain.includes("\n") || NEW_TEXT_CTRL.test(st.plain)) return null
-  return { text: st.plain, segs: st.segs, flags: st.flags }
+  return { text: breaksToLines(st.plain), segs: st.segs.map(breaksToLines), flags: st.flags }
 }
 
 /** 서식 없는 한 줄 글이면 그 글(강조 없는 새 블록만) — 시험·호환용 */
@@ -98,26 +100,12 @@ export function deleteBodyPara(scan: SectionScan5, p: ScanPara5 | undefined): bo
 }
 
 /**
- * 새 문단 끼우기 — 서식 조각마다 tpl 첫 글자 모양에서 서식 비트만 다른 글자 모양(book.variant). 맞는 모양을 못 구한 조각은 tpl 모양
- * 그대로 두고 그 수를 돌려준다(호출자가 부분 적용으로 알린다)
+ * 새 문단 끼우기. 글자 모양은 tpl 문단에서 newTextRuns 가 고른다. 제목은 마크다운에 강조 표지가 없어 견본 제목의 굵기 등을 그대로 물려받는다.
+ * 맞는 글자 모양을 못 구한 조각이 있으면 true (호출자가 부분 적용으로 알린다)
  */
-export function addBodyPara(anchor: BodyAnchor, nt: NewText | string, book?: HwpCharBook): number {
+export function addBodyPara(anchor: BodyAnchor, nt: NewText | string, book?: HwpCharBook, heading = false): boolean {
   const t = typeof nt === "string" ? { text: nt, segs: [nt], flags: [0] } : nt
-  const base = firstCharShape(anchor.scan, anchor.tpl)
-  const baseFlags = book?.flagsOf(base)
-  const runs: Array<[number, number]> = []
-  let pos = 0, missed = 0
-  t.segs.forEach((seg, k) => {
-    const f = t.flags[k] ?? 0
-    let id = base
-    if (f && book && baseFlags !== undefined) {
-      const v = book.variant(base, baseFlags | f)
-      if (v === undefined) missed++
-      else id = v
-    } else if (f) missed++
-    if (seg && (!runs.length || runs[runs.length - 1][1] !== id)) runs.push([pos, id])
-    pos += seg.length
-  })
+  const { runs, missed } = newTextRuns(anchor.scan, anchor.tpl, flagsPerChar(t.segs, t.flags), book, heading ? EMPH_SCRIPT : undefined)
   insertParagraph(anchor.scan, anchor.at, 0, newParagraph(anchor.scan, anchor.tpl, t.text, 0, runs))
   return missed
 }

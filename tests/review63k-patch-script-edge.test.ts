@@ -43,4 +43,5 @@ test("styledInline: 짝이 맞는 표지만 첨자, 겹친 것·이스케이프�
   assert.equal(nested.segs.length, 3)
   assert.deepEqual(styledInline("\\<sup>4\\</sup>").flags, [0], "이스케이프한 표지는 글자")
   assert.equal(styledInline("<sub>1<sup>2</sub>").plain, "1<sup>2")
+  assert.deepEqual(styledInline("값<sup>2</sub>3</sup>").segs, ["값", "2</sub>3"], "사이에 낀 짝 없는 닫는 표지가 바깥 짝을 끊지 않는다")
 })

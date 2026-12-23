@@ -71,7 +71,7 @@ SNAKE = {
     "dedupeRunningHeaders": "dedupe_running_headers", "keepTrailingEmptyCols": "keep_trailing_empty_cols",
     "keepEmptyParagraphs": "keep_empty_paragraphs", "includeFieldPlaceholders": "include_field_placeholders",
     "inlineImages": "inline_images", "qrCodes": "qr_codes", "imageFormat": "image_format", "imagePlacement": "image_placement", "dropBlankImages": "drop_blank_images", "formulaOcr": "formula_ocr", "ocrLines": "ocr_lines", "ocrLineCandidates": "ocr_line_candidates", "ocrChars": "ocr_chars", "pageImages": "page_images", "ocrDet": "ocr_det",
-    "ocrDetLongSide": "ocr_det_long_side", "ocrRec": "ocr_rec", "ocrRecDict": "ocr_rec_dict",
+    "ocrWatermark": "ocr_watermark", "ocrDetLongSide": "ocr_det_long_side", "ocrRec": "ocr_rec", "ocrRecDict": "ocr_rec_dict",
     "imageAlt": "image_alt", "xlsxPercent": "xlsx_percent", "xlsxImages": "xlsx_images", "pptxOrder": "pptx_order", "maxImages": "max_images", "maxImageBytes": "max_image_bytes",
 }
 

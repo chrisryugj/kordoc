@@ -284,6 +284,10 @@ export interface ParseOptions {
    *  - 함수: 사용자 제공 OcrProvider (Claude Vision·Tesseract 등) — 판정은 `true`와 동일. OCR 할 쪽은 쪽 전체를, 텍스트층이 멀쩡한 쪽의
    *    글 없는 그림은 그림 영역마다 잘라 PNG 로 넘기고 결과를 그 그림 자리(표 칸 안 그림이면 그 칸 안)에 넣는다. */
   ocr?: boolean | "force" | OcrProvider
+  /** 실험적 스캔 전처리(기본 끔). 전체 쪽 OCR 입력의 워터마크를 약하게 한다.
+   *  내장 OCR은 보정한 쪽의 글머리 기호를 원본에서 확인하고 ocrLines의 같은 행을 왼쪽부터 정렬한다.
+   *  원본 이미지·표 괘선과 일반 쪽 그림은 유지한다. 외부 OCR은 본문에 겹친 짙은 회색 사선도 검사하고, 보정한 경우 PNG를 받는다. */
+  ocrWatermark?: boolean
   /** 내장 OCR 이 인식한 줄을 결과 `ocrLines` 로 낸다 (PDF·이미지 입력, 기본 끔 — 끄면 산출 불변).
    *  `true`: 블록을 만드는 데 쓴 줄. `"all"`: 거기에 저신뢰(conf < 0.5)로 버린 줄도 `dropped: true` 로 함께.
    *  사용자 OcrProvider·HWP 삽입 그림 OCR 에는 줄 좌표가 없어 해당 없음 */
@@ -294,10 +298,11 @@ export interface ParseOptions {
   /** `ocrLines` 의 연장 — 줄마다 글자별 신뢰도·상자를 `chars` 로 낸다 (기본 끔 — 끄면 출력 불변). `true`: 글자만.
    *  1~5 정수: 글자마다 인식 모델이 다음으로 본 글자(대안)를 이 개수까지 함께. `ocrLines` 와 함께 쓴다 */
   ocrChars?: boolean | number
-  /** 기존 OCR 경로가 읽은 페이지를 그대로 결과 `pageImages` 로 낸다 (PDF·이미지 입력, 기본 false — 끄면 출력 불변, `ocr: false` 여도 낸다).
+  /** PDF·이미지 입력의 페이지 래스터를 결과 `pageImages` 로 낸다 (기본 false, `ocr: false` 여도 낸다).
    *  `true`·`"png"`: PNG. `"webp"`: 무손실 WebP(optional dependency `sharp`, 없으면 PNG 로 내고 경고).
+   *  `"watermark-reduced"`는 쪽마다 워터마크를 완화한 PNG 를 낸다. 원본 이미지·OCR 입력·좌표는 바꾸지 않는다.
    *  누적 128MB·래스터 픽셀 합계 10억(1,000페이지)에 닿은 뒤의 페이지는 빼고 경고(`SKIPPED_IMAGE`)한다 */
-  pageImages?: boolean | "png" | "webp"
+  pageImages?: boolean | "png" | "webp" | "watermark-reduced"
   /** 내장 OCR 글줄 검출 모델. 기본 `"mobile"`(PP-OCRv5 mobile det, ~5MB). `"server"`: PP-OCRv5 server det(~88MB, 첫 사용 시
    *  다운로드 — 작은 글자에 강하지만 느리다). `"medium"`: PP-OCRv6 medium det(~62MB, 첫 사용 시 다운로드 — 기울임·흐림·스캔·잡음 같은
    *  열화 입력에 강하고 깨끗한 PDF 는 기본이 낫다). 객체: 로컬 ONNX 파일(`path` 절대 경로 + `sha256` 필수, 다르면 로드 거부) */
@@ -610,7 +615,7 @@ export interface ParseSuccess extends ParseResultBase {
   qualitySummary?: DocumentQualitySummary
   /** 내장 OCR 이 읽은 쪽별 글줄 — `ocrLines` 옵션을 켠 PDF·이미지 입력에서만(OCR 을 돌린 쪽이 없으면 빈 배열). 쪽 번호 순 */
   ocrLines?: OcrPageLines[]
-  /** OCR 경로가 읽은 페이지 래스터 — `pageImages` 옵션을 켠 PDF·이미지 입력에서만. 쪽 번호 순 */
+  /** PDF·이미지에서 내보낸 쪽 그림. `pageImages`를 켜면 OCR 사용 여부와 관계없이 쪽 번호 순으로 담는다 */
   pageImages?: PageImage[]
   /** 문서의 메모(한글 "메모 넣기"). 메모가 있는 HWPX·HWP5·DOCX(메모)·XLSX(칸 메모)·ODT(office:annotation)·PPTX·PPT(슬라이드 메모) 문서에서만, 문서 순서 (#180). 본문 마크다운에는 섞지 않는다
    *  (`memos` 옵션을 켜면 끝에 모아 낸다) */
@@ -744,6 +749,8 @@ export interface PageQuality {
   puaRatio: number
   needsOcr: boolean
   ocrReason?: "vector_text" | "low_text" | "high_pua" | "high_control" | "high_replacement" | "garbled_hangul"
+  /** 이 쪽의 본문에 OCR 결과를 반영했으면 true */
+  ocrApplied?: boolean
 }
 
 /** 문서 단위 품질 요약 (PDF 전용). */

@@ -118,7 +118,7 @@ test("변환 도움말은 OCR 옵션을 한 곳에 표시한다", () => {
   const ocrOptionNames = (help: string) => optionNames(help).filter(name => /^--(?:ocr(?:-|$)|no-ocr$|formula-ocr$|page-images$)/.test(name))
   assert.deepEqual(ocrOptionNames(rootHelp.stdout), ocrOptionNames(group[1]))
   assert.deepEqual(ocrOptionNames(group[1]), [
-    "--ocr-mode", "--formula-ocr", "--ocr-lines", "--ocr-lines-all", "--ocr-line-candidates", "--ocr-chars",
+    "--ocr-mode", "--formula-ocr", "--ocr-watermark", "--ocr-lines", "--ocr-lines-all", "--ocr-line-candidates", "--ocr-chars",
     "--page-images", "--ocr-det", "--ocr-det-sha256", "--ocr-det-long-side", "--ocr-rec", "--ocr-rec-sha256",
     "--ocr-rec-dict", "--ocr-rec-dict-sha256",
   ])

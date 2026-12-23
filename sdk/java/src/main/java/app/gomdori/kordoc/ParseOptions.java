@@ -110,6 +110,8 @@ public final class ParseOptions {
         public Builder ocr(boolean v) { return put("ocr", v); }
         /** 전 쪽 강제 OCR */
         public Builder ocrForce() { wire.put("ocr", "force"); return this; }
+        /** OCR 입력의 연한 워터마크를 완화한다. 실험적이며 기본값은 꺼짐이다. */
+        public Builder ocrWatermark(boolean v) { return put("ocrWatermark", v); }
         /** true: 내장 OCR 이 읽은 줄(래스터 px 상자·신뢰도)을 결과 ocrLines 로 ({@link ParseResult#ocrLines()}) */
         public Builder ocrLines(boolean v) { return put("ocrLines", v); }
         /** ocrLines 에 저신뢰로 버린 줄도 dropped 로 함께 */
@@ -120,9 +122,9 @@ public final class ParseOptions {
         public Builder ocrChars(boolean v) { return put("ocrChars", v); }
         /** ocrChars 에 더해 글자마다 대안 n 개(1~5, 0 = 끔)를 함께 받는다 */
         public Builder ocrChars(int n) { wire.put("ocrChars", n); return this; }
-        /** true: OCR 경로가 읽은 페이지를 PNG 로 결과 pageImages 에 ({@link ParseResult#pageImages()}) */
+        /** true면 OCR을 꺼도 PDF·이미지의 쪽별 PNG를 결과에 담는다 ({@link ParseResult#pageImages()}) */
         public Builder pageImages(boolean v) { return put("pageImages", v); }
-        /** 페이지 이미지 포맷: "png" | "webp"(무손실) */
+        /** "png"·"webp"(무손실) 또는 "watermark-reduced"(워터마크를 완화한 PNG). OCR 을 꺼도 쓸 수 있다. */
         public Builder pageImages(String format) { wire.put("pageImages", format); return this; }
         /** OCR 글줄 검출 모델: "mobile"(기본) | "server"(~88MB, 첫 사용 시 다운로드) */
         public Builder ocrDet(String model) { wire.put("ocrDet", model); return this; }

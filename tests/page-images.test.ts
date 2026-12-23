@@ -2,7 +2,7 @@
  * 페이지 래스터 내보내기(pageImages) — kordoc 이 읽은 페이지 이미지를 PNG·무손실 WebP 로 결과에 싣는다.
  *
  * 잠근 계약:
- *  1. 옵션 값 — true·false·"png"·"webp" 만, 모르는 값은 parse() 실패 결과(문서를 읽기 전)
+ *  1. 옵션 값 — true·false·"png"·"webp"·"watermark-reduced" 만, 모르는 값은 parse() 실패 결과(문서를 읽기 전)
  *  2. 끄면 결과에 pageImages 가 없고, 켜도 나머지 결과는 끈 것과 같다
  *  3. 이미지 입력(OCR 끔): 실제 형식과 무관하게 PNG, 화소는 디코딩한 원본, EXIF 방향대로 세운 그림, 멀티페이지는 쪽마다(pages 로 고른 쪽만)
  *  4. "webp" 는 무손실 — 폭·높이·화소가 PNG 와 같다. WebP 로 못 내는 쪽(한 변 16,383px 초과)은 PNG 로 내고 경고
@@ -50,8 +50,8 @@ const { width: BMP_W, height: BMP_H } = TINY_BMP
 const bmp = tinyBmp, bmpColor = tinyBmpColor
 
 describe("pageImages 옵션 값", () => {
-  it("true·false·\"png\"·\"webp\" 만 받는다", () => {
-    for (const ok of [true, false, "png", "webp"] as const) assert.equal(validateOcrOptions({ pageImages: ok }), null)
+  it("true·false·\"png\"·\"webp\"·\"watermark-reduced\" 만 받는다", () => {
+    for (const ok of [true, false, "png", "webp", "watermark-reduced"] as const) assert.equal(validateOcrOptions({ pageImages: ok }), null)
     for (const bad of ["gif", "PNG", 1, {}]) assert.match(validateOcrOptions({ pageImages: bad as never }) ?? "", /pageImages.*"png"·"webp"/, JSON.stringify(bad))
   })
 
@@ -63,11 +63,13 @@ describe("pageImages 옵션 값", () => {
     assert.match(direct.success ? "" : direct.error, /pageImages.*"jpeg"/)
     assert.throws(() => toParseOptions({ pageImages: "gif" }, "/x"), (e: unknown) => e instanceof WorkerProtocolError && e.code === "INVALID_OPTIONS")
     assert.deepEqual(toParseOptions({ pageImages: "webp" }, "/x"), { filePath: "/x", pageImages: "webp" })
+    assert.deepEqual(toParseOptions({ pageImages: "watermark-reduced" }, "/x"), { filePath: "/x", pageImages: "watermark-reduced" })
   })
 
   it("CLI 플래그 → ParseOptions (형식은 받은 글 그대로 넘겨 parse() 가 거부)", () => {
     assert.deepEqual(cliOcrEngineOptions({}), {})
     assert.deepEqual(cliOcrEngineOptions({ pageImages: "webp" }), { pageImages: "webp" })
+    assert.deepEqual(cliOcrEngineOptions({ pageImages: "watermark-reduced" }), { pageImages: "watermark-reduced" })
     assert.match(validateOcrOptions(cliOcrEngineOptions({ pageImages: "gif" })) ?? "", /pageImages.*"gif"/)
   })
 })

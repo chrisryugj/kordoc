@@ -45,6 +45,7 @@ OPTION_NAMES: dict[str, str] = {
     "max_images": "maxImages",
     "max_image_bytes": "maxImageBytes",
     "ocr": "ocr",
+    "ocr_watermark": "ocrWatermark",
     "ocr_lines": "ocrLines",
     "ocr_line_candidates": "ocrLineCandidates",
     "ocr_chars": "ocrChars",

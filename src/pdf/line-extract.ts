@@ -31,6 +31,68 @@ const THIN_FILL_MAX = 1.5
 /** 같은 색 채움 안에 든 채움 판정 여유 (pt) — Word 문단 음영·칸 여백 띠는 칸 배경 채움보다 0.3pt 넘치기도 한다(ODL 146) */
 const HIDDEN_FILL_TOL = 0.5
 
+// 판정 오차를 포함한 채움의 범위를 색인한다. 긴 띠는 긴 축을 한 묶음으로 두어
+// 좌표 크기에 관계없이 사각형 하나를 최대 네 곳에만 넣는다.
+type FillBin = number | "*"
+const fillBin = (v: number) => Math.floor(v / 32)
+
+function fillBins(lo: number, hi: number): FillBin[] {
+  const a = fillBin(lo - HIDDEN_FILL_TOL), b = fillBin(hi + HIDDEN_FILL_TOL)
+  return a === b ? [a] : b - a === 1 ? [a, b] : ["*"]
+}
+
+function containsFill(c: ClipRect, r: ClipRect): boolean {
+  return r.x1 >= c.x1 - HIDDEN_FILL_TOL && r.x2 <= c.x2 + HIDDEN_FILL_TOL &&
+    r.y1 >= c.y1 - HIDDEN_FILL_TOL && r.y2 <= c.y2 + HIDDEN_FILL_TOL
+}
+
+function coveredBy(fills: ClipRect[] | undefined, r: ClipRect): boolean {
+  if (fills) for (const c of fills) if (containsFill(c, r)) return true
+  return false
+}
+
+/** 한 색으로 먼저 칠한 사각형들. 작은 목록은 격자를 만들지 않고 바로 대조한다. */
+class PaintedFills {
+  private readonly fills: ClipRect[] = []
+  private cells?: Map<FillBin, Map<FillBin, ClipRect[]>>
+
+  add(r: ClipRect): void {
+    if (!this.cells) {
+      this.fills.push(r)
+      return
+    }
+    const xs = fillBins(r.x1, r.x2), ys = fillBins(r.y1, r.y2)
+    for (const y of ys) {
+      let row = this.cells.get(y)
+      if (!row) {
+        row = new Map()
+        this.cells.set(y, row)
+      }
+      for (const x of xs) {
+        const cell = row.get(x)
+        if (cell) cell.push(r)
+        else row.set(x, [r])
+      }
+    }
+  }
+
+  covers(r: ClipRect): boolean {
+    if (!this.cells) {
+      // 경로 하나에 모두 들어 있거나 첫 배경이 계속 덮는 그림은 색인을 만들 필요가 없다.
+      if (this.fills.length < 256) return coveredBy(this.fills, r)
+      if (containsFill(this.fills[0], r)) return true
+      this.cells = new Map()
+      for (const c of this.fills) this.add(c)
+      this.fills.length = 0
+    }
+    // 사각형을 덮으려면 왼쪽 아래 꼭짓점도 덮어야 한다. 후보만 좁히고 네 변은 그대로 확인한다.
+    const x = fillBin(r.x1), y = fillBin(r.y1)
+    const row = this.cells.get(y), tall = this.cells.get("*")
+    return coveredBy(row?.get(x), r) || coveredBy(row?.get("*"), r) ||
+      coveredBy(tall?.get(x), r) || coveredBy(tall?.get("*"), r)
+  }
+}
+
 // ─── 선 추출 ──────────────────────────────────────────
 
 /**
@@ -40,6 +102,7 @@ const HIDDEN_FILL_TOL = 0.5
 export function extractLines(
   fnArray: Uint32Array | number[],
   argsArray: unknown[][],
+  onFill?: (shape: ClipRect | ClipRect[], rgb: number, alpha: number, axisAligned: boolean) => void,
 ): { horizontals: LineSegment[]; verticals: LineSegment[]; clipRects: ClipRect[]; fillRects: ClipRect[]; hiddenBoxes: ClipRect[]; shortH: LineSegment[]; shortV: LineSegment[]; nonRules: Set<LineSegment> } {
   const horizontals: LineSegment[] = []
   const verticals: LineSegment[] = []
@@ -71,7 +134,7 @@ export function extractLines(
   /** 보이지 않는(ca=0) 채움 사각형 — 슬라이드 제작기가 글상자마다 까는 틀 (text-box-table) */
   const hiddenBoxes: ClipRect[] = []
   /** 지금까지 칠한 사각형 채움 (색별) */
-  const paintedFills = new Map<number, ClipRect[]>()
+  const paintedFills = new Map<number, PaintedFills>()
   /** 얇은 채움 사각형 괘선 — 짧은 조각은 thinShort 로, 긴 조각은 thinFill 로 모아 끝에서 사슬 잇기 */
   const thinFill = new Set<LineSegment>()
   const thinShortH: LineSegment[] = []
@@ -141,8 +204,24 @@ export function extractLines(
     }
     if (filled && fillAlpha === 0) filled = false
     if (filled) {
+      const start = fillRects.length
       if (pathRects.length) for (const r of pathRects) fillRects.push(r)
       else captureClipRect(currentPath, fillRects, 0.3, 0.3)
+      if (onFill) {
+        // 표 추출은 약간 기운 획도 사각형으로 본다. 그림에서 그 안을 다시 칠할 때는 실제 변을 확인한다.
+        for (let i = start; i < fillRects.length; i++) {
+          const range = pathRectSegs[i - start]
+          const end = range?.end ?? currentPath.length
+          let axisAligned = true
+          for (let j = range?.start ?? 0; j < end; j++) {
+            const s = currentPath[j]
+            if (s.x1 !== s.x2 && s.y1 !== s.y2) { axisAligned = false; break }
+          }
+          onFill(fillRects[i], fillColor, fillAlpha, axisAligned)
+        }
+        // 다각형은 보정 그림에만 알린다. 칸 채움이나 표 괘선에는 넣지 않는다.
+        if (start === fillRects.length && currentPath.length) onFill(currentPath, fillColor, fillAlpha, false)
+      }
     }
     // 순수 채움 사각형의 세그먼트 역할 — 같은 색으로 먼저 칠한 채움 안에 든 사각형은 경계가 보이지 않는다: Word 는 칸 배경
     // 채움 안에 문단 음영(칸 변에서 5.5pt 안쪽)·칸 여백 띠를 같은 색으로 한 번 더 칠해, 그 변이 가짜 행·열 괘선이 되어 표가
@@ -151,16 +230,15 @@ export function extractLines(
     // 끊겨 표가 행 묶음마다 갈렸다. 토막은 끝에서 맞닿은 조각과 사슬로 잇는다 (chainShortSegments)
     const segRole: Array<"hidden" | "thin" | undefined> = []
     if (fromFill && pathRects.length) {
-      const painted = paintedFills.get(fillColor) ?? []
+      const painted = paintedFills.get(fillColor) ?? new PaintedFills()
       pathRects.forEach((r, i) => {
         const segs = pathRectSegs[i]
         if (!segs) return
-        const hidden = painted.some(c => r.x1 >= c.x1 - HIDDEN_FILL_TOL && r.x2 <= c.x2 + HIDDEN_FILL_TOL
-          && r.y1 >= c.y1 - HIDDEN_FILL_TOL && r.y2 <= c.y2 + HIDDEN_FILL_TOL)
+        const hidden = painted.covers(r)
         const role = hidden ? "hidden" : segs.thin ? "thin" : undefined
         for (let k = segs.start; k < segs.end; k++) segRole[k] = role
       })
-      for (const r of pathRects) painted.push(r)
+      for (const r of pathRects) painted.add(r)
       paintedFills.set(fillColor, painted)
     }
     const areaFill = fromFill && (pathRects.length > 0 || thickPath(currentPath))

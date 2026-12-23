@@ -31,7 +31,7 @@ import {
 } from "./models.js"
 import type { FormulaRegion, PixelFrame } from "./types.js"
 import { join } from "path"
-import { createOrtSession, disableOrtTelemetry } from "../../ocr/runtime-env.js"
+import { createOrtSession, disableOrtTelemetry, ocrPageTimeoutMs } from "../../ocr/runtime-env.js"
 import { MAX_OCR_PIXELS } from "../../ocr/pdf-ocr.js"
 import { maxOf } from "../large-arrays.js"
 
@@ -43,7 +43,7 @@ export interface FormulaPipelineOptions {
   scale?: number
   /** 페이지별 최대 수식 수 (안전 상한). 기본 50. */
   maxRegionsPerPage?: number
-  /** 페이지 하나당 타임아웃 (ms, 기본 60000 = 1분). 초과 시 해당 페이지 skip. */
+  /** 페이지 하나당 타임아웃 (ms, 기본 60000 = 1분, KORDOC_OCR_PAGE_TIMEOUT_SEC 로 바꾼다). 초과 시 해당 페이지 skip. */
   pageTimeoutMs?: number
 }
 
@@ -117,7 +117,7 @@ export class FormulaPipeline {
     const opts: Required<FormulaPipelineOptions> = {
       scale: options?.scale ?? RENDER_SCALE,
       maxRegionsPerPage: options?.maxRegionsPerPage ?? 50,
-      pageTimeoutMs: options?.pageTimeoutMs ?? 60_000,
+      pageTimeoutMs: options?.pageTimeoutMs ?? ocrPageTimeoutMs(60_000),
     }
 
     const [ortMod, sharpModRaw, hfMod, pdfiumMod] = await Promise.all([
@@ -226,7 +226,7 @@ export class FormulaPipeline {
 
         try {
           const result = await withTimeout(
-            this.processPage(pageNo, page, failures),
+            signal => this.processPage(pageNo, page, failures, signal),
             this.opts.pageTimeoutMs,
             `제한 시간 ${this.opts.pageTimeoutMs / 1000}초 초과`,
           )
@@ -247,6 +247,7 @@ export class FormulaPipeline {
     pageNumber: number,
     page: import("@hyzyla/pdfium").PDFiumPage,
     failures?: FormulaFailure[],
+    signal?: AbortSignal,
   ): Promise<PageFormulaResult | null> {
     const { originalWidth: pdfWidth, originalHeight: pdfHeight } = page.getOriginalSize()
     // 쪽 래스터는 OCR 과 같은 화소 상한(MAX_OCR_PIXELS) 안으로 줄여 그린다. 배율을 고정하면 1KB PDF 의 6000pt 쪽 하나가
@@ -264,7 +265,7 @@ export class FormulaPipeline {
     const { data: bgra, width: rw, height: rh } = rendered
     const rgba = bgraToRgba(bgra)
 
-    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber, scale, failures)
+    const regions = await this.recognizeFrame({ width: rw, height: rh, data: rgba }, pageNumber, scale, failures, signal)
     return {
       pageNumber,
       renderedWidth: rw,
@@ -278,8 +279,8 @@ export class FormulaPipeline {
 
   /** 래스터 한 장(RGBA)의 수식 영역을 검출·인식한다 — PDF 쪽 렌더와 이미지 OCR 이 같이 쓴다. 좌표는 입력 픽셀 */
   // pxPerPt 는 래스터 배율(여러 줄 식 줄 띠의 큰 괄호 높이 판정). 화소 상한으로 줄여 그린 쪽은 줄인 배율이다
-  // 영역 인식에 실패하면 그 영역은 빈 글로 두고 failures 에 적는다(쪽마다 한 줄)
-  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale, failures?: FormulaFailure[]): Promise<FormulaRegion[]> {
+  // 영역 인식에 실패하면 그 영역은 빈 글로 두고 failures 에 적는다(쪽마다 한 줄). signal 이 꺼지면 남은 영역을 읽지 않고 던진다
+  async recognizeFrame(pageFrame: PixelFrame, pageNumber = 1, pxPerPt = this.opts.scale, failures?: FormulaFailure[], signal?: AbortSignal): Promise<FormulaRegion[]> {
     const { width: rw, height: rh, data: rgba } = pageFrame
     const sharpCtor = this.sharp
     // 1) 수식 영역 검출
@@ -321,12 +322,13 @@ export class FormulaPipeline {
           const lines: string[] = []
           for (const [b0, b1] of bands) {
             const band: PixelFrame = { width: cw, height: b1 - b0, data: cropFrame.data.slice(b0 * cw * 4, b1 * cw * 4) }
-            const l = (await recognizeFormula(deps, band)).trim()
+            const l = (await recognizeFormula(deps, band, signal)).trim()
             if (l) lines.push(l)
           }
           latex = lines.length > 1 ? `\\begin{aligned}${lines.join(" \\\\ ")}\\end{aligned}` : lines.join("")
-        } else latex = await recognizeFormula(deps, cropFrame)
+        } else latex = await recognizeFormula(deps, cropFrame, signal)
       } catch (e) {
+        signal?.throwIfAborted()
         failed++
         reason ||= (e as Error).message
         latex = ""
@@ -367,16 +369,18 @@ async function tryImport<T>(name: string, loader: () => Promise<T>): Promise<T> 
   }
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number, msg: string): Promise<T> {
-  // 타임아웃으로 race 가 끝난 뒤에도 원 promise 는 계속 실행된다 — 사후 reject 가
-  // unhandled rejection(Node 기본 정책: 프로세스 종료)이 되지 않게 흡수
+/** 제한 시간을 넘기면 신호를 꺼 하던 일도 멈춘다. 종전엔 버린 쪽의 인식이 뒤에서 끝까지 돌아 다음 쪽과 CPU 를 다퉜고, 느린 PC 에서는 다음 쪽도 시간을 넘겼다 */
+async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, ms: number, msg: string): Promise<T> {
+  const stop = new AbortController()
+  const promise = run(stop.signal)
+  // race 가 끝난 뒤의 reject 가 unhandled rejection(Node 기본 정책: 프로세스 종료)이 되지 않게 흡수
   promise.catch(() => {})
   let timer: NodeJS.Timeout | undefined
   try {
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(msg)), ms)
+        timer = setTimeout(() => { stop.abort(); reject(new Error(msg)) }, ms)
       }),
     ])
   } finally {

@@ -14,7 +14,7 @@
  */
 
 import { realpathSync } from "fs"
-import { isAbsolute, relative, resolve, sep } from "path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path"
 import { KordocError } from "../utils.js"
 
 const TRUTHY = new Set(["1", "true", "yes", "on"])
@@ -41,13 +41,29 @@ export function assertNetworkAllowed(what: string, hint?: string): void {
   )
 }
 
+/**
+ * 디스크에 적힌 이름으로 푼 경로. 아직 없는 뒤 마디는 받은 대로 둔다. realpathSync 는 링크만 풀고 받은 표기를 남기지만
+ * fs/promises 의 realpath 는 디스크 표기(윈도우 8.3 짧은 이름·네트워크 드라이브의 원래 경로, 맥의 대소문자·한글 자모 표기)로
+ * 바꾼다. 종전엔 둘을 섞어 견줘, 임시 폴더가 C:\Users\RUNNER~1 꼴인 윈도우에서 루트 안 저장이 모두 거부됐다(#424 시험 보고)
+ */
+export function onDisk(path: string): string {
+  const rest: string[] = []
+  for (let p = path; ; p = dirname(p)) {
+    try {
+      return join(realpathSync.native(p), ...rest)
+    } catch { /* 아직 없는 마디이거나 네이티브 해석이 안 되는 드라이브(램디스크 등) */ }
+    if (dirname(p) === p) return path
+    rest.unshift(basename(p))
+  }
+}
+
 /** 파일 접근 루트 (`KORDOC_ROOT`). 미설정이면 null = 제한 없음 */
 export function getAccessRoot(): string | null {
   const raw = process.env.KORDOC_ROOT
   if (!raw || !raw.trim()) return null
   const resolved = resolve(raw.trim())
   try {
-    return realpathSync(resolved)
+    return onDisk(realpathSync(resolved))
   } catch {
     // 루트가 실재하지 않으면 모든 접근이 막히는 게 안전한 기본값
     return resolved
@@ -68,7 +84,7 @@ export function isWithinRoot(realPath: string, root: string): boolean {
 export function assertWithinRoot(realPath: string): void {
   const root = getAccessRoot()
   if (!root) return
-  if (!isWithinRoot(realPath, root)) {
+  if (!isWithinRoot(onDisk(realPath), root)) {
     throw new KordocError(`허용된 작업 디렉토리(KORDOC_ROOT) 밖의 경로입니다: ${realPath}`)
   }
 }

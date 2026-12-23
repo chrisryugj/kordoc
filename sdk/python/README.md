@@ -69,7 +69,11 @@ asyncio.run(main())
 `remove_header_footer` · `dedupe_running_headers` · `keep_trailing_empty_cols` · `keep_empty_paragraphs` · `include_field_placeholders` · `memos` ·
 `pages`(`"1-3"` 또는 `[1, 3]`) · `reflow_pages` · `images` · `inline_images` · `qr_codes` · `image_alt` · `xlsx_percent` · `xlsx_images` · `pptx_order`(`"xml"`·`"position"`) · `charts` · `chart_images` · `image_format`(`"png"`·`"webp"`) · `image_placement`(`"page-end"`·`"flow"`) · `drop_blank_images` · `max_images` · `max_image_bytes` · `ocr`(`True`·`False`·`"force"`) · `formula_ocr` · `password` ·
 `ocr_lines`(`True`·`"all"`) · `ocr_line_candidates`(1~5) · `ocr_chars`(`True`·1~5) · `ocr_det`(`"mobile"`·`"server"`·`OcrModelFile`) · `ocr_det_long_side` · `ocr_rec`(`"handwriting"`·`"auto"`·`OcrModelFile`) · `ocr_rec_dict`(`OcrModelFile`) ·
-`page_images`(`True`·`"png"`·`"webp"`)
+`page_images`(`True`·`"png"`·`"webp"`·`"watermark-reduced"`)
+
+`ocr=False, page_images="watermark-reduced"`로 OCR 없이 워터마크를 완화한 PNG를 받을 수 있습니다. 원본 이미지와 기존 형식의 출력은 그대로입니다.
+
+이 소스 트리의 SDK와 엔진을 함께 쓰면 `ocr=True, ocr_watermark=True`로 스캔의 연한 워터마크를 완화할 수 있습니다. 실험 옵션이며 기본값은 꺼짐입니다. 회색 양식에서는 일부 단어를 놓칠 수 있습니다.
 
 ```python
 from kordoc import KordocClient, OcrModelFile
