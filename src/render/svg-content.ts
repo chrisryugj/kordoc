@@ -204,6 +204,8 @@ interface LinePlan {
   spFrom: number
   /** 더하는 폭이 뒤에 들지 않는 줄 끝 글자(그 뒤에 개체가 있으면 -1) */
   tail: number
+  /** charAdd 를 글자처럼 받는 개체의 자리(배분 정렬 줄만) */
+  objs?: Map<number, number>
   start: number
   end: number
   /** 탭 슬롯 → 전진폭(HWPUNIT) */
@@ -342,12 +344,17 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
     // 줄 앞 빈칸은 늘이지 않는다 — 컨트롤(누름틀·떠 있는 개체 앵커)이 앞에 있으면 그 뒤 빈칸은 줄 앞이 아니다
     // (같은 판 한컴 PDF: 누름틀로 시작하는 양쪽 정렬 줄의 첫 빈칸이 다른 빈칸처럼 늘어난다)
     // 넘친 줄에서도 제 폭 그대로인데(한컴 PDF 43줄), 한 줄로 입력하는 칸·문단은 앞 빈칸도 함께 줄인다(21줄)
-    while (!(oneLine && extra < 0) && spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl) spFrom++
+    // 글자처럼 취급하는 개체가 맨 앞이면 그 뒤 빈칸도 줄 앞이 아니다(한컴 PDF: gumi-public-work-notice-2026 1·4쪽, 36388711 4쪽)
+    while (!(oneLine && extra < 0) && spFrom < textEnd && (m.chars[spFrom].ch === " " || m.chars[spFrom].ch === "") && !m.chars[spFrom].ctrl && !inlineW.has(spFrom)) spFrom++
+    // 배분 정렬은 개체도 글자 하나로 쳐서 벌린다(rhwp basic/request.hwp 의 라디오 단추 네 줄). 양쪽 정렬과 넘친 줄은 아니다
+    // (textbox_tac_tables_two_lines, moe-digital-safety-2026 4쪽)
+    const objs = align === "DISTRIBUTE" && extra >= 0 ? inlineW : undefined
     // 늘이고 줄이는 몫은 글자 사이에만 든다: 줄 끝 글자 뒤에는 없다(한컴 PDF 넘친 줄 587개: 글자 몫 = 나머지 / (글자 수 − 1))
     let nSp = 0, nG = 0, cap = 0, tail = -1
     for (let k = spFrom; k < textEnd; k++) {
       const c = m.chars[k]
       if (isFixedBlank(c)) continue
+      if (objs?.has(k)) { nG++; tail = k; continue }
       if (c.ch === " ") { nSp++; cap += charW(c, styles, m.chars[k - 1]) * 0.2 } else if ((c.ch || c.ctrlText || (shyG && k === textEnd - 1)) && !c.tab && !joinsJamo(m.chars[k - 1]?.ch.codePointAt(0) ?? 0, c.ch.codePointAt(0) ?? 0)) { nG++; tail = k }
     }
     if (m.objs.some(o => o.inline && o.index > tail && o.index < end)) tail = -1
@@ -358,7 +365,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
       // 왼쪽 정렬 3252·빈칸 13·글자 38 → −44. 모자람이 빈칸 몫 안이면 빈칸만(536·빈칸 10 → −54). 저장 줄 나눔이 그렇게 한 줄에 넣은 것이다
       if (nSp > 0) spaceAdd = Math.max(extra, -cap) / nSp
       if (-extra > cap && gaps > 0) charAdd = Math.max((extra + cap) / gaps, -0.75 * nat.text / (nG + nSp))
-    } else if (nat.text > 0 && stretch && (!isLast || align !== "JUSTIFY")) {
+    } else if ((nat.text > 0 || objs) && stretch && (!isLast || align !== "JUSTIFY")) {
       // 줄바꿈이 고정된 중간 줄·배분·나눔 정렬은 줄 폭에 맞춘다. 양쪽·나눔 정렬은 남는 폭을 빈칸에만 나누고(한컴 PDF: 양쪽 정렬 줄 30개 모두 빈칸 아닌
       // 글자의 늘임 0~5 HWPUNIT), 배분 정렬은 빈칸도 글자처럼 모든 글자 사이에, 빈칸 없는 양쪽 정렬 줄은 글자 사이에 똑같이 나눈다
       // (배분 정렬 24문서 324줄·빈칸 없는 중간 줄 48문서 178줄의 글자 자리 차이 0.05~0.2pt). 나눔 정렬 마지막 줄에 빈칸이 없으면 제 폭 그대로다
@@ -370,7 +377,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
     }
-    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
+    plans.push({ seg, xoff: xoff + lead, spaceAdd, charAdd, spFrom, tail, objs, start, end, tabs, fixedTo, textEnd, ...(i === 0 && bu ? { bullet: { ch: bu.ch, w: head!.w - head!.at, prId: bu.charPrId ?? firstPr, image: bu.image } } : {}), ...(shyG ? { shy: true } : {}) })
   }
   return plans
 }
@@ -382,7 +389,7 @@ const isFixedBlank = (c: ParaChar): boolean => !!c.nb || c.ch === "\u2005"
 /** 줄 맞춤이 글자 i 뒤에 더하는 몫 */
 function spreadAfter(plan: LinePlan, c: ParaChar, i: number): number {
   if (i < plan.spFrom || i >= plan.textEnd || i === plan.tail || isFixedBlank(c)) return 0
-  return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText ? plan.charAdd : 0
+  return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText || plan.objs?.has(i) ? plan.charAdd : 0
 }
 
 /** 줄 안 [start, upto) 구간의 전진폭 (글자 폭 + 줄 맞춤 몫 + 인라인 개체 — TAC 표는 outMargin 좌/우 포함) */
@@ -581,7 +588,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
           cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs)
         }
-        cursor += inlineAdv.get(i) ?? 0
+        cursor += (inlineAdv.get(i) ?? 0) + (plan.objs?.has(i) ? spreadAfter(plan, m.chars[i], i) : 0)
         i++
         continue
       }

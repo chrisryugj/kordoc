@@ -124,3 +124,35 @@ describe("render: 묶음 빈칸·고정폭 빈칸은 줄 맞춤에서 제 폭 �
     assert.deepEqual((await drawn(`가나${NB}다라 마바`, "사아", 9376, "JUSTIFY", ["나 다"])).marks, [9.72, 24.44])
   })
 })
+
+describe("render: 글자처럼 취급하는 개체가 든 줄의 줄 맞춤", () => {
+  /** 글의 "□" 자리마다 7pt 네모를 둔 줄. 그린 차례가 아니라 x 차례로 [글 또는 □, x(pt, 줄 왼쪽 끝 기준)]. next 는 다음 줄의 글(없으면 이 줄이 마지막) */
+  async function line(text: string, width: number, align: string, next = ""): Promise<[string, number][]> {
+    const box = `</hp:t><hp:rect textWrap="TOP_AND_BOTTOM"><hp:orgSz width="700" height="700"/><hp:sz width="700" height="700"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:lineShape color="#FF0000" width="20" style="SOLID"/></hp:rect><hp:t>`
+    const at = text.replace(/□/g, "_".repeat(8)).length
+    const sec = `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="40000" height="40000"><hp:margin header="0" footer="0" left="500" right="500" top="500" bottom="500"/></hp:pagePr></hp:secPr></hp:run></hp:p>` +
+      `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${text.replace(/□/g, box)}${next}</hp:t></hp:run><hp:linesegarray>${seg(0, 1600, width)}${next ? seg(at, 3200, width) : ""}</hp:linesegarray></hp:p></hs:sec>`
+    const z = new JSZip()
+    z.file("Contents/header.xml", head.replace('horizontal="JUSTIFY"', `horizontal="${align}"`)); z.file("Contents/section0.xml", sec)
+    const svg = String((await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.get(1) ?? "")
+    const x = (v: string): number => Math.round((Number(v) - 5) * 100) / 100
+    return [...svg.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>|<rect x="([\d.]+)"[^>]*stroke="#FF0000"/gi)].filter(t => t[2] === undefined || t[2] !== next)
+      .map((t): [string, number] => t[3] ? ["□", x(t[3])] : [t[2], x(t[1])]).sort((a, b) => a[1] - b[1])
+  }
+  it("배분 정렬은 개체도 글자 하나로 쳐서 남는 폭을 나눈다(rhwp basic/request.hwp 의 라디오 단추 줄)", async () => {
+    // 개체 둘과 빈칸: 700 + 500 + 700, 남는 폭 2000 을 사이 두 곳에. 종전에는 빈칸 하나만 세어 줄 끝을 넘었다
+    assert.deepEqual(await line("□ □", 3900, "DISTRIBUTE"), [["□", 0], ["□", 32]])
+    assert.deepEqual(await line("□□", 3400, "DISTRIBUTE"), [["□", 0], ["□", 27]])
+    assert.deepEqual(await line("가□나", 4644, "DISTRIBUTE"), [["가", 0], ["□", 19.72], ["나", 36.72]])
+  })
+  it("맨 앞이 개체이면 그 뒤 빈칸은 줄 앞 빈칸이 아니다(한컴 PDF: gumi-public-work-notice-2026 1·4쪽, 36388711 4쪽, exam_science 2쪽)", async () => {
+    // 700 + 500 + 972 + 500 + 972 = 3644: 남는 600 은 빈칸 둘에 300 씩, 모자란 100 은 빈칸 둘이 50 씩
+    assert.deepEqual(await line("□ 가 나", 4244, "JUSTIFY", "끝"), [["□", 0], [" 가 나", 7]])
+    assert.deepEqual(await line("□ 가 나", 3544, "LEFT"), [["□", 0], [" 가 나", 7]])
+  })
+  it("양쪽 정렬과 넘친 줄에서는 개체를 글자로 치지 않는다(한컴 PDF: textbox_tac_tables_two_lines, moe-digital-safety-2026 4쪽)", async () => {
+    assert.deepEqual(await line("□□", 3400, "JUSTIFY", "끝"), [["□", 0], ["□", 7]])
+    // 972 × 3 + 700 = 3616, 모자란 300 은 글자 사이 두 곳에만
+    assert.deepEqual(await line("가□나다", 3316, "LEFT"), [["가", 0], ["□", 8.22], ["나다", 15.22]])
+  })
+})
