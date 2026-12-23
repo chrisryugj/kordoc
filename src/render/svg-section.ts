@@ -317,12 +317,16 @@ export function renderSectionToPages(
             // 쪽 나누기 문단은 저장 vertpos 가 되돌아가지 않았어도 새 쪽 — 한컴 PDF: 쪽 나누기 목차 문단이 vertpos 1500 으로 저장돼도 다음 쪽 맨 위
             // 본문 아래쪽에 저장된 쪽 나누기 문단도 첫 줄이 제 위아래 개체에 밀린 자리(= 바깥 위 + 높이 + 바깥 아래, 새 쪽 맨 위 기준)면 새 쪽 —
             // 한컴 PDF: 줄 64320·66927 이 표 64038·66645(+바깥 여백)에 밀린 서식 표가 둘 다 다음 쪽 맨 위. 다시 짜기가 새 쪽에서 시작한 문단은 늘 새 쪽이다
+            const pushedFromTop = (): boolean => buildPara(p).objs.some(o => !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" &&
+              (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && linePushedBy(o, v, 0))
             const pbrk = !brk && paraFirst && prevV !== Number.NEGATIVE_INFINITY && (turnedParas.has(p) || p.getAttribute("pageBreak") === "1" &&
-              (v < BODY_H / 2 || buildPara(p).objs.some(o => !o.inline && (o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" &&
-                (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && linePushedBy(o, v, 0))))
+              (v < BODY_H / 2 || pushedFromTop()))
             // 쪽 위쪽에서 앞 줄 끝보다 위에 시작하는 첫 줄은, 둘을 합치면 본문 높이를 넘으면 새 쪽이다 — 한컴은 쪽마다 쪽을 채우는
-            // 인라인 표를 vertpos 0·700 으로 저장한다(한컴 PDF 2쪽, 0 으로 되돌아가지 않아 1쪽에 겹쳐 그리던 것)
-            const obrk = !brk && !pbrk && !multiCol && paraFirst && v > prevV && v < prevEnd - 100 && prevEnd + num(s, "vertsize") > BODY_H && v < BODY_H / 2
+            // 인라인 표를 vertpos 0·700 으로 저장한다(한컴 PDF 2쪽, 0 으로 되돌아가지 않아 1쪽에 겹쳐 그리던 것).
+            // 본문 아래쪽이어도 새 쪽 맨 위에 놓인 제 위아래 개체에 밀린 자리면 같다(rhwp issue8481 mode4 최종보고서 한컴 2024 PDF 165쪽: 0 에서 64090 을
+            // 차지하는 표 줄 다음 문단의 첫 줄 62346 = 오프셋 2660 + 표 59120 + 바깥 여백 566. 앞 쪽 줄로 읽어 표가 오프셋 없이 165쪽 맨 위에 있었다)
+            const obrk = !brk && !pbrk && !multiCol && paraFirst && v > prevV && v < prevEnd - 100 &&
+              (v < BODY_H / 2 ? prevEnd + num(s, "vertsize") > BODY_H : prevEnd + v > BODY_H && pushedFromTop())
             // 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단 바로 뒤의 단 나누기 문단은 그 쪽에 선다 — 한컴은 둘 다 새 쪽 0 에 저장하지만
             // 인쇄는 빈 쪽 없이 한 쪽(같은 판 한컴 PDF: 1단 구역 단 나누기 문제 문단이 넘어간 빈 문단과 같은 쪽 맨 위, 47 → 46쪽).
             // 쪽 나누기 문단이면 한컴도 빈 문단 쪽을 찍는다(같은 판 한컴 PDF: 넘어간 빈 문단 쪽 다음에 쪽 나누기 그림 문단이 새 쪽, 66쪽)

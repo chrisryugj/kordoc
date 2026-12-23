@@ -38,6 +38,15 @@ async function draw(body: string): Promise<{ pages: number; at: (s: string) => A
 }
 
 describe("render: 같은 문단이나 앞 문단의 표와 겹쳐 그리던 떠 있는 표", () => {
+  it("앞 줄 안쪽에 저장된 첫 줄이 새 쪽 맨 위의 제 표에 밀린 자리면 새 쪽이다: 표는 세로 오프셋을 지킨다", async () => {
+    // 앞 문단: 0 에서 35000 을 차지하는 글자처럼 놓은 표 줄. 뒤 문단 첫 줄 33226 = 오프셋 2660 + 표 30000 + 바깥 여백 566
+    const tall = segs([0, 0]).replace('vertsize="1000" textheight="1000" baseline="850"', 'vertsize="35000" textheight="35000" baseline="29750"')
+    const r = await draw(para(pagePr + tbl([row("앞표", 35000)], { inline: true }), tall) + para(tbl([row("뒤표", 30000)], { vo: 2660, om: 283 }) + t(""), segs([0, 33226])))
+    assert.equal(r.pages, 2)
+    assert.deepEqual(r.at("앞표").map(x => x[0]), [1])
+    assert.deepEqual(r.at("뒤표"), [[2, 2660 + 283 + 850]])
+  })
+
   it("어울림 표가 쪽을 넘으면 같은 문단의 위아래 배치 표는 그 표 아래에서 시작한다", async () => {
     // 문단 위 1600: 어울림 표 6행 48000 은 2쪽 10701 에서 끝난다. 위아래 표 30000 은 그 아래 남은 자리에 안 들어 3쪽 맨 위
     const r = await draw(para(pagePr + t("머리"), segs([0, 0])) + para(tbl([..."가나다라마바"].map(k => row(`어울${k}`, 8000)), { wrap: "SQUARE" }) + tbl([row("위아래", 30000)], { split: "NONE" }) + t(""), segs([0, 36000])))
