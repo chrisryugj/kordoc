@@ -67,6 +67,8 @@ export class WrapLexicon {
   private readonly spacedHeads = new Set<string>()
   /** 공백 글리프로 띄어 친 한 글자 짝("시 긴") — 균등배분 공백 정리가 원문이 친 공백을 지우지 않게 한다(isTypedPair) */
   private readonly typedPairs = new Set<string>()
+  /** 자간을 줄인 줄에서 잰 글자 겹침(글자 크기별) — 겹침 표본이 모자란 짧은 칸 줄이 빌려 쓴다(tracking) */
+  private readonly trackings: { fontSize: number; shift: number }[] = []
   /** 줄 안 조문 인용 이음 — 앞 단위(조·항·호)별 붙여 쓴 "제3조제1항"·띄운 "제3조 제1항" 수. 문서마다, 단위마다 표기가 갈린다
    *  ("제17조제2항 제8호" — 조·항은 붙이고 항·호는 띄움, 퇴직공직자 취업심사 보도자료) */
   private readonly cites = new Map<string, { joined: number; spaced: number }>()
@@ -100,6 +102,17 @@ export class WrapLexicon {
     const val = ps.length >= 4 ? (ps.sort((a, b) => a - b), ps[ps.length >> 1]) : undefined
     ;(this.pitchCache ??= new Map()).set(fontSize, val)
     return val
+  }
+
+  /** 줄에서 잰 자간 겹침을 더한다 (text-line lineTracking) */
+  addTracking(fontSize: number, shift: number): void {
+    if (this.tracking(fontSize, shift) === null) this.trackings.push({ fontSize, shift })
+  }
+
+  /** 같은 글자 크기(0.5pt 안)에서 shift 와 글자 크기 5% 안으로 맞는 문서의 자간 겹침 — 없으면 null (text-line borrowedTracking) */
+  tracking(fontSize: number, shift: number): number | null {
+    for (const t of this.trackings) if (Math.abs(t.fontSize - fontSize) <= 0.5 && Math.abs(t.shift - shift) <= 0.05 * fontSize) return t.shift
+    return null
   }
 
   /** 공백 글리프로 띄어 친 한 글자 짝을 더한다 (text-line typedSpacePairs) */

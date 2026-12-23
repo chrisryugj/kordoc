@@ -733,6 +733,15 @@ export function tightSyntheticClose(a: Tracked, b: Tracked & { syntheticSpace?: 
  * 더해 공백 문턱과 견준다. 정수 좌표로는 9pt 글에서 오차(±1)가 공백 여유보다 커 "1 만원" 같은 거짓 공백이 났다. 공백을 더하기만 한다
  */
 export function trackingShift(lines: Tracked[][]): number | null {
+  const { ds, fs } = overlapSamples(lines)
+  if (ds.length < 3) return null
+  ds.sort((x, y) => x - y)
+  const med = ds[ds.length >> 1]
+  return ds.filter(d => Math.abs(d - med) <= 0.05 * fs).length >= 3 ? med : null
+}
+
+/** 같은 글자 크기 한글 이웃의 겹침 표본(반올림 전 좌표) — 글자 크기의 5~45% 겹친 것만 */
+function overlapSamples(lines: Tracked[][]): { ds: number[]; fs: number } {
   const ds: number[] = []
   let fs = 0
   for (const sorted of lines) for (let k = 1; k < sorted.length; k++) {
@@ -741,10 +750,24 @@ export function trackingShift(lines: Tracked[][]): number | null {
     const d = b.fx! - (a.fx! + a.fw!)
     if (d < -0.05 * a.fontSize && d > -0.45 * a.fontSize) { ds.push(d); fs = a.fontSize }
   }
-  if (ds.length < 3) return null
-  ds.sort((x, y) => x - y)
-  const med = ds[ds.length >> 1]
-  return ds.filter(d => Math.abs(d - med) <= 0.05 * fs).length >= 3 ? med : null
+  return { ds, fs }
+}
+
+/** 줄 하나에서 잰 자간 겹침과 그 글자 크기 — 문서 증거(WrapLexicon.addTracking)로 모아 표본이 모자란 짧은 칸 줄이 빌려 쓴다 */
+export function lineTracking(sorted: Tracked[]): { fontSize: number; shift: number } | null {
+  const shift = trackingShift([sorted])
+  return shift === null ? null : { fontSize: overlapSamples([sorted]).fs, shift }
+}
+
+/**
+ * 겹침 표본이 한둘뿐인 줄의 자간 겹침을 문서의 다른 줄에서 빌린다 — 짧은 칸 "65세 이상" 은 한글 이웃이 "이"·"상" 하나라 제 줄로는
+ * 기준을 못 세워 "세"·"이" 사이 공백이 사라졌다("65세이상", 노인일자리 보도자료 표). 제 표본이 서로 고르고(글자 크기 5% 안), 같은 글자
+ * 크기에서 그 값과 5% 안으로 맞는 겹침이 문서에 있을 때만(lookup) — 자간을 안 줄인 줄은 표본이 없어 빌리지 않는다
+ */
+export function borrowedTracking(sorted: Tracked[], lookup: (fontSize: number, shift: number) => number | null): number | null {
+  const { ds, fs } = overlapSamples([sorted])
+  if (ds.length < 1 || ds.length > 2 || Math.abs(ds[0] - ds[ds.length - 1]) > 0.05 * fs) return null
+  return lookup(fs, (ds[0] + ds[ds.length - 1]) / 2)
 }
 
 /** 줄 아이템마다 자간 보정으로 공백을 더할 자리 — 겹침 기준(med)은 줄(본문) 또는 칸 전체(칸 글)에서 잰다 */

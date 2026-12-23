@@ -9,7 +9,7 @@
  */
 
 import type { ExtractedCell, TextItem } from "./line-types.js"
-import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, exactGap, tightSyntheticClose, joinTrackedDigits } from "./text-line.js"
+import { sortLineByX, isCjkLatinAutospace, collapseEvenSpacing, isAttachedScripts, isFragmentLine, trackedSpaces, trackingShift, borrowedTracking, exactGap, tightSyntheticClose, joinTrackedDigits } from "./text-line.js"
 import { tagScripts } from "./script-items.js"
 
 /** 시도·전국 이름표 — 두 음절 배분 칸을 문서 어휘 증거 없이도 붙이는 닫힌 목록. "전 체"·"구 분" 같은 표 머리글은 원고에서 띄어 쓰기도
@@ -314,7 +314,9 @@ export function cellTextToString(items: TextItem[], wrap?: { box: { x1: number; 
 
     // 균등배분 구간 감지 (좌표 기반)
     const evenSpaced = detectEvenSpacedItems(s, true)
-    const tracked = trackedSpaces(s)
+    // 제 줄에 겹침 표본이 모자라면 문서의 같은 글자 크기 줄에서 잰 겹침을 빌린다(짧은 칸 "65세 이상")
+    const lex = wrap?.lex
+    const tracked = trackedSpaces(s, trackingShift([s]) ?? (lex ? borrowedTracking(s, (fs, d) => lex.tracking(fs, d)) : null))
     const hangulLine = s.some(it => /[가-힣]/.test(it.text))
 
     let result = s[0].text
