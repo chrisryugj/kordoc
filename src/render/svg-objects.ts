@@ -338,6 +338,12 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
     emit(ctx, close)
     return
   }
+  // 쪽 아래나 위로 완전히 나간 그림은 싣지 않는다: 보이지 않고 한컴 PDF 에도 없다(korea-kr 156782412 꼬리말 글상자에서 넘친 둘째 표의 그림 셋이
+  // 용지 바닥 841.88pt 아래 842.2 ~ 845pt 에 놓이는데 PDF 에는 첫 표의 그림만 있다). 돌리거나 묶음 행렬이 걸린 그림은 그린 자리가 달라 그대로 둔다
+  if (!transform && !ctx.regionRotations.length && (y >= ctx.pageH || y + h <= 0)) {
+    emit(ctx, close)
+    return
+  }
   ctx.stats.images++
   const on = pageNo(ctx), placed = (loaded.placed ??= new Map())
   placed.set(on, (placed.get(on) ?? 0) + 1)
