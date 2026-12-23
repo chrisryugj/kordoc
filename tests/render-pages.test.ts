@@ -456,21 +456,26 @@ describe("render: 캐시가 섞인 문서", () => {
 })
 
 describe("render: 문서 끝 빈 쪽", () => {
-  it("문서 끝 쪽 나누기 빈 문단의 쪽은 앞 쪽 내용이 본문 40% 아래까지 내려왔으면 찍지 않고, 그 위에서 끝났으면 찍는다", async () => {
-    const pages = async (lastV: number) => {
+  it("문서 끝 쪽 나누기 빈 문단의 쪽은 앞 쪽이 표로 끝나고 본문 40% 아래까지 내려왔으면 찍지 않고, 그 위에서 끝났거나 글 문단으로 끝났으면 찍는다", async () => {
+    const pages = async (lastV: number, table = false) => {
       const zip = await JSZip.loadAsync(await markdownToHwpx("본문\n\n끝"))
       const secName = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
       let sec = await zip.file(secName)!.async("string")
       let k = 0
+      // table: 끝 내용 문단이 글 없이 글자처럼 놓은 표 하나(법령 서식)
+      if (table) sec = sec.replace("<hp:t>끝</hp:t>", `<hp:tbl rowCnt="1" colCnt="1"><hp:sz width="20000" height="1000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="800" textheight="800" baseline="680" spacing="0" horzpos="0" horzsize="19000" flags="393216"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="20000" height="1000"/></hp:tc></hp:tr></hp:tbl>`)
       sec = sec.replace(/<\/hp:p>/g, () => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${k++ === 0 ? 0 : lastV}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p>`)
       sec = sec.replace("</hs:sec>", `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="1"><hp:run charPrIDRef="0"/><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/></hp:linesegarray></hp:p></hs:sec>`)
       zip.file(secName, sec)
       return (await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))).pageSvgs.size
     }
     // 본문 65762: 서식 표가 쪽을 채운 법령 서식 다섯 — 한컴 PDF 에 그 쪽 없음
-    assert.equal(await pages(60000), 1)
+    assert.equal(await pages(60000, true), 1)
     // 쪽 나누기 제목 문단(15000~22508) 뒤 쪽 나누기 빈 문단 — 한컴 PDF 빈 쪽(미주 문서는 그 쪽에 미주)
     assert.equal(await pages(1600), 2)
+    assert.equal(await pages(1600, true), 2)
+    // 글 문단으로 끝난 쪽은 얼마나 찼든 찍는다(한컴 2024 PDF: rhwp 80250_regulatory_analysis 본문 66%, docs1198 fund-forms 93% 에서 끝난 글 뒤 빈 끝 쪽)
+    assert.equal(await pages(60000), 2)
   })
 })
 

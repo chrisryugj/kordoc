@@ -119,7 +119,8 @@ describe("render: 다음 쪽으로 넘어간 표", () => {
 
 describe("render: 컨트롤만 든 문서 끝 문단", () => {
   it("쪽 감추기 같은 컨트롤이 든 빈 문단의 쪽은 찍고, 단 설정뿐인 빈 문단의 쪽은 찍지 않는다", async () => {
-    const pages = async (inner: string) => (await render(para(60000, "<hp:t>끝</hp:t>") + para(0, inner, 0, `pageBreak="1"`))).pageSvgs.size
+    // 앞 쪽은 표로 끝난다(hwpspec 판권 표 쪽). 글 문단으로 끝난 쪽 뒤 쪽 나누기 빈 문단의 쪽은 컨트롤이 없어도 찍는다(render-trail-pages)
+    const pages = async (inner: string) => (await render(para(60000, table("끝", 1, 2000)) + para(0, inner, 0, `pageBreak="1"`))).pageSvgs.size
     assert.equal(await pages(`<hp:ctrl><hp:pageHiding hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/></hp:ctrl>`), 2)
     assert.equal(await pages(`<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`), 1)
     assert.equal(await pages(""), 1)

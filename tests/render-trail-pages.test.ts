@@ -29,9 +29,13 @@ describe("render: 문서 끝 쪽 나누기 빈 문단", () => {
     // rhwp issue8688 심결 보고서·issue8480 한컴 PDF: 끝 쪽 목차(본문 80%) 아래 빈 문단, 그 뒤 쪽 나누기 빈 문단 → 쪽 번호만 든 빈 끝 쪽
     const withBlank = await renderHwpxPages(await docWith(para(60000, "끝") + para(61600) + para(0, "", `pageBreak="1"`)))
     assert.equal(withBlank.pageSvgs.size, 2)
-    // 빈 문단 없이 내용 바로 뒤 쪽 나누기 빈 문단은 종전대로(앞 쪽이 40% 를 넘게 찼으면 찍지 않는다: 법령 서식)
-    const direct = await renderHwpxPages(await docWith(para(60000, "끝") + para(0, "", `pageBreak="1"`)))
+    // 빈 문단 없이 표 바로 뒤 쪽 나누기 빈 문단은 종전대로(앞 쪽이 40% 를 넘게 찼으면 찍지 않는다: 법령 서식)
+    const tbl = `<hp:tbl rowCnt="1" colCnt="1"><hp:sz width="20000" height="1000"/><hp:pos treatAsChar="1"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸</hp:t></hp:run>${seg(0, 800)}</hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="20000" height="1000"/></hp:tc></hp:tr></hp:tbl>`
+    const direct = await renderHwpxPages(await docWith(para(60000, "", "", tbl) + para(0, "", `pageBreak="1"`)))
     assert.equal(direct.pageSvgs.size, 1)
+    // 글 문단 바로 뒤 쪽 나누기 빈 문단은 빈 문단이 사이에 없어도 찍는다(rhwp 80250_regulatory_analysis·docs1198 fund-forms 한컴 2024 PDF)
+    const text = await renderHwpxPages(await docWith(para(60000, "끝") + para(0, "", `pageBreak="1"`)))
+    assert.equal(text.pageSvgs.size, 2)
   })
 })
 

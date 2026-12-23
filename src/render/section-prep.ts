@@ -166,12 +166,14 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
   let lastContent = -1
   /** 내용 있는 마지막 최상위 문단 바로 뒤 문단(끝 빈 문단 줄의 첫 문단) */
   let blankHead: Element | undefined
+  /** 내용 있는 마지막 최상위 문단 */
+  let lastPara: Element | undefined
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     const pg = paraSegPages.get(p)
     if (!pg?.length) continue
     const pm = buildPara(p)
-    if (hasControl(p) || pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined }
+    if (hasControl(p) || pm.objs.length || pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText)) { lastContent = maxOf(pg, lastContent); blankHead = undefined; lastPara = p }
     else blankHead ??= p
   }
   const contentOnly = lastContent
@@ -204,7 +206,11 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
         bottom = Math.max(bottom, sg.vertpos + h)
       })
     }
-    keepTrail = bottom <= BODY_H * 0.4
+    // 앞 쪽이 개체 없는 글 문단으로 끝났으면 얼마나 찼든 그 쪽을 찍는다. 찍지 않는 것은 서식 표로 끝난 쪽뿐이다(한컴 2024 PDF: rhwp 80250_regulatory_analysis
+    // 본문 66% 에서 끝난 글 뒤 쪽 나누기 빈 문단이 쪽 번호만 든 17쪽, docs1198 fund-forms 93% 에서 끝난 「귀하」 줄 뒤 빈 6쪽. 40% 판정으로 그 쪽을 떼어
+    // 16·5쪽이었다. 한컴 PDF 짝에서 끝 쪽 나누기 빈 문단이 새 쪽에 놓인 문서 11개: 글로 끝난 넷은 모두 찍고, 표로 끝난 법령 서식 다섯(47 ~ 146%)은 안 찍는다)
+    const lastPm = lastPara && paraSegPages.get(lastPara)!.includes(lastContent) ? buildPara(lastPara) : undefined
+    keepTrail = bottom <= BODY_H * 0.4 || (!!lastPm && !lastPm.objs.length && lastPm.chars.some(c => c.ch.trim() !== ""))
   }
   // 내용 문단이 하나도 없는 구역(contentOnly −1)은 표도 없다: tableEndPage 0 은 첫 쪽일 뿐이니 빈 문단이 채운 쪽도 같은 판정을 받는다
   // (rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단 91개뿐인 구역이 줄 간격 160% 3쪽·200% 3쪽·300% 5쪽. 첫 쪽만 남겨 1쪽이었다)

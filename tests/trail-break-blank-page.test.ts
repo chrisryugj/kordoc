@@ -2,7 +2,7 @@
  * 조판 캐시 쪽: 마지막 구역 끝의 쪽 나누기 빈 문단만 든 쪽은 앞 쪽 내용이 본문 위 40% 밖까지 찼으면 세지 않는다(렌더 trimTrailingBlankPages 와 같다).
  *
  * licbyl 후천성면역결핍증검사확인서 HWP·HWPX(한컴 PDF 1쪽): 서식 표 뒤 쪽 나누기 빈 문단 하나가 캐시로 둘째 쪽 맨 위라 parse 가 2쪽이었다.
- * 렌더는 1쪽. 앞 쪽 내용이 위 40% 안에서 끝나면 그 쪽을 찍는다(렌더와 같은 판정, 아래 합성 시험).
+ * 렌더는 1쪽. 앞 쪽 내용이 위 40% 안에서 끝나거나 개체 없는 글 문단으로 끝나면 그 쪽을 찍는다(렌더와 같은 판정, 아래 합성 시험).
  *
  * 코퍼스(bench/corpus, gitignore) 문서가 없으면 건너뛴다.
  */
@@ -40,6 +40,12 @@ describe("끝 쪽 나누기 빈 문단 쪽", () => {
   })
   it("앞 쪽 내용이 위 40% 를 넘으면 빈 쪽을 세지 않는다", () => {
     assert.equal(trailBreakPages([para(0, 4500), blank(1)], 2, 10000, -1), 1)
+  })
+  it("글 문단으로 끝난 쪽은 40% 를 넘어도 빈 쪽을 센다(개체가 든 글 문단은 종전대로)", () => {
+    // rhwp 80250_regulatory_analysis(66%)·docs1198 fund-forms(93%) 한컴 2024 PDF: 글 뒤 쪽 나누기 빈 문단의 쪽을 찍는다
+    assert.equal(trailBreakPages([para(0, 9000, { text: true }), blank(1)], 2, 10000, -1), 0)
+    const withTable = para(0, 9000, { text: true, objs: [{ inline: true, rel: "PARA", align: "TOP", offset: 0, height: 1000 }] })
+    assert.equal(trailBreakPages([withTable, blank(1)], 2, 10000, -1), 1)
   })
   it("떠 있는 개체 바닥도 본다(문단 기준은 줄 자리 + 세로 오프셋 + 높이)", () => {
     const p = para(0, 1000, { objs: [{ inline: false, rel: "PARA", align: "TOP", offset: 2000, height: 3000 }] })

@@ -362,8 +362,8 @@ describe("reflowPages: 코퍼스 한컴 PDF 쪽 수", () => {
     ["rhwp/issue6776/36367506-water-facility-approval.hwpx", 3],
     ["rhwp/pr4093/outline_navigation_panel_demo.hwpx", 3],
     ["rhwp/80168_regulatory_analysis.hwp", 157],
-    // 한컴 PDF 는 17쪽이지만 마지막 쪽은 쪽 번호만 찍힌 빈 쪽(문서 끝 빈 문단이 넘친 쪽)이다. 렌더러는 문서 끝 빈 쪽을 버린다. 글이 든 블록 쪽은 모두 PDF 와 같다
-    ["rhwp/80250_regulatory_analysis.hwp", 16],
+    // 한컴 2024 PDF 17쪽: 마지막 쪽은 쪽 번호만 찍힌 빈 쪽(글 문단 뒤 쪽 나누기 빈 문단의 쪽). 그 쪽을 떼어 16쪽이었다
+    ["rhwp/80250_regulatory_analysis.hwp", 17],
   ]
   for (const [name, pages] of cases) {
     const path = fileURLToPath(new URL(`../bench/corpus/${name}`, import.meta.url))

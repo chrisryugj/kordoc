@@ -2,6 +2,7 @@
  * 마지막 구역 끝의 쪽 나누기 빈 문단만 든 쪽(렌더 render/section-prep.ts trimTrailingBlankPages 의 쪽 나누기 갈래와 같은 판정).
  * 구역 끝 빈 문단(글·개체 없음)이 쪽 나누기로 새 쪽에 놓였을 때, 앞 쪽 내용이 본문 위 40% 밖까지 찼으면 그 쪽을 찍지 않는다
  * (한컴 PDF: 서식 표가 47% 이상 채운 법령 서식 여섯은 그 쪽 없이 끝나고, 쪽 나누기 제목 문단이 32% 에서 끝난 문서는 빈 쪽을 찍는다).
+ * 끝 쪽이 개체 없는 글 문단으로 끝났으면 얼마나 찼든 찍는다(한컴 2024 PDF: 본문 66%·93% 에서 끝난 글 뒤 쪽 나누기 빈 문단이 빈 끝 쪽).
  * 앞 쪽에서 이어진 표가 그 쪽 글보다 늦게 끝나면 렌더처럼 40% 판정 없이 찍지 않는다.
  * 조판 캐시는 그 빈 문단을 새 쪽 맨 위에 두므로 parse 쪽 수가 렌더·한컴 PDF 보다 한 쪽 많았다(licbyl 후천성면역결핍증검사확인서 2 → 1쪽)
  */
@@ -17,8 +18,8 @@ import type { SectionPageDetect } from "./hwpx/page-boundary.js"
 import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS } from "./hwpx/page-dom.js"
 
 export interface TrailObj { inline: boolean; rel: "PAPER" | "PAGE" | "PARA"; align: "TOP" | "CENTER" | "BOTTOM"; offset: number; height: number }
-/** 최상위 문단: 빈 문단(글·개체 없음)인가, 쪽 나누기, 시작 쪽, 줄(자리 v·글 높이 h), 든 개체 */
-export interface TrailPara { blank: boolean; pageBreak: boolean; page: number; segs: Array<{ v: number; h: number }>; objs: TrailObj[] }
+/** 최상위 문단: 빈 문단(글·개체 없음)인가, 쪽 나누기, 시작 쪽, 줄(자리 v·글 높이 h), 든 개체, 문단 글(공백 아닌 글자)이 있는가 */
+export interface TrailPara { blank: boolean; pageBreak: boolean; page: number; segs: Array<{ v: number; h: number }>; objs: TrailObj[]; text?: boolean }
 
 /** 세지 않을 끝 쪽 수(0 이면 그대로). pages: 구역 쪽 수, body: 본문 높이, tableMax: 표 행·칸·개체가 놓인 가장 뒤 쪽(없으면 -1) */
 export function trailBreakPages(paras: TrailPara[], pages: number, body: number, tableMax: number): number {
@@ -41,6 +42,8 @@ export function trailBreakPages(paras: TrailPara[], pages: number, body: number,
   }
   // 끝 쪽에 글 줄이 없고 앞 표가 그 쪽까지 이어졌다: 렌더는 표 끝 쪽까지만 둔다
   if (!onEnd.length) return tableMax === end ? pages - tp : 0
+  // 끝 쪽이 개체 없는 글 문단으로 끝났으면 얼마나 찼든 빈 쪽을 찍는다(렌더와 같다. 한컴 2024 PDF: 본문 66%·93% 에서 끝난 글 뒤 쪽 나누기 빈 문단의 쪽)
+  if (onEnd[0].p === paras[k - 1] && paras[k - 1].text && !paras[k - 1].objs.length) return 0
   let bottom = 0
   for (const { p, segs } of onEnd) for (const sg of segs) {
     let h = sg.h
@@ -93,7 +96,7 @@ function trailOfHwpx(root: Element, d: SectionPageDetect): number {
       if (n === "ctrl") return childElements(c).every(x => localName(x) === "colPr")
       return n === "t" && childElements(c).length === 0 && (c.textContent ?? "").trim() === ""
     })
-    return { blank, pageBreak: p.getAttribute("pageBreak") === "1", page: d.paraPage.get(p) ?? 0, objs,
+    return { blank, pageBreak: p.getAttribute("pageBreak") === "1", page: d.paraPage.get(p) ?? 0, objs, text: kids.some(c => localName(c) === "t" && (c.textContent ?? "").trim() !== ""),
       segs: linesegsOf(p).map(s => ({ v: numAttr(s, "vertpos") | 0, h: numAttr(s, "textheight") })) }
   })
   return trailBreakPages(paras, d.pages, body, maxPage([d.rowPages, d.rowEnds, d.ctrlPages, ...d.splitChartPages.values()], d.cellPages))
@@ -129,7 +132,7 @@ export function hwp5TrailBreak(records: HwpRecord[], d: Hwp5SectionPageDetect): 
     for (let k = i + 1; k < j; k++) {
       const r = records[k]
       if (r.level !== 1) continue
-      if (r.tagId === TAG_PARA_TEXT && recordText(r.data).trim() !== "") p.blank = false
+      if (r.tagId === TAG_PARA_TEXT && recordText(r.data).trim() !== "") { p.blank = false; p.text = true }
       else if (r.tagId === TAG_PARA_LINE_SEG) for (let o = 0; o + 36 <= r.data.length; o += 36) p.segs.push({ v: r.data.readInt32LE(o + 4), h: r.data.readInt32LE(o + 12) })
       else if (r.tagId === TAG_LIST_HEADER) p.blank = false
       else if (r.tagId === TAG_CTRL_HEADER && r.data.length >= 4) {
