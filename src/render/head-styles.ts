@@ -142,6 +142,9 @@ export interface HeadLook {
 export interface NumberHead extends HeadLook { text: string; format: string; start: number }
 export type NumberHeads = Map<number, NumberHead>
 
+/** 정의 없는 글머리표(heading BULLET idRef="0")의 모양: 한컴이 새 글머리표에 적는 값과 같다(● 는 예약 폭 1em, 간격은 글자 크기의 50%, 둘째 줄부터도 들인다) */
+const DEFAULT_BULLET: BulletHead = { ch: "\u25cf", offset: 50, offsetPct: true, autoIndent: true, widthAdjust: 0, useInstWidth: false }
+
 function headLook(h: Element | null): HeadLook {
   const cpr = h?.getAttribute("charPrIDRef"), align = h?.getAttribute("align")
   return {
@@ -714,7 +717,9 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     else if (g && n.id !== undefined && heads?.has(n.level)) g.number = { id: n.id, level: n.level, heads }
   }
   for (const [id, b] of paraBullet) {
-    const g = styles.paraGeom.get(id), bu = bullets.get(b)
+    // 글머리표 문단인데 정의 번호가 0(정의 없음)이면 한컴은 기본 글머리표 ● 를 그 뒤 반 글자 간격과 함께 찍고 둘째 줄부터도 들인다
+    // (rhwp issue8842 hpv_cohort 한컴 2020 PDF 7쪽: 11pt 문단의 ● 폭 11.03pt, 글은 16.4pt 들어가 시작하고 이어진 줄도 같다)
+    const g = styles.paraGeom.get(id), bu = bullets.get(b) ?? (b === "0" ? DEFAULT_BULLET : undefined)
     if (g && (bu?.ch || bu?.image)) g.bullet = bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
