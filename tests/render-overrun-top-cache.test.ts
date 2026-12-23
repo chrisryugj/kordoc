@@ -115,18 +115,47 @@ describe("render: 본문 높이가 0 이하인 쪽", () => {
 })
 
 describe("render: 본문 아래 끝 너머에 저장된 끝 빈 문단", () => {
-  it("글 없는 빈 줄은 다음 쪽으로 넘기지 않는다", async () => {
-    // 코리아 보도자료 156782384 한컴 PDF 4쪽: 본문 72850 아래 72986 에 저장된 끝 빈 문단으로 쪽이 늘지 않는다
+  it("첫 빈 줄 감추기를 켠 구역의 글 없는 빈 줄은 다음 쪽으로 넘기지 않는다", async () => {
+    // 코리아 보도자료 156782384 한컴 PDF 4쪽: 본문 72850 아래 72986 에 저장된 끝 빈 문단으로 쪽이 늘지 않는다(그 구역은 hideFirstEmptyLine 1)
     const zip = await JSZip.loadAsync(await markdownToHwpx("앞 문단\n\n끝"))
     const name = Object.keys(zip.files).find(n => /section0\.xml$/.test(n))!
     let sec = await zip.file(name)!.async("string")
     let i = 0
-    sec = sec.replace("<hp:t>끝</hp:t>", "").replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+    sec = sec.replace('hideFirstEmptyLine="0"', 'hideFirstEmptyLine="1"').replace("<hp:t>끝</hp:t>", "").replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
       i++ === 0 ? `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="65000" textheight="65000" baseline="55250" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`
         : `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="66000" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="40000" flags="393216"/></hp:linesegarray></hp:p>`)
     zip.file(name, sec)
     const r = await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))
     // 앞 줄이 본문 바닥 가까이(65000)까지 차 끝 빈 문단이 그 쪽에 안 드는 꼴 — 넘기면 빈 둘째 쪽이 남았다
     assert.equal(r.pageSvgs.size, 1)
+  })
+
+  /** 빈 문단 n 개를 pitch 씩 쌓아 저장한(쪽마다 0 으로 되돌아가지 않는) 구역 */
+  const blankStack = async (n: number, pitch: number, hide: boolean): Promise<number> => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(Array.from({ length: n }, (_, k) => `문단 ${k + 1}`).join("\n\n")))
+    const name = Object.keys(zip.files).find(f => /section0\.xml$/.test(f))!
+    let sec = await zip.file(name)!.async("string")
+    let i = 0
+    sec = sec.replace('hideFirstEmptyLine="0"', `hideFirstEmptyLine="${hide ? 1 : 0}"`).replace(/<hp:t>[^<]*<\/hp:t>/g, "<hp:t></hp:t>")
+      .replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, "").replace(/<\/hp:run><\/hp:p>/g, () =>
+        `</hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${pitch * i++}" vertsize="1000" textheight="1000" baseline="850" spacing="${pitch - 1000}" horzpos="0" horzsize="49604" flags="393216"/></hp:linesegarray></hp:p>`)
+    zip.file(name, sec)
+    return (await renderHwpxPages(new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })))).pageSvgs.size
+  }
+
+  it("첫 빈 줄 감추기를 끈 구역은 빈 줄도 다음 쪽으로 넘기고 그 쪽을 찍는다", async () => {
+    // rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단만 쌓아 저장한 구역(본문 65762): 줄 간격 100% 91개 2쪽·200% 34개 2쪽·300% 23개 2쪽. 모두 1쪽이었다
+    // 여기서는 2000 씩 40개: 34번째(66000)부터 2쪽
+    assert.equal(await blankStack(40, 2000, false), 2)
+    // 본문 안에 다 드는 빈 문단은 한 쪽
+    assert.equal(await blankStack(30, 2000, false), 1)
+    // 감추기를 켠 구역은 종전대로 넘기지 않는다
+    assert.equal(await blankStack(40, 2000, true), 1)
+  })
+
+  it("빈 문단뿐인 구역을 다시 짜 여러 쪽이 되면 그 쪽들을 찍는다", async () => {
+    // rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단 91개를 3000 씩 쌓은 구역(끝 줄 270000, 본문 두 배를 넘어 다시 짠다)이 5쪽. 내용 문단이 없다고
+    // 첫 쪽만 남겨 1쪽이었다. 여기서는 91개를 다시 짠 쪽 수(줄 간격은 생성기 바탕글)라 한 쪽에 다 들지 않는 것만 본다
+    assert.ok(await blankStack(91, 3000, false) >= 2)
   })
 })

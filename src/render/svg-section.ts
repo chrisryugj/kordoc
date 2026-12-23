@@ -206,6 +206,8 @@ export function renderSectionToPages(
       for (const q of topPs) { const l = findChildByLocalName(q, "linesegarray"); for (const sg of l ? elements(l) : []) if (ln(sg) === "lineseg") { if (last) nextRaw.set(last, num(sg, "vertpos")); last = sg } }
     }
     let spillBase = 0, prevRaw = Number.NEGATIVE_INFINITY
+    /** 첫 빈 줄 감추기(secPr visibility hideFirstEmptyLine): 새 쪽 맨 위에 올 빈 문단을 앞 쪽 바닥 아래에 남긴다 */
+    const hideFirstEmpty = findFirst(root, "visibility")?.getAttribute("hideFirstEmptyLine") === "1"
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const lsa = findChildByLocalName(p, "linesegarray")
@@ -224,6 +226,9 @@ export function renderSectionToPages(
       let paraText: boolean | undefined, paraFloat: boolean | undefined
       const hasText = (): boolean => (paraText ??= buildPara(p).chars.some(c => c.ch.trim() !== ""))
       const hasFloat = (): boolean => (paraFloat ??= buildPara(p).objs.some(o => !o.inline))
+      /** 글·개체·컨트롤 글이 없는 빈 문단인가 */
+      let paraBlank: boolean | undefined
+      const isBlank = (): boolean => (paraBlank ??= (() => { const pm = buildPara(p); return !pm.objs.length && !pm.chars.some(c => c.ch.trim() !== "" || !!c.ctrlText) })())
       const pagesOf: number[] = []
       /** 지역 좌표 다단에서 줄마다 단(쪽 × 단 수 + 단) */
       const colsOf: number[] = []
@@ -350,7 +355,10 @@ export function renderSectionToPages(
             // 저장 줄 그대로 쓰는 글 문단만 — 떠 있는 개체를 품은 문단 줄은 개체에 밀려 개체 바닥 아래(본문 밖)에 저장된다(쪽을 넘는 표의 앵커 줄)
             // 글 없는 빈 줄은 넘기지 않는다 — 한컴은 본문 아래로 넘친 끝 빈 문단으로 쪽을 늘리지 않는다(코리아 보도자료 156782384 한컴 PDF 4쪽:
             // 본문 72850 아래 72986 에 저장된 끝 빈 문단)
-            const plainSaved = savedTop.has(p) && !hasFloat() && hasText()
+            // 첫 빈 줄 감추기를 끈 구역은 빈 줄도 글 줄처럼 넘긴다: 감추지 않는 빈 문단은 본문 아래에 남지 못한다(rhwp issue7486 pr7487 한컴 2020 PDF:
+            // 빈 문단 91개를 1000·1300 씩, 61개를 1600 씩, 34개를 2000 씩, 23개를 3000 씩 쌓아 저장한 구역이 모두 2쪽. 넘기지 않아 1쪽이었다.
+            // 156782384 는 감추기를 켠 구역이다)
+            const plainSaved = savedTop.has(p) && !hasFloat() && (hasText() || (!hideFirstEmpty && isBlank()))
             const tailOver = nextV === undefined && v < BODY_H && v + num(s, "vertsize") > BODY_H && hasText()
             // 본문 높이가 0 이하인 쪽(여백이 용지보다 큰 합성 입력)은 줄마다 새 쪽이다(rhwp issue9807 same-page-shapes·paper-shapes 한컴 2024 PDF: 59528 × 9000
             // 용지에 위아래 여백 10504 — 49·12쪽, 쪽마다 한 줄. 한 쪽 캔버스를 늘려 1쪽이었다)

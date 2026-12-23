@@ -119,4 +119,18 @@ describe("R9 렌더 호출 스택 넘침", () => {
     assert.ok(b / a < 10, `5만 쪽 ${Math.round(a)}ms → 20만 쪽 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
     assert.ok(b < budget(60_000), `${Math.round(b)}ms`)
   })
+
+  it("글 없는 문단의 저장 줄이 많아도 줄 수에 비례한 시간", async () => {
+    // 빈 문단인지를 줄마다 다시 재면 줄 수의 제곱이다(공백뿐인 4천 줄 문단 10초). 문단마다 한 번만 잰다
+    const run = async (n: number) => {
+      const segs = Array.from({ length: n }, (_, i) => `<hp:lineseg textpos="${i}" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`).join("")
+      const buf = await hwpx(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${" ".repeat(n)}</hp:t></hp:run><hp:linesegarray>${segs}</hp:linesegarray></hp:p>`))
+      const t0 = performance.now()
+      await ok(buf)
+      return performance.now() - t0
+    }
+    const a = Math.max(await run(2_000), 50)
+    const b = await run(8_000)
+    assert.ok(b / a < 10, `2천 줄 ${Math.round(a)}ms → 8천 줄 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
+  })
 })

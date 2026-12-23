@@ -205,7 +205,9 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
     }
     keepTrail = bottom <= BODY_H * 0.4
   }
-  if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && tableEndPage <= contentOnly && trail[0].getAttribute("pageBreak") !== "1") {
+  // 내용 문단이 하나도 없는 구역(contentOnly −1)은 표도 없다: tableEndPage 0 은 첫 쪽일 뿐이니 빈 문단이 채운 쪽도 같은 판정을 받는다
+  // (rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단 91개뿐인 구역이 줄 간격 160% 3쪽·200% 3쪽·300% 5쪽. 첫 쪽만 남겨 1쪽이었다)
+  if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && (tableEndPage <= contentOnly || contentOnly < 0) && trail[0].getAttribute("pageBreak") !== "1") {
     let fits = true, lineEnd = 0, oversized = false
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
