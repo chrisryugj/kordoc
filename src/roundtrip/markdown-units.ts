@@ -670,8 +670,9 @@ export function literalMarks(html: string): RegExp {
   return new RegExp(own.map(re => re.source).join("|") || "(?!)", "g")
 }
 
-/** HTML 칸 inner 의 <br> 한 구간: 그림을 뺀 글과 그 구간의 그림 주소. markdown 은 그림을 제자리에 GFM 표기로 남긴 글. 중첩 표는 CELL_TABLE 한 줄 */
-export interface HtmlCellRow { text: string; images: string[]; markdown: string }
+/** HTML 칸 inner 의 <br> 한 구간: 그림을 뺀 글과 그 구간의 그림 주소·대체 글. parts 는 그림 자리에서 나눈 글(그림 수 + 1). markdown 은 그림을 제자리에
+ *  GFM 표기로 남긴 글. 중첩 표는 CELL_TABLE 한 줄 */
+export interface HtmlCellRow { text: string; images: string[]; alts: string[]; parts: string[]; markdown: string }
 const IMG_MARK = "\u0001"
 /** 칸 마크다운에서 중첩 표 하나를 대신하는 글자 */
 export const CELL_TABLE = "\u0002"
@@ -685,7 +686,7 @@ export const CELL_TABLE = "\u0002"
 export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: string[]; hadNonText: boolean; rows: HtmlCellRow[] } {
   let hadNonText = false
   let work = inner
-  const imgSrcs: string[] = []
+  const imgSrcs: string[] = [], imgAlts: string[] = []
   if (/<table[\s>]/i.test(work)) {
     hadNonText = true
     work = markNestedTables(work)
@@ -697,7 +698,8 @@ export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: 
     work = work.replace(/<img\s(?:"[^"]*"|'[^']*'|[^>"'])*?>/gi, (tag) => {
       const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
       const src = m?.[1] ?? m?.[2]
-      if (src) imgSrcs.push(unescapeHtml(src))
+      const alt = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
+      if (src) { imgSrcs.push(unescapeHtml(src)); imgAlts.push(unescapeHtml(alt?.[1] ?? alt?.[2] ?? "").trim()) }
       return src ? IMG_MARK : ""
     })
   }
@@ -710,9 +712,9 @@ export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: 
   if (literal) work = closeAtBreaks(work.replace(literal, "\\$&").replace(/&lt;(?=(?:\/?(?:u|sup|sub)|br\s*\/?)&gt;)/gi, "\\&lt;"))
   let taken = 0
   const rows = work.split(/<br\s*\/?>/gi).map((s): HtmlCellRow => {
-    if (s === CELL_TABLE) return { text: "", images: [], markdown: s }
-    const parts = unescapeHtml(s).split(IMG_MARK), images = imgSrcs.slice(taken, (taken += parts.length - 1))
-    return { text: parts.join("").trim(), images, markdown: parts.map((t, i) => (i ? `![image](${images[i - 1]})${t}` : t)).join("").trim() }
+    if (s === CELL_TABLE) return { text: "", images: [], alts: [], parts: [""], markdown: s }
+    const parts = unescapeHtml(s).split(IMG_MARK), from = taken, images = imgSrcs.slice(from, (taken += parts.length - 1))
+    return { text: parts.join("").trim(), images, alts: imgAlts.slice(from, taken), parts, markdown: parts.map((t, i) => (i ? `![image](${images[i - 1]})${t}` : t)).join("").trim() }
   }).filter(r => r.markdown)
   return { lines: rows.map(r => r.text).filter(Boolean), hadNonText, rows }
 }

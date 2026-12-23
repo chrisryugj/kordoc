@@ -35,10 +35,13 @@ describe("생성: 병합 칸의 글·그림·안쪽 표 차례", () => {
       const xml = await (await JSZip.loadAsync(await gen(merged(cell)))).file("Contents/section0.xml")!.async("string")
       return xml.slice(xml.indexOf("일정 표")).split("<hp:tc ")[1].split("<hp:p ").length - 1
     }
-    const web = '<img src="https://example.com/a.png" alt="그림">'
+    const web = (alt: string) => `<img src="https://example.com/a.png" alt="${alt}">`
     assert.equal(await cellOf(`앞 글<br>${IMG}<br>뒤 글`), 3)
-    assert.equal(await cellOf(`앞 글<br>${web}<br>뒤 글`), 2)
-    assert.equal(await cellOf(web), 1)
+    assert.equal(await cellOf(`앞 글<br>${web("")}<br>뒤 글`), 2)
+    assert.equal(await cellOf(web("")), 1)
+    // 대체 글이 있으면 그 글이 그림 자리의 문단이다
+    assert.equal(await cellOf(`앞 글<br>${web("배치도")}<br>뒤 글`), 3)
+    assert.equal(await cellOf(web("배치도")), 1)
   })
 
   it("만든 문서를 다시 읽어도 그 차례다", async () => {

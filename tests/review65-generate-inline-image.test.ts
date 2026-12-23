@@ -93,6 +93,15 @@ test("HTML 칸에서 그림으로 넣지 못한 참조는 대체 글로 남는�
   }
 })
 
+test("HTML 칸의 <img> 도 넣지 못하면 대체 글이 제자리에 남고, 넣은 그림은 대체 글을 남기지 않는다", async () => {
+  for (const [, options] of PRESETS) {
+    const r = await gen(`<table><tr><td colspan="2">앞 <img src="https://example.com/a.png" alt="외부 &amp; 로고"> 뒤</td></tr><tr><td><img alt='현장 사진' src='폴더/사진 9.png'></td><td>글 <img src="small.png" alt="작은 그림"></td></tr></table>`, options)
+    assert.match(r.text, /앞 외부 &amp; 로고 뒤/); assert.match(r.text, /현장 사진/)
+    assert.equal(r.pics.length, 1, r.text)
+    assert.doesNotMatch(r.text, /작은 그림/)
+  }
+})
+
 test("보고서 계열 문서 제목·과제 소제목·참고 상자에도 그림 원문이 찍히지 않는다", async () => {
   for (const preset of ["report", "plan", "ministry", "bangchim", "gwangjin"]) {
     const warnings: string[] = []

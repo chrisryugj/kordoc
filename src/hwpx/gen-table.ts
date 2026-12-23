@@ -715,7 +715,8 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       let text = row.text, pics = ""
       if (images) {
         const urls = [...row.images]
-        // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식)는 GFM 칸처럼 대체 글로 남긴다
+        // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식·외부 주소 <img>)는 GFM 칸처럼 대체 글로 남긴다
+        if (urls.length) text = row.parts.map((t, i) => (i && !images.take(urls[i - 1]) ? row.alts[i - 1] : "") + t).join("").trim()
         text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
           const url = imageRefUrl(dest)
           if (!images.take(url)) return alt
