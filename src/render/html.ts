@@ -2,8 +2,6 @@
  * 레이아웃 보존 HTML — 페이지별 standalone SVG 를 `.kordoc-page[data-page]` 로 감싼 자급자족 문서 (#75 Task 4).
  * 의미 HTML(IRBlock → <h1>/<p>/<table>) 이 아니다 — 원본 조판 재현이 목적. CDN·외부 자원 없음.
  * 인쇄 CSS(@page 크기 = 첫 페이지 크기, 페이지마다 break-after) 를 포함해 PDF 경로가 그대로 소비한다.
- * 글자 자리는 커닝 없는 조판 폭이라 브라우저의 커닝을 끈다(Chromium 151 은 폭을 맞춘 글에도 걸어 "EVP," 가 0.08em 밀렸다). 커닝을 켠 글자 모양의
- * 글(data-kern)은 한컴도 커닝을 걸어 찍으므로 그대로 둔다. SVG 의 font-kerning 속성은 Chromium 에서 듣지 않는다.
  */
 
 import type { RenderScene } from "./scene.js"
@@ -41,7 +39,6 @@ html, body { margin: 0; background: #e9e8e6; }
 .kordoc-document { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px 0; }
 .kordoc-page { position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .kordoc-page > svg { display: block; width: 100%; height: 100%; }
-.kordoc-page text:not([data-kern]) { font-kerning: none; }
 @page { size: ${pageSize}; margin: 0; }
 @media print {
   html, body { background: white; }

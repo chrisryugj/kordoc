@@ -6,8 +6,6 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { renderHwpxPages } from "../src/render/svg-render.js"
-import { renderSceneToHtml } from "../src/render/html.js"
-import type { RenderScene } from "../src/render/scene.js"
 import { hwpFaceToCssStack } from "../src/render/head-styles.js"
 import { fontAdvanceEm1000 } from "../src/hwpx/font-metrics.js"
 import { faceClassForRaster, faceClassForReflow } from "../src/hwpx/text-metrics.js"
@@ -79,10 +77,10 @@ describe("render: 언어 칸마다 다른 글꼴·장평", () => {
     const svg = await page(run("가") + run("나", 1), [{ height: 1600 }, { height: 1600, offset: -7 }])
     near(find(svg, "가").y - find(svg, "나").y, 1.12)
   })
-  it("커닝을 켠 글자 모양의 글에만 표시를 달고, HTML 은 나머지 글의 커닝을 끈다. 한컴은 켠 글에만 커닝을 건다(156782480 1쪽: 맑은 고딕 P 다음 A 가 0.565em)", async () => {
+  it("쪽 SVG 는 커닝을 끄고 커닝을 켠 글자 모양의 글에서만 다시 켠다. 한컴은 켠 글에만 커닝을 건다(156782480 1쪽: 맑은 고딕 P 다음 A 가 0.565em)", async () => {
     const svg = await page(run("AVA") + run("TOY", 1), [{}, { attr: ' useKerning="1"' }])
-    assert.deepEqual(texts(svg).map(t => [t.text, / data-kern="1"/.test(t.attrs)]), [["AVA", false], ["TOY", true]])
-    assert.ok(renderSceneToHtml({ pages: [] } as unknown as RenderScene, new Map([[1, svg]])).includes("\n.kordoc-page text:not([data-kern]) { font-kerning: none; }\n"))
+    assert.match(svg.slice(0, svg.indexOf(">")), / style="font-kerning:none"/)
+    assert.deepEqual(texts(svg).map(t => [t.text, / style="font-kerning:auto"/.test(t.attrs)]), [["AVA", false], ["TOY", true]])
   })
 })
 

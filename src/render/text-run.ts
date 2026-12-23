@@ -220,7 +220,6 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   attrs.push(`font-size="${pt(size * (p.zoom ?? 1))}"`)
   if (family) attrs.push(`font-family="${escape(family)}"`)
   if (p.anchor && p.anchor !== "start") attrs.push(`text-anchor="${p.anchor}"`)
-  if (st.kern) attrs.push(`data-kern="1"`)
   if (fit) {
     // each: 빈칸 아닌 글자마다 글꼴의 제 폭에 더한 몫(자간·줄 맞춤·획 넓힘·좁게 찍은 모양의 빈자리)의 평균. back: 장평 배율을 받는 값이라 되돌려 적는 몫
     const back = narrow ? ratio : 1, glyphs = narrow && !scaled, em = size / 1000
@@ -245,7 +244,8 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   if (st.italic || p.italic) attrs.push(`font-style="italic"`)
   // 함초롬바탕 보통 굵기는 "ᄒᆞ"·"ᄒᆞᆫ" 을 합친 글자가 비어 있다. 합치는 규칙을 끄면 Chromium 151 은 자모를 모아 그린다(WebKit 26.5 는 끄지 못해
   // 이 글꼴을 설치한 PC 에서만 빈칸으로 남는다. 래스터는 rasterize 의 fillHollow)
-  if (p.text.includes("\u1112\u119e")) attrs.push(`style="font-feature-settings:'rlig' 0"`)
+  const style = [...(st.kern ? ["font-kerning:auto"] : []), ...(p.text.includes("\u1112\u119e") ? ["font-feature-settings:'rlig' 0"] : [])]
+  if (style.length) attrs.push(`style="${style.join(";")}"`)
   // 외곽선 글자는 속을 비우고 600dpi 한 점 굵기로 둘레만 긋는다(rhwp SO-SUEOP 9쪽)
   if (st.outline) attrs.push(`fill="none"`, `stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="0.12"`)
   else if (st.color) attrs.push(`fill="${escape(st.color)}"`)

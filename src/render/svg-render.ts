@@ -169,6 +169,11 @@ export function renderSectionRoots(sections: SectionRoot[], input: SectionRender
   return { sections: rendered, defs: ctxBase.defs, warnings: input.warnings, stats: ctxBase.stats, regions: ctxBase.regions.regions, imageLimits: input.imageLimits }
 }
 
+/**
+ * 글자 자리는 커닝 없는 조판 폭이라 브라우저의 커닝을 끈다(Chromium 151 은 폭을 맞춘 글에도 걸어 "EVP," 가 0.08em 밀렸다). 커닝을 켠 글자 모양의
+ * 글은 한컴도 커닝을 걸어 찍으므로 글에서 다시 켠다(text-run.ts). font-kerning 을 속성으로 적으면 Chromium 이 듣지 않아 style 로 적는다.
+ */
+const SVG_ROOT_STYLE = "font-kerning:none"
 const SVG_FONT_FAMILY = `'HCR Batang','함초롬바탕','Hancom Batang',AppleMyungjo,'Noto Serif CJK KR',serif`
 
 /** 렌더 옵션 → 그림 상한 */
@@ -420,7 +425,7 @@ export async function layoutHwpxStack(input: ArrayBuffer | Uint8Array, options?:
 
   // width/height는 pt 단위 명시 — 단위 없는 px로 두면 A4 실물(96dpi 기준)보다 25% 작게 보인다 (v3.10.1)
   const build = (uri: (img: RenderImage) => string | null): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(maxPW)} ${pt(totalH)}" width="${pt(maxPW)}pt" height="${pt(totalH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve">\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(maxPW)} ${pt(totalH)}" width="${pt(maxPW)}pt" height="${pt(totalH)}pt" font-family="${SVG_FONT_FAMILY}" style="${SVG_ROOT_STYLE}" xml:space="preserve">\n` +
     `<defs>${clipDefs.join("")}${r.defs.reduce<string>((s, d) => s + svgDefText(d, uri), "")}</defs>\n` +
     `${groups.join("\n")}\n</svg>`
   const images = new PageImages(r.imageLimits, r.warnings, r.stats), all = pagesTo(pageNo)
@@ -468,7 +473,7 @@ export function assemblePageSvgs(
     const body = buf.join("\n")
     collectRefs(body, used)
     const clipId = `pgclip${pageNo}`
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" xml:space="preserve" data-page="${pageNo}">\n` +
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pt(rs.PW)} ${pt(rs.pageH)}" width="${pt(rs.PW)}pt" height="${pt(rs.pageH)}pt" font-family="${SVG_FONT_FAMILY}" style="${SVG_ROOT_STYLE}" xml:space="preserve" data-page="${pageNo}">\n` +
       `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${pt(rs.PW)}" height="${pt(rs.pageH)}"/></clipPath>${uri ? usedDefs(used, uri) : ""}</defs>\n` +
       `<rect width="${pt(rs.PW)}" height="${pt(rs.pageH)}" fill="white"/>\n` +
       `<g clip-path="url(#${clipId})">\n${body}\n</g>\n</svg>`
