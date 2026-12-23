@@ -792,7 +792,7 @@ export const HANCOM_FALLBACK_W: Record<number, number> = { 0x1427: 575, 0x2011: 
 /**
  * 기호 글꼴 사적 영역(U+F020~F0FF, 워드 기호 글꼴 글자)은 글꼴에 없으면 Wingdings-Regular 로 찍힌다 — 그 진행폭(hmtx, unitsPerEm 2048)이
  * 대체 폭이다(짝 PDF 20개의 이 영역 글자 전부 Wingdings-Regular: 맑은 고딕 문단 "영양기능성분" 의 F09E 가 1em 이 아니라 0.313em 이라
- * 한 줄에 든다). 위 표의 F0A7·F09F·F06E 와 같은 값. F0A0 은 글꼴 빈칸 폭으로 찍는다(text-metrics) — 키는 낮은 두 자리 16진
+ * 한 줄에 든다). 위 표의 F0A7·F09F·F06E 와 같은 값. 키는 낮은 두 자리 16진
  */
 const WINGDINGS_ADV: Record<number, string> = { 641:"9e a0", 789:"fa", 937:"73 9f a7", 938:"27", 987:"f9", 1086:"7d 7e", 1124:"47 48", 1135:"35", 1183:"77", 1203:"41", 1233:"36", 1301:"fb",
   1332:"53", 1352:"4e", 1381:"43 44", 1420:"58", 1431:"32 33", 1480:"57", 1529:"55 56 6c 6e 74", 1589:"e3 e4 e5 e6", 1597:"69", 1601:"f5 f6 f7 f8", 1609:"fc", 1624:"42", 1627:"59 d7 d8",
@@ -804,7 +804,7 @@ const WINGDINGS_ADV: Record<number, string> = { 641:"9e a0", 789:"fa", 937:"73 9
   2492:"26", 2566:"d5 d6", 2603:"6b", 2665:"23", 2751:"31", 2752:"24", 2951:"2e", 2956:"2f" }
 for (const [adv, list] of Object.entries(WINGDINGS_ADV)) for (const c of list.split(" ")) {
   const cp = 0xf000 + parseInt(c, 16)
-  if (cp !== 0xf0a0 && !(cp in HANCOM_FALLBACK_W)) HANCOM_FALLBACK_W[cp] = Number(adv) / 2048 * 1000
+  if (!(cp in HANCOM_FALLBACK_W)) HANCOM_FALLBACK_W[cp] = Number(adv) / 2048 * 1000
 }
 
 /** 부호가 붙은 로마자(é·ö·ộ)의 밑글자 코드. 아니면 undefined */

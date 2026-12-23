@@ -33,7 +33,7 @@ describe("Wingdings 사각 기호의 대체 폭", () => {
     assert.equal(fontHasGlyph("한컴 고딕", 0xf0a7), true)
   })
   it("일반 글자와 빈칸 폭은 그대로 둔다", () => {
-    for (const [ch, w] of [["가", 1000], ["A", 500], ["\uf0a0", 500], [" ", 500]] as const) {
+    for (const [ch, w] of [["가", 1000], ["A", 500], [" ", 500]] as const) {
       assert.equal(glyphWidth(ch, style("돋움체")).w, w)
     }
   })

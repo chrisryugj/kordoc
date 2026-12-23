@@ -268,8 +268,10 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const [p] = reflowed(`<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>가가 ${"a".repeat(100)}</hp:t></hp:run></hp:p>`)
     assert.equal(p.map(sg => sg[0])[1], 3) // "가가 " 다음 줄부터 URL — 첫 줄 남은 자리에서 쪼개지 않는다
   })
-  it("기호 사설 영역 U+F0A0 은 그 글꼴의 빈칸 폭으로 잰다 — 함초롬 0.3em", () => {
-    assert.equal(hancomCharWidth("\uf0a0", 1400, 100, -8, "hcr"), 388) // 4·MulDiv(300, 350, 1000) = 420, 자간 4·MulDiv(105, −8, 100) = −32
+  it("기호 글꼴 자리의 U+F0A0(작은 네모 ▪)은 어느 글꼴 문단에서나 Wingdings 폭 0.313em 이다", () => {
+    // 한컴 PDF 6문서: 함초롬바탕 14pt 4.4pt, 맑은 고딕 11pt 3.5pt, 바탕 14pt 4.4pt. 글꼴의 빈칸 폭으로 재면 맑은 고딕·바탕은 0.5em 이었다
+    const w = (faceClass: "hcr" | "fixedPitch" | "font:맑은 고딕") => hancomCharWidth(String.fromCodePoint(0xf0a0), 1400, 100, -8, faceClass)
+    assert.deepEqual([w("hcr"), w("fixedPitch"), w("font:맑은 고딕")], [404, 404, 404]) // 4·MulDiv(312.99, 350, 1000) = 440, 자간 4·MulDiv(110, −8, 100) = −36
   })
   it("문단 모양이 한 줄로 입력(lineWrap=SQUEEZE)이면 넘쳐도 줄을 바꾸지 않는다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:breakSetting breakNonLatinWord="KEEP_WORD" lineWrap="SQUEEZE"/></hh:paraPr></hh:paraProperties>`)
