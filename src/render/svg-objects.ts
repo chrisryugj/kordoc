@@ -340,7 +340,11 @@ export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: n
   }
   // 쪽 아래나 위로 완전히 나간 그림은 싣지 않는다: 보이지 않고 한컴 PDF 에도 없다(korea-kr 156782412 꼬리말 글상자에서 넘친 둘째 표의 그림 셋이
   // 용지 바닥 841.88pt 아래 842.2 ~ 845pt 에 놓이는데 PDF 에는 첫 표의 그림만 있다). 돌리거나 묶음 행렬이 걸린 그림은 그린 자리가 달라 그대로 둔다
-  if (!transform && !ctx.regionRotations.length && (y >= ctx.pageH || y + h <= 0)) {
+  // 용지 왼쪽·오른쪽으로 완전히 나간 그림도 같다(한컴 2020·2022·2024 PDF: rhwp issue7333 aaaaaa 쪽마다 용지 폭 595.28pt 밖 694.3pt 의 그림 49개,
+  // issue10263 press_release_square_header_title_table 790.8pt, issue6787 electronic-ballot-form 697.9pt 둘이 모두 PDF 에 없다).
+  // 거울 여백으로 옮겨 그리는 쪽은 옮긴 뒤의 자리로 본다
+  const px = x + (ctx.bodyDx?.(ctx.page) ?? 0)
+  if (!transform && !ctx.regionRotations.length && (y >= ctx.pageH || y + h <= 0 || px >= ctx.geom.PW || px + w <= 0)) {
     emit(ctx, close)
     return
   }
