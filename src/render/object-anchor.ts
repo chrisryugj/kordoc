@@ -44,18 +44,40 @@ function rangeFloors(): { below: (x0: number, x1: number, init: number) => numbe
   }
 }
 
+const wrapOf = (q: ParaObj): string => q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
+/** 개체가 차지하는 가로 범위(바깥 여백 포함, 가로 오프셋 기준) */
+const spanX = (q: ParaObj): [number, number] => {
+  const om = findChildByLocalName(q.el, "outMargin"), x0 = num(findChildByLocalName(q.el, "pos"), "horzOffset")
+  return [x0, x0 + num(om, "left") + q.width + num(om, "right")]
+}
+
+/**
+ * 본문 문단의 위아래 배치 개체와 가로로 겹치는 어울림 개체(문단 기준, 겹침 금지). 배치가 달라도 서로 겹치지 않으므로 위아래 배치 개체와 함께 쌓는다
+ * (rhwp issue9038 sme_announcement 한컴 2020 PDF 17~24쪽: 한 문단의 18행 어울림 표가 23쪽에서 끝나고 9행 위아래 배치 표는 24쪽 맨 위. 두 표를 같은
+ * 쪽에 겹쳐 그리고 24쪽이 비었다)
+ */
+export function squareInStack(m: ParaModel): ParaObj[] {
+  const own = m.objs.filter(q => {
+    const pos = findChildByLocalName(q.el, "pos")
+    return !q.inline && pos?.getAttribute("allowOverlap") === "0" && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA"
+  })
+  const tb = own.filter(q => wrapOf(q) === "TOP_AND_BOTTOM").map(spanX)
+  return tb.length ? own.filter(q => wrapOf(q) === "SQUARE" && (([a, b]) => tb.some(([x0, x1]) => a < x1 && x0 < b))(spanX(q))) : []
+}
+
 /**
  * 같은 문단의 위아래 배치 개체 둘 이상은 문단 영역 위부터 겹치지 않고 차례로 쌓인다 — 개체마다 문단 위에서 잰 자리(바깥 위 여백 포함)와 바닥.
  * 문서 순서(앵커 글자 순)로, 가로로 겹치는 앞 개체 아래로만 쌓는다(옆에 나란한 개체는 제 오프셋 자리). 겹침 허용(allowOverlap=1) 개체는 쌓지 않는다.
- * 칸 안(cell)에선 위로 올린 오프셋이 문단 위에서 멈춘다. 쌓을 개체가 둘 미만이면 빈 목록
+ * 칸 안(cell)에선 위로 올린 오프셋이 문단 위에서 멈춘다. 본문에서는 가로로 겹치는 어울림 개체도 함께 쌓는다(squareInStack). 쌓을 개체가 둘 미만이면 빈 목록
  */
 export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): { tops: Map<Element, number>; bottoms: number[]; objs: ParaObj[] } {
   const tops = new Map<Element, number>(), bottoms: number[] = [], objs: ParaObj[] = []
   const placed = rangeFloors()
   const stackable = m.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && findChildByLocalName(q.el, "pos")?.getAttribute("allowOverlap") !== "1")
+  if (!cell) stackable.push(...squareInStack(m))
   for (const q of stackable.length >= 2 ? stackable.sort((a, b) => a.index - b.index) : []) {
-    const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = num(posQ, "vertOffset")
-    const x0 = num(posQ, "horzOffset"), x1 = x0 + num(omQ, "left") + q.width + num(omQ, "right")
+    const posQ = findChildByLocalName(q.el, "pos"), omQ = findChildByLocalName(q.el, "outMargin"), raw = wrapOf(q) === "SQUARE" ? paraVertOffset(posQ) : num(posQ, "vertOffset")
+    const [x0, x1] = spanX(q)
     // 쪽 영역 제한을 끈(flowWithText="0") 개체는 쌓지 않고 제 오프셋 자리다(rhwp issue1510 coanchored_float_tables 한컴 2020 PDF: 한 문단의 표 B(오프셋
     // −2000)·C(0)가 위에서 겹치고 A(16996)는 제자리. 쌓으면 셋이 차례로 내려갔다)
     const below = posQ?.getAttribute("flowWithText") === "0" ? Number.NEGATIVE_INFINITY : placed.below(x0, x1, 0)
@@ -80,6 +102,8 @@ export function stackedFloatTops(m: ParaModel, memo: ExtentMemo, cell = false): 
  * - 앞 개체 아래 남은 자리에 안 드는 뒤 표는 다음 쪽 맨 위(바깥 위 여백 뒤, coAnchoredFollower 와 같다), 그 뒤 개체는 그 쪽에서 그 표 아래로 이어 쌓는다.
  *   쪽을 넘는 표 뒤 개체는 표가 끝난 쪽에서 표 아래로(같은 판: PER-006 은 다음 쪽 맨 위, PER-007 은 그 아래, 뒤 빈 문단 줄 58658 = 두 표 바닥.
  *   종전엔 두 표를 다음 쪽 맨 위에 겹쳐 그렸다). rhwp 쪽 나눔(MIT)도 같은 문단의 표를 흐름 높이에 차례로 쌓아 쪽을 넘긴다
+ * - 첫 개체부터 안 드는데 갈리지 않는 표면 본문보다 조금 커도 다음 쪽 맨 위다(입법예고문 42565 한컴 PDF 9·10쪽: 글자처럼 놓은 표 39057 뒤에 앵커한
+ *   21행 표 44240 이 본문 43258 을 넘지만 10쪽 맨 위에 통째로, 뒤 표 둘은 11·12쪽. 9쪽에 앞 표와 겹쳐 그렸다)
  * 쌓을 개체가 둘 미만이면 빈 목록
  */
 export function flowStackedFloats(m: ParaModel, memo: ExtentMemo, paraTop: number, floor: number, lineV: number, limit: (el: Element, page: number) => number,
@@ -104,10 +128,12 @@ export function flowStackedFloats(m: ParaModel, memo: ExtentMemo, paraTop: numbe
   // 앞 문단의 위아래 배치 표가 앵커 쪽 뒤 쪽에서 끝났으면 그 바닥부터 쌓는다. 흐름은 앞 개체 위로 되돌아가지 않는다(rhwp 쪽 나눔도 흐름 높이에 차례로 쌓는다.
   // 앞 문단 쌓인 표가 다음 쪽으로 넘어간 뒤 쪽 바닥 아래 78050 에 줄을 둔 저장본: 그 문단 표 셋을 앞 표 셋과 같은 쪽에 겹쳐 그렸다)
   if (floorAhead && floorAhead.pages > 0) { page = floorAhead.pages; shift = -floorAhead.y; onPage = 0 }
+  /** 밀리지 않은 첫 줄에 글자처럼 놓은 개체가 첫 개체 앞에 있나: 쪽 맨 위라도 그 줄이 자리를 차지한다 */
+  const inlineAhead = Math.abs(lineV - paraTop) <= 100 && m.objs.some(q => q.inline && q.index < objs[0].index)
   objs.forEach((q, k) => {
     const omT = num(findChildByLocalName(q.el, "outMargin"), "top"), omB = num(findChildByLocalName(q.el, "outMargin"), "bottom")
     let y = tops.get(q.el)! - shift
-    if ((k > 0 || (onPage === 0 && whole(0) <= limit(q.el, page + 1))) && q.tag === "tbl" && bottoms[k] - shift > limit(q.el, page) && y - omT > 0) { page++; shift = tops.get(q.el)! - omT; y = omT }
+    if ((k > 0 || (onPage === 0 && (whole(0) <= limit(q.el, page + 1) || span(q.el, y, page).pages === 0))) && q.tag === "tbl" && bottoms[k] - shift > limit(q.el, page) && (y - omT > 0 || (k === 0 && inlineAhead))) { page++; shift = tops.get(q.el)! - omT; y = omT }
     const sp = q.tag === "tbl" ? span(q.el, y, page) : { pages: 0, endY: y + q.height }
     out.set(q.el, { page, y, pages: sp.pages, endY: sp.endY })
     if (sp.pages > 0) { page += sp.pages; shift = bottoms[k] - (sp.endY + omB) }
@@ -144,6 +170,26 @@ export function topCaptionPush(o: ParaObj, lineV: number, paraTop: number | unde
   const vo = (pos?.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? paraVertOffset(pos) : 0
   const base = vo + num(om, "top") + o.height + num(om, "bottom")
   return Math.abs(lineV - base - paraTop) > 10 && Math.abs(lineV - (base + capT.h + capT.gap) - paraTop) <= 10 ? capT.h + capT.gap : 0
+}
+
+/**
+ * 글 있는 문단의 위아래 배치 개체가 저장 줄 바로 위가 아니라 문단 위에 놓이나. 줄에서 제 높이를 빼 되짚은 자리(pushed)가 맞지 않는 두 경우다.
+ * - 줄이 밀리지 않고 문단 위 제자리에 저장됐는데 줄과 겹칠 개체가 본문 아래 끝에 들지 않는다: 개체만 다음 쪽으로 갔다(rhwp issue8485 police_university_plan 한컴 2020 PDF
+ *   50·51쪽: 줄 49827 = 앞 문단 끝, 표 6257 은 51쪽 맨 위, 뒤 문단 첫 줄 6257. 줄 위 43570 에 두어 앞 표와 겹쳤다)
+ * - 같은 문단의 더 아래까지 뻗은 어울림 개체가 줄을 밀었다(rhwp issue6870 repro_floating_table 한컴 PDF 1쪽: 표 3700 은 문단 위, 줄 39759 는 오프셋 4937 의
+ *   46행 어울림 표 아래. 줄 위에 두어 그 표 위에 겹쳤다)
+ * 오프셋이 줄 높이(lineH) 이상인 개체는 줄 아래라 줄을 밀지 않으므로 첫 경우가 아니다
+ */
+export function atParaTop(o: ParaObj, m: ParaModel, lineV: number, lineH: number, paraTop: number | undefined, spaceBefore: number, bodyH: number): boolean {
+  if (paraTop === undefined || wrapOf(o) !== "TOP_AND_BOTTOM") return false
+  /** 문단 위에서 잰 개체 바닥(바깥 여백까지) */
+  const reach = (q: ParaObj): number => {
+    const om = findChildByLocalName(q.el, "outMargin")
+    return paraVertOffset(findChildByLocalName(q.el, "pos")) + num(om, "top") + q.height + num(om, "bottom")
+  }
+  const own = reach(o), up = lineV - own - paraTop
+  if (up < -100) return Math.abs(lineV - paraTop - spaceBefore) <= 10 && paraTop + own > bodyH && paraVertOffset(findChildByLocalName(o.el, "pos")) + num(findChildByLocalName(o.el, "outMargin"), "top") < lineH
+  return up > 100 && m.objs.some(q => q !== o && !q.inline && wrapOf(q) === "SQUARE" && (findChildByLocalName(q.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA" && reach(q) > own)
 }
 
 /**
@@ -333,8 +379,15 @@ export function floatPlacer(p: Element, m: ParaModel, ox: number, oy: number, ar
       // 문단 중간 글자 앵커인데 첫 줄부터 앵커 줄만큼 좁게 저장됐으면 개체는 문단 위에 있다(같은 판 한컴 PDF: 둘째 줄 앵커 사진, 네 줄 모두 34602)
       lastInk >= o.index && !!anchorSeg && m.segs[0] !== anchorSeg &&
         Math.abs(m.segs[0].horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : lastInk >= o.index ? "mid" : "end")
+    if (depth === 0 && tbFloats === 1 && !noInk && atParaTop(o, m, anchorLineV ?? baseV, anchorLineH, pTop, sbA, ctx.geom.BODY_H)) y = oy + pTop! + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
     if (carried !== undefined) {
       y = oy + carried + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
+    }
+    // 글을 밀지 않는 개체의 앵커 줄이 다음 쪽이면 개체도 그 쪽, 그 줄 자리다(rhwp task1725 text_footnote_tail 한컴 PDF 201쪽: 셋째 줄 35328 에 앵커한 오프셋
+    // 1796 어울림 표가 그 줄 아래. cgmp_evaluation_table 45쪽: 둘째 줄 0 에 앵커한 글 뒤 표. 첫 줄 쪽에 두어 앞 표와 겹쳤다)
+    if (segPages && anchorK > 0 && segPages[anchorK] !== segPages[0] && wrapA !== "TOP_AND_BOTTOM" &&
+      (findChildByLocalName(o.el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA") {
+      return { x, y: oy + anchorLineV! + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos")), page: segPages[anchorK] }
     }
     if (ownPage !== undefined) {
       y = oy + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))

@@ -502,7 +502,10 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
   // (같은 판 한컴 PDF: 칸 121618·표 sz 73897 인 별표 틀 칸 안 둘째 문단의 표가 2쪽 맨 위. 표 높이로 재면 한 쪽에 겹쳐 그렸다).
   // 다시 짜기가 가른 줄은 칸 높이와 상관없이 그 자리다(뒤 쪽 줄이 0 부터라 잰 높이는 한 쪽에 드는 것처럼 보인다). 다시 짠 문단 사이에 남은 저장 줄이
   // 0 으로 되돌아간 것은 쪽 나눔이 아니다(rhwp issue9983 deleted-row 한컴 2024 PDF 17쪽: 7행 표의 저장 줄 하나를 쪽 나눔으로 읽어 빈 조각이 생겼다)
-  const savedParts = tbl.getAttribute("pageBreak") === "CELL" && cells.some(c => c.h > rowY[nRows] ? cellLineBoxes(c, BODY_H).some(b => b.part > 0)
+  // 표 바닥이 가른 조각의 바닥(tableCutBottom)과 꼭 같고 끝 행 칸 줄이 되돌아갔으면 저장 높이가 첫 쪽 몫이다(rhwp issue8485 police_university_plan 한컴 2020
+  // PDF 71·72쪽: 앞 문단 끝 22600 의 9행 표 29739 가 53006 − 283 − 101 에서 끝나고 끝 행 "<교 통>" 줄은 72쪽. 한 쪽에 드는 표로 보아 72쪽 글 위에 겹쳤다)
+  const atCut = Math.abs(ty + rowY[nRows] - cutBottom) <= 2
+  const savedParts = tbl.getAttribute("pageBreak") === "CELL" && cells.some(c => c.h > rowY[nRows] || (atCut && c.ra + c.rs === nRows) ? cellLineBoxes(c, BODY_H).some(b => b.part > 0)
     : replaced && cellLineBoxes(c, BODY_H).some(b => cutPartStarts.has(b.seg)))
   // 칸 저장 높이의 두 배 넘게 키운 행이 본문 바닥에 걸리면 아래 여백 안에서 끝나도 가른다(쪽 프리패스 flowTableRows splitGrown 과 같은 판정.
   // rhwp issue1891 86712 HWPX 한컴 PDF 26쪽: 저장 446 인 마지막 행이 칸 안 표로 42428 이 되어 표 아래선이 본문 바닥 밑 17.7pt 에 그려졌다.

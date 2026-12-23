@@ -346,7 +346,10 @@ function reflowBlockFlow(
         // (되돌림)로 두어 쪽 프리패스가 개체와 함께 다음 쪽으로 보낸다(아차산메아리 게재 요청 공문: 쪽 아래쪽까지 다시 짠 본문 뒤 18380 에 저장된 끝 문단을
         // 그 아래로 옮겨 쪽 아래 결재란 표 27207 이 "붙임" 줄 위에 겹쳤다)
         if (prevReflowed) {
-          const d = startV - v0, reserve = bodyH > 0 ? pageBottomReserve(p) : 0, last = segs[segs.length - 1]
+          // 다시 짠 문단의 글 아래로 내려 둔 위아래 배치 개체의 띠에 닿으면 그 바닥 아래로 옮긴다(1480000-201900510 한컴 PDF 80쪽: 줄 정보 없는 제목 두 줄 아래
+          // 3897 의 표 바닥 36619 에 저장된 뒤 문단. 글 끝 27945 로 끌어올려 표 위에 겹쳤다)
+          const h0 = num(segs[0] ?? null, "vertsize"), hitBand = zones.find(z => z.left <= -1e8 && !z.nextPage && z.top >= 0 && z.bottom <= bodyH && startV < z.bottom && startV + h0 > z.top)
+          const d = (hitBand?.bottom ?? startV) - v0, reserve = bodyH > 0 ? pageBottomReserve(p) : 0, last = segs[segs.length - 1]
           const fitsReserve = reserve <= 0 || !last || startV + vs[vs.length - 1] - v0 + num(last, "vertsize") + num(last, "spacing") <= bodyH - reserve
           cacheShift = mono && v0 > 0 && (d <= STALE_CACHE_SHIFT || (v0 >= STALE_TOP_V && v0 >= reflowRunTop && fitsReserve)) ? d : 0
         }

@@ -432,10 +432,12 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = f
   // 한컴이 칸을 쪽에서 갈라 저장했으면 줄 vertpos 가 다음 쪽 기준 0 으로 되돌아간다 — 되돌아가는 곳마다 앞 줄 끝(+간격)에 이어 잰다
   // (같은 vertpos 가 같거나 왼쪽에서 다시 오는 곳도 — table-pages cellLineBoxes 와 같은 판정)
   let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevH = 0, prevEnd = 0
+  /** 앞 문단들의 떠 있는 개체 바닥 */
+  let floatEnd = 0
   for (const p of elements(cell.sub)) {
     if (ln(p) !== "p") continue
     const m = buildPara(p)
-    const paraStart = prevEnd
+    let paraStart = prevEnd
     let firstShift = shift
     const lineTops: number[] = []
     m.segs.forEach((s, k) => {
@@ -448,6 +450,9 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = f
       ext = Math.max(ext, s.vertpos + s.textheight + shift)
     })
     const baseV = (m.segs[0]?.vertpos ?? 0) + firstShift
+    // 첫 줄이 앞 문단의 떠 있는 개체 바닥 아래면 문단 위는 그 바닥이다. 줄을 민 것은 제 개체가 아니라 앞 개체다(1613000-202200037 한컴 PDF 58·59쪽:
+    // 칸 안 어울림 표 바닥 50763 에 저장된 줄의 표 31130 이 그 줄에서 시작해 다음 쪽까지. 줄 위 33049 부터 잡아 칸이 본문에 드는 줄 알고 가르지 않았다)
+    if (floatEnd > paraStart && baseV >= floatEnd - 100) paraStart = floatEnd
     for (const o of m.objs) {
       if (o.inline) {
         // 인라인 개체(중첩 표·treatAsChar 이미지)는 줄 위치에서 개체 높이만큼 아래로 뻗는다.
@@ -473,7 +478,9 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = f
       // 떠 있는 표도 행으로 잰 높이까지 — 쪽을 넘는 표의 저장 sz 는 첫 쪽 조각뿐이다(한컴 PDF: sz 67,874 인 26행 안쪽 표가 행 합 142,876 으로 세 쪽)
       const oh = o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, memo)) : o.height
       // 바깥 아래 여백까지 — 같은 판 한컴 PDF: 바깥 여백 283 인 칸 안 떠 있는 표 65,396 을 품은 행이 65,396 + 283 × 2 + 칸 여백
-      ext = Math.max(ext, anchor + num(om, "top") + Math.max(0, vo) + oh + num(om, "bottom"))
+      const bottom = anchor + num(om, "top") + Math.max(0, vo) + oh + num(om, "bottom")
+      ext = Math.max(ext, bottom)
+      floatEnd = Math.max(floatEnd, bottom)
     }
   }
   memo?.cell.set(cell.el, ext)

@@ -16,7 +16,7 @@ import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -406,6 +406,8 @@ export function renderSectionToPages(
         const tbAheadP = tbBottom && tbBottom.page > pagesOf[0] ? { pages: tbBottom.page - pagesOf[0], y: tbBottom.y } : undefined
         /** 문단의 위아래 배치 개체 수 · 글도 인라인 개체도 없는 문단인가 · 글이나 인라인 개체가 있나(개체마다 문단을 다시 훑으면 개체 수의 제곱이다) */
         const nTb = m0.objs.filter(q => !q.inline && (q.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM") === "TOP_AND_BOTTOM").length
+        /** 위아래 배치 개체와 함께 쌓는 어울림 개체 */
+        const sqMixed = new Set(squareInStack(m0).map(q => q.el))
         const noInk = m0.objs.length > 0 && !m0.objs.some(q => q.inline) && !m0.chars.some(c => c.ch !== "" && !c.nb && c.ch.trim() !== "")
         const hasInk = m0.objs.length > 0 && (m0.objs.some(q => q.inline) || m0.chars.some(c => c.ch.trim() !== ""))
         for (const o of m0.objs) {
@@ -545,7 +547,7 @@ export function renderSectionToPages(
           const below = !o.inline && wrapP === "TOP_AND_BOTTOM" && voP + omT >= num(segEls[segK], "textheight") && !linePushedBy(o, segV, pTop)
           // 같은 문단의 위아래 배치 개체 둘 이상은 문단 위부터 쌓인 자리 — 그리기와 같다(한컴 PDF: 옆에 나란한 표 둘 중 오프셋 13322 표가 문단 위 + 오프셋 자리,
           // 줄 아래로 보면 쪽 바닥을 넘어 다음 쪽 나누기 문단 앞에 빈 쪽이 생겼다)
-          const stackT = nTb >= 2 && !o.inline && wrapP === "TOP_AND_BOTTOM" ? (tbStackP ??= stackedFloatTops(m0, ctxBase.extentMemo).tops).get(o.el) : undefined
+          const stackT = nTb + sqMixed.size >= 2 && !o.inline && (wrapP === "TOP_AND_BOTTOM" || sqMixed.has(o.el)) ? (tbStackP ??= stackedFloatTops(m0, ctxBase.extentMemo).tops).get(o.el) : undefined
           // 쌓인 개체를 쪽에 흘린 자리(flowStackedFloats). 문단 위를 앞 문단 표 아래로 바로잡고, 남은 자리에 안 드는 뒤 표는 다음 쪽 맨 위에서 이어 쌓는다
           const stackF = stackT !== undefined && !localCols ? (tbFlowP ??= flowStackedFloats(m0, ctxBase.extentMemo, flowTop, tbFloorP, num(segEls[0], "vertpos"), (el, pg) => BODY_H - notesFor(el, p, pagesOf, pagesOf[0] + pg), (el, y, page) => {
             // 위 캡션 표는 그리기(drawObject)와 같이 캡션 아래에서 행을 놓는다
@@ -554,7 +556,8 @@ export function renderSectionToPages(
             return { pages: s.pages, endY: s.endY - MT }
           }, tbAheadP)).get(o.el) : undefined
           const leadP = wrapP === "TOP_AND_BOTTOM" ? spaceAboveLine(segV, sbP, pTop, voP) : sbP
-          const ty0 = lead0 !== undefined ? MT + pushed + omT + voP : stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? leadP : 0) : stay ? segV - leadP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
+          const atTop = nTb === 1 && !noInk && !o.inline && atParaTop(o, m0, segV, num(segEls[segK], "textheight"), pTop, sbP, BODY_H)
+          const ty0 = lead0 !== undefined ? MT + pushed + omT + voP : stackF ? MT + stackF.y : stackT !== undefined ? MT + (pTop ?? 0) + stackT : atTop ? MT + pTop! + omT + voP : o.inline ? MT + segV + omT : nonPush !== undefined ? MT + nonPush + omT + voP : MT + (below ? segV - (segK === 0 ? leadP : 0) : stay ? segV - leadP : pushed - voP >= -100 ? pushed - voP : paraStart) + omT + voP
           // 글 없는 문단의 위아래 배치 표 앵커 줄이 같은 쪽 앞 표의 잰 바닥이나 그 바로 위(1000 안)면 표는 앞 표 아래(parse overlapFloor 와 같다.
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
           const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && floorPara !== p &&
@@ -583,8 +586,10 @@ export function renderSectionToPages(
           const nextV = segEls.length === 1 ? nextRaw.get(segEls[0]) : undefined
           const noneOver = !gapNext && !stackF && !multiCol && !localCols && capOff === 0 && span.pages === 0 && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 &&
             (o.el.getAttribute("pageBreak") ?? "NONE") === "NONE" && ty - MT < 2000 && ty - MT + measureTableHeight(o.el, ctxBase.extentMemo) + omB > BODY_H
+          // 줄이 밀리지 않은 문단의 안 드는 표는 아래 여백에 들어도 다음 쪽이다(atParaTop)
+          const leftLine = atTop && pushed < pTop! - 100 && !gapNext && !multiCol && !localCols && capOff === 0 && span.pages === 0
           // 다시 짠 문단의 표는 다시 짜기(floatPlanEnd)가 뒤 문단을 앵커 쪽에 이어 짰다
-          if (noneOver && (lead0 !== undefined ? !capTop && noneFlows(o.el) : savedTop.has(p) && nextV !== undefined && nextV > segV && nextV < ty - MT + o.height - 100 &&
+          if (leftLine || noneOver && (lead0 !== undefined ? !capTop && noneFlows(o.el) : savedTop.has(p) && nextV !== undefined && nextV > segV && nextV < ty - MT + o.height - 100 &&
             !((q?: Element) => q?.getAttribute("pageBreak") === "1" || q?.getAttribute("columnBreak") === "1")(topPs.slice(topPs.indexOf(p) + 1).find(q => !!findChildByLocalName(q, "linesegarray"))))) {
             backPlace.set(o.el, { page: pagesOf[0] + 1, y: MT + omT })
             movedTables.add(o.el)
