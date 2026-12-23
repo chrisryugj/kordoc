@@ -141,9 +141,28 @@ function deletionDelta(ctrl: Element, depth: number, xmlDepth = 0): number {
   if (ln(ctrl) === "ctrl") for (const ch of elements(ctrl)) depth = deletionDelta(ch, depth, xmlDepth + 1)
   return depth
 }
+/** 앞 문단으로 옮긴 문단의 첫 run. 지운 문단 끝이 그 앞에서 글자 자리 하나를 차지한다 */
+const joinedRuns = new WeakSet<Element>()
+/**
+ * 변경 추적으로 문단 끝이 지워져 앞 문단에 합쳐진 문단(merged="1")의 내용을 앞 문단으로 옮긴다. 한컴은 이 문단들을 따로 놓지 않고, 줄은 앞 문단에
+ * 저장한다: 지운 문단 끝마다 한 자리를 친 textpos 다(rhwp issue9026 press_release_orphan_hidden_end 표 8 + 지운 표 8 + 지운 글 111 + 문단 끝 32 = 둘째 줄 159,
+ * press_release_repeated_hidden_end 는 앞 문단이 비었는데 줄이 0·44 둘). 종전에는 줄 없는 빈 문단 32개로 보고 구역을 다시 조판해 빈 쪽이 생겼다(한컴 PDF 8쪽이 11쪽)
+ */
+function joinMergedParas(root: Element): void {
+  let host: Element | null = null
+  for (const p of elements(root)) {
+    if (ln(p) !== "p") continue
+    if (!host || p.getAttribute("merged") !== "1") { host = p; continue }
+    const lines = findChildByLocalName(host, "linesegarray"), body = elements(p).filter(e => ln(e) !== "linesegarray"), first = body.find(e => ln(e) === "run")
+    if (first) joinedRuns.add(first)
+    for (const e of body) host.insertBefore(e, lines)
+    root.removeChild(p)
+  }
+}
 export function prepareDeletedRanges(root: Element, depth = 0): void {
   if (depth > 64) return
   let deleted = 0
+  const gone: Element[] = []
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     deletedStarts.set(p, deleted)
@@ -153,6 +172,7 @@ export function prepareDeletedRanges(root: Element, depth = 0): void {
       else {
         if (ln(el) === "deleteBegin" || ln(el) === "deleteEnd") deleted = deletionDelta(el, deleted)
         deletedControls.set(el, deleted > 0)
+        if (deleted > 0 && OBJ_TAGS.has(ln(el))) gone.push(el)
       }
     }
     for (const ch of elements(p)) {
@@ -160,6 +180,15 @@ export function prepareDeletedRanges(root: Element, depth = 0): void {
       else if (ln(ch) === "deleteBegin" || ln(ch) === "deleteEnd") scan(ch, depth + 1)
     }
   }
+  // 지운 개체는 여덟 자리만 남긴 빈 컨트롤로 바꾼다. 문단의 개체를 XML 에서 바로 읽는 판정이 지운 표를 앞 개체로 보지 않게(rhwp issue9026
+  // press_release_orphan_hidden_end 한컴 2020 PDF 6·7쪽: 지운 표 뒤 54행 표가 6쪽 남은 자리부터. 앞 표 아래 쌓인 표로 보아 7쪽 맨 위로 보냈다)
+  for (const el of gone) {
+    const blank = el.ownerDocument.createElement("hp:ctrl") as unknown as Element
+    deletedControls.set(blank, true)
+    el.parentNode!.insertBefore(blank, el)
+    el.parentNode!.removeChild(el)
+  }
+  joinMergedParas(root)
   // Nested table cells, headers, and shape text have independent deletion state.
   function nested(el: Element, depth: number): void {
     if (depth > 64) return
@@ -182,6 +211,7 @@ export function buildPara(p: Element, onControl?: (el: Element, index: number) =
     const tag = ln(runEl)
     if (tag === "run") {
       const prId = runEl.getAttribute("charPrIDRef")
+      if (joinedRuns.has(runEl)) pushFillers(chars, 1, prId)
       runs.push({ at: chars.length, prId })
       for (const ch of elements(runEl)) {
         const cn = ln(ch)

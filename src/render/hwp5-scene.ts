@@ -28,7 +28,7 @@ import {
   TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_PICTURE, TAG_ID_MAPPINGS, TAG_FACE_NAME, TAG_DOC_CHAR_SHAPE, TAG_DOC_PARA_SHAPE,
   isExtendedOnlyCtrlChar, parseDocInfo, type HwpRecord, type HwpDocInfo,
 } from "../hwp5/record.js"
-import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData } from "../hwp5/parser.js"
+import { joinedSections, openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData } from "../hwp5/parser.js"
 import { indexHwp5Tables } from "../hwp5/table-ids.js"
 import { detectImageMime, packedBin } from "../hwp5/images.js"
 import { mapPuaText } from "../shared/pua.js"
@@ -607,7 +607,8 @@ export function renderHwp5Pages(
   const parseWarnings: ParseWarning[] = []
   const sections = readHwp5SectionStreams(c, parseWarnings)
   if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
-  const secRecords = readHwp5SectionRecords(c, sections, parseWarnings)
+  const joined = joinedSections(c, sections)
+  const secRecords = readHwp5SectionRecords(c, sections.map((s, i) => joined.has(i) ? null : s), parseWarnings)
   for (const w of parseWarnings) warnings.push(w.message)
   return renderHwp5Records(docInfo, styles, secRecords, readHwp5BinData(c), options, select, warnings)
 }

@@ -22,7 +22,7 @@
 
 import { deflateRawSync } from "zlib"
 import cfb from "cfb"
-import { parseHwp5Document, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
+import { joinedSections, openHwp5Container, parseHwp5Document, readHwp5SectionStreams, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
 import { unfilledClickHereGuide, isClickHereGuideText } from "../hwp5/body.js"
 import {
   decompressStream, parseFileHeader, createParaTextState, appendParaText, readRecords, parseDocInfo,
@@ -458,6 +458,11 @@ export async function patchHwp(
     .filter(p => /^\/BodyText\/Section\d+$/.test(p))
     .sort((a, b) => Number(a.match(/\d+$/)![0]) - Number(b.match(/\d+$/)![0]))
   if (sectionPaths.length === 0) return fail("BodyText 섹션 스트림을 찾을 수 없습니다")
+  // 변경 추적으로 합쳐진 구역은 같은 글이 구역마다 한 벌씩 저장돼 있다. 한 벌만 고치고 추적 표시를 끄면 한글이 옛 글이 든 나머지 벌까지 그린다
+  if ((flags & FLAG_TRACK_CHANGES) && editedMarkdown !== origParsed.markdown) {
+    const c = openHwp5Container(originalBuf)
+    if (joinedSections(c, readHwp5SectionStreams(c)).size) return fail("변경 추적으로 구역이 합쳐진 문서라 고칠 수 없습니다. 한글에서 변경 내용을 모두 적용해 저장한 파일로 다시 고치세요")
+  }
 
   const scans: SectionScan5[] = []
   // 변경 추적 문서: 고친 것이 있으면 아래(6)에서 추적 표시를 끈다. 그러면 파서는 추적으로 지운 구간을 숨기지 않아 지운 글이 되살아난다.

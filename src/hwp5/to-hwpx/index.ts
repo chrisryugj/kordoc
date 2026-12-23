@@ -7,7 +7,7 @@
  * 보통 HWPX 를 쓴다.
  */
 
-import { openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData, sectionLimitWarning, collectSections, type Hwp5Container } from "../parser.js"
+import { joinedSections, openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData, sectionLimitWarning, collectSections, type Hwp5Container } from "../parser.js"
 import { decompressStream, readRecords, FLAG_TRACK_CHANGES, TAG_SHAPE_COMPONENT_PICTURE } from "../record.js"
 import { isHwp5TableCtrl } from "../table-ids.js"
 import { zipHwpxParts, type HwpxPart } from "./zip-out.js"
@@ -162,6 +162,8 @@ export interface HwpxParts {
   parts: Map<string, HwpxPart>
   warnings: ParseWarning[]
   objects?: { tables: number; pictures: number }
+  /** 변경 추적 사본(ViewText)으로 만든 변환본: 지운 표·그림이 지움 표지와 함께 들어 있다 */
+  tracked?: boolean
 }
 
 /**
@@ -188,7 +190,11 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
   let objects: HwpxParts["objects"]
   if (countObjects) {
     // 변경 추적 문서도 BodyText 구역으로 센다(렌더 어댑터가 따로 열어 세던 그대로)
-    const recs = tracked ? readHwp5SectionRecords(c, readHwp5SectionStreams(c, []), []) : sections
+    let recs = sections
+    if (tracked) {
+      const body = readHwp5SectionStreams(c, []), joined = joinedSections(c, body)
+      recs = readHwp5SectionRecords(c, body.filter((_, i) => !joined.has(i)), [])
+    }
     objects = { tables: 0, pictures: 0 }
     for (const rs of recs) for (const r of rs ?? []) { if (isHwp5TableCtrl(r)) objects.tables++; else if (r.tagId === TAG_SHAPE_COMPONENT_PICTURE) objects.pictures++ }
   }
@@ -333,7 +339,7 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
     + el("opf:itemref", [["idref", "header"], ["linear", "yes"]]) + sectionNames.map((_, i) => el("opf:itemref", [["idref", `section${i}`], ["linear", "yes"]])).join("")
     + "</opf:spine></opf:package>")
 
-  return { parts: out, warnings: c.warnings, ...(objects ? { objects } : {}) }
+  return { parts: out, warnings: c.warnings, ...(objects ? { objects } : {}), ...(tracked ? { tracked: true } : {}) }
 }
 
 export interface ConvertToHwpxResult {

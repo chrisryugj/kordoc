@@ -189,6 +189,26 @@ export function collectSections(read: (i: number) => Buffer | null, warnings: Pa
   return out
 }
 
+/**
+ * 변경 추적으로 구역 끝까지 지워져 앞 구역에 합쳐진 구역 번호. 한컴은 합친 최종본을 합쳐진 구역 자리(BodyText)마다 똑같이 저장한다: 바로 앞 구역과
+ * 바이트까지 같고 ViewText 첫 문단이 앞 문단에 합쳐진(문단 머리 @22) 구역이다. 그대로 읽으면 같은 글이 구역 수만큼 되풀이된다
+ * (rhwp issue7587 track_change_deleted_sections 한컴 2020 PDF 2쪽: 세 구역에 같은 두 쪽이 있어 [양식1]이 세 번, 6쪽이었다)
+ */
+export function joinedSections(c: Hwp5Container, sections: Array<Buffer | null>): Set<number> {
+  const out = new Set<number>()
+  if (c.distribution || c.encrypted || !(c.header.flags & FLAG_TRACK_CHANGES)) return out
+  for (let i = 1; i < sections.length; i++) {
+    const own = sections[i], prev = sections[i - 1]
+    if (!own || !prev || !own.equals(prev)) continue
+    try {
+      const raw = c.findStream(`/ViewText/Section${i}`)
+      const head = raw ? readRecords(c.compressed ? decompressStream(Buffer.from(raw)) : Buffer.from(raw), undefined, 1)[0] : undefined
+      if (head?.tagId === TAG_PARA_HEADER && head.data.length >= 24 && head.data.readUInt16LE(22) === 1) out.add(i)
+    } catch { /* ViewText 가 깨졌으면 합쳐졌는지 알 수 없다: 구역을 그대로 읽는다 */ }
+  }
+  return out
+}
+
 /** 구역 수 대조: 찾은 구역이 DocInfo 문서 속성의 구역 수(declared)보다 적거나, 상한까지만 읽었는데 넘는 구역이 있으면 PARTIAL_PARSE 경고.
  *  상한을 넘는 구역은 declared, 없으면 상한 다음 구역 스트림이 있는지로 본다 */
 export function sectionLimitWarning(c: Hwp5Container, count: number, declared: number): ParseWarning | null {
@@ -290,9 +310,11 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     : parseDocInfoFromStream(findStream("/DocInfo"), compressed, encrypted ? undefined : warnings)
   if (!docInfo) warnings.push({ message: "문서 정보(DocInfo)를 읽지 못해 문단 번호·글머리표·제목 판정·글자 서식이 빠졌습니다", code: "PARTIAL_PARSE" })
 
-  const sections = readHwp5SectionStreams(c)
-  if (sections.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
-  const sectionCap = sectionLimitWarning(c, sections.length, docInfo?.sectionCount ?? 0)
+  const streams = readHwp5SectionStreams(c)
+  if (streams.length === 0) throw new KordocError("섹션 스트림을 찾을 수 없습니다")
+  const sectionCap = sectionLimitWarning(c, streams.length, docInfo?.sectionCount ?? 0)
+  // 앞 구역에 합쳐진 구역의 사본은 빼고 읽는다. 구역 번호(렌더 기록의 구역 이름)는 파일에 적힌 차례다
+  const joined = joinedSections(c, streams), sectionNo = streams.map((_, i) => i).filter(i => !joined.has(i)), sections = sectionNo.map(i => streams[i])
   if (sectionCap) warnings.push(sectionCap)
 
   // (#66) 1단계: 섹션 레코드 확보 + 실제 페이지 프리패스 — 조판 캐시(PARA_LINE_SEG)가
@@ -323,7 +345,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     }
   }
   // reflowPages 두 번째 읽기: 캐시로 못 센 구역은 렌더러가 다시 짜 그린 쪽으로 센다(page-reflow-fallback.ts)
-  if (probe) sectionDetects.forEach((d, i) => { if (d && !d.usable) sectionDetects[i] = hwp5RenderedPages(sectionRecords[i]!, sectionTableIds[i], probe.get(`Contents/section${i}.xml`)) ?? d })
+  if (probe) sectionDetects.forEach((d, i) => { if (d && !d.usable) sectionDetects[i] = hwp5RenderedPages(sectionRecords[i]!, sectionTableIds[i], probe.get(`Contents/section${sectionNo[i]}.xml`)) ?? d })
 
   const layoutPages = sectionDetects.length > 0 && sectionDetects.every(d => d != null && d.usable)
   const firstReflowed = layoutPages ? sectionDetects.findIndex(d => d?.reflowed) : -1

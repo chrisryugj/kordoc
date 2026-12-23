@@ -367,6 +367,14 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
     options?.probe?.section(secFiles[si], whole)
     if (legacyXml) for (const lsa of Array.from(whole.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "linesegarray")) lsa.parentNode?.removeChild(lsa)
+    // 앞 구역 끝까지 변경 추적으로 지워 첫 문단이 앞 문단에 합쳐진 구역은 앞 구역에서 이어진다(용지·여백도 앞 구역 것). 같은 내용 HWP 는 한컴이 합친
+    // 최종본을 앞 구역 용지로 저장한다(rhwp issue7587 track_change_deleted_sections)
+    const before = roots[roots.length - 1]
+    if (before && elements(whole).find(p => ln(p) === "p")?.getAttribute("merged") === "1") {
+      for (const p of elements(whole)) before.root.appendChild(p)
+      before.hasDeletionMarkers = true
+      continue
+    }
     for (const [part, root] of splitSectionParts(whole).entries()) {
       options?.probe?.alias(root, secFiles[si])
       const secPr = findFirst(root, "secPr")

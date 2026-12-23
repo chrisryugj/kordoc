@@ -49,7 +49,8 @@ export function hwp5RenderedPages(records: HwpRecord[], tableIds: Map<number, st
   if (!sec?.copy) return null
   const d = renderedSectionPages(sec.copy, sec)
   if (!d) return null
-  const tops = childElements(sec.copy).filter(p => localName(p) === "p")
+  // 변경 추적 사본(ViewText)에서 앞 문단에 합쳐진 문단은 최종본 레코드에 없다
+  const tops = childElements(sec.copy).filter(p => localName(p) === "p" && p.getAttribute("merged") !== "1")
   const nTop = records.filter(r => r.tagId === TAG_PARA_HEADER && r.level === 0).length
   if (tops.length !== nTop) return null
   const byId = new Map<string, number>()

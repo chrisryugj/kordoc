@@ -177,6 +177,36 @@ export async function probeRenderedPages(buffer: ArrayBuffer, source: "hwp" | "h
 }
 
 /**
+ * 표 태그마다 새 id 를 준다. tracked 면 변경 추적으로 지운 구간의 표는 그대로 둔다: 최종본(BodyText)에 없어 파서 표 순번에 들지 않는다.
+ * 지움 깊이는 이야기(subList)마다 따로 구하고, 지운 개체 안은 모두 지운 것이다(para-model.ts prepareDeletedRanges 와 같다)
+ */
+function numberTables(xml: string, tracked: boolean, next: () => number): string {
+  const id = (attrs: string): string => `<hp:tbl${attrs.replace(/\sid="[^"]*"/, "")} id="t${next()}">`
+  if (!tracked) return xml.replace(/<hp:tbl\b([^>]*)>/g, (_m, a: string) => id(a))
+  const depth = [0]
+  return xml.replace(/<(\/?)hp:(subList|deleteBegin|deleteEnd|tbl)\b([^>]*)>/g, (m, close: string, tag: string, a: string) => {
+    const now = depth[depth.length - 1]
+    if (tag === "tbl") return close || now ? m : id(a)
+    if (tag === "deleteBegin") depth[depth.length - 1]++
+    else if (tag === "deleteEnd") depth[depth.length - 1] = Math.max(0, now - 1)
+    else if (close) depth.pop()
+    else if (!a.endsWith("/")) depth.push(now ? Infinity : 0)
+    return m
+  })
+}
+
+/** 변환본 구역 XML 의 첫 문단이 변경 추적으로 앞 구역에 합쳐진 문단(merged="1")이면 그 구역 문단을 앞 구역 XML 끝으로 옮긴다. 파서가 읽는 최종본(BodyText)도 한 구역이다 */
+function joinSections(names: string[], xmls: string[]): void {
+  for (let i = 1; i < xmls.length;) {
+    const at = xmls[i].indexOf("<hp:p "), end = xmls[i].lastIndexOf("</hs:sec>"), prevEnd = xmls[i - 1].lastIndexOf("</hs:sec>")
+    if (at < 0 || end < at || prevEnd < 0 || !/^<hp:p [^>]*\bmerged="1"/.test(xmls[i].slice(at, at + 400))) { i++; continue }
+    xmls[i - 1] = xmls[i - 1].slice(0, prevEnd) + xmls[i].slice(at, end) + "</hs:sec>"
+    names.splice(i, 1)
+    xmls.splice(i, 1)
+  }
+}
+
+/**
  * HWP → HWPX 사본과 변환 경고. 표·그림 수가 레코드와 같을 때만 쓴다(변환이 빠뜨린 개체가 있으면 null → 어댑터).
  * 표 id 는 어댑터·파서와 같은 `t{문서 순번}` 으로 바꾼다 — 표 영역 sourceId 로 파서 IRTable 과 맞추는 쪽(extractTables)이 그대로 돈다
  */
@@ -187,16 +217,24 @@ async function hwpxLikeAdapter(buffer: ArrayBuffer, password?: string): Promise<
   const { tables, pictures: pics } = conv.objects!
   const xmlOf = (n: string): string => conv.parts.get(n)!.data as string
   const names = [...conv.parts.keys()].filter(n => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
-  const xmls = names.map(xmlOf)
+  const xmls = names.map(xmlOf), tracked = !!conv.tracked
+  if (tracked) {
+    const all = [...names]
+    joinSections(names, xmls)
+    for (const n of all) if (!names.includes(n)) conv.parts.delete(n)
+  }
   // 레코드에는 구역 정의 안 바탕쪽 개체도 들었다 — 변환본은 바탕쪽을 masterpageN.xml 로 따로 두므로 함께 센다
   // (바탕쪽에 그림·표가 있는 문서 둘이 구역 XML 만 세어 모자라 어댑터로 빠졌다: 편람 389쪽·교재 끝 빈 구역 쪽 빠짐, 한컴 PDF 384·46쪽)
   const masterNames = [...conv.parts.keys()].filter(n => /^Contents\/masterpage\d+\.xml$/.test(n))
   const masters = new Map(masterNames.map(n => [n.replace(/^Contents\/|\.xml$/g, ""), xmlOf(n)] as const))
   const count = (re: RegExp) => [...xmls, ...masters.values()].reduce((n, x) => n + (x.match(re)?.length ?? 0), 0)
-  if (count(/<hp:tbl\b/g) !== tables || count(/<hp:pic\b/g) < pics) return null
+  let live = 0
+  if (tracked) for (const x of [...xmls, ...masters.values()]) numberTables(x, true, () => ++live)
+  else live = count(/<hp:tbl\b/g)
+  if (live !== tables || count(/<hp:pic\b/g) < pics) return null
   // 레코드 순서대로 번호 — 구역마다 그 구역 정의의 바탕쪽 표가 먼저, 본문 표가 뒤(파서·어댑터 indexHwp5Tables 와 같다)
   let k = 0
-  const renumber = (xml: string): string => xml.replace(/<hp:tbl\b([^>]*)>/g, (_m, a: string) => `<hp:tbl${a.replace(/\sid="[^"]*"/, "")} id="t${++k}">`)
+  const renumber = (xml: string): string => numberTables(xml, tracked, () => ++k)
   const done = new Set<string>()
   names.forEach((n, i) => {
     for (const m of xmls[i].matchAll(/<hp:masterPage idRef="([^"]+)"/g)) {

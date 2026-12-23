@@ -19,7 +19,8 @@ import { isEmf } from "../image/emf.js"
 export function splitSectionParts(root: Element): Element[] {
   const kids = Array.from(root.childNodes as unknown as Node[])
   const first = kids.findIndex(k => k.nodeType === 1 && ln(k as Element) === "p")
-  const starts = kids.map((n, i) => (n.nodeType === 1 && i > first && ln(n as Element) === "p" &&
+  // 변경 추적으로 앞 문단에 합쳐진 문단(merged="1")의 구역 정의는 앞 구역에 묻혀 구역을 나누지 않는다
+  const starts = kids.map((n, i) => (n.nodeType === 1 && i > first && ln(n as Element) === "p" && (n as Element).getAttribute("merged") !== "1" &&
     elements(n as Element).some(r => ln(r) === "run" && elements(r).some(c => ln(c) === "secPr")) ? i : -1)).filter(i => i >= 0)
   if (!starts.length) return [root]
   const parts: Element[] = [root]
