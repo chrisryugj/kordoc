@@ -113,6 +113,16 @@ test("칸마다 이름과 쌍점만 있는 줄은 칸 안 쌍점 뒤가 값 자�
     assert.deepEqual(r.unmatched, [], r.fmt)
     for (const want of ["성명: 홍길동", "생년월일: 1990. 1. 1.", "주소: 가온시 한빛로 1", "연락처: 02-000-0000"]) assert.ok(r.md.includes(want), `${r.fmt} ${want}: ${r.md}`)
   }
+  // 괄호로 끝나는 이름·띄어 쓴 이름도 두 경로가 같게 채운다(서식 보존 경로는 인라인 이름표 읽기로는 괄호 뒤 쌍점을 못 읽는다)
+  const paren = "| 성명(한글): | 생년월일: |\n|---|---|\n| 주 소 : | 연락처(휴대전화) : |\n"
+  for (const r of await fillBoth(paren, { "성명(한글)": "홍길동", 생년월일: "1990. 1. 1.", 주소: "가온시", "연락처(휴대전화)": "02-000-0000" })) {
+    assert.deepEqual(r.unmatched, [], r.fmt)
+    for (const want of ["성명(한글): 홍길동", "생년월일: 1990. 1. 1.", "주 소 : 가온시", "연락처(휴대전화) : 02-000-0000"]) assert.ok(r.md.includes(want), `${r.fmt} ${want}: ${r.md}`)
+  }
+  // 아래 행이 값으로 시작하면 열 머리다: 채우기는 아래 칸에 쓰고, 목록도 칸 안 이름표 줄로 읽지 않는다
+  const head = "| 성명: | 생년월일: |\n|---|---|\n| 3 | 4 |\n"
+  for (const r of await fillBoth(head, { 성명: "홍길동" })) assert.ok(r.md.includes("| 성명: | 생년월일: |") && r.md.includes("| 홍길동 | 4 |"), `${r.fmt}: ${r.md}`)
+  assert.ok(!(await fieldsOf(head)).some(f => f[0] === "성명" && f[1] === ""))
   assert.equal(isInCellLabelRow(["성명:", "생년월일 :"]), true)
   // 옆이 값 칸이면 종전대로 이름표와 값
   assert.equal(isInCellLabelRow(["성명:", ""]), false)

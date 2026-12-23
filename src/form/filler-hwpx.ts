@@ -22,7 +22,7 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
@@ -355,8 +355,26 @@ export async function fillHwpx(
       return true
     }
 
-    /** 표마다 칸 안 이름표 줄(isInCellLabelRow): 전략 3 이 그 칸 문단을 인라인 이름표로 읽는다 */
-    const inCellRowsAll = new Map<ScanTable, Set<ScanCell[]>>()
+    /** 칸 안 이름표 줄의 칸("성명(한글):"): 이름이 키와 꼭 같으면 쌍점 뒤에 값을 적는다. 스칼라는 첫 등장만 (filler.ts fillInCellLabels 와 같은 규칙).
+     *  인라인 이름표 읽기(전략 3)는 쌍점 앞이 글자인 이름만 읽어 괄호로 끝나는 이름을 못 채운다 */
+    const fillInCellColon = (table: ScanTable, cell: ScanCell, rowIdx: number, colIdx: number): void => {
+      const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
+      if (paras.length !== 1 || cell.tables.length > 0) return
+      const text = matchText(paras[0])
+      const name = inCellLabel(text)
+      const key = name === undefined ? "" : normalizeLabel(name)
+      if (!key || blockedLabels?.has(key) || !cursor.has(key) || (!cursor.isArray(key) && matchedLabels.has(key))) return
+      const l = led(paras[0])
+      if (l.fullText !== undefined || l.ranges.length > 0) return
+      const value = cursor.consume(key)
+      if (value === undefined) return
+      l.ranges.push({ start: text.trimEnd().length, end: text.length, replacement: " " + value })
+      l.filledIdx.push(filled.length)
+      l.matchKeys.push(key)
+      matchedLabels.add(key)
+      markFirst(key, "")
+      filled.push({ label: name!, value, row: rowIdx, col: colIdx, key, target: targetOf(table, cell, rowIdx, colIdx) })
+    }
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
       const firstRowAllLabels = table.rows.length >= 2 && table.rows[0].length > 0 && table.rows[0].every(cell => {
@@ -395,7 +413,6 @@ export async function fillHwpx(
         ? singleColumnHeads(table.rows.map(row => cellLabelText(row[0]))) : []
       // 칸마다 이름과 쌍점만 있는 줄: 열 머리 행(아래가 값 자리)이 아니면 칸 안 쌍점 뒤가 값 자리
       const inCellRows = new Set(table.rows.filter((row, r) => !skipRows.has(r) && isInCellLabelRow(row.map(cellLabelText))))
-      inCellRowsAll.set(table, inCellRows)
 
       // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙). 병합 없는 고른 격자만
       const pairValues = pairValueCells(table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : [])
@@ -410,8 +427,11 @@ export async function fillHwpx(
         // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
         const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
         if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
-        // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸 안 쌍점 뒤가 값 자리다: 옆 칸에 쓰지 않고 전략 3(cellColonParas)이 채운다
-        if (inCellRows.has(cells)) continue
+        // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸 안 쌍점 뒤가 값 자리다: 옆 칸에 쓰지 않는다
+        if (inCellRows.has(cells)) {
+          for (let colIdx = 0; colIdx < cells.length; colIdx++) fillInCellColon(table, cells[colIdx], rowIdx, colIdx)
+          continue
+        }
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
           if (pairValues.has(colIdx)) continue
           const labelText = cellLabelText(cells[colIdx])
@@ -612,7 +632,7 @@ export async function fillHwpx(
     for (const t of allTables) {
       if (boxOf.has(t.rows[0]?.[0]?.paragraphs[0])) continue
       for (const row of t.rows) for (const c of row) {
-        if ((!isRightmost(t, c) && !inCellRowsAll.get(t)?.has(row)) || c.tables.length > 0) continue
+        if (!isRightmost(t, c) || c.tables.length > 0) continue
         for (const p of c.paragraphs) if (!p.inTextbox && /^\s*[^:：\s][^:：]{0,24}[:：]\s*$/.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
       }
     }

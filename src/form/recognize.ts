@@ -380,6 +380,10 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
   if (table.cols >= 2) {
     // 이름표·값·이름표·값 꼴 표("부서명 | 총무과 | 담당자 | 김가온")는 둘씩 끊어 읽는다: 값 열 칸은 이름표가 아니다 (pairValueCells)
     const pairValues = pairValueCells(gridTexts(table, covered))
+    /** 채우기의 열 머리 표 판정(filler isHeaderDataTable·filler-hwpx skipRows)과 같다: 첫 행이 모두 이름표, 둘째 행 첫 칸이 이름표가 아님 */
+    const second = table.cells[1]?.find((cell, c) => cell && !covered[1][c])
+    const headerData = table.rows >= 2 && !!second && (!isLabelCell(second.text) || isDatePlaceholder(second.text))
+      && (table.cells[0]?.every(cell => { const t = cell?.text.trim() ?? ""; return t.length > 0 && t.length <= 20 && isLabelCell(t) }) ?? false)
     for (let r = 0; r < table.rows; r++) {
       if (process.has(r)) continue
       const head = heads.get(r)
@@ -409,7 +413,8 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
       // 칸 셋 이상이 모두 이름표인 목록 머리 행: 아래 끝 칸 규칙(이름 뒤가 값 자리)을 쓰지 않는다
       const listHead = anchors.length > 2 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)
       // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸마다 제 값 자리(쌍점 뒤)를 가진 칸이다. 옆 칸을 값으로 읽지 않는다
-      if (isInCellLabelRow(anchors.map(x => x?.text ?? ""))) {
+      // 첫 행이 모두 이름표이고 둘째 행이 값으로 시작하는 표의 첫 행은 채우기가 열 머리로 본다(아래 칸에 쓴다): 종전대로 둔다
+      if (!(r === 0 && headerData) && isInCellLabelRow(anchors.map(x => x?.text ?? ""))) {
         for (let c = 0; c < table.cols; c++) {
           const cell = covered[r][c] ? undefined : table.cells[r]?.[c]
           // 이름 글은 종전 규칙이 내던 꼴 그대로: 끝 칸은 이름만("접수일시"), 앞 칸은 쌍점만 뗀다("접수번호 ")
