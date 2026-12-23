@@ -167,10 +167,17 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   // 행 높이(measureTableRowHeights)는 칸 위 간격을 품고 마지막 행은 아래 간격까지 품는다 — 칸 틀은 그 간격을 뺀 자리
   if (sp > 0) for (const g of geom) { g.y += sp; g.h -= sp + (g.c.ra + g.c.rs >= nRows ? sp : 0) }
   drawTableFills(tbl, geom, ctx)
+  // 칸 안 표의 그림은 바깥 칸에서도 잘린다. 쪽 영역 제한을 끈(flowWithText 0) 떠 있는 표는 칸을 벗어난다
+  const boxSaved = ctx.cellBox, around = staysInCell(tbl) ? boxSaved : undefined, fixedRows = tblSz?.getAttribute("protect") === "1"
   for (const g of geom) {
     const { c } = g
     if (!c.sub || (g.pieces && g.pieces.length === 0)) continue
     ctx.page = g.page
+    // 여러 단에 갈린 칸은 조각마다 가로 자리가 달라 바깥 칸의 범위만 쓴다
+    ctx.cellBox = g.pieces && flow ? around : {
+      x0: Math.max(g.x, around?.x0 ?? -Infinity), x1: Math.min(g.x + g.w, around?.x1 ?? Infinity),
+      y1: Math.min(fixedRows && !g.pieces ? g.y + g.h - c.marginB : Infinity, around?.y1 ?? Infinity),
+    }
     if (g.pieces) {
       // 갈린 칸 — 줄마다 그 줄이 든 조각의 쪽·위치로(첫 조각 위 기준 vertpos 로 잠시 바꿔 그린 뒤 되돌린다)
       const boxes = cellLineBoxes(c, ctx.geom.BODY_H)
@@ -233,14 +240,7 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
       for (const { segs, saved, savedH } of laid) segs.forEach((sg, i) => { sg.setAttribute("vertpos", saved[i] ?? "0"); if (savedH[i] != null) sg.setAttribute("horzpos", savedH[i]!) })
       continue
     }
-    // 칸보다 넓은 인라인 개체는 칸 경계에서 잘린다(한컴 PDF: 칸 폭 157pt 칸의 167pt 사진이 칸 안쪽까지만 보인다)
     const innerW = g.w - c.marginL - c.marginR
-    const overWide = elements(c.sub).some(q => ln(q) === "p" && buildPara(q).objs.some(o => o.inline && o.tag === "pic" && o.width > innerW + 50))
-    if (overWide) {
-      const cid = `cclip${ctx.defs.length}`
-      ctx.defs.push(`<clipPath id="${cid}"><rect x="${pt(g.x)}" y="${pt(g.y)}" width="${pt(g.w)}" height="${pt(g.h)}"/></clipPath>`)
-      emit(ctx, `<g clip-path="url(#${cid})">`)
-    }
     const innerH = g.h - c.marginT - c.marginB
     const extent = cellContentExtent(c, ctx.extentMemo)
     const va = c.sub.getAttribute("vertAlign") ?? "TOP"
@@ -278,8 +278,8 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
     }
     for (const [sg, hp] of moved) sg.setAttribute("horzpos", hp ?? "0")
     for (const [sg, v] of zoneMoved) sg.setAttribute("vertpos", v ?? "0")
-    if (overWide) { ctx.page = g.page; emit(ctx, "</g>") }
   }
+  ctx.cellBox = boxSaved
   drawTableLines(tbl, geom, ctx)
   ctx.page = startPage
   ctx.splitCell = splitSaved
@@ -296,9 +296,26 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 
 // ─── 이미지 ───────────────────────────────────────
 
+/** 칸 안에 놓이는 개체인가. 쪽 영역 안으로 제한을 끈(flowWithText 0) 떠 있는 개체는 칸을 벗어나고, 묶음 안 그림(pos 없음)은 묶음을 따른다 */
+const staysInCell = (el: Element): boolean => {
+  const pos = findChildByLocalName(el, "pos")
+  return !!pos && (pos.getAttribute("treatAsChar") === "1" || pos.getAttribute("flowWithText") !== "0")
+}
+
+/**
+ * 칸을 넘는 그림은 칸 바깥 변에서 잘린다. 글과 표는 안 잘린다(한컴 PDF: 바깥 변을 넘은 글자처럼 취급 그림 362장 중 356장이 그 변까지 보이고, 안쪽
+ * 여백만 넘은 155장 중 151장은 다 보인다. 떠 있는 그림도 같다: 156776114 4쪽 가로 오프셋 −887 인 사진은 왼쪽 3.72pt 가 잘린다).
+ * 크기를 고정한 표(sz protect)는 행이 자라지 않아 칸 안쪽 아래 변에서도 잘린다(156776047 13쪽 도표 2.88pt)
+ */
 export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
-  const sz = findChildByLocalName(pic, "sz")
+  const sz = findChildByLocalName(pic, "sz"), box = ctx.cellBox
   let w = num(sz, "width", 5669), h = num(sz, "height", 5669)
+  const cut = !!box && (x < box.x0 - 1 || x + w > box.x1 + 1 || y + h > box.y1 + 1) && staysInCell(pic)
+  if (cut) {
+    const cid = `cclip${ctx.defs.length}`
+    ctx.defs.push(`<clipPath id="${cid}"><rect x="${pt(box.x0)}" y="0" width="${pt(Math.max(0, box.x1 - box.x0))}" height="${pt(Math.max(0, Math.min(box.y1, ctx.pageH)))}"/></clipPath>`)
+    emit(ctx, `<g clip-path="url(#${cid})">`)
+  }
   // 돌린 사진: sz 는 돌린 외접 상자, 그림은 curSz 틀(원래 크기 그대로면 0)로 그 상자 중심에 놓고 돌린다 (objectGeometry, #116)
   const cur = findChildByLocalName(pic, "curSz"), org = findChildByLocalName(pic, "orgSz"), flip = findChildByLocalName(pic, "flip")
   const cw = num(cur, "width"), ch = num(cur, "height")
@@ -309,6 +326,7 @@ export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
   if (rotated.rotation || flipX || flipY) { flipX = flipX !== cw < 0; flipY = flipY !== ch < 0 }
   drawPicFrame(pic, x, y, w, h, rotated.transform, ctx, flipX, flipY)
   if (rotated.rotation) ctx.regionRotations.pop()
+  if (cut) emit(ctx, "</g>")
 }
 
 /** 묶음 안 그림은 행렬(transform)에 뒤집기까지 들어 있다 */
