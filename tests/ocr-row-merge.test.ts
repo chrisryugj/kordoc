@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { mergeRowOverlaps } from "../src/ocr/row-merge.js"
+import { mergeRowOverlaps, mergedParts } from "../src/ocr/row-merge.js"
+import { OcrEngine, DEFAULT_OCR_TUNING } from "../src/ocr/engine.js"
 
 const W = 200, H = 80
 type Rect = [x0: number, y0: number, x1: number, y1: number]
@@ -77,5 +78,64 @@ describe("mergeRowOverlaps — 글자 하나를 나눠 문 검출 상자", () =>
     const across = [{ x: 4, y: 12, w: 108, h: 46 }, { x: 92, y: 12, w: 44, h: 46 }]
     assert.deepEqual(mergeRowOverlaps(page([...cells, [89, 0, 92, H]]), W, across), across)
     assert.deepEqual(mergeRowOverlaps(page(cells), W, across), [{ x: 4, y: 12, w: 132, h: 46 }])
+  })
+})
+
+describe("합친 상자는 읽어 보고 받는다", () => {
+  const left = { x: 4, y: 12, w: 122, h: 46 }, right = { x: 84, y: 12, w: 82, h: 46 }, speck = { x: 0, y: 0, w: 8, h: 8 }
+  const union = { x: 4, y: 12, w: 162, h: 46 }
+  type Read = [text: string, confidence: number]
+  /** 인식기 대신 상자 폭마다 정해 둔 글·신뢰도를 돌려주는 엔진 (122 = 왼쪽, 82 = 오른쪽, 162 = 합친 상자) */
+  const confirm = (reads: Record<number, Read>, boxes = [left, speck, right]) => {
+    const engine = Object.create(OcrEngine.prototype)
+    engine.recognizeJobs = async (_: Uint8Array, __: number, jobs: Array<{ box: { w: number } }>) =>
+      jobs.map(j => (reads[j.box.w] ? { text: reads[j.box.w][0], confidence: reads[j.box.w][1], steps: [], stepPx: 1 } : null))
+    const rgba = page(glyphs().flat())
+    return engine.confirmRowMerges(rgba, W, boxes, mergeRowOverlaps(rgba, W, boxes), DEFAULT_OCR_TUNING)
+  }
+  it("mergedParts 는 합친 상자마다 원 상자를 검출 순서로 준다", () => {
+    const boxes = [right, speck, left], merged = mergeRowOverlaps(page(glyphs().flat()), W, boxes)
+    assert.deepEqual([...mergedParts(boxes, merged)], [[union, [right, left]]])
+    assert.equal(mergedParts(boxes, boxes).size, 0)
+    // 다른 합친 상자 안에 포개진 원 상자도 합친 상자 하나에만 든다
+    const big = { x: 0, y: 0, w: 190, h: 70 }
+    assert.deepEqual([...mergedParts([right, left, speck], [big, union])], [[big, [right, left, speck]], [union, []]])
+  })
+  it("합친 줄이 원 상자 어느 것보다 또렷이 읽히면 합친 상자로 읽는다", async () => {
+    // 반쪽 글자를 다른 글자로 읽은 두 상자 — 합친 줄은 원 상자 글과 다르지만 가장 또렷하다
+    assert.deepEqual(await confirm({ 122: ["함평록", 0.79], 82: ["경축제 관광재단", 0.92], 162: ["함평축제 관광재단", 0.99] }), [union, speck])
+    // 원 상자가 이음매 밖 글자까지 틀리게 읽었어도("AI" → "A") 합친 줄이 가장 또렷하면 받는다
+    assert.deepEqual(await confirm({ 122: ["“A를ㅎ", 0.79], 82: ["공부하고 도전하는", 0.98], 162: ["“AI를 공부하고 도전하는", 0.997] }), [union, speck])
+    // 가장 또렷한 원 상자에 못 미치면 되돌린다
+    assert.deepEqual(await confirm({ 122: ["“A를ㅎ", 0.79], 82: ["공부하고 도전하는", 0.98], 162: ["“AI를 공부하고 도전하는", 0.97] }), [left, right, speck])
+  })
+  it("원 상자 글을 이음매 글자만 빼고 그대로 담으면 가장 흐린 원 상자보다 또렷하기만 해도 받는다", async () => {
+    // 오른쪽 상자는 따로도 또렷하다(0.99) — 합친 줄(0.98)이 왼쪽 끝의 조각 글자 "고" 만 지웠다
+    assert.deepEqual(await confirm({ 122: ["02-01 고", 0.91], 82: ["교통수단별", 0.99], 162: ["02-01 교통수단별", 0.98] }), [union, speck])
+    // 가장 흐린 원 상자보다도 흐리면 되돌린다
+    assert.deepEqual(await confirm({ 122: ["02-01 고", 0.91], 82: ["교통수단별", 0.99], 162: ["02-01 교통수단별", 0.9] }), [left, right, speck])
+  })
+  it("따로 읽어 멀쩡한 두 줄은 원 상자로 되돌린다", async () => {
+    // 합친 줄이 이음매 밖 글자를 바꿔 읽고(Ⅱ → ||) 또렷하지도 않다
+    assert.deepEqual(await confirm({ 122: ["[표 Ⅱ-19] 현황", 0.93], 82: ["64", 0.62], 162: ["[표 ||-19] 현황64", 0.71] }), [left, right, speck])
+    // 원 상자 글을 그대로 담아도 가장 또렷한 쪽·가장 흐린 쪽 어느 것보다도 흐리면 되돌린다(글자 크기가 다른 두 줄)
+    assert.deepEqual(await confirm({ 122: ["PDF", 0.998], 82: ["스캔·도장", 0.993], 162: ["PDF스캔·도장", 0.984] }), [left, right, speck])
+    // 맨 오른쪽 상자 글의 뒤 절반이 달라져도 되돌린다
+    assert.deepEqual(await confirm({ 122: ["가나다", 0.9], 82: ["라마바사", 0.9], 162: ["가나다라마비서", 0.99] }), [left, right, speck])
+    // 안 읽힌 원 상자는 견줌에서 뺀다 — 읽힌 쪽(0.95)보다 흐린 합친 줄을 받지 않는다
+    assert.deepEqual(await confirm({ 122: ["가나다", 0.95], 162: ["가나다ㅁ", 0.4] }), [left, right, speck])
+    // 합친 줄이 이음매에서 먼 글자를 잃으면 신뢰도가 높아도 되돌린다("홀수형" + "(Odd…" → "수_(Odd…")
+    assert.deepEqual(await confirm({ 122: ["홀수형", 0.9], 82: ["(Odd number type)", 0.93], 162: ["수(Odd number type)", 0.95] }), [left, right, speck])
+    // 낱말 사이가 붙어 읽혀도 되돌린다("통 458-0622 가족상담 070-…" → "통458-0622가족상담070-…")
+    assert.deepEqual(await confirm({ 122: ["공 통", 0.84], 82: ["통 458 가족상담 070", 0.97], 162: ["공 통458가족상담070", 0.99] }), [left, right, speck])
+    // 합친 줄이 안 읽혀도 되돌린다
+    assert.deepEqual(await confirm({ 122: ["가나", 0.6], 82: ["다라", 0.6] }), [left, right, speck])
+  })
+  it("합친 것이 없으면 인식기를 부르지 않는다", async () => {
+    const apart = [{ x: 4, y: 12, w: 84, h: 46 }, { x: 84, y: 12, w: 82, h: 46 }]
+    const engine = Object.create(OcrEngine.prototype)
+    engine.recognizeJobs = async () => { throw new Error("부르면 안 된다") }
+    const rgba = page(glyphs().flat())
+    assert.deepEqual(await engine.confirmRowMerges(rgba, W, apart, mergeRowOverlaps(rgba, W, apart), DEFAULT_OCR_TUNING), apart)
   })
 })

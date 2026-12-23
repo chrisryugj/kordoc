@@ -37,7 +37,7 @@ import { restoreGlyphs, ringAsks, ringGlyph, trimInklessEnds } from "./glyph-res
 import type { RingRead } from "./glyph-restore.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
 import { bandBoxes, splitBoxAtCellRules, splitBoxAtRowRules, lineCrop, type Box, REC_HEIGHT } from "./crop.js"
-import { mergeRowOverlaps } from "./row-merge.js"
+import { mergeRowOverlaps, mergedParts } from "./row-merge.js"
 import { createOrtSession, disableOrtTelemetry, ortProvidersSetting } from "./runtime-env.js"
 import { findOcrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 import { ctcCandidates } from "./ctc-beam.js"
@@ -207,7 +207,7 @@ export class OcrEngine {
       }
     }
     // 검출기가 글자 중간에서 끊은 글줄은 가르기 전에 다시 잇는다(row-merge.ts) — 칸 경계를 넘어 이어진 상자는 아래에서 경계선에 다시 갈린다
-    const lines = tuning.postprocess ? mergeRowOverlaps(rgba, width, detected) : detected
+    const lines = tuning.postprocess ? await this.confirmRowMerges(rgba, width, detected, mergeRowOverlaps(rgba, width, detected), tuning) : detected
     const rows = rowRules.length ? lines.flatMap(b => splitBoxAtRowRules(b, rowRules)) : lines
     const boxes = cellRules.length ? rows.flatMap(b => splitBoxAtCellRules(b, cellRules)) : rows
     const footer = tuning.postprocess ? footerInkBox(rgba, width, height, boxes) : null
@@ -731,6 +731,52 @@ export class OcrEngine {
   }
 
   // ─── rec ─────────────────────────────────────────────
+
+  /**
+   * 합친 상자(row-merge.ts)를 읽어 보고 받는다. 잉크가 겹쳐도 따로 읽어 멀쩡한 줄은 합치면 오히려 틀렸다: 글자 크기가 다른 이름표와
+   * 설명("PDF" + "스캔 · 도장 · 서식" 에서 가운뎃점 탈락), 작은 글 스캔("홀수형" 0.97 + "(Odd number type)" → "수_(Odd…" 0.95),
+   * 목차 줄과 리더 뒤 쪽 번호("[표 Ⅱ-19] …" 의 Ⅱ 가 II 로). 합친 줄이 이음매에서 먼 바깥 글자와 띄어쓰기를 그대로 읽고,
+   * 원 상자 어느 것보다 또렷하거나(함평 목차 "부서를" 0.79 + "별" 0.99 → "부서별" 1.00), 원 상자들의 글을 이음매 글자만 빼고 그대로
+   * 담으면서 가장 흐린 원 상자보다 또렷할 때만("02-01-01 고" 0.91 + "교통수단별 …" → "02-01-01 교통수단별 …" 0.98) 받는다.
+   * 원 상자도 본 경로처럼 끝자락 지운 crop 과 그대로를 둘 다 읽어 높은 쪽으로 견준다
+   */
+  private async confirmRowMerges(rgba: Uint8Array, width: number, detected: Box[], merged: Box[], tuning: Readonly<OcrTuning>): Promise<Box[]> {
+    const parts = mergedParts(detected, merged)
+    if (!parts.size) return merged
+    const jobs: LineJob[] = []
+    const groupOf = new Map<Box, number>()
+    for (const b of [...parts.keys(), ...[...parts.values()].flat()]) {
+      if (groupOf.has(b)) continue
+      const gray = grayCrop(rgba, width, b)
+      const trim = tuning.trimEdges ? edgeTrim(gray, b.w, b.h, inkStats(gray)) : null
+      if (trim) jobs.push({ box: b, rot: 0, group: groupOf.size, keep: { ...trim, bg: median(gray) } })
+      jobs.push({ box: b, rot: 0, group: groupOf.size })
+      groupOf.set(b, groupOf.size)
+    }
+    const res = await this.recognizeJobs(rgba, width, jobs, tuning.recBatch)
+    const best = new Map<number, { text: string; spaces: number; score: number }>()
+    jobs.forEach((job, i) => {
+      const r = res[i], raw = r?.text.trim() ?? "", text = raw.replace(/\s/g, "")
+      const score = text ? r!.confidence - (job.keep ? KEEP_MARGIN : 0) : 0
+      if (!best.has(job.group) || score > best.get(job.group)!.score) best.set(job.group, { text, spaces: raw.length - text.length, score })
+    })
+    const read = (b: Box) => best.get(groupOf.get(b)!)!
+    return merged.flatMap(u => {
+      const own = parts.get(u)
+      if (!own) return [u]
+      // 안 읽힌 원 상자(점·선 조각)는 신뢰도 견줌에서 뺀다 — 넣으면 가장 흐린 쪽이 0 이 되어 무엇이든 받는다
+      const whole = read(u), each = own.map(read), scores = each.map(r => r.score).filter(v => v > 0)
+      if (!scores.length) return [u]
+      // 이음매에서 먼 바깥 절반은 합쳐 읽어도 그대로여야 한다 — 맨 왼쪽 상자 글의 앞 절반으로 시작하고 맨 오른쪽 상자 글의 뒤 절반으로 끝난다
+      const first = each[own.indexOf(own.reduce((a, b) => (b.x < a.x ? b : a)))].text, last = each[own.indexOf(own.reduce((a, b) => (b.x > a.x ? b : a)))].text
+      const ends = whole.text.startsWith(first.slice(0, Math.ceil(first.length / 2))) && whole.text.endsWith(last.slice(last.length >> 1))
+      // 이음매에 닿는 끝 글자는 조각을 읽은 것일 수 있다 — 왼쪽에 이웃이 있으면 첫 글자, 오른쪽에 있으면 끝 글자를 빼고 견준다
+      const kept = own.every((b, i) => whole.text.includes(each[i].text.slice(own.some(o => o.x < b.x) ? 1 : 0, own.some(o => o.x > b.x) ? -1 : undefined)))
+      // 합친 crop 은 원 상자보다 높아 글자가 작게 들어간다 — 낱말 사이가 붙어 읽히면(이음매마다 하나는 조각 글자 옆 공백일 수 있다) 되돌린다
+      const spaced = whole.spaces >= each.reduce((n, r) => n + r.spaces, 0) - (own.length - 1)
+      return ends && spaced && (whole.score > Math.max(...scores) || kept && whole.score > Math.min(...scores)) ? [u] : own
+    })
+  }
 
   /** 라인 작업들을 폭 비율 순으로 배치 인식 — 결과는 jobs 순서 */
   private async recognizeJobs(

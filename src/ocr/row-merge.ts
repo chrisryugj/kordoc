@@ -77,3 +77,20 @@ export function mergeRowOverlaps(rgba: Uint8Array, width: number, boxes: Box[]):
   }
   return out
 }
+
+/**
+ * 합친 상자마다 그 원 상자들(검출 순서) — 합친 목록에 새로 생긴 상자가 합친 것이고, 목록에서 빠진 원 상자 가운데 그 안에 든 것이 원 상자다.
+ * 합친 상자를 읽어 보고 원 상자로 되돌릴 때 쓴다(engine.ts confirmRowMerges)
+ */
+export function mergedParts(boxes: Box[], merged: Box[]): Map<Box, Box[]> {
+  let gone = boxes.filter(b => !merged.includes(b))
+  const out = new Map<Box, Box[]>()
+  for (const u of merged) {
+    if (boxes.includes(u)) continue
+    const own = gone.filter(b => b.x >= u.x && b.y >= u.y && b.x + b.w <= u.x + u.w && b.y + b.h <= u.y + u.h)
+    out.set(u, own)
+    // 원 상자 하나는 합친 상자 하나에만 — 다른 합친 상자 안에 포개져 있어도 두 번 세지 않는다
+    gone = gone.filter(b => !own.includes(b))
+  }
+  return out
+}
