@@ -121,16 +121,21 @@ function hasBoxTitle(t: IRTable): boolean {
   return !!body && body[0].colSpan === t.cols && !!body[0].text.trim()
 }
 
-export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number, number>, lex?: WrapLexicon): void {
+/**
+ * @param furniture 쪽마다 되풀이되는 머리말·꼬리말 상자 표(removeHeaderFooterBlocks 표 판정) — 표 조각이 못 되고, 두 조각 사이에 끼어도
+ *  꼬리말 상자 위에 뒤 조각 첫 행이 들어갈 자리가 없을 때만(filledToFooter) 건너 잇는다
+ */
+export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number, number>, lex?: WrapLexicon, furniture?: ReadonlySet<IRBlock>): void {
   mergeColumnFlow(blocks, pageHeights, lex)
   for (let i = blocks.length - 2; i >= 0; i--) {
+    if (furniture?.has(blocks[i])) continue
     const tail = tailOf(blocks[i])
     if (tail.type !== "table" || !tail.table || !tail.bbox || !tail.pageNumber) continue
     // 다음 표 — 다음 쪽까지만 훑는다 (글만 긴 문서에서 블록마다 끝까지 훑지 않게). 앞 표 테두리 안에 든 표(칸 안 예시 상자가 따로 나온
     // 것)와 앞 표 왼쪽 단의 표(2단 지면)는 건너뛴다 — 편람 [별표 4] 서식 설계기준표는 "3. 쪽번호" 칸 안 예시 상자가 쪽 마지막 표가
     // 되어 다음 쪽 조각과 끊겼다
     let j = i + 1
-    const skip = (b: IRBlock): boolean => b.type !== "table" || [blocks[i], tail].some(t => insideTable(b, t) || leftColumnOf(b, t))
+    const skip = (b: IRBlock): boolean => b.type !== "table" || !!furniture?.has(b) || [blocks[i], tail].some(t => insideTable(b, t) || leftColumnOf(b, t))
     while (j < blocks.length && skip(blocks[j]) && (blocks[j].pageNumber ?? 0) <= tail.pageNumber + 1) j++
     const curr = blocks[j]
     // 붙인 이어짐 조각과 같은 쪽에 이어 놓인 표는 종전처럼 표 첫 쪽에서 본다 (규제영향분석서 연도별 편익 표: 다음 쪽 첫머리 조각 바로 아래
@@ -143,7 +148,10 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
     // 제목 하나 아래 온 폭 본문을 둔 상자는 제목이 바뀌면 새 표다. 일반 병합 칸의 글 변화와 구별한다.
     if (hasBoxTitle(prev.table) && hasBoxTitle(curr.table)
       && !rowTextsEqual(prev.table.cells[0], curr.table.cells[0]) && sameHeadShape(prev.table.cells[0], curr.table.cells[0])) continue
-    const joined = j === i + 1 || blocks.slice(i + 1, j).every(b => besideOwn(b, prev, curr) || insideTable(b, prev) || insideTable(b, curr) || pageNumberBetween(b, prev, curr, pageHeights))
+    const between = blocks.slice(i + 1, j)
+    const boxes = furniture ? between.filter(b => furniture.has(b)) : []
+    const joined = (j === i + 1 || between.every(b => boxes.includes(b) || besideOwn(b, prev, curr) || insideTable(b, prev) || insideTable(b, curr) || pageNumberBetween(b, prev, curr, pageHeights)))
+      && (boxes.length === 0 || filledToFooter(prev, curr, boxes))
       ? (looksContinued(prev, curr, pageHeights) && !restartsTable(blocks, i, curr.table, pageHeights) ? joinClipParts(prev, curr, pageHeights, lex) ?? false : null)
       : null
     if (joined) {
@@ -296,6 +304,21 @@ function mergeColumnFlow(blocks: IRBlock[], pageHeights?: Map<number, number>, l
     blocks.splice(Math.max(i, k), 1)
     i = at - 1 // 이은 표가 다시 오른쪽 단으로 이어질 수 있다 (세 단)
   }
+}
+
+/**
+ * 꼬리말 상자를 사이에 둔 두 조각 — 앞 조각 밑변과 그 쪽 꼬리말 상자 윗변 사이에 뒤 조각의 첫 본문 행(되풀이된 머리 행 다음 행)이
+ * 들어갈 자리가 없어야 쪽 넘김이다. 자리가 남았는데 다음 쪽에서 시작했으면 한컴이 그 행을 앞 쪽에 놓았을 것이라 새 표다.
+ * 의료방사선 보도자료 붙임(쪽마다 쪽 번호 상자 "- | 7 -", 윗변 68.1pt): 카드뉴스 표 7쪽 조각 밑변 74.9pt(남은 자리 6.8pt) → 8쪽 첫 행
+ * 20.5pt 는 한 표(HWPX 8×2), 다음 붙임의 9쪽 표 밑변 129.1pt(남은 자리 61pt) → 10쪽 표 첫 행 20.4pt 는 따로 만든 두 표(HWPX 4×2 둘).
+ * 앞 쪽에 꼬리말 상자가 없거나(머리말 상자만 낀 경우) 뒤 조각 행 높이를 모르면 남은 자리를 잴 수 없어 종전대로 잇지 않는다
+ */
+function filledToFooter(prev: IRBlock, curr: IRBlock, boxes: IRBlock[]): boolean {
+  const tops = boxes.filter(b => b.bbox && b.pageNumber === prev.pageNumber && b.bbox.y + b.bbox.height <= prev.bbox!.y + 1).map(b => b.bbox!.y + b.bbox!.height)
+  const ys = TABLE_ROWYS.get(curr.table!)
+  if (!tops.length || !ys || ys.length < 2) return false
+  const first = Math.min(Math.max(0, repeatedHeaderRows(prev.table!, curr.table!)), ys.length - 2)
+  return prev.bbox!.y - Math.max(...tops) < ys[first] - ys[first + 1]
 }
 
 /** 붙임·참고·별지 등 첨부 머리표 — 쪽 첫머리에 이런 칸으로 시작하는 표는 앞 쪽 표의 이어짐이 아니다 */
