@@ -33,6 +33,28 @@ function escapeDollars(s: string): string {
   return out + s.slice(from)
 }
 
+/** 패치가 문단 글에서 수식 개체 하나를 나타내는 글자 (XML·마크다운에 쓰이지 않는 비문자) */
+export const MATH_MARK = "\uFDDA"
+/** 마크다운 글의 수식 스팬. 글자 $ 는 파서가 \$ 로 내므로 걸리지 않는다 */
+export const MATH_SPANS = /(?<!\\)(?:\$\$(?:\\[\s\S]|[^\\$])+\$\$|\$(?:\\[^\n]|[^\\$\n])+\$)/g
+const MATH_TIGHT = new RegExp(`(?<=[^\\s*>])(?=${MATH_MARK})|(?<=${MATH_MARK})(?=[^\\s*<])`, "g")
+
+/**
+ * 마크다운·IR 글의 수식 스팬을 MATH_MARK 로 바꾼 글과 스팬 목록.
+ * 파서는 수식 앞뒤에 늘 빈칸을 두므로 글에 바로 맞닿은 수식도 한 칸 띄운다(강조 표지와는 띄우지 않는다)
+ */
+export function maskMath(text: string): { text: string; maths: string[] } {
+  const maths: string[] = []
+  if (!text.includes("$")) return { text, maths }
+  const masked = text.replace(MATH_SPANS, m => { maths.push(m); return MATH_MARK })
+  return { text: masked.replace(MATH_TIGHT, " "), maths }
+}
+
+/** 고치기 전후의 수식 스팬이 같은 차례로 같은가 (수식 안 빈칸은 보지 않는다) */
+export function sameMaths(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((m, i) => m.replace(/\s+/g, "") === b[i].replace(/\s+/g, ""))
+}
+
 /** LaTeX 를 마크다운 수식 스팬으로. 빈 글은 빈 문자열 */
 export function mathSpan(latex: string, display = false): string {
   if (!latex) return ""

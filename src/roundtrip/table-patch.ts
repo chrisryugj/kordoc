@@ -11,14 +11,14 @@
 import type { BorderVariants } from "./border-variants.js"
 import type { IRCell, IRTable, PatchSkip } from "../types.js"
 import {
-  buildParagraphSplices, buildRangeSplices, findElementEnd, paraTText,
+  buildParagraphSplices, buildRangeSplices, findElementEnd, paraTText, shownText,
   type SectionScan, type ScanCell, type ScanParagraph, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
   looseRaw, normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
   CELL_TABLE, replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, boxLines, columnCellEdits,
   replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables,
-  splitCellNote, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
+  splitCellNote, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
 } from "./markdown-units.js"
 import { patchTableRows, type InsertCell } from "./table-rows.js"
 import { buildEmbeddedLineSplices } from "./embedded-line-patch.js"
@@ -27,9 +27,10 @@ import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
 import { isDatePlaceholder } from "../form/recognize.js"
 import { hasInlineCellBlocks } from "../table/builder.js"
 import { CELL_BR } from "../table/md-escape.js"
+import { maskMath, sameMaths } from "../math-span.js"
 import { clickHereEditSplices } from "../form/click-here.js"
 import { noteEditSplices } from "./note-edit.js"
-import { paraLines } from "./line-break-edit.js"
+import { lineBreakTextSplices, paraLines } from "./line-break-edit.js"
 import { restructureCellLines, styledFill } from "./structure-edit.js"
 import { fallbackCellEdit, styledText } from "./text-fallback.js"
 import { CELL_TOKEN_RE, PICTURE, noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
@@ -475,16 +476,18 @@ export function matchesOutsideNested(irCell: IRCell, scanJoined: string): boolea
 
 /** 칸에서 스캔 문단 글 합산(빈 문단 빼고) */
 export function scanCellText(cell: ScanCell): string {
-  return cell.paragraphs.map(p => p.text).filter(t => normForMatch(t)).join("\n")
+  return cell.paragraphs.map(shownText).filter(t => normForMatch(t)).join("\n")
 }
 
 /** 평탄화한 칸 글이 스캔 문단 글과 같은가. 첨자 태그·각주 표기·이미지 토큰은 원문 hp:t 에 없는 파서 표기라 떼고 맞댄다 */
 export function cellTextMatchesScan(irCell: IRCell, scanJoined: string): boolean {
   // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
   const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
-  return normForMatch(scanJoined) === normForMatch(noteless(noScriptTags(stripCellTokens(irCell.text))))
+  return normForMatch(scanJoined) === normForMatch(noteless(noScriptTags(stripCellTokens(maskMath(irCell.text).text))))
 }
 
+/** 수식이 든 칸의 줄 수를 바꾼 편집을 건너뛴 사유 */
+export const MATH_LINES_SKIP = "수식이 든 칸의 줄 추가·삭제는 미지원"
 export const CELL_COMPLEX_SKIP = "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가"
 
 /**
@@ -502,6 +505,51 @@ export function applyCellEdit(
   if (!order.plan) noteObjectMove(ctx.skipped, n, notes, before, after)
   else if (!order.plan.exact && (n || order.plan.noop)) skipObjectMove(ctx.skipped, n, before, after)
   return n
+}
+
+/** 칸 줄마다 그 글의 문단 (칸 안 그림·표의 캡션처럼 문단이 아닌 줄은 undefined). 앞에서 맞댄 짝과 뒤에서 맞댄 짝이 다르거나 남는 문단이 있으면 null */
+function lineOwners(lines: string[], paras: ScanParagraph[]): Array<ScanParagraph | undefined> | null {
+  const keys = lines.map(normForMatch), pk = paras.map(p => normForMatch(shownText(p)))
+  const head = new Array<number>(keys.length).fill(-1), tail = [...head]
+  let j = 0, k = pk.length - 1
+  keys.forEach((x, i) => { if (x === pk[j]) head[i] = j++ })
+  for (let i = keys.length - 1; i >= 0; i--) if (keys[i] === pk[k]) tail[i] = k--
+  return j === pk.length && head.every((h, i) => h === tail[i]) ? head.map(h => paras[h]) : null
+}
+
+/** 수식이 든 칸: 수식 개체는 그대로 두고 앞뒤 글만 고친다. 줄마다 제 문단에, 강제 줄바꿈이 섞여 줄과 문단이 어긋나면 칸 글 전체를 맞댄다 */
+function editMathCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after: string, skip: (reason: string) => number): number {
+  const b = maskMath(before), a = maskMath(after)
+  if (!sameMaths(b.maths, a.maths)) return skip(MATH_EDIT_SKIP)
+  const was = cellStyledLines(b.text).map(trimStyled), now = cellStyledLines(a.text).map(trimStyled)
+  if (was.length !== now.length) return skip(MATH_LINES_SKIP)
+  const paras = cell.paragraphs.filter(p => !p.deleted && normForMatch(shownText(p)) !== "")
+  const owners = lineOwners(was.map(l => l.plain), paras)
+  if (!owners) {
+    const md = (s: string) => styledText(stripCellTokens(s).replace(CELL_BR, "\n"))
+    const whole = fallbackCellEdit(ctx, cell, md(b.text), md(a.text))
+    if (!whole) return skip(CELL_COMPLEX_SKIP)
+    if (whole.unstyled) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+    return 1
+  }
+  const book = ctx.charBook, staged: Array<[number, SpliceEdit[]]> = []
+  let missed = false
+  for (const [i, p] of owners.entries()) {
+    if (was[i].plain === now[i].plain) { if (cellLineRestyled(was[i], now[i])) missed = true; continue }
+    if (!p) return skip(CELL_COMPLEX_SKIP)
+    const xml = ctx.scans[p.sectionIndex]?.xml
+    const style: InsertStyle | undefined = book && {
+      flags: flagsPerChar(now[i].segs, now[i].flags), known: was[i].flags.reduce((x, y) => x | y, 0), flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
+    }
+    const sp = xml ? lineBreakTextSplices(p, xml, was[i].plain, now[i].plain, style) : null
+    if (!sp) return skip(CELL_COMPLEX_SKIP)
+    if (cellEmphasisMissed(was[i], now[i], style, true)) missed = true
+    staged.push([p.sectionIndex, sp])
+  }
+  if (!staged.length) return missed ? skip(STYLE_ONLY_SKIP) : 0
+  for (const [s, sp] of staged) ctx.sectionSplices[s].push(...sp)
+  if (missed) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+  return 1
 }
 
 /** applyCellEdit 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획 */
@@ -542,6 +590,8 @@ function editCell(
     // 각주 글만 고친 칸 — 본문은 그대로라 아래 칸 치환을 거치지 않는다
     if (notes.every(n => normForMatch(n.before) === normForMatch(n.after))) return noteApplied ? 1 : 0
   }
+
+  if (cell.paragraphs.some(p => p.equations && !p.deleted)) return editMathCell(cell, ctx, before, newLines.join("\n") === gfmCellLines(after).join("\n") ? after : newLines.join("<br>"), skip)
 
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)

@@ -175,7 +175,7 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
     return n
   }
   ctx.skipped.length = skipSnap
-  for (const f of failed) ctx.skipped.push({ reason: "표 칸 위치를 찾지 못함 — 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
+  for (const f of failed) ctx.skipped.push({ reason: "표 칸 위치를 찾지 못함: 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
   for (const f of styleOnly) ctx.skipped.push({ reason: STYLE_ONLY_SKIP, before: summarize(f.before), after: summarize(f.after) })
   for (const f of unstyled) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(f.before), after: summarize(f.after), partial: true })
   for (const f of hiddenCellEdits(orig, edited)) ctx.skipped.push({ reason: HIDDEN_CELL_SKIP, before: summarize(f.before), after: summarize(f.after) })

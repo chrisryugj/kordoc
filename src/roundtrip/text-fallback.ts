@@ -8,24 +8,25 @@
  * - 표 칸 편집: 표의 행을 칸 글로 맞대(행 순서·칸 수가 같아야) 칸을 짚는다 — 빈 칸 채우기도 된다. 행을 못 맞대면 칸 글로 찾는다.
  */
 
-import { buildParagraphSplices, type SectionScan, type ScanCell, type ScanParagraph, type ScanTable, type SpliceEdit } from "./source-map.js"
+import { buildParagraphSplices, shownText, type SectionScan, type ScanCell, type ScanParagraph, type ScanTable, type SpliceEdit } from "./source-map.js"
 import { paraTokens, putBreaks, tokenSplices, type TextTok } from "./line-break-edit.js"
 import { BR_MARK } from "../table/break-marks.js"
+import { MATH_MARK, maskMath, sameMaths } from "../math-span.js"
 import { styledFill } from "./structure-edit.js"
 import { wordHunks, styleSplice, styledInline, trimStyled, flagsPerChar, EMPH_SCRIPT, type InsertStyle, type RawEdit } from "./inline-edit.js"
 import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
-import { AUTONUM_PREFIX_RE } from "./markdown-units.js"
+import { AUTONUM_PREFIX_RE, MATH_EDIT_SKIP } from "./markdown-units.js"
 
 const isWs = (c: string | undefined): boolean => c !== undefined && /\s/.test(c)
 const key = (s: string): string => s.replace(/\s+/g, "")
 
-/** 글로 찾아 고칠 글: 평문(줄은 "\n")과 글자마다 서식 비트 (EMPH_*) */
-export interface StyledText { plain: string; flags: number[] }
+/** 글로 찾아 고칠 글: 평문(줄은 "\n", 수식은 MATH_MARK)과 글자마다 서식 비트 (EMPH_*), 수식 스팬 목록 */
+export interface StyledText { plain: string; flags: number[]; maths?: string[] }
 
 /** 마크다운 인라인 글 → 강조 표지·첨자 태그를 걷은 평문과 글자마다 서식 비트 (앞뒤 빈칸은 깎는다) */
 export function styledText(md: string): StyledText {
-  const st = trimStyled(styledInline(md))
-  return { plain: st.plain, flags: flagsPerChar(st.segs, st.flags) }
+  const { text, maths } = maskMath(md), st = trimStyled(styledInline(text))
+  return { plain: st.plain, flags: flagsPerChar(st.segs, st.flags), maths }
 }
 
 /** 편집 하나의 서식: 새 글은 마크다운대로(InsertStyle), orig 는 고치지 않은 글의 강조가 바뀌었는지 보는 원문 비트 */
@@ -38,10 +39,12 @@ export function fallbackStyle(orig: StyledText, next: StyledText, book: CharPrBo
   return { orig: orig.flags, flags: next.flags, known: knownFlags(orig), flagsOf: id => book?.flagsOf(id), variant: (id, f) => book?.variant(id, f) }
 }
 
-/** 낱말 diff (wordHunks). 줄 수가 같으면 같은 줄끼리 맞댄다: 여러 줄을 다 고친 칸의 새 글이 첫 줄 자리에 몰리고 뒤 문단이 비지 않게 */
+const CUTS = new RegExp(`[\\n${MATH_MARK}]`), NOT_CUTS = new RegExp(`[^\\n${MATH_MARK}]+`, "g")
+
+/** 낱말 diff (wordHunks). 줄과 수식의 차례가 같으면 그 사이 글끼리 맞댄다: 여러 줄을 다 고친 칸의 새 글이 첫 줄 자리에 몰리고 뒤 문단이 비지 않게 */
 function editHunks(orig: string, next: string): ReturnType<typeof wordHunks> {
-  const a = orig.split("\n"), b = next.split("\n")
-  if (a.length !== b.length) return wordHunks(orig, next)
+  const a = orig.split(CUTS), b = next.split(CUTS)
+  if (orig.replace(NOT_CUTS, "") !== next.replace(NOT_CUTS, "")) return wordHunks(orig, next)
   let s = 0, t = 0
   return a.flatMap((line, i) => {
     const out = wordHunks(line, b[i]).map(h => ({ ...h, s: h.s + s, e: h.e + s, t: h.t + t }))
@@ -220,34 +223,39 @@ function pushSplices(ctx: FallbackCtx, section: number, splices: SpliceEdit[]): 
   return true
 }
 
-/** 문단 묶음 글(origPlain)을 newPlain 으로: 바뀐 낱말 자리만. style 을 주면 새 글을 그 서식대로 넣고, 못 옮긴 서식은 style.missed 에 적는다 */
-function editRun(ctx: FallbackCtx, paras: ScanParagraph[], origPlain: string, newPlain: string, opt?: boolean[], style?: FallbackStyle): boolean {
-  const section = paras[0].sectionIndex
-  const xml = ctx.scans[section]?.xml
-  if (!xml) return false
+/** 한 구역의 문단 묶음 글(origPlain)을 newPlain 으로 고치는 splice: 바뀐 낱말 자리만. style 을 주면 새 글을 그 서식대로 넣고, 못 옮긴 서식은 style.missed 에 적는다 */
+export function runSplices(paras: ScanParagraph[], xml: string, origPlain: string, newPlain: string, opt?: boolean[], style?: FallbackStyle): SpliceEdit[] | null {
   let T = ""
   let br = ""
   const toks: TextTok[] = []
   for (const p of paras) {
     if (T) T += "\n" // 문단 경계 — 낱자가 아니라 고치는 범위에 들어도 남는다
     const pt = paraTokens(p, xml, T.length)
-    if (!pt) return false
+    if (!pt) return null
     T += pt.text
     toks.push(...pt.toks)
     br ||= pt.br
   }
   const edits = mapHunks(T, origPlain, newPlain, opt)
-  if (!edits || edits.length === 0) return false
+  if (!edits || edits.length === 0) return null
   br ||= "<hp:lineBreak/>"
   const splices: SpliceEdit[] = []
   for (const e of edits) {
     const sp = tokenSplices(toks, [e], br)
-    if (!sp) return false
+    if (!sp) return null
     // 새 글을 싣는 첫 splice 만 서식대로 가른다 (나머지는 지우기)
-    const para = style && e.text && paras.find(p => p.tRanges.some(t => !t.selfClosing && t.contentStart <= sp[0].start && sp[0].start <= t.contentEnd))
+    const para = style && e.text && paras.find(p => p.tRanges.some(t => !t.selfClosing && t.contentStart <= sp[0].start && sp[0].start <= t.contentEnd)
+      || p.equations?.some(q => q.start === sp[0].start || q.end === sp[0].start))
     splices.push(...((para && styleSplice(sp[0], e.text, e.at!, para, xml, style, br)) || [sp[0]]), ...sp.slice(1))
   }
-  if (!pushSplices(ctx, section, splices)) return false
+  return splices
+}
+
+/** runSplices 를 ctx 에 싣는다. 이미 실은 splice 와 겹치면 싣지 않는다 */
+function editRun(ctx: FallbackCtx, paras: ScanParagraph[], origPlain: string, newPlain: string, opt?: boolean[], style?: FallbackStyle): boolean {
+  const section = paras[0].sectionIndex, xml = ctx.scans[section]?.xml
+  const splices = xml ? runSplices(paras, xml, origPlain, newPlain, opt, style) : null
+  if (!splices || !pushSplices(ctx, section, splices)) return false
   if (style && keptRestyled(origPlain, newPlain, style.orig, style.flags)) style.missed = (style.missed ?? 0) + 1
   return true
 }
@@ -261,7 +269,7 @@ export function fallbackTextEdit(
 ): boolean {
   const { origPlain, newPlain, opt } = prepareFallback(origLines, newLines)
   if (!key(origPlain) || origPlain === newPlain) return false
-  const runsIn = (paras: ScanParagraph[]) => findRuns(paras.map(p => p.text), origPlain, opt).map(([i, j]) => paras.slice(i, j + 1))
+  const runsIn = (paras: ScanParagraph[]) => findRuns(paras.map(shownText), origPlain, opt).map(([i, j]) => paras.slice(i, j + 1))
   const runs = scope ? ctx.scans.flatMap((_, s) => runsIn(scope.filter(p => p.sectionIndex === s)))
     : ctx.scans.flatMap(s => runsIn(sectionParagraphs(s)))
   // 같은 글이 여러 곳이면 등장 순번으로 — 짧은 글("1" "계")은 순번이 어긋나기 쉬워 하나뿐일 때만
@@ -279,7 +287,7 @@ export function fallbackCellEdit(ctx: FallbackCtx, cell: ScanCell, before: Style
   return editRun(ctx, cell.paragraphs, before.plain, after.plain, undefined, style) ? { unstyled: !!style.missed } : null
 }
 
-const cellKey = (c: ScanCell): string => key(c.paragraphs.map(p => p.text).join(""))
+const cellKey = (c: ScanCell): string => key(c.paragraphs.map(shownText).join(""))
 /** 열쇠마다 나온 자리들 (행마다 온 표를 다시 훑으면 1만 행에 1분이 넘는다) */
 function indexBy(keys: string[]): Map<string, number[]> {
   const at = new Map<string, number[]>()
@@ -333,6 +341,7 @@ export function fallbackTableEdits(
     for (let c = 0; c < o.length; c++, flat++) {
       const edit: CellEdit = { before: o[c], after: e[c] }
       const style = fallbackStyle(origCells[r][c], newCells[r][c], ctx.charBook)
+      if (!sameMaths(origCells[r][c].maths ?? [], newCells[r][c].maths ?? [])) { failed.push({ ...edit, reason: MATH_EDIT_SKIP }); continue }
       if (sameCellText(o[c], e[c])) {
         if (keptRestyled(o[c], e[c], style.orig, style.flags)) styleOnly.push(edit)
         continue
@@ -354,4 +363,4 @@ export function fallbackTableEdits(
   return { applied, failed, unstyled, styleOnly }
 }
 
-export interface CellEdit { before: string; after: string }
+export interface CellEdit { before: string; after: string; reason?: string }

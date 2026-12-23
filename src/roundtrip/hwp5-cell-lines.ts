@@ -21,7 +21,7 @@ import type { ScanCell5, ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 const TAG_PARA_HEADER = 0x42, TAG_CHAR_SHAPE = 0x44, TAG_CTRL_HEADER = 0x47, TAG_LIST_HEADER = 0x48
 /** newParagraph 가 못 쓰는 글자 — HWP 는 탭(0x09) 등을 8 WCHAR 인라인 컨트롤로 적는데 newParagraph 는 글자를 그대로 쓴다
  *  (탭 뒤 7글자가 컨트롤 정보로 먹혔다). 고친 문단 경로(stageParaPatch)와 같은 범위 */
-export const NEW_TEXT_CTRL = /[\u0000-\u0009\u000b-\u001f]/
+export const NEW_TEXT_CTRL = /[\u0000-\u0009\u000b-\u001f]|[\u{100000}-\u{10FFFD}]/u
 const LAST = 0x80000000
 
 /** 문단 레코드 묶음 끝(다음 문단·칸 경계) — header 다음부터 레벨이 더 깊은 레코드까지 */

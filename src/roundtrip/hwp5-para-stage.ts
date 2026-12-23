@@ -6,6 +6,8 @@
 import { createParaTextState, appendParaText, isExtendedOnlyCtrlChar, TAG_PARA_TEXT } from "../hwp5/record.js"
 import { alignedTextEdits } from "./inline-edit.js"
 import { restyleInserted, type HwpInsertStyle } from "./hwp5-char-shape.js"
+import { mathCodesIn } from "./hwp5-math.js"
+import { MATH_EDIT_SKIP } from "./markdown-units.js"
 import type { ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
 /**
@@ -43,14 +45,8 @@ function tokenizeParaText(data: Buffer): ParaTok[] | null {
         toks.push({ start, end: i, units: 1, plain: false, visible: true }); break
       case 0x0d: // 문단끝 — 비가시
         toks.push({ start, end: i, units: 1, plain: false, visible: false }); break
-      case 0x0a: // 강제 줄바꿈(char 2바이트) — 단, 뒤에 0x000b 수식 래퍼면 확장 처리
-        if (i + 16 <= data.length && data.readUInt16LE(i) === 0x000b) {
-          i += 16; toks.push({ start, end: i, units: 1, plain: false, visible: false })  // 수식 등 비가시
-        } else {
-          // bare 0x000a = 2바이트 줄바꿈. 14바이트 소비 금지(appendParaText와 대칭 — 어긋나면 한컴 변조감지).
-          toks.push({ start, end: i, units: 1, plain: true, visible: true })            // "\n" 가시, 2바이트
-        }
-        break
+      case 0x0a: // 강제 줄바꿈 "\n": 2바이트만(14바이트 소비 금지, 어긋나면 한컴 변조감지). 뒤의 0x000b 는 따로 읽는 개체 컨트롤이다
+        toks.push({ start, end: i, units: 1, plain: true, visible: true }); break
       default: {
         const ext = isExtendedOnlyCtrlChar(ch)
         const inl = (ch >= 4 && ch <= 9) || (ch >= 19 && ch <= 20)
@@ -215,13 +211,17 @@ export function stageParaPatch(
   if (!scan.safe) return skip("섹션 레코드 재직렬화 불일치 — 안전을 위해 이 섹션은 미지원")
   if (para.textIdx === -2) return skip("복수 PARA_TEXT 레코드 문단 — 미지원 (v1)")
   // 컨트롤 문자(개체 앵커/필드 등)는 splitParaText에서 가장자리 보존 가능 여부를 판정한다.
-  if (para.rangeTagCount > 0) return skip("범위 태그(형광펜/교정부호) 문단 — 미지원 (v1)")
+  // 범위 태그(형광펜·글자 스타일)는 바뀐 자리를 알 때만 옮길 수 있다. 문단을 통째 바꾸는 편집은 아래에서도 거른다
+  const RANGE_SKIP = "범위 태그(형광펜·글자 스타일) 문단을 통째로 바꾸는 편집은 미지원"
+  if (para.rangeTagCount > 0 && (origPlain === undefined || para.textIdx < 0 || para.rangeIdx < 0 || scan.records[para.rangeIdx].data.length !== para.rangeTagCount * 12)) return skip(RANGE_SKIP)
   // LINE_SEG 없는 문단(patch 가 지운 문단·한컴이 다시 짤 문단)도 고친다 — 다시 짜는 건 한컴 몫
   if (para.charShapeIdx < 0) return skip("문단 레코드 구성 비정형 — 미지원")
   if (scan.repl.has(para.headerIdx)) return skip("동일 문단 중복 수정 — 첫 수정만 적용")
   // \n(0x000a, 강제 줄바꿈)은 허용 — 코어에 2바이트 char 컨트롤로 기록해 다중줄 값을 지원한다.
   // 그 외 제어문자(탭·필드·특수공백 등)는 재매핑이 모호하므로 거부.
-  if (/[\u0000-\u0009\u000b-\u001f]/.test(newPlain)) return skip("새 텍스트에 제어문자 포함 — 미지원")
+  // 원문에 있던 탭 등은 그대로면 된다(그 글자를 건드린 편집은 stageInlineEdit 가 거른다)
+  if (ctrlsIn(newPlain) !== ctrlsIn(origPlain ?? "")) return skip("새 텍스트에 제어문자 포함: 미지원")
+  if (mathCodesIn(newPlain) !== mathCodesIn(para.rawText)) return skip(MATH_EDIT_SKIP)
 
   const records = scan.records
   const headerRec = records[para.headerIdx]
@@ -253,9 +253,9 @@ export function stageParaPatch(
   }
 
   // 미기입 누름틀 안내문이 든 문단 — 안내문을 뺀 보이는 글로 맞대 바뀐 자리만 고치고, 누름틀 자리에 쓴 값은 누름틀에 채운다
-  if (para.guides.length) {
+  if (para.guides.length || para.ctrlTexts) {
     return stageInlineEdit(scan, para, newPlain, origPlain ?? para.rawText.trim(), keepLineseg, style)
-      ? 1 : skip("미기입 누름틀 문단 — 편집이 누름틀·제어 문자에 걸쳐 미지원")
+      ? 1 : skip(para.ctrlTexts ? "수식·겹친 글자가 든 문단: 편집이 그 자리에 걸쳐 미지원" : "미기입 누름틀 문단: 편집이 누름틀·제어 문자에 걸쳐 미지원")
   }
 
   const textRec = records[para.textIdx]
@@ -277,6 +277,8 @@ export function stageParaPatch(
   // 고친 자리는 낱말 덩어리마다 — 뒤에서부터 적용하면 앞 자리 좌표가 그대로다
   const edits = origPlain !== undefined ? alignedTextEdits(para.rawText, origPlain, newPlain) : null
   const desc = edits?.length ? [...edits].sort((x, y) => y.start - x.start) : undefined
+  if (para.rangeTagCount && !desc) return skip(RANGE_SKIP)
+  if ((desc ?? [{ text: newPlain }]).some(e => ctrlsIn(e.text))) return skip("새 텍스트에 제어문자 포함: 미지원")
   // 원문 leading/trailing 공백 보존 (IR은 트림된 텍스트)
   const lead = para.rawText.match(/^\s*/)![0]
   const trail = para.rawText.match(/\s*$/)![0]
@@ -317,6 +319,7 @@ export function stageParaPatch(
   scan.repl.set(para.charShapeIdx, cs.buf)
   newHeader.writeUInt16LE(cs.count, 12)
 
+  if (desc) stageRanges(scan, para, newHeader, desc.map(e => ({ start: seg.prefixUnits + e.start, end: seg.prefixUnits + e.end, len: e.text.length })))
   stageLineSegs(scan, para, newHeader, newRaw, seg.prefixUnits, nChars, keepLineseg)
 
   scan.repl.set(para.headerIdx, newHeader)
@@ -328,7 +331,7 @@ export function stageParaPatch(
  * 그대로 두고, CHAR_SHAPE run 은 위치만 민다. 편집이 제어 문자에 걸치거나 원문과 못 맞대면 false
  */
 function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, origPlain: string, keepLineseg: boolean, style?: HwpInsertStyle): boolean {
-  if (origPlain.includes("\n") || newPlain.includes("\n")) return false
+  if (!para.ctrlTexts && (origPlain.includes("\n") || newPlain.includes("\n"))) return false
   const data = scan.records[para.textIdx].data
   const toks = tokenizeParaText(data)
   if (!toks) return false
@@ -339,8 +342,9 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   const guideAt = new Map<number, { vis: number; byteStart: number; byteEnd: number }>()
   let text = "", full = 0
   for (const tok of toks) {
-    const st = createParaTextState()
-    appendParaText(st, data.subarray(tok.start, tok.end))
+    const st = createParaTextState(), drawn = para.ctrlTexts?.get(tok.start)
+    if (drawn) st.text = drawn
+    else appendParaText(st, data.subarray(tok.start, tok.end))
     const g = st.text.length > 0 ? para.guides.findIndex(x => full >= x.start && full + st.text.length <= x.end) : -1
     const hidden = g >= 0
     if (hidden) {
@@ -355,8 +359,10 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   }
   if (text !== para.rawText) return false
   // 보이는 글이 비었으면(누름틀만 든 칸 등) 맨 앞에 넣는 편집 — alignedTextEdits 는 빈 글을 맞대지 않는다
-  const found = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain)
-  if (!found?.length) return false
+  // 컨트롤이 그린 글은 그대로이니 그 사이 글끼리만 맞댄다("⑫견고" → "⑫튼튼" 의 낱말 덩어리에 ⑫ 가 들지 않게)
+  const segs = para.ctrlTexts && [segsAround(origPlain, para.ctrlTexts), segsAround(newPlain, para.ctrlTexts)]
+  const found = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1])
+  if (!found?.length || found.some(e => ctrlsIn(e.text))) return false
   /** 보이는 글 편집 → PARA_TEXT 바이트 범위. 넣기는 이웃 글자 경계, 바꾸기는 일반 글자만 덮을 때(사이에 제어 문자·안내문 없음) */
   const byteRange = (e: { start: number; end: number }): { byteStart: number; byteEnd: number; landing?: number } | null => {
     if (e.start === e.end) {
@@ -406,6 +412,19 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   return stageTextBytes(scan, para, [{ ...range, text: e.text, at: e.at ?? 0 }], visibleAfter([e]), keepLineseg, false, style)
 }
 
+/** 글을 컨트롤이 그린 글(수식·겹친 글자) 앞뒤에서 자른 조각. 그 글이 차례대로 다 있지 않으면 undefined */
+function segsAround(plain: string, drawn: Map<number, string>): string[] | undefined {
+  const out: string[] = []
+  let from = 0
+  for (const [, t] of [...drawn].sort((x, y) => x[0] - y[0])) {
+    const at = plain.indexOf(t, from)
+    if (at < 0) return undefined
+    out.push(plain.slice(from, at), t)
+    from = at + t.length
+  }
+  return [...out, plain.slice(from)]
+}
+
 /** PARA_TEXT 바이트 편집 — at 은 새 평문(style.flags) 좌표, landing 은 새 글이 받을 글자 자리(원문 WCHAR 좌표) */
 interface ByteEdit { byteStart: number; byteEnd: number; text: string; at: number; landing?: number }
 
@@ -443,9 +462,39 @@ function stageTextBytes(
   scan.repl.set(para.textIdx, out)
   scan.repl.set(para.charShapeIdx, cs.buf)
   newHeader.writeUInt16LE(cs.count, 12)
+  stageRanges(scan, para, newHeader, desc.map(e => ({ start: e.byteStart / 2, end: e.byteEnd / 2, len: e.text.length })))
   stageLineSegs(scan, para, newHeader, newVisible, 0, nChars, keepLineseg)
   scan.repl.set(para.headerIdx, newHeader)
   return true
+}
+
+/** 강제 줄바꿈을 뺀 제어문자를 차례대로 */
+const ctrlsIn = (s: string): string => s.replace(/[^\u0000-\u0009\u000b-\u001f]+/g, "")
+
+/**
+ * 범위 태그(시작·끝·종류 u32 셋)의 자리를 편집 뒤로 옮긴다. edits 는 뒤 자리부터이고 WCHAR 좌표다. 범위 경계가 바뀐 글 안이면 새 글을 범위에
+ * 넣고, 범위 바로 앞뒤에 넣은 글은 범위 밖에 둔다(문단 맨 앞은 제외). 글이 다 지워진 범위는 뺀다
+ */
+function stageRanges(scan: SectionScan5, para: ScanPara5, header: Buffer, edits: Array<{ start: number; end: number; len: number }>): void {
+  if (!para.rangeTagCount) return
+  const data = scan.records[para.rangeIdx].data, asc = [...edits].reverse()
+  const map = (p: number, start: boolean): number => {
+    let delta = 0
+    for (const e of asc) {
+      if (e.end < p || e.end === p && (e.start < p || start && p > 0)) delta += e.len - (e.end - e.start)
+      else return e.start < p ? e.start + delta + (start ? 0 : e.len) : p + delta
+    }
+    return p + delta
+  }
+  const kept: Buffer[] = []
+  for (let o = 0; o < data.length; o += 12) {
+    const tag = Buffer.from(data.subarray(o, o + 12)), empty = tag.readUInt32LE(0) >= tag.readUInt32LE(4)
+    tag.writeUInt32LE(map(tag.readUInt32LE(0), true), 0)
+    tag.writeUInt32LE(map(tag.readUInt32LE(4), false), 4)
+    if (empty || tag.readUInt32LE(0) < tag.readUInt32LE(4)) kept.push(tag)
+  }
+  scan.repl.set(para.rangeIdx, kept.length ? Buffer.concat(kept) : null)
+  header.writeUInt16LE(kept.length, 14)
 }
 
 /**

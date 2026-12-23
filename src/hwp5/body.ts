@@ -17,7 +17,6 @@ import type { IRBlock, IRTable, ParseOptions, ParseWarning } from "../types.js"
 import { applyZoneEdges } from "../table/cell-zones.js"
 import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
-import { composeText } from "../shared/pua.js"
 import { editText, formButtonLabel, formProps, pushButtonText } from "../shared/form-object.js"
 import { collectImageBlocks } from "./images.js"
 import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type Hwp5PageMap, type ParsedCtrl } from "./body-state.js"
@@ -28,7 +27,7 @@ import {
 } from "./body-ctrl.js"
 import {
   extractEquationFromSlice, nestedText, A4_HEIGHT, keepUnlessPageSpanning, tableRowCap, tableZones, arrangeCells, pictureToImageBlock, objectDescription,
-  type Hwp5Cell,
+  overlapText, rubyText, type Hwp5Cell,
 } from "./body-objects.js"
 import { userCommentText } from "../hwpx/section-shape.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
@@ -447,20 +446,13 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
     }
     // 글자 겹침 — ctrl id 뒤 글자 수(WORD)·겹친 글자(WCHAR[n])·테두리 종류(BYTE, 0 = 없음). 종전엔 건너뛰어 법령 서식 원 번호(⑯·⑰)가 빠졌다
     case CTRL_TCPS: {
-      const d = ctrl.data, n = d.length >= 6 ? d.readUInt16LE(4) : 0
-      if (n > 0 && d.length >= 6 + 2 * n) ctrl.inlineText = composeText(d.toString("utf16le", 6, 6 + 2 * n), (d[6 + 2 * n] ?? 0) !== 0)
+      ctrl.inlineText = overlapText(ctrl.data) || undefined
       return
     }
     // 덧말: ctrl id 뒤 본말(WORD 글자 수 + WCHAR)·덧말(같은 꼴) 글. 본말은 이 컨트롤 데이터에만 있어(문단 글에는 컨트롤 자리뿐) 건너뛰면
     // 낱말이 빠졌다("앞 뒤"). HWPX 와 같게 본말 뒤에 빈칸을 두고 덧말을 낸다. 리터럴 $·< 는 문단 글과 같은 표지로
     case CTRL_TDUT: {
-      const d = ctrl.data, n = d.length >= 6 ? d.readUInt16LE(4) : 0
-      if (n > 0 && d.length >= 6 + 2 * n) {
-        const at = 6 + 2 * n, m = d.length >= at + 2 ? d.readUInt16LE(at) : 0
-        const sub = m > 0 && d.length >= at + 2 + 2 * m ? d.toString("utf16le", at + 2, at + 2 + 2 * m).trim() : ""
-        const main = d.toString("utf16le", 6, 6 + 2 * n)
-        ctrl.inlineText = (sub ? `${main} ${sub}` : main).replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
-      }
+      ctrl.inlineText = rubyText(ctrl.data).replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK) || undefined
       return
     }
     // 양식 개체: 입력 상자("tde+")와 콤보 상자("boc+")는 적힌 글(Text), 명령 단추("tbp+")는 이름, 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식

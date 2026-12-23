@@ -5,21 +5,33 @@
  */
 
 import { minimalTextSplices } from "./inline-edit.js"
-import { NOTE_TEXT_UNSUPPORTED, normForMatch, noteParaEdit, planNoteEdits } from "./markdown-units.js"
-import type { ScanParagraph, SpliceEdit } from "./source-map.js"
+import { lineBreakTextSplices } from "./line-break-edit.js"
+import { maskMath, sameMaths } from "../math-span.js"
+import { MATH_EDIT_SKIP, NOTE_TEXT_UNSUPPORTED, normForMatch, noteParaEdit, planNoteEdits } from "./markdown-units.js"
+import { runSplices } from "./text-fallback.js"
+import { shownText, type ScanParagraph, type SpliceEdit } from "./source-map.js"
 
 /** 각주 글 편집 → 각주 문단 splice. 옮기지 못하면 이유 문자열, 바뀐 각주가 없으면 빈 배열 */
 export function noteEditSplices(host: ScanParagraph, xml: string | undefined, origNote: string, newNote: string): SpliceEdit[] | string {
   if (!host.notes?.length || xml === undefined) return NOTE_TEXT_UNSUPPORTED
-  const plan = planNoteEdits(origNote, newNote, host.notes.map(paras => paras.map(p => p.text).join(" ")))
+  // 각주 글 사이의 수식 개체는 그대로 두고 앞뒤 글만 고친다
+  const om = maskMath(origNote), nm = maskMath(newNote)
+  if (!sameMaths(om.maths, nm.maths)) return MATH_EDIT_SKIP
+  const plan = planNoteEdits(om.text, nm.text, host.notes.map(paras => paras.map(shownText).join(" ")))
   if (typeof plan === "string") return plan
   const out: SpliceEdit[] = []
   for (const edit of plan) {
-    const paras = host.notes[edit.index].filter(p => normForMatch(p.text) !== "")
-    const one = noteParaEdit(paras.map(p => normForMatch(p.text)), edit.before, edit.after)
-    if (!one) return "각주의 여러 문단에 걸친 수정은 미지원 — 각주 글 수정 미적용"
+    const paras = host.notes[edit.index].filter(p => normForMatch(shownText(p)) !== "")
+    const one = noteParaEdit(paras.map(p => normForMatch(shownText(p))), edit.before, edit.after)
+    if (!one) {
+      // 여러 문단을 고친 편집: 각주 문단들을 이은 글에서 바뀐 낱말 자리만
+      const sp = runSplices(paras, xml, edit.before, edit.after)
+      if (!sp) return "각주의 여러 문단에 걸친 수정을 원문과 맞대지 못함: 각주 글 수정 미적용"
+      out.push(...sp)
+      continue
+    }
     // 문단 통째 쓰기로는 가지 않는다: 각주 첫 문단은 번호 개체 뒤 공백 hp:t 로 시작해, 통째로 쓰면 번호와 글 사이가 붙는다
-    const sp = minimalTextSplices(paras[one.index], xml, one.before, one.after)
+    const p = paras[one.index], sp = p.equations ? lineBreakTextSplices(p, xml, one.before, one.after) : minimalTextSplices(p, xml, one.before, one.after)
     if (!sp) return "각주 문단을 원문과 맞대지 못함 — 각주 글 수정 미적용"
     out.push(...sp)
   }

@@ -112,11 +112,21 @@ describe("patch hwpx: 여러 문단 각주 (#240)", () => {
     assert.ok(ts.includes("둘째 문단 고침.") && ts.includes("본문 문단의 각주."), JSON.stringify(ts))
   })
 
+  it("두 문단을 함께 고친다", async () => {
+    const { doc, base } = await load()
+    const edited = base.replace("본문 문단의 각주.", "본문 문단의 각주 하나.").replace("둘째 문단.", "둘째 문단 고침.")
+    const r = await patchHwpx(doc, edited)
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    assert.deepEqual(r.skipped, [])
+    const ts = await tTexts(r.data!)
+    assert.ok(ts.includes("둘째 문단 고침.") && ts.includes("본문 문단의 각주 하나."), JSON.stringify(ts))
+  })
+
   it("문단 경계에 걸친 편집은 건너뛰고 알린다", async () => {
     const { doc, base } = await load()
     const r = await patchHwpx(doc, base.replace("각주. 둘째", "각주.둘째"))
     assert.equal(r.applied, 0)
-    assert.deepEqual(r.skipped.map(s => s.reason), ["각주의 여러 문단에 걸친 수정은 미지원 — 각주 글 수정 미적용"])
+    assert.deepEqual(r.skipped.map(s => s.reason), ["각주의 여러 문단에 걸친 수정을 원문과 맞대지 못함: 각주 글 수정 미적용"])
   })
 })
 

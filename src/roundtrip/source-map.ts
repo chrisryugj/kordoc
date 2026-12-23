@@ -9,6 +9,8 @@
 
 import { isDatePlaceholder } from "../form/recognize.js"
 import { mapPuaText, pairedNumber } from "../shared/pua.js"
+import { hwpEquationToLatex } from "../hwp5/equation.js"
+import { MATH_MARK } from "../math-span.js"
 
 // ─── 타입 ───────────────────────────────────────────
 
@@ -20,6 +22,20 @@ export interface TRange {
   selfClosing?: boolean
   /** 자기닫힘 치환용 네임스페이스 프리픽스 (예: "hp") */
   prefix?: string
+}
+
+/** 파서가 낸 글과 맞댈 문단 글: 수식 자리에 파서처럼 앞뒤 빈칸을 둔 MATH_MARK (maskMath 를 거친 IR 글과 같은 꼴) */
+export function shownText(p: ScanParagraph): string {
+  let out = "", from = 0
+  for (const e of p.equations ?? []) { out += `${p.text.slice(from, e.textAt)} ${MATH_MARK} `; from = e.textAt }
+  return out + p.text.slice(from)
+}
+
+/** 파서가 글로 내는 수식인가 (section-walker 의 equation 과 같은 조건) */
+function printsEquation(xml: string): boolean {
+  const script = /<(?:[\w-]+:)?script\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?script>/.exec(xml)
+  if (!script) return false
+  try { return hwpEquationToLatex(tContentToText(script[1])).trim() !== "" } catch { return false }
 }
 
 export type ScanParaKind = "body" | "cell" | "draw" | "excluded"
@@ -52,6 +68,11 @@ export interface ScanParagraph {
    * 매핑과 글 찾기 대상에서 뺀다 (삭제 표시된 표 deleted 와 같은 규칙, #287)
    */
   deleted?: boolean
+  /**
+   * 글 사이의 수식 개체(파서가 `$…$` 로 내는 것만). [start, end) 는 요소 범위, at 은 앞에 있는 tRanges 수, textAt 은 text 안 자리,
+   * prefix 는 네임스페이스 접두("hp:"). text 에는 수식이 없다. 수식까지 든 글은 shownText
+   */
+  equations?: Array<{ start: number; end: number; at: number; textAt: number; prefix: string }>
   /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
   pageText?: "header" | "footer"
 }
@@ -232,6 +253,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   const trStartStack: number[] = []     // 테이블별 진행 중 <hp:tr> 시작 위치 (-1 = 없음)
   const cellStack: ScanCell[] = []
   let pendingT: { para: ScanParagraph; contentStart: number } | null = null
+  let pendingEq: { para: ScanParagraph; start: number; prefix: string } | null = null
   const ctrlSubStack: OpenCtrlSub[] = []
   const noteStack: ScanParagraph[][] = [] // 열린 각주·미주마다 본문 문단 목록
 
@@ -318,6 +340,11 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
         para.tRanges.push({ contentStart, contentEnd: m.index })
         para.text += tContentToText(xml.slice(contentStart, m.index))
         pendingT = null
+      }
+      if (local === "equation" && pendingEq) {
+        const { para, start, prefix } = pendingEq, end = m.index + full.length
+        if (printsEquation(xml.slice(start, end))) (para.equations ??= []).push({ start, end, at: para.tRanges.length, textAt: para.text.length, prefix })
+        pendingEq = null
       }
 
       // 스택 pop (불일치 태그 관용 처리 — 일치하는 프레임까지 pop)
@@ -427,6 +454,10 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       if (para) pendingT = { para, contentStart }
       stack.push({ local, qname, contentStart })
       continue
+    }
+    if (local === "equation" && deleteDepth === 0) {
+      const para = owningPara(), prefix = prefixOf(qname)
+      if (para) pendingEq = { para, start: m.index, prefix: prefix && `${prefix}:` }
     }
 
     stack.push({ local, qname, contentStart })

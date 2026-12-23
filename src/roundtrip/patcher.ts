@@ -20,7 +20,7 @@ import { blocksToMarkdown, isEmptyColumnTable } from "../table/builder.js"
 import { normalizedSimilarity } from "../diff/text-diff.js"
 import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult, BlockDiff } from "../types.js"
 import {
-  scanSectionXml, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities,
+  scanSectionXml, shownText, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities,
   type SectionScan, type ScanParagraph, type ScanCell, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import { noteFormatFrom, noteRefMark, type NoteNumberFormat } from "../hwpx/notes.js"
@@ -29,10 +29,11 @@ import { checkPatchIntegrity } from "./integrity.js"
 import { stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans,
   splitMarkdownUnits, joinBoxLines, boxLines, looseRaw, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
-  coarsePairDoubtful, COARSE_PAIR_SKIP, type MdUnit,
+  coarsePairDoubtful, COARSE_PAIR_SKIP, MATH_EDIT_SKIP, type MdUnit,
 } from "./markdown-units.js"
 import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
+import { maskMath, sameMaths } from "../math-span.js"
 import { patchGfmTable, patchHtmlTable, patchTextChunkTable, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "./border-variants.js"
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
@@ -384,7 +385,7 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
     for (const para of paras) {
       // 변경 추적으로 지운 문단은 파서가 내지 않는다. 같은 글의 보이는 문단 대신 짝지어지면 지운 글이 바뀐다
       if (para.deleted) continue
-      const key = normForMatch(para.text)
+      const key = normForMatch(shownText(para))
       if (!key) continue
       let list = buckets.get(key)
       if (!list) buckets.set(key, (list = []))
@@ -399,7 +400,7 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
     if (!/<(?:\w+:)?(?:footNote|endNote)\b/.test(scan.xml)) return []
     const fmts = sectionNoteFormats(scan.xml)
     return scan.bodyParagraphs
-      .map(p => ({ key: normForMatch(p.text), marks: paraNoteMarks(scan.xml, p, fmts) }))
+      .map(p => ({ key: normForMatch(shownText(p)), marks: paraNoteMarks(scan.xml, p, fmts) }))
       .filter(x => x.key && x.marks.length > 0)
   })
 
@@ -412,7 +413,7 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
     if (page) { result.set(i, { pageText: page }); continue }
 
     // 첨자 태그는 파서 표기(원문 hp:t 엔 없다)라 떼고 맞댄다 — 종전엔 위첨자가 든 문단은 늘 매핑에 실패해 원문 글 찾기로 갔다
-    const text = noScriptTags(b.text)
+    const text = maskMath(noScriptTags(b.text)).text
     let key = normForMatch(text)
     let prefixStripped = false
     let noteMarks: string[] | undefined
@@ -651,6 +652,8 @@ export function hiddenCellEdits(orig: MdUnit, edited: MdUnit): Array<{ before: s
   }))
   return out
 }
+/** 수식이 든 문단·칸의 글을 원문과 맞대지 못했다 */
+export const MATH_ALIGN_SKIP = "수식이 든 글을 원문과 맞대지 못함: 미지원"
 export const HIDDEN_CELL_SKIP = "중첩표·그림이 든 칸은 이 경로로 고치지 못함. 이 칸만 미적용"
 
 /**
@@ -679,7 +682,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   if (orig.kind === "text") {
     const o = fallbackText(orig.raw, block), e = fallbackText(edited.raw, block)
     const style = fallbackStyle(o, e, ctx.charBook)
-    if (fallbackTextEdit(ctx, o.plain, e.plain, range.occ, Math.max(range.total, 1), range.scope, style)) applied = 1
+    if (sameMaths(o.maths ?? [], e.maths ?? []) && fallbackTextEdit(ctx, o.plain, e.plain, range.occ, Math.max(range.total, 1), range.scope, style)) applied = 1
     if (style.missed) unstyled = [{ before: orig.raw, after: edited.raw }]
   } else {
     const literal = literalMarks(orig.raw)
@@ -697,7 +700,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
     return n
   }
   ctx.skipped.length = skipSnap
-  for (const f of failed) ctx.skipped.push({ reason: "표 칸 위치를 찾지 못함 — 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
+  for (const f of failed) ctx.skipped.push({ reason: f.reason ?? "표 칸 위치를 찾지 못함: 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
   for (const f of styleOnly) ctx.skipped.push({ reason: STYLE_ONLY_SKIP, before: summarize(f.before), after: summarize(f.after) })
   for (const f of unstyled) ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(f.before), after: summarize(f.after), partial: true })
   for (const f of hidden) ctx.skipped.push({ reason: HIDDEN_CELL_SKIP, before: summarize(f.before), after: summarize(f.after) })
@@ -767,6 +770,7 @@ function convertParagraphToTable(
   if (!mapping?.para) return skip("문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역) — 표 변환 불가")
   const para = mapping.para
   if (para.kind !== "body") return skip("본문 외 영역(표 셀/글상자) 문단의 표 변환은 미지원")
+  if (para.equations) return skip("수식이 든 문단의 표 변환은 미지원 (수식 개체가 사라짐)")
 
   const scan = ctx.scans[para.sectionIndex]
   if (!scan) return skip("섹션 매핑 실패")
@@ -831,8 +835,11 @@ function patchParagraphUnit(
   if (block.text && block.text.includes("\n")) return patchLineBreakParagraph(block, orig, edited, mapping, ctx, skip)
 
   // 편집 마크다운 → 평문 + 서식 조각 (강조 표지·첨자 태그는 걷는다: 조각 경계가 run 서식 경계, 원문 hp:t 엔 태그가 없다)
-  const origInline = styledInline(textUnitInline(orig.raw, block))
-  const newInline = styledInline(textUnitInline(markBreaks(edited.raw), block))
+  // 수식 개체는 그대로 두고 앞뒤 글만 고친다: 양쪽 수식을 같은 표지로 바꿔 맞댄다
+  const eq = !!mapping.para.equations || !!mapping.para.notes?.some(ps => ps.some(p => p.equations)), om = eqInline(orig.raw, block, eq), nm = eqInline(markBreaks(edited.raw), block, eq)
+  if (!sameMaths(om.maths, nm.maths)) return skip(MATH_EDIT_SKIP)
+  const origInline = styledInline(om.text)
+  const newInline = styledInline(nm.text)
   let origPlain = origInline.plain
   let newPlain = newInline.plain
   // 각주·참조 부호·자동번호 접두를 떼면 조각 좌표가 어긋나므로 그때는 문단 단위 diff 만
@@ -849,7 +856,7 @@ function patchParagraphUnit(
     const noteMatch = newPlain.match(/\s*\(주: ([\s\S]*)\)$/)
     if (noteMatch) {
       newPlain = newPlain.slice(0, noteMatch.index).trimEnd()
-      if (normForMatch(noteMatch[1]) !== normForMatch(origNote ?? block.footnoteText)) {
+      if (normForMatch(noteMatch[1]) !== normForMatch(origNote ?? (eq ? mdNote : undefined) ?? block.footnoteText)) {
         // 각주 글을 고친 편집 — 각주 본문 문단에 싣는다(주석 안 표는 격자 표기라 미지원). 못 실으면 알리고 본문만
         const sp = block.footnoteBlocks ? NOTE_TEXT_UNSUPPORTED
           : noteEditSplices(mapping.para, ctx.scans[mapping.para.sectionIndex]?.xml, mdNote ?? block.footnoteText, noteMatch[1])
@@ -905,6 +912,16 @@ function patchParagraphUnit(
     flags: flagsPerChar(newInline.segs, newInline.flags).slice(off), known: origInline.flags.reduce((a, b) => a | b, 0),
     flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
   } : undefined
+  if (mapping.para.equations) {
+    // 문단 통째 쓰기는 수식 앞뒤 글을 섞으므로 바뀐 자리만
+    const sp = xml ? lineBreakTextSplices(mapping.para, xml, origPlain, breaksToLines(newPlain), style) : null
+    if (!sp) return Math.max(skip(MATH_ALIGN_SKIP), noteApplied ? 1 : 0)
+    ctx.sectionSplices[mapping.para.sectionIndex].push(...sp)
+    if (style ? style.missed || restyledKept(origInline, newInline, origInline.plain, newInline.plain) : newInline.flags.some(Boolean)) {
+      ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(orig.raw), after: summarize(edited.raw), partial: true })
+    }
+    return 1
+  }
   // 미기입 누름틀 자리에 쓴 값은 누름틀에 채운다 — 아니면 바뀐 자리만, 그것도 안 되면 문단 통째
   const minimal = xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined, style) : null
   const splices = (xml ? clickHereEditSplices(mapping.para, xml, origPlain, newPlain) : null)
@@ -928,10 +945,11 @@ function patchLineBreakParagraph(
     return skip("강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원")
   }
   const inline = (raw: string) => {
-    const st = styledInline(textUnitInline(markBreaks(raw), block, "\n"))
-    return { plain: breaksToLines(st.plain), segs: st.segs.map(breaksToLines), flags: st.flags }
+    const { text, maths } = eqInline(markBreaks(raw), block, !!mapping.para!.equations, "\n"), st = styledInline(text)
+    return { plain: breaksToLines(st.plain), segs: st.segs.map(breaksToLines), flags: st.flags, maths }
   }
   const o = inline(orig.raw), n = inline(edited.raw)
+  if (!sameMaths(o.maths, n.maths)) return skip(MATH_EDIT_SKIP)
   let origNorm = o.plain, newNorm = n.plain, flags = flagsPerChar(n.segs, n.flags)
   if (newNorm === origNorm) return skip("텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
   if (newNorm.split("\n").some(l => sanitizeText(l) !== l) && origNorm.split("\n").every(l => sanitizeText(l) === l)) {
@@ -951,7 +969,7 @@ function patchLineBreakParagraph(
     flags, known: o.flags.reduce((a, b) => a | b, 0), flagsOf: id => book.flagsOf(id), variant: (id, f) => book.variant(id, f),
   }
   const splices = xml ? lineBreakTextSplices(mapping.para!, xml, origNorm, newNorm, style) : null
-  if (!splices) return skip("강제 줄바꿈 문단을 원문과 맞대지 못함 — 미지원")
+  if (!splices) return skip("강제 줄바꿈 문단을 원문과 맞대지 못함: 미지원")
   ctx.sectionSplices[mapping.para!.sectionIndex].push(...splices)
   if (style ? style.missed || restyledKept(o, n, o.plain, n.plain) : n.flags.some(Boolean)) {
     ctx.skipped.push({ reason: EMPHASIS_NOTE, before: summarize(orig.raw), after: summarize(edited.raw), partial: true })
@@ -967,6 +985,12 @@ export function textUnitToPlain(raw: string, block: IRBlock): string {
 /** 텍스트 유닛 마크다운 → 강조 표지·첨자 태그를 걷은 평문과 조각마다 서식 비트 (styledInline). sep 은 마크다운 줄 잇기 */
 export function textUnitStyled(raw: string, block: IRBlock, sep = " "): { plain: string; segs: string[]; flags: number[] } {
   return styledInline(textUnitInline(raw, block, sep))
+}
+
+/** textUnitInline 에서 수식을 표지로 바꾼 글과 수식 목록. 수식 개체가 없는 문단(eq 거짓)은 그대로 */
+function eqInline(raw: string, block: IRBlock, eq: boolean, sep = " "): { text: string; maths: string[] } {
+  const text = textUnitInline(raw, block, sep)
+  return eq ? maskMath(text) : { text, maths: [] }
 }
 
 /** 텍스트 유닛 마크다운 → 강조 표지가 남은 인라인 글 (헤딩 접두·링크·관련 이탤릭만 벗김) */

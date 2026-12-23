@@ -401,12 +401,13 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
   }
   if (pieces.every(p => p.charPr === charPr)) return null
   const P = run.prefix ? `${run.prefix}:` : ""
-  const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= sp.start && sp.start <= r.contentEnd)
-  if (!t) return null
-  const tOpen = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
   const written = (body: string): string => escapeXmlText(body).replace(/\n/g, br)
   const runWith = (id: string, body: string): string =>
     `${run.tag.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${id}"`)}<${P}t>${written(body)}</${P}t></${P}run>`
+  if (/^<(?:\w+:)?t>/.test(sp.replacement)) return outsideText()
+  const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= sp.start && sp.start <= r.contentEnd)
+  if (!t) return null
+  const tOpen = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
   // 새 글 끝이 run 끝(hp:t 끝 바로 뒤 run 닫힘)이면 다른 서식 꼬리 조각은 run 뒤에 새 run 으로 — 빈 run 을 남기지 않게
   const tail = `</${P}t></${P}run>`
   let k = pieces.length
@@ -418,6 +419,13 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
     return out
   }
   return [{ start: sp.start, end: sp.end, replacement: inline(pieces) }]
+  /** 수식 앞뒤에 새 hp:t 로 넣는 글(line-break-edit insertPlace). 통째 다른 서식이고 run 의 처음·끝이면 run 밖에 새 run 만 둔다 */
+  function outsideText(): SpliceEdit[] {
+    const close = `</${P}run>`, only = pieces.length === 1 ? runWith(pieces[0].charPr, pieces[0].text) : ""
+    if (only && xml.startsWith(close, sp.end)) return [{ start: sp.end + close.length, end: sp.end + close.length, replacement: only }]
+    if (only && run!.start + run!.tag.length === sp.start) return [{ start: run!.start, end: run!.start, replacement: only }]
+    return [{ ...sp, replacement: pieces.map(p => p.charPr === charPr ? `<${P}t>${written(p.text)}</${P}t>` : `${close}${runWith(p.charPr, p.text)}${run!.tag}`).join("") }]
+  }
   /** run 안 자리의 글 — 다른 서식 조각은 run 을 닫고 새 run 으로 넣은 뒤 원래 run·hp:t 를 다시 연다 */
   function inline(list: typeof pieces): string {
     return list.map(p => p.charPr === charPr ? written(p.text) : `</${P}t></${P}run>${runWith(p.charPr, p.text)}${run!.tag}${tOpen}`).join("")

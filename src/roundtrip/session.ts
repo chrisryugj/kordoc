@@ -19,7 +19,7 @@ import { parseHwpxDocument } from "../hwpx/parser.js"
 import { detectFormat } from "../detect.js"
 import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import {
-  scanSectionXml, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
+  scanSectionXml, shownText, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
   type SectionScan, type ScanTable, type SpliceEdit, type ScanParagraph,
 } from "./source-map.js"
 import { patchZipEntries } from "./zip-patch.js"
@@ -27,11 +27,13 @@ import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import {
   resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
-  type ParaMapping,
+  MATH_ALIGN_SKIP, type ParaMapping,
 } from "./patcher.js"
 import { noteObjectMove } from "./cell-plan.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
-import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans } from "./markdown-units.js"
+import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, MATH_EDIT_SKIP } from "./markdown-units.js"
+import { maskMath, sameMaths } from "../math-span.js"
+import { lineBreakTextSplices } from "./line-break-edit.js"
 import { charPrBook } from "./char-pr.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -173,7 +175,7 @@ function mappedParas(scan: SectionScan): ScanParagraph[] {
 
 /** 블록 글 → 문단에 쓰는 평문: 표지·이스케이프를 걷고 각주 참조 부호·자동번호 접두를 뗀다 (patchParagraphPlain 의 원래 글과 같은 규칙) */
 function corePlain(text: string, mapping: ParaMapping): string {
-  let plain = irInline(text).plain
+  let plain = irInline(mapping.para?.equations ? maskMath(text).text : text).plain
   if (mapping.noteMarks?.length) plain = removeNoteMarks(plain, mapping.noteMarks).text
   if (mapping.prefixStripped) plain = stripShownHeadMarker(text, plain)
   return plain
@@ -195,7 +197,7 @@ function mismatchedParaEdits(prev: SessionState, next: SessionState, checks: Par
     const para = list[at.k]
     if (!para) return true
     const bi = blockOf.get(para)
-    const got = bi !== undefined ? corePlain(next.blocks[bi].text ?? "", next.paraMap.get(bi)!) : para.text
+    const got = bi !== undefined ? corePlain(next.blocks[bi].text ?? "", next.paraMap.get(bi)!) : shownText(para)
     return flatText(got) !== flatText(c.want)
   })
 }
@@ -521,8 +523,12 @@ export class HwpxSession {
     // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙). 원래 글·편집 글 모두 IR 이스케이프(\$·\<)를 원래 글자로, 첨자
     // 표지를 서식 조각으로 걷어 원문 hp:t 와 같은 평문 좌표에 둔다. 종전엔 IR 글 그대로 맞대 늘 어긋나 문단을 통째로 다시 썼다
     // (역슬래시·태그가 본문 글자로 들어가고 고친 글이 첫 run 에 몰림, 53차 리뷰)
-    const newInline = irInline(newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "))
-    const origInline = irInline(block.text ?? "")
+    // 수식 개체는 그대로 두고 앞뒤 글만 고친다 (patcher 와 같다)
+    const joined = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.equations
+    const nm = maskMath(joined), om = maskMath(block.text ?? "")
+    if (eq && !sameMaths(om.maths, nm.maths)) return skip(MATH_EDIT_SKIP)
+    const newInline = irInline(eq ? nm.text : joined)
+    const origInline = irInline(eq ? om.text : block.text ?? "")
     let newPlain = newInline.plain
     // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 평문
     let origPlain = origInline.plain
@@ -562,9 +568,9 @@ export class HwpxSession {
     // 서식 조각(첨자 run 경계)이 양쪽에 같은 수면 조각마다 제 run 에 쓴다. 각주 부호·머리 기호를 뗀 글은 조각 좌표가 어긋나 문단 단위로
     const segsUsable = !mapping.noteMarks?.length && !mapping.prefixStripped
     const xml = st.scans[mapping.para.sectionIndex]?.xml
-    const splices = (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
+    const splices = eq ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
-    if (splices === null) return skip("문단에 텍스트 노드를 만들 수 없음")
+    if (splices === null) return skip(eq ? MATH_ALIGN_SKIP : "문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
     checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1
@@ -583,7 +589,7 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
   // 글까지 평탄화한 것이라 봐주지 않는다: 그 글 전체를 칸 문단에 한 번 더 썼다(서울시 결재문서의 제목·결재선 칸, 65차 리뷰)
   if (!cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reason: CELL_COMPLEX_SKIP }
 
-  const nonEmpty = cell.paragraphs.filter(p => normForMatch(p.text) !== "")
+  const nonEmpty = cell.paragraphs.filter(p => normForMatch(shownText(p)) !== "")
   if (nonEmpty.length === 0) {
     // 빈 셀 — 삽입 가능한 문단이 있어야 채울 수 있음
     if (cell.paragraphs.length === 0) {

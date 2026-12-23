@@ -3,6 +3,7 @@
 import { extractEquationText, createParaTextState, appendParaText, TAG_PARA_TEXT, TAG_EQEDIT, type HwpRecord } from "./record.js"
 import { hwpEquationToLatex } from "./equation.js"
 import { mathSpan } from "../math-span.js"
+import { composeText } from "../shared/pua.js"
 import { markNonLayoutTable } from "../table/builder.js"
 import type { CellContext, IRBlock, IRTable } from "../types.js"
 import type { Edges } from "../table/layout-frames.js"
@@ -24,6 +25,22 @@ export function extractEquationFromSlice(records: HwpRecord[], start: number, en
     return equation ? formatEquationForMarkdown(equation) : null
   }
   return null
+}
+
+/** 글자 겹침 컨트롤(tcps)이 그리는 글: ctrl id 뒤 글자 수(WORD)·겹친 글자(WCHAR[n])·테두리 종류(BYTE, 0 = 없음) */
+export function overlapText(d: Buffer): string {
+  const n = d.length >= 6 ? d.readUInt16LE(4) : 0
+  return n > 0 && d.length >= 6 + 2 * n ? composeText(d.toString("utf16le", 6, 6 + 2 * n), (d[6 + 2 * n] ?? 0) !== 0) : ""
+}
+
+/** 덧말 컨트롤(tdut)이 그리는 글 "본말 덧말": ctrl id 뒤 본말(WORD 글자 수 + WCHAR)·덧말(같은 꼴) */
+export function rubyText(d: Buffer): string {
+  const n = d.length >= 6 ? d.readUInt16LE(4) : 0, at = 6 + 2 * n
+  if (n === 0 || d.length < at) return ""
+  const m = d.length >= at + 2 ? d.readUInt16LE(at) : 0
+  const sub = m > 0 && d.length >= at + 2 + 2 * m ? d.toString("utf16le", at + 2, at + 2 + 2 * m).trim() : ""
+  const main = d.toString("utf16le", 6, at)
+  return sub ? `${main} ${sub}` : main
 }
 
 /**

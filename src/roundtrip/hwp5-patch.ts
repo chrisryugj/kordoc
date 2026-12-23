@@ -23,10 +23,11 @@
 import { deflateRawSync } from "zlib"
 import cfb from "cfb"
 import { joinedSections, openHwp5Container, parseHwp5Document, readHwp5SectionStreams, HWP5_PASSWORD_REQUIRED } from "../hwp5/parser.js"
+import { overlapText, rubyText } from "../hwp5/body-objects.js"
 import { unfilledClickHereGuide, isClickHereGuideText } from "../hwp5/body.js"
 import {
   decompressStream, parseFileHeader, createParaTextState, appendParaText, readRecords, parseDocInfo,
-  TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_ID_MAPPINGS, TAG_DOC_CHAR_SHAPE,
+  TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_RANGE_TAG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, TAG_ID_MAPPINGS, TAG_DOC_CHAR_SHAPE,
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
@@ -48,6 +49,7 @@ import { applyHwp5ImageSwaps } from "./image-swap-hwp5.js"
 import { acceptTrackedDeletes } from "./hwp5-track-accept.js"
 import { resolveParaMappings, resolveTableMappings } from "./hwp5-edit-map.js"
 import { type PatchCtx5, modifyUnit5 } from "./hwp5-edit-apply.js"
+import { mapTexts, mathCodes, type MathCodes } from "./hwp5-math.js"
 
 export { splitParaText } from "./hwp5-para-stage.js"
 
@@ -76,6 +78,9 @@ const CTRL_FN = cid("fn  ")
 const CTRL_EN = cid("en  ")
 const CTRL_HEAD = cid("head")
 const CTRL_FOOT = cid("foot")
+const CTRL_EQED = cid("eqed")
+const CTRL_TCPS = cid("tcps")
+const CTRL_TDUT = cid("tdut")
 
 function swap32(id: number): number {
   return (((id & 0xff) << 24) | (((id >>> 8) & 0xff) << 16) | (((id >>> 16) & 0xff) << 8) | ((id >>> 24) & 0xff)) >>> 0
@@ -149,12 +154,16 @@ export interface ScanPara5 {
   charShapeIdx: number
   lineSegIdx: number
   rangeTagCount: number
+  /** 범위 태그(형광펜·글자 스타일) 레코드. -1=없음 */
+  rangeIdx: number
   ctrlMask: number
   nCharsRaw: number
   /** extractText 결과 (트림 전 원문) — 미기입 누름틀 안내문은 파서처럼 뺀다 */
   rawText: string
   /** 미기입 누름틀 안내문 구간 (뺄 전 글 위치, 오름차순)과 그 누름틀 CTRL_HEADER 레코드 — rawText 에 없다 */
   guides: Array<{ start: number; end: number; ctrl: number }>
+  /** 글을 그리는 컨트롤(수식·글자 겹침·덧말)의 PARA_TEXT 바이트 자리 → rawText 에 넣은 글. 수식은 표지다 (hwp5-math) */
+  ctrlTexts?: Map<number, string>
   /** 이 문단에 달린 각주·미주마다 그 본문 문단(컨트롤 순서 = 글 속 각주 순서). 각주 문단은 kind "other" 라 달린 문단을 거쳐서만 고친다 (#240) */
   notes?: ScanPara5[][]
   /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
@@ -197,7 +206,7 @@ export interface SectionScan5 {
   footerTexts: string[]
 }
 
-function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean): SectionScan5 {
+function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean, math?: MathCodes): SectionScan5 {
   const records = readRecordsStrict(stream)
   if (!records) return { records: [], safe: false, paras: [], tables: [], compressed, repl: new Map(), inserts: new Map(), headerTexts: [], footerTexts: [] }
   const safe = serializeRecords(records).equals(stream)
@@ -224,18 +233,32 @@ function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean):
     let textIdx = -1
     let charShapeIdx = -1
     let lineSegIdx = -1
+    let rangeIdx = -1
     const state = createParaTextState()
-    const ctrlRecs: number[] = []
+    const ctrlRecs: number[] = [], textRecs: number[] = []
     for (let j = i + 1; j < records.length && records[j].level > rec.level; j++) {
       if (records[j].level !== rec.level + 1) continue
       const t = records[j].tagId
       if (t === TAG_PARA_TEXT) {
         textIdx = textIdx === -1 ? j : -2
-        appendParaText(state, records[j].data)
+        textRecs.push(j)
       } else if (t === TAG_CHAR_SHAPE && charShapeIdx === -1) charShapeIdx = j
       else if (t === TAG_PARA_LINE_SEG && lineSegIdx === -1) lineSegIdx = j
+      else if (t === TAG_PARA_RANGE_TAG && rangeIdx === -1) rangeIdx = j
       else if (t === TAG_CTRL_HEADER) ctrlRecs.push(j)
     }
+    // 컨트롤이 그리는 글도 파서처럼 그 자리에 둔다. 수식은 표지로
+    let ctrlTexts: ScanPara5["ctrlTexts"], mathEnd = -1
+    for (const j of textRecs) appendParaText(state, records[j].data, (idx, _id, _del, position) => {
+      const at = ctrlRecs[idx]
+      if (at === undefined) return null
+      const code = isCtrl(records[at], CTRL_EQED) ? math?.ofControl(records, at) : null
+      const shown = code ? (position === mathEnd ? " " : "") + code  // 맞닿은 수식 둘 사이에는 파서가 빈칸을 둔다
+        : isCtrl(records[at], CTRL_TCPS) ? overlapText(records[at].data) : isCtrl(records[at], CTRL_TDUT) ? rubyText(records[at].data) : ""
+      if (code) mathEnd = position + 8
+      if (shown) (ctrlTexts ??= new Map()).set(position * 2, shown)
+      return shown || null
+    })
     // 미기입 누름틀 안내문은 파서가 글에서 뺀다(인쇄되지 않는 글) — 소스맵 글도 빼야 IR 문단과 맞는다
     const guides: ScanPara5["guides"] = []
     for (const r of [...state.fieldRanges].sort((a, b) => a.start - b.start)) {
@@ -263,10 +286,12 @@ function scanSection(stream: Buffer, sectionIndex: number, compressed: boolean):
     const para: ScanPara5 = {
       sectionIndex, headerIdx: i, kind, textIdx, charShapeIdx, lineSegIdx,
       rangeTagCount: rec.data.readUInt16LE(14),
+      rangeIdx,
       ctrlMask: rec.data.readUInt32LE(4),
       nCharsRaw: rec.data.readUInt32LE(0),
       rawText,
       guides,
+      ctrlTexts,
     }
     paras.push(para)
     parasByHeader.set(i, para)
@@ -465,6 +490,8 @@ export async function patchHwp(
   }
 
   const scans: SectionScan5[] = []
+  const math = mathCodes(origParsed.markdown, editedMarkdown)
+  if (math) mapTexts(origBlocks, math.mask)
   // 변경 추적 문서: 고친 것이 있으면 아래(6)에서 추적 표시를 끈다. 그러면 파서는 추적으로 지운 구간을 숨기지 않아 지운 글이 되살아난다.
   // 본문의 추적 지움을 먼저 수락해(지운 글을 실제로 지움) 그 본문을 스캔·편집하고, 고친 것이 있으면 그 구역도 다시 쓴다.
   // 지운 글을 뺀 문단 글은 파서 글(지움을 숨긴 글)과 같아 지운 구간이 든 문단도 짝지어 고칠 수 있다
@@ -487,12 +514,12 @@ export async function patchHwp(
         if (acc.paras) { stream = serializeRecords(acc.records); accepted.add(i) }
       }
     }
-    scans.push(scanSection(stream, i, compressed))
+    scans.push(scanSection(stream, i, compressed, math))
   }
 
   // 4) 유닛 구성 + 정렬 (HWPX 패처와 동일한 마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed)
+  const editedUnits = joinBoxLines(splitMarkdownUnits(math ? math.mask(editedMarkdown) : editedMarkdown), boxed)
   // 거친 정렬(대형 문서에서 편집이 너무 많음)의 추가·삭제는 실제 편집이 아닐 수 있다 — 본문 문단 더하기·빼기를 하지 않는다
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 아래에서 바꾼다
@@ -633,6 +660,7 @@ export async function patchHwp(
     origMarkdown: origParsed.markdown, source: options?.images, edited: editedUnits, skipped,
   })
   applied += swapped.applied
+  if (math) mapTexts([skipped, editedUnits], math.unmask)
 
   // 6) 섹션 재직렬화 + 재압축 + 섹터 레벨 in-place 교체 — 컨테이너 전체 재조립 없음
   //    (수정된 섹션의 데이터 섹터/FAT 체인/디렉토리 start·size 외에는 원본 바이트 유지)

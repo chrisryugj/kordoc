@@ -335,6 +335,9 @@ export { escapeGfm }
  *  "년 월 일" 은 균등배분이 아님)이 빠져 별지 서식 표가 무수정이어도 "표 좌표 재현 불일치" 로 건너뛰었다(#144) */
 export { sanitizeText }
 
+/** 수식을 고치거나 더하거나 지운 편집을 건너뛴 사유 */
+export const MATH_EDIT_SKIP = "수식 고치기·넣기·지우기는 미지원: 수식 앞뒤 글만 고칠 수 있음"
+
 /** 매칭용 정규화 — sanitize + 공백 붕괴. 스캔 텍스트(IR 변환 전)와 IR 텍스트 양쪽에 적용.
  *  IR 은 리터럴 $ 를 \$ 로(escapeLiteralDollar), 태그 꼴 글자 "<sub>" 를 \<sub> 로(escapeLiteralTags) 담으므로 원문 쪽과 같게 푼다 */
 /** IR 글의 첨자 태그(<sup>·<sub> — 파서 표기, 원문 글엔 없다)를 뗀다. 이스케이프된 원문 글자 "\\<sup>" 는 둔다 */
