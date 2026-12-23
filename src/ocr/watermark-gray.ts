@@ -1,6 +1,8 @@
+import type { PageArtwork } from "./page-artwork.js"
+
 /** 옅은 무늬가 없을 때만, 본문을 가로지르는 짙은 회색 사선 문구를 찾는다. */
 export function darkDiagonal(data: Uint8Array, width: number, height: number, step: number,
-  copy: (source: Uint8Array) => Uint8Array): Uint8Array {
+  copy: (source: Uint8Array) => Uint8Array, art?: PageArtwork): Uint8Array {
   const cols = Math.floor(width / step), rows = Math.floor(height / step)
   const n = cols * rows, half = Math.floor(step / 2)
   // RGBA와 BGRA에서 같은 녹색 채널만 4칸마다 먼저 본다. 회색 반점이 드문 쪽은 여기서 끝낸다.
@@ -115,5 +117,6 @@ export function darkDiagonal(data: Uint8Array, width: number, height: number, st
       }
     }
   }
+  art?.keepFigures(data, out, width, height)
   return out
 }
