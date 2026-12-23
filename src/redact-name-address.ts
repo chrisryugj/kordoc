@@ -94,6 +94,21 @@ const REF_NOUN = alt(["이동", "활동", "운동", "행동", "변동", "협동"
   "감동", "소동", "파동", "진동", "기동", "유동", "부동", "합동", "관리", "처리", "정리", "수리", "원리", "논리", "거리", "무리", "요리",
   "자리", "경리", "심리", "윤리", "진리", "권리", "편리", "합리", "대리", "총리"])
 const REF = `\\s?\\((?!(?:${REF_NOUN})[),])[가-힣]{1,6}(?:\\d{0,2}(?:동|리)|\\d{1,2}가)(?:,\\s?[^)]{1,30})?\\)`
+/** 줄·칸 끝이나 문장부호 앞 — 홀로 적힌 호·동·층이 주소의 끝인 자리 */
+const REF_TAIL_END = "(?![.,]\\d)(?=\\s*(?:$|[\\n|<.,;)\\]]))"
+/** 공동주택 동("101동"·"가동"·"B동")과 층("5층"·"지하 1층") */
+const UNIT_DONG = "(?:\\d{1,4}|[가나다라마바사아자차카타파하A-Z])동"
+const UNIT_FLOOR = "(?:지하\\s?|B)?\\d{1,3}층"
+/**
+ * 참고항목 괄호 뒤 상세주소 — "(자양동, 광진아파트) 101동 1004호"·"(자양동) 1004호"·"(자양동, 광진빌딩) 5층 502호"·"(자양동, 한강빌라)
+ * 가동 201호". 도로명주소 표기는 상세주소를 참고항목 앞에 적지만, 괄호 뒤에 적는 글이 흔해 걸림이 ")" 에서 끝나고 동·호가 남았다.
+ * 동·층이 앞에 있는 호는 그대로 받고, 홀로 적힌 호·동·층은 줄·칸 끝이나 문장부호 앞일 때만 — 괄호 뒤 "2호 서식"·"1호 안건"·
+ * "300호 규모의 공동주택"·"제3호"·"3동 규모"는 서식 번호·세는 말이다
+ */
+const REF_DETAIL = `(?:\\s{0,2}(?:,\\s?)?(?:(?:${UNIT_DONG}\\s?${UNIT_FLOOR}|${UNIT_DONG}|${UNIT_FLOOR})\\s?(?:제\\s?)?\\d{1,5}(?:-\\d{1,4})?호${ADDR_END}` +
+  `|(?:\\d{1,4}동\\s?${UNIT_FLOOR}|\\d{1,4}동|${UNIT_FLOOR}|\\d{1,5}(?:-\\d{1,4})?호)${REF_TAIL_END}))?`
+/** 참고항목과 그 뒤 상세주소 (둘 다 없어도 된다) */
+const REF_OPT = `(?:${REF}${REF_DETAIL})?`
 
 /** 자리표시자 번호 — "자양로 000"(전화 010-0000-0000 과 같은 취급). 부번 0("시흥대로 517-0")은 번호다 */
 const PLACEHOLDER_NO = /(?<![\d-])0+(?![\d])/
@@ -105,19 +120,19 @@ const ADDR_HEADER_RE = new RegExp(`^\\s*(?:(?:자택|사업장|본점|시설|도
 /** 주소 룰 — 스팬은 전체, 가리는 곳은 rest(읍·면·동·도로명 이하) */
 export const ADDRESS_VARIANTS: readonly Variant[] = [
   { // 도로명 주소 — 읍·면, 동·리("서울시 도봉구 창동 우이천로 4다길 9"·"서천군 판교면 판교리 대백제로 1999") 뒤도, 참고항목까지
-    re: new RegExp(`(?<![가-힣])(?<region>${REGION})\\s{1,2}(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${DONGRI}\\s{1,2})?${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
+    re: new RegExp(`(?<![가-힣])(?<region>${REGION})\\s{1,2}(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${DONGRI}\\s{1,2})?${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}${REF_OPT})`, "dg"),
     mask: ["rest"], ok: realNumber,
   },
   { // 읍 뒤 도로명 (시·군 없이) — "청양읍 칠갑산로 1200", "보성읍 녹차로 999". 면은 받지 않는다 — 측면·전면·이면 같은 명사 뒤
     // "도로 1," 모양이 주소와 갈리지 않는다. 읍부터 가린다(읍·면 단위는 늘 가림 쪽)
-    re: new RegExp(`(?<![가-힣])(?<rest>[가-힣]{1,4}읍\\s{1,2}${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
+    re: new RegExp(`(?<![가-힣])(?<rest>[가-힣]{1,4}읍\\s{1,2}${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}${REF_OPT})`, "dg"),
     span: "rest",
     mask: ["rest"], ok: realNumber,
   },
   { // 행정구역·라벨 없이 도로명 + 건물번호 + 참고항목 — "도봉로 1234(쌍문동)", "해변길 77(서정동)"(시설 안내). 참고항목이
     // 도로명주소 표기의 문법 증거다. 괄호 없는 "세종대로 209"는 받지 않는다 — 같은 모양의 명사+조사+수("전과별로 2~20년",
     // "위로 800 ㎜", "경사로 1,")와 교육과정 기호("12진로01-01")가 코퍼스의 그 모양(미탐 672곳) 절반이었다
-    re: new RegExp(`(?<![가-힣0-9·.])(?<rest>${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}${REF})`, "dg"),
+    re: new RegExp(`(?<![가-힣0-9·.])(?<rest>${ROAD}\\s{0,2}${BLDG}${ADDR_END}${DETAIL}${REF}${REF_DETAIL})`, "dg"),
     span: "rest",
     mask: ["rest"], ok: realNumber,
   },
@@ -130,12 +145,12 @@ export const ADDRESS_VARIANTS: readonly Variant[] = [
     mask: ["rest"], ok: realNumber,
   },
   { // 라벨 뒤 — 행정구역 없이 도로명·동리부터 ("주소: 자양로 117", "소재지 구월동 1138", 표 칸 "| 위 치 | 해변길 77(서정동) |")
-    re: new RegExp(`(?:${ADDR_LABEL})(?:\\s{0,2}[:：]?\\s{0,2}|\\s*(?:\\||<\\/t[dh]>\\s*<t[dh][^>]*>)\\s*)(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
+    re: new RegExp(`(?:${ADDR_LABEL})(?:\\s{0,2}[:：]?\\s{0,2}|\\s*(?:\\||<\\/t[dh]>\\s*<t[dh][^>]*>)\\s*)(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}${REF_OPT})`, "dg"),
     span: "rest",
     mask: ["rest"], ok: realNumber,
   },
   { // 주소 열의 칸 — 명단은 관할이 뻔해 시·군·구 없이 "아차산로 400, 101동 202호"·"구월동 1138" 로 적는다. 앞 우편번호까지만 건너뛴다
-    re: new RegExp(`(?:^|\\||<t[dh][^>]*>|<br>)\\s*(?:[(（\\[]?\\d{5}[)）\\]]?\\s{1,2})?(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}(?:${REF})?)`, "dg"),
+    re: new RegExp(`(?:^|\\||<t[dh][^>]*>|<br>)\\s*(?:[(（\\[]?\\d{5}[)）\\]]?\\s{1,2})?(?<rest>(?:${EUPMYEON}\\s{1,2})?(?:${ROAD}\\s{0,2}${BLDG}|${DONGRI}\\s{1,2}${LOT})${ADDR_END}${DETAIL}${REF_OPT})`, "dg"),
     span: "rest",
     mask: ["rest"], ok: (x) => ADDR_HEADER_RE.test(x.header() ?? "") && realNumber(x),
   },
