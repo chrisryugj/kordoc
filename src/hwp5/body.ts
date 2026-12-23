@@ -18,7 +18,7 @@ import { applyZoneEdges } from "../table/cell-zones.js"
 import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { composeText } from "../shared/pua.js"
-import { formButtonLabel, formProps } from "../shared/form-object.js"
+import { editText, formButtonLabel, formProps, pushButtonText } from "../shared/form-object.js"
 import { collectImageBlocks } from "./images.js"
 import { MAX_NEST_DEPTH, createHwp5DocState, type Hwp5DocState, type Hwp5Ctx, type Hwp5PageMap, type ParsedCtrl } from "./body-state.js"
 import {
@@ -463,17 +463,20 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       }
       return
     }
-    // 양식 개체: 입력 상자("tde+")는 적힌 글(Text), 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식
+    // 양식 개체: 입력 상자("tde+")와 콤보 상자("boc+")는 적힌 글(Text), 명령 단추("tbp+")는 이름, 선택 상자·라디오 단추는 한컴이 인쇄하는 상자 기호와 캡션(HWPX hp:checkBtn·hp:radioBtn 과 같은 글). 캡션·값은 자식
     // FORM_OBJECT(종류 id 4바이트, 글자 수 WORD@12, 속성 문자열@14)에, 개체 폭은 개체 공통 속성(u32@16)에 있다. 종전엔 통째로 건너뛰어
     // form-002.hwp 의 선택 상자가 하나도 안 나왔다
     case CTRL_FORM: {
       let rec: Buffer | undefined
       for (let k = ctrl.childStart; k < ctrl.childEnd && !rec; k++) if (records[k].tagId === TAG_FORM_OBJECT) rec = records[k].data
       const kind = rec && rec.length >= 14 ? rec.toString("latin1", 0, 4) : ""
-      if (!rec || (kind !== "tbc+" && kind !== "tbr+" && kind !== "tde+") || ctrl.data.length < 20) return
+      if (!rec || !/^(?:tb[crp]|tde|boc)\+$/.test(kind) || ctrl.data.length < 20) return
       const p = formProps(rec.toString("utf16le", 14, Math.min(rec.length, 14 + rec.readUInt16LE(12) * 2)))
       // 여러 줄 입력 상자의 CRLF 는 줄바꿈 하나, 다른 제어 글자는 뺀다(U+001E 는 파서 안 표 자리 표지라 문단이 갈라졌다)
-      const label = kind === "tde+" ? (p.get("Text") ?? "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f]/g, "")
+      const printed = Number(p.get("Printable") ?? 1) !== 0
+      const label = kind === "tde+" ? editText((p.get("Text") ?? "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f]/g, ""), p.get("PasswordChar") ?? "")
+        : kind === "boc+" ? (printed ? p.get("Text") ?? "" : "")
+        : kind === "tbp+" ? (printed ? pushButtonText(p.get("Caption") ?? "") : "")
         : formButtonLabel(Number(p.get("Value") ?? 0) === 1, kind === "tbr+", ctrl.data.readUInt32LE(16), p.get("Caption") ?? "")
       ctrl.inlineText = label.replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
       return

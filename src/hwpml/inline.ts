@@ -6,7 +6,7 @@ import { escapeLiteralTags } from "../script-tags.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { mathSpan } from "../math-span.js"
 import { composeText } from "../shared/pua.js"
-import { formButtonLabel } from "../shared/form-object.js"
+import { editText, formButtonLabel, pushButtonText } from "../shared/form-object.js"
 import type { WarningCode } from "../types.js"
 
 /** IR 규약: 리터럴 $ 는 \$, 글자 "<sub>" 는 \<sub> (#122) */
@@ -42,7 +42,12 @@ export function inlineObjectText(el: Element, warn: (code: WarningCode, message:
     }
     case "EDIT": {
       const text = findChild(el, "EDITTEXT")
-      return text ? irText(textContent(text)) : ""
+      return text ? irText(editText(textContent(text), el.getAttribute("PasswordChar") ?? "")) : ""
+    }
+    case "BUTTON": case "COMBOBOX": {
+      const form = findChild(el, "FORMOBJECT"), set = form && findChild(form, "BUTTONSET")
+      if (/^(?:0|false)$/i.test(form?.getAttribute("Printable") ?? "")) return ""
+      return irText(localName(el) === "BUTTON" ? pushButtonText(set?.getAttribute("Caption") ?? "") : el.getAttribute("Text") ?? "")
     }
     case "CHECKBUTTON": case "RADIOBUTTON": {
       const form = findChild(el, "FORMOBJECT"), set = form && findChild(form, "BUTTONSET")

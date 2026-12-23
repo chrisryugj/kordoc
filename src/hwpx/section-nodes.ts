@@ -4,7 +4,7 @@
  */
 
 import { sanitizeHref } from "../utils.js"
-import { formButtonLabel } from "../shared/form-object.js"
+import { editText, formButtonLabel, pushButtonText } from "../shared/form-object.js"
 import { clickHereCommandGuide } from "../shared/field-command.js"
 import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
@@ -75,6 +75,15 @@ export function isInlineTbl(tbl: Element): boolean {
 export function formButtonText(el: Element, radio: boolean): string {
   const width = Number(findChildByLocalName(el, "sz")?.getAttribute("width") ?? 0)
   return formButtonLabel(el.getAttribute("value") === "CHECKED", radio, width, el.getAttribute("caption") ?? "")
+}
+
+/** 명령 단추 이름, 콤보 상자에서 고른 글(없으면 첫 항목), 암호 칸의 글. 찍지 않는 단추·콤보(printable 0)는 빈 글 */
+export function formFieldText(el: Element, tag: string): string {
+  if (tag === "edit") return editText(findChildByLocalName(el, "text")?.textContent ?? "", el.getAttribute("passwordChar") ?? "")
+  if (el.getAttribute("printable") === "0") return ""
+  if (tag === "btn") return pushButtonText(el.getAttribute("caption") ?? "")
+  const item = findChildByLocalName(el, "listItem")
+  return el.getAttribute("selectedValue") || item?.getAttribute("displayText") || item?.getAttribute("value") || ""
 }
 
 /** 누름틀 안내문 구간 표지 — 문단 글 정리(공백 붕괴·링크 삽입·절단)를 거친 뒤 span 으로 가른다 */

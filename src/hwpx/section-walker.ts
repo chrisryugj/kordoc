@@ -28,7 +28,7 @@ import {
   type WalkCtx,
   warnDepthCut,
 } from "./parser-shared.js"
-import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks, memoOf } from "./section-nodes.js"
+import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks, memoOf } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
 import { resolveParaHeading } from "./para-heading.js"
 import { takeTocLeaders, TOC_ENTRY_BLOCKS, TOC_LEADER } from "../toc-entry.js"
@@ -970,6 +970,12 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         // 양식 선택 상자·라디오 단추 — 한컴이 그리는 상자 기호와 캡션 글 (종전엔 통째로 빠졌다: form-002 "원천기술형"·서울 결재 "부분공개")
         // 지운 구간의 양식 단추·수식은 글처럼 내지 않는다 (최종본). 캡션의 리터럴 $·태그 모양 글자는 본문 글과 같은 표지로(수식·첨자가 되지 않게)
         case "checkBtn": case "radioBtn": if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formButtonText(child, tag === "radioBtn"))); break
+        // 명령 단추 이름, 콤보 상자에 보이는 글도 한컴이 찍는다(calendar_year PDF "2010 달력 보기"). 입력 상자는 암호 칸만 바꿔 낸다
+        case "btn": case "comboBox": if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formFieldText(child, tag))); break
+        case "edit":
+          if (!child.getAttribute("passwordChar")) walk(child, depth + 1)
+          else if (!isInDeletedRange(ctx)) text += escapeLiteralTags(escapeLiteralDollar(formFieldText(child, tag)))
+          break
 
         // 글맵시: 글은 text 속성(OWPML 글맵시 요소의 내용 속성)에만 있고 자식은 모양·글꼴 설정뿐이라 종전엔 경고 없이 빠졌다. 앞뒤 글과 띄운다.
         // 자식은 종전대로 걷는다(캡션 글은 나오고 모양 설명 shapeComment 는 빠진다)
