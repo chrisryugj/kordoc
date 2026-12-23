@@ -15,6 +15,7 @@ import { extractHwpxStyles } from "./styles.js"
 import { resolveSectionPaths } from "./zip-sections.js"
 import { parseLeadingMarker } from "./outline.js"
 import { createXmlParser, readZipEntry } from "./parser-shared.js"
+import { readSectionSource, sectionSourceDocument } from "./section-source.js"
 import { KordocError, stripDtd, precheckZipSize } from "../utils.js"
 import { detectFormat } from "../detect.js"
 import type { GongmunLevelStyle } from "./gongmun.js"
@@ -125,9 +126,10 @@ export async function extractLevelStyles(buffer: ArrayBuffer): Promise<LevelStyl
   for (const path of await resolveSectionPaths(zip)) {
     const file = zip.file(path)
     if (!file) continue
-    const xml = await readZipEntry(file, "text", decompressed.total)
-    decompressed.total += xml.length * 2
-    const doc = createXmlParser().parseFromString(stripDtd(xml), "text/xml")
+    // 큰 구역은 글로 풀지 않고 UTF-8 바이트째 읽는다(section-source.ts)
+    const src = await readSectionSource(file, decompressed.total)
+    decompressed.total += src.chars * 2
+    const doc = sectionSourceDocument(src)
     const paras = doc.getElementsByTagNameNS("*", "p")
     for (let i = 0; i < paras.length; i++) {
       const p = paras[i]
