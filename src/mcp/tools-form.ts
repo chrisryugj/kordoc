@@ -574,10 +574,12 @@ export function registerFormTools(mcp: McpServer): void {
           `✓ ${result.applied}개 변경 적용 (${isHwpx ? "HWPX" : "HWP"}, 원본 서식 보존) → ${out}`,
           lossless === true ? "검증: 편집 내용과 재파싱 결과 완전 일치" :
             lossless === false ? `검증 잔차: 수정 ${v!.modified} · 추가 ${v!.added} · 삭제 ${v!.removed} (반영 안 된 편집 있음)` : null,
-          // 줄 끝 대괄호는 안정된 사유 코드(PATCH_SKIP_CODES): 문장은 다듬을 수 있어 받는 쪽은 코드로 가른다
           result.skipped.length > 0
-            ? `미적용·부분 적용 ${result.skipped.length}건:\n` + result.skipped.map(s => `  - ${s.partial ? "(부분 적용) " : ""}${s.reason}${s.after ?? s.before ? ` — ${s.after ?? s.before}` : ""} [${s.reasonCode}]`).join("\n")
+            ? `미적용·부분 적용 ${result.skipped.length}건:\n` + result.skipped.map(s => `  - ${s.partial ? "(부분 적용) " : ""}${s.reason}${s.after ?? s.before ? ` — ${s.after ?? s.before}` : ""}`).join("\n")
             : null,
+          // 안정된 사유 코드(PATCH_SKIP_CODES)는 따로 한 줄에, 위 줄과 같은 차례로: 종전 글 줄은 그대로 두어 줄을 맞대어 읽던 쪽이 깨지지 않고,
+          // 문장은 다듬을 수 있어 받는 쪽은 코드로 가른다
+          result.skipped.length > 0 ? `사유 코드(위 차례): ${result.skipped.map(s => s.reasonCode).join(", ")}` : null,
           ...(result.warnings ?? []),
           rewriteLine,
         ].filter(Boolean)

@@ -168,15 +168,26 @@ describe("실제 결과의 reasonCode", () => {
     assert.equal(session.capability(para).reasonCode, undefined)
   })
 
-  it("MCP patch_document: 종전 글 줄 끝에 코드", async () => {
+  it("MCP patch_document: 종전 글 줄은 그대로, 코드는 따로 한 줄에 같은 차례로", async () => {
     await withRoot(async root => {
       const src = join(root, "a.hwpx")
       const data = new Uint8Array(await markdownToHwpx(MD))
       writeFileSync(src, Buffer.from(data))
       const res = await call("patch_document", { file_path: src, edited_markdown: EDITED(await keepMd(data)), output_path: join(root, "b.hwpx"), structure: false })
       assert.ok(!res.isError, res.text)
-      assert.match(res.text, /^  - 블록 삭제는 미지원 \(structure: false\) — 원본 유지 — 둘째 문단입니다 \[STRUCTURE_OFF_REMOVE\]$/m)
-      assert.match(res.text, /^  - 블록 추가는 미지원 \(structure: false\) — 넷째 문단입니다 \[STRUCTURE_OFF_ADD\]$/m)
+      const lines = res.text.split("\n")
+      const skips = lines.filter(l => l.startsWith("  - "))
+      const remove = skips.indexOf("  - 블록 삭제는 미지원 (structure: false) — 원본 유지 — 둘째 문단입니다")
+      const add = skips.indexOf("  - 블록 추가는 미지원 (structure: false) — 넷째 문단입니다")
+      assert.ok(remove >= 0 && add >= 0, res.text)
+      const codeLine = lines.find(l => l.startsWith("사유 코드(위 차례): "))
+      assert.ok(codeLine, res.text)
+      const codes = codeLine.slice("사유 코드(위 차례): ".length).split(", ")
+      assert.equal(codes.length, skips.length)
+      assert.equal(codes[remove], "STRUCTURE_OFF_REMOVE")
+      assert.equal(codes[add], "STRUCTURE_OFF_ADD")
+      // 코드 줄은 미적용 줄 바로 다음
+      assert.equal(lines.indexOf(codeLine), lines.indexOf(skips[skips.length - 1]) + 1)
     })
   })
 

@@ -398,7 +398,7 @@ HWP 5.x 에서 원본 줄 위치를 남기려면 `--keep-lineseg` 를 주세요 
 #### 건너뜀 사유 코드
 
 `skipped` 의 항목마다 `reasonCode` 가 있습니다. `reason` 문장은 사람이 읽는 글이라 판이 바뀌며 다듬고, 코드는 그대로 둡니다. 프로그램에서 사유를 가를 때는 코드를 씁니다.
-목록은 `PATCH_SKIP_CODES`(타입 `PatchSkipCode`)로 내보냅니다. CLI `patch --json` 의 `skipped` 와 MCP `patch_document` 결과 줄 끝의 대괄호에도 같은 코드가 나오고, 세션 `capability()` 의 잠금 사유에도 같은 목록의 `reasonCode` 가 있습니다.
+목록은 `PATCH_SKIP_CODES`(타입 `PatchSkipCode`)로 내보냅니다. CLI `patch --json` 의 `skipped` 와 MCP `patch_document` 결과의 「사유 코드(위 차례): …」 줄(미적용 줄과 같은 차례)에도 같은 코드가 나오고, 세션 `capability()` 의 잠금 사유에도 같은 목록의 `reasonCode` 가 있습니다.
 `partial: true` 인 항목(아래 표의 「부분 적용」)은 편집을 적용했지만 편집본과 다른 데가 있다는 알림입니다.
 
 | 코드 | 뜻 |

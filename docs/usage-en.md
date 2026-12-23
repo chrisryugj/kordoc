@@ -386,7 +386,7 @@ Edits that could not be applied are listed in `skipped` with a reason, and the C
 #### Skip reason codes
 
 Every entry in `skipped` carries a `reasonCode`. The `reason` sentence is for people and may be reworded between releases; the code stays the same, so programs should branch on the code.
-The list is exported as `PATCH_SKIP_CODES` (type `PatchSkipCode`). The same codes appear in `skipped` of CLI `patch --json`, in square brackets at the end of each line of the MCP `patch_document` result, and as `reasonCode` on the lock reasons from the session's `capability()`.
+The list is exported as `PATCH_SKIP_CODES` (type `PatchSkipCode`). The same codes appear in `skipped` of CLI `patch --json`, on the `사유 코드(위 차례): …` line of the MCP `patch_document` result (same order as the skip lines above it), and as `reasonCode` on the lock reasons from the session's `capability()`.
 Entries with `partial: true` (marked "partial" below) were applied, but not exactly as edited.
 
 | Code | Meaning |
