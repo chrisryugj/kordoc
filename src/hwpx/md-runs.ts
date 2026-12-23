@@ -776,7 +776,7 @@ function spanToCharPrId(span: InlineSpan): number {
 
 
 /** HYPERLINK fieldBegin ctrl — 실측 저장본(seoul2 36266445) 6-param 형상 미러 */
-function hyperlinkBeginXml(fid: number, href: string): string {
+export function hyperlinkBeginXml(fid: number, href: string): string {
   // Command의 ':'는 '\:' 이스케이프 (실측: "http\://www.nrich.go.kr;1;0;0;")
   const cmd = escapeXml(href.replace(/:/g, "\\:"))
   const path = escapeXml(href)
@@ -789,6 +789,8 @@ function hyperlinkBeginXml(fid: number, href: string): string {
     `<hp:stringParam name="DocOpenType">HWPHYPERLINK_JUMP_CURRENTTAB</hp:stringParam>` +
     `</hp:parameters></hp:fieldBegin></hp:ctrl>`
 }
+
+export const hyperlinkEndXml = (fid: number): string => `<hp:ctrl><hp:fieldEnd beginIDRef="${fid}" fieldid="${HYPERLINK_FIELDID}"/></hp:ctrl>`
 
 /** footNote ctrl — rhwp render_note_sublist 형상 (suffixChar 41=')' 상시 방출 계약). subList 첫 문단 머리엔 한컴 실파일처럼
  *  autoNum(numType=FOOTNOTE) 제어 + 공백 — 이게 없으면 한컴이 쪽 아래 각주 본문 앞 번호("1)")를 그리지 않는다(제보). 번호 모양은
@@ -835,7 +837,7 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
   let openFid = 0
   const closeField = () => {
     if (openHref === null) return
-    out.push(`<hp:run charPrIDRef="${mapped(defaultCharPr)}"><hp:ctrl><hp:fieldEnd beginIDRef="${openFid}" fieldid="${HYPERLINK_FIELDID}"/></hp:ctrl></hp:run>`)
+    out.push(`<hp:run charPrIDRef="${mapped(defaultCharPr)}">${hyperlinkEndXml(openFid)}</hp:run>`)
     openHref = null
   }
   for (const span of spans) {

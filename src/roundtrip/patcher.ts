@@ -49,6 +49,7 @@ import { fallbackTextEdit, fallbackTableEdits, fallbackStyle, sectionParagraphs,
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { createStructureEditor, dropPlacementNotes, noteMovedParas, pairTablesInGaps, charStyles } from "./structure-edit.js"
+import { linkFieldSplices, newLinks, noteTextLinks } from "./link-fields.js"
 import { takeImageSwaps } from "./image-swap.js"
 import { applyHwpxImageSwaps } from "./image-swap-hwpx.js"
 
@@ -222,9 +223,11 @@ export async function patchHwpx(
   const replacements = new Map<string, Uint8Array>(swapped.files)
   const edited: Array<{ name: string; xml: string; splices: SpliceEdit[] }> = []
   const encoder = new TextEncoder()
+  const links = newLinks(origParsed.markdown, editedMarkdown)
   try {
     for (let i = 0; i < scans.length; i++) {
       if (sectionSplices[i].length === 0) continue
+      if (links.size) sectionSplices[i] = linkFieldSplices(scans[i].xml, sectionSplices[i], links, i)
       edited.push({ name: sectionPaths[i], xml: scans[i].xml, splices: [...sectionSplices[i]] })
       // 글이 바뀐 문단의 줄 레이아웃 캐시(linesegarray)만 비운다: 어긋난 캐시는 한컴 변조 경고를 띄우고,
       // 손대지 않은 문단의 캐시까지 지우면 자체 조판이 없는 뷰어가 쪽 전체를 다시 짜 깨진다 (changedLinesegRemovalSplices).
@@ -273,6 +276,7 @@ export async function patchHwpx(
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
+      if (links.size) noteTextLinks(skipped, links, origParsed.markdown, (await reparse(data)).markdown)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }

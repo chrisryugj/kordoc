@@ -34,6 +34,7 @@ import { boxPictures, breaksShown, buildOrigUnits, diffUnitLists, filledBoxesAsT
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
 import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
+import { newLinks, noteTextLinks } from "./link-fields.js"
 import { anchorAfter, anchorAfterHost, topParaOf, ownPictures, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
 import { detectFormat } from "../detect.js"
 import { splitMarkdownUnits, joinBoxLines, looseRaw, alignUnitsEx, alignImageNames, summarize, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP } from "./markdown-units.js"
@@ -697,6 +698,7 @@ export async function patchHwp(
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
+      noteTextLinks(skipped, newLinks(origParsed.markdown, editedMarkdown), origParsed.markdown, reparsed.markdown)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${msg(err)}` }
     }
