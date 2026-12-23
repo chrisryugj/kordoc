@@ -40,7 +40,7 @@ import { selectionContextPages, marginContextBlocks } from "./selection-context.
 import { restoreImageBullets } from "./image-bullets.js"
 import { restoreVectorBullets } from "./vector-bullets.js"
 import { detectRightArrowRegions } from "./flow-boxes.js"
-import { remapSymbolFontItems } from "./symbol-fonts.js"
+import { remapSymbolFontItems, remapSymbolText, symbolFontTable } from "./symbol-fonts.js"
 import { wrapEquationRuns } from "./equation-runs.js"
 import { remapControlGlyphs, restoreControlSpaces, restoreNamedGlyphs, restoreUnmappedCidSpaces, type CidFontInfo } from "./glyph-names.js"
 import { occludedTextItems } from "./occluded-text.js"
@@ -257,14 +257,18 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // Read only nearby text margins; context never enters output, OCR, counts or progress.
     const headerContext: IRBlock[] = []
     // OCR 대조와 품질 판정에는 화면에 찍힌 글만, 출력에는 링크를 붙인 글을 쓴다.
-    const labels = new Map<number, { text: string; linked?: string; scan?: boolean }>()
+    const labels = new Map<number, { text: string; linked?: string; inferredChars?: number; dedupOcr?: boolean }>()
     const diagonals = effectivePageCount > 1 ? new Map<number, string>() : undefined
     const markedTextPages = new Set<number>()
     let markCharsForDetection = 0
-    if (pageFilter && options?.removeHeaderFooter !== false && pageFilter.size < effectivePageCount) {
+    if (pageFilter && pageFilter.size < effectivePageCount) {
+      const needMargins = options?.removeHeaderFooter !== false
       for (const number of selectionContextPages(pageFilter, effectivePageCount)) {
+        const predecessor = pageFilter.has(number + 1)
+        if (!needMargins && !predecessor) continue
         try {
-          const content = hayroTextPage(doc, number, pageFilter.has(number + 1) ? diagonals : undefined)
+          const content = hayroTextPage(doc, number, predecessor ? diagonals : undefined)
+          if (!needMargins) continue
           const { turn } = content
           const view = turn ? [0, 0, turn.width, turn.height] : content.view
           if (turn) turnItems(content.items, turn)
@@ -382,6 +386,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         let pageText = ""
         if (body.some(it => it.watermark)) {
           const marked = body.filter(it => it.watermark)
+          // 조각을 이으면 첫 글꼴만 남으므로 각 글꼴의 기호를 먼저 복원한다.
+          for (const it of marked) {
+            const table = it.fontName && symbolFontTable(fontObj(it.fontName)?.name)
+            if (table) it.str = remapSymbolText(it.str, table)
+          }
           const visibleMarks = (raw: PdfTextItem[]) => filterHiddenText(normalizeItems(raw), pageW, pageH, viewX1, viewY1)
           // 쪽 밖의 조각을 먼저 합치면 숨긴 글이 되살아나거나 보이던 글이 사라진다.
           const count = marked.length
@@ -559,7 +568,13 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         } catch { /* 이미지 추출 실패가 텍스트 파싱을 막지 않도록 */ }
 
         // 이미지 기반 PDF 감지 + 크기 제한용 문자 수 집계 + 페이지 품질 신호
-        if (pageText) totalChars += pageText.replace(/\s/g, "").length
+        if (pageText) {
+          totalChars += pageText.replace(/\s/g, "").length
+          if (mark) mark.inferredChars = pageText.replace(/[ \t\n\r]/g, "").length
+        }
+        // 쪽을 덮은 스캔만 대조한다. 본문에도 같은 제목이 있으면 OCR 첫 줄을 보존한다.
+        if (mark && options?.ocr !== false && pagesWithLargeImage.has(i) &&
+            !pageBlocks.some(b => startsWithMark(b, i, mark.text)) && (fullScan ?? hasFullPageImage(rawOps, view))) mark.dedupOcr = true
         for (const b of pageBlocks) {
           let t = b.text || ""
           // 표 블록은 text 없이 table만 가지므로 셀 텍스트도 집계 — 괘선 양식(표-전용)
@@ -591,9 +606,6 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             markedTextPages.add(i)
           }
         }
-        // 표시 문구 외에 글이 있으면 같은 제목일 수 있으므로 OCR 첫 줄과 합치지 않는다.
-        if (mark && options?.ocrWatermark && typeof options.ocr === "function" && !layer.length && pagesWithLargeImage.has(i) &&
-            (fullScan ?? hasFullPageImage(rawOps, view))) mark.scan = true
         // 회전·원점 이동 쪽은 OCR 래스터 좌표가 사용자 공간과 어긋나 종전대로(래스터 괘선) 둔다
         if (options?.ocr && quality.ocrReason === "vector_text" && rotate % 360 === 0 && viewX1 === 0 && viewY1 === 0) {
           vectorPageOps.set(i, ocrVectorOps(opList, vector.paths))
@@ -694,15 +706,21 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
                 // 텍스트층 글자가 멀쩡히 있는 쪽(글자가 적어 low_text 나 이미지 기반 문서로 잡혔다)은 OCR 이 더 많이 읽었을 때만 바꾼다.
                 // OCR 첫 줄에 그대로 되풀이된 표시 문구는 본문 글자 수에서 뺀다. 표시 문구만 읽은 쪽은 실패다.
                 const mark = labels.get(p)
-                const repeatedChars = mark && startsWithMark(obs[0], p, mark.text) ? mark.text.replace(/[ \t\n\r]/g, "").length : 0
+                const first = mark && startsWithMark(obs[0], p, mark.text) ? obs[0] : undefined
                 const usable = options?.ocr !== "force" && pq && textLayerUsable(pq)
-                if (repeatedChars || usable) {
+                if (first || usable) {
+                  const repeatedChars = first && mark ? mark.text.replace(/[ \t\n\r]/g, "").length : 0
                   const read = nonSpaceChars(obs) - repeatedChars
                   if (repeatedChars && !read) {
                     warnings.push({ page: p, message: `페이지 ${p} OCR 결과가 워터마크 문구뿐입니다`, code: "OCR_FAILED" })
                     continue
                   }
-                  if (usable && read <= pq.textChars) { textKept.add(p); continue }
+                  if (usable && read <= pq.textChars - (mark?.inferredChars ?? 0)) { textKept.add(p); continue }
+                  if (first && mark?.dedupOcr) {
+                    const rest = first.text.slice(mark.text.length).replace(/^(?:\r\n?|\n)/, "")
+                    if (rest) first.text = rest
+                    else obs.shift()
+                  }
                 }
                 if (!obs.length) continue
                 replacePages.add(p)
@@ -906,15 +924,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       let at = 0
       for (const [pageNumber, mark] of labels) {
         while (at < body.length && (body[at].pageNumber ?? 0) < pageNumber) blocks.push(body[at++])
-        const first = body[at]
-        if (mark.scan && ocrDone.has(pageNumber) && !first?.bbox && startsWithMark(first, pageNumber, mark.text)) {
-          if (mark.linked) first.text = mark.linked + first.text.slice(mark.text.length)
-          watermarks.set(pageNumber, first)
-        } else {
-          const block: IRBlock = { type: "paragraph", text: mark.linked ?? mark.text, pageNumber }
-          watermarks.set(pageNumber, block)
-          blocks.push(block)
-        }
+        const block: IRBlock = { type: "paragraph", text: mark.linked ?? mark.text, pageNumber }
+        watermarks.set(pageNumber, block)
+        blocks.push(block)
       }
       while (at < body.length) blocks.push(body[at++])
     }
