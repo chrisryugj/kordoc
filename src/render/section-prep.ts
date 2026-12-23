@@ -4,10 +4,11 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, measureTableHeight } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, isDeletedControl, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
+import { noteBottom } from "./reflow-tables.js"
 import { imagePixelCount } from "../qr.js"
 import { MAX_PIXELS } from "../image/transcode.js"
 import { isEmf } from "../image/emf.js"
@@ -209,10 +210,21 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
   // (rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단 91개뿐인 구역이 줄 간격 160% 3쪽·200% 3쪽·300% 5쪽. 첫 쪽만 남겨 1쪽이었다)
   if (!keepTrail && trail.length && lastContent >= 0 && nPages - 1 > lastContent && (tableEndPage <= contentOnly || contentOnly < 0) && trail[0].getAttribute("pageBreak") !== "1") {
     let fits = true, lineEnd = 0, oversized = false
+    /** 그 쪽에 온전히 든 문단들의 각주 높이(글자처럼 놓은 표의 칸·글상자 안 각주 포함). 쪽 바닥의 각주 영역은 본문 줄이 쓰지 못한다.
+     *  지운 각주와 내용 없는 각주는 영역이 없고(page-stories footNoteStories 와 같다), 쪽에서 갈리는 떠 있는 표 칸의 각주는 어느 쪽 것인지 몰라 뺀다 */
+    const noteHs: number[] = []
+    const pageNote = (fn: Element, p: Element): boolean => {
+      if (isDeletedControl(fn) || !findChildByLocalName(fn, "subList")) return false
+      for (let a = fn.parentNode as Element | null; a && a !== p; a = a.parentNode as Element | null) {
+        if (ln(a) === "tbl" && /^(CELL|TABLE)$/.test(a.getAttribute("pageBreak") ?? "") && findChildByLocalName(a, "pos")?.getAttribute("treatAsChar") !== "1") return false
+      }
+      return true
+    }
     for (const p of elements(root)) {
       if (ln(p) !== "p") continue
       const pg = paraSegPages.get(p)
       if (!pg?.includes(lastContent)) continue
+      if (pg.every(x => x === lastContent)) for (const fn of Array.from(p.getElementsByTagName("hp:footNote") as unknown as Element[])) if (pageNote(fn, p)) noteHs.push(noteBottom(fn))
       const pm = buildPara(p)
       // 쪽 바닥 아래에 감춰 저장된 빈 문단 줄(첫 빈 줄 감추기)은 그 쪽 내용이 넘친 것이 아니다(rhwp issue10066 고용동향 2021.12 한컴 2020 PDF 4쪽:
       // 본문 72850 에 든 목차 표 줄 뒤 빈 문단 둘이 73683 에 감춰지고 쪽 번호 감추기 빈 문단이 다음 쪽 0, 빈 쪽을 찍는다)
@@ -228,7 +240,13 @@ export function trimTrailingBlankPages(root: Element, paraSegPages: Map<Element,
       // (한컴 PDF: 본문 65764 보다 큰 187217 그림 문단 뒤 빈 문단이 빈 3쪽). 표는 쪽을 넘어 갈리므로 뺀다(한 쪽 법령 서식 표)
       if (pm.objs.some(o => o.inline && o.tag !== "tbl" && o.height > BODY_H)) oversized = true
     }
-    keepTrail = (fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H) || oversized
+    // 각주가 있는 쪽은 본문 바닥이 각주 영역(구분선 위·아래 간격 + 각주들 + 각주 사이 간격, reflow noteAreas 와 같은 셈)만큼 올라온다: 빈 문단이 그 위에
+    // 들지 않으면 넘어간 것이다(rhwp issue6034 2912735_court_report_form 한컴 2022 PDF 2쪽: 본문 67918 의 51516 에서 끝난 글 아래 각주 넷이 y 600 ~ 760pt 를
+    // 채워 끝 빈 문단이 새 쪽 0 에 저장됐다. 각주를 빼고 재어 그 쪽을 떼 1쪽이었다)
+    const notePr = root.getElementsByTagName("hp:footNotePr")[0] as unknown as Element | undefined
+    const noteSp = notePr ? findChildByLocalName(notePr, "noteSpacing") : null
+    const noteArea = noteHs.length ? num(noteSp, "aboveLine", 850) + num(noteSp, "belowLine", 567) + noteHs.reduce((a, b) => a + b, 0) + num(noteSp, "betweenNotes", 283) * (noteHs.length - 1) : 0
+    keepTrail = (fits && lineEnd + (buildPara(trail[0]).segs[0]?.textheight ?? 0) > BODY_H - noteArea) || oversized
   }
   if (lastContent >= 0 && nPages - 1 > lastContent && !keepTrail) {
     for (const p of trail) paraSegPages.set(p, paraSegPages.get(p)!.map(x => Math.min(x, lastContent)))
