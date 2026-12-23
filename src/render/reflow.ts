@@ -21,7 +21,7 @@
  * 이 파일은 문단·개체 세로 흐름, 각주·미주 배치, 구역 진입(reflowSection)을 맡는다
  */
 
-import { buildPara, findFirst, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { buildPara, findFirst, hasControl, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
 import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, subFloatBottoms, noteBottom, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, notesLeft, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter, type SplitNotes } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
@@ -554,8 +554,9 @@ function reflowBlockFlow(
     if (firstOver && BUH) firstOver = false
     let hidden = false
     // 앞 쪽에서 넘어온 표·그림이 새 쪽 위를 차지하면 그 아래 빈 줄은 쪽의 첫 줄이 아니라 감추지 않는다
-    // (rhwp synam-001 한컴 저장본: 쪽을 넘은 표가 14956 에서 끝나고 빈 문단 14956, 다음 글 15716)
-    const hides = firstOver && !explicitBreak && hideFirstEmpty && lines.length === 1 && hidPrev < 2 && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "")
+    // (rhwp synam-001 한컴 저장본: 쪽을 넘은 표가 14956 에서 끝나고 빈 문단 14956, 다음 글 15716). 컨트롤이 든 문단도 감추지 않는다(한컴 저장본에서
+    // 감춘 빈 문단 388개에 컨트롤이 하나도 없고, 시장구조조사의 머리말 든 빈 문단은 57596 이 아니라 새 쪽에 있어 PDF 145쪽이 빈 쪽이다)
+    const hides = firstOver && !explicitBreak && hideFirstEmpty && lines.length === 1 && hidPrev < 2 && !hasControl(p) && !buildPara(p).objs.length && !buildPara(p).chars.some(c => c.ch.trim() !== "")
     if (hides && !pendingBand(zones, bodyH)) { firstOver = false; hidden = true }
     /** 새 쪽에서 시작한 첫 문단: 이 문단이거나 함께 옮긴 '다음 문단과 함께' 앞 문단 */
     let turnedFirst = p
@@ -631,8 +632,8 @@ function reflowBlockFlow(
         if (kept) { turnedFirst = kept.p; shiftParaVert(kept.p, kept.top - kept.startV) }
         res = laySolo(under + sb1, 0, limNew, notesNew, kept ? 0 : onNewPage ? 2 : 1) ?? layAt(under + sb1)
         settle(res)
-      } else if (zones.length || own || ahead) {
-        // 앞 쪽의 어울림 개체는 새 쪽 줄을 좁히지 않는다 — 비우고 새 쪽 상단에서 다시 조판(쪽 바닥을 넘어 옮겨지는 개체만 남긴다)
+      } else if (zones.length || own || ahead || res.inLines) {
+        // 둘째 줄 이후에 앵커한 나누지 않는 개체가 줄 위에 드는지는 새 쪽 자리에서 다시 본다. 앞 쪽의 어울림 개체는 새 쪽 줄을 좁히지 않는다 — 비우고 새 쪽 상단에서 다시 조판(쪽 바닥을 넘어 옮겨지는 개체만 남긴다)
         carryZones(zones, bodyH, areaW === counter.bodyW, samePage)
         let zb = zones.length
         const sb0 = g?.spaceBefore ?? 0, skip = soloIn ? solo!.tbl : undefined

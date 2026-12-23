@@ -675,9 +675,9 @@ export function renderSectionToPages(
           // 나누지 않는 표도 다음 쪽 맨 위로 통째 간 위아래 배치 표면 같다: 앵커 쪽에 이어 저장된 뒤 문단은 앵커 쪽, 쪽을 되돌린 문단부터 표 쪽(표 끝 아래에
           // 안 들면 그다음 쪽). rhwp issue6795 1341000 한컴 PDF 12~14쪽: 앵커 줄 51636 의 54417 표가 13쪽에 혼자, vertpos 0 에 저장된 다음 문단의
           // 49691 인라인 표는 14쪽. 13쪽에 두어 두 표가 겹치고 끝까지 한 쪽 모자랐다.
-          // 저장 줄 문단과, 뒤 글을 같은 규칙으로 짠 다시 짠 문단(lead0)만이다. 그 밖의 다시 짜기는 표를 앵커 자리 높이로 쳐 뒤 문단을 새 쪽 0 에 짜므로,
+          // 저장 줄 문단과, 뒤 글을 같은 규칙으로 짠 다시 짠 문단(floatLead)만이다. 그 밖의 다시 짜기는 표를 앵커 자리 높이로 쳐 뒤 문단을 새 쪽 0 에 짜므로,
           // 되돌린 문단으로 읽으면 한 쪽 늘었다(rhwp issue8471 pushed_none 한컴 2020 PDF 8쪽: 채움 20줄 뒤 30행 NONE 표가 7쪽, 쪽 나누기 "N4 머리" 는 8쪽)
-          const noneMoved = movedNext && wrapP === "TOP_AND_BOTTOM" && (savedTop.has(p) || lead0 !== undefined)
+          const noneMoved = movedNext && wrapP === "TOP_AND_BOTTOM" && (savedTop.has(p) || floatLead.has(o.el))
           if (span.pages > 0 && (o.el.getAttribute("pageBreak") !== "NONE" || noneMoved) && (pagesOf[0] ?? cur) + span.pages > pendingEnd) { pendingEnd = (pagesOf[0] ?? cur) + span.pages; pendingEndY = span.endY - MT; pendingTopY = movedNext ? Number.POSITIVE_INFINITY : anchorFilled ? anchorTopY : below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1; pendingOver = wrapP === "IN_FRONT_OF_TEXT" || wrapP === "BEHIND_TEXT"; pendingBottom = pendingEndY + (capTop?.side === "BOTTOM" ? capTop.h + capTop.gap : 0) + omB }
           if (!anchorFilled && !o.inline && wrapP === "TOP_AND_BOTTOM" && span.firstPage === 0 && span.pages > 0) { anchorFilled = true; anchorTopY = below && voP > 0 && ty - MT < BODY_H ? ty - MT : -1 }
         }

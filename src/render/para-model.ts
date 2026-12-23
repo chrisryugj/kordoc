@@ -566,6 +566,10 @@ function inCell(el: Element): boolean {
   return false
 }
 
+/** 단 정의 말고 다른 컨트롤(머리말, 쪽 감추기, 새 번호 …)을 품은 문단. 글이 없어도 빈 문단으로 치지 않는다 */
+export const hasControl = (p: Element): boolean =>
+  elements(p).some(r => ln(r) === "run" && elements(r).some(c => ln(c) === "ctrl" && elements(c).some(x => ln(x) !== "colPr")))
+
 /**
  * 단 정의(colPr)를 품은 문단 — 칸 안에서 새 단 영역을 연다. 한컴은 그 영역 줄 vertpos 를 0 부터 다시 센다:
  * 칸 첫 문단이 아니면 되돌아감은 쪽 나눔이 아니라 앞 줄 아래에 잇는다(같은 판 한컴 PDF: 글 줄 0 뒤 단 정의 문단의 그림 줄 0 이 같은 쪽 글 아래)
@@ -634,7 +638,8 @@ export const cutPartStarts = new WeakSet<Element>()
 export const belowSplit = new WeakSet<Element>()
 /** 다시 짜기가 새 쪽 맨 위에서 시작한 문단. 제 표에 밀린 첫 줄은 앞 쪽 끝 줄보다 아래일 수 있어 줄 자리로는 쪽 넘김을 알 수 없다 */
 export const turnedParas = new WeakSet<Element>()
-/** 본문에서 다시 짠 문단의 떠 있는 위아래 배치 표: 첫 줄에서 문단 영역 위까지의 높이. 표에 밀린 줄과 제자리에 남은 줄을 줄 자리만으로는 가를 수 없어 다시 짜기가 적는다 */
+/** 본문에서 다시 짠 문단의 떠 있는 위아래 배치 표: 첫 줄에서 문단 영역 위까지의 높이. 표에 밀린 줄과 제자리에 남은 줄을 줄 자리만으로는 가를 수 없어 다시 짜기가 적는다.
+ *  둘째 줄 이후에 앵커한 표는 다시 짜기가 표째 다음 쪽 맨 위로 보냈을 때만 적는다(값은 쓰지 않는다) */
 export const floatLead = new WeakMap<Element, number>()
 /** 다시 짠 문단의 첫 줄이 제 표가 끝난 쪽으로 갔을 때 그 표: 시작한 자리(top: 문단 영역 위), 첫 줄까지 넘긴 쪽 수(pages), 시작한 쪽(turn 0: 앞 문단과 같은 쪽,
  *  1: 다음 쪽이나 앞 표가 끝난 쪽, 2: 앞 표가 끝난 다음 쪽) */

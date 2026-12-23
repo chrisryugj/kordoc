@@ -160,6 +160,27 @@ describe("render: 줄 정보 없는 문서에서 쪽을 넘는 떠 있는 표", 
     // 7150 짜리 행 여덟: 1쪽 18899, 2쪽은 나머지 38301 까지. 빈 줄 둘은 2쪽 바닥에 감추고 글은 3쪽 맨 위
     assert.deepEqual(where(await docWith(hide, 20, raw(rows(8, 7150) + "<hp:t/>"), blank, blank, NEXT), "R7", "NEXT"), [[2, 31151], [3, 0]])
   })
+  it("쪽 끝에 안 드는 빈 문단도 컨트롤이 들었으면 감추지 않고 새 쪽에 둔다", async () => {
+    const hide = `<hp:visibility hideFirstEmptyLine="1"/>`
+    assert.deepEqual(where(await docWith(hide, 38, raw("<hp:t/>"), NEXT), "NEXT"), [[2, 0]])
+    // 시장구조조사 저장본: 머리말과 쪽 감추기가 든 빈 문단이 새 쪽 0, 한컴 PDF 145쪽이 빈 쪽
+    assert.deepEqual(where(await docWith(hide, 38, raw(`<hp:ctrl><hp:pageHiding hidePageNum="1"/></hp:ctrl><hp:t/>`), NEXT), "NEXT"), [[2, 1000]])
+  })
+  it("둘째 줄에 앵커한 나누지 않는 표가 안 들면 표만 다음 쪽 맨 위로 가고 줄은 제자리다", async () => {
+    const two = (tbl: string) => raw(`<hp:t>ONE<hp:lineBreak/>TWO</hp:t>${tbl}`), more = Array.from({ length: 16 }, (_, i) => raw(text(`M${String.fromCharCode(65 + i)}`)))
+    // 드는 표는 줄 위에 낀다
+    assert.deepEqual(where(await doc(20, two(rows(2, 5000, { mode: "NONE" })), NEXT), "R0", "TWO", "NEXT"), [[1, 21000], [1, 31000], [1, 32000]])
+    assert.deepEqual(where(await doc(20, two(rows(3, 8000, { mode: "NONE" })), NEXT, ...more), "R0", "TWO", "NEXT", "MO", "MP"), [[2, 0], [1, 21000], [1, 22000], [1, 37000], [2, 24000]])
+    // 본문 39000 보다 높은 표는 그 쪽을 다 막는다(rhwp 1341000 사이버대학 저장본: 표 54699, 본문 53292, 뒤 문단은 그다음 쪽 0)
+    const tall = await doc(20, two(rows(5, 8000, { mode: "NONE" })), NEXT, ...more)
+    assert.deepEqual([tall.length, ...where(tall, "R0", "TWO", "NEXT", "MO", "MP")], [3, [2, 0], [1, 21000], [1, 22000], [1, 37000], [3, 0]])
+  })
+  it("새 쪽으로 옮긴 문단의 둘째 줄 표가 드는지는 새 쪽 자리에서 본다", async () => {
+    const inline = rows(1, 10000, {}, "I").replace('treatAsChar="0"', 'treatAsChar="1"'), body = (n: number) => raw(`${inline}<hp:t>ONE<hp:lineBreak/>TWO</hp:t>${rows(n, 8000, { mode: "NONE" })}`)
+    // 1쪽 37000 에 안 드는 줄(표 10000)과 함께 2쪽으로. 24000 은 그 아래에 들고, 32000 은 3쪽
+    assert.deepEqual(where(await doc(37, body(3), NEXT), "I0", "R0", "TWO", "NEXT"), [[2, 0], [2, 10000], [2, 34000], [2, 35000]])
+    assert.deepEqual(where(await doc(37, body(4), NEXT), "I0", "R0", "TWO", "NEXT"), [[2, 0], [3, 0], [2, 10000], [2, 11000]])
+  })
   it("넘친 개체가 둘째 줄로 내려간 첫 줄은 개체 높이가 아니라 글자 높이로 쪽에 든다", async () => {
     // 제어 문자만 든 첫 줄 37000 은 이 쪽, 본문 폭보다 넓은 표 줄은 2쪽 맨 위(한컴 저장본: 저장 줄 높이 68525, 글자 높이 1100 인 줄 68223 이 본문 70018 인 쪽에 남는다)
     const wide = rows(1, 5000).replace('treatAsChar="0"', 'treatAsChar="1"').replace('<hp:sz width="9000"', '<hp:sz width="19500"')

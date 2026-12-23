@@ -5,6 +5,7 @@
 
 import { buildPara, dropFieldGuides, measureTableHeight, tabAdvance, captionExtra, reflowedParas, storedBreaks, floatLead, floatSpanX, paperOrigin, sideGap, SIDE_GAP_MIN, type ExtentMemo, type ParaObj } from "./para-model.js"
 import { bulletEmptyHost, spacesHost } from "./reflow-tables.js"
+import { noneFlows } from "./reflow-float.js"
 import { nextParaHead, paraHeadWidth, lineLeads, type NumberCounters } from "./para-number.js"
 import { simulateWrap, mulDiv, SOFT_HYPHEN_MARK, type WrapMode } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, DEFAULT_PARA_GEOM, type RenderStyles, type RenderParaGeom } from "./head-styles.js"
@@ -110,7 +111,7 @@ export function reflowPara(
   pageH = 0,
   /** 자리를 따로 정한 떠 있는 표. 없는 것으로 보고 줄을 짠다(쪽을 넘는 표는 띠로 막는다) */
   skip?: Element,
-): { paraBottom: number; floatFloor: number; textBottom: number; spaceAfter: number; late?: LateFloat } | null {
+): { paraBottom: number; floatFloor: number; textBottom: number; spaceAfter: number; late?: LateFloat; inLines: boolean } | null {
   const m = buildPara(p)
   const geom = styles.paraGeom.get(m.paraPrId ?? "") ?? DEFAULT_PARA_GEOM
   // 문단 번호는 조판 캐시가 있는 문단도 센다(뒤 문단 번호가 밀리지 않게)
@@ -277,10 +278,12 @@ export function reflowPara(
   let firstFloatVo = 0 // 첫 위아래 배치 개체의 vertOffset — 글 시작보다 아래면 개체는 글 사이에 끼는 띠가 된다
   /** 본문 문단에서 차례로 쌓은 위아래 배치 개체(floatBelow 몫). 쪽 바닥에서 뒤 표를 다음 쪽으로 넘길 때 */
   const stackParts: Array<{ tbl: boolean; vo: number; h: number; overlap: boolean }> = []
-  /** 앵커 글자가 첫 줄 뒤에 있는 위아래 배치 개체(앵커 칸 위치·높이) — 그 앵커 줄 앞에 낀다 */
-  const lineFloats: Array<{ index: number; h: number; overlap: boolean }> = []
+  /** 앵커 글자가 첫 줄 뒤에 있는 위아래 배치 개체(앵커 칸 위치·높이). 그 앵커 줄 앞에 낀다. whole: 쪽에서 나누지 않아 안 들면 통째로 다음 쪽으로 간다 */
+  const lineFloats: Array<{ index: number; h: number; overlap: boolean; whole?: boolean }> = []
   /** 둘째 줄 이후에 앵커해 그 줄보다 아래로 내려 놓은 위아래 배치 개체. 자리는 문단 위가 아니라 앵커 줄 위에서 구한다 */
   let late: LateFloat | undefined
+  /** 둘째 줄 이후에 앵커해 다음 쪽 맨 위로 보낸 나누지 않는 개체의 앵커 글자 */
+  let sentAt = -1
   let objBottom = startV
   // 글자처럼 취급하는 글상자는 안 글이 sz 보다 길면 그 글 높이만큼 자란다(한컴 저장본: sz 1249 인 조건 상자 줄 높이 = 안 글 바닥 7629 + 안 여백 425×2)
   // 표 sz 가 칸 저장 높이로 쌓은 행 합보다 크게 남았으면(칸 내용을 지운 편집본) 한컴은 행 합으로 다시 짠다(같은 판 PDF: 칸 282 세 칸 표의 sz 11565 가 한 줄 높이)
@@ -371,7 +374,7 @@ export function reflowPara(
         if (!free && voSigned + outT >= height && nTopBottom === 1 && startsBelowFirst(o.index)) { late = { index: o.index, vo: voSigned, h: placeH, tbl: o.tag === "tbl" }; continue }
         if (o.tag !== "tbl" && !free && pageH > 0 && areaY > 0 && placeH <= pageH && areaY + voSigned + placeH > pageH) { toNextPage(placeH); continue }
         if (free && voRaw <= 0 && textish) { lineFloats.push({ index: o.index, h: Math.max(0, voRaw + outT + effTB + outB), overlap: true }); continue }
-        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap }); continue }
+        if (voSigned === 0 && textish) { lineFloats.push({ index: o.index, h: outT + effTB + outB, overlap, whole: !free && (o.tag !== "tbl" || noneFlows(o.el)) }); continue }
         if (floatBelow === 0) firstFloatVo = voSigned
         floatBelow = overlap ? Math.max(floatBelow, voSigned + outT + effH + outB) : Math.max(floatBelow, voSigned) + outT + effH + outB
         stackParts.push({ tbl: o.tag === "tbl", vo: voSigned, h: outT + effH + outB, overlap })
@@ -687,6 +690,9 @@ export function reflowPara(
     let lineOverlap = 0
     for (const lf of lineFloats) if (lineOf(lf.index) === li) {
       if (lf.overlap) { lineOverlap = Math.max(lineOverlap, lf.h); continue }
+      // 이 쪽에 안 드는 나누지 않는 표와 그림은 다음 쪽 맨 위로 가고 줄은 제자리다. 쪽보다 높으면 그 쪽을 다 막는다(rhwp 1341000 사이버대학 한컴 저장본:
+      // 줄 안 표 50684 뒤 빈 줄 51636 에 앵커한 표 54699 가 본문 53292 를 넘어 다음 쪽, 뒤 문단은 그다음 쪽 0)
+      if (li > 0 && lf.whole && pageH > 0 && v <= pageH && v + lf.h > pageH) { toNextPage(Math.min(lf.h, pageH)); sentAt = lf.index; continue }
       if (li > 0) v += lf.h; else { firstAcc += lf.h; v = Math.max(v, areaTop + firstAcc) }
     }
     if (lineOverlap > 0) { if (li > 0) v += lineOverlap; else { firstAcc = Math.max(firstAcc, lineOverlap); v = Math.max(v, areaTop + firstAcc) } }
@@ -739,6 +745,7 @@ export function reflowPara(
   if (bodyFlow && nFloat === 1) for (const o of m.objs) {
     if (o.inline || o.tag !== "tbl" || o.el.getAttribute("textWrap") !== "TOP_AND_BOTTOM") continue
     if (lineOf(o.index) === 0 && lsa.firstChild) floatLead.set(o.el, num(lsa.firstChild as Element, "vertpos") - areaTop)
+    else if (o.index === sentAt) floatLead.set(o.el, 0)
     else floatLead.delete(o.el)
   }
 
@@ -749,7 +756,7 @@ export function reflowPara(
   // 칸 안 개체 바닥은 다음 문단의 하한이다 — 문단 아래·위 간격을 그 위에 더하지 않는다(한컴 저장본: 아래 간격 300 문단의 표 바닥 25319 = 다음 문단 첫 줄)
   if (cellFloatBottom > 0) floatFloor = Math.max(floatFloor, startV + cellFloatBottom)
   if (band) zones.push({ top: band[0], bottom: band[1], left: -1e9, right: 1e9, flow: "BOTH_SIDES" })
-  return { paraBottom: Math.max(textBottom, objBottom), floatFloor, textBottom, spaceAfter: geom.spaceAfter, late }
+  return { paraBottom: Math.max(textBottom, objBottom), floatFloor, textBottom, spaceAfter: geom.spaceAfter, late, inLines: lineFloats.some(lf => lf.whole && lineOf(lf.index) > 0) }
 }
 
 /** 문단에 앵커된, 쪽 위에 붙은 위아래 배치 개체가 차지하는 띠 [위, 아래](바깥 여백 포함). 없으면 [0, 0] */
