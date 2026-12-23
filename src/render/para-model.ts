@@ -6,7 +6,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark, readSectionNoteFormats } from "../hwpx/notes.js"
 import { clickHereGuide } from "../hwpx/section-nodes.js"
-import { toInt32, solveRowHeights } from "./layout.js"
+import { toInt32, solveRowHeights, tableColumnBoundaries } from "./layout.js"
 import { type RenderParaGeom } from "./head-styles.js"
 
 export function ln(el: Element): string {
@@ -518,6 +518,20 @@ export function collectCells(tbl: Element): CellModel[] {
   }
   return budgetCells(tbl, cells)
 }
+
+/**
+ * 표의 열 경계 x 와 칸 간격 gap(cellSpacing). 그리기와 다시 짜기(reflowTablesIn)가 함께 쓴다. 칸 너비는 경계 차이 + 걸친 열 사이 간격(columnsWidth).
+ * 칸 간격이 있는 표의 너비는 칸 너비 합 + 간격 × (열 + 1)이다(행정업무운영 편람 16행 표 255). 한컴 PDF 는 첫 칸을 표 왼끝에 놓고 칸 사이에만 간격을
+ * 둔다(가장자리 몫은 오른쪽에 남는다). 그래서 경계는 간격을 뺀 너비로 풀고 칸마다 앞 칸 사이 간격만큼 민다
+ */
+export function tableColumns(tbl: Element, cells: CellModel[]): { x: number[]; gap: number } {
+  const count = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0), total = num(findChildByLocalName(tbl, "sz"), "width"), gap = num(tbl, "cellSpacing")
+  // 넓혀 조판한 표의 칸은 적어도 좌우 여백 + 1mm 다(licbyl 18280793: 여백 1020 인 849 칸이 PDF 에서 1303)
+  const spans = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w, min: c.marginL + c.marginR + 283 }))
+  return { x: tableColumnBoundaries(spans, count, (total && gap > 0 ? total - gap * (count + 1) : total) || undefined), gap }
+}
+
+export const columnsWidth = (cols: { x: number[]; gap: number }, c: CellModel): number => cols.x[c.ca + c.cs] - cols.x[c.ca] + cols.gap * (c.cs - 1)
 
 /** 여러 행 칸이 덮는 행 수 합의 상한(칸 수 상한 MAX_TABLE_CELLS 의 10배). 행 높이 풀이·쪽 나눔이 칸마다 덮는 행을 훑는다 */
 export const MAX_TABLE_SPAN_ROWS = 2_000_000

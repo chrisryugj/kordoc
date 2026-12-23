@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, cellMarginOf, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
+import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -597,44 +597,10 @@ export function reflowTablesIn(p: Element, doc: Document, styles: RenderStyles, 
     if (ln(run) !== "run") continue
     for (const obj of elements(run)) {
       if (ln(obj) !== "tbl") continue
-      const inM = findChildByLocalName(obj, "inMargin")
-      // 한 칸짜리 칸의 폭은 그 열에서 가장 넓은 칸 폭 — 한컴 저장 lineseg 실측: 열 1 칸 22393 이 같은 열 다른 행 22396 기준으로 21264 (여백 566×2)
-      const colMax = new Map<number, number>()
-      for (const tr of elements(obj)) for (const tc of elements(tr)) {
-        if (ln(tc) !== "tc" || num(findChildByLocalName(tc, "cellSpan"), "colSpan", 1) !== 1) continue
-        const c = num(findChildByLocalName(tc, "cellAddr"), "colAddr"), w = num(findChildByLocalName(tc, "cellSz"), "width")
-        colMax.set(c, Math.max(colMax.get(c) ?? 0, w))
-      }
-      // 열 경계 = 그 경계에서 끝나는 칸들의 가장 먼 끝(왼쪽 경계 + 칸 폭) — 행마다 칸 폭 합이 다르면 짧은 행의 끝 칸이 늘어난다
-      // (한컴 저장본: 565 + 7287 로 끝나는 행 아래 565 + 565 + 6320 행의 끝 칸 줄 폭 6440 = 7852 − 1130 − 여백 282)
-      const xs: number[] = []
-      {
-        const cl = [] as Array<[number, number, number]>
-        for (const tr of elements(obj)) for (const tc of elements(tr)) if (ln(tc) === "tc") cl.push([num(findChildByLocalName(tc, "cellAddr"), "colAddr"), num(findChildByLocalName(tc, "cellSpan"), "colSpan", 1), num(findChildByLocalName(tc, "cellSz"), "width")])
-        cl.sort((p, q) => p[0] - q[0]); xs[0] = 0
-        for (const [c, sp, w] of cl) xs[c + sp] = Math.max(xs[c + sp] ?? 0, (xs[c] ?? 0) + w)
-      }
-      for (const tr of elements(obj)) {
-        if (ln(tr) !== "tr") continue
-        for (const tc of elements(tr)) {
-          if (ln(tc) !== "tc") continue
-          const csz = findChildByLocalName(tc, "cellSz")
-          // hasMargin="0" 이면 표 안 여백(inMargin) — collectCells 와 같은 해석
-          const cm = tc.getAttribute("hasMargin") === "0" ? null : findChildByLocalName(tc, "cellMargin")
-          // 모든 열에 걸친 칸은 표 폭 — 한컴 저장 lineseg 실측: 7열 병합 칸 47899 가 표 폭 47943 기준으로 47660 (여백 141×2). 일부 열 병합은 제 폭
-          const span = num(findChildByLocalName(tc, "cellSpan"), "colSpan", 1)
-          let cellW = span === 1 ? colMax.get(num(findChildByLocalName(tc, "cellAddr"), "colAddr")) ?? num(csz, "width")
-            : span === num(obj, "colCnt") ? num(findChildByLocalName(obj, "sz"), "width") || num(csz, "width") : num(csz, "width")
-          const ca = num(findChildByLocalName(tc, "cellAddr"), "colAddr")
-          const gw = xs[ca + span] !== undefined && xs[ca] !== undefined ? xs[ca + span] - xs[ca] : 0
-          if (gw > cellW) cellW = gw
-          const mL = cellMarginOf(cm, "left", num(inM, "left", 141))
-          const mR = cellMarginOf(cm, "right", num(inM, "right", 141))
-          const areaW = Math.max(500, cellW - mL - mR)
-          const sub = findChildByLocalName(tc, "subList")
-          if (sub) flow(sub, doc, styles, areaW, mode, counter, 0)
-        }
-      }
+      // 칸 폭은 그리기와 같은 열 경계다(한컴 저장 줄의 폭: 열 1 칸 22393 이 같은 열 다른 행 22396 기준으로 21264, 565 + 7287 로 끝나는 행 아래
+      // 565 + 565 + 6320 행의 끝 칸 6440). 전에는 열마다 가장 넓은 칸으로 따로 풀었고, 두 풀이가 다른 칸 2,370개 중 저장된 줄 폭과 같은 것이 26개에서 2,278개로 늘었다
+      const cells = collectCells(obj), cols = tableColumns(obj, cells)
+      for (const c of cells) if (c.sub) flow(c.sub, doc, styles, Math.max(500, Math.round(columnsWidth(cols, c)) - c.marginL - c.marginR), mode, counter, 0)
     }
   }
 }

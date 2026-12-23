@@ -5,8 +5,8 @@
 // slop-gate: off (svg-render.ts 의 코드를 글자 그대로 옮겼다: 경고 글과 주석을 바꾸지 않는다)
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { toInt32, tableColumnBoundaries, maxOf, minOf, type SpanConstraint } from "./layout.js"
-import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone, captionExtra } from "./para-model.js"
+import { toInt32, maxOf, minOf } from "./layout.js"
+import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, tableColumns, columnsWidth, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone, captionExtra } from "./para-model.js"
 import { cellLineBoxes, floatEnd, planTableRows, pushedLead, pushedLeads, repeatHeaderRows, spanTextRanges, tableCutBottom, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
@@ -79,14 +79,8 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
 
   const nCols = cells.reduce((n, c) => Math.max(n, c.ca + c.cs), 0)
   const nRows = tableRowCount(cells)
-  // 넓혀 조판한 표의 칸은 적어도 좌우 여백 + 1mm 다(licbyl 18280793: 여백 1020 인 849 칸이 PDF 에서 1303)
-  const colCons: SpanConstraint[] = cells.map(c => ({ a: c.ca, b: c.ca + c.cs, size: c.w, min: c.marginL + c.marginR + 283 }))
-  const tblW = num(tblSz, "width")
-  // 칸 간격(cellSpacing) — 표 너비 = 칸 너비 합 + 간격 × (열 + 1)인데(행정업무운영 편람 16행 표 255), 한컴 PDF 는 첫 칸을 표 왼끝에 붙이고
-  // 칸 사이에만 간격을 둔다(가장자리 몫은 오른쪽에 남는다). 열 경계는 간격을 뺀 너비로 풀고 칸마다 앞 칸 사이 간격만큼 민다 — 간격을 칸 너비에
-  // 나눠 섞으면 열마다 2.5pt 씩 왼쪽으로 밀렸다. 세로는 칸 위마다 간격(행 높이가 품는다)
-  const sp = num(tbl, "cellSpacing")
-  const colX = tableColumnBoundaries(colCons, nCols, (tblW && sp > 0 ? tblW - sp * (nCols + 1) : tblW) || undefined)
+  // 간격을 칸 너비에 나눠 섞으면 열마다 2.5pt 씩 왼쪽으로 밀렸다. 세로는 칸 위마다 간격(행 높이가 품는다)
+  const cols = tableColumns(tbl, cells), { x: colX, gap: sp } = cols
   // 행 높이는 쪽 프리패스(tableContPages)·재배치와 같은 모델 — 칸 간격(cellSpacing)도 행에 든다
   const rowH = measureTableRowHeights(tbl, ctx.extentMemo)
   const rowY: number[] = [0]
@@ -130,7 +124,7 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   while (ctx.pages.length <= maxOf(contParts.map(pageAt), startPage)) ctx.pages.push([])
   // 1패스: 배경 → 2패스: 콘텐츠 → 3패스: 테두리 (테두리가 배경/콘텐츠 위)
   type CellGeom = CellFrame & { c: typeof cells[number]; pieces?: RowPiece[] }
-  const xw = (c: typeof cells[number], pg = 0) => ({ x: tx + dxAt(pg) + colX[c.ca] + sp * c.ca, w: colX[Math.min(c.ca + c.cs, nCols)] - colX[c.ca] + sp * (c.cs - 1) })
+  const xw = (c: typeof cells[number], pg = 0) => ({ x: tx + dxAt(pg) + colX[c.ca] + sp * c.ca, w: columnsWidth(cols, c) })
   const geom: CellGeom[] = []
   for (const c of cells) {
     const pcs = plan[c.ra]
