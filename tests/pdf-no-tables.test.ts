@@ -244,11 +244,12 @@ describe("PDF 텍스트 워터마크와 표 읽기 순서 (OCR 끔)", () => {
     assert.equal(doc.pages?.[0].markdown, doc.markdown)
   })
 
-  it("스캔 첫 줄에서 찾은 숫자 워터마크도 같은 문단 끝의 쪽번호와 구분한다", async () => {
+  it("스캔 첫 줄의 숫자 워터마크를 따로 남기고 본문 끝의 쪽번호만 거른다", async () => {
     const doc = await parsePdfDocument(buildSyntheticPdf(scan + watermark.replace("DRAFT", "- 12 -")), {
       ocrWatermark: true, ocr: async () => "- 12 -\nScanned body.\n- 12 -",
     })
-    assert.equal(doc.markdown, "- 12 -\nScanned body.")
+    assert.deepEqual(doc.blocks.filter(b => b.type === "paragraph").map(b => b.text), ["- 12 -", "Scanned body.\n- 12 -"])
+    assert.equal(doc.markdown, "- 12 -\n\nScanned body.")
     assert.equal(doc.pages?.[0].markdown, doc.markdown)
   })
 
