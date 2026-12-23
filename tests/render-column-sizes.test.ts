@@ -48,15 +48,16 @@ test("너비가 서로 다른 단 셋: 셋째 단은 앞 두 단의 폭과 간�
 })
 
 /** 본문 380pt(왼쪽 위 10, 10)의 세 단 구역. 문단마다 한 줄이고 세로 자리가 되돌아가 다음 단으로 넘어간다(가로 자리는 단 기준 0) */
-async function threeColumns(sizes: string): Promise<string> {
+async function threeColumns(sizes: string, obj = ""): Promise<string> {
   const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:opf="http://www.idpf.org/2007/opf/"'
   const seg = (w: number, v: number) => `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="900" textheight="900" baseline="765" spacing="452" horzpos="0" horzsize="${w}"/></hp:linesegarray>`
   const z = new JSZip()
-  z.file("Contents/content.hpf", `<opf:package ${ns}><opf:manifest></opf:manifest></opf:package>`)
+  z.file("Contents/content.hpf", `<opf:package ${ns}><opf:manifest>${obj ? `<opf:item id="p" href="BinData/p.png" media-type="image/png"/>` : ""}</opf:manifest></opf:package>`)
   z.file("Contents/header.xml", `<hh:head ${ns}><hh:charProperties><hh:charPr id="0" height="900"/></hh:charProperties><hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr></hh:paraProperties></hh:head>`)
   z.file("Contents/section0.xml", `<hs:sec ${ns}><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:secPr><hp:pagePr width="40000" height="20000"><hp:margin header="0" footer="0" left="1000" right="1000" top="1000" bottom="1000"/></hp:pagePr></hp:secPr>` +
-    `<hp:ctrl><hp:colPr type="NEWSPAPER" colCount="3" ${sizes}</hp:colPr></hp:ctrl></hp:run><hp:run charPrIDRef="0"><hp:t>가</hp:t></hp:run>${seg(10000, 3000)}</hp:p>` +
-    `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>나</hp:t></hp:run>${seg(20000, 1500)}</hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>다</hp:t></hp:run>${seg(6000, 0)}</hp:p></hs:sec>`)
+    `<hp:ctrl><hp:colPr type="NEWSPAPER" colCount="3" ${sizes}</hp:colPr></hp:ctrl></hp:run><hp:run charPrIDRef="0">${obj}<hp:t>가</hp:t></hp:run>${seg(10000, 3000)}</hp:p>` +
+    `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${obj}<hp:t>나</hp:t></hp:run>${seg(20000, 1500)}</hp:p><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${obj}<hp:t>다</hp:t></hp:run>${seg(6000, 0)}</hp:p></hs:sec>`)
+  if (obj) z.file("BinData/p.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
   return (await renderHwpxPages(await z.generateAsync({ type: "uint8array" }))).pageSvgs.get(1)!
 }
 const textX = (svg: string, ch: string): number => Number(new RegExp(`<text x="([\\d.]+)"[^>]*>${ch}<`).exec(svg)![1])
@@ -67,6 +68,15 @@ test("너비가 서로 다른 세 단의 줄은 제 단 왼쪽 끝에서 시작�
   // 너비가 같은 세 단은 (본문 폭 − 간격 × 2) ÷ 3 걸음
   const same = await threeColumns(`sameSz="1" sameGap="1000">`)
   assert.deepEqual(["가", "나", "다"].map(ch => textX(same, ch)), [10, 140, 270])
+})
+
+test("너비가 서로 다른 세 단의 단 기준 개체는 앵커 줄이 든 단의 폭 안에 놓인다", async () => {
+  // 단 오른쪽 끝에 맞춘 20pt 그림: 단 왼쪽(10 · 120 · 330) + 단 폭(100 · 200 · 60) − 20. 종전에는 첫 단 걸음과 첫 단 폭으로 210 · 310 이었다
+  const right = `<hp:pic textWrap="IN_FRONT_OF_TEXT" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"><hp:sz width="2000" height="1000"/>` +
+    `<hp:pos treatAsChar="0" flowWithText="1" allowOverlap="1" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="RIGHT" vertOffset="0" horzOffset="0"/><hp:outMargin/><hc:img binaryItemIDRef="p"/></hp:pic>`
+  const svg = await threeColumns(`sameSz="0" sameGap="0"><hp:colSz width="10000" gap="1000"/><hp:colSz width="20000" gap="1000"/><hp:colSz width="6000" gap="0"/>`, right)
+  const xs = [...svg.slice(svg.indexOf("</defs>")).matchAll(/<use [^>]* x="([\d.]+)"/g)].map(m => Number(m[1]))
+  assert.deepEqual(xs, [90, 300, 370])
 })
 
 test("너비가 서로 다른 세 단의 구분선은 앞 단 오른쪽 끝과 이 단 왼쪽 끝의 가운데다", () => {
