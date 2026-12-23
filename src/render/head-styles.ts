@@ -214,6 +214,8 @@ export interface RenderStyles {
   borderFill: Map<string, RenderBorderFill>
   /** "쪽 번호"(Page Number) 스타일의 글자 모양 id — 한컴은 쪽 번호를 이 글꼴로 찍는다 */
   pageNumCharPr?: string
+  /** 스타일 id → 글자 모양 id */
+  styleCharPr?: Map<string, string>
   /** 한글 2024 이전 판으로 저장된 문서 — 판을 모르면(생성 문서 등) 2024 규칙 */
   before2024?: boolean
   /** 한글 2024 초기 빌드(3622 미만) 저장본 — 번호·글머리표 문단도 공백 압축(condense)으로 채운다 */
@@ -683,6 +685,10 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         if (e && (back || slash || center)) bf.diag = { e, back, slash, crooked: !center && crook > 0, midH: center && (crook & 1) > 0, midV: center && (crook & 2) > 0 }
         styles.borderFill.set(id, bf)
       }
+    }
+    if (tag === "style") {
+      const id = el.getAttribute("id"), cp = el.getAttribute("charPrIDRef")
+      if (id != null && cp != null) (styles.styleCharPr ??= new Map()).set(id, cp)
     }
     if (tag === "style" && (el.getAttribute("engName") === "Page Number" || el.getAttribute("name") === "쪽 번호")) {
       const cp = el.getAttribute("charPrIDRef")

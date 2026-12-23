@@ -21,6 +21,7 @@ import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloa
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
+import { drawRuby } from "./ruby-text.js"
 import { formDrawing } from "./form-draw.js"
 import { lineSvg } from "./line-style.js"
 import { tabLeader } from "./tab-leader.js"
@@ -226,7 +227,7 @@ function ctrlTextStyle(st: RenderCharStyle, sup: boolean | undefined): RenderCha
 
 function charW(c: ParaChar, styles: RenderStyles, prev?: ParaChar): number {
   const st = charStyle(c, styles)
-  if (c.ch === "" && c.ctrlText) { const cs = ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
+  if (c.ch === "" && c.ctrlText) { const cs = c.ruby ? st : ctrlTextStyle(st, c.ctrlSup); return textParts(c.ctrlText, cs).reduce((a, p) => a + p.w, 0) }
   // 글자 폭은 토막 나누기(textParts)와 같은 그리는 폭 — 언어별(영문) 글꼴·장평·상대크기, 4 단위 양자화, 첨자 16/25, 합성 굵기.
   // 옛한글 자모는 reflow 와 같이 앞 자모에 합쳐 잰다
   let w = 0, last = prev?.ch ? prev.ch.codePointAt(prev.ch.length - 1) ?? 0 : 0
@@ -564,7 +565,8 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
           if (m.chars[i].compose) {
             drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
             cursor += charW(m.chars[i], ctx.styles)
-          } else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
+          } else if (m.chars[i].ruby) cursor += drawRuby(m.chars[i].ruby!, ct, cursor, glyphY(cs0.height), cs0, ctx.styles, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
+          else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
           cursor += spreadAfter(plan, m.chars[i], i)
         }
         if (m.chars[i].tab) {
