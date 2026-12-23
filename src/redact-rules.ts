@@ -261,7 +261,9 @@ const SPACED_DATE_RE = /(?<!\d)(?:19|20)\d\d *- *(?:0?[1-9]|1[0-2]) *- *(?:0?[1-
  *  않는다. 글머리·강조 가림표 뒤(*hong@…, ●hong@…)와 문장 부호 뒤(.hong@…)는 허용. 첫 글자가 영숫자인 자리에서만 뒤를 본다: 가림표가
  *  길게 이어진 글에서 별표 자리마다 앞쪽 별표를 다 되짚어 글자 수의 제곱이었다(별표 4만 자 3.7초). 로컬파트 길이(100자)도 같은 까닭의 상한 */
 const EMAIL_START = "(?=[A-Za-z0-9])(?<![0-9A-Za-z%+])(?<![0-9A-Za-z][._\\-])(?<![A-Za-z0-9][*●○◯×#]+)"
-const EMAIL_DOMAIN = "(?<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.(?<tld>[A-Za-z]{2,24}))(?![0-9A-Za-z-])"
+/** 도메인 마디 — 한글 도메인("hong@가온시.kr"·"hong@가온.한국")도. 최상위는 영문이거나 "한국" 이라 뒤에 붙은 조사("…kr로")는 넘지 않는다 */
+const EMAIL_LABEL = "[A-Za-z0-9가-힣](?:[A-Za-z0-9가-힣-]*[A-Za-z0-9가-힣])?"
+const EMAIL_DOMAIN = `(?<domain>${EMAIL_LABEL}(?:\\.${EMAIL_LABEL})*\\.(?<tld>[A-Za-z]{2,24}|한국))(?![0-9A-Za-z-])`
 const FILE_EXT_TLD = /^(?:png|jpe?g|gif|bmp|svg|webp|tiff?|hwpx?|hwp|pdf|docx?|xlsx?|pptx?|txt|zip|csv|json|xml|html?|js|css|mp[34]|wav|avi|exe)$/i
 
 /**
