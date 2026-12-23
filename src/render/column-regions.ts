@@ -6,14 +6,14 @@
  * 쪽 나눔 앞 패스는 구역의 첫 단 정의만 보고 vertpos 가 되돌아가면 새 쪽으로 읽어 단마다 쪽이 하나씩 늘었다(한컴 PDF 2쪽 문서가 4쪽).
  * 여기서 그런 영역의 줄을 쪽 좌표(영역 위 + vertpos, 단 오프셋 + horzpos)로 옮긴다. 영역 줄이 이미 쪽 좌표로 저장됐으면(되돌아가지 않음) 그대로 둔다.
  */
-import { columnGeom, elements, findFirst, ln, num, startsColumnZone } from "./para-model.js"
+import { columnGeom, columnLeft, columnWidth, elements, findFirst, ln, num, startsColumnZone, type ColumnGeom } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 
-interface Zone { nCol: number; colW: number; gap: number }
+interface Zone { nCol: number; colW: number; gap: number; g: ColumnGeom }
 
 function zoneOf(colPr: Element | null, BODY_W: number): Zone {
   const g = columnGeom(colPr, BODY_W)
-  return { nCol: g.n, colW: g.w, gap: g.gap }
+  return { nCol: g.n, colW: g.w, gap: g.gap, g }
 }
 
 /** 문단 run 의 단 정의 (칸 안 문단 것은 아니다: 최상위 문단만 부른다) */
@@ -36,7 +36,9 @@ export function columnLines(paraPages: ReadonlyMap<Element, number[]>, body: { w
   let zone: Zone | null = null, style: Element | null = null, spans = new Map<number, { top: number; bottom: number }>()
   const close = (): void => {
     if (zone && style) for (const [page, s] of spans) for (let c = 1; c < zone.nCol; c++) {
-      out.push({ page, x: c * (zone.colW + zone.gap) - zone.gap / 2, top: s.top, bottom: footPages?.has(page) ? body.h : s.bottom, style })
+      // 앞 단 오른쪽 끝과 이 단 왼쪽 끝의 가운데
+      const left = columnLeft(zone.g, c), prevEnd = columnLeft(zone.g, c - 1) + columnWidth(zone.g, c - 1)
+      out.push({ page, x: zone.g.xs ? (left + prevEnd) / 2 : c * (zone.colW + zone.gap) - zone.gap / 2, top: s.top, bottom: footPages?.has(page) ? body.h : s.bottom, style })
     }
   }
   for (const [p, pages] of paraPages) {
@@ -61,7 +63,7 @@ export function columnLines(paraPages: ReadonlyMap<Element, number[]>, body: { w
 
 /** 구역 중간 단 영역이 있으면 줄 좌표를 옮기고, 다음 단으로 넘어간 줄(쪽 나눔이 아닌 되돌아감)과 다단 영역 문단의 단 폭·간격을 돌려준다.
  *  단 폭은 그리기가 개체를 앵커 줄이 든 단에 놓는 데 쓴다(줄만 옮기면 단 안 표가 첫 단 자리에 겹쳐 그려졌다). 없으면 null */
-export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: number): { colSwitch: Set<Element>; paraCols: Map<Element, { w: number; gap: number }> } | null {
+export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: number): { colSwitch: Set<Element>; paraCols: Map<Element, ColumnGeom> } | null {
   const paras = elements(root).filter(p => ln(p) === "p")
   // 구역 첫 문단 뒤에 단 정의가 있고, 그 단 수가 앞 영역과 다를 때만
   let zone = zoneOf(findFirst(root, "colPr"), BODY_W)
@@ -76,7 +78,7 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
 
   zone = zoneOf(findFirst(root, "colPr"), BODY_W)
   const colSwitch = new Set<Element>()
-  const paraCols = new Map<Element, { w: number; gap: number }>()
+  const paraCols = new Map<Element, ColumnGeom>()
   /** 지금 영역의 위(쪽 좌표)와 단 */
   let top = 0, col = 0
   /** 지금 쪽에서 내려온 가장 아래(모든 단 중): 다음 영역 위 */
@@ -101,7 +103,7 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
       // 영역 첫 줄은 단을 넘기지 않는다
       prevV = Number.NEGATIVE_INFINITY
     }
-    if (zone.nCol > 1) paraCols.set(p, { w: zone.colW, gap: zone.gap })
+    if (zone.nCol > 1) paraCols.set(p, zone.g)
     segs.forEach((s, k) => {
       const v = num(s, "vertpos"), h = num(s, "horzpos")
       // 단 나누기 문단은 앞 줄과 같은 높이(둘 다 단 맨 위 0)로 저장돼도 다음 단이다
@@ -112,7 +114,7 @@ export function globalizeColumnRegions(root: Element, BODY_W: number, BODY_H: nu
       }
       prevV = v
       if (top > 0) s.setAttribute("vertpos", String(top + v))
-      if (zone.nCol > 1 && col > 0 && h < zone.colW) s.setAttribute("horzpos", String(h + Math.round(col * (zone.colW + zone.gap))))
+      if (zone.nCol > 1 && col > 0 && h < zone.colW) s.setAttribute("horzpos", String(h + Math.round(columnLeft(zone.g, col))))
       prevPageV = top + v
       pageBottom = Math.max(pageBottom, top + v + num(s, "vertsize") + num(s, "spacing"))
     })

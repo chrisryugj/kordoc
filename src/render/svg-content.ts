@@ -11,7 +11,7 @@ import { equationSvg, lineRoom } from "./equation-svg.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { RegionCollector, type PageBBox } from "./scene.js"
 import { headStyle, nextParaHead, paraHeadWidth, lineLeads, type NumberCounters, type ParaHead } from "./para-number.js"
-import { ln, elements, num, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, dropFieldGuides, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
+import { ln, elements, num, columnAt, columnLeft, columnWidth, type Seg, type ParaChar, OBJ_TAGS, FORM_TAGS, type ParaObj, type ParaModel, buildPara, dropFieldGuides, tabAdvance, type ExtentMemo, cellContentExtent, measureTableHeight, captionOf, captionExtra } from "./para-model.js"
 import { planTableRows } from "./table-pages.js"
 import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
@@ -55,9 +55,9 @@ export interface Ctx {
   /** 그리는 최상위 문단의 문단 영역 위(절대)·본문 왼쪽·폭 — 칸 안에서 쪽 영역 안으로 제한을 끈(flowWithText 0) 문단 기준 개체의 기준 */
   escOrigin?: { x: number; y: number; w: number }
   /** 다단 구역의 단 폭·간격 — 최상위 떠 있는 개체의 단(COLUMN·PARA) 기준을 앵커 줄의 단으로 잡는다 */
-  cols?: { w: number; gap: number }
+  cols?: { w: number; gap: number; xs?: number[]; ws?: number[] }
   /** 지역 좌표 다단 구역의 본문 — 쪽을 넘는 최상위 표는 다음 단으로 이어진다(단 수·폭·간격·본문 왼쪽) */
-  colFlow?: { n: number; w: number; gap: number; x0: number }
+  colFlow?: { n: number; w: number; gap: number; xs?: number[]; x0: number }
   /** 쪽에서 갈린 본문 표 칸의 문단을 그리는 중 — 그 문단의 떠 있는 표도 쪽에서 가른다 */
   splitCell?: boolean
   /** 갈린 칸 안 내용이 놓이는 자리: 이어진 쪽에서 다시 시작하는 위(바깥 표의 이어진 쪽 위 + 칸 위 여백)와 쪽마다 내려갈 수 있는 맨 아래(tableCutBottom − 칸 아래 여백).
@@ -796,7 +796,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     // 글색은 #RRGGBB 만(docColor). 칠 속성에 url(…) 이 그대로 나가면 쪽 SVG 를 연 브라우저가 바깥 주소를 받아 간다
     const color = docColor(o.el.getAttribute("textColor"))
     // 단 오른쪽 끝까지의 폭(칸·글상자 안은 모른다). 단 걸음은 소수이고 저장된 줄 자리는 정수라 1 을 더해 나눈다
-    const inBody = x - ctx.geom.ML, column = depth > 0 ? undefined : ctx.cols ? ctx.cols.w + 1 - (inBody + 1) % (ctx.cols.w + ctx.cols.gap) : areaW - inBody
+    const inBody = x - ctx.geom.ML, column = depth > 0 ? undefined : ctx.cols?.xs ? columnLeft(ctx.cols, columnAt(ctx.cols, inBody)) + columnWidth(ctx.cols, columnAt(ctx.cols, inBody)) - inBody : ctx.cols ? ctx.cols.w + 1 - (inBody + 1) % (ctx.cols.w + ctx.cols.gap) : areaW - inBody
     // version 이 적혀 있고 비어 있으면 옛 판이다
     const old = o.el.hasAttribute("version") && !o.el.getAttribute("version"), eqn = o.el.getAttribute("font") === "HancomEQN"
     // 옆으로 글이 흐르는 떠 있는 수식은 상자 밖에 쓸 자리가 없다(room). 조판한 그림은 스크립트의 수십 배라, 식 하나가 남은 그리기 몫의 1/256(처음에 26만 자, 표본의 가장 긴 식은 9천 자)을 넘으면

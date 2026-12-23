@@ -11,7 +11,7 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, columnGeom, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, columnLeft, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
 import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
@@ -127,7 +127,7 @@ export function renderSectionToPages(
   const multiCol = num(colPr, "colCount", 1) > 1
   // 다단 lineseg 의 horzpos 는 단 기준 지역 좌표일 수 있다(한컴 저장 2단 시험지: 오른쪽 단도 horzpos 0) — 그러면 vertpos 리셋마다 단을 세고
   // 단 오프셋을 더해 그린다. 단 오프셋이 이미 든 문서(오른쪽 단 horzpos ≥ 단 폭)는 종전대로 horzpos 가 왼쪽으로 돌아올 때 새 쪽
-  const { n: nCol, w: colW, gap: colGap } = columnGeom(multiCol ? colPr : null, BODY_W)
+  const colG = columnGeom(multiCol ? colPr : null, BODY_W), { n: nCol, w: colW } = colG
   let localCols = multiCol && !colSwitch
   if (localCols) for (const p of elements(root)) {
     if (ln(p) !== "p") continue
@@ -252,7 +252,7 @@ export function renderSectionToPages(
             // 쪽 나누기 문단은 남은 단을 건너 새 쪽
             if (paraFirst && p.getAttribute("pageBreak") === "1") { col = 0; cur++ } else if (++col >= nCol) { col = 0; cur++ }
           }
-          if (col > 0) s.setAttribute("horzpos", String(h + Math.round(col * (colW + colGap))))
+          if (col > 0) s.setAttribute("horzpos", String(h + Math.round(columnLeft(colG, col))))
         } else {
           // 세로 오프셋으로 앵커 줄 아래 띄운 표 위에 저장된 문단(되돌아가지 않고 표 위보다 위)은 앵커 쪽에 남는다 — 표 끝 쪽으로는 표 아래 문단부터
           // (한컴 PDF: vertOffset 8648 로 앵커 11200 아래 띄운 세 쪽 표 위 15400·17500 문단이 앵커 쪽, 58858 문단이 표 끝 쪽)
@@ -808,14 +808,14 @@ export function renderSectionToPages(
   ctx.page = 0
   const bodyStart = ctx.pages.map(b => b.length)
   if (geom.mirrorDx) ctx.bodyDx = mirrorDx
-  ctx.cols = multiCol ? { w: colW, gap: colGap } : undefined
-  ctx.colFlow = localCols ? { n: nCol, w: colW, gap: colGap, x0: ML } : undefined
+  ctx.cols = multiCol ? colG : undefined
+  ctx.colFlow = localCols ? { ...colG, x0: ML } : undefined
   ctx.paraTops = paraTops
   if (backPlace.size) ctx.objPlace = new Map([...(ctx.objPlace ?? []), ...backPlace])
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
     // 구역 중간 단 영역 문단은 그 영역의 단 폭으로 개체를 앵커 줄이 든 단에 놓는다
-    if (regions) ctx.cols = regions.paraCols.get(p) ?? (multiCol ? { w: colW, gap: colGap } : undefined)
+    if (regions) ctx.cols = regions.paraCols.get(p) ?? (multiCol ? colG : undefined)
     drawPara(p, ML, MT, BODY_W, ctx, 0, paraSegPages.get(p))
   }
   ctx.cols = undefined

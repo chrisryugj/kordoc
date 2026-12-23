@@ -445,16 +445,31 @@ export function cellHasText(c: CellModel): boolean {
  * 단 정의(colPr) → 단 수·단 폭·단 사이 간격(HWPUNIT). 너비가 같은 단은 (본문 폭 − 간격 × (단 수 − 1)) ÷ 단 수다.
  * 너비를 따로 적은 단(sameSz="0")은 colSz 마다 폭과 간격이 있고 sameGap 은 0 이다. 그 값은 본문 폭을 32768 로 나눈 몫이다(HWP 5.0 단 정의의
  * WORD 배열. rhwp issue8352 editable-import-ir-edited: 15685·1397 + 15686·0 = 32768, 본문 66545 에서 둘째 단이 34690 = 한컴 PDF 의 오른쪽 단 자리).
- * 합이 32768 이 아니면 HWPUNIT 로 읽는다. 단 자리는 첫 단의 폭·간격으로 센다: 두 단과 너비가 같은 단에서 맞다
+ * 합이 32768 이 아니면 HWPUNIT 로 읽는다. w·gap 은 첫 단의 폭·간격이고, 너비를 따로 적은 단은 단마다 왼쪽 자리(xs)와 폭(ws)을 함께 낸다:
+ * 셋째 단부터는 앞 단들의 폭과 간격을 차례로 더한 자리다(첫 단 걸음을 곱하면 좁은 첫 단 뒤의 셋째 단이 둘째 단에 겹친다)
  */
-export function columnGeom(colPr: Element | null, bodyW: number): { n: number; w: number; gap: number } {
+export interface ColumnGeom { n: number; w: number; gap: number; xs?: number[]; ws?: number[] }
+/** c 번째 단의 왼쪽 자리(본문 왼쪽에서) */
+export const columnLeft = (g: { w: number; gap: number; xs?: number[] }, c: number): number => g.xs ? g.xs[Math.max(0, Math.min(c, g.xs.length - 1))] : c * (g.w + g.gap)
+/** c 번째 단의 폭 */
+export const columnWidth = (g: { w: number; ws?: number[] }, c: number): number => g.ws ? g.ws[Math.max(0, Math.min(c, g.ws.length - 1))] : g.w
+/** 본문 왼쪽에서 잰 자리 x 가 든 단. 단 걸음은 소수이고 저장된 줄 자리는 정수라 1 을 더해 견준다 */
+export function columnAt(g: { w: number; gap: number; xs?: number[] }, x: number): number {
+  if (!g.xs) return Math.max(0, Math.floor((x + 1) / (g.w + g.gap)))
+  let c = 0
+  while (c + 1 < g.xs.length && x + 1 >= g.xs[c + 1]) c++
+  return c
+}
+export function columnGeom(colPr: Element | null, bodyW: number): ColumnGeom {
   const n = Math.max(1, num(colPr, "colCount", 1))
   if (n === 1 || !colPr) return { n, w: bodyW, gap: 0 }
   const sizes = colPr.getAttribute("sameSz") === "0" ? elements(colPr).filter(e => ln(e) === "colSz") : []
   if (sizes.length === n && num(sizes[0], "width") > 0) {
     const total = sizes.reduce((s, e) => s + num(e, "width") + num(e, "gap"), 0)
     const unit = Math.abs(total - 32768) <= n ? bodyW / 32768 : 1
-    return { n, w: num(sizes[0], "width") * unit, gap: num(sizes[0], "gap") * unit }
+    const ws = sizes.map(e => num(e, "width") * unit), xs: number[] = []
+    sizes.reduce((x, e, i) => { xs.push(x); return x + ws[i] + num(e, "gap") * unit }, 0)
+    return { n, w: ws[0], gap: num(sizes[0], "gap") * unit, xs, ws }
   }
   const gap = num(colPr, "sameGap", 0)
   return { n, w: (bodyW - gap * (n - 1)) / n, gap }

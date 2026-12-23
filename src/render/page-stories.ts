@@ -1,7 +1,7 @@
 /** Page decorations are separate stories: their line positions never split body pages. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { masterStories, runningStories } from "../hwpx/running-stories.js"
-import { buildPara, captionExtra, columnGeom, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
+import { buildPara, captionExtra, columnAt, columnGeom, columnLeft, columnWidth, elements, findFirst, isDeletedControl, ln, num, type ParaObj } from "./para-model.js"
 import { paraVertOffset } from "./object-anchor.js"
 import { docColor } from "./head-styles.js"
 
@@ -287,7 +287,7 @@ function noteLinesByPage(
  *  cols: 미주가 흐르는 단(1단이면 없음) */
 export interface EndNotes {
   paras: Array<{ p: Element; pages: number[] }>; rules: NoteRule[]; pageCount: number; start: { page: number; x: number; gap: number }
-  floats: Map<Element, { page: number; dx: number; y: number }>; cols?: { n: number; w: number; gap: number }
+  floats: Map<Element, { page: number; dx: number; y: number }>; cols?: { n: number; w: number; gap: number; xs?: number[] }
 }
 
 /**
@@ -320,17 +320,17 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
   const pr = findFirst(root, "endNotePr")
   const sp = pr ? findChildByLocalName(pr, "noteSpacing") : null, line = pr ? findChildByLocalName(pr, "noteLine") : null
   const above = num(sp, "aboveLine", 0), below = num(sp, "belowLine", 567), between = num(sp, "betweenNotes", 283)
-  const colPr = endColPr ?? findFirst(root, "colPr"), { n: nCol, w: colW, gap } = columnGeom(colPr, geom.BODY_W)
+  const colPr = endColPr ?? findFirst(root, "colPr"), colG = columnGeom(colPr, geom.BODY_W), { n: nCol, w: colW, gap } = colG
   let page = last.page
-  let col = nCol > 1 ? Math.min(nCol - 1, Math.max(0, Math.round(num(last.seg, "horzpos") / (colW + gap)))) : 0
+  let col = nCol > 1 ? Math.min(nCol - 1, colG.xs ? columnAt(colG, num(last.seg, "horzpos")) : Math.max(0, Math.round(num(last.seg, "horzpos") / (colW + gap)))) : 0
   let y = num(last.seg, "vertpos") + num(last.seg, "vertsize") + above
   // 본문이 끝난 쪽에 각주가 있으면 미주는 다음 쪽 맨 위부터이고 구분선이 없다(한컴 2020 PDF: rhwp table-cell-notes hwp·hwpx, 본문이 쪽 위 1/5 에서 끝나는데
   // 미주 둘은 둘째 쪽 첫 줄. 각주가 없는 textbox-notes 는 본문 바로 아래)
   const apart = footPage === page
   if (apart) { page++; col = 0; y = 0 }
-  const start = { page, x: col * (colW + gap), gap: apart ? 0 : above + below }
+  const start = { page, x: columnLeft(colG, col), gap: apart ? 0 : above + below }
   const rules: NoteRule[] = []
-  if (!apart) { noteRuler(line, colW, rules)(page, geom.ML + col * (colW + gap), geom.MT + y); y += below }
+  if (!apart) { noteRuler(line, columnWidth(colG, col), rules)(page, geom.ML + columnLeft(colG, col), geom.MT + y); y += below }
   const floats: EndNotes["floats"] = new Map()
   /** 다음 단 맨 위로 옮긴 개체 높이: 다음 단 첫 줄은 그 아래에 놓인다 */
   let carry = 0, far = page
@@ -342,7 +342,7 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
       if (o.tag === "tbl" || v + at + h <= geom.BODY_H || h > geom.BODY_H) continue
       const right = col + 1 < nCol
       far = right ? page : page + 1
-      floats.set(o.el, { page: far, dx: (right ? 1 : -col) * (colW + gap), y: geom.MT + carry + omT })
+      floats.set(o.el, { page: far, dx: colG.xs ? columnLeft(colG, right ? col + 1 : 0) - columnLeft(colG, col) : (right ? 1 : -col) * (colW + gap), y: geom.MT + carry + omT })
       carry += h
     }
   }
@@ -365,7 +365,7 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
         let v = base + l.v
         if (v + l.vs > geom.BODY_H && v > 0) { next(); base += y - v; v = y }
         l.seg.setAttribute("vertpos", String(v))
-        l.seg.setAttribute("horzpos", String(num(l.seg, "horzpos") + col * (colW + gap)))
+        l.seg.setAttribute("horzpos", String(num(l.seg, "horzpos") + columnLeft(colG, col)))
         pagesOf.get(l.p)!.push(page)
         y = v + l.vs
         end = y + num(l.seg, "spacing")
@@ -373,6 +373,6 @@ export function endNoteLayout(root: Element, paraPages: Map<Element, number[]>, 
       }
     }
   })
-  return { paras: out, rules, pageCount: Math.max(page, far) + 1, start, floats, cols: nCol > 1 ? { n: nCol, w: colW, gap } : undefined }
+  return { paras: out, rules, pageCount: Math.max(page, far) + 1, start, floats, cols: nCol > 1 ? colG : undefined }
 }
 

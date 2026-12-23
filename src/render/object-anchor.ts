@@ -1,7 +1,7 @@
 /** 떠 있는 개체의 기준계와 문단 원점 해석. 그리기 문맥에서 필요한 기하만 받는다. */
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import type { RenderStyles } from "./head-styles.js"
-import { ln, elements, num, measureTableHeight, captionExtra, captionOf, type ParaObj, type ParaModel, type Seg, type ExtentMemo } from "./para-model.js"
+import { ln, elements, num, columnAt, columnLeft, columnWidth, measureTableHeight, captionExtra, captionOf, type ParaObj, type ParaModel, type Seg, type ExtentMemo } from "./para-model.js"
 import { maxOf } from "./layout.js"
 
 interface AnchorContext {
@@ -303,7 +303,7 @@ export interface FloatContext extends AnchorContext {
   /** 본문 문단마다 문단 영역 위 */
   paraTops?: Map<Element, number>
   /** 다단 본문의 단 폭과 간격 */
-  cols?: { w: number; gap: number }
+  cols?: { w: number; gap: number; xs?: number[]; ws?: number[] }
 }
 
 /**
@@ -327,8 +327,8 @@ export function floatPlacer(p: Element, m: ParaModel, ox: number, oy: number, ar
     // 다단 본문의 단·문단 기준 개체는 앵커 첫 줄이 든 단을 영역으로(한컴 PDF 실측: 오른쪽 단 문단의 CENTER 개체 = 오른쪽 단 + (단 폭 − 폭)/2 + 오프셋)
     let ax = ox, aw = areaW
     if (depth === 0 && ctx.cols) {
-      const col = Math.floor((m.segs[0].horzpos + 1) / (ctx.cols.w + ctx.cols.gap))
-      ax = ox + col * (ctx.cols.w + ctx.cols.gap); aw = ctx.cols.w
+      const col = ctx.cols.xs ? columnAt(ctx.cols, m.segs[0].horzpos) : Math.floor((m.segs[0].horzpos + 1) / (ctx.cols.w + ctx.cols.gap))
+      ax = ox + columnLeft(ctx.cols, col); aw = columnWidth(ctx.cols, col)
     }
     // 문단 기준(horzRelTo PARA) 가로 위치는 문단 왼쪽·오른쪽 여백 안에서 잰다(같은 판 한컴 PDF: 왼쪽 여백 1500 문단의 표가 본문 왼쪽 + 15pt + 바깥 여백)
     if (findChildByLocalName(o.el, "pos")?.getAttribute("horzRelTo") === "PARA" && m.paraPrId != null) {

@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
+import { buildPara, collectCells, columnGeom, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -553,8 +553,8 @@ export function columnWidthIn(p: Element, bodyW: number): number | undefined {
       const n = Math.max(1, num(col, "colCount", 1))
       if (n === 1) return bodyW
       if (col.getAttribute("sameSz") !== "0") return Math.trunc((bodyW - num(col, "sameGap") * (n - 1)) / n)
-      const first = findChildByLocalName(col, "colSz")
-      return first ? num(first, "width", bodyW) : bodyW
+      // colSz 폭은 본문 폭 ÷ 32768 일 수 있다(columnGeom). 그대로 HWPUNIT 로 읽으면 본문 반 폭 단이 15685(55mm)로 좁아져 줄이 두 배로 늘었다
+      return findChildByLocalName(col, "colSz") ? Math.round(columnGeom(col, bodyW).w) : bodyW
     }
   }
   return undefined

@@ -14,7 +14,7 @@
 import { boxFillSvg } from "./fill-paint.js"
 import type { ParaBorder, RenderBorderFill, RenderParaGeom } from "./head-styles.js"
 import { EdgeLines } from "./line-style.js"
-import { ln, type Seg } from "./para-model.js"
+import { ln, columnAt, columnLeft, columnWidth, type Seg } from "./para-model.js"
 import { emit, type Ctx } from "./svg-content.js"
 import { addBoxEdges } from "./table-borders.js"
 
@@ -48,14 +48,14 @@ export function drawParaBorder(p: Element, segs: Seg[], ox: number, oy: number, 
   const { g, border: b, bf } = own, page0 = ctx.page
   const next = frameOf(beside(p, "nextSibling"), ctx), joinsPrev = shares(own, frameOf(beside(p, "previousSibling"), ctx)), joinsNext = shares(own, next)
   const cols = depth === 0 ? ctx.cols : undefined
-  const colOf = (s: Seg): number => cols ? Math.max(0, Math.floor((s.horzpos + 1) / (cols.w + cols.gap))) : 0
+  const colOf = (s: Seg): number => cols ? columnAt(cols, s.horzpos) : 0
   const pageOf = (i: number): number => segPages?.[i] ?? page0
   for (let i = 0, k = 0; i < segs.length; i = k + 1) {
     const s = segs[i], first = i === 0
     for (k = i; k + 1 < segs.length && pageOf(k + 1) === pageOf(i) && colOf(segs[k + 1]) === colOf(s) && segs[k + 1].vertpos >= segs[k].vertpos;) k++
     const e = segs[k], last = k === segs.length - 1, gap = e.spacing ?? 0
     // 칸·글상자 문단은 저장된 줄 폭에서 구한다(칸 안 다단·다음 단으로 옮긴 칸도 제자리)
-    const [x, w] = cols ? [ox + colOf(s) * (cols.w + cols.gap), cols.w] : depth === 0 ? [ox, areaW] : [ox + s.horzpos - g.marginLeft, s.horzsize + g.marginLeft + g.marginRight]
+    const [x, w] = cols ? [ox + columnLeft(cols, colOf(s)), columnWidth(cols, colOf(s))] : depth === 0 ? [ox, areaW] : [ox + s.horzpos - g.marginLeft, s.horzsize + g.marginLeft + g.marginRight]
     const x0 = x - b.left + (b.ignoreMargin ? g.marginLeft : 0), x1 = x + w + b.right - (b.ignoreMargin ? g.marginRight : 0)
     if (x1 <= x0) continue
     // 쪽·단 맨 위로 온 문단은 위 간격이 줄 자리에 없다

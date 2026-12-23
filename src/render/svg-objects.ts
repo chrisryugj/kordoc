@@ -6,7 +6,7 @@
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { toInt32, maxOf, minOf } from "./layout.js"
-import { ln, elements, num, findFirst, buildPara, type ExtentMemo, cellContentExtent, collectCells, tableColumns, columnsWidth, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone, captionExtra } from "./para-model.js"
+import { ln, elements, num, findFirst, columnAt, columnLeft, buildPara, type ExtentMemo, cellContentExtent, collectCells, tableColumns, columnsWidth, measureTableHeight, measureTableRowHeights, MAX_TABLE_CELLS, MAX_TABLE_SPAN_ROWS, droppedCells, tableRowCount, cellColumns, startsColumnZone, captionExtra } from "./para-model.js"
 import { cellLineBoxes, floatEnd, planTableRows, pushedLead, pushedLeads, repeatHeaderRows, spanTextRanges, tableCutBottom, vertposResets, type CellFloatSpan, type RowPiece } from "./table-pages.js"
 import { subFloatBottoms } from "./reflow-tables.js"
 import { objectGeometry } from "./shape-geometry.js"
@@ -116,9 +116,9 @@ export function drawTable(tbl: Element, tx: number, ty: number, ctx: Ctx, depth:
   // 지역 좌표 다단 구역의 최상위 표는 쪽 대신 다음 단에 잇는다 — 조각 k 는 시작 단 + k 번째 단(마지막 단 다음은 다음 쪽 첫 단).
   // 한컴 PDF: 2단 가로 쪽의 11행 설계기준 별표가 단마다 머리 행을 되풀이하며 다섯 단(종전엔 첫 단 한 쪽에 겹쳐 그렸다)
   const flow = depth === 1 && ctx.colFlow && plan.some(ps => ps.some(pc => pc.page > 0)) ? ctx.colFlow : undefined
-  const c0 = flow ? Math.min(flow.n - 1, Math.max(0, Math.floor((tx - flow.x0 + 1) / (flow.w + flow.gap)))) : 0
+  const c0 = flow ? Math.min(flow.n - 1, columnAt(flow, tx - flow.x0)) : 0
   const pageAt = (pg: number): number => flow ? startPage + Math.floor((c0 + pg) / flow.n) : startPage + pg
-  const dxAt = (pg: number): number => flow ? ((c0 + pg) % flow.n - c0) * (flow.w + flow.gap) : 0
+  const dxAt = (pg: number): number => !flow ? 0 : flow.xs ? columnLeft(flow, (c0 + pg) % flow.n) - columnLeft(flow, c0) : ((c0 + pg) % flow.n - c0) * (flow.w + flow.gap)
   for (const pc of plan.flat()) for (const [el, py] of pc.place ?? []) (ctx.objPlace ??= new Map()).set(el, { page: pageAt(pc.page), y: py })
   const contParts = [...new Set(plan.flat().map(pc => pc.page).filter(pg => pg > 0))]
   while (ctx.pages.length <= maxOf(contParts.map(pageAt), startPage)) ctx.pages.push([])
