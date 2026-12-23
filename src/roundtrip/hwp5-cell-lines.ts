@@ -11,6 +11,7 @@
  */
 import { TAG_PARA_TEXT, TAG_SHAPE_COMPONENT_PICTURE, TAG_TABLE } from "../hwp5/record.js"
 import { CELL_TABLE, normForMatch } from "./markdown-units.js"
+import type { SkipFn } from "./skip-why.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
 import { keptRestyled, knownFlags, type StyledText } from "./text-fallback.js"
 import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_UNDERLINE } from "./inline-edit.js"
@@ -238,7 +239,7 @@ const NO_TEXT: StyledText = { plain: "", flags: [] }
  */
 export function stageCellLines(
   scan: SectionScan5, cell: ScanCell5, before: string[], after: string[],
-  skip: (reason: string) => number, keepLineseg: boolean, styles?: CellLineStyles, plan?: CellPlan,
+  skip: SkipFn, keepLineseg: boolean, styles?: CellLineStyles, plan?: CellPlan,
 ): number | null {
   if (!scan.safe || (cell.tables.length > 0 || after.length === 0) && !plan || !cell.paras.length) return null
   // 칸 문단 → 줄(주인 문단 번호)
@@ -284,8 +285,8 @@ export function stageCellLines(
   })
   // 그림·중첩 표가 든 문단은 글만 비우고 남긴다
   for (const k of touched) if (!lines[k].length && plan?.objects[k]) put(k, "", -1)
-  for (const k of touched) if (!lines[k].length && (hasCtrl(cell.paras[k].headerIdx) || cell.paras[k].guides.length)) return skip("지울 칸 줄에 개체·누름틀이 있어 미지원")
-  for (const added of newAfter.values()) if (added.some(j => NEW_TEXT_CTRL.test(after[j]))) return skip("새 칸 줄에 제어문자(탭 등)가 있어 미지원")
+  for (const k of touched) if (!lines[k].length && (hasCtrl(cell.paras[k].headerIdx) || cell.paras[k].guides.length)) return skip("CELL_LINE_CHANGE", "지울 칸 줄에 개체·누름틀이 있어 미지원")
+  for (const added of newAfter.values()) if (added.some(j => NEW_TEXT_CTRL.test(after[j]))) return skip("CONTROL_CHAR", "새 칸 줄에 제어문자(탭 등)가 있어 미지원")
 
   /** 그 문단 줄들의 마크다운에 보이던 서식 비트. 통째 굵은 문단은 표지가 없어 새 글도 굵게 둔다 */
   const known = (k: number): number => styles!.before.reduce((f, b, i) => (owner[i] === k ? f | knownFlags(b) : f), EMPH_SCRIPT)

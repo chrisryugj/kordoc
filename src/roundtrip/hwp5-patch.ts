@@ -610,7 +610,7 @@ export async function patchHwp(
   }
   let anchorPast: ReturnType<typeof pastObject>
   const added: number[] = []
-  const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reason: newParaAfterObject(anchorPast), after: summarize(raw), partial: true }) }
+  const notePast = (raw: string): void => { if (anchorPast) skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: newParaAfterObject(anchorPast), after: summarize(raw), partial: true }) }
   for (const [oi, ei] of pairs) {
     if (oi !== null && ei !== null) {
       const orig = origUnits[oi]
@@ -619,7 +619,7 @@ export async function patchHwp(
       if (looseRaw(orig.raw) === looseRaw(edited.raw) || orig.kind === "text" && edited.kind === "text" && sameLines(orig.raw, edited.raw)) continue
       // 거친 정렬은 가운데를 자리대로 짝짓는다. 종류나 글이 크게 다른 짝은 한 칸 밀린 짝일 수 있어 건너뛴다 (HWPX 와 같다)
       if (coarse && coarsePairDoubtful(orig, edited)) {
-        skipped.push({ reason: COARSE_PAIR_SKIP, before: summarize(orig.raw), after: summarize(edited.raw) })
+        skipped.push({ reasonCode: "COARSE_ALIGN", reason: COARSE_PAIR_SKIP, before: summarize(orig.raw), after: summarize(edited.raw) })
         continue
       }
       applied += modifyUnit5(oi, orig, edited, ctx, unitKeys, origUnits)
@@ -627,7 +627,7 @@ export async function patchHwp(
       const u = origUnits[oi], p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
       anchor = anchorOf(u); anchorBlock = u.blockIdx; anchorPast = pastObject(u)
       if (p && !coarse && deleteBodyPara(scans[p.sectionIndex], p)) { applied++; bodyEdited.add(scans[p.sectionIndex]); continue }
-      skipped.push({ reason: "블록 삭제는 미지원 (v1), 원본 유지", before: summarize(u.raw) })
+      skipped.push({ reasonCode: "BLOCK_REMOVE_UNSUPPORTED", reason: "블록 삭제는 미지원 (v1), 원본 유지", before: summarize(u.raw) })
     } else if (ei !== null) {
       // 새 제목 "## 절" — 같은 수준 원문 제목 문단(글자 크기·문단 모양)을 본뜬다. 같은 수준 제목이 없으면 건너뜀
       const hm = editedUnits[ei].kind === "text" ? /^(#{1,6})\s+(.+)$/.exec(editedUnits[ei].raw.trim()) : null
@@ -635,7 +635,7 @@ export async function patchHwp(
         const nt = newBlockText(hm[2]), tpl = headingTemplateNear(anchorBlock, hm[1].length)
         if (nt && tpl && tpl.sectionIndex === scans.indexOf(anchor.scan)) {
           const missed = addBodyPara({ ...anchor, tpl }, nt, charBook, true)
-          if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
+          if (missed) skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
           notePast(editedUnits[ei].raw)
           applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
         }
@@ -646,11 +646,11 @@ export async function patchHwp(
       const tpl = text && anchor ? plainTemplateNear(anchorBlock, scans.indexOf(anchor.scan)) ?? anchor.tpl : undefined
       if (text && anchor && tpl && !headed(tpl) && anchor.scan.safe && !coarse) {
         const missed = addBodyPara({ ...anchor, tpl }, text, charBook)
-        if (missed) skipped.push({ reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
+        if (missed) skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, after: summarize(editedUnits[ei].raw), partial: true })
         notePast(editedUnits[ei].raw)
         applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
       }
-      skipped.push({ reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
+      skipped.push({ reasonCode: "BLOCK_ADD_UNSUPPORTED", reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
     }
   }
   for (const scan of bodyEdited) fixTopLevelLastMark(scan)

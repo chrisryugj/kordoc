@@ -12,6 +12,7 @@
  */
 
 import type { IRTable } from "../types.js"
+import type { SkipFn } from "./skip-why.js"
 import {
   scanSectionXml, buildParagraphSplices, applySplices, allLinesegRemovalSplices,
   type ScanTable, type ScanCell, type SpliceEdit,
@@ -34,7 +35,7 @@ export interface RowOpsInput {
   table: IRTable
   scanTable: ScanTable
   ctx: TablePatchCtx
-  skip: (reason: string) => number
+  skip: SkipFn
   /** 원본 마크다운 행 직렬화 키 (격자 행과 1:1 — 호출자가 보장) */
   origKeys: string[]
   /** 편집 마크다운 행 직렬화 키 */
@@ -71,17 +72,17 @@ interface SeqEntry {
 export function patchTableRows(input: RowOpsInput): number {
   const { table, scanTable, ctx, skip, origKeys, editedKeys } = input
   const xml = ctx.scans[scanTable.sectionIndex]?.xml
-  if (!xml) return skip("섹션 XML 매핑 실패")
+  if (!xml) return skip("SOURCE_MAP_MISS", "섹션 XML 매핑 실패")
 
   // ── 구조 게이트: 격자 행 ↔ 마크다운 행 ↔ <hp:tr> 1:1 정렬 ──
   const numRows = table.rows
-  if (origKeys.length !== numRows) return skip("표 행 좌표 불일치 — 행 추가/삭제 미지원")
+  if (origKeys.length !== numRows) return skip("TABLE_ROW_CHANGE", "표 행 좌표 불일치 — 행 추가/삭제 미지원")
   if (scanTable.rows.length !== numRows || scanTable.rowRanges.length !== numRows) {
-    return skip("표 행 구조 좌표 불일치 (빈 행/병합 소실) — 행 추가/삭제 미지원")
+    return skip("TABLE_ROW_CHANGE", "표 행 구조 좌표 불일치 (빈 행/병합 소실) — 행 추가/삭제 미지원")
   }
   for (let r = 0; r < numRows; r++) {
     if (scanTable.rows[r].some(c => c.rowAddr !== r)) {
-      return skip("행 주소 비연속 — 행 추가/삭제 미지원")
+      return skip("TABLE_ROW_CHANGE", "행 주소 비연속 — 행 추가/삭제 미지원")
     }
   }
 
@@ -91,7 +92,7 @@ export function patchTableRows(input: RowOpsInput): number {
     !!c.addrTagRange && /\browAddr\s*=\s*"/.test(xml.slice(c.addrTagRange.start, c.addrTagRange.end))
   const explicitCount = allCells.filter(explicitAddr).length
   if (explicitCount !== 0 && explicitCount !== allCells.length) {
-    return skip("셀 주소(cellAddr) 표기 혼재 — 행 추가/삭제 미지원")
+    return skip("TABLE_ROW_CHANGE", "셀 주소(cellAddr) 표기 혼재 — 행 추가/삭제 미지원")
   }
   const hasExplicitAddr = explicitCount > 0
 
@@ -109,22 +110,22 @@ export function patchTableRows(input: RowOpsInput): number {
   const keeps = seq.filter(e => e.kind === "keep")
   if (dels.length === 0 && inss.length === 0) {
     // 행 수가 달랐는데 정렬 결과 연산이 없을 수는 없음 — 방어
-    return skip("표 행 정렬 실패 — 행 추가/삭제 미지원")
+    return skip("TABLE_ROW_CHANGE", "표 행 정렬 실패 — 행 추가/삭제 미지원")
   }
-  if (keeps.length + inss.length === 0) return skip("모든 행 삭제는 미지원")
-  if (keeps.length === 0) return skip("행 전면 교체 — 서식 기준 행이 없어 미지원")
+  if (keeps.length + inss.length === 0) return skip("TABLE_ROW_CHANGE", "모든 행 삭제는 미지원")
+  if (keeps.length === 0) return skip("TABLE_ROW_CHANGE", "행 전면 교체 — 서식 기준 행이 없어 미지원")
 
   // ── rowSpan 교차 게이트 ──
   const spans = allCells.filter(c => (c.rowSpan ?? 1) > 1)
   for (const d of dels) {
     if (spans.some(s => s.rowAddr! <= d.oi! && s.rowAddr! + s.rowSpan > d.oi!)) {
-      return skip(`표 ${d.oi! + 1}행 삭제가 세로 병합과 겹침 — 미지원`)
+      return skip("TABLE_ROW_CHANGE", `표 ${d.oi! + 1}행 삭제가 세로 병합과 겹침 — 미지원`)
     }
   }
   for (const ins of inss) {
     const p = ins.insertAt!
     if (spans.some(s => s.rowAddr! < p && s.rowAddr! + s.rowSpan > p)) {
-      return skip("행 삽입 위치가 세로 병합 내부 — 미지원")
+      return skip("TABLE_ROW_CHANGE", "행 삽입 위치가 세로 병합 내부 — 미지원")
     }
   }
 
@@ -132,7 +133,7 @@ export function patchTableRows(input: RowOpsInput): number {
   for (const d of dels) {
     const rr = scanTable.rowRanges[d.oi!]
     if (ROW_OBJECT_RE.test(xml.slice(rr.start, rr.end))) {
-      return skip(`표 ${d.oi! + 1}행에 개체(중첩표/이미지/필드) 포함 — 행 삭제 미지원`)
+      return skip("TABLE_ROW_CHANGE", `표 ${d.oi! + 1}행에 개체(중첩표/이미지/필드) 포함 — 행 삭제 미지원`)
     }
   }
 
@@ -153,27 +154,27 @@ export function patchTableRows(input: RowOpsInput): number {
     if (template < 0) template = kept[0]
 
     const cells = input.editedCells(ins.ei!)
-    if (!cells) return skip("삽입 행에 이미지/중첩표 포함 — 행 추가 미지원")
+    if (!cells) return skip("TABLE_ROW_CHANGE", "삽입 행에 이미지/중첩표 포함 — 행 추가 미지원")
     for (const cell of cells) {
       const unstable = cell.lines.find(l => sanitizeText(l) !== l)
-      if (unstable !== undefined) return skip("삽입 행에 공백 정규화 불안정 텍스트 — 미지원")
+      if (unstable !== undefined) return skip("WHITESPACE_UNSTABLE", "삽입 행에 공백 정규화 불안정 텍스트 — 미지원")
     }
 
     const tmplCells = scanTable.rows[template]
     const rr = scanTable.rowRanges[template]
     const tmplXml = xml.slice(rr.start, rr.end)
     if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) {
-      return skip("서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원")
+      return skip("TABLE_ROW_CHANGE", "서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원")
     }
-    if (tmplCells.some(c => c.rowSpan > 1)) return skip("서식 기준 행에 세로 병합 — 행 추가 미지원")
+    if (tmplCells.some(c => c.rowSpan > 1)) return skip("TABLE_ROW_CHANGE", "서식 기준 행에 세로 병합 — 행 추가 미지원")
     const tmplWidth = tmplCells.reduce((s, c) => s + c.colSpan, 0)
-    if (tmplWidth !== table.cols) return skip("서식 기준 행이 격자 전체를 덮지 않음 — 행 추가 미지원")
+    if (tmplWidth !== table.cols) return skip("TABLE_ROW_CHANGE", "서식 기준 행이 격자 전체를 덮지 않음 — 행 추가 미지원")
     if (cells.length !== tmplCells.length) {
-      return skip(`삽입 행 셀 수(${cells.length}) ≠ 기준 행 셀 수(${tmplCells.length}) — 미지원`)
+      return skip("TABLE_ROW_CHANGE", `삽입 행 셀 수(${cells.length}) ≠ 기준 행 셀 수(${tmplCells.length}) — 미지원`)
     }
     for (let i = 0; i < cells.length; i++) {
       if (cells[i].rowSpan !== 1 || cells[i].colSpan !== tmplCells[i].colSpan) {
-        return skip("삽입 행 병합 구조가 기준 행과 다름 — 미지원")
+        return skip("TABLE_ROW_CHANGE", "삽입 행 병합 구조가 기준 행과 다름 — 미지원")
       }
     }
     insertPlans.push({ entry: ins, template, cells })
@@ -183,10 +184,10 @@ export function patchTableRows(input: RowOpsInput): number {
   const net = inss.length - dels.length
   TAG_AT_RE.lastIndex = scanTable.start
   const tblOpen = TAG_AT_RE.exec(xml)
-  if (!tblOpen || tblOpen.index !== scanTable.start) return skip("표 여는 태그 해석 실패")
+  if (!tblOpen || tblOpen.index !== scanTable.start) return skip("TABLE_MAP_MISS", "표 여는 태그 해석 실패")
   const rowCntM = tblOpen[0].match(/\browCnt\s*=\s*"(\d+)"/)
-  if (!rowCntM || rowCntM.index === undefined) return skip("표 rowCnt 속성 없음 — 행 추가/삭제 미지원")
-  if (parseInt(rowCntM[1], 10) !== numRows) return skip("rowCnt와 실제 행 수 불일치 — 행 추가/삭제 미지원")
+  if (!rowCntM || rowCntM.index === undefined) return skip("TABLE_ROW_CHANGE", "표 rowCnt 속성 없음 — 행 추가/삭제 미지원")
+  if (parseInt(rowCntM[1], 10) !== numRows) return skip("TABLE_ROW_CHANGE", "rowCnt와 실제 행 수 불일치 — 행 추가/삭제 미지원")
 
   // ── 최종 행 인덱스 계산 ──
   const finalIndex = new Map<SeqEntry, number>()
@@ -214,7 +215,7 @@ export function patchTableRows(input: RowOpsInput): number {
   for (const plan of insertPlans) {
     const finalRow = finalIndex.get(plan.entry)!
     let fragment = buildRowFragment(xml, scanTable, plan.template, plan.cells, finalRow, hasExplicitAddr, ctx, c => input.shownBits(plan.template, c))
-    if (fragment === null) return skip("행 복제 실패 (셀 문단 구조 미지원)")
+    if (fragment === null) return skip("TABLE_ROW_CHANGE", "행 복제 실패 (셀 문단 구조 미지원)")
     if (borders) fragment = borders.inserted(fragment, plan.template, finalRow === lastFinal)
     const p = plan.entry.insertAt!
     const anchor = p === 0 ? scanTable.rowRanges[0].start : scanTable.rowRanges[p - 1].end
@@ -332,8 +333,8 @@ function buildRowFragment(
           flags: rest.flatMap((s, k) => k ? [0, ...s.flags] : s.flags),
         }]
       } else styles = undefined
-      ctx.skipped.push({ reason: "삽입 행 셀의 줄 수가 문단 수 초과 — 마지막 문단에 병합 적용", after: summarize(cells[i].lines.join(" ")), partial: true })
-      if (!styles && cells[i].styles?.some(s => s.flags.some(Boolean))) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(lines[lines.length - 1]), partial: true })
+      ctx.skipped.push({ reasonCode: "CELL_LINE_MERGED", reason: "삽입 행 셀의 줄 수가 문단 수 초과 — 마지막 문단에 병합 적용", after: summarize(cells[i].lines.join(" ")), partial: true })
+      if (!styles && cells[i].styles?.some(s => s.flags.some(Boolean))) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_ROW_NOTE, after: summarize(lines[lines.length - 1]), partial: true })
     }
     cellLines[i] = lines
     cellStyles[i] = styles
@@ -360,7 +361,7 @@ function buildRowFragment(
       for (let p = Math.min(paras.length, st.length) - 1; p >= 0; p--) {
         const r = styleParagraphRuns(patched, paras[p], lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT | shown(i), book, textCharPrs(row[i].paragraphs[p], wrapped))
         if (r) patched = r.xml
-        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
+        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
       }
     }
   }

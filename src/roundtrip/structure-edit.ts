@@ -12,7 +12,8 @@ import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flags
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
 import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
 import { markBreaks } from "../table/break-marks.js"
-import type { DiffResult, IRBlock, PatchSkip } from "../types.js"
+import type { DiffResult, IRBlock, PatchSkip, PatchSkipCode } from "../types.js"
+import type { SkipWhy } from "./skip-why.js"
 import type { CellPlan } from "./cell-plan.js"
 import { paraLines, paraPrefix, putBreaks } from "./line-break-edit.js"
 import { nameTable } from "../shared/name-table.js"
@@ -300,7 +301,7 @@ export interface StructureEnv {
   /** 원본 유닛의 인라인 글 — 강조 표지는 남기고 헤딩 접두·링크만 벗긴 것 */
   inlineOf: (oi: number) => string
   /** 새 표 문단 XML (문단→표 변환과 같은 빌더) — 못 만들면 사유 */
-  tableXml: (edited: MdUnit, outerParaPrId: number) => string | { reason: string }
+  tableXml: (edited: MdUnit, outerParaPrId: number) => string | SkipWhy
   /** 편집본에 남은(짝지은) 원본 유닛 */
   keptUnits: Set<number>
   /** 견본 복제의 강조 글자 모양 (header 를 못 읽으면 없음 — 견본 run 그대로) */
@@ -361,7 +362,7 @@ export function noteMovedParas(skipped: PatchSkip[], got: MdUnit[], want: MdUnit
   for (const i of added) {
     const p = pos[i], after = summarize(want[i].raw)
     if (p === undefined || max[i] < p && min[i] > p || skipped.some(s => s.after === after && PLACEMENT_NOTES.has(s.reason))) continue
-    skipped.push({ reason: NEW_PARA_MOVED, after, partial: true })
+    skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: NEW_PARA_MOVED, after, partial: true })
   }
 }
 
@@ -465,14 +466,14 @@ export function createStructureEditor(env: StructureEnv) {
     return before
   }
 
-  const skip = (reason: string, before?: string, after?: string): number => {
-    env.skipped.push({ reason, ...(before !== undefined ? { before: summarize(before) } : {}), ...(after !== undefined ? { after: summarize(after) } : {}) })
+  const skip = (reasonCode: PatchSkipCode, reason: string, before?: string, after?: string): number => {
+    env.skipped.push({ reasonCode, reason, ...(before !== undefined ? { before: summarize(before) } : {}), ...(after !== undefined ? { after: summarize(after) } : {}) })
     return 0
   }
 
   const styleOf = (flags: number[]): CloneStyle | undefined => (env.book ? { flags, book: env.book } : undefined)
   const noteMissed = (style: CloneStyle | undefined, raw: string): void => {
-    if (style?.missed) env.skipped.push({ reason: SCRIPT_STYLE_NOTE, after: summarize(raw), partial: true })
+    if (style?.missed) env.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: SCRIPT_STYLE_NOTE, after: summarize(raw), partial: true })
   }
 
   const firstEdit = env.scans.map(() => Infinity)
@@ -522,10 +523,10 @@ export function createStructureEditor(env: StructureEnv) {
 
     remove(oi: number): number {
       const u = env.origUnits[oi]
-      if (u.kind === "image" || u.kind === "separator") return skip("이미지/구분선 삭제는 미지원 — 원본 유지", u.raw)
-      if (u.fragment || u.role) return skip("문단 일부(강제 줄바꿈 조각·표 캡션) 삭제는 미지원 — 원본 유지", u.raw)
+      if (u.kind === "image" || u.kind === "separator") return skip("BLOCK_REMOVE_UNSUPPORTED", "이미지/구분선 삭제는 미지원 — 원본 유지", u.raw)
+      if (u.fragment || u.role) return skip("BLOCK_REMOVE_UNSUPPORTED", "문단 일부(강제 줄바꿈 조각·표 캡션) 삭제는 미지원 — 원본 유지", u.raw)
       const top = topOf(oi)
-      if (!top) return skip("삭제할 문단 위치를 찾지 못함 (머리말·글상자·표 안 영역) — 원본 유지", u.raw)
+      if (!top) return skip("BLOCK_REMOVE_UNSUPPORTED", "삭제할 문단 위치를 찾지 못함 (머리말·글상자·표 안 영역) — 원본 유지", u.raw)
       if (isRemoved(top.sectionIndex, top.start)) return 0
       const xml = env.scans[top.sectionIndex].xml
       const block = env.origBlocks[u.blockIdx]
@@ -535,18 +536,18 @@ export function createStructureEditor(env: StructureEnv) {
         const l = loc(oi)!
         const tEnd = findElementEnd(xml, l.pos)
         rest = xml.slice(top.start, l.pos) + xml.slice(tEnd, top.end)
-        if (/<(?:\w+:)?t>[^<]*\S/.test(rest)) return skip("표 삭제 미지원 — 표와 같은 문단에 글이 있음", u.raw)
+        if (/<(?:\w+:)?t>[^<]*\S/.test(rest)) return skip("BLOCK_REMOVE_UNSUPPORTED", "표 삭제 미지원 — 표와 같은 문단에 글이 있음", u.raw)
       } else {
         const para = env.paraMap.get(u.blockIdx)?.para
-        if (!para || para.kind !== "body" || para.start !== top.start) return skip("본문 밖(표 칸·글상자) 문단 삭제는 미지원 — 원본 유지", u.raw)
+        if (!para || para.kind !== "body" || para.start !== top.start) return skip("BLOCK_REMOVE_UNSUPPORTED", "본문 밖(표 칸·글상자) 문단 삭제는 미지원 — 원본 유지", u.raw)
       }
       if (!isRemovableParagraph(rest) || touched(top.sectionIndex, top.start, top.end)) {
         // 구역 정의·개체·쪽 나눔을 품은 문단은 지우면 조판이 무너진다 — 글만 비운다
         const para = block?.type !== "table" ? env.paraMap.get(u.blockIdx)?.para : undefined
         const splices = para && !touched(top.sectionIndex, top.start, top.end) ? buildParagraphSplices(para, "", xml) : null
-        if (!splices) return skip("개체·구역 정의가 든 문단이라 삭제 미지원 — 원본 유지", u.raw)
+        if (!splices) return skip("BLOCK_REMOVE_UNSUPPORTED", "개체·구역 정의가 든 문단이라 삭제 미지원 — 원본 유지", u.raw)
         env.sectionSplices[top.sectionIndex].push(...splices)
-        env.skipped.push({ reason: "개체·구역 정의·쪽 나눔이 든 문단 — 문단은 두고 글만 비움", before: summarize(u.raw), partial: true })
+        env.skipped.push({ reasonCode: "OBJECT_PARA_TEXT_ONLY", reason: "개체·구역 정의·쪽 나눔이 든 문단 — 문단은 두고 글만 비움", before: summarize(u.raw), partial: true })
         return 1
       }
       env.sectionSplices[top.sectionIndex].push({ start: top.start, end: top.end, replacement: "" })
@@ -556,8 +557,8 @@ export function createStructureEditor(env: StructureEnv) {
     },
 
     insert(edited: MdUnit, lastOi: number | null): number {
-      if (edited.kind === "image" || edited.kind === "separator") return skip("이미지/구분선 추가는 미지원", undefined, edited.raw)
-      if (edited.kind === "html-table") return skip("병합표(HTML) 추가는 미지원 — GFM 표(| 헤더 | … |)로 쓰거나 원본 표를 고쳐 쓰세요", undefined, edited.raw)
+      if (edited.kind === "image" || edited.kind === "separator") return skip("BLOCK_ADD_UNSUPPORTED", "이미지/구분선 추가는 미지원", undefined, edited.raw)
+      if (edited.kind === "html-table") return skip("BLOCK_ADD_UNSUPPORTED", "병합표(HTML) 추가는 미지원 — GFM 표(| 헤더 | … |)로 쓰거나 원본 표를 고쳐 쓰세요", undefined, edited.raw)
       // 자리: 바로 앞 원본 유닛(위치를 아는 것)이 든 최상위 문단 뒤. 앞이 없으면 첫 원본 문단 앞(구역 정의 문단이면 불가)
       let at: { sectionIndex: number; pos: number; near: number } | undefined
       let past: ReturnType<typeof lastUnitOf>, early = false
@@ -584,37 +585,37 @@ export function createStructureEditor(env: StructureEnv) {
         for (let k = 0; k < env.origUnits.length && !at; k++) {
           const top = topOf(k)
           if (!top) continue
-          if (OBJECT_RE.test(env.scans[top.sectionIndex].xml.slice(top.start, top.end))) return skip("문서 맨 앞(구역 정의 문단 앞) 추가는 미지원 — 첫 블록 뒤에 쓰세요", undefined, edited.raw)
+          if (OBJECT_RE.test(env.scans[top.sectionIndex].xml.slice(top.start, top.end))) return skip("BLOCK_ADD_UNSUPPORTED", "문서 맨 앞(구역 정의 문단 앞) 추가는 미지원 — 첫 블록 뒤에 쓰세요", undefined, edited.raw)
           at = { sectionIndex: top.sectionIndex, pos: top.start, near: k - 0.5 }
         }
       }
-      if (!at) return skip("추가할 자리를 찾지 못함", undefined, edited.raw)
+      if (!at) return skip("BLOCK_ADD_UNSUPPORTED", "추가할 자리를 찾지 못함", undefined, edited.raw)
       const xml = env.scans[at.sectionIndex].xml
       let fragment: string | null
       if (edited.kind === "gfm-table") {
         const near = chooseDonor("", at.near)
         const prId = near ? Number(/paraPrIDRef="(\d+)"/.exec(xml.slice(near.para.start, near.para.start + 400))?.[1] ?? 0) : 0
         const built = env.tableXml(edited, prId)
-        if (typeof built !== "string") return skip(built.reason, undefined, edited.raw)
+        if (typeof built !== "string") return skip(built.reasonCode, built.reason, undefined, edited.raw)
         fragment = built
       } else {
         const ed = editedInline(edited.raw)
         if (!ed.plain.trim()) return 0
         const donor = chooseDonor(markerClass(ed.plain, ed.level), at.near)
-        if (!donor) return skip("서식을 빌릴 본문 문단이 없어 추가 미지원", undefined, edited.raw)
+        if (!donor) return skip("BLOCK_ADD_UNSUPPORTED", "서식을 빌릴 본문 문단이 없어 추가 미지원", undefined, edited.raw)
         const style = styleOf(ed.flags)
         fragment = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
-        if (fragment === null) return skip("견본 문단 복제 실패 — 추가 미지원", undefined, edited.raw)
+        if (fragment === null) return skip("BLOCK_ADD_UNSUPPORTED", "견본 문단 복제 실패 — 추가 미지원", undefined, edited.raw)
         fragment = putBreaks(fragment, donor.para)
-        if (ed.level && !donor.cls.startsWith("h")) env.skipped.push({ reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
+        if (ed.level && !donor.cls.startsWith("h")) env.skipped.push({ reasonCode: "NEW_HEADING_PLAIN", reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
         noteMissed(style, edited.raw)
       }
       env.sectionSplices[at.sectionIndex].push({ start: at.pos, end: at.pos, replacement: fragment })
       mark(at.sectionIndex, at.pos)
-      if (early) env.skipped.push({ reason: NEW_PARA_EARLY, after: summarize(edited.raw), partial: true })
+      if (early) env.skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: NEW_PARA_EARLY, after: summarize(edited.raw), partial: true })
       if (past && past.oi > lastOi!) {
         const split = past.what === "글상자" && env.origUnits[past.oi].blockIdx === env.origUnits[lastOi!].blockIdx
-        env.skipped.push({ reason: split ? NEW_PARA_IN_LINES : newParaAfterObject(past.what), after: summarize(edited.raw), partial: true })
+        env.skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: split ? NEW_PARA_IN_LINES : newParaAfterObject(past.what), after: summarize(edited.raw), partial: true })
       }
       return 1
     },

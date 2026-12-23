@@ -17,7 +17,7 @@
 import JSZip from "jszip"
 import { parseHwpxDocument } from "../hwpx/parser.js"
 import { detectFormat } from "../detect.js"
-import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
+import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, PatchSkipCode, DiffResult } from "../types.js"
 import {
   scanSectionXml, shownText, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
   type SectionScan, type ScanTable, type SpliceEdit, type ScanParagraph,
@@ -46,12 +46,16 @@ export type BlockCapability = "text" | "cell-text" | "locked"
 
 export interface CellCapability {
   editable: boolean
+  /** 편집 불가 사유의 안정된 코드 (PATCH_SKIP_CODES, 패치 건너뜀과 같은 목록) */
+  reasonCode?: PatchSkipCode
   /** 편집 불가 사유 (한국어) */
   reason?: string
 }
 
 export interface BlockCapabilityInfo {
   capability: BlockCapability
+  /** locked 사유의 안정된 코드 (PATCH_SKIP_CODES, 패치 건너뜀과 같은 목록) */
+  reasonCode?: PatchSkipCode
   /** locked 사유 (한국어) */
   reason?: string
   /** 표 블록: IRTable 격자 좌표(row×col)별 셀 편집 가능 여부 */
@@ -263,29 +267,29 @@ export class HwpxSession {
   capability(blockIndex: number): BlockCapabilityInfo {
     const st = this.state
     const block = st.blocks[blockIndex]
-    if (!block) return { capability: "locked", reason: "블록 인덱스 범위 밖" }
+    if (!block) return { capability: "locked", reasonCode: "BLOCK_OUT_OF_RANGE", reason: "블록 인덱스 범위 밖" }
 
     if (block.type === "paragraph" || block.type === "heading") {
       if (st.fragmentBlocks.has(blockIndex)) {
-        return { capability: "locked", reason: "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)" }
+        return { capability: "locked", reasonCode: "PARA_SPLIT", reason: "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)" }
       }
       if (block.text && block.text.includes("\n")) {
-        return { capability: "locked", reason: "문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)" }
+        return { capability: "locked", reasonCode: "FORCED_LINE_BREAK", reason: "문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)" }
       }
       if (!st.paraMap.get(blockIndex)?.para) {
-        return { capability: "locked", reason: "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)" }
+        return { capability: "locked", reasonCode: "SOURCE_MAP_MISS", reason: "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)" }
       }
       return { capability: "text" }
     }
 
     if (block.type === "table" && block.table) {
       if (st.tableOrdinals.size !== st.scanTables.length) {
-        return { capability: "locked", reason: "표 개수 불일치 — 소스맵 신뢰 불가" }
+        return { capability: "locked", reasonCode: "TABLE_MAP_MISS", reason: "표 개수 불일치 — 소스맵 신뢰 불가" }
       }
       const ordinal = st.tableOrdinals.get(blockIndex)
       const scanTable = ordinal !== undefined ? st.scanTables[ordinal] : undefined
       if (!scanTable) {
-        return { capability: "locked", reason: "표 소스맵 매핑 실패" }
+        return { capability: "locked", reasonCode: "TABLE_MAP_MISS", reason: "표 소스맵 매핑 실패" }
       }
       const table = block.table
       const cells: CellCapability[][] = []
@@ -299,11 +303,11 @@ export class HwpxSession {
         }
         cells.push(row)
       }
-      if (!anyEditable) return { capability: "locked", reason: "편집 가능한 셀 없음", cells }
+      if (!anyEditable) return { capability: "locked", reasonCode: "NO_EDITABLE_CELL", reason: "편집 가능한 셀 없음", cells }
       return { capability: "cell-text", cells }
     }
 
-    return { capability: "locked", reason: `${block.type} 블록 편집은 미지원 (v1)` }
+    return { capability: "locked", reasonCode: "UNSUPPORTED_BLOCK", reason: `${block.type} 블록 편집은 미지원 (v1)` }
   }
 
   /** 전 블록의 편집 가능성 */
@@ -348,46 +352,46 @@ export class HwpxSession {
       // 글은 문자열만. 숫자 newText·칸 text 가 split TypeError 로 호출 전체를 던졌다
       if (!edit || typeof edit !== "object" || (edit.newText !== undefined && typeof edit.newText !== "string") ||
           (edit.cells !== undefined && (!Array.isArray(edit.cells) || edit.cells.some(c => !c || typeof c.text !== "string")))) {
-        skipped.push({ reason: "편집 형식 오류: newText·cells[].text 는 문자열, cells 는 배열" })
+        skipped.push({ reasonCode: "EDIT_FORMAT", reason: "편집 형식 오류: newText·cells[].text 는 문자열, cells 는 배열" })
         continue
       }
       const i = edit.blockIndex
       const block = st.blocks[i]
       if (!block) {
-        skipped.push({ reason: `블록 인덱스 범위 밖: ${i}` })
+        skipped.push({ reasonCode: "BLOCK_OUT_OF_RANGE", reason: `블록 인덱스 범위 밖: ${i}` })
         continue
       }
 
       // ── 표 셀 편집 ──
       if (block.type === "table" && block.table) {
         if (!edit.cells?.length) {
-          skipped.push({ reason: "표 블록에는 cells 편집만 지원", before: summarize(block.table.caption ?? "(표)") })
+          skipped.push({ reasonCode: "EDIT_FORMAT", reason: "표 블록에는 cells 편집만 지원", before: summarize(block.table.caption ?? "(표)") })
           continue
         }
         if (st.tableOrdinals.size !== st.scanTables.length) {
-          skipped.push({ reason: "표 개수 불일치 — 소스맵 신뢰 불가" })
+          skipped.push({ reasonCode: "TABLE_MAP_MISS", reason: "표 개수 불일치 — 소스맵 신뢰 불가" })
           continue
         }
         const ordinal = st.tableOrdinals.get(i)
         const scanTable = ordinal !== undefined ? st.scanTables[ordinal] : undefined
         if (!scanTable) {
-          skipped.push({ reason: "표 소스맵 매핑 실패" })
+          skipped.push({ reasonCode: "TABLE_MAP_MISS", reason: "표 소스맵 매핑 실패" })
           continue
         }
         for (const cellEdit of edit.cells) {
           const key = `${i}:${cellEdit.row},${cellEdit.col}`
           if (seenCells.has(key)) {
-            skipped.push({ reason: "같은 셀에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(cellEdit.text) })
+            skipped.push({ reasonCode: "DUPLICATE_EDIT", reason: "같은 셀에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(cellEdit.text) })
             continue
           }
           const irCell = block.table.cells[cellEdit.row]?.[cellEdit.col]
           if (!irCell) {
-            skipped.push({ reason: `셀 좌표 범위 밖: ${cellEdit.row},${cellEdit.col}`, after: summarize(cellEdit.text) })
+            skipped.push({ reasonCode: "CELL_OUT_OF_RANGE", reason: `셀 좌표 범위 밖: ${cellEdit.row},${cellEdit.col}`, after: summarize(cellEdit.text) })
             continue
           }
           // 이미지 토큰은 본문 텍스트가 아님 — 변경 불가, 기록 전 제거
           if (extractCellTokens(irCell.text) !== extractCellTokens(cellEdit.text)) {
-            skipped.push({ reason: "셀 내 이미지 변경은 미지원", before: summarize(irCell.text), after: summarize(cellEdit.text) })
+            skipped.push({ reasonCode: "CELL_IMAGE", reason: "셀 내 이미지 변경은 미지원", before: summarize(irCell.text), after: summarize(cellEdit.text) })
             continue
           }
           const newLines = irCellLines(cellEdit.text)
@@ -400,7 +404,7 @@ export class HwpxSession {
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
           if (scanCell && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {
-            skipped.push({ reason: CELL_COMPLEX_SKIP, before: summarize(irCell.text), after: summarize(cellEdit.text) })
+            skipped.push({ reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP, before: summarize(irCell.text), after: summarize(cellEdit.text) })
             continue
           }
           const n = applyCellEdit(
@@ -417,7 +421,7 @@ export class HwpxSession {
       // ── 문단/헤딩 텍스트 편집 ──
       if ((block.type === "paragraph" || block.type === "heading") && edit.newText !== undefined) {
         if (seenParas.has(i)) {
-          skipped.push({ reason: "같은 블록에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(edit.newText) })
+          skipped.push({ reasonCode: "DUPLICATE_EDIT", reason: "같은 블록에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(edit.newText) })
           continue
         }
         const n = this.patchParagraphPlain(i, block, edit.newText, sectionSplices, skipped, k, checks)
@@ -428,7 +432,7 @@ export class HwpxSession {
       }
 
       skipped.push({
-        reason: `지원하지 않는 블록 유형(${block.type}) 또는 편집 형식`,
+        reasonCode: "UNSUPPORTED_BLOCK", reason: `지원하지 않는 블록 유형(${block.type}) 또는 편집 형식`,
         before: summarize(block.text ?? ""),
       })
     }
@@ -480,7 +484,7 @@ export class HwpxSession {
     if (bad.length) {
       const drop = new Set(bad.map(c => c.edit))
       const res = await this.patchBlocksInner(edits.filter((_, k) => !drop.has(k)), options)
-      res.skipped.push(...bad.map(c => ({ reason: PARA_VERIFY_SKIP, before: summarize(c.before), after: summarize(c.after) })))
+      res.skipped.push(...bad.map((c): PatchSkip => ({ reasonCode: "VERIFY_MISMATCH", reason: PARA_VERIFY_SKIP, before: summarize(c.before), after: summarize(c.after) })))
       return res
     }
     this.state = newState
@@ -499,26 +503,26 @@ export class HwpxSession {
     blockIndex: number, block: IRBlock, newTextRaw: string,
     sectionSplices: SpliceEdit[][], skipped: PatchSkip[], editNo: number, checks: ParaCheck[],
   ): number {
-    const skip = (reason: string) => {
-      skipped.push({ reason, before: summarize(block.text ?? ""), after: summarize(newTextRaw) })
+    const skip = (reasonCode: PatchSkipCode, reason: string) => {
+      skipped.push({ reasonCode, reason, before: summarize(block.text ?? ""), after: summarize(newTextRaw) })
       return 0
     }
     const st = this.state
 
     // 무변경은 조용히 통과. IR 이스케이프·첨자 표지를 걷은 평문으로 본다: 블록 글과 같은 평문($5)을 넘겨도 다시 쓰지 않는다
     if (newTextRaw === (block.text ?? "") || irInline(newTextRaw).plain === irInline(block.text ?? "").plain) {
-      return scriptsChanged(block.text ?? "", newTextRaw) ? skip(STYLE_ONLY_SKIP) : 0
+      return scriptsChanged(block.text ?? "", newTextRaw) ? skip("STYLE_ONLY", STYLE_ONLY_SKIP) : 0
     }
 
     if (st.fragmentBlocks.has(blockIndex)) {
-      return skip("문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
+      return skip("PARA_SPLIT", "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
     }
     if (block.text && block.text.includes("\n")) {
-      return skip("문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)")
+      return skip("FORCED_LINE_BREAK", "문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)")
     }
     const mapping = st.paraMap.get(blockIndex)
     if (!mapping?.para) {
-      return skip("문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
+      return skip("SOURCE_MAP_MISS", "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
     }
 
     // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙). 원래 글·편집 글 모두 IR 이스케이프(\$·\<)를 원래 글자로, 첨자
@@ -527,7 +531,7 @@ export class HwpxSession {
     // 수식 개체는 그대로 두고 앞뒤 글만 고친다 (patcher 와 같다)
     const joined = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.drawn
     const nm = maskMath(joined), om = maskMath(block.text ?? "")
-    if (eq && !sameMaths(om.maths, nm.maths)) return skip(MATH_EDIT_SKIP)
+    if (eq && !sameMaths(om.maths, nm.maths)) return skip("MATH_EDIT", MATH_EDIT_SKIP)
     // 한컴 사용자 영역 기호는 patchHwpx 가 받는 마크다운처럼 표시 글자로 맞댄다. 종전엔 그 기호가 든 문단의 편집을 모두 건너뛰었다
     const newInline = irInline(mapPuaText(eq ? nm.text : joined))
     const origInline = irInline(mapPuaText(eq ? om.text : block.text ?? ""))
@@ -540,7 +544,7 @@ export class HwpxSession {
       const r = removeNoteMarks(newPlain, mapping.noteMarks)
       newPlain = r.text
       origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
-      if (r.missing.length) skipped.push({ reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+      if (r.missing.length) skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
     }
 
     // 자동번호·글머리표 접두 — XML에 없는 텍스트이므로 떼고 기록 (patcher와 동일 규칙)
@@ -548,21 +552,21 @@ export class HwpxSession {
       const head = stripHeadMarker(block.text!, newPlain)
       newPlain = head.text
       origPlain = stripShownHeadMarker(block.text!, origPlain)
-      if (head.note) skipped.push({ reason: head.note, after: summarize(newPlain), partial: true })
+      if (head.note) skipped.push({ reasonCode: "HEAD_MARKER", reason: head.note, after: summarize(newPlain), partial: true })
     }
 
     // 빈 문자열 비우기 — 재파싱 시 블록이 사라져 핸들이 영구 소실되고,
     // patchHwpx는 같은 의도(유닛 삭제)를 "블록 삭제 미지원"으로 skip하므로
     // 동등성을 위해 세션도 동일하게 거부한다
     if (newPlain === "") {
-      return skip("블록 비우기/삭제는 미지원 (v1) — 원본 유지")
+      return skip("BLOCK_REMOVE_UNSUPPORTED", "블록 비우기/삭제는 미지원 (v1) — 원본 유지")
     }
     // 머리 기호·각주 부호만 바꾼 편집: 그 몫은 위에서 알렸고 쓸 글은 그대로다
     if (newPlain === origPlain) return 0
 
     // 기록 후 재파싱 sanitize에서 변형되는 텍스트는 무손실 약속이 깨짐
     if (sanitizeText(newPlain) !== newPlain) {
-      return skip("공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+      return skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
     }
 
     // 바뀐 자리만 고친다(patchHwpx 와 같은 minimalTextSplices): 굵은 run·hp:t 안 탭 요소를 그대로 둔다. 종전엔 문단 글을 첫 run
@@ -572,7 +576,7 @@ export class HwpxSession {
     const xml = st.scans[mapping.para.sectionIndex]?.xml
     const splices = eq ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
-    if (splices === null) return skip(eq ? DRAWN_ALIGN_SKIP : "문단에 텍스트 노드를 만들 수 없음")
+    if (splices === null) return eq ? skip("INLINE_OBJECT", DRAWN_ALIGN_SKIP) : skip("TEXT_SLOT_MISSING", "문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
     checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1
@@ -582,26 +586,26 @@ export class HwpxSession {
 /** 셀 정적 편집 가능성 — table-patch applyCellEdit의 정적 게이트 사전 판정 */
 function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: number): CellCapability {
   const irCell = table.cells[r]?.[c]
-  if (!irCell) return { editable: false, reason: "셀 좌표 범위 밖" }
+  if (!irCell) return { editable: false, reasonCode: "CELL_OUT_OF_RANGE", reason: "셀 좌표 범위 밖" }
 
   const cell = scanTable.cellByAnchor.get(`${r},${c}`)
-  if (!cell) return { editable: false, reason: "병합 영역의 빈 칸이거나 좌표 불일치" }
+  if (!cell) return { editable: false, reasonCode: "MERGED_CELL", reason: "병합 영역의 빈 칸이거나 좌표 불일치" }
 
   // 스캔 문단 합산 ↔ IR 셀 텍스트 정규화 일치. applyCellEdit 는 중첩 표 밖 줄만 받아 중첩 표 칸을 봐주지만, 세션이 주고받는 칸 글은 중첩 표
   // 글까지 평탄화한 것이라 봐주지 않는다: 그 글 전체를 칸 문단에 한 번 더 썼다(서울시 결재문서의 제목·결재선 칸, 65차 리뷰)
-  if (!cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reason: CELL_COMPLEX_SKIP }
+  if (!cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP }
 
   const nonEmpty = cell.paragraphs.filter(p => normForMatch(shownText(p)) !== "")
   if (nonEmpty.length === 0) {
     // 빈 셀 — 삽입 가능한 문단이 있어야 채울 수 있음
     if (cell.paragraphs.length === 0) {
-      return { editable: false, reason: "빈 셀에 문단이 없어 텍스트 삽입 불가" }
+      return { editable: false, reasonCode: "TEXT_SLOT_MISSING", reason: "빈 셀에 문단이 없어 텍스트 삽입 불가" }
     }
     return { editable: true }
   }
   const lines = irCellLines(sanitizeText(irCell.text))
   if (lines.length !== nonEmpty.length) {
-    return { editable: false, reason: "셀 줄 경계 매핑 모호 (리터럴 <br>/문단 내 줄바꿈) — 미지원" }
+    return { editable: false, reasonCode: "FORCED_LINE_BREAK", reason: "셀 줄 경계 매핑 모호 (리터럴 <br>/문단 내 줄바꿈) — 미지원" }
   }
   return { editable: true }
 }

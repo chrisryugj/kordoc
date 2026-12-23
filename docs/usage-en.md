@@ -383,6 +383,68 @@ To keep the original line positions in HWP 5.x, pass `--keep-lineseg` — the ne
 
 Edits that could not be applied are listed in `skipped` with a reason, and the CLI exits with code 2 when there is any.
 
+#### Skip reason codes
+
+Every entry in `skipped` carries a `reasonCode`. The `reason` sentence is for people and may be reworded between releases; the code stays the same, so programs should branch on the code.
+The list is exported as `PATCH_SKIP_CODES` (type `PatchSkipCode`). The same codes appear in `skipped` of CLI `patch --json`, in square brackets at the end of each line of the MCP `patch_document` result, and as `reasonCode` on the lock reasons from the session's `capability()`.
+Entries with `partial: true` (marked "partial" below) were applied, but not exactly as edited.
+
+| Code | Meaning |
+|---|---|
+| `BLOCK_OUT_OF_RANGE` | block index is outside the document |
+| `CELL_OUT_OF_RANGE` | cell coordinates are outside the table |
+| `DUPLICATE_EDIT` | the same block, cell or paragraph was edited twice; only the first edit is applied |
+| `EDIT_FORMAT` | malformed edit (text is not a string, a table block without cell edits, an edited HTML table that cannot be read) |
+| `SOURCE_MAP_MISS` | the paragraph, block or section could not be located in the original (header, text box or caption area, text mismatch) |
+| `TABLE_MAP_MISS` | the table could not be matched to an original table (table count, coordinates or cell boundaries differ) |
+| `CELL_MAP_MISS` | the cell text could not be matched to the original cell |
+| `MERGED_CELL` | a cell covered by a merge, or no original cell at those coordinates |
+| `COARSE_ALIGN` | a block whose pairing is doubtful in a large, heavily edited document |
+| `VERIFY_MISMATCH` | the re-read text differed from the edit, so the edit was rolled back |
+| `UNSUPPORTED_BLOCK` | a kind of block that cannot be edited (image, separator, ...) or an edit that does not fit the block |
+| `CAPTION_EDIT` | table caption |
+| `BLOCK_KIND_CHANGE` | changing the kind of a block (paragraph to table and the like) |
+| `STYLE_ONLY` | the text is unchanged and only formatting or heading level was edited |
+| `STYLE_NOT_APPLIED` | the text went in, but its emphasis or sub/superscript could not be turned into a character shape (partial) |
+| `MATH_EDIT` | editing, adding or removing an equation |
+| `INLINE_OBJECT` | an edit that overlaps an equation, overlapped characters, a form object or a click-here field |
+| `CONTROL_CHAR` | new text or a paragraph containing control characters (tab, field, ...) |
+| `RANGE_TAG` | replacing a whole paragraph that carries range tags (highlight, character style) |
+| `WHITESPACE_UNSTABLE` | text whose whitespace changes when read back |
+| `FORCED_LINE_BREAK` | line boundaries of a paragraph or cell with forced line breaks cannot be kept |
+| `PARA_SPLIT` | partial edit of a fragment of one paragraph that was split into several blocks |
+| `HEAD_MARKER` | the paragraph head marker (bullet, auto number) belongs to the paragraph shape; only the text is applied (partial) |
+| `HWP_RECORD_UNSAFE` | HWP 5.x records are not laid out as expected, so the paragraph cannot be edited safely |
+| `TEXT_SLOT_MISSING` | no paragraph or text node to put the text in (an empty cell without a paragraph and the like) |
+| `FOOTNOTE_MARK` | removing a footnote text or reference mark; the footnote stays and only the body is applied |
+| `FOOTNOTE_TEXT` | the footnote text edit could not be applied; only the body is applied |
+| `CELL_COMPLEX` | the cell holds a nested table, text box or formatted runs, so its text positions cannot be trusted |
+| `CELL_IMAGE` | changing a picture inside a cell |
+| `CELL_OBJECT_MOVE` | moving a picture or table inside a cell; it stays where it was |
+| `NESTED_TABLE` | adding or removing a nested table, or nesting too deep |
+| `CELL_LINE_CHANGE` | an edit that changes the number of lines (paragraphs) in a cell could not be applied |
+| `CELL_LINE_MERGED` | a line added to a cell was merged into its last paragraph instead of a new paragraph (partial) |
+| `CELL_LINE_LEFT_EMPTY` | the paragraph of a line removed from a cell remains as an empty paragraph (partial) |
+| `NO_EDITABLE_CELL` | a table with no editable cell (only from the capability check) |
+| `TABLE_STRUCTURE` | changing the column count, cell count or merges |
+| `TABLE_ROW_CHANGE` | adding or removing rows could not be applied |
+| `TABLE_ROW_KEPT` | a row removed from a one-column table remains as an empty row (partial) |
+| `EMPTY_TABLE` | a new table with no content |
+| `TABLE_BORDER_MISSING` | the border definition for a new table could not be created |
+| `STRUCTURE_OFF_ADD` | adding a block was skipped because of `structure: false` |
+| `STRUCTURE_OFF_REMOVE` | removing a block was skipped because of `structure: false` |
+| `BLOCK_ADD_UNSUPPORTED` | this block cannot be added (its kind, its position, no paragraph to clone) |
+| `BLOCK_REMOVE_UNSUPPORTED` | this block cannot be removed (its kind, its position, a paragraph holding objects) |
+| `OBJECT_PARA_TEXT_ONLY` | a paragraph holding an object or section definition is kept and only its text is cleared (partial) |
+| `NEW_PARA_PLACEMENT` | the new paragraph went to a different position than in the edited Markdown (partial) |
+| `NEW_HEADING_PLAIN` | no heading paragraph to clone, so the new heading went in with body formatting (partial) |
+| `IMAGE_SWAP_NOT_FOUND` | the original picture to replace could not be located |
+| `IMAGE_SWAP_SHARED` | the same picture is used in several places, so one place cannot be replaced |
+| `IMAGE_SWAP_NO_FILE` | the new picture file could not be read |
+| `IMAGE_SWAP_FORMAT` | a picture format that cannot be swapped in |
+| `IMAGE_SWAP_FAILED` | an error while replacing the picture |
+| `LINK_AS_TEXT` | a link could not be made into a hyperlink and was written as literal text (partial) |
+
 ## 💻 CLI
 
 [Parallel batch benchmarks and limits](parallel-batch.md)

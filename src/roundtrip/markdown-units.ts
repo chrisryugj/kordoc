@@ -8,7 +8,7 @@
  * 대상이 된다 (builder와의 드리프트 자기 검증).
  */
 
-import type { IRTable } from "../types.js"
+import type { IRTable, PatchSkip } from "../types.js"
 import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
 import { CELL_BR, GFM_UNESCAPE } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
@@ -915,7 +915,7 @@ export function noteMarksOf(footnoteText?: string): string[] {
  * 둘 다 떼고 본문만 맞댄다. 각주 글을 고치거나 지운 편집은 알리고 본문만 적용한다 (문단 경로와 같다)
  */
 export function splitCellNote(
-  before: string, after: string, skipped: Array<{ reason: string; before?: string; after?: string }>,
+  before: string, after: string, skipped: PatchSkip[],
   /** 각주 글을 고친 편집을 맡을 곳 — 처리했으면(적용했거나 제 이유로 알렸으면) true. 없거나 false 면 미지원으로 알린다 */
   editNote?: (origNote: string, newNote: string) => boolean,
 ): { before: string; after: string; noted: boolean } {
@@ -927,10 +927,10 @@ export function splitCellNote(
   let body = after
   if (am) {
     body = after.slice(0, am.index).trimEnd()
-    if (normForMatch(am[1]) !== normForMatch(bm[1]) && !editNote?.(bm[1], am[1])) skipped.push({ reason: NOTE_TEXT_UNSUPPORTED, before: bm[1], after: am[1] })
-  } else skipped.push({ reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: `(주: ${bm[1]})` })
+    if (normForMatch(am[1]) !== normForMatch(bm[1]) && !editNote?.(bm[1], am[1])) skipped.push({ reasonCode: "FOOTNOTE_TEXT", reason: NOTE_TEXT_UNSUPPORTED, before: bm[1], after: am[1] })
+  } else skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: `(주: ${bm[1]})` })
   const r = removeNoteMarks(body, marks)
-  if (r.missing.length) skipped.push({ reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+  if (r.missing.length) skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
   return { before: removeNoteMarks(before.slice(0, bm.index).trimEnd(), marks).text, after: r.text, noted: true }
 }
 

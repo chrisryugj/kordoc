@@ -74,5 +74,5 @@ export function linkFieldSplices(xml: string, splices: SpliceEdit[], links: Map<
 export function noteTextLinks(skipped: PatchSkip[], links: Map<string, number>, orig: string, patched: string): void {
   if (!links.size) return
   const shown = newLinks(orig, patched)
-  for (const k of links.keys()) if (shown.has(k)) skipped.push({ reason: LINK_AS_TEXT, after: k.slice(0, 80), partial: true })
+  for (const k of links.keys()) if (shown.has(k)) skipped.push({ reasonCode: "LINK_AS_TEXT", reason: LINK_AS_TEXT, after: k.slice(0, 80), partial: true })
 }

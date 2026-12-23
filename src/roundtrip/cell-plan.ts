@@ -148,7 +148,7 @@ export function planCellEdit(paras: CellPara[], before: string, after: string): 
 
 /** 개체와 글 줄의 차례가 마크다운과 다르게 남는 칸 편집을 알린다: 글을 고쳤으면(applied) 부분 적용, 아니면 건너뜀 */
 export function skipObjectMove(skipped: PatchSkip[], applied: number, before: string, after: string): void {
-  skipped.push({ reason: OBJECT_MOVE_SKIP, before: summarize(before), after: summarize(after), ...(applied > 0 && { partial: true }) })
+  skipped.push({ reasonCode: "CELL_OBJECT_MOVE", reason: OBJECT_MOVE_SKIP, before: summarize(before), after: summarize(after), ...(applied > 0 && { partial: true }) })
 }
 
 /**

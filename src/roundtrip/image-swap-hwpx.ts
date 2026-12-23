@@ -5,7 +5,7 @@
  */
 
 import type JSZip from "jszip"
-import type { ExtractedImage, PatchSkip } from "../types.js"
+import type { ExtractedImage, PatchSkip, PatchSkipCode } from "../types.js"
 import type { MdUnit } from "./markdown-units.js"
 import type { SpliceEdit } from "./source-map.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -43,13 +43,13 @@ export async function applyHwpxImageSwaps(args: {
   for (const f of zip.file(/\.xml$/i)) if (!/section\d+\.xml$/i.test(f.name) && !/^META-INF\//i.test(f.name)) others.push(await readZipEntry(f, "text"))
 
   for (const swap of swaps) {
-    const skip = (reason: string) => { skipped.push({ reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
+    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
     // 교체 단계에서 난 예외(새 그림 값 읽기 등)는 이 그림만 건너뛴다. 패치 전체가 예외로 끝나지 않게
     try {
       const img = images.find(i => i.filename === swap.origName)
       const item = img?.source && hpf ? [...hpf.matchAll(/<opf:item\b[^>]*>/g)].find(m => { const h = ATTR(m[0], "href"); return h !== undefined && (h === img.source || img.source!.endsWith(`/${h}`)) }) : undefined
       const id = item && ATTR(item[0], "id")
-      if (!img?.source || !item || !id) { skip(SWAP_SKIP.notFound); continue }
+      if (!img?.source || !item || !id) { skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
       // id 는 글자 그대로 찾는다. 종전엔 정규식에 그대로 넣어 "img(1" 이면 SyntaxError, "a.b*" 면 못 찾았다
       const ref = `binaryItemIDRef="${id}"`
       const hits = sections.flatMap((s, si) => {
@@ -58,17 +58,17 @@ export async function applyHwpxImageSwaps(args: {
         return at
       })
       const elsewhere = others.reduce((n, x) => n + x.split(ref).length - 1, 0)
-      if (imageUseCount(origMarkdown, swap.origName) !== 1 || hits.length + elsewhere !== 1) { skip(hits.length + elsewhere > 1 ? SWAP_SKIP.shared : SWAP_SKIP.notFound); continue }
+      if (imageUseCount(origMarkdown, swap.origName) !== 1 || hits.length + elsewhere !== 1) { if (hits.length + elsewhere > 1) skip("IMAGE_SWAP_SHARED", SWAP_SKIP.shared); else skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
       const data = await readSwapImage(args.source, swap.url)
-      if (!data) { skip(SWAP_SKIP.noFile); continue }
+      if (!data) { skip("IMAGE_SWAP_NO_FILE", SWAP_SKIP.noFile); continue }
       const info = swapImageInfo(data)
-      if (!info) { skip(SWAP_SKIP.badFormat); continue }
+      if (!info) { skip("IMAGE_SWAP_FORMAT", SWAP_SKIP.badFormat); continue }
       const hit = hits[0]
-      if (!hit) { skip(SWAP_SKIP.notFound); continue }
+      if (!hit) { skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
       // 그 그림 개체 안의 원본 크기·자르기
       const xml = sections[hit.si].xml
       const picStart = xml.lastIndexOf("<hp:pic", hit.at), picEnd = xml.indexOf("</hp:pic>", hit.at)
-      if (picStart < 0 || picEnd < 0) { skip(SWAP_SKIP.notFound); continue }
+      if (picStart < 0 || picEnd < 0) { skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
       const splices: SpliceEdit[] = []
       for (const [re, text] of [
         [/<hp:imgClip\b[^>]*\/>/, `<hp:imgClip left="0" right="${info.wHU}" top="0" bottom="${info.hHU}"/>`],
@@ -81,7 +81,7 @@ export async function applyHwpxImageSwaps(args: {
       const ext = path.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase() ?? ""
       if (!sameExt(ext, info.ext)) {
         const next = ext ? path.replace(/\.[A-Za-z0-9]+$/, `.${info.ext}`) : `${path}.${info.ext}`
-        if (zip.file(next) || [...out.renames.values()].includes(next)) { skip(SWAP_SKIP.notFound); continue }
+        if (zip.file(next) || [...out.renames.values()].includes(next)) { skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
         const href = ATTR(item[0], "href")!
         const tag = item[0].replace(/\bhref="[^"]*"/, `href="${href.slice(0, href.length - (ext ? ext.length + 1 : 0))}.${info.ext}"`)
           .replace(/\bmedia-type="[^"]*"/, `media-type="${info.mime}"`)
@@ -93,7 +93,7 @@ export async function applyHwpxImageSwaps(args: {
       settleSwapName(edited, swap, sameExt(ext, info.ext) ? ext : info.ext)
       out.applied++
     } catch (err) {
-      skip(`${SWAP_SKIP.failed}: ${err instanceof Error ? err.message : String(err)}`)
+      skip("IMAGE_SWAP_FAILED", `${SWAP_SKIP.failed}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
   if (hpfName && out.renames.size) out.files.set(hpfName, new TextEncoder().encode(hpf))

@@ -7,7 +7,7 @@
  */
 
 import { deflateRawSync } from "zlib"
-import type { ExtractedImage, PatchSkip } from "../types.js"
+import type { ExtractedImage, PatchSkip, PatchSkipCode } from "../types.js"
 import type { MdUnit } from "./markdown-units.js"
 import { TAG_BIN_DATA, TAG_SHAPE_COMPONENT_PICTURE } from "../hwp5/record.js"
 import { imageUseCount, readSwapImage, settleSwapName, swapImageInfo, SWAP_SKIP, type ImageSwap, type PatchImageSource } from "./image-swap.js"
@@ -41,23 +41,23 @@ export async function applyHwp5ImageSwaps(args: {
   const out: Hwp5SwapResult = { streams: [], docInfoDirty: false, applied: 0 }
   const bins = args.docInfoRead.filter(r => r.tagId === TAG_BIN_DATA)
   for (const swap of swaps) {
-    const skip = (reason: string) => { skipped.push({ reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
+    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
     const name = images.find(i => i.filename === swap.origName)?.source
     const storageId = name ? parseInt(name.match(/^BIN([0-9A-Fa-f]{4,8})/)?.[1] ?? "", 16) : NaN
     const binIdx = bins.findIndex(r => r.data.length >= 6 && (r.data.readUInt16LE(0) & 0xf) !== 0 && r.data.readUInt16LE(2) === storageId)
     const raw = name ? args.readBin(`/BinData/${name}`) : undefined
-    if (!name || binIdx < 0 || !raw) { skip(SWAP_SKIP.notFound); continue }
+    if (!name || binIdx < 0 || !raw) { skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
     const binDataId = binIdx + 1
     const pics = sections.flatMap(s => s.records.flatMap((r, i) => (r.tagId === TAG_SHAPE_COMPONENT_PICTURE && r.data.length >= 73 && r.data.readUInt16LE(71) === binDataId ? [{ s, i, r }] : [])))
-    if (imageUseCount(args.origMarkdown, swap.origName) !== 1 || pics.length !== 1) { skip(pics.length > 1 ? SWAP_SKIP.shared : SWAP_SKIP.notFound); continue }
+    if (imageUseCount(args.origMarkdown, swap.origName) !== 1 || pics.length !== 1) { if (pics.length > 1) skip("IMAGE_SWAP_SHARED", SWAP_SKIP.shared); else skip("IMAGE_SWAP_NOT_FOUND", SWAP_SKIP.notFound); continue }
     const data = await readSwapImage(args.source, swap.url)
-    if (!data) { skip(SWAP_SKIP.noFile); continue }
+    if (!data) { skip("IMAGE_SWAP_NO_FILE", SWAP_SKIP.noFile); continue }
     const info = swapImageInfo(data)
-    if (!info) { skip(SWAP_SKIP.badFormat); continue }
+    if (!info) { skip("IMAGE_SWAP_FORMAT", SWAP_SKIP.badFormat); continue }
     const ext = name.match(/\.([A-Za-z0-9]+)$/)?.[1] ?? ""
     const same = ext.toLowerCase().replace(/^jpeg$/, "jpg") === info.ext
     const rename = same ? undefined : name.slice(0, name.length - ext.length) + info.ext
-    if (rename && (!ext || ext.length !== info.ext.length || !args.docInfo)) { skip(`그림 교체: 이 문서는 원본과 같은 형식(${ext.toUpperCase() || "?"})의 그림만 바꿀 수 있음`); continue }
+    if (rename && (!ext || ext.length !== info.ext.length || !args.docInfo)) { skip("IMAGE_SWAP_FORMAT", `그림 교체: 이 문서는 원본과 같은 형식(${ext.toUpperCase() || "?"})의 그림만 바꿀 수 있음`); continue }
     // BIN_DATA 속성 비트 4~5: 0 = 문서 압축 설정, 1 = 압축, 2 = 압축 안 함
     const bin = bins[binIdx]
     const mode = (bin.data.readUInt16LE(0) >> 4) & 0x3

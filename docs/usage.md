@@ -395,6 +395,68 @@ HWP 5.x 에서 원본 줄 위치를 남기려면 `--keep-lineseg` 를 주세요 
 
 반영하지 못한 편집은 `skipped` 에 사유와 함께 나오고, 하나라도 있으면 CLI 종료 코드는 2입니다.
 
+#### 건너뜀 사유 코드
+
+`skipped` 의 항목마다 `reasonCode` 가 있습니다. `reason` 문장은 사람이 읽는 글이라 판이 바뀌며 다듬고, 코드는 그대로 둡니다. 프로그램에서 사유를 가를 때는 코드를 씁니다.
+목록은 `PATCH_SKIP_CODES`(타입 `PatchSkipCode`)로 내보냅니다. CLI `patch --json` 의 `skipped` 와 MCP `patch_document` 결과 줄 끝의 대괄호에도 같은 코드가 나오고, 세션 `capability()` 의 잠금 사유에도 같은 목록의 `reasonCode` 가 있습니다.
+`partial: true` 인 항목(아래 표의 「부분 적용」)은 편집을 적용했지만 편집본과 다른 데가 있다는 알림입니다.
+
+| 코드 | 뜻 |
+|---|---|
+| `BLOCK_OUT_OF_RANGE` | 블록 번호가 문서 범위 밖 |
+| `CELL_OUT_OF_RANGE` | 칸 좌표가 표 범위 밖 |
+| `DUPLICATE_EDIT` | 같은 블록·칸·문단을 두 번 고침. 먼저 것만 적용 |
+| `EDIT_FORMAT` | 편집 값의 꼴이 틀림(글이 문자열이 아님, 표 블록에 칸 편집이 아님, 편집한 HTML 표를 못 읽음) |
+| `SOURCE_MAP_MISS` | 문단·블록·구역의 원문 자리를 찾지 못함(머리말·글상자·캡션 영역, 글 불일치) |
+| `TABLE_MAP_MISS` | 표를 원문 표와 맞대지 못함(표 수·좌표·칸 경계 불일치) |
+| `CELL_MAP_MISS` | 칸을 원문 칸과 맞대지 못함(좌표·글 불일치) |
+| `MERGED_CELL` | 병합에 가려진 칸 |
+| `COARSE_ALIGN` | 편집이 많은 큰 문서라 짝이 미덥지 않은 블록 |
+| `VERIFY_MISMATCH` | 고친 뒤 다시 읽은 글이 편집과 달라 되돌림 |
+| `UNSUPPORTED_BLOCK` | 고칠 수 없는 종류의 블록(그림·구분선 등)이거나 그 블록에 맞지 않는 편집 |
+| `CAPTION_EDIT` | 표 캡션 |
+| `BLOCK_KIND_CHANGE` | 블록 종류 바꾸기(문단 ↔ 표 등) |
+| `STYLE_ONLY` | 글은 그대로 두고 서식·제목 수준만 바꾼 편집 |
+| `STYLE_NOT_APPLIED` | 글은 넣었으나 강조·첨자 서식을 글자 모양으로 만들지 못함(부분 적용) |
+| `MATH_EDIT` | 수식 고치기·넣기·지우기 |
+| `INLINE_OBJECT` | 수식·겹친 글자·양식 개체·누름틀 자리에 걸친 편집 |
+| `CONTROL_CHAR` | 제어 문자(탭·필드 등)가 든 새 글이나 문단 |
+| `RANGE_TAG` | 범위 태그(형광펜·글자 스타일) 문단을 통째로 바꾸는 편집 |
+| `WHITESPACE_UNSTABLE` | 다시 읽으면 공백이 달라지는 글 |
+| `FORCED_LINE_BREAK` | 강제 줄바꿈이 든 문단·칸의 줄 경계를 지킬 수 없음 |
+| `PARA_SPLIT` | 한 문단이 여러 블록으로 나뉜 조각의 부분 수정 |
+| `HEAD_MARKER` | 문단 머리 기호(글머리표·자동 번호)는 문단 모양이라 글만 적용(부분 적용) |
+| `HWP_RECORD_UNSAFE` | HWP 5.x 레코드 구성이 예상과 달라 안전하게 고칠 수 없음 |
+| `TEXT_SLOT_MISSING` | 글을 넣을 문단·글 자리를 만들 수 없음(문단 없는 빈 칸 등) |
+| `FOOTNOTE_MARK` | 각주 표기·참조 부호 지우기. 각주는 두고 본문만 적용 |
+| `FOOTNOTE_TEXT` | 각주 글 편집을 반영하지 못함. 본문만 적용 |
+| `CELL_COMPLEX` | 중첩 표·글상자·서식 조각이 든 칸이라 글 자리를 믿을 수 없음 |
+| `CELL_IMAGE` | 칸 안 그림 바꾸기 |
+| `CELL_OBJECT_MOVE` | 칸 안 그림·표의 자리 옮기기. 원래 자리에 둠 |
+| `NESTED_TABLE` | 중첩 표 넣기·지우기, 너무 깊은 중첩 |
+| `CELL_LINE_CHANGE` | 칸 안 줄(문단) 수를 바꾸는 편집을 반영하지 못함 |
+| `CELL_LINE_MERGED` | 칸에 더한 줄을 새 문단 대신 마지막 문단에 합쳐 넣음(부분 적용) |
+| `CELL_LINE_LEFT_EMPTY` | 칸에서 지운 줄의 문단이 빈 문단으로 남음(부분 적용) |
+| `NO_EDITABLE_CELL` | 고칠 수 있는 칸이 없는 표(편집 가능성 판정에만 나옴) |
+| `TABLE_STRUCTURE` | 열 수·칸 수·병합 바꾸기 |
+| `TABLE_ROW_CHANGE` | 행 넣기·지우기를 반영하지 못함 |
+| `TABLE_ROW_KEPT` | 1열 표에서 지운 행이 빈 행으로 남음(부분 적용) |
+| `EMPTY_TABLE` | 내용이 없는 새 표 |
+| `TABLE_BORDER_MISSING` | 새 표의 테두리 정의를 만들 수 없음 |
+| `STRUCTURE_OFF_ADD` | structure: false 라 블록 넣기를 건너뜀 |
+| `STRUCTURE_OFF_REMOVE` | structure: false 라 블록 지우기를 건너뜀 |
+| `BLOCK_ADD_UNSUPPORTED` | 이 블록은 넣을 수 없음(종류·자리·본뜰 문단) |
+| `BLOCK_REMOVE_UNSUPPORTED` | 이 블록은 지울 수 없음(종류·자리·개체가 든 문단) |
+| `OBJECT_PARA_TEXT_ONLY` | 개체·구역 정의가 든 문단은 두고 글만 비움(부분 적용) |
+| `NEW_PARA_PLACEMENT` | 새 문단이 편집본과 다른 자리에 들어감(부분 적용) |
+| `NEW_HEADING_PLAIN` | 본뜰 제목 문단이 없어 새 제목을 본문 모양으로 넣음(부분 적용) |
+| `IMAGE_SWAP_NOT_FOUND` | 바꿀 원본 그림 자리를 찾지 못함 |
+| `IMAGE_SWAP_SHARED` | 같은 그림을 여러 곳에서 써 한 곳만 바꿀 수 없음 |
+| `IMAGE_SWAP_NO_FILE` | 새 그림 파일을 읽지 못함 |
+| `IMAGE_SWAP_FORMAT` | 바꿀 수 없는 그림 형식 |
+| `IMAGE_SWAP_FAILED` | 그림을 바꾸는 중 오류 |
+| `LINK_AS_TEXT` | 링크를 하이퍼링크로 만들지 못해 글자 그대로 넣음(부분 적용) |
+
 ## 💻 CLI
 
 [병렬 변환 성능 측정과 제한 사항](parallel-batch.md)

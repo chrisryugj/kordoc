@@ -9,6 +9,7 @@ import { segsAround } from "./line-break-edit.js"
 import { restyleInserted, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { mathCodesIn } from "./hwp5-math.js"
 import { MATH_EDIT_SKIP } from "./markdown-units.js"
+import type { SkipFn } from "./skip-why.js"
 import type { ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
 /**
@@ -201,7 +202,7 @@ function synthesizeLineSegs(lineSegData: Buffer, newRaw: string, startUnits: num
  */
 export function stageParaPatch(
   scan: SectionScan5, para: ScanPara5, newPlain: string,
-  skip: (reason: string) => number,
+  skip: SkipFn,
   /** 줄 나눔 정보(LINE_SEG)를 지우지 않고 원본 기준으로 맞춘다 (PatchOptions.keepLineseg) */
   keepLineseg: boolean,
   /** 문단의 IR 평문: 주면 바뀐 자리만 고친다(원문 균등 띄어쓰기·글자 모양 run 유지). 못 맞대면 코어 통째 교체 */
@@ -209,33 +210,33 @@ export function stageParaPatch(
   /** 바뀐 자리 새 글을 마크다운 서식대로 (글자 모양 구간을 서식만 다른 짝으로) */
   style?: HwpInsertStyle,
 ): number {
-  if (!scan.safe) return skip("섹션 레코드 재직렬화 불일치 — 안전을 위해 이 섹션은 미지원")
-  if (para.textIdx === -2) return skip("복수 PARA_TEXT 레코드 문단 — 미지원 (v1)")
+  if (!scan.safe) return skip("HWP_RECORD_UNSAFE", "섹션 레코드 재직렬화 불일치 — 안전을 위해 이 섹션은 미지원")
+  if (para.textIdx === -2) return skip("HWP_RECORD_UNSAFE", "복수 PARA_TEXT 레코드 문단 — 미지원 (v1)")
   // 컨트롤 문자(개체 앵커/필드 등)는 splitParaText에서 가장자리 보존 가능 여부를 판정한다.
   // 범위 태그(형광펜·글자 스타일)는 바뀐 자리를 알 때만 옮길 수 있다. 문단을 통째 바꾸는 편집은 아래에서도 거른다
   const RANGE_SKIP = "범위 태그(형광펜·글자 스타일) 문단을 통째로 바꾸는 편집은 미지원"
-  if (para.rangeTagCount > 0 && (origPlain === undefined || para.textIdx < 0 || para.rangeIdx < 0 || scan.records[para.rangeIdx].data.length !== para.rangeTagCount * 12)) return skip(RANGE_SKIP)
+  if (para.rangeTagCount > 0 && (origPlain === undefined || para.textIdx < 0 || para.rangeIdx < 0 || scan.records[para.rangeIdx].data.length !== para.rangeTagCount * 12)) return skip("RANGE_TAG", RANGE_SKIP)
   // LINE_SEG 없는 문단(patch 가 지운 문단·한컴이 다시 짤 문단)도 고친다 — 다시 짜는 건 한컴 몫
-  if (para.charShapeIdx < 0) return skip("문단 레코드 구성 비정형 — 미지원")
-  if (scan.repl.has(para.headerIdx)) return skip("동일 문단 중복 수정 — 첫 수정만 적용")
+  if (para.charShapeIdx < 0) return skip("HWP_RECORD_UNSAFE", "문단 레코드 구성 비정형 — 미지원")
+  if (scan.repl.has(para.headerIdx)) return skip("DUPLICATE_EDIT", "동일 문단 중복 수정 — 첫 수정만 적용")
   // \n(0x000a, 강제 줄바꿈)은 허용 — 코어에 2바이트 char 컨트롤로 기록해 다중줄 값을 지원한다.
   // 그 외 제어문자(탭·필드·특수공백 등)는 재매핑이 모호하므로 거부.
   // 원문에 있던 탭 등은 그대로면 된다(그 글자를 건드린 편집은 stageInlineEdit 가 거른다)
-  if (ctrlsIn(newPlain) !== ctrlsIn(origPlain ?? "")) return skip("새 텍스트에 제어문자 포함: 미지원")
-  if (mathCodesIn(newPlain) !== mathCodesIn(para.rawText)) return skip(MATH_EDIT_SKIP)
+  if (ctrlsIn(newPlain) !== ctrlsIn(origPlain ?? "")) return skip("CONTROL_CHAR", "새 텍스트에 제어문자 포함: 미지원")
+  if (mathCodesIn(newPlain) !== mathCodesIn(para.rawText)) return skip("MATH_EDIT", MATH_EDIT_SKIP)
 
   const records = scan.records
   const headerRec = records[para.headerIdx]
   const charShapeRec = records[para.charShapeIdx]
   if (charShapeRec.data.length < 8) {
-    return skip("CHAR_SHAPE 레코드 비정형 — 미지원")
+    return skip("HWP_RECORD_UNSAFE", "CHAR_SHAPE 레코드 비정형 — 미지원")
   }
 
   // PARA_TEXT 레코드가 없는 빈 문단(한컴 생략 저장형) — PARA_HEADER 직후에 신규 삽입.
   // 원본 nChars(하위 31비트)가 1이면 문단끝 1자를 계상한 것이므로 0x0d를 붙여 정합 유지.
   if (para.textIdx === -1) {
     const nCharsLow = para.nCharsRaw & 0x7fffffff
-    if (nCharsLow > 1) return skip("PARA_TEXT 없는 문단의 nChars 비정형 — 미지원")
+    if (nCharsLow > 1) return skip("HWP_RECORD_UNSAFE", "PARA_TEXT 없는 문단의 nChars 비정형 — 미지원")
     const paraEnd = nCharsLow === 1 ? Buffer.from([0x0d, 0x00]) : Buffer.alloc(0)
     const at = para.headerIdx + 1
     const list = scan.inserts.get(at) ?? []
@@ -256,7 +257,7 @@ export function stageParaPatch(
   // 미기입 누름틀 안내문이 든 문단 — 안내문을 뺀 보이는 글로 맞대 바뀐 자리만 고치고, 누름틀 자리에 쓴 값은 누름틀에 채운다
   if (para.guides.length || para.ctrlTexts) {
     return stageInlineEdit(scan, para, newPlain, origPlain ?? para.rawText.trim(), keepLineseg, style)
-      ? 1 : skip(para.ctrlTexts ? "수식·겹친 글자가 든 문단: 편집이 그 자리에 걸쳐 미지원" : "미기입 누름틀 문단: 편집이 누름틀·제어 문자에 걸쳐 미지원")
+      ? 1 : skip("INLINE_OBJECT", para.ctrlTexts ? "수식·겹친 글자가 든 문단: 편집이 그 자리에 걸쳐 미지원" : "미기입 누름틀 문단: 편집이 누름틀·제어 문자에 걸쳐 미지원")
   }
 
   const textRec = records[para.textIdx]
@@ -265,12 +266,12 @@ export function stageParaPatch(
   const seg = splitParaText(textRec.data)
   if (!seg) {
     if (origPlain !== undefined && stageInlineEdit(scan, para, newPlain, origPlain, keepLineseg, style)) return 1
-    return skip(para.ctrlMask !== 0
-      ? "컨트롤 문자(탭/필드/특수공백 등 텍스트 중간) 포함 문단 — 미지원 (v1)"
-      : "PARA_TEXT 재구성 불일치 — 원문 보존 불가로 미지원")
+    return para.ctrlMask !== 0
+      ? skip("CONTROL_CHAR", "컨트롤 문자(탭/필드/특수공백 등 텍스트 중간) 포함 문단 — 미지원 (v1)")
+      : skip("HWP_RECORD_UNSAFE", "PARA_TEXT 재구성 불일치 — 원문 보존 불가로 미지원")
   }
   // 코어가 추출 텍스트(rawText)와 일치해야 안전 (가시 control 없음 보장)
-  if (seg.core !== para.rawText) return skip("PARA_TEXT 재구성 불일치 — 원문 보존 불가로 미지원")
+  if (seg.core !== para.rawText) return skip("HWP_RECORD_UNSAFE", "PARA_TEXT 재구성 불일치 — 원문 보존 불가로 미지원")
 
   // 바뀐 자리만 고친다: IR 평문은 공백을 접어 보이므로("대    상" → "대 상") 통째 교체는 균등 띄어쓰기를 접고
   // 글자 모양을 첫 글자 하나로 합친다. 원문 코어와 IR 평문을 맞대어 diff 범위만 바꾸고 CHAR_SHAPE run 은 위치만 민다.
@@ -278,8 +279,8 @@ export function stageParaPatch(
   // 고친 자리는 낱말 덩어리마다 — 뒤에서부터 적용하면 앞 자리 좌표가 그대로다
   const edits = origPlain !== undefined ? alignedTextEdits(para.rawText, origPlain, newPlain) : null
   const desc = edits?.length ? [...edits].sort((x, y) => y.start - x.start) : undefined
-  if (para.rangeTagCount && !desc) return skip(RANGE_SKIP)
-  if ((desc ?? [{ text: newPlain }]).some(e => ctrlsIn(e.text))) return skip("새 텍스트에 제어문자 포함: 미지원")
+  if (para.rangeTagCount && !desc) return skip("RANGE_TAG", RANGE_SKIP)
+  if ((desc ?? [{ text: newPlain }]).some(e => ctrlsIn(e.text))) return skip("CONTROL_CHAR", "새 텍스트에 제어문자 포함: 미지원")
   // 원문 leading/trailing 공백 보존 (IR은 트림된 텍스트)
   const lead = para.rawText.match(/^\s*/)![0]
   const trail = para.rawText.match(/\s*$/)![0]
