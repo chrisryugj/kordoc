@@ -277,6 +277,23 @@ describe("detectRulingLines — 채움 경계", () => {
     assert.ok(verticals.some(v => Math.abs(v.x1 - 452) <= 3 && v.y2 <= 92 && v.y1 <= 40), JSON.stringify(verticals))
   })
 
+  it("머리 띠 바로 아래가 열 괘선 없는 통칸 행이어도 한 행 아래 세로 괘선과 x 가 맞으면 띠 안 구분선을 받는다", () => {
+    // cbe-record-guide 2쪽 둘째 표: "구분 | 페이지 | 주요 내용" 띠 아래 "제2절 …" 통칸 행 — 본문 세로 괘선이 62px 아래에서 시작해 띠 안 구분선이 버려졌다
+    const w = 900, h = 400
+    const band = (colTop: number) => {
+      const rgba = makeCanvas(w, h)
+      fillRect(rgba, w, 100, 30, 800, 87, 210)
+      fillRect(rgba, w, 452, 30, 453, 87, 240)
+      for (let r = 0; r <= 4; r++) drawHLine(rgba, w, 100, 800, 90 + r * 60)
+      for (const x of [100, 452, 800]) drawVLine(rgba, w, x, colTop, 330)
+      return detectRulingLines(rgba, w, h, SCALE).verticals
+    }
+    const inBand = (vs: Array<{ x1: number; y1: number; y2: number }>) => vs.some(v => Math.abs(v.x1 - 452) <= 3 && v.y2 <= 92 && v.y1 <= 40)
+    assert.ok(inBand(band(150)), JSON.stringify(band(150)))
+    // 세로 괘선이 두 행 아래에서 시작하면(사이에 가로 괘선이 하나 더 있다) 같은 표의 열이라는 근거가 없다
+    assert.ok(!inBand(band(210)), JSON.stringify(band(210)))
+  })
+
   it("띠 안 밝은 줄이라도 본문 세로 괘선과 x 가 안 맞으면 선이 아님", () => {
     const w = 900, h = 400
     const rgba = makeCanvas(w, h)

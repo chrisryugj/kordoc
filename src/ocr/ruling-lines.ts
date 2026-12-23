@@ -468,11 +468,21 @@ function detectRulingLinesAt(
   horizontals.push(...fillH)
   const edgeH = [...ruleH, ...fillH]
   const depth = Math.round(FILL_MIN_DEPTH_PT * scale)
+  // 머리 띠 바로 아래가 열 괘선 없는 통칸 행(절 제목 행)이면 본문 세로 괘선은 한 행 아래에서 시작한다 — 띠 아랫변과 폭이 같은 바로 다음
+  // 가로 괘선에서 같은 x 의 세로 괘선이 시작하면 같은 열 경계다. 그 사이에 다른 가로선이 없고 띠 높이의 세 배 안일 때만(다른 표의 괘선과
+  // 우연히 x 가 맞는 것을 막는다). cbe 2쪽 "구분 | 페이지 | 주요 내용" 아래 "제2절 …" 행: 띠 안 구분선이 버려져 머리 행과 통칸 행이 표 밖으로 나왔다
+  const belowSpanRow = (a: PxSegment): PxSegment | undefined => {
+    const foot = edgeH.find(h => Math.abs(h.y1 - a.y2) <= tol * 2 && h.x1 < a.x1 - tol && h.x2 > a.x1 + tol)
+    if (!foot) return undefined
+    const below = horizontals.filter(h => h.y1 > foot.y1 + tol * 2 && h.x1 < a.x1 - tol && h.x2 > a.x1 + tol).sort((p, q) => p.y1 - q.y1)[0]
+    if (!below || !ruleH.includes(below) || below.y1 - foot.y1 > (a.y2 - a.y1) * 3 || Math.abs(below.x1 - foot.x1) > tol || Math.abs(below.x2 - foot.x2) > tol) return undefined
+    return inkV.find(p => Math.abs(p.x1 - a.x1) <= tol && Math.abs(p.y1 - below.y1) <= tol * 2)
+  }
   for (const a of fill.verticals) {
     // 머리 띠와 본문 사이 굵은 괘선(1pt)만큼은 떨어져도 같은 열 경계다 (pen-cyberbridge p3 띠 아래끝 → 세로 괘선 위끝 7px).
     // 그런 띠 안 구분선은 띠 높이를 다 긋는다 — 띠 가장자리 블록에서 짧아진 위끝을 띠 윗변에 잇는다(안 이으면 머리 행이 한 칸).
     // 아래끝을 세로 괘선 위끝까지 늘이지는 않는다 — 3° 기울인 cbe 2쪽에서 위아래 두 표가 한 격자로 용접됐다
-    const col = inkV.find(p => Math.abs(p.x1 - a.x1) <= tol && p.y1 <= a.y2 + tol * 2 && p.y2 >= a.y1 - tol * 2)
+    const col = inkV.find(p => Math.abs(p.x1 - a.x1) <= tol && p.y1 <= a.y2 + tol * 2 && p.y2 >= a.y1 - tol * 2) ?? belowSpanRow(a)
     if (col) {
       const top = edgeH.filter(h => h.x1 <= a.x1 + tol && h.x2 >= a.x1 - tol && h.y1 < a.y1 && h.y1 >= a.y1 - depth)
       verticals.push({ ...a, y1: top.length ? Math.min(...top.map(h => h.y1)) : a.y1 })
