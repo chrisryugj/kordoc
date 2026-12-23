@@ -21,6 +21,7 @@ import { anchorObject, linePushedBy, paraVertOffset, spaceAboveLine, stackedFloa
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
+import { formDrawing } from "./form-draw.js"
 import { lineSvg } from "./line-style.js"
 import { tabLeader } from "./tab-leader.js"
 import { drawParaBorder } from "./para-border.js"
@@ -915,8 +916,18 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     }
   } else if (SHAPE_TAGS.has(o.tag)) {
     drawShape(o, x, y, ctx, depth)
-  } else if (!FORM_TAGS.has(o.tag)) {
-    // 양식 컨트롤(체크 상자 등)은 줄에서 자리만 차지하고 그리지 않는다(종전과 같이)
+  } else if (FORM_TAGS.has(o.tag)) {
+    const { svg, label } = formDrawing(o, x, y, ctx.styles.charPr)
+    if (svg) emit(ctx, svg)
+    if (!label) return
+    if (label.clip) {
+      const cid = `cclip${ctx.defs.length}`, [cx, cy, cw, ch] = label.clip.map(pt)
+      ctx.defs.push(`<clipPath id="${cid}"><rect x="${cx}" y="${cy}" width="${cw}" height="${ch}"/></clipPath>`)
+      emit(ctx, `<g clip-path="url(#${cid})">`)
+    }
+    drawText(ctx, label.text, label.x, label.y, label.st)
+    if (label.clip) emit(ctx, "</g>")
+  } else {
     warnOnce(ctx, `shape:${o.tag}`, `개체(${o.tag}) 렌더 미지원 — 생략`)
   }
 }
