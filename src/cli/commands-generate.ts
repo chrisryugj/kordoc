@@ -386,6 +386,11 @@ export function registerGenerateCommands(program: Command): void {
         }
 
         const genWarnings: string[] = []
+        if (!opts.imageDir) {
+          const { missingImageDirWarning } = await import("../shared/generate-images.js")
+          const missing = missingImageDirWarning(md, "--image-dir")
+          if (missing) genWarnings.push(missing)
+        }
         const inlineMath = opts.inlineMath === true
         const buf = await markdownToHwpx(md, gongmun || profile || page || imageBytes || inlineMath
           ? {

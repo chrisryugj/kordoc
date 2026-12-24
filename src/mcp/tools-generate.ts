@@ -14,7 +14,7 @@ import { MAX_PACK_SAMPLE_BYTES, packWriting } from "../hwpx/agency-pack.js"
 import { builtinWritingGuide, builtinWritingNames } from "../hwpx/writing-builtin.js"
 import { DOC_TYPES, writingGuide } from "../hwpx/writing-profile.js"
 import { KordocError } from "../utils.js"
-import { loadGenerationImages } from "../shared/generate-images.js"
+import { loadGenerationImages, missingImageDirWarning } from "../shared/generate-images.js"
 import { decodeText } from "../shared/input-file.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { PROFILE_EXTENSIONS, MAX_FILE_SIZE, safePath, safeOutputPath, writeOutputFile, describeError, readValidatedFile, isSameFile, assertNotInput, SAME_AS_INPUT, withPasswordHints } from "./shared.js"
@@ -240,6 +240,9 @@ export function registerGenerateTools(mcp: McpServer): void {
           const loaded = await loadGenerationImages(markdown, image_dir, (p) => { assertWithinRoot(p); inputs.push(p) })
           images = loaded.images
           genWarnings.push(...loaded.warnings)
+        } else {
+          const missing = missingImageDirWarning(markdown, "image_dir")
+          if (missing) genWarnings.push(missing)
         }
         const buf = await markdownToHwpx(markdown, gongmun || profile || page || images || inline_math
           ? {

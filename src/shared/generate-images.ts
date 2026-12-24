@@ -2,7 +2,7 @@
 import { constants } from "fs"
 import { open, realpath } from "fs/promises"
 import { isAbsolute, relative, resolve, sep } from "path"
-import { imageRefUrl, MD_IMAGE_REF_RE } from "./image-ref.js"
+import { imageRefUrls } from "./image-ref.js"
 
 /** 그림 한 장·전체 읽기 상한 — 문서가 가리키는 폴더 안 큰 파일을 통째 메모리에 올리지 않는다 */
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024
@@ -11,6 +11,15 @@ const MAX_TOTAL_IMAGE_BYTES = 256 * 1024 * 1024
 function isChild(directory: string, target: string): boolean {
   const rel = relative(directory, target)
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+
+/** 파일 이름이 아닌 주소(https: · data: …). 윈도우 드라이브 문자는 아니다 */
+const isRemote = (url: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:[\\/]/i.test(url)
+
+/** 그림 폴더(option)를 주지 않은 생성에서 빠지는 그림 안내. 종전엔 그림 자리가 "image" 글자나 빈 그림으로 남는데 아무 말이 없었다 */
+export function missingImageDirWarning(markdown: string, option: string): string | undefined {
+  const files = [...new Set(imageRefUrls(markdown))].filter(url => !isRemote(url) && /\.(?:png|jpe?g|gif|bmp|emf|wmf|webp|tiff?|svg)$/i.test(url))
+  return files.length ? `그림 ${files.length}개를 넣지 않았습니다(${files[0]}${files.length > 1 ? " …" : ""}). 넣으려면 ${option} 에 그 경로가 시작하는 폴더를 주세요` : undefined
 }
 
 export async function loadGenerationImages(
@@ -24,11 +33,9 @@ export async function loadGenerationImages(
   const warnings: string[] = []
   const seen = new Set<string>()
   let total = 0
-  for (const match of markdown.matchAll(MD_IMAGE_REF_RE)) {
-    const url = imageRefUrl(match[2])
-    if (!url) continue
+  for (const url of imageRefUrls(markdown)) {
     // Remote URLs are not fetched; inline data is handled by the generator.
-    if (seen.has(url) || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:[\\/]/i.test(url))) continue
+    if (seen.has(url) || isRemote(url)) continue
     seen.add(url)
     let name = url
     try { name = decodeURIComponent(url) } catch { /* Keep literal malformed percent sequences. */ }
