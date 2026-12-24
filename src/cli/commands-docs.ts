@@ -31,15 +31,22 @@ export function registerDocCommands(program: Command): void {
       if (command.getOptionValueSource("format") === "default" && program.getOptionValueSource("format") === "cli") {
         opts.format = rootOpts.format
       }
-      const { watchDirectory } = await import("../watch.js")
-      await watchDirectory({
-        dir,
-        outDir: opts.outDir,
-        webhook: opts.webhook,
-        format: opts.format,
-        pages: opts.pages,
-        silent: opts.silent,
-      })
+      // 시작하지 못한 이유(없는 폴더·막힌 웹훅 주소)이 처리되지 않은 거절이 되어 소스 줄과 스택으로 찍혔다
+      try {
+        if (!["markdown", "json"].includes(opts.format)) throw new KordocError(`--format 은 markdown·json 중 하나여야 합니다: ${opts.format}`)
+        const { watchDirectory } = await import("../watch.js")
+        await watchDirectory({
+          dir,
+          outDir: opts.outDir,
+          webhook: opts.webhook,
+          format: opts.format,
+          pages: opts.pages,
+          silent: opts.silent,
+        })
+      } catch (err) {
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
+        process.exit(1)
+      }
     })
 
   program

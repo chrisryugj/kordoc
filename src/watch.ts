@@ -1,14 +1,15 @@
 /** 디렉토리 감시 모드 — 새 문서 자동 변환 + Webhook 알림 */
 
-import { watch, openSync, fstatSync, closeSync, readFileSync, readdirSync, writeFileSync, mkdirSync, statSync, existsSync, realpathSync, constants as fsConstants } from "fs"
+import { watch, openSync, fstatSync, closeSync, readFileSync, readdirSync, mkdirSync, statSync, existsSync, realpathSync, constants as fsConstants } from "fs"
 import { lookup } from "dns/promises"
 import { request as httpRequest } from "node:http"
 import { request as httpsRequest } from "node:https"
 import { basename, dirname, resolve, extname, sep } from "path"
 import { parse, detectFormat } from "./index.js"
-import { toArrayBuffer } from "./utils.js"
+import { KordocError, cutIndex, toArrayBuffer } from "./utils.js"
 import { assertNetworkAllowed } from "./shared/offline.js"
 import { stringifyWithBase64 } from "./shared/bytes-json.js"
+import { linkSavedImages, saveImageFiles, writeResult } from "./shared/write-result.js"
 import type { WatchOptions, ParseOptions } from "./types.js"
 
 export const SUPPORTED_EXTENSIONS = new Set([".hwp", ".hwpx", ".hml", ".pdf", ".xls", ".xlsx", ".docx", ".pptx", ".ppt", ".odt"])
@@ -34,7 +35,7 @@ export function assertRecursiveWatchSupport(
   if (platform !== "linux") return
   const [major = 0, minor = 0] = nodeVersion.split(".").map(Number)
   if (major >= 20 || (major === 19 && minor >= 1)) return
-  throw new Error(
+  throw new KordocError(
     `Linux에서 디렉토리 감시(fs.watch recursive)는 Node 19.1 이상이 필요합니다 (현재 ${nodeVersion}) — Node 20+ 업그레이드를 권장합니다`,
   )
 }
@@ -196,7 +197,9 @@ export function createOutputNamer(dir: string, outDir: string, outExt: string): 
 export async function watchDirectory(options: WatchOptions): Promise<void> {
   const { dir, outDir, webhook, format = "markdown", pages, silent } = options
 
-  if (!existsSync(dir)) throw new Error(`디렉토리를 찾을 수 없습니다: ${dir}`)
+  if (!existsSync(dir)) throw new KordocError(`디렉토리를 찾을 수 없습니다: ${dir}`)
+  // 파일을 주면 바뀌어도 아무것도 변환하지 않은 채 "감시 시작" 만 찍고 계속 돌았다
+  if (!statSync(dir).isDirectory()) throw new KordocError(`감시할 폴더를 주세요. 파일입니다: ${dir}`)
   if (webhook) validateWebhookUrl(webhook)
   if (outDir) mkdirSync(outDir, { recursive: true })
 
@@ -265,7 +268,11 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
       if (outputPath) {
         const outPath = outputPath(filePath)
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, output, "utf-8")
+        // 마크다운이 가리키는 그림도 kordoc -d 와 같은 자리에 저장한다. 종전엔 그림 없이 링크만 남아 모두 깨졌다 (JSON 은 그림을 base64 로 담는다)
+        const images = format === "markdown" && result.images?.length ? result.images : undefined
+        const stem = basename(outPath, outExt)
+        if (images) saveImageFiles(dirname(outPath), stem, images)
+        writeResult(outPath, images ? linkSavedImages(output, stem) : output)
         log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}${foldName(basename(outPath)) === foldName(fileName.replace(/\.[^.]+$/, outExt)) ? "" : " (이름이 같은 다른 문서의 결과를 덮지 않게 확장자를 넣음)"}`)
       } else {
         process.stdout.write(output + "\n")
@@ -275,7 +282,7 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
         file: fileName,
         format: result.fileType,
         success: true,
-        markdown: format === "markdown" ? output.substring(0, 1000) : undefined,
+        markdown: format === "markdown" ? output.slice(0, cutIndex(output, 1000)) : undefined,
       })
     } catch (err) {
       log(`[kordoc watch] 에러: ${fileName} — ${err instanceof Error ? err.message : err}`)
@@ -338,10 +345,10 @@ function validateWebhookUrl(url: string): void {
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error("유효하지 않은 webhook URL 형식입니다 (비밀 보호를 위해 입력값은 출력하지 않습니다)")
+    throw new KordocError("유효하지 않은 webhook URL 형식입니다 (비밀 보호를 위해 입력값은 출력하지 않습니다)")
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`허용되지 않는 webhook 프로토콜: ${parsed.protocol}`)
+    throw new KordocError(`허용되지 않는 webhook 프로토콜: ${parsed.protocol}`)
   }
   const hostname = parsed.hostname.toLowerCase()
   if (
@@ -370,7 +377,7 @@ function validateWebhookUrl(url: string): void {
     // IPv6 리터럴은 묶음으로 풀어 판정 — URL 이 [::ffff:127.0.0.1] 을 [::ffff:7f00:1] 로 바꿔 위 문자열 검사를 비켜 갔다
     (hostname.startsWith("[") && isPrivateIp(hostname.slice(1, -1)))
   ) {
-    throw new Error(`내부 네트워크 대상 webhook은 허용되지 않습니다: ${hostname}`)
+    throw new KordocError(`내부 네트워크 대상 webhook은 허용되지 않습니다: ${hostname}`)
   }
 }
 
