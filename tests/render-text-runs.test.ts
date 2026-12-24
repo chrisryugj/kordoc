@@ -32,10 +32,10 @@ async function page(runs: string, chars: Char[], opts: { para?: string; more?: s
 }
 const run = (text: string, id = 0): string => `<hp:run charPrIDRef="${id}"><hp:t>${text}</hp:t></hp:run>`
 interface T { text: string; x: number; y: number; attrs: string }
-/** 글마다 자리. 장평을 행렬로 건 글은 옮김 값이 자리다 */
+/** 글마다 자리. 장평을 행렬로 건 글은 옮김 값이 자리다. 글자마다 자리를 적은 글(x 목록)은 첫 글자의 가운데다 */
 const texts = (svg: string): T[] => [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(m => {
   const t = /matrix\([-\d.]+ 0 0 1 ([-\d.]+) ([-\d.]+)\)/.exec(m[1])
-  return { text: m[2], x: Number(t ? t[1] : /(?:^| )x="([-\d.]+)"/.exec(m[1])![1]), y: Number(t ? t[2] : /(?:^| )y="([-\d.]+)"/.exec(m[1])![1]), attrs: m[1] }
+  return { text: m[2], x: Number(t ? t[1] : /(?:^| )x="([-\d.]+)/.exec(m[1])![1]), y: Number(t ? t[2] : /(?:^| )y="([-\d.]+)"/.exec(m[1])![1]), attrs: m[1] }
 })
 const find = (svg: string, text: string): T => { const t = texts(svg).find(o => o.text === text); assert.ok(t, `글 "${text}" 이 있다: ${texts(svg).map(o => o.text).join("|")}`); return t }
 const near = (a: number, b: number, tol = 0.02): void => assert.ok(Math.abs(a - b) <= tol, `${a} ≈ ${b}`)

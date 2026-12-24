@@ -23,14 +23,17 @@ const start = svg.indexOf(`url(#pgclip${pageIdx})`)
 const next = svg.indexOf(`url(#pgclip${pageIdx + 1})`)
 const page = svg.slice(start >= 0 ? start : 0, next > start ? next : svg.length)
 
-const re = /<text x="([\d.]+)" y="([\d.]+)"([^>]*)>([^<]*)<\/text>/g
+const re = /<text x="([\d. ]+)" y="([\d.]+)"([^>]*)>([^<]*)<\/text>/g
 const boxes = []
 let m
 while ((m = re.exec(page))) {
-  const x = +m[1], y = +m[2], attrs = m[3], t = m[4]
+  // 글자마다 자리를 적은 글은 x 가 글자 가운데의 목록이고, 장평을 matrix 배율로 건 글은 자리가 그 안에 있다
+  const attrs = m[3], t = m[4], [, sx, dx, dy] = /matrix\(([\d.]+) 0 0 1 ([\d.-]+) ([\d.-]+)\)/.exec(attrs) ?? [0, 1, 0, 0]
+  const xs = m[1].split(" ").map(v => +dx + v * sx), y = +dy + +m[2]
   if (y >= yMax || !t.trim()) continue
   const fs_ = +(attrs.match(/font-size="([\d.]+)"/)?.[1] ?? 10)
-  const w = +(attrs.match(/textLength="([\d.]+)"/)?.[1] ?? t.length * fs_ * 0.5)
+  const x = xs.length > 1 ? xs[0] - fs_ * sx * 0.25 : xs[0]
+  const w = xs.length > 1 ? xs.at(-1) - xs[0] + fs_ * sx * 0.5 : +(attrs.match(/textLength="([\d.]+)"/)?.[1] ?? t.length * fs_ * 0.5)
   // baseline 기준 ascent 0.78·descent 0.18 (실제 잉크 근사, 보수적)
   boxes.push({ t, x0: x, x1: x + w, y0: y - fs_ * 0.78, y1: y + fs_ * 0.18 })
 }

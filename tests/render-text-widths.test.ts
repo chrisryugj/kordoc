@@ -18,14 +18,29 @@ const attrsOf = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): s
 const num = (attrs: string, name: string): number | undefined => { const m = new RegExp(`(?:^| )${name}="(-?[\\d.]+)"`).exec(attrs); return m ? Number(m[1]) : undefined }
 /** transform 의 가로 배율과 옮김(matrix)을 안쪽부터 건 x */
 const placed = (svg: string, x: number): number => [...svg.matchAll(/matrix\(([\d.]+) 0 0 1 (-?[\d.]+) -?[\d.]+\)/g)].reverse().reduce((v, m) => v * Number(m[1]) + Number(m[2]), x)
+/** 글자마다 제 칸 가운데를 적은 토막(x 목록)이면 글자마다의 왼쪽 x(pt): 가운데에서 글꼴의 제 폭 절반을 뺀 자리다 */
+const listXs = (p: TextPart, st: RenderCharStyle, at: string): number[] | undefined => {
+  const xs = /(?:^| )x="([^"]* [^"]*)"/.exec(at)?.[1].split(" ").map(Number)
+  if (!xs) return undefined
+  assert.match(at, / text-anchor="middle"/)
+  assert.doesNotMatch(at, /textLength|-spacing|data-/)
+  const size = num(at, "font-size")!, faceClass = faceClassForRaster((p.lang ?? st).face)
+  return [...p.text].map((ch, i) => placed(at, xs[i] - measureTextWidth(ch, 1000, 100, { faceClass }) * size / 2000))
+}
 /** 토막을 래스터 글로 바꿨을 때 글자마다의 x(pt). 배율이 걸린 글은 배율 뒤 자리 */
 const rasterXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): number[] => {
-  const out = fitTextLength(`<text ${attrsOf(p, st, sp)}>${p.text}</text>`)
+  const at = attrsOf(p, st, sp), out = fitTextLength(`<text ${at}>${p.text}</text>`), list = listXs(p, st, at)
+  if (list) {
+    assert.equal([...out.matchAll(/<tspan x="(-?[\d.]+)"/g)].map(t => t[1]).join(" "), /(?:^| )x="([^"]*)"/.exec(at)![1])
+    return list
+  }
   return [...out.matchAll(/<tspan x="(-?[\d.]+)"/g)].map(t => placed(out, Number(t[1])))
 }
 /** 브라우저가 같은 토막을 놓는 글자마다의 x(pt): 글꼴의 제 폭에 letter-spacing 을, 빈칸과 U+00A0 에는 word-spacing 도 더한다. textLength 와의 차이는
  *  spacing 이면 글자 사이(n − 1)에 똑같이 나누고 spacingAndGlyphs 면 전체에 배율을 건다(Chromium 151·WebKit 26.5 에 그려 잰 규칙) */
 const browserXs = (p: TextPart, st: RenderCharStyle, sp: RunSpread = NO_SPREAD): number[] => {
+  const list = listXs(p, st, attrsOf(p, st, sp))
+  if (list) return list
   const at = attrsOf(p, st, sp), size = num(at, "font-size")!, len = num(at, "textLength"), ls = num(at, "letter-spacing") ?? 0, ws = num(at, "word-spacing") ?? 0
   const face = firstFamily(/font-family="([^"]*)"/.exec(at)![1]), faceClass = faceClassForRaster(/data-face="([^"]*)"/.exec(at)?.[1] ?? face)
   const adv =[...p.text].map(ch => ls + (/[ \u00a0]/.test(ch) ? fontBlankEm(face) * size / 1000 + ws : measureTextWidth(ch, 1000, 100, { faceClass }) * size / 1000))
@@ -312,7 +327,8 @@ describe("render: 빈칸 폭", () => {
       const want = wanted(parts[0], st, sp), at = attrsOf(parts[0], st, sp)
       for (const [who, xs] of [["래스터", rasterXs(parts[0], st, sp)], ["브라우저", browserXs(parts[0], st, sp)]] as const) {
         assert.equal(xs.length, want.length)
-        xs.forEach((x, i) => near(x, want[i], 0.06, `${who} ${i}번째 "${parts[0].text[i]}" (${at})`))
+        // 빈칸은 그릴 것이 없다. 폭이 맞는지는 뒤 글자의 자리로 안다
+        xs.forEach((x, i) => parts[0].text[i] === " " || near(x, want[i], 0.06, `${who} ${i}번째 "${parts[0].text[i]}" (${at})`))
       }
     })
   it("굵은 Arial 로 그리는 한양견고딕의 글자 하나도 장평 그대로 좁힌다. Arial 보통 굵기의 폭으로 재면 t 가 1.2배로 넓어진다", () => {
@@ -332,8 +348,7 @@ describe("render: 빈칸 폭", () => {
       const st = style(face, { bold: true, hft: true, ...more }), [p] = textParts("(가), 나[다].라", st)
       let at = 10
       const want = [...p.text].map(ch => { const x = at; at += drawnWidth(ch, st).w / 100; return x })
-      // 자간은 래스터가 글자 폭에 비례해, 브라우저는 똑같이 나눠 둘이 조금 다르다
-      for (const [who, xs] of [["래스터", rasterXs(p, st)], ["브라우저", browserXs(p, st)]] as const) xs.forEach((x, i) => near(x, want[i], more.spacing && who === "브라우저" ? 0.4 : 0.08, `${face} ${JSON.stringify(more)} ${who} ${i}번째 "${p.text[i]}"`))
+      for (const [who, xs] of [["래스터", rasterXs(p, st)], ["브라우저", browserXs(p, st)]] as const) xs.forEach((x, i) => p.text[i] === " " || near(x, want[i], 0.08, `${face} ${JSON.stringify(more)} ${who} ${i}번째 "${p.text[i]}"`))
     }
   })
   it("굵은 모양이 따로 있는 HCI 글꼴에는 글자마다 더한 몫이 없다", () => {
