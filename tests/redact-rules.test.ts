@@ -134,9 +134,12 @@ describe("card", () => {
     assert.deepEqual(rulesOf("3769-766368-71632", ["card"]), []) // Luhn 불일치 — 기본 룰셋에선 계좌로 폴백(4-4-4-4 와 같은 계약)
     assert.deepEqual(rulesOf("3769-766368-71632"), ["account"])
   })
-  it("무구분 16자리는 카드 라벨 + Luhn 일 때만", () => {
+  it("무구분 16자리는 Luhn 일 때만 — 이름표가 없으면 다른 번호 이름표·표 열 머리도 없어야 한다 (100차)", () => {
     assert.deepEqual(rulesOf("카드번호 4518683527057046"), ["card"])
-    assert.deepEqual(rulesOf("4518683527057046"), [])
+    assert.deepEqual(rulesOf("4518683527057046"), ["card"])
+    assert.deepEqual(rulesOf("4518683527057047"), [])
+    assert.deepEqual(rulesOf("관리번호 4518683527057046"), [])
+    assert.deepEqual(redactMarkdown("| 구분 | 값 |\n| --- | --- |\n| 가 | 4518683527057046 |").hits, [])
   })
   it("0000-0000-0000-0000 자리표시자·뒤에 그룹이 더 붙은 IBAN 류는 아님", () => {
     assert.deepEqual(rulesOf("카드번호 0000-0000-0000-0000"), [])

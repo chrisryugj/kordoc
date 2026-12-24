@@ -112,9 +112,10 @@ describe("redactText", () => {
       assert.equal(r.hits[0].rule, "account")
     })
 
-    it("무구분 16자리 → 미탐 (오탐 높아 제외)", () => {
-      const r = redactText("4111111111111111")
-      assert.equal(r.hits.length, 0)
+    it("무구분 16자리 — 이름표가 없으면 룬 검사에 맞고 발급 머리 자리(3·4·5·6·9)일 때만 (100차)", () => {
+      assert.equal(redactText("4111111111111111").text, "4111●●●●●●●●1111")
+      assert.equal(redactText("4111111111111112").hits.length, 0)
+      assert.equal(redactText("1234567812345670").hits.length, 0)
     })
   })
 
