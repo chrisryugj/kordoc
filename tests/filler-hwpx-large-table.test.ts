@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { fillHwpx } from "../src/form/filler-hwpx.js"
 import { extractFormFields } from "../src/form/recognize.js"
+import { fillWithUniqueGuard } from "../src/form/match.js"
 import type { IRBlock } from "../src/types.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
@@ -119,7 +120,7 @@ describe("fillHwpx: 큰 표", () => {
   })
 })
 
-describe("칸 찾기: 큰 입력", () => {
+describe("칸 찾기·require_unique: 큰 입력", () => {
   /** 왼쪽 칸 하나가 n 행에 걸친 2열 표 */
   const tall = (n: number): IRBlock[] => [{ type: "table", table: {
     rows: n, cols: 2, hasHeader: false,
@@ -130,5 +131,12 @@ describe("칸 찾기: 큰 입력", () => {
     await assertNotQuadratic(tall(4000), tall(32000), b => extractFormFields(b))
     const f = extractFormFields(tall(5)).fields
     assert.deepEqual(f.map(x => [x.label, x.row, x.col]), [["주소", 0, 1], ["성명", 1, 1], ["주소", 2, 1], ["성명", 3, 1], ["주소", 4, 1]])
+  })
+
+  it("require_unique 는 겹친 키마다 입력 전체를 다시 보지 않는다", async () => {
+    const input = (n: number): Record<string, string> => Object.fromEntries(Array.from({ length: n }, (_, i) => [`항목 이름 ${i}`, "값"]))
+    const run = (v: Record<string, unknown>): { filled: Array<{ key: string; label: string }> } => ({ filled: Object.keys(v).flatMap(l => [0, 1].map(() => ({ key: l.replace(/\s/g, ""), label: l }))) })
+    await assertNotQuadratic(input(500), input(4000), v => fillWithUniqueGuard(v, run))
+    assert.deepEqual((await fillWithUniqueGuard({ "성 명": "가", 주소: ["나", "다"] }, run)).rejected, ["성 명"], "배열 값은 여러 곳이 정상이다")
   })
 })

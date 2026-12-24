@@ -707,20 +707,20 @@ export async function fillWithUniqueGuard<R extends { filled: Array<{ key?: stri
       counts.set(f.key, (counts.get(f.key) ?? 0) + 1)
     }
   }
-  const isArrayValue = (normKey: string): boolean => {
-    for (const [label, raw] of Object.entries(values)) {
-      if (normalizeLabel(label) !== normKey) continue
-      return Array.isArray(typeof raw === "object" && !Array.isArray(raw) ? raw.value : raw)
-    }
-    return false
+  // 정규화 키 → 배열 값인가(처음 나온 입력 기준). 겹친 키마다 입력 전체를 다시 정규화하면 키 수의 제곱이다: 4,000개에 3.4초
+  const arrayValue = new Map<string, boolean>()
+  for (const [label, raw] of Object.entries(values)) {
+    const k = normalizeLabel(label)
+    if (!arrayValue.has(k)) arrayValue.set(k, Array.isArray(typeof raw === "object" && !Array.isArray(raw) ? raw.value : raw))
   }
-  const dup = new Set([...counts].filter(([k, n]) => n >= 2 && !isArrayValue(k)).map(([k]) => k))
+  const dup = new Set([...counts].filter(([k, n]) => n >= 2 && !arrayValue.get(k)).map(([k]) => k))
   if (dup.size === 0) return { ...first, rejected: [] }
+  const fillsOf = new Map<string, R["filled"]>([...dup].map(k => [k, []]))
+  for (const f of first.filled) if (f.key && (f as { source?: string }).source !== "clickhere") fillsOf.get(f.key)?.push(f)
   const blockedLabels = new Set<string>()
   // 값 이름과 꼭 맞는 칸이 한 곳뿐이면 모호가 아니다 — 그 칸만 채우고 앞부분만 같은 칸("주소" 값이 들어간
   // "주소지")은 막는다. 막지 않으면 "주소" 를 통째로 거부해 꼭 맞는 칸까지 비었다
-  for (const k of [...dup]) {
-    const fills = first.filled.filter(f => f.key === k && (f as { source?: string }).source !== "clickhere")
+  for (const [k, fills] of fillsOf) {
     if (fills.filter(f => normalizeLabel(f.label) === k).length !== 1) continue
     dup.delete(k)
     for (const f of fills) if (normalizeLabel(f.label) !== k) blockedLabels.add(normalizeLabel(f.label))
