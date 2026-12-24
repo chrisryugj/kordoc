@@ -4,7 +4,7 @@
  */
 import { localName } from "../shared/xml.js"
 import { collectInline, formFieldValue, isHiddenRun } from "./inline.js"
-import { isRemoved } from "./xml.js"
+import { getChildElements, isRemoved } from "./xml.js"
 import type { MemoNote } from "../types.js"
 
 const attr = (el: Element, name: string): string | null => {
@@ -17,14 +17,15 @@ interface Shown { forms: Map<Element, Map<Element, string>>; hidden: Map<Element
 
 /** 요소 하나가 문단(p) 글에 더하는 글. 글을 내는 요소가 아니면 undefined (그 안을 더 본다). 문단 글과 메모 자리가 같은 글을 세야 한다.
  *  숨긴 실행의 글은 본문에 없어 세지 않는다. 체크 상자·목록 상자 값은 본문 글을 모으는 collectInline 이 낸 것만 센다(다른 필드의 지시부 안 상자,
- *  표시부에 글이 있는 필드는 빠진다) */
+ *  표시부에 글이 있는 필드는 빠진다). 이모지는 본문(extractRun)처럼 mc:Fallback 바로 아래 w:t 다 */
 function pieceText(el: Element, name: string, p: Element | null, { forms, hidden }: Shown): string | undefined {
-  if (name !== "t" && name !== "tab" && name !== "fldChar") return undefined
-  const run = el.parentNode as Element
+  if (name !== "t" && name !== "tab" && name !== "fldChar" && name !== "Fallback") return undefined
+  const run = (name === "Fallback" ? el.parentNode!.parentNode : el.parentNode) as Element
   let skip = hidden.get(run)
   if (skip === undefined) hidden.set(run, skip = isHiddenRun(run))
   if (skip) return ""
   if (name === "t") return el.textContent ?? ""
+  if (name === "Fallback") return getChildElements(el, "t").map(t => t.textContent ?? "").join("")
   if (name === "tab") return " "
   if (!p || !formFieldValue(el)) return ""
   let shown = forms.get(p)

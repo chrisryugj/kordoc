@@ -161,7 +161,7 @@ async function parseHeaderFooterBlocks(
   prepare: (part: Document, xml: string) => Promise<void>,
 ): Promise<IRBlock[]> {
   const out: IRBlock[] = []
-  const seenParts = new Set<string>()
+  const seenParts = new Set<string | JSZip.JSZipObject>()
   const seenText = new Set<string>()
   for (const ref of findElements(doc, `${kind}Reference`)) {
     const target = rels.get(getAttr(ref, "id") ?? "")
@@ -169,7 +169,8 @@ async function parseHeaderFooterBlocks(
     const path = target.startsWith("/") ? target.slice(1) : `word/${target}`
     const file = seenParts.has(path) ? null : xmlPartFile(zip, path, warnings)
     seenParts.add(path)
-    if (!file) continue
+    if (!file || seenParts.has(file)) continue // 이름만 다른 같은 파트("0/../header1.xml")
+    seenParts.add(file)
     const xml = await readZipEntry(file, "text")
     const partDoc = parseXml(xml, warnings, path)
     // Word 머리글 서식("[여기에 입력]")도 채우지 않은 콘텐츠 컨트롤 안내문이다

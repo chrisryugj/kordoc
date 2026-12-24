@@ -110,12 +110,14 @@ export function markStyleHidden(part: Document, xml: string, styles: Map<string,
   if (![...styles].some(([id, s]) => s.vanish && xml.includes(`"${id}"`))) return false
   const styleOf = (el: Element, props: string, name: string): boolean | undefined =>
     styles.get(getChildElements(el, props).flatMap(pr => getChildElements(pr, name)).map(s => getAttr(s, "val"))[0] ?? "")?.vanish
+  const paraHidden = new Map<Element, boolean | undefined>() // 문단마다 한 번만 읽는다: 실행마다 문단의 자식을 훑으면 실행 수의 제곱이다
   let found = false
   for (const r of findElements(part, "r")) {
     if (getChildElements(r, "rPr").some(pr => getChildElements(pr, "vanish").length > 0)) continue
     let p = r.parentNode as Element | null
     while (p && !matchesLocal(p, "p")) p = p.parentNode as Element | null
-    if (!(styleOf(r, "rPr", "rStyle") ?? (p && styleOf(p, "pPr", "pStyle")))) continue
+    if (p && !paraHidden.has(p)) paraHidden.set(p, styleOf(p, "pPr", "pStyle"))
+    if (!(styleOf(r, "rPr", "rStyle") ?? (p && paraHidden.get(p)))) continue
     STYLE_HIDDEN.add(r)
     found = true
   }

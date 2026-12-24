@@ -29,6 +29,12 @@ it("숨긴 스타일을 쓰지 않는 문서는 그대로고 경고도 없다", 
   assert.equal(r.warnings, undefined)
 })
 
+it("숨긴 스타일이 있는 문서에서 한 문단의 실행이 많아도 실행 수에 비례해 읽는다", async () => {
+  // 실행마다 문단의 자식을 훑어 실행 2만 개(2KB 파일)에 76초가 걸렸다
+  const n = 20_000, r = await read(para("z", R("숨김")) + P(R("가").repeat(n)))
+  assert.equal(r.success && r.markdown.trim(), "가".repeat(n))
+})
+
 it("숨긴 글이 든 문단의 메모는 보이는 글만으로 자리를 세고 그 문단을 가리킨다", async () => {
   const rels = `<Relationship Id="s" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="c" Type="${REL}/comments" Target="comments.xml"/>`
   const parts = { "word/styles.xml": styles, "word/comments.xml": WPART("comments", `<w:comment w:id="0">${P(R("확인"))}</w:comment>`) }

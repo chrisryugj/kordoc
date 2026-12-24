@@ -82,6 +82,16 @@ describe("OOXML 파트를 관계로 찾기", () => {
     assert.equal(await markdown(buf), "슬라이드 글")
   })
 
+  it("DOCX: 같은 머리글을 다른 이름으로 여러 번 가리켜도 한 번만 읽는다", async () => {
+    // "0/../header1.xml" 처럼 이름만 다른 관계 800개(8KB 파일)에 머리글을 800번 읽어 21초가 걸렸다
+    const n = 400, head = WPART("hdr", P(R("머리글 ")).repeat(2_000))
+    const refs = Array.from({ length: n }, (_, i) => `<w:sectPr><w:headerReference w:type="default" r:id="h${i}"/></w:sectPr>`).join("")
+    const r = await parse(await docx(P(R("본문")) + refs, Array.from({ length: n }, (_, i) => rel(`h${i}`, "header", `${i}/../header1.xml`)).join(""), { "word/header1.xml": head }))
+    assert.ok(r.success)
+    assert.equal(r.markdown.split("머리글").length, 2)
+    assert.ok(r.markdown.includes("본문"))
+  })
+
   it("관계는 있는데 파일에 없는 파트는 경고한다", async () => {
     const r = await parse(await docx(HEAD, DOC_RELS(""), { "word/numbering.xml": NUMBERING, "word/footnotes.xml": FOOTNOTES }))
     assert.deepEqual(messages(r), ["DOCX 스타일(제목·번호) 파트가 파일에 없어 그 내용 없이 읽었습니다: word/styles.xml"])
