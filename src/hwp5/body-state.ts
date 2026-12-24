@@ -4,6 +4,7 @@ import { NumberingState } from "./numbering.js"
 import { newTableCellBudget, type TableCellBudget } from "../table/builder.js"
 import type { HwpDocInfo } from "./record.js"
 import type { IRBlock, MemoNote, ParseWarning } from "../types.js"
+import { invisibleLog, type Ground, type InvisibleLog } from "../invisible-text.js"
 
 /** 중첩표/글상자 재귀 깊이 상한 — 표 "중첩 단계" 기준.
  *  실무 문서 중첩은 2~3단이라 8이면 충분하며, 바이너리 파싱 비용상
@@ -49,6 +50,8 @@ export interface Hwp5DocState {
   deletedImageIds?: Set<number>
   /** 문서 표 격자 칸 예산 (HWP3·HWPX 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */
   tableBudget: TableCellBudget
+  /** 보이지 않게 적힌 글 모음(hwp5/invisible.ts). seen 은 같은 문단을 두 번 읽어도 한 번만 세게 */
+  invisible: { log: InvisibleLog; seen: Set<string> }
 }
 
 export function createHwp5DocState(): Hwp5DocState {
@@ -64,6 +67,7 @@ export function createHwp5DocState(): Hwp5DocState {
     footerBlocks: [],
     memos: [],
     tableBudget: newTableCellBudget(),
+    invisible: { log: invisibleLog(), seen: new Set() },
   }
 }
 
@@ -97,6 +101,11 @@ export interface Hwp5Ctx {
   tableIds?: Map<number, string>
   /** 글상자 바로 안 문단 — HWPX drawText 문단처럼 강조 span 없이 평문 (글상자 안 표 칸은 칸 경로라 다시 끈다) */
   plainText?: boolean
+  /** 지금 문단 목록 뒤의 가장 가까운 바탕(칸·표·글상자 채움)과 구역의 쪽 배경: 보이지 않는 글 판정 (hwp5/invisible.ts) */
+  ground?: Ground
+  pageGround?: Ground
+  /** 머리말·꼬리말 안: 쪽마다 되풀이하는 글이라 보이지 않는 글 알림에 쪽을 적지 않는다 */
+  running?: boolean
 }
 
 /** 문단 내 CTRL_HEADER 1개의 파싱 상태 */

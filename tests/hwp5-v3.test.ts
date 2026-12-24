@@ -622,7 +622,8 @@ describe("STYLE 레코드 off-by-one 수정", () => {
     data.writeUInt32LE((2 << 23) | (1 << 25), 0) // headType=2(번호), paraLevel=1
     data.writeInt32LE(6000, 16) // 문단 위 간격 저장값(HWPUNIT 의 2배)
     data.writeUInt16LE(3, 30) // numberingId
+    data.writeUInt16LE(5, 32) // 문단 테두리/배경 ID
     const docInfo = parseDocInfo(readRecords(rec(TAG_DOC_PARA_SHAPE, 0, data)))
-    assert.deepEqual(docInfo.paraShapes[0], { headType: 2, paraLevel: 1, numberingId: 3, spaceBefore: 6000 })
+    assert.deepEqual(docInfo.paraShapes[0], { headType: 2, paraLevel: 1, numberingId: 3, spaceBefore: 6000, borderFillId: 5 })
   })
 })

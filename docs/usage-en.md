@@ -745,7 +745,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 import type {
   ParseResult, ParseSuccess, ParseFailure, FileType,
   IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
-  DocumentMetadata, ParseOptions, ErrorCode, OutlineItem,
+  DocumentMetadata, ParseOptions, ErrorCode, OutlineItem, InvisibleText,
   DiffResult, BlockDiff, CellDiff, DiffChangeType,
   FormField, FormResult, FormFieldType, FormFieldSchema, FormSchemaResult,
   FillResult, HwpxFillResult, FillOutputFormat, FillFormOutput,
@@ -786,6 +786,7 @@ import type {
 ## 🔒 Security
 
 - Guards against ZIP and decompression bombs, XXE, path traversal and SSRF — details in [SECURITY.md](../SECURITY.md).
+- **Invisible text notice**: white text on a white ground (every color channel at 248 or above) and text under 3pt stay in the output (Markdown unchanged) and are reported as facts. The block that holds the text carries `invisibleText: [{ text, chars, reason }]` (`text` first 80 characters, `chars` without spaces, `reason` `"color"` or `"size"`; text inside a table cell is marked on the table block; up to 200 places per document), and every place of four characters or more adds one `INVISIBLE_TEXT` to `warnings` (up to 20; the message has `1/3곳`, the reason, the character count and the first 40 characters; shorter places get a single line when they add up to 20 characters or more). Hidden text with no visible text in between counts as one place. Covers HWPX, HWP 5.x and DOCX (body, headers, footers and notes; color and size set directly on the run). Text counts as visible when the closest fill behind it, among paragraph, cell, table, text box and page background, is not white. Meant for apps that hand documents to an AI and need to catch instructions a person cannot see: kordoc does not judge, so harmless text such as an agency name typed in white next to a logo is reported too. White text over an ungrouped picture or shape placed behind it, over a master page or over a highlighter mark is also reported (telling would take page layout); DOCX text color inherited from styles and PDF are not checked. Hidden comments, DOCX hidden text (`w:vanish`) and hidden PPTX slides are still left out of the output and reported as `HIDDEN_TEXT_FILTERED`.
 - **Air-gapped networks**: `KORDOC_OFFLINE=1` blocks all outbound traffic, and `KORDOC_ROOT=<dir>` confines MCP file access to that directory. Offline install bundles and moving models: [docs/offline-deployment-en.md](offline-deployment-en.md).
 
 ---

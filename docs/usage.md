@@ -739,7 +739,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 import type {
   ParseResult, ParseSuccess, ParseFailure, FileType,
   IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
-  DocumentMetadata, ParseOptions, ErrorCode, OutlineItem,
+  DocumentMetadata, ParseOptions, ErrorCode, OutlineItem, InvisibleText,
   DiffResult, BlockDiff, CellDiff, DiffChangeType,
   FormField, FormResult, FormFieldType, FormFieldSchema, FormSchemaResult,
   FillResult, HwpxFillResult, FillOutputFormat, FillFormOutput,
@@ -780,6 +780,7 @@ import type {
 ## 🔒 보안
 
 - ZIP·압축 폭탄, XXE, 경로 순회, SSRF 를 막습니다 — 자세한 내용은 [SECURITY.md](../SECURITY.md).
+- **보이지 않게 적힌 글 알림**: 흰 바탕의 흰 글자(색 채널마다 248 이상)와 3pt 미만 글자를 본문에 그대로 두고(마크다운 불변) 사실만 알립니다. 그 글이 든 블록에 `invisibleText: [{ text, chars, reason }]` 를 싣고(`text` 앞 80자, `chars` 빈칸 뺀 글자 수, `reason` 은 `"color"`·`"size"`, 표 칸 안의 글이면 그 표 블록, 문서당 200곳까지), 네 글자 이상인 곳마다 `warnings` 에 `INVISIBLE_TEXT` 를 하나씩 냅니다(20곳까지, 메시지에 `1/3곳`·까닭·글자 수·앞 40자. 더 짧은 곳은 합쳐 20자 이상일 때 한 줄). 사이에 보이는 글이 없으면 한 곳으로 셉니다. 대상은 HWPX·HWP 5.x·DOCX(본문·머리글·바닥글·각주, 실행에 직접 건 색·크기)입니다. 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 흰색이 아니면 보이는 글로 보고 알리지 않습니다. 문서를 AI 에게 읽히는 앱이 사람 눈에 안 보이는 지시문을 가려낼 때 씁니다. kordoc 은 판단하지 않으므로 로고 옆에 흰 글자로 적은 기관 이름처럼 해롭지 않은 글도 알립니다. 묶이지 않고 글 뒤에 놓인 그림·도형, 바탕쪽, 형광펜 위의 흰 글자도 알리고(자리를 조판해야 알 수 있습니다), 스타일로 물려받은 DOCX 글자 색과 PDF 는 보지 않습니다. 숨은 설명·DOCX 숨긴 글(`w:vanish`)·PPTX 숨긴 슬라이드는 종전대로 출력에서 빠지고 `HIDDEN_TEXT_FILTERED` 로 알립니다.
 - **폐쇄망**: `KORDOC_OFFLINE=1` 은 모든 외부 통신을 막고, `KORDOC_ROOT=<디렉토리>` 는 MCP 파일 접근을 그 안으로 제한합니다. 오프라인 설치 번들·모델 옮기기는 [docs/offline-deployment.md](offline-deployment.md).
 
 ---

@@ -41,6 +41,7 @@ import { composeText } from "../shared/pua.js"
 import { mergeBlocksIntoCell, spansMatchText, type KordocTableChannel, type ParagraphInfo, type SubListContent } from "./section-results.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { chartObjectBlocks } from "./chart-objects.js"
+import { faintPieces, noteFaint, type FaintRun } from "./invisible.js"
 
 // ─── 섹션 XML 파싱 ──────────────────────────────────
 
@@ -904,6 +905,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
     }
   }
 
+  const faint: FaintRun[] = [] // 보이지 않는 글 후보(흰 글자·3pt 미만) 실행이 더한 자리
   const walk = (node: Node, depth: number = 0) => {
     if (depth > MAX_XML_DEPTH) return warnDepthCut(node, ctx)
     const children = node.childNodes
@@ -1085,7 +1087,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
         case "r": case "run": {
           const runCharPr = child.getAttribute("charPrIDRef")
           if (runCharPr && !charPrId) charPrId = runCharPr
-          const script = runCharPr ? styleMap?.charProperties.get(runCharPr)?.script : undefined
+          const runProp = runCharPr ? styleMap?.charProperties.get(runCharPr) : undefined, script = runProp?.script
           const start = text.length, nLinks = linkRanges.length, nOpen = openFields.length
           walk(child, depth + 1)
           if (script && linkRanges.length === nLinks && openFields.length === nOpen && runHasOnlyText(child)) {
@@ -1093,6 +1095,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
             // 글만 든 run 의 $ 는 리터럴(\$)이라 감싸도 된다(수식은 글만 든 run 이 아니다). 종전엔 $ 가 든 첨자 글을 감싸지 않아 "x<sup>\$a\$</sup>" 가 "x\$a\$"
             if (added && !/[\x1E\n]/.test(added)) text = text.slice(0, start) + wrapScript(added, script)
           }
+          if (runProp?.invisible) faint.push({ run: child, reason: runProp.invisible, from: start, to: text.length })
           break
         }
 
@@ -1101,6 +1104,7 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
     }
   }
   walk(para)
+  const hidden = faint.length ? faintPieces(faint, text) : undefined
 
   // 하이퍼링크 extent 인라인 적용 — 시작 내림차순 치환(HWP5와 동일), 겹침 금지.
   // anchor가 줄바꿈·표 경계 마커를 품으면 문법이 깨지므로 그 필드는 건너뛴다. 대괄호는 문자 참조로(escapeLinkLabel) :
@@ -1188,5 +1192,6 @@ function extractParagraphInfo(para: Element, styleMap?: HwpxStyleMap, ctx?: Walk
     }
   }
 
+  if (hidden && ctx) noteFaint(para, hidden, cleanText, ctx)
   return { text: cleanText, href, footnote, footnoteBlocks: noteHasTable ? noteBlocks : undefined, style, segments, placeholderSpans, ...(tocEntry ? { tocEntry } : {}) }
 }

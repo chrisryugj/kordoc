@@ -12,6 +12,8 @@ import type { ScriptKind } from "../script-tags.js"
 import type { Edges } from "../table/layout-frames.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 import { hwpxXmlVersion, parseRenderStyles } from "../render/head-styles.js"
+import type { InvisibleReason } from "../invisible-text.js"
+import { markFaintChars, type HwpxGrounds } from "./invisible.js"
 
 // ─── HWPX 스타일 정보 ──────────────────────────────
 
@@ -24,6 +26,8 @@ export interface HwpxCharProperty {
   /** 위·아래첨자 — <hh:supscript/>·<hh:subscript/> */
   script?: ScriptKind
   fontName?: string
+  /** 보이지 않는 글 후보(3pt 미만·음영 없는 흰 글자). 글 뒤의 바탕은 문단을 읽을 때 본다 (hwpx/invisible.ts) */
+  invisible?: InvisibleReason
 }
 
 /**
@@ -78,6 +82,8 @@ export interface HwpxStyleMap {
   paraHeadings: Map<string, ParaHeadingRef>  // paraPr id → heading 참조
   paraIndents: Map<string, { left: number; intent: number }>  // paraPr id → 들여쓰기(HWPUNIT, v4.0.4)
   borderEdges: Map<string, Edges>        // borderFill id → 보이는 변 (보이지 않는 틀 표 풀기, v4.17.0)
+  /** 보이지 않는 글 후보 글자 모양이 있는 문서만: 칸·문단 바탕을 칠하는 id (hwpx/invisible.ts) */
+  grounds?: HwpxGrounds
   /** paraPr id → 문단 위 간격(HWPUNIT, 렌더러 문단 기하와 같은 단위 해석). 쪽 프리패스가 문단 기준 표 자리를 잴 때 처음 부르면 header 를 읽는다 */
   spaceBefore?: (paraPrId: string) => number | undefined
 }
@@ -117,6 +123,7 @@ export async function extractHwpxStyles(zip: JSZip, decompressed?: { total: numb
 
       // charProperties 파싱
       parseCharProperties(domDoc, result.charProperties)
+      result.grounds = markFaintChars(domDoc, result.charProperties)
       // styles 파싱
       parseStyleElements(domDoc, result.styles)
       // 자동번호/글머리표/개요 정의 파싱 (v3.0)

@@ -232,7 +232,7 @@ export type {
   PageMarkdown, PageQuality, DocumentQualitySummary,
   IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
   BoundingBox, InlineStyle, ImageData, ExtractedImage,
-  DocumentMetadata, ParseOptions, ErrorCode, MemoNote,
+  DocumentMetadata, ParseOptions, ErrorCode, MemoNote, InvisibleText,
   ParseWarning, WarningCode, OutlineItem,
   DiffResult, BlockDiff, CellDiff, DiffChangeType,
   FormField, FormResult,

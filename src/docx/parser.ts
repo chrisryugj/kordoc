@@ -15,6 +15,8 @@ import { blocksToMarkdown, newTableCellBudget, tableBudgetWarning, type TableCel
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { docxComments } from "./comments.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { invisibleLog, reportInvisible } from "../invisible-text.js"
+import { collectDocxInvisible, docxGrounds, INVISIBLE_RUN_HINT, type DocxGrounds } from "./invisible.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
@@ -155,7 +157,7 @@ async function parseHeaderFooterBlocks(
   warnings: ParseWarning[],
   countText: (root: Node) => void,
   tableBudget: TableCellBudget,
-  dropPlaceholders?: (part: Document, xml: string) => Promise<void>,
+  prepare: (part: Document, xml: string) => Promise<void>,
 ): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   const seenParts = new Set<string>()
@@ -170,7 +172,7 @@ async function parseHeaderFooterBlocks(
     const xml = await readZipEntry(file, "text")
     const partDoc = parseXml(xml, warnings, path)
     // Word 머리글 서식("[여기에 입력]")도 채우지 않은 콘텐츠 컨트롤 안내문이다
-    if (dropPlaceholders) await dropPlaceholders(partDoc, xml)
+    await prepare(partDoc, xml)
     countText(partDoc)
     const partRels = await readPartRels(zip, path, warnings)
     const found: IRBlock[] = []
@@ -283,7 +285,22 @@ export async function parseDocxDocument(
   const dropPlaceholders = options?.includeFieldPlaceholders ? undefined : async (part: Document, xml: string) => {
     if (xml.includes("showingPlcHdr")) dropPlaceholderContent(part, await (glossary ??= readGlossaryPlaceholders(zip, rels, warnings)))
   }
-  if (dropPlaceholders) await dropPlaceholders(doc, docXml)
+  // 보이지 않게 적힌 글(흰 글자·3pt 미만): 후보가 있는 파트만 걷는다
+  const invisible = invisibleLog()
+  let grounds: DocxGrounds | undefined
+  const noteInvisibleRuns = async (part: Document): Promise<void> => {
+    grounds ??= docxGrounds(doc, stylesFile ? await readZipEntry(stylesFile, "text").then(xml => parseXml(xml)).catch(() => undefined) : undefined)
+    collectDocxInvisible(part, grounds, invisible)
+  }
+  const prepare = async (part: Document, xml: string): Promise<void> => {
+    if (dropPlaceholders) await dropPlaceholders(part, xml)
+    if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)
+  }
+  await prepare(doc, docXml)
+  for (const file of [fnFile, enFile]) {
+    const xml = file ? await readZipEntry(file, "text").catch(() => "") : ""
+    if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(parseXml(xml))
+  }
   const body = findElements(doc, "body")
   if (body.length === 0) {
     throw new KordocError("DOCX 본문(w:body)을 찾을 수 없습니다")
@@ -417,9 +434,9 @@ export async function parseDocxDocument(
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
   // 펼침 인자로 넘기지 않는다: 표 칸 예산에 걸린 머리글 표는 칸 글 문단 수십만 개일 수 있다
-  const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget, dropPlaceholders)
+  const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget, prepare)
   if (headerBlocks.length) { const body = blocks.splice(0); for (const b of headerBlocks) blocks.push(b); for (const b of body) blocks.push(b) }
-  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget, dropPlaceholders)
+  const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget, prepare)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
   const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage
@@ -471,6 +488,8 @@ export async function parseDocxDocument(
   const budgetWarning = tableBudgetWarning(tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
+  // DOCX 실행은 쪽을 모른다: 쪽 범위로 거른 문서는 남은 블록에서 찾은 글만 알린다
+  reportInvisible(invisible, blocks, warnings, rendered && options?.pages ? new Set() : undefined)
 
   // 메모(word/comments.xml) — 본문에 섞지 않고 결과 memos 로 (HWP·HWPX 메모와 같다)
   let memos: MemoNote[] = []

@@ -8,6 +8,7 @@ import { DOMParser } from "../xml/dom.js"
 import type JSZip from "jszip"
 import { KordocError, unzipLimitBytes } from "../utils.js"
 import type { CellContext, IRBlock, MemoNote, ParseWarning } from "../types.js"
+import { invisibleLog, type InvisibleLog } from "../invisible-text.js"
 // WalkCtx.styleMap 타입 참조 — 타입 전용이라 styles.ts와의 순환은 컴파일 시 소거됨
 import type { HwpxStyleMap } from "./styles.js"
 import type { HwpxChartParts } from "./chart-parts.js"
@@ -245,6 +246,8 @@ export interface SectionShared {
   depthWarned?: boolean
   /** 문서 표 격자 칸 예산 (HWP3·HWP5 와 같은 규칙, table/builder claimTableCells). 파서가 다 읽은 뒤 tableBudgetWarning 으로 알린다 */
   tableBudget: TableCellBudget
+  /** 보이지 않게 적힌 글 모음(hwpx/invisible.ts). seen 은 같은 문단을 두 번 읽어도 한 번만 세게 */
+  invisible: { log: InvisibleLog; seen: WeakSet<Element> }
 }
 
 export function createSectionShared(): SectionShared {
@@ -256,6 +259,7 @@ export function createSectionShared(): SectionShared {
     tocTexts: new Set(),
     memos: { list: [], seen: new WeakSet() },
     tableBudget: newTableCellBudget(),
+    invisible: { log: invisibleLog(), seen: new WeakSet() },
   }
 }
 

@@ -35,6 +35,7 @@ import { clearSectionOleReferences, hwp5OleAnchorPages, hwp5OleControls, suppres
 export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type Hwp5DocState } from "./body.js"
 
 import { locateMemoBlocks } from "../memo-notes.js"
+import { reportInvisible } from "../invisible-text.js"
 import { extractHwp5Metadata } from "./summary-info.js"
 import { detectHwp5Headings } from "./headings.js"
 export { summaryInfoMetadata } from "./summary-info.js"
@@ -524,6 +525,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     }
   }
   const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos, warnings) : undefined
+  reportInvisible(doc.invisible.log, flatBlocks, warnings, pageFilter ?? undefined)
   let chartSource: ReturnType<typeof prepareChartRenderSource> | undefined
   if (renderCharts) {
     if (sectionCap && sections.length === MAX_SECTIONS) {

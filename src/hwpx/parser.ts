@@ -39,6 +39,7 @@ import { extractImagesFromZip } from "./images.js"
 import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { reportInvisible } from "../invisible-text.js"
 import { HwpxChartRenderSource } from "./chart-render-source.js"
 import { CHART_ELEMENT, hwpxMayHoldCharts, loadHwpxChartParts } from "./chart-parts.js"
 
@@ -156,7 +157,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   if (chartParts) shared.chartCases = true
   if (chartTables) shared.chartParts = chartParts
   // 섹션 근사 폴백 시 블록 pageNumber를 섹션 번호로 되돌리기 위한 구간 기록
-  const sectionRanges: Array<{ sectionNum: number; start: number; end: number }> = []
+  const sectionRanges: Array<{ sectionNum: number; start: number; end: number; faint: number }> = []
   const chartSource = renderCharts && chartParts ? new HwpxChartRenderSource(zip, chartParts) : undefined
   let parsedSections = 0
   /** 구역마다 렌더러가 찍지 않는 문서 끝 빈 구역 후보면 그 구역이 더한 쪽 수, 아니면 -1 */
@@ -188,7 +189,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       chartSource ? (doc, ctx) => chartSource.inspectSection(file.name, doc, ctx) : undefined)
     // 펼침 인자는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다.
     for (const b of section) allBlocks.push(b)
-    sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length })
+    sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length, faint: shared.invisible.log.hits.length })
     blankPages[si] = si > 0 && section.length === 0 && blankSection(document.documentElement as unknown as Element) ? shared.pageState.base - baseBefore : -1
     trailPages[si] = hwpxSectionTrail.get(document.documentElement as unknown as Element) ?? 0
     parsedSections++
@@ -244,14 +245,16 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   if (!layoutPages) {
     // 섹션 근사 — 종전(v4.7.2까지) 의미 그대로 pageNumber = 섹션 번호
     clearRowPages(allBlocks)
+    let h = 0
     for (const r of sectionRanges) {
       for (let b = r.start; b < r.end; b++) assignSectionPage(allBlocks[b], r.sectionNum)
+      for (const hits = shared.invisible.log.hits; h < r.faint; h++) if (hits[h].page !== undefined) hits[h].page = r.sectionNum
     }
   }
 
   // 페이지 범위 필터 — layout: 실제 페이지, section: 섹션 번호 (종전 섹션 스킵과 동일 결과)
-  if (options?.pages) {
-    const pageFilter = parsePageRange(options.pages, metadata.pageCount)
+  const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : undefined
+  if (pageFilter) {
     // 쪽을 넘는 표는 행이 놓인 쪽마다 갈라 그 쪽 행만 남긴다(#369)
     allBlocks = (layoutPages ? splitRowPagedTables(allBlocks) : allBlocks).filter(b => b.pageNumber != null && pageFilter.has(b.pageNumber))
     if (!layoutPages) {
@@ -284,6 +287,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   const markdown = textOnly ? "" : blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
+  reportInvisible(shared.invisible.log, shown, warnings, pageFilter)
   const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)
   return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...(charts && chartSource ? {
     nativeChartImages: charts.charts, chartRenderBuffer: charts.legacy,
