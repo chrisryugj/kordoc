@@ -438,6 +438,8 @@ export async function parseDocxDocument(
   }
 
   // 글머리표 하위 수준을 앞 항목의 children 으로 — 쪽 범위로 거른 뒤(걸러지는 블록이 자식 안에 숨지 않게), 머리글·바닥글을 붙이기 전(본문만 중첩)
+  // 바닥글이 붙을 마지막 쪽: 중첩하기 전에 잰다 — 중첩하면 하위 항목이 최상위 블록 목록에서 빠져 그 쪽 번호가 안 보인다
+  const lastPage = blocks.reduce((m, b) => Math.max(m, b?.pageNumber ?? 0), 0)
   nestBulletItems(blocks)
 
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
@@ -446,7 +448,7 @@ export async function parseDocxDocument(
   if (headerBlocks.length) { const body = blocks.splice(0); for (const b of headerBlocks) blocks.push(b); for (const b of body) blocks.push(b) }
   const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget, prepare)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
-  const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
+  // lastPage 는 위에서(nestBulletItems 앞) 쟀다
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage
   for (const b of footerBlocks) blocks.push(b)
   if (rendered && options?.pages) {

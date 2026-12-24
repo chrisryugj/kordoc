@@ -29,7 +29,8 @@ function clip(m: MemoNote): Pick<MemoNote, "anchor" | "paragraph" | "offset"> {
 }
 
 /** 블록 글 — 표는 칸 글까지 (칸 안 메모를 그 표 블록에 붙이려고) */
-function blockText(b: IRBlock): string {
+function blockText(b: IRBlock | undefined): string {
+  if (!b) return ""
   if (b.type !== "table" || !b.table) return b.text ?? ""
   return b.table.cells.flat().map(c => c?.text ?? "").join("\n")
 }
@@ -71,13 +72,31 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
     noteDropped(budget, warnings)
     return out
   }
-  const keys = blocks.map(b => squash(blockText(b)))
+  // 블록마다 찾는 글: 블록 글에 하위 목록 항목(children) 글을 이은 것. 정확히 같은 글 색인(exact)에는 블록 글과 항목 글을 따로 넣되
+  // 순번은 모두 그 항목을 품은 최상위 블록의 것이다: 하위 항목에 단 메모가 그 블록에 붙는다
   const exact = new Map<string, number[]>()
-  keys.forEach((t, j) => {
+  const index = (t: string, j: number): void => {
     if (!t) return
     const list = exact.get(t)
-    if (list) list.push(j)
-    else exact.set(t, [j])
+    if (!list) exact.set(t, [j])
+    else if (list[list.length - 1] !== j) list.push(j)
+  }
+  // 빈 자리(undefined)는 건너뛴다. Array.from 은 성긴 배열의 빈 자리도 돌아 빈 글을 둔다(map 은 빈 자리를 비워 둬 keys[j].length 가 터진다)
+  const keys = Array.from(blocks, (b: IRBlock | undefined, j) => {
+    const own = squash(blockText(b))
+    index(own, j)
+    let key = own
+    // 항목 글은 재귀 없이 문서 순서로 모은다: 깊은 사슬이 호출 스택을 넘기지 않게
+    const todo = [...(b?.children ?? [])].reverse()
+    while (todo.length) {
+      const c = todo.pop()
+      if (!c) continue
+      const t = squash(blockText(c))
+      index(t, j)
+      key += t
+      if (c.children) for (let i = c.children.length - 1; i >= 0; i--) todo.push(c.children[i])
+    }
+    return key
   })
   const missing = new Set<string>()
   // [lo, hi) 에서 k 를 품은 첫 블록. 없으면 -1, 찾기 예산이 다하면 -2
