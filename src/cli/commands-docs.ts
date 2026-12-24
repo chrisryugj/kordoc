@@ -9,6 +9,7 @@ import { readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
+import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
 
 
 export function registerDocCommands(program: Command): void {
@@ -630,9 +631,12 @@ export function registerDocCommands(program: Command): void {
           for (const d of diffs) {
             if (d.type === "unchanged") continue
             const mark = d.type === "added" ? "+" : d.type === "removed" ? "-" : "~"
-            const text = (blk?: { text?: string; table?: unknown }) => (blk?.text ?? (blk?.table ? "[표]" : "")).replace(/\s+/g, " ").slice(0, 160)
-            if (d.type === "modified") process.stdout.write(`~ ${text(d.before)}\n  → ${text(d.after)}\n`)
-            else process.stdout.write(`${mark} ${text(d.after ?? d.before)}\n`)
+            const text = (blk?: { text?: string; table?: unknown }) => (blk?.text ?? (blk?.table ? "[표]" : "")).replace(/\s+/g, " ")
+            if (d.type === "modified") {
+              // 앞 160자만 보이면 긴 문단의 뒤쪽 변경이 보이지 않고, 표는 어느 칸이 바뀌었는지 알 수 없었다
+              const [before, after] = changedExcerpts(text(d.before), text(d.after), 160)
+              process.stdout.write(`~ ${before}\n  → ${after}\n${(d.cellDiffs ? cellChangeLines(d.cellDiffs) : []).map(line => `  ${line}\n`).join("")}`)
+            } else process.stdout.write(`${mark} ${text(d.after ?? d.before).slice(0, 160)}\n`)
           }
         }
         process.exit(stats.added + stats.removed + stats.modified > 0 ? 1 : 0)

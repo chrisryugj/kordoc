@@ -8,6 +8,8 @@ import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
+import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
+import type { IRBlock } from "../types.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_RESPONSE_CHARS, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
 
@@ -455,7 +457,7 @@ export function registerParseTools(mcp: McpServer): void {
 
   server.tool(
     "compare_documents",
-    "두 한국 문서 파일을 비교하여 추가/삭제/변경된 블록을 표시합니다. 신구대조표 생성에 활용됩니다. 크로스 포맷(HWP↔HWPX) 비교 가능.",
+    "두 한국 문서 파일을 비교하여 추가/삭제/변경된 블록을 표시합니다(변경은 이후 글 아래 이전 글, 표는 바뀐 칸마다 이전 → 이후). 신구대조표 생성에 활용됩니다. 크로스 포맷(HWP↔HWPX) 비교 가능.",
     {
       file_path_a: z.string().min(1).describe("비교 원본 문서의 절대 경로"),
       file_path_b: z.string().min(1).describe("비교 대상 문서의 절대 경로"),
@@ -468,24 +470,37 @@ export function registerParseTools(mcp: McpServer): void {
         const result = await compare(bufA, bufB)
         const { stats, diffs } = result
 
-        const lines: string[] = [
-          `## 문서 비교 결과`,
-          `추가: ${stats.added} | 삭제: ${stats.removed} | 변경: ${stats.modified} | 동일: ${stats.unchanged}`,
-          "",
-        ]
-
-        for (const d of diffs) {
-          const prefix = d.type === "added" ? "+" : d.type === "removed" ? "-" : d.type === "modified" ? "~" : " "
-          const block = d.after ?? d.before
-          const text = block?.type === "list" && block.listMarker !== undefined
-            ? blocksToMarkdown([block]).replace(/\s+/g, " ")
-            : d.after?.text || d.before?.text || (d.after?.table ? "[테이블]" : d.before?.table ? "[테이블]" : "")
-          const sim = d.similarity !== undefined ? ` (${(d.similarity * 100).toFixed(0)}%)` : ""
-          lines.push(`${prefix} ${text.substring(0, 200)}${sim}`)
+        const textOf = (block: IRBlock | undefined): string => block?.type === "list" && block.listMarker !== undefined
+          ? blocksToMarkdown([block]).replace(/\s+/g, " ")
+          : block?.text || (block?.table ? "[테이블]" : "")
+        /** withSame 이 아니면 같은 블록 줄을 뺀다 */
+        const report = (withSame: boolean): string => {
+          const lines = [
+            `## 문서 비교 결과`,
+            `추가: ${stats.added} | 삭제: ${stats.removed} | 변경: ${stats.modified} | 동일: ${stats.unchanged}`,
+            ...(withSame ? [] : [`(응답 상한을 넘어 같은 블록 ${stats.unchanged.toLocaleString()}개는 줄에서 뺐습니다)`]),
+            "",
+          ]
+          for (const d of diffs) {
+            if (d.type === "modified") {
+              // 신구대조에는 이전 글과 바뀐 자리가 있어야 한다. 종전엔 이후 글의 앞 200자만 냈다
+              const [before, after] = changedExcerpts(textOf(d.before).replace(/\s+/g, " "), textOf(d.after).replace(/\s+/g, " "), 200)
+              lines.push(`~ ${after}${d.similarity !== undefined ? ` (${Math.min(99, Math.round(d.similarity * 100))}%)` : ""}`)
+              const cells = d.cellDiffs ? cellChangeLines(d.cellDiffs) : []
+              if (before !== after) lines.push(`  이전: ${before}`)
+              else if (!cells.length) lines.push("  (글은 같고 단계·링크·각주·강조·합친 칸 같은 꾸밈이 바뀜)")
+              lines.push(...cells.map(line => `  ${line}`))
+            } else if (withSame || d.type !== "unchanged") {
+              const text = textOf(d.after ?? d.before)
+              lines.push(`${d.type === "added" ? "+" : d.type === "removed" ? "-" : " "} ${text.slice(0, cutIndex(text, 200))}${d.similarity !== undefined ? ` (${(d.similarity * 100).toFixed(0)}%)` : ""}`)
+            }
+          }
+          return lines.join("\n")
         }
+        const full = report(true)
 
         return {
-          content: [{ type: "text", text: capResponseText(lines.join("\n")) }],
+          content: [{ type: "text", text: full.length <= MAX_RESPONSE_CHARS ? full : capResponseText(report(false), undefined, "문서를 나눠 비교하거나 CLI kordoc compare --json 으로 전부 받으세요") }],
         }
       } catch (err) {
         return {
