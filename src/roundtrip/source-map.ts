@@ -104,6 +104,8 @@ export interface ScanCell {
   addrTagRange?: { start: number; end: number }
   /** <hp:tc name="…"> — kordoc 생성기의 왕복 마커(`__kordoc_h1` 등) 판독용 */
   name?: string
+  /** 글상자를 뺀 칸 글. 스캔이 채우지 않고 filler-hwpx 가 처음 볼 때 적어 둔다 */
+  text?: string
 }
 
 /** 스캔된 표 */

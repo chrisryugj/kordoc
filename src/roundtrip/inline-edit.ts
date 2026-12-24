@@ -364,15 +364,26 @@ export function flagsPerChar(segs: string[], flags: number[]): number[] {
   return out
 }
 
+/** run 여는 태그 */
+interface RunOpen { start: number; tag: string; prefix: string }
+
 /** 원문 위치 pos 를 감싸는 run 여는 태그 — 문단 시작부터 run 여닫음을 세어 가장 안쪽 (못 찾으면 undefined) */
-export function runOpenAt(xml: string, from: number, pos: number): { start: number; tag: string; prefix: string } | undefined {
-  const stack: Array<{ start: number; tag: string; prefix: string }> = []
-  for (const m of xml.slice(from, pos).matchAll(/<(\/?)(?:(\w+):)?run\b[^>]*?(\/?)>/g)) {
+export function runOpenAt(xml: string, from: number, pos: number): RunOpen | undefined {
+  return runsOpenAt(xml, from, [pos])[0]
+}
+
+/** 자리 여럿(오름차순)의 runOpenAt 을 한 번에: 자리마다 문단 시작부터 다시 세면 한 문단에 run 이 많을 때 run 수의 제곱이다 */
+export function runsOpenAt(xml: string, from: number, at: number[]): Array<RunOpen | undefined> {
+  const out: Array<RunOpen | undefined> = [], stack: RunOpen[] = []
+  if (at.length === 0) return out
+  for (const m of xml.slice(from, at[at.length - 1]).matchAll(/<(\/?)(?:(\w+):)?run\b[^>]*?(\/?)>/g)) {
+    while (at[out.length] <= from + m.index!) out.push(stack[stack.length - 1])
     if (m[3]) continue
     if (m[1]) stack.pop()
     else stack.push({ start: from + m.index!, tag: m[0], prefix: m[2] ?? "" })
   }
-  return stack[stack.length - 1]
+  while (out.length < at.length) out.push(stack[stack.length - 1])
+  return out
 }
 
 /**
