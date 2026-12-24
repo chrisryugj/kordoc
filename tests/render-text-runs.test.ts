@@ -12,7 +12,7 @@ import { faceClassForRaster, faceClassForReflow } from "../src/hwpx/text-metrics
 import { fitTextLength } from "../src/render/rasterize.js"
 
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
-const FACES = ["바탕", "휴먼명조", "돋움", "HY견고딕", "맑은 고딕"]
+const FACES = ["바탕", "휴먼명조", "돋움", "HY견고딕", "맑은 고딕", "한양중고딕", "한양신명조"]
 const LANGS = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"]
 const langs = (v: number | Record<string, number>): string => ["hangul", "latin", "hanja", "japanese", "other", "symbol", "user"].map(l => `${l}="${typeof v === "number" ? v : v[l] ?? v.hangul}"`).join(" ")
 interface Char { height?: number; font?: number | Record<string, number>; ratio?: number | Record<string, number>; spacing?: number; offset?: number; attr?: string; extra?: string }
@@ -176,6 +176,24 @@ describe("render: 글꼴 이름", () => {
     assert.match(hwpFaceToCssStack("돋움"), /^'Dotum','돋움','Haansoft Dotum'/)
     assert.match(hwpFaceToCssStack("한양견고딕"), /^'한양견고딕','HY견고딕'/)
     assert.match(hwpFaceToCssStack("HYHeadLine-Medium"), /^HYHeadLine-Medium,'HY헤드라인M'/)
+  })
+  it("이름 끝에 굵기가 든 HY 글꼴은 그 말을 뺀 이름도 대체 글꼴보다 앞에 둔다. 윈도우 크롬이 HY헤드라인M 을 찾지 못해 제목이 얇은 한컴돋움으로 나왔다", () => {
+    for (const [face, family] of [["HY헤드라인M", "HYHeadLine"], ["HYHeadLine-Medium", "HYHeadLine"], ["HYHeadLine M", "HYHeadLine"], ["HY중고딕", "HYGothic"], ["HYGothic-Medium", "HYGothic"],
+      ["HY신명조", "HYSinMyeongJo"], ["HYSinMyeongJo-Medium", "HYSinMyeongJo"], ["신명 태명조", "HYSinMyeongJo"], ["HY그래픽M", "HYGraphic"], ["한양그래픽", "HYGraphic"], ["HY궁서B", "HYGungSo"], ["한양궁서", "HYGungSo"], ["HY엽서M", "HYPost"], ["HY엽서L", "HYPost Light"]]) {
+      const names = hwpFaceToCssStack(face).replace(/'/g, "").split(","), at = names.indexOf(family)
+      assert.equal(names[0], face); assert.ok(at > 0 && at < names.findIndex(n => n.startsWith("Haansoft")), names.join())
+    }
+  })
+  it("한컴 전용 글꼴은 한컴 PDF 글자와 모양이 가까운 차례로 대신한다. 한양신명조는 휴먼명조로 나와 굵었다", () => {
+    assert.match(hwpFaceToCssStack("한양신명조"), /^'한양신명조','Haansoft Batang','HY신명조',HYSinMyeongJo,'휴먼명조',/)
+    assert.match(hwpFaceToCssStack("한양중고딕"), /^'한양중고딕','Haansoft Dotum','HY중고딕',HYGothic,/)
+  })
+  it("굵은 한양중고딕·한양신명조는 HY 글꼴로 그린다. 한컴돋움·한컴바탕의 굵은 글꼴은 얇아 제목이 굵어 보이지 않았다", async () => {
+    const font = { hangul: 5, latin: 6 }, svg = await page(run("제목AB", 1) + run("본문CD"), [{ font }, { font, extra: "<hh:bold/>" }])
+    assert.match(find(svg, "제목").attrs, /font-family="'한양중고딕','HY중고딕',HYGothic,'Haansoft Dotum',/)
+    assert.match(find(svg, "AB").attrs, /font-family="'한양신명조','HY신명조',HYSinMyeongJo,'휴먼명조','Haansoft Batang',/)
+    assert.match(find(svg, "본문").attrs, /font-family="'한양중고딕','Haansoft Dotum',/)
+    assert.match(find(svg, "CD").attrs, /font-family="'한양신명조','Haansoft Batang',/)
   })
   it("영문 HFT 는 글자 폭과 모양이 같은 글꼴로 그린다. HCI Poppy 는 Palatino, HCI Tulip 은 Times New Roman 이다(한컴 PDF 글자 87종·58종)", () => {
     assert.match(hwpFaceToCssStack("HCI Poppy"), /^'HCI Poppy','Palatino Linotype',Palatino,'Times New Roman','Haansoft Batang',.*,serif$/)

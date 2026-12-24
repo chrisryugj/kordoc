@@ -68,6 +68,11 @@ describe("hwp5-scene: DocInfo → RenderStyles", () => {
     const c2 = st.charPr.get("2")!
     assert.equal(c2.height, 600); assert.equal(c2.italic, true); assert.equal(c2.underline, true); assert.equal(c2.ratio, 90); assert.equal(c2.spacing, -5)
   })
+  it("charPr: 굵은 한컴 전용 글꼴은 HWPX 와 같이 HY 글꼴을 먼저 찾는다", () => {
+    const st = buildHwp5RenderStyles([idMappings([0, 1, 1, 1, 1, 1, 1, 1, 0, 2, 0, 0, 0, 1, 0, 0]), faceName("한양중고딕"), docCharShape(), docCharShape({ bold: true }), docParaShape()])
+    assert.match(st.charPr.get("0")!.fontFamily!, /^'한양중고딕','Haansoft Dotum',/)
+    assert.match(st.charPr.get("1")!.fontFamily!, /^'한양중고딕','HY중고딕',HYGothic,'Haansoft Dotum',/)
+  })
   it("paraAlign·paraGeom: 정렬 코드 → JUSTIFY/CENTER, 줄간격", () => {
     const st = buildHwp5RenderStyles(docInfoRecords())
     assert.equal(st.paraAlign.get("0"), "JUSTIFY")

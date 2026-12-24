@@ -287,11 +287,23 @@ const FONT_ALIASES: Record<string, string> = nameTable({
   "나눔명조": "'NanumMyeongjo','나눔명조'",
   "맑은 고딕 Semilight": "'Malgun Gothic Semilight','맑은 고딕'",
   // HY 글꼴의 영문 이름으로 적힌 문서(rhwp k-water-rfp-2024 13쪽 제목이 대체 글꼴로 얇게 나왔다)
-  "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M'",
-  "HYHeadLine M": "'HYHeadLine M','HY헤드라인M'",
+  "HYHeadLine-Medium": "HYHeadLine-Medium,'HY헤드라인M',HYHeadLine",
+  "HYHeadLine M": "'HYHeadLine M','HY헤드라인M',HYHeadLine",
   "HYGothic-Extra": "HYGothic-Extra,'HY견고딕'",
-  "HYGothic-Medium": "HYGothic-Medium,'HY중고딕'",
+  "HYGothic-Medium": "HYGothic-Medium,'HY중고딕',HYGothic",
   "HYMyeongJo-Extra": "HYMyeongJo-Extra,'HY견명조'",
+  // 윈도우 크롬·엣지는 이 글꼴들을 굵기를 뺀 영문 이름으로만 찾는다(깔린 한글 글꼴 49개를 이름마다 물은 결과: HY헤드라인M·HYHeadLine-Medium 은 찾지 못하고 HYHeadLine 은
+  // H2hdrM 을 고른다). HYPost 는 HY엽서M 이고 HY엽서L 은 HYPost Light 로 찾는다. HY견고딕·HY견명조·HY울릉도는 제 이름으로 찾는다
+  "HY헤드라인M": "'HY헤드라인M',HYHeadLine",
+  "HY중고딕": "'HY중고딕',HYGothic",
+  "HY신명조": "'HY신명조',HYSinMyeongJo",
+  "HYSinMyeongJo-Medium": "HYSinMyeongJo-Medium,'HY신명조',HYSinMyeongJo",
+  "HY그래픽M": "'HY그래픽M',HYGraphic",
+  "HY궁서B": "'HY궁서B',HYGungSo",
+  "HY엽서M": "'HY엽서M',HYPost",
+  "HY엽서L": "'HY엽서L','HYPost Light'",
+  "HY목각파임B": "'HY목각파임B',HYPMokGak",
+  "HY얕은샘물M": "'HY얕은샘물M',HYShortSamul",
   "MalgunGothic": "'Malgun Gothic','맑은 고딕'",
   "새굴림": "'New Gulim','새굴림','Gulim','굴림'",
   "New Gulim": "'New Gulim','새굴림','Gulim','굴림'",
@@ -305,14 +317,20 @@ export function isSerifFace(face: string): boolean {
 }
 
 /** 한컴 전용(HFT) 글꼴은 다른 프로그램이 쓸 글꼴 파일이 없다. 같은 모양의 TTF 를 바로 뒤에 둔다. 한컴 PDF 글자와 그림으로 견준 차례다
- *  (한양신명조 8문서의 그림 차이: 휴먼명조 5.2·한컴바탕 6.2·함초롬바탕 8.6. 한양견고딕은 HY견고딕과 같은 모양. 영문 글꼴은 글자마다 겹쳐 다른
- *  넓이가 em² 의 몇 % 인지다: HCI Poppy 87자 Palatino Linotype 3.2·Palatino 3.5·Times New Roman 7.5, HCI Tulip 58자 Times New Roman 3.6·Arial 10.2,
- *  HCI Hollyhock 61자 Arial 3.2. 셋 다 글자 폭도 그 글꼴과 같다) */
+ *  (글 조각마다 자리를 맞추고 잰 차이가 PDF 의 먹 넓이의 몇 % 인지, 96·144·216dpi. 한양신명조 10문서: 한컴바탕 63·69·70, HY신명조 65·73·78, 휴먼명조 85·91·99.
+ *  한양중고딕 10문서: 한컴돋움 51·58·64, HY중고딕 54·64·77, 돋움 64·70·65. 신명 태명조 200조각 216dpi: HY신명조 85, 한컴바탕 87, 휴먼명조 99. 한양견고딕은 HY견고딕과
+ *  같은 모양. 영문 글꼴은 글자마다 겹쳐 다른 넓이가 em² 의 몇 % 인지다: HCI Poppy 87자 Palatino Linotype 3.2·Palatino 3.5·Times New Roman 7.5, HCI Tulip 58자
+ *  Times New Roman 3.6·Arial 10.2, HCI Hollyhock 61자 Arial 3.2. 셋 다 글자 폭도 그 글꼴과 같다). HY 글꼴 뒤의 영문 이름은 FONT_ALIASES 와 같은 이유다.
+ *  굵은 글은 한컴바탕·한컴돋움을 뺀다. 두 글꼴의 굵은 파일이 얇아 먹 넓이가 PDF 의 0.80·0.73배인데, 브라우저가 굵게 만든 HY신명조·HY중고딕은 1.05·1.06배다
+ *  (144dpi. 96·144dpi 차이는 한양신명조 17문서 38·45 → 36·44, 한양중고딕 18문서 46·58 → 41·55) */
 const HFT_KIN: Array<[RegExp, string]> = [
-  [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'HY중고딕'"], [/그래픽/, "'HY그래픽'"], [/궁서/, "'HY궁서'"],
-  [/명조/, "'HY신명조','휴먼명조'"], [/^HCI Poppy/, "'Palatino Linotype',Palatino,'Times New Roman'"], [/^HCI Tulip/, "'Times New Roman'"], [/^HCI Hollyhock/, "Arial"],
+  [/견명조/, "'HY견명조'"], [/견고딕|태고딕/, "'HY견고딕'"], [/중고딕/, "'Haansoft Dotum','HY중고딕',HYGothic"], [/그래픽/, "'HY그래픽',HYGraphic"], [/궁서/, "'HY궁서',HYGungSo"],
+  [/한양신명조/, "'Haansoft Batang','HY신명조',HYSinMyeongJo,'휴먼명조'"], [/명조/, "'HY신명조',HYSinMyeongJo,'휴먼명조'"], [/^HCI Poppy/, "'Palatino Linotype',Palatino,'Times New Roman'"], [/^HCI Tulip/, "'Times New Roman'"], [/^HCI Hollyhock/, "Arial"],
 ]
-const hftKin = (face: string): string => /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
+const hftKin = (face: string, bold: boolean): string => {
+  const kin = /^(#|한양|신명|HCI |명조$|고딕$|신명조$|중고딕$|견고딕$|견명조$)/.test(face) ? HFT_KIN.find(([re]) => re.test(face))?.[1] ?? "" : ""
+  return bold ? kin.replace(/^'Haansoft \w+',/, "") : kin
+}
 
 /** CSS font-family 토큰 인용 — 영숫자·하이픈만이면 무인용, 그 외(공백·한글)는 작은따옴표 */
 function cssQuote(name: string): string {
@@ -323,7 +341,7 @@ function cssQuote(name: string): string {
  * HWP 글꼴명 → CSS font-family 스택. 정확한 글꼴 먼저, 이어서 계열 폴백(명조=serif /
  * 고딕=sans, 각 한국어 렌더 가능 글꼴 포함)을 붙여 미설치 시에도 획 계열을 보존한다.
  */
-export function hwpFaceToCssStack(face: string | null | undefined): string {
+export function hwpFaceToCssStack(face: string | null | undefined, bold = false): string {
   const trimmed = (face ?? "").trim()
   if (!trimmed) return ""
   // 글꼴이 없으면 한컴은 한컴바탕으로 찍고(한컴 PDF: -윤명조120·Arial Unicode MS 자리), 바탕·돋움 글과도 한컴바탕·한컴돋움이 가장 가깝다
@@ -331,7 +349,7 @@ export function hwpFaceToCssStack(face: string | null | undefined): string {
   const generic = isSerifFace(trimmed)
     ? "'Haansoft Batang','Batang','HCR Batang','Noto Serif KR',serif"
     : "'Haansoft Dotum','Dotum','HCR Dotum','Malgun Gothic','Noto Sans KR',sans-serif"
-  const kin = hftKin(trimmed), head = FONT_ALIASES[trimmed] ?? (kin ? `${cssQuote(trimmed)},${kin}` : cssQuote(trimmed))
+  const kin = hftKin(trimmed, bold), head = FONT_ALIASES[trimmed] ?? (kin ? `${cssQuote(trimmed)},${kin}` : cssQuote(trimmed))
   return `${head},${generic}`
 }
 
@@ -594,8 +612,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         // 영문 목록 없는 합성 문서 PDF 40건 모두 영문이 Haansoft Batang)
         const latinFace = latinFonts.get(fontRef?.getAttribute("latin") ?? "") ?? (latinFonts.size === 0 && hangulFonts.size > 0 ? "한컴바탕" : undefined)
         const latinHft = hftLatin.get(fontRef?.getAttribute("latin") ?? "")
-        const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0)
-        const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f) } : {}) })
+        const offsetEl = findChildByLocalName(el, "offset"), offset = num(offsetEl, "hangul", 0), bold = findChildByLocalName(el, "bold") != null
+        const draw = (f: string | undefined, off: number): Pick<RenderLangStyle, "offset" | "fontFamily"> => ({ ...(off ? { offset: off } : {}), ...(f ? { fontFamily: hwpFaceToCssStack(f, bold) } : {}) })
         const latin: RenderLangStyle = { face: latinFace ?? face, ratio: num(ratioEl, "latin", 100), spacing: num(spacingEl, "latin", 0), rel: num(relEl, "latin", 100), ...(latinHft ? { hft: latinHft } : {}), ...draw(latinFace ?? face, num(offsetEl, "latin", 0)) }
         const rel = num(relEl, "hangul", 100)
         const hangulRatio = Number(ratioEl?.getAttribute("hangul")) || 100, hangulSpacing = Number(spacingEl?.getAttribute("hangul")) || 0, hangulHft = hftHangul.get(fontRef?.getAttribute("hangul") ?? "")
@@ -609,7 +627,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         styles.charPr.set(id, {
           // 크기 0 글자는 한컴이 자리 없이 둔다(인쇄에도 없다): 1000 으로 바꿔 읽으면 다시 짤 때 줄이 늘어 쪽이 넘어갔다
           height: el.getAttribute("height") === "0" ? 0 : Number(el.getAttribute("height")) || 1000,
-          bold: findChildByLocalName(el, "bold") != null,
+          bold,
           italic: findChildByLocalName(el, "italic") != null,
           underline: underlineEl != null && (underlineEl.getAttribute("type") ?? "NONE") !== "NONE",
           ...lineOf(underlineEl, findChildByLocalName(el, "strikeout")),
@@ -618,7 +636,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
           color: textColor !== "#000000" ? docColor(textColor) : undefined,
           ratio: Number(ratioEl?.getAttribute("hangul")) || 100,
           spacing: Number(spacingEl?.getAttribute("hangul")) || 0,
-          fontFamily: face ? hwpFaceToCssStack(face) : undefined,
+          fontFamily: face ? hwpFaceToCssStack(face, bold) : undefined,
           face,
           ...(rel !== 100 ? { rel } : {}),
           // 흰 음영은 흰 바탕에서 보이지 않고 색 칸 위에서만 흰 상자가 된다 — 확인 전이라 그리지 않는다
