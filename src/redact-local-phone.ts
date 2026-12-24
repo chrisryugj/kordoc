@@ -67,6 +67,8 @@ const PERSON = `(?<who>[${NAME_SURNAMES}][가-힣○●◯*×]{2})`
 const OFFICE = "(?:[가-힣]{2,10}(?:(?<![결효성초경통부전사인여투교다])과|팀|(?<!데이터)센터|담당관|사무소|지소)|[가-힣]{0,10}(?:보건소|당직실|대변인실|사무실|상황실|민원실|비서실|도서관|복지관|공단|재단|협회|위원회|본부))"
 /** 번호 바로 앞 여는 괄호의 앞이 직위·부서 — "이가온 과장("·"대변인실("·"담당자 김가온(" */
 const WHO_PAREN_RE = new RegExp(`(?:${POSITION}(?:(?:\\s*[:：]\\s*|\\s+)${PERSON})?|${OFFICE})\\s?[(（]\\s?$`)
+/** 그 가운데 부서·기관 — 뒤 괄호의 「연도-번호」 는 그 부서의 문서 번호다("홍보과(2025-1234)") */
+const OFFICE_PAREN_RE = new RegExp(`${OFFICE}\\s?[(（]\\s?$`)
 /** 번호 바로 앞이 직위와 세 글자 이름 — "홍보담당관 김가온 "·"담당자: 김가온 ", 이름과 직위 — "김가온 주무관 " */
 const WHO_AFTER_RE = new RegExp(`${POSITION}(?:\\s*[:：]\\s*|\\s+)${PERSON}\\s?[:：]?\\s?$`)
 const WHO_BEFORE_RE = new RegExp(`(?<![가-힣])${PERSON}\\s?${POSITION}\\s?[:：]?\\s?$`)
@@ -136,9 +138,9 @@ function chained(x: Match, s: string, at: number, mid: string, year: boolean): b
     && /^[\s,·、/()[\]:~∼\\\d가-힣-]*$/.test(gap) && !/\r?\n|\\n/.test(gap)
 }
 
-/** 직위·이름이 앞에 있나. 이름 자리의 낱말("담당 인원수"·"주무관 성과급")은 사람이 아니다 */
-function whoBefore(own: string): boolean {
-  if (WHO_PAREN_RE.test(own)) return true
+/** 직위·이름이 앞에 있나. 이름 자리의 낱말("담당 인원수"·"주무관 성과급")은 사람이 아니다. year: 국번이 연도 모양 */
+function whoBefore(own: string, year: boolean): boolean {
+  if (WHO_PAREN_RE.test(own)) return !(year && OFFICE_PAREN_RE.test(own))
   const m = WHO_AFTER_RE.exec(own) ?? WHO_BEFORE_RE.exec(own)
   return !!m && !notPersonName(m.groups!.who) && !/^(?:성과|인건|연구|인원|전결|기본|공제|지급|전체)|[급액]$/.test(m.groups!.who)
 }
@@ -170,7 +172,7 @@ export function localPhoneOk(x: Match): boolean {
   // "2071-2100" 은 기후 전망 기간에 흔하다
   const reach = year || (YEAR_RE.test(mid) && last === "2100") ? 0 : 6
   if (gapOk(behind(own, WORD_RE), reach) || gapOk(behind(own, LETTER_RE), reach)) return true
-  if (TIGHT_RE.test(own) || AREA_BEFORE_RE.test(own) || whoBefore(own)) return true
+  if (TIGHT_RE.test(own) || AREA_BEFORE_RE.test(own) || whoBefore(own, year)) return true
   if (ASK_AFTER_RE.test(after) && !OTHER_RE.test(own.slice(-12))) return true
   if (chained(x, s, at, mid, year)) return true
   if (letters(own) <= 2 && own.length <= 6) {
