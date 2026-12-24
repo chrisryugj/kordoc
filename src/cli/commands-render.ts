@@ -1,11 +1,13 @@
 /** kordoc CLI 명령 — 렌더 — render·crop·tables·render-worker */
 
-import { writeFileSync, mkdirSync } from "fs"
+import { mkdirSync } from "fs"
 import { dirname, resolve } from "path"
-import { VERSION, toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
+import { VERSION, toArrayBuffer, KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
+import { writeResult } from "../shared/write-result.js"
+import { commandError } from "./command-error.js"
 
 // 옵션 값은 렌더 전에 옵션 이름을 적어 거절한다. 종전엔 --max-width abc·0·-100 이 래스터에서 "문서 처리 중 오류" 로만 끝났고,
 // --padding -5000 은 1×1 화소 조각을 썼고, --reflow-mode charall(오타)은 말없이 keep 으로 돌았다
@@ -67,7 +69,7 @@ export function registerRenderCommands(program: Command): void {
           const buffer = await readInputFile(absPath)
           const result = await renderHwpxToSvg(toArrayBuffer(buffer), { highlights, reflow: opts.reflow, reflowMode, password: rootOpts.password })
           mkdirSync(dirname(outPath), { recursive: true })
-          writeFileSync(outPath, result.svg, "utf-8")
+          writeResult(outPath, result.svg)
           if (!silent) {
             process.stderr.write(`[kordoc] 렌더 (${result.pageCount}페이지, ${result.width}x${result.height}pt, 텍스트 ${result.stats.texts}·이미지 ${result.stats.images}·표 ${result.stats.tables}) → ${outPath}\n`)
             for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
@@ -85,7 +87,7 @@ export function registerRenderCommands(program: Command): void {
           const outPath = resolve(output ?? stem + "." + ext)
           createOutputGuard([absPath])([outPath])
           mkdirSync(dirname(outPath), { recursive: true })
-          writeFileSync(outPath, assets[0].data)
+          writeResult(outPath, assets[0].data)
           written.push(outPath)
         } else {
           if (!outDir) throw new KordocError(`페이지 ${assets.length}장 산출은 --out-dir 이 필요합니다 (한 쪽만 내려면 --pages 로 선택)`)
@@ -95,7 +97,7 @@ export function registerRenderCommands(program: Command): void {
           assertSvgFilesSize(assets)
           mkdirSync(resolve(outDir), { recursive: true })
           assets.forEach((a, i) => {
-            writeFileSync(outPaths[i], a.data)
+            writeResult(outPaths[i], a.data)
             written.push(outPaths[i])
           })
         }
@@ -105,7 +107,7 @@ export function registerRenderCommands(program: Command): void {
         }
       } catch (err) {
         // exit(1) 을 바로 부르면 파이프 stderr 가 유실된다 — exitCode 로 정상 종료
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exitCode = 1
       }
     })
@@ -148,14 +150,14 @@ export function registerRenderCommands(program: Command): void {
         mkdirSync(dir, { recursive: true })
         const manifest = regions.map(r => {
           const name = cropName(r)
-          writeFileSync(resolve(dir, name), r.data)
+          writeResult(resolve(dir, name), r.data)
           return { file: name, id: r.region.id, type: r.region.type, sourceId: r.region.sourceId, parentId: r.region.parentId, page: r.page, bbox: r.bbox, widthPx: r.widthPx, heightPx: r.heightPx }
         })
-        writeFileSync(resolve(dir, "regions.json"), JSON.stringify(manifest, null, 2))
+        writeResult(resolve(dir, "regions.json"), JSON.stringify(manifest, null, 2))
         if (!silent) process.stderr.write(`[kordoc] crop ${regions.length}건 (${types.join(",")}) → ${dir}\n`)
       } catch (err) {
         // exit(1) 을 바로 부르면 파이프 stderr 가 유실된다 — exitCode 로 정상 종료
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exitCode = 1
       }
     })
@@ -204,7 +206,7 @@ export function registerRenderCommands(program: Command): void {
         const report = tables.map((t, ti) => {
           const crops = t.crops.map((c, ci) => {
             const name = names[ti][ci]
-            if (dir) writeFileSync(resolve(dir, name), c.data)
+            if (dir) writeResult(resolve(dir, name), c.data)
             return { file: dir ? name : undefined, page: c.page, bbox: c.bbox }
           })
           return {
@@ -214,14 +216,14 @@ export function registerRenderCommands(program: Command): void {
           }
         })
         const json = JSON.stringify(report, null, 2)
-        if (jsonPath) { mkdirSync(dirname(jsonPath), { recursive: true }); writeFileSync(jsonPath, json + "\n") }
+        if (jsonPath) { mkdirSync(dirname(jsonPath), { recursive: true }); writeResult(jsonPath, json + "\n") }
         else process.stdout.write(json + "\n")
         if (!silent) {
           const kinds = report.reduce<Record<string, number>>((m, r) => { m[r.classification.kind] = (m[r.classification.kind] ?? 0) + 1; return m }, {})
           process.stderr.write(`[kordoc] 표 ${report.length}개 (${Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(", ")}) crop ${report.reduce((n, r) => n + r.crops.length, 0)}건${jsonPath ? ` → ${jsonPath}` : ""}\n`)
         }
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exitCode = 1
       }
     })
@@ -259,10 +261,10 @@ export function registerRenderCommands(program: Command): void {
             highlights: req.highlight, reflow: req.reflow, reflowMode: req.reflowMode as "keep" | "charAll" | undefined,
           })
           mkdirSync(dirname(outPath), { recursive: true })
-          writeFileSync(outPath, result.svg, "utf-8")
+          writeResult(outPath, result.svg)
           write({ id, ok: true, out: outPath, width: result.width, height: result.height, pageCount: result.pageCount, stats: result.stats, warnings: result.warnings })
         } catch (err) {
-          write({ id, ok: false, error: sanitizeError(err) })
+          write({ id, ok: false, error: commandError(err) })
         }
       }
     })

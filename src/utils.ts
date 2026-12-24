@@ -43,17 +43,35 @@ function isFileNotFound(err: unknown): boolean {
   return typeof msg === "string" && /ENOENT|no such file or directory/i.test(msg)
 }
 
+/** 파일 시스템 오류 코드별 안내(CLI·라이브러리 sanitizeError, MCP describeError 공용) */
+const FS_HINTS: Record<string, string> = {
+  ENOENT: "파일 또는 디렉토리를 찾을 수 없습니다",
+  EACCES: "읽거나 쓸 권한이 없습니다. 권한을 확인하거나 다른 폴더를 쓰세요",
+  EPERM: "읽거나 쓰는 것이 거부되었습니다. 다른 프로그램(한글 등)에서 열어 두었으면 닫고, 권한을 확인하세요",
+  EBUSY: "다른 프로그램(한글 등)이 쓰고 있는 파일입니다. 닫은 뒤 다시 시도하세요",
+  EISDIR: "파일이 아니라 폴더입니다. 파일 이름까지 적으세요",
+  ENOTDIR: "경로 중간에 폴더가 아닌 파일이 있습니다",
+  EEXIST: "같은 이름의 파일이 이미 있어 폴더를 만들 수 없습니다",
+  EROFS: "읽기 전용 위치라 쓸 수 없습니다. 다른 폴더를 쓰세요",
+  ENOSPC: "디스크 공간이 부족합니다",
+  ENAMETOOLONG: "파일 이름이나 경로가 너무 깁니다",
+}
+
+/** 파일 시스템 오류면 그 안내, 아니면 undefined */
+export function fsErrorHint(err: unknown): string | undefined {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code
+  return typeof code === "string" && Object.hasOwn(FS_HINTS, code) ? FS_HINTS[code] : undefined
+}
+
 /**
- * 에러 메시지 정제 — KordocError는 그대로, ENOENT 만 구분 문구, 나머지는 일반 메시지로 대체.
+ * 에러 메시지 정제: KordocError는 그대로, 파일 시스템 오류는 코드별 안내, 나머지는 일반 메시지로 대체.
  * 파일시스템 경로, 스택 트레이스 등 내부 정보 노출 방지.
  */
 export function sanitizeError(err: unknown): string {
   if (err instanceof KordocError) return err.message
-  // 없는 파일은 문서 문제가 아니라 고칠 수 있는 입력 문제다 — 사유를 숨기지 않는다.
+  // 없는 파일·권한·열어 둔 파일·디스크 참은 문서 문제가 아니라 고칠 수 있는 문제다. 사유를 숨기지 않는다(종전엔 없는 파일만 구분했다).
   // 경로는 노출하지 않는다(어느 파일인지는 stderr·실패 JSON 의 basename 이 알린다).
-  // 문구는 MCP describeError 의 ENOENT 힌트와 같은 표현을 쓴다.
-  if (isFileNotFound(err)) return "파일 또는 디렉토리를 찾을 수 없습니다"
-  return "문서 처리 중 오류가 발생했습니다"
+  return isFileNotFound(err) ? FS_HINTS.ENOENT : fsErrorHint(err) ?? "문서 처리 중 오류가 발생했습니다"
 }
 
 /** 글을 end 자(UTF-16)에서 자를 자리. 두 자리 글자(이모지·확장 한자) 한가운데면 한 자 앞: 반쪽은 JSON 에 "\ud83d" 로 나가 엄격한 파서가 못 읽는다 */

@@ -9,7 +9,7 @@
 
 import { readInputFile } from "../shared/input-file.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
-import { KordocError, toArrayBuffer } from "../utils.js"
+import { KordocError, sanitizeError, toArrayBuffer } from "../utils.js"
 import { parsePageRange, pageRangeError } from "../page-range.js"
 import { renderHwpxPages, renderHwpxPartsPages } from "./svg-render.js"
 import { renderHwp5Pages } from "./hwp5-scene.js"
@@ -87,7 +87,7 @@ async function loadBuffer(input: RenderInput): Promise<ArrayBuffer> {
       return toArrayBuffer(await readInputFile(input))
     } catch (err) {
       const code = err instanceof Error && "code" in err ? (err as NodeJS.ErrnoException).code : undefined
-      throw new KordocError(code === "ENOENT" ? `파일을 찾을 수 없습니다: ${input}` : err instanceof KordocError ? `파일 읽기 실패: ${input} (${err.message})` : `파일 읽기 실패: ${input}`)
+      throw new KordocError(code === "ENOENT" ? `파일을 찾을 수 없습니다: ${input}` : `파일 읽기 실패: ${input} (${sanitizeError(err)})`)
     }
   }
   if (Buffer.isBuffer(input)) return toArrayBuffer(input)

@@ -1,16 +1,17 @@
 /** kordoc CLI 명령 — 문서 처리 — watch·fill·seal·patch·validate */
 
-import { writeFileSync, mkdirSync, statSync } from "fs"
+import { mkdirSync, statSync } from "fs"
 import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
 import type { FillInput } from "../index.js"
-import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
+import { toArrayBuffer, KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
+import { writeResult } from "../shared/write-result.js"
+import { commandError } from "./command-error.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
 import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
-
 
 export function registerDocCommands(program: Command): void {
   program
@@ -139,7 +140,7 @@ export function registerDocCommands(program: Command): void {
           await fillRoster(form, roster, { formats, fileName: opts.name }, async ({ name, result }) => {
             const out = resolve(dir, `${name}.hwpx`)
             guard([out])
-            writeFileSync(out, Buffer.from(result.buffer))
+            writeResult(out, Buffer.from(result.buffer))
             if (result.filled.length === 0) empty++
           })
           if (!opts.silent) process.stderr.write(`[kordoc] 명단 ${roster.rows.length}줄 → ${dir} 에 HWPX ${roster.rows.length}개${empty ? ` (한 칸도 못 채운 줄 ${empty}개)` : ""}\n`)
@@ -302,7 +303,7 @@ export function registerDocCommands(program: Command): void {
             }
             if (opts.output) {
               mkdirSync(dirname(resolve(opts.output)), { recursive: true })
-              writeFileSync(resolve(opts.output), await hwpxOut(hwpxResult.buffer))
+              writeResult(resolve(opts.output), await hwpxOut(hwpxResult.buffer))
               if (!opts.silent) process.stderr.write(`[kordoc] → ${resolve(opts.output)}\n`)
             } else {
               process.stdout.write(Buffer.from(hwpxResult.buffer))
@@ -347,7 +348,7 @@ export function registerDocCommands(program: Command): void {
           const hwpxBuffer = await markdownToHwpx(markdown)
           if (opts.output) {
             mkdirSync(dirname(resolve(opts.output)), { recursive: true })
-            writeFileSync(resolve(opts.output), await hwpxOut(hwpxBuffer))
+            writeResult(resolve(opts.output), await hwpxOut(hwpxBuffer))
             if (!opts.silent) process.stderr.write(`[kordoc] → ${resolve(opts.output)}\n`)
           } else {
             process.stdout.write(Buffer.from(hwpxBuffer))
@@ -355,7 +356,7 @@ export function registerDocCommands(program: Command): void {
         } else {
           if (opts.output) {
             mkdirSync(dirname(resolve(opts.output)), { recursive: true })
-            writeFileSync(resolve(opts.output), markdown, "utf-8")
+            writeResult(resolve(opts.output), markdown)
             if (!opts.silent) process.stderr.write(`[kordoc] → ${resolve(opts.output)}\n`)
           } else if (opts.mask) {
             // 채운 값(주민번호·연락처 등)이 터미널 로그에 남지 않게 본문 대신 안내 (MCP mask_values와 동일 취지)
@@ -365,7 +366,7 @@ export function registerDocCommands(program: Command): void {
           }
         }
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -456,7 +457,7 @@ export function registerDocCommands(program: Command): void {
         // 출력이 입력 서식·도장 그림(또는 그 별칭)이면 쓰지 않는다: 종전엔 -o 입력이면 원본을 덮었다 (memo·patch 와 같은 규칙)
         createOutputGuard([file, opts.image])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, Buffer.from(result.buffer))
+        writeResult(outPath, Buffer.from(result.buffer))
         if (!silent) {
           for (const w of convertWarnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
           for (const p of result.placed) {
@@ -466,7 +467,7 @@ export function registerDocCommands(program: Command): void {
           process.stderr.write(`[kordoc] → ${outPath}\n`)
         }
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -516,14 +517,14 @@ export function registerDocCommands(program: Command): void {
         // 출력이 입력과 같으면 쓰지 않는다 (원본을 덮었다)
         createOutputGuard([file])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, Buffer.from(result.buffer))
+        writeResult(outPath, Buffer.from(result.buffer))
         if (!silent) {
           for (const w of convertWarnings) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
           for (const p of result.placed) process.stderr.write(`[kordoc] 메모 ${p.number}: "${p.anchor}" #${p.occurrence}\n`)
           process.stderr.write(`[kordoc] → ${outPath}\n`)
         }
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -571,7 +572,7 @@ export function registerDocCommands(program: Command): void {
         if (rewrite && rewriteOut) {
           createOutputGuard([original, edited])([rewriteOut])
           mkdirSync(dirname(rewriteOut), { recursive: true })
-          writeFileSync(rewriteOut, rewrite.data)
+          writeResult(rewriteOut, rewrite.data)
           if (!silent && !opts.json) process.stderr.write(`[kordoc] 대체본(편집 내용 전부 반영, ${{ patch: "원본 서식 그대로 HWPX 로 바꿔 반영", template: "원본 서식 견본", plain: "kordoc 기본 서식" }[rewrite.how]}) → ${rewriteOut}\n`)
         }
 
@@ -582,7 +583,7 @@ export function registerDocCommands(program: Command): void {
         }
 
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, result.data)
+        writeResult(outPath, result.data)
 
         if (opts.json) {
           // 외부 도구가 부분 적용(skip)·검증 잔차를 사용자에게 알릴 수 있게 — --silent 로는 사유가 통째로 사라졌다
@@ -608,7 +609,7 @@ export function registerDocCommands(program: Command): void {
         }
         if (result.skipped.length > 0) process.exitCode = 2
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -641,7 +642,7 @@ export function registerDocCommands(program: Command): void {
         }
         process.exit(stats.added + stats.removed + stats.modified > 0 ? 1 : 0)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(2)
       }
     })
@@ -667,7 +668,7 @@ export function registerDocCommands(program: Command): void {
         }
         if (!result.ok) process.exit(1)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })

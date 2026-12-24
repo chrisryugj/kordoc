@@ -1,11 +1,13 @@
 /** kordoc CLI 명령 — 기관팩 — pack build·info */
 
-import { writeFileSync, mkdirSync, existsSync, statSync } from "fs"
+import { mkdirSync, existsSync, statSync } from "fs"
 import { basename, dirname, resolve } from "path"
-import { KordocError, sanitizeError } from "../utils.js"
+import { KordocError } from "../utils.js"
 import { readInputFile } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
+import { writeResult } from "../shared/write-result.js"
+import { commandError } from "./command-error.js"
 import { MAX_PACK_SAMPLE_BYTES } from "../hwpx/agency-pack.js"
 
 export function registerPackCommands(program: Command): void {
@@ -51,11 +53,11 @@ export function registerPackCommands(program: Command): void {
         // 경로 글자가 달라도 같은 파일(견본의 하드 링크·심볼릭 링크)이면 견본을 덮지 않는다
         createOutputGuard(samples)([out])
         mkdirSync(dirname(out), { recursive: true })
-        writeFileSync(out, bytes)
+        writeResult(out, bytes)
         if (opts.json) process.stdout.write(JSON.stringify({ output: out, manifest }, null, 2) + "\n")
         else process.stderr.write(`[kordoc] 기관팩 → ${out}\n${packSummary(manifest)}\n작성 요령: kordoc pack info "${out}" --guide\n`)
       } catch (err) {
-        process.stderr.write(`[kordoc] ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -74,7 +76,7 @@ export function registerPackCommands(program: Command): void {
         if (opts.json) process.stdout.write(JSON.stringify(p.manifest, null, 2) + "\n")
         else process.stdout.write(`${packSummary(p.manifest)}\n${opts.guide ? `\n${p.guide}\n` : ""}`)
       } catch (err) {
-        process.stderr.write(`[kordoc] ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] ${commandError(err)}\n`)
         process.exit(1)
       }
     })

@@ -78,7 +78,7 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     } catch (err) {
       const msg = err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT"
         ? `파일을 찾을 수 없습니다: ${input}`
-        : err instanceof KordocError ? `파일 읽기 실패: ${input} (${err.message})` : `파일 읽기 실패: ${input}`
+        : `파일 읽기 실패: ${input} (${sanitizeError(err)})`
       return { success: false, fileType: "unknown", error: msg, code: classifyError(err) }
     }
   } else if (Buffer.isBuffer(input)) {

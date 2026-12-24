@@ -1,20 +1,21 @@
 /** Shared sequential conversion path for the CLI and batch workers. */
 
-import { writeFileSync, mkdirSync, statSync } from "fs"
-import { basename, resolve } from "path"
+import { mkdirSync, statSync } from "fs"
+import { basename, dirname, resolve } from "path"
 import { readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import type { OptionValues } from "commander"
 import { detectFormat, detectZipFormat, inspectOle2Format, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import type { ParseOptions } from "../types.js"
 import type { OcrEngineOptions } from "../ocr/options.js"
-import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
-import { detectImageMime } from "../hwp5/images.js"
+import { toArrayBuffer, classifyError, KordocError } from "../utils.js"
 import { toPlainMarkdown } from "../plain-markdown.js"
 import { toHtmlTables } from "../html-tables.js"
 import { htmlCellLinks } from "../html-cell-links.js"
 import { chartBatch, ChartLayoutBatch, type ChartBatchOptions } from "../render/chart-batch.js"
 import { createOutputGuard } from "./output-path.js"
+import { linkSavedImages, saveImageFiles, writeResult } from "../shared/write-result.js"
+import { commandError } from "./command-error.js"
 
 export const ocrModes = new Map<string, boolean | "force" | undefined>([
   ["auto", undefined],
@@ -186,17 +187,10 @@ async function convertSequentially(
         && (opts.format === "chunks" || (!hasImageRef(result.markdown) && !result.pages?.some(page => hasImageRef(page.markdown))))
       // 그림을 파일로 저장하는 실행(--out-dir 또는 단일 파일 --output, 아래 saveImages)이면 이미지 참조 경로에 images/ 접두사 추가
       // (인라인 모드에선 이미지가 마크다운에 임베드되므로 건너뜀). 종전엔 --out-dir 만 봐서 -o 결과의 그림 링크가 전부 깨졌다(#94).
-      // <img src> 는 병합/중첩 표 셀 경로(table/builder.ts) — 마크다운 문법과 함께 둘 다 바꿔야 참조가 안 깨진다
       const savesImageFiles = !imagesInlined && Boolean(opts.outDir || (opts.output && files.length === 1))
       // 그림은 문서마다 images/<문서 이름>/ 에 — 같은 폴더로 여러 문서를 변환하면 image_001.png 가 서로 덮어써졌다(#98).
       const docStem = (opts.output && files.length === 1 ? basename(opts.output) : fileName).replace(/\.[^.]+$/, "")
-      const encodedStem = docStem
-        .replace(/[\s"#%&<>?[\]\\`|\x00-\x1f\x7f]/g, encodeURIComponent)
-        .replace(/\(/g, "%28").replace(/\)/g, "%29")
-      const imgLink = `images/${encodedStem}/`
-      const linkImages = (text: string): string => savesImageFiles && result.images?.length
-        ? text.replace(/(!\[image\]\(|<img\b[^>]*\bsrc=")image_/g, (_match, prefix: string) => `${prefix}${imgLink}image_`)
-        : text
+      const linkImages = (text: string): string => savesImageFiles && result.images?.length ? linkSavedImages(text, docStem) : text
       // json 직렬화 — refsOnly면 이미지 바이트를 빼고 저장 경로만 남긴다.
       // 이미지가 수백 장인 문서는 base64 총량이 V8 문자열 한계를 넘어 RangeError 로
       // 터졌고, 그 예외가 성공 로그 뒤 비-JSON 출력이 되어 파이프라인이 깨졌다 (#65).
@@ -262,20 +256,7 @@ async function convertSequentially(
       // 이미지 저장 (--out-dir 또는 --output 시) — 실제 인라인된 경우(HWP5)에만 미저장, 그 외엔 저장 유지
       const saveImages = (dir: string) => {
         if (!result.images?.length || imagesInlined) return
-        const imgDir = resolve(dir, "images", docStem)
-        mkdirSync(imgDir, { recursive: true })
-        for (const img of result.images) {
-          writeFileSync(resolve(imgDir, img.filename), img.data)
-        }
-        // images/<문서 이름>/manifest.json — 소비자가 확장자·매직바이트 추측 없이 형식 분기(#70).
-        // mimeType 은 매직바이트 실측 우선 — 확장자 유래 선언값은 실데이터와 어긋날 수 있다.
-        const manifest = result.images.map(img => ({
-          name: img.filename,
-          mimeType: detectImageMime(img.data) ?? img.mimeType,
-          bytes: img.data.length,
-          ...(img.source ? { source: img.source } : {}),
-        }))
-        writeFileSync(resolve(imgDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8")
+        const imgDir = saveImageFiles(dir, docStem, result.images)
         if (showProgress) process.stderr.write(`  → ${result.images.length}개 이미지 → ${imgDir} (manifest.json 포함)\n`)
       }
 
@@ -301,11 +282,14 @@ async function convertSequentially(
           const images = Object.fromEntries((result.images ?? []).map(img => [img.filename, img.data]))
           hwpx = new Uint8Array(await markdownToHwpx(result.markdown, Object.keys(images).length ? { images } : undefined))
         }
-        writeFileSync(opts.output, hwpx)
+        mkdirSync(dirname(resolve(opts.output)), { recursive: true })
+        writeResult(opts.output, hwpx)
         if (showProgress) process.stderr.write(`  → ${opts.output}\n`)
       } else if (opts.output && files.length === 1) {
         assertSafeDestination(opts.output, resolve(opts.output, ".."))
-        writeFileSync(opts.output, output, "utf-8")
+        // 다른 명령의 -o 와 -d 처럼 없는 폴더는 만든다. 종전엔 입력 파일을 찾을 수 없다는 말(FILE_NOT_FOUND)로 끝났다
+        mkdirSync(dirname(resolve(opts.output)), { recursive: true })
+        writeResult(opts.output, output)
         if (showProgress) process.stderr.write(`  → ${opts.output}\n`)
         saveImages(resolve(opts.output, ".."))
       } else if (opts.outDir) {
@@ -314,14 +298,14 @@ async function convertSequentially(
         // 확장자 없는 입력("slides")도 이름 뒤에 붙인다 — 종전 replace 는 그대로 두어 -d 가 입력 폴더면 입력 파일을 덮어썼다
         const outPath = resolve(opts.outDir, fileName.replace(/\.[^.]+$/, "") + outExt)
         assertSafeDestination(outPath, opts.outDir)
-        writeFileSync(outPath, output, "utf-8")
+        writeResult(outPath, output)
         if (showProgress) process.stderr.write(`  → ${outPath}\n`)
         saveImages(opts.outDir)
       } else {
         writeOutput(output + "\n")
       }
     } catch (err) {
-      writeDiagnostic(`\n[kordoc] ERROR: ${fileName} — ${sanitizeError(err)}\n`)
+      writeDiagnostic(`\n[kordoc] ERROR: ${fileName} — ${commandError(err, fileName)}\n`)
       // 파싱 이후(출력·직렬화) 단계에서 터져도 실패 JSON 을 내야 호출자가 원인 코드로
       // 분기할 수 있다 — 종전엔 성공 로그 뒤 비-JSON 이었다 (#65). json 외 포맷에도
       // 동일 계약을 적용한다 (#69).
@@ -331,7 +315,7 @@ async function convertSequentially(
         // 다중 입력에서 어느 파일이 실패했는지 호출자가 기계적으로 특정할 수 있게 한다 (#69).
         // basename 만 노출 — 전체 경로는 내부 정보로 보아 넣지 않는다.
         file: fileName,
-        error: sanitizeError(err),
+        error: commandError(err, fileName),
         code: classifyError(err),
       }, null, 2) + "\n")
       failed = true

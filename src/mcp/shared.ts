@@ -6,7 +6,7 @@ import { randomBytes } from "crypto"
 import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
-import { toArrayBuffer, sanitizeError, classifyError, cutIndex, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
+import { toArrayBuffer, sanitizeError, classifyError, cutIndex, fsErrorHint, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
 import { assertWithinRoot, onDisk } from "../shared/offline.js"
 import { assertToolActive } from "./limits.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -183,15 +183,7 @@ export function describeError(err: unknown): string {
   if (err instanceof KordocError) return err.message
   const code = (err as NodeJS.ErrnoException)?.code
   if (typeof code === "string" && /^E[A-Z]+$/.test(code)) {
-    const hints: Record<string, string> = {
-      ENOENT: "파일 또는 디렉토리를 찾을 수 없습니다",
-      EACCES: "접근 권한이 없습니다",
-      EPERM: "작업 권한이 없습니다",
-      EISDIR: "파일이 아니라 디렉토리입니다",
-      ENOTDIR: "경로 중간이 디렉토리가 아닙니다",
-      ENOSPC: "디스크 공간이 부족합니다",
-    }
-    return `파일 시스템 오류 [${code}]: ${hints[code] ?? "경로와 권한을 확인하세요"}`
+    return `파일 시스템 오류 [${code}]: ${fsErrorHint(err) ?? "경로와 권한을 확인하세요"}`
   }
   const cls = classifyError(err)
   return cls === "PARSE_ERROR" ? sanitizeError(err) : `문서 처리 중 오류가 발생했습니다 (${cls})`

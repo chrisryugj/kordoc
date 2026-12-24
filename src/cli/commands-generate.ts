@@ -1,6 +1,6 @@
 /** kordoc CLI 명령 — 생성·검수 — generate·profile·lint·redact */
 
-import { writeFileSync, mkdirSync, statSync, existsSync } from "fs"
+import { mkdirSync, statSync, existsSync } from "fs"
 import { basename, dirname, extname, resolve } from "path"
 import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
@@ -10,6 +10,8 @@ import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
 import { readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
+import { writeResult } from "../shared/write-result.js"
+import { commandError } from "./command-error.js"
 
 /** --template 과 함께 못 쓰는 옵션 (commander 키) — 서식·쪽·이미지는 견본이 정한다 */
 const TEMPLATE_CLI_CONFLICTS = [
@@ -154,7 +156,7 @@ export function registerGenerateCommands(program: Command): void {
               warnings.push(...packRoleWarnings(p.manifest.kinds[kind], md))
             } else tplBytes = await readInputFile(tplPath)
           } catch (err) {
-            process.stderr.write(`[kordoc] ${sanitizeError(err)}\n`)
+            process.stderr.write(`[kordoc] ${commandError(err)}\n`)
             process.exit(1)
           }
           if (opts.totalRow !== undefined && !(TOTAL_ROWS as readonly string[]).includes(String(opts.totalRow))) {
@@ -176,7 +178,7 @@ export function registerGenerateCommands(program: Command): void {
           const bytes = asHwp ? await hwpxToHwp(buf, { warnings, worker: true }) : new Uint8Array(buf)
           if (!silent) for (const w of warnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
           mkdirSync(dirname(outPath), { recursive: true })
-          writeFileSync(outPath, Buffer.from(bytes))
+          writeResult(outPath, Buffer.from(bytes))
           if (!silent) process.stderr.write(`[kordoc] ${asHwp ? "HWP" : "HWPX"} 생성 (${opts.pack ? "기관팩" : "견본"}:${basename(tplPath)}) → ${outPath}\n`)
           if (opts.json) process.stdout.write(JSON.stringify({ output: outPath, preset: null, ...(opts.pack ? { pack: tplPath, packKind: opts.packKind ?? null } : { template: tplPath }), bytes: bytes.byteLength, warnings }) + "\n")
           return
@@ -399,7 +401,7 @@ export function registerGenerateCommands(program: Command): void {
         const bytes = asHwp ? await hwpxToHwp(buf, { warnings: genWarnings, worker: true }) : new Uint8Array(buf)
         if (!silent) for (const w of genWarnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, Buffer.from(bytes))
+        writeResult(outPath, Buffer.from(bytes))
 
         if (!silent) {
           const mode = gongmun ? `공문서:${gongmun.preset}` : "범용"
@@ -410,7 +412,7 @@ export function registerGenerateCommands(program: Command): void {
           process.stdout.write(JSON.stringify({ output: outPath, preset: gongmun?.preset ?? null, bytes: bytes.byteLength, warnings: genWarnings }) + "\n")
         }
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -441,7 +443,7 @@ export function registerGenerateCommands(program: Command): void {
         process.stdout.write(`${opts.preset} 프리셋에 적용: ${result.applied.join(" · ") || "없음"}\n`)
         for (const w of result.warnings) process.stderr.write(`[kordoc] ⚠ ${w}\n`)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -469,7 +471,7 @@ export function registerGenerateCommands(program: Command): void {
         }
         if (r.deviations.length) process.stderr.write(`[kordoc] 서식 편차 ${r.deviations.length}건 — kordoc lint ${file} --styles 로 확인\n`)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -492,10 +494,10 @@ export function registerGenerateCommands(program: Command): void {
         // -o 가 입력 HWPX(또는 그 별칭)이면 원본을 JSON 으로 덮었다
         createOutputGuard([absPath])([outPath])
         mkdirSync(dirname(outPath), { recursive: true })
-        writeFileSync(outPath, JSON.stringify(profile, null, 2))
+        writeResult(outPath, JSON.stringify(profile, null, 2))
         if (!silent) process.stderr.write(`[kordoc] 서식 프로필 추출: 표 ${profile.tables.length}개 → ${outPath}\n`)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -618,7 +620,7 @@ export function registerGenerateCommands(program: Command): void {
         }
         process.exit(failed ? 1 : 0)
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exit(1)
       }
     })
@@ -652,7 +654,7 @@ export function registerGenerateCommands(program: Command): void {
         process.stdout.write(JSON.stringify(result) + "\n")
         process.exitCode = result.summary.ok ? 0 : 1
       } catch (err) {
-        process.stderr.write(`[kordoc] 오류: ${sanitizeError(err)}\n`)
+        process.stderr.write(`[kordoc] 오류: ${commandError(err)}\n`)
         process.exitCode = 2
       }
     })
@@ -788,9 +790,9 @@ export function registerGenerateCommands(program: Command): void {
             const ext = r.data ? (r.format === "hwp" ? ".hwp" : ".hwpx") : ".md"
             outPath = output && files.length === 1 ? resolve(output) : defaultOut(absPath, ext)
             mkdirSync(dirname(outPath), { recursive: true })
-            if (r.data) writeFileSync(outPath, r.data)
+            if (r.data) writeResult(outPath, r.data)
             else {
-              writeFileSync(outPath, r.markdown, "utf-8")
+              writeResult(outPath, r.markdown)
               note = ` (${r.format} 원본은 수정하지 않음 — 마스킹된 마크다운만 출력)`
             }
             written.add(outPath)
