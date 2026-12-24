@@ -11,10 +11,14 @@ export function matchesLocal(el: Element, localName: string): boolean {
   return el.localName === localName || (el.tagName?.endsWith(`:${localName}`) ?? false)
 }
 
+/** 지운 문단 표지 때문에 앞 문단으로 글을 옮겼거나 통째로 지운 문단(joinDeletedParagraphs) */
+const GONE_PARAGRAPHS = new WeakSet<Element>()
+
 /** 변경 추적에서 지운 글·이동 전 자리. 행 삭제 표지는 trPr 안에 있고 칸 글은 그대로 남는다. */
 export function isRemoved(el: Element): boolean {
   const tag = el.localName || el.tagName?.split(":").pop()
   if (tag === "del" || tag === "moveFrom") return true
+  if (tag === "p") return GONE_PARAGRAPHS.has(el)
   if (tag !== "tr") return false
   for (let i = 0; i < el.childNodes.length; i++) {
     const prop = el.childNodes[i] as Element
@@ -25,6 +29,45 @@ export function isRemoved(el: Element): boolean {
     }
   }
   return false
+}
+
+/** 문단 사이에 끼는 표지 요소(책갈피·메모 범위·맞춤법): 문단을 이을 때 건너뛴다 */
+const MARKER_RE = /^(?:bookmark|commentRange|perm|proofErr|moveFromRange|moveToRange|customXml\w+Range)/
+
+/**
+ * 변경 추적으로 문단 표지를 지운(w:pPr > w:rPr > w:del, 옮긴 자리는 w:moveFrom) 문단을 다음 문단과 한 문단으로 잇는다(ECMA-376 17.13.5.15:
+ * 그 문단의 글은 뒤 문단과 합쳐진다). 문단 속성은 표지가 남은 뒤 문단 것이다. 글까지 다 지웠으면 문단이 없어진다: 종전엔 빈 문단으로 남아
+ * 번호를 하나 먹었고("2. 둘" 이 "3. 둘") 표지만 지운 두 문단은 나뉜 채였다. 구역 끝(sectPr)을 든 문단과 바로 뒤가 표인 문단은 그대로 둔다
+ */
+export function joinDeletedParagraphs(doc: Document): void {
+  const nextElement = (from: Node | null): Element | null => {
+    let n = from
+    while (n && (n.nodeType !== 1 || MARKER_RE.test((n as Element).localName))) n = n.nextSibling
+    return n as Element | null
+  }
+  /** 문단 속성(스키마에서 문단의 첫 요소) */
+  const propsOf = (p: Element): Element | undefined => {
+    const first = nextElement(p.firstChild)
+    return first && matchesLocal(first, "pPr") ? first : undefined
+  }
+  const markGone = (pPr: Element | undefined): boolean => {
+    const rPr = pPr && findChildByLocalName(pPr, "rPr")
+    return !!rPr && !!(findChildByLocalName(rPr, "del") ?? findChildByLocalName(rPr, "moveFrom")) && !findChildByLocalName(pPr, "sectPr")
+  }
+  for (const p of findElements(doc, "p")) {
+    if (GONE_PARAGRAPHS.has(p)) continue
+    let props = propsOf(p)
+    if (!markGone(props)) continue
+    if (props) p.removeChild(props)
+    for (let next = nextElement(p.nextSibling); markGone(props) && next && matchesLocal(next, "p"); next = nextElement(next.nextSibling)) {
+      props = propsOf(next)
+      if (props) next.removeChild(props)
+      while (next.firstChild) p.appendChild(next.firstChild)
+      GONE_PARAGRAPHS.add(next)
+    }
+    if (props) p.insertBefore(props, p.firstChild)
+    if (markGone(props) && !effectiveChildElements(p).some(c => c !== props && !MARKER_RE.test(c.localName))) GONE_PARAGRAPHS.add(p)
+  }
 }
 
 /**

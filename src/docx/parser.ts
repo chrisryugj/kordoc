@@ -21,7 +21,7 @@ import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-b
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
 import { openOoxml } from "../shared/ooxml-package.js"
-import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
@@ -294,6 +294,7 @@ export async function parseDocxDocument(
     collectDocxInvisible(part, grounds, invisible)
   }
   const prepare = async (part: Document, xml: string): Promise<void> => {
+    if (/[<:](?:del|moveFrom)\s/.test(xml)) joinDeletedParagraphs(part)
     if (dropPlaceholders) await dropPlaceholders(part, xml)
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)
   }
