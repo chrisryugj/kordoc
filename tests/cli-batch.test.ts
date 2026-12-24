@@ -55,14 +55,14 @@ test("parallel batch validates jobs, destinations and collisions before writing"
   for (const jobs of ["0", "-1", "1.5", "NaN", "Infinity", "9007199254740992"]) {
     const result = run([fixture, "--jobs", jobs])
     assert.equal(result.status, 1)
-    assert.match(result.stderr, /positive integer/)
+    assert.match(result.stderr, /--jobs 는 1 이상의 정수/)
   }
   const noDir = run([fixture, fixture, "--jobs", "2"])
   assert.equal(noDir.status, 1)
-  assert.match(noDir.stderr, /requires --out-dir/)
+  assert.match(noDir.stderr, /--out-dir/)
   const collision = run([fixture, fixture, "--jobs", "2", "-d", "/unused"])
   assert.equal(collision.status, 1)
-  assert.match(collision.stderr, /collision/)
+  assert.match(collision.stderr, /이름이 겹칩니다/)
 })
 
 for (const scenario of ["worker crash", "parent interruption"]) {

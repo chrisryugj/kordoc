@@ -13,6 +13,14 @@ import { commandError } from "./command-error.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
 import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
 
+/** fill 이 받는 {라벨: 값} JSON. 종전엔 틀린 JSON 이 "문서 처리 중 오류" 로만 끝났고, 배열은 한 칸도 못 채운 문서를 만들고 성공으로 끝났다 */
+function jsonObject(text: string, what: string, hint = '{"성명":"홍길동"} 꼴로 적으세요'): Record<string, string> {
+  let data: unknown
+  try { data = JSON.parse(text) } catch { throw new KordocError(`${what}: 올바른 JSON 이 아닙니다. ${hint}`) }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new KordocError(`${what}: {라벨: 값} JSON 객체여야 합니다`)
+  return data as Record<string, string>
+}
+
 export function registerDocCommands(program: Command): void {
   program
     .command("watch <dir>")
@@ -142,7 +150,7 @@ export function registerDocCommands(program: Command): void {
           const dir = resolve(String(opts.outDir))
           mkdirSync(dir, { recursive: true })
           const guard = createOutputGuard([...(templateName ? [] : [file!]), rowsPath])
-          const formats = opts.formats ? JSON.parse(opts.formats) : undefined
+          const formats = opts.formats ? jsonObject(String(opts.formats), "--formats", '{"날짜":"yy.mm.dd"} 꼴로 적으세요') : undefined
           let empty = 0
           await fillRoster(form, roster, { formats, fileName: opts.name }, async ({ name, result }) => {
             const out = resolve(dir, `${name}.hwpx`)
@@ -207,11 +215,11 @@ export function registerDocCommands(program: Command): void {
         // 필드 값 파싱
         let values: Record<string, string> = {}
         if (opts.json) {
-          values = JSON.parse(decodeText(await readInputFile(resolve(opts.json))))
+          values = jsonObject(decodeText(await readInputFile(resolve(opts.json))), `값 파일(${basename(String(opts.json))})`)
         } else if (opts.fields) {
           const fieldsStr: string = opts.fields
           if (fieldsStr.startsWith("{")) {
-            values = JSON.parse(fieldsStr)
+            values = jsonObject(fieldsStr, "-f", "윈도우 명령 창은 따옴표를 빼고 넘기기도 하니 -f 성명=홍길동 꼴이나 -j 값.json 을 쓰세요")
           } else {
             // "key1=value1,key2=value2" 파싱 — 값에 쉼표가 있을 수 있으므로
             // '=' 앞의 키를 기준으로 분리 (쉼표+한글/영문+= 패턴)
@@ -233,13 +241,7 @@ export function registerDocCommands(program: Command): void {
         // 필드별 값 서식 결합 — MCP fill_form(formats)과 동일 의미론 (form/match.js FillInput)
         let inputs: Record<string, FillInput> = values
         if (opts.formats) {
-          let formatMap: Record<string, string>
-          try {
-            formatMap = JSON.parse(String(opts.formats))
-          } catch {
-            process.stderr.write(`[kordoc] --formats 는 JSON 객체여야 합니다 (라벨→포맷)\n`)
-            process.exit(1)
-          }
+          const formatMap = jsonObject(String(opts.formats), "--formats", '{"날짜":"yy.mm.dd"} 꼴로 적으세요')
           inputs = Object.fromEntries(Object.entries(values).map(([k, v]) => {
             const format = formatMap[k]
             return [k, format ? { value: v, format } : v]
@@ -557,7 +559,8 @@ export function registerDocCommands(program: Command): void {
         // 결과는 원본 형식 그대로라 -o 확장자도 같아야 한다(MCP patch_document 와 같은 검사). 종전엔 HWPX 결과를 .hwp 로 써
         // 한글이 못 여는 파일을 만들고 exit 0 이었다
         const wantExt = format === "hwp" ? ".hwp" : ".hwpx"
-        if (output && extname(output).toLowerCase() !== wantExt) {
+        // 패치할 수 없는 형식(HWP 3.x·PDF 등)은 아래 패처가 그렇게 알린다. 종전엔 "원본 형식(HWPX)과 다르니 .hwpx 로 저장하세요" 라고 했다
+        if (output && (format === "hwp" || format === "hwpx") && extname(output).toLowerCase() !== wantExt) {
           throw new KordocError(`-o 확장자(${extname(output) || "없음"})가 원본 형식(${format === "hwp" ? "HWP" : "HWPX"})과 다릅니다. 결과는 원본 형식으로 나오니 ${wantExt} 로 저장하세요`)
         }
         const { patchImageLoader } = await import("../shared/generate-images.js")

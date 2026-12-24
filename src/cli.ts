@@ -122,6 +122,12 @@ program
       process.stderr.write(`[kordoc] 지원하지 않는 PPTX 읽는 순서: ${opts.pptxOrder} (xml, position)\n`)
       process.exit(1)
     }
+    // 틀린 값은 parse 가 기본 상한으로 읽어, "--max-images 0"·오타가 말없이 200개를 뽑았다
+    for (const [flag, value] of [["--max-images", opts.maxImages], ["--max-image-bytes", opts.maxImageBytes]]) {
+      if (value === undefined || /^\d+$/.test(value) && Number(value) > 0) continue
+      process.stderr.write(`[kordoc] ${flag} 는 1 이상의 정수여야 합니다: ${value} (그림을 빼려면 --no-images)\n`)
+      process.exit(1)
+    }
     if (opts.tableFormat && opts.htmlTables) {
       process.stderr.write(`[kordoc] --table-format 과 --html-tables 는 함께 쓸 수 없습니다\n`)
       process.exit(1)
@@ -132,18 +138,18 @@ program
     }
     const jobs = Number(opts.jobs)
     if (!/^\d+$/.test(opts.jobs) || !Number.isSafeInteger(jobs) || jobs < 1) {
-      program.error("--jobs must be a positive integer")
+      program.error(`[kordoc] --jobs 는 1 이상의 정수여야 합니다: ${opts.jobs}`)
     }
     if (jobs > 1 && files.length > 1) {
-      if (!opts.outDir) program.error("--jobs > 1 requires --out-dir for multiple files")
+      if (!opts.outDir) program.error("[kordoc] 여러 파일을 --jobs 로 함께 변환하려면 결과 폴더 -d(--out-dir)를 지정하세요")
       try {
         if (!await convertParallel(files, opts, jobs)) process.exitCode = 1
       } catch (err) {
-        program.error(sanitizeError(err))
+        program.error(`[kordoc] ${sanitizeError(err)}`)
       }
     } else {
       if (opts.outDir && files.length > 1) {
-        try { assertDistinctStems(files) } catch (err) { program.error(sanitizeError(err)) }
+        try { assertDistinctStems(files) } catch (err) { program.error(`[kordoc] ${sanitizeError(err)}`) }
       }
       if (!await convertFiles(files, opts)) process.exitCode = 1
     }

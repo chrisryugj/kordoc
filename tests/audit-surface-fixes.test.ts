@@ -36,7 +36,7 @@ test("CLI -d never overwrites an input without extension, and refuses stem colli
     copyFileSync(fixture, b)
     const c = run([a, b, "--silent", "-d", sub])
     assert.equal(c.status, 1)
-    assert.match(c.stderr, /collision/)
+    assert.match(c.stderr, /이름이 겹칩니다/)
     assert.ok(!existsSync(sub))
     // -o 가 입력 파일을 가리키면 쓰지 않는다
     const o = run([a, "--silent", "-o", a])

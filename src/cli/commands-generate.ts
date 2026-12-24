@@ -6,7 +6,7 @@ import type { numberBlocksFromIR } from "../hwpx/number-lint.js"
 import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
-import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
+import { toArrayBuffer, sanitizeError, classifyError, KordocError } from "../utils.js"
 import { decodeText, readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
@@ -748,6 +748,11 @@ export function registerGenerateCommands(program: Command): void {
       }
       const MAX_LINES = 200
       const jsonReports: unknown[] = []
+      /** 여러 파일이면 실패한 파일도 --json 배열에 남긴다: 종전엔 말없이 빠져, 가려지지 않은 파일이 있는 줄 표준 출력만으로는 몰랐다. 한 파일 실패는 종전처럼 null */
+      const reportFailure = (absPath: string, error: string, code: string) => {
+        process.exitCode = 1
+        if (files.length > 1) jsonReports.push({ file: shown(absPath), rules, hits: [], fileHits: [], residual: [], unscanned: [], warnings: [], output: null, error, code })
+      }
       for (const absPath of inputs) {
         const fileName = maskName(basename(absPath))
         if (output && files.length === 1 && !opts.dryRun && sameFile(absPath, resolve(output))) {
@@ -830,7 +835,7 @@ export function registerGenerateCommands(program: Command): void {
           }
         } catch (err) {
           process.stderr.write(`[kordoc] ERROR: ${fileName} — ${sanitizeError(err)}\n`)
-          process.exitCode = 1
+          reportFailure(absPath, sanitizeError(err), classifyError(err))
         }
       }
       if (opts.json) process.stdout.write(JSON.stringify(files.length === 1 ? jsonReports[0] ?? null : jsonReports, null, 2) + "\n")

@@ -34,7 +34,7 @@ export function assertDistinctStems(files: string[]): void {
   const stems = new Set<string>()
   for (const file of files) {
     const stem = basename(file).replace(/\.[^.]+$/, "").normalize("NFC").toLowerCase()
-    if (stems.has(stem)) throw new KordocError(`Output name collision: ${basename(file)}; use distinct file stems`)
+    if (stems.has(stem)) throw new KordocError(`결과 이름이 겹칩니다: ${basename(file)}. 확장자나 폴더만 다른 같은 이름의 문서는 -d 한 폴더에 함께 쓸 수 없으니 이름을 바꾸거나 나눠서 실행하세요 (변환한 파일 없음)`)
     stems.add(stem)
   }
 }
