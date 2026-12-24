@@ -9,6 +9,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { fillHwpx } from "../src/form/filler-hwpx.js"
+import { extractFormFields } from "../src/form/recognize.js"
+import type { IRBlock } from "../src/types.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const P = `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">`
@@ -114,5 +116,19 @@ describe("fillHwpx: 큰 표", () => {
     assert.equal(r.filled.length, n)
     assert.deepEqual(r.filled.map(f => f.target?.row), Array.from({ length: n }, (_, i) => i))
     assert.deepEqual(r.filled[n - 1], { label: "유효기간", value: `기간${n - 1}`, row: n - 1, col: 0, key: "유효기간", target: { table: 0, row: n - 1, col: 1 } })
+  })
+})
+
+describe("칸 찾기: 큰 입력", () => {
+  /** 왼쪽 칸 하나가 n 행에 걸친 2열 표 */
+  const tall = (n: number): IRBlock[] => [{ type: "table", table: {
+    rows: n, cols: 2, hasHeader: false,
+    cells: Array.from({ length: n }, (_, r) => [{ text: r === 0 ? "인적사항" : "", rowSpan: r === 0 ? n : 1, colSpan: 1 }, { text: r % 2 ? "성명" : "주소", rowSpan: 1, colSpan: 1 }]),
+  } }]
+
+  it("긴 병합 칸 옆에서 행마다 위로 거슬러 오르지 않는다", async () => {
+    await assertNotQuadratic(tall(4000), tall(32000), b => extractFormFields(b))
+    const f = extractFormFields(tall(5)).fields
+    assert.deepEqual(f.map(x => [x.label, x.row, x.col]), [["주소", 0, 1], ["성명", 1, 1], ["주소", 2, 1], ["성명", 3, 1], ["주소", 4, 1]])
   })
 })

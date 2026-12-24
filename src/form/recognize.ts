@@ -15,6 +15,9 @@ export const LABEL_KEYWORDS = new Set([
   "등록기준지", "본적", "위임인", "청구사유", "소명자료",
 ])
 
+/** 키워드가 하나라도 든 글 (isLabelCell). 칸마다 서너 번 보는데 키워드 44개를 하나씩 찾으면 정규식 하나의 12배가 걸렸다 */
+const LABEL_KEYWORD_RE = new RegExp([...LABEL_KEYWORDS].join("|"))
+
 /** 콜론 없는 영문 라벨로 인정하는 단어 (한국 공문서 병기 관행) */
 const ENGLISH_LABEL_WORDS = new Set([
   "name", "date", "address", "tel", "phone", "mobile", "fax", "email", "e-mail",
@@ -53,9 +56,7 @@ export function isLabelCell(text: string): boolean {
   const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").replace(LEADING_ITEM_NO_RE, "").trim()
   if (!trimmed || trimmed.length > 30) return false
   // 키워드 매칭
-  for (const kw of LABEL_KEYWORDS) {
-    if (trimmed.includes(kw)) return true
-  }
+  if (LABEL_KEYWORD_RE.test(trimmed)) return true
   // 짧은 한글 텍스트 (2-12자, 공백/괄호/특수기호 허용) — 숫자는 낄 수 있으나
   // ("연번1"·"제1항목"·"1차소속") 수량/단위 값·서술형 문구·법인명은 라벨이 아님.
   // 9자 이상 확장 구간은 3어절 이상 제목성 문구를 컷 (자간 공백 라벨
@@ -384,7 +385,10 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
     const second = table.cells[1]?.find((cell, c) => cell && !covered[1][c])
     const headerData = table.rows >= 2 && !!second && (!isLabelCell(second.text) || isDatePlaceholder(second.text))
       && (table.cells[0]?.every(cell => { const t = cell?.text.trim() ?? ""; return t.length > 0 && t.length <= 20 && isLabelCell(t) }) ?? false)
+    /** 열마다 지금 행이나 그 위에서 가장 가까운 앵커 행. 행마다 위로 거슬러 찾으면 수천 행에 걸친 칸 옆에서 행 수의 제곱이다 */
+    const anchorAbove: number[] = []
     for (let r = 0; r < table.rows; r++) {
+      for (let c = 0; c < table.cols; c++) if (!covered[r][c]) anchorAbove[c] = r
       if (process.has(r)) continue
       const head = heads.get(r)
       if (head) {
@@ -467,8 +471,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
       if (lastC !== undefined && !listHead) {
         const cell = table.cells[r]![lastC]
         if (lastC + cell.colSpan === table.cols) {
-          let head: IRCell | undefined
-          for (let rr = r; rr >= 0 && lastC > 0; rr--) if (!covered[rr][lastC - 1]) { head = table.cells[rr]?.[lastC - 1]; break }
+          const head: IRCell | undefined = table.cells[anchorAbove[lastC - 1]]?.[lastC - 1]
           const text = cell.text.trim()
           if (head && (head.rowSpan > 1 || head.colSpan > 1) && isLabelCell(head.text) && isTailLabel(text)) {
             fields.push({ label: text, value: "", row: r, col: lastC })
