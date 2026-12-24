@@ -10,7 +10,7 @@
  * - DocInfo·Scripts 등 압축 스트림: 풀어서 문자열 조각 단위. 다시 압축할 때 한컴 꼬리
  *   (CRC32+크기 8바이트)가 있던 스트림은 꼬리도 붙인다
  * - PrvText(첫 쪽 텍스트 캐시)·\x05HwpSummaryInformation(제목 = 흔히 본문 첫 줄, 작성자, 설명):
- *   UTF-16 문자열 조각 (+ VT_LPSTR 대비 1바이트 조각). PrvText 는 칸을 넘는 번호·잘린 끝 조각도(previewPii),
+ *   UTF-16 문자열 조각 (+ VT_LPSTR 대비 1바이트 조각). PrvText 는 HWPX 미리보기 글과 같은 previewPii(줄 단위 탐지·칸을 넘는 번호·잘린 끝 조각),
  *   요약 정보는 속성 글 단위로도 보고 이름 가리기면 작성자·마지막 저장한 사람을 통째로
  * - ViewText/Section*(변경 추적 문서가 지운 글까지 두는 사본): BodyText 처럼 레코드 단위 + 조각 단위
  * - PrvImage(첫 쪽 렌더): PII 를 가린 문서면 같은 크기 흰 이미지로 교체
@@ -266,8 +266,8 @@ function scrubParaText(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", wher
   return changed
 }
 
-/** 표 컨트롤 하나의 칸 — 칸 주소(LIST_HEADER)와 그 칸 문단의 PARA_TEXT 레코드 */
-interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number; span: number; down: number; paras: Buffer[] }> }
+/** 표 컨트롤 하나의 칸 — 칸 주소(LIST_HEADER)와 그 칸 문단의 PARA_TEXT 레코드 (orig: 문단 단위로 가리기 전의 글) */
+interface Hwp5TableScan { body: boolean; cells: Array<{ row: number; col: number; span: number; down: number; paras: Array<{ data: Buffer; orig: Buffer }> }> }
 
 /** 칸 LIST_HEADER 의 병합 폭·높이(colSpan 12·rowSpan 14). 짧은 레코드·0 은 1 */
 const spans = (d: Buffer): { span: number; down: number } =>
@@ -276,7 +276,8 @@ const spans = (d: Buffer): { span: number; down: number } =>
 /**
  * 표 칸에 나눠 적은 번호("| 주민등록번호 | 900101 | - | 1234567 |") — 행마다 칸 글을 이어 칸 경계를 넘는 번호를 찾아
  * 각 칸 레코드 글자 자리에 덮어쓴다(crossCellPii). 한 칸 안에서 줄이 바뀐 번호도 칸 문단을 이어 찾는다(brokenPii).
- * 문단 단위로 이미 가린 글자는 마스크 문자라 다시 걸리지 않는다. views: 변경 추적 문서면 세 꼴(trackViews), 행마다 모두 읽은 뒤 가린다
+ * 문단 단위로 가리기 전의 글로 본다(HWPX 와 같다): 앞 문단만 가린 "광진구 ●●●⏎117, 101동 1004호" 로는 이은 값을 찾지 못한다. 이미 가린 글자는
+ * 다시 세지 않는다. views: 변경 추적 문서면 세 꼴(trackViews), 행마다 모두 읽은 뒤 가린다
  */
 function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check", report: Report, views: ReadonlyArray<(data: Buffer) => TrackView>): boolean {
   let changed = false
@@ -294,9 +295,9 @@ function scrubSplitCells(t: Hwp5TableScan, ctx: ScrubCtx, mode: "mask" | "check"
         if (i) refs.push(null)
         starts.push(refs.length)
         let text = ""
-        c.paras.forEach((data, j) => {
+        c.paras.forEach(({ data, orig }, j) => {
           if (j) { text += " "; refs.push(null) }
-          const d = decodeParaText(data, view(data))
+          const d = decodeParaText(orig, view(data))
           let n = d.pos.length
           while (n > 0 && d.pos[n - 1] < 0) n--  // 문단 끝 표지(0x0d → "\n")는 칸 글이 아니다
           text += d.text.slice(0, n)
@@ -353,7 +354,7 @@ function scrubRecords(data: Buffer, ctx: ScrubCtx, mode: "mask" | "check", repor
         top.table.cells.push({ col: rec.data.readUInt16LE(8), row: rec.data.readUInt16LE(10), ...spans(rec.data), paras: [] })
       }
     }
-    if (rec.tagId === TAG_PARA_TEXT && top?.table?.body) top.table.cells[top.table.cells.length - 1]?.paras.push(rec.data)
+    if (rec.tagId === TAG_PARA_TEXT && top?.table?.body) top.table.cells[top.table.cells.length - 1]?.paras.push({ data: rec.data, orig: mode === "mask" ? Buffer.from(rec.data) : rec.data })
     if (rec.tagId === TAG_PARA_TEXT) {
       let where: RedactWhere = "body"
       for (let i = ctrlStack.length - 1; i >= 0; i--) {
@@ -519,19 +520,15 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
       const tail = compressed && hasHancomTail(content, data)
       if (scrubRecords(data, ctx, mode, report, path === "DocInfo", track)) next = compressed ? recompress(data, tail) : data
     } else if (path === "PrvText") {
-      const data = Buffer.from(content)
-      const runs = scrubUtf16Runs(data, ctx, mode, (h) => report(h.rule, h.masked, "preview"))
-      // 표 행의 칸을 넘는 번호·한컴이 자른 글 끝의 번호 조각 (HWPX Preview/PrvText.txt 와 같은 previewPii, 조각을 가린 뒤 남은 글에서)
-      const text = data.toString("utf16le", 0, data.length & ~1)
-      let cells = false
+      // HWPX Preview/PrvText.txt 와 같은 글이라 같은 기준으로 본다
+      const data = Buffer.from(content), text = data.toString("utf16le", 0, data.length & ~1)
       for (const h of previewPii(text, ctx)) {
-        report(h.rule, h.masked.replace(/\s+/g, " "), "preview") // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
+        report(h.rule, h.masked.replace(/\s*[\r\n]\s*/g, " "), "preview") // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
         if (mode !== "mask") continue
         for (let k = 0; k < h.length; k++) {
-          if (h.masked[k] !== text[h.index + k]) { data.writeUInt16LE(ctx.maskChar.charCodeAt(0), (h.index + k) * 2); cells = true }
+          if (h.masked[k] !== text[h.index + k]) { data.writeUInt16LE(ctx.maskChar.charCodeAt(0), (h.index + k) * 2); next = data }
         }
       }
-      if (runs || cells) next = data
     } else if (path.startsWith("\x05")) {
       const data = Buffer.from(content)
       const props = /^\x05(?:Hwp)?SummaryInformation$/.test(path) && scrubSummaryInfo(data, ctx, mode, report)

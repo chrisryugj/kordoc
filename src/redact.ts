@@ -399,6 +399,7 @@ function detectMarkdownLine(
  * 끼어 남길 번호와 다르게 보였는데, 파일 글에는 표지가 없어 파일은 남기고 본문은 가렸다(재검사가 그것을 잔존으로 셌다)
  */
 function withoutKept(line: string, markers: ReadonlyArray<[number, number]>, hits: RedactHit[], keep: RedactKeep): RedactHit[] {
+  line = line.replace(/<br>/g, "    ") // 칸 안에서 줄이 갈린 값은 빈칸으로 이어 맞댄다: 파일에서는 남기고 본문에서만 가렸다
   if (markers.length === 0) return hits.filter((h) => !keep(line.slice(h.index, h.index + h.length), line, h.index))
   let clean = ""
   const at: number[] = new Array(line.length + 1).fill(-1)

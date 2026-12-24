@@ -522,38 +522,21 @@ function scrubXml(
 
 /**
  * 텍스트 엔트리(Preview/PrvText.txt·Scripts 등)는 줄 단위 탐지. 미리보기 글은 칸마다 "<…>" 로 적힌 표 행의 칸을 넘는 번호와
- * 한컴이 자른 글 끝의 번호 조각도 (previewPii, 줄 단위로 가린 뒤 남은 글에서)
+ * 한컴이 자른 글 끝의 번호 조각도 (previewPii)
  */
 function scrubPlainText(text: string, part: string, ctx: ScrubCtx, mode: "mask" | "check", hits: RedactFileHit[]): string | null {
   const where: RedactWhere = /^Preview\//i.test(part) ? "preview" : "other"
-  let changed = false
-  const lines = text.split("\n").map((line) => {
-    const found = findPii(line, ctx)
-    if (found.length === 0) return line
-    let out = ""
-    let cursor = 0
+  let out = "", cursor = 0
+  const apply = (found: readonly RedactHit[], from: number): void => {
     for (const h of found) {
-      hits.push({ rule: h.rule, masked: h.masked, part, where })
-      out += line.slice(cursor, h.index) + h.masked
-      cursor = h.index + h.length
-    }
-    changed = true
-    return out + line.slice(cursor)
-  })
-  let out = lines.join("\n")
-  if (where === "preview") {
-    const found = previewPii(out, ctx)
-    if (found.length > 0) {
-      const chars = out.split("")
-      for (const h of found) {
-        hits.push({ rule: h.rule, masked: h.masked.replace(/\s+/g, " "), part, where }) // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
-        for (let k = 0; k < h.length; k++) chars[h.index + k] = h.masked[k]
-      }
-      out = chars.join("")
-      changed = true
+      hits.push({ rule: h.rule, masked: h.masked.replace(/\s*[\r\n]\s*/g, " "), part, where }) // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
+      out += text.slice(cursor, from + h.index) + h.masked
+      cursor = from + h.index + h.length
     }
   }
-  return mode === "mask" && changed ? out : null
+  if (where === "preview") apply(previewPii(text, ctx), 0)
+  else for (const line of text.matchAll(/[^\n]+/g)) apply(findPii(line[0], ctx), line.index as number)
+  return mode === "mask" && cursor > 0 ? out + text.slice(cursor) : null
 }
 
 const isXmlName = (n: string): boolean => /\.(xml|hpf|rdf)$/i.test(n)
@@ -569,7 +552,8 @@ function literalLeftovers(xml: string, part: string, ctx: ScrubCtx, hits: Redact
   // 태그를 걷고 엔티티 다섯을 푸는 일을 한 번에 (차례로 여섯 번 바꾸면 33MB 구역에서 66MB 글을 여섯 벌 만들었다. &amp; 를 맨 끝에
   // 풀던 것과 결과가 같다: 한 번에 바꾸면 푼 글을 다시 보지 않는다)
   const stripped = normalizeForDetect(xml.replace(/<[^>]*>|&(?:lt|gt|quot|apos|amp);/g, (m) => STRIP_ENTITY[m] ?? ""))
-  for (const { lit } of findLiterals(stripped, ctx.literals)) {
+  for (const { index, lit } of findLiterals(stripped, ctx.literals)) {
+    if (ctx.keep?.(stripped.slice(index, index + lit.norm.length), stripped, index)) continue // 남길 글 안의 같은 값
     if (!hits.some((x) => x.part === part && x.masked === lit.masked)) hits.push({ rule: lit.rule, masked: lit.masked, part, where: "other" })
   }
 }

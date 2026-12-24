@@ -240,7 +240,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/redact-hwpx.ts` · `redact-hwp5.ts` | 컨테이너 PII 수술: HWPX 는 ZIP 안 모든 XML 문단·텍스트 노드·속성·미리보기, HWP5 는 전 스트림 레코드(같은 길이 치환, 한컴 압축 꼬리 보존, 미할당 섹터 wipe) |
 | `src/redact-scrub.ts` | 파일 마스킹 공용: 텍스트 탐지(룰+리터럴), 바이너리 문자열 조각 훑기(UTF-16·OLE·EMF), 빈 미리보기 이미지 |
 | `src/redact-table.ts` | 가리기의 표 문맥: 칸마다 열 머리 글(제목 행·두 줄 머리·세로 병합·칸 안 표, `headingTracker`)과 마크다운 표 행 나누기. 마크다운·HWPX·HWP·미리보기·재검사가 같은 기준 |
-| `src/redact-cells.ts` | 문단 하나로는 안 보이는 번호: 칸을 넘는 번호(`crossCellPii`, 한 글자 칸·앞뒤 열)와 한 칸 안에서 줄이 바뀐 번호(`brokenPii`), 도로명과 건물번호의 줄이 갈린 주소(`brokenRoads`) |
+| `src/redact-cells.ts` | 문단 하나로는 안 보이는 번호: 칸을 넘는 번호(`crossCellPii`, 한 글자 칸·앞뒤 열)와 한 칸 안에서 줄이 바뀐 번호(`brokenPii`), 줄이 갈린 채 적힌 본문 값(`brokenLiterals`) |
 | `src/redact-history.ts` | HWP 5.x 문서 이력(DocHistory) 가리기: 레코드를 나눠 HWPML 글을 문단·표 행 단위로. 읽지 못하면 미검사 |
 | `src/chunks.ts` | RAG용 구조 청킹 — IR 위계(헤딩·listDepth·표) → breadcrumb 청크 JSON |
 

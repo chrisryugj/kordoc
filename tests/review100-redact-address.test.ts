@@ -71,7 +71,7 @@ describe("도로명과 건물번호 사이에서 줄이 바뀐 주소", () => {
     const md = "| 서울 광진구 자양로<br>117 |"
     const hits = redactMarkdown(md, { rules: ["address"] }).hits
     assert.equal(hits.length, 1)
-    assert.deepEqual(literalsFromMarkdown(md, hits), [])
+    assert.deepEqual(literalsFromMarkdown(md, hits).map((l) => l.norm), ["서울 광진구 자양로 117"])
   })
 })
 

@@ -4,7 +4,7 @@
  */
 import { normalizeForDetect, type RedactHit, type RedactRule } from "./redact.js"
 import { isIdHead } from "./redact-table.js"
-import { findPii, type ScrubCtx } from "./redact-scrub.js"
+import { addLiterals, findPii, type ScrubCtx } from "./redact-scrub.js"
 
 /** 번호 종류 라벨. 칸을 넘는 번호를 받으려면 그 행에 있어야 한다 (이름·주소·이메일은 칸을 이어 찾지 않는다) */
 const ROW_LABELS: Partial<Record<RedactRule, RegExp>> = {
@@ -93,16 +93,17 @@ const MAIL_LABEL_RE = /(?:tel|fax|mail|mobile|hp)\.$/i
  *    은행·입금은 번호 이름이 아니다("국민은행 | 12345⏎67890" 은 두 줄로 적은 건수)
  * 3) 열 머리가 번호 종류를 말하는 칸은 줄이 바뀌지 않았어도 머리 문맥으로 다시 본다. 본문 마크다운에 안 나오는 표(머리말·숨은 설명)의
  *    값은 리터럴로 오지 않는다
+ * 4) 본문에서 찾은 값이 줄을 넘은 것(brokenLiterals)
  * left 는 왼쪽 칸 글(라벨), index 는 cell.text 기준
  */
 export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit[] {
   const gaps = cell.gaps ?? []
   const header = cell.header
   const headed = header !== undefined && isIdHead(header)
-  const roads = brokenRoads(cell.text, gaps, ctx)
-  if ((!gaps.length && !headed) || !/\d|@/.test(normalizeForDetect(cell.text))) return roads
+  const lits = brokenLiterals(cell.text, gaps, ctx)
+  if ((!gaps.length && !headed) || !/\d|@/.test(normalizeForDetect(cell.text))) return lits
   const rules = ctx.rules.filter((r) => ROW_LABELS[r] || r === "email")
-  if (!rules.length) return roads
+  if (!rules.length) return lits
   const unit: ScrubCtx = { ...ctx, rules, literals: [], found: undefined }
   const head = left ? `${left.slice(-40)} | ` : ""
   /** 앞말을 붙여 찾고 자리를 cell.text 로 되돌린다 (at: 찾은 글 자리 → cell.text 자리) */
@@ -138,37 +139,14 @@ export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit
     } else if (!(h.rule !== "account" && /[-@]/.test(valueOf(h))) && !labelled(h)) continue
     out.push(h)
   }
-  return [...out, ...roads].sort((a, b) => a.index - b.index)
+  return [...out, ...lits].sort((a, b) => a.index - b.index)
 }
 
 /**
- * 도로명과 건물번호의 줄이 갈린 주소("서울 광진구 자양로⏎117"). 도로명뿐인 줄도 숫자뿐인 줄도 흔한 글이라 파일 전체에 퍼뜨리지 않고
- * (ScrubCtx.roads) 둘이 이어진 자리에서만 가린다. 두 칸 띄운 글, 한쪽을 이미 가린 글("…자양로⏎●●●(●●●)")과도 맞는다.
- * gaps 는 text 안의 줄이 갈린 자리
+ * 줄이 갈린 자리(gaps: text 안의 빈칸으로 적은 문단 사이·강제 줄바꿈)를 넘는, 본문에서 찾은 값. "서울 광진구 자양로⏎117" 처럼 어느 줄도 혼자서는
+ * 주소가 아니어서 문단마다 보면 남는다. 본문 값은 줄을 이은 꼴로도 온다(literalsFromMarkdown)
  */
-export function brokenRoads(text: string, gaps: readonly number[], ctx: ScrubCtx): RedactHit[] {
-  if (!ctx.roads?.size) return []
-  const norm = normalizeForDetect(text)
-  return gaps.flatMap((g) => {
-    const no = /^(\s*)([^\s,(<>|]+)/.exec(norm.slice(g + 1, g + 13))
-    if (!no) return []
-    const from = g + 1 + no[1].length, end = from + no[2].length
-    for (const road of (ctx.roads!.get(no[2]) ?? ctx.roads!.get(text.slice(from, end)))?.values() ?? []) {
-      const at: number[] = [] // 앞줄 글자마다의 자리 (뒤에서부터 빈칸을 빼고 맞댄다)
-      let p = g
-      for (let k = road.norm.length - 1; k >= 0; k--) {
-        if (road.norm[k] === " ") continue
-        do p--; while (p >= 0 && /\s/.test(norm[p]))
-        if (p < 0 || (norm[p] !== road.norm[k] && text[p] !== road.masked[k])) { p = -1; break }
-        at[k] = p
-      }
-      if (p < 0) continue
-      const chars = text.slice(p, end).split("")
-      at.forEach((q, k) => { if (road.masked[k] !== road.value[k]) chars[q - p] = ctx.maskChar })
-      for (let q = from; q < end; q++) if (/\d/.test(norm[q])) chars[q - p] = ctx.maskChar
-      const masked = chars.join("")
-      return masked === text.slice(p, end) ? [] : [{ rule: road.rule, masked, index: p, length: end - p }]
-    }
-    return []
-  })
+export function brokenLiterals(text: string, gaps: readonly number[], ctx: ScrubCtx): RedactHit[] {
+  if (!gaps.length) return []
+  return addLiterals(text, [], ctx).filter((h) => gaps.some((g) => g >= h.index && g < h.index + h.length))
 }

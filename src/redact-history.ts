@@ -45,20 +45,20 @@ export function scrubDocHistory(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "chec
   let changed = false
   const mc = ctx.maskChar.charCodeAt(0)
   const named = ctx.rules.includes("name")
-  /** 걸린 곳을 알리고 바이트와 글(u)에 가림을 쓴다: 같은 글을 행 단위로 다시 볼 때 두 번 세지 않게 */
+  /** 가린 글자의 바이트 자리: 같은 글을 행 단위로 다시 볼 때 두 번 세지 않게. 글(u)은 가리기 전 그대로 둔다(줄이 갈린 값은 이은 글로 찾는다) */
+  const done = new Set<number>()
   const apply = (u: Unit, hits: readonly RedactHit[], where: RedactWhere): void => {
-    if (hits.length === 0) return
-    const chars = u.text.split("")
     for (const h of hits) {
-      report(h.rule, h.masked, where)
+      let fresh = false
       for (let k = 0; k < h.length; k++) {
         const p = u.pos[h.index + k]
-        if (p < 0 || h.masked[k] === u.text[h.index + k]) continue
-        chars[h.index + k] = ctx.maskChar
+        if (p < 0 || h.masked[k] === u.text[h.index + k] || done.has(p)) continue
+        done.add(p)
+        fresh = true
         if (mode === "mask") { buf.writeUInt16LE(mc, p); changed = true }
       }
+      if (fresh) report(h.rule, h.masked, where)
     }
-    u.text = chars.join("")
   }
   const whole = (u: Unit): void => {
     if (!u.text.trim() || isMasked(u.text, ctx)) return

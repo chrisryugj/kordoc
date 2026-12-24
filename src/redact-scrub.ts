@@ -8,7 +8,7 @@ import JSZip from "jszip"
 import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
 import { nameParticleAt } from "./redact-name-address.js"
 import type { RedactKeep } from "./redact-keep.js"
-import { crossCellPii, brokenRoads } from "./redact-cells.js"
+import { crossCellPii } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
 import { deflateSync, inflateSync } from "zlib"
 
@@ -42,6 +42,9 @@ export interface Literal {
   value: string
   masked: string
   rule: RedactRule
+  /** 본문에서 줄바꿈 하나로 맞닿은 앞·뒤 낱말. 한컴 미리보기는 강제 줄바꿈을 없애 값이 이 낱말과 붙는다 (tightLiterals) */
+  before?: Set<string>
+  after?: Set<string>
 }
 
 export interface ScrubCtx {
@@ -51,8 +54,6 @@ export interface ScrubCtx {
   /** 남길 글(redact-keep.ts): 글 단위 탐지(findPii)에서 뺀다. keepList 는 그 원래 목록(마크다운 재검사가 redactMarkdown 에 넘긴다) */
   keep?: RedactKeep
   keepList?: readonly string[]
-  /** 도로명과 건물번호의 줄이 갈린 주소("서울 광진구 자양로⏎117"): 건물번호(와 그 가린 꼴) → 도로명까지의 앞줄들. 둘이 이어진 자리에서만 가린다 (brokenRoads) */
-  roads?: ReadonlyMap<string, ReadonlyMap<string, Literal>>
   /** 주면 규칙으로 찾은 값을 정규화한 글 기준으로 모은다: 본문 마크다운에 없던 값(머리말·미리보기)도 파일 전체에서 다시 찾게 (redact-doc.ts) */
   found?: Map<string, Literal>
 }
@@ -103,17 +104,18 @@ const isHangul = (c: string | undefined): boolean => c !== undefined && c >= "�
 
 /**
  * 리터럴 경계 — 영숫자에 붙은 번호는 더 긴 코드의 일부, 한글로 시작·끝나는 값(인명·주소)은 낱말 한가운데가
- * 아니어야 한다: 앞 글자가 한글이 아니고, 뒤는 한글이 아니거나 조사·호칭("홍길동은", "홍길동 씨")
+ * 아니어야 한다: 앞 글자가 한글이 아니고, 뒤는 한글이 아니거나 조사·호칭("홍길동은", "홍길동 씨"). 숫자 뒤 한 글자로 끝난 값("… 1004호")은
+ * 뒤에 무엇이 붙어도 그 값이다("1004호소재")
  */
-function literalBoundaryOk(norm: string, i: number, l: Literal): boolean {
-  const end = i + l.norm.length
-  if (isAlnum(norm[end - 1]) && isAlnum(norm[end])) return false
-  if (isHangul(l.norm[0]) && isHangul(norm[i - 1])) return false
-  return !isHangul(l.norm[l.norm.length - 1]) || !isHangul(norm[end]) || nameParticleAt(norm, end)
-}
+const opensWord = (norm: string, i: number): boolean => !(isAlnum(norm[i]) && isAlnum(norm[i - 1])) && !(isHangul(norm[i]) && isHangul(norm[i - 1]))
+const closesWord = (norm: string, end: number): boolean => !(isAlnum(norm[end - 1]) && isAlnum(norm[end]))
+  && (!isHangul(norm[end - 1]) || !isHangul(norm[end]) || nameParticleAt(norm, end) || /\d[가-힣]$/.test(norm.slice(end - 2, end)))
 
-/** 텍스트 안 리터럴 위치 (영숫자·한글 낱말 경계, 겹치지 않게 앞에서부터) */
-export function findLiterals(norm: string, lits: readonly Literal[]): Array<{ index: number; lit: Literal }> {
+/**
+ * 텍스트 안 리터럴 위치 (영숫자·한글 낱말 경계, 앞에서부터). 앞의 값 안에 다 드는 것은 빼고, 앞의 값보다 뒤로 더 나간 것은 겹쳐도 준다.
+ * opened: 규칙이 값의 시작으로 본 자리. 이름표에 붙여 적은 값("소재지자양로 117")은 낱말 한가운데여도 거기서 시작한다
+ */
+export function findLiterals(norm: string, lits: readonly Literal[], opened?: (i: number) => boolean): Array<{ index: number; lit: Literal }> {
   const out: Array<{ index: number; lit: Literal }> = []
   if (lits.length === 0) return out
   const { long, short } = literalBuckets(lits)
@@ -121,20 +123,24 @@ export function findLiterals(norm: string, lits: readonly Literal[]): Array<{ in
     if (!cand) return undefined
     for (const len of cand.lens) {
       const l = cand.byNorm.get(norm.slice(i, i + len))
-      if (l && literalBoundaryOk(norm, i, l)) return l
+      if (l && closesWord(norm, i + len)) return l
     }
     return undefined
   }
+  let done = 0
   for (let i = 0; i + LIT_KEY_SHORT <= norm.length; i++) {
-    if (isAlnum(norm[i - 1]) && isAlnum(norm[i])) continue
+    if (!opensWord(norm, i) && !opened?.(i)) continue
     const lit = (long.size > 0 ? hit(long.get(norm.slice(i, i + LIT_KEY)), i) : undefined)
       ?? (short.size > 0 ? hit(short.get(norm.slice(i, i + LIT_KEY_SHORT)), i) : undefined)
-    if (!lit) continue
+    if (!lit || i + lit.norm.length <= done) continue
     out.push({ index: i, lit })
-    i += lit.norm.length - 1
+    done = i + lit.norm.length
   }
   return out
 }
+
+/** 리터럴을 만들고 찾을 때 보는 글: 탐지용 정규화에 더해 탭과 마크다운 칸 안 줄바꿈(<br>)도 빈칸으로 (길이는 그대로) */
+const flat = (text: string): string => normalizeForDetect(text).replace(/\t/g, " ").replace(/<br>/g, "    ")
 
 /** 인명·주소 룰 — 번호가 없는 글에서도 찾아야 해서 빠른 배제(숫자·@)를 쓸 수 없다 */
 const TEXT_RULES: ReadonlySet<RedactRule> = new Set(["name", "address"])
@@ -157,65 +163,118 @@ export function findPii(text: string, ctx: ScrubCtx, headerAt?: (index: number) 
   const textRules = ctx.rules.some((r) => TEXT_RULES.has(r))
   const found = !text || ctx.rules.length === 0 || (!textRules && (text.length < 5 || cannotContainPii(text))) ? []
     : detectPlain(text, ctx.rules, ctx.maskChar, headerAt)
-  const keep = ctx.keep
-  /** 남길 글이면 뺀다 (자리는 text 기준. 폭 없는 글자는 탐지처럼 빼고 맞댄다) */
-  const kept = (index: number, length: number): boolean => keep !== undefined && dropKeptHits(text, [{ rule: "name", masked: "", index, length }], keep).length === 0
-  const hits = keep ? dropKeptHits(text, found, keep) : found
+  const hits = ctx.keep ? dropKeptHits(text, found, ctx.keep) : found
   if (ctx.found) for (const h of hits) {
-    const value = text.slice(h.index, h.index + h.length)
-    const norm = normalizeForDetect(value)
-    if (!tooShortLiteral(h.rule, norm) && !ctx.found.has(norm)) ctx.found.set(norm, { norm, value, masked: h.masked, rule: h.rule })
+    const lit = literalOf(h.rule, text.slice(h.index, h.index + h.length), h.masked)
+    if (lit && !ctx.found.has(lit.norm)) ctx.found.set(lit.norm, lit)
   }
-  if (ctx.literals.length === 0) return hits
-  /**
-   * 리터럴 하나를 더한다. 이미 찾은 자리와 겹치면 그것들을 모두 품고 더 길 때만 대신한다: 두 칸 띄운 "자양로 117,  101동 1004호" 는 규칙이
-   * "자양로 117" 까지만 찾아, 본문에서 통째로 가린 동·호가 파일에는 남고 잔존도 0 이었다
-   */
-  const add = (rule: RedactRule, chars: string[], index: number): void => {
-    const end = index + chars.length
-    const over = hits.filter((h) => index < h.index + h.length && end > h.index)
-    if (over.some((h) => h.index < index || h.index + h.length > end || h.length === chars.length) || kept(index, chars.length)) return
-    for (const h of over) {
-      for (let k = 0; k < h.length; k++) if (h.masked[k] !== text[h.index + k]) chars[h.index + k - index] = ctx.maskChar
-      hits.splice(hits.indexOf(h), 1)
-    }
-    hits.push({ rule, masked: chars.join(""), index, length: chars.length })
+  return addLiterals(text, hits, ctx)
+}
+
+/**
+ * 규칙이 찾은 곳(found)에 본문에서 찾은 값(리터럴)이 나온 곳을 더한다. 겹치면 한 곳으로 합친다(mergeHits): 두 칸 띄운 "자양로 117,  101동 1004호" 는
+ * 규칙이 "자양로 117" 까지만 찾고, 줄이 갈린 "광진구⏎자양로 117,  101동 1004호" 는 규칙이 찾은 곳과 본문의 값이 엇갈린다. 한쪽만 가리면 동·호가 파일에
+ * 남는데 잔존은 0 이었다
+ */
+export function addLiterals(text: string, found: RedactHit[], ctx: ScrubCtx): RedactHit[] {
+  if (ctx.literals.length === 0) return found
+  const { keep, maskChar } = ctx
+  const lits: RedactHit[] = []
+  /** at: 찾은 글 자리 → text 자리. 남길 글이면 뺀다 (폭 없는 글자는 탐지처럼 빼고 맞댄다) */
+  const add = (index: number, lit: Literal, at: (i: number) => number): void => {
+    const start = at(index), end = at(index + lit.norm.length - 1) + 1
+    const chars = text.slice(start, end).split("")
+    for (let k = 0; k < lit.norm.length; k++) if (lit.masked[k] !== lit.value[k]) chars[at(index + k) - start] = maskChar
+    const h: RedactHit = { rule: lit.rule, masked: chars.join(""), index: start, length: end - start }
+    if (!keep || dropKeptHits(text, [h], keep).length > 0) lits.push(h)
   }
-  for (const { index: i, lit } of findLiterals(normalizeForDetect(text), ctx.literals)) {
-    const chars = text.slice(i, i + lit.norm.length).split("")
-    for (let k = 0; k < lit.norm.length; k++) if (lit.masked[k] !== lit.value[k]) chars[k] = ctx.maskChar
-    add(lit.rule, chars, i)
-  }
+  const norm = flat(text), starts = new Set(found.map((h) => h.index))
+  for (const { index, lit } of findLiterals(norm, ctx.literals, (i) => starts.has(i))) add(index, lit, (i) => i)
   // 파서가 내보내는 모양 — 두 칸 이상 공백은 한 칸("하늘아파트  204동"), 균등배분 글("홍 길 동")은 붙인 값이라 리터럴도
   // 그 모양이다. 그렇게 본 사본에서 찾아 원문 자리로 되돌린다 (공백은 그대로, 글자만 가림)
-  const view = parserView(text)
-  if (view) {
-    for (const { index: i, lit } of findLiterals(normalizeForDetect(view.text), ctx.literals)) {
-      const start = view.pos[i]
-      const chars = text.slice(start, view.pos[i + lit.norm.length - 1] + 1).split("")
-      for (let k = 0; k < lit.norm.length; k++) if (lit.masked[k] !== lit.value[k]) chars[view.pos[i + k] - start] = ctx.maskChar
-      add(lit.rule, chars, start)
-    }
+  const view = parserView(norm)
+  if (view) for (const { index, lit } of findLiterals(view.text, ctx.literals, (i) => starts.has(view.pos[i]))) add(index, lit, (i) => view.pos[i])
+  return lits.length > 0 ? mergeHits(text, [...found, ...lits], new Set(found)) : found
+}
+
+/** 겹친 곳을 한 곳으로 합친다: 어느 쪽이든 가린 글자는 가린다. 규칙이 찾은 곳(rules) 안에 다 드는 것은 버린다 (규칙의 가린 꼴 그대로) */
+function mergeHits(text: string, hits: readonly RedactHit[], rules?: ReadonlySet<RedactHit>): RedactHit[] {
+  const out: RedactHit[] = []
+  for (const h of [...hits].sort((a, b) => a.index - b.index || b.length - a.length)) {
+    const last = out[out.length - 1]
+    const end = last ? last.index + last.length : 0
+    if (!last || h.index >= end) { out.push(h); continue }
+    if (h.index + h.length <= end && rules?.has(last)) continue
+    const chars = text.slice(last.index, Math.max(end, h.index + h.length)).split("")
+    for (const x of [last, h]) for (let k = 0; k < x.length; k++) if (x.masked[k] !== text[x.index + k]) chars[x.index - last.index + k] = x.masked[k]
+    out[out.length - 1] = { rule: (h.length > last.length ? h : last).rule, masked: chars.join(""), index: last.index, length: chars.length }
   }
-  return hits.sort((a, b) => a.index - b.index)
+  return out
 }
 
 /** 한컴이 미리보기 글을 자르는 길이(1,023자 남짓) 근처. 이보다 짧은 미리보기 글은 잘리지 않았다 */
 const PREVIEW_CUT = 1000
 
+/** 글(norm)과 거기서 빈칸·줄바꿈을 뺀 글(tight), 뺀 글 글자마다의 원래 자리(at) */
+interface Squeezed { norm: string; tight: string; at: number[] }
+function squeezed(text: string): Squeezed {
+  const norm = flat(text), at: number[] = []
+  for (let i = 0; i < norm.length; i++) if (!/\s/.test(norm[i])) at.push(i)
+  return { norm, tight: at.map((i) => norm[i]).join(""), at }
+}
+
 /**
- * 미리보기 글(한컴 PrvText)에서 줄 단위 탐지(findPii)로 못 찾는 번호. 줄 탐지와 함께 쓴다 (HWPX Preview/PrvText.txt·HWP PrvText 공용).
+ * 빈칸을 뺀 글의 i 번째 글자에서 시작하는 값의 걸림 (글이 먼저 끝나면 거기까지). 낱말 경계는 원래 글에서 보되 본문에서 줄바꿈으로 맞닿았던 낱말은 붙어 있어도 된다.
+ * 값에 없는 빈칸이 낀 자리와, 띄어 적은 이름("이 산")을 붙인 자리("이산")는 다른 글이라 null
+ */
+function tightHit(text: string, { norm, tight, at }: Squeezed, i: number, l: Literal, maskChar: string): RedactHit | null {
+  if (!opensWord(norm, at[i]) && ![...l.before ?? []].some((w) => tight.endsWith(w, i))) return null
+  let k = i, masked = ""
+  for (let j = 0; j < l.norm.length && k < at.length; j++) {
+    if (l.norm[j] === " ") continue
+    const gap = k > i ? text.slice(at[k - 1] + 1, at[k]) : "", spaced = l.norm[j - 1] === " "
+    if (gap ? !spaced : spaced && l.rule === "name") return null
+    masked += gap + (l.masked[j] !== l.value[j] ? maskChar : text[at[k]])
+    k++
+  }
+  const end = at[k - 1] + 1
+  if (!closesWord(norm, end) && ![...l.after ?? []].some((w) => tight.startsWith(w, k))) return null
+  return { rule: l.rule, masked, index: at[i], length: end - at[i] }
+}
+
+/**
+ * 미리보기 글에서 본문의 값을 빈칸·줄바꿈을 뺀 글끼리 맞대 찾는다. 한컴은 칸 안 문단을 빈칸으로 잇고 강제 줄바꿈은 없애서 "자양로⏎117" 이 "자양로117" 이 되고
+ * 앞뒤 줄의 낱말과도 붙는다("위원장⏎홍길동" → "위원장홍길동")
+ */
+function tightLiterals(text: string, ctx: ScrubCtx): RedactHit[] {
+  const sq = squeezed(text)
+  const out: RedactHit[] = []
+  for (const l of ctx.literals) {
+    const v = l.norm.replace(/ /g, "")
+    for (let i = sq.tight.indexOf(v); i >= 0; i = sq.tight.indexOf(v, i + 1)) {
+      const h = tightHit(text, sq, i, l, ctx.maskChar)
+      if (h && (!ctx.keep || dropKeptHits(text, [h], ctx.keep).length > 0)) out.push(h)
+    }
+  }
+  return out
+}
+
+/**
+ * 미리보기 글(한컴 PrvText)에서 가릴 곳: 줄 단위 탐지(findPii)와 그것이 못 찾는 것 (HWPX Preview/PrvText.txt·HWP PrvText 공용).
  * 1) 한컴은 표 한 행을 한 줄에 칸마다 "<칸 글>" 로 적는다("<주민등록번호><900101><-><1234567>"). 줄의 <…> 묶음을 칸 목록으로
  *    갈라 본문 표와 같은 기준(crossCellPii)으로 칸을 넘는 번호를 찾는다
  * 2) 한컴은 미리보기 글을 1,023자 남짓에서 자른다. 글 끝에 잘린 번호 조각("<010-2345-67")이 남으면 본문의 가린 꼴
  *    ("010-●●●●-6789")과 합쳐 번호 전체가 보인다. 본문에서 찾은 값(리터럴)의 앞부분이면 그 값의 가림 꼴대로 가린다
- * index·length 는 text 기준, masked 는 그 구간을 가린 글(길이 같음, 칸 사이 "><" 는 그대로)
+ * 3) 본문에서 찾은 값과 띄어쓰기·줄바꿈만 다른 것(tightLiterals), 칸 글만 떼어 보아야 보이는 것("<홍 길 동>")
+ * index·length 는 text 기준(겹치지 않음), masked 는 그 구간을 가린 글(길이 같음, 칸 사이 "><"·줄바꿈은 그대로)
  */
 export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
-  const out: RedactHit[] = []
+  const own: RedactHit[] = [], out = tightLiterals(text, ctx)
   let heads: ReturnType<typeof headingTracker> | null = null
-  for (const line of text.matchAll(/[^\r\n]+/g)) {
+  for (const line of text.matchAll(/[^\r\n\0]+/g)) {
+    for (const h of findPii(line[0], ctx)) own.push({ ...h, index: (line.index as number) + h.index })
     const groups = [...line[0].matchAll(/<([^<>]*)>/g)]
+    for (const g of groups) for (const h of addLiterals(g[1], [], ctx)) out.push({ ...h, index: (line.index as number) + (g.index as number) + 1 + h.index })
     if (groups.length < 2) { heads = null; continue }
     const header = (heads ??= headingTracker())(groups.map((g, col) => ({ col, span: 1, text: g[1] })))
     const at: number[] = [] // 칸 글을 공백 하나로 이은 글 자리 → text 자리 (칸 사이는 -1)
@@ -235,37 +294,32 @@ export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
       out.push({ rule: h.rule, masked: chars.join(""), index: start, length: end - start })
     }
   }
-  out.push(...brokenRoads(text, Array.from(text.matchAll(/\n/g), (m) => m.index as number), ctx))
   const tail = truncatedTail(text, ctx)
-  if (tail && !out.some((h) => tail.index < h.index + h.length && h.index < tail.index + tail.length)) out.push(tail)
-  return out.sort((a, b) => a.index - b.index)
+  if (tail) out.push(tail)
+  return mergeHits(text, [...own, ...out], new Set(own))
 }
 
 /**
  * 미리보기 글 끝(공백·">"·NUL 앞)의 잘린 값. 한컴이 잘랐을 만큼 긴 글(PREVIEW_CUT 자 이상, 코퍼스 잘린 미리보기 1,016~1,023자)에서만,
  * 본문에서 찾은 값의 앞부분(끝까지는 아님)이고 그 값의 가림 꼴로 가릴 글자가 하나라도 있을 때. 조각은 한글로 시작하면(인명) 2자,
  * 아니면 4자 이상("<수량><12" 같은 짧은 숫자는 값의 앞부분이어도 그대로). 앞 글자는 값과 이어지지 않아야 한다(영숫자 뒤 숫자·한글
- * 뒤 한글이면 다른 낱말의 일부)
+ * 뒤 한글이면 다른 낱말의 일부). 빈칸은 빼고 맞댄다(두 칸 띄운 "광진구  자양로")
  */
 function truncatedTail(text: string, ctx: ScrubCtx): RedactHit | null {
   if (ctx.literals.length === 0 || text.length < PREVIEW_CUT) return null
   let end = text.length
   while (end > 0 && /[\s\0>]/.test(text[end - 1])) end--
-  let longest = 0
-  for (const l of ctx.literals) longest = Math.max(longest, l.norm.length) // 명단 수천 건이면 펼침 인자가 많다
-  const norm = normalizeForDetect(text.slice(0, end))
-  for (let i = Math.max(0, end - longest + 1); i <= end - 2; i++) {
-    const frag = norm.slice(i)
-    if (frag.length < (isHangul(frag[0]) ? 2 : 4)) continue
-    if ((isAlnum(frag[0]) && isAlnum(norm[i - 1])) || (isHangul(frag[0]) && isHangul(norm[i - 1]))) continue
-    for (const l of ctx.literals) {
-      if (l.norm.length <= frag.length || !l.norm.startsWith(frag)) continue
-      let masked = ""
-      for (let k = 0; k < frag.length; k++) masked += l.masked[k] !== l.value[k] ? ctx.maskChar : text[i + k]
-      if (masked !== text.slice(i, end)) return { rule: l.rule, masked, index: i, length: frag.length }
+  const sq = squeezed(text.slice(0, end)), size = sq.tight.length
+  let best: RedactHit | null = null, most = 0
+  for (const l of ctx.literals) {
+    const v = l.norm.replace(/ /g, "")
+    for (let n = Math.min(v.length - 1, size); n > most && n >= (isHangul(v[0]) ? 2 : 4); n--) {
+      if (sq.tight[size - n] !== v[0] || !sq.tight.endsWith(v.slice(0, n))) continue
+      const h = tightHit(text, sq, size - n, l, ctx.maskChar)
+      if (h && h.masked !== text.slice(h.index, end)) { best = h; most = n; break }
     }
   }
-  return null
+  return best
 }
 
 /**
@@ -293,9 +347,33 @@ function parserView(text: string): { text: string; pos: number[] } | null {
 const tooShortLiteral = (rule: RedactRule, norm: string): boolean =>
   TEXT_RULES.has(rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
 
-/** 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외). roads 를 주면 ScrubCtx.roads 를 채운다 */
-export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[], roads?: Map<string, Map<string, Literal>>): Literal[] {
+/** 찾은 값 → 리터럴. 이어진 빈칸은 한 칸으로 적는다(addLiterals 가 글도 그렇게 본 사본에서 찾는다). 너무 짧거나 가린 글자가 없으면 null */
+function literalOf(rule: RedactRule, value: string, masked: string): Literal | null {
+  const norm = flat(value)
+  if (norm.includes("  ")) {
+    const one = (t: string): string => t.split("").filter((_, k) => norm[k] !== " " || norm[k - 1] !== " ").join("")
+    return literalOf(rule, one(value), one(masked))
+  }
+  return tooShortLiteral(rule, norm) || masked === value ? null : { norm, value, masked, rule }
+}
+
+/** 이름과 그 번호 사이에서 줄이 갈렸나 ("자양로⏎117"·"세종대로⏎지하 2"·"자양동⏎12-3"). 어느 한쪽만으로는 흔한 글이다 */
+const splitFromNumber = (a: string, b: string): boolean => /(?:[로길리가]|[가-힣]동)$/.test(flat(a)) && /^(?:(?:지하|산)\s*)?\d/.test(flat(b))
+
+/**
+ * 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외). 칸 안에서 줄이 갈린 값(<br>)은 빈칸으로 이은 글이다:
+ * 파일의 칸 글도 문단 사이·강제 줄바꿈을 빈칸 한 칸으로 본다
+ */
+export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[]): Literal[] {
   const out = new Map<string, Literal>()
+  const add = (rule: RedactRule, value: string, masked: string, before?: string, after?: string): void => {
+    const made = literalOf(rule, value, masked)
+    if (!made) return
+    const lit = out.get(made.norm) ?? made
+    out.set(lit.norm, lit)
+    if (before) (lit.before ??= new Set()).add(flat(before))
+    if (after) (lit.after ??= new Set()).add(flat(after))
+  }
   const lineMarkers = new Map<number, Array<[number, number]>>()
   for (const h of hits) {
     const rawValue = markdown.slice(h.index, h.index + h.length)
@@ -313,24 +391,21 @@ export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[
     }
     const value = rawValue.split("").filter((_, k) => !drop.has(k)).join("")
     const masked = h.masked.split("").filter((_, k) => !drop.has(k)).join("")
-    // 칸 안 문단 경계(<br>)를 넘은 걸림은 문단마다 따로: 파일에는 문단이 나뉘어 있어 이은 값으로는 찾지 못한다
+    // 줄이 갈린 값은 이은 글로, 줄마다도 따로(그 줄만 다시 적은 자리). 이름과 번호가 갈린 줄·짧은 숫자뿐인 줄은 흔한 글이라 이은 글로만 찾는다
     let at = 0
-    const pieces = value.split("<br>")
-    pieces.forEach((piece, i) => {
-      const from = at + (piece.length - piece.trimStart().length)
-      const part = piece.trim()
+    const lines: Array<{ value: string; masked: string }> = []
+    for (const piece of value.split("<br>")) {
+      const from = at + (piece.length - piece.trimStart().length), part = piece.trim()
       at += piece.length + 4
-      const norm = normalizeForDetect(part)
-      const lit: Literal = { norm, value: part, masked: masked.slice(from, from + part.length), rule: h.rule }
-      // 도로명에서 줄이 갈린 주소("자양로<br>117")의 도로명뿐인 줄과 숫자뿐인 줄은 퍼뜨리지 않는다 (brokenRoads)
-      const no = h.rule === "address" && /[로길]$/.test(norm) && /^(\s*)(\d[\d-]*)/.exec(normalizeForDetect(pieces[i + 1] ?? ""))
-      if (no) {
-        const start = at + no[1].length
-        for (const key of [no[2], masked.slice(start, start + no[2].length)]) roads?.set(key, (roads.get(key) ?? new Map<string, Literal>()).set(norm, lit))
-        return
-      }
-      if (tooShortLiteral(h.rule, norm) || (i > 0 && !/[가-힣A-Za-z@]/.test(norm) && norm.length < 6) || out.has(norm) || lit.masked === part) return
-      out.set(norm, lit)
+      if (part) lines.push({ value: part, masked: masked.slice(from, from + part.length) })
+    }
+    const end = h.index + h.length
+    add(h.rule, lines.map((l) => l.value).join(" "), lines.map((l) => l.masked).join(" "),
+      /([^\s|<>*]+)[* \t]*(?:<br>|\n)[* \t]*$/.exec(markdown.slice(Math.max(0, h.index - 60), h.index))?.[1],
+      /^[* \t]*(?:<br>|\n)[* \t]*([^\s|<>*]+)/.exec(markdown.slice(end, end + 60))?.[1])
+    if (lines.length > 1) lines.forEach((l, i) => {
+      if ((i > 0 && splitFromNumber(lines[i - 1].value, l.value)) || (i + 1 < lines.length && splitFromNumber(l.value, lines[i + 1].value))) return
+      if (/[가-힣A-Za-z@]/.test(flat(l.value)) || l.value.length >= 6) add(h.rule, l.value, l.masked)
     })
   }
   return [...out.values()]
