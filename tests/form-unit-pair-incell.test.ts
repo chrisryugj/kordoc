@@ -143,3 +143,14 @@ test("숫자 칸이 이어지는 통계표 행의 단위 괄호 이름은 칸이
     assert.equal(isUnitLabelBeside(label, beside, after), want, `${label} | ${beside} | ${after}`)
   }
 })
+
+test("1열 표: 본문 옆 표지·제목 상자·장 제목은 이름표가 아니다", async () => {
+  // 정책 문서 하나에서 「강화」·「신규」 표지(빈 둘째 줄이 있는 2행 상자)가 126칸으로 나왔다
+  for (const texts of [["강화", ""], ["신규", ""], ["목 차", "", ""], ["", "고용노동부 업무보고", ""], ["Ⅴ. 추진체계", ""]]) assert.deepEqual(singleColumnHeads(texts), [], texts.join("/"))
+  // 하나뿐인 두 글자는 키워드 이름표만. 첫 행이 비거나 두 글자여도 이름표가 둘이면 서식이다
+  assert.deepEqual(singleColumnHeads(["목적", ""]), [0])
+  assert.deepEqual(singleColumnHeads(["제 목", "", "내 용", ""]), [0, 2])
+  assert.deepEqual(singleColumnHeads(["키워드", "", "기대효과", ""]), [0, 2])
+  assert.deepEqual(singleColumnHeads(["", "신청 사유", "", "첨부 서류", ""]), [1, 3])
+  assert.deepEqual(await fieldsOf("| 강화 |\n|---|\n|  |\n"), [])
+})

@@ -116,17 +116,20 @@ export function isUnitLabelBeside(text: string, beside: string | undefined, afte
 
 /**
  * 1열 표의 이름표 행: 이름표가 위에 있고 바로 아래 행이 빈 값 칸("신청 사유" 아래 빈 줄). texts 는 행마다의 칸 글.
- * 종전엔 인식이 2열 이상 표만 봐 칸 목록에 없었고, 채우기는 HWPX 경로가 첫 행만 채웠다. 인식과 두 채우기 경로가 같이 쓴다
+ * 종전엔 인식이 2열 이상 표만 봐 칸 목록에 없었고, 채우기는 HWPX 경로가 첫 행만 채웠다. 인식과 두 채우기 경로가 같이 쓴다.
+ * 이름표가 하나뿐인 표 가운데 본문 옆에 놓은 두 글자 표지("강화"·"신규" 상자의 빈 둘째 줄)와 위가 빈 줄인 제목 상자는 서식이 아니다
+ * (코퍼스에서 정책 문서 하나에 126칸). 키워드 이름표("목적"·"사유")는 하나뿐이어도 받는다
  */
 export function singleColumnHeads(texts: string[]): number[] {
-  const out: number[] = []
+  const out: number[] = [], size = (t: string): number => t.replace(/\s/g, "").length
   for (let r = 0; r + 1 < texts.length; r++) {
     const t = texts[r].trim()
-    // 제목 상자("○○ 지원 계획" 아래 빈 줄)·쪽 표시("(뒤쪽)")와 갈리게 두 어절·10자 이하의 이름표만 (isTailLabel: 괄호 글·숫자 든 글 제외)
-    if (t.replace(/\s/g, "").length <= 10 && t.split(/\s+/).length <= 2 && isTailLabel(t) && !isSentenceEnding(t)
+    // 제목 상자("○○ 지원 계획" 아래 빈 줄)·장 제목("Ⅴ. 추진체계")·쪽 표시("(뒤쪽)")와 갈리게 두 어절·10자 이하의 이름표만 (isTailLabel: 괄호 글·숫자 든 글 제외)
+    if (size(t) <= 10 && t.split(/\s+/).length <= 2 && isTailLabel(t) && !isSentenceEnding(t) && !/^[\u2160-\u217f]/.test(t)
       && (isBlankValue(texts[r + 1]) || isDatePlaceholder(texts[r + 1]))) out.push(r)
   }
-  return out
+  const only = out.length === 1 ? texts[out[0]] : ""
+  return only && (isBlankValue(texts[0]) || (size(only) <= 2 && !isKeywordLabel(only))) ? [] : out
 }
 
 /** 칸에 이름과 쌍점만 있는 글("성명:"·"생년월일 :"): 값 자리는 쌍점 뒤 */
