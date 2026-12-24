@@ -69,7 +69,7 @@ curl --fail-with-body -X DELETE 'http://127.0.0.1:8787/v1/jobs/<jobId>'
 | `blocks` | `true`면 구조화된 블록을 결과에 포함 | `false` |
 | `pages` | `1-3,5` 형식의 쪽 범위 | 전체 문서 |
 
-`--max-result-bytes`는 요청한 필드로 만든 결과 JSON에 적용합니다.
+`--max-result-bytes`는 요청한 필드로 만든 결과 JSON에 적용합니다. 이 한도를 넘으면 동기 요청은 HTTP 422와 `RESULT_TOO_LARGE`를 반환하고, 비동기 작업은 같은 오류 코드로 `failed` 상태가 됩니다. `blocks=true`를 빼고 다시 요청해 보세요. 쪽 범위를 지원하는 형식에서는 `pages`로 범위를 줄일 수도 있습니다.
 
 OCR을 사용하려면 같은 운영 계정에서 지원 모델을 미리 설치하세요. 서버 워커는 오프라인 모드에서 실행됩니다. [모델 설치](offline-deployment.md)
 
