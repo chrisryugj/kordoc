@@ -99,9 +99,10 @@ export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit
   const gaps = cell.gaps ?? []
   const header = cell.header
   const headed = header !== undefined && isIdHead(header)
-  if ((!gaps.length && !headed) || !/\d|@/.test(normalizeForDetect(cell.text))) return []
+  const roads = brokenRoads(cell.text, gaps, ctx)
+  if ((!gaps.length && !headed) || !/\d|@/.test(normalizeForDetect(cell.text))) return roads
   const rules = ctx.rules.filter((r) => ROW_LABELS[r] || r === "email")
-  if (!rules.length) return []
+  if (!rules.length) return roads
   const unit: ScrubCtx = { ...ctx, rules, literals: [], found: undefined }
   const head = left ? `${left.slice(-40)} | ` : ""
   /** 앞말을 붙여 찾고 자리를 cell.text 로 되돌린다 (at: 찾은 글 자리 → cell.text 자리) */
@@ -137,5 +138,37 @@ export function brokenPii(cell: RowCell, left: string, ctx: ScrubCtx): RedactHit
     } else if (!(h.rule !== "account" && /[-@]/.test(valueOf(h))) && !labelled(h)) continue
     out.push(h)
   }
-  return out.sort((a, b) => a.index - b.index)
+  return [...out, ...roads].sort((a, b) => a.index - b.index)
+}
+
+/**
+ * 도로명과 건물번호의 줄이 갈린 주소("서울 광진구 자양로⏎117"). 도로명뿐인 줄도 숫자뿐인 줄도 흔한 글이라 파일 전체에 퍼뜨리지 않고
+ * (ScrubCtx.roads) 둘이 이어진 자리에서만 가린다. 두 칸 띄운 글, 한쪽을 이미 가린 글("…자양로⏎●●●(●●●)")과도 맞는다.
+ * gaps 는 text 안의 줄이 갈린 자리
+ */
+export function brokenRoads(text: string, gaps: readonly number[], ctx: ScrubCtx): RedactHit[] {
+  if (!ctx.roads?.size) return []
+  const norm = normalizeForDetect(text)
+  return gaps.flatMap((g) => {
+    const no = /^(\s*)([^\s,(<>|]+)/.exec(norm.slice(g + 1, g + 13))
+    if (!no) return []
+    const from = g + 1 + no[1].length, end = from + no[2].length
+    for (const road of (ctx.roads!.get(no[2]) ?? ctx.roads!.get(text.slice(from, end)))?.values() ?? []) {
+      const at: number[] = [] // 앞줄 글자마다의 자리 (뒤에서부터 빈칸을 빼고 맞댄다)
+      let p = g
+      for (let k = road.norm.length - 1; k >= 0; k--) {
+        if (road.norm[k] === " ") continue
+        do p--; while (p >= 0 && /\s/.test(norm[p]))
+        if (p < 0 || (norm[p] !== road.norm[k] && text[p] !== road.masked[k])) { p = -1; break }
+        at[k] = p
+      }
+      if (p < 0) continue
+      const chars = text.slice(p, end).split("")
+      at.forEach((q, k) => { if (road.masked[k] !== road.value[k]) chars[q - p] = ctx.maskChar })
+      for (let q = from; q < end; q++) if (/\d/.test(norm[q])) chars[q - p] = ctx.maskChar
+      const masked = chars.join("")
+      return masked === text.slice(p, end) ? [] : [{ rule: road.rule, masked, index: p, length: end - p }]
+    }
+    return []
+  })
 }

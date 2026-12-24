@@ -525,7 +525,7 @@ export async function scrubHwp5(original: Uint8Array, ctx: ScrubCtx, mode: "mask
       const text = data.toString("utf16le", 0, data.length & ~1)
       let cells = false
       for (const h of previewPii(text, ctx)) {
-        report(h.rule, h.masked, "preview")
+        report(h.rule, h.masked.replace(/\s+/g, " "), "preview") // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
         if (mode !== "mask") continue
         for (let k = 0; k < h.length; k++) {
           if (h.masked[k] !== text[h.index + k]) { data.writeUInt16LE(ctx.maskChar.charCodeAt(0), (h.index + k) * 2); cells = true }

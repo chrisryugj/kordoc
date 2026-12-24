@@ -118,7 +118,8 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   // 남길 글은 본문 탐지·파일 수술·재검사 모두에서 뺀다 (가린 뒤 되살리지 않는다: 미리보기·머리말 같은 곳까지 같은 기준)
   const keep = redactKeepMatcher(options?.keep)
   const md = redactMarkdown(parsed.markdown, { rules, maskChar, modelSpans, keep: options?.keep })
-  const mdCtx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits), ...(keep ? { keep, keepList: options!.keep } : {}) }
+  const roads = new Map<string, Map<string, Literal>>()
+  const mdCtx: ScrubCtx = { rules, maskChar, literals: literalsFromMarkdown(parsed.markdown, md.hits, roads), roads, ...(keep ? { keep, keepList: options!.keep } : {}) }
   const lit = maskLiterals(md.text, mdCtx)
   const split = maskSplitRows(lit.text, mdCtx)
   const extra = splitLiterals(lit.text, split.hits, mdCtx.literals)

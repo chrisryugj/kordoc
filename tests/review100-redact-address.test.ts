@@ -67,11 +67,11 @@ describe("도로명과 건물번호 사이에서 줄이 바뀐 주소", () => {
   for (const keep of ["광진구 위주로<br>10", "서울특별시 광진구 계획대로<br>12, 13구간", "서울특별시 광진구 자양로<br>3개 구간", "서울특별시 광진구 자양로<br>2029. 8. 15.", "서울특별시 광진구 자양로<br>117 공사"]) {
     it(`그대로: ${JSON.stringify(keep)}`, () => assert.equal(addr(keep), keep))
   }
-  it("숫자뿐인 건물번호 조각은 파일의 다른 자리에 퍼뜨리지 않는다", () => {
+  it("도로명뿐인 줄과 숫자뿐인 줄은 파일의 다른 자리에 퍼뜨리지 않는다", () => {
     const md = "| 서울 광진구 자양로<br>117 |"
     const hits = redactMarkdown(md, { rules: ["address"] }).hits
     assert.equal(hits.length, 1)
-    assert.deepEqual(literalsFromMarkdown(md, hits).map((l) => l.value), ["서울 광진구 자양로"])
+    assert.deepEqual(literalsFromMarkdown(md, hits), [])
   })
 })
 

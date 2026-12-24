@@ -546,7 +546,7 @@ function scrubPlainText(text: string, part: string, ctx: ScrubCtx, mode: "mask" 
     if (found.length > 0) {
       const chars = out.split("")
       for (const h of found) {
-        hits.push({ rule: h.rule, masked: h.masked, part, where })
+        hits.push({ rule: h.rule, masked: h.masked.replace(/\s+/g, " "), part, where }) // 줄을 넘은 주소도 본문과 같은 한 줄로 알린다
         for (let k = 0; k < h.length; k++) chars[h.index + k] = h.masked[k]
       }
       out = chars.join("")

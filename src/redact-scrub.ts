@@ -8,7 +8,7 @@ import JSZip from "jszip"
 import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
 import { nameParticleAt } from "./redact-name-address.js"
 import type { RedactKeep } from "./redact-keep.js"
-import { crossCellPii } from "./redact-cells.js"
+import { crossCellPii, brokenRoads } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
 import { deflateSync, inflateSync } from "zlib"
 
@@ -51,6 +51,8 @@ export interface ScrubCtx {
   /** 남길 글(redact-keep.ts): 글 단위 탐지(findPii)에서 뺀다. keepList 는 그 원래 목록(마크다운 재검사가 redactMarkdown 에 넘긴다) */
   keep?: RedactKeep
   keepList?: readonly string[]
+  /** 도로명과 건물번호의 줄이 갈린 주소("서울 광진구 자양로⏎117"): 건물번호(와 그 가린 꼴) → 도로명까지의 앞줄들. 둘이 이어진 자리에서만 가린다 (brokenRoads) */
+  roads?: ReadonlyMap<string, ReadonlyMap<string, Literal>>
   /** 주면 규칙으로 찾은 값을 정규화한 글 기준으로 모은다: 본문 마크다운에 없던 값(머리말·미리보기)도 파일 전체에서 다시 찾게 (redact-doc.ts) */
   found?: Map<string, Literal>
 }
@@ -165,12 +167,24 @@ export function findPii(text: string, ctx: ScrubCtx, headerAt?: (index: number) 
     if (!tooShortLiteral(h.rule, norm) && !ctx.found.has(norm)) ctx.found.set(norm, { norm, value, masked: h.masked, rule: h.rule })
   }
   if (ctx.literals.length === 0) return hits
+  /**
+   * 리터럴 하나를 더한다. 이미 찾은 자리와 겹치면 그것들을 모두 품고 더 길 때만 대신한다: 두 칸 띄운 "자양로 117,  101동 1004호" 는 규칙이
+   * "자양로 117" 까지만 찾아, 본문에서 통째로 가린 동·호가 파일에는 남고 잔존도 0 이었다
+   */
+  const add = (rule: RedactRule, chars: string[], index: number): void => {
+    const end = index + chars.length
+    const over = hits.filter((h) => index < h.index + h.length && end > h.index)
+    if (over.some((h) => h.index < index || h.index + h.length > end || h.length === chars.length) || kept(index, chars.length)) return
+    for (const h of over) {
+      for (let k = 0; k < h.length; k++) if (h.masked[k] !== text[h.index + k]) chars[h.index + k - index] = ctx.maskChar
+      hits.splice(hits.indexOf(h), 1)
+    }
+    hits.push({ rule, masked: chars.join(""), index, length: chars.length })
+  }
   for (const { index: i, lit } of findLiterals(normalizeForDetect(text), ctx.literals)) {
-    const end = i + lit.norm.length
-    if (hits.some((h) => i < h.index + h.length && end > h.index) || kept(i, lit.norm.length)) continue
-    let masked = ""
-    for (let k = 0; k < lit.norm.length; k++) masked += lit.masked[k] !== lit.value[k] ? ctx.maskChar : text[i + k]
-    hits.push({ rule: lit.rule, masked, index: i, length: lit.norm.length })
+    const chars = text.slice(i, i + lit.norm.length).split("")
+    for (let k = 0; k < lit.norm.length; k++) if (lit.masked[k] !== lit.value[k]) chars[k] = ctx.maskChar
+    add(lit.rule, chars, i)
   }
   // 파서가 내보내는 모양 — 두 칸 이상 공백은 한 칸("하늘아파트  204동"), 균등배분 글("홍 길 동")은 붙인 값이라 리터럴도
   // 그 모양이다. 그렇게 본 사본에서 찾아 원문 자리로 되돌린다 (공백은 그대로, 글자만 가림)
@@ -178,11 +192,9 @@ export function findPii(text: string, ctx: ScrubCtx, headerAt?: (index: number) 
   if (view) {
     for (const { index: i, lit } of findLiterals(normalizeForDetect(view.text), ctx.literals)) {
       const start = view.pos[i]
-      const end = view.pos[i + lit.norm.length - 1] + 1
-      if (hits.some((h) => start < h.index + h.length && end > h.index) || kept(start, end - start)) continue
-      const chars = text.slice(start, end).split("")
+      const chars = text.slice(start, view.pos[i + lit.norm.length - 1] + 1).split("")
       for (let k = 0; k < lit.norm.length; k++) if (lit.masked[k] !== lit.value[k]) chars[view.pos[i + k] - start] = ctx.maskChar
-      hits.push({ rule: lit.rule, masked: chars.join(""), index: start, length: end - start })
+      add(lit.rule, chars, start)
     }
   }
   return hits.sort((a, b) => a.index - b.index)
@@ -223,6 +235,7 @@ export function previewPii(text: string, ctx: ScrubCtx): RedactHit[] {
       out.push({ rule: h.rule, masked: chars.join(""), index: start, length: end - start })
     }
   }
+  out.push(...brokenRoads(text, Array.from(text.matchAll(/\n/g), (m) => m.index as number), ctx))
   const tail = truncatedTail(text, ctx)
   if (tail && !out.some((h) => tail.index < h.index + h.length && h.index < tail.index + tail.length)) out.push(tail)
   return out.sort((a, b) => a.index - b.index)
@@ -280,8 +293,8 @@ function parserView(text: string): { text: string; pos: number[] } | null {
 const tooShortLiteral = (rule: RedactRule, norm: string): boolean =>
   TEXT_RULES.has(rule) ? norm.length < 2 : norm.replace(/[^0-9A-Za-z]/g, "").length < 6
 
-/** 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외) */
-export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[]): Literal[] {
+/** 마크다운 탐지 결과 → 리터럴 (인라인 서식 표지 제거, 값 기준 중복 제거, 너무 짧은 값 제외). roads 를 주면 ScrubCtx.roads 를 채운다 */
+export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[], roads?: Map<string, Map<string, Literal>>): Literal[] {
   const out = new Map<string, Literal>()
   const lineMarkers = new Map<number, Array<[number, number]>>()
   for (const h of hits) {
@@ -300,18 +313,25 @@ export function literalsFromMarkdown(markdown: string, hits: readonly RedactHit[
     }
     const value = rawValue.split("").filter((_, k) => !drop.has(k)).join("")
     const masked = h.masked.split("").filter((_, k) => !drop.has(k)).join("")
-    // 칸 안 문단 경계(<br>)를 넘은 걸림은 문단마다 따로: 파일에는 문단이 나뉘어 있어 이은 값으로는 찾지 못한다.
-    // 숫자뿐인 조각(도로명과 줄이 갈린 건물번호 "117")은 흔한 수라 퍼뜨리지 않는다
+    // 칸 안 문단 경계(<br>)를 넘은 걸림은 문단마다 따로: 파일에는 문단이 나뉘어 있어 이은 값으로는 찾지 못한다
     let at = 0
     const pieces = value.split("<br>")
-    for (const piece of pieces) {
+    pieces.forEach((piece, i) => {
       const from = at + (piece.length - piece.trimStart().length)
       const part = piece.trim()
       at += piece.length + 4
       const norm = normalizeForDetect(part)
-      if (tooShortLiteral(h.rule, norm) || (pieces.length > 1 && !/[가-힣A-Za-z@]/.test(norm) && norm.length < 6) || out.has(norm) || masked.slice(from, from + part.length) === part) continue
-      out.set(norm, { norm, value: part, masked: masked.slice(from, from + part.length), rule: h.rule })
-    }
+      const lit: Literal = { norm, value: part, masked: masked.slice(from, from + part.length), rule: h.rule }
+      // 도로명에서 줄이 갈린 주소("자양로<br>117")의 도로명뿐인 줄과 숫자뿐인 줄은 퍼뜨리지 않는다 (brokenRoads)
+      const no = h.rule === "address" && /[로길]$/.test(norm) && /^(\s*)(\d[\d-]*)/.exec(normalizeForDetect(pieces[i + 1] ?? ""))
+      if (no) {
+        const start = at + no[1].length
+        for (const key of [no[2], masked.slice(start, start + no[2].length)]) roads?.set(key, (roads.get(key) ?? new Map<string, Literal>()).set(norm, lit))
+        return
+      }
+      if (tooShortLiteral(h.rule, norm) || (i > 0 && !/[가-힣A-Za-z@]/.test(norm) && norm.length < 6) || out.has(norm) || lit.masked === part) return
+      out.set(norm, lit)
+    })
   }
   return [...out.values()]
 }
