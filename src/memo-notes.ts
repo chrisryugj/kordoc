@@ -34,7 +34,7 @@ function blockText(b: IRBlock): string {
   return b.table.cells.flat().map(c => c?.text ?? "").join("\n")
 }
 
-/** 문서 하나가 싣는 메모 글 상한(자, 메모마다 글·붙은 글·문단 합): 시트 표 글 예산과 같은 1,600만 자. 메모 수에 상한이 없어
+/** 문서 하나가 싣는 메모 글 상한(자, 메모마다 글·붙은 글·문단·작성자 합): 시트 표 글 예산과 같은 1,600만 자. 메모 수에 상한이 없어
  *  7KB PPTX(메모 4만 개가 2,000자 제목에 붙음) 결과가 1.6억 자였다 */
 export const MAX_MEMO_CHARS = 16 * 1024 * 1024
 /** 문서 하나가 싣는 메모 수 상한. 글이 짧아도 메모마다 객체·JSON 머리가 붙는다(41KB PPTX 메모 30만 개) */
@@ -117,7 +117,7 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
   let prev: { paragraph: string; from: number; i: number } | undefined
   for (const m of memos) {
     const clipped = clip(m)
-    const size = m.text.length + clipped.anchor.length + clipped.paragraph.length
+    const size = m.text.length + clipped.anchor.length + clipped.paragraph.length + (m.author?.length ?? 0)
     if (budget.dropped || budget.count >= MAX_MEMOS || budget.chars + size > MAX_MEMO_CHARS) {
       budget.dropped++
       continue
@@ -165,7 +165,8 @@ function noteDropped(budget: MemoBudget, warnings?: ParseWarning[]): void {
 export function memosMarkdown(memos: MemoNote[]): string {
   const one = (s: string): string => escapeGfm(sanitizeText(s.replace(/\s*\n\s*/g, " / ")))
   const lines = memos.map((m, i) => {
-    const when = m.createdAt?.replace("T", " ").replace(/(:\d\d)?Z?$/, "")
+    // 분까지만: 초(소수 초 포함)와 시간대 표기를 뗀다
+    const when = m.createdAt?.replace(/^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d).*$/, "$1 $2")
     const who = [m.author, when].filter(Boolean).join(", ")
     return `${i + 1}. ${who ? `(${one(who)}) ` : ""}「${one(m.anchor)}」 — ${one(m.text)}`
   })
