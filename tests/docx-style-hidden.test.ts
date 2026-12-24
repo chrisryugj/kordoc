@@ -35,6 +35,19 @@ it("숨긴 스타일이 있는 문서에서 한 문단의 실행이 많아도 �
   assert.equal(r.success && r.markdown.trim(), "가".repeat(n))
 })
 
+it("쓰지 않는 숨긴 스타일이 많아도 본문을 한 번만 훑고, 글 속 따옴표가 있어도 쓰인 스타일을 찾는다", async () => {
+  // 스타일마다 본문을 처음부터 찾아 스타일 2만 개(75KB 파일)에 6초가 걸렸다
+  const many = WPART("styles", Array.from({ length: 60_000 }, (_, i) => style("character", `H${i}`, VANISH)).join(""))
+  const parts = { "word/styles.xml": many }, rels = `<Relationship Id="s" Type="${REL}/styles" Target="styles.xml"/>`
+  const long = "가나다라마바사".repeat(300_000)
+  const t0 = process.cpuUsage().user
+  const r = await parse(await docx(P(R(long)), rels, parts))
+  assert.ok(process.cpuUsage().user - t0 < 6e6)
+  assert.equal(r.success && r.markdown.trim().length, long.length)
+  const used = await parse(await docx(P(R(`5" 관 `) + run("숨김", `<w:rStyle w:val="H7"/>`) + R("끝")), rels, parts))
+  assert.equal(used.success && used.markdown.trim(), `5" 관 끝`)
+})
+
 it("숨긴 글이 든 문단의 메모는 보이는 글만으로 자리를 세고 그 문단을 가리킨다", async () => {
   const rels = `<Relationship Id="s" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="c" Type="${REL}/comments" Target="comments.xml"/>`
   const parts = { "word/styles.xml": styles, "word/comments.xml": WPART("comments", `<w:comment w:id="0">${P(R("확인"))}</w:comment>`) }

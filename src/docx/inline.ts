@@ -107,7 +107,11 @@ export function isHiddenRun(r: Element): boolean {
  * 본문에 나왔다. 실행에 직접 건 w:vanish 가 글자 스타일보다, 글자 스타일이 문단 스타일보다 앞선다. 숨긴 실행이 있으면 true
  */
 export function markStyleHidden(part: Document, xml: string, styles: Map<string, StyleInfo>): boolean {
-  if (![...styles].some(([id, s]) => s.vanish && xml.includes(`"${id}"`))) return false
+  const ids = new Set([...styles].flatMap(([id, s]) => s.vanish ? [id] : []))
+  // 스타일마다 xml 을 찾으면 스타일 수 × 본문 길이다. 따옴표 사이를 한 번만 훑는다(뒤 따옴표를 먹지 않아 글 속 따옴표에 짝이 어긋나지 않는다)
+  let used = false
+  if (ids.size) for (const m of xml.matchAll(/"([^"]*)(?=")/g)) if (ids.has(m[1])) { used = true; break }
+  if (!used) return false
   const styleOf = (el: Element, props: string, name: string): boolean | undefined =>
     styles.get(getChildElements(el, props).flatMap(pr => getChildElements(pr, name)).map(s => getAttr(s, "val"))[0] ?? "")?.vanish
   const paraHidden = new Map<Element, boolean | undefined>() // 문단마다 한 번만 읽는다: 실행마다 문단의 자식을 훑으면 실행 수의 제곱이다
