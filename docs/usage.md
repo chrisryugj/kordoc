@@ -571,7 +571,7 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
   81MB)을 `~/.cache/kordoc/models/schift-pii/` 에 받고 SHA-256 을 대조하며, `onnxruntime-node`(optional dependency)가 필요합니다. 512토큰
   조각마다 CPU 로 수십~200ms 가 더 듭니다. 폐쇄망은 온라인 PC 의 같은 캐시 폴더 파일을 반입하세요. 모델은 Schift License v2.0(Apache 2.0 +
   직전 회계연도 매출 1천만 달러 초과 법인의 영리 사용 제한, 연구·평가·비영리는 항상 허용)이라 npm 패키지에 들어 있지 않고 켤 때만 받습니다.
-- `watch -d` 는 하위 폴더 구조를 그대로 둡니다. 이름이 같고 확장자만 다른 문서(`보고서.hwpx`·`보고서.pdf`)는 먼저 변환한 쪽이 `보고서.md`, 다음 쪽은 확장자를 넣은 `보고서.pdf.md` 로 저장하고 로그에 알립니다. 마크다운 결과의 그림은 `kordoc -d` 처럼 `images/<결과 이름>/` 에 저장합니다(`--format json` 은 JSON 안 base64).
+- `watch -d` 는 하위 폴더 구조를 그대로 둡니다. 이름이 같고 확장자만 다른 문서(`보고서.hwpx`·`보고서.pdf`)는 먼저 변환한 쪽이 `보고서.md`, 다음 쪽은 확장자를 넣은 `보고서.pdf.md` 로 저장하고 로그에 알립니다. 마크다운 결과의 그림은 `kordoc -d` 처럼 `images/<결과 이름>/` 에 저장합니다(`--format json` 은 JSON 안 base64). `--format` 은 변환과 같은 값(`markdown`·`md`·`json`·`chunks`)을 받습니다.
 - `check-ocr-models`·`check-formula-models` 는 없는 모델을 내려받습니다 — 상태만 보려면 `--status-only`.
 - 윈도우 명령 창·PowerShell 은 `*` 를 풀지 않고 넘깁니다. 여러 파일을 받는 명령(변환·`to-hwpx`·`redact`·`pack build`)은 `*.pdf` 같은 이름을 직접 풉니다. PowerShell 5.1 의 `>` 는 한글을 깨뜨리니 파일로 받을 때는 `-o` 를 쓰세요.
 - 글 파일(`generate`·`lint` 원고, `patch` 편집본, `fill -j`·`--rows` 의 JSON·CSV)은 UTF-8, UTF-16(BOM 있음), CP949 를 가려 읽습니다. 한국어 윈도우의 엑셀 CSV 와 메모장 ANSI 저장본도 그대로 줄 수 있습니다.

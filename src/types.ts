@@ -1027,7 +1027,7 @@ export interface WatchOptions {
   dir: string
   outDir?: string
   webhook?: string
-  format?: "markdown" | "json"
+  format?: "markdown" | "json" | "chunks"
   pages?: string
   silent?: boolean
 }

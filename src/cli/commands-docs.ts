@@ -7,6 +7,7 @@ import type { FillInput } from "../index.js"
 import { toArrayBuffer, KordocError } from "../utils.js"
 import { decodeText, readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
+import { outputFormat } from "./convert.js"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { unlinkSavedImages, writeResult } from "../shared/write-result.js"
 import { commandError } from "./command-error.js"
@@ -28,7 +29,7 @@ export function registerDocCommands(program: Command): void {
     .option("--webhook <url>", "결과 전송 웹훅 URL")
     .option("-d, --out-dir <dir>", "변환 결과 출력 디렉토리")
     .option("-p, --pages <range>", "페이지/섹션 범위")
-    .option("--format <type>", "출력 형식: markdown 또는 json", "markdown")
+    .option("--format <type>", "출력 형식: markdown·md (기본), json, chunks (RAG용 청크 JSON). 변환의 --format 과 같다", "markdown")
     .option("--silent", "진행 메시지 숨기기")
     .action(async (dir: string, opts, command: Command) => {
       // 루트 커맨드의 동명 옵션(-d/--out-dir·-p/--pages·--format·--silent)이 서브커맨드 뒤에서도 루트로 흡수되는 commander 동작 보완
@@ -41,13 +42,14 @@ export function registerDocCommands(program: Command): void {
       }
       // 시작하지 못한 이유(없는 폴더·막힌 웹훅 주소)이 처리되지 않은 거절이 되어 소스 줄과 스택으로 찍혔다
       try {
-        if (!["markdown", "json"].includes(opts.format)) throw new KordocError(`--format 은 markdown·json 중 하나여야 합니다: ${opts.format}`)
+        const format = outputFormat(opts.format)
+        if (!format) throw new KordocError(`--format 은 markdown·md·json·chunks 중 하나여야 합니다: ${opts.format}`)
         const { watchDirectory } = await import("../watch.js")
         await watchDirectory({
           dir,
           outDir: opts.outDir,
           webhook: opts.webhook,
-          format: opts.format,
+          format,
           pages: opts.pages,
           silent: opts.silent,
         })

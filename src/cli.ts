@@ -4,7 +4,7 @@
 import { Command, Help, Option } from "commander"
 import { VERSION, sanitizeError, routeConsoleToStderr } from "./utils.js"
 import { reexecInSandbox } from "./shared/sandbox.js"
-import { convertFiles, ocrModes } from "./cli/convert.js"
+import { convertFiles, ocrModes, outputFormat } from "./cli/convert.js"
 import { assertDistinctStems, convertParallel, registerBatchWorker } from "./cli/batch.js"
 import { expandWildcards } from "./cli/wildcards.js"
 import { registerDocCommands } from "./cli/commands-docs.js"
@@ -65,7 +65,7 @@ program
   .option("--jobs <count>", "병렬 변환 프로세스 수 (기본 1, 다중 파일은 -d 필요)", "1")
   .option("-d, --out-dir <dir>", "출력 디렉토리 (다중 파일 시)")
   .option("-p, --pages <range>", "페이지 범위 (예: 1-3, 1,3,5) — 한컴 저장본은 실제 페이지, 조판 캐시 없으면 섹션 근사")
-  .option("--format <type>", "출력 형식: markdown (기본), json, chunks (RAG용 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크)", "markdown")
+  .option("--format <type>", "출력 형식: markdown·md (기본), json, chunks (RAG용 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크)", "markdown")
   .option("--no-header-footer", "PDF 머리글/바닥글 자동 제거 끄기 (기본: 제거함)")
   .option("--no-tables", "PDF 표 감지 끄기 — 테두리 박스를 표로 오인해 읽기 순서가 뒤집히는 문서(2단 시험지 등)에서 자연 읽기순 텍스트만 뽑는다 (#64)")
   .option("--dedupe-headers", "HWP5 레이아웃 표 페이지 반복 러닝 헤더 중복 제거 (기본 off — 붙임별 재번호 오삭제 주의)")
@@ -103,11 +103,12 @@ program
   .option("--silent", "진행 메시지 숨기기")
   .action(async (inputs: string[], opts) => {
     const files = expandWildcards(inputs)
-    const validFormats = ["markdown", "json", "chunks"]
-    if (!validFormats.includes(opts.format)) {
-      process.stderr.write(`[kordoc] 지원하지 않는 형식: ${opts.format} (markdown, json, chunks)\n`)
+    const format = outputFormat(opts.format)
+    if (!format) {
+      process.stderr.write(`[kordoc] 지원하지 않는 형식: ${opts.format} (markdown, md, json, chunks)\n`)
       process.exit(1)
     }
+    opts.format = format
     if (opts.tableFormat !== undefined && opts.tableFormat !== "gfm") {
       process.stderr.write(`[kordoc] 지원하지 않는 표 형식: ${opts.tableFormat} (gfm)\n`)
       process.exit(1)

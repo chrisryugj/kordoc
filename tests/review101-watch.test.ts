@@ -24,7 +24,7 @@ test("가. 시작하지 못하면 이유 한 줄과 exit 1", () => {
     [[p("f.txt")], /감시할 폴더를 주세요/],
     [[p("in"), "--webhook", "http://127.0.0.1:9/x"], /내부 네트워크 대상 webhook/],
     [[p("in"), "-d", p("f.txt")], /폴더를 만들 수 없습니다: f\.txt/],
-    [[p("in"), "--format", "yaml"], /--format 은 markdown·json/],
+    [[p("in"), "--format", "yaml"], /--format 은 markdown·md·json·chunks/],
   ]
   try {
     for (const [args, message] of cases) {

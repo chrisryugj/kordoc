@@ -24,6 +24,9 @@ export const ocrModes = new Map<string, boolean | "force" | undefined>([
   ["force", "force"],
 ])
 
+/** --format 값(변환·watch 공통). md 는 markdown 이다. 모르는 값은 undefined */
+export const outputFormat = (value: string) => (["markdown", "json", "chunks"] as const).find(f => f === (value === "md" ? "markdown" : value))
+
 type CliOcrOptions = OcrEngineOptions & Pick<ParseOptions, "ocr">
 
 export function cliOcrEngineOptions(opts: OptionValues): CliOcrOptions {

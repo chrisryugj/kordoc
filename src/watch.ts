@@ -6,6 +6,7 @@ import { request as httpRequest } from "node:http"
 import { request as httpsRequest } from "node:https"
 import { basename, dirname, resolve, extname, sep } from "path"
 import { parse, detectFormat } from "./index.js"
+import { blocksToChunks } from "./chunks.js"
 import { KordocError, cutIndex, toArrayBuffer } from "./utils.js"
 import { assertNetworkAllowed } from "./shared/offline.js"
 import { stringifyWithBase64 } from "./shared/bytes-json.js"
@@ -214,7 +215,7 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
 
   // 디바운스 맵
   const pending = new Map<string, ReturnType<typeof setTimeout>>()
-  const outExt = format === "json" ? ".json" : ".md"
+  const outExt = format === "json" ? ".json" : format === "chunks" ? ".chunks.json" : ".md"
   const outputPath = outDir ? createOutputNamer(dir, outDir, outExt) : undefined
   // 동시 처리 제한 — 메모리 폭주 방지 (초과분은 대기 큐로, createTaskQueue)
   const MAX_CONCURRENT = 3
@@ -261,28 +262,27 @@ export async function watchDirectory(options: WatchOptions): Promise<void> {
       }
 
       // 그림 바이트는 base64 로 (CLI --format json 과 같은 직렬화) — 그대로 두면 Uint8Array 가 {"0":137,…} 색인 객체가 된다
-      const output = format === "json"
-        ? stringifyWithBase64(result, { space: 2 })
-        : result.markdown
+      const output = (link = (md: string): string => md): string => format === "json" ? stringifyWithBase64(result, { space: 2 })
+        : format === "chunks" ? JSON.stringify(blocksToChunks(result.blocks).map(c => ({ ...c, text: link(c.text) })), null, 2) : link(result.markdown)
 
       if (outputPath) {
         const outPath = outputPath(filePath)
         mkdirSync(dirname(outPath), { recursive: true })
         // 마크다운이 가리키는 그림도 kordoc -d 와 같은 자리에 저장한다. 종전엔 그림 없이 링크만 남아 모두 깨졌다 (JSON 은 그림을 base64 로 담는다)
-        const images = format === "markdown" && result.images?.length ? result.images : undefined
+        const images = format !== "json" && result.images?.length ? result.images : undefined
         const stem = basename(outPath, outExt)
         if (images) saveImageFiles(dirname(outPath), stem, images)
-        writeResult(outPath, images ? linkSavedImages(output, stem) : output)
+        writeResult(outPath, output(images && (md => linkSavedImages(md, stem))))
         log(`[kordoc watch] 완료: ${fileName} → ${basename(outPath)}${foldName(basename(outPath)) === foldName(fileName.replace(/\.[^.]+$/, outExt)) ? "" : " (이름이 같은 다른 문서의 결과를 덮지 않게 확장자를 넣음)"}`)
       } else {
-        process.stdout.write(output + "\n")
+        process.stdout.write(output() + "\n")
       }
 
       return body({
         file: fileName,
         format: result.fileType,
         success: true,
-        markdown: format === "markdown" ? output.slice(0, cutIndex(output, 1000)) : undefined,
+        markdown: format === "markdown" ? result.markdown.slice(0, cutIndex(result.markdown, 1000)) : undefined,
       })
     } catch (err) {
       log(`[kordoc watch] 에러: ${fileName} — ${err instanceof Error ? err.message : err}`)
