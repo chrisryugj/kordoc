@@ -27,4 +27,15 @@ describe("OCR 마지막 머리 행의 붙은 열 머리 (splitOcrJoinedHeaders)"
     splitOcrJoinedHeaders([b])
     assert.equal(b.table!.cells[0][1].colSpan, 2)
   })
+
+  it("두 줄로 쌓인 묶음 머리 \"행위자 / 비율\" 은 아래 하위 머리가 연도라 숫자 행으로 보여도 그대로", () => {
+    const b = table([
+      [c("구분"), c("행위자\n비율", 2), c("")],
+      [c(""), c("2019"), c("2024")],
+      [c("교제활동"), c("60.5"), c("61.7")],
+      [c("참여활동"), c("30.9"), c("37.6")],
+    ])
+    splitOcrJoinedHeaders([b])
+    assert.deepEqual([b.table!.cells[0][1].text, b.table!.cells[0][1].colSpan], ["행위자\n비율", 2])
+  })
 })
