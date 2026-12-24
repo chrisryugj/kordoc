@@ -2,6 +2,7 @@
 import { constants } from "fs"
 import { open } from "fs/promises"
 import { KordocError } from "../utils.js"
+import { decodeCp949 } from "./cp949.js"
 
 /** 문서 입력 파일 상한 (500MB) */
 export const MAX_INPUT_BYTES = 500 * 1024 * 1024
@@ -53,11 +54,10 @@ export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes)
   const utf8 = new TextDecoder().decode(bytes)
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return utf8
-  for (const encoding of ["utf-8", "euc-kr"]) {
-    try { return new TextDecoder(encoding, { fatal: true }).decode(bytes) } catch { /* 이 인코딩이 아님 */ }
-  }
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes) } catch { /* UTF-8 이 아님 */ }
+  try { return decodeCp949(bytes, true) } catch { /* CP949 도 아님 */ }
   // 어느 쪽으로도 다 읽지 못하면(잘린 파일·깨진 바이트) 못 읽는 글자가 적은 쪽으로
-  const cp949 = new TextDecoder("euc-kr").decode(bytes)
+  const cp949 = decodeCp949(bytes)
   const broken = (text: string): number => { let n = 0; for (let i = text.indexOf("\ufffd"); i >= 0; i = text.indexOf("\ufffd", i + 1)) n++; return n }
   return broken(cp949) < broken(utf8) ? cp949 : utf8
 }
