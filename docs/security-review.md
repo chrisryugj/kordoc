@@ -7,7 +7,7 @@
 ## 1. 제품 성격
 
 - kordoc은 문서(HWP·HWPX·PDF·DOCX·XLSX·PPTX·이미지)를 Markdown·SVG·HTML로 바꾸는 **라이브러리·CLI·MCP 서버**다.
-- 웹 서비스가 아니다. 계정·세션·DB·로그인 기능이 없고 자체적으로 포트를 열지 않는다(MCP 서버는 stdio 통신).
+- 웹 서비스가 아니다. 계정·로그인 기능이 없고 라이브러리·CLI 변환·MCP 서버(stdio 통신)는 포트를 열지 않는다. `kordoc serve` 를 실행할 때만 HTTP 포트를 연다: 기본 `127.0.0.1:8787` 이고, 루프백이 아닌 주소는 `KORDOC_SERVE_TOKEN` 없이 시작하지 않으며, 작업 기록은 데이터 폴더의 SQLite 파일(소유자만 읽기)에 둔다([http-api.md](http-api.md)).
 - 신뢰할 수 없는 문서를 입력받는다는 전제로 방어한다.
 
 ## 2. 네트워크 (방화벽 아웃바운드 신청 근거)
@@ -36,7 +36,7 @@
 | 〃 | 위험한 형식 파일 처리 | 추출 그림은 그림 확장자로만 저장한다(그 밖은 `.bin`). 스크립트가 든 SVG는 `.svg`로 저장하지 않는다 |
 | 보안기능 | 하드코드된 중요정보 | 소스·워크플로에 비밀번호·토큰이 없다(CI 토큰은 GitHub Secrets) |
 | 〃 | 무결성 검사 없는 코드 다운로드 | 모델 파일 SHA-256을 코드에 고정해 다운로드·반입 때 검증한다. `kordoc setup`은 MCP 서버를 설치한 버전으로 고정해 등록한다(`kordoc@버전`). GitHub Actions는 커밋 SHA로 고정했다 |
-| 시간 및 상태 | 자원 고갈(압축 폭탄 등) | 모든 압축 항목을 스트리밍으로 풀며, 선언 크기를 넘으면 그 자리에서 멈춘다. 누적 상한은 형식별 100~256MB, 항목 500개, HWP5 스트림 100MB, PDF 5,000쪽 |
+| 시간 및 상태 | 자원 고갈(압축 폭탄 등) | 모든 압축 항목을 스트리밍으로 풀며, 선언 크기를 넘으면 그 자리에서 멈춘다. 누적 상한은 형식별 100~256MB, 항목 500개(PPTX·ODT 는 1만 개), HWP5 100MB, PDF 5,000쪽 |
 | 에러처리 | 오류 메시지 정보 노출 | MCP 오류는 kordoc 오류만 그대로 내고, 나머지는 파일 경로·스택 없이 분류 문구로 바꾼다 |
 | 코드오류 | 무한 재귀·중첩 | XML 깊이 200, 렌더 중첩 16 상한 |
 | 캡슐화 | 샌드박스 | 인쇄·PDF용 Chromium은 JS를 끄고 외부 요청을 모두 막는다. 이번에 샌드박스를 기본으로 켰다(root Linux 컨테이너와 `KORDOC_CHROMIUM_NO_SANDBOX=1`만 예외) |<br>파서 전체는 gVisor 안에서 돌릴 수 있다. 컨테이너 런타임(`docker --runtime=runsc`, 쿠버네티스 RuntimeClass)이나 `KORDOC_SANDBOX=gvisor` 로 켠다. 네이티브 라이브러리가 악성 문서로 장악되어도 호스트 커널·파일·네트워크에 직접 닿지 못한다. CI 가 매번 gVisor 안에서 테스트를 돌리고 격리를 확인한다([sandbox.md](sandbox.md))
@@ -44,7 +44,7 @@
 
 ## 4. 오픈소스 라이선스·취약점
 
-- **라이선스**: kordoc은 Apache-2.0이다. 배포 의존성(운영·선택) 118개는 전부 MIT·ISC·Apache-2.0·BSD 계열이다(GPL·AGPL 0건). jszip은 MIT/GPL 이중 라이선스라 MIT를 고른다. 출시 게이트가 `scripts/check-licenses.mjs`로 매번 검사하고, 허용 목록 밖이면 출시를 멈춘다. 포함한 제3자 저작물 고지는 `NOTICE`·`THIRD_PARTY/`에 있다.
+- **라이선스**: kordoc은 MIT다. 배포 의존성(운영·선택) 118개는 전부 MIT·ISC·Apache-2.0·BSD 계열이다(GPL·AGPL 0건). jszip은 MIT/GPL 이중 라이선스라 MIT를 고른다. 출시 게이트가 `scripts/check-licenses.mjs`로 매번 검사하고, 허용 목록 밖이면 출시를 멈춘다. 포함한 제3자 저작물 고지는 `NOTICE`·`THIRD_PARTY/`에 있다.
 - **알려진 취약점**: `npm audit` 0건(운영·개발 의존성 모두, 2026-10-26). 출시 게이트(`prepublishOnly`)와 CI가 매번 `npm audit --audit-level=low`를 돌려 1건이라도 나오면 멈춘다. 저장소의 `package-lock.json`도 같은 기준이라, 클론해 `npm ci` 한 환경과 npm으로 새로 설치한 환경 모두 0건이다.
 - **SBOM**: `npm run sbom` → `sbom.cdx.json` (CycloneDX 1.5). 제출본은 도입하는 버전에서 새로 만든다.
 

@@ -548,7 +548,8 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   spaces, hyphens, dots, brackets and letter case) or appears as a whole word inside one (the number in "가온시청 031-123-4567"); a hit
   that only shares some characters is masked. The same rule applies in the body, tables, headers and preview text, and the re-scan does
   not count kept text as residual. Author fields in document info and memos are masked even when listed. `kept` in the `--json` report is
-  the number of body hits left unmasked. The comparison is exported as `redactKeepMatcher(keep)`.
+  the number of body hits left unmasked. With several files, a failed file stays in the report array with `output: null`, `error`
+  and `code` (one file that fails prints `null`). The comparison is exported as `redactKeepMatcher(keep)`.
 - `redact --model` also finds names and addresses with the learned model
   [schift-io/schift-ko-pii-ax-v1](https://huggingface.co/schift-io/schift-ko-pii-ax-v1), next to the dictionary and context rules
   (it turns the name and address rules on). It catches the shapes the rules skip on purpose — bare names without context
@@ -559,8 +560,10 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   under the Schift License v2.0 (Apache 2.0 plus a revenue threshold: entities above USD 10M annual revenue need a commercial
   license for revenue-generating use; research, evaluation and non-profit use are always allowed), so it is not in the npm
   package and is downloaded only when turned on.
-- `watch -d` keeps the subfolder structure. When two documents share a name and differ only in extension (`report.hwpx`, `report.pdf`), the first one converted is saved as `report.md`, the next as `report.pdf.md`, and the log says so.
+- `watch -d` keeps the subfolder structure. When two documents share a name and differ only in extension (`report.hwpx`, `report.pdf`), the first one converted is saved as `report.md`, the next as `report.pdf.md`, and the log says so. Images of Markdown results go to `images/<result name>/`, as with `kordoc -d` (`--format json` keeps them as base64 in the JSON).
 - `check-ocr-models` and `check-formula-models` download missing models — pass `--status-only` to inspect only.
+- Windows Command Prompt and PowerShell pass `*` through unexpanded, so commands that take several files (conversion, `to-hwpx`, `redact`, `pack build`) expand names such as `*.pdf` themselves. PowerShell 5.1 garbles Korean text sent through `>`; use `-o` to write a file.
+- Text files (manuscripts for `generate` and `lint`, the edited copy for `patch`, JSON and CSV for `fill -j` and `--rows`) are read as UTF-8, UTF-16 with a BOM, or CP949, so CSV saved by Excel on Korean Windows works as is.
 - `lint` parses documents (HWPX, HWP, PDF, …) and checks the body. Parsed text collapses repeated spaces and turns bold into `**`,
   so the 2-space "끝."/attachment rules and the bold-overuse rule only run on manuscripts (md/txt). `--numbers`/`--styles` are review lists and do not change the exit code.
 - `generate` strips chat-paste artefacts (invisible characters, `【…†…】` citation tags, escaped `\*\*bold\*\*`) and reports them as a warning.
@@ -577,7 +580,7 @@ Conversion failures emit the JSON below to stdout in every `--format` and exit 1
 { "success": false, "fileType": "hwpx", "file": "report.hwpx", "error": "…", "code": "ENCRYPTED" }
 ```
 
-- A failure is always a `success:false` object, so it never collides with success output (text or arrays). With multiple inputs each failure emits one line.
+- A failure is always a `success:false` object, so it never collides with success output (text or arrays). With multiple inputs these objects follow one another, one per failure. They are indented over several lines, so do not split the output by line.
 - Exit codes and fields are stable; `code` values are only ever added. The `error` string is for humans, not part of the contract.
 
 | `code` | Meaning |
@@ -655,7 +658,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_pages` | a page range only. HWP/HWPX without a typesetting cache use pages counted by re-flowing the lines (`reflow_pages=false` keeps the section approximation) |
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks. With `row_pages`, table chunks carry per-row source page ranges |
-| `compare_documents` | compare two documents (cross-format) |
+| `compare_documents` | compare two documents (cross-format). A changed block shows the new text with the old text below it, a changed table lists each cell as old → new. Above 200,000 characters the unchanged blocks are left out |
 | `parse_form` | form fields as JSON. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |

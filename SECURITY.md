@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 4.25.x  | Yes |
-| < 4.25  | No: upgrade to the latest 4.25.x |
+| 4.26.x  | Yes |
+| < 4.26  | No: upgrade to the latest 4.26.x |
 
 ## Reporting a Vulnerability
 
@@ -57,18 +57,20 @@ kordoc processes untrusted binary files. The following defenses are in place:
 ### Input Validation
 - Magic byte format detection (4-byte minimum guard)
 - File size limit: 500MB (CLI, MCP server, watch mode)
-- Extension allowlist in MCP server: `.hwp`, `.hwpx`, `.hml`, `.pdf`, `.xls`, `.xlsx`, `.docx`
-  (parsing tools additionally accept `.png`, `.jpg`, `.jpeg`, `.webp` for OCR input)
+- Extension allowlist in MCP server: `.hwp`, `.hwpx`, `.hml`, `.pdf`, `.xls`, `.xlsx`, `.docx`, `.pptx`.
+  Reading tools also accept `.odt` and `.ppt`, and parsing tools accept images for OCR input (`.png`, `.jpg`, `.jpeg`,
+  `.webp`, `.tif`, `.tiff`, `.gif`, `.avif`, `.heic`, `.heif`, `.pcx`, `.dcx`, `.bmp`)
 - Symlink resolution via `realpathSync` before any read or write
 
 ### Resource Limits
-- ZIP decompression: 256MB cumulative (HWPX), 100MB (XLSX / DOCX). Every ZIP entry in every
+- ZIP decompression: 256MB cumulative (HWPX), 100MB (XLSX / DOCX / PPTX / ODT), or the operator's
+  `KORDOC_MAX_UNZIP_MB` (at most 8192). Every ZIP entry in every
   format is decompressed as a stream. It stops as soon as it exceeds the size the archive
   declares for it, and the pre-check sums the larger of the central-directory and
   local-header sizes. Forging either size cannot get past the cumulative limit.
 - Compressed PNG text chunks scanned by redaction: 16MB each
-- ZIP entries: 500 max
-- HWP5 decompression: 100MB per stream; records 500,000 per section; sections 100 max
+- ZIP entries: 500 max (HWPX / DOCX / XLSX), 10,000 (PPTX / ODT)
+- HWP5 decompression: 100MB per document; records 1,500,000 per document; sections 100 max
 - HWP3 decompression: 100MB cumulative
 - PDF: 5,000 pages, 100MB cumulative text
 - Spreadsheet tables: 2,000,000-cell budget; the row limit depends on column count, with truncation warnings. Markdown builder: 200 cols × 10,000 rows

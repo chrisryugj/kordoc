@@ -183,7 +183,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/table/classifier.ts` · `analyze.ts` · `visual.ts` | 표 분류(의미/비표/불확실 휴리스틱, 키워드는 구조 증거 게이트) · opt-in 트리 배선+표현 정책 · 분류↔렌더 region 조인(HWPX `hp:tbl id`·HWP5 `t{N}`)·`extractTables` (#76). 한 id 를 여러 표가 쓰면 같은 id 안에서 나온 차례로 짝짓고(파서·렌더 모두 문서 순서), 조각은 짝지은 region id 로 붙인다. 렌더 여부는 파서가 정한 형식(`fileType`)으로 가른다 |
 | `src/render/layout.ts` | 렌더 순수 계산 — uint32 음수(toInt32), 표 열 경계 전파 솔버, 행 높이(max+콘텐츠 성장) |
 | `src/render/head-styles.ts` | 렌더용 header.xml 스타일 — charPr(크기·굵기·색·장평·자간)/paraPr 정렬/borderFill |
-| `src/diff/compare.ts` · `align.ts` · `text-diff.ts` | 문서 비교 (블록 단위 diff). 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다 |
+| `src/diff/compare.ts` · `align.ts` · `text-diff.ts` · `excerpt.ts` | 문서 비교 (블록 단위 diff). `excerpt.ts` 는 CLI·MCP 가 바뀐 자리를 글로 보이는 도우미. 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다 |
 | `src/form/recognize.ts` | 양식 서식 레이블-값 쌍 추출, 라벨 셀 판별 |
 | `src/form/process-chart.ts` | 처리 절차 그림 행 `processChartRows`("처리절차" 제목 행부터 표 끝, 제목이 없으면 상자 사이 화살표 행 구역): 칸 찾기·두 채우기 경로 모두 건너뛴다 |
 | `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만 |
@@ -211,7 +211,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/ocr/crop.ts` | 인식 입력 준비: 밴드 서브 박스 좌표·라인 crop 리사이즈(회전 포함) |
 | `src/ocr/deskew.ts` | 스캔 기울기 보정: 투영 프로파일 제곱합으로 각도 추정, PDF·이미지 경로 공통. 페이지를 겹치는 가로 띠로 나눠 띠마다 각을 재고, 위아래 각이 다르면(원근) 회전 대신 행마다 세로로 밀어 편다(`dewarp`) |
 | `src/shared/offline.ts` | 폐쇄망 게이트 — `KORDOC_OFFLINE` 아웃바운드 킬스위치(`assertNetworkAllowed`), `KORDOC_ROOT` 파일 접근 루트 제한(`assertWithinRoot`, realpath 기준). **새 네트워크 호출은 반드시 여기를 경유** |
-| `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI(루트 변환과 사용자 파일을 읽는 모든 하위 명령)·MCP `readValidatedFile` 공용. CLI 의 표준 입력 "-" 는 `readInputStdin`(같은 상한) |
+| `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI(루트 변환과 사용자 파일을 읽는 모든 하위 명령)·MCP `readValidatedFile` 공용. CLI 의 표준 입력 "-" 는 `readInputStdin`(같은 상한). 글 파일(원고·편집본·CSV·JSON)은 `decodeText` 로 푼다(BOM, UTF-8, 아니면 CP949) |
+| `src/shared/write-result.ts` | CLI·watch 의 결과 쓰기 `writeResult`: 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다(MCP 는 `mcp/shared.ts` `writeOutputFile`). 그림 저장 `saveImageFiles`, 링크 `linkSavedImages` 와 그 역 `unlinkSavedImages`(patch 입구) |
 | `src/shared/generate-images.ts` | CLI·MCP 생성 이미지 로더 `loadGenerationImages` — 파일마다 실경로를 이미지 폴더(MCP 는 `KORDOC_ROOT` 도) 안인지 보고 `O_NOFOLLOW`·일반 파일만 연다. 한글·URL 인코딩·하위 폴더 이름 지원 (#101) |
 | `src/shared/symbol-fonts.ts` | Wingdings 코드표 SSOT: PDF 심볼 폰트 글리프와 HWP/HWPX 한컴 심볼 PUA(U+F021~F0FF) 공용 |
 | `src/shared/model-bundle.ts` | OCR·수식 모델 오프라인 사이드로드 (`kordoc models --export/--import`) — SHA 스펙이 SSOT, manifest 없음 |

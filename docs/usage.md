@@ -563,15 +563,17 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
   있으면("가온시청 031-123-4567" 안의 번호) 남기고, 글자 일부만 겹치면 가립니다(남길 "김민수" 가 다른 사람 "김민" 을 남기지 않게). 주소의 번지 하이픈은 값으로 봅니다
   (남길 "자양로 117" 은 "자양로 11-7" 을 남기지 않음). 본문·표·머리말·
   미리보기 글 어디서나 같은 기준이고 재검사도 남긴 글을 잔존으로 세지 않습니다. 문서 정보·메모의 작성자 칸은 남길 글이어도 가립니다.
-  `--json` 리포트의 `kept` 는 본문에서 걸렸지만 남긴 곳 수입니다. 같은 비교 함수는 라이브러리 `redactKeepMatcher(keep)` 입니다.
+  `--json` 리포트의 `kept` 는 본문에서 걸렸지만 남긴 곳 수입니다. 파일을 여럿 주면 리포트 배열에 실패한 파일도 `output: null` 과 `error`·`code` 로 들어갑니다(한 파일이 실패하면 `null`). 같은 비교 함수는 라이브러리 `redactKeepMatcher(keep)` 입니다.
 - `redact --model` 은 인명·주소를 사전·문맥 룰과 함께 학습 모델 [schift-io/schift-ko-pii-ax-v1](https://huggingface.co/schift-io/schift-ko-pii-ax-v1)
   로도 찾습니다(name·address 룰을 함께 켬). 룰이 일부러 놓치는 문맥 없는 맨 이름("이수아는 …"), 가린 이름(`홍○동`·`김영*`), 띄어 쓴
   이름(`정 하 늘`), 동·지번만 있는 주소까지 잡고, 가리는 서식은 룰과 같습니다(성·시·군·구는 남김). 처음 한 번 int8 모델(151MB, `--model q4` 는
   81MB)을 `~/.cache/kordoc/models/schift-pii/` 에 받고 SHA-256 을 대조하며, `onnxruntime-node`(optional dependency)가 필요합니다. 512토큰
   조각마다 CPU 로 수십~200ms 가 더 듭니다. 폐쇄망은 온라인 PC 의 같은 캐시 폴더 파일을 반입하세요. 모델은 Schift License v2.0(Apache 2.0 +
   직전 회계연도 매출 1천만 달러 초과 법인의 영리 사용 제한, 연구·평가·비영리는 항상 허용)이라 npm 패키지에 들어 있지 않고 켤 때만 받습니다.
-- `watch -d` 는 하위 폴더 구조를 그대로 둡니다. 이름이 같고 확장자만 다른 문서(`보고서.hwpx`·`보고서.pdf`)는 먼저 변환한 쪽이 `보고서.md`, 다음 쪽은 확장자를 넣은 `보고서.pdf.md` 로 저장하고 로그에 알립니다.
+- `watch -d` 는 하위 폴더 구조를 그대로 둡니다. 이름이 같고 확장자만 다른 문서(`보고서.hwpx`·`보고서.pdf`)는 먼저 변환한 쪽이 `보고서.md`, 다음 쪽은 확장자를 넣은 `보고서.pdf.md` 로 저장하고 로그에 알립니다. 마크다운 결과의 그림은 `kordoc -d` 처럼 `images/<결과 이름>/` 에 저장합니다(`--format json` 은 JSON 안 base64).
 - `check-ocr-models`·`check-formula-models` 는 없는 모델을 내려받습니다 — 상태만 보려면 `--status-only`.
+- 윈도우 명령 창·PowerShell 은 `*` 를 풀지 않고 넘깁니다. 여러 파일을 받는 명령(변환·`to-hwpx`·`redact`·`pack build`)은 `*.pdf` 같은 이름을 직접 풉니다. PowerShell 5.1 의 `>` 는 한글을 깨뜨리니 파일로 받을 때는 `-o` 를 쓰세요.
+- 글 파일(`generate`·`lint` 원고, `patch` 편집본, `fill -j`·`--rows` 의 JSON·CSV)은 UTF-8, UTF-16(BOM 있음), CP949 를 가려 읽습니다. 한국어 윈도우의 엑셀 CSV 와 메모장 ANSI 저장본도 그대로 줄 수 있습니다.
 - `lint` 에 HWPX·HWP·PDF 등 문서를 주면 본문을 파싱해 검사합니다. 파싱한 글은 연속 공백이 접히고 원문 굵게가 `**` 로
   옮겨지므로 "끝."·붙임 2타와 강조 남발 규칙은 원고(md/txt)에서만 봅니다. `--numbers`·`--styles` 결과는 확인 목록이라 exit 코드에 영향이 없습니다.
 - `generate` 는 생성형 AI 채팅창에서 붙여 넣은 흔적(보이지 않는 글자·`【…†…】` 인용 표시·이스케이프된 `\*\*굵게\*\*`)을 정리하고 경고로 알립니다.
@@ -588,7 +590,7 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
 { "success": false, "fileType": "hwpx", "file": "보고서.hwpx", "error": "암호화된 문서입니다 …", "code": "ENCRYPTED" }
 ```
 
-- 실패는 언제나 `success:false` 객체라 성공 출력(텍스트·배열)과 겹치지 않습니다. 여러 파일이면 실패마다 한 줄씩 나옵니다.
+- 실패는 언제나 `success:false` 객체라 성공 출력(텍스트·배열)과 겹치지 않습니다. 여러 파일이면 실패마다 이 객체가 하나씩 이어서 나옵니다(들여쓴 여러 줄이라 줄 단위로 끊어 읽으면 안 됩니다).
 - 종료 코드와 필드는 유지되고 `code` 값은 추가만 됩니다. `error` 문구는 사람용이라 계약이 아닙니다.
 
 | `code` | 의미 |
@@ -649,7 +651,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_pages` | 특정 쪽 범위만. 조판 캐시 없는 HWP·HWPX 도 줄을 다시 짜서 센 쪽으로(`reflow_pages=false` 면 섹션 근사) |
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
-| `compare_documents` | 두 문서 비교 (교차 포맷) |
+| `compare_documents` | 두 문서 비교 (교차 포맷). 바뀐 블록은 이후 글 아래 `이전:` 글, 표는 바뀐 칸마다 이전 → 이후. 200,000자를 넘으면 같은 블록 줄을 뺀다 |
 | `parse_form` | 양식 필드를 JSON 으로. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |
