@@ -4,16 +4,18 @@ import {
   digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
 } from "../shared/numbering.js"
 import { nameTable } from "../shared/name-table.js"
+import { checkboxGlyph } from "../shared/symbol-fonts.js"
 import { elementChildren } from "../shared/xml.js"
-import { child, integer, OFFICE, STYLE, TEXT } from "./common.js"
+import { child, integer, NS, OFFICE, STYLE, TEXT } from "./common.js"
 
+const FO = NS + "xsl-fo-compatible:1.0"
 const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 
 /** NumFmt 에 없는 LibreOffice 한국어 번호 — 고유어 수사(하나·둘), 자리마다 한글·한자 숫자(일영·一零) */
 type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits" | "tianGan" | "diZi"
 
 /** display 는 함께 보이는 수준 수(text:display-levels, "1.2.1" 은 3), pattern 은 LibreOffice 확장 모양(loext:num-list-format "제%1%장 제%2%절") */
-export type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string; display: number; pattern: string | null } | { type: "unordered" }
+export type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string; display: number; pattern: string | null } | { type: "unordered"; box: string }
 type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
 /** 한 목록의 수준(1부터)별 마지막 번호. 상위 번호가 새로 나오면 그 아래는 비운다 */
 export type ListCounts = (number | undefined)[]
@@ -84,6 +86,16 @@ export function numberLabel(style: OrderedLevel, level: number, counts: ListCoun
   const first = Math.max(1, level - style.display + 1)
   return (style.pattern?.replace(/%(\d{1,2})%/g, (_, at: string) => number(Number(at)))
     ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(Boolean).join(".") + style.suffix).trim()
+}
+
+/**
+ * 글머리표 수준(text:list-level-style-bullet, ODF 1.3 3부 §16.33)의 글자가 체크 상자면 그 글자, 아니면 "". 판정은 DOCX·PPTX·PPT 와 같은
+ * checkboxGlyph 다: 유니코드 ☐·☑·☒ 그대로이거나 Wingdings 글꼴의 ☑·☒. 글꼴은 수준 안 style:text-properties 에 있다
+ */
+function bulletBox(el: Element): string {
+  const font = child(el, STYLE, "text-properties")
+  const name = font?.getAttributeNS(STYLE, "font-name") || font?.getAttributeNS(FO, "font-family")?.replace(/^\s*['"]|['"]\s*$/g, "")
+  return checkboxGlyph((el.getAttributeNS(TEXT, "bullet-char") ?? "").trim(), name)
 }
 
 export type ListStyles = Map<string, Map<number, ListLevel>>
@@ -178,7 +190,7 @@ export function readListStyles(...roots: (Element | undefined)[]): ListStyles {
           if (el.localName === "list-level-style-number") {
             levels.set(level, readOrderedLevel(el, level, "digit"))
           } else if (el.localName === "list-level-style-bullet" || el.localName === "list-level-style-image") {
-            levels.set(level, { type: "unordered" })
+            levels.set(level, { type: "unordered", box: el.localName === "list-level-style-bullet" ? bulletBox(el) : "" })
           }
         }
         styles.set(name, levels)

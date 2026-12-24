@@ -731,7 +731,10 @@ class OdtReader {
         continue
       }
       const first = body[0]?.type === "paragraph" ? body.shift() : undefined
-      const text = first?.text ?? ""
+      // 체크 상자 글머리표(할 일 목록)는 상자 글자를 항목 글 앞에 남긴다: "- ☑ 한 일" (DOCX·PPTX·PPT 와 같다)
+      const box = style?.type === "unordered" && !shell && first?.text ? style.box : ""
+      const text = box ? `${box} ${first!.text}` : first?.text ?? ""
+      if (box) this.countText(box.length + 1, copies)
       if (text || first?.footnoteText || body.length) {
         if (!label) {
           // 번호 모양이 빈 수준은 번호 없는 문단 — DOCX numFmt="none" 과 같다
