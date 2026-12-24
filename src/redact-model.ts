@@ -21,6 +21,7 @@ import { join } from "path"
 import { readFile } from "fs/promises"
 import { type ModelSpec, type ProgressHandler, ensureModelsIn, getModelsDir } from "./pdf/formula/models.js"
 import { createOrtSession, disableOrtTelemetry } from "./ocr/runtime-env.js"
+import { KordocError } from "./utils.js"
 
 type Ort = typeof import("onnxruntime-node")
 
@@ -111,9 +112,9 @@ export async function loadPiiModel(options?: PiiModelOptions): Promise<PiiModel>
     disableOrtTelemetry() // OCR·수식 엔진과 같이 — 런타임을 처음 부르기 전에 (docs/offline-deployment.md)
     ort = await import("onnxruntime-node")
   } catch (e) {
-    throw new Error(
+    throw new KordocError(
       `인명·주소 모델을 쓰려면 optional dependency 'onnxruntime-node' 가 필요합니다. ` +
-        `\`npm install onnxruntime-node\` 후 다시 실행하세요. 원인: ${(e as Error).message}`,
+        `\`npm install onnxruntime-node\` 후 다시 실행하세요. 원인: ${(e as NodeJS.ErrnoException).code ?? (e as Error).name}`,
     )
   }
   const session = await createOrtSession(o => ort.InferenceSession.create(join(dir, v.spec.filename), o), {
