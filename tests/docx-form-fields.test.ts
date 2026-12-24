@@ -65,6 +65,17 @@ describe("DOCX 옛 양식 필드", () => {
     assert.deepEqual(r.memos, [{ text: "메모", anchor: "$10 확인", paragraph: "동의 ☒ 비동의 ☐ 지역 $10 확인", offset: 14, blockIndex: 1 }])
   })
 
+  it("글과 상자 필드가 한 실행에 다 들어도 메모가 그 문단을 찾는다", async () => {
+    const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+    const one = `<w:r><w:t xml:space="preserve">동의 </w:t>${(box("<w:checked/>") + run(" 확인")).replaceAll("<w:r>", "").replaceAll("</w:r>", "")}</w:r>`
+    const body = `<w:p>${run("안내")}</w:p><w:p><w:commentRangeStart w:id="0"/>${one}<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>`
+    const r = await parse(await makeDocx(body, { files: { "word/comments.xml": `<w:comments ${W}><w:comment w:id="0"><w:p>${run("메모")}</w:p></w:comment></w:comments>` } }))
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.equal(r.blocks[1].text, "동의 ☒ 확인")
+    assert.deepEqual(r.memos, [{ text: "메모", anchor: "동의 ☒ 확인", paragraph: "동의 ☒ 확인", offset: 0, blockIndex: 1 }])
+  })
+
   it("본문에 나오지 않는 상자(다른 필드의 지시부 안, 숨긴 글, 표시부에 다른 것이 있는 필드)는 메모의 문단 글에도 세지 않는다", async () => {
     const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
     const hidden = box("<w:checked/>", "<w:rPr><w:vanish/></w:rPr>")

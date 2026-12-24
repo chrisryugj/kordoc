@@ -1,6 +1,6 @@
 /** DOCX 문단 인라인: 각주·미주, OMML 수식, 실행(w:r) 글, 하이퍼링크·필드 코드 (parser.ts 에서 나눔) */
 
-import { escapeLiteralTags, wrapScript, tidyScriptTags } from "../script-tags.js"
+import { escapeLiteralTags, wrapScript, tidyScriptTags, type ScriptKind } from "../script-tags.js"
 import { symbolChar } from "./symbol-font.js"
 import type { ParseWarning } from "../types.js"
 import { sanitizeHref, escapeLinkLabel } from "../utils.js"
@@ -104,13 +104,31 @@ export const HIDDEN_RUN_RE = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])
 /** 윗주 안 윗주 겹 상한. 더 안쪽 본 글은 읽지 않고 문서에 표시한다(파서가 경고). 2,000겹이 호출 스택을 넘겨 문서 전체가 실패했다 */
 const MAX_RUBY_DEPTH = 16
 
-function extractRun(r: Element, depth = 0): RunResult {
+/** 실행 서식 가운데 글을 낼 때 쓰는 것 */
+interface RunStyle { hidden: boolean; bold: boolean; italic: boolean; script?: ScriptKind }
+
+function runStyle(r: Element): RunStyle {
+  const rPr = getChildElements(r, "rPr")[0]
+  // 위·아래첨자 — w:vertAlign(직접 서식). 글자 스타일(rStyle)로 건 첨자는 보지 않는다
+  const va = rPr && getChildElements(rPr, "vertAlign")[0]
+  const v = va ? getAttr(va, "val") : null
+  return {
+    hidden: isHiddenRun(r),
+    // w:val="0"·"false"·"off" 는 끈 것 — 요소가 있다는 것만 보면 굵게를 끈 글이 굵게로 잡힌다
+    bold: isOn(rPr, "b"),
+    italic: isOn(rPr, "i"),
+    script: v === "superscript" ? "sup" : v === "subscript" ? "sub" : undefined,
+  }
+}
+
+/** children 은 실행의 자식 가운데 읽을 것(splitAtFieldMarks 의 조각). style 은 조각마다 실행을 다시 훑지 않게 한 번 읽은 것을 받는다 */
+function extractRun(r: Element, depth = 0, children = effectiveChildElements(r), style = runStyle(r)): RunResult {
   // 숨긴 글은 내지 않는다 — PPTX 숨긴 슬라이드·HWPX 숨은 설명과 같은 정책(보이는 문서 그대로)
-  if (isHiddenRun(r)) return { text: "", bold: false, italic: false }
+  if (style.hidden) return { text: "", bold: false, italic: false }
   // t/br/cr/tab/sym을 문서 순서대로 수집 — br·cr은 줄바꿈, tab은 공백 (무시하면 텍스트 융합), sym은 기호 글꼴 글자(°·×·μ, #105).
   // 위치 탭(w:ptab — 머리글·바닥글의 "왼쪽 ⇥ 가운데 ⇥ 오른쪽" 정렬에 쓰는 탭)도 tab 과 같은 공백
   let text = ""
-  for (const el of effectiveChildElements(r)) {
+  for (const el of children) {
     // IR 규약 — 리터럴 $ 는 \$ (OMML 수식이 $…$ 라 그대로 두면 "$10 ~ $20" 이 수식이 된다), 태그 모양 글자 "<sub>" 는 \<sub> (#122)
     if (matchesLocal(el, "t")) text += escapeLiteralTags(escapeLiteralDollar(el.textContent ?? ""))
     else if (matchesLocal(el, "br") || matchesLocal(el, "cr")) text += "\n"
@@ -127,20 +145,17 @@ function extractRun(r: Element, depth = 0): RunResult {
     }
   }
 
-  let bold = false
-  let italic = false
-  const rPrEls = getChildElements(r, "rPr")
-  if (rPrEls.length > 0) {
-    // w:val="0"·"false"·"off" 는 끈 것 — 요소가 있다는 것만 보면 굵게를 끈 글이 굵게로 잡힌다
-    bold = isOn(rPrEls[0], "b")
-    italic = isOn(rPrEls[0], "i")
-    // 위·아래첨자 — w:vertAlign(직접 서식). 글자 스타일(rStyle)로 건 첨자는 보지 않는다
-    const va = getChildElements(rPrEls[0], "vertAlign")[0]
-    const v = va ? getAttr(va, "val") : null
-    if (v === "superscript" || v === "subscript") text = wrapScript(text, v === "superscript" ? "sup" : "sub")
-  }
+  return { text: style.script ? wrapScript(text, style.script) : text, bold: style.bold, italic: style.italic }
+}
 
-  return { text, bold, italic }
+/** 실행의 자식을 필드 표지(w:fldChar) 앞에서 나눈 조각. 표지와 글이 한 실행에 같이 들면 표지 앞뒤의 글이 놓일 자리가 다르다 */
+function splitAtFieldMarks(r: Element): Array<{ mark?: Element; children: Element[] }> {
+  const out: Array<{ mark?: Element; children: Element[] }> = [{ children: [] }]
+  for (const el of effectiveChildElements(r)) {
+    if (matchesLocal(el, "fldChar")) out.push({ mark: el, children: [] })
+    else out[out.length - 1].children.push(el)
+  }
+  return out
 }
 
 // ─── 인라인 하이퍼링크 ─────────────────────────────────
@@ -307,26 +322,35 @@ export function collectInline(
     }
 
     if (matchesLocal(el, "r")) {
-      // fldChar 경계 처리
-      for (const fc of getChildElements(el, "fldChar")) {
-        const ty = getAttr(fc, "fldCharType")
-        const form = ty === "begin" && !isHiddenRun(el) ? formFieldValue(fc) : ""
-        if (ty === "begin" && fieldActive && fieldStage === "instr") {
-          nested++
-          nestedText = (nestedText ?? "") + formText(form)
-          if (form) nestedForms.push([fc, form])
-        } else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form ? [fc, form] : undefined }
-        else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
-        else if (ty === "end") { if (nested) nested--; else flushField() }
-      }
-      // instr 텍스트 누적 (필드 지시부)
-      if (fieldActive && fieldStage === "instr" && !nested) {
-        for (const it of getChildElements(el, "instrText")) fieldInstr += it.textContent ?? ""
-      }
+      // 표지를 다 처리한 뒤에 글을 붙이면 필드 시작 표지 앞의 글이 지시부로 읽혀 빠지고("자세한 것은 " + REF), 한 실행에 다 든 필드는 차례가 바뀐다
+      const style = runStyle(el)
+      for (const { mark, children } of splitAtFieldMarks(el)) {
+        // fldChar 경계 처리
+        if (mark) {
+          const ty = getAttr(mark, "fldCharType")
+          const form = ty === "begin" && !style.hidden ? formFieldValue(mark) : ""
+          if (ty === "begin" && fieldActive && fieldStage === "instr") {
+            nested++
+            nestedText = (nestedText ?? "") + formText(form)
+            if (form) nestedForms.push([mark, form])
+          } else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form ? [mark, form] : undefined }
+          else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
+          else if (ty === "end") { if (nested) nested--; else flushField() }
+        }
+        // instr 텍스트 누적 (필드 지시부)
+        if (fieldActive && fieldStage === "instr" && !nested) {
+          for (const it of children) if (matchesLocal(it, "instrText")) fieldInstr += it.textContent ?? ""
+        }
 
-      const rr = extractRun(el)
-      if (rr.bold) bold = true
-      if (rr.italic) italic = true
+        const rr = extractRun(el, 0, children, style)
+        if (rr.bold) bold = true
+        if (rr.italic) italic = true
+        if (rr.text) {
+          if (fieldActive && fieldStage === "display") fieldDisplay += rr.text
+          else if (fieldActive && fieldStage === "instr") { if (nestedText !== null) nestedText += rr.text /* 그 밖은 instrText로 처리됨 — 잔여 t 무시 */ }
+          else parts.push(rr.text)
+        }
+      }
 
       const fnRefEls = getChildElements(el, "footnoteReference")
       if (fnRefEls.length > 0) {
@@ -339,12 +363,6 @@ export function collectInline(
       if (enRefEls.length > 0) {
         const enId = getAttr(enRefEls[0], "id")
         if (enId && footnotes.has(`e:${enId}`)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(`e:${enId}`)}` : footnotes.get(`e:${enId}`)
-      }
-
-      if (rr.text) {
-        if (fieldActive && fieldStage === "display") fieldDisplay += rr.text
-        else if (fieldActive && fieldStage === "instr") { if (nestedText !== null) nestedText += rr.text /* 그 밖은 instrText로 처리됨 — 잔여 t 무시 */ }
-        else parts.push(rr.text)
       }
       continue
     }
