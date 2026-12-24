@@ -13,6 +13,8 @@ export interface StyleInfo {
   /** 스타일에 걸린 번호(w:pPr/w:numPr) — 번호 매긴 제목 "5.1 개요" */
   numId?: string
   ilvl?: number
+  /** 스타일에 건 숨김(w:rPr/w:vanish). 적지 않았으면 undefined */
+  vanish?: boolean
 }
 
 export function parseStyles(xml: string, warnings?: ParseWarning[]): Map<string, StyleInfo> {
@@ -53,7 +55,10 @@ export function parseStyles(xml: string, warnings?: ParseWarning[]): Map<string,
       if (headingMatch) outlineLevel = parseInt(headingMatch[1], 10) - 1
     }
 
-    styles.set(styleId, { name, basedOn, outlineLevel, numId, ilvl })
+    const vanishEl = getChildElements(el, "rPr").flatMap(r => getChildElements(r, "vanish"))[0]
+    const vanish = vanishEl && !/^(?:0|false|off)$/i.test(getAttr(vanishEl, "val") ?? "")
+
+    styles.set(styleId, { name, basedOn, outlineLevel, numId, ilvl, ...(vanish === undefined ? {} : { vanish }) })
   }
 
   // basedOn 체인 해석 — Heading 기반 사용자 스타일의 outlineLevel 상속 (사이클 가드)
@@ -79,6 +84,15 @@ export function parseStyles(xml: string, warnings?: ParseWarning[]): Map<string,
       seen.add(cur)
       const parent = styles.get(cur)
       if (parent?.numId !== undefined) { info.numId = parent.numId; info.ilvl ??= parent.ilvl }
+    }
+  }
+  // 숨김도 basedOn 으로 물려받는다
+  for (const [styleId, info] of styles) {
+    const seen = new Set<string>([styleId])
+    for (let cur = info.basedOn; info.vanish === undefined && cur && !seen.has(cur); cur = styles.get(cur)?.basedOn) {
+      seen.add(cur)
+      const inherited = styles.get(cur)?.vanish
+      if (inherited !== undefined) info.vanish = inherited
     }
   }
   return styles

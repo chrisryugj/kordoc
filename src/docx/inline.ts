@@ -8,6 +8,7 @@ import { escapeLiteralDollar } from "../table/builder.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
 import { depthCutWarning, markDepthCut } from "../shared/xml.js"
+import type { StyleInfo } from "./parts.js"
 import { effectiveChildElements, findElements, getAttr, getChildElements, inlineChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
 
 // ─── 각주 파싱 ─────────────────────────────────────────
@@ -93,9 +94,32 @@ function isOn(rPr: Element | undefined, name: string): boolean {
   return val === null || !/^(?:0|false|off)$/i.test(val)
 }
 
+/** 스타일로 숨긴 실행(markStyleHidden) */
+const STYLE_HIDDEN = new WeakSet<Element>()
+
 /** 숨긴 글(w:vanish) — Word 가 화면에도 인쇄에도 내지 않는 글. w:val 이 0·false·off 면 숨김이 아니다 (w:webHidden 은 웹 보기만이라 대상 아님) */
 function isHiddenRun(r: Element): boolean {
-  return isOn(getChildElements(r, "rPr")[0], "vanish")
+  return STYLE_HIDDEN.has(r) || isOn(getChildElements(r, "rPr")[0], "vanish")
+}
+
+/**
+ * 문단·글자 스타일에 건 숨김을 실행마다 표시한다. 웹 쪽을 붙여 넣은 문서의 "양식의 맨 위"(z-Top of Form)처럼 스타일로만 숨긴 글이
+ * 본문에 나왔다. 실행에 직접 건 w:vanish 가 글자 스타일보다, 글자 스타일이 문단 스타일보다 앞선다. 숨긴 실행이 있으면 true
+ */
+export function markStyleHidden(part: Document, xml: string, styles: Map<string, StyleInfo>): boolean {
+  if (![...styles].some(([id, s]) => s.vanish && xml.includes(`"${id}"`))) return false
+  const styleOf = (el: Element, props: string, name: string): boolean | undefined =>
+    styles.get(getChildElements(el, props).flatMap(pr => getChildElements(pr, name)).map(s => getAttr(s, "val"))[0] ?? "")?.vanish
+  let found = false
+  for (const r of findElements(part, "r")) {
+    if (getChildElements(r, "rPr").some(pr => getChildElements(pr, "vanish").length > 0)) continue
+    let p = r.parentNode as Element | null
+    while (p && !matchesLocal(p, "p")) p = p.parentNode as Element | null
+    if (!(styleOf(r, "rPr", "rStyle") ?? (p && styleOf(p, "pPr", "pStyle")))) continue
+    STYLE_HIDDEN.add(r)
+    found = true
+  }
+  return found
 }
 
 /** 문서 XML 에 숨긴 글을 단 실행(w:r 의 rPr)이 있는가 — 경고용(문서당 한 번). 문단 표지(pPr 의 rPr) 숨김은 글을 숨기지 않아 제외 */

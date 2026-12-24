@@ -23,7 +23,7 @@ import { depthCutWarning } from "../shared/xml.js"
 import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
-import { formFieldValue, HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
+import { formFieldValue, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
@@ -280,7 +280,7 @@ export async function parseDocxDocument(
   // 5. 본문 파싱
   const docXml = await readZipEntry(docFile, "text")
   const doc = parseXml(docXml, warnings, "word/document.xml")
-  if (HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
+  if (markStyleHidden(doc, docXml, styles) || HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
   // 채우지 않은 콘텐츠 컨트롤 안내문(본문·머리글·바닥글). 컨트롤마다 안내문 글은 글로서리 문서에서 한 번만 읽는다
   let glossary: Promise<Map<string, string>> | undefined
   const dropPlaceholders = options?.includeFieldPlaceholders ? undefined : async (part: Document, xml: string) => {
@@ -295,6 +295,7 @@ export async function parseDocxDocument(
   }
   const prepare = async (part: Document, xml: string): Promise<void> => {
     if (/[<:](?:del|moveFrom)\s/.test(xml)) joinDeletedParagraphs(part)
+    if (part !== doc) markStyleHidden(part, xml, styles)
     if (dropPlaceholders) await dropPlaceholders(part, xml)
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)
   }
