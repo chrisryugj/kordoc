@@ -670,10 +670,12 @@ export const SIGNER_TITLE_RE = new RegExp(`(?:${spaced([...ORG_TITLES.filter((t)
  */
 export const SIGNOFF_HEADER = "결재란"
 export const SIGNOFF_NEAR = "결재란 옆"
-/** 결재란 칸에 이름 대신 적는 세 글자 */
-const SIGNOFF_WORDS = new Set(["연가중", "연차중", "공가중", "조퇴중", "공석중", "공석임", "전결권", "주관함", "조치함", "이행함", "이상무"])
-/** 칸 머리의 결재 날짜 — "12/31<br>한가온"·"전결 07/31<br>代한가온" */
-const SIGN_DATE = "(?:(?:[전대후]\\s?결\\s?)?\\d{1,2}[/.]\\s?\\d{1,2}\\.?\\s*<br>\\s*)?"
+/** 결재란 칸에 이름 대신 적는 세 글자 ("승인함"·"진행중"·"전결권") */
+const SIGNOFF_WORD_RE = /^(?:(?:승인|진행|전결|후결|반려|공람|위임|서명|조사|공사|조치|이행|주관|연가|연차|공가|조퇴|공석)[함됨중임]|전결권|선결재|이상무)$/
+/** 결재 날짜 — 이름 위("12/31<br>한가온"·"전결 07/31<br>代한가온")나 뒤("한가온<br>12/31"·"한가온 12/31") */
+const SIGNED_ON = "(?:[전대후]\\s?결\\s?)?\\d{1,2}[/.]\\s?\\d{1,2}\\.?"
+const SIGN_DATE = `(?:${SIGNED_ON}\\s*<br>\\s*)?`
+const SIGN_DATE_AFTER = `(?:(?:<br>|\\s)\\s*${SIGNED_ON})?`
 /** 나열 이음 — 앞 이름과 이 이름 사이 ("A, B", "A와 B") */
 const LIST_GAP_RE = /^(?:와|과|이나|나|이랑|랑)?\s{0,2}[,、·]?\s{0,2}$/
 
@@ -798,7 +800,7 @@ export const NAME_VARIANTS: readonly Variant[] = [
     ok: (x) => nameOk(x, g(x, "latin") || g(x, "cjk") ? 2 : 1),
   },
   { // 표 칸 전체가 이름 — 열 머리글이 성명·담당자·대표자 …
-    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*${SIGN_DATE}(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
+    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*${SIGN_DATE}(?<n>${hangulName(ALL_SURNAMES, () => `${SIGN_DATE_AFTER}\\s*(?:\\||<\\/t[dh]>|$)`)})`, "dg"),
     span: "n", mask: NAME_MASK,
     // 외자 이름("허준")도 받되 "…명" 두 글자("차명"·"지명")는 이름 열 아래로 보이는 서식 이름표다. 「담당」 열과 결재란은 부서도 적어서
     // ("기획국"·"정책국": 앞 두 글자가 사전 낱말 + 국) 그 꼴은 뺀다
@@ -806,7 +808,7 @@ export const NAME_VARIANTS: readonly Variant[] = [
       const h = x.header() ?? ""
       const n = nameOf(x)
       const dept = n.length === 3 && n.endsWith("국") && STOP_WORDS.has(n.slice(0, 2))
-      if (h === SIGNOFF_HEADER || h === SIGNOFF_NEAR) return n.length > 2 && !dept && !SIGNOFF_WORDS.has(n) && nameOk(x, h === SIGNOFF_HEADER ? 1 : 0)
+      if (h === SIGNOFF_HEADER || h === SIGNOFF_NEAR) return n.length > 2 && !dept && !SIGNOFF_WORD_RE.test(n) && nameOk(x, h === SIGNOFF_HEADER ? 1 : 0)
       if (!NAME_HEADER_RE.test(h)) return TITLE_HEADER_RE.test(h) && nameOk(x, 0)
       if (n.length === 2 && n.endsWith("명")) return false
       if (DEPT_HEADER_RE.test(h) && dept) return false

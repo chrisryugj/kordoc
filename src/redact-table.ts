@@ -187,8 +187,8 @@ export function markdownTableRows(markdown: string): MdCell[][] {
   return rows
 }
 
-/** 결재했다는 표지 — 날짜("07/31"·"6. 25.". "1.5" 같은 수는 아님)·전결·대결·代 */
-const SIGNED_RE = /(?<![\d/])(?:0?[1-9]|1[0-2])(?:\s?\/\s?(?:0?[1-9]|[12]\d|3[01])(?![\d/])|\.\s?(?:0?[1-9]|[12]\d|3[01])\.)|[전대후]\s?결|代/
+/** 결재했다는 표지 — 날짜("07/31"·"6. 25."·"2026-12-24". "1.5" 같은 수는 아님)·전결·대결·代 */
+const SIGNED_RE = /(?<!\d)20\d\d-[01]\d-[0-3]\d(?!\d)|(?<![\d/])(?:0?[1-9]|1[0-2])(?:\s?\/\s?(?:0?[1-9]|[12]\d|3[01])(?![\d/])|\.\s?(?:0?[1-9]|[12]\d|3[01])\.)|[전대후]\s?결|代/
 /** 머리가 모두 직함인 행인가 (머리 칸이 빈 열은 넘긴다) */
 const isSignerRow = (row: readonly MdCell[]): boolean =>
   row.every((c) => c.header !== undefined && (c.header.trim() === "" || SIGNER_HEAD_RE.test(c.header))) && row.some((c) => SIGNER_TITLE_RE.test(c.header!))
