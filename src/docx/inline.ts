@@ -175,21 +175,29 @@ function makeLink(text: string, rawHref: string | null | undefined): string {
 }
 
 /**
- * 옛 양식 필드의 값(ECMA-376 1부 §17.16 의 w:fldChar > w:ffData). 체크 상자(FORMCHECKBOX)와 목록 상자(FORMDROPDOWN)는 화면에 보이는 값이
- * 실행 글이 아니라 필드 시작 표지의 속성에만 있다: w:checkBox 의 w:checked(없으면 w:default), w:ddList 의 w:result(없으면 w:default)번째
- * w:listEntry. 글 상자(w:textInput)의 값은 표시 구간의 실행 글이라 여기서 보지 않는다. 표시한 상자는 Word 화면처럼 ☒
+ * 옛 양식 필드의 값(ECMA-376 1부 §17.16 의 w:fldChar > w:ffData, 이스케이프 전 글). 체크 상자(FORMCHECKBOX)와 목록 상자(FORMDROPDOWN)는 화면에
+ * 보이는 값이 실행 글이 아니라 필드 시작 표지의 속성에만 있다: w:checkBox 의 w:checked(없으면 w:default), w:ddList 의 w:result 번째
+ * w:listEntry. 없는 항목을 가리킨 w:result 는 없는 것으로 보아 w:default, 그것도 없으면 첫 항목이다(§17.16.28).
+ * 글 상자(w:textInput)의 값은 표시 구간의 실행 글이라 여기서 보지 않는다. 표시한 상자는 Word 화면처럼 ☒
  */
-function formFieldValue(fldChar: Element): string {
+export function formFieldValue(fldChar: Element): string {
   const data = getChildElements(fldChar, "ffData")[0]
   if (!data) return ""
   const box = getChildElements(data, "checkBox")[0]
   if (box) return isOn(box, getChildElements(box, "checked").length > 0 ? "checked" : "default") ? "☒" : "☐"
   const list = getChildElements(data, "ddList")[0]
   if (!list) return ""
-  const picked = getChildElements(list, "result")[0] ?? getChildElements(list, "default")[0]
-  const entry = getChildElements(list, "listEntry")[parseInt((picked && getAttr(picked, "val")) ?? "0", 10) || 0]
-  return entry ? escapeLiteralTags(escapeLiteralDollar(getAttr(entry, "val") ?? "")) : ""
+  const entries = getChildElements(list, "listEntry")
+  const pointed = (name: string): Element | undefined => {
+    const el = getChildElements(list, name)[0]
+    return el && entries[parseInt(getAttr(el, "val") ?? "", 10)]
+  }
+  const entry = pointed("result") ?? pointed("default") ?? entries[0]
+  return entry ? getAttr(entry, "val") ?? "" : ""
 }
+
+/** 양식 필드의 시작 표지와 그 값(이스케이프 전 글) */
+type FormValue = [mark: Element, value: string]
 
 interface InlineResult {
   text: string
@@ -205,11 +213,13 @@ interface InlineResult {
  * - `w:fldSimple`(instr="HYPERLINK ...") → `[text](url)`
  * - 일반 `w:r` → 텍스트(+ bold/italic/각주)
  * 하나의 문단에 링크가 여러 개 있어도 각각 보존한다(문단당 1개 href 붕괴 수정).
+ * shownForms 를 주면 글에 나온 체크 상자·목록 상자 값을 필드 시작 표지별로 담는다(메모 자리 세기, comments.ts).
  */
 export function collectInline(
   p: Element,
   footnotes: Map<string, string>,
   rels: Map<string, string>,
+  shownForms?: Map<Element, string>,
 ): InlineResult {
   const parts: string[] = []
   let bold = false
@@ -221,26 +231,35 @@ export function collectInline(
   let fieldStage: "instr" | "display" = "instr"
   let fieldInstr = ""
   let fieldDisplay = ""
-  let fieldForm = "" // 체크 상자·목록 상자 값(ffData): 표시부에 글이 없을 때 낸다
+  let fieldForm: FormValue | undefined // 체크 상자·목록 상자 값(ffData): 표시부에 글이 없을 때 낸다
   // 지시부 안에 겹친 필드({ IF { MERGEFIELD 구분 } = "면제" … })의 깊이와, 첫 겹친 필드부터의 글. 화면에는 바깥 결과만 보이니 버린다
   // (종전엔 안쪽 값이 본문에 나와 "귀하는 면제납부 대상이 아님 입니다." 가 됐다). 표시부 없이 끝나는 필드는 겹친 글이 곧 보이는 글이라 남긴다:
   // 수식 번호 { MACROBUTTON … ({ SEQ MTEqn }) }, 식 참조 { GOTOBUTTON … { REF … } }. 이 문단에서 끝나지 않은 깨진 필드도 같다
   let nested = 0
   let nestedText: string | null = null
+  let nestedForms: FormValue[] = []
+  const formText = (value: string): string => escapeLiteralTags(escapeLiteralDollar(value))
   const flushField = () => {
     if (!fieldActive) return
-    if (fieldStage === "instr" && nestedText) parts.push(nestedText)
+    if (fieldStage === "instr" && nestedText) {
+      parts.push(nestedText)
+      for (const form of nestedForms) shownForms?.set(...form)
+    }
     if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
       const url = fieldUrlFromInstr(fieldInstr)
       parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
-    } else if (fieldForm) parts.push(fieldForm)
+    } else if (fieldForm) {
+      parts.push(formText(fieldForm[1]))
+      shownForms?.set(...fieldForm)
+    }
     fieldActive = false
     fieldStage = "instr"
     fieldInstr = ""
     fieldDisplay = ""
-    fieldForm = ""
+    fieldForm = undefined
     nested = 0
     nestedText = null
+    nestedForms = []
   }
 
   // OMML 수식 — 문단 직속(sdt·ins·dir 펼침 포함) <m:oMath>/<m:oMathPara> 는 제자리에 (#104).
@@ -292,8 +311,11 @@ export function collectInline(
       for (const fc of getChildElements(el, "fldChar")) {
         const ty = getAttr(fc, "fldCharType")
         const form = ty === "begin" && !isHiddenRun(el) ? formFieldValue(fc) : ""
-        if (ty === "begin" && fieldActive && fieldStage === "instr") { nested++; nestedText = (nestedText ?? "") + form }
-        else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form }
+        if (ty === "begin" && fieldActive && fieldStage === "instr") {
+          nested++
+          nestedText = (nestedText ?? "") + formText(form)
+          if (form) nestedForms.push([fc, form])
+        } else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form ? [fc, form] : undefined }
         else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
         else if (ty === "end") { if (nested) nested--; else flushField() }
       }

@@ -22,7 +22,7 @@ import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
-import { HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
+import { formFieldValue, HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
@@ -327,11 +327,12 @@ export async function parseDocxDocument(
   // 문서 표 칸 예산 하나: 본문·머리글·바닥글·각주 표와 차트 표가 함께 쓴다(HWP·HWPX 와 같은 claimTableCells)
   const tableBudget = newTableCellBudget()
   const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels, warnings, tableBudget) : new Map<string, IRBlock[]>()
-  // 본문 글자 예산: 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다)로 잰다
+  // 본문 글자 예산: 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다), 속성에 든 양식 필드 값으로 잰다
   const text = textBudget("DOCX")
   const refLength = (el: Element): number => {
     if (matchesLocal(el, "footnoteReference")) return footnotes.get(getAttr(el, "id") ?? "")?.length ?? 0
     if (matchesLocal(el, "endnoteReference")) return footnotes.get(`e:${getAttr(el, "id") ?? ""}`)?.length ?? 0
+    if (matchesLocal(el, "fldChar")) return formFieldValue(el).length
     const chart = matchesLocal(el, "chart")
     if (!chart && !matchesLocal(el, "relIds")) return 0
     return (graphicParts.get(getAttr(el, chart ? "id" : "dm") ?? "") ?? []).reduce((n, b) => n + blockTextLength(b), 0)

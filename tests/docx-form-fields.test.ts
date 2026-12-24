@@ -32,7 +32,10 @@ describe("DOCX 옛 양식 필드", () => {
     assert.equal(await line(run("지역: ") + list(`<w:result w:val="1"/><w:default w:val="2"/>`, "서울", "부산", "대구")), "지역: 부산")
     assert.equal(await line(run("지역: ") + list(`<w:default w:val="2"/>`, "서울", "부산", "대구")), "지역: 대구")
     assert.equal(await line(run("지역: ") + list("", "서울", "부산")), "지역: 서울")
-    assert.equal(await line(run("지역: ") + list(`<w:result w:val="9"/>`, "서울")), "지역:")
+    // 없는 항목을 가리킨 값은 없는 것으로 본다(ECMA-376 1부 §17.16.28)
+    assert.equal(await line(run("지역: ") + list(`<w:result w:val="9"/><w:default w:val="1"/>`, "서울", "부산")), "지역: 부산")
+    assert.equal(await line(run("지역: ") + list(`<w:result w:val="-1"/><w:default w:val="9"/>`, "서울", "부산")), "지역: 서울")
+    assert.equal(await line(run("지역: ") + list(`<w:result w:val="0"/>`)), "지역:")
   })
 
   it("항목 글의 $ 와 태그 모양 글자는 본문 글처럼 이스케이프한다", async () => {
@@ -50,6 +53,37 @@ describe("DOCX 옛 양식 필드", () => {
     const out = await markdown(`<w:tbl><w:tr>${cell(run("동의"))}${cell(run("비동의"))}</w:tr><w:tr>${cell(box("<w:checked/>"))}${cell(box(""))}</w:tr></w:tbl>`)
     assert.match(out, /\| ☒ \| ☐ \|/)
     assert.equal(await line(run("가") + box("<w:checked/>", "<w:rPr><w:vanish/></w:rPr>")), "가")
+  })
+
+  it("상자·목록 값이 든 문단의 메모도 그 블록에 붙고, 붙은 글과 자리에 값을 센다", async () => {
+    const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+    const body = `<w:p>${run("안내")}</w:p><w:p>${run("동의 ")}${box("<w:checked/>")}${run(" 비동의 ")}${box("")}${run(" 지역 ")}<w:commentRangeStart w:id="0"/>`
+      + `${list(`<w:result w:val="1"/>`, "서울", "$10")}${run(" 확인")}<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>`
+    const r = await parse(await makeDocx(body, { files: { "word/comments.xml": `<w:comments ${W}><w:comment w:id="0"><w:p>${run("메모")}</w:p></w:comment></w:comments>` } }))
+    assert.ok(r.success)
+    if (!r.success) return
+    assert.deepEqual(r.memos, [{ text: "메모", anchor: "$10 확인", paragraph: "동의 ☒ 비동의 ☐ 지역 $10 확인", offset: 14, blockIndex: 1 }])
+  })
+
+  it("본문에 나오지 않는 상자(다른 필드의 지시부 안, 숨긴 글, 표시부에 다른 것이 있는 필드)는 메모의 문단 글에도 세지 않는다", async () => {
+    const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+    const hidden = box("<w:checked/>", "<w:rPr><w:vanish/></w:rPr>")
+    const ifField = char("begin") + instr("IF") + box("<w:checked/>") + instr(`= 1 "예" "아니오"`) + char("separate") + run("예") + char("end")
+    const tabbed = field("FORMCHECKBOX", `<w:checkBox><w:checked/></w:checkBox>`, "<w:r><w:tab/></w:r>")
+    for (const [before, text, paragraph, offset] of [[ifField, "예 확인", "예 확인", 1], [run("가") + hidden, "가 확인", "가 확인", 1], [run("동의") + tabbed, "동의 확인", "동의  확인", 3]] as const) {
+      const body = `<w:p>${run("안내")}</w:p><w:p>${before}<w:commentRangeStart w:id="0"/>${run(" 확인")}<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>`
+      const r = await parse(await makeDocx(body, { files: { "word/comments.xml": `<w:comments ${W}><w:comment w:id="0"><w:p>${run("메모")}</w:p></w:comment></w:comments>` } }))
+      assert.ok(r.success)
+      if (!r.success) return
+      assert.equal(r.blocks[1].text, text)
+      assert.deepEqual(r.memos, [{ text: "메모", anchor: "확인", paragraph, offset, blockIndex: 1 }])
+    }
+  })
+
+  it("속성에 든 목록 항목 글도 본문 글자 상한에 넣는다", async () => {
+    const r = await parse(await makeDocx(`<w:p>${list("", "가".repeat(100_000)).repeat(200)}</w:p>`))
+    assert.equal(r.success, false)
+    assert.match(r.success ? "" : r.error, /본문 글자 수 크기 초과/)
   })
 
   it("다른 필드의 지시부 안 상자는 바깥 필드의 결과만 보인다", async () => {
