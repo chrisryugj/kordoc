@@ -31,7 +31,7 @@ describe("표의 독립 글머리 칸", () => {
   })
 })
 
-describe("따로 검출된 OCR 값 상자", () => {
+describe("따로 검출된 OCR 상자", () => {
   const ocr = (text: string, x: number, w: number): TextItem => ({ text, x, y: 104, w, h: 11, fontSize: 11, fontName: "ocr" })
   it("칸 경계를 조금 넘쳐도 이웃 칸 값과 한 낱말로 잇지 않는다 (연도별 비율 표 \"18.43.55.27.5\")", () => {
     const a = cell(0, 292, 317), b = cell(1, 317, 341)
@@ -41,5 +41,10 @@ describe("따로 검출된 OCR 값 상자", () => {
   it("시각 값도 잇지 않는다 (생활시간 표 \"0:340:32\")", () => {
     const a = cell(0, 494.8, 516.8), b = cell(1, 516.8, 538.2)
     assert.deepEqual(mapped([ocr("0:34", 497, 19), ocr("0:32", 518, 22)], a, b), ["0:34", "0:32"])
+  })
+
+  it("글자 칸도 잇지 않는다 (직렬 표 \"방송 | 방재\")", () => {
+    const a = cell(0, 285, 310), b = cell(1, 310, 335)
+    assert.deepEqual(mapped([ocr("방송", 285, 29), ocr("방재", 315, 16)], a, b), ["방송", "방재"])
   })
 })
