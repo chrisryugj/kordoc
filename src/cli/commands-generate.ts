@@ -12,6 +12,7 @@ import type { Command } from "commander"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { writeResult } from "../shared/write-result.js"
 import { commandError } from "./command-error.js"
+import { expandWildcards } from "./wildcards.js"
 
 /** --template 과 함께 못 쓰는 옵션 (commander 키) — 서식·쪽·이미지는 견본이 정한다 */
 const TEMPLATE_CLI_CONFLICTS = [
@@ -689,6 +690,7 @@ export function registerGenerateCommands(program: Command): void {
         files.unshift(opts.model)
         opts.model = true
       }
+      files = expandWildcards(files)
       const modelVariant = opts.model === undefined ? undefined : opts.model === true ? "int8" : String(opts.model)
       if (modelVariant && modelVariant !== "int8" && modelVariant !== "q4") {
         process.stderr.write(`[kordoc] 알 수 없는 모델: ${modelVariant} (허용: int8, q4)\n`)

@@ -8,6 +8,7 @@ import type { Command } from "commander"
 import { createOutputGuard } from "./output-path.js"
 import { writeResult } from "../shared/write-result.js"
 import { commandError } from "./command-error.js"
+import { expandWildcards } from "./wildcards.js"
 import { MAX_PACK_SAMPLE_BYTES } from "../hwpx/agency-pack.js"
 
 export function registerPackCommands(program: Command): void {
@@ -21,10 +22,11 @@ export function registerPackCommands(program: Command): void {
     .option("--into <kpack>", "이미 있는 팩에 이 종류를 더한다(같은 종류면 바꾼다)")
     .option("-o, --output <path>", "출력 .kpack 경로 (기본: <기관>.kpack)")
     .option("--json", "결과를 JSON 으로 (pack.json 내용)")
-    .action(async (samples: string[], opts: { name: string; kind: string; into?: string; output?: string; json?: boolean }) => {
+    .action(async (args: string[], opts: { name: string; kind: string; into?: string; output?: string; json?: boolean }) => {
       try {
         // -o 는 최상위 명령(kordoc 파일 -o)과 겹쳐 그쪽에 잡힐 수 있다 — 둘 다 본다
         const output: string | undefined = opts.output ?? program.opts().output
+        const samples = expandWildcards(args)
         // 견본은 파일 정체(dev·ino)로 한 번씩만 읽고, 읽기 전에 크기 합을 본다(MCP build_agency_pack 과 같다). 종전엔 같은 견본 경로를
         // 몇 번이고 모두 메모리에 올렸고 크기 합 상한도 없었다
         const seen = new Set<string>()

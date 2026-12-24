@@ -6,6 +6,7 @@ import { VERSION, sanitizeError, routeConsoleToStderr } from "./utils.js"
 import { reexecInSandbox } from "./shared/sandbox.js"
 import { convertFiles, ocrModes } from "./cli/convert.js"
 import { assertDistinctStems, convertParallel, registerBatchWorker } from "./cli/batch.js"
+import { expandWildcards } from "./cli/wildcards.js"
 import { registerDocCommands } from "./cli/commands-docs.js"
 import { registerConvertCommands } from "./cli/commands-convert.js"
 import { registerGenerateCommands } from "./cli/commands-generate.js"
@@ -100,7 +101,8 @@ program
   .option("--xlsx-images", "엑셀(XLSX·XLS) 시트 그림을 시트 표 뒤 그림 블록과 그림 파일로 (기본은 내지 않음)")
   .option("--pptx-order <order>", "PPTX·PPT 도형 읽는 순서: xml (기본, 저장 순서) | position (화면 위 자리로 위→아래·왼→오른쪽, 제목 먼저)")
   .option("--silent", "진행 메시지 숨기기")
-  .action(async (files: string[], opts) => {
+  .action(async (inputs: string[], opts) => {
+    const files = expandWildcards(inputs)
     const validFormats = ["markdown", "json", "chunks"]
     if (!validFormats.includes(opts.format)) {
       process.stderr.write(`[kordoc] 지원하지 않는 형식: ${opts.format} (markdown, json, chunks)\n`)

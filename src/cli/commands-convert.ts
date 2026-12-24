@@ -8,6 +8,7 @@ import { readInputFile } from "../shared/input-file.js"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { writeResult } from "../shared/write-result.js"
 import { commandError } from "./command-error.js"
+import { expandWildcards } from "./wildcards.js"
 
 export function registerConvertCommands(program: Command): void {
   program
@@ -24,9 +25,10 @@ export function registerConvertCommands(program: Command): void {
       const output: string | undefined = opts.output ?? rootOpts.output
       const password: string | undefined = opts.password ?? rootOpts.password
       const files: string[] = []
-      let batch = paths.length > 1
+      const inputs = expandWildcards(paths)
+      let batch = inputs.length > 1
       try {
-        for (const p of paths.map(x => resolve(x))) {
+        for (const p of inputs.map(x => resolve(x))) {
           if (statSync(p).isDirectory()) { batch = true; files.push(...hwpFilesIn(p)) } else files.push(p)
         }
         if (batch && output) throw new KordocError("-o 는 파일 하나를 바꿀 때만 씁니다 — 여러 파일·폴더는 각 파일 옆에 .hwpx 로 저장합니다")
