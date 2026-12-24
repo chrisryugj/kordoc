@@ -259,6 +259,8 @@ function reflowBlockFlow(
   let staleRest = false
   /** 앞 문단을 다시 짰다 · 뒤 캐시 문단에 줄 이동량 · 앞 캐시 문단의 저장 바닥 */
   let prevReflowed = false, cacheShift = 0, lastStored = 0
+  /** 이 흐름에서 다시 짠 문단이 있었다 */
+  let flowReflowed = false
   /** 이어 다시 짠 문단들의 첫 문단이 시작한 자리 */
   let reflowRunTop = 0
   /** 본문 다단의 지금 단(0 부터) — 쪽 나누기면 0, 줄이 넘치거나 단 나누기면 다음 단(마지막 단 다음은 0). 같은 쪽의 다음 단이면 참 */
@@ -358,7 +360,10 @@ function reflowBlockFlow(
         // 쪽 넘김으로 읽어 2쪽이었다). 쪽 아래 붙임 위아래 배치 개체(결재란 꼴)가 든 문단은 옮긴 자리가 그 개체 위에 들 때만이다. 안 들면 저장 자리
         // (되돌림)로 두어 쪽 프리패스가 개체와 함께 다음 쪽으로 보낸다(아차산메아리 게재 요청 공문: 쪽 아래쪽까지 다시 짠 본문 뒤 18380 에 저장된 끝 문단을
         // 그 아래로 옮겨 쪽 아래 결재란 표 27207 이 "붙임" 줄 위에 겹쳤다)
-        if (prevReflowed) {
+        // 칸에서 다시 짠 문단을 지났으면 0 에 적힌 합성 줄(줄 표지 bit 31, 다른 도구가 문단마다 0 부터 적은 줄)은 쪽 나눔 표지가 아니다: 흐름 끝에 잇는다
+        // (rhwp issue9983 deleted-row.hwp 한컴 2024 PDF 82쪽: 줄 정보 없는 표 문단 뒤 빈 문단 11개만 합성 줄 0. 칸마다 그 빈 줄에서 쪽이 갈려 84쪽이었다)
+        if (bodyH === 0 && flowReflowed && v0 === 0 && segs.length > 0 && segs.every(e => num(e, "flags") < 0)) cacheShift = startV
+        else if (prevReflowed) {
           // 다시 짠 문단의 글 아래로 내려 둔 위아래 배치 개체의 띠에 닿으면 그 바닥 아래로 옮긴다(1480000-201900510 한컴 PDF 80쪽: 줄 정보 없는 제목 두 줄 아래
           // 3897 의 표 바닥 36619 에 저장된 뒤 문단. 글 끝 27945 로 끌어올려 표 위에 겹쳤다)
           const h0 = num(segs[0] ?? null, "vertsize"), hitBand = zones.find(z => z.left <= -1e8 && !z.nextPage && z.top >= 0 && z.bottom <= bodyH && startV < z.bottom && startV + h0 > z.top)
@@ -431,7 +436,7 @@ function reflowBlockFlow(
     if (below) { belowSplit.add(p); below = false }
     let paraH = res.paraBottom - startV
     if (!prevReflowed) reflowRunTop = startV
-    prevReflowed = true
+    prevReflowed = flowReflowed = true
     // 페이지 넘김은 줄 단위다: 줄 vertpos + vertsize 가 본문 높이를 넘으면 그 줄부터 다음 쪽 맨 위(0)에서 이어진다
     // (간격 몫은 넣지 않는다 — 한컴 저장본에서 쪽에 걸친 문단 97개 중 86개, 나머지는 칸 안 쪽 나눔). 문단 첫 줄은 쪽보다 높아도
     // 쪽 중간에서 넘치면 새 쪽 맨 위로(한컴 저장본: 쪽 높이 표 75704 뒤 쪽보다 153 높은 표 문단이 새 쪽 0, 68984 의 표 줄 71603 도 새 쪽 0).
