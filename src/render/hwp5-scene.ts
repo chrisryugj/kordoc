@@ -25,7 +25,7 @@
 
 import {
   TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE,
-  TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_PICTURE, TAG_ID_MAPPINGS, TAG_FACE_NAME, TAG_DOC_CHAR_SHAPE, TAG_DOC_PARA_SHAPE,
+  TAG_SHAPE_COMPONENT, TAG_SHAPE_COMPONENT_PICTURE, TAG_SHAPE_COMPONENT_OLE, TAG_ID_MAPPINGS, TAG_FACE_NAME, TAG_DOC_CHAR_SHAPE, TAG_DOC_PARA_SHAPE,
   isExtendedOnlyCtrlChar, parseDocInfo, type HwpRecord, type HwpDocInfo,
 } from "../hwp5/record.js"
 import { joinedSections, openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData } from "../hwp5/parser.js"
@@ -545,7 +545,9 @@ function shapeElement(records: HwpRecord[], sc: ShapeComp, scIdx: number, end: n
     return `<hp:${tag}${wa}>${posXml}${sizes}${line}${pts}${drawText}</hp:${tag}>`
   }
   const tag = sc.chid === CHID_REC ? "rect" : sc.chid === CHID_ELL ? "ellipse" : sc.chid === CHID_ARC ? "arc" : "ole"
-  return `<hp:${tag}${wa}>${posXml}${sizes}${line}${drawText}</hp:${tag}>`
+  // OLE 개체: 속성(4)·범위(4+4) 뒤 BinData 번호
+  const ole = tag === "ole" ? find(TAG_SHAPE_COMPONENT_OLE) : null, ref = ole && ole.length >= 14 ? ctx.imageRef(ole.readUInt16LE(12)) : null
+  return `<hp:${tag}${wa}${ref ? ` binaryItemIDRef="${ref}"` : ""}>${posXml}${sizes}${line}${drawText}</hp:${tag}>`
 }
 
 /** 섹션 레코드 → HWPX 동형 section XML (svg-render 가 읽는 요소·속성만) */

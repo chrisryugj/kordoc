@@ -138,7 +138,7 @@ function cellLines(c: CellModel, bodyH?: number): [number, number][] {
 }
 
 /** 칸 안에 띄워 놓는 그림·도형 요소 */
-const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
+const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole", "chart"])
 
 /** 개체 상자(바깥 여백과 캡션까지) 위에서 개체 위까지 */
 const leadOf = (el: Element): number => { const cap = captionOf(el); return num(findChildByLocalName(el, "outMargin"), "top") + (cap?.side === "TOP" ? cap.h + cap.gap : 0) }

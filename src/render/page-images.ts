@@ -6,6 +6,7 @@
 
 import { bmpRowsToPng } from "../image/bmp-png.js"
 import { isEmf } from "../image/emf.js"
+import { isOle, olePicture } from "../image/ole-picture.js"
 import { readWithin } from "../image/packed.js"
 import { wmfBitmap } from "../image/wmf.js"
 import { metafileEmfSvg } from "./emf-svg.js"
@@ -140,18 +141,24 @@ export class PageImages {
   private unpack(img: RenderImage, budget: OutputBudget): ImageFile | null {
     const { maxBytes, maxPixels } = this.limits, { room, many } = budget, h = img.head
     // BMP 는 PNG 로, WMF·EMF 는 SVG 로 줄여 싣는다. 그 밖의 그림은 그대로 실으므로 한 장도 싣는 양의 상한 안이어야 하고, 남은 몫(room)에 드는 데까지만 푼다
-    const shrinks = (h[0] === 0x42 && h[1] === 0x4d) || isWmf(h) || isEmf(h)
+    // OLE 개체는 든 그림(WMF 등)만 꺼내 싣는다
+    const ole = isOle(h), shrinks = (h[0] === 0x42 && h[1] === 0x4d) || isWmf(h) || isEmf(h) || ole
     const one = shrinks ? maxBytes : Math.min(maxBytes, MAX_OUTPUT_BYTES), left = budget.left, max = Math.min(one, left, shrinks ? Infinity : room)
-    const bytes = readWithin(img, budget, max)
+    let bytes = readWithin(img, budget, max), mime = img.mime
     if (bytes === null) return this.skip(`이미지 ${img.name}: 압축을 풀지 못해 생략`)
     if (typeof bytes === "number") {
       if (max === one || (bytes > one && bytes < Infinity)) return this.skipOne(img, bytes, one)
       return max === left ? this.skipRest("푸는 양", MAX_UNPACK_BYTES, many) : this.skipRest("누적", MAX_OUTPUT_BYTES, many)
     }
+    if (ole) {
+      const picture = olePicture(bytes)
+      if (!picture) return this.skip(`개체 ${img.name}: 미리보기 그림이 없어 생략`)
+      ;({ bytes, mime } = picture)
+    }
     const overPixels = maxPixels ? pixelLimitWarning(img.name, bytes, maxPixels) : undefined
     if (overPixels) return this.skip(overPixels)
-    if (this.rawWmfs.has(img)) return { bytes, mime: img.mime }
-    const file = drawableImage({ bytes, mime: img.mime }, img.wmf, room)
+    if (this.rawWmfs.has(img)) return { bytes, mime }
+    const file = drawableImage({ bytes, mime }, img.wmf, room)
     if (!isWmf(bytes) && !isEmf(bytes)) return file
     if (file.mime === "image/svg+xml") this.vectors.set(img, file)
     if (file.bytes !== bytes) return file

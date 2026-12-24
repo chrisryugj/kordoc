@@ -763,6 +763,9 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   if (paraRegionId) ctx.parentStack.pop()
 }
 
+/** 그림 틀로 그리는 개체: 그림, 그림을 든 차트·OLE 개체(chart-objects, image/ole-picture) */
+const isPicture = (tag: string, el: Element): boolean => tag === "pic" || (tag === "chart" || tag === "ole") && el.hasAttribute("binaryItemIDRef")
+
 function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): void {
   ctx.probe?.obj(o.el, ctx.pageBase + ctx.page)
   if (!o.inline && depth === 0 && ctx.paintJobs) {
@@ -794,7 +797,7 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     // 쪽이나 단을 넘은 표의 아래 캡션은 표가 끝난 쪽의 마지막 행 아래다(rhwp hwpspec 20쪽 "표 6 제어 문자")
     if (end && under) { ctx.page = end.page; caption(x + end.dx, end.y + cap.gap); ctx.page = page }
     else if (under) caption(x, y + Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) + cap.gap)
-  } else if (o.tag === "pic") ctx.draw.pic(o.el, x, y, ctx)
+  } else if (isPicture(o.tag, o.el)) ctx.draw.pic(o.el, x, y, ctx)
   else if (o.tag === "container") {
     if (drawGroupByMatrix(o, x, y, baseV, areaW, ctx, depth)) return
     // 그리기개체 묶음(행렬 없음 — HWP5 장면) — 자식 개체를 컨테이너 원점 기준으로 재귀 배치
@@ -843,7 +846,8 @@ function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: numb
     }
     drawText(ctx, label.text, label.x, label.y, label.st)
     if (label.clip) emit(ctx, "</g>")
-  } else {
+  } else if (o.tag !== "chart") {
+    // 그리지 못한 차트의 경고는 chart-objects 가 적었다
     warnOnce(ctx, `shape:${o.tag}`, `개체(${o.tag}) 렌더 미지원 — 생략`)
   }
 }
@@ -881,7 +885,7 @@ function drawGroupByMatrix(o: ParaObj, x: number, y: number, baseV: number, area
     if (SHAPE_TAGS.has(tag)) { drawShape(sub, 0, 0, ctx, depth + 1, m, flips); continue }
     ctx.regionRotations.push(m)
     emit(ctx, `<g transform="matrix(${m.slice(0, 4).map(v => Math.round(v * 1e6) / 1e6).join(" ")} ${pt(m[4])} ${pt(m[5])})">`)
-    if (tag === "pic") ctx.draw.picFrame(leaf, 0, 0, w, h, "", ctx)
+    if (isPicture(tag, leaf)) ctx.draw.picFrame(leaf, 0, 0, w, h, "", ctx)
     else drawObject(sub, 0, 0, baseV, areaW, ctx, depth + 1)
     emit(ctx, "</g>")
     ctx.regionRotations.pop()
