@@ -309,7 +309,8 @@ describe("render: 그림 채움과 그림 효과", () => {
     assert.match(svg, /<feGaussianBlur stdDeviation="1.5"\/>/)
   })
   it("흐릴 넓이는 문서마다 A4 서른 쪽까지다. 넘으면 그림자와 흐림만 빼고 그림은 그린다(큰 그림 수백 장이면 래스터가 수십 초 걸린다)", async () => {
-    const one = `<hp:pic><hp:sz width="80000" height="80000"/><hp:pos treatAsChar="1"/><hc:img binaryItemIDRef="p"/>`, images = { p: bmp(4, 4) }
+    // 모두 용지 왼쪽 위에 겹쳐 둔다: 용지 밖으로 완전히 나간 그림은 싣지 않는다
+    const one = `<hp:pic textWrap="IN_FRONT_OF_TEXT"><hp:sz width="80000" height="80000"/><hp:pos treatAsChar="0" vertRelTo="PAPER" horzRelTo="PAPER"/><hc:img binaryItemIDRef="p"/>`, images = { p: bmp(4, 4) }
     const shades = await page(`${one}${shadow()}</hp:pic>`.repeat(60), { images }), soft = await page(`${one}<hp:effects><hp:softEdge radius="500"/></hp:effects></hp:pic>`.repeat(60), { images })
     const count = (svg: string, what: string): number => svg.split(what).length - 1
     assert.deepEqual([count(shades, "<use href=\"#bin"), count(shades, " filter=\"url(")], [60, 22])
