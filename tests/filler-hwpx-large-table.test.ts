@@ -11,6 +11,9 @@ import JSZip from "jszip"
 import { fillHwpx } from "../src/form/filler-hwpx.js"
 import { extractFormFields } from "../src/form/recognize.js"
 import { fillWithUniqueGuard } from "../src/form/match.js"
+import { parseHwpxDocument } from "../src/hwpx/parser.js"
+import { previewTextFromBlocks } from "../src/roundtrip/preview-text.js"
+import { markdownToHwpx } from "../src/index.js"
 import type { IRBlock } from "../src/types.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
@@ -138,5 +141,20 @@ describe("칸 찾기·require_unique: 큰 입력", () => {
     const run = (v: Record<string, unknown>): { filled: Array<{ key: string; label: string }> } => ({ filled: Object.keys(v).flatMap(l => [0, 1].map(() => ({ key: l.replace(/\s/g, ""), label: l }))) })
     await assertNotQuadratic(input(500), input(4000), v => fillWithUniqueGuard(v, run))
     assert.deepEqual((await fillWithUniqueGuard({ "성 명": "가", 주소: ["나", "다"] }, run)).rejected, ["성 명"], "배열 값은 여러 곳이 정상이다")
+  })
+})
+
+describe("미리보기 글(PrvText) 다시 쓰기", () => {
+  it("글만 읽는 길로 만들어도 문서를 다 읽은 것과 같은 글이고, 쪽과 마크다운은 만들지 않는다", async () => {
+    const md = "# 제목\n\n본문 문단 **굵게** $x^2$\n\n| 성명 | 값 | 비고 |\n| --- | --- | --- |\n| 주소 |  | a &lt; b |\n\n<table>\n<tr><td colspan=\"2\">병합 칸</td></tr>\n<tr><td>연락처</td><td></td></tr>\n</table>\n\n- 목록 하나\n"
+    const r = await fillHwpx(await markdownToHwpx(md) as ArrayBuffer, { 주소: "가온시 한빛로 1", 연락처: "010-0000-0000" })
+    assert.equal(r.filled.length, 2)
+    const zip = await JSZip.loadAsync(r.buffer), full = await parseHwpxDocument(r.buffer)
+    const prv = await zip.file("Preview/PrvText.txt")!.async("string")
+    assert.equal(prv, previewTextFromBlocks(full.blocks))
+    assert.ok(prv.includes("<주소><가온시 한빛로 1>") && prv.includes("010-0000-0000"), prv)
+    const light = await parseHwpxDocument(r.buffer, undefined, false, undefined, false, true)
+    assert.equal(light.markdown, "")
+    assert.deepEqual(light.blocks.map(b => [b.type, b.text]), full.blocks.map(b => [b.type, b.text]))
   })
 })

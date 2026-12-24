@@ -228,6 +228,8 @@ export interface SectionShared {
   pageState: { base: number; allUsable: boolean; uncertainFrom?: number; cacheGapFrom?: number; unsizedFrom?: number; reflowFrom?: number }
   /** ParseOptions.reflowPages: 조판 캐시로 쪽을 못 센 지금 구역의 쪽을 렌더러가 그린 쪽으로 세는 함수(page-reflow-fallback.ts). 끄면 없음 */
   reflowPages?: (root: Element) => SectionPageDetect | null
+  /** 쪽을 세지 않는다 (블록 글만 쓰는 읽기, parseHwpxDocument textOnly) */
+  skipPages?: boolean
   /** 목차 항목(채움 탭 + 쪽 번호 줄) 글 — 표 칸 안 목차는 틀 표 풀기가 문단을 새로 만들어 블록 표시가 사라지므로 글로도 기억한다 (#121) */
   tocTexts: Set<string>
   /** 메모(fieldBegin type=MEMO) — 문서 순서 (#180). seen 은 같은 문단을 두 번 읽을 때 겹치지 않게 */

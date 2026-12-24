@@ -69,7 +69,7 @@ export async function refreshHwpxPreview(
   const prv = zip.file(PREVIEW_TEXT)
   if (!prv) return data
   const blocks = blocksOf ? await blocksOf(data)
-    : (await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)).blocks
+    : (await parseHwpxDocument(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, undefined, false, undefined, false, true)).blocks
   replacements.set(PREVIEW_TEXT, encodePreviewLike(await readZipEntry(prv, "uint8array"), previewTextFromBlocks(blocks)))
   return patchZipEntries(original, replacements, undefined, renames)
 }

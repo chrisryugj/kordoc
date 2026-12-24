@@ -72,8 +72,9 @@ export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<stri
 
 /** chartScan: chartImages 차트 준비를 미리 거르지 않는다(차트 요소를 본 뒤 다시 읽을 때).
  *  probe: reflowPages 로 렌더러가 그린 쪽(조판 캐시로 못 센 구역이 있어 다시 읽을 때).
- *  auto: 공개 parse 에 reflowPages 를 주지 않은 기본 경로(큰 문서는 다시 짜지 않는다, MAX_AUTO_REFLOW) */
-export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false, probe?: PageProbe | null, auto = false): Promise<InternalParseResult> {
+ *  auto: 공개 parse 에 reflowPages 를 주지 않은 기본 경로(큰 문서는 다시 짜지 않는다, MAX_AUTO_REFLOW)
+ *  textOnly: 블록 글만 쓰는 읽기(미리보기 글). 쪽을 세지 않고 마크다운을 만들지 않는다. 블록 글은 같다 */
+export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false, probe?: PageProbe | null, auto = false, textOnly = false): Promise<InternalParseResult> {
   const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
@@ -142,6 +143,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.keepEmptyParagraphs = options?.keepEmptyParagraphs
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
   shared.imageAlt = options?.imageAlt
+  shared.skipPages = textOnly
   const wantCharts = options?.chartImages === true && options.images !== false
   const chartTables = options?.charts === true && options.layoutTables !== "keep"
   if (wantCharts || chartTables) decompressed.oleBytes = new Map()
@@ -280,7 +282,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     .filter(b => b.type === "heading" && b.level && b.text)
     .map(b => ({ level: b.level!, text: b.text!, pageNumber: b.pageNumber }))
 
-  const markdown = blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
+  const markdown = textOnly ? "" : blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
   const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)
   return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...(charts && chartSource ? {

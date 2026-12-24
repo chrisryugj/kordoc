@@ -64,6 +64,11 @@ export interface SectionPageDetect {
   reflowed?: true
 }
 
+/** 쪽을 세지 않은 구역 (SectionShared.skipPages) */
+export const UNCOUNTED_PAGES: SectionPageDetect = {
+  usable: false, pages: 1, paraPage: new Map(), splitChartPages: new Map(), rowPages: new Map(), rowEnds: new Map(), cellPages: new Map(), ctrlPages: new Map(),
+}
+
 const findDescendant = (root: Element, local: string, maxDepth = 8): Element | null => {
   if (maxDepth < 0) return null
   for (const c of childElements(root)) {
