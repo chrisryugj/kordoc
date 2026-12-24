@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.10] - 2026-12-24
+
+- Added a dedicated guide for the Claude skill. The Claude listing links directly to its guide. Codex retains its local MCP integration.
+- Included upstream fixes for document redaction, pagination and patch diagnostics, and reduced memory use during HWPX processing.
+
 ## [4.26.9] - 2026-12-23
 
 HWP·HWPX 를 그린 쪽을 한컴에서 저장한 PDF 4,656건과 비교했다. 같은 쪽에 있는 낱말은 97.52 → 97.92%, 1pt 안에 놓인 낱말은 88.10 → 88.74%, 3pt 안은 91.37 → 92.01%, 쪽 수가 같은 문서는 4,562 → 4,566건이다. 나빠진 문서는 없다. 6,556개 파일의 `parse` 글은 4.26.8 과 같다.

@@ -38,3 +38,28 @@ test("Claude ships the skill alone and Codex keeps its local MCP server", () => 
   assert.equal(readFileSync(join(root, codex, manifest.skills, "kordoc/SKILL.md"), "utf8"),
     readFileSync(join(root, claude, "skills/kordoc/SKILL.md"), "utf8"))
 })
+
+test("Claude uses its own document guide for the directory and help link", () => {
+  const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
+  const plugin = json(dir + "/.claude-plugin/plugin.json")
+  const guide = readFileSync(join(root, dir, "README.md"), "utf8")
+  assert.equal(plugin.documentationUrl, plugin.repository.replace(/\.git$/, "") + "/blob/main/" + dir + "/README.md")
+  assert.match(guide, /HWPX/)
+  assert.doesNotMatch(guide, /\bMCP\b|\bkordoc(?:@\S+)?\s+setup\b|claude\s+mcp\s+add/i)
+})
+
+test("Claude links stay scoped and setup instructions identify the client", () => {
+  const entry = json(".claude-plugin/marketplace.json").plugins[0]
+  const plugin = json(entry.source.path + "/.claude-plugin/plugin.json")
+  assert.equal(plugin.homepage, plugin.documentationUrl)
+  assert.equal(entry.homepage, plugin.documentationUrl)
+  for (const file of ["README.md", "README-EN.md"]) {
+    const text = readFileSync(join(root, file), "utf8")
+    assert.doesNotMatch(text, /Claude[^\n]*kordoc(?:@\S+)?\s+setup/i)
+  }
+  for (const file of ["docs/usage.md", "docs/usage-en.md"]) {
+    const text = readFileSync(join(root, file), "utf8")
+    assert.match(text, /Codex[^\n]*MCP/)
+    assert.doesNotMatch(text.split("### Agent skills")[1].split("###")[0], /npx -y kordoc mcp/)
+  }
+})

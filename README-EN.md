@@ -44,7 +44,7 @@ Run the CLI without installing it globally: `npx kordoc`. PDF text is read by a 
 
 | Where | How |
 | --- | --- |
-| Claude Desktop, Claude Code, Cursor, Codex and others | `npx -y kordoc@latest setup` finds installed clients and registers the MCP server |
+| Standalone MCP installation | [Client setup guide](docs/usage-en.md) |
 | VS Code, Cursor | Use the buttons below |
 | Agent skills marketplace | [Below](#agent-skills) — agents that read `.agents/plugins`, plus Codex and Claude Code |
 | Claude apps | Find kordoc in the plugin directory and install it |
@@ -58,7 +58,7 @@ Restart the client to use **23 tools** for parsing, comparison, generation, revi
 
 The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
 
-Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. To add the optional MCP server, run `npx -y kordoc@latest setup` in your terminal.
+Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. See the [Claude skill guide](plugins/kordoc/README.md) for requirements and examples.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
@@ -146,10 +146,11 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.9](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.9)** · 2026-12-23
+Latest release: **[4.26.10](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.10)** · 2026-12-24
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.10 | Added a dedicated Claude skill guide and clarified the separate Codex setup. |
 | 4.26.9 | **`patch` now edits text in paragraphs and cells that contain equations.** Before, one equation in a paragraph blocked every edit to the text around it. In HWP 5.x files, paragraphs with overlapped characters (circled numbers) or highlighted ranges can be edited too. HWP files whose sections were merged by tracked changes no longer return their text several times, and floating tables no longer overlap the table or text before them in rendered pages. Memory no longer grows with the page count when a large picture appears on every page | Edits applied on lines with equations: HWPX (24 documents) 7 → **184**, HWP (29 documents) 19 → **336**; words within 1pt of the Hancom PDF 88.10 → **88.74%**; documents with the same page count 4,562 → **4,566** |
 | 4.26.8 | **Rendered HWP and HWPX pages are now much closer to the PDFs saved by Hancom Office.** Equations are typeset with fractions, scripts and matrices, and EMF pictures, notes inside table cells, check boxes and buttons are drawn. Tables that cross a page break at the same line as in Hancom, and characters use the real widths of each font. Text of push buttons and combo boxes no longer goes missing, and guide text of unfilled click-here fields is no longer returned as a value. Links newly typed in `patch` edits become HWPX hyperlinks, and cells after a tracked deleted DOCX cell keep their column | Words within 1pt of the Hancom PDF 75.94 → **88.10%** (4,656 documents), documents with the same page count 4,509 → **4,562**, equation characters within 0.1em (median per document) 36 → **100%** |
 | 4.26.7 | **Text watermarks in PDFs are separated from the body and tables and returned as the first paragraph of their page.** Diagonal marks such as "CONFIDENTIAL" used to split table rows or land in the middle of sentences. Watermarks burned into scans can be lightened with the opt-in options `ocrWatermark` and `pageImages: "watermark-reduced"`. PDFs with thousands of pages whose paragraphs run on from page to page no longer run out of memory | Government PDFs with an added diagonal mark whose result is otherwise unchanged 67 → **149** of 150; peak memory for a 1,500-page PDF 2,474MB → **303MB** |
@@ -164,7 +165,7 @@ See the [changelog](CHANGELOG.md) for earlier releases and details.
 Run `npx kordoc document.hwp -o document.md`. It reads the file directly, without Hancom Office. Convert many files at once with `npx kordoc *.hwpx -d ./output`.
 
 **How do I let Claude, Cursor or another AI agent read Korean documents?**
-Run `npx -y kordoc@latest setup` to register the MCP server. The agent can then read, compare and fill HWP, PDF and Excel files from a file path.
+Use the [KorDoc skill](plugins/kordoc/README.md) in Claude. For Cursor, use the install button above.
 
 **Does it work on an air-gapped network?**
 Yes. `KORDOC_OFFLINE=1` blocks all outbound traffic, and OCR runs on the local CPU with no API key. [Offline deployment](docs/offline-deployment-en.md)
