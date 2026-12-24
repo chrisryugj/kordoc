@@ -882,7 +882,14 @@ export async function parseXlsxDocument(
         if (filename) blocks.push({ type: "image", text: filename, pageNumber: i + 1, ...(item.alt ? { alt: item.alt } : {}) })
       }
       // 칸 메모 — 본문 표에는 섞지 않고 결과 memos 로(HWP·HWPX 메모와 같다)
-      for (const m of await sheetComments(zip, sheetPath, rows, partReads)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
+      const brokenMemos = (part: string, err: unknown): void => {
+        warnings.push({
+          page: i + 1,
+          message: `시트 "${sheet.name}": 메모 파트(${part})를 읽지 못해 그 메모가 빠졌을 수 있습니다: ${err instanceof Error ? err.message : "알 수 없는 오류"}`,
+          code: "PARTIAL_PARSE",
+        })
+      }
+      for (const m of await sheetComments(zip, sheetPath, rows, partReads, brokenMemos, warnings)) memos.push(m) // 칸 메모 수십만 개도 펼침 인자 스택 넘침 없이
       if (partReads.repeats > repeats) {
         warnings.push({
           page: i + 1,
