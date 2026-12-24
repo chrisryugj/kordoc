@@ -288,12 +288,12 @@ function fillTable(
       const valueCell = table.cells[r][vc]
       if (!valueCell) continue
 
-      // 단위 괄호 이름표("면적(㎡)")는 옆 칸이 값 꼴일 때만 이름표다 (isUnitLabelBeside)
-      if (!isLabelCell(labelCell.text) && !isUnitLabelBeside(labelCell.text, valueCell.text)) continue
-
-      if (isForeignLabel(valueCell.text, values)) continue // 남의 라벨 칸 — filler-hwpx 와 같은 규칙
       let ac = vc + valueCell.colSpan
       while (ac < table.cols && covered.has(`${r},${ac}`)) ac++
+      // 단위 괄호 이름표("면적(㎡)")는 옆 칸이 값 꼴일 때만 이름표다 (isUnitLabelBeside)
+      if (!isLabelCell(labelCell.text) && !isUnitLabelBeside(labelCell.text, valueCell.text, table.cells[r][ac]?.text)) continue
+
+      if (isForeignLabel(valueCell.text, values)) continue // 남의 라벨 칸 — filler-hwpx 와 같은 규칙
       if (isSubLabelBeside(labelCell.rowSpan, valueCell.text, table.cells[r][ac]?.text)) continue // 하위 라벨 칸 "성 명" (#145)
       if (isNameSubLabel(labelCell.rowSpan, valueCell.text)) continue
 

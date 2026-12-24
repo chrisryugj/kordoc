@@ -129,3 +129,17 @@ test("칸마다 이름과 쌍점만 있는 줄은 칸 안 쌍점 뒤가 값 자�
   assert.equal(isInCellLabelRow(["성명:", "홍길동"]), false)
   assert.deepEqual(await fieldsOf("| 성명: | 홍길동 |\n|---|---|\n| 주소: |  |\n"), [["성명", "홍길동"], ["주소", ""]])
 })
+
+test("숫자 칸이 이어지는 통계표 행의 단위 괄호 이름은 칸이 아니다", async () => {
+  // 코퍼스에서 단위 괄호로 새로 나온 칸 248개 가운데 143개가 이런 행이었고, 키를 주면 통계 숫자를 덮었다
+  const md = "| 구 분 | 1990 | 2002 | 2011 |\n|---|---|---|---|\n| 도시화율(%) | 79.6 | 88.1 | 89.7 |\n| 예산지출(a) | 57,549 | - | 9,108 |\n"
+  assert.ok(!(await fieldsOf(md)).some(f => /도시화율|예산지출/.test(f[0])))
+  for (const r of await fillBoth(md, { "도시화율(%)": "1" })) {
+    assert.deepEqual(r.unmatched, ["도시화율(%)"], r.fmt)
+    assert.ok(r.md.includes("| 도시화율(%) | 79.6 | 88.1 | 89.7 |"), `${r.fmt}: ${r.md}`)
+  }
+  // 옆 칸만 숫자이거나 다음 칸이 빈칸·이름표이거나 단위 글자가 붙은 수량이면 서식 칸이다
+  for (const [label, beside, after, want] of [["면적(㎡)", "30", "40", false], ["면적(㎡)", "30", "", true], ["면적(㎡)", "30", undefined, true], ["면적(㎡)", "30", "용 도", true], ["면적(㎡)", "", "", true], ["지원금(a)", "7,000,000원", "70 %", true]] as const) {
+    assert.equal(isUnitLabelBeside(label, beside, after), want, `${label} | ${beside} | ${after}`)
+  }
+})

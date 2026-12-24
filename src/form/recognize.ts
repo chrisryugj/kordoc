@@ -87,6 +87,8 @@ export function isLabelCell(text: string): boolean {
 const UNIT_PAREN_RE = /\s*[(（]\s*(?=[^)）]*[A-Za-z%‰°ℓ℃\u3380-\u33DF])[A-Za-z0-9%‰°ℓ℃²³\u3380-\u33DF/·.]{1,8}\s*[)）]$/
 /** 첨자 태그와 원문 글자 태그 꼴("m<sup>2</sup>"·"m\<sup>2\</sup>") */
 const SCRIPT_TAG_RE = /\\?<\/?su[pb]>/g
+/** 숫자뿐인 칸(통계표 칸의 "△3.2"·"12.5%"·"-" 포함). 단위 글자가 붙은 수량("7,000,000원")은 아니다 */
+const BARE_NUMBER_RE = /^(?:[△▽▲▼+\-–—(]*\s*\d[\d\s,.]*\)?\s*[%％]?|[-–—]+)$/
 /** 값 꼴 칸 글: 빈칸·자리표시, 숫자(단위가 붙은 수량 포함), 날짜 */
 function isValueShaped(text: string): boolean {
   const t = text.trim()
@@ -99,10 +101,13 @@ function isValueShaped(text: string): boolean {
  * 단위 괄호가 붙은 이름표인가("면적(㎡)"·"면적(m2)"·"면적(m<sup>2</sup>)"·"길이(m)"): 첨자 태그와 끝의 단위 괄호를 떼면 이름표이고 옆 칸이
  * 값 꼴(빈칸·숫자·날짜)일 때만. isLabelCell 의 글자 모음에는 로마자·단위 기호가 없어 이 칸들이 목록에서 빠지고 채우기도 못 찾았다.
  * 글자 모음 자체를 넓히면 통계표 머리("전월차(%p)"·"구성비(%)")가 이름이 되어 머리 행 판정이 바뀐다(코퍼스 599건 중 30건) → 옆 칸 짝
- * 판정(인식·두 채우기 경로의 전략 1)에서만 쓴다
+ * 판정(인식·두 채우기 경로의 전략 1)에서만 쓴다.
+ * after: 옆 칸 다음 칸 글. 둘 다 숫자뿐이면("도시화율(%) | 79.6 | 88.1") 통계표의 행이지 적는 칸이 아니다: 코퍼스에서 이 규칙으로 새로 나온
+ * 칸 248개 가운데 143개가 그런 행이었다
  */
-export function isUnitLabelBeside(text: string, beside: string | undefined): boolean {
+export function isUnitLabelBeside(text: string, beside: string | undefined, after?: string): boolean {
   if (beside === undefined || !isValueShaped(beside)) return false
+  if (after !== undefined && BARE_NUMBER_RE.test(beside.trim()) && BARE_NUMBER_RE.test(after.trim())) return false
   const plain = text.trim().replace(SCRIPT_TAG_RE, "")
   const base = plain.replace(UNIT_PAREN_RE, "").trim()
   if (base === plain || base.length > 20) return false
@@ -450,7 +455,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
           if (!(labelCell.rowSpan > 1 && labelCell.colSpan <= valueCell.colSpan)) fields.push({ label: labelCell.text.trim().replace(/[:：]\s*$/, ""), value: "", row: r, col: c })
           continue
         }
-        const unit = !isLabelCell(labelCell.text) && isUnitLabelBeside(labelCell.text, valueCell.text)
+        const unit = !isLabelCell(labelCell.text) && isUnitLabelBeside(labelCell.text, valueCell.text, table.cells[r]?.[nextAnchor(vc + valueCell.colSpan)]?.text)
         if (unit || isLabelCell(labelCell.text)) {
           const label = labelCell.text.trim().replace(/[:：]\s*$/, "")
           fields.push({ label, value: valueCell.text.trim(), row: r, col: c })

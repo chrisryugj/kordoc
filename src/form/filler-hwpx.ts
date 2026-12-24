@@ -442,7 +442,7 @@ export async function fillHwpx(
           if (pairValues.has(colIdx)) continue
           const labelText = cellLabelText(cells[colIdx])
           // 단위 괄호 이름표("면적(㎡)")는 옆 칸이 값 꼴일 때만 이름표다 (isUnitLabelBeside)
-          if (!isLabelCell(labelText) && !(cells[colIdx + 1] && isUnitLabelBeside(labelText, cellLabelText(cells[colIdx + 1])))) continue
+          if (!isLabelCell(labelText) && !(cells[colIdx + 1] && isUnitLabelBeside(labelText, cellLabelText(cells[colIdx + 1]), cells[colIdx + 2] && cellLabelText(cells[colIdx + 2])))) continue
 
           const normalizedCellLabel = normalizeLabel(labelText)
           if (!normalizedCellLabel) continue
