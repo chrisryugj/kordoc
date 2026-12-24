@@ -117,8 +117,9 @@ describe("CLI 결과 쓰기", () => {
   })
 
   it("가. -o /dev/stdout 은 종전처럼 표준 출력에 쓴다", { skip: WINDOWS }, () => {
-    const r = run([p("a.hwpx"), "-o", "/dev/stdout", "--silent"])
-    assert.equal(r.status, 0, r.stderr)
+    // 셸 파이프로 받는다: Node 의 spawn 은 자식에게 소켓을 주는데 리눅스는 소켓인 /dev/stdout 을 다시 열지 못한다(ENXIO)
+    const r = spawnSync("/bin/sh", ["-c", `"$@" | cat`, "sh", ...CLI, p("a.hwpx"), "-o", "/dev/stdout", "--silent"], { encoding: "utf8", timeout: 60_000 })
+    assert.equal(r.stderr, "")
     assert.match(r.stdout, /^# 제목\n\n본문입니다\./)
   })
 
