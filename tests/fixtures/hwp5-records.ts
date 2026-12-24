@@ -44,10 +44,10 @@ export function docCharShape(o: { baseSize?: number; bold?: boolean; italic?: bo
   return rec(0x15, 0, b)
 }
 
-/** PARA_SHAPE 54B — align: 0 justify 1 left 2 right 3 center */
-export function docParaShape(o: { align?: number; lineSpacing?: number; marginLeft?: number; indent?: number; before?: number } = {}): HwpRecord {
+/** PARA_SHAPE 54B. align: 0 justify 1 left 2 right 3 center · valign: 0 글자 기준 1 위 2 가운데 3 아래 */
+export function docParaShape(o: { align?: number; valign?: number; lineSpacing?: number; marginLeft?: number; indent?: number; before?: number } = {}): HwpRecord {
   const b = Buffer.alloc(54)
-  b.writeUInt32LE(((o.align ?? 0) & 7) << 2, 0)
+  b.writeUInt32LE(((o.align ?? 0) & 7) << 2 | (o.valign ?? 0) << 20, 0)
   b.writeInt32LE(o.marginLeft ?? 0, 4)
   b.writeInt32LE(o.indent ?? 0, 12)
   b.writeInt32LE(o.before ?? 0, 16)
@@ -100,7 +100,7 @@ export function charShape(level: number, pairs: Array<[number, number]>): HwpRec
   return rec(0x44, level, b)
 }
 
-export interface Seg { textpos?: number; vertpos: number; height?: number; horzpos?: number; horzsize: number }
+export interface Seg { textpos?: number; vertpos: number; height?: number; baseline?: number; horzpos?: number; horzsize: number }
 
 export function lineSeg(level: number, segs: Seg[]): HwpRecord {
   const b = Buffer.alloc(segs.length * 36)
@@ -111,7 +111,7 @@ export function lineSeg(level: number, segs: Seg[]): HwpRecord {
     b.writeInt32LE(s.vertpos, o + 4)
     b.writeInt32LE(h, o + 8)
     b.writeInt32LE(h, o + 12)
-    b.writeInt32LE(Math.round(h * 0.85), o + 16)
+    b.writeInt32LE(s.baseline ?? Math.round(h * 0.85), o + 16)
     b.writeInt32LE(600, o + 20)
     b.writeInt32LE(s.horzpos ?? 0, o + 24)
     b.writeInt32LE(s.horzsize, o + 28)

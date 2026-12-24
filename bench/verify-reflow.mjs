@@ -20,11 +20,15 @@ const explicitLimit = args.find(a => /^\d+$/.test(a))
 const LIMIT = explicitLimit ? Number(explicitLimit) : (GATE_MODE ? Infinity : 6)
 
 function extractTexts(svg) {
-  // <text ... x="X" y="Y" ...>content</text>
+  // <text ... x="X" y="Y" ...>content</text>. 글자마다 자리를 적은 글은 x 가 목록이라 첫 글자의 자리로,
+  // 장평을 matrix 배율로 건 글은 배율과 옮긴 몫을 더한 자리로 잰다
   const out = []
-  const re = /<text\b[^>]*\bx="([\d.-]+)"[^>]*\by="([\d.-]+)"[^>]*>([^<]*)<\/text>/g
+  const re = /<text\b[^>]*\bx="([\d.-]+)[^"]*"[^>]*\by="([\d.-]+)"([^>]*)>([^<]*)<\/text>/g
   let m
-  while ((m = re.exec(svg))) out.push({ x: +m[1], y: +m[2], t: m[3] })
+  while ((m = re.exec(svg))) {
+    const [, sx, dx, dy] = /matrix\(([\d.]+) 0 0 1 ([\d.-]+) ([\d.-]+)\)/.exec(m[3]) ?? [0, 1, 0, 0]
+    out.push({ x: +dx + m[1] * sx, y: +dy + +m[2], t: m[4] })
+  }
   return out
 }
 

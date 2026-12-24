@@ -235,12 +235,17 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
  * 같은 librsvg 가 지키는 것은 tspan 마다의 x 와 transform 이라: 글자 묶음(grapheme)마다 tspan x 로 자리를 주고(spacing),
  * spacingAndGlyphs 는 글 자기 좌표에 가로 배율을 더 건다. 자리는 한컴 기본 폭표(함초롬 폭)의 글자 비율로 textLength 를 나눈다.
  * 글꼴 원래 폭은 래스터 글꼴(PC 마다 대체 글꼴)이라 알 수 없다. 배율은 그 폭표로 잰 폭에 대한 비율이다.
- * x 가 수 하나가 아니거나 자식 요소가 있는 글은 그대로 둔다
+ * 글자마다 자리를 적은 글(x 목록)도 자리마다 tspan 으로 옮긴다. 세로로 놓는 글(y 목록)이나 자식 요소가 있는 글은 그대로 둔다
  */
 export function fitTextLength(svg: string): string {
-  if (!svg.includes("textLength=")) return svg
+  if (!/textLength=|<text x="[-\d.]+ /.test(svg)) return svg
   return svg.replace(PLAIN_TEXT, (m, attrs: string, body: string) => {
-    const lenAttr = attrOf(attrs, "textLength"), xAttr = attrOf(attrs, "x")
+    const lenAttr = attrOf(attrs, "textLength"), xAttr = attrOf(attrs, "x"), spots = xAttr?.split(" ") ?? []
+    if (spots.length > 1 && lenAttr === undefined) {
+      const text = unescapeXml(body)
+      if (text.length !== spots.length || attrOf(attrs, "y")?.includes(" ")) return m
+      return `<text${dropAttr(attrs, "x")}>${spots.map((v, i) => `<tspan x="${v}">${escapeText(text[i])}</tspan>`).join("")}</text>`
+    }
     if (lenAttr === undefined || xAttr === undefined) return m
     const len = Number(lenAttr), x0 = Number(xAttr), size = Number(attrOf(attrs, "font-size"))
     const glyphs = attrOf(attrs, "lengthAdjust") === "spacingAndGlyphs"

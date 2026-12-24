@@ -111,6 +111,8 @@ function readFaceName(d: Buffer): string {
 
 const PARA_ALIGNS: ParaAlign[] = ["JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"]
 const LINE_SPACING_TYPES = ["PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"]
+/** 문단 세로 정렬(속성1 비트 20~21). 글자 기준(0)은 적지 않는다(parseParaGeom 과 같다) */
+const PARA_VALIGNS = [undefined, "TOP", "CENTER", "BOTTOM"]
 
 /** DocInfo 레코드 → 렌더 스타일 테이블. id 는 HWPX 와 같은 규약(charPr/paraPr 0-based · borderFill 1-based) */
 export function buildHwp5RenderStyles(records: HwpRecord[]): RenderStyles {
@@ -131,17 +133,17 @@ export function buildHwp5RenderStyles(records: HwpRecord[]): RenderStyles {
     if (d.length < 50) { charPr.set(id, { height: 1000, bold: false, italic: false, underline: false, ratio: 100, spacing: 0 }); continue }
     const face = faces[d.readUInt16LE(0)]
     const rel = d[28] || 100
-    const attr = d.readUInt32LE(46)
+    const attr = d.readUInt32LE(46), bold = (attr & 2) !== 0
     const color = d.length >= 56 ? colorHex(d.readUInt32LE(52)) : null
     // 음영 색 @60 (글자색 52·밑줄색 56 다음, HWPX shadeColor 와 짝 문서 대조로 일치) — 흰색은 HWPX 와 같이 생략
     const shade = d.length >= 64 ? colorHex(d.readUInt32LE(60)) : null
     charPr.set(id, {
       height: Math.max(100, Math.round(d.readInt32LE(42) * rel / 100)),
-      bold: (attr & 2) !== 0, italic: (attr & 1) !== 0, underline: ((attr >>> 2) & 3) !== 0,
+      bold, italic: (attr & 1) !== 0, underline: ((attr >>> 2) & 3) !== 0,
       ratio: d[14] || 100, spacing: d.readInt8(21),
       ...(color && color !== "#000000" ? { color } : {}),
       ...(shade && shade !== "#FFFFFF" ? { shade } : {}),
-      ...(face ? { fontFamily: hwpFaceToCssStack(face), face } : {}),
+      ...(face ? { fontFamily: hwpFaceToCssStack(face, bold), face } : {}),
     })
   }
   const paraAlign: RenderStyles["paraAlign"] = new Map()
@@ -162,10 +164,12 @@ export function buildHwp5RenderStyles(records: HwpRecord[]): RenderStyles {
     // hwpunit 값이 % 가 됐다(변환기 header.ts 와 같은 규칙)
     const lineSpacingType = LINE_SPACING_TYPES[d.length >= 54 ? d.readUInt32LE(46) & 0x1f : attr1 & 3] ?? "PERCENT"
     const spacing = d.length >= 54 ? d.readUInt32LE(50) : d.readInt32LE(24)
+    const vertAlign = PARA_VALIGNS[(attr1 >>> 20) & 3]
     paraGeom.set(id, {
       lineSpacingType, lineSpacingValue: lineSpacingType === "PERCENT" ? spacing : Math.trunc(spacing / 2),
       marginLeft: half(d.readInt32LE(4)), marginRight: half(d.readInt32LE(8)), marginIntent: half(d.readInt32LE(12)),
       spaceBefore: half(d.readInt32LE(16)), spaceAfter: half(d.readInt32LE(20)),
+      ...(vertAlign ? { vertAlign } : {}),
     })
   }
   const borderFill: RenderStyles["borderFill"] = new Map()
@@ -481,7 +485,9 @@ function gsoXml(records: HwpRecord[], c: CtrlRef, level: number, ctx: Hwp5Sectio
   let textList = -1
   for (let k = scIdx + 1; k < c.end; k++) if (records[k].tagId === TAG_LIST_HEADER && records[k].level === level + 2) { textList = k; break }
   const geomEnd = textList >= 0 ? textList : c.end
-  const drawText = textList >= 0 ? `<hp:drawText><hp:subList>${paragraphsXml(records, textList + 1, c.end, level + 2, ctx, depth + 1)}</hp:subList></hp:drawText>` : ""
+  // 글 방향(속성 비트 0~2)이 빠지면 세로쓰기 글상자의 옆으로 쌓인 줄 길이를 높이로 보아, 글자처럼 취급한 도형이 위로 밀린다
+  const dir = textList >= 0 && records[textList].data.length >= 6 && records[textList].data.readUInt16LE(4) & 7 ? ` textDirection="VERTICAL"` : ""
+  const drawText = textList >= 0 ? `<hp:drawText><hp:subList${dir}>${paragraphsXml(records, textList + 1, c.end, level + 2, ctx, depth + 1)}</hp:subList></hp:drawText>` : ""
   if (sc.chid === CHID_CON) return `<hp:container textWrap="${common.wrap}">${common.posXml}${containerChildrenXml(records, scIdx, geomEnd, ctx)}</hp:container>`
   return shapeElement(records, sc, scIdx, geomEnd, common.posXml, drawText, ctx, common.wrap)
 }

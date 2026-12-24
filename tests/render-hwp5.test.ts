@@ -13,7 +13,7 @@ import { indexHwp5Tables } from "../src/hwp5/table-ids.js"
 import { parseDocInfo } from "../src/hwp5/record.js"
 import {
   idMappings, faceName, docCharShape, docParaShape, docBorderFill, binDataItem,
-  simplePara, tableCtrl, ctrlHeader, pageDef, shapeComponent, shapePicture, listHeader, tableRec, paraHeader, paraText, charShape, lineSeg,
+  rec, simplePara, tableCtrl, ctrlHeader, pageDef, shapeComponent, shapePicture, listHeader, tableRec, paraHeader, paraText, charShape, lineSeg,
 } from "./fixtures/hwp5-records.js"
 import { TINY_PNG } from "./fixtures/render-fixture.js"
 
@@ -67,6 +67,11 @@ describe("hwp5-scene: DocInfo → RenderStyles", () => {
     assert.equal(c1.height, 1500); assert.equal(c1.bold, true); assert.equal(c1.color, "#FF0000"); assert.equal(c1.shade, "#3E7AA6")
     const c2 = st.charPr.get("2")!
     assert.equal(c2.height, 600); assert.equal(c2.italic, true); assert.equal(c2.underline, true); assert.equal(c2.ratio, 90); assert.equal(c2.spacing, -5)
+  })
+  it("charPr: 굵은 한컴 전용 글꼴은 HWPX 와 같이 HY 글꼴을 먼저 찾는다", () => {
+    const st = buildHwp5RenderStyles([idMappings([0, 1, 1, 1, 1, 1, 1, 1, 0, 2, 0, 0, 0, 1, 0, 0]), faceName("한양중고딕"), docCharShape(), docCharShape({ bold: true }), docParaShape()])
+    assert.match(st.charPr.get("0")!.fontFamily!, /^'한양중고딕','Haansoft Dotum',/)
+    assert.match(st.charPr.get("1")!.fontFamily!, /^'한양중고딕','HY중고딕',HYGothic,'Haansoft Dotum',/)
   })
   it("paraAlign·paraGeom: 정렬 코드 → JUSTIFY/CENTER, 줄간격", () => {
     const st = buildHwp5RenderStyles(docInfoRecords())
@@ -247,6 +252,33 @@ describe("hwp5-scene: 통합 렌더(renderHwp5Records)", () => {
     assert.ok(scene.regions.some(r => r.type === "image"))
     assert.deepEqual(scene.regions.filter(r => r.type === "table").map(r => r.sourceId), ["t1", "t2"])
     assert.equal(scene.pages.length, 2)
+  })
+  it("문단 세로 정렬(속성1 비트 20~21)을 읽어 줄 안 도형과 글을 HWPX 와 같은 자리에 놓는다. 읽지 않아 모두 글자 기준으로 그렸다", () => {
+    // 줄 높이 8280 에 도형 2000 과 10pt 글: [정렬, 저장 기준선, 줄 위에서 도형 위까지, 글자 기준선까지(함초롬바탕, 한양신명조)]
+    for (const [valign, baseline, top, ...bases] of [[0, 7038, 5338, 7038, 7038], [1, 0, 0, 1070, 800], [2, 4140, 3140, 4490, 4490], [3, 8280, 6280, 8050, 8080]]) for (const [i, face] of ["함초롬바탕", "한양신명조"].entries()) {
+      const info = [idMappings([0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0]), faceName(face), docCharShape(), docParaShape({ align: 1, valign })]
+      const section = simplePara("", [{ vertpos: 0, height: 8280, baseline, horzsize: 38000 }], { parts: [{ ctrl: "secd" }, { ctrl: "cold" }, "가", { ctrl: "gso " }], ctrls: [
+        ctrlHeader(1, "secd"), pageDef(2, { w: 40000, h: 20000, l: 1000, r: 1000, t: 1000, b: 1000 }), ctrlHeader(1, "cold"),
+        ctrlHeader(1, "gso ", { tac: true, w: 3000, h: 2000 }), shapeComponent(2, "$rec", { orgW: 3000, orgH: 2000 })] })
+      const { scene, pageSvgs } = renderHwp5Records(null, buildHwp5RenderStyles(info), [section], new Map())
+      const y = Number(/<text x="[^"]*" y="([\d.]+)"[^>]*>가</.exec(pageSvgs.get(1)!)![1])
+      assert.deepEqual([scene.regions.find(r => r.type === "shape")!.regions[0].y, y].map(v => Math.round((v - 10) * 100)), [top, bases[i]], `세로 정렬 ${valign} ${face}`)
+    }
+  })
+  it("세로쓰기 글상자(문단 목록 속성 비트 0~2)는 틀 높이로 놓는다. 옆으로 쌓인 줄의 길이를 높이로 보아 위로 밀렸다", () => {
+    // 줄 높이 8280 에 도형 2000, 안 글은 다섯 줄(쌓인 길이 7400). 가로쓰기면 글만큼 자란 7400 으로 놓는다
+    const upright = [5338, 0, 3140, 6280], across = [748, 0, 440, 880]
+    // 비트 5 는 글상자 안 세로 맞춤이라 방향이 아니다
+    for (const [dir, want] of [[1, upright], [2, upright], [0, across], [1 << 5, across]] as const) for (const [valign, baseline] of [7038, 0, 4140, 8280].entries()) {
+      const list = rec(0x48, 2, Buffer.alloc(34)), lines = [0, 1, 2, 3, 4].flatMap(i => [paraHeader(2, 1), paraText(3, ["글"]), charShape(3, [[0, 0]]), lineSeg(3, [{ vertpos: i * 1600, horzsize: 2000 }])])
+      list.data.writeUInt16LE(5, 0); list.data.writeUInt16LE(dir, 4)
+      const info = [idMappings([0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 2, 0]), faceName("함초롬바탕"), docCharShape(), docParaShape({ align: 1, valign }), docParaShape({ align: 1 })]
+      const section = simplePara("", [{ vertpos: 0, height: 8280, baseline, horzsize: 38000 }], { parts: [{ ctrl: "secd" }, { ctrl: "cold" }, { ctrl: "gso " }], ctrls: [
+        ctrlHeader(1, "secd"), pageDef(2, { w: 40000, h: 20000, l: 1000, r: 1000, t: 1000, b: 1000 }), ctrlHeader(1, "cold"),
+        ctrlHeader(1, "gso ", { tac: true, w: 8000, h: 2000 }), shapeComponent(2, "$rec", { orgW: 8000, orgH: 2000 }), list, ...lines] })
+      const { scene } = renderHwp5Records(null, buildHwp5RenderStyles(info), [section], new Map())
+      assert.equal(Math.round((scene.regions.find(r => r.type === "shape")!.regions[0].y - 10) * 100), want[valign], `방향 ${dir}, 세로 정렬 ${valign}`)
+    }
   })
   it("구역 전부 null 이면 KordocError", () => {
     assert.throws(() => renderHwp5Records(null, styles(), [null], new Map()), /렌더할 구역이 없습니다/)

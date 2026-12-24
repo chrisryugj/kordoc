@@ -43,8 +43,9 @@ export function charStyle(c: ParaChar, styles: RenderStyles): RenderCharStyle {
 
 /** 한양 계열 HFT 에 없어 한컴이 다른 글꼴로 찍는 글자: ㆍ 、。〃〆〒〓〞〟 */
 const HANYANG_LENT = new Set([0x318d, 0x3001, 0x3002, 0x3003, 0x3006, 0x3012, 0x3013, 0x301e, 0x301f])
-/** HFT 글꼴에 없어 빌려 찍는 글자. 진하게여도 폭이 넓어지지 않는다(한컴 PDF: 진하게 한양신명조·한양견고딕의 ㆍ 8문서, rhwp 신명 순명조 진하게 시험지의 기호 68자) */
-const lentToHft = (cp: number, face: string | undefined): boolean => !!face && (/^한양/.test(face) ? HANYANG_LENT.has(cp) : /^신명 /.test(face) && hancomLangOf(cp) === "symbol")
+/** HFT 글꼴에 없어 빌려 찍는 글자. 진하게여도 폭이 넓어지지 않는다(한컴 PDF: 진하게 한양신명조·한양견고딕의 ㆍ 8문서, rhwp 신명 순명조 진하게 시험지의 기호 68자).
+ *  신명 견명조·태그래픽은 기호를 가진 글꼴이라 넓어진다(진하게 □ 35자, ○ 30자) */
+const lentToHft = (cp: number, face: string | undefined): boolean => !!face && (/^한양/.test(face) ? HANYANG_LENT.has(cp) : /^신명 (?!견명조|태그래픽)/.test(face) && hancomLangOf(cp) === "symbol")
 
 /**
  * 한컴 조판의 글자 폭과 그 중 자간 몫(HWPUNIT). 글자는 제 언어(한글/영문)의 글꼴·장평·상대크기로, 첨자는 크기 16/25 로 잰다.

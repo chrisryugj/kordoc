@@ -721,8 +721,10 @@ const HALF_LATIN = new Set(["고딕", "산세리프", "신명 태그래픽"])
 
 // 신명 계열 HFT 에는 기호가 없다. 한컴은 한컴바탕의 글자를 그 폭(한컴 PDF /W: … 830·※ 761·전각 빈칸 500)으로 찍는다(rhwp hft-sinmyeong 시험지 3편).
 // 영문 칸에 놓이는 ·‘’“” 는 그 글꼴의 글자다. 한컴 PDF 글자 간격(신명조·순명조·중고딕·중명조·태명조 8문서): · 384, ‘’ 200, “” 300(순명조·태명조만 400)
-const SINMYEONG_EX = { 0xb7: 384, 0x2018: 200, 0x2019: 200, 0x201c: 300, 0x201d: 300, 0x2026: 830, 0x203b: 761, 0x3000: 500 }
+// × 는 한양신명조와 같은 글자다(태명조·태고딕·신명조 5문서). 견명조만은 기호도 제 글자(1em)다: … 76자, ※ 28자(8문서), ‣ 23자
+const SINMYEONG_EX: Record<number, number> = { 0xb7: 384, 0xd7: 616, 0x2018: 200, 0x2019: 200, 0x201c: 300, 0x201d: 300, 0x2026: 830, 0x203b: 761, 0x3000: 500 }
 for (const face of Object.keys(HFT_LATIN)) if (face.startsWith("신명 ")) FONTS[face] = { ...FONTS[face], ex: { ...FONTS[face].ex, ...SINMYEONG_EX } }
+Object.assign(FONTS["신명 견명조"].ex, { 0x2023: 1000, 0x2026: 1000, 0x203b: 1000 })
 
 // 글꼴별 글자 폭 보정(face-width-fix.ts)이 위 표보다 우선 — 같은 표를 나눠 쓰는 굵기(KoPub Light·Medium …)는 따로 복사한다
 for (const [face, fix] of Object.entries(FACE_WIDTH_FIX)) {
