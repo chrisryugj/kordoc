@@ -246,6 +246,15 @@ export function collectInline(
   let italic = false
   let footnoteText: string | undefined
 
+  // 각주·미주 참조 → footnoteText. 한 문단에 여럿이면 앞 주석을 덮지 않고 잇는다. 링크·단순 필드 안 참조와 한 실행의 둘째 참조부터는 글이 빠졌다
+  const addNotes = (r: Element): void => {
+    for (const ref of effectiveChildElements(r)) {
+      const kind = matchesLocal(ref, "footnoteReference") ? "" : matchesLocal(ref, "endnoteReference") ? "e:" : undefined
+      const note = kind === undefined ? undefined : footnotes.get(kind + (getAttr(ref, "id") ?? ""))
+      if (note) footnoteText = footnoteText ? `${footnoteText} ${note}` : note
+    }
+  }
+
   // 필드 코드 상태 머신 (fldChar begin~separate=instr, separate~end=display)
   let fieldActive = false
   let fieldStage: "instr" | "display" = "instr"
@@ -302,7 +311,9 @@ export function collectInline(
     if (matchesLocal(el, "hyperlink")) {
       const rId = getAttr(el, "id")
       const anchor = getAttr(el, "anchor")
-      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
+      const runs = inlineRuns(el)
+      runs.forEach(addNotes)
+      const t = runs.map(r => extractRun(r).text).join("")
       if (!t) continue
       let raw: string | null = null
       if (rId && rels.has(rId)) {
@@ -318,7 +329,9 @@ export function collectInline(
     }
 
     if (matchesLocal(el, "fldSimple")) {
-      const t = inlineRuns(el).map(r => extractRun(r).text).join("")
+      const runs = inlineRuns(el)
+      runs.forEach(addNotes)
+      const t = runs.map(r => extractRun(r).text).join("")
       if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
       if (fieldActive && fieldStage === "instr") { nestedText = (nestedText ?? "") + t; continue }
       const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
@@ -357,18 +370,7 @@ export function collectInline(
         }
       }
 
-      const fnRefEls = getChildElements(el, "footnoteReference")
-      if (fnRefEls.length > 0) {
-        const fnId = getAttr(fnRefEls[0], "id")
-        if (fnId && footnotes.has(fnId)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(fnId)}` : footnotes.get(fnId)
-      }
-      // 미주 — 각주와 같은 자리(footnoteText)에. 종전엔 endnotes.xml 을 읽지 않아 미주 글이 빠졌다.
-      // 한 문단에 각주·미주가 같이 있으면 앞 주석을 덮지 않고 잇는다
-      const enRefEls = getChildElements(el, "endnoteReference")
-      if (enRefEls.length > 0) {
-        const enId = getAttr(enRefEls[0], "id")
-        if (enId && footnotes.has(`e:${enId}`)) footnoteText = footnoteText ? `${footnoteText} ${footnotes.get(`e:${enId}`)}` : footnotes.get(`e:${enId}`)
-      }
+      addNotes(el)
       continue
     }
   }
