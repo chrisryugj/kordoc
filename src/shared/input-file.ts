@@ -43,6 +43,25 @@ export async function readInputFile(path: string, maxBytes = MAX_INPUT_BYTES): P
   }
 }
 
+/**
+ * 글 파일(원고 마크다운·편집본·CSV·JSON)의 바이트 → 글. BOM 이 있으면 그 인코딩(UTF-8·UTF-16)으로 읽고 BOM 은 뺀다. 없으면 UTF-8, 올바른 UTF-8 이
+ * 아니면 CP949 로 읽는다. 한국어 윈도우의 엑셀이 저장한 CSV 와 메모장 ANSI 는 CP949, PowerShell 5.1 의 > 와 메모장 "유니코드" 는 UTF-16 이다. 종전엔
+ * 모두 UTF-8 로 읽어 깨진 글로 문서를 만들고 성공으로 끝났고, 검수는 깨진 글을 "위반 0건" 으로 통과시켰다
+ */
+export function decodeText(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes)
+  const utf8 = new TextDecoder().decode(bytes)
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return utf8
+  for (const encoding of ["utf-8", "euc-kr"]) {
+    try { return new TextDecoder(encoding, { fatal: true }).decode(bytes) } catch { /* 이 인코딩이 아님 */ }
+  }
+  // 어느 쪽으로도 다 읽지 못하면(잘린 파일·깨진 바이트) 못 읽는 글자가 적은 쪽으로
+  const cp949 = new TextDecoder("euc-kr").decode(bytes)
+  const broken = (text: string): number => { let n = 0; for (let i = text.indexOf("\ufffd"); i >= 0; i = text.indexOf("\ufffd", i + 1)) n++; return n }
+  return broken(cp949) < broken(utf8) ? cp949 : utf8
+}
+
 /** 표준 입력(CLI 의 "-")을 끝까지 읽되 상한을 넘으면 그 조각에서 멈춘다. readFileSync(0) 은 끝없는 파이프를 다 받았다 */
 export async function readInputStdin(maxBytes = MAX_INPUT_BYTES, input: AsyncIterable<Buffer | string> = process.stdin): Promise<Buffer> {
   const chunks: Buffer[] = []

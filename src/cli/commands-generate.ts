@@ -7,7 +7,7 @@ import type { DocType, WritingProfile } from "../hwpx/writing-profile.js"
 import { buildGongmunOptions, BODY_FONTS, H2_MARKERS, BULLET2_CHARS, TOTAL_ROWS, parseLevelsSpec, levelFontRecord, templateConflictMessage, GONGMUN_ONLY_KEYS, gongmunOnlyMessage } from "../hwpx/gongmun-surface.js"
 import type { FormatProfile } from "../hwpx/gen-profile.js"
 import { toArrayBuffer, sanitizeError, KordocError } from "../utils.js"
-import { readInputFile, readInputStdin } from "../shared/input-file.js"
+import { decodeText, readInputFile, readInputStdin } from "../shared/input-file.js"
 import type { Command } from "commander"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { writeResult } from "../shared/write-result.js"
@@ -113,10 +113,10 @@ export function registerGenerateCommands(program: Command): void {
         let md: string
         let baseName = "document"
         if (markdown === "-") {
-          md = (await readInputStdin()).toString("utf-8")
+          md = decodeText(await readInputStdin())
         } else {
           const inPath = resolve(markdown)
-          md = (await readInputFile(inPath)).toString("utf-8")
+          md = decodeText(await readInputFile(inPath))
           baseName = basename(inPath).replace(/\.(md|markdown|txt)$/i, "")
         }
 
@@ -349,7 +349,7 @@ export function registerGenerateCommands(program: Command): void {
         let profile: FormatProfile | undefined
         if (opts.profile) {
           const { parseFormatProfileJson } = await import("../hwpx/profile-io.js")
-          profile = parseFormatProfileJson((await readInputFile(resolve(String(opts.profile)))).toString("utf-8"))
+          profile = parseFormatProfileJson(decodeText(await readInputFile(resolve(String(opts.profile)))))
           if (!silent) process.stderr.write(`[kordoc] 서식 프로필 적용: 표 ${profile.tables.length}개 (${opts.profile})\n`)
         }
 
@@ -530,7 +530,7 @@ export function registerGenerateCommands(program: Command): void {
         let text: string
         let irBlocks: Parameters<typeof numberBlocksFromIR>[0] | undefined
         let pages: number | undefined
-        if (kind === "unknown") text = raw.toString("utf-8")
+        if (kind === "unknown") text = decodeText(raw)
         else {
           const { parse } = await import("../index.js")
           const parsed = await parse(ab, lintParseOptions(file === "-" ? undefined : resolve(file), !!(opts.pack || opts.writing)))
@@ -631,7 +631,7 @@ export function registerGenerateCommands(program: Command): void {
     .action(async (file: string) => {
       try {
         const { lintBlocks, PRESET_ALIAS } = await import("../index.js")
-        const raw = (file === "-" ? await readInputStdin() : await readInputFile(resolve(file))).toString("utf-8")
+        const raw = decodeText(file === "-" ? await readInputStdin() : await readInputFile(resolve(file)))
         // 입력 잘못은 할 일이 보이는 문구로(KordocError). 일반 Error 는 sanitizeError 가 "문서 처리 중 오류" 로 가린다
         let input: { blocks?: unknown; options?: Record<string, unknown> } | null
         try {

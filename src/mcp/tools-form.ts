@@ -2,7 +2,7 @@
 
 import { z } from "zod"
 import { mkdir, stat, realpath } from "fs/promises"
-import { readInputFile } from "../shared/input-file.js"
+import { decodeText, readInputFile } from "../shared/input-file.js"
 import { extname, dirname, join, resolve, basename } from "path"
 import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
@@ -32,8 +32,7 @@ async function readFieldsFile(path: string): Promise<{ fields: Record<string, Fi
   const { buffer, resolved } = await readValidatedFile(path, 10 * 1024 * 1024, FIELDS_FILE_EXTENSIONS)
   let data: unknown
   try {
-    // Windows 메모장·PowerShell 이 붙이는 UTF-8 BOM 은 JSON.parse 가 거부한다 (CLI -j 와 같음)
-    data = JSON.parse(new TextDecoder().decode(buffer).replace(/^\uFEFF/, ""))
+    data = JSON.parse(decodeText(new Uint8Array(buffer)))
   } catch {
     throw new KordocError("fields_file 이 올바른 JSON 이 아닙니다")
   }

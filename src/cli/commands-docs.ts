@@ -5,7 +5,7 @@ import { basename, dirname, resolve, extname } from "path"
 import { Command } from "commander"
 import type { FillInput } from "../index.js"
 import { toArrayBuffer, KordocError } from "../utils.js"
-import { readInputFile } from "../shared/input-file.js"
+import { decodeText, readInputFile } from "../shared/input-file.js"
 import { stringifyWithBase64 } from "../shared/bytes-json.js"
 import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { writeResult } from "../shared/write-result.js"
@@ -200,10 +200,7 @@ export function registerDocCommands(program: Command): void {
         // 필드 값 파싱
         let values: Record<string, string> = {}
         if (opts.json) {
-          const jsonPath = resolve(opts.json)
-          // Windows 메모장·PowerShell 이 붙이는 UTF-8 BOM 은 JSON.parse 가 거부한다
-          const jsonContent = (await readInputFile(jsonPath)).toString("utf-8").replace(/^﻿/, "")
-          values = JSON.parse(jsonContent)
+          values = JSON.parse(decodeText(await readInputFile(resolve(opts.json))))
         } else if (opts.fields) {
           const fieldsStr: string = opts.fields
           if (fieldsStr.startsWith("{")) {
@@ -547,7 +544,7 @@ export function registerDocCommands(program: Command): void {
         const output: string | undefined = opts.output ?? rootOpts.output
         const silent: boolean = opts.silent ?? rootOpts.silent
         const originalBuf = new Uint8Array(await readInputFile(resolve(original)))
-        const editedMarkdown = (await readInputFile(resolve(edited))).toString("utf-8")
+        const editedMarkdown = decodeText(await readInputFile(resolve(edited)))
 
         const format = detectFormat(originalBuf.buffer as ArrayBuffer)
         // 결과는 원본 형식 그대로라 -o 확장자도 같아야 한다(MCP patch_document 와 같은 검사). 종전엔 HWPX 결과를 .hwp 로 써
