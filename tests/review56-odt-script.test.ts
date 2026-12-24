@@ -38,6 +38,12 @@ test("ODT 첨자: 비율 값·부모 스타일·바깥 span 을 따르고, 0% �
   assert.ok(r.markdown.includes("x<sup>n+</sup>0"), r.markdown)
 })
 
+test("ODT 글자 크기가 그대로면(100%) 올리거나 내린 글도 첨자가 아니다(Word 의 글자 위치 w:position)", async () => {
+  const r = await parse(await odt('<text:p><text:span text:style-name="U">사업비</text:span> <text:span text:style-name="D">총액</text:span> m<text:span text:style-name="P">2</text:span> n<text:span text:style-name="S">3</text:span></text:p>',
+    style("U", "7% 100%") + style("D", "-5% 100%") + style("P", "33% 58%") + style("S", "super 100%")))
+  assert.equal(r.success && r.markdown.trim(), "사업비 총액 m<sup>2</sup> n<sup>3</sup>")
+})
+
 test("ODT 첨자 표지와 원문 글자 \"<sub>\"(span 경계에서 나뉜 것 포함)는 섞이지 않는다", async () => {
   const r = await parse(await odt('<text:p>글자 &lt;su<text:span>b&gt;</text:span> 와 m<text:span text:style-name="T1">2</text:span> 와 $5</text:p>', style("T1", "super 58%")))
   assert.ok(r.success)

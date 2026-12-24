@@ -197,11 +197,13 @@ function readScriptStyles(...roots: (Element | undefined)[]): Map<string, Script
   return out
 }
 
-/** style:text-position 첫 값: super·sub 또는 기준선에서 올린 비율(음수는 내림) */
+/** style:text-position 첫 값: super·sub 또는 기준선에서 올린 비율(음수는 내림). 둘째 값(글자 크기)이 100% 면 첨자가 아니라 자리만 조금 옮긴
+ *  보통 글이다: Word 의 글자 위치(w:position)를 LibreOffice 가 "7% 100%" 로 적어, 표 칸 글이 통째로 <sup> 로 나왔다 */
 function textPosition(value: string): ScriptKind | null {
-  const head = value.trim().split(/\s+/)[0]
+  const [head, size] = value.trim().split(/\s+/)
   if (head === "super") return "sup"
   if (head === "sub") return "sub"
+  if (parseFloat(size) >= 100) return null
   const shift = parseFloat(head)
   return shift > 0 ? "sup" : shift < 0 ? "sub" : null
 }
