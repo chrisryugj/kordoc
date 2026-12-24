@@ -122,10 +122,16 @@ describe("ODT 제목 번호 (text:outline-style)", () => {
   })
 
   it("라벨이 비는 긴 번호 모양을 제목마다 다시 풀지 않는다", async () => {
-    const started = process.cpuUsage()
-    assert.equal((await lines(h(1, "가").repeat(200_000), level(1, `s:num-format="1" x:num-list-format="${"%5%".repeat(333)}"`))).length, 200_000)
-    const { user, system } = process.cpuUsage(started)
-    assert.ok((user + system) / 1e6 < 6, `${(user + system) / 1e6}초`)
+    // 같은 문서도 CI 러너에 따라 3~7초로 오가 초 한도로는 재지 못한다: 짧은 모양과 견준다 (제목마다 풀면 4배가 넘는다)
+    const cpu = async (pattern: string) => {
+      const started = process.cpuUsage()
+      assert.equal((await lines(h(1, "가").repeat(100_000), level(1, `s:num-format="1" x:num-list-format="${pattern}"`))).length, 100_000)
+      const { user, system } = process.cpuUsage(started)
+      return (user + system) / 1e6
+    }
+    await cpu("%5%") // 데우기
+    const short = await cpu("%5%"), long = await cpu("%5%".repeat(333))
+    assert.ok(long < short * 2.5, `짧은 모양 ${short}초, 긴 모양 ${long}초`)
   })
 
   it("목록 번호의 상위 수준: 번호 모양이 빈 수준은 이음 글째 빠지고, 글머리표 수준은 이음 글이 남는다", async () => {
