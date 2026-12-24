@@ -78,8 +78,18 @@ export async function loadGenerationImages(
 
 /**
  * patch 그림 교체용 읽기 함수 (#271): 경로 하나씩, loadGenerationImages 와 같은 폴더 안·실경로·크기 검사로 읽는다.
- * 바뀐 그림만 읽도록 패처가 부른다(편집본의 그림 줄 전부를 미리 읽지 않음)
+ * 바뀐 그림만 읽도록 패처가 부른다(편집본의 그림 줄 전부를 미리 읽지 않음).
+ * 패처는 편집본의 image_002.png 를 원본 추출의 이름(원본 그림이 BMP 면 image_002.bmp)으로 맞춘 뒤 부른다(alignImageNames). 종전엔 그 이름의 파일만
+ * 찾아, 다른 문서에서 뽑은 그림으로 바꾸면 "새 그림 파일을 읽지 못함" 으로 건너뛰었다. 편집본에 적힌 이름의 파일을 먼저 읽는다
  */
-export function patchImageLoader(imageDir: string, assertPath?: (path: string) => void): (url: string) => Promise<Uint8Array | undefined> {
-  return async (url) => (await loadGenerationImages(`![](${url})`, imageDir, assertPath)).images[url]
+export function patchImageLoader(markdown: string, imageDir: string, assertPath?: (path: string) => void): (url: string) => Promise<Uint8Array | undefined> {
+  const stem = (url: string): string => url.replace(/\.\w+$/, "")
+  const refs = imageRefUrls(markdown)
+  return async (url) => {
+    const written = new Set(refs.filter(ref => stem(ref) === stem(url)))
+    for (const name of written.size === 1 ? [...written, url] : [url]) {
+      const data = (await loadGenerationImages(`![](${name})`, imageDir, assertPath)).images[name]
+      if (data) return data
+    }
+  }
 }

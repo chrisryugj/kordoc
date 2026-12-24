@@ -567,7 +567,7 @@ export function registerDocCommands(program: Command): void {
           throw new KordocError(`-o 확장자(${extname(output) || "없음"})가 원본 형식(${format === "hwp" ? "HWP" : "HWPX"})과 다릅니다. 결과는 원본 형식으로 나오니 ${wantExt} 로 저장하세요`)
         }
         const { patchImageLoader } = await import("../shared/generate-images.js")
-        const loadImage = patchImageLoader(resolve(opts.imageDir ? String(opts.imageDir) : dirname(resolve(edited))))
+        const loadImage = patchImageLoader(editedMarkdown, resolve(opts.imageDir ? String(opts.imageDir) : dirname(resolve(edited))))
         const images = (url: string) => loadImage(written.get(url.replace(/\.\w+$/, "")) ?? url)
         const result = format === "hwp"
           ? await patchHwp(originalBuf, editedMarkdown, { verify: opts.verify !== false, keepLineseg: opts.keepLineseg === true, images })

@@ -559,7 +559,7 @@ export function registerFormTools(mcp: McpServer): void {
         const original = new Uint8Array(buffer)
         // 바꿔 넣으려고 읽은 새 그림: 출력이 그 하드 링크면 덮지 않는다
         const imagePaths: string[] = []
-        const images = image_dir ? patchImageLoader(image_dir, (p) => { assertWithinRoot(p); imagePaths.push(p) }) : undefined
+        const images = image_dir ? patchImageLoader(edited_markdown, image_dir, (p) => { assertWithinRoot(p); imagePaths.push(p) }) : undefined
         const result = isHwpx
           ? await patchHwpx(original, edited_markdown, { ...(structure === false ? { structure: false } : {}), ...(images ? { images } : {}) })
           : await patchHwp(original, edited_markdown, images ? { images } : undefined)
