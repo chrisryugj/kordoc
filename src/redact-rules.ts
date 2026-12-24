@@ -183,10 +183,12 @@ const lineAround = (x: Match, n: number): { before: string; line: string } => {
   const s = x.m.input!
   const start = x.m.index as number
   const end = start + x.m[0].length
-  const from = Math.max(s.lastIndexOf("\n", start - 1) + 1, start - n)
-  const nl = s.indexOf("\n", end)
-  const to = Math.min(nl < 0 ? s.length : nl, end + n)
-  return { before: s.slice(from, start), line: s.slice(from, start) + s.slice(end, to) }
+  // 앞뒤 n자 안에서만 줄 끝을 찾는다: 줄바꿈 없는 긴 글에서 값마다 글 끝까지 훑지 않게
+  const pre = s.slice(Math.max(0, start - n), start)
+  const post = s.slice(end, end + n)
+  const nl = post.indexOf("\n")
+  const before = pre.slice(pre.lastIndexOf("\n") + 1)
+  return { before, line: before + (nl < 0 ? post : post.slice(0, nl)) }
 }
 
 /**

@@ -164,6 +164,9 @@ function detect(
   const norm = normalizeForDetect(text)
   const hits: RedactHit[] = []
   const occupied: Array<{ start: number; end: number; ctx: () => ReadonlySet<Ctx>; rule: RedactRule; model?: RedactHit }> = []
+  // 끝 자리 → 걸린 곳. 바로 앞에서 끝난 값을 찾을 때 걸린 곳을 다 훑지 않는다(걸린 곳이 2만 개인 글에서 값마다 훑어 제곱이었다)
+  const endsAt = new Map<number, (typeof occupied)[number]>()
+  const occupy = (o: (typeof occupied)[number]): void => { occupied.push(o); endsAt.set(o.end, o) }
   for (const rule of RULE_PRIORITY) {
     if (!rules.includes(rule)) continue
     // 학습 모델 스팬 — 이 룰 자리에서 사전 룰보다 먼저 (번호형이 먼저 차지한 곳은 버린다)
@@ -177,7 +180,7 @@ function detect(
       const masked = maskModelSpan(text.slice(start, end), norm.slice(start, end), s.rule, maskChar)
       if (masked === text.slice(start, end)) continue
       const hit: RedactHit = { rule, masked, index: start, length: end - start }
-      occupied.push({ start, end, ctx: () => NO_CTX, rule, model: hit })
+      occupy({ start, end, ctx: () => NO_CTX, rule, model: hit })
       hits.push(hit)
     }
     for (const v of RULES[rule]) {
@@ -201,7 +204,11 @@ function detect(
           if (!cached) {
             let c: ReadonlySet<Ctx> = labelsBefore(norm, start)
             if (c.size === 0) {
-              const prev = occupied.find((o) => o.end < start && start - o.end <= 6 && LIST_SEP_RE.test(norm.slice(o.end, start)))
+              let prev: (typeof occupied)[number] | undefined
+              for (let p = start - 1; p >= start - 6 && !prev; p--) {
+                const o = endsAt.get(p)
+                if (o && LIST_SEP_RE.test(norm.slice(p, start))) prev = o
+              }
               // 앞 값의 라벨 + 앞 값이 무엇이었는지 자체가 문맥 (주민번호 다음 무구분 13자리도 주민번호).
               // 인명·주소는 번호 룰 뒤에 돌아(RULE_PRIORITY) 여기서 앞 값으로 잡히지 않는다
               if (prev) c = prev.rule === "email" ? prev.ctx() : new Set<Ctx>([...prev.ctx(), prev.rule as Ctx])
@@ -228,7 +235,7 @@ function detect(
         if ((v.needs && !ctx().has(v.needs)) || (v.ok && !v.ok(x)) || (codeJoined(norm, start, end) && !ctx().has(rule as Ctx))) { retry(); continue }
         const masked = maskMatch(text.slice(start, end), norm, start, x, v, maskChar)
         if (!withModel) {
-          occupied.push({ start, end, ctx, rule })
+          occupy({ start, end, ctx, rule })
           hits.push({ rule, masked, index: start, length: end - start })
           continue
         }
@@ -242,10 +249,11 @@ function detect(
         }
         for (const o of over) {
           occupied.splice(occupied.indexOf(o), 1)
+          if (endsAt.get(o.end) === o) endsAt.delete(o.end)
           hits.splice(hits.indexOf(o.model!), 1)
         }
         const merged: RedactHit = { rule, masked: chars.join(""), index: from, length: to - from }
-        occupied.push({ start: from, end: to, ctx, rule, model: merged })
+        occupy({ start: from, end: to, ctx, rule, model: merged })
         hits.push(merged)
       }
     }
