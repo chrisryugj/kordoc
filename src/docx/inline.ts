@@ -172,6 +172,23 @@ function makeLink(text: string, rawHref: string | null | undefined): string {
   return href ? `[${escapeLinkLabel(text)}](${href})` : text // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
 }
 
+/**
+ * 옛 양식 필드의 값(ECMA-376 1부 §17.16 의 w:fldChar > w:ffData). 체크 상자(FORMCHECKBOX)와 목록 상자(FORMDROPDOWN)는 화면에 보이는 값이
+ * 실행 글이 아니라 필드 시작 표지의 속성에만 있다: w:checkBox 의 w:checked(없으면 w:default), w:ddList 의 w:result(없으면 w:default)번째
+ * w:listEntry. 글 상자(w:textInput)의 값은 표시 구간의 실행 글이라 여기서 보지 않는다. 표시한 상자는 Word 화면처럼 ☒
+ */
+function formFieldValue(fldChar: Element): string {
+  const data = getChildElements(fldChar, "ffData")[0]
+  if (!data) return ""
+  const box = getChildElements(data, "checkBox")[0]
+  if (box) return isOn(box, getChildElements(box, "checked").length > 0 ? "checked" : "default") ? "☒" : "☐"
+  const list = getChildElements(data, "ddList")[0]
+  if (!list) return ""
+  const picked = getChildElements(list, "result")[0] ?? getChildElements(list, "default")[0]
+  const entry = getChildElements(list, "listEntry")[parseInt((picked && getAttr(picked, "val")) ?? "0", 10) || 0]
+  return entry ? escapeLiteralTags(escapeLiteralDollar(getAttr(entry, "val") ?? "")) : ""
+}
+
 interface InlineResult {
   text: string
   bold: boolean
@@ -202,6 +219,7 @@ export function collectInline(
   let fieldStage: "instr" | "display" = "instr"
   let fieldInstr = ""
   let fieldDisplay = ""
+  let fieldForm = "" // 체크 상자·목록 상자 값(ffData): 표시부에 글이 없을 때 낸다
   // 지시부 안에 겹친 필드({ IF { MERGEFIELD 구분 } = "면제" … })의 깊이와, 첫 겹친 필드부터의 글. 화면에는 바깥 결과만 보이니 버린다
   // (종전엔 안쪽 값이 본문에 나와 "귀하는 면제납부 대상이 아님 입니다." 가 됐다). 표시부 없이 끝나는 필드는 겹친 글이 곧 보이는 글이라 남긴다:
   // 수식 번호 { MACROBUTTON … ({ SEQ MTEqn }) }, 식 참조 { GOTOBUTTON … { REF … } }. 이 문단에서 끝나지 않은 깨진 필드도 같다
@@ -213,11 +231,12 @@ export function collectInline(
     if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
       const url = fieldUrlFromInstr(fieldInstr)
       parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
-    }
+    } else if (fieldForm) parts.push(fieldForm)
     fieldActive = false
     fieldStage = "instr"
     fieldInstr = ""
     fieldDisplay = ""
+    fieldForm = ""
     nested = 0
     nestedText = null
   }
@@ -270,8 +289,9 @@ export function collectInline(
       // fldChar 경계 처리
       for (const fc of getChildElements(el, "fldChar")) {
         const ty = getAttr(fc, "fldCharType")
-        if (ty === "begin" && fieldActive && fieldStage === "instr") { nested++; nestedText ??= "" }
-        else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr" }
+        const form = ty === "begin" && !isHiddenRun(el) ? formFieldValue(fc) : ""
+        if (ty === "begin" && fieldActive && fieldStage === "instr") { nested++; nestedText = (nestedText ?? "") + form }
+        else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form }
         else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
         else if (ty === "end") { if (nested) nested--; else flushField() }
       }
