@@ -50,5 +50,7 @@ describe("DATE_HYPHEN 의 고칠 값", () => {
   it("범위가 아닌 물결표 뒤 글은 종전대로 앞 날짜만", () => {
     assert.deepEqual(of("2026-06-11~ 별도 통보", "DATE_HYPHEN").map((x) => x.match), ["2026-06-11"])
     assert.deepEqual(of("2026-06-11~06-15-A", "DATE_HYPHEN").map((x) => x.match), ["2026-06-11"])
+    // 월·일이 될 수 없는 수는 문서 번호나 코드의 뒷자리다
+    for (const t of ["2026-06-11~13-45 참조", "2026-06-11~45", "2026-06-11~0-3"]) assert.deepEqual(of(t, "DATE_HYPHEN").map((x) => x.suggest), ["2026-06-11 → 2026. 6. 11."], t)
   })
 })
