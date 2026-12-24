@@ -295,24 +295,30 @@ export function redactText(text: string, options?: RedactOptions): RedactTextRes
 }
 
 /** 줄 끝이나 줄 머리가 하이픈·@ 인 줄바꿈 — 번호·전자우편이 줄을 넘어 이어지는 자리 ("010-1234-⏎5678"·"gildong@⏎korea.kr") */
-const LINE_JOINT_RE = /(?<=[0-9A-Za-z][-@] ?)\r?\n(?= ?[0-9A-Za-z])|(?<=[0-9A-Za-z] ?)\r?\n(?= ?[-@][0-9A-Za-z])/g
+const LINE_JOINT_RE = /(?<=[0-9A-Za-z][-@])[ \t]{0,8}\r?\n[ \t]{0,40}(?=[0-9A-Za-z])|(?<=[0-9A-Za-z])[ \t]{0,8}\r?\n[ \t]{0,40}(?=[-@][0-9A-Za-z])/g
 
 /**
  * 줄이 바뀐 번호를 더한다. 탐지는 구분자 옆 빈칸만 받아("010-1234- 5678") 줄 끝 하이픈에서 줄이 바뀐 번호는 0곳이었다(파일·마크다운
  * 경로는 redact-doc 의 lineJoints 가 본다). 그 줄바꿈을 빈칸으로 본 사본에서 다시 찾아, 줄바꿈을 넘고 이미 걸린 곳과 겹치지 않는 것만
- * 더한다. 하이픈·@ 없이 줄만 바뀐 숫자("010⏎1234⏎5678")는 줄마다 따로 적은 값이라 잇지 않는다. 이름·주소는 줄을 넘겨 찾지 않는다
+ * 더한다. 하이픈·@ 없이 줄만 바뀐 숫자("010⏎1234⏎5678")는 줄마다 따로 적은 값이라 잇지 않는다. 이름·주소는 줄을 넘겨 찾지 않는다.
+ * 줄 끝 빈칸과 다음 줄 들여쓰기("010-1234- ⏎  5678")는 빈칸 하나만 남기고 지운 사본에서 찾는다: 빈칸이 셋을 넘으면 탐지가 받지 않았다
  */
 function withLineJoints(text: string, found: RedactHit[], rules: readonly RedactRule[], maskChar: string): RedactHit[] {
   if (!text.includes("\n")) return found
   const numeric = rules.filter((r) => r !== "name" && r !== "address")
+  // 이음 자리(줄 끝 빈칸 + 줄바꿈 + 들여쓰기)의 첫 글자만 빈칸으로 바꾸고 나머지는 지운다
   const joints: number[] = []
-  for (const m of normalizeForDetect(text).matchAll(LINE_JOINT_RE)) for (let k = 0; k < m[0].length; k++) joints.push((m.index as number) + k)
+  const gone: Array<[number, number]> = []
+  for (const m of normalizeForDetect(text).matchAll(LINE_JOINT_RE)) {
+    joints.push(m.index as number)
+    if (m[0].length > 1) gone.push([(m.index as number) + 1, (m.index as number) + m[0].length])
+  }
   if (!joints.length || !numeric.length) return found
   const chars = text.split("")
   for (const j of joints) chars[j] = " "
   const flat = chars.join("")
   const added: RedactHit[] = []
-  for (const h of detectWithout(flat, invisibleRanges(flat), numeric, maskChar)) {
+  for (const h of detectWithout(flat, [...invisibleRanges(flat), ...gone].sort((a, b) => a[0] - b[0]), numeric, maskChar)) {
     const end = h.index + h.length
     if (!joints.some((j) => j >= h.index && j < end) || found.some((o) => h.index < o.index + o.length && o.index < end)) continue
     // 가린 글의 줄바꿈 자리는 원문 글자로 되돌린다
