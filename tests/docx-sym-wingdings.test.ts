@@ -33,8 +33,13 @@ describe("DOCX w:sym Wingdings 기호", () => {
     assert.equal(await markdown(para(run("a"), sym("Wingdings", "F0FF"), sym("Wingdings", "F07F"), sym("Wingdings", "F020"), sym("Wingdings", "2713"), run("b"))), "ab")
   })
 
-  it("코드표가 다른 그림 글꼴(Wingdings 2·3, Webdings, Marlett)은 종전처럼 건너뛴다", async () => {
-    assert.equal(await markdown(para(run("a"), sym("Wingdings 2", "F052"), sym("Wingdings 3", "F0E0"), sym("Wingdings-2", "F052"), sym("Webdings", "F061"), sym("Marlett", "F061"), run("b"))), "ab")
+  it("Wingdings 2 는 서식에 쓰는 체크·네모만 읽고 나머지는 건너뛴다", async () => {
+    assert.equal(await markdown(para(sym("Wingdings 2", "F052"), run(" 참가 "), sym("Wingdings 2", "00A3"), run(" 불참 "), sym("wingdings 2", "F050"), sym("Wingdings 2", "F04F"), sym("Wingdings 2", "F054"), sym("Wingdings 2", "F021"), run("끝"))),
+      "☑ 참가 □ 불참 ✓✗☒끝")
+  })
+
+  it("코드표가 다른 그림 글꼴(Wingdings 3, Webdings, Marlett)은 종전처럼 건너뛴다", async () => {
+    assert.equal(await markdown(para(run("a"), sym("Wingdings 3", "F0E0"), sym("Wingdings-2", "F052"), sym("Webdings", "F061"), sym("Marlett", "F061"), run("b"))), "ab")
   })
 
   it("표 칸·각주 안에서도, Symbol 글꼴과 섞여도", async () => {

@@ -12,10 +12,14 @@ import { wingdingsChar } from "../shared/symbol-fonts.js"
 const SYMBOL_LO = " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_\0αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"
 const SYMBOL_HI = "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪\0⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"
 
-/** 코드표가 따로인 그림 글꼴: 표가 없어 건너뛴다(Wingdings 2·3 도 여기에 걸린다. Wingdings 는 아래에서 먼저 가른다) */
+/** 코드표가 따로인 그림 글꼴: 표가 없어 건너뛴다(Wingdings 3 도 여기에 걸린다. Wingdings·Wingdings 2 는 먼저 가른다) */
 const DINGBAT_FONT_RE = /^\s*(?:wingdings|webdings|marlett|zapf\s*dingbats)/i
 /** Wingdings(2·3 아님): 공용 Wingdings 표(shared/symbol-fonts.ts)로 읽는다 */
 const WINGDINGS_FONT_RE = /^\s*wingdings\s*$/i
+
+/** Wingdings 2 에서 서식에 쓰는 글자만(글꼴의 글리프 모양 그대로): 고른 칸 ☑ 이 빠지면 안 고른 칸과 같아진다 */
+const WINGDINGS2_FONT_RE = /^\s*wingdings\s*2\s*$/i
+const WINGDINGS2: Record<number, string> = { 0x4f: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0x54: "☒", 0xa2: "■", 0xa3: "□" }
 
 /** w:sym 한 개의 글자 — 모르는 글리프는 "" */
 export function symbolChar(font: string | null, char: string | null): string {
@@ -24,6 +28,7 @@ export function symbolChar(font: string | null, char: string | null): string {
   // Wingdings 기호는 PDF·HWP 와 같은 공용 표의 글자로: 서식의 ☑·◻, 절차의 →, ✔ 가 빠지면 고른 칸과 안 고른 칸이 같아진다.
   // 글리프 자리(U+F021~F0FF)나 하위 바이트(0x21~0xFF)만 읽고, 표에 없는 자리는 종전처럼 건너뛴다
   if (WINGDINGS_FONT_RE.test(font ?? "")) return (code >= 0xf000 ? code <= 0xf0ff : code <= 0xff) ? wingdingsChar(code & 0xff) ?? "" : ""
+  if (WINGDINGS2_FONT_RE.test(font ?? "")) return (code >= 0xf000 ? code <= 0xf0ff : code <= 0xff) ? WINGDINGS2[code & 0xff] ?? "" : ""
   if (DINGBAT_FONT_RE.test(font ?? "")) return ""
   if (isSymbolFont(font)) {
     const lo = code & 0xff
