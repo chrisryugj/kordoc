@@ -161,7 +161,7 @@ export function markdownTableRows(markdown: string): MdCell[][] {
       else { stack.pop(); const up = stack[stack.length - 1]; if (up) up.from = end }
     } else if (!t) continue
     else if (tag === "tr") {
-      if (open) { t.row = []; t.grid = []; t.col = 0; continue }
+      if (open) { t.row = []; t.grid = []; t.col = 0; t.cell = null; continue }
       // 이 행이 새로 덮은 칸과 위에서 내려온 칸을 한 행 줄인다
       t.busy.forEach((n, c) => { if (n > 0) t.busy[c] = n - 1 })
       const heads = t.track(t.grid)

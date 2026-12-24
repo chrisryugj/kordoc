@@ -216,6 +216,13 @@ describe("redactMarkdown — 표 머리글 문맥·인라인 표지", () => {
     const md = "<table>\n<tr><th>성명</th><th colspan=\"2\">계좌번호</th></tr>\n<tr><td>홍길동</td><td>신한</td><td>110987654321</td></tr>\n</table>"
     assert.deepEqual(redactMarkdown(md).hits.map((h) => h.rule), ["account"])
   })
+  it("HTML 표: 칸을 닫지 않고 다음 행을 시작해도 예외 없이 다음 행을 본다", () => {
+    const md = "<table><tr><td>가<tr>나</td></tr><tr><td>주민등록번호</td><td>8503152002390</td></tr></table>"
+    assert.equal(redactMarkdown(md).text, md.replace("2002390", "●●●●●●●"))
+    // 문단에 글자로 적은 HTML 예제: 파서가 태그 앞에 \ 를 붙인다
+    const sample = "예제 \\<table>\\<tr>\\<td>가\\<tr>나\\</td>\\</tr>\\</table>\n\n연락처 010-1234-5678"
+    assert.equal(redactMarkdown(sample).text, sample.replace("1234", "●●●●"))
+  })
   it("법인등록번호 열의 6-7 번호는 주민번호로 가리지 않는다", () => {
     const md = "| 상호 | 법인등록번호 |\n| --- | --- |\n| ○○건설(주) | 110171-1213434 |"
     assert.deepEqual(redactMarkdown(md).hits, [])
